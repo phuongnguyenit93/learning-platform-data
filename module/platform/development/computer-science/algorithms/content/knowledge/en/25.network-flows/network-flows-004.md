@@ -1,21 +1,21 @@
-# Phương pháp Ford–Fulkerson và ảnh hưởng của cách chọn đường
+# The Ford–Fulkerson Method and the Impact of Path Choice
 
-**Ford–Fulkerson** là một phương pháp cơ bản để tìm **luồng cực đại (maximum flow)** trong mạng có hướng và dung lượng cạnh không âm. Ý tưởng nghe rất đơn giản: bắt đầu với luồng 0, tìm một đường từ nguồn tới đích còn khả năng chuyển thêm luồng, tăng luồng dọc đường ấy, rồi lặp lại. Nhưng một chi tiết có ảnh hưởng lớn tới hiệu năng là **chọn đường tăng luồng (augmenting path) như thế nào**.
+**Ford–Fulkerson** is a fundamental method for finding the **maximum flow** in a directed network with nonnegative edge capacities. The idea sounds very simple: start with 0 flow, find a path from source to sink capable of carrying additional flow, augment flow along that path, and repeat. However, one detail with a huge impact on performance is **how the augmenting path is chosen**.
 
-Bài học thuộc chủ đề cha **Luồng mạng** của Computer Science Algorithms, tập trung vào **“Phương pháp Ford–Fulkerson và ảnh hưởng của cách chọn đường”**. Ta sẽ xây mô hình luồng và đồ thị dư, giải thích cạnh ngược để hủy một phần quyết định trước đó, chứng minh thuật toán đúng bằng định lý **max-flow/min-cut**, so sánh đường tìm bằng **DFS** với **BFS của Edmonds–Karp**, phân tích ví dụ thực tế mà cả hai cho cùng đáp án nhưng khác số lần tăng, và dựng một họ ví dụ có thể khiến cách chọn đường tùy ý thực hiện **2K lần tăng thay vì 2 lần**.
+This lesson belongs to the parent topic **Network Flows** in Computer Science Algorithms, focusing on **“The Ford–Fulkerson Method and the Impact of Path Choice.”** We will construct the flow model and residual graph, explain reverse edges for undoing part of an earlier decision, prove correctness via the **max-flow/min-cut** theorem, compare paths found by **DFS** with **Edmonds–Karp BFS**, analyze a concrete example where both yield the same answer yet differ in augmentation count, and build a family of examples that can force arbitrary path choice to take **2K augmentations instead of 2**.
 
-Mã Java 17+ cuối bài có đủ hai chiến lược, truy vết từng đường và lượng luồng tăng, xuất chứng chỉ lát cắt nhỏ nhất, kiểm tra theo oracle **duyệt mọi lát cắt** trên 729 cấu hình dung lượng vét cạn và 1.200 mạng giả ngẫu nhiên.
+The Java 17+ code at the end of the lesson includes both strategies, traces every path and flow increase, outputs a minimum-cut certificate, and verifies against an **exhaustive cut-enumeration** oracle over 729 capacity configurations and 1,200 pseudorandom networks.
 
-## 1. Bài toán luồng cực đại là gì?
+## 1. What Is the Maximum Flow Problem?
 
-Cho một đồ thị có hướng G=(V,E) với **nguồn (source) s**, **đích (sink) t** khác nhau. Mỗi cạnh e=(u,v) có **dung lượng capacity c(e)≥0**. Mục tiêu tìm lượng luồng lớn nhất có thể chuyển từ s sang t, với hai điều kiện:
+Given a directed graph G=(V,E) with distinct **source s** and **sink t**. Each edge e=(u,v) has a **capacity c(e)≥0**. The goal is to find the maximum amount of flow that can be sent from s to t, subject to two conditions:
 
-1. **Ràng buộc dung lượng:** 0≤f(e)≤c(e), nghĩa là trên mỗi cạnh vật lý lượng luồng không âm và không vượt mức cho phép.
-2. **Bảo toàn luồng:** tại mỗi đỉnh v khác s,t, tổng luồng đi vào bằng tổng luồng đi ra.
+1. **Capacity constraint:** 0≤f(e)≤c(e), meaning on each physical edge the flow is nonnegative and does not exceed its allowed limit.
+2. **Flow conservation:** at every vertex v other than s,t, total incoming flow equals total outgoing flow.
 
-Giá trị của luồng f bằng **luồng ròng** đi ra s: tổng các f(s,v) trừ tổng các f(u,s). Trong trạng thái hợp lệ, giá trị này cũng bằng luồng ròng đi vào t. Không bắt buộc một luồng chỉ đi theo các đường đơn s→t; trong mô hình tổng quát còn có thể có tuần hoàn luồng, dù thuật toán tăng đường bắt đầu từ 0 không cần chủ động tạo vòng có ích.
+The value of a flow f equals the **net flow** leaving s: sum of f(s,v) minus sum of f(u,s). In a valid state, this value also equals the net flow entering t. A flow is not required to travel only along simple s→t paths; in general models there may also be flow circulations, even though augmenting-path algorithms starting from 0 need not deliberately create helpful cycles.
 
-**Ví dụ mạng:**
+**Example network:**
 
 ~~~text
 s = 0, a = 1, b = 2, t = 3
@@ -26,31 +26,31 @@ s = 0, a = 1, b = 2, t = 3
    \      v
     --4-->2 --4--> 3
 
-Các cạnh vật lý theo thứ tự:
+Physical edges in order:
 (0,1,4), (1,2,1), (2,3,4),
 (1,3,4), (0,2,4).
 ~~~
 
-Có thể gửi 4 đơn vị theo 0→1→3 và 4 đơn vị theo 0→2→3, tổng **8**. Tổng dung lượng hai cạnh rời nguồn 0 là 4+4=8, vì vậy không thể vượt 8. Ví dụ này sẽ cho thấy **cách chọn đường DFS có thể cần 4 lần tăng**, còn BFS chỉ cần 2, dù cả hai cùng tìm thấy luồng cực đại 8.
+We can send 4 units along 0→1→3 and 4 units along 0→2→3, totaling **8**. The sum of capacities on the two edges leaving source 0 is 4+4=8, so it cannot exceed 8. This example will show that **DFS path selection can take 4 augmentations**, while BFS needs only 2, even though both find the maximum flow 8.
 
-## 2. Đồ thị dư là gì?
+## 2. What Is a Residual Graph?
 
-Giả sử cạnh vật lý u→v có capacity c và hiện đang mang f đơn vị luồng. Đồ thị dư (*residual network*) có hai khả năng dịch chuyển:
+Suppose physical edge u→v has capacity c and currently carries f units of flow. The *residual network* has two possible movement options:
 
 ~~~text
-u -> v có dung lượng dư (forward residual) = c - f.
-v -> u có dung lượng dư (backward residual) = f.
+u -> v has forward residual capacity = c - f.
+v -> u has backward residual capacity = f.
 ~~~
 
-Cung thuận cho phép **gửi thêm luồng** trên cạnh gốc. Cung ngược cho phép **rút bớt một phần luồng đã gửi trước đó**, nghĩa là hoàn tác một quyết định cũ để mở đường phân phối khác. Ban đầu f=0 nên cung thuận có dư c và cung ngược có dư 0.
+The forward arc allows **sending more flow** on the original edge. The backward arc allows **retracting part of the previously sent flow**, meaning undoing an old decision to open up a different distribution path. Initially f=0, so the forward arc has residual c and the backward arc has residual 0.
 
-Ví dụ cạnh vật lý 1→2 có c=1. Sau khi gửi 1 đơn vị từ 1 tới 2, cung thuận 1→2 có dư 0 và cung ngược 2→1 có dư 1. Lúc này một đường tăng luồng có thể **đi 2→1 trên cung ngược** để hủy 1 đơn vị từng đi 1→2. Đây **không phải cạnh mới** trong input: nó đại diện cho khả năng hoàn tác luồng.
+For example, physical edge 1→2 has c=1. After sending 1 unit from 1 to 2, forward arc 1→2 has residual 0 and backward arc 2→1 has residual 1. An augmenting path can now **go 2→1 on the backward arc** to cancel the 1 unit that previously went 1→2. This is **not a new edge** in the input: it represents the ability to undo flow.
 
-**Nguyên tắc:** mọi lần tìm đường phải diễn ra trên **đồ thị dư hiện thời**, không phải chỉ trên cạnh gốc và cũng không chỉ những cạnh gốc còn capacity. Không có cung ngược, một lựa chọn sớm không tốt có thể làm thuật toán lầm tưởng đã hết đường tới t dù có thể sắp xếp lại luồng.
+**Rule:** every path search must run on the **current residual graph**, not only on original edges and not only on original edges with remaining capacity. Without backward arcs, a poor early choice can cause the algorithm to falsely believe no paths to t remain even though flow could be rearranged.
 
-## 3. Cách biểu diễn cung thuận và cung ngược
+## 3. How to Represent Forward and Backward Arcs
 
-Với mỗi cạnh vật lý InputEdge(u,v,c), tạo **hai đối tượng cung dư**:
+For each physical edge InputEdge(u,v,c), create **two residual arc objects**:
 
 ~~~text
 forward:  from=u, to=v, residual=c
@@ -60,146 +60,146 @@ forward.reverse = backward
 backward.reverse = forward
 ~~~
 
-Nếu đi qua một cung dư a theo chiều đang chọn và tăng lượng Δ, cập nhật:
+If we traverse a residual arc a in the chosen direction and augment by Δ, update:
 
 ~~~text
 a.residual -= Δ
 a.reverse.residual += Δ
 ~~~
 
-Nhờ con trỏ reverse trỏ **đúng đối tượng cung đối ứng**, thuật toán không nhầm khi input chứa:
+Thanks to the `reverse` pointer pointing to the **exact paired counterpart arc**, the algorithm makes no mistakes when the input contains:
 
-- **Cạnh song song:** nhiều cạnh u→v khác ID; mỗi cạnh có cặp cung dư riêng.
-- **Cạnh ngược chiều có thật:** input đồng thời có u→v và v→u; hai cạnh thật này vẫn có **hai cặp cung dư độc lập**, không được trộn cung ngược ảo của cạnh thứ nhất với cạnh thuận thật của cạnh thứ hai.
-- **Self-loop:** cạnh u→u có thể có trong input; nó không giúp tăng luồng s→t trên đường đơn, nhưng hai cung của riêng cạnh đó vẫn được ghép đối ứng. Chương trình Java giữ riêng hai đối tượng và dùng visited khi tìm đường để không tự đi vòng qua một đỉnh.
+- **Parallel edges:** multiple edges u→v with distinct IDs; each edge has its own residual arc pair.
+- **Opposing real edges:** input simultaneously has u→v and v→u; these two real edges still get **two independent residual pairs**, never mixing the virtual backward arc of the first edge with the real forward arc of the second edge.
+- **Self-loops:** edge u→u may appear in the input; it does not help increase s→t flow along a simple path, yet its two arcs are still paired properly. The Java program keeps the two objects separate and uses `visited` during path search so it never loops through the same vertex.
 
-Bảo đảm mỗi cung biết chính xác cung reverse của nó giúp phép cập nhật **O(1) mỗi cạnh trên đường**, bất kể thứ tự cạnh trong danh sách kề.
+Ensuring every arc knows its exact reverse partner makes each path-edge update **O(1)**, regardless of edge order in adjacency lists.
 
-## 4. Đường tăng luồng và lượng nghẽn cổ chai
+## 4. Augmenting Paths and Bottleneck Capacity
 
-Một **augmenting path P** là một đường từ s tới t trong đồ thị dư, trong đó tất cả cung trên đường có residual **dương**. Lượng có thể tăng mà không vi phạm capacity là:
+An **augmenting path P** is a path from s to t in the residual graph on which all arcs have **positive** residual. The amount that can be augmented without violating capacity is:
 
 ~~~text
-Δ = min(residual(e)) với e nằm trên P.
+Δ = min(residual(e)) for e on P.
 ~~~
 
-Giá trị Δ được gọi là **bottleneck** hoặc dung lượng cổ chai. Ta giảm residual của từng cung trong đường đi Δ và tăng residual của cung ngược tương ứng Δ. Kết quả là **giá trị luồng toàn mạng tăng đúng Δ**.
+The value Δ is called the **bottleneck** capacity. We decrease the residual of each arc on the path by Δ and increase the residual of its corresponding reverse arc by Δ. As a result, **the network's total flow value increases by exactly Δ**.
 
-Trong ví dụ 0→1→2→3 với các dung lượng 4,1,4, ta có Δ=min(4,1,4)=1. Sau lần tăng đó:
+In the example 0→1→2→3 with capacities 4,1,4, we get Δ=min(4,1,4)=1. After that augmentation:
 
 ~~~text
-Residual 0->1 giảm từ 4 xuống 3.
-Residual 1->2 giảm từ 1 xuống 0.
-Residual 2->3 giảm từ 4 xuống 3.
+Residual 0->1 decreases from 4 to 3.
+Residual 1->2 decreases from 1 to 0.
+Residual 2->3 decreases from 4 to 3.
 
-Các cung ngược 1->0, 2->1, 3->2 tăng thêm 1.
-Giá trị luồng tăng từ 0 lên 1.
+Reverse arcs 1->0, 2->1, 3->2 increase by 1.
+Flow value increases from 0 to 1.
 ~~~
 
-Bottleneck của đường đi quyết định số lượng tăng, không phải số cạnh trên đường. Một đường rất ngắn có thể bị nghẽn ở capacity nhỏ, và một đường nhiều cạnh có thể mang lượng lớn; **BFS chọn ít cạnh nhất**, chứ không nhất thiết chọn đường có bottleneck lớn nhất.
+The path's bottleneck determines the augmentation amount, not the number of edges on the path. A very short path may be pinched by a tiny capacity, while a path with many edges may carry a large amount; **BFS picks the fewest edges**, not necessarily the largest bottleneck.
 
-## 5. Thuật toán Ford–Fulkerson tổng quát
+## 5. The General Ford–Fulkerson Algorithm
 
-Pseudo-code:
+Pseudocode:
 
 ~~~text
-Khởi tạo f(e)=0 với mọi cạnh gốc e.
-Xây residual graph với forward residual=c và backward residual=0.
+Initialize f(e)=0 for every original edge e.
+Build residual graph with forward residual=c and backward residual=0.
 
 repeat:
-    P = tìm một đường s -> t chỉ dùng cung dư residual>0
-    nếu không có P: dừng
-    Δ = min residual của các cung trên P
-    với mỗi cung a thuộc P:
+    P = find an s -> t path using only residual arcs with residual>0
+    if no P exists: stop
+    Δ = min residual of the arcs on P
+    for each arc a in P:
         a.residual -= Δ
         a.reverse.residual += Δ
-    tổng giá trị luồng += Δ
+    total flow value += Δ
 
-Kết quả: giá trị luồng và đồ thị dư cuối.
+Result: flow value and final residual graph.
 ~~~
 
-Điểm mấu chốt: **Ford–Fulkerson không chỉ định cách chọn P**. Nó là một khung thuật toán (*method*). Ta có thể dùng DFS để tìm đường bất kỳ, BFS để tìm đường ngắn nhất theo số cạnh, hay một chiến lược hợp lệ khác. **Tính đúng khi phương pháp dừng vì không còn đường tăng** không phụ thuộc việc đã chọn đường nào, nhưng **số lần tăng và khả năng bảo đảm dừng** có thể phụ thuộc mạnh vào lựa chọn này và loại dung lượng.
+Key point: **Ford–Fulkerson does not specify how P is chosen**. It is an algorithmic *method*. We may use DFS to find an arbitrary path, BFS to find a shortest path by edge count, or another valid strategy. **Correctness upon termination when no augmenting path remains** does not depend on which paths were chosen, whereas **the number of augmentations and termination guarantees** can depend heavily on that choice and the capacity type.
 
-Không nhầm tên **Ford–Fulkerson** với **Edmonds–Karp**: Edmonds–Karp là biến thể cụ thể luôn chọn đường tăng bằng **BFS** trong đồ thị dư.
+Do not confuse the name **Ford–Fulkerson** with **Edmonds–Karp**: Edmonds–Karp is the specific variant that always chooses augmenting paths using **BFS** in the residual graph.
 
-## 6. Vì sao tăng theo đường vẫn giữ luồng hợp lệ?
+## 6. Why Does Path Augmentation Preserve Flow Validity?
 
-Xét một lần tăng Δ trên đường dư s→t. Với mỗi cạnh vật lý, ta có thể diễn giải cung thuận là **tăng f** và cung ngược là **giảm f**. Bởi Δ không vượt residual của bất kỳ cung nào, các giá trị mới vẫn nằm trong [0,c]:
+Consider one augmentation of Δ along a residual s→t path. For each physical edge, a forward arc corresponds to **increasing f** and a backward arc corresponds to **decreasing f**. Since Δ does not exceed the residual of any arc on the path, the new values stay within [0,c]:
 
-- Nếu đi trên cung thuận, Δ≤c−f nên f+Δ≤c.
-- Nếu đi trên cung ngược, Δ≤f nên f−Δ≥0.
+- If traversing a forward arc, Δ≤c−f so f+Δ≤c.
+- If traversing a backward arc, Δ≤f so f−Δ≥0.
 
-Tại mỗi đỉnh **nội bộ của đường**, đường nhận Δ qua một cung và đưa Δ ra qua cung tiếp theo. Dù những cung đó có thể là cung ngược của cạnh gốc, thay đổi **luồng ròng** tại đỉnh vẫn bằng 0. Vì vậy bảo toàn luồng không bị phá.
+At every **internal vertex of the path**, the path enters with Δ along one arc and exits with Δ along the next arc. Even though those arcs may be backward arcs of original edges, the change in **net flow** at the vertex is 0. Hence flow conservation is unbroken.
 
-Tại s, luồng ròng ra tăng Δ; tại t, luồng ròng vào tăng Δ. Do đó giá trị luồng tăng Δ dương. Khởi tạo f=0 hợp lệ; phép tăng giữ hợp lệ; suy ra **mọi trạng thái trong quá trình chạy đều là luồng khả thi**.
+At s, net outflow increases by Δ; at t, net inflow increases by Δ. Thus the flow value increases by a positive Δ. Initialization f=0 is valid; augmentation preserves validity; therefore **every state during execution is a feasible flow**.
 
-Đó là bất biến nền tảng dùng trong chứng minh thuật toán tìm luồng cực đại.
+This is the foundational invariant used in proving maximum-flow algorithms correct.
 
-## 7. Chạy ví dụ bằng DFS-first
+## 7. Tracing the Example with DFS-first
 
-Trên mạng bốn đỉnh ở mục 1, nếu adjacency giữ đúng thứ tự cạnh input và DFS duyệt theo thứ tự đó, các đường tăng được tìm như sau:
+On the four-vertex network in Section 1, if adjacency lists preserve input edge order and DFS explores in that order, the augmenting paths found are:
 
-| Lượt | Đường tăng DFS | Δ | Luồng tích lũy |
+| Step | DFS augmenting path | Δ | Cumulative flow |
 | ---: | --- | ---: | ---: |
 | 1 | 0→1→2→3 | 1 | 1 |
 | 2 | 0→1→3 | 3 | 4 |
 | 3 | 0→2→1→3 | 1 | 5 |
 | 4 | 0→2→3 | 3 | 8 |
 
-Lượt 1 đi qua cạnh hẹp 1→2 capacity 1, nên chỉ tăng được 1 dù các tuyến ngoài đều có capacity 4. Lượt 2 dùng 3 đơn vị còn lại của 0→1, nhưng cạnh 1→3 vẫn còn dư 1.
+Step 1 goes through the narrow edge 1→2 of capacity 1, augmenting by only 1 even though the outer routes all have capacity 4. Step 2 uses the remaining 3 units on 0→1, leaving residual 1 on edge 1→3.
 
-Lượt 3 dùng đường **0→2→1→3**, trong đó cung **2→1 là cung dư ngược** của cạnh gốc 1→2. Việc chuyển 1 đơn vị qua cung này **hủy luồng 1→2 trước đó**. Kết quả thực chất được điều chỉnh lại để dùng các tuyến 0→1→3 và 0→2→3 tối ưu.
+Step 3 uses path **0→2→1→3**, where arc **2→1 is the backward residual arc** of original edge 1→2. Shifting 1 unit across this arc **cancels the earlier 1→2 flow**. The net effect adjusts the flow to use the optimal routes 0→1→3 and 0→2→3.
 
-Lượt 4 đẩy nốt 3 đơn vị qua 0→2→3. Tổng cuối bằng **8**, nhưng phải trải qua **4 lần tăng**. Từ đây không còn đường dư từ s=0 tới t=3.
+Step 4 pushes the final 3 units along 0→2→3. The final total is **8**, yet it took **4 augmentations**. From here, no residual path remains from s=0 to t=3.
 
-**Lưu ý:** đường DFS đầu tiên phụ thuộc thứ tự adjacency; đổi thứ tự cạnh có thể tạo thứ tự tăng và số lượt khác. Mã không khẳng định “DFS luôn mất bốn lượt” trên mọi cách lưu cùng mạng.
+**Note:** the first DFS path depends on adjacency order; changing the edge order can yield a different augmentation sequence and step count. The code does not claim “DFS always takes four steps” under every representation of the same network.
 
-## 8. Cùng mạng, BFS chỉ cần hai lượt
+## 8. Same Network, BFS Takes Only Two Steps
 
-Nếu dùng **BFS** trên đồ thị dư, đường tăng trước tiên có ít cạnh nhất. Ở lượt đầu mạng có các đường dài 2 cạnh:
+If we use **BFS** on the residual graph, the augmenting path first found has the fewest edges. On the first step, the network has 2-edge paths:
 
 ~~~text
 0 -> 1 -> 3, bottleneck=4.
 0 -> 2 -> 3, bottleneck=4.
 ~~~
 
-BFS có thể chọn 0→1→3 trước, gửi 4; lượt kế chọn 0→2→3, gửi 4. Khi đó:
+BFS can pick 0→1→3 first, sending 4; next step it picks 0→2→3, sending 4. Then:
 
-| Lượt | Đường BFS | Δ | Luồng tích lũy |
+| Step | BFS path | Δ | Cumulative flow |
 | ---: | --- | ---: | ---: |
 | 1 | 0→1→3 | 4 | 4 |
 | 2 | 0→2→3 | 4 | 8 |
 
-Cả DFS và BFS **đều trả 8** và cùng chứng minh được lát cắt nhỏ nhất có capacity 8. Khác biệt là **số lần tăng** (DFS 4, BFS 2) và lượng tăng trên mỗi đường.
+Both DFS and BFS **return 8** and certify a minimum cut of capacity 8. The difference lies in the **number of augmentations** (DFS 4, BFS 2) and the increment per path.
 
-BFS chọn đường **ngắn nhất theo số cạnh**, không phải theo trọng số đường, tổng capacity, hay bottleneck. Đường có ít cạnh thường phù hợp để kiểm soát số lần tăng theo lý thuyết Edmonds–Karp, nhưng không có định lý nói BFS sẽ luôn có **số lần tăng ít nhất tuyệt đối** trong mọi mạng.
+BFS chooses a **shortest path by edge count**, not by path weight, total capacity, or bottleneck. Fewest-edge paths work well to bound the augmentation count under Edmonds–Karp theory, though there is no theorem claiming BFS always achieves the **strict minimum possible number of augmentations** on every network.
 
-## 9. Cạnh ngược là cơ chế hủy lựa chọn sai, không phải sai sót
+## 9. Backward Edges Are an Undo Mechanism, Not a Flaw
 
-Trong ví dụ, ban đầu cạnh gốc 1→2 có c=1, f=0. Sau lượt 1 (0→1→2→3):
+In the example, original edge 1→2 starts with c=1, f=0. After step 1 (0→1→2→3):
 
 ~~~text
-Trên cạnh gốc 1->2:
+On original edge 1->2:
     f = 1.
     forward residual(1->2) = 0.
     backward residual(2->1) = 1.
 ~~~
 
-Đến lượt 3, dùng cung 2→1 với Δ=1. Cập nhật:
+At step 3, arc 2→1 is used with Δ=1. Updates:
 
 ~~~text
 backward residual(2->1): 1 -> 0.
 forward residual(1->2):  0 -> 1.
-luồng gốc 1->2:          1 -> 0.
+original flow 1->2:      1 -> 0.
 ~~~
 
-Nếu không tạo cung 2→1 hoặc cấm tìm đường qua cung ấy, ta có thể không thấy cách **đổi phân phối luồng** hợp lệ để đạt giá trị tối ưu. Đây là tính năng thiết yếu của Ford–Fulkerson, không phải “đi ngược hướng mạng” trong thực tế.
+Without creating arc 2→1 or if searching through it were forbidden, we might fail to see a valid way to **reallocate flow** to reach the optimal value. This is an essential feature of Ford–Fulkerson, not “going against network direction” in physical reality.
 
-Với hai cạnh vật lý ngược chiều có thật, cần phân biệt: một cung dư 2→1 có thể là **cung thuận** của một cạnh gốc 2→1, hoặc **cung ngược** thuộc một cạnh gốc 1→2. Chỉ thao tác trên đúng cặp forward/reverse của từng cạnh gốc mới bảo toàn phép cập nhật.
+With two real opposing physical edges, keep them distinct: a residual arc 2→1 may be the **forward arc** of a real edge 2→1, or the **backward arc** belonging to a real edge 1→2. Only operating on the right forward/reverse pair of each original edge preserves update integrity.
 
-## 10. Một họ ví dụ: chọn đường cực tệ có thể cần 2K lượt
+## 10. A Family of Examples: Bad Path Choice Can Take 2K Steps
 
-Xét mạng có bốn đỉnh s,a,b,t, các cạnh:
+Consider a network with four vertices s,a,b,t and edges:
 
 ~~~text
 s -> a: K
@@ -208,163 +208,163 @@ a -> t: K
 b -> t: K
 a -> b: 1
 
-K là số nguyên dương.
+K is a positive integer.
 ~~~
 
-Hai đường ngắn s→a→t và s→b→t mỗi đường mang được K. Chọn chúng có thể hoàn tất chỉ trong **2 lần tăng**, cho tổng 2K.
+The two short paths s→a→t and s→b→t each carry K. Picking them finishes in just **2 augmentations**, for a total of 2K.
 
-Nhưng **một chiến lược chọn đường hợp lệ mà rất tệ** có thể làm:
+Yet **a valid but terrible path-selection strategy** could do:
 
 ~~~text
-Lượt lẻ:  s -> a -> b -> t, Δ=1.
-Lượt chẵn: s -> b -> a -> t, Δ=1,
-           dùng cung dư ngược b->a của cạnh gốc a->b.
+Odd step:  s -> a -> b -> t, Δ=1.
+Even step: s -> b -> a -> t, Δ=1,
+           using backward residual arc b->a of original edge a->b.
 
-Lặp lại cặp lượt này K lần.
-Tổng số lần tăng = 2K.
-Giá trị luồng cuối = 2K.
+Repeat this pair of steps K times.
+Total augmentations = 2K.
+Final flow value = 2K.
 ~~~
 
-Sau mỗi cặp lượt, luồng đi qua a→b được hủy về 0, trong khi capacity trên bốn cạnh ngoài giảm mỗi cạnh đúng 1. Vì vậy cùng lựa chọn zigzag có thể được lặp lại K lần. Với K=1.000.000, chiến lược tệ tạo **2.000.000 lần tăng**, dù có nghiệm hai đường rất đơn giản.
+After each pair of steps, flow across a→b is canceled back to 0, while the capacities on the four outer edges each decrease by 1. Thus the same zigzag choice can repeat K times. For K=1,000,000, the bad strategy creates **2,000,000 augmentations**, despite a trivial two-path solution.
 
-**Đây là ví dụ về quyền tự chọn đường của Ford–Fulkerson**, không phải khẳng định một DFS cụ thể nào với mọi thứ tự kề sẽ tự sinh đúng chuỗi tệ này. Nó giải thích vì sao không thể chỉ nhìn n,m và kết luận phiên bản chọn đường tùy ý chạy thời gian đa thức theo độ dài input.
+**This illustrates Ford–Fulkerson's freedom in path choice**, not a claim that a specific DFS under every adjacency order will automatically produce this exact worst-case sequence. It explains why looking only at n,m does not allow concluding that an arbitrary-path version runs in polynomial time in input length.
 
-## 11. Cài DFS tìm đường: đơn giản nhưng thứ tự cạnh quan trọng
+## 11. Implementing DFS Path Search: Simple, Yet Edge Order Matters
 
-Một biến thể chọn đường là duyệt sâu **DFS** trên đồ thị dư, chỉ qua cung có residual>0. Khi thăm một đỉnh v:
+One path-selection variant is depth-first search **DFS** on the residual graph, traversing only arcs with residual>0. When visiting vertex v:
 
 ~~~text
 visited[v] = true
-for mỗi cung dư a: v -> w theo thứ tự adjacency:
-    nếu a.residual <= 0 hoặc visited[w]: bỏ qua
-    ghi parentArc[w] = a
-    đi sâu vào w
-    nếu tìm thấy sink: dừng và truy vết
+for each residual arc a: v -> w in adjacency order:
+    if a.residual <= 0 or visited[w]: skip
+    record parentArc[w] = a
+    recurse into w
+    if sink found: stop and trace back
 ~~~
 
-DFS thường dễ cài đặt; tuy nhiên lựa chọn tìm được phụ thuộc cách sắp thứ tự cung, gồm cả cung ngược được thêm trong quá trình tạo mạng. Chỉ số đỉnh nhỏ hơn **không nhất thiết** được xét trước trừ khi người viết cố ý sắp adjacency.
+DFS is easy to implement; however, the chosen path depends on arc ordering, including reverse arcs inserted during network construction. Smaller vertex indices are **not necessarily** visited first unless the author deliberately sorts adjacency lists.
 
-Mã Java dùng **DFS lặp bằng stack và nextNeighbor[v]** để mô phỏng đường DFS đệ quy, tránh StackOverflowError ở mạng có đường đi dài. Mỗi lần tìm đường tạo mảng visited **mới**. Không được giữ visited cũ sau một lần tăng vì cung dư thay đổi, và trước đó một đỉnh không vào được từ s có thể trở thành vào được sau điều chỉnh luồng.
+The Java code uses **iterative DFS with a stack and nextNeighbor[v]** to simulate recursive DFS, avoiding `StackOverflowError` on networks with long paths. Each path search creates a **fresh** `visited` array. You must not reuse an old `visited` array across augmentations because residual capacities change, and a vertex previously unreachable from s can become reachable after flow adjustments.
 
-Tìm đường DFS hết mọi khả năng mà không tới t có nghĩa **không còn đường tăng** trong residual graph hiện tại. Khi đó không chạy lại với cùng trạng thái mà hy vọng “lần sau may mắn hơn”: đã tới điều kiện dừng tối ưu.
+Exhausting all DFS possibilities without reaching t means **no augmenting path remains** in the current residual graph. Do not rerun from the same state hoping to “get lucky next time”: the optimality stopping condition has been reached.
 
-## 12. Edmonds–Karp: BFS tìm đường ngắn nhất theo số cạnh
+## 12. Edmonds–Karp: BFS Finds Shortest Paths by Edge Count
 
-Thay DFS bằng **BFS** trên đồ thị dư. Khởi tạo queue với s, đánh dấu visited[s], sau đó mở rộng các cung dư có residual dương. Khi lần đầu gặp t, parentArc cho phép dựng một đường tăng ít cạnh nhất.
+Replace DFS with **BFS** on the residual graph. Initialize the queue with s, mark visited[s], then expand residual arcs with positive residual. When t is first encountered, `parentArc` reconstructs an augmenting path with the fewest edges.
 
-Điều này mang lại một bảo đảm hiệu năng mạnh: số cạnh trên đường tăng được chọn bởi BFS **không giảm** theo các lần tăng. Sau một cạnh dư bị nghẽn và được sử dụng lại theo hướng tương tự trong một đường tăng sau đó, độ dài đường từ s đến đầu cạnh đó phải tăng đủ để không lặp hiện tượng quá nhiều lần.
+This provides a strong performance guarantee: the edge count on the augmenting path chosen by BFS is **non-decreasing** over augmentations. After a residual arc saturates and is later reused in the same direction on a subsequent augmenting path, the path length from s to that arc's tail must increase enough that this event cannot repeat too often.
 
-Phân tích chuẩn cho thấy **mỗi cung dư chỉ có thể là cạnh nghẽn với số lần O(V)** theo nghĩa thích hợp, nên tổng số lượt tăng là **O(VE)**, với V=n và E=m là số đỉnh/cạnh gốc. Mỗi lần tìm đường BFS trên danh sách kề tốn O(V+E) và trên mạng có các đỉnh hữu ích liên thông được phân tích bằng O(E) theo quy ước chuẩn; hệ quả quen thuộc là **Edmonds–Karp O(VE²) thời gian**, không phụ thuộc giá trị số của các capacity.
+Standard analysis shows **each residual arc can be critical only O(V) times** in the appropriate sense, so the total number of augmentations is **O(VE)**, where V=n and E=m are the numbers of vertices and original edges. Each BFS over adjacency lists takes O(V+E), analyzed as O(E) on the useful connected portion under standard conventions; the well-known consequence is **Edmonds–Karp O(VE²) time**, independent of the numerical magnitudes of capacities.
 
-Đây là biến thể có **bảo đảm đa thức** dù dung lượng rất lớn hoặc là số thực hợp lệ trong mô hình số học chính xác. Mã Java dùng long, nên không xử lý trực tiếp số thực và chủ động kiểm soát tràn số.
+This variant has a **polynomial guarantee** even when capacities are huge or are valid real numbers under exact arithmetic. The Java code uses `long`, so it does not handle reals directly and actively checks for overflow.
 
-## 13. Phân tích DFS Ford–Fulkerson với dung lượng nguyên
+## 13. Analyzing DFS Ford–Fulkerson with Integer Capacities
 
-Giả sử mọi dung lượng là **số nguyên không âm** và bắt đầu từ luồng nguyên 0. Sau mỗi lần tăng, tất cả residual vẫn nguyên, bottleneck Δ là một **số nguyên dương** nên ít nhất bằng 1.
+Suppose all capacities are **nonnegative integers** and we start from integral 0 flow. After every augmentation, all residuals remain integral, so bottleneck Δ is a **positive integer** and thus at least 1.
 
-Nếu giá trị luồng cực đại là F (số nguyên), tổng số lượt tăng **không vượt F** vì mỗi lượt tăng giá trị luồng ít nhất 1. Nếu mỗi lần tìm đường và cập nhật tốn O(V+E), ta có cận:
+If the maximum flow value is F (an integer), the total number of augmentations **cannot exceed F** because each step increases the flow value by at least 1. If each path search and update takes O(V+E), we get the bound:
 
 ~~~text
-Ford–Fulkerson chọn đường tùy ý với capacity nguyên:
-  số lượt tăng <= F.
-  thời gian O((V+E) * F).
+Arbitrary-path Ford–Fulkerson with integer capacities:
+  augmentations <= F.
+  time O((V+E) * F).
 
-Khi chỉ xét phần mạng liên thông hữu ích thường viết O(E*F).
+When considering only the useful connected component, often written O(E*F).
 ~~~
 
-Cận này là **giả đa thức (pseudo-polynomial)**: F có thể rất lớn trong khi số bit biểu diễn F chỉ tăng theo log F. Ví dụ K=1.000.000 có thể được ghi bằng rất ít chữ số, nhưng chiến lược zigzag nêu ở trên cần O(K) lần tăng.
+This bound is **pseudo-polynomial**: F can be enormous while the bit length representing F grows only as log F. For example, K=1,000,000 can be written in very few digits, yet the zigzag strategy above takes O(K) augmentations.
 
-Nếu mọi capacity là số hữu tỉ, có thể nhân với mẫu số chung để phân tích dạng nguyên, nhưng mẫu số chung có thể cực lớn so với độ dài input. Với capacity **vô tỉ**, Ford–Fulkerson chọn đường tùy ý có thể có những chuỗi tăng **không kết thúc** (nontermination) trong mô hình số học thực; do đó không thể chứng minh dừng chỉ bằng lập luận “đường tăng luôn dương”. Edmonds–Karp khắc phục vấn đề **chọn đường** bằng bảo đảm số lần tăng đa thức.
+If all capacities are rational, one can multiply by a common denominator to analyze in integer form, though that common denominator may be huge relative to input size. With **irrational** capacities, arbitrary-path Ford–Fulkerson can have **nonterminating** augmentation sequences in exact real arithmetic; hence termination cannot be proved merely by “augmenting paths are always positive.” Edmonds–Karp fixes the **path-choice** issue with a polynomial augmentation bound.
 
-## 14. Vì sao không thể tính đúng bằng cách cấm các cung ngược?
+## 14. Why Can't We Compute Correctly by Forbidding Backward Arcs?
 
-Xét lại ví dụ 0→1→2→3 được chọn ban đầu. Nếu chỉ duyệt **các cạnh gốc còn dư theo hướng thuận**, sau một số lựa chọn sai, phần luồng đang ở cạnh 1→2 không được phép hoàn tác, và những đường bổ sung cần điều chỉnh phân phối có thể bị khóa.
+Revisit the earlier choice 0→1→2→3. If we only traverse **original forward edges with remaining capacity**, after some poor choices, the flow sitting on edge 1→2 cannot be undone, and compensating paths needed to redistribute flow may be blocked.
 
-Mô hình residual được xây dựng nhằm giữ **tất cả biến đổi cục bộ vẫn tạo một luồng hợp lệ**. Bất kỳ đường dư nào (kể cả cung ngược) đều chuyển từ một luồng khả thi sang một luồng khả thi có giá trị lớn hơn. Bỏ những cung ngược tương đương loại bỏ một số biến đổi hợp lệ, nên cách dừng “không có đường thuận” **không tương đương** điều kiện tối ưu của Ford–Fulkerson.
+The residual model is designed to capture **all local modifications that still yield a valid flow**. Any residual path (including backward arcs) transforms a feasible flow into another feasible flow of strictly larger value. Dropping backward arcs amounts to discarding valid transitions, so stopping when “no forward path exists” is **not equivalent** to Ford–Fulkerson optimality.
 
-Nếu muốn chứng minh đã tối ưu, phải xác nhận **không còn đường s→t trong đồ thị dư đầy đủ** — cả cung thuận dư lẫn cung ngược dư.
+To prove optimality, you must confirm **no s→t path remains in the full residual graph** — both forward residual arcs and backward residual arcs.
 
-## 15. Định lý max-flow/min-cut và chứng chỉ kết quả
+## 15. Max-Flow/Min-Cut Theorem and Result Certificate
 
-Một **lát cắt s–t (s–t cut)** là phân hoạch V thành S và T=V\S sao cho s thuộc S và t thuộc T. **Dung lượng lát cắt**:
+An **s–t cut** partitions V into S and T=V\S such that s∈S and t∈T. **Cut capacity**:
 
 ~~~text
 capacity(S,T) = Σ capacity(u,v),
-                  với u thuộc S, v thuộc T.
+                  with u in S, v in T.
 ~~~
 
-Chỉ tính **các cạnh gốc có hướng đi từ S sang T**; không cộng cạnh đi T→S khi tính capacity của lát cắt có hướng. Mọi luồng khả thi luôn có giá trị **không vượt capacity(S,T)** cho mọi lát cắt, vì luồng ròng qua cắt bằng tổng dòng S→T trừ dòng T→S.
+Count only **directed original edges going from S to T**; do not add edges going T→S when computing directed cut capacity. Every feasible flow has value **at most capacity(S,T)** for every cut, because net flow across the cut equals total S→T flow minus T→S flow.
 
-Sau khi thuật toán dừng, lấy S là tập đỉnh vẫn **đi tới được từ s qua các cung dư có residual dương**. Vì không còn đường dư s→t, t không thuộc S. Mọi cung dư đi ra khỏi S đều đã có residual bằng 0.
+After the algorithm terminates, let S be the set of vertices still **reachable from s via residual arcs with positive residual**. Since no residual s→t path remains, t is not in S. Every residual arc leaving S must have residual 0.
 
-Với mỗi cạnh gốc u→v đi từ S sang T, residual thuận bằng 0 nên luồng trên cạnh đã **bão hòa: f=c**. Với mỗi cạnh gốc đi từ T về S, residual ngược đi từ S về T bằng 0 nên luồng trên cạnh gốc phải bằng **0**. Bởi vậy luồng ròng qua lát cắt bằng đúng tổng capacity của các cạnh S→T:
+For each original edge u→v from S to T, its forward residual is 0, so flow on that edge is **saturated: f=c**. For each original edge from T back to S, its backward residual going from S to T is 0, so flow on the original edge must be **0**. Therefore the net flow across the cut equals the exact sum of capacities of S→T edges:
 
 ~~~text
 value(flow) = capacity(S,T).
 ~~~
 
-Ta vừa có một luồng khả thi đạt **cận trên của mọi luồng khả thi**, nên đó là **luồng cực đại**; lát cắt là **lát cắt nhỏ nhất**. Đây là nội dung cốt lõi của định lý **max-flow/min-cut** và giải thích vì sao điều kiện dừng **không có đường tăng** là chính xác.
+We now have a feasible flow achieving the **upper bound over all feasible flows**, so it is a **maximum flow**; and the cut is a **minimum cut**. This is the core of the **max-flow/min-cut** theorem and explains why the stopping condition **no augmenting path remains** is exact.
 
-## 16. Trích lát cắt sau khi chạy
+## 16. Extracting the Cut After Running
 
-Sau khi tìm được luồng cực đại:
+After finding the maximum flow:
 
-1. Từ s, BFS/DFS theo **những cung dư có residual>0**.
-2. Ghi tập S gồm tất cả đỉnh reachable.
-3. Đảm bảo t không thuộc S.
-4. Duyệt **danh sách cạnh vật lý đầu vào**; nếu cạnh u→v có u∈S, v∉S thì cộng capacity của nó.
-5. Kiểm tra tổng capacity vừa tính bằng giá trị maxFlow.
+1. From s, run BFS/DFS along **residual arcs with residual>0**.
+2. Record the set S of all reachable vertices.
+3. Ensure t is not in S.
+4. Scan the **input physical edge list**; if edge u→v has u∈S, v∉S, add its capacity.
+5. Verify the computed cut capacity equals `maxFlow`.
 
-Trên mạng ví dụ, sau khi đạt flow=8, cả 0→1 lẫn 0→2 đều bão hòa, nên chỉ có nguồn 0 reachable từ 0 trên đồ thị dư:
+In the example network, after reaching flow=8, both 0→1 and 0→2 are saturated, so only source 0 is reachable from 0 in the residual graph:
 
 ~~~text
 S = {0}, T = {1,2,3}.
 
-Các cạnh của lát cắt đi S -> T:
+Cut edges going S -> T:
 0 -> 1, capacity 4.
 0 -> 2, capacity 4.
 
 capacity(S,T) = 4+4=8=maxFlow.
 ~~~
 
-Việc kiểm tra cả maxFlow và cutCapacity tạo một **chứng chỉ tối ưu** độc lập tương đối với thứ tự đường tăng, và chương trình in chúng cùng tập đỉnh phía nguồn.
+Checking both `maxFlow` and `cutCapacity` yields an **optimality certificate** independent of augmenting-path order, and the program prints them along with the source-side vertex set.
 
-## 17. Một lưu ý về cạnh song song, cạnh hai chiều và self-loop
+## 17. Notes on Parallel Edges, Bidirectional Edges, and Self-Loops
 
-Dù ví dụ chính chỉ có năm cạnh khác đầu mút, một triển khai tổng quát cần bảo toàn **từng cạnh vật lý**:
+Although the main example has only five edges with distinct endpoints, a general implementation must preserve **each physical edge**:
 
-- **Cạnh song song u→v:** phải cộng đúng từng capacity khi tính lát cắt; mỗi cạnh có cặp residual riêng.
-- **Có hai cạnh vật lý u→v và v→u:** không được dùng một cung ngược giả đại diện luôn cho cạnh ngược có thật; mỗi cạnh có thể đồng thời có luồng riêng theo hướng của nó.
-- **Khuyên u→u:** không đi qua từ S tới T vì hai đầu luôn cùng một phía, nên không đóng góp dung lượng lát cắt. Với tìm đường không lặp đỉnh, khuyên không tạo đường tăng s→t hữu ích.
-- **Cạnh capacity=0:** giữ trong danh sách input là được, nhưng tìm đường phải bỏ qua cung có residual≤0.
-- **Nguồn hoặc đích có thể nằm giữa các cạnh khác:** định nghĩa luồng ròng vẫn đúng; không cần cấm cạnh vào s hoặc ra t. Phương pháp đường tăng trên residual vẫn có hiệu lực.
+- **Parallel edges u→v:** each capacity must be summed properly when computing the cut; each edge gets its own residual pair.
+- **Both physical edges u→v and v→u:** never let a virtual backward arc double as a real opposing edge; each edge can simultaneously carry its own flow in its own direction.
+- **Self-loop u→u:** never crosses from S to T because both endpoints are always on the same side, so it contributes no cut capacity. With simple-path search, a self-loop creates no useful s→t augmenting path.
+- **Capacity=0 edge:** keeping it in the input list is fine, but path search must skip arcs with residual≤0.
+- **Source or sink with edges entering s or leaving t:** the net flow definition still holds; no need to ban edges into s or out of t. Augmenting paths on the residual graph remain valid.
 
-Khi dựng Graph, mã Java dùng hai đối tượng Arc ghép với nhau bằng con trỏ reverse, xử lý các trường hợp trên mà không phụ thuộc việc đầu mút có trùng nhau hay không.
+When building the graph, the Java code pairs two Arc objects via `reverse` pointers, handling all these cases regardless of whether endpoints coincide.
 
-## 18. Lỗi tràn số và chi phí lưu mọi đường tăng
+## 18. Integer Overflow and the Cost of Storing All Augmenting Paths
 
-Java dùng **long** làm dung lượng, vì tổng luồng có thể lớn hơn giới hạn int. Mỗi lần cập nhật, mã dùng Math.addExact cho tổng luồng và dung lượng dư tăng thêm. Nếu tổng vượt giới hạn long, chương trình ném ArithmeticException thay vì tự bọc số âm thành một kết quả có vẻ hợp lệ. Với dữ liệu có bound rất lớn, cần đảm bảo tổng tối đa có thể biểu diễn được, hoặc dùng BigInteger với triển khai riêng.
+Java uses **`long`** for capacities, because total flow can exceed the `int` limit. On every update, the code uses `Math.addExact` for total flow and increasing residual capacity. If a sum exceeds the `long` limit, the program throws `ArithmeticException` instead of silently wrapping to a negative number that looks valid. For data with huge bounds, ensure the maximum total fits, or use `BigInteger` in a dedicated implementation.
 
-Mã lưu cả **danh sách Step** của mọi đường tăng để phục vụ giảng giải và in kết quả. Chi phí ghi trace có thể tới O(A·V), với A là số lần tăng, vì mỗi đường có tối đa V đỉnh. Đây là **chi phí tùy chọn của demo**, không phải phần bắt buộc của Ford–Fulkerson hay Edmonds–Karp. Trong hệ thống lớn, chỉ giữ giá trị luồng cuối và chứng chỉ lát cắt, hoặc ghi log có giới hạn, để tránh sử dụng quá nhiều bộ nhớ.
+The code stores the full **`List<Step>`** of all augmenting paths for pedagogical explanation and printing. Recording the trace can cost up to O(A·V), where A is the number of augmentations, since each path has up to V vertices. This is an **optional demo cost**, not a mandatory part of Ford–Fulkerson or Edmonds–Karp. In large-scale systems, keep only the final flow value and cut certificate, or bound logging, to avoid excessive memory usage.
 
-Một Network sau khi gọi solve đã bị **thay đổi trạng thái residual**. Để so sánh hai chiến lược độc lập, phải **tạo hai Network mới từ cùng danh sách cạnh gốc**. Mã minh họa làm đúng điều này qua hàm build; gọi hai lần solve trên cùng một instance đã được dùng để tìm max flow không phải hai thí nghiệm cùng điểm xuất phát.
+A `Network` instance after calling `solve` has **mutated residual state**. To compare two strategies independently, you must **construct two fresh `Network` instances from the same original edge list**. The demo code does this via `build`; calling `solve` twice on an already-used instance does not run two experiments from the same starting point.
 
-## 19. Java 17+: thực hiện cả DFS-first và Edmonds–Karp
+## 19. Java 17+: Implementing Both DFS-first and Edmonds–Karp
 
-Tệp **FordFulkersonPathChoice.java** cung cấp:
+File **FordFulkersonPathChoice.java** provides:
 
-- InputEdge(from,to,capacity): một cạnh vật lý có hướng.
-- Network.addEdge: tạo cung residual thuận và ngược, liên kết chúng trực tiếp.
-- Network.solve(s,t,Choice.DFS_FIRST): chọn đường tăng bằng DFS lặp với con trỏ cạnh kề, dễ bị ảnh hưởng thứ tự cung.
-- Network.solve(s,t,Choice.BFS_SHORTEST): chọn đường ngắn nhất theo **số cạnh residual** bằng BFS — biến thể Edmonds–Karp.
-- Step(vertices,increase): đường tăng và bottleneck từng lần.
-- Result(maxFlow,minCut,sourceSide,steps): giá trị luồng cực đại, dung lượng lát cắt, phía nguồn và trace.
-- enumerateMinCut: oracle duyệt mọi phân hoạch s–t trên đồ thị nhỏ, không dùng cùng thuật toán đường tăng.
-- verify: nhiều capacity assignments vét cạn, đồ thị có hướng ngẫu nhiên có seed, capacity lớn và các input lỗi.
+- `InputEdge(from,to,capacity)`: a directed physical edge.
+- `Network.addEdge`: creates forward and backward residual arcs, linking them directly.
+- `Network.solve(s,t,Choice.DFS_FIRST)`: selects augmenting paths via iterative DFS with adjacency pointers, sensitive to arc order.
+- `Network.solve(s,t,Choice.BFS_SHORTEST)`: selects shortest paths by **residual edge count** via BFS — the Edmonds–Karp variant.
+- `Step(vertices,increase)`: augmenting path and bottleneck per step.
+- `Result(maxFlow,minCut,sourceSide,steps)`: max flow value, cut capacity, source side, and trace.
+- `enumerateMinCut`: brute-force oracle over all s–t partitions on small graphs, independent of augmenting-path algorithms.
+- `verify`: exhaustive capacity assignments, seeded random directed graphs, large capacities, and invalid inputs.
 
-**Hợp đồng:** mạng có n≥2 đỉnh đánh số 0..n−1, s≠t, capacity kiểu long **không âm**, cạnh song song/cạnh ngược chiều/self-loop được phép. Với mạng không có đường từ s tới t, đáp án flow=0. Gọi solve trên **một Network mới** cho mỗi thí nghiệm; phương thức này thay đổi residual tại chỗ. Không dùng dung lượng âm để mô phỏng cung ngược; cung ngược có residual dương được tạo **động bởi thuật toán** khi luồng đã đi qua cạnh gốc.
+**Contract:** network has n≥2 vertices numbered 0..n−1, s≠t, nonnegative `long` capacities, and parallel/opposing/self-loop edges are allowed. For networks with no path from s to t, the answer is flow=0. Call `solve` on a **fresh `Network`** for each experiment; this method mutates residuals in-place. Do not use negative capacities to simulate backward arcs; backward arcs acquire positive residual **dynamically during the algorithm** once flow passes through an original edge.
 
-DFS dùng stack lặp, không đệ quy; BFS dùng ArrayDeque. Mã hiện thực yêu cầu được gọi với Choice hợp lệ, từ chối source==sink và chỉ số đỉnh sai. Trên mạng lớn, nếu cần tốc độ vượt Edmonds–Karp, xem thêm thuật toán Dinic với **level graph và blocking flow**; đó là thuật toán khác, không phải chỉ thay DFS bằng BFS trong một lần.
+DFS uses an iterative stack rather than recursion; BFS uses `ArrayDeque`. The implementation requires a valid `Choice`, rejecting `source==sink` and out-of-range vertex indices. On large networks needing speed beyond Edmonds–Karp, explore Dinic's algorithm with **level graphs and blocking flows**; that is a distinct algorithm, not just swapping DFS for BFS once.
 
 ~~~java
 import java.util.ArrayDeque;
@@ -675,14 +675,14 @@ public final class FordFulkersonPathChoice {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac FordFulkersonPathChoice.java
 java FordFulkersonPathChoice
 ~~~
 
-**Stdout chính xác của chương trình Java khi chạy độc lập:**
+**Exact stdout of the standalone Java program:**
 
 ~~~text
 DFS-first maxFlow=8, minCut=8, augmentations=4
@@ -701,101 +701,99 @@ Large capacities, loops, parallel edges: PASS
 Invalid-input checks: PASS
 ~~~
 
-Đối chiếu dòng log: DFS-first dùng bốn đường có Δ=1,3,1,3; BFS-shortest dùng hai đường có Δ=4,4. Cả hai trả maxFlow=8 và minCut=8. Đường 0→2→1→3 của DFS dùng **cung ngược residual** 2→1 để hủy bớt luồng đã gửi qua cạnh gốc 1→2.
+Checking the log lines: DFS-first uses four paths with Δ=1,3,1,3; BFS-shortest uses two paths with Δ=4,4. Both return maxFlow=8 and minCut=8. DFS path 0→2→1→3 uses **backward residual arc** 2→1 to cancel flow previously sent across original edge 1→2.
 
-## 20. Bộ kiểm thử vét cạn 729 cấu hình
+## 20. Exhaustive Test Suite of 729 Configurations
 
-Để tránh chỉ kiểm tra một ví dụ, mã thử một họ mạng có bốn đỉnh s=0, a=1, b=2, t=3 và sáu loại cạnh có hướng:
+To avoid testing only a single example, the code tests a network family with four vertices s=0, a=1, b=2, t=3 and six directed edge types:
 
 ~~~text
 0->1, 1->3, 0->2, 2->3, 1->2, 2->1.
 ~~~
 
-Mỗi cạnh trong sáu loại có capacity thuộc {0,1,2}. Tổng số cách gán capacity:
+Each of the six edges takes capacity in {0,1,2}. Total number of capacity assignments:
 
 ~~~text
-3^6 = 729 mạng.
+3^6 = 729 networks.
 ~~~
 
-Mỗi mạng được giải bằng **hai chiến lược trên hai bản Network riêng**, sau đó so với oracle duyệt **tất cả tập đỉnh S chứa s nhưng không chứa t**, tính tổng capacity của các cạnh đi từ S sang phần còn lại. Tập cắt có capacity nhỏ nhất chính là cận trên lý thuyết và theo định lý max-flow/min-cut cũng là max flow.
+Each network is solved by **both strategies on two separate Network instances**, then compared against an oracle that iterates over **every vertex set S containing s and excluding t**, summing capacities of edges going from S to the complement. The cut with smallest capacity is the theoretical upper bound and by the max-flow/min-cut theorem equals max flow.
 
-Bộ thử xác nhận ba đẳng thức độc lập:
+The suite verifies three independent equalities:
 
 ~~~text
 DFS.maxFlow == BFS.maxFlow == minCutOracle.
 result.minCut == minCutOracle.
-Tổng tất cả bottleneck trong trace == maxFlow.
+Sum of all bottlenecks in trace == maxFlow.
 ~~~
 
-Bộ gán bao phủ trường hợp không có đường, capacity bằng 0, nhiều đường cạnh tranh, cặp cạnh ngược hướng thật và những tình huống mà thứ tự tăng có thể khác.
+The assignments cover disconnected cases, capacity 0, competing paths, opposing real edge pairs, and cases where augmentation orders differ.
 
-## 21. Bộ thử seeded 1.200 mạng và các biên
+## 21. Seeded Test Suite of 1,200 Networks and Boundary Checks
 
-Mã sử dụng Random với seed 3302026, mỗi n từ **2 tới 7** sinh **200 mạng**, tổng 6×200=1.200 mạng. Mỗi mạng có số cạnh ngẫu nhiên trong [0,2n+3], hai đầu ngẫu nhiên độc lập và capacity nguyên từ 0 tới 12. Nhờ chọn hai đầu độc lập, dữ liệu có thể chứa **self-loop, cạnh song song, cạnh đối hướng**, cạnh capacity 0 hoặc nhiều thành phần không nối tới t.
+The code uses `Random` with seed 3302026, generating **200 networks** for each n from **2 to 7**, totaling 6×200=1,200 networks. Each network has a random edge count in [0,2n+3], independently sampled endpoints, and integer capacities from 0 to 12. Thanks to independent endpoint sampling, the data can include **self-loops, parallel edges, opposing edges**, capacity-0 edges, or multiple components not connected to t.
 
-Với từng mạng, chương trình chạy DFS/BFS và đối chiếu với oracle duyệt lát cắt, xác minh chứng chỉ minCut của cả hai. Ngoài ra có một mạng capacity **1.000.000.000** trên mỗi nhánh, cho tổng luồng 2.000.000.000, nhằm xác nhận code không mặc định dung lượng nhỏ hoặc giới hạn bước tăng theo một giá trị cố định.
+For each network, the program runs DFS/BFS, checks against the cut-enumeration oracle, and verifies both minCut certificates. There is also a network with capacity **1,000,000,000** per branch, yielding total flow 2,000,000,000, confirming the code does not assume small capacities or cap step sizes at an arbitrary constant.
 
-Những input bị từ chối trong bộ test gồm n<2, đầu cạnh âm/ngoài phạm vi, capacity âm, chọn s=t, và Choice null. Đây là quyết định của API demo, không phải ràng buộc định nghĩa toán học của mọi phát biểu bài max flow.
+Inputs rejected in the test suite include n<2, negative/out-of-range endpoints, negative capacities, s=t, and null `Choice`. These are demo API decisions, not mathematical restrictions of every max-flow problem formulation.
 
-**Tổng số mạng đối chiếu oracle là 729+1.200=1.929**, chưa tính ví dụ tay và một số ca biên. Kết quả PASS trên miền thử không thay thế chứng minh tổng quát nhưng giúp bắt các lỗi reverse arc, visited, tìm đường và cộng capacity lát cắt.
+**The total number of networks cross-checked against the oracle is 729+1,200=1,929**, not counting manual examples and edge-case tests. PASS on this test domain does not replace a general proof, but helps catch bugs in reverse arcs, visited handling, path search, and cut-capacity summation.
 
-## 22. So sánh Ford–Fulkerson và các biến thể
+## 22. Comparison of Ford–Fulkerson and Variants
 
-| Phương án | Đường tăng chọn thế nào? | Bảo đảm và lưu ý |
+| Approach | How Augmenting Path Is Chosen | Guarantees and Notes |
 | --- | --- | --- |
-| Ford–Fulkerson tổng quát | Bất kỳ đường dư s→t hợp lệ | Đúng nếu dừng khi hết đường; có thể rất chậm hoặc không dừng với capacity vô tỉ và lựa chọn tệ |
-| DFS-first | Một đường do DFS tìm được | Dễ cài; phụ thuộc thứ tự adjacency, cận giả đa thức với dung lượng nguyên |
-| Edmonds–Karp | BFS, ít **cung dư** nhất | Bảo đảm O(VE²) theo phân tích chuẩn, không phụ thuộc trị số capacity |
-| Dinic | BFS xây level graph rồi xử lý blocking flow | Phương pháp mạnh hơn cho nhiều lớp bài, không đồng nhất với một lần BFS lấy một đường |
-| Push–relabel | Duy trì preflow và đẩy theo local residual | Khác họ đường tăng trực tiếp, hữu ích cho max flow lớn |
+| General Ford–Fulkerson | Any valid residual s→t path | Correct when stopping with no path; can be very slow or nonterminating with irrational capacities and poor choices |
+| DFS-first | A path found by DFS | Easy to implement; depends on adjacency order, pseudo-polynomial bound for integer capacities |
+| Edmonds–Karp | BFS, fewest **residual arcs** | Guarantees O(VE²) under standard analysis, independent of capacity values |
+| Dinic | BFS builds level graph, then blocking flow | Stronger method for many problem classes; not identical to one BFS per single path |
+| Push–relabel | Maintains preflow and pushes along local residual | Outside the direct augmenting-path family; useful for large max flows |
 
-Nếu một bài yêu cầu **giải thích nguyên lý** hoặc xử lý mạng nhỏ, DFS Ford–Fulkerson rất minh bạch. Nếu cần một phiên bản đường tăng có bảo đảm hiệu năng đa thức, hãy ưu tiên **Edmonds–Karp**. Với kích thước lớn, có thể cân nhắc **Dinic** hoặc phương pháp cao cấp khác, nhưng trước hết phải hiểu đồ thị dư và cạnh ngược.
+If a task asks to **explain the principles** or handle small networks, DFS Ford–Fulkerson is very transparent. When an augmenting-path variant with polynomial performance guarantees is needed, prefer **Edmonds–Karp**. At larger scales, consider **Dinic** or other advanced methods, but first master the residual graph and reverse edges.
 
-## 23. Những lỗi hay gặp
+## 23. Common Mistakes
 
-1. **Chỉ dựng cung thuận**, quên cung ngược; không thể điều chỉnh lại luồng đã gửi.
-2. **Hiểu cung ngược là cạnh gốc thật** và cộng nhầm khi tính lát cắt.
-3. **Dùng cạnh ngược vật lý làm reverse arc của cạnh khác** khi input có hai hướng.
-4. **Không kiểm tra residual>0** khi tìm đường, nên đi qua cung không còn khả năng tăng.
-5. **Dùng tổng capacity hoặc trung bình** thay cho bottleneck nhỏ nhất trên đường.
-6. **Quên giảm residual thuận khi tăng residual ngược**; vi phạm quan hệ giữa f và capacity.
-7. **Chỉ tăng cung ngược mà không giảm cung đã đi qua**, làm sai bảo toàn luồng.
-8. **Không reset visited** cho từng lần tìm đường mới khi residual đã thay đổi.
-9. **Ngộ nhận BFS luôn chọn đường có Δ lớn nhất**: BFS tối thiểu hóa số cạnh, không tối đa hóa bottleneck.
-10. **Cho rằng DFS luôn có cùng số lần tăng** bất kể thứ tự input.
-11. **Bỏ kiểm tra nguồn và đích khác nhau**, khiến đường rỗng s=t có ý nghĩa không rõ.
-12. **Cho rằng số lượt tăng phụ thuộc duy nhất V,E** với Ford–Fulkerson chọn đường tùy ý và capacity nguyên.
-13. **Dùng số thực double và kiểm tra residual>0 một cách thiếu kiểm soát**: sai số có thể tạo đường giả hoặc vòng lặp số học. Nên có hợp đồng số rõ.
-14. **Dùng int cho tổng flow lớn** dù mỗi capacity riêng không quá int.
-15. **Không bảo toàn từng cạnh song song** và lấy nhầm một capacity duy nhất cho cả cặp đầu mút.
-16. **Tính minCut bằng các cung dư**, trong khi capacity cut cần từ **các cạnh gốc** có u∈S,v∉S.
-17. **Cộng cả cạnh T→S vào capacity cut**: capacity lát cắt có hướng chỉ tính S→T.
-18. **Gọi solve hai lần trên cùng Network để so DFS/BFS** mà không khởi tạo lại residual.
-19. **Lưu vô hạn trace đường tăng trên mạng khổng lồ** mà không tính bộ nhớ O(A·V).
-20. **Dừng khi một chiến lược không tìm thấy đường do bug duyệt**, không kiểm tra reachable và định lý min-cut.
-21. **Không thử mạng có maxFlow=0** hoặc có nhiều đường dư bị nghẽn.
-22. **Nhầm Edmonds–Karp với BFS chạy một lần**: phải BFS lại sau mỗi lần cập nhật residual.
+1. **Building only forward arcs**, forgetting backward arcs; cannot readjust already-sent flow.
+2. **Treating backward arcs as real original edges** and mistakenly adding them when computing cut capacity.
+3. **Using a physical opposing edge as another edge's reverse arc** when the input is bidirectional.
+4. **Not checking `residual>0`** during path search, traversing arcs with no remaining capacity.
+5. **Using total or average capacity** instead of the minimum bottleneck along the path.
+6. **Forgetting to decrease forward residual when increasing backward residual**; breaks the f-and-capacity relation.
+7. **Increasing only the backward arc without decreasing the traversed arc**, breaking flow conservation.
+8. **Not resetting `visited`** for each new path search after the residual graph changes.
+9. **Assuming BFS always picks the path with largest Δ**: BFS minimizes edge count, not maximizes bottleneck.
+10. **Assuming DFS always takes the same number of augmentations** regardless of input edge order.
+11. **Omitting the distinct source/sink check**, leaving an empty s=t path ambiguous.
+12. **Assuming augmentation count depends solely on V,E** for arbitrary-path Ford–Fulkerson with integer capacities.
+13. **Using `double` with unchecked `residual>0`**: floating-point errors can create phantom paths or arithmetic loops. A clear numeric contract is needed.
+14. **Using `int` for large total flow** even if individual capacities fit in `int`.
+15. **Not preserving each parallel edge** and mistakenly keeping a single capacity for the vertex pair.
+16. **Computing `minCut` from residual arcs**, whereas cut capacity comes from **original edges** with u∈S,v∉S.
+17. **Adding T→S edges into cut capacity**: directed cut capacity counts only S→T.
+18. **Calling `solve` twice on the same `Network` to compare DFS/BFS** without reinitializing residuals.
+19. **Storing unbounded augmenting-path traces on huge networks** without accounting for O(A·V) memory.
+20. **Stopping when one strategy fails to find a path due to a traversal bug**, without checking reachability and the min-cut theorem.
+21. **Not testing networks with maxFlow=0** or multiple throttled residual paths.
+22. **Confusing Edmonds–Karp with running BFS once**: BFS must rerun after every residual update.
 
-## 24. Bài tập tự luyện
+## 24. Practice Exercises
 
-**Bài 1 — Chạy tay:** với mạng (0,1,4),(1,2,1),(2,3,4),(1,3,4),(0,2,4), hãy tính residual trước và sau đường 0→1→2→3. Xác định capacity của cung ngược 2→1 rồi tiếp tục các đường DFS còn lại.
+**Exercise 1 — Hand trace:** on network (0,1,4),(1,2,1),(2,3,4),(1,3,4),(0,2,4), compute residuals before and after path 0→1→2→3. Determine the capacity of backward arc 2→1 and continue with the remaining DFS paths.
 
-**Bài 2 — Hai chiến lược:** cho cùng mạng, liệt kê đường tăng và bottleneck nếu mỗi lượt dùng BFS theo số cạnh. So số lần tăng với DFS, kiểm chứng hai kết quả đều bằng 8.
+**Exercise 2 — Two strategies:** for the same network, list augmenting paths and bottlenecks if each step uses BFS by edge count. Compare augmentation count against DFS and verify both yield 8.
 
-**Bài 3 — Hủy luồng:** giả sử ban đầu đã có f(1,2)=1 trong mạng ví dụ. Giải thích vì sao đi qua cung dư 2→1 với Δ=1 tương đương đặt f(1,2)=0, không phải tạo cạnh 2→1 thật mới.
+**Exercise 3 — Canceling flow:** suppose initially f(1,2)=1 in the sample network. Explain why traversing residual arc 2→1 with Δ=1 is equivalent to setting f(1,2)=0, not creating a real new 2→1 edge.
 
-**Bài 4 — Chọn đường tệ:** với các cạnh s→a=K, a→t=K, s→b=K, b→t=K và a→b=1, chứng minh hai đường ngắn cho 2K luồng sau hai lượt, còn chuỗi zigzag có thể dùng 2K lượt mỗi lượt tăng 1.
+**Exercise 4 — Bad path choice:** with edges s→a=K, a→t=K, s→b=K, b→t=K, and a→b=1, show two short paths give 2K flow in two steps, whereas a zigzag sequence can take 2K steps of 1 unit each.
 
-**Bài 5 — Max-flow/min-cut:** sau khi max flow trên mạng ví dụ, tính tập S reachable qua residual>0, liệt kê cạnh gốc từ S sang T, so cutCapacity với maxFlow.
+**Exercise 5 — Max-flow/min-cut:** after max flow on the sample network, compute the set S reachable via residual>0, list original S→T edges, and compare `cutCapacity` with `maxFlow`.
 
-**Bài 6 — Oracle brute force:** tự viết hàm duyệt 2^V tập S cho n≤7, tính capacity của mọi s–t cut. Đối chiếu với Ford–Fulkerson DFS/BFS trên tất cả capacity 0,1,2 của một mạng nhỏ.
+**Exercise 6 — Brute-force oracle:** write a function enumerating 2^V sets S for n≤7, computing the capacity of every s–t cut. Compare against DFS/BFS Ford–Fulkerson across all 0,1,2 capacities of a small network.
 
-**Bài 7 — Đa cạnh:** cho hai cạnh vật lý 0→1 capacity 2 và 3, một cạnh 1→0 capacity 4, và 1→2 capacity 6. Dựng từng cặp Arc/Arc.reverse, tìm maxFlow 0→2 và giải thích vì sao không thể gộp tất cả cung 1→0 làm reverse của cùng một đối tượng.
+**Exercise 7 — Multigraph:** given two physical edges 0→1 with capacities 2 and 3, one edge 1→0 capacity 4, and 1→2 capacity 6. Build each Arc/Arc.reverse pair, find maxFlow 0→2, and explain why all 1→0 arcs cannot be collapsed as the reverse of a single object.
 
-**Bài 8 — Cạnh bằng 0 và self-loop:** thêm 0→0 capacity 100, 1→1 capacity 50 và một cạnh 0→1 capacity 0 vào mạng. Chúng có giúp tăng giá trị luồng 0→t không? Kiểm tra nguyên tắc visited/residual và capacity lát cắt.
+**Exercise 8 — Zero-capacity edges and self-loops:** add 0→0 capacity 100, 1→1 capacity 50, and a 0→1 edge of capacity 0 to a network. Do they help increase flow value 0→t? Check `visited`/residual rules and cut capacity.
 
-**Bài 9 — Cận giả đa thức:** giải thích vì sao O(EF) có thể lớn ngay cả khi E nhỏ và F được lưu bằng số bit O(log F). Chỉ ra ưu điểm của O(VE²) với BFS so với số lượng capacity khổng lồ.
+**Exercise 9 — Pseudo-polynomial bound:** explain why O(EF) can be large even when E is small and F is stored in O(log F) bits. Point out the advantage of O(VE²) with BFS under huge capacities.
 
-**Bài 10 — Triển khai thực tế:** bỏ việc lưu mọi Step khỏi giải thuật để chỉ trả maxFlow, minCut và sourceSide; so bộ nhớ trên mạng lớn. Giữ lại cơ chế cập nhật reverse arc và chứng chỉ min-cut.
-
-**Kết luận:** **Ford–Fulkerson** tăng luồng theo những đường còn capacity trong **đồ thị dư**. Cung ngược cho phép sửa lại một quyết định phân phối luồng cũ, còn **bottleneck** quyết định lượng tăng mỗi lượt. Khi không còn đường tăng, lát cắt reachable từ s trong residual chứng minh luồng đang có là **tối ưu**. Cách chọn đường là một quyết định thuật toán lớn: DFS có thể đơn giản nhưng gặp chuỗi đường rất tệ; Edmonds–Karp dùng BFS để có cận thời gian đa thức. Nắm vững mô hình residual, hướng cạnh vật lý, và chứng chỉ max-flow/min-cut giúp triển khai cả hai phiên bản một cách chính xác.
+**Exercise 10 — Production implementation:** remove storing all `Step` entries from the solver to return only `maxFlow`, `minCut`, and `sourceSide`; compare memory on large networks. Keep the reverse-arc updates and min-cut certificate.

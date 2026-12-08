@@ -1,82 +1,82 @@
-# Tính lũy đẳng và khử yêu cầu trùng lặp trong Redis
+# Idempotency and Request Deduplication in Redis
 
-## 1. Bài toán trong hệ thống phân tán
+## 1. The Problem in Distributed Systems
 
-Trong module `DATABASE_ENGINE_KEY_VALUE_REDIS`, Redis được dùng để xây dựng cache, quản lý trạng thái tạm thời, xử lý cấu trúc dữ liệu `String`, `Hash`, `Set`, `Sorted Set` và `Streams`, kết hợp TTL, replication, clustering và Java client. Khi ứng dụng có nhiều instance hoặc kết nối mạng không ổn định, **một yêu cầu nghiệp vụ có thể được gửi và xử lý nhiều lần** dù người dùng chỉ thao tác một lần.
+In the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, Redis is used to build caches, manage ephemeral state, process data structures (`String`, `Hash`, `Set`, `Sorted Set`, and `Streams`), and combine TTL, replication, clustering, and Java clients. When an application runs multiple instances or over unreliable networks, **a single business request can be sent and processed multiple times** even though the user acted only once.
 
-Ví dụ người dùng nhấn “Đặt hàng”:
+For example, a user clicks "Place Order":
 
-1. Ứng dụng Java gửi lệnh tạo đơn đến service xử lý thanh toán.
-2. Service hoàn tất giao dịch nhưng phản hồi bị mất vì timeout.
-3. Java client, gateway hoặc chính người dùng gửi lại yêu cầu.
-4. Nếu hệ thống xử lý yêu cầu mới như một giao dịch mới, người dùng có thể nhận **hai đơn hàng** hoặc bị tính tiền **hai lần**.
+1. The Java application sends an order-creation command to the payment service.
+2. The service completes the transaction, but the response is lost due to a timeout.
+3. The Java client, gateway, or user retries the request.
+4. If the system treats the new request as a brand-new transaction, the user can end up with **two orders** or be charged **twice**.
 
-Các nguồn yêu cầu trùng thường gặp:
+Common sources of duplicate requests:
 
-- HTTP client tự retry khi gặp timeout, mất kết nối hoặc phản hồi `502`/`503`.
-- API gateway/load balancer gửi lại yêu cầu; người dùng bấm liên tục hoặc tải lại trang.
-- Consumer Redis Streams nhận lại thông điệp đang pending vì worker chết trước khi `XACK`.
-- Worker thực thi job lại sau khi hết lease hoặc failover; scheduler chạy trùng.
-- Primary Redis đã phản hồi một lệnh nhưng ghi đó chưa kịp nhân bản sang replica được chọn sau failover.
+- HTTP clients auto-retrying on timeouts, dropped connections, or `502`/`503` responses.
+- API gateways / load balancers resending requests; users double-clicking or refreshing pages.
+- Redis Streams consumers receiving pending messages again because a worker died before `XACK`.
+- Workers re-running jobs after lease expiry or failover; schedulers firing duplicates.
+- A Redis primary replying to a command before that write replicated to the replica promoted after failover.
 
-Vấn đề cốt lõi là **client không phải lúc nào cũng biết hiệu ứng nghiệp vụ đã xảy ra hay chưa**. Redis giúp ghi dấu và điều phối yêu cầu, nhưng với các hiệu ứng quan trọng như thanh toán, đặt vé hoặc gửi tiền, phải kết hợp nguồn dữ liệu bền vững và quy tắc nghiệp vụ.
+The core issue is that **clients do not always know whether the business effect already occurred**. Redis helps track and coordinate requests, but for critical effects such as payments, ticketing, or transfers, it must be paired with durable storage and business invariants.
 
-Sau bài này, người học có thể định nghĩa tính lũy đẳng cho một API/job, xây khóa khử trùng lặp có scope, triển khai cơ chế claim/replay nguyên tử bằng Redis, nhận diện các cửa sổ lỗi, thiết kế idempotency với database và áp dụng cho Java/Redis Streams.
+After this lesson, learners can define idempotency for an API/job, build scoped deduplication keys, implement atomic claim/replay in Redis, recognize failure windows, design database-backed idempotency, and apply these patterns to Java and Redis Streams.
 
-## 2. Hiểu đúng tính lũy đẳng
+## 2. Understanding Idempotency Properly
 
-### 2.1. Idempotency là thuộc tính của kết quả nghiệp vụ
+### 2.1. Idempotency Is a Property of Business Outcomes
 
-Một thao tác có tính **lũy đẳng** nếu thực hiện lặp lại cùng một thao tác với cùng điều kiện định danh không tạo thêm tác động nghiệp vụ ngoài lần thực thi hợp lệ đầu tiên.
+An operation is **idempotent** if repeating the same operation with the same identifying conditions produces no additional business effect beyond the first valid execution.
 
-Về mặt toán học, toán tử `f` lũy đẳng khi:
+Mathematically, an operator `f` is idempotent when:
 
 \[
 f(f(x)) = f(x)
 \]
 
-Trong hệ thống API, ta diễn giải theo **hiệu ứng quan sát được**: gửi lại cùng một yêu cầu tạo đơn với cùng idempotency key không được tạo đơn thứ hai. Phản hồi của lần gửi lại có thể là kết quả đã lưu, trạng thái “đang xử lý”, hoặc kết quả tra cứu lại; **điều quan trọng là không thực hiện lại hiệu ứng không được phép lặp**.
+In API systems, we interpret this by **observable effect**: resending the same order-creation request with the same idempotency key must not create a second order. The response to the retry may be the stored result, an "in progress" status, or a re-queried outcome; **what matters is never re-executing an effect that must not repeat**.
 
-| Thao tác | Bản thân lệnh có lũy đẳng? | Ý nghĩa |
+| Operation | Is the command itself idempotent? | Meaning |
 |---|---|---|
-| `SET product:42 "A"` | Có, khi cùng key/giá trị và bỏ qua tác dụng phụ như thông báo keyspace | Ghi cùng trạng thái đích nhiều lần |
-| `SADD tags:42 featured` | Có đối với thành viên set | Thành viên chỉ có một lần trong `Set` |
-| `HSET order:42 status paid` | Có đối với giá trị trường cố định | Trạng thái trường trở về `paid` |
-| `DEL key` | Có đối với trạng thái key vắng mặt | Xóa lặp lại vẫn không còn key |
-| `INCR stock:sold` | Không | Mỗi lần gọi tăng số đếm thêm một |
-| `LPUSH queue:work payload`, `XADD events * ...` | Không | Mỗi lần gọi tạo phần tử hoặc entry mới |
-| Gửi yêu cầu chuyển tiền | Không tự có | Phải định danh giao dịch và kiểm tra hiệu ứng đã thực hiện |
+| `SET product:42 "A"` | Yes, for the same key/value and ignoring side effects like keyspace notifications | Writes the same target state repeatedly |
+| `SADD tags:42 featured` | Yes for set membership | Member appears only once in the `Set` |
+| `HSET order:42 status paid` | Yes for a fixed field value | Field state becomes `paid` |
+| `DEL key` | Yes for absent-key end state | Repeated deletion leaves no key |
+| `INCR stock:sold` | No | Each call increments counter by one |
+| `LPUSH queue:work payload`, `XADD events * ...` | No | Each call adds a new element or entry |
+| Sending a money transfer request | Not inherently | Must identify the transaction and check if the effect already ran |
 
-Chú ý `SET ... EX/PX` có thể **đặt lại TTL** khi lặp, nên dù giá trị giống nhau, hành vi hết hạn quan sát được có thể khác. Không kết luận tính lũy đẳng toàn hệ thống chỉ từ tên lệnh Redis.
+Note that `SET ... EX/PX` can **reset the TTL** on retries, so even with the same value, observable expiration behavior can differ. Never deduce whole-system idempotency solely from a Redis command name.
 
-### 2.2. Khử trùng lặp và lũy đẳng khác nhau ở đâu?
+### 2.2. Where Do Deduplication and Idempotency Differ?
 
-**Deduplication** là phát hiện nhiều lần nhận cùng một yêu cầu/sự kiện để chặn hoặc gộp xử lý. **Idempotency** là cam kết hiệu ứng nghiệp vụ không bị nhân đôi.
+**Deduplication** is detecting repeated receipt of the same request/event to block or coalesce processing. **Idempotency** is the commitment that business effects are not duplicated.
 
-- Redis `SET key token NX PX ...` có thể giúp **chỉ một worker thắng quyền xử lý** trong một khoảng thời gian.
-- Redis lưu trạng thái `COMPLETED` và kết quả giúp **trả lại câu trả lời cũ** khi client retry.
-- Unique constraint trong PostgreSQL và transaction nghiệp vụ có thể giúp **không tạo thêm đơn** ngay cả khi khóa Redis mất hoặc hết hạn.
-- Nếu có dịch vụ bên ngoài (ví dụ payment gateway), còn cần idempotency key ở phía dịch vụ đó, lưu ý trạng thái chưa rõ và thủ tục đối soát.
+- Redis `SET key token NX PX ...` helps ensure **only one worker wins processing rights** for a time window.
+- Storing `COMPLETED` state and result in Redis helps **return the previous answer** when the client retries.
+- Unique constraints in PostgreSQL and business transactions ensure **no extra order is created** even if the Redis key is lost or expires.
+- When external services (like payment gateways) are involved, provider-side idempotency keys, unknown-state handling, and reconciliation procedures are also needed.
 
-Một khóa chống trùng ở Redis chỉ là **công cụ**; hiệu ứng lũy đẳng thực sự nằm ở toàn bộ luồng nghiệp vụ.
+A deduplication key in Redis is only a **tool**; true idempotency lives across the entire business workflow.
 
-### 2.3. Giao hàng ít nhất một lần và “exactly once”
+### 2.3. At-Least-Once Delivery and "Exactly Once"
 
-Ứng dụng phân tán thường chọn retry để tránh bỏ sót công việc. Cách giao nhận này có thể là **at-least-once**: cùng thông điệp được giao một hoặc nhiều lần. `XREADGROUP`/`XACK` trong Redis Streams giúp consumer quản lý pending và xác nhận, nhưng **không gộp nguyên tử** việc ghi database ngoài Redis với việc `XACK`.
+Distributed applications commonly retry to avoid dropping work. This delivery model can be **at-least-once**: the same message is delivered one or more times. `XREADGROUP`/`XACK` in Redis Streams helps consumers manage pending entries and acknowledgements, yet **does not atomically combine** external database writes with `XACK`.
 
-“Chỉ xử lý một lần” cần phân biệt:
+"Processed once" requires distinguishing three things:
 
-1. **Một lần nhận:** không thể giả định khi có retry/failover.
-2. **Một lần chạy handler:** thường không thể bảo đảm trên mọi lỗi nếu worker được chạy lại.
-3. **Một hiệu ứng nghiệp vụ:** có thể bảo vệ bằng khóa định danh bền vững, transaction và các ràng buộc nhất quán.
+1. **Delivered once:** cannot be assumed under retries or failovers.
+2. **Executed handler once:** generally cannot be guaranteed across all crashes if workers restart.
+3. **One business effect:** can be protected using durable identifying keys, transactions, and consistency constraints.
 
-Đích thiết kế thực tế thường là: *chấp nhận nhận/thi hành lại, nhưng làm cho hiệu ứng chính có tính lũy đẳng và có thể đối soát*.
+The practical design goal is usually: *accept redelivery/re-execution, while making the core effect idempotent and reconcilable*.
 
-## 3. Định danh “cùng một yêu cầu”
+## 3. Identifying "The Same Request"
 
-### 3.1. Idempotency key
+### 3.1. Idempotency Keys
 
-Một API tạo tài nguyên có thể yêu cầu client gửi:
+A resource-creating API can require clients to send:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -87,11 +87,11 @@ Content-Type: application/json
 {"cartId":"cart-93","shippingMethod":"standard"}
 ~~~
 
-Giá trị UUID trên chỉ là ví dụ định danh. Khi retry **cùng ý định đặt hàng**, client phải **giữ nguyên idempotency key**; với yêu cầu đặt hàng mới, client phải tạo key khác. Tên header `Idempotency-Key` là quy ước phổ biến nhưng API phải tài liệu hóa chính xác cách sử dụng, thời gian hiệu lực và phạm vi.
+The UUID above is an illustrative identifier. When retrying **the same order intent**, the client must **keep the same idempotency key**; for a new order request, the client must generate a new key. `Idempotency-Key` is a common header convention, and the API must clearly document usage, validity windows, and scope.
 
-**Chỉ dùng key do client gửi mà bỏ qua người dùng hoặc tenant là sai.** Hai người dùng vô tình gửi cùng chuỗi key không được ảnh hưởng lẫn nhau.
+**Using only the client-supplied key while ignoring user or tenant is wrong.** Two users accidentally sending the same key string must not interfere with one another.
 
-Ví dụ Redis key có namespace:
+Example namespaced Redis keys:
 
 ~~~text
 idem:checkout:v1:{tenant-17}:user-82:4e7b5bb6...
@@ -99,13 +99,13 @@ idem:checkout:v1:{tenant-18}:user-82:4e7b5bb6...
 idem:stream:orders:v1:{tenant-17}:event-1432
 ~~~
 
-Ở Redis Cluster, dấu ngoặc nhọn `{tenant-17}` là hash tag, khiến các key cùng tag được phân bố vào cùng hash slot. Chỉ dùng hash tag khi cần thao tác nhiều key nguyên tử cùng slot; một tag quá rộng có thể tạo điểm nóng trên một shard. Nếu không cần nhiều key trong một script, thiết kế phân bố key đều quan trọng hơn.
+In Redis Cluster, braces `{tenant-17}` form a hash tag, placing keys sharing the tag into the same hash slot. Only use hash tags when multi-key atomic operations must share a slot; an overly broad tag can create a hotspot on one shard. When multi-key scripts are unnecessary, even key distribution matters more.
 
-### 3.2. Fingerprint của payload
+### 3.2. Payload Fingerprints
 
-Cùng key nhưng **nội dung yêu cầu khác nhau** phải bị từ chối, không thể vô tình trả kết quả đơn trước cho một đơn khác.
+Reusing the same key with **different request content** must be rejected—never accidentally return an earlier order's result for a different order.
 
-Tạo fingerprint từ dữ liệu chuẩn hóa:
+Build a fingerprint from canonicalized data:
 
 ~~~text
 requestFingerprint =
@@ -119,74 +119,74 @@ requestFingerprint =
     ))
 ~~~
 
-Các điểm cần định nghĩa rõ:
+Points that must be clearly defined:
 
-- Chỉ chọn những trường thực sự xác định hiệu ứng nghiệp vụ; thứ tự field JSON và khoảng trắng không được làm fingerprint thay đổi ngoài ý muốn.
-- Số tiền phải có quy tắc chuẩn hóa currency/decimal; không để `100.0` và `100.00` trở thành hai thao tác khác nhau nếu API xem chúng tương đương.
-- Không dựa vào thông tin tenant/user trong body không đáng tin cậy; dùng danh tính đã xác thực.
-- Không đưa token đăng nhập, mật khẩu hoặc dữ liệu cá nhân thô vào tên Redis key, metrics hay log.
-- Với cùng key nhưng fingerprint khác, trả lỗi rõ ràng (ví dụ `409 Conflict` hoặc `422` theo hợp đồng API), **không chạy nghiệp vụ mới**.
+- Include only fields that actually determine the business effect; JSON field ordering and whitespace must not alter the fingerprint unintentionally.
+- Monetary amounts must have currency/decimal normalization rules; never let `100.0` and `100.00` become two distinct operations if the API treats them as equivalent.
+- Never trust tenant/user info from an untrusted body; use the authenticated identity.
+- Never place login tokens, passwords, or raw personal data into Redis key names, metrics, or logs.
+- For the same key with a different fingerprint, return a clear error (e.g., `409 Conflict` or `422` per API contract), **without running new business logic**.
 
-Fingerprint xác định tính đồng nhất của **một yêu cầu**. Nếu một đơn có thể được tạo từ hai idempotency key khác nhau, cần thêm business key bền vững như `cartCheckoutId`, `externalPaymentId` hoặc constraint trên đơn để bảo vệ bất biến “một checkout chỉ có một đơn hợp lệ”.
+Fingerprints establish identity for **one request**. If an order could be created from two different idempotency keys, also add a durable business key such as `cartCheckoutId`, `externalPaymentId`, or an order constraint to uphold the invariant "one checkout yields at most one valid order."
 
-### 3.3. Thời hạn chống trùng và giới hạn hiệu lực
+### 3.3. Deduplication Retention and Validity Limits
 
-Chọn retention theo thời gian có thể phát sinh retry:
+Choose retention based on the window during which retries may occur:
 
-| Loại tác vụ | Hướng chọn thời gian |
+| Task type | Retention guideline |
 |---|---|
-| Chặn click đôi trong UI | Có thể chỉ vài giây đến phút nếu không có hiệu ứng bền vững |
-| API tạo đơn có retry từ mobile | Dựa trên tối đa vòng đời retry, thời gian mất mạng và quy trình khôi phục |
-| Consumer Streams hoặc job retry | Ít nhất bao phủ cửa sổ redelivery hợp lệ, trừ khi nguồn dữ liệu bền vững vẫn chặn trùng |
-| Thanh toán/chuyển tiền | Không dùng TTL Redis làm hàng rào cuối; record giao dịch, business ID và đối soát cần tồn tại theo chính sách nghiệp vụ dài hạn |
+| Blocking UI double-clicks | Can be seconds to minutes if no durable effect exists |
+| Order creation API with mobile retries | Based on maximum retry lifecycle, offline intervals, and recovery workflows |
+| Streams consumers or retry jobs | At least covering valid redelivery windows, unless durable storage also blocks duplicates |
+| Payments / transfers | Never use Redis TTL as the final barrier; transaction records, business IDs, and reconciliation must persist per long-term business policy |
 
-**TTL của khóa Redis hết hạn không có nghĩa hiệu ứng cũ chưa từng xảy ra.** Khi key mất do TTL, eviction, failover hoặc restore backup cũ, phải tra cứu nguồn bền vững trước khi tái thực thi thao tác nhạy cảm.
+**Redis key TTL expiration does not mean the old effect never happened.** When a key is lost to TTL, eviction, failover, or restoring an old backup, query durable storage before re-executing sensitive operations.
 
-## 4. Mô hình trạng thái cho yêu cầu lũy đẳng
+## 4. State Model for Idempotent Requests
 
-Một thiết kế cơ bản phân biệt:
+A baseline design distinguishes:
 
-| Trạng thái | Nội dung | Request trùng nên nhận gì? |
+| State | Meaning | What should a duplicate request receive? |
 |---|---|---|
-| **ABSENT** | Redis không có bản ghi | Có thể thử giành quyền xử lý, **sau khi/đồng thời với** kiểm tra nguồn bền vững |
-| **PROCESSING** | Đã có worker xử lý; lưu fingerprint, owner token, lease | Trả `202 Accepted`/`409 Conflict` theo API, hoặc chờ hữu hạn rồi tra cứu lại; không thực hiện song song |
-| **COMPLETED** | Hiệu ứng đã được xác nhận; lưu status/result hoặc reference | Trả lại kết quả đã hoàn tất, không thực hiện hiệu ứng lần nữa |
-| **UNKNOWN / RECOVERING** | Worker chết hoặc kết quả side effect chưa rõ | Đối soát nguồn bền vững/dịch vụ ngoài; không tự giả định đã thất bại |
+| **ABSENT** | Redis has no record | May attempt to claim execution rights, **after / alongside** checking durable storage |
+| **PROCESSING** | A worker is already handling it; stores fingerprint, owner token, lease | Return `202 Accepted`/`409 Conflict` per API, or wait boundedly and re-query; do not execute in parallel |
+| **COMPLETED** | Effect confirmed; stores status/result or reference | Return the completed result without executing the effect again |
+| **UNKNOWN / RECOVERING** | Worker crashed or side-effect outcome unknown | Reconcile with durable store / external service; do not assume failure |
 
-Luồng thông thường:
+Typical flow:
 
 ~~~mermaid
 flowchart TD
-  A["Nhận request và idempotency key"] --> B["Xác thực, chuẩn hóa và tính fingerprint"]
-  B --> C["Kiểm tra kết quả nghiệp vụ bền vững khi cần"]
-  C --> D{"Đã hoàn tất với key này?"}
-  D -- "Có" --> E["Trả lại kết quả đã ghi"]
-  D -- "Chưa" --> F["Redis: claim nguyên tử"]
-  F --> G{"Trạng thái trả về"}
-  G -- "Khác fingerprint" --> H["409/422: key bị tái sử dụng sai"]
-  G -- "Đang xử lý" --> I["202/409 hoặc chờ hữu hạn"]
-  G -- "Đã hoàn tất" --> E
-  G -- "Giành quyền thành công" --> J["Thực thi với bất biến bền vững"]
-  J --> K{"Kết quả đã rõ?"}
-  K -- "Thành công" --> L["Commit nghiệp vụ, lưu receipt rồi ghi COMPLETED vào Redis"]
-  K -- "Không rõ / timeout" --> M["Tra cứu và đối soát trước khi retry"]
+  A["Receive request and idempotency key"] --> B["Authenticate, canonicalize, compute fingerprint"]
+  B --> C["Check durable business outcome when needed"]
+  C --> D{"Already completed for this key?"}
+  D -- "Yes" --> E["Return recorded result"]
+  D -- "No" --> F["Redis: atomic claim"]
+  F --> G{"Returned status"}
+  G -- "Different fingerprint" --> H["409/422: key misused"]
+  G -- "In progress" --> I["202/409 or bounded wait"]
+  G -- "Already completed" --> E
+  G -- "Claim acquired" --> J["Execute with durable invariants"]
+  J --> K{"Outcome clear?"}
+  K -- "Success" --> L["Commit business state, save receipt, write COMPLETED to Redis"]
+  K -- "Unknown / timeout" --> M["Query and reconcile before retrying"]
   L --> E
 ~~~
 
-Nếu Redis không có bản ghi nhưng database đã commit, request sẽ nhận kết quả từ database và có thể khôi phục lại cache idempotency. Việc kiểm tra nguồn bền vững có thể được tối ưu theo mức rủi ro, nhưng **không được bỏ ràng buộc duy nhất ở nguồn giao dịch** chỉ để giảm một lần truy vấn.
+If Redis lacks the record while the database has already committed, the request retrieves the outcome from the database and can repopulate the idempotency cache. Checking durable storage may be optimized by risk level, **but never drop unique constraints in the transactional source** just to save a query.
 
-### 4.1. Hai loại thời hạn phải tách riêng
+### 4.1. Two Separate Lifetimes Must Not Be Conflated
 
-- **Processing lease:** thời gian tạm thời một worker giữ quyền xử lý, ví dụ 30 giây.
-- **Result retention:** thời gian giữ kết quả của yêu cầu hoàn tất, ví dụ 24 giờ hoặc theo hợp đồng API.
+- **Processing lease:** how long a worker temporarily holds execution rights, e.g., 30 seconds.
+- **Result retention:** how long the result of a completed request is retained, e.g., 24 hours or per API contract.
 
-Không dùng một TTL ngắn chung cho cả hai. Lease quá ngắn có thể hết hạn khi side effect vẫn đang diễn ra; TTL hoàn tất quá ngắn khiến retry muộn không còn kết quả để replay. Với tác vụ tốn thời gian, có thể gia hạn lease **có xác thực owner**, song vẫn phải bảo vệ side effect bằng transaction/fencing.
+Never use one short TTL for both. A lease that is too short can expire while side effects are still running; a completion TTL that is too short leaves late retries with no result to replay. Long-running tasks may renew leases **with owner verification**, while still guarding side effects via transactions/fencing.
 
-## 5. Redis triển khai atomic claim và replay như thế nào?
+## 5. How Does Redis Implement Atomic Claim and Replay?
 
-### 5.1. Kiểu lưu dữ liệu
+### 5.1. Storage Layout
 
-Với một logical operation, một Redis `Hash` có thể giữ:
+For a logical operation, a Redis `Hash` can hold:
 
 ~~~text
 Key: idem:checkout:v1:{tenant-17}:user-82:request-abc
@@ -198,18 +198,18 @@ http_status  = 201
 result_ref   = order-2026-00042
 ~~~
 
-Lưu `result_ref` hoặc kết quả đã được làm sạch thay vì dữ liệu thanh toán/PII không cần thiết. Redis Hash có một TTL cho **toàn khóa**, không phải TTL riêng từng field theo mô hình này.
+Store `result_ref` or sanitized outcomes instead of raw payment details or unnecessary PII. A Redis Hash shares one TTL across **the entire key**, rather than per-field TTLs in this model.
 
-Nếu dùng `SET lock NX PX` và một `Hash` kết quả riêng, việc kiểm tra/tạo hai key bằng các lệnh độc lập có thể tạo race. Cách dễ kiểm soát cho bước đầu là **một khóa Hash** cùng Lua, để kiểm tra và tạo trạng thái trong **một thao tác nguyên tử trên Redis**.
+Using `SET lock NX PX` plus a separate result `Hash` with independent commands can create races when checking/creating two keys. An easier starting point is **one Hash key** combined with Lua so checking and state creation run in **one atomic Redis operation**.
 
-### 5.2. Lua claim: một tiến trình thắng
+### 5.2. Lua Claim: One Process Wins
 
-Đây là ví dụ logic của script `EVAL`/`EVALSHA`, chạy trên node Redis sở hữu key. Ứng dụng gọi qua client Java và cấp các tham số:
+Below is example `EVAL`/`EVALSHA` script logic running on the Redis node owning the key. The Java client passes:
 
-- `KEYS[1]`: tên Hash idempotency.
-- `ARGV[1]`: fingerprint yêu cầu.
-- `ARGV[2]`: owner token mới, ngẫu nhiên cho **mỗi attempt**.
-- `ARGV[3]`: thời hạn processing lease (milliseconds).
+- `KEYS[1]`: idempotency Hash key.
+- `ARGV[1]`: request fingerprint.
+- `ARGV[2]`: new random owner token **per attempt**.
+- `ARGV[3]`: processing lease duration (milliseconds).
 
 ~~~lua
 -- KEYS[1] = idempotency Hash
@@ -253,20 +253,20 @@ end
 return {"UNKNOWN_STATE"}
 ~~~
 
-Redis thực thi script nguyên tử với các lệnh Redis khác trên node đó. Nếu hai API instance gọi claim cùng lúc trên **cùng một key**, chỉ một instance tạo được trạng thái `PROCESSING`. Lua giúp kiểm tra fingerprint và trạng thái trong cùng điểm tuần tự hóa.
+Redis executes the script atomically with respect to other Redis commands on that node. If two API instances call claim concurrently on **the same key**, only one establishes `PROCESSING`. Lua checks both fingerprint and state at the same serialization point.
 
-**Giới hạn quan trọng:** atomicity của Lua chỉ áp dụng cho thao tác Redis được thực thi trên node, không biến việc gọi PostgreSQL/HTTP bên ngoài thành cùng transaction. Trong failover, một ghi Redis vừa trả thành công còn có thể chưa đến replica; nếu key bị mất, hệ thống lại nhìn thấy `ABSENT`.
+**Critical limitation:** Lua atomicity applies only to Redis operations executed on that node; it does not put external PostgreSQL/HTTP calls in the same transaction. During failover, a Redis write that returned success might not have reached the replica yet; if the key is lost, the system sees `ABSENT` again.
 
-### 5.3. Lua hoàn tất với owner token
+### 5.3. Lua Completion with Owner Token
 
-Khi hiệu ứng nghiệp vụ **đã được commit và biết rõ kết quả**, worker thử ghi trạng thái cuối cùng:
+Once the business effect **is committed and its outcome is clearly known**, the worker attempts to record the final state:
 
 ~~~lua
 -- KEYS[1] = idempotency Hash
 -- ARGV[1] = request fingerprint
--- ARGV[2] = owner token của attempt đang hoàn tất
--- ARGV[3] = HTTP status để replay
--- ARGV[4] = business result reference (ví dụ order ID)
+-- ARGV[2] = owner token of the completing attempt
+-- ARGV[3] = HTTP status to replay
+-- ARGV[4] = business result reference (e.g., order ID)
 -- ARGV[5] = completed result retention (milliseconds)
 local key = KEYS[1]
 local retentionMs = tonumber(ARGV[5])
@@ -294,20 +294,20 @@ redis.call("PEXPIRE", key, retentionMs)
 return {"COMPLETED"}
 ~~~
 
-Token tránh việc **worker A** xóa hoặc hoàn tất nhầm trạng thái `PROCESSING` hiện do **worker B** nắm giữ. Với một lần complete thành công, thời gian lưu kết quả được đổi sang retention của trạng thái cuối.
+The owner token prevents **worker A** from deleting or finalizing a `PROCESSING` state currently held by **worker B**. On successful completion, expiration switches to the final state's retention window.
 
-Tuy nhiên, kiểm tra token ở Redis **không thu hồi được side effect đã phát sang hệ thống ngoài**. Nếu A mất lease giữa lúc gọi payment gateway, B có thể chiếm lease và cũng gọi payment. **Chỉ ràng buộc giao dịch bền vững, idempotency của phía payment provider hoặc fencing token được tài nguyên đích thực thi** mới chặn được kiểu trùng này.
+However, checking a token in Redis **cannot undo side effects already sent to external systems**. If A loses its lease while calling a payment gateway, B can claim the lease and also call payment. **Only durable transactional constraints, provider-side idempotency, or fencing tokens enforced by the target resource** block that class of duplicates.
 
-### 5.4. Nhả/khôi phục trạng thái khi xử lý lỗi
+### 5.4. Releasing/Recovering State on Errors
 
-Không dùng `DEL idemKey` một cách mù quáng khi bắt exception. Có thể:
+Never call `DEL idemKey` blindly in a catch block. Options:
 
-1. Hiệu ứng đã commit nhưng Redis hoàn tất lỗi: **giữ bằng chứng durable**, lần retry kiểm tra nguồn và replay.
-2. Timeout từ hệ thống ngoài, chưa biết thành công hay chưa: giữ trạng thái cần đối soát, không mặc định “thất bại” để gọi lại với mã giao dịch mới.
-3. Validation thất bại trước mọi side effect: trả lỗi theo hợp đồng; có thể kết thúc và cache lỗi xác định nếu API yêu cầu.
-4. Lỗi tạm thời trước khi bắt đầu hiệu ứng: có thể xóa trạng thái bằng compare-owner hoặc để lease hết hạn rồi retry theo backoff.
+1. Effect committed yet Redis completion failed: **keep durable evidence** so retries check the source and replay.
+2. External timeout with unknown success: keep a reconciliation-needed state rather than assuming "failed" and issuing a new transaction ID.
+3. Validation failed prior to any side effect: return contract error; optionally finalize and cache deterministic errors if the API requires it.
+4. Transient failure before starting side effects: clear state via compare-owner or let lease expire and retry with backoff.
 
-Script xóa có điều kiện theo owner, chỉ dành cho tình huống **chắc chắn chưa tạo side effect**:
+Owner-checked release script, strictly for cases **certain not to have created side effects**:
 
 ~~~lua
 -- KEYS[1] = idempotency Hash; ARGV[1] = owner token
@@ -318,52 +318,52 @@ end
 return 0
 ~~~
 
-Không sử dụng script này cho một giao dịch thanh toán đang ở trạng thái kết quả không rõ. Ở trạng thái đó, cần một bản ghi bền vững `UNKNOWN/RECONCILE_REQUIRED` trong database hoặc hệ thống quản lý giao dịch để tránh retry gây side effect mới.
+Never run this script for a payment transaction whose outcome is unknown. In that state, a durable `UNKNOWN/RECONCILE_REQUIRED` record is needed in the database or transaction manager so retries do not trigger new side effects.
 
-## 6. Những cửa sổ lỗi Redis không tự đóng được
+## 6. Failure Windows Redis Cannot Close Alone
 
-Xét một yêu cầu tạo đơn:
+Consider an order-creation request:
 
 ~~~text
-T0  Redis claim thành công: PROCESSING
-T1  Worker gọi database / payment provider
-T2  Database commit đơn hàng 42 hoặc payment đã được chấp nhận
-T3  Worker ghi COMPLETED + kết quả vào Redis
-T4  Client nhận HTTP 201
+T0  Redis claim succeeds: PROCESSING
+T1  Worker calls database / payment provider
+T2  Database commits order 42 or payment is accepted
+T3  Worker writes COMPLETED + result to Redis
+T4  Client receives HTTP 201
 ~~~
 
-| Điểm lỗi | Trạng thái có thể quan sát | Cách xử lý đúng |
+| Failure point | Observable state | Proper handling |
 |---|---|---|
-| Trước T0 | Chưa có claim | Request có thể thử lại |
-| Sau T0, trước hiệu ứng T2 | Redis có thể còn PROCESSING; lease có thể hết | Chờ hữu hạn hoặc retry sau lease; xác minh không có hiệu ứng trước khi chạy |
-| Sau T2, trước T3 | Hiệu ứng đã xảy ra, Redis chưa lưu kết quả | **Tra database / provider bằng business key trước khi retry** |
-| Sau T3, trước T4 | Redis đã có COMPLETED, client không nhận response | Replay kết quả đã lưu sau khi kiểm tra fingerprint |
-| Redis mất key do TTL, eviction, failover hoặc restore | Không thể phân biệt yêu cầu mới/chưa mới chỉ bằng Redis | Unique business key/record giao dịch bền vững phải là hàng rào cuối |
-| Lease hết hạn khi worker A còn đang chạy | Worker B có thể claim cùng key | Owner token chỉ bảo vệ việc ghi Redis; đích của side effect phải chặn trùng |
+| Before T0 | No claim exists | Request may retry |
+| After T0, before effect at T2 | Redis may hold PROCESSING; lease may expire | Wait boundedly or retry after lease; verify no effect occurred before executing |
+| After T2, before T3 | Effect occurred, Redis lacks result | **Query database / provider by business key before retrying** |
+| After T3, before T4 | Redis holds COMPLETED, client missed response | Replay stored result after verifying fingerprint |
+| Redis loses key via TTL, eviction, failover, or restore | Cannot tell new vs. prior requests from Redis alone | Durable unique business key / transaction record must act as final guard |
+| Lease expires while worker A is still running | Worker B can claim the same key | Owner token protects only Redis writes; side-effect target must block duplicates |
 
-Redis replication thông thường **bất đồng bộ**. Dùng Redis Sentinel/Cluster, AOF, RDB, `WAIT` hay thêm replicas giúp độ sẵn sàng/khả năng giảm mất dữ liệu theo những cách khác nhau, nhưng **không đủ để cam kết mọi key idempotency được bảo toàn trong mọi lỗi**. `WAIT` chờ các replica xác nhận nhận write trên kết nối gọi nó; đây không phải atomic commit của Redis với PostgreSQL hoặc gateway thanh toán.
+Standard Redis replication is **asynchronous**. Redis Sentinel/Cluster, AOF, RDB, `WAIT`, or adding replicas improve availability or reduce loss in specific ways, **yet do not guarantee every idempotency key survives every failure**. `WAIT` waits for replicas to acknowledge receiving writes on the calling connection; it is not an atomic commit across Redis, PostgreSQL, or a payment gateway.
 
-### 6.1. TTL và eviction làm giảm phạm vi dedup
+### 6.1. TTL and Eviction Shrink the Deduplication Scope
 
-Ví dụ đơn hàng được tạo lúc 09:00, Redis giữ `COMPLETED` với TTL 24 giờ. Sau 24 giờ một client gửi lại request cũ; Redis xem là `ABSENT`. Nếu nghiệp vụ cần bảo vệ lâu hơn một ngày, **database vẫn phải nhớ request/business ID**.
+Suppose an order is created at 09:00 and Redis keeps `COMPLETED` with a 24-hour TTL. After 24 hours, a client resends the old request; Redis reports `ABSENT`. If business protection is required beyond one day, **the database must still remember the request/business ID**.
 
-Ngay trước 24 giờ, Redis có thể evict key nếu `maxmemory-policy` cho phép. Hoặc replica sau failover chưa được nhận ghi `COMPLETED`. Vì vậy thiết kế phải chấp nhận việc Redis có thể trả trạng thái thiếu/stale, và lớp giao dịch sẽ trả kết quả chính xác.
+Even before 24 hours, Redis can evict keys if `maxmemory-policy` allows it, or a promoted replica after failover may lack the `COMPLETED` write. Therefore, designs must accept that Redis can return missing/stale state while the transactional layer returns the accurate outcome.
 
-### 6.2. Không cache lỗi tùy tiện
+### 6.2. Do Not Cache Errors Arbitrarily
 
-Không nên lưu mọi `500` vào Redis và replay vô hạn như một kết quả giao dịch chính thức:
+Do not store every `500` in Redis and replay it indefinitely as an official transaction outcome:
 
-- `400` do request vô hiệu trước khi side effect: có thể lưu có thời hạn nếu hợp đồng yêu cầu cùng request luôn nhận cùng lỗi.
-- `409` vì cùng key nhưng payload khác: là lỗi idempotency phải được phát hiện qua fingerprint.
-- `500`/timeout khi gọi provider: có thể **không rõ đã thành công**, cần truy vấn trạng thái trước khi quyết định retry hoặc phản hồi cuối.
-- `201`/`200` với mã tài nguyên hoặc outcome đã commit: có thể lưu reference đã xác thực để replay.
-- Lỗi nghiệp vụ xác định như “đã hết chỗ” cần quy định có phải outcome cuối của **cùng request** hay được phép retry khi điều kiện thay đổi; hợp đồng API phải nói rõ.
+- `400` from invalid request prior to side effects: may be cached boundedly if the API contract requires identical responses for identical bad requests.
+- `409` due to same key with different payload: an idempotency violation detected via fingerprint.
+- `500`/timeout calling a provider: may be **unknown success**, requiring status queries before deciding whether to retry or finalize.
+- `201`/`200` with committed resource ID or outcome: store the verified reference for replay.
+- Deterministic business errors like "out of stock" require specifying whether that is the final outcome for the **same request** or whether retries are permitted when conditions change; document this explicitly in the API contract.
 
-## 7. Mẫu kiến trúc mạnh hơn: Redis làm lớp tăng tốc, database giữ bất biến
+## 7. Stronger Architecture Pattern: Redis as Fast Path, Database Holding Invariants
 
-Redis thực hiện **fast-path**: trả nhanh trạng thái hoàn tất, giảm đồng thời, hỗ trợ giới hạn retry. Database giao dịch giữ **business invariant**.
+Redis provides the **fast path**: quickly returning completed status, curbing concurrency, and bounding retries. The transactional database enforces **business invariants**.
 
-Giả sử API checkout Java/Spring dùng PostgreSQL. Một bảng minh họa:
+Suppose a Java/Spring checkout API uses PostgreSQL. Illustrative tables:
 
 ~~~sql
 CREATE TABLE checkout_idempotency (
@@ -379,49 +379,49 @@ CREATE TABLE checkout_idempotency (
     PRIMARY KEY (tenant_id, idempotency_key)
 );
 
--- Chống hai request tạo hai order cho cùng business checkout,
--- kể cả khi chúng dùng hai idempotency key khác nhau.
+-- Prevent two requests from creating two orders for the same business checkout,
+-- even when they use two different idempotency keys.
 ALTER TABLE orders
   ADD CONSTRAINT uk_orders_tenant_checkout
   UNIQUE (tenant_id, checkout_intent_id);
 ~~~
 
-Đây là schema ví dụ, cần thiết kế retention, phạm vi tenant, indexing, mã hóa và trạng thái phù hợp. Với PostgreSQL, **unique constraint** là hàng rào đồng thời đáng tin cậy trong transaction. Một transaction hoàn tất nên ghi:
+This is an example schema; retention, tenant scoping, indexing, encryption, and states must be tailored appropriately. In PostgreSQL, **unique constraints** provide a reliable concurrency barrier inside transactions. A completion transaction should record:
 
-1. Định danh idempotency + fingerprint.
-2. Thay đổi dữ liệu nghiệp vụ (ví dụ tạo order nếu chưa tồn tại).
-3. Receipt/kết quả đủ để truy vấn và replay.
+1. Idempotency identifier + fingerprint.
+2. Business mutation (e.g., creating the order if not present).
+3. Receipt/outcome sufficient for querying and replay.
 
-Nếu cả ba mục nằm **trong cùng một database transaction**, khi transaction commit thì record kết quả và hiệu ứng đơn hàng không thể “một cái có, một cái không” chỉ vì tiến trình Java chết. Sau commit, cập nhật Redis là thao tác cache có thể thử lại. Nếu commit thành công nhưng Redis chết, API tiếp theo lấy kết quả từ database.
+When all three happen **in the same database transaction**, committing prevents a split outcome ("one saved, the other missing") even if the Java process dies. Updating Redis afterward is a retryable cache step. If commit succeeds and Redis dies, the next API call retrieves the outcome from the database.
 
-### 7.1. Dòng xử lý được đề xuất
+### 7.1. Recommended Processing Flow
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
-    participant A as API Java
+    participant A as Java API
     participant R as Redis
     participant D as PostgreSQL
     C->>A: POST /orders + Idempotency-Key K
     A->>R: Claim K, fingerprint F
     R-->>A: ACQUIRED
-    A->>D: Transaction: đảm bảo unique(K) và business key
+    A->>D: Transaction: enforce unique(K) and business key
     D-->>A: Commit order 42 + receipt
     A->>R: COMPLETED(K, order 42)
     R-->>A: OK
     A-->>C: 201 Created, order 42
-    Note over C,D: Mạng rớt trước khi client thấy kết quả
-    C->>A: Retry cùng K, F
+    Note over C,D: Network drops before client sees result
+    C->>A: Retry same K, F
     A->>R: Read/claim K
     R-->>A: REPLAY order 42
-    A-->>C: Kết quả của order 42
+    A-->>C: Result for order 42
 ~~~
 
-Trong biểu đồ, Redis có thể hết hạn hoặc mất dữ liệu. **Nhánh dự phòng bắt buộc**: nếu Redis trả `ABSENT` hoặc trạng thái không rõ, application phải dựa vào database để phát hiện/khôi phục outcome. Không nên lấy “ACQUIRED” ở Redis làm lý do bỏ unique constraint trong database.
+In the diagram, Redis can expire or lose data. **Mandatory fallback branch:** whenever Redis returns `ABSENT` or an unknown state, the application must rely on the database to detect/recover the outcome. Never treat `ACQUIRED` in Redis as an excuse to remove unique constraints in the database.
 
-### 7.2. Pseudocode cho service Java
+### 7.2. Java Service Pseudocode
 
-Đoạn sau diễn tả luồng và hợp đồng của các thành phần; các class `redisIdempotency` và `orderTx` là adapter cần hiện thực theo Spring Data Redis/JPA/JDBC/Lettuce thực tế. Chức năng `orderTx.commitOrFindExisting` phải dùng transaction và ràng buộc duy nhất ở database.
+The following expresses control flow and component contracts; `redisIdempotency` and `orderTx` are adapters to be implemented with Spring Data Redis/JPA/JDBC/Lettuce. `orderTx.commitOrFindExisting` must use database transactions and unique constraints.
 
 ~~~java
 ApiResult checkout(AuthenticatedUser user,
@@ -433,7 +433,7 @@ ApiResult checkout(AuthenticatedUser user,
     String fingerprint = canonicalSha256(user, request);
     String redisKey = keyFor(tenant, user.id(), idempotencyKey);
 
-    // Truy vấn durable receipt ở đây hoặc ở transaction bên dưới.
+    // Query durable receipt here or inside the transaction below.
     Optional<ApiResult> saved = orderTx.findCompleted(tenant, idempotencyKey);
     if (saved.isPresent()) {
         return saved.get();
@@ -454,18 +454,18 @@ ApiResult checkout(AuthenticatedUser user,
         throw new ProcessingException("Retry later with same idempotency key");
     }
     if (!claim.isAcquired()) {
-        // Redis unavailable / unknown: dùng đường DB-only được bảo vệ bởi unique key,
-        // hoặc trả 503 nếu policy không cho phép degraded mode.
+        // Redis unavailable / unknown: take DB-only path protected by unique key,
+        // or return 503 if policy disallows degraded mode.
         return orderTx.commitOrFindExisting(tenant, idempotencyKey, fingerprint, request);
     }
 
-    // Transaction DB phải chống trùng ngay cả khi nhiều instance cùng vào đây.
-    // Xử lý external payment cần flow/outbox/reconciliation riêng.
+    // DB transaction must block duplicates even if multiple instances enter here.
+    // External payments require separate flows/outbox/reconciliation.
     ApiResult result = orderTx.commitOrFindExisting(
         tenant, idempotencyKey, fingerprint, request
     );
 
-    // Cache chỉ là tối ưu. Redis complete lỗi không đảo ngược DB commit.
+    // Cache is purely an optimization. Redis complete failure does not undo DB commit.
     redisIdempotency.completeIfOwner(
         redisKey, fingerprint, owner,
         result.status(), result.orderId(), Duration.ofHours(24)
@@ -474,41 +474,41 @@ ApiResult checkout(AuthenticatedUser user,
 }
 ~~~
 
-Trong hiện thực production, `findCompleted` cần kiểm tra **cùng fingerprint** của idempotency key trước khi replay; `verifyOrReturn` cũng phải kiểm tra scope tenant/user và tính hợp lệ của reference. `commitOrFindExisting` không được trả thành công cho một key cũ có payload khác. Nếu database cho thấy trạng thái `PROCESSING/UNKNOWN`, API cần nhánh chờ/tra cứu/đối soát thay vì tạo đơn mới.
+In production implementations, `findCompleted` must check for a **matching fingerprint** on the idempotency key before replaying; `verifyOrReturn` must also check tenant/user scope and reference validity. `commitOrFindExisting` must never return success for an existing key with a different payload. If the database shows `PROCESSING/UNKNOWN`, the API needs a wait/query/reconcile branch rather than creating a new order.
 
-Đặc biệt, phải xem độ dài transaction và concurrency: nếu muốn tránh khóa bảng lâu, thiết kế phân tách claim bền vững, work queue, transaction commit ngắn và trạng thái phục hồi, rồi xác nhận outcome. Đoạn pseudocode minh họa nguyên tắc chứ không phải mã Java đã có thể biên dịch độc lập.
+Pay special attention to transaction duration and concurrency: to avoid holding table locks too long, separate durable claims, work queues, short commit transactions, and recovery states before confirming outcomes. This pseudocode illustrates the principle, not standalone compilable Java.
 
-### 7.3. Gọi hệ thống thanh toán bên ngoài
+### 7.3. Calling External Payment Systems
 
-Không thể mở một PostgreSQL transaction rồi coi HTTP call đến payment gateway nằm trong cùng transaction. Các bước an toàn thường là:
+You cannot open a PostgreSQL transaction and treat an HTTP call to a payment gateway as part of the same transaction. Safer steps are typically:
 
-1. Ghi **payment intent** có `merchantOperationId` duy nhất và trạng thái bền vững.
-2. Gửi cùng **provider idempotency key** nếu provider hỗ trợ; mọi retry của cùng giao dịch giữ key đó.
-3. Khi timeout, truy vấn trạng thái theo operation ID/webhook và **đối soát** trước khi gửi hành động mới.
-4. Lưu trạng thái provider và order vào database, có invariant ngăn double capture/charge.
-5. Dùng outbox nếu cần phát sự kiện sau commit, và consumer có dedup theo event ID.
+1. Persist a **payment intent** with a unique `merchantOperationId` and durable state.
+2. Send the same **provider idempotency key** if the provider supports it; every retry of that transaction keeps that key.
+3. On timeout, query status by operation ID / webhook and **reconcile** before issuing new actions.
+4. Store provider state and order state in the database with invariants preventing double capture/charge.
+5. Use an outbox if events must follow commit, with consumers deduplicating by event ID.
 
-Nếu provider **không** hỗ trợ idempotency và cũng không thể truy vấn kết quả đáng tin cậy, hệ thống không thể cam kết tuyệt đối “không bao giờ phát sinh hai hiệu ứng” chỉ với Redis lock. Khi đó cần thiết kế thỏa thuận với provider hoặc một quy trình xử lý ngoại lệ, không quảng bá “exactly once”.
+If a provider **does not** support idempotency and cannot reliably be queried for outcomes, the system cannot promise "two effects can never happen" using Redis locks alone. In that case, establish a provider agreement or exception-handling process rather than advertising "exactly once."
 
-## 8. Khử trùng lặp trong Redis Streams và job worker
+## 8. Deduplication in Redis Streams and Job Workers
 
-### 8.1. Vì sao `XACK` không đủ?
+### 8.1. Why `XACK` Is Not Enough
 
-Consumer group có thể nhận message qua `XREADGROUP`. Entry chưa `XACK` nằm trong Pending Entries List (PEL), có thể được đọc/claim lại bằng cơ chế redelivery như `XAUTOCLAIM` hoặc `XCLAIM` theo chính sách.
+Consumer groups read messages via `XREADGROUP`. Un`XACK`ed entries sit in the Pending Entries List (PEL) and can be redelivered/reclaimed via `XAUTOCLAIM` or `XCLAIM` per policy.
 
 ~~~text
-T0  Worker A nhận event ID e-19 từ Streams
-T1  A cập nhật đơn hàng trong PostgreSQL
-T2  A chết trước khi XACK
-T3  Worker B claim lại event e-19
-T4  Nếu handler không lũy đẳng: tác động nghiệp vụ chạy lần hai
+T0  Worker A receives event ID e-19 from Streams
+T1  A updates order in PostgreSQL
+T2  A crashes before XACK
+T3  Worker B reclaims event e-19
+T4  If handler is non-idempotent: business effect runs a second time
 ~~~
 
-Ngược lại, nếu `XACK` **trước** lúc transaction PostgreSQL commit rồi worker chết, event có thể bị bỏ qua mà hiệu ứng chưa xảy ra. Không có thứ tự `XACK`/commit nào tự tạo được transaction nguyên tử giữa Redis và PostgreSQL.
+Conversely, calling `XACK` **before** PostgreSQL commits followed by a crash can drop the event without the effect occurring. No ordering of `XACK` and commit makes Redis and PostgreSQL an atomic transaction.
 
-### 8.2. Dùng event ID với processed-events table
+### 8.2. Using Event IDs with a `processed_events` Table
 
-Phương án phổ biến cho consumer:
+A common approach for consumers:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -519,20 +519,20 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Trong **một transaction PostgreSQL**, worker:
+Within **a single PostgreSQL transaction**, the worker:
 
-1. Chèn `(consumer_name, event_id)` hoặc kiểm tra đã có, dựa trên unique constraint.
-2. Nếu event chưa xử lý: áp dụng thay đổi đơn hàng và commit cùng record `processed_events`.
-3. Nếu event đã có: không lặp side effect; coi như xử lý thành công.
-4. Sau commit, gọi `XACK` cho entry Redis Streams. Nếu `XACK` bị mất, redelivery sẽ kiểm tra database và bỏ qua hiệu ứng cũ.
+1. Inserts `(consumer_name, event_id)` or checks existence via the unique constraint.
+2. If not yet processed: applies order changes and commits alongside the `processed_events` record.
+3. If already present: skips side effects and treats it as already succeeded.
+4. After commit, calls `XACK` on the Redis Streams entry. If `XACK` is lost, redelivery checks the database and skips the old effect.
 
-Phải định nghĩa rõ `event_id` là **định danh sự kiện nghiệp vụ ổn định**. Redis Stream entry ID có thể dùng cho dedup trong **một stream cụ thể**, nhưng nếu cùng sự kiện nghiệp vụ được publish lại thành entry ID mới, chỉ dùng Redis entry ID sẽ không phát hiện trùng. Khi cần, lưu `businessEventId` trong payload và scope theo nhà phát/loại sự kiện.
+Define `event_id` explicitly as a **stable business event identifier**. Redis Stream entry IDs work for dedup within **one specific stream**, yet if the same business event is republished under a new entry ID, relying solely on the Stream entry ID misses the duplicate. Store a `businessEventId` in the payload when needed and scope by producer/event type.
 
-Với event làm thay đổi thứ tự hoặc số lượng (ví dụ `INCR` số tiền đã thu), cần thêm business invariant và ordering/version. Chặn cùng event ID không tự xử lý trường hợp event A và B bị giao đảo thứ tự.
+For events altering order or cumulative totals (e.g., `INCR` collected revenue), add business invariants and ordering/versioning. Blocking identical event IDs does not handle events A and B arriving out of order.
 
-### 8.3. Redis Set làm cửa sổ dedup ngắn
+### 8.3. Redis Set as a Short-Term Deduplication Window
 
-Với dữ liệu **có thể tái xử lý và không gây hậu quả nghiêm trọng**, một Redis `Set` có thể dùng để ghi dấu event đã thấy:
+For data **that can be reprocessed without severe consequences**, a Redis `Set` can mark seen events:
 
 ~~~redis
 SADD seen:analytics:2026-11-29 event-1432
@@ -540,199 +540,199 @@ SISMEMBER seen:analytics:2026-11-29 event-1432
 EXPIRE seen:analytics:2026-11-29 86400
 ~~~
 
-`SADD` trả `1` nếu phần tử mới, `0` nếu đã có. Đây là thao tác atomic với một Set key. Tuy nhiên, nếu **đánh dấu đã thấy trước side effect** và tiến trình chết, lần retry có thể bỏ qua tác vụ chưa thực hiện. Nếu **đánh dấu sau side effect**, crash giữa hai bước có thể tạo trùng. Redis Set phù hợp cho best-effort dedup có TTL hoặc như lớp tối ưu **trước một hệ thống có business invariant bền vững**.
+`SADD` returns `1` if the member is new and `0` if already present, atomically on a single Set key. However, **marking seen before the side effect** risks skipping unexecuted work on crash, while **marking after the side effect** risks duplicates on crash between the two steps. Redis Sets suit best-effort TTL dedup or as an optimization layer **in front of a system with durable business invariants**.
 
-Không dùng Bloom filter hoặc thống kê xác suất làm hàng rào cuối cho thanh toán: false positive có thể làm bỏ sót một giao dịch chưa từng xử lý.
+Never use Bloom filters or probabilistic structures as the final barrier for payments: false positives can drop an unprocessed transaction.
 
-### 8.4. Những điểm cần nhớ khi làm việc với Streams
+### 8.4. Key Points When Working with Streams
 
-- `XACK` xác nhận xử lý đối với một consumer group; nó không “xóa” entry khỏi stream và không xác nhận transaction ngoài Redis đã commit.
-- `XPENDING`/`XAUTOCLAIM` giúp quan sát/thu hồi công việc từ consumer cũ; xử lý lại phải idempotent.
-- Nếu thêm TTL, trimming (`XTRIM`), giới hạn `MAXLEN` hoặc retention của stream, phải bảo đảm thời gian cần thiết để retry và đối soát.
-- Redis Stream ID mang tính định danh entry trong stream; khi triển khai producer có retry `XADD *`, cần mang **businessEventId** ổn định trong payload để nhận diện cùng sự kiện được publish nhiều lần.
-- Khóa dedup và stream có thể nằm ở các hash slot khác nhau trong Redis Cluster; không dựa vào Lua/`MULTI` để gộp nhiều slot trong một atomic transaction.
+- `XACK` confirms processing for one consumer group; it does not "delete" the entry from the stream and does not confirm external DB commits.
+- `XPENDING`/`XAUTOCLAIM` inspect and reclaim work from old consumers; reprocessing must be idempotent.
+- When configuring TTL, trimming (`XTRIM`), `MAXLEN`, or stream retention, ensure sufficient retention for retries and reconciliation.
+- Redis Stream IDs identify stream entries; when a producer retries `XADD *`, include a stable **businessEventId** in the payload to recognize republished duplicates.
+- Dedup keys and streams may reside in different hash slots in Redis Cluster; do not rely on Lua/`MULTI` to combine multiple slots in one atomic transaction.
 
-## 9. Chọn công cụ Redis cho từng bài toán
+## 9. Choosing the Right Redis Tool for Each Problem
 
-| Công cụ | Trường hợp nên dùng | Giới hạn |
+| Tool | When to use | Limitations |
 |---|---|---|
-| `SET key token NX PX ttl` | Giành lease/lock ngắn, chặn nhiều worker cùng chạy một đoạn xử lý | Không lưu outcome; lease hết hạn không thu hồi side effect bên ngoài |
-| `Hash + Lua` | Claim trạng thái, so fingerprint, replay kết quả, compare owner nguyên tử trên **một key** | Redis mất key vẫn mất bằng chứng; không thay thế transaction ngoài Redis |
-| `Set + SADD` | Dấu vết event đã thấy trong cửa sổ thời gian, analytics/job best effort | Crash giữa mark và effect gây mất hoặc trùng; Set lớn cần giới hạn retention |
-| `Sorted Set` | Theo dõi deadline/retry và dọn job theo score thời gian | Không tự bảo vệ business invariant; cần xử lý race trong worker |
-| `Streams` | Phân phối sự kiện/job và quản lý consumer group, PEL | At-least-once thường cần handler idempotent, không có atomicity với database |
-| `MULTI/EXEC` | Nhóm lệnh Redis trong transaction Redis | Không rollback toàn bộ theo cơ sở dữ liệu và không gộp với HTTP/PostgreSQL |
-| PostgreSQL unique constraint/transaction | Giữ duy nhất business key/receipt và cập nhật dữ liệu nghiệp vụ bền vững | Cần thiết kế locking, isolation và failover DB; không tự bảo vệ HTTP call đến dịch vụ ngoài |
+| `SET key token NX PX ttl` | Acquire a short lock/lease, keep multiple workers from running the same step concurrently | Does not store outcomes; expired leases do not undo external side effects |
+| `Hash + Lua` | Atomic claim state, fingerprint check, result replay, and owner check on **one key** | Losing the Redis key loses proof; cannot replace external transactions |
+| `Set + SADD` | Track seen events in a time window for analytics / best-effort jobs | Crash between mark and effect causes loss or duplicates; large Sets require retention bounds |
+| `Sorted Set` | Track deadlines/retries and clean up jobs by timestamp score | Does not protect business invariants alone; workers must handle races |
+| `Streams` | Distribute events/jobs and manage consumer groups, PEL | Usually at-least-once needing idempotent handlers; not atomic with databases |
+| `MULTI/EXEC` | Group Redis commands inside a Redis transaction | Does not roll back like a relational DB and does not join HTTP/PostgreSQL |
+| PostgreSQL unique constraint/transaction | Enforce unique business keys/receipts and durable business mutations | Requires locking, isolation, and DB failover design; does not protect external HTTP calls alone |
 
-**Quy tắc chọn:** Redis làm lớp điều phối và cache trạng thái nhanh; database hoặc hệ thống nghiệp vụ nguồn phải kiểm soát tác động không được lặp. Với job ít rủi ro có thể dùng Redis-only theo SLA được chấp nhận, nhưng phải ghi rõ cửa sổ mất/trùng có thể xảy ra.
+**Selection rule:** Use Redis as the coordination and fast state-caching layer; the database or source business system must guard non-repeatable effects. Low-risk jobs may use Redis-only under an accepted SLA, provided the loss/duplicate windows are explicitly documented.
 
-## 10. Java client, timeout và giao thức retry
+## 10. Java Clients, Timeouts, and Retry Protocols
 
-### 10.1. Retry có cùng danh tính
+### 10.1. Retry with the Same Identity
 
-Giả sử Java client gọi REST API:
+Suppose a Java client calls a REST API:
 
 ~~~java
-String idemKey = UUID.randomUUID().toString(); // Tạo một lần cho ý định đặt hàng
+String idemKey = UUID.randomUUID().toString(); // Generated once per order intent
 CheckoutRequest request = buildCheckoutRequest();
 
 for (int attempt = 1; attempt <= 3; attempt++) {
     try {
         return checkoutApi.createOrder(request, idemKey);
     } catch (RetryableTimeoutException e) {
-        // Retry cùng key và cùng payload.
+        // Retry with the exact same key and payload.
         backoffWithJitter(attempt);
     }
 }
 
 throw new UnknownOutcomeException(
-    "Cần tra cứu trạng thái checkout theo idempotency key trước khi tạo yêu cầu mới"
+    "Must query checkout status by idempotency key before creating a new request"
 );
 ~~~
 
-Đây là mã giả để mô tả protocol retry; adapter HTTP, timeout, số lần thử và phương thức tra cứu outcome phải được hiện thực theo môi trường thực tế. **Không tạo `UUID.randomUUID()` trong mỗi lần retry.** Client phải giữ key bền qua app restart hoặc kết nối bị mất nếu retry có thể diễn ra sau đó.
+This is pseudocode illustrating the retry protocol; HTTP adapters, timeouts, retry counts, and outcome lookup methods must be implemented for the real environment. **Never call `UUID.randomUUID()` on each retry.** Clients must persist the key across app restarts or disconnects if retries may occur later.
 
-### 10.2. Khi nhiều client cùng retry
+### 10.2. When Multiple Clients Retry Concurrently
 
-API nên định nghĩa rõ:
+The API should clearly specify:
 
-| Tình huống | Phản hồi gợi ý |
+| Scenario | Suggested response |
 |---|---|
-| Cùng key + cùng fingerprint, đã hoàn tất | Trả lại outcome/receipt, cùng order/payment ID |
-| Cùng key + fingerprint khác | `409 Conflict` hoặc lỗi khác được hợp đồng quy định |
-| Cùng key + đang xử lý | `202 Accepted` cùng cách polling, hoặc `409 Conflict` + `Retry-After` |
-| Outcome chưa rõ vì timeout provider | `202` và endpoint tra cứu; không tự khởi tạo giao dịch mới |
-| Key hết retention Redis nhưng đã có record DB | Tra DB và replay/cấp lại kết quả của cùng hiệu ứng |
-| Redis unavailable | Đi theo đường giao dịch bền vững đã thiết kế hoặc trả lỗi tạm thời; không bỏ qua chặn trùng |
+| Same key + same fingerprint, already completed | Return stored outcome/receipt along with order/payment ID |
+| Same key + different fingerprint | `409 Conflict` or another contract-specified error |
+| Same key + in progress | `202 Accepted` with polling details, or `409 Conflict` + `Retry-After` |
+| Outcome unknown due to provider timeout | `202` and a status lookup endpoint; do not initiate a new transaction |
+| Key expired from Redis retention, DB record exists | Query DB and replay/reissue outcome of the same effect |
+| Redis unavailable | Follow designed durable transaction path or return transient error; do not bypass deduplication |
 
-Không mặc định `Retry-After` luôn khiến mọi HTTP client thực hiện đúng cách; cần tài liệu hóa và tích hợp client với timeout/backoff có jitter. Sự khác nhau giữa `202` và `409` là quyết định hợp đồng API, không phải quy tắc của Redis.
+Never assume `Retry-After` makes every HTTP client behave properly; document and integrate clients with timeouts and jittered backoff. Choosing between `202` and `409` is an API contract decision, not a Redis rule.
 
-### 10.3. Timeout không phải rollback
+### 10.3. Timeout Is Not Rollback
 
-Ví dụ client đặt timeout 2 giây. PostgreSQL commit ở giây 1,9 nhưng server trả HTTP chậm tới giây 2,1. Client thấy timeout. Điều đó **không có nghĩa database chưa commit**.
+Suppose a client sets a 2-second timeout. PostgreSQL commits at 1.9 seconds, yet the server's HTTP response arrives late at 2.1 seconds. The client sees a timeout. That **does not mean the database failed to commit**.
 
-Do đó:
+Therefore:
 
-- Không tự retry theo key mới khi thấy `SocketTimeoutException` hoặc timeout ứng dụng.
-- Với giao dịch bên ngoài, không kết luận thất bại chỉ vì kênh phản hồi bị ngắt.
-- Thiết kế endpoint truy vấn theo idempotency key/business operation ID; phân biệt `PENDING`, `SUCCEEDED`, `FAILED_FINAL`, `UNKNOWN`.
-- Lưu kết quả/receipt đủ để đối soát, đồng thời tránh để log/Redis chứa dữ liệu thanh toán nhạy cảm không cần thiết.
+- Never automatically retry with a new key on `SocketTimeoutException` or application timeouts.
+- For external transactions, never conclude failure merely because the response channel dropped.
+- Design a status query endpoint keyed by idempotency key / business operation ID distinguishing `PENDING`, `SUCCEEDED`, `FAILED_FINAL`, and `UNKNOWN`.
+- Retain sufficient receipts for reconciliation while keeping unnecessary sensitive payment data out of logs and Redis.
 
-## 11. RPO/RTO, replication và vận hành cụm Redis
+## 11. RPO/RTO, Replication, and Redis Cluster Operations
 
-### 11.1. Redis failover có thể làm mất marker chống trùng
+### 11.1. Redis Failover Can Lose Deduplication Markers
 
-Một primary nhận `HSET`/Lua rồi trả thành công. Nếu nó lỗi trước khi replica nhận được write đó, replica sau failover có thể không có key. Ngay cả khi bật AOF, độ bền còn phụ thuộc `appendfsync`, disk, quá trình phục hồi và loại lỗi. Backup RDB tạo theo chu kỳ không bảo toàn mọi marker mới.
+A primary accepts `HSET`/Lua and returns success. If it crashes before the replica receives that write, the promoted replica after failover may lack the key. Even with AOF enabled, durability depends on `appendfsync`, disk, recovery, and failure mode. Periodic RDB backups do not preserve recent markers.
 
-Khi phục hồi cache idempotency từ backup cũ:
+When recovering idempotency caches from an older backup:
 
-- Một số marker `COMPLETED` có thể không còn; không coi đó là chứng cứ giao dịch chưa tồn tại.
-- Một số marker `PROCESSING` cũ có thể còn nhưng lease của chúng đã hết; không coi đó là worker đang xử lý thật.
-- Các khóa đã hết TTL không được tự kéo dài retention do quá trình restore.
-- Cần phát hiện/đối soát những trạng thái DB đã commit nhưng Redis chưa ghi outcome.
+- Some `COMPLETED` markers may be missing; never treat their absence as proof the transaction never ran.
+- Some old `PROCESSING` markers may remain whose leases already expired; never treat them as active workers.
+- Keys whose TTL already elapsed must not have retention extended upon restore.
+- Detect/reconcile DB-committed states whose outcomes were never written to Redis.
 
-Vì vậy RPO của **marker Redis** có thể khác RPO của **hiệu ứng nghiệp vụ**. Nếu chính sách yêu cầu RPO = 0 đối với tiền/đơn, cần thiết kế hàng rào duy nhất bền vững và kiểm tra failover với dữ liệu nguồn, không lấy mỗi trạng thái Redis làm bảo đảm.
+Thus, the RPO of **Redis markers** can differ from the RPO of **business effects**. If policy demands RPO = 0 for money/orders, rely on durable unique barriers and test failovers against the source data rather than relying on Redis state alone.
 
-### 11.2. Hot key, phân vùng và giới hạn RAM
+### 11.2. Hot Keys, Partitioning, and RAM Limits
 
-Idempotency key cá biệt có thể rất nóng khi hàng nghìn client retry cùng thao tác; Lua trên một key vẫn tuần tự và contention có thể tăng. Tối ưu bằng:
+An individual idempotency key can turn very hot when thousands of clients retry the same operation; Lua on one key still serializes and contention rises. Optimize by:
 
-- Trả `PROCESSING`/`COMPLETED` nhanh, không gọi nguồn trong Lua.
-- Dùng kết quả gọn, tham chiếu order ID thay vì response lớn và nhạy cảm.
-- Phân bố namespace/tenant hợp lý trên Redis Cluster; tránh gộp tất cả vào một hash slot.
-- Đặt TTL theo cửa sổ retry, đo `used_memory`, `evicted_keys`, latency Lua và các lần claim thất bại.
-- Kiểm soát rate limit theo principal để không tạo lượng idempotency key mới vô hạn do tấn công hoặc client lỗi.
+- Returning `PROCESSING`/`COMPLETED` fast without calling source systems inside Lua.
+- Storing compact outcomes referencing order IDs instead of large sensitive responses.
+- Distributing namespaces/tenants evenly across Redis Cluster; avoid hashing everything into one slot.
+- Sizing TTLs to retry windows and monitoring `used_memory`, `evicted_keys`, Lua latency, and failed claims.
+- Rate-limiting per principal so bugs or attacks cannot generate unbounded idempotency keys.
 
-Ví dụ 2 triệu request có marker tồn tại đồng thời, mỗi marker trung bình 1 KiB dữ liệu ứng dụng đã là **xấp xỉ 2 GiB trước Redis key overhead, allocator, replication, persistence và fragmentation**. Phải thử tải/đo `MEMORY USAGE` với kiểu Hash/String và cấu hình thực, không lấy kích thước JSON thô làm tổng RAM.
+For example, 2 million concurrent active markers averaging 1 KiB of application data each already consume **roughly 2 GiB before Redis key overhead, allocator, replication, persistence, and fragmentation**. Load-test and measure `MEMORY USAGE` for the actual Hash/String structures rather than equating raw JSON size with total RAM.
 
-### 11.3. Dọn dữ liệu và retention
+### 11.3. Data Cleanup and Retention
 
-- TTL Redis dùng để hạn chế bộ nhớ của marker tạm thời.
-- Record giao dịch bền vững có chính sách retention và audit theo nghiệp vụ; khi xóa theo yêu cầu dữ liệu cá nhân, vẫn cần giữ **mã định danh/bằng chứng tối thiểu được phép** để chống tái xử lý trái quy tắc.
-- Không dùng `KEYS idem:*` trong production để thống kê/xóa hàng loạt; dùng metrics, index phụ được thiết kế hoặc `SCAN` có kiểm soát khi thật sự cần.
-- Redis ACL cấp quyền `EVAL`/`EVALSHA` và nhóm lệnh phù hợp ở phạm vi cần thiết; secrets nằm ở cơ chế quản lý bí mật.
+- Redis TTL bounds temporary marker memory.
+- Durable transaction records follow business retention and audit policies; when deleting under personal-data requests, retain **the minimum permitted identifier/evidence** to block illicit reprocessing.
+- Never run `KEYS idem:*` in production for bulk inspection/deletion; use metrics, designed secondary indexes, or rate-limited `SCAN` when truly needed.
+- Grant Redis ACL permissions for `EVAL`/`EVALSHA` and required command groups with least privilege; keep secrets in secret managers.
 
-## 12. Giám sát và kiểm thử đúng lỗi phân tán
+## 12. Monitoring and Testing Real Distributed Failures
 
 ### 12.1. Metrics
 
-| Metric | Điều cần quan sát |
+| Metric | What to observe |
 |---|---|
-| `idempotency_claim_acquired_total` | Bao nhiêu request xử lý mới |
-| `idempotency_replay_total` | Bao nhiêu retry nhận lại outcome |
-| `idempotency_conflict_total` | Cùng key bị dùng với payload khác |
-| `idempotency_in_progress_total` | Tranh chấp của request đang chạy |
-| `idempotency_unknown_outcome_total` | Số giao dịch cần đối soát |
-| `idempotency_redis_miss_db_hit_total` | Redis mất/TTL hết nhưng DB đã có outcome |
-| `idempotency_lease_expired_total` | Job vượt lease, nguy cơ hai worker cùng thực thi |
-| `business_duplicate_prevented_total` | Unique constraint/business invariant chặn thực thi trùng |
-| `stream_redelivery_total`, `stream_pending_age_seconds` | Stream xử lý lại hoặc đang bị kẹt |
-| `redis_evicted_keys`, `redis_replication_lag` | Chất lượng cache marker và rủi ro failover |
+| `idempotency_claim_acquired_total` | How many requests begin fresh processing |
+| `idempotency_replay_total` | How many retries receive cached outcomes |
+| `idempotency_conflict_total` | Same key reused with a different payload |
+| `idempotency_in_progress_total` | Contention from in-flight duplicate requests |
+| `idempotency_unknown_outcome_total` | Transactions requiring reconciliation |
+| `idempotency_redis_miss_db_hit_total` | Redis lost/expired key while DB already held outcome |
+| `idempotency_lease_expired_total` | Jobs exceeding lease, risking dual execution |
+| `business_duplicate_prevented_total` | Unique constraints / business invariants blocking duplicate execution |
+| `stream_redelivery_total`, `stream_pending_age_seconds` | Stream reprocessing or stalled messages |
+| `redis_evicted_keys`, `redis_replication_lag` | Marker cache health and failover risk |
 
-Không gắn idempotency key, user ID, order ID trực tiếp vào label Prometheus vì cardinality lớn và nguy cơ lộ dữ liệu. Trace/log có thể dùng request ID đã được kiểm soát truy cập; fingerprint và payload nhạy cảm cần được xử lý theo chính sách log.
+Do not put idempotency keys, user IDs, or order IDs directly into Prometheus labels due to high cardinality and data leakage risks. Traces/logs may record access-controlled request IDs; fingerprints and sensitive payloads must follow logging policies.
 
-### 12.2. Ma trận thử nghiệm
+### 12.2. Test Matrix
 
-| Ca thử | Dữ kiện | Kết quả bắt buộc |
+| Test case | Conditions | Mandatory outcome |
 |---|---|---|
-| Hai request đến cùng lúc với cùng key/payload | 2 Java instance | Một hiệu ứng nghiệp vụ, request còn lại chờ/replay |
-| Cùng key nhưng payload khác | Body khác số tiền hoặc cart | Lỗi conflict, không tạo hiệu ứng mới |
-| Client timeout sau commit DB | Mất HTTP response | Retry cùng key nhận đúng receipt/order cũ |
-| Worker chết sau claim trước commit | Redis còn PROCESSING | Retry an toàn sau timeout/đối soát, không bị kẹt vô hạn |
-| Worker chết sau commit trước complete Redis | DB có order, Redis PROCESSING | Retry tra DB và replay, không tạo order thứ hai |
-| Lease hết hạn khi worker A chưa xong | B claim lại | Không nhân đôi side effect; A không ghi/xóa trạng thái của B |
-| Failover mất marker Redis | Primary lỗi ngay sau claim/complete | Business unique constraint vẫn chặn trùng |
-| Eviction hoặc TTL xóa key | DB vẫn giữ transaction | Retry muộn vẫn tìm được outcome hoặc bị chặn trùng |
-| Stream đã commit nhưng chưa XACK | Redelivery đến consumer B | `processed_events`/business key chặn cập nhật lặp, sau đó có thể XACK |
-| Stream ACK trước commit (mô phỏng lỗi thiết kế) | Worker chết sau ACK | Test chứng minh nguy cơ bỏ sót; sửa thứ tự và transaction |
-| Provider trả timeout nhưng charge thành công | Không thấy response | Tra provider bằng operation ID; không gửi charge mới |
-| Redis unavailable | Không kết nối | DB-only với unique constraint hoặc degraded-mode lỗi có kiểm soát |
+| Two requests arrive simultaneously with same key/payload | 2 Java instances | One business effect; the second waits or replays |
+| Same key with different payload | Body changes amount or cart | Conflict error; no new effect created |
+| Client timeout after DB commit | Lost HTTP response | Retry with same key gets exact prior receipt/order |
+| Worker dies after claim, before commit | Redis still holds PROCESSING | Safe retry after timeout/reconcile; not stuck forever |
+| Worker dies after commit, before Redis complete | DB has order, Redis has PROCESSING | Retry queries DB and replays; no second order created |
+| Lease expires while worker A is still running | B reclaims | No doubled side effects; A cannot overwrite/delete B's state |
+| Failover loses Redis marker | Primary fails right after claim/complete | Business unique constraint still blocks duplicates |
+| Eviction or TTL removes key | DB still holds transaction | Late retry still finds outcome or is blocked from duplicating |
+| Stream committed yet un`XACK`ed | Redelivered to consumer B | `processed_events`/business key blocks duplicate updates, then safely `XACK`s |
+| Stream ACK before commit (simulated design bug) | Worker crashes after ACK | Test demonstrates lost-work risk; fix ordering and transactions |
+| Provider times out yet charge succeeded | Response never seen | Query provider by operation ID; do not issue a new charge |
+| Redis unavailable | Connection refused | DB-only path with unique constraint or controlled degraded-mode error |
 
-Kiểm tra theo **hiệu ứng quan sát được**: số order, số lần capture tiền, tình trạng unique constraint, event được áp dụng, bản ghi receipt và API status. Chỉ đếm số lệnh `SET NX` thành công là chưa đủ.
+Assert on **observable business effects**: order count, payment capture count, unique constraint status, applied events, receipt rows, and API statuses. Simply counting successful `SET NX` calls is insufficient.
 
-### 12.3. Tình huống tính toán
+### 12.3. Quantitative Reasoning Scenario
 
-Một API tạo đơn nhận 5 request có cùng `Idempotency-Key` trong 3 giây. Nếu Redis claim đúng, một request có thể đạt `ACQUIRED` và bốn request thấy `PROCESSING` hoặc `REPLAY`. Tuy vậy, **số lần Redis claim = 1 không chứng minh số lần charge = 1**, vì worker giữ lease có thể timeout sau khi provider charge rồi bị chạy lại.
+An order API receives 5 requests with the same `Idempotency-Key` within 3 seconds. If Redis claiming works, one request may get `ACQUIRED` and four see `PROCESSING` or `REPLAY`. Still, **Redis claim count = 1 does not prove charge count = 1**, because the lease-holding worker can time out after charging the provider and get re-run.
 
-Để chứng minh “một checkout chỉ có một giao dịch charge”, phải xem:
+To prove "one checkout yields one charge," verify:
 
-1. `checkout_intent_id` có unique constraint/bản ghi durable.
-2. Mọi gọi provider cùng operation ID/idempotency key.
-3. Response timeout được đối soát trước khi retry.
-4. Dữ liệu từ database/provider cho thấy đúng một capture hợp lệ.
+1. `checkout_intent_id` has a unique constraint / durable record.
+2. Every provider call shares the same operation ID / idempotency key.
+3. Timed-out responses are reconciled before retrying.
+4. Database/provider records show exactly one valid capture.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-Hệ thống Java dùng PostgreSQL làm nguồn dữ liệu đơn hàng, Redis Cluster để lưu marker idempotency và Redis Streams cho worker gửi email xác nhận. Khách hàng gọi `POST /orders` với `Idempotency-Key: K-42`; API có processing lease 20 giây, completed retention Redis 24 giờ.
+A Java system uses PostgreSQL as the order source of truth, Redis Cluster for idempotency markers, and Redis Streams for confirmation-email workers. A customer calls `POST /orders` with `Idempotency-Key: K-42`; the API uses a 20-second processing lease and 24-hour Redis completed retention.
 
-Tình huống:
+Timeline:
 
 ~~~text
-10:00:00  Request A với K-42 tạo PROCESSING trên Redis
-10:00:02  A commit order #9001 vào PostgreSQL
-10:00:03  A chết trước khi ghi COMPLETED vào Redis và trả HTTP
-10:00:10  Request B retry cùng K-42; Redis vẫn thấy PROCESSING
-10:00:21  Processing lease đã hết; request C retry cùng K-42
-10:00:22  Worker Streams xử lý email event #E77, gửi thành công
-10:00:23  Worker chết trước XACK; event #E77 có thể được claim lại
-10:00:24  Redis primary của shard lưu marker failover, key K-42 biến mất
+10:00:00  Request A with K-42 creates PROCESSING in Redis
+10:00:02  A commits order #9001 into PostgreSQL
+10:00:03  A crashes before writing COMPLETED to Redis or returning HTTP
+10:00:10  Request B retries with same K-42; Redis still shows PROCESSING
+10:00:21  Processing lease expired; request C retries with same K-42
+10:00:22  Streams worker processes email event #E77 and sends successfully
+10:00:23  Worker crashes before XACK; event #E77 can be reclaimed
+10:00:24  Redis primary for the marker shard fails over; key K-42 vanishes
 ~~~
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao sau 10:00:21 Redis có thể cho một request mới `ACQUIRED`, nhưng ứng dụng **không được tạo đơn thứ hai**?
-2. Những trường nào cần lưu ở PostgreSQL để B/C đối soát đúng `K-42` và fingerprint? Nếu B gửi cùng key nhưng khác cart, API phải làm gì?
-3. Nên lưu kết quả `COMPLETED` như thế nào để lần retry nhận lại `order #9001`? Nếu cập nhật Redis thất bại, hệ thống phải dựa vào nguồn nào?
-4. Vì sao Redis Streams có thể gửi email xác nhận hai lần? Thiết kế `processed_events` và cơ chế gửi email/provider phải chú ý điểm nào?
-5. Nếu yêu cầu “mỗi khách chỉ bị tính tiền một lần cho cùng checkout”, những bằng chứng nào cần có khi diễn tập failover?
+1. Why can Redis grant `ACQUIRED` to a new request after 10:00:21, yet the application **must not create a second order**?
+2. Which fields must be stored in PostgreSQL so B/C can reconcile `K-42` and the fingerprint? If B sends the same key with a different cart, what must the API do?
+3. How should the `COMPLETED` result be stored so retries get `order #9001` back? If updating Redis fails, which source must the system rely on?
+4. Why might Redis Streams send the confirmation email twice? What must the `processed_events` design and email/provider handling watch out for?
+5. If the requirement is "each customer is charged only once per checkout," what evidence is needed during a failover drill?
 
-**Gợi ý:** lease Redis chỉ kiểm soát khoảng xử lý. PostgreSQL phải có unique constraint cho `(tenant, idempotency_key)` và/hoặc `checkout_intent_id`, lưu fingerprint, trạng thái, order ID, receipt cùng transaction. C sẽ tra durable outcome và trả lại #9001. B với payload khác bị conflict. Email cũng là external side effect; đánh dấu event đã xử lý trong PostgreSQL trước khi gửi email có nguy cơ bỏ sót, đánh dấu sau khi gửi có nguy cơ gửi trùng. Cần outbox/job state, provider idempotency hoặc chính sách chấp nhận/đối soát khi không thể xác nhận kết quả gửi, thay vì tin rằng `XACK` đủ để đảm bảo đúng một email.
+**Hint:** Redis leases only control processing windows. PostgreSQL needs unique constraints on `(tenant, idempotency_key)` and/or `checkout_intent_id`, storing fingerprint, state, order ID, and receipt in the same transaction. C queries the durable outcome and returns #9001. B with a different payload receives a conflict. Email is also an external side effect: marking an event processed in PostgreSQL before sending risks dropping it, while marking after sending risks duplicates. You need outbox/job state, provider idempotency, or explicit reconciliation policies when delivery cannot be verified, rather than trusting `XACK` alone to guarantee one email.
 
-## 14. Ghi nhớ để áp dụng
+## 14. Key Takeaways to Apply
 
-- **Tính lũy đẳng** là cam kết cùng một logical operation không tạo thêm tác động nghiệp vụ ngoài lần hợp lệ đầu; **deduplication** giúp nhận ra các lần giao nhận trùng.
-- Key phải gắn với tenant/principal, endpoint hoặc operation và fingerprint của payload; **retry phải giữ nguyên key và payload**.
-- Redis `SET NX`, `Hash + Lua`, TTL và owner token rất hữu ích cho claim/replay, nhưng chỉ nguyên tử **trong Redis**. Lease hết hạn, eviction, persistence và failover có thể làm mất marker hoặc tạo cơ hội chạy lại.
-- Với đơn hàng/thanh toán, dùng **business ID + database unique constraint + transaction + receipt bền vững**; với dịch vụ ngoài, thêm idempotency/reconciliation phù hợp.
-- Với Redis Streams, `XACK` không nguyên tử với ghi database; consumer phải có xử lý lũy đẳng và nhận diện cùng business event.
-- Kiểm thử phải cố ý gây timeout, crash sau commit, lease expiry, failover, redelivery và replay; đánh giá **hiệu ứng nghiệp vụ cuối cùng**, không chỉ trạng thái khóa Redis.
+- **Idempotency** guarantees a logical operation creates no extra business effect beyond its first valid execution; **deduplication** detects duplicate deliveries.
+- Keys must bind tenant/principal, endpoint or operation, and payload fingerprint; **retries must preserve both key and payload**.
+- Redis `SET NX`, `Hash + Lua`, TTLs, and owner tokens are great for claiming and replay, but are atomic **only inside Redis**. Lease expiry, eviction, persistence limits, and failover can lose markers or allow re-execution.
+- For orders and payments, rely on **business IDs + database unique constraints + transactions + durable receipts**; for external services, add matching idempotency and reconciliation.
+- For Redis Streams, `XACK` is not atomic with database writes; consumers must be idempotent and recognize identical business events.
+- Tests must deliberately inject timeouts, post-commit crashes, lease expirations, failovers, redeliveries, and replays; evaluate **final business effects**, not just Redis lock states.

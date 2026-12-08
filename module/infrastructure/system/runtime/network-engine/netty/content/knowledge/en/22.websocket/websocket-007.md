@@ -1,145 +1,145 @@
-# Close frame và quá trình đóng đúng giao thức
+# Close Frames and Protocol-Compliant Closing
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Goals
 
-Trong một kết nối WebSocket, **đóng kết nối đúng giao thức** không đơn thuần là gọi `Channel.close()` để ngắt TCP. Hai đầu kết nối cần trao đổi **Close control frame** để thông báo ý định kết thúc, ghi nhận mã nguyên nhân và giải phóng tài nguyên có kiểm soát. Trong Netty, quá trình này gắn với `Channel`, `ChannelPipeline`, `WebSocketServerProtocolHandler`, `CloseWebSocketFrame` và các `ChannelFuture` bất đồng bộ.
+In a WebSocket connection, **closing the connection according to protocol** is not simply calling `Channel.close()` to tear down TCP. Both endpoints need to exchange a **Close control frame** to announce intent to terminate, record a reason code, and release resources in a controlled way. In Netty, this process ties into `Channel`, `ChannelPipeline`, `WebSocketServerProtocolHandler`, `CloseWebSocketFrame`, and asynchronous `ChannelFuture`s.
 
-Bài này thuộc nhóm **WebSocket** của module `RUNTIME_NETWORK_ENGINE_NETTY`: xây dựng client/server mạng bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline handler, codec, transport TCP/UDP, quản lý `ByteBuf` và reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel`, đồng thời tránh chặn event loop.
+This lesson belongs to the **WebSocket** group of the `RUNTIME_NETWORK_ENGINE_NETTY` module: building asynchronous network clients/servers with Netty, understanding `EventLoop`, `Channel`, pipeline handlers, codecs, TCP/UDP transports, managing `ByteBuf` and reference counting, backpressure, TLS, testing with `EmbeddedChannel`, and avoiding blocking the event loop.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích cấu trúc của Close frame và ý nghĩa của close code/reason.
-- Phân biệt **WebSocket closing handshake** với việc đóng kết nối TCP.
-- Xử lý đúng ba tình huống: phía bên kia đóng trước, ứng dụng đóng trước và hai phía đóng đồng thời.
-- Sử dụng đúng cơ chế tự động của Netty hoặc chủ động xử lý Close frame khi có yêu cầu riêng.
-- Kiểm tra timeout, lỗi bất thường, reference counting và tính đúng thứ tự của các frame.
+- Explain the structure of a Close frame and the meaning of close code/reason.
+- Distinguish the **WebSocket closing handshake** from closing the TCP connection.
+- Properly handle three scenarios: peer closes first, application closes first, and simultaneous close.
+- Use Netty's automatic handling properly or manually process Close frames when custom requirements dictate.
+- Verify timeouts, abnormal errors, reference counting, and frame ordering.
 
-## 2. Close frame là gì?
+## 2. What Is a Close Frame?
 
-RFC 6455 định nghĩa ba control frame chính: `Close` (opcode `0x8`), `Ping` (`0x9`) và `Pong` (`0xA`). Close frame là tín hiệu **ở tầng WebSocket** để bắt đầu hoặc xác nhận việc đóng. Nó khác với:
+RFC 6455 defines three main control frames: `Close` (opcode `0x8`), `Ping` (`0x9`), and `Pong` (`0xA`). A Close frame is a signal **at the WebSocket layer** to initiate or acknowledge closure. It differs from:
 
-- **HTTP opening handshake:** yêu cầu/đáp ứng HTTP dùng để nâng cấp kết nối thành WebSocket trước khi truyền frame.
-- **TCP FIN/RST:** cơ chế đóng ở tầng vận chuyển. TCP có thể bị ngắt mà ứng dụng chưa hề nhận được Close frame.
-- **Thông báo nghiệp vụ "logout":** một thông điệp Text/Binary có thể yêu cầu đăng xuất, nhưng bản thân nó không thay thế Close frame.
+- **HTTP opening handshake:** the HTTP request/response used to upgrade the connection to WebSocket before exchanging frames.
+- **TCP FIN/RST:** transport-layer closure. TCP can be disconnected without the application ever receiving a Close frame.
+- **Business "logout" notification:** a Text/Binary message may request logging out, but by itself does not replace a Close frame.
 
-### 2.1. Quy tắc mã hóa
+### 2.1. Encoding Rules
 
-| Thuộc tính | Quy tắc |
+| Property | Rule |
 |---|---|
 | Opcode | `0x8` |
-| FIN | Phải bằng `1`; control frame không được phân mảnh |
-| RSV | Bằng `0` trừ khi có extension thương lượng cho phép quy tắc khác |
-| Payload | Tối đa **125 byte** |
-| Nội dung payload | Rỗng, hoặc 2 byte status code + chuỗi reason UTF-8 tùy chọn |
-| Byte order của status | Network byte order (big-endian) |
-| Reason | Tối đa **123 byte UTF-8** nếu có status code |
-| Client → server | Frame phải được **mask** |
-| Server → client | Frame **không** được mask |
+| FIN | Must be `1`; control frames must not be fragmented |
+| RSV | Must be `0` unless a negotiated extension permits otherwise |
+| Payload | Maximum **125 bytes** |
+| Payload content | Empty, or 2-byte status code + optional UTF-8 reason string |
+| Status byte order | Network byte order (big-endian) |
+| Reason | Maximum **123 UTF-8 bytes** if a status code is present |
+| Client → server | Frame must be **masked** |
+| Server → client | Frame **must not** be masked |
 
-Payload dài đúng **1 byte là không hợp lệ**, vì một status code cần đủ 2 byte. Payload rỗng là hợp lệ và có nghĩa không gửi status code; một Close frame chỉ gồm 2 byte cũng hợp lệ, với reason rỗng.
+A payload of exactly **1 byte is invalid**, because a status code requires 2 full bytes. An empty payload is valid and means no status code is sent; a 2-byte-only Close frame is also valid, with an empty reason.
 
-Ví dụ, payload `03 E8 42 79 65` gồm mã `0x03E8 = 1000` và văn bản UTF-8 `"Bye"`. Giới hạn 123 byte áp dụng lên **số byte sau mã hóa**, không phải số ký tự; chữ tiếng Việt có dấu thường chiếm nhiều hơn một byte.
+For example, payload `03 E8 42 79 65` consists of code `0x03E8 = 1000` and UTF-8 text `"Bye"`. The 123-byte limit applies to the **encoded byte count**, not the character count; accented Vietnamese letters often occupy more than one byte.
 
 ~~~text
 Opcode Close = 0x8; FIN=1; RSV=000
-Payload có mã:    [status 2 byte, big-endian] [UTF-8 reason 0..123 byte]
-Payload không mã: [rỗng]
-Không hợp lệ:     [đúng 1 byte], hoặc [status + reason UTF-8 lỗi]
+Payload with code:    [2-byte status, big-endian] [UTF-8 reason 0..123 bytes]
+Payload without code: [empty]
+Invalid:              [exactly 1 byte], or [status + invalid UTF-8 reason]
 ~~~
 
-Client phải mask frame gửi tới server, server không mask frame gửi tới client. Decoder WebSocket chịu trách nhiệm kiểm tra mask/FIN/opcode/payload trước khi business handler xử lý; không tự tạo khung raw bytes để tránh sai RFC.
+Clients must mask frames sent to the server, while servers do not mask frames sent to the client. The WebSocket decoder is responsible for checking mask/FIN/opcode/payload before the business handler runs; do not manually assemble raw frame bytes to avoid violating the RFC.
 
-Close là control frame nên có thể xuất hiện xen giữa các mảnh của một data message. Tuy nhiên, khi đã **gửi Close**, endpoint không được phát thêm **data frame**. Không thể coi Close như một fragment cuối của Text/Binary message.
+Because Close is a control frame, it may appear interleaved between fragments of a data message. However, once an endpoint has **sent Close**, it must not emit any further **data frames**. Close must never be treated as the final fragment of a Text/Binary message.
 
-## 3. Trình tự đóng đúng giao thức
+## 3. Protocol-Compliant Closing Sequence
 
-### 3.1. Bên client chủ động đóng
+### 3.1. Client Initiates Close
 
-`WebSocket A` là client, `WebSocket B` là server.
+`WebSocket A` is the client, `WebSocket B` is the server.
 
 ```mermaid
 sequenceDiagram
     participant A as Client A
     participant B as Server B
     A->>B: Close(1000, "Done")
-    Note over A: Ngừng gửi data frame
+    Note over A: Stop sending data frames
     B-->>A: Close(1000)
-    Note over B: Đã gửi và nhận Close
-    B-xA: Đóng TCP sau khi flush Close
-    Note over A: TCP đóng, giải phóng tài nguyên
+    Note over B: Both sent and received Close
+    B-xA: Close TCP after flushing Close
+    Note over A: TCP closed, release resources
 ```
 
-Trình tự:
+Sequence:
 
-1. Client gửi một Close frame hợp lệ và chuyển sang trạng thái **CLOSING**.
-2. Server nhận Close; nếu chưa từng gửi Close, server **phản hồi bằng một Close frame**. Thông thường server dùng cùng status code mà client gửi, nhưng giao thức không buộc phải sao chép reason.
-3. Sau khi đã gửi **và** nhận Close, hai phía có thể đóng TCP; phía server thường chủ động đóng transport.
-4. Khi kết nối TCP thực sự đóng, trạng thái chuyển thành **CLOSED**, ứng dụng xử lý `channelInactive()`, hủy subscription, giải phóng bộ đệm và cập nhật trạng thái phiên.
+1. The client sends a valid Close frame and transitions to **CLOSING**.
+2. The server receives Close; if it has not yet sent Close, the server **replies with a Close frame**. Usually the server echoes the status code sent by the client, though the protocol does not require copying the reason.
+3. After having both sent **and** received Close, either side may close TCP; the server typically initiates closing the transport.
+4. Once the TCP connection actually closes, the state transitions to **CLOSED**, and the application handles `channelInactive()`, cancels subscriptions, frees buffers, and updates session state.
 
-**Không có loại frame ACK riêng:** Close frame đáp lại chính là bước xác nhận trong closing handshake.
+**There is no separate ACK frame type:** the Close frame sent in reply is itself the acknowledgment in the closing handshake.
 
-### 3.2. Server chủ động đóng
+### 3.2. Server Initiates Close
 
-Server có thể cần đóng vì bảo trì, hết hạn phiên hoặc chính sách truy cập:
+The server may need to close due to maintenance, session expiration, or access policy:
 
-1. Server dừng xếp hàng công việc ứng dụng mới, gửi `Close(1001, "...")` (nếu dịch vụ sắp rời đi) hoặc mã phù hợp.
-2. Server **không đóng TCP ngay khi lời gọi `writeAndFlush()` trả về**, mà chờ Close phản hồi.
-3. Khi nhận Close của client, server đóng TCP; nếu client im lặng quá thời hạn cho phép, server chủ động đóng để tránh rò rỉ `Channel`.
+1. The server stops queuing new application work and sends `Close(1001, "...")` (if the service is going away) or an appropriate code.
+2. The server **does not close TCP immediately when `writeAndFlush()` returns**, but waits for the reply Close.
+3. Upon receiving the client's Close, the server closes TCP; if the client stays silent past a permitted timeout, the server proactively closes to prevent leaking the `Channel`.
 
-Ghi nhớ: `writeAndFlush()` chỉ bắt đầu một tác vụ bất đồng bộ. `ChannelFuture` hoàn tất thành công thể hiện thao tác ghi/flush đã thành công ở phía Netty, **không chứng minh rằng peer đã nhận hay đã phản hồi Close**.
+Remember: `writeAndFlush()` only starts an asynchronous operation. A `ChannelFuture` completing successfully shows that the write/flush succeeded on Netty's side—**it does not prove the peer received or replied to Close**.
 
-### 3.3. Hai phía gửi Close cùng lúc
+### 3.3. Both Sides Send Close Simultaneously
 
-Hai đầu có thể cùng quyết định đóng và cùng gửi Close trước khi nhận frame từ phía kia. Khi nhận Close của peer, **không gửi thêm Close thứ hai** vì cả hai đã có một Close outbound. Mỗi phía chờ frame outbound hoàn tất rồi đóng TCP.
+Both endpoints may decide to close and send Close before receiving the frame from the other side. Upon receiving the peer's Close, **do not send a second Close** since both already have an outbound Close in flight. Each side waits for its outbound frame to complete, then closes TCP.
 
-Hệ quả: mỗi đầu có thể quan sát close code khác nhau, vì "mã đóng nhận được" là mã nằm trong **Close frame đầu tiên của phía bên kia**, không phải nhất thiết là mã mà mình đã gửi.
+Consequence: each endpoint may observe a different close code, because the "received close code" is the code inside the **first Close frame from the other side**, not necessarily the code it sent itself.
 
-### 3.4. Trạng thái cần quản lý
+### 3.4. States to Manage
 
 ```mermaid
 stateDiagram-v2
-    [*] --> OPEN: Opening handshake thành công
-    OPEN --> CLOSING: Gửi hoặc nhận Close
-    CLOSING --> CLOSED: Đã trao đổi Close và đóng TCP
-    OPEN --> CLOSED: Mất TCP/TLS, lỗi kết nối
-    CLOSING --> CLOSED: Timeout hoặc lỗi transport
+    [*] --> OPEN: Opening handshake succeeded
+    OPEN --> CLOSING: Close sent or received
+    CLOSING --> CLOSED: Close exchanged and TCP closed
+    OPEN --> CLOSED: TCP/TLS lost, connection error
+    CLOSING --> CLOSED: Timeout or transport error
 ```
 
-Ở mức triển khai, nên theo dõi riêng `closeSent`, `closeReceived` và trạng thái `Channel`. `CLOSING` không đồng nghĩa `Channel.isActive() == false`: TCP có thể vẫn còn hoạt động trong khi ứng dụng **không được gửi data frame mới**.
+At the implementation level, track `closeSent`, `closeReceived`, and `Channel` state separately. `CLOSING` does not mean `Channel.isActive() == false`: TCP may still be active while the application **must not send new data frames**.
 
-## 4. Close code: chọn mã và giải thích nguyên nhân
+## 4. Close Codes: Choosing Codes and Explaining Reasons
 
-| Mã | Ý nghĩa | Ví dụ sử dụng |
+| Code | Meaning | Example usage |
 |---|---|---|
-| `1000` | Normal Closure | Người dùng rời phòng chat bình thường |
-| `1001` | Going Away | Server tắt để triển khai, client rời trang |
-| `1002` | Protocol Error | Peer gửi frame vi phạm quy tắc WebSocket |
-| `1003` | Unsupported Data | Endpoint không hỗ trợ loại dữ liệu nhận được |
-| `1007` | Invalid Frame Payload Data | Text payload chứa UTF-8 sai |
-| `1008` | Policy Violation | Hành vi vi phạm chính sách, có thể không tiết lộ chi tiết |
-| `1009` | Message Too Big | Message vượt giới hạn xử lý |
-| `1010` | Mandatory Extension | **Client** kỳ vọng extension mà server không thương lượng |
-| `1011` | Internal Error | Server gặp lỗi bất ngờ khiến không thể xử lý yêu cầu |
-| `1012` | Service Restart | Máy chủ hoặc dịch vụ đang khởi động lại (mã mở rộng theo IANA). |
-| `1013` | Try Again Later | Tạm thời quá tải hoặc không sẵn sàng (mã IANA). |
-| `1014` | Bad Gateway | Gateway/proxy gặp lỗi phản hồi upstream (mã IANA). |
+| `1000` | Normal Closure | User leaves a chat room normally |
+| `1001` | Going Away | Server shutting down for deploy, client leaving page |
+| `1002` | Protocol Error | Peer sent a frame violating WebSocket rules |
+| `1003` | Unsupported Data | Endpoint does not support the received data type |
+| `1007` | Invalid Frame Payload Data | Text payload contains malformed UTF-8 |
+| `1008` | Policy Violation | Policy violation; details may be withheld |
+| `1009` | Message Too Big | Message exceeds processing limit |
+| `1010` | Mandatory Extension | **Client** expected an extension the server did not negotiate |
+| `1011` | Internal Error | Server encountered an unexpected error preventing fulfillment |
+| `1012` | Service Restart | Server or service is restarting (IANA registered extension code). |
+| `1013` | Try Again Later | Temporarily overloaded or unavailable (IANA code). |
+| `1014` | Bad Gateway | Gateway/proxy encountered an upstream response error (IANA code). |
 
-**Các mã tuyệt đối không được đặt vào Close frame trên đường truyền:**
+**Codes that must never be placed into a Close frame on the wire:**
 
-- `1005`: giá trị quy ước **không có close code trong frame nhận được**.
-- `1006`: giá trị quy ước **đóng bất thường, không nhận Close frame**.
-- `1015`: giá trị quy ước **lỗi bắt tay TLS**; không gửi như close code WebSocket.
-- `1004`: mã được giữ lại (reserved), không chọn làm mã ứng dụng.
+- `1005`: sentinel value indicating **no close code was present in the received frame**.
+- `1006`: sentinel value indicating **abnormal closure without receiving a Close frame**.
+- `1015`: sentinel value indicating **TLS handshake failure**; never send as a WebSocket close code.
+- `1004`: reserved code; do not select as an application code.
 
-Các mã `3000–3999` dành cho thư viện/framework theo cơ chế đăng ký; `4000–4999` dành cho ứng dụng tự quy ước và cần nhất quán giữa client/server. Không dùng `1006` để "thông báo mất mạng": mã này chỉ là kết quả **quan sát tại endpoint**.
+Codes `3000–3999` are for libraries/frameworks via registration; `4000–4999` are for application-defined conventions and must stay consistent between client and server. Never use `1006` to "announce network loss": this code is purely an **endpoint observation**.
 
-Với **browser JavaScript**, `WebSocket.close(code, reason)` thường chỉ chấp nhận `1000` hoặc mã tùy biến trong khoảng `3000–4999` do application chủ động chỉ định, dù `CloseEvent.code` có thể hiển thị các mã chuẩn khác như `1001` hoặc `1006`. Đừng suy ra API browser cho phép **gửi** mọi mã mà browser có thể **quan sát**.
+With **browser JavaScript**, `WebSocket.close(code, reason)` normally accepts only `1000` or custom codes in `3000–4999` chosen by the application, even though `CloseEvent.code` can display other standard codes such as `1001` or `1006`. Do not infer that the browser API allows **sending** every code it can **observe**.
 
-Reason là chuỗi diễn giải ngắn để hỗ trợ chẩn đoán, không phải kênh gửi stack trace, token, nội dung nhạy cảm hay dữ liệu dài. Nếu không cần mô tả, chỉ cần close code.
+The reason is a short explanatory string to aid diagnostics, not a channel for stack traces, tokens, sensitive details, or long payloads. If no description is needed, send only the close code.
 
-### Reason phải đúng UTF-8 và tính theo byte
+### Reason Must Be Valid UTF-8 and Measured in Bytes
 
-Một Close control frame tối đa 125 byte; nếu có 2 byte status code, reason chỉ tối đa **123 byte UTF-8**. Không cắt giữa một ký tự nhiều byte. Reason do client gửi là input không tin cậy: giới hạn, làm sạch trước khi log và không đưa thẳng vào UI hoặc metric label có cardinality không giới hạn.
+A Close control frame is at most 125 bytes; with a 2-byte status code, the reason is at most **123 UTF-8 bytes**. Never slice in the middle of a multi-byte character. Client-sent reasons are untrusted input: bound them, sanitize before logging, and never put them directly into UI or unbounded-cardinality metric labels.
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -152,25 +152,25 @@ static int checkedReasonBytes(String reason) throws CharacterCodingException {
     if (reason == null) {
         return 0;
     }
-    // REPORT tránh âm thầm thay surrogate UTF-16 không hợp lệ.
+    // REPORT prevents silently replacing invalid UTF-16 surrogates.
     ByteBuffer bytes = StandardCharsets.UTF_8.newEncoder()
         .onMalformedInput(CodingErrorAction.REPORT)
         .onUnmappableCharacter(CodingErrorAction.REPORT)
         .encode(CharBuffer.wrap(reason));
     if (bytes.remaining() > 123) {
-        throw new IllegalArgumentException("Close reason quá 123 byte UTF-8");
+        throw new IllegalArgumentException("Close reason exceeds 123 UTF-8 bytes");
     }
     return bytes.remaining();
 }
 ~~~
 
-Đối với code riêng của ứng dụng: `1000` (kết thúc bình thường), `1001` (server đi khỏi), `1008` (policy), `1009` (quá lớn) và `1011` (lỗi server) thường đủ cho nhiều trường hợp. Không sử dụng `1006` hoặc `1015` trong constructor outbound: chúng là mã **quan sát**, không tồn tại trên wire.
+For application-specific cases: `1000` (normal closure), `1001` (server going away), `1008` (policy), `1009` (too large), and `1011` (server error) suffice for most situations. Never pass `1006` or `1015` to outbound constructors: they are **observed** codes and do not exist on the wire.
 
-## 5. Netty: để framework tự xử lý Close
+## 5. Netty: Letting the Framework Handle Close Automatically
 
-Trên server Netty 4.2, `WebSocketServerProtocolHandler` phụ trách opening handshake và các control frame. Mặc định `handleCloseFrames = true`: handler sẽ tiêu thụ Close inbound và phản hồi/đóng kết nối theo chính sách của Netty. Handler nghiệp vụ **ở sau** nó trong pipeline thường không nhận được Close frame.
+On a Netty 4.2 server, `WebSocketServerProtocolHandler` handles the opening handshake and control frames. By default `handleCloseFrames = true`: the handler consumes inbound Close frames and replies/closes the connection per Netty policy. Business handlers **downstream** of it in the pipeline normally do not receive Close frames.
 
-Đoạn Java dưới đây cấu hình server chỉ xử lý Text frame và cho phép client nhập `QUIT` để server chủ động đóng:
+The Java code below configures a server handling only Text frames and letting the client enter `QUIT` so the server initiates closing:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -204,22 +204,22 @@ final class WsInitializer extends ChannelInitializer<SocketChannel> {
 
 final class TextHandler
         extends SimpleChannelInboundHandler<TextWebSocketFrame> {
-    // Mỗi Channel tạo một handler, thao tác trên cùng EventLoop.
+    // One handler per Channel, accessed on the same EventLoop.
     private boolean closeInitiated;
 
     @Override
     protected void channelRead0(ChannelHandlerContext ctx,
                                 TextWebSocketFrame frame) {
         if (closeInitiated) {
-            return; // Không xử lý data mới sau khi bắt đầu đóng.
+            return; // Do not process new data after initiating close.
         }
 
         String text = frame.text();
         if ("QUIT".equals(text)) {
             closeInitiated = true;
-            // Outbound close đi qua WebSocketServerProtocolHandler ở phía trước:
-            // handler protocol tạo/sắp xếp Close theo sendCloseFrame.
-            // Không tự write thêm một CloseWebSocketFrame ở nhánh này.
+            // Outbound close goes through WebSocketServerProtocolHandler upstream:
+            // the protocol handler builds/schedules Close per sendCloseFrame.
+            // Do not manually write another CloseWebSocketFrame in this branch.
             ctx.close();
             return;
         }
@@ -229,32 +229,32 @@ final class TextHandler
 
     @Override
     public void channelInactive(ChannelHandlerContext ctx) throws Exception {
-        // Hủy timer, subscription và trạng thái phiên tại đây.
+        // Cancel timers, subscriptions, and session state here.
         super.channelInactive(ctx);
     }
 }
 ```
 
-Giải thích các điểm quan trọng:
+Key points explained:
 
-- Khi server nhận Close trước, `WebSocketServerProtocolHandler` xử lý phản hồi theo `handleCloseFrames(true)`; `TextHandler` không cần tự viết lại Close.
-- Khi nhận `QUIT`, handler **không tự viết một Close frame** rồi lại gọi `close()`: nó gọi `ctx.close()`, cho outbound close đi qua `WebSocketServerProtocolHandler` để Netty dùng mã `sendCloseFrame` đã cấu hình. Tránh hai thành phần cùng phát Close.
-- `forceCloseTimeoutMillis(5_000)` đặt giới hạn cho cơ chế force-close của protocol handler; thời gian thực tế chờ peer và thứ tự đóng phụ thuộc API/phiên bản và nhánh đóng. Đây không phải ứng dụng-level ACK. Nếu cần chủ động đợi và ghi nhận Close **inbound** trước khi đóng, dùng state machine thủ công có timer như phần 6.
-- `CloseWebSocketFrame` kế thừa `ByteBufHolder`, có reference counting. Khi ứng dụng tự tạo frame và gọi `writeAndFlush()` ở mô hình thủ công, ownership chuyển cho outbound pipeline: không `release()` sau handoff.
-- `SimpleChannelInboundHandler` tự giải phóng `TextWebSocketFrame` inbound sau `channelRead0`. Không lưu `frame` hoặc `frame.content()` để xử lý bất đồng bộ nếu chưa `retain()` hoặc copy dữ liệu cần thiết.
-- `channelInactive()` là thời điểm thu dọn cuối cùng; sự kiện này **không tự chứng minh** closing handshake đã hoàn tất bình thường.
+- When the client sends Close first, `WebSocketServerProtocolHandler` handles the reply under `handleCloseFrames(true)`; `TextHandler` does not need to write Close manually.
+- Upon receiving `QUIT`, the handler **does not manually write a Close frame** and also call `close()`: it calls `ctx.close()`, letting the outbound close pass through `WebSocketServerProtocolHandler` so Netty uses the configured `sendCloseFrame` code. Avoid two components both emitting Close.
+- `forceCloseTimeoutMillis(5_000)` bounds the protocol handler's force-close mechanism; exact wait duration and close order depend on the API/version and close branch. This is not an application-level ACK. If you need to explicitly wait for and record the **inbound** Close before closing, use a manual state machine with a timer as in Section 6.
+- `CloseWebSocketFrame` extends `ByteBufHolder` and is reference-counted. When the application creates the frame and calls `writeAndFlush()` in the manual model, ownership moves to the outbound pipeline: do not `release()` after handoff.
+- `SimpleChannelInboundHandler` auto-releases the inbound `TextWebSocketFrame` after `channelRead0`. Do not retain `frame` or `frame.content()` for async processing without `retain()` or copying the needed data.
+- `channelInactive()` is the final cleanup point; this event **does not by itself prove** the closing handshake completed normally.
 
-Ở client, `WebSocketClientProtocolHandler` cũng có tùy chọn `handleCloseFrames`, mặc định là `true`. Nếu cần đọc close code/reason ở handler ứng dụng thì phải chọn chiến lược xử lý frame riêng có chủ đích.
+On the client, `WebSocketClientProtocolHandler` also has a `handleCloseFrames` option, defaulting to `true`. If the application handler needs to read the close code/reason, deliberately choose a separate frame-handling strategy.
 
-> **Lưu ý về `close()`:** `ctx.close()` từ handler **phía sau** protocol handler đi ngược qua nó và có thể được Netty chuyển thành Close control frame; `ChannelHandlerContext.close()` từ **phía trước** protocol handler hoặc lời gọi bypass handler có thể đóng transport trực tiếp. Không đồng nhất mọi lời gọi close với việc thực hiện đầy đủ WebSocket closing handshake. Nếu tự write Close và cần đợi peer đáp lại, chọn một chiến lược thủ công rõ ràng, có timeout.
+> **Note on `close()`:** `ctx.close()` from a handler **downstream** of the protocol handler propagates backward through it and can be converted by Netty into a Close control frame; `ChannelHandlerContext.close()` from **upstream** of the protocol handler or calls bypassing the handler can close the transport directly. Do not equate every `close()` call with performing a complete WebSocket closing handshake. If writing Close manually and needing to wait for the peer's reply, choose a clear manual strategy with a timeout.
 
-## 6. Khi cần xử lý Close frame thủ công
+## 6. When Manual Close Frame Handling Is Needed
 
-Một số hệ thống cần ghi nhận đúng Close code từ peer, drain message trước khi đóng hoặc chỉ kết thúc transport **sau khi** đã nhận được Close phản hồi. Khi đó cấu hình `handleCloseFrames(false)` để frame Close inbound được chuyển đến handler ứng dụng. Đây là **một chiến lược thay thế**, không kết hợp với handler nghiệp vụ tự gửi Close trong khi protocol handler cũng đang tự đáp lại.
+Some systems need to record the exact Close code from the peer, drain messages before closing, or terminate the transport **only after** receiving the reply Close. In that case, configure `handleCloseFrames(false)` so inbound Close frames are forwarded to the application handler. This is an **alternative strategy**—do not combine a business handler sending Close manually with a protocol handler that also replies automatically.
 
-### State và deadline phải thuộc về một Channel
+### State and Deadlines Must Belong to One Channel
 
-Trạng thái tối thiểu theo mỗi connection: `closeSent`, `closeReceived`, `closeWrite` và `forceCloseTask`. Các field chỉ thay đổi trên EventLoop. Khi client đóng trước, trả **đúng một** Close rồi đóng transport sau write Future; khi server đóng trước, gửi Close, chờ Close từ client hoặc deadline 5 giây. Nếu hai bên đóng đồng thời, không gửi Close lần hai.
+Minimum per-connection state: `closeSent`, `closeReceived`, `closeWrite`, and `forceCloseTask`. All fields are mutated only on the EventLoop. When the client closes first, reply with **exactly one** Close and close the transport after the write Future; when the server closes first, send Close and wait for the client's Close or a 5-second deadline. If both sides close simultaneously, do not send a second Close.
 
 ~~~java
 import io.netty.channel.ChannelFuture;
@@ -269,7 +269,7 @@ import java.util.concurrent.TimeUnit;
 
 final class ManualCloseHandler
         extends SimpleChannelInboundHandler<WebSocketFrame> {
-    // Handler mới cho từng Channel; truy cập state từ EventLoop.
+    // Fresh handler per Channel; state accessed from the EventLoop.
     private boolean closeSent;
     private boolean closeReceived;
     private ChannelFuture closeWrite;
@@ -283,19 +283,19 @@ final class ManualCloseHandler
 
             int peerCode = incoming.statusCode();
             String peerReason = incoming.reasonText();
-            // Có thể ghi metric code + reason đã giới hạn/sanitize.
-            // Không tin nội dung do peer cung cấp.
+            // Can record metric for code + bounded/sanitized reason.
+            // Do not trust peer-supplied content.
 
             if (!closeSent) {
                 closeSent = true;
                 armTimeout(ctx);
-                // Inbound được SimpleChannelInboundHandler auto-release
-                // sau callback: retain thêm reference giao cho outbound.
+                // Inbound will be auto-released by SimpleChannelInboundHandler
+                // after callback: retain an extra reference for outbound.
                 closeWrite = ctx.writeAndFlush(incoming.retain());
                 closeWrite.addListener(done -> closeTransport(ctx));
             } else {
-                // Đã gửi Close trước đó: không trả Close lần thứ hai.
-                // Nếu write Close đầu vẫn pending, chờ Future đó trước.
+                // Already sent Close earlier: do not reply Close a second time.
+                // If the first Close write is still pending, wait for its Future first.
                 if (closeWrite != null && !closeWrite.isDone()) {
                     closeWrite.addListener(done -> closeTransport(ctx));
                 } else {
@@ -305,7 +305,7 @@ final class ManualCloseHandler
             return;
         }
 
-        // Sau khi gửi hoặc nhận Close, không xử lý data application mới.
+        // After sending or receiving Close, do not process new application data.
         if (closeSent || closeReceived) {
             return;
         }
@@ -315,7 +315,7 @@ final class ManualCloseHandler
         }
     }
 
-    // Chỉ gọi từ EventLoop, sau khi đã dừng application producers.
+    // Call only from EventLoop, after stopping application producers.
     void initiateClose(ChannelHandlerContext ctx) {
         if (closeSent || !ctx.channel().isActive()) {
             return;
@@ -328,8 +328,8 @@ final class ManualCloseHandler
             if (!done.isSuccess() || closeReceived) {
                 closeTransport(ctx);
             }
-            // Nếu write thành công mà chưa có Close inbound:
-            // chờ peer hoặc forceCloseTask, KHÔNG chặn EventLoop.
+            // If write succeeded and no inbound Close yet:
+            // wait for peer or forceCloseTask, NEVER block the EventLoop.
         });
     }
 
@@ -350,12 +350,12 @@ final class ManualCloseHandler
 
     private void closeTransport(ChannelHandlerContext ctx) {
         cancelTimeout();
-        // Vì ứng dụng đã tự phát Close, tránh outbound close hook
-        // của WebSocketServerProtocolHandler tự phát thêm Close.
+        // Since the app already emitted Close, bypass the outbound close hook
+        // of WebSocketServerProtocolHandler to avoid emitting a duplicate Close.
         ChannelHandlerContext protocol =
             ctx.pipeline().context(WebSocketServerProtocolHandler.class);
         if (protocol != null) {
-            protocol.close(); // Bắt đầu từ handler TRƯỚC protocol.
+            protocol.close(); // Starts from the handler BEFORE protocol.
         } else {
             ctx.close();
         }
@@ -364,7 +364,7 @@ final class ManualCloseHandler
     @Override
     public void channelInactive(ChannelHandlerContext ctx) {
         cancelTimeout();
-        // Dừng producers, hủy tasks, release queue ứng dụng chưa handoff.
+        // Stop producers, cancel tasks, release un-handed-off app queues.
         ctx.fireChannelInactive();
     }
 
@@ -380,7 +380,7 @@ final class ManualCloseHandler
 }
 ~~~
 
-### Cấu hình pipeline tương ứng
+### Corresponding Pipeline Configuration
 
 ~~~java
 WebSocketServerProtocolConfig config =
@@ -389,57 +389,57 @@ WebSocketServerProtocolConfig config =
         .handleCloseFrames(false)
         .build();
 
-// Nằm sau HTTP codec và aggregator:
+// Placed after HTTP codec and aggregator:
 pipeline.addLast("ws-protocol",
     new WebSocketServerProtocolHandler(config));
 pipeline.addLast("manual-close", new ManualCloseHandler());
 ~~~
 
-Đây là code rút gọn nằm trong initializer/server có sẵn, cần imports của `WebSocketServerProtocolConfig` và `WebSocketServerProtocolHandler`. `ManualCloseHandler` chỉ nhận state của **một** connection; không đánh dấu `@Sharable`. Nếu ứng dụng cần gọi `initiateClose` từ worker thread hoặc shutdown hook, hãy đưa yêu cầu lên `ctx.executor().execute(...)` thay vì sửa field từ nhiều thread.
+This is an abbreviated snippet inside an existing initializer/server, requiring imports for `WebSocketServerProtocolConfig` and `WebSocketServerProtocolHandler`. `ManualCloseHandler` holds state for **one** connection only; do not annotate it `@Sharable`. If the application needs to call `initiateClose` from a worker thread or shutdown hook, dispatch the request onto `ctx.executor().execute(...)` rather than mutating fields across threads.
 
-**Tại sao close bằng context của protocol handler?** Khi calling `ChannelHandlerContext.close()`, outbound event bắt đầu từ vị trí **trước** context đó. Trong nhánh thủ công này, Close frame đã được ứng dụng phát, vì vậy `protocol.close()` chủ động bypass outbound close hook của `WebSocketServerProtocolHandler` để tránh tự phát thêm frame. Cách này phụ thuộc thứ tự pipeline: nếu bỏ hoặc đổi vị trí protocol handler, phải kiểm tra lại hành vi bằng integration test.
+**Why close using the protocol handler's context?** When calling `ChannelHandlerContext.close()`, the outbound event starts from the position **ahead of** that context. In this manual branch, the Close frame was already emitted by the application, so `protocol.close()` intentionally bypasses `WebSocketServerProtocolHandler`'s outbound close hook to prevent emitting a second frame. This technique depends on pipeline order: if you remove or reorder the protocol handler, re-verify behavior via integration tests.
 
-### Lưu ý khi hai phía cùng đóng
+### Notes on Simultaneous Close
 
-Khi server đã gửi Close nhưng `closeWrite` còn pending, Close inbound có thể đến sớm. Handler chờ write Future hoàn tất trước khi đóng transport; timer không bị hủy cho đến khi thực sự đóng, để tránh treo vô hạn khi write không hoàn tất. Ngược lại, nếu peer gửi Close đầu tiên, handler retain inbound frame khi gửi trả vì callback sẽ auto-release reference nhận vào.
+When the server has sent Close while `closeWrite` is still pending, an inbound Close can arrive early. The handler waits for the write Future to finish before closing the transport; the timer is not cancelled until actually closing, avoiding an infinite hang if the write never finishes. Conversely, if the peer sends Close first, the handler retains the inbound frame when echoing it back because the callback will auto-release the received reference.
 
-Handler demo chỉ quản lý data outbound do nó tạo. Trong production, **tất cả producer theo Channel** (subscription, broadcast, worker, timer) phải tôn trọng một state đóng chung: ngừng enqueue Text/Binary/Continuation khi bắt đầu gửi Close, release queue ứng dụng chưa handoff và xử lý các write Future thất bại. Một frame đã được giao cho outbound pipeline thì không release lại trong listener.
+The demo handler manages only outbound data it creates itself. In production, **all per-Channel producers** (subscriptions, broadcasts, workers, timers) must honor a shared closing state: stop enqueuing Text/Binary/Continuation once Close sending starts, release un-handed-off app queues, and handle failed write Futures. A frame already handed off to the outbound pipeline must not be released again in a listener.
 
-## 7. Các tình huống lỗi và chẩn đoán
+## 7. Failure Scenarios and Diagnostics
 
-| Triệu chứng | Khả năng xảy ra | Cách xử lý |
+| Symptom | Likely cause | Resolution |
 |---|---|---|
-| Client thấy `1006` dù server muốn đóng `1000` | TCP/TLS ngắt trước khi nhận Close, mất mạng hoặc timeout | Kiểm tra thứ tự Close outbound, flush, timeout và lỗi socket |
-| Server nhận Close nhưng handler nghiệp vụ không thấy | `handleCloseFrames = true` nên Netty tiêu thụ control frame | Cố ý cấu hình `false` nếu cần inspect và tự quản lý |
-| Hai Close outbound xuất hiện liên tiếp | Có hai nơi cùng đóng hoặc nhánh đáp lại không kiểm tra `closeSent` | Gom logic đóng vào một state machine/channel |
-| Gọi `writeAndFlush(Close)` xong ứng dụng vẫn gửi Text | Không chặn luồng nghiệp vụ khi chuyển sang `CLOSING` | Đặt cờ đóng trước khi phát frame; từ chối data mới |
-| Channel mãi không đóng | Peer không phản hồi hoặc write bị treo | Thiết lập force-close timeout và quan sát `ChannelFuture` |
-| `IllegalReferenceCountException` khi echo Close | Frame inbound đã auto-release trong `SimpleChannelInboundHandler` | `retain()` khi chuyển sở hữu hoặc tạo outbound frame mới |
-| Reason dài bất thường, payload sai UTF-8 | Vi phạm giới hạn 125 byte / yêu cầu UTF-8 | Giới hạn theo byte và để decoder/validator từ chối frame không hợp lệ |
-| Không phân biệt đóng bình thường với lỗi mạng | Chỉ dựa vào `channelInactive()` | Ghi trạng thái đã gửi/nhận Close và lỗi transport riêng |
+| Client sees `1006` even though server meant to close `1000` | TCP/TLS dropped before receiving Close, network loss, or timeout | Check outbound Close ordering, flush, timeouts, and socket errors |
+| Server receives Close but business handler never sees it | `handleCloseFrames = true`, so Netty consumed the control frame | Explicitly set `false` if you need to inspect and manage it manually |
+| Two consecutive outbound Close frames appear | Two places closing at once or reply branch didn't check `closeSent` | Consolidate close logic into one per-Channel state machine |
+| Application still sends Text after `writeAndFlush(Close)` | Business flow not blocked upon entering `CLOSING` | Set closing flag before sending Close; reject new data |
+| Channel never closes | Peer unresponsive or write stalled | Configure force-close timeout and monitor `ChannelFuture` |
+| `IllegalReferenceCountException` when echoing Close | Inbound frame auto-released in `SimpleChannelInboundHandler` | `retain()` when transferring ownership or allocate a new outbound frame |
+| Abnormally long reason or invalid UTF-8 payload | Violates 125-byte limit / UTF-8 requirement | Bound in bytes and let decoder/validator reject invalid frames |
+| Cannot distinguish normal close from network failure | Relying solely on `channelInactive()` | Record Close sent/received states and transport errors separately |
 
-Đối với `wss://`, lớp TLS nằm dưới WebSocket. Sự cố TLS handshake xảy ra **trước** khi nâng cấp WebSocket không có Close frame WebSocket; đó là lý do `1015` chỉ là mã quan sát dành riêng, không được gửi qua wire.
+For `wss://`, TLS sits beneath WebSocket. A TLS handshake failure occurring **before** WebSocket upgrade has no WebSocket Close frame; that is why `1015` is a reserved observed code, never transmitted over the wire.
 
-## 8. Kiểm thử hành vi đóng
+## 8. Testing Closing Behavior
 
-Dùng `EmbeddedChannel` cho logic handler và frame, sau đó bổ sung kiểm thử tích hợp client/server thật để kiểm tra flush và đóng TCP/TLS. Một bộ kịch bản tối thiểu:
+Use `EmbeddedChannel` for handler and frame logic, then add real client/server integration tests to verify flushing and TCP/TLS shutdown. A minimum test suite:
 
-1. **Peer đóng trước:** bơm `Close(1000)` vào pipeline thủ công; kiểm tra đúng **một** Close outbound, cùng mã hoặc mã đã thống nhất, sau đó Channel đóng.
-2. **Server đóng trước:** gọi `initiateClose`, kiểm tra một Close outbound, chưa có data mới; bơm Close phản hồi và xác minh Channel được đóng.
-3. **Đồng thời đóng:** server gửi `1001` rồi nhận `1000`; xác minh không sinh Close outbound thứ hai.
-4. **Không có phản hồi:** gửi Close từ server và không bơm Close của client; kiểm tra cơ chế timeout trong kiểm thử có thời gian hoặc kiểm thử tích hợp.
-5. **Close không có status:** payload rỗng được chấp nhận; không ánh xạ thành `1000` giả.
-6. **Close bị lỗi:** thử payload dài 1 byte, opcode control có FIN=0, code bị cấm trên wire, UTF-8 reason sai và sai masking; frame decoder phải xử lý theo quy định giao thức, không chuyển dữ liệu hỏng cho nghiệp vụ.
-7. **Kết thúc bất thường:** ngắt TCP trước closing handshake; ứng dụng ghi nhận đóng bất thường, không tuyên bố đã hoàn tất Close hai chiều.
-8. **Reference counting:** sau khi nhận/ghi Close, bảo đảm không còn `ByteBuf` được giữ không cần thiết và không truy cập frame đã release.
+1. **Peer closes first:** inject `Close(1000)` manually into the pipeline; verify **exactly one** outbound Close with the same or agreed code, followed by Channel closure.
+2. **Server closes first:** call `initiateClose`, verify one outbound Close and no further data; inject a reply Close and verify the Channel closes.
+3. **Simultaneous close:** server sends `1001` then receives `1000`; verify no second outbound Close is generated.
+4. **No response:** send Close from server and inject no client Close; verify the timeout mechanism in timed tests or integration tests.
+5. **Close without status:** an empty payload is accepted; do not synthesize a fake `1000`.
+6. **Malformed Close:** test 1-byte payload, control opcode with `FIN=0`, forbidden wire codes, invalid UTF-8 reason, and bad masking; the frame decoder must handle per protocol without passing corrupt data to business logic.
+7. **Abnormal termination:** drop TCP before the closing handshake; the application records abnormal closure rather than claiming a two-way Close completed.
+8. **Reference counting:** after receiving/writing Close, ensure no `ByteBuf`s remain needlessly retained and no released frames are accessed.
 
-Khi kiểm thử `EmbeddedChannel`, phải tự thu hồi đối tượng outbound được `readOutbound()` trả về bằng `ReferenceCountUtil.release(...)` sau khi kiểm tra. Với handler chạy bất đồng bộ, kích hoạt các tác vụ đã lên lịch (`runPendingTasks()`, `runScheduledPendingTasks()`) nếu phù hợp; không giả định một lần `writeInbound()` mô phỏng được toàn bộ độ trễ mạng.
+When testing with `EmbeddedChannel`, manually reclaim outbound objects returned by `readOutbound()` via `ReferenceCountUtil.release(...)` after inspecting them. For asynchronous handlers, trigger scheduled tasks (`runPendingTasks()`, `runScheduledPendingTasks()`) as appropriate; never assume a single `writeInbound()` models all network delays.
 
-Các chỉ số hữu ích trong production gồm: `close_initiator` (client/server), `close_code_sent`, `close_code_received`, thời gian từ Close outbound đến Close inbound, số lần force-close timeout, lỗi ghi frame cuối, số kết nối bị ngắt khi chưa trao đổi Close và số `Channel` chưa được thu dọn.
+Useful production metrics include: `close_initiator` (client/server), `close_code_sent`, `close_code_received`, duration from outbound Close to inbound Close, force-close timeout counts, final-frame write errors, connections dropped without Close exchange, and uncollected `Channel` counts.
 
-### Kiểm thử được bằng EmbeddedChannel
+### Testing with EmbeddedChannel
 
-Với mode `handleCloseFrames(false)`, có thể kiểm thử **riêng state machine** `ManualCloseHandler` mà không cần socket TCP. `EmbeddedChannel` dưới đây không kiểm thử wire-level masking hay HTTP Upgrade; những phần đó thuộc integration test.
+With `handleCloseFrames(false)` mode, you can test the `ManualCloseHandler` **state machine in isolation** without a TCP socket. The `EmbeddedChannel` test below does not test wire-level masking or HTTP Upgrade; those belong in integration tests.
 
 ~~~java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -468,12 +468,12 @@ public final class ManualCloseHandlerTest {
             CloseWebSocketFrame response = outboundClose(ch);
             try {
                 check(response.statusCode() == 1000,
-                      "Phải phản hồi Close hợp lệ đúng một lần");
+                      "Must reply with valid Close exactly once");
             } finally {
                 ReferenceCountUtil.release(response);
             }
-            check(ch.readOutbound() == null, "Không được gửi Close thứ hai");
-            check(!ch.isOpen(), "Transport phải đóng sau write Close");
+            check(ch.readOutbound() == null, "Must not send a second Close");
+            check(!ch.isOpen(), "Transport must close after Close write");
         } finally {
             ch.finishAndReleaseAll();
         }
@@ -488,17 +488,17 @@ public final class ManualCloseHandlerTest {
             CloseWebSocketFrame first = outboundClose(ch);
             try {
                 check(first.statusCode() == 1001,
-                      "Server phải gửi Going Away");
+                      "Server must send Going Away");
             } finally {
                 ReferenceCountUtil.release(first);
             }
-            check(ch.isOpen(), "Chờ Close phản hồi hoặc timeout");
+            check(ch.isOpen(), "Wait for reply Close or timeout");
 
             ch.writeInbound(new CloseWebSocketFrame(1000, "ok"));
             ch.runPendingTasks();
             check(ch.readOutbound() == null,
-                  "Khi peer trả Close, không được gửi lần hai");
-            check(!ch.isOpen(), "Phải đóng transport sau khi nhận Close");
+                  "When peer replies Close, must not send a second time");
+            check(!ch.isOpen(), "Must close transport after receiving Close");
         } finally {
             ch.finishAndReleaseAll();
         }
@@ -512,7 +512,7 @@ public final class ManualCloseHandlerTest {
             CloseWebSocketFrame response = outboundClose(ch);
             try {
                 check(response.content().readableBytes() == 0,
-                      "Close rỗng không được tự thêm status 1000");
+                      "Empty Close must not automatically add status 1000");
             } finally {
                 ReferenceCountUtil.release(response);
             }
@@ -530,38 +530,38 @@ public final class ManualCloseHandlerTest {
 }
 ~~~
 
-Test sử dụng `EmbeddedChannel` để điều khiển các callback theo thứ tự, đọc frame outbound và tự `ReferenceCountUtil.release(...)` sau khi lấy quyền sở hữu từ queue. Nếu kiểm tra timer, hãy dùng virtual/scheduled-time API phù hợp phiên bản `EmbeddedChannel` hoặc integration test có deadline; không dùng `Thread.sleep()` trong EventLoop. Trong integration test, gửi Close frame qua WebSocket client thực để kiểm tra encoder/masking, TLS `wss://` và transport shutdown.
+The test uses `EmbeddedChannel` to drive callbacks sequentially, reads outbound frames, and calls `ReferenceCountUtil.release(...)` after taking ownership from the queue. When testing timers, use the virtual/scheduled-time API supported by your `EmbeddedChannel` version or an integration test with deadlines; never call `Thread.sleep()` on the EventLoop. In integration tests, send Close frames through a real WebSocket client to verify the encoder/masking, TLS `wss://`, and transport shutdown.
 
-## 9. Bài tập vận dụng
+## 9. Practical Exercise
 
-**Tình huống:** một server chat Netty cần triển khai phiên bản mới. Server có 30 giây để gửi thông báo hệ thống, ngừng nhận tin nhắn mới, kết thúc các tác vụ đã được nhận trước đó, sau đó đóng WebSocket với mã `1001`. Một số client phản hồi Close tức thì, một số mất mạng, và một số gửi Close `1000` đúng lúc server chủ động đóng.
+**Scenario:** a Netty chat server needs to roll out a new version. The server has 30 seconds to broadcast a system notice, stop accepting new messages, finish previously accepted tasks, and then close WebSockets with code `1001`. Some clients reply with Close immediately, some lose connectivity, and some send Close `1000` right as the server initiates closing.
 
-Hãy thiết kế:
+Design:
 
-1. Bộ trạng thái `OPEN → DRAINING → CLOSING → CLOSED` cho từng Channel.
-2. Vị trí gửi `CloseWebSocketFrame(1001, "...")` và điều kiện ngừng gửi Text/Binary.
-3. Cách chờ Close từ client trong giới hạn 5 giây và đóng TCP đúng lúc.
-4. Cách bảo đảm chỉ gửi một Close khi cả server và client cùng yêu cầu đóng.
-5. Các chỉ số phân biệt **đóng bình thường**, **timeout** và **mất transport**.
+1. The state machine `OPEN → DRAINING → CLOSING → CLOSED` per Channel.
+2. Where `CloseWebSocketFrame(1001, "...")` is sent and the condition to stop sending Text/Binary.
+3. How to wait for the client's Close within a 5-second bound and close TCP at the right time.
+4. How to guarantee only one Close is sent when both server and client request closure simultaneously.
+5. Metrics distinguishing **normal closure**, **timeout**, and **transport loss**.
 
-**Tiêu chí đạt:** không phát data frame sau Close outbound; không gửi Close hai lần; không gắn `1006` vào outbound frame; không chặn EventLoop để đợi client; không rò rỉ `ByteBuf`; và kết nối được giải phóng khi peer im lặng.
+**Pass criteria:** no data frames emitted after outbound Close; no duplicate Close sent; `1006` never placed in an outbound frame; EventLoop never blocked waiting for a client; no `ByteBuf` leaks; and connections released when peers go silent.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- `Close frame` là tín hiệu tầng WebSocket; `TCP close` là sự kiện tầng vận chuyển.
-- Mỗi bên gửi **tối đa một Close frame** trong một closing handshake.
-- Khi nhận Close mà chưa gửi, phản hồi bằng Close; khi đã gửi rồi, **không gửi trùng**.
-- Sau khi **gửi Close**, ngừng phát các data frame mới.
-- Đóng TCP sau khi đã trao đổi Close, hoặc sau timeout/lỗi transport khi không thể hoàn tất handshake.
-- Trong Netty, xác định rõ `WebSocketServerProtocolHandler` có tự xử lý Close hay ứng dụng nhận và quản lý frame; luôn tôn trọng vòng đời `ByteBuf`.
+- A `Close frame` is a WebSocket-layer signal; `TCP close` is a transport-layer event.
+- Each side sends **at most one Close frame** during a closing handshake.
+- When receiving Close without having sent one, reply with Close; when already sent, **do not send a duplicate**.
+- After **sending Close**, stop emitting new data frames.
+- Close TCP after exchanging Close frames, or upon timeout/transport error when the handshake cannot complete.
+- In Netty, decide explicitly whether `WebSocketServerProtocolHandler` handles Close automatically or the application receives and manages the frame; always respect the `ByteBuf` lifecycle.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 6455 — WebSocket Protocol, Sections 5.5.1, 7.1 và 7.4](https://www.rfc-editor.org/rfc/rfc6455.html): Close payload, handshake và status codes.
-- [Netty 4.2 — WebSocketServerProtocolHandler](https://netty.io/4.2/api/io/netty/handler/codec/http/websocketx/WebSocketServerProtocolHandler.html): xử lý opening/control frames trên server.
+- [RFC 6455 — WebSocket Protocol, Sections 5.5.1, 7.1, and 7.4](https://www.rfc-editor.org/rfc/rfc6455.html): Close payload, handshake, and status codes.
+- [Netty 4.2 — WebSocketServerProtocolHandler](https://netty.io/4.2/api/io/netty/handler/codec/http/websocketx/WebSocketServerProtocolHandler.html): server opening/control frame handling.
 - [Netty 4.2 — WebSocketServerProtocolConfig.Builder](https://netty.io/4.2/api/io/netty/handler/codec/http/websocketx/WebSocketServerProtocolConfig.Builder.html): `handleCloseFrames`, `sendCloseFrame`, `forceCloseTimeoutMillis`.
-- [Netty 4.2 — WebSocketServerProtocolConfig](https://netty.io/4.2/api/io/netty/handler/codec/http/websocketx/WebSocketServerProtocolConfig.html): cấu hình đóng/handshake.
-- [Netty 4.2 — CloseWebSocketFrame](https://netty.io/4.2/api/io/netty/handler/codec/http/websocketx/CloseWebSocketFrame.html): constructors, status code, reason và ownership.
-- [Netty 4.2 — WebSocketClientProtocolHandler](https://netty.io/4.2/api/io/netty/handler/codec/http/websocketx/WebSocketClientProtocolHandler.html): chiến lược xử lý Close ở client.
-- [Netty 4.2 — EmbeddedChannel](https://netty.io/4.2/api/io/netty/channel/embedded/EmbeddedChannel.html): kiểm thử handler trong bộ nhớ.
-- [Netty 4.2 — ReferenceCounted](https://netty.io/4.2/api/io/netty/util/ReferenceCounted.html): retain và release.
+- [Netty 4.2 — WebSocketServerProtocolConfig](https://netty.io/4.2/api/io/netty/handler/codec/http/websocketx/WebSocketServerProtocolConfig.html): close/handshake configuration.
+- [Netty 4.2 — CloseWebSocketFrame](https://netty.io/4.2/api/io/netty/handler/codec/http/websocketx/CloseWebSocketFrame.html): constructors, status code, reason, and ownership.
+- [Netty 4.2 — WebSocketClientProtocolHandler](https://netty.io/4.2/api/io/netty/handler/codec/http/websocketx/WebSocketClientProtocolHandler.html): client-side Close handling strategy.
+- [Netty 4.2 — EmbeddedChannel](https://netty.io/4.2/api/io/netty/channel/embedded/EmbeddedChannel.html): in-memory handler testing.
+- [Netty 4.2 — ReferenceCounted](https://netty.io/4.2/api/io/netty/util/ReferenceCounted.html): retain and release.

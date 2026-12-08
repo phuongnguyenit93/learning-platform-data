@@ -1,64 +1,64 @@
-# Vòng lặp sự kiện và giới hạn của luồng giao diện
+# The Event Loop and UI Thread Limitations
 
-Trong **MVC tương tác (interactive MVC)**, giao diện nhận thao tác của người dùng, điều phối hành động và cập nhật phần trình bày khi trạng thái thay đổi. Trên trình duyệt, phần lớn mã JavaScript của giao diện chạy trên main thread và được điều phối bởi **event loop (vòng lặp sự kiện)**. Event loop quyết định khi nào callback của sự kiện, timer, Promise hoặc thao tác bất đồng bộ được thực thi, cũng như khi nào trình duyệt có cơ hội cập nhật giao diện.
+In **interactive MVC**, the UI receives user actions, coordinates behavior, and updates presentation when state changes. In the browser, most UI JavaScript runs on the main thread and is coordinated by the **event loop**. The event loop decides when callbacks from events, timers, Promises, or asynchronous operations execute, as well as when the browser has an opportunity to update the UI.
 
-Hiểu event loop giúp giải thích những hiện tượng quen thuộc: vì sao một vòng lặp tính toán dài làm trang bị đơ, vì sao `setTimeout(..., 0)` không chạy ngay, vì sao Promise callback thường chạy trước timer, vì sao kết quả tìm kiếm cũ đôi khi ghi đè kết quả mới và vì sao gọi `async` không tự làm công việc CPU nặng chạy ở luồng khác.
+Understanding the event loop explains familiar phenomena: why a long computation loop freezes the page, why `setTimeout(..., 0)` does not run immediately, why Promise callbacks usually run before timers, why stale search results sometimes overwrite newer results, and why marking a function `async` does not automatically run CPU-heavy work on another thread.
 
-Bài học này trình bày mô hình thực thi của trình duyệt, phân biệt task và microtask, thời điểm render, giới hạn của main thread, cách xử lý công việc bất đồng bộ và các nguyên tắc tổ chức tương tác MVC để giao diện phản hồi ổn định.
+This lesson presents the browser execution model, distinguishes tasks and microtasks, explains render timing, main thread limitations, how to handle asynchronous work, and principles for organizing MVC interactions so the UI stays consistently responsive.
 
-## 1. Main thread và event loop
+## 1. The Main Thread and Event Loop
 
-Trình duyệt có nhiều thành phần thực thi: main thread xử lý JavaScript giao diện, DOM và nhiều bước liên quan đến style/layout; các luồng khác có thể xử lý mạng, giải mã hình ảnh, compositing hoặc công việc nội bộ. Không nên giả định toàn bộ trình duyệt chỉ có một luồng. Tuy nhiên, mã JavaScript chạy trong một window thường thực thi trên main thread theo mô hình run-to-completion: một callback đang chạy sẽ tiếp tục cho đến khi trả quyền điều khiển, trừ khi nó gọi API đồng bộ có hành vi lồng hoặc phát sinh ngoại lệ.
+The browser has multiple execution components: the main thread handles UI JavaScript, the DOM, and many steps related to style/layout; other threads may handle networking, image decoding, compositing, or internal tasks. Do not assume the entire browser has only one thread. However, JavaScript running inside a window typically executes on the main thread following a run-to-completion model: a running callback continues until it yields control, unless it invokes a synchronous API with nested behavior or throws an exception.
 
-**Call stack** theo dõi các hàm đang thực thi. Khi một hàm gọi hàm khác, một frame được thêm vào stack; khi hàm kết thúc, frame được lấy ra. Khi stack rỗng và event loop chọn một công việc phù hợp, callback tiếp theo có thể được thực thi.
+The **call stack** tracks currently executing functions. When a function calls another, a frame is pushed onto the stack; when a function finishes, its frame is popped. When the stack is empty and the event loop picks an eligible unit of work, the next callback can execute.
 
-Event loop là cơ chế điều phối công việc đã sẵn sàng. Nó không phải một vòng `while` do ứng dụng viết, cũng không đơn giản là một hàng đợi duy nhất chứa mọi callback. Trình duyệt có các task source và quy tắc chọn task; microtask được xử lý tại các checkpoint; bước cập nhật render diễn ra khi trình duyệt có cơ hội phù hợp.
+The event loop is the mechanism that schedules ready work. It is not a `while` loop written by the application, nor simply a single queue holding every callback. The browser has task sources and rules for picking tasks; microtasks are processed at checkpoints; rendering updates happen when the browser has an appropriate opportunity.
 
 ```mermaid
 flowchart TD
-    A[Call stack rỗng] --> B[Event loop chọn một task sẵn sàng]
-    B --> C[Chạy callback đến khi hoàn tất]
+    A[Call stack empty] --> B[Event loop picks a ready task]
+    B --> C[Run callback to completion]
     C --> D[Microtask checkpoint]
-    D --> E{Còn microtask?}
-    E -- Có --> F[Chạy microtask tiếp theo]
+    D --> E{More microtasks?}
+    E -- Yes --> F[Run next microtask]
     F --> D
-    E -- Không --> G{Có cơ hội cập nhật giao diện?}
-    G -- Có --> H[Style, layout và rendering steps]
-    G -- Không --> I[Tiếp tục vòng lặp]
+    E -- No --> G{Opportunity to update UI?}
+    G -- Yes --> H[Style, layout, and rendering steps]
+    G -- No --> I[Continue loop]
     H --> I
     I --> A
 ```
 
-Sơ đồ là mô hình học tập rút gọn. Thuật toán event loop của nền tảng web có thêm nhiều bước và quy tắc ưu tiên. Đặc biệt, trình duyệt không bắt buộc phải vẽ lại sau mỗi task; nó có thể gộp nhiều thay đổi trước lần render tiếp theo.
+The diagram is a simplified educational model. The web platform's event loop algorithm includes additional steps and prioritization rules. In particular, the browser is not required to repaint after every task; it can coalesce multiple changes before the next render.
 
-## 2. Task queue và microtask queue
+## 2. Task Queue and Microtask Queue
 
 ### Task (macrotask)
 
-Một **task** là đơn vị công việc mà event loop chọn để thực thi. Những nguồn thường tạo task trong ứng dụng web gồm:
+A **task** is a unit of work selected by the event loop for execution. Common sources creating tasks in web applications include:
 
-- Sự kiện người dùng như `click`, `keydown`, `submit` hoặc `input`.
-- Callback của timer như `setTimeout` và `setInterval` khi thời điểm cho phép đã đến.
-- Một số callback liên quan đến thao tác mạng, thông điệp hoặc API trình duyệt.
-- Các công việc được đưa vào hàng đợi bởi những cơ chế của nền tảng web.
+- User events such as `click`, `keydown`, `submit`, or `input`.
+- Timer callbacks such as `setTimeout` and `setInterval` once their scheduled time arrives.
+- Certain callbacks associated with network operations, messaging, or browser APIs.
+- Work queued by web platform mechanisms.
 
-Tên “macrotask” thường được dùng trong tài liệu học tập để phân biệt với microtask; thuật ngữ trong mô tả chuẩn của nền tảng web thường là task. Các task không nhất thiết đến từ một hàng đợi FIFO duy nhất; trình duyệt có thể chọn giữa các task source theo chính sách của event loop.
+The name “macrotask” is often used in learning materials to contrast with microtasks; standard web platform specifications normally call it a task. Tasks do not necessarily come from a single FIFO queue; the browser can choose among task sources according to event loop policies.
 
 ### Microtask
 
-**Microtask** là công việc nhỏ được xử lý tại microtask checkpoint, thường sau khi task hiện tại kết thúc và trước khi trình duyệt tiếp tục một số bước khác như cập nhật render. Các nguồn thường gặp:
+A **microtask** is small work processed at a microtask checkpoint, typically right after the current task finishes and before the browser proceeds to other steps such as updating rendering. Common sources:
 
-- Hàm callback truyền cho `Promise.prototype.then`, `catch` và `finally`.
-- Phần tiếp tục sau `await` khi Promise tương ứng đã settle.
+- Callback functions passed to `Promise.prototype.then`, `catch`, and `finally`.
+- The continuation after `await` once the corresponding Promise settles.
 - `queueMicrotask(callback)`.
-- Một số cơ chế nội bộ của nền tảng web, chẳng hạn cập nhật `MutationObserver`.
+- Certain internal web platform mechanisms, such as `MutationObserver` notifications.
 
-Trong một checkpoint, trình duyệt tiếp tục lấy microtask cho đến khi hàng đợi rỗng. Microtask mới được tạo bởi một microtask đang chạy cũng có thể được xử lý trong cùng checkpoint. Vì vậy, tạo microtask vô hạn có thể ngăn trình duyệt tiến tới cơ hội render hoặc xử lý task tiếp theo.
+During a checkpoint, the browser continues draining microtasks until the queue is empty. New microtasks scheduled by a running microtask can also execute within the same checkpoint. Consequently, scheduling microtasks indefinitely can prevent the browser from reaching rendering opportunities or processing subsequent tasks.
 
-### Ví dụ thứ tự thực thi
+### Execution order example
 
 ```javascript
-console.log("A: bắt đầu");
+console.log("A: start");
 
 setTimeout(() => {
   console.log("D: timer");
@@ -69,64 +69,64 @@ Promise.resolve().then(() => {
 });
 
 queueMicrotask(() => {
-  console.log("C2: microtask được xếp sau");
+  console.log("C2: queued later microtask");
 });
 
-console.log("B: kết thúc task hiện tại");
+console.log("B: end of current task");
 ```
 
-Với môi trường trình duyệt thông thường, thứ tự log là:
+In a typical browser environment, the log order is:
 
 ```text
-A: bắt đầu
-B: kết thúc task hiện tại
+A: start
+B: end of current task
 C: Promise callback
-C2: microtask được xếp sau
+C2: queued later microtask
 D: timer
 ```
 
-Hai dòng đầu chạy đồng bộ trong task hiện tại. Callback Promise và `queueMicrotask` được xếp vào microtask queue; chúng chạy tại checkpoint sau task. Timer tạo một task và chỉ đủ điều kiện chạy khi thời gian chờ đã qua cùng các quy tắc scheduling khác. Vì vậy, delay `0` không có nghĩa callback chạy ngay lập tức.
+The first two lines run synchronously in the current task. The Promise callback and `queueMicrotask` are placed in the microtask queue; they execute at the checkpoint after the task. The timer creates a task and only becomes eligible to run once the delay elapses along with other scheduling rules. Thus, a delay of `0` does not mean the callback runs immediately.
 
-## 3. `setTimeout` không phải đồng hồ chính xác
+## 3. `setTimeout` Is Not a Precise Clock
 
-`setTimeout(callback, delay)` yêu cầu trình duyệt gọi callback sau khi khoảng delay tối thiểu đã qua và khi event loop có thể chọn task đó. Nó không bảo đảm callback chạy đúng tại thời điểm đó.
+`setTimeout(callback, delay)` asks the browser to invoke the callback after at least `delay` has elapsed and once the event loop can select that task. It does not guarantee the callback runs at that exact moment.
 
-Ví dụ:
+Example:
 
 ```javascript
 setTimeout(() => {
-  console.log("Có thể chạy muộn hơn 100 ms");
+  console.log("May run later than 100 ms");
 }, 100);
 ```
 
-Callback có thể chạy trễ nếu main thread đang bận, tab bị hạn chế hoạt động nền, hệ thống tiết kiệm năng lượng hoặc trình duyệt áp dụng giới hạn timer. Timer lồng nhau và timer ở tab nền có thể bị clamp hoặc throttling theo chính sách trình duyệt.
+Callbacks can run late if the main thread is busy, the tab is background-throttled, power-saving mode is active, or the browser enforces timer clamping. Nested timers and background tab timers may be clamped or throttled per browser policy.
 
-Không dùng timer để đo thời gian chính xác của hoạt động hoặc để giả định một animation sẽ chạy đều. Nếu cần tính thời lượng, dùng `performance.now()` cho phép đo đơn điệu trong ngữ cảnh phù hợp. Nếu cần đồng bộ với chu kỳ render, cân nhắc `requestAnimationFrame`. Nếu cần lập lịch công việc nền khi trình duyệt rảnh, `requestIdleCallback` có thể hữu ích nhưng không được hỗ trợ đồng nhất và không bảo đảm chạy đúng thời điểm; công việc quan trọng không nên phụ thuộc vào nó.
+Do not use timers to measure operation duration accurately or assume an animation will run at steady intervals. To measure elapsed duration, use `performance.now()` for monotonic measurement in the appropriate context. To synchronize with the render cycle, consider `requestAnimationFrame`. To schedule background work when the browser is idle, `requestIdleCallback` can help, though it lacks uniform support and timing guarantees; critical work should not depend on it.
 
-## 4. Microtask có thể làm giao diện đói thời gian
+## 4. Microtasks Can Starve the UI
 
-Microtask được xử lý đến khi checkpoint rỗng. Nếu mỗi microtask lại xếp thêm một microtask mới, trình duyệt có thể không thoát khỏi checkpoint để xử lý task người dùng hoặc cập nhật giao diện.
+Microtasks are drained until the checkpoint is empty. If every microtask schedules another microtask, the browser may never exit the checkpoint to handle user tasks or update the UI.
 
 ```javascript
 function keepQueueBusy() {
   queueMicrotask(keepQueueBusy);
 }
 
-// Không gọi trong ứng dụng thực tế:
+// Do not call in production applications:
 // keepQueueBusy();
 ```
 
-Đoạn mã trên tạo microtask liên tục. Dù mỗi callback rất ngắn, chuỗi công việc không kết thúc có thể làm trang không phản hồi. Tương tự, lặp Promise liên tục qua `.then()` có thể gây starvation.
+The code above creates microtasks continuously. Even though each callback is tiny, an unending chain of work makes the page unresponsive. Likewise, continuously chaining Promises via `.then()` can cause starvation.
 
-Hãy dùng microtask cho việc tiếp tục logic nhỏ cần chạy sau task hiện tại, ví dụ gom các cập nhật trạng thái đồng bộ. Không dùng nó để chia nhỏ một phép tính lớn nếu mục tiêu là nhường cơ hội cho trình duyệt render. Muốn nhường main thread, cần trả quyền điều khiển cho event loop, chẳng hạn thông qua task mới, hoặc chuyển phép tính sang Web Worker.
+Use microtasks for small logical continuations that must run right after the current task, such as batching synchronous state updates. Do not use them to split up a large computation if the goal is yielding so the browser can render. To yield the main thread, return control to the event loop—for example via a new task—or move the computation to a Web Worker.
 
-## 5. Rendering và `requestAnimationFrame`
+## 5. Rendering and `requestAnimationFrame`
 
-Trình duyệt cần có cơ hội cập nhật giao diện để người dùng nhìn thấy thay đổi. Một chu kỳ render có thể bao gồm việc tính style, layout, paint và compositing; chi tiết phụ thuộc trình duyệt và thay đổi theo loại cập nhật. JavaScript trên main thread có thể trì hoãn các bước cần thực hiện trên luồng đó.
+The browser needs an opportunity to update the UI so users can see changes. A render cycle can include computing styles, layout, paint, and compositing; details vary by browser and change depending on update type. JavaScript on the main thread can delay any steps required on that thread.
 
-Ở màn hình 60 Hz, một khung hình có khoảng 16,7 ms; ở 120 Hz, khoảng 8,3 ms. Đây là ngân sách gần đúng cho toàn bộ pipeline của một frame, không phải toàn bộ thời gian có thể dùng cho JavaScript. Nếu một callback chiếm phần lớn khoảng thời gian này, animation hoặc cuộn có thể giật.
+On a 60 Hz display, one frame has roughly 16.7 ms; at 120 Hz, roughly 8.3 ms. This is the approximate budget for the entire frame pipeline, not purely JavaScript execution time. If a callback consumes most of this budget, animations or scrolling can stutter.
 
-`requestAnimationFrame(callback)` yêu cầu callback được gọi trước lần repaint tiếp theo mà trình duyệt dự định thực hiện. Nó phù hợp với cập nhật trực quan cần đồng bộ frame:
+`requestAnimationFrame(callback)` requests the callback be invoked before the browser's next planned repaint. It fits visual updates that should stay synchronized with frames:
 
 ```javascript
 const box = document.querySelector("#box");
@@ -144,41 +144,41 @@ function animate(timestamp) {
 requestAnimationFrame(animate);
 ```
 
-Trong animation thực tế, nên dựa vào tham số `timestamp` để tính tiến độ theo thời gian thay vì tăng một lượng cố định mỗi frame; nếu không, tốc độ sẽ phụ thuộc tần số refresh và frame bị bỏ lỡ. Cũng cần dừng animation khi không còn cần thiết.
+In real animations, compute progress from elapsed time using the `timestamp` parameter rather than adding a fixed increment per frame; otherwise, speed depends on refresh rate and dropped frames. Also stop animations when they are no longer needed.
 
-### Không thể ép trình duyệt render giữa hai dòng JavaScript đồng bộ
+### You cannot force the browser to render between two synchronous JavaScript lines
 
 ```javascript
-status.textContent = "Đang xử lý…";
+status.textContent = "Processing…";
 doHeavyCalculation();
-status.textContent = "Hoàn tất";
+status.textContent = "Done";
 ```
 
-Nếu `doHeavyCalculation()` chạy lâu trong cùng một task, trình duyệt thường chưa có cơ hội vẽ dòng “Đang xử lý…” trước khi tính toán kết thúc. DOM đã được cập nhật trong bộ nhớ, nhưng người dùng chưa chắc đã nhìn thấy thay đổi.
+If `doHeavyCalculation()` runs long within the same task, the browser usually has no opportunity to paint “Processing…” before the calculation finishes. The DOM was updated in memory, yet the user will not necessarily see the intermediate change.
 
-Nếu cần trình duyệt có cơ hội render trước khi bắt đầu công việc nặng, có thể tách phần công việc sang task sau:
+If the browser needs an opportunity to render before starting heavy work, defer the work into a later task:
 
 ```javascript
-status.textContent = "Đang xử lý…";
+status.textContent = "Processing…";
 
 setTimeout(() => {
   const result = doHeavyCalculation();
-  status.textContent = `Hoàn tất: ${result}`;
+  status.textContent = `Done: ${result}`;
 }, 0);
 ```
 
-Đây chỉ là ví dụ về việc nhường một lượt cho event loop; `setTimeout` không bảo đảm trình duyệt chắc chắn đã vẽ trước callback. Với phép tính CPU nặng, giải pháp tốt hơn thường là chia nhỏ công việc có chủ đích hoặc chuyển nó sang Web Worker.
+This merely illustrates yielding a turn to the event loop; `setTimeout` does not guarantee the browser definitely painted before the callback ran. For CPU-heavy computations, a better solution is intentionally chunking the work or offloading it to a Web Worker.
 
-## 6. Bất đồng bộ không đồng nghĩa với chạy song song
+## 6. Asynchronous Does Not Mean Parallel
 
-JavaScript có thể khởi động một thao tác bất đồng bộ rồi tiếp tục xử lý công việc khác trong lúc chờ. Ví dụ, `fetch` cho phép gửi request mạng mà không chặn main thread trong suốt thời gian chờ. Tuy nhiên, đoạn JavaScript xử lý kết quả vẫn chạy trên main thread trừ khi được chuyển sang worker.
+JavaScript can initiate an asynchronous operation and continue handling other work while waiting. For example, `fetch` lets you send a network request without blocking the main thread while waiting. However, the JavaScript handling the result still executes on the main thread unless moved to a worker.
 
 ```javascript
 async function loadProfile() {
   const response = await fetch("/api/profile");
 
   if (!response.ok) {
-    throw new Error("Không thể tải hồ sơ");
+    throw new Error("Unable to load profile");
   }
 
   return response.json();
@@ -189,47 +189,47 @@ loadProfile()
   .catch((error) => showError(error.message));
 ```
 
-`await` tạm dừng phần tiếp tục của hàm async cho đến khi Promise settle; nó không chặn toàn bộ event loop. Khi Promise hoàn tất, phần tiếp tục được xếp để chạy dưới dạng microtask. Việc parse JSON lớn, lọc một mảng rất lớn hoặc dựng hàng nghìn node DOM vẫn có thể tốn CPU trên main thread.
+`await` suspends the remainder of the `async` function until the Promise settles; it does not block the entire event loop. Once the Promise settles, the continuation is queued to run as a microtask. Parsing huge JSON payloads, filtering massive arrays, or building thousands of DOM nodes can still consume significant CPU on the main thread.
 
-Phân biệt các khái niệm:
+Distinguish the concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Đồng bộ (synchronous) | Hàm thực thi ngay trên call stack hiện tại | Tính tổng một mảng nhỏ |
-| Bất đồng bộ (asynchronous) | Kết quả được xử lý sau khi thao tác hoàn tất hoặc callback được lập lịch | `fetch`, timer, Promise |
-| Đồng thời (concurrent) | Nhiều hoạt động có thể tiến triển xen kẽ trong một khoảng thời gian | Nhiều request đang chờ và hoàn tất theo thứ tự khác nhau |
-| Song song (parallel) | Nhiều công việc thực sự thực thi cùng lúc trên các lõi/luồng khác nhau | Hai Web Worker tính toán trên hai luồng |
+| Synchronous | Function executes immediately on the current call stack | Summing a small array |
+| Asynchronous | Result is handled after operation completes or callback is scheduled | `fetch`, timers, Promises |
+| Concurrent | Multiple activities make interleaved progress over a period of time | Multiple requests pending and completing in varying orders |
+| Parallel | Multiple tasks genuinely execute simultaneously on different cores/threads | Two Web Workers computing on two threads |
 
-Một ứng dụng có thể có nhiều hoạt động concurrent mà không có nhiều đoạn JavaScript giao diện chạy song song trên cùng main thread.
+An application can have many concurrent activities without running multiple pieces of UI JavaScript in parallel on the main thread.
 
-## 7. Giới hạn của main thread
+## 7. Main Thread Limitations
 
-Main thread phục vụ nhiều nhiệm vụ quan trọng: xử lý sự kiện, chạy JavaScript giao diện, cập nhật DOM, style và layout, cùng các công việc khác của trình duyệt. Khi một callback chiếm main thread quá lâu, các thao tác mới phải chờ.
+The main thread serves many critical duties: handling events, running UI JavaScript, updating the DOM, styles, layout, and internal browser tasks. When a callback occupies the main thread too long, new interactions must wait.
 
-Hậu quả thường gặp:
+Common consequences:
 
-- Click hoặc phím bấm không được phản hồi ngay.
-- Cuộn và animation bị giật.
-- Trình duyệt hiển thị cảnh báo trang không phản hồi.
-- Người dùng nhập liệu nhưng ký tự xuất hiện chậm.
-- Các thông báo loading hoặc lỗi bị trì hoãn.
-- Đo lường tương tác và cảm nhận hiệu năng bị xấu đi.
+- Clicks or keystrokes do not respond immediately.
+- Scrolling and animations stutter.
+- The browser shows an unresponsive page warning.
+- Users type text and characters appear delayed.
+- Loading or error indicators are delayed.
+- Responsiveness metrics and perceived performance degrade.
 
-Một **long task** thường được định nghĩa là task trên main thread kéo dài hơn 50 ms trong các API đo lường của trình duyệt. Ngưỡng này là dấu hiệu chẩn đoán, không phải cam kết rằng mọi task dưới 50 ms đều tốt; một callback 40 ms vẫn có thể gây giật ở màn hình tần số cao hoặc khi trình duyệt còn nhiều việc khác phải làm.
+A **long task** is commonly defined as a main-thread task exceeding 50 ms in browser measurement APIs. That threshold is a diagnostic signal, not a guarantee that every task under 50 ms is fine; a 40 ms callback can still cause jank on high-refresh-rate displays or when the browser has other work to do.
 
-Những nguồn gây nghẽn phổ biến gồm:
+Common bottlenecks include:
 
-- Tính toán đồng bộ trên mảng hoặc cây dữ liệu rất lớn.
-- Parse hoặc serialize JSON lớn.
-- Tạo, xóa hoặc sửa hàng nghìn DOM node trong một lần.
-- Đọc/ghi layout xen kẽ gây forced synchronous layout.
-- Xử lý ảnh, mã hóa hoặc giải mã dữ liệu nặng trên main thread.
-- Một microtask chain không kết thúc.
-- Event handler làm quá nhiều việc trước khi trả quyền điều khiển.
+- Synchronous computation over very large arrays or data trees.
+- Parsing or serializing large JSON payloads.
+- Creating, removing, or modifying thousands of DOM nodes at once.
+- Interleaved layout reads and writes causing forced synchronous layout.
+- Heavy image processing, encryption, or decoding on the main thread.
+- An unbounded microtask chain.
+- Event handlers doing too much work before returning control.
 
-## 8. Chia nhỏ công việc và nhường main thread
+## 8. Chunking Work and Yielding the Main Thread
 
-Nếu công việc có thể chia thành các phần độc lập, hãy xử lý theo từng lô và nhường event loop giữa các lô. Ví dụ:
+If work can be split into independent pieces, process it in chunks and yield to the event loop between chunks. Example:
 
 ```javascript
 function processInChunks(items, chunkSize = 200) {
@@ -259,23 +259,23 @@ function processInChunks(items, chunkSize = 200) {
 }
 ```
 
-Ví dụ này giúp mỗi lô có giới hạn số phần tử và tạo cơ hội để event loop xử lý công việc khác giữa các lô. Kích thước lô cần đo và điều chỉnh theo chi phí thực tế của `processItem`; 200 không phải con số tối ưu chung. Nếu một phần tử đơn lẻ đã tốn nhiều thời gian, chia lô không giải quyết được vấn đề.
+This example caps how many items run per batch and gives the event loop an opportunity to process other work between batches. Batch size should be measured and tuned according to the actual cost of `processItem`; 200 is not a universal optimum. If a single item already takes a long time, chunking does not solve the problem.
 
-Một số lựa chọn khác:
+Other options:
 
-- Dùng `requestAnimationFrame` cho cập nhật cần đồng bộ với frame.
-- Dùng `requestIdleCallback` cho công việc nền không khẩn cấp nếu có fallback và không cần bảo đảm thời điểm.
-- Dùng `scheduler.postTask` khi nền tảng hỗ trợ và ứng dụng có chiến lược fallback phù hợp.
-- Giảm lượng DOM được tạo, dùng phân trang hoặc virtualization cho danh sách lớn.
-- Debounce hoặc throttle sự kiện có tần suất cao như `input`, `scroll` và `resize`.
+- Use `requestAnimationFrame` for updates that need frame synchronization.
+- Use `requestIdleCallback` for non-urgent background work when fallbacks exist and strict timing is unnecessary.
+- Use `scheduler.postTask` where supported by the platform and the app has an appropriate fallback strategy.
+- Reduce DOM creation; use pagination or virtualization for large lists.
+- Debounce or throttle high-frequency events such as `input`, `scroll`, and `resize`.
 
-Chia nhỏ công việc chỉ cải thiện khả năng nhường lượt. Nó không làm giảm tổng lượng CPU cần dùng; cần tối ưu thuật toán và dữ liệu nếu tổng công việc quá lớn.
+Chunking only improves yielding. It does not reduce total CPU consumption; optimize algorithms and data if total work is excessive.
 
-## 9. Web Worker: chuyển công việc CPU sang luồng khác
+## 9. Web Workers: Moving CPU Work Off the Main Thread
 
-Khi phép tính nặng không cần truy cập DOM, Web Worker có thể chạy JavaScript trên một luồng riêng, giúp main thread tiếp tục phản hồi tương tác.
+When heavy computation does not need DOM access, a Web Worker can run JavaScript on a dedicated thread, leaving the main thread free to respond to interactions.
 
-Main thread tạo worker và gửi dữ liệu:
+The main thread creates the worker and sends data:
 
 ```javascript
 const worker = new Worker("/workers/report-worker.js", {
@@ -287,7 +287,7 @@ worker.addEventListener("message", (event) => {
 });
 
 worker.addEventListener("error", () => {
-  showError("Không thể tạo báo cáo.");
+  showError("Unable to generate report.");
 });
 
 worker.postMessage({
@@ -296,7 +296,7 @@ worker.postMessage({
 });
 ```
 
-Trong file `report-worker.js`:
+Inside `report-worker.js`:
 
 ```javascript
 self.addEventListener("message", (event) => {
@@ -312,13 +312,13 @@ self.addEventListener("message", (event) => {
 });
 ```
 
-Worker không có quyền thao tác trực tiếp với DOM của trang. Nó giao tiếp với main thread qua message. Dữ liệu gửi qua `postMessage` thường được structured clone; một số loại dữ liệu hỗ trợ transferable để chuyển quyền sở hữu buffer mà không sao chép toàn bộ. Không phải mọi đối tượng đều clone được, và truyền dữ liệu rất lớn cũng có chi phí.
+A worker cannot directly manipulate the page's DOM. It communicates with the main thread via messages. Data sent via `postMessage` is typically structured-cloned; certain types support transferables to transfer buffer ownership without copying everything. Not every object is cloneable, and transferring massive payloads also carries overhead.
 
-Web Worker phù hợp với tính toán, parse dữ liệu lớn hoặc xử lý độc lập với DOM. Nó không phải giải pháp cho mọi callback chậm: chi phí khởi tạo worker, đóng gói dữ liệu và trao đổi message có thể lớn hơn lợi ích với công việc nhỏ. Cần xử lý lỗi, hủy worker khi không còn cần và tránh tạo quá nhiều worker không giới hạn.
+Web Workers suit heavy computation, large data parsing, or DOM-independent processing. They are not a silver bullet for every slow callback: worker startup, serialization, and message passing overhead can outweigh benefits for small tasks. Handle errors, terminate workers when no longer needed, and avoid spawning unbounded numbers of workers.
 
-## 10. Sự kiện giao diện và vòng đời callback
+## 10. UI Events and Callback Lifecycle
 
-Event handler thường chạy đồng bộ trong task được tạo bởi sự kiện. Khi người dùng click một nút, trình duyệt thực hiện quá trình dispatch event theo pha capture, target và bubble. Các listener được gọi theo thứ tự và quy tắc của DOM event.
+Event handlers normally run synchronously inside the task created by the event. When a user clicks a button, the browser dispatches the event through capture, target, and bubble phases. Listeners run in the order and rules of DOM events.
 
 ```javascript
 const form = document.querySelector("#profile-form");
@@ -329,11 +329,11 @@ form.addEventListener("submit", (event) => {
 });
 ```
 
-`preventDefault()` ngăn hành vi mặc định nếu event có thể hủy, ví dụ submit form hoặc điều hướng của một liên kết. `stopPropagation()` ngăn event tiếp tục lan truyền qua các node cha nhưng không tự hủy hành vi mặc định. `stopImmediatePropagation()` còn ngăn các listener còn lại trên cùng target được gọi. Chỉ dùng các API này khi có lý do rõ ràng; chặn event tràn lan có thể làm hỏng tương tác của thành phần khác.
+`preventDefault()` cancels default behavior if the event is cancelable, such as form submission or link navigation. `stopPropagation()` stops the event from bubbling through parent nodes, without canceling default behavior on its own. `stopImmediatePropagation()` also prevents remaining listeners on the same target from firing. Use these APIs only with clear justification; blocking events indiscriminately can break other components' interactions.
 
 ### Event delegation
 
-Với danh sách động, có thể gắn một listener trên phần tử cha và xác định phần tử con được tương tác:
+For dynamic lists, attach one listener on the parent element and identify the interacted child element:
 
 ```javascript
 const list = document.querySelector("#work-items");
@@ -349,9 +349,9 @@ list.addEventListener("click", (event) => {
 });
 ```
 
-Event delegation giảm số listener cần đăng ký cho danh sách có nhiều phần tử được tạo/xóa thường xuyên. Cần kiểm tra phần tử đích thuộc vùng quản lý, tránh xử lý click từ một vùng khác hoặc dữ liệu `data-*` không hợp lệ.
+Event delegation reduces the number of listeners registered for lists with frequently added/removed items. Verify that the target element belongs to the managed container to avoid handling clicks from another region or invalid `data-*` values.
 
-### Handler async không tự được trình duyệt chờ
+### Async handlers are not automatically awaited by the browser
 
 ```javascript
 button.addEventListener("click", async () => {
@@ -359,7 +359,7 @@ button.addEventListener("click", async () => {
 });
 ```
 
-DOM event system không chờ Promise trả về từ listener. Nếu Promise bị reject mà không được bắt, lỗi có thể trở thành unhandled rejection. Hãy xử lý lỗi ngay trong handler:
+The DOM event system does not await Promises returned from listeners. If a Promise rejects unhandled, it can become an unhandled rejection. Handle errors directly inside the handler:
 
 ```javascript
 button.addEventListener("click", async () => {
@@ -367,29 +367,29 @@ button.addEventListener("click", async () => {
 
   try {
     await saveChanges();
-    showSuccess("Đã lưu thay đổi.");
+    showSuccess("Changes saved.");
   } catch (error) {
-    showError("Không thể lưu thay đổi.");
+    showError("Unable to save changes.");
   } finally {
     button.disabled = false;
   }
 });
 ```
 
-Với form submit, gọi `preventDefault()` đồng bộ trong listener nếu cần ngăn submit mặc định. Không đợi một `await` rồi mới gọi `preventDefault()`, vì khi đó trình duyệt có thể đã tiếp tục hành vi mặc định.
+For form submissions, call `preventDefault()` synchronously inside the listener if default submission must be prevented. Do not wait for an `await` before calling `preventDefault()`, because by then the browser may already have proceeded with default submission.
 
-## 11. Race condition và kết quả bất đồng bộ đến sai thứ tự
+## 11. Race Conditions and Out-of-Order Async Results
 
-JavaScript trên một main thread tránh việc hai callback cùng sửa một object tại chính xác cùng một thời điểm, nhưng điều đó không loại bỏ race condition. Các hoạt động bất đồng bộ có thể hoàn tất theo thứ tự khác với thứ tự được khởi tạo. Trong lúc chờ một Promise, state có thể đã thay đổi bởi event khác hoặc request khác.
+Single-threaded main-thread JavaScript avoids two callbacks mutating an object at the exact same instant, yet it does not eliminate race conditions. Asynchronous operations can finish in a different order than they were initiated. While awaiting a Promise, state may have changed due to another event or another request.
 
-Ví dụ, người dùng nhập từ khóa tìm kiếm nhanh:
+For instance, a user types search keywords rapidly:
 
-1. Request A tìm `ja` được gửi trước.
-2. Người dùng nhập tiếp `java`, request B được gửi sau.
-3. Request B hoàn tất trước và hiển thị kết quả mới.
-4. Request A hoàn tất sau và ghi đè kết quả mới bằng dữ liệu cũ.
+1. Request A searching `ja` is sent first.
+2. User types `java`, and request B is sent afterward.
+3. Request B completes first and displays newer results.
+4. Request A completes later and overwrites newer results with stale data.
 
-Có thể dùng số thứ tự request để chỉ nhận kết quả mới nhất:
+You can use a request sequence number to accept only the latest result:
 
 ```javascript
 let latestRequestId = 0;
@@ -405,14 +405,14 @@ async function search(query) {
   const results = await response.json();
 
   if (requestId !== latestRequestId) {
-    return; // Kết quả của request cũ, bỏ qua.
+    return; // Stale request result, ignore.
   }
 
   renderSearchResults(results);
 }
 ```
 
-Một cách khác là hủy request cũ bằng `AbortController`:
+Another approach is aborting the older request with `AbortController`:
 
 ```javascript
 let activeController;
@@ -434,54 +434,54 @@ async function search(query) {
     renderSearchResults(await response.json());
   } catch (error) {
     if (error.name !== "AbortError") {
-      showError("Không thể tìm kiếm.");
+      showError("Unable to search.");
     }
   }
 }
 ```
 
-Hủy fetch giúp client ngừng chờ hoặc đọc response của request đó, nhưng không bảo đảm máy chủ chưa xử lý request hoặc không có side effect. Với lệnh thay đổi dữ liệu, vẫn cần idempotency, kiểm soát version và quy tắc ở phía máy chủ.
+Aborting `fetch` stops the client from waiting for or reading that response, yet does not guarantee the server has not already processed the request or produced side effects. For state-mutating commands, idempotency, version checks, and server-side rules remain necessary.
 
-## 12. Event loop trong tương tác MVC
+## 12. The Event Loop in MVC Interactions
 
-Trong MVC tương tác phía trình duyệt, có thể hình dung:
+In browser-side interactive MVC, you can picture it as:
 
-- **Model** giữ state phía client cần cho trải nghiệm và cung cấp các thao tác thay đổi state. Dữ liệu nghiệp vụ có thẩm quyền vẫn nằm ở máy chủ nếu ứng dụng dùng backend làm nguồn sự thật.
-- **View** hiển thị state hiện tại và phát ra sự kiện người dùng.
-- **Controller** nhận sự kiện, kiểm tra đầu vào ở mức giao diện, gọi API hoặc use case phù hợp và điều phối cập nhật.
+- **Model** holds client-side state needed for UX and exposes operations to change state. Authoritative business data still lives on the server when the backend is the source of truth.
+- **View** displays current state and emits user events.
+- **Controller** receives events, performs UI-level input validation, invokes appropriate APIs or use cases, and coordinates updates.
 
-Event loop là cơ chế nền để các callback của View và Controller được thực thi. Nó không thay thế phân chia trách nhiệm MVC. Callback không nên tự ý chứa toàn bộ logic nghiệp vụ chỉ vì nó được gọi khi người dùng click.
+The event loop is the underlying mechanism executing View and Controller callbacks. It does not replace MVC responsibility boundaries. A callback should not absorb all business logic merely because it runs on click.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant View as View/DOM
     participant Loop as Browser Event Loop
     participant Controller as UI Controller
     participant API as Backend MVC
     participant Model as Client View Model
 
-    User->>View: Nhập từ khóa và nhấn tìm
+    User->>View: Type keyword and click search
     View->>Loop: Dispatch input/submit event
-    Loop->>Controller: Chạy event handler
-    Controller->>Controller: Kiểm tra và tạo request
+    Loop->>Controller: Execute event handler
+    Controller->>Controller: Validate and build request
     Controller->>API: fetch /api/search
-    Note over Loop,API: Main thread có thể xử lý tương tác khác trong lúc chờ mạng
-    API-->>Controller: Response bất đồng bộ
-    Controller->>Loop: Promise continuation được xếp microtask
-    Loop->>Controller: Tiếp tục xử lý response
-    Controller->>Model: Cập nhật kết quả mới nhất
+    Note over Loop,API: Main thread can handle other interactions while awaiting network
+    API-->>Controller: Async response
+    Controller->>Loop: Promise continuation queued as microtask
+    Loop->>Controller: Resume handling response
+    Controller->>Model: Update latest results
     Model-->>View: State change / render
-    View-->>User: Hiển thị kết quả
+    View-->>User: Display results
 ```
 
-Khi request đang chờ, event loop vẫn có thể xử lý thao tác khác. Vì vậy, Controller cần xác định kết quả response còn phù hợp với state hiện tại hay không trước khi cập nhật Model. Nếu người dùng đã chuyển trang, đổi bộ lọc hoặc hủy thao tác, response cũ không nên làm giao diện quay về trạng thái trước đó.
+While a request is pending, the event loop can continue handling other interactions. Therefore, the Controller must verify whether the response is still relevant to current state before updating the Model. If the user already navigated away, changed filters, or canceled the action, a stale response must not revert the UI to an earlier state.
 
-## 13. Quản lý state và tránh cập nhật DOM tùy tiện
+## 13. Managing State and Avoiding Ad-Hoc DOM Updates
 
-Một lỗi phổ biến trong ứng dụng tương tác là nhiều callback cùng thay đổi DOM và state theo những quy tắc riêng. Ví dụ, một callback đổi text của nút, callback khác thay danh sách, callback thứ ba cập nhật badge; nếu một request thất bại, các phần có thể không còn đồng bộ.
+A common bug in interactive apps is multiple callbacks mutating the DOM and state by separate rules. For example, one callback updates button text, another updates the list, and a third updates a badge; if a request fails, parts can fall out of sync.
 
-Hãy xác định một nguồn state phía client có trách nhiệm rõ ràng và quy tắc cập nhật:
+Establish one client-side state source with clear ownership and update rules:
 
 ```javascript
 const state = {
@@ -501,7 +501,7 @@ function render(current) {
   const results = document.querySelector("#results");
 
   status.textContent = current.status === "loading"
-    ? "Đang tải…"
+    ? "Loading…"
     : current.error ?? "";
 
   results.replaceChildren(
@@ -514,29 +514,29 @@ function render(current) {
 }
 ```
 
-Ví dụ dùng state object đơn giản để minh họa. Trong ứng dụng thực tế, cần cân nhắc immutable update, kiểm soát side effect, escape nội dung và tối ưu render. Dùng `textContent` thay vì nối dữ liệu không tin cậy vào `innerHTML` giúp tránh một số rủi ro XSS.
+This example uses a simple state object for illustration. Production applications must consider immutable updates, side-effect control, content escaping, and render optimization. Using `textContent` rather than concatenating untrusted data into `innerHTML` avoids certain XSS risks.
 
-Có thể mô hình hóa tương tác bằng state machine:
+Interactions can be modeled using a state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Idle
     Idle --> Loading: submit
     Loading --> Success: response OK
-    Loading --> ValidationError: dữ liệu không hợp lệ
-    Loading --> Failure: lỗi mạng/server
-    ValidationError --> Idle: người dùng sửa dữ liệu
-    Failure --> Loading: thử lại
-    Success --> Idle: bắt đầu thao tác mới
+    Loading --> ValidationError: invalid input
+    Loading --> Failure: network/server error
+    ValidationError --> Idle: user edits input
+    Failure --> Loading: retry
+    Success --> Idle: start new operation
 ```
 
-State machine làm rõ trạng thái hợp lệ và chuyển tiếp được phép. Ví dụ, không nên cho phép hiển thị `Success` chỉ vì người dùng vừa click; phải chờ kết quả xác nhận từ backend nếu thao tác cần được lưu bền vững.
+A state machine clarifies valid states and allowed transitions. For example, `Success` should not be displayed merely because the user clicked; wait for backend confirmation if the operation must be persisted durably.
 
-## 14. Debounce, throttle và hủy công việc
+## 14. Debounce, Throttle, and Work Cancellation
 
-Các sự kiện `input`, `scroll` và `resize` có thể phát sinh rất thường xuyên. Nếu mỗi sự kiện đều gọi API hoặc thực hiện tính toán nặng, giao diện sẽ lãng phí tài nguyên.
+`input`, `scroll`, and `resize` events can fire very frequently. If every event triggers an API call or heavy computation, the UI wastes resources.
 
-**Debounce** đợi một khoảng yên lặng trước khi chạy, phù hợp với tìm kiếm khi người dùng ngừng gõ:
+**Debounce** waits for a quiet period before running, fitting search after the user pauses typing:
 
 ```javascript
 function debounce(callback, delay = 300) {
@@ -554,7 +554,7 @@ searchInput.addEventListener("input", (event) => {
 });
 ```
 
-**Throttle** giới hạn tần suất chạy trong một khoảng thời gian, phù hợp với một số tác vụ theo dõi cuộn hoặc kích thước cửa sổ:
+**Throttle** caps execution frequency over a time interval, fitting certain scroll or window-resize listeners:
 
 ```javascript
 function throttle(callback, interval = 100) {
@@ -581,37 +581,37 @@ function throttle(callback, interval = 100) {
 }
 ```
 
-Debounce và throttle không thay thế kiểm soát kết quả cũ, phân quyền hay idempotency. Chúng điều tiết tần suất khởi chạy công việc ở client. Với thao tác cần kết quả tức thời hoặc mọi sự kiện đều có ý nghĩa, chọn chiến lược khác phù hợp.
+Debounce and throttle do not replace stale-result guards, authorization, or idempotency. They regulate how often work is initiated on the client. For operations needing immediate results or where every event matters, choose another appropriate strategy.
 
-## 15. Giới hạn của luồng giao diện
+## 15. UI Thread Limitations
 
-Luồng giao diện có một số giới hạn cần được tính đến khi thiết kế:
+The UI thread has several constraints that must be accounted for in design:
 
-1. **Không thể xử lý JavaScript CPU nặng mà vẫn phản hồi đồng thời trên cùng main thread.** `async` chỉ tổ chức việc chờ; nó không tự tạo thread.
-2. **DOM gắn với môi trường window.** Web Worker không thể truy cập trực tiếp DOM của trang; cần trao đổi message.
-3. **Thứ tự hoàn tất bất đồng bộ không được bảo đảm.** Response có thể về sai thứ tự; Controller phải kiểm tra request nào còn hiệu lực.
-4. **Timer không chính xác tuyệt đối.** Tab nền, throttling và main thread bận có thể làm callback chạy trễ.
-5. **Render có giới hạn theo frame.** Cập nhật DOM liên tục hoặc layout nặng có thể làm animation và tương tác giật.
-6. **Microtask có thể gây starvation.** Một chuỗi microtask không kết thúc sẽ trì hoãn task và render.
-7. **Hủy ở client không đảo ngược side effect phía server.** Backend vẫn phải bảo vệ lệnh thay đổi bằng transaction, idempotency và kiểm tra quyền.
-8. **State phía client có thể lỗi thời hoặc bị sửa.** Không dùng state trong trình duyệt làm nguồn thẩm quyền cho quyền truy cập, giá tiền hoặc trạng thái nghiệp vụ.
+1. **Heavy CPU JavaScript cannot run while remaining concurrently responsive on the same main thread.** `async` only structures waiting; it does not create a thread by itself.
+2. **The DOM is tied to the window environment.** Web Workers cannot access the page DOM directly; message passing is required.
+3. **Async completion order is not guaranteed.** Responses can arrive out of order; Controllers must check which request remains valid.
+4. **Timers are not strictly exact.** Background tabs, throttling, and busy main threads can delay callbacks.
+5. **Rendering is frame-budgeted.** Continuous DOM updates or heavy layouts can make animations and interactions stutter.
+6. **Microtasks can cause starvation.** An endless microtask chain delays tasks and rendering.
+7. **Client cancellation does not undo server side effects.** The backend must still guard mutating commands with transactions, idempotency, and authorization checks.
+8. **Client state can be stale or tampered with.** Never use browser state as the authority for access control, pricing, or business state.
 
-Không phải mọi ứng dụng MVC đều cần Web Worker, state machine hoặc một thư viện quản lý state. Hãy chọn công cụ theo mức độ phức tạp, chi phí tính toán và yêu cầu trải nghiệm. Với một form đơn giản, HTML form và server render có thể là giải pháp đầy đủ.
+Not every MVC app needs Web Workers, state machines, or a state management library. Choose tools based on complexity, computational cost, and UX requirements. For a simple form, an HTML form and server rendering may be completely sufficient.
 
-## 16. Kiểm thử và quan sát event loop
+## 16. Testing and Observing the Event Loop
 
-Các vấn đề event loop thường phụ thuộc timing và tải thực tế, vì vậy cần kết hợp kiểm thử chức năng với đo lường hiệu năng.
+Event loop issues often depend on timing and real load, so combine functional tests with performance measurements.
 
-| Cấp kiểm thử/quan sát | Nội dung cần kiểm tra | Công cụ hoặc cách làm |
+| Test/Observation Level | What to Verify | Tools or Approaches |
 |---|---|---|
-| Unit test | Logic debounce/throttle, reducer hoặc state machine | Fake timers, kiểm tra chuyển trạng thái |
-| Component test | Handler cập nhật đúng trạng thái loading/success/error | Test DOM và mock fetch |
-| Integration test | Request cũ không ghi đè kết quả mới | Điều khiển thứ tự Promise resolve trong test |
-| End-to-end test | Tương tác vẫn phản hồi trong luồng thực | Browser automation với dữ liệu đủ lớn |
-| Performance profiling | Long task, layout, paint và scripting | Chrome DevTools Performance hoặc công cụ tương đương |
-| Runtime monitoring | Tần suất long task và lỗi Promise | PerformanceObserver, logging và telemetry |
+| Unit test | Debounce/throttle logic, reducers, or state machines | Fake timers, state-transition assertions |
+| Component test | Handlers update loading/success/error states properly | DOM testing and mocked `fetch` |
+| Integration test | Stale requests do not overwrite newer results | Controlling Promise resolution order in tests |
+| End-to-end test | UI stays responsive in realistic flows | Browser automation with realistic data volumes |
+| Performance profiling | Long tasks, layout, paint, and scripting | Chrome DevTools Performance or equivalent tools |
+| Runtime monitoring | Long task frequency and Promise errors | `PerformanceObserver`, logging, and telemetry |
 
-Có thể quan sát long task bằng API hỗ trợ:
+You can observe long tasks with the supported API:
 
 ```javascript
 if (
@@ -628,25 +628,25 @@ if (
 }
 ```
 
-Hỗ trợ API và mức chi tiết có thể khác nhau giữa trình duyệt. Đo lường trong môi trường phát triển cần được đối chiếu với thiết bị, mạng và dữ liệu gần thực tế. Không nên ghi log quá nhiều hoặc thu thập dữ liệu nhạy cảm trong quá trình đo.
+API support and detail level can vary across browsers. Measurements in development should be cross-checked against realistic devices, networks, and data. Avoid excessive logging or collecting sensitive data during telemetry.
 
-## 17. Quy trình thiết kế một tương tác bất đồng bộ
+## 17. Process for Designing an Asynchronous Interaction
 
-Khi thêm một tương tác vào MVC phía trình duyệt, hãy xác định:
+When adding an interaction to browser-side MVC, determine:
 
-1. **Sự kiện bắt đầu:** click, submit, input, message hay một thay đổi state khác?
-2. **Công việc đồng bộ:** phần nào cần chạy ngay, phần nào có thể chờ I/O hoặc chia nhỏ?
-3. **Nguồn state:** state nào thuộc client để trình bày, state nào chỉ backend mới có thẩm quyền xác nhận?
-4. **Trạng thái tương tác:** idle, loading, success, validation error, failure hoặc cancelled được biểu diễn ra sao?
-5. **Tính hợp lệ của response:** nếu người dùng đã thay đổi lựa chọn hoặc rời trang, response cũ có cần bị bỏ qua không?
-6. **Giới hạn main thread:** có phép tính, parse hoặc cập nhật DOM nào có thể trở thành long task không?
-7. **Chiến lược điều tiết:** có cần debounce, throttle, chunking hoặc Web Worker không?
-8. **Hủy và retry:** việc hủy có an toàn không, request gửi lại có tạo side effect trùng không?
-9. **Phản hồi người dùng:** loading và lỗi có thể tiếp cận bằng bàn phím và công nghệ hỗ trợ không?
-10. **Kiểm thử:** xác minh thứ tự Promise, response out-of-order, lỗi mạng, trạng thái stale và hiệu năng trên thiết bị phù hợp.
+1. **Triggering event:** click, submit, input, message, or another state change?
+2. **Synchronous work:** what must run immediately, and what can await I/O or be chunked?
+3. **State ownership:** which state lives on the client for presentation, and which state can only be authoritatively confirmed by the backend?
+4. **Interaction states:** how are `idle`, `loading`, `success`, `validation error`, `failure`, or `cancelled` represented?
+5. **Response validity:** if the user already changed selections or navigated away, must stale responses be ignored?
+6. **Main thread limits:** could any computation, parsing, or DOM update become a long task?
+7. **Throttling strategy:** is debounce, throttle, chunking, or a Web Worker needed?
+8. **Cancellation and retries:** is cancellation safe, and could resent requests create duplicate side effects?
+9. **User feedback:** are loading and error states accessible via keyboard and assistive technologies?
+10. **Testing:** verify Promise ordering, out-of-order responses, network failures, stale states, and performance on target devices.
 
-## Kết luận
+## Conclusion
 
-Event loop điều phối task, microtask và cơ hội cập nhật giao diện trong trình duyệt. Main thread giúp mô hình tương tác JavaScript đơn giản, nhưng một callback đồng bộ dài, microtask chain không kết thúc hoặc thao tác DOM quá nặng có thể làm giao diện mất phản hồi. Bất đồng bộ cho phép ứng dụng chờ I/O mà không khóa toàn bộ giao diện, nhưng không đồng nghĩa với chạy song song.
+The event loop coordinates tasks, microtasks, and UI rendering opportunities in the browser. A single main thread keeps JavaScript's interaction model simple, yet a long synchronous callback, an endless microtask chain, or overly heavy DOM work can freeze the UI. Asynchronous execution lets the application wait on I/O without locking the entire UI, yet is not synonymous with parallel execution.
 
-Trong MVC tương tác, View phát sinh sự kiện và trình bày state; Controller điều phối callback, request và kết quả; Model phía client giữ state cần thiết cho trải nghiệm, còn backend vẫn bảo vệ dữ liệu nghiệp vụ có thẩm quyền. Chia nhỏ công việc, dùng Web Worker khi phù hợp, kiểm soát response cũ và thiết kế trạng thái rõ ràng giúp giao diện phản hồi tốt mà vẫn giữ tính nhất quán của ứng dụng.
+In interactive MVC, the View emits events and presents state; the Controller coordinates callbacks, requests, and outcomes; the client-side Model holds state needed for UX while the backend protects authoritative business data. Chunking work, using Web Workers where appropriate, guarding against stale responses, and designing explicit states keep the interface responsive while preserving application consistency.

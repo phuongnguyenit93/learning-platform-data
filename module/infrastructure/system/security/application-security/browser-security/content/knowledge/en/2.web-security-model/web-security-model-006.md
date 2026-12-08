@@ -1,165 +1,165 @@
-# Renderer process: tiến trình thực thi nội dung web trong mô hình bảo mật trình duyệt
+# Renderer Process: The Web Content Execution Process in the Browser Security Model
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, the learner can:
 
-1. Giải thích **renderer process** làm gì và phân biệt nó với **browser process**, network service và GPU/Viz process.
-2. Phân biệt **origin**, **site**, **SiteInstance**, **frame** và **OS process**; không đồng nhất một tab với một renderer.
-3. Mô tả cách **sandbox**, **Site Isolation** và kiểm tra quyền ở browser process phối hợp để giới hạn thiệt hại khi nội dung web độc hại hoặc renderer bị khai thác.
-4. Giải thích vì sao renderer process không thay thế **Same-Origin Policy (SOP)**, **CORS**, **CSP**, phòng vệ **XSS/CSRF/clickjacking**.
-5. Dùng công cụ có sẵn trong Chromium/Chrome để quan sát renderer của trang chính và `iframe` khác site, từ đó đánh giá đúng giới hạn của kết quả quan sát.
+1. Explain what the **renderer process** does and distinguish it from the **browser process**, network service, and GPU/Viz process.
+2. Distinguish **origin**, **site**, **SiteInstance**, **frame**, and **OS process**; avoid equating one tab with one renderer.
+3. Describe how the **sandbox**, **Site Isolation**, and browser-process permission checks work together to limit damage when malicious web content or a renderer is exploited.
+4. Explain why the renderer process does not replace the **Same-Origin Policy (SOP)**, **CORS**, **CSP**, or defenses against **XSS/CSRF/clickjacking**.
+5. Use built-in Chromium/Chrome tools to observe the renderers of a main page and a cross-site `iframe`, accurately evaluating the limits of observed results.
 
-> **Phạm vi:** Bài dùng kiến trúc **Chromium/Chrome** làm ví dụ chính. Các trình duyệt khác cũng có cách tách tiến trình và sandbox, nhưng quy tắc phân bổ tiến trình, mức độ cách ly và công cụ chẩn đoán có thể khác nhau. Đây là một bài về **mô hình bảo mật web**: trọng tâm là ranh giới tin cậy giữa trình duyệt, origin, cookie và ứng dụng web, không phải tối ưu hiệu năng render.
+> **Scope:** This lesson uses the **Chromium/Chrome** architecture as its primary example. Other browsers also separate processes and use sandboxes, though process allocation rules, isolation levels, and diagnostic tools may differ. This is a lesson on the **web security model**: the focus is on trust boundaries between the browser, origin, cookies, and web applications, not rendering performance optimization.
 
-## 1. Renderer process là gì?
+## 1. What Is a Renderer Process?
 
-**Renderer process** là một **tiến trình của hệ điều hành** được trình duyệt dùng để xử lý một hoặc nhiều tài liệu web. Trong Chromium, renderer thường thực thi JavaScript bằng **V8**, xử lý HTML/CSS/DOM/layout bằng **Blink**, chạy phần lớn logic ứng dụng phía trình duyệt và tạo thông tin hiển thị để hệ thống kết xuất hoàn thiện hình ảnh.
+A **renderer process** is an **operating system process** used by the browser to process one or more web documents. In Chromium, the renderer typically executes JavaScript using **V8**, processes HTML/CSS/DOM/layout using **Blink**, runs most browser-side application logic, and produces display output for the rendering pipeline to composite the final image.
 
-Trang web có thể cung cấp HTML, CSS, JavaScript và dữ liệu không đáng tin cậy. Vì vậy, Chromium đặt renderer vào **sandbox có quyền hạn chế**; những thao tác cần đặc quyền phải đi qua các dịch vụ và bước kiểm tra của trình duyệt.
+Web pages can supply untrusted HTML, CSS, JavaScript, and data. Therefore, Chromium places the renderer inside a **restricted-privilege sandbox**; operations requiring elevated privileges must pass through browser services and validation steps.
 
-Renderer process **không phải**:
+A renderer process is **not**:
 
-- **Một tab:** Một tab có thể sử dụng nhiều renderer khi nhúng frame khác site; nhiều frame hoặc tài liệu có thể chia sẻ một renderer.
-- **Một origin:** Hai origin khác nhau có thể thuộc cùng một site; ranh giới origin do chính sách web quyết định, còn cách phân bổ OS process phụ thuộc mô hình tiến trình.
-- **Toàn bộ trình duyệt:** Thanh địa chỉ, điều phối điều hướng, quản lý nhiều quyền và một phần kiểm soát tài nguyên nằm bên ngoài renderer.
-- **Một sandbox hoàn chỉnh cho mọi kiểu tấn công:** Renderer đã bị xâm nhập vẫn có thể tìm cách gửi thông điệp độc hại hoặc tác động đến dữ liệu mà nó được phép xử lý.
+- **A tab:** One tab may use multiple renderers when embedding cross-site frames; multiple frames or documents may share a single renderer.
+- **An origin:** Two different origins can belong to the same site; origin boundaries are determined by web policies, whereas OS process allocation depends on the process model.
+- **The entire browser:** The address bar, navigation coordination, many permission controls, and parts of resource control reside outside the renderer.
+- **A complete sandbox against every attack type:** A compromised renderer can still try to send malicious messages or affect data it is permitted to handle.
 
-### Các thành phần liên quan
+### Related Components
 
-| Thành phần | Công việc chính | Ý nghĩa bảo mật |
+| Component | Primary responsibility | Security significance |
 | --- | --- | --- |
-| **Browser process** | Điều phối tab, điều hướng, giao diện trình duyệt, cấp quyền và quản lý các tiến trình con | Là phía có đặc quyền hơn, xác minh yêu cầu từ renderer và ràng buộc tiến trình với site/origin được phép |
-| **Renderer process** | Chạy mã web, DOM, JavaScript, style/layout và tạo nội dung để hiển thị | Xử lý dữ liệu không tin cậy; chạy trong sandbox |
-| **Network service** | Thực hiện hoạt động mạng do trình duyệt điều phối | Renderer không được tùy ý mở kết nối mạng hệ điều hành; kiểm soát truy cập dữ liệu phải đi qua các lớp có thẩm quyền |
-| **Viz/GPU process** | Tổng hợp và trình bày kết quả đồ họa từ nhiều thành phần | Tách công việc đồ họa khỏi việc thực thi JavaScript; không đồng nghĩa với một renderer cho toàn bộ màn hình |
-| **Frame/document** | Một tài liệu được hiển thị trong trang chính hoặc `iframe` | Mỗi document có origin và quyền truy cập web riêng; frame khác site có thể chạy trong renderer khác |
+| **Browser process** | Coordinates tabs, navigation, browser UI, permissions, and manages child processes | The more privileged side; validates requests from renderers and binds processes to permitted sites/origins |
+| **Renderer process** | Runs web code, DOM, JavaScript, style/layout, and generates display content | Processes untrusted data; runs inside a sandbox |
+| **Network service** | Performs network operations coordinated by the browser | Renderers cannot arbitrarily open OS network connections; data access controls must pass through authoritative layers |
+| **Viz/GPU process** | Composites and presents graphical output from multiple components | Separates graphics work from JavaScript execution; does not imply a single renderer for the entire screen |
+| **Frame/document** | A document displayed in the main page or an `iframe` | Each document has its own origin and web access permissions; cross-site frames may run in separate renderers |
 
-Sơ đồ khái quát (các đường nối thể hiện luồng phối hợp, không phải toàn bộ luồng IPC thực tế):
+Overview diagram (connections illustrate coordination flows, not every actual IPC flow):
 
 ```mermaid
 flowchart TB
-    U["Người dùng, tab và điều hướng"] --> B["Browser process<br/>quyền và điều phối"]
-    B <--> |"Mojo / IPC"| R1["Renderer A<br/>trang chính: app.example.test"]
+    U["User, tabs, and navigation"] --> B["Browser process<br/>permissions and coordination"]
+    B <--> |"Mojo / IPC"| R1["Renderer A<br/>main page: app.example.test"]
     B <--> |"Mojo / IPC"| R2["Renderer B<br/>iframe: partner.test"]
     B <--> N["Network service"]
-    R1 --> V["Viz / GPU<br/>tổng hợp hiển thị"]
+    R1 --> V["Viz / GPU<br/>display compositing"]
     R2 --> V
     B --> V
 ```
 
-**Luồng tin cậy:** JavaScript trong trang chạy ở phía renderer; khi cần truy cập một khả năng do trình duyệt quản lý, yêu cầu đi qua giao diện được cung cấp và có thể phát sinh **IPC** (inter-process communication) tới tiến trình/dịch vụ khác. Phía có đặc quyền phải kiểm tra yêu cầu dựa trên nguồn gửi, quyền và ngữ cảnh bảo mật; không được mặc nhiên tin nội dung từ renderer.
+**Trust flow:** Page JavaScript runs on the renderer side; when it needs to access a browser-managed capability, the request passes through exposed interfaces and may trigger **IPC** (inter-process communication) to another process/service. The privileged side must verify the request based on sender, permissions, and security context; it must never implicitly trust content coming from a renderer.
 
-## 2. Origin, site và SiteInstance: ba khái niệm quyết định cách hiểu ranh giới
+## 2. Origin, Site, and SiteInstance: Three Concepts Shaping Boundary Understanding
 
-### Origin dùng để áp dụng chính sách truy cập web
+### Origin Is Used to Enforce Web Access Policies
 
-Với URL HTTP(S) thông thường, một **origin** gồm **scheme + hostname + port**. Hai trang chỉ **same-origin** khi cả ba thành phần phù hợp (sau khi chuẩn hóa các cổng mặc định).
+For standard HTTP(S) URLs, an **origin** consists of **scheme + hostname + port**. Two pages are **same-origin** only when all three components match (after normalizing default ports).
 
-Ví dụ, origin của `https://shop.example.test/account` là `https://shop.example.test:443`; đường dẫn `/account` không phải thành phần của origin.
+For example, the origin of `https://shop.example.test/account` is `https://shop.example.test:443`; the `/account` path is not part of the origin.
 
-**Same-Origin Policy** chủ yếu hạn chế việc script ở một origin đọc hoặc điều khiển dữ liệu/DOM của origin khác. Một số kiểu tải tài nguyên hoặc giao tiếp xuyên origin được cho phép theo cơ chế riêng, chẳng hạn `postMessage` hoặc CORS khi máy chủ đích chấp thuận.
+The **Same-Origin Policy** primarily restricts scripts at one origin from reading or manipulating data/DOM of another origin. Certain types of resource loading or cross-origin communication are permitted via specific mechanisms, such as `postMessage` or CORS when the target server permits it.
 
-### Site dùng để tổ chức cách ly tiến trình
+### Site Is Used to Organize Process Isolation
 
-Trong ngữ cảnh Site Isolation của Chromium, **site** thường được xác định bằng **scheme + registrable domain (eTLD+1)**; thông thường không tính subdomain và port. Vì thế `https://app.example.test` và `https://api.example.test` là **same-site** nhưng **cross-origin**. Đây là khác biệt quan trọng: **same-site không cấp quyền đọc DOM cross-origin**.
+In Chromium's Site Isolation context, a **site** is typically defined by **scheme + registrable domain (eTLD+1)**; subdomains and ports are normally excluded. Therefore, `https://app.example.test` and `https://api.example.test` are **same-site** yet **cross-origin**. This is a critical distinction: **same-site does not grant permission to read cross-origin DOM**.
 
-| Cặp URL (so với `https://app.example.test`) | Same-origin? | Same-site? | Lý do |
+| URL pair (compared to `https://app.example.test`) | Same-origin? | Same-site? | Reason |
 | --- | :---: | :---: | --- |
-| `https://app.example.test/profile` | Có | Có | Khác đường dẫn không tạo origin mới |
-| `https://api.example.test/data` | Không | Có | Khác hostname, cùng scheme và registrable domain |
-| `https://app.example.test:8443` | Không | Có | Khác port; site thông thường không xét port |
-| `http://app.example.test` | Không | Không | Khác scheme; mô hình **schemeful site** xem là khác site |
-| `https://widget.partner.test` | Không | Không | Khác registrable domain |
+| `https://app.example.test/profile` | Yes | Yes | Different path does not create a new origin |
+| `https://api.example.test/data` | No | Yes | Different hostname, same scheme and registrable domain |
+| `https://app.example.test:8443` | No | Yes | Different port; site normally ignores port |
+| `http://app.example.test` | No | No | Different scheme; the **schemeful site** model treats them as cross-site |
+| `https://widget.partner.test` | No | No | Different registrable domain |
 
-> Các tên miền `.test` trong bài chỉ dùng để minh họa; chúng không phải địa chỉ công khai có sẵn để thử truy cập. Với URL đặc biệt như `about:blank`, `data:`, `blob:` hoặc opaque origin, quy tắc xác định origin cần xét riêng.
+> The `.test` domains in this lesson are illustrative only; they are not public addresses available for live access. For special URLs like `about:blank`, `data:`, `blob:`, or opaque origins, origin determination rules must be evaluated separately.
 
-### SiteInstance không tương đương một tiến trình
+### SiteInstance Is Not Equivalent to a Process
 
-**SiteInstance** là khái niệm nội bộ Chromium để nhóm các tài liệu có quan hệ cần tương tác trực tiếp với nhau. Browser process ánh xạ SiteInstance và các frame tới renderer phù hợp với ràng buộc bảo mật và tài nguyên.
+**SiteInstance** is an internal Chromium concept for grouping documents that share relationships requiring direct interaction. The browser process maps SiteInstances and frames to appropriate renderers subject to security and resource constraints.
 
-Một số hệ quả:
+Some implications:
 
-- Nhiều frame có thể cùng renderer nếu có thể chia sẻ tiến trình an toàn theo chính sách hiện hành.
-- Hai lần mở cùng một site **không chắc** dùng cùng PID.
-- Một trang chứa nhiều site có thể cần nhiều renderer thông qua **out-of-process iframe (OOPIF)**.
-- Khả năng dùng chung tiến trình còn phụ thuộc nền tảng, phiên bản Chromium, quan hệ giữa tài liệu và ngân sách tiến trình; **không đoán PID chỉ từ hostname**.
+- Multiple frames may share a renderer if process sharing is safe under active policies.
+- Opening the same site twice **does not guarantee** using the same PID.
+- A page containing multiple sites may require multiple renderers via **out-of-process iframes (OOPIFs)**.
+- Process sharing also depends on platform, Chromium version, relationships between documents, and process limits; **never guess a PID from hostname alone**.
 
-## 3. Điều gì xảy ra khi tải một trang?
+## 3. What Happens When a Page Loads?
 
-Giả sử người dùng mở `https://app.example.test/dashboard`, trong đó có một `iframe` nhúng `https://widget.partner.test/chart`.
+Suppose a user opens `https://app.example.test/dashboard`, which contains an `iframe` embedding `https://widget.partner.test/chart`.
 
-1. **Bắt đầu điều hướng:** Browser process tiếp nhận yêu cầu điều hướng và điều phối tải nội dung qua network service; nó quyết định tài liệu sẽ được gắn với ngữ cảnh và tiến trình phù hợp.
-2. **Chọn renderer:** Theo chính sách Site Isolation, trang chính thuộc site `https://example.test`. Frame nhúng thuộc site `https://partner.test` nên trên cấu hình Chromium desktop có Site Isolation đầy đủ, frame khác site được đưa sang **renderer riêng**.
-3. **Dựng nội dung:** Renderer của từng document xử lý DOM, CSS, JavaScript, layout và kết quả kết xuất của phần mình; các phần được tổng hợp thành giao diện cuối cùng.
-4. **Giao tiếp có kiểm soát:** Script trang chính không thể đọc trực tiếp DOM riêng tư của iframe cross-origin. Nếu cần trao đổi dữ liệu, hai phía có thể dùng `window.postMessage()` với kiểm tra origin và nguồn gửi.
-5. **Điều hướng hoặc lỗi:** Điều hướng sang site khác có thể làm đổi renderer. Nếu một renderer bị crash, trình duyệt có thể hiển thị lỗi cho tab/frame bị ảnh hưởng, trong khi những tiến trình khác vẫn hoạt động.
+1. **Navigation begins:** The browser process receives the navigation request and coordinates content loading through the network service; it decides which context and process the document will be attached to.
+2. **Renderer selection:** Under Site Isolation policy, the main page belongs to site `https://example.test`. The embedded frame belongs to site `https://partner.test`, so on desktop Chromium configurations with full Site Isolation, the cross-site frame is placed into a **separate renderer**.
+3. **Content construction:** Each document's renderer processes its own DOM, CSS, JavaScript, layout, and rendering output; the outputs are composited into the final interface.
+4. **Controlled communication:** Main page scripts cannot directly read the private DOM of the cross-origin iframe. If data exchange is needed, both sides can use `window.postMessage()` with origin and source validation.
+5. **Navigation or crash:** Navigating to another site may switch renderers. If one renderer crashes, the browser can show an error for the affected tab/frame while other processes keep running.
 
 ```mermaid
 flowchart LR
-    T["Một tab"] --> P["Document chính<br/>app.example.test"]
+    T["One tab"] --> P["Main document<br/>app.example.test"]
     T --> F["iframe<br/>widget.partner.test"]
     P --> R1["Renderer A"]
     F --> R2["Renderer B (OOPIF)"]
-    R1 -. "postMessage qua cơ chế trình duyệt" .-> R2
+    R1 -. "postMessage via browser mechanism" .-> R2
 ```
 
-Sơ đồ là **mô hình điển hình của Chrome desktop**. Nếu iframe bị chặn bởi `X-Frame-Options` hoặc CSP `frame-ancestors`, tài liệu đó sẽ không được nhúng thành công. Trên một số thiết bị và cấu hình, mức độ Site Isolation có thể khác.
+This diagram shows the **typical desktop Chrome model**. If the iframe is blocked by `X-Frame-Options` or CSP `frame-ancestors`, that document will not be embedded successfully. On some devices and configurations, the degree of Site Isolation may differ.
 
-## 4. Ba lớp phòng vệ quanh renderer process
+## 4. Three Defense Layers Around the Renderer Process
 
-### Lớp 1: Same-Origin Policy — ranh giới truy cập dữ liệu ở cấp web
+### Layer 1: Same-Origin Policy — Data Access Boundary at the Web Layer
 
-Khi JavaScript thực thi trong một document, **SOP** kiểm soát quyền đọc hoặc thao tác với tài nguyên của origin khác. Ví dụ, trang từ `https://app.example.test` không được trực tiếp đọc `iframe.contentWindow.document` của `https://widget.partner.test`.
+When JavaScript runs in a document, **SOP** controls permission to read or manipulate resources of another origin. For example, a page from `https://app.example.test` cannot directly read `iframe.contentWindow.document` of `https://widget.partner.test`.
 
-SOP vẫn cần thiết ngay cả khi hai document được tách thành các tiến trình khác nhau. Ngược lại, hai origin chia sẻ một renderer **không có nghĩa** JavaScript của chúng được quyền đọc dữ liệu lẫn nhau.
+SOP remains necessary even when two documents are separated into different processes. Conversely, two origins sharing a renderer **does not mean** their JavaScript is allowed to read each other's data.
 
-### Lớp 2: Renderer sandbox — ranh giới quyền đối với hệ điều hành
+### Layer 2: Renderer Sandbox — Privilege Boundary Toward the Operating System
 
-Renderer là nơi thực thi nội dung được tải từ Internet nên có mức tin cậy thấp. Sandbox dựa vào các cơ chế của hệ điều hành để hạn chế khả năng của tiến trình, ví dụ quyền truy cập tệp, thiết bị và thao tác mạng trực tiếp. Những khả năng cần đặc quyền được cung cấp thông qua các dịch vụ trình duyệt và yêu cầu có kiểm tra.
+The renderer executes content downloaded from the Internet and therefore has low trust. The sandbox relies on operating system mechanisms to restrict the process's capabilities, such as file access, device access, and direct network operations. Privileged capabilities are provided via browser services and validated requests.
 
-Sandbox có ý nghĩa ngay cả khi kẻ tấn công khai thác được lỗi trong engine và **chạy mã máy** bên trong renderer. Nhưng sandbox không bảo đảm ngăn mọi cách thoát sandbox hoặc mọi lạm dụng các API vốn được phép.
+The sandbox matters even when an attacker exploits an engine bug and **runs native code** inside the renderer. However, the sandbox does not guarantee prevention of all sandbox escapes or abuse of permitted APIs.
 
-### Lớp 3: Site Isolation và browser-enforced checks — giảm dữ liệu và quyền của renderer
+### Layer 3: Site Isolation and Browser-Enforced Checks — Reducing Renderer Data and Privileges
 
-**Site Isolation** cố gắng giới hạn nội dung từ các site khác nhau vào các OS process khác nhau. Renderer có thể được **khóa vào một site hoặc origin**; browser process kiểm tra thông điệp từ renderer và giới hạn dữ liệu phản hồi nhạy cảm mà tiến trình ấy có thể nhận.
+**Site Isolation** strives to confine content from different sites into different OS processes. A renderer can be **locked to a site or origin**; the browser process validates messages from the renderer and restricts which sensitive response data that process may receive.
 
-Kết hợp các lớp này, khi một renderer bị xâm nhập, kẻ tấn công không tự động có dữ liệu của tab hoặc site khác trong vùng nhớ của chính tiến trình đó. Các cơ chế như chặn việc chuyển nội dung phản hồi nhạy cảm không được phép cho renderer giúp thu hẹp bề mặt rò rỉ dữ liệu. Tuy nhiên, cách ly không thay thế việc vá lỗi trình duyệt và các kiểm soát ở ứng dụng.
+Combining these layers, when a renderer is compromised, an attacker does not automatically gain data from other tabs or sites within that process's memory space. Mechanisms such as blocking unauthorized sensitive response bodies from reaching a renderer help narrow the data leak surface. Nevertheless, isolation does not replace patching browser vulnerabilities and application-level controls.
 
-| Câu hỏi bảo mật | Cơ chế trả lời chính |
+| Security question | Primary answering mechanism |
 | --- | --- |
-| Script của site A có được đọc DOM site B không? | **SOP** và các quy tắc truy cập theo origin |
-| JavaScript của site A có được đọc phản hồi API của origin B không? | **SOP/CORS**; phía API phải cho phép origin phù hợp nếu muốn chia sẻ |
-| Renderer có được mở tùy ý tệp hệ thống không? | **Sandbox** và kiểm tra quyền ở tiến trình/dịch vụ có đặc quyền |
-| Nếu renderer site A bị khai thác, dữ liệu site B có nằm cùng không gian nhớ với nó không? | **Site Isolation** nhằm tách các site, kết hợp kiểm tra quyền và lọc dữ liệu |
-| Script XSS chạy ngay trong origin B có thể thao tác phiên đăng nhập B không? | **Renderer isolation không giải quyết**; cần phòng vệ XSS và bảo vệ session ở ứng dụng |
+| May site A's script read site B's DOM? | **SOP** and origin-based access rules |
+| May site A's JavaScript read origin B's API response? | **SOP/CORS**; the API must permit the appropriate origin if sharing is intended |
+| Can a renderer arbitrarily open system files? | **Sandbox** and privilege checks in privileged processes/services |
+| If site A's renderer is exploited, is site B's data in the same memory space? | **Site Isolation** aims to separate sites, combined with permission checks and data filtering |
+| Can an XSS script running directly inside origin B manipulate B's login session? | **Renderer isolation does not solve this**; XSS defenses and session protection are needed in the application |
 
-## 5. Mô hình đe dọa: nếu renderer bị chiếm quyền thì sao?
+## 5. Threat Model: What If a Renderer Is Compromised?
 
-Phân biệt **script độc hại chạy trong trang** và **renderer bị xâm nhập ở cấp native code**:
+Distinguish **malicious script running in a page** from **a renderer compromised at the native code level**:
 
-- **Trường hợp A — JavaScript trên site tấn công:** Mã chạy theo quyền web của origin tấn công. SOP, CORS và các cơ chế browser khác hạn chế dữ liệu mà mã đọc được; dù có nhiều quyền trong trang của chính nó, JavaScript không mặc nhiên có quyền của máy chủ hay hệ điều hành.
-- **Trường hợp B — XSS trên chính ứng dụng nạn nhân:** Mã tấn công chạy trong origin của ứng dụng bị ảnh hưởng. SOP xem đó là mã cùng origin với dữ liệu ứng dụng; Site Isolation không thể tự phân biệt JavaScript đáng tin và script XSS trong cùng trang.
-- **Trường hợp C — khai thác lỗi engine để chiếm renderer:** Kẻ tấn công có thể vượt qua một số kiểm tra vốn do renderer thực hiện, thậm chí tạo IPC bất thường. Sandbox giới hạn quyền hệ điều hành; Site Isolation cùng các kiểm tra ở browser process hạn chế việc truy cập dữ liệu của site khác. Nếu có thêm lỗi ở sandbox/bộ phận có đặc quyền, mức độ ảnh hưởng có thể tăng.
+- **Case A — JavaScript on an attacker's site:** Code runs with the web permissions of the attacker's origin. SOP, CORS, and other browser mechanisms limit what data it can read; even with broad control over its own page, JavaScript does not inherently possess server or OS privileges.
+- **Case B — XSS on the victim application itself:** Attacker code runs inside the affected application's origin. SOP treats it as same-origin with the application's data; Site Isolation cannot automatically distinguish trusted JavaScript from an XSS script within the same page.
+- **Case C — Exploiting an engine bug to compromise the renderer:** An attacker can bypass certain renderer-side checks and even craft anomalous IPC messages. The sandbox restricts OS privileges; Site Isolation and browser-process checks restrict access to other sites' data. If an additional bug exists in the sandbox or a privileged component, impact can escalate.
 
 ```mermaid
 flowchart TD
-    A["Nội dung web do kẻ tấn công kiểm soát"] --> B{"Mức độ chiếm quyền?"}
-    B -->|"Chỉ JavaScript"| C["Áp dụng SOP, CORS,<br/>quyền của origin"]
-    B -->|"Chiếm renderer native"| D["Có thể vượt kiểm tra<br/>trong renderer"]
-    D --> E["Sandbox hạn chế<br/>quyền hệ điều hành"]
-    D --> F["Site Isolation và<br/>kiểm tra ở browser process"]
-    E --> G["Giảm phạm vi thiệt hại"]
+    A["Attacker-controlled web content"] --> B{"Compromise level?"}
+    B -->|"JavaScript only"| C["SOP, CORS, and<br/>origin permissions apply"]
+    B -->|"Native renderer compromise"| D["Can bypass checks<br/>inside the renderer"]
+    D --> E["Sandbox restricts<br/>OS privileges"]
+    D --> F["Site Isolation and<br/>browser-process checks"]
+    E --> G["Reduces blast radius"]
     F --> G
 ```
 
-**Tình huống:** Người dùng đang đăng nhập ngân hàng ở `https://bank.example.test` và mở thêm trang độc hại ở `https://malicious.partner.test`. Nếu trang độc hại chỉ có JavaScript bình thường, SOP không cho đọc DOM của ngân hàng. Nếu nó khai thác được renderer của chính nó, Site Isolation trên Chrome desktop giúp tránh việc document ngân hàng cùng nằm trong tiến trình đã bị chiếm và browser process còn kiểm tra các yêu cầu vượt quyền. Nhưng nếu kẻ tấn công cài được XSS ngay trên trang ngân hàng, các lớp cách ly tiến trình **không thay thế** việc chặn XSS.
+**Scenario:** A user is logged into a bank at `https://bank.example.test` and also opens a malicious page at `https://malicious.partner.test`. If the malicious page only runs ordinary JavaScript, SOP prevents reading the bank's DOM. If it exploits its own renderer, Site Isolation on desktop Chrome keeps the bank document out of the compromised process, and the browser process validates out-of-bounds requests. However, if the attacker injects XSS directly onto the banking page, process isolation layers **do not replace** preventing XSS.
 
-**Giới hạn cần nhớ:** Site Isolation là phòng vệ theo chiều sâu trước lỗi engine, renderer bị xâm nhập và một số rủi ro kiểu Spectre; nó **không phải** cơ chế chữa XSS, CSRF, clickjacking hay mọi kiểu rò rỉ xuyên trang.
+**Limitation to remember:** Site Isolation is defense in depth against engine bugs, compromised renderers, and certain Spectre-like risks; it is **not** a cure for XSS, CSRF, clickjacking, or every form of cross-page leakage.
 
-## 6. Giao tiếp giữa các frame: SOP, CORS và postMessage
+## 6. Cross-Frame Communication: SOP, CORS, and postMessage
 
-Một `iframe` cross-origin vẫn có thể được hiển thị nếu chính sách nhúng cho phép. Việc hiển thị **không cấp quyền** đọc DOM cho frame cha. Ví dụ ở trang cha:
+A cross-origin `iframe` can still be rendered if embedding policies permit. Displaying it **does not grant** DOM read access to the parent frame. For example, on the parent page:
 
 ```html
 <iframe id="widget" src="https://widget.partner.test/chart"></iframe>
@@ -169,24 +169,24 @@ Một `iframe` cross-origin vẫn có thể được hiển thị nếu chính s
     try {
       console.log(frame.contentWindow.document.title);
     } catch (error) {
-      console.log(error.name); // Thông thường: "SecurityError"
+      console.log(error.name); // Typically: "SecurityError"
     }
   });
 </script>
 ```
 
-Trong môi trường thực, thay miền `.test` bằng các origin truy cập được và bảo đảm site đích cho phép nhúng. Lỗi đọc DOM xuất phát từ **SOP**, không phải bằng chứng độc lập rằng iframe có PID khác.
+In a real environment, replace `.test` domains with reachable origins and ensure the target site allows embedding. The DOM read error originates from **SOP**, not standalone proof that the iframe has a different PID.
 
-Nếu hai phía cần trao đổi dữ liệu, dùng kênh được thiết kế cho cross-origin:
+If both sides need to exchange data, use the channel designed for cross-origin messaging:
 
 ```js
-// Ở trang cha https://app.example.test
+// In parent page https://app.example.com
 const iframe = document.querySelector("#widget");
 const widgetOrigin = "https://widget.partner.test";
 
 iframe.contentWindow.postMessage(
   { type: "GET_SUMMARY" },
-  widgetOrigin // Chỉ định origin nhận, tránh dùng "*" cho dữ liệu nhạy cảm
+  widgetOrigin // Specify receiving origin, avoid "*" for sensitive data
 );
 
 window.addEventListener("message", (event) => {
@@ -194,122 +194,122 @@ window.addEventListener("message", (event) => {
   if (event.source !== iframe.contentWindow) return;
   if (!event.data || event.data.type !== "SUMMARY") return;
 
-  // Ứng dụng còn phải kiểm tra schema và nội dung dữ liệu nhận.
+  // The application must still validate schema and contents of received data.
   console.log(event.data.payload);
 });
 ```
 
-Ở phía iframe, khi phản hồi phải kiểm tra `event.origin`, `event.source`, loại thông điệp và chỉ gửi đến `targetOrigin` cụ thể. **Tách renderer không ngăn giao tiếp hợp lệ**; trình duyệt hỗ trợ các thông điệp này qua ranh giới tiến trình khi cần.
+On the iframe side, when replying, verify `event.origin`, `event.source`, message type, and send only to a specific `targetOrigin`. **Separating renderers does not prevent valid communication**; the browser supports these messages across process boundaries when needed.
 
-Đối với yêu cầu HTTP như `fetch("https://api.example.test/data")`, **CORS** quyết định liệu JavaScript có thể đọc phản hồi cross-origin theo chính sách của server hay không. CORS **không** quyết định renderer của trang được phân bổ ở đâu và cũng **không** phải cơ chế xác thực người dùng. Cookie có các quy tắc riêng như `Secure`, `HttpOnly`, `SameSite`, phạm vi domain/path và điều kiện gửi credentials. Một yêu cầu có thể đã được gửi nhưng mã JavaScript vẫn không được đọc phản hồi vì CORS.
+For HTTP requests like `fetch("https://api.example.test/data")`, **CORS** determines whether JavaScript may read the cross-origin response per server policy. CORS **does not** determine which renderer a page is assigned to and is **not** a user authentication mechanism. Cookies have their own rules such as `Secure`, `HttpOnly`, `SameSite`, domain/path scope, and credential-sending conditions. A request may have been sent while JavaScript is still blocked from reading the response due to CORS.
 
-## 7. Renderer process liên hệ gì với các phòng vệ ở ứng dụng?
+## 7. How Does the Renderer Process Relate to Application Defenses?
 
-| Mục tiêu | Cơ chế phù hợp | Quan hệ với renderer |
+| Goal | Appropriate mechanism | Relationship to the renderer |
 | --- | --- | --- |
-| Chặn việc script lạ thực thi hoặc giảm tác hại khi chèn HTML | **CSP**, escape/encode theo ngữ cảnh, tránh sink nguy hiểm, **Trusted Types** nơi hỗ trợ | Giảm khả năng tạo XSS **bên trong** một renderer |
-| Giới hạn khả năng gọi hành động bằng phiên đăng nhập của nạn nhân | **CSRF token**, xác minh `Origin`/`Referer` khi phù hợp, `SameSite` cookie | CSRF vẫn là rủi ro dù mỗi site được tách tiến trình |
-| Không cho website khác nhúng trang nhạy cảm để đánh lừa click | CSP **`frame-ancestors`**; `X-Frame-Options` cho môi trường cần hỗ trợ | Kiểm soát quyền **nhúng**, không chỉ là chọn tiến trình cho iframe |
-| Kiểm soát ai được đọc phản hồi HTTP cross-origin | **CORS** và các quy tắc SOP | Không liên quan trực tiếp tới việc một hay nhiều renderer |
-| Giới hạn website có thể nhúng tài nguyên cross-origin | **CORP**, **COEP** khi phù hợp | Bổ sung kiểm soát tài nguyên; cần kiểm thử vì có thể chặn tích hợp hợp lệ |
-| Tách quan hệ opener và hỗ trợ môi trường cross-origin isolated | **COOP** kết hợp **COEP** và Permissions-Policy thích hợp | Có thể tăng cách ly ngữ cảnh; **`crossOriginIsolated` không đồng nghĩa với Site Isolation** |
+| Block rogue scripts or reduce harm from HTML injection | **CSP**, context-aware escaping/encoding, avoiding dangerous sinks, **Trusted Types** where supported | Reduces the likelihood of creating XSS **inside** a renderer |
+| Limit ability to invoke actions using the victim's login session | **CSRF tokens**, verifying `Origin`/`Referer` where appropriate, `SameSite` cookies | CSRF remains a risk even when each site gets a separate process |
+| Prevent other sites from embedding sensitive pages to trick clicks | CSP **`frame-ancestors`**; `X-Frame-Options` for legacy environments | Controls **embedding** permission, not merely choosing a process for the iframe |
+| Control who may read cross-origin HTTP responses | **CORS** and SOP rules | Not directly related to having one or multiple renderers |
+| Restrict which websites may embed cross-origin resources | **CORP**, **COEP** when appropriate | Adds resource controls; requires testing as it may block valid integrations |
+| Detach opener relationships and enable cross-origin isolated environments | **COOP** combined with **COEP** and appropriate Permissions-Policy | Can increase context isolation; **`crossOriginIsolated` does not mean Site Isolation** |
 
-Ví dụ một ứng dụng có yêu cầu dùng `SharedArrayBuffer` có thể cấu hình các response header sau, sau khi kiểm tra các tài nguyên cross-origin liên quan:
+For example, an application requiring `SharedArrayBuffer` can configure the following response headers after auditing related cross-origin resources:
 
 ```http
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-Trong console có thể xem `window.crossOriginIsolated`. Giá trị `true` phụ thuộc điều kiện của trang và chính sách quyền liên quan; **không dùng giá trị này để suy luận số lượng renderer**. Cấu hình COEP có thể khiến tài nguyên bên thứ ba bị chặn nếu không có chính sách CORS/CORP tương thích.
+In the console, you can inspect `window.crossOriginIsolated`. A `true` value depends on page conditions and related permission policies; **do not use this value to infer renderer counts**. COEP settings can block third-party resources if compatible CORS/CORP policies are absent.
 
-## 8. Thực hành: quan sát renderer và kiểm chứng ranh giới
+## 8. Hands-on Practice: Observing Renderers and Verifying Boundaries
 
-### Bài thực hành A — Xem tiến trình của tab
+### Lab A — Viewing Tab Processes
 
-1. Mở **Chrome/Chromium desktop** và truy cập hai website khác site trong hai tab.
-2. Mở **Task Manager** của Chrome (menu **More tools → Task manager**; trên nhiều bản Windows/Linux có thể dùng `Shift+Esc`).
-3. Bật hoặc xem cột **Process ID**; đối chiếu nhóm dòng của tab, frame và các tiến trình. Ghi lại liệu chúng có PID riêng không.
-4. Mở `chrome://process-internals/#web-contents` trong thanh địa chỉ để xem các **SiteInstance** và liên hệ giữa document với tiến trình (đây là trang chẩn đoán nội bộ, giao diện có thể đổi theo phiên bản).
-5. Tải lại hoặc chuyển trang; quan sát thay đổi. **Không kết luận cứ mở một tab là có đúng một renderer**, hoặc cứ cùng site là luôn cùng PID.
+1. Open **desktop Chrome/Chromium** and visit two cross-site websites in two tabs.
+2. Open Chrome's **Task Manager** (**More tools → Task manager** menu; on many Windows/Linux builds you can use `Shift+Esc`).
+3. Enable or view the **Process ID** column; compare groups of rows for tabs, frames, and processes. Note whether they have separate PIDs.
+4. Open `chrome://process-internals/#web-contents` in the address bar to view **SiteInstances** and mappings between documents and processes (this is an internal diagnostic page whose UI may change across versions).
+5. Reload or navigate pages; observe changes. **Do not conclude that opening one tab always yields exactly one renderer**, or that same-site always yields the same PID.
 
-### Bài thực hành B — Trang có iframe khác site
+### Lab B — Page with a Cross-Site Iframe
 
-Trong một ứng dụng thử nghiệm có hai hostname HTTPS khác registrable domain, đặt iframe ở trang chính:
+In a test application with two HTTPS hostnames having different registrable domains, place an iframe on the main page:
 
 ```html
-<h1>Trang chính</h1>
+<h1>Main page</h1>
 <iframe
-  title="Widget đối tác"
+  title="Partner widget"
   src="https://widget.partner.test/chart"
   width="600"
   height="300">
 </iframe>
 ```
 
-Thay các hostname ví dụ bằng hai miền đang kiểm soát hoặc được phép nhúng. Kiểm tra:
+Replace the example hostnames with two domains you control or are allowed to embed. Check:
 
-1. Iframe có tải được không? Nếu bị chặn bởi `frame-ancestors` hoặc `X-Frame-Options`, đó là một chính sách nhúng, **không** phải lỗi Site Isolation.
-2. Trang cha có đọc được `iframe.contentWindow.document` không? Nếu khác origin, dự kiến bị SOP chặn.
-3. Task Manager và `chrome://process-internals/#web-contents` có cho thấy renderer/PID khác không? Trên Chrome desktop có Site Isolation đầy đủ, iframe **khác site** thường sẽ ở OOPIF.
-4. Thử iframe **cùng site nhưng khác origin** (chẳng hạn app và api subdomain). Dù có thể chia sẻ renderer, đọc DOM trực tiếp vẫn bị SOP chặn.
+1. Does the iframe load? If blocked by `frame-ancestors` or `X-Frame-Options`, that is an embedding policy, **not** a Site Isolation failure.
+2. Can the parent page read `iframe.contentWindow.document`? If cross-origin, it is expected to be blocked by SOP.
+3. Do Task Manager and `chrome://process-internals/#web-contents` show a different renderer/PID? On desktop Chrome with full Site Isolation, a **cross-site** iframe will normally run in an OOPIF.
+4. Try a **same-site yet cross-origin** iframe (such as app and api subdomains). Even though they may share a renderer, direct DOM reading is still blocked by SOP.
 
-**Bảng ghi nhận mẫu** — điền theo kết quả thực tế, không suy ra trước:
+**Sample observation table** — fill in with actual results rather than guessing beforehand:
 
-| Trường hợp | Kết quả đọc DOM từ frame cha | PID trong Chrome Task Manager |
+| Case | DOM read result from parent frame | PID in Chrome Task Manager |
 | --- | --- | --- |
-| Iframe same-origin | Thông thường được phép nếu không có ràng buộc sandbox/chính sách khác | Ghi PID quan sát |
-| Iframe same-site, cross-origin | Bị SOP chặn | Ghi PID quan sát |
-| Iframe cross-site, cross-origin | Bị SOP chặn | Ghi PID quan sát; dự kiến riêng trên Chrome desktop Site Isolation đầy đủ |
+| Same-origin iframe | Normally allowed if no sandbox/other policy restrictions apply | Record observed PID |
+| Same-site, cross-origin iframe | Blocked by SOP | Record observed PID |
+| Cross-site, cross-origin iframe | Blocked by SOP | Record observed PID; expected separate on desktop Chrome with full Site Isolation |
 
-### Bài thực hành C — Phân biệt vấn đề process với vấn đề response header
+### Lab C — Distinguishing Process Issues from Response Header Issues
 
-Mở DevTools → **Network** và **Console** của ứng dụng thử nghiệm:
+Open DevTools → **Network** and **Console** on the test application:
 
-- Thực hiện một `fetch` đến API cross-origin. Xem `Origin` trong request, `Access-Control-Allow-Origin` trong response và lỗi CORS (nếu có). Lỗi CORS nói về **quyền đọc phản hồi từ JavaScript**, không chứng minh có hay không có OOPIF.
-- Kiểm tra response header `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy` và chạy `window.crossOriginIsolated`. Đây là phép thử **cross-origin isolation**, khác với việc đếm renderer.
-- Với iframe không hiển thị, xem thông báo CSP `frame-ancestors` hoặc `X-Frame-Options` trong Console trước khi tìm nguyên nhân ở process.
+- Perform a `fetch` to a cross-origin API. Inspect `Origin` in the request, `Access-Control-Allow-Origin` in the response, and any CORS error. A CORS error concerns **JavaScript's permission to read the response**, not proof of the presence or absence of an OOPIF.
+- Check the `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` response headers and run `window.crossOriginIsolated`. This tests **cross-origin isolation**, which differs from counting renderers.
+- When an iframe fails to display, check Console messages for CSP `frame-ancestors` or `X-Frame-Options` before looking for process-level causes.
 
-### Khi đánh giá kết quả
+### When Evaluating Results
 
-Ghi rõ **phiên bản trình duyệt, hệ điều hành, URL nguồn/đích, quan hệ same-origin/same-site, chính sách iframe và PID**. Kết quả phân bổ process có thể khác theo nền tảng, cấu hình và phiên bản; các hạn chế SOP/CORS vẫn phải được kiểm tra độc lập.
+Record the **browser version, operating system, source/target URLs, same-origin/same-site relationship, iframe policies, and PIDs**. Process allocation results can differ by platform, configuration, and version; SOP/CORS restrictions must still be verified independently.
 
-## 9. Các ngộ nhận thường gặp
+## 9. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Mỗi tab có đúng một renderer process.” | Tab có thể chứa nhiều renderer qua OOPIF; renderer cũng có thể chứa nhiều document. |
-| “Cùng renderer thì hai trang được đọc DOM của nhau.” | Quyền DOM dựa trên **origin** và chính sách web, không dựa riêng vào PID. |
-| “Site Isolation thay SOP/CORS.” | Site Isolation là **phòng vệ theo chiều sâu** nếu một số lớp kiểm tra bị vượt qua; SOP/CORS vẫn quyết định hành vi web bình thường. |
-| “Sandbox ngăn mọi cuộc tấn công trên ứng dụng.” | Sandbox giới hạn quyền hệ điều hành của tiến trình; không sửa được lỗi XSS, CSRF hay phân quyền API. |
-| “Bật COOP/COEP thì chắc chắn mỗi tab có PID riêng.” | COOP/COEP liên quan đến browsing context và chính sách nhúng/tài nguyên; không phải phép ánh xạ một tab → một PID. |
-| “Cross-site iframe bị lỗi tải vì nó nằm ở process khác.” | Kiểm tra trước CSP `frame-ancestors`, `X-Frame-Options`, CORS/CORP/COEP và lỗi mạng cụ thể. |
+| "Every tab has exactly one renderer process." | A tab can contain multiple renderers via OOPIFs; a renderer can also host multiple documents. |
+| "Sharing a renderer means two pages can read each other's DOM." | DOM permissions are based on **origin** and web policies, not PID alone. |
+| "Site Isolation replaces SOP/CORS." | Site Isolation is **defense in depth** if certain checks are bypassed; SOP/CORS still govern normal web behavior. |
+| "The sandbox prevents all application attacks." | The sandbox restricts OS privileges of the process; it does not fix XSS, CSRF, or API authorization flaws. |
+| "Enabling COOP/COEP guarantees every tab gets its own PID." | COOP/COEP relate to browsing contexts and embedding/resource policies; they are not a one-tab → one-PID mapping. |
+| "A cross-site iframe failed to load because it runs in a different process." | First check CSP `frame-ancestors`, `X-Frame-Options`, CORS/CORP/COEP, and specific network errors. |
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge Self-Check
 
-**Tình huống 1:** `https://admin.example.test` nhúng `https://reports.example.test`. Hai frame có thể dùng cùng renderer trên một cấu hình, vậy trang admin có đọc trực tiếp DOM của reports không?
+**Scenario 1:** `https://admin.example.test` embeds `https://reports.example.test`. The two frames may share a renderer on some configurations; can the admin page directly read the reports DOM?
 
-**Giải thích:** Không, vì chúng khác hostname nên khác origin. Việc cùng site hoặc cùng PID không làm mất ranh giới SOP.
+**Explanation:** No, because they have different hostnames and thus are cross-origin. Being same-site or sharing a PID does not remove the SOP boundary.
 
-**Tình huống 2:** Kẻ tấn công chiếm renderer của `https://evil.partner.test`. Vì sao Site Isolation có ích trong trường hợp này?
+**Scenario 2:** An attacker compromises the renderer for `https://evil.partner.test`. Why is Site Isolation useful in this case?
 
-**Giải thích:** Trong cấu hình có Site Isolation, dữ liệu và document của site ngân hàng khác site được đặt ngoài không gian tiến trình bị chiếm; browser process còn áp dụng ràng buộc quyền và kiểm tra truy cập dữ liệu. Điều đó giảm khả năng tấn công lan sang site khác, dù không bảo đảm an toàn tuyệt đối.
+**Explanation:** In a configuration with Site Isolation, data and documents of a cross-site banking site are placed outside the compromised process's address space; the browser process also enforces privilege constraints and data access checks. This reduces the ability for an attack to spread to other sites, though it does not guarantee absolute safety.
 
-**Tình huống 3:** Website bị XSS và script độc hại chạy trong chính origin đăng nhập. Có thể chỉ cần bật Site Isolation để khắc phục không?
+**Scenario 3:** A website has XSS and malicious script runs in the logged-in origin itself. Can we simply enable Site Isolation to fix it?
 
-**Giải thích:** Không. Script XSS chạy với quyền web của origin nạn nhân. Cần sửa điểm chèn script, encode đúng ngữ cảnh, CSP/Trusted Types thích hợp và bảo vệ phiên/endpoint.
+**Explanation:** No. The XSS script executes with the web permissions of the victim origin. We must fix the injection point, encode contextually, apply appropriate CSP/Trusted Types, and protect sessions/endpoints.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Renderer process là môi trường xử lý nội dung web có mức tin cậy thấp. **Origin/SOP** phân định quyền của mã web, **sandbox** giảm quyền đối với hệ điều hành, còn **Site Isolation** và kiểm tra ở browser process bổ sung ranh giới tiến trình trước các lỗi nghiêm trọng của renderer. Phòng vệ ứng dụng như **CSP, chống XSS/CSRF, chống clickjacking, CORS và bảo vệ cookie** vẫn là các lớp độc lập, cần thiết.
+The renderer process is the environment for handling low-trust web content. **Origin/SOP** delineates web code permissions, the **sandbox** reduces privileges toward the OS, and **Site Isolation** plus browser-process checks add a process boundary against severe renderer bugs. Application defenses such as **CSP, XSS/CSRF defenses, anti-clickjacking, CORS, and cookie protection** remain independent, necessary layers.
 
-Khi phân tích một lỗi bảo mật web, hãy hỏi lần lượt: **mã chạy dưới origin nào**, **nó có quyền web nào**, **document có thuộc site khác không**, **nó đang ở renderer nào**, và **bước nào do tiến trình có đặc quyền xác minh**. Cách đặt câu hỏi này tránh nhầm lẫn giữa quyền truy cập ứng dụng với vị trí thực thi của tiến trình.
+When analyzing a web security bug, ask sequentially: **under which origin does the code run**, **what web permissions does it hold**, **does the document belong to another site**, **which renderer is it in**, and **which steps are verified by a privileged process**. Asking in this order avoids confusing application access permissions with process execution placement.
 
-## Tài liệu tham khảo
+## References
 
-1. [Chromium — Process Model and Site Isolation](https://chromium.googlesource.com/chromium/src/+/main/docs/process_model_and_site_isolation.md): định nghĩa SiteInstance, giới hạn tiến trình, Site Isolation và công cụ quan sát.
-2. [Chromium — Site Isolation](https://www.chromium.org/Home/chromium-security/site-isolation/): mục tiêu phòng vệ theo chiều sâu và giới hạn của Site Isolation.
-3. [Chromium — Threat Model and Defenses Against Compromised Renderers](https://chromium.googlesource.com/chromium/src/+/main/docs/security/compromised-renderers.md): mô hình đe dọa với renderer bị chiếm quyền và kiểm tra phía browser.
-4. [Chromium — Multi-process Architecture](https://www.chromium.org/developers/design-documents/multi-process-architecture/): trách nhiệm renderer/browser và cơ chế sandbox.
-5. [MDN — Origin](https://developer.mozilla.org/en-US/docs/Glossary/Origin): định nghĩa origin và mối liên hệ với SOP.
-6. [MDN — Cross-Origin-Opener-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Opener-Policy), [Cross-Origin-Embedder-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Embedder-Policy) và [Window.crossOriginIsolated](https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated): phân biệt cross-origin isolation với Site Isolation.
+1. [Chromium — Process Model and Site Isolation](https://chromium.googlesource.com/chromium/src/+/main/docs/process_model_and_site_isolation.md): definitions of SiteInstance, process limits, Site Isolation, and diagnostic tools.
+2. [Chromium — Site Isolation](https://www.chromium.org/Home/chromium-security/site-isolation/): defense-in-depth goals and limitations of Site Isolation.
+3. [Chromium — Threat Model and Defenses Against Compromised Renderers](https://chromium.googlesource.com/chromium/src/+/main/docs/security/compromised-renderers.md): threat model for compromised renderers and browser-side checks.
+4. [Chromium — Multi-process Architecture](https://www.chromium.org/developers/design-documents/multi-process-architecture/): renderer/browser responsibilities and sandbox mechanisms.
+5. [MDN — Origin](https://developer.mozilla.org/en-US/docs/Glossary/Origin): origin definition and relationship to SOP.
+6. [MDN — Cross-Origin-Opener-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Opener-Policy), [Cross-Origin-Embedder-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Embedder-Policy), and [Window.crossOriginIsolated](https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated): distinguishing cross-origin isolation from Site Isolation.

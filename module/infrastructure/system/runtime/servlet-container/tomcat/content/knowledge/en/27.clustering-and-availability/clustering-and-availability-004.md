@@ -1,14 +1,14 @@
-# Sticky session và điều kiện failover
+# Sticky Sessions and Failover Conditions
 
-Khi một ứng dụng web Java chạy trên nhiều Apache Tomcat nodes sau load balancer, các request của cùng trình duyệt không nhất thiết đến cùng JVM. Điều này quan trọng nếu ứng dụng lưu trạng thái vào `HttpSession`: người dùng đã đăng nhập, giỏ hàng, CSRF token, hoặc bước đang thực hiện trong một workflow. Một request có thể tới node A và tạo session, nhưng request tiếp theo tới B không có session đó.
+When a Java web application runs across multiple Apache Tomcat nodes behind a load balancer, requests from the same browser do not necessarily hit the same JVM. This matters if the application stores state in `HttpSession`: logged-in user identity, shopping carts, CSRF tokens, or in-progress workflow steps. One request might hit node A and create a session, while the next request hits B, which lacks that session.
 
-**Sticky session** (session affinity) là quy tắc ưu tiên route các request thuộc cùng phiên về cùng backend. Cơ chế này giúp hoạt động bình thường của ứng dụng có session lưu trong memory; tuy nhiên, **sticky session không tự sao chép dữ liệu phiên và không tự đảm bảo failover**. Khi A bị lỗi, load balancer có thể đưa client sang B, nhưng nếu B không có dữ liệu phiên thì người dùng vẫn bị logout hoặc mất trạng thái.
+**Sticky sessions** (session affinity) are a routing rule that prefers sending requests belonging to the same session back to the same backend. This keeps normal operation working for apps holding sessions in memory; however, **sticky sessions do not replicate session data and do not automatically ensure failover**. When A fails, the load balancer may route the client to B, but if B lacks the session data, the user is still logged out or loses state.
 
-Bài học thuộc chương **Cụm và tính sẵn sàng** trong module vận hành Apache Tomcat. Trọng tâm là thiết kế affinity qua `JSESSIONID`/`jvmRoute` hoặc cookie route của load balancer, phân biệt clustering và shared session store, xác định các điều kiện failover giữ trạng thái, kiểm tra readiness, đo RTO/RPO, bảo vệ authentication và transaction, cũng như thực hành kill-node/rolling drain trên Tomcat 10.1.
+This lesson belongs to the **Clustering and Availability** chapter of the Apache Tomcat operations module. The focus is on designing affinity via `JSESSIONID`/`jvmRoute` or load balancer route cookies, distinguishing clustering from shared session stores, identifying conditions for stateful failover, checking readiness, measuring RTO/RPO, protecting authentication and transactions, and practicing node-kill/rolling drains on Tomcat 10.1.
 
-> **Nguyên tắc:** Sticky session trả lời **“request tới node nào?”**. Replication hoặc shared session store trả lời **“node mới có dữ liệu phiên chưa?”**. High availability còn yêu cầu node mới đủ tài nguyên và request/giao dịch đang chạy được xử lý đúng.
+> **Principle:** Sticky sessions answer **"which node does the request go to?"**. Replication or a shared session store answers **"does the new node already have the session data?"**. High availability also requires the new node to have enough capacity and in-flight requests/transactions to be handled properly.
 
-## 1. Kiến trúc Tomcat nhiều node
+## 1. Multi-Node Tomcat Architecture
 
 ~~~mermaid
 flowchart TD
@@ -24,9 +24,9 @@ flowchart TD
     C --> D
 ~~~
 
-Giả định cùng ứng dụng `shop.war` triển khai dưới Context `/shop` trên A/B/C và public origin `https://shop.example.test`.
+Assume the same `shop.war` is deployed under Context `/shop` on A/B/C behind public origin `https://shop.example.test`.
 
-Một request có thể mang:
+A request may carry:
 
 ~~~http
 GET /shop/cart HTTP/1.1
@@ -34,85 +34,85 @@ Host: shop.example.test
 Cookie: JSESSIONID=REDACTED
 ~~~
 
-Cookie phiên chỉ có ý nghĩa nếu node được chọn có thể tìm thấy dữ liệu `HttpSession` tương ứng. Load balancer route đúng socket chưa đủ để xác nhận workflow hợp lệ.
+The session cookie is meaningful only if the selected node can locate the corresponding `HttpSession` data. Routing the socket cleanly at the load balancer is not enough to validate the workflow.
 
-### 1.1. Ba lớp cần thiết
+### 1.1. Three Required Layers
 
-| Lớp | Mục tiêu | Cơ chế |
+| Layer | Goal | Mechanism |
 |---|---|---|
-| Affinity | Request cùng phiên ưu tiên cùng node | Cookie route, JSESSIONID.jvmRoute, consistent hash |
-| State continuity | Node mới phục hồi phiên sau đổi node | Session replication hoặc external store |
-| Service availability | Node khác nhận traffic và xử lý đúng | Health check, capacity N-1, drain, retry policy |
+| Affinity | Requests in the same session prefer the same node | Route cookie, `JSESSIONID.jvmRoute`, consistent hash |
+| State continuity | New node restores the session after switching nodes | Session replication or external store |
+| Service availability | Another node accepts traffic and processes it cleanly | Health checks, N-1 capacity, draining, retry policy |
 
-Ba lớp có thể do những nhóm/hệ thống khác nhau quản lý. Khi có incident cần kiểm tra từng lớp, không gọi chung là “Tomcat cluster lỗi”.
+These three layers may be managed by different teams or systems. During an incident, inspect each layer separately rather than vaguely blaming "the Tomcat cluster."
 
-## 2. Stateless và stateful applications
+## 2. Stateless vs. Stateful Applications
 
-**Stateless**: server không cần giữ trạng thái người dùng riêng trong memory của một node qua các request. Ví dụ mỗi API request xác thực token và đọc state từ database. Một request có thể chuyển node dễ hơn, miễn downstream dependencies và key/config tương thích.
+**Stateless:** the server does not need to keep per-user state in one node's memory across requests. For example, each API request validates a token and reads state from a database. Requests can move between nodes more easily, provided downstream dependencies and keys/configs remain compatible.
 
-**Stateful**: ứng dụng dùng `HttpSession` hoặc bộ nhớ cục bộ giữa các request:
+**Stateful:** the application relies on `HttpSession` or local memory across requests:
 
 ~~~java
 HttpSession session = request.getSession(true);
 session.setAttribute("cart", cartSnapshot);
 ~~~
 
-Với session chỉ ở local memory A, B sẽ không có `cartSnapshot` nếu chưa replicate/chia sẻ.
+With sessions held solely in A's local memory, B will not have `cartSnapshot` unless it is replicated or shared.
 
-Một hệ thống có thể “stateless ở tầng HTTP” nhưng vẫn phụ thuộc cache, job queue, upload file hay rate limiter cục bộ. Không giả định xóa `HttpSession` tự tạo high availability cho toàn ứng dụng.
+A system can be "stateless at the HTTP layer" yet still depend on local caches, job queues, uploaded files, or rate limiters. Never assume removing `HttpSession` automatically gives the entire app high availability.
 
-## 3. Khái niệm và các dạng sticky session
+## 3. Concept and Forms of Sticky Sessions
 
-| Cách route | Khóa | Ưu điểm | Giới hạn |
+| Routing Method | Key | Advantage | Limitation |
 |---|---|---|---|
-| Route suffix | `JSESSIONID=opaque.nodeA` | Tích hợp với `jvmRoute` | LB phải đọc đúng suffix |
-| LB cookie riêng | `SRV=nodeA` | Tách routing khỏi app session ID | Cookie path/scope phải chuẩn |
-| Source-IP affinity | IP client đã xác minh | Không cần cookie | NAT/mạng di động/proxy gây lệch |
-| Consistent hash | Khóa ổn định đã chọn | Có thể giảm lượng remap khi thêm node | Remap vẫn có thể xảy ra |
-| Custom application token | Khóa route do gateway tạo | Linh hoạt | Không được coi là authentication |
+| Route suffix | `JSESSIONID=opaque.nodeA` | Integrates with `jvmRoute` | LB must parse the suffix accurately |
+| Dedicated LB cookie | `SRV=nodeA` | Decouples routing from app session ID | Cookie path/scope must be right |
+| Source-IP affinity | Verified client IP | Needs no cookies | Corporate NAT/mobile networks/proxies skew load |
+| Consistent hash | Selected stable key | Can reduce remapping when adding nodes | Remapping can still occur |
+| Custom application token | Gateway-issued route key | Flexible | Must never be treated as authentication |
 
-### 3.1. Sticky là ưu tiên, không phải bảo đảm vĩnh viễn
+### 3.1. Stickiness Is a Preference, Not a Lifetime Guarantee
 
-Route có thể đổi nếu:
+Routes can change when:
 
-- Node unhealthy hoặc bị remove.
-- Client xóa cookie hay session ID được rotate.
-- Cookie không được gửi do `Path`, `Domain`, `Secure`, `SameSite`.
-- Scale-in/rollout làm backend route không còn.
-- Request đi qua một LB instance có cấu hình khác.
-- Node mới không chứa session dù đã route thành công.
+- A node becomes unhealthy or is removed.
+- The client clears cookies or the session ID rotates.
+- The cookie is not sent due to `Path`, `Domain`, `Secure`, or `SameSite`.
+- Scale-in/rollout removes the backend route.
+- A request passes through an LB instance with different state/config.
+- The new node lacks the session even though routing succeeded.
 
-Hãy định nghĩa fallback behavior thay vì mong affinity “cố định trọn đời”.
+Define explicit fallback behavior rather than expecting affinity to "stick forever."
 
-## 4. HttpSession và session ID
+## 4. `HttpSession` and Session IDs
 
-`HttpSession` chứa attributes liên kết với một session identifier. Browser thường nhận một cookie:
+`HttpSession` holds attributes bound to a session identifier. Browsers typically receive a cookie:
 
 ~~~http
 Set-Cookie: JSESSIONID=REDACTED; Path=/shop; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Khi client gửi lại cookie, Tomcat tìm session đã tồn tại theo Session Manager của Context.
+When the client sends the cookie back, Tomcat looks up the existing session in the Context's Session Manager.
 
-### 4.1. Route suffix của session ID
+### 4.1. Session ID Route Suffix
 
-Khi Engine có `jvmRoute`, Tomcat có thể tạo ID dạng:
+When `Engine` sets `jvmRoute`, Tomcat can generate IDs shaped like:
 
 ~~~text
 opaqueSessionIdentifier.nodeA
                          ^^^^^
-                         route của Tomcat A
+                         Tomcat A's route
 ~~~
 
-`jvmRoute` là thông tin phục vụ routing, không phải quyền truy cập. Session ID đầy đủ là **credential nhạy cảm**: không log, không paste vào ticket, không đưa vào URL. Khi đổi Session ID sau login để tránh session fixation, LB phải xử lý giá trị mới.
+`jvmRoute` is routing metadata, not an access privilege. The full session ID is a **sensitive credential**: never log it, paste it into tickets, or put it in URLs. When rotating the Session ID after login to prevent session fixation, the LB must handle the updated value.
 
-### 4.2. Cookie Path cần khớp public URL
+### 4.2. Cookie `Path` Must Match the Public URL
 
-Tomcat deploy `/shop` nhưng proxy công khai `/store` có thể gây cookie `Path=/shop` không được gửi cho URL `/store`. Khi đó session mất dù backend replication hoạt động tốt. Cần đồng bộ Context/public prefix và cookie rewriting/framework base URL nếu buộc khác path.
+Deploying `/shop` on Tomcat while the proxy exposes `/store` publicly can cause `Path=/shop` cookies not to be sent for `/store` URLs. Sessions are then lost even if backend replication works. Align the Context/public prefix, or use cookie rewriting/base URL configuration if paths must differ.
 
-## 5. Cấu hình Engine jvmRoute
+## 5. Configuring `Engine` `jvmRoute`
 
-Trong `server.xml` của từng node, đặt `jvmRoute` duy nhất trên `Engine`:
+In each node's `server.xml`, set a unique `jvmRoute` on `Engine`:
 
 Node A:
 
@@ -120,25 +120,25 @@ Node A:
 <Engine name="Catalina"
         defaultHost="localhost"
         jvmRoute="nodeA">
-    <!-- Host và cấu hình container hiện có -->
+    <!-- Existing Host and container configuration -->
 </Engine>
 ~~~
 
-Node B dùng `jvmRoute="nodeB"`; node C dùng `jvmRoute="nodeC"`.
+Node B uses `jvmRoute="nodeB"`; node C uses `jvmRoute="nodeC"`.
 
-Yêu cầu:
+Requirements:
 
-1. Route ổn định và không trùng giữa các nodes.
-2. Tên route khớp route backend mà balancer biết.
-3. Context path/phiên bản ứng dụng có thể phục vụ cùng public route.
-4. Không nhầm route suffix với WAR version hoặc hostname.
-5. Có kế hoạch xử lý cookie cũ khi đổi route tên node.
+1. Routes remain stable and unique across nodes.
+2. Route names match the backend routes known to the balancer.
+3. Context paths/application versions can serve the same public route.
+4. Do not confuse the route suffix with WAR versions or hostnames.
+5. Plan how stale cookies are handled if node route names change.
 
-Đây chỉ là fragment minh họa; không thay cả `server.xml` bằng fragment này.
+This is an illustrative fragment only; do not replace your entire `server.xml` with it.
 
-## 6. Apache httpd mod_proxy_balancer với JSESSIONID
+## 6. Apache httpd `mod_proxy_balancer` with `JSESSIONID`
 
-Ví dụ cấu hình lab:
+Lab configuration example:
 
 ~~~apache
 <Proxy "balancer://shopcluster">
@@ -153,22 +153,22 @@ ProxyPass        "/shop/" "balancer://shopcluster/shop/"
 ProxyPassReverse "/shop/" "balancer://shopcluster/shop/"
 ~~~
 
-`mod_proxy`, `mod_proxy_http`, `mod_proxy_balancer` và LB method module phù hợp phải được bật; production còn cần TLS, Host validation, upstream timeouts, health checking và bảo vệ mạng.
+`mod_proxy`, `mod_proxy_http`, `mod_proxy_balancer`, and an appropriate LB method module must be enabled; production also needs TLS, Host validation, upstream timeouts, health checks, and network protection.
 
-Khi cookie là `JSESSIONID=opaque.nodeB`, balancer có thể tìm worker `route=nodeB`. Nếu B đang healthy thì ưu tiên B; nếu không, LB áp dụng fallback.
+When the cookie is `JSESSIONID=opaque.nodeB`, the balancer can locate worker `route=nodeB`. If B is healthy, B is preferred; otherwise, the LB applies fallback.
 
-### 6.1. Các lỗi cấu hình thường gặp
+### 6.1. Common Configuration Mistakes
 
-- Tomcat A dùng `jvmRoute=nodeA` nhưng Apache worker lại `route=backend1`.
-- Không có Session ID trong request đầu tiên, nên LB chọn node theo load balancing; đây không phải lỗi.
-- Cookie đúng nhưng `Path` không khớp public URL.
-- Load balancer đổi node vì health check fail/flap.
-- Route A không còn sau rolling deploy; cần fallback và session continuity.
-- Mọi node cùng dùng một `jvmRoute` do copy config.
+- Tomcat A sets `jvmRoute=nodeA` while Apache worker has `route=backend1`.
+- No Session ID exists on the first request, so the LB picks a node by load balancing; this is not a bug.
+- Cookie is valid, yet `Path` does not match the public URL.
+- The load balancer switches nodes because health checks fail/flap.
+- Route A disappears during a rolling deploy; fallback and session continuity are required.
+- All nodes share the same `jvmRoute` due to copied configs.
 
-### 6.2. Lưu ý URL session tracking
+### 6.2. Note on URL Session Tracking
 
-Một số cấu hình legacy đưa `;jsessionid=...` vào URL. Cơ chế này dễ làm lộ session ID trong log/history/Referer. Ưu tiên cookie session tracking, ví dụ fragment `web.xml`:
+Some legacy configurations embed `;jsessionid=...` in URLs. This easily leaks session IDs in logs, browser history, and `Referer` headers. Prefer cookie session tracking, e.g., this `web.xml` fragment:
 
 ~~~xml
 <session-config>
@@ -176,13 +176,13 @@ Một số cấu hình legacy đưa `;jsessionid=...` vào URL. Cơ chế này d
 </session-config>
 ~~~
 
-Đừng bật URL rewriting chỉ vì sticky cookie đang lỗi.
+Never enable URL rewriting just because sticky cookies are misconfigured.
 
-## 7. HAProxy: cookie affinity độc lập
+## 7. HAProxy: Independent Affinity Cookies
 
-HAProxy có thể tự gắn một cookie định tuyến, tách biệt khỏi `JSESSIONID`.
+HAProxy can attach its own routing cookie, decoupled from `JSESSIONID`.
 
-Fragment ví dụ (public origin dùng HTTPS):
+Example fragment (public origin uses HTTPS):
 
 ~~~haproxy
 backend shop_tomcat
@@ -199,106 +199,106 @@ backend shop_tomcat
     server tc_c 10.20.0.13:8080 check cookie c
 ~~~
 
-HAProxy dùng cookie `SRV` để nhận diện backend đã được chọn. Nếu route còn healthy, request mới có xu hướng quay lại node đó.
+HAProxy uses the `SRV` cookie to identify the chosen backend. As long as that route stays healthy, subsequent requests tend to return to that node.
 
-**Phân biệt:**
+**Distinctions:**
 
-- `SRV=a` chỉ định route, không xác minh user.
-- `JSESSIONID` là session credential ứng dụng.
-- Khi tc_a chết, LB có thể chọn tc_b nhưng session vẫn có thể mất nếu không được chia sẻ.
-- Cần kiểm tra cookie flags, scope, health probe và behavior của chính phiên bản HAProxy đang chạy.
-- Nếu dùng HAProxy cookie riêng, không bắt buộc dùng Tomcat `jvmRoute` cho route rule đó.
+- `SRV=a` designates the route; it does not authenticate the user.
+- `JSESSIONID` is the application session credential.
+- When `tc_a` dies, the LB can pick `tc_b`, yet sessions can still be lost unless shared.
+- Verify cookie flags, scope, health probes, and exact behavior for your running HAProxy version.
+- When using a dedicated HAProxy cookie, Tomcat `jvmRoute` is not strictly required for that routing rule.
 
-## 8. Vì sao affinity theo IP thường kém ổn định?
+## 8. Why IP-Based Affinity Is Often Unstable
 
-Hash theo source IP có vẻ đơn giản nhưng:
+Hashing by source IP looks simple, yet:
 
-- Nhiều user sau NAT doanh nghiệp cùng IP, dồn tải một node.
-- User di động đổi mạng/IP khiến route đổi.
-- Proxy/CDN có thể che IP thực nếu chưa cấu hình trust boundary.
-- Đổi số nodes gây remap.
-- IPv6 privacy address có thể thay đổi.
-- `X-Forwarded-For` có thể bị spoof nếu nhận trực tiếp từ client Internet.
+- Many users behind corporate NAT share one IP, overloading a single node.
+- Mobile users switching networks/IPs break routing affinity.
+- Proxies/CDNs can mask real client IPs unless trust boundaries are properly set.
+- Changing the node count triggers remapping.
+- IPv6 privacy addresses can rotate.
+- `X-Forwarded-For` can be spoofed if accepted directly from Internet clients.
 
-Nếu dùng IP hash, phải đo sự phân phối dưới NAT lớn và biết rõ IP nguồn đã được chuẩn hóa ở đâu. Không tin IP chỉ vì một header có tên “forwarded”.
+If you use IP hashing, measure distribution under heavy NAT and know precisely where source IPs are normalized. Never trust an IP merely because a header starts with "forwarded."
 
-## 9. Sticky-only: chuyện gì xảy ra khi node chết?
+## 9. Sticky-Only: What Happens When a Node Dies?
 
-Giả sử hai node A/B có local in-memory sessions và sticky routing hoạt động.
+Suppose two nodes A/B hold local in-memory sessions and sticky routing works.
 
-| Tình huống | Node nhận request | State có sẵn? | Kết quả |
+| Situation | Node Receiving Request | State Available? | Outcome |
 |---|---|---|---|
-| A khỏe, request tiếp tục về A | A | Có | Session tiếp tục |
-| A chết, LB chuyển sang B | B | **Không** | Session mới/login lại |
-| A restart không khôi phục local state | A mới | Không chắc | Có thể mất session |
-| A chết, B giữ replicated session | B | Có nếu replicate thành công | Có thể tiếp tục |
-| A chết, B dùng shared store healthy | B | Có nếu đã lưu thành công | Có thể tiếp tục |
+| A healthy, requests keep hitting A | A | Yes | Session continues |
+| A dies, LB routes to B | B | **No** | New session / re-login |
+| A restarts without restoring local state | Fresh A | Uncertain | Session likely lost |
+| A dies, B holds replicated session | B | Yes, if replication succeeded | Can continue |
+| A dies, B uses healthy shared store | B | Yes, if saved successfully | Can continue |
 
-Sticky-only có thể đáp ứng yêu cầu khi business **chấp nhận logout sau node failure**, nhưng không được trình bày là failover session không gián đoạn.
+Sticky-only meets requirements when the business **accepts logouts after a node failure**, but must never be presented as uninterrupted session failover.
 
-## 10. Mười điều kiện cần cho failover giữ trạng thái
+## 10. Ten Prerequisites for Stateful Failover
 
-1. LB phát hiện node không khỏe đủ nhanh và bỏ khỏi pool.
-2. Có node đích còn healthy và đủ CPU, threads, memory, DB capacity.
-3. Context path, application version và auth/config trên node đích tương thích.
-4. Session đã được replicate/lưu ngoài node cũ và có thể đọc lại.
-5. Session attributes serialize/deserialize được.
-6. Security context, CSRF và SSO flow metadata không chỉ nằm trong local memory.
-7. Cookie routing/session được browser gửi và cập nhật đúng.
-8. Database, cache, file storage và dependencies cần thiết có thể truy cập từ node mới.
-9. Request đang chạy/unsafe writes có timeout, transaction và idempotency semantics.
-10. Có metric/log/test để xác nhận RTO, RPO, error và session continuity.
+1. The LB detects unhealthy nodes fast enough and removes them from the pool.
+2. A healthy target node exists with enough CPU, threads, memory, and DB capacity.
+3. Context path, application version, and auth/config on the target node are compatible.
+4. Sessions were replicated/stored off the old node and can be read back.
+5. Session attributes can serialize and deserialize cleanly.
+6. Security context, CSRF, and SSO flow metadata do not live only in local memory.
+7. Routing/session cookies are sent and updated properly by the browser.
+8. Database, caches, file storage, and required dependencies are reachable from the new node.
+9. In-flight requests/unsafe writes have timeouts, transactions, and idempotency semantics.
+10. Metrics/logs/tests verify RTO, RPO, errors, and session continuity.
 
-Các điều kiện cần được **thử nghiệm đồng thời**. Node B trả HTTP 200 không chứng minh checkout của user cũ tiếp tục an toàn.
+All ten conditions must be **tested together**. Node B returning HTTP 200 does not prove an existing user's checkout continues safely.
 
-## 11. Các mô hình lưu Session trên Tomcat
+## 11. Tomcat Session Storage Models
 
-| Mô hình | Vị trí dữ liệu | Khả năng chuyển node |
+| Model | Data Location | Cross-Node Mobility |
 |---|---|---|
-| Local `StandardManager` in-memory | Một JVM/Context | Không tự chia sẻ |
-| Local session persistence khi shutdown | Trên node hiện tại theo cấu hình | Không đồng nghĩa cross-node failover |
-| Tomcat `DeltaManager` | Các cluster members | Node khác có thể có bản sao đã replicate |
-| Tomcat `BackupManager` | Primary và backup | Có thể phục hồi từ backup phù hợp |
-| Shared session store | Database/Redis qua integration riêng | Node khác load state nếu store available |
+| Local `StandardManager` in-memory | Single JVM/Context | Not shared automatically |
+| Local session persistence on shutdown | Current node per config | Does not provide cross-node failover |
+| Tomcat `DeltaManager` | Cluster members | Other nodes can hold replicated copies |
+| Tomcat `BackupManager` | Primary and backup | Can recover from the appropriate backup |
+| Shared session store | Database/Redis via dedicated integration | Other nodes load state if store is available |
 
-**Lưu ý:** Redis không trở thành Tomcat session backend chỉ bằng một dòng cấu hình Tomcat chuẩn. Cần một provider/framework tích hợp cụ thể, ví dụ Spring Session Redis khi ứng dụng dùng Spring, và phải vận hành HA cho Redis.
+**Note:** Redis does not become a Tomcat session backend from a single standard Tomcat config line. You need a specific provider/framework integration—such as Spring Session Redis for Spring apps—and you must operate Redis with HA.
 
-### 11.1. Local persistence không phải replication
+### 11.1. Local Persistence Is Not Replication
 
-Nếu sessions được ghi ra local disk lúc graceful stop rồi đọc lại khi start cùng node, điều đó có thể giúp restart dự kiến. Nhưng nếu VM A chết và B không có file/state đó, không có bảo đảm session chuyển sang B.
+Writing sessions to local disk on graceful stop and reloading them when the same node starts helps planned restarts. However, if VM A dies and B lacks that file/state, sessions cannot shift to B.
 
-## 12. DeltaManager và BackupManager
+## 12. `DeltaManager` and `BackupManager`
 
-Tomcat cluster hỗ trợ nhiều Session Manager với đặc tính khác nhau.
+Tomcat clustering supports multiple Session Managers with different trade-offs.
 
-### 12.1. DeltaManager
+### 12.1. `DeltaManager`
 
-`DeltaManager` truyền các thay đổi session tới cluster members theo cơ chế replication đã cấu hình.
+`DeltaManager` transmits session deltas to cluster members via the configured replication channel.
 
-Lợi ích: nhiều members có thể giữ state để xử lý failover. Chi phí: tăng messages, serialization CPU/network và heap khi nhiều node, session lớn hoặc ghi thường xuyên.
+Pros: multiple members hold state to handle failover. Cons: higher message volume, serialization CPU/network traffic, and heap usage with more nodes, larger sessions, or frequent writes.
 
-### 12.2. BackupManager
+### 12.2. `BackupManager`
 
-`BackupManager` duy trì state ở primary/backup được lựa chọn thay vì phải luôn gửi tất cả cập nhật tới mọi node.
+`BackupManager` maintains state on a chosen primary/backup pair rather than broadcasting all updates to every node.
 
-Lợi ích: có thể giảm fan-out. Chi phí: cần xác định placement, khả năng mất cả primary/backup, member discovery và trạng thái backup có bắt kịp updates không.
+Pros: can reduce fan-out. Cons: requires understanding placement, correlated primary/backup loss, member discovery, and whether backups keep up with updates.
 
-### 12.3. So sánh
+### 12.3. Comparison
 
-| Tiêu chí | DeltaManager | BackupManager | External store |
+| Criterion | `DeltaManager` | `BackupManager` | External Store |
 |---|---|---|---|
-| Session copies | Nhiều cluster members | Primary + backup | Theo chính sách store |
-| Network replication | Có thể tăng theo cluster size | Ít fan-out hơn trong nhiều trường hợp | Read/write đến store |
+| Session copies | Multiple cluster members | Primary + backup | Per store policy |
+| Replication network | Can scale up with cluster size | Less fan-out in many cases | Reads/writes to store |
 | Failure domain | Cluster nodes/network | Primary/backup | Store cluster/network |
-| Serialization | Cần | Cần | Tùy provider |
-| Bảo đảm zero RPO | **Không mặc định** | **Không mặc định** | Phụ thuộc durability/consistency |
-| Vận hành | Cluster membership | Backup placement | Store HA, TTL, client |
+| Serialization | Required | Required | Provider-dependent |
+| Guarantees zero RPO | **Not by default** | **Not by default** | Depends on durability/consistency |
+| Operations | Cluster membership | Backup placement | Store HA, TTL, client |
 
-Không lựa chọn chỉ vì tên “BackupManager” nghe an toàn. Cần thực nghiệm mất node/network/backup trong điều kiện phù hợp.
+Never pick `BackupManager` simply because "backup" sounds safer. Test node, network, and backup failures under realistic conditions.
 
-## 13. distributable và cấu hình Tomcat Cluster
+## 13. `<distributable/>` and Tomcat Cluster Configuration
 
-Đối với ứng dụng hỗ trợ distributed sessions, `<distributable/>` là khai báo trong deployment descriptor.
+For apps supporting distributed sessions, `<distributable/>` is declared in the deployment descriptor.
 
 ~~~xml
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
@@ -309,7 +309,7 @@ Không lựa chọn chỉ vì tên “BackupManager” nghe an toàn. Cần th�
 </web-app>
 ~~~
 
-Nhưng chỉ khai báo `<distributable/>` **không tự bật session replication**. Tomcat còn cần `SimpleTcpCluster`/Manager phù hợp, replication channel, cluster membership/receiver/sender và network cho phép các members liên lạc.
+However, declaring `<distributable/>` alone **does not enable session replication**. Tomcat also needs `SimpleTcpCluster`/Manager configuration, a replication channel, cluster membership/receiver/sender, and network connectivity allowing members to communicate.
 
 ~~~mermaid
 flowchart TD
@@ -322,17 +322,17 @@ flowchart TD
     CH --> T["Replication Sender"]
 ~~~
 
-Không dùng một fragment thiếu Channel/Membership cấu hình làm mẫu production. Cần đọc tài liệu đúng version Tomcat, chọn bind address/ports, network isolation, discovery và Manager phù hợp.
+Do not use a fragment missing Channel/Membership config in production. Consult the docs for your exact Tomcat version, configure bind addresses/ports, network isolation, discovery, and the appropriate Manager.
 
-### 13.1. Cluster membership không phải LB health
+### 13.1. Cluster Membership Is Not LB Health
 
-Node A có thể còn trong cluster membership nhưng bị load balancer loại vì readiness lỗi. Ngược lại, A trả health 200 nhưng replication link sang B đã đứt. Cần giám sát cả hai lớp.
+Node A may remain in cluster membership while removed by the LB due to readiness failure. Conversely, A may return health 200 even though its replication link to B is broken. Monitor both layers.
 
 ## 14. Serializable Session Attributes
 
-Dữ liệu đưa vào session để replicate phải đáp ứng yêu cầu serialize/deserialize của cơ chế đang dùng. Không lưu Connection, DataSource, Executor, ServletRequest, stream hoặc object mang classloader-specific handles.
+Data placed in sessions for replication must satisfy the serialization/deserialization requirements of the active mechanism. Never store `Connection`, `DataSource`, `Executor`, `ServletRequest`, streams, or objects holding classloader-specific handles.
 
-Ví dụ DTO nhỏ:
+Small DTO example:
 
 ~~~java
 package com.example.shop;
@@ -356,74 +356,74 @@ public final class CartSnapshot implements Serializable {
 }
 ~~~
 
-### 14.1. Những rủi ro serialize
+### 14.1. Serialization Risks
 
-- Object không implements `Serializable` hoặc field không serializable.
-- `serialVersionUID`/class schema khác giữa WAR v1/v2.
-- Class không tồn tại ở node nhận.
-- Object giữ reference tới Context-local resource.
-- Graph quá lớn, nhiều nested objects, serialization chậm.
-- Secret/PII bị đưa vào bản sao session không cần thiết.
+- Object fails to implement `Serializable` or contains a non-serializable field.
+- `serialVersionUID`/class schema differs between WAR v1/v2.
+- Class is absent on the receiving node.
+- Object retains a reference to a Context-local resource.
+- Graph is too large or deeply nested, making serialization slow.
+- Secrets/PII unnecessarily copied into replicated sessions.
 
-### 14.2. Mutation tại chỗ không tự được phát hiện
+### 14.2. In-Place Mutations Are Not Automatically Detected
 
 ~~~java
-// Dễ sai trong mô hình delta replication:
+// Error-prone under delta replication:
 CartSnapshot cart = (CartSnapshot) session.getAttribute("cart");
-// Nếu cart là mutable và code chỉ sửa field sâu bên trong,
-// Session Manager có thể không nhận ra cần replicate.
+// If cart were mutable and code only edited a deep internal field,
+// Session Manager might fail to detect that replication is needed.
 ~~~
 
-Cách dễ kiểm soát hơn:
+A more controllable pattern:
 
 ~~~java
 CartSnapshot next = new CartSnapshot(updatedIds);
 session.setAttribute("cart", next);
 ~~~
 
-Cần test trên Session Manager thực tế; không giả định mọi thay đổi bên trong object được hệ thống theo dõi như ORM dirty checking.
+Test with your actual Session Manager; do not assume arbitrary internal object changes are tracked like ORM dirty checking.
 
-## 15. Session concurrency và lost updates
+## 15. Session Concurrency and Lost Updates
 
-Sticky routing không làm hai HTTP requests cùng phiên trở thành transaction tuần tự.
+Sticky routing does not turn two HTTP requests in the same session into sequential transactions.
 
 ~~~text
-T1 đọc cart = [A]
-T2 đọc cart = [A]
-T1 thêm B, ghi [A,B]
-T2 thêm C, ghi [A,C]
-=> B có thể bị mất.
+T1 reads cart = [A]
+T2 reads cart = [A]
+T1 adds B, writes [A,B]
+T2 adds C, writes [A,C]
+=> B may be lost.
 ~~~
 
-Điều này có thể xảy ra **ngay trên một node**. Session replication/distributed store có thể làm conflict phức tạp hơn.
+This can happen **on a single node**. Session replication/distributed stores can complicate conflicts further.
 
-Với dữ liệu quan trọng:
+For critical data:
 
-- Dùng optimistic versioning/locking trong database hoặc store có contract phù hợp.
-- Xác định transaction/idempotency boundaries.
-- Giảm in-place mutable session state.
-- Không dùng `HttpSession` làm nguồn chân lý duy nhất cho payment/order.
+- Use optimistic versioning/locking in the database or a store with suitable contracts.
+- Define transaction/idempotency boundaries.
+- Minimize in-place mutable session state.
+- Never use `HttpSession` as the sole source of truth for payments/orders.
 
-## 16. Authentication, CSRF và SSO khi failover
+## 16. Authentication, CSRF, and SSO on Failover
 
-Session có thể chứa authentication principal, framework security context, CSRF state, OIDC OAuth `state` hoặc thông tin workflow. Chuyển node giữ được cart marker nhưng mất auth vẫn dẫn đến login loop hoặc POST bị từ chối.
+Sessions often hold authentication principals, framework security contexts, CSRF state, OIDC/OAuth `state`, or workflow data. Surviving a node switch with a cart marker while losing auth still triggers login loops or rejected POSTs.
 
 Checklist:
 
-- Security framework/config và class versions tương thích.
-- Serialization của security objects hoạt động.
-- Signing/encryption keys, token validation policy và clock skew phù hợp.
-- `JSESSIONID` rotation sau login đi đúng route.
-- Cookie flags, Path, SameSite phù hợp callback/redirect.
-- CSRF/session state không chỉ ở cache local.
-- OAuth redirect URI chính xác ở public origin.
-- Authorization luôn thực hiện ở ứng dụng; route cookie không cấp quyền.
+- Security framework/config and class versions are compatible.
+- Serialization of security objects works cleanly.
+- Signing/encryption keys, token validation policies, and clock skew align.
+- `JSESSIONID` rotation after login routes properly.
+- Cookie flags, `Path`, and `SameSite` suit callbacks/redirects.
+- CSRF/session state does not reside only in local caches.
+- OAuth redirect URIs match the public origin.
+- Authorization is always enforced by the app; route cookies grant no permissions.
 
-Test login/logout/SSO thực tế trong staging, không chỉ một endpoint `/session-test` trả 200.
+Test real login/logout/SSO flows in staging, not just a `/session-test` endpoint returning 200.
 
-## 17. Shared session store ngoài JVM
+## 17. Shared Session Store Outside the JVM
 
-Một external session store cho phép các nodes load state qua cùng một dependency.
+An external session store lets nodes load state through a common dependency.
 
 ~~~mermaid
 flowchart LR
@@ -434,87 +434,87 @@ flowchart LR
     B --> S
 ~~~
 
-Lợi ích có thể gồm giảm phụ thuộc node và giảm replication trực tiếp giữa Tomcat nodes. Nhưng store có thể tạo bottleneck mới:
+Benefits can include reduced node coupling and less direct node-to-node replication traffic. Yet the store introduces new bottlenecks:
 
-- Network hop/serialization trên mỗi lần đọc/ghi.
-- TTL và eviction làm mất session dù app nodes còn khỏe.
-- Độ trễ tăng khi store bị nghẽn.
-- Store cluster có availability/RPO riêng.
-- Hot keys và concurrent updates cần được kiểm soát.
-- Nếu provider không tương thích khi rolling WAR versions, deserialize có thể lỗi.
+- Network hop/serialization on every read/write.
+- TTLs and eviction dropping sessions even while app nodes are healthy.
+- Latency spikes when the store saturates.
+- The store cluster has its own availability/RPO characteristics.
+- Hot keys and concurrent updates require control.
+- Incompatible providers during rolling WAR versions can trigger deserialization errors.
 
-Đừng coi Redis là phép thay thế cho idempotency/durable business transaction, và đừng cho rằng nó tự bảo đảm zero data loss.
+Never treat Redis as a substitute for idempotency/durable business transactions, and never assume it automatically guarantees zero data loss.
 
-## 18. RTO và RPO cho session failover
+## 18. RTO and RPO for Session Failover
 
-- **RTO**: thời gian từ lúc dịch vụ/node mất khả năng phục vụ đến khi request được phục vụ thành công lại theo mục tiêu.
-- **RPO**: lượng cập nhật session được phép mất, tính theo thời gian/sự kiện đã được xác nhận.
+- **RTO:** time from when a service/node stops serving until requests are successfully served again per target.
+- **RPO:** amount of session updates permitted to be lost, measured by time or acknowledged events.
 
-Ví dụ yêu cầu minh họa:
+Illustrative requirement example:
 
 ~~~text
-Khi node A ngừng đột ngột:
-  95% active sessions phục hồi chức năng trong 20 giây.
-  Cho phép mất một thay đổi cart chưa được xác nhận.
-  Không chấp nhận mất payment commit đã thành công ở DB.
+When node A stops unexpectedly:
+  95% of active sessions resume functioning within 20 seconds.
+  Losing one unacknowledged cart edit is acceptable.
+  Losing a payment already committed in the DB is NOT acceptable.
 ~~~
 
-Các số trên chỉ minh họa, **không phải bảo đảm sẵn có của Tomcat**.
+These numbers are illustrative, **not built-in Tomcat guarantees**.
 
-### 18.1. Tại sao không mặc định RPO = 0?
+### 18.1. Why Never Assume RPO = 0?
 
-Session update có thể replicate tại cuối request, theo delta, hoặc thông qua transport/store có timing/ack riêng. Nếu A chết trước khi cập nhật đến nơi, B có thể dùng dữ liệu cũ. HTTP 200 gửi ra client không nhất thiết có cùng transaction boundary với replication acknowledgment.
+Session updates may replicate at request end, as deltas, or over transports/stores with distinct timing/acks. If A dies before the update arrives, B may read stale data. Returning HTTP 200 to a client does not necessarily share the same transaction boundary as replication acknowledgment.
 
-### 18.2. RTO gồm nhiều độ trễ
+### 18.2. RTO Combines Multiple Delays
 
 ~~~text
 Failure -> LB detection -> remove route -> choose backup
-        -> load/deserialise session -> retry client
+        -> load/deserialize session -> client retry
         -> successful response
 ~~~
 
-Không lấy mỗi `health interval` làm RTO. Cần đo end-to-end qua failover test.
+Never treat `health interval` alone as RTO. Measure end-to-end via failover tests.
 
-## 19. Liveness, readiness và replication health
+## 19. Liveness, Readiness, and Replication Health
 
-| Tín hiệu | Câu hỏi | Vì sao chưa đủ |
+| Signal | Question | Why It Is Insufficient Alone |
 |---|---|---|
-| TCP port accept | Tomcat còn nghe cổng? | Servlet có thể hỏng |
-| Liveness | Process có nên restart? | Không nói session trên node khác |
-| Readiness | Node có nhận request mới được không? | Cluster link/store có thể lỗi |
-| Cluster membership | Các member có nhìn thấy nhau? | LB có thể đã loại node |
-| Replication/store health | State có cập nhật/đọc được? | Không chứng minh full auth flow |
-| Synthetic session failover test | Marker/auth còn sau đổi node? | Chỉ đại diện các flow được test |
+| TCP port accept | Is Tomcat listening on the port? | Servlet may still be broken |
+| Liveness | Should the process be restarted? | Says nothing about sessions on other nodes |
+| Readiness | Can the node accept new requests? | Cluster link/store may still be broken |
+| Cluster membership | Do members see each other? | LB may have already dropped the node |
+| Replication/store health | Can state be written/read? | Does not prove full auth flow |
+| Synthetic session failover test | Do markers/auth survive a node switch? | Covers only the tested flows |
 
-Health endpoint nên được bảo vệ khỏi lạm dụng nhưng vẫn cho LB probe mà không cần login, không gây query DB quá nặng, và có timeout/threshold để tránh flapping.
+Protect health endpoints from abuse while allowing LB probes without login, avoiding heavy DB queries, and using timeouts/thresholds to prevent flapping.
 
-### 19.1. LB health và membership có thể bất đồng
+### 19.1. LB Health and Membership Can Diverge
 
-Tomcat A trả HTTP 200 nhưng không gửi được replication tới B. Trong lúc A khỏe, sticky vẫn hoạt động; khi A chết đột ngột, B thiếu cập nhật. Vì thế cần đo replication lag/failure riêng.
+Tomcat A might return HTTP 200 while failing to send replication updates to B. While A stays healthy, stickiness masks the issue; when A suddenly dies, B lacks recent updates. Monitor replication lag/failures separately.
 
-## 20. Planned drain trước deploy/restart
+## 20. Planned Drain Before Deployment/Restart
 
-**Planned drain** khác với node chết đột ngột. Operator có thể:
+**Planned drain** differs from sudden node death. Operators can:
 
-1. Đánh dấu node A không nhận session/request mới.
-2. Cho request đang chạy hoàn tất theo deadline.
-3. Xác định sticky sessions cũ còn được gửi tới A trong drain hay không.
-4. Đảm bảo session replication/store state phù hợp trước stop.
-5. Theo dõi in-flight requests, tasks, active sessions.
-6. Stop/deploy hoặc restart A.
-7. Kiểm tra readiness, cluster membership, session subsystem.
-8. Đưa A vào pool sau khi PASS.
-9. Quan sát session continuity, p99, login errors.
+1. Mark node A as not accepting new sessions/requests.
+2. Let in-flight requests finish within a deadline.
+3. Decide whether existing sticky sessions keep routing to A during drain.
+4. Ensure session replication/store state is consistent before stopping.
+5. Watch in-flight requests, tasks, and active sessions.
+6. Stop/deploy or restart A.
+7. Verify readiness, cluster membership, and the session subsystem.
+8. Return A to the pool after passing checks.
+9. Monitor session continuity, p99, and login errors.
 
-### 20.1. Không phải lúc nào đợi hết session cũng khả thi
+### 20.1. Waiting for All Sessions to Expire Is Not Always Practical
 
-Session TTL có thể hàng chục phút hoặc nhiều giờ, trong khi deployment window có giới hạn. Nếu cần chuyển user mà không logout, phải có replication/store hoặc session migration được thiết kế. Nếu không, ghi rõ user impact.
+Session TTLs can span tens of minutes or hours while deployment windows are tight. If users must shift without re-login, design replication/stores or session migration. Otherwise, document the user impact.
 
-### 20.2. Autoscaling/scale-in
+### 20.2. Autoscaling / Scale-In
 
-Autoscaler có thể xóa node đang giữ nhiều sticky sessions. Nếu chỉ lưu local, scale-in gây logout hàng loạt. Cần termination/drain hooks, affinity migration strategy và session loss metrics.
+An autoscaler may terminate a node holding many sticky sessions. With local-only storage, scale-in triggers mass logouts. Configure termination/drain hooks, affinity migration strategies, and session-loss metrics.
 
-## 21. Unplanned failover: điều gì xảy ra?
+## 21. Unplanned Failover: What Happens?
 
 ~~~mermaid
 sequenceDiagram
@@ -523,7 +523,7 @@ sequenceDiagram
     participant A as Tomcat A
     participant S as Session backup/store
     participant B as Tomcat B
-    C->>L: Request + cookie route A
+    C->>L: Request + route A cookie
     L->>A: Route to A
     A->>S: Replicate/update session
     Note over A: Crash or network failure
@@ -537,29 +537,29 @@ sequenceDiagram
     end
 ~~~
 
-Hành vi cụ thể phụ thuộc lúc LB phát hiện A unhealthy, có retry hay không và session replication đã đến nơi chưa.
+Exact behavior depends on when the LB marks A unhealthy, whether retries happen, and whether session replication arrived in time.
 
-### 21.1. Request đang chạy không “teleport” sang node khác
+### 21.1. In-Flight Requests Do Not "Teleport" to Another Node
 
-Nếu A chết giữa POST đặt hàng, JVM B không tiếp tục stack frame của A. Client/LB có thể thực hiện một **request mới**, gây duplicate side effect nếu không có idempotency.
+If A dies mid-order POST, JVM B does not resume A's stack frames. The client/LB may issue a **new request**, causing duplicate side effects without idempotency.
 
-Cần:
+Required safeguards:
 
-- Idempotency key cho order/payment.
-- Database transaction và commit verification.
-- Timeout, retry classification, backoff.
-- Không tự động retry POST/PUT unsafe sau khi body có thể đã xử lý.
-- Quan sát outcome trước khi phát lại.
+- Idempotency keys for orders/payments.
+- Database transactions and commit verification.
+- Timeouts, retry classification, and backoff.
+- Never auto-retry unsafe POST/PUT requests once the body may have been processed.
+- Inspect outcomes before replaying.
 
-Replication của `HttpSession` không phải replication của database transaction.
+`HttpSession` replication is not database transaction replication.
 
-## 22. Route rebind sau chuyển node
+## 22. Route Rebinding After Node Switch
 
-Nếu cookie còn `JSESSIONID=opaque.nodeA` nhưng A đã chết và B tiếp nhận, các request tiếp theo có thể vẫn cố tìm route A nếu route suffix không được điều chỉnh.
+If a cookie still reads `JSESSIONID=opaque.nodeA` after A died and B took over, subsequent requests may keep targeting route A unless the route suffix updates.
 
-Tomcat có `org.apache.catalina.ha.session.JvmRouteBinderValve` hỗ trợ điều chỉnh route trong một số mô hình Tomcat Cluster khi session được phục vụ bởi node mới.
+Tomcat provides `org.apache.catalina.ha.session.JvmRouteBinderValve` to help rewrite the route in certain Tomcat Cluster setups when a session is served by a new node.
 
-Mô hình:
+Model:
 
 ~~~text
 Before: session=opaque.nodeA; node A active
@@ -568,47 +568,47 @@ After:  session route may change to nodeB
         so future requests remain sticky to B
 ~~~
 
-**Không coi Valve tự động có mặt** hoặc luôn hoạt động với mọi Session Manager/LB. Cần đặt đúng scope/config và test cookie/route changes thực tế. Với HAProxy cookie route riêng, cơ chế route update là của HAProxy chứ không nhất thiết dựa vào JvmRouteBinderValve.
+**Never assume the Valve is present automatically** or works with every Session Manager/LB. Configure its scope properly and test real cookie/route updates. With HAProxy's own route cookie, route updates are handled by HAProxy rather than `JvmRouteBinderValve`.
 
-## 23. Consistency và race khi chuyển node
+## 23. Consistency and Races During Failover
 
-Những tình huống cần kiểm thử:
+Scenarios to test:
 
-| Tình huống | Rủi ro |
+| Scenario | Risk |
 |---|---|
-| A cập nhật cart rồi chết ngay | Cập nhật cuối chưa replicate |
-| Hai request cùng session đến A/B | Lost update/conflict |
-| A và B dùng class phiên bản khác | Deserialize không tương thích |
-| Replication link bị partition | B có session cũ, dù A vẫn healthy |
-| Backup cũng chết | Không còn bản sao session |
-| External store eviction | Session mất dù các JVM khỏe |
-| CSRF/auth metadata ở local cache | Session ID có nhưng login flow hỏng |
+| A updates cart then dies immediately | Final update not yet replicated |
+| Two requests in same session hit A/B | Lost update/conflict |
+| A and B run differing class versions | Incompatible deserialization |
+| Replication link partitioned | B holds stale session while A remains healthy |
+| Backup also dies | No surviving session copy |
+| External store eviction | Session lost while JVMs stay healthy |
+| CSRF/auth metadata in local cache | Session ID present yet login flow breaks |
 
-Không coi Tomcat in-memory replication là hệ thống consensus/quorum mạnh. Nếu cần consistency/durability nghiêm ngặt, đặt transaction/business state vào durable store có semantics phù hợp.
+Never treat Tomcat in-memory replication as a strong consensus/quorum system. Where strict consistency/durability is required, put transactions/business state in a durable store with fitting semantics.
 
-## 24. Bảo mật session và affinity cookie
+## 24. Session and Affinity Cookie Security
 
 ~~~http
 Set-Cookie: JSESSIONID=REDACTED; Path=/shop; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Cần kiểm tra:
+Verify:
 
-- Public URL/Context path và cookie `Path`.
-- Domain scope tối thiểu.
-- `Secure` khi public origin HTTPS.
-- `HttpOnly` cho session cookie không cần JS đọc.
-- `SameSite` phù hợp auth/SSO cross-site flow.
-- Session ID rotation chống fixation.
-- Route suffix/cookie không được dùng làm authentication.
-- Không log raw session ID, Cookie hay bearer token.
-- Proxy forwarded host/scheme đáng tin; không tin header do Internet client tự gửi.
+- Public URL/Context path matches cookie `Path`.
+- Minimum Domain scope.
+- `Secure` on HTTPS public origins.
+- `HttpOnly` on session cookies not read by JS.
+- `SameSite` fits auth/SSO cross-site flows.
+- Session ID rotation against fixation.
+- Route suffixes/cookies never used as authentication.
+- Never log raw session IDs, Cookies, or bearer tokens.
+- Trusted proxy forwarded host/scheme; never trust raw headers from Internet clients.
 
-Một attacker có thể tự gửi `SRV=nodeB` để chọn backend; hệ thống vẫn phải kiểm tra authorization ở app, không dựa vào route.
+An attacker can forge `SRV=nodeB` to pick a backend; authorization must always be enforced by the application, never inferred from routes.
 
-## 25. N-1 capacity và năng lực sau mất node
+## 25. N-1 Capacity and Post-Failover Headroom
 
-Giả sử cụm 4 Tomcat nodes, mỗi node đã được **đo** đạt 250 goodput RPS trong SLO. Peak traffic cần xử lý 600 RPS:
+Suppose a 4-node Tomcat cluster has each node **measured** at 250 goodput RPS within SLO, and peak traffic is 600 RPS:
 
 ~~~text
 Normal:
@@ -622,114 +622,114 @@ After failover utilization vs measured limit: 200/250 = 80%
 Approximate remaining headroom: 20%
 ~~~
 
-Đây là bài toán minh họa; thực tế sticky sessions có thể phân bố lệch, cache cold, GC/replication overhead, DB pool và shared dependencies có thể làm tổng capacity thấp hơn phép cộng tuyến tính.
+This is an illustrative calculation; in practice, sticky session skew, cold caches, GC/replication overhead, DB pools, and shared dependencies can reduce total capacity below simple linear addition.
 
-### 25.1. DB connection budget
+### 25.1. DB Connection Budget
 
-Bốn nodes, mỗi node có JDBC pool `maxTotal=20`: trần cấu hình 80 connections. Nếu rollout tạo thêm hai instances song song, trần có thể thành 120. Database phải dự phòng admin, worker, ứng dụng khác và connection còn sống sau network failure.
+Four nodes, each with a JDBC pool `maxTotal=20`: 80-connection configured ceiling. If a rollout spins up two parallel instances, the ceiling can reach 120. The database must also reserve connections for admin, workers, other apps, and lingering sockets after network failures.
 
-Không chỉ dựa vào capacity của Servlet thread pool.
+Never size capacity solely on Servlet thread pools.
 
-## 26. Chi phí lưu/replicate session
+## 26. Session Storage and Replication Costs
 
-Một phiên càng lớn, replication càng tốn CPU, heap và network.
+Larger sessions increase CPU, heap, and network replication costs.
 
-Ví dụ:
+Example:
 
 ~~~text
 10,000 active sessions
 200 KiB serialized payload per session
 => 2,000,000 KiB ~ 1.91 GiB payload / full copy
 
-Ba bản sao:
+Three copies:
   ~5.72 GiB raw serialized payload
-  chưa tính object overhead, transport, GC allocations.
+  excluding object overhead, transport, GC allocations.
 ~~~
 
-Giá trị chỉ để minh họa. Với DeltaManager, nhiều nodes cùng giữ bản sao có thể tăng chi phí đáng kể. Với BackupManager, cân nhắc placement. Với shared store, chi phí chuyển sang read/write bandwidth, network và durability.
+Numbers are illustrative only. With `DeltaManager`, multiple nodes holding replicas raises overhead noticeably. With `BackupManager`, watch placement. With shared stores, costs shift to read/write bandwidth, networking, and durability.
 
-### 26.1. Tối ưu session size
+### 26.1. Optimizing Session Size
 
-- Lưu ID, flags, DTO nhỏ thay vì full report/binary.
-- Không lưu JDBC Connection, stream, request, executor.
-- Đặt TTL và max size phù hợp.
-- Theo dõi average/max serialized bytes và write frequency.
-- Tách cart/order state quan trọng sang durable store.
-- Test traffic thật với session create/update/expire, không chỉ GET read-only.
+- Store IDs, flags, and small DTOs rather than full reports/binaries.
+- Never store JDBC Connections, streams, requests, or executors.
+- Configure proper TTLs and max sizes.
+- Track average/max serialized bytes and write frequency.
+- Move critical cart/order state to durable storage.
+- Test realistic traffic with session creation/updates/expiry, not just read-only GETs.
 
-## 27. Network partitions và failure domains
+## 27. Network Partitions and Failure Domains
 
-Một node có thể vẫn trả readiness 200 trong khi không còn kết nối đến cluster replication partner.
+A node may still return readiness 200 while cut off from its cluster replication partner.
 
-Phân biệt:
+Distinguish:
 
-- Client ↔ ingress lỗi.
-- Ingress ↔ Tomcat lỗi.
-- Tomcat A ↔ Tomcat B replication link lỗi.
-- Tomcat ↔ external store lỗi.
-- Tomcat ↔ database lỗi.
-- Một AZ/node group đồng thời mất.
+- Client ↔ ingress failure.
+- Ingress ↔ Tomcat failure.
+- Tomcat A ↔ Tomcat B replication link failure.
+- Tomcat ↔ external store failure.
+- Tomcat ↔ database failure.
+- Simultaneous loss of an AZ/node group.
 
-Nếu primary và backup cùng host/AZ, một failure domain chung có thể làm mất cả hai bản sao. Multi-AZ cần đánh giá network latency, security rules, bandwidth và consistency.
+If primary and backup sit on the same host/AZ, one shared failure domain can wipe out both copies. Multi-AZ setups must evaluate network latency, security rules, bandwidth, and consistency.
 
-Không giả định chỉ vì có `SimpleTcpCluster` thì đã có quorum, split-brain protection hoặc zero RPO.
+Never assume `SimpleTcpCluster` automatically includes quorum, split-brain protection, or zero RPO.
 
-## 28. Rolling version compatibility
+## 28. Rolling Version Compatibility
 
-Khi deploy WAR v2 trong lúc v1 vẫn chạy:
+When deploying WAR v2 while v1 still serves:
 
-- Sticky user có thể còn ở v1.
-- Node mới có thể dùng v2.
-- Khi v1 node chết, v2 phải hiểu serialized session v1.
-- DTO/class schema, signing keys, framework security state phải tương thích.
-- Shared DB schema phải hỗ trợ hai versions trong rollout.
+- Sticky users may still reside on v1.
+- Newer nodes may run v2.
+- If a v1 node dies, v2 must understand v1's serialized sessions.
+- DTO/class schemas, signing keys, and framework security state must stay compatible.
+- Shared DB schemas must support both versions during the rollout.
 
-Tomcat parallel deployment với `shop##v1.war` và `shop##v2.war` là một tầng khác với routing giữa nhiều JVM. Không nhầm WAR version suffix với `jvmRoute` của Engine.
+Tomcat parallel deployment with `shop##v1.war` and `shop##v2.war` operates at a different layer from multi-JVM routing. Do not confuse WAR version suffixes with `Engine.jvmRoute`.
 
-### 28.1. Tránh incompatibility khi failover
+### 28.1. Avoiding Incompatibility on Failover
 
-- Version session data/DTO hợp lý.
-- Tránh giữ object của thư viện cũ khó deserialize.
-- Test login, CSRF, cart và callback qua v1→v2.
-- Có rollback plan nếu phiên mới không đọc state cũ.
-- Không xóa schema cũ trước khi mọi phiên bản cũ đã drain xong.
+- Version session data/DTOs thoughtfully.
+- Avoid storing old library objects that are brittle to deserialize.
+- Test login, CSRF, carts, and callbacks across v1→v2.
+- Have a rollback plan if the new version fails to read old state.
+- Do not drop old schema elements until every old version has finished draining.
 
-## 29. WebSocket và long-lived connections
+## 29. WebSocket and Long-Lived Connections
 
-Một kết nối WebSocket đã upgrade thường gắn với một backend cho đến khi connection đóng.
+An upgraded WebSocket connection normally stays pinned to one backend until closed.
 
-Khi node chết:
+When that node dies:
 
-1. TCP/WebSocket connection cũ mất.
-2. Client reconnect theo backoff policy.
-3. Connection mới có thể đi đến node khác.
-4. Session/auth và subscription state phải được khôi phục nếu ứng dụng yêu cầu.
-5. Không có session replication nào tự chuyển **socket đang mở** sang JVM khác.
+1. The old TCP/WebSocket connection drops.
+2. The client reconnects with a backoff policy.
+3. The new connection may land on a different node.
+4. Session/auth and subscription state must be restored if required by the app.
+5. No session replication can move an **open socket** to another JVM.
 
-Tương tự, long-polling, async Servlet requests và background jobs cần retry/idempotency/job state riêng. Sticky chỉ giải quyết routing cho kết nối mới.
+Similarly, long-polling, async Servlet requests, and background jobs need separate retry/idempotency/job-state mechanisms. Stickiness only affects routing for new connections.
 
-## 30. Metrics để xác minh HA thật
+## 30. Metrics to Verify Real HA
 
-| Nguồn | Metric/sự kiện | Ý nghĩa |
+| Source | Metric / Event | Meaning |
 |---|---|---|
-| LB | Requests per backend, route changes | Affinity phân phối đều không |
-| LB | Healthy/unhealthy transitions | Detection time và flapping |
+| LB | Requests per backend, route changes | Is affinity distributing evenly? |
+| LB | Healthy/unhealthy transitions | Detection time and flapping |
 | Session Manager | Active sessions, creations, invalidations | Session churn |
-| Cluster | Membership, replication failures/lag | State đã tới node khác chưa |
-| Shared store | Latency, errors, eviction/TTL | Store health và session continuity |
-| Security | Login/CSRF failures | Auth state có được phục hồi không |
+| Cluster | Membership, replication failures/lag | Did state reach other nodes? |
+| Shared store | Latency, errors, evictions/TTL | Store health and session continuity |
+| Security | Login/CSRF failures | Is auth state preserved? |
 | Tomcat | CPU, busy workers, p95/p99, GC | N-1 performance |
 | JDBC | Active/idle/waiters | DB pool saturation |
 | Client | Timeouts/retries/reconnects | User impact |
 | Deploy | Context/version, readiness, drain | Rollout consistency |
 
-Không giả định Tomcat có sẵn một metric tên “replication_healthy” trong mọi config; dashboard phải dựa trên metrics thật do Session Manager/JMX/exporter cung cấp.
+Never assume Tomcat automatically exposes a metric named `replication_healthy` in every setup; build dashboards from real metrics provided by the Session Manager/JMX/exporters.
 
-Log nên chứa node ID, request ID, session_present flag và failover event category, **không chứa JSESSIONID thật**.
+Logs should include node IDs, request IDs, a `session_present` flag, and failover event categories—**never real `JSESSIONID` values**.
 
-## 31. Servlet lab kiểm chứng session continuity
+## 31. Lab Servlet to Verify Session Continuity
 
-Endpoint chỉ dùng trong lab/staging. Nó in marker ngẫu nhiên **không phải session credential**, cùng node ID, không in session ID/cookie.
+Use this endpoint only in lab/staging. It prints a random marker **that is not a session credential**, along with the node ID, without printing session IDs or cookies.
 
 ~~~java
 package com.example.shop.lab;
@@ -775,25 +775,25 @@ public final class AffinityProbeServlet extends HttpServlet {
 }
 ~~~
 
-Nếu yêu cầu replication, kiểm tra rằng attribute `lab.marker` được replicate và node mới có đúng class. Hãy hạn chế mạng/ACL endpoint này, không triển khai lên production công khai.
+If testing replication, confirm `lab.marker` replicates and the new node holds the matching class. Restrict network/ACL access to this endpoint and never deploy it to public production.
 
-## 32. Bài lab: sticky và hard failover
+## 32. Lab Exercise: Stickiness and Hard Failover
 
-**Mục tiêu:** so sánh sticky-only với sticky + session continuity; đo không chỉ HTTP 200 mà cả giữ marker/auth state.
+**Goal:** compare sticky-only vs. sticky + session continuity; measure not only HTTP 200 but also marker/auth state preservation.
 
-### Bước 1 — Chuẩn bị
+### Step 1 — Preparation
 
-- Hai Tomcat 10.1 nodes A/B, cùng WAR dưới `/shop`.
-- `NODE_ID=nodeA` / `NODE_ID=nodeB` theo môi trường tương ứng.
-- Load balancer Apache httpd hoặc HAProxy.
-- `/shop/health/ready` trả 200 khi node có thể phục vụ.
-- `/shop/lab/affinity` như mục 31.
-- Test metrics và log theo từng node, dữ liệu giả, có quyền kill/restart.
+- Two Tomcat 10.1 nodes A/B running the same WAR under `/shop`.
+- `NODE_ID=nodeA` / `NODE_ID=nodeB` in their respective environments.
+- Apache httpd or HAProxy load balancer.
+- `/shop/health/ready` returning 200 when ready to serve.
+- `/shop/lab/affinity` as in Section 31.
+- Per-node test metrics/logs, synthetic data, permission to kill/restart.
 
-### Bước 2 — Kiểm tra sticky khi khỏe
+### Step 2 — Verify Stickiness While Healthy
 
 ~~~bash
-# Cookie jar chứa session credential của lab.
+# Cookie jar holds the lab session credential.
 umask 077
 JAR="$(mktemp)"
 
@@ -804,193 +804,192 @@ curl --silent --show-error -c "$JAR" -b "$JAR" \
   https://shop-staging.example.test/shop/lab/affinity
 ~~~
 
-Kỳ vọng cùng node, cùng marker. Nếu khác, kiểm tra Set-Cookie, Path, `jvmRoute`/LB cookie, route config và readiness.
+Expect the same node and same marker. If they differ, check `Set-Cookie`, `Path`, `jvmRoute`/LB cookie, route config, and readiness.
 
-**Không in, upload hoặc copy cookie jar vào ticket.**
+**Never print, upload, or paste the cookie jar into tickets.**
 
-### Bước 3 — Failover khi không replicate
+### Step 3 — Failover Without Replication
 
-Trong lab tắt session sharing, tạo marker trên A, sau đó dừng A có kiểm soát để mô phỏng unplanned failure. Request tiếp theo có thể đến B nhưng marker đổi hoặc ứng dụng yêu cầu login. Đây là hành vi đúng của mô hình sticky-only.
+In the lab with session sharing off, generate a marker on A, then stop A cleanly to simulate an unplanned failure. The next request may reach B, but the marker changes or the app demands login. This is the expected behavior of sticky-only setups.
 
-### Bước 4 — Bật continuity strategy
+### Step 4 — Enable a Continuity Strategy
 
-Cấu hình **một** cơ chế đúng theo tài liệu:
+Configure **one** documented mechanism:
 
-- Tomcat Cluster với DeltaManager hoặc BackupManager, application distributable và serializable attributes; hoặc
-- External session store với provider/framework được hỗ trợ.
+- Tomcat Cluster with `DeltaManager` or `BackupManager`, `<distributable/>` app, and serializable attributes; or
+- External session store with a supported provider/framework.
 
-Đảm bảo state thực sự được đưa qua replication/store, không chỉ nhìn health endpoint.
+Verify state genuinely flows through replication/store rather than checking only the health endpoint.
 
-### Bước 5 — Lặp lại failover
+### Step 5 — Repeat Failover
 
-1. Client tạo marker trên A.
-2. Gọi endpoint ghi/update một session attribute trong lab.
-3. Xác nhận replication/write theo semantics.
-4. Kill A trong môi trường được phép.
-5. Dùng **cùng cookie jar** gọi lại qua LB.
-6. Xác nhận B nhận request và marker/state còn.
-7. Xác nhận routing metadata được rebind nếu cần.
-8. Gọi nhiều lần để chắc không quay về route chết.
-9. Test login, logout, CSRF, SSO và cart state.
-10. Đo RTO/RPO thực tế và p99/error.
+1. Client creates a marker on A.
+2. Call an endpoint writing/updating a session attribute in the lab.
+3. Confirm replication/write according to semantics.
+4. Kill A in the authorized environment.
+5. Re-call through the LB using the **same cookie jar**.
+6. Verify B handles the request and preserves the marker/state.
+7. Verify routing metadata rebinds if required.
+8. Call multiple times to ensure requests do not return to the dead route.
+9. Test login, logout, CSRF, SSO, and cart state.
+10. Measure actual RTO/RPO and p99/errors.
 
-### Bước 6 — Test cửa sổ mất update
+### Step 6 — Test the Lost-Update Window
 
-Thử kill A ngay gần sau một session update response trong lab. Nếu update cuối chưa đến B, marker/field có thể cũ. Ghi nhận RPO theo kết quả, không tự tuyên bố zero loss.
+Try killing A immediately after a session update response in the lab. If the last update did not reach B, the marker/field may be stale. Record the observed RPO rather than claiming zero loss.
 
-### Bước 7 — Planned drain và N-1
+### Step 7 — Planned Drain and N-1
 
-So sánh graceful drain với hard kill. Dưới load đã được phê duyệt, kiểm tra B còn đủ CPU, Servlet threads, JDBC connections và không có queue tăng vô hạn.
+Compare graceful draining against hard kills. Under approved load, verify B has adequate CPU, Servlet threads, JDBC connections, and no unbounded queue growth.
 
-### Bước 8 — Dọn lab
+### Step 8 — Lab Cleanup
 
 ~~~bash
 rm -f "$JAR"
 ~~~
 
-Xóa endpoint chẩn đoán, accounts và artifacts tạm theo policy. Không giữ lại session credentials thật.
+Remove diagnostic endpoints, test accounts, and temporary artifacts per policy. Never retain real session credentials.
 
-## 33. Ma trận nghiệm thu failover
+## 33. Failover Acceptance Matrix
 
-| Kịch bản | Tiêu chí PASS |
+| Scenario | PASS Criterion |
 |---|---|
-| Các node healthy, sticky | Cùng session route về một node theo policy |
-| Client không cookie | Chọn node bình thường và tạo session hợp lệ |
-| Cookie route về node chết | LB chọn node healthy trong detection window |
-| Không replication | Mất session được ghi nhận đúng expected behavior |
-| Có replication/store | Node mới đọc đúng marker/auth attributes |
-| Cookie route cần rebind | Request kế tiếp không quay node chết |
-| Session update ngay trước crash | RPO được đo, không đoán |
-| Authentication/CSRF | Không lỗi state/deserialization bất thường |
-| WAR v1 sang v2 | Session schema/config tương thích hoặc fallback rõ |
-| Mất cluster replication link | Detection/degraded behavior được quan sát |
-| Mất shared store | Service xử lý theo availability policy |
-| Request POST bị ngắt | Idempotency và transaction không tạo duplicate |
-| N-1 peak | Goodput/p99/errors trong mục tiêu |
-| WebSocket disconnect | Client reconnect, subscription state hồi phục |
-| Planned drain | In-flight requests và state được xử lý đúng |
-| Node hồi phục | Không route loop hoặc health flapping |
+| Healthy nodes, sticky | Same session routes to one node per policy |
+| Client without cookie | Picks node normally and creates valid session |
+| Cookie points to dead node | LB picks healthy node within detection window |
+| No replication | Session loss matches expected behavior |
+| With replication/store | New node reads valid marker/auth attributes |
+| Route cookie needs rebind | Subsequent requests do not return to dead node |
+| Update right before crash | RPO measured, not guessed |
+| Authentication/CSRF | No unexpected state/deserialization errors |
+| WAR v1 to v2 | Session schema/config compatible or clear fallback |
+| Lost cluster replication link | Detection/degraded behavior observed |
+| Lost shared store | Service behaves per availability policy |
+| Interrupted POST request | Idempotency and transactions prevent duplicates |
+| N-1 peak | Goodput/p99/errors within target |
+| WebSocket disconnect | Client reconnects and restores subscription state |
+| Planned drain | In-flight requests and state handled cleanly |
+| Node recovery | No route loops or health flapping |
 
-## 34. Troubleshooting thường gặp
+## 34. Common Troubleshooting
 
-| Triệu chứng | Giả thuyết | Hướng kiểm tra |
+| Symptom | Hypothesis | Investigation Path |
 |---|---|---|
-| User logout ngẫu nhiên | Không sticky hoặc cookie không gửi | LB route, browser cookie Path/Domain |
-| Kill node làm logout | Chỉ local session | Cluster manager/store config |
-| Một số users mất state | Replication lag/serialization/TTL | Logs, state update timeline |
-| `JSESSIONID` có `.nodeA` nhưng đến B khi A khỏe | Route mismatch/health fallback | BalancerMember route, Engine jvmRoute |
-| Login loop sau proxy change | Scheme/Host/cookie scope sai | RemoteIpValve, Set-Cookie và Location |
-| Health 200, failover mất session | Replication channel/store lỗi | Membership, replication metrics |
-| `NotSerializableException` | Session attribute graph lỗi | Serialization tests |
-| `ClassNotFoundException` | WAR versions không tương thích | Class/library deployments |
-| p99 tăng sau A fail | N-1 capacity, DB pool wait | CPU, GC, JDBC waiters |
-| POST lỗi sau node fail | In-flight request lost hoặc retry trùng | Transaction/idempotency logs |
-| Sticky lệch tải nặng | Source IP NAT hoặc sessions skew | Route distribution per node |
-| Request tiếp tục đến node drain | LB session affinity rule | Drain policy, route cookie changes |
-| Node A trở lại gây route flapping | Cookie rebind hoặc health threshold | LB health/retries và cookie |
+| Users logged out randomly | Not sticky or cookie not sent | LB route, browser cookie Path/Domain |
+| Killing node causes logout | Local-only sessions | Cluster manager/store config |
+| Some users lose state | Replication lag/serialization/TTL | Logs, state update timeline |
+| `JSESSIONID` has `.nodeA` yet hits B while A is healthy | Route mismatch/health fallback | `BalancerMember` route, `Engine` `jvmRoute` |
+| Login loop after proxy change | Wrong scheme/Host/cookie scope | `RemoteIpValve`, `Set-Cookie`, and `Location` |
+| Health 200, failover loses sessions | Replication channel/store failure | Membership, replication metrics |
+| `NotSerializableException` | Faulty session attribute graph | Serialization tests |
+| `ClassNotFoundException` | Incompatible WAR versions | Class/library deployments |
+| p99 spikes after A fails | N-1 capacity, DB pool waits | CPU, GC, JDBC waiters |
+| POST fails after node failure | In-flight request lost or duplicate retry | Transaction/idempotency logs |
+| Severe sticky load skew | Source-IP NAT or hot sessions | Per-node route distribution |
+| Requests keep hitting draining node | LB session affinity rules | Drain policy, route cookie updates |
+| Node A returning causes route flapping | Cookie rebind or health thresholds | LB health/retries and cookies |
 
-Không ghi raw cookies hoặc serialized session vào dashboard. Dùng request IDs, node IDs và sanitized event categories.
+Never log raw cookies or serialized sessions onto dashboards. Use request IDs, node IDs, and sanitized event categories.
 
-## 35. Runbook production
+## 35. Production Runbook
 
-### Trước incident
+### Before an Incident
 
-1. Lập sơ đồ LB, nodes, session replication/store và failure domains.
-2. Ghi SLO, session RTO/RPO và mức logout chấp nhận được.
-3. Xác nhận affinity route labels và cookie policy.
-4. Kiểm tra cluster membership/store health.
-5. Test N-1 ở workload tương đương production.
-6. Chuẩn bị drain, canary/rollback và alert.
-7. Xác minh idempotency cho critical writes.
+1. Map out LB, nodes, session replication/store, and failure domains.
+2. Document SLOs, session RTO/RPO, and acceptable logout tolerance.
+3. Verify affinity route labels and cookie policies.
+4. Check cluster membership/store health.
+5. Test N-1 under production-equivalent workloads.
+6. Prepare draining, canary/rollback, and alerts.
+7. Verify idempotency on critical writes.
 
-### Khi node unhealthy
+### When a Node Goes Unhealthy
 
-1. Xác nhận timestamp, node, Context và release.
-2. Kiểm tra LB đã bỏ unhealthy backend khỏi routing chưa.
-3. Kiểm tra nodes còn lại và DB/store capacity.
-4. Quan sát session continuity, login/CSRF errors, retries và p99.
-5. Xác định replication/store lag hoặc state loss.
-6. Áp dụng degraded UX/login lại theo contract nếu không giữ được session.
-7. Không tự retry unsafe payments/orders.
-8. Cập nhật incident timeline với số liệu, không lộ session IDs.
+1. Record timestamp, node, Context, and release.
+2. Verify the LB has removed the unhealthy backend from routing.
+3. Check remaining nodes and DB/store capacity.
+4. Monitor session continuity, login/CSRF errors, retries, and p99.
+5. Identify replication/store lag or state loss.
+6. Apply degraded UX / re-login per contract if sessions cannot be preserved.
+7. Never blindly retry unsafe payments/orders.
+8. Update the incident timeline with metrics without exposing session IDs.
 
-### Khôi phục
+### Recovery
 
-1. Sửa failure tại node/network/store.
-2. Kiểm tra readiness, replication membership và session availability.
-3. Đưa node vào pool theo rollout/canary.
-4. Quan sát route changes, p99, errors và session churn.
-5. Chạy synthetic continuity test và đánh giá RTO/RPO thực.
-6. Ghi root cause, cải tiến test/regression và khép incident.
+1. Fix the failure at the node/network/store layer.
+2. Verify readiness, replication membership, and session availability.
+3. Reintroduce the node via rollout/canary controls.
+4. Observe route changes, p99, errors, and session churn.
+5. Run synthetic continuity tests and verify actual RTO/RPO.
+6. Document root cause, strengthen regression tests, and close the incident.
 
-## 36. Checklist production
+## 36. Production Checklist
 
 ### Affinity
 
-- [ ] Có lý do rõ ràng cần sticky hay không.
-- [ ] Chỉ một chiến lược route chính, không cấu hình mâu thuẫn.
-- [ ] Tomcat `jvmRoute` khớp balancer route nếu dùng suffix.
-- [ ] Route ID từng node duy nhất, ổn định trong deploy.
-- [ ] Cookie `Path/Domain/Secure/HttpOnly/SameSite` phù hợp.
-- [ ] Session ID rotation sau login không phá affinity.
-- [ ] Không log raw `JSESSIONID` hoặc dùng route cookie làm quyền truy cập.
-- [ ] Có chính sách khi cookie thiếu và khi backend route bị mất.
+- [ ] Clear justification for whether stickiness is needed.
+- [ ] Single primary routing strategy with no conflicting configs.
+- [ ] Tomcat `jvmRoute` matches balancer routes if suffix routing is used.
+- [ ] Each node's route ID is unique and stable across deployments.
+- [ ] Cookie `Path/Domain/Secure/HttpOnly/SameSite` configured properly.
+- [ ] Session ID rotation after login does not break affinity.
+- [ ] Raw `JSESSIONID` never logged and route cookies never treated as access grants.
+- [ ] Policies defined for missing cookies and vanished backend routes.
 
-### State continuity
+### State Continuity
 
-- [ ] Biết session ở local/replicated/external store nào.
-- [ ] `<distributable/>` chỉ được khai báo khi app phù hợp.
-- [ ] Cluster Manager/Channel/membership được cấu hình và giám sát.
-- [ ] Session DTO/attributes Serializable, version-compatible.
-- [ ] Không phụ thuộc mutation sâu không được replication theo dõi.
-- [ ] Authentication, CSRF, logout và SSO đã test chuyển node.
-- [ ] Có chiến lược rebind route hoặc update LB cookie.
-- [ ] Business transaction quan trọng có durable state/idempotency.
-- [ ] Không đặt session state quan trọng ở local cache/file của node.
+- [ ] Explicit knowledge of whether sessions live locally, replicated, or in an external store.
+- [ ] `<distributable/>` declared only when the app supports it.
+- [ ] Cluster Manager/Channel/membership configured and monitored.
+- [ ] Session DTOs/attributes `Serializable` and version-compatible.
+- [ ] No reliance on deep mutations unmonitored by replication.
+- [ ] Authentication, CSRF, logout, and SSO tested across node switches.
+- [ ] Strategy ready for route rebinding or LB cookie updates.
+- [ ] Critical business transactions backed by durable state/idempotency.
+- [ ] Critical session state never kept in node-local caches/files.
 
-### Availability và vận hành
+### Availability and Operations
 
-- [ ] Liveness, readiness và replication health phân biệt rõ.
-- [ ] LB detection/timeout/health threshold phù hợp RTO.
-- [ ] Shared store có HA/TTL/eviction monitoring.
-- [ ] Primary/backup không đặt chung một failure domain không được chấp nhận.
-- [ ] Có planned drain và scale-in session migration policy.
-- [ ] N-1 workload test gồm DB, CPU, Servlet workers, p99 và replication cost.
-- [ ] Có failover test với hard kill và network partition.
-- [ ] RTO/RPO được **đo**, không mặc định bằng 0.
-- [ ] Có metric session continuity và login errors sau failover.
-- [ ] Có runbook, canary, rollback và owner escalation.
+- [ ] Liveness, readiness, and replication health clearly distinguished.
+- [ ] LB detection/timeouts/health thresholds aligned with RTO.
+- [ ] Shared store monitored for HA/TTL/eviction.
+- [ ] Primary and backup never co-located in an unacceptable shared failure domain.
+- [ ] Planned drain and scale-in session migration policies in place.
+- [ ] N-1 workload tests include DB, CPU, Servlet workers, p99, and replication cost.
+- [ ] Failover tests include hard kills and network partitions.
+- [ ] RTO/RPO **measured**, never assumed to be 0.
+- [ ] Metrics track session continuity and login errors post-failover.
+- [ ] Runbooks, canary, rollback, and owner escalation documented.
 
-## 37. Kết quả cần đạt sau bài học
+## 37. Expected Learning Outcomes
 
-Người học có thể:
+Learners will be able to:
 
-1. Giải thích sticky session, replication, shared store và availability là các lớp khác nhau.
-2. Cấu hình thử `Engine.jvmRoute` và Apache `mod_proxy_balancer` route suffix.
-3. Sử dụng HAProxy route cookie và hiểu giới hạn của source-IP affinity.
-4. Chứng minh sticky-only vẫn mất session khi backend chết.
-5. So sánh DeltaManager, BackupManager và external session store theo cost/consistency.
-6. Hiểu `<distributable/>`, Serializable attributes và session version compatibility.
-7. Nhận diện các điều kiện auth/CSRF/cookie cần cho failover.
-8. Phân biệt health của LB và health của replication subsystem.
-9. Thiết kế planned drain, unplanned failover và route rebind.
-10. Định nghĩa và đo RTO/RPO, kể cả trường hợp update cuối mất.
-11. Tính N-1 capacity và chi phí replicate session.
-12. Chạy lab giữ cookie, kill node và xác minh marker/auth state.
-13. Viết runbook và checklist production cho cụm Tomcat stateful.
+1. Explain why sticky sessions, replication, shared stores, and availability are distinct layers.
+2. Trial-configure `Engine.jvmRoute` and Apache `mod_proxy_balancer` route suffixes.
+3. Use HAProxy route cookies and explain source-IP affinity limitations.
+4. Demonstrate that sticky-only setups still lose sessions when a backend dies.
+5. Compare `DeltaManager`, `BackupManager`, and external session stores by cost/consistency.
+6. Understand `<distributable/>`, `Serializable` attributes, and session version compatibility.
+7. Identify auth/CSRF/cookie requirements for failover.
+8. Distinguish LB health from replication subsystem health.
+9. Design planned drains, unplanned failovers, and route rebinding.
+10. Define and measure RTO/RPO, including last-update loss scenarios.
+11. Calculate N-1 capacity and session replication costs.
+12. Run a lab preserving cookies, killing a node, and verifying marker/auth state.
+13. Write production runbooks and checklists for stateful Tomcat clusters.
 
-**Kết luận:** Failover thành công không chỉ là chuyển một HTTP request từ Tomcat A sang B. Nó đòi hỏi node mới có trạng thái cần dùng, tương thích về authentication và application version, đủ capacity phục vụ, bảo toàn đúng các giao dịch quan trọng và đáp ứng RTO/RPO đã được đo bằng thử nghiệm.
+**Conclusion:** Successful failover is more than shifting an HTTP request from Tomcat A to B. It requires the new node to hold the needed state, maintain authentication and application-version compatibility, carry enough serving capacity, protect critical transactions, and meet RTO/RPO targets proven through testing.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 10.1 — Clustering/Session Replication How-To](https://tomcat.apache.org/tomcat-10.1-doc/cluster-howto.html): triển khai cluster và session replication.
-- [Apache Tomcat 10.1 — Cluster Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/cluster.html): SimpleTcpCluster, Channel và components.
-- [Apache Tomcat 10.1 — Cluster Manager Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/cluster-manager.html): DeltaManager, BackupManager.
-- [Apache Tomcat 10.1 — Engine Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/engine.html): jvmRoute.
-- [Apache Tomcat 10.1 — Manager Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/manager.html): local session manager/persistence.
-- [Apache Tomcat 10.1 — Valve Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): container Valves và proxy awareness.
-- [Apache HTTP Server 2.4 — mod_proxy_balancer](https://httpd.apache.org/docs/2.4/mod/mod_proxy_balancer.html): sticky routing và route labels.
-- [Apache HTTP Server 2.4 — mod_proxy](https://httpd.apache.org/docs/2.4/mod/mod_proxy.html): balancer members, ProxyPass.
-- [HAProxy Configuration Manual](https://www.haproxy.org/download/2.8/doc/configuration.txt): cookie persistence và health checks.
-- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): HttpSession, distributable và lifecycle.
-
+- [Apache Tomcat 10.1 — Clustering/Session Replication How-To](https://tomcat.apache.org/tomcat-10.1-doc/cluster-howto.html): implementing clusters and session replication.
+- [Apache Tomcat 10.1 — Cluster Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/cluster.html): `SimpleTcpCluster`, `Channel`, and components.
+- [Apache Tomcat 10.1 — Cluster Manager Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/cluster-manager.html): `DeltaManager`, `BackupManager`.
+- [Apache Tomcat 10.1 — Engine Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/engine.html): `jvmRoute`.
+- [Apache Tomcat 10.1 — Manager Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/manager.html): local session managers/persistence.
+- [Apache Tomcat 10.1 — Valve Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): container Valves and proxy awareness.
+- [Apache HTTP Server 2.4 — mod_proxy_balancer](https://httpd.apache.org/docs/2.4/mod/mod_proxy_balancer.html): sticky routing and route labels.
+- [Apache HTTP Server 2.4 — mod_proxy](https://httpd.apache.org/docs/2.4/mod/mod_proxy.html): balancer members, `ProxyPass`.
+- [HAProxy Configuration Manual](https://www.haproxy.org/download/2.8/doc/configuration.txt): cookie persistence and health checks.
+- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): `HttpSession`, `distributable`, and lifecycle.

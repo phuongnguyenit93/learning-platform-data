@@ -1,78 +1,78 @@
-# Readiness, liveness và trạng thái sẵn sàng tiếp nhận request
+# Readiness, Liveness, and Request Acceptance Readiness State
 
-## 1. Vì sao phải tách readiness và liveness?
+## 1. Why Separate Readiness and Liveness?
 
-Một tiến trình Tomcat có thể đang chạy nhưng ứng dụng bên trong chưa sẵn sàng nhận lưu lượng. Ví dụ, JVM đã khởi động và cổng HTTP đã mở, nhưng Context vẫn đang nạp cấu hình, khởi tạo servlet, tạo connection pool hoặc tải dữ liệu cần thiết. Một trường hợp khác là ứng dụng đã khởi động thành công nhưng database quan trọng đang mất kết nối, khiến request nghiệp vụ chưa thể xử lý.
+A Tomcat process may be running while the application inside it is not yet ready to receive traffic. For example, the JVM has started and the HTTP port is open, yet Context is still loading configuration, initializing servlets, creating connection pools, or loading required data. Another case is an application that has started successfully while a critical database loses connectivity, leaving business requests unable to process.
 
-Vì vậy, hệ thống vận hành cần phân biệt ba câu hỏi:
+Therefore, operations systems need to distinguish three questions:
 
-- **Startup:** ứng dụng đã hoàn thành giai đoạn khởi tạo ban đầu chưa?
-- **Readiness:** instance hiện có thể nhận và xử lý loại request mà hệ thống định tuyến đến nó không?
-- **Liveness:** tiến trình và ứng dụng còn hoạt động đủ tốt để tiếp tục chạy, hay đã rơi vào trạng thái không thể tự phục hồi và cần khởi động lại?
+- **Startup:** has the application completed its initial initialization phase?
+- **Readiness:** can the instance currently accept and handle the kinds of requests the system routes to it?
+- **Liveness:** is the process and application still functioning well enough to continue running, or has it entered an unrecoverable state requiring a restart?
 
-Ba trạng thái này phục vụ các quyết định khác nhau. Startup probe cho phép ứng dụng có thời gian khởi động dài. Readiness quyết định có đưa instance vào danh sách nhận traffic hay không. Liveness giúp phát hiện tình trạng treo hoặc lỗi nội bộ không thể phục hồi bằng cách tiếp tục chạy.
+These three states drive different decisions. Startup probes give applications a long enough startup window. Readiness decides whether to include the instance in the traffic-receiving pool. Liveness helps detect hangs or internal errors that cannot self-recover by continuing to run.
 
-Không nên dùng một phép kiểm tra duy nhất cho cả ba mục đích. Nếu database tạm thời mất kết nối, ứng dụng có thể cần ngừng nhận request mới để tránh lỗi dây chuyền, nhưng JVM vẫn sống và có thể tự kết nối lại. Khi đó readiness có thể thất bại trong khi liveness vẫn thành công.
+Do not use a single check for all three purposes. If a database temporarily loses connectivity, the application may need to stop accepting new requests to avoid cascading failures, yet the JVM remains alive and can reconnect on its own. In that case, readiness may fail while liveness still succeeds.
 
-## 2. Trạng thái trong vòng đời Tomcat và trạng thái sức khỏe ứng dụng
+## 2. Tomcat Lifecycle States vs. Application Health States
 
-Tomcat quản lý vòng đời các thành phần Catalina như `Server`, `Service`, `Connector`, `Engine`, `Host` và `Context`. Các thành phần này trải qua những giai đoạn khởi tạo, khởi động, hoạt động, dừng và hủy. `Context` ở trạng thái `STARTED` cho biết container đã hoàn tất quy trình khởi động Context theo cơ chế của Tomcat.
+Tomcat manages the lifecycle of Catalina components such as `Server`, `Service`, `Connector`, `Engine`, `Host`, and `Context`. These components go through initialization, startup, operation, shutdown, and destruction phases. A `Context` in the `STARTED` state indicates the container has completed the Context startup procedure according to Tomcat's mechanism.
 
-Tuy nhiên, `Context STARTED` không tự chứng minh mọi chức năng nghiệp vụ đã sẵn sàng. Ứng dụng có thể khởi tạo một số thành phần lười (*lazy initialization*) khi request đầu tiên đến, cần tải cache sau khi deploy, hoặc cần xác nhận một dependency quan trọng trước khi phục vụ giao dịch. Tương tự, Connector đang `STARTED` hoặc cổng TCP đang listen chỉ chứng minh tầng mạng đã mở listener; nó không chứng minh Context cụ thể đang phục vụ bình thường.
+However, `Context STARTED` does not automatically prove every business capability is ready. An application may initialize some components lazily (*lazy initialization*) when the first request arrives, need to load caches after deployment, or need to verify a critical dependency before serving transactions. Similarly, a Connector being `STARTED` or a TCP port listening proves only that the network layer opened a listener; it does not prove a specific Context is serving normally.
 
-Một mô hình trạng thái ứng dụng hữu ích:
+A useful application state model:
 
-| Trạng thái ứng dụng | Ý nghĩa | Startup | Readiness | Liveness |
+| Application State | Meaning | Startup | Readiness | Liveness |
 |---|---|---|---|---|
-| `STARTING` | Đang nạp cấu hình và khởi tạo thành phần bắt buộc. | Chưa đạt | Chưa đạt | Thường vẫn đạt trong thời gian khởi động |
-| `READY` | Đã khởi tạo xong và có thể phục vụ traffic. | Đạt | Đạt | Đạt |
-| `NOT_READY` | Tiến trình còn sống nhưng tạm thời không thể nhận traffic an toàn. | Đã đạt | Chưa đạt | Đạt |
-| `STOPPING` | Đang drain request và chuẩn bị dừng. | Đã đạt | Chưa đạt | Thường vẫn đạt cho đến khi tiến trình thoát |
-| `FAILED` | Có lỗi nội bộ nghiêm trọng khiến ứng dụng không thể tiếp tục hoạt động đúng. | Không đạt hoặc bị thu hồi | Chưa đạt | Không đạt |
+| `STARTING` | Loading configuration and initializing mandatory components. | Not yet passing | Not yet passing | Usually passes during startup window |
+| `READY` | Initialization complete and able to serve traffic. | Passing | Passing | Passing |
+| `NOT_READY` | Process is alive but temporarily cannot safely accept traffic. | Passing | Not passing | Passing |
+| `STOPPING` | Draining requests and preparing to stop. | Passing | Not passing | Usually passes until process exits |
+| `FAILED` | Severe internal error prevents the application from operating properly. | Not passing or revoked | Not passing | Not passing |
 
-Đây là trạng thái do ứng dụng quản lý để phục vụ health check, không phải tên trạng thái Lifecycle chính thức của Tomcat. Không nên ánh xạ máy móc mọi trạng thái Lifecycle của Catalina thành liveness hoặc readiness.
+These are application-managed states for health checks, not official Tomcat Lifecycle state names. Do not mechanically map every Catalina Lifecycle state directly to liveness or readiness.
 
-## 3. Readiness kiểm tra điều gì?
+## 3. What Does Readiness Check?
 
-Readiness trả lời câu hỏi: *Nếu load balancer gửi request mới đến instance ngay bây giờ, instance có thể xử lý đúng theo hợp đồng dịch vụ không?* Phép kiểm tra nên phản ánh khả năng phục vụ traffic thực tế, có tính đến các thành phần thiết yếu của ứng dụng.
+Readiness answers the question: *If the load balancer sends a new request to this instance right now, can the instance process it correctly under the service contract?* The check should reflect actual ability to serve traffic, accounting for essential application components.
 
-Một ứng dụng web Tomcat có thể chỉ được đánh dấu `READY` khi:
+A Tomcat web application might only be marked `READY` when:
 
-1. Context đã khởi động thành công và các servlet/filter/listener quan trọng đã được khởi tạo.
-2. Cấu hình bắt buộc đã được đọc và kiểm tra hợp lệ.
-3. Các tài nguyên bắt buộc như datasource, message broker hoặc dịch vụ xác thực đã sẵn sàng theo chính sách của ứng dụng.
-4. Cache hoặc dữ liệu nền cần thiết cho request đã được nạp nếu hệ thống không thể phục vụ an toàn khi thiếu chúng.
-5. Instance không ở trạng thái bảo trì, draining hoặc vượt ngưỡng quá tải đã định nghĩa.
+1. Context has started successfully and critical servlets/filters/listeners have initialized.
+2. Mandatory configuration has been read and validated.
+3. Required resources such as datasources, message brokers, or authentication services are ready per application policy.
+4. Caches or baseline data required for requests have been loaded if the system cannot serve safely without them.
+5. The instance is not in maintenance, draining, or above defined overload thresholds.
 
-Không phải dependency nào cũng phải được kiểm tra trong readiness. Nếu một dịch vụ bên ngoài chỉ phục vụ chức năng tùy chọn và ứng dụng vẫn có thể trả lời phần lớn request bằng chế độ suy giảm hợp lệ, không nhất thiết loại instance khỏi toàn bộ traffic khi dịch vụ đó lỗi. Readiness cần phản ánh khả năng phục vụ theo hợp đồng, không chỉ phản ánh việc mọi hệ thống phụ thuộc đều màu xanh.
+Not every dependency must be checked in readiness. If an external service only supports an optional feature and the application can still answer most requests in a valid degraded mode, it is not always necessary to pull the instance from all traffic when that service fails. Readiness should reflect contractual ability to serve, not whether every peripheral system is green.
 
-Nếu database là dependency bắt buộc cho mọi request, ứng dụng có thể chuyển sang `NOT_READY` khi không thể lấy connection hoặc thực hiện thao tác tối thiểu cần thiết. Nếu ứng dụng hỗ trợ đọc dữ liệu cache trong thời gian database gián đoạn, chính sách có thể vẫn cho phép readiness và trả kết quả suy giảm. Quyết định phải dựa trên hành vi thực tế của dịch vụ.
+If the database is mandatory for every request, the application can transition to `NOT_READY` when it cannot acquire a connection or perform the minimum required operation. If the application supports serving cached reads during database outages, policy may still allow readiness and return degraded results. The decision must match the service's actual behavior.
 
-## 4. Liveness kiểm tra điều gì?
+## 4. What Does Liveness Check?
 
-Liveness trả lời câu hỏi: *Tiến trình còn khả năng tiếp tục hoạt động, hay đã bị treo hoặc hỏng đến mức cần restart?* Một phép kiểm tra liveness tốt thường kiểm tra những dấu hiệu nội bộ có thể chứng minh tiến trình còn tiến triển, chẳng hạn endpoint health vẫn phản hồi trong thời gian cho phép và trạng thái nội bộ không ghi nhận lỗi không thể phục hồi.
+Liveness answers the question: *Is the process still capable of continuing operation, or is it hung or broken to the point of needing a restart?* A good liveness check inspects internal signals proving the process is still making progress—such as the health endpoint responding within the allowed timeout and internal state recording no unrecoverable errors.
 
-Không nên gọi database, REST API bên ngoài hoặc message broker trong mỗi lần kiểm tra liveness. Nếu một dependency tạm thời mất kết nối, liveness có thể thất bại liên tục và khiến orchestrator restart hàng loạt instance. Restart không khắc phục được lỗi của dependency; nó còn làm mất cache, session trong bộ nhớ và tăng tải khởi động.
+Do not call databases, external REST APIs, or message brokers on every liveness check. If a dependency temporarily drops connectivity, liveness can fail repeatedly and cause the orchestrator to restart instances en masse. Restarting does not fix a dependency outage; it also wipes caches, loses in-memory sessions, and increases startup load.
 
-Liveness cũng không nên chỉ trả `200` vì JVM còn tồn tại. Một JVM có thể sống nhưng request thread bị deadlock, event loop không tiến triển hoặc ứng dụng đã ghi nhận lỗi nội bộ không thể phục hồi. Cần chọn tín hiệu vừa đủ để phát hiện tình trạng hỏng thật sự, đồng thời tránh restart do độ trễ mạng hoặc một lỗi phụ thuộc tạm thời.
+Liveness should also not blindly return `200` just because the JVM exists. A JVM can stay alive while request threads are deadlocked, event loops stall, or the application has recorded an unrecoverable internal error. Choose signals sufficient to detect genuine failure while avoiding restarts triggered by network latency or transient dependency blips.
 
-Nếu endpoint liveness dùng cùng Connector và request thread pool với traffic bình thường, khi toàn bộ thread bị chiếm dụng endpoint health cũng có thể timeout. Đây đôi khi là tín hiệu quá tải hữu ích, nhưng cũng có thể tạo vòng lặp restart. Hãy đặt timeout, ngưỡng thất bại và giới hạn tài nguyên phù hợp; dùng metric thread pool và queue để chẩn đoán nguyên nhân.
+If the liveness endpoint shares the same Connector and request thread pool with normal traffic, when all threads are saturated the health endpoint may also time out. This can sometimes be a useful overload signal, or it can trigger a restart loop. Configure appropriate timeouts, failure thresholds, and resource limits; use thread pool and queue metrics to diagnose root causes.
 
-## 5. Thiết kế health endpoint cho ứng dụng Servlet
+## 5. Designing Health Endpoints for Servlet Applications
 
-Một cách triển khai phổ biến là cung cấp ba endpoint nội bộ trong Context của ứng dụng:
+A common pattern is providing three internal endpoints within the application's Context:
 
-| Endpoint | Trả thành công khi | Dùng cho |
+| Endpoint | Succeeds When | Used For |
 |---|---|---|
-| `/health/startup` | Hoàn tất khởi tạo ban đầu. | Startup probe |
-| `/health/ready` | Có thể nhận request nghiệp vụ. | Readiness probe hoặc health check của load balancer |
-| `/health/live` | Ứng dụng còn hoạt động và không có lỗi nội bộ cần restart. | Liveness probe |
+| `/health/startup` | Initial initialization is complete. | Startup probe |
+| `/health/ready` | Able to accept business requests. | Readiness probe or load balancer health check |
+| `/health/live` | Application is alive with no internal errors requiring restart. | Liveness probe |
 
-Nếu ứng dụng được triển khai ở Context `/orders`, URL đầy đủ lần lượt là `/orders/health/startup`, `/orders/health/ready` và `/orders/health/live`. Endpoint phải được ánh xạ đến đúng Context và không phụ thuộc vào servlet nghiệp vụ có thể đang bị lỗi.
+If the application is deployed at Context `/orders`, the full URLs are `/orders/health/startup`, `/orders/health/ready`, and `/orders/health/live`. Endpoints must map to the right Context and not depend on business servlets that might be failing.
 
-Các endpoint nên trả HTTP `200` khi đạt và `503 Service Unavailable` khi chưa đạt. Không trả redirect đến trang đăng nhập hoặc trang lỗi HTML. Một số hệ thống probe coi mã `3xx` là thành công; redirect có thể khiến một instance chưa sẵn sàng bị đánh dấu khỏe. Body nên ngắn gọn, không chứa stack trace, thông tin kết nối, tên host nội bộ, credential hay dữ liệu nhạy cảm.
+Endpoints should return HTTP `200` when passing and `503 Service Unavailable` when not passing. Never return redirects to a login page or HTML error page. Some probe systems treat `3xx` codes as success; redirects can cause an unready instance to be marked healthy. Response bodies should be concise and exclude stack traces, connection details, internal hostnames, credentials, or sensitive data.
 
-Ví dụ Servlet dùng Jakarta Servlet API:
+Servlet example using the Jakarta Servlet API:
 
 ```java
 package com.example.ops;
@@ -120,9 +120,9 @@ public final class HealthServlet extends HttpServlet {
 }
 ```
 
-Ví dụ dùng switch rules với nhãn `case ->` (Java 14 trở lên). Với Tomcat 9 hoặc ứng dụng dùng Servlet API cũ, đổi import `jakarta.servlet.*` thành `javax.servlet.*` và biên dịch với đúng API tương ứng. Không đóng gói đồng thời hai namespace Servlet vào một ứng dụng.
+The example uses switch rules with `case ->` labels (Java 14 or newer). For Tomcat 9 or applications using older Servlet APIs, change `jakarta.servlet.*` imports to `javax.servlet.*` and compile against the matching API. Do not package both Servlet namespaces simultaneously in one application.
 
-Ứng dụng cần một thành phần quản lý trạng thái. Ví dụ rút gọn:
+The application needs a state management component. Abbreviated example:
 
 ```java
 package com.example.ops;
@@ -162,11 +162,11 @@ public final class HealthState {
 }
 ```
 
-`HealthState` là trạng thái mẫu trong bộ nhớ của ứng dụng. Nếu lớp này được đặt trong classloader dùng chung của Tomcat, biến `static` có thể bị nhiều Context chia sẻ; khi mỗi ứng dụng cần readiness độc lập, hãy đặt lớp trong `WEB-INF/classes` của từng ứng dụng hoặc quản lý trạng thái theo Context. Nếu một ứng dụng có nhiều instance, mỗi tiến trình vẫn phải giữ trạng thái riêng.
+`HealthState` is an illustrative in-memory state holder for the application. If this class is placed in Tomcat's shared classloader, the `static` field may be shared across multiple Contexts; when each application needs independent readiness, place the class in each application's `WEB-INF/classes` or manage state per Context. When an application runs multiple instances, each process maintains its own state.
 
-## 6. Đánh dấu ứng dụng sẵn sàng sau khởi tạo
+## 6. Marking the Application Ready After Initialization
 
-Ứng dụng nên chuyển sang `READY` sau khi tất cả thành phần bắt buộc cho request đã khởi tạo thành công. Một `ServletContextListener` có thể gọi bootstrap của ứng dụng và quản lý trạng thái:
+An application should transition to `READY` only after all components mandatory for requests have initialized successfully. A `ServletContextListener` can invoke the application's bootstrap and manage state:
 
 ```java
 package com.example.ops;
@@ -206,19 +206,19 @@ public final class ApplicationLifecycleListener
 }
 ```
 
-`ApplicationBootstrap` là lớp thuộc ứng dụng, cần được triển khai theo các thành phần thật sự bắt buộc. Đoạn code minh họa ý tưởng tích hợp, không phải API có sẵn của Tomcat; nó giả định bootstrap đồng bộ điều phối toàn bộ phần khởi tạo thiết yếu. Nếu ứng dụng còn servlet `load-on-startup`, listener khác hoặc tác vụ bất đồng bộ quan trọng chạy sau bootstrap, không chuyển sang `READY` ngay trong listener này. Hãy giữ `NOT_READY`/`STARTING` và phát tín hiệu `ready()` từ bước khởi tạo cuối cùng sau khi mọi thành phần bắt buộc hoàn tất. Không đánh dấu sẵn sàng ngay khi JVM vừa chạy hoặc chỉ vì `contextInitialized` đã được gọi.
+`ApplicationBootstrap` is an application class to be implemented around truly mandatory components. The code illustrates the integration idea, not a built-in Tomcat API; it assumes synchronous bootstrap coordinates all essential initialization. If the application also has `load-on-startup` servlets, other listeners, or critical asynchronous tasks running after bootstrap, do not transition to `READY` immediately inside this listener. Keep `NOT_READY`/`STARTING` and signal `ready()` from the final initialization step once all mandatory components complete. Never mark ready as soon as the JVM launches or merely because `contextInitialized` was called.
 
-Với khởi tạo bất đồng bộ, hãy giữ trạng thái `STARTING` cho đến khi bootstrap hoàn tất và chuyển trạng thái một cách thread-safe. Nếu dependency tạm thời chưa sẵn sàng nhưng ứng dụng có thể chạy ở chế độ suy giảm, chuyển sang `NOT_READY` hoặc `READY` theo chính sách phục vụ đã xác định. Khi dependency hồi phục, background monitor có thể cập nhật trạng thái về `READY` mà không cần restart JVM.
+With asynchronous initialization, keep the `STARTING` state until bootstrap finishes and transition state thread-safely. If a dependency is temporarily unavailable while the application can run in degraded mode, transition to `NOT_READY` or `READY` according to the defined serving policy. Once the dependency recovers, a background monitor can update state back to `READY` without restarting the JVM.
 
-## 7. Tích hợp với Kubernetes và container orchestrator
+## 7. Integrating with Kubernetes and Container Orchestrators
 
-Kubernetes cung cấp ba loại probe có ý nghĩa tương ứng:
+Kubernetes provides three probes with corresponding semantics:
 
-- `startupProbe`: cho phép ứng dụng khởi động trong một khoảng thời gian đủ dài. Trong thời gian startup probe chưa thành công, Kubernetes chưa thực hiện liveness và readiness probe.
-- `readinessProbe`: khi thất bại, Pod không còn được xem là endpoint sẵn sàng của Service để nhận traffic mới; container vẫn tiếp tục chạy.
-- `livenessProbe`: khi thất bại liên tiếp vượt ngưỡng, kubelet khởi động lại container theo chính sách restart.
+- `startupProbe`: gives the application an adequate startup window. While the startup probe has not yet succeeded, Kubernetes does not execute liveness and readiness probes.
+- `readinessProbe`: when failing, the Pod is removed from Service endpoints for new traffic; the container continues running.
+- `livenessProbe`: when consecutive failures exceed the threshold, kubelet restarts the container per restartPolicy.
 
-Ví dụ cấu hình HTTP probe cho ứng dụng có Context path `/orders`:
+Example HTTP probe configuration for an application with Context path `/orders`:
 
 ```yaml
 startupProbe:
@@ -247,109 +247,109 @@ livenessProbe:
   failureThreshold: 3
 ```
 
-Các con số chỉ là ví dụ. `failureThreshold × periodSeconds` của startup probe cần đủ lớn cho thời gian khởi động dài nhất có thể gặp, gồm thời gian nạp JVM, deploy WAR, khởi tạo framework và các thành phần bắt buộc. Không đặt ngưỡng quá thấp khiến ứng dụng khởi động chậm bị restart liên tục. Readiness có thể kiểm tra thường xuyên hơn vì nó quyết định traffic; liveness nên đủ khoan dung để tránh restart do một lần chậm bất thường.
+Numbers are illustrative only. `failureThreshold × periodSeconds` on the startup probe must cover the longest expected startup duration, including JVM startup, WAR deployment, framework initialization, and mandatory components. Do not set the threshold too low, causing slow-starting applications to restart in a loop. Readiness can poll more frequently because it gates traffic; liveness should be tolerant enough to avoid restarts from an isolated latency spike.
 
-Nếu startup probe kiểm tra trạng thái khởi tạo thuần túy, readiness có thể tiếp tục kiểm tra dependency bắt buộc sau đó. Nếu dùng readiness endpoint làm startup probe, hãy hiểu rằng một dependency khiến readiness chưa đạt cũng sẽ giữ liveness bị trì hoãn cho đến khi startup probe thành công hoặc hết ngưỡng. Lựa chọn endpoint cần phù hợp với cách ứng dụng phục hồi khi dependency khởi động chậm.
+If the startup probe checks pure initialization state, readiness can continue checking mandatory dependencies afterward. If the readiness endpoint is reused as the startup probe, understand that a dependency keeping readiness unready will also hold liveness back until startup passes or exhausts its threshold. Endpoint choice must match how the application recovers when dependencies start slowly.
 
-Kubernetes HTTP probe coi mã phản hồi từ `200` đến `399` là thành công. Do đó health endpoint nên trả trực tiếp `200` hoặc `503`, không chuyển hướng. Probe cần truy cập được qua đúng port và context path; NetworkPolicy hoặc cấu hình bảo mật không được vô tình chặn kubelet kiểm tra.
+Kubernetes HTTP probes treat status codes from `200` to `399` as success. Therefore health endpoints should return `200` or `503` directly without redirects. Probes must be reachable over the right port and context path; NetworkPolicy or security settings must not inadvertently block kubelet checks.
 
-## 8. Tích hợp với load balancer và reverse proxy
+## 8. Integrating with Load Balancers and Reverse Proxies
 
-Ngoài Kubernetes, HAProxy, Nginx, Apache HTTP Server, cloud load balancer hoặc nền tảng triển khai có thể gọi health endpoint định kỳ. Cấu hình health check phải trỏ đến đúng instance, đúng port và đúng ứng dụng. Nếu Tomcat có nhiều Context, kiểm tra một URL chung ở root không chứng minh Context nghiệp vụ cụ thể đã sẵn sàng.
+Beyond Kubernetes, HAProxy, Nginx, Apache HTTP Server, cloud load balancers, or deployment platforms may call health endpoints periodically. Health check configuration must point to the exact instance, port, and application. If Tomcat hosts multiple Contexts, checking a generic URL at root does not prove a specific business Context is ready.
 
-Ví dụ kiểm tra thủ công:
+Manual check example:
 
 ```bash
 curl -i http://127.0.0.1:8080/orders/health/ready
 curl -i http://127.0.0.1:8080/orders/health/live
 ```
 
-Để kiểm tra từ ngoài proxy, dùng URL công khai hoặc địa chỉ backend theo đúng topology. Khi có nhiều instance, nên kiểm tra từng backend riêng và xác minh load balancer đã loại instance `NOT_READY` khỏi pool.
+To check from outside a proxy, use the public URL or backend address matching the topology. With multiple instances, inspect each backend individually and verify the load balancer removed `NOT_READY` instances from the pool.
 
-Một TCP health check chỉ xác nhận cổng đang chấp nhận kết nối. Nó không xác nhận HTTP parser, Engine, Host, Context hay servlet đã xử lý request thành công. Endpoint `/manager/status` cũng không nên được xem là readiness nghiệp vụ cho từng ứng dụng; Manager là công cụ quản trị và cần được bảo vệ riêng.
+A TCP health check only verifies the port accepts connections. It does not verify that the HTTP parser, Engine, Host, Context, or servlet processes requests successfully. Nor should `/manager/status` be treated as business readiness for individual applications; Manager is an administrative tool and requires separate protection.
 
-Health endpoint thường cần truy cập không qua đăng nhập để probe có thể gọi ổn định, nhưng không nên công khai thông tin nội bộ. Hãy giới hạn bằng mạng quản trị, firewall, NetworkPolicy hoặc cơ chế xác thực phù hợp với nền tảng. Nếu buộc phải dùng header/token cho health check, bảo đảm load balancer có thể cung cấp an toàn và không ghi token vào log công khai.
+Health endpoints usually need unauthenticated access so probes can call them reliably, yet must not expose internal details. Restrict access via management networks, firewalls, NetworkPolicy, or platform-appropriate authentication mechanisms. If a header/token is mandatory for health checks, ensure the load balancer supplies it securely and never logs tokens to public logs.
 
-## 9. Kiểm tra dependency và tránh health check gây quá tải
+## 9. Checking Dependencies Without Overloading Systems
 
-Readiness có thể bao gồm trạng thái database, message broker, cache hoặc dịch vụ xác thực nếu chúng thực sự cần thiết để xử lý request. Tuy nhiên, không nên để mỗi lần probe mở một connection mới, chạy query nặng hoặc gọi nhiều dịch vụ ngoài. Khi probe diễn ra vài giây một lần trên hàng trăm instance, chính health check có thể tạo tải đáng kể lên dependency.
+Readiness may include database, message broker, cache, or authentication service health if they are genuinely required to handle requests. However, do not open a new connection, run heavy queries, or call multiple external services on every single probe request. When probes run every few seconds across hundreds of instances, health checks themselves can create substantial load on dependencies.
 
-Một thiết kế ổn định thường dùng background health monitor:
+A stable design typically uses a background health monitor:
 
-1. Một tác vụ nền kiểm tra dependency theo chu kỳ hợp lý, dùng timeout ngắn và giới hạn concurrency.
-2. Tác vụ cập nhật trạng thái gần nhất vào bộ nhớ an toàn luồng.
-3. Endpoint readiness chỉ đọc trạng thái đã được cập nhật và trả mã HTTP nhanh.
-4. Có ngưỡng lỗi liên tiếp và thời gian hồi phục để tránh đổi trạng thái liên tục khi mạng chập chờn.
+1. A background task checks dependencies at a sensible cadence using short timeouts and bounded concurrency.
+2. The task updates the latest status in thread-safe memory.
+3. The readiness endpoint simply reads the cached status and returns an HTTP code quickly.
+4. Consecutive failure thresholds and hysteresis/recovery windows prevent rapid state flapping during transient network jitter.
 
-Không dùng một phép kiểm tra `SELECT 1` làm bằng chứng duy nhất cho toàn bộ khả năng phục vụ database. Pool có thể hết connection dù database vẫn sống; credential có thể hết hạn; transaction thực tế có thể bị khóa hoặc timeout. Hãy kết hợp trạng thái pool, lỗi kết nối và kiểm tra nhẹ phù hợp với workload.
+Do not rely on a `SELECT 1` check as sole proof of full database servability. A pool may be exhausted even while the database is alive; credentials may have expired; real transactions may be locked or timing out. Combine pool health, connection errors, and lightweight checks suited to the workload.
 
-Nếu ứng dụng có nhiều dependency, phân loại chúng thành bắt buộc và tùy chọn. Dependency bắt buộc có thể ảnh hưởng readiness. Dependency tùy chọn nên được giám sát bằng metric/alert riêng và chỉ ảnh hưởng readiness khi việc thiếu nó làm request chính không thể đáp ứng hợp đồng. Tránh để một dịch vụ phụ không quan trọng loại toàn bộ instance khỏi traffic.
+When an application has multiple dependencies, classify them into mandatory and optional. Mandatory dependencies can affect readiness. Optional dependencies should be monitored via separate metrics/alerts and affect readiness only if their absence makes primary requests unable to meet their contract. Avoid letting a non-critical auxiliary service take the entire instance out of traffic.
 
-## 10. Quá tải, draining và graceful shutdown
+## 10. Overload, Draining, and Graceful Shutdown
 
-Readiness cũng hữu ích khi một instance cần ngừng nhận request mới để bảo trì hoặc shutdown. Quy trình drain thông thường:
+Readiness is also useful when an instance must stop receiving new requests for maintenance or shutdown. Typical drain workflow:
 
-1. Chuyển trạng thái ứng dụng sang `NOT_READY` hoặc `STOPPING` để endpoint readiness trả `503`.
-2. Chờ load balancer/orchestrator cập nhật danh sách endpoint và ngừng gửi request mới đến instance.
-3. Chờ các request đang chạy, async request, WebSocket hoặc tác vụ cần hoàn tất trong khoảng thời gian được phép.
-4. Dừng Context/Connector/tiến trình Tomcat bằng cơ chế graceful shutdown đã cấu hình.
-5. Xác nhận tiến trình thoát trước giới hạn thời gian shutdown; xử lý request còn lại theo chính sách timeout.
+1. Transition application state to `NOT_READY` or `STOPPING` so the readiness endpoint returns `503`.
+2. Wait for the load balancer/orchestrator to update endpoint lists and stop routing new requests to the instance.
+3. Wait for in-flight requests, async requests, WebSockets, or essential tasks to finish within the allowed window.
+4. Stop Context/Connector/Tomcat process using the configured graceful shutdown mechanism.
+5. Verify the process exits before the shutdown deadline; handle any remaining requests per timeout policy.
 
-Không nên đợi đến `ServletContextListener.contextDestroyed()` mới chuyển readiness sang false. Sự kiện này xảy ra trong giai đoạn Context đang bị hủy, thường quá muộn để load balancer kịp loại instance. Hãy chuyển trạng thái trước qua lifecycle hook, pre-stop hook hoặc endpoint quản trị nội bộ được bảo vệ.
+Do not wait until `ServletContextListener.contextDestroyed()` to flip readiness to false. That event fires while Context is already being destroyed, usually too late for the load balancer to remove the instance in time. Flip state beforehand via a lifecycle hook, pre-stop hook, or protected internal administrative endpoint.
 
-Với Kubernetes, `preStop` hook có thể gọi một endpoint drain nội bộ trước khi container nhận tín hiệu dừng. `terminationGracePeriodSeconds` cần đủ cho thời gian cập nhật endpoint, drain request và shutdown Tomcat. Nếu thời gian này quá ngắn, kubelet có thể buộc kết thúc container khi request vẫn đang chạy.
+In Kubernetes, a `preStop` hook can call an internal drain endpoint before the container receives its stop signal. `terminationGracePeriodSeconds` must cover endpoint propagation, request draining, and Tomcat shutdown. If too short, kubelet may forcefully terminate the container while requests are still running.
 
-Tomcat có API quản lý Connector như `pause()`/`resume()` ở một số cấu hình và phiên bản để tạm dừng nhận request mới. Có thể dùng cơ chế quản trị này trong quy trình drain sau khi đã thông báo cho load balancer. Cần kiểm tra hành vi của Connector và phiên bản cụ thể; pause Connector không thay thế việc đánh dấu readiness, xử lý kết nối keep-alive đang tồn tại hoặc quản lý WebSocket/streaming.
+Tomcat exposes Connector management APIs such as `pause()`/`resume()` in certain configurations and versions to pause accepting new requests. This management mechanism can be used during drain after notifying the load balancer. Verify behavior for your specific Connector and version; pausing a Connector does not replace flipping readiness, handling existing keep-alive connections, or managing WebSockets/streaming.
 
-Nếu ứng dụng chạy sau reverse proxy, hãy xem xét cả kết nối persistent. Một số client hoặc proxy có thể giữ kết nối backend lâu hơn chu kỳ health check. Cơ chế drain cần đảm bảo request mới trên các kết nối còn tồn tại được xử lý theo chính sách, hoặc được từ chối/đóng có kiểm soát sau khi instance không còn nhận traffic.
+If the application sits behind a reverse proxy, account for persistent connections as well. Clients or proxies may keep backend connections open longer than the health check interval. Draining must ensure new requests arriving on existing connections are handled per policy or rejected/closed cleanly once the instance stops serving traffic.
 
-## 11. Readiness theo tải và tránh trạng thái chập chờn
+## 11. Load-Based Readiness and Avoiding State Flapping
 
-Một instance có thể vẫn xử lý request nhưng đã gần chạm giới hạn thread pool, connection pool hoặc hàng đợi. Có thể dùng readiness để giảm traffic khi instance thực sự không còn khả năng nhận thêm tải. Tuy nhiên, nếu đánh dấu `NOT_READY` ngay khi CPU tăng nhẹ hoặc queue có một đợt tăng ngắn, số endpoint còn lại sẽ nhận thêm traffic và có thể quá tải theo dây chuyền.
+An instance may still be processing requests while nearing thread pool, connection pool, or queue limits. Readiness can be used to shed traffic when an instance truly has no remaining capacity. However, flipping to `NOT_READY` on minor CPU spikes or brief queue bursts pushes extra traffic onto remaining endpoints and can trigger cascading overload.
 
-Nếu dùng ngưỡng tải để điều chỉnh readiness, cần:
+If using load thresholds to drive readiness:
 
-- Chọn ngưỡng dựa trên capacity test và metric thực tế.
-- Dùng hysteresis: ngưỡng chuyển sang `NOT_READY` khác ngưỡng chuyển lại `READY`.
-- Yêu cầu điều kiện tồn tại trong một khoảng thời gian hoặc nhiều lần đo liên tiếp.
-- Có thời gian nghỉ trước khi đưa instance trở lại pool.
-- Đảm bảo còn đủ capacity dự phòng ở các instance khác.
+- Choose thresholds based on capacity testing and real metrics.
+- Apply hysteresis: use a different threshold to transition to `NOT_READY` than to transition back to `READY`.
+- Require the condition to persist over a time window or multiple consecutive samples.
+- Enforce a cooldown before returning the instance to the pool.
+- Ensure remaining instances have sufficient headroom capacity.
 
-Readiness không thay thế autoscaling, rate limiting, queue management hoặc backpressure. Nó chỉ điều khiển việc định tuyến đến instance. Nếu tất cả instance cùng `NOT_READY`, dịch vụ có thể không còn endpoint nào nhận request; cần alert và chính sách fallback phù hợp.
+Readiness does not replace autoscaling, rate limiting, queue management, or backpressure. It only controls routing to an instance. If all instances go `NOT_READY` simultaneously, the service may be left with zero endpoints accepting requests; ensure proper alerts and fallback policies.
 
-## 12. Giám sát và xử lý sự cố
+## 12. Monitoring and Troubleshooting
 
-Khi health check thất bại, hãy kiểm tra đồng thời trạng thái ứng dụng, Context, Connector và hệ thống phụ thuộc:
+When health checks fail, inspect application state, Context, Connector, and downstream systems together:
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Cổng Tomcat mở nhưng readiness trả `503` | Context đang khởi tạo, dependency bắt buộc chưa sẵn sàng hoặc ứng dụng đang drain. | Kiểm tra trạng thái ứng dụng, log startup, dependency monitor và trạng thái deploy Context. |
-| Startup probe thất bại liên tục | Ngưỡng startup quá ngắn, bootstrap chậm hoặc Context deploy lỗi. | Đo thời gian khởi động, xem log Catalina/ứng dụng và kiểm tra endpoint đúng context path. |
-| Readiness thất bại nhưng liveness vẫn đạt | Instance còn sống nhưng không thể nhận traffic theo hợp đồng, ví dụ database bắt buộc mất kết nối. | Kiểm tra dependency, pool, trạng thái bảo trì và chính sách suy giảm. |
-| Liveness thất bại khiến Pod restart liên tục | Liveness quá nhạy, health servlet không có thread để chạy hoặc ứng dụng thực sự bị treo. | Xem event của Pod, thread dump, thread pool, GC pause và timeout probe. |
-| Probe trả `302` nhưng instance bị đánh dấu khỏe | Endpoint chuyển hướng đến login hoặc proxy rewrite URL. | Tạo route health không redirect và xác minh mã phản hồi thực tế. |
-| Instance được đánh dấu ready trước khi cache nạp xong | Ứng dụng chuyển trạng thái quá sớm hoặc chưa bao gồm bước bootstrap quan trọng. | Đưa bước nạp cache vào startup coordinator và chỉ đánh dấu ready sau khi hoàn tất. |
-| Tất cả instance bị loại khỏi load balancer | Readiness kiểm tra dependency chung đang lỗi hoặc ngưỡng quá nghiêm ngặt. | Xác định dependency thật sự bắt buộc, xem khả năng phục vụ suy giảm và capacity dự phòng. |
-| Instance tiếp tục nhận request sau khi bắt đầu shutdown | Load balancer chưa cập nhật, kết nối keep-alive còn tồn tại hoặc drain chưa được thiết kế đầy đủ. | Kiểm tra thời gian deregistration, kết nối backend, pre-stop và Connector pause. |
+| Tomcat port open but readiness returns `503` | Context initializing, mandatory dependency unready, or application draining | Check application state, startup logs, dependency monitor, and Context deploy status |
+| Startup probe fails repeatedly | Startup threshold too short, slow bootstrap, or Context deploy error | Measure startup time, inspect Catalina/app logs, and verify endpoint context path |
+| Readiness fails while liveness passes | Instance alive but unable to serve per contract (e.g., mandatory DB disconnected) | Check dependencies, pools, maintenance state, and degradation policy |
+| Liveness fails causing Pod restart loops | Liveness overly sensitive, health servlet starved of threads, or app genuinely hung | Check Pod events, thread dumps, thread pools, GC pauses, and probe timeouts |
+| Probe gets `302` yet instance marked healthy | Endpoint redirects to login or proxy rewrites URL | Expose non-redirecting health route and verify actual status code |
+| Instance marked ready before cache loads | State flipped too early or critical bootstrap step omitted | Move cache load into startup coordinator and mark ready only after completion |
+| All instances pulled from load balancer | Readiness checks a shared failing dependency or thresholds are too strict | Identify truly mandatory dependencies, degraded serving options, and spare capacity |
+| Instance still receives requests after shutdown begins | Load balancer not updated, persistent keep-alive connections, or incomplete drain | Check deregistration time, backend connections, pre-stop, and Connector pause |
 
-Nên ghi metric cho số instance `READY`/`NOT_READY`, thời gian startup, số lần liveness restart, thời gian drain, số request đang chạy, thread pool busy, connection pool active/idle và lỗi dependency. Kết hợp log health transition với timestamp để biết vì sao instance đổi trạng thái.
+Record metrics for `READY`/`NOT_READY` instance counts, startup duration, liveness restart counts, drain duration, active requests, busy threads, active/idle DB connections, and dependency errors. Pair health transition logs with timestamps to understand why an instance changed state.
 
-Không ghi chi tiết nhạy cảm trong response health endpoint. Thông tin như tên dependency, exception và connection URL nên nằm trong log/metric nội bộ có kiểm soát; endpoint công khai chỉ cần thể hiện trạng thái ngắn gọn.
+Do not expose sensitive details in health endpoint responses. Details like dependency names, exceptions, and connection URLs belong in controlled internal logs/metrics; public endpoints should return concise status only.
 
-## 13. Checklist triển khai production
+## 13. Production Implementation Checklist
 
-- Có endpoint startup, readiness và liveness riêng hoặc một mô hình tương đương rõ ràng.
-- Health endpoint nằm trong đúng Context và được kiểm tra sau khi ứng dụng deploy.
-- Chỉ đánh dấu readiness khi các thành phần bắt buộc đã khởi tạo xong.
-- Liveness chỉ phát hiện lỗi nội bộ không thể phục hồi; không phụ thuộc trực tiếp vào database hay API bên ngoài.
-- Readiness chỉ phụ thuộc vào những dependency thực sự cần cho hợp đồng phục vụ request.
-- Kiểm tra dependency bằng background monitor và cache trạng thái; tránh tạo tải từ mỗi probe.
-- Trả `200` khi đạt và `503` khi chưa đạt; không redirect hoặc để auth chặn probe ngoài dự kiến.
-- Đặt timeout, period và failure threshold dựa trên thời gian startup và độ trễ thực tế.
-- Dùng startup probe cho ứng dụng khởi động chậm; không để liveness restart trong lúc bootstrap hợp lệ.
-- Chuyển readiness sang false trước khi drain/shutdown và chờ request đang chạy hoàn tất.
-- Bảo vệ endpoint và không tiết lộ thông tin nội bộ.
-- Theo dõi số instance sẵn sàng, restart, thời gian startup, lỗi probe và trạng thái dependency.
-- Thử nghiệm tình huống dependency mất kết nối, Context deploy lỗi, thread pool cạn và shutdown có drain.
+- Separate startup, readiness, and liveness endpoints or an equivalent clear model.
+- Place health endpoints inside the right Context and verify them after deployment.
+- Mark readiness true only once mandatory components finish initializing.
+- Liveness detects only unrecoverable internal faults; never couple directly to databases or external APIs.
+- Readiness depends only on dependencies genuinely required by the request contract.
+- Check dependencies via a background monitor with cached state; avoid per-probe load.
+- Return `200` on pass and `503` on fail; never redirect or let auth inadvertently block probes.
+- Set timeouts, periods, and failure thresholds based on observed startup time and latency.
+- Use a startup probe for slow-starting applications; prevent liveness restarts during legitimate bootstrap.
+- Flip readiness to false prior to drain/shutdown and wait for active requests to finish.
+- Protect endpoints and avoid leaking internal metadata.
+- Track ready instance counts, restarts, startup times, probe failures, and dependency states.
+- Test dependency outages, Context deploy failures, thread pool exhaustion, and draining shutdowns.
 
-Readiness, liveness và startup là ba tín hiệu riêng để quản lý vòng đời phục vụ của ứng dụng Tomcat. Khi trạng thái ứng dụng được cập nhật đúng thời điểm, endpoint health phản ánh khả năng phục vụ thật và load balancer/orchestrator dùng đúng tín hiệu, hệ thống có thể loại instance lỗi khỏi traffic, phát hiện tiến trình bị treo và shutdown có kiểm soát mà không restart không cần thiết.
+Readiness, liveness, and startup are three distinct signals for managing a Tomcat application's serving lifecycle. When application state updates at the right moment, health endpoints reflect true serving capacity, and load balancers/orchestrators act on the right signals, systems can pull unhealthy instances from traffic, detect hung processes, and shut down gracefully without unnecessary restarts.

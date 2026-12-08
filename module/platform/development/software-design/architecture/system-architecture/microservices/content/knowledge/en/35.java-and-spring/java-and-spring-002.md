@@ -1,27 +1,27 @@
-# Tạo các ứng dụng Spring Boot có quy trình xây dựng độc lập
+# Creating Spring Boot Applications with Independent Build Pipelines
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích ý nghĩa của việc mỗi ứng dụng Spring Boot có thể được build, test, đóng gói và phát hành theo quy trình riêng.
-2. Phân biệt build độc lập, deploy độc lập, scale độc lập và quyền sở hữu độc lập của một microservice.
-3. Tổ chức repository theo mô hình một repository cho mỗi service hoặc monorepo có ranh giới build rõ ràng.
-4. Thiết kế cấu trúc Gradle/Maven để build một ứng dụng mà không cần build lại toàn bộ hệ thống.
-5. Quản lý dependency, Spring Boot plugin, Java toolchain, BOM và shared library mà không tạo coupling giữa các ứng dụng.
-6. Xây dựng pipeline CI riêng theo service, có test, artifact versioning, cache, kiểm tra bảo mật và khả năng tái lập.
-7. Đóng gói ứng dụng thành executable JAR hoặc container image và triển khai theo cấu hình môi trường.
-8. Giữ API/event contract tương thích khi các ứng dụng được build và phát hành ở thời điểm khác nhau.
-9. Thiết kế kiểm thử unit, integration, contract và smoke test phù hợp với từng ứng dụng.
-10. Đánh giá các trade-off về tốc độ build, chi phí bảo trì, consistency và quyền tự chủ khi chọn monorepo hay multi-repo.
+1. Explain what it means for each Spring Boot application to be built, tested, packaged, and released through its own pipeline.
+2. Distinguish between independent build, independent deployment, independent scaling, and independent ownership of a microservice.
+3. Organize repositories using either a one-repository-per-service model or a monorepo with clear build boundaries.
+4. Design Gradle/Maven structures to build a single application without rebuilding the entire system.
+5. Manage dependencies, Spring Boot plugins, Java toolchains, BOMs, and shared libraries without creating coupling across applications.
+6. Build per-service CI pipelines with testing, artifact versioning, caching, security checks, and reproducibility.
+7. Package applications as executable JARs or container images and deploy them using environment-specific configuration.
+8. Keep API/event contracts compatible when applications are built and released at different times.
+9. Design unit, integration, contract, and smoke tests appropriate for each application.
+10. Evaluate trade-offs in build speed, maintenance cost, consistency, and autonomy when choosing between a monorepo and multi-repo.
 
-Trong kiến trúc microservices, mỗi ứng dụng Spring Boot cần có một quy trình xây dựng mà nhóm sở hữu có thể chạy và kiểm chứng độc lập. Khi Team Catalog sửa code, họ nên có khả năng compile, test và tạo artifact Catalog mà không phải chờ Order, Billing hay Notification build thành công trong cùng một lần chạy.
+In a microservices architecture, each Spring Boot application needs a build pipeline that its owning team can run and verify independently. When the Catalog team edits code, they should be able to compile, test, and produce the Catalog artifact without waiting for Order, Billing, or Notification to build successfully in the same run.
 
-**Build độc lập là một phần của ranh giới sở hữu service.** Nó giúp phát hiện lỗi sớm, rút ngắn feedback và hỗ trợ phát hành riêng; tuy nhiên, vẫn cần quản lý version của thư viện dùng chung, contract API/event và các dependency runtime.
+**Independent builds are part of service ownership boundaries.** They help catch errors early, shorten feedback loops, and support separate releases; however, shared library versions, API/event contracts, and runtime dependencies still require management.
 
-## 1. Build độc lập nghĩa là gì?
+## 1. What Does an Independent Build Mean?
 
-Giả sử hệ thống có các ứng dụng:
+Suppose the system contains these applications:
 
 ~~~text
 commerce-platform/
@@ -32,36 +32,36 @@ commerce-platform/
   notification-service/
 ~~~
 
-Mỗi ứng dụng có thể sở hữu:
-- Source code và package namespace riêng.
-- Build configuration và dependency graph rõ ràng.
-- Spring Boot application entry point riêng.
-- Unit/integration/contract tests riêng.
-- Cấu hình và resource đóng gói riêng.
-- Executable JAR hoặc container image riêng.
-- Version artifact và pipeline CI riêng.
-- Quy trình release, rollback và vận hành riêng.
+Each application can own:
+- Its own source code and package namespace.
+- A clear build configuration and dependency graph.
+- Its own Spring Boot application entry point.
+- Its own unit/integration/contract tests.
+- Its own packaged configuration and resources.
+- Its own executable JAR or container image.
+- Its own artifact versions and CI pipeline.
+- Its own release, rollback, and operational procedures.
 
-Khi build Catalog, hệ thống chỉ cần source và dependency của Catalog cùng những artifact contract/library đã được công bố. Build không cần biên dịch source của Order hoặc Payment.
+When building Catalog, the system only needs Catalog's source, Catalog's dependencies, and already-published contract/library artifacts. The build does not need to compile the source of Order or Payment.
 
-### Phân biệt bốn khái niệm
+### Distinguishing Four Concepts
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| Independent build | Có thể compile/test/package riêng không? | Chạy task build của Catalog |
-| Independent deployment | Có thể triển khai phiên bản mới mà không release service khác không? | Deploy Catalog v1.8 trong khi Order giữ v2.1 |
-| Independent scaling | Có thể tăng tài nguyên riêng không? | Catalog tăng từ 3 lên 10 replica |
-| Independent ownership | Có owner chịu trách nhiệm code và production không? | Team Catalog quản lý SLO và on-call |
+| Independent build | Can it compile/test/package separately? | Running Catalog's build task |
+| Independent deployment | Can a new version be deployed without releasing other services? | Deploying Catalog v1.8 while Order stays at v2.1 |
+| Independent scaling | Can resources be scaled separately? | Scaling Catalog from 3 to 10 replicas |
+| Independent ownership | Is there an owner responsible for code and production? | Team Catalog manages SLOs and on-call |
 
-Một ứng dụng có thể build riêng nhưng vẫn phải deploy cùng ứng dụng khác vì contract thay đổi không tương thích. Ngược lại, nhiều module có thể deploy chung dù build task của từng module được chọn riêng.
+An application may build separately yet still have to deploy alongside another application due to an incompatible contract change. Conversely, multiple modules may be deployed together even when each module's build task is selected individually.
 
-Build độc lập là điều kiện hỗ trợ autonomy, nhưng chưa tự chứng minh toàn bộ hệ thống đã đạt independent deployability.
+Independent build is an enabling condition for autonomy, but it does not by itself prove the entire system has achieved independent deployability.
 
-## 2. Chọn cách tổ chức source code
+## 2. Choosing How to Organize Source Code
 
-Có hai mô hình phổ biến.
+There are two common models.
 
-### 2.1 Multi-repository: một repository cho mỗi service
+### 2.1 Multi-repository: One Repository per Service
 
 ~~~text
 git/
@@ -80,25 +80,25 @@ git/
     Dockerfile
 ~~~
 
-Mỗi repository có lịch sử, quyền truy cập, pipeline, release tag và quy trình review riêng.
+Each repository has its own history, access permissions, pipeline, release tags, and review process.
 
-**Ưu điểm:**
-- Build context nhỏ và rõ.
-- Quyền sở hữu theo nhóm dễ phân định.
-- Pipeline chỉ chạy cho một service.
-- Có thể chọn nhịp nâng cấp Java, Spring Boot và dependency theo service.
-- Release/tag/version của từng ứng dụng không phụ thuộc một repository chung.
+**Advantages:**
+- Small and clear build context.
+- Easy to define team ownership.
+- Pipelines run only for a single service.
+- Each service can choose its own upgrade cadence for Java, Spring Boot, and dependencies.
+- Releases/tags/versions of each application do not depend on a shared repository.
 
-**Chi phí:**
-- Khó thực hiện một thay đổi xuyên nhiều service trong một pull request.
-- Cần quản lý nhiều repository, quyền, branch protection và template.
-- Dễ lệch phiên bản plugin/dependency nếu thiếu cơ chế quản lý chung.
-- Thay đổi shared library phải phát hành artifact và cập nhật consumer.
-- Tạo nhiều bản cấu hình CI giống nhau nếu không có template.
+**Costs:**
+- Hard to make cross-service changes in a single pull request.
+- Must manage many repositories, permissions, branch protections, and templates.
+- Plugin/dependency versions easily drift without shared governance mechanisms.
+- Shared library changes require publishing an artifact and updating consumers.
+- Creates duplicate CI configurations if templates are lacking.
 
-Multi-repo phù hợp khi nhóm có ownership rõ, pipeline/platform đủ tốt và các service cần vòng đời tương đối độc lập.
+Multi-repo fits well when teams have clear ownership, pipelines/platform tooling are mature, and services require relatively independent lifecycles.
 
-### 2.2 Monorepo: nhiều service trong một repository
+### 2.2 Monorepo: Multiple Services in One Repository
 
 ~~~text
 commerce-platform/
@@ -121,39 +121,39 @@ commerce-platform/
     src/
 ~~~
 
-Monorepo chứa nhiều ứng dụng nhưng vẫn có thể build một service theo task/path riêng. Một thay đổi trong Catalog có thể được review cùng contract và consumer test nếu cần.
+A monorepo holds multiple applications while still allowing a single service to be built via specific tasks/paths. A change in Catalog can be reviewed alongside contracts and consumer tests if needed.
 
-**Ưu điểm:**
-- Dễ thực hiện thay đổi đồng bộ trong một PR khi thật sự cần.
-- Dùng chung convention, plugin, wrapper và tooling.
-- Tái sử dụng code hoặc contract trong cùng repository thuận tiện.
-- Dễ tìm dependency giữa các module khi cấu trúc được quản lý tốt.
+**Advantages:**
+- Easy to make synchronized changes in one PR when genuinely needed.
+- Shares conventions, plugins, wrappers, and tooling.
+- Convenient reuse of code or contracts within the same repository.
+- Easy to inspect dependencies between modules when the structure is well managed.
 
-**Chi phí:**
-- Root build có thể cấu hình quá nhiều project nếu thiết kế không tốt.
-- Pipeline phải xác định module bị ảnh hưởng.
-- Một thay đổi root plugin/convention có thể tác động nhiều service.
-- Repository lớn có thể tăng thời gian checkout, indexing và CI.
-- Quyền truy cập và ownership cần được quy định theo thư mục/module.
+**Costs:**
+- Root build may configure too many projects if poorly designed.
+- Pipelines must determine which modules are affected.
+- A change to a root plugin/convention can impact multiple services.
+- Large repositories can increase checkout, indexing, and CI times.
+- Access permissions and ownership must be defined by directory/module.
 
-**Monorepo không có nghĩa build chung.** Mục tiêu là giữ ranh giới task/dependency để một ứng dụng có thể được kiểm tra độc lập, dù source nằm cùng repository.
+**Monorepo does not mean a shared build.** The goal is to preserve task/dependency boundaries so one application can be verified independently even though sources reside in the same repository.
 
-### 2.3 Chọn theo cấu trúc tổ chức
+### 2.3 Choosing Based on Organization Structure
 
-| Điều kiện | Hướng có thể phù hợp |
+| Condition | Potentially Suitable Direction |
 | --- | --- |
-| Nhóm nhỏ, nhiều thay đổi cùng nhau | Monorepo với module boundary rõ |
-| Nhóm domain lớn, ownership tách biệt | Multi-repo |
-| Shared contract thay đổi thường xuyên | Monorepo có thể giúp review phối hợp |
-| Service có nhịp runtime/dependency khác nhau | Multi-repo hoặc monorepo với build convention độc lập |
-| Platform team cung cấp golden path tốt | Cả hai mô hình đều có thể vận hành |
-| Nhiều service nhưng một nhóm sở hữu tất cả | Chọn theo dependency và release cadence, không theo số repo |
+| Small teams, many coupled changes | Monorepo with clear module boundaries |
+| Large domain teams, separate ownership | Multi-repo |
+| Shared contracts change frequently | Monorepo can help coordinated reviews |
+| Services with different runtime/dependency cadences | Multi-repo or monorepo with independent build conventions |
+| Platform team provides strong golden paths | Either model can operate effectively |
+| Multiple services owned by one team | Choose by dependency and release cadence, not repo count |
 
-Không có mô hình duy nhất đúng cho mọi tổ chức. Cần ưu tiên khả năng truy vết, build reproducibility, ownership và chi phí bảo trì.
+There is no single right model for every organization. Prioritize traceability, build reproducibility, ownership, and maintenance cost.
 
-## 3. Cấu trúc chuẩn của một ứng dụng Spring Boot
+## 3. Standard Structure of a Spring Boot Application
 
-Một ứng dụng Catalog có thể có cấu trúc:
+A Catalog application can have the structure:
 
 ~~~text
 catalog-service/
@@ -192,15 +192,15 @@ catalog-service/
       java/
 ~~~
 
-Ý nghĩa:
-- File build mô tả Java toolchain, dependency và task của chính Catalog.
-- Wrapper cố định phiên bản Gradle để developer/CI dùng cùng build tool.
-- Main source chứa code được đóng gói.
-- Test source chứa kiểm thử của ứng dụng.
-- Resource chứa cấu hình mặc định, migration và tài nguyên cần đóng gói.
-- Dockerfile tạo runtime image cho đúng artifact.
+Meaning:
+- The build file describes the Java toolchain, dependencies, and tasks of Catalog itself.
+- The wrapper pins the Gradle version so developers and CI use the same build tool.
+- Main source contains the code to be packaged.
+- Test source contains the application's tests.
+- Resources contain default configs, migrations, and packaged assets.
+- Dockerfile builds the runtime image for that exact artifact.
 
-Với Maven, cấu trúc tương đương dùng pom.xml và Maven Wrapper:
+With Maven, the equivalent structure uses pom.xml and the Maven Wrapper:
 
 ~~~text
 catalog-service/
@@ -215,7 +215,7 @@ catalog-service/
     test/java/
 ~~~
 
-### Một application entry point
+### A Single Application Entry Point
 
 ~~~java
 package com.example.catalog;
@@ -231,13 +231,13 @@ public class CatalogApplication {
 }
 ~~~
 
-Mỗi executable Spring Boot application có entry point riêng. Khi chạy Catalog, Spring context chỉ nên nạp component thuộc Catalog và những thư viện thực sự cần thiết.
+Each executable Spring Boot application has its own entry point. When running Catalog, the Spring context should load only components belonging to Catalog and libraries actually required.
 
-Không nên tạo một application class lớn quét package của mọi service trong cùng hệ thống. Việc component scan quá rộng có thể kéo dependency và bean không liên quan vào runtime.
+Do not create one giant application class that scans packages of every service in the system. Overly broad component scanning can pull unrelated dependencies and beans into the runtime.
 
-## 4. Gradle: build độc lập cho một service trong monorepo
+## 4. Gradle: Building a Single Service Independently in a Monorepo
 
-Một monorepo Gradle có thể khai báo project trong settings.gradle:
+A Gradle monorepo can declare projects in settings.gradle:
 
 ~~~groovy
 rootProject.name = 'commerce-platform'
@@ -248,7 +248,7 @@ include 'payment-service'
 include 'inventory-service'
 ~~~
 
-Root build.gradle chứa convention chung ở mức vừa đủ:
+Root build.gradle contains just enough shared conventions:
 
 ~~~groovy
 allprojects {
@@ -263,7 +263,7 @@ subprojects {
 }
 ~~~
 
-File catalog-service/build.gradle:
+The catalog-service/build.gradle file:
 
 ~~~groovy
 plugins {
@@ -290,9 +290,9 @@ tasks.named('test') {
 }
 ~~~
 
-Các phiên bản plugin 3.x.y và 1.x.y là placeholder. Hãy thay bằng phiên bản tương thích với Java, Gradle và Spring Boot được tổ chức hỗ trợ; không dùng literal placeholder trong build thực tế.
+Plugin versions 3.x.y and 1.x.y are placeholders. Replace them with versions compatible with the Java, Gradle, and Spring Boot versions supported by your organization; do not use literal placeholders in real builds.
 
-Chạy từ root:
+Run from root:
 
 ~~~bash
 ./gradlew :catalog-service:clean
@@ -300,7 +300,7 @@ Chạy từ root:
 ./gradlew :catalog-service:bootJar
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .gradlew.bat :catalog-service:clean
@@ -308,33 +308,33 @@ Trên Windows:
 .gradlew.bat :catalog-service:bootJar
 ~~~
 
-Gradle chỉ thực thi các task được yêu cầu và dependency graph cần thiết cho các task đó. Tuy nhiên, root build vẫn có thể cấu hình nhiều project. Muốn giảm chi phí configuration, cần dùng plugin/convention phù hợp, tránh logic root nặng và cân nhắc các khả năng như configuration cache hoặc isolated projects theo phiên bản Gradle thực tế.
+Gradle executes only the requested tasks and the dependency graph required for those tasks. However, the root build may still configure multiple projects. To reduce configuration overhead, use appropriate plugins/conventions, avoid heavy root logic, and consider capabilities such as configuration cache or isolated projects depending on the actual Gradle version.
 
-### Kiểm tra artifact
+### Verifying the Artifact
 
-Thông thường Spring Boot Gradle plugin tạo executable JAR trong build/libs của project:
+Typically, the Spring Boot Gradle plugin produces an executable JAR inside the project's build/libs:
 
 ~~~text
 catalog-service/build/libs/catalog-service-1.0.0.jar
 ~~~
 
-Tên chính xác phụ thuộc archiveBaseName, version và cấu hình build. Chạy:
+The exact filename depends on archiveBaseName, version, and build configuration. Run:
 
 ~~~bash
 java -jar catalog-service/build/libs/catalog-service-1.0.0.jar
 ~~~
 
-Nếu chỉ build Catalog, CI không cần tạo JAR của Order hoặc Payment trừ khi Catalog có khai báo dependency tới artifact được build từ source của chúng.
+When building only Catalog, CI does not need to build JARs for Order or Payment unless Catalog declares a dependency on artifacts built from their source.
 
-## 5. Gradle multi-repo: mỗi service là một build độc lập
+## 5. Gradle Multi-Repo: Each Service Is an Independent Build
 
-Với multi-repo, catalog-service có settings.gradle riêng:
+With multi-repo, catalog-service has its own settings.gradle:
 
 ~~~groovy
 rootProject.name = 'catalog-service'
 ~~~
 
-build.gradle riêng quản lý plugin và dependency:
+Its own build.gradle manages plugins and dependencies:
 
 ~~~groovy
 plugins {
@@ -368,9 +368,9 @@ tasks.named('test') {
 }
 ~~~
 
-Trong CI, checkout repository Catalog, dùng Gradle Wrapper và build artifact của repository này. Không cần clone source Order hay Payment để compile.
+In CI, check out the Catalog repository, use the Gradle Wrapper, and build the repository's artifact. There is no need to clone Order or Payment source to compile.
 
-Nếu Catalog cần một thư viện dùng chung, dependency nên được tiêu thụ như một artifact đã publish, ví dụ:
+If Catalog needs a shared library, the dependency should be consumed as a published artifact, for example:
 
 ~~~groovy
 dependencies {
@@ -378,21 +378,21 @@ dependencies {
 }
 ~~~
 
-Nhờ đó build Catalog có thể lấy dependency từ artifact repository mà không cần biên dịch source của repository observability trong cùng một lần chạy.
+This allows the Catalog build to pull the dependency from an artifact repository without compiling the observability repository's source in the same run.
 
-### Gradle composite build
+### Gradle Composite Builds
 
-Composite build cho phép một build tham chiếu build khác trong quá trình phát triển cục bộ, ví dụ:
+A composite build allows one build to reference another during local development, for example:
 
 ~~~groovy
 includeBuild('../platform-libraries/observability-starter')
 ~~~
 
-Đây là công cụ hữu ích khi sửa đồng thời library và consumer. Nhưng nếu CI production luôn phải include source build của library, service vẫn có dependency build-time vào repository đó. Muốn artifact service thực sự tái lập và độc lập, cần publish/version library và xác định rõ khi nào dùng composite build để phát triển.
+This is useful when editing a library and its consumer simultaneously. However, if production CI always has to include the library's source build, the service still has a build-time dependency on that repository. For service artifacts to be truly reproducible and independent, publish/version libraries and clearly define when composite builds are used for development.
 
-## 6. Maven: build một ứng dụng độc lập
+## 6. Maven: Building an Independent Application
 
-Một repository Maven riêng có pom.xml như sau:
+A separate Maven repository has a pom.xml such as:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -458,9 +458,9 @@ Một repository Maven riêng có pom.xml như sau:
 </project>
 ~~~
 
-Phiên bản 3.x.y là placeholder cần thay bằng phiên bản thực tế tương thích. Maven Wrapper nên được commit cùng repository để developer và CI sử dụng cùng Maven distribution.
+Version 3.x.y is a placeholder to be replaced with an actual compatible version. The Maven Wrapper should be committed to the repository so developers and CI use the same Maven distribution.
 
-Các lệnh thường dùng:
+Common commands:
 
 ~~~bash
 ./mvnw clean
@@ -469,7 +469,7 @@ Các lệnh thường dùng:
 ./mvnw spring-boot:repackage
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .mvnw.cmd clean
@@ -477,11 +477,11 @@ Trên Windows:
 .mvnw.cmd package
 ~~~
 
-Khi cấu hình plugin execution phù hợp, package sẽ tạo executable Spring Boot JAR. Kiểm tra target/ và chạy bằng java -jar.
+With proper plugin execution configuration, package produces an executable Spring Boot JAR. Inspect target/ and run with java -jar.
 
-### Maven multi-module trong monorepo
+### Maven Multi-Module in a Monorepo
 
-Root pom.xml có thể khai báo modules:
+Root pom.xml can declare modules:
 
 ~~~xml
 <packaging>pom</packaging>
@@ -492,38 +492,38 @@ Root pom.xml có thể khai báo modules:
 </modules>
 ~~~
 
-Build riêng một module:
+Build a single module separately:
 
 ~~~bash
 ./mvnw -pl catalog-service test
 ./mvnw -pl catalog-service package
 ~~~
 
-Thêm -am (also make) nếu module cần những module khác trong cùng reactor:
+Add -am (also make) if the module needs other modules within the same reactor:
 
 ~~~bash
 ./mvnw -pl catalog-service -am package
 ~~~
 
-Cần hiểu rõ khác biệt: -pl chỉ chọn project, còn -am yêu cầu Maven build thêm các module phụ thuộc trong reactor. Nếu Catalog phụ thuộc source của một module shared trong reactor, build không còn chỉ gồm Catalog. Điều này có thể là chủ đích trong monorepo, nhưng phải được phản ánh trong dependency graph và thời gian CI.
+Understand the distinction clearly: -pl selects only the project, whereas -am tells Maven to also build dependent modules in the reactor. If Catalog depends on the source of a shared module in the reactor, the build no longer includes only Catalog. This may be intentional in a monorepo, but it must be reflected in the dependency graph and CI duration.
 
-## 7. Quản lý phiên bản Spring Boot, Java và dependency
+## 7. Managing Spring Boot, Java, and Dependency Versions
 
-Các service có thể cần cùng một baseline Java/Spring Boot để giảm chi phí hỗ trợ, nhưng không nhất thiết phải dùng chung mọi dependency và nhịp nâng cấp.
+Services may share a Java/Spring Boot baseline to reduce support costs, but they do not necessarily have to share every dependency or upgrade cadence.
 
-### Dùng BOM để quản lý dependency
+### Using a BOM to Manage Dependencies
 
-Spring Boot dependency management cung cấp bộ phiên bản tương thích cho nhiều thư viện. Với Maven có thể import spring-boot-dependencies; với Gradle có thể dùng plugin dependency management hoặc native platform/BOM.
+Spring Boot dependency management provides a compatible set of versions for many libraries. With Maven, you can import spring-boot-dependencies; with Gradle, you can use the dependency management plugin or native platform/BOM support.
 
-Mục tiêu:
-- Không khai báo phiên bản rời rạc cho mọi Spring module nếu BOM đã quản lý.
-- Tránh hai service vô tình dùng hai phiên bản thư viện có behavior khác nhau khi contract cần thống nhất.
-- Cập nhật dependency có chủ đích và qua CI/security checks.
-- Ghi lại version runtime và build tool trong artifact metadata.
+Goals:
+- Avoid declaring scattered versions for every Spring module when the BOM already manages them.
+- Prevent two services from accidentally using two library versions with differing behaviors when contracts need consistency.
+- Update dependencies intentionally and through CI/security checks.
+- Record runtime and build tool versions in artifact metadata.
 
-### Java toolchain
+### Java Toolchain
 
-Gradle Java toolchain giúp chỉ định JDK dùng để compile/test thay vì phụ thuộc JDK mặc định của máy developer:
+Gradle Java toolchains specify the JDK used to compile/test instead of relying on the default JDK on a developer's machine:
 
 ~~~groovy
 java {
@@ -533,44 +533,44 @@ java {
 }
 ~~~
 
-Maven có thể dùng maven.compiler.release hoặc cấu hình toolchain plugin theo chính sách của tổ chức. CI cũng phải cung cấp JDK tương ứng.
+Maven can use maven.compiler.release or configure the toolchain plugin per organizational policy. CI must also provide the corresponding JDK.
 
-Không chỉ kiểm tra compile. Runtime container phải dùng JRE/JDK tương thích với bytecode và thư viện được đóng gói. Một ứng dụng compile bằng JDK mới nhưng chạy trên runtime cũ có thể thất bại ngay khi startup.
+Do not check compilation alone. The runtime container must use a JRE/JDK compatible with the packaged bytecode and libraries. An application compiled with a newer JDK but run on an older runtime can fail immediately on startup.
 
-### Version catalog và convention plugin
+### Version Catalogs and Convention Plugins
 
-Trong monorepo Gradle, version catalog có thể tập trung alias và version dependency; convention plugin có thể áp dụng cấu hình Java, test, Spring Boot và quality checks nhất quán.
+In a Gradle monorepo, a version catalog can centralize dependency aliases and versions; convention plugins can consistently apply Java, test, Spring Boot, and quality check configurations.
 
-Tuy nhiên, nếu root build/convention plugin thay đổi, mọi service có thể bị ảnh hưởng. Cần test convention plugin, version hóa nếu được publish và có migration plan khi thay đổi quy tắc chung.
+However, if a root build/convention plugin changes, every service can be affected. Test convention plugins, version them if published, and have a migration plan when changing shared rules.
 
-## 8. Shared library: dùng lại vừa đủ
+## 8. Shared Libraries: Reuse Just Enough
 
-Những thư viện có thể dùng chung:
+Libraries suitable for sharing:
 - Logging/trace context integration.
-- Authentication client hoặc chuẩn security nội bộ.
-- Error response model nếu contract được quản lý.
-- API client generated từ OpenAPI/gRPC.
-- Observability starter.
-- Domain-independent utility thực sự ổn định.
+- Authentication clients or internal security standards.
+- Error response models when the contract is governed.
+- API clients generated from OpenAPI/gRPC.
+- Observability starters.
+- Truly stable, domain-independent utilities.
 
-Cẩn trọng khi tạo một shared library chứa:
-- Entity JPA của nhiều service.
-- Repository truy cập database của service khác.
-- Business service xuyên nhiều bounded context.
-- DTO dùng chung cho mọi endpoint dù semantics khác nhau.
-- Một bộ model domain khổng lồ khiến release nào cũng buộc các service cập nhật.
+Be cautious when creating a shared library containing:
+- JPA entities across multiple services.
+- Repositories accessing another service's database.
+- Business services spanning multiple bounded contexts.
+- DTOs shared across endpoints despite different semantics.
+- A massive domain model library that forces all services to update on every release.
 
-**Shared library có thể tạo coupling ở thời điểm build.** Nếu mọi service phụ thuộc version mới nhất của một thư viện lớn, thay đổi nhỏ trong library có thể buộc tất cả build/test lại. Ưu tiên thư viện nhỏ, versioned, có compatibility policy và không mang ownership dữ liệu của service khác.
+**Shared libraries can create build-time coupling.** If every service depends on the latest version of a large library, a small library change can force everything to rebuild and retest. Prefer small, versioned libraries with compatibility policies and without carrying another service's data ownership.
 
-### Phân biệt contract artifact và implementation library
+### Distinguishing Contract Artifacts and Implementation Libraries
 
-Contract artifact mô tả cách hai service giao tiếp; implementation library chứa code thực thi. Ví dụ OpenAPI spec có thể sinh client cho Catalog consumer, nhưng không nên đưa toàn bộ implementation của Catalog vào classpath Order.
+A contract artifact describes how two services communicate; an implementation library contains execution code. For example, an OpenAPI spec can generate a client for Catalog consumers, whereas Catalog's entire implementation should not be placed on Order's classpath.
 
-Nếu consumer cần dùng một DTO, có thể publish schema/contract hoặc generated model có version. Consumer vẫn phải hiểu semantics và không được dùng shared DTO như quyền truy cập database.
+If a consumer needs a DTO, publish a versioned schema/contract or generated model. The consumer must still understand the semantics and must not treat shared DTOs as database access privileges.
 
-## 9. Cấu trúc package trong Spring Boot
+## 9. Package Structure in Spring Boot
 
-Một cách tổ chức theo feature/domain:
+One way to organize by feature/domain:
 
 ~~~text
 com.example.catalog
@@ -598,19 +598,19 @@ com.example.catalog
   health/
 ~~~
 
-Cấu trúc này giữ API, application logic, domain và persistence của Catalog trong một application boundary. Không nhất thiết phải tạo một Gradle subproject cho từng package; package/module boundary ở code và build boundary của ứng dụng là hai cấp độ khác nhau.
+This structure keeps Catalog's API, application logic, domain, and persistence within a single application boundary. It is not necessary to create a Gradle subproject for every package; code-level package/module boundaries and application build boundaries are two distinct levels.
 
-Tránh để một service import trực tiếp package private của service khác. Nếu hai service cần giao tiếp, dùng HTTP/gRPC client hoặc event consumer theo contract đã công bố.
+Avoid letting one service directly import private packages of another service. If two services need to communicate, use an HTTP/gRPC client or an event consumer per published contracts.
 
-### Component scan
+### Component Scan
 
-Application class nên nằm ở package root của chính service để component scan tự nhiên bao phủ package con cần thiết. Nếu shared library có configuration, có thể dùng auto-configuration hoặc import rõ ràng theo cách thư viện hỗ trợ.
+The application class should reside in the root package of its own service so component scanning naturally covers the necessary subpackages. If a shared library provides configuration, use auto-configuration or explicit imports as supported by the library.
 
-Không mở component scan tới package root của toàn monorepo; điều này có thể kéo controller, repository, entity và bean của ứng dụng khác vào context.
+Do not widen component scanning to the root package of an entire monorepo; this can pull controllers, repositories, entities, and beans from other applications into the context.
 
-## 10. Cấu hình ứng dụng độc lập
+## 10. Independent Application Configuration
 
-Mỗi service có application.yml và cấu hình riêng:
+Each service has its own application.yml and configuration:
 
 ~~~yaml
 spring:
@@ -629,31 +629,31 @@ server:
   port: 8080
 ~~~
 
-Các placeholder trong YAML minh họa cách lấy cấu hình từ environment. Không commit mật khẩu production hoặc token vào repository. Cần dùng secret manager hoặc cơ chế quản lý secret của nền tảng.
+Placeholders in YAML illustrate how configuration is read from the environment. Do not commit production passwords or tokens to the repository. Use a secret manager or the platform's secret management mechanism.
 
-### Profiles và environment
+### Profiles and Environments
 
-Có thể có:
-- application.yml: default an toàn, không chứa secret.
-- application-local.yml: cấu hình máy cá nhân.
-- application-test.yml: cấu hình kiểm thử.
-- Environment variables: cấu hình deploy.
-- Secret store: mật khẩu, private key, credential.
+You may have:
+- application.yml: safe defaults, containing no secrets.
+- application-local.yml: personal machine configuration.
+- application-test.yml: testing configuration.
+- Environment variables: deployment configuration.
+- Secret store: passwords, private keys, credentials.
 
-Không nên tạo một profile tên production rồi nhúng endpoint/secret cố định. Cấu hình runtime cần được cấp theo môi trường và có thể kiểm tra riêng khỏi artifact.
+Do not create a profile named production and hardcode endpoints/secrets inside it. Runtime configuration must be supplied per environment and inspectable separately from the artifact.
 
-### Mỗi service có cổng và identity riêng
+### Each Service Has Its Own Port and Identity
 
-Khi chạy local đồng thời:
+When running concurrently locally:
 - Catalog: 8081.
 - Order: 8082.
 - Payment: 8083.
 
-Cổng là ví dụ; container production thường có thể dùng cùng internal port 8080 vì mỗi container/network namespace riêng. Tên service, metrics, health endpoint và resource identity cần nhất quán để quan sát.
+Ports are examples; production containers can usually share the same internal port 8080 because each has its own container/network namespace. Service names, metrics, health endpoints, and resource identities must be consistent for observability.
 
-## 11. Quản lý database migration riêng
+## 11. Managing Database Migrations Separately
 
-Một ứng dụng Spring Boot có thể dùng Flyway hoặc Liquibase để quản lý schema thuộc service đó. Ví dụ:
+A Spring Boot application can use Flyway or Liquibase to manage schemas belonging to that service. Example:
 
 ~~~text
 catalog-service/
@@ -663,21 +663,21 @@ catalog-service/
       V2__add_product_status.sql
 ~~~
 
-Catalog chịu trách nhiệm schema Catalog. Order không nên phụ thuộc vào migration nội bộ của Catalog hoặc chạy script trực tiếp vào Catalog DB.
+Catalog is responsible for the Catalog schema. Order should not depend on Catalog's internal migrations or run scripts directly against the Catalog DB.
 
-Build độc lập không có nghĩa migration luôn chạy an toàn khi ứng dụng khởi động. Với production:
-- Migration có thể được chạy bằng một job riêng hoặc giai đoạn release có kiểm soát.
-- Dùng expand-and-contract cho schema thay đổi phá vỡ.
-- Kiểm tra tương thích giữa phiên bản app cũ và schema mới trong rolling deploy.
-- Backup/restore và rollback migration phải có kế hoạch.
-- Tránh migration dài giữ lock trong giờ cao điểm.
-- Theo dõi migration version và kết quả trên từng môi trường.
+Independent builds do not mean migrations always run safely at application startup. For production:
+- Migrations can run via a dedicated job or a controlled release stage.
+- Use expand-and-contract for breaking schema changes.
+- Verify compatibility between the old app version and the new schema during rolling deploys.
+- Backup/restore and migration rollback plans must exist.
+- Avoid long-running lock-holding migrations during peak traffic.
+- Track migration versions and results across each environment.
 
-Ví dụ đổi cột cần triển khai theo pha: thêm cột mới, backfill, dual-read/dual-write nếu cần, chuyển code, sau đó mới xóa cột cũ khi không còn consumer. Không dùng một release duy nhất để drop cột mà app cũ vẫn đang chạy.
+For example, renaming a column should be rolled out in phases: add the new column, backfill, dual-read/dual-write if needed, switch code, and only then drop the old column when no consumers remain. Do not drop a column in a single release while old app instances are still running.
 
-## 12. API/event contract không được phụ thuộc vào build cùng lúc
+## 12. API/Event Contracts Must Not Require Building Simultaneously
 
-Giả sử Order cần dùng Catalog API. Trong build Order, nó chỉ cần client contract hoặc generated client version đã publish. Không cần build source Catalog cùng thời điểm.
+Suppose Order needs to use the Catalog API. In Order's build, it only needs the published contract or generated client version. It does not need to build Catalog's source at the same time.
 
 ~~~text
 Catalog Service
@@ -694,19 +694,19 @@ Catalog Service
        Order Service build
 ~~~
 
-Các nguyên tắc:
-- Contract có version và owner.
-- Producer thêm field theo hướng tương thích khi có thể.
-- Consumer có tests cho schema và semantics mà nó dùng.
-- Breaking change dùng migration plan và support window.
-- Event consumer hỗ trợ dữ liệu lịch sử theo replay/retention policy.
-- Không giả định build pass đồng nghĩa runtime contract tương thích.
+Principles:
+- Contracts have versions and owners.
+- Producers add fields in a backward-compatible way whenever possible.
+- Consumers have tests for the schemas and semantics they rely on.
+- Breaking changes use migration plans and support windows.
+- Event consumers support historical data per replay/retention policies.
+- Do not assume a passing build implies runtime contract compatibility.
 
-Nếu Order gọi Catalog API trong runtime, việc compile không chứng minh Catalog đang deploy đúng version. Cần integration/contract tests và rollout compatibility.
+If Order calls the Catalog API at runtime, compilation does not prove Catalog is deployed at the matching version. Integration/contract tests and rollout compatibility are required.
 
-## 13. Tạo REST client theo contract
+## 13. Creating REST Clients from Contracts
 
-Spring Boot có thể dùng HTTP interface, RestClient hoặc WebClient tùy phiên bản và nhu cầu. Ví dụ interface đơn giản:
+Spring Boot can use HTTP interfaces, RestClient, or WebClient depending on version and needs. Simple interface example:
 
 ~~~java
 public interface CatalogClient {
@@ -714,32 +714,32 @@ public interface CatalogClient {
 }
 ~~~
 
-Implementation cần định nghĩa base URL, timeout, auth, serialization và error mapping theo cấu hình của Order. Không hard-code địa chỉ Catalog production vào code.
+The implementation must define base URL, timeouts, auth, serialization, and error mapping per Order's configuration. Do not hardcode production Catalog addresses in code.
 
-Một client production cần:
-- Timeout connect/read phù hợp ngân sách latency.
-- Retry có giới hạn và chỉ với thao tác phù hợp.
-- Idempotency khi request có side effect.
-- Circuit breaker/bulkhead nếu cần.
-- Trace propagation và metrics.
-- Mapping lỗi rõ ràng.
+A production client needs:
+- Connect/read timeouts suited to the latency budget.
+- Bounded retries only for appropriate operations.
+- Idempotency when requests have side effects.
+- Circuit breaker/bulkhead if needed.
+- Trace propagation and metrics.
+- Clear error mapping.
 - Version compatibility.
 
-Nếu dùng generated client, version client artifact phải được pin và cập nhật theo contract. Không tự động lấy latest trong mỗi build vì artifact có thể đổi behavior mà không có PR review.
+If using a generated client, the client artifact version must be pinned and updated per contract. Do not automatically pull latest on every build because the artifact could change behavior without PR review.
 
-## 14. Build và test không cần service khác chạy
+## 14. Building and Testing Without Running Other Services
 
-Một mục tiêu của build độc lập là unit test Catalog không phải khởi động Order, Payment hoặc broker thật.
+One goal of independent builds is that Catalog unit tests do not have to start Order, Payment, or a real broker.
 
-Phân lớp kiểm thử:
-1. **Unit test:** domain/application logic với dependency giả hoặc mock có chủ đích.
-2. **Spring slice test:** ví dụ WebMvcTest hoặc DataJpaTest để kiểm tra phần Spring cần thiết.
-3. **Component/integration test:** chạy với database/broker thực tế qua Testcontainers hoặc môi trường test tương đương.
-4. **Contract test:** kiểm tra provider/consumer theo spec.
-5. **End-to-end test:** kiểm tra hành trình nhiều service, chạy ít hơn và dành cho luồng quan trọng.
-6. **Smoke test:** xác minh artifact vừa deploy khởi động và đáp ứng endpoint cần thiết.
+Testing tiers:
+1. **Unit tests:** domain/application logic with deliberate fakes or mocks.
+2. **Spring slice tests:** e.g., WebMvcTest or DataJpaTest to test the required Spring slice.
+3. **Component/integration tests:** run against real databases/brokers via Testcontainers or equivalent test environments.
+4. **Contract tests:** verify provider/consumer against specs.
+5. **End-to-end tests:** verify multi-service journeys, run less frequently and reserved for critical flows.
+6. **Smoke tests:** verify the newly deployed artifact starts up and responds on required endpoints.
 
-Ví dụ test Spring Boot:
+Spring Boot test example:
 
 ~~~java
 @SpringBootTest
@@ -750,63 +750,63 @@ class CatalogApplicationTest {
 }
 ~~~
 
-Test này xác nhận context khởi động trong cấu hình test, nhưng không chứng minh toàn bộ API/DB/event hoạt động. Cần test bổ sung theo rủi ro và dependency của ứng dụng.
+This test verifies the context starts under the test configuration, but it does not prove all APIs/DBs/events work. Additional tests are needed based on application risks and dependencies.
 
-### Test với Testcontainers
+### Testing with Testcontainers
 
-Một integration test có thể khởi chạy PostgreSQL riêng trong container để kiểm tra repository/migration. Khi test, mỗi service chỉ khởi tạo dependency mà chính service đó cần.
+An integration test can launch an isolated PostgreSQL container to test repositories/migrations. During testing, each service starts only the dependencies that service itself needs.
 
-Lợi ích:
-- Build không cần database dùng chung của môi trường staging.
-- Test có thể lặp lại và cô lập.
-- Version DB có thể pin.
-- CI có thể chạy trong worker/container phù hợp.
+Benefits:
+- Builds do not require a shared staging database.
+- Tests are repeatable and isolated.
+- DB versions can be pinned.
+- CI can run in suitable workers/containers.
 
-Chi phí:
-- Cần Docker/container runtime hoặc môi trường hỗ trợ.
-- Khởi tạo container tốn thời gian.
-- Test phải quản lý dữ liệu và cleanup.
-- Không thay thế kiểm thử network/security thật ở môi trường tích hợp.
+Costs:
+- Requires Docker/container runtime or a supported environment.
+- Starting containers takes time.
+- Tests must manage data and cleanup.
+- Does not replace real network/security testing in integrated environments.
 
-## 15. Gradle task và Maven lifecycle theo service
+## 15. Per-Service Gradle Tasks and Maven Lifecycles
 
-Một pipeline build service nên có các bước rõ:
-- Kiểm tra wrapper/toolchain.
+A service build pipeline should have clear steps:
+- Verify wrapper/toolchain.
 - Compile.
 - Unit tests.
-- Integration/contract tests theo scope.
-- Static analysis/lint.
+- Integration/contract tests per scope.
+- Static analysis/linting.
 - Dependency vulnerability checks.
 - Package executable JAR.
-- Tạo SBOM/metadata nếu tổ chức yêu cầu.
+- Generate SBOM/metadata if required by the organization.
 - Build container image.
 - Scan image.
-- Publish artifact/image theo version bất biến.
+- Publish immutable versioned artifact/image.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~bash
 ./gradlew :catalog-service:check
 ./gradlew :catalog-service:bootJar
 ~~~
 
-Ví dụ Maven:
+Maven example:
 
 ~~~bash
 ./mvnw -pl catalog-service verify
 ~~~
 
-Maven verify thường chạy các phase trước đó trong lifecycle và các plugin đã được gắn vào lifecycle. Nếu integration test plugin chưa cấu hình, lệnh verify không tự động tạo ra mọi kiểm thử mà nhóm mong muốn.
+Maven verify typically runs preceding lifecycle phases and plugins bound to the lifecycle. If an integration test plugin is not configured, running verify will not automatically create all the tests the team expects.
 
-### Không dùng task build chung một cách mặc định
+### Do Not Use Shared Build Tasks by Default
 
-Chạy ./gradlew build hoặc mvn verify ở root có thể build nhiều service. Điều này phù hợp cho nightly/full regression hoặc thay đổi root convention, nhưng CI theo service nên xác định đúng project bị ảnh hưởng.
+Running ./gradlew build or mvn verify at the root may build multiple services. This suits nightly/full regressions or root convention changes, but per-service CI should target only the affected project.
 
-Nếu thay đổi ở một thư viện dùng chung, pipeline cần chạy consumer impact tests cho những service sử dụng artifact đó. Tách build không có nghĩa bỏ qua dependency thật.
+If a shared library changes, the pipeline needs to run consumer impact tests for services using that artifact. Separating builds does not mean ignoring real dependencies.
 
-## 16. CI pipeline độc lập cho từng ứng dụng
+## 16. Independent CI Pipeline for Each Application
 
-Một workflow CI cho Catalog có thể mô tả:
+A CI workflow for Catalog can be described as:
 
 ~~~text
 Push / Pull Request affecting catalog-service
@@ -839,59 +839,59 @@ Push / Pull Request affecting catalog-service
          Deployment workflow / approval
 ~~~
 
-CI của Catalog không cần chạy pipeline Order khi source Order không thay đổi. Tuy nhiên:
-- Thay đổi shared build convention có thể ảnh hưởng tất cả service.
-- Thay đổi contract Catalog cần kiểm tra consumer đã đăng ký.
-- Thay đổi thư viện chung cần chạy compatibility tests.
-- Thay đổi base image hoặc JDK có thể cần rebuild nhiều service.
-- Một PR thay đổi nhiều thư mục cần xác định tất cả module bị ảnh hưởng.
+Catalog's CI does not need to run Order's pipeline when Order's source has not changed. However:
+- Changes to shared build conventions can affect all services.
+- Changes to Catalog contracts need verification against registered consumers.
+- Changes to shared libraries need compatibility tests.
+- Changes to base images or JDKs may require rebuilding multiple services.
+- A PR changing multiple directories must identify all affected modules.
 
-### Path filters trong monorepo
+### Path Filters in a Monorepo
 
-CI có thể chỉ chạy Catalog khi thay đổi nằm trong:
+CI can run Catalog only when changes occur in:
 - catalog-service/**
-- build convention được Catalog sử dụng.
-- contract mà Catalog sở hữu.
-- shared library mà Catalog phụ thuộc.
+- build conventions used by Catalog.
+- contracts owned by Catalog.
+- shared libraries Catalog depends on.
 
-Nhưng path filter cần hiểu dependency graph. Nếu một file root build.gradle thay đổi, tất cả service có thể bị ảnh hưởng dù path filter đơn giản chỉ nhìn thư mục service.
+However, path filters must understand the dependency graph. If a root build.gradle file changes, all services may be affected even if a naive path filter only looks at service directories.
 
-### Tránh build không tái lập
+### Avoiding Non-Reproducible Builds
 
-- Commit Gradle/Maven Wrapper.
-- Pin plugin và dependency version.
-- Dùng lockfile/dependency locking khi phù hợp.
-- Kiểm soát JDK, locale và build environment.
-- Không tải dependency từ URL không ổn định.
-- Dùng artifact repository có retention và access policy.
-- Không dùng latest hoặc dynamic version trong release build nếu không kiểm soát.
-- Lưu build metadata/commit SHA trong artifact.
+- Commit Gradle/Maven Wrappers.
+- Pin plugin and dependency versions.
+- Use lockfiles/dependency locking when appropriate.
+- Control JDK, locale, and build environment.
+- Do not fetch dependencies from unstable URLs.
+- Use an artifact repository with retention and access policies.
+- Do not use latest or dynamic versions in release builds without control.
+- Store build metadata/commit SHA in the artifact.
 
-Build tái lập giúp xác định artifact production được tạo từ source và dependency nào, hỗ trợ rollback và audit.
+Reproducible builds help identify which source and dependencies produced a production artifact, supporting rollbacks and audits.
 
-## 17. Versioning artifact và container image
+## 17. Versioning Artifacts and Container Images
 
-Mỗi service nên có version độc lập, ví dụ:
+Each service should have an independent version, for example:
 - catalog-service: 1.8.0
 - order-service: 2.4.1
 - payment-service: 1.3.2
 
-Không nhất thiết các service cùng tăng version theo một số chung. Version nên phản ánh release của từng artifact và quy ước SemVer nếu tổ chức chọn SemVer.
+Services do not need to increment versions in lockstep. Versions should reflect each artifact's releases and SemVer conventions if the organization adopts SemVer.
 
-Container image nên được publish bằng tag không mơ hồ, ví dụ:
+Container images should be published with unambiguous tags, for example:
 
 ~~~text
 registry.example.com/catalog-service:1.8.0
 registry.example.com/catalog-service:git-a1b2c3d
 ~~~
 
-Production deployment nên có cách xác định image digest bất biến, vì tag có thể bị ghi đè nếu registry policy cho phép. Build pipeline nên ghi commit SHA, build time và dependency metadata theo yêu cầu audit.
+Production deployments should have a way to specify immutable image digests, since tags can be overwritten if registry policy allows it. The build pipeline should record commit SHA, build time, and dependency metadata per audit requirements.
 
-Nếu một shared library phát hành version 2.3.1, Catalog có thể nâng cấp riêng và chạy tests mà không buộc Order nâng cấp cùng lúc. Cần giữ compatibility của library theo support policy.
+If a shared library releases version 2.3.1, Catalog can upgrade individually and run tests without forcing Order to upgrade at the same time. Library compatibility must be maintained according to support policies.
 
-## 18. Dockerfile cho Spring Boot application
+## 18. Dockerfile for a Spring Boot Application
 
-Một Dockerfile đơn giản dùng executable JAR:
+A simple Dockerfile using an executable JAR:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -909,33 +909,33 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Tên artifact phải khớp output thực tế của build. Base image và version cần pin theo policy; trong production nên ưu tiên image được scan, có digest/version kiểm soát và được cập nhật bảo mật.
+The artifact name must match the actual build output. Base images and versions must be pinned by policy; in production, prefer scanned images with controlled digests/versions and security updates.
 
-### Build container từ artifact đã kiểm thử
+### Building Containers from Tested Artifacts
 
-Có hai cách thường gặp:
-- CI build JAR rồi đóng gói image từ đúng JAR đã được test.
-- Multi-stage Docker build thực hiện compile/package trong builder stage rồi tạo runtime image.
+Two common approaches:
+- CI builds the JAR and then packages the image from that exact tested JAR.
+- Multi-stage Docker build compiles/packages in a builder stage and then creates the runtime image.
 
-Cách đầu giúp đảm bảo image chứa artifact đã qua test nếu pipeline không build lại khác nội dung. Multi-stage build tiện cho môi trường developer, nhưng cần kiểm soát cache, dependency và provenance.
+The first ensures the image contains the exact artifact that passed tests, provided the pipeline does not rebuild different contents. Multi-stage builds are convenient for developer environments, though caching, dependencies, and provenance must be controlled.
 
-### Runtime container
+### Runtime Containers
 
-- Chạy non-root user.
-- Không đóng gói secret vào image.
-- Externalize config.
-- Giới hạn CPU/memory phù hợp.
-- Có health endpoints.
-- Log ra stdout/stderr theo chuẩn nền tảng.
-- Graceful shutdown và termination grace period.
-- Image nhỏ, ít package thừa.
-- Scan vulnerability và có quy trình rebuild khi base image có bản vá.
+- Run as a non-root user.
+- Do not bake secrets into images.
+- Externalize configuration.
+- Set appropriate CPU/memory limits.
+- Provide health endpoints.
+- Log to stdout/stderr per platform standards.
+- Configure graceful shutdown and termination grace periods.
+- Keep images small with minimal extra packages.
+- Scan for vulnerabilities and have a rebuild process when base images receive patches.
 
-## 19. Spring Boot health và readiness
+## 19. Spring Boot Health and Readiness
 
-Một service build độc lập vẫn phải cung cấp tín hiệu để platform biết nó có thể phục vụ hay chưa.
+An independently built service must still provide signals so the platform knows whether it can serve traffic.
 
-Spring Boot Actuator có thể cung cấp health endpoints. Cấu hình ví dụ:
+Spring Boot Actuator can provide health endpoints. Example configuration:
 
 ~~~yaml
 management:
@@ -949,7 +949,7 @@ management:
         include: health,info,metrics
 ~~~
 
-Kubernetes Deployment có thể dùng readiness và liveness:
+A Kubernetes Deployment can use readiness and liveness:
 
 ~~~yaml
 readinessProbe:
@@ -967,92 +967,92 @@ livenessProbe:
   failureThreshold: 3
 ~~~
 
-Readiness trả lời pod đã sẵn sàng nhận traffic chưa. Liveness giúp phát hiện tiến trình không thể tự phục hồi. Không đưa mọi dependency ngoài vào liveness probe theo cách khiến toàn bộ pod restart khi một hệ thống bên ngoài tạm lỗi.
+Readiness answers whether the pod is ready to receive traffic. Liveness helps detect processes that cannot self-recover. Do not put every external dependency into the liveness probe in a way that causes all pods to restart when an external system temporarily errors.
 
-Cấu hình endpoint phải phù hợp Spring Boot version và health group thực tế của ứng dụng. Không copy probe path vào Kubernetes nếu Actuator chưa được thêm hoặc endpoint chưa được bật.
+Endpoint configurations must match the actual Spring Boot version and health groups of the application. Do not copy probe paths into Kubernetes if Actuator has not been added or the endpoints are not enabled.
 
-## 20. Cấu hình runtime không được buộc build lại artifact
+## 20. Runtime Configuration Must Not Force Artifact Rebuilds
 
-Một nguyên tắc hữu ích là **build once, deploy many**: cùng một artifact được triển khai qua dev, test, staging và production với cấu hình ngoài khác nhau.
+A useful principle is **build once, deploy many**: the same artifact is deployed across dev, test, staging, and production with different external configurations.
 
-Ví dụ:
-- Dev dùng database local.
-- Test dùng database container.
-- Staging dùng database staging.
-- Production dùng endpoint và secret do môi trường cấp.
+For example:
+- Dev uses a local database.
+- Test uses a container database.
+- Staging uses a staging database.
+- Production uses environment-supplied endpoints and secrets.
 
-Không build JAR riêng cho production chỉ để thay URL hoặc password. Cấu hình runtime phải được externalize và được validate khi ứng dụng khởi động.
+Do not build a separate JAR for production just to swap a URL or password. Runtime configuration must be externalized and validated at application startup.
 
-Có thể dùng:
+You can use:
 - Environment variables.
-- Kubernetes ConfigMap/Secret.
-- Secret manager.
-- Spring profiles cho cấu hình không nhạy cảm.
-- Config server nếu tổ chức thực sự cần và có vận hành phù hợp.
+- Kubernetes ConfigMaps/Secrets.
+- A secret manager.
+- Spring profiles for non-sensitive configuration.
+- A config server if the organization genuinely needs one and operates it properly.
 
-Một config server chung cũng là dependency runtime; phải tính availability, cache, bootstrap và cách service khởi động khi config server lỗi.
+A shared config server is also a runtime dependency; you must account for availability, caching, bootstrapping, and how services start if the config server fails.
 
-## 21. Shared build convention và golden path
+## 21. Shared Build Conventions and Golden Paths
 
-Khi có nhiều ứng dụng, copy build.gradle hoặc pom.xml từ service này sang service khác dễ gây lệch. Platform team có thể cung cấp:
-- Convention plugin cho Gradle.
-- Parent POM/BOM cho Maven.
-- Template repository.
-- Base Dockerfile/runtime image.
-- CI reusable workflow.
-- Dependency/security policy.
-- Logging/metrics/trace starter.
-- Build cache và artifact repository.
+When there are many applications, copying build.gradle or pom.xml from one service to another causes drift. The platform team can provide:
+- Gradle convention plugins.
+- Maven parent POMs/BOMs.
+- Repository templates.
+- Base Dockerfiles/runtime images.
+- Reusable CI workflows.
+- Dependency/security policies.
+- Logging/metrics/trace starters.
+- Build caches and artifact repositories.
 
-Một convention plugin Gradle có thể áp dụng Java toolchain, test task, lint và plugin version thống nhất. Một parent POM có thể quản lý dependencyManagement và pluginManagement.
+A Gradle convention plugin can apply Java toolchains, test tasks, linting, and plugin versions consistently. A parent POM can manage dependencyManagement and pluginManagement.
 
-Nhưng convention chung không nên chứa logic nghiệp vụ hoặc ép mọi service có cùng database/runtime nếu workload khác nhau. Khi đổi convention, phải có version, changelog và migration guide; một thay đổi root có thể ảnh hưởng toàn bộ build.
+However, shared conventions should not contain business logic or force every service onto the same database/runtime when workloads differ. When changing conventions, provide versions, changelogs, and migration guides; a root change can affect every build.
 
-## 22. Tích hợp local: chạy nhiều service mà vẫn giữ build riêng
+## 22. Local Integration: Running Multiple Services While Keeping Separate Builds
 
-Developer có thể chạy riêng từng ứng dụng:
+Developers can run each application individually:
 
 ~~~bash
 ./gradlew :catalog-service:bootRun
 ./gradlew :order-service:bootRun
 ~~~
 
-Hoặc với multi-repo:
+Or with multi-repo:
 
 ~~~bash
 cd catalog-service
 ./gradlew bootRun
 ~~~
 
-Để kiểm thử một luồng gồm Order gọi Catalog, có thể chạy Catalog và Order như hai process riêng, mỗi process dùng config local. Docker Compose có thể khởi chạy các dependency như PostgreSQL, Redis hoặc broker.
+To test a flow where Order calls Catalog, Catalog and Order can run as two separate processes, each with its own local config. Docker Compose can spin up dependencies such as PostgreSQL, Redis, or a broker.
 
-Điều này giúp:
-- Catalog unit test không cần Order.
-- Order component test có thể mock Catalog API.
-- Integration test của hai service chạy cùng lúc khi cần.
-- Mỗi service vẫn build artifact riêng.
+This allows:
+- Catalog unit tests without needing Order.
+- Order component tests mocking the Catalog API.
+- Integration tests running both services simultaneously when needed.
+- Each service still building its own artifact.
 
-Không nên biến lệnh chạy local của một service thành script tự clone/build/deploy toàn bộ hệ thống mà không có lý do. Tách rõ quick feedback của service và môi trường tích hợp đầy đủ.
+Do not turn a local run command for one service into a script that automatically clones/builds/deploys the entire system without good reason. Keep fast service feedback separate from full integration environments.
 
-## 23. Cô lập dependency test
+## 23. Isolating Test Dependencies
 
-Một ứng dụng build độc lập cần biết dependency nào bắt buộc để compile, test và runtime.
+An independently built application must know which dependencies are required for compile, test, and runtime.
 
-| Loại dependency | Ví dụ | Cách quản lý |
+| Dependency Type | Example | Management Approach |
 | --- | --- | --- |
-| Compile/runtime | Spring Web, JDBC driver | Khai báo trong application build |
+| Compile/runtime | Spring Web, JDBC driver | Declared in application build |
 | Test only | JUnit, Mockito, Testcontainers | Test scope/configuration |
-| Contract | Generated API client/schema | Artifact có version |
+| Contract | Generated API client/schema | Versioned artifact |
 | Runtime external | PostgreSQL, Redis, broker | Config + integration environment |
 | Build tool | Gradle/Maven, JDK | Wrapper/toolchain |
-| Platform | logging/trace starter | Versioned shared artifact hoặc convention |
-| Deployment | base image, Helm chart | Pin version/digest và pipeline |
+| Platform | logging/trace starter | Versioned shared artifact or convention |
+| Deployment | base image, Helm chart | Pinned version/digest and pipeline |
 
-Nếu test cần truy cập staging chung để chạy, build sẽ dễ thất bại khi staging không sẵn sàng. Nên tách unit/component tests tự chủ và chỉ dùng shared environment cho kiểm thử tích hợp cần thiết.
+If tests require access to a shared staging environment to run, builds will easily fail when staging is unavailable. Separate self-contained unit/component tests and use shared environments only for necessary integration testing.
 
-## 24. Quản lý dependency giữa các service
+## 24. Managing Dependencies Between Services
 
-Một build dependency hợp lý có thể là:
+A reasonable build dependency tree could look like:
 
 ~~~text
 Order Service build
@@ -1068,80 +1068,80 @@ Order Service build
     +--> test libraries
 ~~~
 
-Order không cần source Catalog để compile. Runtime mới gọi Catalog qua HTTP hoặc nhận event theo contract.
+Order does not need Catalog's source to compile. At runtime, it calls Catalog over HTTP or consumes events per published contracts.
 
-Nếu Order khai báo Gradle project dependency trực tiếp vào catalog-service, hoặc Maven module dependency vào source module chứa toàn bộ Catalog, hai ứng dụng đã bị ghép ở build time. Có thể đây là một bước tạm trong monorepo, nhưng cần đánh giá liệu đó có phải shared contract/library nhỏ hay đã kéo implementation của service khác vào.
+If Order declares a direct Gradle project dependency on catalog-service, or a Maven module dependency on the source module containing all of Catalog, the two applications become coupled at build time. This may be a temporary step in a monorepo, but you should evaluate whether it is a small shared contract/library or has pulled in another service's implementation.
 
-### Dependency direction
+### Dependency Direction
 
-- API client phụ thuộc vào contract được publish.
-- Service implementation phụ thuộc vào library nền tảng có version.
-- Không để domain model của Service A trở thành model persistence chung cho Service B.
-- Không dùng shared database entity làm contract.
-- Không để build task của A cần chạy application B.
-- Không dùng source path tuyệt đối từ máy developer.
+- API clients depend on published contracts.
+- Service implementations depend on versioned platform libraries.
+- Do not let Service A's domain model become a shared persistence model for Service B.
+- Do not use shared database entities as contracts.
+- Do not make A's build tasks require running application B.
+- Do not use absolute source paths from a developer's machine.
 
-## 25. Thay đổi shared library mà không phá quy trình độc lập
+## 25. Changing Shared Libraries Without Breaking Independent Pipelines
 
-Giả sử observability-starter có version 1.7.2, Team Platform phát hành 1.8.0:
-1. Library có pipeline riêng, test và publish artifact.
-2. Changelog mô tả thay đổi và compatibility.
-3. Catalog nâng version trong pull request của Catalog.
-4. CI Catalog chạy compile/test/contract checks.
-5. Catalog phát hành riêng sau khi pass.
-6. Order vẫn dùng 1.7.2 cho tới khi nhóm Order sẵn sàng nâng cấp.
+Suppose observability-starter is at version 1.7.2, and the Platform Team releases 1.8.0:
+1. The library has its own pipeline, tests, and artifact publishing.
+2. A changelog describes changes and compatibility.
+3. Catalog bumps the version in a Catalog pull request.
+4. Catalog CI runs compile/test/contract checks.
+5. Catalog releases independently after passing.
+6. Order stays on 1.7.2 until the Order team is ready to upgrade.
 
-Đây là lợi ích của dependency versioning. Nếu mọi service dùng latest snapshot hoặc lấy source branch main, build không còn tái lập và việc thay đổi library có thể gây lỗi bất ngờ.
+This is the benefit of dependency versioning. If every service uses latest snapshots or pulls from the main source branch, builds cease to be reproducible and library changes can cause unexpected breakages.
 
-Một shared library breaking change cần migration plan, support window và kiểm tra các consumer đã đăng ký. Không được coi library nội bộ là “không có contract” chỉ vì nó được publish trong artifact repository riêng.
+A breaking change in a shared library needs a migration plan, a support window, and checks across registered consumers. Do not treat an internal library as "contractless" just because it is published in a private artifact repository.
 
-## 26. Build cache và tối ưu tốc độ
+## 26. Build Caching and Speed Optimization
 
-Build độc lập không chỉ là chọn đúng project; nó còn là làm cho feedback nhanh và ổn định.
+Independent builds are not only about selecting the right project; they are also about making feedback fast and reliable.
 
-Gradle có thể sử dụng:
+Gradle can use:
 - Local build cache.
-- Remote build cache có quyền và isolation phù hợp.
-- Configuration cache nếu plugin/build logic hỗ trợ.
-- Parallel execution khi task an toàn.
-- Incremental compilation và dependency caching.
+- Remote build cache with proper permissions and isolation.
+- Configuration cache if plugins/build logic support it.
+- Parallel execution when tasks are safe.
+- Incremental compilation and dependency caching.
 
-Maven có thể sử dụng:
+Maven can use:
 - Local repository cache.
 - Remote artifact repository.
-- Plugin cấu hình incremental khi phù hợp.
-- Build agents có cache được quản lý.
+- Incremental plugin configurations where appropriate.
+- Build agents with managed caches.
 
-Cần theo dõi:
+Monitor:
 - Configuration time.
 - Compile time.
 - Unit/integration test time.
 - Dependency download time.
-- Cache hit/miss.
+- Cache hit/miss rates.
 - Container image build time.
-- Thời gian từ push đến feedback.
+- Time from push to feedback.
 
-Không chia nhỏ task để tăng tốc nếu làm mất tính đúng đắn hoặc cache không an toàn giữa các branch/tenant. Remote build cache cần kiểm soát nội dung artifact, quyền ghi và tính nhất quán.
+Do not split tasks for speed if doing so sacrifices correctness or creates unsafe caching across branches/tenants. Remote build caches need controls over artifact contents, write permissions, and consistency.
 
-## 27. Reproducible build và nguồn gốc artifact
+## 27. Reproducible Builds and Artifact Provenance
 
-Một artifact có thể được truy vết về:
+An artifact should be traceable back to:
 - Commit SHA.
 - Service version.
 - Java/Gradle/Maven version.
 - Spring Boot/plugin version.
-- Dependency lock/BOM.
+- Dependency locks/BOM.
 - Build environment/base image.
-- Test result và scan result.
-- Build timestamp/provenance theo quy định.
+- Test results and scan results.
+- Build timestamp/provenance per regulations.
 
-Mục tiêu là khi production chạy catalog-service:1.8.0, nhóm có thể xác định chính xác source và dependency tạo ra nó.
+The goal is that when production runs catalog-service:1.8.0, the team can pinpoint the exact source and dependencies that produced it.
 
-Không build lại artifact sau khi đã kiểm thử rồi deploy một file khác có cùng tag. Pipeline nên promote cùng artifact qua các môi trường, sử dụng digest bất biến và lưu metadata phù hợp.
+Do not rebuild an artifact after testing and deploy a different file with the same tag. Pipelines should promote the exact same artifact across environments, using immutable digests and storing appropriate metadata.
 
-## 28. Ví dụ CI cho một service trong GitHub Actions
+## 28. CI Example for a Service in GitHub Actions
 
-Ví dụ workflow rút gọn cho repository Catalog:
+A condensed workflow example for the Catalog repository:
 
 ~~~yaml
 name: catalog-service-ci
@@ -1173,44 +1173,44 @@ jobs:
         run: ./gradlew clean check bootJar
 ~~~
 
-Đây là ví dụ cấu trúc workflow, cần điều chỉnh runner, action version, wrapper và path theo repository thật. Nếu build.gradle nằm ngay root của repository riêng, không cần working-directory catalog-service.
+This is a structural workflow example; adjust runners, action versions, wrappers, and paths to the real repository. If build.gradle sits at the root of a standalone repository, working-directory catalog-service is not needed.
 
-Với monorepo, path filters phải bao gồm file build convention, shared library và contract mà Catalog sử dụng. Nếu không, một thay đổi dependency chung có thể không kích hoạt pipeline Catalog.
+In a monorepo, path filters must include shared build convention files, shared libraries, and contracts that Catalog uses. Otherwise, a change to a shared dependency might fail to trigger Catalog's pipeline.
 
-### Pull request và main branch
+### Pull Requests and the Main Branch
 
-- PR: compile, unit, contract, static analysis và kiểm tra thay đổi.
-- Main: build artifact version bất biến, scan và publish theo policy.
-- Release: promote artifact đã publish sang môi trường đích.
-- Deploy: rollout/canary, smoke test và theo dõi SLO.
+- PR: compile, unit, contract, static analysis, and change checks.
+- Main: build immutable versioned artifact, scan, and publish per policy.
+- Release: promote the published artifact to target environments.
+- Deploy: rollout/canary, smoke tests, and SLO monitoring.
 
-Không nhất thiết deploy production ngay mỗi lần main thay đổi. Release policy có thể cần approval hoặc cửa sổ triển khai; nhưng build/test của service vẫn có thể độc lập.
+Deploying to production on every main change is not mandatory. Release policies may require approvals or deployment windows; yet the service's build/test pipeline can remain independent.
 
-## 29. Kiểm soát chất lượng và bảo mật dependency
+## 29. Quality Controls and Dependency Security
 
-Mỗi build pipeline nên cân nhắc:
-- Static analysis và formatting.
-- Unit/integration test.
-- Dependency vulnerability scan.
-- License policy.
+Each build pipeline should consider:
+- Static analysis and formatting.
+- Unit/integration tests.
+- Dependency vulnerability scanning.
+- License policies.
 - Secret scanning.
-- Container image scan.
+- Container image scanning.
 - SBOM generation.
-- Artifact signing/provenance nếu yêu cầu.
-- Kiểm tra base image và JDK support.
-- Kiểm tra dependency bị bỏ maintenance.
+- Artifact signing/provenance if required.
+- Base image and JDK support checks.
+- Checks for unmaintained dependencies.
 
-Không để một shared vulnerability scan thất bại ở service không liên quan chặn mọi build nếu policy không yêu cầu; nhưng khi root/base image/shared library bị ảnh hưởng, cần fan-out kiểm tra tới các consumer thật.
+Do not let an unrelated service's vulnerability scan failure block every build unless policy requires it; however, when a root/base image/shared library is impacted, fan out checks to real consumers.
 
-Dependency updates cần được phân loại:
-- Security critical: xử lý theo SLA bảo mật.
-- Patch/minor compatible: có thể tự động tạo PR và chạy tests.
-- Major/breaking: cần migration review.
-- Runtime/JDK upgrade: kiểm tra behavior, memory, GC và performance.
+Dependency updates should be categorized:
+- Security critical: handle per security SLA.
+- Compatible patch/minor: can auto-create PRs and run tests.
+- Major/breaking: requires migration review.
+- Runtime/JDK upgrades: check behavior, memory, GC, and performance.
 
-## 30. Build độc lập và deploy độc lập trong Kubernetes
+## 30. Independent Builds and Independent Deployment in Kubernetes
 
-Sau khi tạo image riêng, mỗi service có Deployment/Service riêng:
+After creating separate images, each service has its own Deployment/Service:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -1237,146 +1237,146 @@ spec:
               value: production
 ~~~
 
-Ví dụ chỉ minh họa cấu trúc Deployment. Production cần bổ sung resources, probes, service account, security context, secret/config management, rollout strategy, image digest và policy phù hợp.
+This example only illustrates Deployment structure. Production requires adding resources, probes, service accounts, security contexts, secret/config management, rollout strategies, image digests, and appropriate policies.
 
-Mỗi service có pipeline deploy riêng, có thể triển khai Catalog mà không cần rollout Order. Tuy nhiên, nếu Catalog thay đổi contract breaking, vẫn phải phối hợp thứ tự producer/consumer để runtime tương thích.
+Each service has its own deploy pipeline, allowing Catalog to deploy without rolling out Order. However, if Catalog makes a breaking contract change, producer/consumer deployment order must still be coordinated for runtime compatibility.
 
-### Build independent nhưng runtime dependency vẫn có
+### Independent Build Does Not Eliminate Runtime Dependencies
 
-Catalog có thể build mà không cần Order, nhưng runtime vẫn gọi Pricing hoặc Search. Khi dependency down, Catalog có thể giảm chức năng hoặc trả lỗi theo contract. Build độc lập không có nghĩa service không phụ thuộc runtime.
+Catalog can build without Order, yet at runtime it still calls Pricing or Search. When a dependency is down, Catalog may degrade functionality or return errors per contract. Independent builds do not mean a service has no runtime dependencies.
 
-## 31. Release và migration database an toàn
+## 31. Safe Releases and Database Migrations
 
-Một build độc lập có thể tạo artifact mới trong khi database schema vẫn đang được dùng bởi version cũ. Vì vậy, migration cần tương thích qua giai đoạn rollout.
+An independent build can produce a new artifact while the database schema is still used by an old version. Therefore, migrations must remain compatible across the rollout window.
 
-Ví dụ đổi product_name thành display_name:
-1. Thêm cột display_name.
-2. Migration/backfill dữ liệu.
-3. App version mới ghi cả hai hoặc đọc fallback theo quy tắc.
-4. Rollout tất cả pod mới.
-5. Xác minh dữ liệu và consumer.
-6. Ngừng đọc cột cũ.
-7. Xóa cột cũ trong một release sau.
+Example renaming product_name to display_name:
+1. Add the display_name column.
+2. Migrate/backfill data.
+3. New app version writes both or reads with fallback per rules.
+4. Roll out all new pods.
+5. Verify data and consumers.
+6. Stop reading the old column.
+7. Drop the old column in a subsequent release.
 
-Nếu xóa cột ngay trong cùng deploy đầu tiên, pod cũ có thể lỗi trong rolling update hoặc rollback. Một service có build pipeline riêng vẫn cần kế hoạch tương thích schema qua nhiều phiên bản runtime.
+If the column is dropped in the very first deployment, old pods may fail during rolling updates or rollbacks. Even a service with its own build pipeline needs a schema compatibility plan across multiple runtime versions.
 
-## 32. Kiểm tra build độc lập bằng dependency graph
+## 32. Verifying Build Independence via the Dependency Graph
 
-Một số dấu hiệu build chưa độc lập:
-- Build Catalog tự động gọi task compile Order.
-- Catalog compile bằng source path trỏ sang repository khác.
-- CI phải checkout tất cả repo chỉ để tạo JAR Catalog.
-- Test Catalog yêu cầu toàn bộ hệ thống staging hoạt động.
-- Một module shared chứa implementation business của nhiều service.
-- Version dependency dùng latest hoặc snapshot không kiểm soát.
-- Thay đổi plugin root buộc rebuild tất cả dù không có impact analysis.
-- Artifact Catalog không thể tạo lại từ commit và dependency đã lưu.
+Signs a build is not yet independent:
+- Building Catalog automatically triggers Order's compile task.
+- Catalog compiles via source paths pointing to another repository.
+- CI must check out every repo just to build Catalog's JAR.
+- Catalog tests require the entire staging environment to be up.
+- A shared module contains business implementations of multiple services.
+- Dependency versions use uncontrolled latest or snapshots.
+- A root plugin change forces rebuilding everything without impact analysis.
+- Catalog artifacts cannot be reproduced from a commit and stored dependencies.
 
-Có thể kiểm tra task graph Gradle bằng task dry-run phù hợp, hoặc Maven reactor build plan. Mục tiêu là biết **những project/task nào thật sự cần thiết**, không cần build toàn bộ để xác nhận một service.
+You can inspect Gradle's task graph with an appropriate dry-run, or Maven's reactor build plan. The goal is to know **which projects/tasks are genuinely required**, without building everything to verify one service.
 
-Không đánh đồng task không chạy với dependency không tồn tại: root build có thể vẫn cấu hình project, plugin hoặc convention dù task execution chỉ gồm một service. Nếu thời gian configuration là bottleneck, cần tối ưu build logic riêng.
+Do not equate skipped tasks with non-existent dependencies: a root build may still configure projects, plugins, or conventions even if task execution covers only one service. If configuration time becomes a bottleneck, optimize build logic separately.
 
-## 33. Tổ chức test để vừa độc lập vừa bảo vệ tích hợp
+## 33. Organizing Tests for Both Independence and Integration Protection
 
-| Loại test | Chạy khi nào | Phụ thuộc |
+| Test Type | When Run | Dependencies |
 | --- | --- | --- |
-| Unit test | Mỗi PR | Không cần service khác |
-| Spring slice/component test | Mỗi PR hoặc theo module | Chỉ context cần thiết |
-| DB integration test | PR/release | DB container hoặc môi trường test |
-| Contract test | PR và provider release | Contract artifact/registry |
-| Consumer verification | Provider CI | Consumer contracts đang được hỗ trợ |
-| End-to-end | Nightly/release gate theo rủi ro | Một nhóm service tích hợp |
-| Smoke test | Sau deploy | Artifact/runtime thật |
-| Performance test | Trước release quan trọng hoặc định kỳ | Workload và dependency đại diện |
+| Unit test | Every PR | No other services needed |
+| Spring slice/component test | Every PR or per module | Only required context |
+| DB integration test | PR/release | DB container or test environment |
+| Contract test | PR and provider release | Contract artifacts/registry |
+| Consumer verification | Provider CI | Currently supported consumer contracts |
+| End-to-end | Nightly/release gate by risk | Group of integrated services |
+| Smoke test | After deploy | Real artifact/runtime |
+| Performance test | Before major releases or periodically | Representative workload and dependencies |
 
-Một bộ E2E rất lớn có thể khiến pipeline mỗi service phải chờ cả hệ thống. Tách test theo scope giúp feedback nhanh, nhưng không bỏ qua test contract và các hành trình business quan trọng.
+An oversized E2E suite can force every service's pipeline to wait on the whole system. Splitting tests by scope gives fast feedback without neglecting contracts and critical business journeys.
 
-## 34. Quản lý test data và local dependencies
+## 34. Managing Test Data and Local Dependencies
 
-Một service build/test riêng cần có test data độc lập:
-- Fixture/factory tạo dữ liệu có nghĩa.
-- Test database được reset hoặc transaction rollback phù hợp.
-- Không phụ thuộc record thủ công trong staging.
-- Không dùng credential production.
-- Không chia sẻ mutable test account giữa các pipeline song song.
-- Container/port được cấp động khi test concurrency.
-- Test cleanup và timeout rõ.
+A service built and tested separately needs independent test data:
+- Fixtures/factories generating meaningful data.
+- Test databases reset or using appropriate transaction rollbacks.
+- No reliance on manual records in staging.
+- No production credentials.
+- No sharing mutable test accounts across parallel pipelines.
+- Dynamic container/port allocation for concurrent tests.
+- Clear test cleanup and timeouts.
 
-Nếu một test Catalog thất bại vì dữ liệu Order trong staging bị thay đổi bởi team khác, pipeline chưa thật sự cô lập. Tạo test environment hoặc Testcontainers cho dependency mà Catalog sở hữu giúp kết quả ổn định hơn.
+If a Catalog test fails because Order data in staging was modified by another team, the pipeline is not truly isolated. Creating dedicated test environments or Testcontainers for dependencies owned by Catalog yields more stable results.
 
-## 35. Các anti-pattern cần tránh
+## 35. Anti-Patterns to Avoid
 
-**Một build.gradle root khổng lồ chứa logic mọi service.** Thay đổi nhỏ có thể làm mọi build chậm và khó hiểu. Dùng convention plugin và cấu hình theo module.
+**A giant root build.gradle containing logic for all services.** Small changes slow down and complicate every build. Use convention plugins and per-module configs.
 
-**Service phụ thuộc source của service khác.** Build autonomy giảm và implementation boundary bị rò rỉ. Dùng contract/client artifact đã version hóa.
+**Services depending on another service's source.** Reduces build autonomy and leaks implementation boundaries. Use versioned contract/client artifacts.
 
-**Shared library chứa domain model của toàn hệ thống.** Mọi team phải cập nhật cùng lúc. Giữ thư viện nhỏ và ổn định.
+**A shared library containing the entire system's domain model.** Forces every team to update together. Keep libraries small and stable.
 
-**Dùng latest/snapshot trong release build.** Cùng một commit có thể tạo artifact khác nhau ở hai thời điểm. Pin dependency.
+**Using latest/snapshot in release builds.** The same commit can yield different artifacts at different times. Pin dependencies.
 
-**CI chạy toàn bộ monorepo cho mọi PR.** Feedback chậm và chi phí tăng. Dùng path/dependency impact analysis, vẫn fan-out khi shared root thay đổi.
+**CI running the entire monorepo for every PR.** Slows feedback and increases cost. Use path/dependency impact analysis while still fanning out on shared root changes.
 
-**CI chỉ build JAR mà không chạy tests.** Artifact compile được nhưng có thể sai behavior hoặc contract. Dùng test gates theo risk.
+**CI building JARs without running tests.** Artifacts compile but may fail behavior or contract checks. Use risk-appropriate test gates.
 
-**Build độc lập nhưng deploy luôn cùng nhau.** Pipeline tách nhưng release coupling vẫn còn. Theo dõi dependency và compatibility.
+**Independent builds yet always deploying together.** Pipelines are split, yet release coupling remains. Monitor dependencies and compatibility.
 
-**Build lại image ở mỗi môi trường.** Artifact dev/test không còn là artifact production. Promote cùng artifact/digest, externalize config.
+**Rebuilding images per environment.** Dev/test artifacts cease to match production artifacts. Promote the same artifact/digest and externalize config.
 
-**Đưa secret vào application.yml hoặc image.** Tăng rủi ro rò rỉ và buộc rebuild khi rotate. Dùng secret management.
+**Putting secrets in application.yml or images.** Increases leak risk and forces rebuilds on rotation. Use secret management.
 
-**Chạy migration database không kiểm soát lúc startup.** Nhiều replica có thể cùng tranh lock hoặc migration dài gây downtime. Có migration job/lock và release plan.
+**Running uncontrolled database migrations on startup.** Multiple replicas can contend for locks or long migrations can cause downtime. Use migration jobs/locks and release plans.
 
-**Test mọi dependency qua shared staging.** Pipeline phụ thuộc tình trạng hệ thống ngoài. Dùng unit/component/integration cô lập, E2E có chọn lọc.
+**Testing all dependencies via shared staging.** Pipelines depend on external environment health. Use isolated unit/component/integration tests and selective E2E.
 
-**Tách repository nhưng dùng chung database/schema tùy tiện.** Build độc lập nhưng data ownership vẫn coupling. Có contract và quyền sở hữu dữ liệu rõ.
+**Splitting repositories while casually sharing databases/schemas.** Independent builds remain data-coupled. Establish clear contracts and data ownership.
 
-**Không pin JDK/Gradle/Maven.** Developer và CI có kết quả khác nhau. Dùng wrapper và toolchain.
+**Not pinning JDK/Gradle/Maven.** Developers and CI get divergent results. Use wrappers and toolchains.
 
-**Dùng root task thành công làm bằng chứng từng service độc lập.** Cần chạy task target cụ thể và xem dependency graph.
+**Using a passing root task as proof each service is independent.** Run specific target tasks and inspect the dependency graph.
 
-## 36. Checklist tạo một Spring Boot application có build độc lập
+## 36. Checklist for Creating a Spring Boot Application with an Independent Build
 
-- [ ] Service có repository hoặc module boundary rõ và owner cụ thể.
-- [ ] Có application entry point riêng.
-- [ ] Có Gradle/Maven build file và wrapper được commit.
-- [ ] Java toolchain/runtime version được xác định.
-- [ ] Dependency được pin hoặc quản lý qua BOM/version catalog.
-- [ ] Build chỉ cần source và artifact dependency thực sự của service.
-- [ ] Shared library nhỏ, versioned và có compatibility policy.
-- [ ] Không import implementation hoặc database entity của service khác.
-- [ ] Cấu hình runtime được externalize; không đóng gói secret.
-- [ ] Database migration thuộc owner service và có chiến lược rolling compatibility.
-- [ ] API/event contract có version và tests.
-- [ ] Unit, integration và contract tests chạy được theo scope service.
-- [ ] CI chạy build/test/package độc lập theo path/dependency graph.
-- [ ] Artifact JAR/image có version và provenance rõ.
-- [ ] Image chạy non-root, có health probes và resource limits phù hợp.
-- [ ] Cùng một artifact được promote giữa môi trường.
-- [ ] Có smoke test, monitoring và rollback riêng.
-- [ ] Build có thể tái lập từ commit và dependency đã pin.
-- [ ] Có runbook và người chịu trách nhiệm production.
-- [ ] Đã xác nhận build độc lập không đồng nghĩa bỏ qua runtime contract.
+- [ ] The service has a clear repository or module boundary and a specific owner.
+- [ ] It has its own application entry point.
+- [ ] It has Gradle/Maven build files and a committed wrapper.
+- [ ] Java toolchain/runtime version is defined.
+- [ ] Dependencies are pinned or managed via BOM/version catalog.
+- [ ] The build requires only the service's own source and real artifact dependencies.
+- [ ] Shared libraries are small, versioned, and have compatibility policies.
+- [ ] No implementations or database entities are imported from other services.
+- [ ] Runtime configuration is externalized; no secrets are packaged.
+- [ ] Database migrations belong to the owning service and have a rolling compatibility strategy.
+- [ ] API/event contracts are versioned and tested.
+- [ ] Unit, integration, and contract tests run within the service's scope.
+- [ ] CI builds/tests/packages independently according to path/dependency graphs.
+- [ ] JAR/image artifacts have clear versions and provenance.
+- [ ] Images run non-root with appropriate health probes and resource limits.
+- [ ] The exact same artifact is promoted across environments.
+- [ ] Dedicated smoke tests, monitoring, and rollback exist.
+- [ ] Builds are reproducible from commit and pinned dependencies.
+- [ ] Runbooks and production owners are defined.
+- [ ] Confirmed that independent builds do not mean ignoring runtime contracts.
 
-## 37. Bài tập thực hành
+## 37. Practical Exercise
 
-Một nền tảng thương mại điện tử có ba ứng dụng Spring Boot: Catalog, Order và Payment. Hiện tại chúng nằm trong một monorepo Gradle; root build có shared module common chứa DTO, JPA entity và utility. CI chạy toàn bộ build khi bất kỳ file nào thay đổi. Catalog cần phát hành thường xuyên; Order và Payment có nhịp release chậm hơn. Cả ba cùng dùng một database schema.
+An e-commerce platform has three Spring Boot applications: Catalog, Order, and Payment. Currently they reside in a Gradle monorepo; the root build has a shared common module containing DTOs, JPA entities, and utilities. CI runs the entire build whenever any file changes. Catalog needs frequent releases; Order and Payment have slower release cadences. All three share one database schema.
 
-Hãy thiết kế:
-1. Cấu trúc monorepo mới để mỗi service có build task riêng.
-2. Những phần nào của common nên trở thành contract artifact hoặc library nhỏ, phần nào phải thuộc owner service.
-3. Gradle task để build/test/bootJar riêng Catalog.
-4. Cách quản lý Java toolchain, Spring Boot BOM và plugin version.
-5. CI path/dependency filters khi Catalog hoặc shared convention thay đổi.
-6. Cách tạo artifact/image bất biến và promote qua môi trường.
-7. Lộ trình tách database ownership mà không làm Order/Payment ngừng hoạt động.
-8. Contract tests để Catalog deploy mới vẫn tương thích với consumer cũ.
-9. Chiến lược Testcontainers và E2E để build nhanh nhưng vẫn kiểm tra tích hợp.
-10. Các metric chứng minh build autonomy: CI duration, task graph, dependency wait, build failure và release frequency.
+Design:
+1. A new monorepo structure so each service has separate build tasks.
+2. Which parts of common should become contract artifacts or small libraries, and which must belong to owning services.
+3. Gradle tasks to build/test/bootJar Catalog separately.
+4. How to manage Java toolchains, Spring Boot BOM, and plugin versions.
+5. CI path/dependency filters when Catalog or shared conventions change.
+6. How to produce immutable artifacts/images and promote them across environments.
+7. A roadmap to decouple database ownership without disrupting Order/Payment.
+8. Contract tests ensuring newly deployed Catalog remains compatible with old consumers.
+9. A Testcontainers and E2E strategy keeping builds fast while still verifying integration.
+10. Metrics demonstrating build autonomy: CI duration, task graph, dependency wait times, build failures, and release frequency.
 
-Hãy phân biệt rõ việc build Catalog riêng với việc Catalog có thể deploy riêng. Nếu ba service vẫn dùng chung database schema và cùng migration, cần nêu bước tiếp theo để giảm coupling runtime/data.
+Clearly distinguish between building Catalog separately and being able to deploy Catalog separately. Because the three services still share a database schema and migrations, specify the next steps to reduce runtime/data coupling.
 
-## Kết luận
+## Conclusion
 
-Tạo các ứng dụng Spring Boot có quy trình xây dựng độc lập giúp mỗi nhóm nhận feedback nhanh, kiểm soát dependency và tạo artifact riêng. Có thể đạt điều đó bằng multi-repo hoặc monorepo; điểm quyết định là build graph, contract và ownership có ranh giới rõ. Gradle/Maven wrapper, Java toolchain, BOM, shared library có version, test phân lớp và CI theo service tạo nền tảng cho build reproducible.
+Creating Spring Boot applications with independent build pipelines enables each team to get fast feedback, control dependencies, and produce isolated artifacts. This can be achieved with either multi-repo or monorepo setups; the deciding factor is having clear boundaries around build graphs, contracts, and ownership. Gradle/Maven wrappers, Java toolchains, BOMs, versioned shared libraries, layered tests, and per-service CI form the foundation for reproducible builds.
 
-Để lợi ích đi tới production, cần tiếp tục quản lý API/event compatibility, database migration, cấu hình runtime, image provenance, observability và rollback. Một ứng dụng build riêng là bước quan trọng; independent deployment chỉ thực sự đạt được khi các service có thể cùng tồn tại qua nhiều phiên bản mà không phải phát hành đồng bộ.
+To carry those benefits into production, continue managing API/event compatibility, database migrations, runtime configuration, image provenance, observability, and rollbacks. An application that builds independently is an important step; true independent deployment is only achieved when services can coexist across multiple versions without synchronized releases.

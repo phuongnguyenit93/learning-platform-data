@@ -1,54 +1,54 @@
-# Phân biệt đặc tả thiếu với mã triển khai sai
+# Distinguishing Missing Specifications from Wrong Implementations
 
-Một chức năng cho kết quả khiến người dùng không hài lòng. Nhóm phát triển lập tức sửa mã và bổ sung kiểm thử. Nhưng sau khi triển khai, người phụ trách sản phẩm lại nói: “Đó không phải quy tắc chúng ta muốn”. Vấn đề có thể nằm ở **mã triển khai không tuân theo quy tắc đã xác định**, ở **đặc tả chưa xác định quy tắc cần thiết**, hoặc ở **cả hai**.
+A feature produces results that dissatisfy users. The development team immediately edits code and adds tests. Yet after deployment, the product owner says: “That's not the rule we wanted.” The issue may lie in **an implementation failing to follow a defined rule**, in **a specification failing to define a needed rule**, or in **both**.
 
-Trong chương **Tính đúng đắn** của module **CODE_QUALITY_FUNDAMENTALS**, khả năng phân biệt các nguyên nhân này giúp ta viết mã đáng tin cậy, giải thích được hành vi và thay đổi hệ thống có kiểm soát. Một kiểm thử thất bại chỉ cho biết kết quả thực tế khác với điều kiện mà kiểm thử kỳ vọng; để kết luận mã sai, trước hết phải biết **kỳ vọng đó đến từ đâu và có hợp lệ không**.
+In the **Correctness** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, distinguishing these causes helps us write reliable code, explain system behavior, and evolve software under control. A failing test merely shows actual output differed from what the test expected; before concluding the code is wrong, you must know **where that expectation came from and whether it is valid**.
 
-## 1. Đặc tả, triển khai và tính đúng đắn liên quan với nhau thế nào?
+## 1. How Specifications, Implementations, and Correctness Relate
 
-**Đặc tả (specification)** mô tả hệ thống *phải làm gì*, ví dụ: quy tắc nghiệp vụ, điều kiện đầu vào, kết quả mong đợi, hành vi khi lỗi và những ràng buộc không được phá vỡ. Đặc tả có thể ở dạng tài liệu, hợp đồng API, tiêu chí chấp nhận, ví dụ đầu vào/đầu ra hoặc quy định được xác nhận với người có thẩm quyền quyết định.
+A **specification** states *what* the system must do—for example, business rules, input preconditions, expected outcomes, error behavior, and constraints that must not be broken. Specifications can exist as documents, API contracts, acceptance criteria, input/output examples, or decisions confirmed by authorized stakeholders.
 
-**Triển khai (implementation)** là mã và cấu hình thực hiện các quy tắc ấy. **Tính đúng đắn so với đặc tả** nghĩa là hành vi của triển khai đáp ứng những điều đã được đặc tả trong phạm vi cần xét.
+An **implementation** is the code and configuration realizing those rules. **Correctness against a specification** means the implementation's behavior satisfies what was specified within the scope under consideration.
 
-Hai loại vấn đề thường gặp:
+Two common problem types:
 
-| Khía cạnh | Đặc tả thiếu hoặc chưa rõ | Mã triển khai sai |
+| Aspect | Missing or Unclear Specification | Wrong Implementation |
 | --- | --- | --- |
-| Bản chất | Chưa có quy tắc đủ rõ để quyết định kết quả đúng cho một trường hợp | Có quy tắc áp dụng, nhưng mã tạo ra kết quả không phù hợp |
-| Câu hỏi chính | “Trường hợp này *phải* xử lý thế nào?” | “Vì sao chương trình *không làm* điều đã thống nhất?” |
-| Bằng chứng điển hình | Hai cách hiểu đều hợp lý theo tài liệu hiện có; thiếu quyết định về biên hoặc ngoại lệ | Có yêu cầu được xác nhận cùng dữ liệu tái hiện và kết quả thực tế trái yêu cầu |
-| Việc cần làm trước tiên | Làm rõ và ghi nhận quy tắc với người quyết định | Tái hiện sai lệch, khoanh vùng nguyên nhân và sửa mã |
-| Rủi ro khi xử lý nhầm | Đoán chính sách, tạo kiểm thử xác nhận một quyết định chưa được thông qua | Chỉ bổ sung tài liệu trong khi lỗi thực tế vẫn tồn tại |
+| Nature | No rule clear enough to determine the right result for a case | An applicable rule exists, yet code produces a non-conforming outcome |
+| Key question | “How *must* this case be handled?” | “Why does the program *not do* what was agreed?” |
+| Typical evidence | Two interpretations are both plausible under existing docs; missing boundary or exception decisions | Confirmed requirement with reproducible input and actual output violating it |
+| First action needed | Clarify and record the rule with decision-makers | Reproduce discrepancy, isolate root cause, and fix code |
+| Risk of misclassifying | Guessing policy and writing tests that lock in an unapproved choice | Adding documentation only while the real bug persists |
 
-**Ví dụ đối chiếu ngắn:**
+**Brief contrast examples:**
 
-- Yêu cầu ghi rõ “mỗi tài khoản chỉ được tạo tối đa 5 đơn chưa hoàn tất”, nhưng mã cho phép tạo đơn thứ 6: **sai triển khai**.
-- Yêu cầu chỉ nói “giới hạn số đơn chưa hoàn tất”, không nêu giới hạn là bao nhiêu: **thiếu đặc tả**.
-- Yêu cầu nêu giới hạn 5 nhưng không nói đơn bị hủy có tính vào giới hạn hay không; mã vừa cho phép tạo đơn thứ 6 trong trường hợp chắc chắn có 5 đơn chưa hoàn tất, vừa tự quyết định quy tắc cho đơn bị hủy: **vừa có lỗi xác định được, vừa có khoảng trống đặc tả**.
+- Requirement clearly states “each account may have at most 5 open orders,” yet code permits creating a 6th: **wrong implementation**.
+- Requirement says only “limit open orders” without stating the limit: **missing specification**.
+- Requirement specifies a limit of 5 without stating whether cancelled orders count toward the limit; code both allows a 6th when 5 open orders clearly exist and invents a rule for cancelled orders: **both a verifiable bug and a specification gap**.
 
-Đặc tả có thể **đầy đủ nhưng không phản ánh đúng nhu cầu nghiệp vụ**. Khi đó mã có thể tuân thủ tài liệu mà sản phẩm vẫn không đáp ứng nhu cầu. Cần thay đổi đặc tả đã được chấp thuận rồi cập nhật triển khai tương ứng; không nên gọi mọi thay đổi yêu cầu là “bug của lập trình viên”.
+A specification can also be **complete yet fail to reflect true business needs**. In that case, code can follow the document while the product still misses user needs. Update the approved specification first and then update the implementation; do not label every requirement change a “developer bug.”
 
-## 2. Ba cách một đặc tả không đủ làm cơ sở kết luận
+## 2. Three Ways a Specification Fails as a Basis for Judgment
 
-Không phải khoảng trống nào cũng giống nhau. Phân biệt rõ giúp đặt câu hỏi đúng người:
+Not all specification gaps look alike. Separating them helps direct questions to the right owner:
 
-| Loại vấn đề | Dấu hiệu | Ví dụ |
+| Issue Type | Symptom | Example |
 | --- | --- | --- |
-| **Thiếu trường hợp** (*omission*) | Không có quy tắc cho một trạng thái hoặc đầu vào | Không nêu cách tính phí khi khách dùng mã giảm giá |
-| **Mơ hồ** (*ambiguity*) | Có nhiều cách hiểu hợp lý | “Giao nhanh” không rõ là cam kết trong 24 giờ hay ngày làm việc kế tiếp |
-| **Mâu thuẫn** (*inconsistency*) | Hai phần của tài liệu yêu cầu hai kết quả khác nhau cho cùng điều kiện | Trang chính sách ghi “từ 500.000 đồng”, ví dụ nghiệm thu lại ghi đơn đúng 500.000 đồng không được miễn phí |
+| **Omission** | No rule exists for a given state or input | Fails to state fee calculation when a promo code is used |
+| **Ambiguity** | Multiple reasonable interpretations exist | “Express delivery” leaves unclear whether it promises 24 hours or next business day |
+| **Inconsistency** | Two parts of documentation demand different outcomes for the same condition | Policy page says “from 500,000 VND,” while acceptance example says an order of exactly 500,000 VND is not free |
 
-Các trường hợp này đều làm **nguồn kỳ vọng không đáng tin cậy hoặc chưa đầy đủ**. Dấu hiệu thường xuất hiện khi nhóm không thể chỉ ra một điều kiện chấp nhận duy nhất, hợp lệ cho một dữ liệu đầu vào.
+All three make **the source of expectations unreliable or incomplete**. Symptoms typically surface when the team cannot point to a single valid acceptance condition for a given input.
 
-Sự phân biệt còn phụ thuộc **phạm vi hợp đồng**: một hàm tiện ích tính phí có thể được đặc tả đầy đủ cho đầu vào hợp lệ, trong khi luồng đặt hàng toàn hệ thống vẫn thiếu quy tắc hoàn tiền khi hủy đơn. Đừng đồng nhất “chức năng cụ thể được viết đúng” với “mọi yêu cầu của sản phẩm đều đầy đủ”.
+The distinction also depends on **contract scope**: a fee helper function may be fully specified for valid inputs, while the system-wide order workflow still lacks refund rules on cancellation. Do not equate “one specific function is coded right” with “all product requirements are complete.”
 
-## 3. Tình huống xuyên suốt: miễn phí vận chuyển
+## 3. End-to-End Scenario: Free Shipping
 
-Giả sử một ứng dụng bán hàng có yêu cầu ban đầu:
+Suppose an e-commerce app starts with an initial requirement:
 
-> “Đơn hàng từ 500.000 đồng được miễn phí vận chuyển.”
+> “Orders from 500,000 VND qualify for free shipping.”
 
-Nhóm có mã Java sau (ví dụ giả định):
+The team has this Java code (hypothetical example):
 
 ```java
 public static boolean freeShipping(long merchandiseTotalVnd,
@@ -57,88 +57,88 @@ public static boolean freeShipping(long merchandiseTotalVnd,
 }
 ```
 
-Mã có vẻ ngắn gọn, nhưng nó đồng thời quyết định hai điều khác nhau:
+The code looks concise, yet silently decides two distinct things:
 
-1. So sánh bằng `>`, khiến đơn có giá trị **đúng 500.000 đồng** không được miễn phí.
-2. Dùng số tiền **sau khi trừ mã giảm giá** làm căn cứ, dù yêu cầu ban đầu không nói rõ tính theo giá hàng trước hay sau giảm.
+1. Comparing with `>`, causing an order worth **exactly 500,000 VND** not to qualify for free shipping.
+2. Using the amount **after subtracting the voucher** as the basis, even though the initial sentence did not state pre- or post-discount.
 
-### 3.1. Trường hợp có thể kết luận mã sai
+### 3.1. When You Can Conclude the Code Is Wrong
 
-Với đơn có tiền hàng 500.000 đồng, không dùng voucher:
+For an order with merchandise total 500,000 VND and no voucher:
 
 ```text
 merchandiseTotalVnd = 500_000
 voucherDiscountVnd  = 0
-Giá trị mã dùng      = 500_000
-freeShipping(...)    = false
+Value used by code  = 500_000
+freeShipping(...)   = false
 ```
 
-Theo nghĩa thông thường của cụm **“từ 500.000 đồng”**, mốc 500.000 đồng **được tính vào**. Nếu người sở hữu yêu cầu cũng xác nhận điều này, kết quả `false` là **lỗi triển khai ở điều kiện biên**. Bằng chứng là dữ liệu đầu vào cụ thể, kết quả hiện tại và quy tắc `>= 500_000` đã được xác nhận.
+In normal usage of **“from 500,000 VND”**, the 500,000 VND mark is **included**. Once the requirement owner confirms this too, `false` is a **boundary implementation bug**. Evidence consists of the concrete input, actual output, and confirmed `>= 500_000` rule.
 
-Nếu tài liệu phụ lại viết “trên 500.000 đồng”, hai nguồn mâu thuẫn; cần giải quyết mâu thuẫn trước khi dùng một trong hai làm căn cứ kết luận.
+If a secondary document says “above 500,000 VND,” two sources conflict; resolve the inconsistency before using either as the basis of judgment.
 
-### 3.2. Trường hợp chưa thể kết luận mã sai
+### 3.2. When You Cannot Yet Conclude the Code Is Wrong
 
-Với đơn 600.000 đồng có voucher 150.000 đồng:
+For a 600,000 VND order with a 150,000 VND voucher:
 
 ```text
-Trước voucher: 600_000 VND
-Sau voucher:   450_000 VND
-Mã hiện tại:   không miễn phí vận chuyển
+Before voucher: 600_000 VND
+After voucher:  450_000 VND
+Current code:   no free shipping
 ```
 
-Hai chính sách đều có thể hợp lý về mặt nghiệp vụ:
+Both policies can be business-sensible:
 
-- **Chính sách A:** dựa trên tiền hàng trước voucher → đơn này được miễn phí.
-- **Chính sách B:** dựa trên tiền hàng sau voucher → đơn này không được miễn phí.
+- **Policy A:** based on pre-voucher merchandise total → order gets free shipping.
+- **Policy B:** based on post-voucher merchandise total → order does not get free shipping.
 
-Tài liệu ban đầu **không chọn A hay B**. Việc mã dùng chính sách B chưa đủ chứng minh B sai; đó là một **quyết định triển khai chưa có căn cứ đặc tả**. Không nên viết kiểm thử khẳng định A hoặc B là đáp án đúng cho đến khi có quyết định nghiệp vụ.
+The original document **chose neither A nor B**. The fact that the code implements Policy B does not prove B is wrong; it is an **implementation choice lacking specification backing**. Do not write a test asserting A or B is right until a business decision is made.
 
-Tương tự, nếu khách ở vùng xa hoặc chọn giao hỏa tốc, yêu cầu gốc chưa nói miễn phí vận chuyển có áp dụng hay không. Đây là những **nhánh nghiệp vụ bị bỏ trống**.
+Likewise, if the customer is in a remote area or picks express shipping, the initial sentence never stated whether free shipping applies. Those are **unspecified business branches**.
 
-### 3.3. Tập hợp các câu hỏi cần được quyết định
+### 3.3. Questions That Need Decisions
 
-| Câu hỏi | Vì sao quan trọng? | Ví dụ quyết định cần được ghi rõ |
+| Question | Why It Matters | Example Decision to Record |
 | --- | --- | --- |
-| “Từ” có bao gồm chính xác 500.000 đồng? | Quy định phép so sánh `>=` hay `>` | Bao gồm 500.000 đồng |
-| Giá trị nào là căn cứ? | Quyết định hành vi khi có khuyến mãi | Tiền hàng **sau** voucher, trước phí giao hàng |
-| Áp dụng hình thức giao hàng nào? | Tránh miễn nhầm phí dịch vụ khác | Chỉ giao thường |
-| Có ngoại lệ vùng địa lý? | Có thể ảnh hưởng chi phí giao hàng | Vùng xa không được miễn |
-| Dữ liệu tiền là số nguyên hay thập phân? | Tránh lỗi làm tròn và so sánh | Số nguyên đơn vị VND |
-| Đầu vào không hợp lệ được xử lý thế nào? | Hình thành hợp đồng API rõ ràng | Từ chối giá trị âm hoặc voucher lớn hơn tiền hàng |
+| Does “from” include exactly 500,000 VND? | Determines `>=` vs. `>` | Include 500,000 VND |
+| Which total is the baseline? | Decides behavior with promotions | Merchandise total **after** voucher, before shipping fee |
+| Which delivery methods qualify? | Avoids accidentally waiving other service fees | Standard delivery only |
+| Are there geographic exclusions? | Can affect delivery costs | Remote areas are excluded |
+| Are money amounts integers or decimals? | Prevents rounding and comparison bugs | Whole integers in VND |
+| How are invalid inputs handled? | Forms a clear API contract | Reject negative values or vouchers exceeding merchandise total |
 
-Những quyết định này phải được xác nhận theo quy trình của sản phẩm; bảng chỉ là **ví dụ về nội dung cần hỏi**, không phải quy tắc đúng cho mọi doanh nghiệp.
+These decisions must be confirmed through the product's governance process; the table only illustrates **what to ask**, not universal rules for every business.
 
-## 4. Chuyển yêu cầu mơ hồ thành hợp đồng có thể kiểm chứng
+## 4. Turning Vague Requirements into a Verifiable Contract
 
-Giả sử người phụ trách nghiệp vụ **xác nhận** đặc tả mới cho phạm vi ví dụ:
+Suppose the business stakeholder **confirms** a new specification for the example scope:
 
-> R1. Áp dụng cho **dịch vụ giao thường**.
+> R1. Applies to **standard delivery service**.
 >
-> R2. Đơn được miễn phí khi **tiền hàng sau voucher** đạt **từ 500.000 VND trở lên**, bao gồm chính xác mức 500.000 VND.
+> R2. Orders qualify when **merchandise total after voucher** is **500,000 VND or more**, inclusive of exactly 500,000 VND.
 >
-> R3. Đơn thuộc **vùng xa** không được miễn phí theo chương trình này.
+> R3. Orders to **remote areas** do not qualify under this program.
 >
-> R4. Tiền hàng và voucher không âm; voucher không vượt tiền hàng. Đầu vào vi phạm bị từ chối.
+> R4. Merchandise total and voucher are non-negative; voucher cannot exceed merchandise total. Violating inputs are rejected.
 >
-> R5. Phương thức xác định điều kiện miễn phí không được tự thay đổi dữ liệu đơn hàng.
+> R5. The eligibility check must not mutate order data.
 
-Từ đây ta có thể viết hợp đồng:
+From here we can write a contract:
 
-**Tiền điều kiện để tính bình thường:** `merchandiseTotalVnd >= 0`, `0 <= voucherDiscountVnd <= merchandiseTotalVnd`, khu vực giao hàng không `null`. Dữ liệu không hợp lệ bị từ chối bằng ngoại lệ.
+**Preconditions for normal evaluation:** `merchandiseTotalVnd >= 0`, `0 <= voucherDiscountVnd <= merchandiseTotalVnd`, delivery zone non-`null`. Invalid inputs are rejected via exception.
 
-**Hậu điều kiện cho đầu vào hợp lệ:**
+**Postcondition for valid inputs:**
 
 ```text
 payableVnd = merchandiseTotalVnd - voucherDiscountVnd
 free = (zone == STANDARD) && (payableVnd >= 500_000)
 ```
 
-**Bất biến/hạn chế tác động:** hàm không sửa đơn hàng; chỉ tính ra một giá trị Boolean từ dữ liệu đầu vào. Giá trị tính tiền phải nằm trong miền biểu diễn của kiểu dữ liệu đã chọn.
+**Invariants / effect restrictions:** function does not modify the order; it only computes a boolean from input values. Money arithmetic stays within the chosen numeric type's bounds.
 
-Các quy tắc này biến một nhận xét mơ hồ thành các tiêu chí có thể kiểm tra bằng dữ liệu cụ thể. Đặc tả nên ghi người phê duyệt và thời điểm hiệu lực nếu quy tắc có khả năng thay đổi theo chương trình khuyến mãi.
+These rules turn a vague remark into concrete testable criteria. The specification should note approver and effective date if rules may change across promotional campaigns.
 
-### 4.1. Triển khai Java sau khi đã làm rõ đặc tả
+### 4.1. Java Implementation After Clarifying the Specification
 
 ```java
 package com.example.shipping;
@@ -154,7 +154,7 @@ public final class FreeShippingPolicy {
     }
 
     private FreeShippingPolicy() {
-        // Utility class: không tạo instance.
+        // Utility class: do not instantiate.
     }
 
     public static boolean qualifiesForStandardDelivery(
@@ -176,11 +176,11 @@ public final class FreeShippingPolicy {
 }
 ```
 
-Mã này làm rõ loại tiền dùng so sánh, dấu so sánh và ngoại lệ vùng xa. Trong miền đầu vào đã kiểm tra, `0 <= payableVnd <= merchandiseTotalVnd`, nên phép trừ hai số nguyên `long` không tràn số. Hàm không thay đổi trạng thái bên ngoài; dữ liệu không hợp lệ bị báo lỗi rõ ràng.
+This code clarifies the monetary baseline, comparison operator, and remote-area exclusion. Within checked inputs, `0 <= payableVnd <= merchandiseTotalVnd`, so `long` subtraction cannot overflow. The function mutates no external state, and invalid data raises clear errors.
 
-Tuy nhiên, đây vẫn là **triển khai của một mô hình đơn giản**: chưa xét nhiều đơn vị tiền tệ, thuế, vận chuyển nhiều kiện, khuyến mãi kết hợp hay quy trình phân tán. Nếu sản phẩm có các trường hợp đó, đặc tả cần mở rộng trước khi kết luận phiên bản này đủ dùng trong sản xuất.
+Still, this remains an **implementation of a simplified model**: it does not cover multi-currency, taxes, multi-parcel shipments, stacked promotions, or distributed workflows. If the product requires those, expand the specification before treating this version as production-complete.
 
-### 4.2. Kiểm thử JUnit 5 dựa trên yêu cầu đã xác nhận
+### 4.2. JUnit 5 Tests Based on Confirmed Requirements
 
 ```java
 package com.example.shipping;
@@ -208,9 +208,9 @@ class FreeShippingPolicyTest {
     @Test
     void thresholdUsesAmountAfterVoucher() {
         assertFalse(FreeShippingPolicy.qualifiesForStandardDelivery(
-                600_000, 150_000, STANDARD)); // Sau voucher còn 450.000.
+                600_000, 150_000, STANDARD)); // 450,000 after voucher.
         assertTrue(FreeShippingPolicy.qualifiesForStandardDelivery(
-                600_000, 100_000, STANDARD)); // Sau voucher đúng 500.000.
+                600_000, 100_000, STANDARD)); // Exactly 500,000 after voucher.
     }
 
     @Test
@@ -238,167 +238,167 @@ class FreeShippingPolicyTest {
 }
 ```
 
-**Lưu ý Java:** hai đoạn mã tương ứng hai tệp `FreeShippingPolicy.java` và `FreeShippingPolicyTest.java`, cùng thuộc package `com.example.shipping`. Các dòng `import static` trong kiểm thử tham chiếu đến enum lồng trong `FreeShippingPolicy`; dự án cần có JUnit 5 để biên dịch và chạy các kiểm thử này.
+**Java note:** the two snippets correspond to `FreeShippingPolicy.java` and `FreeShippingPolicyTest.java` in package `com.example.shipping`. The `import static` lines reference the nested enum inside `FreeShippingPolicy`; JUnit 5 is required to compile and run these tests.
 
-Khi đặc tả còn thiếu, kiểm thử `thresholdUsesAmountAfterVoucher` sẽ chỉ là **giả định của tác giả kiểm thử**, chưa phải bằng chứng mã sai. Sau khi R2 được xác nhận, kiểm thử đó mới là một kiểm tra hợp lệ của yêu cầu.
+When the specification was missing, `thresholdUsesAmountAfterVoucher` would merely reflect **the test author's assumption**, not proof of a bug. Once R2 is confirmed, that test becomes a valid check of the requirement.
 
-### 4.3. Truy vết từ yêu cầu đến kiểm thử
+### 4.3. Tracing Requirements to Tests
 
-| Quy tắc | Ví dụ kiểm tra | Nếu kiểm thử thất bại |
+| Rule | Verification Examples | If Test Fails |
 | --- | --- | --- |
-| R1 – giao thường | Phương thức chỉ phục vụ loại giao thường | Xem lại giao diện và nơi gọi; yêu cầu chưa bao phủ các loại khác |
-| R2 – sau voucher, `>= 500_000` | 499.999; 500.000; 500.001; 600.000 trừ 150.000 | Có bằng chứng sai triển khai so với R2 nếu dữ liệu thử và R2 đúng |
-| R3 – vùng xa không miễn | Đơn vùng xa giá trị cao | Kiểm tra xử lý phân loại khu vực |
-| R4 – đầu vào hợp lệ | Tổng âm, voucher lớn hơn tổng, zone `null` | Kiểm tra kiểm soát đầu vào và ngoại lệ |
-| R5 – không đổi dữ liệu | Gọi hàm nhiều lần trên cùng dữ liệu cho kết quả như nhau | Xem xét tác dụng phụ hoặc phụ thuộc trạng thái ngoài ý muốn |
+| R1 – standard delivery | Method serves standard delivery only | Review interface and callers; requirements do not yet cover other types |
+| R2 – post-voucher, `>= 500_000` | 499,999; 500,000; 500,001; 600,000 minus 150,000 | Evidence of wrong implementation against R2 if test data and R2 are sound |
+| R3 – remote area excluded | High-value remote-area order | Inspect zone classification handling |
+| R4 – valid inputs | Negative total, voucher exceeding total, `null` zone | Inspect input validation and exceptions |
+| R5 – no data mutation | Repeated calls on same data yield identical results | Inspect unintended side effects or hidden state dependencies |
 
-Đây là bảng **kế hoạch kiểm chứng**, không phải kết quả thực chạy. Các đoạn mã minh họa chưa được báo cáo là đã biên dịch hay đã chạy trong môi trường dự án cụ thể.
+This is a **verification plan table**, not execution output. The illustrative snippets are not reported as compiled or run in a specific project environment.
 
-## 5. Quy trình điều tra khi có kết quả “sai”
+## 5. Investigation Workflow When Observing a “Wrong” Result
 
-Một cách xử lý thực tế là đi từ **quan sát** đến **căn cứ** rồi mới chọn hành động:
+A practical approach moves from **observation** to **basis** before choosing an action:
 
 ```mermaid
 flowchart TD
-    A[Nhận phản ánh hoặc kiểm thử thất bại] --> B[Tái hiện: đầu vào, trạng thái, kết quả thực tế]
-    B --> C[Tìm quy tắc áp dụng và nguồn đã được xác nhận]
-    C --> D{Đặc tả đủ rõ và nhất quán?}
-    D -- Không --> E[Lập danh sách câu hỏi, phương án, tác động]
-    E --> F[Người phụ trách chốt và lưu quyết định]
-    F --> G[Tạo tiêu chí chấp nhận và kiểm thử]
-    D -- Có --> G
-    G --> H{Mã có đáp ứng đặc tả?}
-    H -- Không --> I[Sửa triển khai và kiểm thử hồi quy]
-    H -- Có --> J[Kiểm tra dữ liệu, môi trường, test oracle và nhu cầu nghiệp vụ]
-    I --> K[Chạy lại các trường hợp và review phạm vi thay đổi]
+    A[Receive bug report or test failure] --> B[Reproduce: inputs, state, actual output]
+    B --> C[Locate applicable rules and confirmed sources]
+    C --> D{Is specification clear and consistent?}
+    D -- No --> E[List questions, options, and impact]
+    E --> F[Decision-maker finalizes and records decision]
+    F --> G[Create acceptance criteria and tests]
+    D -- Yes --> G
+    G --> H{Does code satisfy specification?}
+    H -- No --> I[Fix implementation and add regression tests]
+    H -- Yes --> J[Inspect data, environment, test oracle, and business need]
+    I --> K[Rerun cases and review scope of change]
     J --> K
 ```
 
-### Bước 1 — Tái hiện sự cố dưới dạng quan sát trung lập
+### Step 1 — Reproduce the Incident as a Neutral Observation
 
-Ghi lại **đầu vào**, **trạng thái hệ thống**, **phiên bản**, **môi trường**, **kết quả thực tế** và, nếu có, **kết quả mà người báo lỗi mong đợi**. Chưa vội ghi “lỗi code” vào phần mô tả nguyên nhân.
+Record **inputs**, **system state**, **version**, **environment**, **actual outcome**, and, if stated, **what the reporter expected**. Avoid writing “code bug” in the cause description yet.
 
-Ví dụ ghi nhận trung lập:
+Example neutral report:
 
 ```text
-Tình huống: đơn giao thường, tiền hàng 600.000 VND,
-voucher 150.000 VND, không thuộc vùng xa.
-Kết quả hiện tại: tính phí vận chuyển.
-Kỳ vọng người báo: miễn phí.
-Nguồn quy tắc hiện có: "đơn từ 500.000 được miễn phí".
-Điểm chưa rõ: tiền hàng trước hay sau voucher?
+Scenario: standard delivery order, merchandise total 600,000 VND,
+voucher 150,000 VND, non-remote area.
+Actual outcome: shipping fee charged.
+Reporter expectation: free shipping.
+Existing rule source: "orders from 500,000 qualify for free shipping".
+Unclear point: merchandise total before or after voucher?
 ```
 
-Nhờ vậy người ra quyết định có thể xử lý trực tiếp khoảng trống, và người sửa mã tránh phán đoán thay cho nghiệp vụ.
+This lets decision-makers resolve the gap directly and prevents developers from guessing business policy.
 
-### Bước 2 — Tìm nguồn kỳ vọng và kiểm tra thẩm quyền
+### Step 2 — Locate Expectation Sources and Check Authority
 
-Đối chiếu tài liệu hiện hành, hợp đồng API, tiêu chí nghiệm thu và thay đổi đã được phê duyệt. Cần hỏi:
+Cross-check current documentation, API contracts, acceptance criteria, and approved changes. Ask:
 
-1. Quy tắc có áp dụng đúng **phiên bản**, **khu vực**, **loại khách hàng** và **thời điểm** này không?
-2. Tài liệu có quyết định trường hợp biên và đường lỗi không?
-3. Các nguồn có mâu thuẫn nhau không? Nguồn nào được chốt và có hiệu lực?
-4. Kết quả mong đợi trong kiểm thử có suy ra từ yêu cầu hay chỉ sao chép từ triển khai cũ?
+1. Does the rule apply to this exact **version**, **region**, **customer tier**, and **effective date**?
+2. Does the documentation decide boundary cases and error paths?
+3. Do sources conflict? Which source is authoritative and currently in force?
+4. Were expected outcomes in tests derived from requirements or merely copied from legacy code?
 
-Không nên coi **tên hàm**, **một test hiện có**, **một ví dụ duy nhất** hay **hành vi sản xuất từ trước** là bằng chứng đủ để chứng minh quy tắc nghiệp vụ đúng. Chúng là manh mối cần đối chiếu.
+Do not treat a **function name**, **one existing test**, **a single example**, or **historical production behavior** as sufficient proof of the right business rule. They are clues to verify.
 
-### Bước 3 — Phân loại kết luận với mức chắc chắn phù hợp
+### Step 3 — Classify Findings with Appropriate Confidence
 
-| Phát hiện | Phân loại hợp lý | Việc tiếp theo |
+| Finding | Reasonable Classification | Next Step |
 | --- | --- | --- |
-| Quy tắc được xác nhận, thực tế trái quy tắc | **Sai triển khai** | Tạo kiểm thử hồi quy, sửa nguyên nhân, kiểm tra ảnh hưởng |
-| Không có quy tắc cho trường hợp cụ thể | **Thiếu đặc tả** | Yêu cầu quyết định, cập nhật hợp đồng và tiêu chí nghiệm thu |
-| Hai nguồn hợp lệ yêu cầu hai kết quả khác nhau | **Đặc tả mâu thuẫn** | Chốt nguồn có thẩm quyền/phiên bản hiệu lực |
-| Quy tắc rõ cho biên A, mơ hồ cho biên B; mã sai tại A | **Cả hai** | Sửa lỗi xác định được tại A, chốt quy tắc cho B |
-| Mã đúng theo quy tắc, nhưng người dùng cần hành vi mới | **Đổi yêu cầu hoặc đặc tả không phù hợp nhu cầu** | Đề xuất và duyệt thay đổi sản phẩm |
-| Mã và yêu cầu khớp, nhưng kiểm thử viết kỳ vọng khác | **Sai test oracle** | Sửa nguồn kỳ vọng trong kiểm thử, tránh sửa mã theo test sai |
-| Chưa tái hiện được và dữ liệu/phiên bản chưa rõ | **Chưa đủ bằng chứng** | Thu thập thêm dấu vết, dữ liệu và môi trường |
+| Rule confirmed, actual behavior violates it | **Wrong implementation** | Write regression test, fix root cause, check impact |
+| No rule exists for the specific case | **Missing specification** | Request decision, update contract and acceptance criteria |
+| Two authoritative sources require conflicting outcomes | **Inconsistent specification** | Establish authoritative source / effective version |
+| Rule clear for boundary A, vague for boundary B; code wrong at A | **Both** | Fix confirmed bug at A, finalize rule for B |
+| Code matches rule, yet users need new behavior | **Requirement change or spec misaligned with need** | Propose and approve product change |
+| Code and requirements match, yet test asserts something else | **Wrong test oracle** | Fix test expectation source; do not bend code to a wrong test |
+| Not reproducible and data/version unclear | **Insufficient evidence** | Gather more traces, data, and environment details |
 
-**Test oracle** là căn cứ quyết định kết quả kiểm thử nào được xem là đúng. Oracle có thể xuất phát từ đặc tả, ví dụ chuẩn được xác nhận, bất biến, một mô hình tham chiếu độc lập hoặc quy tắc đã thống nhất. Nếu oracle lặp lại đúng giả định sai của mã, kiểm thử có thể xanh nhưng sản phẩm vẫn sai.
+A **test oracle** is the authority deciding which test outcome counts as right. An oracle can come from a specification, confirmed reference examples, invariants, an independent reference model, or agreed rules. If the oracle duplicates the code's own wrong assumption, tests pass while the product stays broken.
 
-### Bước 4 — Chốt quyết định trước khi áp mã
+### Step 4 — Finalize Decisions Before Coding
 
-Khi thiếu hoặc mâu thuẫn đặc tả, ghi rõ **các lựa chọn**, **tác động của từng lựa chọn** và **quyết định cuối cùng**. Với ví dụ miễn phí vận chuyển, nên có một ghi chú tương tự:
+When a spec is missing or conflicting, document **options**, **impacts of each option**, and **the final decision**. For the free-shipping example, record a note like:
 
 ```text
-Vấn đề: chọn giá trị để so mốc miễn phí vận chuyển.
-Phương án A: tiền hàng trước voucher.
-Phương án B: tiền hàng sau voucher.
-Quyết định: phương án B; áp dụng cho giao thường,
-không áp dụng vùng xa; mốc 500.000 VND là bao gồm.
-Ngày hiệu lực, người duyệt, phạm vi áp dụng: ghi theo dự án.
+Issue: choose baseline value for free-shipping threshold comparison.
+Option A: merchandise total before voucher.
+Option B: merchandise total after voucher.
+Decision: Option B; applies to standard delivery,
+excludes remote areas; 500,000 VND threshold is inclusive.
+Effective date, approver, scope: record per project process.
 ```
 
-Sau đó mới cập nhật acceptance criteria, kiểm thử và mã. Với thay đổi có tác động khách hàng hoặc thanh toán, cần rà soát khả năng tương thích và cách xử lý dữ liệu phát sinh trước ngày hiệu lực.
+Only then update acceptance criteria, tests, and code. For changes affecting customers or billing, review backward compatibility and handling of transactions created before the effective date.
 
-### Bước 5 — Kiểm chứng cả tính đúng đắn và phạm vi sửa
+### Step 5 — Verify Both Correctness and Scope of Fix
 
-Kiểm thử các giá trị ngay **dưới / đúng / trên ngưỡng**, các tình huống ngoại lệ, kết hợp điều kiện và đường lỗi. Đồng thời kiểm tra rủi ro thay đổi ngoài phạm vi: tên API, tích hợp, giao dịch, các cấu hình khác có vô tình đổi theo không?
+Test values **just below / at / just above thresholds**, exception cases, condition combinations, and failure paths. Also check for unintended side-effect scope changes: did API names, integrations, transactions, or other configurations shift unexpectedly?
 
-Đừng dùng việc “toàn bộ test đều xanh” làm kết luận cuối cùng nếu test chưa bao phủ quyết định mới. Tập kiểm thử chỉ có giá trị khi giả định đầu vào, kết quả mong đợi và phạm vi được xem xét.
+Never treat “all tests are green” as the final verdict if tests do not yet cover the new decision. A test suite has value only when input assumptions, expected outcomes, and scope are reviewed.
 
-## 6. Vì sao hai loại vấn đề dễ bị nhầm?
+## 6. Why Are These Two Issues Easily Confused?
 
-### 6.1. “Chưa có test” không đồng nghĩa “đặc tả thiếu”
+### 6.1. “Missing Tests” Does Not Mean “Missing Specification”
 
-Nếu hợp đồng đã ghi chính xác hành vi cho giá trị biên nhưng nhóm quên kiểm thử, đây là **thiếu bao phủ kiểm thử**. Nếu hợp đồng không nói phải làm gì với giá trị biên, đây là **thiếu đặc tả**. Có thể thiếu cả hai, nhưng một việc phải giải quyết bằng bổ sung **quy tắc**, việc kia bằng bổ sung **bằng chứng kiểm tra**.
+If a contract specifies boundary behavior accurately yet the team forgot to test it, that is a **test coverage gap**. If the contract never states what to do at the boundary, that is a **missing specification**. Both can be missing at once, yet one is resolved by adding a **rule** and the other by adding **verification evidence**.
 
-### 6.2. “Đã chạy đúng theo ticket” không bảo đảm đúng nhu cầu
+### 6.2. “Matches the Ticket” Does Not Guarantee Meeting the Need
 
-Một ticket có thể bỏ sót yêu cầu về phân quyền hoặc quy định thuế. Người viết mã thực hiện y như ticket vẫn có thể tạo hành vi không phù hợp với mục tiêu sản phẩm. Khi phát hiện, nhóm cần bổ sung nguồn yêu cầu có thẩm quyền và cân nhắc mức rủi ro, không chỉ tranh luận ai đã làm đúng lời văn ban đầu.
+A ticket may overlook authorization checks or tax regulations. A developer implementing the ticket word-for-word can still produce behavior misaligned with product goals. When discovered, supplement authoritative requirements and assess risk rather than arguing over who followed the original wording literally.
 
-### 6.3. “Bug” và “thay đổi yêu cầu” có thể trông giống nhau
+### 6.3. “Bug” and “Requirement Change” Can Look Similar
 
-Một quy tắc mới cho chương trình khuyến mãi không có hiệu lực trong phiên bản cũ không tự động chứng minh bản cũ có lỗi. Muốn phân loại, cần biết **quy tắc nào có hiệu lực ở thời điểm hành vi xảy ra**. Với dữ liệu lịch sử, đặc tả còn phải nêu cách di chuyển hoặc giữ nguyên những đơn hàng đã được xử lý.
+A new promotional rule that was not in effect during an earlier release does not retroactively make the earlier release buggy. To classify accurately, know **which rule was effective when the behavior occurred**. For historical data, specs must also state how existing orders are migrated or preserved.
 
-### 6.4. Mã sai và đặc tả thiếu thường cùng xuất hiện
+### 6.4. Wrong Code and Missing Specs Often Co-Occur
 
-Ở ví dụ vận chuyển, khi đã xác nhận “từ” bao gồm ngưỡng, dấu `>` là một lỗi rõ ràng. Cùng lúc đó, yêu cầu chưa chọn cách tính khi có voucher. Sửa thành `>=` là bước sửa có căn cứ; còn chọn tiền trước hay sau voucher phải được quyết định độc lập. Không cần hoãn mọi sửa lỗi đã được chứng minh chỉ vì một nhánh khác vẫn thiếu đặc tả, nhưng cần quản lý phạm vi để tránh hợp thức hóa giả định chưa chốt.
+In the shipping example, once “from” is confirmed inclusive, `>` is clearly a bug. At the same time, the spec had not chosen pre- vs. post-voucher calculation. Fixing `>` to `>=` is evidence-backed; choosing pre- vs. post-voucher requires an independent decision. You need not delay every proven bug fix simply because another branch lacks a spec, yet manage scope carefully to avoid legitimizing unapproved assumptions.
 
-## 7. Cách viết đặc tả đủ dùng để cải thiện khả năng bảo trì
+## 7. Writing “Good-Enough” Specifications to Improve Maintainability
 
-Một đặc tả tốt không nhất thiết là tài liệu dài. Nó cần đủ thông tin để người khác viết triển khai và kiểm thử **độc lập** mà suy ra cùng hành vi quan trọng:
+A good specification need not be lengthy. It needs enough detail for someone implementing and testing **independently** to arrive at the same key behaviors:
 
-| Thành phần cần có | Câu hỏi phải trả lời |
+| Required Element | Questions to Answer |
 | --- | --- |
-| Phạm vi và đối tượng | Áp dụng cho chức năng, khách hàng, vùng, phiên bản nào? |
-| Đầu vào và trạng thái hợp lệ | Giá trị nào được phép; tình huống nào bị từ chối? |
-| Quy tắc tính toán | Công thức, thứ tự áp dụng, đơn vị, làm tròn, điều kiện biên? |
-| Hành vi thành công | Đầu ra, thay đổi trạng thái và tác dụng phụ nào được bảo đảm? |
-| Hành vi thất bại | Lỗi nào xuất hiện; có rollback, retry hoặc thay đổi một phần không? |
-| Ngoại lệ và ưu tiên quy tắc | Hai chương trình khuyến mãi chồng nhau thì ưu tiên cái nào? |
-| Ví dụ phản chứng | Ví dụ sát ngưỡng hoặc phối hợp điều kiện để phân biệt hai cách hiểu |
-| Nguồn quyết định | Ai chốt, khi nào có hiệu lực, liên kết yêu cầu và tiêu chí nghiệm thu? |
+| Scope and applicability | Which feature, customer tier, region, and version does it cover? |
+| Valid inputs and states | Which values are allowed; which cases are rejected? |
+| Calculation rules | Formula, application order, units, rounding, boundary conditions? |
+| Success behavior | What outputs, state changes, and side effects are guaranteed? |
+| Failure behavior | Which errors occur; rollback, retry, or partial updates? |
+| Exceptions and rule precedence | If two promotions overlap, which takes priority? |
+| Discriminating examples | Near-threshold or combined-condition examples distinguishing two interpretations |
+| Decision authority | Who approved, effective date, links to requirements and acceptance criteria? |
 
-**Ví dụ phản chứng** đặc biệt hữu ích. Nếu hai cách hiểu tạo cùng kết quả với đơn 800.000 đồng không có voucher, ví dụ ấy chưa đủ phân biệt chúng. Đơn 600.000 đồng giảm 150.000 đồng mới tách được chính sách A và B; vì vậy nó là ví dụ nên đem hỏi khi chốt yêu cầu.
+**Discriminating counterexamples** are especially valuable. If two interpretations yield identical results on an 800,000 VND order without a voucher, that example fails to distinguish them. A 600,000 VND order with a 150,000 VND discount separates Policy A from Policy B; bring that example when confirming requirements.
 
-Khi yêu cầu thay đổi, liên kết từ **quyết định → trường hợp chấp nhận → kiểm thử → đoạn mã** giúp truy vết tác động. Nhờ đó nhóm không phải đọc ngược mã và suy đoán xem một nhánh tồn tại do nghiệp vụ cố ý hay do lỗi lịch sử.
+When requirements evolve, tracing **decision → acceptance case → test → code** enables impact analysis. Teams no longer have to reverse-engineer code and guess whether a branch exists due to intentional business logic or a historical accident.
 
-## 8. Bài tập vận dụng
+## 8. Practice Exercise
 
-**Tình huống:** hệ thống đặt phòng có yêu cầu: “Khách được hoàn tiền khi hủy trước ngày nhận phòng”. Mã hiện tại hoàn 100% nếu hủy cách thời điểm nhận phòng ít nhất 24 giờ; ngoài ra không hoàn.
+**Scenario:** a hotel booking system has the requirement: “Guests receive a refund when cancelling before check-in day.” Current code refunds 100% if cancelled at least 24 hours before check-in time; otherwise no refund.
 
-Các phản ánh phát sinh:
+Reports arrive:
 
-1. Khách hủy **25 giờ trước** giờ nhận phòng, hệ thống hoàn 100%. Người dùng nói phải hoàn một phần.
-2. Khách hủy **đúng 24 giờ trước** giờ nhận phòng nhưng không được hoàn vì mã dùng toán tử `>`.
-3. Khách đặt phòng với giá đã giảm, nhưng không rõ hoàn theo giá trước hay sau voucher.
-4. Quy định mới bắt đầu có hiệu lực từ tháng sau, nhưng một người yêu cầu áp dụng ngay cho đơn cũ.
+1. A guest cancels **25 hours before** check-in and gets a 100% refund. A user claims it should be a partial refund.
+2. A guest cancels **exactly 24 hours before** check-in and gets no refund because the code uses `>`.
+3. A guest booked at a discounted rate, and it is unclear whether refund is based on pre- or post-voucher price.
+4. A new policy takes effect next month, yet someone demands applying it immediately to old bookings.
 
-**Câu hỏi tự làm:**
+**Self-directed questions:**
 
-- Có thể khẳng định trường hợp nào là lỗi triển khai chỉ từ một câu yêu cầu ban đầu? Những trường hợp nào cần bổ sung điều kiện hoặc đối chiếu phiên bản chính sách?
-- Cần hỏi người chịu trách nhiệm nghiệp vụ những câu nào về **giờ nhận phòng**, **múi giờ**, **mốc đúng 24 giờ**, **tỷ lệ hoàn**, **voucher**, **lệ phí** và **ngày hiệu lực**?
-- Hãy thiết kế bảng ít nhất sáu ca kiểm thử để phân biệt các chính sách hoàn tiền khả dĩ. Với mỗi ca, ghi nguồn của kết quả mong đợi.
-- Nếu quy tắc được chốt là “hủy trước **ít nhất** 24 giờ được hoàn 100% tiền khách thực trả, không gồm phí dịch vụ”, hậu điều kiện và các kiểm thử biên cần có gì?
+- Which cases can be confirmed as implementation bugs from the single initial sentence alone? Which require additional conditions or checking policy versions?
+- What questions should you ask the business owner regarding **check-in time**, **time zone**, **exact 24-hour boundary**, **refund percentage**, **vouchers**, **fees**, and **effective date**?
+- Design a table of at least six test cases distinguishing possible refund policies. For each case, note the source of the expected outcome.
+- If the finalized rule is “cancelling **at least** 24 hours early refunds 100% of the amount actually paid by the guest, excluding service fees,” what postconditions and boundary tests are needed?
 
-**Gợi ý tự đối chiếu:** Trường hợp 25 giờ chưa thể xem là sai khi chưa có quy tắc về tỷ lệ hoàn. Trường hợp đúng 24 giờ chỉ được khẳng định là lỗi `>` khi yêu cầu chính thức nói **“ít nhất 24 giờ”**; câu “trước ngày nhận phòng” chưa đủ chốt ngưỡng 24 giờ. Trường hợp voucher và áp dụng hồi tố cần quyết định bổ sung. Sau khi chốt, kiểm thử nên có 23 giờ 59 phút, đúng 24 giờ, 24 giờ 1 phút; tỷ lệ và cơ sở hoàn tiền; múi giờ; phí dịch vụ; cùng các đơn thuộc phiên bản chính sách khác nhau.
+**Self-check hints:** The 25-hour case cannot yet be called wrong without a refund-rate rule. The exact 24-hour case can only be confirmed as a `>` bug once the official requirement specifies **“at least 24 hours”**; “before check-in day” alone does not establish a 24-hour threshold. Voucher handling and retroactive application require additional decisions. Once finalized, tests should include 23h59m, exactly 24h00m, 24h01m; refund rates and bases; time zones; service fees; and bookings under different policy versions.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- **Đặc tả thiếu:** chưa có câu trả lời có thẩm quyền cho “hành vi đúng phải là gì?”.
-- **Mã triển khai sai:** đã có quy tắc áp dụng đủ rõ, nhưng kết quả thực tế vi phạm quy tắc ấy.
-- **Kiểm thử thất bại:** là tín hiệu điều tra, chưa tự chứng minh lỗi nằm ở mã hay ở kỳ vọng của kiểm thử.
-- **Cách xử lý đáng tin cậy:** tái hiện kết quả, xác nhận nguồn kỳ vọng, giải quyết khoảng trống, bổ sung ca kiểm thử và sửa đúng phần triển khai không tuân theo hợp đồng.
+- **Missing specification:** no authoritative answer exists yet for “what must the right behavior be?”.
+- **Wrong implementation:** an unambiguous applicable rule exists, yet actual behavior violates it.
+- **Failing test:** a signal to investigate, not automatic proof of whether the defect lies in the code or in the test expectation.
+- **Reliable resolution:** reproduce the outcome, verify expectation sources, close gaps, add test cases, and fix only the implementation parts violating the contract.
 
-Một hệ thống dễ bảo trì khi lý do tồn tại của từng hành vi quan trọng được truy ngược về quy tắc đã thống nhất. Nhờ phân biệt lỗi đặc tả với lỗi triển khai, nhóm tránh sửa theo suy đoán, giữ được tính đúng đắn khi thay đổi và tạo ra bằng chứng có thể kiểm tra lại.
+A system is easy to maintain when the reason behind every important behavior traces back to an agreed rule. By separating specification flaws from implementation bugs, teams avoid guesswork fixes, preserve correctness across changes, and build re-verifiable evidence.

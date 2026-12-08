@@ -1,53 +1,53 @@
-# Kế thừa annotation và khác biệt giữa khai báo với thực thi trong Aspect/AOP
+# Annotation Inheritance and Differences Between Declaration and Execution in Aspect/AOP
 
-## 1. Vì sao chủ đề này quan trọng?
+## 1. Why Does This Topic Matter?
 
-Trong **Aspect-Oriented Programming (AOP)**, một **aspect** có thể dùng annotation làm tiêu chí chọn những **join point** sẽ được advice. Ví dụ người phát triển đánh dấu một method bằng `@Audited` rồi kỳ vọng thao tác ấy sẽ được ghi audit:
+In **Aspect-Oriented Programming (AOP)**, an **aspect** can use annotations as criteria to select which **join points** will be advised. For example, a developer marks a method with `@Audited` and expects that operation to be audited:
 
 ```java
 @Audited
 public void submit() {
-    // nghiệp vụ
+    // business logic
 }
 ```
 
-Khi ứng dụng có kế thừa, triển khai interface hoặc method overriding, kỳ vọng này dễ sai:
+When an application involves inheritance, interface implementations, or method overriding, this expectation easily breaks:
 
-- Annotation ở **class cha** có tự xuất hiện ở class con không?
-- Annotation ở **method cha** có tự xuất hiện ở method override không?
-- Nếu class con **không override** method, reflection thấy method thuộc class nào?
-- Annotation trên **interface method** có tự áp cho implementation method không?
-- Một method call qua kiểu interface và một method execution ở implementation có cùng metadata không?
-- Nếu runtime receiver mang annotation kiểu, nó có nghĩa **method được gọi** cũng có annotation không?
-- Khi proxy lấy một `Method` từ interface, liệu advice có đọc đúng annotation ở implementation?
-- Việc một pointcut có thể chọn annotation ở **khai báo** đồng nghĩa advice chắc chắn **chạy** hay chưa?
+- Does an annotation on a **parent class** automatically appear on a child class?
+- Does an annotation on a **parent method** automatically appear on an overriding method?
+- If a child class **does not override** a method, which class does reflection report the method belongs to?
+- Does an annotation on an **interface method** automatically apply to the implementation method?
+- Do a method call through an interface type and a method execution on the implementation have the same metadata?
+- If the runtime receiver carries a type annotation, does that mean the **called method** also has the annotation?
+- When a proxy obtains a `Method` from an interface, will the advice read the right annotation on the implementation?
+- Does a pointcut matching an annotation on a **declaration** mean advice is guaranteed to **run**?
 
-Các câu hỏi ấy nằm tại giao điểm của **hệ thống kiểu Java**, **quy tắc kế thừa metadata**, **reflection** và **cơ chế chọn join point của một AOP engine**.
+Those questions lie at the intersection of **the Java type system**, **metadata inheritance rules**, **reflection**, and **an AOP engine's join-point selection mechanism**.
 
-Điểm then chốt:
+Key takeaway:
 
-> **Kế thừa hành vi không đồng nghĩa kế thừa annotation; có annotation trong source cũng không đồng nghĩa mọi lời gọi runtime đều được can thiệp.**
+> **Inheriting behavior does not equal inheriting annotations; having an annotation in source also does not mean every runtime call is intercepted.**
 
-Bài này trình bày kiến thức Aspect/AOP tổng quát từ cơ bản đến nâng cao, lấy **Java 17** làm nền tảng ngôn ngữ và **AspectJ** làm một ví dụ cụ thể về cú pháp pointcut dựa trên annotation. Cú pháp của AspectJ không phải cú pháp bắt buộc hay mặc định của mọi hệ thống AOP.
+This article presents general Aspect/AOP knowledge from basic to advanced, using **Java 17** as the language platform and **AspectJ** as one concrete example of annotation-based pointcut syntax. AspectJ syntax is neither mandatory nor the default syntax of every AOP system.
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **annotation declaration**, **class inheritance**, **method inheritance** và **overriding**.
-2. Giải thích chính xác phạm vi của meta-annotation `@Inherited` trong Java.
-3. Phân biệt **method được thừa kế** với **method được override**, kể cả khi cả hai có cùng tên.
-4. Hiểu khác biệt giữa `getMethod`, `getDeclaredMethod`, `getAnnotation` và `getDeclaredAnnotation`.
-5. Phân biệt metadata ở **interface declaration**, **implementation declaration**, **runtime class** và **join-point subject**.
-6. Phân biệt method **call** với method **execution** khi chọn annotation.
-7. Thiết kế pointcut phù hợp khi class/method/interface có annotation ở những vị trí khác nhau.
-8. Xác định ảnh hưởng của retention policy, annotation target, repeatable annotations và metadata ở parameter/type use.
-9. Không suy diễn từ pointcut matching thành bảo đảm runtime interception khi còn weaving/proxy boundaries.
-10. Kiểm thử dương/âm để xác nhận chính xác coverage và hành vi của advice.
+1. Distinguish **annotation declaration**, **class inheritance**, **method inheritance**, and **overriding**.
+2. Explain the exact scope of the `@Inherited` meta-annotation in Java.
+3. Distinguish **inherited methods** from **overridden methods**, even when both share the same name.
+4. Understand the differences among `getMethod`, `getDeclaredMethod`, `getAnnotation`, and `getDeclaredAnnotation`.
+5. Distinguish metadata on **interface declarations**, **implementation declarations**, **runtime classes**, and **join-point subjects**.
+6. Distinguish method **call** from method **execution** when selecting annotations.
+7. Design appropriate pointcuts when classes/methods/interfaces carry annotations in different places.
+8. Identify the impact of retention policy, annotation targets, repeatable annotations, and parameter/type-use metadata.
+9. Avoid inferring guaranteed runtime interception from pointcut matching when weaving/proxy boundaries remain.
+10. Write positive/negative tests to verify exact coverage and advice behavior.
 
-## 3. Annotation trong Java là metadata, không phải lệnh thực thi
+## 3. Annotations in Java Are Metadata, Not Execution Commands
 
-Một annotation là metadata gắn với thành phần chương trình. Ví dụ:
+An annotation is metadata attached to a program element. Example:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -55,75 +55,75 @@ Một annotation là metadata gắn với thành phần chương trình. Ví d�
 @interface Audited {}
 ```
 
-Annotation `@Audited` tự nó **không chạy một dòng audit nào**. Cần một thành phần khác — compiler, processor, runtime reflection, interceptor hoặc AOP weaver — **đọc** metadata và quyết định hành vi.
+The `@Audited` annotation **does not run a single line of audit logic** on its own. Another component — a compiler, processor, runtime reflection, interceptor, or AOP weaver — must **read** the metadata and determine behavior.
 
-Cần tách ba pha:
+Three phases must be separated:
 
 ```text
 Source declaration
   @Audited void submit()
         |
         v
-Annotation metadata trong source / class file / reflection
+Annotation metadata in source / class file / reflection
         |
         v
-AOP pointcut hoặc interceptor đọc/chọn metadata
+AOP pointcut or interceptor reads/selects metadata
         |
         v
-Advice thực sự được áp dụng tại một join point
+Advice actually applied at a join point
 ```
 
-Bước cuối chỉ xảy ra khi công cụ hỗ trợ join-point kind ấy, class hoặc call site nằm trong phạm vi xử lý, điều kiện động đúng và đường chạy thực tế đi qua interception boundary.
+The final step only happens when the tool supports that join-point kind, the class or call site is within processing scope, dynamic conditions hold, and the actual execution path crosses the interception boundary.
 
-**Annotation không tự biến method thành advised operation.**
+**Annotations do not automatically turn methods into advised operations.**
 
-## 4. Ba retention policies và vì sao chúng quan trọng
+## 4. Three Retention Policies and Why They Matter
 
-Java hỗ trợ:
+Java supports:
 
-| Retention | Có trong source? | Có trong class file? | Java reflection runtime thông thường đọc được? |
+| Retention | Present in Source? | Present in Class File? | Readable by Standard Runtime Reflection? |
 | --- | --- | --- | --- |
-| `RetentionPolicy.SOURCE` | Có | Không được giữ | Không |
-| `RetentionPolicy.CLASS` | Có | Có | Không qua reflection annotation thông thường |
-| `RetentionPolicy.RUNTIME` | Có | Có | Có |
+| `RetentionPolicy.SOURCE` | Yes | Not retained | No |
+| `RetentionPolicy.CLASS` | Yes | Yes | Not via standard reflection annotation APIs |
+| `RetentionPolicy.RUNTIME` | Yes | Yes | Yes |
 
-Nếu không chỉ định `@Retention`, mặc định của annotation type là **CLASS**.
+If `@Retention` is unspecified, the default of an annotation type is **`CLASS`**.
 
-Ý nghĩa với AOP:
+Implications for AOP:
 
-- **Compile-time weaver** có thể quan sát annotation theo cơ chế compiler/source hoặc class file hỗ trợ.
-- Một số **bytecode weaver** có thể phân tích annotation retention CLASS hoặc RUNTIME.
-- Một **runtime reflection-based interceptor** thường cần `RUNTIME`.
-- Đối với **annotation binding** vào tham số advice tại runtime, công cụ có thể yêu cầu `RUNTIME`.
-- `SOURCE` không tồn tại trong binary để một runtime-only interceptor đọc lại.
+- A **compile-time weaver** can observe annotations per what the compiler/source or class file supports.
+- Some **bytecode weavers** can analyze `CLASS`- or `RUNTIME`-retained annotations.
+- A **runtime reflection-based interceptor** typically requires `RUNTIME`.
+- For **annotation binding** into advice parameters at runtime, tools may require `RUNTIME`.
+- `SOURCE` does not exist in binaries for a runtime-only interceptor to read back.
 
-Không có nguyên tắc “cứ dùng AOP thì annotation phải RUNTIME” cho mọi trường hợp; cần xác định **pha thực sự đọc metadata**.
+There is no rule that "using AOP always requires `RUNTIME` annotations" in all cases; identify **which phase actually reads the metadata**.
 
-### 4.1. Annotation target khác retention
+### 4.1. Annotation Target Differs from Retention
 
 ```java
 @Target(ElementType.TYPE)
 ```
 
-giới hạn nơi có thể **khai báo annotation**, không nói nó tồn tại bao lâu.
+restricts where an annotation may be **declared**, not how long it persists.
 
 ```java
 @Target(ElementType.METHOD)
 ```
 
-cho phép đặt lên **method declaration**, không tự áp lên các method được gọi trong class.
+permits placement on **method declarations**, without automatically applying to methods called inside the class.
 
 ```java
 @Target(ElementType.TYPE_USE)
 ```
 
-cho phép đặt trên **vị trí sử dụng kiểu**, khác với annotation của một method hoặc class declaration. Pointcut phải được thiết kế theo đúng loại metadata cần chọn.
+permits placement on **type usage positions**, differing from annotations on a method or class declaration. Pointcuts must be designed for the exact kind of metadata to select.
 
-## 5. `@Inherited` trong Java: phạm vi rất hẹp
+## 5. `@Inherited` in Java: Very Narrow Scope
 
-Meta-annotation `java.lang.annotation.Inherited` báo rằng annotation có thể được tìm trên **superclass** khi truy vấn annotation của một **class declaration**.
+The `java.lang.annotation.Inherited` meta-annotation indicates that an annotation may be looked up on a **superclass** when querying annotations on a **class declaration**.
 
-Ví dụ:
+Example:
 
 ```java
 @Inherited
@@ -137,45 +137,45 @@ class Parent {}
 class Child extends Parent {}
 ```
 
-Với reflection:
+With reflection:
 
 ```java
 Child.class.isAnnotationPresent(Monitored.class) // true
 ```
 
-nếu `Child` không trực tiếp khai báo annotation cùng kiểu và chuỗi superclass có annotation phù hợp.
+provided `Child` does not directly declare an annotation of the same type and the superclass chain holds a matching annotation.
 
-Nhưng:
+However:
 
-- `@Inherited` **không truyền annotation từ interface sang class implements**.
-- `@Inherited` **không truyền annotation của method được override**.
-- `@Inherited` **không truyền annotation của field hoặc constructor**.
-- Việc subclass có annotation theo quy tắc này không làm các method của nó tự có method annotation tương ứng.
-- `@Inherited` không tự chạy advice, không tự tạo pointcut hay tự sửa bytecode.
+- `@Inherited` **does not propagate annotations from an interface to an implementing class**.
+- `@Inherited` **does not propagate annotations of overridden methods**.
+- `@Inherited` **does not propagate annotations of fields or constructors**.
+- A subclass having an annotation under this rule does not give its methods corresponding method annotations automatically.
+- `@Inherited` does not run advice, create pointcuts, or modify bytecode.
 
-**Câu ngắn để ghi nhớ: `@Inherited` là quy tắc tìm annotation ở class hierarchy, không phải quy tắc “mọi thứ kế thừa mọi annotation”.**
+**Short sentence to remember: `@Inherited` is a lookup rule for annotations in a class hierarchy, not a rule that "everything inherits every annotation."**
 
-### 5.1. Kế thừa class annotation không đồng nghĩa khai báo lại
+### 5.1. Inheriting a Class Annotation Does Not Mean Redeclaring It
 
-Với `Child` ở trên:
+For `Child` above:
 
 ```java
-Child.class.getAnnotation(Monitored.class)         // khác null
+Child.class.getAnnotation(Monitored.class)         // non-null
 Child.class.getDeclaredAnnotation(Monitored.class) // null
 ```
 
-Hai phép đọc mô tả hai ý nghĩa khác nhau:
+The two reads express two different meanings:
 
-- **getAnnotation:** annotation được xem là *present* theo quy tắc của `AnnotatedElement`, có xét superclass với type annotation `@Inherited` phù hợp.
-- **getDeclaredAnnotation:** chỉ annotation **khai báo trực tiếp** trên element được hỏi.
+- **getAnnotation:** the annotation is considered *present* per `AnnotatedElement` rules, checking superclasses for eligible `@Inherited` type annotations.
+- **getDeclaredAnnotation:** only annotations **directly declared** on the queried element.
 
-Dù `getAnnotation` trên `Child` tìm thấy `Monitored`, mã nguồn `Child` vẫn không chứa một khai báo `@Monitored` trực tiếp.
+Even though `getAnnotation` on `Child` finds `Monitored`, the source code of `Child` still contains no direct `@Monitored` declaration.
 
-### 5.2. Class con khai báo annotation riêng
+### 5.2. A Subclass Declaring Its Own Annotation
 
-Nếu `Child` trực tiếp gắn cùng annotation type với giá trị khác, giá trị trên class con có thể **che** giá trị inherited của superclass theo semantics tương ứng.
+If `Child` directly carries the same annotation type with a different value, the value on the subclass can **shadow** the superclass's inherited value under corresponding semantics.
 
-Ví dụ:
+Example:
 
 ```java
 @Inherited
@@ -192,11 +192,11 @@ class Base {}
 class Derived extends Base {}
 ```
 
-`Derived.class.getAnnotation(Level.class).value()` trả `2`. Đừng tự gộp `1` và `2` thành một danh sách nếu annotation type không được thiết kế để biểu đạt aggregation.
+`Derived.class.getAnnotation(Level.class).value()` returns `2`. Do not automatically merge `1` and `2` into a list if the annotation type is not designed to express aggregation.
 
-## 6. Interface annotations không được thừa kế theo `@Inherited`
+## 6. Interface Annotations Are Not Inherited via `@Inherited`
 
-Ví dụ:
+Example:
 
 ```java
 @Monitored
@@ -205,17 +205,17 @@ interface Task {}
 class TaskImpl implements Task {}
 ```
 
-Ngay cả khi `Monitored` được khai báo `@Inherited`, Java không coi `TaskImpl` có annotation `Monitored` chỉ vì implement `Task`.
+Even when `Monitored` is declared `@Inherited`, Java does not treat `TaskImpl` as having the `Monitored` annotation merely for implementing `Task`.
 
 ```java
 TaskImpl.class.isAnnotationPresent(Monitored.class) // false
 ```
 
-Lý do: quy tắc `@Inherited` của Java tra **superclass chain**, không tìm qua tất cả implemented interfaces.
+Reason: Java's `@Inherited` rule traverses the **superclass chain**, not across all implemented interfaces.
 
-### 6.1. Nhưng một công cụ có thể có chính sách mở rộng riêng
+### 6.1. Yet a Tool May Have Its Own Extended Policy
 
-Một hệ thống metadata hoặc AOP engine có thể chủ động duyệt:
+A metadata system or AOP engine can actively traverse:
 
 ```text
 class -> superclass
@@ -223,21 +223,21 @@ class -> superclass
       -> superinterfaces
 ```
 
-và tự hợp nhất annotation theo một policy. Nếu nó làm vậy, đó là **quy tắc resolver của công cụ**, không phải semantics mặc định của `Class.getAnnotation`.
+and merge annotations per a policy. If it does so, that is a **tool resolver rule**, not the default semantics of `Class.getAnnotation`.
 
-Phải công bố:
+It must document:
 
-- Có duyệt interfaces không?
-- Nếu hai interfaces có annotation cùng type nhưng giá trị xung đột thì chọn thế nào?
-- Có ưu tiên class trực tiếp hơn interface không?
-- Có duyệt superinterfaces không?
-- Có dừng khi gặp annotation trực tiếp không?
+- Does it traverse interfaces?
+- If two interfaces carry the same annotation type with conflicting values, which is chosen?
+- Does a direct class annotation take precedence over an interface?
+- Does it traverse superinterfaces?
+- Does it stop when a direct annotation is encountered?
 
-Không được suy từ một công cụ tự hỗ trợ interface lookup thành quy tắc chung của Java/AOP.
+Do not generalize one tool's custom interface lookup support into a universal rule of Java/AOP.
 
-## 7. Method được thừa kế và method được override là hai trường hợp khác
+## 7. Inherited Methods and Overridden Methods Are Two Different Cases
 
-Giả sử:
+Suppose:
 
 ```java
 class Parent {
@@ -254,15 +254,15 @@ class Child extends Parent {
 }
 ```
 
-Có hai trường hợp:
+There are two cases:
 
-**Trường hợp A — method không override**
+**Case A — non-overridden method**
 
-`Child` không khai báo `original()`. Khi tra public method được thừa kế, reflection có thể trả về chính `Method` được khai báo ở `Parent`. Annotation `@Audited` thuộc **declaration của Parent.original** nên vẫn tồn tại trên Method đó.
+`Child` does not declare `original()`. When looking up the inherited public method, reflection can return the exact `Method` declared on `Parent`. The `@Audited` annotation belongs to **Parent.original's declaration**, so it remains present on that `Method`.
 
-**Trường hợp B — method override**
+**Case B — overridden method**
 
-`Child.overridden()` là một **method declaration mới**. Dù nó override behavior của `Parent.overridden()`, annotation `@Audited` **không tự được copy** sang method declaration mới.
+`Child.overridden()` is a **new method declaration**. Although it overrides the behavior of `Parent.overridden()`, the `@Audited` annotation **is not automatically copied** onto the new method declaration.
 
 ```text
 Parent.original [@Audited]
@@ -278,31 +278,31 @@ Child.overridden [no @Audited]
        -> annotation on Child Method = absent
 ```
 
-Đây là khác biệt trung tâm của bài.
+This is the central distinction of this lesson.
 
-### 7.1. `@Inherited` không sửa quy tắc này
+### 7.1. `@Inherited` Does Not Change This Rule
 
-Kể cả một annotation type đặt `@Inherited`, **method annotation vẫn không được inherited theo override**. Meta-annotation ấy được định nghĩa cho **class-level inheritance**.
+Even if an annotation type carries `@Inherited`, **method annotations are still not inherited across overrides**. That meta-annotation is defined for **class-level inheritance**.
 
-Nếu muốn override tiếp tục được AOP advice áp dụng dựa trên annotation cha, phải thiết kế một **chính sách tìm metadata ancestor method** hoặc pointcut type/signature khác; không chỉ thêm `@Inherited`.
+If you want overrides to continue receiving AOP advice based on the parent annotation, you must design a **policy for looking up ancestor method metadata** or use a different type/signature pointcut; do not merely add `@Inherited`.
 
-### 7.2. Overriding không đồng nghĩa redeclaration của annotation
+### 7.2. Overriding Does Not Mean Redeclaring Annotations
 
-`@Override` chỉ giúp compiler kiểm tra quan hệ override. Nó không chép metadata runtime của method cha sang method con.
+`@Override` only helps the compiler verify an override relationship. It does not copy runtime metadata from the parent method to the child method.
 
-Một method child có thể có **khác hẳn annotation**, kể cả khi trả cùng result. Cần phân biệt **behavioral substitutability** với **metadata inheritance**.
+A child method may carry **completely different annotations**, even when returning the same result. Distinguish **behavioral substitutability** from **metadata inheritance**.
 
-## 8. Reflection: `getMethod` và `getDeclaredMethod`
+## 8. Reflection: `getMethod` and `getDeclaredMethod`
 
-Với class `Child`:
+For class `Child`:
 
-- `getMethod("name", ...)` tìm **public method**, kể cả public method kế thừa.
-- `getDeclaredMethod("name", ...)` chỉ tìm method **khai báo trực tiếp trong class**, bất kể visibility (nhưng cần quyền truy cập phù hợp nếu invoke).
-- `Method.getDeclaringClass()` cho biết method declaration thực sự thuộc type nào.
-- `Method.getAnnotation(...)` đọc annotation gắn với **method element ấy**, không tự đi lên override chain.
-- `Class.getAnnotation(...)` có thể áp `@Inherited` đối với annotation trên class.
+- `getMethod("name", ...)` searches **public methods**, including inherited public methods.
+- `getDeclaredMethod("name", ...)` searches only methods **declared directly in the class**, regardless of visibility (though appropriate access rights are needed for invocation).
+- `Method.getDeclaringClass()` tells which type the method declaration actually belongs to.
+- `Method.getAnnotation(...)` reads annotations attached to **that method element**, without walking up the override chain automatically.
+- `Class.getAnnotation(...)` can apply `@Inherited` for annotations on classes.
 
-Ví dụ:
+Example:
 
 ```java
 Method inherited = Child.class.getMethod("original");
@@ -312,27 +312,27 @@ System.out.println(inherited.getDeclaringClass()); // Parent
 System.out.println(override.getDeclaringClass());  // Child
 ```
 
-Đây là **mảnh mã minh họa**; chương trình Java 17 runnable đầy đủ ở phần tiếp theo.
+This is an **illustrative code snippet**; a complete runnable Java 17 program follows next.
 
-### 8.1. Khi dùng `getMethods()`
+### 8.1. When Using `getMethods()`
 
-`getMethods()` trả một tập public methods nhìn thấy qua class, bao gồm inherited public methods. Kết quả không đồng nghĩa “mọi method được khai báo trong class”. Không dùng nó để kết luận `@Audited` được khai báo trực tiếp trên một class.
+`getMethods()` returns the set of public methods visible through the class, including inherited public methods. The result does not mean "every method declared in the class." Do not use it to conclude `@Audited` was declared directly on a class.
 
-### 8.2. Khi dùng `getDeclaredMethods()`
+### 8.2. When Using `getDeclaredMethods()`
 
-`getDeclaredMethods()` không liệt kê những inherited methods chỉ tồn tại ở superclass/interface. Nếu aspect/interceptor dùng API này mà chưa xét inheritance, nó có thể bỏ sót annotation trên inherited declarations.
+`getDeclaredMethods()` does not list inherited methods that exist only on a superclass/interface. If an aspect/interceptor uses this API without accounting for inheritance, it can miss annotations on inherited declarations.
 
-### 8.3. Metadata của method không phụ thuộc runtime receiver trong reflection thông thường
+### 8.3. Method Metadata Does Not Depend on Runtime Receiver in Standard Reflection
 
-Một `Method` object chỉ một **declaration** cụ thể. `method.getAnnotation(Audited.class)` không thay đổi chỉ vì ta invoke method đó trên object kiểu `Parent` hay `Child`.
+A `Method` object identifies a specific **declaration**. `method.getAnnotation(Audited.class)` does not change just because you invoke that method on an object of type `Parent` versus `Child`.
 
-Ngược lại, **dispatch khi invoke** có thể chọn implementation override của receiver. Đây là ranh giới khai báo/thực thi rất quan trọng.
+Conversely, **dispatch upon invocation** can pick the receiver's overriding implementation. This is a very important declaration/execution boundary.
 
-## 9. Java 17 runnable: class annotation, method override, interface và dispatch
+## 9. Runnable Java 17: Class Annotations, Method Overrides, Interfaces, and Dispatch
 
-Chương trình sau không cần một AOP framework hoặc compiler đặc biệt. Nó dùng reflection và một interceptor tự viết để minh họa chính xác **metadata có thể khác hành vi thực sự chạy**.
+The following program needs no AOP framework or special compiler. It uses reflection and a handwritten interceptor to illustrate precisely that **metadata can differ from the behavior that actually executes**.
 
-Tạo file `AnnotationInheritanceDemo.java`:
+Create the file `AnnotationInheritanceDemo.java`:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -460,14 +460,14 @@ public class AnnotationInheritanceDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 17 trở lên:
+Compile/run with JDK 17 or higher:
 
 ```bash
 javac AnnotationInheritanceDemo.java
 java AnnotationInheritanceDemo
 ```
 
-**Stdout dự kiến chính xác:**
+**Exact expected stdout:**
 
 ```text
 class:child:present=true
@@ -501,112 +501,112 @@ business:task
 result:task
 ```
 
-### 9.1. Vì sao `Child.class.isAnnotationPresent(Monitored.class)` là true?
+### 9.1. Why Is `Child.class.isAnnotationPresent(Monitored.class)` True?
 
-`Monitored` được meta-annotated bằng `@Inherited` và được đặt trên `Parent`. `Child` extends `Parent` nhưng không trực tiếp khai báo `Monitored`, nên runtime class reflection tìm theo quy tắc inherited class annotation.
+`Monitored` is meta-annotated with `@Inherited` and placed on `Parent`. `Child` extends `Parent` without directly declaring `Monitored`, so runtime class reflection looks it up via the inherited class annotation rule.
 
-`Child.class.getDeclaredAnnotation(...)` là null vì không có khai báo annotation trực tiếp trên `Child`.
+`Child.class.getDeclaredAnnotation(...)` is `null` because there is no direct annotation declaration on `Child`.
 
-### 9.2. Vì sao `TaggedImpl` không có annotation?
+### 9.2. Why Does `TaggedImpl` Lack the Annotation?
 
-`TaggedImpl` implements `Tagged`, còn `@Inherited` **không tìm annotation qua interface hierarchy**.
+`TaggedImpl` implements `Tagged`, and `@Inherited` **does not look up annotations across the interface hierarchy**.
 
-Đây là kết quả của **Java reflection semantics**, không phải phán quyết mọi AOP engine có hoặc không có resolver interface metadata riêng.
+This is a result of **Java reflection semantics**, not a verdict on whether any given AOP engine does or does not have a custom interface metadata resolver.
 
-### 9.3. Vì sao `Child.process` không có `@Audited`?
+### 9.3. Why Does `Child.process` Lack `@Audited`?
 
-`Child.process()` là một **override declaration mới**. Method-level annotation từ `Parent.process` không được Java kế thừa tự động.
+`Child.process()` is a **new override declaration**. Method-level annotations from `Parent.process` are not inherited automatically by Java.
 
-### 9.4. Vì sao `Child.inherited` vẫn có `@Audited` khi tra `getMethod`?
+### 9.4. Why Does `Child.inherited` Still Have `@Audited` via `getMethod`?
 
-`Child` không override `inherited`, nên `getMethod("inherited")` trả về `Method` được khai báo ở `Parent`. Annotation tồn tại **trên declaration của Parent**, chứ không phải được chép sang Child.
+`Child` does not override `inherited`, so `getMethod("inherited")` returns the `Method` declared on `Parent`. The annotation exists **on `Parent`'s declaration**, not copied onto `Child`.
 
-### 9.5. Vì sao `parent-method-on-child` in ra `business:child-process`?
+### 9.5. Why Does `parent-method-on-child` Print `business:child-process`?
 
-Interceptor nhận một `Method` object đại diện cho `Parent.process` (có `@Audited`), nhưng gọi nó trên receiver thực tế là `Child`.
+The interceptor receives a `Method` object representing `Parent.process` (which has `@Audited`), yet invokes it on an actual receiver of type `Child`.
 
-Theo dispatch động của Java với instance method override, `Method.invoke(child)` thực thi **Child.process**. Do vậy:
+Under Java's dynamic dispatch for overridden instance methods, `Method.invoke(child)` executes **`Child.process`**. Thus:
 
 ```text
-Metadata được đọc từ Parent.process
-Actual body chạy là Child.process
+Metadata is read from Parent.process
+Actual body executed is Child.process
 ```
 
-Chương trình cố ý mô phỏng một **policy chọn metadata dựa trên declaration được truyền vào**, không khẳng định một AOP engine phải chọn như thế ở mọi call/execution join point.
+The program intentionally simulates a **policy selecting metadata based on the passed-in declaration**, without claiming an AOP engine must behave identically at every call/execution join point.
 
-### 9.6. Vì sao interface-declaration có advice nhưng implementation-declaration không?
+### 9.6. Why Does `interface-declaration` Have Advice While `implementation-declaration` Does Not?
 
-`Task.apply` được gắn `@Audited`; `TaskImpl.apply` không được gắn. Một interceptor đọc `Method` từ interface sẽ thấy annotation; một interceptor đọc `Method` từ implementation sẽ không thấy.
+`Task.apply` is annotated with `@Audited`; `TaskImpl.apply` is not. An interceptor reading the interface `Method` sees the annotation; an interceptor reading the implementation `Method` does not.
 
-Cả hai invocation cuối cùng có thể chạy **cùng body TaskImpl.apply**. Sự khác biệt nằm ở **nguồn declaration metadata**, không phải body nghiệp vụ.
+Both invocations ultimately execute the **same `TaskImpl.apply` body**. The difference lies in the **source of declaration metadata**, not the business body.
 
-### 9.7. Những giới hạn của demo
+### 9.7. Limitations of the Demo
 
-- Không có weaving hoặc pointcut DSL thực sự.
-- Interceptor chỉ kiểm một `Method` object được truyền vào, không tự chọn join point từ ứng dụng.
-- Các method trong demo public để reflection invocation không vướng access.
-- Reflection `invoke` có thể bọc exception business trong `InvocationTargetException`; ví dụ này không dùng nhánh lỗi.
-- Việc source/interface metadata được chọn là **policy minh họa**, không chứng minh một engine khác sẽ làm y hệt.
-- Không mô phỏng bridge methods, generics, default methods, concurrency hoặc asynchronous completions.
+- No actual weaving or pointcut DSL.
+- The interceptor only checks the single `Method` object passed in; it does not auto-select join points across the application.
+- Methods in the demo are public so reflection invocation avoids access restrictions.
+- Reflection `invoke` can wrap business exceptions in `InvocationTargetException`; this example does not exercise an error branch.
+- Selecting source/interface metadata is an **illustrative policy**, not proof another engine works identically.
+- Does not simulate bridge methods, generics, default methods, concurrency, or asynchronous completions.
 
-## 10. “Khai báo” và “thực thi” là hai trục độc lập
+## 10. "Declaration" and "Execution" Are Two Independent Axes
 
-Cần phân biệt **declaration site** và **runtime execution site**.
+Distinguish the **declaration site** from the **runtime execution site**.
 
 ```text
-Interface Task.apply() [@Audited]          metadata ở interface
+Interface Task.apply() [@Audited]          metadata on interface
                    |
                    v
-        TaskImpl.apply() [không annotation]
+        TaskImpl.apply() [no annotation]
                    |
                    v
              Runtime executes TaskImpl.apply
 ```
 
-Bốn thứ khác nhau:
+Four distinct things:
 
-1. **Annotated declaration:** annotation thực sự đặt trên element nào?
-2. **Static signature at call site:** compiler thấy lời gọi qua kiểu nào?
-3. **Runtime receiver class:** object thật thuộc lớp nào?
-4. **Executed method body:** runtime dispatch vào phần code nào?
+1. **Annotated declaration:** which exact element carries the annotation?
+2. **Static signature at call site:** through which type does the compiler see the call?
+3. **Runtime receiver class:** which class does the real object belong to?
+4. **Executed method body:** which code does runtime dispatch run?
 
-Một AOP engine có thể dựa vào một hoặc nhiều thứ ấy tùy **pointcut kind**, **designator** và **weaving boundary**.
+An AOP engine may depend on one or more of these depending on **pointcut kind**, **designator**, and **weaving boundary**.
 
-### 10.1. Đừng dùng “method có annotation” mà không nêu Method nào
+### 10.1. Never Say "Annotated Method" Without Specifying Which `Method`
 
-Tối thiểu phải biết: `Task.apply` ở interface, `TaskImpl.apply` ở implementation, hay `Parent.process` ở superclass?
+At minimum, specify: `Task.apply` on the interface, `TaskImpl.apply` on the implementation, or `Parent.process` on the superclass?
 
-Đó không phải các element tương đương trong Java reflection, dù chúng có quan hệ override/implementation.
+They are not equivalent elements in Java reflection, even though they stand in an override/implementation relationship.
 
-## 11. Method call khác method execution trong AOP
+## 11. Method Call Differs from Method Execution in AOP
 
-Hai join-point kinds có ngữ nghĩa khác nhau trong những mô hình AOP hỗ trợ cả hai:
+Two join-point kinds have different semantics in AOP models supporting both:
 
-- **Method call join point:** sự kiện tại **nơi gọi** một method.
-- **Method execution join point:** sự kiện tại **thời điểm thân method được thực thi**.
+- **Method call join point:** the event at the **site calling** a method.
+- **Method execution join point:** the event at the **moment the method body executes**.
 
-Ví dụ:
+Example:
 
 ```java
 Task task = new TaskImpl();
 task.apply();
 ```
 
-Ở source, static type của biến `task` là `Task`, nhưng runtime dispatch chạy `TaskImpl.apply`.
+In source, the static type of `task` is `Task`, yet runtime dispatch executes `TaskImpl.apply`.
 
-Với một engine hỗ trợ call-site weaving, pointcut dựa annotation ở call signature có thể xét **declaration được call site tham chiếu**.
+In an engine supporting call-site weaving, an annotation-based pointcut on the call signature may inspect the **declaration referenced by the call site**.
 
-Với execution weaving, pointcut có thể xét **method execution subject** tương ứng với body implementation.
+With execution weaving, the pointcut may inspect the **method execution subject** corresponding to the implementation body.
 
-**Do đó cùng một invocation logic có thể khớp annotation-based call pointcut nhưng không khớp annotation-based execution pointcut**, hoặc ngược lại, tùy metadata đặt ở đâu và quy tắc chính xác của engine.
+**Therefore, the same logical invocation can match an annotation-based call pointcut without matching an annotation-based execution pointcut**, or vice versa, depending on where metadata sits and the engine's exact rules.
 
-### 11.1. Java dynamic dispatch không tự sao chép metadata
+### 11.1. Java Dynamic Dispatch Does Not Copy Metadata Automatically
 
-Dynamic dispatch chọn body thực thi. Nó **không gắn @Audited từ interface/parent lên class implementation/override**. Mọi lựa chọn kế thừa metadata ngoài quy tắc Java phải được diễn đạt bằng một resolver hoặc pointcut policy.
+Dynamic dispatch chooses the execution body. It **does not attach `@Audited` from the interface/parent onto the implementation/override class**. Any metadata inheritance choice beyond Java's rules must be expressed via a resolver or pointcut policy.
 
-## 12. Cú pháp AspectJ: `@annotation`
+## 12. AspectJ Syntax: `@annotation`
 
-Phần này dùng **AspectJ pointcut language** để minh họa. Đây không phải syntax Java thuần hay chuẩn cho mọi công cụ.
+This section uses the **AspectJ pointcut language** for illustration. It is neither pure Java syntax nor standard across all tools.
 
 ```java
 pointcut annotatedExecutions():
@@ -617,119 +617,119 @@ before(): annotatedExecutions() {
 }
 ```
 
-**Đây là mảnh code AspectJ**, giả định `Audited` tồn tại với retention/target phù hợp và có một `aspect` chứa các khai báo. Nó chỉ những **execution join point** mà **subject** được xem có annotation `@Audited`.
+**This is an AspectJ code snippet**, assuming `Audited` exists with appropriate retention/target and an `aspect` encloses the declarations. It denotes **execution join points** whose **subject** is considered to have `@Audited`.
 
-Điều **không được suy** từ ví dụ:
+Things **not to infer** from the example:
 
-- Không có quy tắc “override của annotated method cũng annotated”.
-- Không có quy tắc “method implementation kế thừa method annotation từ interface”.
-- Không có nghĩa chỉ cần đánh dấu interface là execution body implementation tự match.
-- Không bảo đảm tất cả class sẽ được woven vào ứng dụng.
-- Không bảo đảm annotation retention SOURCE có thể được đọc ở runtime.
+- There is no rule "overrides of an annotated method are also annotated."
+- There is no rule "implementation methods inherit method annotations from interfaces."
+- It does not mean annotating an interface automatically matches the implementation execution body.
+- It does not guarantee all classes are woven into the application.
+- It does not guarantee `SOURCE`-retained annotations can be read at runtime.
 
-### 12.1. `@annotation` trên method call
+### 12.1. `@annotation` on Method Call
 
-Một AspectJ snippet khác:
+Another AspectJ snippet:
 
 ```java
 pointcut annotatedCalls():
     call(* *(..)) && @annotation(Audited);
 ```
 
-Pointcut này lựa chọn **call join points** có annotation ở subject của call, không đồng nghĩa với `execution`. Với interface/override, metadata subject có thể khác phương thức mà JVM cuối cùng chạy.
+This pointcut selects **call join points** having the annotation on the call's subject, which is not equivalent to `execution`. With interfaces/overrides, the subject's metadata may differ from the method the JVM eventually executes.
 
-Tài liệu AspectJ phân biệt **subject of join point** và runtime target; phải kiểm tra đúng loại điểm, chữ ký và static call site.
+AspectJ documentation distinguishes the **subject of the join point** from the runtime target; verify the exact kind, signature, and static call site.
 
-### 12.2. Pattern có annotation trong method signature
+### 12.2. Patterns with Annotations in the Method Signature
 
-Cũng trong AspectJ:
+Also in AspectJ:
 
 ```java
 execution(@Audited * *(..))
 ```
 
-là ví dụ dùng **annotation pattern trên declaration của method** để chọn execution. Mặc dù có thể diễn tả tập tương tự `@annotation` ở một số trường hợp, binding giá trị annotation hoặc các điều kiện phức tạp cần xem ngữ nghĩa riêng của pointcut.
+is an example using an **annotation pattern on the method declaration** to select executions. Although it can express a similar set to `@annotation` in some cases, binding annotation values or complex conditions requires checking the pointcut's specific semantics.
 
-Đừng nhầm `@Audited` trong pattern với một lời gọi Java method có tên `Audited`.
+Do not confuse `@Audited` in the pattern with a Java method call named `Audited`.
 
-## 13. `@within` và `@target` không cùng ý nghĩa
+## 13. `@within` and `@target` Do Not Have the Same Meaning
 
-AspectJ có nhiều annotation designators:
+AspectJ has multiple annotation designators:
 
-| Designator | Trọng tâm lựa chọn trong AspectJ |
+| Designator | Selection Focus in AspectJ |
 | --- | --- |
-| `@annotation(A)` | Annotation ở **subject** của join point |
-| `@within(A)` | Join point nằm trong code được khai báo trong type mang A |
-| `@withincode(A)` | Join point nằm trong method/constructor mang A |
-| `@this(A)` | Runtime type của object `this` tại join point mang A |
-| `@target(A)` | Runtime type của target object mang A |
-| `@args(A)` | Annotation trên runtime type của đối số được bind/match |
+| `@annotation(A)` | Annotation on the **subject** of the join point |
+| `@within(A)` | Join point lies within code declared in a type carrying A |
+| `@withincode(A)` | Join point lies within a method/constructor carrying A |
+| `@this(A)` | Runtime type of the `this` object at the join point carries A |
+| `@target(A)` | Runtime type of the target object carries A |
+| `@args(A)` | Annotation on the runtime type of bound/matched arguments |
 
-Các designator có những yêu cầu retention khác nhau. Theo tài liệu AspectJ:
+Designators have different retention requirements. According to AspectJ documentation:
 
-- `@this`, `@target`, `@args` chỉ match khi annotation có **runtime retention**.
-- `@within`, `@withincode` và `@annotation` có thể match annotation có ít nhất **class-file retention** theo khả năng weaving; khi cần **bind annotation instance vào advice**, yêu cầu runtime retention.
+- `@this`, `@target`, `@args` only match when the annotation has **runtime retention**.
+- `@within`, `@withincode`, and `@annotation` can match annotations having at least **class-file retention** depending on weaving capabilities; when needing to **bind an annotation instance into advice**, runtime retention is required.
 
-### 13.1. `@within`: lexical declaring type
+### 13.1. `@within`: Lexical Declaring Type
 
-Ví dụ:
+Example:
 
 ```java
 @within(Monitored) && execution(* *(..))
 ```
 
-được đọc như các execution join points trong code được khai báo ở type thỏa điều kiện annotation theo ngữ nghĩa AspectJ.
+is read as execution join points within code declared in a type satisfying the annotation condition under AspectJ semantics.
 
-Nó **không có nghĩa mọi method trong type đã có @Audited method annotation**. Đây là tiêu chí của **type declaration** và lexical location.
+It **does not mean every method in the type has an `@Audited` method annotation**. This is a criterion on the **type declaration** and lexical location.
 
-### 13.2. `@target`: runtime target type
+### 13.2. `@target`: Runtime Target Type
 
 ```java
 @target(Monitored) && execution(* *(..))
 ```
 
-nhấn mạnh annotation trên **runtime target type**. Một runtime receiver là subclass của type được đánh dấu `@Inherited` có thể liên quan tới inherited class-level annotation theo quy tắc ngôn ngữ/công cụ, trong khi lexical declaring type lại thuộc type khác.
+emphasizes the annotation on the **runtime target type**. A runtime receiver that is a subclass of a type marked `@Inherited` may involve inherited class-level annotations per language/tool rules, whereas the lexical declaring type belongs to a different type.
 
-Không đánh đồng `@within` và `@target`: một bên hỏi **code khai báo trong type nào**, bên kia hỏi **object runtime thuộc type nào**.
+Do not equate `@within` and `@target`: one asks **which type declares the code**, while the other asks **which type the runtime object belongs to**.
 
-### 13.3. `@this` và `@target` khác nhau khi có proxy-like models
+### 13.3. `@this` and `@target` Differ in Proxy-Like Models
 
-Một số AOP implementations phân biệt `this` hiện tại và `target` object. Trong weaving models, binding cụ thể phụ thuộc join-point kind. Không áp một công thức “`this` luôn là proxy” cho mọi AOP engine; phải đọc semantics chính thức của công cụ.
+Some AOP implementations distinguish the current `this` from the `target` object. In weaving models, exact bindings depend on the join-point kind. Do not apply a blanket formula "`this` is always the proxy" to all AOP engines; read the official semantics of your tool.
 
-## 14. `@withincode`: annotation ở method *chứa* join point
+## 14. `@withincode`: Annotation on the Method *Containing* the Join Point
 
-Ví dụ AspectJ:
+AspectJ example:
 
 ```java
 call(* *(..)) && @withincode(Audited)
 ```
 
-Ý tưởng: chọn các **call join points** nằm **bên trong phần code của method/constructor được đánh dấu @Audited**.
+Idea: select **call join points** located **inside the code of a method/constructor marked `@Audited`**.
 
-Khác với:
+Differs from:
 
 ```java
 call(* *(..)) && @annotation(Audited)
 ```
 
-Điểm thứ hai quan sát annotation ở **subject của lời gọi**, không phải ở **method đang chứa câu lệnh call**.
+The second observes the annotation on the **subject of the call**, not on the **method enclosing the call statement**.
 
-Ví dụ:
+Example:
 
 ```java
 @Audited
 public void process() {
-    helper();  // call nằm trong một method được chú thích
+    helper();  // call sits inside an annotated method
 }
 ```
 
-`@withincode(Audited)` có thể chọn call tới `helper` vì call site nằm trong body annotated `process`, **dù `helper` không mang @Audited**.
+`@withincode(Audited)` can select the call to `helper` because the call site is inside the body of annotated `process`, **even though `helper` does not carry `@Audited`**.
 
-Đây là một khác biệt giữa **“declaration chứa code đang chạy”** và **“declaration của method được gọi”**.
+This is the difference between **"the declaration containing the running code"** and **"the declaration of the called method."**
 
-## 15. Tại sao override làm thay đổi annotation-based pointcut?
+## 15. Why Do Overrides Change Annotation-Based Pointcuts?
 
-Với:
+Given:
 
 ```java
 class Parent {
@@ -743,32 +743,32 @@ class Child extends Parent {
 }
 ```
 
-Trong Java, annotation ở `Parent.process` không tự xuất hiện ở `Child.process`.
+In Java, the annotation on `Parent.process` does not automatically appear on `Child.process`.
 
-Đối với pointcut dựa trên **method execution annotation** của method override:
+For a pointcut based on the **method execution annotation** of the overridden method:
 
 ```text
 execute Parent.process -> subject annotated @Audited
 execute Child.process  -> child declaration not annotated
 ```
 
-Khi call site dùng static type `Parent` nhưng runtime receiver là `Child`, call-site selection có thể liên hệ declaration `Parent.process` trong khi body thực tế là `Child.process`.
+When a call site uses static type `Parent` while the runtime receiver is `Child`, call-site selection may reference declaration `Parent.process` whereas the actual body is `Child.process`.
 
-Điều này lý giải một vấn đề AOP rất phổ biến: **đánh dấu superclass method không luôn đủ để can thiệp mọi override bằng execution annotation pointcut**.
+This explains a very common AOP issue: **marking a superclass method is not always enough to intercept all overrides with an execution annotation pointcut**.
 
-### 15.1. Những cách sửa có chủ đích
+### 15.1. Intentional Fixes
 
-- **Gắn lại annotation trên override** nếu mỗi implementation cần xác nhận độc lập.
-- **Đặt class-level annotation có @Inherited** rồi chọn theo đúng type-level policy, nếu nghiệp vụ là “toàn bộ type thuộc nhóm được audit”.
-- **Viết một resolver duyệt overridden ancestor methods** nếu đó là yêu cầu và engine hỗ trợ.
-- **Dùng pointcut theo signature/type/interface/role** thay vì dựa duy nhất method annotation.
-- **Sử dụng một wrapper/facade chịu trách nhiệm công khai** để bảo đảm security/audit boundary khi annotation lookup qua proxy có thể mơ hồ.
+- **Re-attach the annotation on the override** if each implementation needs explicit confirmation.
+- **Place a class-level annotation with `@Inherited`** and select via the proper type-level policy, if the requirement is "the entire type belongs to the audited group."
+- **Write a resolver traversing overridden ancestor methods** if required and supported by the engine.
+- **Use pointcuts by signature/type/interface/role** instead of relying solely on method annotations.
+- **Use a publicly responsible wrapper/facade** to guarantee the security/audit boundary when annotation lookup via proxy can be ambiguous.
 
-Không giải quyết bằng cách tự thêm `@Inherited` vào `@Target(METHOD)` rồi kỳ vọng Java tự kế thừa annotation method.
+Do not try to solve this by adding `@Inherited` to `@Target(METHOD)` and expecting Java to inherit method annotations automatically.
 
-## 16. Interface method annotation: lựa chọn giao diện hay triển khai?
+## 16. Interface Method Annotations: Selecting the Interface or the Implementation?
 
-Ví dụ:
+Example:
 
 ```java
 interface Billing {
@@ -784,25 +784,25 @@ class BillingImpl implements Billing {
 }
 ```
 
-Annotation `@Audited` nằm ở `Billing.charge`. `BillingImpl.charge` là **method declaration riêng** không tự có annotation.
+The `@Audited` annotation is on `Billing.charge`. `BillingImpl.charge` is a **separate method declaration** that does not automatically carry the annotation.
 
-Các cách định nghĩa chính sách:
+Ways to define policy:
 
-**Policy A — theo interface contract:** mọi implementation của `Billing.charge` đều được audit vì interface công bố một hợp đồng xuyên suốt.
+**Policy A — by interface contract:** all implementations of `Billing.charge` are audited because the interface publishes a cross-cutting contract.
 
-**Policy B — theo implementation opt-in:** chỉ những concrete implementation methods gắn `@Audited` được audit.
+**Policy B — by implementation opt-in:** only concrete implementation methods carrying `@Audited` are audited.
 
-**Policy C — theo public entry point:** audit khi caller đi qua một facade/proxy cụ thể, không phụ thuộc annotation kế thừa.
+**Policy C — by public entry point:** audit when callers pass through a specific facade/proxy, independent of inherited annotations.
 
-Cả ba đều có thể hợp lý tùy mục tiêu, nhưng **không phải cùng một policy**.
+All three can be reasonable depending on goals, but **they are not the same policy**.
 
-### 16.1. Tránh phụ thuộc cách interceptor lấy `Method`
+### 16.1. Avoid Depending on How the Interceptor Obtains `Method`
 
-Một dynamic proxy interface có thể nhận metadata method tương ứng **interface**; một mechanism khác có thể nhìn implementation method. Nếu code giả định luôn lấy đúng nguồn nhưng deployment đổi interception strategy, coverage có thể thay đổi.
+An interface dynamic proxy may receive the `Method` metadata corresponding to the **interface**; another mechanism may see the implementation method. If code assumes it always gets the right source yet deployment changes interception strategy, coverage can shift.
 
-Hợp đồng AOP nên nêu rõ annotation được đọc ở đâu và có fallback từ implementation sang interface không.
+The AOP contract should clearly state where annotations are read and whether there is fallback from implementation to interface.
 
-### 16.2. Nếu interface có nhiều cha
+### 16.2. When an Interface Has Multiple Parents
 
 ```text
 Interface A declares work @Policy(level=1)
@@ -810,13 +810,13 @@ Interface B declares work @Policy(level=2)
 Concrete C implements A, B
 ```
 
-Resolver tự duyệt interfaces có thể gặp **xung đột**. Không nên tự chọn “interface đầu tiên” phụ thuộc thứ tự reflection không được hứa.
+A resolver traversing interfaces on its own can encounter **conflicts**. Do not arbitrarily pick "the first interface" depending on unguaranteed reflection order.
 
-Cần một precedence policy, quy tắc hợp nhất, hoặc từ chối cấu hình mơ hồ.
+You need a precedence policy, a merge rule, or to reject ambiguous configurations.
 
-## 17. Không nên “hợp nhất annotation” theo trực giác
+## 17. Do Not "Merge Annotations" by Intuition
 
-Một số hệ thống cố làm:
+Some systems attempt:
 
 ```text
 Find annotation on:
@@ -827,62 +827,62 @@ Find annotation on:
   5. superclass class annotation
 ```
 
-Đây là **cơ chế resolver tùy chỉnh**. Nếu chọn triển khai, phải ghi:
+This is a **custom resolver mechanism**. If you choose to implement it, document:
 
-- Thứ tự ưu tiên.
-- Dừng ở annotation đầu tiên hay hợp nhất nhiều annotation?
-- Thế nào là override hợp lệ? Bao gồm covariant return, generics?
-- Có tính bridge/synthetic methods không?
-- Có duyệt superinterfaces không?
-- Cách giải quyết diamond graph.
-- Annotation repeatable được trả dưới dạng nào?
-- Annotation trên type khác annotation trên method ra sao?
-- Nếu annotation âm tính hoặc override policy, điều gì thắng?
-- Có cache metadata để tránh reflection lặp nhiều lần không?
+- Priority order.
+- Stop at the first annotation or merge multiple annotations?
+- What constitutes a valid override? Does it include covariant returns, generics?
+- Are bridge/synthetic methods included?
+- Are superinterfaces traversed?
+- How diamond graphs are resolved.
+- How repeatable annotations are returned.
+- How type-level annotations differ from method-level annotations.
+- If a negative or override annotation exists, which wins?
+- Is metadata cached to avoid repeated reflection?
 
-**Đừng tự biến một thuật toán resolver riêng thành “Java annotation inheritance”.** Ghi rõ đây là semantics của thư viện hoặc application AOP policy.
+**Do not label a custom resolver algorithm as "Java annotation inheritance."** Document clearly that these are library semantics or application AOP policy.
 
-## 18. Declaration metadata và runtime context phải được đánh giá riêng
+## 18. Declaration Metadata and Runtime Context Must Be Evaluated Separately
 
-Ví dụ một annotation trên class:
+Example of an annotation on a class:
 
 ```java
 @Monitored
 class SharedService {}
 ```
 
-Một runtime object `SharedService` có type metadata. Nhưng điều đó không nói rằng mọi method đều có annotation `@Audited`.
+A runtime `SharedService` object has type metadata. That does not state every method carries `@Audited`.
 
-Một annotation trên method:
+An annotation on a method:
 
 ```java
 @Audited
 public void save() {}
 ```
 
-không nói rằng runtime args, target hay caller mang `@Monitored`.
+does not say that runtime args, target, or caller carry `@Monitored`.
 
-Vì thế khi thiết kế aspect nên tách:
+Therefore, when designing an aspect, separate:
 
-1. **Type-level selection** — dựa trên class/interface metadata theo policy.
-2. **Method-level selection** — dựa trên method declaration metadata.
-3. **Argument-level dynamic checks** — dựa trên actual argument values/runtime types.
-4. **Control-flow selection** — dựa trên ngữ cảnh call stack/join-point flow.
-5. **Weaving coverage** — class nào/call site nào thực sự được instrument.
+1. **Type-level selection** — based on class/interface metadata per policy.
+2. **Method-level selection** — based on method declaration metadata.
+3. **Argument-level dynamic checks** — based on actual argument values/runtime types.
+4. **Control-flow selection** — based on call stack/join-point flow context.
+5. **Weaving coverage** — which classes/call sites are actually instrumented.
 
-Một “chính sách @Audited” có thể là kết hợp của nhiều tiêu chí nhưng phải diễn đạt rõ phép AND/OR/exclude.
+An "`@Audited` policy" can combine multiple criteria, but AND/OR/exclude must be expressed explicitly.
 
-## 19. `@Inherited` và repeatable annotations
+## 19. `@Inherited` and Repeatable Annotations
 
-Java cho phép một annotation type được khai báo `@Repeatable`. Khi tra annotation bằng reflection:
+Java allows an annotation type to be declared `@Repeatable`. When looking up annotations via reflection:
 
-- `getAnnotation(A.class)` có semantics cho **một annotation type**; không tự trả mọi repeated annotations.
-- `getAnnotationsByType(A.class)` có thể **mở container annotation** để trả nhiều annotation type A.
-- `getDeclaredAnnotationsByType(A.class)` chỉ xét annotation trực tiếp/gián tiếp trên element, **không kế thừa**.
-- `getAnnotationsByType` trên class có thể xét `@Inherited` theo quy tắc *associated* annotations.
-- Quy tắc với **container annotation** phải phù hợp với yêu cầu của `@Repeatable` và `@Inherited` trong JLS.
+- `getAnnotation(A.class)` has semantics for a **single annotation type**; it does not automatically return all repeated annotations.
+- `getAnnotationsByType(A.class)` can **unwrap the container annotation** to return multiple instances of annotation type `A`.
+- `getDeclaredAnnotationsByType(A.class)` only inspects direct/indirect annotations on the element, **without inheritance**.
+- `getAnnotationsByType` on a class can consider `@Inherited` according to *associated* annotation rules.
+- Rules for the **container annotation** must satisfy `@Repeatable` and `@Inherited` requirements in the JLS.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ```java
 @Inherited
@@ -901,45 +901,45 @@ Ví dụ cấu trúc:
 }
 ```
 
-Đây là **mảnh code Java** để giải thích schema repeatable; compiler cần thấy import `java.lang.annotation.*` và các khai báo đặt trong file hợp lệ. Có thể khai báo cả repeatable type và container với `@Inherited` nếu muốn thực hiện kế thừa phù hợp.
+This is a **Java code snippet** explaining the repeatable schema; the compiler needs `import java.lang.annotation.*` and declarations placed in a valid file. Both the repeatable type and container can be declared `@Inherited` if appropriate inheritance is desired.
 
-### 19.1. Repeatable + subclass annotations không phải hợp nhất tự động
+### 19.1. Repeatable + Subclass Annotations Do Not Auto-Merge
 
-Nếu superclass có hai `@Label` và subclass có một `@Label` khác, không tự suy danh sách của subclass là **ba**. Theo quy tắc liên quan đến `getAnnotationsByType`, khi class hiện tại có annotation liên quan trực tiếp/gián tiếp, kết quả có thể ưu tiên declaration hiện tại thay vì cộng dồn superclass.
+If a superclass has two `@Label` annotations and a subclass has another `@Label`, do not assume the subclass list is **three**. Per rules regarding `getAnnotationsByType`, when the current class has directly/indirectly associated annotations, the result can prefer the current declaration instead of accumulating superclass ones.
 
-Một AOP resolver cần định nghĩa rõ muốn **shadow**, **append** hay **reject conflicts**.
+An AOP resolver must clearly define whether to **shadow**, **append**, or **reject conflicts**.
 
-## 20. Annotation trên parameter và type use khác method annotation
+## 20. Annotations on Parameters and Type Uses Differ from Method Annotations
 
-Ví dụ:
+Example:
 
 ```java
 public void save(@Sensitive String token) {}
 ```
 
-`@Sensitive` trên **parameter declaration** (nếu `@Target(PARAMETER)`) không có nghĩa method `save` được annotate `@Sensitive`.
+`@Sensitive` on a **parameter declaration** (if `@Target(PARAMETER)`) does not mean method `save` is annotated with `@Sensitive`.
 
-Ví dụ khác:
+Another example:
 
 ```java
 public @Nonnull String lookup() { ... }
 ```
 
-`@Nonnull` có thể là annotation trên **return type use**, không nhất thiết là method declaration annotation, tùy `@Target` được hỗ trợ.
+`@Nonnull` may be an annotation on the **return type use**, not necessarily a method declaration annotation, depending on supported `@Target`.
 
-Java reflection phân biệt:
+Java reflection distinguishes:
 
-- `Method.getAnnotations()` cho declaration annotations của method.
-- `Method.getParameterAnnotations()` cho annotations trên parameter declarations.
-- `Method.getAnnotatedReturnType()` cho type-use annotations của return type.
-- `Parameter.getAnnotations()` cho parameter declaration annotation.
-- `AnnotatedType` API cho metadata gắn với type uses.
+- `Method.getAnnotations()` for declaration annotations of the method.
+- `Method.getParameterAnnotations()` for annotations on parameter declarations.
+- `Method.getAnnotatedReturnType()` for type-use annotations of the return type.
+- `Parameter.getAnnotations()` for parameter declaration annotations.
+- `AnnotatedType` API for metadata attached to type uses.
 
-AOP engines có thể hỗ trợ matching parameter annotations/type patterns theo cú pháp riêng. Không coi `@annotation(A)` là một phép tìm mọi annotation nằm ở bất kỳ vị trí nào trong chữ ký method.
+AOP engines may support matching parameter annotations/type patterns via dedicated syntax. Do not treat `@annotation(A)` as searching for any annotation located anywhere in the method signature.
 
-## 21. Bridge và synthetic methods khi có generics
+## 21. Bridge and Synthetic Methods with Generics
 
-Java compiler có thể tạo **bridge methods** để giữ polymorphism sau type erasure. Một class có:
+The Java compiler can create **bridge methods** to preserve polymorphism after type erasure. A class with:
 
 ```java
 interface Store<T> {
@@ -953,50 +953,50 @@ class StringStore implements Store<String> {
 }
 ```
 
-có thể có bridge method synthetic ở class file để thực hiện hợp đồng erased signature.
+can have a synthetic bridge method in the class file to fulfill the erased signature contract.
 
-Rủi ro khi xây annotation resolver:
+Risks when building an annotation resolver:
 
-- Reflection liệt kê nhiều `Method` có vẻ cùng tên.
-- Annotation có thể hiện diện/được copy lên bridge method tùy cơ chế compiler, không được suy tất cả toolchains đều giống nhau.
-- Pointcut signature/annotation matching có thể phụ thuộc compiler/weaver.
-- Cache key chỉ dùng tên method dễ trùng overload/bridge.
-- Một method đang chạy không đồng nhất với element mà annotation ban đầu được đặt trong source.
+- Reflection lists multiple `Method`s seemingly with the same name.
+- Annotations may appear/be copied onto bridge methods depending on compiler mechanics; do not assume all toolchains behave identically.
+- Pointcut signature/annotation matching may depend on compiler/weaver.
+- Cache keys using only the method name easily collide across overloads/bridges.
+- An executing method is not identical to the element where the annotation was originally placed in source.
 
-Khi thiết kế AOP dùng annotation làm quy tắc quan trọng, nên kiểm thử bytecode và `Method.isBridge()`, `Method.isSynthetic()`, signature thực sự với compiler/toolchain đang dùng.
+When designing AOP that uses annotations for critical rules, test bytecode, `Method.isBridge()`, `Method.isSynthetic()`, and actual signatures with your compiler/toolchain.
 
-### 21.1. Không dùng tên method làm khóa metadata duy nhất
+### 21.1. Do Not Use Method Name as the Sole Metadata Key
 
-`save(String)` và `save(long)` có thể mang policy khác. Resolver nên định danh method bằng declaring type, tên, parameter types và các thông tin phù hợp; đừng bỏ qua overload/generic erasure.
+`save(String)` and `save(long)` can carry different policies. Resolvers should identify methods by declaring type, name, parameter types, and relevant details; do not ignore overloads/generic erasure.
 
-## 22. Default methods và abstract methods của interface
+## 22. Interface Default Methods and Abstract Methods
 
-Một interface có thể có **default method** với implementation. Khi class không override, phần code được thực thi có thể nằm trong interface default method.
+An interface can have a **default method** with an implementation. When a class does not override it, the executed code can reside in the interface default method.
 
-Khác với interface abstract method chỉ công bố contract:
+Unlike an abstract interface method that merely publishes a contract:
 
 ```java
 interface AuditOps {
     @Audited
     default void audit() {
-        // code mặc định
+        // default code
     }
 }
 ```
 
-Tùy static receiver và weaving model:
+Depending on static receiver and weaving model:
 
-- Call site có thể liên hệ method declaration trong interface.
-- Execution body có thể là default implementation của interface.
-- Nếu class override, body và method declaration thay đổi.
-- Reflection `getMethod` có thể trả interface method khi class kế thừa nó.
-- Nếu class cụ thể override, annotation trên default method không tự được copy vào override.
+- The call site may reference the method declaration in the interface.
+- The execution body may be the interface's default implementation.
+- If a class overrides it, both body and method declaration change.
+- Reflection `getMethod` can return the interface method when the class inherits it.
+- If a concrete class overrides, the annotation on the default method is not automatically copied onto the override.
 
-Nên có test riêng cho default method thay vì suy từ những case class inheritance thông thường.
+Write dedicated tests for default methods instead of extrapolating from ordinary class inheritance cases.
 
-## 23. Annotation trên constructor không được kế thừa
+## 23. Annotations on Constructors Are Not Inherited
 
-Constructors không override như instance methods. Một constructor annotation trên superclass **không xuất hiện** trên constructor của subclass chỉ vì subclass gọi `super(...)`.
+Constructors are not overridden like instance methods. A constructor annotation on a superclass **does not appear** on a subclass constructor just because the subclass calls `super(...)`.
 
 ```java
 class Parent {
@@ -1011,23 +1011,23 @@ class Child extends Parent {
 }
 ```
 
-Đây là **mảnh code minh họa**, giả định `AuditedConstructor` có target phù hợp. Không có nghĩa `Child()` đã gắn annotation của `Parent()`.
+This is an **illustrative code snippet**, assuming `AuditedConstructor` has an appropriate target. It does not mean `Child()` carries `Parent()`'s annotation.
 
-Một aspect chọn **constructor call/execution** phải xem join-point kind, declaration của constructor và weaving scope; không áp quy tắc override method.
+An aspect selecting **constructor call/execution** must look at join-point kind, constructor declaration, and weaving scope; do not apply method overriding rules.
 
-## 24. Annotation có thể ở package/module mà không phải type/member
+## 24. Annotations Can Be on Packages/Modules Rather Than Types/Members
 
-Java cho phép annotation trên package hoặc module declarations theo `@Target(PACKAGE)` hoặc `@Target(MODULE)` và cú pháp khai báo hợp lệ.
+Java permits annotations on package or module declarations via `@Target(PACKAGE)` or `@Target(MODULE)` and valid declaration syntax.
 
-Việc một package được annotate **không tự làm mọi class trong package mang annotation**. Tương tự, module metadata không tự lan thành class/method annotations.
+Annotating a package **does not automatically make every class in the package carry the annotation**. Similarly, module metadata does not automatically propagate into class/method annotations.
 
-Một AOP framework có thể tự xây policy kiểu “mọi class trong package có marker đều được audit”, nhưng đây là **configuration rule riêng**, không phải Java `@Inherited`.
+An AOP framework may build a custom policy like "every class in an annotated package is audited," yet that is a **custom configuration rule**, not Java `@Inherited`.
 
-Trong AspectJ cụ thể, các loại annotation pointcut được hỗ trợ và giới hạn với package annotations cần tra **tài liệu phiên bản đang dùng**; không suy rằng một designator nhìn method annotation sẽ tự đọc package metadata.
+In AspectJ specifically, supported annotation pointcut kinds and limits with package annotations require checking **documentation for the version in use**; do not assume a designator inspecting method annotations automatically reads package metadata.
 
-## 25. Type-level annotation và cấu trúc inheritance phức tạp
+## 25. Type-Level Annotations and Complex Inheritance Structures
 
-Xét:
+Consider:
 
 ```text
 @Monitored
@@ -1038,9 +1038,9 @@ Middle
 Leaf
 ```
 
-Nếu `@Monitored` là annotation type có `@Inherited` và không bị một declaration trực tiếp phù hợp che, `Leaf.class.getAnnotation(Monitored.class)` có thể tìm xuyên các superclass theo quy tắc Java.
+If `@Monitored` is an annotation type with `@Inherited` and is not shadowed by an eligible direct declaration, `Leaf.class.getAnnotation(Monitored.class)` can search up through superclasses per Java rules.
 
-Nhưng nếu:
+But if:
 
 ```text
 @Monitored Interface A
@@ -1048,20 +1048,20 @@ Nhưng nếu:
            Leaf implements A
 ```
 
-thì `Leaf` không thừa kế class-level annotation từ interface theo `@Inherited`.
+then `Leaf` does not inherit the class-level annotation from the interface via `@Inherited`.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Superclass inheritance path:** là nơi `@Inherited` của Java có hiệu lực.
-- **Interface implementation path:** không nằm trong quy tắc ấy.
-- **Containment/nesting:** inner class không tự thừa kế annotation của enclosing class.
-- **Composition/delegation:** một field giữ object annotated không làm class chứa field mang annotation.
-- **Subclass-specific declaration:** có thể che hoặc thay giá trị theo annotation type.
-- **Annotation meta-hierarchy:** không có quy tắc Java “tự duyệt mọi annotation gắn trên annotation khác” thành một compositional policy.
+- **Superclass inheritance path:** where Java's `@Inherited` takes effect.
+- **Interface implementation path:** outside that rule.
+- **Containment/nesting:** inner classes do not auto-inherit annotations from enclosing classes.
+- **Composition/delegation:** a field holding an annotated object does not give the enclosing class that annotation.
+- **Subclass-specific declaration:** can shadow or replace values depending on annotation type.
+- **Annotation meta-hierarchy:** there is no Java rule "automatically traverse every annotation placed on another annotation" into a compositional policy.
 
-## 26. Meta-annotation không đồng nghĩa alias/chaining tùy ý
+## 26. Meta-Annotations Do Not Mean Arbitrary Aliasing/Chaining
 
-Một annotation type có thể được annotate bởi annotation khác:
+An annotation type can be annotated by another annotation:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -1074,15 +1074,15 @@ Một annotation type có thể được annotate bởi annotation khác:
 @interface Restricted {}
 ```
 
-Một class gắn `@Restricted` **không tự được `Class.getAnnotation(Classified.class)` xem là có `@Classified`**. `Classified` ở đây được khai báo trên **annotation type Restricted**, không trực tiếp trên class.
+A class carrying `@Restricted` **is not automatically considered by `Class.getAnnotation(Classified.class)` to have `@Classified`**. Here `Classified` is declared on the **`Restricted` annotation type**, not directly on the class.
 
-Nếu muốn “annotation composed” có thể thay marker khác trong pointcut/resolver, phải có quy tắc xử lý meta-annotation riêng, có thể duyệt annotation types và xác định cách giải quyết alias/conflict.
+If you want a "composed annotation" to stand in for another marker in a pointcut/resolver, you need custom meta-annotation processing rules that traverse annotation types and specify how to resolve aliases/conflicts.
 
-**Java không tự định nghĩa semantics alias của mọi meta-annotations.**
+**Java does not automatically define alias semantics for meta-annotations.**
 
-## 27. Cách thiết kế resolver annotation có chủ đích
+## 27. How to Design an Intentional Annotation Resolver
 
-Một hệ thống muốn hỗ trợ kế thừa metadata qua interface/override có thể định nghĩa một **hợp đồng**:
+A system wanting to support metadata inheritance across interfaces/overrides can define a **contract**:
 
 ```text
 ResolvePolicy(method, runtimeClass):
@@ -1093,326 +1093,326 @@ ResolvePolicy(method, runtimeClass):
   5. If none, return NO_POLICY.
 ```
 
-Đây là **pseudocode của một resolver do ứng dụng thiết kế**, không phải semantics mặc định của Java hay pointcut AspectJ.
+This is **pseudocode for an application-designed resolver**, not default Java semantics or an AspectJ pointcut.
 
-### 27.1. Kiểm tra “matching overridden declaration” không đơn giản bằng tên
+### 27.1. Checking "Matching Overridden Declaration" Is Not Simple Name Matching
 
-Resolver cần hiểu:
+The resolver needs to understand:
 
 - Method overloads.
-- Parameter erasure/bridge.
+- Parameter erasure/bridges.
 - Covariant returns.
 - Visibility/override constraints.
-- Static method hiding (không phải overriding).
-- Private methods (không override theo nghĩa thông thường).
+- Static method hiding (not overriding).
+- Private methods (do not override in the ordinary sense).
 - Interface default methods.
-- Những class/member ngoài weaving scope.
-- Quy tắc dispatch runtime và module access.
+- Classes/members outside weaving scope.
+- Runtime dispatch rules and module access.
 
-Nếu chỉ “tìm method cùng tên trên superclass”, dễ gắn policy của method không liên quan.
+Merely "looking for a method with the same name on the superclass" easily attaches policies from unrelated methods.
 
-### 27.2. Cần chính sách conflict rõ
+### 27.2. A Clear Conflict Policy Is Needed
 
-Nếu concrete method không gắn annotation, còn superclass/interface có hai policy khác nhau, cần biết:
+If the concrete method lacks an annotation while the superclass/interface has two different policies, specify:
 
-- Ưu tiên class direct annotation không?
-- Có inherit policy từ interface nếu override không annotate không?
-- Interface A hay B thắng?
-- Có nên từ chối khi conflicting values?
-- Có annotation “opt-out” riêng không, với semantics gì?
-- Có cần cache kết quả không và khi nào invalidate?
+- Does a direct class annotation take precedence?
+- Should policy be inherited from an interface if an override is unannotated?
+- Does interface A or B win?
+- Should conflicting values be rejected?
+- Is there a dedicated "opt-out" annotation, with what semantics?
+- Should results be cached, and when invalidated?
 
-Một policy bảo mật hoặc audit bắt buộc không nên dựa trên thứ tự reflection không được bảo đảm.
+A mandatory security or audit policy should never rely on unguaranteed reflection ordering.
 
-## 28. Metadata resolution khác weaving coverage
+## 28. Metadata Resolution Differs from Weaving Coverage
 
-Ngay cả khi resolver trả “có `@Audited`”:
+Even when the resolver returns "has `@Audited`":
 
 ```text
 policy resolver says audited = true
 ```
 
-nó **không đảm bảo advice thực sự chạy** ở mọi invocation.
+it **does not guarantee advice actually runs** on every invocation.
 
-Các nguyên nhân:
+Reasons:
 
-- Class/call site chưa được weave.
-- Engine chỉ intercept những interface proxy invocations cụ thể.
-- Caller giữ raw target và gọi trực tiếp.
-- Target self-invocation không đi qua proxy delegation vào object khác.
-- Advice precedence cao hơn short-circuit trước khi advice bên trong chạy.
-- Runtime guard hoặc dynamic condition không match.
-- Build khác đã dùng metadata đã cũ hoặc class loader khác.
-- Method final/private/static/constructor không nằm trong loại join point engine hỗ trợ.
-- Annotation retention không tương thích với pha đọc.
+- The class/call site has not been woven.
+- The engine only intercepts specific interface proxy invocations.
+- Callers hold a raw target and call it directly.
+- Target self-invocation does not pass through a proxy delegation to another object.
+- Higher-precedence advice short-circuits before inner advice runs.
+- A runtime guard or dynamic condition does not match.
+- Another build used stale metadata or a different class loader.
+- `final`/`private`/`static`/constructor methods are not among the join-point kinds supported by the engine.
+- Annotation retention is incompatible with the reading phase.
 
-Do đó test phải tách:
+Therefore tests must separate:
 
 1. **Metadata present?**
 2. **Pointcut matched?**
 3. **Actual interception fired?**
 4. **Advice behavior satisfied contract?**
 
-Không được gộp thành một unit test `isAnnotationPresent == true` rồi tuyên bố hệ thống AOP an toàn.
+Do not collapse these into a single `isAnnotationPresent == true` unit test and declare the AOP system safe.
 
-## 29. Thực hành với AspectJ: câu hỏi cần trả lời trước khi viết pointcut
+## 29. Practicing with AspectJ: Questions to Answer Before Writing a Pointcut
 
-Trước một pointcut dựa annotation:
+Before writing an annotation-based pointcut:
 
 ```java
 execution(* *(..)) && @annotation(Audited)
 ```
 
-hãy hỏi:
+ask:
 
-1. Metadata nằm trên implementation method hay interface method?
-2. Method có được override mà quên annotation không?
-3. Class-level annotation có `@Inherited` không?
-4. Dùng `execution` hay `call` đúng boundary mong muốn?
-5. Type/method nào là subject trong DSL của engine?
-6. Có dynamic subtype context cần xét `@target` hay không?
-7. Có yêu cầu matching annotation ở code chứa join point (`@within`, `@withincode`) không?
-8. Annotation retention CLASS/RUNTIME có tương thích không?
-9. Có cần bind giá trị annotation vào advice không?
-10. Module/class loader nào đã được weave?
-11. Có self-invocation hoặc raw-target bypass không?
-12. Advice có thể bị precedence/around short-circuit không?
+1. Does the metadata reside on the implementation method or interface method?
+2. Is the method overridden without an annotation?
+3. Does the class-level annotation have `@Inherited`?
+4. Is `execution` or `call` the desired boundary?
+5. Which type/method is the subject in the engine's DSL?
+6. Is there dynamic subtype context needing `@target`?
+7. Is matching annotations on enclosing code (`@within`, `@withincode`) required?
+8. Is `CLASS`/`RUNTIME` annotation retention compatible?
+9. Does the annotation value need to be bound into advice?
+10. Which modules/class loaders have been woven?
+11. Are there self-invocations or raw-target bypasses?
+12. Can advice be skipped by precedence/around short-circuiting?
 
-### 29.1. Một mẫu pointcut “có cả type và method”
+### 29.1. A "Both Type and Method" Pointcut Pattern
 
-Có thể muốn:
+You might want:
 
 ```text
 advised operation = method explicitly @Audited
                     OR execution on a @Monitored target type
 ```
 
-Đây là **quy tắc nghiệp vụ giả định**, không phải lúc nào cũng đúng. Nếu được triển khai, cần chú ý:
+This is a **hypothetical business rule**, not always right. If implemented, note:
 
-- `OR` có thể tăng coverage mạnh.
-- `@Monitored` inherited từ superclass không nói từng method annotation nào tồn tại.
-- Một method nhạy cảm được loại bởi exclusion có thể vẫn bị `OR` chọn lại nếu thiếu group parentheses.
-- Một target type có runtime annotation nhưng method chạy trong library ngoài scope có thể không được weave.
+- `OR` can drastically broaden coverage.
+- `@Monitored` inherited from a superclass says nothing about individual method annotations.
+- A sensitive method excluded by an exclusion clause can still be re-selected by `OR` without grouping parentheses.
+- A target type with a runtime annotation whose method runs in an out-of-scope library may not be woven.
 
-Nên xác nhận cả **positive và negative matching** trước khi bật.
+Verify both **positive and negative matching** before enabling.
 
-## 30. Bộ kiểm thử nên có
+## 30. Recommended Test Suite
 
-| Tình huống | Java annotation kết quả | Kiểm thử AOP cần thêm |
+| Scenario | Java Annotation Result | Additional AOP Tests Needed |
 | --- | --- | --- |
-| Class con extends annotated class với `@Inherited` | Class-level annotation có thể present | Xác nhận type-level pointcut và runtime target |
-| Class con implements annotated interface | Không tự inherited qua interface | Xác nhận engine có policy interface traversal hay không |
-| Child override annotated parent method | Child override không tự annotated | Xác nhận method-execution pointcut có match không |
-| Child kế thừa method không override | `getMethod` có thể trả Parent Method có annotation | Xác nhận execution/call subject |
-| Interface method annotated, impl không annotated | Hai `Method` có metadata khác nhau | Test proxy/interceptor nguồn method được chọn |
-| Annotation chỉ `CLASS` retention | Java runtime reflection không đọc được | Test compile/binary weaver support |
-| Annotation chỉ `SOURCE` retention | Không tồn tại trong class file | Test processor/compiler, không chỉ runtime |
-| Repeatable annotations | `getAnnotationsByType` có thể mở container | Test shadow vs merge superclass |
-| Generic bridge method | Có thể có synthetic/bridge metadata khác | Test actual selected Method và bridge |
-| Interface default method | Body có thể nằm ở interface | Test override và execution boundary |
-| Parameter annotation | Không tự là method annotation | Test designator/API đúng loại metadata |
-| Type-use annotation | Không tự là class declaration annotation | Test `AnnotatedType`/DSL support |
-| Raw target invocation | Có thể bypass proxy | Test advice thực sự chạy |
-| Self-invocation | Phụ thuộc weaving/proxy model | Test nested method coverage |
-| Multi-aspect overlap | Có thể nhận nhiều advice | Test precedence, event count |
-| Async method | Method return khác task completion | Test completion boundary |
+| Subclass extends annotated class with `@Inherited` | Class-level annotation can be present | Verify type-level pointcut and runtime target |
+| Subclass implements annotated interface | Not auto-inherited across interface | Verify whether engine has interface traversal policy |
+| Child overrides annotated parent method | Child override is not auto-annotated | Verify whether method-execution pointcut matches |
+| Child inherits unoverridden method | `getMethod` may return annotated Parent `Method` | Verify execution/call subject |
+| Interface method annotated, impl unannotated | Two `Method`s carry different metadata | Test proxy/interceptor selected method source |
+| `CLASS`-retention-only annotation | Java runtime reflection cannot read it | Test compile/binary weaver support |
+| `SOURCE`-retention-only annotation | Does not exist in class file | Test processor/compiler, not just runtime |
+| Repeatable annotations | `getAnnotationsByType` can unwrap container | Test shadow vs merge with superclass |
+| Generic bridge method | May carry different synthetic/bridge metadata | Test actual selected `Method` and bridge |
+| Interface default method | Body may reside on interface | Test override and execution boundary |
+| Parameter annotation | Not automatically a method annotation | Test designator/API for right metadata kind |
+| Type-use annotation | Not automatically a class declaration annotation | Test `AnnotatedType`/DSL support |
+| Raw target invocation | Can bypass proxy | Test that advice actually runs |
+| Self-invocation | Depends on weaving/proxy model | Test nested method coverage |
+| Multi-aspect overlap | Can receive multiple advices | Test precedence, event counts |
+| Async method | Method return differs from task completion | Test completion boundary |
 
-### 30.1. Positive test
+### 30.1. Positive Test
 
-Một method được đánh dấu trực tiếp tại đúng declaration và nằm trong weaving scope cần nhận advice.
+A method marked directly at the right declaration and inside weaving scope must receive advice.
 
-### 30.2. Negative test
+### 30.2. Negative Test
 
-Một override không có annotation **không được coi là có method annotation tự động** nếu policy đã công bố chỉ chọn direct declaration.
+An unannotated override **must not be treated as automatically having the method annotation** if the published policy selects direct declarations only.
 
-### 30.3. Test semantics riêng của resolver
+### 30.3. Testing Custom Resolver Semantics
 
-Nếu chính sách cố ý lấy annotation từ parent/interface, cần test resolver trả đúng policy, và test integration rằng **advice thực sự dùng policy đã resolve**.
+If policy intentionally fetches annotations from parents/interfaces, test that the resolver returns the right policy, and integration-test that **advice actually uses the resolved policy**.
 
-### 30.4. Test class annotation vs method annotation
+### 30.4. Testing Class Annotations vs Method Annotations
 
-Không để một class-level `@Monitored` vô tình làm test method-level `@Audited` luôn pass. Tách mỗi trục với test case riêng.
+Do not let a class-level `@Monitored` accidentally make a method-level `@Audited` test pass. Isolate each axis in separate test cases.
 
-### 30.5. Test runtime receiver vs static type
+### 30.5. Testing Runtime Receiver vs Static Type
 
-Có cùng một target object nhưng gọi qua typed interface và concrete class reference; xác nhận call/execution/interceptor có semantics nhất quán với contract, không phụ thuộc tình cờ vào reference khai báo.
+Use the same target object called through both a typed interface reference and a concrete class reference; verify that call/execution/interceptor semantics stay consistent with the contract rather than depending accidentally on the declared reference type.
 
-## 31. Lỗi hiểu nhầm phổ biến
+## 31. Common Misunderstandings
 
-**“@Inherited nghĩa annotation được sao chép xuống mọi method của subclass.”** Sai. Quy tắc chỉ áp dụng cho annotations trên class declarations trong superclass chain.
+**"`@Inherited` means annotations are copied down to every method of a subclass."** False. The rule applies only to annotations on class declarations in the superclass chain.
 
-**“Class implements annotated interface nên `Class.getAnnotation` trả annotation ấy.”** Sai theo Java `@Inherited`.
+**"A class implements an annotated interface, so `Class.getAnnotation` returns that annotation."** False under Java `@Inherited`.
 
-**“Method override tự kế thừa annotation từ method cha.”** Sai.
+**"Overriding methods automatically inherit annotations from the parent method."** False.
 
-**“Method kế thừa không override thì annotation đã được copy vào class con.”** Sai. Reflection có thể trả chính `Method` được khai báo ở class cha.
+**"For an unoverridden inherited method, the annotation was copied onto the child class."** False. Reflection may return the exact `Method` declared on the parent class.
 
-**“Cùng một body thực thi thì nguồn metadata luôn giống nhau.”** Sai. Interface Method, Parent Method và Child Method là các declarations khác nhau.
+**"Same execution body means the metadata source is always the same."** False. Interface `Method`, Parent `Method`, and Child `Method` are distinct declarations.
 
-**“getMethod và getDeclaredMethod tương đương.”** Sai, một bên tìm public inherited methods, bên kia tìm declared methods.
+**"`getMethod` and `getDeclaredMethod` are equivalent."** False; one searches public inherited methods, the other searches declared methods.
 
-**“Method.getAnnotation luôn tìm annotation của overridden parent methods.”** Sai theo reflection Java mặc định.
+**"`Method.getAnnotation` always finds annotations on overridden parent methods."** False under default Java reflection.
 
-**“@annotation, @within và @target chọn cùng một thứ.”** Sai. Subject/method, lexical type và runtime target là những khái niệm khác nhau.
+**"`@annotation`, `@within`, and `@target` select the same thing."** False. Subject/method, lexical type, and runtime target are different concepts.
 
-**“Method call và method execution là cùng join point.”** Sai trong các mô hình phân biệt hai loại.
+**"Method call and method execution are the same join point."** False in models distinguishing the two.
 
-**“Java annotations tự thực thi advice.”** Sai. Cần cơ chế đọc metadata và thực thi interception.
+**"Java annotations execute advice automatically."** False. Mechanisms are needed to read metadata and execute interception.
 
-**“Chỉ cần `RetentionPolicy.RUNTIME` là aspect chắc chắn chạy.”** Sai. Retention chỉ giúp metadata có thể được đọc, không đảm bảo weaving/proxy coverage.
+**"Just `RetentionPolicy.RUNTIME` guarantees the aspect runs."** False. Retention only makes metadata readable; it does not guarantee weaving/proxy coverage.
 
-**“Meta-annotation tự lan qua annotation type khác như alias.”** Sai, trừ khi resolver/tool có quy tắc riêng.
+**"Meta-annotations automatically propagate across annotation types as aliases."** False, unless a resolver/tool has custom rules.
 
-**“Constructor annotation kế thừa từ constructor cha.”** Sai.
+**"Constructor annotations inherit from parent constructors."** False.
 
-**“Annotation trên parameter chính là annotation trên method.”** Sai.
+**"An annotation on a parameter is an annotation on the method."** False.
 
-**“Không có advice log nghĩa method chưa chạy.”** Sai khi bypass, không match hoặc log sink lỗi.
+**"No advice log means the method never ran."** False in cases of bypass, mismatch, or broken log sinks.
 
-**“Một unit test reflection pass chứng minh pointcut production pass.”** Sai. Cần kiểm actual join points và deployment.
+**"A passing reflection unit test proves production pointcuts pass."** False. Real join points and deployment must be checked.
 
-## 32. Bài tập có lời giải
+## 32. Exercises with Solutions
 
-### Bài 1 — Class inheritance
+### Exercise 1 — Class Inheritance
 
-`@Monitored` được khai báo `@Inherited` trên `Parent`. `Child extends Parent` nhưng không có annotation trực tiếp. `Child.class.isAnnotationPresent(Monitored.class)` là gì?
+`@Monitored` is declared `@Inherited` on `Parent`. `Child extends Parent` without direct annotations. What is `Child.class.isAnnotationPresent(Monitored.class)`?
 
-**Đáp án:** `true` theo Java class-level inheritance, nếu annotation retention cho phép reflection và không có điều kiện khác che/đổi kết quả.
+**Answer:** `true` under Java class-level inheritance, assuming annotation retention allows reflection and nothing shadows/alters the result.
 
-### Bài 2 — Interface inheritance
+### Exercise 2 — Interface Inheritance
 
-`@Monitored interface Task` và `class TaskImpl implements Task`. `TaskImpl.class.getAnnotation(Monitored.class)` là gì?
+`@Monitored interface Task` and `class TaskImpl implements Task`. What is `TaskImpl.class.getAnnotation(Monitored.class)`?
 
-**Đáp án:** `null` theo Java default annotation inheritance; implements interface không mang annotation ấy xuống class.
+**Answer:** `null` under default Java annotation inheritance; implementing an interface does not carry that annotation down to the class.
 
-### Bài 3 — Override method
+### Exercise 3 — Overridden Method
 
-`Parent.process` có `@Audited`, `Child.process` override không annotate. `Child.class.getDeclaredMethod("process").isAnnotationPresent(Audited.class)`?
+`Parent.process` has `@Audited`; `Child.process` overrides without annotating. What is `Child.class.getDeclaredMethod("process").isAnnotationPresent(Audited.class)`?
 
-**Đáp án:** `false`. Method override là declaration mới.
+**Answer:** `false`. An overriding method is a new declaration.
 
-### Bài 4 — Inherited method
+### Exercise 4 — Inherited Method
 
-`Child` không override `Parent.inherited`. `Child.class.getMethod("inherited").getDeclaringClass()` là gì?
+`Child` does not override `Parent.inherited`. What is `Child.class.getMethod("inherited").getDeclaringClass()`?
 
-**Đáp án:** `Parent.class` nếu đó là public inherited method được tìm thấy và không có declaration tương ứng ở Child.
+**Answer:** `Parent.class`, assuming it is a visible public inherited method and there is no corresponding declaration on `Child`.
 
-### Bài 5 — Reflection dispatch
+### Exercise 5 — Reflection Dispatch
 
-Một `Method` object đại diện cho `Parent.process` được invoke trên instance `Child` có override. Body nào chạy?
+A `Method` object representing `Parent.process` is invoked on a `Child` instance that overrides it. Which body runs?
 
-**Đáp án:** Override `Child.process` cho virtual instance method thông thường, dù `Method` object trỏ declaration của Parent. Điều đó không thay annotation được trả từ `Method`.
+**Answer:** The `Child.process` override for ordinary virtual instance methods, even though the `Method` object points to `Parent`'s declaration. That does not alter the annotations returned from `Method`.
 
-### Bài 6 — Interface method
+### Exercise 6 — Interface Method
 
-Annotation có trên `Task.apply` nhưng không có trên `TaskImpl.apply`. Nếu interceptor kiểm Method từ interface, kết quả có thể khác interceptor kiểm Method từ implementation không?
+An annotation is on `Task.apply` but not on `TaskImpl.apply`. If an interceptor inspects the `Method` from the interface, can its result differ from an interceptor inspecting the `Method` from the implementation?
 
-**Đáp án:** Có. Hai declarations mang metadata khác nhau; cần contract resolver rõ.
+**Answer:** Yes. The two declarations carry different metadata; a clear resolver contract is needed.
 
-### Bài 7 — Retention
+### Exercise 7 — Retention
 
-`@Audited` không khai báo `@Retention`. Reflection runtime có chắc đọc được annotation đó không?
+`@Audited` omits `@Retention`. Is runtime reflection guaranteed to read that annotation?
 
-**Đáp án:** Không. Default retention là `CLASS`, nên runtime reflection annotation thông thường không nhìn thấy nó.
+**Answer:** No. Default retention is `CLASS`, so standard runtime annotation reflection does not see it.
 
-### Bài 8 — `@within`
+### Exercise 8 — `@within`
 
-Method `helper` không annotated, nhưng nằm trong class được annotate. `@within` có giống `@annotation` trên `helper` không?
+Method `helper` is unannotated, yet sits inside an annotated class. Is `@within` the same as `@annotation` on `helper`?
 
-**Đáp án:** Không. Một tiêu chí dựa trên lexical type, tiêu chí kia dựa trên subject annotation.
+**Answer:** No. One criterion is based on lexical type; the other is based on the subject's annotation.
 
-### Bài 9 — `@withincode`
+### Exercise 9 — `@withincode`
 
-Call tới `helper` nằm trong body của `process` được annotate. Có thể match `@withincode(Audited)` dù `helper` không annotated không?
+A call to `helper` lies inside the body of annotated `process`. Can it match `@withincode(Audited)` even if `helper` is unannotated?
 
-**Đáp án:** Có thể trong AspectJ với join-point kind/cú pháp phù hợp, vì điều kiện xét method **chứa call site**, không phải callee.
+**Answer:** Potentially yes in AspectJ with appropriate join-point kind/syntax, because the condition inspects the method **containing the call site**, not the callee.
 
-### Bài 10 — Policy kế thừa thông qua interface
+### Exercise 10 — Inheritance Policy Through an Interface
 
-Ứng dụng muốn mọi implementation của interface có annotated method đều được audit, dù implementation override không annotate. Có dùng `@Inherited` một mình đủ không?
+An application wants every implementation of an interface with annotated methods to be audited, even if implementation overrides lack annotations. Is using `@Inherited` alone enough?
 
-**Đáp án:** Không. Cần chọn theo interface contract hoặc resolver duyệt interface methods, và test thực tế interception boundary.
+**Answer:** No. You must select by interface contract or use a resolver traversing interface methods, and test the real interception boundary.
 
-### Bài 11 — Repeatable annotation
+### Exercise 11 — Repeatable Annotation
 
-Một type có nhiều annotations cùng kiểu repeatable. Dùng `getAnnotation(A.class)` có đủ lấy toàn bộ không?
+A type has multiple annotations of the same repeatable type. Is `getAnnotation(A.class)` enough to retrieve all of them?
 
-**Đáp án:** Không. Dùng `getAnnotationsByType(A.class)` khi cần diễn giải các annotations repeatable được associated với element.
+**Answer:** No. Use `getAnnotationsByType(A.class)` when needing to resolve repeatable annotations associated with the element.
 
-### Bài 12 — Proxy bypass
+### Exercise 12 — Proxy Bypass
 
-Annotation lookup trả true nhưng caller gọi raw target ngoài proxy. Advice có chắc chạy không?
+Annotation lookup returns `true`, yet callers invoke the raw target outside the proxy. Is advice guaranteed to run?
 
-**Đáp án:** Không. Metadata và interception coverage là hai bước khác nhau.
+**Answer:** No. Metadata and interception coverage are two separate steps.
 
-## 33. Quy trình thiết kế annotation-based aspect có thể kiểm chứng
+## 33. Process for Designing a Verifiable Annotation-Based Aspect
 
-1. **Chốt ý nghĩa annotation:** đánh dấu type, method, parameter, field hay type use?
-2. **Chốt retention:** engine đọc metadata lúc compile, load hay runtime?
-3. **Chốt selection:** chọn join-point kind call hay execution hoặc loại khác?
-4. **Chốt declaration precedence:** concrete override, parent method, interface, type-level metadata.
-5. **Xác định @Inherited có liên quan không:** chỉ cho class-level annotation theo Java default.
-6. **Chốt cách xử lý subclass override:** annotation trực tiếp bắt buộc hay tìm ancestor methods?
-7. **Chốt interfaces:** có dò implementation contracts từ interfaces không?
-8. **Định nghĩa conflict policy:** nhiều interfaces/annotations khác giá trị thì sao?
-9. **Xem xét generics/bridge/default methods** nếu API có chúng.
-10. **Xem xét annotation repeatable và type-use** nếu business policy dùng.
-11. **Phân biệt static call site với runtime receiver và executed body**.
-12. **Kiểm tra weaving/proxy boundaries** trên đúng module/artifact.
-13. **Viết positive/negative tests** cho declaration/inheritance/override.
-14. **Viết test actual advice fire**, không chỉ reflection.
-15. **Viết test nhiều aspect cùng match** để không double count hoặc đổi precedence bất ngờ.
-16. **Kiểm tra logger/helper exclusions** nếu pointcut rộng.
-17. **Kiểm tra lỗi/cleanup/async** theo contract advice.
-18. **Công bố scope và giới hạn** trong tài liệu cho consumer.
+1. **Finalize annotation meaning:** marking type, method, parameter, field, or type use?
+2. **Finalize retention:** does the engine read metadata at compile time, load time, or runtime?
+3. **Finalize selection:** select `call` or `execution` join-point kind or another kind?
+4. **Finalize declaration precedence:** concrete override, parent method, interface, type-level metadata.
+5. **Determine if `@Inherited` applies:** only for class-level annotations under Java defaults.
+6. **Finalize subclass override handling:** direct annotation required or ancestor method search?
+7. **Finalize interfaces:** inspect implementation contracts from interfaces?
+8. **Define conflict policy:** what if multiple interfaces/annotations carry different values?
+9. **Account for generics/bridge/default methods** if APIs use them.
+10. **Account for repeatable and type-use annotations** if business policy uses them.
+11. **Distinguish static call site from runtime receiver and executed body**.
+12. **Verify weaving/proxy boundaries** on the exact modules/artifacts.
+13. **Write positive/negative tests** for declaration/inheritance/override.
+14. **Write tests that actual advice fires**, not just reflection.
+15. **Write tests for multiple aspects matching simultaneously** to avoid double counting or unexpected precedence changes.
+16. **Check logger/helper exclusions** if pointcuts are broad.
+17. **Check error/cleanup/async** behavior per advice contract.
+18. **Publish scope and limitations** in consumer documentation.
 
-## 34. Checklist ghi nhớ
+## 34. Retention Checklist
 
-- [ ] Annotation là metadata, tự nó không chạy.
-- [ ] `@Target` và `@Retention` giải quyết hai câu hỏi khác nhau.
-- [ ] Default retention là CLASS nếu không khai báo.
-- [ ] `@Inherited` tác động lên class-level annotation trong superclass chain.
-- [ ] Interface annotation không tự lan sang implementation class qua `@Inherited`.
-- [ ] Method annotations không tự kế thừa qua override.
-- [ ] Method được thừa kế không override có thể vẫn là declaration ở superclass.
-- [ ] `Method.getDeclaringClass` cho biết nơi method khai báo.
-- [ ] `getMethod` khác `getDeclaredMethod`.
-- [ ] `getAnnotation` khác `getDeclaredAnnotation`.
-- [ ] Interface Method và implementation Method không đồng nhất metadata.
-- [ ] Dynamic dispatch không sao chép annotation giữa declarations.
-- [ ] Call join point khác execution join point khi công cụ hỗ trợ.
-- [ ] `@annotation` khác `@within`, `@target` và `@withincode`.
-- [ ] Một type-level annotation không làm mọi method tự có method annotation.
-- [ ] Annotation repeatable có quy tắc container và lookup riêng.
-- [ ] Annotation trên parameter/type use phải đọc theo API/designator phù hợp.
-- [ ] Generic bridge/synthetic methods cần được kiểm tra khi resolver dùng reflection.
-- [ ] Cấu hình inheritance/alias riêng của một công cụ không phải Java default.
-- [ ] Annotated element phù hợp không bảo đảm class được weave.
-- [ ] Có test direct target/proxy/self-invocation nếu hệ thống dùng proxy.
-- [ ] Có test cả metadata matching lẫn actual advice behavior.
-- [ ] Không dùng annotation-based matcher đơn lẻ làm security boundary khi còn đường bypass.
-- [ ] Mọi thay đổi resolver/pointcut được đánh giá backward compatibility.
+- [ ] Annotations are metadata; they do not execute on their own.
+- [ ] `@Target` and `@Retention` answer two different questions.
+- [ ] Default retention is `CLASS` if undeclared.
+- [ ] `@Inherited` affects class-level annotations along the superclass chain.
+- [ ] Interface annotations do not auto-propagate to implementing classes via `@Inherited`.
+- [ ] Method annotations are not auto-inherited across overrides.
+- [ ] Unoverridden inherited methods may still belong to the superclass declaration.
+- [ ] `Method.getDeclaringClass` tells where a method was declared.
+- [ ] `getMethod` differs from `getDeclaredMethod`.
+- [ ] `getAnnotation` differs from `getDeclaredAnnotation`.
+- [ ] Interface `Method` and implementation `Method` do not share identical metadata.
+- [ ] Dynamic dispatch does not copy annotations across declarations.
+- [ ] Call join points differ from execution join points when tools support both.
+- [ ] `@annotation` differs from `@within`, `@target`, and `@withincode`.
+- [ ] A type-level annotation does not automatically give every method a method annotation.
+- [ ] Repeatable annotations have dedicated container and lookup rules.
+- [ ] Annotations on parameters/type uses must be read with matching APIs/designators.
+- [ ] Generic bridge/synthetic methods must be checked when resolvers use reflection.
+- [ ] Tool-specific inheritance/alias configurations are not Java defaults.
+- [ ] An eligible annotated element does not guarantee the class is woven.
+- [ ] Tests exist for direct target/proxy/self-invocation if proxies are used.
+- [ ] Tests exist for both metadata matching and actual advice behavior.
+- [ ] Annotation-based matchers alone are not used as security boundaries when bypass paths exist.
+- [ ] Every resolver/pointcut change is evaluated for backward compatibility.
 
-## 35. Tài liệu đối chiếu
+## 35. Reference Materials
 
-Những nguồn sau được dùng để tách **quy tắc Java** khỏi **quy tắc của một AOP pointcut language cụ thể**:
+The following sources were used to separate **Java rules** from **rules of a specific AOP pointcut language**:
 
-- [Java 17 JLS — Annotations](https://docs.oracle.com/javase/specs/jls/se17/html/jls-9.html): `@Inherited`, `@Retention`, `@Target`, `@Repeatable` và vị trí annotation declaration.
-- [Java 17 — `Inherited`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/annotation/Inherited.html): phạm vi của class-level annotation inheritance.
-- [Java 17 — `AnnotatedElement`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/AnnotatedElement.html): direct/indirect/present/associated annotations và những phương thức lookup.
-- [Java 17 — `Class`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html): `getMethod`, `getDeclaredMethod` và class annotation reflection.
-- [Java 17 — `Method`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Method.html): declaring class, method reflection và invocation.
-- [Eclipse AspectJ — Annotations and Pointcuts](https://eclipse.dev/aspectj/doc/latest/adk15notebook/annotations.html): annotation inheritance, `@annotation`, `@within`, `@target`, `@withincode`, parameter annotations và pointcut matching.
-- [Eclipse AspectJ — Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): khác biệt giữa call và execution join points, signature patterns, pointcuts và advice.
+- [Java 17 JLS — Annotations](https://docs.oracle.com/javase/specs/jls/se17/html/jls-9.html): `@Inherited`, `@Retention`, `@Target`, `@Repeatable`, and annotation declaration sites.
+- [Java 17 — `Inherited`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/annotation/Inherited.html): scope of class-level annotation inheritance.
+- [Java 17 — `AnnotatedElement`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/AnnotatedElement.html): direct/indirect/present/associated annotations and lookup methods.
+- [Java 17 — `Class`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html): `getMethod`, `getDeclaredMethod`, and class annotation reflection.
+- [Java 17 — `Method`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Method.html): declaring class, method reflection, and invocation.
+- [Eclipse AspectJ — Annotations and Pointcuts](https://eclipse.dev/aspectj/doc/latest/adk15notebook/annotations.html): annotation inheritance, `@annotation`, `@within`, `@target`, `@withincode`, parameter annotations, and pointcut matching.
+- [Eclipse AspectJ — Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): differences between call and execution join points, signature patterns, pointcuts, and advice.
 
-Khi triển khai thật, nên đối chiếu **JDK, AOP compiler/weaver, class loader và deployment** đang dùng; không suy semantics của một công cụ sang tất cả.
+In real implementations, cross-check the **JDK, AOP compiler/weaver, class loaders, and deployment** in use; do not extrapolate one tool's semantics to all.
 
-## 36. Kết luận
+## 36. Conclusion
 
-**Kế thừa annotation** và **kế thừa/override method** là những cơ chế khác nhau trong Java. `@Inherited` chỉ giải quyết annotation trên class qua superclass hierarchy; nó không sao chép annotations trên overridden methods hoặc từ interface sang class implementation.
+**Annotation inheritance** and **method inheritance/overriding** are distinct mechanisms in Java. `@Inherited` only resolves annotations on classes across a superclass hierarchy; it does not copy annotations onto overridden methods or from interfaces onto implementing classes.
 
-Đối với AOP, cần thêm một phân biệt quan trọng: **metadata của declaration được quan sát không nhất thiết thuộc body thực thi cuối cùng**. Call-site static type, reflective `Method`, runtime receiver và method execution subject có thể chỉ những vị trí khác nhau trong type system.
+For AOP, one more critical distinction is needed: **the metadata of the observed declaration does not necessarily belong to the final executing body**. Call-site static type, reflective `Method`, runtime receiver, and method execution subject can refer to different locations in the type system.
 
-Do đó, thiết kế annotation-based aspect đúng không chỉ hỏi “đặt `@Audited` ở đâu?”, mà phải nêu rõ **pointcut chọn join-point kind nào, đọc metadata từ declaration nào, có quy tắc kế thừa tùy chỉnh nào, và runtime có thực sự đi qua interception boundary hay không**.
+Therefore, designing an annotation-based aspect correctly does not stop at asking "where to place `@Audited`?" — it must explicitly state **which join-point kind the pointcut selects, which declaration metadata is read from, what custom inheritance rules apply, and whether runtime execution actually crosses the interception boundary**.
 
-Viết test cho **class-level inheritance**, **override không kế thừa**, **inherited method**, **interface/implementation declarations**, **call/execution khác nhau** và **actual advice fire** là cách biến một quy tắc annotation tưởng như đơn giản thành hợp đồng AOP đáng tin cậy.
+Writing tests for **class-level inheritance**, **non-inherited overrides**, **inherited methods**, **interface/implementation declarations**, **call/execution differences**, and **actual advice firing** is what turns a seemingly simple annotation rule into a trustworthy AOP contract.

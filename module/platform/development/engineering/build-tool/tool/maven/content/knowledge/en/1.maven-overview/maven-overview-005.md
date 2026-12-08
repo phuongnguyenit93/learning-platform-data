@@ -1,90 +1,90 @@
-# Phân biệt mã nguồn, đầu ra biên dịch và artifact bàn giao trong Maven
+# Distinguishing Source Code, Compiled Output, and Deliverable Artifacts in Maven
 
-## 1. Ba khái niệm nằm ở ba giai đoạn khác nhau
+## 1. Three Concepts Belonging to Three Different Stages
 
-Khi xây dựng một dự án Java bằng Maven, cần phân biệt **thứ được viết và quản lý**, **thứ công cụ sinh ra trong quá trình build** và **thứ được đóng gói để chuyển cho nơi sử dụng**. Chúng liên quan với nhau nhưng có mục đích, vòng đời và quy tắc quản lý khác nhau.
+When building a Java project with Maven, you must distinguish **what is written and managed**, **what the tool generates during the build**, and **what is packaged for delivery to consumers**. They are related, yet have different purposes, lifecycles, and management rules.
 
-| Khái niệm | Bản chất | Vị trí thường gặp | Ai sử dụng? | Có nên đưa vào Git? |
+| Concept | Nature | Typical location | Who uses it? | Should it go into Git? |
 | --- | --- | --- | --- | --- |
-| **Mã nguồn (source)** | Mã Java, tài nguyên, kiểm thử và cấu hình build do nhóm phát triển quản lý | **src/main/java**, **src/main/resources**, **src/test/java**, **pom.xml** | Lập trình viên, compiler, plugin Maven | Thường **có**, trừ bí mật và dữ liệu sinh tự động |
-| **Đầu ra biên dịch (compiled/build output)** | Bytecode **.class**, tài nguyên đã sao chép và các sản phẩm trung gian trong quá trình build | **target/classes**, **target/test-classes**, các thư mục dưới **target/** | JVM trong lúc thử nghiệm, trình đóng gói, công cụ kiểm thử | Thường **không**; có thể tạo lại |
-| **Artifact bàn giao (deliverable artifact)** | Đơn vị đã đóng gói, có tên/phiên bản, dùng để phân phối, triển khai hoặc làm dependency | Ví dụ **target/hello-maven-1.0.0.jar**, **target/app.war** | Ứng dụng khác, kho artifact, hệ thống CI/CD, môi trường triển khai | Thường đưa vào **artifact repository/release**, không commit file nhị phân vào Git |
+| **Source** | Java code, resources, tests, and build config managed by the development team | **src/main/java**, **src/main/resources**, **src/test/java**, **pom.xml** | Developers, compiler, Maven plugins | Usually **yes**, except secrets and auto-generated data |
+| **Compiled / build output** | `.class` bytecode, copied resources, and intermediate build products | **target/classes**, **target/test-classes**, subdirectories under **target/** | JVM during local testing, packager, test tools | Usually **no**; reproducible from source |
+| **Deliverable artifact** | Packaged unit with name/version used for distribution, deployment, or as a dependency | E.g., **target/hello-maven-1.0.0.jar**, **target/app.war** | Other applications, artifact repositories, CI/CD systems, deployment environments | Usually published to an **artifact repository/release**; do not commit binary files to Git |
 
-Luồng điển hình:
+Typical flow:
 
 ~~~text
-Mã nguồn + pom.xml + dependencies + JDK
-    |  Maven xử lý tài nguyên và biên dịch
+Source + pom.xml + dependencies + JDK
+    |  Maven processes resources and compiles
     v
-target/classes/ (bytecode .class + resources)
-    |  Maven kiểm thử, chạy các plugin và đóng gói
+target/classes/ (.class bytecode + resources)
+    |  Maven tests, runs plugins, and packages
     v
-target/<artifactId>-<version>.jar (hoặc WAR, loại gói khác)
-    |  Phát hành/công bố artifact
+target/<artifactId>-<version>.jar (or WAR, other package type)
+    |  Release/publish artifact
     v
-Kho artifact hoặc môi trường sử dụng
+Artifact repository or runtime environment
 ~~~
 
-**Điểm mấu chốt:** Một file **.class** đã được biên dịch chưa đương nhiên là artifact phát hành; một file **.jar** đã được đóng gói cũng chưa đương nhiên chạy được bằng lệnh **java -jar**.
+**Key point:** A compiled **.class** file is not automatically a release artifact; a packaged **.jar** file is not automatically runnable via **java -jar**.
 
-## 2. Mã nguồn: dữ liệu đầu vào có thể sửa và quản lý phiên bản
+## 2. Source Code: Editable, Version-Controlled Inputs
 
-Với layout Maven tiêu chuẩn:
+Under standard Maven layout:
 
-- **src/main/java/**: mã Java sản phẩm. Ví dụ **com/example/hello/App.java**.
-- **src/main/resources/**: tài nguyên cần đưa vào classpath khi chạy, chẳng hạn **app.properties** hoặc template.
-- **src/test/java/** và **src/test/resources/**: mã và tài nguyên dành cho kiểm thử; thông thường không đóng gói vào JAR chính.
-- **pom.xml**: mô tả Maven project: tọa độ, dependencies, plugins, cấu hình build và packaging. Đây là **cấu hình nguồn của quy trình build**, không phải bytecode.
-- Có thể có các file quản lý khác như **README.md**, **.gitignore**, cấu hình CI, và Maven Wrapper (**mvnw**, **mvnw.cmd**, **.mvn/**).
+- **src/main/java/**: production Java code. For example, **com/example/hello/App.java**.
+- **src/main/resources/**: resources needed on the runtime classpath, such as **app.properties** or templates.
+- **src/test/java/** and **src/test/resources/**: test code and resources; typically excluded from the main JAR.
+- **pom.xml**: Maven project descriptor: coordinates, dependencies, plugins, build configuration, and packaging. This is the **source configuration of the build process**, not bytecode.
+- Other management files may exist, such as **README.md**, **.gitignore**, CI configurations, and Maven Wrapper (**mvnw**, **mvnw.cmd**, **.mvn/**).
 
-Mã nguồn Java là văn bản để compiler hiểu; JVM bình thường chạy bytecode tạo từ Java, không chạy trực tiếp từng file nguồn nằm trong thư mục của dự án như một artifact Maven. Java 11+ có chế độ chạy trực tiếp một file nguồn, nhưng đó là khả năng riêng của launcher Java và không biến file ấy thành JAR bàn giao.
+Java source code is text for the compiler to understand; the JVM normally executes bytecode compiled from Java, not raw source files sitting in a project directory as a Maven artifact. Java 11+ has a single-file source launcher mode, but that is a Java launcher feature and does not turn the file into a deliverable JAR.
 
-Việc thay đổi **pom.xml** hoặc dependency cũng có thể làm thay đổi kết quả build dù không sửa **.java**. Do đó, muốn tái tạo bản build, chỉ lưu các file Java là chưa đủ.
+Editing **pom.xml** or dependencies can also change the build result without touching **.java** files. Thus, keeping only Java files is not enough to reproduce a build.
 
-## 3. Đầu ra biên dịch: những gì Maven tạo trong target/
+## 3. Compiled Output: What Maven Generates Inside target/
 
-Với **packaging=jar**, các bước chính thường là:
+With **packaging=jar**, the primary steps are typically:
 
-1. **process-resources** sao chép/xử lý tài nguyên sản phẩm sang **target/classes/**.
-2. **compile** biên dịch Java trong **src/main/java/** thành file **.class** trong **target/classes/**.
-3. **test-compile** biên dịch mã kiểm thử sang **target/test-classes/**; các kiểm thử chạy ở pha **test**.
-4. **package** sử dụng các kết quả cần thiết để tạo JAR chính trong **target/**.
+1. **process-resources** copies/filters production resources into **target/classes/**.
+2. **compile** compiles Java code in **src/main/java/** into **.class** files in **target/classes/**.
+3. **test-compile** compiles test code into **target/test-classes/**; tests run in the **test** phase.
+4. **package** uses the required outputs to build the main JAR in **target/**.
 
-Ví dụ file nguồn **src/main/java/com/example/hello/App.java** thường trở thành **target/classes/com/example/hello/App.class**. Tên class và cấu trúc package được giữ dưới dạng đường dẫn tương ứng. Tài nguyên **src/main/resources/app.properties** thường được sao chép thành **target/classes/app.properties**; bản thân file tài nguyên không phải bytecode Java.
+For example, source file **src/main/java/com/example/hello/App.java** normally becomes **target/classes/com/example/hello/App.class**. Class names and package structure are preserved as matching directory paths. Resource **src/main/resources/app.properties** is normally copied to **target/classes/app.properties**; resource files themselves are not Java bytecode.
 
-Không phải mọi file dưới **target/** đều là artifact để chuyển giao:
+Not everything under **target/** is an artifact for delivery:
 
-| Đường dẫn sau build | Mục đích |
+| Path after build | Purpose |
 | --- | --- |
-| **target/classes/** | Các class sản phẩm và resource được chuẩn bị cho classpath |
-| **target/test-classes/** | Class/resource dùng cho kiểm thử, khi có kiểm thử |
-| **target/surefire-reports/** | Báo cáo kiểm thử do Surefire tạo, khi plugin chạy kiểm thử |
-| **target/maven-status/** | Thông tin nội bộ của một số plugin |
-| **target/*.jar** hoặc **target/*.war** | Ứng viên artifact được đóng gói theo loại dự án/plugin |
+| **target/classes/** | Production classes and resources prepared for the classpath |
+| **target/test-classes/** | Classes/resources used for testing, when tests exist |
+| **target/surefire-reports/** | Test reports generated by Surefire when the plugin runs tests |
+| **target/maven-status/** | Internal metadata for certain plugins |
+| **target/*.jar** or **target/*.war** | Packaged artifact candidates per project type/plugin |
 
-Các thư mục này phụ thuộc lệnh đã chạy và plugin thực tế; không nên mặc định tất cả đều xuất hiện sau mọi lần build. Ví dụ **mvn compile** chưa phải là yêu cầu đóng gói JAR mới.
+Which directories appear depends on the command run and active plugins; do not assume all of them exist after every build. For instance, **mvn compile** does not request building a new JAR.
 
-Thư mục **target/** thường được liệt kê trong **.gitignore**. Lệnh **mvn clean** xóa đầu ra build mặc định trong **target/** để build lại từ nguồn; nó không xóa **src/**, **pom.xml** hay bộ nhớ đệm dependency trong **~/.m2/repository/**.
+The **target/** directory is usually listed in **.gitignore**. The **mvn clean** command deletes default build outputs in **target/** to rebuild cleanly from source; it does not delete **src/**, **pom.xml**, or the dependency cache in **~/.m2/repository/**.
 
-## 4. Artifact bàn giao: sản phẩm đã đóng gói có danh tính rõ ràng
+## 4. Deliverable Artifact: A Packaged Product with Clear Identity
 
-Trong Maven, artifact thường được xác định bằng các tọa độ:
+In Maven, an artifact is typically identified by coordinates:
 
-- **groupId**: nhóm/tổ chức, ví dụ **com.example**.
-- **artifactId**: tên thành phần, ví dụ **hello-maven**.
-- **version**: phiên bản, ví dụ **1.0.0**.
-- **packaging/type**: cách đóng gói, phổ biến là **jar**, **war** hoặc **pom**.
-- **classifier** (nếu có): phân biệt biến thể như **sources** hoặc **javadoc**.
+- **groupId**: group/organization, e.g., **com.example**.
+- **artifactId**: component name, e.g., **hello-maven**.
+- **version**: version, e.g., **1.0.0**.
+- **packaging/type**: packaging format, commonly **jar**, **war**, or **pom**.
+- **classifier** (if present): distinguishes variants such as **sources** or **javadoc**.
 
-Với **groupId=com.example**, **artifactId=hello-maven**, **version=1.0.0** và **packaging=jar**, tên đầu ra mặc định thường là **hello-maven-1.0.0.jar**. Tên file có thể được đổi bằng cấu hình build, nên tọa độ Maven và tên file vật lý là hai thông tin liên quan nhưng không đồng nhất hoàn toàn.
+With **groupId=com.example**, **artifactId=hello-maven**, **version=1.0.0**, and **packaging=jar**, the default output filename is typically **hello-maven-1.0.0.jar**. The filename can be customized via build configuration, so Maven coordinates and the physical filename are related but not strictly identical.
 
-JAR là file ZIP có cấu trúc chuẩn; thông thường nó chứa các **.class**, tài nguyên và metadata như **META-INF/**. Sau khi đóng gói, một nhóm có thể bàn giao JAR cho nhóm khác, tải vào kho Maven hoặc đưa vào pipeline triển khai. **Không cần bàn giao toàn bộ thư mục target/classes** nếu giao diện phân phối yêu cầu một JAR chuẩn.
+A JAR is a standard-layout ZIP archive; it normally contains **.class** files, resources, and metadata such as **META-INF/**. Once packaged, one team can deliver the JAR to another team, upload it to a Maven repository, or feed it into a deployment pipeline. **There is no need to hand over the entire target/classes directory** when the distribution interface expects a standard JAR.
 
-Tuy nhiên, **JAR mặc định của dự án Maven Java thường là thin JAR**: chứa mã/tài nguyên của chính dự án nhưng **không tự nhúng mọi dependency bên ngoài**. Bên nhận dùng nó như thư viện thường cần để Maven/Gradle phân giải thêm dependencies từ metadata POM. Nếu cần ứng dụng chạy độc lập, phải thiết kế cách cung cấp dependency và điểm khởi chạy phù hợp, chẳng hạn cấu hình manifest, classpath, plugin tạo executable/uber JAR hoặc gói triển khai khác. Không suy ra “JAR = ứng dụng tự chạy” chỉ từ phần mở rộng.
+However, **the default JAR of a Maven Java project is typically a thin JAR**: it contains the project's own code/resources but **does not bundle external dependencies**. Consumers using it as a library normally rely on Maven/Gradle to resolve dependencies from POM metadata. If a standalone runnable application is needed, you must design how dependencies and the entry point are supplied—such as configuring the manifest, classpath, an executable/uber JAR plugin, or another deployment package. Never infer "JAR = self-contained runnable app" from the file extension alone.
 
-## 5. Ví dụ hoàn chỉnh với Java 17 và Maven
+## 5. Complete Example with Java 17 and Maven
 
-Giả sử muốn bàn giao ứng dụng nhỏ có package **com.example.hello**. Cấu trúc tệp do người phát triển tạo:
+Suppose we want to deliver a small application in package **com.example.hello**. File layout created by the developer:
 
 ~~~text
 hello-maven/
@@ -167,29 +167,29 @@ public final class App {
 name=Maven
 ~~~
 
-Yêu cầu môi trường: JDK 17+ phù hợp với cấu hình **release 17**, Maven 3.9+ (hoặc Maven Wrapper tương ứng), chạy các lệnh từ thư mục chứa **pom.xml**. Kiểm tra trước bằng:
+Environment requirements: JDK 17+ matching **release 17**, Maven 3.9+ (or equivalent Maven Wrapper), running commands from the directory containing **pom.xml**. Verify beforehand with:
 
 ~~~bash
 java -version
 mvn -version
 ~~~
 
-**Bước A – biên dịch nhưng chưa đóng gói:**
+**Step A – compile without packaging:**
 
 ~~~bash
 mvn clean compile
 java -cp target/classes com.example.hello.App
 ~~~
 
-Kết quả chuẩn của lệnh **java**:
+Expected output of the **java** command:
 
 ~~~text
 Hello, Maven!
 ~~~
 
-Ở thời điểm này, **target/classes/com/example/hello/App.class** là bytecode đã được biên dịch và **target/classes/app.properties** là resource đã sao chép. Sau **clean compile**, chưa có lý do để kỳ vọng JAR của lần build này đã được tạo.
+At this point, **target/classes/com/example/hello/App.class** is the compiled bytecode and **target/classes/app.properties** is the copied resource. After **clean compile**, there is no reason to expect a JAR from this build to exist yet.
 
-**Bước B – đóng gói:**
+**Step B – package:**
 
 ~~~bash
 mvn clean package
@@ -197,15 +197,15 @@ jar tf target/hello-maven-1.0.0.jar
 java -cp target/hello-maven-1.0.0.jar com.example.hello.App
 ~~~
 
-Lệnh **jar tf** liệt kê thành phần bên trong archive; trong số đó phải có **com/example/hello/App.class** và **app.properties**. Danh sách còn có thể chứa metadata tùy plugin. Kết quả chuẩn của lệnh **java** cuối cùng là:
+The **jar tf** command lists entries inside the archive; among them must be **com/example/hello/App.class** and **app.properties**. The list may also include metadata depending on the plugin. Expected output of the final **java** command:
 
 ~~~text
 Hello, Maven!
 ~~~
 
-Ở đây, **target/hello-maven-1.0.0.jar** là artifact JAR bàn giao; file **.java** vẫn nằm trong **src/main/java/**, còn **.class** được sao chép vào JAR từ đầu ra biên dịch. Lệnh **java -cp ... com.example.hello.App** gọi class có phương thức **main** trên classpath và chạy được ví dụ này vì không có thư viện ngoài.
+Here, **target/hello-maven-1.0.0.jar** is the deliverable JAR artifact; the **.java** file remains in **src/main/java/**, while **.class** was copied into the JAR from compiled outputs. The **java -cp ... com.example.hello.App** command invokes the class with **main** on the classpath and works here because there are no external libraries.
 
-**Không dùng ngay** lệnh **java -jar target/hello-maven-1.0.0.jar** cho ví dụ trên: POM chưa cấu hình thuộc tính **Main-Class** trong manifest, nên JVM không biết class khởi động. Nếu yêu cầu bàn giao một JAR chạy bằng **java -jar**, có thể bổ sung vào plugin **maven-jar-plugin**:
+**Do not immediately use** **java -jar target/hello-maven-1.0.0.jar** for the example above: the POM has not configured a **Main-Class** attribute in the manifest, so the JVM does not know the startup class. If the requirement is to deliver a JAR runnable via **java -jar**, you can add this to **maven-jar-plugin**:
 
 ~~~xml
 <configuration>
@@ -217,36 +217,36 @@ Hello, Maven!
 </configuration>
 ~~~
 
-Đặt đoạn **configuration** làm phần tử con của plugin **maven-jar-plugin**, build lại bằng **mvn clean package**; khi đó JAR có entry point và lệnh sau chạy được với ứng dụng không có dependency bên ngoài:
+Place that **configuration** block as a child element of the **maven-jar-plugin** plugin and rebuild with **mvn clean package**; the JAR now has an entry point and the following command works for an application without external dependencies:
 
 ~~~bash
 java -jar target/hello-maven-1.0.0.jar
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Hello, Maven!
 ~~~
 
-Việc thêm **Main-Class** không tự nhúng dependencies. Với ứng dụng có thư viện ngoài, cần giải quyết classpath hoặc phương án đóng gói riêng.
+Adding **Main-Class** does not automatically embed dependencies. For applications with external libraries, you must address the classpath or use a dedicated packaging approach.
 
-## 6. Phân biệt các lệnh Maven theo đầu ra
+## 6. Distinguishing Maven Commands by Output
 
-Maven có build lifecycle với các pha nối tiếp. Khi gọi một pha, Maven thực hiện các pha cần thiết đứng trước trong cùng lifecycle.
+Maven has a build lifecycle with sequential phases. Invoking a phase executes all required preceding phases within the same lifecycle.
 
-| Lệnh | Kết quả cần quan tâm | Điều lệnh **không** bảo đảm |
+| Command | Output to care about | What the command **does not** guarantee |
 | --- | --- | --- |
-| **mvn clean** | Dọn đầu ra build mặc định | Không biên dịch/đóng gói lại |
-| **mvn compile** | Tạo class và resources sản phẩm trong **target/classes/** | Không yêu cầu tạo JAR |
-| **mvn test** | Biên dịch phần cần thiết và chạy kiểm thử ở pha **test** | Không yêu cầu tạo artifact đóng gói |
-| **mvn package** | Thực hiện các pha cần thiết rồi đóng gói artifact theo **packaging** | Không tự công bố lên kho từ xa |
-| **mvn install** | Đóng gói và cài artifact/POM vào Maven repository cục bộ | Không phải thao tác phát hành từ xa |
-| **mvn deploy** | Thực hiện lifecycle đến pha deploy, công bố artifact lên remote repository đã cấu hình | Không phải chỉ copy file sang một thư mục tùy ý |
+| **mvn clean** | Cleans default build outputs | Does not recompile or repackage |
+| **mvn compile** | Generates production classes and resources in **target/classes/** | Does not request building a JAR |
+| **mvn test** | Compiles what is needed and runs tests in the **test** phase | Does not request building a packaged artifact |
+| **mvn package** | Runs needed phases and packages the artifact per **packaging** | Does not publish to a remote repository |
+| **mvn install** | Packages and installs the artifact/POM into the local Maven repository | Not a remote release operation |
+| **mvn deploy** | Runs lifecycle up to deploy, publishing the artifact to a configured remote repository | Not merely copying files to an arbitrary folder |
 
-**clean** thuộc lifecycle riêng. Vì vậy, **mvn clean package** thường hữu ích khi muốn tránh sử dụng nhầm kết quả build cũ. Pha **package** thường chạy test theo lifecycle mặc định; nếu test fail, bản build thường dừng trước khi có artifact hợp lệ. Không nên phát hành một JAR còn sót từ lượt build trước chỉ vì nó đang tồn tại dưới **target/**.
+**clean** belongs to a separate lifecycle. Therefore, **mvn clean package** is often helpful when you want to avoid accidentally using stale build outputs. The **package** phase normally runs tests per the default lifecycle; if tests fail, the build usually stops before producing a valid artifact. Never release a leftover JAR from a previous build simply because it happens to exist under **target/**.
 
-Ví dụ sau **mvn install**, artifact **com.example:hello-maven:1.0.0** thường có file trong kho cục bộ:
+For example, after **mvn install**, artifact **com.example:hello-maven:1.0.0** typically has files in the local repository:
 
 ~~~text
 ~/.m2/repository/com/example/hello-maven/1.0.0/
@@ -254,44 +254,44 @@ Ví dụ sau **mvn install**, artifact **com.example:hello-maven:1.0.0** thườ
     hello-maven-1.0.0.pom
 ~~~
 
-Đây là bản được **cài cho máy phát triển hoặc quá trình build cục bộ tham chiếu**, chưa đồng nghĩa với việc bên ngoài có thể tải nó. Muốn chia sẻ giữa máy hoặc CI, thường dùng remote artifact repository và quy trình **deploy** có cấu hình/ủy quyền phù hợp.
+This copy is **installed for the development machine or local builds to reference**, which does not mean others can download it. To share across machines or CI, use a remote artifact repository and a properly configured/authorized **deploy** workflow.
 
-## 7. Chọn đúng thứ để bàn giao theo tình huống
+## 7. Choosing the Right Deliverable by Scenario
 
-| Nhu cầu | Nên bàn giao/quản lý | Vì sao |
+| Need | What to deliver / manage | Why |
 | --- | --- | --- |
-| Đồng đội cần tiếp tục phát triển, review, sửa lỗi | Repository mã nguồn, POM, wrapper và hướng dẫn build | Họ cần đầu vào để sửa và tái tạo kết quả |
-| Một module Java được dùng làm dependency | Artifact JAR + POM/metadata và dependency trong kho Maven | Công cụ build của bên nhận phân giải tọa độ và phụ thuộc |
-| Kiểm thử nhanh class vừa biên dịch trên máy | **target/classes/** trong classpath cục bộ | Tiện thử nghiệm, chưa phải bản phát hành chuẩn |
-| Triển khai ứng dụng dịch vụ | Gói chạy được đã kiểm chứng, cấu hình, dependencies/runtime cần thiết | Đảm bảo ứng dụng thực sự khởi động trong môi trường đích |
-| Phát hành web application truyền thống | Có thể là WAR tùy kiến trúc và container | **packaging** quyết định loại gói |
-| Phục vụ phân tích, gỡ lỗi bản build | Artifact theo phiên bản, checksum, test report, log build, commit nguồn liên quan | Có thể truy vết từ bản bàn giao tới nguồn và quá trình tạo |
+| Teammates need to continue development, review, fix bugs | Source repository, POM, wrapper, and build instructions | They need inputs to edit and reproduce results |
+| A Java module is consumed as a dependency | JAR artifact + POM/metadata and dependencies in a Maven repository | Consumer build tools resolve coordinates and dependencies |
+| Quick local testing of freshly compiled classes | **target/classes/** on the local classpath | Convenient for experiments, not a standard release |
+| Deploying a service application | Verified runnable package, configuration, required dependencies/runtime | Ensures the application actually starts in the target environment |
+| Traditional web application release | Possibly a WAR depending on architecture and container | **packaging** determines package type |
+| Build analysis and debugging | Versioned artifact, checksums, test reports, build logs, related source commit | Enables tracing from delivery back to source and build process |
 
-Với library, người dùng thường chỉ cần khai báo dependency Maven bằng tọa độ thay vì chép JAR trực tiếp. Với ứng dụng chạy độc lập, định nghĩa artifact bàn giao cần bao gồm điều kiện chạy (Java version, thư viện ngoài, cách start) chứ không chỉ tên file.
+For libraries, consumers typically only declare a Maven dependency by coordinates instead of copying JARs directly. For standalone applications, the deliverable artifact definition must include runtime requirements (Java version, external libraries, startup command) rather than just a filename.
 
-## 8. Kiểm tra trước khi gọi một tệp là “artifact bàn giao”
+## 8. Checklist Before Calling a File a "Deliverable Artifact"
 
-1. **Nguồn rõ ràng:** xác định commit/tag và các phiên bản dependency/plugin đã dùng; không build từ file chỉnh tay ngoài repository mà không ghi nhận.
-2. **Build thành công:** chạy lệnh phù hợp, thường **mvn clean verify** hoặc pipeline có kiểm thử/kiểm tra chất lượng; đảm bảo exit code thành công.
-3. **Đúng loại đóng gói:** kiểm tra **pom.xml** và file thực tế (**jar**, **war**, v.v.); dự án **packaging=pom** không tạo JAR sản phẩm chỉ vì có **pom.xml**.
-4. **Đúng tên/phiên bản:** kiểm tra **groupId**, **artifactId**, **version**, classifier nếu có; tránh bàn giao nhầm **SNAPSHOT** hoặc file từ build cũ.
-5. **Đúng thành phần:** dùng **jar tf path/to/file.jar** (hoặc công cụ phù hợp) để xác nhận class/resource cần thiết có trong gói. Tránh đưa source bí mật, khóa truy cập hay cấu hình nhạy cảm vào resources.
-6. **Chạy/tiêu thụ được:** thử đúng cách bên nhận sẽ dùng; **java -jar** chỉ phù hợp khi JAR có entry point và dependency được cung cấp đầy đủ.
-7. **Phân phối truy vết được:** công bố trong artifact repository hoặc release có phiên bản, đường dẫn, checksum và lịch sử CI; không coi **target/** trên laptop là kho phát hành.
-8. **Không nhầm test output với sản phẩm:** **target/test-classes/** và báo cáo test là đầu ra kiểm thử; JAR chính thông thường không đóng gói test classes.
+1. **Clear origin:** identify the commit/tag and used dependency/plugin versions; do not build from unrecorded manual edits outside the repository.
+2. **Successful build:** run the appropriate command, typically **mvn clean verify** or a pipeline with tests/quality checks; ensure a successful exit code.
+3. **Correct packaging type:** inspect **pom.xml** and the actual file (**jar**, **war**, etc.); a **packaging=pom** project does not produce a product JAR just because it has a **pom.xml**.
+4. **Correct name/version:** check **groupId**, **artifactId**, **version**, and classifier if any; avoid accidentally delivering a **SNAPSHOT** or a stale file from an old build.
+5. **Correct contents:** use **jar tf path/to/file.jar** (or an appropriate tool) to verify needed classes/resources are inside the package. Avoid bundling source secrets, access keys, or sensitive configs inside resources.
+6. **Runnable/consumable:** test using the exact way consumers will use it; **java -jar** only fits when the JAR has an entry point and all dependencies are supplied.
+7. **Traceable distribution:** publish to an artifact repository or release with version, path, checksums, and CI history; do not treat **target/** on a laptop as a release repository.
+8. **Do not confuse test outputs with product outputs:** **target/test-classes/** and test reports are testing outputs; the main JAR normally does not include test classes.
 
-## 9. Các nhầm lẫn thường gặp và cách tự kiểm chứng
+## 9. Common Misconceptions and How to Self-Verify
 
-**“Có file .class là đã có JAR để giao.”** Sai: **.class** là đầu ra compiler; JAR phải được tạo bởi pha đóng gói/plugin tương ứng. Hãy chạy **mvn clean package** rồi kiểm tra file artifact thực tế.
+**"Having .class files means we have a JAR ready to deliver."** False: **.class** files are compiler output; a JAR must be produced by the packaging phase/plugin. Run **mvn clean package** and inspect the actual artifact file.
 
-**“Đã có JAR thì luôn chạy được bằng java -jar.”** Sai: cần manifest entry point và dependencies có mặt lúc chạy. Kiểm tra nội dung JAR, manifest và thử lệnh khởi động đúng với kiểu gói.
+**"Having a JAR means it always runs with java -jar."** False: it requires a manifest entry point and runtime dependencies present. Inspect JAR contents, manifest, and test the launch command appropriate for the package type.
 
-**“Thư mục target chứa toàn bộ thứ phải commit.”** Sai trong dự án Maven thông thường: **target/** chứa kết quả có thể tái tạo và sản phẩm tạm, thường bị Git ignore. Cam kết lưu mã nguồn, POM, wrapper và cấu hình build cần thiết.
+**"The target directory contains everything that must be committed."** False in standard Maven projects: **target/** holds reproducible outputs and temporary products, typically ignored by Git. Commit source code, POM, wrapper, and necessary build configs.
 
-**“mvn install là đã upload artifact cho nhóm khác.”** Sai: **install** đưa artifact vào kho Maven **trên máy hiện tại**. Phân phối qua máy khác cần kho dùng chung, release hoặc cơ chế chuyển giao đã thống nhất.
+**"mvn install uploads the artifact for other teams."** False: **install** puts the artifact into the Maven repository **on the current machine**. Sharing across machines requires a shared repository, release, or agreed transfer mechanism.
 
-**“JAR không thấy thư viện ngoài thì Maven đóng gói sai.”** Chưa chắc: JAR mặc định không nhúng transititive dependencies. Kiểm tra loại artifact cần dùng và cấu hình đóng gói.
+**"If the JAR lacks external libraries, Maven packaged it wrong."** Not necessarily: the default JAR does not embed transitive dependencies. Check the required artifact type and packaging configuration.
 
-**“Sửa .java xong có thể lấy ngay JAR cũ dưới target.”** Không an toàn: file cũ có thể chưa phản ánh nguồn mới. Xóa đầu ra cũ, build lại, kiểm tra timestamp/phiên bản và thử nghiệm artifact.
+**"After editing .java, I can immediately grab the existing JAR under target."** Unsafe: an old file may not reflect the new source. Clean stale outputs, rebuild, verify timestamp/version, and test the artifact.
 
-Ba câu hỏi kiểm tra nhanh: **Tôi đang sửa cái gì?** → nguồn; **compiler vừa tạo cái gì?** → class/resources; **người nhận sẽ tải và sử dụng cái gì?** → artifact đã đóng gói và xác thực. Khi tách rõ ba lớp này, việc debug Maven, quản lý Git, thiết lập CI/CD và phát hành Java sẽ chính xác hơn.
+Three quick sanity-check questions: **What am I editing?** → source; **What did the compiler just produce?** → classes/resources; **What will the consumer download and use?** → the packaged and verified artifact. Keeping these three layers separated makes debugging Maven, managing Git, configuring CI/CD, and releasing Java far more accurate.

@@ -1,60 +1,60 @@
-# Reactor Netty bổ sung mô hình lập trình nào
+# What Programming Model Does Reactor Netty Add
 
-Reactor Netty bổ sung **mô hình lập trình phản ứng (reactive programming)** lên trên khả năng I/O bất đồng bộ, hướng sự kiện của Netty. Thay vì phải tự tổ chức toàn bộ luồng xử lý bằng callback, `ChannelHandler` và `ChannelFuture`, ứng dụng có thể biểu diễn dữ liệu và kết quả mạng bằng `Mono` hoặc `Flux`, rồi kết hợp chúng bằng các toán tử như `map`, `flatMap`, `filter`, `timeout`, `retryWhen` và `onErrorResume`.
+Reactor Netty adds a **reactive programming model** on top of Netty's asynchronous, event-driven I/O capabilities. Instead of manually organizing the entire processing flow using callbacks, `ChannelHandler`, and `ChannelFuture`, an application can represent network data and results as `Mono` or `Flux`, and compose them using operators such as `map`, `flatMap`, `filter`, `timeout`, `retryWhen`, and `onErrorResume`.
 
-Mô hình này dựa trên Reactive Streams và Project Reactor. Nó giúp mô tả một luồng xử lý bất đồng bộ có thể kết hợp, truyền lỗi, hủy tác vụ và điều tiết nhu cầu dữ liệu (backpressure). Reactor Netty vẫn sử dụng Netty ở tầng vận chuyển: `EventLoop`, `Channel`, pipeline, socket và cơ chế quản lý bộ đệm vẫn là nền tảng thực thi bên dưới.
+This model is based on Reactive Streams and Project Reactor. It helps describe a composable asynchronous processing flow with error propagation, task cancellation, and data demand regulation (backpressure). Reactor Netty still uses Netty at the transport layer: `EventLoop`, `Channel`, pipeline, sockets, and buffer management remain the underlying execution foundation.
 
-## 1. Từ API hướng sự kiện của Netty đến API phản ứng
+## 1. From Netty's Event-Driven API to a Reactive API
 
-Netty cung cấp nền tảng mạng bất đồng bộ hiệu năng cao. Một kết nối được đại diện bởi `Channel`; các sự kiện đọc, ghi, kết nối và đóng kênh được chuyển qua pipeline gồm nhiều `ChannelHandler`. Các thao tác I/O thường hoàn tất thông qua callback hoặc `ChannelFuture`.
+Netty provides a high-performance asynchronous networking foundation. A connection is represented by a `Channel`; read, write, connect, and channel-close events flow through a pipeline composed of multiple `ChannelHandler` instances. I/O operations typically complete via callbacks or `ChannelFuture`.
 
-Ví dụ, với API Netty mức thấp, một handler có thể nhận dữ liệu trong `channelRead`, xử lý `ByteBuf`, rồi gọi `writeAndFlush`. Cách làm này cho phép kiểm soát chi tiết pipeline và vòng đời tài nguyên, nhưng khi một nghiệp vụ cần gọi nhiều dịch vụ, ghép nhiều kết quả hoặc xử lý chuỗi dữ liệu dài, lập trình viên phải tự tổ chức callback, trạng thái, xử lý lỗi và việc phối hợp giữa các thao tác.
+For example, with the low-level Netty API, a handler may receive data in `channelRead`, process a `ByteBuf`, and then call `writeAndFlush`. This approach gives fine-grained control over the pipeline and resource lifecycle, but when business logic needs to call multiple services, combine multiple results, or process long data streams, developers must manually coordinate callbacks, state, error handling, and orchestration across operations.
 
-Reactor Netty cung cấp một lớp API phản ứng cho các giao thức và transport mà nó hỗ trợ. Ứng dụng mô tả kết quả hoặc luồng dữ liệu bằng các kiểu của Reactor; Reactor Netty chuyển các thao tác đó xuống Netty để thực hiện I/O.
+Reactor Netty provides a reactive API layer for the protocols and transports it supports. The application describes results or data streams using Reactor types; Reactor Netty translates those operations down to Netty to perform the actual I/O.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng] --> B[Mono / Flux và toán tử Reactor]
-    B --> C[Reactor Netty: HTTP, TCP và UDP client/server]
+    A[Application] --> B[Mono / Flux and Reactor operators]
+    B --> C[Reactor Netty: HTTP, TCP, and UDP client/server]
     C --> D[Netty: Channel, Pipeline, EventLoop, ByteBuf]
-    D --> E[Socket và hệ điều hành]
+    D --> E[Socket and OS]
 ```
 
-Hai tầng có trách nhiệm khác nhau:
+The two layers have different responsibilities:
 
-- **Netty** cung cấp cơ chế vận chuyển dữ liệu và khả năng điều khiển chi tiết kết nối, pipeline, bộ đệm và vòng đời `Channel`.
-- **Reactor Core** cung cấp các kiểu dữ liệu phản ứng và toán tử để mô tả, kết hợp và điều tiết luồng bất đồng bộ.
-- **Reactor Netty** nối hai phần đó lại, cung cấp API mạng trả về hoặc tiêu thụ các kiểu Reactive Streams.
+- **Netty** provides the data transport mechanism and fine-grained control over connections, pipelines, buffers, and `Channel` lifecycles.
+- **Reactor Core** provides reactive data types and operators to describe, compose, and regulate asynchronous streams.
+- **Reactor Netty** bridges those two parts, providing networking APIs that return or consume Reactive Streams types.
 
-Vì vậy, Reactor Netty không thay thế EventLoop hay Channel. Nó thay đổi cách tầng ứng dụng diễn đạt và phối hợp công việc mạng.
+Therefore, Reactor Netty does not replace EventLoop or Channel. It changes how the application layer expresses and coordinates networking work.
 
-## 2. Reactive Streams là hợp đồng cốt lõi
+## 2. Reactive Streams as the Core Contract
 
-Reactive Streams định nghĩa một giao thức bất đồng bộ giữa bên phát dữ liệu và bên tiêu thụ dữ liệu. Các thành phần quan trọng gồm:
+Reactive Streams defines an asynchronous protocol between a data producer and a data consumer. The key components are:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `Publisher<T>` | Phát ra một chuỗi tín hiệu chứa dữ liệu kiểu `T` hoặc kết thúc bằng lỗi. |
-| `Subscriber<T>` | Nhận các tín hiệu từ publisher. |
-| `Subscription` | Đại diện cho đăng ký giữa hai bên; subscriber dùng nó để yêu cầu dữ liệu hoặc hủy đăng ký. |
-| `Processor<T, R>` | Vừa là subscriber của dữ liệu đầu vào, vừa là publisher của dữ liệu đầu ra. |
+| `Publisher<T>` | Emits a sequence of signals containing data of type `T` or terminates with an error. |
+| `Subscriber<T>` | Receives signals from a publisher. |
+| `Subscription` | Represents the registration between the two sides; the subscriber uses it to request data or cancel the subscription. |
+| `Processor<T, R>` | Acts as both a subscriber of input data and a publisher of output data. |
 
-Một subscriber nhận `onSubscribe`, sau đó có thể gọi `request(n)` để báo số phần tử mình sẵn sàng tiếp nhận. Publisher gửi tối đa theo nhu cầu đã được yêu cầu, rồi phát `onComplete` khi hoàn tất hoặc `onError` khi có lỗi. Subscriber cũng có thể gọi `cancel()` để hủy việc nhận dữ liệu.
+A subscriber receives `onSubscribe`, and can then call `request(n)` to signal how many elements it is ready to accept. The publisher sends at most the requested demand, then emits `onComplete` upon completion or `onError` on failure. The subscriber can also call `cancel()` to stop receiving data.
 
-Hợp đồng này tạo cơ sở cho backpressure: bên tiêu thụ có thể điều tiết tốc độ dữ liệu đi vào phần xử lý của mình. Điều đó hữu ích khi một nguồn mạng phát dữ liệu nhanh hơn tốc độ mà ứng dụng có thể giải mã, ghi cơ sở dữ liệu hoặc chuyển tiếp đến dịch vụ khác.
+This contract forms the basis for backpressure: the consumer can regulate the rate at which data enters its processing stage. This is useful when a network source emits data faster than the application can decode, write to a database, or forward to another service.
 
-## 3. `Mono` và `Flux` biểu diễn kết quả mạng
+## 3. `Mono` and `Flux` Represent Network Results
 
-Project Reactor triển khai Reactive Streams bằng hai kiểu được sử dụng thường xuyên:
+Project Reactor implements Reactive Streams using two frequently used types:
 
-| Kiểu | Số phần tử | Trường hợp thường gặp |
+| Type | Number of Elements | Common Use Cases |
 | --- | --- | --- |
-| `Mono<T>` | Không có hoặc có một phần tử | Một phản hồi HTTP, kết quả tra cứu, thao tác bind hoặc một kết quả nghiệp vụ. |
-| `Flux<T>` | Không có, một hoặc nhiều phần tử | Luồng byte, nhiều bản ghi, sự kiện liên tục hoặc dữ liệu được truyền theo từng phần. |
+| `Mono<T>` | Zero or one element | An HTTP response, a lookup result, a bind operation, or a single business result. |
+| `Flux<T>` | Zero, one, or many elements | A byte stream, multiple records, continuous events, or chunked streaming data. |
 
-Các kiểu này không phải là thread và cũng không tự tạo ra một thread cho mỗi yêu cầu. Chúng mô tả một chuỗi tín hiệu có thể được kết hợp trước khi thực thi. Khi một subscriber đăng ký, publisher mới bắt đầu hoặc kích hoạt công việc theo cách triển khai của nguồn dữ liệu.
+These types are not threads, nor do they spawn a thread per request. They describe a sequence of signals that can be composed before execution. Only when a subscriber subscribes does the publisher begin or trigger work according to the data source's implementation.
 
-Ví dụ, một client có thể biểu diễn phần thân phản hồi HTTP thành `Mono<String>`:
+For example, a client can represent an HTTP response body as a `Mono<String>`:
 
 ```java
 Mono<String> greeting = HttpClient.create()
@@ -65,9 +65,9 @@ Mono<String> greeting = HttpClient.create()
     .asString();
 ```
 
-`greeting` mô tả kết quả bất đồng bộ. Trong một ứng dụng phản ứng, phương thức gọi có thể trả tiếp `Mono<String>` cho tầng trên để ghép với nghiệp vụ khác, thay vì chặn luồng hiện tại để lấy ngay chuỗi kết quả.
+`greeting` describes an asynchronous result. In a reactive application, the caller can return `Mono<String>` further up to compose with other business logic instead of blocking the current thread to obtain the string immediately.
 
-Các toán tử giúp diễn đạt quan hệ giữa những thao tác:
+Operators express relationships between operations:
 
 ```java
 Mono<String> result = fetchProfile(userId)
@@ -75,18 +75,18 @@ Mono<String> result = fetchProfile(userId)
         .map(permissions -> format(profile, permissions)))
     .timeout(Duration.ofSeconds(3))
     .onErrorResume(TimeoutException.class,
-        error -> Mono.just("Dữ liệu tạm thời chưa sẵn sàng"));
+        error -> Mono.just("Data temporarily unavailable"));
 ```
 
-Trong ví dụ, thao tác lấy quyền chỉ chạy sau khi có hồ sơ; `map` biến đổi kết quả, `timeout` đặt giới hạn thời gian và `onErrorResume` cung cấp nhánh xử lý lỗi. Các phương thức `fetchProfile` và `fetchPermissions` ở đây đại diện cho những API trả về `Mono`; chúng có thể sử dụng Reactor Netty để giao tiếp qua mạng.
+In this example, fetching permissions runs only after the profile is retrieved; `map` transforms the result, `timeout` sets a time limit, and `onErrorResume` provides an error-handling branch. Here `fetchProfile` and `fetchPermissions` represent APIs returning `Mono`; they may use Reactor Netty to communicate over the network.
 
-## 4. Backpressure kết nối nhu cầu ứng dụng với luồng I/O
+## 4. Backpressure Connects Application Demand to I/O Flow
 
-Trong xử lý mạng, dữ liệu có thể đến liên tục. Nếu ứng dụng đọc nhanh từ socket nhưng xử lý chậm, dữ liệu có thể tích tụ trong các hàng đợi và bộ đệm, làm tăng độ trễ cũng như mức sử dụng bộ nhớ.
+In network processing, data can arrive continuously. If an application reads quickly from a socket but processes slowly, data can accumulate in queues and buffers, increasing both latency and memory consumption.
 
-Với Reactive Streams, subscriber báo nhu cầu bằng `request(n)`. Các toán tử Reactor truyền và điều chỉnh nhu cầu đó dọc theo chuỗi xử lý. Reactor Netty phối hợp mô hình này với cơ chế đọc/ghi của Netty để kiểm soát việc đưa dữ liệu mạng vào và ra khỏi chuỗi phản ứng.
+With Reactive Streams, a subscriber signals demand via `request(n)`. Reactor operators propagate and adjust that demand along the processing chain. Reactor Netty coordinates this model with Netty's read/write mechanisms to control how network data enters and leaves the reactive chain.
 
-Ví dụ, khi nhận một luồng dữ liệu, ứng dụng có thể xử lý từng phần thay vì gom toàn bộ vào bộ nhớ:
+For example, when receiving a data stream, an application can process it incrementally instead of loading all of it into memory:
 
 ```java
 Flux<String> lines = inbound.receive()
@@ -99,15 +99,15 @@ return lines
     .then();
 ```
 
-`concatMap` xử lý tuần tự từng phần tử theo thứ tự, phù hợp khi nghiệp vụ cần giữ thứ tự xử lý. Nếu nghiệp vụ cho phép xử lý đồng thời, có thể cân nhắc `flatMap` và giới hạn mức đồng thời phù hợp. Việc chọn toán tử ảnh hưởng đến thứ tự, mức song song và lượng công việc có thể đang chờ.
+`concatMap` processes each element sequentially in order, which fits when business logic requires preserving processing order. If business logic permits concurrent processing, `flatMap` with an appropriate concurrency limit can be considered. Operator selection affects ordering, parallelism, and the amount of work in flight.
 
-Backpressure là cơ chế điều tiết trong chuỗi xử lý. Nó không bảo đảm bên gửi từ xa dừng phát dữ liệu ngay lập tức: dữ liệu vẫn có thể nằm trong bộ đệm của hệ điều hành, TCP, Netty hoặc thiết bị mạng. Ứng dụng cần thiết kế giới hạn kích thước thông điệp, thời gian chờ và dung lượng hàng đợi phù hợp với giao thức thực tế.
+Backpressure is a throttling mechanism within the processing chain. It does not guarantee that the remote sender immediately stops emitting data: data can still sit in OS, TCP, Netty, or network device buffers. Applications must design message size limits, timeouts, and queue capacities suited to the actual protocol.
 
-Đối với dữ liệu đầu ra, các API như `send` và `sendString` nhận một publisher. Điều này cho phép tạo dữ liệu theo luồng và để tầng mạng tiêu thụ bất đồng bộ, thay vì bắt buộc tạo sẵn toàn bộ nội dung trong một mảng lớn.
+For outbound data, APIs like `send` and `sendString` accept a publisher. This allows generating data as a stream and letting the network layer consume it asynchronously rather than requiring the entire content to be materialized upfront in a large array.
 
-## 5. Ví dụ: xây dựng HTTP server và client
+## 5. Example: Building an HTTP Server and Client
 
-Reactor Netty có thể được dùng độc lập để tạo HTTP server. Handler của route trả về một publisher biểu diễn công việc gửi phản hồi:
+Reactor Netty can be used standalone to build an HTTP server. The route handler returns a publisher representing the work of sending the response:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -121,18 +121,18 @@ public class GreetingServer {
             .port(8080)
             .route(routes -> routes.get("/hello", (request, response) ->
                 response.header("Content-Type", "text/plain; charset=UTF-8")
-                    .sendString(Mono.just("Xin chào từ Reactor Netty"))))
+                    .sendString(Mono.just("Hello from Reactor Netty"))))
             .bindNow();
 
-        // Chờ server kết thúc trên luồng khởi chạy ứng dụng.
+        // Wait for server termination on the application startup thread.
         server.onDispose().block();
     }
 }
 ```
 
-Handler không cần tự tạo thread cho mỗi kết nối. `sendString` nhận `Mono<String>` và trả về một publisher đại diện cho quá trình gửi phản hồi. `bindNow()` và `onDispose().block()` trong ví dụ thuộc phần khởi chạy, chờ vòng đời server trên luồng main; không đưa cách chặn này vào handler đang chạy trên EventLoop.
+The handler does not need to spawn a thread per connection. `sendString` takes a `Mono<String>` and returns a publisher representing the response-sending process. `bindNow()` and `onDispose().block()` in the example belong to the startup bootstrap, waiting on the server lifecycle on the main thread; do not put this blocking pattern inside handlers running on the EventLoop.
 
-Một HTTP client có thể tạo publisher cho phần thân phản hồi:
+An HTTP client can create a publisher for the response body:
 
 ```java
 import java.time.Duration;
@@ -150,90 +150,90 @@ public class GreetingClient {
     }
 
     public static void main(String[] args) {
-        // Chặn tại ranh giới chương trình dòng lệnh để in kết quả.
+        // Block at the CLI program boundary to print the result.
         String body = fetchGreeting().block(Duration.ofSeconds(5));
         System.out.println(body);
     }
 }
 ```
 
-Trong ứng dụng server hoặc ứng dụng dùng WebFlux, nên trả tiếp publisher để tầng gọi quyết định cách kết hợp và tiêu thụ kết quả. `block()` chỉ phù hợp ở ranh giới đồng bộ được kiểm soát, chẳng hạn chương trình dòng lệnh hoặc một điểm tích hợp bắt buộc phải gọi API đồng bộ. Không gọi `block()` trên EventLoop hoặc trong chuỗi xử lý request phản ứng.
+In a server application or a WebFlux application, return the publisher onward so the calling layer decides how to compose and consume the result. `block()` is only suitable at a controlled synchronous boundary, such as a CLI program or an integration point that must invoke a synchronous API. Never call `block()` on an EventLoop or inside a reactive request-processing chain.
 
-Lưu ý: `aggregate()` gom toàn bộ phần thân vào một kết quả trước khi chuyển thành chuỗi. Cách này tiện với nội dung nhỏ, nhưng có thể tiêu tốn nhiều bộ nhớ với phản hồi lớn. Với dữ liệu lớn hoặc truyền liên tục, hãy xử lý theo từng phần tử của `Flux`.
+Note: `aggregate()` collects the entire body into one result before converting it to a string. This is convenient for small payloads, but can consume significant memory for large responses. For large or continuous streaming data, process each element of the `Flux`.
 
-## 6. EventLoop vẫn là nền tảng thực thi
+## 6. EventLoop Remains the Execution Foundation
 
-Reactor Netty dựa vào mô hình EventLoop của Netty để phục vụ nhiều kết nối bằng số lượng luồng I/O có kiểm soát. Các callback và toán tử phản ứng thường tiếp tục chạy trên luồng phát tín hiệu hiện tại, trừ khi chuỗi được chuyển sang scheduler khác. Vì vậy, dùng `Mono` hoặc `Flux` không tự động làm cho một đoạn mã đồng bộ trở thành không chặn.
+Reactor Netty relies on Netty's EventLoop model to serve many connections with a controlled number of I/O threads. Reactive callbacks and operators typically continue running on the thread that emitted the current signal unless the chain switches to another scheduler. Therefore, using `Mono` or `Flux` does not automatically turn synchronous code into non-blocking code.
 
-Những thao tác sau có thể làm nghẽn EventLoop nếu được thực hiện trực tiếp trong handler:
+The following operations can stall the EventLoop if executed directly inside a handler:
 
-- Gọi API cơ sở dữ liệu hoặc HTTP đồng bộ và chờ kết quả.
-- Đọc/ghi tệp đồng bộ với thời gian xử lý dài.
-- Gọi `Thread.sleep`, `Future.get`, `CountDownLatch.await` hoặc `block()`.
-- Thực hiện tính toán nặng trong một callback I/O.
+- Calling a synchronous database or HTTP API and waiting for the result.
+- Long-running synchronous file reads/writes.
+- Calling `Thread.sleep`, `Future.get`, `CountDownLatch.await`, or `block()`.
+- Performing heavy computation inside an I/O callback.
 
-Nếu phải tích hợp tạm thời một API đồng bộ, có thể chuyển phần gọi đó sang scheduler dành cho tác vụ có khả năng chặn:
+If a synchronous API must be integrated temporarily, offload that call to a scheduler meant for potentially blocking tasks:
 
 ```java
 Mono<Result> result = Mono.fromCallable(() -> legacyService.load(id))
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Trong đó `Schedulers.boundedElastic()` dành cho công việc có khả năng chặn và có giới hạn tài nguyên. Với hệ thống mới, nên ưu tiên client cơ sở dữ liệu và client mạng có API bất đồng bộ hoặc phản ứng để giữ chuỗi xử lý không chặn từ đầu đến cuối.
+Here `Schedulers.boundedElastic()` is designed for potentially blocking work with bounded resources. For new systems, prefer database and network clients with asynchronous or reactive APIs to keep the processing chain non-blocking end-to-end.
 
-Hai toán tử thường được dùng khi điều chỉnh scheduler là:
+Two operators commonly used when adjusting schedulers are:
 
-- `subscribeOn` ảnh hưởng nơi bắt đầu quá trình subscribe và thực thi nguồn ở phía upstream.
-- `publishOn` chuyển việc xử lý các tín hiệu ở phía downstream kể từ vị trí đặt toán tử.
+- `subscribeOn` affects where subscription begins and where the upstream source executes.
+- `publishOn` switches execution of downstream signals starting from the operator's position.
 
-Chuyển scheduler có chi phí và ảnh hưởng đến thứ tự thực thi. Chỉ nên dùng khi có lý do rõ ràng, đặc biệt cần tách công việc chặn hoặc công việc CPU nặng khỏi EventLoop.
+Switching schedulers carries overhead and affects execution ordering. Only use it when there is a clear reason, especially to isolate blocking or CPU-heavy work from the EventLoop.
 
-## 7. Lỗi, hủy và vòng đời tài nguyên
+## 7. Errors, Cancellation, and Resource Lifecycle
 
-Trong chuỗi phản ứng, lỗi được truyền bằng tín hiệu `onError`. Ứng dụng có thể xử lý lỗi tại vị trí phù hợp bằng `onErrorResume`, biến đổi lỗi bằng `onErrorMap`, đặt giới hạn thời gian bằng `timeout` hoặc thử lại bằng `retryWhen`.
+In a reactive chain, errors propagate via the `onError` signal. Applications can handle errors at the right place with `onErrorResume`, transform errors with `onErrorMap`, set time limits with `timeout`, or retry with `retryWhen`.
 
-Thử lại cần dựa trên tính chất của thao tác. Một yêu cầu đọc có thể phù hợp để thử lại khi gặp lỗi tạm thời; một yêu cầu ghi hoặc thanh toán có thể gây tác dụng phụ lặp lại nếu phía server đã xử lý nhưng phản hồi bị mất. Với thao tác có tác dụng phụ, cần có khóa idempotency hoặc cơ chế bảo đảm nghiệp vụ trước khi cấu hình retry.
+Retries must be based on the nature of the operation. A read request may be safe to retry on transient failures; a write or payment request can cause duplicate side effects if the server already processed it but the response was lost. For operations with side effects, idempotency keys or business-level safeguards are required before configuring retries.
 
-Khi subscriber hủy đăng ký, tín hiệu hủy được truyền ngược lên publisher để dừng công việc còn có thể dừng và giải phóng tài nguyên liên quan. Mức độ hủy được một thao tác mạng hoặc máy chủ từ xa tiếp nhận còn tùy giai đoạn thực thi và giao thức; không nên giả định rằng hủy ở client luôn đảo ngược được công việc phía server đã bắt đầu.
+When a subscriber cancels its subscription, the cancellation signal propagates upstream to the publisher to stop still-stoppable work and release related resources. How much cancellation is honored by a network operation or remote server depends on the execution stage and protocol; do not assume client-side cancellation always rolls back server-side work that has already started.
 
-Reactor Netty vẫn sử dụng `ByteBuf` có reference counting của Netty. Khi làm việc qua các phép chuyển đổi cấp cao như `asString()`, phần lớn chi tiết bộ đệm được API quản lý. Nếu lấy `ByteBuf` ra khỏi chuỗi để lưu giữ hoặc chuyển sang nơi khác, cần hiểu rõ quyền sở hữu và vòng đời tham chiếu: chỉ `retain()` khi cần giữ thêm quyền sở hữu, và `release()` đúng số lần theo hợp đồng của API. Giữ buffer quá lâu hoặc giải phóng sai có thể gây rò rỉ bộ nhớ hay lỗi truy cập buffer đã được giải phóng.
+Reactor Netty still uses Netty's reference-counted `ByteBuf`. When working through high-level conversions such as `asString()`, most buffer details are managed by the API. If extracting a `ByteBuf` from the chain to store or pass elsewhere, you must understand ownership and reference lifecycles: only `retain()` when retaining extra ownership, and `release()` the exact number of times required by the API contract. Holding buffers too long or releasing them incorrectly can cause memory leaks or access-after-free errors.
 
-## 8. Reactor Netty tích hợp với hệ sinh thái nào?
+## 8. Which Ecosystems Does Reactor Netty Integrate With?
 
-Reactor Netty có thể dùng trực tiếp qua các API HTTP, TCP và UDP để xây dựng client hoặc server. Với UDP, các API `UdpClient` và `UdpServer` cung cấp cách xử lý datagram theo luồng phản ứng. UDP không bảo đảm giao hàng, thứ tự hay loại bỏ bản sao như TCP; ứng dụng cần tự bổ sung xác nhận, đánh số thứ tự hoặc cơ chế phục hồi nếu nghiệp vụ yêu cầu những bảo đảm đó. Reactor Netty cũng là một lựa chọn transport phổ biến trong hệ sinh thái Spring phản ứng:
+Reactor Netty can be used directly via its HTTP, TCP, and UDP APIs to build clients or servers. For UDP, `UdpClient` and `UdpServer` provide a way to handle datagrams as reactive streams. UDP does not guarantee delivery, ordering, or deduplication like TCP; applications must add acknowledgments, sequence numbering, or recovery mechanisms themselves if business logic requires those guarantees. Reactor Netty is also a common transport choice in the reactive Spring ecosystem:
 
-- **Spring WebFlux** cung cấp mô hình xây dựng ứng dụng web phản ứng. Reactor Netty thường được dùng làm runtime HTTP mặc định trong nhiều cấu hình WebFlux, nhưng WebFlux cũng có thể tích hợp các server/client khác.
-- **WebClient** cung cấp API HTTP client phản ứng của Spring. Khi dùng connector Reactor Netty, WebClient tận dụng HTTP client và cơ chế I/O của Reactor Netty.
-- **Project Reactor** cung cấp các toán tử và kiểu dữ liệu `Mono`/`Flux`, cho phép kết hợp lời gọi mạng với xử lý dữ liệu, cache, timeout và các nguồn bất đồng bộ khác.
+- **Spring WebFlux** provides the model for building reactive web applications. Reactor Netty is often used as the default HTTP runtime in many WebFlux configurations, though WebFlux can also integrate with other servers/clients.
+- **WebClient** provides Spring's reactive HTTP client API. When using the Reactor Netty connector, WebClient leverages Reactor Netty's HTTP client and I/O mechanisms.
+- **Project Reactor** provides operators and `Mono`/`Flux` types, allowing network calls to be composed with data processing, caching, timeouts, and other asynchronous sources.
 
-Cần phân biệt các lớp trách nhiệm: WebFlux là mô hình web của Spring; Reactor Core là thư viện phản ứng; Reactor Netty là tầng mạng dựa trên Netty. Dùng Reactor Netty không bắt buộc phải xây ứng dụng bằng Spring, và dùng WebFlux cũng không đồng nghĩa mọi thành phần trong hệ thống đều phải dùng Reactor Netty.
+Keep the layers of responsibility distinct: WebFlux is Spring's web model; Reactor Core is the reactive library; Reactor Netty is the Netty-based networking layer. Using Reactor Netty does not require building the application with Spring, and using WebFlux does not imply every component in the system must use Reactor Netty.
 
-## 9. Khi nào chọn Netty trực tiếp, khi nào chọn Reactor Netty?
+## 9. When to Choose Netty Directly vs. Reactor Netty?
 
-| Tiêu chí | Netty trực tiếp | Reactor Netty |
+| Criterion | Netty Directly | Reactor Netty |
 | --- | --- | --- |
-| Cách tổ chức mã | `ChannelHandler`, callback, `ChannelFuture` và pipeline. | `Mono`, `Flux`, toán tử và Reactive Streams. |
-| Mức kiểm soát | Kiểm soát chi tiết pipeline, sự kiện, `ByteBuf` và vòng đời `Channel`. | Tập trung vào luồng dữ liệu và nghiệp vụ; vẫn dựa trên Netty ở tầng dưới. |
-| Phối hợp nhiều thao tác bất đồng bộ | Tự tổ chức callback, trạng thái và xử lý lỗi. | Kết hợp các publisher bằng toán tử, với hợp đồng lỗi và hủy thống nhất. |
-| Điều tiết dữ liệu | Sử dụng cơ chế đọc/ghi và watermarks của Netty theo cách triển khai. | Kết hợp nhu cầu Reactive Streams với cơ chế I/O của Netty. |
-| Phù hợp khi | Xây giao thức tùy biến, cần kiểm soát sâu hoặc tích hợp trực tiếp handler hiện có. | Xây HTTP/TCP client-server hoặc xử lý datagram UDP theo luồng phản ứng. |
+| Code organization | `ChannelHandler`, callbacks, `ChannelFuture`, and pipeline. | `Mono`, `Flux`, operators, and Reactive Streams. |
+| Level of control | Fine-grained control over pipeline, events, `ByteBuf`, and `Channel` lifecycle. | Focuses on data flow and business logic; still relies on Netty underneath. |
+| Coordinating multiple async operations | Manually organize callbacks, state, and error handling. | Compose publishers with operators, with unified error and cancellation contracts. |
+| Data throttling | Use Netty's read/write mechanisms and watermarks directly in implementation. | Combines Reactive Streams demand with Netty's I/O mechanisms. |
+| Appropriate when | Building custom protocols, needing deep control, or integrating existing handlers directly. | Building HTTP/TCP client-server apps or handling UDP datagrams as reactive streams. |
 
-Có thể chọn Reactor Netty khi nghiệp vụ chủ yếu là trao đổi HTTP/TCP, xử lý datagram UDP, cần ghép nhiều lời gọi bất đồng bộ, muốn truyền dữ liệu theo luồng và muốn tích hợp với Project Reactor hoặc Spring WebFlux. Chọn Netty trực tiếp khi giao thức đòi hỏi xử lý rất đặc thù ở mức byte, cần kiểm soát pipeline chi tiết hoặc đội ngũ muốn làm việc trực tiếp với các abstraction của Netty.
+Choose Reactor Netty when the workload primarily involves HTTP/TCP exchange, UDP datagram handling, composing multiple async calls, streaming data, and integrating with Project Reactor or Spring WebFlux. Choose Netty directly when the protocol requires specialized byte-level handling, fine-grained pipeline control, or the team wants to work directly with Netty's abstractions.
 
-Hai lựa chọn không loại trừ nhau ở cấp kiến trúc. Một hệ thống có thể dùng Reactor Netty cho HTTP client/server thông thường và dùng Netty trực tiếp cho một transport hoặc giao thức tùy biến. Quyết định nên dựa trên mức kiểm soát cần thiết, kiểu API mà phần còn lại của ứng dụng đang sử dụng và khả năng vận hành của đội ngũ.
+The two options are not mutually exclusive at the architectural level. A system can use Reactor Netty for standard HTTP client/server traffic and use Netty directly for a custom transport or protocol. Decisions should be based on required control, the API style used by the rest of the application, and the team's operational readiness.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-1. **Cho rằng reactive đồng nghĩa với đa luồng.** `Mono` và `Flux` mô tả tín hiệu; chúng không tự tạo thread. Cần hiểu scheduler và luồng phát tín hiệu thực tế.
-2. **Chặn EventLoop.** Một lệnh `block()` hoặc lời gọi đồng bộ kéo dài trong handler có thể làm chậm nhiều kết nối đang dùng chung EventLoop.
-3. **Gom luồng dữ liệu lớn vào bộ nhớ.** `aggregate()` tiện cho payload nhỏ; với luồng lớn cần xử lý từng phần và đặt giới hạn kích thước.
-4. **Dùng `flatMap` mà không kiểm soát mức đồng thời.** Nhiều thao tác song song có thể gây áp lực lên dịch vụ phụ thuộc hoặc làm tăng số công việc đang chờ. Cần chọn mức concurrency và chiến lược xử lý lỗi phù hợp.
-5. **Thử lại thao tác có tác dụng phụ một cách mù quáng.** Retry có thể thực hiện nghiệp vụ nhiều lần nếu không có cơ chế idempotency.
-6. **Quản lý `ByteBuf` sai.** Việc giữ hoặc giải phóng buffer không đúng vòng đời reference counting có thể gây rò rỉ hoặc lỗi bộ nhớ.
-7. **Tạo subscription rời rạc bên trong từng bước nghiệp vụ.** Gọi `subscribe()` tùy tiện làm tách chuỗi xử lý, khiến tầng gọi khó điều khiển lỗi, hủy và vòng đời. Thông thường nên trả publisher để tầng sở hữu luồng quyết định nơi subscribe.
+1. **Assuming reactive means multithreaded.** `Mono` and `Flux` describe signals; they do not spawn threads by themselves. Understand schedulers and actual signal-emitting threads.
+2. **Blocking the EventLoop.** A `block()` call or prolonged synchronous call inside a handler can stall many connections sharing that EventLoop.
+3. **Buffering large streams into memory.** `aggregate()` is convenient for small payloads; for large streams, process chunks incrementally and set size limits.
+4. **Using `flatMap` without bounding concurrency.** Excessive concurrent operations can overwhelm downstream services or increase queued work. Choose an appropriate concurrency level and error-handling strategy.
+5. **Blindly retrying operations with side effects.** Retries can execute business operations multiple times without idempotency safeguards.
+6. **Mismanaging `ByteBuf`.** Retaining or releasing buffers outside the reference-counting lifecycle can cause memory leaks or memory access errors.
+7. **Creating scattered subscriptions inside business steps.** Arbitrary `subscribe()` calls break the processing chain, making it hard for callers to control errors, cancellation, and lifecycle. Normally, return publishers so the flow owner decides where to subscribe.
 
-## 11. Cách ghi nhớ mô hình
+## 11. Mental Model to Remember
 
-Netty cung cấp khả năng I/O bất đồng bộ hướng sự kiện. Reactor Core cung cấp mô hình Reactive Streams với `Mono`, `Flux`, tín hiệu lỗi, hủy và backpressure. Reactor Netty kết hợp hai phần đó để ứng dụng có thể mô tả hoạt động mạng như những luồng dữ liệu bất đồng bộ có thể kết hợp.
+Netty provides asynchronous, event-driven I/O. Reactor Core provides the Reactive Streams model with `Mono`, `Flux`, error signals, cancellation, and backpressure. Reactor Netty combines these two so applications can describe network operations as composable asynchronous data streams.
 
-Khi thiết kế một ứng dụng dựa trên Reactor Netty, cần trả lời ba câu hỏi: dữ liệu có dạng một kết quả hay một luồng (`Mono` hay `Flux`); nhu cầu tiêu thụ và giới hạn bộ nhớ được kiểm soát ra sao; và phần xử lý nào có thể chạy trên EventLoop, phần nào cần chuyển sang scheduler khác. Trả lời rõ ba câu hỏi này giúp tận dụng mô hình phản ứng mà vẫn tôn trọng các nguyên tắc vận hành của Netty.
+When designing a Reactor Netty-based application, answer three questions: whether data is a single result or a stream (`Mono` or `Flux`); how consumption demand and memory bounds are controlled; and which processing can run on the EventLoop versus what must be offloaded to another scheduler. Answering these three clearly lets you leverage the reactive model while respecting Netty's operational principles.

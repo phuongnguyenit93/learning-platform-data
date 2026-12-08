@@ -1,60 +1,60 @@
-# Nhận diện bước đột phá khi mô hình mới làm đơn giản nhiều quy tắc
+# Recognizing a Breakthrough When a New Model Simplifies Multiple Rules
 
-Trong Domain-Driven Design (DDD), mô hình miền không chỉ là tập hợp class phản ánh các bảng dữ liệu. Mô hình tốt diễn đạt cách doanh nghiệp hiểu và vận hành nghiệp vụ: những khái niệm nào quan trọng, chúng liên hệ ra sao, hành vi nào hợp lệ và vì sao một quyết định được đưa ra.
+In Domain-Driven Design (DDD), a domain model is not just a collection of classes mirroring database tables. A good model expresses how the business understands and operates its domain: which concepts matter, how they relate, which behaviors are valid, and why a decision is made.
 
-Một **deep model (mô hình sâu)** thể hiện được những hiểu biết quan trọng nằm bên dưới các tình huống bề mặt. Khi nhóm phát hiện một cách mô hình hóa mới làm nhiều quy tắc vốn rời rạc trở nên tự nhiên, dễ diễn đạt và dễ kiểm soát, đó có thể là một **breakthrough (bước đột phá trong mô hình)**. Bước đột phá không nhất thiết là một thuật toán mới hay một kiến trúc lớn. Đôi khi chỉ cần nhận ra một khái niệm nghiệp vụ bị bỏ sót, phân biệt hai trạng thái trước đây bị gộp chung hoặc thay một tập hợp cờ boolean bằng một vòng đời có ý nghĩa.
+A **deep model** captures the essential insights beneath surface-level scenarios. When a team discovers a new way of modeling that makes previously scattered rules natural, easy to express, and easy to control, that can be a **model breakthrough**. A breakthrough does not have to be a new algorithm or a massive architecture. Sometimes all it takes is noticing a missed business concept, separating two previously conflated states, or replacing a set of boolean flags with a meaningful lifecycle.
 
-Điểm quan trọng là mô hình mới phải giúp domain expert giải thích nghiệp vụ tốt hơn, giúp developer đặt quy tắc đúng chỗ và làm cho nhiều trường hợp trở nên đơn giản hơn. Một mô hình có nhiều class hoặc thuật ngữ phức tạp chưa chắc là mô hình sâu. Độ sâu đến từ insight và khả năng giải thích, dự đoán hành vi nghiệp vụ.
+The key point is that the new model must help domain experts explain the business better, help developers place rules in the right locations, and make many scenarios simpler. A model with many classes or complex terminology is not necessarily a deep model. Depth comes from insight and the ability to explain and predict business behavior.
 
-## 1. Deep Model và bước đột phá trong mô hình là gì?
+## 1. What Are a Deep Model and a Model Breakthrough?
 
-Một mô hình ban đầu thường bắt đầu từ những gì nhóm nhìn thấy: màn hình, biểu mẫu, bảng dữ liệu, quy trình hiện tại hoặc yêu cầu được ghi thành câu. Cách mô hình hóa đầu tiên có thể giải quyết được happy path, nhưng khi thêm ngoại lệ, thời hạn, quyền hạn và các trạng thái trung gian, logic bắt đầu phân tán.
+An initial model usually starts from what the team can see: screens, forms, data tables, current workflows, or written requirements. The first modeling attempt may handle the happy path, yet once exceptions, deadlines, permissions, and intermediate states are added, logic begins to scatter.
 
-Mô hình sâu xuất hiện khi nhóm hiểu rõ hơn bản chất của nghiệp vụ và tìm được cấu trúc diễn đạt bản chất đó. Thay vì bổ sung thêm một điều kiện cho từng trường hợp, nhóm phát hiện một khái niệm hoặc quan hệ có thể giải thích nhiều trường hợp cùng lúc.
+A deep model emerges when the team understands the essence of the business better and finds a structure that expresses that essence. Rather than adding another condition per case, the team uncovers a concept or relationship that explains multiple cases at once.
 
-**Breakthrough model** là một mô hình mới tạo ra sự thay đổi đáng kể trong cách hiểu và triển khai nghiệp vụ. Nó thường có những dấu hiệu:
+A **breakthrough model** is a new model that creates a significant shift in how the business is understood and implemented. It typically shows these signs:
 
-- Một khái niệm mới giải thích được nhiều quy tắc trước đây bị rải rác.
-- Các trường hợp ngoại lệ trở thành những chuyển trạng thái hoặc điều kiện có tên rõ ràng.
-- Quy tắc được đặt gần dữ liệu và hành vi mà nó bảo vệ.
-- Domain expert thấy mô hình phản ánh đúng cách họ suy nghĩ và có thể dùng nó để giải thích tình huống mới.
-- Code ít phải phối hợp các cờ, trạng thái và điều kiện độc lập.
-- Test có thể diễn đạt bằng các tình huống nghiệp vụ, không phải mô phỏng hàng loạt chi tiết kỹ thuật.
+- One new concept explains multiple previously scattered rules.
+- Exception cases become clearly named state transitions or conditions.
+- Rules sit close to the data and behavior they protect.
+- Domain experts see that the model reflects how they think and can use it to explain new scenarios.
+- Code requires less coordination across independent flags, statuses, and conditions.
+- Tests can be expressed in business scenarios rather than mocking piles of technical details.
 
-### 1.1. Deep không đồng nghĩa với phức tạp
+### 1.1. Deep Does Not Mean Complex
 
-Một mô hình có hàng chục interface, generic type và abstraction lồng nhau có thể chỉ làm tăng số khái niệm mà developer phải hiểu. Ngược lại, một value object hoặc một trạng thái trung gian được đặt tên đúng có thể làm hàng loạt điều kiện trở nên dễ hiểu.
+A model with dozens of interfaces, generic types, and nested abstractions may simply increase the number of concepts developers must understand. Conversely, a single well-named value object or intermediate state can make a whole set of conditions easy to follow.
 
-Hãy phân biệt:
+Distinguish between:
 
-| Mô hình nông hoặc phức tạp giả tạo | Mô hình sâu có ích |
+| Shallow or Artificially Complex Model | Useful Deep Model |
 |---|---|
-| Mô tả lại field của database | Diễn đạt khái niệm và quy tắc nghiệp vụ |
-| Có nhiều boolean và nhánh điều kiện rải rác | Có trạng thái, hành vi và chuyển tiếp có ý nghĩa |
-| Tạo class cho mọi danh từ trong tài liệu | Chỉ tạo abstraction khi nó có trách nhiệm và ngữ nghĩa rõ |
-| Mỗi ngoại lệ thêm một `if` mới | Nhiều trường hợp được giải thích bởi cùng một quy tắc tổng quát |
-| Developer phải nhớ thứ tự gọi method | Mô hình hạn chế các thao tác sai bằng API và invariant |
-| Khó dự đoán kết quả ở tình huống mới | Có thể suy ra hành vi từ khái niệm và quy tắc đã xác định |
+| Mirrors database fields | Expresses business concepts and rules |
+| Many booleans and scattered conditional branches | Meaningful states, behaviors, and transitions |
+| Creates a class for every noun in documents | Creates abstractions only when responsibilities and semantics are clear |
+| Adds a new `if` for every exception | Multiple cases are explained by the same overarching rule |
+| Developers must remember method call order | Model constrains invalid operations via API and invariants |
+| Hard to predict outcomes in new scenarios | Behavior can be deduced from defined concepts and rules |
 
-### 1.2. Breakthrough là sự cải thiện trong hiểu biết, không chỉ là refactor
+### 1.2. A Breakthrough Is an Improvement in Understanding, Not Just a Refactor
 
-Refactor có thể làm code dễ đọc hơn mà không thay đổi cách nhóm hiểu nghiệp vụ. Một bước đột phá trong mô hình đi xa hơn: nó làm lộ ra một cách diễn giải mới về domain.
+Refactoring can make code more readable without changing how the team understands the business. A model breakthrough goes further: it reveals a new way of interpreting the domain.
 
-Ví dụ, trước đây nhóm coi “giữ chỗ” là một cờ `isReserved` trên đăng ký học. Sau khi trao đổi với bộ phận vận hành, nhóm nhận ra giữ chỗ là một cam kết có thời hạn, có thể được xác nhận, giải phóng hoặc hết hạn. Khái niệm `SeatReservation` giải thích được thời hạn, xử lý timeout, hủy đăng ký, chống giữ chỗ trùng và cấp chỗ cho người trong danh sách chờ. Đây là thay đổi trong mô hình nghiệp vụ, không chỉ là đổi tên một field.
+For example, previously the team treated "holding a seat" as an `isReserved` flag on course registration. After talking with operations, the team realized holding a seat is a time-bounded commitment that can be confirmed, released, or expired. The `SeatReservation` concept explains deadlines, timeout handling, registration cancellation, double-hold prevention, and offering seats to people on a waitlist. This is a change in the business model, not just renaming a field.
 
-## 2. Dấu hiệu mô hình hiện tại đang nông
+## 2. Signs the Current Model Is Shallow
 
-Không phải mọi `if` đều là vấn đề. Quy tắc nghiệp vụ có thể có ngoại lệ chính đáng. Điều đáng chú ý là các dấu hiệu cho thấy nhóm chưa tìm ra khái niệm hoặc ranh giới thích hợp.
+Not every `if` is a problem. Business rules can have legitimate exceptions. What deserves attention are signs that the team has not yet found the right concepts or boundaries.
 
-### 2.1. Cùng một quy tắc xuất hiện ở nhiều nơi
+### 2.1. The Same Rule Appears in Multiple Places
 
-Controller kiểm tra khóa học còn chỗ, batch job lại kiểm tra theo cách khác, message consumer quên kiểm tra trạng thái đăng ký. Một thay đổi nghiệp vụ buộc phải tìm và sửa nhiều nhánh code.
+A controller checks whether a course has open seats, a batch job checks it differently, and a message consumer forgets to check registration status. A single business change forces hunting down and editing multiple code branches.
 
-Đây có thể là dấu hiệu quy tắc chưa có owner rõ ràng. Hãy xác định invariant thuộc aggregate nào, policy nào đưa ra quyết định và use case nào điều phối hành động.
+This can signal that the rule lacks a clear owner. Identify which aggregate owns the invariant, which policy makes the decision, and which use case coordinates the action.
 
-### 2.2. Nhiều boolean tạo ra tổ hợp trạng thái không hợp lệ
+### 2.2. Multiple Booleans Create Invalid State Combinations
 
-Một entity có thể có:
+An entity might have:
 
 ```java
 boolean isReserved;
@@ -64,175 +64,175 @@ boolean isExpired;
 boolean isOnWaitlist;
 ```
 
-Năm cờ boolean tạo ra 32 tổ hợp có thể biểu diễn, trong khi nghiệp vụ chỉ cho phép một số trạng thái. Ví dụ một đăng ký có thể vừa `isConfirmed = true` vừa `isExpired = true`, hoặc vừa `isCancelled = true` vừa `isReserved = true`.
+Five boolean flags create 32 representable combinations, whereas the business allows only a few states. For instance, a registration could simultaneously have `isConfirmed = true` and `isExpired = true`, or `isCancelled = true` and `isReserved = true`.
 
-Nếu các cờ đại diện cho những trạng thái loại trừ nhau, một state machine hoặc enum trạng thái có thể phù hợp hơn. Nếu chúng là các chiều độc lập thực sự, không nên ép tất cả vào một enum; cần phân biệt đúng bản chất của chúng.
+If flags represent mutually exclusive states, a state machine or status enum may fit better. If they are genuinely independent dimensions, do not cram them all into a single enum; distinguish their true nature properly.
 
-### 2.3. Tên field không diễn đạt được ngữ nghĩa
+### 2.3. Field Names Fail to Express Semantics
 
-Những field như `active`, `valid`, `processed`, `done` hoặc `status = 2` thường không nói rõ:
+Fields such as `active`, `valid`, `processed`, `done`, or `status = 2` usually leave unclear:
 
-- Ai đã thực hiện hành động?
-- Điều kiện nào làm trạng thái thay đổi?
-- Trạng thái có thời hạn không?
-- Có thể quay lại trạng thái trước không?
-- Một trạng thái đã đạt có tạo cam kết hay quyền lợi gì không?
+- Who performed the action?
+- Which condition caused the state to change?
+- Does the state have an expiration?
+- Can it revert to a prior state?
+- Does reaching a state create any commitment or entitlement?
 
-Nếu domain expert phải giải thích thêm mỗi khi developer hỏi một field nghĩa là gì, mô hình có thể đang thiếu một khái niệm được đặt tên đúng.
+If a domain expert has to explain what a field means every time a developer asks, the model may be missing a properly named concept.
 
-### 2.4. Một thao tác phải cập nhật nhiều object theo thứ tự dễ quên
+### 2.4. An Operation Must Update Multiple Objects in an Easily Forgotten Order
 
-Ví dụ, khi hủy đăng ký, caller phải:
+For example, when cancelling a registration, the caller must:
 
-1. Đổi `Enrollment.status` sang cancelled.
-2. Giảm số chỗ đã dùng.
-3. Xóa cờ giữ chỗ.
-4. Cập nhật thời điểm hết hạn.
-5. Chọn người tiếp theo trong waitlist.
+1. Change `Enrollment.status` to cancelled.
+2. Decrement used seat count.
+3. Clear the reservation flag.
+4. Update the expiration timestamp.
+5. Pick the next person on the waitlist.
 
-Nếu một caller quên bước 2 hoặc 5, dữ liệu không nhất quán. Có thể nhóm chưa mô hình hóa `Reservation` như một khái niệm có vòng đời và chưa xác định aggregate nào sở hữu sức chứa.
+If a caller forgets step 2 or 5, data becomes inconsistent. The team may not yet have modeled `Reservation` as a concept with a lifecycle and may not have determined which aggregate owns capacity.
 
-### 2.5. Mỗi trường hợp mới lại tạo thêm ngoại lệ
+### 2.5. Every New Case Adds Another Exception
 
-Nếu code ngày càng có những nhánh như `if (isCorporate && isPriority && !isTrial && hasManualApproval...)`, hãy kiểm tra xem các điều kiện đang đại diện cho vai trò, loại cam kết, policy hay trạng thái nào. Đừng chỉ tiếp tục thêm cờ nếu cách phân loại ban đầu không còn phản ánh nghiệp vụ.
+If code increasingly contains branches like `if (isCorporate && isPriority && !isTrial && hasManualApproval...)`, check which role, commitment type, policy, or state those conditions represent. Do not simply keep adding flags if the initial classification no longer reflects the business.
 
-### 2.6. Domain expert và developer dùng cùng từ nhưng hiểu khác nhau
+### 2.6. Domain Experts and Developers Use the Same Word with Different Meanings
 
-Developer nói “đã đăng ký” nhưng chuyên viên vận hành chỉ gọi là “đã giữ chỗ”; bộ phận đào tạo chỉ coi là “đã ghi danh” sau khi thanh toán hoặc phê duyệt. Một từ đang bị dùng cho nhiều sự kiện khác nhau. Đây là dấu hiệu cần phân biệt khái niệm và thời điểm trong mô hình.
+Developers say "registered," while operations staff only call it "seat held," and the training team only considers someone "enrolled" after payment or approval. One word is being used for several distinct events. This signals a need to distinguish concepts and points in time in the model.
 
-## 3. Dấu hiệu một mô hình mới có thể là breakthrough
+## 3. Signs a New Model May Be a Breakthrough
 
-Một mô hình mới đáng xem xét khi nó làm giảm số quy tắc phải nhớ và giải thích được các tình huống thật.
+A new model is worth considering when it reduces the number of rules you must remember and explains real scenarios cleanly.
 
-### 3.1. Nhiều quy tắc được suy ra từ một khái niệm
+### 3.1. Multiple Rules Follow from One Concept
 
-Trước đây, nhóm phải kiểm tra thủ công thời hạn giữ chỗ ở nhiều use case. Sau khi mô hình hóa `SeatReservation` với `expiresAt`, các quy tắc như xác nhận trước hạn, giải phóng sau khi hết hạn và không xác nhận reservation đã hết hạn trở thành hành vi tự nhiên của một đối tượng có vòng đời.
+Previously, the team had to manually check hold deadlines across multiple use cases. After modeling `SeatReservation` with `expiresAt`, rules such as confirming before deadline, releasing after expiration, and disallowing confirmation of expired reservations become natural behaviors of an object with a lifecycle.
 
-### 3.2. Quy tắc được diễn đạt bằng ngôn ngữ của domain expert
+### 3.2. Rules Are Expressed in the Domain Expert's Language
 
-Một chuyên viên có thể nói “reservation hết hạn”, “chỗ được giải phóng” hoặc “học viên trong waitlist được mời giữ chỗ”. Những cụm từ đó có thể trở thành tên event, trạng thái, hành vi và test.
+A specialist can say "the reservation expired," "the seat was released," or "the student on the waitlist was invited to hold the seat." Those phrases can directly become event names, states, behaviors, and tests.
 
-### 3.3. Mô hình dự đoán được trường hợp chưa từng gặp
+### 3.3. The Model Predicts Unseen Scenarios
 
-Một mô hình tốt không chỉ giải thích ví dụ đã biết. Khi domain expert hỏi “nếu học viên thanh toán đúng lúc reservation hết hạn thì sao?”, nhóm có thể xác định quy tắc bằng trạng thái và thời điểm đã mô hình hóa, thay vì tạo thêm một nhánh không liên quan.
+A good model does not only explain known examples. When a domain expert asks "what if the student pays right as the reservation expires?", the team can determine the rule from already modeled states and timestamps rather than adding an unrelated branch.
 
-### 3.4. Invariant và quyền sở hữu trở nên rõ
+### 3.4. Invariants and Ownership Become Clear
 
-Mô hình cho biết ai được phép thay đổi trạng thái, ai bảo vệ sức chứa, và khi nào chỗ được coi là đã cam kết. Các use case khác nhau không cần tự phối hợp một loạt setter.
+The model shows who is allowed to change state, who protects capacity, and when a seat counts as committed. Different use cases no longer need to coordinate a string of setters.
 
-### 3.5. Số trường hợp đặc biệt giảm
+### 3.5. Special Cases Decrease
 
-Một abstraction tốt làm nhiều trường hợp trở thành biến thể của cùng một quy trình. Ví dụ, hủy reservation và hết hạn reservation đều có thể dẫn tới hành vi giải phóng chỗ, nhưng có nguyên nhân và event khác nhau. Mô hình có thể dùng chung cơ chế giải phóng mà vẫn giữ lý do nghiệp vụ riêng.
+A good abstraction turns multiple cases into variations of the same workflow. For example, cancelling a reservation and letting a reservation expire both lead to releasing a seat, yet have different causes and events. The model can share the release mechanism while keeping distinct business reasons.
 
-### 3.6. Mô hình làm lộ câu hỏi nghiệp vụ còn thiếu
+### 3.6. The Model Surfaces Missing Business Questions
 
-Khi vẽ vòng đời reservation, nhóm nhận ra chưa biết thời điểm bắt đầu tính hạn, có cho gia hạn không, ai được gia hạn, thanh toán chậm được xử lý thế nào và người trong waitlist có bao lâu để phản hồi. Một mô hình tốt làm lộ câu hỏi cần domain expert quyết định, thay vì che chúng dưới một boolean.
+When sketching the reservation lifecycle, the team realizes they do not yet know when the timer starts, whether extensions are permitted, who can extend, how late payments are handled, and how long waitlisted students have to respond. A good model exposes questions for domain experts to decide instead of hiding them under a boolean.
 
-## 4. Quy trình tìm kiếm bước đột phá
+## 4. Process for Searching for a Breakthrough
 
-Breakthrough thường đến từ nhiều vòng trao đổi, thử mô hình và kiểm chứng. Không có công thức tự động tạo ra mô hình sâu, nhưng có thể tổ chức quá trình khám phá có kỷ luật.
+Breakthroughs usually emerge from multiple cycles of discussion, prototyping models, and validation. There is no automatic formula for producing a deep model, yet discovery can be organized with discipline.
 
-### Bước 1: Thu thập tình huống thực tế
+### Step 1: Collect Real Scenarios
 
-Đừng bắt đầu bằng danh sách class. Hãy thu thập các tình huống mà người làm nghiệp vụ thực sự xử lý:
+Do not start with a list of classes. Collect scenarios that business staff actually handle:
 
-- Luồng bình thường.
-- Trường hợp bị từ chối.
-- Trường hợp thay đổi hoặc hủy.
-- Trường hợp đến muộn hoặc hết hạn.
-- Trường hợp có hai người cùng yêu cầu một tài nguyên.
-- Trường hợp có dữ liệu thiếu hoặc quyết định thủ công.
-- Trường hợp cần sửa sai sau khi đã hoàn tất.
+- Normal flow.
+- Rejected cases.
+- Modification or cancellation cases.
+- Late arrivals or expirations.
+- Two people requesting the same resource.
+- Missing data or manual decisions.
+- Corrections needed after completion.
 
-Hỏi domain expert về hành động, mục tiêu, bằng chứng, thời điểm và hệ quả. Tránh chỉ hỏi “có những field nào?” vì field thường phản ánh cách lưu trữ hiện tại hơn là cấu trúc nghiệp vụ.
+Ask domain experts about actions, goals, evidence, timing, and consequences. Avoid asking only "what fields are there?" because fields usually reflect current storage rather than business structure.
 
-### Bước 2: Tìm quy tắc lặp lại và ngoại lệ
+### Step 2: Find Repeated Rules and Exceptions
 
-Ghi các quy tắc dưới dạng câu rõ ràng:
+Write rules as clear sentences:
 
-- Chỉ reservation còn hiệu lực mới được xác nhận.
-- Một chỗ không thể được giữ cho hai người cùng lúc.
-- Reservation phải được xác nhận trước thời hạn.
-- Khi reservation được giải phóng, người tiếp theo trong waitlist có thể được mời.
-- Một lời mời waitlist cũng có thời hạn riêng.
+- Only an active reservation may be confirmed.
+- One seat cannot be held for two people at the same time.
+- A reservation must be confirmed before its deadline.
+- When a reservation is released, the next person on the waitlist may be invited.
+- A waitlist invitation also has its own deadline.
 
-Đánh dấu quy tắc xuất hiện ở nhiều use case và các quy tắc thường bị quên. Đây là nơi có thể đang thiếu một khái niệm hoặc một owner.
+Mark rules appearing across multiple use cases and rules frequently forgotten. This is where a concept or owner may be missing.
 
-### Bước 3: Phân biệt các khái niệm đang bị gộp
+### Step 3: Separate Conflated Concepts
 
-Hãy hỏi liệu các từ đang dùng có thực sự đồng nghĩa:
+Ask whether words being used are truly synonymous:
 
-- Yêu cầu đăng ký có phải là ghi danh không?
-- Giữ chỗ có phải là xác nhận chỗ không?
-- Thanh toán thành công có đồng nghĩa với đủ điều kiện tham gia không?
-- Hủy đăng ký có giống reservation hết hạn không?
-- Người trong waitlist đã có chỗ hay chỉ có quyền được mời?
+- Is a registration request the same as enrollment?
+- Is holding a seat the same as confirming a seat?
+- Does successful payment equal eligibility to attend?
+- Is cancelling a registration the same as a reservation expiring?
+- Does a waitlisted person already have a seat or only a right to be invited?
 
-Nếu câu trả lời khác nhau, đừng dùng một field hoặc trạng thái để đại diện tất cả.
+If the answers differ, do not use a single field or status to represent all of them.
 
-### Bước 4: Tìm khái niệm có thể gom nhiều quy tắc
+### Step 4: Look for a Concept That Consolidates Multiple Rules
 
-Tìm một danh từ nghiệp vụ hoặc một quan hệ có vòng đời riêng. Ví dụ:
+Look for a business noun or relationship with its own lifecycle. Examples:
 
-- Reservation: một chỗ được giữ cho một chủ thể trong khoảng thời gian.
-- Entitlement: quyền được sử dụng một dịch vụ hoặc tài nguyên.
-- Commitment: cam kết đã được chấp nhận và có điều kiện thực hiện.
-- Allocation: phần tài nguyên được phân bổ cho một nhu cầu.
-- Settlement: quá trình đối chiếu và hoàn tất nghĩa vụ tài chính.
+- Reservation: a spot held for an actor during a time period.
+- Entitlement: right to use a service or resource.
+- Commitment: an accepted commitment with fulfillment conditions.
+- Allocation: a portion of a resource assigned to a demand.
+- Settlement: the process of reconciling and completing financial obligations.
 
-Đây chỉ là ứng viên. Domain expert phải xác nhận khái niệm có thực sự tồn tại trong nghiệp vụ hay chỉ là tên do developer nghĩ ra.
+These are only candidates. Domain experts must confirm whether the concept truly exists in the business or is just a name invented by developers.
 
-### Bước 5: Xác định identity, trạng thái và vòng đời
+### Step 5: Define Identity, State, and Lifecycle
 
-Với khái niệm mới, hãy làm rõ:
+For the new concept, clarify:
 
-- Nó có identity riêng không?
-- Khi nào nó được tạo và bởi ai?
-- Những trạng thái nào có ý nghĩa?
-- Chuyển trạng thái nào được phép và điều kiện gì?
-- Có thời hạn hoặc thời điểm hiệu lực không?
-- Khi nào nó kết thúc?
-- Lịch sử có cần được giữ lại không?
+- Does it have its own identity?
+- When is it created and by whom?
+- Which states are meaningful?
+- Which transitions are permitted and under what conditions?
+- Is there a deadline or effective time?
+- When does it end?
+- Must history be retained?
 
-Không phải khái niệm nào cũng là Entity. Nếu nó chỉ được xác định bằng giá trị và không có vòng đời độc lập, Value Object có thể phù hợp hơn.
+Not every concept is an Entity. If it is defined solely by value and has no independent lifecycle, a Value Object may be more suitable.
 
-### Bước 6: Đặt invariant vào đúng ranh giới
+### Step 6: Place Invariants in the Right Boundaries
 
-Xác định invariant nào phải đúng trong một transaction. Nếu sức chứa của một khóa học không được vượt quá giới hạn, hãy xác định aggregate hoặc cơ chế lưu trữ nào bảo vệ điều đó.
+Determine which invariants must hold within a single transaction. If course capacity must not be exceeded, identify which aggregate or persistence mechanism enforces that.
 
-Nếu một quy tắc đòi hỏi phối hợp nhiều aggregate hoặc context, đừng giả định một aggregate có thể tự bảo vệ mọi thứ. Cần phân tích consistency boundary, reservation, policy hoặc process manager phù hợp.
+If a rule requires coordinating multiple aggregates or contexts, do not assume a single aggregate can protect everything. Analyze consistency boundaries, reservations, policies, or an appropriate process manager.
 
-### Bước 7: Thử mô hình trên cả tình huống quen thuộc và bất thường
+### Step 7: Test the Model on Both Familiar and Unusual Scenarios
 
-Đưa mô hình mới qua các tình huống đã thu thập. Hỏi:
+Walk the new model through collected scenarios. Ask:
 
-- Có thể diễn đạt mọi bước bằng hành vi có tên không?
-- Có trạng thái nào không thể đạt tới hoặc không thể thoát ra không?
-- Có quy tắc nào vẫn phải lặp ở nhiều caller không?
-- Trường hợp ngoại lệ có cần một khái niệm riêng không?
-- Có thể giải thích kết quả mà không dựa vào chi tiết kỹ thuật không?
+- Can every step be expressed with named behaviors?
+- Are there unreachable or inescapable states?
+- Must any rule still be duplicated across callers?
+- Does an exception case need its own concept?
+- Can outcomes be explained without relying on technical details?
 
-Nếu mô hình chỉ hoạt động với happy path, chưa thể coi là breakthrough.
+If a model only works for the happy path, it cannot yet be considered a breakthrough.
 
-### Bước 8: So sánh mô hình cũ và mới
+### Step 8: Compare the Old and New Models
 
-Đừng chỉ đánh giá bằng cảm giác code mới đẹp hơn. Hãy so sánh số quy tắc bị lặp, số trạng thái không hợp lệ có thể biểu diễn, số nơi phải thay đổi khi policy đổi, khả năng truy vết và độ rõ của test.
+Do not judge solely by a feeling that the new code looks cleaner. Compare the number of duplicated rules, the number of invalid state combinations representable, the number of places needing edits when a policy changes, traceability, and test clarity.
 
-### Bước 9: Xác nhận lại với domain expert
+### Step 9: Re-validate with Domain Experts
 
-Trình bày mô hình bằng ví dụ, trạng thái và hành vi. Yêu cầu chuyên gia xác nhận cả trường hợp bình thường lẫn ngoại lệ. Nếu họ không nhận ra thuật ngữ hoặc không thể dùng mô hình để giải thích công việc, cần điều chỉnh ngôn ngữ và cấu trúc.
+Present the model using examples, states, and behaviors. Ask experts to verify both normal and exception cases. If they do not recognize the terms or cannot use the model to explain their work, adjust the language and structure.
 
-### Bước 10: Refactor từng phần và quan sát
+### Step 10: Refactor Incrementally and Observe
 
-Thay đổi mô hình theo phạm vi có thể kiểm soát. Cập nhật test, dữ liệu, mapping và tích hợp. Sau khi triển khai, quan sát xem các trường hợp mới có thật sự được xử lý đơn giản hơn hay chỉ chuyển độ phức tạp sang nơi khác.
+Change the model within manageable scopes. Update tests, data, mappings, and integrations. After deployment, observe whether new scenarios genuinely become simpler to handle or whether complexity merely shifted elsewhere.
 
-## 5. Ví dụ xuyên suốt: từ các cờ đăng ký đến Seat Reservation
+## 5. End-to-End Example: From Registration Flags to Seat Reservation
 
-Một nền tảng đào tạo tổ chức các lớp có sức chứa giới hạn. Học viên có thể yêu cầu tham gia, thanh toán, được giữ chỗ, xác nhận ghi danh hoặc chờ trong danh sách ưu tiên.
+A training platform runs classes with limited capacity. Students can request to join, pay, hold a seat, confirm enrollment, or wait on a priority list.
 
-### 5.1. Mô hình ban đầu
+### 5.1. Initial Model
 
-Một cách triển khai đơn giản có thể lưu:
+A simple implementation might store:
 
 ```java
 class Enrollment {
@@ -249,7 +249,7 @@ class Enrollment {
 }
 ```
 
-Các use case tự kiểm tra và cập nhật field:
+Use cases check and update fields directly:
 
 ```java
 if (!enrollment.isCancelled()
@@ -261,22 +261,22 @@ if (!enrollment.isCancelled()
 }
 ```
 
-Khi thanh toán thành công, một handler khác kiểm tra `reserved`, `expired`, `cancelled` rồi đặt `confirmed = true`. Job hết hạn lại kiểm tra `reservedAt`. Luồng hủy phải giải phóng chỗ và xem xét waitlist. Nhiều nơi cần nhớ cùng một tập điều kiện.
+When payment succeeds, another handler checks `reserved`, `expired`, `cancelled` and sets `confirmed = true`. An expiration job checks `reservedAt`. The cancellation flow must release the seat and inspect the waitlist. Many places must remember the same set of conditions.
 
-### 5.2. Khám phá insight
+### 5.2. Discovering the Insight
 
-Qua trao đổi với nhân viên vận hành, nhóm phát hiện:
+Through discussions with operations staff, the team discovers:
 
-- “Giữ chỗ” là cam kết tạm thời, không phải ghi danh chính thức.
-- Chỗ được giữ cho một học viên đến một thời điểm cụ thể.
-- Nếu không xác nhận trước hạn, chỗ được giải phóng.
-- Hủy một reservation đã xác nhận khác với để reservation hết hạn.
-- Người trong waitlist chưa sở hữu chỗ; họ chỉ được mời khi có chỗ trống.
-- Lời mời waitlist có thời hạn riêng và có thể bị bỏ qua.
+- "Holding a seat" is a temporary commitment, not official enrollment.
+- A seat is held for a student until a specific point in time.
+- If not confirmed before the deadline, the seat is released.
+- Cancelling a confirmed reservation differs from letting a reservation expire.
+- Waitlisted individuals do not yet own a seat; they are only invited when a spot opens.
+- A waitlist invitation has its own deadline and can lapse.
 
-Insight là **reservation có identity và vòng đời riêng**. Nó không chỉ là một cờ trên Enrollment. Khái niệm này có thể giải thích thời hạn, quyền giữ chỗ, xác nhận, giải phóng và lời mời.
+The insight is that **a reservation has its own identity and lifecycle**. It is not merely a flag on `Enrollment`. This concept explains deadlines, hold rights, confirmation, release, and invitations.
 
-### 5.3. Mô hình mới
+### 5.3. New Model
 
 ```mermaid
 stateDiagram-v2
@@ -290,7 +290,7 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Waitlist được mô hình hóa riêng:
+The waitlist is modeled separately:
 
 ```mermaid
 stateDiagram-v2
@@ -304,9 +304,9 @@ stateDiagram-v2
     WITHDRAWN --> [*]
 ```
 
-Hai vòng đời này liên quan nhưng không đồng nhất. Waitlist invitation có thể dẫn đến việc tạo một reservation mới; nó không tự động biến thành reservation đã xác nhận.
+These two lifecycles are related yet not identical. A waitlist invitation can lead to creating a new reservation; it does not automatically turn into a confirmed reservation.
 
-### 5.4. Hành vi được đặt tên
+### 5.4. Named Behaviors
 
 ```java
 public final class SeatReservation {
@@ -364,155 +364,155 @@ public final class SeatReservation {
 }
 ```
 
-Code minh họa các hành vi và điều kiện cơ bản. Triển khai thật cần quyết định cách ghi nhận event khi chuyển sang `EXPIRED` rồi trả lỗi, cách xử lý thời gian bằng `Clock`, và transaction để trạng thái reservation cùng số chỗ được cập nhật nhất quán. Không nên để caller tự sửa `status`.
+This code illustrates the core behaviors and preconditions. A real implementation must decide how to record an event when transitioning to `EXPIRED` and throwing an error, how to handle time via `Clock`, and how transactions keep reservation status and seat count consistent. Callers should not mutate `status` directly.
 
-### 5.5. Những quy tắc được gom lại
+### 5.5. Consolidated Rules
 
-| Quy tắc cũ | Cách mô hình mới diễn đạt |
+| Old Rule | How the New Model Expresses It |
 |---|---|
-| Không xác nhận reservation đã hết hạn | `SeatReservation.confirm(now)` kiểm tra `expiresAt` và trạng thái |
-| Không xác nhận reservation đã hủy | Chỉ trạng thái `HELD` được chuyển sang `CONFIRMED` |
-| Hủy giữ chỗ phải giải phóng chỗ | Hành vi `release()` cùng use case điều phối cập nhật sức chứa |
-| Job phải tìm các bản ghi chưa xác nhận quá hạn | Query tìm reservation `HELD` có `expiresAt <= now` |
-| Không xử lý một reservation hai lần | State transition và idempotency theo `ReservationId` |
-| Người trong waitlist chưa có chỗ | `WaitlistEntry` có vòng đời riêng, chỉ tạo invitation khi có chỗ |
-| Lời mời waitlist có hạn | `WaitlistInvitation` có deadline và hành vi accept/expire |
-| Hủy enrollment đã xác nhận có policy khác | Hành vi hủy sau xác nhận kiểm tra policy riêng |
+| Do not confirm an expired reservation | `SeatReservation.confirm(now)` checks `expiresAt` and status |
+| Do not confirm a cancelled reservation | Only `HELD` status can transition to `CONFIRMED` |
+| Cancelling a hold must free the seat | `release()` behavior with use case coordinating capacity update |
+| Job must find overdue unconfirmed records | Query for `HELD` reservations with `expiresAt <= now` |
+| Do not process a reservation twice | State transitions and idempotency by `ReservationId` |
+| Waitlisted person does not have a seat yet | `WaitlistEntry` has its own lifecycle, creating an invitation only when a spot opens |
+| Waitlist invitation has a deadline | `WaitlistInvitation` has a deadline and accept/expire behavior |
+| Cancelling confirmed enrollment has different policy | Post-confirmation cancellation behavior checks a separate policy |
 
-Điểm đột phá không phải là chuyển năm boolean thành một enum. Insight nằm ở việc nhận ra reservation là một cam kết tạm thời có identity, thời hạn và vòng đời; waitlist invitation là một khái niệm khác. Từ đó, nhiều quy tắc có owner và tên gọi rõ ràng.
+The breakthrough is not turning five booleans into an enum. The insight lies in recognizing that a reservation is a temporary commitment with identity, deadline, and lifecycle; a waitlist invitation is a separate concept. From there, multiple rules gain clear owners and names.
 
-### 5.6. Cần phân tích consistency boundary
+### 5.6. Consistency Boundaries Must Be Analyzed
 
-Nếu `CourseOffering` sở hữu sức chứa và `SeatReservation` là entity con trong cùng aggregate, aggregate có thể bảo vệ invariant số chỗ trong một transaction. Nếu mỗi reservation là aggregate riêng để xử lý tải cao, invariant “không vượt sức chứa” có thể trải qua nhiều aggregate và cần cơ chế atomic allocation, counter/version hoặc database constraint phù hợp.
+If `CourseOffering` owns capacity and `SeatReservation` is a child entity in the same aggregate, the aggregate can protect the seat count invariant in one transaction. If each reservation is its own aggregate to handle high load, the "do not exceed capacity" invariant spans multiple aggregates and requires atomic allocation, counters/versions, or appropriate database constraints.
 
-Không nên tách aggregate chỉ vì class đã lớn, cũng không nên gom mọi reservation vào một aggregate khổng lồ nếu contention quá cao. Mô hình sâu phải đi cùng ranh giới nhất quán khả thi.
+Do not split an aggregate just because a class grew large, nor pack every reservation into a giant aggregate if contention is too high. A deep model must go hand in hand with feasible consistency boundaries.
 
-## 6. Đo xem mô hình mới có thật sự đơn giản hóa không
+## 6. Measuring Whether the New Model Truly Simplifies
 
-Một breakthrough không được xác nhận chỉ vì nhóm thích tên mới. Hãy dùng bằng chứng từ quy tắc, code, test và phản hồi của người làm nghiệp vụ.
+A breakthrough is not confirmed merely because the team likes the new names. Use evidence from rules, code, tests, and feedback from business practitioners.
 
-### 6.1. So sánh độ phân tán của quy tắc
+### 6.1. Compare Rule Dispersion
 
-Ghi lại mỗi quy tắc đang được triển khai ở đâu. Sau khi refactor, kiểm tra liệu quy tắc có một owner rõ hay vẫn phải lặp ở controller, job và consumer.
+Note where each rule is currently implemented. After refactoring, check whether the rule has one clear owner or is still duplicated across controllers, jobs, and consumers.
 
-### 6.2. Đếm tổ hợp trạng thái không hợp lệ
+### 6.2. Count Invalid State Combinations
 
-Với các boolean loại trừ nhau, mô hình có thể biểu diễn nhiều tổ hợp sai. Một state machine thu hẹp các trạng thái hợp lệ và chuyển tiếp được phép. Tuy nhiên, đừng ép những chiều độc lập vào một enum chỉ để giảm số trạng thái.
+With mutually exclusive booleans, a model can represent many invalid combinations. A state machine narrows down valid states and allowed transitions. However, do not force independent dimensions into one enum just to reduce state count.
 
-### 6.3. Kiểm tra khả năng giải thích tình huống mới
+### 6.3. Check Ability to Explain New Scenarios
 
-Hãy đưa ra tình huống chưa dùng khi thiết kế, ví dụ thanh toán đến đúng thời điểm reservation hết hạn hoặc học viên rời waitlist khi đã được mời. Domain expert và developer có thể dùng mô hình để xác định hành vi không? Nếu cần thêm nhiều ngoại lệ không liên quan, mô hình có thể chưa đủ sâu.
+Present a scenario not used during design, such as payment arriving right as a reservation expires or a student leaving the waitlist after being invited. Can domain experts and developers use the model to determine behavior? If unrelated exceptions must be added, the model may not yet be deep enough.
 
-### 6.4. Đánh giá thay đổi khi policy đổi
+### 6.4. Evaluate Impact When Policies Change
 
-Nếu thời hạn giữ chỗ đổi từ 10 phút sang 15 phút, có thể cập nhật policy hoặc cấu hình tại một nơi không? Nếu quy tắc mới cần thay đổi trạng thái và vòng đời, mô hình có biểu đạt được mà không phá vỡ các use case khác không?
+If hold duration changes from 10 minutes to 15 minutes, can the policy or configuration be updated in one place? If a new rule requires changing states and lifecycles, can the model express it without breaking other use cases?
 
-### 6.5. Đo độ phức tạp chuyển đi đâu
+### 6.5. Track Where Complexity Moves
 
-Một mô hình mới có thể làm aggregate đơn giản hơn nhưng đẩy nhiều logic sang mapper, factory hoặc process manager. Hãy xem tổng thể hệ thống, không chỉ một class. Mục tiêu là làm rõ và kiểm soát độ phức tạp, không che giấu nó ở một lớp khác.
+A new model can simplify an aggregate while pushing lots of logic into mappers, factories, or process managers. Look at the whole system, not just one class. The goal is to clarify and control complexity, not hide it in another layer.
 
-### 6.6. Dùng bảng đánh giá
+### 6.6. Use an Evaluation Table
 
-| Tiêu chí | Trước mô hình mới | Sau mô hình mới |
+| Criterion | Before New Model | After New Model |
 |---|---|---|
-| Quy tắc giữ chỗ | Nhiều nhánh tại nhiều use case | Hành vi và invariant của Reservation |
-| Hết hạn | Job cập nhật nhiều cờ | Chuyển trạng thái theo deadline |
-| Hủy | Caller tự giải phóng chỗ | Use case gọi hành vi release có kiểm soát |
-| Waitlist | Boolean trên Enrollment | Khái niệm và vòng đời riêng |
-| Truy vết | Dựa vào field hiện tại | Có thể ghi event và thời điểm chuyển trạng thái |
-| Test | Setup nhiều tổ hợp cờ | Test các trạng thái và chuyển tiếp có tên |
+| Hold rules | Many branches across many use cases | Reservation behaviors and invariants |
+| Expiration | Job updates multiple flags | State transition by deadline |
+| Cancellation | Caller frees seat manually | Use case invokes controlled release behavior |
+| Waitlist | Boolean on Enrollment | Separate concept and lifecycle |
+| Traceability | Relies on current fields | Can record events and transition timestamps |
+| Tests | Set up many flag combinations | Test named states and transitions |
 
-Không cần đặt một chỉ số số học duy nhất cho “độ sâu”. Bảng so sánh buộc nhóm nêu rõ điều gì đã được đơn giản hóa và điều gì vẫn còn phức tạp.
+No single numeric metric for "depth" is needed. The comparison table forces the team to state clearly what was simplified and what remains complex.
 
-## 7. Vai trò của Domain Expert và Ubiquitous Language
+## 7. Role of Domain Experts and Ubiquitous Language
 
-Developer không thể tự quyết định rằng một abstraction mới là khái niệm nghiệp vụ chỉ vì nó làm code đẹp. Domain expert cần xác nhận từ ngữ, ranh giới và hệ quả của khái niệm.
+Developers cannot unilaterally decide that a new abstraction is a business concept just because it makes code look nice. Domain experts must confirm the wording, boundaries, and consequences of the concept.
 
-Trong buổi khám phá mô hình, hãy:
+During a model discovery session:
 
-- Dùng ví dụ thật và yêu cầu chuyên gia kể lại điều đã xảy ra.
-- Hỏi vì sao một quyết định được đưa ra, ai có quyền và bằng chứng nào được dùng.
-- Tách từ đồng âm hoặc từ đang được dùng không nhất quán.
-- Đề xuất một thuật ngữ rồi yêu cầu chuyên gia dùng nó trong tình huống khác.
-- Kiểm tra xem thuật ngữ mới có làm rõ hay khiến họ phải học một ngôn ngữ kỹ thuật xa lạ.
-- Ghi lại câu hỏi chưa được trả lời thay vì tự điền bằng giả định.
+- Use real examples and ask experts to recount what happened.
+- Ask why a decision was made, who had authority, and what evidence was used.
+- Separate homonyms or terms currently used inconsistently.
+- Propose a term and ask the expert to use it in another scenario.
+- Check whether the new term brings clarity or forces them to learn unfamiliar technical jargon.
+- Record unanswered questions rather than filling them in with assumptions.
 
-Một dấu hiệu tốt là domain expert bắt đầu dùng khái niệm mới để giải thích tình huống mà trước đây họ phải kể một chuỗi thao tác dài. Khi thuật ngữ đi vào cuộc hội thoại tự nhiên, nó có thể đã trở thành một phần của Ubiquitous Language trong context đó.
+A good sign is when domain experts begin using the new concept to explain scenarios that previously took a long sequence of steps to describe. Once a term enters natural conversation, it may have become part of that context's Ubiquitous Language.
 
-### 7.1. Dùng Event Storming hoặc Example Mapping
+### 7.1. Use Event Storming or Example Mapping
 
-Event Storming có thể giúp nhóm nhìn thấy command, domain event, actor, policy và hệ thống liên quan trên dòng thời gian. Example Mapping giúp tách story, rule, example và câu hỏi. Cả hai kỹ thuật hỗ trợ khám phá nhưng không tự tạo ra mô hình sâu; insight vẫn cần được kiểm chứng và chuyển thành model có hành vi.
+Event Storming helps teams see commands, domain events, actors, policies, and related systems along a timeline. Example Mapping separates stories, rules, examples, and questions. Both techniques aid discovery without automatically producing a deep model; insights still must be verified and turned into behavioral models.
 
-### 7.2. Hỏi về điều kiện biên và ngoại lệ
+### 7.2. Ask About Boundary Conditions and Exceptions
 
-Các câu hỏi hữu ích:
+Useful questions:
 
-- Điều gì khiến nghiệp vụ coi một yêu cầu là đã được chấp nhận?
-- Khi nào một lời hứa hoặc quyền lợi bắt đầu có hiệu lực?
-- Điều gì làm cam kết hết hiệu lực?
-- Có thể đảo ngược hành động không? Nếu có, đến thời điểm nào?
-- Hai người cùng yêu cầu một tài nguyên thì ai được ưu tiên?
-- Ai có quyền ngoại lệ và ngoại lệ được ghi nhận ra sao?
-- Nếu hệ thống không biết kết quả của một thao tác, nhân viên sẽ kiểm tra bằng chứng nào?
+- What makes the business consider a request accepted?
+- When does a promise or entitlement take effect?
+- What invalidates a commitment?
+- Can an action be reversed? If so, until when?
+- When two people request one resource, who takes priority?
+- Who has exception authority, and how are exceptions recorded?
+- If the system does not know the outcome of an operation, what evidence do staff check?
 
-Những câu hỏi này thường giúp tìm ra khái niệm như reservation, entitlement, allocation, settlement hoặc approval thay vì chỉ thêm field.
+These questions often uncover concepts like reservation, entitlement, allocation, settlement, or approval instead of merely adding fields.
 
-## 8. Mô hình sâu có thể xuất hiện từ nhiều loại insight
+## 8. Deep Models Can Emerge from Different Kinds of Insights
 
-Không phải mọi breakthrough đều là một Entity mới. Một số dạng insight phổ biến:
+Not every breakthrough is a new Entity. Some common forms of insight include:
 
-### 8.1. Phân biệt hai khái niệm trước đây bị gộp
+### 8.1. Separating Two Previously Conflated Concepts
 
-Ví dụ `OrderPlaced` khác `OrderAccepted`; `PaymentAuthorized` khác `PaymentCaptured`; `Customer` khác `Recipient`. Khi phân biệt, các quy tắc trước đây mơ hồ có thể được gắn với đúng khái niệm.
+For example, `OrderPlaced` differs from `OrderAccepted`; `PaymentAuthorized` differs from `PaymentCaptured`; `Customer` differs from `Recipient`. Once separated, previously ambiguous rules can be attached to the right concept.
 
-### 8.2. Nhận ra vòng đời ẩn
+### 8.2. Recognizing a Hidden Lifecycle
 
-Một trạng thái có thời hạn hoặc chuyển qua nhiều bước có thể cần identity và lifecycle riêng. Reservation, approval, claim và subscription là những ví dụ có thể có vòng đời độc lập.
+A status with a duration or multi-step progression may need its own identity and lifecycle. Reservation, approval, claim, and subscription are examples that may have independent lifecycles.
 
-### 8.3. Nhận ra chính sách hoặc chiến lược
+### 8.3. Recognizing a Policy or Strategy
 
-Một tập điều kiện ra quyết định có thể thực ra là `EligibilityPolicy`, `PricingPolicy` hoặc `AllocationPolicy`. Khi policy có tên, nhóm có thể kiểm thử, version và trao đổi với người có thẩm quyền.
+A set of decision conditions might actually be an `EligibilityPolicy`, `PricingPolicy`, or `AllocationPolicy`. Once named, the team can test, version, and discuss it with authorized stakeholders.
 
-### 8.4. Nhận ra thời gian là một phần của domain
+### 8.4. Recognizing Time as Part of the Domain
 
-`expiresAt`, `effectiveFrom`, `gracePeriod`, `cutoffTime` hoặc `settlementDate` không chỉ là timestamp. Chúng có thể quyết định quyền, nghĩa vụ hoặc trạng thái. Một mô hình thời gian rõ ràng thường loại bỏ nhiều điều kiện “nếu đã quá ngày...” bị rải rác.
+`expiresAt`, `effectiveFrom`, `gracePeriod`, `cutoffTime`, or `settlementDate` are not mere timestamps. They can determine rights, obligations, or states. An explicit time model often eliminates scattered "if past date..." checks.
 
-### 8.5. Nhận ra quan hệ thay vì field
+### 8.5. Recognizing Relationships Instead of Fields
 
-Một `CustomerTier` có thể là kết quả của một quan hệ membership có thời hạn; một `ProductAvailability` có thể phụ thuộc allocation theo kho và thời điểm. Khi quan hệ được mô hình hóa, các field boolean có thể được thay bằng khái niệm có quy tắc.
+A `CustomerTier` might result from a time-bounded membership relationship; `ProductAvailability` might depend on allocation by warehouse and time. Once relationships are modeled, boolean flags can be replaced by rule-bearing concepts.
 
-### 8.6. Nhận ra ranh giới trách nhiệm
+### 8.6. Recognizing Responsibility Boundaries
 
-Một mô hình có thể trở nên sâu hơn khi tách các khái niệm thuộc các Bounded Context khác nhau. Ví dụ Sales sở hữu cam kết bán, Inventory sở hữu reservation hàng, Shipping sở hữu shipment. Không nên gom chúng vào một aggregate chỉ vì chúng xuất hiện trong cùng màn hình.
+A model can become deeper when separating concepts belonging to different Bounded Contexts. For instance, Sales owns sales commitments, Inventory owns stock reservations, and Shipping owns shipments. Do not combine them into one aggregate just because they appear on the same screen.
 
-## 9. Phân biệt breakthrough với over-modeling
+## 9. Distinguishing Breakthroughs from Over-Modeling
 
-Tìm mô hình sâu không có nghĩa tạo abstraction cho mọi chi tiết.
+Seeking a deep model does not mean creating abstractions for every detail.
 
-### 9.1. Dấu hiệu over-modeling
+### 9.1. Signs of Over-Modeling
 
-- Mỗi field được bọc trong một class dù không có ngữ nghĩa hoặc invariant riêng.
-- Interface chỉ có một implementation và không có lý do thay thế hay ranh giới cần bảo vệ.
-- Một khái niệm kỹ thuật được đặt tên như thuật ngữ nghiệp vụ dù domain expert không dùng nó.
-- State machine có nhiều trạng thái nhưng không tương ứng với quyết định hoặc quyền lợi thực tế.
-- Một framework rule engine được đưa vào dù số quy tắc ít và ổn định.
-- Model tổng quát đến mức phải truyền nhiều flag để biểu đạt trường hợp cụ thể.
+- Every field is wrapped in a class despite having no distinct semantics or invariants.
+- An interface has only one implementation and no substitutability need or boundary to protect.
+- A technical concept is named like a business term even though domain experts do not use it.
+- A state machine has many states that do not correspond to real decisions or entitlements.
+- A rule-engine framework is introduced despite few, stable rules.
+- The model is so generic that multiple flags must be passed to express concrete cases.
 
-### 9.2. Không trừu tượng hóa quá sớm
+### 9.2. Do Not Abstract Prematurely
 
-Nếu chỉ có một trường hợp đã biết, hãy ghi nhận giả thuyết và quan sát thêm. Có thể một phép tính đơn giản trong aggregate là đủ. Chỉ tách policy, entity hoặc service khi có ý nghĩa riêng, nhiều biến thể thực tế hoặc ranh giới thay đổi rõ.
+If only one case is known, record the hypothesis and keep observing. A simple calculation inside the aggregate may suffice. Extract a policy, entity, or service only when there is distinct meaning, real variations, or a clear boundary of change.
 
-### 9.3. Không ép mọi quy tắc thành một abstraction
+### 9.3. Do Not Force Every Rule into One Abstraction
 
-Hai quy tắc có vẻ giống nhau về code có thể có ý nghĩa khác nhau. Ví dụ, hủy reservation do người dùng yêu cầu và hết hạn tự động đều giải phóng chỗ, nhưng nguyên nhân, thông báo, audit và quyền khôi phục có thể khác. Có thể dùng chung cơ chế kỹ thuật nhưng giữ event và ngôn ngữ nghiệp vụ riêng.
+Two rules that look similar in code may carry different meanings. For example, user-requested reservation cancellation and automatic expiration both free a seat, yet causes, notifications, audits, and restoration rights may differ. Technical mechanisms can be shared while keeping distinct events and business language.
 
-## 10. Từ insight đến code: giữ model expressive
+## 10. From Insight to Code: Keeping the Model Expressive
 
-Khi insight đã được xác nhận, hãy chuyển nó thành API domain dễ đọc.
+Once an insight is confirmed, translate it into a readable domain API.
 
-### 10.1. Dùng method diễn đạt hành vi
+### 10.1. Use Methods That Express Behavior
 
-Thay vì:
+Instead of:
 
 ```java
 reservation.setStatus("CONFIRMED");
@@ -520,31 +520,31 @@ reservation.setConfirmedAt(now);
 reservation.setExpired(false);
 ```
 
-hãy dùng:
+use:
 
 ```java
 reservation.confirm(now);
 ```
 
-Method có thể kiểm tra trạng thái hiện tại, thời hạn và điều kiện xác nhận. Caller diễn đạt ý định, không tự cấu hình các field.
+The method can check current state, expiration, and confirmation preconditions. Callers express intent rather than configuring fields manually.
 
-### 10.2. Dùng Value Object cho quy tắc giá trị
+### 10.2. Use Value Objects for Value Rules
 
-Ví dụ `HoldDuration`, `ReservationId`, `CourseOfferingId` hoặc `SeatNumber` có thể mang validation và semantics riêng. Không để số nguyên hoặc chuỗi tự do xuất hiện khắp nơi nếu chúng đại diện cho khái niệm có quy tắc.
+For example, `HoldDuration`, `ReservationId`, `CourseOfferingId`, or `SeatNumber` can carry their own validation and semantics. Do not let raw integers or free-form strings appear everywhere when they represent rule-bearing concepts.
 
-### 10.3. Dùng Domain Event để ghi nhận sự kiện có ý nghĩa
+### 10.3. Use Domain Events to Record Meaningful Occurrences
 
-Các event như `SeatReserved`, `ReservationConfirmed`, `ReservationExpired` và `ReservationReleased` có thể giúp audit và tích hợp. Tuy nhiên, Domain Event không thay thế aggregate hoặc invariant. Event được ghi nhận sau khi domain chấp nhận hành động và cần được publish theo cơ chế transaction phù hợp.
+Events like `SeatReserved`, `ReservationConfirmed`, `ReservationExpired`, and `ReservationReleased` help auditing and integration. However, Domain Events do not replace aggregates or invariants. Events are recorded after the domain accepts an action and must be published using appropriate transaction mechanisms.
 
-### 10.4. Giữ Application Service ở vai trò điều phối
+### 10.4. Keep Application Services in an Orchestration Role
 
-Application service tải aggregate, lấy dữ liệu cần thiết, gọi policy/domain behavior, lưu thay đổi và điều phối side effect. Nó không nên chứa toàn bộ quy tắc về reservation hoặc tự sửa các field nội bộ.
+The application service loads aggregates, gathers required data, invokes policies/domain behaviors, persists changes, and coordinates side effects. It should not hold all reservation rules or mutate internal fields directly.
 
-## 11. Kiểm chứng mô hình qua test
+## 11. Verifying the Model Through Tests
 
-Test là cách biến insight thành các ví dụ có thể thực thi. Test tốt nên dùng ngôn ngữ nghiệp vụ và tập trung vào hành vi.
+Tests turn insights into executable examples. Good tests should use the business language and focus on behavior.
 
-Ví dụ:
+For example:
 
 ```java
 class SeatReservationTest {
@@ -573,74 +573,74 @@ class SeatReservationTest {
 }
 ```
 
-Các helper trong ví dụ cần được định nghĩa theo dự án. Test còn cần bao phủ:
+Helpers in the example should be defined per project. Tests must also cover:
 
-- Xác nhận trước thời hạn thành công.
-- Xác nhận đúng thời điểm hết hạn theo quy tắc boundary đã thống nhất.
-- Hủy reservation đang giữ chỗ.
-- Hết hạn và giải phóng chỗ đúng một lần.
-- Reservation đã xác nhận không bị xử lý như reservation tạm.
-- Waitlist invitation có thời hạn riêng.
-- Hai yêu cầu đồng thời không vượt sức chứa.
-- Replay command hoặc job không tạo side effect trùng.
+- Successful confirmation before deadline.
+- Confirmation exactly at expiration according to agreed boundary rules.
+- Cancelling a held reservation.
+- Expiring and releasing the seat exactly once.
+- Confirmed reservations not being treated like temporary holds.
+- Waitlist invitations having their own deadline.
+- Two concurrent requests not exceeding capacity.
+- Replaying commands or jobs not producing duplicate side effects.
 
-### 11.1. Test theo ví dụ nghiệp vụ
+### 11.1. Testing by Business Examples
 
-Thay vì đặt tên test `testStatusUpdate2`, hãy dùng tên như `reservationExpiresWhenConfirmationDeadlineIsReached`. Tên test cho biết quy tắc và giúp domain expert tham gia review.
+Instead of naming a test `testStatusUpdate2`, use a name such as `reservationExpiresWhenConfirmationDeadlineIsReached`. The test name states the rule and lets domain experts participate in review.
 
-### 11.2. Test invariant ở đúng cấp
+### 11.2. Testing Invariants at the Right Level
 
-Unit test aggregate kiểm tra logic nội tại. Integration test với database kiểm tra locking, unique constraint và atomic allocation. Test application service kiểm tra thứ tự điều phối. Không dùng unit test để tuyên bố đã giải quyết concurrency nếu chưa kiểm tra persistence boundary.
+Aggregate unit tests check internal logic. Database integration tests check locking, unique constraints, and atomic allocation. Application service tests check orchestration order. Do not rely on unit tests to claim concurrency is solved without testing the persistence boundary.
 
-## 12. Những câu hỏi giúp nhận diện insight
+## 12. Questions That Help Spot Insights
 
-Trong workshop hoặc buổi modeling, có thể dùng các câu hỏi sau:
+During workshops or modeling sessions, these questions can help:
 
-- Có từ nào đang được dùng để chỉ nhiều sự kiện khác nhau không?
-- Có quy tắc nào mà mọi người phải nhớ nhưng không có object hoặc policy nào sở hữu không?
-- Có trạng thái nào chỉ hợp lệ trong một khoảng thời gian không?
-- Có cam kết hoặc quyền lợi nào được tạo ra, chuyển giao, hết hạn hoặc thu hồi không?
-- Có field nào thực chất là một khái niệm có identity hoặc lifecycle riêng không?
-- Có quan hệ nào đang bị biểu diễn bằng nhiều foreign key hoặc boolean mà chưa được gọi tên không?
-- Vì sao ngoại lệ này xảy ra? Nó có phải một trường hợp của cùng một quy tắc sâu hơn không?
-- Khi một quyết định bị thay đổi, ai có quyền và lịch sử cần giữ lại điều gì?
-- Nếu thêm một loại actor hoặc một kênh giao tiếp mới, quy tắc nào sẽ bị lặp?
-- Mô hình hiện tại có giúp dự đoán kết quả cho một tình huống mới không?
-- Domain expert có thể dùng thuật ngữ mới mà không cần dịch sang ngôn ngữ kỹ thuật không?
-- Mô hình mới làm giảm số trường hợp đặc biệt hay chỉ chuyển chúng sang class khác?
+- Is any word being used to refer to multiple distinct events?
+- Is there a rule everyone must remember that no object or policy owns?
+- Is any state valid only within a certain time window?
+- Is any commitment or entitlement created, transferred, expired, or revoked?
+- Is any field actually a concept with its own identity or lifecycle?
+- Is any relationship being represented by multiple foreign keys or booleans without a name?
+- Why does this exception occur? Is it a case of the same deeper rule?
+- When a decision changes, who has authority and what history must be kept?
+- If a new actor type or communication channel is added, which rules would be duplicated?
+- Does the current model help predict outcomes for a new scenario?
+- Can domain experts use the new terms without translating into technical language?
+- Does the new model reduce special cases or merely move them to another class?
 
-## 13. Checklist đánh giá một breakthrough model
+## 13. Checklist for Evaluating a Breakthrough Model
 
-Trước khi chấp nhận mô hình mới, hãy kiểm tra:
+Before accepting a new model, check:
 
-- Có insight nghiệp vụ cụ thể đứng sau mô hình không?
-- Domain expert đã xác nhận thuật ngữ và semantics chưa?
-- Mô hình mới giải thích được nhiều quy tắc hoặc tình huống hơn mô hình cũ không?
-- Những khái niệm trước đây bị gộp có được phân biệt đúng không?
-- Identity, lifecycle, thời hạn và quyền sở hữu đã rõ chưa?
-- Invariant có được bảo vệ ở đúng aggregate/value object hoặc consistency boundary không?
-- Các use case có thể diễn đạt bằng hành vi có tên không?
-- Số boolean và tổ hợp trạng thái không hợp lệ có giảm không?
-- Quy tắc có thôi bị lặp ở controller, job và message consumer không?
-- Trường hợp mới hoặc ngoại lệ có thể được giải thích bằng mô hình không?
-- Mô hình có làm giảm độ phức tạp tổng thể thay vì chuyển nó sang nơi khác không?
-- Có test thể hiện các ví dụ nghiệp vụ và các điều kiện biên không?
-- Mô hình có đủ đơn giản để người mới hiểu và đủ linh hoạt cho thay đổi đã biết không?
-- Có bằng chứng nào cho thấy abstraction đang bị tạo quá sớm hoặc quá rộng không?
+- Is there a concrete business insight behind the model?
+- Have domain experts confirmed the terms and semantics?
+- Does the new model explain more rules or scenarios than the old one?
+- Have previously conflated concepts been properly separated?
+- Are identity, lifecycle, deadlines, and ownership clear?
+- Are invariants protected at the right aggregate/value object or consistency boundary?
+- Can use cases be expressed via named behaviors?
+- Have booleans and invalid state combinations been reduced?
+- Have rules stopped being duplicated across controllers, jobs, and message consumers?
+- Can new cases or exceptions be explained by the model?
+- Does the model reduce overall complexity rather than shifting it elsewhere?
+- Are there tests expressing business examples and boundary conditions?
+- Is the model simple enough for newcomers to grasp and flexible enough for known changes?
+- Is there any evidence of abstractions being created prematurely or too broadly?
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Deep Model khác một mô hình có nhiều class và abstraction ở điểm nào?
-2. Vì sao một bước đột phá trong mô hình là thay đổi về hiểu biết nghiệp vụ chứ không chỉ là refactor?
-3. Những dấu hiệu nào cho thấy quy tắc đang bị phân tán vì mô hình còn nông?
-4. Vì sao nhiều boolean có thể biểu diễn các tổ hợp trạng thái không hợp lệ?
-5. Làm thế nào nhận ra một field thực chất là một khái niệm có identity hoặc vòng đời riêng?
-6. Trong ví dụ đăng ký khóa học, insight nào dẫn đến việc mô hình hóa `SeatReservation`?
-7. Vì sao `WaitlistInvitation` không nên bị gộp với `SeatReservation`?
-8. Làm thế nào xác nhận mô hình mới thực sự đơn giản hóa thay vì chuyển độ phức tạp sang nơi khác?
-9. Vai trò của domain expert và Ubiquitous Language trong việc xác nhận breakthrough là gì?
-10. Phân biệt breakthrough model với over-modeling bằng những tiêu chí nào?
+1. How does a Deep Model differ from a model with many classes and abstractions?
+2. Why is a model breakthrough a shift in business understanding rather than just a refactor?
+3. What signs indicate that rules are scattered because a model is still shallow?
+4. Why can multiple booleans represent invalid state combinations?
+5. How do you recognize when a field is actually a concept with its own identity or lifecycle?
+6. In the course registration example, what insight led to modeling `SeatReservation`?
+7. Why should `WaitlistInvitation` not be merged with `SeatReservation`?
+8. How do you confirm a new model genuinely simplifies rather than moving complexity elsewhere?
+9. What is the role of domain experts and Ubiquitous Language in confirming a breakthrough?
+10. What criteria distinguish a breakthrough model from over-modeling?
 
-## Kết luận
+## Conclusion
 
-Một bước đột phá trong mô hình xuất hiện khi nhóm nhìn ra cấu trúc nghiệp vụ sâu hơn và dùng nó để giải thích nhiều quy tắc vốn rời rạc. Dấu hiệu quan trọng là khái niệm mới có tên đúng, có identity hoặc lifecycle khi cần, bảo vệ invariant rõ ràng và giúp các tình huống bình thường lẫn ngoại lệ trở nên dễ diễn đạt. Để tìm ra mô hình như vậy, hãy bắt đầu từ tình huống thật, trao đổi với domain expert, phân biệt các khái niệm đang bị gộp, thử mô hình trên trường hợp biên và so sánh với cách cũ. Mô hình sâu không phải mô hình phức tạp hơn; nó là mô hình giúp hiểu và kiểm soát nghiệp vụ tốt hơn, đồng thời làm cho nhiều quy tắc trở nên tự nhiên thay vì phải ghi nhớ riêng lẻ.
+A model breakthrough occurs when a team sees a deeper business structure and uses it to explain previously disconnected rules. Key signs are a properly named new concept, identity or lifecycle where needed, clearly protected invariants, and both normal and exception scenarios becoming easy to express. To find such a model, start from real scenarios, talk with domain experts, separate conflated concepts, test models on boundary cases, and compare against the old approach. A deep model is not a more complex model; it is one that helps understand and control the business better while making rules natural rather than things to memorize individually.

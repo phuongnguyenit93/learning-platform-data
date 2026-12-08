@@ -1,23 +1,23 @@
-# Kiểm toán sự kiện thanh toán (Payment event audit)
+# Payment event audit
 
-Trong chương **Payment Rules**, kiểm toán sự kiện thanh toán là khả năng giải thích một cách có căn cứ: ai đã yêu cầu một hành động, hệ thống đã kiểm tra quy tắc nào, bằng chứng nào được chấp nhận, tiền được ghi nhận cho nghĩa vụ nào và tác động nghiệp vụ nào đã xảy ra. Chỉ có dòng log “payment success” không đủ để điều tra việc nhận vơ giao dịch, bỏ qua phê duyệt, hoàn tiền trùng hoặc phát hàng dù chưa thu đủ tiền.
+In the **Payment Rules** chapter, payment event audit is the ability to explain on solid evidence: who requested an action, which rules the system checked, which evidence was accepted, which obligation the funds were recorded against, and which business effects occurred. A bare `"payment success"` log line is not enough to investigate transaction hijacking, bypassed approvals, duplicate refunds, or shipping goods without collecting sufficient funds.
 
-Bài học sử dụng một hệ thống thanh toán giả định để thiết kế audit gắn với business invariants, state machine, quyền theo đối tượng, transaction và idempotency. Thuật ngữ provider chỉ nhà cung cấp xử lý thanh toán nói chung; tên trạng thái và cấu trúc event trong bài là mô hình minh họa, không phải hợp đồng API của một nhà cung cấp cụ thể.
+This lesson uses a hypothetical payment system to design audits tied to business invariants, state machines, object-level authorization, transactions, and idempotency. The term provider refers to a payment service provider in general; state names and event structures in this lesson are illustrative models, not the API contract of any specific provider.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt log vận hành, webhook receipt, audit event, payment ledger và dữ liệu đối soát.
-- Thiết kế bản ghi audit có nguồn gốc, quan hệ nhân quả, phiên bản dữ liệu và quyết định nghiệp vụ rõ ràng.
-- Gắn audit với transaction để không có thay đổi tài chính đã commit nhưng thiếu dấu vết bắt buộc.
-- Xử lý sự kiện lặp, đến muộn, mâu thuẫn hoặc chưa ánh xạ mà không cộng tiền hay hoàn tiền nhiều lần.
-- Bảo vệ audit trước sửa đổi trái phép, đọc chéo tenant và rò rỉ dữ liệu nhạy cảm.
-- Kiểm thử khả năng truy vết một chuỗi thanh toán trong điều kiện có race, timeout và tiến trình chết giữa các bước.
+- Distinguish operational logs, webhook receipts, audit events, payment ledgers, and reconciliation data.
+- Design audit records with explicit provenance, causality, data versions, and business decisions.
+- Couple audits with transactions so no committed financial change lacks mandatory trails.
+- Handle duplicate, late, conflicting, or unmapped events without double-crediting or double-refunding.
+- Protect audits against unauthorized modification, cross-tenant reading, and sensitive data leaks.
+- Test traceability across a payment sequence under races, timeouts, and mid-step process crashes.
 
-## 2. Audit phải trả lời câu hỏi nghiệp vụ
+## 2. Audits must answer business questions
 
-Giả sử khách hàng phản ánh rằng tài khoản đã bị trừ tiền hai lần nhưng đơn vẫn hiển thị chưa thanh toán. Một nhân viên nhìn thấy:
+Suppose a customer reports being debited twice while their order still shows unpaid. A support agent sees:
 
 ```text
 10:00:01 payment requested
@@ -25,82 +25,82 @@ Giả sử khách hàng phản ánh rằng tài khoản đã bị trừ tiền h
 10:00:05 payment success
 ```
 
-Những dòng này chưa cho biết:
+These lines fail to show:
 
-- Có một hay hai ý định thu tiền?
-- “Failed” là provider từ chối hay chỉ là HTTP timeout?
-- “Success” là client báo thành công, authorization được chấp nhận hay capture thực tế?
-- Các sự kiện có cùng tài khoản nhận tiền, currency và phiên bản giá không?
-- Webhook lặp có làm cộng tiền hai lần không?
-- Đơn nào thực sự được phân bổ khoản thu?
-- Nhân viên nào đã can thiệp và dựa trên phê duyệt nào?
+- Were there one or two collection intents?
+- Was "failed" a provider decline or merely an HTTP timeout?
+- Was "success" a client-reported success, an approved authorization, or an actual capture?
+- Did the events share the same receiving account, currency, and pricing version?
+- Did a repeated webhook credit funds twice?
+- Which order was the collection actually allocated to?
+- Which staff member intervened and based on which approval?
 
-Audit cần giữ đủ bằng chứng để dựng lại những quan hệ đó. Nó cũng giúp phát hiện đường thực thi bỏ qua policy: ví dụ có capture nhưng không có lệnh được chấp nhận, có refund nhưng thiếu phê duyệt bắt buộc, hoặc order được mở khóa bởi giao dịch thuộc tenant khác.
+Audits must retain enough evidence to reconstruct those relationships. They also help detect policy-bypassing execution paths: such as a capture without an accepted command, a refund missing required approval, or an order unlocked by a transaction from another tenant.
 
-Audit không thay thế authorization và kiểm tra invariant. Ghi lại một hành động sai không làm hành động đó trở thành hợp lệ.
+Audits do not replace authorization and invariant checks. Logging an improper action does not make that action valid.
 
-## 3. Phân biệt các loại bản ghi liên quan
+## 3. Distinguish related record types
 
-| Loại dữ liệu | Mục đích chính | Không nên dùng thay cho |
+| Data type | Primary purpose | Should NOT be used in place of |
 |---|---|---|
-| Log vận hành | Chẩn đoán lỗi, độ trễ, retry và tình trạng dịch vụ | Bằng chứng duy nhất về tiền đã được ghi nhận |
-| Webhook receipt | Ghi nhận một lần nhận thông điệp và kết quả tiếp nhận | Quyết định rằng order đã được thanh toán |
-| Inbox nghiệp vụ | Theo dõi một source event đã được nhận, chờ xử lý hoặc xử lý xong | Ledger giao dịch thực tế |
-| Audit event | Giải thích hành động, quyền, policy, quyết định và chuyển trạng thái | Bản thân khoản tiền hoặc quyền thực hiện thao tác |
-| Payment ledger | Ghi nhận giao dịch và phân bổ tiền theo mô hình tài chính | Toàn bộ lịch sử xác thực và phê duyệt |
-| Dữ liệu đối soát | So sánh trạng thái nội bộ với nguồn bên ngoài phù hợp | Cơ chế cập nhật order không qua policy |
+| Operational logs | Diagnosing errors, latency, retries, and service health | Sole proof that funds were recorded |
+| Webhook receipt | Recording a message delivery and reception outcome | Deciding that an order has been paid |
+| Business inbox | Tracking a received source event as pending or processed | Actual transaction ledger |
+| Audit event | Explaining actions, permissions, policies, decisions, and state transitions | The money itself or permission to act |
+| Payment ledger | Recording transactions and fund allocations per financial model | Full authentication and approval history |
+| Reconciliation data | Comparing internal state with an appropriate external source | Bypassing policy to update orders |
 
-Một capture có thể được mô tả bởi nhiều webhook và nhiều audit event, nhưng vẫn chỉ là một khoản thu trong ledger. Đếm số dòng audit có từ “success” để tính doanh thu có thể cộng trùng tiền.
+A single capture can be described by multiple webhooks and multiple audit events, yet remain a single collection in the ledger. Counting audit lines containing "success" to compute revenue can double-count money.
 
-Tương tự, `webhook received` chỉ có nghĩa hệ thống đã tiếp nhận thông điệp theo một mức bền vững xác định. Nó không đồng nghĩa `webhook verified`, `capture applied` hoặc `order released`.
+Similarly, `webhook received` only means the system accepted the message at a defined durability level. It does not mean `webhook verified`, `capture applied`, or `order released`.
 
-### 3.1. Tách trạng thái xử lý khỏi lịch sử bất biến
+### 3.1. Separate processing state from immutable history
 
-Inbox có thể có trạng thái thay đổi như `RECEIVED`, `PROCESSING`, `APPLIED`, `REVIEW_REQUIRED`. Đây là projection phục vụ xử lý công việc.
+An inbox can have mutable states such as `RECEIVED`, `PROCESSING`, `APPLIED`, `REVIEW_REQUIRED`. These are projections serving job execution.
 
-Audit giữ các sự kiện đã xảy ra, chẳng hạn `PROVIDER_EVENT_VERIFIED`, `PAYMENT_BINDING_MISMATCH_DETECTED`, `CAPTURE_APPLIED`. Không sửa một audit event cũ từ “chưa xác minh” thành “đã xác minh” rồi làm mất dấu giai đoạn trước.
+Audits hold events that occurred, such as `PROVIDER_EVENT_VERIFIED`, `PAYMENT_BINDING_MISMATCH_DETECTED`, `CAPTURE_APPLIED`. Never mutate an old audit event from "unverified" to "verified" and erase trace of the prior stage.
 
-Sự kiện mới có thể tham chiếu sự kiện cũ để bổ sung hoặc đính chính. Điều này không bắt buộc mọi bảng của hệ thống đều là append-only; cần xác định rõ bảng nào là lịch sử, bảng nào là trạng thái xử lý hiện tại.
+New events can reference old events to supplement or amend them. This does not force every table in the system to be append-only; clearly define which tables hold history and which hold current processing state.
 
-## 4. Chốt các invariant cần được kiểm toán
+## 4. Lock in the invariants requiring auditability
 
-Trước khi chọn công cụ log, hãy xác định điều phải giữ đúng:
+Before picking logging tools, define what must remain true:
 
-| Invariant | Audit cần giúp chứng minh điều gì? |
+| Invariant | What the audit must help prove |
 |---|---|
-| Hành động payment ở đúng tenant và đối tượng được phép | Actor, scope, quyền hành động và đối tượng đích |
-| Amount, currency và tài khoản nhận do server xác định | Pricing snapshot, merchant route và binding provider |
-| Mỗi capture thực tế được ghi nhận một lần | Tham chiếu giao dịch tài chính và ledger entry |
-| Refund không vượt ngân sách theo policy | Nghĩa vụ hoàn, khoản giữ ngân sách, phê duyệt và kết quả provider |
-| Thao tác chưa rõ kết quả không bị coi là thất bại chắc chắn | Operation ID, timeout, trạng thái chờ và lần đối soát tiếp theo |
-| Chỉ chuyển trạng thái hợp lệ mới mở khóa fulfillment | Trạng thái trước/sau, version và căn cứ đáp ứng nghĩa vụ |
-| Không có tác động trùng do retry hoặc phát lại event | Idempotency scope, source event và định danh tác động nghiệp vụ |
-| Ngoại lệ thủ công không bỏ qua quy tắc bắt buộc | Người yêu cầu, người duyệt, phạm vi duyệt và kiểm tra khi thực thi |
+| Payment actions occur in the right tenant and authorized object | Actor, scope, action permissions, and target object |
+| Amount, currency, and receiving account are server-determined | Pricing snapshot, merchant route, and provider binding |
+| Each actual capture is recorded once | Financial transaction reference and ledger entry |
+| Refunds do not exceed policy budget | Refund obligation, budget reservations, approval, and provider outcome |
+| Unknown-outcome operations are not treated as definite failures | Operation ID, timeout, pending state, and subsequent reconciliation |
+| Only valid state transitions unlock fulfillment | Before/after state, version, and obligation-satisfaction basis |
+| No duplicate effects from retries or event replays | Idempotency scope, source event, and business-effect identifier |
+| Manual exceptions do not bypass mandatory rules | Requester, approver, approval scope, and execution-time checks |
 
-Ví dụ, audit chỉ ghi `actorRole = ADMIN` không chứng minh refund hợp lệ. Cần biết actor có quyền gì trên payment cụ thể, số tiền nào được duyệt và nghĩa vụ đó còn bao nhiêu ngân sách.
+For example, an audit recording only `actorRole = ADMIN` does not prove a refund was valid. You need to know what permissions the actor held on the specific payment, what amount was approved, and how much budget remained on that obligation.
 
-## 5. Mô hình audit event đủ để truy vết
+## 5. An audit event model sufficient for traceability
 
-### 5.1. Các nhóm trường quan trọng
+### 5.1. Key field groups
 
-| Nhóm | Trường minh họa | Nguồn đáng tin cậy |
+| Group | Illustrative fields | Trusted source |
 |---|---|---|
-| Danh tính bản ghi | `auditEventId`, `schemaVersion`, `eventType` | Server tạo |
-| Phạm vi | `tenantId`, `orderId`, `paymentObligationId`, `paymentAttemptId` | Mapping nội bộ đã kiểm tra |
-| Chủ thể | `actorId`, `actorType`, `serviceIdentity`, `delegatedGrantId` | Security context hoặc danh tính tích hợp đã xác thực |
-| Ý định | `commandId`, `operationId`, `reasonCode` | Lệnh nghiệp vụ đã tiếp nhận |
-| Quyết định | `decision`, `policyVersion`, `failureCode`, `approvalId` | Kết quả đánh giá ở server |
-| Tài chính | `amount`, `currency`, `ledgerEntryId`, `financialTransactionId` | Snapshot giá, ledger và bằng chứng đã đối chiếu |
-| Provider | `provider`, `environment`, `merchantAccountId`, `providerIntentId` | Cấu hình và binding đáng tin cậy |
-| Trạng thái | `stateBefore`, `stateAfter`, `versionBefore`, `versionAfter` | Dữ liệu thực tế dưới cơ chế đồng bộ |
-| Quan hệ | `correlationId`, `causationId`, `sourceEventId`, `evidenceRef` | Liên kết được quản lý ở server |
-| Thời gian | `occurredAt`, `receivedAt`, `recordedAt`, `appliedAt` | Ghi rõ nguồn và ngữ nghĩa từng thời điểm |
+| Record identity | `auditEventId`, `schemaVersion`, `eventType` | Server-generated |
+| Scope | `tenantId`, `orderId`, `paymentObligationId`, `paymentAttemptId` | Verified internal mapping |
+| Principal | `actorId`, `actorType`, `serviceIdentity`, `delegatedGrantId` | Authenticated security context or integration identity |
+| Intent | `commandId`, `operationId`, `reasonCode` | Accepted business command |
+| Decision | `decision`, `policyVersion`, `failureCode`, `approvalId` | Server evaluation outcome |
+| Financial | `amount`, `currency`, `ledgerEntryId`, `financialTransactionId` | Pricing snapshot, ledger, and cross-checked evidence |
+| Provider | `provider`, `environment`, `merchantAccountId`, `providerIntentId` | Trusted configuration and binding |
+| State | `stateBefore`, `stateAfter`, `versionBefore`, `versionAfter` | Actual data under concurrency control |
+| Relationships | `correlationId`, `causationId`, `sourceEventId`, `evidenceRef` | Server-managed links |
+| Timing | `occurredAt`, `receivedAt`, `recordedAt`, `appliedAt` | Record source and semantics of each timestamp |
 
-Không phải event nào cũng có mọi trường. Một lần từ chối request trước khi tìm được order không thể có `stateBefore` đáng tin cậy. Một webhook chưa ánh xạ không được tự gán tenant từ metadata để làm đủ schema.
+Not every event has every field. A request rejected before finding an order cannot have a reliable `stateBefore`. An unmapped webhook must not assign itself a tenant from metadata just to satisfy a schema.
 
-Nên có schema theo loại event, hoặc quy định trường bắt buộc theo nhóm. Tránh một bảng JSON không có quy tắc khiến mỗi thành phần ghi cùng tên trường với một nghĩa khác nhau.
+Use per-event-type schemas or required field groups. Avoid an unstructured JSON blob where different components reuse the same field names with different meanings.
 
-### 5.2. Ví dụ một event ghi nhận capture
+### 5.2. Example event recording a capture
 
 ```json
 {
@@ -134,40 +134,40 @@ Nên có schema theo loại event, hoặc quy định trường bắt buộc the
 }
 ```
 
-Số tiền trong ví dụ dùng biểu diễn đã được tích hợp quy định. Không giả định mọi currency hoặc mọi API đều dùng cùng đơn vị.
+The amount in the example uses the representation defined by the integration. Do not assume all currencies or all APIs use the same unit.
 
-Event này khẳng định capture đã được áp dụng vào ledger, không chỉ nhận được một payload có chữ “captured”. Các version là version thực tế của payment aggregate tương ứng; nếu cần ghi thay đổi order, ghi rõ aggregate hoặc thêm event liên quan thay vì dùng một cặp version mơ hồ cho nhiều đối tượng.
+This event asserts the capture was applied to the ledger, not merely that a payload containing the word "captured" arrived. Versions are the actual versions of the corresponding payment aggregate; if order changes must be recorded, name the aggregate explicitly or emit a linked event instead of using one ambiguous version pair for multiple objects.
 
-### 5.3. Phân biệt actor thực thi với người khởi tạo
+### 5.3. Distinguish the executing actor from the initiator
 
-Khách hàng có thể khởi tạo thanh toán, worker gửi capture và provider xác nhận kết quả. Ba bước có ba chủ thể khác nhau.
+The customer may initiate payment, a worker sends the capture, and the provider confirms the result. Three steps have three different principals.
 
-Đừng ghi actor của webhook là khách hàng chỉ vì payment attempt có `customerId`. Giữ `initiatingActorId` trong lệnh ban đầu, rồi liên kết event provider qua `operationId` hoặc `causationId`.
+Never record the webhook's actor as the customer just because the payment attempt has a `customerId`. Keep `initiatingActorId` in the initial command, then link provider events via `operationId` or `causationId`.
 
-Với thao tác thay mặt, cần biết người đang hành động, người hoặc tổ chức được đại diện và grant đã dùng. Một chuỗi actor đầy đủ giúp phát hiện việc nhân viên sử dụng quyền hỗ trợ để thực hiện hành động ngoài phạm vi.
+For delegated actions, know who is acting, who or which organization is represented, and which grant was used. A complete actor chain helps detect support staff using privileges out of scope.
 
-## 6. Định danh và quan hệ nhân quả
+## 6. Identifiers and causal relationships
 
-### 6.1. Không dùng một ID cho mọi mục đích
+### 6.1. Do not use one ID for every purpose
 
-| Định danh | Phạm vi |
+| Identifier | Scope |
 |---|---|
-| `requestId` | Một lần HTTP request hoặc một lần thực thi |
-| `idempotencyKey` | Một ý định API trong scope đã định nghĩa |
-| `operationId` | Một tác động nghiệp vụ ổn định, ví dụ capture hoặc refund |
-| `providerEventId` | Một event do provider định danh |
-| `financialTransactionId` | Một khoản thu hoặc hoàn thực tế theo hợp đồng tích hợp |
-| `auditEventId` | Một sự kiện audit được ghi tại hệ thống |
-| `correlationId` | Liên kết các bước trong cùng luồng theo dõi |
-| `causationId` | Sự kiện hoặc lệnh trực tiếp dẫn tới bản ghi hiện tại |
+| `requestId` | A single HTTP request or execution |
+| `idempotencyKey` | One API intent within a defined scope |
+| `operationId` | One stable business effect, e.g., capture or refund |
+| `providerEventId` | One event identified by the provider |
+| `financialTransactionId` | One actual collection or refund per integration contract |
+| `auditEventId` | One audit event recorded in the system |
+| `correlationId` | Links steps within the same tracking flow |
+| `causationId` | The immediate event or command leading to the current record |
 
-Một retry có `requestId` mới nhưng giữ `operationId` cũ. Hai event provider khác ID có thể cùng nói về một capture. Một capture có thể dẫn tới event ghi tiền, event đáp ứng nghĩa vụ và event phát lệnh fulfillment.
+A retry gets a new `requestId` while keeping the old `operationId`. Two provider events with different IDs can refer to the same capture. One capture can lead to a funds-recorded event, an obligation-satisfied event, and a fulfillment-dispatch event.
 
-Nếu client gửi correlation ID, hãy kiểm tra kích thước và định dạng hoặc ánh xạ sang ID nội bộ. Giá trị đó hỗ trợ theo dõi, không cấp quyền và không cho phép truy vấn xuyên tenant.
+If the client supplies a correlation ID, validate its size and format or map it to an internal ID. That value aids tracing; it does not grant permissions or allow cross-tenant queries.
 
-### 6.2. Phạm vi provider phải đủ rõ
+### 6.2. Provider scopes must be sufficiently explicit
 
-Khóa dedup điển hình có thể là:
+Typical deduplication keys might be:
 
 ```text
 Source event:
@@ -180,98 +180,98 @@ API intent:
   (tenantId, actorId, operation, idempotencyKey)
 ```
 
-Cần điều chỉnh khóa theo tính duy nhất mà tích hợp thực sự cung cấp. Nếu nhiều loại object dùng chung một không gian lưu trữ nhưng ID không bảo đảm duy nhất giữa các loại, cần thêm loại object.
+Adjust keys to match the uniqueness guarantees the integration actually provides. If multiple object types share one storage space without cross-type ID uniqueness, include the object type.
 
-Đừng chỉ dedup theo `orderId`: một đơn có thể có nhiều giao dịch hợp lệ. Cũng đừng chỉ dedup khoản thu theo event ID: một giao dịch có thể xuất hiện trong nhiều event.
+Do not deduplicate solely by `orderId`: one order can have multiple valid transactions. Also do not deduplicate collections solely by event ID: one transaction can appear across multiple events.
 
-### 6.3. Nhiều lần nhận không đồng nghĩa nhiều tác động
+### 6.3. Multiple deliveries do not mean multiple effects
 
-Audit có thể ghi rằng một event được nhận ba lần, hai lần là duplicate và một lần được áp dụng. Chỉ một ledger entry được tạo cho capture thực tế.
+An audit can record that an event was received three times—twice as a duplicate and once applied. Only one ledger entry is created for the actual capture.
 
-Nếu hai thông điệp cùng scope và event ID nhưng khác nội dung đáng kể, không ghi đè payload cũ. Giữ bằng chứng về khác biệt và chuyển kiểm tra theo chính sách tích hợp. Một digest khác có thể cần được phân tích theo hợp đồng provider; bản thân sự khác biệt chưa đủ để kết luận nguyên nhân là tấn công.
+If two messages share the same scope and event ID yet differ materially in content, never overwrite the old payload. Preserve evidence of the discrepancy and route for inspection per integration policy. A differing digest may require analysis under the provider contract; the difference alone is not enough to conclude the cause is an attack.
 
-## 7. Audit xuyên suốt vòng đời thanh toán
+## 7. Auditing across the payment lifecycle
 
-### 7.1. Các điểm ghi quan trọng
+### 7.1. Key recording points
 
-| Giai đoạn | Event minh họa | Điều cần ghi rõ |
+| Stage | Illustrative event | What must be explicitly recorded |
 |---|---|---|
-| Tiếp nhận lệnh | `PAYMENT_COMMAND_ACCEPTED` | Actor, scope, obligation, pricing snapshot, policy |
-| Từ chối lệnh | `PAYMENT_COMMAND_DENIED` | Lý do và hành động bị từ chối, không giả có thay đổi tiền |
-| Ghi ý định ra ngoài | `PROVIDER_OPERATION_SCHEDULED` | Operation ID, amount, currency, merchant và outbox reference |
-| Gọi provider chưa rõ kết quả | `PROVIDER_RESULT_UNKNOWN` | Timeout không phải thất bại tài chính chắc chắn |
-| Nhận thông điệp | `PROVIDER_RECEIPT_RECORDED` | Thời điểm nhận, phạm vi nguồn, evidence reference |
-| Xác thực bằng chứng | `PROVIDER_EVIDENCE_VERIFIED` | Cơ chế xác minh và phạm vi tài khoản/môi trường phù hợp |
-| Không khớp binding | `PAYMENT_BINDING_MISMATCH_DETECTED` | Trường không khớp và disposition, không phân bổ tiền tùy ý |
-| Ghi nhận khoản thu | `CAPTURE_APPLIED` | Ledger entry, transaction ID, state/version thực tế |
-| Cho phép fulfillment | `PAYMENT_OBLIGATION_SATISFIED` | Điều kiện đã đạt và ý định tác động tiếp theo |
-| Giữ ngân sách hoàn | `REFUND_RESERVED` | Nghĩa vụ hoàn, amount và phê duyệt nếu có |
-| Kết thúc hoàn tiền | `REFUND_SUCCEEDED` | Giao dịch hoàn thực tế, ledger và giải phóng phần giữ tương ứng |
-| Đối soát | `RECONCILIATION_MISMATCH_OPENED` | Nguồn so sánh, sai lệch và quy trình xử lý |
+| Command accepted | `PAYMENT_COMMAND_ACCEPTED` | Actor, scope, obligation, pricing snapshot, policy |
+| Command denied | `PAYMENT_COMMAND_DENIED` | Reason and denied action; no fabricated monetary change |
+| Outbound intent persisted | `PROVIDER_OPERATION_SCHEDULED` | Operation ID, amount, currency, merchant, and outbox reference |
+| Provider call outcome unknown | `PROVIDER_RESULT_UNKNOWN` | Timeout is not a definite financial failure |
+| Message received | `PROVIDER_RECEIPT_RECORDED` | Reception time, source scope, evidence reference |
+| Evidence verified | `PROVIDER_EVIDENCE_VERIFIED` | Verification mechanism and matching account/environment scope |
+| Binding mismatch | `PAYMENT_BINDING_MISMATCH_DETECTED` | Mismatched fields and disposition; no arbitrary fund allocation |
+| Collection recorded | `CAPTURE_APPLIED` | Ledger entry, transaction ID, actual state/version |
+| Fulfillment allowed | `PAYMENT_OBLIGATION_SATISFIED` | Conditions met and downstream effect intent |
+| Refund budget reserved | `REFUND_RESERVED` | Refund obligation, amount, and approval if any |
+| Refund finalized | `REFUND_SUCCEEDED` | Actual refund transaction, ledger, and release of corresponding reservation |
+| Reconciliation | `RECONCILIATION_MISMATCH_OPENED` | Compared sources, discrepancy, and handling workflow |
 
-Tên event phải nói đúng điều đã xảy ra. Không ghi `PAYMENT_FAILED` cho mọi exception, vì lỗi mạng không xác định được provider đã thu tiền hay chưa.
+Event names must accurately state what happened. Never record `PAYMENT_FAILED` for every exception, because a network error does not determine whether the provider collected funds.
 
-### 7.2. Sơ đồ luồng bằng chứng
+### 7.2. Evidence flow diagram
 
 ```mermaid
 flowchart TD
-    A[Lệnh từ actor đã xác thực] --> B[Transaction: policy + operation + audit + outbox]
-    B --> C[Worker gọi provider bằng operation ID ổn định]
-    C --> D[Provider thực hiện và trả kết quả hoặc webhook]
-    D --> E[Tiếp nhận bền vững + xác thực + evidence/inbox]
+    A[Command from authenticated actor] --> B[Transaction: policy + operation + audit + outbox]
+    B --> C[Worker calls provider with stable operation ID]
+    C --> D[Provider executes and returns result or webhook]
+    D --> E[Durable reception + verification + evidence/inbox]
     E --> F[Transaction: binding + ledger + state + audit + outbox]
-    F --> G[Read model và fulfillment theo policy]
-    H[Đối soát nguồn bên ngoài] --> I[Phát hiện sai lệch và lệnh xử lý có quyền]
+    F --> G[Read model and fulfillment per policy]
+    H[External source reconciliation] --> I[Detect discrepancy and authorized handling command]
     I --> F
 ```
 
-Audit xuất hiện ở cả lúc chấp nhận ý định và lúc áp dụng bằng chứng. Khoảng giữa hai bước có thể kéo dài; đó là trạng thái cần được mô hình hóa, không phải khoảng trống để tự tạo thao tác mới.
+Audits appear both when accepting an intent and when applying evidence. The interval between those two steps can be long; it is a state to be modeled, not a gap in which to arbitrarily spawn new operations.
 
-## 8. Gắn audit với transaction
+## 8. Couple audits with transactions
 
-### 8.1. Bảo đảm thay đổi đã commit có audit bắt buộc
+### 8.1. Ensure committed changes have mandatory audits
 
-Trong một database, transaction ghi nhận capture nên bao gồm các thay đổi liên quan:
+Within a database, the transaction recording a capture should include related updates:
 
 ```text
 BEGIN
-  khóa inbox + payment aggregate/obligation theo giao thức thống nhất
-  kiểm tra evidence và binding
-  ghi capture vào ledger nếu chưa có
-  cập nhật ngân sách và state tương ứng
-  ghi audit cho quyết định và chuyển trạng thái
-  ghi outbox nếu phát sinh tác động tiếp theo
-  đánh dấu disposition của inbox
+  lock inbox + payment aggregate/obligation per unified protocol
+  verify evidence and binding
+  insert capture into ledger if absent
+  update budget and corresponding state
+  write audit for decision and state transition
+  write outbox if downstream effects arise
+  mark inbox disposition
 COMMIT
 ```
 
-Nếu audit bắt buộc không thể lưu, không commit một thay đổi tài chính nội bộ rồi hy vọng log sẽ được bù sau. Khi bằng chứng provider đã được nhận bền vững, giữ nó để retry hoặc đối soát thay vì mất dấu khoản tiền thực tế.
+If a mandatory audit cannot be saved, do not commit an internal financial change and hope logs get patched later. When provider evidence has already been durably received, retain it for retry or reconciliation instead of losing track of actual funds.
 
-Việc gửi audit trực tiếp tới một hệ thống từ xa sau commit tạo khoảng trống nếu tiến trình chết. Có thể lưu audit hoặc ý định chuyển audit bền vững trong transaction local, rồi xuất sang kho phân tích qua outbox.
+Sending audits directly to a remote system after commit creates a gap if the process crashes. Save the audit or a durable audit-forwarding intent inside the local transaction, then export to the analytics store via outbox.
 
-### 8.2. Đừng ghi thành công trước commit
+### 8.2. Never record success before commit
 
-Nếu code ghi log `CAPTURE_APPLIED` rồi transaction rollback, audit có thể khẳng định điều chưa xảy ra. Ghi bản ghi audit nghiệp vụ trong cùng transaction giúp nó cùng rollback với ledger và state.
+If code logs `CAPTURE_APPLIED` and the transaction rolls back, the audit may assert something that never happened. Writing business audit records inside the same transaction ensures they roll back alongside the ledger and state.
 
-Vẫn có thể có log vận hành “đang thử áp dụng capture”, nhưng tên và lớp dữ liệu phải phân biệt với sự kiện đã commit.
+You can still emit operational logs saying "attempting to apply capture," but their naming and data tier must stay distinct from committed events.
 
-### 8.3. Từ chối và rollback cần cách ghi riêng
+### 8.3. Denials and rollbacks need a dedicated recording path
 
-Một audit event `COMMAND_DENIED` được chèn trong transaction rồi ném exception làm rollback có thể biến mất cùng transaction. Do đó cần thiết kế riêng đường lưu quyết định từ chối: chẳng hạn ghi một bản ghi sau khi transaction nghiệp vụ đã rollback, hoặc dùng kênh tiếp nhận bền vững có ngữ nghĩa rõ ràng.
+A `COMMAND_DENIED` audit event inserted inside a transaction that then throws an exception and rolls back can vanish with the transaction. Design a dedicated path for recording denial decisions: such as writing a record after the business transaction rolls back, or using a durable reception channel with explicit semantics.
 
-Không để cơ chế ghi từ chối vô tình commit những thay đổi nghiệp vụ phải rollback. Cũng không ghi `COMMAND_ACCEPTED` ở một transaction độc lập trước khi biết lệnh thực sự được chấp nhận nguyên tử.
+Do not let the denial-recording mechanism accidentally commit business changes that were meant to roll back. Nor record `COMMAND_ACCEPTED` in an independent transaction before knowing the command was atomically accepted.
 
-Với request sai xác thực hoặc dữ liệu độc hại có thể phát sinh số lượng rất lớn, kiểm soát kích thước, tần suất và chiến lược ghi sự kiện an ninh. Không cho việc ghi mọi payload không tin cậy trở thành cách làm đầy kho audit. Các sự kiện tiền đã được áp dụng và quyết định phê duyệt quan trọng không được lấy mẫu như log debug.
+For invalid-authentication requests or malicious inputs that can arrive at high volume, control size, rate, and security-event logging strategies. Never let logging arbitrary untrusted payloads become a way to fill up the audit store. Applied monetary events and critical approval decisions must never be sampled like debug logs.
 
-### 8.4. Audit lỗi không đảo được thế giới bên ngoài
+### 8.4. Audit failures do not reverse the outside world
 
-Nếu provider đã thu tiền, lỗi ghi audit local không làm khoản thu biến mất. Hệ thống cần local operation trước cuộc gọi, định danh provider ổn định và evidence/inbox bền vững để khôi phục kết quả.
+If the provider already collected funds, a local audit write failure does not make the collection disappear. The system needs a local operation before the call, a stable provider identifier, and durable evidence/inbox to recover the outcome.
 
-“Không tiếp tục khi thiếu audit” áp dụng cho việc chấp nhận tác động mới và commit trạng thái nội bộ. Nó không cho phép bỏ qua bằng chứng một tác động bên ngoài đã xảy ra.
+"Do not proceed without audit" applies to accepting new effects and committing internal state. It never permits discarding evidence of an external effect that already occurred.
 
-## 9. Mã giả xử lý event và audit nguyên tử
+## 9. Pseudocode for atomic event processing and auditing
 
-Đoạn dưới mô tả xử lý một bằng chứng capture đã được xác thực bằng cơ chế tích hợp. Đây là mã giả, không phải Java có thể biên dịch trực tiếp. Việc chuẩn bị bằng chứng hoặc truy vấn provider nếu cần diễn ra trước transaction dài, rồi được đối chiếu lại dưới giao thức khóa.
+The snippet below describes processing capture evidence already verified by the integration mechanism. This is pseudocode, not directly compilable Java. Preparing evidence or querying the provider if needed happens before long transactions, then is cross-checked under a locking protocol.
 
 ```java
 void applyVerifiedPaymentEvent(VerifiedEvidence evidence) {
@@ -328,73 +328,73 @@ void applyVerifiedPaymentEvent(VerifiedEvidence evidence) {
 }
 ```
 
-Những điều cần bảo đảm khi hiện thực:
+Requirements to uphold during implementation:
 
-- `VerifiedEvidence` không được tạo chỉ bằng một cờ `verified = true` trong request. Nó là kết quả của luồng server kiểm tra nguồn và dữ liệu.
-- Binding dùng đầy đủ phạm vi provider, môi trường và tài khoản. Không lấy tenant/order từ metadata để thay thế mapping.
-- Nhánh không khớp vẫn giữ bằng chứng và audit để điều tra; không phân bổ khoản thu vào một đơn tùy ý.
-- `requireSameFinancialFacts` gặp mâu thuẫn phải dẫn tới lưu sai lệch và xử lý review phù hợp, không làm evidence ban đầu mất dấu. Có thể thực hiện disposition đó trong luồng xử lý lỗi có transaction riêng sau rollback.
-- Unique constraint trên giao dịch tài chính là lớp bảo vệ cuối trước race. `findCapture` trước đó không tự đủ.
-- Khi unique conflict buộc transaction rollback, hãy retry/đọc lại trong transaction mới theo database thực tế. Không tiếp tục một transaction đã lỗi.
-- Chuyển ngân sách, audit, trạng thái và outbox nghiệp vụ liên quan cùng commit hoặc rollback trong phạm vi được thiết kế.
-- Trạng thái của order có thể khiến fulfillment không được mở khóa, chẳng hạn đơn đã hủy. Khoản thu thật vẫn cần được ghi nhận và xử lý nghĩa vụ tiếp theo.
+- `VerifiedEvidence` must never be constructed solely from a `verified = true` flag in a request. It is the output of server-side origin and data verification flows.
+- Binding uses the full provider, environment, and account scope. Never take tenant/order from metadata as a substitute for mapping.
+- The mismatch branch still retains evidence and audit for investigation; never allocate a collection to an arbitrary order.
+- A conflict in `requireSameFinancialFacts` must lead to recording the discrepancy and proper review handling without losing the initial evidence. That disposition can run in a separate error-handling transaction after rollback.
+- The unique constraint on financial transactions is the final defense against races. A preceding `findCapture` is not enough on its own.
+- When a unique conflict forces transaction rollback, retry/re-read in a fresh transaction per database behavior. Never continue using a failed transaction.
+- Budget transfers, audit, state, and related business outbox entries commit or roll back together within the designed scope.
+- Order state may prevent unlocking fulfillment, such as a canceled order. Actual collections still must be recorded and follow-up obligations handled.
 
-Nếu nguồn tiền chưa ánh xạ có một kho giao dịch bên ngoài riêng, có thể ghi khoản quan sát tại đó trước khi phân bổ. Cần tách “đã quan sát khoản thu” với “đã ghi khoản thu cho nghĩa vụ này” để tránh tạo một sự thật sai trong ledger của order.
+If unmapped funds have a separate external-transaction store, observed funds can be recorded there prior to allocation. Separate "observed a collection" from "booked a collection for this obligation" to avoid fabricating facts in an order's ledger.
 
-## 10. Thời gian, thứ tự và state machine
+## 10. Timing, ordering, and state machines
 
-### 10.1. Một event có nhiều thời điểm
+### 10.1. An event has multiple timestamps
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `occurredAt` | Thời điểm sự kiện xảy ra theo nguồn cung cấp, có ghi provenance |
-| `receivedAt` | Thời điểm hệ thống tiếp nhận thông điệp |
-| `verifiedAt` | Thời điểm hoàn tất xác minh bằng chứng |
-| `recordedAt` | Thời điểm audit được ghi trong hệ thống |
-| `appliedAt` | Thời điểm thay đổi nghiệp vụ được áp dụng theo quy ước đã định nghĩa |
+| `occurredAt` | Time the event occurred per the source, with provenance recorded |
+| `receivedAt` | Time the system received the message |
+| `verifiedAt` | Time evidence verification completed |
+| `recordedAt` | Time the audit was written in the system |
+| `appliedAt` | Time the business change was applied per defined convention |
 
-Lưu các thời điểm theo quy ước nhất quán, chẳng hạn UTC, và hiển thị múi giờ phù hợp khi đọc. Không dùng timestamp do client tự khai để chứng minh thanh toán đã xảy ra trước deadline.
+Store timestamps in a consistent convention, such as UTC, and format to appropriate timezones when reading. Never use client-declared timestamps to prove a payment occurred before a deadline.
 
-Thời gian provider cũng có ngữ nghĩa riêng và có thể khác thứ tự nhận. Độ trễ có thể đo bằng thời gian quan sát, nhưng không suy ra mọi đồng hồ đều đồng bộ tuyệt đối.
+Provider times also have their own semantics and can differ from reception order. Latency can be measured using observation times, without assuming all clocks are strictly synchronized.
 
-### 10.2. Event đến sau không mặc nhiên mới hơn
+### 10.2. Later-arriving events are not automatically newer
 
-Ví dụ:
+Example:
 
 ```text
-Provider tạo event E1: đang xử lý
-Provider tạo event E2: capture thành công
-Ứng dụng nhận E2 trước, ghi CAPTURED
-Ứng dụng nhận E1 sau
+Provider creates event E1: processing
+Provider creates event E2: capture succeeded
+Application receives E2 first, records CAPTURED
+Application receives E1 later
 ```
 
-Audit ghi cả hai lần quan sát, nhưng state machine không ghi lùi từ `CAPTURED` về `PROCESSING` chỉ vì E1 tới muộn. Nếu E1 được bỏ qua cho mục đích cập nhật state, nên có disposition thể hiện lý do.
+The audit records both observations, while the state machine does not regress from `CAPTURED` back to `PROCESSING` just because E1 arrived late. If E1 is ignored for state-update purposes, record a disposition explaining why.
 
-Capture, hoàn tiền và tranh chấp là các sự kiện khác nhau. Không sửa audit capture thành “không xảy ra” khi sau đó có refund; ghi event refund mới và liên kết với khoản thu tương ứng.
+Captures, refunds, and disputes are separate events. Never rewrite a capture audit as "did not happen" when a refund occurs later; record a new refund event and link it to the corresponding collection.
 
-### 10.3. Thứ tự theo aggregate đáng tin hơn việc sort timestamp
+### 10.3. Per-aggregate ordering is more reliable than sorting timestamps
 
-Có thể ghi `aggregateVersion` hoặc `streamSequence` tăng nguyên tử dưới khóa của payment aggregate. Nó thể hiện thứ tự thay đổi đã commit trong phạm vi đó.
+Record an atomically incremented `aggregateVersion` or `streamSequence` under the payment aggregate's lock. It reflects the committed order of changes within that scope.
 
-Không cần giả định có một thứ tự toàn cục tuyệt đối cho mọi tenant và provider. Dùng quan hệ nhân quả, ledger reference và version để nối các stream liên quan. Việc chỉ sort theo timestamp dễ tạo câu chuyện sai khi đồng hồ lệch hoặc event giao trễ.
+You do not need to assume a single global total order across all tenants and providers. Use causal relationships, ledger references, and versions to stitch related streams together. Sorting solely by timestamp easily creates false narratives when clocks drift or events arrive late.
 
-## 11. Chống sửa đổi audit và xác định giới hạn bảo đảm
+## 11. Tamper resistance and defining guarantee boundaries
 
-### 11.1. Append-only bắt đầu bằng quyền truy cập
+### 11.1. Append-only starts with access control
 
-Một số biện pháp nền tảng:
+Foundational measures:
 
-- Tách quyền append audit khỏi quyền đọc báo cáo và quyền quản trị dữ liệu.
-- Không cấp quyền update/delete audit cho tài khoản application nếu không có nhu cầu được kiểm soát rõ ràng.
-- Mọi đính chính tạo event mới liên kết bản ghi gốc, với actor và lý do.
-- Bảo vệ đường xuất audit, sao lưu và công cụ vận hành tương đương đường ghi chính.
-- Giám sát truy cập đặc quyền và thay đổi cấu hình liên quan.
+- Separate audit-append privileges from report-read privileges and data-administration privileges.
+- Do not grant update/delete privileges on audits to application accounts unless explicitly controlled and required.
+- Every amendment creates a new event linked to the original record, with actor and reason.
+- Protect audit export paths, backups, and operational tools at the same level as the primary write path.
+- Monitor privileged access and related configuration changes.
 
-Một bảng không có API sửa chưa chắc bất biến: tài khoản database đặc quyền vẫn có thể thay dữ liệu. Cần nói rõ bảo đảm chống ai và trong phạm vi nào.
+A table without an edit API is not necessarily immutable: privileged database accounts can still alter data. Explicitly state against whom and within what scope guarantees hold.
 
-### 11.2. Hash chain là phát hiện sửa đổi khi có mốc tin cậy
+### 11.2. Hash chains provide tamper detection when paired with trust anchors
 
-Một thiết kế tùy chọn theo stream:
+An optional per-stream design:
 
 ```text
 hash_i = H(
@@ -402,89 +402,89 @@ hash_i = H(
 )
 ```
 
-`encode` phải không mơ hồ; biểu diễn canonical và version schema phải được quy định. Không ghép chuỗi tùy ý rồi kỳ vọng các hệ thống tự hiểu giống nhau.
+`encode` must be unambiguous; canonical representation and schema version must be defined. Do not concatenate strings arbitrarily and expect systems to interpret them identically.
 
-Ghi sequence và hash cần đồng bộ với việc append để hai transaction không cùng chọn một vị trí. Trường hash không được đưa trở lại nội dung để tự tính chính nó.
+Writing sequences and hashes must synchronize with appends so two transactions never pick the same position. The hash field itself must not be fed back into the input computing itself.
 
-Nếu người có quyền sửa database cũng có thể tính lại cả chuỗi, hash chain nằm cùng database không đủ chứng minh lịch sử gốc. Cần checkpoint được bảo vệ ở phạm vi độc lập, chữ ký/HMAC với quản lý khóa thích hợp hoặc kho lưu trữ có cơ chế chống sửa phù hợp với yêu cầu hệ thống.
+If someone with database modification privileges can also recompute the whole chain, a hash chain stored in the same database does not suffice to prove original history. Independent checkpoints, signatures/HMAC with proper key management, or storage with tamper-resistant controls suited to system requirements are needed.
 
-Ngay cả khi chuỗi không bị sửa, nó cũng không chứng minh dữ liệu đầu vào là thật. Xác thực provider, authorization và kiểm tra binding vẫn là các lớp riêng.
+Even if the chain is untampered, it does not prove input data was genuine. Provider verification, authorization, and binding checks remain separate layers.
 
-### 11.3. Không để đính chính xóa lịch sử tài chính
+### 11.3. Never let amendments erase financial history
 
-Nếu audit ghi sai lý do hiển thị, bổ sung event đính chính. Nếu ledger phân bổ nhầm tiền, dùng quy trình điều chỉnh hoặc bút toán tương ứng theo mô hình đã thiết kế.
+If an audit recorded the wrong display reason, append an amendment event. If the ledger misallocated funds, use an adjustment workflow or corresponding journal entries per the designed model.
 
-Không sửa `orderId` trong capture cũ rồi xóa dấu liên kết trước đó. Cách đó có thể làm một khoản thu bị sử dụng hai lần và mất khả năng giải thích ai đã đổi nghĩa vụ.
+Never edit `orderId` on an old capture and erase prior links. That can let one collection be used twice and destroy explainability of who changed the obligation.
 
-## 12. Bảo vệ dữ liệu và quyền đọc audit
+## 12. Data protection and audit read permissions
 
-### 12.1. Không biến audit thành kho bí mật
+### 12.1. Do not turn audits into a secret store
 
-Không ghi trực tiếp:
+Never log directly:
 
-- Khóa API, access token, cookie phiên hoặc secret cho client thanh toán.
-- Dữ liệu xác thực nhạy cảm của phương tiện thanh toán.
-- Toàn bộ payload không giới hạn chỉ vì nó đến từ provider.
-- Địa chỉ, số điện thoại hoặc thông tin payer không cần cho câu hỏi kiểm toán.
+- API keys, access tokens, session cookies, or payment client secrets.
+- Sensitive authentication data of payment instruments.
+- Entire unbounded payloads merely because they came from a provider.
+- Addresses, phone numbers, or payer details unnecessary for audit questions.
 
-Dùng ID nội bộ, mã lý do và reference tới evidence đã được kiểm soát. Free-text reason cần giới hạn độ dài và được đánh dấu là nội dung do người dùng hoặc nhân viên khai, không phải kết luận của hệ thống.
+Use internal IDs, reason codes, and references to controlled evidence. Free-text reasons must have length bounds and be labeled as user- or staff-entered content, not system conclusions.
 
-Structured logging giúp tránh việc ký tự xuống dòng trong reason tạo ra một dòng giả như `approved by admin`. Giao diện audit phải hiển thị chuỗi như dữ liệu và encode phù hợp với nơi hiển thị.
+Structured logging prevents newline characters in a reason from forging a fake line like `approved by admin`. Audit UIs must render strings as data and encode appropriately for the display context.
 
-### 12.2. Evidence thô và audit đã lọc là hai lớp lưu trữ
+### 12.2. Raw evidence and filtered audits are two storage tiers
 
-Nếu cần giữ raw body để điều tra hoặc kiểm chứng cơ chế tích hợp, lưu ở kho được bảo vệ, có hạn chế truy cập và thời hạn lưu theo yêu cầu đã xác định. Audit chính tham chiếu `evidenceRef` thay vì nhân bản body vào mọi event.
+If raw bodies must be retained for investigation or verifying integration mechanisms, store them in a protected store with restricted access and retention limits per defined requirements. The primary audit references `evidenceRef` instead of duplicating bodies into every event.
 
-Có thể ghi digest của raw body để phát hiện khác biệt, nhưng:
+Digests of raw bodies can be recorded to detect discrepancies, but:
 
-- Digest không tự xác thực nguồn và không chứng minh payload đúng nghiệp vụ.
-- Digest của raw body khác digest của JSON đã lọc hoặc canonical hóa; phải đặt tên rõ.
-- Nếu raw evidence không còn, cần mô tả đúng giới hạn của việc kiểm chứng lại.
-- Không mặc định xem digest hoặc ID liên kết là dữ liệu công khai.
+- A digest does not authenticate the source or prove the payload is business-valid.
+- The digest of a raw body differs from the digest of filtered or canonicalized JSON; name them clearly.
+- If raw evidence expires, document the limits of re-verification accurately.
+- Never assume digests or correlation IDs are public data.
 
-Việc mã hóa evidence không thay authorization. Công cụ giải mã, khóa, backup và export cũng cần được kiểm soát.
+Encrypting evidence does not replace authorization. Decryption tools, keys, backups, and exports also require access control.
 
-### 12.3. Phân quyền đọc, xuất và xử lý là các hành động khác nhau
+### 12.3. Read, export, and resolve permissions are distinct actions
 
-| Quyền minh họa | Phạm vi |
+| Illustrative permission | Scope |
 |---|---|
-| `payment.audit.read` | Xem audit cho các payment được phép |
-| `payment.audit.export` | Xuất tập dữ liệu theo phạm vi và điều kiện được giao |
-| `payment.evidence.read` | Truy cập bằng chứng chi tiết khi có nhu cầu |
-| `payment.reconcile.resolve` | Gửi lệnh xử lý sai lệch, không tự bỏ qua phê duyệt |
-| `payment.override.approve` | Duyệt ngoại lệ trong phạm vi policy cho phép |
+| `payment.audit.read` | View audits for authorized payments |
+| `payment.audit.export` | Export datasets within assigned scope and conditions |
+| `payment.evidence.read` | Access detailed evidence when needed |
+| `payment.reconcile.resolve` | Submit discrepancy resolution commands; does not bypass approval |
+| `payment.override.approve` | Approve exceptions within policy-allowed scope |
 
-Truy vấn audit phải ràng buộc tenant từ security context và quyền đối với đối tượng. Có `correlationId`, `providerIntentId` hoặc URL tới evidence không cho người dùng quyền đọc toàn bộ luồng.
+Audit queries must bind tenant from the security context and enforce object-level permissions. Holding a `correlationId`, `providerIntentId`, or evidence URL does not grant a user permission to read the entire flow.
 
-Việc đọc hoặc export dữ liệu đặc biệt nhạy cảm cũng có thể cần access audit. Không đưa raw evidence vào báo cáo chung chỉ vì người xem có quyền xem trạng thái payment.
+Reading or exporting highly sensitive data may also require access auditing. Never include raw evidence in general reports just because a viewer has permission to see payment status.
 
-## 13. Khi audit hoặc hệ thống xử lý bị lỗi
+## 13. When audits or processing systems fail
 
-### 13.1. Chỉ acknowledge theo mức bền vững thực sự đạt được
+### 13.1. Acknowledge only to the durability level actually achieved
 
-Nếu phản hồi thành công cho webhook có nghĩa “đã nhận bền vững để xử lý”, cần thật sự lưu được inbox/evidence hoặc đưa vào một hàng đợi bền vững thích hợp trước khi phản hồi.
+If a webhook success response means "durably received for processing," the inbox/evidence must genuinely be persisted or placed on an appropriate durable queue before responding.
 
-Không bắt buộc phải xử lý xong ledger trong request webhook nếu kiến trúc dùng worker. Tuy nhiên, không được để phản hồi “đã áp dụng thanh toán” trong khi mới chỉ giữ dữ liệu trong RAM.
+Finishing ledger processing inside the webhook request is not mandatory if the architecture uses workers. However, never respond "payment applied" while holding data only in RAM.
 
-Hành vi retry, thời gian lưu và khả năng phát lại phía provider phụ thuộc hợp đồng tích hợp. Không dựa vào giả định rằng provider chắc chắn sẽ gửi mãi cho đến khi ứng dụng phục hồi. Cần cơ chế đối soát và phát hiện tồn đọng.
+Provider retry behavior, retention windows, and replay capabilities depend on the integration contract. Do not assume the provider will keep retrying forever until the application recovers. Reconciliation and backlog detection are required.
 
-### 13.2. Phân biệt kênh audit bắt buộc với log phụ trợ
+### 13.2. Distinguish mandatory audit channels from auxiliary logs
 
-Kho phân tích hoặc dashboard tạm ngừng không nhất thiết chặn thanh toán nếu audit đã được lưu bền vững local và có đường xuất lại. Ngược lại, nếu transaction không thể lưu dấu vết bắt buộc cùng thay đổi, không coi một dòng log tạm thời là đủ để commit.
+An analytics store or dashboard temporarily going down need not block payments if audits are persisted durably locally with a re-export path. Conversely, if a transaction cannot save mandatory trails alongside the change, never treat a temporary log line as sufficient to commit.
 
-Thiết kế mức phụ thuộc này trước sự cố. Một lựa chọn xử lý tạm thời không được âm thầm biến thành đường bỏ qua invariant.
+Design this dependency level before incidents happen. A temporary fallback option must never silently turn into an invariant bypass.
 
-### 13.3. Recovery không phải phát lại mọi tác động
+### 13.3. Recovery is not replaying every side effect
 
-Dựng lại read model từ audit không đồng nghĩa gọi lại provider cho mọi event `CAPTURE_REQUESTED`. Một event lịch sử cho biết việc gì đã được chấp nhận hoặc xảy ra, không cấp một quyền thu tiền mới.
+Rebuilding a read model from audits does not mean re-calling the provider for every `CAPTURE_REQUESTED` event. A historical event states what was accepted or occurred; it does not grant a new collection authority.
 
-Tách chế độ rebuild projection khỏi cơ chế thực thi command/outbox. Khi replay phục hồi công việc, dùng cùng operation ID, kiểm tra trạng thái hiện tại và cơ chế chống trùng ở provider hoặc đối soát tương ứng.
+Separate projection rebuild mode from command/outbox execution mechanisms. When replaying to recover work, use the same operation ID, check current state, and rely on provider deduplication or reconciliation accordingly.
 
-## 14. Đối soát bằng audit và ledger
+## 14. Reconciliation using audits and ledgers
 
-### 14.1. Những lớp phải so sánh
+### 14.1. Layers that must be compared
 
-Một luồng đối soát có thể kiểm tra:
+A reconciliation flow can check:
 
 ```text
 Provider transaction
@@ -495,28 +495,28 @@ Provider transaction
     <-> audit evidence and decision
 ```
 
-Không coi một file hoặc báo cáo bên ngoài là nguồn đúng cho mọi khái niệm. Ví dụ capture và settlement là hai mốc khác nhau; cần so sánh cùng loại giao dịch, cùng phạm vi tài khoản và cùng ngữ nghĩa thời gian.
+Never treat a single external file or report as the source of truth for every concept. For example, capture and settlement are two different milestones; compare matching transaction types, account scopes, and time semantics.
 
-Sai lệch hữu ích để phát hiện:
+Useful discrepancies to detect:
 
-- Provider đã capture nhưng nội bộ chưa ghi hoặc chưa ánh xạ.
-- Ledger có khoản thu nhưng thiếu bằng chứng hoặc binding phù hợp.
-- Một capture bị phân bổ cho nhiều nghĩa vụ ngoài policy.
-- Refund tồn tại ở provider nhưng local còn `UNKNOWN`.
-- Order được mở khóa khi số tiền hoặc điều kiện chưa đủ.
-- Có thay đổi state nhưng thiếu audit bắt buộc tương ứng.
+- Provider captured, but not yet recorded or mapped internally.
+- Ledger has a collection lacking appropriate evidence or binding.
+- One capture allocated across multiple obligations outside policy.
+- Refund exists at provider while local remains `UNKNOWN`.
+- Order unlocked with insufficient amount or unmet conditions.
+- State changed without corresponding mandatory audit.
 
-### 14.2. Sai lệch phải tạo một quy trình có dấu vết
+### 14.2. Discrepancies must create an auditable workflow
 
-Khi phát hiện sai lệch, ghi `reconciliationCaseId`, loại sai lệch, bằng chứng, phiên bản dữ liệu và các đối tượng liên quan. Lệnh xử lý cần quyền, policy và phê duyệt nếu được yêu cầu.
+When a discrepancy is detected, record `reconciliationCaseId`, discrepancy type, evidence, data versions, and involved objects. Resolution commands require permissions, policy checks, and approval if required.
 
-Approval phải ràng buộc với payment, số tiền, hành động và phiên bản có liên quan. Một phê duyệt cho refund A không được dùng để hoàn giao dịch B; thay đổi dữ liệu quan trọng phải kiểm tra lại.
+Approvals must bind to the relevant payment, amount, action, and version. An approval for refund A cannot be used to refund transaction B; material data changes require re-verification.
 
-Kết thúc case bằng event mới mô tả cách giải quyết và ledger/action reference. Không xóa sai lệch cũ để báo cáo trông sạch.
+Close the case with a new event describing the resolution and ledger/action references. Never delete old discrepancies to make reports look clean.
 
-### 14.3. Không đếm audit event để suy ra tiền
+### 14.3. Do not count audit events to infer money
 
-Ví dụ một khoản thu `480.000 VND` có:
+For example, a `480.000 VND` collection has:
 
 ```text
 1 PAYMENT_COMMAND_ACCEPTED
@@ -527,155 +527,155 @@ Ví dụ một khoản thu `480.000 VND` có:
 1 PAYMENT_OBLIGATION_SATISFIED
 ```
 
-Tổng tiền thu vẫn là một giao dịch `480.000 VND` theo ledger đã đối soát. Các event mô tả những góc nhìn khác nhau của cùng luồng, không phải các khoản tiền độc lập.
+Total funds collected remain one `480.000 VND` transaction per the reconciled ledger. Events describe different perspectives of the same flow, not independent sums of money.
 
-## 15. Ví dụ điều tra một chuỗi sự kiện
+## 15. Example investigation of an event sequence
 
-Giả sử order `ord_4001` cần thu `480.000 VND`:
+Suppose order `ord_4001` needs to collect `480.000 VND`:
 
-1. Actor được phép gửi lệnh thanh toán. Transaction tạo `attempt_601`, giữ ngân sách và ghi audit cùng outbox cho `capture_op_77` theo policy của luồng.
-2. Worker gọi provider. Provider xử lý thành công nhưng phản hồi bị mất. Local ghi kết quả chưa rõ; không tạo `capture_op_78` để thử lại tùy tiện.
-3. Provider gửi event E1 xác nhận capture C1. Hệ thống tiếp nhận, xác thực, đối chiếu binding và ghi ledger L1 cùng audit A1.
-4. Một event E2 khác ID cũng mô tả C1. Hệ thống ghi nhận bằng chứng trùng, liên kết L1, không cộng thêm tiền.
-5. Sự kiện trạng thái cũ E0 đến muộn. Audit lưu disposition; state machine không ghi lùi từ captured về processing.
-6. Nhân viên kiểm tra order bằng quyền đọc được giao. Họ thấy chuỗi operation, evidence, ledger và policy, không cần lấy secret hay sửa trực tiếp state.
+1. An authorized actor sends a payment command. The transaction creates `attempt_601`, reserves budget, and writes audit plus outbox for `capture_op_77` per flow policy.
+2. Worker calls the provider. Provider processes successfully, but the response is lost. Local records an unknown outcome; it does not create `capture_op_78` to retry arbitrarily.
+3. Provider sends event E1 confirming capture C1. System receives, verifies, matches binding, and writes ledger L1 plus audit A1.
+4. Another event E2 with a different ID also describes C1. System records duplicate evidence, links L1, and adds no extra funds.
+5. Stale state event E0 arrives late. Audit logs the disposition; state machine does not regress from captured to processing.
+6. Staff inspects the order using granted read permissions. They see the chain of operations, evidence, ledger, and policy without needing secrets or direct state edits.
 
-Một cuộc điều tra cần trả lời được vì sao E2 không tạo khoản thu mới, vì sao E0 không đổi state và audit nào cùng transaction với L1. Nếu chỉ tìm được correlation ID mà không tìm được ledger/binding, chuỗi bằng chứng vẫn thiếu.
+An investigation must answer why E2 did not create a new collection, why E0 did not change state, and which audit shared the transaction with L1. Finding only a correlation ID without finding the ledger/binding leaves the evidence chain incomplete.
 
-## 16. Kiểm thử các tình huống tấn công và sự cố
+## 16. Testing attack and failure scenarios
 
-### 16.1. Ma trận tình huống
+### 16.1. Scenario matrix
 
-| Tình huống | Cách thử | Điều cần chứng minh |
+| Scenario | Test method | What to prove |
 |---|---|---|
-| Giả actor | Gửi `actorId`, `role`, `approved` trong body | Audit và authorization dùng nguồn đáng tin cậy |
-| Chéo tenant | Query audit/evidence bằng ID tenant khác | Không đọc hoặc export ngoài phạm vi |
-| Nhận vơ giao dịch | Event nhắc order khác mapping | Không phân bổ tiền theo metadata; có evidence và review |
-| Sai amount/currency | Bằng chứng không khớp nghĩa vụ | Không mở khóa đơn, sai lệch không bị mất dấu |
-| Sai tài khoản hoặc môi trường | Object thành công ở phạm vi khác | Không gán tiền cho merchant hiện tại |
-| Webhook chưa xác thực | Gửi payload có chữ success | Không sinh `CAPTURE_APPLIED` hoặc ledger từ dữ liệu chưa tin cậy |
-| Cùng event nhận nhiều lần | Phát lại source event | Có thể thấy nhiều receipt nhưng một tác động tương ứng |
-| Event khác cùng capture | Gửi E1, E2 cùng C1 | Một ledger entry, audit có liên kết duplicate |
-| Cùng event ID khác nội dung | Thay payload đáng kể | Không ghi đè bằng chứng cũ; có luồng kiểm tra khác biệt |
-| Sự kiện tới sai thứ tự | Processing tới sau captured | Lưu quan sát nhưng không ghi lùi state |
-| Provider timeout | Provider đã làm nhưng local chưa biết | Audit dùng trạng thái unknown và operation ID cũ |
-| Tiến trình chết trước commit | Dừng giữa ledger/audit update | Toàn bộ transaction rollback, inbox còn xử lý lại được |
-| Tiến trình chết sau commit | Dừng trước acknowledge | Retry không ghi tiền hay phát hàng trùng |
-| Lỗi lưu audit bắt buộc | Cho insert audit thất bại | Không commit riêng ledger/state mà thiếu dấu vết |
-| Audit export ngừng | Dừng kho phân tích ngoài | Dấu vết local vẫn bền vững, có backlog để xuất lại |
-| Quyết định từ chối rollback | Ném lỗi trong transaction nghiệp vụ | Không có accepted giả; denied được ghi đúng cơ chế riêng |
-| Log injection | Reason chứa xuống dòng hoặc nội dung giống log | Không tạo event giả trên giao diện hoặc log |
-| Rò dữ liệu | Cài token/secret mẫu vào payload | Không xuất hiện trong audit/read model thông thường |
-| Sửa audit trái phép | Dùng tài khoản application thử update/delete | Bị chặn theo mô hình quyền; có cơ chế phát hiện phù hợp |
-| Hash chain bị viết lại | Mô phỏng quyền sửa toàn stream | Checkpoint độc lập phát hiện hoặc giới hạn bảo đảm được thể hiện đúng |
-| Replay rebuild | Dựng projection từ lịch sử | Không gọi lại capture/refund như lệnh mới |
-| Thu tiền sau hủy | Event thật tới khi order đóng | Ghi nhận sự thật, không tự phát hàng, có nghĩa vụ xử lý tiếp |
-| Dùng sai approval | Approval của payment/version khác | Không cho ngoại lệ ngoài phạm vi được duyệt |
-| Xử lý thủ công | Nhân viên đóng case đối soát | Có actor, quyền, lý do và ledger/action reference |
+| Spoofed actor | Send `actorId`, `role`, `approved` in body | Audit and authorization use trusted sources |
+| Cross-tenant | Query audit/evidence using another tenant's ID | Cannot read or export out of scope |
+| Transaction hijacking | Event mentions a different order from mapping | Does not allocate funds by metadata; evidence and review exist |
+| Wrong amount/currency | Evidence mismatches obligation | Does not unlock order; discrepancy is not lost |
+| Wrong account or environment | Object succeeded in another scope | Does not assign funds to current merchant |
+| Unverified webhook | Send payload containing word success | Does not generate `CAPTURE_APPLIED` or ledger from untrusted data |
+| Same event received repeatedly | Replay source event | Multiple receipts may appear, but one corresponding effect |
+| Different events, same capture | Send E1, E2 both for C1 | One ledger entry; audit links duplicate |
+| Same event ID, different content | Materially alter payload | Does not overwrite old evidence; discrepancy inspection flow exists |
+| Out-of-order events | Processing arrives after captured | Observation recorded without regressing state |
+| Provider timeout | Provider acted, local unknown | Audit records unknown state and old operation ID |
+| Crash before commit | Stop mid-way through ledger/audit update | Entire transaction rolls back; inbox remains reprocessable |
+| Crash after commit | Stop before acknowledge | Retry does not double-record funds or double-ship |
+| Mandatory audit save failure | Force audit insert to fail | Does not commit ledger/state alone without trails |
+| Audit export outage | Stop external analytics store | Local trails remain durable with export backlog |
+| Denial decision rollback | Throw error in business transaction | No fake accepted record; denied logged via proper separate path |
+| Log injection | Reason contains newlines or log-like text | Does not forge events in UI or logs |
+| Data leak | Plant sample token/secret in payload | Does not appear in normal audits/read models |
+| Unauthorized audit tampering | Try update/delete with application account | Blocked by permission model; appropriate detection exists |
+| Rewritten hash chain | Simulate privilege to alter entire stream | Independent checkpoint detects it or guarantee limits are explicitly stated |
+| Replay rebuild | Rebuild projections from history | Does not re-call capture/refund as new commands |
+| Funds after cancellation | Real event arrives when order closed | Fact recorded; no auto-shipping; follow-up obligation exists |
+| Misused approval | Approval from another payment/version | No exception outside approved scope |
+| Manual resolution | Staff closes reconciliation case | Has actor, permission, reason, and ledger/action reference |
 
-### 16.2. Kiểm thử concurrency bằng điểm đồng bộ
+### 16.2. Testing concurrency with synchronization points
 
-Dùng barrier hoặc latch để hai worker cùng tới bước kiểm tra giao dịch C1. Không chỉ chèn `sleep` rồi hy vọng xảy ra race.
+Use barriers or latches so two workers reach the C1 transaction check simultaneously. Do not merely insert `sleep` and hope a race happens.
 
-Một lịch kiểm thử:
+A test schedule:
 
 ```text
-1. E1 và E2 được tiếp nhận bền vững; cả hai mô tả C1.
-2. Worker A khóa aggregate và chuẩn bị ghi C1.
-3. Worker B phải chờ cùng giao thức hoặc cạnh tranh khóa unique.
-4. A commit ledger + state + audit + inbox disposition.
-5. B đọc lại C1 đã tồn tại, kiểm tra financial facts và ghi duplicate evidence.
-6. Tổng khoản thu chỉ tăng một lần; không có hai lệnh fulfillment có hiệu lực.
+1. E1 and E2 are durably accepted; both describe C1.
+2. Worker A locks aggregate and prepares to record C1.
+3. Worker B must wait under the same protocol or contend on the unique key.
+4. A commits ledger + state + audit + inbox disposition.
+5. B re-reads existing C1, checks financial facts, and records duplicate evidence.
+6. Total collected increases only once; no two effective fulfillment commands exist.
 ```
 
-Lặp lại với A rollback trước commit và với A chết sau commit. Cần kiểm tra cả kết quả dữ liệu lẫn câu chuyện audit: không có `CAPTURE_APPLIED` đã commit cho một ledger entry bị rollback.
+Repeat with A rolling back before commit and with A crashing after commit. Check both data outcomes and the audit story: there must be no committed `CAPTURE_APPLIED` for a rolled-back ledger entry.
 
-### 16.3. Assertion dựa trên invariant
+### 16.3. Invariant-based assertions
 
-Ngoài HTTP status, kiểm tra:
+Beyond HTTP status, verify:
 
-- Mọi ledger/state transition quan trọng đã commit đều có audit bắt buộc và reference đúng.
-- Không có audit khẳng định thành công cho transaction đã rollback.
-- Một capture thực tế chỉ có một khoản ghi nhận và đúng phạm vi allocation.
-- Mọi evidence đã tiếp nhận bền vững đều có disposition hoặc còn trong backlog có thể xử lý.
-- Audit nêu đúng actor, merchant, environment, policy và version.
-- Denied, duplicate, unknown, applied và review không bị gộp thành cùng một nhãn success/failure.
-- Truy vấn, export và truy cập evidence giữ đúng quyền theo đối tượng.
-- Rebuild và retry không tạo tác động tài chính mới ngoài ý định đã có.
+- Every critical committed ledger/state transition has mandatory audits and exact references.
+- No audit asserts success for a rolled-back transaction.
+- One actual capture has one recording and valid allocation scope.
+- Every durably accepted evidence item has a disposition or remains in a processable backlog.
+- Audits state accurate actor, merchant, environment, policy, and version.
+- Denied, duplicate, unknown, applied, and review events are not lumped under one generic success/failure label.
+- Queries, exports, and evidence access enforce object-level authorization.
+- Rebuilds and retries create no new financial effects beyond existing intents.
 
-Không viết assertion rằng “mỗi payment chỉ có một audit event”. Một luồng hợp lệ cần nhiều sự kiện; điều cần chống trùng là hiệu ứng nghiệp vụ và loại sự kiện áp dụng tương ứng, không phải toàn bộ lịch sử.
+Do not write an assertion claiming "each payment has only one audit event." A valid flow needs multiple events; what must be deduplicated are business effects and their corresponding applied-event types, not the entire history.
 
-## 17. Vận hành và cảnh báo
+## 17. Operations and alerting
 
-Các tín hiệu nên theo dõi gồm:
+Signals to monitor include:
 
-- Payment có state chuyển đổi nhưng thiếu audit hoặc ledger reference bắt buộc.
-- Tăng đột biến lỗi binding, sự kiện chưa ánh xạ hoặc khác biệt payload cùng source ID.
-- Operation ở trạng thái unknown, inbox chưa xử lý, outbox xuất audit bị chậm.
-- Nhiều ngoại lệ thủ công hoặc nhiều lần truy cập audit ngoài phạm vi.
-- Sai lệch giữa provider, ledger, obligation và trạng thái fulfillment.
-- Nỗ lực sửa/xóa audit hoặc thay cấu hình checkpoint, key và retention ngoài quy trình.
+- Payments with state transitions missing mandatory audit or ledger references.
+- Spikes in binding errors, unmapped events, or payload differences for the same source ID.
+- Operations stuck in unknown state, unprocessed inbox items, delayed audit export outbox.
+- Frequent manual overrides or repeated out-of-scope audit access attempts.
+- Discrepancies among provider, ledger, obligation, and fulfillment state.
+- Attempts to alter/delete audits or modify checkpoints, keys, and retention settings out of process.
 
-Ngưỡng cảnh báo phụ thuộc lưu lượng, phương thức thanh toán và thời gian xử lý thông thường. Không lấy một timeout hoặc một lần đổi phương thức làm bằng chứng chắc chắn về gian lận.
+Alert thresholds depend on traffic, payment methods, and normal processing times. Do not treat a single timeout or method switch as definitive proof of fraud.
 
-Quy trình ứng phó cần xác định ai được xem evidence, ai được sửa mapping thông qua lệnh, ai được duyệt hoàn và cách theo dõi nghĩa vụ chưa kết thúc. Thời hạn lưu và cách xuất bằng chứng phải theo yêu cầu thực tế của tổ chức; không mặc định một con số chung cho mọi hệ thống.
+Incident response procedures must define who can view evidence, who can repair mappings via commands, who can approve refunds, and how unfinished obligations are tracked. Retention periods and evidence export procedures must follow the organization's actual requirements; do not assume one generic number fits every system.
 
-## 18. Những ngộ nhận cần tránh
+## 18. Misconceptions to avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Có log là có audit | Audit cần ngữ nghĩa, nguồn gốc, quyền và liên kết tới dữ liệu đã commit |
-| Chữ ký webhook đủ để đánh dấu paid | Vẫn phải kiểm tra binding, số tiền, currency, merchant và nghĩa vụ |
-| Source event ID duy nhất thì tiền không trùng | Nhiều source event có thể mô tả cùng giao dịch tài chính |
-| Ghi accepted trước giúp không mất dấu | Có thể tạo thành công giả nếu transaction nghiệp vụ rollback |
-| Timeout nghĩa là payment failed | Có thể chưa biết kết quả; cần operation và đối soát |
-| Hash payload chứng minh provider gửi nó | Hash chỉ hỗ trợ so sánh nội dung, không tự xác thực nguồn |
-| Append-only trong code chống được mọi quản trị viên | Cần quyền, kiểm soát đặc quyền và mốc tin cậy phù hợp |
-| Audit chứa gì cũng tốt cho điều tra | Thu thập quá mức làm tăng rò rỉ và quyền truy cập không cần thiết |
-| Replay audit nghĩa là thực hiện lại payment | Rebuild projection và thực thi tác động là hai cơ chế riêng |
+| Having logs means having audits | Audits require semantics, provenance, authorization, and links to committed data |
+| A webhook signature is enough to mark paid | Still must verify binding, amount, currency, merchant, and obligation |
+| Unique source event ID means no duplicate money | Multiple source events can describe the same financial transaction |
+| Recording accepted early avoids losing traces | Can create fake successes if the business transaction rolls back |
+| Timeout means payment failed | Outcome may be unknown; requires operations and reconciliation |
+| Payload hash proves the provider sent it | Hashing only aids content comparison; it does not authenticate origin |
+| Append-only in code stops every administrator | Requires permissions, privilege controls, and appropriate trust anchors |
+| Putting everything in audit helps investigations | Over-collection increases leakage and unnecessary access risks |
+| Replaying audits means re-executing payments | Rebuilding projections and executing effects are two separate mechanisms |
 
-## 19. Bài tập vận dụng
+## 19. Practice exercises
 
-### Bài tập 1: Thiết kế một audit schema
+### Exercise 1: Design an audit schema
 
-Một hệ thống có nhiều tenant và merchant account. Capture có thể được xác nhận bằng webhook hoặc truy vấn server-to-server. Nhân viên được phép xin hoàn tiền nhưng khoản vượt ngưỡng nội bộ cần người khác duyệt.
+A system has multiple tenants and merchant accounts. Captures can be confirmed by webhook or server-to-server queries. Staff may request refunds, but amounts above an internal threshold require another person's approval.
 
-Hãy xác định trường bắt buộc cho `CAPTURE_APPLIED`, `REFUND_RESERVED`, `REFUND_SUCCEEDED` và `COMMAND_DENIED`. Nêu trường nào do server suy ra, trường nào là nội dung người gọi khai và reference nào chứng minh phạm vi phê duyệt.
+Specify required fields for `CAPTURE_APPLIED`, `REFUND_RESERVED`, `REFUND_SUCCEEDED`, and `COMMAND_DENIED`. Indicate which fields are server-derived, which are caller-declared inputs, and which reference proves approval scope.
 
-Gợi ý: người khởi tạo, người duyệt và provider xác nhận không phải cùng một actor.
+Hint: initiator, approver, and confirming provider are not the same actor.
 
-### Bài tập 2: Hai event cho cùng khoản thu
+### Exercise 2: Two events for the same collection
 
-E1 và E2 có event ID khác nhau nhưng cùng mô tả capture C1 trị giá `480.000 VND`. Worker A commit E1 rồi chết trước phản hồi; E1 được giao lại, còn E2 được xử lý đồng thời.
+E1 and E2 have different event IDs yet both describe capture C1 worth `480.000 VND`. Worker A commits E1 and crashes before responding; E1 is redelivered, while E2 is processed concurrently.
 
-Hãy mô tả các khóa dedup, transaction boundary và audit cần có. Nêu vì sao đếm event thành công hoặc chỉ dedup E1 là chưa đủ.
+Describe the deduplication keys, transaction boundaries, and audits needed. Explain why counting successful events or deduplicating only E1 is insufficient.
 
-Gợi ý: receipt, source event, financial transaction và audit event là bốn phạm vi khác nhau.
+Hint: receipt, source event, financial transaction, and audit event are four distinct scopes.
 
-### Bài tập 3: Audit store gặp sự cố
+### Exercise 3: Audit store outage
 
-Kho phân tích audit từ xa ngừng trong 30 phút. Database nghiệp vụ vẫn hoạt động; một webhook báo khoản thu thật vừa tới.
+The remote audit analytics store goes down for 30 minutes. The business database remains operational; a webhook reporting an actual collection just arrived.
 
-Hãy so sánh hai kiến trúc: chỉ gửi audit qua HTTP sau commit và lưu audit/outbox bền vững cùng transaction local. Xác định khi nào có thể tiếp tục, khi nào phải giữ pending và dữ liệu nào bảo đảm khôi phục sau sự cố.
+Compare two architectures: sending audits solely via HTTP after commit versus persisting audits/outbox durably inside the local transaction. Determine when processing can continue, when it must stay pending, and which data guarantees post-outage recovery.
 
-Gợi ý: không được bỏ qua sự thật tiền đã thu, cũng không được commit một thay đổi quan trọng mà thiếu dấu vết bắt buộc theo thiết kế.
+Hint: neither may you ignore the fact that funds were collected, nor commit a critical change without the trails mandated by design.
 
-## 20. Checklist triển khai
+## 20. Implementation checklist
 
-- [ ] Audit, webhook receipt, inbox, ledger và log vận hành có ngữ nghĩa tách biệt.
-- [ ] Event quan trọng gắn với actor, tenant, order/obligation, provider scope và policy đáng tin cậy.
-- [ ] Amount, currency, version và state trước/sau lấy từ dữ liệu thực tế được đồng bộ.
-- [ ] Có operation ID, source event ID, financial transaction ID và quan hệ nhân quả phù hợp.
-- [ ] Dedup event không thay thế dedup khoản thu, refund hoặc fulfillment.
-- [ ] Audit bắt buộc và thay đổi nghiệp vụ liên quan commit nguyên tử trong ranh giới được thiết kế.
-- [ ] Quyết định từ chối, rollback và kết quả provider chưa rõ được ghi đúng ngữ nghĩa.
-- [ ] Evidence chưa ánh xạ hoặc mâu thuẫn vẫn bền vững và có luồng xử lý.
-- [ ] Event đến muộn không ghi lùi state; đính chính không xóa lịch sử.
-- [ ] Quyền append, đọc, export, xem evidence và xử lý đối soát được kiểm soát riêng.
-- [ ] Có biện pháp chống sửa phù hợp với mô hình đe dọa và giới hạn bảo đảm rõ ràng.
-- [ ] Secret và dữ liệu cá nhân không cần thiết không xuất hiện trong audit thông thường.
-- [ ] Recovery/rebuild không phát lại tác động tài chính như lệnh mới.
-- [ ] Kiểm thử có race, duplicate, timeout, crash, audit failure và truy cập chéo tenant.
-- [ ] Có đối soát và cảnh báo cho nghĩa vụ, evidence hoặc operation tồn đọng.
+- [ ] Audits, webhook receipts, inbox, ledger, and operational logs have distinct semantics.
+- [ ] Critical events bind to trusted actor, tenant, order/obligation, provider scope, and policy.
+- [ ] Amount, currency, version, and before/after states come from synchronized actual data.
+- [ ] Operation IDs, source event IDs, financial transaction IDs, and causal links are present.
+- [ ] Event deduplication does not replace capture, refund, or fulfillment deduplication.
+- [ ] Mandatory audits and related business updates commit atomically within designed boundaries.
+- [ ] Denials, rollbacks, and unknown provider outcomes are recorded with accurate semantics.
+- [ ] Unmapped or conflicting evidence remains durable with a handling workflow.
+- [ ] Late events do not regress state; amendments do not erase history.
+- [ ] Append, read, export, evidence-view, and reconciliation permissions are separately controlled.
+- [ ] Tamper-resistance controls fit the threat model with explicit guarantee boundaries.
+- [ ] Unnecessary secrets and personal data do not appear in ordinary audits.
+- [ ] Recovery/rebuild does not replay financial effects as new commands.
+- [ ] Tests cover races, duplicates, timeouts, crashes, audit failures, and cross-tenant access.
+- [ ] Reconciliation and alerts cover backlogged obligations, evidence, or operations.
 
-Payment event audit có giá trị khi nó nối được bằng chứng đáng tin cậy với quyết định và tác động đã commit. Một lịch sử tốt phải giải thích được khoản tiền nào, thuộc nghĩa vụ nào, được xử lý vì quy tắc nào và vì sao retry hay sự kiện đến muộn không làm sai quyền, sai tiền hoặc sai trạng thái.
+Payment event auditing is valuable when it connects trusted evidence to committed decisions and effects. A good history must explain which funds, belonging to which obligation, were processed under which rule, and why retries or late events never corrupted permissions, amounts, or states.

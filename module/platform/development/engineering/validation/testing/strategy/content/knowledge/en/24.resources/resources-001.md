@@ -1,694 +1,694 @@
-# Phân rã công việc theo phân tích, chuẩn bị, thực thi và bảo trì
+# Work Breakdown Across Analysis, Preparation, Execution, and Maintenance
 
-Trong chiến lược kiểm thử xác thực (**VALIDATION_TESTING_STRATEGY**), nguồn lực không chỉ là số lượng người thực hiện test. Một hoạt động kiểm thử cần có thời gian phân tích, kỹ năng phù hợp, môi trường, dữ liệu, công cụ, quyền truy cập, sự phối hợp với các nhóm khác và công sức duy trì bằng chứng sau khi kiểm tra. Nếu chỉ ước lượng thời gian chạy test, kế hoạch dễ thiếu phần chuẩn bị, điều tra lỗi, dọn dữ liệu và bảo trì bộ kiểm thử.
+In a validation testing strategy (**VALIDATION_TESTING_STRATEGY**), resources are not just the number of people running tests. A testing activity requires analysis time, appropriate skills, environments, data, tools, access permissions, coordination with other teams, and effort to maintain evidence after verification. If you only estimate test execution time, the plan easily misses preparation, defect investigation, data cleanup, and test suite maintenance.
 
-Phân rã công việc giúp biến mục tiêu kiểm thử thành các hoạt động có thể giao trách nhiệm, ước lượng, theo dõi và điều chỉnh. Bài học này tổ chức công việc theo bốn giai đoạn: **phân tích, chuẩn bị, thực thi và bảo trì**. Mỗi giai đoạn cần xác định đầu vào, hoạt động, đầu ra, vai trò, kỹ năng và nguồn lực cần thiết. Cách làm này giúp nhóm nhìn thấy tổng chi phí kiểm thử, phát hiện điểm nghẽn sớm và phân bổ nguồn lực theo rủi ro.
+Work breakdown turns testing goals into activities that can be assigned ownership, estimated, tracked, and adjusted. This lesson organizes work into four phases: **analysis, preparation, execution, and maintenance**. Each phase must identify its required inputs, activities, outputs, roles, skills, and resources. This approach helps the team see the total cost of testing, detect bottlenecks early, and allocate resources according to risk.
 
-## 1. Vì sao cần phân rã công việc kiểm thử?
+## 1. Why Break Down Testing Work?
 
-### 1.1. Tránh chỉ tính phần thực thi
+### 1.1. Avoid Counting Only Execution
 
-Một kế hoạch ghi “kiểm thử chức năng trong ba ngày” thường chưa đủ để dự báo công sức. Trước khi chạy test, nhóm cần hiểu yêu cầu, xác định rủi ro, thiết kế phạm vi, chuẩn bị dữ liệu và môi trường. Sau khi chạy, nhóm còn phải phân loại kết quả, tái hiện lỗi, báo cáo, sửa test, dọn tài nguyên và cập nhật tài liệu.
+A plan that says "functional testing in three days" is usually insufficient to forecast effort. Before running tests, the team must understand requirements, identify risks, design scope, and prepare data and environments. After running tests, the team must also triage results, reproduce defects, report issues, fix tests, clean up resources, and update documentation.
 
-Tổng công việc có thể bao gồm:
+Total work can include:
 
-- Phân tích yêu cầu, kiến trúc và thay đổi.
-- Xác định rủi ro, phạm vi và tiêu chí hoàn tất.
-- Thiết kế test, dữ liệu và chiến lược bao phủ.
-- Chuẩn bị môi trường, tài khoản, công cụ và quyền.
-- Thực thi thủ công, tự động hoặc kết hợp.
-- Theo dõi, điều tra và báo cáo lỗi.
-- Xác minh sửa lỗi và chạy hồi quy.
-- Bảo trì test, fixture, môi trường và tài liệu.
+- Analyzing requirements, architecture, and changes.
+- Identifying risks, scope, and completion criteria.
+- Designing tests, data, and coverage strategy.
+- Preparing environments, accounts, tools, and permissions.
+- Executing manual, automated, or combined tests.
+- Tracking, investigating, and reporting defects.
+- Verifying bug fixes and running regression tests.
+- Maintaining tests, fixtures, environments, and documentation.
 
-Nếu các hoạt động này không được thể hiện trong kế hoạch, ước lượng dễ thấp hơn thực tế, người thực hiện bị quá tải và chất lượng bị ảnh hưởng khi thời hạn đến gần.
+If these activities are not represented in the plan, estimates tend to be lower than reality, executors become overloaded, and quality suffers as deadlines approach.
 
-### 1.2. Phân rã giúp gắn nguồn lực với rủi ro
+### 1.2. Work Breakdown Connects Resources to Risk
 
-Không phải mọi chức năng cần cùng mức công sức. Một thay đổi liên quan đến quyền truy cập, giao dịch tài chính hoặc dữ liệu nhạy cảm thường cần nhiều phân tích và bằng chứng hơn một thay đổi nội dung tĩnh.
+Not every feature requires the same amount of effort. A change involving access permissions, financial transactions, or sensitive data typically needs more analysis and evidence than a static content change.
 
-Phân rã theo rủi ro giúp trả lời:
+Risk-based work breakdown helps answer:
 
-- Hoạt động nào cần chuyên môn bảo mật, dữ liệu, hiệu năng hoặc tích hợp?
-- Cần môi trường và phụ thuộc nào để kiểm tra?
-- Công việc nào có thể chạy song song?
-- Công việc nào phải chờ đầu ra của giai đoạn trước?
-- Nếu thiếu người, thiết bị hoặc môi trường thì rủi ro nào tăng lên?
-- Phần nào cần được duy trì sau khi tính năng phát hành?
+- Which activities require security, data, performance, or integration expertise?
+- Which environments and dependencies are needed for verification?
+- Which tasks can run in parallel?
+- Which tasks must wait for outputs from the previous phase?
+- If people, devices, or environments are missing, which risks increase?
+- Which parts must be maintained after the feature is released?
 
-Nguồn lực nên được phân bổ theo giá trị và hậu quả nếu không thực hiện, thay vì chia đều theo số lượng test case.
+Resources should be allocated based on value and the consequences of not testing, rather than divided equally by test case count.
 
-### 1.3. Phân rã công việc và phân rã test case là hai việc khác nhau
+### 1.3. Work Breakdown and Test Case Breakdown Are Two Different Things
 
-Phân rã test case chia hành vi cần kiểm tra thành các trường hợp cụ thể. Phân rã công việc kiểm thử chia toàn bộ hoạt động cần làm để có được bằng chứng đáng tin cậy.
+Test case breakdown splits the behavior to be verified into specific cases. Testing work breakdown splits all activities needed to obtain reliable evidence.
 
-Ví dụ, một test case thanh toán thành công là một phần của công việc thực thi. Nhưng để chạy được nó, nhóm có thể cần phân tích hợp đồng nhà cung cấp, tạo tài khoản sandbox, cấu hình secret, chuẩn bị dữ liệu đơn hàng, kiểm tra callback, lưu trace và dọn giao dịch thử nghiệm. Những hoạt động này cần xuất hiện trong kế hoạch nguồn lực.
+For example, a successful payment test case is part of the execution work. However, to run it, the team may need to analyze the provider contract, create a sandbox account, configure secrets, prepare order data, verify callbacks, save traces, and clean up test transactions. These activities must appear in the resource plan.
 
-## 2. Mô hình bốn giai đoạn
+## 2. The Four-Phase Model
 
-### 2.1. Phân tích
+### 2.1. Analysis
 
-Giai đoạn phân tích xác định cần kiểm tra điều gì, vì sao cần kiểm tra và bằng chứng nào đủ để đưa ra quyết định.
+The analysis phase determines what needs to be verified, why it needs verification, and what evidence is sufficient to make a decision.
 
-Đầu vào thường gồm yêu cầu, tiêu chí chấp nhận, thiết kế, thay đổi mã nguồn, sơ đồ kiến trúc, lịch sử lỗi và dữ liệu vận hành. Đầu ra có thể là phạm vi kiểm thử, danh sách rủi ro, ma trận truy vết, chiến lược test, ước lượng và kế hoạch nguồn lực.
+Typical inputs include requirements, acceptance criteria, designs, source code changes, architecture diagrams, defect history, and operational data. Outputs may include test scope, risk list, traceability matrix, test strategy, estimates, and a resource plan.
 
-### 2.2. Chuẩn bị
+### 2.2. Preparation
 
-Giai đoạn chuẩn bị biến kế hoạch thành điều kiện có thể thực thi. Nhóm cấp phát hoặc xác minh môi trường, chuẩn bị dữ liệu, tài khoản, công cụ, quyền truy cập, test script và tiêu chí readiness.
+The preparation phase turns the plan into executable conditions. The team provisions or verifies environments, prepares data, accounts, tools, access permissions, test scripts, and readiness criteria.
 
-Đầu ra cần cho biết môi trường đã sẵn sàng, dữ liệu có thể tái lập, công cụ hoạt động và người thực hiện có đủ quyền hay chưa.
+Outputs must show whether the environment is ready, data is reproducible, tools work, and executors have sufficient permissions.
 
-### 2.3. Thực thi
+### 2.3. Execution
 
-Giai đoạn thực thi chạy test theo kế hoạch, thu thập kết quả, điều tra sai lệch, ghi nhận lỗi và xác minh các bản sửa. Đây không chỉ là thao tác chạy test; còn có triage, trao đổi với phát triển và đánh giá mức độ đủ của bằng chứng.
+The execution phase runs tests according to plan, collects results, investigates discrepancies, logs defects, and verifies fixes. This is not just the act of running tests; it also includes triage, collaboration with developers, and assessing the sufficiency of evidence.
 
-Đầu ra gồm kết quả test, lỗi đã xác nhận, bằng chứng, trạng thái bao phủ, rủi ro còn lại và đề xuất quyết định.
+Outputs include test results, confirmed defects, evidence, coverage status, residual risks, and recommendations for decision-making.
 
-### 2.4. Bảo trì
+### 2.4. Maintenance
 
-Giai đoạn bảo trì giữ cho bộ kiểm thử và tài nguyên hỗ trợ còn phù hợp sau mỗi thay đổi. Nhóm cập nhật test lỗi thời, loại bỏ trùng lặp, xử lý flaky test, cập nhật fixture, môi trường, tài liệu và liên kết truy vết.
+The maintenance phase keeps the test suite and supporting resources relevant after each change. The team updates outdated tests, removes duplicates, handles flaky tests, and updates fixtures, environments, documentation, and traceability links.
 
-Bảo trì là công việc liên tục trong suốt vòng đời sản phẩm, không phải chỉ thực hiện khi bộ test đã hỏng.
+Maintenance is continuous work throughout the product lifecycle, not something done only after the test suite breaks.
 
-### 2.5. Mối quan hệ giữa các giai đoạn
+### 2.5. Relationships Between Phases
 
-Các giai đoạn thường nối tiếp nhưng không phải lúc nào cũng tuyến tính. Khi thực thi phát hiện yêu cầu chưa rõ, nhóm có thể quay lại phân tích. Khi môi trường không sẵn sàng, nhóm quay lại chuẩn bị. Khi lỗi được sửa, test có thể cần cập nhật và chạy lại. Một thay đổi trong kiến trúc cũng có thể làm phát sinh phân tích và bảo trì mới.
+Phases usually follow one another, though not always linearly. When execution uncovers unclear requirements, the team may return to analysis. When an environment is not ready, the team returns to preparation. When a defect is fixed, tests may need to be updated and rerun. An architectural change can also trigger new analysis and maintenance.
 
-| Giai đoạn | Câu hỏi chính | Đầu ra quan trọng |
+| Phase | Key Question | Important Outputs |
 |---|---|---|
-| Phân tích | Cần xác minh điều gì và rủi ro nào quan trọng? | Phạm vi, rủi ro, chiến lược, tiêu chí, ước lượng. |
-| Chuẩn bị | Có đủ điều kiện để kiểm tra đáng tin cậy không? | Môi trường, dữ liệu, công cụ, quyền và readiness. |
-| Thực thi | Bằng chứng cho thấy kết quả thực tế là gì? | Kết quả test, lỗi, báo cáo và rủi ro còn lại. |
-| Bảo trì | Làm sao giữ kiểm thử hữu ích qua các thay đổi? | Test được cập nhật, flaky được xử lý, tài liệu và môi trường được duy trì. |
+| Analysis | What needs verification and which risks matter? | Scope, risks, strategy, criteria, estimates. |
+| Preparation | Are conditions sufficient for reliable verification? | Environments, data, tools, permissions, and readiness. |
+| Execution | What actual results does the evidence show? | Test results, defects, reports, and residual risks. |
+| Maintenance | How do we keep testing useful across changes? | Updated tests, resolved flakiness, maintained documentation and environments. |
 
-## 3. Phân rã công việc trong giai đoạn phân tích
+## 3. Work Breakdown in the Analysis Phase
 
-### 3.1. Thu thập và làm rõ đầu vào
+### 3.1. Gather and Clarify Inputs
 
-Các hoạt động có thể gồm:
+Activities may include:
 
-- Đọc yêu cầu, user story và tiêu chí chấp nhận.
-- Làm rõ hành vi chưa xác định, điều kiện biên và trạng thái lỗi.
-- Xem xét thay đổi thiết kế, API contract và schema dữ liệu.
-- Xác định thành phần, service và bên thứ ba bị ảnh hưởng.
-- Thu thập lịch sử sự cố, lỗi hồi quy và phản hồi người dùng.
-- Xác định nền tảng, trình duyệt, thiết bị và môi trường được hỗ trợ.
+- Reading requirements, user stories, and acceptance criteria.
+- Clarifying undefined behavior, boundary conditions, and error states.
+- Reviewing design changes, API contracts, and data schemas.
+- Identifying affected components, services, and third parties.
+- Collecting incident history, regression bugs, and user feedback.
+- Identifying supported platforms, browsers, devices, and environments.
 
-Cần có người chịu trách nhiệm làm rõ quyết định nghiệp vụ. QA có thể phát hiện câu hỏi và đề xuất tiêu chí, nhưng không nên tự giả định quy tắc mà chủ sở hữu sản phẩm chưa xác nhận.
+Someone must be accountable for clarifying business decisions. QA can surface questions and propose criteria, but should not assume rules that the product owner has not confirmed.
 
-### 3.2. Phân tích rủi ro và phạm vi
+### 3.2. Risk and Scope Analysis
 
-Chia công việc thành các hoạt động cụ thể:
+Break the work into concrete activities:
 
-1. Xác định tài sản và hành trình quan trọng.
-2. Nhận diện tác nhân, trạng thái và ranh giới có rủi ro.
-3. Đánh giá khả năng xảy ra và tác động.
-4. Xác định các khu vực cần kiểm thử sâu.
-5. Ghi rõ phần nằm ngoài phạm vi và lý do.
-6. Xác định rủi ro còn lại cần người có thẩm quyền xem xét.
+1. Identify critical assets and journeys.
+2. Identify risky actors, states, and boundaries.
+3. Assess likelihood and impact.
+4. Identify areas needing deep testing.
+5. Explicitly document what is out of scope and why.
+6. Identify residual risks requiring review by an authorized decision-maker.
 
-Đầu ra nên có danh sách rủi ro ưu tiên, không chỉ là một câu “kiểm thử toàn bộ”.
+Outputs should include a prioritized risk list, not just a sentence saying "test everything."
 
-### 3.3. Thiết kế chiến lược và độ bao phủ
+### 3.3. Strategy and Coverage Design
 
-Công việc có thể gồm:
+Work may include:
 
-- Chọn tầng unit, contract, API, integration, UI/E2E và kiểm thử phi chức năng.
-- Xác định phân vùng tương đương và giá trị biên.
-- Chọn luồng thành công, lỗi, phục hồi và quyền truy cập.
-- Xác định phần có thể tự động hóa và phần cần kiểm thử thủ công/khám phá.
-- Xác định dữ liệu, fixture và phụ thuộc.
-- Xác định tiêu chí hoàn tất và bằng chứng.
-- Liên kết yêu cầu, rủi ro, test case và kết quả.
+- Selecting unit, contract, API, integration, UI/E2E, and non-functional testing layers.
+- Identifying equivalence partitions and boundary values.
+- Selecting success, error, recovery, and access-permission flows.
+- Determining what can be automated and what requires manual/exploratory testing.
+- Defining data, fixtures, and dependencies.
+- Defining completion criteria and evidence.
+- Linking requirements, risks, test cases, and results.
 
-Không phải mọi mục tiêu cần được kiểm tra ở mọi tầng. Hãy chọn tầng có thể chứng minh rủi ro với độ tin cậy và chi phí phù hợp.
+Not every objective needs to be tested at every layer. Choose the layer that can prove the risk with appropriate confidence and cost.
 
-### 3.4. Ước lượng và lập kế hoạch
+### 3.4. Estimation and Planning
 
-Ước lượng phân tích cần tính đến:
+Analysis estimation should account for:
 
-- Độ rõ của yêu cầu và thời gian cần để làm rõ.
-- Số thành phần hoặc nhóm liên quan.
-- Mức độ phức tạp của luồng và trạng thái.
-- Mức độ mới của công nghệ hoặc công cụ.
-- Nhu cầu review chuyên môn.
-- Thời gian chuẩn bị ma trận và tài liệu.
-- Rủi ro phát sinh từ phụ thuộc bên ngoài.
+- Clarity of requirements and time needed for clarification.
+- Number of components or teams involved.
+- Complexity of flows and states.
+- Novelty of technologies or tools.
+- Need for specialist review.
+- Time to prepare matrices and documentation.
+- Risks arising from external dependencies.
 
-Đừng chỉ ước lượng theo số lượng test case. Hai test case có thể có chi phí rất khác nhau nếu một ca chỉ kiểm tra API cục bộ, còn ca kia cần nhiều service, tài khoản và callback bất đồng bộ.
+Do not estimate solely by test case count. Two test cases can have vastly different costs if one checks a local API while the other requires multiple services, accounts, and asynchronous callbacks.
 
-## 4. Phân rã công việc trong giai đoạn chuẩn bị
+## 4. Work Breakdown in the Preparation Phase
 
-### 4.1. Môi trường và hạ tầng
+### 4.1. Environment and Infrastructure
 
-Các hoạt động thường gồm:
+Typical activities include:
 
-- Đặt chỗ hoặc cấp phát môi trường.
-- Triển khai đúng build và phiên bản phụ thuộc.
-- Cấu hình database, broker, cache, network và storage.
-- Áp dụng migration và feature flag.
-- Kiểm tra health, readiness và quyền truy cập.
-- Xác minh tài nguyên và quota cho mức song song.
-- Chuẩn bị log, metrics, trace và dashboard.
+- Reserving or provisioning environments.
+- Deploying the correct build and dependency versions.
+- Configuring databases, brokers, caches, networks, and storage.
+- Applying migrations and feature flags.
+- Checking health, readiness, and access permissions.
+- Verifying resources and quotas for concurrency levels.
+- Preparing logs, metrics, traces, and dashboards.
 
-Cần phân biệt thời gian chờ môi trường với công sức lao động. Ví dụ, provisioning mất hai giờ nhưng chỉ cần 20 phút thao tác của kỹ sư; hai con số này ảnh hưởng kế hoạch theo cách khác nhau.
+Distinguish environment waiting time from labor effort. For example, provisioning takes two hours but requires only 20 minutes of engineer hands-on work; these two numbers affect the plan differently.
 
-### 4.2. Dữ liệu và tài khoản
+### 4.2. Data and Accounts
 
-Công việc chuẩn bị dữ liệu có thể gồm:
+Data preparation work may include:
 
-- Thiết kế fixture và trạng thái ban đầu.
-- Tạo dữ liệu đại diện và dữ liệu biên.
-- Chuẩn bị tài khoản theo vai trò.
-- Xác minh quyền và trạng thái session.
-- Ẩn danh hoặc tổng hợp dữ liệu nếu cần dữ liệu gần thực tế.
-- Định danh dữ liệu theo test run để tránh xung đột.
-- Xác định cách cleanup và TTL.
+- Designing fixtures and initial states.
+- Creating representative data and boundary data.
+- Preparing role-based accounts.
+- Verifying permissions and session states.
+- Anonymizing or synthesizing data if near-realistic data is needed.
+- Namespacing data per test run to avoid collisions.
+- Defining cleanup methods and TTLs.
 
-Nếu dữ liệu phụ thuộc nhiều service, cần phối hợp với người sở hữu từng nguồn. Dữ liệu không hợp lệ hoặc không nhất quán có thể khiến test thất bại trước khi hành vi mục tiêu được thực thi.
+If data depends on multiple services, coordinate with the owner of each source. Invalid or inconsistent data can cause tests to fail before the target behavior is executed.
 
-### 4.3. Công cụ và automation
+### 4.3. Tools and Automation
 
-Các hoạt động có thể gồm:
+Activities may include:
 
-- Cấu hình test runner và dependency.
-- Thiết lập browser grid hoặc thiết bị.
-- Cấu hình pipeline, secret và quyền service account.
-- Chuẩn bị test script, helper, fixture và assertion.
-- Xác minh công cụ báo cáo và lưu artifact.
-- Kiểm tra khả năng tái lập trên máy khác hoặc CI.
+- Configuring test runners and dependencies.
+- Setting up browser grids or devices.
+- Configuring pipelines, secrets, and service account permissions.
+- Preparing test scripts, helpers, fixtures, and assertions.
+- Verifying reporting tools and artifact storage.
+- Checking reproducibility on another machine or in CI.
 
-Không nên tính một framework automation là “đã sẵn sàng” chỉ vì nó cài được. Cần xác minh nó kết nối đúng môi trường, có thể tạo dữ liệu và trả kết quả có thể điều tra.
+Do not count an automation framework as "ready" just because it installs. Verify that it connects to the right environment, can create data, and returns investigable results.
 
-### 4.4. Readiness gate
+### 4.4. Readiness Gate
 
-Trước khi thực thi, xác minh:
+Before execution, verify:
 
-- Artifact đúng commit/build.
-- Service bắt buộc đã sẵn sàng.
-- Database schema đúng phiên bản.
-- Broker, queue và consumer đã sẵn sàng nếu cần.
-- Tài khoản và quyền hợp lệ.
-- Fixture đã được tạo và kiểm tra.
-- Sandbox bên ngoài có thể truy cập.
-- Công cụ thu thập bằng chứng hoạt động.
-- Không có bảo trì hoặc thay đổi gây nhiễu.
+- Artifacts match the right commit/build.
+- Mandatory services are ready.
+- Database schema is on the correct version.
+- Brokers, queues, and consumers are ready if needed.
+- Accounts and permissions are valid.
+- Fixtures are created and verified.
+- External sandboxes are accessible.
+- Evidence collection tools are working.
+- No interfering maintenance or changes are underway.
 
-Nếu một điều kiện bắt buộc không đạt, trạng thái cần là BLOCKED hoặc ENVIRONMENT_FAILURE. Không nên bắt đầu suite rồi coi lỗi setup là lỗi chức năng.
+If a mandatory condition fails, the status should be BLOCKED or ENVIRONMENT_FAILURE. Do not start the suite and treat setup errors as functional bugs.
 
-## 5. Phân rã công việc trong giai đoạn thực thi
+## 5. Work Breakdown in the Execution Phase
 
-### 5.1. Chạy test và ghi kết quả
+### 5.1. Run Tests and Record Results
 
-Công việc có thể gồm:
+Work may include:
 
-- Chạy suite theo thứ tự và mức song song đã định.
-- Theo dõi tiến độ, tài nguyên và trạng thái môi trường.
-- Lưu kết quả pass, fail, skipped và blocked.
-- Thu thập log, screenshot, trace và request/response đã lọc dữ liệu nhạy cảm.
-- Ghi nhận phiên bản, dữ liệu và cấu hình của run.
-- Đối chiếu test đã chạy với phạm vi kế hoạch.
+- Running suites in the planned order and concurrency level.
+- Monitoring progress, resources, and environment status.
+- Saving pass, fail, skipped, and blocked results.
+- Collecting logs, screenshots, traces, and redacted request/response payloads.
+- Recording the run's version, data, and configuration.
+- Reconciling executed tests against planned scope.
 
-Thời gian chạy của suite không đồng nghĩa với công sức con người. Một job chạy tự động trong một giờ có thể cần ít thao tác nhưng vẫn cần người theo dõi, triage và xử lý kết quả.
+Suite runtime does not equal human effort. A one-hour automated job may require little manual interaction but still needs someone to monitor, triage, and handle results.
 
-### 5.2. Triage và điều tra lỗi
+### 5.2. Triage and Defect Investigation
 
-Khi test thất bại, cần phân loại:
+When a test fails, classify it as:
 
-- Lỗi sản phẩm.
-- Lỗi test hoặc assertion.
-- Lỗi môi trường/hạ tầng.
-- Lỗi dữ liệu hoặc fixture.
-- Lỗi dependency bên ngoài.
-- Flaky hoặc chưa đủ bằng chứng.
+- Product defect.
+- Test or assertion defect.
+- Environment/infrastructure error.
+- Data or fixture error.
+- External dependency error.
+- Flaky or insufficient evidence.
 
-Công việc điều tra có thể gồm tái hiện, thu thập trace, kiểm tra dữ liệu, so sánh phiên bản, phân tích thay đổi và trao đổi với developer hoặc owner của dependency.
+Investigation work may include reproducing, collecting traces, inspecting data, comparing versions, analyzing changes, and discussing with developers or dependency owners.
 
-Không nên ước lượng triage bằng một tỷ lệ cố định cho mọi dự án. Hệ thống mới, tích hợp phức tạp hoặc môi trường không ổn định thường cần dự phòng điều tra lớn hơn.
+Do not estimate triage using a fixed percentage across all projects. New systems, complex integrations, or unstable environments typically require a larger investigation buffer.
 
-### 5.3. Báo cáo và quyết định
+### 5.3. Reporting and Decision-Making
 
-Báo cáo cần nêu:
+Reports should state:
 
-- Phạm vi đã thực thi và chưa thực thi.
-- Kết quả theo test layer hoặc nhóm rủi ro.
-- Lỗi đã xác nhận và mức độ ảnh hưởng.
-- Test bị block, skip hoặc quarantine.
-- Chất lượng môi trường và giới hạn bằng chứng.
-- Rủi ro còn lại, biện pháp giảm thiểu và owner.
-- Khuyến nghị cho quyết định tiếp theo.
+- Executed and unexecuted scope.
+- Results by test layer or risk group.
+- Confirmed defects and their impact.
+- Blocked, skipped, or quarantined tests.
+- Environment quality and evidence limitations.
+- Residual risks, mitigations, and owners.
+- Recommendations for the next decision.
 
-Người thực hiện kiểm thử cung cấp bằng chứng và khuyến nghị. Quyết định chấp nhận rủi ro hoặc phát hành cần thuộc đúng vai trò có thẩm quyền.
+Test executors provide evidence and recommendations. Risk acceptance or release decisions must belong to the appropriately authorized role.
 
-### 5.4. Xác minh sửa lỗi và hồi quy
+### 5.4. Fix Verification and Regression
 
-Khi có bản sửa:
+When a fix arrives:
 
-1. Xác minh lỗi gốc đã được tái hiện và hiểu.
-2. Chạy lại test tái hiện lỗi.
-3. Chạy test liên quan đến vùng bị ảnh hưởng.
-4. Chạy regression suite phù hợp.
-5. Xác minh không tạo lỗi mới hoặc tác dụng phụ.
-6. Cập nhật trạng thái lỗi và bằng chứng.
+1. Verify the original defect was reproduced and understood.
+2. Rerun the test that reproduces the defect.
+3. Run tests related to the affected area.
+4. Run the appropriate regression suite.
+5. Verify no new bugs or side effects were introduced.
+6. Update defect status and evidence.
 
-Cần tính thời gian cho vòng lặp sửa và xác minh. Một lỗi có thể cần nhiều vòng trao đổi và build trước khi được xác nhận đóng.
+Account for time in the fix-and-verify loop. A defect may require multiple rounds of discussion and builds before it is confirmed closed.
 
-## 6. Phân rã công việc trong giai đoạn bảo trì
+## 6. Work Breakdown in the Maintenance Phase
 
-### 6.1. Bảo trì test case và automation
+### 6.1. Test Case and Automation Maintenance
 
-Các hoạt động thường xuyên:
+Regular activities:
 
-- Cập nhật test theo yêu cầu hoặc hành vi mới.
-- Sửa selector, fixture và helper lỗi thời.
-- Loại bỏ test trùng hoặc không còn giá trị.
-- Điều tra và giảm flaky test.
-- Tối ưu thời gian chạy và mức song song.
-- Cập nhật test impact mapping và tag.
-- Bổ sung regression test từ lỗi đã sửa.
+- Updating tests for new requirements or behavior.
+- Fixing outdated selectors, fixtures, and helpers.
+- Removing duplicate or low-value tests.
+- Investigating and reducing flaky tests.
+- Optimizing runtime and concurrency levels.
+- Updating test impact mapping and tags.
+- Adding regression tests from fixed defects.
 
-Không nên chỉ sửa test để làm pipeline xanh nếu nguyên nhân là sản phẩm sai. Cần phân biệt lỗi test với regression thật.
+Do not fix a test just to make the pipeline green if the root cause is a faulty product. Distinguish test defects from real regressions.
 
-### 6.2. Bảo trì môi trường và dữ liệu
+### 6.2. Environment and Data Maintenance
 
-Công việc có thể gồm:
+Work may include:
 
-- Cập nhật image, runtime và dependency.
-- Rà soát cấu hình drift.
-- Gia hạn hoặc thu hồi credential.
-- Cập nhật sandbox và quota.
-- Dọn fixture, tài khoản và tài nguyên mồ côi.
-- Kiểm tra backup và khả năng khôi phục nếu thuộc phạm vi.
-- Cập nhật readiness và cleanup automation.
+- Updating images, runtimes, and dependencies.
+- Auditing configuration drift.
+- Renewing or revoking credentials.
+- Updating sandboxes and quotas.
+- Cleaning up orphaned fixtures, accounts, and resources.
+- Testing backups and recovery capability if in scope.
+- Updating readiness and cleanup automation.
 
-Môi trường dùng lâu có thể tích lũy dữ liệu và cấu hình ngoài dự kiến. Cần có lịch reset, kiểm tra drift hoặc cấp phát mới theo mức độ rủi ro.
+Long-lived environments accumulate unexpected data and configuration. Schedule resets, drift checks, or fresh provisioning based on risk levels.
 
-### 6.3. Bảo trì tài liệu và truy vết
+### 6.3. Documentation and Traceability Maintenance
 
-Giữ đồng bộ:
+Keep in sync:
 
-- Yêu cầu và tiêu chí chấp nhận.
-- Danh mục rủi ro.
-- Test plan và test case.
-- Hướng dẫn setup và cleanup.
-- Ma trận môi trường.
-- Runbook điều tra lỗi.
-- Báo cáo và quyết định chấp nhận rủi ro.
+- Requirements and acceptance criteria.
+- Risk register.
+- Test plans and test cases.
+- Setup and cleanup guides.
+- Environment matrix.
+- Defect investigation runbooks.
+- Reports and risk acceptance decisions.
 
-Tài liệu cũ có thể khiến người mới chạy test sai cách hoặc hiểu nhầm phạm vi bằng chứng.
+Outdated documentation can cause newcomers to run tests incorrectly or misunderstand evidence scope.
 
-### 6.4. Rà soát giá trị và loại bỏ nợ kiểm thử
+### 6.4. Value Review and Test Debt Removal
 
-Định kỳ đánh giá:
+Periodically evaluate:
 
-- Test nào còn bảo vệ rủi ro hiện tại?
-- Test nào không còn chạy hoặc thường xuyên flaky?
-- Test nào có thể chuyển xuống tầng thấp hơn để chạy nhanh hơn?
-- Test nào cần thêm do lỗi production hoặc thay đổi kiến trúc?
-- Môi trường nào không còn được sử dụng?
-- Công cụ hoặc tài khoản nào có thể thu hồi?
-- Có test nào phụ thuộc vào người hoặc kiến thức đơn lẻ không?
+- Which tests still protect current risks?
+- Which tests no longer run or are frequently flaky?
+- Which tests can move to a lower layer to run faster?
+- Which tests need to be added due to production bugs or architectural changes?
+- Which environments are no longer used?
+- Which tools or accounts can be revoked?
+- Are any tests dependent on a single person or isolated knowledge?
 
-Bảo trì không chỉ là sửa lỗi. Nó còn là việc giảm chi phí sở hữu và giữ bộ kiểm thử phù hợp với sản phẩm.
+Maintenance is not just fixing bugs. It is also reducing ownership cost and keeping the test suite aligned with the product.
 
-## 7. Xác định các loại nguồn lực cần thiết
+## 7. Identifying Required Resource Types
 
-### 7.1. Con người và kỹ năng
+### 7.1. People and Skills
 
-Nguồn lực con người nên được mô tả theo kỹ năng và trách nhiệm, không chỉ theo chức danh.
+Human resources should be described by skills and responsibilities, not just job titles.
 
-| Năng lực | Hoạt động có thể cần |
+| Capability | Activities That May Be Needed |
 |---|---|
-| Phân tích nghiệp vụ | Làm rõ hành vi, trạng thái và tiêu chí chấp nhận. |
-| Thiết kế kiểm thử | Phân tích rủi ro, phân vùng dữ liệu và thiết kế bao phủ. |
-| API và tích hợp | Kiểm tra contract, service, database và message flow. |
-| UI/E2E | Thiết kế hành trình, selector và xác minh trải nghiệm. |
-| Automation | Framework, pipeline, fixture, báo cáo và giảm flaky. |
-| Bảo mật | Xác thực, phân quyền, dữ liệu nhạy cảm và kiểm tra bảo mật. |
-| Hiệu năng | Thiết kế tải, dữ liệu, đo lường và phân tích bottleneck. |
-| Dữ liệu | Chuẩn bị, ẩn danh, đối soát và cleanup. |
-| DevOps/SRE | Cấp phát môi trường, readiness, observability và teardown. |
-| Phát triển | Giải thích thiết kế, sửa lỗi và hỗ trợ điều tra. |
+| Business analysis | Clarifying behavior, states, and acceptance criteria. |
+| Test design | Risk analysis, data partitioning, and coverage design. |
+| API and integration | Verifying contracts, services, databases, and message flows. |
+| UI/E2E | Designing journeys, selectors, and experience verification. |
+| Automation | Frameworks, pipelines, fixtures, reporting, and flakiness reduction. |
+| Security | Authentication, authorization, sensitive data, and security checks. |
+| Performance | Load design, data, measurement, and bottleneck analysis. |
+| Data | Preparation, anonymization, reconciliation, and cleanup. |
+| DevOps/SRE | Environment provisioning, readiness, observability, and teardown. |
+| Development | Explaining design, fixing bugs, and supporting investigation. |
 
-Một người có thể đảm nhiệm nhiều năng lực, nhưng cần tránh phụ thuộc vào một cá nhân duy nhất cho kiến thức quan trọng. Với kỹ năng hiếm, cần đặt lịch sớm hoặc chuẩn bị phương án thay thế.
+One person can cover multiple capabilities, but avoid relying on a single individual for critical knowledge. For scarce skills, schedule early or prepare alternatives.
 
-### 7.2. Môi trường và hạ tầng
+### 7.2. Environment and Infrastructure
 
-Ghi rõ nhu cầu:
+Specify needs:
 
-- Số lượng môi trường và thời gian sử dụng.
-- CPU, memory, storage và network.
-- Database, broker, cache và service phụ thuộc.
-- Browser, thiết bị hoặc hệ điều hành.
-- Sandbox và quota bên thứ ba.
-- Khả năng chạy song song.
-- Thời gian cấp phát và thu hồi.
+- Number of environments and usage duration.
+- CPU, memory, storage, and network.
+- Databases, brokers, caches, and dependent services.
+- Browsers, devices, or operating systems.
+- Third-party sandboxes and quotas.
+- Parallel execution capability.
+- Provisioning and teardown time.
 
-Môi trường có thể có chi phí theo giờ hoặc theo tài nguyên. Cần tính cả thời gian chờ và chi phí giữ môi trường khi không sử dụng.
+Environments may incur hourly or resource-based costs. Account for both wait time and the cost of keeping idle environments running.
 
-### 7.3. Công cụ và giấy phép
+### 7.3. Tools and Licenses
 
-Các loại công cụ có thể gồm:
+Tool categories may include:
 
-- Test management và quản lý yêu cầu.
-- Automation framework và CI runner.
-- Browser/device grid.
-- API client và contract testing.
+- Test management and requirements management.
+- Automation frameworks and CI runners.
+- Browser/device grids.
+- API clients and contract testing.
 - Performance/load testing.
 - Security scanning.
-- Log, metrics, tracing và dashboard.
-- Báo cáo, artifact storage và quản lý dữ liệu.
+- Logging, metrics, tracing, and dashboards.
+- Reporting, artifact storage, and data management.
 
-Ghi rõ ai cần quyền sử dụng, số lượng license, giới hạn concurrent session, thời hạn và chi phí. Không nên giả định mọi thành viên đều có quyền truy cập công cụ hoặc dữ liệu.
+Specify who needs access, license counts, concurrent session limits, expiration dates, and costs. Never assume every team member has access to tools or data.
 
-### 7.4. Dữ liệu, quyền và phụ thuộc
+### 7.4. Data, Permissions, and Dependencies
 
-Dữ liệu thử nghiệm, tài khoản, certificate, API key, network access và sự hỗ trợ từ nhóm khác đều là nguồn lực cần lập kế hoạch. Một test có thể chỉ mất vài phút để chạy nhưng cần nhiều ngày chờ sandbox hoặc quyền truy cập được cấp.
+Test data, accounts, certificates, API keys, network access, and support from other teams are all resources requiring planning. A test may take only minutes to run yet require days waiting for a sandbox or access permission to be granted.
 
-Phân biệt:
+Distinguish:
 
-- Công sức trực tiếp của nhóm.
-- Thời gian chờ phụ thuộc.
-- Thời gian tài nguyên được giữ.
-- Chi phí giấy phép hoặc hạ tầng.
-- Chi phí điều tra và xử lý sự cố.
+- Direct team effort.
+- Dependency wait time.
+- Resource retention time.
+- License or infrastructure costs.
+- Investigation and incident-handling costs.
 
-## 8. Ước lượng công việc và dự phòng
+## 8. Work Estimation and Contingency
 
-### 8.1. Ước lượng theo work breakdown structure
+### 8.1. Estimate Using a Work Breakdown Structure
 
-Tạo danh sách công việc phân cấp theo bốn giai đoạn, sau đó ước lượng từng hoạt động. Ví dụ:
+Create a hierarchical work list across the four phases, then estimate each activity. For example:
 
-| Giai đoạn | Work package | Đầu ra |
+| Phase | Work Package | Output |
 |---|---|---|
-| Phân tích | Review yêu cầu và làm rõ | Danh sách câu hỏi được xác nhận. |
-| Phân tích | Risk assessment và test strategy | Risk register và phạm vi test. |
-| Phân tích | Thiết kế test và ước lượng | Test design và resource plan. |
-| Chuẩn bị | Cấp phát môi trường | Environment ID và phiên bản. |
-| Chuẩn bị | Chuẩn bị dữ liệu và tài khoản | Fixture và account matrix. |
-| Chuẩn bị | Setup automation và readiness | Pipeline/job sẵn sàng. |
-| Thực thi | Chạy test và thu bằng chứng | Test results và artifacts. |
-| Thực thi | Triage và xác minh lỗi | Bug reports và retest results. |
-| Thực thi | Báo cáo và quyết định | Quality report và residual risks. |
-| Bảo trì | Cập nhật test/fixture | Bộ test được đồng bộ. |
-| Bảo trì | Sửa flaky và môi trường | Reliability improvements. |
-| Bảo trì | Cập nhật tài liệu và truy vết | Tài liệu hiện hành. |
+| Analysis | Requirements review and clarification | Confirmed list of questions. |
+| Analysis | Risk assessment and test strategy | Risk register and test scope. |
+| Analysis | Test design and estimation | Test design and resource plan. |
+| Preparation | Environment provisioning | Environment ID and versions. |
+| Preparation | Data and account preparation | Fixtures and account matrix. |
+| Preparation | Automation setup and readiness | Pipeline/job ready. |
+| Execution | Run tests and collect evidence | Test results and artifacts. |
+| Execution | Triage and defect verification | Bug reports and retest results. |
+| Execution | Reporting and decision | Quality report and residual risks. |
+| Maintenance | Update tests/fixtures | Synchronized test suite. |
+| Maintenance | Fix flakiness and environments | Reliability improvements. |
+| Maintenance | Update documentation and traceability | Current documentation. |
 
-Ước lượng nên bao gồm người thực hiện, thời lượng, phụ thuộc và mức độ không chắc chắn. Có thể dùng giờ công, ngày công hoặc story point tùy cách quản lý của nhóm, nhưng phải thống nhất đơn vị.
+Estimates should include assignee, duration, dependencies, and uncertainty level. You can use person-hours, person-days, or story points depending on team management practices, but units must be consistent.
 
-### 8.2. Phân biệt effort và elapsed time
+### 8.2. Distinguish Effort and Elapsed Time
 
-- **Effort:** tổng thời gian lao động thực tế cần bỏ ra.
-- **Elapsed time:** thời gian lịch từ lúc bắt đầu đến khi hoàn thành, gồm cả chờ đợi và phụ thuộc.
+- **Effort:** total actual labor time required.
+- **Elapsed time:** calendar time from start to finish, including waiting and dependencies.
 
-Ví dụ, cấp quyền sandbox cần 30 phút công sức của người phụ trách nhưng có thể mất hai ngày lịch để được phê duyệt. Nếu chỉ ghi 30 phút, kế hoạch mốc phát hành sẽ thiếu hai ngày chờ.
+For example, granting sandbox permissions takes 30 minutes of effort from the owner but may take two calendar days for approval. Recording only 30 minutes will leave the release milestone plan two days short.
 
-### 8.3. Dùng ước lượng theo khoảng khi chưa chắc chắn
+### 8.3. Use Range Estimates Under Uncertainty
 
-Với công việc chưa rõ, có thể dùng ba điểm:
+For unclear work, three-point estimation can be used:
 
-- Optimistic: điều kiện thuận lợi.
-- Most likely: kịch bản có khả năng cao nhất.
-- Pessimistic: có phụ thuộc hoặc vấn đề phát sinh.
+- Optimistic: favorable conditions.
+- Most likely: the most probable scenario.
+- Pessimistic: dependencies or issues arise.
 
-Một cách ước lượng tham khảo là:
+A reference estimation formula is:
 
 \[
 E = \frac{O + 4M + P}{6}
 \]
 
-Trong đó \(O\) là ước lượng lạc quan, \(M\) là ước lượng có khả năng cao nhất và \(P\) là ước lượng bi quan. Công thức chỉ là công cụ hỗ trợ, không thay thế việc xem xét giả định và rủi ro.
+Where \(O\) is the optimistic estimate, \(M\) is the most likely estimate, and \(P\) is the pessimistic estimate. The formula is only a supporting tool, not a replacement for examining assumptions and risks.
 
-### 8.4. Dự phòng theo rủi ro
+### 8.4. Risk-Based Contingency
 
-Dự phòng cần dựa trên nguồn bất định cụ thể:
+Contingency should be based on specific sources of uncertainty:
 
-- Yêu cầu chưa rõ.
-- Phụ thuộc bên ngoài chưa xác nhận.
-- Môi trường mới hoặc chưa ổn định.
-- Dữ liệu khó chuẩn bị.
-- Tích hợp nhiều service.
-- Kỹ năng chuyên môn khan hiếm.
-- Lịch sử có nhiều vòng sửa và retest.
+- Unclear requirements.
+- Unconfirmed external dependencies.
+- New or unstable environments.
+- Hard-to-prepare data.
+- Multi-service integrations.
+- Scarce specialist skills.
+- History of multiple fix and retest cycles.
 
-Không nên thêm một tỷ lệ dự phòng tùy tiện rồi coi mọi rủi ro đã được bao phủ. Hãy ghi lý do, giả định và điều kiện sử dụng dự phòng.
+Do not add an arbitrary contingency percentage and assume all risks are covered. Document the rationale, assumptions, and trigger conditions for using contingency.
 
-## 9. Phân công, trách nhiệm và phụ thuộc
+## 9. Assignment, Accountability, and Dependencies
 
-### 9.1. Giao việc theo năng lực và quyền quyết định
+### 9.1. Assign Work by Capability and Decision Authority
 
-Mỗi work package nên có một người chịu trách nhiệm chính, người phối hợp và người có quyền xác nhận đầu ra. Tránh giao nhiệm vụ chung cho “QA team” mà không có owner cụ thể.
+Each work package should have a primary person responsible, collaborators, and someone authorized to confirm outputs. Avoid assigning tasks generically to the "QA team" without a specific owner.
 
-Ví dụ:
+Example:
 
-| Công việc | Responsible | Accountable / xác nhận | Phối hợp |
+| Work | Responsible | Accountable / Confirmer | Consulted / Collaborating |
 |---|---|---|---|
-| Làm rõ tiêu chí nghiệp vụ | QA/analyst | Product owner | Developer |
-| Phân tích rủi ro kỹ thuật | QA/tech lead | Tech lead | Security, operations |
-| Cấp phát môi trường | DevOps/SRE | Environment owner | QA, developer |
-| Chuẩn bị fixture | QA/developer | Test lead | Data owner |
-| Thực thi và triage | QA/test engineer | Test lead | Developer, service owner |
-| Xử lý lỗi | Developer | Tech lead | QA |
-| Chấp nhận rủi ro release | Release owner | Người có thẩm quyền | Product, security, operations |
+| Clarify business criteria | QA/analyst | Product owner | Developer |
+| Technical risk analysis | QA/tech lead | Tech lead | Security, operations |
+| Provision environment | DevOps/SRE | Environment owner | QA, developer |
+| Prepare fixtures | QA/developer | Test lead | Data owner |
+| Execution and triage | QA/test engineer | Test lead | Developer, service owner |
+| Resolve defects | Developer | Tech lead | QA |
+| Accept release risk | Release owner | Authorized decision-maker | Product, security, operations |
 
-Ma trận này chỉ là ví dụ; tổ chức cần xác định vai trò thật và quyền quyết định tương ứng.
+This matrix is only an example; the organization must define real roles and corresponding decision authorities.
 
-### 9.2. Xác định phụ thuộc và đường găng
+### 9.2. Identify Dependencies and the Critical Path
 
-Một số công việc không thể bắt đầu trước khi đầu ra khác hoàn tất. Ví dụ, test E2E cần môi trường, tài khoản, dữ liệu và API đã sẵn sàng. Nếu quyền sandbox là phụ thuộc lâu nhất, nó có thể nằm trên đường găng dù công sức trực tiếp thấp.
+Some tasks cannot start before another output finishes. For example, E2E tests need environments, accounts, data, and APIs ready. If sandbox permissions are the longest dependency, they may lie on the critical path even with low direct effort.
 
-Ghi:
+Record:
 
-- Công việc tiền nhiệm.
-- Người hoặc nhóm cung cấp đầu vào.
-- Ngày cần có đầu ra.
-- Thời gian chờ dự kiến.
-- Phương án thay thế nếu trễ.
-- Tác động đến mốc tổng thể.
+- Predecessor task.
+- Person or team supplying the input.
+- Date the output is needed.
+- Expected wait time.
+- Fallback option if delayed.
+- Impact on the overall milestone.
 
-Có thể chạy song song các công việc độc lập như review yêu cầu, chuẩn bị test data và viết test ở tầng unit. Nhưng không nên giả định có thể chạy song song nếu chúng cùng sửa dữ liệu hoặc môi trường dùng chung.
+Independent tasks such as requirements review, test data preparation, and unit-level test writing can run in parallel. However, do not assume parallel execution is safe if tasks modify shared data or environments.
 
-### 9.3. Cân bằng tải và tránh phân bổ quá mức
+### 9.3. Load Balancing and Avoiding Overallocation
 
-Một người có thể được giao nhiều work package nhưng không thể thực hiện tất cả cùng lúc. Khi lập lịch, cần xem:
+One person may be assigned multiple work packages but cannot execute all of them simultaneously. When scheduling, consider:
 
-- Năng lực thực tế sau khi trừ họp, hỗ trợ và công việc vận hành.
-- Thời gian nghỉ và lịch vắng mặt.
-- Số nhiệm vụ cần chuyên môn hiếm.
-- Công việc đang chạy song song.
-- Thời gian chờ review hoặc phê duyệt.
-- Khả năng chuyển giao khi người phụ trách vắng mặt.
+- Effective capacity after subtracting meetings, support, and operational work.
+- Leave and absence calendars.
+- Number of tasks requiring scarce expertise.
+- Concurrent tasks in progress.
+- Wait time for reviews or approvals.
+- Handoff capability when an assignee is absent.
 
-Không lập kế hoạch với giả định 100% thời gian của mọi người đều dành cho một dự án.
+Never plan assuming 100% of everyone's time is dedicated to a single project.
 
-## 10. Ví dụ: phân rã nguồn lực cho một thay đổi checkout
+## 10. Example: Resource Breakdown for a Checkout Change
 
-Giả sử nhóm thêm phương thức thanh toán mới và cần kiểm tra tính đúng đắn của giao dịch, callback, UI và khả năng phục hồi.
+Suppose a team adds a new payment method and needs to verify transaction correctness, callbacks, UI, and resilience.
 
-### 10.1. Work breakdown theo bốn giai đoạn
+### 10.1. Four-Phase Work Breakdown
 
-| Giai đoạn | Hoạt động | Đầu ra | Nguồn lực chính |
+| Phase | Activity | Output | Primary Resources |
 |---|---|---|---|
-| Phân tích | Làm rõ luồng, hợp đồng và trạng thái giao dịch. | Sequence flow và tiêu chí chấp nhận. | Product, QA, developer. |
-| Phân tích | Đánh giá rủi ro tiền, quyền, callback trùng và timeout. | Risk register và test scope. | QA, tech lead, security. |
-| Phân tích | Chọn unit, API, integration và E2E test. | Test design và ước lượng. | QA, developer. |
-| Chuẩn bị | Cấp phát môi trường và payment sandbox. | Environment sẵn sàng. | DevOps/SRE, service owner. |
-| Chuẩn bị | Tạo tài khoản, đơn hàng và fixture. | Dữ liệu test có namespace. | QA, developer. |
-| Chuẩn bị | Cấu hình secret, callback URL và log/trace. | Credential và observability sẵn sàng. | DevOps, security, QA. |
-| Thực thi | Chạy unit, API, contract và integration test. | Kết quả theo từng tầng. | Developer, QA. |
-| Thực thi | Chạy UI/E2E cho hành trình đại diện. | Bằng chứng người dùng. | QA automation. |
-| Thực thi | Triage timeout, callback lặp và trạng thái sai. | Bug và phân tích nguyên nhân. | QA, developer, payment owner. |
-| Thực thi | Retest và regression. | Xác nhận sửa lỗi. | QA, developer. |
-| Bảo trì | Bổ sung regression cho lỗi đã sửa. | Test được duy trì. | QA, developer. |
-| Bảo trì | Cập nhật fixture và sandbox credential. | Setup hiện hành. | QA, DevOps. |
-| Bảo trì | Cập nhật runbook và cảnh báo. | Tài liệu vận hành. | Operations, service owner. |
+| Analysis | Clarify flows, contracts, and transaction states. | Sequence flow and acceptance criteria. | Product, QA, developer. |
+| Analysis | Assess risks for money, permissions, duplicate callbacks, and timeouts. | Risk register and test scope. | QA, tech lead, security. |
+| Analysis | Select unit, API, integration, and E2E tests. | Test design and estimates. | QA, developer. |
+| Preparation | Provision environment and payment sandbox. | Environment ready. | DevOps/SRE, service owner. |
+| Preparation | Create accounts, orders, and fixtures. | Namespaced test data. | QA, developer. |
+| Preparation | Configure secrets, callback URLs, and logs/traces. | Credentials and observability ready. | DevOps, security, QA. |
+| Execution | Run unit, API, contract, and integration tests. | Results per layer. | Developer, QA. |
+| Execution | Run UI/E2E for representative journeys. | User-facing evidence. | QA automation. |
+| Execution | Triage timeouts, duplicate callbacks, and wrong states. | Bugs and root-cause analysis. | QA, developer, payment owner. |
+| Execution | Retest and regression. | Fix confirmation. | QA, developer. |
+| Maintenance | Add regression tests for fixed bugs. | Maintained tests. | QA, developer. |
+| Maintenance | Update fixtures and sandbox credentials. | Current setup. | QA, DevOps. |
+| Maintenance | Update runbooks and alerts. | Operational documentation. | Operations, service owner. |
 
-### 10.2. Ước lượng minh họa
+### 10.2. Illustrative Estimate
 
-Giả sử nhóm ước lượng công sức ban đầu như sau. Đây là số liệu giả định để minh họa cách phân rã, không phải định mức chung:
+Suppose the team estimates initial effort as follows. These are hypothetical figures to illustrate breakdown, not universal standards:
 
-| Giai đoạn | Work package | Effort minh họa |
+| Phase | Work Package | Illustrative Effort |
 |---|---|---:|
-| Phân tích | Yêu cầu, luồng và rủi ro | 2.5 ngày công |
-| Phân tích | Test design và truy vết | 2 ngày công |
-| Chuẩn bị | Môi trường, sandbox và quyền | 2 ngày công |
-| Chuẩn bị | Fixture, tài khoản và automation setup | 1.5 ngày công |
-| Thực thi | Chạy suite và thu bằng chứng | 2 ngày công |
-| Thực thi | Triage, retest và regression | 3 ngày công |
-| Bảo trì | Test, fixture và tài liệu | 1.5 ngày công |
-| **Tổng** | | **14.5 ngày công** |
+| Analysis | Requirements, flows, and risks | 2.5 person-days |
+| Analysis | Test design and traceability | 2 person-days |
+| Preparation | Environment, sandbox, and permissions | 2 person-days |
+| Preparation | Fixtures, accounts, and automation setup | 1.5 person-days |
+| Execution | Run suites and collect evidence | 2 person-days |
+| Execution | Triage, retest, and regression | 3 person-days |
+| Maintenance | Tests, fixtures, and documentation | 1.5 person-days |
+| **Total** | | **14.5 person-days** |
 
-Elapsed time có thể dài hơn do chờ sandbox hoặc phê duyệt quyền. Nếu hai kỹ sư cùng làm các hoạt động độc lập, thời gian lịch có thể giảm, nhưng tổng effort không tự động giảm tương ứng. Cần kiểm tra phụ thuộc và năng lực thực tế trước khi rút ngắn mốc.
+Elapsed time may be longer due to waiting for the sandbox or permission approvals. If two engineers work on independent activities simultaneously, calendar duration may drop, but total effort does not automatically decrease proportionally. Check dependencies and real capacity before shortening milestones.
 
-### 10.3. Điều chỉnh khi thiếu nguồn lực
+### 10.3. Adjustments When Resources Are Short
 
-Nếu không có chuyên gia security ngay trong sprint:
+If no security specialist is available during the sprint:
 
-- Ưu tiên review luồng xác thực, phân quyền và callback có rủi ro cao.
-- Xác định rõ phần đánh giá bảo mật chuyên sâu chưa thực hiện.
-- Tìm người có thẩm quyền thay thế hoặc lịch review phù hợp.
-- Không coi các test chức năng thông thường là bằng chứng thay thế cho đánh giá bảo mật.
-- Ghi rủi ro còn lại và quyết định có cần trì hoãn phát hành hay không.
+- Prioritize reviewing high-risk authentication, authorization, and callback flows.
+- Clearly identify which in-depth security assessment was not performed.
+- Find an authorized substitute or an appropriate review schedule.
+- Do not treat standard functional tests as substitute evidence for a security review.
+- Record residual risks and decide whether release must be delayed.
 
-Nếu sandbox chưa được cấp:
+If the sandbox has not been granted:
 
-- Tiếp tục unit và contract test có thể thực hiện độc lập.
-- Chuẩn bị fixture và integration test cục bộ.
-- Đánh dấu test với sandbox là BLOCKED.
-- Không kết luận tích hợp nhà cung cấp đã được xác minh.
-- Cập nhật lịch khi dependency sẵn sàng.
+- Continue unit and contract tests that can run independently.
+- Prepare fixtures and local integration tests.
+- Mark sandbox-dependent tests as BLOCKED.
+- Do not conclude that provider integration has been verified.
+- Update the schedule once the dependency is ready.
 
-## 11. Theo dõi tiến độ và điều chỉnh nguồn lực
+## 11. Progress Tracking and Resource Adjustment
 
-### 11.1. Theo dõi theo đầu ra, không chỉ phần trăm hoàn thành
+### 11.1. Track by Outputs, Not Just Percent Complete
 
-Mỗi work package nên có:
+Each work package should have:
 
 - Owner.
-- Estimate và actual effort.
-- Ngày bắt đầu/kết thúc.
-- Trạng thái.
-- Dependency.
-- Đầu ra và tiêu chí chấp nhận.
-- Rủi ro hoặc blocker.
+- Estimate and actual effort.
+- Start/end dates.
+- Status.
+- Dependencies.
+- Outputs and acceptance criteria.
+- Risks or blockers.
 
-Một công việc “90% hoàn thành” không có nhiều ý nghĩa nếu đầu ra chưa thể sử dụng. Ví dụ, môi trường đã cấp phát nhưng readiness chưa đạt thì vẫn chưa sẵn sàng cho test.
+A task at "90% complete" means little if its output is unusable. For instance, a provisioned environment that fails readiness is still not ready for testing.
 
-### 11.2. Trạng thái công việc
+### 11.2. Task Statuses
 
-Có thể dùng các trạng thái:
+Possible statuses include:
 
 - NOT STARTED.
 - IN PROGRESS.
 - BLOCKED.
 - READY FOR REVIEW.
 - DONE.
-- DEFERRED hoặc WAIVED nếu được chấp nhận theo quy trình.
+- DEFERRED or WAIVED if approved by process.
 
-BLOCKED cần có nguyên nhân, người cần hỗ trợ và thời điểm xem xét lại. DEFERRED không đồng nghĩa hoàn thành; nó thể hiện công việc được chuyển sang thời điểm khác cùng rủi ro tương ứng.
+BLOCKED must include the reason, who needs to help, and when it will be revisited. DEFERRED does not mean done; it shows the work is moved to another time along with its corresponding risk.
 
-### 11.3. Điều chỉnh khi có thay đổi
+### 11.3. Adjusting When Changes Occur
 
-Khi phạm vi, rủi ro hoặc mốc phát hành thay đổi, cần xem lại:
+When scope, risk, or release milestones change, revisit:
 
-- Work package nào phát sinh hoặc không còn cần thiết?
-- Effort và elapsed time thay đổi thế nào?
-- Có kỹ năng hoặc quyền mới cần huy động không?
-- Đường găng có thay đổi không?
-- Test nào cần ưu tiên hoặc hoãn?
-- Rủi ro nào tăng do giảm nguồn lực?
-- Người có thẩm quyền đã đồng ý với trade-off chưa?
+- Which work packages arise or are no longer needed?
+- How do effort and elapsed time change?
+- Are new skills or permissions needed?
+- Does the critical path change?
+- Which tests must be prioritized or deferred?
+- Which risks increase due to reduced resources?
+- Has an authorized person agreed to the trade-off?
 
-Không nên âm thầm giảm phạm vi kiểm thử để giữ nguyên ngày phát hành. Mọi điều chỉnh cần cho thấy bằng chứng nào bị giảm và hậu quả có thể xảy ra.
+Do not silently reduce test scope to keep the release date unchanged. Every adjustment must show what evidence is reduced and the potential consequences.
 
-### 11.4. Quản lý công việc ngoài kế hoạch
+### 11.4. Managing Unplanned Work
 
-Điều tra lỗi, môi trường hỏng và thay đổi yêu cầu có thể tạo công việc phát sinh. Hãy ghi lại để cải thiện ước lượng tương lai. Nếu một loại công việc phát sinh lặp lại, có thể cần đưa nó thành work package chuẩn hoặc cải thiện quy trình gốc.
+Defect investigation, broken environments, and requirement changes can generate additional work. Record them to improve future estimates. If an unplanned task recurs, it may need to become a standard work package or trigger a fix to the root process.
 
-## 12. Đo lường hiệu quả sử dụng nguồn lực
+## 12. Measuring Resource Utilization Effectiveness
 
-Có thể theo dõi các chỉ số:
+Trackable metrics include:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Effort theo giai đoạn | Cho biết công sức phân bổ vào phân tích, chuẩn bị, thực thi và bảo trì. |
-| Estimate variance | Chênh lệch giữa effort ước lượng và thực tế. |
-| Elapsed time | Thời gian lịch từ yêu cầu đến đầu ra sẵn sàng. |
-| Waiting time | Thời gian chờ quyền, môi trường, review hoặc dependency. |
-| Rework effort | Công sức làm lại do yêu cầu thiếu rõ, dữ liệu sai hoặc môi trường không ổn định. |
-| Blocked time | Thời gian công việc bị chặn và nguyên nhân. |
-| Environment utilization | Mức sử dụng môi trường so với thời gian được cấp. |
-| Test maintenance effort | Công sức duy trì test, fixture và pipeline. |
-| Defect detection by phase | Giai đoạn phát hiện lỗi và mức độ ảnh hưởng. |
-| Unplanned work ratio | Tỷ lệ công việc phát sinh ngoài kế hoạch. |
+| Effort by phase | Shows effort distributed across analysis, preparation, execution, and maintenance. |
+| Estimate variance | Difference between estimated and actual effort. |
+| Elapsed time | Calendar time from request to ready output. |
+| Waiting time | Time spent waiting for permissions, environments, reviews, or dependencies. |
+| Rework effort | Rework effort caused by unclear requirements, bad data, or unstable environments. |
+| Blocked time | Duration work is blocked and root causes. |
+| Environment utilization | Environment usage relative to allocated time. |
+| Test maintenance effort | Effort spent maintaining tests, fixtures, and pipelines. |
+| Defect detection by phase | Phase where defects are found and severity/impact. |
+| Unplanned work ratio | Ratio of unplanned emerging work. |
 
-Không nên dùng chỉ số utilization để buộc mọi người đạt 100% bận rộn. Một phần năng lực dự phòng giúp xử lý lỗi bất ngờ, review và hỗ trợ liên nhóm. Mục tiêu là luồng công việc ổn định và bằng chứng chất lượng, không phải tối đa hóa số giờ được phân bổ.
+Do not use utilization metrics to force everyone to be 100% busy. Reserve capacity helps handle unexpected defects, reviews, and cross-team support. The goal is steady workflow and quality evidence, not maximizing allocated hours.
 
-## 13. Mẫu phân rã công việc và kế hoạch nguồn lực
+## 13. Work Breakdown and Resource Plan Template
 
 ~~~text
-Tên sản phẩm / tính năng:
-Mục tiêu kiểm thử:
-Phiên bản / mốc phát hành:
-Test lead / owner:
+Product / Feature Name:
+Testing Objective:
+Version / Release Milestone:
+Test Lead / Owner:
 
-PHÂN TÍCH
-- Yêu cầu cần làm rõ:
-- Rủi ro và mức ưu tiên:
-- Phạm vi / ngoài phạm vi:
-- Tầng kiểm thử:
-- Tiêu chí hoàn tất:
-- Work package / owner / estimate:
-- Dependency:
+ANALYSIS
+- Requirements to clarify:
+- Risks and priority levels:
+- In scope / out of scope:
+- Testing layers:
+- Completion criteria:
+- Work packages / owner / estimate:
+- Dependencies:
 
-CHUẨN BỊ
-- Môi trường / hạ tầng:
-- Phiên bản artifact:
-- Dữ liệu / fixture:
-- Tài khoản / vai trò / quyền:
-- Công cụ / license:
-- Secret / sandbox:
+PREPARATION
+- Environments / infrastructure:
+- Artifact version:
+- Data / fixtures:
+- Accounts / roles / permissions:
+- Tools / licenses:
+- Secrets / sandbox:
 - Readiness criteria:
-- Work package / owner / estimate:
+- Work packages / owner / estimate:
 
-THỰC THI
-- Suite / test scope:
-- Lịch và mức song song:
-- Bằng chứng cần lưu:
+EXECUTION
+- Suites / test scope:
+- Schedule and concurrency level:
+- Evidence to preserve:
 - Triage / retest:
-- Tiêu chí pass/fail/blocked:
-- Work package / owner / estimate:
+- Pass/fail/blocked criteria:
+- Work packages / owner / estimate:
 
-BẢO TRÌ
-- Test cần cập nhật:
-- Flaky / nợ kiểm thử:
-- Fixture / môi trường:
-- Tài liệu / truy vết:
-- Lịch rà soát:
-- Work package / owner / estimate:
+MAINTENANCE
+- Tests to update:
+- Flakiness / test debt:
+- Fixtures / environments:
+- Documentation / traceability:
+- Review cadence:
+- Work packages / owner / estimate:
 
-TỔNG HỢP NGUỒN LỰC
-- Effort theo vai trò:
-- Effort theo giai đoạn:
+RESOURCE SUMMARY
+- Effort by role:
+- Effort by phase:
 - Elapsed time:
-- Năng lực / lịch sẵn có:
-- Phụ thuộc và đường găng:
-- Dự phòng và cơ sở:
-- Chi phí hạ tầng / công cụ:
-- Rủi ro còn lại:
-- Quyết định / người phê duyệt:
+- Capacity / availability calendar:
+- Dependencies and critical path:
+- Contingency and rationale:
+- Infrastructure / tool costs:
+- Residual risks:
+- Decision / approver:
 ~~~
 
-### 13.1. Checklist review kế hoạch
+### 13.1. Plan Review Checklist
 
-- [ ] Công việc đã được chia theo bốn giai đoạn.
-- [ ] Mỗi work package có đầu ra và owner.
-- [ ] Effort được phân biệt với thời gian chờ và elapsed time.
-- [ ] Nguồn lực được mô tả theo kỹ năng và quyền cần thiết.
-- [ ] Môi trường, dữ liệu, công cụ và license đã được tính đến.
-- [ ] Phụ thuộc và đường găng được nhận diện.
-- [ ] Mức song song phù hợp với năng lực và môi trường.
-- [ ] Có công sức cho triage, retest và điều tra lỗi.
-- [ ] Có nguồn lực cho bảo trì test và môi trường.
-- [ ] Dự phòng gắn với bất định cụ thể.
-- [ ] Rủi ro do thiếu nguồn lực hoặc giảm phạm vi được ghi nhận.
-- [ ] Có cơ chế cập nhật kế hoạch khi thay đổi.
+- [ ] Work is broken down across all four phases.
+- [ ] Each work package has outputs and an owner.
+- [ ] Effort is distinguished from wait time and elapsed time.
+- [ ] Resources are described by required skills and permissions.
+- [ ] Environments, data, tools, and licenses are accounted for.
+- [ ] Dependencies and the critical path are identified.
+- [ ] Concurrency aligns with team and environment capacity.
+- [ ] Effort is allocated for triage, retest, and defect investigation.
+- [ ] Resources are allocated for test and environment maintenance.
+- [ ] Contingency is tied to specific uncertainties.
+- [ ] Risks from missing resources or reduced scope are documented.
+- [ ] A mechanism exists to update the plan when changes occur.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Chỉ ước lượng thời gian chạy test:** bỏ sót phân tích, setup, triage và bảo trì.
-- **Đồng nhất effort với elapsed time:** không tính thời gian chờ phê duyệt và dependency.
-- **Giao việc theo chức danh thay vì kỹ năng:** có thể thiếu chuyên môn cần thiết.
-- **Giả định mọi người có 100% năng lực:** bỏ qua họp, hỗ trợ, nghỉ và công việc khác.
-- **Không xác định owner:** đầu ra dễ bị bỏ quên giữa các nhóm.
-- **Không tính môi trường và dữ liệu:** test bị block dù kịch bản đã sẵn sàng.
-- **Bỏ qua cleanup:** tài nguyên và dữ liệu tạm tích lũy, gây chi phí và xung đột.
-- **Không dự phòng triage:** một vài lỗi phức tạp có thể làm trễ toàn bộ kế hoạch.
-- **Dùng dự phòng tùy tiện:** không biết nguồn bất định nào đang được bao phủ.
-- **Tối đa hóa utilization:** không còn khả năng phản ứng với công việc phát sinh.
-- **Giảm test mà không ghi rủi ro:** quyết định phát hành mất minh bạch.
-- **Coi bảo trì là việc phụ:** bộ test dần mất độ tin cậy và tăng chi phí.
+- **Estimating only test run time:** omitting analysis, setup, triage, and maintenance.
+- **Equating effort with elapsed time:** ignoring approval and dependency wait times.
+- **Assigning by job title instead of skill:** risking missing necessary expertise.
+- **Assuming everyone has 100% capacity:** ignoring meetings, support, leave, and other work.
+- **Failing to define owners:** letting outputs fall through the cracks between teams.
+- **Ignoring environments and data:** leaving tests blocked even when scripts are ready.
+- **Skipping cleanup:** letting temporary resources and data accumulate, causing costs and collisions.
+- **Omitting triage contingency:** allowing a few complex bugs to delay the entire plan.
+- **Using arbitrary contingency:** not knowing which source of uncertainty is covered.
+- **Maximizing utilization:** leaving no capacity to react to emergent work.
+- **Cutting tests without recording risk:** reducing release decision transparency.
+- **Treating maintenance as secondary:** causing the test suite to lose reliability and raise costs over time.
 
-## Kết luận
+## Conclusion
 
-Phân rã công việc theo phân tích, chuẩn bị, thực thi và bảo trì giúp nhóm nhìn thấy đầy đủ hoạt động cần thiết để tạo và duy trì bằng chứng kiểm thử. Mỗi giai đoạn cần đầu ra, người chịu trách nhiệm, kỹ năng, môi trường, dữ liệu, công cụ và ước lượng riêng. Khi phân biệt effort với thời gian chờ, xác định phụ thuộc, dành công sức cho triage và bảo trì, đồng thời điều chỉnh nguồn lực theo rủi ro, kế hoạch kiểm thử sẽ thực tế hơn và giúp nhóm đưa ra quyết định chất lượng có cơ sở.
+Breaking work down across analysis, preparation, execution, and maintenance helps the team see all activities required to produce and sustain test evidence. Each phase needs dedicated outputs, owners, skills, environments, data, tools, and estimates. By separating effort from wait time, identifying dependencies, allocating time for triage and maintenance, and aligning resources with risk, the test plan becomes more realistic and supports evidence-based quality decisions.

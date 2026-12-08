@@ -1,53 +1,53 @@
-# Chọn chiến lược theo dữ liệu của từng yêu cầu
+# Selecting a Strategy Based on Per-Request Data
 
-## 1. Vì sao lựa chọn thành phần không phải lúc nào cũng cố định khi khởi động?
+## 1. Why isn't component selection always fixed at startup?
 
-Trong **Dependency Injection (DI)**, composition root thường tạo một triển khai cụ thể rồi truyền nó vào service:
+In **Dependency Injection (DI)**, the composition root typically creates a concrete implementation and passes it into a service:
 
 ```java
 ConfirmationSender sender = new EmailConfirmationSender();
 BookingService service = new BookingService(sender);
 ```
 
-Cách lắp ghép này phù hợp nếu **mọi yêu cầu** đều dùng một kênh xác nhận. Nhưng ứng dụng đặt chỗ có thể cho người dùng chọn **email**, **SMS** hoặc **push notification** cho *mỗi yêu cầu*. Khi yêu cầu A chọn email và yêu cầu B chọn SMS, cách xử lý cần thay đổi theo **dữ liệu runtime của từng yêu cầu**.
+This wiring works when **every request** uses the same confirmation channel. However, a booking application may let users choose **email**, **SMS**, or **push notification** for *each request*. When request A chooses email and request B chooses SMS, handling must vary according to **each request's runtime data**.
 
-Không nên buộc composition root tạo lại cả ứng dụng mỗi khi một yêu cầu đến, cũng không nên để `BookingService` tự gọi `new EmailSender()` hoặc đọc cấu hình hạ tầng trong mỗi nhánh `if`. Một cách thiết kế là:
+We should neither force the composition root to rebuild the entire application on every incoming request, nor let `BookingService` call `new EmailSender()` or read infrastructure configuration inside each `if` branch. One design approach is:
 
-1. Composition root tạo và cấu hình **các chiến lược có thể sử dụng**.
-2. Constructor injection cấp cho service **một bộ chọn chiến lược** (*strategy selector*) hoặc một factory có hợp đồng rõ.
-3. Mỗi lần xử lý, service truyền **dữ liệu của yêu cầu** cho bộ chọn.
-4. Bộ chọn trả về chiến lược phù hợp; service thực hiện ca sử dụng thông qua hợp đồng chung.
+1. The composition root creates and configures **the available strategies**.
+2. Constructor injection supplies the service with **a strategy selector** or a factory with a clear contract.
+3. On each invocation, the service passes **the request's data** to the selector.
+4. The selector returns the matching strategy; the service executes the use case through the shared contract.
 
-Bài này thuộc nhóm **Lựa chọn thành phần** của module **DEPENDENCY_INJECTION**. Mục tiêu của module là học **Dependency Injection** và **Inversion of Control (IoC)** để tách việc *sử dụng phụ thuộc* khỏi *việc tạo và lắp ghép đối tượng*, thực hành **constructor injection**, **composition root**, quản lý **scope/vòng đời** và kiểm thử bằng **Java thuần** trước khi dùng DI container.
+This lesson belongs to the **Component Selection** section of the **DEPENDENCY_INJECTION** module. The module's goal is to learn **Dependency Injection** and **Inversion of Control (IoC)** to separate *using dependencies* from *creating and wiring objects*, practicing **constructor injection**, **composition root**, **scope/lifecycle** management, and testing in **plain Java** before introducing a DI container.
 
-> **Nguyên tắc:** Những chiến lược có thể lựa chọn là **dependency** được cấu hình từ bên ngoài. Kênh mà người dùng chọn là **dữ liệu của một yêu cầu**, được truyền lúc gọi phương thức. Hai loại thông tin này có thời điểm xuất hiện và trách nhiệm khác nhau.
+> **Principle:** Selectable strategies are externally configured **dependencies**. The channel chosen by the user is **per-request data**, passed at method invocation time. These two kinds of information arrive at different times and carry different responsibilities.
 
-## 2. Phân biệt ba loại quyết định lựa chọn
+## 2. Distinguishing three types of selection decisions
 
-Cùng là “chọn implementation”, nhưng cần phân biệt nguồn thông tin và thời điểm ra quyết định:
+Even though all three sound like "picking an implementation," you must distinguish the information source and the decision time:
 
-| Loại quyết định | Ví dụ | Thời điểm hợp lý | Bên quyết định |
+| Decision type | Example | Appropriate timing | Decision maker |
 | --- | --- | --- | --- |
-| **Theo môi trường triển khai** | Dev dùng console, production dùng email API thật. | Khi khởi động/lắp ghép. | Composition root hoặc cấu hình DI container. |
-| **Theo dữ liệu của yêu cầu** | Khách A chọn email, khách B chọn SMS. | Khi xử lý từng yêu cầu. | Bộ chọn chiến lược/factory được inject, dựa trên dữ liệu đầu vào. |
-| **Theo quy tắc nghiệp vụ** | Đơn đặt chỗ có rủi ro cao phải xác thực thêm. | Khi đánh giá ca sử dụng. | Chính sách nghiệp vụ rõ ràng, có thể được cung cấp như dependency. |
+| **By deployment environment** | Dev uses console; production uses real email API. | At startup/wiring time. | Composition root or DI container configuration. |
+| **By request data** | Customer A chooses email; customer B chooses SMS. | When handling each request. | Injected strategy selector/factory, based on input data. |
+| **By business rule** | High-risk bookings require extra verification. | When evaluating the use case. | Explicit business policy, which can be provided as a dependency. |
 
-Không nên nhầm **môi trường** với **yêu cầu**: nếu một singleton service đọc `System.getenv("CHANNEL")` ở mỗi lần gọi, mọi khách hàng có thể bị áp cùng lựa chọn bất kể dữ liệu của họ. Ngược lại, nếu service nhận một `String channel` trong constructor và sống suốt vòng đời ứng dụng, giá trị của khách hàng đầu tiên có thể bị giữ nhầm cho khách hàng tiếp theo.
+Do not confuse **environment** with **request**: if a singleton service reads `System.getenv("CHANNEL")` on every call, all customers can end up forced onto the same choice regardless of their input. Conversely, if a service accepts a `String channel` in its constructor and lives for the application's lifetime, the first customer's value can accidentally stick for subsequent customers.
 
-Trong bài này, `Channel` là **giá trị của từng yêu cầu**. Khi ứng dụng thật áp dụng thêm chính sách về khách hàng, quyền sử dụng hoặc hạn chế theo quốc gia, bộ chọn có thể cần một hợp đồng chính sách rõ ràng. Không được xem việc nhận chuỗi đầu vào như quyền mặc nhiên truy cập mọi adapter.
+In this lesson, `Channel` is **a per-request value**. When a real application applies additional customer policies, authorization, or country restrictions, the selector may need an explicit policy contract. Receiving an input string must never be treated as implicit permission to access every adapter.
 
-## 3. Các vai trò trong thiết kế chọn chiến lược
+## 3. Roles in a strategy-selection design
 
-Ta dùng ví dụ **gửi xác nhận đặt chỗ**.
+We use a **booking confirmation** example.
 
-| Thành phần | Trách nhiệm | Có biết gì? |
+| Component | Responsibility | What does it know? |
 | --- | --- | --- |
-| `ConfirmationRequest` | Mang `bookingId`, kênh và địa chỉ nhận của **một yêu cầu**. | Giá trị đầu vào, không tạo dependency. |
-| `ConfirmationStrategy` | Hợp đồng chung để gửi một xác nhận. | Khả năng `send(request)` và loại kênh nó hỗ trợ. |
-| `EmailStrategy` / `SmsStrategy` | Thực thi gửi qua adapter tương ứng. | Chi tiết của kênh riêng, không biết cách chọn toàn hệ thống. |
-| `StrategySelector` | Ánh xạ kênh sang chiến lược đã đăng ký; báo lỗi nếu thiếu/không hợp lệ. | Các strategy đã được cấp lúc khởi động. |
-| `BookingConfirmationService` | Điều phối ca sử dụng: kiểm tra đầu vào, chọn strategy, lưu trạng thái và yêu cầu gửi. | Hợp đồng repository và selector, không tự tạo adapter. |
-| `Main.main()` | Tạo chiến lược, selector, repository và service. | Các lớp triển khai và cấu hình môi trường. |
+| `ConfirmationRequest` | Carries `bookingId`, channel, and recipient destination for **a single request**. | Input values; creates no dependencies. |
+| `ConfirmationStrategy` | Shared contract to send a confirmation. | The `send(request)` capability and the channel type it supports. |
+| `EmailStrategy` / `SmsStrategy` | Executes delivery via the corresponding adapter. | Details of its own channel; unaware of system-wide selection. |
+| `StrategySelector` | Maps a channel to a registered strategy; fails if missing/invalid. | Strategies supplied at startup. |
+| `BookingConfirmationService` | Orchestrates the use case: validates input, picks strategy, saves state, and triggers sending. | Repository and selector contracts; creates no adapters itself. |
+| `Main.main()` | Creates strategies, selector, repository, and service. | Concrete implementation classes and environment configuration. |
 
 ```mermaid
 flowchart TD
@@ -60,26 +60,26 @@ flowchart TD
     R1["Request A: EMAIL"]
     R2["Request B: SMS"]
 
-    ROOT -. "tạo" .-> EMAIL
-    ROOT -. "tạo" .-> SMS
-    ROOT -. "tạo, inject" .-> SELECTOR
-    ROOT -. "tạo, inject" .-> REPO
-    ROOT -. "tạo, inject" .-> SERVICE
-    EMAIL -->|"đăng ký"| SELECTOR
-    SMS -->|"đăng ký"| SELECTOR
-    SERVICE -->|"giữ tham chiếu"| SELECTOR
-    SERVICE -->|"giữ tham chiếu"| REPO
-    R1 -->|"gọi service"| SERVICE
-    R2 -->|"gọi service"| SERVICE
+    ROOT -. "create" .-> EMAIL
+    ROOT -. "create" .-> SMS
+    ROOT -. "create, inject" .-> SELECTOR
+    ROOT -. "create, inject" .-> REPO
+    ROOT -. "create, inject" .-> SERVICE
+    EMAIL -->|"register"| SELECTOR
+    SMS -->|"register"| SELECTOR
+    SERVICE -->|"holds reference"| SELECTOR
+    SERVICE -->|"holds reference"| REPO
+    R1 -->|"calls service"| SERVICE
+    R2 -->|"calls service"| SERVICE
 ```
 
-**Đồ thị đối tượng được lắp ghép lúc khởi động.** Ở mỗi request, chỉ có **quyết định chọn cạnh sử dụng tới chiến lược nào** thay đổi. Hai request có thể sử dụng cùng một instance `StrategySelector` nhưng nhận các strategy khác nhau.
+**The object graph is wired at startup.** On each request, only **which strategy edge is used** changes. Two requests can share the same `StrategySelector` instance while receiving different strategies.
 
-Điểm phân biệt: selector không phải một registry toàn cục mà các class lấy tùy ý. Nó là **dependency được khai báo rõ trong constructor** của consumer, có hợp đồng hẹp là chọn chiến lược xác nhận. Nhờ vậy, có thể thay selector hoặc chiến lược trong unit test.
+Key distinction: the selector is not a global registry that classes pull from arbitrarily. It is an **explicit dependency declared in the consumer's constructor**, with a narrow contract of selecting a confirmation strategy. This allows swapping the selector or strategies in unit tests.
 
-## 4. Những cách cài đặt khiến dependency bị giấu
+## 4. Implementations that hide dependencies
 
-### 4.1. Tạo từng adapter ngay trong service
+### 4.1. Instantiating adapters inside the service
 
 ```java
 void confirm(ConfirmationRequest request) {
@@ -91,41 +91,41 @@ void confirm(ConfirmationRequest request) {
 }
 ```
 
-Đoạn này là **minh họa ý tưởng**, không phải phần của chương trình Java thuần ở mục 5. Service phải biết lớp cụ thể của mọi kênh, tự quyết định cách tạo adapter, và dễ lặp lại công việc tạo tài nguyên cho mỗi lời gọi. Thêm kênh mới thường yêu cầu sửa service.
+This snippet is a **concept illustration**, not part of the plain Java program in Section 5. The service must know every channel's concrete class, decide how to construct adapters, and may repeatedly allocate resources on every call. Adding a new channel usually requires editing the service.
 
-### 4.2. Service locator hoặc container lookup trong nghiệp vụ
+### 4.2. Service locator or container lookup inside business logic
 
 ```java
-// Mã giả, không phải API JDK:
+// Pseudocode, not a JDK API:
 ConfirmationStrategy strategy =
         GlobalContainer.get("notification." + request.channel());
 ```
 
-Ở đây service phụ thuộc vào một global container, vào quy tắc ghép tên đăng ký và trạng thái toàn cục. Chữ ký constructor không nói được service thực sự cần những gì. Việc thay fake để kiểm thử cũng khó hơn.
+Here the service depends on a global container, registration naming conventions, and global state. The constructor signature fails to reveal what the service actually needs. Substituting fakes for testing also becomes harder.
 
-### 4.3. Lấy chiến lược theo vị trí phần tử
+### 4.3. Selecting a strategy by element index
 
 ```java
-// Nguy hiểm: phụ thuộc thứ tự danh sách thay vì ngữ nghĩa.
+// Dangerous: depends on list order rather than semantics.
 ConfirmationStrategy strategy = strategies.get(request.channelOrdinal());
 ```
 
-Chỉ cần thay thứ tự đăng ký, chương trình có thể gửi qua kênh sai. Nên dùng khóa có ý nghĩa như `Channel.EMAIL` và `Channel.SMS`, đồng thời phát hiện trùng/missing key.
+Merely changing registration order can cause messages to go out on the wrong channel. Use meaningful keys like `Channel.EMAIL` and `Channel.SMS`, and detect duplicate or missing keys.
 
-### 4.4. Dùng nhánh mặc định ngoài ý muốn
+### 4.4. Unintended default branches
 
 ```java
-// Lỗi thiết kế khi kênh SMS/PUSH chưa được cấu hình:
+// Design bug when SMS/PUSH is not configured:
 return strategies.getOrDefault(channel, emailStrategy);
 ```
 
-Một khách hàng chọn SMS có thể bị gửi email mà không biết. Nếu hệ thống có yêu cầu **fallback**, fallback phải là chính sách có tên, được kiểm tra và phù hợp với quyền đồng ý của người dùng; không tự ý âm thầm đổi kênh.
+A customer who selected SMS could silently receive an email instead. If the system requires a **fallback**, that fallback must be a named, validated policy compatible with user consent—never a silent channel switch.
 
-## 5. Ví dụ Java thuần: chọn theo Channel của từng request
+## 5. Plain Java example: selecting by each request's Channel
 
-Ví dụ này triển khai các hợp đồng độc lập công nghệ, một selector được inject và hai chiến lược email/SMS. Một giá trị `PUSH` được khai báo để minh họa trường hợp chưa cấu hình adapter: hệ thống sẽ **báo lỗi rõ ràng** trước khi ghi nhận xác nhận, thay vì rơi về email.
+This example implements technology-independent contracts, an injected selector, and two email/SMS strategies. A `PUSH` value is declared to illustrate an unconfigured adapter: the system **fails explicitly** before recording confirmation, instead of falling back to email.
 
-Lưu **toàn bộ** đoạn mã sau vào `Main.java`. Chạy với **JDK 11 trở lên**; không dùng framework hay DI container.
+Save the **entire** code below to `Main.java`. Run with **JDK 11 or later**; no framework or DI container is required.
 
 ```java
 import java.util.ArrayList;
@@ -143,7 +143,7 @@ public class Main {
         EMAIL, SMS, PUSH
     }
 
-    // Dữ liệu của từng yêu cầu, không phải dependency của singleton service.
+    // Per-request data, not a dependency of a singleton service.
     static final class ConfirmationRequest {
         final String bookingId;
         final Channel channel;
@@ -152,10 +152,10 @@ public class Main {
         ConfirmationRequest(String bookingId, Channel channel,
                             String destination) {
             if (bookingId == null || bookingId.isBlank()) {
-                throw new IllegalArgumentException("bookingId không hợp lệ");
+                throw new IllegalArgumentException("Invalid bookingId");
             }
             if (destination == null || destination.isBlank()) {
-                throw new IllegalArgumentException("destination không hợp lệ");
+                throw new IllegalArgumentException("Invalid destination");
             }
             this.bookingId = bookingId;
             this.channel = Objects.requireNonNull(channel, "channel");
@@ -163,7 +163,7 @@ public class Main {
         }
     }
 
-    // Hợp đồng cần bởi ca sử dụng, không chứa API nhà cung cấp.
+    // Contract needed by the use case, free of provider APIs.
     interface ConfirmationStrategy {
         Channel channel();
         void send(ConfirmationRequest request);
@@ -182,8 +182,8 @@ public class Main {
         @Override
         public void send(ConfirmationRequest request) {
             System.out.println(
-                    "EMAIL tới " + request.destination
-                    + " cho đặt chỗ " + request.bookingId);
+                    "EMAIL to " + request.destination
+                    + " for booking " + request.bookingId);
         }
     }
 
@@ -196,12 +196,12 @@ public class Main {
         @Override
         public void send(ConfirmationRequest request) {
             System.out.println(
-                    "SMS tới " + request.destination
-                    + " cho đặt chỗ " + request.bookingId);
+                    "SMS to " + request.destination
+                    + " for booking " + request.bookingId);
         }
     }
 
-    // Map chỉ được xây lúc khởi động và không sửa sau đó.
+    // Map built only at startup and never modified afterward.
     static final class StrategySelector {
         private final Map<Channel, ConfirmationStrategy> byChannel;
 
@@ -217,7 +217,7 @@ public class Main {
 
                 if (registered.putIfAbsent(channel, strategy) != null) {
                     throw new IllegalArgumentException(
-                            "Đăng ký trùng kênh: " + channel);
+                            "Duplicate channel registration: " + channel);
                 }
             }
 
@@ -230,7 +230,7 @@ public class Main {
 
             if (result == null) {
                 throw new IllegalArgumentException(
-                        "Chưa cấu hình chiến lược cho: " + channel);
+                        "No strategy configured for: " + channel);
             }
             return result;
         }
@@ -242,7 +242,7 @@ public class Main {
         @Override
         public void markConfirmed(String bookingId) {
             confirmed.add(bookingId);
-            System.out.println("Đã lưu xác nhận " + bookingId);
+            System.out.println("Saved confirmation " + bookingId);
         }
 
         boolean isConfirmed(String bookingId) {
@@ -250,7 +250,7 @@ public class Main {
         }
     }
 
-    // Consumer: không chứa new EmailStrategy(), không đọc profile toàn cục.
+    // Consumer: no new EmailStrategy(), no reading global profiles.
     static final class BookingConfirmationService {
         private final ConfirmationRepository repository;
         private final StrategySelector selector;
@@ -266,7 +266,7 @@ public class Main {
         void confirm(ConfirmationRequest request) {
             Objects.requireNonNull(request, "request");
 
-            // Chọn và xác thực sự tồn tại của adapter trước tác dụng phụ.
+            // Select and verify adapter presence before side effects.
             ConfirmationStrategy strategy = selector.select(request.channel);
 
             repository.markConfirmed(request.bookingId);
@@ -275,7 +275,7 @@ public class Main {
     }
 
     public static void main(String[] args) {
-        // COMPOSITION ROOT: chọn những adapter sẵn có khi khởi động.
+        // COMPOSITION ROOT: select available adapters at startup.
         List<ConfirmationStrategy> strategies =
                 List.of(new EmailStrategy(), new SmsStrategy());
         StrategySelector selector = new StrategySelector(strategies);
@@ -284,39 +284,39 @@ public class Main {
         BookingConfirmationService service =
                 new BookingConfirmationService(repository, selector);
 
-        // Hai request khác nhau sử dụng cùng service và cùng selector.
+        // Two different requests use the same service and same selector.
         service.confirm(new ConfirmationRequest(
                 "B-101", Channel.EMAIL, "khach@example.com"));
         service.confirm(new ConfirmationRequest(
                 "B-102", Channel.SMS, "+84901234567"));
 
-        System.out.println("B-101 đã xác nhận? "
+        System.out.println("B-101 confirmed? "
                 + repository.isConfirmed("B-101"));
-        System.out.println("B-102 đã xác nhận? "
+        System.out.println("B-102 confirmed? "
                 + repository.isConfirmed("B-102"));
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-Đã lưu xác nhận B-101
-EMAIL tới khach@example.com cho đặt chỗ B-101
-Đã lưu xác nhận B-102
-SMS tới +84901234567 cho đặt chỗ B-102
-B-101 đã xác nhận? true
-B-102 đã xác nhận? true
+Saved confirmation B-101
+EMAIL to khach@example.com for booking B-101
+Saved confirmation B-102
+SMS to +84901234567 for booking B-102
+B-101 confirmed? true
+B-102 confirmed? true
 ```
 
-### Phân tích luồng xử lý từng request
+### Analyzing the per-request processing flow
 
 ```mermaid
 sequenceDiagram
@@ -331,56 +331,56 @@ sequenceDiagram
     Selector-->>Service: EmailStrategy
     Service->>Repo: markConfirmed(bookingId)
     Service->>Sender: send(request)
-    Sender-->>Service: Hoàn tất
-    Service-->>Caller: Hoàn tất
+    Sender-->>Service: Done
+    Service-->>Caller: Done
 ```
 
-Với request SMS, trình tự giữ nguyên; selector trả `SmsStrategy`. `BookingConfirmationService` không cần thay code để xử lý kênh đã được đăng ký.
+For an SMS request, the sequence stays identical; the selector returns `SmsStrategy`. `BookingConfirmationService` needs no code changes to handle registered channels.
 
-### Một số điểm chủ ý trong thiết kế
+### Intentional design choices
 
-- `StrategySelector` được tạo **một lần** từ danh sách các strategy. Không khởi tạo adapter mỗi khi gọi `confirm`.
-- Constructor của selector kiểm tra **strategy null**, **khóa null** và **trùng khóa**. Lỗi lắp ghép này được phát hiện khi khởi động.
-- `select(PUSH)` ném `IllegalArgumentException` vì chưa có implementation, thay vì chọn ngầm email. Lỗi yêu cầu được phát hiện **trước** lời gọi `repository.markConfirmed`.
-- `ConfirmationRequest` giữ dữ liệu theo từng lời gọi. Service không có trường `currentChannel` hoặc `currentDestination`, tránh để yêu cầu sau nhìn thấy dữ liệu của yêu cầu trước.
-- `InMemoryRepository` dùng `HashSet` đơn giản để minh họa; **không an toàn cho cập nhật đồng thời** và **không phải database production**.
-- Địa chỉ nhận chỉ được kiểm tra không rỗng. Hệ thống thật cần kiểm tra định dạng, quyền liên lạc và chính sách nghiệp vụ thích hợp; đừng hiểu ví dụ là bộ xác thực email/số điện thoại hoàn chỉnh.
+- `StrategySelector` is created **once** from the list of strategies. Adapters are not instantiated on every `confirm` call.
+- The selector constructor checks for **null strategies**, **null keys**, and **duplicate keys**. Such wiring errors are caught at startup.
+- `select(PUSH)` throws `IllegalArgumentException` because no implementation is registered, rather than silently picking email. Request errors are detected **before** calling `repository.markConfirmed`.
+- `ConfirmationRequest` holds per-call data. The service has no `currentChannel` or `currentDestination` fields, preventing one request from seeing another request's data.
+- `InMemoryRepository` uses a simple `HashSet` for demonstration; it is **not safe for concurrent updates** and is **not a production database**.
+- The destination is only checked for non-blankness. Real systems need format validation, contact consent checks, and appropriate business rules; do not treat the example as a complete email/phone validator.
 
-## 6. Xử lý trường hợp chưa có chiến lược và cấu hình sai
+## 6. Handling missing strategies and invalid configuration
 
-Chạy thử ý tưởng sau **bên trong một phương thức sử dụng `service` ở ví dụ mục 5**:
+Try the following idea **inside a method using `service` from the Section 5 example**:
 
 ```java
 service.confirm(new ConfirmationRequest(
         "B-103", Main.Channel.PUSH, "device-token"));
 ```
 
-Vì `PUSH` chưa được đăng ký, selector ném exception. Trong ví dụ hoàn chỉnh ở trên, khi viết mã trong `Main.main()`, tên enum có thể viết ngắn là `Channel.PUSH`. Mẫu có tiền tố `Main.Channel.PUSH` phù hợp với mã ở ngoài class `Main`.
+Because `PUSH` is not registered, the selector throws an exception. In the complete example above, when writing inside `Main.main()`, the enum name can be written shortly as `Channel.PUSH`. The `Main.Channel.PUSH` prefix suits code outside the `Main` class.
 
-Hai loại lỗi cần phân biệt:
+Two error categories must be distinguished:
 
-| Tình huống | Nên xử lý ở đâu? | Kỳ vọng |
+| Situation | Where to handle? | Expectation |
 | --- | --- | --- |
-| Hai strategy cùng khai báo `EMAIL` | Constructor `StrategySelector` khi lắp ghép. | Báo lỗi cấu hình ngay, không chọn “cái sau cùng”. |
-| Request chọn `PUSH` nhưng chưa có adapter | `select(PUSH)` khi xử lý request, hoặc kiểm tra capability từ trước. | Báo kênh không hỗ trợ hoặc bị vô hiệu hóa, không silently fallback. |
-| Request thiếu booking ID hoặc đích nhận | Constructor/validation của `ConfirmationRequest`. | Từ chối input không hợp lệ trước khi gây tác dụng phụ. |
-| Kênh hợp lệ nhưng khách không được dùng | Chính sách nghiệp vụ/quyền của application. | Từ chối trước khi gửi; không nhầm “đã đăng ký adapter” với “được phép dùng”. |
-| Adapter gửi thất bại do mạng | Adapter và cơ chế điều phối lỗi của application. | Timeout/retry/idempotency hoặc quy trình xử lý thất bại đã được thiết kế. |
+| Two strategies both declare `EMAIL` | `StrategySelector` constructor at wiring time. | Fail configuration immediately; do not pick "the last one". |
+| Request picks `PUSH` with no adapter | `select(PUSH)` during request handling, or pre-check capabilities. | Report unsupported or disabled channel; do not silently fall back. |
+| Request missing booking ID or destination | `ConfirmationRequest` constructor/validation. | Reject invalid input before causing side effects. |
+| Valid channel, but customer is not allowed to use it | Application business/authorization policy. | Reject before sending; do not confuse "registered adapter" with "authorized to use". |
+| Adapter fails to send due to network | Adapter and application error-handling mechanism. | Timeout/retry/idempotency or a designed failure-handling workflow. |
 
-Nếu sản phẩm yêu cầu **tất cả kênh phải có adapter trước khi nhận traffic**, composition root có thể kiểm tra tập kênh mong đợi sau khi đăng ký. Nếu chỉ một số kênh được bật theo cấu hình, selector có thể được lắp ghép với tập được phép của môi trường đó. Cần phân biệt **cấu hình kênh được phép** với **dữ liệu kênh mà request chọn**.
+If the product requires **every channel to have an adapter before receiving traffic**, the composition root can verify the expected set of channels right after registration. If only certain channels are enabled by configuration, the selector can be wired with the environment's allowed set. Distinguish **configured allowed channels** from **the channel selected by a request**.
 
 ```java
-// Minh họa kiểm tra bắt buộc tại bootstrap, đặt trong Main.main():
+// Illustration of a mandatory bootstrap check, placed in Main.main():
 for (Channel required : List.of(Channel.EMAIL, Channel.SMS)) {
-    selector.select(required); // Báo lỗi sớm nếu thiếu.
+    selector.select(required); // Fail early if missing.
 }
 ```
 
-Đoạn trên chỉ kiểm tra hai kênh mà deployment cam kết có. Nó không tự xác nhận endpoint SMS/email ngoài hệ thống đang hoạt động; cần health/readiness check riêng nếu đó là điều kiện triển khai.
+The snippet above only checks that the two channels committed by the deployment are present. It does not verify that external SMS/email endpoints are live; separate health/readiness checks are needed if that is a deployment requirement.
 
-## 7. Unit test: xác nhận lựa chọn đúng và lỗi không gây tác dụng phụ
+## 7. Unit tests: verifying right selection and zero side effects on failure
 
-Vì service nhận repository và selector qua constructor, test có thể truyền **fake strategies**, không gửi email/SMS thật. Thêm class **`SelectionTest` bên ngoài class `Main`** vào cuối cùng tệp `Main.java` ở mục 5:
+Because the service receives the repository and selector via constructor, tests can pass **fake strategies**, sending no real emails or SMS. Add the **`SelectionTest` class outside `Main`** at the bottom of `Main.java` from Section 5:
 
 ```java
 class SelectionTest {
@@ -443,7 +443,7 @@ class SelectionTest {
                 "store:B-202", "SMS:B-202");
 
         if (!expected.equals(events)) {
-            throw new AssertionError("Sai chiến lược/thứ tự: " + events);
+            throw new AssertionError("Wrong strategy/order: " + events);
         }
 
         boolean missingRejected = false;
@@ -455,7 +455,7 @@ class SelectionTest {
         }
         if (!missingRejected || !expected.equals(events)) {
             throw new AssertionError(
-                    "Kênh chưa hỗ trợ phải bị từ chối trước khi lưu");
+                    "Unsupported channel must be rejected before saving");
         }
 
         boolean duplicateRejected = false;
@@ -468,87 +468,87 @@ class SelectionTest {
         }
         if (!duplicateRejected) {
             throw new AssertionError(
-                    "Đăng ký trùng chiến lược phải bị từ chối");
+                    "Duplicate strategy registration must be rejected");
         }
 
-        System.out.println("PASS: chọn đúng, từ chối thiếu/trùng kênh");
+        System.out.println("PASS: correct selection, rejected missing/duplicate channel");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java SelectionTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
-PASS: chọn đúng, từ chối thiếu/trùng kênh
+PASS: correct selection, rejected missing/duplicate channel
 ```
 
-Bài test xác minh **đường đi chọn kênh**, thứ tự gọi lưu/gửi, xử lý kênh không hỗ trợ và trùng đăng ký. Nó chưa chứng minh SMTP, SMS API hoặc repository thật có hoạt động, cũng chưa chứng minh thao tác lưu và gửi là **nguyên tử**.
+The test verifies **channel selection paths**, save/send call ordering, unsupported channel handling, and duplicate registrations. It does not prove that SMTP, SMS APIs, or a real repository work, nor does it prove that saving and sending are **atomic**.
 
-### Khi gửi thất bại sau khi lưu
+### When sending fails after saving
 
-Trong ví dụ, thứ tự là:
+In the example, the order is:
 
 ```text
 select strategy -> markConfirmed -> send
 ```
 
-Nếu `markConfirmed` thành công nhưng `send` ném exception, trạng thái đặt chỗ đã được lưu trong khi thông báo chưa hoàn thành. DI không tự giải quyết điều này. Với ứng dụng thật, có thể cần transactional outbox, giao dịch phù hợp, cơ chế retry/idempotency hoặc chính sách phục hồi được thiết kế riêng.
+If `markConfirmed` succeeds but `send` throws an exception, the booking state has been saved while the notification remains incomplete. DI does not solve this automatically. Real applications may need a transactional outbox, proper transactions, retry/idempotency mechanisms, or a dedicated recovery policy.
 
-Việc **chọn strategy trước khi ghi** giúp tránh tác dụng phụ trong trường hợp *thiếu strategy*. Nó không loại trừ lỗi phát sinh sau khi lưu.
+**Selecting the strategy before writing** avoids side effects when a *strategy is missing*. It does not eliminate failures occurring after the save.
 
-## 8. Có nên dùng Strategy, Factory, Map hay switch?
+## 8. Should you use Strategy, Factory, Map, or switch?
 
-Không có một cách duy nhất cho mọi hệ thống. Lựa chọn tùy vào quy mô và tính chất của chiến lược.
+There is no single approach for every system. The choice depends on the scale and nature of the strategies.
 
-| Cách tiếp cận | Phù hợp khi | Cần chú ý |
+| Approach | Suitable when | Things to watch |
 | --- | --- | --- |
-| **Inject một strategy cố định** | Toàn bộ môi trường chỉ dùng một cơ chế. | Không đáp ứng lựa chọn khác nhau giữa các request nếu dữ liệu đòi hỏi. |
-| **Inject hai strategy và chọn bằng nhánh nhỏ** | Có đúng hai nhánh ổn định và dễ hiểu. | Nhánh có thể đặt trong một policy/selector nếu không muốn service biết tên adapter. Không cần trừu tượng hóa quá mức. |
-| **Inject selector/registry theo khóa** | Có nhiều chiến lược được đăng ký, chọn theo `Channel` runtime. | Kiểm tra trùng/thiếu khóa; tránh registry toàn cục; không để selector chứa mọi dịch vụ không liên quan. |
-| **Inject factory tạo strategy theo yêu cầu** | Mỗi request thực sự cần instance hoặc tài nguyên riêng. | Quản lý ownership, scope, tạo/đóng tài nguyên, lỗi khởi tạo. |
-| **Inject domain policy quyết định strategy** | Tiêu chí chọn là quy tắc nghiệp vụ phức tạp hơn một enum. | Hợp đồng và test phải thể hiện chính sách; không giấu điều kiện trong adapter hạ tầng. |
+| **Inject one fixed strategy** | The entire environment uses a single mechanism. | Cannot support per-request variation if data requires it. |
+| **Inject two strategies and pick via a small branch** | There are two stable, clear branches. | The branch can live in a policy/selector if the service shouldn't know adapter names. Avoid over-abstraction. |
+| **Inject a keyed selector/registry** | Multiple strategies are registered and chosen by runtime `Channel`. | Check for duplicate/missing keys; avoid global registries; don't stuff unrelated services into the selector. |
+| **Inject a factory creating strategies on demand** | Each request genuinely needs its own instance or resources. | Manage ownership, scope, resource creation/closing, and initialization failures. |
+| **Inject a domain policy deciding the strategy** | Selection criteria are business rules more complex than an enum. | Contracts and tests must express the policy; don't hide conditions in infra adapters. |
 
-### Không phải mọi `switch` trong nghiệp vụ đều sai
+### Not every `switch` in business logic is wrong
 
-Một `switch` nhỏ để chọn thuật toán theo loại giao dịch có thể là mã nghiệp vụ hợp lệ nếu **chính việc phân nhánh là chính sách của domain**. Vấn đề là khi code nghiệp vụ phải biết **cách tạo lớp hạ tầng, cấu hình API key hoặc đóng client**.
+A small `switch` picking an algorithm by transaction type can be valid business code if **branching itself is a domain policy**. The problem arises when business code has to know **how to construct infrastructure classes, configure API keys, or close clients**.
 
-Nếu muốn chọn một trong hai lớp đã inject mà không cần factory phức tạp, có thể bắt đầu bằng selector nhỏ. Khi các chiến lược tăng lên, chuyển sang map/factory là một phép refactor có mục đích. Đừng tạo cả container mini chỉ để tránh ba dòng `switch`.
+If you want to choose between two already-injected classes without a complex factory, starting with a small selector works well. As strategies grow, migrating to a map/factory is a purposeful refactoring. Do not build a mini container just to avoid three lines of `switch`.
 
-### Bộ chọn có phải Service Locator không?
+### Is the selector a Service Locator?
 
-`StrategySelector` ở đây là một dependency **có kiểu rõ, phạm vi hẹp, được inject** và chỉ trả những implementation cho một hợp đồng xác nhận. Nó khác registry toàn cục kiểu `Object get(String name)` mà mọi consumer tự truy cập để lấy bất kỳ dịch vụ nào. Tuy vậy, nếu selector mở rộng thành “cổng lấy mọi bean” và được truyền khắp hệ thống, nó sẽ mang lại vấn đề tương tự service locator.
+`StrategySelector` here is a **strongly typed, narrowly scoped, injected** dependency that only returns implementations for a single confirmation contract. It differs from a global registry like `Object get(String name)` that any consumer queries for arbitrary services. Still, if the selector grows into a "gateway to fetch every bean" and gets passed everywhere, it brings the same problems as a service locator.
 
-Hãy giới hạn abstraction theo **nhu cầu của consumer** và làm lộ quan hệ bắt buộc trong constructor.
+Keep abstractions scoped to **consumer needs** and expose required relationships in constructors.
 
-## 9. Khi mỗi request cần strategy có trạng thái riêng
+## 9. When each request needs a stateful strategy
 
-Ví dụ `EmailStrategy` và `SmsStrategy` không lưu dữ liệu của từng request vào field. Do đó có thể tạo chúng một lần rồi dùng chung trong ứng dụng chạy tuần tự. Nếu adapter có trạng thái thay đổi, cần cân nhắc **thread safety** trước khi chia sẻ.
+In the example, `EmailStrategy` and `SmsStrategy` do not store per-request data in fields. They can therefore be created once and shared in a sequential application. If an adapter holds mutable state, evaluate **thread safety** before sharing.
 
-Không nên viết:
+Avoid writing:
 
 ```java
 class DangerousEmailStrategy {
-    // Một singleton bị thay đổi theo từng request.
+    // A singleton mutated on every request.
     private String currentRecipient;
 
     void send(ConfirmationRequest request) {
         currentRecipient = request.destination();
-        // Một request khác có thể ghi đè trước khi gửi.
+        // Another request may overwrite this before sending.
     }
 }
 ```
 
-Thay vào đó, dùng giá trị request như **biến cục bộ/tham số phương thức**. Với tài nguyên có vòng đời riêng theo request, có thể cần một factory được tiêm.
+Instead, treat request values as **local variables or method parameters**. For resources with a per-request lifecycle, an injected factory may be needed.
 
 ```java
-// Ví dụ ý tưởng, các kiểu do ứng dụng định nghĩa:
+// Concept example, application-defined types:
 interface ScopedStrategy extends AutoCloseable {
     void send(ConfirmationRequest request);
 }
@@ -565,7 +565,7 @@ final class ScopedBookingConfirmationService {
     }
 
     void notifyOne(ConfirmationRequest request) throws Exception {
-        // Consumer sử dụng chiến lược mới trong một scope tường minh.
+        // Consumer uses a fresh strategy within an explicit scope.
         try (ScopedStrategy strategy = factory.create(request.channel())) {
             strategy.send(request);
         }
@@ -573,76 +573,76 @@ final class ScopedBookingConfirmationService {
 }
 ```
 
-Đoạn này là **một thiết kế thay thế minh họa**, không ghép vào `Main.java` ở mục 5. Nó cố ý tạo và đóng strategy theo lời gọi; hợp đồng ownership phải quy định rõ caller được quyền đóng strategy mới. Nếu factory trả một singleton dùng chung mà consumer vẫn `close()` sau mỗi request, tài nguyên có thể bị đóng khi request khác còn sử dụng.
+This snippet is **an illustrative alternative design**, not meant to be merged into `Main.java` in Section 5. It intentionally creates and closes a strategy per call; the ownership contract must clearly state that the caller has the right to close the new strategy. If a factory returns a shared singleton while the consumer calls `close()` after each request, the resource could be closed while another request is still using it.
 
-Những điểm cần quyết định:
+Points to decide:
 
-1. **Shared/stateless:** strategy có thể tạo một lần trong composition root, selector trỏ tới nó và nhiều request tái sử dụng; bảo đảm implementation thực sự an toàn khi dùng đồng thời.
-2. **Request-scoped:** factory tạo tài nguyên riêng cho request; request scope hoặc caller được giao trách nhiệm đóng.
-3. **Transient mỗi lần dùng:** factory tạo đối tượng mới cho từng tác vụ; có thể tốn chi phí tạo, cần kiểm soát resource.
-4. **Lazy shared:** factory/lazy wrapper chỉ tạo strategy khi dùng lần đầu và lưu instance; phải đồng bộ nếu nhiều thread kích hoạt cùng lúc.
-5. **Failure during creation:** nếu factory mở socket/file rồi ném lỗi trước khi trả instance, factory phải tự dọn phần đã mở vì caller chưa thể nhận và đóng.
+1. **Shared/stateless:** strategies can be created once in the composition root, pointed to by the selector, and reused across requests; ensure implementations are genuinely concurrency-safe.
+2. **Request-scoped:** a factory creates per-request resources; the request scope or caller is assigned closing responsibility.
+3. **Transient per use:** a factory creates a new object per task; creation overhead can be significant, so monitor resources.
+4. **Lazy shared:** a factory/lazy wrapper creates the strategy on first use and caches it; must synchronize if multiple threads trigger simultaneously.
+5. **Failure during creation:** if a factory opens a socket/file and throws before returning the instance, the factory must clean up what it opened because the caller never received it to close.
 
-**Scope là quyết định của việc lắp ghép/lifecycle**, không được suy ra chỉ từ việc có interface hay DI. Container có thể hỗ trợ scope, nhưng vẫn cần hợp đồng ownership và chính sách đúng.
+**Scope is a wiring/lifecycle decision**, not inferred merely from having an interface or DI. Containers can support scopes, but proper ownership contracts and policies are still required.
 
-## 10. Ranh giới giữa lựa chọn chiến lược và lựa chọn quyền truy cập
+## 10. Boundary between strategy selection and access control
 
-Dữ liệu của request có thể không đáng tin cậy. Nếu client tự gửi `channel: "SMS"`, hệ thống không nên hiểu đó là quyền dùng SMS với mọi số nhận.
+Request data can be untrusted. If a client sends `channel: "SMS"`, the system must not treat that as permission to send SMS to any number.
 
-Một quy trình ứng dụng thực tế thường cần tách:
+A realistic application flow typically separates:
 
-1. **Parse/validate input:** chuyển giá trị bên ngoài thành `Channel` có kiểu rõ; kiểm tra dữ liệu cần thiết.
-2. **Kiểm tra chính sách:** người dùng có được phép gửi kênh này, đích nhận đã xác minh chưa, khu vực đó có hỗ trợ không?
-3. **Chọn capability khả dụng:** selector xác định implementation đã cấu hình cho kênh hợp lệ.
-4. **Thực hiện nghiệp vụ:** thay đổi trạng thái và yêu cầu gửi qua hợp đồng.
-5. **Xử lý thất bại:** xác định phản hồi lỗi, retry/idempotency và tính nhất quán của những tác dụng phụ.
+1. **Parse/validate input:** convert external values into a strongly typed `Channel`; validate required fields.
+2. **Policy checks:** is the user allowed to use this channel, is the destination verified, is that region supported?
+3. **Select available capability:** the selector resolves the configured implementation for the valid channel.
+4. **Execute business logic:** update state and trigger sending via contracts.
+5. **Handle failures:** define error responses, retry/idempotency, and side-effect consistency.
 
-Nhiệm vụ của selector ở mục 5 là **ánh xạ khóa sang strategy**. Không nên tự cho rằng selector cũng đã hoàn thành việc kiểm tra quyền, định dạng điện thoại, giới hạn tốc độ hoặc đồng ý nhận thông báo. Nếu chính sách lựa chọn trở nên phức tạp, hãy tạo một domain/application policy rõ ràng và kiểm thử riêng.
+The selector's job in Section 5 is **mapping keys to strategies**. Do not assume the selector also enforces permissions, phone formatting, rate limits, or notification consent. When selection policies grow complex, extract an explicit domain/application policy and test it separately.
 
-### Các trường hợp đặc biệt cần thử
+### Edge cases to test
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Request null hoặc dữ liệu rỗng | Từ chối trước khi gọi repository/sender. |
-| Channel không thuộc enum hoặc không parse được | Từ chối ở biên parse/validation, không đoán kênh. |
-| Kênh hợp lệ nhưng deployment chưa đăng ký | Trả lỗi có ý nghĩa; không fallback ngầm. |
-| Hai adapter đăng ký cùng một Channel | Phát hiện lỗi cấu hình ngay khi build selector. |
-| Kênh bị tắt theo tenant/quyền khách hàng | Application policy từ chối trước khi thực hiện tác dụng phụ. |
-| Adapter bị lỗi trong lúc gửi | Giữ nguyên thông tin lỗi phù hợp và có chính sách phục hồi; DI không tự retry. |
-| Nhiều request chạy đồng thời | Registry bất biến là điều kiện tốt, nhưng chiến lược và repository cũng phải an toàn khi dùng chung. |
+| Null request or blank fields | Reject before calling repository/sender. |
+| Channel not in enum or unparseable | Reject at parse/validation boundary; do not guess the channel. |
+| Valid channel not registered by deployment | Return a meaningful error; no silent fallback. |
+| Two adapters registered for the same Channel | Catch configuration error immediately when building the selector. |
+| Channel disabled by tenant/customer permissions | Application policy rejects before side effects. |
+| Adapter fails while sending | Preserve appropriate error details and follow recovery policy; DI does not auto-retry. |
+| Concurrent requests | An immutable registry helps, but strategies and repositories must also be concurrency-safe when shared. |
 
-## 11. Từ DI thủ công đến DI container
+## 11. From manual DI to a DI container
 
-Trong Java thuần, composition root có thể dựng `StrategySelector` từ `List.of(new EmailStrategy(), new SmsStrategy())`. Khi sử dụng DI container, container có thể tạo/tiêm danh sách hoặc map các implementation theo cơ chế của framework. Tuy nhiên, cần phân biệt hai lớp trách nhiệm:
+In plain Java, the composition root can build `StrategySelector` from `List.of(new EmailStrategy(), new SmsStrategy())`. When using a DI container, the container can instantiate/inject a list or map of implementations via framework mechanisms. Still, separate two layers of responsibility:
 
-- **Container** quản lý khởi tạo, cấu hình, scope và wiring của các strategy theo cách được khai báo.
-- **Ứng dụng** xác định tiêu chí lựa chọn từ request, chính sách quyền và cách xử lý khi kênh không có adapter.
+- **The container** manages instantiation, configuration, scoping, and wiring of strategies as declared.
+- **The application** defines per-request selection criteria, permission policies, and how to handle channels lacking an adapter.
 
-Container không tự biết rằng `ConfirmationRequest.channel` phải tương ứng với `ConfirmationStrategy.channel()`, không tự bảo đảm không có đăng ký trùng, và không tự xác định fallback nào hợp lệ trừ khi có cấu hình/logic rõ ràng.
+A container does not automatically know that `ConfirmationRequest.channel` corresponds to `ConfirmationStrategy.channel()`, does not automatically prevent duplicate registrations, and does not decide valid fallbacks unless explicitly configured or coded.
 
-Thiết kế tốt cho phép thay **cách lắp ghép** mà vẫn giữ **hợp đồng `ConfirmationStrategy`, `StrategySelector` và `BookingConfirmationService`**. Kiểm thử bằng fake vẫn có thể thực hiện ngoài container.
+Good design lets you swap **the wiring mechanism** while keeping the **`ConfirmationStrategy`, `StrategySelector`, and `BookingConfirmationService` contracts**. Fake-based testing still runs outside the container.
 
-## 12. Bài thực hành và gợi ý tự đối chiếu
+## 12. Practice exercises and self-check hints
 
-**Bài 1 — Bổ sung chiến lược.** Viết `PushStrategy implements ConfirmationStrategy` với `channel()` trả `PUSH`. Đăng ký vào `StrategySelector` ở `Main.main()`, rồi gọi service với một `ConfirmationRequest` có kênh PUSH. Xác minh class `BookingConfirmationService` không cần sửa.
+**Exercise 1 — Add a strategy.** Write `PushStrategy implements ConfirmationStrategy` whose `channel()` returns `PUSH`. Register it in `StrategySelector` inside `Main.main()`, then invoke the service with a `ConfirmationRequest` using PUSH. Verify `BookingConfirmationService` needs no edits.
 
-**Bài 2 — Thiếu adapter.** Bỏ `SmsStrategy` khỏi danh sách đăng ký nhưng vẫn tạo request SMS. Dự đoán exception và kiểm tra `InMemoryRepository` có ghi xác nhận cho request đó hay không. Vì sao phải chọn strategy **trước** khi thực hiện side effect?
+**Exercise 2 — Missing adapter.** Remove `SmsStrategy` from the registration list while still issuing an SMS request. Predict the exception and check whether `InMemoryRepository` records a confirmation for that request. Why must the strategy be selected **before** performing side effects?
 
-**Bài 3 — Trùng key.** Đăng ký hai implementation đều trả `Channel.EMAIL`. Vì sao không nên chọn “cái đăng ký sau cùng”? Viết test xác nhận constructor `StrategySelector` ném lỗi khi gặp trùng.
+**Exercise 3 — Duplicate key.** Register two implementations that both return `Channel.EMAIL`. Why shouldn't you pick "the last registered one"? Write a test confirming the `StrategySelector` constructor throws on duplicates.
 
-**Bài 4 — So sánh hai kiểu dependency.** Phân loại `StrategySelector`, `ConfirmationRepository`, `ConfirmationRequest`, `request.channel` và `request.destination` thành **cộng tác viên được inject** hoặc **dữ liệu của một lời gọi**. Tại sao không đưa `request.destination` vào field của singleton service?
+**Exercise 4 — Compare two dependency types.** Classify `StrategySelector`, `ConfirmationRepository`, `ConfirmationRequest`, `request.channel`, and `request.destination` as either **injected collaborators** or **per-call data**. Why shouldn't `request.destination` be stored in a singleton service field?
 
-**Bài 5 — Scope.** Một chiến lược gửi email có `HttpClient` dùng chung và một bộ đếm request. Nó có được đăng ký singleton không? Nếu phải tạo session riêng cho mỗi request, cách factory/lifecycle nào phù hợp? Nêu ai chịu trách nhiệm đóng tài nguyên.
+**Exercise 5 — Scope.** An email strategy holds a shared `HttpClient` and a request counter. Can it be registered as a singleton? If a separate session must be created per request, what factory/lifecycle approach fits? State who is responsible for closing the resource.
 
-**Bài 6 — Quy tắc nghiệp vụ.** Một tenant bị cấm dùng SMS, dù deployment có `SmsStrategy`. Chỗ nào nên kiểm tra quyền? Tại sao việc `selector.select(SMS)` thành công chưa đủ để gửi?
+**Exercise 6 — Business rule.** A tenant is banned from using SMS even though the deployment includes `SmsStrategy`. Where should permission be checked? Why is `selector.select(SMS)` succeeding insufficient to proceed with sending?
 
-### Gợi ý tự đối chiếu
+### Self-check hints
 
-- **Bài 1:** thêm `PushStrategy` và đăng ký nó tại composition root. Consumer vẫn chỉ gọi `selector.select(request.channel)` và `strategy.send(request)`.
-- **Bài 2:** `select(SMS)` ném `IllegalArgumentException` khi thiếu adapter, trước `markConfirmed`; trạng thái chưa bị thay đổi bởi yêu cầu đó.
-- **Bài 3:** đăng ký trùng có thể làm kết quả phụ thuộc thứ tự cấu hình; tốt hơn từ chối ngay khi khởi động.
-- **Bài 4:** selector và repository là dependency ổn định của service; request và các trường của nó là dữ liệu thay đổi theo từng lời gọi.
-- **Bài 5:** dùng chung chỉ khi client/strategy và bộ đếm được thiết kế an toàn khi đồng thời; session riêng cần factory và ownership trong scope tương ứng.
-- **Bài 6:** kiểm tra quyền ở application/domain policy trước side effect; selector chỉ xác nhận tồn tại implementation.
+- **Exercise 1:** add `PushStrategy` and register it at the composition root. The consumer still just calls `selector.select(request.channel)` and `strategy.send(request)`.
+- **Exercise 2:** `select(SMS)` throws `IllegalArgumentException` when the adapter is missing, before `markConfirmed`; state has not been altered by that request.
+- **Exercise 3:** duplicate registrations can make outcomes depend on configuration order; it is better to reject them at startup.
+- **Exercise 4:** selector and repository are stable dependencies of the service; request and its fields are per-call data.
+- **Exercise 5:** sharing is safe only if the client/strategy and counter are designed for concurrency; per-session resources need a factory and ownership within the corresponding scope.
+- **Exercise 6:** check permissions in an application/domain policy before side effects; the selector only confirms an implementation exists.
 
-**Ghi nhớ:** khi chiến lược phụ thuộc dữ liệu của từng yêu cầu, hãy **inject khả năng lựa chọn**, rồi **chọn implementation ở thời điểm xử lý**. Composition root vẫn tạo và sở hữu các dependency; service vẫn sử dụng interface; request chỉ cung cấp dữ liệu quyết định kênh. Thiết kế này giữ rõ ranh giới giữa lựa chọn runtime, cấu hình môi trường, chính sách nghiệp vụ và vòng đời, đồng thời cho phép kiểm thử bằng Java thuần trước khi dùng DI container.
+**Key takeaway:** when strategy choice depends on per-request data, **inject the selection capability** and **pick the implementation at processing time**. The composition root still creates and owns dependencies; the service still programs to interfaces; the request supplies only the data determining the channel. This design keeps clear boundaries between runtime selection, environment configuration, business policy, and lifecycle, while enabling plain-Java testing before adopting a DI container.

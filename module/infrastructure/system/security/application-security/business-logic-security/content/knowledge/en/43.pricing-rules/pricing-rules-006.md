@@ -1,125 +1,125 @@
-# Price override approval: phê duyệt thay đổi giá có kiểm soát
+# Price override approval: controlled price-change approval
 
-## 1. Phê duyệt giá phải bảo vệ điều gì?
+## 1. What must price override approval protect?
 
-Nhân viên bán hàng cần chào một mức giá ngoại lệ để xử lý thương lượng hoặc sửa sai báo giá. Nếu hệ thống cho sửa trực tiếp `unit_price`, người có quyền thao tác đơn có thể giảm giá vượt thẩm quyền. Nếu chỉ thêm một cờ `approved = true`, họ có thể xin duyệt một mức giảm nhỏ rồi đổi số lượng, người mua hoặc mức giá trước khi áp dụng.
+A sales representative needs to quote an exception price to handle a negotiation or fix a quoting mistake. If the system allows editing `unit_price` directly, anyone permitted to manipulate orders can discount beyond their authority. If it merely adds an `approved = true` flag, they can obtain approval for a small reduction and then alter the quantity, buyer, or price before applying it.
 
-*Price override approval* là quy trình cho phép thay đổi giá thông thường bằng một quyết định có thẩm quyền, gắn với nội dung cụ thể và được kiểm tra lại tại thời điểm thực thi.
+*Price override approval* is the workflow that allows overriding a standard price via an authoritative decision bound to specific content and re-verified at execution time.
 
-Trong bảo mật logic nghiệp vụ, mục tiêu không chỉ là lưu tên người duyệt. Cần giữ các invariant:
+In business logic security, the goal is not merely storing an approver's name. The following invariants must hold:
 
-- Đúng người được đề xuất, đúng người được duyệt và đúng phạm vi dữ liệu.
-- Quyết định áp dụng cho chính nội dung đã được xem xét.
-- Tổng lợi ích tài chính nằm trong thẩm quyền thực sự của cấp duyệt.
-- Những ràng buộc không được phép vượt vẫn có hiệu lực sau phê duyệt.
-- Một quyết định không bị phát lại, áp hai lần hoặc áp sang đơn khác.
-- Lịch sử đủ để giải thích ai yêu cầu, ai duyệt, giá nào thay đổi và hiệu lực nào đã xảy ra.
+- Right proposer, right approver, and right data scope.
+- Decision applies to the exact content that was reviewed.
+- Total financial benefit stays within the approval tier's real authority.
+- Non-overridable constraints remain in force after approval.
+- One decision cannot be replayed, applied twice, or applied to another order.
+- History is sufficient to explain who requested, who approved, which prices changed, and what effect occurred.
 
-Bài học dùng ví dụ ghi đè đơn giá trên một đơn hàng chưa bắt đầu thanh toán. Các ngưỡng và vai trò là chính sách minh họa của sản phẩm, không phải quy tắc chung cho mọi doanh nghiệp.
+This lesson uses an example of overriding unit price on an order where payment has not yet started. Thresholds and roles are illustrative product policies, not universal rules for every business.
 
-## 2. Phân biệt quyền đề xuất, quyền duyệt và quyền thực thi
+## 2. Distinguishing proposal, approval, and execution permissions
 
-### 2.1. Ba hành động khác nhau
+### 2.1. Three distinct actions
 
-| Hành động | Trách nhiệm | Điều không được suy ra |
+| Action | Responsibility | What must not be inferred |
 |---|---|---|
-| Đề xuất giá | Chọn đơn, các dòng cần đổi, mức giá mong muốn và lý do | Có quyền đề xuất không có nghĩa được tự áp dụng |
-| Phê duyệt | Đánh giá nội dung, phạm vi và mức rủi ro trong thẩm quyền | Có quyền duyệt một mức không có nghĩa được duyệt mọi mức |
-| Áp dụng | Kiểm tra quyết định và cập nhật trạng thái tài chính theo giao thức | Tài khoản dịch vụ thực thi không trở thành người duyệt nghiệp vụ |
+| Propose price | Select order, lines to modify, desired price, and reason | Permission to propose does not mean permission to self-apply |
+| Approve | Evaluate content, scope, and risk level within authority | Permission to approve one tier does not mean permission to approve all tiers |
+| Apply | Verify decision and update financial state per protocol | Executing service account does not become the business approver |
 
-Giao diện ẩn nút sửa giá không phải một cơ chế cấp quyền. Backend phải kiểm tra từng hành động theo actor, tenant, đối tượng đơn hàng, vai trò và chính sách.
+Hiding an edit-price button in the UI is not an authorization mechanism. The backend must check each action by actor, tenant, order object, role, and policy.
 
-Không bind toàn bộ JSON vào entity rồi để client ghi `approved_by`, `approval_level`, `status`, `discount_limit` hoặc `effective_price`. Những trường này phải được xác định từ danh tính và quy trình phía server.
+Never bind raw JSON onto an entity letting clients write `approved_by`, `approval_level`, `status`, `discount_limit`, or `effective_price`. These fields must be determined from server-side identity and workflow.
 
-### 2.2. Tách người yêu cầu và người duyệt
+### 2.2. Separating requester and approver
 
-Nếu chính sách yêu cầu kiểm soát hai người, người tạo yêu cầu không được duyệt yêu cầu đó. Người có hai vai trò cũng không được tính thành hai người duyệt độc lập khi chính sách yêu cầu hai cá nhân.
+If policy requires dual control, the person creating the request must not approve it. One person holding two roles also does not count as two independent approvers when policy requires two individuals.
 
-Nên so sánh định danh người có thẩm quyền đã được chuẩn hóa từ hệ thống danh tính, không chỉ tên hiển thị hoặc email trong request. Nếu một nhân sự có nhiều tài khoản, việc nhận diện cùng cá nhân cần dựa vào mô hình danh tính của tổ chức; so hai account ID khác nhau chưa đủ chứng minh độc lập.
+Compare normalized authoritative identities from the identity system, not merely display names or emails in the request. If one person holds multiple accounts, identifying the same individual must rely on the organization's identity model; comparing two different account IDs is insufficient to prove independence.
 
-Luồng đại diện hoặc ủy quyền phải ghi được cả người thực hiện và chủ thể được đại diện. Không cho phép dùng tài khoản dịch vụ làm trung gian để che việc người yêu cầu tự duyệt qua một đường khác.
+Proxy or delegation flows must record both the acting person and the represented principal. Never allow using a service account as an intermediary to disguise a requester self-approving through another path.
 
-### 2.3. Phạm vi quan trọng không kém tên vai trò
+### 2.3. Scope matters as much as role name
 
-Một trưởng nhóm có thể chỉ được duyệt đơn của chi nhánh mình hoặc bảng giá mình quản lý. Vai trò `MANAGER` tồn tại không chứng minh quyền với mọi tenant, khách hàng và sản phẩm.
+A team lead might only be allowed to approve orders for their branch or managed price list. Having the `MANAGER` role does not prove authority over all tenants, customers, and products.
 
-Quyết định cấp quyền cần xét đối tượng cụ thể. Biết một approval ID hoặc order ID, dù là UUID, không tạo ra quyền xem, duyệt hoặc áp dụng đối tượng đó.
+Authorization decisions must examine the specific object. Knowing an approval ID or order ID—even a UUID—grants no permission to view, approve, or apply that object.
 
-## 3. Tính đúng mức rủi ro trước khi chọn cấp duyệt
+## 3. Calculating exact risk before choosing the approval tier
 
-### 3.1. Định nghĩa rõ điểm ghi đè giá
+### 3.1. Explicitly define the price override point
 
-Trong ví dụ, nhân viên đề xuất **đơn giá trước khuyến mãi tự động**. Sau đó hệ thống vẫn tính các ưu đãi được phép cộng dồn để xác định khoản phải trả cuối cùng.
+In this example, staff propose a **unit price prior to automatic promotions**. Afterward, the system still computes stackable offers to determine the final payable amount.
 
-Một sản phẩm khác có thể cho ghi đè giá cuối sau mọi ưu đãi. Hai cách có ý nghĩa khác nhau và phải được phân biệt trong schema, giao diện phê duyệt và phép tính. Không dùng một trường `new_price` nhưng để các service hiểu khác nhau.
+Another product might allow overriding the final price after all offers. The two approaches have different meanings and must be distinguished in schema, approval UI, and calculations. Never use one `new_price` field interpreted differently across services.
 
-Backend phải xác định giá tham chiếu, số lượng, tiền tệ và các điều chỉnh từ dữ liệu có thẩm quyền. Tỷ lệ giảm hoặc mức chênh do client tính chỉ có thể là thông tin hiển thị, không quyết định cấp duyệt.
+The backend must resolve reference prices, quantities, currency, and adjustments from authoritative data. Client-calculated discount percentages or deltas can only be display information, never deciding the approval tier.
 
-### 3.2. Ví dụ ưu đãi cộng dồn làm vượt ngưỡng
+### 3.2. Example of stacked offers exceeding thresholds
 
-Giả sử có một dòng gồm 5 sản phẩm:
+Suppose there is a line of 5 items:
 
-| Thành phần | Giá trị |
+| Component | Value |
 |---|---:|
-| Đơn giá tham chiếu | 100.000 VND |
-| Số lượng | 5 |
-| Tổng tham chiếu | 500.000 VND |
-| Đơn giá ngoại lệ đề xuất | 85.000 VND |
-| Tổng sau ghi đè đơn giá | 425.000 VND |
-| Khuyến mãi 10% được phép áp tiếp | 42.500 VND |
-| Tiền hàng cuối sau các ưu đãi | 382.500 VND |
-| Tổng lợi ích so với giá tham chiếu | 117.500 VND, tương đương 23,5% |
+| Reference unit price | 100,000 VND |
+| Quantity | 5 |
+| Reference total | 500,000 VND |
+| Proposed override unit price | 85,000 VND |
+| Total after unit price override | 425,000 VND |
+| Stackable 10% promotion applied next | 42,500 VND |
+| Final merchandise amount after offers | 382,500 VND |
+| Total benefit vs. reference price | 117,500 VND, or 23.5% |
 
-Nếu chỉ nhìn đơn giá từ 100.000 xuống 85.000, mức giảm là 15%. Nhưng chính sách trong ví dụ xét tổng nhượng bộ so với giá tham chiếu, nên cấp duyệt phải dựa trên 23,5% và 117.500 VND.
+Looking only at the unit price drop from 100,000 to 85,000 shows a 15% reduction. However, the example's policy evaluates total concession relative to the reference price, so the approval tier must be based on 23.5% and 117,500 VND.
 
-Nếu trước khi ghi đè khách vốn đã được giảm 10%, tiền hàng thông thường là 450.000 VND. Mức giảm thêm do ngoại lệ là 67.500 VND. Đây là một thước đo khác với tổng lợi ích 117.500 VND; hệ thống phải chọn đúng đại lượng theo chính sách, không dùng lẫn hai số.
+If prior to the override the customer already received a 10% discount, normal merchandise price was 450,000 VND. The incremental reduction from the override is 67,500 VND. That is a different metric from the 117,500 VND total benefit; the system must choose the exact metric specified by policy rather than mixing the two.
 
-Thuế, phí và vận chuyển được lược khỏi phép tính ví dụ. Trong sản phẩm thực tế, thành phần nào được tính là lợi ích, trợ giá hoặc chi phí phải được mô hình hóa rõ.
+Taxes, fees, and shipping are omitted from the example calculation. In real products, which components count as benefits, subsidies, or costs must be explicitly modeled.
 
-### 3.3. Ngưỡng duyệt minh họa
+### 3.3. Illustrative approval thresholds
 
-Giả sử chính sách chọn tổng lợi ích so với giá tham chiếu, dùng đồng thời ngưỡng phần trăm và số tiền:
+Suppose policy uses total benefit relative to the reference price, combining both percentage and monetary thresholds:
 
-| Cấp | Điều kiện | Phê duyệt cần có |
+| Tier | Condition | Required approval |
 |---|---|---|
-| Cấp 1 | Không quá 5% **và** không quá 50.000 VND | Một giám sát bán hàng đủ quyền, khác người yêu cầu |
-| Cấp 2 | Không thuộc cấp 1; không quá 20% **và** không quá 500.000 VND | Một quản lý tài chính đủ quyền, khác người yêu cầu |
-| Cấp 3 | Các trường hợp còn lại nhưng vẫn thỏa giới hạn cứng | Một quản lý tài chính và một người phụ trách thương mại, là hai cá nhân độc lập và đều khác người yêu cầu |
+| Tier 1 | At most 5% **and** at most 50,000 VND | One authorized sales supervisor, distinct from requester |
+| Tier 2 | Not Tier 1; at most 20% **and** at most 500,000 VND | One authorized finance manager, distinct from requester |
+| Tier 3 | Remaining cases still satisfying hard limits | One finance manager and one commercial lead, being two independent individuals both distinct from requester |
 
-Ví dụ 23,5% thuộc cấp 3 dù số tiền tuyệt đối chưa đến 500.000 VND. Dùng sai toán tử `OR` thay cho `AND` ở điều kiện ngưỡng có thể khiến yêu cầu rủi ro cao đi qua cấp thấp.
+The 23.5% example falls into Tier 3 even though the absolute amount is under 500,000 VND. Using `OR` instead of `AND` in threshold conditions can let high-risk requests slip through a lower tier.
 
-Khi so phần trăm ở ngưỡng, không làm tròn một tỷ lệ 20,004% thành 20,00% rồi cho qua giới hạn 20% nếu chính sách xét giá trị chính xác. Có thể so bằng nhân chéo trên số nguyên có kiểm tra tràn hoặc `BigInteger`, thay vì dùng `double`.
+When comparing percentages against thresholds, do not round 20.004% down to 20.00% and pass a 20% cap if policy evaluates exact values. Compare via cross-multiplication on overflow-checked integers or `BigInteger`, rather than using `double`.
 
-### 3.4. Giới hạn cứng vẫn phải có hiệu lực
+### 3.4. Hard limits must remain enforced
 
-Giới hạn cứng có thể gồm giá hiệu dụng tối thiểu theo dòng, sản phẩm không cho ghi đè, tiền tệ bắt buộc, số tiền không âm hoặc mức giảm tối đa tuyệt đối của sản phẩm.
+Hard limits may include minimum effective line price, non-overridable products, mandatory currency, non-negative amounts, or absolute maximum product discount.
 
-Nếu giá sàn được định nghĩa sau mọi ưu đãi, kiểm tra đơn giá trước khuyến mãi là chưa đủ. Cần xét kết quả cuối và phân bổ theo đúng phạm vi của giá sàn.
+If a floor price is defined after all offers, checking unit price prior to promotions is insufficient. Evaluate the final result and allocations within the floor price's exact scope.
 
-Phê duyệt cấp cao không tự mở quyền vượt mọi giới hạn. Nếu có quy trình ngoại lệ khác cho giới hạn cứng, đó phải là một loại quyền và hành động được định nghĩa riêng; không suy ra từ cờ `approved` của quy trình này.
+Senior approval does not automatically unlock bypassing all limits. If a separate exception workflow exists for hard limits, it must be an explicitly defined permission and action—never inferred from this workflow's `approved` flag.
 
-## 4. Nội dung được duyệt phải bất biến và có phiên bản
+## 4. Approved content must be immutable and versioned
 
-### 4.1. Một quyết định cần ràng buộc những gì?
+### 4.1. What must a decision bind?
 
-Một revision yêu cầu ghi đè nên chứa hoặc tham chiếu đến:
+An override-request revision should contain or reference:
 
-| Nhóm dữ liệu | Nội dung cần giữ |
+| Data group | Contents to retain |
 |---|---|
-| Phạm vi | Tenant, đơn, người mua và các dòng cụ thể |
-| Giá gốc | Snapshot giá cơ sở, phiên bản giá của đơn, giá tham chiếu để xét rủi ro |
-| Giá đề xuất | Đơn giá hoặc giá cuối được đề xuất, tiền tệ và đơn vị |
-| Nội dung hàng | Sản phẩm, biến thể, số lượng và các thuộc tính ảnh hưởng giá |
-| Tổng tác động | Khoản phải trả mới, lợi ích theo các thước đo chính sách, ưu đãi cộng dồn |
-| Chính sách | Phiên bản tính giá, làm tròn, giới hạn và quy tắc phê duyệt |
-| Lý do | Mã lý do, giải thích và tham chiếu bằng chứng phù hợp |
-| Quy trình | Người yêu cầu, thời hạn, số revision và các điều kiện cần khi áp dụng |
+| Scope | Tenant, order, buyer, and specific lines |
+| Original price | Base price snapshot, order price version, reference price for risk evaluation |
+| Proposed price | Proposed unit price or final price, currency, and unit |
+| Line contents | Product, variant, quantity, and price-affecting attributes |
+| Total impact | New payable amount, benefits under policy metrics, stacked offers |
+| Policies | Versions of pricing calculation, rounding, limits, and approval rules |
+| Justification | Reason code, explanation, and appropriate evidence reference |
+| Workflow | Requester, expiration, revision number, and prerequisites at application time |
 
-Thay người mua có thể làm thay đổi bảng giá hoặc điều kiện ưu đãi. Thay số lượng có thể làm vượt ngưỡng số tiền. Thay biến thể có thể làm cho mức giá cũ không còn hợp lệ. Những thay đổi này không được mặc nhiên dùng lại quyết định cũ.
+Changing the buyer can alter price lists or promotional eligibility. Changing the quantity can exceed monetary thresholds. Changing a variant can invalidate the old price. Such changes must never reuse an old decision by default.
 
-### 4.2. Payload đề xuất khác dữ liệu quyết định
+### 4.2. Proposal payload differs from decision data
 
-Client có thể gửi lựa chọn giá mong muốn như sau; số tiền là chuỗi số nguyên theo đơn vị VND trong ví dụ:
+The client may submit desired price choices as follows; amounts are integer strings in VND in the example:
 
 ```json
 {
@@ -130,34 +130,34 @@ Client có thể gửi lựa chọn giá mong muốn như sau; số tiền là c
     }
   ],
   "reason_code": "NEGOTIATED_PRICE",
-  "comment": "Đề xuất giá theo nội dung thương lượng đã lưu.",
+  "comment": "Price proposal per stored negotiation notes.",
   "supporting_evidence_ref": "EVIDENCE-82"
 }
 ```
 
-Backend phải xác minh quyền với đơn và bằng chứng, lấy số lượng, giá tham chiếu, ưu đãi, tiền tệ từ nguồn đáng tin, rồi tạo revision có kết quả tính và cấp duyệt cần thiết.
+The backend must verify permissions on the order and evidence, fetch quantities, reference prices, offers, and currency from trusted sources, and then create a revision with computed results and required approval tier.
 
-Nội dung tự do trong `comment` không phải lệnh thay đổi chính sách. Một dòng “đã được giám đốc đồng ý” không thay thế bản ghi phê duyệt được xác thực.
+Freeform text in `comment` is not a policy override command. A note saying "approved by director" does not replace an authenticated approval record.
 
-### 4.3. Sửa nội dung tạo revision mới
+### 4.3. Editing content creates a new revision
 
-Khi thay giá đề xuất hoặc một dữ kiện quan trọng, tạo revision mới và làm mất khả năng dùng các quyết định của revision cũ. Không cập nhật giá trong cùng revision đã có phê duyệt.
+When changing the proposed price or a material fact, create a new revision and invalidate usability of the old revision's decisions. Never update prices inside the same revision that already holds approvals.
 
-Có thể dùng digest của nội dung chuẩn hóa để hỗ trợ so khớp, nhưng digest phải được server tạo và kiểm tra. Cần quy tắc chuẩn hóa về thứ tự dòng, số tiền, tiền tệ và schema version. Client gửi một hash của payload đã sửa không chứng minh payload đúng.
+A digest of canonicalized content can aid matching, but the digest must be generated and verified by the server. Canonicalization rules are needed for line ordering, amounts, currency, and schema version. A client sending a hash of a modified payload proves nothing.
 
-Lưu revision hoặc tham chiếu bất biến là điều thiết yếu. Hash không thay thế dữ liệu đủ để giải thích người duyệt đã nhìn thấy gì.
+Storing the revision or immutable reference is essential. A hash does not replace data needed to explain what the approver actually saw.
 
-### 4.4. Phân biệt giá cơ sở áp dụng với giá tham chiếu rủi ro
+### 4.4. Distinguish application base price from risk reference price
 
-Phiên bản giá hiện tại của đơn dùng để phát hiện việc dữ liệu thay đổi trước lúc áp dụng. Giá tham chiếu rủi ro dùng để xét tổng nhượng bộ có thể là giá ban đầu hoặc một cơ sở khác do chính sách xác định.
+The order's current price version detects whether data changed before application. The risk reference price used to evaluate total concession may be the original price or another basis defined by policy.
 
-Không tự đặt lại giá tham chiếu về giá đã bị giảm sau mỗi lần ghi đè. Nếu mỗi lần giảm thêm đều được so với một cơ sở mới, nhiều điều chỉnh nhỏ có thể che tổng giảm lớn so với cơ sở đáng lẽ phải xét.
+Never reset the risk reference price to the already-reduced price after each override. If each additional reduction is measured only against a new lower basis, multiple small adjustments can hide a massive total discount relative to the proper baseline.
 
-Snapshot và lịch sử cần giữ được cả mối liên hệ phiên bản lẫn cơ sở rủi ro để lần đề xuất sau tính đúng tổng tác động.
+Snapshots and history must preserve both version lineage and the risk baseline so subsequent proposals accurately compute cumulative impact.
 
-## 5. State machine cho yêu cầu phê duyệt
+## 5. State machine for approval requests
 
-Một state machine minh họa:
+An illustrative state machine:
 
 ```text
 DRAFT -> SUBMITTED -> APPROVED -> APPLIED
@@ -170,26 +170,26 @@ APPROVED -> EXPIRED
 APPROVED -> STALE
 ```
 
-Ý nghĩa các trạng thái:
+Meanings of states:
 
-- `DRAFT`: chưa gửi xét duyệt; có thể thay nội dung theo quyền.
-- `SUBMITTED`: revision đã được chốt để xét; có thể đã có một phần quyết định nhưng chưa đủ điều kiện.
-- `APPROVED`: đủ các quyết định cần thiết cho revision, chưa tạo hiệu lực giá.
-- `APPLIED`: đã tạo thay đổi giá nghiệp vụ và liên kết kết quả.
-- `REJECTED`, `CANCELLED`, `REVOKED`, `EXPIRED`: không còn được áp dụng theo lý do tương ứng.
-- `STALE`: nội dung hoặc điều kiện bắt buộc không còn khớp; cần một lần đánh giá hoặc revision mới.
+- `DRAFT`: not yet submitted for review; content may be changed per permissions.
+- `SUBMITTED`: revision is locked for review; may have partial decisions, not yet sufficient.
+- `APPROVED`: holds all required decisions for the revision, not yet creating price effects.
+- `APPLIED`: business price change created and outcome linked.
+- `REJECTED`, `CANCELLED`, `REVOKED`, `EXPIRED`: no longer applicable for the corresponding reason.
+- `STALE`: content or mandatory conditions no longer match; requires re-evaluation or a new revision.
 
-Không cho client chuyển trạng thái bằng một endpoint cập nhật entity tổng quát. Mỗi hành động phải có điều kiện chuyển trạng thái riêng.
+Do not let clients transition states via a generic entity-update endpoint. Every action must have dedicated transition conditions.
 
-Nếu cần hai người duyệt, người thứ nhất đồng ý không được chuyển thẳng sang `APPROVED`. Backend phải kiểm tra đủ vai trò, đủ cá nhân độc lập và tất cả quyết định cùng revision.
+If two approvers are required, the first approver's consent must not transition straight to `APPROVED`. The backend must verify sufficient roles, independent individuals, and all decisions belonging to the same revision.
 
-Trạng thái có thể cần thêm nhánh ở sản phẩm thực tế. Điều cốt lõi là phân biệt “đủ quyết định phê duyệt” với “đã áp dụng thay đổi tài chính”.
+Real products may need extra state branches. What matters is distinguishing "sufficient approval decisions" from "financial change applied".
 
-## 6. Ghi quyết định với đúng thẩm quyền
+## 6. Recording decisions with proper authority
 
-### 6.1. Quyết định không lấy danh tính từ request
+### 6.1. Decisions do not take identity from the request
 
-Một endpoint duyệt có thể nhận revision mong đợi và lựa chọn:
+An approval endpoint might accept expected revision and choice:
 
 ```json
 {
@@ -198,82 +198,82 @@ Một endpoint duyệt có thể nhận revision mong đợi và lựa chọn:
 }
 ```
 
-Actor và vai trò phải đến từ quá trình xác thực và phân quyền. Request không được tự chọn `approver_id`, tự khai cấp duyệt hoặc giảm yêu cầu hai người xuống một người.
+Actor and roles must come from authentication and authorization. The request must never choose `approver_id`, declare approval tier, or downgrade a two-approver requirement to one.
 
-Trước khi ghi quyết định, backend cần kiểm tra:
+Before recording a decision, the backend must verify:
 
-1. Yêu cầu thuộc đúng tenant, đơn và phạm vi người duyệt được quản lý.
-2. Revision vẫn là revision được phép xét, còn thời hạn và ở trạng thái phù hợp.
-3. Người duyệt khác người yêu cầu theo chính sách tách vai trò.
-4. Người duyệt có vai trò, hạn mức và quyền theo đối tượng cho tác động giá thực tế.
-5. Không tính lặp một cá nhân thành nhiều quyết định độc lập.
-6. Nội dung hiển thị để duyệt khớp nội dung đang ghi nhận quyết định.
+1. The request belongs to the right tenant, order, and scope managed by the approver.
+2. The revision is still eligible for review, unexpired, and in an appropriate state.
+3. The approver differs from the requester per separation-of-duties policy.
+4. The approver holds the role, limits, and object-level permission for the real price impact.
+5. One individual is not counted multiple times as multiple independent decisions.
+6. The content displayed for review matches the content for which the decision is recorded.
 
-Nếu giao diện đã hiển thị revision 2 nhưng server chuyển sang revision 3, phải từ chối hoặc yêu cầu tải lại. Không áp một nút “đồng ý” cũ cho nội dung mới.
+If the UI displayed revision 2 while the server moved to revision 3, reject or prompt a reload. Never apply an old "approve" click to new content.
 
-### 6.2. Quyết định bất biến và chống đếm trùng
+### 6.2. Immutable decisions and preventing duplicate counting
 
-Có thể lưu một quyết định bất biến của mỗi cá nhân trên mỗi revision, kèm vai trò được xác minh, phạm vi, chính sách và thời gian. Một khóa duy nhất theo `(tenant_id, request_id, revision, approver_person_id)` giúp ngăn retry bị tính như người duyệt bổ sung.
+Store one immutable decision per individual per revision, with verified role, scope, policy, and timestamp. A unique constraint on `(tenant_id, request_id, revision, approver_person_id)` prevents retries from being counted as extra approvers.
 
-Khóa duy nhất không tự chứng minh cấp quyền hoặc sự độc lập danh tính. Những điều kiện đó vẫn cần được kiểm tra trước khi ghi.
+A unique constraint does not by itself prove authorization or identity independence. Those conditions still must be checked before writing.
 
-Nếu cần rút lại quyết định, dùng sự kiện hoặc hành động thu hồi có audit và cập nhật trạng thái theo chính sách; không sửa xóa âm thầm quyết định cũ. Một quy trình duyệt lại có thể tạo revision hoặc vòng xét mới được định danh rõ ràng.
+If a decision must be withdrawn, use an audited revocation event or action and update state per policy; never silently edit or delete old decisions. A re-review flow can create a clearly identified new revision or review round.
 
-### 6.3. Quyền có thể thay đổi trước lúc áp dụng
+### 6.3. Permissions may change before application
 
-Cần xác định có bắt buộc người duyệt còn quyền tại lúc áp dụng hay chỉ cần hợp lệ tại lúc quyết định. Trong ví dụ, hệ thống yêu cầu quyền và các điều kiện bắt buộc còn hợp lệ khi áp dụng; nếu bị thu hồi, phải đánh giá lại thay vì sử dụng quyết định cũ.
+Define whether approvers must still hold authority at application time or only at decision time. In this example, the system requires permissions and mandatory conditions to remain valid when applied; if revoked, re-evaluate rather than using the old decision.
 
-Để xử lý thay đổi đồng thời, cần giao thức đồng bộ phù hợp: khóa dữ liệu quyền có liên quan, kiểm tra phiên bản quyền hoặc cơ chế phân quyền có điểm quyết định rõ ràng. Một transaction trên bảng đơn hàng không tự khóa mọi nguồn quyền ở dịch vụ danh tính bên ngoài.
+To handle concurrent changes, use a suitable synchronization protocol: lock relevant permission data, check permission versions, or use an authorization mechanism with clear decision points. A transaction on the order table does not automatically lock permission sources in an external identity service.
 
-Nếu chính sách phê duyệt đã siết chặt, không âm thầm áp quy tắc cũ chỉ vì revision có ghi một version. Ví dụ có thể yêu cầu version chính sách phê duyệt còn được server cho phép; khi không khớp, chuyển yêu cầu sang cần đánh giá lại. Cách tiếp tục chấp nhận version cũ, nếu có, phải là quyết định chính sách rõ ràng.
+If approval policy tightened, do not silently apply old rules merely because the revision recorded an older version. For example, require the approval policy version to remain permitted by the server; on mismatch, transition the request to require re-evaluation. Continuing to accept an old version, if any, must be an explicit policy decision.
 
-## 7. Áp dụng giá trong transaction có kiểm soát
+## 7. Applying prices in a controlled transaction
 
-### 7.1. Các điều kiện phải kiểm tra lại
+### 7.1. Conditions to re-check
 
-Trước khi áp dụng một revision đã duyệt, backend cần xác minh:
+Before applying an approved revision, the backend must verify:
 
-- Đúng actor hoặc dịch vụ được phép thực hiện bước áp dụng.
-- Yêu cầu ở `APPROVED`, đúng revision, còn hạn, chưa bị thu hồi hoặc áp dụng.
-- Đơn và người mua vẫn khớp phạm vi, phiên bản giá và fingerprint được duyệt.
-- Đơn còn ở trạng thái cho phép đổi giá.
-- Kết quả tính cuối, giới hạn cứng và cấp duyệt vẫn thỏa chính sách.
-- Không có thay đổi ưu đãi, số lượng hoặc bối cảnh làm biến đổi nội dung đã duyệt.
-- Các giữ chỗ hoặc quyền lợi dùng chung có thể được cập nhật nhất quán.
+- The right actor or service is authorized to execute the application step.
+- Request is `APPROVED`, matching revision, unexpired, unrevoked, and unapplied.
+- Order and buyer still match approved scope, price version, and fingerprint.
+- Order remains in a state permitting price changes.
+- Final calculation, hard limits, and approval tier still satisfy policy.
+- No offer, quantity, or context changes altered the approved content.
+- Reservations or shared entitlements can be updated consistently.
 
-Không chỉ kiểm tra cờ `APPROVED` rồi ghi bất kỳ giá nào đang nằm trong entity đơn.
+Never merely check an `APPROVED` flag and write whatever price happens to sit on the order entity.
 
-### 7.2. Không sửa giá bên dưới một thanh toán đang chạy
+### 7.2. Never edit prices underneath an active payment
 
-Trong ví dụ, đơn chỉ được áp dụng ngoại lệ ở `DRAFT` hoặc `QUOTED`, trước khi có lệnh thanh toán đang hoạt động. Một khoản thanh toán timeout có thể vẫn thành công bên ngoài, nên không coi timeout là bằng chứng an toàn để đổi giá.
+In this example, orders accept overrides only in `DRAFT` or `QUOTED`, before any active payment instruction exists. A timed-out payment may still succeed externally, so never treat a timeout as proof that it is safe to change prices.
 
-Nếu đã có authorization, capture, hóa đơn hoặc giao dịch tiền, cần luồng sửa đổi riêng: xác minh kết quả, hủy theo hợp đồng khi được phép, phụ thu hoặc hoàn tiền tương ứng. Không thay tổng đơn rồi đối chiếu callback cũ với số mới.
+If authorization, capture, invoice, or monetary transactions already exist, use a dedicated modification workflow: verify outcomes, cancel per contract where allowed, surcharge, or refund accordingly. Never alter the order total and then reconcile an old callback against the new number.
 
-Kiểm tra trạng thái đơn và trạng thái xử lý thanh toán phải phối hợp với các đường khởi tạo thanh toán. Nếu hai luồng không cùng giao thức khóa hoặc phiên bản, vẫn có thể vừa đổi giá vừa phát lệnh thu giá cũ.
+Order-state and payment-processing checks must coordinate with payment-initiation paths. If both flows do not share locking or versioning protocols, one can change the price while the other dispatches a charge for the old price.
 
-### 7.3. Luồng điều khiển minh họa
+### 7.3. Illustrative control flow
 
 ```text
 BEGIN
-  Nhận diện idempotency và kiểm tra quyền đối với kết quả nếu đã có.
-  Khóa đơn và yêu cầu theo thứ tự thống nhất toàn hệ thống.
-  Nạp đúng revision bất biến và các quyết định liên quan.
-  Kiểm tra trạng thái, thời hạn, phiên bản, thẩm quyền và nội dung.
-  Tính hoặc xác minh lại kết quả bằng các nguồn và chính sách đã định.
-  Kiểm tra giới hạn cứng, tổng tác động và đủ cấp duyệt.
-  Tạo snapshot giá mới có liên kết tới revision được duyệt.
-  Cập nhật đơn sang snapshot mới và tăng phiên bản giá.
-  Vô hiệu hóa các quote cũ theo chính sách.
-  Ghi hiệu lực áp dụng duy nhất và chuyển yêu cầu sang APPLIED.
-  Ghi audit và outbox nếu có thông điệp cần phát sau commit.
+  Recognize idempotency and check permission on existing result if present.
+  Lock order and request in a system-wide consistent order.
+  Load exact immutable revision and related decisions.
+  Verify status, expiration, versions, authority, and content.
+  Recalculate or re-verify results using defined sources and policies.
+  Verify hard limits, total impact, and sufficient approval tiers.
+  Create new price snapshot linked to the approved revision.
+  Update order to new snapshot and increment price version.
+  Invalidate old quotes per policy.
+  Record unique application effect and transition request to APPLIED.
+  Write audit and outbox if post-commit messages are needed.
 COMMIT
 ```
 
-Đây là mô hình điều khiển, không phải mã có thể chạy nguyên văn. Nếu dữ liệu nguồn nằm ngoài transaction, cần cơ chế version, cam kết dữ liệu hoặc phát hiện thay đổi phù hợp; không gọi nhiều dịch vụ chậm trong khi giữ khóa dài rồi mặc định đã đạt tính nguyên tử phân tán.
+This is a control model, not verbatim runnable code. If source data lies outside the transaction, use versioning, data commitments, or change-detection mechanisms; never make slow remote calls while holding long locks and assume distributed atomicity.
 
-### 7.4. Cập nhật có điều kiện
+### 7.4. Conditional updates
 
-Ví dụ PostgreSQL dưới đây minh họa một phần bảo vệ cạnh tranh. Giả định các bước kiểm tra và tạo snapshot đã được thực hiện trong cùng transaction, mọi giá trị tiền đến từ server, các khóa và constraint liên quan đã được thiết kế.
+The PostgreSQL example below illustrates part of concurrency protection. Assume checks and snapshot creation occurred in the same transaction, all monetary values originate from the server, and related locks and constraints are in place.
 
 ```sql
 UPDATE orders
@@ -285,8 +285,8 @@ WHERE tenant_id = :verified_tenant_id
   AND price_version = :approved_base_price_version
   AND status IN ('DRAFT', 'QUOTED');
 
--- Backend yêu cầu đúng một hàng được cập nhật.
--- Không có hàng: rollback toàn bộ lần áp dụng.
+-- Backend requires exactly one row updated.
+-- Zero rows: roll back the entire application.
 
 UPDATE price_override_requests
 SET status = 'APPLIED',
@@ -299,204 +299,204 @@ WHERE tenant_id = :verified_tenant_id
   AND status = 'APPROVED'
   AND expires_at > statement_timestamp();
 
--- Backend cũng yêu cầu đúng một hàng; nếu không, rollback cả thay đổi đơn.
+-- Backend also requires exactly one row; otherwise roll back order changes too.
 ```
 
-Hai câu `UPDATE` phải thuộc cùng transaction với hiệu lực áp dụng và dữ liệu bắt buộc. Chạy chúng ở hai transaction riêng sẽ có nguy cơ đơn đã đổi giá nhưng yêu cầu chưa được đánh dấu hoặc ngược lại.
+Both `UPDATE` statements must belong to the same transaction as the application effect and mandatory data. Running them in separate transactions risks updating the order price without marking the request, or vice versa.
 
-SQL này không tự kiểm tra đủ người duyệt, quyền, thanh toán đang chạy hay sự khớp toàn bộ nội dung. Những điều kiện đó phải có trong giao thức đầy đủ. Điều kiện thời gian ở ví dụ xét theo thời điểm bắt đầu câu lệnh; sản phẩm cần định nghĩa rõ thời điểm chấp nhận, đặc biệt khi có chờ khóa.
+This SQL does not by itself verify sufficient approvers, permissions, active payments, or full content matching. Those conditions must reside in the full protocol. The time check in the example evaluates at statement start; products must define acceptance timing clearly, especially under lock waits.
 
-### 7.5. Idempotency và một hiệu lực áp dụng
+### 7.5. Idempotency and single application effect
 
-Nên có khóa duy nhất cho hiệu lực áp dụng theo phạm vi như `(tenant_id, request_id, revision)`. Request retry sau khi commit nhưng mất phản hồi phải trả về hiệu lực đã tạo, sau khi xác minh quyền, thay vì tạo một snapshot áp dụng mới lần nữa.
+Use a unique constraint for application effects scoped to `(tenant_id, request_id, revision)`. Retries after commit with a lost response must return the created effect after verifying permission, rather than creating another applied snapshot.
 
-Đổi idempotency key không được áp lại cùng revision. Idempotency nhận diện cùng hành động gửi lại; khóa hiệu lực và state machine bảo vệ revision trước nhiều hành động khác nhau.
+Changing the idempotency key must not re-apply the same revision. Idempotency identifies re-sent identical actions; effect uniqueness and the state machine guard the revision across distinct actions.
 
-Nếu bước ghi audit bắt buộc hoặc cập nhật liên quan thất bại, rollback phải giữ đơn ở giá trước và không để yêu cầu thành `APPLIED` dở dang. Nếu cần ghi nhận lần thử bị từ chối, dùng sự kiện đúng loại qua cơ chế phù hợp, không ghi thành công cho transaction đã rollback.
+If mandatory audit writes or related updates fail, rollback must leave the order at its prior price and never leave the request half-`APPLIED`. If rejected attempts must be logged, record the appropriate event type properly rather than logging success for a rolled-back transaction.
 
-## 8. Ngăn chia nhỏ thay đổi để né ngưỡng
+## 8. Preventing splitting changes to evade thresholds
 
-### 8.1. Chia dòng hoặc chia revision
+### 8.1. Splitting lines or splitting revisions
 
-Kẻ tấn công có thể giảm mỗi dòng một khoản nhỏ để từng dòng nằm dưới ngưỡng, trong khi tổng đơn vượt thẩm quyền. Nếu chính sách xét tổng đơn, cấp duyệt phải dựa trên tổng tác động các dòng liên quan.
+An attacker can reduce each line by a small amount so individual lines stay below thresholds while the order total exceeds authority. If policy evaluates the whole order, approval tiers must be based on the total impact across affected lines.
 
-Họ cũng có thể xin giảm 25.000 VND nhiều lần trên cùng đơn. Nếu hệ thống chỉ xét chênh lệch so với giá ngay trước lần sửa, mỗi lần có vẻ nhỏ dù tổng giảm so với giá tham chiếu đã lớn.
+They can also request 25,000 VND reductions repeatedly on the same order. If the system only evaluates the delta against the price right before each edit, each step looks small even when cumulative reduction against the reference price is large.
 
-Cần lưu cơ sở rủi ro theo chính sách và tính cả các điều chỉnh đã có. Version mới giúp phát hiện dữ liệu thay đổi; nó không tự ngăn việc đặt lại cơ sở để lách ngưỡng.
+Store the risk baseline per policy and include existing adjustments. New versions detect data changes; they do not by themselves prevent resetting the baseline to evade thresholds.
 
-### 8.2. Chia đơn hoặc đổi người thao tác
+### 8.2. Splitting orders or rotating operators
 
-Nếu giới hạn là theo khách hàng trong kỳ, chia thành nhiều đơn hoặc nhờ nhiều nhân viên tạo yêu cầu không được tự mở thêm hạn mức. Cần cơ chế tổng hợp và giữ ngân sách theo đúng phạm vi.
+If limits are per customer within a period, splitting into multiple orders or asking multiple employees to create requests must not multiply limits. Aggregate and reserve budgets across the exact defined scope.
 
-Không phải sản phẩm nào cũng có trần liên đơn. Điều cần thiết là định nghĩa rõ ngưỡng thuộc dòng, đơn, khách hàng, hợp đồng hay kỳ; kiểm soát đúng phạm vi đó thay vì dùng một hàm kiểm tra chung cho mọi trường hợp.
+Not every product has cross-order ceilings. What matters is clearly defining whether thresholds apply per line, order, customer, contract, or period—and enforcing that exact scope rather than using one generic check for all cases.
 
-### 8.3. Cộng ưu đãi sau khi đã duyệt
+### 8.3. Adding offers after approval
 
-Một revision được duyệt khi tổng lợi ích là 15% có thể trở thành 23,5% nếu thêm khuyến mãi sau đó. Luồng thay đổi ưu đãi phải kiểm tra lại binding và thẩm quyền, không coi phê duyệt giá là quyền cộng thêm mọi ưu đãi.
+A revision approved when total benefit was 15% can become 23.5% if promotions are added afterward. Promotion-modification flows must re-check bindings and authority rather than treating price approval as permission to stack arbitrary offers.
 
-Nếu chương trình cho phép cộng dồn trong một khoảng đã duyệt, khoảng và điều kiện đó phải được mô hình hóa rõ. Bài này dùng phê duyệt cho nội dung cụ thể; một quyền đặt giá linh hoạt theo hợp đồng là mô hình khác và cần giới hạn riêng.
+If a program allows stacking within an approved band, model that band and its conditions explicitly. This lesson uses approvals bound to specific content; flexible contract-pricing authority is a different model needing separate limits.
 
-## 9. Snapshot giá, thanh toán và điều chỉnh sau áp dụng
+## 9. Price snapshots, payments, and post-application adjustments
 
-### 9.1. Giữ cả trước và sau
+### 9.1. Retain both before and after
 
-Snapshot trước áp dụng cần được giữ để giải thích cơ sở và tác động. Snapshot sau áp dụng cần chỉ rõ nguồn thay đổi là request và revision nào, cùng các quyết định đã cho phép.
+The pre-application snapshot must be retained to explain the baseline and impact. The post-application snapshot must identify the change source (which request and revision) along with the authorizing decisions.
 
-Không sửa giá trong snapshot cũ. Nếu có báo giá cũ, cần vô hiệu hóa hoặc xử lý theo chính sách để không tạo hai đường thanh toán với nội dung khác nhau cho cùng đơn.
+Never mutate prices in old snapshots. Invalidate or handle old quotes per policy so two payment paths with different financial content cannot exist for the same order.
 
-### 9.2. Thanh toán dùng giá đã chốt
+### 9.2. Payments use the finalized price
 
-Lệnh thanh toán lấy số tiền và tiền tệ từ nội dung đơn đã được chấp nhận, không từ trường `requested_price` trong một request bất kỳ. Khi nhận callback, đối chiếu với đúng lệnh và phiên bản nội dung tài chính liên quan.
+Payment instructions read amount and currency from the accepted order content, never from a `requested_price` field in an arbitrary request. When receiving callbacks, reconcile against the right instruction and financial content version.
 
-Nếu đề xuất hoặc quyết định hết hạn sau khi đã áp dụng thành công, không tự sửa lại giá đơn. Thời hạn cho phép áp dụng và vòng đời của đơn sau áp dụng là hai vấn đề khác nhau.
+If the proposal or decision expires after successful application, never revert or alter the order price. Validity window for application and post-application order lifecycle are two distinct concerns.
 
-### 9.3. Hoàn và thu hồi ngoại lệ
+### 9.3. Refunds and revoking overrides
 
-Hoàn tiền dựa trên khoản thực thu, phân bổ và chính sách của đơn đã chốt. Không hoàn theo giá tham chiếu cao hơn chỉ vì đó là giá catalog trước ngoại lệ.
+Refunds rely on actual collected amounts, allocations, and policies of the finalized order. Never refund using a higher reference price simply because it was the pre-override catalog price.
 
-Thu hồi một phê duyệt chưa áp dụng có thể ngăn việc áp dụng. Với giá đã có hiệu lực, không chỉ đổi status thành `REVOKED` rồi coi số tiền đã thu tự thay đổi. Cần một nghiệp vụ điều chỉnh riêng, có quyền, bằng chứng và hiệu lực tiền tương ứng.
+Revoking an unapplied approval can block application. For an already-active price, never just set status to `REVOKED` and assume collected funds automatically change. A separate adjustment workflow with corresponding permissions, evidence, and monetary effect is required.
 
-Snapshot và audit phải giữ được lịch sử quyết định, thay đổi giá, thanh toán và điều chỉnh, thay vì sửa dữ liệu cũ để làm chúng trông như chưa từng xảy ra.
+Snapshots and audits must preserve the history of decisions, price changes, payments, and adjustments rather than editing old data to make them look as if they never happened.
 
-## 10. Dữ liệu, constraint và audit
+## 10. Data, constraints, and auditing
 
-### 10.1. Mô hình liên kết tối thiểu
+### 10.1. Minimal relational model
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Request | Định danh quy trình, tenant, đơn, người yêu cầu, trạng thái và thời hạn |
-| Revision | Nội dung đề xuất bất biến, cơ sở và kết quả tính, các phiên bản |
-| Decision | Người duyệt, vai trò/phạm vi được xác minh, revision, kết quả và thời gian |
-| Application | Hiệu lực áp dụng duy nhất, snapshot trước/sau, phiên bản đơn và mã idempotency liên quan |
-| Audit events | Lịch sử gửi, duyệt, từ chối, thu hồi, hết hạn, áp dụng và các lần thử đáng chú ý |
+| Request | Workflow identifier, tenant, order, requester, status, and expiration |
+| Revision | Immutable proposal content, baseline and computed results, versions |
+| Decision | Approver, verified role/scope, revision, outcome, and timestamp |
+| Application | Unique application effect, before/after snapshots, order version, and related idempotency key |
+| Audit events | History of submissions, approvals, rejections, revocations, expirations, applications, and notable attempts |
 
-Các khóa ngoại ghép hoặc quan hệ tương đương cần giữ đúng tenant, đơn và revision. Chỉ có khóa ngoại riêng cho request ID và snapshot ID chưa chứng minh snapshot thuộc đúng yêu cầu đang áp dụng.
+Composite foreign keys or equivalent relations must preserve matching tenant, order, and revision. Separate foreign keys for request ID and snapshot ID do not prove the snapshot belongs to the applied request.
 
-Các constraint cục bộ có thể bảo vệ số tiền không âm, miền trạng thái và khóa duy nhất. Điều kiện đủ hai người có vai trò hợp lệ là quy tắc liên quan nhiều dữ liệu; không tự được bảo vệ bằng một `CHECK` trên dòng request.
+Local constraints can protect non-negative amounts, state domains, and uniqueness. Requiring two valid-role individuals is a multi-record rule and cannot be enforced alone by a `CHECK` on the request row.
 
-### 10.2. Audit phải giải thích quyết định
+### 10.2. Audits must explain decisions
 
-Audit nên cho biết:
+Audits should show:
 
-- Ai đề xuất, ai duyệt, ai thực thi; có đại diện hoặc ủy quyền nào.
-- Giá tham chiếu, giá trước, giá đề xuất và kết quả cuối.
-- Số lượng, tiền tệ, ưu đãi và tác động dùng để xét ngưỡng.
-- Chính sách, cấp duyệt, revision và nội dung được chấp nhận.
-- Lý do, bằng chứng và thời gian theo nguồn tin cậy.
-- Snapshot, đơn, hiệu lực áp dụng và giao dịch tiền liên quan.
+- Who proposed, who approved, who executed; any delegation or representation.
+- Reference price, prior price, proposed price, and final result.
+- Quantity, currency, offers, and impact used for threshold evaluation.
+- Policy, approval tier, revision, and accepted content.
+- Justification, evidence, and timestamps from trusted sources.
+- Snapshot, order, application effect, and related monetary transactions.
 
-Không chỉ ghi `override approved` hoặc tên người quản lý. Những dòng đó không đủ chứng minh quyền với đơn cụ thể và mức giá cụ thể.
+Do not log only `override approved` or a manager's name. Those lines fail to prove authority over the specific order and specific price.
 
-Giới hạn quyền sửa hoặc xóa dữ liệu phê duyệt, giữ bản ghi điều chỉnh và theo dõi thao tác quản trị. Hash nội dung không ngăn người có quyền sửa cả dữ liệu và hash; cần mô hình quyền và lưu giữ phù hợp.
+Restrict editing or deleting approval data, preserve adjustment records, and monitor administrative actions. Content hashes do not stop privileged actors from modifying both data and hash; appropriate permissions and retention are needed.
 
-Không ghi token xác thực, bí mật thanh toán hoặc dữ liệu cá nhân không cần thiết vào audit. Bằng chứng thương lượng và giá nội bộ cũng cần quyền truy cập riêng.
+Never log authentication tokens, payment secrets, or unnecessary personal data into audits. Negotiation evidence and internal prices also need separate access permissions.
 
-### 10.3. Đối soát tìm đường bỏ qua quy trình
+### 10.3. Reconciliation to detect workflow bypasses
 
-Các kiểm tra định kỳ có thể phát hiện:
+Periodic checks can detect:
 
-- Đơn có giá ngoại lệ nhưng không có application hợp lệ.
-- Application không có đủ decision cho đúng revision.
-- Người yêu cầu đồng thời được tính là người duyệt trái chính sách.
-- Hai vai trò bắt buộc do cùng một cá nhân đáp ứng khi cần hai người độc lập.
-- Mức tác động thực tế vượt ngưỡng của quyết định đã lưu.
-- Snapshot sau áp dụng không khớp nội dung revision.
-- Một revision tạo nhiều hiệu lực hoặc nhiều đơn không được phép.
+- Orders with override prices lacking a valid application record.
+- Applications lacking sufficient decisions for the exact revision.
+- Requesters counted as approvers in violation of policy.
+- Two required roles fulfilled by the same individual when two independent people are required.
+- Actual impact exceeding the thresholds of the stored decision.
+- Post-application snapshots mismatching revision content.
+- One revision producing multiple effects or unauthorized orders.
 
-Đối soát hỗ trợ phát hiện dữ liệu lịch sử và đường ghi bỏ sót. Nó không thay thế kiểm soát tại thời điểm duyệt và áp dụng.
+Reconciliation helps uncover historical anomalies and unguarded write paths. It does not replace enforcement at approval and application time.
 
-## 11. Xử lý lỗi và quy trình ngoại lệ
+## 11. Error handling and exception workflows
 
-Không đủ quyền, revision đã thay đổi, yêu cầu hết hạn và đơn đã vào thanh toán là các nguyên nhân khác nhau ở nội bộ. Phản hồi cho người dùng cần rõ hành động tiếp theo nhưng không tiết lộ đơn hoặc bằng chứng ngoài quyền.
+Insufficient permission, changed revision, expired request, and order already in payment are distinct internal causes. User-facing responses should indicate the next action clearly without leaking out-of-scope orders or evidence.
 
-Ví dụ lỗi khi nội dung không còn khớp:
+Example error when content no longer matches:
 
 ```json
 {
   "code": "PRICE_OVERRIDE_STALE",
-  "message": "Nội dung giá đã thay đổi. Cần gửi lại yêu cầu phê duyệt."
+  "message": "Price content has changed. Please resubmit the approval request."
 }
 ```
 
-Không tự hạ cấp yêu cầu từ hai người duyệt xuống một người vì người thứ hai chưa sẵn sàng. Có thể chuyển tuyến cho người khác cùng thẩm quyền hoặc dùng luồng ủy quyền được phép, đồng thời giữ sự độc lập và bằng chứng.
+Never automatically downgrade a two-approver requirement to one because the second approver is unavailable. Route to another person with equivalent authority or use an authorized delegation flow while maintaining independence and evidence.
 
-Tài khoản quản trị cũng phải theo chính sách của hành động. Nếu sản phẩm có cơ chế khẩn cấp, cần quyền riêng, phạm vi, lý do, thời hạn và kiểm soát bù được định nghĩa; không tạo một điều kiện `isAdmin` bỏ qua toàn bộ quy trình này.
+Admin accounts must also follow action policies. If the product has an emergency mechanism, define dedicated permissions, scope, reason, duration, and compensating controls; never create an `isAdmin` condition that bypasses this entire workflow.
 
-Khi nguồn quyền hoặc dữ liệu bắt buộc không xác minh được, không mặc định cho áp dụng vì request từng được duyệt. Cần trạng thái chờ hoặc phản hồi lỗi để xử lý lại theo thiết kế.
+When permission sources or mandatory data cannot be verified, never default to applying simply because the request was once approved. Return a pending state or error response per design.
 
-## 12. Kiểm thử theo tình huống tấn công logic
+## 12. Testing based on logic attack scenarios
 
-### 12.1. Ma trận quyền và nội dung
+### 12.1. Authorization and content matrix
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What must be proven |
 |---|---|
-| Người yêu cầu tự duyệt | Bị chặn theo định danh có thẩm quyền |
-| Cùng cá nhân dùng hai tài khoản hoặc hai vai trò | Không được tính thành hai người độc lập theo mô hình danh tính |
-| Người duyệt đúng vai trò nhưng sai chi nhánh/tenant | Bị kiểm tra phạm vi đối tượng |
-| Client tự gửi `approved_by` hoặc `APPROVED` | Không điều khiển danh tính và state machine |
-| Thay giá hoặc số lượng sau quyết định | Không dùng lại phê duyệt của nội dung cũ |
-| Dùng quyết định sang đơn hoặc người mua khác | Bị binding phạm vi chặn |
-| Một phần hai người đã duyệt | Chưa đủ chuyển sang có thể áp dụng |
-| Giá trước ưu đãi giảm 15%, tổng lợi ích 23,5% | Chọn cấp theo chính sách tổng tác động, không chỉ tỷ lệ thủ công |
-| Giá cuối dưới sàn sau cộng ưu đãi | Giới hạn cứng tiếp tục chặn |
-| Tỷ lệ sát ngưỡng, như hơn 20% một lượng nhỏ | Không bị làm tròn xuống để vượt thẩm quyền |
-| Quyền người duyệt bị thu hồi trước áp dụng | Xử lý đúng chính sách hiệu lực quyền đã chọn |
-| Chính sách yêu cầu cấp cao hơn sau khi duyệt | Không âm thầm áp version không còn được phép |
+| Requester self-approves | Blocked by authoritative identity |
+| Same individual uses two accounts or two roles | Not counted as two independent people per identity model |
+| Approver has right role, wrong branch/tenant | Checked by object-level scope |
+| Client sends `approved_by` or `APPROVED` | Cannot control identity or state machine |
+| Changes price or quantity after decision | Old content's approval cannot be reused |
+| Applies decision to another order or buyer | Blocked by scope binding |
+| One of two required approvals granted | Insufficient to become applicable |
+| Pre-offer unit price down 15%, total benefit 23.5% | Tier chosen per total-impact policy, not manual ratio alone |
+| Final price below floor after stacking offers | Hard limit continues to block |
+| Ratio near threshold, e.g., slightly over 20% | Not rounded down to exceed authority |
+| Approver permission revoked prior to application | Handled per chosen permission-validity policy |
+| Policy requires higher tier after approval | Does not silently apply disallowed version |
 
-### 12.2. Kiểm thử né ngưỡng và state machine
+### 12.2. Threshold-evasion and state-machine tests
 
-- Chia một thay đổi lớn thành nhiều dòng hoặc nhiều lần sửa trên cùng đơn.
-- Thử đặt lại giá tham chiếu về giá đã giảm để mỗi lần trông như một ngoại lệ nhỏ.
-- Chia sang nhiều đơn hoặc nhiều người yêu cầu khi chính sách có hạn mức dùng chung.
-- Thêm coupon, đổi biến thể hoặc thay bối cảnh sau bước duyệt.
-- Gọi trực tiếp API áp dụng từ trạng thái chưa đủ phê duyệt.
-- Dùng yêu cầu đã hết hạn, bị thu hồi hoặc đã áp dụng.
-- Thử cập nhật giá bằng endpoint quản trị, import hoặc job nền để bỏ qua application.
+- Split a large change across multiple lines or multiple edits on the same order.
+- Try resetting the reference price to the discounted price so each step looks like a minor exception.
+- Split across multiple orders or requesters when policy has shared limits.
+- Add coupons, swap variants, or alter context after approval.
+- Call the apply API directly from an insufficiently approved state.
+- Use an expired, revoked, or already-applied request.
+- Try updating prices via admin endpoints, imports, or background jobs to bypass application records.
 
-Kỳ vọng không chỉ là mã lỗi. Không được có snapshot mới có hiệu lực, tổng đơn thay đổi hoặc thông điệp thanh toán sai phát ra sau một lần bị từ chối.
+Expectations go beyond error codes. No active new snapshot, altered order total, or erroneous payment message may be emitted after a rejection.
 
-### 12.3. Kiểm thử đồng thời và crash
+### 12.3. Concurrency and crash tests
 
-| Lịch thực thi | Kết quả cần giữ |
+| Execution schedule | Result to preserve |
 |---|---|
-| Hai request áp dụng cùng revision | Tối đa một hiệu lực commit |
-| Retry sau commit nhưng mất phản hồi | Trả lại hiệu lực cũ theo idempotency và quyền |
-| Duyệt revision cũ đồng thời với tạo revision mới | Không gắn quyết định cũ vào nội dung mới |
-| Thu hồi quyết định đồng thời với áp dụng | Tuân theo giao thức khóa, phiên bản và thời điểm quyền đã định |
-| Đổi giỏ đồng thời với áp dụng | Không ghép phê duyệt cũ với nội dung mới |
-| Khởi tạo thanh toán đồng thời với đổi giá | Không phát lệnh giá cũ trên đơn đã đổi mà không có xử lý nhất quán |
-| Hết hạn gần lúc áp dụng hoặc trong lúc chờ khóa | Đúng định nghĩa thời điểm chấp nhận của chính sách |
-| Lỗi sau cập nhật đơn nhưng trước ghi application/audit | Rollback không để giá thay đổi dở |
+| Two requests applying the same revision | At most one committed effect |
+| Retry after commit with lost response | Returns old effect per idempotency and permissions |
+| Approving old revision concurrently with creating new revision | Old decision is never bound to new content |
+| Revoking decision concurrently with application | Obeys defined locking, versioning, and permission timing protocol |
+| Modifying cart concurrently with application | Old approval is never paired with new content |
+| Initiating payment concurrently with changing price | Does not dispatch old-price charge on updated order without consistent handling |
+| Expiration near application or during lock wait | Matches policy's acceptance-timing definition |
+| Failure after updating order before writing application/audit | Rollback leaves no partial price change |
 
-Dùng hai kết nối và điểm đồng bộ có chủ đích để tạo cuộc đua. Kiểm tra trạng thái sau commit, hiệu lực áp dụng, snapshot, quote cũ, audit và outbox, không chỉ phản hồi HTTP.
+Use two connections and deliberate synchronization points to trigger races. Inspect post-commit state, application effect, snapshots, old quotes, audits, and outbox—not just HTTP responses.
 
-### 12.4. Các thuộc tính cần luôn đúng
+### 12.4. Invariants that must always hold
 
 ```text
-APPLIED -> có application duy nhất cho request và revision.
+APPLIED -> has a unique application for request and revision.
 
-Application -> đúng đơn, tenant, revision và snapshot được duyệt.
+Application -> matches order, tenant, revision, and approved snapshot.
 
-Snapshot sau áp dụng -> khớp nội dung và kết quả tính được phép.
+Post-application snapshot -> matches authorized content and calculation result.
 
-Cấp duyệt -> đáp ứng tổng tác động theo chính sách.
+Approval tier -> satisfies total impact per policy.
 
-Giới hạn cứng -> vẫn đúng sau mọi ưu đãi và phân bổ liên quan.
+Hard limits -> remain valid after all offers and related allocations.
 
-Hành động bị từ chối -> không có hiệu lực giá hoặc tiền.
+Rejected action -> leaves no price or monetary effect.
 ```
 
-Nếu sản phẩm có mô hình quyền khác, thuộc tính cần điều chỉnh tương ứng. Không đặt giả định một người luôn được phép duyệt chỉ vì họ từng có vai trò ở một thời điểm khác.
+If a product uses a different authorization model, adjust properties accordingly. Never assume someone is always authorized to approve simply because they held a role at another time.
 
-## 13. Những quyết định cần chốt khi triển khai
+## 13. Decisions to finalize during implementation
 
-- Ghi đè đơn giá trước ưu đãi hay giá cuối, và thước đo rủi ro là gì?
-- Ngưỡng xét theo dòng, đơn, khách hàng hay phạm vi tổng hợp nào?
-- Giá tham chiếu có bị đặt lại sau mỗi lần giảm hay được giữ theo chính sách?
-- Ai được đề xuất, ai được duyệt và bao nhiêu cá nhân độc lập là đủ?
-- Quyết định gắn với nội dung và revision bất biến nào?
-- Quyền, thời hạn và phiên bản chính sách được kiểm tra tại lúc duyệt và lúc áp dụng thế nào?
-- Luồng đổi giá có phối hợp với thanh toán, quote và các quyền lợi dùng chung không?
-- Retry, rollback và điều chỉnh sau áp dụng có giữ một lịch sử tài chính giải thích được không?
+- Is the override on pre-offer unit price or final price, and what is the risk metric?
+- Do thresholds evaluate per line, order, customer, or what aggregation scope?
+- Is the reference price reset after each discount or preserved per policy?
+- Who may propose, who may approve, and how many independent individuals suffice?
+- Which immutable content and revision does the decision bind to?
+- How are permissions, expirations, and policy versions checked at approval and application?
+- Does the price-change flow coordinate with payments, quotes, and shared entitlements?
+- Do retries, rollbacks, and post-application adjustments preserve an explainable financial history?
 
-Một phê duyệt giá có giá trị khi nó cho phép đúng hành động, trên đúng nội dung, trong đúng thẩm quyền và chỉ tạo hiệu lực theo quy trình đã định. Khi các điều kiện đó được kiểm chứng tại backend và lúc ghi dữ liệu, cờ phê duyệt không còn là đường tắt để bỏ qua quy tắc giá.
+A price override approval has security value when it permits the exact action, on the exact content, within exact authority, and takes effect only through the defined workflow. When those conditions are verified server-side and at write time, approval flags stop being shortcuts to bypass pricing rules.

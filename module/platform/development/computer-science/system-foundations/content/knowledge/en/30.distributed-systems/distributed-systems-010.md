@@ -1,25 +1,25 @@
-# Bầu chọn nút dẫn đầu và vai trò của đồng thuận
+# Leader Election and the Role of Consensus
 
-Trong một hệ phân tán, nhiều máy cùng phối hợp để lưu dữ liệu hoặc cung cấp một dịch vụ. Không có một bộ nhớ chung và cũng không có chiếc đồng hồ toàn cục hoàn hảo để mọi máy quan sát cùng một thời điểm. Thông điệp có thể bị trễ, mất hoặc đến không đúng thứ tự; một nút có thể dừng đột ngột; mạng có thể bị chia cắt khiến các nhóm nút không liên lạc được với nhau.
+In a distributed system, multiple machines collaborate to store data or provide a service. There is no shared memory and no perfect global clock for every machine to observe the exact same point in time. Messages can be delayed, lost, or arrive out of order; a node can stop abruptly; the network can split so groups of nodes cannot communicate with one another.
 
-Để tiếp tục hoạt động trong những điều kiện đó, nhiều hệ thống chọn một nút làm **leader** (nút dẫn đầu) để điều phối việc ghi dữ liệu, phân phối công việc hoặc quản lý cấu hình. Nhưng chọn được leader chưa đủ để bảo đảm các nút có cùng một trạng thái. Hệ thống còn cần **đồng thuận** (*consensus*) để các nút đi đến cùng một quyết định, chẳng hạn thống nhất giá trị được ghi hoặc thứ tự các thao tác trong nhật ký.
+To keep operating under those conditions, many systems elect one node as **leader** to coordinate data writes, distribute work, or manage configuration. Yet choosing a leader alone is not enough to guarantee that nodes hold the same state. Systems also need **consensus** so nodes reach the same decision, such as agreeing on a written value or the order of operations in a log.
 
-Bầu chọn leader và đồng thuận có liên hệ chặt chẽ nhưng giải quyết hai bài toán khác nhau. Bầu chọn trả lời “nút nào đang điều phối?”; đồng thuận trả lời “các nút đã thống nhất điều gì và theo thứ tự nào?”. Các giao thức như Raft và Paxos kết hợp vai trò leader với cơ chế đồng thuận để duy trì trạng thái nhất quán khi một số nút gặp sự cố.
+Leader election and consensus are closely related, yet solve two distinct problems. Election answers "which node is currently coordinating?"; consensus answers "what have the nodes agreed upon and in what order?". Protocols like Raft and Paxos combine the leader role with consensus mechanisms to maintain consistent state when some nodes fail.
 
-## 1. Vì sao hệ phân tán cần leader?
+## 1. Why Does a Distributed System Need a Leader?
 
-Giả sử một dịch vụ lưu trữ có năm nút. Mỗi nút giữ một bản sao của dữ liệu. Khi ứng dụng gửi yêu cầu cập nhật, hệ thống cần quyết định:
+Suppose a storage service has five nodes. Each node holds a copy of the data. When an application sends update requests, the system must decide:
 
-- Nút nào nhận và sắp xếp các yêu cầu ghi?
-- Những nút nào phải lưu bản ghi trước khi cập nhật được xem là đã cam kết?
-- Nếu nút đang điều phối bị tắt, nút nào tiếp quản?
-- Nếu mạng bị chia thành hai nhóm, nhóm nào được phép tiếp tục nhận ghi?
+- Which node receives and orders write requests?
+- Which nodes must store a record before the update is considered committed?
+- If the coordinating node shuts down, which node takes over?
+- If the network splits into two groups, which group is allowed to keep accepting writes?
 
-Một cách tổ chức phổ biến là mô hình leader-follower:
+A common organization is the leader-follower model:
 
 ```mermaid
 flowchart TD
-    C[Ung dung / client] --> L[Leader]
+    C[Application / client] --> L[Leader]
     L --> F1[Follower 1]
     L --> F2[Follower 2]
     L --> F3[Follower 3]
@@ -30,73 +30,73 @@ flowchart TD
     F4 --> L
 ```
 
-Leader nhận yêu cầu, đề xuất thứ tự thao tác và phối hợp sao chép dữ liệu sang follower. Follower lưu bản sao và phản hồi trạng thái cho leader. Khi leader lỗi, các nút còn lại có thể tổ chức bầu chọn để tìm người thay thế.
+The leader receives requests, proposes operation order, and coordinates replicating data to followers. Followers store copies and report status back to the leader. When the leader fails, remaining nodes can hold an election to choose a replacement.
 
-Mô hình này giúp đơn giản hóa việc sắp xếp thao tác ghi: thay vì để mọi nút tự quyết định thứ tự, hệ thống có một điểm điều phối được chọn theo quy tắc chung. Tuy nhiên, leader có thể trở thành điểm nóng về tải và là thành phần cần được thay thế nhanh khi gặp sự cố. Quan trọng hơn, follower chỉ được xem là đồng bộ theo một quy tắc xác định; việc nhận được một bản ghi từ leader chưa chắc có nghĩa bản ghi đó đã được cam kết an toàn.
+This model simplifies ordering write operations: instead of letting every node decide order independently, the system has one coordinator chosen by shared rules. However, the leader can become a load hotspot and must be replaced rapidly on failure. More importantly, followers are considered synchronized only under defined rules; merely receiving an entry from the leader does not necessarily mean it is safely committed.
 
-Leader cũng không nhất thiết xử lý mọi thao tác. Một số hệ thống cho phép đọc từ follower với mức nhất quán được quy định, hoặc phân chia vai trò theo shard, partition hay nhóm dịch vụ. Nội dung bài tập trung vào nhóm nút cùng duy trì một trạng thái logic và cần thống nhất quyền điều phối.
+Nor must a leader handle every operation. Some systems allow reading from followers under defined consistency levels, or divide roles by shard, partition, or service group. This lesson focuses on a group of nodes maintaining one shared logical state that need to agree on coordination authority.
 
-## 2. Bầu chọn leader và đồng thuận là hai bài toán khác nhau
+## 2. Leader Election and Consensus Are Two Different Problems
 
-**Bầu chọn leader** (*leader election*) là quá trình các nút chọn một nút làm người điều phối trong một nhiệm kỳ hoặc một thời kỳ. Một thuật toán bầu chọn thường cần bảo đảm rằng các nút còn hoạt động cuối cùng nhận biết cùng một leader, nếu các giả định về liên lạc và lỗi được đáp ứng.
+**Leader election** is the process by which nodes select one node as coordinator for a term or epoch. An election algorithm generally ensures that active nodes eventually recognize the same leader, provided communication and fault assumptions hold.
 
-**Đồng thuận** (*consensus*) là bài toán để các nút thống nhất một giá trị hoặc một chuỗi quyết định. Một giao thức đồng thuận thường được mô tả bằng ba thuộc tính:
+**Consensus** is the problem of getting nodes to agree on a single value or sequence of decisions. A consensus protocol is commonly characterized by three properties:
 
-- **Agreement (đồng ý):** không có hai nút đúng cùng quyết định hai giá trị khác nhau cho cùng một vị trí quyết định.
-- **Validity (hợp lệ):** giá trị được quyết định phải là giá trị được một nút đề xuất theo quy tắc giao thức; giao thức không tự tạo ra một giá trị tùy ý.
-- **Termination (kết thúc):** các nút đúng cuối cùng đưa ra quyết định, khi những giả định về thời gian và khả năng liên lạc của giao thức được đáp ứng.
+- **Agreement:** no two correct nodes decide different values for the same decision slot.
+- **Validity:** the decided value must be one proposed by a node per protocol rules; the protocol does not invent arbitrary values.
+- **Termination:** correct nodes eventually reach a decision when the protocol's timing and communication assumptions are met.
 
-Hai nhóm thuộc tính thường được gom thành:
+These properties are commonly grouped into two categories:
 
-- **Safety (an toàn):** điều xấu không xảy ra, chẳng hạn hai giá trị mâu thuẫn cùng được cam kết.
-- **Liveness (tiến triển):** điều tốt cuối cùng xảy ra, chẳng hạn hệ thống có thể tiếp tục cam kết yêu cầu mới.
+- **Safety:** bad things never happen, such as two conflicting values both being committed.
+- **Liveness:** good things eventually happen, such as the system continuing to commit new requests.
 
-Safety và liveness phải được xem xét riêng. Khi mạng bị chia cắt, một hệ thống có thể dừng nhận ghi vì không có đủ quorum. Việc từ chối ghi làm giảm liveness trong thời gian phân vùng, nhưng có thể cần thiết để giữ safety.
+Safety and liveness must be examined separately. When the network splits, a system may stop accepting writes for lack of a quorum. Rejecting writes lowers liveness during the partition, yet can be necessary to preserve safety.
 
-| Câu hỏi | Bầu chọn leader | Đồng thuận |
+| Question | Leader Election | Consensus |
 |---|---|---|
-| Kết quả chính | Nút điều phối hiện tại | Giá trị hoặc thứ tự thao tác đã thống nhất |
-| Vấn đề cần giải quyết | Ai có quyền dẫn dắt trong nhiệm kỳ này? | Quyết định nào được xem là đã thống nhất? |
-| Cơ chế thường gặp | Timeout, phiếu bầu, nhiệm kỳ, ưu tiên nút | Đề xuất, quorum, ghi nhận chấp nhận, nhật ký và quy tắc commit |
-| Rủi ro nếu làm sai | Hai leader cùng hoạt động hoặc không có leader | Hai trạng thái mâu thuẫn cùng được xem là đã cam kết |
+| Primary output | Current coordinating node | Agreed value or sequence of operations |
+| Problem solved | Who has authority to lead in this term? | Which decision is considered agreed upon? |
+| Common mechanisms | Timeouts, votes, terms, node priority | Proposals, quorums, acceptance tracking, logs, and commit rules |
+| Risk if done wrong | Two leaders active simultaneously or no leader | Two conflicting states both treated as committed |
 
-Một thuật toán bầu chọn đơn giản có thể chọn ra một nút mà không sao chép hay thống nhất dữ liệu. Ngược lại, đồng thuận có thể được xây dựng mà không duy trì một leader cố định. Trong thực tế, Raft và Multi-Paxos dùng leader để điều phối nhiều vòng quyết định, nhưng các quy tắc quorum và nhật ký mới là phần bảo vệ tính nhất quán.
+A simple election algorithm can pick a node without replicating or agreeing on data. Conversely, consensus can be built without maintaining a fixed leader. In practice, Raft and Multi-Paxos use a leader to coordinate multiple rounds of decisions, while quorum and log rules are what protect consistency.
 
-## 3. Mô hình lỗi và phát hiện leader gặp sự cố
+## 3. Failure Models and Detecting Leader Failures
 
-Một nút im lặng không nhất thiết đã bị hỏng. Nó có thể đang xử lý chậm, bị quá tải, bị mất gói tin hoặc chỉ bị ngăn cách bởi một phân vùng mạng. Vì thế, hệ phân tán thường không thể xác định chắc chắn một nút đã chết chỉ bằng việc không nhận được phản hồi trong một khoảng thời gian.
+A silent node has not necessarily crashed. It may be processing slowly, overloaded, dropping packets, or isolated by a network partition. Hence, distributed systems usually cannot know for certain that a node is dead merely from missing responses over an interval.
 
-Các loại sự cố phổ biến gồm:
+Common failure types include:
 
-| Loại sự cố | Biểu hiện | Hệ quả |
+| Failure Type | Manifestation | Consequence |
 |---|---|---|
-| Crash-stop | Nút dừng và không hoạt động trở lại trong thời gian xét | Nút không còn gửi thông điệp hoặc bỏ phiếu |
-| Crash-recovery | Nút dừng rồi khởi động lại | Nút có thể mất trạng thái trong RAM nhưng phục hồi trạng thái đã lưu bền vững |
-| Mất hoặc trễ thông điệp | Request, response hoặc heartbeat không đến đúng hạn | Nút khác có thể nghi ngờ leader không còn hoạt động |
-| Phân vùng mạng | Các nhóm nút không liên lạc được với nhau | Có thể xuất hiện nhiều nhóm tự cho rằng leader đã mất |
-| Lỗi Byzantine | Nút gửi thông tin sai, mâu thuẫn hoặc cố ý gây hại | Cần mô hình và giao thức mạnh hơn crash fault |
+| Crash-stop | Node stops and does not resume during the observation window | Node stops sending messages or voting |
+| Crash-recovery | Node stops and later restarts | Node may lose RAM state but recover durably persisted state |
+| Message loss or delay | Requests, responses, or heartbeats fail to arrive on time | Other nodes may suspect the leader is down |
+| Network partition | Groups of nodes cannot communicate with one another | Multiple groups may each assume the leader is lost |
+| Byzantine failure | Node sends wrong, conflicting, or malicious messages | Requires stronger models and protocols than crash faults |
 
-Trong hệ thống đồng bộ, có thể đặt giới hạn trên cho thời gian truyền thông điệp và xử lý. Nhưng nhiều mạng thực tế có độ trễ biến động, nên giao thức thường dựa vào timeout để **nghi ngờ** lỗi. Timeout là tín hiệu để bắt đầu bầu chọn, không phải bằng chứng toán học rằng leader cũ đã dừng.
+In a synchronous system, upper bounds can be placed on message transmission and processing times. However, many real networks have variable latency, so protocols typically rely on timeouts to **suspect** failures. A timeout is a trigger to start an election, not mathematical proof that the old leader stopped.
 
-Nếu timeout quá ngắn, các đợt trễ mạng bình thường có thể kích hoạt bầu chọn liên tục. Nếu timeout quá dài, thời gian phát hiện leader lỗi và phục hồi sẽ tăng. Các giao thức như Raft dùng timeout bầu chọn ngẫu nhiên trong một khoảng cấu hình để giảm khả năng nhiều nút cùng bắt đầu bầu chọn một lúc.
+If timeouts are too short, normal network delays can trigger elections repeatedly. If timeouts are too long, detecting leader failure and recovering slows down. Protocols such as Raft randomize election timeouts within a configured range to reduce the chance of multiple nodes starting elections simultaneously.
 
-### Vì sao mạng bất đồng bộ gây khó khăn?
+### Why Do Asynchronous Networks Create Difficulty?
 
-Trong mô hình bất đồng bộ hoàn toàn, không có giới hạn trên đã biết cho thời gian thông điệp đến nơi. Một nút bị chậm vô hạn trong mắt các nút khác có thể trông giống một nút đã chết. Kết quả kinh điển FLP cho biết không có thuật toán đồng thuận tất định nào bảo đảm kết thúc trong mọi lịch thực thi của mô hình bất đồng bộ hoàn toàn khi có thể xảy ra ít nhất một crash fault.
+In a purely asynchronous model, there is no known upper bound on message delivery time. An infinitely slow node can look identical to a dead node to other nodes. The classic FLP impossibility result states that no deterministic consensus algorithm can guarantee termination in every execution schedule of a completely asynchronous model when even a single crash fault can occur.
 
-Điều đó không có nghĩa đồng thuận thực tế là bất khả thi. Các hệ thống thực tế dùng giả định bổ sung như **partial synchrony**: sau một thời điểm nào đó, độ trễ mạng và xử lý sẽ nằm trong giới hạn đủ ổn định. Timeout, ngẫu nhiên hóa và retry giúp hệ thống tiến triển khi môi trường đáp ứng các giả định đó, trong khi quy tắc quorum và nhật ký bảo vệ safety.
+That does not mean practical consensus is impossible. Real-world systems rely on additional assumptions such as **partial synchrony**: after some point in time, network and processing delays remain within sufficiently stable bounds. Timeouts, randomization, and retries allow systems to progress when the environment meets those assumptions, while quorum and log rules protect safety.
 
-## 4. Các thuật toán bầu chọn leader cơ bản
+## 4. Basic Leader Election Algorithms
 
-Trước khi xét Raft và Paxos, có thể xem hai thuật toán bầu chọn kinh điển để hiểu cách các nút phối hợp chọn một điều phối viên.
+Before examining Raft and Paxos, reviewing two classic election algorithms clarifies how nodes coordinate to pick a coordinator.
 
-### Bully algorithm
+### Bully Algorithm
 
-Trong thuật toán Bully, mỗi nút có một ID duy nhất và ID lớn hơn được ưu tiên làm leader. Khi một nút nghi ngờ leader lỗi, nó gửi thông điệp `ELECTION` đến các nút có ID cao hơn:
+In the Bully algorithm, each node has a unique ID and higher IDs take precedence for leader. When a node suspects the leader has failed, it sends an `ELECTION` message to nodes with higher IDs:
 
-1. Nếu không nút nào có ID cao hơn phản hồi, nút khởi tạo tự tuyên bố là leader và thông báo cho các nút khác.
-2. Nếu có nút ID cao hơn phản hồi, nút đó tiếp tục tổ chức bầu chọn.
-3. Cuối cùng, nút còn hoạt động có ID cao nhất được ưu tiên sẽ thông báo `COORDINATOR`.
+1. If no higher-ID node responds, the initiator declares itself leader and notifies the other nodes.
+2. If a higher-ID node responds, that node takes over running the election.
+3. Eventually, the highest-priority active node broadcasts `COORDINATOR`.
 
 ```mermaid
 sequenceDiagram
@@ -111,13 +111,13 @@ sequenceDiagram
     N3->>N2: COORDINATOR
 ```
 
-Ví dụ, nút 1 phát hiện leader cũ không phản hồi. Nút 2 còn hoạt động trả lời nút 1, rồi nút 2 hỏi nút 3. Nếu nút 3 cũng còn hoạt động, nó trở thành coordinator theo quy tắc ID lớn nhất.
+For example, node 1 detects the old leader is unresponsive. Active node 2 replies to node 1, then asks node 3. If node 3 is also active, it becomes coordinator under the highest-ID rule.
 
-Ưu điểm của Bully là ý tưởng đơn giản, dễ mô phỏng. Nhược điểm là số thông điệp có thể tăng nhanh khi nhiều nút cùng khởi động bầu chọn; nó dựa vào khả năng phát hiện lỗi và giả định các nút có thể liên lạc trực tiếp. Quan trọng hơn, chọn được coordinator theo ID không tự tạo ra một nhật ký sao chép an toàn và không ngăn coordinator cũ tiếp tục tác động lên tài nguyên bên ngoài.
+Bully's advantage is conceptual simplicity and ease of simulation. Its drawbacks are that message counts can grow rapidly when multiple nodes start elections simultaneously, and it relies on failure detection and assumes direct communication among nodes. More importantly, selecting a coordinator by ID does not create a safely replicated log and does not prevent an old coordinator from continuing to act on external resources.
 
-### Ring election
+### Ring Election
 
-Trong thuật toán vòng (*ring election*), các nút được sắp thành một vòng logic. Nút phát hiện leader lỗi gửi thông điệp bầu chọn theo chiều vòng. Các nút còn hoạt động đưa ID của mình vào thông điệp; khi thông điệp quay lại hoặc hoàn tất một vòng, hệ thống chọn ID theo quy tắc, thường là ID lớn nhất. Sau đó một thông điệp thông báo leader mới được truyền quanh vòng.
+In ring election, nodes are arranged in a logical ring. A node detecting leader failure sends an election message around the ring. Active nodes append their IDs to the message; once the message returns or completes a full traversal, the system selects an ID by rule, usually the highest ID. A notification of the new leader is then circulated around the ring.
 
 ```mermaid
 flowchart LR
@@ -127,30 +127,30 @@ flowchart LR
     D --> A
 ```
 
-Ring election có thể giảm nhu cầu mọi nút liên lạc trực tiếp với tất cả nút khác, nhưng thời gian bầu chọn phụ thuộc đường đi qua vòng và cách xử lý nút không phản hồi. Nó cũng chỉ giải quyết việc chọn coordinator. Muốn thống nhất trạng thái dữ liệu, hệ thống vẫn cần cơ chế đồng thuận hoặc một giao thức sao chép có bảo đảm tương đương.
+Ring election can reduce the need for every node to contact every other node directly, though election time depends on traversing the ring and handling unresponsive nodes. It also solves only coordinator selection. Agreeing on data state still requires consensus or an equivalent replication protocol.
 
-## 5. Quorum và nguyên tắc đa số
+## 5. Quorums and the Majority Principle
 
-Một **quorum** là tập con các nút đủ điều kiện để một hành động được xem là hợp lệ theo giao thức. Trong nhiều hệ thống chịu lỗi crash, quorum được chọn theo đa số (*majority*).
+A **quorum** is a subset of nodes sufficient for an action to be considered valid under the protocol. In many crash-tolerant systems, quorums are chosen by **majority**.
 
-Với `N` nút, kích thước quorum đa số là:
+With `N` nodes, the majority quorum size is:
 
 \[
 Q = \left\lfloor \frac{N}{2} \right\rfloor + 1
 \]
 
-Ví dụ:
+Examples:
 
-| Tổng số nút | Quorum đa số | Số nút crash có thể chịu được |
+| Total Nodes | Majority Quorum | Crash Failures Tolerated Under Normal Conditions |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 | 7 | 4 | 3 |
 
-Với `N = 2f + 1`, quorum đa số có kích thước `f + 1`, cho phép hệ thống tiếp tục khi tối đa `f` nút crash, với giả định các nút còn lại và mạng đáp ứng điều kiện của giao thức.
+With `N = 2f + 1`, the majority quorum has size `f + 1`, allowing the system to continue when up to `f` nodes crash, assuming remaining nodes and the network meet protocol conditions.
 
-Điểm quan trọng của quorum đa số là **hai quorum bất kỳ phải giao nhau ít nhất một nút**. Ví dụ, trong cụm năm nút, một quorum có ba nút. Không thể có hai tập ba nút hoàn toàn rời nhau nếu tổng cộng chỉ có năm nút. Giao điểm này giúp các quyết định đã được chấp nhận không bị một quorum khác bỏ qua, với điều kiện nút lưu giữ phiếu và trạng thái giao thức đúng quy tắc.
+The crucial property of majority quorums is that **any two quorums must intersect in at least one node**. For instance, in a five-node cluster, a quorum has three nodes. There cannot be two completely disjoint sets of three nodes out of five total nodes. This intersection prevents decisions accepted by one quorum from being ignored by another quorum, provided nodes persist votes and protocol state properly.
 
 ```mermaid
 flowchart TB
@@ -167,47 +167,47 @@ flowchart TB
     A3 --- B1
 ```
 
-Quorum không có nghĩa mọi nút đều đã nhận dữ liệu. Nó có nghĩa số nút cần thiết đã tham gia theo quy tắc của giao thức. Một nút nằm ngoài quorum có thể đang chậm, mất kết nối hoặc cần đồng bộ lại sau đó.
+A quorum does not mean every node has received the data. It means the required number of nodes participated according to protocol rules. A node outside the quorum may be slow, disconnected, or need to synchronize later.
 
-Đa số cũng tạo ra một giới hạn có chủ ý: nếu cụm năm nút bị chia thành nhóm 2 và nhóm 3, nhóm ba có thể đạt quorum; nhóm hai không thể tự cam kết quyết định mới. Nếu cả hai nhóm đều tự nhận quyền ghi, hệ thống có nguy cơ tạo hai lịch sử mâu thuẫn.
+Majorities also create an intentional limit: if a five-node cluster splits into a group of 2 and a group of 3, the group of three can reach quorum while the group of two cannot commit new decisions on its own. If both groups claimed write authority, the system would risk creating two conflicting histories.
 
-## 6. Raft: bầu chọn leader gắn với sao chép nhật ký
+## 6. Raft: Leader Election Bound to Log Replication
 
-Raft là một giao thức đồng thuận dựa trên leader, được thiết kế để dễ hiểu và triển khai. Nó duy trì một **replicated log** (nhật ký sao chép) có cùng thứ tự logic trên các nút. Mỗi mục nhật ký có thể đại diện cho một lệnh thay đổi trạng thái của ứng dụng.
+Raft is a leader-based consensus protocol designed for understandability and implementation clarity. It maintains an ordered **replicated log** with identical logical order across nodes. Each log entry can represent a command mutating application state.
 
-### Trạng thái nút và term
+### Node States and Terms
 
-Một nút Raft thường ở một trong ba trạng thái:
+A Raft node is normally in one of three states:
 
-- **Follower:** nhận heartbeat và mục nhật ký từ leader; có thể bỏ phiếu cho candidate.
-- **Candidate:** bắt đầu bầu chọn khi không nhận heartbeat trong thời gian quy định.
-- **Leader:** nhận yêu cầu từ client, sao chép mục nhật ký tới follower và theo dõi quorum.
+- **Follower:** receives heartbeats and log entries from the leader; can vote for candidates.
+- **Candidate:** initiates an election when no heartbeat arrives within the configured timeout.
+- **Leader:** accepts client requests, replicates log entries to followers, and tracks quorums.
 
-Mỗi vòng bầu chọn thuộc một **term** (nhiệm kỳ) tăng dần. Term đóng vai trò epoch logic: thông điệp mang term cũ có thể được nhận diện là lỗi thời. Nếu một nút thấy term mới hơn term hiện tại, nó cập nhật term và quay về follower theo quy tắc giao thức.
+Each election cycle belongs to a monotonically increasing **term**. Terms act as logical epochs: messages carrying older terms can be identified as stale. If a node observes a term higher than its current term, it updates its term and reverts to follower according to protocol rules.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Follower
-    Follower --> Candidate: Het election timeout
-    Candidate --> Leader: Nhan majority vote
-    Candidate --> Follower: Nhan leader / term moi
-    Candidate --> Candidate: Het timeout, bat dau term moi
-    Leader --> Follower: Nhan term moi hon
+    Follower --> Candidate: Election timeout expires
+    Candidate --> Leader: Receives majority votes
+    Candidate --> Follower: Sees valid leader / newer term
+    Candidate --> Candidate: Timeout expires, starts new term
+    Leader --> Follower: Sees higher term
 ```
 
-### Quy trình bầu chọn trong Raft
+### Election Flow in Raft
 
-1. Follower không nhận heartbeat hợp lệ trước khi election timeout hết hạn.
-2. Follower chuyển thành candidate, tăng term, bỏ phiếu cho chính mình và gửi `RequestVote` đến các nút khác.
-3. Mỗi nút chỉ bỏ tối đa một phiếu cho mỗi term và xét điều kiện nhật ký của candidate có đủ mới hay không.
-4. Candidate nhận phiếu từ đa số cụm thì trở thành leader của term đó.
-5. Leader gửi heartbeat bằng thông điệp `AppendEntries` định kỳ để follower biết leader vẫn hoạt động.
+1. A follower receives no valid heartbeat before its election timeout expires.
+2. The follower becomes a candidate, increments its term, votes for itself, and sends `RequestVote` to the other nodes.
+3. Each node casts at most one vote per term and checks whether the candidate's log is sufficiently up to date.
+4. A candidate receiving votes from a cluster majority becomes leader for that term.
+5. The leader sends periodic heartbeats via `AppendEntries` messages so followers know a leader is active.
 
-Election timeout thường được chọn ngẫu nhiên trong một khoảng. Sự ngẫu nhiên làm giảm khả năng nhiều follower cùng trở thành candidate và chia phiếu lặp đi lặp lại. Nếu candidate không đạt majority trước timeout, nó có thể bắt đầu một term mới và tổ chức bầu chọn lại.
+Election timeouts are usually randomized within a range. Randomization reduces the chance of multiple followers becoming candidates simultaneously and splitting votes repeatedly. If no candidate wins a majority before timing out, a new term can start with another election.
 
-### Sao chép nhật ký và commit
+### Log Replication and Commit
 
-Khi client gửi lệnh ghi, leader thêm lệnh vào nhật ký cục bộ và gửi mục đó đến follower bằng `AppendEntries`. Follower kiểm tra term và vị trí mục trước đó để bảo đảm các mục được nối vào đúng tiền tố nhật ký. Khi mục được lưu trên quorum, leader có thể đánh dấu mục đủ điều kiện commit theo quy tắc Raft và áp dụng lệnh vào state machine.
+When a client sends a write command, the leader appends the command to its local log and sends the entry to followers via `AppendEntries`. Followers verify the term and position of the preceding entry to ensure new entries attach to a matching log prefix. Once the prefix matches, followers can remove conflicting uncommitted entries and append the new entries. When entries are stored on a quorum, the leader can mark entries eligible to commit per Raft rules and apply commands to its state machine.
 
 ```mermaid
 sequenceDiagram
@@ -225,33 +225,33 @@ sequenceDiagram
     L-->>C: Success
 ```
 
-Sơ đồ giả định cụm ba nút và follower 1 đã lưu mục thành công. Trong Raft, việc đếm đa số để commit trực tiếp một mục yêu cầu mục đó thuộc term hiện tại của leader. Các mục từ term cũ được xem là đã commit gián tiếp khi một mục thuộc term hiện tại được commit theo quy tắc. Chi tiết này giúp bảo vệ an toàn khi leader thay đổi.
+The diagram assumes a three-node cluster where follower 1 stored the entry successfully. In Raft, counting a majority to directly commit an entry requires that entry to belong to the leader's current term. Entries from prior terms are committed indirectly when an entry from the current term following them commits. This detail preserves safety across leader changes.
 
-Raft còn có quy tắc **log matching** và điều kiện nhật ký candidate phải đủ mới khi bỏ phiếu. Nhờ đó, leader mới được bầu không thể tùy tiện ghi đè một mục đã commit trên quorum. Bầu chọn và sao chép nhật ký kết hợp để bảo vệ một lịch sử thống nhất.
+Raft also enforces the **log matching** property and requires a candidate's log to be at least as up-to-date when voting. Thus, a newly elected leader cannot arbitrarily overwrite an entry committed on a quorum. Election and log replication work together to preserve a single consistent history.
 
-### Điều gì xảy ra khi leader lỗi?
+### What Happens When the Leader Fails?
 
-Nếu leader dừng, các follower không nhận heartbeat và sau timeout sẽ bắt đầu bầu chọn. Một candidate chỉ trở thành leader khi có majority. Leader mới kiểm tra nhật ký và tiếp tục sao chép theo quy tắc Raft. Các nút phục hồi sau phân vùng có thể nhận thông điệp từ term cao hơn, bỏ vai trò cũ và đồng bộ nhật ký với leader hiện tại.
+If the leader stops, followers stop receiving heartbeats and start an election after timing out. A candidate becomes leader only with a majority. The new leader checks logs and resumes replication per Raft rules. Nodes recovering from a partition receive messages with a higher term, step down from stale roles, and sync their logs with the current leader.
 
-Nếu cụm không còn majority, nó không thể bầu leader mới hợp lệ hoặc commit mục ghi mới. Điều này làm giảm khả năng phục vụ ghi nhưng ngăn một nhóm thiểu số tự tạo lịch sử riêng được xem là đã cam kết.
+If the cluster loses its majority, it cannot elect a valid new leader or commit new entries. This reduces write availability, yet prevents a minority group from forging an independent history considered committed.
 
-## 7. Paxos: đồng thuận bằng đề xuất và quorum
+## 7. Paxos: Consensus Through Proposals and Quorums
 
-Paxos là họ giao thức đồng thuận kinh điển. Basic Paxos mô tả cách các nút thống nhất một giá trị; Multi-Paxos mở rộng cách tổ chức nhiều quyết định liên tiếp và thường dùng một proposer ổn định để giảm chi phí lặp lại pha chuẩn bị.
+Paxos is a classic family of consensus protocols. Basic Paxos describes how nodes agree on a single value; Multi-Paxos extends this to a sequence of decisions and typically uses a stable proposer to avoid repeating the prepare phase.
 
-Các vai trò logic thường được mô tả là:
+Logical roles are usually described as:
 
-- **Proposer:** đề xuất một giá trị và điều phối các pha của giao thức.
-- **Acceptor:** ghi nhận lời hứa và chấp nhận đề xuất theo số thứ tự (*ballot number*).
-- **Learner:** tìm hiểu giá trị nào đã được chọn sau khi đủ acceptor chấp nhận.
+- **Proposer:** proposes a value and coordinates protocol phases.
+- **Acceptor:** records promises and accepts proposals ordered by *ballot number*.
+- **Learner:** learns which value was chosen once enough acceptors accept it.
 
-Một vòng Basic Paxos có thể tóm tắt như sau:
+One round of Basic Paxos can be summarized as:
 
-1. **Prepare:** proposer chọn ballot number duy nhất và gửi `Prepare` đến các acceptor.
-2. **Promise:** acceptor hứa không chấp nhận các ballot thấp hơn trong tương lai và trả lại thông tin về đề xuất cao nhất mà nó đã chấp nhận trước đó, nếu có.
-3. **Accept:** nếu các phản hồi promise có đề xuất đã được accept trước đó, proposer phải chọn giá trị gắn với ballot cao nhất trong các phản hồi đó. Nếu không có acceptor nào báo đã chấp nhận giá trị, proposer có thể chọn giá trị mới của mình. Proposer gửi `Accept` cùng ballot và giá trị đã chọn.
-4. **Accepted:** acceptor chấp nhận nếu lời hứa của nó chưa bị một ballot cao hơn thay thế. Khi một quorum acceptor chấp nhận cùng đề xuất, giá trị được xem là đã chọn.
-5. **Learn:** learner nhận biết quyết định đã được chọn và các nút cập nhật trạng thái ứng dụng.
+1. **Prepare:** proposer chooses a unique ballot number and sends `Prepare` to acceptors.
+2. **Promise:** acceptors promise not to accept lower ballots in the future and return the highest-numbered proposal they have previously accepted, if any.
+3. **Accept:** if promise responses contain previously accepted proposals, the proposer must pick the value associated with the highest ballot among those responses. If no acceptor reported an accepted value, the proposer may choose its own new value. The proposer sends `Accept` with the ballot and chosen value.
+4. **Accepted:** acceptors accept if their promise has not been superseded by a higher ballot. Once a quorum of acceptors accepts the same proposal, the value is chosen.
+5. **Learn:** learners discover the chosen decision and nodes update application state.
 
 ```mermaid
 sequenceDiagram
@@ -270,32 +270,32 @@ sequenceDiagram
     P->>A3: Accept(7, value V)
     A1-->>P: Accepted(V)
     A2-->>P: Accepted(V)
-    Note over P,A3: Quorum da chap nhan V
+    Note over P,A3: Quorum accepted V
 ```
 
-Ballot number có thứ tự toàn phần và phải được tạo sao cho các proposer không dùng cùng một số theo cách gây nhầm lẫn. Khi proposer thấy ballot cao hơn, nó phải tuân theo trạng thái đã hứa và không tiếp tục với ballot thấp hơn.
+Ballot numbers have a total order and must be generated so proposers never collide on the same number ambiguously. When an acceptor sees a higher ballot, it honors that promise and rejects lower ballots.
 
-An toàn của Paxos dựa trên giao nhau của quorum và quy tắc bảo toàn giá trị đã được chấp nhận. Một proposer mới không thể chỉ chọn tùy ý giá trị của mình nếu quorum phản hồi cho biết đã có một đề xuất trước đó cần được tiếp tục.
+Paxos's safety rests on quorum intersection and the rule preserving previously accepted values. A new proposer cannot arbitrarily impose its own value if the responding quorum indicates an earlier proposal must be carried forward.
 
-Trong Multi-Paxos, một leader/proposer ổn định có thể thực hiện pha Prepare một lần cho một chuỗi slot, sau đó đề xuất giá trị cho các slot tiếp theo bằng pha Accept cho đến khi có thay đổi leader hoặc điều kiện giao thức yêu cầu chuẩn bị lại. Cách này giảm số vòng trao đổi cho mỗi quyết định. Raft và Multi-Paxos khác nhau về cách tổ chức term, log và điều kiện bầu chọn, dù cả hai đều dùng quorum để đạt đồng thuận chịu lỗi crash.
+In Multi-Paxos, a stable leader/proposer can execute the Prepare phase once for a sequence of slots, then propose values for subsequent slots using only the Accept phase until leadership changes or protocol conditions require re-preparing. This reduces round trips per decision. Raft and Multi-Paxos differ in how they structure terms, logs, and election constraints, though both use quorums to achieve crash-tolerant consensus.
 
-## 8. Split-brain, epoch và fencing token
+## 8. Split-Brain, Epochs, and Fencing Tokens
 
-**Split-brain** xảy ra khi hai nhóm hoặc hai nút cùng tin rằng mình có quyền điều phối và cùng tác động lên một tài nguyên. Tình huống có thể xuất hiện khi leader cũ bị tách khỏi quorum nhưng vẫn liên lạc được với một số client hoặc hệ thống bên ngoài.
+**Split-brain** occurs when two groups or two nodes both believe they hold coordination authority and act on the same resource. This can happen when an old leader is separated from the quorum yet stays connected to some clients or external systems.
 
-Ví dụ, cụm năm nút bị chia thành nhóm ba và nhóm hai. Nhóm ba có thể bầu leader mới theo giao thức quorum. Nhưng leader cũ ở nhóm hai có thể chưa biết mình đã mất quyền và tiếp tục gửi lệnh đến một thiết bị lưu trữ dùng chung. Nếu thiết bị lưu trữ chấp nhận cả lệnh của leader cũ và leader mới, dữ liệu có thể bị ghi đè hoặc hỏng.
+For example, a five-node cluster splits into groups of three and two. The group of three elects a new leader via quorum. Meanwhile, the old leader in the group of two may not know it lost authority and keep sending commands to a shared storage device. If storage accepts commands from both the old and new leaders, data can be overwritten or corrupted.
 
-Term hoặc epoch giúp các nút nhận biết thông điệp cũ, nhưng tài nguyên bên ngoài chỉ được bảo vệ nếu nó cũng kiểm tra quyền sở hữu hiện tại. Một cơ chế thường dùng là **fencing token**:
+Terms or epochs help nodes detect stale messages, but external resources are protected only if they also verify current ownership. A common mechanism is a **fencing token**:
 
-1. Mỗi lần cấp quyền leader mới, hệ thống tạo một token tăng đơn điệu, ví dụ 41 rồi 42.
-2. Leader gửi token cùng mỗi thao tác đến tài nguyên được bảo vệ.
-3. Tài nguyên lưu token lớn nhất đã chấp nhận.
-4. Nếu nhận thao tác có token nhỏ hơn token đã ghi nhận, tài nguyên từ chối thao tác đó.
+1. Each time new leader authority is granted, the system generates a monotonically increasing token, such as 41 then 42.
+2. The leader sends the token with every operation to the protected resource.
+3. The resource stores the highest token accepted so far.
+4. If an operation arrives with a smaller token than the recorded one, the resource rejects it.
 
 ```mermaid
 sequenceDiagram
-    participant Old as Leader cu (token 41)
-    participant New as Leader moi (token 42)
+    participant Old as Old leader (token 41)
+    participant New as New leader (token 42)
     participant R as Shared Storage
     New->>R: Write(data, token 42)
     R-->>New: Accept, current token = 42
@@ -303,96 +303,96 @@ sequenceDiagram
     R-->>Old: Reject stale token
 ```
 
-Fencing token chỉ hiệu quả nếu token được cấp theo thứ tự đáng tin cậy và chính tài nguyên đích kiểm tra token trước khi thực hiện tác dụng phụ. Chỉ thêm số epoch vào log ứng dụng nhưng không có thành phần nào từ chối lệnh cũ thì chưa ngăn được split-brain ở hệ thống bên ngoài.
+Fencing tokens work only if tokens are issued in reliable monotonic order and the target resource validates the token before executing side effects. Merely recording an epoch in an application log without any component rejecting stale commands does not prevent split-brain against external systems.
 
-Một số hệ thống dùng **lease** (quyền sở hữu có thời hạn) để giới hạn thời gian leader được phép điều phối. Lease cần giả định rõ về độ lệch đồng hồ, độ trễ và cách gia hạn. Nếu đồng hồ không đáp ứng giới hạn hoặc nút bị dừng lâu rồi hoạt động lại, leader cũ có thể tưởng lease vẫn còn hiệu lực. Vì vậy, fencing token thường là lớp bảo vệ bổ sung hữu ích khi thao tác với tài nguyên ngoài giao thức đồng thuận.
+Some systems use **leases** (time-bounded ownership) to limit how long a leader may coordinate. Leases require explicit assumptions about clock skew, latency, and renewal. If clocks violate bounds or a node pauses long and resumes, the old leader may believe its lease is still valid. Hence, fencing tokens provide a valuable extra layer of protection when interacting with resources outside the consensus protocol.
 
-## 9. Phân vùng mạng và đánh đổi giữa tiến triển với an toàn
+## 9. Network Partitions and the Trade-off Between Progress and Safety
 
-Khi mạng bị chia thành hai nhóm, các nút trong mỗi nhóm có thể vẫn liên lạc được nội bộ nhưng không trao đổi được với nhóm kia. Một giao thức đồng thuận dựa trên quorum đa số chỉ cho phép nhóm có đủ quorum tiếp tục commit quyết định mới.
+When a network splits into two groups, nodes inside each group may communicate internally while unable to reach the other group. A consensus protocol based on majority quorums allows only the group holding a quorum to keep committing new decisions.
 
-Với cụm năm nút:
+In a five-node cluster:
 
-- Nhóm A có ba nút: có thể bầu leader và tiếp tục commit nếu các điều kiện khác được đáp ứng.
-- Nhóm B có hai nút: không đủ majority, nên không được commit ghi mới.
-- Khi mạng hồi phục, các nút nhóm B liên lạc với leader hợp lệ và đồng bộ trạng thái theo giao thức.
+- Group A (three nodes): can elect a leader and keep committing if other conditions hold.
+- Group B (two nodes): lacks majority, so it cannot commit new writes.
+- When the network heals, nodes in Group B contact the valid leader and synchronize state per protocol.
 
-Hệ thống có thể tiếp tục phục vụ một số thao tác đọc ở nhóm thiếu quorum nếu chính sách nhất quán cho phép, nhưng cần phân biệt rõ dữ liệu đọc có thể cũ hay không. Đọc từ follower chưa theo kịp leader có thể trả về trạng thái cũ; đọc tuyến tính (*linearizable read*) cần cơ chế bảo đảm rằng kết quả phản ánh một thứ tự nhất quán với các thao tác đã commit.
+A system may continue serving certain reads on the minority side if consistency policies permit, though it must be explicit about whether reads can be stale. Reading from a follower lagging behind the leader can return stale state; **linearizable reads** require mechanisms ensuring results reflect an order consistent with committed operations.
 
-Không nên diễn giải “đa số tiếp tục, thiểu số dừng” như một quy tắc chung cho mọi ứng dụng. Đây là hành vi của các giao thức quorum cụ thể với cấu hình membership đã biết. Hệ thống có thể chọn chính sách khác cho dữ liệu tạm thời hoặc dịch vụ ưu tiên tính sẵn sàng, nhưng phải nói rõ mức nhất quán và khả năng xung đột khi hợp nhất dữ liệu.
+"Majority proceeds, minority stops" should not be treated as a universal rule for every application. That is the behavior of specific quorum protocols with known membership configurations. Applications may choose other policies for ephemeral data or availability-first services, provided they clearly state consistency guarantees and conflict-merging behavior.
 
-## 10. Giới hạn crash fault và Byzantine fault
+## 10. Crash Fault vs. Byzantine Fault Boundaries
 
-Raft và các dạng Paxos thông dụng giả định nút có thể crash, khởi động lại, chậm hoặc mất thông điệp, nhưng không cố ý nói dối hay gửi các thông điệp mâu thuẫn theo cách tùy ý. Đây là mô hình **crash fault**.
+Raft and standard Paxos variants assume nodes can crash, restart, slow down, or drop messages, but do not intentionally lie or send arbitrarily conflicting messages. This is the **crash fault** model.
 
-Nếu nút có thể bị xâm nhập, gửi hai giá trị khác nhau cho hai nhóm, giả mạo thông điệp hoặc cố tình phá hoại, hệ thống phải xét mô hình **Byzantine fault**. Các giao thức BFT (*Byzantine Fault Tolerance*) cần cơ chế xác thực, kiểm tra và quorum khác. Trong một số mô hình BFT kinh điển, để chịu được `f` nút Byzantine cần ít nhất `3f + 1` nút và quorum được thiết kế để giao nhau đủ mạnh. Con số này phụ thuộc giả định về đồng bộ, chữ ký, xác thực và mô hình đối thủ; không thể áp dụng máy móc cho mọi giao thức.
+If nodes can be compromised, send two different values to two groups, forge messages, or actively sabotage the protocol, the system must consider the **Byzantine fault** model. **Byzantine Fault Tolerance (BFT)** protocols require different authentication, verification, and quorum mechanisms. In several classic BFT models, tolerating `f` Byzantine nodes requires at least `3f + 1` nodes and quorums structured for stronger intersection. Exact numbers depend on synchrony, signatures, authentication, and adversary assumptions, and cannot be applied blindly to every protocol.
 
-Vì vậy, không nên chọn Raft/Paxos chỉ dựa trên việc có “đa số nút còn sống” nếu môi trường yêu cầu chịu được node độc hại. Cần xác định trước hệ thống đang bảo vệ trước crash, lỗi phần cứng, lỗi vận hành hay đối thủ chủ động.
+Therefore, do not pick Raft or Paxos merely because "a majority of nodes are alive" if the environment must tolerate malicious nodes. Define first whether the system protects against crashes, hardware failures, operational mistakes, or active adversaries.
 
-## 11. Cấu hình và vận hành cụm leader-based
+## 11. Configuring and Operating Leader-Based Clusters
 
-Một giao thức đúng vẫn có thể hoạt động kém nếu cấu hình timeout, mạng và lưu trữ không phù hợp. Khi triển khai, cần quan sát:
+A theoretically sound protocol can still behave poorly if timeouts, networking, and storage are misconfigured. During operations, monitor:
 
-- **Leader changes:** số lần đổi leader, term tăng nhanh bất thường và thời gian bầu chọn.
-- **Quorum health:** số nút đang tham gia, số follower có thể xác nhận và khoảng thời gian mất quorum.
-- **Replication lag:** độ trễ follower so với leader, số mục nhật ký chưa sao chép và chưa commit.
-- **Commit latency:** thời gian từ khi nhận lệnh đến khi lệnh được commit và phản hồi client.
-- **Disk latency:** thời gian ghi bền vững nhật ký; lưu trữ chậm có thể làm follower bỏ heartbeat hoặc leader chậm commit.
-- **Network RTT/loss:** độ trễ, mất gói và bất đối xứng giữa các nút.
-- **Election timeout:** cần đủ lớn so với độ trễ bình thường và biến động mạng, nhưng không quá lớn khiến phục hồi chậm.
+- **Leader changes:** frequency of leader switches, unusually fast term growth, and election duration.
+- **Quorum health:** participating node count, confirming follower count, and quorum-loss durations.
+- **Replication lag:** follower lag relative to the leader, un-replicated and uncommitted log entries.
+- **Commit latency:** time from client submission to commit and client response.
+- **Disk latency:** durable log flush times; slow storage can make followers miss heartbeats or stall leader commits.
+- **Network RTT/loss:** latency, packet loss, and asymmetry between nodes.
+- **Election timeout:** must be large enough relative to normal latency and network jitter, yet not so large that recovery stalls.
 
-Các thực hành quan trọng:
+Key practices:
 
-1. Dùng số nút lẻ phổ biến như 3 hoặc 5 cho cụm quorum đa số; tăng số nút cần cân nhắc chi phí sao chép và vận hành.
-2. Phân bố nút qua các miền lỗi độc lập, chẳng hạn máy chủ hoặc vùng sẵn sàng khác nhau, để một sự cố đơn không làm mất quorum.
-3. Lưu bền vững trạng thái giao thức quan trọng như term, phiếu đã bỏ và nhật ký theo yêu cầu của giao thức trước khi xác nhận.
-4. Không tự ý xóa hoặc sửa nhật ký của một nút để “làm cho nó giống leader”; dùng cơ chế snapshot và đồng bộ chính thức.
-5. Thay đổi membership theo quy trình hỗ trợ chuyển cấu hình an toàn. Với Raft, joint consensus là một cách phổ biến để tránh khoảng thời gian hai cấu hình không giao nhau.
-6. Kiểm thử các tình huống crash, phân vùng mạng, trễ đĩa, mất gói và khởi động lại trong môi trường thử nghiệm trước khi đưa vào vận hành.
-7. Gắn mã yêu cầu và term/epoch vào log để truy vết quyết định và nhận biết thao tác từ leader cũ.
+1. Use common odd node counts like 3 or 5 for majority-quorum clusters; increasing node count must weigh replication and operational costs.
+2. Spread nodes across independent failure domains, such as separate hosts or availability zones, so a single outage does not break quorum.
+3. Durably persist critical protocol state such as terms, granted votes, and logs as required by the protocol before acknowledging.
+4. Never manually delete or edit a node's logs to "make it match the leader"; use official snapshot and synchronization mechanisms.
+5. Change membership through protocols supporting safe transitions. In Raft, joint consensus is a common way to avoid windows where two configurations do not intersect.
+6. Test crashes, network partitions, disk slowness, packet loss, and restarts in staging environments before production.
+7. Include request IDs and terms/epochs in logs to trace decisions and spot operations from stale leaders.
 
-Không nên điều chỉnh timeout chỉ để giảm số lần bầu chọn khi chưa xác định nguyên nhân. Nếu follower bị chậm vì ghi đĩa hoặc CPU quá tải, tăng timeout có thể che dấu triệu chứng mà không giải quyết nút thắt.
+Do not blindly raise timeouts just to suppress elections without finding the root cause. If followers lag due to disk writes or CPU saturation, raising timeouts only masks symptoms without fixing the bottleneck.
 
-## 12. Ví dụ: cụm năm nút xử lý một lần ghi
+## 12. Example: A Five-Node Cluster Handling a Write
 
-Giả sử cụm có các nút A, B, C, D và E. Quorum đa số là ba. A hiện là leader ở term 8.
+Suppose a cluster has nodes A, B, C, D, and E. Majority quorum is three. A is currently leader in term 8.
 
-1. Client gửi lệnh `set balance = 500` đến A.
-2. A thêm lệnh vào log và gửi mục đó cho B, C, D, E.
-3. A nhận xác nhận từ B và C. Khi xét cả A, B, C, cụm đã có ba bản sao và đạt quorum.
-4. Theo quy tắc commit của giao thức, A đánh dấu mục đủ điều kiện commit và áp dụng lệnh vào state machine.
-5. A phản hồi thành công cho client; các follower còn lại có thể nhận cập nhật commit trong heartbeat hoặc lần trao đổi tiếp theo.
+1. Client sends command `set balance = 500` to A.
+2. A appends the command to its log and sends the entry to B, C, D, and E.
+3. A receives confirmations from B and C. Together with A, B, and C, the cluster has three copies and reaches quorum.
+4. Per the protocol's commit rules, A marks the entry committed and applies the command to its state machine.
+5. A replies success to the client; remaining followers receive commit updates in heartbeats or subsequent exchanges.
 
-Giả sử ngay sau đó A bị crash. B, C, D và E không nhận heartbeat. Sau timeout, một follower có log đủ mới bắt đầu term 9 và xin phiếu. Candidate chỉ trở thành leader nếu nhận được đa số phiếu. Nhật ký đã commit trên quorum không được phép biến mất khi leader mới được bầu; các quy tắc log và bỏ phiếu giúp bảo vệ điều này.
+Suppose A crashes right afterward. B, C, D, and E stop receiving heartbeats. After timing out, a follower with a sufficiently up-to-date log starts term 9 and requests votes. A candidate becomes leader only upon receiving a majority of votes. Entries committed on a quorum cannot disappear when a new leader is elected; log and voting rules protect this guarantee.
 
-Nếu mạng chia thành nhóm `{A, B}` và `{C, D, E}`, nhóm ba có thể bầu leader mới và tiếp tục commit. A ở nhóm hai có thể chưa biết mình đã mất quyền. Khi A gửi lệnh tới tài nguyên ngoài cụm, hệ thống tích hợp cần dùng term hoặc fencing token để từ chối thao tác lỗi thời. Khi mạng nối lại, A phải nhận term mới và đồng bộ log theo giao thức.
+If the network splits into `{A, B}` and `{C, D, E}`, the three-node group can elect a new leader and continue committing. A in the two-node group may not yet realize it lost authority. When A sends commands to resources outside the cluster, integrated systems must use terms or fencing tokens to reject stale operations. Once the network reconnects, A adopts the new term and synchronizes its log per protocol.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-**Tình huống 1:** Một nút có ID lớn nhất được thuật toán Bully chọn làm leader. Điều đó có chứng minh dữ liệu trên nút này là bản sao mới nhất và an toàn không?
+**Scenario 1:** The node with the highest ID is elected leader by the Bully algorithm. Does that prove this node holds the newest, safest copy of data?
 
-Không. Bully chọn coordinator theo ID và thông tin phản hồi; nó không tự bảo đảm nhật ký đã được sao chép hoặc quyết định đã được quorum commit. Hệ thống cần cơ chế đồng thuận/sao chép dữ liệu riêng.
+No. Bully selects a coordinator based on ID and responsiveness; it does not ensure logs were replicated or decisions were committed by a quorum. The system needs separate consensus/data replication mechanisms.
 
-**Tình huống 2:** Trong cụm năm nút, chỉ hai nút còn liên lạc được với nhau. Hai nút đó có thể commit ghi mới theo quorum đa số không?
+**Scenario 2:** In a five-node cluster, only two nodes can still communicate with each other. Can those two nodes commit new writes under a majority quorum?
 
-Không. Quorum đa số của năm là ba. Nhóm hai có thể tiếp tục một số công việc cục bộ theo chính sách, nhưng không thể tuyên bố quyết định mới đã được commit bởi giao thức majority.
+No. Majority quorum for five is three. The pair may perform certain local tasks if policy permits, but cannot declare new decisions committed under a majority protocol.
 
-**Tình huống 3:** Vì sao Raft dùng election timeout ngẫu nhiên?
+**Scenario 3:** Why does Raft randomize election timeouts?
 
-Để giảm khả năng nhiều follower cùng hết timeout, cùng trở thành candidate và chia phiếu. Sự ngẫu nhiên giúp một candidate có cơ hội nhận majority nhanh hơn.
+To reduce the likelihood of multiple followers timing out simultaneously, becoming candidates together, and splitting votes. Randomization helps one candidate win a majority faster.
 
-**Tình huống 4:** Một candidate nhận majority phiếu. Nó đã có thể trả mọi yêu cầu ghi thành công ngay chưa?
+**Scenario 4:** A candidate receives a majority of votes. Can it immediately reply success to every write request?
 
-Chưa. Nó trở thành leader, nhưng mỗi lệnh ghi vẫn phải được sao chép và commit theo quy tắc nhật ký/quorum của Raft. Bầu chọn leader không đồng nghĩa mọi lệnh mới đã được đồng thuận.
+No. It has become leader, yet each write command must still be replicated and committed under Raft's log/quorum rules. Electing a leader does not automatically mean new commands have reached consensus.
 
-**Tình huống 5:** Leader cũ bị phân vùng mạng nhưng vẫn gửi lệnh tới một thiết bị lưu trữ dùng chung. Cách nào giúp thiết bị từ chối lệnh lỗi thời?
+**Scenario 5:** An old leader is network-partitioned yet keeps sending commands to a shared storage device. What lets the device reject stale commands?
 
-Fencing token tăng đơn điệu, được thiết bị lưu trữ kiểm tra trước khi thực hiện lệnh. Khi đã chấp nhận token mới hơn, thiết bị từ chối mọi thao tác mang token cũ.
+A monotonically increasing fencing token checked by the storage device before executing commands. Once a newer token is accepted, the device rejects any operation carrying an older token.
 
-**Tình huống 6:** Raft có chịu được một nút cố ý gửi thông điệp mâu thuẫn để phá hoại không?
+**Scenario 6:** Can Raft tolerate a node intentionally sending conflicting messages to sabotage consensus?
 
-Không theo mô hình lỗi chuẩn của Raft. Raft chịu crash fault và một số lỗi liên lạc, không phải Byzantine fault. Môi trường có nút độc hại cần giao thức BFT và giả định bảo mật tương ứng.
+Not under Raft's standard fault model. Raft tolerates crash faults and certain communication failures, not Byzantine faults. Environments with malicious nodes require BFT protocols and matching security assumptions.
 
-## Kết luận
+## Conclusion
 
-Bầu chọn leader giúp hệ phân tán chọn nút điều phối, còn đồng thuận bảo đảm các nút thống nhất giá trị hoặc thứ tự thao tác đã cam kết. Timeout và heartbeat giúp phát hiện nghi ngờ lỗi; quorum, term, quy tắc nhật ký và điều kiện commit bảo vệ safety khi leader thay đổi hoặc mạng bị chia cắt. Raft và Paxos là hai cách tổ chức đồng thuận phổ biến dựa trên quorum. Khi tích hợp với tài nguyên bên ngoài, fencing token giúp ngăn leader cũ tiếp tục tác động sau khi mất quyền. Thiết kế đúng cần xác định mô hình lỗi, giới hạn quorum, chính sách đọc/ghi và cách quan sát phục hồi trước khi triển khai.
+Leader election helps distributed systems pick a coordinator, while consensus ensures nodes agree on values or the order of committed operations. Timeouts and heartbeats detect suspected failures; quorums, terms, log rules, and commit conditions protect safety when leadership changes or the network splits. Raft and Paxos are two common quorum-based consensus approaches. When integrating with external resources, fencing tokens stop old leaders from continuing to act after losing authority. Sound design defines the fault model, quorum limits, read/write policies, and recovery observability before deployment.

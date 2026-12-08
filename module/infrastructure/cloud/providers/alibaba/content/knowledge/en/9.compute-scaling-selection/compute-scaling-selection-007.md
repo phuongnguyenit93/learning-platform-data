@@ -1,177 +1,177 @@
-# Spot Instance và xử lý gián đoạn compute trên Alibaba Cloud
+# Spot Instances and Handling Compute Interruptions on Alibaba Cloud
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học tìm hiểu cách xây dựng và vận hành ứng dụng trên Alibaba Cloud: tài khoản, RAM, VPC, ECS, OSS, cơ sở dữ liệu, container, serverless, tích hợp sự kiện, giám sát và quản lý chi phí. Bài thuộc chương **Co giãn và lựa chọn compute** này bàn về lựa chọn tính toán có chi phí thấp nhưng phải chấp nhận một thực tế quan trọng: **máy ảo Spot có thể bị thu hồi ngay trong lúc đang xử lý công việc**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners explore how to build and operate applications on Alibaba Cloud: accounts, RAM, VPC, ECS, OSS, databases, containers, serverless, event integration, monitoring, and cost management. This lesson in the **Compute Scaling and Selection** chapter addresses low-cost compute options that come with one critical trade-off: **Spot virtual machines can be reclaimed right in the middle of processing work**.
 
-**ECS Spot Instance** sử dụng phần năng lực tính toán ECS còn dư. Giá tính toán của Spot biến động theo cung cầu và có thể thấp đáng kể so với Pay-as-you-go. Đổi lại, Spot chỉ phù hợp khi hệ thống có khả năng **khôi phục, thay thế, chạy lại và tránh mất trạng thái**. Alibaba Cloud thông báo việc thu hồi qua sự kiện, thường trước khoảng **5 phút**; sau đó máy bị **release** hoặc **stop in economical mode**, tùy chế độ đã chọn khi tạo.
+**ECS Spot Instances** utilize spare ECS compute capacity. Spot compute pricing fluctuates with supply and demand and can be substantially cheaper than Pay-as-you-go. In exchange, Spot fits only when systems can **recover, replace, retry, and avoid losing state**. Alibaba Cloud emits an interruption event typically around **5 minutes** ahead; afterward, the instance is either **released** or **stopped in economical mode**, depending on the mode chosen at creation.
 
-Bài sử dụng một tình huống xuyên suốt: nền tảng học tập phải chuyển đổi video bài giảng, tạo thumbnail và xử lý dữ liệu học viên. Một hàng đợi giữ công việc; các worker Spot ECS nhận từng job, đọc input từ OSS, lưu checkpoint, ghi kết quả vào OSS và cập nhật database. Khi một worker bị thu hồi giữa chừng, hệ thống phải chuyển công việc sang worker khác mà **không mất video, không tính tiền hoặc gửi thông báo hai lần**.
+This lesson follows a running scenario: a learning platform must transcode lecture videos, generate thumbnails, and process student data. A queue holds jobs; Spot ECS workers pick up jobs, read inputs from OSS, save checkpoints, write outputs to OSS, and update the database. When a worker is reclaimed mid-job, the system must hand off work to another worker **without losing videos, charging twice, or sending duplicate notifications**.
 
-> **Nguyên tắc:** Spot là **compute có thể biến mất**, không phải nơi giữ bản sao duy nhất của dữ liệu quan trọng. Trạng thái lâu dài cần nằm trên OSS, cơ sở dữ liệu hoặc hệ thống hàng đợi có tính bền vững; ứng dụng phải có khả năng tiếp tục từ checkpoint.
+> **Core rule:** Spot is **ephemeral compute**, never the sole home of important data. Durable state belongs in OSS, databases, or durable queues; applications must be able to resume from checkpoints.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- So sánh **Subscription**, **Pay-as-you-go** và **Spot Instance**, kể cả giá, khả năng thu hồi, quyền kiểm soát thời gian chạy và workload phù hợp.
-- Giải thích **market price**, **bid price**, **Automatic Bid**, **Set Maximum Price**, thời gian bảo vệ **1 Hour** và phương án **None**.
-- Phân biệt **Release** và **Stop in Economical Mode**; chỉ ra tác động đến instance, system/data disk, static public IP, EIP, snapshot và hóa đơn.
-- Phát hiện thông báo sắp bị thu hồi bằng **Instance Metadata Service (IMDS)**, **DescribeInstances / OperationLocks** và **CloudMonitor system events**.
-- Thiết kế **graceful shutdown**, checkpoint, retry, queue lease, idempotency và xử lý artifact trong khoảng thời gian cảnh báo ngắn.
-- Xây dựng **Auto Scaling** với baseline On-Demand, nhiều Spot pool/Zone/instance type và cơ chế fallback.
-- Lập dự toán **cost per completed job**, tính cả phần tính toán bị làm lại, lưu trữ, mạng, monitoring và Pay-as-you-go bổ sung.
-- Thực hành mô phỏng một lần gián đoạn theo cách có kiểm soát và xác minh job tiếp tục chạy trên instance mới.
+- Compare **Subscription**, **Pay-as-you-go**, and **Spot Instances**, including pricing, reclamation risk, runtime control, and suitable workloads.
+- Explain **market price**, **bid price**, **Automatic Bid**, **Set Maximum Price**, **1 Hour** protection period, and **None**.
+- Distinguish **Release** from **Stop in Economical Mode**; describe impacts on instances, system/data disks, static public IPs, EIPs, snapshots, and bills.
+- Detect impending reclamation notices using **Instance Metadata Service (IMDS)**, **DescribeInstances / OperationLocks**, and **CloudMonitor system events**.
+- Design **graceful shutdown**, checkpoints, retries, queue leases, idempotency, and artifact handling within a short warning window.
+- Build **Auto Scaling** with an On-Demand baseline, diversified Spot pools/Zones/instance types, and fallback logic.
+- Estimate **cost per completed job**, factoring in reworked compute, storage, networking, monitoring, and supplemental Pay-as-you-go usage.
+- Practice simulating an interruption in a controlled manner and verify job continuation on a replacement instance.
 
-## 2. Spot so với các phương án mua ECS khác
+## 2. Spot compared with other ECS purchase options
 
-| Tiêu chí | Subscription | Pay-as-you-go | Spot Instance |
+| Criterion | Subscription | Pay-as-you-go | Spot Instance |
 | --- | --- | --- | --- |
-| Thanh toán | Trả trước theo kỳ | Trả sau theo mức sử dụng | Trả sau theo giá Spot biến động |
-| Đơn giá compute | Thích hợp tải dài hạn | Giá chuẩn linh hoạt | Có thể tiết kiệm **tới 90%** so với Pay-as-you-go tương ứng |
-| Rủi ro thu hồi do cơ chế Spot | Không | Không | Có, sau giai đoạn bảo vệ nếu giá/inventory không còn đáp ứng |
-| Trần giá thầu | Không áp dụng | Không áp dụng | **Automatic Bid** hoặc **Set Maximum Price** |
-| Tính liên tục | Theo vòng đời và độ sẵn sàng thiết kế | Theo vòng đời và độ sẵn sàng thiết kế | Không bảo đảm có năng lực tính toán trong suốt job |
-| Workload thường phù hợp | API 24/7, hạ tầng nền, tải ổn định | Core service, tải biến động, cần linh hoạt | Batch, CI, rendering, transcode, stateless workers |
-| Cách giảm rủi ro | HA, backup, giám sát | HA, backup, giám sát | **Checkpoint, idempotency, automation thay máy và fallback** |
+| Billing | Upfront by term | Postpaid by usage | Postpaid at fluctuating Spot price |
+| Compute unit price | Suited for steady long-term load | Standard flexible pricing | Can save **up to 90%** compared to equivalent Pay-as-you-go |
+| Reclamation risk under Spot rules | No | No | Yes, after protection period if price/inventory conditions fail |
+| Bid ceiling | N/A | N/A | **Automatic Bid** or **Set Maximum Price** |
+| Continuity | Per designed lifecycle and availability | Per designed lifecycle and availability | No guarantee of retaining compute for the full job |
+| Typical workloads | 24/7 APIs, baseline infra, steady load | Core services, variable load, high flexibility | Batch, CI, rendering, transcoding, stateless workers |
+| Risk mitigation | HA, backups, monitoring | HA, backups, monitoring | **Checkpoints, idempotency, automated replacement, and fallback** |
 
-Spot khi đang hoạt động vẫn mang năng lực của **instance type đã chọn**; mức giảm giá không có nghĩa CPU/memory cùng cấu hình cố tình chạy chậm hơn. Vấn đề chính không nằm ở tốc độ máy, mà ở **rủi ro nó bị lấy lại**.
+While running, a Spot instance delivers the full performance of its **chosen instance type**; the discount does not mean identical CPU/memory configs run slower on purpose. The main challenge is not machine speed—it is **the risk of reclamation**.
 
-### 2.1. Market price và bid price
+### 2.1. Market price and bid price
 
-- **Market price** là giá Spot do cung cầu quyết định tại instance type và Zone tương ứng, thay đổi theo thời điểm.
-- **Bid price / Maximum Price** là mức cao nhất người mua chấp nhận trả, **không phải** mức giá được tính cố định.
-- Nếu đặt trần **0,10 USD/giờ** và market price giả định đang là **0,07 USD/giờ**, phần tính toán được tính theo **0,07**, không tự động thành 0,10.
-- Nếu market price tăng vượt giá trần sau thời gian bảo vệ, instance có thể bị thu hồi; **inventory không đủ** cũng có thể gây thu hồi dù giá không vượt trần.
-- **Automatic Bid** chấp nhận mức giá Spot của thị trường; giúp tránh thu hồi **do trần giá thấp hơn thị trường**, nhưng **không ngăn được thu hồi do thiếu năng lực ECS**.
+- **Market price** is the supply-and-demand Spot rate for a specific instance type and Zone, fluctuating over time.
+- **Bid price / Maximum Price** is the highest rate a buyer agrees to pay, **not** a fixed flat charge.
+- If you cap at **0.10 USD/hour** while hypothetical market price is **0.07 USD/hour**, compute is billed at **0.07**, not automatically 0.10.
+- If market price rises above your cap after the protection window, the instance can be reclaimed; **insufficient inventory** can also trigger reclamation even when price stays below your cap.
+- **Automatic Bid** accepts the current market Spot price; it avoids reclamation **due to low bid caps**, but **cannot prevent reclamation caused by ECS inventory shortages**.
 
-Ví dụ các mức giá là **giả định để học cơ chế billing**, không phải báo giá thật theo Region/Zone. Tra cứu **Spot Advisor** và trang mua ECS để xem giá, lịch sử, release rate và nguồn cung hiện hành.
+Example prices are **hypothetical for learning billing mechanics**, not real Region/Zone quotes. Check **Spot Advisor** and the ECS purchase console for live prices, history, release rates, and current supply.
 
-### 2.2. Thời gian bảo vệ 1 Hour so với None
+### 2.2. Protection period: 1 Hour vs. None
 
-Theo lựa chọn tạo ECS Spot hiện hành:
+Per current ECS Spot creation options:
 
-| Instance Usage Duration | Hành vi | Lưu ý |
+| Instance Usage Duration | Behavior | Notes |
 | --- | --- | --- |
-| **1 Hour** | Có khoảng bảo vệ **1 giờ ngay khi tạo**, không bị Spot reclaim trong thời gian này | Sau 1 giờ, instance **vẫn có thể chạy tiếp**, không tự giải phóng đúng phút 60 |
-| **None** | Không có thời gian bảo vệ; có thể bị reclaim khi điều kiện giá/inventory thay đổi | Thường rẻ hơn lựa chọn 1 giờ, nhưng không bảo đảm |
- 
-Thời gian bảo vệ **không phải SLA chạy suốt toàn bộ job**. Với job 8 giờ, ngay cả khi đã chọn 1 Hour vẫn phải có checkpoint. Với job chỉ mất 3–5 phút, lựa chọn None có thể hợp lý nếu công việc chạy lại được và thời gian chờ được phép.
+| **1 Hour** | Provides a **1-hour protection window at creation**, free from Spot reclamation during this window | After 1 hour, the instance **can keep running**; it does not auto-release at minute 60 |
+| **None** | No protection window; can be reclaimed whenever price/inventory changes | Usually cheaper than 1 Hour, with no runtime guarantee |
 
-### 2.3. Cách tính phí Spot
+The protection window **is not an SLA for the entire job**. For an 8-hour job, checkpoints are still mandatory even with 1 Hour selected. For 3–5 minute jobs, None may be ideal if jobs can retry and wait tolerance permits.
 
-Phần compute Spot được tính theo **giây**, giá thị trường của từng khoảng thời gian và lập hóa đơn theo chu kỳ. Phí Spot instance type không bao gồm mặc định các khoản khác như disk, snapshot, image/license hoặc public bandwidth.
+### 2.3. How Spot billing works
+
+Spot compute is metered **by the second** at each interval's market price and billed per cycle. Spot instance type fees exclude extras such as disks, snapshots, image/license fees, or public bandwidth by default.
 
 \[
 C_{\text{compute}}
 = \sum_{i=1}^{n} \text{marketPrice}_i \times \frac{\text{seconds}_i}{3600}
 \]
 
-Đó là **công thức mô hình hóa** khi giá được biểu diễn trên một giờ. Tổng chi phí hệ thống còn gồm OSS storage/requests, NAT/EIP, snapshots, logs, database, queue, retry và các worker On-Demand bổ sung. Tiết kiệm compute không có nghĩa tự động tiết kiệm tổng hóa đơn.
+This is a **modeling formula** when rates are expressed per hour. Total system cost also covers OSS storage/requests, NAT/EIP, snapshots, logs, databases, queues, retries, and supplemental On-Demand workers. Lower compute rates do not automatically guarantee a lower total bill.
 
-## 3. Vòng đời Spot và hành vi thu hồi
+## 3. Spot lifecycle and reclamation behavior
 
 ~~~mermaid
 stateDiagram-v2
-  [*] --> Requested: Đặt mua Spot
-  Requested --> Running: Có giá và inventory phù hợp
-  Requested --> Failed: Không đủ điều kiện tạo
+  [*] --> Requested: Purchase Spot
+  Requested --> Running: Eligible price and inventory
+  Requested --> Failed: Creation requirements unmet
   Failed --> [*]
-  Running --> Protected: Chọn 1 Hour
-  Running --> Eligible: Chọn None
-  Protected --> Eligible: Hết giai đoạn bảo vệ
-  Eligible --> Eligible: Giá/inventory vẫn phù hợp
-  Eligible --> PendingReclaim: Giá vượt bid hoặc thiếu inventory
-  PendingReclaim --> Released: Mode Release
-  PendingReclaim --> EconomicalStopped: Mode Stop in Economical Mode
-  EconomicalStopped --> Running: Start thành công nếu còn giá/capacity
-  EconomicalStopped --> Migrate: Không thể Start, phục hồi nơi khác
+  Running --> Protected: Selected 1 Hour
+  Running --> Eligible: Selected None
+  Protected --> Eligible: Protection period expires
+  Eligible --> Eligible: Price/inventory still valid
+  Eligible --> PendingReclaim: Price exceeds bid or stock shortage
+  PendingReclaim --> Released: Release Mode
+  PendingReclaim --> EconomicalStopped: Stop in Economical Mode
+  EconomicalStopped --> Running: Restart succeeds if price/capacity available
+  EconomicalStopped --> Migrate: Cannot Start, recover elsewhere
   Released --> [*]
 ~~~
 
-### 3.1. Cảnh báo trước khoảng 5 phút
+### 3.1. Approximately 5-minute advance warning
 
-Alibaba Cloud công bố **system event** `Instance:PreemptibleInstanceInterruption` khi Spot chuẩn bị bị thu hồi, khoảng **5 phút** trước hành động reclaim. Một Spot đang pending release có thể được nhận diện qua:
+Alibaba Cloud publishes the **system event** `Instance:PreemptibleInstanceInterruption` when a Spot instance is scheduled for reclamation, roughly **5 minutes** before reclaim action. A Spot instance pending release can be detected via:
 
-- `OperationLocks.LockReason = Recycling` của API `DescribeInstances`.
-- Metadata `instance/spot/termination-time` khi đọc từ bên trong ECS.
-- Sự kiện CloudMonitor `Instance:PreemptibleInstanceInterruption`.
+- `OperationLocks.LockReason = Recycling` from the `DescribeInstances` API.
+- Metadata path `instance/spot/termination-time` queried from inside the ECS.
+- CloudMonitor event `Instance:PreemptibleInstanceInterruption`.
 
-**Không coi 5 phút là 300 giây chắc chắn còn lại sau khi ứng dụng nhìn thấy cảnh báo.** Kênh sự kiện có độ trễ, polling có thể lỗi, và checkpoint có thể chậm. Thiết kế phải hoạt động an toàn khi **không nhận được cảnh báo nào** mà instance đột nhiên biến mất.
+**Never assume 5 minutes guarantees 300 full seconds remaining once your app sees the notice.** Event channels have latency, polling can fail, and checkpointing can run slow. Designs must stay safe even if **no warning arrives at all** and the instance vanishes abruptly.
 
-### 3.2. Release và Stop in Economical Mode
+### 3.2. Release vs. Stop in Economical Mode
 
-| Thành phần | **Release** | **Stop in Economical Mode** |
+| Component | **Release** | **Stop in Economical Mode** |
 | --- | --- | --- |
-| Compute vCPU/RAM/GPU | Bị thu hồi | Bị thu hồi |
-| Instance | Bị xóa theo vòng đời reclaim | Chuyển thành Stopped (Economical Mode) |
-| System disk/data disk | Có thể bị giải phóng cùng instance; có thể giữ nếu cấu hình không **Release With Instance** theo hỗ trợ | Được giữ, tiếp tục có thể phát sinh phí |
-| Static public IP/bandwidth gắn ECS | Bị thu hồi | Bị thu hồi; IP có thể thay đổi sau khi restart |
-| EIP, snapshot độc lập | Có vòng đời và phí riêng, cần kiểm tra liên kết | Có thể giữ và tiếp tục tính phí |
-| Khả năng restart máy cũ | Không, phải tạo ECS mới | Có thể thử Start nhưng **không bảo đảm** vì giá/inventory |
-| Phù hợp | Stateless worker, state nằm ngoài ECS | Cần giữ disk/khả năng restart, chấp nhận chi phí |
- 
-**Chế độ gián đoạn được chọn lúc tạo và không thay đổi sau đó** theo tài liệu ECS hiện hành. Không thể đợi tới lúc có notice mới tùy ý đổi `Release` sang `Stop`.
+| Compute vCPU/RAM/GPU | Reclaimed | Reclaimed |
+| Instance | Deleted on reclaim lifecycle | Transitions to Stopped (Economical Mode) |
+| System disk/data disk | May be released with instance; can be retained if **Release With Instance** is disabled where supported | Retained, may continue incurring storage charges |
+| Static public IP/bandwidth attached to ECS | Reclaimed | Reclaimed; IP may change after restart |
+| Standalone EIPs, snapshots | Independent lifecycles and charges; verify associations | May be retained and continue billing |
+| Ability to restart old machine | No, must launch a new ECS | Can attempt Start, **not guaranteed** due to price/inventory |
+| Best suited for | Stateless workers with externalized state | Needing disk retention/restart attempts while accepting ongoing fees |
 
-### 3.3. Giữ lại dữ liệu qua disk, snapshot và custom image
+**The interruption mode is chosen at creation and cannot be changed afterward** per current ECS documentation. You cannot wait for a notice and then switch `Release` to `Stop`.
 
-Tài liệu ECS hướng dẫn ba cách bảo vệ:
+### 3.3. Retaining data via disks, snapshots, and custom images
 
-1. **Không lưu trạng thái quan trọng duy nhất trên Spot.** Dùng OSS, cơ sở dữ liệu và hàng đợi bền vững cho công việc cần phục hồi.
-2. **Giữ disk:** chỉnh tùy chọn **Release With Instance** hoặc `DeleteWithInstance=false` ở disk phù hợp. Sau reclaim, disk được giữ nhưng vẫn có phí; retained system disk chỉ có thể attach như **data disk** trên ECS khác theo quy trình hỗ trợ.
-3. **Snapshot/custom image:** tạo snapshot và custom image trước khi cần restore. Image có phạm vi Region; sao chép Region khi được hỗ trợ. Snapshot không tự chứng minh dữ liệu database đã nhất quán ở cấp transaction.
+ECS documentation highlights three protection approaches:
 
-Trong chế độ Stop, disk vẫn có nhưng ECS có thể không restart vì thiếu inventory. **Kế hoạch dự phòng cần cho phép chạy việc trên instance khác**, không chỉ có nút Start.
+1. **Never keep unique critical state solely on Spot.** Store recoverable work in OSS, databases, and durable queues.
+2. **Retain disks:** adjust **Release With Instance** or `DeleteWithInstance=false` on eligible disks. Post-reclaim, retained disks stay billed; a retained system disk can only be attached as a **data disk** on another ECS per supported procedures.
+3. **Snapshots/custom images:** create snapshots and custom images before restoration is needed. Images are Region-scoped; replicate cross-Region where supported. Snapshots alone do not guarantee transaction-level database consistency.
 
-## 4. Chọn công việc phù hợp với Spot
+In Stop mode, disks survive, yet the ECS may fail to restart if inventory is gone. **Fallback plans must support running work on a different instance**, not just clicking Start.
 
-| Workload | Đề xuất | Giải thích và điều kiện |
+## 4. Choosing Spot-friendly workloads
+
+| Workload | Recommendation | Explanation and conditions |
 | --- | --- | --- |
-| Resize ảnh, transcode video, render | **Rất phù hợp** | Job tách nhỏ, input/output OSS, xử lý lặp an toàn |
-| ETL, analytics, crawler được phép | **Phù hợp** | Checkpoint theo partition/batch; retry có giới hạn |
-| CI/CD builds, kiểm thử | **Phù hợp** | Build tự tái tạo được, artifact được phát hành ra storage bền vững |
-| ML fine-tuning/training | **Có điều kiện** | Lưu optimizer/model/checkpoint, resume đúng step, dự toán retry |
-| Web/API stateless | **Có điều kiện** | Baseline On-Demand, ALB, nhiều Zone, session store dùng chung |
-| WebSocket dài hạn | **Rủi ro** | Reconnect, resume và graceful draining |
-| RDS tự quản lý hoặc database primary | **Không khuyến nghị** | Rủi ro mất compute/disk, cần HA/backup mạnh hơn |
-| Queue, metadata coordinator duy nhất | **Không khuyến nghị** | Nếu mất sẽ ảnh hưởng mọi worker |
-| Data/security key chỉ lưu ở local disk | **Không phù hợp** | Có thể mất vĩnh viễn khi instance bị release |
-| Job có hạn chót cố định, không chấp nhận gián đoạn | **Chỉ khi có fallback** | Phải bảo đảm năng lực khác hoàn thành trong hạn |
+| Image resizing, video transcoding, rendering | **Highly suitable** | Splittable jobs, OSS input/output, safe retries |
+| Authorized ETL, analytics, crawlers | **Suitable** | Checkpoint by partition/batch; bounded retries |
+| CI/CD builds, test suites | **Suitable** | Reproducible builds, artifacts published to durable storage |
+| ML fine-tuning/training | **Conditional** | Save model/optimizer checkpoints, resume by step, budget retries |
+| Stateless web/API | **Conditional** | On-Demand baseline, ALB, multi-Zone, shared session store |
+| Long-lived WebSockets | **Risky** | Needs reconnect, resume, and graceful draining |
+| Self-managed RDS or primary DB | **Not recommended** | Compute/disk loss risk; needs stronger HA/backup guarantees |
+| Single queue or metadata coordinator | **Not recommended** | Loss disrupts all workers |
+| Data/security keys stored only on local disk | **Unsuitable** | Permanently lost if instance is released |
+| Fixed-deadline jobs intolerant of interruption | **Only with fallback** | Must ensure alternative capacity completes on time |
 
-### 4.1. Checklist “Spot-ready”
+### 4.1. "Spot-ready" checklist
 
-Một ứng dụng nên đáp ứng:
+An application should be:
 
-- **Restartable:** có thể khởi động lại từ input/checkpoint mà không phụ thuộc RAM của máy đã mất.
-- **Idempotent:** xử lý lại cùng job không tạo duplicate payment, email, webhook hoặc output sai.
-- **Small units:** chia job thành phần vừa phải; có thể commit từng đoạn.
-- **External state:** OSS/RDS/SMQ hoặc dịch vụ bền vững là nguồn sự thật, không phải `/tmp`.
-- **Horizontal scale:** có thể thêm/bớt worker không cần chuyển trạng thái thủ công.
-- **Graceful termination:** khi có notice, ngừng nhận việc mới và kết thúc/checkpoint việc đang chạy.
-- **Observability:** đo backlog, retry, release count, checkpoint age, cost per completed job.
-- **Fallback:** nếu Spot thiếu inventory, có On-Demand hoặc chính sách chờ theo SLO.
+- **Restartable:** able to restart from inputs/checkpoints without relying on the lost VM's RAM.
+- **Idempotent:** re-running the same job never causes duplicate payments, emails, webhooks, or corrupt outputs.
+- **Small units:** work divided into moderate chunks that commit incrementally.
+- **External state:** OSS/RDS/SMQ or durable services act as source of truth, never `/tmp`.
+- **Horizontally scalable:** workers can be added/removed without manual state migration.
+- **Graceful termination:** on notice, stops claiming new work and finishes/checkpoints active work.
+- **Observable:** tracks backlog, retries, release counts, checkpoint age, and cost per completed job.
+- **Fallback-capable:** switches to On-Demand or wait policies per SLO if Spot runs out.
 
-### 4.2. Những gì có thể và không thể để trên local disk
+### 4.2. What can and cannot stay on local disk
 
-| Dữ liệu | Local disk Spot có phù hợp? | Cách bảo đảm khôi phục |
+| Data | Suitable for Spot local disk? | How to guarantee recovery |
 | --- | --- | --- |
-| Cache/rebuildable temp files | Có | Có thể bị mất |
-| Một đoạn video đang transcode | Có trong lúc chạy | Commit segment lên OSS khi hoàn thành |
-| Original file khách hàng | Không | Lưu vào OSS trước khi tạo job |
-| Job state, lease, progress | Không làm nguồn sự thật duy nhất | Lưu DB/queue |
-| Output đã hoàn tất | Không chỉ local | OSS + manifest/version + commit |
-| Secrets, AccessKey | Không lưu cố định | RAM role/STS/secret manager |
-| Model weights/optimizer state | Chỉ bản tạm | Checkpoint định kỳ lên storage bền vững |
+| Rebuildable caches/temp files | Yes | Safe to lose |
+| Active transcoding video segment | Yes while running | Commit completed segments to OSS |
+| Customer original files | No | Store in OSS before enqueuing job |
+| Job state, leases, progress | Not as sole source of truth | Store in DB/queue |
+| Final completed outputs | Not locally only | OSS + manifest/version + commit |
+| Secrets, AccessKeys | Never store permanently | RAM role/STS/secret manager |
+| Model weights/optimizer state | Temporary copy only | Periodically checkpoint to durable storage |
 
-## 5. Kiến trúc tham chiếu: Spot worker thay thế được
+## 5. Reference architecture: replaceable Spot workers
 
 ~~~mermaid
 flowchart TB
-  CLIENT["Người dùng"] --> API["API/ALB — On-Demand baseline"]
+  CLIENT["Users"] --> API["API/ALB — On-Demand baseline"]
   API --> JOBDB["RDS: Job state, lease, attempt"]
   API --> QUEUE["SMQ: Pending jobs"]
   QUEUE --> SG["Spot worker group — ECS/ACK"]
   SG --> OSS["OSS: input + checkpoint + artifacts"]
   SG --> JOBDB
-  ESS["Auto Scaling: nhiều types + Zones"] --> SG
+  ESS["Auto Scaling: multiple types + Zones"] --> SG
   ESS --> OD["On-Demand fallback worker"]
   QUEUE --> OD
   OD --> OSS
@@ -183,68 +183,68 @@ flowchart TB
   MON -.-> NOTICE
 ~~~
 
-Các thành phần hoạt động độc lập:
+Independent component roles:
 
-- **API** nhận yêu cầu và trả `jobId`; không chờ một worker Spot nhất định hoàn thành.
-- **Hàng đợi** giữ công việc bền vững, có cơ chế lease/visibility timeout để job chưa ACK được giao lại.
-- **Spot worker** đọc input từ OSS, xử lý theo bước, lưu checkpoint định kỳ và ghi trạng thái metadata.
-- **Auto Scaling (ESS)** duy trì số lượng/khả năng compute mong muốn từ nhiều instance type/Zone và fallback theo policy.
-- **On-Demand baseline** xử lý phần công việc quan trọng khi Spot thiếu inventory.
-- **CloudMonitor/IMDS** thông báo sắp mất ECS; không thay thế cơ chế phát hiện job bị timeout khi worker chết đột ngột.
+- **API** accepts requests and returns `jobId` without blocking on a specific Spot worker.
+- **Queue** durably holds jobs with lease/visibility timeouts so un-ACKed jobs are reassigned.
+- **Spot worker** reads inputs from OSS, processes step-by-step, writes periodic checkpoints, and updates metadata.
+- **Auto Scaling (ESS)** maintains target compute counts across multiple instance types/Zones with policy fallback.
+- **On-Demand baseline** handles critical capacity when Spot inventory runs dry.
+- **CloudMonitor/IMDS** warns of impending ECS loss; it does not replace lease-timeout detection when a worker dies silently.
 
-### 5.1. Trạng thái vòng đời job
+### 5.1. Job lifecycle states
 
 ~~~mermaid
 stateDiagram-v2
-  [*] --> Pending: Job tạo
-  Pending --> Leased: Worker nhận lease
-  Leased --> Running: Bắt đầu xử lý
-  Running --> Checkpointed: Lưu checkpoint durable
-  Checkpointed --> Running: Tiếp tục
-  Running --> Committing: Upload artifact hoàn chỉnh
-  Committing --> Completed: Commit trạng thái idempotent
+  [*] --> Pending: Job created
+  Pending --> Leased: Worker acquires lease
+  Leased --> Running: Processing begins
+  Running --> Checkpointed: Save durable checkpoint
+  Checkpointed --> Running: Continue
+  Running --> Committing: Upload complete artifact
+  Committing --> Completed: Idempotent status commit
   Completed --> [*]
-  Running --> Retryable: Worker mất hoặc interrupted
-  Checkpointed --> Retryable: Worker mất
+  Running --> Retryable: Worker lost or interrupted
+  Checkpointed --> Retryable: Worker lost
   Retryable --> Pending: Lease timeout / requeue
-  Running --> Failed: Vượt số retry
-  Failed --> DLQ: Cần điều tra
+  Running --> Failed: Exceeded retry budget
+  Failed --> DLQ: Needs investigation
 ~~~
 
-Không suy diễn rằng “upload OSS + commit DB + ACK queue” là **một transaction nguyên tử**. Nếu instance chết giữa ba bước, job có thể được phát lại. Hệ thống nên dùng **at-least-once processing + idempotency key/conditional commit**, chứ không mặc định tuyên bố exactly-once.
+Never treat "OSS upload + DB commit + queue ACK" as **one atomic transaction**. If an instance dies mid-sequence, the job may be redelivered. Use **at-least-once processing + idempotency keys/conditional commits**, rather than claiming exactly-once by default.
 
-## 6. Phát hiện thông báo sắp thu hồi
+## 6. Detecting impending reclamation notices
 
-### 6.1. Ba nguồn dữ liệu chính
+### 6.1. Three primary data sources
 
-| Nguồn | Dữ liệu cần kiểm tra | Phạm vi | Hạn chế |
+| Source | Data to inspect | Scope | Limitations |
 | --- | --- | --- | --- |
-| **Instance Metadata (IMDS)** | `instance/spot/termination-time` | Trong chính Spot ECS | 404 thường nghĩa chưa có lịch; timeout/401/403 là lỗi riêng |
-| **ECS DescribeInstances** | `OperationLocks.LockReason = Recycling` | Controller/SDK bên ngoài | Cần RAM permission và tránh polling vượt API quota |
-| **CloudMonitor System Event** | `Instance:PreemptibleInstanceInterruption` | Giám sát tập trung/alert/consumer | Phải cấu hình rule, kênh nhận và dedupe |
-| **SMQ (MNS cũ)** | Thông báo ngắt từ nguồn sự kiện phù hợp | Hàng đợi thông báo cho handler | Message có thể được giao lại; handler phải idempotent |
+| **Instance Metadata (IMDS)** | `instance/spot/termination-time` | Inside the Spot ECS itself | 404 usually means no scheduled notice yet; timeout/401/403 are separate errors |
+| **ECS DescribeInstances** | `OperationLocks.LockReason = Recycling` | External controller/SDK | Needs RAM permissions and rate control to avoid API quota limits |
+| **CloudMonitor System Event** | `Instance:PreemptibleInstanceInterruption` | Centralized monitoring/alerts/consumers | Requires configured rules, delivery channels, and deduplication |
+| **SMQ (formerly MNS)** | Interruption notices from event sources | Notification queue for handlers | Messages may redeliver; handlers must be idempotent |
 
-### 6.2. Ví dụ kiểm tra termination-time qua IMDSv2 trên Linux
+### 6.2. Checking termination-time via IMDSv2 on Linux
 
-Alibaba Cloud Instance Metadata Service có địa chỉ nội bộ `100.100.100.200`. Với cơ chế token IMDSv2, script dưới đây yêu cầu token ngắn hạn và kiểm tra thời điểm thu hồi. **Chỉ chạy trên ECS được ủy quyền**, không chạy từ máy cá nhân ngoài VPC.
+Alibaba Cloud Instance Metadata Service listens on internal address `100.100.100.200`. With IMDSv2 token enforcement, this script fetches a short-lived token and checks reclamation time. **Run only inside authorized ECS instances**, never from personal hosts outside the VPC.
 
 ~~~bash
 #!/usr/bin/env bash
-# spot-notice-check.sh — chỉ kiểm tra, KHÔNG stop/release ECS.
+# spot-notice-check.sh — check only, DO NOT stop/release ECS.
 set -euo pipefail
 META="http://100.100.100.200"
 TMP="$(mktemp)"
 trap 'rm -f "$TMP"' EXIT
 
-# Token chỉ có thời hạn ví dụ 60 giây.
+# Token TTL example: 60 seconds.
 if ! TOKEN="$(curl -fsS --connect-timeout 1 --max-time 3 \
   -X PUT "$META/latest/api/token" \
   -H 'X-aliyun-ecs-metadata-token-ttl-seconds: 60')"; then
-  echo "ERROR: Khong lay duoc IMDS token." >&2
+  echo "ERROR: Failed to obtain IMDS token." >&2
   exit 2
 fi
 
-# Không dùng curl -f vì HTTP 404 là trạng thái cần phân biệt.
+# Omit curl -f because HTTP 404 is an expected state to distinguish.
 if ! CODE="$(curl -sS --connect-timeout 1 --max-time 3 \
   -o "$TMP" -w '%{http_code}' \
   -H "X-aliyun-ecs-metadata-token: $TOKEN" \
@@ -269,60 +269,60 @@ case "$CODE" in
 esac
 ~~~
 
-Cách đọc kết quả:
+Interpreting results:
 
-- **HTTP 200:** có **timestamp UTC** như `2015-01-05T18:02:00Z`, biểu thị thời điểm dự kiến thu hồi. Bắt đầu graceful handler **ngay**, không ngủ đợi timestamp.
-- **HTTP 404:** tại thời điểm kiểm tra chưa có thông tin chờ reclaim; **không bảo đảm** sẽ an toàn trong nhiều giờ tới.
-- **Timeout, 401, 403, 5xx:** có lỗi truy vấn token/IMDS/network, không được coi như “không có notice”. Đưa vào giám sát và retry có backoff.
-- **Exit code 10:** chỉ là **quy ước của script minh họa** để caller nhận diện pending; nếu gọi từ automation có `set -e` phải xử lý code này rõ ràng.
+- **HTTP 200:** returns a **UTC timestamp** like `2015-01-05T18:02:00Z` indicating projected reclamation time. Start the graceful handler **immediately**; do not sleep until the timestamp.
+- **HTTP 404:** no reclaim notice scheduled at check time; **not a guarantee** of safety for hours ahead.
+- **Timeout, 401, 403, 5xx:** token/IMDS/network query error—never treat as "no notice." Monitor and retry with backoff.
+- **Exit code 10:** merely an **illustrative script convention** signaling pending reclamation; callers running under `set -e` must handle code 10 explicitly.
 
-Một watcher thực tế có thể polling 5–10 giây/lần nếu cần độ nhạy cao, nhưng phải kiểm soát overhead và lỗi. Nên có thêm alert **CloudMonitor** từ bên ngoài để tránh phụ thuộc vào một tiến trình watcher vốn có thể chết cùng instance.
+A production watcher can poll every 5–10 seconds for responsiveness while controlling overhead and errors. Pair with external **CloudMonitor** alerts so you do not rely solely on a local watcher that could crash alongside the instance.
 
-### 6.3. Event ở control plane
+### 6.3. Control-plane events
 
-Trong **CloudMonitor**, tạo event-triggered alert cho sự kiện `Instance:PreemptibleInstanceInterruption`, rồi:
+In **CloudMonitor**, create an event-triggered alert rule for `Instance:PreemptibleInstanceInterruption`, then:
 
-1. Giới hạn Region/resource group hoặc thẻ môi trường để không trộn lab và production.
-2. Gửi tới kênh người vận hành hoặc consumer như **SMQ** theo khả năng cấu hình dịch vụ.
-3. Ghi `InstanceId`, `RegionId`, thời điểm nguồn, thời điểm đến và deadline, sau đó gọi handler **một lần về mặt logic**.
-4. Controller có thể xác nhận qua `DescribeInstances` xem `OperationLocks` có `LockReason=Recycling` hay không.
-5. Nếu event không tới, job vẫn phải được **retry khi lease hết hạn**; không dùng notice làm điều kiện duy nhất để cứu dữ liệu.
+1. Scope by Region/resource group or environment tags so lab and production never mix.
+2. Route to operator channels or consumers such as **SMQ** per service capabilities.
+3. Log `InstanceId`, `RegionId`, source timestamp, arrival timestamp, and deadline, then invoke the handler **logically once**.
+4. The controller may double-check via `DescribeInstances` for `OperationLocks` containing `LockReason=Recycling`.
+5. If an event never arrives, jobs must still **retry on lease expiration**; never treat notices as the sole mechanism saving data.
 
-Không gọi API `ReleaseInstance` như một cách “xử lý notice”. Mục tiêu của hệ thống là **lưu trạng thái và chuyển công việc**, không tự hủy ECS khi chưa hoàn thành checkpoint.
+Never call `ReleaseInstance` as a way to "handle a notice." The goal is **saving state and handing off work**, not prematurely killing an ECS before checkpoints finish.
 
-## 7. Runbook graceful termination khi có khoảng 5 phút
+## 7. Graceful termination runbook with ~5 minutes
 
-### 7.1. Thứ tự hành động
+### 7.1. Order of operations
 
-1. **Đánh dấu Draining** trong bộ điều phối; ngừng nhận job mới, readiness fail nếu là backend web.
-2. Ghi nhận `jobId`, `instanceId`, `terminationTime` vào log tập trung (không ghi secret).
-3. Nếu job gần xong và deadline thực tế cho phép, hoàn tất; nếu dài, tạo checkpoint/commit những segment đã hoàn thành.
-4. Upload checkpoint/outputs vào OSS hoặc backend bền vững, **xác minh upload thành công**.
-5. Chỉ **ACK queue khi job đã hoàn thành và commit durable**. Job dở được đưa lại vào hàng đợi khi lease hết hạn hoặc trả lại đúng cách.
-6. Flush metrics, đóng file và kết nối, thoát sạch theo deadline còn lại.
-7. Bộ điều phối/ESS khởi tạo worker mới; worker mới resume từ checkpoint hợp lệ.
+1. **Mark Draining** in coordinator; stop claiming new jobs; fail readiness if serving web traffic.
+2. Log `jobId`, `instanceId`, and `terminationTime` centrally (no secrets).
+3. If the current job is nearly done and remaining deadline permits, finish it; if long, checkpoint/commit completed segments.
+4. Upload checkpoints/outputs to OSS or durable storage and **verify upload success**.
+5. **ACK the queue only when the job finishes and commits durably**. Unfinished jobs return to the queue via lease expiration or clean release.
+6. Flush metrics, close files and connections, and exit cleanly within the remaining deadline.
+7. Coordinator/ESS launches a replacement worker; the new worker resumes from the valid checkpoint.
 
-Không dựa vào việc sẽ nhận đủ 300 giây: notice đến trễ, mạng nghẽn hoặc IO bị treo có thể làm mất phần lớn thời gian hữu ích.
+Never count on getting a full 300 seconds: delayed notices, network congestion, or stalled I/O can consume most of the window.
 
-| Mốc tham khảo sau khi nhận notice | Công việc ưu tiên | Điều cần xác minh |
+| Reference window after notice | Priority work | What to verify |
 | --- | --- | --- |
-| 0–15 giây | Ngừng nhận việc, đánh dấu Draining | Không có job mới được nhận |
-| 15–150 giây | Hoàn thành đoạn ngắn hoặc checkpoint | Checkpoint hợp lệ theo schema và version |
-| 150–240 giây | Upload + commit tiến độ + giải quyết lease | Worker khác có thể resume |
-| 240–300 giây | Cleanup, telemetry và buffer | Không phụ thuộc vào vài giây cuối |
+| 0–15 seconds | Stop intake, mark Draining | Zero new jobs claimed |
+| 15–150 seconds | Finish short unit or checkpoint | Checkpoint valid per schema and version |
+| 150–240 seconds | Upload + commit progress + release lease | Another worker can resume |
+| 240–300 seconds | Cleanup, telemetry, and buffer | Never depend on the final few seconds |
 
-Đây là **ngân sách kỹ thuật do nhóm tự đặt**, không phải cam kết của Alibaba Cloud rằng ứng dụng luôn còn đúng 300 giây.
+This is an **engineering budget set by the team**, not an Alibaba Cloud SLA guaranteeing exactly 300 seconds.
 
-### 7.2. Mã giả worker có xử lý notice và retry
+### 7.2. Worker pseudocode handling notices and retries
 
 ~~~python
-# PSEUDOCODE: mô tả luồng, không phải chương trình chạy độc lập.
+# PSEUDOCODE: illustrates flow, not a standalone runnable program.
 class SpotWorker:
     draining = False
 
     def on_interruption_notice(self, termination_time):
         if self.draining:
-            return  # thông báo lặp, không chạy handler hai lần
+            return  # duplicate notice, do not run handler twice
         self.draining = True
         self.stop_claiming_jobs()
         self.mark_not_ready()
@@ -332,7 +332,7 @@ class SpotWorker:
             checkpoint = self.snapshot_progress(job)
             uri = self.upload_checkpoint_to_oss(checkpoint)
             self.record_checkpoint(job.id, uri)
-            self.release_or_expire_lease(job.id)  # không ACK job chưa hoàn thành
+            self.release_or_expire_lease(job.id)  # do not ACK unfinished job
 
         self.flush_logs()
         self.close_resources()
@@ -345,32 +345,32 @@ class SpotWorker:
         result = self.process_from_checkpoint(job)
         uri = self.upload_result_to_oss(result)
         self.commit_result_once(job.id, uri)
-        self.ack(job)  # chỉ ACK sau khi commit dữ liệu bền vững
+        self.ack(job)  # ACK only after durable data commit
 ~~~
 
-Trong code production phải xử lý riêng **upload lỗi, commit DB thất bại, lease hết hạn, tín hiệu SIGTERM, timeout và duplicate events**. Nếu upload thành công nhưng database chưa commit, worker sau cần đối soát artifact theo job/version. Một hàm có tên `commit_result_once` chỉ thực sự an toàn nếu backend cung cấp **atomic conditional update** hoặc phương án chống trùng tương đương.
+Production code must explicitly handle **upload failures, DB commit failures, lease expirations, SIGTERM signals, timeouts, and duplicate events**. If upload succeeds but DB commit fails, the next worker must reconcile artifacts by job/version. A function named `commit_result_once` is safe only if the backend provides **atomic conditional updates** or equivalent duplicate protection.
 
-### 7.3. Lưu ý với HTTP, WebSocket, ACK và GPU
+### 7.3. Notes for HTTP, WebSockets, ACK, and GPU
 
-- **HTTP stateless:** rút backend khỏi ALB/NLB hoặc thay readiness, chờ request đang chạy theo draining timeout và giới hạn thời gian stop ứng dụng.
-- **WebSocket/streaming:** client cần reconnect/resume từ offset vì Spot có thể mất trước khi phiên kết thúc; draining không làm WebSocket sống mãi.
-- **ACK/Kubernetes:** kết hợp node draining, `preStop`, `terminationGracePeriodSeconds`, readiness probe và controller. **PodDisruptionBudget không ngăn một Spot node mất bắt buộc**, nên ứng dụng vẫn phải chịu lỗi.
-- **GPU training:** checkpoint model weights, optimizer state, scheduler và vị trí dữ liệu, để resume trên instance khác khi tương thích.
+- **Stateless HTTP:** pull backend from ALB/NLB or flip readiness, wait for active requests per draining timeout, and bound app stop duration.
+- **WebSockets/streaming:** clients must reconnect/resume from an offset since Spot can vanish mid-session; draining cannot keep WebSockets alive forever.
+- **ACK/Kubernetes:** combine node draining, `preStop`, `terminationGracePeriodSeconds`, readiness probes, and controllers. **PodDisruptionBudget does not prevent forced Spot node loss**, so apps must remain fault-tolerant.
+- **GPU training:** checkpoint model weights, optimizer state, scheduler state, and data cursor so compatible instances can resume.
 
-## 8. Thiết kế checkpoint và queue bền vững
+## 8. Designing durable checkpoints and queues
 
-### 8.1. Một checkpoint cần chứa gì?
+### 8.1. What should a checkpoint contain?
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| Job ID | `job-2026-0042` | Định danh công việc và khóa idempotency |
-| Attempt/generation | `7` | Ngăn worker cũ ghi đè worker mới |
-| Input version | OSS key + version/hash | Bảo đảm không resume trên input đã thay |
-| Progress | Segment `128/300` | Tiếp tục sau phần hoàn tất |
-| Checkpoint URI | `checkpoints/job-.../step-128.json` | Đọc dữ liệu bền vững |
-| Worker/lease | ID, lease expiration | Hạn chế double-processing |
-| Schema version | `2` | Kiểm tra tương thích khi nâng code |
-| Artifact manifest | Danh sách segment và checksum | Không phải chạy lại phần đã commit |
+| Job ID | `job-2026-0042` | Job identifier and idempotency key |
+| Attempt/generation | `7` | Prevents stale workers from overwriting newer ones |
+| Input version | OSS key + version/hash | Prevents resuming against modified inputs |
+| Progress | Segment `128/300` | Resumes right after completed work |
+| Checkpoint URI | `checkpoints/job-.../step-128.json` | Reads durable state |
+| Worker/lease | ID, lease expiration | Reduces double-processing |
+| Schema version | `2` | Checks compatibility across code upgrades |
+| Artifact manifest | Segment list and checksums | Avoids re-running committed segments |
 
 ~~~json
 {
@@ -391,140 +391,140 @@ Trong code production phải xử lý riêng **upload lỗi, commit DB thất b�
 }
 ~~~
 
-Các bucket/key ở đây là **dữ liệu ví dụ**, không phải tài nguyên đã tồn tại. Checkpoint không nên chứa AccessKey/password. Nếu checkpoint mô tả dữ liệu nhạy cảm, áp dụng RAM/KMS/encryption và retention phù hợp.
+Buckets and keys here are **sample data**, not live resources. Checkpoints must not contain AccessKeys/passwords. If checkpoints describe sensitive data, enforce RAM/KMS/encryption and retention policies.
 
-### 8.2. Tần suất checkpoint
+### 8.2. Checkpoint frequency
 
-Checkpoint quá thưa làm mất nhiều công sức khi instance bị thu hồi; checkpoint quá dày lại tốn IO, lưu trữ và băng thông.
+Too infrequent checkpoints lose substantial work on reclamation; too frequent checkpoints waste I/O, storage, and bandwidth.
 
-Giả sử mỗi checkpoint mất `t_c = 10 giây`, chu kỳ `T = 5 phút`. Nếu thời điểm gián đoạn phân bố tương đối đều trong chu kỳ, lượng công việc phải làm lại trung bình xấp xỉ **T/2 = 2,5 phút**. Đây là một **ước lượng lý thuyết**, không phải cam kết, vì lúc checkpoint đang ghi vẫn có thể bị gián đoạn.
+Suppose each checkpoint takes `t_c = 10 seconds` on an interval `T = 5 minutes`. If interruption timing distributes roughly uniformly across intervals, average lost work is around **T/2 = 2.5 minutes**. This is a **theoretical estimate**, not a guarantee, since interruptions can strike while writing a checkpoint.
 
-Với video, có thể commit **theo segment**. Với ML, checkpoint theo step/epoch và đánh giá khôi phục optimizer. Xác định tần suất bằng **RPO** và **RTO** của từng pipeline chứ không chỉ nhìn vào cửa sổ notice.
+For video, commit **per segment**. For ML, checkpoint by step/epoch and test optimizer recovery. Tune frequency to each pipeline's **RPO** and **RTO** rather than staring only at the 5-minute notice window.
 
-### 8.3. Queue, idempotency và race conditions
+### 8.3. Queues, idempotency, and race conditions
 
-Một tình huống dễ nhầm: worker đã tải toàn bộ output lên OSS nhưng bị thu hồi **ngay trước khi ACK queue**. Queue sẽ giao lại job; nếu worker mới upload một bản nữa hoặc gửi cùng một webhook, hệ thống phát sinh trùng lặp.
+Common pitfall: a worker finishes uploading output to OSS but is reclaimed **right before ACKing the queue**. The queue redelivers the job; if the next worker uploads another copy or fires the same webhook, duplicates occur.
 
-Cần:
+Required safeguards:
 
-1. **Idempotency key** ổn định trên job, lưu trạng thái với compare-and-set/version.
-2. **Object key theo job và attempt** hoặc content hash; manifest “completed” chỉ được phát hành sau kiểm tra toàn bộ artifact.
-3. ACK queue **sau** bước commit durable; nếu chưa ACK, chấp nhận queue phát lại và xử lý idempotent.
-4. Lease/visibility timeout có thể gia hạn cho job dài; theo dõi expired lease để phục hồi khi worker mất mà không có notice.
-5. **Fencing token/attempt generation** để worker cũ không ghi đè kết quả sau khi job đã được giao cho worker mới.
-6. **Dead-letter queue (DLQ)** khi vượt retry budget, tránh vòng lặp vô tận.
-7. **Outbox/dedupe** nếu phát webhook/email hoặc tác động bên ngoài; không giả định queue bảo đảm exactly-once.
+1. Stable **idempotency key** per job, storing state with compare-and-set/versioning.
+2. **Object keys scoped by job and attempt** or content hash; publish a "completed" manifest only after verifying all artifacts.
+3. ACK queue **after** durable commit; if un-ACKed, accept redelivery and handle idempotently.
+4. Renewable leases/visibility timeouts for long jobs; monitor expired leases for silent worker crashes without notices.
+5. **Fencing tokens/attempt generations** so stale workers cannot overwrite results once reassigned.
+6. **Dead-letter queue (DLQ)** once retry budgets exhaust to prevent infinite loops.
+7. **Outbox/dedupe** for webhooks/emails or external effects; never assume queues guarantee exactly-once.
 
-### 8.4. Nguồn lưu state nào phù hợp?
+### 8.4. Suitable state stores
 
-| Dữ liệu | Nơi lưu gợi ý | Điều cần tránh |
+| Data | Recommended store | What to avoid |
 | --- | --- | --- |
-| Original media, output và checkpoints | OSS với object keys và lifecycle rõ | Chỉ đặt ở local disk Spot |
-| Metadata job, lease, status | RDS/PolarDB/Tair theo nhu cầu durability | JSON chỉ nằm trên một ECS |
-| Hàng đợi và DLQ | SMQ hoặc MQ phù hợp | Hàng đợi tự chế trong RAM của Spot |
-| Shared files cần POSIX | NAS nếu phù hợp | Gắn ext4 read-write một cloud disk lên nhiều máy không có cluster filesystem |
-| Secret/credentials | RAM role/STS/KMS | AccessKey root trong image hoặc shell history |
-| Logs & audit | SLS, CloudMonitor, ActionTrail | Chỉ giữ log trên máy có thể bị release |
+| Original media, outputs, checkpoints | OSS with clear object keys and lifecycles | Storing solely on Spot local disk |
+| Job metadata, leases, status | RDS/PolarDB/Tair per durability needs | JSON sitting on one ECS |
+| Queues and DLQs | SMQ or appropriate MQ | DIY queues in Spot RAM |
+| Shared POSIX files | NAS where suitable | Mounting one read-write ext4 cloud disk onto multiple VMs without a cluster FS |
+| Secrets/credentials | RAM roles/STS/KMS | Root AccessKeys in images or shell history |
+| Logs & audit | SLS, CloudMonitor, ActionTrail | Keeping logs solely on releasable VMs |
 
-## 9. Auto Scaling hỗn hợp: Spot và Pay-as-you-go
+## 9. Mixed Auto Scaling: Spot and Pay-as-you-go
 
-### 9.1. Baseline ổn định và capacity linh hoạt
+### 9.1. Steady baseline and elastic capacity
 
-Alibaba Cloud **Auto Scaling (ESS)** có thể tạo, thay thế và thu hẹp các ECS trong một **scaling group** theo cấu hình và chính sách. Một chiến lược được áp dụng nhiều là **mixed capacity**:
+Alibaba Cloud **Auto Scaling (ESS)** creates, replaces, and shrinks ECS inside a **scaling group** per configuration and policy. A widely used strategy is **mixed capacity**:
 
-- **Pay-as-you-go baseline:** số lượng máy tối thiểu để hệ thống không hoàn toàn ngừng xử lý khi Spot thiếu.
-- **Spot surplus:** thêm các ECS Spot để tăng throughput và giảm chi phí trung bình.
-- **Multiple pools:** nhiều instance type có cấu hình đủ điều kiện và nhiều vSwitch/Zone để không phụ thuộc một nguồn cung duy nhất.
-- **Fallback:** có thể bổ sung máy Pay-as-you-go khi không mua được Spot hoặc Spot đang bị reclaim.
-- **Replacement:** khi capacity Spot phục hồi, hệ thống có thể thay phần On-Demand tạm thời bằng Spot theo policy và cách xử lý job đã thiết kế.
+- **Pay-as-you-go baseline:** minimum instance floor so processing never halts completely when Spot runs dry.
+- **Spot surplus:** additional Spot ECS to boost throughput and reduce average compute cost.
+- **Multiple pools:** diverse qualified instance types and multiple vSwitches/Zones to avoid single-source dependency.
+- **Fallback:** supplement with Pay-as-you-go when Spot cannot be bought or is being reclaimed.
+- **Replacement:** once Spot recovers, temporary On-Demand instances can swap back to Spot per policy and job-handling design.
 
 ~~~mermaid
 flowchart TD
-  W["Queue backlog tăng"] --> ESS["Auto Scaling scale-out"]
-  ESS --> BASE{"Đủ On-Demand baseline?"}
-  BASE -->|"Chưa"| ON["Khởi tạo Pay-as-you-go"]
-  BASE -->|"Rồi"| SPOT{"Spot pool đủ inventory?"}
-  SPOT -->|"Có"| SC["Khởi tạo Spot: nhiều types/Zone"]
-  SPOT -->|"Không, fallback được bật"| OD["Bổ sung Pay-as-you-go"]
-  SPOT -->|"Không, fallback tắt"| WAIT["Thiếu capacity: backlog chờ"]
-  SC --> HEALTH["Bootstrap + readiness + nhận jobs"]
+  W["Queue backlog rises"] --> ESS["Auto Scaling scale-out"]
+  ESS --> BASE{"On-Demand baseline met?"}
+  BASE -->|"No"| ON["Launch Pay-as-you-go"]
+  BASE -->|"Yes"| SPOT{"Spot pool has stock?"}
+  SPOT -->|"Yes"| SC["Launch Spot: multi-types/Zones"]
+  SPOT -->|"No, fallback enabled"| OD["Supplement Pay-as-you-go"]
+  SPOT -->|"No, fallback disabled"| WAIT["Under-capacity: backlog waits"]
+  SC --> HEALTH["Bootstrap + readiness + claim jobs"]
   OD --> HEALTH
   ON --> HEALTH
   HEALTH --> NOTE{"Spot notice?"}
-  NOTE -->|"Có"| DRAIN["Draining + checkpoint"]
+  NOTE -->|"Yes"| DRAIN["Draining + checkpoint"]
   DRAIN --> ESS
 ~~~
 
-**ESS duy trì capacity theo khả năng và cấu hình, không bảo đảm job đang chạy không bị mất tiến độ.** Máy thay thế vẫn cần pull image, khởi tạo dịch vụ, nhận quyền RAM, kết nối mạng và kiểm tra readiness.
+**ESS maintains capacity per inventory and configuration; it does not preserve active job progress.** Replacement VMs still must pull images, start services, assume RAM permissions, attach networking, and pass readiness.
 
-### 9.2. Các scaling policy cần hiểu
+### 9.2. Scaling policies to understand
 
-| Policy trong ESS | Vai trò | Lưu ý |
+| ESS policy | Role | Notes |
 | --- | --- | --- |
-| **Priority** | Ưu tiên vSwitch theo thứ tự khai báo, fallback Zone khi điều kiện hỗ trợ | Không tối ưu trực tiếp theo giá hay release rate |
-| **Distribution Balancing** | Dàn đều instance giữa các Zone | Giảm tập trung rủi ro một Zone nhưng không xóa nguy cơ bị thu hồi |
-| **Cost Optimization** | Ưu tiên instance type có giá vCPU thấp, có thể ưu tiên Spot | Phải kiểm tra tính cân bằng, thời gian khởi tạo và khả năng fallback |
-| **Custom Combination Policy** | Điều khiển baseline On-Demand, tỷ lệ Spot, instance type và Zone | Phù hợp ứng dụng có yêu cầu SLA và giới hạn chi phí rõ |
+| **Priority** | Prioritizes vSwitches in listed order, falling back across Zones if eligible | Does not optimize directly for price or release rate |
+| **Distribution Balancing** | Spreads instances across Zones | Reduces single-Zone blast radius, does not eliminate reclaim risk |
+| **Cost Optimization** | Prioritizes lowest-vCPU-price types, optionally favoring Spot | Check balance, startup times, and fallback rules |
+| **Custom Combination Policy** | Controls On-Demand baseline, Spot ratio, instance types, and Zones | Fits apps with clear SLAs and cost ceilings |
 
-Các tùy chọn cấu hình đáng chú ý theo tài liệu ESS:
+Notable ESS configuration fields per docs:
 
-| Tùy chọn | Chức năng | Nguy cơ nếu hiểu sai |
+| Option | Function | Risk if misunderstood |
 | --- | --- | --- |
-| `OnDemandBaseCapacity` | Số ECS Pay-as-you-go tối thiểu | Đặt 0 khiến toàn bộ capacity có thể biến mất |
-| `OnDemandPercentageAboveBaseCapacity` | Tỷ lệ On-Demand trong phần capacity trên baseline | Không phải tỷ lệ On-Demand của **toàn** group |
-| `SpotInstancePools` | Số instance types Spot giá thấp trong nhóm ứng viên | Dùng chỉ một type làm rủi ro thiếu inventory tăng |
-| `SpotInstanceRemedy` | Cho phép bổ sung/thay Spot sắp bị reclaim | Tạo mới vẫn phụ thuộc inventory và thời gian bootstrap |
-| `CompensateWithOnDemand` | Bù bằng Pay-as-you-go khi Spot thiếu | Chi phí có thể tăng, cần budget alert |
-| `CapacityOptions.SpotAutoReplaceOnDemand` | Xem xét thay On-Demand bù tạm bằng Spot khi phục hồi | Phải drain job trước khi thay worker |
+| `OnDemandBaseCapacity` | Minimum Pay-as-you-go ECS count | Setting 0 risks losing 100% of capacity |
+| `OnDemandPercentageAboveBaseCapacity` | On-Demand share of capacity above baseline | Not the On-Demand share of the **entire** group |
+| `SpotInstancePools` | Number of lowest-priced Spot type pools among candidates | Picking only one type raises stockout risk |
+| `SpotInstanceRemedy` | Permits launching replacements for Spot instances pending reclaim | New launches still depend on stock and bootstrap time |
+| `CompensateWithOnDemand` | Fills Spot shortages with Pay-as-you-go | Can raise bills; set budget alerts |
+| `CapacityOptions.SpotAutoReplaceOnDemand` | Considers replacing fallback On-Demand with Spot when recovered | Must drain jobs before swapping workers |
 
-Các tên trên là **tên trường cấu hình/API tham khảo**. Không sao chép nguyên bảng vào một API request vì định dạng và sự hỗ trợ khác nhau tùy phiên bản, loại scaling group và policy. Trong console, các nhãn tương ứng có thể là **Enable Supplemental Spot Instances**, **Use Pay-as-you-go Instances to Supplement Spot Capacity** và **Replace Pay-as-you-go Instance with Spot Instance**.
+These are **reference configuration/API field names**. Do not paste this table verbatim into an API request because formats and support vary by API version, group type, and policy. In the console, corresponding labels may appear as **Enable Supplemental Spot Instances**, **Use Pay-as-you-go Instances to Supplement Spot Capacity**, and **Replace Pay-as-you-go Instance with Spot Instance**.
 
-### 9.3. Spot Advisor và đa dạng hóa nguồn capacity
+### 9.3. Spot Advisor and capacity diversification
 
-**Spot Advisor** cho phép xem **real-time price, historical price, historical discount/release rate và đề xuất kết hợp instance types**. Quy trình chọn pool:
+**Spot Advisor** displays **real-time prices, historical prices, historical discounts/release rates, and recommended instance type combinations**. Pool selection workflow:
 
-1. Xác định yêu cầu tối thiểu: vCPU, RAM, CPU architecture, GPU, mạng, image và khả năng chạy ứng dụng.
-2. Lọc **nhiều ECS instance types** đáp ứng thực tế, không chỉ lựa chọn rẻ nhất.
-3. So sánh release rate, giá theo Zone; tránh một loại máy có tỷ lệ thu hồi cao và một Zone duy nhất.
-4. Chọn nhiều vSwitch, đồng thời tính network connectivity, latency đến OSS/RDS và yêu cầu data residency.
-5. Đặt fallback Pay-as-you-go và max instance count; đo tỷ lệ tạo máy thành công, không mặc định nhà cung cấp luôn có hàng.
-6. Rà soát lại khi cấu hình ứng dụng, quota hoặc sự biến động thị trường thay đổi.
+1. Define minimum requirements: vCPU, RAM, CPU architecture, GPU, network, image, and app compatibility.
+2. Filter **multiple qualified ECS instance types**, never just the cheapest single option.
+3. Compare release rates and per-Zone pricing; avoid single high-reclaim types and single Zones.
+4. Pick multiple vSwitches while accounting for network connectivity, latency to OSS/RDS, and data residency.
+5. Configure Pay-as-you-go fallback and max instance caps; measure launch success rates rather than assuming endless provider supply.
+6. Re-evaluate when app specs, quotas, or market volatility shift.
 
-**Đa dạng hóa là giảm rủi ro chứ không triệt tiêu rủi ro.** Việc nhiều Spot cùng bị thu hồi vẫn có thể xảy ra nếu nguồn cung thiếu diện rộng. Với dịch vụ không được gián đoạn, phải có baseline và cơ chế phục hồi ngoài Spot.
+**Diversification reduces risk rather than eliminating it.** Correlated Spot reclaims can still occur during broad shortages. Non-interruptible services require baselines and recovery paths outside Spot.
 
-## 10. Thực hành: tạo Spot và thử xử lý gián đoạn
+## 10. Hands-on lab: creating Spot instances and testing interruption handling
 
-### 10.1. Phạm vi lab an toàn
+### 10.1. Safe lab scope
 
-Chuẩn bị trong tài khoản/Region được phép:
+Prepare inside an authorized account/Region:
 
-- Một VPC/vSwitch, security group chỉ mở cổng cần thiết, không public SSH/RDP không cần thiết.
-- Một **OSS bucket lab** lưu input, checkpoint và output; không sử dụng dữ liệu thật của khách hàng.
-- Một hàng đợi thử (SMQ/MNS hoặc queue giả lập có persistence trong môi trường riêng) và metadata job.
-- Một **Spot ECS** với IAM/RAM role tối thiểu, image có công cụ xử lý file, ứng dụng worker có checkpoint.
-- Một cơ chế **thay thế**: Pay-as-you-go worker khác hoặc scaling group có fallback.
-- CloudMonitor event alert cho `Instance:PreemptibleInstanceInterruption` và một kênh nhận đã xác minh.
-- Budget, tagging `owner`/`environment`, kế hoạch thu dọn và kiểm tra phí.
+- A VPC/vSwitch and security group opening only required ports—no unnecessary public SSH/RDP.
+- A **lab OSS bucket** for inputs, checkpoints, and outputs; zero real customer data.
+- A test queue (SMQ/MNS or durable mock queue in an isolated environment) plus job metadata store.
+- A **Spot ECS** with a least-privilege IAM/RAM role, file-processing tools in the image, and a checkpoint-capable worker app.
+- A **replacement mechanism**: another Pay-as-you-go worker or fallback scaling group.
+- CloudMonitor event alert for `Instance:PreemptibleInstanceInterruption` wired to a verified channel.
+- Budgets, `owner`/`environment` tags, cleanup plan, and billing checks.
 
-**Không giả định có thể cưỡng bức Alibaba Cloud phát sự kiện thu hồi Spot thật theo lịch do mình chọn.** Phân biệt kiểm thử **notice thật khi xuất hiện** với **fake interruption event được đưa trực tiếp vào handler trong lab**, và kiểm thử **instance crash** do chủ động stop/release lab. Ba phép thử không chứng minh cùng một điều.
+**Never assume you can force Alibaba Cloud to emit a real Spot reclamation notice on your schedule.** Distinguish testing **real notices when they happen**, **simulated interruption events injected into your lab handler**, and **instance crash tests** via deliberate lab stop/release. Those three tests prove different things.
 
-### 10.2. Bước 1 — Tạo ECS Spot
+### 10.2. Step 1 — Create a Spot ECS
 
-Trong **ECS Console → Instances → Create Instance → Custom Launch**:
+In **ECS Console -> Instances -> Create Instance -> Custom Launch**:
 
-1. Chọn Region, VPC/vSwitch và instance type còn inventory, tham khảo Spot Advisor.
-2. Tại **Billing Method**, chọn **Spot Instance**.
-3. Chọn **Instance Usage Duration** là **1 Hour** hoặc **None** theo mục tiêu. Không hiểu 1 Hour là TTL cứng.
-4. Chọn **Maximum Price: Use Automatic Bid** hoặc **Set Maximum Price**.
-5. Chọn **Instance Interruption Mode = Release** cho worker không giữ dữ liệu local quan trọng; hoặc **Stop in Economical Mode** khi muốn giữ disk và chấp nhận rủi ro không restart.
-6. Kiểm tra **Release Disks with Instance**, size/type disk, image, security group, quyền RAM và các khoản phí bổ sung.
-7. Tạo ECS, xác nhận instance đang `Running`, ghi `InstanceId`, `RegionId`, `ZoneId`, giá thầu và mode để đối chiếu sau này.
+1. Select Region, VPC/vSwitch, and a stocked instance type informed by Spot Advisor.
+2. Under **Billing Method**, choose **Spot Instance**.
+3. Choose **Instance Usage Duration** as **1 Hour** or **None** per test goals. Do not mistake 1 Hour for a hard TTL.
+4. Choose **Maximum Price: Use Automatic Bid** or **Set Maximum Price**.
+5. Choose **Instance Interruption Mode = Release** for workers holding no critical local data, or **Stop in Economical Mode** if retaining disks while accepting restart risk.
+6. Verify **Release Disks with Instance**, disk size/type, image, security group, RAM permissions, and extra charges.
+7. Launch the ECS, confirm `Running`, and record `InstanceId`, `RegionId`, `ZoneId`, bid, and mode for later reconciliation.
 
-Nếu chọn Release và disk tự release, mọi thứ chỉ ở disk có thể mất. Hãy kiểm tra đường upload OSS và restore **trước khi** chạy một job dài.
+If selecting Release with auto-released disks, anything stored solely on disk can vanish. Test OSS uploads and recovery **before** launching long jobs.
 
-### 10.3. Bước 2 — Chạy job chia đoạn
+### 10.3. Step 2 — Run a segmented job
 
-Giả lập job xử lý video 300 segment; một segment hoàn thành phải upload/checksum và ghi checkpoint. Mã giả:
+Simulate a 300-segment video job; each completed segment uploads/checksums and writes a checkpoint. Pseudocode:
 
 ~~~text
 jobId := "lab-video-001"
@@ -545,62 +545,62 @@ else:
     leaveJobRetryableOrReturnLease(jobId)
 ~~~
 
-**Không phải script thực thi trực tiếp**. Cần bổ sung vòng lặp kiểm tra lease/heartbeat, xử lý lỗi OSS, transaction DB và shutdown timeout trước khi dùng production.
+**Not directly executable code.** Production versions need lease/heartbeat loops, OSS error handling, DB transactions, and shutdown timeouts.
 
-### 10.4. Bước 3 — Bật sự kiện và xác minh metadata
+### 10.4. Step 3 — Enable events and verify metadata
 
-Trong **CloudMonitor → System Events → Event-triggered Alert Rules**, tạo rule cho sự kiện Spot interruption; xác định nguồn Region, người nhận, kênh thông báo và quyền của consumer.
+In **CloudMonitor -> System Events -> Event-triggered Alert Rules**, create a rule for Spot interruption events; specify Region, recipients, delivery channels, and consumer permissions.
 
-Trên Spot ECS, chạy script `spot-notice-check.sh` ở Mục 6. Khi **không** có cảnh báo, `404` là kết quả **hợp lệ**. Hãy ghi lại timestamp kiểm tra, mã HTTP và tình trạng nhận thông báo. Không tạo ra cảnh báo giả rồi kết luận Alibaba Cloud đã thực sự thu hồi Spot.
+On the Spot ECS, run `spot-notice-check.sh` from Section 6. When **no** notice exists, `404` is a **valid passing result**. Record check timestamps, HTTP codes, and notification readiness. Never fabricate a fake alarm and claim Alibaba Cloud actually reclaimed Spot.
 
-### 10.5. Bước 4 — Tiêm event giả lập vào handler
+### 10.5. Step 4 — Inject a simulated event into the handler
 
-Trong môi trường lab, **gọi trực tiếp hàm xử lý notice** với flag `interruption_pending=true`:
+In lab, **invoke the notice handler directly** with `interruption_pending=true`:
 
-1. Cho worker đang xử lý segment 80.
-2. Bật cờ `draining`; xác minh worker ngừng nhận job mới.
-3. Đợi upload/checkpoint hoàn tất; kiểm tra OSS chứa checkpoint/segment theo input version và attempt.
-4. Dừng worker thử sau khi có trạng thái durable; khởi tạo worker mới.
-5. Worker mới nhận job và **resume từ checkpoint cuối hợp lệ**, không xử lý lại toàn bộ 80 segment nếu đã commit.
-6. Tiêm cùng notice hai lần và xác minh không có double cleanup/ACK hoặc output trùng.
-7. Mô phỏng upload checkpoint thất bại, xác minh job **chưa Completed**, được retry từ checkpoint cũ và có alert.
-8. Ghi elapsed time, số segment phải làm lại, tỷ lệ retry và trạng thái cuối.
+1. Let the worker reach segment 80.
+2. Flip `draining`; verify the worker claims no new jobs.
+3. Wait for upload/checkpoint completion; verify OSS holds the checkpoint/segment matching input version and attempt.
+4. Stop the test worker once durable state is saved; launch a new worker.
+5. Verify the new worker claims the job and **resumes from the last valid checkpoint**, avoiding re-processing all 80 committed segments.
+6. Inject the same notice twice and confirm no duplicate cleanup/ACK or duplicated outputs occur.
+7. Simulate a checkpoint upload failure and verify the job **is not marked Completed**, retries from the prior checkpoint, and raises an alert.
+8. Log elapsed time, reworked segments, retry rate, and final status.
 
-Nếu **chủ động stop hoặc release ECS lab**, đó là phép thử **crash/restart**, không phải một sự kiện Spot reclaim thực và không chứng minh đã nhận được thông báo năm phút. Với release, phải chắc chắn disk/artifact lab không cần giữ hoặc đã backup.
+**Deliberately stopping or releasing the lab ECS** tests **crash/restart**, not a real Spot reclaim event, and does not verify the 5-minute notice pipeline. Before releasing, verify no needed lab disks/artifacts remain unbacked-up.
 
-### 10.6. Bước 5 — Thử ESS fallback
+### 10.6. Step 5 — Test ESS fallback
 
-Tạo scaling group riêng cho lab với:
+Create a separate lab scaling group with:
 
-- Pay-as-you-go baseline, ví dụ `2` instance.
-- Một số instance type Spot và ít nhất hai Zone nếu có thể.
-- Minimum/desired/max capacity phù hợp ngân sách.
-- `CompensateWithOnDemand` theo SLO, lựa chọn supplemental Spot theo nhu cầu.
-- Bootstrap tự động kiểm tra image/config, RAM role, queue endpoint và OSS permissions.
+- Pay-as-you-go baseline, e.g., `2` instances.
+- Multiple Spot instance types and at least two Zones where possible.
+- Budget-aligned minimum/desired/max capacity.
+- `CompensateWithOnDemand` per SLO, plus supplemental Spot options as needed.
+- Automated bootstrap checking image/config, RAM role, queue endpoint, and OSS permissions.
 
-Tăng backlog trong giới hạn lab rồi theo dõi tạo máy. Khi thiếu Spot, quan sát **có fallback On-Demand hay không** và số job đang chờ. Không cần tìm cách tạo thiếu inventory bằng hành vi phá hoại hoặc tiêu thụ capacity không cần thiết.
+Increase backlog within lab limits and watch instance creation. When Spot is unavailable, observe **whether On-Demand fallback triggers** and track waiting jobs. Never attempt to induce stockouts through abusive behavior or wasteful capacity hoarding.
 
-### 10.7. Bước 6 — Dọn tài nguyên
+### 10.7. Step 6 — Clean up resources
 
-Xác nhận mọi job đã hoàn tất hoặc được lưu để chạy lại; kiểm tra OSS, queue, database trước khi xóa. Thu hẹp/đóng scaling group, xóa Spot lab, kiểm tra các disk retained, snapshot, EIP, log retention, OSS objects và SMQ có tiếp tục phát sinh phí. **Không xóa tài nguyên dùng chung** với môi trường khác.
+Confirm all jobs completed or saved for replay; inspect OSS, queues, and databases before cleanup. Shrink/disable the scaling group, delete lab Spot instances, and check retained disks, snapshots, EIPs, log retention, OSS objects, and SMQ for lingering charges. **Never delete resources shared** with other environments.
 
-## 11. Ước tính chi phí thực tế và điểm hòa vốn
+## 11. Realistic cost estimation and break-even analysis
 
-### 11.1. Mô hình giả định 3 On-Demand + 9 Spot
+### 11.1. Hypothetical model: 3 On-Demand + 9 Spot
 
-Giả sử hệ thống cần **12 worker**, hoạt động **10 giờ/ngày × 30 ngày**; giá compute **giả định** cùng instance type:
+Suppose a system needs **12 workers** running **10 hours/day × 30 days**; **hypothetical** compute prices for the same instance type:
 
-- Pay-as-you-go: **0,20 USD/giờ**.
-- Spot trung bình: **0,07 USD/giờ**.
-- Baseline **3 Pay-as-you-go**, thêm **9 Spot**.
+- Pay-as-you-go: **0.20 USD/hour**.
+- Average Spot: **0.07 USD/hour**.
+- Baseline **3 Pay-as-you-go**, plus **9 Spot**.
 
-Nếu dùng toàn bộ Pay-as-you-go:
+Using 100% Pay-as-you-go:
 
 \[
 C_{\text{all OD}} = 12 \times 10 \times 30 \times 0.20 = 720\ \text{USD}.
 \]
 
-Nếu luôn duy trì mix:
+Maintaining the mix continuously:
 
 \[
 C_{\text{mixed}} =
@@ -608,18 +608,18 @@ C_{\text{mixed}} =
 = 369\ \text{USD}.
 \]
 
-**Tiết kiệm compute giả định = 351 USD, tương đương 48,75%.** Đây không phải giá chính thức hay dự báo chắc chắn. Giá Spot thay đổi và khi không mua được Spot, group có thể thay bằng Pay-as-you-go.
+**Hypothetical compute savings = 351 USD, or 48.75%.** These are not official rates or guaranteed forecasts. Spot prices fluctuate, and during Spot shortages the group may substitute Pay-as-you-go.
 
-Nếu 20% tổng số giờ của 9 slot Spot phải dùng Pay-as-you-go, chi phí compute bổ sung trong mô hình là:
+If 20% of total hours across the 9 Spot slots fall back to Pay-as-you-go, additional compute cost in the model is:
 
 \[
 9 \times 10 \times 30 \times 20\% \times (0.20-0.07)
 = 70.20\ \text{USD}.
 \]
 
-Tức tổng compute thành **439,20 USD** trước khi cộng các khoản khác. Một job bị làm lại nhiều lần có thể còn tăng chi phí đáng kể.
+Bringing total compute to **439.20 USD** before other charges. Jobs redone repeatedly can drive costs substantially higher.
 
-### 11.2. Tính chi phí theo job hoàn thành
+### 11.2. Calculating cost per completed job
 
 \[
 C_{\text{effective}} =
@@ -631,133 +631,133 @@ C_{\text{compute}}
 + C_{\text{observability}}.
 \]
 
-Các chỉ số nên quan sát:
+Key metrics to watch:
 
-- `Cost per completed job` hoặc `USD per processed video-hour`.
-- `Release count per 1,000 instance-hours` theo Zone/instance type.
-- `Checkpoint overhead`, số giây/MB mỗi lần lưu.
-- `Work redone after interruption`, tỷ lệ job retry và DLQ.
-- `Time to resume` sau khi máy cũ mất.
-- `Spot fulfillment rate` và số giờ dùng On-Demand fallback.
-- `Backlog age` và số lần trễ SLO.
+- `Cost per completed job` or `USD per processed video-hour`.
+- `Release count per 1,000 instance-hours` by Zone/instance type.
+- `Checkpoint overhead`, seconds/MB per save.
+- `Work redone after interruption`, retry rate, and DLQ counts.
+- `Time to resume` after losing an old machine.
+- `Spot fulfillment rate` and On-Demand fallback hours.
+- `Backlog age` and SLO miss count.
 
-Đừng chỉ so Spot USD/giờ. Nếu một cấu hình rất rẻ thường xuyên làm mất 60 phút tiến độ, tổng giá hoàn thành một job có thể cao hơn loại Spot ổn định hoặc Pay-as-you-go.
+Never compare Spot USD/hour alone. If an ultra-cheap instance type routinely loses 60 minutes of work, total cost per completed job can exceed a steadier Spot type or Pay-as-you-go.
 
-### 11.3. Kiểm soát ngân sách
+### 11.3. Budget controls
 
-- Đặt **max capacity** và budget alerts, không để Auto Scaling tăng vô hạn.
-- Đánh giá giá Spot/độ ổn định qua Spot Advisor, thay vì chỉ chọn type rẻ nhất.
-- Giám sát **cloud disk, snapshot và EIP còn tồn tại** sau Stop in Economical Mode hoặc Release.
-- Giới hạn OSS checkpoint retention, SLS log retention, retry count và số bản artifact.
-- Theo dõi chi phí theo **tags**: team, project, environment, pipeline và owner.
-- Đặt kế hoạch thu dọn máy/đĩa lab sau thực hành.
+- Set **max capacity** and budget alerts so Auto Scaling never scales unboundedly.
+- Evaluate Spot price/stability in Spot Advisor rather than blindly picking the cheapest type.
+- Audit **surviving cloud disks, snapshots, and EIPs** after Stop in Economical Mode or Release.
+- Cap OSS checkpoint retention, SLS log retention, retry limits, and artifact versions.
+- Track costs by **tags**: team, project, environment, pipeline, and owner.
+- Schedule cleanup of lab VMs/disks right after exercises.
 
-## 12. Giám sát, vận hành và bảo mật
+## 12. Monitoring, operations, and security
 
-### 12.1. Dashboard đề xuất
+### 12.1. Recommended dashboard
 
-| Nhóm | Metric/event | Câu hỏi vận hành |
+| Group | Metric/event | Operational question |
 | --- | --- | --- |
-| Spot interruption | `Instance:PreemptibleInstanceInterruption`, `Recycling` | Bao nhiêu máy sắp mất, ở Zone nào? |
-| Capacity | Desired/Running/Healthy ECS, spot/on-demand split | Còn đủ compute để đáp ứng SLO không? |
-| Queue | Pending jobs, oldest age, retries, DLQ | Job có bị kẹt hoặc vòng lặp retry không? |
-| Checkpoint | Checkpoint age, upload failures, resume time | Có phục hồi được sau khi máy mất không? |
-| Application | CPU/GPU, RAM, throughput, error rate | Nghẽn ở ứng dụng hay thiếu worker? |
-| Storage | OSS 4xx/5xx, latency, object checksums | Đường lưu bền vững có lỗi không? |
-| Cost | Spot market price, On-Demand fallback hours, disk/EIP | Tiết kiệm thật hay phát sinh chi phí ẩn? |
-| Security | RAM/API changes, access anomaly, leaked credentials | Có truy cập vượt quyền hay lộ secret không? |
+| Spot interruption | `Instance:PreemptibleInstanceInterruption`, `Recycling` | How many machines are about to be lost, and in which Zone? |
+| Capacity | Desired/Running/Healthy ECS, spot/on-demand split | Is there enough compute to meet SLOs? |
+| Queue | Pending jobs, oldest age, retries, DLQ | Are jobs stuck or looping in retries? |
+| Checkpoint | Checkpoint age, upload failures, resume time | Can work recover after losing a machine? |
+| Application | CPU/GPU, RAM, throughput, error rate | Bottlenecked in app code or short on workers? |
+| Storage | OSS 4xx/5xx, latency, object checksums | Is durable persistence failing? |
+| Cost | Spot market price, On-Demand fallback hours, disks/EIPs | Real savings or hidden costs? |
+| Security | RAM/API changes, access anomalies, leaked credentials | Privilege escalation or leaked secrets? |
 
-Các alert nên kiểm tra **end-to-end**: event → rule → subscriber → handler → checkpoint → worker replacement. Có CloudMonitor rule nhưng consumer không chạy thì hệ thống vẫn không được bảo vệ.
+Test alerts **end-to-end**: event -> rule -> subscriber -> handler -> checkpoint -> worker replacement. Having a CloudMonitor rule without a running consumer leaves the system unprotected.
 
-### 12.2. Least privilege và quản trị secrets
+### 12.2. Least privilege and secret management
 
-- Gắn **instance RAM role** cho worker, chỉ đọc input OSS prefix cần thiết và ghi checkpoint/output prefix được phép.
-- Không nhúng AccessKey của root hoặc RAM user dài hạn vào image, user data, config file hoặc checkpoint.
-- Controller dùng quyền **đọc ECS/CloudMonitor/ESS** vừa đủ; quyền chỉnh scaling group, tạo/xóa instance phải tách theo vai trò và audit.
-- Bảo vệ queue và DB bằng security group/endpoint/private network, mã hóa TLS, credential rotation và cơ chế phân quyền ứng dụng.
-- Dùng KMS/encryption at rest theo yêu cầu dữ liệu, chú ý checkpoint có thể chứa dữ liệu nhạy cảm.
-- Ghi ActionTrail cho thay đổi cloud API, SLS/app logs cho job và CloudMonitor cho events.
+- Attach an **instance RAM role** to workers, scoped strictly to read needed input OSS prefixes and write allowed checkpoint/output prefixes.
+- Never embed root or long-lived RAM user AccessKeys in images, user data, configs, or checkpoints.
+- Give controllers only needed **ECS/CloudMonitor/ESS read** permissions; separate and audit permissions that edit scaling groups or create/delete instances.
+- Protect queues and DBs with security groups, private endpoints, TLS encryption, credential rotation, and app-level RBAC.
+- Enable KMS/encryption at rest per data sensitivity, remembering checkpoints may reference sensitive data.
+- Record ActionTrail for cloud API edits, SLS/app logs for jobs, and CloudMonitor for events.
 
-### 12.3. Bảng chẩn đoán sự cố
+### 12.3. Troubleshooting matrix
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Likely cause | Investigation steps |
 | --- | --- | --- |
-| Tạo Spot không thành công | Không có inventory, bid thấp, sai Zone/instance type, quota | Thêm type/Zone, tăng bid hợp lý, fallback On-Demand |
-| Spot bị thu hồi dù Automatic Bid | Hết inventory | Automatic Bid chỉ loại rủi ro do trần bid thấp, không giữ capacity |
-| Chọn 1 Hour vẫn mất máy sau đó | Giai đoạn bảo vệ đã hết | Kiểm tra thời điểm tạo và thông báo reclaim |
-| Metadata trả HTTP 404 | Chưa có lịch thu hồi tại thời điểm truy vấn | Poll lại; không xem là cam kết uptime |
-| Metadata trả 401/403/timeout | Token, IMDS policy, proxy hoặc network lỗi | Kiểm tra token/endpoint, giám sát query failure |
-| `OperationLocks=Recycling` | Đã pending reclaim | Chạy graceful handler, ghi deadline và job state |
-| Không nhận event CloudMonitor | Chưa tạo rule, sai Region/filter, subscriber lỗi | Thử alert pipeline, kiểm tra event và IAM |
-| Stop in Economical Mode không restart | Thiếu inventory hoặc market price cao | Restore trên ECS khác bằng disk/snapshot/image |
-| Static public IP thay đổi sau Stop | IP cũ đã bị thu hồi | Không phụ thuộc địa chỉ đó; dùng LB/DNS/EIP theo thiết kế |
-| Job chạy lại hai lần | Lease timeout/queue redelivery/ACK chưa hoàn tất | Idempotency key, fencing, conditional commit |
-| Output ở OSS nhưng job còn Pending | Worker mất giữa upload và DB commit | Reconcile theo object version/manifest, commit idempotent |
-| Retry job mất nhiều giờ | Không có durable checkpoint | Checkpoint định kỳ ra OSS, test resume |
-| ESS không bổ sung kịp máy | Hết Spot, image/bootstrap chậm, quota | Nhiều pool, giảm bootstrap, fallback và baseline |
-| Sau Stop vẫn bị tính phí | Disk/EIP/snapshot/OSS còn tồn tại | Xem Billing và lifecycle từng resource |
-| Multi-Zone vẫn mất nhiều Spot cùng lúc | Thu hồi tương quan theo nguồn cung | Đa dạng instance type, giữ baseline On-Demand |
-| Tác vụ chậm dù có nhiều worker | DB/OSS/queue throttling hoặc lock contention | Đo bottleneck ngoài compute, scale đúng tầng |
+| Spot creation fails | No inventory, low bid, wrong Zone/type, quota | Add types/Zones, raise bid sensibly, fall back to On-Demand |
+| Spot reclaimed despite Automatic Bid | Inventory exhausted | Automatic Bid only removes low-bid risk; it does not reserve stock |
+| Selected 1 Hour yet still lost machine later | Protection window expired | Check creation timestamp and reclamation notice |
+| Metadata returns HTTP 404 | No reclamation scheduled at query time | Keep polling; do not treat as uptime guarantee |
+| Metadata returns 401/403/timeout | Token, IMDS policy, proxy, or network failure | Inspect token/endpoint; monitor query failures |
+| `OperationLocks=Recycling` | Already pending reclaim | Trigger graceful handler, log deadline and job state |
+| CloudMonitor event missing | Rule missing, wrong Region/filter, broken subscriber | Test alert pipeline; verify events and IAM |
+| Stop in Economical Mode fails to restart | Out of inventory or high market price | Restore onto another ECS using disk/snapshot/image |
+| Static public IP changed after Stop | Old IP was reclaimed | Never hardcode that IP; use LB/DNS/EIP per design |
+| Job ran twice | Lease timeout/queue redelivery/uncompleted ACK | Idempotency keys, fencing, conditional commits |
+| Output in OSS yet job still Pending | Worker died between upload and DB commit | Reconcile by object version/manifest; commit idempotently |
+| Job retry loses hours of progress | Missing durable checkpoints | Checkpoint periodically to OSS; test resume |
+| ESS fails to replenish fast enough | Spot out of stock, slow image/bootstrap, quota | Diversify pools, shrink bootstrap, add fallback and baseline |
+| Still billed after Stop | Surviving disks/EIPs/snapshots/OSS | Inspect Billing and per-resource lifecycles |
+| Multi-Zone still loses many Spot at once | Correlated supply reclamation | Diversify instance types; keep On-Demand baseline |
+| Job slow despite many workers | DB/OSS/queue throttling or lock contention | Measure non-compute bottlenecks; scale the right tier |
 
-**Thứ tự điều tra:** xác định `jobId`/`instanceId` → xem notice và thời gian → xác minh checkpoint/OSS/lease → kiểm tra trạng thái ESS và inventory → xem retries, error rates và backlog → đối chiếu chi phí/retention.
+**Investigation order:** identify `jobId`/`instanceId` -> check notice and timestamps -> verify checkpoint/OSS/lease -> inspect ESS state and stock -> review retries, error rates, and backlog -> reconcile costs/retention.
 
-## 13. Bài tập tình huống và tiêu chí kiểm chứng
+## 13. Scenario exercise and verification criteria
 
-### Bối cảnh
+### Context
 
-Một nền tảng học trực tuyến xử lý **20.000 video/ngày**. Các job có thời gian từ 2 phút đến 90 phút. Mục tiêu: 95% job hoàn thành trong 4 giờ, không mất original upload và không gửi hai lần webhook “đã hoàn tất”. Hiện có 10 Spot ECS. Mỗi worker chỉ lưu tiến độ trong `/tmp`; khi nhiều Spot bị thu hồi đồng loạt, các job không còn dấu vết.
+An online learning platform processes **20,000 videos/day**. Jobs take 2 to 90 minutes. Target: 95% of jobs finish within 4 hours, zero lost original uploads, and never fire the "completed" webhook twice. Currently 10 Spot ECS exist. Each worker stores progress only in `/tmp`; when multiple Spot instances are reclaimed simultaneously, jobs vanish without a trace.
 
-### Nhiệm vụ
+### Tasks
 
-1. Phân loại thành phần **API, database, queue, original video, intermediate segment, output artifact, checkpoint** vào dịch vụ On-Demand/managed hoặc Spot.
-2. Thiết kế luồng **SMQ → Spot worker → OSS → DB → ACK**, có idempotency và DLQ.
-3. Chọn **1 Hour** hay **None**, giải thích vì sao cả hai vẫn cần checkpoint cho job 90 phút.
-4. Phân biệt **Release** với **Stop in Economical Mode** về dữ liệu, khả năng restart và chi phí.
-5. Trình bày ba cách nhận notice: IMDS `termination-time`, `DescribeInstances`/`Recycling` và CloudMonitor event.
-6. Thiết kế graceful shutdown với giới hạn 5 phút; đề xuất chu kỳ checkpoint cho job dài.
-7. Cấu hình logic ESS với **3 On-Demand baseline + tối đa 9 Spot**, nhiều instance types/Zone và fallback.
-8. Mô phỏng worker mất ngay sau upload OSS nhưng trước ACK. Chứng minh retry không tạo webhook trùng.
-9. Tính chi phí compute giả định khi toàn Pay-as-you-go so với mix 3/9; cộng retry/OSS/queue.
-10. Xây dựng dashboard gồm backlog age, checkpoint age, release rate, resume time và cost per completed job.
-11. Lập chính sách RAM worker chỉ đọc input và ghi output/checkpoint, không cấp admin tùy tiện.
-12. Ghi bằng chứng test: checkpoint cuối, thời điểm event giả lập, worker cũ dừng, worker mới resume và job Completed.
+1. Classify **API, database, queue, original videos, intermediate segments, output artifacts, and checkpoints** into On-Demand/managed services or Spot.
+2. Design the **SMQ -> Spot worker -> OSS -> DB -> ACK** flow with idempotency and DLQ.
+3. Choose **1 Hour** or **None**, explaining why both still require checkpoints for 90-minute jobs.
+4. Compare **Release** vs. **Stop in Economical Mode** on data, restartability, and cost.
+5. Present three notice mechanisms: IMDS `termination-time`, `DescribeInstances`/`Recycling`, and CloudMonitor events.
+6. Design graceful shutdown within a 5-minute window; propose checkpoint intervals for long jobs.
+7. Configure ESS logic with **3 On-Demand baseline + up to 9 Spot**, multiple instance types/Zones, and fallback.
+8. Simulate worker loss right after OSS upload but before ACK. Prove retries do not emit duplicate webhooks.
+9. Compute hypothetical compute costs for 100% Pay-as-you-go vs. a 3/9 mix; factor in retry/OSS/queue overhead.
+10. Design a dashboard covering backlog age, checkpoint age, release rate, resume time, and cost per completed job.
+11. Draft a worker RAM policy permitting only input reads and output/checkpoint writes without broad admin grants.
+12. Record test evidence: final checkpoint, simulated event timestamp, old worker exit, new worker resume, and job Completed.
 
-### Tiêu chí đạt
+### Passing criteria
 
-| Nhóm | Bằng chứng PASS |
+| Area | PASS evidence |
 | --- | --- |
-| Compute | Baseline ổn định không phụ thuộc Spot đơn lẻ |
-| Vòng đời | Phân biệt bid, market price, 1 Hour, notice, Release/Stop |
-| Event | IMDS 200/404/error được xử lý đúng; CloudMonitor event có consumer |
-| State | OSS/DB/queue là durable source of truth, không chỉ local disk |
-| Khôi phục | Retry/resume hoạt động từ checkpoint, commit idempotent |
-| Scale | Có nhiều Spot pools/Zone và On-Demand fallback khi cần |
-| Tài chính | Tính chi phí theo completed job, gồm phí phụ/retry |
-| Bảo mật | RAM least privilege, không lưu AccessKey lâu dài |
-| Kiểm thử | Phân biệt simulated notice, crash test và Spot reclaim thật |
+| Compute | Steady baseline independent of Spot availability alone |
+| Lifecycle | Distinguishes bid, market price, 1 Hour, notice, Release/Stop |
+| Events | IMDS 200/404/error handled properly; CloudMonitor event has consumer |
+| State | OSS/DB/queue act as durable source of truth, not solely local disk |
+| Recovery | Retry/resume works from checkpoint; commits are idempotent |
+| Scaling | Multiple Spot pools/Zones and On-Demand fallback when needed |
+| Finance | Costs computed per completed job, including overhead/retries |
+| Security | Least-privilege RAM, no long-lived AccessKeys stored |
+| Testing | Distinguishes simulated notice, crash tests, and real Spot reclaim |
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Spot có CPU/RAM chậm hơn Pay-as-you-go cùng instance type không?
-2. Automatic Bid có bảo đảm không bao giờ bị thu hồi không?
-3. `1 Hour` là thời gian chạy tối đa hay giai đoạn bảo vệ?
-4. Spot interruption thường có cảnh báo trước khoảng bao lâu?
-5. Có thể sửa Instance Interruption Mode sau khi tạo Spot không?
-6. IMDS trả 404 ở termination-time nghĩa là gì?
-7. Vì sao job 8 giờ không nên chỉ tạo checkpoint khi notice xuất hiện?
-8. Tại sao ACK queue trước khi commit output có thể làm mất kết quả?
-9. Vì sao ACK sau commit vẫn cần idempotency?
-10. Auto Scaling có bảo đảm giữ nguyên state RAM của worker cũ không?
-11. Vì sao nên đo cost per completed job thay vì chỉ giá Spot USD/hour?
-12. Chế độ Stop in Economical Mode có thể tiếp tục tính phí cho những gì?
+1. Do Spot instances have slower CPU/RAM than Pay-as-you-go of the same instance type?
+2. Does Automatic Bid guarantee an instance will never be reclaimed?
+3. Is `1 Hour` a maximum runtime limit or a protection window?
+4. Roughly how far in advance are Spot interruption notices typically issued?
+5. Can Instance Interruption Mode be modified after creating a Spot instance?
+6. What does HTTP 404 from IMDS termination-time mean?
+7. Why should an 8-hour job not wait for a notice before creating checkpoints?
+8. Why can ACKing the queue before committing output lose results?
+9. Why is idempotency still required even when ACKing after commit?
+10. Does Auto Scaling guarantee preserving the old worker's RAM state?
+11. Why measure cost per completed job instead of Spot USD/hour alone?
+12. What can Stop in Economical Mode continue billing for?
 
-**Định hướng đáp án:** (1) Không, năng lực instance type cơ bản tương đương; (2) không, inventory vẫn có thể thiếu; (3) bảo vệ ban đầu, không phải hết hạn; (4) khoảng 5 phút; (5) không; (6) chưa có lịch thu hồi khi kiểm tra; (7) có nguy cơ mất nhiều giờ công nếu notice không tới hoặc checkpoint quá chậm; (8) job bị xem xong nhưng output chưa bền vững; (9) chết giữa commit và ACK gây redelivery; (10) không; (11) có phí retry/fallback/storage; (12) disk, EIP, snapshot và các dịch vụ còn lưu.
+**Answer guidance:** (1) No, instance type performance is fundamentally equivalent; (2) no, inventory can still run out; (3) initial protection, not expiration; (4) roughly 5 minutes; (5) no; (6) no reclamation scheduled at check time; (7) risk losing hours of work if notice fails to arrive or checkpoint runs slow; (8) job marked done before output is durable; (9) crash between commit and ACK causes redelivery; (10) no; (11) retries/fallback/storage add cost; (12) retained disks, EIPs, snapshots, and remaining services.
 
-## 14. Tổng kết và tài liệu chính thức
+## 14. Summary and official references
 
-**Spot Instance giúp giảm chi phí compute bằng cách sử dụng năng lực ECS dư, nhưng đánh đổi bằng nguy cơ bị thu hồi.** Thiết kế tốt xem Spot worker như một thành phần **có thể thay thế**: nhận diện notice, dừng lấy job mới, checkpoint ra OSS, ACK sau commit, retry idempotent, đa dạng hóa Spot instance types/Zone bằng Auto Scaling và duy trì một baseline On-Demand khi SLO đòi hỏi. Hãy đánh giá bằng **thời gian khôi phục, backlog và chi phí trên mỗi job hoàn thành**, không chỉ mức giảm giá theo giờ.
+**Spot Instances reduce compute costs by tapping spare ECS capacity, trading off against reclamation risk.** Good design treats Spot workers as **replaceable**: detect notices, stop claiming new work, checkpoint to OSS, ACK after commit, retry idempotently, diversify Spot instance types/Zones via Auto Scaling, and maintain an On-Demand baseline when SLOs demand it. Measure success by **recovery time, backlog, and cost per completed job**, not hourly discount percentages alone.
 
-### Tài liệu Alibaba Cloud để tra cứu theo phiên bản hiện hành
+### Official Alibaba Cloud docs for current version reference
 
 - [ECS — What is a Spot Instance?](https://www.alibabacloud.com/help/en/ecs/user-guide/what-is-a-spot-instance)
 - [ECS — Create a Spot Instance](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-spot-instance)

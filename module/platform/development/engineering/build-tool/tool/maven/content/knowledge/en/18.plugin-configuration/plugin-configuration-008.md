@@ -1,10 +1,10 @@
-# Truyền giá trị qua user property khi Maven Plugin hỗ trợ
+# Passing Values via User Properties When Supported by a Maven Plugin
 
-## 1. Mục tiêu: thay tham số của một lần build mà không phải sửa POM
+## 1. Objective: Changing a Parameter for a Single Build Without Editing the POM
 
-Maven cho phép truyền **user property** (thuộc tính do người gọi cung cấp) qua tùy chọn dòng lệnh `-Dten=gia-tri`. Một số Maven Plugin công bố rằng **parameter** (tham số của goal) có thể được cấu hình từ một user property cụ thể. Khi đó người dùng có thể thay đổi giá trị trong **lần chạy Maven hiện tại** mà không cần sửa `pom.xml`.
+Maven allows passing a **user property** (a property supplied by the caller) via the command-line option `-Dname=value`. Some Maven plugins publish that a **parameter** (a goal parameter) can be configured from a specific user property. Users can then change the value for the **current Maven run** without modifying `pom.xml`.
 
-Ví dụ:
+Example:
 
 ```bash
 mvn -B -Dmaven.compiler.release=17 clean compile
@@ -12,130 +12,130 @@ mvn -B -Dtest=GreetingTest test
 mvn -B -DskipTests=true package
 ```
 
-Ba lệnh minh họa ba mục đích khác nhau:
+These three commands illustrate three different purposes:
 
-- `maven.compiler.release`: Maven Compiler Plugin hỗ trợ thuộc tính này cho parameter `release`, tức mức API/ngôn ngữ/bytecode Java mà compiler nhắm tới.
-- `test`: Maven Surefire Plugin hỗ trợ thuộc tính này để chọn test class hoặc phương thức test.
-- `skipTests`: Surefire hỗ trợ thuộc tính này để bỏ qua **thực thi** unit test. Không nên bật mặc định ở CI kiểm chứng chất lượng.
+- `maven.compiler.release`: Maven Compiler Plugin supports this property for the `release` parameter, i.e., the Java API/language/bytecode level targeted by the compiler.
+- `test`: Maven Surefire Plugin supports this property to select a test class or test method.
+- `skipTests`: Surefire supports this property to skip **execution** of unit tests. It should not be enabled by default in quality-verifying CI.
 
-**Điểm quyết định của bài học:** truyền `-Dmy.option=value` **không khiến mọi plugin tự hiểu** `my.option`. Giá trị chỉ ảnh hưởng nếu Maven/plugin **thực sự sử dụng nó**, chẳng hạn một goal có parameter gắn user property tương ứng hoặc POM ánh xạ property đó vào một parameter được hỗ trợ.
+**The decisive point of this lesson:** passing `-Dmy.option=value` **does not make every plugin understand `my.option` automatically**. A value only takes effect if Maven/the plugin **actually uses it**, such as a goal having a parameter bound to that user property or the POM mapping that property into a supported parameter.
 
-### Học xong có thể làm gì?
+### What can you do after finishing this lesson?
 
-1. Phân biệt **user property**, **POM property**, **plugin parameter** và **Java system property**.
-2. Tra tài liệu goal để tìm chính xác dòng **User Property** thay vì đoán tên khóa.
-3. Truyền `-D...` từ terminal, Maven Wrapper hoặc CI và kiểm tra tác động thực tế.
-4. Viết `<configuration>` có thể điều khiển qua một tên property do dự án chọn.
-5. Phân biệt thay đổi **lệnh Maven** với thay đổi **JVM chạy Maven/test/ứng dụng**.
-6. Chẩn đoán trường hợp “đã truyền `-D` nhưng plugin không đổi hành vi”.
+1. Distinguish **user property**, **POM property**, **plugin parameter**, and **Java system property**.
+2. Consult goal documentation to find the exact **User Property** line instead of guessing key names.
+3. Pass `-D...` from the terminal, Maven Wrapper, or CI and verify the actual impact.
+4. Write `<configuration>` controllable via a property name chosen by the project.
+5. Distinguish changing a **Maven command** from changing the **JVM running Maven/tests/the application**.
+6. Diagnose the case "passed `-D`, yet plugin behavior did not change."
 
-## 2. Bốn khái niệm phải tách rõ
+## 2. Four Concepts to Keep Separate
 
-| Khái niệm | Ví dụ | Nơi xuất hiện | Ý nghĩa |
+| Concept | Example | Where It Appears | Meaning |
 | --- | --- | --- | --- |
-| **Maven user property** | `-Dmaven.compiler.release=17` | CLI Maven hoặc nguồn đối số Maven phù hợp | Thuộc tính người gọi cấp cho Maven session |
-| **POM property** | `<demo.mode>dev</demo.mode>` trong `<properties>` | POM/parent/profile | Giá trị cấu hình được mô hình dự án định nghĩa |
-| **Plugin parameter** | `release` của goal `compiler:compile` | Descriptor/Mojo của plugin, cấu hình `<configuration>` | Một đầu vào cụ thể của goal |
-| **JVM system property** | `java -Ddemo.mode=prod ...` | Trình khởi chạy Java | Thuộc tính của JVM đang chạy chương trình |
+| **Maven user property** | `-Dmaven.compiler.release=17` | Maven CLI or appropriate argument source | Property provided by caller to the Maven session |
+| **POM property** | `<demo.mode>dev</demo.mode>` inside `<properties>` | POM/parent/profile | Configuration value defined by the project model |
+| **Plugin parameter** | `release` of goal `compiler:compile` | Plugin descriptor/Mojo, `<configuration>` | A specific input of a goal |
+| **JVM system property** | `java -Ddemo.mode=prod ...` | Java launcher | Property of the JVM running the program |
 
-Trong ngữ cảnh Maven, cả POM property và user property đều có thể được tham chiếu qua biểu thức kiểu `${ten}`, nhưng **nguồn, phạm vi và cơ chế ưu tiên** cần được hiểu đúng. Với những property trùng tên, user property truyền trên CLI thông thường được dùng để ghi đè giá trị POM property trong Maven session; tuy nhiên, khi tham số plugin còn có `<configuration>` tường minh, default, execution-level config hoặc logic nội bộ riêng, không nên suy diễn một thứ tự ưu tiên tuyệt đối cho mọi plugin và mọi Maven version.
+In a Maven context, both POM properties and user properties can be referenced via `${name}` expressions, yet **source, scope, and precedence** must be understood properly. For properties with matching names, a user property passed on the CLI is normally used to override the POM property in the Maven session; however, when a plugin parameter also has explicit `<configuration>`, defaults, execution-level config, or custom internal logic, do not deduce an absolute precedence order across all plugins and Maven versions.
 
-**Java system property không tự là Maven user property.** Nếu chạy `java -Ddemo.mode=prod ...` sau build, nó chỉ đặt property của JVM ứng dụng đó. Nếu đặt `-Ddemo.mode=prod` trong `.mvn/jvm.config`, launcher Java đặt một JVM system property cho tiến trình Maven; đó là một tuyến đầu vào khác với đối số Maven CLI `-Ddemo.mode=prod`. Một số plugin có thể đọc cả hai nhưng không có quy tắc chung “giống nhau hoàn toàn” cho mọi trường hợp.
+**A Java system property is not automatically a Maven user property.** Running `java -Ddemo.mode=prod ...` after a build only sets a property on that application JVM. Putting `-Ddemo.mode=prod` in `.mvn/jvm.config` makes the Java launcher set a JVM system property for the Maven process; that is a different input path from the Maven CLI argument `-Ddemo.mode=prod`. Some plugins may read both, but there is no universal "completely identical" rule for every case.
 
-## 3. Cơ chế một plugin nhận giá trị từ -D
+## 3. Mechanism for a Plugin Receiving Values from `-D`
 
-Một Maven goal được triển khai bằng một Mojo có các parameter. Plugin descriptor mô tả tên, kiểu, giá trị mặc định và trong nhiều trường hợp **User Property** mà Maven/plugin cho phép dùng từ CLI.
+A Maven goal is implemented by a Mojo with parameters. The plugin descriptor describes names, types, default values, and in many cases the **User Property** that Maven/the plugin allows from the CLI.
 
-Ví dụ rút gọn về ý tưởng tác giả plugin có thể viết:
+Abbreviated example of what a plugin author might write:
 
 ```java
 @Parameter(property = "demo.limit", defaultValue = "10")
 private int limit;
 ```
 
-**Đây chỉ là đoạn minh họa Java của một plugin do người khác viết, không phải chương trình Maven Plugin đầy đủ có thể compile độc lập.** Ý nghĩa: plugin author tuyên bố parameter `limit` nhận giá trị từ user property `demo.limit`, với giá trị mặc định là 10 theo cách plugin được thiết kế.
+**This is only an illustrative Java snippet of a plugin written by someone else, not a complete standalone compilable Maven Plugin program.** Meaning: the plugin author declares that parameter `limit` accepts a value from user property `demo.limit`, with a default value of `10` as designed by the plugin.
 
-Người gọi có thể dùng:
+Callers can run:
 
 ```bash
 mvn -Ddemo.limit=25 some-plugin:some-goal
 ```
 
-*Chỉ khi* plugin thực tế có parameter/goal tương ứng, thuộc tính `demo.limit` mới có tác dụng như mong đợi. `some-plugin` và `some-goal` ở đây là tên giả định **để giải thích cơ chế**, không phải lệnh thực hành của dự án mẫu.
+*Only when* the actual plugin has that corresponding parameter/goal does `demo.limit` take effect as expected. `some-plugin` and `some-goal` here are hypothetical names **to explain the mechanism**, not practice commands for the sample project.
 
-Ở các plugin thật, parameter có thể được cấu hình bằng:
+In real plugins, a parameter can be configured via:
 
-- **User property** chính thức mà tài liệu goal liệt kê.
-- **`<configuration>` trong POM**, gán trực tiếp tên parameter.
-- **Một biểu thức trong configuration**, ví dụ `<parameter>${demo.parameter}</parameter>`. Cách này giúp dự án tự quy ước một property riêng, kể cả khi plugin không trực tiếp công bố cùng tên đó là user property.
-- **Giá trị mặc định và logic plugin**, nếu không có cấu hình hiệu lực nào cung cấp giá trị khác.
+- An official **user property** listed by the goal documentation.
+- **`<configuration>` in the POM**, assigning the parameter name directly.
+- **An expression inside configuration**, e.g., `<parameter>${demo.parameter}</parameter>`. This lets the project establish its own property convention even when the plugin does not directly expose that same name as a user property.
+- **Default values and plugin logic**, if no effective configuration supplies another value.
 
-Không phải tất cả parameter đều có user property. Một số chỉ cấu hình được bằng POM hoặc được tính theo project/runtime context. Không nên đoán tên `-D` bằng cách thêm dấu chấm vào tên parameter; **tra metadata của đúng plugin version và đúng goal**.
+Not all parameters have a user property. Some can only be configured via the POM or are computed from project/runtime context. Do not guess `-D` names by inserting dots into parameter names; **check the metadata of the exact plugin version and goal**.
 
-## 4. Cách tìm đúng User Property của một goal
+## 4. How to Find the Exact User Property of a Goal
 
-### 4.1. Từ trang tài liệu goal chính thức
+### 4.1. From the official goal documentation page
 
-Tài liệu Apache Maven cho từng goal thường có bảng **Optional Parameters** và phần chi tiết. Ví dụ:
+Official Apache Maven goal pages typically have an **Optional Parameters** table and detailed sections. Example:
 
-| Plugin / Goal | Parameter | User Property được tài liệu công bố | Công dụng |
+| Plugin / Goal | Parameter | Published User Property | Purpose |
 | --- | --- | --- | --- |
-| Compiler Plugin `compiler:compile` | `release` | `maven.compiler.release` | `javac --release` / mục tiêu Java phù hợp |
-| Compiler Plugin `compiler:compile` | `showWarnings` | `maven.compiler.showWarnings` | Hiện hoặc ẩn cảnh báo biên dịch trong phạm vi plugin |
-| Surefire Plugin `surefire:test` | `test` | `test` | Chọn test class/method |
-| Surefire Plugin `surefire:test` | `skipTests` | `skipTests` | Bỏ qua thực thi unit test |
-| Surefire Plugin `surefire:test` | `skip` | `maven.test.skip` | Bỏ qua test; kết hợp với các plugin hỗ trợ để bỏ qua cả test compilation |
-| Surefire Plugin `surefire:test` | `failIfNoTests` | `failIfNoTests` (kiểm tra ở phiên bản đang dùng) | Kiểm soát khi không tìm thấy test phù hợp |
+| Compiler Plugin `compiler:compile` | `release` | `maven.compiler.release` | `javac --release` / matching Java target |
+| Compiler Plugin `compiler:compile` | `showWarnings` | `maven.compiler.showWarnings` | Show or hide compilation warnings within plugin scope |
+| Surefire Plugin `surefire:test` | `test` | `test` | Select test class/method |
+| Surefire Plugin `surefire:test` | `skipTests` | `skipTests` | Skip unit test execution |
+| Surefire Plugin `surefire:test` | `skip` | `maven.test.skip` | Skip tests; combined with supporting plugins to also skip test compilation |
+| Surefire Plugin `surefire:test` | `failIfNoTests` | `failIfNoTests` (verify for your version) | Controls behavior when no matching tests are found |
 
-**Một khóa có thể khác tên parameter.** Ví dụ parameter `release` không dùng `-Drelease` như một quy ước chung; tài liệu Compiler Plugin xác nhận khóa `maven.compiler.release`. Ngược lại, Surefire dùng khóa `test` cho parameter `test`. Đọc đúng dòng **User Property**, không suy ra từ một ví dụ khác.
+**A key can differ from the parameter name.** For instance, parameter `release` does not use `-Drelease` as a general rule; Compiler Plugin docs confirm the key `maven.compiler.release`. Conversely, Surefire uses key `test` for parameter `test`. Read the exact **User Property** line instead of extrapolating from another example.
 
-Với `failIfNoTests`, trang goal của plugin version cụ thể mới là nguồn quyết định; dự án cũng có thể đặt nó tường minh trong POM. Nếu tham số đang dùng **không công bố user property**, hãy ánh xạ giá trị từ một POM property như trình bày ở phần 8 thay vì giả định CLI sẽ tự gắn.
+For `failIfNoTests`, the goal page of your specific plugin version is authoritative; projects can also set it explicitly in the POM. If the parameter in use **publishes no user property**, map its value from a POM property as shown in Section 8 instead of assuming the CLI will bind it automatically.
 
-### 4.2. Dùng Maven Help Plugin để tra descriptor
+### 4.2. Using Maven Help Plugin to inspect the descriptor
 
-Maven Help Plugin hỗ trợ goal `help:describe`. Có thể dùng tọa độ đầy đủ của Help Plugin để kiểm tra Maven Compiler Plugin phiên bản cụ thể:
+Maven Help Plugin supports the `help:describe` goal. You can use Help Plugin's full coordinates to inspect a specific Maven Compiler Plugin version:
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.4.0:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.13.0 -Dgoal=compile -Ddetail
 ```
 
-Với Maven Surefire Plugin 3.2.5:
+With Maven Surefire Plugin 3.2.5:
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.4.0:describe -Dplugin=org.apache.maven.plugins:maven-surefire-plugin:3.2.5 -Dgoal=test -Ddetail
 ```
 
-Trong output, tìm parameter `release`/`test`/`skipTests` và thông tin **User property**. Định dạng hiển thị phụ thuộc bản plugin và Help Plugin, nên không chép toàn bộ một dòng giả làm output ổn định.
+In the output, locate parameter `release`/`test`/`skipTests` and **User property** details. Display format depends on plugin and Help Plugin versions, so do not copy a single line assuming stable output format.
 
-Nếu dùng cú pháp ngắn:
+If using short syntax:
 
 ```bash
 mvn help:describe -Dplugin=compiler -Dgoal=compile -Ddetail
 ```
 
-thì Maven phải phân giải prefix/phiên bản plugin; trong dự án yêu cầu kiểm chứng nhất quán, **nêu tọa độ đầy đủ có version** rõ ràng hơn. Bản Java và Maven runtime vẫn phải đáp ứng yêu cầu của plugin phiên bản đó.
+Maven must resolve the plugin prefix/version; in projects requiring consistent verification, **specifying full coordinates with version** is clearer. Your Java and Maven runtime must still meet that plugin version's requirements.
 
-### 4.3. Đừng dùng help:evaluate thay cho chứng cứ plugin đã sử dụng property
+### 4.3. Do not substitute `help:evaluate` for evidence that a plugin used a property
 
-Maven Help Plugin còn hỗ trợ:
+Maven Help Plugin also supports:
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.4.0:evaluate -Dexpression=maven.compiler.release -q -DforceStdout
 ```
 
-Lệnh này giúp quan sát giá trị biểu thức/property trong Maven context. Khi ta truyền `-Dmaven.compiler.release=17`, có thể dùng nó để thấy giá trị đang có. Nhưng **Maven biết một property** không chứng minh **một plugin đã sử dụng nó**; việc đó cần được xác minh qua descriptor, log goal, cấu hình hiệu lực hoặc kết quả hành vi.
+This command lets you inspect the value of an expression/property in the Maven context. When passing `-Dmaven.compiler.release=17`, you can use it to see the value present. However, **Maven knowing a property** does not prove **a plugin used it**; that must be verified via descriptor, goal logs, effective configuration, or behavioral outcomes.
 
-Một property không được goal nào đọc vẫn có thể tồn tại trong Maven session và được hiển thị bởi công cụ hỗ trợ. Đây là lý do người học nên phân biệt “đã truyền giá trị” với “đã tác động lên parameter”.
+A property read by no goal can still exist in the Maven session and be printed by helper tools. This is why learners should distinguish "passed a value" from "affected a parameter."
 
-## 5. Cú pháp truyền user property từ dòng lệnh
+## 5. Syntax for Passing User Properties from the Command Line
 
-Mẫu chung:
+General pattern:
 
 ```text
-mvn [options] -Dten=gia-tri <phase-hoac-plugin-goal>
+mvn [options] -Dname=value <phase-or-plugin-goal>
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 mvn -B -Dmaven.compiler.release=17 clean compile
@@ -144,27 +144,27 @@ mvn -B "-Dtest=GreetingTest#formatsName" test
 mvn -B -DskipTests=true package
 ```
 
-Lưu ý:
+Notes:
 
-- `-Dten=gia-tri` là **một tham số CLI Maven**. Không phải một goal, phase hay Maven profile.
-- Đặt `-D` trước hoặc sau phase thường đều được parser Maven hỗ trợ, nhưng cách đặt gần đầu lệnh dễ đọc trong script.
-- Nếu giá trị có khoảng trắng, ký tự shell đặc biệt hoặc dấu `#` dùng để chọn method, **quote toàn bộ đối số** theo shell thực tế. Ví dụ `"-Dtest=GreetingTest#formatsName"`.
-- Các giá trị Boolean thường dùng chuỗi `true`/`false`, số nguyên dùng dạng số như `5`, nhưng **plugin parameter là nơi quyết định kiểu và giá trị hợp lệ**.
-- `-DskipTests` không nên dùng làm mặc định trong CI kiểm chứng chất lượng; nếu buộc phải bỏ test ở một stage, stage khác cần chạy thật.
-- Không truyền password, access token hoặc private key trên CLI trừ khi quy trình bảo mật tổ chức cho phép rõ ràng: tham số có thể xuất hiện trong log, process listing hoặc lịch sử shell.
+- `-Dname=value` is **a Maven CLI argument**. It is not a goal, phase, or Maven profile.
+- Placing `-D` before or after the phase is usually supported by Maven's parser, though placing it near the start of the command improves readability in scripts.
+- If the value contains spaces, special shell characters, or `#` for method selection, **quote the entire argument** per your shell. For example, `"-Dtest=GreetingTest#formatsName"`.
+- Boolean values normally use strings `true`/`false`, integers use digits like `5`, yet **the plugin parameter determines valid types and values**.
+- `-DskipTests` should not be used as a default in quality-verifying CI; if tests must be skipped in one stage, another stage must actually run them.
+- Do not pass passwords, access tokens, or private keys on the CLI unless organization security policy explicitly permits it: arguments can appear in logs, process listings, or shell history.
 
-Một lệnh chứa `-Dmaven.compiler.release=17` không cài JDK 17. Phải có JDK đủ khả năng biên dịch mục tiêu đó; cần xem `mvn -version` và Toolchains nếu dự án sử dụng.
+A command containing `-Dmaven.compiler.release=17` does not install JDK 17. A JDK capable of compiling that target must be present; check `mvn -version` and Toolchains if the project uses them.
 
-## 6. Ví dụ hoàn chỉnh Java 17 + JUnit 5: ba user property điều khiển build
+## 6. Complete Java 17 + JUnit 5 Example: Three User Properties Controlling a Build
 
-Ví dụ này có POM đủ để chạy, code Java dùng cú pháp **record của Java 17** và hai JUnit test. Nó minh họa ba hành vi có thể quan sát:
+This example includes a complete runnable POM, Java code using **Java 17 `record` syntax**, and two JUnit tests. It demonstrates three observable behaviors:
 
-1. Với mặc định POM, `mvn clean verify` compile Java 17 và chạy **2 unit test**.
-2. `-Dtest=GreetingTest#formatsName` chọn **một test method** của Surefire (3.2.5).
-3. `-Dmaven.compiler.release=11` làm biên dịch **thất bại có chủ đích** vì code có `record` yêu cầu Java 16+; nhờ đó chứng minh property tác động lên compiler.
-4. `-DskipTests=true` bỏ **thực thi** unit test mà Surefire chịu trách nhiệm, không nên coi là một lần kiểm chứng test thành công.
+1. With POM defaults, `mvn clean verify` compiles Java 17 and runs **2 unit tests**.
+2. `-Dtest=GreetingTest#formatsName` selects **one test method** in Surefire (3.2.5).
+3. `-Dmaven.compiler.release=11` causes compilation to **fail intentionally** because `record` requires Java 16+; thereby proving the property affects the compiler.
+4. `-DskipTests=true` skips unit test **execution** handled by Surefire, which should not be treated as a successful test verification.
 
-### 6.1. Cây thư mục
+### 6.1. Directory tree
 
 ```text
 plugin-user-property-demo/
@@ -174,14 +174,14 @@ plugin-user-property-demo/
     └── test/java/demo/userprop/GreetingTest.java
 ```
 
-Điều kiện:
+Prerequisites:
 
-- JDK **17+** (để biên dịch source `record` nhắm tới Java 17).
-- Một bản Maven tương thích với các plugin được pin.
-- Kết nối repository đã được phê duyệt hoặc cache có đủ JUnit và Maven plugins.
-- Thực hiện các lệnh từ thư mục gốc `plugin-user-property-demo/`.
+- JDK **17+** (to compile `record` source targeting Java 17).
+- A Maven version compatible with the pinned plugins.
+- Approved repository access or a cache containing JUnit and Maven plugins.
+- Run commands from the `plugin-user-property-demo/` root directory.
 
-### 6.2. pom.xml đầy đủ
+### 6.2. Complete `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -242,13 +242,13 @@ plugin-user-property-demo/
 </project>
 ```
 
-Ở đây `<maven.compiler.release>17</maven.compiler.release>` trong POM thiết lập giá trị **mặc định của dự án**. Compiler Plugin `3.13.0` có parameter `release` hỗ trợ user property `maven.compiler.release`. Chúng ta **không** đặt `<release>17</release>` cứng trong plugin `<configuration>`, để giữ đường ghi đè qua property dễ hiểu.
+Here `<maven.compiler.release>17</maven.compiler.release>` in the POM sets the **project default**. Compiler Plugin `3.13.0` has parameter `release` supporting user property `maven.compiler.release`. We **do not** hardcode `<release>17</release>` inside plugin `<configuration>`, keeping the property override path straightforward.
 
-JUnit Jupiter có `scope=test`, còn Surefire `3.2.5` hỗ trợ JUnit Platform. Việc pin plugin version giúp tài liệu goal và cách thực hiện các lệnh trong bài học thống nhất hơn.
+JUnit Jupiter has `scope=test`, and Surefire `3.2.5` supports JUnit Platform. Pinning plugin versions keeps goal documentation and lesson commands consistent.
 
-### 6.3. Mã Java 17 sản phẩm
+### 6.3. Production Java 17 code
 
-Tệp `src/main/java/demo/userprop/Greeting.java`:
+File `src/main/java/demo/userprop/Greeting.java`:
 
 ```java
 package demo.userprop;
@@ -271,13 +271,13 @@ public record Greeting(String name) {
 }
 ```
 
-`record` là cú pháp Java hỗ trợ chính thức từ Java 16; dùng Java 17 là phù hợp. Compact canonical constructor kiểm tra đầu vào và Java gán giá trị tham số cho thành phần record sau phần thân constructor, nên `message()` có thể đọc `name`.
+`record` is Java syntax officially supported since Java 16; Java 17 is appropriate. The compact canonical constructor validates input, and Java assigns the parameter value to the record component after the constructor body, so `message()` can read `name`.
 
-Mã chỉ dùng Java Standard Library khi chạy, nên sau compile không cần thêm JAR runtime của thư viện bên ngoài vào classpath để gọi `main`.
+The code uses only the Java Standard Library at runtime, so after compiling no external library JARs need to be added to the classpath to call `main`.
 
-### 6.4. Mã JUnit Jupiter
+### 6.4. JUnit Jupiter code
 
-Tệp `src/test/java/demo/userprop/GreetingTest.java`:
+File `src/test/java/demo/userprop/GreetingTest.java`:
 
 ```java
 package demo.userprop;
@@ -303,9 +303,9 @@ class GreetingTest {
 }
 ```
 
-Lớp `GreetingTest` có đúng hai phương thức `@Test`. Tên lớp kết thúc bằng `Test` đáp ứng quy ước phát hiện test thường gặp của Surefire. Với POM này, Surefire phát hiện và thực thi test qua JUnit Platform khi lệnh Maven chạy đến phase `test`.
+Class `GreetingTest` has exactly two `@Test` methods. Its class name ending in `Test` matches Surefire's common test discovery convention. With this POM, Surefire discovers and executes the tests via JUnit Platform when the Maven command reaches the `test` phase.
 
-### 6.5. Lần chạy chuẩn: không thay property trên CLI
+### 6.5. Baseline run: no property overridden on CLI
 
 ```bash
 mvn -version
@@ -313,123 +313,123 @@ mvn -B clean verify
 java -cp target/classes demo.userprop.Greeting
 ```
 
-Nếu môi trường phù hợp, Maven build thành công và Surefire chạy **2 test, 0 failures, 0 errors**. Phần log Maven có thể khác tùy runtime/mirror; đọc báo cáo ở:
+In a valid environment, Maven builds successfully and Surefire runs **2 tests, 0 failures, 0 errors**. Maven log details may vary by runtime/mirror; read reports at:
 
 ```text
 target/surefire-reports/
 ```
 
-Stdout **của riêng lệnh `java` thứ ba** là:
+The **stdout of the third `java` command alone** is:
 
 ```text
 Hello, Maven!
 ```
 
-`mvn -version` hiển thị Maven runtime và Java runtime đang dùng. Nếu Maven chạy dưới JDK không hỗ trợ `--release 17` thì phải sửa môi trường JDK, không thể giải quyết chỉ bằng property.
+`mvn -version` shows the Maven runtime and Java runtime in use. If Maven runs on a JDK that does not support `--release 17`, you must fix the JDK environment—it cannot be solved by properties alone.
 
-### 6.6. Truyền -Dtest để Surefire chọn test
+### 6.6. Passing `-Dtest` for Surefire test selection
 
-Chạy **cả lớp** `GreetingTest`:
+Run the **entire class** `GreetingTest`:
 
 ```bash
 mvn -B "-Dtest=GreetingTest" test
 ```
 
-Surefire nhận user property `test` cho parameter `test`. Với ví dụ này, **hai phương thức test trong lớp** được lựa chọn. Chú ý có thể không cần dấu nháy kép nếu tên class không có ký tự đặc biệt; dùng nháy kép giúp câu lệnh rõ ràng trong script.
+Surefire accepts user property `test` for parameter `test`. In this example, **both test methods in the class** are selected. Note that double quotes may be unnecessary if the class name has no special characters; quoting keeps scripts clean.
 
-Chạy **một phương thức**:
+Run **one method**:
 
 ```bash
 mvn -B "-Dtest=GreetingTest#formatsName" test
 ```
 
-Với Surefire 3.2.5 và JUnit Jupiter như ví dụ, mục tiêu là chỉ chạy test method `formatsName`. Test `rejectsBlankName` không nằm trong bộ test được yêu cầu ở lệnh này. Kiểm tra báo cáo Surefire sau khi chạy để xác nhận số test thực tế; đừng chỉ kết luận từ exit code.
+With Surefire 3.2.5 and JUnit Jupiter as shown, only test method `formatsName` is targeted. Test `rejectsBlankName` is excluded from the requested tests in this run. Check Surefire reports after running to confirm the actual test count; do not judge solely by exit code.
 
-**Quan trọng:** chọn một test class/phương thức chỉ phục vụ chẩn đoán nhanh. Trước khi merge hoặc phát hành phải chạy bộ kiểm thử đầy đủ theo chính sách nhóm.
+**Important:** selecting a single test class/method is only for quick diagnostics. Before merging or releasing, run the full test suite per team policy.
 
-### 6.7. Truyền -Dmaven.compiler.release để thay mục tiêu biên dịch
+### 6.7. Passing `-Dmaven.compiler.release` to change the compilation target
 
-POM đặt mặc định 17. Dùng đúng user property do Compiler Plugin công bố:
+The POM sets default 17. Use the exact user property published by Compiler Plugin:
 
 ```bash
 mvn -B -Dmaven.compiler.release=17 clean compile
 ```
 
-Lệnh này đặt mục tiêu Java 17, phù hợp source `record` và dự kiến thành công.
+This sets target Java 17, matching the `record` source and expected to succeed.
 
-Bây giờ **cố ý thử cấu hình sai**:
+Now **intentionally test an invalid configuration**:
 
 ```bash
 mvn -B -Dmaven.compiler.release=11 clean compile
 ```
 
-Với JDK hỗ trợ `--release 11`, Maven Compiler Plugin yêu cầu biên dịch theo Java 11 và **dự kiến build thất bại** vì Java 11 không hỗ trợ khai báo `record`. Nội dung exact của error message có thể khác giữa JDK/Compiler Plugin, nhưng thường chỉ ra record/syntax không được hỗ trợ ở release 11.
+On a JDK supporting `--release 11`, Maven Compiler Plugin requests compilation targeting Java 11 and the **build is expected to fail** because Java 11 does not support `record` declarations. The exact error message wording varies across JDK/Compiler Plugin versions, but typically indicates `record`/syntax is unsupported at release 11.
 
-Đây là phép thử an toàn trong dự án mẫu, không nên áp dụng tùy tiện để làm pipeline sản xuất thất bại. Sau thí nghiệm, **khôi phục build bằng lệnh hoàn chỉnh**:
+This is a safe experiment in a sample project and should not be used arbitrarily to break production pipelines. After the experiment, **restore the build with a full command**:
 
 ```bash
 mvn -B clean verify
 ```
 
-Lệnh mới không còn `-Dmaven.compiler.release=11`, vì vậy POM lại cung cấp giá trị mặc định 17. Điều này chứng minh một user property CLI được cấp theo **lần chạy Maven** chứ không sửa file `pom.xml` trên đĩa.
+The new command omits `-Dmaven.compiler.release=11`, so the POM supplies the default `17` again. This proves a CLI user property applies per **Maven invocation** without editing `pom.xml` on disk.
 
-### 6.8. Truyền -DskipTests để quan sát tác động nhưng không coi là QA pass
+### 6.8. Passing `-DskipTests` to observe its effect without treating it as QA pass
 
 ```bash
 mvn -B -DskipTests=true clean package
 ```
 
-Surefire `3.2.5` có parameter `skipTests` tương ứng user property `skipTests`. Nó bỏ **việc chạy** test; việc biên dịch test có thể vẫn xảy ra như bình thường ở lifecycle. Nếu Maven tạo JAR thành công, đó **không** chứng minh hai test vừa được thực thi.
+Surefire `3.2.5` has parameter `skipTests` corresponding to user property `skipTests`. It skips **running** tests; test compilation can still happen normally in the lifecycle. If Maven builds the JAR successfully, that **does not** prove the two tests just ran.
 
-Phân biệt:
+Distinguish:
 
-| Thuộc tính | Tác dụng phổ biến trong dự án có Compiler/Surefire plugin tương thích | Lưu ý |
+| Property | Common Effect in Projects with Compatible Compiler/Surefire Plugins | Note |
 | --- | --- | --- |
-| `-DskipTests=true` | Bỏ qua chạy unit test của Surefire; test source thường vẫn được biên dịch | Không dùng làm bằng chứng test pass |
-| `-Dmaven.test.skip=true` | Có thể bỏ qua cả compile test và thực thi test vì Compiler/Surefire cùng hỗ trợ thuộc tính này | Không tương đương skipTests |
-| `-Dtest=GreetingTest` | Chọn lớp test cần chạy; không phải yêu cầu bỏ test | Kiểm chứng số test và exit code |
-| `-Dmaven.compiler.release=17` | Nhắm Java release 17 cho Compiler Plugin khi parameter được bind đúng | Không cài JDK 17 |
+| `-DskipTests=true` | Skips running Surefire unit tests; test sources are still normally compiled | Do not use as proof tests passed |
+| `-Dmaven.test.skip=true` | Can skip both test compilation and test execution because both Compiler and Surefire support this property | Not equivalent to `skipTests` |
+| `-Dtest=GreetingTest` | Selects test class to run; not a request to skip tests | Verify test count and exit code |
+| `-Dmaven.compiler.release=17` | Targets Java release 17 for Compiler Plugin when parameter is bound properly | Does not install JDK 17 |
 
-Với Failsafe/integration tests và các phiên bản plugin khác, **không được tự suy luận rằng một cờ skip duy nhất luôn điều khiển mọi bộ test**. Phải kiểm tra tài liệu của từng plugin/version và POM thực tế.
+With Failsafe/integration tests and other plugin versions, **do not assume a single skip flag controls every test suite**. Check each plugin/version's documentation and the actual POM.
 
-Để xác minh đúng trạng thái cuối, chạy lại:
+To verify the final state properly, run again:
 
 ```bash
 mvn -B clean verify
 ```
 
-Sau đó đọc `target/surefire-reports` và xác nhận **hai test đã chạy**, không bị skip. Không thay thế bước này bằng `mvn package -DskipTests`.
+Then inspect `target/surefire-reports` and confirm **both tests ran**, not skipped. Do not substitute `mvn package -DskipTests` for this step.
 
-## 7. User property có tác động ở mức project/Maven session, không phải tự đổi chương trình Java
+## 7. User Properties Act at the Project/Maven Session Level, Not Automatically Changing Java Programs
 
-Đây là điểm dễ nhầm khi học Maven:
+This is a common point of confusion when learning Maven:
 
 ```bash
 mvn -B -Ddemo.message=Hello test
 java -cp target/classes demo.userprop.Greeting
 ```
 
-`-Ddemo.message=Hello` tạo user property trong Maven session. Nhưng trong POM và code mẫu không có plugin hoặc biểu thức nào dùng `demo.message`. Chương trình Java tiếp tục in:
+`-Ddemo.message=Hello` creates a user property in the Maven session. However, in the sample POM and code, no plugin or expression uses `demo.message`. The Java program continues printing:
 
 ```text
 Hello, Maven!
 ```
 
-Nếu đổi thành:
+If changed to:
 
 ```bash
 java -Ddemo.message=Hello -cp target/classes demo.userprop.Greeting
 ```
 
-ta đang đặt **JVM system property cho ứng dụng Java mới được khởi chạy**. Tuy nhiên, `Greeting.java` không gọi `System.getProperty("demo.message")` nên kết quả in ra **vẫn** là `Hello, Maven!`.
+we are setting a **JVM system property for the newly launched Java application**. Still, `Greeting.java` never calls `System.getProperty("demo.message")`, so the printed output is **still** `Hello, Maven!`.
 
-Tóm lại, **một property tồn tại không bắt buộc mọi thành phần sử dụng nó**. Plugin phải khai báo hỗ trợ hoặc POM phải ánh xạ property; Java runtime cũng cần code/configuration riêng để đọc nó.
+In short, **a property existing does not force every component to use it**. A plugin must declare support or the POM must map the property; the Java runtime also needs its own code/configuration to read it.
 
-## 8. Truyền property do dự án đặt tên bằng <configuration>
+## 8. Passing a Project-Named Property via `<configuration>`
 
-Không phải mọi plugin parameter có user property sẵn. Dự án vẫn có thể làm một parameter configurable **nếu plugin có tham số tương ứng trong POM**.
+Not every plugin parameter has a built-in user property. A project can still make a parameter configurable **if the plugin has a matching parameter in the POM**.
 
-Giả sử muốn đặt quy tắc `failIfNoTests` của Surefire từ tên property do dự án quản lý, `demo.tests.required`. Đặt trong `<properties>`:
+Suppose you want to set Surefire's `failIfNoTests` rule from a project-managed property name, `demo.tests.required`. Place in `<properties>`:
 
 ```xml
 <properties>
@@ -437,7 +437,7 @@ Giả sử muốn đặt quy tắc `failIfNoTests` của Surefire từ tên prop
 </properties>
 ```
 
-Sau đó khai báo plugin Surefire:
+Then declare the Surefire plugin:
 
 ```xml
 <plugin>
@@ -450,30 +450,30 @@ Sau đó khai báo plugin Surefire:
 </plugin>
 ```
 
-Cả hai là **các đoạn XML cần đặt vào đúng vị trí trong một POM hợp lệ**, không phải tệp `pom.xml` hoàn chỉnh thứ hai. Ý nghĩa:
+Both are **XML snippets to insert at the proper places in a valid POM**, not a second complete `pom.xml`. Meaning:
 
-1. Parameter `failIfNoTests` là parameter của Surefire.
-2. POM đặt giá trị của parameter đó bằng biểu thức `${demo.tests.required}`.
-3. Dự án khai báo mặc định `true`.
-4. Người gọi có thể truyền:
+1. Parameter `failIfNoTests` is a Surefire parameter.
+2. The POM sets that parameter's value using expression `${demo.tests.required}`.
+3. The project declares a default of `true`.
+4. Callers can pass:
 
 ```bash
 mvn -B -Ddemo.tests.required=false test
 ```
 
-Khi biểu thức được Maven/plugin giải quyết phù hợp, user property ghi đè giá trị mặc định của project và thay đổi cấu hình `failIfNoTests` trong lần gọi đó. **Nhưng trong dự án mẫu đã có test, việc đổi flag này không tự khiến test thất bại hay bị bỏ qua**: nó chỉ điều khiển hành vi khi Surefire **không tìm thấy test**.
+When the expression is resolved by Maven/the plugin appropriately, the user property overrides the project default and changes `failIfNoTests` for that run. **In the sample project that already has tests, toggling this flag will not cause tests to fail or be skipped**: it only controls behavior when Surefire **finds no tests**.
 
-Điều cần phân biệt:
+Points to distinguish:
 
-- `-DfailIfNoTests=false` là tên **do chính parameter/plugin có thể công bố** tùy version.
-- `-Ddemo.tests.required=false` là tên **do nhóm định nghĩa và nối vào POM**.
-- Nếu bỏ phần `<failIfNoTests>${demo.tests.required}</failIfNoTests>` khỏi configuration, một property tự đặt tên như `demo.tests.required` sẽ **không còn tự động điều khiển Surefire** chỉ vì nó hiện diện.
+- `-DfailIfNoTests=false` is the name **the parameter/plugin itself may expose** depending on version.
+- `-Ddemo.tests.required=false` is the name **defined by the team and wired into the POM**.
+- If `<failIfNoTests>${demo.tests.required}</failIfNoTests>` is removed from configuration, a custom-named property like `demo.tests.required` will **no longer control Surefire automatically** merely by being present.
 
-Trong code review, cách ánh xạ tường minh giúp người đọc biết dự án cung cấp “núm điều chỉnh” nào mà không cần nhớ mọi tên property nội bộ của plugin.
+In code reviews, explicit mapping helps readers see which "knobs" the project exposes without having to memorize every plugin's internal property names.
 
-### 8.1. Khi plugin không có parameter tương ứng
+### 8.1. When the plugin has no matching parameter
 
-Nếu plugin không có parameter `fooBar`, thêm:
+If a plugin has no `fooBar` parameter, adding:
 
 ```xml
 <configuration>
@@ -481,11 +481,11 @@ Nếu plugin không có parameter `fooBar`, thêm:
 </configuration>
 ```
 
-không có nghĩa plugin sẽ tự thực hiện hành vi mới. Plugin có thể bỏ qua cấu hình không được hỗ trợ hoặc báo lỗi tùy implementation/validation. **POM interpolation không tự tạo tính năng cho plugin**. Cần xác nhận parameter thật trên trang goal chính thức.
+does not mean the plugin will magically implement new behavior. The plugin may ignore unsupported configuration or throw an error depending on implementation/validation. **POM interpolation does not invent features for a plugin.** Verify real parameters on the official goal page.
 
-## 9. Tránh ghi đè tường minh mà không biết precedence
+## 9. Avoiding Explicit Overrides Without Knowing Precedence
 
-Một tình huống dễ gây nhầm:
+An easily confusing scenario:
 
 ```xml
 <plugin>
@@ -498,15 +498,15 @@ Một tình huống dễ gây nhầm:
 </plugin>
 ```
 
-Sau đó chạy:
+Followed by running:
 
 ```bash
 mvn -Dmaven.compiler.release=11 compile
 ```
 
-Có thể người viết kỳ vọng version 11 “tự thắng” vì CLI `-D`. Tuy nhiên, ở đây POM đã gán `<release>17</release>` **tường minh**. Plugin còn có cơ chế cấu hình/ưu tiên riêng, nên không thể áp quy tắc “mọi user property luôn ghi đè mọi plugin XML config” cho mọi plugin.
+The author might expect version 11 to "automatically win" because of CLI `-D`. However, here the POM assigned `<release>17</release>` **explicitly**. Plugins also have their own configuration/precedence rules, so you cannot apply a rule "every user property always overrides every XML plugin config" across all plugins.
 
-Nếu mong muốn được điều khiển từ CLI, hãy thiết kế **một nguồn sự thật rõ ràng**. Ví dụ:
+If CLI control is desired, design **one clear source of truth**. Example:
 
 ```xml
 <properties>
@@ -527,13 +527,13 @@ Nếu mong muốn được điều khiển từ CLI, hãy thiết kế **một n
 </build>
 ```
 
-Đây là một **đoạn con của POM**, không được đặt song song với phần `<build>` đã có trong ví dụ đầy đủ nếu chưa hợp nhất XML. Người gọi dùng `-Ddemo.java.release=17` hoặc `-Ddemo.java.release=11` theo chính sách. Không dùng đồng thời nhiều property tương tự mà không nắm rõ cái nào có hiệu lực. Với ứng dụng viết bằng Java 17 `record`, chọn release 11 vẫn gây lỗi compile đúng như đã giải thích.
+This is a **POM sub-snippet**, not meant to sit alongside the existing `<build>` in the complete example without merging the XML. Callers use `-Ddemo.java.release=17` or `-Ddemo.java.release=11` per policy. Do not use multiple similar properties simultaneously without knowing which takes effect. For an app written with Java 17 `record`, choosing release 11 still causes compilation to fail as explained.
 
-**Quy tắc thực tế:** khi `-D...` có vẻ bị bỏ qua, hãy xem **cấu hình plugin hiệu lực ở đúng execution** và tài liệu parameter, không chỉ xem giá trị property trong Maven session.
+**Practical rule:** when `-D...` appears ignored, inspect the **effective plugin configuration at the exact execution** and parameter docs, not just the property value in the Maven session.
 
-## 10. Project property, user property và phạm vi nhiều module
+## 10. Project Properties, User Properties, and Multi-Module Scope
 
-Trong Maven Reactor có nhiều module:
+In a multi-module Maven Reactor:
 
 ```text
 root/
@@ -543,127 +543,127 @@ root/
 └── app/pom.xml
 ```
 
-Khi chạy từ root:
+When running from the root:
 
 ```bash
 mvn -B -Dmaven.compiler.release=17 clean verify
 ```
 
-user property ở CLI thuộc về **Maven session đang chạy Reactor**. Nó có thể được các goal Compiler Plugin trong nhiều module cùng quan sát, **nếu từng module dùng parameter/property tương ứng** và không có configuration ghi đè theo cơ chế áp dụng.
+the CLI user property belongs to the **Maven session running the Reactor**. It can be observed by Compiler Plugin goals across multiple modules **if each module uses the corresponding parameter/property** and has no overriding configuration under the active rules.
 
-Nhưng:
+However:
 
-- Module `api` có thể dùng một compiler configuration riêng hoặc toolchain khác.
-- Module `app` có thể có profile/execution khác, làm parameter hiệu lực khác.
-- Plugin không chạy trong một module thì property của plugin đó không có cơ hội tác động ở module ấy.
-- `<modules>` là cơ chế tổng hợp; `<parent>` mới giúp module kế thừa POM properties/plugin management. **Chỉ thuộc cùng Reactor không chứng minh mọi module đã kế thừa cấu hình giống nhau**.
-- Nếu `-Dtest=GreetingTest` áp dụng cho một Reactor có nhiều module không có test khớp tên, Surefire có thể thất bại ở module không có test được chỉ định. Khi chọn test trong một module, cân nhắc `-pl` và `-am` thích hợp cùng cấu hình Surefire.
+- Module `api` might use a separate compiler configuration or a different toolchain.
+- Module `app` might have a different profile/execution, yielding a different effective parameter.
+- If a plugin does not run in a module, that plugin's property has no chance to act in that module.
+- `<modules>` is an aggregation mechanism; `<parent>` is what lets modules inherit POM properties/`pluginManagement`. **Merely belonging to the same Reactor does not prove every module inherited the same configuration.**
+- If `-Dtest=GreetingTest` applies across a Reactor containing modules with no matching test, Surefire can fail on modules lacking that specified test. When selecting a test in one module, consider `-pl` and `-am` properly along with Surefire config.
 
-Ví dụ chỉ kiểm thử module `app` (khi module này đã có các artifact nội bộ cần thiết hoặc được xây đúng Reactor):
+Example testing only module `app` (when that module already has required internal artifacts or is built properly in the Reactor):
 
 ```bash
 mvn -B -pl :app -am "-Dtest=GreetingTest" test
 ```
 
-**Cảnh báo:** `-am` có thể đưa thêm module vào lần chạy, và `-Dtest=GreetingTest` có thể áp lên Surefire của những module đó. Vì vậy, khi test class chỉ tồn tại ở app, lệnh có thể cần cấu hình cụ thể để không fail ở module upstream; đừng mặc định sao chép lệnh này sang CI. Với module demo đơn POM ở phần 6, `mvn -Dtest=GreetingTest test` là lựa chọn đơn giản, rõ ràng.
+**Warning:** `-am` can pull additional modules into the run, and `-Dtest=GreetingTest` can apply to Surefire in those modules too. Thus, when the test class exists only in `app`, the command may need specific settings to avoid failing upstream modules; do not blindly copy this command into CI. With the single-POM demo in Section 6, `mvn -Dtest=GreetingTest test` is simple and clear.
 
-## 11. Cấu hình Maven session bằng .mvn/maven.config và biến môi trường
+## 11. Configuring the Maven Session with `.mvn/maven.config` and Environment Variables
 
-Một số repository muốn đặt **Maven CLI arguments dùng chung**. Tệp `.mvn/maven.config` có thể chứa:
+Some repositories want to set **shared Maven CLI arguments**. `.mvn/maven.config` can contain:
 
 ```text
 -B
 -Dmaven.compiler.release=17
 ```
 
-Với Maven **3.9+**, mỗi tham số Maven trong `maven.config` cần nằm trên một dòng riêng. Những tham số này tham gia quá trình gọi Maven theo cấu hình project; tên property vẫn phải được plugin/POM hỗ trợ mới tạo tác động.
+With Maven **3.9+**, each Maven argument in `maven.config` should be on its own line. These arguments participate in Maven invocation per project configuration; property names still must be supported by plugins/POM to take effect.
 
-Tuy nhiên, đối với các property **điều chỉnh kết quả test, mức Java hoặc việc skip test**, cần cân nhắc xem chúng có thực sự nên là mặc định chung cho mọi thành viên và CI hay không. Không commit `-DskipTests=true` như mặc định chỉ để build nhanh nếu quy trình yêu cầu test được thực thi.
+However, for properties that **alter test outcomes, Java level, or test skipping**, consider carefully whether they truly belong as shared defaults for every contributor and CI. Do not commit `-DskipTests=true` as a default just for faster builds if the workflow requires tests to execute.
 
-Phân biệt các kênh đầu vào:
+Distinguishing input channels:
 
-| Nguồn | Ví dụ | Tác động chủ yếu |
+| Source | Example | Primary Effect |
 | --- | --- | --- |
-| Maven CLI | `mvn -Dtest=GreetingTest test` | User property của Maven session |
-| `.mvn/maven.config` | `-Dmaven.compiler.release=17` | Maven CLI argument dùng chung project |
-| `MAVEN_ARGS` (bản Maven hỗ trợ) | `-B -Ddemo.mode=ci` | Maven arguments qua biến môi trường |
-| `MAVEN_OPTS` | `-Xmx1g` | JVM options của tiến trình Maven |
-| `.mvn/jvm.config` | `-Xmx512m` | JVM options của tiến trình Maven |
-| `java -D...` | `java -Ddemo.mode=ci ...` | System property của **JVM ứng dụng** |
+| Maven CLI | `mvn -Dtest=GreetingTest test` | Maven session user property |
+| `.mvn/maven.config` | `-Dmaven.compiler.release=17` | Project-shared Maven CLI argument |
+| `MAVEN_ARGS` (supported Maven versions) | `-B -Ddemo.mode=ci` | Maven arguments via environment variable |
+| `MAVEN_OPTS` | `-Xmx1g` | JVM options of the Maven process |
+| `.mvn/jvm.config` | `-Xmx512m` | JVM options of the Maven process |
+| `java -D...` | `java -Ddemo.mode=ci ...` | System property of the **application JVM** |
 
-**Không nhầm:** `maven.config` phục vụ Maven CLI, còn `jvm.config` và `MAVEN_OPTS` phục vụ Java launcher của Maven. Một `-D` trong JVM options bắt đầu là **system property**, khác đường đi user property `-D` trên Maven CLI.
+**Do not confuse:** `maven.config` serves Maven CLI, while `jvm.config` and `MAVEN_OPTS` serve Maven's Java launcher. A `-D` in JVM options starts as a **system property**, which follows a different path from a `-D` user property on Maven CLI.
 
-Đặc biệt, truyền `-Dfoo=value` cho **Maven** không tự đảm bảo JVM fork của Surefire hay ứng dụng sau build nhận cùng một Java system property. Với Surefire, các system properties đưa vào JVM test phụ thuộc tham số và cơ chế của **đúng phiên bản Surefire**, như `systemPropertyVariables`, việc promote user properties và cấu hình fork. Với ứng dụng sau build, phải dùng launcher/runtime config thích hợp.
+In particular, passing `-Dfoo=value` to **Maven** does not automatically guarantee that Surefire's forked JVM or the post-build application receives that same Java system property. For Surefire, system properties forwarded to the test JVM depend on the parameters and mechanisms of your **exact Surefire version**, such as `systemPropertyVariables`, user-property promotion, and fork settings. For post-build applications, use appropriate launcher/runtime configuration.
 
-## 12. Kiểm tra giá trị thực tế thay vì đoán mức ưu tiên
+## 12. Checking Actual Values Instead of Guessing Precedence
 
-Một quy trình chẩn đoán nên đi từ **input → configuration → goal execution → output**.
+A diagnostic workflow should proceed from **input → configuration → goal execution → output**.
 
-### 12.1. Kiểm tra input
+### 12.1. Checking input
 
 ```bash
 mvn -version
 mvn org.apache.maven.plugins:maven-help-plugin:3.4.0:evaluate -Dexpression=maven.compiler.release -q -DforceStdout
 ```
 
-Xem Maven/JDK runtime và giá trị property trong Maven context. Nếu dùng user property tường minh:
+Check Maven/JDK runtime and the property value in the Maven context. With an explicit user property:
 
 ```bash
 mvn -Dmaven.compiler.release=17 org.apache.maven.plugins:maven-help-plugin:3.4.0:evaluate -Dexpression=maven.compiler.release -q -DforceStdout
 ```
 
-Stdout của lệnh Help Plugin có thể khác theo phiên bản, project và mode quiet, nhưng mục tiêu kiểm chứng là **giá trị biểu thức** `maven.compiler.release`.
+Help Plugin stdout can vary by version, project, and quiet mode, yet the verification target is the **value of expression** `maven.compiler.release`.
 
-### 12.2. Kiểm tra cấu hình hiệu lực
+### 12.2. Checking effective configuration
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.4.0:effective-pom
 ```
 
-Tìm `<build><plugins>`, `<pluginManagement>`, execution của goal và các biểu thức trong `<configuration>`. Với Maven có profile, parent hoặc nhiều module, kiểm tra đúng POM/module mà goal sẽ chạy.
+Locate `<build><plugins>`, `<pluginManagement>`, the goal's execution, and expressions inside `<configuration>`. When Maven has profiles, parents, or multiple modules, check the exact POM/module where the goal will run.
 
-**Cần lưu ý:** effective POM mô tả **mô hình Maven hiệu lực**, không phải lúc nào cũng phản ánh toàn bộ giá trị parameter đã được plugin tự tính ở runtime. Vì vậy, nó là một bằng chứng quan trọng nhưng không thay thế quan sát goal và output.
+**Note:** the effective POM describes the **effective Maven model**, which does not always reflect all parameter values computed dynamically by the plugin at runtime. Thus it is important evidence, not a substitute for observing the goal and its output.
 
-### 12.3. Kiểm tra parameter chính thức
+### 12.3. Checking official parameters
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.4.0:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.13.0 -Dgoal=compile -Ddetail
 ```
 
-Tìm dòng về `release` và **User Property: maven.compiler.release**. Nếu không có property tương ứng ở parameter cần thay, không nên tự đoán thêm một tên `-D` khác.
+Find the entry for `release` and **User Property: maven.compiler.release**. If the parameter you want to change has no matching property, do not invent another `-D` name.
 
-### 12.4. Kiểm tra tác động tại goal
+### 12.4. Checking impact at the goal
 
-Chạy goal/lifecycle trong phạm vi an toàn:
+Run the goal/lifecycle in a safe scope:
 
 ```bash
 mvn -B -Dmaven.compiler.release=17 clean compile
 ```
 
-Xem version Compiler Plugin ở log, thông số compiler được áp dụng và kết quả compile. Với tình huống cần chứng minh khác biệt, dùng phép thử Java 17 `record` ở phần 6: ép release 11 gây lỗi có chủ đích, sau đó khôi phục 17 và build lại.
+Inspect the Compiler Plugin version in the log, applied compiler settings, and compile outcome. When needing to prove a difference, use the Java 17 `record` test from Section 6: force release 11 to trigger an intentional failure, then restore 17 and rebuild.
 
-Với Surefire:
+For Surefire:
 
 ```bash
 mvn -B "-Dtest=GreetingTest#formatsName" test
 ```
 
-Xem `target/surefire-reports` để xác nhận method cụ thể đã chạy. Không chỉ tin rằng Maven chấp nhận `-Dtest` là đã chọn đúng method.
+Check `target/surefire-reports` to confirm the exact method ran. Do not simply assume Maven accepting `-Dtest` means the right method was selected.
 
-## 13. Cảnh báo kiểu dữ liệu, giá trị mặc định và tên property
+## 13. Warnings on Data Types, Default Values, and Property Names
 
-### 13.1. Parameter kiểu boolean
+### 13.1. Boolean parameters
 
 ```bash
 mvn -DskipTests=true test
 mvn -DskipTests=false test
 ```
 
-Ở plugin hỗ trợ `skipTests`, hai giá trị có ý nghĩa khác nhau. Nhưng nếu POM/execution cấu hình tường minh hoặc có nhiều plugin/test runners, cần kiểm tra điều gì **thực sự chạy**. Không suy ra `skipTests=false` luôn thắng mọi cơ chế skip khác như `maven.test.skip=true` hoặc profile riêng.
+On plugins supporting `skipTests`, the two values have distinct meanings. However, if the POM/execution configures things explicitly or there are multiple plugins/test runners, check what **actually runs**. Do not assume `skipTests=false` always overrides other skip mechanisms like `maven.test.skip=true` or dedicated profiles.
 
-### 13.2. Parameter kiểu số, danh sách hoặc đường dẫn
+### 13.2. Numeric, list, or path parameters
 
-Một plugin có thể định nghĩa parameter kiểu số, đường dẫn hoặc collection. Việc chuyển đổi từ chuỗi `-D...` phụ thuộc loại tham số và cú pháp plugin hỗ trợ. Ví dụ **không có plugin thật kèm theo**:
+A plugin can define parameters of numeric, path, or collection types. Converting from `-D...` strings depends on the parameter type and the syntax supported by the plugin. Example **with no real plugin attached**:
 
 ```text
 -Ddemo.timeout=30
@@ -671,71 +671,71 @@ Một plugin có thể định nghĩa parameter kiểu số, đường dẫn ho�
 -Ddemo.output=target/reports
 ```
 
-Các khóa này **chỉ là minh họa**. Đừng kết luận plugin tự parse danh sách ngăn cách dấu phẩy hay tự tạo thư mục chỉ vì property trông hợp lý; hãy xem documentation của goal cụ thể.
+These keys are **illustrative only**. Do not conclude a plugin parses comma-separated lists or creates directories automatically just because a property looks reasonable; check the specific goal's documentation.
 
-### 13.3. Chú ý name collision
+### 13.3. Watch out for name collisions
 
-Một tên như `test`, `skipTests` hoặc `maven.compiler.release` có thể được plugin khác đọc hoặc POM tự sử dụng. Khi đặt tên property riêng, nên chọn **namespace rõ nghĩa**, ví dụ `demo.tests.required` hoặc `company.build.channel`, và ghi vào README với default, kiểu dữ liệu, phạm vi và nơi sử dụng.
+Names like `test`, `skipTests`, or `maven.compiler.release` may be read by another plugin or used directly by the POM. When naming custom properties, choose a **meaningful namespace**, such as `demo.tests.required` or `company.build.channel`, and document default, data type, scope, and usage location in the README.
 
-Tránh dùng một property tên quá chung như `mode`, `version` hoặc `output` cho nhiều mục đích mâu thuẫn. Nếu một CLI `-D` được truyền cho cả Reactor, rủi ro ảnh hưởng nhiều module càng lớn.
+Avoid overly generic property names like `mode`, `version`, or `output` for conflicting purposes. If a CLI `-D` is passed to an entire Reactor, the risk of affecting multiple modules grows even larger.
 
-## 14. Khi nào không nên dùng CLI property?
+## 14. When Should CLI Properties Not Be Used?
 
-User property hữu ích để **tinh chỉnh một lần chạy**, nhưng không phải lựa chọn phù hợp cho mọi thiết lập.
+User properties are handy for **tweaking a single run**, yet they are not the right choice for every setting.
 
-| Nhu cầu | Nguồn cấu hình thường phù hợp hơn | Vì sao |
+| Need | More Suitable Config Source | Why |
 | --- | --- | --- |
-| Phiên bản dependency/library | `dependencies`/`dependencyManagement` | Phải được review và quản lý qua POM/BOM |
-| Phiên bản plugin | `plugins`/`pluginManagement` | Tránh build thay đổi vì plugin metadata |
-| Logic plugin/goal/phase | `<configuration>` và `<executions>` trong POM | Ghi lại cấu trúc quy trình build, không ẩn ở CLI |
-| Build biến thể nhiều tham số | Maven profile đã định nghĩa rõ ràng | Dễ review nhóm lựa chọn |
-| Token, password, khóa bí mật | Secret manager/CI credentials/settings bảo vệ đúng mức | CLI/log có thể rò rỉ |
-| JDK chạy Maven | `JAVA_HOME`/Toolchains/CI image | `-Dmaven.compiler.release` không tự cài JDK |
-| JVM options của Maven | `MAVEN_OPTS`/`.mvn/jvm.config` | Chúng được xử lý trước khi Maven chạy |
-| JVM options của ứng dụng | App launcher/container config | Không tự kế thừa Maven user property |
-| Một test class/method tạm thời | `-Dtest=...` khi Surefire hỗ trợ | Tiện cho điều tra lỗi, không thay full test suite |
-| Giá trị đơn giản cần đổi theo job | `-Dten=value` nếu plugin/POM hỗ trợ | Không cần sửa POM cho mỗi lần build |
+| Dependency/library versions | `dependencies`/`dependencyManagement` | Must be reviewed and managed via POM/BOM |
+| Plugin versions | `plugins`/`pluginManagement` | Prevents builds from shifting via plugin metadata |
+| Plugin/goal/phase logic | `<configuration>` and `<executions>` in POM | Documents build process structure rather than hiding it in CLI |
+| Multi-parameter build variants | Clearly defined Maven profiles | Easy to review groups of options |
+| Tokens, passwords, secret keys | Secret manager / CI credentials / properly secured settings | CLI/logs can leak them |
+| JDK running Maven | `JAVA_HOME`/Toolchains/CI image | `-Dmaven.compiler.release` does not install a JDK |
+| Maven JVM options | `MAVEN_OPTS`/`.mvn/jvm.config` | Processed before Maven starts |
+| Application JVM options | App launcher/container config | Does not automatically inherit Maven user properties |
+| One temporary test class/method | `-Dtest=...` when Surefire supports it | Convenient for debugging, not a replacement for the full test suite |
+| Simple value varying per job | `-Dname=value` if plugin/POM supports it | No POM edits needed per build |
 
-Đặc biệt không dùng `-DskipTests=true` hoặc `-Dmaven.test.skip=true` làm “cách sửa” khi test fail. Chúng thay đổi việc thực thi test chứ không xử lý lỗi nghiệp vụ.
+In particular, never use `-DskipTests=true` or `-Dmaven.test.skip=true` as a "fix" when tests fail. They alter test execution rather than fixing business logic defects.
 
-## 15. Các lỗi phổ biến và cách xử lý
+## 15. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh/khắc phục |
+| Symptom | Common Cause | How to Verify / Fix |
 | --- | --- | --- |
-| Truyền `-Dfoo=bar` nhưng plugin không đổi | Parameter không hỗ trợ user property `foo`; POM không tham chiếu nó | Tra mục **User Property** trong tài liệu goal, hoặc thêm ánh xạ POM đúng |
-| Truyền `-Drelease=17` nhưng compiler vẫn dùng bản khác | Nhầm tên khóa `release` với `maven.compiler.release` | Dùng `-Dmaven.compiler.release=17` cho Compiler Plugin khi phù hợp |
-| `-Dmaven.compiler.release=17` nhưng compiler vẫn dùng cấu hình khác | `<configuration><release>...` tường minh, execution/profile hoặc plugin version khác | Xem effective POM/module, docs và log goal thực thi |
-| Truyền `-Dtest=...` nhưng Surefire không tìm test | Sai tên class/method, không có test phù hợp, Reactor có module khác | Xem reports, tên file/method, `-pl`/`-am` và Surefire version |
-| `-DskipTests=true` mà CI xanh | Test bị skip, không chứng minh chất lượng | Bỏ skip trong stage QA và đọc test count |
-| `maven.test.skip` bị hiểu là giống `skipTests` | Có plugin hỗ trợ bỏ test compilation lẫn test execution | Đọc docs Compiler/Surefire, chạy thử trên project mẫu |
-| Property trong `maven.config` không có hiệu lực | Launcher không đọc đúng project root hoặc cú pháp theo version sai | Kiểm tra root, Maven version và mỗi option một dòng với Maven 3.9+ |
-| Tham số có khoảng trắng/ký tự đặc biệt lỗi | Shell tách chuỗi hoặc diễn giải ký tự | Quote toàn bộ `-Dkey=value` theo shell |
-| `-Dfoo=value` trên Maven nhưng Java app không thấy | Đã truyền vào Maven session, không phải JVM app | Cấu hình plugin để chuyển giá trị hoặc truyền cho Java runtime riêng |
-| Plugin nhận chuỗi nhưng báo lỗi chuyển kiểu | Giá trị không hợp lệ với parameter boolean/number/enum/path | Xem tài liệu kiểu, default và accepted values |
-| Chỉ một module thấy property | Goal/configuration chỉ chạy ở module đó, hoặc config/profile bị override | Đọc effective POM từng module và log Reactor |
-| IDE hoạt động khác terminal/CI | IDE tự chọn Maven/JDK/profile/arguments khác | So Maven Wrapper, JDK, effective POM và command |
-| Property chứa token lộ trong log | Dùng CLI thay cơ chế bảo mật | Chuyển sang secret manager/settings bảo vệ, không in giá trị |
-| Cứ đổi `-D` mà không hiệu quả | Bản plugin và goal khác tài liệu đang tra | Pin version plugin, dùng `help:describe` cho version thực |
+| Passed `-Dfoo=bar` yet plugin does not change | Parameter does not support user property `foo`; POM does not reference it | Check **User Property** in goal docs, or add proper POM mapping |
+| Passed `-Drelease=17` yet compiler uses another version | Confused key name `release` with `maven.compiler.release` | Use `-Dmaven.compiler.release=17` for Compiler Plugin when appropriate |
+| `-Dmaven.compiler.release=17` yet compiler uses different config | Explicit `<configuration><release>...`, execution/profile, or different plugin version | Inspect module effective POM, docs, and goal execution log |
+| Passed `-Dtest=...` yet Surefire finds no tests | Wrong class/method name, no matching tests, Reactor has other modules | Check reports, file/method names, `-pl`/`-am`, and Surefire version |
+| `-DskipTests=true` yet CI is green | Tests were skipped; does not prove quality | Remove skip in QA stage and inspect test counts |
+| `maven.test.skip` assumed identical to `skipTests` | Some plugins skip both test compilation and execution | Read Compiler/Surefire docs, test on a sample project |
+| Property in `maven.config` has no effect | Launcher did not read right project root or version syntax mismatch | Check root, Maven version, and one option per line for Maven 3.9+ |
+| Argument with spaces/special chars fails | Shell splits string or interprets characters | Quote the full `-Dkey=value` per shell |
+| `-Dfoo=value` on Maven yet Java app doesn't see it | Passed to Maven session, not application JVM | Configure plugin to forward value or pass separately to Java runtime |
+| Plugin receives string yet throws conversion error | Invalid value for boolean/number/enum/path parameter | Check type docs, defaults, and accepted values |
+| Only one module sees the property | Goal/config only runs in that module, or config/profile overrides it | Read each module's effective POM and Reactor log |
+| IDE behaves differently from terminal/CI | IDE selects different Maven/JDK/profile/arguments | Compare Maven Wrapper, JDK, effective POM, and command |
+| Property containing token leaks into logs | Used CLI instead of secure mechanism | Move to secret manager/secured settings; never print values |
+| Repeatedly changing `-D` has no effect | Plugin version and goal differ from docs being consulted | Pin plugin version, run `help:describe` for actual version |
 
-## 16. Checklist ứng dụng user property đúng cách
+## 16. Checklist for Applying User Properties Properly
 
-Trước khi thêm một `-D` vào script hoặc pipeline:
+Before adding a `-D` to a script or pipeline:
 
-- [ ] Đã xác định **plugin GAV + goal + version** mà mình thực sự muốn điều khiển?
-- [ ] Parameter cần thay có **User Property** trong tài liệu của đúng goal/version, hay POM đang ánh xạ một project property vào nó?
-- [ ] Giá trị CLI có **đúng kiểu và phạm vi** (Boolean, Java release, test pattern, path...)?
-- [ ] POM có `<configuration>` tường minh, execution-level config hoặc parent/profile làm khác kỳ vọng không?
-- [ ] Có kiểm chứng property đã được truyền **và** goal đã thực sự sử dụng không?
-- [ ] Với nhiều module, có nguy cơ user property tác động lên các module khác trong Reactor không?
-- [ ] Với test, báo cáo có chứng minh test được chạy đúng phạm vi, không bị skip ngầm?
-- [ ] Với Java release, đã kiểm tra **JDK đang chạy Maven**, compiler release và classfile/runtime tương ứng?
-- [ ] Giá trị có chứa secret hoặc dữ liệu nhạy cảm không? Nếu có, chọn kênh bảo mật đúng thay vì CLI.
-- [ ] Thiết lập có nên thuộc POM/profile vì là chính sách dài hạn, hay chỉ cần CLI vì là biến thể tạm thời?
-- [ ] Có kế hoạch khôi phục lệnh chuẩn và chạy `mvn -B clean verify` để xác nhận chất lượng cuối cùng?
+- [ ] Identified the exact **plugin GAV + goal + version** you actually want to control?
+- [ ] Does the parameter to change have a **User Property** in the exact goal/version docs, or does the POM map a project property into it?
+- [ ] Does the CLI value have the **right type and scope** (Boolean, Java release, test pattern, path, etc.)?
+- [ ] Does the POM have explicit `<configuration>`, execution-level config, or parents/profiles that override expectations?
+- [ ] Verified both that the property was passed **and** that the goal actually used it?
+- [ ] With multiple modules, is there a risk the user property affects other modules in the Reactor?
+- [ ] For tests, do reports prove tests ran at the right scope without being silently skipped?
+- [ ] For Java release, checked the **JDK running Maven**, compiler release, and matching classfile/runtime?
+- [ ] Does the value contain secrets or sensitive data? If so, choose a proper secure channel instead of CLI.
+- [ ] Should the setting belong in POM/profile as long-term policy, or only CLI as a temporary override?
+- [ ] Is there a plan to restore the standard command and run `mvn -B clean verify` to confirm final quality?
 
-**Kết luận:** user property là cách linh hoạt để thay **giá trị đầu vào của plugin** trong một Maven session, nhưng chỉ khi plugin đã hỗ trợ hoặc POM ánh xạ property rõ ràng. Hãy đi theo chuỗi: **tra parameter và User Property → truyền `-D` đúng tên → kiểm tra POM/goal thực tế → xác minh kết quả và test**. Một property không được tiêu thụ không tạo ra hành vi mới; còn một property có hiệu lực có thể thay đổi cả kết quả build, nên phải được kiểm soát trong CI.
+**Conclusion:** user properties are a flexible way to change **plugin input values** within a Maven session, but only when the plugin supports them or the POM maps them explicitly. Follow the chain: **look up parameter and User Property → pass exact `-D` name → verify actual POM/goal → confirm outputs and tests**. An unconsumed property creates no new behavior; an effective property can alter the entire build outcome, so it must be governed in CI.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Apache Maven — Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html)
 - [Apache Maven — POM Reference](https://maven.apache.org/pom.html)

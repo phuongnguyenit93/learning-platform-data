@@ -1,150 +1,150 @@
-# Dấu mốc đã xóa và lý do không thể đơn giản đặt ô về rỗng
+# Tombstones and Why a Deleted Slot Cannot Simply Be Marked Empty
 
-Trong **bảng băm** (*hash table*) dùng **địa chỉ mở** (*open addressing*), hai khóa khác nhau có thể va chạm và phải cùng đi qua một **chuỗi vị trí dò** (*probe sequence*). Khi xóa một khóa ở giữa chuỗi, liệu có thể chỉ đặt ô đó thành **EMPTY (rỗng)**?
+In a **hash table** using **open addressing**, two distinct keys can collide and share a **probe sequence**. When deleting a key in the middle of a sequence, can we simply set that slot to **EMPTY**?
 
-Câu trả lời là **không, nếu thuật toán tìm kiếm đang coi EMPTY là dấu hiệu “khóa không tồn tại”**. Việc đặt ô về EMPTY có thể cắt đứt đường dò đến một khóa vẫn còn trong bảng. Để phân biệt **ô chưa từng được sử dụng trong chuỗi dò** với **ô từng chứa khóa nhưng đã xóa**, nhiều cài đặt sử dụng trạng thái thứ ba: **DELETED**, còn gọi là **tombstone** (*dấu mốc đã xóa*).
+The answer is **no, if the search algorithm treats EMPTY as "the key does not exist"**. Setting the slot to EMPTY can sever the probe path to another key still in the table. To distinguish a **slot never used on a probe sequence** from a **slot that once held a key that was deleted**, many implementations use a third state: **DELETED**, also called a **tombstone**.
 
-Bài học thuộc chương **Bảng băm** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Ta sẽ xác định bất biến của chuỗi dò, chứng minh lỗi khi xóa sai, thiết kế ba phép **tìm – chèn – xóa**, phân tích chi phí thời gian/bộ nhớ và chính sách tái băm. Kiến thức này liên hệ tới mảng, mảng động, danh sách liên kết, stack, queue, set/map, cây, heap và đồ thị: mỗi cấu trúc có quy tắc duy trì trạng thái khác nhau, nên không thể mang nguyên cách xóa của cấu trúc này áp vào cấu trúc khác.
+This lesson belongs to the **Hash Tables** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. We will establish probe-sequence invariants, prove the bug from wrong deletion, design **lookup – insert – delete**, analyze time/memory costs, and cover rehashing policy. This connects to arrays, dynamic arrays, linked lists, stacks, queues, sets/maps, trees, heaps, and graphs: each structure has different state-maintenance rules, so one structure's deletion rule cannot be copied blindly onto another.
 
-## 1. Bối cảnh: va chạm và địa chỉ mở
+## 1. Context: collisions and open addressing
 
-Bảng băm biến khóa thành vị trí ban đầu bằng **hàm băm**. Với bảng có **m ô**, mô hình đơn giản là:
+A hash table turns a key into an initial slot using a **hash function**. For a table with **m slots**, a simple model is:
 
 \[
 h(k)=\operatorname{hash}(k)\bmod m.
 \]
 
-Nếu hai khóa có cùng vị trí ban đầu, xảy ra **va chạm** (*collision*). Một hướng xử lý là **địa chỉ mở**: giữ các mục **ngay trong dãy ô của bảng**, lần lượt dò các vị trí khác cho đến khi tìm được khóa hoặc chỗ có thể đặt khóa.
+When two keys share the same starting position, a **collision** occurs. One resolution strategy is **open addressing**: keep entries **right inside the table's slot array**, probing other positions sequentially until finding the key or a place where it can sit.
 
-Với **dò tuyến tính** (*linear probing*):
+With **linear probing**:
 
 \[
 p_j(k)=\bigl(h(k)+j\bigr)\bmod m,\qquad j=0,1,\ldots,m-1.
 \]
 
-Ví dụ m = 7, h(k) = k mod 7. Ba khóa 10, 17 và 24 cùng có h = 3:
+Example m = 7, h(k) = k mod 7. Three keys 10, 17, and 24 all have h = 3:
 
 ~~~text
-Chỉ mục:    0      1      2      3      4      5      6
-          ┌──────┬──────┬──────┬──────┬──────┬──────┬──────┐
-Ô:        │EMPTY │EMPTY │EMPTY │ 10   │ 17   │ 24   │EMPTY │
-          └──────┴──────┴──────┴──────┴──────┴──────┴──────┘
-                                ▲      ▲      ▲
-Chuỗi dò của 24:                3  →   4  →   5
+Index:     0      1      2      3      4      5      6
+         ┌──────┬──────┬──────┬──────┬──────┬──────┬──────┐
+Slot:    │EMPTY │EMPTY │EMPTY │ 10   │ 17   │ 24   │EMPTY │
+         └──────┴──────┴──────┴──────┴──────┴──────┴──────┘
+                               ▲      ▲      ▲
+Probe chain for 24:            3  →   4  →   5
 ~~~
 
-Để tìm **24**, chương trình kiểm tra vị trí 3, thấy khóa 10; sang 4, thấy 17; tới 5 mới gặp 24. Chính **quy tắc dò** làm cho khóa 24 được lưu ở 5 dù vị trí băm ban đầu là 3.
+To find **24**, the program checks slot 3, sees key 10; moves to 4, sees 17; reaches 5 to find 24. The **probing rule** is what placed key 24 at 5 despite initial hash slot 3.
 
-**Lưu ý:** đây là ví dụ dò tuyến tính. Dò bậc hai, băm kép hoặc những chiến lược địa chỉ mở khác dùng chuỗi vị trí khác, nhưng cùng cần bảo toàn khả năng **tìm lại khóa theo quy tắc đã dùng lúc chèn**.
+**Note:** this is a linear probing example. Quadratic probing, double hashing, and other open-addressing strategies use different position sequences, yet all must preserve the ability to **find keys using the same rule used during insertion**.
 
-## 2. Ba trạng thái của một ô: EMPTY, OCCUPIED, DELETED
+## 2. Three states of a slot: EMPTY, OCCUPIED, DELETED
 
-Khi có thao tác xóa, biểu diễn một ô chỉ bằng “có khóa” hoặc “không có khóa” là chưa đủ cho cách dò có dừng sớm tại ô rỗng.
+When deletion is supported, representing a slot with only "has key" or "no key" is not enough for probing strategies that stop early at empty slots.
 
-| Trạng thái | Ý nghĩa | Tìm kiếm gặp trạng thái này | Chèn gặp trạng thái này |
+| State | Meaning | Search hitting this state | Insert hitting this state |
 | --- | --- | --- | --- |
-| **EMPTY** | Ô trống **chưa từng chứa mục trong chuỗi lịch sử từ lần khởi tạo/tái băm gần nhất** của mô hình tombstone | Có thể **kết luận khóa không có** và dừng tại đây | Có thể chèn vào ô này nếu chưa thấy khóa trùng trước đó |
-| **OCCUPIED** | Ô đang chứa cặp **(key, value)** hợp lệ | So sánh khóa; nếu khác thì dò tiếp | Nếu cùng khóa thì cập nhật; nếu khác thì dò tiếp |
-| **DELETED** | Ô đã từng được dùng, mục cũ đã bị xóa về mặt logic | **Không được dừng**: phải dò tiếp | Có thể ghi nhớ như vị trí tái sử dụng, nhưng cần xét khóa trùng phía sau |
+| **EMPTY** | Empty slot **never holding an entry in probe history since initialization/latest relevant rehash** in the tombstone model | Can **conclude key is absent** and stop here | Can insert here if no duplicate key was seen earlier |
+| **OCCUPIED** | Slot holding a valid **(key, value)** pair | Compare key; if different, probe onward | If same key, update; if different, probe onward |
+| **DELETED** | Slot was previously used; old entry logically removed | **Must not stop**: must probe onward | Can remember as reusable spot, yet must check for duplicate keys further ahead |
 
-Trong nhiều cài đặt, **DELETED** là một **mốc trạng thái**, không còn chứa phần tử hợp lệ. Nó phải được phân biệt với **khóa có giá trị None/null** hoặc **giá trị dữ liệu None/null** nếu API cho phép các giá trị đó.
+In many implementations, **DELETED** is a **state marker**, no longer holding a valid element. It must be distinguished from a **key equal to None/null** or a **data value equal to None/null** if the API permits those values.
 
 ~~~text
-EMPTY      = chưa có mục nào từng đi qua vị trí này theo quy tắc lưu trữ
-OCCUPIED   = hiện chứa mục còn tồn tại
-DELETED    = đã có mục, mục đó không còn tồn tại,
-             nhưng ta phải giữ dấu vết để quá trình dò không bị cắt
+EMPTY      = no entry has ever passed through this spot under storage rules
+OCCUPIED   = currently holds a live entry
+DELETED    = held an entry, that entry no longer exists,
+             yet we must keep a trail so probing is not cut off
 ~~~
 
-**Phân biệt “rỗng logic” và “EMPTY của thuật toán”:** cả EMPTY lẫn DELETED đều **không có phần tử còn sống**; tuy nhiên chỉ EMPTY mới được dùng làm **mốc kết thúc tìm kiếm** trong thiết kế đang xét.
+**Distinguishing "logically empty" from the algorithm's "EMPTY":** both EMPTY and DELETED **hold no live element**; however, only EMPTY may serve as a **search-termination marker** in this design.
 
-## 3. Xóa sai: một ô EMPTY khiến tìm khóa còn sống thất bại
+## 3. Wrong deletion: one EMPTY slot breaks lookup for a live key
 
-Quay lại bảng có 10, 17, 24 ở các vị trí 3, 4, 5:
+Returning to the table with 10, 17, 24 at indices 3, 4, 5:
 
 ~~~text
-Trước khi xóa:
+Before deletion:
 
 index:       0      1      2      3      4      5      6
            [ E ][ E ][ E ][ 10 ][ 17 ][ 24 ][ E ]
-                               └──────┬──────┘
-                              chuỗi va chạm
+                              └──────┬──────┘
+                              collision chain
 ~~~
 
-Giả sử **xóa 17 bằng cách đặt ô 4 về EMPTY**:
+Suppose we **delete 17 by setting slot 4 to EMPTY**:
 
 ~~~text
-Sau khi xóa SAI:
+After WRONG deletion:
 
 index:       0      1      2      3      4      5      6
            [ E ][ E ][ E ][ 10 ][ E ][ 24 ][ E ]
 
 find(24):
-    kiểm tra index 3 -> OCCUPIED(10), không trùng 24
-    kiểm tra index 4 -> EMPTY
-    DỪNG: "không có 24"       <-- SAI: 24 vẫn nằm ở index 5.
+    check index 3 -> OCCUPIED(10), does not match 24
+    check index 4 -> EMPTY
+    STOP: "24 not present"    <-- WRONG: 24 is still at index 5.
 ~~~
 
-Lỗi xuất hiện vì thuật toán dò có quy tắc:
+The bug happens because the probing algorithm relies on the rule:
 
-> **Khi gặp EMPTY, ta có thể dừng vì một khóa đang tồn tại không thể được chèn vượt qua ô EMPTY đó theo cùng quy tắc chèn và dò.**
+> **Upon seeing EMPTY, we may stop because no live key could have been inserted past that EMPTY slot under the same insertion and probing rules.**
 
-Trước khi xóa, việc 24 nằm ở 5 là hợp lệ vì ô 4 đã bị chiếm bởi 17. Sau khi đánh dấu 4 là EMPTY, ta đã làm sai **điều kiện cho phép tìm kiếm dừng sớm**, dù 24 chưa hề bị xóa.
+Before deletion, placing 24 at 5 was valid because slot 4 was occupied by 17. Marking 4 as EMPTY invalidates the **condition permitting search to stop early**, even though 24 was never deleted.
 
-Giải pháp sử dụng dấu mốc:
+Solution using a marker:
 
 ~~~text
-Sau khi xóa ĐÚNG với tombstone:
+After PROPER deletion with tombstone:
 
 index:       0      1      2      3      4      5      6
            [ E ][ E ][ E ][ 10 ][ D ][ 24 ][ E ]
-                                     ▲
-                              DELETED, không phải EMPTY
+                                    ▲
+                             DELETED, not EMPTY
 
 find(24):
-    3 -> OCCUPIED(10) => tiếp tục
-    4 -> DELETED      => tiếp tục
-    5 -> OCCUPIED(24) => TÌM THẤY
+    3 -> OCCUPIED(10) => continue
+    4 -> DELETED      => continue
+    5 -> OCCUPIED(24) => FOUND
 ~~~
 
-Đây là lý do cốt lõi của **tombstone**: **bảo toàn khả năng đi xuyên qua ô từng được sử dụng để tìm các mục nằm xa hơn trên cùng chuỗi dò**.
+This is the core reason for **tombstones**: **preserving the ability to walk past a formerly occupied slot to find entries lying farther along the same probe sequence**.
 
-## 4. Bất biến tìm kiếm: không có EMPTY trước khóa còn sống
+## 4. Search invariant: no EMPTY before a live key
 
-Gọi **P(k) = (p₀, p₁, …)** là chuỗi vị trí dò mà thuật toán dùng cho khóa k. Với một khóa k đang tồn tại ở vị trí pⱼ, bất biến thiết yếu là:
+Let **P(k) = (p₀, p₁, …)** be the probe sequence the algorithm uses for key k. For a key k currently living at position pⱼ, the essential invariant is:
 
 \[
 \forall\, i<j:\quad state[p_i]\ne EMPTY.
 \]
 
-Nói cách khác: **không có ô EMPTY nằm trước vị trí lưu k trên đường dò của chính k**.
+In other words: **there is no EMPTY slot before k's storage slot along k's own probe path**.
 
-Những vị trí trước k có thể đang **OCCUPIED bởi khóa khác** hoặc **DELETED**, nhưng không được mang trạng thái khiến thuật toán tìm kiếm kết luận “đến đây là hết”.
+Positions before k may be **OCCUPIED by other keys** or **DELETED**, yet must not carry a state that causes search to conclude "nothing lies beyond here".
 
-### Vì sao điều kiện này đủ để tìm kiếm không bỏ sót?
+### Why is this condition enough so search never misses?
 
-Giả sử tìm k bằng cách:
+Suppose we search for k by:
 
-1. Dò đúng chuỗi vị trí P(k).
-2. Nếu gặp OCCUPIED cùng khóa thì trả kết quả.
-3. Nếu gặp OCCUPIED khác khóa hoặc DELETED thì tiếp tục.
-4. Nếu gặp EMPTY thì kết luận không tìm thấy.
+1. Probing the exact sequence P(k).
+2. Returning the result if OCCUPIED with a matching key is seen.
+3. Continuing if OCCUPIED with a different key or DELETED is seen.
+4. Concluding not found if EMPTY is seen.
 
-Nếu k thật sự tồn tại tại pⱼ, theo bất biến mọi vị trí trước đó đều khác EMPTY. Do đó thuật toán **không thể dừng tại EMPTY trước khi tới pⱼ**. Khi tới pⱼ, nó nhận ra đúng khóa k.
+If k truly lives at pⱼ, by the invariant every preceding position is non-EMPTY. Therefore the algorithm **cannot stop at EMPTY before reaching pⱼ**. Upon reaching pⱼ, it identifies key k accurately.
 
-### Xóa bằng tombstone giữ bất biến thế nào?
+### How does tombstone deletion preserve the invariant?
 
-Khi thay một ô OCCUPIED bằng DELETED, ô đó **vẫn khác EMPTY**, nên không tạo ra một mốc dừng mới trên đường dò của bất kỳ khóa còn sống nào. Điều này khác hoàn toàn với việc thay bằng EMPTY.
+Replacing an OCCUPIED slot with DELETED leaves that slot **still non-EMPTY**, so it introduces no new stopping point along any live key's probe path. That differs fundamentally from replacing it with EMPTY.
 
-**Giả định quan trọng:** tất cả các phép chèn, tìm và xóa phải dùng **cùng quy tắc hash/probe**, và khóa không bị thay đổi theo cách làm đổi hash/equality sau khi được lưu.
+**Important assumption:** all inserts, lookups, and deletions must use the **same hash/probe rules**, and keys must not mutate in ways that alter hash/equality after being stored.
 
-## 5. Thuật toán tìm kiếm: EMPTY thì dừng, DELETED thì đi tiếp
+## 5. Lookup algorithm: stop on EMPTY, continue on DELETED
 
-Mã giả tìm khóa k với khả năng gặp tombstone:
+Pseudocode to look up key k with possible tombstones:
 
 ~~~text
 find(k):
-    for mỗi vị trí p trong chuỗi dò P(k), tối đa m lượt:
+    for each position p in probe sequence P(k), up to m attempts:
         if slot[p] == EMPTY:
             return NOT_FOUND
 
@@ -158,89 +158,89 @@ find(k):
     return NOT_FOUND
 ~~~
 
-**Vì sao phải giới hạn số bước dò?** Một bảng có thể không còn ô EMPTY nào, ví dụ mọi ô đều OCCUPIED hoặc DELETED. Khi đó thuật toán không có EMPTY để dừng; nếu chỉ viết vòng lặp vô hạn “đi cho đến khi thấy EMPTY” thì phép tìm khóa vắng mặt có thể **treo mãi mãi**.
+**Why bound the probe count?** A table might have no EMPTY slots left—for example, every slot is OCCUPIED or DELETED. Then there is no EMPTY to stop on; an unbounded "loop until EMPTY" search for an absent key could **hang forever**.
 
-Với dò tuyến tính và m ô, duyệt tối đa m vị trí là đủ để kiểm tra từng ô đúng một lần. Với một chiến lược dò khác, cần xét **độ dài và tính bao phủ của chuỗi dò**; không phải mọi công thức dò đều đi qua đủ m ô nếu tham số không phù hợp.
+With linear probing and m slots, checking at most m positions inspects each slot once. With other probing strategies, check **probe-sequence length and coverage**; not every probe formula visits all m slots if parameters are unsuitable.
 
-### Tìm khóa không có trong bảng
+### Looking up an absent key
 
-Giả sử xóa 17 và còn bảng:
+Suppose 17 is deleted, leaving the table:
 
 ~~~text
 [ E ][ E ][ E ][ 10 ][ D ][ 24 ][ E ]
 ~~~
 
-Tìm khóa **31** (cũng băm về 3):
+Look up key **31** (also hashing to 3):
 
 ~~~text
-3: OCCUPIED(10) -> tiếp tục
-4: DELETED      -> tiếp tục
-5: OCCUPIED(24) -> tiếp tục
-6: EMPTY        -> kết luận 31 không tồn tại
+3: OCCUPIED(10) -> continue
+4: DELETED      -> continue
+5: OCCUPIED(24) -> continue
+6: EMPTY        -> conclude 31 does not exist
 ~~~
 
-DELETED giúp bảo toàn tính đúng đắn, nhưng cũng khiến tìm kiếm thất bại phải dò thêm. Nếu tombstone tích tụ nhiều, chi phí của những lượt tìm khóa không tồn tại có thể tăng đáng kể.
+DELETED preserves correctness, yet forces unsuccessful lookups to probe farther. If many tombstones accumulate, absent-key query cost can rise noticeably.
 
-## 6. Xóa đúng: thay OCCUPIED bằng DELETED
+## 6. Proper deletion: replace OCCUPIED with DELETED
 
-Quy trình xóa khóa k:
+Procedure to delete key k:
 
-1. **Tìm k** theo chuỗi dò đúng.
-2. Nếu không tìm thấy, trả kết quả theo hợp đồng API: báo lỗi hoặc trả False.
-3. Nếu tìm thấy ở vị trí p, **loại bỏ cặp (key, value) còn sống** và đặt **state[p] = DELETED**.
-4. Giảm **số mục còn sống (live size)** một đơn vị; tăng số tombstone.
-5. Cân nhắc tái băm nếu tombstone đã tích tụ vượt chính sách.
+1. **Locate k** along the right probe sequence.
+2. If not found, report per API contract: raise an error or return False.
+3. If found at position p, **clear the live `(key, value)` pair** and set **state[p] = DELETED**.
+4. Decrement **live entry count (live size)** by one; increment tombstone count.
+5. Consider rehashing if tombstones have accumulated beyond policy.
 
 ~~~text
 delete(17):
 
 index 3: OCCUPIED(10)
-index 4: OCCUPIED(17) -> thay bằng DELETED
-index 5: OCCUPIED(24) -> giữ nguyên
+index 4: OCCUPIED(17) -> replace with DELETED
+index 5: OCCUPIED(24) -> unchanged
 
 live = live - 1
 tombstones = tombstones + 1
 ~~~
 
-**Không nhất thiết phải giữ giá trị đã xóa bên trong tombstone.** Một triển khai tốt có thể chỉ lưu trạng thái DELETED, còn tham chiếu tới **khóa và giá trị cũ** được xóa khỏi ô. Điều này giúp không giữ đối tượng đã bị loại khỏi map một cách ngoài ý muốn. Bản thân metadata DELETED là thứ cần giữ cho thuật toán, không phải payload cũ.
+**You do not need to keep the deleted value inside the tombstone.** A good implementation stores only the DELETED state, clearing references to the **old key and value** from the slot. That avoids holding onto removed objects longer than intended. The DELETED metadata itself is what the algorithm needs, not the old payload.
 
-Lưu ý, **xóa mục hiện có** tốn thời gian **tìm vị trí** trước. Đặt trạng thái DELETED tại vị trí đã biết là O(1), nhưng tìm vị trí có thể phải dò nhiều ô.
+Note that **deleting an existing entry** pays the cost of **finding its position** first. Setting state to DELETED once the index is known is O(1), yet finding the index can probe many slots.
 
-## 7. Chèn khóa mới: tái sử dụng tombstone nhưng phải chống trùng khóa
+## 7. Inserting a new key: reuse tombstones while preventing duplicate keys
 
-Tombstone tạo ra một chỗ có thể sử dụng lại. Tuy nhiên, **gặp DELETED không đồng nghĩa được chèn ngay và dừng** nếu map yêu cầu **mỗi khóa có đúng một mục**.
+Tombstones create reusable space. However, **hitting DELETED does not mean you can insert immediately and stop** if the map requires **one entry per key**.
 
-Ví dụ vẫn ở bảng:
+In the same table:
 
 ~~~text
 index:       3      4      5      6
            [ 10 ][ D ][ 24 ][ E ]
 ~~~
 
-Nếu gọi **put(24, "mới")** và thuật toán chèn **ngay vào ô 4 vừa thấy DELETED**, bảng sẽ chứa **hai mục có khóa 24**:
+If calling **put(24, "new")** and the algorithm inserts **right into slot 4 where it saw DELETED**, the table ends up with **two entries for key 24**:
 
 ~~~text
-SAI:       [ 10 ][ 24 mới ][ 24 cũ ][ E ]
+WRONG:     [ 10 ][ 24 new ][ 24 old ][ E ]
 ~~~
 
-Sau đó find(24), delete(24) hoặc tính số khóa trong map sẽ có hành vi không nhất quán. Vì thế thuật toán chèn cần:
+Subsequent `find(24)`, `delete(24)`, or size calculations behave inconsistently. Thus insertion must:
 
-1. Ghi nhớ **vị trí DELETED đầu tiên** trên đường dò.
-2. **Tiếp tục dò** để chắc chắn khóa chưa tồn tại ở phía sau.
-3. Nếu tìm thấy khóa trùng, **cập nhật tại chỗ**, không tạo thêm mục mới.
-4. Nếu gặp EMPTY mà chưa thấy khóa trùng, chèn vào **tombstone đầu tiên** đã ghi nhớ, hoặc vào EMPTY nếu chưa có tombstone.
-5. Nếu đã dò hết chuỗi hợp lệ mà không thấy EMPTY, vẫn có thể chèn vào tombstone đã ghi nhớ; nếu không có chỗ dùng được thì bảng đầy theo chiến lược hiện tại.
+1. Remember the **first DELETED position** along the probe path.
+2. **Continue probing** to confirm the key does not already exist further down.
+3. If a duplicate key is found, **update in place** rather than creating a new entry.
+4. If EMPTY is hit without seeing a duplicate key, insert at the **remembered first tombstone**, or at EMPTY if none was seen.
+5. If the full valid sequence is probed without seeing EMPTY, still insert at the remembered tombstone; if no usable slot exists, the table is full under the current strategy.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 put(k, v):
     first_deleted = NONE
 
-    for p trong chuỗi dò P(k), giới hạn m vị trí:
+    for p in probe sequence P(k), limit m positions:
         if slot[p] == OCCUPIED:
             if slot[p].key == k:
-                slot[p].value = v   # Cập nhật, không tăng số khóa.
+                slot[p].value = v   # Update, do not increment key count.
                 return UPDATED
 
         else if slot[p] == DELETED:
@@ -248,7 +248,7 @@ put(k, v):
                 first_deleted = p
 
         else:  # EMPTY
-            target = first_deleted nếu có, ngược lại p
+            target = first_deleted if present, else p
             slot[target] = OCCUPIED(k, v)
             return INSERTED
 
@@ -259,62 +259,62 @@ put(k, v):
     return TABLE_FULL
 ~~~
 
-**Tại sao được dừng khi gặp EMPTY ở phép chèn?** Với bất biến đang xét, nếu khóa k đã tồn tại **sau** một EMPTY trên cùng đường dò thì bất biến tìm kiếm đã bị phá. Do đó khi gặp EMPTY, ta biết không có khóa k còn sống xa hơn, nên có thể chọn ô DELETED đã gặp trước đó để tái sử dụng.
+**Why is insertion allowed to stop on EMPTY?** Under our invariant, if key k existed **after** an EMPTY slot along the same path, the search invariant would already be violated. Thus upon hitting EMPTY, we know no live key k lies further down, so we can safely reuse the previously seen DELETED slot.
 
-## 8. Bốn tình huống chèn cần phân biệt
+## 8. Four insertion scenarios to distinguish
 
-### 8.1. Không có tombstone và gặp EMPTY
+### 8.1. No tombstone, hits EMPTY
 
 ~~~text
-Trước: [10][17][ E ][ E ]   (cùng hash ban đầu)
+Before: [10][17][ E ][ E ]   (same initial hash)
 put(24):
-Sau:   [10][17][24 ][ E ]
+After:  [10][17][24 ][ E ]
 ~~~
 
-Chèn vào EMPTY đầu tiên, tăng **live** thêm 1; số tombstone không đổi.
+Inserts at the first EMPTY, incrementing **live** by 1; tombstone count unchanged.
 
-### 8.2. Có tombstone và chèn một khóa chưa tồn tại
+### 8.2. Tombstone present, inserting an absent key
 
 ~~~text
-Trước: [10][ D ][24 ][ E ]
+Before: [10][ D ][24 ][ E ]
 put(31):
-Sau:   [10][31 ][24 ][ E ]
+After:  [10][31 ][24 ][ E ]
 ~~~
 
-Phải dò qua 24 để chắc chắn 31 chưa có. Sau đó tái sử dụng D, nên **live tăng 1, tombstones giảm 1**.
+Must probe past 24 to verify 31 is absent. Then reuses D, so **live increases by 1, tombstones decreases by 1**.
 
-### 8.3. Có tombstone nhưng khóa đã tồn tại phía sau
+### 8.3. Tombstone present, yet key exists further down
 
 ~~~text
-Trước: [10][ D ][24:cũ][ E ]
-put(24, mới):
-Sau:   [10][ D ][24:mới][ E ]
+Before: [10][ D ][24:old][ E ]
+put(24, new):
+After:  [10][ D ][24:new][ E ]
 ~~~
 
-Không tăng live, không giảm tombstones. Đây là trường hợp bắt lỗi **chèn ngay vào tombstone**.
+Live unchanged, tombstones unchanged. This is the exact case catching the **"insert straight into tombstone"** bug.
 
-### 8.4. Không còn EMPTY
+### 8.4. No EMPTY left
 
 ~~~text
-Trước: [D][20][D][13][D]
+Before: [D][20][D][13][D]
 
-put(k) phải dò hữu hạn:
-- Nếu k đã có, cập nhật.
-- Nếu chưa có, tái sử dụng một D hợp lệ.
-- Nếu mọi ô đều OCCUPIED bởi khóa khác, báo đầy hoặc resize.
+put(k) must probe finitely:
+- If k is present, update.
+- If absent, reuse a valid D.
+- If all slots are OCCUPIED by other keys, report full or resize.
 ~~~
 
-Một bảng có nhiều DELETED vẫn có **chỗ lưu vật lý** cho mục mới, nhưng **chi phí dò** có thể rất cao vì không còn EMPTY làm mốc dừng sớm.
+A table full of DELETED still has **physical room** for new entries, yet **probe cost** can be very high since no EMPTY marker remains for early termination.
 
-## 9. Cài đặt minh họa: hash map dò tuyến tính với tombstone
+## 9. Illustrative implementation: linear-probing hash map with tombstones
 
-Để nhìn rõ quy tắc, ví dụ Python dưới đây dùng **mảng cố định dung lượng** và hai đối tượng marker riêng biệt. Mỗi ô là một trong ba dạng:
+To make the rules clear, the Python example below uses a **fixed-capacity array** and two distinct marker objects. Each slot takes one of three forms:
 
-- **_EMPTY**: chưa dùng.
-- **_DELETED**: từng dùng, đã xóa.
-- **(key, value)**: mục còn sống.
+- **_EMPTY**: unused.
+- **_DELETED**: previously used, deleted.
+- **(key, value)**: live entry.
 
-**Không dùng None làm marker**, bởi khóa hoặc giá trị dữ liệu có thể hợp lệ bằng None.
+**Do not use None as a marker**, because `None` can be a valid key or data value.
 
 ~~~python
 _EMPTY = object()
@@ -322,14 +322,14 @@ _DELETED = object()
 
 
 class TombstoneHashMap:
-    """Hash map địa chỉ mở, dò tuyến tính, không tự resize.
+    """Open-addressing linear-probing hash map without auto-resize.
 
-    Lớp được dùng để quan sát rõ EMPTY và DELETED.
+    Used to observe EMPTY and DELETED clearly.
     """
 
     def __init__(self, capacity=7):
         if capacity <= 0:
-            raise ValueError("capacity phải dương")
+            raise ValueError("capacity must be positive")
         self._slots = [_EMPTY] * capacity
         self._live = 0
         self._deleted = 0
@@ -396,18 +396,18 @@ class TombstoneHashMap:
 
             stored_key, _ = slot
             if stored_key == key:
-                # Khóa đã tồn tại: chỉ thay giá trị.
+                # Key already exists: replace value only.
                 self._slots[index] = (key, value)
                 return
 
-        # Dò đủ capacity ô mà không gặp EMPTY.
+        # Probed all capacity slots without seeing EMPTY.
         if first_deleted is not None:
             self._slots[first_deleted] = (key, value)
             self._live += 1
             self._deleted -= 1
             return
 
-        raise OverflowError("Bảng đầy: cần tăng dung lượng hoặc tái băm")
+        raise OverflowError("Table full: needs capacity growth or rehash")
 
     def delete(self, key):
         index = self._find_index(key)
@@ -430,34 +430,34 @@ class TombstoneHashMap:
 
 
 table = TombstoneHashMap(capacity=7)
-table.put(10, "mười")
-table.put(17, "mười bảy")
-table.put(24, "hai mươi bốn")
-assert table.get(24) == "hai mươi bốn"
+table.put(10, "ten")
+table.put(17, "seventeen")
+table.put(24, "twenty-four")
+assert table.get(24) == "twenty-four"
 assert table.debug_states()[3:6] == [
     "OCCUPIED", "OCCUPIED", "OCCUPIED"
 ]
 
 table.delete(17)
 assert table.debug_states()[4] == "DELETED"
-assert table.contains(24)     # Vẫn đi xuyên qua vị trí 4.
+assert table.contains(24)     # Still passes through position 4.
 assert not table.contains(17)
 assert table.tombstones == 1
 
-table.put(24, "cập nhật")
-assert len(table) == 2        # Không tạo khóa 24 lần thứ hai.
+table.put(24, "updated")
+assert len(table) == 2        # Does not create key 24 a second time.
 assert table.tombstones == 1
-assert table.get(24) == "cập nhật"
+assert table.get(24) == "updated"
 
-table.put(31, "ba mươi mốt")
+table.put(31, "thirty-one")
 assert table.debug_states()[4] == "OCCUPIED"
 assert table.tombstones == 0
 assert len(table) == 3
 ~~~
 
-**Mục đích của ví dụ:** cho phép quan sát ba trạng thái và cơ chế dò. Lớp này **không tự tăng dung lượng**, không tối ưu cho dữ liệu sản xuất và không bảo đảm an toàn khi các luồng cùng sửa. Phần tiếp theo sẽ giải thích vì sao cài đặt thực tế cần thêm chính sách **resize/rehash**.
+**Purpose of the example:** makes the three states and probing mechanism observable. This class **does not auto-grow capacity**, is not tuned for production workloads, and offers no thread safety under concurrent mutation. The next sections explain why real implementations add a **resize/rehash** policy.
 
-### Thử khi khóa hoặc giá trị là None
+### Testing when key or value is None
 
 ~~~python
 another = TombstoneHashMap()
@@ -472,19 +472,19 @@ assert not another.contains(None)
 assert len(another) == 0
 ~~~
 
-Không thể dùng phép kiểm tra **get(key) is None** để suy ra khóa không tồn tại, vì giá trị **None** có thể là dữ liệu hợp lệ. Cần **contains**, **sentinel riêng** hoặc kiểu kết quả phân biệt có/không.
+You cannot use **get(key) is None** to infer a key does not exist, since **None** can be a valid data value. You need **contains**, a **dedicated sentinel**, or a result type distinguishing presence/absence.
 
-## 10. Tình huống đặc biệt: toàn bộ ô đều DELETED
+## 10. Special scenario: all slots are DELETED
 
-Giả sử capacity = 3, lần lượt chèn các khóa 0, 1, 2 rồi xóa hết:
+Suppose capacity = 3; insert keys 0, 1, 2 in order, then delete all three:
 
 ~~~text
-Ban đầu:            [E][E][E]      live=0, deleted=0
-Sau chèn 0,1,2:    [0][1][2]      live=3, deleted=0
-Sau xóa 0,1,2:     [D][D][D]      live=0, deleted=3
+Initially:           [E][E][E]      live=0, deleted=0
+After insert 0,1,2:  [0][1][2]      live=3, deleted=0
+After delete 0,1,2:  [D][D][D]      live=0, deleted=3
 ~~~
 
-Bảng **rỗng về mặt logic** vì không còn khóa nào, nhưng **không có ô EMPTY**. Phép tìm một khóa vắng mặt phải kết thúc sau khi đã dò tối đa 3 vị trí; phép chèn phải có khả năng **tái sử dụng DELETED ngay cả khi không thấy EMPTY**.
+The table is **logically empty** because no keys remain, yet **contains no EMPTY slot**. Looking up an absent key must terminate after probing at most 3 slots; insertion must be able to **reuse DELETED even when no EMPTY is ever encountered**.
 
 ~~~python
 small = TombstoneHashMap(capacity=3)
@@ -498,40 +498,40 @@ assert len(small) == 0
 assert small.tombstones == 3
 assert small.debug_states() == ["DELETED", "DELETED", "DELETED"]
 
-assert not small.contains(99)   # Kết thúc hữu hạn.
-small.put(3, "three")            # Dùng một tombstone.
+assert not small.contains(99)   # Terminates finitely.
+small.put(3, "three")            # Reuses one tombstone.
 assert small.get(3) == "three"
 assert len(small) == 1
 assert small.tombstones == 2
 ~~~
 
-**Sai lầm phổ biến:** viết một vòng lặp chèn chỉ chấp nhận vị trí EMPTY, hoặc vòng lặp tìm khóa chỉ dừng khi gặp EMPTY. Cả hai có thể sai hoặc không kết thúc khi bảng chứa toàn DELETED.
+**Common mistake:** writing an insertion loop accepting only EMPTY slots, or a search loop terminating only upon hitting EMPTY. Both fail or hang when a table is completely full of DELETED slots.
 
-## 11. Độ phức tạp: sống, đã xóa và ô từng sử dụng
+## 11. Complexity: live, deleted, and ever-used slots
 
-Đặt:
+Let:
 
-- **m**: tổng số ô của bảng.
-- **n**: số mục **OCCUPIED** còn sống.
-- **t**: số ô **DELETED**.
-- **e**: số ô **EMPTY**.
+- **m**: total number of slots in the table.
+- **n**: number of live **OCCUPIED** entries.
+- **t**: number of **DELETED** slots.
+- **e**: number of **EMPTY** slots.
 
-Bất biến đếm trạng thái:
+State counting invariant:
 
 \[
 m=n+t+e,\qquad 0\le n+t\le m.
 \]
 
-Ta có thể định nghĩa hai tỷ lệ:
+We can define two ratios:
 
 \[
 \alpha_{\mathrm{live}}=\frac{n}{m},\qquad
 \alpha_{\mathrm{used}}=\frac{n+t}{m}.
 \]
 
-**Live load factor** nói bao nhiêu ô đang chứa dữ liệu hợp lệ. **Used/effective load factor** nói bao nhiêu ô **không còn là EMPTY**, kể cả tombstone. Với chiến lược dò dừng tại EMPTY, tỷ lệ thứ hai có ý nghĩa lớn đối với chi phí **tìm khóa không tồn tại**.
+**Live load factor** tells how many slots hold valid data. **Used/effective load factor** tells how many slots are **no longer EMPTY**, including tombstones. Under strategies that stop probing at EMPTY, the second ratio matters heavily for **unsuccessful lookup** cost.
 
-Ví dụ:
+Example:
 
 ~~~text
 capacity = 10
@@ -539,50 +539,50 @@ OCCUPIED = 3
 DELETED  = 6
 EMPTY    = 1
 
-alpha_live = 3/10 = 0,30
-alpha_used = 9/10 = 0,90
+alpha_live = 3/10 = 0.30
+alpha_used = 9/10 = 0.90
 ~~~
 
-Nhìn riêng **0,30** có thể tưởng bảng rất thoáng; thực tế việc tìm nhiều khóa không tồn tại vẫn có thể phải đi qua nhiều tombstone trước khi gặp EMPTY. **Tombstone tích tụ khiến bảng chậm đi dù số khóa còn sống rất nhỏ**.
+Looking at **0.30** alone might suggest the table is wide open; in reality, searches for absent keys still have to walk past many tombstones before hitting EMPTY. **Accumulating tombstones slows a table down even when live keys are very few**.
 
-Trong mô hình hash phân bố tốt, hệ số tải được giữ phù hợp và chính sách tái sử dụng/tái băm hợp lý, tìm/chèn/xóa có thể đạt **O(1) kỳ vọng**. Tuy nhiên **trường hợp xấu là O(m) cho một lần dò**, chẳng hạn khóa va chạm nặng hoặc bàn chứa quá nhiều vị trí không EMPTY.
+Under well-distributed hashing, properly maintained load factor, and sensible reuse/rehash policies, lookup/insert/delete can achieve **O(1) expected time**. However, **worst case is O(m) for one search**, e.g., heavily colliding keys or a table packed with non-EMPTY slots.
 
-| Thao tác | Công việc thực tế | Chi phí lý tưởng thường nhắm tới | Trường hợp xấu |
+| Operation | Actual work | Ideal target cost | Worst case |
 | --- | --- | --- | --- |
-| Tìm có/không | Dò cho đến khóa hoặc EMPTY/hết chuỗi | O(1) kỳ vọng | O(m) |
-| Chèn/cập nhật | Dò, tránh khóa trùng, chọn EMPTY/DELETED | O(1) kỳ vọng | O(m) |
-| Xóa theo khóa | Tìm rồi đánh dấu DELETED | O(1) kỳ vọng | O(m) |
-| Đánh dấu ô khi **đã biết chỉ mục** | Đổi OCCUPIED thành DELETED | O(1) | O(1) |
-| Tái băm toàn bảng | Quét m ô và chèn lại n mục sống | O(m+n) kỳ vọng, cộng chi phí cấp bảng mới | Tùy chiến lược băm và xử lý va chạm |
+| Lookup present/absent | Probe until key or EMPTY / sequence end | O(1) expected | O(m) |
+| Insert/update | Probe, avoid duplicate key, pick EMPTY/DELETED | O(1) expected | O(m) |
+| Delete by key | Search then mark DELETED | O(1) expected | O(m) |
+| Mark slot once **index is known** | Change OCCUPIED to DELETED | O(1) | O(1) |
+| Rehash whole table | Scan m slots and reinsert n live entries | O(m+n) expected, plus new-table allocation | Depends on hashing and collision handling |
 
-Big-O theo m không kể chi phí băm hoặc so sánh một khóa phức tạp. Nếu khóa là chuỗi dài L, một phép hash/so sánh có thể phát sinh công việc liên quan L; cần xét mô hình chi phí cụ thể.
+Big-O in m omits hashing or comparison cost for complex keys. If keys are long strings of length L, a hash/comparison can involve work in L; analyze under the specific cost model.
 
-## 12. Tại sao phải tái băm để dọn tombstone?
+## 12. Why rehash to clear tombstones?
 
-**Tái băm (rehash)** tạo một bảng mới với các ô ban đầu EMPTY, rồi **chỉ chèn lại những mục OCCUPIED đang còn sống**. Tombstone **không được sao chép** sang bảng mới:
+**Rehashing** allocates a new table with slots initialized to EMPTY, then **reinserts only live OCCUPIED entries**. Tombstones are **not copied** to the new table:
 
 ~~~text
-Bảng cũ:
+Old table:
     [D][10][D][24][E][D][31]   live=3, tombstones=3
 
-Tạo bảng mới:
+Create new table:
     [E][E][E][E][E][E][E]       live=0, tombstones=0
 
-Chèn lại đúng ba cặp (key, value) còn sống:
+Reinsert only the three live (key, value) pairs:
     [ ... 10 ... 24 ... 31 ... ]  tombstones=0
 ~~~
 
-Vì vị trí lưu phụ thuộc **hash(key) mod capacity** và chuỗi dò, khi **capacity thay đổi**, không thể giữ nguyên mọi chỉ mục cũ; các mục còn sống phải được **đặt lại theo quy tắc của bảng mới**. Ngay cả khi giữ capacity cũ để chỉ dọn tombstone, việc chèn lại cũng khôi phục những đường dò không bị rải rác bởi dấu DELETED.
+Because storage positions depend on **hash(key) mod capacity** and probe sequences, when **capacity changes**, old indices cannot simply be preserved; live entries must be **re-placed under the new table's rules**. Even when keeping the same capacity solely to strip tombstones, reinserting restores probe paths free of DELETED clutter.
 
-Một chính sách minh họa:
+An illustrative policy:
 
-- **Tăng dung lượng** khi tỷ lệ ô đã dùng \((n+t)/m\) vượt ngưỡng, chẳng hạn 0,70–0,80 tùy cài đặt.
-- **Rehash cùng capacity** nếu n còn thấp nhưng t lớn, nhằm loại tombstone mà không cần tăng bộ nhớ lâu dài.
-- **Thu hẹp** khi n thấp kéo dài và chính sách bộ nhớ cho phép, tránh co/nở liên tục khi kích thước dao động quanh một ngưỡng.
+- **Grow capacity** when used-slot ratio \((n+t)/m\) exceeds a threshold, such as 0.70–0.80 depending on implementation.
+- **Rehash at the same capacity** if n remains low yet t is high, purging tombstones without inflating long-term memory.
+- **Shrink** when n stays low and memory policy permits, avoiding continuous expand/shrink thrashing around a single threshold.
 
-Các ngưỡng trên là **ví dụ thiết kế**, không phải hằng số bắt buộc hay cấu hình mặc định của mọi thư viện.
+The thresholds above are **design examples**, not mandatory constants or defaults across all libraries.
 
-### Pseudocode rehash
+### Rehash pseudocode
 
 ~~~text
 rehash(new_capacity):
@@ -597,112 +597,112 @@ rehash(new_capacity):
                 old_slot.key, old_slot.value
             )
 
-    assert live == số mục còn sống trước rehash
+    assert live == live entry count before rehash
     assert tombstones == 0
 ~~~
 
-**Bộ nhớ:** trong lúc tái băm, bảng cũ và mới có thể cùng tồn tại, nên cần bộ nhớ tạm theo kích thước vùng chứa. Việc đặt lại toàn bộ m ô và phân phối n mục là công việc tuyến tính theo vùng phải xử lý, không phải O(1).
+**Memory:** during rehashing, old and new tables may coexist, requiring temporary space proportional to container size. Resetting all m slots and redistributing n entries is linear work across the region processed, not O(1).
 
-**Không nên rehash toàn bộ ngay sau mỗi lần xóa:** một lần xóa sẽ biến thành O(m), làm mất lợi ích của tombstone. Thông thường cần cân bằng giữa **trì hoãn dọn mốc** và **chi phí dò tăng dần**.
+**Do not rehash the entire table immediately after every single deletion:** each deletion would become O(m), defeating the purpose of tombstones. Usually one balances **deferring marker cleanup** against **gradually rising probe cost**.
 
-## 13. Không phải mọi bảng băm đều cần tombstone
+## 13. Not every hash table needs tombstones
 
-Tombstone thường gắn với **địa chỉ mở**, nơi phần tử có thể bị đẩy đi xa hơn vị trí băm đầu và tìm kiếm dựa vào **chuỗi dò qua các ô**. Trong **băm nối chuỗi** (*separate chaining*), mỗi bucket lưu một tập các mục, ví dụ bằng danh sách liên kết:
+Tombstones belong primarily to **open addressing**, where elements can be displaced beyond their initial hash slot and search relies on **probing across slots**. In **separate chaining**, each bucket keeps a collection of entries, e.g., a linked list:
 
 ~~~text
-Địa chỉ mở:
+Open addressing:
 
-bucket 3 --> [10][17][24][E]   (các ô trên cùng mảng)
+bucket 3 --> [10][17][24][E]   (slots inside the same array)
                       ▲
-             Xóa ở giữa cần bảo toàn đường dò.
+             Deleting in the middle must keep probe path intact.
 
-Nối chuỗi:
+Separate chaining:
 
 bucket 3 --> 10 -> 17 -> 24 -> null
                     ▲
-             Xóa 17 bằng cách nối 10 trực tiếp đến 24.
+             Delete 17 by linking 10 directly to 24.
 ~~~
 
-Với chaining, xóa một nút đã tìm thấy thường là **thay đổi liên kết trong chuỗi**. Không cần đặt một trạng thái DELETED trong **mảng bucket** chỉ để cho phép tìm mục phía sau, vì tìm kiếm đi theo **next** của các nút còn tồn tại. Mô hình liên kết giữ đường đi tới 24 sau khi gỡ nút 17.
+With chaining, deleting a located node is usually **updating links in the chain**. No DELETED state is needed inside the **bucket array** to allow finding trailing entries, because lookup follows **next** pointers of surviving nodes. The linked model keeps the path to 24 intact after removing node 17.
 
-Tuy nhiên, phải giữ đúng bất biến của **danh sách liên kết**: cập nhật head, tail hoặc các liên kết nếu cần. Xóa một nút khỏi chaining không được biến bucket thành null nếu vẫn còn nút khác trong chuỗi.
+Still, **linked-list invariants** must hold: update head, tail, or links as needed. Deleting one node in chaining must not turn the bucket to null if other nodes remain in the chain.
 
-### Có cách xóa trong địa chỉ mở mà không giữ tombstone không?
+### Is there a way to delete in open addressing without keeping tombstones?
 
-**Có**, nhưng đó phải là một **thuật toán xóa có phục hồi đường dò**, không phải đặt EMPTY một cách tùy tiện.
+**Yes**, provided it is a **path-restoring deletion algorithm**, not arbitrarily setting EMPTY.
 
-Với **dò tuyến tính**, một số cài đặt dùng **backward-shift deletion**: sau khi xóa, xét các mục phía sau trong cụm va chạm, di chuyển những mục thích hợp về phía ô trống để bảo đảm chúng vẫn tìm được từ vị trí hash ban đầu. Việc quyết định mục nào được dời phụ thuộc **vị trí băm gốc và khoảng cách dò**, đặc biệt khi cụm chạy vòng qua cuối buffer. Không phải cứ dịch mọi ô bên phải sang trái một vị trí là luôn đúng.
+With **linear probing**, some implementations use **backward-shift deletion**: after deleting, inspect subsequent entries in the collision cluster and shift eligible entries toward the gap so each remains reachable from its original hash slot. Deciding which entries may shift depends on **home slot and probe distance**, especially when clusters wrap around buffer ends. Blindly shifting every slot to the right left by one is not always right.
 
 ~~~text
-Trước: [10][17][24][E], cả ba cùng hash về vị trí 3
-Xóa 17:
-       [10][H ][24][E]
-       [10][24][E ][E]   (có thể dời 24 về ô 4 trong ví dụ này)
+Before: [10][17][24][E], all three hash to slot 3
+Delete 17:
+        [10][H ][24][E]
+        [10][24][E ][E]   (24 can shift into slot 4 in this example)
 
-Lúc này find(24) kiểm tra 3 rồi 4, nên vẫn đúng.
+Now find(24) checks 3 then 4, staying correct.
 ~~~
 
-Một số biến thể như **Robin Hood hashing** có quy tắc khoảng cách dò đặc biệt và chiến lược xóa/di chuyển riêng. Không thể áp dụng thuật toán lùi cụm đơn giản của một kiểu dò cho mọi kiểu băm địa chỉ mở.
+Variants like **Robin Hood hashing** have specialized probe-distance rules and deletion/shifting schemes. You cannot transplant one probing rule's simple backward-shift algorithm onto every open-addressing hash table.
 
-**So sánh đánh đổi:** tombstone cho phép **đánh dấu xóa nhanh sau khi tìm thấy ô**, nhưng cần quản lý mốc và rehash; dời các mục sau khi xóa có thể loại mốc ngay, nhưng phải tốn công sửa cụm và chứng minh giữ bất biến dò.
+**Trade-off comparison:** tombstones allow **fast deletion marking once the slot is found**, at the cost of managing markers and rehashing; shifting subsequent entries eliminates markers right away, yet pays work repairing clusters and requires proving probe-invariant preservation.
 
-## 14. Dò tuyến tính, bậc hai và băm kép: quy tắc nào phải giữ?
+## 14. Linear, quadratic, and double hashing: which rules must hold?
 
-Tombstone không chỉ xuất hiện trong dò tuyến tính. Với bất kỳ chiến lược **open addressing** dùng EMPTY làm mốc dừng, thuật toán phải dùng **cùng chuỗi dò cho cả chèn, tìm và xóa**.
+Tombstones are not unique to linear probing. For any **open addressing** strategy using EMPTY as a stopping point, the algorithm must use the **same probe sequence for insertion, lookup, and deletion**.
 
-### Dò tuyến tính
+### Linear probing
 
 \[
 p_j(k)=(h(k)+j)\bmod m.
 \]
 
-Mọi ô liên tiếp theo vòng modulo có thể được thăm; nếu xét đủ **m** bước sẽ thăm đủ **m vị trí**. Ưu điểm là đơn giản và có tính cục bộ bộ nhớ; nhược điểm là dễ hình thành **cụm liên tục (primary clustering)**.
+Every slot along modular wrap-around can be visited; checking **m** steps visits **m positions**. Pros are simplicity and memory locality; con is easily forming **contiguous runs (primary clustering)**.
 
-### Dò bậc hai
+### Quadratic probing
 
-Một dạng tổng quát:
+A general form:
 
 \[
 p_j(k)=\bigl(h(k)+c_1j+c_2j^2\bigr)\bmod m.
 \]
 
-Chuỗi dò có thể giúp giảm một số kiểu cụm, nhưng **không phải mọi lựa chọn hệ số và m đều bảo đảm ghé đủ m ô khác nhau**. Khi thiết kế, cần kiểm tra quy tắc và ngưỡng tải để tránh tình huống còn ô EMPTY ở nơi khác nhưng chuỗi dò của một khóa lại không có vị trí dùng được.
+The probe sequence can reduce certain clustering forms, yet **not every choice of coefficients and m guarantees visiting all m distinct slots**. During design, verify rules and load thresholds so you never hit a situation where EMPTY slots exist elsewhere yet a key's probe chain runs out of usable positions.
 
-### Băm kép
+### Double hashing
 
-Một dạng:
+A common form:
 
 \[
 p_j(k)=\bigl(h_1(k)+j\cdot h_2(k)\bigr)\bmod m.
 \]
 
-Để đi qua đủ các vị trí khi cần, **bước nhảy h₂(k)** thường phải **nguyên tố cùng nhau với m** và khác 0 modulo m. Nếu bước nhảy chỉ đi qua một tập con các ô, dò có thể lặp một số vị trí và bỏ sót chỗ trống.
+To visit all positions when needed, the **step h₂(k)** usually must be **coprime with m** and non-zero modulo m. If the step visits only a subset of slots, probing can repeat a few locations and miss free spots.
 
-Trong mọi biến thể:
+In every variant:
 
-- **DELETED** không kết thúc tìm kiếm.
-- **EMPTY** chỉ kết thúc tìm kiếm khi bất biến chèn bảo đảm khóa không thể tồn tại phía sau EMPTY trên cùng chuỗi dò.
-- **Chèn qua tombstone** phải kiểm tra khóa trùng tiếp theo.
-- **Số lượt dò** phải bị chặn theo số vị trí hữu hạn trong chuỗi hợp lệ.
+- **DELETED** does not terminate search.
+- **EMPTY** terminates search only when insertion invariants guarantee no key sits after EMPTY along the same probe sequence.
+- **Inserting past tombstones** must check further for duplicate keys.
+- **Probe iterations** must be bounded by the finite number of positions in a valid sequence.
 
-**Không tùy tiện đổi chiến lược dò chỉ cho một phép toán.** Nếu put dùng băm kép nhưng find lại dùng dò tuyến tính, hai bên có thể không tìm thấy nhau dù trạng thái ô được ghi đúng.
+**Never swap probing strategies for just one operation.** If `put` uses double hashing while `find` uses linear probing, the two may miss each other even when slot states were recorded properly.
 
-## 15. Xóa logic, dọn tham chiếu và quản lý bộ nhớ
+## 15. Logical deletion, clearing references, and memory management
 
-Tại ô chứa mục (key, value), có hai tầng trạng thái khác nhau:
+At a slot holding `(key, value)`, there are two distinct state layers:
 
-1. **Mục có thuộc map logic không?** Sau delete, câu trả lời phải là **không**.
-2. **Bảng còn giữ tham chiếu đến key/value cũ không?** Nếu không cần, câu trả lời nên là **không**.
+1. **Does the entry logically belong to the map?** After `delete`, the answer must be **no**.
+2. **Does the table still retain references to the old key/value?** If unnecessary, the answer should be **no**.
 
-Tombstone chỉ cần **metadata cho thuật toán dò**. Trong mã mẫu, lệnh:
+Tombstones only need **metadata for probing**. In the sample code, the statement:
 
 ~~~python
 self._slots[index] = _DELETED
 ~~~
 
-đã thay thế cả tuple (key, value) bằng một marker duy nhất; slot không còn giữ trực tiếp hai đối tượng cũ. Nếu người gọi hoặc một container khác còn tham chiếu tới chúng, chúng vẫn sống theo cơ chế quản lý bộ nhớ của ngôn ngữ. **Xóa khỏi map không có nghĩa buộc hủy đối tượng ngay lập tức**.
+replaced the whole `(key, value)` tuple with a single marker; the slot no longer holds direct references to either old object. If the caller or another container still references them, they stay alive per the language's memory model. **Removing from a map does not mean forcing immediate object destruction.**
 
-Một cài đặt khác có thể dùng ba mảng song song:
+Another implementation might use three parallel arrays:
 
 ~~~text
 states: [EMPTY, OCCUPIED, DELETED, ...]
@@ -710,117 +710,117 @@ keys:   [null,  key42,  null,   ...]
 values: [null,  obj42,  null,   ...]
 ~~~
 
-Khi đánh dấu DELETED, nên **dọn trường key/value của ô tương ứng** nếu các trường đó giữ tham chiếu mạnh và việc dọn không ảnh hưởng hợp đồng iterator hay cơ chế di chuyển của triển khai.
+When marking DELETED, **clear the slot's key/value fields** if those fields hold strong references and clearing does not interfere with iterator contracts or relocation mechanisms.
 
-Đừng để một tombstone giữ lại đối tượng lớn chỉ vì đã cập nhật **state = DELETED**. Khi đó **bảng không còn trả đối tượng qua API**, nhưng vùng chứa có thể vẫn giữ đối tượng không cần thiết, gây **retention bộ nhớ**.
+Do not let a tombstone retain large objects just because **state = DELETED** was set. Otherwise **the table no longer exposes the object via its API**, yet the backing storage still retains unnecessary objects, causing **memory retention**.
 
-### Tránh nhầm sentinel với dữ liệu hợp lệ
+### Avoid confusing sentinels with valid data
 
-Nếu dùng **None** làm dấu EMPTY, một mục có **key=None** có thể bị hiểu nhầm là ô chưa sử dụng. Cách an toàn cho mô hình tổng quát là:
+If **None** is used as the EMPTY marker, an entry with **key=None** can be mistaken for an unused slot. Safe options for a general model are:
 
-- Marker **_EMPTY** và **_DELETED** là hai đối tượng riêng với mọi khóa hợp lệ.
-- Hoặc lưu **state** ở một vùng riêng, còn key/value chỉ có ý nghĩa khi state = OCCUPIED.
+- Markers **_EMPTY** and **_DELETED** as objects distinct from all valid keys.
+- Or storing **state** separately, where key/value are meaningful only when state = OCCUPIED.
 
-**Không dùng value=None để biểu diễn xóa khóa** nếu map cho phép người dùng lưu giá trị None. Đặc tả tồn tại/không tồn tại phải dựa trên **trạng thái hoặc khóa**, không dựa vào giá trị trả về có thể trùng dữ liệu hợp lệ.
+**Never use value=None to signify key deletion** if the map allows users to store `None` values. Presence/absence specification must rest on **slot state or key**, not on a return value that can collide with valid data.
 
-## 16. Tại sao tombstone tích tụ gây giảm hiệu năng?
+## 16. Why does tombstone accumulation degrade performance?
 
-Tombstone tăng sau mỗi lần xóa và giảm khi được chèn đè hoặc rehash. Với nhiều chuỗi **chèn → xóa → chèn → xóa**, số tombstone có thể tăng mạnh dù số phần tử còn sống gần như không đổi.
+Tombstones increase on each deletion and decrease on overwrite or rehash. Under long **insert → delete → insert → delete** churn, tombstone count can climb sharply while live element count stays nearly flat.
 
-Giả sử một ứng dụng lưu các phiên làm việc đang hoạt động:
+Suppose an application stores active sessions:
 
 ~~~text
-Tại một thời điểm:
-    live sessions    = 1.000
-    table capacity   = 8.192
-    deleted markers  = 5.000
-    EMPTY slots      = 2.192
+At a moment in time:
+    live sessions    = 1,000
+    table capacity   = 8,192
+    deleted markers  = 5,000
+    EMPTY slots      = 2,192
 
-alpha_live = 1.000 / 8.192 ≈ 0,122
-alpha_used = 6.000 / 8.192 ≈ 0,732
+alpha_live = 1,000 / 8,192 ≈ 0.122
+alpha_used = 6,000 / 8,192 ≈ 0.732
 ~~~
 
-Nếu chỉ theo dõi **live** thì có vẻ còn rất nhiều chỗ. Nhưng các phép tìm thất bại phải dò xuyên qua DELETED thay vì dừng tại những vị trí đó; chuỗi dò có thể dài hơn đáng kể.
+Looking only at **live** suggests plenty of room. Yet unsuccessful lookups must probe right through DELETED instead of stopping there; probe chains can grow substantially longer.
 
-Một chính sách kiểm soát có thể theo dõi:
+A control policy can track:
 
-- **n**: số mục còn sống.
-- **t**: số tombstone.
-- **n + t**: số ô không còn EMPTY.
-- **Số bước dò trung bình / phần trăm truy vấn thất bại** trong tải thực tế.
-- **Chi phí cấp phát, thời gian tạm dừng** do rehash.
+- **n**: live entries.
+- **t**: tombstones.
+- **n + t**: non-EMPTY slots.
+- **Average probe steps / miss query percentage** in real workloads.
+- **Allocation cost and pause time** due to rehashing.
 
-Sau đó quyết định **rehash cùng dung lượng** khi t lớn so với n, hoặc **tăng dung lượng** nếu cả n + t đã quá cao. Khi kích thước giảm lâu dài, có thể cân nhắc thu hẹp sau một ngưỡng thấp, tránh dao động co/nở liên tục.
+Then decide to **rehash at the same capacity** when t is large relative to n, or **grow capacity** when n + t itself is too high. When size drops long-term, shrinking below a low threshold can be considered while avoiding expand/shrink oscillation.
 
-### Một chính sách minh họa, không phải công thức bắt buộc
+### An illustrative policy, not a mandatory formula
 
 ~~~text
-Trước khi chèn:
-    nếu (live + deleted) / capacity > 0.75:
-        nếu live / capacity < 0.40:
-            rehash cùng capacity   # dọn tombstone
-        ngược lại:
-            rehash capacity lớn hơn
+Before insertion:
+    if (live + deleted) / capacity > 0.75:
+        if live / capacity < 0.40:
+            rehash same capacity   # clear tombstones
+        else:
+            rehash larger capacity
 
-Khi đã tạo bảng mới:
-    live = số mục hiện có
+Once new table is built:
+    live = existing entry count
     deleted = 0
 ~~~
 
-Trong thực tế, **điều kiện kiểm tra trước/sau khi chèn**, số vị trí EMPTY luôn còn, cách tránh rehash lặp và ngưỡng khi capacity nhỏ cần được thiết kế chi tiết. Bảng có thể **tái sử dụng tombstone ngay trong lượt chèn**, nhưng điều đó không thay thế việc quản lý tổng chi phí dò.
+In practice, **pre-/post-insert checks**, guaranteeing at least some EMPTY slots remain, avoiding repeated rehashes, and small-capacity edge thresholds must be designed carefully. A table can **reuse tombstones during insertion itself**, yet that does not replace managing overall probe cost.
 
-## 17. Kiểm thử trường hợp biên theo bất biến
+## 17. Testing edge cases by invariant
 
-Bảng băm có thể hoạt động tốt khi chỉ chèn nhưng sai ngay sau lần xóa đầu tiên. Bài kiểm thử cần kiểm tra **chuỗi thao tác**, không chỉ từng hàm độc lập.
+A hash table may pass insert-only tests yet break right after its first deletion. Tests must exercise **sequences of operations**, not just isolated functions.
 
-### Chuỗi A: xóa giữa cụm va chạm
+### Sequence A: delete in the middle of a collision cluster
 
 ~~~text
-put(10), put(17), put(24)      (m = 7, cùng vị trí băm 3)
+put(10), put(17), put(24)      (m = 7, all hash position 3)
 delete(17)
-assert contains(24) == true   # Không được dừng ở ô 4.
+assert contains(24) == true   # Must not stop at slot 4.
 assert contains(17) == false
 ~~~
 
-### Chuỗi B: chèn trùng khóa sau tombstone
+### Sequence B: insert duplicate key after tombstone
 
 ~~~text
 put(10), put(17), put(24)
 delete(17)
 put(24, new_value)
 
-Kỳ vọng:
-    chỉ có một khóa 24
-    giá trị khóa 24 được cập nhật
-    số mục live không tăng
-    tombstone tại ô của 17 vẫn có thể còn
+Expected:
+    only one key 24
+    key 24's value updated
+    live count does not increase
+    tombstone at 17's slot may still remain
 ~~~
 
-### Chuỗi C: tái sử dụng mốc
+### Sequence C: marker reuse
 
 ~~~text
 put(10), put(17), put(24)
 delete(17)
 put(31)
 
-Kỳ vọng:
-    31 có thể chiếm lại ô DELETED ở vị trí 4
-    10 và 24 vẫn tìm được
-    live tăng 1, tombstone giảm 1
+Expected:
+    31 can reclaim the DELETED slot at index 4
+    10 and 24 remain findable
+    live increases by 1, tombstone decreases by 1
 ~~~
 
-### Chuỗi D: không có EMPTY
+### Sequence D: no EMPTY left
 
 ~~~text
-Chèn đầy m ô, rồi xóa mọi khóa.
-Bảng chỉ còn toàn DELETED.
+Fill all m slots, then delete every key.
+Table contains only DELETED.
 
-find(missing) phải kết thúc sau tối đa m lượt dò.
-put(new) phải dùng tombstone hoặc thực hiện rehash,
-không được vòng lặp vô hạn.
+find(missing) must finish within at most m probes.
+put(new) must reuse a tombstone or perform rehash,
+must never loop infinitely.
 ~~~
 
-### Chuỗi E: key/value bằng None
+### Sequence E: None key/value
 
 ~~~text
 put(None, None)
@@ -830,11 +830,11 @@ delete(None)
 contains(None) == false
 ~~~
 
-Với API get trả None cho khóa không tồn tại, **giá trị trả về của get không đủ** để phân biệt hai trạng thái; phải dùng contains hoặc marker riêng.
+For an API where `get` returns None for absent keys, **`get`'s return value alone is not enough** to distinguish the two states; `contains` or a distinct marker is needed.
 
-### Kiểm tra với mô hình tham chiếu dict
+### Testing against a dict reference model
 
-Khi kiểm tra cài đặt minh họa ở mục 9, có thể duy trì một **dict Python** làm mô hình kỳ vọng. Mỗi phép chèn/xóa trên map tự viết được thực hiện tương ứng trên dict, sau đó so sánh:
+When testing Section 9's illustrative implementation, you can maintain a **Python dict** as an expected-state oracle. Apply each insert/delete to both the custom map and the dict, then compare:
 
 ~~~python
 table = TombstoneHashMap(capacity=11)
@@ -872,78 +872,78 @@ for key in [1, 12, 1000]:
     assert table.contains(key) == (key in reference)
 ~~~
 
-**Không chỉ so một số giá trị get trả về.** Nên kiểm tra thêm **đúng số khóa, số tombstone, không có khóa trùng, và việc tìm các khóa vắng mặt kết thúc hữu hạn**.
+**Do not compare only a few `get` outputs.** Also check **exact key count, tombstone count, absence of duplicate keys, and finite termination on absent-key lookups**.
 
-### Những thuộc tính tổng quát
+### General properties
 
-1. **Số trạng thái:** n + t + e = m.
-2. **Đúng tập khóa:** mọi khóa có trong mô hình tham chiếu đều tìm thấy, mọi khóa đã xóa không còn.
-3. **Không có khóa trùng:** mỗi khóa còn sống xuất hiện ở đúng một ô OCCUPIED của map.
-4. **Bất biến đường dò:** với khóa ở vị trí pⱼ, không có EMPTY tại pᵢ với i < j.
-5. **Không giữ payload đã xóa:** slot DELETED không tham chiếu tới cặp key/value cũ trong thiết kế đã chọn.
-6. **Dò hữu hạn:** mọi find/put/delete kết thúc theo giới hạn của chuỗi dò, kể cả khi không có EMPTY.
-7. **Rehash tương đương logic:** sau rehash, mọi cặp khóa–giá trị còn sống giữ nguyên và t = 0.
+1. **State counts:** n + t + e = m.
+2. **Exact key set:** every key in the reference model is found; every deleted key is absent.
+3. **No duplicate keys:** each live key appears in exactly one OCCUPIED slot of the map.
+4. **Probe-path invariant:** for a key at pⱼ, no EMPTY lies at pᵢ for i < j.
+5. **No retained deleted payload:** DELETED slots hold no references to old key/value pairs in the chosen design.
+6. **Finite probing:** all `find`/`put`/`delete` calls finish within the probe-sequence bound, even with no EMPTY slots.
+7. **Logical equivalence across rehash:** after rehash, all live key–value pairs remain intact and t = 0.
 
-## 18. Các sai lầm thường gặp
+## 18. Common mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Đặt ô bị xóa về **EMPTY** | Khóa phía sau cùng chuỗi dò có thể không tìm thấy | Dùng DELETED hoặc thuật toán xóa có dời cụm đúng |
-| Tìm gặp DELETED rồi dừng | Báo không tồn tại sai | Đi tiếp qua tombstone |
-| Chèn ngay vào DELETED đầu tiên | Có thể tạo **khóa trùng** khi khóa cũ tồn tại phía sau | Nhớ tombstone, dò tiếp để phát hiện cập nhật |
-| Chỉ chèn vào EMPTY, bỏ qua DELETED | Báo đầy dù có ô tái sử dụng | Sau khi dò và chắc không có khóa trùng, dùng tombstone |
-| Dò mãi đến khi gặp EMPTY | Treo khi bảng không còn ô EMPTY | Giới hạn số bước và xử lý đầy chuỗi |
-| Dùng None làm marker khi None là khóa/giá trị hợp lệ | Nhầm dữ liệu với trạng thái ô | Marker riêng hoặc state riêng |
-| Chỉ giảm live mà quên tăng tombstone | Thống kê sai, chính sách rehash sai | Cập nhật n/t cùng mỗi thay đổi trạng thái |
-| Dùng tombstone nhưng giữ key/value cũ | Giữ tham chiếu đối tượng ngoài ý muốn | Xóa payload cũ và giữ metadata cần thiết |
-| Chỉ kiểm tra tỷ lệ live n/m | Bỏ qua tombstone tích tụ | Theo dõi thêm (n+t)/m và chi phí dò |
-| Rehash nhưng sao chép cả DELETED | Không dọn được tombstone | Chỉ chuyển các mục OCCUPIED |
-| Đổi hàm băm/bước dò giữa tìm và chèn | Không tìm lại được khóa đã chèn | Dùng cùng quy tắc hash/probe |
-| Áp dụng cách xóa của chaining cho open addressing | Phá mốc dừng và đường dò | Phân biệt hai chiến lược xử lý va chạm |
-| Tự dời mọi ô liền sau một khoảng trống | Có thể làm sai home/probe invariant | Dùng thuật toán backward-shift đã chứng minh đúng |
+| Setting a deleted slot to **EMPTY** | Keys later on the same probe sequence become unreachable | Use DELETED or a valid shift-deletion algorithm |
+| Stopping search upon hitting DELETED | Wrongly reports absent | Probe onward past tombstones |
+| Inserting immediately at first DELETED | Can create **duplicate keys** if existing key sits further down | Save tombstone, keep probing to catch updates |
+| Inserting only at EMPTY, skipping DELETED | Reports full despite reusable slots | After probing and confirming no duplicate key, reuse tombstone |
+| Probing until hitting EMPTY | Hangs when table has no EMPTY slots left | Bound probe count and handle full sequence |
+| Using None as marker when None is a valid key/value | Confuses data with slot state | Dedicated marker or separate state field |
+| Decrementing live yet forgetting to increment tombstones | Wrong stats, broken rehash policy | Update n/t together on every state change |
+| Using tombstone yet keeping old key/value | Unintended object retention | Clear old payload and keep only needed metadata |
+| Checking only live ratio n/m | Misses tombstone buildup | Also track (n+t)/m and probe cost |
+| Rehashing yet copying DELETED too | Fails to clean tombstones | Transfer only OCCUPIED entries |
+| Changing hash function/step between insert and lookup | Cannot find inserted keys again | Use identical hash/probe rules |
+| Applying chaining deletion to open addressing | Breaks stopping markers and probe paths | Distinguish the two collision strategies |
+| Blindly shifting every slot after a gap | Can violate home/probe invariants | Use a proved-correct backward-shift algorithm |
 
-## 19. Khi nào nên chọn tombstone hay cấu trúc khác?
+## 19. When to choose tombstones vs. another structure?
 
-| Yêu cầu | Lựa chọn nên cân nhắc | Lý do |
+| Requirement | Option to consider | Reason |
 | --- | --- | --- |
-| Hash map địa chỉ mở có tìm/chèn/xóa thường xuyên | **Tombstone + chính sách tái sử dụng/rehash** | Xóa nhanh sau khi tìm thấy và giữ đúng đường dò |
-| Muốn tránh tombstone, dùng dò tuyến tính với chính sách phù hợp | **Backward-shift deletion** | Dời mục hợp lệ để phục hồi đường dò, đổi chi phí xóa |
-| Đã dùng separate chaining | **Gỡ nút/mục trong bucket** | Đường đi được duy trì bằng liên kết, không cần mốc DELETED của open addressing |
-| Miền khóa là số nguyên nhỏ, cố định | **Direct-address array / mảng đếm** | Có thể truy cập theo chỉ mục trực tiếp, không cần chuỗi dò băm |
-| Cần duyệt khóa có thứ tự và tìm cận | **Cây tìm kiếm cân bằng** | Bảo đảm thứ tự khóa, tìm/chèn/xóa O(log n) theo giả định |
-| Cần lấy cực tiểu/cực đại ưu tiên | **Heap / priority queue** | Thao tác dựa trên ưu tiên thay vì tra cứu khóa |
-| Chỉ cần đánh dấu thuộc tập trong miền dày | **Bitset** | Tiết kiệm bộ nhớ cho nhiều cờ, thao tác bit nhanh |
-| Cần FIFO/LIFO | **Queue/stack** | Đặc tả thứ tự thêm/lấy, không phải tìm khóa |
+| Open-addressing hash map with frequent lookup/insert/delete | **Tombstones + reuse/rehash policy** | Fast deletion once located while keeping probe paths intact |
+| Want to avoid tombstones under linear probing with fitting policy | **Backward-shift deletion** | Shifts eligible entries to repair paths, trading deletion work |
+| Already using separate chaining | **Unlink node/entry in bucket** | Paths are maintained by links, no open-addressing DELETED marker needed |
+| Key domain is small fixed integers | **Direct-address array / count array** | Direct indexing without hash probe chains |
+| Need sorted key iteration and range/bound queries | **Balanced search tree** | Guarantees key order, O(log n) lookup/insert/delete under assumptions |
+| Need priority min/max extraction | **Heap / priority queue** | Operations based on priority rather than key lookup |
+| Only need membership flags in a dense domain | **Bitset** | Saves memory for many flags, fast bit operations |
+| Need FIFO/LIFO | **Queue/stack** | Specifies insertion/removal order, not key lookup |
 
-Tombstone là **chi tiết cài đặt bên trong** một kiểu hash table, không phải khái niệm người dùng của map bắt buộc phải nhìn thấy. Khi dùng **dict** hoặc **set** chuẩn của ngôn ngữ, hãy tuân thủ API công khai; không suy rằng thư viện hiện tại phải dùng chính cách bố trí ba trạng thái trong bài. Các runtime có thể dùng biểu diễn điều khiển, chiến lược xóa hoặc tái băm khác nhau.
+Tombstones are an **internal implementation detail** of one hash-table design, not a concept map users have to see. When using a language's built-in **dict** or **set**, obey the public API; do not assume current libraries use this exact three-state layout. Runtimes may employ control bytes, different deletion schemes, or different rehashing strategies.
 
-## 20. Quy trình thiết kế bảng băm có xóa an toàn
+## 20. Design checklist for a hash table with safe deletion
 
-Khi tự xây một bảng băm địa chỉ mở, hãy kiểm tra theo trình tự:
+When building an open-addressed hash table yourself, verify in order:
 
-1. **Chốt phép dò:** tuyến tính, bậc hai hay băm kép? Có đảm bảo các vị trí cần thiết được thăm theo đúng điều kiện tải không?
-2. **Định nghĩa ba trạng thái:** EMPTY, OCCUPIED, DELETED. Tách trạng thái khỏi miền khóa/giá trị hợp lệ.
-3. **Viết bất biến tìm kiếm:** khóa ở pⱼ không được có EMPTY trước nó trên chuỗi dò P(k).
-4. **Thiết kế find:** dừng ở EMPTY, đi xuyên qua DELETED, so khóa ở OCCUPIED, giới hạn số bước.
-5. **Thiết kế put:** ghi nhớ tombstone đầu, dò tìm khóa trùng, chỉ sau đó chọn chỗ chèn phù hợp.
-6. **Thiết kế delete:** tìm đúng khóa, bỏ payload, đặt tombstone, cập nhật live và số mốc đã xóa.
-7. **Thiết kế resize/rehash:** dựa trên live, tombstone, tỷ lệ ô từng dùng và yêu cầu độ trễ; chỉ chèn lại mục OCCUPIED.
-8. **Kiểm thử chuỗi va chạm/xóa/chèn lại:** bao gồm khóa phía sau mục đã xóa, khóa trùng và bảng không có EMPTY.
-9. **Kiểm tra hiệu năng:** đo số bước dò ở lượt tìm thành công/thất bại và độ trễ rehash trong tải thực tế.
+1. **Lock down probing:** linear, quadratic, or double hashing? Does it guarantee visiting needed slots under the load condition?
+2. **Define the three states:** EMPTY, OCCUPIED, DELETED. Keep states disjoint from valid key/value domains.
+3. **Write the search invariant:** a key at pⱼ must have no EMPTY before it along probe chain P(k).
+4. **Design find:** stop at EMPTY, walk past DELETED, compare keys at OCCUPIED, bound step count.
+5. **Design put:** remember first tombstone, probe onward for duplicate keys, only then pick the insertion slot.
+6. **Design delete:** locate matching key, clear payload, mark tombstone, update live and deleted counts.
+7. **Design resize/rehash:** base on live, tombstones, used-slot ratio, and latency goals; reinsert only OCCUPIED entries.
+8. **Test collision/delete/reinsert sequences:** include keys beyond deleted slots, duplicate keys, and tables with zero EMPTY slots.
+9. **Check performance:** measure probe counts on hits/misses and rehash latency under realistic workloads.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Với bảng m = 7, h(k) = k mod 7 và các khóa 10, 17, 24, vì sao xóa 17 rồi đặt vị trí của nó thành EMPTY khiến find(24) trả sai?
-2. Khi tìm khóa, tại sao **EMPTY** cho phép dừng còn **DELETED** thì không?
-3. Phát biểu bất biến “không có EMPTY trước khóa còn sống trên đường dò” bằng lời hoặc ký hiệu.
-4. Vì sao khi chèn một khóa mới không được dừng ngay tại tombstone đầu tiên?
-5. Sau khi xóa 17 trong bảng chứa 10, 17, 24, thao tác **put(24, giá trị mới)** phải thay đổi những gì?
-6. Với capacity = 10, live = 3 và tombstone = 6, tính **alpha_live** và **alpha_used**. Tỷ lệ nào cảnh báo tốt hơn chi phí dò thất bại?
-7. Vì sao phép find phải có giới hạn số lượt dò dù bảng không chứa khóa cần tìm?
-8. Nếu tất cả ô đều DELETED, bảng có còn chỗ để thêm khóa mới không? Thuật toán cần làm gì?
-9. Khi rehash, có nên chép các tombstone sang bảng mới? Vì sao?
-10. Vì sao xóa trong separate chaining thường không cần tombstone kiểu địa chỉ mở?
-11. Có thể dùng backward-shift deletion thay tombstone trong mọi chiến lược dò không? Giải thích.
-12. Vì sao việc đặt trạng thái DELETED nhưng vẫn giữ tham chiếu tới payload cũ có thể gây tiêu tốn bộ nhớ?
+1. With an m = 7 table, h(k) = k mod 7, and keys 10, 17, 24, why does deleting 17 and setting its slot to EMPTY make `find(24)` return the wrong answer?
+2. During lookup, why does **EMPTY** allow stopping while **DELETED** does not?
+3. State the invariant "no EMPTY before a live key on its probe path" in words or notation.
+4. Why must inserting a new key not stop immediately at the first tombstone?
+5. After deleting 17 from a table holding 10, 17, 24, what must **put(24, new_value)** modify?
+6. With capacity = 10, live = 3, and tombstones = 6, compute **alpha_live** and **alpha_used**. Which ratio better warns of miss-lookup probing cost?
+7. Why must `find` enforce a step bound even when the table does not contain the target key?
+8. If every slot is DELETED, does the table still have room to insert a new key? What must the algorithm do?
+9. When rehashing, should tombstones be copied into the new table? Why?
+10. Why does deletion in separate chaining usually not require open-addressing-style tombstones?
+11. Can backward-shift deletion replace tombstones in every probing strategy? Explain.
+12. Why can setting DELETED while keeping references to the old payload waste memory?
 
-**Ghi nhớ:** trong bảng băm dùng địa chỉ mở, **EMPTY mang ý nghĩa kết thúc đường dò**, còn **DELETED chỉ có nghĩa ô không còn mục sống nhưng đường dò phải tiếp tục**. Đặt một ô từng chứa khóa về EMPTY một cách tùy tiện có thể khiến những khóa nằm phía sau va chạm **không thể được tìm lại**. Tombstone bảo vệ bất biến tìm kiếm, nhưng thao tác chèn phải dò đủ để tránh trùng khóa và bảng phải có chính sách **tái sử dụng mốc, giới hạn dò và rehash** để kiểm soát hiệu năng. Cốt lõi không phải nhớ tên DELETED, mà là **bảo toàn cùng một quy tắc dò qua mọi lần tìm, chèn và xóa**.
+**Key takeaway:** in an open-addressed hash table, **EMPTY means end of probe path**, whereas **DELETED only means the slot has no live entry yet probing must continue**. Arbitrarily setting a once-occupied slot to EMPTY can make keys lying further along a collision chain **unreachable**. Tombstones protect the search invariant, yet insertion must probe far enough to avoid duplicate keys and the table must have policies for **marker reuse, probe bounds, and rehashing** to control performance. The core is not memorizing the word DELETED, but **preserving the exact same probing rule across all lookups, insertions, and deletions**.

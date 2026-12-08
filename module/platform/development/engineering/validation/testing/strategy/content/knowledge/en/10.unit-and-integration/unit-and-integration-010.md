@@ -1,181 +1,181 @@
-# Đặt ngân sách thời gian và tiêu chí độc lập cho từng nhóm kiểm thử
+# Setting Time Budgets and Independence Criteria for Each Test Group
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao mỗi nhóm kiểm thử cần có ngân sách thời gian và tiêu chí độc lập rõ ràng.
-- Phân biệt thời gian thực thi của test với thời gian chuẩn bị môi trường, dữ liệu, chạy song song và thu thập kết quả.
-- Xác định ngân sách phù hợp cho unit test, component test, contract test, integration test và các nhóm kiểm thử rộng hơn.
-- Thiết kế kiểm thử có thể chạy riêng lẻ, lặp lại, chạy theo thứ tự bất kỳ và chạy song song mà không gây ảnh hưởng lẫn nhau.
-- Nhận diện nguyên nhân làm kiểm thử chậm, phụ thuộc thứ tự hoặc không ổn định.
-- Tổ chức pipeline theo các vòng phản hồi và theo dõi việc sử dụng ngân sách theo dữ liệu thực tế.
+- Explain why each test group needs explicit time budgets and independence criteria.
+- Distinguish test execution time from environment provisioning, data setup, parallel runs, and result collection time.
+- Define suitable budgets for unit, component, contract, integration, and broader test groups.
+- Design tests that run standalone, repeatedly, in any order, and in parallel without interfering with each other.
+- Identify causes of slow, order-dependent, or flaky tests.
+- Structure pipelines into feedback loops and track budget usage with real metrics.
 
-## 1. Vì sao cần ngân sách thời gian và tính độc lập?
+## 1. Why Are Time Budgets and Independence Needed?
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, unit test và integration test cần cung cấp phản hồi đáng tin cậy trong khoảng thời gian phù hợp với nhịp phát triển. Nếu bộ kiểm thử mất quá lâu, nhóm có xu hướng trì hoãn chạy, bỏ qua bước kiểm tra hoặc chỉ chạy một phần trước khi hợp nhất thay đổi. Nếu test phụ thuộc vào thứ tự, dữ liệu dùng chung hoặc trạng thái môi trường, kết quả có thể thay đổi giữa các lần chạy và khó xác định lỗi thực sự nằm ở đâu.
+Within **VALIDATION_TESTING_STRATEGY**, unit tests and integration tests must deliver reliable feedback on a cadence matching development pace. If a test suite takes too long, teams tend to delay running it, skip checks, or run only subsets before merging changes. If tests depend on order, shared data, or environment state, results fluctuate across runs and pinpointing where true bugs reside becomes difficult.
 
-Hai yếu tố cần được thiết kế song song:
+Two aspects must be designed together:
 
-1. **Ngân sách thời gian (time budget)** xác định thời gian tối đa hoặc mục tiêu thời gian cho một nhóm kiểm thử, một lần chạy hoặc một giai đoạn trong pipeline. Ngân sách giúp nhóm biết phản hồi cần đến khi nào, nơi nào đang gây chậm và khi nào cần tối ưu.
-2. **Tính độc lập (test independence)** bảo đảm kết quả của một test không phụ thuộc vào test khác, thứ tự thực thi, trạng thái còn sót lại hoặc dữ liệu do một tiến trình khác tạo ra. Tính độc lập giúp test có thể chạy riêng, lặp lại và song song một cách đáng tin cậy.
+1. **Time budgets** define maximum or target durations for a test group, a run, or a pipeline stage. Budgets tell teams when feedback should arrive, where slowdowns occur, and when optimization is needed.
+2. **Test independence** ensures a test's result does not depend on other tests, execution order, leftover state, or data created by another process. Independence lets tests run individually, repeatedly, and in parallel reliably.
 
-Một bộ unit test có thể chạy rất nhanh nhưng vẫn không đáng tin nếu test sau chỉ Pass khi test trước đã khởi tạo dữ liệu tĩnh. Một bộ integration test có thể kiểm tra đúng luồng nghiệp vụ nhưng không phù hợp làm cổng phản hồi nhanh nếu mỗi test phải khởi động toàn bộ hạ tầng, tải dữ liệu lớn và chờ dịch vụ bên ngoài. Ngược lại, tối ưu thời gian bằng cách bỏ qua kiểm tra hoặc dùng chung trạng thái có thể làm giảm giá trị bằng chứng.
+A unit test suite can run very fast yet still be untrustworthy if later tests pass only because earlier tests populated static data. An integration suite may verify real business flows yet remain unsuited as a fast feedback gate if every test must boot full infrastructure, load large datasets, and wait on external services. Conversely, optimizing time by skipping checks or sharing mutable state degrades evidence value.
 
-Mục tiêu là chọn ngân sách thực tế cho từng nhóm và bảo đảm từng test có thể được thực thi trong điều kiện được kiểm soát.
+The goal is setting realistic budgets per group and ensuring each test executes under controlled conditions.
 
-## 2. Ngân sách thời gian là gì?
+## 2. What Is a Time Budget?
 
-Ngân sách thời gian là giới hạn hoặc mục tiêu về thời gian dành cho hoạt động kiểm thử. Nó có thể áp dụng ở nhiều cấp:
+A time budget is a limit or target on the duration allocated to a testing activity. It can apply at several levels:
 
-- **Một test case**: thời gian tối đa để thực thi một trường hợp kiểm thử.
-- **Một nhóm test**: tổng thời gian của unit, component, contract hoặc integration test trong một lần chạy.
-- **Một giai đoạn pipeline**: thời gian từ khi bắt đầu đến khi nhóm nhận được kết quả và báo cáo.
-- **Toàn bộ vòng phản hồi**: thời gian từ khi gửi thay đổi đến khi có tín hiệu đủ tin cậy để tiếp tục công việc.
-- **Một hoạt động kiểm thử chuyên biệt**: thời gian dành cho migration, kiểm thử tải, kiểm thử phục hồi hoặc kiểm thử trên môi trường tích hợp.
+- **One test case:** maximum duration to execute a single test case.
+- **One test group:** total time for unit, component, contract, or integration tests in one run.
+- **One pipeline stage:** time from stage start until the team receives results and reports.
+- **Entire feedback loop:** time from submitting a change until obtaining reliable enough signal to proceed.
+- **Specialized testing activities:** time allocated to migration checks, load tests, resilience tests, or shared integration-environment tests.
 
-Ngân sách có thể là mục tiêu vận hành hoặc ngưỡng bắt buộc. Ví dụ, nhóm có thể đặt mục tiêu unit test hoàn tất trong vài phút để hỗ trợ phản hồi thường xuyên, trong khi integration test có thể được phép lâu hơn vì cần khởi tạo database hoặc broker. Các con số cụ thể phải được xác định từ quy mô dự án, hạ tầng CI, mức độ song song và yêu cầu của tổ chức; không có một giới hạn đúng cho mọi hệ thống.
+Budgets may be operational targets or enforced gates. For instance, a team might target finishing unit tests within a few minutes to support frequent feedback, while allowing integration tests longer because they initialize databases or brokers. Exact numbers must come from project size, CI infrastructure, parallelism, and organizational needs; no single limit fits every system.
 
-### 2.1. Phân biệt các thành phần thời gian
+### 2.1. Distinguishing Time Components
 
-Khi đo thời gian, cần thống nhất điểm bắt đầu và kết thúc. Một lần chạy có thể bao gồm:
+When measuring duration, agree on start and end points. A run may consist of:
 
-1. **Setup**: tạo môi trường, container, schema, dữ liệu và cấu hình.
-2. **Execution**: thực thi các bước kiểm thử và chờ kết quả.
-3. **Teardown**: dọn dữ liệu, đóng kết nối, dừng container hoặc giải phóng tài nguyên.
-4. **Reporting**: tổng hợp kết quả, lưu log, trace, coverage và tạo báo cáo.
-5. **Queueing / scheduling**: thời gian chờ runner hoặc tài nguyên CI sẵn sàng.
+1. **Setup:** provisioning environments, containers, schemas, data, and configs.
+2. **Execution:** executing test steps and waiting for outcomes.
+3. **Teardown:** cleaning up data, closing connections, stopping containers, or releasing resources.
+4. **Reporting:** aggregating results, saving logs, traces, coverage, and generating reports.
+5. **Queueing / scheduling:** time spent waiting for CI runners or resources to become available.
 
-Thời gian thực thi test và thời gian từ lúc commit đến khi có kết quả là hai chỉ số khác nhau. Nếu một suite chạy trong 4 phút nhưng phải đợi runner 8 phút, người phát triển nhận phản hồi sau 12 phút. Tối ưu phần test mà không đo thời gian chờ có thể không cải thiện trải nghiệm thực tế.
+Test execution time and commit-to-result time are distinct metrics. If a suite executes in 4 minutes yet waits 8 minutes for a runner, developers receive feedback after 12 minutes. Optimizing test code without measuring queue times may fail to improve real experience.
 
-Nên ghi nhận tối thiểu thời gian tổng, thời gian setup, thời gian thực thi và thời gian teardown. Với pipeline quan trọng, cần theo dõi thêm thời gian chờ tài nguyên và thời gian tạo báo cáo.
+Track at minimum total duration, setup duration, execution duration, and teardown duration. For critical pipelines, also track resource wait times and reporting time.
 
-## 3. Đặt ngân sách theo mục tiêu của từng nhóm kiểm thử
+## 3. Setting Budgets Based on Each Test Group's Goal
 
-Mỗi nhóm có phạm vi và chi phí khác nhau. Ngân sách nên phản ánh vai trò của nhóm trong vòng phản hồi.
+Each group differs in scope and cost. Budgets should reflect the group's role in the feedback loop.
 
-| Nhóm kiểm thử | Mục tiêu chính | Đặc điểm thời gian thường gặp | Cách đặt ngân sách |
+| Test Group | Primary Goal | Typical Time Profile | Budgeting Approach |
 |---|---|---|---|
-| Unit | Kiểm tra logic nhỏ và quy tắc độc lập | Rất nhiều test, mỗi test thường ngắn, ít phụ thuộc ngoài | Đặt mục tiêu tổng suite và giới hạn cho test bất thường chậm; ưu tiên phản hồi sớm. |
-| Component | Kiểm tra một thành phần qua nhiều lớp nội bộ | Có thể cần cấu hình, database hoặc test double | Tách thời gian khởi tạo thành phần và thời gian test; đặt ngân sách theo component. |
-| Contract | Kiểm tra tương thích giữa consumer và provider | Thường nhẹ hơn tích hợp toàn hệ thống nhưng có thể cần provider verification | Chạy sớm khi hợp đồng thay đổi; giới hạn thời gian tải hợp đồng và kiểm tra provider. |
-| Integration | Kiểm tra tương tác giữa các thành phần thật | Tốn thời gian setup môi trường, dữ liệu và chờ I/O | Chia suite theo ranh giới; đặt ngân sách riêng cho setup, execution và cleanup. |
-| System / end-to-end | Kiểm tra hành trình hoàn chỉnh | Thường chậm và nhạy với môi trường | Chọn tập đại diện, chạy ở giai đoạn phù hợp và có ngân sách riêng. |
-| Performance / resilience | Đo tải, độ ổn định và phục hồi | Cần thời gian warm-up, giữ tải và quan sát | Xác định thời lượng đo, thời gian ổn định và điều kiện dừng trước khi chạy. |
+| Unit | Verify small logic and independent rules | Many tests, each brief, few external dependencies | Set total suite target and flag abnormally slow tests; prioritize early feedback. |
+| Component | Verify a component across internal layers | May need configuration, databases, or test doubles | Separate component startup time from test time; budget per component. |
+| Contract | Verify compatibility between consumer and provider | Lighter than full integration, though may need provider verification | Run early when contracts change; bound contract fetch and provider verification time. |
+| Integration | Verify interactions among real components | Time spent on environment setup, data, and I/O waits | Split suites by boundary; set separate budgets for setup, execution, and cleanup. |
+| System / end-to-end | Verify complete journeys | Usually slow and environment-sensitive | Pick representative subsets, run at suitable stages, and budget separately. |
+| Performance / resilience | Measure load, stability, and recovery | Requires warm-up, sustained load, and observation windows | Define measurement duration, stabilization time, and stop criteria before running. |
 
-Không nên dùng thời gian của một nhóm để che khuất vấn đề ở nhóm khác. Ví dụ, unit suite đạt mục tiêu nhưng component suite liên tục vượt ngân sách cần được phân tích riêng. Báo cáo nên thể hiện nhóm nào vượt ngưỡng và nguyên nhân chính.
+Do not let one group's fast time mask problems in another group. For example, a unit suite meeting its target while the component suite consistently blows its budget must be analyzed separately. Reports should show which group exceeded thresholds and why.
 
-### 3.1. Ngân sách cho unit test
+### 3.1. Unit Test Budgets
 
-Unit test thường nằm trong vòng phản hồi nhanh của lập trình viên và pipeline. Ngân sách nên khuyến khích:
+Unit tests usually sit in developers' and pipelines' fast feedback loops. Budgets should encourage:
 
-- Test chỉ kiểm tra một hành vi hoặc một quy tắc chính.
-- Không truy cập mạng, không gọi dịch vụ bên ngoài và không dùng database thật trừ khi phạm vi test được định nghĩa khác.
-- Dữ liệu đầu vào nhỏ, được tạo trực tiếp hoặc qua fixture nhẹ.
-- Không dùng sleep để chờ một trạng thái có thể xác định đồng bộ.
-- Không phụ thuộc thứ tự chạy hoặc tài nguyên toàn cục có thể thay đổi.
-- Khi test chậm, có thể xác định được đoạn setup, logic hoặc teardown gây chậm.
+- Each test checks one primary behavior or rule.
+- No network access, external service calls, or real databases unless test scope explicitly defines otherwise.
+- Small input datasets constructed directly or via lightweight fixtures.
+- No fixed sleeps waiting on state that can be determined synchronously.
+- No dependence on execution order or mutable global resources.
+- Clear attribution to setup, logic, or teardown when a test runs slowly.
 
-Một unit test chạy lâu bất thường có thể đang làm nhiều việc hơn phạm vi đơn vị: gọi file system, khởi tạo framework nặng, chờ thread, truy cập mạng hoặc dùng dữ liệu lớn. Hãy kiểm tra nguyên nhân trước khi chỉ tăng timeout.
+An unusually slow unit test may be doing more than unit scope: touching the file system, booting heavy frameworks, waiting on threads, hitting networks, or processing large datasets. Inspect the root cause before merely bumping timeouts.
 
-### 3.2. Ngân sách cho integration test
+### 3.2. Integration Test Budgets
 
-Integration test thường cần tài nguyên thật hơn, chẳng hạn database, message broker, cache, HTTP server hoặc nhiều service. Ngân sách nên tách biệt:
+Integration tests typically require real resources such as databases, message brokers, caches, HTTP servers, or multiple services. Budgets should separate:
 
-- Thời gian cấp phát và khởi động phụ thuộc.
-- Thời gian migration hoặc nạp dữ liệu chuẩn bị.
-- Thời gian thực thi các kịch bản.
-- Thời gian chờ sự kiện bất đồng bộ hoặc xử lý nền.
-- Thời gian dọn dữ liệu và giải phóng môi trường.
+- Dependency provisioning and startup time.
+- Migration or seed data loading time.
+- Scenario execution time.
+- Asynchronous event or background processing wait time.
+- Data cleanup and environment teardown time.
 
-Nếu setup chiếm phần lớn thời gian, có thể dùng container dùng chung trong phạm vi một suite, schema riêng cho từng worker hoặc fixture theo transaction nếu công nghệ hỗ trợ. Cần bảo đảm các biện pháp này không làm giảm tính độc lập hoặc che giấu hành vi tích hợp cần kiểm tra.
+If setup dominates runtime, consider sharing a container per suite, giving each worker its own schema, or using transactional fixtures if supported by the stack. Ensure these techniques do not compromise independence or hide real integration behaviors under test.
 
-### 3.3. Ngân sách cho các nhóm rộng hơn
+### 3.3. Budgets for Broader Test Groups
 
-End-to-end, kiểm thử tải và kiểm thử phục hồi thường cần môi trường và thời gian dài hơn. Chúng không nên bị ép vào ngân sách unit hoặc integration. Hãy đặt lịch, điều kiện thực thi và tiêu chí dừng riêng, đồng thời bảo đảm những rủi ro quan trọng vẫn có phản hồi đủ sớm trước phát hành.
+End-to-end, load, and resilience tests generally need larger environments and longer windows. They should not be forced into unit or integration budgets. Set separate schedules, triggers, and stop criteria while still ensuring critical risks receive timely feedback before release.
 
-## 4. Cách xác lập ngân sách có căn cứ
+## 4. Establishing Data-Backed Budgets
 
-Không nên chọn một con số chỉ vì một dự án khác đã dùng. Hãy dùng dữ liệu hiện tại và mục tiêu phản hồi để xác định ngân sách.
+Do not pick a number just because another project used it. Use current measurements and feedback goals to set budgets.
 
-### 4.1. Đo đường cơ sở
+### 4.1. Measure a Baseline
 
-Trước tiên, thu thập thời gian của nhiều lần chạy trong điều kiện đại diện. Ghi nhận:
+First, gather timings across multiple runs under representative conditions. Record:
 
-- Tổng số test và số test được thực thi thực tế.
-- Thời gian tổng và thời gian của từng nhóm.
-- Thời gian setup, execution, teardown và reporting.
-- Số worker hoặc runner chạy song song.
-- Tỷ lệ test retry, timeout, flaky hoặc bị bỏ qua.
-- Cấu hình máy, tài nguyên, phiên bản runtime và dịch vụ phụ thuộc.
+- Total test count and actually executed test count.
+- Total duration and duration per group.
+- Setup, execution, teardown, and reporting times.
+- Number of parallel workers or runners.
+- Rates of retried, timed-out, flaky, or skipped tests.
+- Machine specs, resources, runtime versions, and dependent services.
 
-Không nên dùng một lần chạy nhanh nhất làm đường cơ sở. Hãy xem xét xu hướng, phân vị hoặc các lần chạy ổn định để hiểu biến động. Một lần chạy chậm do runner bị tranh chấp tài nguyên không nên tự động được coi là hiệu năng bình thường của suite.
+Never treat a single fastest run as the baseline. Examine trends, percentiles, or stable runs to understand variance. One slow run caused by runner resource contention should not automatically define normal suite performance.
 
-### 4.2. Xác định nhu cầu phản hồi
+### 4.2. Identify Feedback Needs
 
-Hỏi nhóm phát triển và vận hành:
+Ask development and operations teams:
 
-- Người phát triển cần kết quả nào trước khi tiếp tục chỉnh sửa?
-- Pipeline cần phản hồi trong bao lâu để không làm chậm quá trình review hoặc hợp nhất?
-- Kiểm thử nào cần chạy trên mỗi commit, mỗi pull request, theo lịch hoặc trước phát hành?
-- Nhóm có thể sử dụng bao nhiêu runner và tài nguyên môi trường?
-- Rủi ro nào yêu cầu kiểm tra ngay cả khi thời gian chạy dài hơn?
+- Which results do developers need before moving on to their next edit?
+- How quickly must pipelines respond so code reviews or merges are not stalled?
+- Which checks must run on every commit, every pull request, on schedules, or pre-release?
+- How many runners and environment resources are available?
+- Which risks require verification even if execution takes longer?
 
-Ngân sách cần cân bằng tốc độ với mức bảo vệ. Không cắt bỏ kiểm thử quan trọng chỉ để đạt một con số thời gian đẹp.
+Budgets must balance speed with protection. Never drop critical checks just to hit a pretty time number.
 
-### 4.3. Chia ngân sách thành phần
+### 4.3. Break Down Component Budgets
 
-Ví dụ minh họa cho một pipeline:
+Illustrative breakdown for a pipeline:
 
-| Giai đoạn | Ngân sách mục tiêu minh họa | Ghi chú |
+| Stage | Illustrative Target Budget | Notes |
 |---|---:|---|
-| Unit test | 3 phút | Chạy thường xuyên trên thay đổi mã. |
-| Component và contract test | 5 phút | Dùng fixture và phụ thuộc nhẹ. |
-| Integration test | 10 phút | Bao gồm khởi tạo phụ thuộc và dọn dữ liệu. |
-| Smoke / end-to-end đại diện | 8 phút | Chạy ở giai đoạn sau build hoặc trước phát hành. |
-| Tổng thời gian phản hồi | 26 phút | Mục tiêu giả định, chưa tính thời gian chờ runner. |
+| Unit tests | 3 minutes | Run frequently on code changes. |
+| Component and contract tests | 5 minutes | Use lightweight fixtures and dependencies. |
+| Integration tests | 10 minutes | Includes dependency startup and data cleanup. |
+| Representative smoke / end-to-end | 8 minutes | Run post-build or pre-release. |
+| Total feedback time | 26 minutes | Assumed target, excluding runner queue waits. |
 
-Các số trên chỉ minh họa cách chia. Dự án thực tế cần đo đường cơ sở, xác định yêu cầu phản hồi và hiệu chỉnh theo tài nguyên. Nếu tổng ngân sách không thể đạt trong môi trường hiện tại, cần xem xét song song hóa, chia suite, tối ưu setup hoặc thay đổi lịch chạy; không nên tùy tiện hạ phạm vi kiểm tra.
+These numbers merely illustrate how to allocate budgets. Real projects must measure baselines, define feedback expectations, and tune for available resources. If total budgets cannot be met in the current setup, look at parallelization, splitting suites, optimizing setup, or adjusting triggers; never arbitrarily trim test coverage.
 
-### 4.4. Dùng percentile và xu hướng
+### 4.4. Use Percentiles and Trends
 
-Thời gian chạy có thể dao động. Trung bình có thể che khuất những lần chạy rất chậm, còn giá trị nhỏ nhất không phản ánh trải nghiệm thường gặp. Có thể theo dõi p50, p90 hoặc p95 của thời gian suite, cùng số mẫu và điều kiện đo.
+Runtimes fluctuate. Averages can hide very slow runs, while minimums fail to reflect typical experience. Track p50, p90, or p95 suite durations alongside sample sizes and measurement conditions.
 
-Ví dụ, nếu p50 của integration suite là 7 phút nhưng p95 là 18 phút, cần tìm hiểu các lần chạy chậm: khởi động database, tranh chấp runner, retry, truy vấn không ổn định hay tác vụ nền. Ngân sách cần dựa trên mức phản hồi nhóm muốn cam kết, đồng thời có ngưỡng cảnh báo khi xu hướng xấu đi.
+For example, if integration suite p50 is 7 minutes while p95 is 18 minutes, investigate slow runs: database startup, runner contention, retries, unstable queries, or background tasks. Budgets should reflect the responsiveness teams want to commit to, paired with alert thresholds when trends degrade.
 
-## 5. Tiêu chí độc lập của một test
+## 5. Independence Criteria for a Test
 
-Một test độc lập phải có thể thực thi và cho cùng kết quả khi được chạy:
+An independent test must execute and produce the same outcome when run:
 
-- Một mình, không cần chạy test khác trước đó.
-- Lặp lại nhiều lần trong cùng điều kiện.
-- Trước hoặc sau test khác mà không phụ thuộc thứ tự.
-- Trong một suite lớn hoặc trong một nhóm nhỏ được chọn lọc.
-- Song song với test khác, nếu tài nguyên được phân vùng đúng.
-- Trên runner sạch hoặc môi trường được chuẩn bị theo quy trình đã mô tả.
+- Alone, without running prior tests first.
+- Repeatedly under identical conditions.
+- Before or after other tests regardless of order.
+- Inside a large suite or a filtered subset.
+- In parallel with other tests, provided resources are properly partitioned.
+- On a clean runner or environment prepared via documented steps.
 
-Tính độc lập không có nghĩa test không được dùng chung bất kỳ thành phần nào. Nhiều test có thể dùng chung một binary, image container hoặc dịch vụ nền nếu chúng không chia sẻ trạng thái có thể làm thay đổi kết quả. Cần phân biệt tài nguyên bất biến có thể dùng chung với trạng thái mutable phải được cô lập.
+Independence does not mean tests can never share any component. Multiple tests can share a binary, container image, or background service as long as they do not share mutable state capable of altering outcomes. Distinguish immutable shared resources from mutable state that must be isolated.
 
-### 5.1. Các tiêu chí cụ thể
+### 5.1. Specific Criteria
 
-| Tiêu chí | Ý nghĩa | Dấu hiệu vi phạm |
+| Criterion | Meaning | Signs of Violation |
 |---|---|---|
-| Tự chuẩn bị | Test tạo hoặc khai báo trạng thái cần thiết trước khi kiểm tra. | Chỉ Pass sau khi một test khác tạo dữ liệu. |
-| Tự xác minh | Test kiểm tra kết quả của chính nó bằng assertion rõ ràng. | Dựa vào log hoặc assertion của test khác. |
-| Không phụ thuộc thứ tự | Kết quả không đổi khi đảo thứ tự chạy. | Chạy cả suite thì Pass, chạy riêng thì Fail. |
-| Có thể lặp lại | Cùng điều kiện và đầu vào cho kết quả nhất quán. | Kết quả phụ thuộc thời gian, dữ liệu ngẫu nhiên không kiểm soát hoặc trạng thái còn sót. |
-| Cô lập trạng thái | Test không làm thay đổi trạng thái khiến test khác bị ảnh hưởng. | Dùng chung bản ghi, file, queue hoặc biến toàn cục có thể ghi. |
-| An toàn khi chạy song song | Test không tranh chấp tài nguyên mutable ngoài phạm vi đã cô lập. | Flaky khi tăng số worker hoặc chạy cùng suite khác. |
-| Dọn dẹp có kiểm soát | Tài nguyên được giải phóng hoặc reset mà không ảnh hưởng test khác. | Dữ liệu tích tụ, port bị chiếm hoặc test xóa dữ liệu của worker khác. |
-| Kết quả có thể chẩn đoán | Khi thất bại, có đủ thông tin để xác định điều kiện và nguyên nhân. | Chỉ có lỗi timeout chung, không có ID, log hoặc trạng thái cần thiết. |
+| Self-preparing | The test creates or declares required state before checking. | Passes only after another test creates data. |
+| Self-verifying | The test checks its own outcomes via clear assertions. | Relies on logs or assertions from another test. |
+| Order-independent | Outcomes do not change when run order is shuffled. | Full suite passes, running alone fails. |
+| Repeatable | Identical inputs and conditions yield consistent results. | Results depend on wall clock, uncontrolled randomness, or leftover state. |
+| State-isolated | The test does not mutate state in ways affecting other tests. | Shares mutable records, files, queues, or global variables. |
+| Parallel-safe | Tests do not contend for mutable resources outside isolated scopes. | Flaky when increasing worker counts or running alongside other suites. |
+| Controlled cleanup | Resources are freed or reset without disrupting other tests. | Data accumulates, ports collide, or a test deletes another worker's data. |
+| Diagnosable outcomes | Failures provide enough context to pinpoint conditions and causes. | Generic timeout errors lacking IDs, logs, or state details. |
 
-## 6. Cô lập dữ liệu và trạng thái
+## 6. Isolating Data and State
 
-Nguồn phụ thuộc thường gặp nhất giữa các test là trạng thái có thể thay đổi: bản ghi database, file, biến môi trường, cache, hàng đợi, tài khoản dùng chung hoặc dữ liệu tĩnh có thể bị ghi.
+The most common dependency between tests is mutable state: database rows, files, environment variables, caches, queues, shared accounts, or mutable static fields.
 
-### 6.1. Tạo dữ liệu riêng cho từng test
+### 6.1. Create Per-Test Data
 
-Ưu tiên dữ liệu có định danh riêng theo test hoặc lần chạy. Ví dụ, thay vì mọi test cùng sử dụng một tài khoản `user@example.test`, mỗi test có thể tạo một người dùng riêng với mã định danh gắn với test ID hoặc run ID.
+Prefer data carrying identifiers unique to each test or run. For instance, instead of every test using `user@example.test`, each test creates its own user whose identifier ties to a test ID or run ID.
 
 ```java
 @Test
@@ -190,25 +190,25 @@ void createsOrderForCurrentCustomer() {
 }
 ```
 
-Ví dụ trên giả định fixture tạo dữ liệu riêng cho test. Trong dự án thực tế, cần bảo đảm fixture không phụ thuộc vào dữ liệu do test khác tạo và có cơ chế dọn dữ liệu phù hợp.
+This example assumes fixtures generate unique test data. In real projects, ensure fixtures do not rely on data created by other tests and provide proper cleanup.
 
-### 6.2. Dùng transaction hoặc database riêng khi phù hợp
+### 6.2. Use Dedicated Transactions or Databases When Appropriate
 
-Transaction rollback có thể giúp dọn dữ liệu sau test, nhưng chỉ hiệu quả khi toàn bộ thao tác nằm trong transaction được quản lý và không có side effect bên ngoài transaction. Nếu ứng dụng phát thông điệp ra broker, gọi dịch vụ ngoài hoặc mở transaction riêng, rollback database không tự hoàn tác những tác động đó.
+Transaction rollback can clean up test data, yet works only when all operations run inside the managed transaction and produce no external side effects. If the application publishes to a broker, calls external services, or opens separate transactions, rolling back the database does not undo those effects.
 
-Database hoặc schema riêng cho từng worker có thể giúp chạy song song an toàn. Nếu dùng chung database, cần phân vùng dữ liệu, tránh khóa hoặc xóa dữ liệu ngoài phạm vi và không dùng các ID cố định có thể xung đột.
+Per-worker databases or schemas enable safe parallel runs. When sharing a database, partition data, avoid locking or deleting out-of-scope rows, and avoid hardcoded IDs that collide.
 
-### 6.3. Dọn dẹp không được phá trạng thái của test khác
+### 6.3. Cleanup Must Not Corrupt Other Tests
 
-Cleanup cần giới hạn theo tài nguyên mà test sở hữu. Tránh lệnh xóa toàn bộ bảng hoặc reset toàn bộ môi trường sau mỗi test nếu suite khác có thể đang sử dụng cùng môi trường. Nếu cần reset toàn bộ, thực hiện ở ranh giới suite hoặc môi trường cô lập và bảo đảm không có tiến trình khác phụ thuộc.
+Scope cleanup strictly to resources the test owns. Avoid truncating entire tables or resetting the whole environment after each test if other suites share that environment. When full resets are necessary, perform them at suite boundaries or in isolated environments where no other process depends on them.
 
-## 7. Loại bỏ phụ thuộc vào thời gian và tính ngẫu nhiên
+## 7. Eliminating Dependencies on Time and Randomness
 
-Test có thể không ổn định nếu phụ thuộc vào đồng hồ thật, độ trễ mạng, thứ tự thread hoặc dữ liệu ngẫu nhiên không kiểm soát.
+Tests become flaky when tied to wall-clock time, network delays, thread scheduling, or uncontrolled randomness.
 
-### 7.1. Không dùng sleep như cơ chế đồng bộ mặc định
+### 7.1. Do Not Use Sleep as a Default Synchronization Mechanism
 
-Một đoạn `Thread.sleep(5000)` chỉ trì hoãn test; nó không chứng minh sự kiện cần thiết đã xảy ra. Trên máy nhanh, test chờ thừa; trên máy chậm, 5 giây vẫn không đủ. Hãy chờ điều kiện có thể quan sát được với timeout hữu hạn.
+A `Thread.sleep(5000)` merely stalls the test; it does not prove the expected event occurred. On fast machines, tests wait needlessly; on slow machines, 5 seconds is still too short. Wait on observable conditions with bounded timeouts.
 
 ```java
 await().atMost(Duration.ofSeconds(5))
@@ -217,11 +217,11 @@ await().atMost(Duration.ofSeconds(5))
        );
 ```
 
-Ví dụ dùng một cơ chế polling có timeout. Trong dự án thực tế, cần chọn khoảng polling hợp lý và bảo đảm truy vấn trạng thái không gây tải quá mức.
+This example uses bounded-timeout polling. In real projects, pick sensible polling intervals and ensure status queries do not overload the system.
 
-### 7.2. Kiểm soát đồng hồ
+### 7.2. Control Clocks
 
-Với logic phụ thuộc thời gian, hãy tiêm clock hoặc abstraction thời gian để test có thể điều khiển thời điểm hiện tại. Điều này giúp kiểm tra token hết hạn, thời hạn đặt hàng hoặc lịch xử lý mà không phải chờ thời gian thật.
+For time-dependent logic, inject a clock or time abstraction so tests control the current timestamp. This verifies token expiration, order deadlines, or scheduled jobs without waiting in real time.
 
 ```java
 Clock fixedClock = Clock.fixed(
@@ -233,273 +233,273 @@ ExpiryPolicy policy = new ExpiryPolicy(fixedClock);
 assertTrue(policy.isValid(Instant.parse("2026-01-15T10:05:00Z")));
 ```
 
-Test cần xác định rõ múi giờ, thời điểm biên và cách so sánh trước/sau hạn. Không nên dựa vào giờ máy của runner nếu logic yêu cầu thời điểm chính xác.
+Tests must explicitly specify time zones, boundary timestamps, and inclusive/exclusive comparisons. Never rely on the runner's system clock when logic requires exact timing.
 
-### 7.3. Kiểm soát dữ liệu ngẫu nhiên
+### 7.3. Control Random Data
 
-Random test hoặc property-based test có thể khám phá nhiều đầu vào, nhưng cần lưu seed hoặc đầu vào thất bại để tái hiện. Không nên để test tạo dữ liệu ngẫu nhiên mà không ghi lại cách tái tạo. Nếu dùng UUID, hãy bảo đảm nó chỉ dùng để định danh dữ liệu chứ không làm kết quả mong đợi trở nên không xác định.
+Random tests or property-based tests can explore diverse inputs, yet must log seeds or failing inputs for reproduction. Never generate random data without recording how to replay it. When using UUIDs, ensure they serve only as data identifiers rather than making expected outcomes nondeterministic.
 
-### 7.4. Tránh phụ thuộc môi trường không khai báo
+### 7.4. Avoid Undeclared Environment Dependencies
 
-Test không nên ngầm dựa vào locale, timezone, thứ tự file, port cố định, biến môi trường cá nhân hoặc trạng thái dịch vụ trên máy của một lập trình viên. Khai báo cấu hình cần thiết và chuẩn bị môi trường nhất quán trong pipeline.
+Tests must not implicitly rely on locales, time zones, file ordering, fixed ports, personal environment variables, or service state on one developer's machine. Declare required settings explicitly and provision consistent environments in pipelines.
 
-## 8. Tính độc lập ở từng nhóm kiểm thử
+## 8. Independence in Each Test Group
 
-Các nhóm có cách cô lập khác nhau. Cần định nghĩa tiêu chí riêng thay vì yêu cầu mọi nhóm phải dùng cùng một phương pháp.
+Different groups isolate differently. Define group-specific criteria rather than forcing one method on all groups.
 
-### 8.1. Unit test
+### 8.1. Unit Tests
 
-- Mỗi test tạo đầu vào và dependency cần thiết.
-- Không gọi mạng hoặc dịch vụ thật nếu mục tiêu là kiểm tra logic đơn vị.
-- Không dựa vào thứ tự khai báo hoặc thứ tự chạy.
-- Không sửa biến static hoặc singleton dùng chung mà không khôi phục an toàn.
-- Không chia sẻ mock có trạng thái giữa các test.
-- Có thể chạy riêng và chạy song song mà không tranh chấp tài nguyên.
+- Each test creates its own inputs and needed dependencies.
+- Never call networks or real services when the goal is verifying unit logic.
+- Never rely on declaration order or execution order.
+- Never mutate static fields or shared singletons without safe restoration.
+- Never share stateful mocks across tests.
+- Capable of running alone and in parallel without resource contention.
 
-### 8.2. Component test
+### 8.2. Component Tests
 
-- Thành phần được khởi tạo với cấu hình xác định.
-- Phụ thuộc ngoài ranh giới được thay thế có chủ đích hoặc được cấp riêng.
-- Dữ liệu khởi tạo thuộc phạm vi của test hoặc suite.
-- Test kiểm tra hành vi qua giao diện thành phần, tránh phụ thuộc chi tiết nội bộ dễ thay đổi.
-- Việc dọn dẹp không ảnh hưởng đến component test khác.
+- Components initialize with deterministic configurations.
+- Out-of-boundary dependencies are deliberately substituted or provisioned separately.
+- Initialized data stays scoped to the test or suite.
+- Tests verify behavior through component interfaces, avoiding fragile internal details.
+- Cleanup does not disrupt other component tests.
 
-### 8.3. Contract test
+### 8.3. Contract Tests
 
-- Hợp đồng và phiên bản provider được xác định rõ.
-- Mỗi tương tác kiểm tra được độc lập hoặc dữ liệu hợp đồng không phụ thuộc trạng thái do tương tác trước tạo.
-- Kết quả xác minh có thể truy nguyên đến phiên bản hợp đồng và provider.
-- Nếu provider verification cần môi trường dùng chung, dữ liệu và trạng thái phải được cô lập.
-- Thay đổi hợp đồng phải tạo kết quả rõ ràng, không phụ thuộc cache cũ hoặc artifact chưa cập nhật.
+- Contracts and provider versions are identified explicitly.
+- Each tested interaction is independent, or contract data does not rely on state created by earlier interactions.
+- Verification results trace cleanly to contract and provider versions.
+- If provider verification needs a shared environment, data and state must be isolated.
+- Contract changes yield clear results without relying on stale caches or outdated artifacts.
 
-### 8.4. Integration test
+### 8.4. Integration Tests
 
-- Phụ thuộc thật được khởi tạo hoặc chọn phiên bản rõ ràng.
-- Dữ liệu và namespace được phân vùng theo test, suite hoặc worker.
-- Test không dựa vào trạng thái còn lại từ lần chạy trước.
-- Các sự kiện bất đồng bộ được chờ bằng điều kiện và timeout xác định.
-- Cleanup chỉ xóa tài nguyên do test sở hữu.
-- Có thể chạy test riêng, lặp lại và song song trong giới hạn tài nguyên đã thiết kế.
+- Real dependencies are provisioned or pinned to explicit versions.
+- Data and namespaces are partitioned per test, suite, or worker.
+- Tests never rely on state left over from prior runs.
+- Asynchronous events are awaited using explicit conditions and timeouts.
+- Cleanup deletes only resources owned by the test.
+- Tests can run alone, repeatedly, and in parallel within designed resource bounds.
 
-### 8.5. End-to-end test
+### 8.5. End-to-End Tests
 
-- Hành trình có thể bắt đầu từ trạng thái ban đầu đã biết.
-- Tài khoản, dữ liệu và tenant được cấp riêng hoặc được đặt lại có kiểm soát.
-- Test không phụ thuộc vào một hành trình khác đã chạy trước đó.
-- Side effect như email, SMS hoặc thanh toán được chuyển đến sandbox hoặc hộp thư kiểm thử.
-- Có thể xác định và dọn trạng thái cuối mà không ảnh hưởng người dùng hoặc suite khác.
+- Journeys start from known initial states.
+- Accounts, data, and tenants are provisioned separately or reset under control.
+- Tests do not depend on a previous journey having executed.
+- Side effects like email, SMS, or payments route to sandboxes or test inboxes.
+- Final state can be identified and cleaned up without impacting users or other suites.
 
-Một end-to-end test có thể không hoàn toàn độc lập với hạ tầng dùng chung, nhưng giới hạn phụ thuộc cần được công bố và kiểm soát. Không nên coi một test flaky do môi trường là test độc lập chỉ vì nó thường Pass khi chạy toàn suite.
+An end-to-end test may not be completely independent of shared infrastructure, yet dependency limits must be documented and controlled. Never label an environment-flaky test independent merely because it usually passes when running the full suite.
 
-## 9. Phân nhóm test và tổ chức pipeline
+## 9. Grouping Tests and Structuring Pipelines
 
-Để ngân sách có ý nghĩa, nhóm cần định nghĩa rõ các nhóm test được chạy ở đâu và khi nào. Có thể dùng tag, package, source set hoặc cấu hình build để tách nhóm.
+For budgets to matter, teams must explicitly define where and when each test group runs. Use tags, packages, source sets, or build configurations to separate groups.
 
-Ví dụ phân nhóm:
+Example grouping:
 
-| Nhóm | Trigger thường dùng | Mục tiêu phản hồi |
+| Group | Common Trigger | Feedback Goal |
 |---|---|---|
-| Unit | Mỗi thay đổi mã hoặc commit | Phát hiện nhanh lỗi logic và quy tắc. |
-| Component / contract | Pull request hoặc khi thành phần/hợp đồng thay đổi | Phát hiện sai lệch trong thành phần và giao diện. |
-| Integration | Pull request, build chính hoặc lịch phù hợp | Xác minh tương tác với phụ thuộc thật. |
-| System / end-to-end | Sau build tích hợp hoặc trước phát hành | Xác minh hành trình đại diện. |
-| Performance / resilience | Theo lịch, trước mốc phát hành hoặc sau thay đổi hạ tầng | Đánh giá mục tiêu tải và khả năng phục hồi. |
+| Unit | Every code change or commit | Catch logic and rule defects fast. |
+| Component / contract | Pull request or when components/contracts change | Catch component and interface mismatches. |
+| Integration | Pull request, main build, or suitable schedule | Verify interactions with real dependencies. |
+| System / end-to-end | Post-integration build or pre-release | Verify representative journeys. |
+| Performance / resilience | Scheduled, pre-release milestones, or infra changes | Assess load targets and recovery capability. |
 
-Ví dụ cấu hình JUnit có thể dùng tag để chọn nhóm:
+JUnit example using tags to select groups:
 
 ```java
 @Tag("unit")
 class PriceCalculatorTest {
-    // Kiểm tra logic tính giá trong phạm vi đơn vị.
+    // Tests pricing calculation logic within unit scope.
 }
 
 @Tag("integration")
 class OrderRepositoryIT {
-    // Kiểm tra tương tác với database kiểm thử.
+    // Tests interactions with the test database.
 }
 ```
 
-Ví dụ lệnh chạy (tùy cấu hình build của dự án):
+Example run commands (depending on project build configuration):
 
 ```bash
 ./gradlew test
 ./gradlew integrationTest
 ```
 
-Task `integrationTest` thường cần được khai báo riêng trong cấu hình Gradle. Với JUnit 5, việc lọc `@Tag` cần được cấu hình qua `useJUnitPlatform` hoặc một task riêng; tham số `-Dgroups` không tự động lọc tag trong mọi cấu hình. Hãy dùng đúng task và cơ chế lọc đã được khai báo trong dự án.
+An `integrationTest` task usually must be declared explicitly in Gradle configuration. In JUnit 5, filtering `@Tag` requires configuring `useJUnitPlatform` or a dedicated task; `-Dgroups` does not automatically filter tags across all setups. Use the exact tasks and filtering mechanisms configured in the project.
 
-Pipeline có thể chạy các nhóm song song nếu tài nguyên và dữ liệu đã được cô lập. Nếu integration suite dùng chung một database hoặc một tenant, chạy song song có thể làm tăng tốc độ nhưng giảm độ tin cậy. Cần giải quyết cô lập trước khi tăng số worker.
+Pipelines can run groups in parallel once resources and data are isolated. If an integration suite shares one database or tenant, parallel runs may boost speed while eroding reliability. Solve isolation before scaling up worker counts.
 
-## 10. Timeout, retry và xử lý test chậm
+## 10. Timeouts, Retries, and Handling Slow Tests
 
-Timeout giúp ngăn một test giữ runner vô hạn, nhưng timeout không thay thế việc xác định nguyên nhân chậm. Một test có timeout quá dài có thể làm pipeline bị treo; timeout quá ngắn có thể gây lỗi giả trên runner chịu tải.
+Timeouts prevent a test from hanging a runner forever, yet timeouts do not substitute for diagnosing slowness. Overly long timeouts stall pipelines; overly short timeouts trigger false failures on loaded runners.
 
-### 10.1. Đặt timeout theo loại thao tác
+### 10.1. Setting Timeouts by Operation Type
 
-- Logic thuần thường không cần timeout riêng ở từng test nếu suite đã được giám sát.
-- I/O, database và HTTP cần timeout phù hợp với hợp đồng và môi trường.
-- Kiểm thử bất đồng bộ cần timeout chờ trạng thái cuối, không chờ vô hạn.
-- Kiểm thử tải cần thời gian warm-up, đo và cooldown được xác định trước.
+- Pure logic generally needs no per-test timeout when the suite is monitored.
+- I/O, databases, and HTTP need timeouts aligned with contracts and environments.
+- Async tests need bounded timeouts waiting on final state, never infinite waits.
+- Load tests need predefined warm-up, measurement, and cooldown windows.
 
-Timeout của một thao tác nên nhỏ hơn hoặc bằng giới hạn tổng của test và suite, có xét đến thời gian cleanup. Nếu mỗi lớp đặt timeout lớn độc lập, tổng thời gian thất bại có thể vượt ngân sách nhiều lần.
+An operation timeout should stay less than or equal to overall test and suite limits, accounting for cleanup time. If every layer sets large independent timeouts, total failure duration can exceed the budget many times over.
 
-### 10.2. Không dùng retry để che flaky test
+### 10.2. Do Not Use Retries to Mask Flaky Tests
 
-Retry có thể hữu ích khi kiểm tra một lỗi tạm thời của hệ thống thật, nhưng tự động chạy lại một test thất bại rồi chỉ báo kết quả cuối cùng là Pass sẽ che khuất sự không ổn định. Nếu cần retry, hãy ghi lại lần thất bại đầu tiên, số lần thử, nguyên nhân và trạng thái cuối. Theo dõi tỷ lệ retry như một chỉ số chất lượng suite.
+Retries help when verifying transient errors of a real system, yet automatically rerunning failed tests and reporting only a final Pass hides instability. If retries are used, log the first failure, attempt count, cause, and final state. Track retry rates as a suite quality metric.
 
-### 10.3. Phân loại test chậm
+### 10.3. Classifying Slow Tests
 
-Khi một test vượt ngân sách, hãy xác định nó thuộc nhóm nào:
+When a test exceeds its budget, determine which bucket it falls into:
 
-- Setup tốn thời gian do khởi động môi trường hoặc tạo dữ liệu.
-- Execution tốn thời gian do truy vấn, thuật toán hoặc I/O.
-- Chờ bất đồng bộ không hiệu quả.
-- Teardown hoặc cleanup chậm.
-- Chờ tài nguyên runner hoặc phụ thuộc dùng chung.
-- Test đang thực hiện quá nhiều hành vi và cần tách phạm vi.
+- Slow setup from environment startup or data seeding.
+- Slow execution from queries, algorithms, or I/O.
+- Inefficient async waiting.
+- Slow teardown or cleanup.
+- Waiting on runner resources or shared dependencies.
+- Test exercising too many behaviors and needing a scope split.
 
-Chỉ sau khi xác định nguyên nhân mới chọn cách tối ưu như giảm fixture, tái sử dụng môi trường bất biến, chia suite, song song hóa hoặc sửa truy vấn. Tránh tăng ngân sách một cách tự động mỗi khi test chậm.
+Only after pinpointing the cause should you choose optimizations such as shrinking fixtures, reusing immutable environments, splitting suites, parallelizing, or fixing queries. Avoid automatically raising budgets whenever tests slow down.
 
-## 11. Chạy song song mà vẫn độc lập
+## 11. Running in Parallel While Staying Independent
 
-Chạy song song có thể giảm thời gian tổng nhưng chỉ an toàn khi test không tranh chấp trạng thái mutable.
+Parallel execution shrinks total duration yet is safe only when tests do not contend for mutable state.
 
-### 11.1. Các tài nguyên cần phân vùng
+### 11.1. Resources Requiring Partitioning
 
-- Database, schema, tenant và bản ghi.
-- File tạm, thư mục output và tên file.
-- Port, socket và tiến trình server.
-- Queue, topic, subscription và consumer group.
-- Tài khoản, token và session.
-- Cache key và khóa phân tán.
-- Tên bucket, object và tài nguyên cloud.
+- Databases, schemas, tenants, and records.
+- Temp files, output directories, and filenames.
+- Ports, sockets, and server processes.
+- Queues, topics, subscriptions, and consumer groups.
+- Accounts, tokens, and sessions.
+- Cache keys and distributed locks.
+- Bucket names, objects, and cloud resources.
 
-Có thể tạo namespace theo `runId`, `workerId` hoặc `testId` để tránh xung đột. Với port, ưu tiên cấp port động hoặc cơ chế server hỗ trợ chọn cổng trống. Với file, tạo thư mục tạm riêng và xóa đúng thư mục thuộc test.
+Namespace resources by `runId`, `workerId`, or `testId` to avoid collisions. For ports, prefer dynamic port allocation or server mechanisms picking free ports. For files, create isolated temp folders and delete only the test's own folder.
 
-### 11.2. Tài nguyên dùng chung an toàn
+### 11.2. Safely Shared Resources
 
-Một số tài nguyên có thể dùng chung nếu bất biến hoặc được đồng bộ đúng cách, ví dụ image container, schema hợp đồng chỉ đọc hoặc artifact build. Tuy nhiên, cache có thể thay đổi, cấu hình có thể bị cập nhật và dữ liệu seed có thể bị sửa. Cần phân loại tài nguyên trước khi dùng chung.
+Some resources can be shared if immutable or properly synchronized, such as container images, read-only contract schemas, or build artifacts. However, caches mutate, configs get updated, and seed data can be modified. Classify resources before sharing them.
 
-### 11.3. Giới hạn mức song song
+### 11.3. Limiting Parallelism
 
-Không phải lúc nào tăng worker cũng làm suite nhanh hơn. Khi database, CPU, bộ nhớ hoặc dịch vụ phụ thuộc đạt giới hạn, thêm worker có thể làm thời gian từng test tăng, timeout nhiều hơn và kết quả khó ổn định. Hãy đo thời gian tổng cùng mức sử dụng tài nguyên để tìm điểm song song hiệu quả.
+Adding more workers does not always speed up suites. Once databases, CPU, memory, or dependent services saturate, extra workers lengthen individual test times, increase timeouts, and destabilize outcomes. Measure total duration alongside resource utilization to find the sweet spot for parallelism.
 
-## 12. Phát hiện và sửa test phụ thuộc thứ tự
+## 12. Detecting and Fixing Order-Dependent Tests
 
-Test phụ thuộc thứ tự thường biểu hiện bằng việc chạy cả suite thì Pass nhưng chạy riêng hoặc đảo thứ tự thì Fail.
+Order-dependent tests typically show up as passing when running the whole suite yet failing when run alone or in reversed order.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Test trước tạo dữ liệu mà test sau ngầm sử dụng.
-- Test sửa cấu hình toàn cục nhưng không khôi phục.
-- Test dùng chung mock hoặc singleton có trạng thái.
-- Test không dọn queue, cache, file hoặc database.
-- Test giả định đồng hồ, timezone hoặc locale của máy.
-- Test chạy nền nhưng không chờ hoặc không dừng tiến trình.
-- Test phụ thuộc vào thứ tự dữ liệu trả về khi truy vấn không có `ORDER BY`.
+- Earlier tests create data that later tests implicitly rely on.
+- Tests mutate global configuration without restoring it.
+- Tests share stateful mocks or singletons.
+- Tests leave queues, caches, files, or databases uncleaned.
+- Tests assume the host machine's clock, time zone, or locale.
+- Tests spawn background work without awaiting or stopping threads.
+- Tests rely on query return ordering lacking `ORDER BY`.
 
-### 12.1. Cách tìm lỗi
+### 12.1. How to Locate the Bug
 
-1. Chạy test thất bại một mình trên môi trường sạch.
-2. Chạy test nhiều lần để xem kết quả có thay đổi không.
-3. Chạy test trước và sau các test nghi ngờ để xác định trạng thái gây ảnh hưởng.
-4. Đảo thứ tự hoặc xáo trộn thứ tự chạy nếu framework hỗ trợ.
-5. Chạy với số worker khác nhau để phát hiện tranh chấp tài nguyên.
-6. Ghi log setup, dữ liệu, thời điểm, thread và tài nguyên liên quan.
+1. Run the failing test alone in a clean environment.
+2. Run the test repeatedly to see if outcomes vary.
+3. Run the test before and after suspected tests to identify state interference.
+4. Reverse or shuffle execution order if the framework supports it.
+5. Run with varying worker counts to expose resource contention.
+6. Log setup, data, timestamps, threads, and relevant resources.
 
-### 12.2. Cách sửa
+### 12.2. How to Fix It
 
-- Tạo dữ liệu cần thiết ngay trong test.
-- Dùng dependency injection thay vì biến toàn cục có trạng thái.
-- Reset hoặc cô lập trạng thái trước và sau test.
-- Dùng transaction hoặc namespace riêng khi phù hợp.
-- Chờ điều kiện rõ ràng và dừng tiến trình nền.
-- Sắp xếp kết quả truy vấn một cách tường minh nếu thứ tự là một phần của kết quả mong đợi.
-- Chuyển các hành vi phụ thuộc môi trường sang integration test có setup được quản lý.
+- Create required data directly inside the test.
+- Use dependency injection instead of stateful global variables.
+- Reset or isolate state before and after each test.
+- Use dedicated transactions or namespaces where appropriate.
+- Wait on explicit conditions and stop background processes.
+- Sort query results explicitly if order is part of expected behavior.
+- Move environment-dependent behaviors to integration tests with managed setup.
 
-Không nên sửa bằng cách ép test luôn chạy theo một thứ tự cố định nếu thứ tự đó không phải là một phần của hành vi sản phẩm. Cách này chỉ che giấu phụ thuộc và làm suite khó mở rộng.
+Never fix order dependence by forcing tests into a fixed sequence when order is not part of product behavior. That merely masks coupling and hinders scaling the suite.
 
-## 13. Theo dõi ngân sách và tính độc lập
+## 13. Monitoring Budgets and Independence
 
-Nhóm cần theo dõi các chỉ số giúp nhận biết ngân sách bị tiêu thụ và chất lượng độc lập suy giảm.
+Teams should track metrics revealing budget consumption and declining independence.
 
-| Chỉ số | Điều cần quan sát | Dấu hiệu cần điều tra |
+| Metric | What to Observe | Signs Requiring Investigation |
 |---|---|---|
-| Tổng thời gian suite | Thời gian thực tế so với ngân sách | Xu hướng tăng qua các lần build. |
-| Thời gian theo test hoặc nhóm | Các test và nhóm chậm nhất | Một test đơn lẻ chiếm phần lớn ngân sách. |
-| Setup và teardown | Tỷ lệ thời gian môi trường so với thực thi | Khởi tạo hoặc cleanup chiếm phần lớn thời gian. |
-| Flaky rate | Số lần kết quả không ổn định | Tăng retry hoặc kết quả khác nhau giữa runner. |
-| Order-dependence | Kết quả khi chạy riêng, đảo thứ tự và chạy toàn suite | Test chỉ Pass khi có test khác chạy trước. |
-| Parallel safety | Kết quả khi tăng worker | Lỗi xung đột dữ liệu, port hoặc tài nguyên. |
-| Queue time | Thời gian chờ runner và môi trường | Người phát triển chờ lâu dù suite thực thi nhanh. |
-| Failure diagnosis time | Thời gian tìm nguyên nhân khi test thất bại | Log thiếu ngữ cảnh hoặc test có quá nhiều trách nhiệm. |
+| Total suite duration | Actual duration vs. budget | Upward trend across builds. |
+| Duration by test or group | Slowest tests and groups | A single test consumes most of the budget. |
+| Setup and teardown | Ratio of environment time to execution time | Provisioning or cleanup dominates runtime. |
+| Flaky rate | Frequency of unstable results | Rising retries or differing results across runners. |
+| Order dependence | Results when run alone, shuffled, and in full suite | Test passes only when another test precedes it. |
+| Parallel safety | Results when scaling workers | Data, port, or resource collision errors. |
+| Queue time | Wait time for runners and environments | Developers wait long despite fast suite execution. |
+| Failure diagnosis time | Time to find root cause on test failure | Logs lack context or tests own too many responsibilities. |
 
-Nên theo dõi xu hướng và phân vị thay vì chỉ nhìn một lần chạy. Khi ngân sách bị vượt, báo cáo cần chỉ rõ nhóm nào, thành phần thời gian nào và nguyên nhân đã biết hoặc chưa biết.
+Track trends and percentiles rather than looking at a single run. When budgets are exceeded, reports should show which group, which time component, and known or unknown root causes.
 
-## 14. Ví dụ thực tế: ngân sách và tính độc lập cho Order service
+## 14. Practical Example: Budgets and Independence for Order Service
 
-Giả sử Order service có unit test cho quy tắc tính giá, component test cho xử lý đơn hàng, contract test với Payment service và integration test với database cùng message broker.
+Suppose Order Service has unit tests for pricing rules, component tests for order handling, contract tests with Payment Service, and integration tests with databases and message brokers.
 
-### 14.1. Ngân sách minh họa
+### 14.1. Illustrative Budgets
 
-| Nhóm | Mục tiêu thời gian | Cách kiểm soát |
+| Group | Target Time | Control Approach |
 |---|---:|---|
-| Unit | 2 phút | Không truy cập mạng; fixture nhẹ; theo dõi test chậm. |
-| Component | 4 phút | Khởi tạo service một lần cho suite, dữ liệu riêng theo test. |
-| Contract | 3 phút | Artifact hợp đồng có phiên bản; provider verification được tách rõ. |
-| Integration | 8 phút | Container database và broker; setup, execution, cleanup được đo riêng. |
+| Unit | 2 minutes | No network access; lightweight fixtures; track slow tests. |
+| Component | 4 minutes | Initialize service once per suite; per-test isolated data. |
+| Contract | 3 minutes | Versioned contract artifacts; provider verification clearly separated. |
+| Integration | 8 minutes | Database and broker containers; measure setup, execution, cleanup separately. |
 
-Đây là ngân sách ví dụ cho một dự án giả định. Nếu số lượng test, tài nguyên CI hoặc độ phức tạp khác, nhóm cần đo và đặt mục tiêu mới.
+These are example budgets for a hypothetical project. When test counts, CI capacity, or complexity differ, measure and establish new targets.
 
-### 14.2. Tiêu chí độc lập
+### 14.2. Independence Criteria
 
-- Mỗi unit test tự tạo customer, product và dữ liệu giá cần thiết.
-- Component test dùng namespace hoặc transaction riêng và không dựa vào đơn hàng từ test khác.
-- Contract test dùng schema và phiên bản provider xác định, không phụ thuộc cache hợp đồng cũ.
-- Integration test tạo dữ liệu đơn hàng có ID riêng, kiểm tra trạng thái database và thông điệp được phát ra.
-- Cleanup chỉ xóa dữ liệu của lần chạy hiện tại.
-- Khi chạy song song, mỗi worker có namespace riêng cho database và queue.
+- Each unit test creates its own customer, product, and pricing data.
+- Component tests use dedicated namespaces or transactions and do not rely on orders from other tests.
+- Contract tests use explicit schemas and provider versions without relying on stale contract caches.
+- Integration tests create order data with unique IDs, verifying database state and emitted messages.
+- Cleanup deletes only data from the current run.
+- Under parallel execution, each worker gets isolated database and queue namespaces.
 
-### 14.3. Một lỗi phụ thuộc thứ tự
+### 14.3. An Order-Dependence Bug
 
-Giả sử `createsOrder` tạo một khách hàng có email cố định và không xóa sau test. Test `rejectsDuplicateEmail` giả định email đó chưa tồn tại. Khi chạy riêng, test thứ hai Pass; khi chạy cả suite sau `createsOrder`, nó Fail.
+Suppose `createsOrder` creates a customer with a fixed email and leaves it behind after the test. `rejectsDuplicateEmail` assumes that email does not yet exist. Run alone, the second test passes; run in the full suite after `createsOrder`, it fails.
 
-Cách sửa là mỗi test tạo email duy nhất hoặc dùng fixture riêng, đồng thời dọn dữ liệu do test tạo. Không nên buộc `rejectsDuplicateEmail` chạy trước `createsOrder`, vì thứ tự không phải điều kiện của nghiệp vụ.
+The fix is for each test to generate a unique email or use isolated fixtures while cleaning up created data. Never force `rejectsDuplicateEmail` to run before `createsOrder`, as ordering is not a business rule.
 
-### 14.4. Một suite vượt ngân sách
+### 14.4. A Suite Exceeding Budget
 
-Giả sử integration suite tăng từ 8 lên 17 phút. Đo chi tiết cho thấy 6 phút nằm ở khởi động broker và database, 2 phút ở migration, còn lại ở thực thi và cleanup. Nhóm có thể xem xét tái sử dụng container cho một lần chạy suite, chạy migration một lần trên database cô lập, chia test theo ranh giới hoặc cải thiện truy vấn. Sau thay đổi, cần kiểm tra lại tính độc lập và an toàn khi chạy song song.
+Suppose the integration suite jumps from 8 to 17 minutes. Detailed profiling shows 6 minutes starting the broker and database, 2 minutes running migrations, and the rest in execution and cleanup. The team can explore reusing containers across a suite run, running migrations once on an isolated database, splitting suites by boundary, or tuning queries. After changes, re-verify independence and parallel safety.
 
-## 15. Quy trình thiết lập và duy trì ngân sách
+## 15. Process for Establishing and Maintaining Budgets
 
-Nhóm có thể áp dụng quy trình sau:
+Teams can apply this workflow:
 
-1. **Phân loại nhóm test**: xác định unit, component, contract, integration và nhóm rộng hơn theo phạm vi thực tế.
-2. **Đo đường cơ sở**: ghi thời gian tổng, từng giai đoạn, thời gian chờ runner và biến động giữa các lần chạy.
-3. **Xác định mục tiêu phản hồi**: thống nhất thời gian cần có kết quả theo từng trigger trong pipeline.
-4. **Đặt ngân sách thành phần**: chia ngân sách cho setup, execution, teardown và reporting; ghi rõ ngưỡng cảnh báo.
-5. **Định nghĩa tiêu chí độc lập**: xác định cách chuẩn bị dữ liệu, cô lập trạng thái, đồng hồ, tài nguyên và cleanup.
-6. **Kiểm tra độc lập**: chạy riêng, lặp lại, đảo thứ tự và chạy song song với mức worker đại diện.
-7. **Tổ chức pipeline**: đặt nhóm test ở giai đoạn phù hợp, ưu tiên phản hồi nhanh nhưng vẫn bảo vệ rủi ro quan trọng.
-8. **Theo dõi và tối ưu**: phân tích test chậm, flaky, queue time và tranh chấp tài nguyên trước khi thay đổi ngân sách.
-9. **Rà soát định kỳ**: cập nhật ngân sách khi số lượng test, kiến trúc, hạ tầng hoặc nhu cầu phản hồi thay đổi.
+1. **Classify test groups:** define unit, component, contract, integration, and broader groups by real scope.
+2. **Measure baseline:** record total time, per-phase time, runner queue time, and cross-run variance.
+3. **Define feedback goals:** agree on target turnaround times per pipeline trigger.
+4. **Allocate component budgets:** split budgets across setup, execution, teardown, and reporting; set alert thresholds.
+5. **Define independence criteria:** establish data setup, state isolation, clock control, resource partitioning, and cleanup rules.
+6. **Verify independence:** run standalone, repeatedly, in shuffled order, and in parallel at representative worker counts.
+7. **Structure pipelines:** place groups at appropriate stages, prioritizing fast feedback while still protecting critical risks.
+8. **Monitor and optimize:** analyze slow tests, flakiness, queue times, and resource contention before altering budgets.
+9. **Review periodically:** update budgets as test counts, architecture, infrastructure, or feedback needs evolve.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-Trước khi đưa một nhóm test vào pipeline, hãy tự hỏi:
+Before adding a test group to a pipeline, ask:
 
-- Nhóm test có mục tiêu và ngân sách thời gian rõ ràng không?
-- Điểm bắt đầu và kết thúc phép đo đã được thống nhất chưa?
-- Đã tách thời gian setup, execution, teardown và queueing chưa?
-- Ngân sách có căn cứ từ dữ liệu thực tế và nhu cầu phản hồi không?
-- Mỗi test có thể chạy riêng và tự chuẩn bị dữ liệu cần thiết không?
-- Kết quả có ổn định khi lặp lại và đảo thứ tự không?
-- Dữ liệu, file, queue, port và tài nguyên mutable có được cô lập không?
-- Cleanup có giới hạn đúng tài nguyên do test sở hữu không?
-- Nhóm có thể chạy song song trong giới hạn tài nguyên đã thiết kế không?
-- Timeout và retry có giúp chẩn đoán thay vì che giấu lỗi không?
-- Khi vượt ngân sách, nhóm có thể xác định thành phần thời gian và nguyên nhân không?
+- Does the test group have clear goals and a time budget?
+- Are measurement start and end points agreed upon?
+- Are setup, execution, teardown, and queueing times tracked separately?
+- Is the budget grounded in real data and feedback needs?
+- Can every test run alone and prepare its own required data?
+- Are results stable across repeated runs and shuffled ordering?
+- Are data, files, queues, ports, and mutable resources isolated?
+- Is cleanup strictly scoped to test-owned resources?
+- Can the group run in parallel within designed resource limits?
+- Do timeouts and retries aid diagnosis rather than masking defects?
+- When budgets are exceeded, can the team identify the time component and root cause?
 
-## Kết luận
+## Conclusion
 
-Ngân sách thời gian giúp mỗi nhóm kiểm thử cung cấp phản hồi trong khoảng phù hợp với vai trò của nó; tiêu chí độc lập bảo đảm kết quả không phụ thuộc thứ tự, trạng thái còn sót hoặc test khác. Unit test cần phản hồi nhanh và cô lập logic; component, contract và integration test cần ngân sách riêng cho môi trường, dữ liệu và tương tác thật. Khi đo thời gian theo từng thành phần, cô lập trạng thái, kiểm tra khả năng lặp lại và theo dõi xu hướng, nhóm có thể giữ pipeline nhanh mà vẫn duy trì bằng chứng kiểm thử đáng tin cậy.
+Time budgets help each test group deliver feedback on a cadence matching its role; independence criteria ensure outcomes never depend on ordering, leftover state, or other tests. Unit tests need rapid feedback and isolated logic; component, contract, and integration tests need dedicated budgets for environments, data, and real interactions. By measuring time per phase, isolating state, verifying repeatability, and monitoring trends, teams keep pipelines fast while maintaining reliable test evidence.

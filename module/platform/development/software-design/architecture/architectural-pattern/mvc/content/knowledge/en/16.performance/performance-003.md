@@ -1,25 +1,25 @@
-# Phân trang, lọc và sắp xếp tại đúng lớp
+# Pagination, Filtering, and Sorting at the Right Layer
 
-Trong module **MODEL_VIEW_CONTROLLER**, danh sách dữ liệu thường xuất hiện ở nhiều màn hình: bảng sách, lịch sử giao dịch, danh sách đơn hàng hoặc báo cáo. Khi số bản ghi tăng lên, việc tải toàn bộ dữ liệu về trình duyệt rồi lọc và chia trang ở đó làm tăng thời gian phản hồi, băng thông và bộ nhớ. Nếu Controller tự xử lý từng bản ghi, tự sắp xếp hoặc tự chia trang sau khi tải dữ liệu, trách nhiệm giữa các tầng cũng bị trộn lẫn.
+In the **MODEL_VIEW_CONTROLLER** module, data lists appear across many screens: book tables, transaction histories, order lists, or reports. As record counts grow, loading all data into the browser and filtering or paginating there increases response time, bandwidth, and memory consumption. If the Controller processes records one by one, sorts them, or slices pages after loading all data, responsibilities across layers also become blurred.
 
-Bài học thuộc chương **Hiệu năng**. Trọng tâm là đặt **phân trang, lọc và sắp xếp tại đúng lớp** trong luồng MVC: View gửi tiêu chí; Controller binding và kiểm tra hợp đồng; application service chuẩn hóa truy vấn và áp dụng phạm vi quyền; repository/query layer chuyển tiêu chí thành truy vấn; database thực hiện lọc, sắp xếp và giới hạn kết quả. Bài học cũng so sánh offset pagination với keyset pagination, hướng dẫn xây dựng API an toàn và chỉ ra các điểm ảnh hưởng trực tiếp đến hiệu năng.
+This lesson belongs to the **Performance** chapter. The focus is on placing **pagination, filtering, and sorting at the right layer** in the MVC flow: the View sends criteria; the Controller binds and validates the contract; the application service normalizes the query and applies authorization scope; the repository/query layer translates criteria into a query; and the database executes filtering, sorting, and limiting. The lesson also compares offset pagination with keyset pagination, shows how to build safe APIs, and highlights points that directly impact performance.
 
-## 1. Vì sao phải đặt đúng lớp?
+## 1. Why Must They Live at the Right Layer?
 
-Giả sử hệ thống quản lý thư viện có 500.000 cuốn sách. Người dùng mở trang danh sách và muốn xem 25 cuốn thuộc danh mục “Lập trình”, sắp xếp theo ngày phát hành mới nhất.
+Suppose a library management system has 500,000 books. A user opens the list page and wants to see 25 books in the "Programming" category, sorted by newest publication date.
 
-Một cách làm không phù hợp là:
+An inappropriate approach is:
 
-1. Controller tải toàn bộ 500.000 bản ghi.
-2. Chuyển toàn bộ entity thành object để hiển thị.
-3. Lọc danh mục trong Java.
-4. Sắp xếp danh sách trong bộ nhớ.
-5. Lấy 25 phần tử tương ứng với trang hiện tại.
-6. Trả kết quả cho View.
+1. The Controller loads all 500,000 records.
+2. Converts all entities into display objects.
+3. Filters by category in Java.
+4. Sorts the list in memory.
+5. Extracts the 25 elements for the current page.
+6. Returns the result to the View.
 
-Cách này khiến ứng dụng đọc và chuyển đổi nhiều dữ liệu mà người dùng không cần. Nó còn có thể tải quan hệ ORM ngoài ý muốn, tạo N+1 query và tiêu tốn bộ nhớ server.
+This forces the application to read and transform vast amounts of data the user does not need. It can also trigger unintended ORM relationship loading, cause N+1 queries, and exhaust server memory.
 
-Cách phù hợp hơn là gửi tiêu chí đến tầng truy vấn và để database thực hiện thao tác gần nơi dữ liệu đang được lưu:
+A better approach sends the criteria to the query layer and lets the database perform the work close to where the data is stored:
 
 ~~~sql
 SELECT id, title, author_name, published_at
@@ -30,53 +30,53 @@ LIMIT :page_size
 OFFSET :offset;
 ~~~
 
-Database chỉ trả về phần kết quả cần thiết. Controller không cần biết câu SQL; View không cần nhận hàng trăm nghìn bản ghi để tự cắt danh sách.
+The database returns only the required slice of results. The Controller does not need to know the SQL statement; the View does not need to receive hundreds of thousands of records to slice the list itself.
 
-### 1.1. Phân công trách nhiệm trong MVC
+### 1.1. Separation of Responsibilities in MVC
 
-| Lớp | Trách nhiệm | Không nên làm |
+| Layer | Responsibility | Should Not Do |
 |---|---|---|
-| View | Thu thập tiêu chí, hiển thị bộ lọc, liên kết trang và thứ tự sắp xếp | Tải toàn bộ dữ liệu lớn rồi tự lọc/sắp xếp |
-| Controller | Binding query parameter, validation, chuyển đổi sang query object, chọn response/view | Viết SQL hoặc chứa thuật toán phân trang dữ liệu |
-| Application Service | Áp dụng quyền, tenant scope, giá trị mặc định, giới hạn và điều phối use case truy vấn | Phụ thuộc chi tiết HTML hoặc tự duyệt toàn bộ dữ liệu |
-| Repository / Query Adapter | Xây dựng truy vấn có tham số, projection và pagination | Nhận trực tiếp tên cột hoặc đoạn SQL tùy ý từ client |
-| Database | Lọc, sắp xếp, giới hạn kết quả, thực hiện count khi cần | Không có trách nhiệm trình bày nhãn hoặc nút trên UI |
+| View | Collect criteria, display filters, page links, and sort order | Load large datasets and filter/sort locally |
+| Controller | Bind query parameters, validate, convert to query object, select response/view | Write SQL or implement data pagination algorithms |
+| Application Service | Apply permissions, tenant scope, defaults, limits, and orchestrate query use case | Depend on HTML details or iterate through all data manually |
+| Repository / Query Adapter | Build parameterized queries, projections, and pagination | Accept raw column names or arbitrary SQL fragments directly from the client |
+| Database | Filter, sort, limit results, and run count when needed | Handle UI labels or button presentation |
 
-Ranh giới cụ thể có thể thay đổi theo quy mô ứng dụng. Một ứng dụng nhỏ có thể để service gọi Spring Data repository trực tiếp; một ứng dụng lớn có thể có query service và query adapter riêng. Điều cần giữ là mỗi lớp chỉ làm phần việc phù hợp với nó.
+Exact boundaries can vary by application scale. A small application might let the service call a Spring Data repository directly; a large application might introduce a dedicated query service and query adapter. What matters is keeping each layer focused on its proper role.
 
-## 2. Luồng truy vấn danh sách
+## 2. List Query Flow
 
-Một request danh sách thường mang các tham số như keyword, category, status, page, size, sort và direction. Controller chuyển chúng thành một query object rõ nghĩa rồi gọi application service.
+A list request typically carries parameters such as keyword, category, status, page, size, sort, and direction. The Controller converts them into a well-defined query object and calls the application service.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor User as Người dùng
+    actor User as User
     participant View as View
     participant C as MVC Controller
     participant App as Application Service
     participant Repo as Query Repository
     participant DB as Database
 
-    User->>View: Chọn bộ lọc, trang và thứ tự
+    User->>View: Choose filters, page, and sort order
     View->>C: GET /books?category=...&page=...&size=...&sort=...
-    C->>C: Binding và validation tham số
+    C->>C: Bind and validate parameters
     C->>App: SearchBooksQuery
-    App->>App: Áp dụng quyền, tenant và giới hạn
-    App->>Repo: Tìm kiếm theo tiêu chí
+    App->>App: Apply permissions, tenant, and limits
+    App->>Repo: Search by criteria
     Repo->>DB: WHERE + ORDER BY + LIMIT/OFFSET
-    DB-->>Repo: Chỉ phần kết quả được yêu cầu
-    Repo-->>App: Page/Slice kết quả
-    App-->>C: Kết quả use case
-    C-->>View: ViewModel hoặc response DTO
-    View-->>User: Danh sách và điều hướng
+    DB-->>Repo: Only requested slice of results
+    Repo-->>App: Result Page/Slice
+    App-->>C: Use case result
+    C-->>View: ViewModel or response DTO
+    View-->>User: List and navigation
 ~~~
 
-Nguyên tắc quan trọng: **lọc và sắp xếp phải được áp dụng trước khi database giới hạn trang**. Nếu lấy trang trước rồi mới lọc, kết quả có thể thiếu phần tử, tổng số trang sai và các trang không phản ánh cùng một tập dữ liệu.
+Key principle: **filtering and sorting must be applied before the database limits the page**. If you take a page first and filter afterward, results can be incomplete, total page counts will be wrong, and pages will not reflect a consistent dataset.
 
-### 2.1. Một query object đại diện cho ý định đọc
+### 2.1. A Query Object Represents Read Intent
 
-Không nên truyền rời rạc nhiều tham số qua mọi lớp nếu chúng cùng mô tả một yêu cầu tìm kiếm. Có thể tạo query object:
+Avoid passing scattered individual parameters across every layer when they describe one search request. Create a query object instead:
 
 ~~~java
 public record SearchBooksQuery(
@@ -101,35 +101,35 @@ public enum SortDirection {
 }
 ~~~
 
-Query object ghi nhận hợp đồng truy vấn ở tầng ứng dụng. Nó không cần chứa tên HTML input hay chi tiết URL. Controller chuyển giao thức HTTP sang kiểu này; application service áp dụng quy tắc rồi gọi query repository.
+The query object captures the application-layer query contract. It does not need HTML input names or URL details. The Controller translates the HTTP protocol into this type; the application service applies rules and invokes the query repository.
 
-### 2.2. Giá trị mặc định và giới hạn
+### 2.2. Defaults and Limits
 
-Một request có thể thiếu page, size hoặc sort. Server nên có giá trị mặc định nhất quán và giới hạn kích thước trang tối đa.
+A request may omit page, size, or sort. The server should enforce consistent defaults and cap the maximum page size.
 
-Ví dụ:
+For example:
 
-- Trang mặc định: trang đầu.
-- Kích thước mặc định: 20 bản ghi.
-- Kích thước tối đa: 100 bản ghi.
-- Sắp xếp mặc định: ngày tạo giảm dần, sau đó ID tăng dần.
-- Keyword được trim và giới hạn độ dài.
-- Bộ lọc status chỉ nhận giá trị enum được hỗ trợ.
+- Default page: first page.
+- Default size: 20 records.
+- Maximum size: 100 records.
+- Default sort: creation date descending, then ID ascending.
+- Keyword trimmed and length-bounded.
+- Status filter accepts only supported enum values.
 
-Không nên cho client yêu cầu size bằng 100.000 chỉ vì API chấp nhận một số nguyên. Giới hạn page size là một phần bảo vệ tài nguyên và cần được áp dụng ở server.
+Do not allow clients to request size = 100,000 merely because the API accepts an integer. Capping page size is part of resource protection and must be enforced on the server.
 
-## 3. Phân trang là gì?
+## 3. What Is Pagination?
 
-Pagination chia một tập kết quả thành những phần nhỏ để người dùng duyệt từng phần. Thay vì trả toàn bộ dữ liệu, server trả một trang hoặc một đoạn kết quả cùng thông tin điều hướng cần thiết.
+Pagination divides a result set into smaller chunks so users can browse piece by piece. Rather than returning all data, the server returns one page or slice of results along with the navigation metadata needed.
 
-Một response dạng page có thể chứa:
+A page-style response might contain:
 
 ~~~json
 {
   "items": [
     {
       "id": "book-101",
-      "title": "Thiết kế hệ thống"
+      "title": "System Design"
     }
   ],
   "page": 0,
@@ -141,23 +141,23 @@ Một response dạng page có thể chứa:
 }
 ~~~
 
-Đây là response minh họa. API cần công bố rõ page là zero-based hay one-based, totalElements có được tính chính xác hay không và dữ liệu có thể thay đổi giữa các request như thế nào.
+This is an illustrative response. The API must clearly document whether page is zero-based or one-based, whether totalElements is exact, and how data may change between requests.
 
-### 3.1. Phân trang theo số trang (offset pagination)
+### 3.1. Offset Pagination (Page-Number Pagination)
 
-Offset pagination thường dùng số trang và kích thước trang. Với chỉ số trang bắt đầu từ 0:
+Offset pagination typically uses a page index and page size. With zero-based page indices:
 
 \[
 \text{offset} = \text{page} \times \text{size}
 \]
 
-Nếu giao diện hiển thị trang bắt đầu từ 1:
+If the UI displays one-based page numbers:
 
 \[
 \text{offset} = (\text{pageNumber} - 1) \times \text{pageSize}
 \]
 
-Ví dụ, page = 3 và size = 20 với chỉ số zero-based thì database bỏ qua 60 bản ghi đầu và trả tối đa 20 bản ghi tiếp theo.
+For example, with page = 3 and size = 20 using zero-based indexing, the database skips the first 60 records and returns up to the next 20 records.
 
 ~~~sql
 SELECT id, title, published_at
@@ -167,27 +167,27 @@ ORDER BY published_at DESC, id ASC
 LIMIT :size OFFSET :offset;
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Dễ hiểu và dễ triển khai.
-- Người dùng có thể nhảy trực tiếp đến một số trang.
-- Hợp với màn hình quản trị cần tổng số trang và điều hướng đầu/cuối.
-- Được hỗ trợ bởi hầu hết hệ quản trị cơ sở dữ liệu và framework.
+- Easy to understand and implement.
+- Users can jump directly to a specific page number.
+- Fits admin screens that need total page counts and first/last navigation.
+- Supported by nearly all DBMSs and frameworks.
 
-Hạn chế:
+Limitations:
 
-- Offset càng lớn, database có thể phải đọc và bỏ qua nhiều dòng trước khi trả kết quả.
-- Dữ liệu được thêm hoặc xóa giữa các request có thể làm bản ghi dịch chuyển giữa các trang.
-- Count query để tính tổng số bản ghi có thể tốn kém với tập dữ liệu lớn.
-- Trang sâu có thể chậm dù mỗi trang chỉ trả một số ít bản ghi.
+- As offset grows larger, the database may have to read and discard many rows before returning results.
+- Rows inserted or deleted between requests can cause items to shift across pages.
+- Running a count query for total elements can be expensive on large datasets.
+- Deep pages can become slow even though each page returns only a small number of records.
 
-Offset pagination phù hợp với danh sách có quy mô vừa, nhu cầu nhảy trang và thứ tự dữ liệu ít biến động. Với bảng rất lớn hoặc luồng “xem thêm” liên tục, cần cân nhắc keyset pagination.
+Offset pagination fits moderate-sized lists, page-jumping requirements, and relatively stable ordering. For very large tables or continuous "load more" feeds, consider keyset pagination.
 
-### 3.2. Phân trang theo cursor (keyset pagination)
+### 3.2. Cursor Pagination (Keyset Pagination)
 
-Keyset pagination dùng giá trị của bản ghi cuối cùng ở trang trước làm mốc để lấy phần tiếp theo. Thay vì yêu cầu database bỏ qua hàng nghìn dòng, truy vấn yêu cầu các dòng nằm sau mốc sắp xếp.
+Keyset pagination uses values from the last record of the previous page as a bookmark to fetch the next slice. Rather than asking the database to skip thousands of rows, the query asks for rows strictly after the sort marker.
 
-Giả sử sắp xếp theo ngày phát hành giảm dần và ID tăng dần. Cursor lưu cặp giá trị của phần tử cuối cùng, ví dụ publishedAt và id.
+Suppose we sort by publication date descending and ID ascending. The cursor stores the pair of values from the last item, such as publishedAt and id.
 
 ~~~sql
 SELECT id, title, published_at
@@ -204,83 +204,83 @@ ORDER BY published_at DESC, id ASC
 LIMIT :size;
 ~~~
 
-Điều kiện so sánh phải khớp chính xác với thứ tự sort. Khi sort có nhiều cột, có null hoặc trộn ASC/DESC, biểu thức cursor cần được thiết kế tương ứng; không thể dùng một phép so sánh đơn giản cho mọi trường hợp.
+Comparison predicates must match the sort order exactly. When sorting by multiple columns, nullable columns, or mixed ASC/DESC directions, the cursor expression must be designed accordingly; a single naive comparison will not work for every case.
 
-Ưu điểm:
+Advantages:
 
-- Tránh chi phí bỏ qua lượng lớn dòng ở trang sâu.
-- Thường ổn định hơn khi có bản ghi mới được thêm vào phía trước.
-- Phù hợp nút “Tải thêm”, feed và luồng dữ liệu liên tục.
-- Có thể tận dụng index theo các cột sắp xếp.
+- Avoids the cost of skipping huge numbers of rows on deep pages.
+- Generally more stable when new records are inserted ahead of the cursor.
+- Suits "Load more" buttons, feeds, and continuous data streams.
+- Can leverage indexes aligned with the sort columns.
 
-Hạn chế:
+Limitations:
 
-- Khó nhảy thẳng đến trang số 50.
-- Cần cursor và quy tắc thứ tự ổn định.
-- Tính tổng số trang không tự nhiên như offset.
-- Cần xử lý cẩn thận khi giá trị sort thay đổi hoặc có null.
+- Hard to jump directly to page 50.
+- Requires a cursor and deterministic ordering rules.
+- Computing total page count is not as natural as with offset.
+- Requires careful handling when sort values change or contain nulls.
 
-### 3.3. Cursor phải có thứ tự duy nhất
+### 3.3. Cursors Require a Unique Ordering
 
-Nếu chỉ sắp xếp theo publishedAt, nhiều sách có thể cùng thời điểm phát hành. Database không bảo đảm thứ tự ổn định giữa các bản ghi có cùng giá trị sort. Vì vậy, cần thêm khóa phụ duy nhất như id:
+If you sort only by publishedAt, multiple books may share the exact same publication timestamp. The database does not guarantee a deterministic order among records with identical sort values. Therefore, add a unique tie-breaker column such as id:
 
 ~~~sql
 ORDER BY published_at DESC, id ASC
 ~~~
 
-ID tạo thứ tự xác định khi published_at bằng nhau. Quy tắc phụ này cũng phải được phản ánh trong điều kiện cursor.
+The ID establishes a deterministic order whenever published_at ties. This tie-breaker rule must also be reflected in the cursor predicate.
 
-Nếu sort key có thể null, hãy xác định rõ nulls first hoặc nulls last và đưa chính sách đó vào cursor predicate. Cách đơn giản hơn là chọn cột sort không null hoặc chuẩn hóa giá trị sort.
+If the sort key can be null, explicitly specify nulls first or nulls last and encode that policy into the cursor predicate. A simpler approach is choosing non-null sort columns or normalizing sort values.
 
-### 3.4. Chọn offset hay keyset?
+### 3.4. Choosing Offset vs. Keyset
 
-| Nhu cầu | Offset | Keyset |
+| Requirement | Offset | Keyset |
 |---|---|---|
-| Nhảy trực tiếp đến trang bất kỳ | Phù hợp | Không thuận tiện |
-| Nút “Tải thêm” | Có thể dùng | Rất phù hợp |
-| Trang sâu trên bảng lớn | Có thể chậm | Thường hiệu quả hơn |
-| Hiển thị tổng số trang | Thuận tiện nếu có count | Thường không cần hoặc phải tính riêng |
-| Dữ liệu liên tục được thêm mới | Có thể bị dịch trang | Ổn định hơn với cursor cố định |
-| Triển khai đơn giản | Dễ hơn | Phức tạp hơn |
-| Thứ tự sort tùy chọn rộng | Dễ quản lý hơn | Cần xây dựng cursor theo từng thứ tự |
+| Jump directly to any page | Suitable | Inconvenient |
+| "Load more" button | Usable | Very suitable |
+| Deep pages on large tables | Can be slow | Usually more efficient |
+| Display total page count | Convenient when count is available | Usually unnecessary or computed separately |
+| Continuous new inserts | Can suffer page drift | More stable with an anchored cursor |
+| Implementation simplicity | Simpler | More complex |
+| Broad custom sort options | Easier to manage | Requires building cursor logic per sort order |
 
-Không có phương pháp nào phù hợp cho mọi màn hình. Chọn theo quy mô dữ liệu, cách người dùng điều hướng, tần suất cập nhật và yêu cầu tổng số.
+No single method fits every screen. Choose based on data scale, user navigation patterns, update frequency, and total-count requirements.
 
-## 4. Lọc dữ liệu phải thực hiện trước khi phân trang
+## 4. Filtering Must Happen Before Pagination
 
-Filtering chọn ra tập con phù hợp với điều kiện. Các điều kiện thường gặp:
+Filtering selects the subset matching given conditions. Common criteria include:
 
-- Từ khóa trong tiêu đề hoặc tên tác giả.
-- Danh mục, trạng thái hoặc loại tài nguyên.
-- Khoảng ngày tạo hoặc ngày phát hành.
-- Khoảng giá hoặc số lượng.
-- Chủ sở hữu hoặc tenant hiện tại.
-- Kết hợp nhiều điều kiện.
+- Keywords in title or author name.
+- Category, status, or resource type.
+- Creation date or publication date ranges.
+- Price or quantity ranges.
+- Current owner or tenant.
+- Combinations of multiple conditions.
 
-Luồng truy vấn đúng về mặt logic:
+Logically correct query flow:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận tiêu chí truy vấn"] --> B["Xác thực và chuẩn hóa"]
-    B --> C["Thêm điều kiện quyền và tenant"]
-    C --> D["Database lọc bằng WHERE"]
-    D --> E["Sắp xếp bằng ORDER BY"]
-    E --> F["Giới hạn trang hoặc cursor"]
-    F --> G["Chọn projection cần thiết"]
-    G --> H["Trả kết quả cho View"]
+    A["Receive query criteria"] --> B["Validate and normalize"]
+    B --> C["Add permission and tenant predicates"]
+    C --> D["Database filters via WHERE"]
+    D --> E["Sort via ORDER BY"]
+    E --> F["Limit page or cursor"]
+    F --> G["Select needed projection"]
+    G --> H["Return results to View"]
 ~~~
 
-Database có thể chọn kế hoạch thực thi nội bộ khác nhau, nhưng hợp đồng truy vấn phải bảo đảm các điều kiện lọc áp dụng cho toàn tập dữ liệu trước khi giới hạn phần kết quả.
+Databases may choose different internal execution plans, but the query contract must ensure all filter predicates apply to the entire dataset before limiting the result slice.
 
-### 4.1. Không lọc sau khi lấy trang
+### 4.1. Never Filter After Fetching a Page
 
-Giả sử database có 1.000 sách. Server lấy 20 sách đầu tiên rồi mới lọc category = PROGRAMMING trong Java. Nếu trong 20 sách đó chỉ có 3 sách thuộc danh mục, server trả 3 phần tử dù vẫn còn nhiều sách lập trình ở các trang tiếp theo.
+Suppose the database holds 1,000 books. The server fetches the first 20 books and then filters category = PROGRAMMING in Java. If only 3 of those 20 books belong to that category, the server returns 3 items even though many more programming books remain on subsequent pages.
 
-Kết quả này sai về mặt phân trang: trang không được lấp đầy dù còn dữ liệu phù hợp, totalElements không đúng và người dùng có thể bỏ lỡ bản ghi. Hãy đưa điều kiện category vào truy vấn trước khi áp dụng limit/offset.
+This breaks pagination semantics: the page is underfilled despite matching records existing, totalElements is wrong, and users may miss records. Push the category predicate into the query before applying limit/offset.
 
-### 4.2. Kết hợp nhiều bộ lọc
+### 4.2. Combining Multiple Filters
 
-Khi người dùng chọn danh mục, trạng thái và khoảng ngày, query repository nên kết hợp các predicate:
+When users select category, status, and a date range, the query repository should combine the predicates:
 
 ~~~sql
 SELECT id, title, status, created_at
@@ -294,15 +294,15 @@ ORDER BY created_at DESC, id ASC
 LIMIT :size OFFSET :offset;
 ~~~
 
-Trong ví dụ, tenant_id được lấy từ ngữ cảnh xác thực phía server. Không dùng giá trị tenant do client tự gửi làm căn cứ phân quyền.
+In this example, tenant_id comes from the server-side authentication context. Do not trust a tenant value supplied by the client as authorization proof.
 
-Với khoảng thời gian, điều kiện kết thúc dạng nhỏ hơn mốc ngày tiếp theo (to_date_exclusive) thường giúp biểu diễn một ngày đầy đủ rõ ràng hơn so với cộng một thời điểm cuối ngày có độ chính xác phụ thuộc database.
+For date ranges, an exclusive upper bound (to_date_exclusive) less than the start of the next day typically expresses a full day more cleanly than adding an end-of-day timestamp whose precision varies by database.
 
-### 4.3. Tìm kiếm chuỗi và wildcard
+### 4.3. Substring Search and Wildcards
 
-Tìm kiếm chứa từ khóa thường dùng LIKE hoặc full-text search. Cần phân biệt người dùng nhập ký tự thường với ký tự wildcard như % và _. Nếu hợp đồng muốn tìm chuỗi nguyên văn, cần escape wildcard và dùng tham số truy vấn.
+Keyword searches often use LIKE or full-text search. Distinguish literal user characters from wildcard characters like % and _. If the contract intends a literal substring search, escape wildcards and bind parameters properly.
 
-Không ghép trực tiếp chuỗi client vào SQL. Prepared statement hoặc query parameter giúp tránh SQL injection cho giá trị. Tuy nhiên, tên cột và biểu thức sort không thể được bảo vệ chỉ bằng parameter binding; chúng cần allowlist riêng.
+Never concatenate raw client strings into SQL. Prepared statements or query parameters prevent SQL injection for values. However, column names and sort expressions cannot be protected by parameter binding alone; they require a separate allowlist.
 
 ~~~java
 String escapeLike(String value) {
@@ -313,25 +313,25 @@ String escapeLike(String value) {
 }
 ~~~
 
-Khi dùng hàm escape, câu truy vấn phải khai báo ký tự escape tương ứng. Cần kiểm thử với dấu gạch chéo ngược, phần trăm và gạch dưới để tránh kết quả tìm kiếm bất ngờ.
+When using an escape helper, the SQL query must declare the matching escape character. Test with backslashes, percent signs, and underscores to avoid unexpected search behavior.
 
-### 4.4. Chuẩn hóa và giới hạn bộ lọc
+### 4.4. Normalizing and Bounding Filters
 
-Application service hoặc lớp chuyển đổi query có thể:
+The application service or query converter can:
 
-- Trim khoảng trắng đầu/cuối của keyword.
-- Chuẩn hóa mã danh mục theo enum.
-- Kiểm tra fromDate không sau toDate.
-- Giới hạn độ dài keyword.
-- Giới hạn số lượng giá trị trong filter dạng danh sách.
-- Áp dụng giá trị mặc định cho filter không được cung cấp.
-- Bỏ qua filter rỗng theo hợp đồng đã công bố.
+- Trim leading/trailing whitespace from keywords.
+- Normalize category codes against an enum.
+- Verify fromDate is not after toDate.
+- Cap keyword length.
+- Limit the number of values in list-based filters.
+- Apply defaults for omitted filters.
+- Ignore empty filters according to the published contract.
 
-Không nên chấp nhận hàng nghìn giá trị trong query parameter mà không giới hạn. Một request có danh sách ID quá lớn có thể tạo câu SQL rất nặng hoặc vượt giới hạn tham số của database.
+Do not accept thousands of values in a query parameter without bounds. A request with an oversized ID list can generate massive SQL or exceed database parameter limits.
 
-## 5. Sắp xếp an toàn và ổn định
+## 5. Safe and Stable Sorting
 
-Sorting xác định thứ tự bản ghi trong tập kết quả đã lọc. Người dùng thường chọn sắp xếp theo tên, ngày tạo, giá hoặc trạng thái.
+Sorting determines the order of records in the filtered result set. Users commonly sort by name, creation date, price, or status.
 
 ~~~sql
 SELECT id, title, published_at
@@ -341,19 +341,19 @@ ORDER BY published_at DESC, id ASC
 LIMIT :size OFFSET :offset;
 ~~~
 
-Sắp xếp cần được thực hiện ở database khi dữ liệu lớn. Nếu tải một trang rồi mới sort trong Java, thứ tự chỉ đúng trong 20 bản ghi đã tải, không phải toàn bộ tập kết quả.
+Sorting must run in the database when datasets are large. If you fetch one page and sort it in Java, the order only holds within those 20 fetched records, not across the entire result set.
 
-### 5.1. Không đưa tên cột tùy ý từ client vào SQL
+### 5.1. Do Not Pass Arbitrary Client Column Names into SQL
 
-Một request có thể gửi sortBy = title và direction = asc. Không được ghép nguyên giá trị client vào câu SQL:
+A request might send sortBy = title and direction = asc. Never concatenate the client value directly into SQL:
 
 ~~~java
 String sql = "SELECT * FROM books ORDER BY " + request.sortBy();
 ~~~
 
-Cách này có thể mở ra SQL injection hoặc cho phép truy vấn cột nội bộ không được công khai. Parameter binding không áp dụng cho tên cột hay từ khóa ORDER BY.
+This can open SQL injection or expose internal non-public columns. Parameter binding does not apply to column names or ORDER BY keywords.
 
-Thay vào đó, dùng enum hoặc allowlist:
+Instead, use an enum or allowlist:
 
 ~~~java
 public enum BookSortField {
@@ -368,7 +368,7 @@ public enum SortDirection {
 }
 ~~~
 
-Ánh xạ enum sang thuộc tính persistence:
+Map the enum to persistence properties:
 
 ~~~java
 private static final Map<BookSortField, String> SORT_COLUMNS = Map.of(
@@ -390,27 +390,27 @@ Sort toSort(BookSortField field, SortDirection direction) {
 }
 ~~~
 
-Nếu sortBy không hợp lệ, API có thể trả 400 hoặc dùng sort mặc định theo hợp đồng. Không âm thầm chuyển sang một cột nội bộ bất kỳ. Allowlist cần được cập nhật có chủ đích khi sản phẩm thêm lựa chọn sắp xếp.
+If sortBy is invalid, the API can return 400 or fall back to the default sort as specified by the contract. Never silently map to an arbitrary internal column. Update the allowlist intentionally when the product adds new sort options.
 
-### 5.2. Thêm tie-breaker duy nhất
+### 5.2. Add a Unique Tie-Breaker
 
-Sắp xếp theo một cột không duy nhất có thể khiến các bản ghi cùng giá trị đổi thứ tự giữa các request. Hãy thêm khóa duy nhất làm tie-breaker, ví dụ id.
+Sorting by a non-unique column can cause tied records to swap positions between requests. Always append a unique key as a tie-breaker, such as id.
 
 ~~~sql
 ORDER BY title ASC, id ASC
 ~~~
 
-Thứ tự ổn định đặc biệt quan trọng với pagination. Nếu không có tie-breaker, một bản ghi có thể lặp ở trang trước hoặc biến mất khỏi trang tiếp theo ngay cả khi dữ liệu không thay đổi.
+Deterministic ordering is especially important for pagination. Without a tie-breaker, a record may repeat from the previous page or vanish from the next page even when the underlying data has not changed.
 
-### 5.3. Quy định null và collation
+### 5.3. Define Null Handling and Collation
 
-Cần xác định cách sort với giá trị null, chữ hoa/chữ thường, dấu tiếng Việt và collation của database. Ví dụ, sort tên theo collation không phân biệt dấu có thể khác sort theo mã Unicode.
+Specify how sorting treats null values, case sensitivity, diacritics, and database collation. For instance, sorting names under an accent-insensitive collation differs from sorting by Unicode code points.
 
-Không giả định thứ tự của database luôn giống thứ tự JavaScript. Nếu server sort, server phải là nguồn quyết định thứ tự; View chỉ hiển thị thứ tự nhận được.
+Do not assume database sort order matches JavaScript sort order. If the server sorts, the server is the source of truth for ordering; the View simply renders the order received.
 
-## 6. Ví dụ tổ chức trong Spring MVC
+## 6. Example Structure in Spring MVC
 
-Một Controller nên tập trung vào binding, validation và điều phối. Ví dụ request dùng query parameter:
+A Controller should focus on binding, validation, and coordination. Example request using query parameters:
 
 ~~~java
 public record BookListRequest(
@@ -424,7 +424,7 @@ public record BookListRequest(
 ) {}
 ~~~
 
-Controller chuyển request thành query object:
+The Controller converts the request into a query object:
 
 ~~~java
 @Controller
@@ -468,9 +468,9 @@ public class BookController {
 }
 ~~~
 
-Trong Spring MVC, BindingResult phải đứng ngay sau tham số được validate. Ví dụ dùng page one-based cho giao diện; khi chuyển sang PageRequest của Spring Data cần đổi thành zero-based. Có thể đặt logic chuyển đổi và default vào một mapper hoặc factory để Controller gọn hơn.
+In Spring MVC, BindingResult must appear immediately after the validated parameter. The example uses one-based pages for the UI; when converting to Spring Data's PageRequest, translate to zero-based indexing. Mapping and default logic can be extracted into a mapper or factory to keep the Controller concise.
 
-### 6.1. Application service chuẩn hóa và áp dụng quyền
+### 6.1. Application Service Normalizes and Enforces Authorization
 
 ~~~java
 @Service
@@ -509,11 +509,11 @@ public class BookQueryService {
 }
 ~~~
 
-Đây là ví dụ minh họa. Với API public, request validation nên từ chối page/size sai theo hợp đồng thay vì âm thầm sửa mọi giá trị; clamp ở service là lớp bảo vệ bổ sung. Tenant ID được lấy từ danh tính đã xác thực, không lấy từ query parameter do client kiểm soát.
+This is an illustrative example. For public APIs, request validation should reject invalid page/size values per the contract rather than silently clamping every value; clamping in the service acts as a defensive safeguard. Tenant ID comes from the authenticated identity, never from a client-controlled query parameter.
 
-### 6.2. Query repository nhận tiêu chí và pageable
+### 6.2. Query Repository Accepts Criteria and Pageable
 
-Có thể định nghĩa repository theo ý định truy vấn:
+Define the repository around query intent:
 
 ~~~java
 public interface BookSearchRepository {
@@ -527,9 +527,9 @@ public interface BookSearchRepository {
 }
 ~~~
 
-Adapter triển khai có thể dùng Spring Data JPA Specification, Criteria API, query DSL hoặc SQL có tham số. Trách nhiệm của adapter là chuyển tiêu chí thành điều kiện database và chỉ chọn dữ liệu cần thiết.
+The adapter implementation can use Spring Data JPA Specifications, Criteria API, QueryDSL, or parameterized SQL. The adapter's job is converting criteria into database predicates and selecting only the required fields.
 
-Ví dụ một repository Spring Data đơn giản:
+Example of a simple Spring Data repository:
 
 ~~~java
 public interface BookJpaRepository
@@ -538,9 +538,9 @@ public interface BookJpaRepository
 }
 ~~~
 
-Application service có thể tạo Specification từ những filter được cung cấp rồi gọi findAll(specification, pageable). Với màn hình danh sách cần ít trường, nên cân nhắc projection thay vì tải toàn bộ entity.
+The application service can construct a Specification from provided filters and call findAll(specification, pageable). For list screens needing only a few fields, consider projections instead of loading full entities.
 
-### 6.3. Tạo Pageable với sort allowlist
+### 6.3. Building Pageable with a Sort Allowlist
 
 ~~~java
 Pageable toPageable(
@@ -563,22 +563,22 @@ Pageable toPageable(
 }
 ~~~
 
-Ví dụ giả định sortBy đã được validate và có trong allowlist. Không truyền trực tiếp chuỗi sort từ client vào PageRequest. Với Spring Data, sort property được framework kiểm tra theo mapping nhưng allowlist vẫn cần thiết để giới hạn các trường API được phép công khai và tránh truy vấn tốn kém ngoài ý muốn.
+This example assumes sortBy has already been validated and exists in the allowlist. Never pass raw client sort strings straight into PageRequest. Even though Spring Data checks sort properties against entity mappings, an allowlist is still needed to restrict which fields the API exposes publicly and prevent unintended expensive queries.
 
-## 7. Page, Slice và projection
+## 7. Page, Slice, and Projection
 
-Framework có thể trả kết quả cùng metadata. Chọn kiểu response theo nhu cầu giao diện.
+Frameworks can return results along with metadata. Choose the response type according to UI needs.
 
-| Kiểu kết quả | Thông tin | Chi phí thường gặp | Phù hợp |
+| Return Type | Provided Information | Typical Cost | Best For |
 |---|---|---|---|
-| List | Chỉ danh sách | Không tự có count/page metadata | Tập nhỏ, đã giới hạn |
-| Slice | Nội dung và có trang tiếp theo hay không | Có thể chỉ cần đọc thêm một dòng | “Tải thêm”, cuộn vô hạn |
-| Page | Nội dung, số phần tử và tổng số trang | Thường cần count query | Bảng có số trang/tổng số |
-| Cursor page | Nội dung và cursor tiếp theo | Không cần offset sâu | Feed hoặc dữ liệu lớn |
+| List | Items only | No automatic count/page metadata | Small, already-bounded sets |
+| Slice | Content and whether a next page exists | Often only needs to fetch one extra row | "Load more", infinite scroll |
+| Page | Content, item count, and total pages | Usually requires a count query | Tables showing page numbers/totals |
+| Cursor page | Content and next cursor | Avoids deep offsets | Feeds or large datasets |
 
-### 7.1. Page có thể phát sinh count query
+### 7.1. Page Can Trigger a Count Query
 
-Một Page thường cần biết tổng số phần tử để tính totalPages. Vì vậy, repository có thể chạy một truy vấn lấy dữ liệu và một truy vấn count.
+A Page typically needs the total element count to compute totalPages. Consequently, the repository may run one query for data and one count query.
 
 ~~~sql
 SELECT id, title
@@ -592,11 +592,11 @@ FROM books
 WHERE category = :category;
 ~~~
 
-Với bộ lọc phức tạp hoặc bảng rất lớn, count query có thể tốn thời gian đáng kể. Nếu UI chỉ cần biết có trang tiếp theo hay không, Slice có thể phù hợp hơn; repository chỉ cần lấy thêm một bản ghi để xác định hasNext.
+With complex filters or very large tables, the count query can take substantial time. If the UI only needs to know whether a next page exists, Slice can be a better fit; the repository only fetches one extra record to determine hasNext.
 
-### 7.2. Projection giảm lượng dữ liệu
+### 7.2. Projections Reduce Data Volume
 
-Nếu bảng chỉ hiển thị id, title, author và ngày phát hành, không cần tải toàn bộ entity cùng các quan hệ không dùng. Projection giúp giảm dữ liệu đọc, chuyển đổi và serialization.
+If a table only displays id, title, author, and publication date, there is no need to load the full entity and unused relationships. Projections reduce data read, transformation, and serialization cost.
 
 ~~~java
 public record BookSummary(
@@ -607,21 +607,21 @@ public record BookSummary(
 ) {}
 ~~~
 
-Có thể dùng JPQL constructor projection, interface projection hoặc query DTO. Nếu mapper truy cập quan hệ lazy trên từng entity, ứng dụng có thể tạo N+1 query; projection giúp chọn trường cần thiết ngay trong query.
+You can use JPQL constructor projections, interface projections, or query DTOs. If a mapper accesses lazy relationships per entity, the application can trigger N+1 queries; projections select the necessary fields right in the query.
 
-### 7.3. Tránh fetch join collection với pagination một cách tùy tiện
+### 7.3. Avoid Arbitrarily Combining Collection Fetch Joins with Pagination
 
-Fetch join một collection có thể nhân số dòng SQL của mỗi entity cha. Kết hợp với pagination có thể làm database giới hạn trên các dòng join thay vì số entity mong muốn; một số ORM có thể phải tải nhiều dữ liệu rồi phân trang trong memory hoặc phát cảnh báo.
+Fetch joining a collection can multiply the SQL rows per parent entity. Combined with pagination, the database may limit over join rows rather than parent entities; some ORMs may load large datasets and paginate in memory or log warnings.
 
-Với danh sách, ưu tiên projection hoặc fetch quan hệ to-one cần thiết. Nếu cần dữ liệu collection, có thể lấy trang ID trước rồi truy vấn phần dữ liệu liên quan theo batch, hoặc dùng chiến lược batch fetching có kiểm soát.
+For lists, prefer projections or fetching only necessary to-one relationships. If collection data is needed, fetch the page of parent IDs first and then query related data in batches, or use a controlled batch fetching strategy.
 
-## 8. Index và tối ưu truy vấn
+## 8. Indexes and Query Optimization
 
-Đặt pagination/filter/sort ở database chỉ hiệu quả khi truy vấn có thể tận dụng index và chọn ít dữ liệu cần thiết. Index phải dựa trên các mẫu truy vấn thực tế, không tạo tùy ý cho mọi cột.
+Placing pagination/filtering/sorting in the database is only fast when queries can use indexes and read minimal data. Indexes must be driven by actual query patterns, not added blindly to every column.
 
-### 8.1. Index theo điều kiện và thứ tự
+### 8.1. Indexes Aligned with Predicates and Ordering
 
-Giả sử truy vấn phổ biến:
+Consider a common query:
 
 ~~~sql
 WHERE tenant_id = ?
@@ -630,108 +630,108 @@ ORDER BY published_at DESC, id ASC
 LIMIT 20
 ~~~
 
-Một index ghép có thể được cân nhắc theo mẫu này, ví dụ:
+A composite index can be considered for this pattern, for example:
 
 ~~~sql
 CREATE INDEX idx_books_tenant_category_published
 ON books (tenant_id, category, published_at DESC, id ASC);
 ~~~
 
-Đây là ví dụ minh họa cho một hệ quản trị hỗ trợ cú pháp index tương ứng. Khả năng sử dụng index còn phụ thuộc database, phân bố dữ liệu, điều kiện truy vấn, collation và kế hoạch thực thi. Cần kiểm tra bằng EXPLAIN/EXPLAIN ANALYZE trên dữ liệu gần thực tế.
+This is an illustrative example for a DBMS supporting that index syntax. Whether an index is actually used depends on the database engine, data distribution, predicates, collation, and execution plan. Verify with EXPLAIN/EXPLAIN ANALYZE on realistic data.
 
-### 8.2. Thứ tự cột trong composite index
+### 8.2. Column Order in a Composite Index
 
-Index ghép thường cần cân nhắc:
+Composite index design typically weighs:
 
-- Các điều kiện equality phổ biến như tenant_id và category.
-- Điều kiện range như created_at.
-- Cột phục vụ ORDER BY.
-- Tính chọn lọc của điều kiện và các query pattern thường dùng.
+- Common equality predicates such as tenant_id and category.
+- Range predicates such as created_at.
+- Columns serving ORDER BY.
+- Predicate selectivity and frequent query patterns.
 
-Không có công thức “cột lọc luôn đứng trước cột sort” áp dụng cho mọi trường hợp. Hãy xem query plan và workload. Một index quá rộng làm tăng chi phí ghi, dung lượng và bảo trì.
+There is no single "filter columns always precede sort columns" rule for every query. Inspect query plans and workloads. Overly wide indexes increase write overhead, storage size, and maintenance cost.
 
-### 8.3. Tìm kiếm chứa chuỗi có thể không dùng B-tree hiệu quả
+### 8.3. Substring Searches May Not Use B-Trees Effectively
 
-Điều kiện LIKE '%keyword%' thường khó tận dụng B-tree index thông thường vì wildcard ở đầu chuỗi. Với nhu cầu tìm kiếm chứa từ, có thể cân nhắc full-text index, trigram index hoặc search engine chuyên dụng tùy database và ngôn ngữ.
+Conditions like LIKE '%keyword%' generally struggle to leverage standard B-tree indexes because of the leading wildcard. For substring or text search, consider full-text indexes, trigram indexes, or a dedicated search engine depending on the database and language.
 
-Nếu nghiệp vụ chỉ cần tìm theo tiền tố, điều kiện LIKE 'keyword%' thường thân thiện với B-tree hơn, tùy collation và cách chuẩn hóa dữ liệu.
+If the business only needs prefix matching, LIKE 'keyword%' is often friendlier to B-tree indexes, subject to collation and data normalization.
 
-### 8.4. Chỉ lấy cột cần thiết
+### 8.4. Select Only Needed Columns
 
-Tránh SELECT * cho màn hình danh sách nếu entity có nhiều cột lớn như nội dung văn bản, JSON hoặc blob. Projection giảm I/O, memory và thời gian serialization.
+Avoid SELECT * on list screens when entities hold large columns such as long text, JSON, or blobs. Projections reduce I/O, memory, and serialization time.
 
-Tương tự, không trả hàng trăm trường trong response chỉ vì entity có chúng. Hợp đồng ViewModel/response nên phản ánh đúng thông tin màn hình cần.
+Likewise, do not return hundreds of fields in a response just because the entity has them. The ViewModel/response contract should reflect only the information the screen needs.
 
-## 9. Tính nhất quán khi dữ liệu thay đổi giữa các trang
+## 9. Consistency When Data Changes Between Pages
 
-Offset pagination có thể gặp hiện tượng dịch chuyển dữ liệu. Ví dụ, người dùng đang xem trang 2. Trước khi họ mở trang 3, một bản ghi mới được thêm lên đầu danh sách. Các phần tử sau đó dịch vị trí; người dùng có thể thấy một phần tử lặp hoặc bỏ sót.
+Offset pagination can experience row drift. For example, a user views page 2. Before they open page 3, a new record is inserted at the top of the list. Subsequent items shift positions; the user may see a duplicate item or miss one.
 
-Keyset pagination giảm hiện tượng dịch chuyển do thêm mới trước cursor, nhưng không giải quyết mọi thay đổi. Nếu bản ghi thay đổi sort key hoặc bị xóa, kết quả tiếp theo vẫn có thể khác.
+Keyset pagination reduces drift caused by new inserts ahead of the cursor, though it does not eliminate all mutations. If a record's sort key changes or a record is deleted, subsequent results can still vary.
 
-Các lựa chọn:
+Options include:
 
-- Dùng keyset cho luồng duyệt liên tục trên tập dữ liệu thay đổi thường xuyên.
-- Dùng snapshot hoặc transaction phù hợp khi cần một tập kết quả nhất quán trong một phiên đọc.
-- Ghi nhận thời điểm snapshot hoặc version nếu sản phẩm cần duyệt một kết quả cố định.
-- Chấp nhận dữ liệu mới nhất ở mỗi request nếu đó là trải nghiệm mong muốn và mô tả rõ.
-- Dùng sort key ổn định và tie-breaker duy nhất.
+- Use keyset pagination for continuous browsing over frequently changing datasets.
+- Use an appropriate snapshot or transaction when a consistent result set is needed within a read session.
+- Record a snapshot timestamp or version if the product requires paging through a fixed result set.
+- Accept fresh data on each request if that is the desired experience and document it clearly.
+- Use stable sort keys and a unique tie-breaker.
 
-Không nên giữ một transaction database mở trong nhiều phút chỉ để người dùng chuyển trang. Snapshot dài có thể gây áp lực lên database. Hãy chọn mức nhất quán theo yêu cầu nghiệp vụ.
+Avoid holding a database transaction open for minutes while a user clicks between pages. Long snapshots put pressure on the database. Choose a consistency level aligned with business needs.
 
-## 10. URL và trải nghiệm phân trang
+## 10. URLs and Pagination Experience
 
-Với danh sách có thể bookmark hoặc chia sẻ, tiêu chí lọc, trang và sort thường nên nằm trong query string:
+For lists that can be bookmarked or shared, filter criteria, page, and sort usually belong in the query string:
 
 ~~~text
 /books?keyword=java&category=programming&page=2&size=25&sortBy=PUBLISHED_AT&direction=DESC
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Reload vẫn giữ được bộ lọc.
-- Nút Back/Forward khôi phục trạng thái điều hướng.
-- Người dùng có thể bookmark hoặc chia sẻ liên kết.
-- Server-rendered MVC có thể dựng lại trang từ query string.
-- Hỗ trợ kiểm thử và tái hiện lỗi dễ hơn.
+- Reloading preserves active filters.
+- Browser Back/Forward restores navigation state.
+- Users can bookmark or share links.
+- Server-rendered MVC can reconstruct the page from the query string.
+- Makes testing and bug reproduction easier.
 
-Không đưa thông tin bí mật hoặc dữ liệu cá nhân nhạy cảm vào URL. Cũng cần giới hạn độ dài query string và số lượng filter.
+Never place secrets or sensitive personal data in URLs. Also bound query string length and filter count.
 
-### 10.1. Giữ filter khi chuyển trang
+### 10.1. Preserving Filters Across Page Changes
 
-Khi người dùng chọn trang tiếp theo, các filter và sort hiện tại cần được giữ lại. Nếu chỉ đổi page mà bỏ category và keyword, danh sách có thể nhảy sang tập dữ liệu khác.
+When a user selects the next page, current filters and sort settings must be preserved. If only page changes while category and keyword are dropped, the list jumps to a different dataset.
 
-Ví dụ với Thymeleaf, các placeholder dưới đây đại diện cho biến template được chuẩn bị từ ViewModel:
+For example, with Thymeleaf, the placeholders below represent template variables prepared from the ViewModel:
 
 ~~~html
-<a th:href="@{/books(page=NEXT_PAGE, size=PAGE_SIZE, keyword=KEYWORD, category=CATEGORY)}">Tiếp theo</a>
+<a th:href="@{/books(page=NEXT_PAGE, size=PAGE_SIZE, keyword=KEYWORD, category=CATEGORY)}">Next</a>
 ~~~
 
-Template thực tế cần xử lý khi hasNext là false, giữ trạng thái filter rỗng hợp lý và tạo liên kết trước/sau phù hợp.
+Production templates must handle hasNext being false, preserve empty filter states cleanly, and generate appropriate previous/next links.
 
-### 10.2. Reset trang khi filter thay đổi
+### 10.2. Resetting the Page When Filters Change
 
-Nếu người dùng đang ở trang 8 rồi thay category, kết quả mới có thể chỉ có 2 trang. Khi filter thay đổi, UI nên đưa page về trang đầu. Nếu không, server có thể trả trang rỗng dù tập kết quả mới có dữ liệu.
+If a user is on page 8 and changes category, the new result set might have only 2 pages. When filters change, the UI should reset page back to the first page. Otherwise, the server may return an empty page even though the new result set has data.
 
-Tương tự, thay đổi sort có thể khiến bản ghi chuyển vị trí. Đặt lại cursor hoặc page khi tiêu chí truy vấn thay đổi.
+Similarly, changing sort order causes records to shift positions. Reset the cursor or page whenever query criteria change.
 
 ### 10.3. Accessibility
 
-- Dùng nav có nhãn, ví dụ “Điều hướng trang kết quả”.
-- Đánh dấu trang hiện tại bằng aria-current="page".
-- Nút trước/sau có tên dễ hiểu và trạng thái disabled khi không dùng được.
-- Hiển thị tổng số hoặc phạm vi kết quả nếu API cung cấp.
-- Không chỉ dùng màu sắc để chỉ trang hiện tại.
-- Sau khi đổi trang bằng client-side navigation, cập nhật tiêu đề hoặc vùng thông báo phù hợp để người dùng trình đọc màn hình biết nội dung đã thay đổi.
+- Use a labeled nav landmark, e.g., "Pagination".
+- Mark the current page with aria-current="page".
+- Give previous/next controls clear accessible names and proper disabled state when unavailable.
+- Display total count or result range if provided by the API.
+- Do not rely solely on color to indicate the current page.
+- After switching pages via client-side navigation, update the heading or announce via a live region so screen reader users know content changed.
 
-## 11. Bảo mật và giới hạn truy vấn
+## 11. Security and Query Limits
 
-Filter và sort cũng là bề mặt bảo mật. Một endpoint danh sách cần áp dụng quyền trước khi trả kết quả.
+Filters and sorting are also a security surface. List endpoints must enforce authorization before returning results.
 
-### 11.1. Tenant và quyền truy cập phải do server quyết định
+### 11.1. Tenant and Access Rights Must Be Server-Determined
 
-Không tin tenantId, ownerId hoặc role do client gửi. Application service lấy phạm vi truy cập từ người dùng đã xác thực và thêm predicate vào truy vấn.
+Never trust tenantId, ownerId, or role sent by the client. The application service obtains access scope from the authenticated user and injects predicates into the query.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT id, title
@@ -742,128 +742,128 @@ ORDER BY title ASC, id ASC
 LIMIT :size OFFSET :offset;
 ~~~
 
-Nếu endpoint hỗ trợ admin xem tenant khác, quyền đó cần được kiểm tra riêng và có audit. Không để filter tenant tùy ý trở thành cơ chế vượt quyền.
+If an endpoint lets admins view another tenant, check that permission explicitly and audit it. Never let an arbitrary tenant filter become an authorization bypass.
 
-### 11.2. Sort và filter cần allowlist
+### 11.2. Sort and Filter Need Allowlists
 
-Chỉ công khai những trường sort và filter mà sản phẩm cho phép. Không cho client truy vấn cột nội bộ, dữ liệu nhạy cảm hoặc quan hệ tốn kém.
+Expose only product-approved sort and filter fields. Never allow clients to query internal columns, sensitive data, or expensive relationships.
 
-Dùng enum/allowlist cho:
+Use enums/allowlists for:
 
-- Tên trường sort.
-- Hướng sort ASC/DESC.
-- Các filter enum.
-- Các toán tử như equals, contains, before, after.
-- Các field có thể tìm kiếm.
+- Sort field names.
+- Sort directions ASC/DESC.
+- Filter enums.
+- Operators such as equals, contains, before, after.
+- Searchable fields.
 
-Giá trị filter dùng query parameter binding; identifier/cột sort được ánh xạ từ danh sách cho phép.
+Filter values use query parameter binding; identifiers/sort columns are mapped from an allowed list.
 
-### 11.3. Giới hạn chi phí request
+### 11.3. Bounding Request Cost
 
-Một endpoint có thể bị lạm dụng bằng cách yêu cầu size quá lớn, keyword cực dài, nhiều filter hoặc sort trên cột không có index. Cần:
+A list endpoint can be abused with oversized page sizes, huge keywords, excessive filters, or sorting on unindexed columns. Enforce:
 
-- Page size tối đa.
-- Giới hạn chiều dài keyword.
-- Giới hạn số giá trị trong filter dạng danh sách.
-- Timeout truy vấn hợp lý.
-- Rate limit theo user/tenant khi cần.
-- Chỉ cho phép sort/filter trên trường đã được đánh giá.
-- Giám sát query chậm và số lượng bản ghi trả về.
+- Maximum page size.
+- Keyword length limits.
+- Maximum number of values in list-based filters.
+- Reasonable query timeouts.
+- Per-user/tenant rate limiting when needed.
+- Sorting/filtering allowed only on evaluated fields.
+- Monitoring for slow queries and returned row counts.
 
-## 12. Cache kết quả danh sách
+## 12. Caching List Results
 
-Danh sách có thể được cache nếu dữ liệu phù hợp và có chiến lược invalidation rõ ràng. Cache key cần bao gồm mọi yếu tố ảnh hưởng đến kết quả:
+List results can be cached if data fits and a clear invalidation strategy exists. Cache keys must include every factor affecting the output:
 
-- Tenant hoặc phạm vi quyền.
-- Keyword và filter.
-- Page/size hoặc cursor.
-- Sort field và direction.
-- Locale nếu nội dung được dịch.
-- Phiên bản dữ liệu hoặc chính sách cache.
+- Tenant or authorization scope.
+- Keywords and filters.
+- Page/size or cursor.
+- Sort field and direction.
+- Locale if content is localized.
+- Data version or cache policy.
 
-Không dùng chung cache key giữa hai tenant nếu kết quả có thể khác nhau theo quyền. Không cache response riêng tư vào public cache. Với dữ liệu thay đổi thường xuyên, TTL ngắn hoặc invalidation theo event có thể phù hợp hơn.
+Never share a cache key across two tenants if results differ by permissions. Never store private responses in a public cache. For frequently changing data, short TTLs or event-driven invalidation may be more appropriate.
 
-Cache không sửa được một truy vấn sai hoặc thiếu index. Trước tiên cần bảo đảm query đúng và đo hiệu năng; sau đó mới cân nhắc cache.
+Caching cannot fix a broken query or missing index. First ensure the query is correct and measure performance; only then consider caching.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Dấu hiệu | Hệ quả | Cách cải thiện |
+| Symptom | Consequence | Improvement |
 |---|---|---|
-| Tải toàn bộ dữ liệu rồi chia trang trong Controller | Tốn bộ nhớ và thời gian | Đưa limit/offset hoặc cursor vào query |
-| Lọc sau khi lấy trang | Thiếu kết quả và sai total count | Áp dụng WHERE trước pagination |
-| Sort trong View sau khi nhận một trang | Chỉ sort đúng phần tử của trang đó | Sắp xếp toàn tập kết quả ở query layer |
-| Dùng sortBy trực tiếp để ghép SQL | Có nguy cơ injection và lộ cột nội bộ | Dùng enum/allowlist |
-| Không có tie-breaker | Thứ tự không ổn định giữa các trang | Thêm khóa duy nhất vào ORDER BY |
-| Page size không giới hạn | Request có thể tạo tải lớn | Đặt default và maximum |
-| Count query luôn chạy dù UI không cần tổng số | Tăng chi phí database | Dùng Slice hoặc cursor khi phù hợp |
-| Offset rất sâu trên bảng lớn | Database phải bỏ qua nhiều dòng | Cân nhắc keyset pagination |
-| Fetch join collection với pagination | Nhân dòng, phân trang sai hoặc tải quá nhiều | Projection, batch hoặc truy vấn hai bước |
-| Không giữ filter trong URL/link | Chuyển trang làm mất tiêu chí | Giữ query string và reset page khi filter đổi |
-| Không lấy tenant từ server context | Có thể lộ dữ liệu tenant khác | Thêm phạm vi quyền ở query service |
-| Tạo index theo cảm tính | Tốn dung lượng và chi phí ghi mà không cải thiện query | Đo bằng execution plan |
-| Cache key bỏ qua filter hoặc tenant | Trả kết quả sai hoặc lộ dữ liệu | Bao gồm mọi yếu tố ảnh hưởng quyền và kết quả |
-| Không kiểm thử dữ liệu thay đổi đồng thời | Lặp hoặc bỏ sót bản ghi | Xác định consistency model và test cursor/offset |
+| Loading all data and slicing pages in the Controller | Wastes memory and time | Move limit/offset or cursor into the query |
+| Filtering after fetching a page | Missing results and wrong total count | Apply WHERE predicates before pagination |
+| Sorting in the View after receiving one page | Only sorts items within that page | Sort the full result set in the query layer |
+| Concatenating sortBy directly into SQL | Injection risk and internal column exposure | Use an enum/allowlist |
+| Missing tie-breaker | Unstable order across pages | Add a unique key to ORDER BY |
+| Unbounded page size | Requests can cause heavy load | Enforce default and maximum |
+| Running count query even when UI does not need totals | Extra database cost | Use Slice or cursor where appropriate |
+| Deep offsets on large tables | Database must skip many rows | Consider keyset pagination |
+| Fetch joining collections with pagination | Row multiplication, wrong paging, or excessive loads | Projections, batching, or two-step queries |
+| Dropping filters from URLs/links | Page navigation loses criteria | Preserve query string and reset page when filters change |
+| Not taking tenant from server context | Risks leaking another tenant's data | Add authorization scope in query service |
+| Creating indexes by guesswork | Wastes storage and write overhead without helping queries | Measure with execution plans |
+| Cache keys omitting filters or tenant | Wrong results or data leaks | Include every factor affecting access and output |
+| Failing to test concurrent data mutations | Duplicate or skipped records | Define consistency model and test cursor/offset |
 
-## 14. Kiểm thử phân trang, lọc và sắp xếp
+## 14. Testing Pagination, Filtering, and Sorting
 
-Kiểm thử không chỉ xác nhận response có 20 phần tử. Cần xác nhận tập dữ liệu, thứ tự, metadata và giới hạn quyền.
+Testing must verify more than "the response has 20 items." Verify dataset accuracy, ordering, metadata, and authorization boundaries.
 
-### 14.1. Kiểm thử phân trang
+### 14.1. Pagination Tests
 
-- Trang đầu có đúng số phần tử tối đa.
-- Trang cuối trả số phần tử còn lại.
-- Page vượt phạm vi trả kết quả rỗng hoặc lỗi theo hợp đồng.
-- Size bằng 0, âm hoặc vượt giới hạn bị xử lý đúng.
-- Page index one-based/zero-based được chuyển đổi nhất quán.
-- Các trang không lặp bản ghi trong dữ liệu tĩnh.
-- Tie-breaker tạo thứ tự ổn định khi nhiều bản ghi cùng sort key.
+- First page contains up to the maximum items.
+- Last page returns the remaining items.
+- Out-of-range page returns empty results or error per contract.
+- Zero, negative, or oversized size values are handled properly.
+- One-based/zero-based page indices translate consistently.
+- Pages do not repeat records on static data.
+- Tie-breakers enforce stable ordering when sort keys tie.
 
-### 14.2. Kiểm thử filter
+### 14.2. Filter Tests
 
-- Mỗi filter đơn lẻ hoạt động đúng.
-- Kết hợp nhiều filter dùng AND/OR theo hợp đồng.
-- Filter rỗng được bỏ qua hoặc xử lý theo chính sách.
-- Khoảng ngày xử lý đúng biên đầu và cuối.
-- Keyword có ký tự %, _, dấu tiếng Việt và ký tự đặc biệt.
-- Filter không hợp lệ trả lỗi rõ ràng.
-- Tenant scope luôn được áp dụng.
+- Each individual filter works accurately.
+- Multiple combined filters apply AND/OR logic per contract.
+- Empty filters are ignored or handled per policy.
+- Date ranges handle start and end boundaries accurately.
+- Keywords containing %, _, diacritics, and special characters work safely.
+- Invalid filters return clear errors.
+- Tenant scope is always enforced.
 
-### 14.3. Kiểm thử sort
+### 14.3. Sort Tests
 
-- Mỗi sort field được allowlist hoạt động đúng.
-- ASC và DESC tạo thứ tự tương ứng.
-- Cùng giá trị sort key vẫn có thứ tự ổn định nhờ tie-breaker.
-- Sort field không hỗ trợ bị từ chối hoặc dùng default theo hợp đồng.
-- Client không thể truy vấn cột nội bộ hoặc đưa biểu thức SQL vào sort.
+- Each allowlisted sort field works properly.
+- ASC and DESC produce corresponding orders.
+- Tied sort keys preserve deterministic order via tie-breaker.
+- Unsupported sort fields are rejected or default per contract.
+- Clients cannot query internal columns or inject SQL expressions via sort.
 
-### 14.4. Kiểm thử hiệu năng và tích hợp
+### 14.4. Performance and Integration Tests
 
-- Kiểm tra số query phát sinh và phát hiện N+1.
-- Kiểm tra execution plan trên dữ liệu đủ lớn.
-- Đo thời gian count query riêng với data query.
-- So sánh offset sâu với keyset nếu đó là use case.
-- Kiểm tra response chỉ chứa projection cần thiết.
-- Kiểm tra cache key không trộn tenant/filter.
-- Kiểm tra hành vi khi dữ liệu được thêm/xóa giữa các lần chuyển trang.
+- Check emitted query count and detect N+1.
+- Inspect execution plans on sufficiently large datasets.
+- Measure count query time separately from data query time.
+- Compare deep offset vs. keyset if applicable to the use case.
+- Verify responses return only needed projections.
+- Verify cache keys never mix tenants/filters.
+- Verify behavior when records are inserted/deleted between page transitions.
 
-Không nên đặt ngưỡng mili giây tùy ý mà không xét môi trường và kích thước dữ liệu. Hãy đo bằng dữ liệu gần thực tế, theo dõi percentile và kiểm tra query plan thay vì chỉ dựa vào một lần chạy trên máy phát triển.
+Do not hardcode arbitrary millisecond thresholds without considering environment and dataset size. Measure with realistic data, track percentiles, and inspect query plans rather than relying on a single run on a dev laptop.
 
-## 15. Checklist đặt phân trang, lọc và sắp xếp đúng lớp
+## 15. Checklist for Placing Pagination, Filtering, and Sorting at the Right Layer
 
-- [ ] View chỉ gửi tiêu chí và hiển thị kết quả.
-- [ ] Controller binding, validation và chuyển đổi HTTP request.
-- [ ] Application service áp dụng default, maximum, tenant và authorization.
-- [ ] Query repository thực hiện filter, sort và pagination trong database.
-- [ ] Filter được áp dụng trước khi giới hạn trang.
-- [ ] Sort field và direction được allowlist.
-- [ ] Thứ tự có tie-breaker duy nhất.
-- [ ] Chọn offset hay keyset theo cách người dùng điều hướng và quy mô dữ liệu.
-- [ ] Chỉ tính total count khi giao diện thực sự cần.
-- [ ] Dùng projection để tránh tải entity/quan hệ không cần thiết.
-- [ ] Kiểm tra index và execution plan theo query pattern thực tế.
-- [ ] URL giữ filter/sort/page nếu cần bookmark và Back/Forward.
-- [ ] Đổi filter hoặc sort thì reset page/cursor phù hợp.
-- [ ] Cache key bao gồm phạm vi quyền và mọi tiêu chí ảnh hưởng kết quả.
-- [ ] Có kiểm thử cho dữ liệu biên, quyền truy cập, sort, cursor và dữ liệu thay đổi đồng thời.
+- [ ] View only submits criteria and renders results.
+- [ ] Controller handles binding, validation, and HTTP request conversion.
+- [ ] Application service enforces defaults, maximums, tenant scope, and authorization.
+- [ ] Query repository executes filtering, sorting, and pagination in the database.
+- [ ] Filters are applied before page limiting.
+- [ ] Sort fields and directions are allowlisted.
+- [ ] Ordering includes a unique tie-breaker.
+- [ ] Offset vs. keyset is chosen based on user navigation and data scale.
+- [ ] Total count is computed only when the UI genuinely requires it.
+- [ ] Projections are used to avoid loading unnecessary entities/relationships.
+- [ ] Indexes and execution plans are checked against real query patterns.
+- [ ] URLs preserve filter/sort/page when bookmarking and Back/Forward are needed.
+- [ ] Changing filters or sort resets page/cursor appropriately.
+- [ ] Cache keys include authorization scope and all criteria affecting output.
+- [ ] Tests cover boundary cases, access control, sorting, cursors, and concurrent mutations.
 
-Phân trang, lọc và sắp xếp là một phần của hợp đồng truy vấn xuyên suốt MVC. View diễn đạt điều người dùng muốn xem; Controller chuyển request thành dữ liệu có cấu trúc; application service kiểm soát phạm vi và giới hạn; repository tạo truy vấn an toàn; database thực hiện công việc trên tập dữ liệu đầy đủ. Khi đặt đúng trách nhiệm, ứng dụng tránh tải dữ liệu thừa, giữ kết quả nhất quán và mở rộng tốt hơn khi danh sách tăng lên.
+Pagination, filtering, and sorting are part of an end-to-end query contract across MVC. The View expresses what the user wants to see; the Controller turns the request into structured data; the application service enforces scope and limits; the repository builds safe queries; and the database performs the work over the full dataset. When responsibilities sit at the right layer, the application avoids unnecessary data loading, keeps results consistent, and scales cleanly as lists grow.

@@ -1,31 +1,31 @@
-# Quyền sở hữu giao dịch và giới hạn trách nhiệm của repository
+# Transaction Ownership and the Limits of Repository Responsibility
 
-Trong một use case chuyển tiền, ứng dụng cần tải tài khoản nguồn và tài khoản đích, kiểm tra quy tắc chuyển tiền, ghi nợ một tài khoản và ghi có tài khoản còn lại. Nếu việc ghi nợ thành công nhưng ghi có thất bại, hệ thống không được để một nửa giao dịch được lưu. Hai thay đổi phải cùng commit hoặc cùng rollback theo yêu cầu nghiệp vụ.
+In a funds transfer use case, the application must load the source and destination accounts, validate transfer rules, debit one account, and credit the other. If debiting succeeds while crediting fails, the system must not leave half of the transaction saved. Both changes must commit together or roll back together according to business requirements.
 
-Repository giúp domain model truy xuất và lưu Aggregate thông qua một abstraction có ngôn ngữ gần với domain. Nhưng repository không tự quyết định toàn bộ ranh giới của một use case. Một repository thường tập trung vào việc tải và lưu một loại Aggregate Root; transaction có thể bao trùm nhiều repository và nhiều thao tác domain. Vì vậy, cần phân biệt rõ **trách nhiệm truy xuất dữ liệu của repository** với **trách nhiệm điều phối transaction của application layer**.
+A Repository enables the domain model to retrieve and save Aggregates through an abstraction expressed in language close to the domain. Yet a repository does not determine the entire boundary of a use case on its own. One repository typically focuses on loading and saving one kind of Aggregate Root; a transaction may span multiple repositories and multiple domain operations. Therefore, we must clearly distinguish **the data retrieval responsibility of a repository** from **the transaction orchestration responsibility of the application layer**.
 
-Trong Domain-Driven Design (DDD), repository thường được mô tả như một tập hợp đối tượng domain có thể được truy xuất theo cách gần giống collection. Application Service điều phối use case, gọi các repository cần thiết và xác định transaction boundary. Unit of Work hoặc transaction manager phối hợp việc commit/rollback ở tầng persistence. Các repository tham gia vào cùng Unit of Work thay vì tự ý commit độc lập sau mỗi lần lưu.
+In Domain-Driven Design (DDD), a repository is often described as a collection of domain objects accessible in a collection-like manner. The Application Service orchestrates the use case, invokes the needed repositories, and defines the transaction boundary. A Unit of Work or transaction manager coordinates commit/rollback at the persistence layer. Repositories participate in the same Unit of Work rather than independently committing after every save.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích repository sở hữu trách nhiệm nào và giới hạn ở đâu.
-- Phân biệt Repository, DAO, Unit of Work và Transaction Manager.
-- Xác định transaction boundary theo use case và consistency requirement.
-- Dùng nhiều repository trong một transaction khi nghiệp vụ cần atomicity.
-- Nhận diện các thao tác có thể phá vỡ Aggregate invariant hoặc transaction.
-- Thiết kế repository cho Aggregate Root, query model và tích hợp giữa Bounded Context.
+- Explain which responsibilities a repository owns and where its limits lie.
+- Distinguish Repository, DAO, Unit of Work, and Transaction Manager.
+- Determine transaction boundaries by use case and consistency requirements.
+- Use multiple repositories within one transaction when business rules require atomicity.
+- Recognize operations that can break Aggregate invariants or transactions.
+- Design repositories for Aggregate Roots, query models, and integration across Bounded Contexts.
 
-## 1. Repository có trách nhiệm gì?
+## 1. What Is a Repository Responsible For?
 
-Repository cung cấp cách truy xuất Aggregate theo ngôn ngữ domain mà không buộc phần còn lại của mô hình phải biết chi tiết lưu trữ. Một repository thường có các trách nhiệm:
+A Repository provides a way to access Aggregates in domain language without forcing the rest of the model to know storage details. A repository typically has the following responsibilities:
 
-- Tìm và nạp Aggregate Root theo định danh hoặc tiêu chí domain cần thiết.
-- Khôi phục Aggregate cùng các thành phần thuộc ranh giới của nó theo mapping đã chọn.
-- Đưa Aggregate mới hoặc Aggregate đã thay đổi vào cơ chế persistence.
-- Che giấu chi tiết database, ORM, SQL, mapping và cách truy vấn.
-- Thể hiện các thao tác truy xuất có ý nghĩa đối với use case/domain.
+- Finding and loading Aggregate Roots by identifier or necessary domain criteria.
+- Reconstituting the Aggregate together with members within its boundary according to the chosen mapping.
+- Putting new or modified Aggregates into the persistence mechanism.
+- Hiding database, ORM, SQL, mapping, and query details.
+- Expressing retrieval operations meaningful to the use case/domain.
 
-Ví dụ:
+For example:
 
 ```java
 public interface AccountRepository {
@@ -35,31 +35,31 @@ public interface AccountRepository {
 }
 ```
 
-Interface này cho biết ứng dụng có thể tìm, thêm và lưu `Account`. Nó không cho biết dữ liệu nằm trong PostgreSQL, document store hay một cơ chế persistence khác.
+This interface states that the application can find, add, and save `Account`. It does not reveal whether data lives in PostgreSQL, a document store, or another persistence mechanism.
 
-Repository thường được định nghĩa cho Aggregate Root. Nếu `OrderLine` chỉ được truy cập và thay đổi thông qua `Order`, thông thường ta dùng `OrderRepository`, không tạo `OrderLineRepository` để code bên ngoài sửa dòng hàng độc lập. Quy tắc này giúp giữ Aggregate Root là cổng vào của thay đổi và bảo vệ invariant.
+A Repository is usually defined per Aggregate Root. If `OrderLine` is accessed and modified only through `Order`, we typically use `OrderRepository` and do not create `OrderLineRepository` for external code to edit lines independently. This rule keeps the Aggregate Root as the entry point for changes and protects invariants.
 
-### Repository không phải bản sao của mọi bảng
+### A Repository Is Not a Mirror of Every Table
 
-Một database có thể có các bảng `orders`, `order_lines`, `order_addresses`, `order_events`. Không cần tạo một repository cho mỗi bảng. Repository tập trung vào Aggregate mà domain cần làm việc như một đơn vị.
+A database might contain tables `orders`, `order_lines`, `order_addresses`, and `order_events`. There is no need to create one repository per table. Repositories focus on Aggregates that the domain needs to work with as a unit.
 
-Một lần gọi `orderRepository.findById(orderId)` có thể đọc nhiều bảng để tái dựng một `Order` Aggregate. Chi tiết đó thuộc persistence adapter. Domain caller chỉ làm việc với Order và hành vi của nó.
+A single call to `orderRepository.findById(orderId)` can read multiple tables to reconstitute one `Order` Aggregate. That detail belongs to the persistence adapter. Domain callers work only with `Order` and its behaviors.
 
-## 2. Repository không đồng nghĩa với DAO
+## 2. Repository Is Not Synonymous with DAO
 
-Repository và DAO (*Data Access Object*) đều giúp tách phần truy cập dữ liệu, nhưng thường có trọng tâm khác nhau.
+Repository and DAO (*Data Access Object*) both help separate data access, yet usually have different focuses.
 
-| Tiêu chí | Repository trong DDD | DAO |
+| Criterion | Repository in DDD | DAO |
 |---|---|---|
-| Ngôn ngữ | Domain và Aggregate | Cấu trúc lưu trữ hoặc thao tác dữ liệu |
-| Đơn vị chính | Thường là Aggregate Root | Có thể là bảng, view hoặc truy vấn |
-| Mục tiêu | Cung cấp cách lấy/lưu đối tượng domain | Đóng gói thao tác persistence |
+| Language | Domain and Aggregate | Storage structure or data operations |
+| Primary unit | Usually Aggregate Root | Can be table, view, or query |
+| Goal | Provide access/persistence for domain objects | Encapsulate persistence operations |
 | API | `findById(OrderId)`, `save(Order)` | `selectOrderRow`, `updateOrderStatus` |
-| Người sử dụng | Application/domain layer | Thường là persistence adapter hoặc application layer |
+| Consumer | Application/domain layer | Usually persistence adapter or application layer |
 
-DAO vẫn hữu ích bên trong infrastructure. Một repository adapter có thể dùng một hoặc nhiều DAO để đọc và ghi dữ liệu. Điều quan trọng là không để domain model phụ thuộc vào DAO mang cấu trúc bảng hoặc SQL.
+DAOs remain useful inside infrastructure. A repository adapter can use one or more DAOs to read and write data. What matters is keeping the domain model from depending on DAOs shaped around table structures or SQL.
 
-Ví dụ:
+For example:
 
 ```text
 Application Service
@@ -78,29 +78,29 @@ JpaOrderRepository (adapter)
 Database
 ```
 
-Sơ đồ minh họa cách tổ chức có thể dùng. Một dự án nhỏ có thể triển khai repository bằng một class JPA trực tiếp mà không cần nhiều DAO riêng. Không nên tạo thêm lớp nếu chúng không giúp tách trách nhiệm hoặc làm rõ cách truy cập.
+The diagram illustrates a possible organization. A small project can implement a repository with a single JPA class directly without multiple separate DAOs. Do not create extra classes unless they help separate responsibilities or clarify access.
 
-## 3. Repository không sở hữu transaction của toàn use case
+## 3. A Repository Does Not Own the Transaction of the Entire Use Case
 
-Một repository thường không nên tự mở transaction, commit hoặc rollback sau mỗi phương thức `save()`. Nếu mỗi repository tự commit, một use case dùng hai repository có thể bị lưu một phần.
+A repository generally should not open, commit, or roll back its own transaction after every `save()` method. If each repository commits independently, a use case involving two repositories could end up partially saved.
 
-Ví dụ không an toàn:
+Unsafe example:
 
-Giả sử mỗi lần `save()` bên dưới tự mở và commit một transaction riêng:
+Suppose each `save()` below opens and commits a separate transaction:
 
 ```java
 public void transfer(Account source, Account destination, Money amount) {
     source.debit(amount);
-    accountRepository.save(source);       // Tự commit
+    accountRepository.save(source);       // Commits on its own
 
     destination.credit(amount);
-    accountRepository.save(destination);  // Tự commit riêng
+    accountRepository.save(destination);  // Commits separately
 }
 ```
 
-Nếu lần lưu thứ hai thất bại, tài khoản nguồn đã bị ghi nợ nhưng tài khoản đích chưa được ghi có. Đây là trạng thái không phù hợp với yêu cầu chuyển tiền nguyên tử.
+If the second save fails, the source account has been debited while the destination account has not been credited. That state violates atomic funds transfer requirements.
 
-Một cách tổ chức phù hợp hơn là để Application Service xác định transaction cho use case:
+A better organization lets the Application Service define the transaction for the use case:
 
 ```java
 import org.springframework.transaction.annotation.Transactional;
@@ -119,26 +119,26 @@ public void transfer(TransferMoneyCommand command) {
 }
 ```
 
-Trong ví dụ này, hai lần `save()` tham gia cùng transaction. Nếu một thao tác persistence thất bại và transaction bị rollback, cả hai thay đổi được rollback. `@Transactional` là ví dụ theo Spring; framework khác có thể dùng Unit of Work hoặc transaction boundary riêng.
+In this example, both `save()` calls participate in the same transaction. If one persistence operation fails and the transaction rolls back, both changes are rolled back. `@Transactional` is an example in Spring; other frameworks may use a Unit of Work or dedicated transaction boundary.
 
-### Ai thực sự commit?
+### Who Actually Commits?
 
-Application Service quyết định *ranh giới use case* và khai báo nơi transaction bắt đầu/kết thúc. Transaction manager hoặc Unit of Work của infrastructure thực hiện commit/rollback với database. Repository tham gia vào Unit of Work đó để nạp và lưu Aggregate.
+The Application Service decides the *use case boundary* and declares where the transaction begins/ends. The infrastructure transaction manager or Unit of Work executes the commit/rollback against the database. Repositories participate in that Unit of Work to load and save Aggregates.
 
-Vì vậy, nói “Application Service sở hữu transaction” là nói về trách nhiệm điều phối và xác định boundary. Nó không có nghĩa Application Service tự triển khai giao thức commit của database.
+Thus, saying "the Application Service owns the transaction" refers to orchestration and boundary definition. It does not mean the Application Service implements the database commit protocol itself.
 
-## 4. Unit of Work phối hợp nhiều repository
+## 4. Unit of Work Coordinates Multiple Repositories
 
-Unit of Work là cơ chế theo dõi những thay đổi cần được ghi trong một đơn vị công việc và phối hợp commit/rollback chúng trong cùng transaction.
+A Unit of Work is a mechanism that tracks changes to be written within a unit of work and coordinates their commit/rollback within the same transaction.
 
-Trong một ORM như Hibernate, persistence context có thể hoạt động như một Unit of Work:
+In an ORM such as Hibernate, the persistence context can act as a Unit of Work:
 
-- Entity được nạp vào persistence context.
-- ORM theo dõi các thay đổi (dirty checking).
-- Khi flush, ORM phát các câu lệnh insert/update/delete cần thiết.
-- Transaction manager commit hoặc rollback tất cả thay đổi thuộc transaction.
+- Entities are loaded into the persistence context.
+- The ORM tracks changes (dirty checking).
+- Upon flush, the ORM issues the required insert/update/delete statements.
+- The transaction manager commits or rolls back all changes belonging to the transaction.
 
-Ví dụ, một use case có thể cập nhật Order và tạo một Invoice trong cùng database transaction. `OrderRepository` và `InvoiceRepository` vẫn có trách nhiệm riêng, nhưng các thao tác được phối hợp bởi một Unit of Work.
+For example, a use case might update `Order` and create an `Invoice` within the same database transaction. `OrderRepository` and `InvoiceRepository` retain separate responsibilities, yet their operations are coordinated by one Unit of Work.
 
 ```java
 import org.springframework.transaction.annotation.Transactional;
@@ -157,35 +157,35 @@ public void issueInvoice(OrderId orderId) {
 }
 ```
 
-Nếu yêu cầu nghiệp vụ là Order được đánh dấu đã xuất hóa đơn khi và chỉ khi Invoice được tạo thành công, một transaction chung có thể phù hợp khi cả hai Aggregate được lưu trong cùng transactional resource. Nếu hai phần thuộc hai database hoặc hai service, transaction cục bộ không đủ; cần quy trình phối hợp khác.
+If the business requirement is that `Order` is marked invoiced if and only if `Invoice` is created successfully, a shared transaction can fit when both Aggregates are stored in the same transactional resource. If the two parts belong to two databases or two services, a local transaction is insufficient; another coordination workflow is required.
 
-### Repository có thể gọi `flush()` không?
+### Can a Repository Call `flush()`?
 
-Persistence adapter có thể cần flush trong một số tình huống kỹ thuật, nhưng flush không đồng nghĩa commit. Flush gửi các thay đổi đang chờ xuống database trong transaction hiện tại; transaction vẫn có thể rollback sau đó.
+A persistence adapter may need to flush in certain technical scenarios, but flushing does not mean committing. Flushing pushes pending changes to the database within the current transaction; the transaction can still roll back afterward.
 
-Không nên nhầm:
+Do not confuse:
 
-- `save()`: đưa thay đổi vào cơ chế persistence theo contract của adapter.
-- `flush()`: đẩy thay đổi đang chờ xuống database trong transaction hiện tại.
-- `commit()`: xác nhận transaction hoàn tất.
+- `save()`: submits changes to the persistence mechanism per the adapter's contract.
+- `flush()`: pushes pending changes down to the database within the current transaction.
+- `commit()`: finalizes the transaction.
 
-Một repository có thể cung cấp phương thức flush nếu application layer thật sự cần điều khiển thời điểm đồng bộ, nhưng API domain không nên biến flush thành thao tác nghiệp vụ. Phần lớn use case có thể để Unit of Work/transaction manager flush theo cơ chế mặc định.
+A repository may provide a flush method if the application layer genuinely needs to control synchronization timing, but the domain API should not turn flush into a business operation. Most use cases can let the Unit of Work/transaction manager flush automatically.
 
-## 5. Một transaction có thể dùng nhiều repository
+## 5. One Transaction Can Use Multiple Repositories
 
-Transaction boundary nên được xác định theo use case và consistency requirement, không theo số lượng repository.
+Transaction boundaries should be determined by use cases and consistency requirements, not by the number of repositories.
 
-Ví dụ một use case “xác nhận đơn và tạo hóa đơn” có thể cần:
+For example, a "confirm order and issue invoice" use case may need to:
 
-1. Nạp Order qua `OrderRepository`.
-2. Nạp chính sách thuế hoặc thông tin cần thiết.
-3. Gọi hành vi domain để xác nhận Order.
-4. Tạo Invoice Aggregate.
-5. Lưu Order và Invoice trong cùng transaction nếu chúng cùng transactional resource và cần atomicity.
+1. Load `Order` via `OrderRepository`.
+2. Load tax policies or required information.
+3. Invoke domain behavior to confirm `Order`.
+4. Create the `Invoice` Aggregate.
+5. Save `Order` and `Invoice` in the same transaction if they share a transactional resource and require atomicity.
 
-Việc dùng hai repository không có nghĩa phải có hai transaction. Ngược lại, dùng một repository cũng không có nghĩa mọi phương thức của nó phải nằm trong một transaction riêng.
+Using two repositories does not imply two transactions. Conversely, using one repository does not mean every method on it must run in a separate transaction.
 
-### Ví dụ ranh giới use case
+### Use Case Boundary Example
 
 ```text
 Use case: ConfirmOrderAndIssueInvoice
@@ -199,41 +199,41 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Nếu bất kỳ thao tác persistence nào thất bại trước commit, transaction rollback. Nếu event cần công bố sau commit, hãy ghi outbox record trong cùng transaction và để publisher gửi sau đó.
+If any persistence operation fails before commit, the transaction rolls back. If an event needs to be published after commit, write an outbox record within the same transaction and let a publisher dispatch it afterward.
 
-## 6. Transaction boundary không nên kéo dài theo thời gian người dùng
+## 6. Transaction Boundaries Should Not Span User Interaction Time
 
-Một lỗi thiết kế thường gặp là mở transaction khi người dùng bắt đầu chỉnh sửa form và giữ nó mở cho đến khi họ nhấn Save vài phút sau. Điều này giữ connection và có thể giữ lock lâu, làm tăng contention và deadlock.
+A common design mistake is opening a transaction when a user starts editing a form and holding it open until they click Save several minutes later. This holds connections and potentially locks for a long time, increasing contention and deadlocks.
 
-Thông thường, transaction chỉ nên bao quanh phần xử lý use case trên server:
+Typically, a transaction should wrap only server-side use case processing:
 
 ```text
-Client đọc dữ liệu
+Client reads data
     |
-    | người dùng chỉnh sửa ngoài transaction
+    | user edits outside transaction
     v
-Client gửi command/update với version đã đọc
+Client sends command/update with read version
     |
     v
-Application Service mở transaction
+Application Service opens transaction
     |
-    +--> Repository load Aggregate
+    +--> Repository loads Aggregate
     +--> Domain behavior
-    +--> Repository save
+    +--> Repository saves
     |
     v
 Commit / Rollback
 ```
 
-Nếu Aggregate đã thay đổi trong lúc người dùng chỉnh sửa, optimistic locking hoặc ETag có thể phát hiện stale state. Ứng dụng tải lại và yêu cầu người dùng xác nhận hoặc áp dụng lại thay đổi theo policy.
+If the Aggregate changed while the user was editing, optimistic locking or an ETag can detect stale state. The application reloads and asks the user to confirm or reapply changes per policy.
 
-Repository không nên giữ connection hoặc transaction sống trong suốt thời gian người dùng tương tác.
+Repositories should not hold connections or transactions open throughout user interaction time.
 
-## 7. Repository và Aggregate Root
+## 7. Repositories and Aggregate Roots
 
-Một repository thường được định nghĩa cho mỗi Aggregate Root cần được nạp/lưu độc lập. Nó không nên cho phép caller sửa các thành phần bên trong Aggregate theo cách bỏ qua Root.
+One repository is typically defined per Aggregate Root that needs to be loaded/saved independently. It should not allow callers to modify internal members of an Aggregate in a way that bypasses the Root.
 
-Ví dụ:
+For example:
 
 ```java
 public interface OrderRepository {
@@ -243,7 +243,7 @@ public interface OrderRepository {
 }
 ```
 
-Nếu `OrderLine` thuộc Order Aggregate, API như sau thường đáng nghi:
+If `OrderLine` belongs to the `Order` Aggregate, an API like this is questionable:
 
 ```java
 public interface OrderLineRepository {
@@ -251,7 +251,7 @@ public interface OrderLineRepository {
 }
 ```
 
-Caller có thể cập nhật quantity mà không kiểm tra invariant của Order, ví dụ giới hạn số lượng, giá đã chốt hoặc trạng thái cho phép chỉnh sửa. Thay vào đó, hãy nạp Order rồi gọi hành vi:
+Callers could update quantity without checking `Order` invariants, such as quantity limits, locked prices, or editable status. Instead, load `Order` and invoke behavior:
 
 ```java
 Order order = orders.findById(orderId).orElseThrow();
@@ -259,33 +259,33 @@ order.changeLineQuantity(lineId, quantity);
 orders.save(order);
 ```
 
-Không phải mọi bảng con đều bắt buộc phải được nạp toàn bộ trong một lần. Persistence adapter có thể dùng lazy loading, batch query hoặc các kỹ thuật tối ưu khác. Điều cần giữ là các thay đổi domain vẫn đi qua Aggregate Root và invariant được bảo vệ.
+Not every child table must be loaded all at once. The persistence adapter can use lazy loading, batch queries, or other optimization techniques. What must be preserved is that domain mutations still go through the Aggregate Root and invariants remain protected.
 
-## 8. Repository không nên trở thành nơi chứa business rule
+## 8. Repositories Should Not Become Places for Business Rules
 
-Repository có thể thực hiện truy vấn và persistence mapping, nhưng không nên sở hữu quy tắc như:
+A Repository can execute queries and persistence mapping, but should not own rules such as:
 
-- Order có được phép hủy hay không.
-- Customer có đủ điều kiện mua chịu hay không.
-- Số lượng hàng nào được phép reserve.
-- Khoản thanh toán có thể hoàn tiền hay không.
+- Whether an `Order` is allowed to be canceled.
+- Whether a `Customer` qualifies for credit purchases.
+- How much inventory is allowed to be reserved.
+- Whether a payment can be refunded.
 
-Các quyết định đó thuộc domain model hoặc Domain Service phù hợp. Repository chỉ cung cấp dữ liệu cần thiết và lưu thay đổi.
+Those decisions belong to the domain model or an appropriate Domain Service. The Repository only provides required data and persists changes.
 
-Ví dụ, phương thức `findEligibleOrdersForCancellation()` có thể được hiểu theo domain nếu nó chỉ truy xuất những Order thỏa tiêu chí đã xác định. Nhưng nếu repository tự quyết định và thực hiện hủy, phát event, hoàn tiền và gửi email, nó đã vượt quá trách nhiệm truy xuất dữ liệu.
+For example, `findEligibleOrdersForCancellation()` can make sense in the domain if it solely retrieves Orders matching defined criteria. However, if the repository itself decides and performs cancellation, emits events, issues refunds, and sends emails, it has exceeded data access responsibility.
 
-Hãy phân biệt truy vấn với quyết định:
+Distinguish querying from deciding:
 
-- Repository có thể tìm các Order đang chờ xử lý.
-- Aggregate quyết định Order có thể bị hủy hay không.
-- Application Service điều phối use case hủy.
-- Payment Context xử lý refund nếu policy yêu cầu.
+- Repository can find pending Orders.
+- Aggregate decides whether an Order can be canceled.
+- Application Service orchestrates the cancellation use case.
+- Payment Context handles refunds if policy requires it.
 
-## 9. Phân biệt command-side repository và read-side query
+## 9. Distinguishing Command-Side Repositories from Read-Side Queries
 
-Repository trong DDD chủ yếu phục vụ việc lấy và lưu Aggregate cho hành vi ghi. Một màn hình báo cáo hoặc tìm kiếm có thể cần dữ liệu tổng hợp từ nhiều Aggregate và context. Không nhất thiết phải tải các Aggregate đầy đủ chỉ để hiển thị.
+Repositories in DDD primarily serve loading and saving Aggregates for write behaviors. A reporting or search screen may need aggregated data from multiple Aggregates and contexts. Loading full Aggregates just to display them is not necessary.
 
-Có thể dùng query service hoặc read model riêng:
+A dedicated query service or read model can be used:
 
 ```java
 public interface OrderSummaryQueries {
@@ -294,39 +294,39 @@ public interface OrderSummaryQueries {
 }
 ```
 
-`OrderSummaryView` có thể chứa tên khách hàng, tổng tiền, trạng thái thanh toán và trạng thái giao hàng. Nó là mô hình đọc, không phải Aggregate để sửa.
+`OrderSummaryView` may contain customer name, total amount, payment status, and shipping status. It is a read model, not an Aggregate to mutate.
 
-Trong CQRS, write model và read model có thể tách biệt. Tuy nhiên, không cần áp dụng CQRS chỉ vì có một query phức tạp. Hãy chọn cách đọc đơn giản phù hợp với nhu cầu và giữ ranh giới giữa query data và domain behavior rõ ràng.
+In CQRS, write models and read models can be separated. However, you do not need full CQRS just because you have a complex query. Choose a simple read approach matching needs and keep the boundary between query data and domain behavior clear.
 
-### Tránh dùng repository để tải cả thế giới
+### Avoid Using a Repository to Load the World
 
-Một phương thức như `findEverythingForDashboard()` trả về object graph lớn có thể làm tăng tải database và coupling. Màn hình dashboard thường phù hợp với projection/query tối ưu cho nhu cầu đọc, có phân trang và dữ liệu tổng hợp.
+A method like `findEverythingForDashboard()` returning a massive object graph can increase database load and coupling. Dashboard screens usually fit projections/queries optimized for read needs with pagination and aggregated data.
 
-## 10. Repository và transaction qua nhiều Bounded Context
+## 10. Repositories and Transactions Across Multiple Bounded Contexts
 
-Repository thường thuộc một Bounded Context và truy cập dữ liệu do context đó sở hữu. Không nên dùng repository của Sales để đọc hoặc sửa trực tiếp bảng Payment hay Inventory chỉ vì chúng nằm trong cùng database.
+A Repository usually belongs to one Bounded Context and accesses data owned by that context. Do not use a Sales repository to directly read or modify Payment or Inventory tables just because they share the same database.
 
-Mỗi context có mô hình và quyền sở hữu dữ liệu riêng. Khi một use case cần phối hợp:
+Each context has its own model and data ownership. When a use case needs coordination:
 
-- Application Service trong context sở hữu use case điều phối phần công việc của mình.
-- Context khác nhận command hoặc contract tích hợp theo cơ chế đã thống nhất.
-- Mỗi context dùng repository riêng để tải/lưu Aggregate của mình.
-- Kết quả được trao đổi qua event, API hoặc message contract.
-- Process Manager/Saga theo dõi tiến trình nếu cần nhiều bước và compensation.
+- The Application Service in the context owning the use case orchestrates its part of the work.
+- Other contexts receive commands or integration contracts via an agreed mechanism.
+- Each context uses its own repository to load/save its Aggregates.
+- Outcomes are exchanged via events, APIs, or message contracts.
+- A Process Manager/Saga tracks progress if multiple steps and compensation are needed.
 
-Một transaction ACID cục bộ không thể tự commit nguyên tử hai database độc lập hoặc hai service có vòng đời deploy riêng. Nếu cần một quy trình xuyên context, hãy mô hình hóa trạng thái trung gian và eventual consistency thay vì giả định repository có thể mở transaction toàn cục.
+A local ACID transaction cannot atomically commit two independent databases or two services with separate deployment lifecycles. If a workflow spans contexts, model intermediate states and eventual consistency rather than assuming repositories can open global transactions.
 
-## 11. Outbox và công bố event sau commit
+## 11. Outbox and Publishing Events After Commit
 
-Một use case có thể cần lưu Aggregate và công bố event để context khác phản ứng. Nếu ứng dụng commit database trước rồi publish message, có thể xảy ra:
+A use case may need to save an Aggregate and publish an event so other contexts react. If the application commits the database first and then publishes a message, the following can happen:
 
-1. Database commit thành công.
-2. Ứng dụng gặp sự cố trước khi publish.
-3. Context khác không nhận được event dù domain state đã thay đổi.
+1. Database commit succeeds.
+2. Application crashes before publishing.
+3. Other contexts never receive the event even though domain state changed.
 
-Nếu publish trước commit, message có thể được gửi ra ngoài trong khi transaction database rollback. Khi đó consumer phản ứng với một sự kiện chưa thực sự được ghi nhận.
+If publishing occurs before commit, a message might be sent outward while the database transaction rolls back. Consumers then react to an event that was never truly recorded.
 
-Transactional Outbox giải quyết vấn đề phối hợp này bằng cách ghi trạng thái domain và một bản ghi outbox trong cùng transaction:
+Transactional Outbox solves this coordination problem by writing domain state and an outbox record in the same transaction:
 
 ```text
 BEGIN TRANSACTION
@@ -335,20 +335,20 @@ BEGIN TRANSACTION
 COMMIT
 
 Outbox Publisher
-  -> đọc message chưa gửi
-  -> publish lên broker
-  -> đánh dấu đã gửi (hoặc lưu checkpoint)
+  -> read unsent messages
+  -> publish to broker
+  -> mark as sent (or save checkpoint)
 ```
 
-Outbox record có thể được lưu bởi một repository/adapter hạ tầng riêng, nhưng việc tạo record cần tham gia cùng transaction với thay đổi domain. Publisher gửi message sau commit và cần xử lý retry, duplicate cùng idempotency ở consumer.
+The outbox record can be saved by a separate infrastructure repository/adapter, yet creating the record must participate in the same transaction as the domain change. The publisher dispatches messages after commit and must handle retries, duplicates, and idempotency at the consumer.
 
-Outbox không làm message được gửi đúng một lần tuyệt đối trong mọi tình huống. Một publisher có thể gửi thành công nhưng chưa kịp đánh dấu đã gửi trước khi process dừng, dẫn đến gửi lại. Consumer cần xử lý idempotent hoặc deduplicate theo event ID.
+Outbox does not guarantee exact-once delivery in every circumstance. A publisher might send successfully but stop before marking it sent, causing redelivery. Consumers must process idempotently or deduplicate by event ID.
 
-## 12. Repository và optimistic locking
+## 12. Repositories and Optimistic Locking
 
-Repository adapter cần phối hợp với cơ chế concurrency của persistence layer. Nếu Aggregate có version, thao tác save phải bảo đảm cập nhật chỉ thành công khi version vẫn là version đã đọc.
+Repository adapters must cooperate with persistence concurrency mechanisms. If an Aggregate has a version, the save operation must ensure updates succeed only when the version still matches what was read.
 
-Với JPA:
+With JPA:
 
 ```java
 @Entity
@@ -359,52 +359,52 @@ class OrderRecord {
     @Version
     private long version;
 
-    // Các trường persistence khác
+    // Other persistence fields
 }
 ```
 
-Khi hai transaction cùng tải một Order, transaction commit trước sẽ tăng version. Transaction còn lại khi flush/commit sẽ gặp optimistic locking conflict. Repository không nên bắt exception rồi tự commit dữ liệu cũ; application layer cần rollback transaction và quyết định có tải lại, thử lại hay trả conflict.
+When two transactions load the same `Order`, the one committing first increments the version. The other encounters an optimistic locking conflict on flush/commit. The Repository should not swallow the exception and force-commit stale data; the application layer must roll back the transaction and decide whether to reload, retry, or return a conflict.
 
-Nếu adapter sử dụng bulk update hoặc SQL tùy chỉnh, cần tự đưa expected version vào điều kiện `WHERE`, tăng version và kiểm tra số hàng bị cập nhật. Không được để một đường ghi bỏ qua version protocol.
+If the adapter uses bulk updates or custom SQL, it must explicitly include the expected version in the `WHERE` clause, increment the version, and check affected row counts. Never let a write path bypass the versioning protocol.
 
-### `save()` có nghĩa là commit không?
+### Does `save()` Mean Commit?
 
-Không nhất thiết. Trong nhiều ORM, `save()` chỉ đưa entity vào persistence context hoặc đánh dấu cần persist. SQL có thể được gửi khi flush; commit xảy ra ở cuối transaction. Hãy đọc contract của framework đang dùng và không suy diễn rằng một lời gọi `save()` đồng nghĩa dữ liệu đã bền vững.
+Not necessarily. In many ORMs, `save()` only registers an entity in the persistence context or marks it for persistence. SQL may be emitted at flush time; commit happens at the end of the transaction. Read the contract of the framework in use and do not assume a `save()` call equals durable persistence.
 
-## 13. Xử lý nhiều repository khi có lỗi
+## 13. Handling Multiple Repositories When Errors Occur
 
-Khi một use case dùng nhiều repository, cần xác định lỗi ở từng bước và cách transaction phản ứng.
+When a use case uses multiple repositories, define failures at each step and how transactions react.
 
-| Tình huống | Nếu cùng transaction cục bộ | Nếu qua nhiều context/service |
+| Scenario | Within Same Local Transaction | Across Multiple Contexts/Services |
 |---|---|---|
-| Repository thứ nhất lưu thành công, repository thứ hai lỗi | Rollback toàn transaction | Có thể phải compensation hoặc tiếp tục tiến trình phục hồi |
-| Version conflict ở Aggregate thứ hai | Rollback cả transaction, tải lại và đánh giá lại | Xử lý trong context sở hữu Aggregate đó và cập nhật process state |
-| Publish event thất bại sau commit | Dùng outbox để retry | Message contract, retry và deduplication |
-| Context đích tạm thời không khả dụng | Không áp dụng nếu cùng DB transaction | Giữ trạng thái chờ, retry có giới hạn và quan sát được |
-| Kết quả bên ngoài không xác định | Đối soát trước khi lặp side effect | Process Manager/Saga và reconciliation |
+| First repository saves successfully, second fails | Roll back entire transaction | May require compensation or continuing a recovery process |
+| Version conflict on second Aggregate | Roll back whole transaction, reload and re-evaluate | Handle within context owning that Aggregate and update process state |
+| Publishing event fails after commit | Use outbox to retry | Message contract, retry, and deduplication |
+| Target context temporarily unavailable | Not applicable if same DB transaction | Keep pending state, bounded and observable retries |
+| Unknown external outcome | Reconcile before repeating side effects | Process Manager/Saga and reconciliation |
 
-Không nên bắt lỗi rồi bỏ qua để tiếp tục commit phần còn lại nếu use case yêu cầu atomicity. Ngược lại, không nên rollback một transaction dài cho một tác vụ bên ngoài có thể được xử lý bất đồng bộ nếu domain cho phép trạng thái chờ.
+Do not catch and ignore errors just to commit the remainder if the use case requires atomicity. Conversely, do not hold a long transaction open to roll back over an external call that can be processed asynchronously if the domain permits pending states.
 
-## 14. Khi nào repository có thể quản lý transaction?
+## 14. When Can a Repository Manage Transactions?
 
-Trong một số hệ thống nhỏ hoặc legacy, repository/DAO có thể tự mở và đóng transaction cho một thao tác đơn giản. Điều này có thể chấp nhận nếu thao tác thực sự độc lập và contract thể hiện rõ phạm vi đó.
+In some small or legacy systems, a repository/DAO may open and close a transaction for a single simple operation. This can be acceptable if the operation is genuinely standalone and the contract makes that scope clear.
 
-Tuy nhiên, khi use case cần phối hợp nhiều repository, transaction ẩn bên trong từng repository khiến khó bảo đảm atomicity. Nếu repository tự commit, application service không thể dễ dàng gộp các thao tác vào cùng một transaction.
+However, when use cases coordinate multiple repositories, hidden transactions inside individual repositories make atomicity hard to guarantee. If a repository self-commits, the application service cannot easily group operations into one transaction.
 
-Một số framework có repository tham gia vào transaction hiện tại dù không khai báo transaction ở application method. Điều đó không có nghĩa repository sở hữu transaction. Cần phân biệt:
+Some frameworks allow repositories to join the current transaction even without transaction declarations on application methods. That does not mean the repository owns the transaction. Distinguish:
 
-- **Tham gia transaction:** repository sử dụng connection/persistence context hiện hành.
-- **Bắt đầu transaction:** một boundary mới được mở.
-- **Commit transaction:** thay đổi được xác nhận.
-- **Rollback transaction:** thay đổi được hủy.
+- **Joining a transaction:** repository uses the active connection/persistence context.
+- **Starting a transaction:** a new boundary is opened.
+- **Committing a transaction:** changes are confirmed.
+- **Rolling back a transaction:** changes are discarded.
 
-Thiết kế phổ biến trong DDD là transaction boundary được đặt ở application use case hoặc một command handler tương đương. Repository tham gia vào boundary đó.
+A common design in DDD places transaction boundaries on the application use case or equivalent command handler. Repositories participate in that boundary.
 
-## 15. Thiết kế API repository vừa đủ
+## 15. Designing Right-Sized Repository APIs
 
-Repository không nên phơi bày toàn bộ khả năng truy vấn của database. API nên tập trung vào nhu cầu domain/use case đã biết.
+Repositories should not expose every query capability of the database. APIs should focus on known domain/use case needs.
 
-Ví dụ API có ý nghĩa:
+Example of a meaningful API:
 
 ```java
 public interface SubscriptionRepository {
@@ -415,164 +415,164 @@ public interface SubscriptionRepository {
 }
 ```
 
-Phương thức `findDueForRenewal()` diễn đạt một tiêu chí có ý nghĩa trong domain. Tuy vậy, nếu nó trả về hàng nghìn Aggregate hoặc chỉ phục vụ một báo cáo, query service có thể phù hợp hơn.
+`findDueForRenewal()` expresses a meaningful domain criterion. Still, if it returns thousands of Aggregates or serves only a report, a query service might be more suitable.
 
-Tránh các API quá tổng quát như:
+Avoid overly generic APIs such as:
 
 ```java
 List<Object> find(String table, String field, String operator, Object value);
 void update(String table, Map<String, Object> values);
 ```
 
-Những API này làm lộ cấu trúc storage và khiến domain caller có thể truy cập hoặc sửa dữ liệu ngoài ranh giới Aggregate.
+These APIs leak storage structure and allow domain callers to access or modify data outside Aggregate boundaries.
 
-### Không cần `save()` cho mọi thay đổi nếu Unit of Work đã theo dõi
+### No Need to Call `save()` for Every Change If Unit of Work Tracks It
 
-Trong ORM có dirty checking, một Aggregate được nạp trong transaction có thể được cập nhật khi thay đổi và tự flush khi commit. Repository vẫn có thể cung cấp `save()` để làm rõ ý định hoặc hỗ trợ persistence adapter khác, nhưng không nên gọi `save()` sau mỗi setter chỉ vì nghĩ rằng database sẽ không nhận thay đổi nếu thiếu lời gọi đó.
+In an ORM with dirty checking, an Aggregate loaded within a transaction can be mutated and flushed automatically at commit. A Repository may still provide `save()` to clarify intent or support other persistence adapters, but do not call `save()` after every setter out of fear the database will miss changes without it.
 
-Hãy thống nhất semantics của repository trong project: `save()` là persist/merge, đánh dấu thay đổi, hay thao tác upsert? Không nên để người gọi phải đoán.
+Standardize repository semantics in the project: is `save()` persist/merge, marking dirty, or upsert? Do not leave callers guessing.
 
-## 16. Repository và phân trang, khóa, truy vấn lớn
+## 16. Repositories and Pagination, Locking, and Large Queries
 
-Một repository có thể cung cấp truy vấn theo tiêu chí và giới hạn kết quả. Nhưng không nên tải toàn bộ Aggregate chỉ để tìm kiếm hoặc thống kê.
+A repository can provide criteria queries with result limits. However, avoid loading entire Aggregates just for search or statistics.
 
-Với tập dữ liệu lớn:
+For large datasets:
 
-- Dùng phân trang hoặc cursor/keyset pagination.
-- Chọn projection chỉ gồm field cần thiết.
-- Dùng query service cho màn hình và báo cáo.
-- Tránh eager-load graph quá lớn.
-- Chỉ dùng pessimistic lock khi domain và workload thực sự cần.
-- Đánh giá index và execution plan ở persistence layer.
+- Use pagination or cursor/keyset pagination.
+- Choose projections containing only needed fields.
+- Use query services for screens and reports.
+- Avoid eager-loading overly large graphs.
+- Use pessimistic locks only when the domain and workload truly require them.
+- Evaluate indexes and execution plans in the persistence layer.
 
-Nếu truy vấn phục vụ quyết định ghi, hãy đảm bảo kết quả đủ mới và quyết định cuối cùng vẫn được thực hiện ở nơi sở hữu invariant. Ví dụ, query `availableQuantity` để hiển thị không thể thay thế thao tác `reserve()` của Inventory Aggregate.
+If a query informs a write decision, ensure results are sufficiently fresh and the final decision still executes where invariants are owned. For instance, querying `availableQuantity` for display cannot replace `reserve()` on the `Inventory` Aggregate.
 
-## 17. Test repository và transaction boundary
+## 17. Testing Repositories and Transaction Boundaries
 
-Unit test cho Aggregate kiểm tra quy tắc domain mà không cần database. Repository adapter cần test mapping và persistence behavior. Application use case cần test transaction boundary và cách phối hợp nhiều repository.
+Unit tests for Aggregates check domain rules without a database. Repository adapters need tests for mapping and persistence behavior. Application use cases need tests for transaction boundaries and multi-repository coordination.
 
-Một bộ kiểm tra có thể gồm:
+A test suite can include:
 
-**Domain unit test:** Order không cho hủy khi đã giao; Account không cho ghi nợ vượt hạn mức.
+**Domain unit tests:** `Order` rejects cancellation once shipped; `Account` rejects debiting beyond overdraft limits.
 
-**Repository integration test:** Lưu và nạp lại Aggregate giữ đúng identity, Value Object, collection và trạng thái.
+**Repository integration tests:** saving and reloading an Aggregate preserves identity, Value Objects, collections, and state.
 
-**Transaction integration test:** Nếu repository thứ hai thất bại, thay đổi từ repository thứ nhất cũng rollback trong cùng transaction.
+**Transaction integration tests:** if the second repository fails, changes from the first repository also roll back within the same transaction.
 
-**Concurrency test:** Hai transaction cùng cập nhật một Aggregate; một transaction bị optimistic conflict thay vì ghi đè.
+**Concurrency tests:** two transactions update the same Aggregate concurrently; one fails with an optimistic conflict rather than overwriting.
 
-**Outbox test:** Thay đổi domain và outbox record cùng commit hoặc cùng rollback; publisher có thể retry và consumer xử lý duplicate.
+**Outbox tests:** domain changes and outbox records commit or roll back together; publishers can retry and consumers handle duplicates.
 
-Ví dụ kịch bản kiểm tra transaction:
+Example transaction test scenario:
 
 ```text
-Given Order đang ở trạng thái Pending
-When use case xác nhận Order và tạo Invoice
-And InvoiceRepository thất bại khi lưu
-Then transaction rollback
-And Order vẫn ở trạng thái Pending khi đọc lại
-And không có Invoice được ghi nhận
+Given Order is in Pending status
+When use case confirms Order and creates Invoice
+And InvoiceRepository fails during save
+Then transaction rolls back
+And Order remains in Pending status when read back
+And no Invoice is recorded
 ```
 
-Test này cần chạy với transaction/persistence thực hoặc test container phù hợp. Mock hai repository rồi xác minh method được gọi không chứng minh database đã rollback nguyên tử.
+This test must run against real transactions/persistence or an appropriate test container. Mocking both repositories and verifying method calls does not prove the database rolled back atomically.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-**Mỗi repository tự commit.** Một use case nhiều repository có thể lưu thành công một phần. Hãy để transaction boundary bao trùm toàn bộ thao tác cần atomicity.
+**Each repository commits on its own.** A multi-repository use case can end up partially persisted. Let the transaction boundary encompass all operations requiring atomicity.
 
-**Repository chứa business rule.** Repository nên truy xuất/lưu Aggregate; quy tắc thuộc Entity, Value Object, Domain Service hoặc policy phù hợp.
+**Repositories containing business rules.** Repositories should retrieve/save Aggregates; rules belong in Entities, Value Objects, Domain Services, or appropriate policies.
 
-**Tạo repository cho từng bảng.** Điều này có thể cho phép sửa Entity con ngoài Aggregate Root và làm lộ cấu trúc database.
+**Creating a repository for every table.** This can permit modifying child Entities outside the Aggregate Root and expose database layout.
 
-**Dùng repository ghi để phục vụ mọi báo cáo.** Query lớn nên dùng projection/read model phù hợp, tránh tải Aggregate không cần thiết.
+**Using write repositories for all reports.** Large queries should use appropriate projections/read models to avoid loading unnecessary Aggregates.
 
-**Nhầm `save()` với commit.** ORM có thể trì hoãn SQL đến flush hoặc commit. Cần hiểu lifecycle của Unit of Work.
+**Confusing `save()` with commit.** ORMs can defer SQL until flush or commit. Understand the Unit of Work lifecycle.
 
-**Gọi repository xuyên Bounded Context.** Một context không nên truy cập trực tiếp dữ liệu do context khác sở hữu. Dùng contract tích hợp và mô hình riêng.
+**Calling repositories across Bounded Contexts.** One context should not directly access data owned by another. Use integration contracts and separate models.
 
-**Bulk update bỏ qua invariant và version.** Cập nhật trực tiếp có thể phá Aggregate consistency hoặc không phát hiện concurrency conflict.
+**Bulk updates bypassing invariants and versions.** Direct updates can break Aggregate consistency or fail to detect concurrency conflicts.
 
-**Giữ transaction quá lâu.** Không giữ database transaction trong khi người dùng chỉnh sửa form hoặc chờ API ngoài.
+**Holding transactions open too long.** Do not hold database transactions while users edit forms or wait on external APIs.
 
-**Publish event trước commit hoặc sau commit mà không có outbox.** Cả hai cách đều có thể tạo message sai hoặc làm mất event. Dùng transactional outbox khi cần bảo đảm lưu thay đổi và ý định công bố cùng nhau.
+**Publishing events before commit or after commit without an outbox.** Both approaches can emit false messages or lose events. Use transactional outbox when domain changes and publication intent must be persisted together.
 
-**Cho rằng nhiều repository đồng nghĩa nhiều transaction.** Transaction boundary được xác định bởi use case và transactional resource, không phải số lượng repository.
+**Assuming multiple repositories mean multiple transactions.** Transaction boundaries are determined by use cases and transactional resources, not repository counts.
 
-## 19. Quy trình xác định transaction boundary cho một use case
+## 19. Process for Defining Transaction Boundaries for a Use Case
 
-Khi thiết kế use case có nhiều thao tác persistence, hãy thực hiện:
+When designing a use case with multiple persistence operations, follow these steps:
 
-**Bước 1: Viết mục tiêu nghiệp vụ.** Mô tả kết quả cần đạt bằng ngôn ngữ của chuyên gia.
+**Step 1: Write the business goal.** Describe the desired outcome in domain experts' language.
 
-**Bước 2: Xác định Aggregate liên quan.** Ghi rõ Aggregate Root nào được đọc hoặc thay đổi và context nào sở hữu chúng.
+**Step 2: Identify involved Aggregates.** Note which Aggregate Roots are read or changed and which contexts own them.
 
-**Bước 3: Xác định invariant.** Những điều kiện nào phải đúng ngay sau khi use case hoàn tất?
+**Step 3: Identify invariants.** Which conditions must hold immediately after the use case completes?
 
-**Bước 4: Phân loại consistency requirement.** Thay đổi nào phải cùng commit? Thay đổi nào có thể được xử lý cuối cùng?
+**Step 4: Classify consistency requirements.** Which changes must commit together? Which can be processed eventually?
 
-**Bước 5: Kiểm tra transactional resource.** Các repository có thể tham gia cùng database transaction không? Có service hoặc database độc lập không?
+**Step 5: Check transactional resources.** Can the repositories join the same database transaction? Are there independent services or databases?
 
-**Bước 6: Đặt transaction boundary ở application layer.** Bao trùm các thao tác cần atomicity, giữ transaction ngắn và tránh network I/O không cần thiết bên trong.
+**Step 6: Place the transaction boundary in the application layer.** Wrap operations requiring atomicity, keep transactions short, and avoid unnecessary network I/O inside.
 
-**Bước 7: Để repository tham gia Unit of Work.** Repository thực hiện load/save và mapping; không tự commit độc lập làm vỡ boundary.
+**Step 7: Let repositories join the Unit of Work.** Repositories perform load/save and mapping; they do not commit independently and break the boundary.
 
-**Bước 8: Xác định concurrency và failure path.** Optimistic/pessimistic locking, rollback, retry, idempotency và compensation.
+**Step 8: Define concurrency and failure paths.** Optimistic/pessimistic locking, rollback, retry, idempotency, and compensation.
 
-**Bước 9: Xử lý event sau commit.** Dùng outbox nếu thay đổi domain phải đi cùng ý định công bố message.
+**Step 9: Handle post-commit events.** Use an outbox if domain changes must accompany message publication intent.
 
-**Bước 10: Viết integration test.** Kiểm tra rollback toàn bộ, version conflict và behavior của adapter bằng persistence thực.
+**Step 10: Write integration tests.** Verify full rollback, version conflicts, and adapter behavior with real persistence.
 
-## 20. Checklist đánh giá Repository và transaction
+## 20. Checklist for Evaluating Repositories and Transactions
 
-- [ ] Repository được định nghĩa theo Aggregate Root cần truy xuất/lưu.
-- [ ] API repository dùng identifier và thuật ngữ domain.
-- [ ] Domain model không phụ thuộc SQL, ORM hoặc cấu trúc bảng.
-- [ ] Repository không chứa business rule hoặc điều phối toàn use case.
-- [ ] Repository không tự commit độc lập khi use case cần transaction chung.
-- [ ] Application Service xác định transaction boundary theo consistency requirement.
-- [ ] Các repository cần atomicity tham gia cùng Unit of Work/transaction.
-- [ ] Flush được phân biệt với commit.
-- [ ] Thay đổi Entity con đi qua Aggregate Root.
-- [ ] Query/reporting dùng projection phù hợp khi không cần Aggregate.
-- [ ] Bulk update không bỏ qua invariant và version protocol.
-- [ ] Mỗi Bounded Context truy cập dữ liệu do mình sở hữu.
-- [ ] Event được công bố đáng tin cậy qua outbox khi cần.
-- [ ] Có test rollback khi một thao tác trong transaction thất bại.
-- [ ] Có test concurrency cho các Aggregate chịu tranh chấp.
+- [ ] Repositories are defined per Aggregate Root needing retrieval/persistence.
+- [ ] Repository APIs use domain identifiers and terminology.
+- [ ] Domain model does not depend on SQL, ORMs, or table structures.
+- [ ] Repositories do not contain business rules or orchestrate entire use cases.
+- [ ] Repositories do not commit independently when a use case needs a shared transaction.
+- [ ] Application Service defines transaction boundaries according to consistency requirements.
+- [ ] Repositories requiring atomicity participate in the same Unit of Work/transaction.
+- [ ] Flush is distinguished from commit.
+- [ ] Child Entity modifications go through the Aggregate Root.
+- [ ] Queries/reporting use appropriate projections when Aggregates are not needed.
+- [ ] Bulk updates do not bypass invariants and versioning protocols.
+- [ ] Each Bounded Context accesses only data it owns.
+- [ ] Events are reliably published via outbox when needed.
+- [ ] Tests verify rollback when an operation inside a transaction fails.
+- [ ] Concurrency tests cover Aggregates subject to contention.
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-Check Exercise
 
-Một nền tảng thương mại điện tử có use case `ConfirmOrderAndReserveStock`. Khi khách xác nhận đơn, hệ thống cần:
+An e-commerce platform has a `ConfirmOrderAndReserveStock` use case. When a customer confirms an order, the system must:
 
-1. Nạp Order và kiểm tra có thể xác nhận.
-2. Ghi nhận Order đã được chấp nhận.
-3. Yêu cầu Inventory giữ số lượng cho từng SKU.
-4. Ghi nhận kết quả giữ hàng.
-5. Nếu tất cả hàng được giữ, đưa Order sang trạng thái sẵn sàng thực hiện.
+1. Load `Order` and check whether it can be confirmed.
+2. Record that `Order` has been accepted.
+3. Request Inventory to reserve quantities for each SKU.
+4. Record reservation results.
+5. If all items are reserved, transition `Order` to ready-for-fulfillment status.
 
-Hãy trả lời:
+Answer the following:
 
-1. Nên có những repository nào và mỗi repository sở hữu Aggregate nào?
-2. Có nên tạo `OrderLineRepository` để cập nhật số lượng riêng không? Vì sao?
-3. Nếu Sales và Inventory dùng cùng một database transactional resource, có thể dùng một transaction chung không? Những đánh đổi nào cần cân nhắc?
-4. Nếu Inventory là service/database độc lập, `OrderRepository` có thể trực tiếp mở transaction để cập nhật stock không?
-5. Application Service và Process Manager khác nhau thế nào trong use case này?
-6. Nếu Inventory reserve thành công nhưng event phản hồi bị mất, làm sao tránh reserve lần hai?
-7. Nếu `OrderRepository.save()` thành công nhưng `OutboxRepository.add()` thất bại, kết quả cần là gì?
-8. Màn hình danh sách đơn hàng nên tải toàn bộ Order Aggregate hay dùng read model?
+1. Which repositories should exist and which Aggregate does each own?
+2. Should an `OrderLineRepository` be created to update quantities separately? Why or why not?
+3. If Sales and Inventory share the same transactional database resource, can a single shared transaction be used? What trade-offs should be weighed?
+4. If Inventory is an independent service/database, can `OrderRepository` directly open a transaction to update stock?
+5. How do an Application Service and a Process Manager differ in this use case?
+6. If Inventory reserves successfully but the reply event is lost, how can a second duplicate reservation be prevented?
+7. If `OrderRepository.save()` succeeds but `OutboxRepository.add()` fails, what must the outcome be?
+8. Should an order list screen load full `Order` Aggregates or use a read model?
 
-Gợi ý:
+Hints:
 
-- Sales có `OrderRepository`; Inventory có repository riêng cho Stock/Reservation Aggregate. Mỗi repository chỉ thao tác Aggregate thuộc context của mình.
-- `OrderLine` nên được sửa thông qua `Order` nếu nó là thành phần của Order Aggregate.
-- Nếu cùng một transactional resource và nghiệp vụ yêu cầu atomicity tức thời, có thể dùng một transaction chung, nhưng cần cân nhắc coupling và contention. Nếu khác service/database, dùng message/contract và quy trình eventual consistency.
-- Sales không nên truy cập database hoặc repository nội bộ của Inventory. Application Service/Process Manager điều phối qua contract.
-- Idempotency key hoặc reservation reference duy nhất giúp Inventory nhận diện command lặp. Consumer/outbox cần xử lý duplicate.
-- Nếu Order và outbox phải được ghi cùng nhau, lỗi ghi outbox cần rollback transaction chứa thay đổi Order.
-- Màn hình danh sách thường phù hợp với projection/read model phân trang thay vì tải toàn bộ Aggregate.
+- Sales has `OrderRepository`; Inventory has its own repository for the Stock/Reservation Aggregate. Each repository operates only on Aggregates in its own context.
+- `OrderLine` should be modified through `Order` if it is part of the `Order` Aggregate.
+- If sharing a transactional resource and business rules demand immediate atomicity, a shared transaction can be used, though coupling and contention must be considered. If across separate services/databases, use messages/contracts and an eventual consistency workflow.
+- Sales should not access Inventory's database or internal repositories. Application Service/Process Manager coordinates through contracts.
+- An idempotency key or unique reservation reference enables Inventory to recognize duplicate commands. Consumers/outbox must handle duplicates.
+- If `Order` and outbox must be written together, failure writing to outbox must roll back the transaction containing the `Order` changes.
+- List screens usually suit paginated projections/read models instead of loading full Aggregates.
 
-## Kết luận
+## Conclusion
 
-Repository là abstraction để truy xuất và lưu Aggregate theo ngôn ngữ domain. Nó không phải nơi chứa business rule và thường không nên tự commit độc lập sau mỗi thao tác. Một use case có thể dùng nhiều repository trong cùng transaction khi các Aggregate cùng nằm trong transactional resource và nghiệp vụ yêu cầu thay đổi nguyên tử.
+A Repository is an abstraction for retrieving and saving Aggregates in domain language. It is not a place for business rules and generally should not commit independently after every operation. A single use case can use multiple repositories in the same transaction when Aggregates share a transactional resource and business rules demand atomic changes.
 
-Application Service xác định transaction boundary; Unit of Work và transaction manager phối hợp commit/rollback; repository tham gia vào cơ chế đó để load/save Aggregate. Khi quy trình đi qua Bounded Context hoặc service độc lập, transaction cục bộ không đủ: cần contract tích hợp, trạng thái trung gian, idempotency và Saga/Process Manager nếu phù hợp. Phân biệt rõ những trách nhiệm này giúp repository giữ API đơn giản, Aggregate bảo vệ invariant và use case có hành vi nhất quán khi thành công lẫn thất bại.
+The Application Service defines transaction boundaries; the Unit of Work and transaction manager coordinate commit/rollback; repositories participate in that mechanism to load/save Aggregates. When workflows span Bounded Contexts or independent services, local transactions are not enough: integration contracts, intermediate states, idempotency, and Sagas/Process Managers are needed where appropriate. Clearly separating these responsibilities keeps repository APIs simple, allows Aggregates to protect invariants, and gives use cases consistent behavior on both success and failure.

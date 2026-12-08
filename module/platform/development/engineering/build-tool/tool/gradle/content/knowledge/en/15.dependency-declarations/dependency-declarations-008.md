@@ -1,38 +1,38 @@
-# Exclude dependency bắc cầu và tránh loại nhầm thư viện cần thiết trong Gradle
+# Excluding Transitive Dependencies and Avoiding Accidental Removal of Required Libraries in Gradle
 
-## 1. Vì sao cần hiểu dependency exclusion?
+## 1. Why Understanding Dependency Exclusion Matters
 
-Trong Gradle, khi khai báo một thư viện bên ngoài, project thường nhận cả những **dependency bắc cầu** (*transitive dependencies*) mà thư viện khai báo trong metadata. Đó là cơ chế hữu ích: người dùng không phải tự liệt kê toàn bộ JAR bên dưới mỗi dependency. Nhưng đôi khi một thư viện kéo theo module cũ, không còn cần cho code path đang dùng, trùng chức năng với module khác, hoặc xung đột với hệ thống hiện tại.
+In Gradle, declaring an external library typically brings in the **transitive dependencies** declared in that library's metadata. This is helpful: users do not have to manually list every underlying JAR for each dependency. Occasionally, however, a library pulls in an outdated module, one unused in your active code paths, one duplicating functionality from another module, or one conflicting with the current system.
 
-Gradle cho phép dùng `exclude(...)` để **loại module được chỉ định khỏi một nhánh hoặc một configuration đang resolve**. Điều cần nhớ: loại nhầm một thư viện mà code bên thứ ba vẫn sử dụng có thể làm ứng dụng lỗi khi chạy, kể cả khi `compileJava` thành công.
+Gradle provides `exclude(...)` to **omit a specified module from a branch or configuration being resolved**. Keep in mind: accidentally excluding a library still used by third-party code can break the application at runtime, even when `compileJava` succeeds.
 
-Ví dụ hình dung:
+Conceptual illustration:
 
 ~~~text
-Ứng dụng
+Application
   └── library-A
-        ├── library-B   (A thực sự cần khi chạy)
-        └── library-C   (A không dùng trong use case hiện tại)
+        ├── library-B   (actually needed by A at runtime)
+        └── library-C   (unused by A in the current use case)
 ~~~
 
-Bạn có thể muốn bỏ C nhưng phải **kiểm tra** rằng A không cần C trong những code path quan trọng. Không nên loại B chỉ vì Java source ứng dụng không import B trực tiếp: A có thể gọi B bên trong.
+You may want to drop C, yet you must **verify** that A does not rely on C in important code paths. Never exclude B merely because your application's Java sources do not import B directly: A may call B internally.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-- Đọc graph và phân biệt **direct dependency** với **transitive dependency**.
-- Dùng `exclude(group = "...", module = "...")` trong **Kotlin DSL** và **Groovy DSL**.
-- Phân biệt **per-dependency exclude**, **per-configuration exclude** và `isTransitive = false`.
-- Hiểu vì sao một module vẫn có mặt khi chỉ một đường tới nó bị exclude.
-- Dùng `dependencies`, `dependencyInsight` và các classpaths để xác minh.
-- Tránh loại sai thư viện ở production runtime, test, annotation processor hoặc distribution.
-- Chọn phương án thay thế: constraints, BOM/platform, metadata rules, capabilities khi vấn đề không phải “module dư”.
-- Làm một thí nghiệm Gradle + Java 17 từ đầu, đối chiếu stdout trước và sau exclusion.
+- Read the graph and distinguish **direct dependencies** from **transitive dependencies**.
+- Use `exclude(group = "...", module = "...")` in **Kotlin DSL** and **Groovy DSL**.
+- Distinguish **per-dependency excludes**, **per-configuration excludes**, and `isTransitive = false`.
+- Understand why a module can still appear when only one path to it is excluded.
+- Verify results using `dependencies`, `dependencyInsight`, and classpaths.
+- Avoid dropping needed libraries from production runtime, tests, annotation processors, or distributions.
+- Choose alternatives—constraints, BOMs/platforms, metadata rules, capabilities—when the issue is not an "unwanted module".
+- Run a Gradle + Java 17 experiment from scratch and compare stdout before and after exclusion.
 
-**Phạm vi:** Exclude trong bài là **dependency resolution**, không phải `Copy.exclude("**/*.java")` để lọc file, `-x test` để bỏ task hoặc `.gitignore` để ẩn file khỏi Git.
+**Scope:** Exclude in this article refers to **dependency resolution**, not `Copy.exclude("**/*.java")` for filtering files, `-x test` for skipping tasks, or `.gitignore` for hiding files from Git.
 
-## 2. Direct dependency và transitive dependency
+## 2. Direct Dependencies vs. Transitive Dependencies
 
-Project Java có:
+A Java project has:
 
 ~~~kotlin
 plugins {
@@ -48,14 +48,14 @@ dependencies {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. `commons-beanutils:commons-beanutils:1.9.4` là dependency project khai báo trực tiếp.
-2. Theo dependency metadata trong ví dụ hướng dẫn chính thức của Gradle, module này yêu cầu thêm `commons-logging:commons-logging:1.2` và `commons-collections:commons-collections:3.2.2`.
-3. Gradle sẽ resolve graph qua một configuration thích hợp như `runtimeClasspath`, lấy các artifact hợp lệ từ repository.
-4. Module có mặt trên **resolved classpath** không nhất thiết phải được khai báo trực tiếp trong `dependencies { }`.
+1. `commons-beanutils:commons-beanutils:1.9.4` is the project's directly declared dependency.
+2. According to the dependency metadata in Gradle's official guide example, this module also requires `commons-logging:commons-logging:1.2` and `commons-collections:commons-collections:3.2.2`.
+3. Gradle resolves the graph for an appropriate configuration such as `runtimeClasspath`, fetching valid artifacts from the repository.
+4. Modules present on the **resolved classpath** do not all have to be declared directly inside `dependencies { }`.
 
-Sơ đồ minh họa:
+Illustrative tree:
 
 ~~~text
 app
@@ -64,24 +64,24 @@ app
     └── commons-collections:commons-collections:3.2.2 [transitive]
 ~~~
 
-Tên `group:name:version` chỉ định module/version muốn sử dụng. Trong resolution thực tế, Gradle còn xét graph nhiều nhánh, constraints, variants, conflicts và rules. Bạn không thể suy ra chính xác toàn bộ runtime classpath chỉ bằng cách đếm số dòng dependency trực tiếp.
+`group:name:version` identifies the requested module and version. In real resolution, Gradle also evaluates multi-branch graphs, constraints, variants, conflicts, and rules. You cannot deduce the exact runtime classpath merely by counting direct dependency lines.
 
-### 2.1. Bốn tầng khác nhau
+### 2.1. Four Distinct Layers
 
-| Tầng | Vai trò |
+| Layer | Role |
 | --- | --- |
-| **Dependency declaration** | Lời gọi `implementation("group:name:version")` trong build script |
-| **Configuration scope** | `implementation`, `runtimeOnly`, `testImplementation`... nhóm declaration theo mục đích |
-| **Resolvable configuration** | `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`... cho Gradle giải quyết graph |
-| **Task và runtime** | `compileJava`, `test`, `run`, distribution hoặc ứng dụng thực sự tiêu thụ các file đã resolve |
+| **Dependency declaration** | The `implementation("group:name:version")` call in the build script |
+| **Configuration scope** | `implementation`, `runtimeOnly`, `testImplementation`... grouping declarations by purpose |
+| **Resolvable configuration** | `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`... resolved by Gradle into a graph |
+| **Tasks and runtime** | `compileJava`, `test`, `run`, distributions, or applications actually consuming resolved files |
 
-Một module có thể là direct ở `:library` nhưng transitive ở `:app` nếu app phụ thuộc library. “Transitive” mô tả **quan hệ trong graph**, không phải tên loại artifact.
+A module may be direct in `:library` yet transitive in `:app` if the app depends on the library. "Transitive" describes a **relationship in the graph**, not an artifact type.
 
-### 2.2. Vì sao một thư viện transitive lại quan trọng?
+### 2.2. Why Can a Transitive Library Be Crucial?
 
-Một dependency cha có thể cần thư viện con để logging, JSON parsing, HTTP client, database driver, serialization, reflection, ServiceLoader, annotation processing hoặc một tính năng tùy chọn. Dependency con có thể **không xuất hiện trong Java source của ứng dụng** mà vẫn được thư viện cha gọi khi chạy.
+A parent dependency may rely on a child library for logging, JSON parsing, HTTP clients, database drivers, serialization, reflection, ServiceLoader, annotation processing, or optional features. The child dependency may **never appear in your application's Java sources** yet still be invoked by the parent library at runtime.
 
-Các lỗi có thể xuất hiện:
+Errors that can occur:
 
 ~~~text
 java.lang.NoClassDefFoundError: some/package/RequiredType
@@ -89,9 +89,9 @@ java.lang.ClassNotFoundException: some.package.RequiredType
 java.lang.NoSuchMethodError: some.package.Library.method(...)
 ~~~
 
-Đây là các **dạng lỗi minh họa**, không phải stdout chắc chắn của thí nghiệm bên dưới. `NoClassDefFoundError`/`ClassNotFoundException` có thể liên quan classpath bị thiếu; `NoSuchMethodError` thường còn liên quan phiên bản API/ABI không tương thích. Hãy đọc `Caused by`, graph và stacktrace trước khi đoán.
+These are **illustrative error types**, not guaranteed stdout of the experiment below. `NoClassDefFoundError`/`ClassNotFoundException` may indicate a missing classpath entry; `NoSuchMethodError` often also points to API/ABI version incompatibility. Read `Caused by`, the graph, and the stacktrace before guessing.
 
-## 3. Per-dependency exclude: loại một module trong một nhánh
+## 3. Per-Dependency Exclude: Removing a Module Along One Branch
 
 ### 3.1. Kotlin DSL (`build.gradle.kts`)
 
@@ -106,15 +106,15 @@ dependencies {
 }
 ~~~
 
-Đoạn này giả định đã áp dụng Java/Application plugin và có `repositories { mavenCentral() }`. Tác dụng:
+This snippet assumes the Java/Application plugin is applied and `repositories { mavenCentral() }` is configured. Effect:
 
-- Giữ direct dependency `commons-beanutils`.
-- Loại module `commons-collections:commons-collections` từ những transitive dependencies đi qua declaration này.
-- Không loại `commons-logging` nếu nó chỉ là một dependency khác của BeanUtils.
-- Không xóa `commons-collections` khỏi Gradle cache hoặc từ Maven Central.
-- Không tự thay đổi dependency declarations của project khác.
+- Keeps the direct `commons-beanutils` dependency.
+- Excludes `commons-collections:commons-collections` from transitive dependencies arriving through this declaration.
+- Does not exclude `commons-logging`, as it is a separate dependency of BeanUtils.
+- Does not delete `commons-collections` from the Gradle cache or Maven Central.
+- Does not alter dependency declarations of other projects automatically.
 
-Ở Kotlin DSL, `exclude(group = "...", module = "...")` là API để bổ sung rule; không cần viết một câu lệnh điều kiện chạy lúc task execution.
+In Kotlin DSL, `exclude(group = "...", module = "...")` is an API call adding a rule; do not write conditional logic meant to execute at task execution time.
 
 ### 3.2. Groovy DSL (`build.gradle`)
 
@@ -126,29 +126,29 @@ dependencies {
 }
 ~~~
 
-Hai ví dụ có **cùng ngữ nghĩa**. Kotlin dùng dấu ngoặc, dấu nháy đôi và named arguments; Groovy có thể dùng dấu nháy đơn và map-style notation. Không chép nguyên `exclude group: ...` vào `.gradle.kts` vì đây không phải cú pháp Kotlin.
+Both examples carry **identical semantics**. Kotlin uses parentheses, double quotes, and named arguments; Groovy allows single quotes and map-style notation. Do not paste `exclude group: ...` directly into `.gradle.kts`, as that is invalid Kotlin syntax.
 
-### 3.3. Group, module, version khác nhau
+### 3.3. Group, Module, and Version Differ
 
-Tọa độ module:
+Module coordinates:
 
 ~~~text
 group : module : version
 commons-collections : commons-collections : 3.2.2
 ~~~
 
-Rule exclusion thường định danh bằng `group` và/hoặc `module`. Khi biết chính xác cả hai, hãy dùng cả hai. **Exclude không phải thao tác chọn một phiên bản duy nhất**: nếu chỉ muốn tránh version lỗi, kiểm soát phiên bản bằng constraint, platform/BOM hoặc cơ chế resolution tương ứng thay vì loại toàn bộ module.
+Exclusion rules typically match by `group` and/or `module`. When you know both accurately, specify both. **Exclude is not a version-selection tool**: if you only want to avoid a buggy version, control the version via constraints, platforms/BOMs, or resolution rules rather than removing the entire module.
 
-Ví dụ quá rộng:
+Overly broad example:
 
 ~~~kotlin
-// Có thể loại nhiều module hơn mong muốn.
+// May exclude far more modules than intended.
 exclude(group = "org.apache.commons")
 ~~~
 
-Một group có thể chứa rất nhiều thư viện quan trọng. Với module `commons-collections4`, hãy chỉ ra cả `group = "org.apache.commons"` lẫn `module = "commons-collections4"` nếu thật sự cần loại. Đừng nhầm với `commons-collections:commons-collections` (nhánh 3.x) vì **đó là module khác**.
+A single group can contain many critical libraries. For `commons-collections4`, specify both `group = "org.apache.commons"` and `module = "commons-collections4"` if removal is truly needed. Do not confuse it with `commons-collections:commons-collections` (the 3.x line), as **that is a different module**.
 
-### 3.4. “Exclude một nhánh” không phải “xóa declaration trực tiếp”
+### 3.4. "Excluding One Branch" Does Not Delete a Direct Declaration
 
 ~~~kotlin
 dependencies {
@@ -160,32 +160,32 @@ dependencies {
 }
 ~~~
 
-`commons-collections` vẫn có trên classpath vì project **đã khai báo trực tiếp** nó ở dòng thứ hai. Rule gắn vào BeanUtils không xóa declaration này.
+`commons-collections` stays on the classpath because the project **directly declared** it on the second line. The rule attached to BeanUtils does not erase this direct declaration.
 
-## 4. Tại sao exclude rồi module vẫn xuất hiện?
+## 4. Why Does a Module Still Appear After Being Excluded?
 
-Gradle xem **toàn bộ dependency graph** và các đường đi có liên quan. Một rule chỉ gắn trên dependency A không buộc dependency B cũng loại cùng module.
+Gradle evaluates the **entire dependency graph** and all relevant paths. A rule attached only to dependency A does not force dependency B to exclude the same module.
 
-### 4.1. Một đường đi
+### 4.1. Single Path
 
 ~~~text
 app
   └── A ──> X
 ~~~
 
-Nếu `implementation(A) { exclude(X) }` và không có đường khác/direct dependency tới X, thì X không còn được kéo vào graph qua A.
+With `implementation(A) { exclude(X) }` and no other path or direct dependency to X, X is no longer pulled into the graph via A.
 
-### 4.2. Hai đường đi
+### 4.2. Two Paths
 
 ~~~text
 app
-  ├── A ──exclude(X)──> X  [đường này bị loại]
-  └── B ──────────────> X  [đường này vẫn yêu cầu X]
+  ├── A ──exclude(X)──> X  [this path is excluded]
+  └── B ──────────────> X  [this path still requires X]
 ~~~
 
-Module X **vẫn có thể xuất hiện** vì nhánh B không yêu cầu exclusion tương ứng. Trong hướng dẫn của Gradle, per-dependency exclusion chỉ thật sự loại module khỏi toàn graph khi không có những đường cần module đó còn lại.
+Module X **can still appear** because branch B carries no matching exclusion. As Gradle's documentation explains, a per-dependency exclusion removes a module from the entire graph only when no remaining paths require that module.
 
-Ví dụ Gradle dùng trong tài liệu:
+Example from Gradle's documentation:
 
 ~~~kotlin
 dependencies {
@@ -197,9 +197,9 @@ dependencies {
 }
 ~~~
 
-Trong graph minh họa này, `opencsv` kéo `commons-beanutils` theo một đường khác không mang rule exclude, khiến `commons-collections` xuất hiện. Không nên kết luận Gradle đã “bỏ qua exclude”; graph vẫn có đường phụ thuộc hợp lệ.
+In this illustrative graph, `opencsv` pulls in `commons-beanutils` along another path without an exclude rule, causing `commons-collections` to appear. Do not conclude Gradle "ignored the exclude"; the graph still contains a valid dependency path.
 
-### 4.3. Loại từ mọi đường liên quan — chỉ khi đã kiểm tra an toàn
+### 4.3. Excluding on All Relevant Paths — Only After Verifying Safety
 
 ~~~kotlin
 dependencies {
@@ -213,13 +213,13 @@ dependencies {
 }
 ~~~
 
-Đây là **mẫu cấu hình**, không phải khuyến nghị mù quáng phải loại collections khỏi hai thư viện. Chỉ làm khi đã chứng minh các code path mình dùng không yêu cầu module đó và đã kiểm thử cả chức năng BeanUtils/OpenCSV có liên quan.
+This is a **configuration pattern**, not a blanket recommendation to exclude collections from both libraries. Do so only after proving your active code paths do not require that module and testing the relevant BeanUtils and OpenCSV behavior.
 
-**Cẩn thận tên trùng:** `org.apache.commons:commons-collections4` có group/module khác `commons-collections:commons-collections`. Nó có thể vẫn xuất hiện ngay cả khi đã loại collections3, nhưng không nên tự động loại collections4.
+**Watch out for similar names:** `org.apache.commons:commons-collections4` has a different group and module from `commons-collections:commons-collections`. It may still appear even when collections3 is excluded, and you should not automatically exclude collections4.
 
-## 5. Configuration-level exclude: phạm vi lớn hơn
+## 5. Configuration-Level Exclude: Broader Scope
 
-Gradle cũng có `Configuration.exclude(...)`. Thay vì đặt rule lên một dependency declaration, rule áp dụng ở **một configuration cụ thể** và quá trình resolve liên quan.
+Gradle also offers `Configuration.exclude(...)`. Instead of attaching the rule to one dependency declaration, the rule applies across a **specific configuration** and its resolution.
 
 ### 5.1. Kotlin DSL
 
@@ -232,14 +232,14 @@ configurations.named("runtimeClasspath") {
 }
 ~~~
 
-Ví dụ giả định Java/Application plugin đã tạo `runtimeClasspath`. Đây là configuration **resolvable** cho runtime mã chính, không phải tên một task.
+This assumes the Java/Application plugin created `runtimeClasspath`. It is a **resolvable** configuration for main runtime code, not a task name.
 
-Khác biệt so với per-dependency rule:
+Differences from per-dependency rules:
 
-- Không chỉ nhắm vào nhánh BeanUtils, mà dùng rule cấp configuration.
-- Có thể loại module dù nó được mang tới bởi nhiều dependency paths của configuration đó.
-- Không tự bảo đảm module bị loại khỏi **mọi** configuration khác như `compileClasspath`, `testCompileClasspath`, custom tooling hoặc annotation processing.
-- Có thể làm hỏng runtime nếu một nhánh khác thực sự cần module.
+- Targets the configuration rather than only BeanUtils's branch.
+- Can exclude a module even when brought in along multiple dependency paths within that configuration.
+- Does not automatically remove the module from **all** other configurations such as `compileClasspath`, `testCompileClasspath`, custom tooling, or annotation processing.
+- Can break runtime if another branch actually requires the module.
 
 ### 5.2. Groovy DSL
 
@@ -249,9 +249,9 @@ configurations.named('runtimeClasspath') {
 }
 ~~~
 
-Vẫn cùng ý nghĩa. Đây không phải một lệnh xóa file trong build directory.
+Same semantics. This is not a command that deletes files in the build directory.
 
-### 5.3. Đặt rule ở implementation có thể lan rộng hơn
+### 5.3. Placing Rules on implementation Spreads Wider
 
 ~~~kotlin
 configurations.named("implementation") {
@@ -259,29 +259,29 @@ configurations.named("implementation") {
 }
 ~~~
 
-Java plugin tạo các classpaths kế thừa dependency declarations và exclude rules từ `implementation`. Vì vậy exclusion ở scope này có thể ảnh hưởng cả compile và runtime (và các scopes test kế thừa). Đừng đặt rule lên `implementation` chỉ vì muốn loại module **trong một nhánh runtime duy nhất**.
+The Java plugin creates classpaths that inherit dependency declarations and exclude rules from `implementation`. Therefore, excluding at this scope affects both compile and runtime (as well as inheriting test scopes). Do not attach a rule to `implementation` when you only want to omit a module **in a single runtime branch**.
 
-### 5.4. Exclude toàn bộ configurations là lựa chọn rủi ro
+### 5.4. Excluding Across All Configurations Is Risky
 
 ~~~kotlin
-// Anti-pattern nếu không có chính sách dự án được kiểm chứng.
+// Anti-pattern unless backed by a verified project policy.
 configurations.configureEach {
     exclude(group = "commons-collections", module = "commons-collections")
 }
 ~~~
 
-Dù có thể hợp lệ về cú pháp, nó có thể ảnh hưởng rất nhiều classpaths, tools và variants. Tài liệu best practices của Gradle khuyên **đặt exclusion càng hẹp càng tốt**, lý tưởng trên từng dependency declaration, và tránh rule toàn cục khi không cần.
+While syntactically valid, it affects many classpaths, tools, and variants. Gradle's best-practices documentation recommends **keeping exclusions as narrow as possible**, ideally per dependency declaration, and avoiding global rules unless truly necessary.
 
-### 5.5. Bảng so sánh phạm vi
+### 5.5. Scope Comparison Table
 
-| Cách làm | Bắt đầu ảnh hưởng từ đâu | Rủi ro chính |
+| Approach | Where Impact Starts | Main Risk |
 | --- | --- | --- |
-| `implementation("A") { exclude(X) }` | Đường bắc cầu của A | X có thể vẫn xuất hiện qua B |
-| `configurations.named("runtimeClasspath") { exclude(X) }` | Runtime graph của configuration đó | Có thể làm B thiếu X tại runtime |
-| `configurations.named("implementation") { exclude(X) }` | Scope implementation và các configuration kế thừa | Có thể ảnh hưởng compile/test/runtime ngoài ý muốn |
-| `configurations.configureEach { exclude(X) }` | Rất nhiều configurations của project | Rủi ro loại sai trên diện rộng |
+| `implementation("A") { exclude(X) }` | Transitive path of A | X may still enter via B |
+| `configurations.named("runtimeClasspath") { exclude(X) }` | Runtime graph of that configuration | May deprive B of X at runtime |
+| `configurations.named("implementation") { exclude(X) }` | `implementation` scope and inheriting configurations | May unexpectedly affect compile/test/runtime |
+| `configurations.configureEach { exclude(X) }` | Many configurations across the project | High risk of broad accidental exclusion |
 
-## 6. `isTransitive = false` không phải loại một module
+## 6. `isTransitive = false` Is Not Excluding One Module
 
 ~~~kotlin
 dependencies {
@@ -291,23 +291,23 @@ dependencies {
 }
 ~~~
 
-Dòng `isTransitive = false` ngăn các dependencies bắc cầu qua **declaration đó**, không chỉ loại `commons-collections`. `commons-logging` và những dependency khác cũng có thể mất nếu không được kéo vào từ đường khác.
+`isTransitive = false` suppresses all transitive dependencies through **that declaration**, not just `commons-collections`. `commons-logging` and other dependencies can vanish as well unless pulled in via another path.
 
-| Cấu hình | Tác động |
+| Configuration | Effect |
 | --- | --- |
-| `exclude(group, module)` trên A | Loại module cụ thể khỏi đường qua A |
-| `isTransitive = false` trên A | Không lấy **mọi transitive dependency** qua A |
-| `isTransitive = false` trên configuration | Chặn transitivity trong phạm vi configuration, có thể ảnh hưởng rất rộng |
+| `exclude(group, module)` on A | Excludes a specific module from paths through A |
+| `isTransitive = false` on A | Fetches **no transitive dependencies** through A |
+| `isTransitive = false` on a configuration | Disables transitivity across that configuration, potentially with very wide impact |
 
-**Không nghĩ rằng tắt transitive của A sẽ loại vĩnh viễn mọi module con:** Một dependency khác vẫn có thể kéo module ấy vào graph. Nếu code path của A cần thư viện con, tắt toàn bộ transitivity sẽ làm thiếu class runtime; bạn buộc phải khai báo các thư viện cần thiết theo cách khác.
+**Do not assume disabling transitivity on A permanently removes all child modules:** another dependency can still pull the module into the graph. If A's code paths require a child library, disabling all transitivity causes missing classes at runtime, forcing you to declare required libraries manually.
 
-Đừng nhầm `isTransitive` với `extendsFrom`: `extendsFrom` là kế thừa các declarations/rules giữa configurations; transitivity là giải quyết dependency bắc cầu từ metadata module.
+Do not confuse `isTransitive` with `extendsFrom`: `extendsFrom` inherits declarations/rules between configurations; transitivity resolves transitive dependencies from module metadata.
 
-## 7. Bài thực hành Gradle Kotlin DSL + Java 17 có thể chạy
+## 7. Runnable Gradle Kotlin DSL + Java 17 Hands-On Lab
 
-Thí nghiệm này dùng **JDK 17**, Gradle hỗ trợ JDK đó, Maven Central (có mạng hoặc cache artifact) và Application plugin tích hợp. Mục tiêu là kiểm tra **sự tồn tại của .class file trên runtime classpath** chứ không gọi method có thể cần module bị loại. Sự hiện diện/thiếu vắng class file **không tự chứng minh** exclude an toàn cho mọi API của BeanUtils.
+This experiment uses **JDK 17**, a compatible Gradle version, Maven Central (network or cached artifacts), and the built-in Application plugin. The goal is to check **whether `.class` files exist on the runtime classpath**, not to invoke methods that might require the excluded module. Presence or absence of a class file **does not prove** excluding it is safe across all BeanUtils APIs.
 
-### 7.1. Cây thư mục
+### 7.1. Directory Tree
 
 ~~~text
 exclusion-lab/
@@ -326,7 +326,7 @@ exclusion-lab/
 rootProject.name = "exclusion-lab"
 ~~~
 
-### 7.3. build.gradle.kts phiên bản đầu tiên
+### 7.3. First Version of build.gradle.kts
 
 ~~~kotlin
 plugins {
@@ -352,15 +352,15 @@ dependencies {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `application` cung cấp các task compile Java và `run`.
-- `mavenCentral()` dùng để resolve artifacts bên ngoài.
-- `java.toolchain` yêu cầu JDK 17 để biên dịch/chạy Java; máy phải cung cấp toolchain phù hợp.
-- `mainClass` là tên class đầy đủ, khớp với package trong file `Main.java`.
-- Chưa có exclusion nên runtimeClasspath có các transitive libraries từ BeanUtils trong ví dụ.
+- `application` provides Java compilation tasks and `run`.
+- `mavenCentral()` resolves external artifacts.
+- `java.toolchain` requires JDK 17 to compile and run Java; the machine must provide a compatible toolchain.
+- `mainClass` is the fully qualified class name matching the package in `Main.java`.
+- With no exclusions yet, `runtimeClasspath` includes BeanUtils's transitive libraries in the example.
 
-### 7.4. File Java 17 hoàn chỉnh
+### 7.4. Complete Java 17 File
 
 `src/main/java/demo/Main.java`:
 
@@ -386,17 +386,17 @@ public final class Main {
 }
 ~~~
 
-**Đây là một chương trình Java 17 biên dịch/chạy được**. Nó dùng `ClassLoader.getResource(...)` để xem class file có trong runtime classpath không; không buộc JVM tải và thực thi các method của thư viện được kiểm tra.
+**This is a compilable and runnable Java 17 program**. It uses `ClassLoader.getResource(...)` to check whether a class file is on the runtime classpath without forcing the JVM to load and run the inspected library's methods.
 
-### 7.5. Chạy phiên bản chưa exclude
+### 7.5. Running the Unexcluded Version
 
-Đứng ở root `exclusion-lab`:
+From the `exclusion-lab` root:
 
 ~~~bash
 gradle --quiet run
 ~~~
 
-Với graph như ví dụ chuẩn và không có cấu hình khác, **stdout do Java in**:
+With the standard graph and no extra configuration, **stdout printed by Java** is:
 
 ~~~text
 beanutils=true
@@ -404,15 +404,15 @@ logging=true
 collections3=true
 ~~~
 
-Ba dòng chứng minh class files hiện diện, **không** chứng minh tất cả thư viện tương thích với ứng dụng. Gradle `run` chỉ có thể hoạt động sau khi resolve được dependencies và tìm thấy toolchain cần thiết.
+These three lines confirm the class files are present; they **do not** prove all libraries are compatible with your application. Gradle `run` can execute only after dependencies resolve and the required toolchain is found.
 
-### 7.6. Xem tree trước exclusion
+### 7.6. Inspecting the Tree Before Exclusion
 
 ~~~bash
 gradle dependencies --configuration runtimeClasspath
 ~~~
 
-Trong report, nhánh module liên quan sẽ có dạng (rút gọn, không phải stdout đầy đủ):
+In the report, the relevant module branch looks roughly like (abbreviated, not full stdout):
 
 ~~~text
 commons-beanutils:commons-beanutils:1.9.4
@@ -420,11 +420,11 @@ commons-beanutils:commons-beanutils:1.9.4
 \--- commons-collections:commons-collections:3.2.2
 ~~~
 
-Hãy ghi lại graph này để so sánh. Tập các dependency thực tế có thể có thông tin version conflict, attributes và marker báo cáo phụ thuộc Gradle/version.
+Record this graph for comparison. Actual dependency output may include conflict resolution notices, attributes, and report markers depending on your Gradle version.
 
-### 7.7. Thay đúng một block để exclude collections3
+### 7.7. Changing One Block to Exclude collections3
 
-Giữ nguyên file `build.gradle.kts`, chỉ thay `dependencies { ... }` thành:
+Keep `build.gradle.kts` unchanged except for replacing `dependencies { ... }` with:
 
 ~~~kotlin
 dependencies {
@@ -434,13 +434,13 @@ dependencies {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 gradle --quiet run
 ~~~
 
-Trong project thí nghiệm này không có đường khác kéo collections3 trở lại, nên stdout Java là:
+Because no other path pulls collections3 back in this test project, Java stdout is:
 
 ~~~text
 beanutils=true
@@ -448,26 +448,26 @@ logging=true
 collections3=false
 ~~~
 
-Giải thích: `commons-beanutils` vẫn được khai báo trực tiếp; `commons-logging` vẫn được kéo theo; class resource `FastHashMap.class` từ collections3 không còn. Đó là một kiểm tra **module presence**, không phải chứng minh tất cả chức năng BeanUtils chạy an toàn nếu thiếu collections3.
+Explanation: `commons-beanutils` remains directly declared; `commons-logging` is still pulled transitively; the `FastHashMap.class` resource from collections3 is gone. This is a **module presence** check, not proof that every BeanUtils feature operates safely without collections3.
 
-### 7.8. Xem tree sau exclusion
+### 7.8. Inspecting the Tree After Exclusion
 
 ~~~bash
 gradle dependencies --configuration runtimeClasspath
 ~~~
 
-Nhánh rút gọn sẽ còn:
+The abbreviated branch now shows:
 
 ~~~text
 commons-beanutils:commons-beanutils:1.9.4
 \--- commons-logging:commons-logging:1.2
 ~~~
 
-Đây là graph dự kiến của đúng ví dụ, không mô tả mọi biến thể trong một project thực tế.
+This is the expected graph for this specific example, not a guarantee for every variant in a real-world project.
 
-### 7.9. Thêm direct dependency để kiểm tra một đường khác
+### 7.9. Adding a Direct Dependency to Test Another Path
 
-Tiếp tục thay block dependencies bằng:
+Next, replace the dependencies block with:
 
 ~~~kotlin
 dependencies {
@@ -479,7 +479,7 @@ dependencies {
 }
 ~~~
 
-Chạy `gradle --quiet run` trong project mới, stdout lại là:
+Run `gradle --quiet run` in the updated project; stdout becomes:
 
 ~~~text
 beanutils=true
@@ -487,18 +487,18 @@ logging=true
 collections3=true
 ~~~
 
-Vì module collections3 đã **được khai báo trực tiếp**. Rule exclude trong BeanUtils không thể xóa direct declaration thứ hai.
+Because collections3 is now **directly declared**. The exclude rule inside BeanUtils cannot remove a second direct declaration.
 
-### 7.10. Kiểm tra mã Java riêng bằng javac/java
+### 7.10. Verifying the Java Code Alone with javac/java
 
-Nếu chỉ có JDK 17 và chưa dùng Gradle, bạn vẫn có thể xác nhận file Java hợp lệ:
+If you only have JDK 17 and are not running Gradle yet, you can still confirm the Java file is valid:
 
 ~~~bash
 javac -d out src/main/java/demo/Main.java
 java -cp out demo.Main
 ~~~
 
-Vì classpath của lệnh `java` này chỉ chứa `out`, không có JAR bên ngoài, stdout **chính xác**:
+Because the `java` command's classpath contains only `out` with no external JARs, stdout is **exactly**:
 
 ~~~text
 beanutils=false
@@ -506,11 +506,11 @@ logging=false
 collections3=false
 ~~~
 
-Thí nghiệm javac/java này **không kiểm chứng Gradle exclusions**; nó chỉ cho thấy mã Java tự biên dịch được và phương thức tìm resource phản ánh classpath được cấp. Để kiểm tra thực tế Gradle, dùng `gradle run` và `gradle dependencies`.
+This javac/java test **does not verify Gradle exclusions**; it merely shows the Java code compiles on its own and the resource check reflects the provided classpath. To verify Gradle's behavior, use `gradle run` and `gradle dependencies`.
 
-### 7.11. Gradle Wrapper và Windows
+### 7.11. Gradle Wrapper and Windows
 
-Nếu project có Wrapper, nên dùng bản Gradle cố định của dự án:
+If a project has a Wrapper, use the project's pinned Gradle version:
 
 ~~~bash
 # macOS/Linux
@@ -524,11 +524,11 @@ gradlew.bat --quiet run
 gradlew.bat dependencies --configuration runtimeClasspath
 ~~~
 
-Nếu chưa có Wrapper thì `gradlew`/`gradlew.bat` chưa tồn tại; dùng bản Gradle tương thích đã cài để tạo Wrapper khi cần. Bạn phải có JDK 17 hoặc toolchain provisioning được cấu hình. Với Maven Central không sẵn mạng và artifact chưa nằm trong cache, lỗi resolution không đồng nghĩa `exclude` sai.
+If there is no Wrapper yet, `gradlew`/`gradlew.bat` will not exist; use a compatible installed Gradle to generate the Wrapper when needed. You must have JDK 17 or toolchain provisioning configured. If Maven Central is unreachable offline and artifacts are not cached, a resolution failure does not mean your `exclude` syntax is wrong.
 
-## 8. Ví dụ nhiều nhánh: opencsv và commons-collections
+## 8. Multi-Branch Example: opencsv and commons-collections
 
-Để quan sát trường hợp một đường khác đưa module trở lại, thay block dependencies trong project thí nghiệm bằng:
+To observe another path bringing a module back, replace the dependencies block in the experiment project with:
 
 ~~~kotlin
 dependencies {
@@ -540,16 +540,16 @@ dependencies {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 gradle dependencies --configuration runtimeClasspath
 gradle dependencyInsight --dependency commons-collections --configuration runtimeClasspath
 ~~~
 
-Trong graph theo hướng dẫn Gradle, `opencsv` có đường tới `commons-beanutils` không mang exclusion, do đó `commons-collections` vẫn hiện diện. Nếu kết quả của một phiên bản thư viện mới khác đi, tin vào report của **graph đang chạy**, không ép theo một sơ đồ cũ.
+In the graph from Gradle's guide, `opencsv` has a path to `commons-beanutils` without the exclusion, so `commons-collections` remains present. If results for a newer library version differ, trust the report of the **running graph** rather than forcing an old diagram.
 
-Muốn loại ở cả hai nhánh (chỉ khi đã xác nhận các code paths thực sự không cần):
+To exclude on both branches (only after confirming active code paths genuinely do not need it):
 
 ~~~kotlin
 dependencies {
@@ -563,11 +563,11 @@ dependencies {
 }
 ~~~
 
-Đừng tự thêm exclusion cho `org.apache.commons:commons-collections4` chỉ vì nó có tên gần giống collections3; đây là module khác và có thể phục vụ một API khác.
+Do not automatically add an exclusion for `org.apache.commons:commons-collections4` just because its name resembles collections3; it is a separate module that may serve a different API.
 
-## 9. Hai lệnh phải biết: dependencies và dependencyInsight
+## 9. Two Essential Commands: dependencies and dependencyInsight
 
-### 9.1. Kiểm tra từng resolved classpath
+### 9.1. Inspecting Each Resolved Classpath
 
 ~~~bash
 gradle dependencies --configuration compileClasspath
@@ -575,157 +575,157 @@ gradle dependencies --configuration runtimeClasspath
 gradle dependencies --configuration testRuntimeClasspath
 ~~~
 
-Bảng:
+Table:
 
-| Configuration | Ý nghĩa cần kiểm tra |
+| Configuration | What to Verify |
 | --- | --- |
-| `compileClasspath` | Những module cần cho compile mã chính |
-| `runtimeClasspath` | Những module cần khi chạy ứng dụng |
-| `testCompileClasspath` | Những module cần compile test |
-| `testRuntimeClasspath` | Những module có khi thực thi test |
+| `compileClasspath` | Modules required to compile main code |
+| `runtimeClasspath` | Modules required when running the application |
+| `testCompileClasspath` | Modules required to compile tests |
+| `testRuntimeClasspath` | Modules present when executing tests |
 
-**Đừng nhầm scope:** Exclusion chỉ ở runtimeClasspath có thể không ảnh hưởng compileClasspath. Và testRuntimeClasspath có thể có module thông qua testImplementation mà runtimeClasspath mã chính không có.
+**Do not confuse scopes:** an exclusion only on `runtimeClasspath` may leave `compileClasspath` untouched. Likewise, `testRuntimeClasspath` can pull in a module via `testImplementation` that is absent from main `runtimeClasspath`.
 
-Các marker Gradle report hữu ích:
+Helpful Gradle report markers:
 
-- `(*)`: subtree bị lặp nên được rút gọn khi in báo cáo, **không phải** thông báo exclusion.
+- `(*)`: repeated subtree omitted when printing the report, **not** an exclusion notice.
 - `(c)`: dependency constraint.
-- `(n)`: dependency hoặc configuration không thể resolve trong report.
+- `(n)`: dependency or configuration that cannot be resolved in the report.
 
-### 9.2. Tìm tất cả đường đến module
+### 9.2. Finding Every Path to a Module
 
 ~~~bash
 gradle dependencyInsight --dependency commons-collections --configuration runtimeClasspath
 ~~~
 
-`dependencyInsight` tập trung vào một module, hiển thị những đường đi liên quan và lý do chọn version. Dùng **đúng resolved configuration của task đang gặp vấn đề**.
+`dependencyInsight` focuses on a single module, displaying relevant paths and version-selection reasons. Run it on the **exact resolved configuration of the failing task**.
 
-Không dùng `--single-path` trong bước khảo sát đầu tiên nếu mục tiêu là tìm nhiều đường đi, vì flag đó chỉ cho một đường, dễ bỏ sót nhánh khác kéo module vào graph.
+Avoid `--single-path` during initial investigation when searching for all paths, because that flag shows only one path and easily hides other branches pulling the module into the graph.
 
-### 9.3. Nhận diện version conflict
+### 9.3. Recognizing Version Conflicts
 
-Nếu report ghi:
+If a report prints:
 
 ~~~text
 org.example:utility:1.2 -> 1.7
 ~~~
 
-điều đó thường có nghĩa một version khác đã được chọn trong resolution. Nó không tự nói module phải bị exclude. Khi vấn đề là chọn version tương thích, dùng constraints/BOM/platform hoặc mechanisms tương ứng, rồi kiểm chứng bằng `dependencyInsight` và tests.
+that usually means another version was chosen during resolution. It does not automatically mean the module should be excluded. When the goal is selecting a compatible version, use constraints, BOMs/platforms, or appropriate resolution mechanisms, then verify with `dependencyInsight` and tests.
 
-### 9.4. Quy trình điều tra có thể lặp lại
+### 9.4. Repeatable Investigation Workflow
 
-1. Ghi nhận triệu chứng: compile fail, runtime fail, test fail, duplicate class, security alert, size bất thường.
-2. Xác định **configuration đang được resolve**: compile, runtime, test, annotation processor, custom tool...
-3. Chạy `dependencies --configuration ...`, chụp snapshot graph hiện tại.
-4. Chạy `dependencyInsight --dependency group:name --configuration ...`, xem tất cả đường tới module.
-5. Đọc tài liệu/metadata của dependency cha và xác minh module có thực sự thừa trong code path bạn dùng không.
-6. Đặt exclusion **hẹp nhất** có thể; chỉ rõ cả group và module.
-7. Chạy lại **cùng hai lệnh**; so sánh module/version thực sự.
-8. Chạy compile/test/integration/smoke trên classpath gần production.
-9. Kiểm tra distribution/fat JAR/container nếu việc đóng gói phức tạp.
-10. Ghi chú lý do và điều kiện gỡ bỏ rule khi nâng phiên bản thư viện cha.
+1. Record the symptom: compile failure, runtime failure, test failure, duplicate class, security alert, or unusual size.
+2. Identify the **configuration being resolved**: compile, runtime, test, annotation processor, custom tool, etc.
+3. Run `dependencies --configuration ...` to capture a snapshot of the current graph.
+4. Run `dependencyInsight --dependency group:name --configuration ...` to see every path reaching the module.
+5. Read the parent dependency's documentation/metadata and verify whether the module is genuinely unused in your code paths.
+6. Apply the **narrowest** possible exclusion; specify both group and module.
+7. Re-run **the same two commands** and compare actual modules and versions.
+8. Run compile, test, integration, and smoke checks on a production-like classpath.
+9. Inspect distributions, fat JARs, or containers if packaging is complex.
+10. Document the rationale and conditions for removing the rule when upgrading the parent library.
 
-## 10. Tránh loại nhầm thư viện cần thiết ở runtime
+## 10. Avoiding Accidental Removal of Runtime-Required Libraries
 
-### 10.1. “Ứng dụng không import B” không đủ
+### 10.1. "The App Does Not Import B" Is Not Enough
 
-Nếu BeanUtils hoặc bất kỳ library A nào gọi API của B khi triển khai một tính năng, việc app không import B chỉ chứng tỏ Java source của app không dùng B **trực tiếp**. Khi gọi tính năng của A, JVM vẫn cần B.
+If BeanUtils or any library A invokes B's API to implement a feature, the fact that your app does not import B only proves your app's Java sources do not reference B **directly**. When invoking that feature of A, the JVM still needs B.
 
-Vì thế một bài test chỉ kiểm tra `BeanUtils.class` có trên classpath hoặc một phương thức đơn giản chạy được **không** chứng minh rằng toàn bộ BeanUtils an toàn khi thiếu Commons Collections.
+Therefore, a test checking only that `BeanUtils.class` is on the classpath or calling a single trivial method **does not** prove BeanUtils is completely safe without Commons Collections.
 
-### 10.2. Vì sao test pass nhưng production crash?
+### 10.2. Why Can Tests Pass While Production Crashes?
 
-- Unit test mock dependency cha và không gọi implementation thật.
-- Test chỉ dùng một subset API.
-- `testRuntimeClasspath` có B từ test-only dependency, che việc `runtimeClasspath` thiếu B.
-- B chỉ được yêu cầu khi xử lý dữ liệu hiếm, driver đặc thù hoặc reflective loader.
-- `run` trong IDE có classpath khác distribution/container.
-- Module bị exclude ở một project nhưng được kéo trở lại trong môi trường test.
+- Unit tests mock the parent dependency and never invoke the real implementation.
+- Tests exercise only a subset of the API.
+- `testRuntimeClasspath` gets B from a test-only dependency, masking the absence of B on `runtimeClasspath`.
+- B is required only for rare data inputs, specific drivers, or reflective loaders.
+- Running via the IDE uses a different classpath than the distribution or container.
+- A module excluded in one project is pulled back in by the test environment.
 
-Cần chạy **smoke test/integration test** bao phủ chức năng thực tế sau khi exclude và xác minh artifact sản xuất.
+Run **smoke tests / integration tests** covering real functionality after excluding, and verify the production artifact.
 
-### 10.3. Lỗi thường xuất hiện khi thiếu module
+### 10.3. Common Errors When a Module Is Missing
 
 ~~~text
 java.lang.NoClassDefFoundError: some/package/RequiredType
 ~~~
 
-Có thể do class không còn trên runtime classpath hoặc lỗi liên kết/khởi tạo class. Xem stacktrace, `Caused by` và path của missing class. Đừng tự kết luận chính xác module chỉ từ tên exception nếu một class có thể có trong nhiều JAR.
+May indicate the class is missing from the runtime classpath or a class linking/initialization error. Check the stacktrace, `Caused by`, and missing class path. Do not assume the exact module solely from the exception name if multiple JARs could contain that class.
 
 ~~~text
 java.lang.ClassNotFoundException: some.package.RequiredType
 ~~~
 
-Thường liên quan một class loader không tìm được tên lớp được yêu cầu, đặc biệt với reflection.
+Typically involves a classloader failing to locate the requested class name, especially with reflection.
 
 ~~~text
 java.lang.NoSuchMethodError: some.package.Client.perform()
 ~~~
 
-Thường cần kiểm tra ABI/version mismatch; loại module chưa chắc chữa đúng vấn đề.
+Usually requires checking ABI/version mismatches; excluding a module may not solve the underlying problem.
 
-### 10.4. Việc loại nhầm có thể chỉ ảnh hưởng production
+### 10.4. Accidental Exclusions May Only Surface in Production
 
-Một module bị loại không nhất thiết làm `compileJava` fail nếu Java compiler không cần class từ module đó để compile source của project. Nhưng thư viện bên thứ ba có thể tham chiếu class đó khi chạy. Vì vậy **thành công khi build không phải bằng chứng an toàn**.
+Excluding a module will not necessarily fail `compileJava` if the Java compiler does not need classes from that module to compile your project's sources. Yet third-party libraries may still reference those classes at runtime. Therefore, **a passing build is not proof of safety**.
 
-## 11. Khi không nên exclude: quản lý version và variant
+## 11. When Not to Exclude: Managing Versions and Variants
 
-Nếu vấn đề là module X tồn tại nhưng **phiên bản đang được chọn không đúng**, loại toàn bộ X có thể gây mất tính năng. Các cơ chế nên cân nhắc:
+If the problem is that module X is needed yet the **selected version is wrong**, excluding X entirely can break functionality. Consider these mechanisms instead:
 
-| Công cụ | Mục đích |
+| Tool | Purpose |
 | --- | --- |
-| **Dependency constraints** | Diễn đạt yêu cầu/hạn chế version |
-| **BOM/platform** | Đồng bộ nhiều phiên bản thư viện liên quan |
-| **Rich versions** (`strictly`, `reject`) | Tránh/chặn phiên bản không chấp nhận |
-| **Component metadata rules** | Điều chỉnh metadata dependency công bố sai |
-| **Capabilities** | Mô hình hóa những implementations cạnh tranh |
-| **Dependency substitution** | Thay module bằng module/project khác |
-| **Dependency locking** | Cố định kết quả resolve để dễ tái tạo |
-| **Exclude** | Loại module thực sự không cần trong phạm vi đã xác định |
+| **Dependency constraints** | Express version requirements or bounds |
+| **BOM/platform** | Align versions across related libraries |
+| **Rich versions** (`strictly`, `reject`) | Avoid or forbid unacceptable versions |
+| **Component metadata rules** | Fix inaccurate published dependency metadata |
+| **Capabilities** | Model competing implementations |
+| **Dependency substitution** | Replace a module with another module or project |
+| **Dependency locking** | Pin resolution results for reproducibility |
+| **Exclude** | Remove a genuinely unneeded module within a defined scope |
 
-Ví dụ Kotlin DSL về dependency constraint:
+Kotlin DSL example of a dependency constraint:
 
 ~~~kotlin
 dependencies {
     constraints {
         implementation("org.apache.commons:commons-lang3:3.14.0") {
-            because("Dùng phiên bản đã kiểm thử")
+            because("Use tested version")
         }
     }
 }
 ~~~
 
-Constraint là **một yêu cầu chọn phiên bản nếu module tham gia graph**, không tự thêm module vào graph. Đây là đoạn minh họa dùng trong project đã áp dụng Java plugin; nó không tự thiết lập repository.
+A constraint is **a version-selection requirement if the module enters the graph**; it does not add the module to the graph on its own. This snippet illustrates usage inside a project with the Java plugin applied; it does not configure repositories.
 
-Trường hợp nhiều logging implementations hoặc modules thay thế nhau, dùng capability/conflict modeling thích hợp có thể rõ ràng hơn việc loại một nhóm module trên mọi configuration. Gradle có thể chọn variant/runtime khác nhau dựa vào attributes, nên việc “cùng tên nhóm” chưa đủ để quyết định exclude.
+When dealing with multiple logging implementations or mutually exclusive modules, proper capability and conflict modeling is often clearer than excluding a group of modules across all configurations. Gradle selects runtime variants based on attributes, so "sharing a group name" is insufficient grounds for excluding.
 
-## 12. Exclude theo configuration nào là đúng?
+## 12. Which Configuration Should Hold the Exclude?
 
-Với Java/JVM plugin, mỗi scope có nhiệm vụ riêng:
+With Java/JVM plugins, each scope serves a distinct role:
 
-| Scope/configuration | Vai trò |
+| Scope/Configuration | Role |
 | --- | --- |
-| `implementation` | Dependency dùng compile và runtime mã chính |
-| `compileOnly` | Chỉ dùng ở compile mã chính |
-| `runtimeOnly` | Chỉ cần khi chạy mã chính |
-| `annotationProcessor` | Dùng cho annotation processing |
-| `testImplementation` | Thư viện dùng compile/run test |
-| `testRuntimeOnly` | Chỉ dùng trong runtime của test |
-| `compileClasspath` | Resolvable classpath cho `compileJava` |
-| `runtimeClasspath` | Resolvable classpath cho `run` hoặc application runtime |
-| `testCompileClasspath` | Resolvable classpath cho compile test |
-| `testRuntimeClasspath` | Resolvable classpath cho test |
+| `implementation` | Dependencies used to compile and run main code |
+| `compileOnly` | Used only when compiling main code |
+| `runtimeOnly` | Needed only when running main code |
+| `annotationProcessor` | Used for annotation processing |
+| `testImplementation` | Libraries used to compile and run tests |
+| `testRuntimeOnly` | Needed only during test runtime |
+| `compileClasspath` | Resolvable classpath for `compileJava` |
+| `runtimeClasspath` | Resolvable classpath for `run` or application runtime |
+| `testCompileClasspath` | Resolvable classpath for compiling tests |
+| `testRuntimeClasspath` | Resolvable classpath for executing tests |
 
-Nếu một annotation processor thực sự cần helper B, exclude B từ `annotationProcessor` có thể khiến compile hỏng; tác động sẽ khác so với exclusion ở runtimeClasspath. Tương tự, loại test engine/launcher bắc cầu có thể khiến test không khởi động.
+If an annotation processor genuinely needs helper B, excluding B from `annotationProcessor` can break compilation; the effect differs from excluding on `runtimeClasspath`. Likewise, excluding a transitive test engine or launcher can prevent tests from starting.
 
-**Chỉ gắn rule lên dependency/configuration thực sự liên quan**. Trước khi kết luận cần global exclusion, phải xem graph của từng consumer quan trọng.
+**Attach rules only to the genuinely relevant dependency or configuration.** Before deciding a global exclusion is necessary, inspect the graphs of all important consumers.
 
-## 13. Exclude trong multi-project build
+## 13. Excludes in Multi-Project Builds
 
-Ví dụ có `:app` và `:library`:
+Example with `:app` and `:library`:
 
 ~~~kotlin
-// app/build.gradle.kts, đã có Java/Application plugin.
+// app/build.gradle.kts, with Java/Application plugin applied.
 dependencies {
     implementation(project(":library")) {
         exclude(group = "org.example", module = "legacy-helper")
@@ -733,125 +733,125 @@ dependencies {
 }
 ~~~
 
-Đây là **đoạn minh họa**, không phải project chạy độc lập. Nó giả định `settings.gradle.kts` đã `include(":app", ":library")` và library có variant mà app tiêu thụ được.
+This is an **illustrative snippet**, not a standalone runnable project. It assumes `settings.gradle.kts` includes `":app"` and `":library"` and that `:library` exposes a variant consumable by `:app`.
 
-Khi app phụ thuộc library:
+When app depends on library:
 
-- Một module có thể xuất hiện qua project dependency hoặc qua external dependencies khác của app.
-- Exclude trong app **không xóa** dependency declaration khỏi library build script.
-- `java-library` có `api`/`implementation` khác nhau, ảnh hưởng compile/runtime variants mà consumer nhìn thấy.
-- Không dùng `extendsFrom` xuyên project để “đẩy” exclusion: `extendsFrom` là quan hệ configuration trong **một** project.
-- Nếu một module được đưa vào qua nhiều project paths, cần kiểm tra `:app:dependencies`/`:app:dependencyInsight` với configuration phù hợp.
+- A module can enter via the project dependency or via other external dependencies of app.
+- Excluding in app **does not delete** the dependency declaration from library's build script.
+- `java-library` distinguishes `api` and `implementation`, affecting the compile and runtime variants visible to consumers.
+- Do not use `extendsFrom` across projects to "push" exclusions: `extendsFrom` is a configuration relationship within **one** project.
+- If a module enters through multiple project paths, inspect `:app:dependencies`/`:app:dependencyInsight` on the appropriate configuration.
 
-Một sửa đổi exclusion ở root project có thể ảnh hưởng nhiều subprojects nếu bạn áp dụng qua `allprojects`/`subprojects` hoặc cấu hình chung, nên tránh lan rộng không cần thiết.
+Adding an exclusion in the root project can affect many subprojects if applied via `allprojects`/`subprojects` or shared conventions, so avoid unnecessary propagation.
 
-## 14. Exclude và file/package có phải cùng việc không?
+## 14. Are Dependency Excludes the Same as File or Package Excludes?
 
-**Không.** Phân biệt:
+**No.** Distinguish:
 
-| Cú pháp | Tác động |
+| Syntax | Effect |
 | --- | --- |
-| `implementation("A") { exclude(group, module) }` | Loại dependency module trong nhánh resolution |
-| `configurations.named("runtimeClasspath") { exclude(...) }` | Loại module theo configuration |
-| `tasks.register<Copy>("copy") { exclude("**/*.tmp") }` | Bỏ file path khi copy |
-| `gradle build -x test` | Bỏ task `test` khỏi task execution |
-| `.gitignore` | Điều khiển Git tracking |
-| `jar { exclude("...") }` | Lọc file entry khi đóng gói JAR |
-| `packaging/resources { ... }` | Chính sách của plugin đóng gói, có thể khác dependency resolution |
+| `implementation("A") { exclude(group, module) }` | Excludes a module dependency on that resolution branch |
+| `configurations.named("runtimeClasspath") { exclude(...) }` | Excludes a module on that configuration |
+| `tasks.register<Copy>("copy") { exclude("**/*.tmp") }` | Skips matching file paths while copying |
+| `gradle build -x test` | Skips the `test` task from execution |
+| `.gitignore` | Controls Git file tracking |
+| `jar { exclude("...") }` | Filters file entries when packaging a JAR |
+| `packaging/resources { ... }` | Packaging plugin rules, which may differ from dependency resolution |
 
-Nếu file đã nằm trong một fat JAR do plugin khác tạo, exclusion trên một configuration chỉ có tác dụng **khi plugin thực sự dùng configuration đó**. Kiểm tra archive thật, không chỉ xem Gradle dependency report.
+If files end up in a fat JAR built by another plugin, excluding on a configuration only helps **if that plugin actually consumes that configuration**. Inspect the real output archive, not just Gradle's dependency report.
 
-Exclusion cũng không xóa artifact đã tải khỏi cache và không tự cập nhật đầy đủ mọi report SBOM/vulnerability/license. Khi mục tiêu là security/compliance, phải xem **artifact đã phân phối** và metadata đầu ra theo quy trình của dự án.
+Exclusions also do not delete cached downloads or automatically update all SBOM/vulnerability/license reports. When security or compliance is the goal, inspect the **distributed artifact** and output metadata per project policy.
 
-## 15. Bảo trì lâu dài: ghi nguyên nhân và kiểm thử
+## 15. Long-Term Maintenance: Document Rationale and Test
 
-Không nên để một exclusion “bí ẩn” trong dự án:
+Avoid leaving "mystery" exclusions in a project:
 
 ~~~kotlin
 dependencies {
     implementation("commons-beanutils:commons-beanutils:1.9.4") {
-        // Chỉ giữ rule khi integration/smoke test xác nhận
-        // chức năng sử dụng không yêu cầu Commons Collections 3.x.
-        // Xem quyết định dependency của dự án.
+        // Keep this rule only while integration/smoke tests confirm
+        // used features do not require Commons Collections 3.x.
+        // See project dependency decision record.
         exclude(group = "commons-collections", module = "commons-collections")
     }
 }
 ~~~
 
-Gợi ý reviewer hỏi:
+Questions reviewers should ask:
 
-1. Module bị loại đã được chỉ định **đúng group + module** chưa?
-2. Có báo cáo `dependencyInsight` xác nhận đường tới module không?
-3. Vì sao module **không cần**, thay vì chỉ “version không thích hợp”?
-4. Có cách nào đặt rule hẹp hơn không?
-5. Có còn đường khác kéo module vào graph không?
-6. Compile, runtime, test và distribution classpaths còn đủ không?
-7. Các code path của thư viện cha có integration/smoke tests chưa?
-8. Việc loại ảnh hưởng tới API của consumer/project khác không?
-9. Khi nâng version thư viện cha, có cần giữ rule cũ không?
-10. Có ghi issue/ADR để sau này giải thích không?
+1. Is the excluded module specified with **both accurate group and module**?
+2. Is there a `dependencyInsight` report confirming the path to the module?
+3. Why is the module **unneeded**, rather than merely "the wrong version"?
+4. Could the rule be scoped more narrowly?
+5. Are there any other paths pulling the module into the graph?
+6. Are compile, runtime, test, and distribution classpaths still complete?
+7. Do integration/smoke tests cover the parent library's used code paths?
+8. Does excluding affect the API of consumers or other projects?
+9. When upgrading the parent library, is the old rule still necessary?
+10. Is an issue/ADR recorded to explain it later?
 
-Một rule có thể hợp lý hôm nay nhưng nguy hiểm sau khi nâng thư viện cha, vì dependency metadata và code paths thay đổi. Kiểm tra lại khi nâng cấp quan trọng.
+A rule that makes sense today can become dangerous after upgrading the parent library, as dependency metadata and code paths evolve. Re-verify during major upgrades.
 
-## 16. Lỗi thường gặp và cách sửa
+## 16. Common Errors and How to Fix Them
 
-### Lỗi 1. Sai group/module
+### Error 1. Wrong Group or Module
 
-`commons-collections:commons-collections` khác `org.apache.commons:commons-collections4`. Dùng report để lấy đúng tọa độ, không đoán theo một phần tên.
+`commons-collections:commons-collections` is not `org.apache.commons:commons-collections4`. Read the report for exact coordinates rather than guessing from part of a name.
 
-### Lỗi 2. Một exclude không đủ vì có nhánh khác
+### Error 2. One Exclude Is Not Enough Because Another Branch Exists
 
-Chạy `dependencyInsight` và xác định mọi đường. Nếu các nhánh khác thực sự cần module, **không nên loại toàn bộ** chỉ để làm graph “đẹp”.
+Run `dependencyInsight` to locate all paths. If other branches genuinely need the module, **do not exclude it everywhere** just to make the graph look "pretty".
 
-### Lỗi 3. Exclude group quá rộng
+### Error 3. Overly Broad Group Exclusion
 
 ~~~kotlin
 exclude(group = "org.apache.commons")
 ~~~
 
-Có thể loại nhiều modules cần thiết. Thu hẹp bằng `module = "tên-thực-tế"`.
+May remove many essential modules. Narrow it with `module = "actual-name"`.
 
-### Lỗi 4. Dùng `isTransitive = false` để bỏ đúng một JAR
+### Error 4. Using `isTransitive = false` to Drop a Single JAR
 
-Cách này bỏ mọi dependency bắc cầu qua declaration đó; dễ gây thiếu logging/parser/helper. Dùng per-dependency exclude nếu chỉ một module không cần.
+Drops every transitive dependency along that declaration, easily losing logging, parsers, or helpers. Use a per-dependency exclude when only one module is unwanted.
 
-### Lỗi 5. Chỉ kiểm tra compileClasspath
+### Error 5. Checking Only compileClasspath
 
-Bài toán ở runtime thì phải kiểm tra `runtimeClasspath` và packaged application. Sửa exclusion ở runtimeClasspath có thể không thay đổi compileClasspath.
+Runtime issues must be checked against `runtimeClasspath` and the packaged application. Adding an exclusion on `runtimeClasspath` may leave `compileClasspath` unchanged.
 
-### Lỗi 6. Thấy `(*)` trong report và tưởng module bị exclude
+### Error 6. Seeing `(*)` in the Report and Assuming the Module Was Excluded
 
-`(*)` chỉ rút gọn subtree lặp, không có nghĩa module bị loại khỏi graph.
+`(*)` only collapses a repeated subtree; it does not mean the module was removed from the graph.
 
-### Lỗi 7. Module chỉ cần trong một code path hiếm
+### Error 7. Module Needed Only in a Rare Code Path
 
-Unit test pass nhưng production fail vì reflection/driver/ServiceLoader. Bổ sung smoke/integration tests của chức năng dùng thực tế.
+Unit tests pass while production fails due to reflection, drivers, or ServiceLoader. Add smoke/integration tests exercising actual functionality.
 
-### Lỗi 8. Exclude để giải quyết version conflict
+### Error 8. Using Exclude to Resolve a Version Conflict
 
-Nếu module vẫn cần, sử dụng constraint/BOM/platform phù hợp; loại module có thể tạo `NoClassDefFoundError`.
+If the module is still required, use appropriate constraints, BOMs, or platforms; removing the module can trigger `NoClassDefFoundError`.
 
-### Lỗi 9. Configuration-wide rule lan sang những classpaths khác
+### Error 9. Configuration-Wide Rule Spreading to Other Classpaths
 
-`implementation` là scope declarable thường được nhiều classpaths kế thừa; configuration-level exclude tại đây có thể gây tác động rộng hơn mong muốn.
+`implementation` is a declarable scope inherited by multiple classpaths; a configuration-level exclude there can have broader effects than intended.
 
-### Lỗi 10. Dùng exclude để sửa fat JAR mà không biết input task
+### Error 10. Using Exclude to Fix a Fat JAR Without Checking Task Inputs
 
-Plugin tạo fat JAR có thể dùng configuration khác hoặc thêm file tùy biến. Phải kiểm tra graph và file đầu ra thật, không suy luận từ `runtimeClasspath` duy nhất.
+A fat-JAR plugin may read a different configuration or add custom files. Inspect both the graph and the actual output archive rather than relying solely on `runtimeClasspath`.
 
-### Lỗi 11. Cố loại “chỉ version 1.2”
+### Error 11. Trying to Exclude "Only Version 1.2"
 
-Rule exclude không lựa chọn version theo kiểu “không lấy 1.2 nhưng lấy 1.3”. Dùng rich version constraint/reject hoặc resolution rule cho yêu cầu chọn version.
+Exclude rules do not perform version selection such as "skip 1.2 but allow 1.3". Use rich version constraints (`reject`) or resolution rules for version selection.
 
-### Lỗi 12. Test-only dependency che lỗi runtime production
+### Error 12. Test-Only Dependencies Masking Production Runtime Errors
 
-So sánh `runtimeClasspath` và `testRuntimeClasspath`. Nếu test classpath có B do một test library khác nhưng production không có, hãy thêm test trên production-like runtime classpath.
+Compare `runtimeClasspath` and `testRuntimeClasspath`. If tests obtain B from another test library while production lacks it, add tests running against a production-like runtime classpath.
 
-## 17. Bài tập kèm đáp án
+## 17. Exercises with Answers
 
-### Bài 1. Viết rule hẹp
+### Exercise 1. Writing a Narrow Rule
 
-Cho:
+Given:
 
 ~~~kotlin
 dependencies {
@@ -859,9 +859,9 @@ dependencies {
 }
 ~~~
 
-Chỉ bỏ `commons-collections` qua BeanUtils, không bỏ `commons-logging`.
+Remove only `commons-collections` through BeanUtils, keeping `commons-logging`.
 
-**Đáp án:**
+**Answer:**
 
 ~~~kotlin
 dependencies {
@@ -871,7 +871,7 @@ dependencies {
 }
 ~~~
 
-### Bài 2. Direct dependency vẫn có mặt
+### Exercise 2. Direct Dependency Remains Present
 
 ~~~kotlin
 dependencies {
@@ -883,19 +883,19 @@ dependencies {
 }
 ~~~
 
-Collections3 có biến mất không?
+Does collections3 disappear?
 
-**Đáp án:** Không. Direct dependency thứ hai vẫn mang nó vào runtime graph.
+**Answer:** No. The second direct dependency still brings it into the runtime graph.
 
-### Bài 3. Một nhánh khác mang module vào
+### Exercise 3. Another Branch Pulls the Module In
 
-A và B đều kéo X; chỉ A có `exclude(X)`. X còn không?
+Both A and B pull in X; only A has `exclude(X)`. Does X remain?
 
-**Đáp án:** Có thể còn qua B. Chạy `dependencyInsight` để kiểm tra đường thực tế; chỉ loại B khi đã xác nhận an toàn.
+**Answer:** It may still remain via B. Run `dependencyInsight` to inspect actual paths; exclude on B only after verifying safety.
 
-### Bài 4. Tắt mọi transitive có phù hợp?
+### Exercise 4. Is Disabling All Transitives Appropriate?
 
-Bạn chỉ muốn bỏ X nhưng viết:
+You want to drop only X, yet write:
 
 ~~~kotlin
 implementation("org.example:parent:1.0") {
@@ -903,47 +903,47 @@ implementation("org.example:parent:1.0") {
 }
 ~~~
 
-**Đáp án:** Không tương đương. Nó loại mọi transitive qua parent, có thể bỏ cả Y/Z cần thiết. Nên dùng exclude đúng X.
+**Answer:** Not equivalent. It drops every transitive dependency through parent, potentially removing needed Y/Z libraries. Exclude only X instead.
 
-### Bài 5. Chọn scope
+### Exercise 5. Choosing the Right Scope
 
-Muốn xem module nào được ứng dụng Java dùng lúc chạy, giữa `compileClasspath` và `runtimeClasspath` chọn cái nào?
+To inspect which modules a Java application uses at runtime, do you pick `compileClasspath` or `runtimeClasspath`?
 
-**Đáp án:** `runtimeClasspath`. Kiểm tra thêm classpath của distribution/task nếu plugin đóng gói khác cấu hình này.
+**Answer:** `runtimeClasspath`. Also check distribution/task classpaths if your packaging plugin differs from it.
 
-### Bài 6. Lệnh truy vết module
+### Exercise 6. Tracing a Module Command
 
-Muốn biết module `commons-collections` đến từ đâu trong runtime:
+To find where `commons-collections` enters at runtime:
 
 ~~~bash
 gradle dependencyInsight --dependency commons-collections --configuration runtimeClasspath
 ~~~
 
-**Đáp án:** Lệnh trên đúng. Không dùng `--single-path` trong bước đầu nếu phải xem tất cả nhánh.
+**Answer:** That command is correct. Avoid `--single-path` initially when you need to see every branch.
 
-### Bài 7. Loại một group có nguy hiểm?
+### Exercise 7. Is Excluding a Whole Group Dangerous?
 
 ~~~kotlin
 exclude(group = "org.apache.commons")
 ~~~
 
-**Đáp án:** Có. Rule rộng có thể loại nhiều artifact của group. Chỉ ra `module` khi có bằng chứng cụ thể.
+**Answer:** Yes. A broad rule can drop multiple artifacts from the group. Specify `module` when supported by evidence.
 
-### Bài 8. Tại sao Java chương trình vẫn chạy sau exclude?
+### Exercise 8. Why Did the Java Program Still Run After Excluding?
 
-Thí nghiệm mục 7 sau exclusion in `collections3=false` nhưng `gradle run` thành công. Điều này chứng minh BeanUtils không bao giờ cần Commons Collections?
+In section 7, the experiment printed `collections3=false` after excluding, yet `gradle run` succeeded. Does that prove BeanUtils never needs Commons Collections?
 
-**Đáp án:** Không. Chương trình chỉ kiểm tra **sự hiện diện của class file**, không gọi tất cả BeanUtils APIs. Cần test các code paths được ứng dụng sử dụng.
+**Answer:** No. The program checked only **class file presence**, without calling all BeanUtils APIs. You must test the code paths your application actually uses.
 
-### Bài 9. Exclude và version conflict
+### Exercise 9. Exclude vs. Version Conflict
 
-Module X cần có nhưng version 1.2 bị lỗi; bạn muốn version 1.5. Có nên exclude X?
+Module X is needed, yet version 1.2 has a bug; you want version 1.5. Should you exclude X?
 
-**Đáp án:** Không mặc định. Dùng constraints/versions/platform đúng cách, kiểm tra compatibility và resolved graph.
+**Answer:** Not by default. Use proper constraints, versions, or platforms, and verify compatibility and the resolved graph.
 
-### Bài 10. Per-dependency vs per-configuration
+### Exercise 10. Per-Dependency vs. Per-Configuration
 
-So sánh:
+Compare:
 
 ~~~kotlin
 implementation("commons-beanutils:commons-beanutils:1.9.4") {
@@ -951,7 +951,7 @@ implementation("commons-beanutils:commons-beanutils:1.9.4") {
 }
 ~~~
 
-với:
+with:
 
 ~~~kotlin
 configurations.named("runtimeClasspath") {
@@ -959,39 +959,39 @@ configurations.named("runtimeClasspath") {
 }
 ~~~
 
-**Đáp án:** Đoạn đầu chỉ gắn exclusion lên một dependency declaration; đoạn sau gắn rule trên runtime configuration và có thể ảnh hưởng nhiều nhánh. Hai scope khác nhau, không thay thế máy móc cho nhau.
+**Answer:** The first attaches the exclusion to a single dependency declaration; the second applies a rule across the runtime configuration and can affect multiple branches. The two scopes differ and are not mechanically interchangeable.
 
-### Bài 11. Lỗi runtime
+### Exercise 11. Runtime Failure
 
-Sau khi exclude X, production xuất hiện `NoClassDefFoundError` của class thuộc X. Hành động hợp lý?
+After excluding X, production throws `NoClassDefFoundError` for a class in X. What is the reasonable action?
 
-**Đáp án:** Kiểm tra stacktrace/graph/runtime; gỡ exclusion nếu X là dependency bắt buộc hoặc thay bằng một giải pháp khác tương thích; thêm integration test code path gây lỗi.
+**Answer:** Inspect the stacktrace, graph, and runtime; remove the exclusion if X is required or switch to a compatible alternative, and add an integration test covering the failing code path.
 
-### Bài 12. Kiểm tra lại khi nâng thư viện
+### Exercise 12. Re-evaluating After a Library Upgrade
 
-Thư viện A v2 không còn phụ thuộc X như v1; rule exclude X còn tác dụng không?
+Library A v2 no longer depends on X as v1 did; does the exclude X rule still help?
 
-**Đáp án:** Có thể không còn cần. Hãy xem metadata/graph mới, loại bỏ rule thừa nếu đã xác minh và kiểm thử. Không mặc định giữ mọi exclusion vô hạn.
+**Answer:** It may no longer be needed. Inspect the new metadata and graph, and remove obsolete rules once verified and tested. Do not keep exclusions indefinitely by default.
 
-## 18. Tờ ghi nhớ
+## 18. Cheat Sheet
 
-| Cần làm gì? | Cú pháp / nguyên tắc |
+| Goal | Syntax / Principle |
 | --- | --- |
-| Loại một transitive module trong nhánh A | `implementation("A") { exclude(group = "g", module = "x") }` |
-| Loại module trong một configuration | `configurations.named("runtimeClasspath") { exclude(group = "g", module = "x") }` |
-| Tắt mọi transitive qua A | `isTransitive = false` — chỉ khi thực sự muốn điều đó |
-| Tìm resolved graph | `gradle dependencies --configuration runtimeClasspath` |
-| Truy nguyên module/phiên bản | `gradle dependencyInsight --dependency x --configuration runtimeClasspath` |
-| Một đường exclude, đường khác vẫn yêu cầu | Module **có thể vẫn xuất hiện** |
-| X tồn tại nhưng version không phù hợp | Constraints, BOM/platform, rich versions |
-| X cần bởi code path hiếm | **Không exclude** trước khi kiểm chứng chức năng |
-| Chỉ test mà runtime production khác | Kiểm tra cả distribution/smoke test |
-| Exclude cả group | Tránh nếu chỉ một module cần loại |
-| Gradle dependency exclude | **Không** phải file filtering hoặc bỏ task |
+| Exclude one transitive module on branch A | `implementation("A") { exclude(group = "g", module = "x") }` |
+| Exclude a module within one configuration | `configurations.named("runtimeClasspath") { exclude(group = "g", module = "x") }` |
+| Disable all transitives via A | `isTransitive = false` — only when genuinely intended |
+| View resolved graph | `gradle dependencies --configuration runtimeClasspath` |
+| Trace module/version origin | `gradle dependencyInsight --dependency x --configuration runtimeClasspath` |
+| One path excluded, another path still requests it | The module **may still appear** |
+| X is needed, wrong version chosen | Constraints, BOM/platform, rich versions |
+| X is needed in a rare code path | **Do not exclude** before verifying functionality |
+| Tests pass yet production runtime differs | Check distributions and run smoke tests |
+| Exclude an entire group | Avoid when only a single module should be excluded |
+| Gradle dependency exclude | **Not** file filtering or task skipping |
 
-**Kết luận:** Exclusion thành công không phải là làm cho dependency report ngắn nhất, mà là tạo classpath **đúng, đầy đủ và kiểm chứng được**. Bắt đầu từ nhu cầu thật, tìm mọi đường tới module, chỉ loại đúng group/module trong phạm vi nhỏ nhất, so sánh graph trước/sau, và kiểm thử các code paths sử dụng thư viện. Nếu module vẫn cần nhưng version không phù hợp, hãy giải quyết vấn đề **version** thay vì loại nó.
+**Conclusion:** A successful exclusion is not about making the dependency report as short as possible, but about producing a **correct, complete, and verified** classpath. Start from a real requirement, trace every path reaching the module, exclude only the exact group and module in the narrowest scope, compare graphs before and after, and test the code paths exercising the library. If the module is still needed yet the selected version is wrong, solve the **version** problem instead of excluding the module.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Gradle — How to Exclude Transitive Dependencies](https://docs.gradle.org/current/userguide/how_to_exclude_transitive_dependencies.html)
 - [Gradle — Best Practices for Dependencies](https://docs.gradle.org/current/userguide/best_practices_dependencies.html)

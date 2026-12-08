@@ -1,38 +1,38 @@
-# Chuẩn hóa Unicode và lựa chọn so khớp theo ký tự hay đơn vị mã
+# Unicode Normalization and Choosing Character vs. Code-Unit Matching
 
-**Tìm kiếm chuỗi** không chỉ là tìm một dãy ký tự giống nhau. Với dữ liệu Unicode, trước khi so khớp ta phải quyết định: **đơn vị nào được xem là một phần tử**, hai chuỗi “giống nhau” theo **cách hiểu nào**, và **chỉ số kết quả** được đo trên chuỗi nào. Cùng một văn bản có thể dài 6 đơn vị mã UTF-16, 4 Unicode code point và 4 grapheme cluster; hai chuỗi nhìn giống hệt nhau có thể khác các byte hoặc mã Unicode; một phép chuẩn hóa có thể rút ngắn hoặc làm dài chuỗi, khiến offset sau chuẩn hóa **không còn là offset trên chuỗi gốc**.
+**String searching** is not merely finding an identical sequence of characters. With Unicode data, before matching we must decide: **which unit counts as one element**, in **what sense** two strings are considered “equal”, and **on which string** result indices are measured. One text can be 6 UTF-16 code units, 4 Unicode code points, and 4 grapheme clusters long; two visually identical strings can have different bytes or Unicode codes; and normalization can shrink or lengthen a string, causing post-normalization offsets to **no longer point to valid positions in the original string**.
 
-Bài học này thuộc nhóm **Tìm kiếm chuỗi** của Computer Science Algorithms. Nội dung tập trung vào **chuẩn hóa Unicode và lựa chọn so khớp theo ký tự hay đơn vị mã**: UTF-8 byte, UTF-16 code unit, Unicode code point, extended grapheme cluster, so khớp chính xác và tương đương chuẩn hóa, NFC/NFD/NFKC/NFKD, vị trí/biên giới chồng lấn, xử lý emoji/chữ có dấu, mã Java 17+ chạy độc lập, kiểm thử và lưu ý về bảo toàn offset.
+This lesson belongs to **String Searching** in Computer Science Algorithms. It focuses on **Unicode normalization and choosing character vs. code-unit matching**: UTF-8 bytes, UTF-16 code units, Unicode code points, extended grapheme clusters, exact vs. canonically equivalent matching, NFC/NFD/NFKC/NFKD, boundaries and overlaps, handling emoji and accented characters, standalone Java 17+ code, testing, and offset-preservation caveats.
 
-## 1. Vấn đề: “một ký tự” có thể có bốn cách đếm khác nhau
+## 1. The Problem: One “Character” Can Be Counted in Four Ways
 
-Lấy văn bản `"A🙂B🙂"`. Người đọc thường thấy bốn hình/ký tự: A, 🙂, B, 🙂. Nhưng trong Java:
+Take the text `"A🙂B🙂"`. A reader sees four symbols/characters: `A`, `🙂`, `B`, `🙂`. Yet in Java:
 
-- `text.length() = 6`: Java `String` đếm **đơn vị mã UTF-16**.
-- `text.codePointCount(0, text.length()) = 4`: đếm **code point** của chuỗi Unicode hợp lệ.
-- Nếu phân đoạn theo extended grapheme cluster, ta nhận **4 cụm**.
-- Nếu mã hóa thành UTF-8, số byte là **10**: A một byte, hai emoji mỗi emoji bốn byte, B một byte. Số byte tùy encoding.
+- `text.length() = 6`: Java `String` counts **UTF-16 code units**.
+- `text.codePointCount(0, text.length()) = 4`: counts **code points** of a valid Unicode string.
+- Segmenting into extended grapheme clusters yields **4 clusters**.
+- Encoded in UTF-8, byte length is **10**: `A` takes 1 byte, each emoji takes 4 bytes, `B` takes 1 byte. Byte count depends on encoding.
 
-Mặc dù 4 code point và 4 grapheme tình cờ bằng nhau trong ví dụ này, **chúng không phải cùng một đơn vị**. Ví dụ `"e\u0301"` (chữ e và dấu sắc kết hợp) chứa **2 code point** nhưng thường là **1 grapheme cluster**; `"👩‍💻"` có nhiều code point nối với zero-width joiner (ZWJ) và thường hiển thị thành **một emoji/cụm**.
+Although 4 code points and 4 graphemes happen to match in this example, **they are not the same unit**. For instance, `"e\u0301"` (letter `e` plus combining acute accent) has **2 code points** yet typically **1 grapheme cluster**; `"👩‍💻"` uses multiple code points joined with zero-width joiner (ZWJ) and normally renders as **one emoji/cluster**.
 
-| Khái niệm | Đơn vị | Trong Java 17 | Khi phù hợp |
+| Concept | Unit | In Java 17 | When Appropriate |
 | --- | --- | --- | --- |
-| **Byte** | Một byte của bản mã UTF-8, UTF-16LE, v.v. | `getBytes(charset)` | Giao thức, tệp, byte offset, tìm kiếm trực tiếp trong dữ liệu đã mã hóa |
-| **UTF-16 code unit** | 16 bit của `char` | `length()`, `charAt()`, `indexOf()` | API `String`, chỉ số substring Java, dữ liệu đã quy ước offset UTF-16 |
-| **Unicode code point** | Một giá trị Unicode vô hướng hợp lệ | `codePoints()`, `codePointAt()`, `offsetByCodePoints()` | Xử lý mã chữ, thuật toán cần phần tử là code point |
-| **Extended grapheme cluster** | Một chuỗi code point thường được cảm nhận như một ký tự hiển thị | `Pattern.compile("\\X")` | Tránh cắt vỡ dấu ghép, skin tone, emoji ZWJ, ký tự hiển thị |
+| **Byte** | One byte of UTF-8, UTF-16LE, etc. | `getBytes(charset)` | Protocols, files, byte offsets, searching directly in encoded bytes |
+| **UTF-16 code unit** | 16-bit `char` | `length()`, `charAt()`, `indexOf()` | `String` APIs, Java `substring` indices, UTF-16 offset contracts |
+| **Unicode code point** | One valid Unicode scalar value | `codePoints()`, `codePointAt()`, `offsetByCodePoints()` | Character-code processing, algorithms taking code points as elements |
+| **Extended grapheme cluster** | Code-point sequence perceived as one display character | `Pattern.compile("\\X")` | Avoiding splitting combining marks, skin tones, ZWJ emoji, visible glyphs |
 
-**Ghi nhớ:** “Ký tự” trong tài liệu nghiệp vụ thường hàm ý *ký tự người dùng nhìn thấy*, nhưng `char` của Java **không** có nghĩa đó. Đừng dùng `String.length()` để kết luận số ký tự hiển thị, và đừng dùng code point để bảo đảm không cắt rời emoji ghép nhiều code point.
+**Takeaway:** “Character” in business requirements usually implies *user-perceived character*, which Java `char` **is not**. Never use `String.length()` as the visible character count, and never rely on code points to prevent splitting multi-code-point emoji.
 
-### Tại sao byte offset khác String offset?
+### Why Do Byte Offsets Differ from `String` Offsets?
 
-Chuỗi Java thường được truy cập qua API UTF-16. Nếu truyền văn bản UTF-8 từ tệp/network, một emoji có thể chiếm **4 byte** nhưng **2 UTF-16 code unit** và **1 code point**. Nếu kết quả tìm kiếm phải trả offset byte trong tệp, phải có cơ chế ánh xạ sau khi giải mã hoặc tìm kiếm trực tiếp trong chuỗi byte với quy tắc mã hóa hợp lệ. Không được đem chỉ số `charAt` rồi gắn nhãn “byte offset”.
+Java strings are normally accessed through UTF-16 APIs. If UTF-8 text arrives from a file or network, an emoji can occupy **4 bytes**, **2 UTF-16 code units**, and **1 code point**. If search results must report byte offsets in the file, map offsets during decoding or search directly in the byte sequence respecting encoding rules. Never take a `charAt` index and label it a “byte offset.”
 
-## 2. UTF-16: đơn vị mã và cặp surrogate
+## 2. UTF-16: Code Units and Surrogate Pairs
 
-UTF-16 biểu diễn nhiều code point thuộc Basic Multilingual Plane (BMP) bằng một code unit 16 bit, nhưng các code point ngoài BMP cần **cặp surrogate**: một `high surrogate` và một `low surrogate`.
+UTF-16 encodes code points inside the Basic Multilingual Plane (BMP) as a single 16-bit code unit, while code points outside the BMP require a **surrogate pair**: one `high surrogate` and one `low surrogate`.
 
-Với `"A🙂B🙂"` (chỉ số UTF-16, đánh từ 0):
+For `"A🙂B🙂"` (0-based UTF-16 indices):
 
 ~~~text
 UTF-16 index:    0     1       2       3     4       5
@@ -40,70 +40,70 @@ UTF-16 index:    0     1       2       3     4       5
 Code point:      A       🙂            B       🙂
 ~~~
 
-- `text.charAt(1)` trả **nửa đầu** surrogate của emoji đầu tiên; nó không phải toàn bộ emoji.
-- `text.codePointAt(1)` trả code point của emoji khi bắt đầu tại high surrogate hợp lệ.
-- `text.indexOf("🙂")` trả **1**. Để tìm tiếp, vị trí thứ hai của emoji là **4**.
-- Code point index của hai emoji tương ứng là **1** và **3**.
-- Grapheme index của chúng trong ví dụ này cũng là **1** và **3**.
+- `text.charAt(1)` returns the **first half** surrogate of the first emoji; it is not the complete emoji.
+- `text.codePointAt(1)` returns the emoji's code point when called at a valid high surrogate.
+- `text.indexOf("🙂")` returns **1**. Continuing further, the second emoji sits at **4**.
+- The code-point indices of the two emoji are **1** and **3**.
+- Their grapheme indices in this example are also **1** and **3**.
 
-**Lỗi điển hình:** cắt chuỗi bằng `substring(0,2)` có thể để lại high surrogate mà không có low surrogate, tạo chuỗi UTF-16 **không hợp lệ** đối với nhiều yêu cầu Unicode. Với dữ liệu đến từ nguồn không đáng tin, nên xác định chính sách xử lý surrogate cô lập: **từ chối**, thay bằng replacement character, hoặc giữ như đơn vị mã thô. Bài và chương trình demo chọn **từ chối surrogate cô lập**.
+**Classic bug:** slicing with `substring(0,2)` leaves a high surrogate without its low surrogate, producing **invalid UTF-16** for many Unicode consumers. For untrusted input, define an explicit policy for unpaired surrogates: **reject**, replace with a replacement character, or treat as raw code units. This lesson and demo choose to **reject unpaired surrogates**.
 
-### Biên giới của mẫu rỗng theo UTF-16
+### Empty-Pattern Boundaries in UTF-16
 
-Trong bài, mẫu rỗng khớp tại **mọi ranh giới giữa các đơn vị của hệ đang chọn**, kể cả ranh giới nằm giữa high/low surrogate trong cách đếm UTF-16. Ví dụ `"A🙂"` có length 3, nên kết quả UTF-16 của mẫu rỗng là `[0,1,2,3]`; vị trí **2** là giữa hai code unit của emoji. Đây là quy ước toán học cho phép tìm kiếm **zero-length pattern**, **không** phải lời khuyên đặt con trỏ văn bản ở giữa một emoji.
+In this lesson, an empty pattern matches at **every boundary between units of the chosen system**, including between a high and low surrogate under UTF-16 counting. For example `"A🙂"` has length 3, so its UTF-16 empty-pattern boundaries are `[0,1,2,3]`; index **2** lies inside the emoji's surrogate pair. This is a mathematical convention for **zero-length patterns**, **not** advice to place a text cursor inside an emoji.
 
-Với code point/grapheme, mẫu rỗng chỉ khớp ở biên giới code point/grapheme tương ứng; nó **không** tạo offset ở giữa surrogate pair. Nếu nghiệp vụ không cho phép mẫu rỗng, hãy báo lỗi ngay thay vì dùng quy ước này.
+Under code points or graphemes, an empty pattern matches only at code-point or grapheme boundaries respectively; it **never** yields offsets inside a surrogate pair. If business logic disallows empty patterns, reject them upfront rather than using this convention.
 
-## 3. Code point: đúng mã Unicode nhưng chưa phải ký tự hiển thị
+## 3. Code Points: Exact Unicode Codes, Not Yet Visible Characters
 
-**Unicode code point** là đơn vị nhận dạng của Unicode, ví dụ chữ `é` (U+00E9), dấu sắc kết hợp (U+0301), emoji 🙂 (U+1F642). Code point có thể được biểu diễn bằng **một hoặc hai UTF-16 code unit**.
+A **Unicode code point** is a numeric Unicode identifier, such as `é` (`U+00E9`), combining acute accent (`U+0301`), or emoji `🙂` (`U+1F642`). A code point can take **one or two UTF-16 code units**.
 
-Trong Java:
+In Java:
 
 ~~~java
 String s = "A🙂B🙂";
 int units = s.length();                       // 6
 int points = s.codePointCount(0, s.length()); // 4
-int[] cp = s.codePoints().toArray();          // 4 phần tử
+int[] cp = s.codePoints().toArray();          // 4 elements
 int secondEmojiUtf16 = s.offsetByCodePoints(0, 3); // 4
 ~~~
 
-Ví dụ trên là **mẩu mã minh họa**, còn chương trình Java chạy độc lập ở mục 11 triển khai đầy đủ và kiểm tra kết quả.
+The snippet above is **illustrative only**; the standalone runnable Java program in Section 11 implements and verifies everything end-to-end.
 
-So khớp theo code point có nghĩa biến hai chuỗi hợp lệ thành hai dãy số nguyên Unicode, rồi tìm dãy mẫu trong dãy văn bản. **Thứ tự và số lượng code point** phải bằng nhau ở chỗ tìm thấy.
+Code-point matching converts two valid strings into integer sequences of Unicode codes and searches for the pattern sequence in the text sequence. **Both the order and count of code points** must match at any reported location.
 
-Một điểm quan trọng: trong `"e\u0301"`, mẫu `"e"` sẽ **khớp theo code point** ngay tại phần tử đầu, dù nó mới là một phần của grapheme `é`. Nếu bài toán yêu cầu không tìm/cắt **bên trong một ký tự hiển thị**, so khớp code point đơn thuần chưa đủ.
+Crucially: in `"e\u0301"`, pattern `"e"` **matches by code point** at index 0, even though it is only part of the grapheme `é`. When searching/slicing must never split **inside a visible character**, code-point matching alone is insufficient.
 
-### Bảo toàn offset UTF-16 khi dùng code point
+### Preserving UTF-16 Offsets When Using Code Points
 
-Nếu kết quả là code point index i nhưng API tiếp theo cần Java `substring`, hãy tính biên giới UTF-16 bằng:
+Given a code-point index `i`, if a downstream API expects a Java `substring` index, compute the UTF-16 boundary via:
 
 `s.offsetByCodePoints(0, i)`.
 
-Với việc tìm nhiều vị trí, tính một lần mảng **offset của mọi biên giới code point** để tránh quét lại từ đầu cho mỗi kết quả. Mã demo trả mỗi vị trí theo dạng `i@u`, trong đó i là **ordinal code point**, u là **UTF-16 offset trên chuỗi gốc**.
+When converting many positions, precompute an array of **UTF-16 offsets for all code-point boundaries** once rather than scanning from the beginning for every result. The demo reports each hit as `i@u`, where `i` is the **code-point ordinal** and `u` is the **UTF-16 offset in the original string**.
 
-Khi chọn so khớp code point, nhớ kiểm tra surrogate cô lập trước. `String.codePoints()` có hành vi cung cấp giá trị cho surrogate không ghép, nhưng những giá trị đó **không phải Unicode scalar value hợp lệ**. Chương trình demo áp dụng chính sách strict để mô hình có ý nghĩa rõ.
+When opting for code-point matching, validate against unpaired surrogates first. `String.codePoints()` yields integer values for lone surrogates, yet those values are **not valid Unicode scalar values**. The demo enforces strict validation so the model stays well-defined.
 
-## 4. Grapheme cluster: ký tự hiển thị có thể gồm nhiều code point
+## 4. Grapheme Clusters: Visible Characters Can Span Multiple Code Points
 
-Unicode định nghĩa **extended grapheme cluster** gần với đơn vị mà người dùng muốn chọn/xóa/di chuyển con trỏ theo “ký tự”. Ví dụ:
+Unicode defines **extended grapheme clusters** to approximate the units users expect when selecting, deleting, or moving a cursor by “character.” Examples:
 
-- `"e\u0301"`: chữ e + dấu sắc kết hợp → thường **một grapheme**.
-- `"👍🏽"`: emoji ngón tay cái + modifier màu da → thường **một grapheme**.
-- `"👩‍💻"`: người phụ nữ + zero-width joiner + laptop → thường **một grapheme**.
-- `"🇻🇳"`: hai regional indicator → thường **một grapheme cờ**.
+- `"e\u0301"`: letter `e` + combining acute accent → normally **one grapheme**.
+- `"👍🏽"`: thumbs-up emoji + skin-tone modifier → normally **one grapheme**.
+- `"👩‍💻"`: woman + zero-width joiner + laptop → normally **one grapheme**.
+- `"🇻🇳"`: two regional indicators → normally **one flag grapheme**.
 
-Một đoạn mã nhỏ có thể có một code point nhưng chưa phải grapheme hoàn chỉnh. Ví dụ, trong `"👩‍💻!"`:
+A short code sequence can form a valid code point without being a complete grapheme. For example, in `"👩‍💻!"`:
 
-- Mẫu `"👩"` **khớp** ở UTF-16 offset 0 nếu chỉ xét dãy code unit.
-- Mẫu cũng **khớp** ở code point index 0 nếu chỉ xét dãy code point.
-- Mẫu **không khớp như một grapheme cluster nguyên vẹn**, vì grapheme đầu tiên của văn bản là toàn bộ `"👩‍💻"`.
+- Pattern `"👩"` **matches** at UTF-16 offset 0 under code-unit matching.
+- It also **matches** at code-point index 0 under code-point matching.
+- It **does not match as a whole grapheme cluster**, because the text's first grapheme is the entire `"👩‍💻"`.
 
-Đó là sự khác nhau về **ngữ nghĩa** của “tìm kiếm”: tìm chuỗi con theo mã có thể hợp lệ cho xử lý dữ liệu, nhưng gây hành vi khó hiểu khi người dùng muốn tìm **emoji độc lập**.
+That illustrates the **semantic** difference: code-level substring matching can be right for raw data processing, while producing surprising results when users expect **whole-emoji** matching.
 
-### Phân đoạn grapheme trong Java 17
+### Grapheme Segmentation in Java 17
 
-Java Regex hỗ trợ `\\X` để khớp một **extended grapheme cluster**:
+Java Regex supports `\\X` to match one **extended grapheme cluster**:
 
 ~~~java
 Pattern p = Pattern.compile("\\X");
@@ -115,49 +115,49 @@ while (m.find()) {
 }
 ~~~
 
-Đây là **đoạn minh họa**, cần `import java.util.regex.Pattern` và `Matcher` hoặc dùng toàn văn ở mục 11. `Matcher.start()` và `end()` vẫn là **offset UTF-16**, dù thứ đang được phân đoạn là grapheme.
+This is an **illustrative snippet** requiring `import java.util.regex.Pattern` and `Matcher`, or use the full program in Section 11. Note that `Matcher.start()` and `end()` still return **UTF-16 offsets**, even while segmenting graphemes.
 
-**Lưu ý:** grapheme theo quy tắc Unicode là gần với ký tự người dùng cảm nhận nhưng không bảo đảm phản ánh mọi quy ước chữ viết/hiển thị/font/locale. Quy tắc phân đoạn và bảng Unicode có thể được cập nhật giữa các phiên bản JDK. Nếu kết quả phải đồng nhất giữa hệ thống khác nhau, cần kiểm thử phiên bản Unicode và giao thức dữ liệu, không chỉ tên hàm.
+**Note:** Unicode grapheme rules approximate user-perceived characters, yet cannot reflect every script/display/font/locale convention. Segmentation rules and Unicode tables can also change across JDK releases. Whenever cross-system consistency is critical, verify the Unicode version and data tables, not just the method name.
 
-## 5. Tương đương nhìn thấy và tương đương mã Unicode
+## 5. Visual Equivalence vs. Unicode Code Equivalence
 
-Hai chuỗi có thể hiển thị gần như nhau nhưng có dãy code point khác:
+Two strings can look virtually identical while having different code-point sequences:
 
 ~~~text
-Chuỗi A:  "é"        U+00E9
-Chuỗi B:  "e\u0301"  U+0065 U+0301
+String A:  "é"        U+00E9
+String B:  "e\u0301"  U+0065 U+0301
 ~~~
 
-Trong Java, so sánh `"é".equals("e\u0301")` là **false**, vì `String.equals` so sánh dãy code unit, không tự chuẩn hóa Unicode. Nhưng hai chuỗi này **tương đương chuẩn tắc (canonical equivalent)** theo Unicode; sau chuẩn hóa NFC chúng trở thành cùng một dãy chuẩn.
+In Java, `"é".equals("e\u0301")` is **false**, because `String.equals` compares code units without normalizing Unicode. Yet these two strings are **canonically equivalent** in Unicode; after NFC normalization they become identical sequences.
 
-Đây là lý do một hệ thống tìm kiếm tiếng Việt/châu Âu có dấu có thể báo **“không tìm thấy”** dù người dùng nhìn hai từ giống nhau: một chuỗi được lưu ở dạng ký tự dựng sẵn, chuỗi còn lại ở dạng chữ cái cơ sở và dấu kết hợp.
+This explains why a Vietnamese or accented European text search can report **“not found”** even when both words look identical to a user: one string uses precomposed characters while the other uses base letters plus combining marks.
 
-### Chuẩn hóa không phải xóa dấu
+### Normalization Is Not Accent Stripping
 
-Chuẩn hóa Unicode như NFC/NFD **không xóa dấu** khỏi chữ. Ví dụ `"é"` sau NFD thành `"e\u0301"`, vẫn **có dấu** dưới dạng combining mark. Tìm kiếm “bỏ qua dấu” (accent-insensitive) là một yêu cầu khác và thường cần chính sách xử lý nhiều trường hợp, ví dụ lựa chọn có xóa combining mark hay không. Làm mất dấu không phải một phép biến đổi luôn an toàn cho tên người, định danh hay ngữ nghĩa ngôn ngữ.
+Unicode normalization like NFC/NFD **does not remove diacritics**. For instance `"é"` under NFD becomes `"e\u0301"`, still **retaining its accent** as a combining mark. “Accent-insensitive” search is a separate requirement needing explicit rules (such as deciding whether/how to strip combining marks). Stripping accents can alter names, identifiers, and linguistic meaning.
 
-### Chuẩn hóa không phải tự động không phân biệt hoa/thường
+### Normalization Does Not Automatically Make Search Case-Insensitive
 
-NFC/NFD/NFKC/NFKD **không phải** thuật toán Unicode full case folding. `"A"` và `"a"` vẫn khác dưới NFC. Nếu muốn tìm kiếm không phân biệt hoa/thường, cần đặc tả thêm xử lý case folding, locale, biến đổi có thể tăng/giảm số ký tự và ánh xạ offset. Không nên chỉ gọi `toLowerCase()` rồi cho rằng đã giải xong mọi trường hợp Unicode.
+NFC/NFD/NFKC/NFKD are **not** full Unicode case folding. `"A"` and `"a"` remain distinct under NFC. Case-insensitive matching requires specifying case folding, locale policies, transformations that expand/shrink character counts, and offset mapping. Do not just call `toLowerCase()` and assume every Unicode edge case is solved.
 
-## 6. Bốn dạng chuẩn hóa Unicode
+## 6. Four Unicode Normalization Forms
 
-Java cung cấp `java.text.Normalizer` với các dạng `Normalizer.Form`:
+Java provides `java.text.Normalizer` with `Normalizer.Form` values:
 
-| Dạng | Tên | Ý nghĩa | Ví dụ khái niệm |
+| Form | Name | Meaning | Conceptual Example |
 | --- | --- | --- | --- |
-| **NFD** | Canonical Decomposition | Phân rã theo tương đương chuẩn tắc | `é → e + dấu sắc` |
-| **NFC** | Canonical Decomposition + Composition | Phân rã rồi tổng hợp chuẩn tắc khi hợp lệ | `e + dấu sắc → é` |
-| **NFKD** | Compatibility Decomposition | Phân rã cả các dạng tương thích | `① → 1`, nhiều chữ kiểu trình bày biến đổi |
-| **NFKC** | Compatibility Decomposition + Composition | Phân rã tương thích rồi tổng hợp | `① → 1`, có thể làm mất phân biệt hình thức |
+| **NFD** | Canonical Decomposition | Decomposes by canonical equivalence | `é → e + combining acute` |
+| **NFC** | Canonical Decomposition + Composition | Decomposes then canonically recomposes where valid | `e + combining acute → é` |
+| **NFKD** | Compatibility Decomposition | Also decomposes compatibility variants | `① → 1`, presentation forms decomposed |
+| **NFKC** | Compatibility Decomposition + Composition | Compatibility decomposition followed by composition | `① → 1`, can merge stylistic distinctions |
 
-**NFC/NFD** cố gắng đưa các chuỗi **tương đương chuẩn tắc** về dạng nhất quán. **NFKC/NFKD** thực hiện thêm các **biến đổi tương thích** rộng hơn, có thể gộp các ký hiệu vốn người dùng hoặc hệ thống muốn phân biệt. Ví dụ:
+**NFC/NFD** bring **canonically equivalent** strings into a consistent form. **NFKC/NFKD** apply broader **compatibility transformations**, merging symbols that users or systems may actually want to keep distinct. Examples:
 
-- `Normalizer.normalize("①", NFKC)` tạo `"1"`.
-- `Normalizer.normalize("ﬃ", NFKC)` tạo `"ffi"`.
-- `"①"` và `"1"` **không** bằng nhau dưới NFC, nhưng **có thể** bằng nhau dưới NFKC.
+- `Normalizer.normalize("①", NFKC)` yields `"1"`.
+- `Normalizer.normalize("ﬃ", NFKC)` yields `"ffi"`.
+- `"①"` and `"1"` are **not** equal under NFC, yet **become** equal under NFKC.
 
-**Không tự dùng NFKC** cho định danh pháp lý, chuỗi mật khẩu, mã sản phẩm, trường chứa ký hiệu đặc thù hoặc văn bản mà phân biệt ký hiệu tương thích là quan trọng. Nếu xác thực/security liên quan, phải theo tiêu chuẩn/cấu hình xác thực cụ thể, không phát minh quy tắc chuẩn hóa.
+**Do not blindly use NFKC** for legal identifiers, passwords, product codes, specialized notation, or text where compatibility distinctions matter. For security or authentication, follow the specific standard for that domain rather than inventing normalization rules.
 
 ### Java 17
 
@@ -171,132 +171,132 @@ boolean normalized = Normalizer.isNormalized(
         nfc, Normalizer.Form.NFC);
 ~~~
 
-Chuẩn hóa là phép **biến đổi chuỗi**. Nó có thể thay đổi cách biểu diễn Unicode và độ dài theo code unit/code point, thậm chí thay đổi ranh giới so khớp khi dùng compatibility form. Phải **chuẩn hóa cả văn bản và mẫu theo cùng chính sách** nếu muốn so tương đương sau chuẩn hóa; chỉ chuẩn hóa một phía là không đủ.
+Normalization is a **string transformation**. It can alter Unicode representation and lengths in code units or code points, and even shift match boundaries under compatibility forms. Always **normalize both text and pattern with the same policy** when post-normalization equivalence is wanted; normalizing only one side is insufficient.
 
-## 7. Bẫy chỉ số: vị trí trên chuỗi đã chuẩn hóa không phải vị trí gốc
+## 7. Offset Trap: Positions on Normalized Text Are Not Original Positions
 
-Một ví dụ ngắn:
+A short example:
 
 ~~~text
 original   = "e\u0301X"
 NFC        = "éX"
 
-original.indexOf("X") = 2 (UTF-16 offset gốc)
-NFC.indexOf("X")      = 1 (UTF-16 offset đã chuẩn hóa)
+original.indexOf("X") = 2 (original UTF-16 offset)
+NFC.indexOf("X")      = 1 (normalized UTF-16 offset)
 ~~~
 
-Chuỗi ban đầu chứa e, dấu sắc kết hợp, X = **3 code unit**. Chuỗi sau NFC chứa é, X = **2 code unit**.
+The original string contains `e`, combining acute, `X` = **3 code units**. The NFC string contains `é`, `X` = **2 code units**.
 
-Nếu tìm kiếm trên bản sao đã chuẩn hóa rồi trả `1` như chỉ số trên văn bản **gốc**, người dùng sẽ đặt con trỏ vào **dấu sắc** thay vì chữ X. Đây là lỗi data alignment, không phải lỗi thuật toán tìm mẫu.
+Searching the normalized copy and returning `1` as an offset into the **original** text places the highlight on the **combining mark** instead of `'X'`. That is a data-alignment bug, not a matching-algorithm bug.
 
-Nguyên tắc:
+Principles:
 
-1. **Biết rõ hệ chỉ số yêu cầu:** byte, UTF-16 code unit, code point hay grapheme.
-2. **Biết rõ hệ văn bản:** bản gốc hay bản đã biến đổi.
-3. Nếu chỉ trả kết quả trên **bản đã chuẩn hóa**, phải gắn nhãn offset normalized.
-4. Nếu API cần offset **trên bản gốc**, phải lưu **ánh xạ vị trí có thể chứng minh được** qua biến đổi hoặc chọn một phép so khớp giữ nguyên ranh giới gốc.
-5. Khi biến đổi có thể **gộp, tách, sắp xếp lại** phần tử, không tồn tại phép chuyển đổi offset đơn giản bằng cộng một hằng số cho mọi vị trí.
+1. **Know the required index unit:** byte, UTF-16 code unit, code point, or grapheme.
+2. **Know the target string coordinate space:** original or transformed.
+3. If returning offsets on the **normalized text**, label them explicitly as normalized offsets.
+4. If the API requires offsets **in the original text**, maintain a **provably accurate position mapping** through the transformation or choose a matching unit that preserves original boundaries.
+5. Whenever a transformation can **merge, split, or reorder** elements, no constant-offset formula works across all positions.
 
-### Cách bảo toàn offset gốc trong demo
+### How the Demo Preserves Original Offsets
 
-Chương trình Java ở mục 11 cung cấp một chế độ rất cụ thể:
+The Java program in Section 11 provides one concrete mode:
 
-- Phân đoạn **văn bản gốc** và **mẫu gốc** thành các grapheme cluster.
-- Chuẩn hóa **từng cluster riêng** bằng NFC hoặc NFKC (nếu yêu cầu).
-- So khớp **danh sách cluster sau biến đổi** theo từng cluster.
-- Khi gặp match, trả về **UTF-16 offset bắt đầu của cluster trên văn bản gốc**, đã ghi nhận khi phân đoạn.
+- Segment **original text** and **original pattern** into grapheme clusters.
+- Normalize **each cluster individually** using NFC or NFKC (if requested).
+- Match the **transformed cluster lists** token by token.
+- On a match, return the **original UTF-16 start offset of the cluster** recorded during segmentation.
 
-Cách này hữu ích khi **định nghĩa match là dãy grapheme cluster trọn vẹn** và mỗi cluster được so sánh theo NFC. Nhưng phải nói rõ giới hạn:
+This works cleanly when **a match is defined as a sequence of whole grapheme clusters**, each compared under NFC. However, state its limitation explicitly:
 
-> **So khớp chuỗi token grapheme đã chuẩn hóa từng token không đồng nghĩa với tìm substring tùy ý sau khi chuẩn hóa toàn bộ chuỗi.**
+> **Matching normalized grapheme tokens individually is not identical to arbitrary substring matching after normalizing the entire string.**
 
-Ví dụ `"ﬃ"` là **1 grapheme**; dưới NFKC nó thành chuỗi `"ffi"` nhưng nếu giữ mỗi grapheme là **một token**, nó vẫn là một token có giá trị chuỗi `"ffi"`. Mẫu `"ffi"` là **3 grapheme token**, nên phép tìm kiếm **theo chuỗi token** không báo match dù **NFKC toàn chuỗi** của hai bên bằng nhau. Đây là lựa chọn ngữ nghĩa minh bạch, không phải lỗi của bộ chuẩn hóa.
+For instance, `"ﬃ"` is **1 grapheme**; under NFKC it becomes `"ffi"`, yet if each grapheme stays **one token**, it remains a single token with value `"ffi"`. Pattern `"ffi"` consists of **3 grapheme tokens**, so **token-sequence** search returns no match even though **whole-string NFKC** matches both sides. This is an explicit semantic choice, not a bug in the normalizer.
 
-Nếu muốn **full-string NFKC substring matching** và vẫn giữ offset gốc một cách tổng quát, cần hệ thống **position/span mapping** phù hợp với phép biến đổi, kể cả tình huống một cluster biến thành nhiều ký tự. Không thể chỉ áp `String.indexOf` trên bản chuẩn hóa rồi trả chỉ số như thể đó là offset gốc.
+To support **full-string NFKC substring matching** while preserving original offsets in general, you need full **position/span provenance** through normalization, including when one cluster expands into multiple characters. You cannot just run `String.indexOf` on the normalized text and return its index as an original offset.
 
-## 8. So khớp theo code unit, code point, hay grapheme?
+## 8. Match by Code Unit, Code Point, or Grapheme?
 
-Chọn dựa trên **đề bài và cách người dùng hiểu kết quả**, không dựa trên việc cách nào có tên nghe hiện đại nhất.
+Choose based on **the specification and how callers consume results**, not by whichever term sounds newest.
 
-| Nhu cầu | Đơn vị nên xét | Vì sao |
+| Need | Unit to Consider | Why |
 | --- | --- | --- |
-| Tìm substring theo hợp đồng Java `String`, trả index cho `substring` | **UTF-16 code unit** | Khớp trực tiếp hệ tọa độ `charAt/indexOf` |
-| So sánh dãy mã Unicode bất kể mỗi mã chiếm 1 hay 2 UTF-16 unit | **Code point** | Tránh tách một supplementary code point thành hai đơn vị |
-| Tìm “ký tự người dùng nhìn thấy” hoàn chỉnh | **Grapheme cluster** | Tránh match chỉ một phần dấu ghép, skin tone, emoji ZWJ |
-| Tìm không phân biệt dạng tổ hợp dấu chuẩn tắc | **Chọn đơn vị + NFC/NFD** | Định nghĩa thêm tương đương chuẩn tắc |
-| Tìm không phân biệt ký hiệu tương thích | **NFKC/NFKD theo chính sách** | Có thể gộp các ký hiệu phân biệt về mặt ngữ nghĩa |
-| Xử lý offset bên trong file UTF-8 | **Byte sau xác định encoding** | UTF-16 offset không phải byte offset |
-| Chuỗi chứa thứ tự hiển thị phức tạp và ký tự nhiều script | **Unicode segmentation/locale-aware processing** | Vị trí hiển thị không chỉ phụ thuộc độ dài code unit |
+| Substring matching per Java `String` contract, feeding `substring` | **UTF-16 code unit** | Aligns directly with `charAt`/`indexOf` |
+| Comparing Unicode code sequences regardless of 1- vs. 2-unit encoding | **Code point** | Avoids splitting a supplementary code point |
+| Matching complete “user-visible characters” | **Grapheme cluster** | Avoids partial matches on combining marks, skin tones, ZWJ emoji |
+| Ignoring canonical accent encoding differences | **Chosen unit + NFC/NFD** | Adds canonical equivalence |
+| Ignoring compatibility glyph variants | **NFKC/NFKD per policy** | Merges compatibility variants (check semantics first) |
+| Byte offsets inside UTF-8 files | **Bytes under fixed encoding** | UTF-16 offsets are not byte offsets |
+| Complex multi-script rendering order | **Unicode segmentation/locale-aware rules** | Display positions involve more than code-unit length |
 
-**Không có một chế độ đúng cho mọi yêu cầu.** Trong trình soạn thảo văn bản, người dùng thường muốn tìm nguyên grapheme. Trong một parser xử lý mẫu gồm ký tự cú pháp, tìm code point có thể đủ. Trong một API Java yêu cầu offset `String`, trả UTF-16 là tự nhiên. Trong công cụ kiểm tra byte-stream, phải giữ đúng encoding và byte offsets.
+**No single mode fits every task.** In a text editor, users usually expect whole-grapheme matching. In a syntax parser, code-point matching may suffice. In a Java API taking `String` offsets, UTF-16 is natural. In a byte-stream inspector, preserve exact encoding and byte offsets.
 
-### Case folding, locale và collation không phải cùng khái niệm
+### Case Folding, Locale, and Collation Are Distinct Concepts
 
-- **Normalization:** xác định dạng Unicode nhất quán.
-- **Case-insensitive matching:** cho phép các chữ thuộc quan hệ chữ hoa/thường tương ứng, có thể cần Unicode case folding.
-- **Collation:** so sánh/sắp xếp theo quy tắc ngôn ngữ, có thể coi một số chuỗi khác nhau là tương đương ở một mức độ nào đó.
-- **Accent-insensitive matching:** chính sách bỏ qua khác biệt dấu; không đơn thuần là NFC.
+- **Normalization:** standardizes Unicode canonical/compatibility encoding.
+- **Case-insensitive matching:** equates uppercase/lowercase counterparts, often requiring Unicode case folding.
+- **Collation:** language-specific comparison/sorting rules that may treat distinct strings as equivalent at a chosen strength level.
+- **Accent-insensitive matching:** policy ignoring diacritic differences; not simply NFC.
 
-Một hệ thống có thể cần kết hợp chúng nhưng phải **quy định thứ tự biến đổi** và test offset. Đừng giả định `String.equalsIgnoreCase`, `toLowerCase(Locale.ROOT)`, `Normalizer` và `Collator` luôn tạo cùng tập match.
+A system may combine several of these, provided it **defines transformation order** and tests offsets carefully. Never assume `String.equalsIgnoreCase`, `toLowerCase(Locale.ROOT)`, `Normalizer`, and `Collator` yield identical matches.
 
-## 9. Đường biên, vị trí chồng lấn và mẫu rỗng
+## 9. Boundaries, Overlapping Positions, and Empty Patterns
 
-Với **so khớp theo một đơn vị đã chọn** (UTF-16 unit, code point hoặc grapheme token), hãy định nghĩa:
+For **matching over a chosen unit** (UTF-16 code unit, code point, or grapheme token), define:
 
-- Văn bản gồm n phần tử theo đơn vị đó.
-- Mẫu gồm m phần tử theo cùng đơn vị.
-- Với m>0, các vị trí bắt đầu hợp lệ là `0..n−m`.
-- Nếu m>n, không có match.
-- Nếu m=0, quy ước của bài trả mọi biên giới `0..n`.
-- Nếu tìm **tất cả** lần xuất hiện, dịch vị trí bắt đầu **1 phần tử** sau mỗi lần, kể cả khi vừa có match, để cho phép chồng lấn.
+- Text consists of `n` elements in that unit.
+- Pattern consists of `m` elements in the same unit.
+- For `m>0`, valid start indices are `0..n−m`.
+- If `m>n`, no match exists.
+- If `m=0`, this lesson returns all boundaries `0..n`.
+- When finding **all** occurrences, advance start position by **1 element** at each step, even after a match, to preserve overlaps.
 
-Ví dụ với `"aaaa"` và mẫu `"aa"`, kết quả trong cả ba hệ đơn vị thường là `[0,1,2]`, không phải chỉ `[0,2]`. Với emoji ghép nhiều code point, dịch **một grapheme token** chứ không dịch một code point nếu mục tiêu là tìm nguyên grapheme.
+For `"aaaa"` and pattern `"aa"`, the result in all three unit systems is `[0,1,2]`, not `[0,2]`. With multi-code-point emoji, advancing **one grapheme token** rather than one code point preserves whole-grapheme semantics.
 
-Với một kết quả dạng `i@u` trong demo:
-- `i`: chỉ số bắt đầu tính theo code point hoặc grapheme token của **văn bản gốc**.
-- `u`: UTF-16 offset ở đầu phần tử thứ i trong **văn bản gốc**.
+For results formatted `i@u` in the demo:
+- `i`: start index measured in code points or grapheme tokens of the **original text**.
+- `u`: original **UTF-16 offset** at the start of element `i`.
 
-Ví dụ `[1@1,3@4]` nghĩa là hai match ở vị trí code point/grapheme 1 và 3, tương ứng Java `String` offset 1 và 4. Không lẫn hai hệ chỉ số trong API.
+For example `[1@1,3@4]` denotes matches at code-point/grapheme indices 1 and 3, corresponding to Java `String` offsets 1 and 4. Never mix the two coordinate systems in an API.
 
-## 10. Chi phí và tính đúng của phép so khớp đã chọn
+## 10. Cost and Correctness of the Chosen Matching Mode
 
-Sau khi chuyển văn bản/mẫu thành hai dãy phần tử theo đơn vị đã chọn, thuật toán so khớp trực tiếp kiểm tra từng vị trí và so lần lượt các phần tử.
+Once text and pattern are converted into element sequences in the chosen unit, direct matching tries each start position and compares elements sequentially.
 
-Với n phần tử văn bản và m phần tử mẫu, `1≤m≤n`, số vị trí thử là `n−m+1`. Nếu mỗi phép so phần tử có chi phí O(1), cận trên của so khớp trực tiếp là:
+For `n` text elements and `m` pattern elements (`1≤m≤n`), there are `n−m+1` candidate positions. If element comparison takes O(1), direct matching has upper bound:
 
-`O(m(n−m+1))`, thường được chặn thô bởi `O(nm)`.
+`O(m(n−m+1))`, commonly simplified to `O(nm)`.
 
-Nhưng **giá thành của phần tử khác nhau**:
+However, **element comparison cost varies**:
 
-- So hai UTF-16 `char` là phép so đơn giản.
-- So hai số nguyên code point cũng là phép so đơn giản, sau khi đã giải mã.
-- So hai **grapheme token là hai chuỗi** có thể tốn O(độ dài token), chưa kể chi phí phân đoạn và chuẩn hóa. Không được ghi chương trình token-grapheme là O(nm) theo code unit rồi bỏ qua chi phí so chuỗi/normalize.
+- Comparing two UTF-16 `char`s is a simple O(1) primitive operation.
+- Comparing two decoded code-point `int`s is also O(1).
+- Comparing two **grapheme tokens as strings** can cost O(token length), plus segmentation and normalization overhead. Do not state a token-grapheme implementation is O(nm) in code units while ignoring string-comparison and normalization costs.
 
-Chương trình demo dùng **list và mảng để giữ các biên giới**, vì cần trả mọi match. Với n phần tử và k kết quả, bộ nhớ ít nhất gồm O(n) phần tử đã token hóa (nếu dùng chiến lược tiền xử lý) cộng O(k) đầu ra. Trình tự `String.codePoints().toArray()` cũng dùng bộ nhớ O(n) số nguyên code point.
+The demo program allocates **lists and arrays for boundaries** because all matches are returned. With `n` elements and `k` hits, space is at least O(n) for tokenized elements (when pre-tokenizing) plus O(k) for results. `String.codePoints().toArray()` likewise uses O(n) integers.
 
-### Chứng minh tính đúng của tìm kiếm theo token
+### Proof of Correctness for Token-Based Search
 
-Tại mỗi vị trí `s`, vòng so khớp kiểm tra các phần tử `textToken[s+j]` và `patternToken[j]` theo j tăng từ 0. Nếu có sai khác, s không thể là nơi xuất hiện đúng dãy token mẫu. Nếu tất cả m phần tử trùng, s là một match. Vì vòng ngoài xét **đầy đủ mọi s từ 0 tới n−m**, không match nào bị bỏ sót; vì chỉ báo match sau khi đủ m phần tử khớp, không có match giả.
+At each position `s`, the inner loop compares `textToken[s+j]` against `patternToken[j]` for increasing `j` from `0`. On mismatch, `s` cannot hold the pattern token sequence. When all `m` tokens match, `s` is a valid match. Because the outer loop inspects **every `s` from `0` to `n−m`**, no match is missed; because emission requires all `m` tokens to match, no false match is emitted.
 
-Định lý này đúng cho **bất kỳ dãy token đã được xác định rõ**. Khi có chuẩn hóa từng token, phép bằng nhau trong chứng minh là bằng nhau **sau phép biến đổi token**. Đó là định nghĩa bài toán được giải, không phải cam kết rằng mọi khái niệm “nhìn giống nhau” của con người đều được tìm thấy.
+This theorem holds for **any well-defined token sequence**. When per-token normalization is enabled, equality in the proof means equality **after the token transformation**. That defines the exact problem solved, rather than promising every intuitive human notion of “looks similar” will match.
 
-### So khớp grapheme có phải lúc nào cũng cần?
+### Is Grapheme Matching Always Necessary?
 
-Không nhất thiết. Nếu chỉ cần tìm một chuỗi con theo quy ước Java và sử dụng kết quả để gọi `substring`, so khớp UTF-16 chính xác có thể là đủ. Nếu đầu ra được dùng để bôi đen **ký tự người dùng nhìn thấy**, bạn cần biên giới grapheme và mapping; code point cũng có thể cắt một cluster. Nếu không rõ yêu cầu, phải chọn và ghi rõ hợp đồng API thay vì lặng lẽ chuyển đổi đơn vị.
+Not necessarily. When searching substrings under Java's `String` contract to pass indices to `substring`, exact UTF-16 matching may suffice. When results highlight **user-perceived characters**, grapheme boundaries and offset mapping are required; code points alone can still split a cluster. When requirements are ambiguous, pick and document an explicit API contract rather than switching units silently.
 
-## 11. Java 17+ chạy độc lập: ba cách so khớp và chuẩn hóa từng grapheme
+## 11. Standalone Java 17+: Three Matching Modes and Per-Grapheme Normalization
 
-Chương trình sau thực hiện **chính xác ba kiểu tìm tất cả vị trí**:
+The program below implements **exactly three all-match modes**:
 
-1. **UTF-16 code-unit exact:** so từng `charAt`, trả danh sách UTF-16 offset.
-2. **Code point exact:** chuyển thành mảng `int`, so từng code point, đồng thời giữ ánh xạ sang UTF-16 offset gốc.
-3. **Extended grapheme cluster:** phân đoạn bằng `Pattern.compile("\\X")`, có thể so **nguyên token** hoặc **token sau NFC/NFKC**, trả cả ordinal grapheme và offset UTF-16 gốc.
+1. **UTF-16 code-unit exact:** compares `charAt`, returning UTF-16 offsets.
+2. **Code-point exact:** converts to `int[]`, compares code points, and retains mappings to original UTF-16 offsets.
+3. **Extended grapheme cluster:** segments with `Pattern.compile("\\X")`, compares either **raw tokens** or **tokens after NFC/NFKC**, returning both grapheme ordinal and original UTF-16 offset.
 
-Chương trình cố ý **không** gộp normalization, case folding và accent stripping thành một phép “tìm gần giống” mơ hồ. Mỗi biến thể có hợp đồng riêng.
+The program intentionally **does not** mash normalization, case folding, and accent stripping into a vague “fuzzy match.” Each variant has an explicit contract.
 
-Có kiểm tra surrogate cô lập, ví dụ tự sinh bằng `String.valueOf((char) 0xD800)`; chuỗi đó bị từ chối trước khi phân đoạn. Đầu vào hợp lệ có thể chứa emoji BMP và supplementary theo đúng cặp surrogate.
+Unpaired surrogates are checked (demonstrated with `String.valueOf((char) 0xD800)`) and rejected before segmentation. Valid inputs may include BMP and well-formed supplementary emoji surrogate pairs.
 
-Tạo tệp **`UnicodeMatchingDemo.java`** bằng UTF-8.
+Create **`UnicodeMatchingDemo.java`** encoded in UTF-8.
 
 ~~~java
 import java.text.Normalizer;
@@ -648,16 +648,16 @@ public class UnicodeMatchingDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
-Dùng **JDK 17 trở lên**, lưu mã nguồn theo UTF-8:
+Use **JDK 17 or later**, saving the source file in UTF-8:
 
 ~~~bash
 javac -encoding UTF-8 UnicodeMatchingDemo.java
 java UnicodeMatchingDemo
 ~~~
 
-**Đầu ra kỳ vọng** (dạng `i@u` nghĩa là index theo code point/grapheme và offset UTF-16 gốc):
+**Expected output** (`i@u` means code-point/grapheme index `i` and original UTF-16 offset `u`):
 
 ~~~text
 emoji utf16=[1, 4] cp=[1@1, 3@4] grapheme=[1@1, 3@4]
@@ -676,39 +676,39 @@ orphanSurrogate=rejected
 randomCheck=PASS (300 pairs)
 ~~~
 
-### Đọc từng ví dụ
+### Reading Each Example
 
-**emoji:** hai emoji 🙂 nằm ở UTF-16 offset 1 và 4. Chỉ số code point/grapheme là 1 và 3; dạng `1@1,3@4` giữ đồng thời cả hai hệ tọa độ.
+**emoji:** the two `🙂` emoji sit at UTF-16 offsets `1` and `4`. Code-point/grapheme indices are `1` and `3`; `1@1,3@4` preserves both coordinate systems together.
 
-**canonical:** văn bản chứa `"cafe\u0301"`, dấu cách, `"café"`. So khớp exact theo UTF-16 và code point chỉ tìm được phần dựng sẵn ở offset 6. Theo grapheme exact, nó bắt đầu ở grapheme thứ 5 (`5@6`). Sau NFC **từng grapheme**, dạng decomposed ở đầu văn bản trở thành tương đương với mẫu, nên có thêm match `0@0`; offset gốc vẫn được giữ đúng.
+**canonical:** text contains `"cafe\u0301"`, space, `"café"`. Exact UTF-16 and code-point matching find only the precomposed word at offset 6. Under exact grapheme matching, it starts at the 5th grapheme (`5@6`). With **per-grapheme NFC**, the decomposed word at the beginning matches as equivalent, adding `0@0` while keeping the original offset.
 
-**combining:** chuỗi `e + dấu sắc kết hợp` chứa code point e, nên tìm mẫu e cho phép match theo UTF-16 và code point. Nhưng e chỉ là một phần grapheme `é`, nên tìm grapheme nguyên vẹn không báo match.
+**combining:** `"e\u0301"` contains code point `e`, so searching `"e"` matches in UTF-16 and code points. Yet `e` is only part of grapheme `é`, so whole-grapheme search returns empty.
 
-**zwj:** tìm emoji phụ nữ `"👩"` trong `"👩‍💻!"` thấy dãy mã ở đầu nhưng không phải toàn bộ grapheme emoji lập trình viên; kết quả grapheme là rỗng.
+**zwj:** searching woman emoji `"👩"` inside `"👩‍💻!"` finds the leading codes, yet not a complete programmer-emoji grapheme; grapheme result is empty.
 
-**skinTone/flag:** tìm một phần của chuỗi emoji modifier hoặc cờ không phải tìm nguyên grapheme. Cần đối chiếu với mục tiêu giao diện trước khi chọn chính sách.
+**skinTone/flag:** matching a sub-part of a modifier or flag emoji is not matching a complete grapheme. Align the policy with UI intent.
 
-**compatibility:** vòng tròn số 1 `"①"` và số `"1"` khác nhau dưới NFC nhưng được gộp qua NFKC. Nếu đây là mã ký hiệu quan trọng, hành vi gộp có thể không mong muốn.
+**compatibility:** circled one `"①"` and digit `"1"` differ under NFC yet collapse under NFKC. For meaningful identifiers or symbols, such merging may be undesirable.
 
-**ligature:** cả hai chuỗi có cùng NFKC toàn chuỗi, nhưng một bên là một cluster, bên kia là ba cluster; do demo dùng so khớp **theo token**, nó cố ý trả rỗng. Đây là một khác biệt phải nêu rõ khi lựa chọn giải pháp.
+**ligature:** both strings share the same whole-string NFKC form, yet one is a single cluster and the other is three clusters; because the demo uses **token-based** matching, it intentionally returns empty. State this distinction clearly when picking a design.
 
-**empty:** mẫu rỗng theo UTF-16 có cả biên giới bên trong surrogate pair; theo code point/grapheme thì không. Đừng lẫn số biên giới với số ký tự hiển thị.
+**empty:** under UTF-16, an empty pattern includes a boundary inside the surrogate pair; under code points/graphemes it does not. Never confuse boundary counts with visible character counts.
 
-**offsetShift:** ký tự X dịch từ offset 2 ở bản gốc thành offset 1 ở bản NFC. Nếu API tiêu thụ offset trên bản gốc, trả 1 là sai.
+**offsetShift:** `'X'` shifts from offset `2` in the original string to offset `1` in NFC. If an API expects offsets in the original text, returning `1` is wrong.
 
-**orphanSurrogate:** chương trình từ chối một high surrogate đơn lẻ, thay vì lặng lẽ coi nó như một code point bình thường.
+**orphanSurrogate:** the program rejects an isolated high surrogate rather than treating it silently as an ordinary code point.
 
-**randomCheck:** 300 cặp chuỗi ngẫu nhiên được sinh từ chữ ASCII, chữ có dấu dựng sẵn/ghép, emoji, emoji ZWJ, emoji kèm modifier, ký hiệu tương thích và dấu cách. Mỗi trường hợp so thuật toán chính với ba nhóm oracle: `String.indexOf` cho UTF-16, `substring/offsetByCodePoints` cho code point, và `List.subList.equals` cho danh sách grapheme token (exact, NFC, NFD, NFKC). Nếu sai, chương trình ném `AssertionError` trước khi in PASS.
+**randomCheck:** 300 random string pairs generated from ASCII letters, precomposed/decomposed accented letters, emoji, ZWJ emoji, modified emoji, compatibility symbols, and spaces. Each pair cross-checks the main methods against three oracles: `String.indexOf` for UTF-16, `substring/offsetByCodePoints` for code points, and `List.subList.equals` for grapheme tokens (exact, NFC, NFD, NFKC). On any mismatch, `AssertionError` is thrown before printing PASS.
 
-**Giới hạn xác minh:** Các oracle chia sẻ chính sách chuẩn hóa và bộ phân đoạn grapheme của Java; chúng xác minh **phép tìm kiếm và offset** độc lập với vòng so khớp chính, không phải bộ chứng nhận rằng mọi cài đặt Unicode trên mọi JDK sẽ phân đoạn mọi chuỗi hiếm theo cùng phiên bản Unicode. Với hệ thống yêu cầu tương thích giao diện chặt chẽ, cần bổ sung bộ dữ liệu chuẩn phân đoạn của phiên bản Unicode đang triển khai.
+**Verification limitation:** the oracles share Java's normalizer and grapheme segmenter; they verify **searching and offset logic** independently of the main matching loop, rather than certifying that every JDK across versions segments rare sequences identically under the latest Unicode spec. For strict UI compatibility, supplement with official test data for your target Unicode version.
 
-## 12. So khớp sau chuẩn hóa và ánh xạ span cần thận trọng
+## 12. Matching After Normalization and Careful Span Mapping
 
-### Phương án A: chỉ cần kết quả trên bản chuẩn hóa
+### Option A: Only Results on the Normalized Copy Are Needed
 
-Nếu toàn hệ thống **lưu và xử lý** cùng một dạng (chẳng hạn NFC), có thể chuẩn hóa cả đầu vào và mẫu ngay khi nhận dữ liệu rồi tìm trong chuỗi chuẩn hóa. Khi ấy index được định nghĩa trên **dữ liệu đã chuẩn hóa**; không tuyên bố đó là offset của một bản gốc khác.
+If the whole system **stores and processes** one canonical form (such as NFC), normalize both input text and pattern upon ingestion and search the normalized string. Indices are then defined on the **normalized data**; never claim they point into a different original string.
 
-Ví dụ:
+Example:
 
 ~~~java
 String normalizedText = Normalizer.normalize(
@@ -719,166 +719,166 @@ int offsetInNormalizedText =
         normalizedText.indexOf(normalizedPattern);
 ~~~
 
-Mã là **mảnh minh họa** có biến `sourceText` và `pattern` do người gọi cung cấp, không phải chương trình chạy riêng. Khi trả kết quả, đặt tên rõ `offsetInNormalizedText`.
+This is an **illustrative snippet** assuming caller-supplied `sourceText` and `pattern`, not a standalone program. Name the returned variable explicitly, such as `offsetInNormalizedText`.
 
-### Phương án B: cần offset của bản gốc và match nguyên grapheme
+### Option B: Original Offsets and Whole-Grapheme Matches Are Needed
 
-Phân đoạn chuỗi gốc, giữ biên giới UTF-16 của mỗi grapheme, biến đổi/so sánh từng token và trả offset gốc. Chương trình `graphemeMatches` làm đúng điều này.
+Segment the original string, record UTF-16 boundaries of each grapheme, transform/compare each token, and return original offsets. `graphemeMatches` does exactly this.
 
-Đổi lại, **ngữ nghĩa** là so khớp các grapheme đã chuẩn hóa **từng token**, không phải tìm đoạn ký tự tùy ý trong chuỗi được NFKC toàn bộ. Ví dụ `"ﬃ"` và `"ffi"` cho thấy ranh giới token có thể khác.
+The trade-off is that **semantics** are **per-token** normalized grapheme matching, rather than arbitrary substring matching across globally NFKC-normalized text (as shown by `"ﬃ"` vs. `"ffi"`).
 
-### Phương án C: yêu cầu global normalization và span chính xác trên bản gốc
+### Option C: Global Normalization with Exact Original Spans
 
-Nếu ứng dụng thật sự cần kết quả của **global normalized substring matching** cùng span nguồn chính xác, phải thiết kế **mapping provenance** qua các phép chuẩn hóa, có thể lưu các đoạn nguồn tương ứng với những đơn vị đích, và giải quyết khi gộp/tách/reorder code point.
+If an application truly requires **global normalized substring matching** plus exact source spans, build **provenance mapping** through normalization, recording which source segments map to target units and handling merges, splits, and code-point reordering.
 
-Nhiều dạng tương đương còn đòi xác định chính sách highlight của phần mở rộng: nếu một ký tự nguồn biến thành nhiều ký tự đích, match một phần của đoạn mở rộng sẽ highlight **toàn bộ** nguồn hay bị từ chối? Cần một quy tắc cụ thể, test bằng dữ liệu thực tế và lưu rõ index space. Không có phép toán `offsetOriginal = offsetNormalized + constant` dùng chung cho mọi văn bản.
+Many equivalence rules also require defining highlight policies on expansions: if one source character expands into multiple target characters, should a partial match inside the expansion highlight the **entire** source character or be rejected? Define an explicit rule, test on real text, and track index spaces carefully. No universal `offsetOriginal = offsetNormalized + constant` formula exists.
 
-## 13. Trường hợp thực tế và quy tắc lựa chọn
+## 13. Real-World Scenarios and Selection Rules
 
-### Tìm trong mã nguồn, giao thức hoặc dữ liệu máy
+### Searching Source Code, Protocols, or Machine Data
 
-Nếu chuỗi có cú pháp rõ và offset phải tương thích `String`, so khớp **code unit UTF-16** có thể là đúng theo hợp đồng. Khi thao tác byte-level, dùng encoding/byte offsets. Đừng tự động áp NFC cho các dấu hiệu cú pháp hoặc khóa bảo mật nếu quy ước coi **dãy byte/mã** là quan trọng.
+When syntax is fixed and offsets must interoperate with `String`, **UTF-16 code-unit** matching may fit the contract. At byte level, use encoding/byte offsets. Do not apply NFC automatically to syntax tokens or security keys where **exact byte/code sequences** matter.
 
-### Tìm trong tên hiển thị và văn bản đa ngôn ngữ
+### Searching Display Names and Multilingual Text
 
-Có thể cần **NFC canonical equivalence** để chữ dựng sẵn và dấu ghép đối xử nhất quán, cùng phân đoạn **grapheme** nếu highlight phải giữ nguyên ký tự hiển thị. Nhưng đừng tự xem mọi dấu hoặc khác biệt hoa/thường là không quan trọng; cần yêu cầu nghiệp vụ và test theo ngôn ngữ cụ thể.
+**NFC canonical equivalence** handles precomposed vs. decomposed diacritics consistently, paired with **grapheme** segmentation when highlighting must preserve whole visible characters. Never assume accents or case differences are universally ignorable; confirm domain rules and test target languages.
 
-### Tìm trong emoji/chat
+### Searching Emoji and Chat
 
-Một emoji gia đình hay nghề nghiệp có thể gồm ZWJ và nhiều code point; một ký tự cờ có thể gồm hai regional indicators. Nếu UX yêu cầu match **một emoji hoàn chỉnh**, chọn grapheme cluster và kiểm tra các tổ hợp phổ biến; nếu cần tìm **các thành phần mã** của emoji, code point lại là lựa chọn hợp lý.
+Family or profession emoji can use ZWJ and multiple code points; flags use two regional indicators. If UX requires matching **one whole emoji**, choose grapheme clusters and test common sequences; if searching for **component codes** inside emoji, code points may be appropriate.
 
-### Định danh và kiểm tra an toàn
+### Identifiers and Security Checks
 
-Normalization có thể làm trùng các chuỗi vốn khác nhau về byte hoặc hình thức. Nhưng **confusable characters/homoglyphs** không được giải quyết toàn bộ bằng NFC/NFKC; việc hai ký hiệu nhìn giống nhau nhưng khác script có thể cần kiểm tra riêng. Khi dữ liệu được dùng cho xác thực, URL, tên tài khoản, khóa, đường dẫn, hãy theo chuẩn đã quy định cho loại định danh đó thay vì tự áp “chuẩn hóa mạnh” hay xóa dấu tùy tiện.
+Normalization can collapse strings with differing bytes or representations. However, **confusable characters / homoglyphs** are not solved completely by NFC/NFKC; visually identical glyphs from different scripts require separate detection. For authentication, URLs, usernames, keys, or paths, follow the domain's standard instead of inventing aggressive normalization or accent stripping.
 
-### So khớp nhiều lần và hiệu năng
+### Repeated Searches and Performance
 
-Nếu phải tìm nhiều mẫu trên cùng văn bản, chi phí phân đoạn và chuẩn hóa có thể được **tái sử dụng**. Có thể cache bản token và biên giới, nhưng cần đảm bảo cache luôn đi kèm **đúng bản văn bản và đúng dạng normalization**; không dùng offset cũ sau khi nội dung được sửa.
+When searching many patterns against the same text, segmentation and normalization work can be **reused**. Tokens and boundaries can be cached, provided the cache stays bound to the **exact text version and normalization form**; never reuse stale offsets after text edits.
 
-KMP/Z-algorithm có thể tìm subsequence trên **dãy code point** hoặc **dãy grapheme token** nếu định nghĩa phép bằng nhau phù hợp. Tuy nhiên, tiền xử lý không làm mất chi phí tokenization/normalization, và KMP trên token chuỗi có chi phí so sánh token cần tính riêng.
+KMP or Z-algorithm can search subsequences over **code-point sequences** or **grapheme-token sequences** given an appropriate equality relation. However, preprocessing does not erase tokenization/normalization cost, and KMP over string tokens carries per-token comparison cost that must be accounted for.
 
-## 14. Những lỗi dễ mắc
+## 14. Common Mistakes
 
-1. Dùng `String.length()` như số ký tự người dùng nhìn thấy.
-2. Dùng `charAt(i)` như toàn bộ code point khi ký tự ngoài BMP có surrogate pair.
-3. Dùng `substring` với offset code point mà không chuyển về UTF-16.
-4. Trả UTF-16 offset rồi ghi nhãn “số code point”.
-5. Trả offset trên chuỗi NFC như thể đó là offset trên bản gốc.
-6. Chỉ chuẩn hóa mẫu mà không chuẩn hóa văn bản (hoặc ngược lại).
-7. Cho rằng NFC/NFD tự động xóa dấu tiếng Việt.
-8. Cho rằng NFKC an toàn với mọi mã sản phẩm/định danh và biểu tượng.
-9. Cho rằng chuẩn hóa và case folding là cùng một phép.
-10. Xem tìm theo code point là bảo đảm không cắt rời grapheme.
-11. Cho rằng `"👩"` là một grapheme xuất hiện trong `"👩‍💻"` chỉ vì dãy code point có tiền tố ấy.
-12. Quên emoji skin tone hay cờ có nhiều code point trong một cluster.
-13. Không quy định mẫu rỗng và dẫn tới kết quả không nhất quán giữa hệ đơn vị.
-14. Bỏ qua khớp chồng lấn do tăng vị trí bắt đầu bằng độ dài mẫu.
-15. Đếm biên giới trên UTF-16 rồi dùng cho API grapheme.
-16. Sử dụng byte offset trên UTF-8 như UTF-16 offset Java.
-17. Cắt giữa high surrogate và low surrogate tạo chuỗi ill-formed.
-18. Cho phép surrogate cô lập mà vẫn gọi mọi phần tử của `codePoints()` là scalar value.
-19. Dùng `BreakIterator` hay một thư viện segmenter bất kỳ mà chưa kiểm tra quy tắc cho ZWJ/emoji trên phiên bản triển khai.
-20. Cho rằng Java `String.indexOf` tự áp normalization.
-21. Cho rằng grapheme cluster tương ứng chính xác mọi đơn vị chữ viết của tất cả ngôn ngữ.
-22. Dùng normalization theo từng grapheme và tuyên bố tương đương tìm substring trên global NFKC.
-23. Không làm rõ một ký tự nguồn biến thành nhiều ký tự đích thì highlight span thế nào.
-24. Không tính chi phí so chuỗi token grapheme/chuẩn hóa khi phân tích độ phức tạp.
-25. Không test dạng dựng sẵn và phân rã của cùng chữ có dấu.
-26. Chỉ test emoji một code point, bỏ qua ZWJ/modifier/regional indicator.
-27. Mặc định tất cả JDK áp cùng phiên bản quy tắc phân đoạn Unicode.
-28. Coi \`==\` là phép so giá trị nội dung chuỗi Java; với `String` cần `equals` hoặc so nội dung đã chuẩn hóa.
-29. Không kiểm tra null/surrogate malformed trong API nhận dữ liệu ngoài.
-30. Áp dụng accent stripping, lowercase hoặc compatibility folding mà không xem tác động đến ngữ nghĩa và bảo mật.
-31. Tối ưu đường tìm kiếm trước khi thống nhất **đơn vị so khớp** và **chính sách tương đương**.
-32. Không phân biệt một match trong bản chuẩn hóa với một vị trí bôi đen **trên chuỗi gốc**.
+1. Treating `String.length()` as user-perceived character count.
+2. Treating `charAt(i)` as a full code point when non-BMP characters use surrogate pairs.
+3. Passing a code-point offset to `substring` without converting to UTF-16.
+4. Returning UTF-16 offsets while labeling them “code-point counts.”
+5. Returning offsets on an NFC string as if they were offsets on the original string.
+6. Normalizing the pattern without normalizing the text (or vice versa).
+7. Assuming NFC/NFD removes Vietnamese diacritics.
+8. Assuming NFKC is safe for all product codes, identifiers, and symbols.
+9. Treating normalization and case folding as the same operation.
+10. Assuming code-point matching prevents splitting graphemes.
+11. Assuming `"👩"` matches as a grapheme inside `"👩‍💻"` simply because the code-point prefix matches.
+12. Forgetting that skin-tone or flag emoji combine multiple code points into one cluster.
+13. Leaving empty patterns unspecified, causing inconsistent results across unit systems.
+14. Missing overlapping matches by advancing start index by full pattern length.
+15. Counting UTF-16 boundaries and passing them to grapheme APIs.
+16. Treating UTF-8 byte offsets as Java UTF-16 offsets.
+17. Slicing between a high and low surrogate, creating ill-formed UTF-16.
+18. Allowing unpaired surrogates while calling every element of `codePoints()` a valid scalar value.
+19. Using `BreakIterator` or any segmenter without verifying ZWJ/emoji rules on the deployment JDK.
+20. Assuming Java `String.indexOf` normalizes Unicode automatically.
+21. Assuming grapheme clusters match every script's orthographic unit in all languages.
+22. Using per-grapheme normalization and claiming equivalence to global NFKC substring matching.
+23. Leaving highlight behavior undefined when one source character expands into multiple target characters.
+24. Ignoring string-comparison and normalization costs when analyzing token-grapheme complexity.
+25. Not testing both precomposed and decomposed forms of accented characters.
+26. Testing only single-code-point emoji while omitting ZWJ, modifiers, and regional indicators.
+27. Assuming all JDK versions implement the same Unicode segmentation version.
+28. Using `==` to compare Java `String` contents instead of `equals` or normalized content equality.
+29. Not checking for `null` or malformed surrogates at external API boundaries.
+30. Applying accent stripping, lowercasing, or compatibility folding without evaluating semantic and security effects.
+31. Optimizing search speed before settling on the **matching unit** and **equivalence policy**.
+32. Conflating a match inside a normalized copy with a highlight span **on the original text**.
 
-## 15. Bài tập có lời giải
+## 15. Worked Exercises
 
-**Bài 1.** `"A🙂B🙂"` có length bao nhiêu theo Java String? **Đáp án:** 6 UTF-16 code units.
+**Exercise 1.** What is the Java `String` length of `"A🙂B🙂"`? **Answer:** 6 UTF-16 code units.
 
-**Bài 2.** Cùng chuỗi, có bao nhiêu code point và grapheme cluster theo quy tắc ví dụ? **Đáp án:** 4 code point và 4 grapheme cluster.
+**Exercise 2.** In the same string, how many code points and grapheme clusters exist under the demo's rules? **Answer:** 4 code points and 4 grapheme clusters.
 
-**Bài 3.** Mẫu `"🙂"` có các vị trí UTF-16 nào trong `"A🙂B🙂"`? **Đáp án:** 1 và 4.
+**Exercise 3.** What are the UTF-16 positions of `"🙂"` in `"A🙂B🙂"`? **Answer:** `1` and `4`.
 
-**Bài 4.** Cùng ví dụ, chỉ số code point của hai match? **Đáp án:** 1 và 3; offset UTF-16 tương ứng 1 và 4.
+**Exercise 4.** In the same example, what are the code-point indices of both matches? **Answer:** `1` and `3`; corresponding UTF-16 offsets are `1` and `4`.
 
-**Bài 5.** `"e\u0301"` có bao nhiêu code point và grapheme? **Đáp án:** 2 code point nhưng thường 1 grapheme.
+**Exercise 5.** How many code points and graphemes are in `"e\u0301"`? **Answer:** 2 code points, yet normally 1 grapheme.
 
-**Bài 6.** Mẫu `"e"` có khớp code point trong `"e\u0301"` không? **Đáp án:** có tại index0; nhưng không khớp nguyên grapheme.
+**Exercise 6.** Does `"e"` match `"e\u0301"` by code point? **Answer:** Yes at index `0`; yet it does not match as a whole grapheme.
 
-**Bài 7.** Vì sao mẫu `"👩"` không khớp nguyên grapheme trong `"👩‍💻!"`? **Đáp án:** grapheme đầu là toàn bộ emoji ZWJ `"👩‍💻"`.
+**Exercise 7.** Why doesn't `"👩"` match as a whole grapheme in `"👩‍💻!"`? **Answer:** The first grapheme is the entire ZWJ emoji `"👩‍💻"`.
 
-**Bài 8.** `"👍🏽"` chứa một hay hai grapheme? **Đáp án:** một grapheme, dù gồm emoji và modifier riêng code point.
+**Exercise 8.** Does `"👍🏽"` contain one or two graphemes? **Answer:** One grapheme, despite having separate base emoji and modifier code points.
 
-**Bài 9.** `"🇻🇳"` gồm mấy regional indicator? **Đáp án:** hai; theo phân đoạn phổ biến chúng tạo một grapheme cờ.
+**Exercise 9.** How many regional indicators compose `"🇻🇳"`? **Answer:** Two; under standard segmentation they form one flag grapheme.
 
-**Bài 10.** `"é"` và `"e\u0301"` có bằng nhau dưới `String.equals` trước chuẩn hóa không? **Đáp án:** không.
+**Exercise 10.** Are `"é"` and `"e\u0301"` equal under `String.equals` before normalization? **Answer:** No.
 
-**Bài 11.** Dạng chuẩn hóa nào có thể đưa hai chuỗi bài 10 về cùng dạng composed? **Đáp án:** NFC.
+**Exercise 11.** Which normalization form converts both strings in Exercise 10 to the same composed form? **Answer:** NFC.
 
-**Bài 12.** Dạng nào thường phân rã `é` thành e và combining acute? **Đáp án:** NFD.
+**Exercise 12.** Which form decomposes `é` into `e` plus combining acute? **Answer:** NFD.
 
-**Bài 13.** `"①"` có thể trở thành `"1"` dưới NFKC không? **Đáp án:** có, đó là biến đổi compatibility.
+**Exercise 13.** Can `"①"` become `"1"` under NFKC? **Answer:** Yes, via compatibility transformation.
 
-**Bài 14.** NFKC có phù hợp mặc định với mọi identifier không? **Đáp án:** không; có thể gộp ký hiệu có ý nghĩa khác nhau.
+**Exercise 14.** Is NFKC appropriate by default for all identifiers? **Answer:** No; it can merge symbols with distinct meanings.
 
-**Bài 15.** Nếu bản gốc `"e\u0301X"` thì offset UTF-16 của X là gì? **Đáp án:** 2.
+**Exercise 15.** If original is `"e\u0301X"`, what is the UTF-16 offset of `X`? **Answer:** `2`.
 
-**Bài 16.** Nếu chuẩn hóa NFC toàn chuỗi bài 15 thì offset của X thành gì? **Đáp án:** 1 trên **bản chuẩn hóa**, không phải trên bản gốc.
+**Exercise 16.** After global NFC normalization of Exercise 15, what is the offset of `X`? **Answer:** `1` on the **normalized text**, not the original text.
 
-**Bài 17.** Vì sao không thể dùng một hằng số chung để đổi offset normalized thành offset gốc? **Đáp án:** normalization có thể gộp/tách/reorder ở những vị trí khác nhau.
+**Exercise 17.** Why can't a single constant convert normalized offsets to original offsets? **Answer:** Normalization can merge, split, or reorder elements at arbitrary positions.
 
-**Bài 18.** Trong Java 17, API nào cho dãy Unicode code point? **Đáp án:** `String.codePoints()`; trước đó cần chính sách xử lý surrogate cô lập.
+**Exercise 18.** In Java 17, which API yields the Unicode code-point sequence? **Answer:** `String.codePoints()`; enforce a policy for unpaired surrogates beforehand.
 
-**Bài 19.** API nào chuyển code point index về UTF-16 offset? **Đáp án:** `offsetByCodePoints` hoặc mảng biên giới code point tự xây.
+**Exercise 19.** Which API converts a code-point index back to a UTF-16 offset? **Answer:** `offsetByCodePoints` or a prebuilt array of code-point boundaries.
 
-**Bài 20.** Regex `\\X` dùng để làm gì? **Đáp án:** phân đoạn extended grapheme cluster trong Java Pattern.
+**Exercise 20.** What does regex `\\X` do? **Answer:** Segments extended grapheme clusters in Java `Pattern`.
 
-**Bài 21.** `Matcher.start()` của một match `\\X` trả offset code point hay UTF-16? **Đáp án:** UTF-16 offset của Java String.
+**Exercise 21.** Does `Matcher.start()` on a `\\X` match return a code-point offset or a UTF-16 offset? **Answer:** A Java `String` UTF-16 offset.
 
-**Bài 22.** Theo quy ước mẫu rỗng, `"A🙂"` trả những biên giới UTF-16 nào? **Đáp án:** `[0,1,2,3]`.
+**Exercise 22.** Under the empty-pattern convention, what UTF-16 boundaries does `"A🙂"` return? **Answer:** `[0,1,2,3]`.
 
-**Bài 23.** Theo code point/grapheme, mẫu rỗng của `"A🙂"` trả những offset UTF-16 nào? **Đáp án:** 0, 1, 3; không có biên giới giữa cặp surrogate.
+**Exercise 23.** Under code points/graphemes, what UTF-16 offsets does an empty pattern on `"A🙂"` return? **Answer:** `0, 1, 3`; no boundary lies inside the surrogate pair.
 
-**Bài 24.** NFKC toàn chuỗi `"ﬃ"` có bằng NFKC toàn chuỗi `"ffi"` không? **Đáp án:** có.
+**Exercise 24.** Does global NFKC of `"ﬃ"` equal global NFKC of `"ffi"`? **Answer:** Yes.
 
-**Bài 25.** So khớp `"ﬃ"` với `"ffi"` dưới *token-grapheme NFKC* của code có trả match không? **Đáp án:** không; một bên 1 token, bên kia 3 token.
+**Exercise 25.** Does the demo's *token-grapheme NFKC* match `"ﬃ"` against `"ffi"`? **Answer:** No; one is 1 token, the other is 3 tokens.
 
-**Bài 26.** Muốn tìm theo code point nhưng bôi đen văn bản gốc, cần trả thêm thông tin gì? **Đáp án:** UTF-16 offset/span gốc của match.
+**Exercise 26.** To search by code point yet highlight original text, what extra info must be returned? **Answer:** The original UTF-16 offset/span of the match.
 
-**Bài 27.** Khi chỉ tìm theo byte UTF-8, có thể cộng offset UTF-16 để ra offset byte không? **Đáp án:** không; độ dài mã hóa mỗi code point khác nhau.
+**Exercise 27.** When searching UTF-8 bytes, can you add UTF-16 offsets to obtain byte offsets? **Answer:** No; encoding byte lengths vary per code point.
 
-**Bài 28.** Chuẩn hóa NFC có làm tìm kiếm không phân biệt hoa thường không? **Đáp án:** không; hai yêu cầu riêng.
+**Exercise 28.** Does NFC normalization make search case-insensitive? **Answer:** No; they are separate requirements.
 
-**Bài 29.** Chuẩn hóa Unicode có đồng nghĩa với xóa dấu không? **Đáp án:** không; dấu có thể chuyển từ dạng dựng sẵn sang combining mark.
+**Exercise 29.** Is Unicode normalization the same as accent stripping? **Answer:** No; accents may simply move between precomposed characters and combining marks.
 
-**Bài 30.** Muốn tìm mọi match chồng lấn, sau match cần tăng vị trí thử như thế nào? **Đáp án:** tăng **một phần tử của đơn vị đã chọn**, không nhảy qua toàn bộ mẫu.
+**Exercise 30.** To find all overlapping matches, how should the trial position advance after a match? **Answer:** Advance by **one element of the chosen unit**, not by the full pattern length.
 
-**Bài 31.** Nếu đoạn đã chuẩn hóa làm một cluster thành nhiều ký tự, hệ thống highlight cần làm gì? **Đáp án:** định nghĩa rõ mapping span nguồn–đích hoặc giới hạn chỉ tìm nguyên token; không đoán offset.
+**Exercise 31.** If normalization expands one cluster into multiple characters, what must a highlighting system do? **Answer:** Define an explicit source–target span mapping or restrict matching to whole tokens; never guess offsets.
 
-**Bài 32.** Khi nào nên dùng grapheme thay vì code point? **Đáp án:** khi chính sách là tìm/hiển thị một đơn vị ký tự người dùng nhận thấy mà không cắt rời dấu ghép hoặc emoji ZWJ.
+**Exercise 32.** When prefer graphemes over code points? **Answer:** When the goal is finding/displaying user-perceived character units without splitting combining marks or ZWJ emoji.
 
-## 16. Checklist thiết kế tìm kiếm Unicode
+## 16. Unicode Search Design Checklist
 
-1. Đầu vào là **byte đã mã hóa**, Java String, hay chuỗi chuẩn hóa sẵn?
-2. **Đơn vị so khớp** đã ghi rõ: UTF-16 unit, code point hay grapheme?
-3. **Đơn vị trả index** đã ghi rõ và khớp API cần tiêu thụ?
-4. Cần **tất cả match**, match đầu tiên, và match **chồng lấn**?
-5. **Mẫu rỗng** có hợp lệ và được trả như thế nào?
-6. Có kiểm tra **surrogate cô lập** hoặc xác định quy tắc thay thế malformed Unicode?
-7. Với emoji ngoài BMP, đã test **high/low surrogate** và index chuyển đổi?
-8. Với dấu ghép, đã test `é` so với `e + combining acute`?
-9. Với emoji ZWJ, modifier, cờ, đã test **grapheme trọn vẹn**?
-10. Có yêu cầu **canonical equivalence** NFC/NFD không?
-11. Có thực sự được phép áp **compatibility** NFKC/NFKD không?
-12. Có cần case-insensitive, accent-insensitive hay collation không, và đã tách khỏi normalization?
-13. Cả văn bản và mẫu có áp **cùng chính sách** không?
-14. Nếu trả offset normalized, đã **gắn nhãn chính xác** chưa?
-15. Nếu trả offset gốc, đã **bảo toàn/mapping** qua mọi phép biến đổi chưa?
-16. So khớp grapheme từng token có được phân biệt với substring trên **global normalized text** chưa?
-17. Có kiểm tra input rỗng, dài hơn văn bản, nhiều match và match chồng lấn?
-18. Khi dữ liệu lớn, đã tính chi phí **token hóa, normalization, so sánh token và lưu kết quả** chưa?
-19. Có lưu/khóa phiên bản Unicode/JDK nếu cần tái lập ranh giới grapheme giữa môi trường?
-20. Có kiểm tra kết quả bằng một oracle độc lập trên dữ liệu mẫu, và không nhầm số match với số ký tự người dùng nhìn thấy?
+1. Are inputs **encoded bytes**, Java `String`s, or pre-normalized strings?
+2. Is the **matching unit** documented: UTF-16 code unit, code point, or grapheme?
+3. Is the **returned index unit** documented and aligned with caller APIs?
+4. Do you need **all matches**, first match, and **overlapping** matches?
+5. Are **empty patterns** valid and how are their boundaries defined?
+6. Are **unpaired surrogates** checked or given an explicit replacement policy?
+7. For non-BMP emoji, did you test **high/low surrogates** and index conversion?
+8. For accents, did you test `é` vs. `e + combining acute`?
+9. For ZWJ emoji, skin-tone modifiers, and flags, did you test **whole graphemes**?
+10. Is **NFC/NFD canonical equivalence** required?
+11. Is **NFKC/NFKD compatibility** genuinely permitted?
+12. Are case-insensitivity, accent-insensitivity, or collation needed, and kept distinct from normalization?
+13. Do both text and pattern use the **exact same policy**?
+14. If returning normalized offsets, are they **labeled explicitly**?
+15. If returning original offsets, are they **preserved/mapped** across every transformation?
+16. Is per-token grapheme matching distinguished from **global normalized** substring matching?
+17. Tested empty inputs, pattern longer than text, multiple matches, and overlaps?
+18. For large inputs, accounted for **tokenization, normalization, token comparison, and result storage** costs?
+19. Pinned/verified the Unicode/JDK version if reproducible grapheme boundaries are needed across environments?
+20. Cross-checked against an independent oracle on sample inputs, without confusing match counts with visible character counts?
 
-**Ghi nhớ:** Trước khi chọn KMP, Z hay một thuật toán tìm chuỗi khác, phải chọn **đơn vị phần tử** và **quan hệ bằng nhau**. **UTF-16** phù hợp offset của Java String; **code point** phù hợp thao tác theo mã Unicode; **grapheme cluster** phù hợp tìm nguyên ký tự hiển thị. **NFC/NFD** xử lý tương đương chuẩn tắc, **NFKC/NFKD** còn gộp cả những khác biệt tương thích. Đặc biệt, **chuẩn hóa có thể đổi chiều dài và offset**: kết quả trên chuỗi chuẩn hóa không tự động là vị trí của văn bản gốc.
+**Takeaway:** Before picking KMP, Z, or any other string-searching algorithm, choose the **element unit** and **equality relation**. **UTF-16** aligns with Java `String` offsets; **code points** suit Unicode code-level operations; **grapheme clusters** preserve visible characters. **NFC/NFD** address canonical equivalence, whereas **NFKC/NFKD** also merge compatibility variants. Above all, **normalization can change length and offsets**: indices on a normalized string do not automatically point to positions in the original text.

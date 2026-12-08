@@ -1,62 +1,62 @@
-# Ghép luồng
+# Stream Composition
 
-## flatMap: phối hợp các luồng con và cho phép xen kẽ kết quả
+## flatMap: Coordinating Sub-streams and Allowing Interleaved Results
 
-Trong một pipeline reactive, mỗi phần tử của luồng nguồn có thể cần kích hoạt một thao tác bất đồng bộ và tạo ra một luồng kết quả riêng. Ví dụ, một danh sách mã đơn hàng cần được dùng để gọi nhiều dịch vụ tra cứu; mỗi đơn hàng có thể trả về một hoặc nhiều bản ghi chi tiết, và các yêu cầu hoàn tất ở những thời điểm khác nhau.
+In a reactive pipeline, each element of the source stream may need to trigger an asynchronous operation and produce its own result stream. For example, a list of order IDs needs to be used to call multiple lookup services; each order may return one or more detail records, and requests complete at different times.
 
-Project Reactor cung cấp toán tử **flatMap** để biến mỗi phần tử nguồn thành một Publisher con rồi hợp nhất các tín hiệu từ những Publisher con đó vào một luồng đầu ra. Các luồng con có thể được đăng ký đồng thời và kết quả được phát khi chúng sẵn sàng. Vì vậy, thứ tự đầu ra có thể khác thứ tự phần tử nguồn, và các phần tử từ nhiều luồng con có thể xen kẽ nhau.
+Project Reactor provides the **flatMap** operator to transform each source element into an inner Publisher and then merge the signals from those inner Publishers into a single output stream. Inner streams can be subscribed concurrently and results are emitted as soon as they become ready. Consequently, the output order may differ from the source element order, and elements from multiple inner streams may interleave.
 
-### 1. Từ map đến flatMap
+### 1. From map to flatMap
 
-**map** áp dụng một hàm đồng bộ lên từng phần tử và tạo đúng một giá trị đầu ra cho mỗi lần gọi hàm. Nếu hàm trả về một Publisher, kết quả của **map** sẽ là Publisher nằm bên trong Publisher:
+**map** applies a synchronous function to each element and produces exactly one output value per function invocation. If the function returns a Publisher, the result of **map** will be a Publisher nested inside a Publisher:
 
 ~~~java
 Flux<Mono<Order>> nested =
     orderIds.map(id -> orderClient.findOrder(id));
 ~~~
 
-Kiểu dữ liệu là **Flux<Mono<Order>>**: luồng ngoài phát các đối tượng Mono, nhưng chưa tự hợp nhất kết quả bên trong từng Mono. Muốn nhận trực tiếp các đối tượng Order, ta cần một toán tử biết cách đăng ký các Publisher con và ghép tín hiệu của chúng.
+The data type is **Flux<Mono<Order>>**: the outer stream emits Mono objects, without automatically merging the results inside each Mono. To receive Order objects directly, we need an operator that knows how to subscribe to the inner Publishers and merge their signals.
 
-**flatMap** thực hiện cả hai việc: ánh xạ mỗi phần tử thành một Publisher con, sau đó hợp nhất các phần tử mà Publisher con phát ra:
+**flatMap** performs both tasks: mapping each element to an inner Publisher, then merging the elements emitted by those inner Publishers:
 
 ~~~java
 Flux<Order> orders =
     orderIds.flatMap(id -> orderClient.findOrder(id));
 ~~~
 
-Kiểu kết quả trở thành **Flux<Order>**. Nếu một Publisher con hoàn tất rỗng, nó không đóng góp phần tử nào. Nếu một Publisher con phát nhiều phần tử, tất cả các phần tử đó đều có thể xuất hiện trong luồng kết quả.
+The resulting type becomes **Flux<Order>**. If an inner Publisher completes empty, it contributes no elements. If an inner Publisher emits multiple elements, all of those elements can appear in the result stream.
 
-Có thể hình dung:
+This can be visualized as:
 
 ~~~text
-Nguồn:       id-1       id-2       id-3
+Source:       id-1       id-2       id-3
                |          |          |
                v          v          v
-Luồng con:  Publisher1 Publisher2 Publisher3
+Inner streams: Publisher1 Publisher2 Publisher3
                |          |          |
                +-----+----+----+-----+
                      |
                      v
-              Luồng kết quả hợp nhất
+              Merged result stream
 ~~~
 
-### 2. Kết quả được phát khi luồng con sẵn sàng
+### 2. Results are emitted when inner streams are ready
 
-Giả sử ba yêu cầu tra cứu được gửi gần như cùng lúc. Yêu cầu thứ hai hoàn tất trước, yêu cầu thứ ba hoàn tất tiếp theo, cuối cùng yêu cầu thứ nhất mới hoàn tất. Với **flatMap**, kết quả thường được phát theo thời điểm các Publisher con phát tín hiệu:
+Suppose three lookup requests are sent nearly simultaneously. The second request completes first, the third completes next, and finally the first completes. With **flatMap**, results are typically emitted according to when the inner Publishers emit signals:
 
 ~~~text
-Thứ tự nguồn:       A -------- B -------- C
+Source order:       A -------- B -------- C
 
-Thời gian xử lý:    A ------------------------> A'
+Processing time:    A ------------------------> A'
                     B -------> B'
                     C -------------> C'
 
-Đầu ra flatMap:              B' ------ C' -------- A'
+flatMap output:              B' ------ C' -------- A'
 ~~~
 
-Sơ đồ chỉ minh họa khả năng hoàn tất khác thời điểm. Trong thực tế, thời điểm phát phụ thuộc nguồn, scheduler và thời gian xử lý của từng nhánh. **flatMap** không cam kết giữ thứ tự của nguồn; nó chuyển tiếp tín hiệu khi các Publisher con phát ra.
+The diagram only illustrates the possibility of completing at different times. In practice, emission timing depends on the source, scheduler, and processing time of each branch. **flatMap** makes no promise to preserve source order; it forwards signals as the inner Publishers emit them.
 
-Ví dụ với các Mono hoàn tất sau khoảng thời gian khác nhau:
+Example with Monos completing after different durations:
 
 ~~~java
 import java.time.Duration;
@@ -72,31 +72,31 @@ Flux<Integer> results =
         );
 ~~~
 
-Trong ví dụ, giá trị 1 có độ trễ 30 ms, giá trị 2 có độ trễ 20 ms và giá trị 3 có độ trễ 10 ms. Khi các Publisher con chạy đồng thời, kết quả có thể đến theo thứ tự 3, 2, 1. Không nên viết kiểm thử hoặc logic nghiệp vụ giả định rằng kết quả sẽ luôn là 1, 2, 3.
+In this example, value 1 has a 30 ms delay, value 2 has a 20 ms delay, and value 3 has a 10 ms delay. When the inner Publishers run concurrently, results can arrive in the order 3, 2, 1. Neither tests nor business logic should assume the result will always be 1, 2, 3.
 
-### 3. Xen kẽ phần tử từ các luồng con
+### 3. Interleaving elements from inner streams
 
-Khả năng xen kẽ thể hiện rõ hơn khi mỗi phần tử nguồn ánh xạ thành một **Flux** phát nhiều phần tử. Ví dụ, mỗi đơn hàng có thể tạo một luồng các dòng sản phẩm:
+Interleaving becomes even clearer when each source element maps to a **Flux** that emits multiple elements. For example, each order can produce a stream of order lines:
 
 ~~~java
 Flux<OrderLine> allLines =
     orderIds.flatMap(id -> orderClient.streamLines(id));
 ~~~
 
-Nếu luồng của đơn hàng A phát A1, A2, A3, còn luồng của đơn hàng B phát B1, B2, B3, đầu ra có thể có dạng:
+If the stream for order A emits A1, A2, A3, and the stream for order B emits B1, B2, B3, the output may take the form:
 
 ~~~text
-Nguồn con A:  A1 -------- A2 -------- A3
-Nguồn con B:  B1 ---- B2 -------- B3
+Inner source A:  A1 -------- A2 -------- A3
+Inner source B:  B1 ---- B2 -------- B3
 
-Đầu ra có thể: B1 ---- A1 -- B2 ---- A2 -- B3 ---- A3
+Possible output: B1 ---- A1 -- B2 ---- A2 -- B3 ---- A3
 ~~~
 
-Đầu ra là một chuỗi tín hiệu được hợp nhất. Các phần tử từ một luồng con thường giữ thứ tự tương đối của chính luồng con đó, trong khi phần tử giữa các luồng con có thể xen kẽ. Đây là điểm quan trọng khi xử lý nhiều nguồn dữ liệu đồng thời.
+The output is a single merged sequence of signals. Elements from a single inner stream generally preserve the relative order of that inner stream itself, whereas elements across different inner streams can interleave. This is an important point when processing multiple concurrent data sources.
 
-### 4. Ví dụ nghiệp vụ: tra cứu nhiều đơn hàng
+### 4. Business example: looking up multiple orders
 
-Một trang quản trị cần lấy chi tiết cho nhiều mã đơn hàng. Mỗi lời gọi dịch vụ trả về một Mono, và các yêu cầu có thể hoàn tất ở những thời điểm khác nhau:
+An admin page needs to fetch details for multiple order IDs. Each service call returns a Mono, and requests may complete at different times:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -106,15 +106,15 @@ Flux<OrderDetails> details =
         .flatMap(orderClient::findDetails, 8);
 ~~~
 
-Tham số 8 giới hạn tối đa số Publisher con đang được đăng ký đồng thời theo overload này. Nếu có hàng trăm mã đơn hàng, Reactor không cần khởi chạy tất cả yêu cầu cùng một lúc; các yêu cầu mới được đăng ký khi có chỗ trống trong giới hạn concurrency.
+The parameter 8 limits the maximum number of inner Publishers subscribed concurrently under this overload. If there are hundreds of order IDs, Reactor does not need to launch all requests at once; new requests are subscribed as slots become available within the concurrency limit.
 
-Giới hạn concurrency hữu ích khi dịch vụ phía sau có hạn mức kết nối, giới hạn request hoặc tài nguyên xử lý hữu hạn. Một giá trị concurrency quá lớn có thể gây quá tải dịch vụ, còn giá trị quá nhỏ có thể làm giảm thông lượng khi các yêu cầu chủ yếu chờ I/O.
+Limiting concurrency is useful when the downstream service has connection quotas, request limits, or finite processing resources. A concurrency value that is too large can overload the service, while one that is too small can reduce throughput when requests are primarily I/O-bound.
 
-### 5. flatMap không tự tạo thread mới
+### 5. flatMap does not create new threads automatically
 
-**flatMap** cho phép nhiều Publisher con cùng hoạt động, nhưng không tự động chuyển công việc sang thread khác. Nếu mapper thực hiện tính toán đồng bộ nặng hoặc gọi API blocking trước khi trả về Publisher, lời gọi đó vẫn có thể chặn thread đang xử lý tín hiệu nguồn.
+**flatMap** allows multiple inner Publishers to be active together, but does not automatically move work onto another thread. If the mapper performs heavy synchronous computation or calls a blocking API before returning a Publisher, that call can still block the thread handling source signals.
 
-Ví dụ dưới đây tạo một Mono từ thao tác blocking:
+The example below creates a Mono from a blocking operation:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -129,13 +129,13 @@ Flux<CustomerProfile> profiles =
     );
 ~~~
 
-**fromCallable** trì hoãn lời gọi đến khi có subscription và chuyển ngoại lệ thành tín hiệu lỗi. **subscribeOn(Schedulers.boundedElastic())** điều phối thao tác blocking trên scheduler phù hợp. Tham số concurrency 16 giới hạn số Publisher con hoạt động đồng thời qua nhánh này.
+**fromCallable** defers the call until subscription and turns exceptions into error signals. **subscribeOn(Schedulers.boundedElastic())** schedules the blocking operation on an appropriate scheduler. The concurrency parameter 16 limits the number of concurrently active inner Publishers through this branch.
 
-Nếu API client đã non-blocking và trả về Mono/Flux, không cần bọc nó bằng **fromCallable** hoặc chuyển scheduler chỉ để có concurrency. Hãy để client reactive thực hiện I/O theo cơ chế của nó, rồi dùng **flatMap** để điều phối các Publisher con.
+If the API client is already non-blocking and returns Mono/Flux, there is no need to wrap it in **fromCallable** or switch schedulers just to get concurrency. Let the reactive client perform I/O via its own mechanism, and use **flatMap** to coordinate the inner Publishers.
 
-### 6. Điều khiển concurrency và prefetch
+### 6. Controlling concurrency and prefetch
 
-Reactor có các overload cho phép điều khiển số Publisher con hoạt động đồng thời và lượng phần tử được yêu cầu trước từ mỗi Publisher con:
+Reactor provides overloads that let you control the number of concurrently active inner Publishers and the number of elements requested in advance from each inner Publisher:
 
 ~~~java
 Flux<Event> events =
@@ -146,26 +146,26 @@ Flux<Event> events =
     );
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- 12 là **concurrency**: số Publisher con tối đa được đăng ký đồng thời.
-- 4 là **prefetch**: số phần tử được yêu cầu trước từ mỗi Publisher con trong cơ chế điều phối của toán tử.
+- 12 is **concurrency**: the maximum number of inner Publishers subscribed concurrently.
+- 4 is **prefetch**: the number of elements requested in advance from each inner Publisher in the operator's coordination mechanism.
 
-Concurrency kiểm soát số nhánh con đang hoạt động. Prefetch kiểm soát lượng tín hiệu mà toán tử yêu cầu trước từ mỗi nhánh để duy trì hoạt động. Tăng các giá trị này có thể cải thiện thông lượng khi nguồn thường xuyên chờ I/O, nhưng cũng có thể tăng lượng phần tử đang chờ và bộ nhớ sử dụng.
+Concurrency controls the number of active inner branches. Prefetch controls the amount of signals the operator requests ahead from each branch to keep work flowing. Increasing these values can improve throughput when the source frequently waits on I/O, but can also increase pending elements and memory usage.
 
-Không nên chọn giá trị chỉ dựa trên số lượng CPU. Hãy cân nhắc độ trễ I/O, giới hạn dịch vụ ngoài, kích thước phần tử, tốc độ downstream và ngân sách bộ nhớ. Đo đạc trong điều kiện tải đại diện sẽ giúp chọn cấu hình phù hợp hơn.
+Do not choose values based solely on CPU count. Consider I/O latency, external service limits, element size, downstream speed, and memory budget. Measuring under representative load will help select a better configuration.
 
-### 7. So sánh flatMap, flatMapSequential và concatMap
+### 7. Comparing flatMap, flatMapSequential, and concatMap
 
-Ba toán tử đều ánh xạ mỗi phần tử nguồn thành một Publisher con, nhưng khác nhau về cách đăng ký và phát kết quả:
+All three operators map each source element into an inner Publisher, yet differ in how they subscribe and emit results:
 
-| Toán tử | Đăng ký Publisher con | Thứ tự đầu ra | Khi phù hợp |
+| Operator | Inner Publisher subscription | Output order | When appropriate |
 | --- | --- | --- | --- |
-| **flatMap** | Có thể đăng ký nhiều nhánh đồng thời | Theo thời điểm nhánh phát; các nhánh có thể xen kẽ | Ưu tiên thông lượng và không yêu cầu thứ tự toàn cục |
-| **flatMapSequential** | Có thể đăng ký trước nhiều nhánh đồng thời | Giữ thứ tự theo phần tử nguồn; kết quả nhánh sau có thể phải chờ | Muốn tận dụng I/O đồng thời nhưng cần thứ tự đầu ra |
-| **concatMap** | Đăng ký và xử lý từng Publisher con tuần tự | Theo đúng thứ tự nguồn | Cần tuần tự hóa thao tác hoặc phụ thuộc kết quả trước |
+| **flatMap** | Can subscribe to multiple branches concurrently | In order of branch emission; branches can interleave | Prioritizing throughput and global order is not required |
+| **flatMapSequential** | Can subscribe to multiple branches concurrently in advance | Preserves order of source elements; later branch results may have to wait | Wanting concurrent I/O while preserving output order |
+| **concatMap** | Subscribes and processes each inner Publisher sequentially | Strictly follows source order | Needing to serialize operations or depending on prior results |
 
-Ví dụ, cùng một mapper có thể được dùng với các toán tử khác nhau:
+For example, the same mapper can be used with different operators:
 
 ~~~java
 Flux<Result> unordered =
@@ -178,37 +178,37 @@ Flux<Result> sequential =
     ids.concatMap(id -> client.fetch(id));
 ~~~
 
-Với **flatMapSequential**, nhánh sau có thể hoàn tất trước nhưng kết quả của nó được giữ lại cho đến khi các nhánh trước phát xong để đầu ra giữ thứ tự nguồn. Điều này có thể cần thêm bộ nhớ nếu nhánh đầu chậm trong khi nhiều nhánh sau đã hoàn tất.
+With **flatMapSequential**, a later branch may finish earlier, but its results are held until preceding branches finish emitting so that the output preserves source order. This may require additional memory if an earlier branch is slow while many later branches have already completed.
 
-Với **concatMap**, Publisher con tiếp theo chỉ được đăng ký sau khi Publisher con hiện tại hoàn tất. Cách này giảm số nhánh hoạt động đồng thời và phù hợp khi thao tác có phụ thuộc thứ tự, chẳng hạn cập nhật trạng thái tuần tự cho cùng một thực thể.
+With **concatMap**, the next inner Publisher is only subscribed after the current inner Publisher completes. This reduces the number of concurrently active branches and is suitable when operations have ordering dependencies, such as sequential state updates for the same entity.
 
-### 8. Xử lý lỗi từ một Publisher con
+### 8. Handling errors from an inner Publisher
 
-Mặc định, nếu một Publisher con phát lỗi, **flatMap** truyền lỗi đó xuống downstream và hủy các nhánh đang hoạt động còn lại theo chính sách lỗi tức thời. Các phần tử đã phát trước lỗi vẫn đã được downstream nhận; các phần tử chưa phát có thể không còn được xử lý.
+By default, if an inner Publisher emits an error, **flatMap** propagates that error downstream and cancels remaining active branches under the fail-fast error policy. Elements already emitted before the error have still been received by downstream; unemitted elements may no longer be processed.
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux<CustomerProfile> profiles =
     customerIds.flatMap(id -> customerClient.findProfile(id));
 ~~~
 
-Nếu một lời gọi tra cứu thất bại, toàn bộ pipeline có thể kết thúc bằng **onError**. Nếu nghiệp vụ cho phép bỏ qua một khách hàng lỗi và tiếp tục các khách hàng khác, có thể xử lý lỗi bên trong từng Publisher con:
+If one lookup call fails, the entire pipeline can terminate with **onError**. If the business logic allows skipping a failed customer and continuing with others, errors can be handled inside each inner Publisher:
 
 ~~~java
 Flux<CustomerProfile> profiles =
     customerIds.flatMap(id ->
         customerClient.findProfile(id)
             .onErrorResume(error -> {
-                log.warn("Không tải được hồ sơ {}", id, error);
+                log.warn("Failed to load profile {}", id, error);
                 return Mono.empty();
             })
     );
 ~~~
 
-Ở đây, lỗi của một nhánh được chuyển thành Mono rỗng, nên nhánh đó không phát hồ sơ nhưng các nhánh khác vẫn có thể tiếp tục. Chỉ dùng cách này nếu việc thiếu kết quả được nghiệp vụ chấp nhận; không nên âm thầm bỏ lỗi quan trọng.
+Here, an error in one branch is converted into an empty Mono, so that branch emits no profile while other branches can still continue. Only use this approach if missing results are acceptable to the business logic; do not silently swallow critical errors.
 
-Nếu muốn trì hoãn việc truyền lỗi cho đến khi các Publisher con đang hoạt động hoàn tất, Reactor cung cấp **flatMapDelayError**:
+If you want to delay error propagation until active inner Publishers complete, Reactor provides **flatMapDelayError**:
 
 ~~~java
 Flux<Result> results =
@@ -219,19 +219,19 @@ Flux<Result> results =
     );
 ~~~
 
-Toán tử vẫn ghi nhận lỗi, nhưng cho các nhánh đang hoạt động tiếp tục phát trước khi chuyển lỗi xuống downstream. Nó không biến lỗi thành thành công và cũng không đảm bảo mọi nhánh chưa được đăng ký sẽ luôn được xử lý; cần đọc đúng ngữ nghĩa lỗi của pipeline và xác định hành vi mong muốn khi một phần tử thất bại.
+The operator still records errors, but lets active branches continue emitting before forwarding the error downstream. It does not turn errors into success, nor does it guarantee that every unsubscribed branch will always be processed; you must read the pipeline's error semantics carefully and define the expected behavior when an element fails.
 
-### 9. Backpressure trong quá trình hợp nhất
+### 9. Backpressure during merging
 
-Downstream có thể yêu cầu dữ liệu chậm hơn tốc độ tổng hợp của các Publisher con. **flatMap** phối hợp demand với các nhánh con thông qua cơ chế prefetch và hàng đợi nội bộ. Khi downstream chưa sẵn sàng nhận thêm, toán tử có thể giữ một lượng phần tử đang chờ trong các hàng đợi theo cấu hình.
+Downstream may request data slower than the combined rate of the inner Publishers. **flatMap** coordinates demand with the inner branches through prefetch and internal queues. When downstream is not ready to receive more, the operator may hold a number of pending elements in configured queues.
 
-Điều đó có nghĩa concurrency và prefetch ảnh hưởng đến áp lực bộ nhớ. Một cấu hình có nhiều nhánh đồng thời và prefetch lớn có thể giữ nhiều phần tử cùng lúc, đặc biệt khi mỗi phần tử có payload lớn. Cần giới hạn concurrency, chọn prefetch vừa phải và tránh để downstream xử lý quá chậm so với tổng tốc độ các nhánh.
+That means concurrency and prefetch affect memory pressure. A configuration with many concurrent branches and large prefetch can hold many elements at once, especially when each element has a large payload. Limit concurrency, pick a moderate prefetch, and avoid letting downstream process too slowly relative to the aggregate speed of the branches.
 
-Backpressure chỉ điều tiết các Publisher tuân theo giao thức Reactive Streams hoặc các adapter có chính sách xử lý overflow. Nếu Publisher con kết nối đến nguồn callback không hỗ trợ demand, adapter vẫn cần chính sách buffer, drop, latest hoặc error phù hợp với nghiệp vụ.
+Backpressure only regulates Publishers that follow the Reactive Streams protocol or adapters that have an overflow-handling policy. If an inner Publisher connects to a callback source that does not support demand, the adapter still needs a buffer, drop, latest, or error policy suited to the business requirements.
 
-### 10. Kiểm thử thứ tự và sự xen kẽ
+### 10. Testing ordering and interleaving
 
-Khi kiểm thử **flatMap**, tránh giả định thứ tự đầu ra nếu các Publisher con có thời gian hoàn tất khác nhau. Với nguồn thời gian, có thể dùng virtual time của StepVerifier để kiểm thử thứ tự theo độ trễ:
+When testing **flatMap**, avoid assuming output order if inner Publishers have different completion times. For time-based sources, you can use StepVerifier's virtual time to test delay-based ordering:
 
 ~~~java
 import java.time.Duration;
@@ -252,9 +252,9 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-Ba Publisher con được tạo với độ trễ lần lượt 30, 20 và 10 ms. Khi đồng hồ ảo tiến đủ thời gian, kết quả được mong đợi theo thứ tự hoàn tất là 3, 2, 1. Kiểm thử này minh họa rằng **flatMap** không giữ thứ tự nguồn.
+Three inner Publishers are created with delays of 30, 20, and 10 ms, respectively. When the virtual clock advances sufficiently, results are expected in completion order: 3, 2, 1. This test illustrates that **flatMap** does not preserve source order.
 
-Nếu yêu cầu đầu ra theo thứ tự nguồn, có thể kiểm thử **flatMapSequential**:
+If source-ordered output is required, you can test **flatMapSequential**:
 
 ~~~java
 import java.time.Duration;
@@ -275,24 +275,24 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-Các nhánh vẫn có thể chạy đồng thời, nhưng StepVerifier nhận kết quả theo thứ tự phần tử nguồn. Khi kiểm thử pipeline thực tế, cũng nên xác minh giới hạn concurrency, xử lý lỗi từ một nhánh và hành vi cancellation khi downstream hủy.
+The branches can still run concurrently, yet StepVerifier receives results in source element order. When testing real pipelines, you should also verify the concurrency limit, error handling from a single branch, and cancellation behavior when downstream cancels.
 
-### 11. Khi nào nên dùng flatMap?
+### 11. When should you use flatMap?
 
-**flatMap** phù hợp khi mỗi phần tử nguồn cần kích hoạt một thao tác bất đồng bộ độc lập, kết quả có thể đến không theo thứ tự nguồn và ứng dụng ưu tiên thông lượng. Các tình huống thường gặp:
+**flatMap** is suitable when each source element needs to trigger an independent asynchronous operation, results may arrive out of source order, and the application prioritizes throughput. Common scenarios include:
 
-- Gọi nhiều dịch vụ để tra cứu thông tin theo danh sách ID.
-- Đọc nhiều tệp hoặc đối tượng lưu trữ từ các khóa khác nhau.
-- Xử lý từng sự kiện bằng một tác vụ I/O độc lập.
-- Chuyển một phần tử thành nhiều kết quả con rồi hợp nhất thành luồng đầu ra.
+- Calling multiple services to look up information for a list of IDs.
+- Reading multiple files or storage objects from different keys.
+- Processing each event with an independent I/O task.
+- Transforming one element into multiple child results and merging them into an output stream.
 
-Trước khi chọn toán tử, hãy xác định:
+Before choosing an operator, determine:
 
-- Có cần giữ thứ tự của nguồn không?
-- Mỗi phần tử tạo ra một Mono hay một Flux có nhiều phần tử?
-- Bao nhiêu Publisher con được phép hoạt động đồng thời?
-- Mỗi nhánh cần prefetch bao nhiêu phần tử?
-- Nếu một nhánh lỗi, các nhánh khác nên bị hủy, tiếp tục hay chuyển lỗi thành kết quả nghiệp vụ?
-- Downstream có đủ khả năng tiêu thụ tốc độ hợp nhất không?
+- Does the source order need to be preserved?
+- Does each element produce a Mono or a multi-element Flux?
+- How many inner Publishers are allowed to be active concurrently?
+- How many elements should each branch prefetch?
+- If one branch fails, should other branches be cancelled, continue, or convert the error into a business result?
+- Is downstream capable of consuming the merged rate?
 
-Nếu thứ tự không quan trọng, **flatMap** thường là lựa chọn linh hoạt. Nếu cần chạy đồng thời nhưng vẫn giữ thứ tự, cân nhắc **flatMapSequential**. Nếu cần xử lý từng nhánh theo trình tự nghiêm ngặt, dùng **concatMap**. Chọn đúng toán tử giúp pipeline vừa đạt thông lượng phù hợp vừa giữ đúng ngữ nghĩa nghiệp vụ.
+If order does not matter, **flatMap** is usually the flexible choice. If you need concurrent execution while preserving order, consider **flatMapSequential**. If you need to process each branch in strict sequence, use **concatMap**. Choosing the right operator helps the pipeline achieve suitable throughput while preserving the correct business semantics.

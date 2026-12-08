@@ -1,46 +1,46 @@
-# Xác minh artifact từ môi trường sạch trước khi triển khai với Gradle CI/CD
+# Verifying Artifacts from a Clean Environment Before Deployment with Gradle CI/CD
 
-## 1. Vì sao “build thành công trên máy tôi” chưa đủ để triển khai?
+## 1. Why Is "It Built on My Machine" Not Enough to Deploy?
 
-Một ứng dụng Java có thể chạy tốt trên máy phát triển nhưng thất bại sau triển khai vì máy đó vô tình có:
+A Java application can run cleanly on a developer's machine yet fail after deployment because that machine accidentally had:
 
-- Class files hoặc generated resources từ một lần build cũ.
-- Dependency JAR trong cache không tương ứng với bản đã được chấp nhận.
-- Biến môi trường, private repository hoặc credential mà CI/production không có.
-- Gradle daemon, JDK hoặc plugin version khác với release environment.
-- File chưa commit trong working tree nhưng đã được dùng khi compile.
-- Task cache hit có output lỗi do thiếu input tracking.
-- Artifact được build **lại lần thứ hai** trong deployment job với môi trường khác.
-- JAR có đúng tên nhưng thiếu entrypoint, service provider, resource hoặc runtime dependency.
-- Test task bị bỏ qua, báo `NO-SOURCE` hoặc bị cấu hình `ignoreFailures`.
-- Một thay đổi Gradle build script làm output khác nhưng quality gate chỉ kiểm tra exit code.
+- Class files or generated resources left over from an earlier build.
+- Dependency JARs in cache that do not match approved versions.
+- Environment variables, private repositories, or credentials unavailable in CI/production.
+- A different Gradle daemon, JDK, or plugin version than the release environment.
+- Uncommitted files in the working tree used during compilation.
+- A task cache hit yielding bad outputs due to missing input tracking.
+- An artifact rebuilt a **second time** inside the deployment job in a different environment.
+- A JAR with the right name yet missing an entrypoint, service provider, resource, or runtime dependency.
+- A `Test` task skipped, reporting `NO-SOURCE`, or configured with `ignoreFailures`.
+- A Gradle build script change altering outputs while the quality gate checked only the exit code.
 
-**Xác minh artifact từ môi trường sạch** là quy trình tạo và kiểm tra artifact trong môi trường có thể tái lập, từ **source revision đã được xác định**, không dựa vào outputs có sẵn trong workspace developer; sau đó bảo đảm **chính bytes đã kiểm tra** là bytes được đưa qua bước triển khai.
+**Verifying an artifact from a clean environment** is the process of building and testing an artifact in a reproducible environment, from an **identified source revision**, without relying on outputs lingering in a developer's workspace; and then ensuring **the exact bytes verified** are the bytes promoted to deployment.
 
-Trong CI/CD, câu hỏi đúng không chỉ là:
+In CI/CD, the right question is not merely:
 
-> “`./gradlew build` có exit code 0 không?”
+> "Did `./gradlew build` exit with code 0?"
 
-mà phải là:
+Instead, it must be:
 
-> “Từ đúng commit, công cụ và dependencies được kiểm soát, chúng ta có tạo được artifact đầy đủ, qua đúng tests/quality gates, chạy smoke test trong môi trường thích hợp và xác nhận artifact được promote vẫn là cùng một đối tượng đã kiểm tra hay không?”
+> "From the exact commit and controlled tools and dependencies, can we produce the complete artifact, pass the right tests/quality gates, smoke-test it in the right environment, and confirm the promoted artifact is the exact same object we verified?"
 
-### 1.1. Hai nguyên tắc cốt lõi
+### 1.1. Two Core Principles
 
-1. **Build once, verify, promote:** tạo artifact một lần trong trusted verification job, chạy tests và kiểm tra đúng artifact đó, sau đó lưu vào immutable artifact store và **promote cùng digest**. Không build lại trong deploy job.
-2. **Clean, controlled, traceable:** môi trường build mới hoặc được làm sạch có chủ đích; chốt commit SHA, Gradle Wrapper/JDK, dependency versions, flags/cache mode và lưu đủ bằng chứng để giải thích kết quả.
+1. **Build once, verify, promote:** build the artifact once in a trusted verification job, run tests and checks on that exact artifact, store it in an immutable artifact store, and **promote the exact same digest**. Never rebuild inside the deploy job.
+2. **Clean, controlled, traceable:** fresh or intentionally cleaned build environments; locked commit SHA, Gradle Wrapper/JDK, dependency versions, flags/cache modes, and retained evidence explaining the result.
 
-Tốc độ rất quan trọng, nhưng không được đánh đổi tính đúng/supply-chain integrity chỉ để CI xanh sớm hơn.
+Speed matters, yet correctness and supply-chain integrity must never be traded away just to turn CI green faster.
 
-## 2. Vị trí của bước xác minh trong pipeline CI/CD
+## 2. Where Verification Fits in the CI/CD Pipeline
 
-Một pipeline chuẩn có thể chia:
+A standard pipeline can be structured as:
 
 ```text
 Git commit / signed release tag
            |
            v
-Checkout revision cụ thể trong clean runner/workspace
+Checkout specific revision in clean runner/workspace
            |
            v
 Verify Gradle Wrapper + toolchain + dependency policy
@@ -70,117 +70,117 @@ Download the SAME artifact in deployment job
 Check expected SHA-256 / provenance / signature
            |
            v
-Deploy the verified bytes (không build lại)
+Deploy the verified bytes (do not rebuild)
            |
            v
 Runtime health / smoke tests + rollback strategy
 ```
 
-Nếu quality gate hoặc artifact validation thất bại, phải dừng pipeline **trước** khi có side effect production.
+If any quality gate or artifact validation fails, halt the pipeline **before** any production side effect occurs.
 
-### 2.1. Ai chịu trách nhiệm ở từng giai đoạn?
+### 2.1. Who Is Responsible at Each Stage?
 
-| Giai đoạn | Trách nhiệm | Bằng chứng |
+| Stage | Responsibility | Evidence |
 | --- | --- | --- |
 | Source checkout | CI / VCS | Commit SHA, clean tree, protected branch/tag |
-| Toolchain | Gradle Wrapper / Java setup | Gradle/JDK version, Wrapper validation |
-| Dependency resolution | Gradle + repository policy | Lockfiles, verification metadata, audit |
+| Toolchain | Gradle Wrapper / Java setup | Gradle/JDK versions, Wrapper validation |
+| Dependency resolution | Gradle + repository policy | Lockfiles, verification metadata, audits |
 | Compile/test | Gradle tasks | Exit codes, JUnit XML, task graph, quality reports |
 | Package | Gradle `jar`/`assemble`/`distZip` | Artifact name, entries, manifest, dependencies |
 | Smoke test | Java/runtime environment | Real launch result, stdout/health response |
 | Integrity | Hash/signature/provenance tooling | SHA-256, artifact ID, builder identity |
 | Store/promote | CI/artifact repository | Immutable artifact reference/digest |
 | Deploy | Release/deployment tooling | Digest equality, environment approval, deploy record |
-| Postdeploy | Runtime checks | Readiness, behavior, rollback signal |
+| Postdeploy | Runtime checks | Readiness, behavior, rollback signals |
 
-Không nên giao cho Gradle một trách nhiệm mà nó không tự cung cấp. Ví dụ, Gradle có thể tạo JAR và kiểm tra external dependencies; **Gradle không tự chứng nhận nguồn gốc của mọi artifact đã upload** trừ khi bạn bổ sung signing/attestation/pipeline policy phù hợp.
+Do not assign Gradle a responsibility it does not provide out of the box. For example, Gradle can build JARs and verify external dependencies; **Gradle does not automatically attest the provenance of every uploaded artifact** unless you add appropriate signing/attestation/pipeline policies.
 
-## 3. “Môi trường sạch” có nhiều mức độ
+## 3. "Clean Environment" Has Multiple Levels
 
-Từ **clean** không có nghĩa duy nhất. Hãy xác định mức độ sạch của phép thử.
+The word **clean** does not have one single meaning. Define the cleanliness level of your test.
 
-| Mức độ | Làm gì? | Chưa bảo đảm điều gì? |
+| Level | What It Does | What It Does Not Guarantee |
 | --- | --- | --- |
-| Workspace clean | `./gradlew clean` xóa outputs mà task `clean` quản lý | Vẫn có dependency/Build Cache, daemon và file untracked khác |
-| Cache-disabled task build | `--no-build-cache` | Dependency cache, transforms hoặc toolchain vẫn có thể được tái sử dụng |
-| Rerun task actions | `--rerun-tasks` | Không bảo đảm dependency bytes được lấy từ nguồn tin cậy |
-| Fresh source checkout | Checkout commit vào thư mục mới | Gradle User Home/OS/runner có thể còn state |
-| Isolated Gradle User Home | Dùng thư mục `GRADLE_USER_HOME` riêng | Không thay hệ điều hành/JDK/network hoặc attestations |
-| Ephemeral CI runner | Máy/container mới được cấp phát | Base image, action versions, network/repository vẫn là inputs |
-| Reproducible build | Same controlled inputs sinh same artifact bytes | Không tự xác minh source/dependency có an toàn hay không |
+| Workspace clean | `./gradlew clean` deletes outputs managed by the `clean` task | Dependency/Build Cache, daemon, and other untracked files still remain |
+| Cache-disabled task build | `--no-build-cache` | Dependency cache, transforms, or toolchains can still be reused |
+| Rerun task actions | `--rerun-tasks` | Does not guarantee dependency bytes came from a trusted source |
+| Fresh source checkout | Checks out commit into a new directory | Gradle User Home/OS/runner may still hold state |
+| Isolated Gradle User Home | Uses a separate `GRADLE_USER_HOME` directory | Does not change OS/JDK/network or attestations |
+| Ephemeral CI runner | Newly provisioned machine/container | Base image, action versions, network/repositories remain inputs |
+| Reproducible build | Same controlled inputs produce identical artifact bytes | Does not verify source/dependencies are safe by itself |
 
-**Khuyến nghị cho release:** dùng fresh checkout ở đúng commit + runner tin cậy + Gradle Wrapper được xác minh + JDK/toolchain xác định + dependencies có policy/verification + không dựa trên stale task outputs. Trong lần kiểm tra nhạy cảm, có thể cô lập Gradle User Home và tắt Build Cache để giảm phụ thuộc vào cached task outputs.
+**Recommendation for releases:** use a fresh checkout at the exact commit + trusted runner + validated Gradle Wrapper + deterministic JDK/toolchain + policy/verification on dependencies + no reliance on stale task outputs. For sensitive audits, isolate Gradle User Home and disable Build Cache to reduce reliance on cached task outputs.
 
-### 3.1. `clean` không tự xóa tất cả caches
+### 3.1. `clean` Does Not Automatically Clear All Caches
 
 ```bash
 ./gradlew clean check
 ```
 
-có thể sử dụng Gradle Daemon cũ, dependencies đã tải, file user configuration, Build Cache và configuration state. Lệnh `clean` là task thuộc build, không phải reset toàn bộ máy.
+can still reuse an existing Gradle Daemon, downloaded dependencies, user config files, Build Cache, and configuration state. `clean` is a build task, not a full machine reset.
 
-### 3.2. `--no-build-cache` khác `--refresh-dependencies`
+### 3.2. `--no-build-cache` Differs from `--refresh-dependencies`
 
-- `--no-build-cache`: tắt khả năng tái sử dụng task outputs qua Gradle Build Cache cho invocation.
-- `--refresh-dependencies`: kiểm tra lại thông tin dependency metadata/artifacts theo cơ chế của Gradle; **không chứng minh chúng an toàn**.
-- `--rerun-tasks`: yêu cầu thực thi task actions lại thay vì dựa vào up-to-date checks.
-- `--no-configuration-cache`: không reuse configuration state.
-- `--offline`: không truy cập repositories; với một Gradle User Home hoàn toàn mới có thể không resolve được dependencies.
+- `--no-build-cache`: disables reusing task outputs from the Gradle Build Cache for that invocation.
+- `--refresh-dependencies`: revalidates dependency metadata/artifacts per Gradle's mechanism; **does not prove they are safe**.
+- `--rerun-tasks`: forces task actions to re-execute instead of relying on up-to-date checks.
+- `--no-configuration-cache`: does not reuse configuration state.
+- `--offline`: skips repository access; with a brand-new Gradle User Home, dependency resolution may fail.
 
-Không đặt tất cả flags vào mọi pipeline chỉ để “sạch”; hãy giải thích rõ threat model và chi phí. Với CI release, tối thiểu phải chứng minh không dùng **stale workspace outputs**, còn dependency trust cần giải quyết bằng lockfiles và verification policy.
+Do not pile every flag onto every pipeline just to feel "clean"; explain the threat model and cost. For CI releases, you must at minimum prove no **stale workspace outputs** were used, while dependency trust is handled through lockfiles and verification policies.
 
-### 3.3. Fresh clone khác `git clean`
+### 3.3. Fresh Clone Differs from `git clean`
 
-`git clean -fdx` có thể xóa untracked files rất mạnh và dễ gây mất dữ liệu trên máy developer. **Không khuyến nghị chạy trên working tree đang phát triển** chỉ để tạo release artifact.
+`git clean -fdx` aggressively deletes untracked files and can easily cause data loss on a developer machine. **It is not recommended on an active development working tree** just to create a release artifact.
 
-Thay vào đó, CI nên checkout vào workspace mới hoặc tạo một disposable clone/worktree. Một clone từ commit cụ thể cũng giúp bảo đảm file mới chỉ nằm local nhưng chưa commit **không xuất hiện** trong bản release.
+Instead, CI should check out into a fresh workspace or create a disposable clone/worktree. Cloning a specific commit also ensures new local-only, uncommitted files **never enter** the release.
 
-## 4. Một artifact được xác minh tốt cần những điều kiện nào?
+## 4. What Conditions Make a Well-Verified Artifact?
 
-Mỗi dự án có contract khác nhau, nhưng một Java application thường cần:
+Contracts differ by project, yet a Java application usually needs:
 
-1. **Source revision:** chính xác commit được chọn.
-2. **Toolchain:** Gradle Wrapper và JDK tương thích/được chốt.
-3. **Dependencies:** versions/metadata được kiểm soát, không vô tình lấy artifact khác.
-4. **Compilation:** main và test source compile thành công.
-5. **Tests:** unit, integration/contract và quality tasks bắt buộc chạy và pass.
-6. **Artifact structure:** main class, manifest, classes/resources/libs đúng.
-7. **Runtime smoke test:** artifact thực sự khởi động ở runtime phù hợp.
-8. **Artifact integrity:** SHA-256 và tham chiếu artifact được bảo toàn khi chuyển jobs/environments.
-9. **Provenance:** ai build, từ commit nào, workflow/run ID nào, toolchain nào.
-10. **Promotion gate:** release/deploy chỉ dùng artifact đã verify, không rebuild.
-11. **No secrets in artifact:** không đóng gói credentials hoặc file môi trường riêng.
-12. **Rollback:** có khả năng triển khai lại artifact phiên bản trước đã biết tốt.
+1. **Source revision:** the exact selected commit.
+2. **Toolchain:** compatible/locked Gradle Wrapper and JDK.
+3. **Dependencies:** controlled versions/metadata, never accidentally pulling a different artifact.
+4. **Compilation:** both main and test sources compile cleanly.
+5. **Tests:** unit, integration/contract, and required quality tasks run and pass.
+6. **Artifact structure:** main class, manifest, classes/resources/libs are accurate.
+7. **Runtime smoke test:** the artifact actually starts in the target runtime.
+8. **Artifact integrity:** SHA-256 and artifact references are preserved across jobs/environments.
+9. **Provenance:** who built it, from which commit, which workflow/run ID, and which toolchain.
+10. **Promotion gate:** release/deploy uses only the verified artifact without rebuilding.
+11. **No secrets in artifact:** never bundles credentials or private environment files.
+12. **Rollback:** ability to redeploy a previously known-good versioned artifact.
 
-### 4.1. Thế nào là “artifact giống nhau”?
+### 4.1. What Does "Same Artifact" Mean?
 
-Có nhiều mức kiểm tra:
+There are several verification levels:
 
-- **Byte-identical:** toàn bộ file có cùng SHA-256.
-- **Content/entry-equivalent:** cùng các class/resources cần thiết, nhưng timestamps/metadata có thể khác.
-- **ABI-equivalent:** cùng public API/bytecode contract phù hợp.
-- **Behavior-equivalent:** chạy tests/smoke cho kết quả đúng, có thể khác bytes.
-- **Deployment identity:** đúng artifact ID/digest đã được verification job cho phép.
+- **Byte-identical:** entire files share the exact same SHA-256.
+- **Content/entry-equivalent:** same required classes/resources, though timestamps/metadata may differ.
+- **ABI-equivalent:** same public API/bytecode contract.
+- **Behavior-equivalent:** tests/smoke checks produce expected results, even if bytes differ.
+- **Deployment identity:** exact artifact ID/digest authorized by the verification job.
 
-Trong bước **promote artifact giữa hai jobs**, nên yêu cầu **byte-identical**. Nếu deploy job download file khác SHA-256, phải dừng.
+When **promoting an artifact between two jobs**, require **byte-identical**. If the deploy job downloads a file with a different SHA-256, halt immediately.
 
-Trong bài toán **rebuild độc lập từ cùng source**, checksum giống nhau là tiêu chí reproducibility mạnh, nhưng có thể khác vì timestamps, toolchains, signature timestamp, generated metadata. Khi đó cần điều tra tính reproducible và contract; không kết luận mọi checksum khác là malware, cũng không bỏ qua checksum mismatch khi artifact đang được promote.
+In **independent rebuilds from the same source**, matching checksums are a strong reproducibility signal, yet hashes can differ due to timestamps, toolchains, signature timestamps, or generated metadata. In that case investigate reproducibility and contracts; never jump to "every different checksum is malware", yet never ignore a checksum mismatch during artifact promotion.
 
-## 5. Bài thực hành Java 17 với Gradle Kotlin DSL
+## 5. Java 17 Hands-On Lab with Gradle Kotlin DSL
 
-Bài lab tạo ứng dụng Java nhỏ, không cần third-party runtime dependencies để `java -jar` chạy trực tiếp. JUnit 5 chỉ dùng trong tests, làm rõ tính độc lập của main runtime và test classpath.
+The lab builds a small Java application needing no third-party runtime dependencies so `java -jar` runs directly. JUnit 5 is used only in tests, highlighting the separation of main runtime and test classpaths.
 
-Mục tiêu:
+Goals:
 
-- Build từ clean workspace.
-- Chạy tests thực sự.
-- Tạo JAR có entrypoint.
-- Dùng Java runtime mở **chính file JAR**.
-- Kiểm tra các entries quan trọng.
-- Tạo và kiểm tra SHA-256 ở các bước khác nhau.
-- Áp dụng quy tắc “build once, deploy same bytes”.
+- Build from a clean workspace.
+- Run real tests.
+- Produce a JAR with an entrypoint.
+- Launch **that exact JAR file** with the Java runtime.
+- Inspect key entries.
+- Compute and verify SHA-256 at different stages.
+- Apply the "build once, deploy the same bytes" rule.
 
-### 5.1. Cây thư mục
+### 5.1. Directory Tree
 
 ```text
 clean-artifact-lab/
@@ -205,9 +205,9 @@ clean-artifact-lab/
         └── verify-artifact.yml
 ```
 
-Các file Wrapper chỉ hiện diện nếu project đã tạo/cài Wrapper, không được viết JAR Wrapper giả bằng tay. Những thư mục `build/`, `verified/`, `.gradle/` và các cache tạm chỉ xuất hiện khi thực thi và không nên commit.
+Wrapper files exist only once generated/installed by Gradle—never craft a fake Wrapper JAR manually. Directories `build/`, `verified/`, `.gradle/`, and temporary caches appear only during execution and should not be committed.
 
-**Yêu cầu:** JDK 17+, Gradle tương thích JDK 17; dùng Wrapper trong repository để mọi build gọi cùng Gradle distribution. JUnit dependencies ở Maven Central có thể cần network lúc đầu.
+**Requirements:** JDK 17+, a JDK 17-compatible Gradle; use the repository's Wrapper so every build invokes the same Gradle distribution. JUnit dependencies on Maven Central may require initial network access.
 
 ### 5.2. `settings.gradle.kts`
 
@@ -215,7 +215,7 @@ Các file Wrapper chỉ hiện diện nếu project đã tạo/cài Wrapper, kh�
 rootProject.name = "clean-artifact-lab"
 ```
 
-Giữ tên project cố định giúp tên JAR dự kiến rõ ràng.
+Keeping the project name fixed makes the expected JAR filename clear.
 
 ### 5.3. `build.gradle.kts`
 
@@ -255,24 +255,24 @@ tasks.named<Jar>("jar") {
         attributes["Main-Class"] = "demo.Main"
     }
 
-    // Khai báo rõ ngay cả trên Gradle 9+ vốn đã có mặc định reproducible.
+    // Explicitly declared even on Gradle 9+, which already defaults to reproducible.
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `application` tạo Java application model, cung cấp `run` và distribution tasks.
-- `java.toolchain` yêu cầu compiler Java 17. Môi trường phải cài toolchain hoặc cấu hình resolver hợp lệ.
-- `testImplementation` và `testRuntimeOnly` phục vụ JUnit tests, **không được đưa vào runtime JAR của ứng dụng**.
-- `mainClass` dùng cho Application plugin. Ta cũng đặt manifest `Main-Class` vì `java -jar` đọc entrypoint từ JAR manifest.
-- `isPreserveFileTimestamps=false` bỏ timestamps file input khi tạo archive.
-- `isReproducibleFileOrder=true` áp đặt thứ tự entries ổn định khi đọc thư mục.
+- `application` sets up the Java application model, providing `run` and distribution tasks.
+- `java.toolchain` requires a Java 17 compiler. The environment must have the toolchain installed or a valid resolver configured.
+- `testImplementation` and `testRuntimeOnly` serve JUnit tests and **are not bundled into the application's runtime JAR**.
+- `mainClass` is used by the Application plugin. We also set `Main-Class` in the manifest because `java -jar` reads the entrypoint from the JAR manifest.
+- `isPreserveFileTimestamps=false` strips input file timestamps when building archives.
+- `isReproducibleFileOrder=true` enforces deterministic entry ordering when scanning directories.
 
-**Chú ý phiên bản:** Gradle 9.0+ đã đặt mặc định reproducible cho archive tasks, nhưng explicit settings giúp contract của bài dễ nhìn và có ích khi làm việc với Gradle versions cũ. Những yếu tố khác (JDK, generated files, archive customizations, ký thời gian thực) vẫn có thể làm builds không byte-identical.
+**Version note:** Gradle 9.0+ sets reproducible archive defaults automatically, yet explicit settings make the lesson's contract clear and help on older Gradle versions. Other factors (JDK, generated files, archive customizations, real-time signing) can still prevent builds from being byte-identical.
 
-### 5.4. Java source `Calculator.java`
+### 5.4. Java Source `Calculator.java`
 
 **File `src/main/java/demo/Calculator.java`:**
 
@@ -297,11 +297,11 @@ public final class Calculator {
 }
 ```
 
-Với `n=10`, kết quả là 55. Đây là ví dụ nhỏ giúp kiểm tra behavior sau khi đóng gói.
+With `n=10`, the result is 55. This small example lets us verify behavior after packaging.
 
-**Giới hạn API:** `int` có thể overflow với `n` quá lớn; lab chỉ dùng inputs nhỏ. Production API phải có contract/kiểm tra overflow phù hợp.
+**API limitation:** `int` can overflow for overly large `n`; the lab uses only small inputs. Production APIs must enforce an appropriate overflow contract/check.
 
-### 5.5. Java entrypoint `Main.java`
+### 5.5. Java Entrypoint `Main.java`
 
 **File `src/main/java/demo/Main.java`:**
 
@@ -322,15 +322,15 @@ public final class Main {
 }
 ```
 
-**Stdout chính xác** nếu lớp được compile đúng:
+**Exact stdout** when compiled cleanly:
 
 ```text
 artifact-verified=true; checksum=55
 ```
 
-Dòng này là output của app, không phải SHA-256. Từ “checksum” trong source là nhãn giá trị kiểm tra phép tính; **không được nhầm với cryptographic digest của JAR**.
+This line is application output, not SHA-256. The word "checksum" in the source is merely a label for the calculated check value; **never confuse it with the JAR's cryptographic digest**.
 
-### 5.6. JUnit 5 tests `CalculatorTest.java`
+### 5.6. JUnit 5 Tests `CalculatorTest.java`
 
 **File `src/test/java/demo/CalculatorTest.java`:**
 
@@ -363,23 +363,23 @@ final class CalculatorTest {
 }
 ```
 
-Có **ba tests** thực sự. CI cần xác nhận test task đã chạy/discover tests và exit thành công; nếu `test` báo `NO-SOURCE` hoặc report trống, đó không phải quality gate đạt yêu cầu.
+There are **three real tests**. CI must confirm the `test` task ran/discovered tests and exited successfully; if `test` reports `NO-SOURCE` or an empty report, that is not a valid quality gate.
 
-### 5.7. Khởi tạo Wrapper nếu chưa có
+### 5.7. Initializing the Wrapper If Missing
 
-Dùng Gradle tương thích được cài sẵn **một lần** khi tạo repository:
+Use a preinstalled compatible Gradle **once** when creating the repository:
 
 ```bash
 gradle wrapper
 ```
 
-Sau đó commit `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar` và `gradle-wrapper.properties`. CI dùng chính Wrapper này.
+Then commit `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar`, and `gradle-wrapper.properties`. CI uses this exact Wrapper.
 
-**Không** download một wrapper JAR ngẫu nhiên từ nguồn không tin cậy. Có thể dùng checksum validation/Gradle official mechanisms trong CI; bản thân Gradle Wrapper JAR là code được chạy trước khi build.
+**Never** download a random wrapper JAR from an untrusted source. Use checksum validation/Gradle's official mechanisms in CI; the Gradle Wrapper JAR itself is code executed before the build.
 
-### 5.8. Xây và xác minh từ workspace sạch
+### 5.8. Building and Verifying from a Clean Workspace
 
-Tại root project:
+At the project root:
 
 ```bash
 ./gradlew --no-build-cache --no-configuration-cache clean check jar --console=plain
@@ -393,29 +393,29 @@ Windows PowerShell:
 java -jar build\libs\clean-artifact-lab-1.0.0.jar
 ```
 
-**Stdout của `java -jar`:**
+**Stdout of `java -jar`:**
 
 ```text
 artifact-verified=true; checksum=55
 ```
 
-Các điều kiện cần xác nhận:
+Conditions to confirm:
 
 - Gradle exit code 0.
-- Task `test` thực thi ba JUnit tests hoặc phản ánh caching/up-to-date đúng theo scenario.
-- Không dùng `-x test` hay `ignoreFailures=true`.
-- JAR được tạo ở path đã định; không sử dụng file được build trên máy khác.
-- `java -jar` chạy được bằng Java runtime phù hợp.
+- `test` task executed three JUnit tests or reflected valid caching/up-to-date state per scenario.
+- Neither `-x test` nor `ignoreFailures=true` was used.
+- JAR was generated at the expected path, not copied from another machine.
+- `java -jar` ran cleanly on the target Java runtime.
 
-**Tại sao dùng `check`?** Với Java plugin, `check` là lifecycle verification task có dependency tới `test`. Dự án thực có thể có thêm integration tests, Checkstyle, SpotBugs hoặc quality tasks tùy plugin/config. Không giả định root `check` tự chạy tất cả integration tests trong mọi repository.
+**Why use `check`?** With the Java plugin, `check` is the lifecycle verification task depending on `test`. Real projects may attach integration tests, Checkstyle, SpotBugs, or other quality tasks depending on plugins/config. Never assume root `check` automatically runs all integration tests in every repository.
 
-### 5.9. Kiểm tra archive entries
+### 5.9. Inspecting Archive Entries
 
 ```bash
 jar tf build/libs/clean-artifact-lab-1.0.0.jar
 ```
 
-Trong danh sách phải có:
+The listing must include:
 
 ```text
 META-INF/MANIFEST.MF
@@ -423,24 +423,24 @@ demo/Calculator.class
 demo/Main.class
 ```
 
-Thứ tự entry có thể khác; không nhất thiết ba dòng đứng cạnh nhau. `jar tf` chứng minh file nằm trong JAR, nhưng không chứng minh bytecode hợp lệ khi runtime; vì vậy cần cả `java -jar`.
+Entry order can vary; the three lines need not appear adjacent. `jar tf` proves the files sit inside the JAR, not that the bytecode runs validly at runtime; hence `java -jar` is also required.
 
-### 5.10. Kiểm tra test reports
+### 5.10. Checking Test Reports
 
-Sau `check`:
+After `check`:
 
 ```text
 build/test-results/test/
 build/reports/tests/test/
 ```
 
-JUnit XML cho phép CI kiểm số tests, failures, skipped tests. Với dự án thật, nên coi điều kiện "0 tests" là failure khi project có test suite bắt buộc.
+JUnit XML lets CI verify test counts, failures, and skipped tests. In real projects, treat "0 tests" as a failure when a test suite is mandatory.
 
-**Phân biệt:** `BUILD SUCCESSFUL` có thể xảy ra khi không có tests vì source path sai; kiểm tra `NO-SOURCE` là một quality gate riêng.
+**Distinction:** `BUILD SUCCESSFUL` can happen with zero tests if source paths are wrong; checking for `NO-SOURCE` should be a dedicated quality gate.
 
-## 6. Java 17 tool kiểm tra cấu trúc JAR trong CI
+## 6. Java 17 Tool to Verify JAR Structure in CI
 
-Ngoài `jar tf`, có thể tạo một verifier nhỏ để kiểm tra manifest và class entries bằng Java standard library.
+Beyond `jar tf`, you can write a small verifier checking manifest and class entries with the Java standard library.
 
 **File `tools/VerifyJar.java`:**
 
@@ -495,7 +495,7 @@ public final class VerifyJar {
 }
 ```
 
-Chạy từ root project sau khi tạo JAR:
+Run from the project root after building the JAR:
 
 Linux/macOS:
 
@@ -513,23 +513,23 @@ javac -d build\verify-tools tools\VerifyJar.java
 java -cp build\verify-tools VerifyJar build\libs\clean-artifact-lab-1.0.0.jar
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 jar-structure=PASS; main=demo.Main; classes=2
 ```
 
-Verifier chỉ kiểm tra **cấu trúc cần thiết**; nó chưa đọc hết bytecode hoặc xác thực cryptographic signatures của JAR. Việc truyền `true` vào `JarFile` giúp kiểm tra signatures cho những entry được đọc thích hợp, nhưng code trên chỉ tra entry metadata, **không được dùng như một chữ ký số validator đầy đủ**. Để kiểm tra chữ ký, provenance và trust chain, dùng công cụ/chính sách được thiết kế riêng.
+The verifier only checks **required structure**; it does not read all bytecode or validate cryptographic JAR signatures. Passing `true` to `JarFile` enables signature verification for entries read appropriately, yet this code only inspects entry metadata and **must not be used as a full digital signature validator**. To verify signatures, provenance, and trust chains, use dedicated tools and policies.
 
-**Không thay `java -jar` bằng công cụ này**: một JAR có đúng Main-Class và classes vẫn có thể fail khi khởi động vì dependency/runtime mismatch.
+**Do not replace `java -jar` with this tool**: a JAR with the right `Main-Class` and classes can still fail at startup due to dependency/runtime mismatches.
 
-## 7. Xác minh SHA-256 cho đúng file sắp triển khai
+## 7. Verifying SHA-256 of the Exact File About to Be Deployed
 
-Một file artifact được kiểm thử trong job A cần có nhận dạng content digest. SHA-256 là lựa chọn phổ biến.
+An artifact verified in job A needs a content-digest identifier. SHA-256 is a common choice.
 
-### 7.1. Linux/macOS với công cụ sẵn có
+### 7.1. Linux/macOS with Built-in Tools
 
-Linux có `sha256sum`; macOS mặc định thường có `shasum -a 256` (công cụ không hoàn toàn giống nhau). Trong ví dụ CI chạy Linux:
+Linux has `sha256sum`; macOS typically ships `shasum -a 256` (the tools are not completely identical). In the Linux CI example:
 
 ```bash
 mkdir -p verified
@@ -542,15 +542,15 @@ cp build/libs/clean-artifact-lab-1.0.0.jar verified/app.jar
 )
 ```
 
-`verified/app.jar` là **bản sao đúng artifact đã kiểm tra**, còn `SHA256SUMS` chứa digest và filename. Không ghi một hash 64 ký tự giả trong tài liệu vì hash thực phụ thuộc bytes của bản build.
+`verified/app.jar` is the **exact copy of the verified artifact**, while `SHA256SUMS` holds the digest and filename. Never write a fake 64-character hash in documentation because the real hash depends on the build's bytes.
 
-Khi chạy `sha256sum -c SHA256SUMS` thành công trong đúng thư mục, output điển hình:
+When `sha256sum -c SHA256SUMS` succeeds inside the right directory, typical output is:
 
 ```text
 app.jar: OK
 ```
 
-Nếu checksum mismatch, command trả exit code khác 0; pipeline phải dừng.
+On checksum mismatch, the command returns a non-zero exit code; the pipeline must halt.
 
 ### 7.2. Windows PowerShell
 
@@ -559,9 +559,9 @@ $jar = "build\libs\clean-artifact-lab-1.0.0.jar"
 Get-FileHash -Path $jar -Algorithm SHA256
 ```
 
-PowerShell in digest thực tế tại thời điểm chạy. Để kiểm tra sau khi chuyển file, lưu digest như một **expected value được bảo vệ** trong manifest/artifact repository, rồi so giá trị hash của file tải về với giá trị dự kiến.
+PowerShell prints the live digest at runtime. To check after transferring files, store the digest as a **protected expected value** in a manifest/artifact repository, then compare the downloaded file's hash against the expected value.
 
-Ví dụ trong một PowerShell session có digest đã xác minh:
+Example within a PowerShell session using a verified digest:
 
 ```powershell
 $originalHash = (Get-FileHash -Path "build\libs\clean-artifact-lab-1.0.0.jar" -Algorithm SHA256).Hash
@@ -575,39 +575,39 @@ if ($originalHash -ne $copiedHash) {
 Write-Output "SHA256 copy verification: PASS"
 ```
 
-**Stdout nếu hai bản sao bằng nhau:**
+**Stdout when both copies match:**
 
 ```text
 SHA256 copy verification: PASS
 ```
 
-Đây chỉ là kiểm tra bản sao **trong cùng môi trường**. Để chứng thực khi artifact đi qua CI jobs, expected digest phải được mang qua một kênh đáng tin cậy hoặc lấy từ signed attestation/immutable artifact record, không lấy từ nguồn bất kỳ do attacker kiểm soát.
+This checks only a copy **within the same environment**. To authenticate an artifact moving across CI jobs, the expected digest must travel over a trusted channel or come from a signed attestation/immutable artifact record—never from an attacker-controlled location.
 
-### 7.3. SHA-256 chứng minh điều gì và không chứng minh điều gì?
+### 7.3. What SHA-256 Proves and What It Does Not Prove
 
-SHA-256 cho biết **hai byte streams có giống nhau** hay không khi dùng expected digest đáng tin cậy. Nó không tự chứng minh:
+SHA-256 tells you whether **two byte streams are identical** when compared against a trusted expected digest. It does not by itself prove:
 
-- Source code đã được review.
-- Build runner/CI workflow không bị chiếm quyền.
-- Dependencies hoặc Gradle Wrapper là bản hợp lệ.
-- Artifact không có lỗ hổng bảo mật.
-- Người tạo artifact có đúng quyền release hay không.
+- Source code was reviewed.
+- The build runner/CI workflow was uncompromised.
+- Dependencies or the Gradle Wrapper were authentic.
+- The artifact has no security vulnerabilities.
+- The artifact creator had release authorization.
 
-Nếu attacker thay cả JAR và file SHA256SUMS trong cùng một chỗ không được bảo vệ, phép đối chiếu có thể vẫn báo `OK`. Do đó digest phải gắn với **trusted producer identity, protected CI run hoặc signed provenance**, và artifact storage cần ACL/immutability.
+If an attacker alters both the JAR and `SHA256SUMS` in the same unprotected location, the check can still print `OK`. Therefore digests must be bound to **trusted producer identities, protected CI runs, or signed provenance**, and artifact storage requires ACLs/immutability.
 
-## 8. Build một lần, promote nhiều môi trường
+## 8. Build Once, Promote Across Environments
 
-Một anti-pattern CI/CD:
+A CI/CD anti-pattern:
 
 ```text
-CI:        ./gradlew clean check     → PASS
-Staging:   ./gradlew build           → tạo JAR A
-Production:./gradlew build           → tạo JAR B
+CI:         ./gradlew clean check     → PASS
+Staging:    ./gradlew build           → creates JAR A
+Production: ./gradlew build           → creates JAR B
 ```
 
-JAR A và B có thể khác vì thời gian, dependencies, toolchain, source revision, configuration hoặc cache. Những bytes được tests trong CI chưa chắc là bytes production chạy.
+JARs A and B can differ due to timestamps, dependencies, toolchains, source revision, configuration, or caches. The bytes tested in CI are not guaranteed to be the bytes production runs.
 
-**Mô hình đúng:**
+**Right model:**
 
 ```text
 Protected verification job:
@@ -628,28 +628,28 @@ Production after approval:
     health checks + monitor
 ```
 
-Trong pipeline thực tế, deployment có thể dùng JAR, ZIP distribution, Docker image hoặc Kubernetes container image. Khi là container, hãy promote **image digest** (`sha256:...`) đã test, không chỉ mutable tag `latest`.
+In real pipelines, deployments may use JARs, ZIP distributions, Docker images, or Kubernetes container images. For containers, promote the tested **image digest** (`sha256:...`), not merely the mutable `latest` tag.
 
-### 8.1. Vì sao không nên rebuild trong deploy job?
+### 8.1. Why Should Deploy Jobs Not Rebuild?
 
-Nếu deploy job tự chạy `./gradlew assemble` lần nữa, build có thể:
+If a deploy job re-runs `./gradlew assemble`, that build can:
 
-- Lấy dependency mới nếu version dynamic.
-- Dùng khác JDK patch version hoặc plugin.
-- Chạy với repository credentials/config khác.
-- Tạo manifest/build timestamp khác.
-- Đưa file source chưa commit vào output.
-- Bỏ qua tests từng có ở verification job.
-- Đóng gói class/resources khác.
-- Tự động chèn secrets từ deployment environment.
+- Pull newer dependencies if versions are dynamic.
+- Run with a different JDK patch version or plugin.
+- Run with different repository credentials/config.
+- Embed different manifest/build timestamps.
+- Include uncommitted source files in outputs.
+- Skip tests that ran in the verification job.
+- Package different classes/resources.
+- Accidentally bake secrets from the deployment environment into the artifact.
 
-Vì vậy deploy job chỉ nên **kiểm tra và dùng artifact đã xác minh**, không compile lại trừ khi pipeline có lý do đặc biệt và một quy trình verification độc lập mới.
+Therefore, deploy jobs should only **verify and deploy the already-verified artifact**, never recompiling unless a pipeline has an explicit justification and a full new independent verification cycle.
 
-### 8.2. Manifest, metadata và provenance
+### 8.2. Manifest, Metadata, and Provenance
 
-Một release record hữu ích nên có:
+A useful release record should include:
 
-| Trường | Ví dụ cách lấy |
+| Field | Example Source |
 | --- | --- |
 | Source commit SHA | `git rev-parse HEAD` |
 | Source ref/tag | CI event metadata |
@@ -657,18 +657,18 @@ Một release record hữu ích nên có:
 | Gradle JVM/JDK | Setup Java logs, `java -version` |
 | Build job identity | CI run ID, protected branch/tag |
 | Artifact filename/size | Repository metadata, file info |
-| Artifact SHA-256 | `sha256sum` hoặc digest API |
+| Artifact SHA-256 | `sha256sum` or digest API |
 | Tests | JUnit XML/test reports |
-| Security checks | Dependency verification, vulnerability scan, policy reports |
+| Security checks | Dependency verification, vulnerability scans, policy reports |
 | Runtime smoke result | `java -jar` stdout/exit code |
 | Signature/attestation | Sigstore/SLSA or organization tooling if used |
 | Deployment target | Environment approval and release record |
 
-Đây là một **record of evidence**, không phải một file metadata tự động Gradle tạo đủ mọi trường.
+This is a **record of evidence**, not a single metadata file automatically generated by Gradle with every field populated.
 
-## 9. GitHub Actions mẫu: build/verify rồi tải đúng artifact ở predeploy
+## 9. Sample GitHub Actions Workflow: Build/Verify Then Download Exact Artifact in Predeploy
 
-Đây là **một workflow minh họa có thể áp dụng cho project lab đã có Gradle Wrapper được commit**, chạy trên GitHub-hosted Ubuntu runner. Nó không chứa credential production và **không tự triển khai production**; bước `predeploy` là gate để chứng minh job sau nhận đúng JAR đã test.
+This is an **illustrative workflow applicable to the lab project once the Gradle Wrapper is committed**, running on a GitHub-hosted Ubuntu runner. It contains no production credentials and **does not deploy to production**; the `predeploy` step serves as a gate proving the downstream job receives the exact tested JAR.
 
 **File `.github/workflows/verify-artifact.yml`:**
 
@@ -762,28 +762,28 @@ jobs:
       # Only a separately approved release job should deploy verified/app.jar.
 ```
 
-**Điểm chú ý:**
+**Points to note:**
 
-- `actions/checkout@v6`, `setup-java@v5`, `gradle/actions/setup-gradle@v6` và artifact actions `@v6` là major tags minh họa; **production supply-chain policy nên pin full commit SHAs đã review**, và kiểm tra runner support/chính sách update actions.
-- `setup-gradle@v6` có tính năng validate Gradle Wrapper, nhưng không thay thế review Gradle distribution source/checksum/URL.
-- `cache-disabled: true` tắt cơ chế caching của setup-gradle action; `--no-build-cache`/`--no-configuration-cache` tắt hai Gradle cache modes tương ứng cho invocation.
-- `GRADLE_USER_HOME` dưới `RUNNER_TEMP` giúp tách Gradle user state khỏi checkout, không giữ secrets ở repository.
-- `verify-artifact` chạy trên cả PR và main. Không cấp production deploy credentials cho PR.
-- `predeploy` chỉ chạy sau push vào `main` và cần `verify-artifact` thành công.
-- `environment: staging` có thể gắn approval/protection rules của repository, nhưng **phải cấu hình rules thật** thì mới có bước duyệt.
-- `predeploy` không checkout source và không chạy Gradle, để đảm bảo nó **không rebuild**.
-- `SHA256SUMS` được tạo sau smoke test từ chính bản JAR đã build. Nó giúp xác nhận bytes được tải lại, nhưng muốn chống attacker sửa cả artifact và hash cần artifact identity/provenance, token permissions và attestation.
-- Workflow dùng Linux utilities `sha256sum`, `grep`, `jar`; trên Windows runner phải dùng lệnh tương ứng.
+- `actions/checkout@v6`, `setup-java@v5`, `gradle/actions/setup-gradle@v6`, and artifact actions `@v6` are illustrative major tags; **production supply-chain policy should pin reviewed full commit SHAs**, and check runner support/action update policies.
+- `setup-gradle@v6` includes Gradle Wrapper validation, yet does not replace reviewing the Gradle distribution source/checksum/URL.
+- `cache-disabled: true` disables `setup-gradle` action caching; `--no-build-cache`/`--no-configuration-cache` disable the two Gradle cache modes for that invocation.
+- Placing `GRADLE_USER_HOME` under `RUNNER_TEMP` separates Gradle user state from the checkout and keeps secrets out of the repository.
+- `verify-artifact` runs on both PRs and `main`. Never grant production deploy credentials to PRs.
+- `predeploy` runs only after a push to `main` and requires `verify-artifact` to succeed.
+- `environment: staging` can enforce repository approval/protection rules, yet **real rules must be configured** for an approval gate to exist.
+- `predeploy` does not check out source and does not run Gradle, guaranteeing it **cannot rebuild**.
+- `SHA256SUMS` is generated after the smoke test from the exact built JAR. It confirms the downloaded bytes match, yet defending against an attacker altering both artifact and hash requires artifact identity/provenance, token permissions, and attestations.
+- The workflow uses Linux utilities `sha256sum`, `grep`, `jar`; on Windows runners, use the corresponding commands.
 
-**Không coi workflow này là pipeline production đầy đủ:** application thật cần integration tests, quality/security gates, vulnerability scan, repo-specific configurations, secret policy và deploy approval phù hợp. Phần `predeploy` cố ý không có bước deploy thực để không tạo một thao tác phát hành ngoài ý muốn.
+**Do not treat this workflow as a complete production pipeline:** real applications require integration tests, quality/security gates, vulnerability scans, repo-specific configurations, secret policies, and proper deploy approvals. `predeploy` intentionally omits an actual deploy step to avoid unintended release side effects.
 
-## 10. Build từ Git revision và Gradle User Home tách biệt
+## 10. Building from a Git Revision with an Isolated Gradle User Home
 
-Trong dự án Git thật, một phép kiểm tra thêm có thể dùng disposable clone. Đây là **thí nghiệm độc lập** với GitHub Actions ở mục 9, dành cho người muốn kiểm tra không phụ thuộc file chưa commit ở máy mình.
+In a real Git project, an additional check can use a disposable clone. This is an **independent experiment** from GitHub Actions in section 9, for anyone wanting to verify independence from uncommitted local files.
 
 ### 10.1. Linux/macOS
 
-Chạy từ thư mục root của repository đã có commit hợp lệ:
+Run from the root of a Git repository containing a valid commit:
 
 ```bash
 set -eu
@@ -802,19 +802,19 @@ export GRADLE_USER_HOME="$TEMP_ROOT/gradle-home"
 java -jar build/libs/clean-artifact-lab-1.0.0.jar
 ```
 
-Kết quả `java -jar` đúng với fixture:
+`java -jar` output matches the fixture:
 
 ```text
 artifact-verified=true; checksum=55
 ```
 
-Lệnh có thể tốn network để tải Wrapper distribution/JUnit vì Gradle User Home mới. Điều đó là **dependency acquisition**, không phải bằng chứng tính an toàn của dependencies. Để cleanup, chỉ xóa `TEMP_ROOT` sau khi kiểm tra đường dẫn đó nằm trong vùng tạm mình vừa tạo và không còn cần báo cáo.
+The command may use network access to download the Wrapper distribution/JUnit due to the fresh Gradle User Home. That is **dependency acquisition**, not proof that dependencies are safe. To clean up, delete `TEMP_ROOT` only after confirming the path lies inside the temporary directory you created and you no longer need reports.
 
-**Không chạy các lệnh xóa đệ quy không được kiểm tra trên working directory thật.**
+**Never run unchecked recursive delete commands in a real working directory.**
 
 ### 10.2. Windows PowerShell
 
-Chạy từ root Git repository:
+Run from the Git repository root:
 
 ```powershell
 $source = (Get-Location).Path
@@ -842,29 +842,29 @@ finally {
 }
 ```
 
-PowerShell không tự coi mọi native command non-zero exit là exception; đoạn này chủ động kiểm tra `$LASTEXITCODE`. Với repository thực, có thể cần thiết lập credential để clone/submodules mà không in secrets.
+PowerShell does not treat every non-zero native command exit as an exception automatically; this snippet explicitly checks `$LASTEXITCODE`. For real repositories, credentials may be needed to clone/fetch submodules without printing secrets.
 
-### 10.3. Vì sao clone vẫn cần chốt revision?
+### 10.3. Why Does a Clone Still Need to Pin the Revision?
 
-Một fresh clone có thể lấy HEAD khác nếu branch được cập nhật trong lúc chuẩn bị. Ghi `git rev-parse HEAD` rồi checkout `--detach` commit đã chọn giúp tách *đối tượng nguồn* khỏi tên nhánh biến động.
+A fresh clone could pick up a different `HEAD` if the branch moves during preparation. Capturing `git rev-parse HEAD` and running `checkout --detach` on that commit separates the *source object* from a mutable branch name.
 
-CI production thường dùng commit SHA của pipeline event, không phải `git pull` mới nhất vào lúc deploy.
+Production CI typically builds the pipeline event's commit SHA, not a fresh `git pull` at deploy time.
 
-### 10.4. Submodules và generated source
+### 10.4. Submodules and Generated Sources
 
-Nếu project dùng Git submodules hoặc Git LFS, cần checkout đúng commit/submodule revisions và verify LFS objects có đầy đủ. Fresh checkout thiếu submodule hoặc LFS file sẽ không đại diện cho source hợp lệ; đừng chữa bằng cách copy thủ công từ máy developer nếu điều đó phá khả năng tái lập.
+If the project uses Git submodules or Git LFS, check out the exact commit/submodule revisions and verify all LFS objects are present. A fresh checkout missing submodules or LFS files does not represent valid source; never patch around it by copying files manually from a developer's machine in a way that breaks reproducibility.
 
-Generated source nên có task/contract rõ ràng. Nếu build phụ thuộc file generated chưa commit nhưng không có task tái tạo, clean build sẽ fail — **đó là lỗi thiết kế đáng phát hiện trước deployment**.
+Generated sources should have explicit tasks/contracts. If a build relies on uncommitted generated files without a task to regenerate them, a clean build will fail—**a design flaw worth catching before deployment**.
 
-## 11. Dependency locking và verification: “fresh” không đồng nghĩa “trusted”
+## 11. Dependency Locking and Verification: "Fresh" Does Not Equal "Trusted"
 
-Một isolated Gradle User Home làm dependencies được tải từ repositories thay vì dùng bản đang nằm trong cache của developer. Nhưng điều đó không tự bảo đảm artifacts được tải là đúng và an toàn.
+An isolated Gradle User Home ensures dependencies come from repositories rather than a developer's local cache. Yet that alone does not guarantee downloaded artifacts are authentic and safe.
 
-### 11.1. Lock versions
+### 11.1. Locking Versions
 
-Gradle Dependency Locking giúp cố định **versions của resolved dependencies**, kể cả transitive modules, cho các configurations được bật.
+Gradle Dependency Locking pins **versions of resolved dependencies**, including transitive modules, for enabled configurations.
 
-Trong `build.gradle.kts` của project (phần **tùy chọn bổ sung**):
+In the project's `build.gradle.kts` (**optional addition**):
 
 ```kotlin
 dependencyLocking {
@@ -872,76 +872,76 @@ dependencyLocking {
 }
 ```
 
-Sau khi tổ chức chọn và review dependency versions, developer có thể tạo lock state:
+After the organization selects and reviews dependency versions, developers generate lock state:
 
 ```bash
 ./gradlew dependencies --write-locks
 ./gradlew check --write-locks
 ```
 
-Sau đó review/commit `gradle.lockfile` cùng source. Trong CI/release **không** chạy `--write-locks` để tự cập nhật dependency graph; CI phải dùng lockfiles đã được review. Locking là per project/configuration, nên multi-project builds cần bảo đảm các configurations quan trọng đã được resolve và lock theo đúng phạm vi.
+Then review and commit `gradle.lockfile` with the source. In CI/releases, **never** run `--write-locks` to auto-update the dependency graph; CI must consume reviewed lockfiles. Locking is per project/configuration, so multi-project builds must ensure critical configurations are resolved and locked across the right scope.
 
-**Lockfiles không bảo đảm integrity của bytes**: một module cùng version có thể bị thay trên repository nếu không có verification. Locking cũng không phải giải pháp phù hợp cho dependencies thay đổi như SNAPSHOT nếu muốn reproducible releases.
+**Lockfiles do not verify byte integrity**: a module with the same version can still be replaced on a repository without verification. Locking is also unsuitable for mutable dependencies like `SNAPSHOT` when reproducible releases are desired.
 
-### 11.2. Verify downloaded artifacts
+### 11.2. Verifying Downloaded Artifacts
 
-Gradle Dependency Verification dùng metadata:
+Gradle Dependency Verification uses metadata:
 
 ```text
 gradle/verification-metadata.xml
 ```
 
-để kiểm tra checksums/chữ ký của dependencies/plugins được resolve.
+to verify checksums/signatures of resolved dependencies/plugins.
 
-Bước bootstrap trong **môi trường nguồn đáng tin cậy**:
+Bootstrap step in a **trusted source environment**:
 
 ```bash
 ./gradlew --write-verification-metadata sha256
 ```
 
-hoặc ghi cả SHA-256 và PGP signatures nếu phù hợp:
+or record both SHA-256 and PGP signatures where applicable:
 
 ```bash
 ./gradlew --write-verification-metadata sha256,pgp
 ```
 
-**Không chạy bootstrap trong release job rồi tự chấp nhận tất cả giá trị mới.** Lệnh tạo metadata từ những artifacts đang được tải, nên nếu repository đã bị compromise, nó có thể ghi nhận chính checksum của artifact độc hại. Cần review các thay đổi và đối chiếu với nguồn độc lập đáng tin.
+**Never run bootstrap inside a release job and auto-accept all new entries.** The command writes metadata from whatever artifacts are currently downloaded, so if a repository is compromised it would record the malicious artifact's checksum. Review all changes and cross-check against independent trusted sources.
 
-Sau khi `verification-metadata.xml` được commit, CI nên dùng chế độ nghiêm ngặt:
+Once `verification-metadata.xml` is committed, CI should enforce strict mode:
 
 ```bash
 ./gradlew --dependency-verification strict check
 ```
 
-Nếu verification metadata thiếu artifact mới, Gradle có thể fail resolution; đó là dấu hiệu cần review/update metadata theo quy trình, không phải lý do chuyển `--dependency-verification off` cho release.
+If verification metadata lacks a new artifact, Gradle fails resolution; that is a signal to review/update metadata via policy, never a reason to pass `--dependency-verification off` for a release.
 
-### 11.3. Dependency verification không xác minh local JAR do build tạo
+### 11.3. Dependency Verification Does Not Verify Locally Built JARs
 
-Gradle dependency verification bảo vệ **artifacts được tải qua dependency management**, không trực tiếp xác thực output JAR mà `jar` task vừa tạo từ source local.
+Gradle dependency verification protects **artifacts fetched via dependency management**, not the output JAR the `jar` task just built from local source.
 
-Do đó pipeline cần hai lớp riêng:
+Therefore a pipeline needs two separate layers:
 
-1. Dependency integrity: verification metadata, locks, repository/owner policy.
-2. Release artifact integrity: checksum/signature/attestation của **JAR do CI tạo**, kiểm tra trước deploy.
+1. Dependency integrity: verification metadata, locks, repository/owner policies.
+2. Release artifact integrity: checksum/signature/attestation of **the JAR built by CI**, verified prior to deploy.
 
-Đừng nói “có `verification-metadata.xml` nên mọi release JAR đã được ký và xác minh”.
+Never say "we have `verification-metadata.xml`, so every release JAR is signed and verified".
 
-### 11.4. Plugins và Wrapper cũng là thành phần supply chain
+### 11.4. Plugins and Wrapper Are Also Supply-Chain Components
 
-Một build có thể bị ảnh hưởng bởi Gradle plugins, init scripts, Wrapper distribution và CI actions trước cả khi source code ứng dụng được compile. Nên:
+A build can be affected by Gradle plugins, init scripts, the Wrapper distribution, and CI actions before any application source compiles. Therefore:
 
-- Chốt Gradle Wrapper version/distribution URL.
-- Kiểm tra Wrapper JAR theo official checksums.
-- Cấu hình checksum cho Wrapper distribution khi policy yêu cầu.
-- Pin plugin IDs/versions và plugin repositories.
-- Kiểm soát init scripts/`GRADLE_USER_HOME`.
-- Dùng trusted CI actions/images và review permissions.
-- Hạn chế environment secrets cho untrusted PR.
-- Không chạy untrusted build scripts với production credentials.
+- Pin the Gradle Wrapper version/distribution URL.
+- Verify the Wrapper JAR against official checksums.
+- Configure the distribution checksum when policy requires.
+- Pin plugin IDs/versions and plugin repositories.
+- Control init scripts/`GRADLE_USER_HOME`.
+- Use trusted CI actions/images and review permissions.
+- Restrict environment secrets from untrusted PRs.
+- Never run untrusted build scripts with production credentials.
 
-## 12. Reproducible JAR và lý do hai clean builds đôi khi khác SHA
+## 12. Reproducible JARs and Why Two Clean Builds Sometimes Differ in SHA
 
-Gradle 9.0+ đặt mặc định cho archive tasks để giảm nondeterminism từ timestamps và file entry order. Trong bài lab, ta khai báo rõ:
+Gradle 9.0+ sets archive defaults to reduce nondeterminism from timestamps and file entry ordering. In the lab, we declare them explicitly:
 
 ```kotlin
 tasks.named<Jar>("jar") {
@@ -950,81 +950,81 @@ tasks.named<Jar>("jar") {
 }
 ```
 
-Tuy nhiên một JAR có thể vẫn khác bytes giữa hai máy vì:
+Still, a JAR's bytes can differ between two machines due to:
 
-- JDK vendor/patch version hoặc compiler flags khác.
-- Generated source/resource chèn current timestamp, random UUID hoặc hostname.
-- Bytecode enhancement/compiler plugins khác.
-- File path tuyệt đối được nhúng vào class/resource.
-- Git commit metadata được xử lý khác.
-- ZIP/JAR custom task không tôn trọng reproducible archive settings.
-- Signature hoặc package metadata chứa thời điểm ký.
-- Dependencies/version resolution thay đổi.
-- Locale/timezone/line endings ảnh hưởng generators.
+- Different JDK vendor/patch version or compiler flags.
+- Generated sources/resources embedding current timestamps, random UUIDs, or hostnames.
+- Different bytecode enhancement/compiler plugins.
+- Absolute file paths embedded into classes/resources.
+- Git commit metadata processed differently.
+- Custom ZIP/JAR tasks ignoring reproducible archive settings.
+- Signatures or package metadata containing signing timestamps.
+- Changed dependency/version resolution.
+- Locale/timezone/line endings affecting generators.
 
-### 12.1. Thử rebuild ở hai môi trường
+### 12.1. Testing Rebuilds in Two Environments
 
-Một bài kiểm tra reproducibility thực tế:
+A practical reproducibility test:
 
-1. Chốt một commit và các versions/verification metadata.
-2. Build JAR ở clean runner A, ghi digest A.
-3. Build lại ở clean runner B với cùng controlled toolchain/inputs, ghi digest B.
-4. So A/B: nếu giống thì có evidence byte-for-byte reproducibility cho hai lần thử đó.
-5. Nếu khác, inspect archive entries/timestamps, binary diff và environment trước khi kết luận.
-6. Dù SHA giống, vẫn chạy correctness/security gates vì reproducibility ≠ correctness.
+1. Pin a commit along with versions/verification metadata.
+2. Build the JAR on clean runner A and record digest A.
+3. Rebuild on clean runner B with the same controlled toolchain/inputs and record digest B.
+4. Compare A/B: if identical, you have evidence of byte-for-byte reproducibility across those two runs.
+5. If different, inspect archive entries/timestamps, binary diffs, and environments before concluding.
+6. Even when SHAs match, still run correctness/security gates because reproducibility ≠ correctness.
 
-### 12.2. Byte-identical và semantic equivalence
+### 12.2. Byte-Identical vs Semantic Equivalence
 
-Có trường hợp JAR không byte-identical vì metadata hợp lệ nhưng public APIs và runtime behavior giữ nguyên. Khi đó cần biết tổ chức yêu cầu **reproducible bytes** hay chỉ **functional equivalence**.
+Sometimes a JAR is not byte-identical due to valid metadata while public APIs and runtime behavior stay identical. Know whether your organization requires **reproducible bytes** or **functional equivalence**.
 
-Đối với bước **promotion** của cùng một release, không hạ chuẩn: deploy phải dùng **đúng bytes đã test**. Chỉ trong bài toán **rebuild independent** mới phân tích nguyên nhân checksum khác và có chính sách cụ thể.
+During **promotion** of a single release, never lower the bar: deployment must use **the exact bytes tested**. Only in **independent rebuilds** should you investigate why checksums differ under a defined policy.
 
-### 12.3. Kiểm tra archive content
+### 12.3. Inspecting Archive Contents
 
-Lệnh:
+Command:
 
 ```bash
 jar tf build/libs/clean-artifact-lab-1.0.0.jar
 ```
 
-phải thấy các entry quan trọng. Với service có resources, kiểm tra:
+must list all critical entries. For services with resources, check:
 
-- `META-INF/services` cho ServiceLoader.
-- `application.yml` hoặc runtime config đã được thiết kế.
-- Native libraries/OS-specific files nếu có.
-- JARs trong `distZip`/`installDist` hoặc container image.
-- `Main-Class` / launcher script.
-- Java class file version phù hợp runtime.
+- `META-INF/services` for `ServiceLoader`.
+- `application.yml` or intended runtime configs.
+- Native libraries/OS-specific files if any.
+- JARs inside `distZip`/`installDist` or container images.
+- `Main-Class` / launcher scripts.
+- Java class file version compatible with the target runtime.
 
-Không coi việc nhìn thấy một JAR file tồn tại là đủ.
+Never assume seeing a JAR file exist is sufficient.
 
-## 13. JAR thường khác “fat JAR” hoặc distribution
+## 13. Plain JAR Differs from "Fat JAR" or Distribution
 
-Lab không có external runtime dependency, nên `java -jar` hoạt động. Nhưng khi project dùng Commons Lang, Jackson, Guava hoặc Spring:
+The lab has no external runtime dependencies, so `java -jar` works. Yet when a project uses Commons Lang, Jackson, Guava, or Spring:
 
-- Gradle `jar` mặc định thường **không** gom mọi external dependencies vào JAR.
-- `application` tạo distribution có scripts và runtime libs qua `installDist`/`distZip`.
-- Một plugin như Shadow có thể tạo fat/uber JAR nếu được cấu hình.
-- Spring Boot có task/package model riêng.
-- Docker image có thể chứa runtime JRE, libs, launcher và OS packages.
+- Gradle's default `jar` usually **does not** bundle external dependencies inside the JAR.
+- `application` builds a distribution with launch scripts and runtime libs via `installDist`/`distZip`.
+- Plugins like Shadow can create a fat/uber JAR when configured.
+- Spring Boot defines its own task/packaging model.
+- Docker images can bundle the runtime JRE, libs, launcher, and OS packages.
 
-Vì vậy một project thật phải xác minh **đúng đối tượng sẽ deploy**.
+Thus a real project must verify **the exact artifact that will be deployed**.
 
-| Loại sản phẩm | Artifact cần kiểm |
+| Product Type | Artifact to Verify |
 | --- | --- |
-| Plain library | JAR API/resources + POM/GMM + consumer integration test |
-| CLI app đơn giản | Runnable JAR/launcher với `Main-Class` |
+| Plain library | API/resources JAR + POM/GMM + consumer integration test |
+| Simple CLI app | Runnable JAR/launcher with `Main-Class` |
 | Application distribution | ZIP/TAR/installed directory, scripts + libs |
-| Spring Boot app | Boot JAR hoặc image, embedded dependencies |
-| Dockerized service | Image digest, ENTRYPOINT, health endpoint |
-| Android | APK/AAB signatures, variant, instrumentation tests |
-| Native binary | ELF/PE/Mach-O hoặc installation package, target OS/arch |
+| Spring Boot app | Boot JAR or image, embedded dependencies |
+| Dockerized service | Image digest, `ENTRYPOINT`, health endpoint |
+| Android | APK/AAB signatures, variants, instrumentation tests |
+| Native binary | ELF/PE/Mach-O or installer package, target OS/arch |
 
-**Đừng smoke-test plain `jar` rồi deploy `bootJar` hoặc Docker image chưa được test**. Nếu pipeline phát hành image, việc promotion nên dựa vào image digest đã scan/test trong đúng container runtime.
+**Never smoke-test a plain `jar` and then deploy an untested `bootJar` or Docker image**. If the pipeline releases an image, promotion must reference the image digest scanned/tested in the actual container runtime.
 
-## 14. Groovy DSL tương đương cho lab
+## 14. Equivalent Groovy DSL for the Lab
 
-Với `build.gradle` Groovy thay vì Kotlin DSL:
+With Groovy `build.gradle` instead of Kotlin DSL:
 
 ```groovy
 plugins {
@@ -1072,45 +1072,45 @@ tasks.named('jar', Jar) {
 rootProject.name = 'clean-artifact-lab'
 ```
 
-Java sources/test/verifier giữ nguyên. Chỉ chọn **một DSL** phù hợp cho từng file/project; không để cả `build.gradle` và `build.gradle.kts` với hai cấu hình mâu thuẫn và mong Gradle ghép chúng.
+Java sources/tests/verifier stay identical. Choose **one DSL** per file/project; never leave both `build.gradle` and `build.gradle.kts` with conflicting configs expecting Gradle to merge them.
 
-## 15. Môi trường sạch nhưng vẫn phải bảo vệ build caches
+## 15. Clean Environments Still Require Protecting Build Caches
 
 ### 15.1. Build Cache
 
-Remote Build Cache giúp Gradle reuse task outputs, có thể tiết kiệm thời gian CI. Tuy nhiên một release verification có thể quyết định tắt Build Cache hoặc chỉ đọc trusted cache theo policy.
+Remote Build Cache lets Gradle reuse task outputs, saving CI time. Yet release verification can choose to disable Build Cache or read only from a trusted cache per policy.
 
-- `--no-build-cache` đảm bảo không restore task outputs từ Build Cache trong invocation.
-- `--rerun-tasks` yêu cầu task actions chạy lại khi cần audit.
-- Remote write permission phải được server-side enforce, tránh cache poisoning.
-- Tasks có secret output không nên cache.
-- Build Cache và dependency cache khác nhau, không dùng `--no-build-cache` để khẳng định dependency bytes đã được verify.
+- `--no-build-cache` ensures task outputs are not restored from Build Cache during that invocation.
+- `--rerun-tasks` forces task actions to re-execute when auditing.
+- Remote write permissions must be enforced server-side to prevent cache poisoning.
+- Tasks with secret-bearing outputs must never be cached.
+- Build Cache and dependency cache are separate; never use `--no-build-cache` as proof that dependency bytes were verified.
 
 ### 15.2. Configuration Cache
 
-Configuration Cache tái sử dụng configuration state. Với plugin/build logic tương thích, có thể tăng tốc CI, nhưng một artifact verification nghiêm ngặt có thể dùng `--no-configuration-cache` để tránh phụ thuộc state trước đó.
+Configuration Cache reuses configuration state. With compatible plugins/build logic, it can accelerate CI, yet strict artifact verification may pass `--no-configuration-cache` to avoid depending on prior state.
 
-Không mặc định configuration cache sai hoặc không an toàn; vấn đề là **phân loại trust/reproducibility và biết mình đang kiểm tra điều gì**. Nếu team bật nó trong production CI, phải kiểm tra compatibility và invalidation correctness.
+Do not assume Configuration Cache is inherently wrong or unsafe; the point is **classifying trust/reproducibility and knowing what you are testing**. If enabled in production CI, verify compatibility and invalidation correctness.
 
 ### 15.3. Dependency Cache
 
-Dùng fresh `GRADLE_USER_HOME` là cách đơn giản để không vô tình mượn dependencies từ máy developer. Nhưng mỗi lần tải lại toàn bộ dependencies làm CI chậm và phụ thuộc network; một hệ thống mature có thể dùng **trusted read-only dependency cache**, vẫn enforce checksums/locks và test một clean-room path định kỳ.
+Using a fresh `GRADLE_USER_HOME` is a simple way to avoid accidentally borrowing dependencies from a developer machine. However, re-downloading all dependencies every time slows CI and creates network reliance; mature setups can use a **trusted read-only dependency cache** while still enforcing checksums/locks and running a periodic clean-room path.
 
-Một pipeline đạt chất lượng không nhất thiết phải download lại Internet cho mọi release; cần chính sách chứng minh dependencies được xác minh và inputs được kiểm soát.
+A high-quality pipeline does not need to re-download the Internet for every release; it needs policies proving dependencies are verified and inputs are controlled.
 
-## 16. CI không được thay “verification” bằng “skip work”
+## 16. CI Must Not Replace "Verification" with "Skipping Work"
 
-Những anti-pattern:
+Anti-patterns:
 
-### 16.1. Bỏ tests
+### 16.1. Skipping Tests
 
 ```bash
 ./gradlew assemble -x test
 ```
 
-Lệnh có thể tạo JAR, nhưng không xác nhận tests. Nếu release policy yêu cầu `check`, đây không phải replacement tương đương.
+The command can build a JAR without validating tests. If release policy requires `check`, this is not an equivalent substitute.
 
-### 16.2. Che test failures
+### 16.2. Masking Test Failures
 
 ```kotlin
 tasks.test {
@@ -1118,103 +1118,103 @@ tasks.test {
 }
 ```
 
-Test failure có thể không làm build fail theo cách gate cần. Khi release, chỉ pass nếu test suite required thực sự thành công.
+Test failures can fail to break the build as the gate requires. For releases, pass only when the required test suite truly succeeds.
 
-### 16.3. Không có tests vẫn cho qua
+### 16.3. Passing with Zero Tests
 
-Nếu Gradle báo:
+If Gradle reports:
 
 ```text
 > Task :test NO-SOURCE
 ```
 
-đối với project được yêu cầu có tests, đây là sự cố cần điều tra. Có thể source set bị đặt sai hoặc test engine không được cấu hình. Build success không có nghĩa test coverage pass.
+on a project required to have tests, treat this as an incident to investigate. Source sets may be misconfigured or the test engine missing. Build success does not mean test coverage passed.
 
-### 16.4. “Artifact tồn tại” là điều kiện duy nhất
+### 16.4. "Artifact Exists" as the Sole Check
 
 ```bash
 test -f build/libs/clean-artifact-lab-1.0.0.jar
 ```
 
-chỉ chứng minh path tồn tại. Một JAR có thể thiếu Main-Class, class files hoặc dependencies. Phải thêm structure/manifest/run tests.
+only proves a file path exists. A JAR can still lack `Main-Class`, class files, or dependencies. Add structure/manifest/execution tests.
 
-### 16.5. Deploy từ một directory mới tạo lại source
+### 16.5. Deploying from a Directory Re-Checking Out Source
 
-Nếu deployment job chạy `git checkout main` rồi `./gradlew jar`, nó có thể lấy commit khác so với verification job, dù task cùng tên. Deploy phải download **artifact đã được xác minh từ job/run được chấp nhận**, sau đó kiểm digest.
+If a deployment job runs `git checkout main` and `./gradlew jar`, it can grab a different commit from the verification job even though the task name matches. Deploy must download **the verified artifact from an approved job/run**, then verify its digest.
 
-### 16.6. Tạo digest sau khi artifact đã bị thay
+### 16.6. Generating a Digest After the Artifact Could Have Changed
 
-Nếu deploy job nhận JAR từ nguồn chưa tin cậy rồi tự tính SHA-256 và coi hash đó là “đúng” thì phép tính không xác thực nguồn gốc. Cần **expected digest gắn với trusted verification job hoặc signed attestation** trước khi so.
+If a deploy job receives a JAR from an untrusted source, computes SHA-256 itself, and calls that hash "valid", the check proves no provenance. You need an **expected digest bound to a trusted verification job or signed attestation** beforehand.
 
-### 16.7. Tự sinh lockfile/verification metadata trong release
+### 16.7. Auto-Generating Lockfiles/Verification Metadata During Release
 
 ```bash
 ./gradlew --write-locks --write-verification-metadata sha256 check
 ```
 
-Đây là thao tác **tạo/cập nhật trạng thái tin cậy**, không phải cách validate release theo lock/metadata đã được review. Hãy sinh và review trong development workflow, commit state, rồi CI tiêu thụ state đó.
+This **creates/updates trust state** rather than validating a release against reviewed locks/metadata. Generate and review in the development workflow, commit the state, and have CI consume it.
 
-## 17. Kiểm tra security và supply chain trước promotion
+## 17. Security and Supply-Chain Checks Before Promotion
 
-Ngoài Java unit tests, dự án thực có thể cần:
+Beyond Java unit tests, real projects may require:
 
 - Dependency vulnerability scanning (SCA).
-- License policy check.
-- SBOM theo định dạng SPDX/CycloneDX.
-- Static analysis hoặc secret scanning.
-- Artifact signing bằng key hoặc keyless workflows.
-- Provenance/attestation theo chính sách SLSA.
-- Container image scanning nếu sản phẩm là container.
-- Chứng thực toolchain/build runner identity.
-- Check release tag/signature và permission chain.
-- Integration tests trong môi trường staging giống production.
-- Approval/quorum đối với thay đổi nhạy cảm.
+- License policy checks.
+- SBOM in SPDX/CycloneDX format.
+- Static analysis or secret scanning.
+- Artifact signing via keys or keyless workflows.
+- Provenance/attestation per SLSA policy.
+- Container image scanning if shipping containers.
+- Attestation of toolchain/build runner identity.
+- Release tag/signature checks and permission chain verification.
+- Integration tests in a production-like staging environment.
+- Approvals/quorum for sensitive changes.
 
-Các công cụ này **không tự có đầy đủ chỉ vì áp dụng Gradle Java plugin**. Cần plugin/tooling/CI policy cụ thể, credentials và reports được quản lý an toàn.
+These tools **do not appear automatically just by applying the Gradle Java plugin**. Dedicated plugins/tooling/CI policies, credentials, and securely managed reports are required.
 
-### 17.1. Artifact SHA-256 và chữ ký khác nhau thế nào?
+### 17.1. How Do Artifact SHA-256 and Signatures Differ?
 
-SHA-256 xác nhận content **khi expected value được tin cậy**. Chữ ký số cho phép xác minh một chủ thể sở hữu key đã ký artifact hoặc manifest. Attestation/provenance bổ sung thông tin người tạo, source revision và build invocation.
+SHA-256 confirms content **when the expected value is trusted**. A digital signature lets you verify that a keyholder signed the artifact or manifest. Attestations/provenance add builder identity, source revision, and build invocation details.
 
-Không có cơ chế nào thay thế toàn bộ cơ chế còn lại:
+None replaces the others entirely:
 
-- Checksums giúp phát hiện thay bytes.
-- Signatures/attestations giúp xác thực nguồn gốc theo trust policy.
-- Tests giúp phát hiện lỗi behavior.
-- Dependency verification giúp bảo vệ inputs được tải.
-- Approvals giúp kiểm soát quyền đưa bản build vào production.
+- Checksums detect byte tampering.
+- Signatures/attestations authenticate origin per trust policy.
+- Tests detect behavioral bugs.
+- Dependency verification protects downloaded inputs.
+- Approvals control who authorizes promoting a build to production.
 
-### 17.2. Không nhúng production secrets vào artifact
+### 17.2. Never Embed Production Secrets in Artifacts
 
-Nếu app cần connection strings/tokens, nên được cung cấp qua runtime secret management trong deployment environment. Đừng generate `application.properties` chứa production password ở verification job rồi đóng gói vào JAR.
+If an app needs connection strings/tokens, supply them via runtime secret management in the deployment environment. Never generate `application.properties` containing production passwords in the verification job and package it into the JAR.
 
-Ngoài rủi ro lộ secret, việc nhúng environment-specific config làm mất khả năng **build once, deploy many**: cùng artifact không thể promote sang staging/prod với runtime secrets riêng. Hãy giữ binary immutable, còn environment config được inject có kiểm soát tại runtime.
+Beyond exposing secrets, embedding environment-specific configs destroys **build once, deploy many**: the same artifact cannot be promoted across staging/prod with separate runtime secrets. Keep binaries immutable and inject environment configs securely at runtime.
 
-### 17.3. CI build logic và credentials cũng phải tin cậy
+### 17.3. CI Build Logic and Credentials Must Also Be Trusted
 
-Gradle build scripts/plugins là code có thể thực thi trong CI. PR từ nguồn không tin cậy có thể sửa build logic. Không cấp publish/deploy secrets cho job kiểm thử PR; dùng protected environment và server-side ACL.
+Gradle build scripts/plugins are executable code in CI. PRs from untrusted sources can edit build logic. Never grant publish/deploy secrets to PR test jobs; use protected environments and server-side ACLs.
 
-**Tạo artifact trên một runner chứa secret production mà chưa review source** có thể đã gây rủi ro trước cả bước deploy.
+**Building an artifact on a runner holding production secrets before reviewing the source** already creates risk before the deploy step even starts.
 
-## 18. Tích hợp multi-project Gradle
+## 18. Multi-Project Gradle Integration
 
-Một root Gradle build có thể gồm `:api`, `:domain`, `:service` và `:cli`. Không nên mặc định:
+A root Gradle build may contain `:api`, `:domain`, `:service`, and `:cli`. Never assume:
 
 ```bash
 ./gradlew :service:jar
 ```
 
-là equivalent với:
+is equivalent to:
 
 ```bash
 ./gradlew clean check
 ```
 
-Lệnh đầu có thể chỉ đóng gói một project, lệnh sau kiểm tra nhiều nơi tùy lifecycle/plugin model.
+The first may package only one subproject, while the second checks multiple modules per lifecycle/plugin configuration.
 
-### 18.1. Mô hình gate cho multi-project
+### 18.1. Gate Model for Multi-Project Builds
 
-Ví dụ pipeline:
+Example pipeline:
 
 ```text
 :api:check
@@ -1223,7 +1223,7 @@ Ví dụ pipeline:
 :cli:check
            |
            v
-:service:distZip hoặc :service:bootJar
+:service:distZip or :service:bootJar
            |
            v
 Extract/start exact distribution
@@ -1235,227 +1235,227 @@ Integration/API contract checks
 Digest + upload verified distribution
 ```
 
-Dùng task targets thực sự tồn tại trong build. Nếu một project chỉ có `java-library` và không áp dụng `application`, nó không tự có task `run`.
+Invoke task targets that actually exist in the build. If a project applies only `java-library` without `application`, it does not automatically have a `run` task.
 
-### 18.2. Chọn đúng artifact thay vì quét mọi file `build/libs`
+### 18.2. Picking the Right Artifact Instead of Scanning All of `build/libs`
 
-Có thể có:
+There may be:
 
 - Main JAR.
 - Sources JAR.
 - Javadoc JAR.
-- Tests fixtures JAR.
+- Test fixtures JAR.
 - Shadow JAR.
 - Boot JAR.
-- Artifact classifier riêng.
+- Custom classifier artifacts.
 
-Đừng dùng wildcard `build/libs/*.jar` rồi chọn file đầu tiên làm production artifact. Khi có nhiều JAR, CI nên dùng **task output path được xác định rõ**, hoặc cơ chế publication/distribution artifacts của plugin, và verify đúng file.
+Never use `build/libs/*.jar` and grab the first file as the production artifact. When multiple JARs exist, CI should reference **an explicit task output path** or plugin publication/distribution artifacts, and verify the exact file.
 
-### 18.3. Kiểm tra transitive runtime dependencies
+### 18.3. Checking Transitive Runtime Dependencies
 
-Với Java library/application phụ thuộc external modules:
+For Java libraries/applications depending on external modules:
 
 ```bash
 ./gradlew :service:dependencies --configuration runtimeClasspath
 ./gradlew :service:dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ```
 
-Đây là mảnh **minh họa cho một multi-project build có subproject `:service`**, không phải lệnh chạy trong single-project lab. Những reports giúp kiểm tra dependency versions và runtime graph.
+This illustrates a **multi-project build containing subproject `:service`**, not a runnable command in the single-project lab. These reports help inspect dependency versions and the runtime graph.
 
-Nhưng chỉ nhìn `runtimeClasspath` chưa chứng minh distribution thực sự bao gồm đủ JARs. Cần inspect `distZip` hoặc startup script/runtime container.
+Yet reading `runtimeClasspath` alone does not prove the distribution actually includes all JARs. Inspect `distZip` or startup scripts/runtime containers.
 
-## 19. Verify release candidate trước deploy production
+## 19. Verifying a Release Candidate Before Production Deployment
 
-Một quy trình doanh nghiệp có thể dùng ba giai đoạn:
+An enterprise workflow can follow three stages:
 
-### 19.1. Candidate build
+### 19.1. Candidate Build
 
-- Build từ protected source revision.
+- Build from a protected source revision.
 - Verify all required tests/static/security checks.
-- Tạo artifact immutable, digest và provenance.
-- Publish vào staging artifact repository (khác production releases), gắn run ID.
-- Không cho developer tùy ý overwrite canonical candidate.
+- Generate an immutable artifact, digest, and provenance.
+- Publish to a staging artifact repository (separate from production releases), tagged with run ID.
+- Prevent developers from arbitrarily overwriting canonical candidates.
 
-### 19.2. Staging deployment
+### 19.2. Staging Deployment
 
-- Download candidate by immutable digest/ID.
+- Download the candidate by immutable digest/ID.
 - Verify checksum/signature.
-- Deploy đúng bytes sang staging.
-- Chạy integration, smoke, readiness và security assertions.
-- Lưu deployment evidence, không ghi lại artifact.
+- Deploy those exact bytes to staging.
+- Run integration, smoke, readiness, and security assertions.
+- Record deployment evidence without mutating the artifact.
 
-### 19.3. Production promotion
+### 19.3. Production Promotion
 
-- Chỉ sau approval/quality gates/staging pass.
-- Dùng **cùng digest**, không rebuild.
-- Kiểm image/JAR provenance, secret policy và configuration.
-- Deploy theo chiến lược canary/blue-green/rolling phù hợp.
-- Theo dõi SLO/health và có rollback tới digest trước.
+- Only after approvals/quality gates/staging pass.
+- Use the **exact same digest**, never rebuilding.
+- Check image/JAR provenance, secret policy, and configuration.
+- Deploy via canary/blue-green/rolling strategy.
+- Monitor SLOs/health and keep a rollback path to the prior digest.
 
-Release promotion không nên phụ thuộc “latest successful artifact” mà không khóa đúng run/source commit. Cần tham chiếu bất biến, ngăn race giữa nhiều builds của cùng branch.
+Release promotion must not rely on "latest successful artifact" without locking the run/source commit. Use immutable references to prevent races across multiple builds on the same branch.
 
-## 20. Giảm thời gian CI mà không mất clean verification
+## 20. Reducing CI Time Without Losing Clean Verification
 
-Verification từ môi trường sạch thường chậm hơn developer incremental build. Có thể tối ưu hợp lệ:
+Clean-environment verification is usually slower than a developer's incremental build. Legitimate optimizations:
 
-1. Tách PR fast checks khỏi release full verification, nhưng release gate vẫn đầy đủ.
-2. Dùng JDK/Gradle Wrapper từ runner image tin cậy để giảm setup.
-3. Dùng artifact repository proxy/mirror được xác minh.
-4. Cache downloaded dependencies theo policy, vẫn bật verification.
-5. Tối ưu task inputs/outputs để tasks incremental đúng.
-6. Dùng parallel test execution với resource limits và tránh flaky tests.
-7. Chia test suites rõ và chạy integration tests theo pipeline phase.
-8. Dùng trusted Build Cache cho các jobs được phép, nhưng vẫn chạy clean-room verification theo lịch hoặc trước release quan trọng.
-9. Tránh build lại từ source trong deploy job: dùng artifact đã test.
-10. Đo median/p95 build times và xem trade-off với supply-chain integrity.
+1. Separate fast PR checks from full release verification, keeping the release gate complete.
+2. Pre-bake JDK/Gradle Wrapper into trusted runner images to trim setup time.
+3. Use a verified artifact repository proxy/mirror.
+4. Cache downloaded dependencies per policy while keeping verification enabled.
+5. Optimize task inputs/outputs so tasks remain properly incremental.
+6. Use parallel test execution within resource limits while avoiding flaky tests.
+7. Split test suites cleanly and run integration tests by pipeline phase.
+8. Use a trusted Build Cache for authorized jobs while running clean-room verification periodically or before major releases.
+9. Avoid rebuilding from source in deploy jobs: use the already-tested artifact.
+10. Track median/p95 build times and weigh trade-offs against supply-chain integrity.
 
-**Không** tối ưu release CI bằng bỏ required tests, tắt dependency verification hoặc cho mọi PR push shared remote cache.
+**Never** optimize release CI by dropping required tests, disabling dependency verification, or letting every PR push to a shared remote cache.
 
-## 21. Troubleshooting: tại sao môi trường sạch phát hiện lỗi?
+## 21. Troubleshooting: Why Do Clean Environments Catch Bugs?
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | How to Investigate |
 | --- | --- | --- |
-| Local build pass, fresh CI fail `file not found` | File/generated source chưa commit | Xem checkout và task generation |
-| `gradlew: Permission denied` trên Linux | Wrapper script chưa executable | Commit mode executable đúng trong Git |
-| Wrapper jar không hợp lệ | Wrapper file bị sửa hoặc từ nguồn không tin | Validate Wrapper JAR trước Gradle invocation |
-| Gradle không tìm Java 17 toolchain | Runner chưa cài JDK/không có resolver | Setup JDK 17 và kiểm tra `javaToolchains` |
-| JUnit dependencies không tải được | Repository/network/auth sai | Kiểm `repositories` và Gradle user home |
-| `Dependency verification failed` | Artifact checksum/signature không khớp hoặc metadata thiếu | Review artifact source và verification-metadata.xml |
-| `Locked version mismatch` | Lockfile khác resolved graph | Review phiên bản, cập nhật lockfile có kiểm soát |
-| CI chỉ chạy `jar` không chạy `test` | Task target quá hẹp | Thêm `check`/quality gates phù hợp |
-| `test NO-SOURCE` | Source layout hoặc test engine sai | Kiểm `src/test` và reports |
-| `BUILD SUCCESSFUL` nhưng `java -jar` fail | Manifest thiếu Main-Class hoặc runtime libs | Kiểm JAR manifest/distribution |
-| `NoClassDefFoundError` sau deploy | JAR không chứa runtime dependency | Dùng `distZip`/fat jar/image đúng |
-| JAR thiếu resource | Resource source set/Copy task sai | Kiểm `jar tf` và build process |
-| Artifact filename sai | Version, archiveBaseName hoặc task output changed | Không hardcode wildcard mơ hồ |
-| SHA-256 khác sau upload/download | Artifact bytes bị thay/corrupt/mismatch | Dừng promotion, kiểm artifact store |
-| Hai clean builds khác checksum | Timestamp, file order, compiler, generated metadata | Chuẩn hóa reproducible inputs và diff |
-| Deploy job tạo JAR mới | Workflow chạy Gradle lại | Chuyển sang download verified artifact |
-| Scan security báo lỗi nhưng pipeline vẫn xanh | Job failure không được propagate | Sửa required status checks |
-| PR từ fork nhận deploy token | CI secret/permission model sai | Thu hồi/rotate, protected environments |
-| Artifact registry trả file sai version | Dùng mutable tag/filename hoặc URL | Pin immutable digest/version |
-| CI chậm bất thường ở clean build | Download/daemon/JIT/setup overhead | Tách setup và Gradle execution metrics |
-| Build Cache hit nhưng artifact sai | Custom task thiếu inputs hoặc poisoning | Tắt cache, rebuild tin cậy, điều tra |
-| App chạy trên CI Java 17 nhưng prod fail | Runtime JDK/OS mismatch | Test deployment runtime target |
-| Artifact đúng nhưng runtime config sai | Secret/env/certs ở staging/prod | Giữ binary, kiểm riêng runtime config |
-| Git LFS/submodules thiếu | Checkout không đầy đủ | Fetch đúng revision/submodule/LFS objects |
-| CI chạy commit khác dự kiến | Branch được cập nhật giữa các jobs | Pin commit SHA và artifact run ID |
-| Release bị chặn dù artifact có sẵn | Digest/approval/signature policy fail | Giữ gate, điều tra thay vì bypass |
+| Local build passes, fresh CI fails `file not found` | Uncommitted file/generated source | Inspect checkout and task generation |
+| `gradlew: Permission denied` on Linux | Wrapper script not executable | Commit proper executable mode in Git |
+| Invalid Wrapper JAR | Wrapper file modified or untrusted source | Validate Wrapper JAR before Gradle invocation |
+| Gradle cannot find Java 17 toolchain | Runner lacks JDK/no resolver configured | Set up JDK 17 and inspect `javaToolchains` |
+| JUnit dependencies fail to download | Wrong repository/network/auth | Check `repositories` and Gradle User Home |
+| `Dependency verification failed` | Artifact checksum/signature mismatch or missing metadata | Review artifact source and `verification-metadata.xml` |
+| `Locked version mismatch` | Lockfile differs from resolved graph | Review versions, update lockfile under control |
+| CI runs only `jar`, skips `test` | Task target too narrow | Add `check`/proper quality gates |
+| `test NO-SOURCE` | Wrong source layout or test engine | Check `src/test` and reports |
+| `BUILD SUCCESSFUL` yet `java -jar` fails | Manifest missing `Main-Class` or runtime libs | Check JAR manifest/distribution |
+| `NoClassDefFoundError` after deploy | JAR lacks runtime dependencies | Use proper `distZip`/fat jar/image |
+| JAR missing resources | Wrong resource source set/`Copy` task | Inspect `jar tf` and build process |
+| Wrong artifact filename | Version, `archiveBaseName`, or task output changed | Avoid vague hard-coded wildcards |
+| SHA-256 differs after upload/download | Artifact bytes altered/corrupted/mismatched | Halt promotion, inspect artifact store |
+| Two clean builds yield different checksums | Timestamps, file order, compiler, generated metadata | Standardize reproducible inputs and diff |
+| Deploy job produces a new JAR | Workflow re-ran Gradle | Switch to downloading verified artifact |
+| Security scan fails yet pipeline stays green | Job failure not propagated | Fix required status checks |
+| Fork PR receives deploy token | Broken CI secret/permission model | Revoke/rotate, enforce protected environments |
+| Artifact registry serves wrong version | Mutable tag/filename or wrong URL | Pin immutable digest/version |
+| CI unusually slow on clean builds | Download/daemon/JIT/setup overhead | Separate setup vs Gradle execution metrics |
+| Build Cache hits yet artifact is wrong | Custom task missing inputs or poisoned | Disable cache, rebuild cleanly, investigate |
+| App runs on CI Java 17 yet prod fails | Runtime JDK/OS mismatch | Test target deployment runtime |
+| Artifact right yet runtime config wrong | Secrets/env/certs in staging/prod | Keep binary, debug runtime config separately |
+| Missing Git LFS/submodules | Incomplete checkout | Fetch exact revision/submodules/LFS objects |
+| CI builds unexpected commit | Branch updated between jobs | Pin commit SHA and artifact run ID |
+| Release blocked despite artifact present | Digest/approval/signature policy failed | Respect gate, investigate instead of bypassing |
 
-### 21.1. Debug theo thứ tự
+### 21.1. Debugging in Order
 
-1. Xác định source commit và CI run.
-2. Kiểm tra Wrapper/JDK/plugin versions.
-3. Kiểm tra checkout đã lấy đầy đủ tracked source/submodules.
-4. Xem task graph, tests và reports.
-5. Xem dependency locking/verification failures.
-6. Kiểm tra JAR/distribution content và manifest.
-7. Chạy smoke test với **packaged artifact**, không chỉ `gradle run`.
-8. So SHA-256 giữa verified artifact và downloaded artifact.
-9. Kiểm signing/attestation/provenance nếu policy có.
-10. Chỉ khi tất cả pass mới cho phép deployment.
+1. Identify the source commit and CI run.
+2. Check Wrapper/JDK/plugin versions.
+3. Confirm checkout fetched all tracked sources/submodules.
+4. Inspect task graph, tests, and reports.
+5. Inspect dependency locking/verification failures.
+6. Inspect JAR/distribution contents and manifest.
+7. Run a smoke test on the **packaged artifact**, not just `gradle run`.
+8. Compare SHA-256 between verified artifact and downloaded artifact.
+9. Verify signing/attestation/provenance if required by policy.
+10. Permit deployment only after all checks pass.
 
-Không chữa lỗi bằng cách copy `build/libs` từ máy developer hoặc tắt quality gates.
+Never fix a failure by copying `build/libs` from a developer machine or disabling quality gates.
 
-## 22. Các câu hỏi thiết kế trước khi đưa một pipeline vào production
+## 22. Design Questions Before Taking a Pipeline to Production
 
-1. Source revision được chọn bằng commit SHA hay mutable branch name?
-2. Có thể kiểm chứng runner image/JDK/Wrapper không?
-3. Repository có file generated/untracked bắt buộc không?
-4. Gradle build scripts/plugins có được review và pin version?
-5. Dependency versions và hashes có được quản lý?
-6. Build Cache/Configuration Cache được dùng theo policy gì?
-7. Required unit/integration tests có chạy thật không?
-8. Quality/security scans có fail pipeline khi vi phạm không?
-9. Artifact deploy là JAR, distribution hay container image?
-10. Pipeline có smoke test **đúng artifact đó** không?
-11. Main-Class/launcher, resources và runtime dependencies đủ không?
-12. Có xác minh size/digest/manifest của artifact không?
-13. Artifact được upload vào store có immutable ID không?
-14. Release job có thể download đúng artifact theo CI run/digest không?
-15. Digest có gắn với trusted producer/provenance không?
-16. Deploy job có vô tình build lại không?
-17. Production environment có compatible JDK/OS và secrets riêng không?
-18. CI secrets có bị cấp cho untrusted PR không?
-19. Deploy có approvals/audit logs theo policy không?
-20. Có biết rollback về digest nào khi sự cố không?
+1. Is the source revision selected by commit SHA or a mutable branch name?
+2. Can runner images/JDKs/Wrappers be verified?
+3. Does the repository require any generated/untracked files?
+4. Are Gradle build scripts/plugins reviewed and version-pinned?
+5. Are dependency versions and hashes managed?
+6. Under what policy are Build Cache/Configuration Cache used?
+7. Do required unit/integration tests actually execute?
+8. Do quality/security scans fail the pipeline on violations?
+9. Is the deployed artifact a JAR, distribution, or container image?
+10. Does the pipeline smoke-test **that exact artifact**?
+11. Are `Main-Class`/launchers, resources, and runtime dependencies complete?
+12. Are artifact size/digest/manifest verified?
+13. Is the artifact uploaded to a store with an immutable ID?
+14. Can the release job download the exact artifact by CI run/digest?
+15. Is the digest bound to a trusted producer/provenance?
+16. Does the deploy job accidentally rebuild?
+17. Does production have a compatible JDK/OS and isolated secrets?
+18. Could CI secrets reach an untrusted PR?
+19. Do deployments enforce approvals/audit logs per policy?
+20. Is it clear which digest to roll back to in an incident?
 
-## 23. Bài tập thực hành
+## 23. Hands-On Exercises
 
-**Bài tập A — tạo project lab.** Tạo các files Kotlin DSL và Java 17 ở mục 5, chạy `clean check jar`, xác nhận ba JUnit tests chạy và stdout `artifact-verified=true; checksum=55`.
+**Exercise A — Create the lab project.** Create the Kotlin DSL and Java 17 files from section 5, run `clean check jar`, confirm three JUnit tests ran, and confirm stdout `artifact-verified=true; checksum=55`.
 
-**Bài tập B — kiểm JAR structure.** Chạy `jar tf` và `VerifyJar`, tìm Main-Class và hai class entries. Vì sao cấu trúc đúng vẫn chưa chứng minh runtime startup?
+**Exercise B — Inspect JAR structure.** Run `jar tf` and `VerifyJar`, locating `Main-Class` and both class entries. Why does valid structure still not prove runtime startup?
 
-**Bài tập C — thiếu Main-Class.** Trong bản sao build script, bỏ manifest `Main-Class`. `java -jar` báo lỗi gì? Khôi phục trước khi tiếp tục.
+**Exercise C — Missing `Main-Class`.** In a copy of the build script, remove the manifest `Main-Class`. What error does `java -jar` report? Restore before continuing.
 
-**Bài tập D — test fail.** Đổi `Calculator.sumTo` để trả sai cho `n=10`. Vì sao `check` và JUnit phải chặn artifact release?
+**Exercise D — Failing test.** Modify `Calculator.sumTo` to return a wrong value for `n=10`. Why must `check` and JUnit block artifact release?
 
-**Bài tập E — clean vs stale.** Tạo một file output không tracked rồi thử từ fresh checkout. Vì sao clean runner phát hiện được dependency ngầm vào file chưa commit?
+**Exercise E — Clean vs stale.** Create an untracked output file, then test from a fresh checkout. Why does a clean runner catch hidden dependencies on uncommitted files?
 
-**Bài tập F — lockfile.** Bật dependency locking trong một bản sao, tạo lock state có review, sau đó chạy build không có `--write-locks`. Giải thích khi nào lock mismatch làm build fail.
+**Exercise F — Lockfile.** Enable dependency locking in a copy, generate a reviewed lock state, then run a build without `--write-locks`. Explain when a lock mismatch fails the build.
 
-**Bài tập G — dependency verification.** Tạo verification metadata trong môi trường trusted, review hashes và thử build ở chế độ strict. Vì sao không bootstrap checksum trong release job?
+**Exercise G — Dependency verification.** Generate verification metadata in a trusted environment, review hashes, and test building in strict mode. Why never bootstrap checksums inside a release job?
 
-**Bài tập H — digest.** Stage JAR vào `verified/app.jar`, tạo `SHA256SUMS` và verify. Sửa một byte trong bản sao rồi thử verify; mô tả failure signal.
+**Exercise H — Digest.** Stage the JAR to `verified/app.jar`, generate `SHA256SUMS`, and verify. Flip one byte in the copy and retry verification; describe the failure signal.
 
-**Bài tập I — source SHA.** Tạo disposable clone theo một commit SHA. So kết quả với build từ working tree có file chưa commit và giải thích khác biệt.
+**Exercise I — Source SHA.** Create a disposable clone at a commit SHA. Compare with a build from a working tree holding uncommitted files and explain the difference.
 
-**Bài tập J — reproducibility.** Build cùng source ở hai clean environments, so SHA-256 và điều tra timestamps/toolchain nếu khác. Phân biệt reproducibility với behavior correctness.
+**Exercise J — Reproducibility.** Build the same source in two clean environments, compare SHA-256s, and inspect timestamps/toolchains if they differ. Distinguish reproducibility from behavioral correctness.
 
-**Bài tập K — artifact naming.** Thêm một `sourcesJar`, vì sao `build/libs/*.jar` không đủ làm lựa chọn production artifact?
+**Exercise K — Artifact naming.** Add a `sourcesJar`; why is `build/libs/*.jar` insufficient for selecting a production artifact?
 
-**Bài tập L — promote không rebuild.** Tách CI verify và deploy, để deploy chỉ download artifact. Chỉ ra vì sao `git checkout && ./gradlew jar` trong deploy là anti-pattern.
+**Exercise L — Promote without rebuilding.** Split CI verification and deployment so deploy only downloads the artifact. Explain why `git checkout && ./gradlew jar` in deploy is an anti-pattern.
 
-**Bài tập M — CI YAML.** Cài workflow `verify-artifact.yml` trong một repo thử nghiệm có Wrapper; xác định vai trò của `verify-artifact` và `predeploy`, và vì sao PR job không có deploy secrets.
+**Exercise M — CI YAML.** Add workflow `verify-artifact.yml` to a test repo with a Wrapper; identify the roles of `verify-artifact` and `predeploy`, and explain why the PR job lacks deploy secrets.
 
-**Bài tập N — JDK mismatch.** Compile với toolchain Java 17 nhưng chạy `java -jar` trên Java 11. Dự đoán bytecode compatibility failure và cách xác minh target runtime.
+**Exercise N — JDK mismatch.** Compile with Java 17 toolchain yet run `java -jar` on Java 11. Predict the bytecode compatibility failure and how to verify the target runtime.
 
-**Bài tập O — runtime dependency.** Thêm Commons Lang vào `implementation` của app. Vì sao plain JAR có thể fail `java -jar` nếu không chuyển sang distribution/uber JAR?
+**Exercise O — Runtime dependency.** Add Commons Lang to the app's `implementation`. Why can a plain JAR fail `java -jar` without switching to a distribution/uber JAR?
 
-**Bài tập P — signing.** Giải thích SHA-256 và digital signature/attestation bảo đảm những yếu tố nào khác nhau.
+**Exercise P — Signing.** Explain what different guarantees SHA-256 and digital signatures/attestations provide.
 
-**Bài tập Q — container.** Chuyển app sang container image: bằng cách nào test/promote đúng **image digest**, không chỉ tag `latest`?
+**Exercise Q — Containers.** Package the app into a container image: how do you test/promote the exact **image digest** rather than just the `latest` tag?
 
-**Bài tập R — incident response.** Sau triển khai phát hiện digest prod khác digest verify; hãy lập hành động containment, xác minh logs, rollback và sửa policy.
+**Exercise R — Incident response.** Post-deployment, you discover the prod digest differs from the verified digest; outline containment, log inspection, rollback, and policy fixes.
 
-**Bài tập S — quality gate zero tests.** Tạm chuyển test source sang thư mục sai. Vì sao `test NO-SOURCE` không phải trạng thái chấp nhận được cho release này?
+**Exercise S — Zero-test quality gate.** Temporarily move the test source to a wrong directory. Why is `test NO-SOURCE` unacceptable for this release?
 
-**Bài tập T — bảo mật CI.** Giả sử một pull request chưa review có thể sửa `build.gradle.kts`. Vì sao không nên inject deploy credentials trong job chạy PR đó?
+**Exercise T — CI security.** Suppose an unreviewed pull request modifies `build.gradle.kts`. Why must deploy credentials never be injected into the job running that PR?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Build từ môi trường sạch khác gì `./gradlew clean` trên máy developer?
-2. `--no-build-cache` có xóa dependency cache không?
-3. `--rerun-tasks` giúp kiểm tra điều gì?
-4. Vì sao fresh checkout cần được pin commit SHA?
-5. Gradle Wrapper cần được xác minh ở điểm nào của pipeline?
-6. Java toolchain 17 khác JVM chạy Gradle ra sao?
-7. Tại sao `test NO-SOURCE` có thể là lỗi release gate?
-8. `check` có tự chạy mọi integration test trong mọi project không?
-9. Vì sao `jar tf` chưa đủ để chứng minh application chạy được?
-10. Vì sao `java -jar` nên chạy trên đúng JAR được deploy?
-11. Main-Class nằm ở file metadata nào?
-12. Plain JAR có tự đóng gói mọi external dependencies không?
-13. `application` distribution khác plain JAR thế nào?
-14. SHA-256 xác minh điều gì khi expected digest được tin cậy?
-15. Có thể tin một JAR cùng hash file do attacker tạo không?
-16. Vì sao deploy job không nên rebuild cùng source?
-17. Artifact identity khác filename mutable ở đâu?
-18. Dependency locking giữ version hay integrity của bytes?
-19. `verification-metadata.xml` dùng cho artifact loại nào?
-20. Vì sao không chạy `--write-verification-metadata` ở release CI?
-21. Reproducible archive settings kiểm soát timestamp/order như thế nào?
-22. Hai clean builds có thể khác bytes vì những nguyên nhân nào?
-23. Byte-identical khác behavior-equivalent ra sao?
-24. Khi promote artifact, checksum khác có chấp nhận được không?
-25. CI build artifact có cần chạy security scanner/approval không?
-26. Vì sao secrets không nên nhúng vào JAR?
-27. Khi dùng container image, nên promote bằng tag hay digest?
-28. Tại sao clean CI từ fork không được nhận deploy secrets?
-29. Build Scan/Gradle caches có ảnh hưởng độ sạch thế nào?
-30. Khi artifact verify fail, hành động đúng trước deployment là gì?
+1. How does building from a clean environment differ from `./gradlew clean` on a developer machine?
+2. Does `--no-build-cache` delete the dependency cache?
+3. What does `--rerun-tasks` help verify?
+4. Why should a fresh checkout pin the commit SHA?
+5. At which point in the pipeline should the Gradle Wrapper be verified?
+6. How does a Java 17 toolchain differ from the JVM running Gradle?
+7. Why can `test NO-SOURCE` be a release gate failure?
+8. Does `check` automatically run every integration test in every project?
+9. Why is `jar tf` insufficient to prove an application runs?
+10. Why should `java -jar` run against the exact JAR being deployed?
+11. Which metadata file holds `Main-Class`?
+12. Does a plain JAR automatically bundle all external dependencies?
+13. How does an `application` distribution differ from a plain JAR?
+14. What does SHA-256 verify when the expected digest is trusted?
+15. Can you trust a JAR matching a hash file created by an attacker?
+16. Why should deploy jobs not rebuild the same source?
+17. How does artifact identity differ from a mutable filename?
+18. Does dependency locking pin versions or byte integrity?
+19. Which artifacts does `verification-metadata.xml` cover?
+20. Why not run `--write-verification-metadata` in release CI?
+21. How do reproducible archive settings control timestamps and ordering?
+22. For what reasons can two clean builds produce different bytes?
+23. How does byte-identical differ from behavior-equivalent?
+24. When promoting an artifact, is a different checksum acceptable?
+25. Should CI build artifacts undergo security scanning/approval?
+26. Why should secrets never be embedded inside a JAR?
+27. When using container images, should promotion use tags or digests?
+28. Why must clean CI on fork PRs never receive deploy secrets?
+29. How do Build Scans/Gradle caches affect cleanliness?
+30. When artifact verification fails, what is the proper action before deployment?
 
-## 24. Tài liệu chính thức
+## 24. Official Documentation
 
 - [Gradle — Testing Java Applications](https://docs.gradle.org/current/userguide/java_testing.html)
 - [Gradle — Building Java Applications](https://docs.gradle.org/current/userguide/building_java_projects.html)
@@ -1470,4 +1470,4 @@ Không chữa lỗi bằng cách copy `build/libs` từ máy developer hoặc t�
 - [Gradle Actions — Setup Gradle](https://github.com/gradle/actions)
 - [GitHub Actions — Upload Artifact](https://github.com/actions/upload-artifact)
 
-**Ghi nhớ:** **Xác minh artifact từ môi trường sạch trước triển khai** nghĩa là lấy đúng source commit trong môi trường được kiểm soát, chạy compile/tests/quality gates, xác minh đúng JAR/distribution/image sẽ deploy, ghi content digest và provenance, rồi **promote chính artifact đã verify** qua staging/production. `clean` và `--no-build-cache` giúp giảm nguy cơ dùng output cũ, nhưng không tự chứng minh dependencies hoặc artifacts an toàn; phải kết hợp dependency locking/verification, smoke tests, hash/signature policy và approvals. Nếu không chứng minh được “artifact được triển khai chính là artifact đã được kiểm tra”, chưa nên phát hành.
+**Takeaway:** **Verifying an artifact from a clean environment before deployment** means checking out the exact source commit in a controlled environment, running compilation/tests/quality gates, verifying the exact JAR/distribution/image to be deployed, recording its content digest and provenance, and **promoting that exact verified artifact** through staging/production. `clean` and `--no-build-cache` reduce the risk of stale outputs, yet do not by themselves prove dependencies or artifacts are safe; combine them with dependency locking/verification, smoke tests, hash/signature policies, and approvals. Until you can prove "the deployed artifact is the exact artifact that was verified", you are not ready to release.

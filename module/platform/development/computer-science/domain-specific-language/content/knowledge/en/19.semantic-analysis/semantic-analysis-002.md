@@ -1,12 +1,12 @@
-# Thuộc tính bắt buộc
+# Required Attributes
 
-## 1. Thuộc tính bắt buộc trong kiểm tra ngữ nghĩa
+## 1. Required attributes in semantic analysis
 
-Một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) thường cho phép người dùng khai báo đối tượng, tài nguyên, quy trình hoặc quy tắc bằng các thuộc tính. Ví dụ, một khai báo dịch vụ có thể có tên, image, số bản sao và cổng mạng. Một khai báo kết nối có thể cần địa chỉ máy chủ, tên cơ sở dữ liệu và phương thức xác thực.
+A Domain-Specific Language (DSL) often allows users to declare objects, resources, workflows, or rules using attributes. For example, a service declaration might have a name, image, replica count, and network port. A connection declaration might need a server host, database name, and authentication method.
 
-Không phải thuộc tính nào cũng có thể bỏ qua. Một số thuộc tính là điều kiện cần để đối tượng có ý nghĩa hoặc để engine thực hiện thao tác. **Thuộc tính bắt buộc (required attribute)** là thuộc tính mà một khai báo phải cung cấp theo quy tắc của DSL trước khi được chấp nhận ở giai đoạn kiểm tra tương ứng.
+Not every attribute can be omitted. Some attributes are necessary for an object to make sense or for the engine to execute an operation. A **required attribute** is an attribute that a declaration must provide according to the DSL's rules before it can be accepted by the corresponding analysis stage.
 
-Ví dụ DSL giả định:
+Hypothetical DSL example:
 
 ~~~text
 service "billing" {
@@ -16,7 +16,7 @@ service "billing" {
 }
 ~~~
 
-Nếu schema của service yêu cầu image, khai báo trên có thể hợp lệ. Nếu người dùng viết:
+If the service schema requires `image`, the declaration above is valid. If a user writes:
 
 ~~~text
 service "billing" {
@@ -25,23 +25,23 @@ service "billing" {
 }
 ~~~
 
-thì parser vẫn có thể phân tích được block. Cú pháp đúng chưa bảo đảm khai báo đầy đủ. Semantic analyzer cần biết loại service yêu cầu thuộc tính nào và phát hiện image bị thiếu.
+the parser can still parse the block. Valid syntax does not guarantee a complete declaration. The semantic analyzer must know which attributes a `service` requires and detect the missing `image`.
 
-Thuộc tính bắt buộc là một phần của hợp đồng ngữ nghĩa giữa người viết DSL và hệ thống thực thi. Nó giúp ngăn cấu hình thiếu dữ liệu quan trọng đi sâu vào runtime, giảm lỗi khó hiểu và làm cho ý định của khai báo rõ ràng hơn.
+Required attributes are part of the semantic contract between the DSL author and the execution system. They prevent configurations missing critical data from reaching runtime, reduce obscure failures, and make a declaration's intent clearer.
 
-## 2. Phân biệt thuộc tính, trường, tham số và giá trị
+## 2. Distinguishing attributes, fields, parameters, and values
 
-Các khái niệm này có thể được dùng gần nhau trong tài liệu DSL, nhưng nên được định nghĩa rõ:
+These terms are often used closely in DSL documentation, so they should be clearly defined:
 
-- **Thuộc tính (attribute/property):** một đặc điểm hoặc cấu hình gắn với đối tượng DSL, chẳng hạn image, replicas hoặc timeout.
-- **Trường dữ liệu (field):** một phần tử trong bản ghi hoặc schema dữ liệu, chẳng hạn customer_id hoặc amount.
-- **Tham số (parameter):** giá trị đầu vào của hàm, thao tác hoặc lời gọi quy trình.
-- **Giá trị (value):** nội dung cụ thể được gán cho thuộc tính, trường hoặc tham số.
-- **Khai báo (declaration):** cấu trúc giới thiệu đối tượng hoặc tên vào chương trình.
+- **Attribute/property:** a characteristic or setting attached to a DSL object, such as `image`, `replicas`, or `timeout`.
+- **Field:** an element in a record or data schema, such as `customer_id` or `amount`.
+- **Parameter:** an input value to a function, operation, or workflow call.
+- **Value:** the concrete content assigned to an attribute, field, or parameter.
+- **Declaration:** a construct that introduces an object or name into a program.
 
-Trong bài này, thuật ngữ thuộc tính bắt buộc chủ yếu nói về các thuộc tính của một khai báo DSL. Cùng nguyên tắc có thể áp dụng cho tham số bắt buộc và trường bắt buộc trong schema, nhưng quy tắc của từng loại có thể khác nhau.
+In this article, the term "required attribute" primarily refers to attributes of a DSL declaration. The same principles apply to required parameters and required fields in schemas, though the specific rules for each category may differ.
 
-Ví dụ:
+Example:
 
 ~~~text
 database "analytics" {
@@ -51,34 +51,34 @@ database "analytics" {
 }
 ~~~
 
-host, database_name và username là thuộc tính. Chuỗi db.internal là giá trị của host. Nếu DSL quy định host và database_name là bắt buộc, việc thiếu một trong hai phải được phát hiện khi kiểm tra khai báo database.
+`host`, `database_name`, and `username` are attributes. The string `"db.internal"` is the value of `host`. If the DSL specifies that `host` and `database_name` are required, omitting either one must be caught when validating the `database` declaration.
 
-## 3. Vì sao DSL cần thuộc tính bắt buộc?
+## 3. Why does a DSL need required attributes?
 
-Thuộc tính bắt buộc mang lại một số lợi ích quan trọng:
+Required attributes provide several important benefits:
 
-1. **Bảo đảm đối tượng đủ thông tin.** Engine không phải suy đoán giá trị thiết yếu từ một khai báo thiếu.
-2. **Phát hiện lỗi sớm.** Người viết nhận được chẩn đoán trước khi triển khai hoặc thực thi.
-3. **Làm rõ hợp đồng của miền.** Người dùng biết mỗi loại đối tượng cần những dữ liệu nào.
-4. **Giảm trạng thái không hợp lệ.** Các giai đoạn sau có thể dựa vào những điều kiện đã được xác nhận.
-5. **Hỗ trợ công cụ phát triển.** IDE có thể gợi ý thuộc tính còn thiếu và hiển thị tài liệu theo schema.
-6. **Tăng tính nhất quán.** Các tệp DSL khác nhau tuân theo cùng một quy tắc cho cùng loại khai báo.
+1. **Guarantee sufficient object information.** The engine does not have to guess essential values from an incomplete declaration.
+2. **Detect errors early.** Authors receive diagnostics before deployment or execution.
+3. **Clarify the domain contract.** Users know what data each kind of object needs.
+4. **Reduce invalid states.** Downstream stages can rely on already-verified preconditions.
+5. **Support developer tooling.** IDEs can suggest missing attributes and display schema-driven documentation.
+6. **Improve consistency.** Different DSL files adhere to the same rules for the same declaration kind.
 
-Không nên đánh dấu mọi thuộc tính là bắt buộc. Một thuộc tính chỉ nên bắt buộc khi miền thực sự cần nó hoặc khi thiếu nó làm cho kết quả không xác định, không an toàn hay không thể thực hiện.
+Not every attribute should be marked required. An attribute should only be required when the domain genuinely needs it or when omitting it leaves the outcome undefined, unsafe, or impossible to execute.
 
-## 4. Required khác với optional như thế nào?
+## 4. How does required differ from optional?
 
-Một thuộc tính có thể được phân loại theo mức độ bắt buộc:
+An attribute can be classified by its degree of requirement:
 
-| Loại | Ý nghĩa | Ví dụ |
+| Kind | Meaning | Example |
 |---|---|---|
-| Required | Phải được cung cấp hoặc phải có giá trị hiệu lực theo chính sách | image của service |
-| Optional | Có thể bỏ qua; engine có thể dùng hành vi mặc định hoặc không thực hiện phần liên quan | description |
-| Optional with default | Có thể bỏ qua; nếu thiếu thì dùng giá trị mặc định | timeout mặc định 30 giây |
-| Conditional required | Chỉ bắt buộc khi một điều kiện khác được thỏa mãn | certificate khi TLS được bật |
-| Derived | Được tính từ thuộc tính hoặc ngữ cảnh khác | endpoint được tạo từ host và port |
+| Required | Must be provided or must have an effective value per policy | `image` of a service |
+| Optional | May be omitted; engine can use default behavior or skip the related part | `description` |
+| Optional with default | May be omitted; if missing, a default value is used | `timeout` defaulting to 30 seconds |
+| Conditional required | Required only when another condition is satisfied | `certificate` when TLS is enabled |
+| Derived | Computed from other attributes or context | `endpoint` formed from `host` and `port` |
 
-Ví dụ:
+Example:
 
 ~~~text
 service "billing" {
@@ -89,29 +89,29 @@ service "billing" {
 }
 ~~~
 
-Giả sử image là bắt buộc, replicas có mặc định là 1, timeout có mặc định là 30s và description là tùy chọn. Khi người dùng bỏ replicas, engine có thể sử dụng 1. Khi bỏ image, khai báo không hợp lệ nếu không có nguồn mặc định nào khác được DSL cho phép.
+Suppose `image` is required, `replicas` defaults to 1, `timeout` defaults to 30s, and `description` is optional. When the user omits `replicas`, the engine can use 1. When `image` is omitted, the declaration is invalid unless another default source is permitted by the DSL.
 
-### 4.1. Required không nhất thiết đồng nghĩa với phải viết tường minh
+### 4.1. Required does not necessarily mean explicitly written
 
-Đây là quyết định ngữ nghĩa quan trọng. Có hai cách hiểu:
+This is an important semantic decision. There are two interpretations:
 
-- **Explicitly required:** người dùng phải ghi thuộc tính trực tiếp trong khai báo.
-- **Effectively required:** sau khi áp dụng mặc định, kế thừa hoặc cấu hình môi trường, đối tượng phải có giá trị hợp lệ.
+- **Explicitly required:** the user must write the attribute directly in the declaration.
+- **Effectively required:** after applying defaults, inheritance, or environment configuration, the object must have a valid value.
 
-Ví dụ, nếu image có thể lấy từ profile triển khai, khai báo service không ghi image có thể vẫn hợp lệ theo chính sách effectively required. Nếu quy định image phải xuất hiện trực tiếp trong từng block, profile không thể thay thế.
+For example, if `image` can come from a deployment profile, a `service` declaration that omits `image` may still be valid under an effectively required policy. If the rule mandates that `image` appear directly in each block, a profile cannot substitute for it.
 
-Đặc tả DSL cần nói rõ thuộc tính bắt buộc được kiểm tra trên văn bản nguồn hay trên cấu hình hiệu lực sau khi hợp nhất các nguồn.
+The DSL specification should state clearly whether required attributes are checked against the source text or against the effective configuration after merging sources.
 
-## 5. Phân biệt thiếu, null, rỗng và giá trị mặc định
+## 5. Distinguishing missing, null, empty, and default values
 
-Một nguồn lỗi phổ biến là coi mọi trường hợp không có giá trị như nhau. Trên thực tế, ít nhất bốn trạng thái cần được phân biệt:
+A common source of bugs is treating all cases without a value identically. In practice, at least four states must be distinguished:
 
-1. Thuộc tính không xuất hiện.
-2. Thuộc tính xuất hiện với giá trị null.
-3. Thuộc tính xuất hiện với giá trị rỗng.
-4. Thuộc tính có giá trị cụ thể.
+1. The attribute does not appear.
+2. The attribute appears with a `null` value.
+3. The attribute appears with an empty value.
+4. The attribute has a concrete value.
 
-Ví dụ:
+Example:
 
 ~~~text
 service "api" {
@@ -119,7 +119,7 @@ service "api" {
 }
 ~~~
 
-Thuộc tính description không xuất hiện.
+The `description` attribute does not appear.
 
 ~~~text
 service "api" {
@@ -128,7 +128,7 @@ service "api" {
 }
 ~~~
 
-description xuất hiện nhưng được gán null, nếu DSL hỗ trợ null.
+`description` appears and is assigned `null`, if the DSL supports `null`.
 
 ~~~text
 service "api" {
@@ -137,64 +137,64 @@ service "api" {
 }
 ~~~
 
-description có giá trị chuỗi rỗng.
+`description` has an empty string value.
 
-Ba trường hợp này có thể mang ý nghĩa khác nhau. Không xuất hiện có thể cho phép dùng mặc định; null có thể yêu cầu xóa giá trị kế thừa; chuỗi rỗng có thể là một giá trị hợp lệ hoặc bị từ chối theo ràng buộc.
+These three cases can carry different meanings. Absence may trigger a default; `null` may request clearing an inherited value; an empty string may be a valid value or be rejected by a constraint.
 
-### 5.1. Required và nullable là hai quy tắc riêng
+### 5.1. Required and nullable are two separate rules
 
-Required trả lời câu hỏi thuộc tính có phải hiện diện hay không. Nullable trả lời câu hỏi giá trị null có được chấp nhận hay không.
+Required answers whether an attribute must be present. Nullable answers whether a `null` value is accepted.
 
-| Required | Nullable | Ý nghĩa |
+| Required | Nullable | Meaning |
 |---|---|---|
-| Có | Không | Phải có thuộc tính và giá trị không được null |
-| Có | Có | Phải có thuộc tính, nhưng giá trị có thể là null |
-| Không | Không | Có thể bỏ qua; nếu xuất hiện thì không được null |
-| Không | Có | Có thể bỏ qua hoặc cung cấp null |
+| Yes | No | The attribute must be present and its value must not be `null` |
+| Yes | Yes | The attribute must be present, but its value may be `null` |
+| No | No | May be omitted; if present, must not be `null` |
+| No | Yes | May be omitted or provided as `null` |
 
-Ví dụ một thuộc tính note có thể optional và nullable, trong khi image là required và không nullable. Không nên suy ra nullable chỉ từ việc thuộc tính optional.
+For instance, a `note` attribute might be optional and nullable, whereas `image` is required and non-nullable. Nullability should never be inferred merely from an attribute being optional.
 
-### 5.2. Giá trị rỗng
+### 5.2. Empty values
 
-Một chuỗi rỗng, danh sách rỗng hoặc map rỗng không phải lúc nào cũng là giá trị thiếu:
+An empty string, empty list, or empty map is not always a missing value:
 
-- Chuỗi rỗng có thể hợp lệ với thuộc tính label nhưng không hợp lệ với host.
-- Danh sách rỗng có thể hợp lệ với danh sách exclude nhưng không hợp lệ với danh sách endpoints bắt buộc có ít nhất một phần tử.
-- Map rỗng có thể hợp lệ nếu mọi cấu hình đều dùng mặc định, nhưng không hợp lệ nếu phải có ít nhất một rule.
+- An empty string may be valid for a `label` attribute, yet invalid for `host`.
+- An empty list may be valid for an `exclude` list, yet invalid for an `endpoints` list requiring at least one item.
+- An empty map may be valid if all settings use defaults, yet invalid if at least one rule must exist.
 
-Vì vậy, cần tách required khỏi các ràng buộc như non-empty, minItems hoặc minLength.
+Therefore, `required` should be kept separate from constraints such as `non-empty`, `minItems`, or `minLength`.
 
-## 6. Khai báo schema thuộc tính
+## 6. Declaring attribute schemas
 
-Để kiểm tra thuộc tính bắt buộc, compiler cần biết schema của từng loại khai báo. Schema mô tả thuộc tính nào được phép, thuộc tính nào bắt buộc, kiểu dữ liệu và các ràng buộc đi kèm.
+To validate required attributes, the compiler must know the schema for each declaration kind. A schema describes which attributes are allowed, which are required, their data types, and accompanying constraints.
 
-Ví dụ schema khái niệm cho service:
+Conceptual schema example for `service`:
 
-| Thuộc tính | Kiểu | Bắt buộc | Mặc định | Ràng buộc |
+| Attribute | Type | Required | Default | Constraints |
 |---|---|---:|---|---|
-| image | String | Có | Không | Không rỗng |
-| replicas | Integer | Không | 1 | Lớn hơn hoặc bằng 1 |
-| port | Integer | Không | Không | Từ 1 đến 65535 |
-| timeout | Duration | Không | 30s | Lớn hơn 0 |
-| description | String | Không | Không | Tùy chọn |
+| `image` | String | Yes | None | Non-empty |
+| `replicas` | Integer | No | 1 | Greater than or equal to 1 |
+| `port` | Integer | No | None | From 1 to 65535 |
+| `timeout` | Duration | No | 30s | Greater than 0 |
+| `description` | String | No | None | Optional |
 
-Schema có thể được định nghĩa trong mã nguồn compiler, file metadata, plugin hoặc chính DSL. Dù lưu ở đâu, compiler cần có một mô hình thống nhất để kiểm tra.
+Schemas may be defined in compiler source code, metadata files, plugins, or the DSL itself. Wherever they are stored, the compiler needs a unified model to perform validation.
 
-### 6.1. Metadata cho thuộc tính
+### 6.1. Metadata for an attribute
 
-Một descriptor thuộc tính có thể gồm:
+An attribute descriptor may include:
 
-- Tên chuẩn.
-- Loại giá trị.
-- Trạng thái required.
-- Trạng thái nullable.
-- Giá trị mặc định hoặc biểu thức mặc định.
-- Quy tắc kiểm tra bổ sung.
-- Mô tả cho người dùng.
-- Vị trí hoặc phiên bản schema.
-- Chính sách kế thừa và ghi đè.
+- Canonical name.
+- Value type.
+- Required status.
+- Nullable status.
+- Default value or default expression.
+- Additional validation rules.
+- User-facing description.
+- Schema location or version.
+- Inheritance and override policy.
 
-Ví dụ metadata minh họa:
+Illustrative metadata example:
 
 ~~~yaml
 service:
@@ -216,11 +216,11 @@ service:
       exclusiveMinimum: 0
 ~~~
 
-Đây là schema minh họa, không phải định dạng bắt buộc của mọi DSL. Nếu dùng YAML hoặc JSON để lưu schema, cần có quy tắc kiểm tra chính schema đó để tránh metadata sai định dạng.
+This is an illustrative schema, not a mandatory format for all DSLs. If YAML or JSON is used to store schemas, rules should exist to validate the schema itself so malformed metadata is caught.
 
-### 6.2. Danh sách thuộc tính được phép
+### 6.2. List of allowed attributes
 
-Ngoài việc kiểm tra thiếu thuộc tính bắt buộc, semantic analyzer thường cần kiểm tra thuộc tính không được nhận diện:
+In addition to checking for missing required attributes, the semantic analyzer usually needs to catch unrecognized attributes:
 
 ~~~text
 service "billing" {
@@ -229,21 +229,21 @@ service "billing" {
 }
 ~~~
 
-Nếu tên chuẩn là replicas, replica_count có thể là lỗi unknown attribute. Công cụ không nên âm thầm bỏ qua tên sai, vì người dùng có thể nghĩ cấu hình đã được áp dụng.
+If the canonical name is `replicas`, `replica_count` may be an unknown-attribute error. Tooling should not silently ignore misspelled names, because users may assume the setting took effect.
 
-Có thể hỗ trợ alias có thời hạn để tương thích:
+Time-limited aliases can be supported for compatibility:
 
 ~~~text
 replica_count -> replicas
 ~~~
 
-Khi alias được dùng, công cụ có thể phát cảnh báo khuyến nghị chuyển sang tên chuẩn.
+When an alias is used, the tool can emit a warning recommending migration to the canonical name.
 
-## 7. Kiểm tra thuộc tính bắt buộc trong pipeline ngữ nghĩa
+## 7. Validating required attributes in the semantic pipeline
 
-Việc kiểm tra required thường là một phần của semantic analysis, sau khi parser đã xác định cấu trúc khai báo.
+Checking required attributes is usually part of semantic analysis, after the parser has determined the declaration structure.
 
-Một pipeline tổng quát:
+A general pipeline:
 
 ~~~text
 Source text
@@ -276,13 +276,13 @@ Cross-attribute validation
 Valid configuration / diagnostics
 ~~~
 
-Thứ tự chính xác phụ thuộc DSL. Nếu required có nghĩa là phải viết tường minh, kiểm tra sự hiện diện phải diễn ra trước khi mặc định được materialize. Nếu required có nghĩa là phải có giá trị hiệu lực, có thể áp dụng mặc định và kế thừa trước rồi mới kiểm tra.
+The exact order depends on the DSL. If `required` means explicitly written, presence validation must happen before defaults are materialized. If `required` means having an effective value, defaults and inheritance can be applied first, followed by validation.
 
-### 7.1. Parser ghi nhận sự hiện diện
+### 7.1. Parser records presence
 
-Parser hoặc AST builder cần giữ thông tin thuộc tính có xuất hiện trong nguồn hay không. Nếu AST chỉ lưu giá trị mặc định ngay từ đầu, compiler có thể không phân biệt được người dùng đã viết thuộc tính hay chưa.
+The parser or AST builder must preserve whether an attribute appeared in the source. If the AST fills in default values right away, the compiler may be unable to distinguish whether the user actually wrote the attribute.
 
-Ví dụ:
+Example:
 
 ~~~text
 ServiceDeclaration
@@ -293,37 +293,37 @@ ServiceDeclaration
         timeout = Missing
 ~~~
 
-Trạng thái Missing và Present cần được biểu diễn tường minh nếu chính sách required hoặc default phụ thuộc vào sự hiện diện.
+`Missing` and `Present` states must be explicitly represented whenever requiredness or default policies depend on presence.
 
-### 7.2. Xác định loại khai báo
+### 7.2. Resolving declaration type
 
-Schema thuộc tính phụ thuộc loại đối tượng. Thuộc tính bắt buộc của service có thể khác với database, pipeline hoặc rule. Resolver cần xác định khai báo đang được kiểm tra thuộc loại nào trước khi tra schema.
+Attribute schemas depend on the object kind. Required attributes for a `service` can differ from those for a `database`, `pipeline`, or `rule`. The resolver must determine which declaration kind is being checked before looking up its schema.
 
-### 7.3. Áp dụng mặc định và kế thừa
+### 7.3. Applying defaults and inheritance
 
-Nếu DSL hỗ trợ profile, template hoặc cấu hình môi trường, compiler có thể hợp nhất các nguồn. Cần định nghĩa rõ thứ tự ưu tiên, ví dụ:
+If the DSL supports profiles, templates, or environment configurations, the compiler can merge those sources. Precedence order must be clearly defined, for example:
 
-1. Giá trị mặc định của schema.
-2. Giá trị từ profile.
-3. Giá trị kế thừa từ template.
-4. Giá trị tường minh trong khai báo.
+1. Schema default values.
+2. Values from a profile.
+3. Values inherited from a template.
+4. Explicit values in the declaration.
 
-Đây chỉ là thứ tự minh họa. Một DSL khác có thể ưu tiên template hơn profile. Điều quan trọng là quy tắc hợp nhất phải xác định và có thể dự đoán.
+This is only an illustrative order. Another DSL might prioritize templates over profiles. What matters is that merge rules are deterministic and predictable.
 
-### 7.4. Kiểm tra required
+### 7.4. Validating requiredness
 
-Sau khi đã xác định tập thuộc tính có hiệu lực, validator duyệt schema. Với mỗi thuộc tính required, nó kiểm tra điều kiện theo chính sách:
+Once the effective attribute set is determined, the validator iterates through the schema. For each required attribute, it checks conditions according to policy:
 
-- Có xuất hiện trong nguồn hay không.
-- Có giá trị sau khi áp dụng default hay không.
-- Giá trị có phải null hay không.
-- Giá trị có đáp ứng ràng buộc non-empty hay không.
+- Did it appear in the source?
+- Does it have a value after defaults are applied?
+- Is the value `null`?
+- Does the value satisfy non-empty constraints?
 
-### 7.5. Kiểm tra kiểu và ràng buộc
+### 7.5. Validating types and constraints
 
-Thuộc tính có thể hiện diện nhưng sai kiểu hoặc sai miền giá trị. Required chỉ là một điều kiện; nó không thay thế type checking hay validation constraint.
+An attribute may be present yet have the wrong type or an out-of-range value. Requiredness is only one condition; it does not replace type checking or constraint validation.
 
-Ví dụ:
+Example:
 
 ~~~text
 service "billing" {
@@ -332,13 +332,13 @@ service "billing" {
 }
 ~~~
 
-image đã có mặt, nhưng replicas có kiểu chuỗi thay vì số nguyên. Đây là lỗi kiểu, không phải lỗi thiếu thuộc tính.
+`image` is present, but `replicas` has a string type instead of an integer. This is a type error, not a missing-attribute error.
 
-## 8. Thuộc tính bắt buộc có điều kiện
+## 8. Conditionally required attributes
 
-Một số thuộc tính chỉ bắt buộc khi một thuộc tính hoặc trạng thái khác được chọn. Đây là conditional requiredness.
+Some attributes are required only when another attribute or state is selected. This is conditional requiredness.
 
-Ví dụ:
+Example:
 
 ~~~text
 service "public-api" {
@@ -348,9 +348,9 @@ service "public-api" {
 }
 ~~~
 
-Nếu tls là true, certificate và private_key có thể bắt buộc. Nếu tls là false, hai thuộc tính này có thể không cần thiết hoặc thậm chí không được phép xuất hiện.
+If `tls` is `true`, `certificate` and `private_key` may be required. If `tls` is `false`, these two attributes may be unnecessary or even forbidden.
 
-Có thể mô tả quy tắc:
+The rule can be expressed as:
 
 ~~~text
 if tls == true:
@@ -358,9 +358,9 @@ if tls == true:
     require private_key
 ~~~
 
-### 8.1. Điều kiện theo giá trị
+### 8.1. Value-based conditions
 
-Ví dụ:
+Example:
 
 ~~~text
 database "warehouse" {
@@ -370,11 +370,11 @@ database "warehouse" {
 }
 ~~~
 
-Nếu authentication là password, username và password cần có. Nếu authentication là workload_identity, DSL có thể yêu cầu identity_provider và không nhận password.
+If `authentication` is `"password"`, `username` and `password` must be present. If `authentication` is `"workload_identity"`, the DSL might require `identity_provider` and disallow `password`.
 
-### 8.2. Điều kiện theo loại đối tượng
+### 8.2. Object-variant conditions
 
-Một khai báo có thể có các biến thể:
+A declaration may have variants:
 
 ~~~text
 storage "archive" {
@@ -383,11 +383,11 @@ storage "archive" {
 }
 ~~~
 
-Nếu kind là object, bucket bắt buộc. Nếu kind là filesystem, root_path có thể bắt buộc. Validator cần xác định biến thể trước khi kiểm tra schema tương ứng.
+If `kind` is `"object"`, `bucket` is required. If `kind` is `"filesystem"`, `root_path` may be required. The validator must identify the variant before checking the corresponding schema.
 
-### 8.3. Điều kiện theo môi trường
+### 8.3. Environment-based conditions
 
-Một thuộc tính có thể bắt buộc trong production nhưng tùy chọn trong môi trường phát triển:
+An attribute may be required in production yet optional in development environments:
 
 ~~~text
 deployment "billing" {
@@ -397,19 +397,19 @@ deployment "billing" {
 }
 ~~~
 
-Ví dụ, production có thể yêu cầu health_check trong khi development không yêu cầu. Nếu môi trường chỉ biết tại runtime, kiểm tra required có thể phải trì hoãn hoặc dùng profile môi trường đã resolve trước khi thực thi.
+For example, `production` may require `health_check` whereas `development` does not. If the environment is only known at runtime, requiredness checking may have to be deferred or use an environment profile resolved prior to execution.
 
-### 8.4. Tránh điều kiện mơ hồ
+### 8.4. Avoiding ambiguous conditions
 
-Nếu nhiều điều kiện cùng tác động đến một thuộc tính, cần định nghĩa cách kết hợp AND/OR và thứ tự ưu tiên. Tránh để validator áp dụng những quy tắc khác nhau tùy thứ tự duyệt thuộc tính.
+If multiple conditions affect the same attribute, how AND/OR and precedence combine must be defined. Avoid letting the validator apply different rules depending on attribute traversal order.
 
-## 9. Ràng buộc giữa nhiều thuộc tính
+## 9. Multi-attribute constraints
 
-Có những quy tắc không thể biểu diễn bằng required riêng lẻ. Chúng liên quan đến sự hiện diện hoặc giá trị của nhiều thuộc tính.
+There are rules that cannot be expressed by individual requiredness flags. They involve the presence or values of multiple attributes together.
 
-### 9.1. Bắt buộc cùng nhau
+### 9.1. Co-required attributes
 
-Nếu có username thì password cũng phải có, hoặc ngược lại:
+If `username` is present, `password` must also be present, or vice versa:
 
 ~~~text
 if username is present:
@@ -418,9 +418,9 @@ if password is present:
     require username
 ~~~
 
-### 9.2. Chính xác một thuộc tính
+### 9.2. Mutually exclusive / exactly one
 
-Một cấu hình có thể yêu cầu người dùng chọn đúng một trong hai cách cung cấp thông tin xác thực:
+A configuration may require the user to pick exactly one of two ways to supply credentials:
 
 ~~~text
 authentication {
@@ -428,7 +428,7 @@ authentication {
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 authentication {
@@ -436,11 +436,11 @@ authentication {
 }
 ~~~
 
-Quy tắc XOR yêu cầu có đúng một lựa chọn. Nếu không có lựa chọn nào, cấu hình thiếu thông tin. Nếu có cả hai, cấu hình mơ hồ hoặc vi phạm chính sách.
+An XOR rule requires exactly one choice. If neither is provided, information is missing. If both are provided, the configuration is ambiguous or violates policy.
 
-### 9.3. Ít nhất một thuộc tính
+### 9.3. At least one attribute
 
-Một endpoint có thể cần ít nhất một trong các địa chỉ:
+An endpoint may need at least one address form:
 
 ~~~text
 endpoint "orders" {
@@ -448,11 +448,11 @@ endpoint "orders" {
 }
 ~~~
 
-Quy tắc có thể cho phép url, host và port, nhưng yêu cầu ít nhất một dạng kết nối hợp lệ. Đây là ràng buộc nhóm (at-least-one), khác với việc yêu cầu từng thuộc tính.
+The rule may allow `url`, `host`, and `port`, while requiring at least one valid connection form. This is a group constraint (at-least-one), distinct from requiring each attribute individually.
 
-### 9.4. Phụ thuộc thứ tự hoặc quan hệ giá trị
+### 9.4. Ordering or value relationships
 
-Ví dụ:
+Example:
 
 ~~~text
 retention {
@@ -461,24 +461,24 @@ retention {
 }
 ~~~
 
-Cả hai thuộc tính có thể bắt buộc, đồng thời minimum_days phải nhỏ hơn hoặc bằng maximum_days. Kiểm tra sự hiện diện riêng lẻ không đủ để xác nhận cấu hình hợp lệ.
+Both attributes may be required, while `minimum_days` must be less than or equal to `maximum_days`. Checking presence individually is not enough to guarantee a valid configuration.
 
-### 9.5. Ràng buộc tổng hợp
+### 9.5. Compound constraints
 
-Một thuộc tính có thể bắt buộc khi một biểu thức kết hợp nhiều giá trị đúng:
+An attribute may be required when a compound expression involving multiple values evaluates to true:
 
 ~~~text
 if region == "restricted" and external_access == true:
     require approval_reference
 ~~~
 
-Các ràng buộc phức tạp nên được đặt tên và mô tả rõ. Điều này giúp thông báo lỗi có ý nghĩa hơn một biểu thức Boolean dài khó hiểu.
+Complex constraints should be named and clearly described. That makes error messages far more helpful than an opaque, lengthy Boolean expression.
 
-## 10. Giá trị mặc định và thuộc tính bắt buộc
+## 10. Default values and required attributes
 
-Default là giá trị được dùng khi người viết không cung cấp thuộc tính. Required và default có thể cùng tồn tại, nhưng cần quy định rõ chúng tương tác thế nào.
+A default is a value used when the author does not provide an attribute. Requiredness and defaults can coexist, provided their interaction is clearly specified.
 
-### 10.1. Required không có default
+### 10.1. Required without default
 
 ~~~text
 database "warehouse" {
@@ -486,9 +486,9 @@ database "warehouse" {
 }
 ~~~
 
-Nếu database_name bắt buộc và không có default, khai báo trên không hợp lệ.
+If `database_name` is required and has no default, the declaration above is invalid.
 
-### 10.2. Optional có default
+### 10.2. Optional with default
 
 ~~~text
 service "billing" {
@@ -496,17 +496,17 @@ service "billing" {
 }
 ~~~
 
-Nếu replicas optional với default 1, cấu hình hiệu lực sẽ có replicas bằng 1 dù nguồn không ghi thuộc tính này.
+If `replicas` is optional with a default of `1`, the effective configuration will have `replicas` equal to `1` even though the source omitted it.
 
-### 10.3. Required với default
+### 10.3. Required with default
 
-Một schema có thể đánh dấu thuộc tính required nhưng cung cấp default. Điều này chỉ có ý nghĩa nếu required áp dụng lên cấu hình hiệu lực: giá trị phải tồn tại sau khi default được áp dụng. Nếu required có nghĩa phải viết tường minh, default không thể đáp ứng yêu cầu đó.
+A schema might mark an attribute as required while supplying a default. This only makes sense if requiredness applies to the effective configuration: a value must exist after defaults are applied. If `required` means explicitly written in source, a default cannot satisfy that requirement.
 
-Vì vậy, schema nên tránh chỉ có một cờ required nếu ngôn ngữ cần phân biệt sự hiện diện tường minh và giá trị hiệu lực. Có thể dùng hai thuộc tính metadata riêng như explicitRequired và effectiveRequired.
+Therefore, schemas should avoid a single `required` flag if the language needs to distinguish explicit presence from effective value. Separate metadata properties such as `explicitRequired` and `effectiveRequired` can be used.
 
-### 10.4. Default phụ thuộc ngữ cảnh
+### 10.4. Context-dependent defaults
 
-Default có thể được tính từ môi trường:
+A default may be computed from the environment:
 
 ~~~text
 service "billing" {
@@ -514,15 +514,15 @@ service "billing" {
 }
 ~~~
 
-Khi default phụ thuộc môi trường hoặc dữ liệu runtime, validator cần biết thời điểm giá trị có thể được tính. Nếu không thể xác định trước khi chạy, công cụ có thể đánh dấu thuộc tính là deferred validation và kiểm tra trước khi thao tác cần nó.
+When a default depends on environment or runtime data, the validator needs to know when the value can be resolved. If it cannot be determined before running, tooling can mark the attribute for deferred validation and check it prior to any operation that needs it.
 
-### 10.5. Null không nhất thiết kích hoạt default
+### 10.5. Null does not necessarily trigger a default
 
-Một chính sách có thể áp dụng default chỉ khi thuộc tính không xuất hiện; nếu người dùng ghi null, đó là một giá trị tường minh và được xử lý theo quy tắc nullable. Một chính sách khác có thể coi null giống missing. Hai cách đều có thể dùng, nhưng phải được đặc tả và áp dụng nhất quán.
+One policy applies defaults only when the attribute is absent; if the user writes `null`, that is treated as an explicit value governed by nullability rules. Another policy treats `null` the same as missing. Either approach works, provided it is specified and applied consistently.
 
-## 11. Kế thừa, template và hợp nhất cấu hình
+## 11. Inheritance, templates, and configuration merging
 
-DSL có thể cho phép một đối tượng kế thừa thuộc tính từ template hoặc profile:
+A DSL may let an object inherit attributes from a template or profile:
 
 ~~~text
 template "standard-service" {
@@ -535,36 +535,36 @@ service "billing" extends "standard-service" {
 }
 ~~~
 
-Nếu image là required và không có trong template, khai báo service phải cung cấp image. replicas và timeout được kế thừa.
+If `image` is required and absent from the template, the `service` declaration must provide `image`. `replicas` and `timeout` are inherited.
 
-### 11.1. Kiểm tra trước hay sau khi hợp nhất?
+### 11.1. Validate before or after merging?
 
-Có hai chính sách:
+There are two policies:
 
-- Kiểm tra từng block riêng: mỗi block phải tự chứa mọi thuộc tính required.
-- Kiểm tra cấu hình hiệu lực: hợp nhất template, profile, default và khai báo cụ thể rồi mới kiểm tra required.
+- Validate each block independently: every block must contain all required attributes on its own.
+- Validate the effective configuration: merge templates, profiles, defaults, and specific declarations first, then check requiredness.
 
-Chính sách thứ hai phù hợp với DSL cấu hình có kế thừa, nhưng cần làm rõ nguồn gốc giá trị để chẩn đoán. Nếu thuộc tính được kế thừa, công cụ nên chỉ ra template đã cung cấp nó.
+The second policy suits configuration DSLs with inheritance, but value provenance should be tracked for diagnostics. If an attribute is inherited, tooling should point out which template supplied it.
 
-### 11.2. Quy tắc ghi đè
+### 11.2. Override rules
 
-Khi nhiều nguồn cùng đặt một thuộc tính, DSL cần xác định:
+When multiple sources set the same attribute, the DSL must define:
 
-- Nguồn nào có ưu tiên cao nhất.
-- Có cho phép ghi đè thuộc tính immutable không.
-- Có cho phép ghi đè bằng null không.
-- Giá trị bị ghi đè có được cảnh báo không.
-- Hai giá trị không tương thích có tạo lỗi hay không.
+- Which source has highest precedence.
+- Whether overriding immutable attributes is allowed.
+- Whether overriding with `null` is permitted.
+- Whether overridden values emit warnings.
+- Whether two incompatible values produce an error.
 
-### 11.3. Xóa giá trị kế thừa
+### 11.3. Clearing inherited values
 
-Nếu người dùng muốn xóa một thuộc tính được kế thừa, DSL có thể dùng cú pháp unset hoặc null có ý nghĩa đặc biệt. Điều này khác với việc không khai báo thuộc tính. Validator phải giữ được trạng thái để phân biệt.
+If a user wants to remove an inherited attribute, the DSL might provide an `unset` syntax or give `null` a special clearing meaning. This differs from omitting the attribute. The validator must retain enough state to tell them apart.
 
-## 12. Required trong danh sách, map và cấu trúc lồng nhau
+## 12. Requiredness in lists, maps, and nested structures
 
-Required không chỉ áp dụng cho thuộc tính đơn. Nó còn có thể áp dụng cho phần tử của cấu trúc dữ liệu.
+Requiredness does not apply solely to scalar attributes. It can also apply to elements of data structures.
 
-### 12.1. Danh sách không rỗng
+### 12.1. Non-empty lists
 
 ~~~text
 cluster "main" {
@@ -575,12 +575,12 @@ cluster "main" {
 }
 ~~~
 
-Thuộc tính nodes có thể required và phải chứa ít nhất một phần tử. Hai điều kiện này khác nhau:
+The `nodes` attribute may be required and must contain at least one item. These two conditions are distinct:
 
-- required: thuộc tính nodes phải xuất hiện.
-- minItems = 1: danh sách không được rỗng.
+- `required`: the `nodes` attribute must appear.
+- `minItems = 1`: the list must not be empty.
 
-### 12.2. Phần tử bắt buộc trong map
+### 12.2. Required entries in maps
 
 ~~~text
 labels {
@@ -589,9 +589,9 @@ labels {
 }
 ~~~
 
-Schema có thể yêu cầu key team trong map labels, trong khi các key khác tùy chọn. Validator cần kiểm tra tập key bắt buộc và phân biệt key thiếu với key có giá trị rỗng.
+A schema might require the `team` key in the `labels` map while leaving other keys optional. The validator must verify the set of required keys and distinguish a missing key from a key with an empty value.
 
-### 12.3. Cấu trúc lồng nhau
+### 12.3. Nested structures
 
 ~~~text
 database "warehouse" {
@@ -602,62 +602,62 @@ database "warehouse" {
 }
 ~~~
 
-connection có thể là thuộc tính required của database. Bên trong connection, host bắt buộc còn port có default. Nếu toàn bộ connection bị thiếu, validator nên báo ở cấp database. Nếu connection có nhưng thiếu host, báo ở cấp connection.
+`connection` may be a required attribute of `database`. Inside `connection`, `host` is required while `port` has a default. If `connection` is missing altogether, the validator should report at the `database` level. If `connection` is present but lacks `host`, report at the `connection` level.
 
 ### 12.4. Cardinality
 
-Một thuộc tính dạng collection có thể có quy tắc:
+A collection-typed attribute may have rules such as:
 
-- minItems: số phần tử tối thiểu.
-- maxItems: số phần tử tối đa.
-- uniqueItems: phần tử phải duy nhất.
-- itemRequired: mỗi phần tử phải có một số trường.
+- `minItems`: minimum number of elements.
+- `maxItems`: maximum number of elements.
+- `uniqueItems`: elements must be distinct.
+- `itemRequired`: each element must possess certain fields.
 
-Các quy tắc này bổ sung cho required của thuộc tính collection.
+These rules complement the requiredness of the collection attribute itself.
 
-## 13. Thuộc tính bắt buộc trong DSL có schema động
+## 13. Required attributes in DSLs with dynamic schemas
 
-Một số DSL làm việc với nguồn dữ liệu hoặc plugin mà schema chỉ biết khi kết nối đến hệ thống bên ngoài. Khi đó, không thể xác minh mọi thuộc tính ngay lúc biên dịch.
+Some DSLs interact with data sources or plugins whose schemas are known only after connecting to an external system. In those cases, not every attribute can be verified at compile time.
 
-Ví dụ:
+Example:
 
 ~~~text
 source "customer-api" using connector "crm"
 filter customer.status == "ACTIVE"
 ~~~
 
-Nếu connector chỉ cung cấp schema khi runtime khởi tạo kết nối, công cụ có thể chưa biết customer có trường status hay không tại thời điểm parse.
+If the connector provides its schema only when initializing the runtime connection, tooling may not know whether `customer` has a `status` field during parsing.
 
-### 13.1. Kiểm tra tĩnh và kiểm tra trì hoãn
+### 13.1. Static vs. deferred checking
 
-Có thể phân loại ràng buộc:
+Constraints can be classified into:
 
-- Statically verifiable: biết từ grammar, schema đã tải hoặc metadata module.
-- Environment-dependent: phụ thuộc profile, quyền hoặc cấu hình triển khai.
-- Runtime-dependent: chỉ biết sau khi đọc dữ liệu hoặc gọi dịch vụ.
+- Statically verifiable: known from the grammar, loaded schemas, or module metadata.
+- Environment-dependent: dependent on profiles, permissions, or deployment settings.
+- Runtime-dependent: known only after reading data or calling a service.
 
-Một thuộc tính required của khai báo DSL thường nên kiểm tra tĩnh nếu schema đã có. Ràng buộc phụ thuộc hệ thống ngoài có thể được đánh dấu deferred và phải được xác minh trước khi thực hiện thao tác có rủi ro.
+Required attributes of a DSL declaration itself should normally be checked statically if the schema is available. Constraints tied to external systems can be marked as deferred and must be verified before performing risky operations.
 
-### 13.2. Không bỏ qua kiểm tra vì schema động
+### 13.2. Do not skip validation because of dynamic schemas
 
-Schema động không có nghĩa validator nên chấp nhận mọi thứ. Có thể kiểm tra các điều kiện đã biết trước, sau đó xác minh phần còn lại khi connector trả metadata. Nếu metadata không thể tải, đây là lỗi khởi tạo hoặc lỗi môi trường cần được báo rõ.
+A dynamic schema does not mean the validator should accept anything blindly. Known conditions can be checked upfront, and the rest verified once the connector returns metadata. If metadata fails to load, that is an initialization or environment error that should be reported clearly.
 
-### 13.3. Phiên bản schema
+### 13.3. Schema versioning
 
-Nếu schema bên ngoài thay đổi, một thuộc tính từng được xem là optional có thể trở thành required hoặc ngược lại. Để tái lập kết quả, execution nên ghi nhận phiên bản schema hoặc metadata snapshot đã dùng khi validate.
+If an external schema changes, a previously optional attribute may become required or vice versa. For reproducibility, execution logs should record the schema version or metadata snapshot used during validation.
 
-## 14. Thiết kế thông báo lỗi cho thuộc tính bắt buộc
+## 14. Designing error messages for required attributes
 
-Một lỗi required tốt cần chỉ ra:
+A good requiredness error should indicate:
 
-- Loại khai báo đang được kiểm tra.
-- Tên thuộc tính bị thiếu.
-- Vị trí khai báo hoặc block chứa thuộc tính.
-- Lý do thuộc tính bắt buộc.
-- Điều kiện khiến nó trở thành bắt buộc nếu là conditional required.
-- Nguồn giá trị có thể cung cấp nếu DSL hỗ trợ template hoặc profile.
+- The declaration kind being validated.
+- The name of the missing attribute.
+- The location of the declaration or enclosing block.
+- Why the attribute is required.
+- The triggering condition if it is conditionally required.
+- Alternative ways to supply the value if the DSL supports templates or profiles.
 
-Ví dụ nguồn:
+Source example:
 
 ~~~text
 service "billing" {
@@ -665,44 +665,44 @@ service "billing" {
 }
 ~~~
 
-Thông báo:
+Error message:
 
 ~~~text
 billing.dsl:1:1: error DSL-REQUIRED-001
-Thiếu thuộc tính bắt buộc "image" trong khai báo service "billing".
-Hãy cung cấp image trong service hoặc trong template được kế thừa.
+Missing required attribute "image" in service declaration "billing".
+Provide "image" in the service or in an inherited template.
 ~~~
 
-### 14.1. Mã lỗi ổn định
+### 14.1. Stable error codes
 
-Mã lỗi nên tách khỏi nội dung message. Ví dụ:
+Error codes should be decoupled from message text. Example:
 
-| Mã | Ý nghĩa |
+| Code | Meaning |
 |---|---|
-| DSL-REQUIRED-001 | Thiếu thuộc tính bắt buộc |
-| DSL-REQUIRED-002 | Thiếu thuộc tính bắt buộc theo điều kiện |
-| DSL-REQUIRED-003 | Không có lựa chọn nào trong nhóm required |
-| DSL-REQUIRED-004 | Có nhiều lựa chọn trong nhóm chỉ cho phép một |
-| DSL-ATTRIBUTE-001 | Thuộc tính không được nhận diện |
-| DSL-ATTRIBUTE-002 | Thuộc tính có giá trị null không được phép |
-| DSL-ATTRIBUTE-003 | Thuộc tính có giá trị rỗng không hợp lệ |
+| `DSL-REQUIRED-001` | Missing required attribute |
+| `DSL-REQUIRED-002` | Missing conditionally required attribute |
+| `DSL-REQUIRED-003` | No option selected in required group |
+| `DSL-REQUIRED-004` | Multiple options selected in mutually exclusive group |
+| `DSL-ATTRIBUTE-001` | Unrecognized attribute |
+| `DSL-ATTRIBUTE-002` | Disallowed null attribute value |
+| `DSL-ATTRIBUTE-003` | Invalid empty attribute value |
 
-Đây là nhóm mã minh họa. Một dự án nên duy trì registry để tránh dùng cùng mã cho hai nghĩa khác nhau.
+This is an illustrative code set. A project should maintain a registry to avoid reusing the same code for two different meanings.
 
-### 14.2. Vị trí nguồn
+### 14.2. Source locations
 
-Khi thuộc tính bị thiếu, không có token cụ thể để đánh dấu. Công cụ có thể trỏ đến:
+When an attribute is missing, there is no specific token to highlight. Tooling can point to:
 
-- Vị trí bắt đầu khai báo.
-- Tên đối tượng.
-- Dấu mở block.
-- Vị trí nơi thuộc tính thường được đặt theo quy ước.
+- The start of the declaration.
+- The object name.
+- The opening brace of the block.
+- The conventional position where attributes are placed.
 
-Nếu thiếu thuộc tính trong một cấu trúc lồng nhau, nên trỏ đến block gần nhất có trách nhiệm cung cấp nó.
+If an attribute is missing inside a nested structure, point to the nearest enclosing block responsible for providing it.
 
-### 14.3. Gom nhóm lỗi
+### 14.3. Grouping errors
 
-Nếu một khai báo thiếu nhiều thuộc tính, validator có thể báo tất cả trong một lượt:
+If a declaration is missing multiple attributes, the validator can report all of them in a single pass:
 
 ~~~text
 service "billing" {
@@ -716,15 +716,15 @@ service "billing":
   - missing required attribute: region
 ~~~
 
-Gom nhóm giúp người dùng sửa nhiều lỗi cùng lúc. Tuy nhiên, nếu một lỗi khiến các kiểm tra tiếp theo không còn đáng tin cậy, validator nên tránh phát sinh thông báo dây chuyền.
+Grouping helps users fix multiple issues at once. However, if one error renders subsequent checks unreliable, the validator should avoid emitting cascading messages.
 
-## 15. Kiểm tra required trong Java
+## 15. Checking requiredness in Java
 
-Một triển khai Java có thể mô hình hóa schema thuộc tính bằng descriptor và dùng validator chung cho nhiều loại khai báo.
+A Java implementation can model attribute schemas using descriptors and apply a shared validator across multiple declaration types.
 
-### 15.1. Descriptor thuộc tính
+### 15.1. Attribute descriptor
 
-Ví dụ giản lược:
+Simplified example:
 
 ~~~java
 record AttributeDescriptor(
@@ -736,11 +736,11 @@ record AttributeDescriptor(
 }
 ~~~
 
-Descriptor mô tả một thuộc tính. Trong hệ thống thực tế, có thể bổ sung type descriptor, validator, source documentation, conditional rule và thông tin vị trí khai báo schema.
+The descriptor models a single attribute. In a real system, it can be extended with type descriptors, validators, source documentation, conditional rules, and schema declaration locations.
 
-### 15.2. Biểu diễn sự hiện diện
+### 15.2. Representing presence
 
-Không nên chỉ dùng null để biểu diễn cả missing và explicit null. Có thể dùng kiểu riêng:
+Do not rely solely on `null` to represent both missing and explicit `null`. A dedicated type can be used:
 
 ~~~java
 sealed interface AttributeValue {
@@ -750,13 +750,13 @@ sealed interface AttributeValue {
 }
 ~~~
 
-Nhờ đó validator phân biệt được:
+This allows the validator to distinguish:
 
-- Không có thuộc tính.
-- Có thuộc tính nhưng được gán null.
-- Có thuộc tính với giá trị cụ thể.
+- Attribute absent.
+- Attribute present and set to `null`.
+- Attribute present with a concrete value.
 
-### 15.3. Validator cơ bản
+### 15.3. Basic validator
 
 ~~~java
 import java.util.ArrayList;
@@ -802,11 +802,11 @@ final class RequiredAttributeValidator {
 }
 ~~~
 
-Đây là ví dụ nền tảng, chưa áp dụng default, conditional rule, kiểu dữ liệu hoặc source span. Điểm chính là validator kiểm tra từng descriptor và tạo diagnostics thay vì dừng ngay ở thuộc tính đầu tiên.
+This is a foundational example that does not yet apply defaults, conditional rules, data types, or source spans. The key point is that the validator checks every descriptor and collects diagnostics rather than stopping at the first missing attribute.
 
-### 15.4. Áp dụng default đúng thời điểm
+### 15.4. Applying defaults at the right time
 
-Nếu default đáp ứng required theo chính sách effective value, có thể tạo bước chuẩn hóa:
+If defaults satisfy requiredness under an effective-value policy, a normalization step can be introduced:
 
 ~~~java
 Object effectiveValue(
@@ -824,11 +824,11 @@ Object effectiveValue(
 }
 ~~~
 
-Trong triển khai đầy đủ, cần phân biệt default có giá trị null với không có default. Có thể dùng Optional hoặc một kiểu DefaultValue riêng thay vì dùng null làm dấu hiệu vắng mặt.
+In a full implementation, a `null` default value must be distinguished from having no default. `Optional` or a dedicated `DefaultValue` type can be used instead of treating `null` as an absence sentinel.
 
 ### 15.5. Conditional validator
 
-Quy tắc có điều kiện có thể được mô hình hóa riêng:
+Conditional rules can be modeled separately:
 
 ~~~java
 record ConditionalRequirement(
@@ -839,15 +839,15 @@ record ConditionalRequirement(
 }
 ~~~
 
-Validator đọc giá trị hiệu lực của controllingAttribute. Nếu nó bằng expectedValue, validator yêu cầu mọi thuộc tính trong requiredAttributes phải có giá trị theo chính sách.
+The validator reads the effective value of `controllingAttribute`. If it equals `expectedValue`, the validator requires every attribute in `requiredAttributes` to have a value according to policy.
 
-Trong DSL lớn, nên biểu diễn điều kiện bằng một mô hình rule có kiểu thay vì dùng chuỗi biểu thức tùy ý. Điều đó giúp kiểm tra kiểu và báo lỗi rõ ràng hơn.
+In a large DSL, conditions should be represented using a typed rule model rather than arbitrary expression strings. That enables type checking and clearer error reporting.
 
-## 16. Thuộc tính bắt buộc và thiết kế builder API
+## 16. Required attributes and builder API design
 
-Nếu DSL có API Java để tạo cấu hình thay vì chỉ đọc văn bản, có thể dùng builder để làm rõ thuộc tính bắt buộc.
+If a DSL provides a Java API for building configurations rather than only reading text, builders can make required attributes explicit.
 
-Ví dụ:
+Example:
 
 ~~~java
 ServiceConfig config = ServiceConfig.builder()
@@ -857,16 +857,16 @@ ServiceConfig config = ServiceConfig.builder()
     .build();
 ~~~
 
-Một builder có thể yêu cầu image trước khi build, hoặc tạo đối tượng rồi để validator kiểm tra. Có hai chiến lược:
+A builder can enforce `image` before `build()` is callable, or construct the object and let a validator check it. There are two strategies:
 
-- **Compile-time API constraint:** thiết kế kiểu hoặc builder theo nhiều trạng thái để không thể gọi build trước khi cung cấp trường bắt buộc.
-- **Runtime validation:** cho phép xây dựng linh hoạt nhưng kiểm tra đầy đủ khi build.
+- **Compile-time API constraint:** design multi-stage builder types so `build()` cannot be invoked before required fields are supplied.
+- **Runtime validation:** allow flexible construction, but perform full validation inside `build()`.
 
-Compile-time constraint có thể an toàn hơn nhưng làm API phức tạp. Runtime validation dễ mở rộng và phù hợp khi schema chỉ biết lúc chạy.
+Compile-time constraints can be safer, though they complicate the API. Runtime validation is easier to extend and works well when schemas are only known at runtime.
 
-### 16.1. Constructor yêu cầu tham số thiết yếu
+### 16.1. Constructors requiring essential parameters
 
-Nếu đối tượng có ít thuộc tính bắt buộc, constructor có thể nhận chúng trực tiếp:
+If an object has few required attributes, the constructor can accept them directly:
 
 ~~~java
 record ServiceConfig(String name, String image, int replicas) {
@@ -884,13 +884,13 @@ record ServiceConfig(String name, String image, int replicas) {
 }
 ~~~
 
-Đối với cấu hình có nhiều thuộc tính hoặc schema động, constructor lớn không phải lựa chọn phù hợp. Có thể dùng builder cùng validator để giữ mô hình dễ mở rộng.
+For configurations with many attributes or dynamic schemas, large constructors are impractical. A builder paired with a validator keeps the model extensible.
 
-## 17. Tương thích phiên bản schema
+## 17. Schema version compatibility
 
-Khi DSL phát triển, một thuộc tính optional có thể trở thành required. Thay đổi này có thể làm các tệp cũ không còn hợp lệ.
+As a DSL evolves, an optional attribute can become required. This change may render existing files invalid.
 
-Ví dụ phiên bản 1:
+Version 1 example:
 
 ~~~text
 service "billing" {
@@ -898,128 +898,128 @@ service "billing" {
 }
 ~~~
 
-Trong phiên bản 2, schema yêu cầu region. Tệp cũ thiếu region sẽ phát sinh lỗi nếu được kiểm tra theo schema mới.
+In version 2, the schema requires `region`. Legacy files lacking `region` will raise errors when validated against the new schema.
 
-### 17.1. Chiến lược chuyển đổi
+### 17.1. Transition strategies
 
-Có thể:
+Options include:
 
-- Giữ default hợp lý trong một giai đoạn chuyển tiếp.
-- Phát warning trước khi nâng mức thành required.
-- Yêu cầu khai báo phiên bản DSL hoặc schema.
-- Cung cấp migration tool để thêm thuộc tính mới.
-- Từ chối cấu hình cũ nếu thiếu dữ liệu thiết yếu và không có default an toàn.
+- Keeping a sensible default during a transition period.
+- Emitting warnings before promoting the attribute to required.
+- Requiring explicit declaration of the DSL or schema version.
+- Providing a migration tool to insert the new attribute.
+- Rejecting old configurations if essential data is missing and no safe default exists.
 
 ### 17.2. Versioned validation
 
-Validator nên biết phiên bản schema đang áp dụng. Cùng một văn bản có thể hợp lệ với schema v1 nhưng không hợp lệ với schema v2. Diagnostics cần nêu phiên bản hoặc profile đã dùng nếu điều đó giúp người dùng xử lý.
+The validator should know which schema version is active. The same text may be valid under schema v1 yet invalid under schema v2. Diagnostics should mention the version or profile used if that helps the user resolve the issue.
 
-### 17.3. Không tự điền giá trị tùy tiện
+### 17.3. Never fill in arbitrary values
 
-Migration có thể thêm thuộc tính required chỉ khi có giá trị mặc định được miền chấp nhận. Không nên tự suy đoán region, quyền, thông tin xác thực hoặc các giá trị có ảnh hưởng bảo mật và vận hành.
+Migration may add a required attribute only when a domain-approved default exists. Never guess `region`, permissions, credentials, or values affecting security and operations.
 
-## 18. Hiệu năng và tính nhất quán của validator
+## 18. Validator performance and consistency
 
-Kiểm tra required thường có chi phí nhỏ, nhưng DSL lớn có thể có nhiều đối tượng, nhiều schema và nhiều quy tắc điều kiện.
+Requiredness checks usually have low cost, but large DSLs can have many objects, schemas, and conditional rules.
 
-Một số nguyên tắc triển khai:
+Implementation guidelines:
 
-- Tải và cache schema theo phiên bản.
-- Chuẩn hóa tên thuộc tính một lần theo quy tắc của DSL.
-- Duyệt thuộc tính theo thứ tự ổn định để diagnostics có kết quả nhất quán.
-- Tránh đánh giá cùng một biểu thức điều kiện nhiều lần nếu có thể lưu kết quả an toàn.
-- Phân biệt validation tĩnh với validation phụ thuộc môi trường.
-- Giới hạn số lượng diagnostics nếu đầu vào cực lớn, đồng thời báo rằng kết quả đã bị giới hạn.
-- Không để validator sửa trực tiếp AST nguồn theo cách làm mất thông tin thuộc tính đã được cung cấp.
+- Load and cache schemas by version.
+- Normalize attribute names once according to DSL rules.
+- Iterate over attributes in a deterministic order so diagnostics are consistent.
+- Avoid evaluating the same conditional expression multiple times when results can be safely cached.
+- Separate static validation from environment-dependent validation.
+- Cap the number of diagnostics on massive inputs while noting that results were truncated.
+- Never let the validator mutate the source AST in ways that erase which attributes were explicitly provided.
 
-Nếu validator áp dụng default hoặc hợp nhất template, nên tạo một cấu hình hiệu lực riêng hoặc lưu provenance cho từng giá trị. Điều này giúp biết giá trị đến từ nguồn nào và giải thích tại sao một thuộc tính được xem là đã có.
+If the validator applies defaults or merges templates, it should build a separate effective configuration or retain provenance for each value. This reveals where a value originated and explains why an attribute was considered present.
 
-## 19. Bảo mật và quyền khi kiểm tra thuộc tính bắt buộc
+## 19. Security and authorization when checking required attributes
 
-Thuộc tính bắt buộc đôi khi chứa dữ liệu nhạy cảm hoặc điều khiển quyền truy cập:
+Required attributes sometimes contain sensitive data or control access permissions:
 
-- Secret hoặc credential.
-- Đường dẫn file.
-- Tên tài khoản và role.
-- Endpoint nội bộ.
-- Chính sách mạng.
-- Tham chiếu tài nguyên có quyền hạn cao.
+- Secrets or credentials.
+- File paths.
+- Account names and roles.
+- Internal endpoints.
+- Network policies.
+- Privileged resource references.
 
-Validator cần xác nhận sự hiện diện và hình dạng của thuộc tính mà không ghi giá trị nhạy cảm vào diagnostics hoặc log. Với secret, có thể chỉ báo thiếu secret theo tên tham chiếu thay vì hiển thị nội dung.
+The validator must verify attribute presence and shape without logging sensitive values into diagnostics or logs. For secrets, it can report a missing secret by reference name rather than printing contents.
 
-Việc thuộc tính đã có mặt không chứng minh giá trị đó an toàn. Một trường path vẫn cần được kiểm tra phạm vi truy cập; một endpoint vẫn cần chính sách mạng; một role vẫn cần authorization. Required validation là điều kiện về tính đầy đủ, không phải cơ chế bảo mật toàn diện.
+An attribute's presence does not prove its value is safe. A `path` field still needs access-scope validation; an `endpoint` still needs network-policy checks; a `role` still needs authorization checks. Requiredness validation ensures completeness, not comprehensive security.
 
-## 20. Quy trình thiết kế và triển khai thuộc tính bắt buộc
+## 20. Process for designing and implementing required attributes
 
-Khi bổ sung quy tắc required cho một loại khai báo DSL, có thể thực hiện theo trình tự:
+When adding requiredness rules for a DSL declaration kind, you can follow this sequence:
 
-1. **Xác định đối tượng miền.** Làm rõ loại khai báo và ý nghĩa của nó.
-2. **Liệt kê thuộc tính.** Phân loại thuộc tính thiết yếu, tùy chọn, có default và được suy ra.
-3. **Định nghĩa requiredness.** Nêu rõ bắt buộc tường minh hay bắt buộc trên cấu hình hiệu lực.
-4. **Định nghĩa null và empty.** Phân biệt missing, null, chuỗi rỗng và collection rỗng.
-5. **Xác định schema.** Khai báo kiểu, default, giới hạn và metadata của từng thuộc tính.
-6. **Đặc tả điều kiện.** Nêu rõ quan hệ giữa các thuộc tính, biến thể và môi trường.
-7. **Định nghĩa hợp nhất.** Quy định thứ tự default, profile, template và giá trị tường minh.
-8. **Tích hợp semantic analyzer.** Kiểm tra sự hiện diện trước hoặc sau chuẩn hóa theo chính sách.
-9. **Tạo diagnostics.** Dùng mã ổn định, vị trí nguồn và tên thuộc tính.
-10. **Bảo toàn provenance.** Ghi nhận nguồn của giá trị hiệu lực để giải thích kết quả.
-11. **Xem xét tương thích.** Đánh giá ảnh hưởng khi schema hoặc DSL version thay đổi.
-12. **Tài liệu hóa hợp đồng.** Mô tả thuộc tính nào bắt buộc và cách người dùng đáp ứng yêu cầu.
+1. **Identify the domain object.** Clarify the declaration kind and its purpose.
+2. **List attributes.** Classify attributes as essential, optional, defaulted, or derived.
+3. **Define requiredness.** Specify explicit source requirement versus effective configuration requirement.
+4. **Define null and empty semantics.** Distinguish missing, `null`, empty strings, and empty collections.
+5. **Define the schema.** Declare types, defaults, bounds, and metadata for each attribute.
+6. **Specify conditions.** State relationships between attributes, variants, and environments.
+7. **Define merging rules.** Specify precedence among defaults, profiles, templates, and explicit values.
+8. **Integrate into the semantic analyzer.** Check presence before or after normalization per policy.
+9. **Design diagnostics.** Use stable codes, source locations, and attribute names.
+10. **Preserve provenance.** Record the source of effective values to explain validation results.
+11. **Consider compatibility.** Assess impact when schema or DSL versions change.
+12. **Document the contract.** Describe which attributes are required and how users can satisfy them.
 
-Các bước này là một phần của thiết kế ngữ nghĩa. Chúng cần được thống nhất giữa người thiết kế DSL, người triển khai compiler và người dùng miền.
+These steps are part of semantic design. They must be agreed upon by the DSL designer, compiler implementer, and domain users.
 
-## 21. Những sai lầm thường gặp
+## 21. Common mistakes
 
-### 21.1. Coi missing, null và empty là một trạng thái
+### 21.1. Treating missing, null, and empty as one state
 
-Điều này làm validator không thể áp dụng đúng default hoặc quy tắc nullable. Hãy biểu diễn sự hiện diện tường minh nếu các trạng thái có ý nghĩa khác nhau.
+This prevents the validator from applying defaults or nullability rules properly. Explicitly represent presence whenever these states carry distinct meanings.
 
-### 21.2. Dùng required thay cho mọi ràng buộc
+### 21.2. Using requiredness in place of all constraints
 
-Một thuộc tính có thể hiện diện nhưng sai kiểu, rỗng hoặc nằm ngoài miền giá trị. Required chỉ kiểm tra tính hiện diện theo chính sách; cần các validator riêng cho kiểu và giới hạn.
+An attribute may be present yet have the wrong type, be empty, or fall outside valid bounds. Requiredness only verifies presence per policy; separate validators are needed for types and bounds.
 
-### 21.3. Không nói rõ default có đáp ứng required không
+### 21.3. Failing to clarify whether defaults satisfy requiredness
 
-Nếu một thuộc tính vừa required vừa có default, người dùng và compiler có thể hiểu khác nhau. Hãy xác định required áp dụng cho văn bản nguồn hay cấu hình hiệu lực.
+If an attribute is both required and defaulted, users and the compiler may interpret it differently. Specify whether requiredness applies to the source text or the effective configuration.
 
-### 21.4. Kiểm tra từng block trước khi hợp nhất
+### 21.4. Validating individual blocks before merging
 
-Với DSL có template hoặc profile, kiểm tra từng block riêng có thể báo thiếu thuộc tính vốn được kế thừa hợp lệ. Hãy xác định thời điểm validation tương ứng với mô hình cấu hình.
+In a DSL with templates or profiles, checking each block in isolation can flag missing attributes that are validly inherited. Align validation timing with the configuration model.
 
-### 21.5. Bỏ qua thuộc tính không nhận diện
+### 21.5. Ignoring unrecognized attributes
 
-Tên sai có thể khiến cấu hình bị bỏ qua và tạo cảm giác rằng thao tác đã được áp dụng. Nên báo unknown attribute hoặc dùng alias được quản lý rõ ràng.
+Misspelled names can cause settings to be silently ignored while giving the impression that they took effect. Report unknown attributes or use explicitly managed aliases.
 
-### 21.6. Dừng ở lỗi required đầu tiên
+### 21.6. Stopping at the first requiredness error
 
-Với nhiều thuộc tính thiếu, báo một lỗi mỗi lần khiến quá trình sửa tốn công. Có thể gom các lỗi độc lập trong cùng khai báo, nhưng tránh thông báo dây chuyền khi dữ liệu nền không đáng tin cậy.
+When multiple attributes are missing, reporting one error at a time makes fixing tedious. Group independent errors within the same declaration, while avoiding cascading errors when underlying data is unreliable.
 
-### 21.7. Dùng điều kiện required quá phức tạp
+### 21.7. Writing overly complex requiredness conditions
 
-Một biểu thức điều kiện dài và không có tên khiến khó hiểu tại sao thuộc tính bị yêu cầu. Hãy chia quy tắc thành các điều kiện có ý nghĩa miền và tạo diagnostics giải thích điều kiện kích hoạt.
+A long, unnamed conditional expression makes it difficult to understand why an attribute is required. Break rules into domain-meaningful conditions and produce diagnostics explaining the trigger.
 
-### 21.8. Tự tạo giá trị cho thuộc tính thiết yếu
+### 21.8. Synthesizing values for essential attributes
 
-Không phải thuộc tính nào cũng có default an toàn. Tự đoán endpoint, credential hoặc vùng triển khai có thể tạo cấu hình sai hoặc rủi ro. Chỉ dùng default khi có căn cứ rõ.
+Not every attribute has a safe default. Guessing endpoints, credentials, or deployment regions creates faulty or risky configurations. Use defaults only when clearly justified.
 
-### 21.9. Chỉ kiểm tra ở giao diện người dùng
+### 21.9. Validating only in the user interface
 
-Một cấu hình có thể được tạo qua CLI, API, file hoặc plugin. Required validation phải nằm ở lớp ngữ nghĩa dùng chung hoặc ranh giới tin cậy của hệ thống, không chỉ dựa vào giao diện.
+Configurations may be created via CLI, API, files, or plugins. Requiredness validation must live in the shared semantic layer or system trust boundary, not solely in the UI.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-1. Thuộc tính bắt buộc là gì và nó thuộc giai đoạn nào trong xử lý DSL?
-2. Phân biệt thuộc tính required, optional, optional with default và conditional required.
-3. Vì sao phải phân biệt missing, null và giá trị rỗng?
-4. Required và nullable là hai quy tắc riêng như thế nào?
-5. Một schema thuộc tính nên mô tả những thông tin nào ngoài tên thuộc tính?
-6. Trình bày các bước kiểm tra required trong semantic analysis.
-7. Khi nào default có thể đáp ứng yêu cầu required? Khi nào default không được tính là giá trị tường minh?
-8. Giải thích conditional requiredness bằng ví dụ TLS hoặc phương thức xác thực.
-9. Phân biệt quy tắc exactly-one với at-least-one.
-10. Với DSL có template và profile, nên kiểm tra required trước hay sau khi hợp nhất? Nêu lý do và điều kiện.
-11. Vì sao thuộc tính bắt buộc trong schema động có thể cần deferred validation?
-12. Một thông báo lỗi thiếu thuộc tính nên cung cấp những thông tin nào?
-13. Hãy mô tả cách Java validator phân biệt Missing, ExplicitNull và Present.
-14. Khi nâng phiên bản schema và thêm thuộc tính required, có những chiến lược tương thích nào?
-15. Vì sao required validation không thay thế kiểm tra kiểu, giới hạn giá trị hoặc authorization?
+1. What is a required attribute, and which stage of DSL processing does it belong to?
+2. Distinguish between `required`, `optional`, `optional with default`, and `conditional required` attributes.
+3. Why must missing, `null`, and empty values be distinguished?
+4. How are `required` and `nullable` two separate rules?
+5. What metadata should an attribute schema describe besides the attribute name?
+6. Outline the steps for validating required attributes during semantic analysis.
+7. When can a default satisfy a requiredness rule? When does a default not count as an explicit value?
+8. Explain conditional requiredness using a TLS or authentication method example.
+9. Distinguish between the `exactly-one` and `at-least-one` rules.
+10. In a DSL with templates and profiles, should requiredness be checked before or after merging? Give reasons and conditions.
+11. Why might required attributes in dynamic schemas need deferred validation?
+12. What information should a missing-attribute error message provide?
+13. Describe how a Java validator distinguishes `Missing`, `ExplicitNull`, and `Present`.
+14. When bumping a schema version and adding a required attribute, what compatibility strategies exist?
+15. Why does requiredness validation not replace type checking, range constraints, or authorization?

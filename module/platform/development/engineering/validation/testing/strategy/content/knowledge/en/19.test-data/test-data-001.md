@@ -1,323 +1,323 @@
-# Xác định loại dữ liệu và trạng thái cần cho từng mục tiêu
+# Determining Data Types and States Required for Each Objective
 
-Trong module **VALIDATION_TESTING_STRATEGY**, dữ liệu kiểm thử là một phần của thiết kế kiểm thử. Một trường hợp kiểm thử chỉ có ý nghĩa khi dữ liệu và trạng thái ban đầu phù hợp với mục tiêu cần xác minh. Cùng một API, màn hình hoặc quy trình có thể cho kết quả khác nhau tùy dữ liệu, quyền của người dùng, trạng thái đối tượng, thời điểm và quan hệ với các bản ghi khác.
+In the **VALIDATION_TESTING_STRATEGY** module, test data is part of test design. A test case is only meaningful when the initial data and state match the objective being verified. The same API, screen, or workflow can yield different outcomes depending on the data, user permissions, object state, timing, and relationships with other records.
 
-Vì vậy, không nên chọn dữ liệu chỉ vì dễ tạo hoặc đang có sẵn. Cần xác định **loại dữ liệu nào** và **trạng thái nào** cần có để kiểm tra một hành vi cụ thể. Ví dụ, để xác nhận quy tắc hủy đơn, dữ liệu đơn hàng ở trạng thái chờ thanh toán, đã xác nhận, đang giao và đã hoàn tất có thể dẫn đến các kết quả khác nhau. Để kiểm tra quyền truy cập, cùng một bản ghi cần được thử với người sở hữu, người dùng cùng tổ chức và người dùng ngoài phạm vi.
+Therefore, data should not be chosen simply because it is easy to create or already available. It is necessary to determine **which data types** and **which states** are needed to test a specific behavior. For example, to verify an order cancellation rule, order data in pending payment, confirmed, shipped, and completed states can lead to different outcomes. To test access permissions, the same record needs to be tried with the owner, a user in the same organization, and a user out of scope.
 
-Bài học này trình bày cách bắt đầu từ mục tiêu kiểm thử, phân loại dữ liệu, xác định trạng thái và quan hệ cần thiết, chọn nguồn tạo dữ liệu, quản lý vòng đời và cô lập dữ liệu, cũng như xây dựng ma trận dữ liệu có thể truy vết. Mục tiêu là tạo được dữ liệu đủ đại diện để kiểm chứng hành vi và rủi ro, có thể lặp lại, an toàn và phù hợp với môi trường.
+This lesson presents how to start from the test objective, classify data, determine required states and relationships, select data generation sources, manage data lifecycle and isolation, and build a traceable data matrix. The goal is to produce data that is representative enough to verify behavior and risk, repeatable, safe, and suitable for the environment.
 
-## 1. Bắt đầu từ mục tiêu kiểm thử
+## 1. Starting from the Test Objective
 
-### 1.1. Dữ liệu phục vụ một câu hỏi kiểm thử
+### 1.1. Data Serves a Test Question
 
-Trước khi tạo hoặc chọn dữ liệu, hãy viết rõ điều cần xác minh. Một mục tiêu tốt mô tả hành vi hoặc quy tắc cần được chứng minh.
+Before creating or selecting data, write down clearly what needs to be verified. A good objective describes the behavior or rule that needs to be proven.
 
-Ví dụ:
+Examples:
 
-- Xác nhận khách hàng đủ điều kiện có thể đặt sản phẩm còn hàng.
-- Xác nhận hệ thống từ chối số lượng lớn hơn tồn kho khả dụng.
-- Xác nhận đơn đã giao không thể bị hủy theo luồng hủy thông thường.
-- Xác nhận người dùng không thể xem dữ liệu thuộc tenant khác.
-- Xác nhận cùng một yêu cầu thanh toán được gửi lại không tạo giao dịch trùng.
-- Xác nhận báo cáo tính đúng doanh thu khi có đơn hoàn tiền một phần.
+- Confirm that an eligible customer can place an order for an in-stock product.
+- Confirm that the system rejects a quantity greater than available inventory.
+- Confirm that a shipped order cannot be cancelled through the standard cancellation flow.
+- Confirm that a user cannot view data belonging to another tenant.
+- Confirm that resending the same payment request does not create duplicate transactions.
+- Confirm that reporting calculates revenue accurately when there is a partially refunded order.
 
-Từ mục tiêu, xác định dữ liệu đầu vào, dữ liệu tham chiếu, trạng thái ban đầu, hành động và kết quả cần quan sát. Không bắt đầu bằng một bộ dữ liệu lớn rồi tìm cách dùng nó cho mọi kiểm thử; cách đó thường tạo ra nhiều dữ liệu thừa và khó biết trường hợp nào đang kiểm tra quy tắc nào.
+From the objective, identify the input data, reference data, initial state, actions, and expected observable results. Do not start with a large dataset and then figure out how to use it for every test; that approach often creates redundant data and makes it hard to tell which case is testing which rule.
 
-### 1.2. Phân biệt mục tiêu, dữ liệu và trạng thái
+### 1.2. Distinguishing Objective, Data, and State
 
-Ba khái niệm cần được ghi riêng:
+Three concepts need to be recorded separately:
 
-- **Mục tiêu kiểm thử:** điều cần chứng minh hoặc rủi ro cần phát hiện.
-- **Loại dữ liệu:** bản chất và đặc điểm của dữ liệu được sử dụng, chẳng hạn dữ liệu hợp lệ, biên, không hợp lệ, dữ liệu tham chiếu hoặc dữ liệu giao dịch.
-- **Trạng thái dữ liệu/đối tượng:** tình trạng tại thời điểm kiểm thử, chẳng hạn mới tạo, đã xác nhận, hết hạn, bị khóa, đã xóa hoặc đang xử lý.
+- **Test objective:** what needs to be proven or what risk needs to be detected.
+- **Data type:** the nature and characteristics of the data used, such as valid, boundary, invalid, reference, or transactional data.
+- **Data/object state:** the condition at the time of testing, such as newly created, confirmed, expired, locked, deleted, or processing.
 
-Ví dụ với mục tiêu “người dùng chỉ được hủy đơn của mình”:
+Example for the objective "a user may only cancel their own order":
 
-- Loại dữ liệu: hai đơn hàng hợp lệ, thuộc hai khách hàng khác nhau.
-- Trạng thái: cả hai đơn đang ở trạng thái cho phép hủy.
-- Tác nhân: khách A.
-- Kiểm tra: khách A hủy đơn của mình thành công, nhưng không thể hủy đơn của khách B.
-- Bằng chứng: trạng thái đơn A thay đổi; đơn B không đổi; API không tiết lộ dữ liệu ngoài quyền.
+- Data type: two valid orders belonging to two different customers.
+- State: both orders are in a state that allows cancellation.
+- Actor: customer A.
+- Check: customer A cancels their own order successfully, but cannot cancel customer B's order.
+- Evidence: order A's state changes; order B remains unchanged; the API does not leak unauthorized data.
 
-Nếu chỉ tạo một đơn hợp lệ và kiểm tra nút Hủy, chưa thể chứng minh quy tắc quyền sở hữu.
+Simply creating one valid order and checking the Cancel button is not enough to prove the ownership rule.
 
-### 1.3. Tách tiền điều kiện khỏi dữ liệu đầu vào
+### 1.3. Separating Preconditions from Input Data
 
-Tiền điều kiện mô tả bối cảnh phải tồn tại trước khi thực hiện. Dữ liệu đầu vào là giá trị hoặc thông tin được cung cấp trong thao tác.
+Preconditions describe the context that must exist before execution. Input data is the value or information supplied during the operation.
 
-Ví dụ kiểm thử đặt lịch:
+Example of a booking test:
 
-- Tiền điều kiện: người dùng đã đăng nhập, dịch vụ đang hoạt động, khung giờ còn chỗ.
-- Dữ liệu đầu vào: ngày, giờ, loại dịch vụ và thông tin người đặt.
-- Hành động: gửi yêu cầu đặt lịch.
-- Kết quả mong đợi: lịch được tạo và số chỗ giảm đúng một.
+- Preconditions: the user is logged in, the service is active, and the time slot has availability.
+- Input data: date, time, service type, and booker information.
+- Action: submit the booking request.
+- Expected result: the booking is created and available slots decrease by exactly one.
 
-Một số dữ liệu vừa là tiền điều kiện vừa là đối tượng cần quan sát. Ví dụ, số chỗ ban đầu là tiền điều kiện; số chỗ sau khi đặt là kết quả cần xác minh. Ghi rõ thời điểm đọc để tránh nhầm dữ liệu trước và sau thao tác.
+Some data acts as both a precondition and an object to observe. For example, initial slot availability is a precondition; slot availability after booking is a result to verify. Record the reading timestamp clearly to avoid confusing data before and after the operation.
 
-## 2. Phân loại dữ liệu theo mục đích sử dụng
+## 2. Classifying Data by Purpose of Use
 
-Một bộ kiểm thử thường cần nhiều loại dữ liệu. Không có một phân loại duy nhất phù hợp cho mọi sản phẩm; có thể kết hợp các nhóm dưới đây.
+A test suite typically needs multiple types of data. There is no single classification that fits every product; the groups below can be combined.
 
-### 2.1. Dữ liệu hợp lệ (valid data)
+### 2.1. Valid Data
 
-Dữ liệu hợp lệ đáp ứng schema, quy tắc nghiệp vụ và điều kiện của hành động đang kiểm thử.
+Valid data satisfies the schema, business rules, and conditions of the action under test.
 
-Ví dụ:
+Examples:
 
-- Email đúng định dạng và chưa được đăng ký.
-- Sản phẩm đang kinh doanh và còn tồn kho.
-- Ngày đặt lịch nằm trong khoảng được phép.
-- Người dùng có quyền trên tài nguyên.
-- Số lượng và giá trị giao dịch nằm trong giới hạn hợp lệ.
+- An email that is properly formatted and not yet registered.
+- A product that is actively sold and in stock.
+- A booking date within the allowed range.
+- A user who has permissions on the resource.
+- A transaction quantity and amount within valid limits.
 
-Dữ liệu hợp lệ thường dùng để kiểm tra luồng thành công. Tuy nhiên, “hợp lệ” phụ thuộc ngữ cảnh. Một tài khoản có thể hợp lệ để đăng nhập nhưng không đủ quyền phê duyệt giao dịch. Một đơn hàng có thể hợp lệ về cấu trúc nhưng không đủ điều kiện hủy.
+Valid data is commonly used to test success flows. However, "valid" depends on context. An account may be valid for logging in but lack permission to approve a transaction. An order may be structurally valid but ineligible for cancellation.
 
-### 2.2. Dữ liệu không hợp lệ (invalid data)
+### 2.2. Invalid Data
 
-Dữ liệu không hợp lệ vi phạm một hoặc nhiều điều kiện được quy định.
+Invalid data violates one or more specified conditions.
 
-Ví dụ:
+Examples:
 
-- Thiếu trường bắt buộc.
-- Sai kiểu, sai định dạng hoặc vượt giới hạn.
-- Số lượng bằng 0 hoặc âm khi quy tắc yêu cầu số dương.
-- Mã giảm giá hết hạn hoặc không tồn tại.
-- Ngày kết thúc đứng trước ngày bắt đầu.
-- ID tham chiếu đến đối tượng không tồn tại.
-- Giá trị trạng thái không thuộc tập cho phép.
+- Missing required fields.
+- Wrong type, wrong format, or out-of-bounds values.
+- Quantity equal to 0 or negative when the rule requires a positive number.
+- Expired or non-existent discount code.
+- End date earlier than start date.
+- ID referencing a non-existent object.
+- Status value not in the allowed set.
 
-Khi kiểm thử dữ liệu không hợp lệ, nên thay đổi một yếu tố chính mỗi lần để xác định rõ quy tắc bị vi phạm. Sau đó bổ sung trường hợp kết hợp nếu cần xác minh hệ thống xử lý nhiều lỗi cùng lúc ra sao.
+When testing invalid data, change one primary factor at a time to clearly identify which rule is violated. Then add combined cases if needed to verify how the system handles multiple errors simultaneously.
 
-### 2.3. Dữ liệu biên (boundary data)
+### 2.3. Boundary Data
 
-Dữ liệu biên nằm tại hoặc sát ranh giới của một quy tắc. Lỗi thường xuất hiện ở điều kiện lớn hơn/nhỏ hơn, số lượng tối thiểu/tối đa, thời hạn hoặc độ dài.
+Boundary data lies at or near the edge of a rule. Bugs often appear in greater-than/less-than conditions, minimum/maximum quantities, deadlines, or lengths.
 
-Ví dụ, nếu số lượng được phép từ 1 đến 10, các giá trị cần cân nhắc gồm 0, 1, 2, 9, 10 và 11. Nếu chính sách cho phép hủy trước giờ hẹn ít nhất 12 giờ, hãy kiểm tra ngay dưới 12 giờ, đúng 12 giờ và ngay trên 12 giờ theo đơn vị thời gian phù hợp.
+For example, if the allowed quantity is from 1 to 10, the values to consider include 0, 1, 2, 9, 10, and 11. If policy allows cancellation at least 12 hours before the appointment, test immediately below 12 hours, at exactly 12 hours, and immediately above 12 hours in the appropriate time unit.
 
-Dữ liệu biên cần ghi rõ đơn vị, cách làm tròn, múi giờ và việc ranh giới có bao gồm hay không. Không nên tự suy diễn điều kiện tại biên nếu yêu cầu chưa được xác nhận.
+Boundary data must explicitly state the unit, rounding method, time zone, and whether the boundary is inclusive or exclusive. Do not infer boundary conditions on your own if the requirement has not been confirmed.
 
-### 2.4. Dữ liệu tham chiếu và dữ liệu danh mục
+### 2.4. Reference Data and Catalog Data
 
-Dữ liệu tham chiếu (reference data) mô tả các giá trị được nhiều giao dịch sử dụng, ví dụ:
+Reference data describes values used across multiple transactions, for example:
 
-- Loại sản phẩm, nhóm dịch vụ và danh mục.
-- Mã tiền tệ, đơn vị đo và khu vực.
-- Vai trò, nhóm quyền và loại tài khoản.
-- Trạng thái được phép và mã phân loại.
-- Thuế suất, chính sách phí hoặc cấu hình theo vùng.
+- Product types, service groups, and categories.
+- Currency codes, units of measure, and regions.
+- Roles, permission groups, and account types.
+- Allowed statuses and classification codes.
+- Tax rates, fee policies, or regional configurations.
 
-Dữ liệu tham chiếu cần nhất quán với phiên bản và cấu hình của môi trường. Một kiểm thử có thể thất bại vì danh mục hoặc mã vùng chưa được nạp, chứ không phải vì logic của chức năng sai.
+Reference data must be consistent with the environment's version and configuration. A test can fail because a catalog or region code has not been loaded, rather than because the feature's logic is wrong.
 
-### 2.5. Dữ liệu giao dịch và dữ liệu lịch sử
+### 2.5. Transactional Data and Historical Data
 
-Dữ liệu giao dịch (transactional data) phát sinh từ hoạt động nghiệp vụ, chẳng hạn đơn hàng, thanh toán, đặt lịch, yêu cầu hỗ trợ hoặc bản ghi kiểm toán.
+Transactional data arises from business operations, such as orders, payments, bookings, support requests, or audit records.
 
-Dữ liệu lịch sử có thể cần để kiểm tra:
+Historical data may be needed to test:
 
-- Truy vấn và báo cáo theo khoảng thời gian.
-- Đọc dữ liệu được tạo bởi phiên bản cũ.
-- Chuyển đổi hoặc migration.
-- Trạng thái đã hoàn tất, đã hủy hoặc đã lưu trữ.
-- Đối soát và tính toán theo lịch sử giao dịch.
+- Queries and reports over time ranges.
+- Reading data created by older versions.
+- Data conversion or migration.
+- Completed, cancelled, or archived states.
+- Reconciliation and calculations based on transaction history.
 
-Cần xác định dữ liệu lịch sử có còn được chỉnh sửa hay chỉ được đọc, có chịu quy tắc mới hay giữ nguyên cách diễn giải tại thời điểm tạo.
+It is necessary to determine whether historical data can still be edited or is read-only, and whether it is subject to new rules or retains its interpretation at creation time.
 
-### 2.6. Dữ liệu quan hệ và dữ liệu phụ thuộc
+### 2.6. Relational Data and Dependent Data
 
-Nhiều hành vi không thể kiểm tra bằng một bản ghi đơn lẻ. Cần tạo các quan hệ như:
+Many behaviors cannot be tested with a single isolated record. Relationships need to be created, such as:
 
-- Khách hàng – đơn hàng – dòng sản phẩm.
-- Người dùng – vai trò – quyền – tenant.
-- Đơn hàng – thanh toán – hoàn tiền.
-- Lịch hẹn – khung giờ – nhân viên – địa điểm.
-- Sự kiện – consumer – kết quả xử lý.
+- Customer – order – line items.
+- User – role – permission – tenant.
+- Order – payment – refund.
+- Appointment – time slot – staff – location.
+- Event – consumer – processing result.
 
-Ví dụ, để kiểm tra tổng tiền đơn hàng, cần có đơn, các dòng sản phẩm, giá áp dụng, giảm giá, thuế và phí. Nếu thiếu một quan hệ, kết quả có thể không đại diện cho tình huống thực.
+For example, to test an order total, you need the order, line items, applicable prices, discounts, taxes, and fees. If a relationship is missing, the result may not represent a real-world scenario.
 
-### 2.7. Dữ liệu nhạy cảm và dữ liệu cần bảo vệ
+### 2.7. Sensitive Data and Protected Data
 
-Dữ liệu có thể chứa thông tin cá nhân, tài chính, xác thực, bí mật kinh doanh hoặc dữ liệu được quy định bảo vệ. Phân loại dữ liệu theo mức nhạy cảm trước khi dùng.
+Data may contain personal, financial, authentication information, trade secrets, or regulated protected data. Classify data by sensitivity level before use.
 
-Các cách tạo dữ liệu thường gặp:
+Common ways to create data:
 
-- Dữ liệu tổng hợp được tạo mới.
-- Dữ liệu giả lập với định danh không thuộc người thật.
-- Dữ liệu đã ẩn danh hoặc biến đổi theo quy trình được phê duyệt.
-- Dữ liệu sản xuất được cấp quyền sử dụng trong phạm vi đặc biệt, có kiểm soát.
+- Newly generated synthetic data.
+- Mock data with identifiers not belonging to real individuals.
+- Anonymized or transformed data following an approved process.
+- Production data granted access in a special, controlled scope.
 
-Không sao chép dữ liệu sản xuất vào môi trường kiểm thử chỉ vì thuận tiện. Cần tuân thủ chính sách, quyền truy cập, mục đích sử dụng, vị trí lưu trữ và thời hạn lưu. Che tên hoặc email chưa chắc đã ẩn danh nếu các trường khác vẫn có thể liên kết để nhận diện cá nhân.
+Do not copy production data into test environments merely for convenience. Policy, access permissions, intended use, storage location, and retention period must be followed. Masking a name or email does not guarantee anonymization if other fields can still be linked to identify an individual.
 
-## 3. Phân loại trạng thái cần kiểm tra
+## 3. Classifying States to Verify
 
-Loại dữ liệu cho biết dữ liệu có đặc điểm gì; trạng thái cho biết đối tượng đang ở giai đoạn hoặc tình trạng nào. Cùng một bản ghi có thể hợp lệ về cấu trúc nhưng ở trạng thái không cho phép thao tác.
+Data type indicates what characteristics the data has; state indicates what stage or condition an object is in. The same record can be structurally valid yet in a state that does not permit the operation.
 
-### 3.1. Trạng thái vòng đời
+### 3.1. Lifecycle States
 
-Một đối tượng nghiệp vụ thường đi qua nhiều trạng thái:
+A business object typically goes through multiple states:
 
-- Chưa tồn tại.
-- Đã tạo hoặc mới khởi tạo.
-- Đang chờ xác nhận.
-- Đã xác nhận hoặc đang hoạt động.
-- Đang xử lý.
-- Hoàn tất.
-- Bị từ chối.
-- Bị hủy.
-- Hết hạn.
-- Bị khóa hoặc tạm ngưng.
-- Đã lưu trữ hoặc xóa mềm.
+- Non-existent.
+- Created or newly initialized.
+- Pending confirmation.
+- Confirmed or active.
+- Processing.
+- Completed.
+- Rejected.
+- Cancelled.
+- Expired.
+- Locked or suspended.
+- Archived or soft-deleted.
 
-Không phải đối tượng nào cũng có đủ các trạng thái này. Hãy dùng mô hình trạng thái được định nghĩa cho miền nghiệp vụ và xác định trạng thái nào liên quan đến mục tiêu kiểm thử.
+Not every object has all of these states. Use the state model defined for the business domain and identify which states are relevant to the test objective.
 
-### 3.2. Trạng thái hợp lệ và trạng thái không cho phép thao tác
+### 3.2. Valid States and Disallowed Operation States
 
-Với mỗi hành động, lập bảng trạng thái hiện tại và kết quả được phép.
+For each action, build a table of current states and permitted outcomes.
 
-Ví dụ với đơn hàng:
+Example for an order:
 
-| Trạng thái hiện tại | Hành động hủy | Kết quả cần xác minh |
+| Current state | Cancel action | Result to verify |
 |---|---|---|
-| DRAFT | Hủy | Hủy hoặc xóa bản nháp theo chính sách |
-| PENDING_PAYMENT | Hủy | Chuyển trạng thái và giải phóng giữ chỗ nếu có |
-| CONFIRMED | Hủy | Cho phép hoặc yêu cầu quy trình hủy riêng |
-| SHIPPED | Hủy | Từ chối hoặc chuyển sang quy trình trả hàng |
-| COMPLETED | Hủy | Không cho hủy theo luồng thông thường |
-| CANCELLED | Hủy lần nữa | Hành vi lặp phải nhất quán, không tạo tác dụng phụ mới |
+| DRAFT | Cancel | Cancel or delete draft according to policy |
+| PENDING_PAYMENT | Cancel | Transition state and release reservation if any |
+| CONFIRMED | Cancel | Allow or require a separate cancellation workflow |
+| SHIPPED | Cancel | Reject or route to return workflow |
+| COMPLETED | Cancel | Disallow cancellation via standard flow |
+| CANCELLED | Cancel again | Repeated behavior must be consistent without new side effects |
 
-Bảng chỉ minh họa cách tổ chức. Trạng thái và hành động thực tế phải được xác nhận theo quy tắc của sản phẩm.
+This table only illustrates how to organize the information. Actual states and actions must be confirmed against product rules.
 
-### 3.3. Trạng thái theo thời gian
+### 3.3. Time-Based States
 
-Một số quy tắc phụ thuộc vào thời điểm:
+Some rules depend on timing:
 
-- Chưa đến hạn, đúng hạn hoặc quá hạn.
-- Token còn hiệu lực hoặc hết hạn.
-- Phiên đăng nhập đang hoạt động hoặc đã hết hạn.
-- Khuyến mãi chưa bắt đầu, đang hiệu lực hoặc đã kết thúc.
-- Lịch hẹn trong tương lai, đang diễn ra hoặc đã qua.
-- Dữ liệu mới, cũ hoặc quá thời gian lưu trữ.
+- Before due date, on due date, or overdue.
+- Valid or expired token.
+- Active or expired login session.
+- Promotion not yet started, active, or ended.
+- Appointment in the future, ongoing, or past.
+- Recent, old, or past-retention data.
 
-Khi tạo dữ liệu theo thời gian, tránh phụ thuộc vào đồng hồ thực của máy nếu có thể kiểm soát clock hoặc dùng timestamp cố định trong môi trường thử. Ghi rõ múi giờ và thời điểm tham chiếu để kết quả có thể tái tạo.
+When creating time-based data, avoid relying on the machine's real clock if you can control the clock or use fixed timestamps in the test environment. Record the time zone and reference timestamp clearly so results are reproducible.
 
-### 3.4. Trạng thái về quyền và sở hữu
+### 3.4. Permission and Ownership States
 
-Đối với kiểm thử phân quyền, trạng thái không chỉ là trạng thái nghiệp vụ mà còn gồm quan hệ giữa người gọi và tài nguyên:
+For authorization testing, state is not only business state but also includes the relationship between the caller and the resource:
 
-- Người sở hữu.
-- Người cùng tổ chức hoặc tenant.
-- Người được chia sẻ quyền.
-- Người có vai trò quản trị.
-- Người không có quyền.
-- Tài khoản bị khóa hoặc thu hồi quyền.
-- Tài khoản đã đăng nhập nhưng phiên hoặc token không còn hợp lệ.
+- Owner.
+- User in the same organization or tenant.
+- User with shared permissions.
+- User with an administrative role.
+- Unauthorized user.
+- Locked account or revoked permissions.
+- Logged-in account whose session or token is no longer valid.
 
-Một ma trận dữ liệu quyền cần có cả người gọi và tài nguyên. Chỉ tạo nhiều tài khoản mà không xác định quan hệ sở hữu sẽ khó kiểm tra đúng phạm vi truy cập.
+A permission data matrix needs both callers and resources. Creating many accounts without defining ownership relationships makes it hard to properly verify access scope.
 
-### 3.5. Trạng thái xử lý bất đồng bộ và không chắc chắn
+### 3.5. Asynchronous and Uncertain Processing States
 
-Với hệ thống dùng hàng đợi hoặc dịch vụ ngoài, đối tượng có thể ở trạng thái:
+For systems using queues or external services, an object can be in states such as:
 
-- Đang chờ xử lý.
-- Đã gửi nhưng chưa nhận phản hồi.
-- Đang thử lại.
-- Xử lý thành công.
-- Thất bại có thể thử lại.
-- Thất bại cuối cùng.
-- Kết quả chưa xác định do timeout.
-- Đang đối soát hoặc chờ can thiệp.
+- Pending processing.
+- Sent without a response yet.
+- Retrying.
+- Processed successfully.
+- Retryable failure.
+- Final failure.
+- Uncertain outcome due to timeout.
+- Reconciling or awaiting intervention.
 
-Các trạng thái này quan trọng khi kiểm thử retry, idempotency, webhook và phục hồi. Không nên giả định một thao tác timeout đồng nghĩa với việc chưa có tác dụng phụ. Dữ liệu cần đủ để xác định liệu hệ thống đã xử lý, đang xử lý hay chưa xử lý.
+These states are critical when testing retry, idempotency, webhooks, and recovery. Do not assume a timed-out operation means no side effects occurred. Data must be sufficient to determine whether the system has processed, is processing, or has not processed the request.
 
-## 4. Liên kết mục tiêu với loại dữ liệu và trạng thái
+## 4. Linking Objectives with Data Types and States
 
-### 4.1. Ma trận mục tiêu – dữ liệu – trạng thái
+### 4.1. Objective – Data – State Matrix
 
-Một ma trận giúp chuyển mục tiêu kiểm thử thành các bộ dữ liệu có chủ đích.
+A matrix helps turn test objectives into purposeful datasets.
 
-| Mục tiêu kiểm thử | Loại dữ liệu cần có | Trạng thái cần có | Kết quả chính cần quan sát |
+| Test objective | Required data type | Required state | Primary result to observe |
 |---|---|---|---|
-| Tạo đơn thành công | Khách và sản phẩm hợp lệ, tồn kho đủ | Sản phẩm đang bán, giỏ hợp lệ | Đơn được tạo và tổng tiền đúng |
-| Từ chối vượt tồn kho | Sản phẩm có tồn kho giới hạn, số lượng vượt mức | Sản phẩm đang bán nhưng không đủ hàng | Không xác nhận đơn vượt số lượng |
-| Kiểm tra giới hạn số lượng | Dữ liệu tại min/max và sát biên | Sản phẩm còn khả dụng | Chấp nhận hoặc từ chối đúng tại biên |
-| Hủy đơn theo chính sách | Đơn có thông tin thanh toán và giao hàng | Các trạng thái trước/sau giao hàng | Chuyển trạng thái và tác dụng phụ đúng |
-| Kiểm tra quyền truy cập | Nhiều người dùng và tài nguyên có chủ sở hữu | Tài khoản hoạt động, bị khóa hoặc thiếu quyền | Cho phép đúng phạm vi và từ chối phần còn lại |
-| Retry thanh toán | Yêu cầu có idempotency key và giao dịch tham chiếu | Thành công, timeout, đang xử lý hoặc chưa xác định | Không tạo giao dịch trùng |
-| Báo cáo doanh thu | Đơn, thanh toán, hủy và hoàn tiền | Hoàn tất, hoàn một phần, hủy | Tổng hợp đúng theo quy tắc |
-| Migration dữ liệu | Bản ghi cũ, thiếu trường hoặc giá trị cũ | Trạng thái trước migration | Dữ liệu sau chuyển đổi giữ đúng ý nghĩa |
+| Create order successfully | Valid customer and product, sufficient stock | Product on sale, valid cart | Order created and total is correct |
+| Reject exceeding stock | Product with limited stock, quantity exceeding limit | Product on sale but insufficient stock | Order exceeding quantity is not confirmed |
+| Verify quantity limits | Data at min/max and near boundaries | Product available | Accepted or rejected accurately at boundaries |
+| Cancel order per policy | Order with payment and shipping details | Pre-shipment and post-shipment states | State transition and side effects are correct |
+| Verify access control | Multiple users and owned resources | Active, locked, or under-privileged accounts | Allows within scope and rejects the rest |
+| Payment retry | Request with idempotency key and reference transaction | Success, timeout, processing, or unknown | No duplicate transaction created |
+| Revenue reporting | Orders, payments, cancellations, and refunds | Completed, partially refunded, cancelled | Aggregated accurately per rules |
+| Data migration | Legacy records, missing fields, or old values | Pre-migration state | Migrated data preserves intended meaning |
 
-Ma trận này là điểm khởi đầu. Với mục tiêu quan trọng, có thể cần nhiều bộ dữ liệu để tách từng quy tắc và từng trạng thái.
+This matrix is a starting point. For critical objectives, multiple datasets may be needed to isolate individual rules and individual states.
 
-### 4.2. Xác định dữ liệu tối thiểu để chứng minh một quy tắc
+### 4.2. Identifying Minimum Data to Prove a Rule
 
-Dùng tập dữ liệu nhỏ nhất vẫn đủ chứng minh hành vi. Ví dụ, để xác nhận một người không thể xem đơn của người khác, chỉ cần:
+Use the smallest dataset that still proves the behavior. For example, to confirm one person cannot view another person's order, you only need:
 
-- Hai người dùng khác nhau.
-- Hai đơn hàng có quan hệ sở hữu rõ.
-- Một phiên xác thực của người dùng thứ nhất.
-- Một yêu cầu đọc đơn của chính họ và một yêu cầu đọc đơn của người còn lại.
+- Two different users.
+- Two orders with clear ownership relationships.
+- An authenticated session for the first user.
+- One request to read their own order and one request to read the other person's order.
 
-Tập dữ liệu này dễ hiểu và cô lập mục tiêu. Khi cần kiểm tra nhiều tenant, vai trò hoặc trạng thái tài khoản, mở rộng thành ma trận riêng.
+This dataset is easy to understand and isolates the objective. When testing multiple tenants, roles, or account states is required, expand into a dedicated matrix.
 
-### 4.3. Tránh dữ liệu thừa và phụ thuộc ngầm
+### 4.3. Avoiding Redundant Data and Implicit Dependencies
 
-Dữ liệu thừa làm tăng thời gian chuẩn bị và gây khó chẩn đoán. Phụ thuộc ngầm xuất hiện khi kiểm thử chỉ chạy được vì một bản ghi cũ, một tài khoản chia sẻ hoặc thứ tự chạy trước đó.
+Redundant data increases preparation time and makes diagnosis harder. Implicit dependencies arise when a test only passes because of an old record, a shared account, or a prior execution order.
 
-Để hạn chế:
+To mitigate this:
 
-- Ghi rõ bản ghi nào được tạo bởi kiểm thử.
-- Khai báo quan hệ và tiền điều kiện.
-- Tạo dữ liệu theo từng lần chạy hoặc từng test case khi cần.
-- Không dựa vào ID cố định nếu môi trường có thể bị làm mới.
-- Không giả định dữ liệu từ kiểm thử khác vẫn tồn tại.
-- Xác minh dữ liệu trước khi chạy và sau khi dọn.
+- Clearly record which records are created by the test.
+- Declare relationships and preconditions.
+- Create data per run or per test case when needed.
+- Do not rely on hardcoded IDs if the environment can be refreshed.
+- Do not assume data from another test still exists.
+- Verify data before execution and after cleanup.
 
-## 5. Chọn nguồn và phương pháp tạo dữ liệu
+## 5. Selecting Data Generation Sources and Methods
 
-### 5.1. Dữ liệu tổng hợp
+### 5.1. Synthetic Data
 
-Dữ liệu tổng hợp được tạo mới để phục vụ kiểm thử, không sao chép trực tiếp thông tin cá nhân thật.
+Synthetic data is newly generated for testing without directly copying real personal information.
 
-Ưu điểm:
+Advantages:
 
-- Có thể tạo theo tình huống và giá trị biên.
-- Dễ lặp lại và cô lập.
-- Có thể tạo khối lượng lớn.
-- Giảm rủi ro lộ dữ liệu nếu được thiết kế đúng.
+- Can be tailored to scenarios and boundary values.
+- Easy to repeat and isolate.
+- Can be generated at high volume.
+- Reduces data exposure risk when designed properly.
 
-Giới hạn:
+Limitations:
 
-- Có thể không phản ánh phân bố, độ lệch hoặc quan hệ phức tạp của dữ liệu thực.
-- Có thể bỏ sót đặc điểm dữ liệu cũ hoặc dữ liệu lỗi.
-- Cần hiểu quy tắc để tạo dữ liệu có tính đại diện.
+- May not reflect real data distributions, skew, or complex relationships.
+- May miss characteristics of legacy or malformed data.
+- Requires understanding rules to generate representative data.
 
-Dữ liệu tổng hợp cần tuân thủ schema và các bất biến nghiệp vụ. Một tập dữ liệu ngẫu nhiên nhưng không nhất quán không giúp kiểm thử tốt.
+Synthetic data must conform to schemas and business invariants. A random yet inconsistent dataset does not support good testing.
 
-### 5.2. Dữ liệu đã ẩn danh hoặc biến đổi
+### 5.2. Anonymized or Transformed Data
 
-Khi cần đặc tính gần với dữ liệu thực, tổ chức có thể dùng dữ liệu đã được ẩn danh, giả danh hoặc biến đổi theo quy trình được phê duyệt.
+When characteristics close to real data are needed, the organization may use anonymized, pseudonymized, or transformed data under an approved process.
 
-Cần xem xét:
+Considerations:
 
-- Khả năng tái nhận diện khi kết hợp nhiều trường.
-- Quan hệ giữa các bản ghi có được bảo toàn không.
-- Phân bố và giá trị biên có còn đại diện không.
-- Dữ liệu có giữ được ràng buộc tham chiếu không.
-- Các trường nhạy cảm có được xử lý đúng chính sách không.
-- Ai có quyền tạo, truy cập và lưu bản dữ liệu.
+- Re-identification risk when combining multiple fields.
+- Whether relationships between records are preserved.
+- Whether distributions and boundary values remain representative.
+- Whether referential integrity constraints are maintained.
+- Whether sensitive fields are handled per policy.
+- Who has permission to generate, access, and store the dataset.
 
-Không nên tự coi dữ liệu đã che một vài trường là dữ liệu an toàn. Việc xử lý cần tuân theo quy định và hướng dẫn của tổ chức.
+Do not assume masking a few fields makes data safe. Processing must follow organizational policies and guidelines.
 
-### 5.3. Fixture, factory và builder
+### 5.3. Fixtures, Factories, and Builders
 
-Các kỹ thuật phổ biến để tạo dữ liệu:
+Common techniques for creating data:
 
-- **Fixture:** tập dữ liệu được chuẩn bị trước, thường dùng cho tình huống ổn định.
-- **Factory:** hàm hoặc công cụ tạo đối tượng với giá trị mặc định hợp lệ và cho phép tùy chỉnh.
-- **Builder:** cách xây dựng đối tượng phức tạp qua các bước có tên rõ.
-- **Seed data:** dữ liệu tham chiếu ban đầu được nạp vào môi trường.
-- **Generator:** công cụ sinh dữ liệu theo quy tắc hoặc phân bố.
+- **Fixture:** a pre-prepared dataset, typically used for stable scenarios.
+- **Factory:** a function or tool that creates objects with valid defaults and allows customization.
+- **Builder:** a way to construct complex objects through clearly named steps.
+- **Seed data:** initial reference data loaded into the environment.
+- **Generator:** a tool that produces data according to rules or distributions.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```text
 order = OrderFactory.create(
@@ -328,39 +328,39 @@ order = OrderFactory.create(
 )
 ```
 
-Cách tạo này giúp người đọc hiểu trạng thái và mục đích của dữ liệu. Factory nên tạo dữ liệu hợp lệ mặc định; các trường hợp sai hoặc biên nên được thể hiện rõ trong test case thay vì bị ẩn trong cấu hình khó hiểu.
+This construction style helps readers understand the state and purpose of the data. Factories should produce valid defaults; invalid or boundary cases should be explicitly shown in test cases rather than hidden inside confusing configuration.
 
-### 5.4. Dùng API tạo dữ liệu khi phù hợp
+### 5.4. Using APIs to Create Data When Appropriate
 
-Tạo dữ liệu qua API nghiệp vụ có thể giúp bảo đảm các quy tắc và quan hệ được áp dụng như hệ thống thật. Tuy nhiên, cách này có thể chậm và khó tạo trạng thái đặc biệt.
+Creating data through business APIs helps ensure rules and relationships are applied just like in the real system. However, this approach can be slow and makes it difficult to set up special states.
 
-Có thể kết hợp:
+These can be combined:
 
-- API hoặc giao diện để tạo đối tượng ở trạng thái hợp lệ thông thường.
-- Cơ chế test-only hoặc fixture được phê duyệt để tạo trạng thái hiếm.
-- API quản trị hoặc công cụ seed để chuẩn bị dữ liệu tham chiếu.
-- Truy vấn read-only để xác minh kết quả.
+- APIs or UI to create objects in standard valid states.
+- Test-only mechanisms or approved fixtures to create rare states.
+- Admin APIs or seed tools to prepare reference data.
+- Read-only queries to verify results.
 
-Không nên ghi trực tiếp vào cơ sở dữ liệu để tạo trạng thái nếu thao tác đó bỏ qua bất biến quan trọng hoặc không được phép. Nếu cần tạo trạng thái đặc biệt bằng cách trực tiếp, phải ghi rõ giới hạn và bảo đảm dữ liệu vẫn nhất quán.
+Do not write directly to the database to create states if doing so bypasses critical invariants or is not permitted. If a special state must be created directly, document the limitation clearly and ensure data remains consistent.
 
-### 5.5. Dữ liệu từ hệ thống bên ngoài
+### 5.5. Data from External Systems
 
-Với API đối tác hoặc sandbox, dữ liệu có thể do nhà cung cấp kiểm soát. Cần xác định:
+For partner APIs or sandboxes, data may be controlled by the provider. Identify:
 
-- Bộ tài khoản và giá trị thử được hỗ trợ.
-- Các phản hồi đặc biệt hoặc mã lỗi có thể kích hoạt.
-- Cách làm mới trạng thái.
-- Giới hạn số lần gọi.
-- Thời gian lưu dữ liệu và giao dịch thử.
-- Sự khác biệt giữa sandbox và sản xuất.
+- Supported test accounts and test values.
+- Special responses or error codes that can be triggered.
+- How state is reset.
+- Call rate limits.
+- Retention period for test data and transactions.
+- Differences between sandbox and production.
 
-Nếu sandbox không hỗ trợ một tình huống, có thể dùng service virtualization để kiểm tra logic ứng dụng và ghi rõ phần tích hợp chưa được xác nhận.
+If a sandbox does not support a scenario, service virtualization can be used to test application logic while explicitly noting which integration parts remain unverified.
 
-## 6. Quản lý trạng thái và chuyển trạng thái
+## 6. Managing States and State Transitions
 
-### 6.1. Mô hình hóa trạng thái trước khi tạo dữ liệu
+### 6.1. Modeling States Before Creating Data
 
-Với đối tượng có vòng đời, lập sơ đồ hoặc bảng chuyển trạng thái. Ví dụ:
+For objects with a lifecycle, draw a state diagram or transition table. Example:
 
 ~~~mermaid
 stateDiagram-v2
@@ -376,332 +376,332 @@ stateDiagram-v2
     Cancelled --> [*]
 ~~~
 
-Sơ đồ chỉ minh họa một luồng đơn giản. Mô hình thật có thể có trạng thái thất bại, hoàn tiền, trả hàng hoặc chờ đối soát. Hãy xác định rõ trạng thái hợp lệ, sự kiện chuyển đổi và tác nhân được phép.
+This diagram only illustrates a simple flow. The real model may include failed, refunded, returned, or pending reconciliation states. Clearly define valid states, transition events, and permitted actors.
 
-### 6.2. Chuẩn bị dữ liệu cho từng trạng thái
+### 6.2. Preparing Data for Each State
 
-Có thể tạo một bộ dữ liệu đại diện:
+A representative dataset can be created:
 
-| ID dữ liệu | Đối tượng | Trạng thái ban đầu | Mục tiêu kiểm thử |
+| Data ID | Object | Initial state | Test objective |
 |---|---|---|---|
-| ORD-01 | Đơn hàng | DRAFT | Kiểm tra gửi đơn |
-| ORD-02 | Đơn hàng | PENDING_PAYMENT | Kiểm tra thanh toán hoặc hủy |
-| ORD-03 | Đơn hàng | CONFIRMED | Kiểm tra xử lý và hủy theo chính sách |
-| ORD-04 | Đơn hàng | SHIPPED | Kiểm tra không hủy theo luồng thông thường |
-| ORD-05 | Đơn hàng | COMPLETED | Kiểm tra hành vi sau hoàn tất |
-| ORD-06 | Đơn hàng | CANCELLED | Kiểm tra thao tác lặp và tính bất biến |
+| ORD-01 | Order | DRAFT | Test order submission |
+| ORD-02 | Order | PENDING_PAYMENT | Test payment or cancellation |
+| ORD-03 | Order | CONFIRMED | Test fulfillment and cancellation per policy |
+| ORD-04 | Order | SHIPPED | Test disallowing cancellation via standard flow |
+| ORD-05 | Order | COMPLETED | Test post-completion behavior |
+| ORD-06 | Order | CANCELLED | Test repeated actions and idempotency |
 
-Không cần tạo tất cả trạng thái cho mọi test case. Chọn những trạng thái có thể thay đổi kết quả của hành động đang kiểm tra.
+There is no need to create every state for every test case. Select the states that can alter the outcome of the action under test.
 
-### 6.3. Kiểm tra chuyển trạng thái hợp lệ và không hợp lệ
+### 6.3. Testing Valid and Invalid State Transitions
 
-Với mỗi trạng thái, kiểm tra:
+For each state, verify:
 
-- Sự kiện nào được phép?
-- Vai trò nào được thực hiện?
-- Điều kiện dữ liệu nào phải thỏa?
-- Trạng thái đích là gì?
-- Có tác dụng phụ nào phải xảy ra?
-- Sự kiện lặp có tạo thêm tác dụng phụ không?
-- Chuyển trạng thái không hợp lệ được từ chối ra sao?
+- Which events are allowed?
+- Which roles are permitted to execute them?
+- Which data conditions must be satisfied?
+- What is the target state?
+- Which side effects must occur?
+- Does repeating the event create additional side effects?
+- How are invalid transitions rejected?
 
-Một bảng chuyển trạng thái có thể trở thành nguồn tạo test case. Cần kiểm tra cả trạng thái đích và dữ liệu liên quan, không chỉ response của API.
+A state transition table can serve as a source for generating test cases. Verify both the target state and related data, not just the API response.
 
-### 6.4. Trạng thái dữ liệu không nhất quán hoặc một phần
+### 6.4. Inconsistent or Partial Data States
 
-Một số tình huống cần dữ liệu có trạng thái trung gian hoặc không nhất quán có kiểm soát:
+Some scenarios require data in an intermediate or controlled inconsistent state:
 
-- Đơn đã tạo nhưng thanh toán chưa có kết quả.
-- Giao dịch đã xử lý nhưng webhook chưa đến.
-- Event đã phát nhưng consumer chưa cập nhật dữ liệu.
-- Một phần bản ghi đã được ghi trước khi bước sau thất bại.
-- Bản ghi tham chiếu đã bị xóa hoặc chuyển trạng thái.
-- Cache chứa giá trị cũ so với database.
+- Order created, but payment result has not arrived.
+- Transaction processed, but webhook has not arrived.
+- Event published, but consumer has not updated data yet.
+- Partial records written before a subsequent step failed.
+- Referenced record was deleted or changed state.
+- Cache holds stale values compared to the database.
 
-Các trường hợp này hữu ích cho kiểm thử phục hồi, đối soát và tính nhất quán. Cần tạo trong môi trường riêng và có cách dọn, vì dữ liệu không nhất quán có thể ảnh hưởng các kiểm thử khác.
+These cases are useful for recovery, reconciliation, and consistency testing. They must be created in an isolated environment with cleanup mechanisms, because inconsistent data can affect other tests.
 
-## 7. Bao phủ dữ liệu mà không tạo tổ hợp quá lớn
+## 7. Covering Data Without Creating Excessive Combinations
 
-### 7.1. Phân vùng tương đương
+### 7.1. Equivalence Partitioning
 
-Chia dữ liệu thành các nhóm được kỳ vọng xử lý giống nhau, rồi chọn đại diện.
+Divide data into groups expected to be handled identically, then select representatives.
 
-Ví dụ, số lượng mua hợp lệ từ 1 đến 10:
+For example, valid purchase quantity from 1 to 10:
 
-- Nhóm không hợp lệ thấp: nhỏ hơn 1.
-- Nhóm hợp lệ: từ 1 đến 10.
-- Nhóm không hợp lệ cao: lớn hơn 10.
+- Low invalid group: less than 1.
+- Valid group: from 1 to 10.
+- High invalid group: greater than 10.
 
-Chọn một hoặc nhiều đại diện trong từng nhóm, sau đó bổ sung kiểm tra biên khi rủi ro yêu cầu.
+Select one or more representatives from each group, then add boundary checks where risk requires.
 
-### 7.2. Phân tích giá trị biên
+### 7.2. Boundary Value Analysis
 
-Với giới hạn từ 1 đến 10, có thể kiểm tra 0, 1, 2, 9, 10 và 11. Với thời hạn, cần kiểm tra trước, đúng tại và sau ngưỡng. Với trường văn bản, cần kiểm tra độ dài 0, giới hạn tối đa và vượt giới hạn.
+For limits from 1 to 10, test 0, 1, 2, 9, 10, and 11. For deadlines, test before, exactly at, and after the threshold. For text fields, test length 0, maximum length, and exceeding the limit.
 
-### 7.3. Bảng quyết định
+### 7.3. Decision Tables
 
-Khi kết quả phụ thuộc nhiều điều kiện, dùng bảng quyết định để tránh bỏ sót tổ hợp.
+When outcomes depend on multiple conditions, use a decision table to avoid missing combinations.
 
-Ví dụ áp dụng mã giảm giá:
+Example of applying a discount code:
 
-| Khách đủ điều kiện | Mã còn hiệu lực | Đơn đạt giá trị tối thiểu | Kết quả |
+| Eligible customer | Valid code | Order meets minimum value | Result |
 |---|---|---|---|
-| Có | Có | Có | Áp dụng mã |
-| Có | Có | Không | Từ chối do chưa đạt giá trị tối thiểu |
-| Có | Không | Có | Từ chối do mã hết hạn |
-| Không | Có | Có | Từ chối do nhóm khách không đủ điều kiện |
-| Không | Không | Không | Từ chối; kiểm tra thứ tự hoặc ưu tiên thông báo theo quy tắc |
+| Yes | Yes | Yes | Apply code |
+| Yes | Yes | No | Reject due to not meeting minimum value |
+| Yes | No | Yes | Reject due to expired code |
+| No | Yes | Yes | Reject due to ineligible customer group |
+| No | No | No | Reject; verify error ordering or message priority per rules |
 
-Không phải mọi tổ hợp đều cần một test riêng nếu có thể chứng minh bằng kỹ thuật phù hợp. Nhưng các điều kiện và ưu tiên lỗi phải được thống nhất.
+Not every combination needs a separate test if coverage can be justified with an appropriate technique. However, conditions and error priorities must be agreed upon.
 
-### 7.4. Pairwise và tổ hợp theo rủi ro
+### 7.4. Pairwise and Risk-Based Combinations
 
-Khi có nhiều chiều dữ liệu như vai trò, trình duyệt, trạng thái, khu vực và phương thức thanh toán, toàn bộ tổ hợp có thể tăng rất nhanh. Có thể dùng pairwise hoặc thiết kế tổ hợp theo rủi ro để bảo đảm các cặp giá trị quan trọng xuất hiện ít nhất một lần.
+When there are many data dimensions such as role, browser, state, region, and payment method, full combinations grow rapidly. Pairwise or risk-based combinatorial design can be used to ensure important pairs of values appear at least once.
 
-Pairwise không thay thế kiểm thử các tổ hợp có hậu quả cao. Nếu một quy tắc phụ thuộc vào ba điều kiện cùng lúc hoặc một tổ hợp cụ thể có rủi ro nghiêm trọng, cần thêm trường hợp có chủ đích.
+Pairwise does not replace testing high-consequence combinations. If a rule depends on three conditions simultaneously or a specific combination carries severe risk, add purposeful cases.
 
-### 7.5. Bao phủ theo trạng thái và chuyển đổi
+### 7.5. State and Transition Coverage
 
-Với đối tượng có vòng đời, cân nhắc các mức:
+For objects with a lifecycle, consider these levels:
 
-- Bao phủ mọi trạng thái quan trọng.
-- Bao phủ mọi chuyển đổi hợp lệ.
-- Bao phủ các chuyển đổi không hợp lệ có rủi ro cao.
-- Bao phủ sự kiện lặp hoặc đồng thời.
-- Bao phủ trạng thái phục hồi và trạng thái chưa xác định.
+- Cover every critical state.
+- Cover every valid transition.
+- Cover high-risk invalid transitions.
+- Cover repeated or concurrent events.
+- Cover recovery states and uncertain states.
 
-Không nhất thiết kiểm tra mọi đường đi có thể có nếu số lượng quá lớn. Ưu tiên đường đi ảnh hưởng đến dữ liệu, quyền, tiền hoặc hành trình cốt lõi.
+It is not necessary to test every possible path if the number is too large. Prioritize paths affecting data, permissions, money, or core journeys.
 
-## 8. Quản lý vòng đời dữ liệu kiểm thử
+## 8. Managing Test Data Lifecycle
 
-### 8.1. Tạo, sử dụng, làm mới và dọn dữ liệu
+### 8.1. Creating, Using, Refreshing, and Cleaning Up Data
 
-Một vòng đời cơ bản:
+A basic lifecycle:
 
 ~~~mermaid
 flowchart TD
-    A[Xác định mục tiêu và yêu cầu dữ liệu] --> B[Tạo hoặc nạp dữ liệu]
-    B --> C[Kiểm tra tiền điều kiện]
-    C --> D[Thực thi test]
-    D --> E[Thu thập bằng chứng]
-    E --> F{Cần giữ lại?}
-    F -- Có --> G[Đánh dấu và bảo vệ dữ liệu]
-    F -- Không --> H[Dọn hoặc đặt lại trạng thái]
-    G --> I[Rà soát thời hạn lưu]
-    H --> J[Kiểm tra không còn tác dụng phụ]
+    A[Identify test objectives and data requirements] --> B[Create or load data]
+    B --> C[Verify preconditions]
+    C --> D[Execute test]
+    D --> E[Collect evidence]
+    E --> F{Keep data?}
+    F -- Yes --> G[Tag and protect data]
+    F -- No --> H[Clean up or reset state]
+    G --> I[Review retention period]
+    H --> J[Verify no side effects remain]
 ~~~
 
-Dữ liệu nên được tạo ngay trước khi cần hoặc lấy từ fixture được quản lý. Sau khi chạy, dọn dữ liệu theo chính sách và xác nhận việc dọn không xóa nhầm dữ liệu dùng chung.
+Data should be created right before it is needed or pulled from managed fixtures. After execution, clean up data according to policy and verify that cleanup does not accidentally delete shared data.
 
-### 8.2. Cô lập giữa các test case
+### 8.2. Isolation Between Test Cases
 
-Để tránh phụ thuộc và xung đột:
+To avoid dependencies and conflicts:
 
-- Dùng định danh duy nhất theo test run.
-- Tạo tài khoản hoặc tenant riêng khi cần.
-- Không dùng chung một đơn hàng có trạng thái bị thay đổi giữa nhiều test.
-- Đặt lại trạng thái trước mỗi trường hợp cần dữ liệu ban đầu.
-- Tránh phụ thuộc vào thứ tự thực thi.
-- Quản lý khóa hoặc giới hạn tài nguyên khi chạy song song.
-- Ghi quan hệ giữa dữ liệu và test ID.
+- Use unique identifiers per test run.
+- Create separate accounts or tenants when needed.
+- Do not share a mutable order across multiple tests.
+- Reset state before each case that requires initial baseline data.
+- Avoid execution order dependencies.
+- Manage locks or resource limits when running in parallel.
+- Record the relationship between data and test ID.
 
-Nếu một test cần dữ liệu do test khác tạo, hãy xem đó là một chuỗi có chủ đích và ghi rõ phụ thuộc; nếu không, mỗi test nên tự chuẩn bị điều kiện của mình.
+If one test needs data created by another test, treat it as an intentional chain and document the dependency explicitly; otherwise, each test should prepare its own conditions.
 
-### 8.3. Dọn dữ liệu an toàn
+### 8.3. Safe Data Cleanup
 
-Cần xác định:
+Determine:
 
-- Dữ liệu nào được phép xóa.
-- Dữ liệu nào phải giữ để điều tra.
-- Có thể dùng API dọn dữ liệu hay cần quy trình quản trị.
-- Quan hệ phụ thuộc có khiến xóa một bản ghi ảnh hưởng bản ghi khác không.
-- Dữ liệu có đang được test chạy song song sử dụng không.
-- Có thời hạn lưu và quyền truy cập phù hợp không.
+- Which data is permitted to be deleted.
+- Which data must be retained for investigation.
+- Whether a cleanup API can be used or an administrative process is needed.
+- Whether dependencies cause deleting one record to affect others.
+- Whether the data is being used by parallel tests.
+- Whether appropriate retention periods and access permissions exist.
 
-Ưu tiên xóa theo mã test run hoặc namespace riêng. Không chạy lệnh dọn trên dữ liệu sản xuất hoặc dữ liệu dùng chung nếu không có phê duyệt và phạm vi chính xác.
+Prefer deleting by test run ID or dedicated namespace. Never run cleanup commands against production or shared data without approval and exact scope.
 
-### 8.4. Dữ liệu không ổn định theo thời gian
+### 8.4. Time-Unstable Data
 
-Dữ liệu có thể tự thay đổi do job nền, đồng bộ, lịch hết hạn hoặc người dùng khác. Để kiểm soát:
+Data can change on its own due to background jobs, synchronization, expiration schedules, or other users. To control this:
 
-- Dùng clock giả lập hoặc timestamp cố định nếu hệ thống hỗ trợ.
-- Tắt hoặc cô lập job nền trong test chuyên biệt khi phù hợp.
-- Chọn khoảng thời gian đủ xa ngưỡng nếu mục tiêu không phải kiểm tra biên.
-- Ghi thời điểm tạo và thời hạn hiệu lực.
-- Kiểm tra trạng thái ngay trước khi chạy.
-- Dùng cơ chế khóa hoặc snapshot khi cần bảo đảm tính nhất quán.
+- Use a mock clock or fixed timestamps if the system supports it.
+- Disable or isolate background jobs in dedicated tests when appropriate.
+- Choose time offsets far enough from thresholds if the objective is not boundary testing.
+- Record creation time and expiration time.
+- Verify state immediately before execution.
+- Use locking or snapshots when consistency must be guaranteed.
 
-## 9. Dữ liệu cho kiểm thử tích hợp, E2E và hiệu năng
+## 9. Data for Integration, E2E, and Performance Testing
 
-### 9.1. Kiểm thử tích hợp
+### 9.1. Integration Testing
 
-Dữ liệu tích hợp cần phản ánh quan hệ giữa các dịch vụ:
+Integration data must reflect relationships between services:
 
-- ID và khóa tham chiếu nhất quán.
-- Schema và phiên bản hợp đồng phù hợp.
-- Trạng thái giữa provider và consumer có thể đối soát.
-- Dữ liệu đầu vào bao phủ phản hồi thành công và lỗi.
-- Có mã tương quan để truy vết.
-- Có dữ liệu cho timeout, retry và sự kiện lặp nếu cần.
+- Consistent IDs and reference keys.
+- Compatible schemas and contract versions.
+- Reconcilable states between provider and consumer.
+- Input data covering both success and error responses.
+- Correlation IDs for traceability.
+- Data for timeouts, retries, and duplicate events if needed.
 
-Khi một dịch vụ được mock, cần ghi rõ dữ liệu và hành vi nào do mock tạo ra.
+When a service is mocked, explicitly document which data and behaviors are produced by the mock.
 
-### 9.2. Kiểm thử E2E
+### 9.2. E2E Testing
 
-Dữ liệu E2E nên đại diện cho hành trình thực tế và đủ độc lập để chạy lặp lại:
+E2E data should represent realistic journeys and be independent enough to run repeatedly:
 
-- Người dùng có vai trò và quyền phù hợp.
-- Đối tượng nghiệp vụ có quan hệ đầy đủ.
-- Dịch vụ phụ thuộc ở trạng thái đã biết.
-- Dữ liệu có thể nhận diện theo lần chạy.
-- Có thể xác minh kết quả cuối tại nguồn có thẩm quyền.
-- Có cách dọn hoặc đặt lại trạng thái.
+- Users with appropriate roles and permissions.
+- Business objects with complete relationships.
+- Dependent services in known states.
+- Data identifiable by execution run.
+- Ability to verify final outcomes at an authoritative source.
+- A mechanism to clean up or reset state.
 
-Không nên dùng một bộ dữ liệu lớn dùng chung cho tất cả hành trình nếu các kịch bản có thể thay đổi lẫn nhau.
+Avoid using a single large shared dataset for all journeys if scenarios can mutate each other's state.
 
-### 9.3. Kiểm thử hiệu năng
+### 9.3. Performance Testing
 
-Dữ liệu hiệu năng cần đại diện cho kích thước, phân bố và quan hệ dữ liệu mà hệ thống sẽ xử lý. Một cơ sở dữ liệu chỉ có vài bản ghi không phản ánh chi phí truy vấn trên dữ liệu lớn.
+Performance data must represent the scale, distribution, and relationships the system will handle. A database with only a few records does not reflect query costs on large datasets.
 
-Cần xem xét:
+Consider:
 
-- Số lượng bản ghi và phân bố theo thời gian.
-- Tỷ lệ dữ liệu nóng/lạnh.
-- Độ dài và độ đa dạng của trường.
-- Mức độ liên kết giữa bảng hoặc đối tượng.
-- Tỷ lệ đọc/ghi và mẫu truy vấn.
-- Trạng thái cache và dữ liệu tham chiếu.
-- Tác động của dữ liệu trùng, lệch hoặc phân bố không đồng đều.
+- Record volume and distribution over time.
+- Hot/cold data ratio.
+- Field lengths and diversity.
+- Degree of joins across tables or objects.
+- Read/write ratio and query patterns.
+- Cache state and reference data.
+- Impact of duplicate, skewed, or unevenly distributed data.
 
-Không dùng dữ liệu cá nhân thật chỉ để đạt kích thước. Có thể sinh dữ liệu tổng hợp theo phân bố và quan hệ gần với thực tế, đồng thời ghi rõ giới hạn của mô hình.
+Do not use real personal data solely to reach scale. Synthetic data can be generated following realistic distributions and relationships while explicitly documenting model limitations.
 
-## 10. Ví dụ tổng hợp: kiểm tra đơn hàng và hoàn tiền
+## 10. Comprehensive Example: Order and Refund Verification
 
-Giả sử mục tiêu là xác nhận hệ thống tính đúng số tiền hoàn và không hoàn vượt số tiền đã thu.
+Suppose the objective is to confirm that the system calculates refund amounts accurately and never refunds more than the captured amount.
 
-### 10.1. Xác định loại dữ liệu
+### 10.1. Identifying Data Types
 
-Cần có:
+Required:
 
-- Khách hàng hợp lệ và tài khoản có quyền yêu cầu hoàn.
-- Đơn hàng có một hoặc nhiều dòng sản phẩm.
-- Giá, thuế, phí và chiết khấu.
-- Giao dịch thanh toán gốc.
-- Một hoặc nhiều giao dịch hoàn trước đó.
-- Chính sách hoàn tiền theo trạng thái và loại sản phẩm.
+- Valid customer and an account authorized to request refunds.
+- An order with one or more line items.
+- Prices, taxes, fees, and discounts.
+- Original payment transaction.
+- One or more prior refund transactions.
+- Refund policy by status and product type.
 
-### 10.2. Xác định trạng thái
+### 10.2. Identifying States
 
-| Bộ dữ liệu | Trạng thái đơn | Trạng thái thanh toán | Mục tiêu |
+| Dataset | Order status | Payment status | Objective |
 |---|---|---|---|
-| REF-01 | CONFIRMED | CAPTURED | Hoàn toàn phần khi đủ điều kiện |
-| REF-02 | COMPLETED | CAPTURED | Kiểm tra chính sách sau hoàn tất |
-| REF-03 | CONFIRMED | PARTIALLY_REFUNDED | Hoàn tiếp phần còn lại |
-| REF-04 | CANCELLED | REFUNDED | Không hoàn vượt số đã thu |
-| REF-05 | CONFIRMED | PENDING | Từ chối hoặc chờ kết quả thanh toán theo chính sách |
-| REF-06 | CONFIRMED | REFUND_PENDING | Kiểm tra retry và đối soát |
+| REF-01 | CONFIRMED | CAPTURED | Full refund when eligible |
+| REF-02 | COMPLETED | CAPTURED | Verify post-completion policy |
+| REF-03 | CONFIRMED | PARTIALLY_REFUNDED | Refund remaining balance |
+| REF-04 | CANCELLED | REFUNDED | Do not refund beyond captured amount |
+| REF-05 | CONFIRMED | PENDING | Reject or wait for payment result per policy |
+| REF-06 | CONFIRMED | REFUND_PENDING | Test retry and reconciliation |
 
-### 10.3. Tạo dữ liệu và kết quả mong đợi
+### 10.3. Creating Data and Expected Results
 
-Giả sử đơn có tổng số tiền đã thu là 500.000, đã hoàn 100.000 và số tiền còn đủ điều kiện hoàn tối đa là 400.000 theo chính sách.
+Suppose an order has a total captured amount of 500,000, with 100,000 already refunded and a maximum remaining refundable amount of 400,000 per policy.
 
-Các trường hợp:
+Cases:
 
-- Yêu cầu hoàn 200.000: chấp nhận nếu các điều kiện khác hợp lệ; tổng đã hoàn thành 300.000.
-- Yêu cầu hoàn 400.000 tiếp theo: từ chối nếu vượt phần còn lại.
-- Gửi lại cùng yêu cầu sau timeout: không tạo giao dịch hoàn trùng.
-- Giao dịch hoàn đang chờ: không tính là hoàn tất nếu hợp đồng phân biệt trạng thái pending và completed.
-- Người không có quyền: từ chối và không làm thay đổi giao dịch.
+- Refund request of 200,000: accepted if other conditions are valid; total refunded becomes 300,000.
+- Subsequent refund request of 400,000: rejected as it exceeds the remaining balance.
+- Resending the same request after timeout: does not create a duplicate refund transaction.
+- Pending refund transaction: not counted as completed if the contract distinguishes pending and completed states.
+- Unauthorized user: rejected without modifying transactions.
 
-Kết quả cần đối chiếu giữa đơn hàng, giao dịch gốc, giao dịch hoàn và báo cáo. Chỉ kiểm tra thông báo “Yêu cầu hoàn thành công” là chưa đủ.
+Results must be reconciled across the order, original transaction, refund transactions, and reporting. Checking only the "Refund request successful" message is insufficient.
 
-## 11. Ghi nhận dữ liệu và khả năng truy vết
+## 11. Recording Data and Traceability
 
-### 11.1. Mẫu danh mục dữ liệu kiểm thử
+### 11.1. Test Data Catalog Template
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Data ID | Mã dữ liệu duy nhất |
-| Test objective / Test ID | Mục tiêu hoặc trường hợp sử dụng dữ liệu |
-| Data type | Hợp lệ, không hợp lệ, biên, tham chiếu, giao dịch, nhạy cảm... |
-| Entity | Đối tượng nghiệp vụ |
-| Initial state | Trạng thái trước khi chạy |
-| Relationships | Quan hệ với người dùng hoặc đối tượng khác |
-| Source | Tổng hợp, fixture, factory, API, sandbox hoặc nguồn được phê duyệt |
-| Environment | Môi trường được phép sử dụng |
-| Expected transition | Trạng thái mong đợi sau hành động |
-| Evidence | Cách xác minh dữ liệu và kết quả |
-| Owner | Người hoặc nhóm chịu trách nhiệm |
-| Lifecycle | Cách tạo, làm mới, giữ lại và dọn |
-| Sensitivity | Mức phân loại và biện pháp bảo vệ |
+| Data ID | Unique data identifier |
+| Test objective / Test ID | Objective or test case using the data |
+| Data type | Valid, invalid, boundary, reference, transactional, sensitive... |
+| Entity | Business object |
+| Initial state | State prior to execution |
+| Relationships | Relationships with users or other objects |
+| Source | Synthetic, fixture, factory, API, sandbox, or approved source |
+| Environment | Permitted environments for use |
+| Expected transition | Expected state after action |
+| Evidence | How data and outcomes are verified |
+| Owner | Responsible person or team |
+| Lifecycle | How data is created, refreshed, retained, and cleaned up |
+| Sensitivity | Classification level and protection measures |
 
-### 11.2. Liên kết dữ liệu với kiểm thử
+### 11.2. Linking Data to Tests
 
-Một chuỗi truy vết hữu ích:
+A useful traceability chain:
 
 ~~~text
-Mục tiêu kiểm thử
-    -> Quy tắc nghiệp vụ
-        -> Loại dữ liệu và trạng thái
+Test objective
+    -> Business rule
+        -> Data type and state
             -> Test data ID
                 -> Test case
-                    -> Kết quả và bằng chứng
+                    -> Result and evidence
 ~~~
 
-Ví dụ:
+Examples:
 
-| Mục tiêu | Dữ liệu | Trạng thái | Test case | Bằng chứng |
+| Objective | Data | State | Test case | Evidence |
 |---|---|---|---|---|
-| Không mua vượt tồn kho | Sản phẩm có 2 đơn vị, yêu cầu 3 | ACTIVE / IN_STOCK | TC-INV-02 | Response và tồn kho sau chạy |
-| Không hủy đơn đã giao | Đơn có người nhận và mã vận đơn | SHIPPED | TC-ORD-08 | Trạng thái không đổi và lỗi theo hợp đồng |
-| Không truy cập tenant khác | Hai tenant và hai tài khoản | ACTIVE | TC-AUTH-05 | Không có dữ liệu trả về và bản ghi không đổi |
-| Không hoàn trùng | Một giao dịch gốc và idempotency key | REFUND_PENDING | TC-PAY-11 | Số giao dịch hoàn và trạng thái cuối |
+| Do not purchase over stock | Product has 2 units, request 3 | ACTIVE / IN_STOCK | TC-INV-02 | Response and post-run inventory |
+| Do not cancel shipped order | Order has recipient and tracking code | SHIPPED | TC-ORD-08 | Unchanged state and contract error |
+| Do not access other tenant | Two tenants and two accounts | ACTIVE | TC-AUTH-05 | No data returned and records unchanged |
+| No duplicate refund | One original transaction and idempotency key | REFUND_PENDING | TC-PAY-11 | Refund transaction count and final state |
 
-### 11.3. Ghi phiên bản và khả năng tái tạo
+### 11.3. Versioning and Reproducibility
 
-Để tái hiện một lần chạy, lưu các thông tin cần thiết:
+To reproduce a run, store the necessary information:
 
-- Phiên bản ứng dụng và schema.
-- Phiên bản fixture hoặc factory.
-- Mã test run và Data ID.
-- Môi trường, cấu hình và thời điểm.
-- Seed hoặc cách tạo dữ liệu.
-- Trạng thái trước và sau.
-- Mã tương quan hoặc tham chiếu bằng chứng.
+- Application and schema versions.
+- Fixture or factory version.
+- Test run ID and Data ID.
+- Environment, configuration, and timestamp.
+- Seed or data generation method.
+- Pre- and post-execution states.
+- Correlation ID or evidence reference.
 
-Không lưu secret hoặc dữ liệu nhạy cảm trong repository nếu không được phép. Có thể lưu cách tạo dữ liệu và ID tham chiếu trong khi dữ liệu thực được quản lý ở hệ thống bảo mật phù hợp.
+Do not store secrets or sensitive data in the repository unless authorized. You can store the generation logic and reference IDs while actual data is managed in an appropriate secure system.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-1. **Dùng một bộ dữ liệu cho mọi mục tiêu:** dữ liệu không thể hiện đúng điều kiện của từng quy tắc.
-2. **Chỉ tạo dữ liệu hợp lệ:** bỏ sót dữ liệu biên, không hợp lệ và trạng thái bất thường.
-3. **Không phân biệt loại dữ liệu với trạng thái:** biết giá trị nhưng không biết đối tượng đang ở giai đoạn nào.
-4. **Bỏ qua quan hệ giữa bản ghi:** kiểm thử từng đối tượng riêng lẻ nhưng không xác minh ràng buộc nghiệp vụ.
-5. **Dùng dữ liệu cố định chia sẻ:** các test ghi đè hoặc làm thay đổi trạng thái của nhau.
-6. **Phụ thuộc vào thứ tự chạy:** test chỉ đạt khi một test khác đã tạo dữ liệu trước đó.
-7. **Dùng dữ liệu sản xuất không kiểm soát:** tạo rủi ro về quyền riêng tư, bảo mật và tuân thủ.
-8. **Tạo trạng thái bằng cách bỏ qua bất biến:** dữ liệu test không thể tồn tại trong điều kiện thực tế nhưng lại được dùng làm bằng chứng.
-9. **Không kiểm tra dữ liệu trước khi chạy:** môi trường thay đổi khiến tiền điều kiện không còn đúng.
-10. **Không dọn dữ liệu:** làm ô nhiễm môi trường và gây lỗi cho các lần chạy sau.
-11. **Dùng dữ liệu quá nhỏ cho kiểm thử hiệu năng:** kết quả không đại diện cho quy mô thực tế.
-12. **Không ghi nguồn và phiên bản dữ liệu:** không thể tái tạo hoặc giải thích kết quả.
+1. **Using one dataset for every objective:** data fails to reflect the exact conditions of each rule.
+2. **Creating only valid data:** misses boundary data, invalid data, and abnormal states.
+3. **Not distinguishing data type from state:** knowing values without knowing what stage the object is in.
+4. **Ignoring record relationships:** testing objects in isolation without verifying business constraints.
+5. **Using shared mutable data:** tests overwrite or mutate each other's states.
+6. **Depending on execution order:** a test only passes when another test created data beforehand.
+7. **Using production data without controls:** creates privacy, security, and compliance risks.
+8. **Creating states by bypassing invariants:** test data cannot exist in real-world conditions yet is used as evidence.
+9. **Not verifying data before execution:** environment changes render preconditions invalid.
+10. **Not cleaning up data:** pollutes the environment and causes errors in subsequent runs.
+11. **Using overly small datasets for performance testing:** results do not represent real-world scale.
+12. **Not recording data source and version:** impossible to reproduce or explain results.
 
-## 13. Checklist xác định loại dữ liệu và trạng thái cần cho từng mục tiêu
+## 13. Checklist for Determining Data Types and States Required for Each Objective
 
-- [ ] Mục tiêu kiểm thử và quy tắc cần xác minh đã được mô tả rõ.
-- [ ] Đã xác định tiền điều kiện, dữ liệu đầu vào và kết quả cần quan sát.
-- [ ] Đã phân loại dữ liệu hợp lệ, không hợp lệ, biên và dữ liệu tham chiếu cần thiết.
-- [ ] Đã xác định dữ liệu giao dịch, lịch sử và quan hệ giữa các đối tượng.
-- [ ] Đã liệt kê trạng thái ban đầu và trạng thái đích liên quan.
-- [ ] Đã xem xét trạng thái theo thời gian, quyền sở hữu, xử lý bất đồng bộ và trạng thái chưa xác định.
-- [ ] Dữ liệu được chọn đủ để chứng minh mục tiêu nhưng không có phụ thuộc thừa.
-- [ ] Nguồn dữ liệu, fixture, factory hoặc cách sinh dữ liệu được xác định.
-- [ ] Dữ liệu nhạy cảm được phân loại và xử lý theo chính sách.
-- [ ] Dữ liệu được cô lập giữa các test case và lần chạy song song.
-- [ ] Có quy trình tạo, làm mới, giữ lại và dọn dữ liệu an toàn.
-- [ ] Đã chọn kỹ thuật bao phủ phù hợp như phân vùng tương đương, giá trị biên hoặc bảng quyết định.
-- [ ] Dữ liệu tích hợp, E2E và hiệu năng có tính đại diện phù hợp với mục tiêu.
-- [ ] Data ID được liên kết với test case, trạng thái và bằng chứng.
-- [ ] Có đủ thông tin để tái tạo kết quả và điều tra sai lệch.
+- [ ] Test objectives and rules to verify have been clearly described.
+- [ ] Preconditions, input data, and expected observable results have been identified.
+- [ ] Required valid, invalid, boundary, and reference data have been classified.
+- [ ] Transactional data, historical data, and object relationships have been identified.
+- [ ] Relevant initial and target states have been listed.
+- [ ] Time-based, ownership, asynchronous processing, and uncertain states have been considered.
+- [ ] Selected data is sufficient to prove the objective without redundant dependencies.
+- [ ] Data sources, fixtures, factories, or generation methods have been defined.
+- [ ] Sensitive data is classified and handled according to policy.
+- [ ] Data is isolated between test cases and parallel runs.
+- [ ] Safe creation, refresh, retention, and cleanup processes are in place.
+- [ ] Appropriate coverage techniques such as equivalence partitioning, boundary values, or decision tables have been selected.
+- [ ] Integration, E2E, and performance data are appropriately representative of the objective.
+- [ ] Data IDs are linked to test cases, states, and evidence.
+- [ ] Sufficient information is recorded to reproduce results and investigate discrepancies.
 
-Xác định đúng loại dữ liệu và trạng thái giúp mỗi trường hợp kiểm thử phản ánh một điều kiện nghiệp vụ cụ thể. Khi dữ liệu được chọn từ mục tiêu, có quan hệ và vòng đời rõ ràng, được cô lập và truy vết đầy đủ, nhóm có thể kiểm tra hành vi chính xác hơn, tái tạo lỗi dễ hơn và đưa ra kết luận chất lượng có căn cứ.
+Determining the right data types and states ensures each test case reflects a specific business condition. When data is selected from objectives, has clear relationships and lifecycles, and is properly isolated and traceable, the team can test behavior more accurately, reproduce defects more easily, and make well-grounded quality decisions.

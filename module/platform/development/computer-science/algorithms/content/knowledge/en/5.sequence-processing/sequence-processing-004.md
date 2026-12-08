@@ -1,85 +1,85 @@
-# Tổng tiền tố nhiều chiều
+# Multidimensional Prefix Sums
 
-## 1. Bài toán: truy vấn tổng nhiều vùng trên ma trận và khối dữ liệu
+## 1. Problem: Multi-Region Sum Queries on Matrices and Data Volumes
 
-Cho một mảng hai chiều A có R hàng và C cột. Nếu được hỏi một lần về tổng các phần tử trong hình chữ nhật, ta có thể duyệt từng ô của vùng cần tính. Nhưng khi có hàng nghìn hoặc hàng triệu truy vấn trên **cùng một ma trận ít thay đổi**, việc duyệt lại mọi ô cho từng truy vấn rất tốn thời gian.
+Given a 2D array `A` with `R` rows and `C` columns, if asked once for the sum of elements in a rectangle, we can scan every cell of the target region. However, when there are thousands or millions of queries on **the same rarely changing matrix**, rescanning every cell per query is very expensive.
 
-**Tổng tiền tố nhiều chiều (multidimensional prefix sum)** tiền xử lý tổng của các hình chữ nhật, hình hộp hoặc siêu hình hộp bắt đầu từ gốc tọa độ. Nhờ **nguyên lý bao hàm–loại trừ (inclusion–exclusion)**, tổng của một vùng bất kỳ có thể được tính bằng một số ít tổng tiền tố.
+**Multidimensional prefix sums** preprocess the sums of rectangles, boxes, or hyperboxes starting from the origin. Using the **inclusion–exclusion principle**, the sum of any arbitrary axis-aligned region can be computed from a small number of prefix sums.
 
-Cần phân biệt:
-- **1D:** mảng độ dài n, tiền tố lưu tổng từ đầu dãy tới một vị trí. Tổng đoạn lấy từ hai tiền tố.
-- **2D:** ma trận R × C, tiền tố lưu tổng hình chữ nhật từ góc trên trái; tổng vùng lấy từ **bốn** giá trị tiền tố.
-- **3D:** khối dữ liệu X × Y × Z, tiền tố lưu tổng hộp từ gốc; tổng hộp lấy từ **tám** giá trị tiền tố.
-- **d chiều:** miền truy vấn hình hộp theo từng trục; công thức tổng quát có **\(2^d\)** góc cộng/trừ khi d là số chiều.
+Distinctions by dimension:
+- **1D:** array of length `n`, prefix stores the sum from the start of the sequence to a position. A range sum comes from two prefixes.
+- **2D:** `R × C` matrix, prefix stores the sum of the rectangle from the top-left corner; a region sum comes from **four** prefix values.
+- **3D:** `X × Y × Z` data volume, prefix stores the sum of the box from the origin; a box sum comes from **eight** prefix values.
+- **`d`-dimensional:** axis-aligned hyperbox query region; the general formula involves **\(2^d\)** corner additions/subtractions when `d` is the number of dimensions.
 
-Ở đây, “tổng” là phép cộng các giá trị số; phương pháp trực tiếp còn áp dụng cho nhiều đại lượng cộng dồn khác, miễn có thể thực hiện phép trừ để loại phần nằm ngoài vùng truy vấn. Ví dụ dữ liệu có thể là số lượng vật thể trên lưới, nhiệt độ tích lũy hoặc điểm số tại các ô.
+Here, "sum" refers to adding numeric values; the direct method also applies to other cumulative quantities, provided subtraction can be performed to remove parts outside the query region. For instance, data could be object counts on a grid, accumulated temperature, or cell scores.
 
-**Điều kiện sử dụng quan trọng:** thuật toán tối ưu cho dữ liệu tĩnh hoặc nhiều truy vấn hơn số cập nhật. Khi thay đổi một phần tử, nhiều giá trị tiền tố có thể phải tính lại; cần phân biệt bài toán truy vấn tĩnh và bài toán cập nhật động.
+**Important usage condition:** the algorithm is optimal for static data or when queries greatly outnumber updates. When a single element changes, many prefix values may have to be recomputed; static query problems must be distinguished from dynamic update problems.
 
-## 2. Nhắc lại tiền tố một chiều
+## 2. Review of One-Dimensional Prefix Sums
 
-Với mảng A chỉ số 0..n−1, định nghĩa một mảng tiền tố có thêm phần tử đệm:
+For an array `A` indexed `0..n−1`, define a prefix array with one padding element:
 
 \[
 P[0]=0,\qquad
 P[i+1]=P[i]+A[i]\quad(0\le i<n).
 \]
 
-Do đó, \(P[t]\) là tổng của **t phần tử đầu tiên**, tức vùng nửa mở [0,t).
+Consequently, \(P[t]\) is the sum of the **first `t` elements**, i.e., the half-open interval `[0, t)`.
 
-Tổng đoạn nửa mở [l,r), với \(0\le l\le r\le n\), là:
+The sum of the half-open interval `[l, r)`, with \(0\le l\le r\le n\), is:
 
 \[
 sum(l,r)=P[r]-P[l].
 \]
 
-Nếu đề bài dùng đoạn đóng [l,r] và chỉ số 0-based thì đổi sang \(P[r+1]-P[l]\).
+If the problem uses a closed interval `[l, r]` and 0-based indexing, switch to \(P[r+1]-P[l]\).
 
-Mảng đệm P[0]=0 giúp tính đúng những đoạn bắt đầu tại 0 và cho phép đoạn rỗng l=r có tổng 0, không phải xử lý riêng chỉ số −1.
+The padding entry `P[0] = 0` ensures ranges starting at `0` are computed correctly and allows empty ranges `l = r` to have sum `0` without special-casing index `−1`.
 
-## 3. Xây dựng tổng tiền tố hai chiều (2D)
+## 3. Building Two-Dimensional (2D) Prefix Sums
 
-Cho ma trận A gồm R hàng, C cột, chỉ số gốc 0. Tạo ma trận tiền tố P kích thước **(R+1) × (C+1)** với hàng 0 và cột 0 đều bằng 0.
+Given a 0-indexed matrix `A` with `R` rows and `C` columns, create a prefix matrix `P` of size **(R+1) × (C+1)** with row `0` and column `0` all equal to `0`.
 
-**Định nghĩa chính xác:** \(P[i][j]\) là tổng các ô A thuộc các hàng [0,i) và cột [0,j), tức i hàng đầu và j cột đầu. Do vậy \(P[0][j]=P[i][0]=0\).
+**Exact definition:** \(P[i][j]\) is the sum of cells in `A` spanning rows `[0, i)` and columns `[0, j)`, i.e., the first `i` rows and first `j` columns. Hence \(P[0][j]=P[i][0]=0\).
 
-Công thức truy hồi cho \(1\le i\le R,\ 1\le j\le C\):
+Recurrence formula for \(1\le i\le R,\ 1\le j\le C\):
 
 \[
 \boxed{P[i][j]
 = A[i-1][j-1] + P[i-1][j] + P[i][j-1] - P[i-1][j-1]}
 \]
 
-**Vì sao đúng?** P[i−1][j] chứa tất cả ô phía trên; P[i][j−1] chứa tất cả ô phía trái. Khi cộng hai vùng, phần giao ở góc trên trái P[i−1][j−1] bị tính hai lần, nên phải trừ một lần. Cuối cùng cộng ô mới A[i−1][j−1]. Đây là phiên bản hai chiều của cộng tích lũy một chiều.
+**Why is this correct?** `P[i−1][j]` contains all cells above; `P[i][j−1]` contains all cells to the left. Adding the two regions counts the top-left intersection `P[i−1][j−1]` twice, so it must be subtracted once. Finally, add the new cell `A[i−1][j−1]`. This is the two-dimensional counterpart of 1D cumulative summation.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ma trận A (3 × 3):
+Matrix A (3 × 3):
  1   2   3
  4   5   6
  7   8   9
 
-Ma trận P (4 × 4), có hàng và cột đệm:
+Matrix P (4 × 4), with padding row and column:
  0   0   0   0
  0   1   3   6
  0   5  12  21
  0  12  27  45
 ~~~
 
-Chẳng hạn, \(P[2][2]=1+2+4+5=12\) và \(P[3][3]=45\), là tổng cả ma trận. Tổng hình chữ nhật góc phải dưới [5,6;8,9] là 28.
+For instance, \(P[2][2]=1+2+4+5=12\) and \(P[3][3]=45\), which is the sum of the entire matrix. The sum of the bottom-right rectangle `[5, 6; 8, 9]` is `28`.
 
-**Chi phí xây dựng:** Có R·C ô thật; mỗi ô chỉ cần vài phép cộng/trừ, nên thời gian **\(\Theta(RC)\)**. Lưu bảng tiền tố dùng bộ nhớ **\(\Theta(RC)\)** nếu R,C dương; ngoài bảng đầu ra, chỉ cần một số biến vòng lặp.
+**Construction cost:** there are `R·C` real cells; each cell requires only a few additions/subtractions, so time is **\(\Theta(RC)\)**. Storing the prefix table takes **\(\Theta(RC)\)** space when `R, C` are positive; aside from the output table, only a few loop variables are needed.
 
-## 4. Truy vấn tổng hình chữ nhật bằng bốn góc
+## 4. Querying a Rectangle Sum via Four Corners
 
-Giả sử truy vấn hình chữ nhật có góc trên trái (r1,c1) và góc dưới phải (r2,c2), **bao gồm cả hai đầu**, với:
+Suppose a rectangle query has top-left corner `(r1, c1)` and bottom-right corner `(r2, c2)`, **both inclusive**, with:
 
 \[
 0\le r1\le r2<R,\qquad 0\le c1\le c2<C.
 \]
 
-Với bảng P dùng thêm một hàng/cột đệm, công thức là:
+Using table `P` with one padding row/column, the formula is:
 
 \[
 \boxed{
@@ -91,44 +91,44 @@ P[r2+1][c2+1]
 }
 \]
 
-Có thể đọc công thức theo bốn bước:
+The formula can be read in four steps:
 
-1. Lấy tổng từ gốc tới góc dưới phải: \(P[r2+1][c2+1]\).
-2. Trừ vùng nằm **phía trên** hình chữ nhật: \(P[r1][c2+1]\).
-3. Trừ vùng nằm **bên trái** hình chữ nhật: \(P[r2+1][c1]\).
-4. Cộng lại vùng góc trên trái \(P[r1][c1]\), bởi vùng này bị trừ hai lần.
+1. Take the sum from the origin to the bottom-right corner: \(P[r2+1][c2+1]\).
+2. Subtract the region **above** the rectangle: \(P[r1][c2+1]\).
+3. Subtract the region **to the left** of the rectangle: \(P[r2+1][c1]\).
+4. Add back the top-left corner region \(P[r1][c1]\), because it was subtracted twice.
 
-Ví dụ trên A=1..9:
+Examples on `A = 1..9`:
 
-- Tổng cả ma trận: \(S(0,0,2,2)=P[3][3]=45\).
-- Tổng hình vuông 2×2 góc phải dưới: \(S(1,1,2,2)=45-6-12+1=28\).
-- Một ô ở giữa: \(S(1,1,1,1)=12-3-5+1=5\).
-- Một hàng hay một cột cũng được tính bằng đúng công thức này, không cần viết nhánh đặc biệt.
+- Whole matrix sum: \(S(0,0,2,2)=P[3][3]=45\).
+- Bottom-right `2×2` square sum: \(S(1,1,2,2)=45-6-12+1=28\).
+- Single center cell: \(S(1,1,1,1)=12-3-5+1=5\).
+- A single row or single column is computed by the exact same formula, with no special branches needed.
 
-**Mỗi truy vấn chỉ dùng bốn lần đọc P và một số hằng số phép toán:** thời gian \(\Theta(1)\), sau khi đã xây dựng P. Với Q truy vấn trên một ma trận tĩnh, tổng chi phí là **\(\Theta(RC+Q)\)** cộng chi phí đọc/ghi dữ liệu. Quét trực tiếp từng vùng có chi phí tỷ lệ với diện tích của từng truy vấn, trong trường hợp xấu nhất O(QRC).
+**Each query performs only four reads from `P` and a constant number of arithmetic operations:** \(\Theta(1)\) time once `P` is built. For `Q` queries on a static matrix, total cost is **\(\Theta(RC+Q)\)** plus I/O cost. Direct region scanning costs time proportional to each query's area, worst-case `O(QRC)`.
 
-### Dạng chỉ số nửa mở
+### Half-Open Indexing Form
 
-Nếu truy vấn được biểu diễn theo vùng hàng [r1,r2) và cột [c1,c2) với \(0\le r1\le r2\le R\), \(0\le c1\le c2\le C\), thì:
+If a query is expressed by row range `[r1, r2)` and column range `[c1, c2)` with \(0\le r1\le r2\le R\) and \(0\le c1\le c2\le C\), then:
 
 \[
 S=P[r2][c2]-P[r1][c2]-P[r2][c1]+P[r1][c1].
 \]
 
-Dạng nửa mở phù hợp với định nghĩa P và cho phép một chiều có độ dài 0, khi đó tổng là 0. Tuy nhiên, **không trộn** công thức nửa mở với tọa độ đoạn đóng: sai lệch một đơn vị là lỗi thường gặp nhất.
+The half-open form matches the definition of `P` directly and allows a dimension of length `0`, giving sum `0`. However, **do not mix** the half-open formula with closed-range coordinates: off-by-one errors are the most common mistake.
 
-## 5. Mở rộng lên ba chiều (3D)
+## 5. Extension to Three Dimensions (3D)
 
-Với mảng A có ba trục X × Y × Z, định nghĩa bảng P có kích thước (X+1) × (Y+1) × (Z+1):
+For a 3D array `A` of dimensions `X × Y × Z`, define table `P` of size `(X+1) × (Y+1) × (Z+1)`:
 
 \[
 P[i][j][k]
 =\sum_{0\le x<i}\sum_{0\le y<j}\sum_{0\le z<k}A[x][y][z].
 \]
 
-Mọi mặt có ít nhất một tọa độ bằng 0 đều có tổng 0.
+Any face with at least one coordinate equal to `0` has sum `0`.
 
-Công thức xây dựng từ bảy vùng tiền tố lân cận và ô hiện tại:
+Construction formula from seven neighboring prefix regions and the current cell:
 
 \[
 \begin{aligned}
@@ -139,9 +139,9 @@ P[i][j][k] ={}& A[i-1][j-1][k-1]\\
 \end{aligned}
 \]
 
-Ba vùng mặt được cộng; ba vùng giao đôi bị trừ; vùng giao ba bị cộng lại. Cấu trúc dấu **+ − +** phản ánh nguyên lý bao hàm–loại trừ.
+Three face regions are added; three pairwise intersections are subtracted; the triple intersection is added back. The **+ − +** sign pattern reflects the inclusion–exclusion principle.
 
-Với hình hộp nửa mở [x1,x2) × [y1,y2) × [z1,z2), tổng là:
+For a half-open box `[x1, x2) × [y1, y2) × [z1, z2)`, the sum is:
 
 \[
 \begin{aligned}
@@ -152,23 +152,23 @@ S={}&P[x2][y2][z2]\\
 \end{aligned}
 \]
 
-Có **tám góc**: một góc toàn cận trên mang dấu +, ba góc thay một tọa độ bằng cận dưới mang dấu −, ba góc thay hai tọa độ bằng cận dưới mang dấu +, và góc toàn cận dưới mang dấu −.
+There are **eight corners**: one corner with all upper bounds carrying `+`, three corners replacing one coordinate with its lower bound carrying `−`, three corners replacing two coordinates with their lower bounds carrying `+`, and the corner with all lower bounds carrying `−`.
 
-Ví dụ khối 2×2×2:
+Example `2×2×2` cube:
 
 ~~~text
-Lớp x=0:          Lớp x=1:
+Layer x=0:        Layer x=1:
 1   2             5   6
 3   4             7   8
 ~~~
 
-Tổng cả khối là \(1+2+\cdots+8=36\). Tổng riêng lớp x=1 (cả hai chiều y,z) bằng \(5+6+7+8=26\). Cả hai truy vấn chỉ lấy tối đa tám giá trị từ bảng P, không cần duyệt lại ô của hộp.
+The sum of the whole cube is \(1+2+\cdots+8=36\). The sum of just layer `x = 1` (across both `y, z`) equals \(5+6+7+8=26\). Both queries read at most eight values from `P`, without scanning the cells of the box again.
 
-**Độ phức tạp:** xây dựng 3D tốn \(\Theta(XYZ)\) thời gian, lưu P tốn \(\Theta(XYZ)\) bộ nhớ và truy vấn hộp tốn \(\Theta(1)\) vì số góc cố định là 8.
+**Complexity:** 3D construction takes \(\Theta(XYZ)\) time, storing `P` takes \(\Theta(XYZ)\) space, and a box query takes \(\Theta(1)\) because the number of corners is fixed at `8`.
 
-## 6. Mã Java 17+ đầy đủ cho 2D và 3D
+## 6. Complete Java 17+ Code for 2D and 3D
 
-Tạo tệp **MultiDimensionalPrefixSumDemo.java**. Mã dùng kiểu long để chứa tổng và một lớp riêng cho mỗi số chiều. Giao diện sum dùng **tọa độ đóng, chỉ số bắt đầu từ 0**: đầu dưới và đầu trên đều thuộc vùng truy vấn.
+Create the file **MultiDimensionalPrefixSumDemo.java**. The code uses `long` for sums and a dedicated class for each dimensionality. The `sum` interface uses **closed coordinates, 0-based indexing**: both lower and upper bounds are included in the queried region.
 
 ~~~java
 public final class MultiDimensionalPrefixSumDemo {
@@ -311,14 +311,14 @@ public final class MultiDimensionalPrefixSumDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac MultiDimensionalPrefixSumDemo.java
 java MultiDimensionalPrefixSumDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 2D whole = 45
@@ -328,17 +328,17 @@ Kết quả stdout:
 3D second layer = 26
 ~~~
 
-Giải thích mã:
-- **Prefix2D** tạo hàng/cột đệm và tính từng ô dựa trên hàng phía trên, cột phía trái và vùng giao. Hàm sum dùng công thức bốn góc.
-- **Prefix3D** xác minh khối đầu vào có dạng chữ nhật ba chiều (không có tầng/hàng lệch kích thước), tính công thức bảy tiền tố lân cận và một ô dữ liệu. Hàm sum dùng công thức tám góc.
-- Hàm main kiểm tra truy vấn cả miền, một vùng con, một ô 2D và một lớp 3D. Phép cộng nguyên được nâng lên kiểu long nhờ các toán hạng prefix kiểu long; vẫn cần lưu ý tổng vượt phạm vi long sẽ tràn số.
-- Các hàm sum chỉ chấp nhận **vùng không rỗng** biểu diễn bằng tọa độ đóng. Một vùng rỗng có thể được hỗ trợ bằng giao diện nửa mở riêng nếu bài toán cần; không tự gán nó cho cách gọi bottom < top hiện tại.
+Code explanation:
+- **Prefix2D** creates the padding row/column and computes each cell from the row above, column to the left, and intersection region. `sum` uses the four-corner formula.
+- **Prefix3D** verifies the input volume is a rectangular 3D box (no uneven layers/rows), applies the formula with seven neighboring prefixes and one data cell. `sum` uses the eight-corner formula.
+- `main` tests querying the whole domain, a sub-region, a single 2D cell, and a 3D layer. Integer addition is widened to `long` because the `prefix` operands are `long`; note that sums exceeding the `long` range will still overflow.
+- Both `sum` methods accept only **non-empty regions** expressed in closed coordinates. Empty regions can be supported by a separate half-open interface if a problem needs them; do not silently reinterpret `bottom < top` calls as empty.
 
-Mã minh họa dữ liệu tĩnh; sau khi xây dựng bảng P, nếu sửa phần tử trong matrix hoặc cube thì P **không tự cập nhật**.
+The code illustrates static data; after building table `P`, modifying elements in `matrix` or `cube` **does not automatically update** `P`.
 
-## 7. Công thức d chiều và bao hàm–loại trừ
+## 7. `d`-Dimensional Formula and Inclusion–Exclusion
 
-Với d chiều, mỗi tọa độ theo trục t nằm trong [0, n_t). Ta dùng bảng tiền tố:
+In `d` dimensions, each coordinate along axis `t` lies in `[0, n_t)`. We use the prefix table:
 
 \[
 P(b_1,\ldots,b_d)
@@ -346,13 +346,13 @@ P(b_1,\ldots,b_d)
  A(i_1,\ldots,i_d).
 \]
 
-Truy vấn siêu hình hộp nửa mở:
+Half-open hyperbox query:
 
 \[
 [l_1,r_1)\times\cdots\times[l_d,r_d).
 \]
 
-Đối với mỗi vector nhị phân \(\varepsilon\in\{0,1\}^d\), chọn tọa độ góc \(t_j=l_j\) khi \(\varepsilon_j=1\), còn \(t_j=r_j\) khi \(\varepsilon_j=0\). Khi ấy:
+For each binary vector \(\varepsilon\in\{0,1\}^d\), choose corner coordinate \(t_j=l_j\) when \(\varepsilon_j=1\), and \(t_j=r_j\) when \(\varepsilon_j=0\). Then:
 
 \[
 \boxed{
@@ -362,67 +362,67 @@ P(t_1,\ldots,t_d)
 }
 \]
 
-Ý nghĩa: bắt đầu bằng vùng tiền tố có tất cả tọa độ là cận trên, trừ các vùng ngoài giới hạn thấp của từng trục, cộng lại các giao hai trục, rồi tiếp tục đổi dấu theo số trục được chọn về cận dưới. Có đúng **2^d lựa chọn góc**.
+Interpretation: start with the prefix region whose coordinates are all upper bounds, subtract the regions below the lower limit along each single axis, add back pairwise axis intersections, and continue alternating signs according to the number of axes set to their lower bound. There are exactly **\(2^d\) corner combinations**.
 
-- Với d=1 có 2 góc, đúng công thức tiền tố một chiều.
-- Với d=2 có 4 góc, đúng công thức hình chữ nhật.
-- Với d=3 có 8 góc, đúng công thức hình hộp.
+- For `d = 1`, there are `2` corners, matching the 1D prefix formula.
+- For `d = 2`, there are `4` corners, matching the rectangle formula.
+- For `d = 3`, there are `8` corners, matching the box formula.
 
-Nếu d cố định nhỏ, một truy vấn dùng O(1) phép toán theo kích thước mỗi chiều; nếu coi d là biến đầu vào, chi phí truy vấn là **O(2^d)**. Gọi \(N=\prod_{j=1}^{d}n_j\) là số phần tử của khối. Bảng tiền tố có \(\prod(n_j+1)\) ô; có thể xây dựng bằng **d lượt cộng dồn lần lượt trên từng trục**, tốn O(d·N) công việc cho vùng không tính các mặt đệm, hoặc dùng truy hồi bao hàm–loại trừ trực tiếp với O(2^d) thành phần cho mỗi ô. Bộ nhớ tỷ lệ số ô tiền tố được lưu, và có thể trở nên rất lớn khi số chiều tăng.
+If `d` is a small constant, one query uses O(1) operations relative to the sizes along each dimension; if `d` is treated as an input variable, query cost is **O(\(2^d\))**. Let \(N=\prod_{j=1}^{d}n_j\) be the number of elements in the volume. The prefix table has \(\prod(n_j+1)\) cells; it can be built by **performing `d` sequential cumulative passes, one along each axis**, taking O(`d·N`) work for the non-padding region, or using direct inclusion–exclusion recurrence with O(\(2^d\)) terms per cell. Memory scales with the number of stored prefix cells and can grow very large as dimensionality increases.
 
-## 8. Độ phức tạp, cập nhật dữ liệu và lựa chọn cấu trúc
+## 8. Complexity, Data Updates, and Choosing a Structure
 
-| Phương pháp | Tiền xử lý | Truy vấn tổng 2D | Cập nhật điểm |
+| Method | Preprocessing | 2D sum query | Point update |
 |---|---|---|---|
-| Duyệt từng hình chữ nhật | O(1) ngoài dữ liệu đầu vào | O(diện tích vùng) | O(1) |
-| Bảng tổng tiền tố 2D | \(\Theta(RC)\) | \(\Theta(1)\) | Có thể ảnh hưởng \(\Theta(RC)\) giá trị tiền tố |
-| Fenwick Tree 2D (BIT) | Tùy cách xây dựng, có thể O(RC log R log C) bằng cập nhật điểm | O(log R log C) | O(log R log C) |
-| Segment Tree 2D | Phụ thuộc triển khai | Thường O(log R log C) | Thường O(log R log C) |
+| Scan each rectangle | O(1) beyond input data | O(region area) | O(1) |
+| 2D prefix sum table | \(\Theta(RC)\) | \(\Theta(1)\) | May affect \(\Theta(RC)\) prefix values |
+| 2D Fenwick Tree (BIT) | Depends on construction; O(`RC log R log C`) via point updates | O(`log R log C`) | O(`log R log C`) |
+| 2D Segment Tree | Implementation-dependent | Typically O(`log R log C`) | Typically O(`log R log C`) |
 
-**Vì sao cập nhật điểm khó với bảng tiền tố?** Nếu thay A[r][c] thêm \(\Delta\), mọi P[i][j] với \(i>r\) và \(j>c\) đều tăng \(\Delta\). Số ô bị ảnh hưởng là (R−r)(C−c), trong trường hợp xấu nhất là RC. Nếu các cập nhật và truy vấn đan xen liên tục, Fenwick 2D hoặc một cấu trúc dữ liệu động phù hợp thường tốt hơn.
+**Why are point updates hard with a prefix table?** Changing `A[r][c]` by \(\Delta\) increases every `P[i][j]` with \(i>r\) and \(j>c\) by \(\Delta\). The number of affected cells is `(R − r)(C − c)`, which is `RC` in the worst case. If updates and queries interleave continuously, a 2D Fenwick tree or an appropriate dynamic structure is usually better.
 
-**Phân biệt với mảng sai phân nhiều chiều:** Khi yêu cầu là “cộng \(\Delta\) vào nhiều hình chữ nhật, rồi mới kết xuất ma trận cuối cùng”, mảng sai phân 2D có thể ghi một cập nhật vùng qua bốn góc và sau đó lấy tổng tiền tố để khôi phục giá trị. Đây là **bài toán cập nhật vùng hàng loạt**, khác với “tính tổng vùng nhiều lần trên ma trận tĩnh”. Không thay một cấu trúc bằng cấu trúc kia mà không xét loại truy vấn và thời điểm cập nhật.
+**Distinction from multidimensional difference arrays:** when the requirement is "add \(\Delta\) to many rectangles, and only output the final matrix at the end," a 2D difference array can record each region update at four corners and then take prefix sums to recover values. This is a **batch range-update problem**, distinct from "computing region sums repeatedly on a static matrix." Do not swap one structure for the other without checking the query type and update timing.
 
-**Lựa chọn kiểu dữ liệu:** Nếu A chứa int, tổng của nhiều ô có thể vượt phạm vi int; long giúp giảm nguy cơ nhưng không bảo đảm tuyệt đối. Khi dữ liệu cực lớn cần kết quả chính xác, phải xét kiểm tra tràn số hoặc kiểu số nguyên lớn hơn. Số thực dấu phẩy động có thể tích lũy sai số do thứ tự cộng/trừ; đặt dung sai kiểm thử phù hợp nếu dùng double.
+**Choosing numeric types:** if `A` holds `int` values, the sum of many cells can exceed the `int` range; `long` reduces the risk but does not guarantee immunity. When huge values require exact answers, consider overflow checking or larger integer types. Floating-point numbers can accumulate rounding errors depending on addition/subtraction order; use suitable tolerances in tests if using `double`.
 
-## 9. Lỗi phổ biến và ca kiểm thử
+## 9. Common Mistakes and Test Cases
 
-1. **Trộn chỉ số 0-based và 1-based:** P được đệm một hàng/cột/mặt 0. Truy vấn tọa độ đóng [r1..r2] phải dùng r2+1 trong P.
-2. **Quên dấu cộng lại vùng giao:** Trong 2D, sau hai phép trừ trên và trái, phần giao bị trừ hai lần; phải cộng P[r1][c1].
-3. **3D thiếu một trong tám góc hoặc nhầm dấu:** Ba góc một cận dưới có dấu −, ba góc hai cận dưới có dấu +, góc ba cận dưới có dấu −.
-4. **Thiếu hàng/cột đệm:** Truy vấn chạm cạnh trên hoặc trái dẫn tới chỉ số âm hoặc quá nhiều trường hợp đặc biệt. Dùng P kích thước R+1, C+1.
-5. **Chỉ kiểm thử số dương:** Các công thức vẫn đúng với số âm và số 0; kiểm thử thêm âm/dương xen kẽ để phát hiện lỗi dấu.
-6. **Cho rằng P thay đổi khi sửa A:** Bảng tiền tố là dữ liệu đã tiền xử lý; cần xây dựng lại hoặc chuyển sang cấu trúc động.
-7. **Quên bộ nhớ tăng theo tích các chiều:** Khối 3D và d chiều có thể vượt giới hạn bộ nhớ ngay cả khi mỗi chiều không quá lớn.
-8. **Dùng int để chứa tổng lớn:** Có thể tràn số âm thầm; cân nhắc long hoặc số nguyên chính xác lớn hơn.
-9. **Chấp nhận ma trận bị lệch hàng:** Phải xác định rõ ma trận chữ nhật; mảng jagged trong Java cần được xác minh trước khi xây dựng P.
-10. **Tuyên bố O(1) khi d thay đổi:** O(1) đúng khi số chiều cố định; tổng quát cần \(2^d\) góc.
-11. **Không định nghĩa vùng rỗng:** Công thức nửa mở trả 0 khi một chiều có độ dài 0; API dùng tọa độ đóng cần quy định rõ đầu vào rỗng là lỗi hay kết quả 0.
-12. **Nhầm tổng vùng với cực đại vùng:** Phép cộng/trừ theo bao hàm–loại trừ không áp dụng tương tự cho max/min; cần cấu trúc và lập luận khác.
+1. **Mixing 0-based and 1-based indexing:** `P` is padded by one zero row/column/face. Querying closed coordinates `[r1..r2]` must use `r2 + 1` in `P`.
+2. **Forgetting to add back the intersection:** in 2D, after subtracting top and left, the intersection is subtracted twice; `P[r1][c1]` must be added back.
+3. **Missing one of the eight 3D corners or getting signs wrong:** three single-lower-bound corners take `−`, three two-lower-bound corners take `+`, and the three-lower-bound corner takes `−`.
+4. **Omitting padding rows/columns:** queries touching the top or left border lead to negative indices or excessive special cases. Use `P` of size `R + 1` by `C + 1`.
+5. **Testing only positive numbers:** the formulas still hold for negative numbers and zeros; include mixed negative/positive tests to expose sign errors.
+6. **Assuming `P` updates when `A` is modified:** a prefix table is preprocessed data; it must be rebuilt or replaced by a dynamic structure.
+7. **Forgetting memory grows as the product of dimensions:** 3D and `d`-D volumes can exceed memory limits even when each individual dimension seems modest.
+8. **Using `int` for large sums:** silent overflow can occur; consider `long` or arbitrary-precision integers.
+9. **Accepting ragged matrices:** explicitly enforce rectangular dimensions; Java jagged arrays must be validated before building `P`.
+10. **Claiming O(1) when `d` varies:** O(1) holds only for fixed dimensionality; in general, \(2^d\) corners are needed.
+11. **Leaving empty regions undefined:** half-open formulas yield `0` when any dimension has length `0`; APIs using closed coordinates should specify whether empty inputs are errors or return `0`.
+12. **Confusing region sums with region maxima:** inclusion–exclusion addition/subtraction does not carry over to `max`/`min`; different structures and reasoning are needed.
 
-Các ca kiểm thử nên có:
-- Ma trận 1×1; truy vấn toàn miền, một ô, hàng/cột sát biên, góc trên trái và góc dưới phải.
-- Ma trận có số âm/0; tổng vùng giao nhau; nhiều truy vấn lặp lại trên cùng một bảng.
-- Khối 3D 1×1×1, 2×2×2, truy vấn riêng một lớp, một đường, một ô và toàn bộ khối.
-- Tọa độ ngoài miền hoặc đảo chiều, ma trận rỗng và các hàng không đồng kích thước theo hợp đồng API.
+Recommended test cases:
+- `1×1` matrix; whole-domain query, single cell, border rows/columns, top-left and bottom-right corners.
+- Matrix with negative numbers and zeros; overlapping region sums; many repeated queries on the same table.
+- `1×1×1` and `2×2×2` 3D volumes; querying a single layer, a single line, a single cell, and the entire cube.
+- Out-of-bounds or inverted coordinates, empty matrices, and uneven row lengths per the API contract.
 
-**Kiểm thử chéo:** Với ma trận nhỏ, viết phép tính trực tiếp bằng vòng lặp qua các ô trong từng vùng, so sánh với tổng từ bảng tiền tố cho mọi hình chữ nhật hợp lệ. Với khối nhỏ 3D, làm tương tự qua ba vòng lặp cho mọi hình hộp. Cách này đặc biệt hữu ích để phát hiện lỗi cộng/trừ và lệch chỉ số.
+**Cross-check testing:** for small matrices, write a direct loop over the cells in each region and compare with the prefix table sum for all valid rectangles. For small 3D volumes, do the same with triple nested loops over all boxes. This is especially effective at catching sign and off-by-one errors.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-**Câu 1.** Cho A = [[1,2,3],[4,5,6],[7,8,9]]. Tổng vùng có hai góc (1,1) và (2,2) là bao nhiêu?  
-**Đáp án:** \(5+6+8+9=28\). Từ bảng P: \(45-6-12+1=28\).
+**Question 1.** Given `A = [[1,2,3],[4,5,6],[7,8,9]]`, what is the sum of the region with corners `(1, 1)` and `(2, 2)`?  
+**Answer:** \(5+6+8+9=28\). From table `P`: \(45-6-12+1=28\).
 
-**Câu 2.** Vì sao bảng P được tạo lớn hơn A một hàng và một cột?  
-**Đáp án:** Để biểu diễn tiền tố rỗng bằng 0, cho phép truy vấn chạm biên trên/trái mà không cần tham chiếu chỉ số âm.
+**Question 2.** Why is table `P` created one row and one column larger than `A`?  
+**Answer:** To represent empty prefixes as `0`, allowing queries touching the top/left edges without referencing negative indices.
 
-**Câu 3.** Một bảng tiền tố 3D cần đọc bao nhiêu góc để tính tổng hình hộp bất kỳ?  
-**Đáp án:** Tám góc theo bao hàm–loại trừ. Với d chiều có \(2^d\) góc.
+**Question 3.** How many corners must a 3D prefix table read to compute any box sum?  
+**Answer:** Eight corners by inclusion–exclusion. In `d` dimensions, there are \(2^d\) corners.
 
-**Câu 4.** Sau khi xây P, sửa một ô A[0][0] thêm 10 rồi truy vấn P cũ có đúng không?  
-**Đáp án:** Không. Tất cả tiền tố chứa ô đó phải được cập nhật thêm 10; nếu dùng bảng tĩnh, phải cập nhật hoặc xây lại trước khi truy vấn.
+**Question 4.** After building `P`, if we add `10` to `A[0][0]`, is querying the old `P` still correct?  
+**Answer:** No. Every prefix containing that cell must be increased by `10`; with a static table, it must be updated or rebuilt before querying.
 
-**Câu 5.** Nếu mỗi chiều có kích thước n và số chiều d là một biến, bảng tiền tố cần xấp xỉ bao nhiêu ô?  
-**Đáp án:** \((n+1)^d\) ô khi có đệm, và một truy vấn hộp tổng quát sử dụng \(2^d\) tổ hợp góc. Đây là lý do phải cân nhắc số chiều và bộ nhớ ngay khi thiết kế.
+**Question 5.** If each dimension has size `n` and dimensionality `d` is a variable, approximately how many cells does the prefix table need?  
+**Answer:** \((n+1)^d\) cells with padding, and a general box query uses \(2^d\) corner combinations. This is why dimensionality and memory must be considered upfront at design time.
 
-**Ghi nhớ:** Tổng tiền tố nhiều chiều là cách **đánh đổi tiền xử lý và bộ nhớ lấy truy vấn tổng vùng nhanh**. Giữ nhất quán tọa độ nửa mở hoặc đóng, dùng các mặt đệm bằng 0, và áp dụng bao hàm–loại trừ với dấu chính xác theo số trục chọn cận dưới.
+**Key takeaway:** multidimensional prefix sums **trade preprocessing and memory for fast region sum queries**. Keep half-open or closed coordinates consistent, use zero-padded faces, and apply inclusion–exclusion with signs determined by the number of lower-bound coordinates selected.

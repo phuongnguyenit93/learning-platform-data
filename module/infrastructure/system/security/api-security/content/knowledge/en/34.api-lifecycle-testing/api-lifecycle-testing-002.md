@@ -1,40 +1,40 @@
-# Authorization test theo role, object và tenant
+# Authorization tests by role, object, and tenant
 
-## 1. Vì sao phải kiểm thử authorization theo nhiều chiều?
+## 1. Why test authorization across multiple dimensions?
 
-Authentication trả lời câu hỏi caller là ai. Authorization quyết định caller đó được phép thực hiện hành động nào, trên tài nguyên nào, trong tenant nào và với những thuộc tính dữ liệu nào. Một request có access token hợp lệ vẫn có thể truy cập sai invoice, sửa shipment của đối tác khác hoặc nâng quyền bằng cách gửi thêm field `role`.
+Authentication answers who the caller is. Authorization decides which actions that caller is allowed to perform, on which resources, within which tenant, and on which data properties. A request with a valid access token can still access the wrong invoice, modify another partner's shipment, or escalate privileges by sending an extra `role` field.
 
-Vì vậy, kiểm thử authorization không thể chỉ xác nhận rằng user chưa đăng nhập nhận `401` và user đã đăng nhập nhận `200`. Cần chứng minh policy đúng trên từng chiều:
+Therefore, authorization testing cannot merely confirm that an unauthenticated user receives `401` and an authenticated user receives `200`. It is necessary to prove the policy is right across every dimension:
 
-- **Role/principal:** user, partner, service hoặc administrator có nhóm quyền nào?
-- **Function/action:** principal được gọi chức năng nào, với HTTP method hoặc operation nào?
-- **Object/resource:** principal có quan hệ hợp lệ với object cụ thể không?
-- **Tenant boundary:** object thuộc tenant nào và caller có được truy cập tenant đó không?
-- **Property/field:** caller được đọc hoặc sửa những thuộc tính nào?
-- **Context/state:** trạng thái nghiệp vụ, approval, thời gian, ownership hoặc điều kiện khác có cho phép hành động không?
+- **Role/principal:** which permission group does the user, partner, service, or administrator have?
+- **Function/action:** which functions, HTTP methods, or operations can the principal call?
+- **Object/resource:** does the principal have a valid relationship with the specific object?
+- **Tenant boundary:** which tenant does the object belong to and is the caller allowed to access that tenant?
+- **Property/field:** which attributes can the caller read or modify?
+- **Context/state:** do business state, approvals, time, ownership, or other conditions permit the action?
 
-Các chiều này tương ứng với những lỗi phổ biến như Broken Function Level Authorization (BFLA), Broken Object Level Authorization (BOLA/IDOR) và Broken Object Property Level Authorization (BOPLA/mass assignment hoặc excessive data exposure). Một endpoint có thể vượt qua test role nhưng vẫn có BOLA; test object ownership nhưng bỏ sót tenant boundary; hoặc bảo vệ `GET` nhưng để `PATCH` thay đổi field nhạy cảm.
+These dimensions correspond to common vulnerabilities such as Broken Function Level Authorization (BFLA), Broken Object Level Authorization (BOLA/IDOR), and Broken Object Property Level Authorization (BOPLA/mass assignment or excessive data exposure). An endpoint can pass role tests yet still have BOLA; test object ownership yet miss the tenant boundary; or protect `GET` while letting `PATCH` modify sensitive fields.
 
-## 2. Xác định policy trước khi viết test
+## 2. Define the policy before writing tests
 
-Test phải xuất phát từ quy tắc nghiệp vụ có thể kiểm chứng, không suy đoán quyền từ tên role hoặc cấu trúc URL. Với mỗi operation, mô tả principal, action, resource, scope và điều kiện.
+Tests must derive from verifiable business rules, not from guessing permissions based on role names or URL structure. For each operation, describe the principal, action, resource, scope, and conditions.
 
-Ví dụ policy cho hệ thống đơn hàng:
+Example policy for an ordering system:
 
-| Principal | Action | Resource/condition | Kết quả |
+| Principal | Action | Resource/condition | Outcome |
 |---|---|---|---|
-| Customer | `order.read` | Đơn hàng thuộc chính customer và tenant hiện tại. | Allow. |
-| Customer | `order.cancel` | Đơn hàng thuộc customer, trạng thái còn cho phép hủy. | Allow nếu state hợp lệ. |
-| Customer | `order.read` | Đơn hàng của customer khác. | Deny. |
-| Support agent | `order.read` | Tenant nằm trong phạm vi được phân công và có purpose hợp lệ. | Allow theo policy hỗ trợ. |
-| Support agent | `order.refund` | Không có permission hoàn tiền hoặc approval. | Deny. |
-| Tenant admin | `member.invite` | Thành viên thuộc tenant của admin. | Allow. |
-| Tenant admin | `tenant.billing.update` | Tenant khác. | Deny. |
-| Fulfillment service | `shipment.update` | Shipment được giao cho service/partner đó; chỉ field trạng thái giao hàng. | Allow theo contract. |
-| Fulfillment service | `order.refund` | Không thuộc chức năng của service. | Deny. |
-| Anonymous | `order.read` | Bất kỳ đơn hàng riêng tư nào. | Deny. |
+| Customer | `order.read` | Order belongs to the customer and current tenant. | Allow. |
+| Customer | `order.cancel` | Order belongs to the customer, state still allows cancellation. | Allow if state is valid. |
+| Customer | `order.read` | Another customer's order. | Deny. |
+| Support agent | `order.read` | Tenant is within assigned scope and has a valid purpose. | Allow per support policy. |
+| Support agent | `order.refund` | Lacks refund permission or approval. | Deny. |
+| Tenant admin | `member.invite` | Member belongs to the admin's tenant. | Allow. |
+| Tenant admin | `tenant.billing.update` | Different tenant. | Deny. |
+| Fulfillment service | `shipment.update` | Shipment assigned to that service/partner; delivery status fields only. | Allow per contract. |
+| Fulfillment service | `order.refund` | Not part of the service's function. | Deny. |
+| Anonymous | `order.read` | Any private order. | Deny. |
 
-Một policy record nên xác định rõ:
+A policy record should explicitly state:
 
 ```text
 principal type + principal id + role/scope
@@ -46,35 +46,35 @@ business state + approval/context
 expected decision + expected side effects
 ```
 
-Nếu policy chưa nói rõ ai được làm gì trên object nào, chưa thể viết test đáng tin cậy. Hãy làm rõ với owner nghiệp vụ/security trước khi dùng kết quả test để kết luận endpoint an toàn.
+If the policy does not yet clarify who can do what on which object, reliable tests cannot be written. Clarify with the business/security owner before using test results to conclude an endpoint is safe.
 
-## 3. Ma trận role và function
+## 3. Role and function matrix
 
-Role/function test xác minh caller được gọi đúng nhóm thao tác. Hãy lập ma trận theo endpoint và method, không chỉ theo controller hoặc URL prefix.
+Role/function tests verify the caller can invoke the right set of operations. Build the matrix by endpoint and method, not only by controller or URL prefix.
 
 | Operation | Anonymous | Customer | Support | Tenant admin | Internal service |
 |---|---:|---:|---:|---:|---:|
 | `GET /orders/{id}` | Deny | Own object | Assigned scope | Policy-defined | Contract-defined |
-| `POST /orders` | Deny | Allow | Deny | Policy-defined | Allow nếu được giao |
-| `PATCH /orders/{id}/address` | Deny | Own object, state hợp lệ | Theo policy | Theo policy | Deny nếu không cần |
-| `POST /orders/{id}/refund` | Deny | Deny | Có permission + approval | Có permission + approval | Chỉ refund service |
+| `POST /orders` | Deny | Allow | Deny | Policy-defined | Allow if assigned |
+| `PATCH /orders/{id}/address` | Deny | Own object, valid state | Per policy | Per policy | Deny if unnecessary |
+| `POST /orders/{id}/refund` | Deny | Deny | Has permission + approval | Has permission + approval | Refund service only |
 | `POST /tenants/{id}/members` | Deny | Deny | Deny | Own tenant | Identity service |
-| `DELETE /admin/users/{id}` | Deny | Deny | Theo quyền riêng | Không mặc định | Admin service |
+| `DELETE /admin/users/{id}` | Deny | Deny | Per dedicated permission | Not by default | Admin service |
 
-Các giá trị “Policy-defined” cần được thay bằng quyết định cụ thể trước khi hoàn thiện test. Không để ô trống được hiểu ngầm là allow. Mặc định nên là deny khi principal, route hoặc policy không xác định.
+Values marked "Policy-defined" must be replaced with concrete decisions before finalizing tests. Do not let blank cells be implicitly understood as allow. The default should be deny when principal, route, or policy is undefined.
 
-Kiểm thử cả chiều ngang và chiều dọc:
+Test both horizontal and vertical dimensions:
 
-- **Vertical privilege escalation:** user thường thử gọi chức năng admin, support hoặc operator.
-- **Horizontal privilege escalation:** user cùng role thử truy cập object của user khác.
-- **Cross-tenant access:** principal hợp lệ ở tenant A thử đọc/ghi object của tenant B.
-- **Service identity misuse:** service hợp lệ gọi operation vượt scope hoặc giả mạo user/tenant khác.
+- **Vertical privilege escalation:** regular user tries to call admin, support, or operator functions.
+- **Horizontal privilege escalation:** user with the same role tries to access another user's object.
+- **Cross-tenant access:** valid principal in tenant A tries to read/write tenant B's object.
+- **Service identity misuse:** valid service calls operations beyond its scope or impersonates another user/tenant.
 
-## 4. Thiết kế test data có thể phát hiện lỗi
+## 4. Design test data capable of catching bugs
 
-Test fixture cần chứa đủ đối tượng để phân biệt allow và deny. Một fixture chỉ có một user và một object thường không phát hiện được IDOR hoặc tenant isolation failure.
+Test fixtures must contain enough entities to distinguish allow from deny. A fixture with only one user and one object usually cannot detect IDOR or tenant isolation failures.
 
-Ví dụ fixture tối thiểu:
+Minimal fixture example:
 
 | Principal | Role | Tenant | Object |
 |---|---|---|---|
@@ -86,78 +86,78 @@ Ví dụ fixture tối thiểu:
 | `fulfillment-A` | Service identity | `tenant-A` | Assigned shipment `ship-A1` |
 | `anonymous` | None | None | None |
 
-Với fixture này có thể test:
+With this fixture you can test:
 
-- Alice đọc `order-A1`: allow.
-- Alice đọc `order-A2`: deny dù cùng tenant và cùng resource type.
-- Alice đọc `order-B1`: deny vì khác tenant.
-- Carol đọc `order-B1`: allow.
-- Support đọc case được phân công: allow; đọc case ngoài scope: deny.
-- Fulfillment service cập nhật trạng thái shipment được giao: allow; cập nhật payment/refund: deny.
-- Anonymous đọc bất kỳ order riêng tư nào: deny.
+- Alice reads `order-A1`: allow.
+- Alice reads `order-A2`: deny even though same tenant and same resource type.
+- Alice reads `order-B1`: deny because different tenant.
+- Carol reads `order-B1`: allow.
+- Support reads assigned case: allow; reads out-of-scope case: deny.
+- Fulfillment service updates assigned shipment status: allow; updates payment/refund: deny.
+- Anonymous reads any private order: deny.
 
-Giữ fixture đơn giản và đặt tên thể hiện tenant/owner. Không dùng một ID ngẫu nhiên mà test author không thể nhìn ra object thuộc ai. Test cần kiểm tra cả kết quả lẫn việc database không bị thay đổi khi request bị từ chối.
+Keep fixtures simple and name them to show tenant/owner. Do not use a random ID where test authors cannot tell who owns the object. Tests must check both the outcome and that the database was not modified when a request is rejected.
 
-## 5. Test object-level authorization và IDOR/BOLA
+## 5. Object-level authorization and IDOR/BOLA tests
 
-BOLA thường xuất hiện khi API lấy object bằng ID do client cung cấp nhưng không kiểm tra caller có quan hệ hợp lệ với object đó hay không.
+BOLA often appears when an API retrieves an object by a client-supplied ID without checking whether the caller has a valid relationship to that object.
 
-Ví dụ endpoint:
+Example endpoint:
 
 ```http
 GET /api/orders/order-A2
 Authorization: Bearer <alice-token>
 ```
 
-Alice có token hợp lệ và role `CUSTOMER`, nhưng `order-A2` thuộc Bob. Test phải chứng minh request bị từ chối hoặc được che giấu theo contract, dù ID là UUID khó đoán hay số tuần tự.
+Alice has a valid token and the `CUSTOMER` role, but `order-A2` belongs to Bob. The test must prove the request is rejected or hidden per the contract, whether the ID is a hard-to-guess UUID or a sequential number.
 
-Các ca cần kiểm tra:
+Cases to check:
 
-- Thay object ID bằng ID của user khác trong cùng tenant.
-- Thay object ID bằng ID của tenant khác.
-- Đổi ID trong path, query, body, nested resource hoặc bulk list.
-- Gọi endpoint phụ như download, export, attachment, history, comments hoặc sub-resource.
-- Dùng ID trong GraphQL argument, RPC message hoặc job payload nếu cùng domain có nhiều giao thức.
-- Thử object đã bị xóa, archived, transferred hoặc trạng thái không còn quyền truy cập.
+- Replace the object ID with another user's ID in the same tenant.
+- Replace the object ID with an ID from another tenant.
+- Change the ID in the path, query, body, nested resource, or bulk list.
+- Call auxiliary endpoints such as download, export, attachment, history, comments, or sub-resources.
+- Use the ID in GraphQL arguments, RPC messages, or job payloads if the same domain spans multiple protocols.
+- Try objects that are deleted, archived, transferred, or in a state where access is no longer permitted.
 
-Đừng chỉ test `GET`. BOLA có thể tồn tại ở `PATCH`, `DELETE`, `POST /{id}/approve`, `POST /{id}/download` và các operation tạo side effect.
+Do not only test `GET`. BOLA can exist in `PATCH`, `DELETE`, `POST /{id}/approve`, `POST /{id}/download`, and other side-effecting operations.
 
-## 6. Test tenant isolation trên mọi đường dữ liệu
+## 6. Tenant isolation tests across all data paths
 
-Tenant isolation phải được kiểm tra xuyên suốt query và luồng xử lý, không chỉ ở endpoint đọc chi tiết.
+Tenant isolation must be verified throughout queries and processing flows, not only on detail read endpoints.
 
-| Đường truy cập | Ca test cross-tenant |
+| Access path | Cross-tenant test case |
 |---|---|
-| Detail/read | Tenant A yêu cầu object ID thuộc B. |
-| List/search | Tenant A thay filter, sort hoặc search term để tìm record của B. |
-| Create | Tenant A gửi `tenantId=B` trong body hoặc header. |
-| Update | Tenant A cập nhật object B hoặc đổi `tenantId` của object A thành B. |
-| Delete/archive | Tenant A xóa hoặc archive object B. |
-| Bulk operation | Một batch chứa cả object A và object B. |
-| Export/report | Tenant A yêu cầu export với filter hoặc report scope của B. |
-| Attachment/download | Tenant A dùng file ID hoặc signed URL reference của B. |
-| Background job | Job được tạo bởi tenant A nhưng payload chứa resource của B. |
-| Cache | Response cache của A được phục vụ cho B hoặc ngược lại. |
-| Event/message | Consumer xử lý event có tenant context không khớp resource ownership. |
+| Detail/read | Tenant A requests an object ID belonging to B. |
+| List/search | Tenant A alters filters, sorts, or search terms to find B's records. |
+| Create | Tenant A sends `tenantId=B` in the body or header. |
+| Update | Tenant A updates object B or changes object A's `tenantId` to B. |
+| Delete/archive | Tenant A deletes or archives object B. |
+| Bulk operation | A batch contains both object A and object B. |
+| Export/report | Tenant A requests an export with B's filter or report scope. |
+| Attachment/download | Tenant A uses B's file ID or signed URL reference. |
+| Background job | Job created by tenant A but payload contains B's resource. |
+| Cache | A's cached response is served to B or vice versa. |
+| Event/message | Consumer processes an event whose tenant context mismatches resource ownership. |
 
-Tenant context phải đến từ principal/identity đã xác minh hoặc mapping do server quản lý. Không tin `tenantId` trong request body, query string hay header do caller tự đặt. Nếu API cho phép admin/service cross-tenant, phải có permission riêng, scope rõ và audit event.
+Tenant context must come from the verified principal/identity or server-managed mapping. Do not trust `tenantId` in the request body, query string, or caller-settable headers. If the API allows cross-tenant admin/service access, it must have dedicated permissions, clear scope, and audit events.
 
-Với bulk request có một object không được phép, contract cần quyết định xử lý toàn bộ batch hay chỉ bỏ qua item bị cấm. Test phải xác minh không có partial side effect ngoài quy định. Nếu fail atomically, kiểm tra tất cả record đều không đổi khi một item bị từ chối.
+For a bulk request containing one unauthorized object, the contract must decide whether to reject the entire batch or only skip forbidden items. Tests must verify no unintended partial side effects occur. If failing atomically, verify all records remain unchanged when one item is rejected.
 
-## 7. Test property-level authorization và mass assignment
+## 7. Property-level authorization and mass assignment tests
 
-Một caller có thể được phép sửa object nhưng chỉ được sửa một số field. Ví dụ customer được cập nhật địa chỉ giao hàng nhưng không được sửa `ownerId`, `tenantId`, `paymentStatus`, `totalAmount`, `role` hoặc `approvedBy`.
+A caller may be permitted to update an object, but only specific fields. For example, a customer can update the shipping address but must not modify `ownerId`, `tenantId`, `paymentStatus`, `totalAmount`, `role`, or `approvedBy`.
 
-Test cần kiểm tra cả dữ liệu trả về lẫn field được ghi:
+Tests must verify both returned data and persisted fields:
 
-- Response không lộ field nhạy cảm mà role đó không được đọc.
-- Request có field ngoài allowlist bị từ chối hoặc bỏ qua theo contract rõ ràng.
-- Server-owned field không bị thay đổi qua mass assignment.
-- Nested object/list cũng áp dụng property authorization.
-- Field chỉ đọc không bị thay đổi khi gửi trong `PATCH`/`PUT`.
-- Field nhạy cảm chỉ được sửa bởi role/approval phù hợp.
+- Responses do not leak sensitive fields that the role is not allowed to read.
+- Requests containing fields outside the allowlist are rejected or ignored per an explicit contract.
+- Server-owned fields are not altered via mass assignment.
+- Nested objects/lists also enforce property authorization.
+- Read-only fields cannot be changed when sent in `PATCH`/`PUT`.
+- Sensitive fields can only be modified by the appropriate role/approval.
 
-Ví dụ request độc hại:
+Example malicious request:
 
 ```json
 {
@@ -170,13 +170,13 @@ Ví dụ request độc hại:
 }
 ```
 
-Sau khi request bị xử lý, test phải đọc lại record từ database và xác minh chỉ `shippingAddress` thay đổi. Không chỉ kiểm tra HTTP `200` hoặc `400`; một response lỗi vẫn có thể xuất hiện sau khi một phần field đã được ghi.
+After processing the request, the test must re-read the record from the database and verify only `shippingAddress` changed. Do not just check HTTP `200` or `400`; an error response can still appear after some fields were already written.
 
-## 8. Test điều kiện nghiệp vụ và ABAC
+## 8. Test business conditions and ABAC
 
-Role không phải yếu tố duy nhất trong quyết định authorization. Policy có thể phụ thuộc vào trạng thái, thời gian, quan hệ, approval hoặc risk context.
+Role is not the only factor in an authorization decision. Policy can depend on state, time, relationships, approvals, or risk context.
 
-Ví dụ quyền hủy đơn có thể là:
+For example, order cancellation permission could be:
 
 ```text
 ALLOW order.cancel IF
@@ -187,34 +187,34 @@ ALLOW order.cancel IF
     AND current_time < order.cancel_deadline
 ```
 
-Test từng điều kiện riêng và tổ hợp:
+Test each condition individually and in combinations:
 
-- Đúng owner, đúng tenant, trạng thái cho phép: allow.
-- Sai owner nhưng đúng tenant: deny.
-- Đúng owner nhưng sai tenant context: deny.
-- Đúng owner/tenant nhưng trạng thái đã `SHIPPED`: deny.
-- Đúng owner/tenant nhưng quá deadline: deny.
-- Thiếu thuộc tính hoặc policy input không xác định: deny hoặc chuyển quy trình xử lý đã định nghĩa.
+- Right owner, right tenant, allowed state: allow.
+- Wrong owner but right tenant: deny.
+- Right owner but wrong tenant context: deny.
+- Right owner/tenant but state is already `SHIPPED`: deny.
+- Right owner/tenant but past deadline: deny.
+- Missing attributes or undefined policy input: deny or route to the defined handling workflow.
 
-Với operation cần approval, test người yêu cầu không thể tự phê duyệt nếu separation of duties yêu cầu hai principal khác nhau. Test approval hết hạn, bị thu hồi, áp dụng cho object khác hoặc đã được dùng cho một operation khác.
+For operations requiring approval, test that the requester cannot self-approve if separation of duties requires two different principals. Test expired approvals, revoked approvals, approvals applied to a different object, or approvals already consumed by another operation.
 
-## 9. Test policy ở API boundary và service layer
+## 9. Test policy at the API boundary and service layer
 
-Authorization có thể được triển khai ở gateway, Spring Security filter, method security, service hoặc repository query. Test cần xác minh enforcement thực sự tại ranh giới mà hệ thống dựa vào.
+Authorization may be implemented at the gateway, Spring Security filters, method security, service, or repository queries. Tests must verify actual enforcement at the boundaries the system relies on.
 
-Một chiến lược thường gồm:
+A typical strategy includes:
 
-1. **Policy/unit test:** kiểm tra hàm quyết định quyền với principal, action, resource và context cụ thể.
-2. **Service test:** gọi service method với nhiều principal/role/tenant và xác minh object-level/property-level rules.
-3. **API integration test:** gửi HTTP request qua security filter chain, routing, controller, service và database test.
-4. **End-to-end test:** kiểm tra luồng caller thực tế qua gateway và service khi policy phân tán nhiều tầng.
-5. **Regression/security test:** giữ lại các ca BOLA/BFLA/cross-tenant từng phát hiện để chạy lại ở CI.
+1. **Policy/unit tests:** check the permission decision function with specific principal, action, resource, and context.
+2. **Service tests:** call service methods with multiple principals/roles/tenants and verify object-level/property-level rules.
+3. **API integration tests:** send HTTP requests through the security filter chain, routing, controller, service, and test database.
+4. **End-to-end tests:** verify real caller flows through the gateway and services when policy is distributed across tiers.
+5. **Regression/security tests:** keep previously discovered BOLA/BFLA/cross-tenant cases running in CI.
 
-Không chỉ test annotation `@PreAuthorize` hoặc mock `AuthorizationService`. Cần có integration test chứng minh route thật không bỏ qua filter, method mapping, object lookup hoặc transaction boundary.
+Do not only test the `@PreAuthorize` annotation or mock `AuthorizationService`. Integration tests are needed to prove real routes do not bypass filters, method mappings, object lookups, or transaction boundaries.
 
-## 10. Ví dụ Spring: service kiểm tra object và tenant
+## 10. Spring example: service checking object and tenant
 
-Một service có thể nhận principal đã xác minh và truy vấn object theo tenant, sau đó kiểm tra ownership/relationship:
+A service can receive a verified principal, query the object by tenant, and then check ownership/relationship:
 
 ```java
 @Service
@@ -243,13 +243,13 @@ public class OrderQueryService {
 }
 ```
 
-Ví dụ minh họa cần được điều chỉnh theo policy thực tế. `CurrentPrincipal` phải được tạo từ authentication context tin cậy, không map trực tiếp từ body/header do caller gửi. Query theo tenant giúp thu hẹp dữ liệu; kiểm tra owner/assigned scope quyết định quyền object-level. Việc dùng `404` thay vì `403` để che giấu object existence là lựa chọn API policy cần nhất quán.
+This illustrative example must be adapted to actual policy. `CurrentPrincipal` must be constructed from a trusted authentication context, not mapped directly from caller-sent body/headers. Querying by tenant narrows down the data; checking owner/assigned scope decides object-level permission. Using `404` instead of `403` to hide object existence is an API policy choice that needs to be consistent.
 
-Một repository method như `findByIdAndTenantId` không thay thế mọi authorization: trong cùng tenant vẫn có thể có nhiều owner và role khác nhau. Ngược lại, kiểm tra owner trong Java nhưng query object không giới hạn tenant có thể làm lộ dữ liệu qua exception, cache hoặc side path. Nên dùng cả query scope lẫn policy check khi phù hợp.
+A repository method like `findByIdAndTenantId` does not replace all authorization: within the same tenant there can still be multiple owners and different roles. Conversely, checking ownership in Java while querying objects without tenant scope can leak data through exceptions, caches, or side paths. Use both query scoping and policy checks where appropriate.
 
-## 11. Ví dụ test service với JUnit
+## 11. Example service tests with JUnit
 
-Các test sau minh họa kiểm tra owner, same-tenant user và cross-tenant user:
+The following tests illustrate checking owner, same-tenant user, and cross-tenant user:
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -306,11 +306,11 @@ class OrderQueryServiceTest {
 }
 ```
 
-`order(...)` và `customer(...)` là fixture helpers cần định nghĩa trong test. Trong test cross-tenant, repository mock trả empty cho tenant hiện tại để mô phỏng query có tenant scope. Nên bổ sung integration test với database thật/test container để xác minh SQL/query filter và mapping tenant hoạt động, vì mock không thể chứng minh database predicate đúng.
+`order(...)` and `customer(...)` are fixture helpers to be defined in the test. In the cross-tenant test, the mocked repository returns empty for the current tenant to simulate a tenant-scoped query. Supplement with integration tests using a real database/test container to verify SQL/query filters and tenant mapping work, since mocks cannot prove database predicates are right.
 
-## 12. API integration test phải kiểm tra response và side effect
+## 12. API integration tests must check responses and side effects
 
-Ví dụ với Spring MockMvc, test cần gửi request như client thật và xác minh database không thay đổi khi bị deny. Cấu hình test phải dùng cùng security filter chain và method security như production.
+For example with Spring MockMvc, tests should send requests like a real client and verify the database does not change when denied. The test configuration must use the same security filter chain and method security as production.
 
 ```java
 @SpringBootTest
@@ -333,137 +333,137 @@ class OrderAuthorizationIT {
 }
 ```
 
-Đây là ví dụ dùng Spring Security test support; custom `JwtAuthenticationConverter` và test fixture phải khớp cấu hình ứng dụng. Nếu API cố ý trả `404` để che giấu object, assertion phải theo contract đó. Bổ sung assertion rằng record không đổi và không có event/email/payment side effect được tạo.
+This example uses Spring Security test support; the custom `JwtAuthenticationConverter` and test fixtures must match the application configuration. If the API intentionally returns `404` to hide objects, assertions must follow that contract. Add assertions that records are unchanged and no event/email/payment side effects were created.
 
-Không dùng `@WithMockUser` một cách máy móc nếu production authorization dựa vào JWT claims, tenant context, client identity hoặc custom principal. Mock user có thể bỏ qua lỗi mapping role/scope thực tế. Ít nhất một nhóm integration test nên đi qua cơ chế xác thực tương đương production với token test được ký bởi test issuer.
+Do not mechanically use `@WithMockUser` if production authorization depends on JWT claims, tenant context, client identity, or a custom principal. Mock users can bypass bugs in actual role/scope mapping. At least one group of integration tests should traverse the production-equivalent authentication mechanism with test tokens signed by a test issuer.
 
-## 13. Test bulk, pagination, search và cache
+## 13. Test bulk, pagination, search, and cache
 
-Object authorization dễ bị bỏ sót ở endpoint trả nhiều record. Một detail endpoint có thể kiểm tra owner đúng, trong khi list/export dùng repository query thiếu tenant predicate.
+Object authorization is easily missed on endpoints returning multiple records. A detail endpoint might check ownership properly, while list/export uses a repository query missing the tenant predicate.
 
-Các test cần có:
+Tests needed:
 
-- List chỉ trả object trong tenant và ownership scope được phép.
-- Search/filter không thể suy ra object của tenant khác qua count, facet, autocomplete hoặc error detail.
-- Pagination không làm rò record khi đổi cursor/page token.
-- Sort field hoặc filter expression không thể truy cập field bị cấm.
-- Bulk operation không thực hiện trên object ngoài scope.
-- Export/report áp cùng policy như detail endpoint.
-- Cache key có đủ principal/tenant/security context; response riêng tư không bị dùng chung giữa caller.
-- Download/signed URL chỉ được tạo sau authorization và gắn đúng object, method, expiry.
+- Lists only return objects within the permitted tenant and ownership scope.
+- Search/filters cannot infer another tenant's objects via counts, facets, autocomplete, or error details.
+- Pagination does not leak records when changing cursors/page tokens.
+- Sort fields or filter expressions cannot access forbidden fields.
+- Bulk operations do not execute on out-of-scope objects.
+- Exports/reports enforce the same policy as detail endpoints.
+- Cache keys include sufficient principal/tenant/security context; private responses are not shared across callers.
+- Downloads/signed URLs are only generated after authorization and bound to the right object, method, and expiry.
 
-Kiểm tra side channel khi cần: response time, record count, error differences hoặc identifier existence có thể tiết lộ object ngoài quyền. Chọn `403` hay `404` theo policy nhất quán và không để response phụ tiết lộ dữ liệu đã che giấu.
+Check side channels when needed: response times, record counts, error differences, or identifier existence can disclose out-of-scope objects. Choose `403` or `404` consistently per policy and do not let auxiliary responses leak hidden data.
 
-## 14. Test deny-by-default và route coverage
+## 14. Test deny-by-default and route coverage
 
-Khi thêm endpoint mới, lỗi thường xảy ra vì route chưa được đưa vào policy hoặc bị rule tổng quát cho phép. Hãy kiểm tra toàn bộ route/method thay vì chỉ test các endpoint đã biết.
+When adding new endpoints, bugs often occur because a route has not been added to policy or is permitted by an overly broad rule. Check all routes/methods instead of only testing known endpoints.
 
-- Request không có identity: deny ở mọi route riêng tư.
-- Token hợp lệ nhưng thiếu scope: deny operation cần scope.
-- Role không được biết hoặc claim malformed: deny, không map thành quyền mặc định.
-- Policy engine không có rule hoặc gặp lỗi: failure mode phải rõ; với dữ liệu nhạy cảm thường fail closed.
-- HTTP method mới hoặc route alias không vô tình kế thừa quyền rộng.
-- `OPTIONS` preflight được xử lý đúng nhưng không cấp quyền cho actual request.
-- Management/actuator/debug endpoints có policy riêng và không mở chỉ vì nằm ngoài `/api/**`.
-- Route được expose qua version mới hoặc gateway alias vẫn giữ cùng authorization contract.
+- Requests with no identity: deny on all private routes.
+- Valid token but missing scope: deny the operation requiring that scope.
+- Unknown role or malformed claim: deny, do not map to default permissions.
+- Policy engine has no rule or encounters an error: failure mode must be clear; for sensitive data, typically fail closed.
+- New HTTP methods or route aliases do not accidentally inherit broad permissions.
+- `OPTIONS` preflight is handled properly without granting permission to the actual request.
+- Management/actuator/debug endpoints have dedicated policies and are not left open just because they sit outside `/api/**`.
+- Routes exposed through a new version or gateway alias retain the same authorization contract.
 
-Có thể sinh danh sách route từ framework/OpenAPI trong CI để so sánh với policy inventory. Nếu route không có test/policy owner, yêu cầu review trước khi merge. Không coi coverage theo dòng code là coverage authorization.
+Route lists can be generated from the framework/OpenAPI in CI to compare against the policy inventory. If a route has no test/policy owner, require review before merging. Do not treat line code coverage as authorization coverage.
 
-## 15. Property-based và parameterized authorization tests
+## 15. Property-based and parameterized authorization tests
 
-Parameterized tests giúp chạy cùng policy với nhiều principal/resource combinations. Property-based testing có thể sinh tenant, owner, role và ID để tìm trường hợp bị bỏ sót.
+Parameterized tests help run the same policy across many principal/resource combinations. Property-based testing can generate tenants, owners, roles, and IDs to find overlooked cases.
 
-Một số invariant hữu ích:
+Useful invariants:
 
-- User không phải owner và không có permission đặc biệt không thể đọc hoặc sửa object.
-- Principal ở tenant A không thể thay đổi object tenant B dù ID hợp lệ.
-- Thêm field server-owned vào request không làm thay đổi field đó.
-- Caller bị deny không tạo domain event hoặc downstream side effect.
-- Role/scope ít quyền hơn không thể thực hiện operation mà role/scope cao hơn mới được phép.
-- Khi tenant/resource context thiếu hoặc không hợp lệ, policy không chuyển thành allow.
-- Một bulk request không thể vượt tenant boundary bằng cách trộn ID.
+- A user who is neither owner nor holds special permission cannot read or modify the object.
+- A principal in tenant A cannot modify a tenant B object even with a valid ID.
+- Adding server-owned fields to a request does not alter those fields.
+- Denied callers do not create domain events or downstream side effects.
+- Lower-privileged roles/scopes cannot perform operations requiring higher roles/scopes.
+- When tenant/resource context is missing or invalid, policy does not turn into allow.
+- A bulk request cannot cross tenant boundaries by mixing IDs.
 
-Không sinh dữ liệu hoàn toàn ngẫu nhiên mà thiếu oracle. Test phải biết expected decision từ policy model. Có thể tạo decision table rồi chạy từng row qua policy engine và API integration suite.
+Do not generate completely random data without an oracle. Tests must know the expected decision from the policy model. You can build a decision table and run each row through both the policy engine and the API integration suite.
 
-## 16. Ma trận test tổng hợp
+## 16. Comprehensive test matrix
 
-Một ma trận tối thiểu cho mỗi resource/action nên bao gồm:
+A minimal matrix for each resource/action should include:
 
-| Chiều | Positive case | Negative case |
+| Dimension | Positive case | Negative case |
 |---|---|---|
-| Authentication | Principal hợp lệ, issuer/audience/scope đúng. | Anonymous, token sai/hết hạn, issuer/audience sai. |
-| Role/function | Role được phép gọi operation. | Role thấp hơn hoặc service sai chức năng. |
-| Object | Owner/assignee được phép. | Object của user khác hoặc không có relationship. |
-| Tenant | Tenant context khớp resource. | ID tenant bị thay, object thuộc tenant khác. |
-| Property | Field được phép đọc/ghi. | Field nhạy cảm hoặc server-owned bị yêu cầu thay đổi. |
-| Context/state | Approval, thời hạn và trạng thái hợp lệ. | Approval thiếu/hết hạn, state transition không hợp lệ. |
-| Bulk/list/export | Chỉ object trong scope được trả/xử lý. | Trộn object ngoài scope hoặc filter/cursor vượt tenant. |
-| Side effect | Operation hợp lệ tạo đúng một tác động. | Denied request không thay đổi DB, phát event hoặc gọi downstream. |
-| Failure mode | Policy service hoạt động và quyết định rõ. | Policy input thiếu, dependency lỗi hoặc rule không tồn tại. |
+| Authentication | Valid principal, right issuer/audience/scope. | Anonymous, invalid/expired token, wrong issuer/audience. |
+| Role/function | Permitted role calls the operation. | Lower role or wrong-function service. |
+| Object | Owner/assignee is allowed. | Another user's object or no relationship. |
+| Tenant | Tenant context matches resource. | Tampered tenant ID, object belongs to another tenant. |
+| Property | Allowed read/write fields. | Sensitive or server-owned fields requested for modification. |
+| Context/state | Valid approval, time window, and state. | Missing/expired approval, invalid state transition. |
+| Bulk/list/export | Only in-scope objects returned/processed. | Mixed out-of-scope objects or cross-tenant filters/cursors. |
+| Side effect | Valid operation creates exactly one effect. | Denied request does not mutate DB, emit events, or call downstream. |
+| Failure mode | Policy service works with clear decision. | Missing policy input, dependency error, or non-existent rule. |
 
-Không nhất thiết mọi operation cần cùng số test. Operation có dữ liệu nhạy cảm, tài chính, quyền admin hoặc side effect lớn cần nhiều negative cases và integration coverage hơn endpoint đọc dữ liệu công khai.
+Not every operation needs the same number of tests. Operations involving sensitive data, financials, admin rights, or major side effects require more negative cases and integration coverage than public read endpoints.
 
-## 17. Anti-pattern trong authorization testing
+## 17. Anti-patterns in authorization testing
 
-| Anti-pattern | Vì sao test không đủ | Cách cải thiện |
+| Anti-pattern | Why the test is insufficient | How to improve |
 |---|---|---|
-| Chỉ test anonymous nhận 401 | Không kiểm tra user hợp lệ nhưng sai quyền. | Test role, object, tenant và property. |
-| Chỉ test role ở controller | Bỏ sót object ownership và tenant isolation. | Test service/repository và API với object của principal khác. |
-| Chỉ dùng một tenant/one user fixture | Không thể phát hiện cross-user/cross-tenant. | Tạo ít nhất hai user cùng tenant và hai tenant. |
-| Chỉ test GET | Update/delete/export/bulk có thể thiếu policy. | Ma trận theo method và side effect. |
-| Chỉ assert status code | Có thể đã ghi dữ liệu trước khi trả lỗi. | Assert DB, outbox, message và downstream call. |
-| Mock toàn bộ repository | Bỏ qua tenant predicate và query behavior thật. | Thêm integration test với database thật/test container. |
-| Mock principal không giống production | Không phát hiện lỗi JWT claim/role mapping. | Test với security filter chain và token test thực. |
-| Test policy nhưng không test route | Endpoint có thể không gọi policy service. | API integration và route coverage. |
-| Dùng UUID khó đoán làm bằng chứng an toàn | ID vẫn có thể lộ qua log, URL hoặc relationship. | Authorization bắt buộc dù ID ngẫu nhiên. |
-| Không kiểm tra field update | Mass assignment có thể nâng quyền hoặc đổi tenant. | Test allowlist field và đọc lại database. |
-| Không test cache/bulk/job | Policy bị bỏ qua ở đường phụ. | Mở rộng test theo toàn bộ data path. |
+| Only testing anonymous gets 401 | Does not test valid users with wrong permissions. | Test role, object, tenant, and property. |
+| Only testing roles at the controller | Misses object ownership and tenant isolation. | Test service/repository and API with another principal's objects. |
+| Using only a single-tenant/one-user fixture | Cannot detect cross-user/cross-tenant bugs. | Create at least two users in the same tenant and two tenants. |
+| Only testing GET | Update/delete/export/bulk may lack policy. | Matrix by method and side effect. |
+| Only asserting status codes | Data may have been written before returning the error. | Assert DB, outbox, messages, and downstream calls. |
+| Mocking the entire repository | Skips tenant predicates and real query behavior. | Add integration tests with a real database/test container. |
+| Mocking principals unlike production | Misses JWT claim/role mapping errors. | Test with the security filter chain and real test tokens. |
+| Testing policy without testing routes | Endpoints may fail to invoke the policy service. | API integration and route coverage. |
+| Using hard-to-guess UUIDs as proof of security | IDs can still leak via logs, URLs, or relationships. | Mandatory authorization despite random IDs. |
+| Not checking updated fields | Mass assignment can escalate privileges or switch tenants. | Test field allowlists and re-read the database. |
+| Not testing cache/bulk/jobs | Policy bypassed on secondary paths. | Expand tests across all data paths. |
 
-## 18. Đưa authorization test vào CI/CD
+## 18. Integrating authorization tests into CI/CD
 
-Một pipeline có thể chia test theo tốc độ và phạm vi:
+A pipeline can split tests by speed and scope:
 
-1. **Unit/policy tests:** chạy nhanh cho decision table, role mapping và condition rules.
-2. **Service tests:** kiểm tra object, tenant, property và business state.
-3. **API integration tests:** chạy security filters, routing, persistence và side effects.
-4. **Contract/route coverage:** xác nhận mọi endpoint/method có policy và test phù hợp.
-5. **Security regression suite:** giữ các case BOLA/BFLA/BOPLA, cross-tenant và privilege escalation từng phát hiện.
-6. **Staging verification:** kiểm tra gateway, token issuer, service identity, cache và background worker theo môi trường gần production.
+1. **Unit/policy tests:** run fast for decision tables, role mapping, and condition rules.
+2. **Service tests:** verify object, tenant, property, and business state.
+3. **API integration tests:** run security filters, routing, persistence, and side effects.
+4. **Contract/route coverage:** confirm every endpoint/method has an appropriate policy and test.
+5. **Security regression suite:** keep discovered BOLA/BFLA/BOPLA, cross-tenant, and privilege escalation cases.
+6. **Staging verification:** check gateway, token issuer, service identity, cache, and background workers in a production-like environment.
 
-Pull request thay đổi endpoint, DTO, role, scope, repository query, tenant mapping hoặc gateway route cần chạy bộ test liên quan. Không chỉ chạy test khi sửa file security config; một thay đổi DTO hoặc list query cũng có thể tạo lỗ hổng authorization.
+Pull requests changing endpoints, DTOs, roles, scopes, repository queries, tenant mappings, or gateway routes must run the relevant test suites. Do not only run tests when editing security config files; a change to a DTO or list query can also introduce an authorization vulnerability.
 
-Đặt release gate cho các lỗi nghiêm trọng: unauthorized read/write, cross-tenant access, privilege escalation, field tampering và side effect sau deny. Test flaky cần được xử lý rõ; không bỏ qua test bảo mật chỉ để pipeline xanh.
+Set release gates for critical bugs: unauthorized read/write, cross-tenant access, privilege escalation, field tampering, and side effects after deny. Flaky tests must be addressed properly; do not skip security tests just to make the pipeline green.
 
-## 19. Đo coverage và duy trì test theo vòng đời API
+## 19. Measure coverage and maintain tests over the API lifecycle
 
-Coverage authorization nên đo theo policy và operation, không chỉ line coverage. Có thể theo dõi:
+Authorization coverage should be measured by policy and operation, not just line coverage. You can track:
 
-- Tỷ lệ route/method có owner, policy và expected deny/allow cases.
-- Tỷ lệ resource/action có test owner, same-tenant other-user và cross-tenant.
-- Tỷ lệ field nhạy cảm/server-owned có property-level test.
-- Tỷ lệ bulk/list/export/background path được kiểm tra tenant scope.
-- Tỷ lệ negative test xác minh không có side effect.
-- Số regression case từ incident/security review còn chạy trong CI.
-- Policy decision coverage: mỗi rule/branch quan trọng đã được test allow và deny chưa?
+- Percentage of routes/methods with an owner, policy, and expected deny/allow cases.
+- Percentage of resources/actions with owner, same-tenant other-user, and cross-tenant tests.
+- Percentage of sensitive/server-owned fields with property-level tests.
+- Percentage of bulk/list/export/background paths checked for tenant scope.
+- Percentage of negative tests verifying zero side effects.
+- Number of regression cases from incidents/security reviews still running in CI.
+- Policy decision coverage: has every important rule/branch been tested for both allow and deny?
 
-Khi API thay đổi lifecycle, cập nhật test cùng lúc với contract/policy. Thêm role mới cần đánh giá quyền mặc định; thêm tenant relationship cần kiểm tra data migration; thêm endpoint version mới cần kế thừa policy có chủ đích; xóa role cần xác minh token cũ và cache quyền được xử lý đúng.
+As the API evolves across its lifecycle, update tests alongside contracts/policies. Adding a new role requires evaluating default permissions; adding a tenant relationship requires checking data migrations; adding a new endpoint version requires intentional policy inheritance; removing a role requires verifying old tokens and permission caches are handled properly.
 
-## 20. Checklist authorization test theo role, object và tenant
+## 20. Authorization testing checklist by role, object, and tenant
 
-- [ ] Mỗi endpoint/method có policy mô tả principal, action, resource và điều kiện?
-- [ ] Có role/function matrix cho anonymous, user, partner, admin và service identity?
-- [ ] Fixture có ít nhất hai user cùng tenant và hai tenant khác nhau?
-- [ ] Test positive và negative cho owner, non-owner, assignee và support scope?
-- [ ] Có BOLA/IDOR tests khi thay ID trong path, body, query, nested resource và bulk list?
-- [ ] Có cross-tenant tests cho read, list, create, update, delete, export, file và background job?
-- [ ] Có property-level tests cho response field, mass assignment và server-owned fields?
-- [ ] Có test vertical/horizontal privilege escalation và service scope misuse?
-- [ ] Có test ABAC theo state, time, approval và missing context?
-- [ ] Có test deny-by-default cho route mới, method mới và policy missing/error?
-- [ ] Có integration test với security filter chain, database và tenant query thật?
-- [ ] Request bị deny được xác minh không tạo DB update, message hoặc downstream side effect?
-- [ ] Bulk, pagination, search, cache, export và download dùng cùng authorization boundary?
-- [ ] CI theo dõi route/policy coverage và giữ regression cases bảo mật?
-- [ ] Có owner rà soát test khi role, tenant model, DTO hoặc API version thay đổi?
+- [ ] Does every endpoint/method have a policy describing principal, action, resource, and conditions?
+- [ ] Is there a role/function matrix for anonymous, user, partner, admin, and service identities?
+- [ ] Do fixtures include at least two users in the same tenant and two different tenants?
+- [ ] Are there positive and negative tests for owner, non-owner, assignee, and support scope?
+- [ ] Are there BOLA/IDOR tests changing IDs in path, body, query, nested resources, and bulk lists?
+- [ ] Are there cross-tenant tests for read, list, create, update, delete, export, files, and background jobs?
+- [ ] Are there property-level tests for response fields, mass assignment, and server-owned fields?
+- [ ] Are there tests for vertical/horizontal privilege escalation and service scope misuse?
+- [ ] Are there ABAC tests by state, time, approval, and missing context?
+- [ ] Are there deny-by-default tests for new routes, new methods, and missing/error policies?
+- [ ] Are there integration tests with the real security filter chain, database, and tenant queries?
+- [ ] Are denied requests verified to produce no DB updates, messages, or downstream side effects?
+- [ ] Do bulk, pagination, search, cache, export, and download share the same authorization boundary?
+- [ ] Does CI track route/policy coverage and keep security regression cases?
+- [ ] Is there an owner reviewing tests when roles, tenant models, DTOs, or API versions change?
 
-Authorization test có giá trị khi chứng minh cả người được phép lẫn người không được phép. Hãy xây dựng test matrix từ role/function, object relationship, tenant boundary, property và business context; dùng fixture nhiều user/nhiều tenant; kiểm tra mọi đường đọc/ghi và xác minh side effect. Kết hợp policy unit test với service và API integration test để phát hiện lỗi ở cả rule lẫn điểm thực thi. Khi endpoint, DTO hoặc tenant model thay đổi, test phải thay đổi cùng để ngăn BOLA, BFLA, BOPLA và privilege escalation quay trở lại.
+Authorization tests are valuable when they prove both who is permitted and who is not. Build test matrices from role/function, object relationship, tenant boundary, property, and business context; use multi-user/multi-tenant fixtures; check all read/write paths; and verify side effects. Combine policy unit tests with service and API integration tests to catch bugs in both rules and enforcement points. When endpoints, DTOs, or tenant models change, tests must change alongside them to prevent BOLA, BFLA, BOPLA, and privilege escalation from returning.

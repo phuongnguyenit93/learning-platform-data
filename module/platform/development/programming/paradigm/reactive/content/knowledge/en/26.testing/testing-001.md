@@ -1,47 +1,47 @@
-# Kiểm thử
+# Testing
 
-## Phân lớp kiểm thử toán tử, thành phần và tích hợp
+## Layering Operator, Component, and Integration Tests
 
-Một pipeline reactive có thể đúng ở từng toán tử nhưng vẫn sai khi kết hợp với service, database hoặc HTTP server. Ví dụ, phép `flatMap` có thể biến đổi dữ liệu chính xác, nhưng service lại gọi sai repository; repository có thể trả về Publisher đúng kiểu nhưng transaction không được giữ trong suốt chuỗi thao tác; endpoint có thể trả dữ liệu đúng nhưng không kết thúc khi client hủy kết nối.
+A reactive pipeline can be correct at each individual operator and still fail when combined with a service, database, or HTTP server. For example, `flatMap` may transform data accurately, yet the service calls the wrong repository; the repository may return a Publisher of the right type, yet the transaction is not maintained across the chain of operations; an endpoint may return the right data, yet fail to terminate when the client closes the connection.
 
-Để kiểm soát những rủi ro này, hãy phân lớp kiểm thử theo ranh giới cần xác minh:
+To control these risks, layer your tests according to the boundary that needs verification:
 
-- **Kiểm thử toán tử:** xác minh một pipeline nhỏ có phát đúng phần tử, lỗi, completion, demand và cancellation hay không.
-- **Kiểm thử thành phần:** xác minh một service hoặc adapter phối hợp đúng các Publisher và dependency của nó.
-- **Kiểm thử tích hợp:** xác minh nhiều thành phần thật hoạt động cùng nhau qua ranh giới như HTTP, R2DBC, transaction hoặc broker.
+- **Operator testing:** verifies whether a small pipeline emits the expected elements, errors, completion, demand, and cancellation.
+- **Component testing:** verifies that a service or adapter coordinates its Publishers and dependencies properly.
+- **Integration testing:** verifies that multiple real components work together across boundaries such as HTTP, R2DBC, transactions, or brokers.
 
-Trong Project Reactor, `StepVerifier`, `TestPublisher` và `PublisherProbe` hỗ trợ kiểm tra hợp đồng tín hiệu. JUnit, Mockito, WebTestClient và Testcontainers bổ sung công cụ cho các lớp service và tích hợp. Mỗi lớp nên kiểm tra đúng ranh giới của nó để bài kiểm thử nhanh, ổn định và chỉ ra lỗi ở nơi có thể xử lý.
+In Project Reactor, `StepVerifier`, `TestPublisher`, and `PublisherProbe` help verify signal contracts. JUnit, Mockito, WebTestClient, and Testcontainers supplement tooling for the service and integration layers. Each layer should test its proper boundary so that tests stay fast, stable, and point to failures where they can be fixed.
 
-### 1. Bản đồ các lớp kiểm thử
+### 1. Map of Testing Layers
 
-Một cách tổ chức thực tế là bắt đầu từ pipeline nhỏ rồi mở rộng dần phạm vi:
+A practical way to organize tests is to start with small pipelines and gradually widen the scope:
 
 ~~~text
-Kiểm thử toán tử
-  Nguồn -> toán tử -> tín hiệu đầu ra
+Operator testing
+  Source -> operators -> output signals
        |
        v
-Kiểm thử thành phần
-  Service -> Publisher từ dependency giả lập
+Component testing
+  Service -> Publishers from mocked dependencies
        |
        v
-Kiểm thử tích hợp
-  HTTP / Service / Repository / Database thật
+Integration testing
+  HTTP / Service / Repository / Real database
 ~~~
 
-| Lớp | Phạm vi | Dependency | Công cụ thường dùng | Câu hỏi chính |
+| Layer | Scope | Dependencies | Common Tools | Key Question |
 | --- | --- | --- | --- | --- |
-| Toán tử | Một pipeline nhỏ hoặc một toán tử tùy biến | Publisher kiểm soát được | `StepVerifier`, `TestPublisher`, `PublisherProbe` | Tín hiệu và quy tắc demand có đúng không? |
-| Thành phần | Một service, handler hoặc adapter | Mock/fake cho dependency bên ngoài | JUnit, Mockito, `StepVerifier` | Thành phần có gọi đúng dependency và phối hợp đúng luồng không? |
-| Tích hợp | Nhiều thành phần qua ranh giới thật | Server, database hoặc broker thật/được container hóa | `WebTestClient`, Testcontainers, `StepVerifier` | Cấu hình, giao thức và vòng đời tài nguyên có hoạt động cùng nhau không? |
+| Operator | A small pipeline or custom operator | Controllable Publisher | `StepVerifier`, `TestPublisher`, `PublisherProbe` | Are signals and demand rules right? |
+| Component | A service, handler, or adapter | Mock/fake for external dependencies | JUnit, Mockito, `StepVerifier` | Does the component call the right dependencies and coordinate the flow properly? |
+| Integration | Multiple components across real boundaries | Real or containerized server, database, or broker | `WebTestClient`, Testcontainers, `StepVerifier` | Do configuration, protocols, and resource lifecycles work together? |
 
-Không cần đưa mọi trường hợp vào kiểm thử tích hợp. Một lỗi toán tử nên được tái hiện bằng pipeline nhỏ; một quy tắc phối hợp service nên được kiểm tra bằng dependency có thể kiểm soát; chỉ kiểm tra với hệ thống thật khi hợp đồng giữa các thành phần là điều cần xác minh.
+There is no need to put every case into integration tests. An operator bug should be reproduced with a small pipeline; a service coordination rule should be verified with controllable dependencies; test against real systems only when the contract between components is what needs to be verified.
 
-### 2. Kiểm thử toán tử với StepVerifier
+### 2. Operator Testing with StepVerifier
 
-`StepVerifier` đăng ký vào Publisher và cho phép mô tả chuỗi tín hiệu mong đợi. Đây là công cụ chính để kiểm tra `Mono` và `Flux` mà không phải tự viết subscriber.
+`StepVerifier` subscribes to a Publisher and lets you describe the expected sequence of signals. It is the primary tool for testing `Mono` and `Flux` without writing a custom subscriber.
 
-Ví dụ kiểm tra `map`, `filter` và completion:
+Example testing `map`, `filter`, and completion:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -57,9 +57,9 @@ StepVerifier.create(result)
     .verifyComplete();
 ~~~
 
-Kiểm thử xác minh hai phần tử còn lại sau filter, giá trị sau map và tín hiệu hoàn tất. Nếu pipeline phát thêm phần tử, thiếu phần tử hoặc kết thúc bằng lỗi, bước xác minh sẽ thất bại.
+The test verifies the two remaining elements after filtering, the values after mapping, and the completion signal. If the pipeline emits extra elements, misses elements, or terminates with an error, the verification step fails.
 
-Với `Mono`, có thể kiểm tra cả trường hợp có giá trị và hoàn tất rỗng:
+With `Mono`, you can verify both the value-emitting case and empty completion:
 
 ~~~java
 StepVerifier.create(Mono.just("reactive"))
@@ -70,11 +70,11 @@ StepVerifier.create(Mono.<String>empty())
     .verifyComplete();
 ~~~
 
-Một `Mono` có thể phát tối đa một phần tử. Vì vậy, kiểm thử cần phân biệt rõ `Mono.empty()` với `Mono.error(...)`; hai trường hợp có thể dẫn đến hành vi nghiệp vụ khác nhau.
+A `Mono` can emit at most one element. Therefore, tests must clearly distinguish `Mono.empty()` from `Mono.error(...)`; the two cases can lead to different business behavior.
 
-### 3. Kiểm tra tín hiệu lỗi và phục hồi
+### 3. Testing Error Signals and Recovery
 
-Publisher có hai terminal signal: `onComplete` và `onError`. Cancellation là yêu cầu từ subscriber thông qua Subscription để ngừng tiêu thụ. Một subscription chỉ có thể kết thúc theo một trong các cách phù hợp với vòng đời của nó. Khi kiểm thử lỗi, hãy xác minh loại lỗi hoặc kiểu exception cụ thể thay vì chỉ xác nhận rằng “có lỗi”.
+A Publisher has two terminal signals: `onComplete` and `onError`. Cancellation is a request from the subscriber via the Subscription to stop consuming. A subscription can only end in one of the ways consistent with its lifecycle. When testing errors, verify the specific error type or exception class rather than merely asserting that "an error occurred."
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -92,7 +92,7 @@ StepVerifier.create(result)
     .verifyComplete();
 ~~~
 
-Ví dụ xác minh lỗi gốc được phục hồi thành giá trị dự phòng và downstream hoàn tất bình thường. Nếu muốn kiểm tra lỗi vẫn được truyền ra ngoài:
+The example verifies that the original error is recovered into a fallback value and downstream completes normally. If you want to verify that an error still propagates outward:
 
 ~~~java
 StepVerifier.create(
@@ -102,11 +102,11 @@ StepVerifier.create(
     .verify();
 ~~~
 
-Các bước hữu ích gồm `expectError(Class)`, `expectErrorMatches(...)` và `expectErrorMessage(...)`. Chọn mức kiểm tra phù hợp với hợp đồng: kiểm tra kiểu exception thường bền vững hơn so với phụ thuộc toàn bộ nội dung message.
+Useful steps include `expectError(Class)`, `expectErrorMatches(...)`, and `expectErrorMessage(...)`. Choose the assertion level matching the contract: checking the exception type is usually more resilient than depending on the exact full message text.
 
-### 4. Kiểm tra demand và backpressure
+### 4. Testing Demand and Backpressure
 
-Với Publisher tuân theo Reactive Streams, subscriber chỉ nhận phần tử theo demand đã yêu cầu. `StepVerifier.create(publisher, initialRequest)` cho phép bắt đầu với demand xác định, sau đó tăng demand bằng `thenRequest(n)`.
+For a Publisher compliant with Reactive Streams, the subscriber receives elements only according to requested demand. `StepVerifier.create(publisher, initialRequest)` lets you start with a defined demand and then increase demand with `thenRequest(n)`.
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -122,13 +122,13 @@ StepVerifier.create(Flux.range(1, 5), 0)
     .verify();
 ~~~
 
-Kiểm thử bắt đầu với demand bằng không, yêu cầu hai phần tử, rồi yêu cầu thêm một phần tử và cuối cùng hủy subscription. Cách này giúp xác minh pipeline không phát dữ liệu vượt quá nhu cầu của subscriber.
+The test starts with zero demand, requests two elements, then requests one more element, and finally cancels the subscription. This helps verify that the pipeline does not emit data exceeding the subscriber's demand.
 
-Đừng chỉ kiểm tra số lượng phần tử cuối cùng khi backpressure là một phần quan trọng của hợp đồng. Hãy kiểm tra thời điểm yêu cầu, số phần tử được phát sau mỗi lần request và hành vi khi cancellation xảy ra.
+Do not check only the final element count when backpressure is an important part of the contract. Check when requests occur, how many elements are emitted after each request, and what happens when cancellation occurs.
 
-### 5. Kiểm tra cancellation và cleanup
+### 5. Testing Cancellation and Cleanup
 
-Cancellation thường xuất hiện khi client ngắt kết nối, timeout xảy ra hoặc downstream không còn cần dữ liệu. Với nguồn có tài nguyên, cần xác minh việc hủy subscription kích hoạt cleanup phù hợp.
+Cancellation commonly occurs when a client disconnects, a timeout happens, or downstream no longer needs data. For sources holding resources, verify that cancelling the subscription triggers appropriate cleanup.
 
 ~~~java
 import java.time.Duration;
@@ -154,13 +154,13 @@ StepVerifier.withVirtualTime(() ->
 assertTrue(cancelled.get());
 ~~~
 
-`doOnCancel` chỉ quan sát cancellation; với tài nguyên thật, hãy kiểm tra hành vi đóng connection, dừng listener hoặc giải phóng handle theo API nguồn.
+`doOnCancel` only observes cancellation; for real resources, verify closing connections, stopping listeners, or releasing handles according to the source API.
 
-Cancellation không rollback side effect đã hoàn tất. Bài kiểm thử nên xác minh đúng điều có thể cam kết: ngăn công việc tiếp tục khi nguồn hỗ trợ, gọi cleanup và không phát thêm dữ liệu sau khi subscriber đã hủy.
+Cancellation does not roll back side effects that have already completed. Tests should verify only what can be guaranteed: preventing further work when the source supports it, invoking cleanup, and emitting no further data after the subscriber has cancelled.
 
-### 6. Dùng TestPublisher để điều khiển nguồn
+### 6. Using TestPublisher to Control the Source
 
-`TestPublisher` cho phép bài kiểm thử chủ động phát `onNext`, `onError` hoặc `onComplete`. Nó hữu ích khi cần kiểm tra pipeline trong các tình huống mà nguồn thật khó tái hiện, ví dụ phần tử đến theo từng đợt, lỗi xảy ra sau một số phần tử hoặc nguồn chưa hoàn tất.
+`TestPublisher` lets a test actively emit `onNext`, `onError`, or `onComplete`. It is useful when testing a pipeline under scenarios that are hard to reproduce with a real source, such as elements arriving in batches, an error occurring after several elements, or a source that has not completed yet.
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -183,9 +183,9 @@ StepVerifier.create(result)
     .verifyComplete();
 ~~~
 
-Bài kiểm thử chủ động phát từng đợt và xác minh tín hiệu downstream sau mỗi đợt. Nó không phụ thuộc timer hoặc mạng nên dễ tái lập.
+The test actively emits batches and verifies downstream signals after each batch. It does not depend on timers or the network, making it easy to reproduce.
 
-Có thể phát lỗi sau một phần tử:
+You can emit an error after an element:
 
 ~~~java
 TestPublisher<String> source = TestPublisher.create();
@@ -198,11 +198,11 @@ StepVerifier.create(source.flux())
     .verify();
 ~~~
 
-Không nên dùng `TestPublisher` để thay thế mọi nguồn thật. Nó kiểm tra cách pipeline phản ứng với tín hiệu; hành vi của driver, HTTP client hoặc database vẫn cần được kiểm tra ở lớp tích hợp.
+Do not use `TestPublisher` to replace every real source. It tests how the pipeline reacts to signals; driver, HTTP client, or database behavior still needs to be tested at the integration layer.
 
-### 7. Dùng PublisherProbe để xác minh nhánh được chọn
+### 7. Using PublisherProbe to Verify Which Branch Was Chosen
 
-Một số pipeline có nhánh fallback hoặc nhánh chỉ được gọi trong điều kiện cụ thể. Chỉ kiểm tra giá trị đầu ra đôi khi chưa đủ để chứng minh nhánh mong muốn đã được subscribe. `PublisherProbe` cho phép quan sát subscription, request và cancellation của Publisher được bọc.
+Some pipelines have a fallback branch or a branch invoked only under specific conditions. Checking only the output value is sometimes insufficient to prove that the desired branch was actually subscribed to. `PublisherProbe` lets you observe subscription, requests, and cancellation on a wrapped Publisher.
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -224,13 +224,13 @@ fallback.assertWasSubscribed();
 fallback.assertWasRequested();
 ~~~
 
-Ví dụ giả định `remoteClient.fetch()` phát lỗi. Bài kiểm thử xác minh fallback được subscribe và có demand. Nếu remote thành công, fallback không nên được subscribe; khi đó có thể dùng `assertWasNotSubscribed()` để kiểm tra nhánh không được chọn.
+The example assumes `remoteClient.fetch()` emits an error. The test verifies that the fallback was subscribed to and received demand. If the remote call succeeds, the fallback should not be subscribed to; in that case, `assertWasNotSubscribed()` can verify the unchosen branch.
 
-`PublisherProbe` đặc biệt hữu ích cho `switchIfEmpty`, `onErrorResume` và các nhánh điều kiện. Nó kiểm tra đường đi thực tế của pipeline mà không cần thêm biến đếm mutable vào mã production.
+`PublisherProbe` is especially useful for `switchIfEmpty`, `onErrorResume`, and conditional branches. It checks the actual execution path of the pipeline without adding mutable counters to production code.
 
-### 8. Kiểm thử thời gian bằng virtual time
+### 8. Testing Time with Virtual Time
 
-Các toán tử như `delay`, `interval`, `timeout` và `retry` có backoff có thể làm bài kiểm thử chậm nếu chờ đồng hồ thật. `StepVerifier.withVirtualTime` cho phép tiến thời gian mô phỏng:
+Operators like `delay`, `interval`, `timeout`, and `retry` with backoff can make tests slow if waiting on the real clock. `StepVerifier.withVirtualTime` lets you advance simulated time:
 
 ~~~java
 import java.time.Duration;
@@ -247,15 +247,15 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-Pipeline phải được tạo bên trong supplier truyền cho `withVirtualTime`, để scheduler ảo được cài đặt trước khi các toán tử thời gian được lắp ghép. Nếu tạo Publisher trước supplier, một toán tử có thể đã giữ scheduler thật.
+The pipeline must be created inside the supplier passed to `withVirtualTime` so the virtual scheduler is installed before the time operators are assembled. If the Publisher is created before the supplier, an operator may have already captured the real scheduler.
 
-Virtual time chỉ điều khiển các toán tử dùng scheduler mà cơ chế kiểm thử thay thế hoặc scheduler ảo được truyền trực tiếp. Nó không tua `Thread.sleep`, I/O blocking hoặc timer của một thư viện bên ngoài Reactor. Với mã nghiệp vụ đọc thời gian hiện tại, hãy inject `java.time.Clock` để kiểm soát thời điểm riêng biệt với scheduler.
+Virtual time only controls operators that use a scheduler replaced by the test mechanism or a virtual scheduler passed directly. It does not fast-forward `Thread.sleep`, blocking I/O, or timers from a library outside Reactor. For business code reading the current time, inject `java.time.Clock` to control timestamps separately from the scheduler.
 
-### 9. Kiểm thử thành phần: service với dependency giả lập
+### 9. Component Testing: Service with Mocked Dependencies
 
-Kiểm thử thành phần tập trung vào một service hoặc handler. Các dependency bên ngoài như repository và HTTP client có thể được mock để bài kiểm thử kiểm soát được giá trị, lỗi và thời điểm hoàn tất.
+Component testing focuses on a service or handler. External dependencies such as repositories and HTTP clients can be mocked so the test controls emitted values, errors, and completion timing.
 
-Ví dụ service chuyển Order thành OrderView:
+Example of a service transforming an Order into an OrderView:
 
 ~~~java
 class OrderService {
@@ -272,7 +272,7 @@ class OrderService {
 }
 ~~~
 
-Kiểm thử bằng Mockito và StepVerifier:
+Testing with Mockito and StepVerifier:
 
 ~~~java
 import static org.mockito.Mockito.mock;
@@ -297,37 +297,37 @@ StepVerifier.create(service.findView("42"))
 verify(repository).findById("42");
 ~~~
 
-Kiểm thử xác minh cả dữ liệu đầu ra lẫn việc service gọi đúng repository. Vì Publisher lazy, lời gọi repository có thể chỉ xảy ra khi subscription; StepVerifier tạo subscription để kích hoạt pipeline.
+The test verifies both the output data and that the service calls the right repository. Because Publishers are lazy, the repository call may only take effect upon subscription; StepVerifier creates the subscription to trigger the pipeline.
 
-Nên có thêm trường hợp repository trả `Mono.empty()`, phát lỗi và phục hồi bằng cache hoặc giá trị dự phòng. Mỗi trường hợp nên phản ánh một quy tắc nghiệp vụ cụ thể.
+You should add cases where the repository returns `Mono.empty()`, emits an error, and recovers with a cache or fallback value. Each case should reflect a specific business rule.
 
-### 10. Mock Publisher đúng cách
+### 10. Mocking Publishers Correctly
 
-Khi mock một phương thức reactive, hãy trả về Publisher phù hợp với hợp đồng:
+When mocking a reactive method, return a Publisher matching the contract:
 
-| Hành vi dependency | Giá trị mock |
+| Dependency Behavior | Mock Return Value |
 | --- | --- |
-| Tìm thấy một bản ghi | `Mono.just(value)` |
-| Không tìm thấy | `Mono.empty()` |
-| Gặp lỗi | `Mono.error(exception)` |
-| Trả về nhiều phần tử | `Flux.just(a, b)` hoặc `Flux.fromIterable(values)` |
-| Không có dữ liệu và chỉ hoàn tất | `Mono.empty()` hoặc `Mono<Void>` tùy hợp đồng |
+| Record found | `Mono.just(value)` |
+| Not found | `Mono.empty()` |
+| Failure | `Mono.error(exception)` |
+| Multiple elements | `Flux.just(a, b)` or `Flux.fromIterable(values)` |
+| No data and completes only | `Mono.empty()` or `Mono<Void>` depending on the contract |
 
-Tránh trả `null` từ mock cho một phương thức có hợp đồng trả Publisher. `null` không phải tín hiệu reactive và thường tạo `NullPointerException` trước khi pipeline có thể phát `onError`.
+Avoid returning `null` from a mock for a method whose contract returns a Publisher. `null` is not a reactive signal and usually causes a `NullPointerException` before the pipeline can emit `onError`.
 
-Mock cũng không nên giả lập quá nhiều chi tiết nội bộ của Reactor. Nếu mục tiêu là kiểm tra logic chuyển đổi, hãy dùng Publisher đơn giản. Nếu cần điều khiển thời điểm phát hoặc kiểm tra cancellation, cân nhắc `TestPublisher` thay vì tạo nhiều thread và timer trong mock.
+Mocks should also not simulate too many Reactor internals. If the goal is to test transformation logic, use simple Publishers. If you need to control emission timing or verify cancellation, consider `TestPublisher` instead of spawning multiple threads and timers inside mocks.
 
-### 11. Kiểm thử tích hợp: xác minh ranh giới thật
+### 11. Integration Testing: Verifying Real Boundaries
 
-Kiểm thử tích hợp xác minh các thành phần hoạt động cùng nhau qua ranh giới mà mock không thể mô phỏng đầy đủ. Ví dụ:
+Integration tests verify that components work together across boundaries that mocks cannot fully simulate. For example:
 
-- Controller và bộ chuyển đổi HTTP có serialize/deserialize đúng không?
-- Filter, security và exception handler có phối hợp đúng không?
-- R2DBC driver và database có thực hiện truy vấn, transaction và rollback đúng không?
-- Pool có lấy/trả connection đúng và timeout khi cạn tài nguyên không?
-- Client ngắt kết nối có dẫn đến cancellation và cleanup thực tế không?
+- Do the controller and HTTP codecs serialize/deserialize properly?
+- Do filters, security, and exception handlers work together properly?
+- Do the R2DBC driver and database execute queries, transactions, and rollbacks properly?
+- Does the pool acquire/return connections properly and time out under resource exhaustion?
+- Does a client disconnect lead to actual cancellation and cleanup?
 
-Với endpoint WebFlux, `WebTestClient` kiểm tra hợp đồng HTTP:
+For WebFlux endpoints, `WebTestClient` verifies the HTTP contract:
 
 ~~~java
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -344,22 +344,22 @@ client.get()
     .jsonPath("$.id").isEqualTo("42");
 ~~~
 
-`bindToController` phù hợp để kiểm tra controller và mapping cơ bản. Khi cần xác minh filter, security, codec hoặc cấu hình ứng dụng, hãy bind tới application context hoặc khởi động server trên cổng ngẫu nhiên. Khi đó bài kiểm thử bao phủ nhiều cấu hình thật hơn.
+`bindToController` is suitable for testing basic controllers and mappings. When you need to verify filters, security, codecs, or application configuration, bind to the application context or start the server on a random port. Then the test covers more of the real configuration.
 
-### 12. Tích hợp với database thật
+### 12. Integrating with a Real Database
 
-Mock repository không thể chứng minh SQL, mapping kiểu dữ liệu, transaction manager hoặc driver R2DBC hoạt động đúng. Với những hợp đồng này, dùng database thật trong môi trường kiểm thử, thường thông qua Testcontainers.
+Mocking a repository cannot prove that SQL, data type mappings, transaction managers, or R2DBC drivers work properly. For these contracts, use a real database in the test environment, typically via Testcontainers.
 
-Một bài kiểm thử tích hợp có thể thực hiện các bước:
+An integration test can follow these steps:
 
-1. Khởi động database container với phiên bản tương thích môi trường triển khai.
-2. Cấu hình `ConnectionFactory` và connection pool trỏ tới container.
-3. Chạy migration/schema cần thiết.
-4. Gọi service hoặc endpoint thật để tạo và đọc dữ liệu.
-5. Xác minh kết quả, transaction rollback và việc giải phóng connection.
-6. Dừng container sau khi hoàn tất.
+1. Start a database container with a version compatible with the deployment environment.
+2. Configure `ConnectionFactory` and the connection pool pointing to the container.
+3. Run the required migrations/schema.
+4. Call the real service or endpoint to write and read data.
+5. Verify the result, transaction rollback, and connection release.
+6. Stop the container when finished.
 
-Ví dụ khung cấu hình với PostgreSQL Testcontainers:
+Example configuration skeleton with PostgreSQL Testcontainers:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -390,45 +390,45 @@ class OrderRepositoryIntegrationTest {
 
     @Test
     void savesAndLoadsOrder() {
-        // Gọi repository/service thật và xác minh bằng StepVerifier.
+        // Call the real repository/service and verify with StepVerifier.
     }
 }
 ~~~
 
-Đây là khung minh họa; dự án cần có dependency Testcontainers tương ứng, cấu hình driver R2DBC và migration. Không dùng mock cho phần cần chứng minh hành vi SQL hoặc transaction của database thật.
+This is an illustrative skeleton; the project needs the corresponding Testcontainers dependencies, R2DBC driver configuration, and migrations. Do not mock the parts intended to prove real database SQL or transaction behavior.
 
-### 13. Phân biệt kiểm thử tích hợp với kiểm thử end-to-end
+### 13. Distinguishing Integration Tests from End-to-End Tests
 
-Kiểm thử tích hợp thường tập trung vào một ranh giới hoặc nhóm thành phần, ví dụ service + repository + database. Kiểm thử end-to-end đi qua gần như toàn bộ hệ thống từ giao diện hoặc HTTP entry point đến các dependency quan trọng.
+Integration tests usually focus on a single boundary or group of components, such as service + repository + database. End-to-end tests traverse nearly the entire system from the UI or HTTP entry point down to critical dependencies.
 
-| Loại kiểm thử | Mục tiêu | Phạm vi điển hình |
+| Test Type | Goal | Typical Scope |
 | --- | --- | --- |
-| Unit/operator | Xác minh quy tắc cục bộ | Một pipeline hoặc class |
-| Component | Xác minh phối hợp trong một thành phần | Service + mock/fake dependency |
-| Integration | Xác minh hợp đồng giữa thành phần thật | WebFlux + database, repository + driver |
-| End-to-end | Xác minh luồng nghiệp vụ xuyên hệ thống | HTTP entry point đến database/broker/dịch vụ phụ thuộc |
+| Unit/operator | Verify local rules | One pipeline or class |
+| Component | Verify coordination within one component | Service + mock/fake dependencies |
+| Integration | Verify contracts between real components | WebFlux + database, repository + driver |
+| End-to-end | Verify business flows across the system | HTTP entry point down to database/broker/dependent services |
 
-End-to-end có giá trị cho luồng nghiệp vụ quan trọng, nhưng thường chậm và nhạy với môi trường. Hãy giữ số lượng vừa đủ, còn phần lớn nhánh lỗi và trường hợp biên nên được kiểm tra ở lớp toán tử hoặc thành phần.
+End-to-end tests are valuable for critical business flows, but are often slow and sensitive to the environment. Keep their count modest, while testing most error branches and edge cases at the operator or component layer.
 
-### 14. Tránh kiểm thử reactive không xác định
+### 14. Avoiding Non-Deterministic Reactive Tests
 
-Một bài kiểm thử không xác định (flaky) có thể lúc qua lúc thất bại do thread, thời gian hoặc tài nguyên dùng chung. Những nguyên nhân thường gặp:
+A non-deterministic (flaky) test may intermittently pass or fail due to threads, timing, or shared resources. Common causes:
 
-| Nguyên nhân | Vì sao gây flaky | Cách xử lý |
+| Cause | Why It Causes Flakiness | How to Handle It |
 | --- | --- | --- |
-| Dùng `Thread.sleep` để đợi tín hiệu | Phụ thuộc tải máy và lịch thread | Dùng `StepVerifier` và virtual time |
-| Gọi `subscribe()` thủ công trong test rồi kiểm tra ngay | Test không chờ terminal signal | Dùng `StepVerifier.verify...()` |
-| Dùng scheduler dùng chung có trạng thái rò rỉ | Test ảnh hưởng lẫn nhau | Inject scheduler riêng và dispose khi xong |
-| Dùng database dùng chung mà không cô lập dữ liệu | Test chạy song song có thể xung đột | Dùng dữ liệu riêng, transaction hoặc container riêng |
-| Mock trả `null` | Không tuân theo hợp đồng Publisher | Trả `Mono.empty()`, `Mono.error()` hoặc Flux phù hợp |
-| Chỉ kiểm tra giá trị, bỏ qua terminal signal | Lỗi có thể xảy ra sau phần tử cuối | Xác minh `verifyComplete()` hoặc `expectError...()` |
-| Không kiểm tra cancellation/cleanup | Tài nguyên có thể rò rỉ sau test | Kiểm tra hook hoặc tài nguyên được đóng |
+| Using `Thread.sleep` to wait for signals | Depends on machine load and thread scheduling | Use `StepVerifier` and virtual time |
+| Calling `subscribe()` manually in a test and asserting immediately | The test does not wait for the terminal signal | Use `StepVerifier.verify...()` |
+| Using a shared scheduler with leaked state | Tests interfere with each other | Inject a dedicated scheduler and dispose it when done |
+| Using a shared database without data isolation | Parallel tests can collide | Use isolated data, transactions, or separate containers |
+| Mock returning `null` | Violates the Publisher contract | Return `Mono.empty()`, `Mono.error()`, or an appropriate Flux |
+| Checking values only, ignoring the terminal signal | An error can happen after the last element | Verify `verifyComplete()` or `expectError...()` |
+| Not checking cancellation/cleanup | Resources can leak after the test | Verify hooks or closed resources |
 
-Không dùng timeout dài để che giấu bài kiểm thử bị treo. Hãy xác định nguồn nào chưa phát terminal signal, scheduler nào chưa được điều khiển hoặc tài nguyên nào chưa được giải phóng.
+Do not use long timeouts to hide hanging tests. Identify which source failed to emit a terminal signal, which scheduler is not controlled, or which resource was not released.
 
-### 15. Tổ chức test suite theo hợp đồng
+### 15. Organizing the Test Suite by Contract
 
-Một test suite dễ bảo trì nên đặt tên theo hành vi nghiệp vụ và tín hiệu cần xác minh. Ví dụ:
+A maintainable test suite should name tests after the business behavior and signals being verified. For example:
 
 - `returnsOrderWhenRepositoryFindsOne`
 - `completesEmptyWhenOrderDoesNotExist`
@@ -437,20 +437,20 @@ Một test suite dễ bảo trì nên đặt tên theo hành vi nghiệp vụ v�
 - `cancelsEventSourceWhenClientStopsConsuming`
 - `rollsBackOrderWhenInventoryReservationFails`
 
-Tên test mô tả điều quan sát được thay vì tên toán tử nội bộ. Khi triển khai thay đổi từ `flatMap` sang `concatMap` nhưng hợp đồng nghiệp vụ vẫn giữ nguyên, bài kiểm thử vẫn có ý nghĩa.
+Test names describe observable behavior rather than internal operator names. When the implementation changes from `flatMap` to `concatMap` while the business contract remains intact, the test stays meaningful.
 
-Nên chia fixture và helper theo phạm vi. Test helper cho `StepVerifier` không nên che mất phần tử hoặc terminal signal đang được kiểm tra. Với integration test, tạo dữ liệu có khóa riêng và dọn dẹp rõ ràng để có thể chạy lại độc lập.
+Fixtures and helpers should be separated by scope. Test helpers for `StepVerifier` should not hide the elements or terminal signals under test. For integration tests, create data with unique keys and clean up explicitly so tests can be re-run independently.
 
-### 16. Quy trình chọn lớp kiểm thử
+### 16. Workflow for Choosing a Test Layer
 
-Khi thêm một tính năng reactive, hãy lần lượt đặt câu hỏi:
+When adding a reactive feature, ask these questions in order:
 
-1. Quy tắc nào chỉ liên quan đến một toán tử hoặc một pipeline nhỏ? Kiểm tra bằng `StepVerifier`.
-2. Nguồn cần điều khiển từng tín hiệu hay nhánh fallback cần được quan sát? Dùng `TestPublisher` hoặc `PublisherProbe`.
-3. Service có phối hợp đúng dependency, lỗi và kết quả rỗng không? Viết component test với mock/fake Publisher.
-4. Hành vi nào phụ thuộc driver, transaction, codec hoặc server configuration? Viết integration test với thành phần thật.
-5. Luồng nghiệp vụ quan trọng nào cần xác minh xuyên hệ thống? Bổ sung một số end-to-end test.
-6. Có timer, scheduler, demand hoặc cancellation nào cần kiểm tra riêng không?
-7. Bài kiểm thử có xác minh terminal signal và cleanup hay chỉ kiểm tra giá trị?
+1. Which rule involves only an operator or small pipeline? Test it with `StepVerifier`.
+2. Does the source need per-signal control or does a fallback branch need observation? Use `TestPublisher` or `PublisherProbe`.
+3. Does the service coordinate dependencies, errors, and empty results properly? Write component tests with mock/fake Publishers.
+4. Which behavior depends on drivers, transactions, codecs, or server configuration? Write integration tests with real components.
+5. Which critical business flow needs verification across the system? Add a small number of end-to-end tests.
+6. Are there timers, schedulers, demand, or cancellations that need dedicated checks?
+7. Does the test verify terminal signals and cleanup rather than checking values alone?
 
-Trong module REACTIVE_PROGRAMMING, phân lớp kiểm thử giúp xác minh pipeline từ quy tắc toán tử đến hành vi ứng dụng. `StepVerifier` kiểm tra hợp đồng tín hiệu; `TestPublisher` và `PublisherProbe` kiểm soát nguồn và nhánh; mock/fake giúp kiểm tra phối hợp service; còn `WebTestClient` và database container xác minh các ranh giới tích hợp. Chọn đúng lớp cho từng câu hỏi giúp test suite nhanh, dễ chẩn đoán và bảo vệ đúng các cam kết về dữ liệu, lỗi, backpressure và vòng đời subscription.
+In the REACTIVE_PROGRAMMING module, test layering helps verify pipelines from operator semantics up to application behavior. `StepVerifier` verifies signal contracts; `TestPublisher` and `PublisherProbe` control sources and branches; mocks/fakes verify service coordination; and `WebTestClient` and database containers verify integration boundaries. Choosing the right layer for each question keeps the test suite fast, easy to diagnose, and protective of commitments around data, errors, backpressure, and subscription lifecycles.

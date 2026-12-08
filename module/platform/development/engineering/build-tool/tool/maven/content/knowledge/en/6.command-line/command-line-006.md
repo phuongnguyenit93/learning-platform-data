@@ -1,40 +1,40 @@
-# Chế độ batch, giảm log tải xuống và lưu log vào tệp trong Maven
+# Batch Mode, Reducing Download Logs, and Saving Logs to a File in Maven
 
-## 1. Vấn đề thực tế: chạy Maven ổn định và đọc được log
+## 1. The Real Problem: Running Maven Reliably and Keeping Logs Readable
 
-Khi chạy Maven bằng terminal, ta thường gặp ba nhu cầu khác nhau:
+When running Maven from the terminal, three distinct needs commonly arise:
 
-1. **Chạy tự động, không chờ người nhập**: đặc biệt trong CI/CD, container, script kiểm tra trước khi commit.
-2. **Giữ log dễ đọc**: Maven có thể hiển thị tiến độ tải từng dependency và plugin; trên terminal hoặc CI, những dòng tiến độ làm log dài và khó tìm lỗi.
-3. **Lưu chứng cứ build**: khi một job thất bại, đội phát triển cần mở lại toàn bộ log sau khi tiến trình đã kết thúc.
+1. **Automated execution without waiting for user input**: especially in CI/CD, containers, and pre-commit verification scripts.
+2. **Keeping logs readable**: Maven can display download progress for every dependency and plugin; in a terminal or CI, those progress lines make logs long and hard to search for errors.
+3. **Preserving build evidence**: when a job fails, the development team needs to reopen the full log after the process has finished.
 
-Apache Maven hỗ trợ trực tiếp ba tùy chọn dòng lệnh:
+Apache Maven directly supports three command-line options:
 
 ```text
--B,   --batch-mode            Chạy không tương tác
--ntp, --no-transfer-progress  Ẩn tiến độ download/upload artifact
--l,   --log-file <file>       Ghi output của Maven vào tệp
+-B,   --batch-mode            Run non-interactively
+-ntp, --no-transfer-progress  Hide artifact download/upload progress
+-l,   --log-file <file>       Write Maven output to a file
 ```
 
-Có thể kết hợp:
+They can be combined:
 
 ```bash
 mvn -B -ntp -l build-logs/verify.log clean verify
 ```
 
-Lệnh ví dụ dùng một dự án Maven có `pom.xml` và giả định **thư mục `build-logs` đã tồn tại**. Maven chạy các pha build đến `verify`, trong chế độ batch; phần hiển thị tiến độ chuyển artifact bị ẩn; output build được ghi vào `build-logs/verify.log`.
+The example command uses a Maven project with a `pom.xml` and assumes the **`build-logs` directory already exists**. Maven executes the build phases up to `verify` in batch mode; artifact transfer progress is hidden; build output is written to `build-logs/verify.log`.
 
-**Ba cờ giải quyết ba vấn đề độc lập.** `-B` không có nghĩa là tắt tất cả log. `-ntp` không có nghĩa là ngừng tải dependency. `-l` không có nghĩa là build chắc chắn thành công.
+**The three flags solve three independent problems.** `-B` does not turn off all logging. `-ntp` does not stop downloading dependencies. `-l` does not guarantee that the build succeeds.
 
-## 2. Cấu trúc chung của một lệnh Maven
+## 2. General Structure of a Maven Command
 
-Một cách đọc lệnh thường gặp:
+A common way to read a command:
 
 ```text
-mvn [tùy-chọn] [pha-lifecycle/goal]
+mvn [options] [lifecycle-phase/goal]
 ```
 
-Ví dụ:
+Examples:
 
 ```bash
 mvn -B -ntp clean test
@@ -42,134 +42,134 @@ mvn --batch-mode --no-transfer-progress verify
 mvn -B -ntp --log-file build-logs/maven.log package
 ```
 
-- `mvn` là chương trình khởi động Maven trên máy.
-- `-B`, `-ntp` và `-l` là **tùy chọn của Maven CLI**, không phải các goal.
-- `clean`, `test`, `verify` và `package` là những pha/vòng đời build được yêu cầu thực hiện. Trong ví dụ `clean test`, Maven thực hiện vòng đời clean rồi chạy default lifecycle đến pha test.
-- `--log-file` và `-l` là cách viết dài/ngắn của cùng một tùy chọn. Đường dẫn tệp phải theo ngay sau cờ.
+- `mvn` is the Maven launcher installed on the machine.
+- `-B`, `-ntp`, and `-l` are **Maven CLI options**, not goals.
+- `clean`, `test`, `verify`, and `package` are the requested build lifecycle phases. In `clean test`, Maven runs the clean lifecycle and then the default lifecycle up to the test phase.
+- `--log-file` and `-l` are the long and short forms of the same option. The file path must immediately follow the flag.
 
-Nếu repository có **Maven Wrapper**, có thể dùng `./mvnw` trên Linux/macOS hoặc `.\mvnw.cmd` trên PowerShell/Windows thay `mvn`. Wrapper giúp thống nhất phiên bản Maven giữa máy cá nhân và CI; các tùy chọn CLI nêu ở đây vẫn truyền cho Maven được khởi chạy.
+If the repository provides a **Maven Wrapper**, use `./mvnw` on Linux/macOS or `.\mvnw.cmd` on PowerShell/Windows instead of `mvn`. Wrapper aligns the Maven version between local machines and CI; the CLI options discussed here are still forwarded to the launched Maven process.
 
-**Trước khi thao tác**, mở terminal tại thư mục chứa `pom.xml` hoặc chỉ rõ POM bằng `-f` nếu cần. Ví dụ `mvn -f project/pom.xml -B -ntp validate`. Không chạy lệnh từ thư mục tùy ý rồi mặc định Maven sẽ tự tìm đúng project.
+**Before running**, open the terminal in the directory containing `pom.xml`, or specify the POM explicitly with `-f` if needed. For example, `mvn -f project/pom.xml -B -ntp validate`. Do not run commands from an arbitrary directory assuming Maven will locate the right project on its own.
 
-## 3. Chế độ batch: `-B` và `--batch-mode`
+## 3. Batch Mode: `-B` and `--batch-mode`
 
-`-B` yêu cầu Maven chạy **non-interactive/batch mode**. Điều này đặc biệt quan trọng khi script được chạy bởi runner CI không có người ngồi trả lời câu hỏi.
+`-B` instructs Maven to run in **non-interactive/batch mode**. This is especially important when scripts are executed by CI runners with no human available to answer prompts.
 
 ```bash
 mvn -B clean verify
 ```
 
-Hiệu quả chính:
+Main effects:
 
-- Maven hoạt động theo chế độ **không tương tác**; các thao tác Maven cần input từ người dùng không thể trông chờ một prompt có người trả lời.
-- Tính ổn định của job tự động tốt hơn vì không vô tình đứng đợi nhập liệu.
-- Trong Maven 3.9.x, chế độ batch cũng **vô hiệu hóa màu output mặc định** ở phía Maven, giúp log tệp/CI bớt chứa ký tự điều khiển màu.
-- Build vẫn có `INFO`, `WARNING` và `ERROR` theo mức log thông thường; muốn bớt tiến độ tải, cần thêm `-ntp`.
+- Maven runs in **non-interactive** mode; Maven operations that require user input cannot wait for an interactive prompt.
+- Automation stability improves because jobs will not hang waiting for input.
+- In Maven 3.9.x, batch mode also **disables color output by default** on Maven's side, keeping CI/file logs free of ANSI color escape sequences.
+- The build still emits `INFO`, `WARNING`, and `ERROR` messages at normal log levels; to hide transfer progress, also pass `-ntp`.
 
-**Giới hạn quan trọng:** `-B` không biến mọi plugin hoặc chương trình con thành tự động. Nếu plugin, bài test hoặc công cụ được gọi trong build đòi nhập mật khẩu, câu trả lời hay xác nhận theo cách riêng, nó vẫn có thể lỗi hoặc chờ input. Hãy cấu hình những bước đó theo cách không tương tác, dùng biến môi trường/secret và tùy chọn chính thức của công cụ tương ứng.
+**Important limitation:** `-B` does not make every plugin or subprocess non-interactive. If a plugin, test, or invoked tool demands a password, answer, or confirmation on its own, it may still fail or block waiting for input. Configure those steps non-interactively using environment variables/secrets and the tool's official options.
 
-Maven cũng không mặc định bỏ qua test chỉ vì có `-B`. Ví dụ `mvn -B verify` vẫn thực hiện những bước và test tương ứng với lifecycle, POM và plugin của dự án.
+Maven also does not skip tests just because `-B` is set. For example, `mvn -B verify` still runs the steps and tests defined by the lifecycle, POM, and project plugins.
 
-### Khi nào cần `-B`?
+### When Should You Use `-B`?
 
-| Tình huống | Có nên dùng? | Lý do |
+| Scenario | Should You Use It? | Reason |
 | --- | --- | --- |
-| CI/CD tự động | Có | Tránh phụ thuộc tương tác, log ổn định hơn |
-| Script build trong container | Có | Dễ kiểm soát kết quả khi không có terminal tương tác |
-| Chạy lệnh hằng ngày trên máy cá nhân | Tùy nhu cầu | Hữu ích nếu muốn hành vi giống CI |
-| Goal cần input do plugin tùy chỉnh | Chưa đủ | Phải cấu hình plugin/tiến trình để không chờ người dùng |
+| Automated CI/CD | Yes | Avoids interactive dependencies; cleaner logs |
+| Build scripts inside containers | Yes | Easier to control outcomes without an interactive terminal |
+| Daily commands on a developer workstation | Optional | Useful when you want behavior matching CI |
+| Goal requiring input from a custom plugin | Not enough by itself | Must configure the plugin/process not to prompt |
 
-## 4. Giảm log chuyển dữ liệu: `-ntp` và `--no-transfer-progress`
+## 4. Reducing Transfer Logs: `-ntp` and `--no-transfer-progress`
 
-Maven thường phải tải plugin, dependency, metadata hoặc đẩy artifact lên repository. Trong những bản Maven hỗ trợ tùy chọn này, quá trình transfer có thể hiển thị tiến độ theo byte/phần trăm, làm log CI dài và lặp.
+Maven frequently downloads plugins, dependencies, metadata, or uploads artifacts to repositories. In Maven versions supporting this option, transfers can print byte/percentage progress updates, making CI logs long and repetitive.
 
-Dùng:
+Use:
 
 ```bash
 mvn -ntp clean verify
 ```
 
-Hoặc:
+Or:
 
 ```bash
 mvn --no-transfer-progress clean verify
 ```
 
-`-ntp` **không hiển thị tiến độ chuyển dữ liệu (transfer progress)** khi download hoặc upload. Nó **không**:
-- cấm Maven kết nối mạng;
-- chuyển sang chế độ offline;
-- bỏ qua tải dependency/plugin chưa có;
-- tắt log lỗi, cảnh báo hoặc thông báo build thông thường;
-- làm bài test chạy nhanh hơn một cách được bảo đảm.
+`-ntp` **suppresses transfer progress display** during downloads or uploads. It does **not**:
+- prevent Maven from accessing the network;
+- switch to offline mode;
+- skip downloading missing dependencies or plugins;
+- turn off errors, warnings, or regular build messages;
+- guarantee faster test execution.
 
-Khi cần build offline, Maven có tùy chọn khác là `-o`/`--offline`. Chế độ offline chỉ phù hợp khi cache cục bộ đã có đủ các thành phần build; nó có thể thất bại nếu thiếu artifact. **Không nhầm `-ntp` với `-o`.**
+When an offline build is needed, Maven provides a separate option `-o`/`--offline`. Offline mode only works when the local cache already holds all build components; it fails if any artifact is missing. **Do not confuse `-ntp` with `-o`.**
 
-Ví dụ chạy Maven với thông tin build thường gặp mà không có thanh tiến độ tải:
+Example running Maven with standard build logs and no download progress bars:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-Đây là lựa chọn hợp lý cho nhiều CI job vì vẫn giữ các dòng `INFO`, `WARNING` và `ERROR` để điều tra.
+This is a sensible choice for many CI jobs because it preserves `INFO`, `WARNING`, and `ERROR` lines for investigation.
 
-### Phân biệt `-ntp` với `-q` và `-X`
+### Distinguishing `-ntp` from `-q` and `-X`
 
-| Tùy chọn | Mục tiêu | Tác động tới thông tin chẩn đoán |
+| Option | Purpose | Impact on Diagnostic Info |
 | --- | --- | --- |
-| `-ntp` / `--no-transfer-progress` | Bỏ tiến độ download/upload | Vẫn giữ log build thông thường |
-| `-q` / `--quiet` | Giảm mạnh log, chủ yếu còn lỗi | Có thể mất thông tin bối cảnh, tóm tắt pha và build |
-| `-e` / `--errors` | Hiển thị chi tiết lỗi thực thi | Hữu ích khi cần stack trace lỗi |
-| `-X` / `--debug` | Bật log debug rất chi tiết | Log lớn, có thể chứa dữ liệu nhạy cảm hoặc cấu hình nội bộ |
+| `-ntp` / `--no-transfer-progress` | Hide download/upload progress | Preserves normal build logs |
+| `-q` / `--quiet` | Heavily reduce logs, mostly leaving errors | May omit context, phase summaries, and build progress |
+| `-e` / `--errors` | Show detailed execution errors | Helpful when error stack traces are needed |
+| `-X` / `--debug` | Enable verbose debug logging | Large logs; may contain sensitive data or internal configuration |
 
-Thông thường, **hãy bắt đầu từ `-B -ntp`**, chỉ dùng `-q` khi thực sự muốn log rất ít. Khi điều tra lỗi khó, bỏ `-q` và cân nhắc `-e` hoặc `-X` cho lần chạy chẩn đoán có kiểm soát.
+Usually, **start with `-B -ntp`**, and only use `-q` when minimal logging is truly needed. When investigating tricky failures, drop `-q` and consider `-e` or `-X` for a controlled diagnostic run.
 
-## 5. Lưu log vào tệp với `-l` / `--log-file`
+## 5. Saving Logs to a File with `-l` / `--log-file`
 
-Tùy chọn Maven CLI `-l` nhận **đường dẫn tệp log**:
+The Maven CLI option `-l` accepts a **log file path**:
 
 ```bash
 mvn -B -ntp -l build-logs/verify.log clean verify
 ```
 
-Tương đương:
+Equivalent:
 
 ```bash
 mvn --batch-mode --no-transfer-progress --log-file build-logs/verify.log clean verify
 ```
 
-Theo tài liệu Maven CLI, `--log-file` chuyển **build output** sang tệp và tắt màu output của Maven. Trong triển khai Maven 3.9.x, phần xử lý CLI chuyển cả stdout và stderr của tiến trình Maven sang file được chỉ định; vì vậy terminal thường không còn hiển thị những dòng log Maven thông thường sau khi chuyển hướng.
+Per the Maven CLI reference, `--log-file` redirects **build output** to a file and disables colored Maven output. In Maven 3.9.x implementations, CLI handling redirects both stdout and stderr of the Maven process to the specified file; as a result, the terminal no longer displays ordinary Maven log lines after redirection.
 
-Điểm cần chú ý:
+Points to note:
 
-- `build-logs/verify.log` là **đường dẫn tệp**; Maven có thể tạo/ghi đè tệp, nhưng **không nên trông đợi Maven tự tạo mọi thư mục cha**. Tạo `build-logs` trước.
-- Khi chạy nhiều lần với cùng tên, nội dung log cũ có thể bị **thay thế**. Dùng tên theo job/build nếu cần giữ lịch sử.
-- Không nên ghi dưới `target/` nếu lệnh có pha `clean`: `mvn clean` có thể xóa toàn bộ thư mục `target` trong lúc tiến trình đang chạy, làm mất hoặc phá hỏng log đã mở trước đó.
-- `-l` là cơ chế log của **tiến trình Maven**. Những dòng do shell, launcher, CI runner hoặc công cụ ngoài Maven phát ra **trước khi Maven khởi động** có thể không nằm trong tệp.
-- Log được tạo **không chứng minh build thành công**; phải kiểm tra exit code và thông báo kết quả.
+- `build-logs/verify.log` is a **file path**; Maven can create/overwrite the file, but **do not expect Maven to create every parent directory automatically**. Create `build-logs` first.
+- Running multiple times with the same filename can **overwrite** older log contents. Use per-job/per-build names when history must be kept.
+- Do not write under `target/` if the command includes the `clean` phase: `mvn clean` can delete the entire `target` directory while the process is running, losing or corrupting the already-opened log file.
+- `-l` is the **Maven process's** logging mechanism. Output emitted by the shell, launcher, CI runner, or external tools **before Maven starts** may not appear in the file.
+- A generated log file **does not prove the build succeeded**; always check the exit code and result message.
 
-### Ví dụ Linux/macOS với Maven đã cài
+### Linux/macOS Example with Installed Maven
 
 ```bash
 mkdir -p build-logs
 mvn -B -ntp --log-file build-logs/verify.log clean verify
 ```
 
-Xem cuối file sau khi chạy:
+View the end of the file after running:
 
 ```bash
 tail -n 60 build-logs/verify.log
 ```
 
-Nếu cần dùng Wrapper đã commit trong dự án:
+If using a committed Wrapper in the project:
 
 ```bash
 mkdir -p build-logs
 ./mvnw -B -ntp -l build-logs/verify.log clean verify
 ```
 
-Không cần thêm `> build-logs/verify.log 2>&1` vào chính lệnh đã dùng `-l`, vì hai cơ chế cùng ghi một tệp có thể gây nội dung khó đoán.
+Do not combine `> build-logs/verify.log 2>&1` on the same command that already uses `-l`, because two mechanisms writing to the same file can produce unpredictable output.
 
-### Ví dụ Windows PowerShell với Maven Wrapper
+### Windows PowerShell Example with Maven Wrapper
 
 ```powershell
 New-Item -ItemType Directory -Force -Path .\build-logs | Out-Null
@@ -180,33 +180,33 @@ Get-Content .\build-logs\verify.log -Tail 60
 Write-Host "Maven exit code: $exitCode"
 ```
 
-Ví dụ giả định dự án có `mvnw.cmd` ở gốc. Trong PowerShell, biến `$LASTEXITCODE` giữ mã thoát của chương trình native vừa chạy; hãy lấy ngay sau lệnh Maven, trước khi chạy thêm chương trình native khác có thể thay đổi giá trị đó.
+This example assumes `mvnw.cmd` is at the project root. In PowerShell, `$LASTEXITCODE` holds the exit code of the last native program executed; capture it immediately after the Maven command, before running another native program that might overwrite it.
 
-Nếu không dùng Wrapper, thay `.\mvnw.cmd` bằng `mvn` (hoặc `mvn.cmd` phù hợp `PATH`). Nếu `Get-Content` báo không có file, hãy kiểm tra đường dẫn, quyền ghi và lỗi khởi động trước khi kết luận Maven không có log.
+If not using Wrapper, replace `.\mvnw.cmd` with `mvn` (or `mvn.cmd` matching `PATH`). If `Get-Content` reports the file is missing, check the path, write permissions, and startup failures before assuming Maven produced no logs.
 
-## 6. Cách khác: chuyển hướng stdout và stderr bằng shell
+## 6. Alternative: Redirecting stdout and stderr Using the Shell
 
-Maven có `-l`, nhưng shell cũng có thể lưu output của bất kỳ chương trình nào.
+Maven provides `-l`, while the shell can also capture the output of any program.
 
-Ví dụ Bash (Linux/macOS), **không sử dụng `-l`**:
+Bash example (Linux/macOS), **without using `-l`**:
 
 ```bash
 mkdir -p build-logs
 ./mvnw -B -ntp clean verify > build-logs/verify.log 2>&1
 ```
 
-Giải thích chính xác:
-- `> build-logs/verify.log` chuyển **stdout (file descriptor 1)** sang tệp, thay thế nội dung cũ.
-- `2>&1` chuyển **stderr (file descriptor 2)** sang cùng nơi mà stdout đang hướng tới.
-- Thứ tự quan trọng: `> file 2>&1` là cách thông dụng để gộp hai stream của lệnh vào **một tệp**.
-- `>> file 2>&1` là **append** thay vì overwrite; hữu ích khi muốn nối log, nhưng các lần build có thể lẫn nhau nếu không thêm tiêu đề/định danh.
-- Lệnh vẫn trả exit code của Maven; việc chuyển hướng không tự biến thất bại thành thành công.
+Exact explanation:
+- `> build-logs/verify.log` redirects **stdout (file descriptor 1)** to the file, replacing prior contents.
+- `2>&1` redirects **stderr (file descriptor 2)** to wherever stdout is currently pointing.
+- Order matters: `> file 2>&1` is the standard idiom to combine both streams of a command into **one file**.
+- `>> file 2>&1` **appends** instead of overwriting; useful for concatenating logs, though multiple builds can mix together without headers/identifiers.
+- The command still returns Maven's exit code; redirection does not turn a failure into success.
 
-Với lựa chọn `-l`, Maven tự xử lý output log. Với chuyển hướng shell, shell quản lý các stream của tiến trình. Hai cách đều hữu ích; chọn **một cơ chế chính** phù hợp mục tiêu của script.
+With `-l`, Maven handles log output itself. With shell redirection, the shell manages the process streams. Both approaches are useful; pick **one primary mechanism** suited to your script.
 
-### Vừa xem trên màn hình vừa lưu file: `tee`
+### Viewing on Screen While Saving to a File: `tee`
 
-Nếu cần log xuất hiện trong console CI **và** có file để tải về, dùng `tee` trong Bash:
+If logs must appear in the CI console **and** be saved as a downloadable file, use `tee` in Bash:
 
 ```bash
 mkdir -p build-logs
@@ -214,15 +214,15 @@ set -o pipefail
 ./mvnw -B -ntp clean verify 2>&1 | tee build-logs/verify.log
 ```
 
-- `2>&1` gộp stderr vào stdout.
-- `tee` sao chép stream ra màn hình và lưu file.
-- `set -o pipefail` khiến pipeline báo lỗi nếu Maven thất bại, thay vì chỉ nhìn exit code của `tee`. Dòng này dành cho **Bash và các shell hỗ trợ `pipefail`**, không phải cú pháp POSIX `sh` phổ quát.
+- `2>&1` merges stderr into stdout.
+- `tee` copies the stream to the screen and writes it to the file.
+- `set -o pipefail` makes the pipeline report failure if Maven fails, instead of returning only `tee`'s exit code. This line targets **Bash and shells supporting `pipefail`**, not universal POSIX `sh` syntax.
 
-Trong script CI chạy Bash, đây là một mô hình tốt khi muốn log trực tiếp kèm file artifact. **Đừng bỏ `pipefail`** nếu kết quả pipeline phải phản ánh lỗi Maven. Nếu dùng PowerShell, có thể dùng `Tee-Object` nhưng cần kiểm soát mã thoát chương trình native riêng; `--log-file` thường đơn giản hơn cho việc lưu file và chẩn đoán.
+In Bash-based CI scripts, this is a solid pattern for live console output alongside a log artifact. **Do not omit `pipefail`** if the pipeline status must reflect Maven errors. In PowerShell, `Tee-Object` can be used, though native exit code handling requires care; `--log-file` is often simpler for file logging and diagnostics.
 
-## 7. Tập thực hành nhỏ có thể tự kiểm chứng
+## 7. A Small Self-Verifiable Practice Lab
 
-Bài thực hành dưới đây tập trung vào CLI, nên chỉ cần một POM cơ bản. Tạo thư mục `maven-cli-log-demo` và file `pom.xml` như sau:
+The lab below focuses on the CLI, so only a basic POM is needed. Create a directory `maven-cli-log-demo` and `pom.xml` as follows:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -236,54 +236,54 @@ Bài thực hành dưới đây tập trung vào CLI, nên chỉ cần một POM
 </project>
 ```
 
-Mở terminal tại thư mục này. Để kiểm tra khả năng đọc POM, **không cần thêm Java source**: pha `validate` chỉ cần mô hình Maven hợp lệ.
+Open a terminal in this directory. To test POM parsing, **no Java source is required**: the `validate` phase only needs a valid Maven model.
 
-Bước 1 — Chạy thông thường:
+Step 1 — Standard run:
 
 ```bash
 mvn validate
 ```
 
-Bước 2 — Bật batch và ẩn tiến độ transfer:
+Step 2 — Enable batch mode and hide transfer progress:
 
 ```bash
 mvn -B -ntp validate
 ```
 
-Bước 3 — Lưu output vào tệp:
+Step 3 — Save output to a file:
 
 ```bash
 mkdir -p build-logs
 mvn -B -ntp -l build-logs/validate.log validate
 ```
 
-Bước 4 — Mở file để xem nội dung:
+Step 4 — Open the file to inspect its contents:
 
 ```bash
 cat build-logs/validate.log
 ```
 
-Trong một môi trường Maven hoạt động bình thường, log thường có thông tin về project, goal/phase và kết quả build. **Không giả định số dòng, thời gian chạy hoặc các thông báo luôn giống nhau** vì chúng thay đổi theo phiên bản Maven, plugin, cache, hệ điều hành và cài đặt. Nếu phải tải plugin lần đầu, lệnh vẫn cần mạng dù đã có `-ntp`.
+In a working Maven environment, the log typically contains project information, goals/phases, and the build result. **Do not assume line counts, timings, or exact messages are always identical** because they vary by Maven version, plugins, cache, OS, and installation. If plugins must be downloaded on the first run, network access is still needed even with `-ntp`.
 
-Bước 5 — Thử tình huống lỗi: cố ý chạy một goal không tồn tại (chỉ trên project thực hành), ví dụ:
+Step 5 — Try a failure case: intentionally run a non-existent goal (on this practice project only), for example:
 
 ```bash
 mvn -B -ntp --log-file build-logs/failure.log definitely-not-a-goal
 ```
 
-Lệnh trên dự kiến thất bại do yêu cầu goal/phase không hợp lệ. Kiểm tra **exit code khác 0** và mở `build-logs/failure.log` để xem nguyên nhân chính xác. Không cần đoán trước toàn bộ nội dung exception.
+This command is expected to fail due to an invalid goal/phase request. Verify a **non-zero exit code** and open `build-logs/failure.log` to read the exact cause. Do not try to guess the full exception text in advance.
 
-**Kết quả tự kiểm tra:** `-B` khiến Maven không chờ tương tác; `-ntp` giảm thông báo tiến độ chuyển artifact nếu có transfer; `-l` ghi log vào một tệp có thể mở lại; lỗi vẫn làm lệnh Maven trả về mã thất bại.
+**Self-check takeaway:** `-B` keeps Maven non-interactive; `-ntp` suppresses artifact transfer progress when transfers occur; `-l` writes logs to a file you can inspect afterward; errors still cause Maven to return a failing exit code.
 
-## 8. Giữ nguyên trạng thái thành công/thất bại trong script và CI
+## 8. Preserving Success/Failure Status in Scripts and CI
 
-Một file log tồn tại có thể chứa **BUILD FAILURE**. Vì vậy CI phải kiểm tra mã thoát, thay vì chỉ kiểm tra sự tồn tại của tệp.
+An existing log file can contain **BUILD FAILURE**. Therefore, CI must check the exit code rather than merely checking whether the file exists.
 
-Quy ước phổ biến của Maven CLI: **exit code 0** là build thành công; **exit code khác 0** báo thất bại/không thể hoàn tất theo yêu cầu.
+Standard Maven CLI convention: **exit code 0** means build succeeded; **non-zero exit code** means build failed or could not complete as requested.
 
-### Bash: lưu log và trả đúng mã lỗi
+### Bash: Save Logs and Return the True Error Code
 
-Ví dụ một script Bash được CI gọi:
+Example Bash script invoked by CI:
 
 ```bash
 #!/usr/bin/env bash
@@ -299,9 +299,9 @@ else
 fi
 ```
 
-Dùng `if ...; then ... else ...` giúp đọc mã lỗi ngay cả khi script bật `set -e`. Ví dụ trên đòi có Maven Wrapper và môi trường Bash; nếu dự án không có Wrapper, thay bằng `mvn` đã cài.
+Using `if ...; then ... else ...` lets you capture the exit code even when `set -e` is enabled. This example requires Maven Wrapper and a Bash environment; if the project lacks Wrapper, use installed `mvn`.
 
-### PowerShell: lưu log và truyền lỗi ra CI
+### PowerShell: Save Logs and Propagate Errors to CI
 
 ```powershell
 New-Item -ItemType Directory -Force -Path .\build-logs | Out-Null
@@ -315,23 +315,23 @@ if ($exitCode -ne 0) {
 Write-Host "Maven build succeeded"
 ```
 
-Trong môi trường CI, đặt những lệnh này vào job/step thích hợp. Cơ chế lưu và tải log của từng nền tảng CI khác nhau, nhưng **file chỉ nên được công bố như build artifact khi cấu hình truy cập và retention phù hợp**.
+In CI, place these commands in the appropriate job/step. Log upload and storage mechanisms differ across CI platforms, and **files should only be published as build artifacts with proper access controls and retention policies**.
 
-### Tránh vô hiệu hóa thất bại
+### Avoid Suppressing Failures
 
-Không dùng `-fn`/`--fail-never` để “giúp CI xanh”: tùy chọn đó có thể khiến Maven không trả lỗi như mong muốn khi các module thất bại. Nếu cần chạy những module khác rồi báo lỗi tổng thể, hãy nghiên cứu `-fae`/`--fail-at-end` và xác minh cơ chế báo lỗi phù hợp. Tùy chọn về chính sách thất bại là vấn đề riêng với `-B`, `-ntp` và `-l`.
+Do not use `-fn`/`--fail-never` to "make CI green": that option can stop Maven from returning an error when modules fail. If you need to build other modules and report an overall failure, examine `-fae`/`--fail-at-end` and verify proper failure reporting. Failure-policy options are separate from `-B`, `-ntp`, and `-l`.
 
-## 9. Log hữu ích cần chứa gì? Quản lý file ra sao?
+## 9. What Should a Useful Log Contain? How Should Files Be Managed?
 
-Một log đủ khả năng điều tra nên giúp trả lời:
+An actionable log should answer:
 
-1. **Đang build project/module nào?** Ghi nhận tên và đường dẫn project hoặc thông tin reactor trong log.
-2. **Đang chạy pha/goal gì?** Ví dụ `clean verify` hay `test`.
-3. **Build thành công/thất bại ra sao?** Kiểm tra mã thoát và dòng kết quả Maven, nếu có.
-4. **Lỗi đầu tiên là gì?** Khi thất bại, lần theo đoạn `ERROR` và thông báo nguyên nhân gần nó, không chỉ đọc dòng cuối.
-5. **Đang dùng Maven/Java nào?** Nếu vấn đề liên quan môi trường, chạy `mvn -version` hoặc `./mvnw -version` như một bước chẩn đoán riêng.
+1. **Which project/module was built?** Look for project names, paths, or reactor summary info in the log.
+2. **Which phase/goal ran?** Such as `clean verify` or `test`.
+3. **How did the build succeed or fail?** Check the exit code and Maven summary line, if present.
+4. **What was the first error?** On failure, trace the `ERROR` section and nearby root cause message, not just the final line.
+5. **Which Maven/Java version ran?** For environment issues, run `mvn -version` or `./mvnw -version` as a separate diagnostic step.
 
-Một quy ước lưu log thực tế:
+A practical log layout convention:
 
 ```text
 project-root/
@@ -345,64 +345,64 @@ project-root/
 └── target/
 ```
 
-**Cây trên mang tính minh họa**; những file log chỉ xuất hiện khi bạn chạy lệnh tương ứng. Đặt thư mục log tách khỏi `target` nếu build có `clean`; cân nhắc lưu chúng ngoài workspace trong CI.
+**This tree is illustrative**; log files only appear when you run the corresponding commands. Keep the log directory separate from `target` if the build includes `clean`; consider storing logs outside the workspace in CI.
 
-Nếu log chỉ là sản phẩm chạy cục bộ, có thể thêm vào `.gitignore` của dự án:
+If logs are only local artifacts, add them to the project's `.gitignore`:
 
 ```gitignore
 /build-logs/
 ```
 
-Log là dữ liệu vận hành, có thể chứa URL repository nội bộ, đường dẫn máy, exception stack trace, tên người dùng hoặc nội dung do test/plugin in ra. Không commit log ngẫu nhiên lên Git; khi chia sẻ trên CI, đặt quyền xem và thời hạn lưu hợp lý.
+Logs are operational data that may contain internal repository URLs, machine paths, exception stack traces, usernames, or test/plugin output. Do not randomly commit logs to Git; when sharing in CI, set appropriate access permissions and retention limits.
 
-### Giữ file log theo từng lượt chạy
+### Keep Log Files Separate Per Run
 
-Vì ghi cùng một đường dẫn có thể thay thế nội dung lần trước, nên tránh nhiều job đồng thời ghi chung `build-logs/verify.log`. Mỗi job nên dùng **đường dẫn duy nhất**: thêm ID build hoặc tên job do CI cung cấp sau khi kiểm tra chuỗi dùng làm tên file, hoặc ghi vào thư mục riêng của từng job. Nếu muốn lưu nhiều phiên bản theo thời gian, dùng chức năng artifact/log retention của CI thay vì để log tích tụ vô hạn trong repository.
+Because writing to the same path overwrites the previous run's contents, avoid having concurrent jobs write to the same `build-logs/verify.log`. Each job should use a **unique path**: include a CI-provided build ID or job name after sanitizing it for filenames, or write to a job-specific directory. To retain multiple versions over time, use CI artifact/log retention features instead of letting logs accumulate indefinitely in the repository.
 
-## 10. Xử lý lỗi khi dùng `-B`, `-ntp` và `-l`
+## 10. Troubleshooting When Using `-B`, `-ntp`, and `-l`
 
-| Dấu hiệu | Nguyên nhân có thể gặp | Cách xác minh và xử lý |
+| Symptom | Possible Cause | Verification and Fix |
 | --- | --- | --- |
-| CI đứng chờ dù đã có `-B` | Một plugin, test hoặc subprocess yêu cầu input riêng | Xem tiến trình đang chờ gì; cấu hình plugin/secret để không tương tác |
-| Log vẫn có nhiều dòng tải dependency | `-ntp` chỉ ẩn **progress**, không triệt tiêu mọi thông báo về download | Giữ `-ntp`, đánh giá mức log thực tế trước khi cân nhắc `-q` |
-| Maven không thấy dependency khi offline | Dùng `-o` nhưng cache chưa đủ | Cho phép tải từ repository ở lượt build phù hợp; `-ntp` không gây offline |
-| Không tạo được `build-logs/verify.log` | Thư mục cha chưa tồn tại hoặc thiếu quyền ghi | Tạo thư mục, kiểm tra quyền/path; tránh lưu trong thư mục bị xóa bởi `clean` |
-| Không thấy output Maven trên console | Đã bật `-l` nên output vào tệp | Mở log sau build hoặc dùng `tee` nếu cần cả hai |
-| Log bị mất khi `mvn clean` | Đặt log dưới `target` rồi pha clean xóa target | Chuyển log ra ngoài `target` |
-| CI xanh dù log báo thất bại | Pipeline `tee` không bật `pipefail`, hoặc script nuốt mã lỗi | Kiểm tra exit code của Maven; bật `pipefail` cho Bash pipeline |
-| Mất thông tin lỗi quan trọng | Dùng `-q` hoặc chỉ giữ vài dòng cuối log | Bỏ `-q`, lưu đầy đủ log; thêm `-e`/`-X` khi cần |
-| File log lớn hoặc có dữ liệu nhạy cảm | `-X`, test in nhiều dữ liệu, tool ghi secrets | Giảm debug, lọc dữ liệu nhạy cảm, giới hạn chia sẻ và retention |
-| Log nhiều build trộn với nhau | Nhiều job ghi chung một file hoặc dùng append tùy tiện | Tên file riêng theo lượt chạy/job và giới hạn lưu trữ |
+| CI hangs despite `-B` | A plugin, test, or subprocess prompts for input on its own | Check what the process is waiting for; configure plugin/secrets non-interactively |
+| Logs still have many dependency download lines | `-ntp` only hides **progress**, not all download info messages | Keep `-ntp` and evaluate actual log volume before considering `-q` |
+| Maven cannot find dependencies offline | `-o` was used without a populated cache | Allow repository downloads in an appropriate build; `-ntp` does not enable offline mode |
+| Cannot create `build-logs/verify.log` | Parent directory does not exist or lacks write permission | Create the directory, check permissions/path; avoid folders wiped by `clean` |
+| No Maven output visible in console | `-l` redirects output to a file | Open the log after the build, or use `tee` if both are needed |
+| Logs disappear during `mvn clean` | Log was placed inside `target` and clean deleted `target` | Move logs outside `target` |
+| CI passes even though log reports failure | `tee` pipeline lacked `pipefail`, or script swallowed error code | Check Maven's exit code; enable `pipefail` in Bash pipelines |
+| Important error context is missing | `-q` was used, or only the last few lines were kept | Remove `-q` and keep full logs; add `-e`/`-X` when needed |
+| Log file is huge or contains sensitive data | `-X`, verbose tests, or tools printing secrets | Reduce debug logging, redact sensitive data, restrict sharing and retention |
+| Logs from multiple builds mix together | Multiple jobs write to one file or append carelessly | Use unique filenames per run/job and enforce retention limits |
 
-### Cách điều tra có thứ tự
+### Systematic Investigation Workflow
 
-Khi build lỗi trong CI, thường nên:
+When a CI build fails, it is usually best to:
 
-1. Xác minh lệnh thật sự chạy bằng Maven hay Maven Wrapper, đúng thư mục có POM và đúng JDK.
-2. Kiểm tra **exit code** của lệnh hoặc pipeline.
-3. Mở file log được tạo bởi `-l` hoặc `tee`; tìm `[ERROR]`, `BUILD FAILURE` và những dòng trước đó.
-4. Nếu chỉ có thông báo rất ngắn, bỏ `-q`. Chạy lại với `-e` để xem stack trace, hoặc `-X` khi thực sự cần debug sâu.
-5. Nếu nghi lỗi mạng, proxy hay repository, xem thông báo HTTP/TLS và cấu hình `settings.xml`; `-ntp` không khiến dependency biến mất hoặc tự tải ngoại tuyến.
-6. Khi đã sửa, chạy lại build bình thường với `-B -ntp` và xác minh exit code cùng log mới.
+1. Verify whether the command ran `mvn` or Maven Wrapper, in the right directory with the POM, and with the right JDK.
+2. Check the **exit code** of the command or pipeline.
+3. Open the log file produced by `-l` or `tee`; search for `[ERROR]`, `BUILD FAILURE`, and preceding lines.
+4. If messages are too brief, remove `-q`. Rerun with `-e` for stack traces, or `-X` when deep debugging is genuinely required.
+5. If suspecting network, proxy, or repository errors, inspect HTTP/TLS messages and `settings.xml`; `-ntp` never makes dependencies vanish or forces offline mode.
+6. After fixing, rerun the normal build with `-B -ntp` and verify both the exit code and the new log.
 
-## 11. Lệnh mẫu cần nhớ
+## 11. Commands Worth Remembering
 
-| Nhu cầu | Lệnh |
+| Need | Command |
 | --- | --- |
-| Chạy test theo batch, ít tiến độ tải | `mvn -B -ntp test` |
-| Verify bằng Wrapper trên Linux/macOS | `./mvnw -B -ntp clean verify` |
-| Verify bằng Wrapper trên Windows | `.\mvnw.cmd -B -ntp clean verify` |
-| Lưu toàn bộ output build của Maven | `mvn -B -ntp -l build-logs/verify.log clean verify` |
-| Kiểm tra cấu hình POM và lưu log | `mvn -B -ntp --log-file build-logs/validate.log validate` |
-| Bật thông tin lỗi chi tiết | `mvn -B -ntp -e verify` |
-| Debug sâu sau khi lỗi | `mvn -B -ntp -X verify` |
-| Ghi file và hiện console bằng Bash | `set -o pipefail` rồi `./mvnw -B -ntp verify 2>&1 | tee build-logs/verify.log` |
+| Run tests in batch mode with reduced transfer logs | `mvn -B -ntp test` |
+| Verify with Wrapper on Linux/macOS | `./mvnw -B -ntp clean verify` |
+| Verify with Wrapper on Windows | `.\mvnw.cmd -B -ntp clean verify` |
+| Save all Maven build output | `mvn -B -ntp -l build-logs/verify.log clean verify` |
+| Validate POM config and save log | `mvn -B -ntp --log-file build-logs/validate.log validate` |
+| Show detailed error stack traces | `mvn -B -ntp -e verify` |
+| Deep debug after a failure | `mvn -B -ntp -X verify` |
+| Save to file and display in Bash console | `set -o pipefail` then `./mvnw -B -ntp verify 2>&1 | tee build-logs/verify.log` |
 
-Ở hai dòng dùng `build-logs/`, hãy **tạo thư mục cha trước khi chạy**. Dòng cuối dùng ký hiệu pipe Bash `|` (sẽ thay bằng `|` thực tế) để mô tả pipeline; khi thực thi, dùng khối mã `tee` đầy đủ ở mục 6.
+On the two lines using `build-logs/`, **create the parent directory before running**. The last line uses the Bash pipe symbol `|` (replace with a literal `|` when running) to describe a pipeline; when executing, use the complete `tee` block shown in section 6.
 
-**Kiến thức cốt lõi:** `-B` định nghĩa **cách Maven tương tác**; `-ntp` định nghĩa **cách trình bày tiến độ chuyển artifact**; `-l` định nghĩa **đích lưu output**. Kết hợp đúng các cờ này giúp job Maven chạy tự động, log gọn và còn bằng chứng để điều tra thất bại; exit code vẫn là tín hiệu quan trọng để CI quyết định thành công hay thất bại.
+**Core knowledge:** `-B` defines **how Maven interacts**; `-ntp` defines **how artifact transfer progress is displayed**; `-l` defines **where output is saved**. Combining these flags properly keeps Maven jobs automated, logs concise, and failure evidence preserved; exit code remains the primary signal for CI to decide success or failure.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Apache Maven 3.9.x — CLI Options Reference](https://maven.apache.org/ref/3.9.16/maven-embedder/cli.html)
 - [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)

@@ -1,105 +1,105 @@
-# mTLS và xác minh danh tính hai phía
+# mTLS and Mutual Identity Verification
 
-## 1. Tại sao HTTPS một chiều chưa đủ cho mọi hệ thống?
+## 1. Why Is One-Way HTTPS Insufficient for Every System?
 
-Trong TLS thông thường, **client xác thực server**: client kiểm tra chứng chỉ, chuỗi tin cậy, thời hạn, tên máy chủ và chính sách TLS trước khi gửi dữ liệu nhạy cảm. Server thường không cần client trình bày chứng chỉ X.509; danh tính người dùng có thể được kiểm tra sau đó bằng token, session hoặc thông tin đăng nhập ở tầng ứng dụng.
+In standard TLS, **the client authenticates the server**: the client checks the certificate, trust chain, validity period, hostname, and TLS policy before sending sensitive data. The server usually does not need the client to present an X.509 certificate; user identity can be verified afterward via tokens, sessions, or application-layer credentials.
 
-Trong **mutual TLS (mTLS)**, quá trình bắt tay còn yêu cầu **server xác thực chứng chỉ của client**. Hai bên cùng chứng minh quyền sở hữu khóa riêng tương ứng với chứng chỉ của mình; mỗi phía kiểm tra chứng chỉ của đối tác theo vùng tin cậy và chính sách phù hợp.
+In **mutual TLS (mTLS)**, the handshake additionally requires **the server to authenticate the client's certificate**. Both sides prove possession of the private key matching their respective certificates; each side validates the peer's certificate against its trust boundary and policy.
 
 ~~~text
-              KẾT NỐI TLS THÔNG THƯỜNG
+               STANDARD TLS CONNECTION
  Client                                          Server
    |---- TLS hello / key agreement -------------->|
    |<--- server certificate + proof ---------------|
-   |     kiểm tra CA, SAN/hostname, validity       |
-   |===== kênh mã hóa với server đã xác thực =======|
-   |---- token/session ở tầng ứng dụng ----------->|
+   |     checks CA, SAN/hostname, validity        |
+   |===== encrypted channel with verified server ==|
+   |---- application-layer token/session --------->|
 
-                       KẾT NỐI mTLS
+                    mTLS CONNECTION
  Client                                          Server
    |---- TLS hello / key agreement -------------->|
    |<--- server certificate + proof ---------------|
-   |     client xác thực đúng SERVER               |
-   |<--- yêu cầu client certificate ---------------|
-   |---- client certificate + proof -------------->|
-   |     server xác thực đúng CLIENT               |
-   |===== kênh TLS bảo vệ hai danh tính ============|
-   |---- yêu cầu ứng dụng sau khi authorize ------>|
+   |     client authenticates exact SERVER        |
+   |<--- client certificate request --------------|
+   |---- client certificate + proof ------------->|
+   |     server authenticates exact CLIENT        |
+   |===== TLS channel protecting two identities ===|
+   |---- application request after authorize ---->|
 ~~~
 
-Sơ đồ mô tả mục tiêu logic, không phải thứ tự chính xác của mọi message trong TLS 1.2 và TLS 1.3. Trong TLS 1.3, chi tiết handshake được tổ chức khác TLS 1.2 và phần lớn dữ liệu handshake sau ServerHello được mã hóa.
+This diagram illustrates logical goals rather than the exact message ordering of TLS 1.2 vs. TLS 1.3. In TLS 1.3, handshake messages are structured differently from TLS 1.2 and most handshake data after `ServerHello` is encrypted.
 
-Bài thuộc chương **TLS và bảo mật đường truyền**, trong module **RUNTIME_NETWORK_ENGINE_NETTY**. Phạm vi là triển khai client/server mạng bất đồng bộ với Netty: cấu hình `SslContext`/`SslHandler`, chứng chỉ X.509, xử lý handshake bằng Future trên `EventLoop`, kết hợp `ChannelPipeline`, và kiểm soát `ByteBuf`, timeout, backpressure và các trường hợp thất bại.
+This lesson belongs to the **TLS and Transport Security** chapter in the **RUNTIME_NETWORK_ENGINE_NETTY** module. Its scope covers asynchronous network client/server implementations in Netty: configuring `SslContext`/`SslHandler`, X.509 certificates, handling handshakes with Futures on the `EventLoop`, integrating with `ChannelPipeline`, and controlling `ByteBuf`, timeouts, backpressure, and failure cases.
 
-**Mục tiêu sau bài học:** cấu hình được mTLS thật trên Netty 4.x, phân biệt tin cậy chứng chỉ với quyền nghiệp vụ, không gửi dữ liệu trước khi handshake/ủy quyền xong và biết kiểm chứng server/client đang xác thực đúng peer.
+**Goal after this lesson:** configure real mTLS in Netty 4.x, separate certificate trust from business permissions, send no data before handshake/authorization completes, and verify that both server and client authenticate the exact intended peer.
 
-## 2. mTLS thực sự bảo đảm điều gì?
+## 2. What Does mTLS Actually Guarantee?
 
-| Tính chất | mTLS cung cấp khi cấu hình đúng | mTLS không tự cung cấp |
+| Property | Provided by Properly Configured mTLS | Not Automatically Provided by mTLS |
 | --- | --- | --- |
-| Mã hóa đường truyền | Bảo vệ tính bí mật của dữ liệu trên kết nối | Mã hóa dữ liệu khi lưu trong database/log |
-| Toàn vẹn dữ liệu | TLS phát hiện sửa đổi trên đường truyền | Kiểm soát dữ liệu xấu do peer hợp lệ gửi |
-| Server authentication | Client kiểm tra server certificate/hostname | Bảo đảm API server không có lỗ hổng logic |
-| Client authentication | Server xác thực peer sở hữu client private key hợp lệ | Xác định mọi quyền được cấp cho client |
-| Kênh riêng cho một phiên | Khóa phiên và tính chất handshake theo phiên TLS | Danh tính người dùng cuối đứng sau proxy |
-| Network identity | Xác thực workload/device được cấp chứng chỉ | Chặn mọi mối đe dọa khi máy có khóa bị xâm phạm |
+| Wire encryption | Protects confidentiality of data in transit | Encrypting data at rest in databases or logs |
+| Data integrity | TLS detects tampering on the wire | Validating malicious payloads from an authorized peer |
+| Server authentication | Client verifies server certificate and hostname | Ensuring server APIs have no logic vulnerabilities |
+| Client authentication | Server verifies peer owns a valid client private key | Determining all permissions granted to that client |
+| Per-session channel | Session keys and handshake properties per TLS session | End-user identity sitting behind a proxy |
+| Network identity | Authenticates a certificate-provisioned workload/device | Blocking threats if a host holding keys is compromised |
 
-mTLS thường phù hợp với service-to-service, agent quản trị, worker nội bộ, IoT thiết bị được provision chứng chỉ, và API cần bằng chứng mật mã về danh tính client.
+mTLS typically suits service-to-service links, administrative agents, internal workers, certificate-provisioned IoT devices, and APIs needing cryptographic proof of client identity.
 
-**Quan trọng nhất:** **authentication không đồng nghĩa authorization.** Chứng chỉ có chữ ký hợp lệ từ CA tin cậy chỉ trả lời “peer có khóa của một chứng chỉ được tin cậy”. Application vẫn phải quyết định peer có quyền gọi `/admin`, nhận dữ liệu tenant nào, hoặc thực hiện lệnh nào.
+**Most importantly:** **authentication does not equal authorization.** A valid signature from a trusted CA only answers "the peer holds a key for a trusted certificate." The application must still decide whether that peer is allowed to call `/admin`, read a given tenant's data, or execute a command.
 
-Một client được xác thực bằng mTLS vẫn có thể gửi payload sai, spam request, truy cập tài nguyên vượt quyền hoặc sở hữu chứng chỉ đã bị lộ. Vì vậy cần quota, permission mapping, audit và lifecycle riêng.
+An mTLS-authenticated client can still send malformed payloads, spam requests, attempt privilege escalation, or hold a compromised certificate. Quotas, permission mapping, auditing, and lifecycle controls remain necessary.
 
-## 3. Các bên và các vật liệu mật mã
+## 3. Parties and Cryptographic Material
 
-Trong triển khai mTLS, thường có bốn loại vật liệu:
+In an mTLS deployment, four categories of material typically exist:
 
-| Vật liệu | Ai giữ? | Mục đích |
+| Material | Who Holds It? | Purpose |
 | --- | --- | --- |
-| Server certificate chain | Server trình bày cho client | Khẳng định khóa công khai/danh tính server |
-| Server private key | Chỉ server, quản lý bí mật | Chứng minh sở hữu server certificate |
-| Client certificate chain | Client trình bày cho server | Khẳng định khóa công khai/danh tính client |
-| Client private key | Chỉ client, quản lý bí mật | Chứng minh sở hữu client certificate |
-| Trust anchors / CA certificates | Bên xác thực giữ | Xác thực chuỗi chứng chỉ của peer |
+| Server certificate chain | Server presents to client | Asserts server public key and identity |
+| Server private key | Server only, kept secret | Proves possession of server certificate |
+| Client certificate chain | Client presents to server | Asserts client public key and identity |
+| Client private key | Client only, kept secret | Proves possession of client certificate |
+| Trust anchors / CA certificates | Held by verifying party | Validates the peer's certificate chain |
 
-Đối với một server Netty:
+For a Netty server:
 
-- `keyManager(serverCert, serverPrivateKey)` cung cấp **danh tính server**.
-- `trustManager(clientCa)` xác định tập **client certificates được tin cậy**.
-- `clientAuth(ClientAuth.REQUIRE)` khiến server yêu cầu chứng chỉ client trong handshake.
+- `keyManager(serverCert, serverPrivateKey)` supplies **server identity**.
+- `trustManager(clientCa)` defines the set of **trusted client certificates**.
+- `clientAuth(ClientAuth.REQUIRE)` instructs the server to demand a client certificate during the handshake.
 
-Đối với một client Netty:
+For a Netty client:
 
-- `keyManager(clientCert, clientPrivateKey)` cung cấp **danh tính client**.
-- `trustManager(serverCa)` xác định server certificates được tin cậy.
-- **Hostname verification** xác nhận chứng chỉ của server khớp tên endpoint dự định kết nối. Chỉ cấu hình trustManager chưa đủ.
+- `keyManager(clientCert, clientPrivateKey)` supplies **client identity**.
+- `trustManager(serverCa)` defines trusted server certificates.
+- **Hostname verification** confirms the server certificate matches the expected endpoint name. Configuring `trustManager` alone is insufficient.
 
-### Hai CA có bắt buộc khác nhau không?
+### Must the Two CAs Be Different?
 
-Không bắt buộc. Một tổ chức có thể dùng cùng trust hierarchy hoặc hai trust domains tách biệt. Tuy nhiên, **tách chính sách phát hành server/client** thường hữu ích vì giảm blast radius và đơn giản hóa quản lý EKU, SAN, rotation và thu hồi.
+Not necessarily. An organization can share a single trust hierarchy or separate two trust domains. However, **separating server and client issuance policies** often helps reduce blast radius and simplify EKU, SAN, rotation, and revocation management.
 
-Nếu một CA cấp chứng chỉ cho cả client lẫn server, vẫn phải kiểm tra **Extended Key Usage (EKU)**, identity và authorization; đừng coi mọi certificate ký bởi CA đó đều được dùng làm bất cứ loại peer nào.
+If one CA issues certificates for both clients and servers, you must still verify **Extended Key Usage (EKU)**, identity, and authorization; never let every certificate signed by that CA act as any peer type arbitrarily.
 
-## 4. X.509: chain, SAN, EKU và thời hạn
+## 4. X.509: Chains, SANs, EKUs, and Validity
 
-Một chứng chỉ X.509 chứa nhiều trường, nhưng một số đặc biệt quan trọng với mTLS:
+An X.509 certificate holds many fields, with several being especially critical for mTLS:
 
-| Thuộc tính | Cần kiểm tra |
+| Attribute | What to Check |
 | --- | --- |
-| Subject | Metadata danh tính truyền thống; không dùng CN thay SAN tùy tiện |
-| Subject Alternative Name (SAN) | DNS/IP/URI identity theo policy |
-| Issuer | CA phát hành; phải tạo chain hợp lệ tới trust anchor |
-| Validity | `notBefore` và `notAfter`; tránh chứng chỉ chưa hiệu lực/hết hạn |
-| Basic Constraints | CA certificate có quyền phát hành chứng chỉ khác hay không |
-| Key Usage / Extended Key Usage | Mục đích dùng khóa: serverAuth/clientAuth khi policy yêu cầu |
-| Signature / key algorithm | Thuật toán và độ mạnh mật mã phù hợp policy |
-| Serial number / revocation metadata | Phục vụ kiểm toán, thu hồi và điều tra |
+| Subject | Legacy identity metadata; never substitute CN for SAN arbitrarily |
+| Subject Alternative Name (SAN) | DNS/IP/URI identities per policy |
+| Issuer | Issuing CA; must form a valid chain to a trust anchor |
+| Validity | `notBefore` and `notAfter`; reject not-yet-valid or expired certs |
+| Basic Constraints | Whether a CA certificate is permitted to sign other certificates |
+| Key Usage / Extended Key Usage | Intended key purpose: `serverAuth`/`clientAuth` when policy requires |
+| Signature / key algorithm | Algorithms and cryptographic strength meeting policy |
+| Serial number / revocation metadata | Supports auditing, revocation, and investigations |
 
-### Server name: SAN quan trọng hơn CN
+### Server Name: SAN Matters More Than CN
 
-Nếu client kết nối tới `api.service.example`, chứng chỉ server phải có danh tính tương thích với tên này, ví dụ SAN DNS `api.service.example`. Nếu kết nối bằng IP, policy xác thực phải xem xét SAN loại IP tương ứng. Không dùng thao tác “trust all” hay tắt hostname verification chỉ để giải quyết một certificate có SAN sai.
+If the client connects to `api.service.example`, the server certificate must carry a matching identity such as DNS SAN `api.service.example`. When connecting by IP, validation policy must check the matching IP-type SAN. Never use "trust all" or disable hostname verification just to work around a certificate with the wrong SAN.
 
-Ví dụ danh tính:
+Example identities:
 
 ~~~text
 Server certificate:
@@ -113,13 +113,13 @@ Client certificate:
   Issuer: Client-Intermediate-CA
 ~~~
 
-URI kiểu SPIFFE ở đây chỉ minh họa một **định danh workload**; để dùng thực tế phải thống nhất issuer, trust domain, workload provisioning và chính sách authorization. Không được suy ra một URI bất kỳ trong chứng chỉ là tin cậy nếu chưa xác thực chain và policy.
+The SPIFFE-style URI here merely illustrates a **workload identifier**; real usage requires consistent issuers, trust domains, workload provisioning, and authorization policies. Never assume an arbitrary URI in a certificate is trustworthy without validating chain and policy.
 
-### Trust anchor không phải whitelist người dùng
+### A Trust Anchor Is Not a User Allowlist
 
-Nếu server tin cậy toàn bộ `Client-CA`, có thể có hàng nghìn client certificates hợp lệ. Việc chỉ qua được TLS chain validation không có nghĩa client nào cũng được gọi mọi endpoint.
+If a server trusts the entire `Client-CA`, thousands of valid client certificates may exist. Passing TLS chain validation alone does not mean every client may call every endpoint.
 
-Một hệ thống cần ánh xạ danh tính đã xác thực, ví dụ:
+A system must map the verified identity, for example:
 
 ~~~text
 Trusted certificate chain
@@ -135,11 +135,11 @@ Application principal: "orders-client"
 Allowed operation: publish-order-status
 ~~~
 
-Đừng cấp quyền bằng cách tìm substring trong `Subject DN` hoặc kiểm tra `CN.contains("admin")`. Cần xác định chính xác loại SAN, chuẩn hóa danh tính và kiểm tra đầy đủ identity được phép.
+Do not grant permissions by substring matching `Subject DN` or checking `CN.contains("admin")`. Parse the exact SAN type, canonicalize the identity, and verify the full authorized identity.
 
-## 5. Handshake mTLS: thứ tự xác minh và điểm READY
+## 5. mTLS Handshake: Verification Order and the READY Milestone
 
-Một kết nối TLS có các giai đoạn khác nhau:
+A TLS connection passes through distinct stages:
 
 ~~~text
 TCP CONNECTING
@@ -169,72 +169,72 @@ APPLICATION READY
 DRAINING / CLOSING
 ~~~
 
-**`Channel.isActive() == true` không có nghĩa mTLS đã thành công.** Nó chỉ cho biết TCP Channel đang active. Để biết TLS handshake đã hoàn tất, dùng `SslHandler.handshakeFuture()` hoặc xử lý `SslHandshakeCompletionEvent`.
+**`Channel.isActive() == true` does not mean mTLS succeeded.** It only shows the TCP Channel is active. To know when the TLS handshake finished, use `SslHandler.handshakeFuture()` or handle `SslHandshakeCompletionEvent`.
 
-Trên **server**, TLS handshake thành công thường cho biết peer certificate đã qua kiểm tra chain và điều kiện `ClientAuth.REQUIRE`. Tuy nhiên, bước **app authorization** theo principal/SAN/allowlist phải được thực hiện trước khi chấp nhận thông điệp nhạy cảm.
+On the **server**, TLS handshake success normally means the peer certificate passed chain validation and `ClientAuth.REQUIRE`. However, **app authorization** by principal/SAN/allowlist must execute before accepting sensitive messages.
 
-Trên **client**, TLS handshake thành công chỉ đủ ý nghĩa sau khi TLS engine đã được cấu hình **hostname verification** và trust policy đúng. Nếu tắt kiểm tra hostname, client vẫn có thể bắt tay thành công với một certificate khác nhưng được cấp bởi cùng CA tin cậy.
+On the **client**, TLS handshake success is meaningful only once the TLS engine is configured with **hostname verification** and proper trust policy. Disabling hostname checks lets the client handshake with another certificate issued by the same trusted CA.
 
-### ConnectFuture khác HandshakeFuture
+### ConnectFuture Differs from HandshakeFuture
 
-| Future/event | Ý nghĩa | Đủ để gửi dữ liệu nhạy cảm? |
+| Future / Event | Meaning | Safe to Send Sensitive Data? |
 | --- | --- | --- |
-| `Bootstrap.connect()` Future | TCP kết nối thành công | Chưa |
-| `SslHandler.handshakeFuture()` | TLS handshake thành công/thất bại | Chỉ sau khi TLS peer validation đúng và authorization cần thiết |
-| Application authorization result | Identity được phép theo chính sách | Thường là điều kiện cuối trước READY |
-| `ChannelFuture` của write | Bytes được pipeline xử lý ở mức write | Không chứng minh peer đã xử lý nghiệp vụ |
+| `Bootstrap.connect()` Future | TCP connection established | Not yet |
+| `SslHandler.handshakeFuture()` | TLS handshake succeeded/failed | Only when peer validation and needed authorization pass |
+| Application authorization result | Identity permitted per policy | Usually the final condition before READY |
+| `ChannelFuture` of a write | Bytes processed by pipeline at write level | Does not prove the peer processed business logic |
 
-Đừng gọi `sync()`/`get()`/`join()` trong I/O `EventLoop` để đợi các Future trên. Dùng listeners và state machine bất đồng bộ.
+Never call `sync()`/`get()`/`join()` on an I/O `EventLoop` to await these Futures. Use asynchronous listeners and state machines.
 
-## 6. Thiết lập bộ chứng chỉ và trust policy cho bài lab
+## 6. Setting Up Certificates and Trust Policy for the Lab
 
-Giả sử có các file được cấp bởi một PKI nội bộ:
+Assume an internal PKI issued these files:
 
 ~~~text
-server-ca.pem       Root/intermediate CA dùng để tin server
-server-chain.pem    Server leaf + intermediate chain đúng thứ tự
-server-key.pem      Server private key (bí mật)
+server-ca.pem       Root/intermediate CA used to trust the server
+server-chain.pem    Server leaf + intermediate chain in proper order
+server-key.pem      Server private key (secret)
 
-client-ca.pem       CA được server tin để xác thực client
-client-chain.pem    Client leaf + intermediate chain đúng thứ tự
-client-key.pem      Client private key (bí mật)
+client-ca.pem       CA trusted by the server to authenticate clients
+client-chain.pem    Client leaf + intermediate chain in proper order
+client-key.pem      Client private key (secret)
 ~~~
 
-Server có SAN DNS `api.service.example` và EKU `serverAuth`. Client có URI SAN `spiffe://corp.example/ns/payments/sa/order-client` và EKU `clientAuth`. CA chain, SAN và mục đích dùng khóa phải được kiểm tra theo chính sách của tổ chức.
+The server carries DNS SAN `api.service.example` and EKU `serverAuth`. The client carries URI SAN `spiffe://corp.example/ns/payments/sa/order-client` and EKU `clientAuth`. CA chains, SANs, and key usages must be checked against organizational policy.
 
-**Không đưa private key thật vào Git**, Markdown, log, CI artifact không bảo vệ, Docker image public hoặc client-side JavaScript. Các PEM trong ví dụ là đường dẫn đến secrets được quản lý bởi cơ chế deploy; không tự generate khóa/chứng chỉ production theo mẫu thiếu kiểm soát.
+**Never place real private keys in Git**, Markdown, logs, unprotected CI artifacts, public Docker images, or client-side JavaScript. The PEMs in these examples represent paths to secrets managed by deployment infrastructure; never generate production keys/certs in uncontrolled ways.
 
-### Kiểm chứng độc lập bằng OpenSSL
+### Independent Verification with OpenSSL
 
-Các lệnh sau minh họa cách kiểm tra offline những chứng chỉ do PKI cấp; chạy từ môi trường được phép và kiểm tra phiên bản OpenSSL:
+The following commands illustrate offline checks for PKI-issued certificates; run in an authorized environment and check your OpenSSL version:
 
 ~~~bash
-# Xem validity, SAN, issuer và EKU (không in private key).
+# Inspect validity, SANs, issuer, and EKU (never print private keys).
 openssl x509 -in server-chain.pem -noout -text
 openssl x509 -in client-chain.pem -noout -text
 
-# Kiểm tra chain + EKU + hostname server.
+# Verify server chain + EKU + hostname.
 openssl verify -purpose sslserver -verify_hostname api.service.example \
   -CAfile server-ca.pem server-chain.pem
 
-# Kiểm tra chain + EKU client; authorization SAN là bước khác.
+# Verify client chain + EKU; SAN authorization is a separate step.
 openssl verify -purpose sslclient \
   -CAfile client-ca.pem client-chain.pem
 ~~~
 
-Nếu chain có intermediate certificates, lệnh verify có thể cần thêm tham số `-untrusted intermediates.pem` và file CAfile phù hợp. Lệnh thành công **không tự chứng minh** application principal được phép; nó cũng không thay thế việc test TLS handshake đầy đủ trong Netty.
+If chains contain intermediates, `verify` may require `-untrusted intermediates.pem` and an appropriate `CAfile`. Command success **does not prove** the application principal is authorized, nor does it replace full TLS handshake testing in Netty.
 
-### Kế hoạch tin cậy tối thiểu
+### Minimal Trust Plan
 
-- Client chỉ tin CA/certificates server theo vùng trust được phép.
-- Server chỉ tin CA/certificates client theo vùng trust được phép.
-- Không dùng `InsecureTrustManagerFactory.INSTANCE` hay trust-all hostname verifier.
-- Tách quyền đọc private key bằng secret manager và hệ thống phân quyền.
-- Có rotation plan, expiration alert và chiến lược xử lý revocation theo môi trường.
+- The client trusts only server CAs/certificates within permitted trust boundaries.
+- The server trusts only client CAs/certificates within permitted trust boundaries.
+- Never use `InsecureTrustManagerFactory.INSTANCE` or trust-all hostname verifiers.
+- Isolate private key read permissions via secret managers and access controls.
+- Maintain a rotation plan, expiration alerts, and an environment-appropriate revocation strategy.
 
-## 7. Netty server: yêu cầu chứng chỉ client bằng ClientAuth.REQUIRE
+## 7. Netty Server: Requiring Client Certificates via `ClientAuth.REQUIRE`
 
-Trên Netty 4.x, `SslContextBuilder.forServer(...)` tạo cấu hình TLS cho server. Muốn mTLS, cần cả **server identity**, **trusted client CA** và **bắt buộc client certificate**.
+In Netty 4.x, `SslContextBuilder.forServer(...)` creates a server TLS configuration. For mTLS, provide **server identity**, **trusted client CA**, and **mandatory client certificates**.
 
 ~~~java
 import io.netty.handler.ssl.ClientAuth;
@@ -272,31 +272,31 @@ public final class MtlsContexts {
 }
 ~~~
 
-Đây là ví dụ **TLS 1.3 trên JDK hỗ trợ (chẳng hạn Java 11+)**; cần xác minh cipher suites, provider, certificate algorithms và khả năng tương thích với runtime cụ thể. Trong môi trường cần TLS 1.2, chính sách protocol phải được quản lý rõ, không bật các phiên bản TLS lỗi thời để “làm cho bắt tay chạy”.
+This example targets **TLS 1.3 on a supporting JDK (such as Java 11+)**; verify cipher suites, providers, certificate algorithms, and compatibility with your specific runtime. In environments needing TLS 1.2, govern protocol policy explicitly—never enable obsolete TLS versions just to "make the handshake work."
 
-### Ý nghĩa từng dòng server
+### Meaning of Each Server Setting
 
-- `forServer(serverChain, serverKey)`: server trình chứng chỉ và chứng minh sở hữu private key.
-- `sslProvider(SslProvider.JDK)`: chọn JDK TLS provider để ví dụ dùng cách cấu hình `SSLParameters` nhất quán; Netty có thể hỗ trợ OpenSSL provider tùy deployment.
-- `trustManager(clientCa)`: server chỉ chấp nhận chain client phù hợp trust anchors/policy.
-- `clientAuth(ClientAuth.REQUIRE)`: yêu cầu chứng chỉ client trong TLS handshake.
-- `protocols("TLSv1.3")`: chọn protocol phù hợp lab.
+- `forServer(serverChain, serverKey)`: server presents its certificate and proves possession of the private key.
+- `sslProvider(SslProvider.JDK)`: picks the JDK TLS provider so examples use consistent `SSLParameters` setup; Netty also supports the OpenSSL provider depending on deployment.
+- `trustManager(clientCa)`: server accepts only client chains matching trusted anchors/policy.
+- `clientAuth(ClientAuth.REQUIRE)`: mandates a client certificate during the TLS handshake.
+- `protocols("TLSv1.3")`: chooses the protocol for the lab.
 
-**Nếu chỉ gọi `keyManager()`/`forServer()` mà thiếu `ClientAuth.REQUIRE`, đó thường chỉ là TLS xác thực server**, không phải mTLS đầy đủ.
+**Calling only `keyManager()`/`forServer()` without `ClientAuth.REQUIRE` yields server-authenticated TLS**, not full mTLS.
 
-### NONE, OPTIONAL và REQUIRE khác gì?
+### Differences Between `NONE`, `OPTIONAL`, and `REQUIRE`
 
-| ClientAuth mode | Server yêu cầu client cert? | Hợp với endpoint bắt buộc mTLS? |
+| `ClientAuth` Mode | Server Requires Client Cert? | Suitable for Mandatory mTLS Endpoints? |
 | --- | --- | --- |
-| `ClientAuth.NONE` | Không yêu cầu | Không |
-| `ClientAuth.OPTIONAL` | Có thể yêu cầu, peer có thể không có cert | Không nếu mọi request phải xác thực client |
-| `ClientAuth.REQUIRE` | Bắt buộc peer trình client certificate hợp lệ | Có |
+| `ClientAuth.NONE` | Does not require | No |
+| `ClientAuth.OPTIONAL` | May request, peer may omit cert | No if every request must authenticate the client |
+| `ClientAuth.REQUIRE` | Forces peer to present a valid client certificate | Yes |
 
-Nếu policy chỉ áp dụng mTLS cho một số endpoint, đừng nhầm rằng một connection TLS đã bắt tay với `OPTIONAL` có thể tự chuyển thành `REQUIRE` cho từng message tùy tiện. Cần thiết kế listener/port/route hoặc negotiation phù hợp ngay từ trước khi nhận dữ liệu bảo vệ; TLS 1.3 post-handshake client authentication là tính năng riêng, không được giả định stack HTTP/Netty nào cũng hỗ trợ và cấu hình an toàn.
+If policy applies mTLS only to certain endpoints, do not assume a TLS connection handshaken with `OPTIONAL` can casually switch to `REQUIRE` per message. Design separate listeners/ports/routes or negotiation up front before accepting protected data; TLS 1.3 post-handshake client authentication is a specialized feature and must not be assumed supported or safely configured across arbitrary HTTP/Netty stacks.
 
-## 8. Netty client: tin CA server và bắt buộc hostname verification
+## 8. Netty Client: Trusting the Server CA and Enforcing Hostname Verification
 
-Ở phía client, cấu hình `trustManager(serverCa)` và `keyManager(clientCert,clientKey)` chỉ là hai phần. Cần **kích hoạt xác minh endpoint hostname** trên `SSLEngine` trước khi TLS handshake bắt đầu.
+On the client side, configuring `trustManager(serverCa)` and `keyManager(clientCert, clientKey)` is only two parts. You must **enable endpoint hostname verification** on `SSLEngine` before the TLS handshake starts.
 
 ~~~java
 import io.netty.channel.Channel;
@@ -315,30 +315,30 @@ public final class ClientTlsInitializer {
             String expectedHost,
             int port) {
 
-        // expectedHost phải lấy từ cấu hình endpoint đã được kiểm soát,
-        // không lấy tùy tiện từ Host header của một request chưa tin cậy.
+        // expectedHost must come from controlled endpoint config,
+        // never arbitrarily from an untrusted request Host header.
         SslHandler tls = clientContext.newHandler(
             channel.alloc(), expectedHost, port);
 
         SSLParameters params = tls.engine().getSSLParameters();
         params.setEndpointIdentificationAlgorithm("HTTPS");
 
-        // Với tên DNS, dùng SNI nhất quán với endpoint cần xác thực.
+        // For DNS names, use SNI consistent with the endpoint to verify.
         params.setServerNames(Collections.singletonList(
             new SNIHostName(expectedHost)));
 
-        // Thiết lập trước khi add SslHandler và bắt đầu handshake.
+        // Apply before adding SslHandler and starting the handshake.
         tls.engine().setSSLParameters(params);
         return tls;
     }
 }
 ~~~
 
-Ví dụ này dành cho **DNS hostname**, không phải một IP literal. Nếu cần kết nối bằng IP, xử lý SAN loại IP và SNI theo quy tắc của TLS provider: không tạo `SNIHostName` từ IP tùy tiện. Có thể kết nối TCP tới địa chỉ IP đã định tuyến nhưng vẫn dùng hostname dịch vụ chuẩn làm `expectedHost` để xác thực/SNI khi policy cho phép.
+This example is for a **DNS hostname**, not an IP literal. When connecting by IP, handle IP-type SANs and SNI according to TLS provider rules: never construct `SNIHostName` from an IP arbitrarily. You can connect TCP to a routed IP address while still using the canonical service hostname as `expectedHost` for verification/SNI when policy permits.
 
-### Vì sao trustManager chưa đủ?
+### Why Is `trustManager` Alone Insufficient?
 
-Một CA nội bộ có thể cấp cả:
+An internal CA may issue all of:
 
 ~~~text
 api.service.example
@@ -346,27 +346,27 @@ metrics.service.example
 admin.service.example
 ~~~
 
-Nếu client chỉ kiểm tra chain tới CA mà **không kiểm tra hostname**, một server khác có certificate hợp lệ nhưng SAN của `metrics.service.example` có thể bị nhầm với `api.service.example` trong tình huống endpoint bị chuyển hướng/đánh tráo.
+If the client validates only the chain to the CA while **skipping hostname checks**, another server holding a valid certificate with SAN `metrics.service.example` could be mistaken for `api.service.example` if traffic is redirected or spoofed.
 
-Chứng chỉ server phải vừa có chain được tin, vừa khớp **expected hostname**. Với client SSL engine dùng TLS 1.3 + JDK provider, `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` là cách chuẩn để bật endpoint identification cho hostname trong nhiều trường hợp Netty low-level, nơi không có lớp HTTP client tự làm sẵn.
+The server certificate must both chain to a trusted CA and match **expected hostname**. For client engines using TLS 1.3 + JDK provider, `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` is the standard way to enable hostname endpoint identification in low-level Netty code where no higher-level HTTP client sets it for you.
 
-### Tránh một cấu hình giả an toàn
+### Avoid False-Security Configurations
 
 ~~~java
-// Không làm trong production:
+// Never do this in production:
 SslContextBuilder.forClient()
     .trustManager(InsecureTrustManagerFactory.INSTANCE);
 
-// Cũng không bỏ qua hostname verification chỉ để qua bài test.
+// Nor skip hostname verification just to make tests pass.
 ~~~
 
-Tương tự, đừng chỉ bật SNI rồi coi như hostname verification đã hoàn tất. **SNI nói server nên chọn certificate nào; hostname verification quyết định certificate đó có đúng với server mà client muốn kết nối không.**
+Likewise, never enable SNI alone and treat hostname verification as done. **SNI tells the server which certificate to pick; hostname verification decides whether that certificate matches the server the client meant to reach.**
 
-## 9. ServerBootstrap: một TCP pipeline có TLS trước application framing
+## 9. `ServerBootstrap`: A TCP Pipeline with TLS Ahead of Application Framing
 
-Một ứng dụng Netty có thể dùng mTLS với bất kỳ protocol ứng dụng hợp lệ: HTTP/1.1, HTTP/2, custom TCP length-prefixed hoặc một dòng UTF-8. Để quan sát rõ ownership/lifecycle, ví dụ dưới dùng **line-delimited TCP protocol** thay vì nhầm giữa mTLS và HTTP headers.
+A Netty application can run mTLS with any valid application protocol: HTTP/1.1, HTTP/2, custom length-prefixed TCP, or UTF-8 lines. To keep ownership and lifecycle clear, the example below uses a **line-delimited TCP protocol** rather than conflating mTLS with HTTP headers.
 
-Pipeline server:
+Server pipeline:
 
 ~~~text
 TCP SocketChannel
@@ -386,7 +386,7 @@ AuthenticatedLineServerHandler
      +-- outbound response --> StringEncoder --> SslHandler --> TCP
 ~~~
 
-Đoạn bootstrap:
+Bootstrap snippet:
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -447,15 +447,15 @@ public final class MtlsLineServer {
 }
 ~~~
 
-`MtlsContexts` được định nghĩa ở phần 7; `AuthenticatedLineServerHandler` ở phần sau. Các lời gọi blocking `sync()` chỉ nằm trong `main()`, không nằm trên I/O `EventLoop`. Nếu dùng HTTP trong dự án thật, hãy thay line decoder/string codecs bằng HTTP codecs tương ứng; **SslHandler vẫn ở phía HEAD**.
+`MtlsContexts` was defined in section 7; `AuthenticatedLineServerHandler` follows next. Blocking `sync()` calls stay strictly inside `main()`, never on I/O `EventLoop` threads. In real HTTP projects, replace the line/string codecs with HTTP codecs; **`SslHandler` still sits near HEAD**.
 
-### Tại sao StringEncoder đứng trước application handler?
+### Why Does `StringEncoder` Sit Ahead of the Application Handler?
 
-Outbound chạy từ handler gọi `ctx.writeAndFlush(...)` **ngược về HEAD**. Nhờ đặt StringEncoder ở phía HEAD so với application handler, một outbound Java String được encode thành ByteBuf trước khi đi qua `SslHandler`. `LineBasedFrameDecoder` inbound chỉ phân tách dòng; khi ghi response, ví dụ chủ động thêm `\n`.
+Outbound operations flow from the handler calling `ctx.writeAndFlush(...)` **back toward HEAD**. Placing `StringEncoder` closer to HEAD than the application handler ensures outbound Java Strings encode into `ByteBuf` before passing through `SslHandler`. Inbound `LineBasedFrameDecoder` splits lines; when writing responses, the example explicitly appends `\n`.
 
-### Chú ý TLS handshake timeout
+### Note on TLS Handshake Timeout
 
-`SslHandler` hỗ trợ handshake timeout; cần chọn giới hạn hữu hạn theo môi trường:
+`SslHandler` supports a handshake timeout; choose a finite bound matching your environment:
 
 ~~~java
 SslHandler ssl = tlsContext.newHandler(ch.alloc());
@@ -463,19 +463,19 @@ ssl.setHandshakeTimeoutMillis(10_000);
 ch.pipeline().addLast("ssl", ssl);
 ~~~
 
-Timeout giúp chống những kết nối mở TCP nhưng không hoàn tất TLS handshake. Không dùng handshake timeout thay cho deadline của request nghiệp vụ hoặc giới hạn số connections.
+Timeouts guard against connections opening TCP without finishing the TLS handshake. Never substitute handshake timeout for business request deadlines or connection limits.
 
-## 10. Server: đọc peer certificate rồi cấp quyền theo SAN
+## 10. Server: Reading the Peer Certificate and Authorizing by SAN
 
-TLS chain validation xác nhận chứng chỉ client được CA tin cậy cấp và qua các kiểm tra của TLS engine. Tuy vậy, application còn cần xác định **client cụ thể** có quyền sử dụng dịch vụ hay không.
+TLS chain validation confirms the client certificate was issued by a trusted CA and passed TLS engine checks. Even so, the application still needs to decide whether **this specific client** is authorized to use the service.
 
-Ví dụ policy chỉ cho phép một URI SAN:
+Example policy allowing only one URI SAN:
 
 ~~~text
 spiffe://corp.example/ns/payments/sa/order-client
 ~~~
 
-Đây là ví dụ có một danh tính duy nhất trong allowlist, không phải hệ thống policy đa tenant hoàn chỉnh.
+This example shows a single identity in an allowlist, not a complete multi-tenant policy engine.
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -496,7 +496,7 @@ public final class AuthenticatedLineServerHandler
     private static final String ALLOWED_URI_SAN =
         "spiffe://corp.example/ns/payments/sa/order-client";
 
-    // Handler instance mới cho từng TCP Channel.
+    // Dedicated handler instance per TCP Channel.
     private boolean authorized;
     private String principal;
 
@@ -510,7 +510,7 @@ public final class AuthenticatedLineServerHandler
                 (SslHandshakeCompletionEvent) event;
 
             if (!handshake.isSuccess()) {
-                // Ghi metric/loại lỗi TLS, không log private key.
+                // Record TLS failure metric/category; never log private keys.
                 ctx.close();
                 return;
             }
@@ -537,7 +537,7 @@ public final class AuthenticatedLineServerHandler
                     (X509Certificate) chain[0];
 
                 if (!hasAllowedUriSan(leaf, ALLOWED_URI_SAN)) {
-                    // Chain tin cậy nhưng identity không được phép.
+                    // Trusted chain yet unauthorized identity.
                     ctx.close();
                     return;
                 }
@@ -547,8 +547,8 @@ public final class AuthenticatedLineServerHandler
                 ctx.fireUserEventTriggered(event);
 
             } catch (Exception invalidPeer) {
-                // Không fail-open nếu thiếu peer certificate,
-                // SAN không parse được hoặc identity không hợp lệ.
+                // Never fail-open if peer certificate is missing,
+                // SAN fails to parse, or identity is invalid.
                 ctx.close();
             }
             return;
@@ -589,7 +589,7 @@ public final class AuthenticatedLineServerHandler
             ChannelHandlerContext ctx, String message) {
 
         if (!authorized) {
-            ctx.close(); // Không dispatch nghiệp vụ khi chưa READY.
+            ctx.close(); // Do not dispatch business logic before READY.
             return;
         }
 
@@ -616,23 +616,23 @@ public final class AuthenticatedLineServerHandler
 }
 ~~~
 
-### Tại sao việc này là bước thứ hai sau TLS validation?
+### Why Is This the Second Step After TLS Validation?
 
-Khi `SslHandshakeCompletionEvent.isSuccess()` và server đã dùng `ClientAuth.REQUIRE` + trustManager hợp lệ, phiên TLS có peer certificate chain đã được TLS engine kiểm tra. Application **không tự xây lại chain validation** bằng cách so chuỗi issuer hoặc CN; nó dùng identity SAN đã xác thực làm đầu vào cho policy.
+Once `SslHandshakeCompletionEvent.isSuccess()` fires and the server configured `ClientAuth.REQUIRE` with a valid `trustManager`, the TLS session holds a peer certificate chain already validated by the TLS engine. The application **does not re-implement chain validation** by matching issuer strings or CNs; it uses the verified SAN identity as input to policy.
 
-So khớp URI SAN ở trên là policy demonstration. Với một hệ thống thật, phải thêm trust domain allowlist, nhiều identity policies, certificate revocation/expiry handling, quyền endpoint/operation và audit. Nếu dùng SPIFFE, cân nhắc verifier/thư viện conformant thay vì chỉ kiểm tra chuỗi URI.
+URI SAN matching above demonstrates policy. Real systems require trust-domain allowlists, multi-identity policies, revocation/expiry handling, endpoint/operation permissions, and auditing. When using SPIFFE, prefer conformant verifiers/libraries rather than naive URI string checks alone.
 
-### Không dùng tên do message tự khai báo
+### Do Not Trust Self-Declared Names in Messages
 
-Một request chứa `clientId=admin` không đủ chứng minh client là admin. Danh tính có độ tin cậy cao đến từ peer certificate đã xác thực, rồi được ánh xạ qua authorization policy. Client-provided header/body vẫn là dữ liệu đầu vào không tin cậy.
+A request containing `clientId=admin` does not prove the client is an administrator. High-assurance identity comes from the verified peer certificate/session, mapped through authorization policy. Client-supplied headers and bodies remain untrusted input.
 
-### Không blocking trong callback handshake
+### Never Block Inside Handshake Callbacks
 
-`userEventTriggered()` và `channelRead0()` có thể chạy trên EventLoop. Không gọi database đồng bộ để tra quyền tại đây. Nếu cần policy service bên ngoài, chuyển việc sang async/bounded executor và giữ Channel ở trạng thái **NOT_READY** cho đến khi authorization hoàn tất hoặc timeout.
+`userEventTriggered()` and `channelRead0()` can execute on the EventLoop. Never issue synchronous database calls to look up permissions here. If an external policy service is required, dispatch asynchronously or onto a bounded executor while keeping the Channel in **NOT_READY** until authorization finishes or times out.
 
-## 11. Client Bootstrap: chỉ gửi request sau khi handshake thành công
+## 11. Client Bootstrap: Send Requests Only After Handshake Success
 
-Phía client tạo `SslHandler` với DNS hostname dự định kết nối, bật hostname verification **trước** khi gắn handler vào pipeline, sau đó lắng nghe handshake completion:
+The client creates `SslHandler` with the expected DNS hostname, enables hostname verification **before** attaching the handler to the pipeline, and listens for handshake completion:
 
 ~~~java
 import io.netty.bootstrap.Bootstrap;
@@ -689,7 +689,7 @@ public final class MtlsLineClient {
                     }
                 });
 
-            // HOST phải resolve tới đúng server trong lab.
+            // HOST must resolve to the right server in the lab.
             channel = bootstrap.connect(HOST, PORT).sync().channel();
             channel.closeFuture().sync();
 
@@ -703,7 +703,7 @@ public final class MtlsLineClient {
 }
 ~~~
 
-Handler client:
+Client handler:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -729,8 +729,8 @@ public final class MtlsLineClientHandler
                 return;
             }
 
-            // Trust chain + endpoint hostname đã được SSL engine
-            // kiểm tra trước khi handshake báo thành công.
+            // Trust chain + endpoint hostname were verified by SSL engine
+            // before handshake reported success.
             ready = true;
             ctx.writeAndFlush("health\n");
             ctx.fireUserEventTriggered(event);
@@ -768,19 +768,19 @@ public final class MtlsLineClientHandler
 }
 ~~~
 
-Ở ví dụ, client chờ TLS handshake thành công mới gửi `health\n`. Với ứng dụng có **authorization/READY handshake riêng sau TLS**, client phải đợi tín hiệu READY đó trước khi gửi operation nhạy cảm. Các server policies có thể từ chối client dù TLS handshake thành công do identity không nằm trong allowlist.
+In this example, the client waits until the TLS handshake succeeds before sending `health\n`. In applications with an **explicit post-TLS authorization/READY handshake**, the client must await that READY signal before sending sensitive operations. Server policies may still reject the client even when TLS handshakes succeed if the identity is absent from the allowlist.
 
-### Vì sao không gửi ngay sau connectFuture success?
+### Why Not Send Immediately on `connectFuture` Success?
 
-`connectFuture.isSuccess()` chỉ cho biết TCP connect hoàn tất. Nếu bạn gọi `writeAndFlush("payment...")` ngay ở listener TCP connect, Netty `SslHandler` có thể buffer application bytes trong lúc TLS chưa xong, nhưng code của bạn đã mất một ranh giới bảo mật rõ ràng: chưa kiểm chứng endpoint và chưa biết policy server đã sẵn sàng. Hãy dùng handshake future/event để quyết định thời điểm gửi.
+`connectFuture.isSuccess()` signals only that TCP connect finished. Calling `writeAndFlush("payment...")` inside the TCP connect listener lets Netty's `SslHandler` buffer application bytes while TLS finishes, yet your code loses a clean security boundary: endpoint verification has not completed and server policy readiness is unknown. Use the handshake future/event to gate sending.
 
-### Không được “cứ lỗi thì gửi plaintext”
+### Never "Fall Back to Plaintext on Error"
 
-Nếu handshake thất bại, **không** chuyển sang TCP cleartext cùng endpoint để tiếp tục nghiệp vụ. Đó là downgrade nguy hiểm, có thể làm lộ thông tin nhạy cảm. Hãy fail request, đóng Channel, ghi metric và xử lý retry chỉ với cấu hình TLS hợp lệ.
+If a handshake fails, **never** switch to cleartext TCP on the same endpoint to continue business flow. That is a dangerous downgrade that can expose sensitive data. Fail the request, close the Channel, record metrics, and retry only with valid TLS configuration.
 
-## 12. Handshake Future, exception và state machine trong production
+## 12. Handshake Futures, Exceptions, and Production State Machines
 
-Trong hệ thống có connection pool, reconnect hoặc nhiều request chờ, hãy coi mTLS là một phần của **connection lifecycle**, không phải chỉ một tùy chọn bật TLS.
+In systems using connection pools, reconnects, or queued requests, treat mTLS as part of **connection lifecycle**, not a mere toggle.
 
 ~~~text
 DISCONNECTED
@@ -803,11 +803,11 @@ READY
 DRAINING -> CLOSED
 ~~~
 
-Bất kỳ state trước READY đều có thể chuyển sang **FAILED** nếu handshake timeout, chain invalid, SAN mismatch, thiếu client certificate, policy deny, Channel close, executor overload hoặc shutdown.
+Any state prior to `READY` can transition to **FAILED** on handshake timeout, invalid chain, SAN mismatch, missing client certificate, policy denial, Channel closure, executor overload, or shutdown.
 
-### Lắng nghe handshake bằng Future
+### Listening to the Handshake via Future
 
-Bên cạnh `SslHandshakeCompletionEvent`, có thể gắn listener vào `SslHandler.handshakeFuture()`:
+Alongside `SslHandshakeCompletionEvent`, you can attach a listener to `SslHandler.handshakeFuture()`:
 
 ~~~java
 SslHandler tls = tlsContext.newHandler(ch.alloc());
@@ -816,8 +816,8 @@ ch.pipeline().addFirst("tls", tls);
 
 tls.handshakeFuture().addListener(future -> {
     if (future.isSuccess()) {
-        // TLS peer validation thành công theo SSL engine.
-        // Còn phải map principal và authorize nếu cần.
+        // TLS peer validation succeeded per SSL engine.
+        // Still need to map principal and authorize if required.
         onTlsVerified(ch);
     } else {
         recordHandshakeFailure(future.cause());
@@ -826,35 +826,35 @@ tls.handshakeFuture().addListener(future -> {
 });
 ~~~
 
-`onTlsVerified(...)` và `recordHandshakeFailure(...)` là hàm ứng dụng. Không thiết lập hai callbacks độc lập (Future + user event) cùng làm authorization và gửi request hai lần. Cần **một owner** quản lý connection state.
+`onTlsVerified(...)` and `recordHandshakeFailure(...)` are application functions. Do not wire two independent callbacks (Future + user event) that both trigger authorization and send requests twice. Keep **a single owner** managing connection state.
 
-### Không dùng sync() trong I/O callback
+### Never Call `sync()` Inside I/O Callbacks
 
 ~~~java
 @Override
 public void channelActive(ChannelHandlerContext ctx) {
     ctx.pipeline().get(SslHandler.class)
-        .handshakeFuture().syncUninterruptibly(); // SAI.
+        .handshakeFuture().syncUninterruptibly(); // WRONG.
 }
 ~~~
 
-Handshake tiến triển nhờ I/O EventLoop, nên chặn EventLoop chờ handshake có thể làm stall/deadlock. Thay bằng listener hoặc user event. Policy lookup qua IAM/database phải async hoặc bounded executor; Channel giữ state NOT_READY và không nhận business commands trước authorization.
+Handshakes progress via the I/O EventLoop, so blocking the EventLoop to wait on the handshake causes stalls or deadlocks. Use listeners or user events instead. IAM/database policy lookups must run asynchronously or on a bounded executor; the Channel stays `NOT_READY` and rejects business commands until authorization finishes.
 
-### Handshake Future không phải request Future
+### Handshake Future Is Not Request Future
 
-Handshake thành công không chứng minh request ứng dụng thành công. Request riêng phải có deadline, cancellation, authorization và response correlation; Channel close phải fail những application Promise còn chờ và release tài nguyên do registry của ứng dụng giữ.
+Handshake success does not prove an application request succeeded. Individual requests still require deadlines, cancellation, authorization, and response correlation; Channel close must fail pending application Promises and release application-registry resources.
 
-## 13. Authorization sau mTLS: không cấp quyền chỉ vì CA tin cậy
+## 13. Authorization After mTLS: Never Grant Access Solely Because the CA Is Trusted
 
-Trust store trả lời **CA nào được phép phát hành client certificates**. Authorization trả lời **client cụ thể được làm gì**.
+The trust store answers **which CAs may issue client certificates**. Authorization answers **what a specific client may do**.
 
-| Verified URI SAN | Principal | Quyền ví dụ |
+| Verified URI SAN | Principal | Example Permissions |
 | --- | --- | --- |
 | `spiffe://corp.example/ns/payments/sa/order-client` | orders-client | `order:read`, `order:status:write` |
 | `spiffe://corp.example/ns/payments/sa/billing-worker` | billing-worker | `invoice:read`, `payment:reconcile` |
 | `spiffe://corp.example/ns/monitoring/sa/prober` | health-prober | `health:read` |
 
-Một chính sách có thể được hình dung:
+A policy can be expressed conceptually as:
 
 ~~~text
 Allow = validTLS
@@ -868,12 +868,12 @@ Allow = validTLS
     AND currentPolicyNotRevoked
 ~~~
 
-Các điều kiện certificate chain/signature/EKU thuộc TLS engine/trust policy; các điều kiện principal, tenant, operation, resource thuộc business authorization. Không cấp quyền khi thiếu URI SAN, không parse được danh tính, principal chưa được khai báo hoặc policy service timeout.
+Chain/signature/EKU conditions belong to the TLS engine/trust policy; principal, tenant, operation, and resource conditions belong to business authorization. Deny access if URI SAN is missing, identity fails to parse, principal is unknown, or policy lookup times out.
 
-### Authorization lookup bất đồng bộ
+### Asynchronous Authorization Lookup
 
 ~~~java
-// Ví dụ ý tưởng; policyClient và Permissions do ứng dụng định nghĩa.
+// Conceptual example; policyClient and Permissions are application-defined.
 authorized = false;
 
 policyClient.findPermissions(verifiedPrincipal)
@@ -892,28 +892,28 @@ policyClient.findPermissions(verifiedPrincipal)
 
                 authorized = true;
                 principal = verifiedPrincipal;
-                // Bắt đầu phục vụ business messages.
+                // Begin serving business messages.
             });
         } catch (RejectedExecutionException shuttingDown) {
-            // EventLoop đã shutdown; không cho callback muộn
-            // làm connection quay lại READY.
+            // EventLoop already shut down; prevent late callbacks
+            // from transitioning connection back to READY.
         }
     });
 ~~~
 
-Đây là phương pháp, **không phải class hoàn chỉnh**. Trong mô hình per-channel, `authorized` và `principal` chỉ thay đổi trên EventLoop. Không để các inbound frames được queue vô hạn trong lúc chờ policy; có thể reject, tạm dừng đọc có kiểm soát hoặc bounded queue với deadline.
+This illustrates the pattern, **not a complete class**. In per-channel design, `authorized` and `principal` mutate strictly on the EventLoop. Never allow inbound frames to queue unboundedly while awaiting policy; reject, pause reads cleanly, or use a bounded queue with a deadline.
 
-### Quyền có thể thay đổi khi connection còn sống
+### Permissions Can Change While a Connection Remains Open
 
-TLS handshake chứng minh identity **tại thời điểm bắt tay**. Nếu workload mất quyền sau đó, connection lâu dài không tự biết. Cần connection lifetime cap, authorization cache TTL, revalidation hoặc chủ động đóng những connections thuộc principal đã bị thu hồi.
+The TLS handshake proves identity **at handshake time**. If a workload loses permissions later, long-lived connections do not find out automatically. Enforce connection lifetime caps, authorization cache TTLs, periodic revalidation, or proactive termination of connections belonging to revoked principals.
 
-Điều này đặc biệt quan trọng cho HTTP/2 và WebSocket có kết nối kéo dài hàng giờ.
+This is especially critical for HTTP/2 and WebSockets where connections can stay open for hours.
 
-## 14. HTTP, HTTP/2 và WebSocket: TLS ở lớp dưới codec
+## 14. HTTP, HTTP/2, and WebSocket: TLS Sits Below the Codecs
 
-mTLS áp dụng cho **TLS connection**, không phụ thuộc payload là HTTP, WebSocket hay custom TCP.
+mTLS applies to the **TLS connection**, independent of whether payloads are HTTP, WebSocket, or custom TCP.
 
-### HTTP/1.1 server
+### HTTP/1.1 Server
 
 ~~~text
 TCP -> SslHandler(mTLS)
@@ -923,7 +923,7 @@ TCP -> SslHandler(mTLS)
     -> BusinessHandler
 ~~~
 
-Nếu certificate không hợp lệ trong TLS handshake bắt buộc mTLS, ứng dụng thường **không có cơ hội gửi HTTP 401/403**, vì HTTP connection chưa hình thành. Nếu certificate hợp lệ nhưng principal không có quyền với một endpoint, ứng dụng có thể trả HTTP 403 theo policy.
+If the client certificate is rejected during an mTLS-required TLS handshake, the application usually **has no chance to send HTTP 401/403**, because the HTTP connection never forms. If the certificate is valid yet the principal lacks permission for an endpoint, the application can return HTTP 403 per policy.
 
 ### HTTP/2 + ALPN
 
@@ -939,15 +939,15 @@ TCP -> SslHandler(mTLS + ALPN)
                           -> authorization
 ~~~
 
-Client vẫn xác minh hostname server; server vẫn yêu cầu client certificate. **Một peer đã mTLS-authenticated trên parent connection không có nghĩa mọi HTTP/2 stream được phép thực hiện mọi operation.**
+The client still verifies the server hostname; the server still demands a client certificate. **An mTLS-authenticated parent connection does not mean every HTTP/2 stream is authorized for every operation.**
 
-### WebSocket qua wss://
+### WebSocket Over `wss://`
 
-WebSocket `wss://` nâng cấp từ HTTP/TLS connection. mTLS xác thực peer ở transport; sau Upgrade, ứng dụng vẫn phải giới hạn frame/message bytes, xác thực nội dung message theo protocol, phân quyền command, áp dụng rate limit, deadline và backpressure.
+WebSocket `wss://` upgrades from an HTTP/TLS connection. mTLS authenticates the transport peer; after Upgrade, the application must still cap frame/message bytes, validate message contents per protocol, authorize commands, and enforce rate limits, deadlines, and backpressure.
 
-## 15. Reverse proxy, ingress và service mesh: peer thực sự là ai?
+## 15. Reverse Proxies, Ingress, and Service Meshes: Who Is the Real Peer?
 
-Một hệ thống thường có TLS termination ở gateway:
+Systems often terminate TLS at a gateway:
 
 ~~~text
 [Client workload]
@@ -961,36 +961,36 @@ Một hệ thống thường có TLS termination ở gateway:
 [Netty application server]
 ~~~
 
-Đây là **hai TLS connections riêng**. Gateway xác thực certificate của client ở mTLS #1; Netty backend ở mTLS #2 nhìn thấy **chứng chỉ của gateway/sidecar**, không tự động thấy certificate của client ban đầu.
+These are **two separate TLS connections**. The gateway validates the client's certificate on mTLS #1; the Netty backend on mTLS #2 sees **the gateway/sidecar certificate**, not automatically the original client certificate.
 
-### Không tin identity header do client tự gửi
+### Never Trust Client-Supplied Identity Headers
 
-Client độc hại có thể đặt:
+A malicious client can send:
 
 ~~~http
 X-Client-Identity: admin
 ~~~
 
-Nếu gateway forward header và backend tin ngay, client có thể mạo danh mà không cần private key hợp lệ.
+If the gateway forwards that header and the backend trusts it blindly, the client impersonates admin without holding a valid private key.
 
-Một trust-boundary policy nên:
+A trust-boundary policy should:
 
-1. Gateway xóa mọi incoming identity headers có thể do client đặt.
-2. Gateway xác thực mTLS và map peer cert thành principal.
-3. Gateway phát identity assertion/header **do gateway kiểm soát** sau validation.
-4. Gateway → backend có kênh xác thực/bảo mật, chặn peer khác tự giả danh gateway.
-5. Backend chỉ tin assertion đúng nguồn, audience, signature/expiry theo thiết kế; vẫn kiểm tra quyền nghiệp vụ.
-6. Audit phân biệt original client principal và gateway transport identity.
+1. Have the gateway strip all incoming identity headers that clients could forge.
+2. Have the gateway authenticate mTLS and map the peer cert to a principal.
+3. Have the gateway emit an identity assertion/header **controlled solely by the gateway** after validation.
+4. Secure and authenticate the gateway → backend channel, blocking other peers from impersonating the gateway.
+5. Have the backend trust assertions only from verified sources with valid audience, signature/expiry per design, and still enforce business authorization.
+6. Audit both original client principal and gateway transport identity distinctly.
 
-Không coi `X-Forwarded-Client-Cert` hay header tùy ý luôn đáng tin ngoài một trust boundary đã được cấu hình chặt.
+Never assume `X-Forwarded-Client-Cert` or arbitrary headers are trustworthy outside a tightly configured trust boundary.
 
-### Mesh có thay được business authorization không?
+### Can a Mesh Replace Business Authorization?
 
-Không. Mesh có thể xác thực workload/kết nối và thực thi network policy; quyền ở cấp tenant, resource hoặc người dùng cuối vẫn cần logic riêng.
+No. A mesh authenticates workloads/connections and enforces network policies; tenant, resource, and end-user permissions still require application logic.
 
-## 16. Chứng chỉ hết hạn, thu hồi và rotation
+## 16. Expiration, Revocation, and Rotation
 
-Vòng đời mTLS thường gồm:
+The mTLS lifecycle typically follows:
 
 ~~~text
 Identity request / issuance
@@ -1012,87 +1012,87 @@ TLS handshake + application authorization
 Decommission old identity / close sessions
 ~~~
 
-### Rotation không chỉ là thay PEM trên đĩa
+### Rotation Is More Than Swapping PEM Files on Disk
 
-Một `SslContext` được build từ certificate/key/trust configuration tại một thời điểm. Khi quay vòng:
+An `SslContext` is built from certificate/key/trust configuration at a point in time. During rotation:
 
-- Tạo `SslContext` mới từ secrets/certificates đã được xác minh.
-- Chỉ định context mới cho **Channel mới** theo hot reload/rolling restart.
-- Xác định số phận connections cũ: drain, đóng theo deadline hoặc force close nếu có rủi ro.
-- Có giai đoạn overlap để client/server vẫn tin cả CA cũ và mới khi triển khai.
-- Gỡ khóa/cert cũ đúng thời điểm, không giữ vô thời hạn.
+- Build a new `SslContext` from verified secrets/certificates.
+- Direct **new Channels** to the new context via hot reload or rolling restart.
+- Decide how to handle old connections: drain, close on deadline, or force close on security risk.
+- Maintain an overlap window where both old and new CAs are trusted during rollout.
+- Retire old keys/certs at the right time rather than leaving them active forever.
 
 ~~~text
-T0: CA-old được tin
-T1: CA-old + CA-new cùng được tin (rollout trust)
-T2: Server/client bắt đầu dùng certificates mới
-T3: Đo kết quả handshake trên mọi node/client
-T4: Loại CA-old theo policy và trạng thái active sessions
+T0: CA-old trusted
+T1: CA-old + CA-new both trusted (trust rollout)
+T2: Servers/clients begin presenting new certificates
+T3: Measure handshake outcomes across all nodes/clients
+T4: Remove CA-old per policy and active session state
 ~~~
 
-Gỡ trust anchor cũ trước khi clients/servers chuyển xong thường gây outage hàng loạt.
+Removing the old trust anchor before clients and servers finish rotating typically causes widespread outages.
 
-### Revocation khác expiration
+### Revocation Differs from Expiration
 
-CRL, OCSP, short-lived certificates, denylist hoặc control-plane policy có thể tham gia revocation. **`trustManager(clientCa)` không tự bảo đảm mọi cert đã thu hồi bị từ chối tức thì**: hành vi phụ thuộc JSSE/PKIX provider và cấu hình revocation thực tế.
+CRLs, OCSP, short-lived certificates, denylists, or control-plane policies can participate in revocation. **`trustManager(clientCa)` does not guarantee revoked certificates are rejected immediately**: behavior depends on JSSE/PKIX providers and explicit revocation configuration.
 
-Certificate của connection đã handshake thành công có thể tiếp tục được dùng cho đến khi policy revalidate hoặc đóng connection. Vì vậy cần maximum connection age hoặc terminate các sessions thuộc principal đã bị thu hồi.
+A certificate on an already-handshaken connection can keep working until policy revalidates or closes the connection. That is why maximum connection ages or proactive termination of sessions for revoked principals are needed.
 
-### TLS session resumption và 0-RTT
+### TLS Session Resumption and 0-RTT
 
-Resumption không được biến thành đường bỏ qua identity/authorization; policy phải tính đến identity đã gắn với session và cert rotation. 0-RTT/early data có rủi ro replay, không gửi thao tác nhạy cảm, không idempotent trước khi thiết kế rõ chính sách. Đừng mặc định Netty/JSSE bật hoặc xử lý 0-RTT giống nhau ở mọi protocol/provider.
+Resumption must never become a bypass around identity/authorization; policies must account for identities bound to cached sessions and certificate rotation. 0-RTT/early data carries replay risk—never send sensitive or non-idempotent operations without an explicit policy. Never assume Netty/JSSE enables or behaves identically for 0-RTT across protocols or providers.
 
-## 17. Chẩn đoán TLS handshake failure có hệ thống
+## 17. Systematic Diagnostics for TLS Handshake Failures
 
-Khi TLS handshake fail, lỗi quan sát tại client và server có thể khác nhau. Không dùng một exception message để kết luận chắc chắn lỗi PKI.
+When a TLS handshake fails, errors observed on client and server can differ. Never diagnose a PKI issue from one exception message alone.
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra |
+| Symptom | Likely Cause | Check |
 | --- | --- | --- |
-| Server báo không có client certificate | Client không cấu hình keyManager/cert | Client cert/key, `ClientAuth.REQUIRE` |
-| Client báo PKIX path building failed | CA/intermediate server không được tin | Client trustManager và server chain |
-| Server báo unknown CA hoặc bad certificate | CA của client không được server tin | Server client-ca và client chain |
-| Client báo hostname mismatch | Server SAN không khớp endpoint | expectedHost, SAN DNS/IP, SSLParameters |
-| Certificate expired/not yet valid | Thời gian hoặc cert sai | Validity, đồng hồ máy, rotation |
-| Unsupported protocol/cipher | Hai đầu không có TLS policy chung | Protocols, providers, cipher suites |
-| Handshake timeout | Peer im lặng hoặc server overload | Timeout, network, EventLoop lag |
-| TLS thành công nhưng bị đóng ngay | SAN principal không được phép | URI SAN allowlist/IAM |
-| Client cert có EKU serverAuth thay vì clientAuth | Dùng sai loại chứng chỉ | Issuance policy và EKU |
-| Backend thấy certificate gateway | TLS terminated ở gateway | Trust boundary, forwarded identity |
-| Sau rotation nhiều peers bị từ chối | Trust overlap/stale configuration | CA rollout, restart/hot reload |
-| Hostname sai mà vẫn kết nối | Bỏ qua endpoint identification | SSLEngine parameters |
-| TCP connect thành công nhưng không có reply | Chưa READY hoặc app timeout | handshakeFuture, authorization, deadlines |
+| Server reports no client certificate | Client omitted `keyManager`/cert | Client cert/key, `ClientAuth.REQUIRE` |
+| Client reports `PKIX path building failed` | Server CA/intermediate untrusted | Client `trustManager` and server chain |
+| Server reports `unknown CA` or `bad certificate` | Client CA untrusted by server | Server `client-ca` and client chain |
+| Client reports hostname mismatch | Server SAN does not match endpoint | `expectedHost`, DNS/IP SANs, `SSLParameters` |
+| Certificate expired/not yet valid | Validity window or wrong clock | Validity dates, host clock, rotation |
+| Unsupported protocol/cipher | No shared TLS policy across sides | Protocols, providers, cipher suites |
+| Handshake timeout | Silent peer or overloaded server | Timeouts, network, EventLoop lag |
+| TLS succeeds then closes immediately | SAN principal unauthorized | URI SAN allowlist/IAM |
+| Client cert has `serverAuth` EKU instead of `clientAuth` | Wrong certificate profile issued | Issuance policy and EKU |
+| Backend sees gateway certificate | TLS terminated at gateway | Trust boundary, forwarded identity |
+| Many peers rejected after rotation | Trust overlap missing / stale config | CA rollout, restarts/hot reload |
+| Connects even with wrong hostname | Endpoint identification skipped | `SSLEngine` parameters |
+| TCP connect succeeds with no reply | Not READY yet or app timeout | `handshakeFuture`, authorization, deadlines |
 
-### TLS failure khác HTTP 401/403
+### TLS Failure Differs from HTTP 401/403
 
-- Client không có certificate hoặc certificate không được chấp nhận khi server bắt buộc mTLS: thường là **TLS handshake failure**, chưa có HTTP response.
-- Certificate trusted nhưng principal thiếu quyền với endpoint: ứng dụng có thể trả HTTP 403.
-- Nếu server đóng Channel ngay sau handshake vì URI SAN không nằm trong allowlist (như ví dụ), client có thể thấy EOF/close thay vì 403.
+- Client missing a certificate or presenting an unaccepted cert under mandatory mTLS: usually a **TLS handshake failure**, with no HTTP response.
+- Trusted certificate whose principal lacks permission for an endpoint: application can return HTTP 403.
+- If the server closes the Channel immediately post-handshake because the URI SAN is not allowlisted (as in the example), the client may observe EOF/close rather than 403.
 
-Không giải quyết hostname mismatch bằng cách tắt kiểm tra hostname. Cần cấp certificate SAN đúng hoặc đổi tên endpoint theo cấu hình hợp lệ.
+Never fix hostname mismatches by disabling hostname checks. Issue certificates with proper SANs or update endpoint names to valid configuration.
 
-## 18. Metrics, log và bằng chứng vận hành
+## 18. Metrics, Logs, and Operational Evidence
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `tls_handshake_success_total` | Tỷ lệ bắt tay thành công |
-| `tls_handshake_failure_total{reason}` | Lỗi chain/hostname/timeout/protocol |
-| `tls_handshake_duration_ms` | TLS có là bottleneck không? |
-| `mtls_client_auth_failure_total` | Client cert bị TLS từ chối |
-| `mtls_authorization_denied_total` | TLS tin cậy nhưng principal bị chặn |
-| `active_tls_connections` | Kết nối TLS đang hoạt động |
-| `cert_expiry_days` | Cảnh báo sắp hết hạn |
-| `certificate_rotation_failures` | Lỗi reload key/trust |
-| `connections_closed_by_policy` | Thu hồi/quá hạn/policy |
-| `eventloop_lag_ms` | Crypto/callback làm chậm I/O |
-| `pending_requests` / `outbound_pending_bytes` | Trạng thái client khi close/slow peer |
+| `tls_handshake_success_total` | Handshake success rate |
+| `tls_handshake_failure_total{reason}` | Chain/hostname/timeout/protocol failures |
+| `tls_handshake_duration_ms` | Is TLS a bottleneck? |
+| `mtls_client_auth_failure_total` | Client certs rejected by TLS |
+| `mtls_authorization_denied_total` | Trusted TLS yet principal denied |
+| `active_tls_connections` | Active TLS connections |
+| `cert_expiry_days` | Upcoming expiration alerts |
+| `certificate_rotation_failures` | Key/trust reload failures |
+| `connections_closed_by_policy` | Revocations, max age, policy drops |
+| `eventloop_lag_ms` | Crypto/callbacks slowing down I/O |
+| `pending_requests` / `outbound_pending_bytes` | Client pressure on close or slow peers |
 
-Log vừa đủ cho điều tra: lỗi theo nhóm, Channel ID, thời điểm, issuer category, principal alias hoặc certificate fingerprint đã xử lý an toàn. Không log private key, token, raw certificate chains hàng loạt hay payload có dữ liệu cá nhân. Tránh metric labels có cardinality không giới hạn theo từng serial number.
+Log just enough for investigation: error category, Channel ID, timestamp, issuer category, principal alias, or safely processed certificate fingerprint. Never log private keys, tokens, bulk raw certificate chains, or payloads containing personal data. Avoid unbounded-cardinality metric labels keyed by individual serial numbers.
 
-Alert thiết thực: handshake failure tăng sau deploy, cert còn ít ngày, policy denied tăng sau rotation, connections vẫn mở cho principal bị revoke, hoặc TLS handshake latency tăng cùng EventLoop lag.
+Actionable alerts: handshake failures spiking after deploy, low days to cert expiry, policy denials spiking after rotation, connections remaining open for revoked principals, or handshake latency rising alongside EventLoop lag.
 
-## 19. ByteBuf, EventLoop và cleanup khi mTLS thất bại
+## 19. `ByteBuf`, EventLoop, and Cleanup on mTLS Failure
 
-`SslHandler` mã hóa/giải mã các TLS records và quản lý buffers theo contract pipeline. Application handler phía sau nhận **plaintext application messages**, không tự release encrypted buffers mà `SslHandler` đã consume.
+`SslHandler` encrypts/decrypts TLS records and manages buffers per the pipeline contract. Downstream application handlers receive **plaintext application messages** and do not release encrypted buffers already consumed by `SslHandler`.
 
 ~~~text
 TCP encrypted ByteBuf
@@ -1113,57 +1113,57 @@ Application encoder
 SslHandler -> TCP
 ~~~
 
-Quy tắc ownership:
+Ownership rules:
 
-- `SimpleChannelInboundHandler<I>` mặc định auto-release những messages matching sau callback.
-- `ChannelInboundHandlerAdapter` phải forward hoặc release input theo ownership.
-- Worker giữ `ByteBuf` sau callback phải được cấp copy/retained reference riêng, và release trong `finally`.
-- Sau `ctx.writeAndFlush(message)`, outbound pipeline nhận ownership; caller không release cùng reference lần nữa.
-- Nếu handshake fail, connection manager phải fail queued application promises, hủy timers và release payload **mình sở hữu**.
-- Channel close không tự hủy backend jobs đang chạy hoặc retry tasks ở ngoài pipeline.
-- Không tự gỡ `SslHandler` rồi tiếp tục dùng plaintext như một phương án downgrade.
+- `SimpleChannelInboundHandler<I>` auto-releases matching messages after callback by default.
+- `ChannelInboundHandlerAdapter` must forward or release inputs according to ownership.
+- Workers holding a `ByteBuf` past callback must receive a dedicated copy or retained reference and release it in `finally`.
+- After `ctx.writeAndFlush(message)`, the outbound pipeline owns the message; callers must not release that reference again.
+- When handshakes fail, the connection manager must fail queued application promises, cancel timers, and release **its owned** payloads.
+- Channel closure does not automatically cancel running backend jobs or off-pipeline retry tasks.
+- Never remove `SslHandler` and continue in plaintext as a fallback.
 
-### mTLS vẫn có thể bị DoS trước khi xác thực xong
+### mTLS Can Still Suffer DoS Before Authentication Completes
 
-Peer chưa xác thực có thể tạo TCP sockets, giữ TLS handshake state và tiêu thụ CPU crypto. Vì vậy cần handshake timeout, max active connection quota, rate limits, allowed algorithms, bounded authorization queues, và load shedding không chặn EventLoop.
+Unauthenticated peers can open TCP sockets, hold TLS handshake state, and burn crypto CPU. Enforce handshake timeouts, max active connection quotas, rate limits, allowed algorithms, bounded authorization queues, and load shedding without blocking the EventLoop.
 
-**mTLS không ngăn DoS tuyệt đối**: peer đã được tin vẫn có thể gửi request/body quá lớn hoặc quá nhanh.
+**mTLS does not prevent all DoS:** even a trusted peer can send oversized or overly frequent requests.
 
-### JDK và OpenSSL provider
+### JDK and OpenSSL Providers
 
-Bài này dùng `SslProvider.JDK`. Nếu chuyển sang `SslProvider.OPENSSL` hoặc native/refcounted OpenSSL context, phải kiểm tra version, API cấu hình endpoint identification, khả năng TLS 1.3/ALPN và cleanup native resources. Không mặc định mọi provider hoạt động giống nhau; chạy integration tests để chứng minh hostname/client certificate verification thật.
+This lesson uses `SslProvider.JDK`. If switching to `SslProvider.OPENSSL` or a native/refcounted OpenSSL context, verify version, endpoint identification APIs, TLS 1.3/ALPN support, and native resource cleanup. Never assume all providers behave identically; run integration tests proving real hostname and client-certificate verification.
 
-## 20. Graceful shutdown và connections còn dùng certificate cũ
+## 20. Graceful Shutdown and Connections Still Using Old Certificates
 
-Trong service Netty có các kết nối mTLS lâu dài, không đủ chỉ đóng listener rồi tắt EventLoopGroup. Trình tự phù hợp:
+In Netty services with long-lived mTLS connections, closing only the listener and stopping the `EventLoopGroup` is insufficient. Proper sequence:
 
-1. Ngừng accept và admission request mới; nếu protocol hỗ trợ, thông báo drain.
-2. Đưa application state về DRAINING/NOT_READY.
-3. Hoàn tất hoặc fail pending promises trước deadline hữu hạn.
-4. Đóng các child Channels để TLS/transport được kết thúc theo policy.
-5. Dọn retained ByteBuf, timers, worker queue và connection registry.
-6. Shutdown EventLoopGroup và worker executors theo thứ tự.
+1. Stop accepting new connections and admitting new requests; signal drain if the protocol supports it.
+2. Transition application state to `DRAINING`/`NOT_READY`.
+3. Complete or fail pending promises before a finite deadline.
+4. Close child Channels so TLS/transport terminate per policy.
+5. Clean up retained `ByteBuf`s, timers, worker queues, and connection registries.
+6. Shut down `EventLoopGroup`s and worker executors in order.
 
 ~~~java
-// Chạy trong thread lifecycle, KHÔNG block I/O EventLoop.
+// Run on lifecycle thread, NEVER block an I/O EventLoop.
 serverChannel.close().syncUninterruptibly();
 
-// allClientChannels là ChannelGroup do application quản lý.
+// allClientChannels is an application-managed ChannelGroup.
 allClientChannels.close().awaitUninterruptibly();
 
 boss.shutdownGracefully().syncUninterruptibly();
 workers.shutdownGracefully().syncUninterruptibly();
 ~~~
 
-`allClientChannels` không phải biến Netty tự sinh: application phải xây dựng `ChannelGroup` và thêm child Channels khi accept. Đóng listening Channel không đồng nghĩa tất cả accepted connections bị đóng ngay.
+`allClientChannels` is not automatically generated by Netty: the application must maintain a `ChannelGroup` and add accepted child Channels. Closing the listening Channel does not immediately close already accepted connections.
 
-**Rotation/revocation:** nếu đã thay trust store, các connections cũ có thể vẫn duy trì identity được TLS xác thực từ trước. Cần chính sách lifetime/drain/revalidate riêng, không nghĩ việc cập nhật một file CA tự làm certificate cũ mất hiệu lực trên session đang mở.
+**Rotation/revocation:** after swapping a trust store, old connections can retain identities authenticated earlier. Enforce connection lifetime/drain/revalidation policies rather than expecting an updated CA file on disk to invalidate active sessions automatically.
 
-## 21. EmbeddedChannel: test điều kiện gửi, không giả vờ kiểm thử TLS
+## 21. `EmbeddedChannel`: Testing Send Gating Without Faking TLS Tests
 
-`EmbeddedChannel` chạy handler Netty trong bộ nhớ. Có thể kiểm tra *application state machine* “chỉ gửi request sau sự kiện handshake success” mà không cần tạo socket. Tuy vậy, **phát giả lập `SslHandshakeCompletionEvent.SUCCESS` không kiểm tra chứng chỉ X.509, private key, trust chain hoặc hostname**.
+`EmbeddedChannel` runs Netty handlers in memory. You can test the *application state machine* ("send requests only after handshake success") without sockets. However, **firing a synthetic `SslHandshakeCompletionEvent.SUCCESS` does not verify X.509 certificates, private keys, trust chains, or hostnames**.
 
-Ví dụ sau tái sử dụng `MtlsLineClientHandler` trong phần 11:
+The following example reuses `MtlsLineClientHandler` from section 11:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -1201,7 +1201,7 @@ public final class MtlsClientReadyGateCheck {
                         StandardCharsets.UTF_8)),
                     "Wrong first business request");
             } finally {
-                outbound.release(); // Test sở hữu từ readOutbound().
+                outbound.release(); // Test owns reference from readOutbound().
             }
         } finally {
             channel.finishAndReleaseAll();
@@ -1235,44 +1235,44 @@ public final class MtlsClientReadyGateCheck {
 }
 ~~~
 
-Kết quả mong muốn:
+Expected results:
 
-| Case | Kết quả |
+| Case | Outcome |
 | --- | --- |
-| Handshake event giả lập thành công | Handler gửi đúng một request `health\n` |
-| Handshake event giả lập thất bại | Không có outbound business bytes |
-| Test đọc encoded outbound ByteBuf | Test phải release trong finally |
-| `finishAndReleaseAll()` | Dọn các objects còn ở queue |
+| Synthetic handshake success event | Handler emits exactly one `health\n` request |
+| Synthetic handshake failure event | Zero outbound business bytes |
+| Test reads encoded outbound `ByteBuf` | Test must release in `finally` |
+| `finishAndReleaseAll()` | Cleans up remaining queued objects |
 
-### Tách PeerIdentityPolicy để test
+### Extracting `PeerIdentityPolicy` for Testing
 
-Hàm kiểm tra SAN trong handler server đang private. Trong dự án thật, nên tách thành `PeerIdentityPolicy` để test độc lập:
+The SAN helper in the server handler is currently private. In real projects, extract a standalone `PeerIdentityPolicy` for unit testing:
 
-- Đúng URI SAN type 6 trong trust domain cho phép → principal hợp lệ.
-- URI SAN khác tenant hoặc trust domain → reject.
-- Chỉ có DNS SAN, không có URI SAN → reject với policy yêu cầu URI.
-- Không có SAN hoặc lỗi parse certificate → reject.
-- Certificate hợp lệ nhưng principal thiếu quyền action → deny.
-- Principal hợp lệ nhưng context/request của tenant khác → deny.
+- Valid URI SAN type 6 in allowed trust domain → valid principal.
+- URI SAN from another tenant or trust domain → reject.
+- DNS SAN only, no URI SAN → reject when policy mandates URI.
+- Missing SAN or certificate parse failure → reject.
+- Valid certificate whose principal lacks action permission → deny.
+- Valid principal with cross-tenant context/request → deny.
 
-Một unit test với certificate object chỉ chứng minh **logic SAN mapping**, không chứng minh CA chain đã được TLS engine kiểm tra. Vì vậy cần test mTLS thật ở lớp tiếp theo.
+Unit tests on certificate objects prove only **SAN mapping logic**, not that the CA chain was verified by the TLS engine. Real mTLS tests at the next layer remain mandatory.
 
-## 22. Integration test với mTLS thật: hai sockets và chứng chỉ kiểm soát
+## 22. Real mTLS Integration Testing: Two Sockets and Controlled Certificates
 
-Để chứng minh “xác minh danh tính hai phía”, phải chạy **client và server với `SslHandler` thật** và bộ chứng chỉ có thể kiểm soát. Test qua loopback tạo kết nối TCP, TLS handshake và một trao đổi request/response nhỏ.
+To prove "mutual identity verification," run **real client and server with `SslHandler`** and controlled certificates. Loopback tests establish TCP connections, run TLS handshakes, and exchange a small request/response.
 
-### Chạy demo Netty
+### Running the Netty Demo
 
-1. Provision certificate/key và trust roots theo cấu hình phần 6; server certificate có DNS SAN `api.service.example`.
-2. Cấu hình DNS/hosts trong môi trường lab sao cho `api.service.example` trỏ tới server thử nghiệm (có thể là loopback). Không đổi expectedHost thành một DNS khác để né validation.
-3. Chạy `MtlsLineServer` trên TCP/8443.
-4. Chạy `MtlsLineClient` với client certificate hợp lệ và URI SAN được server cho phép.
-5. Xác minh request `health` được nhận **sau** handshake và response `OK:spiffe://...` được trả.
+1. Provision certificates/keys and trust roots per section 6; the server certificate carries DNS SAN `api.service.example`.
+2. Configure lab DNS/hosts so `api.service.example` points to the test server (such as loopback). Never alter `expectedHost` to a different DNS name to dodge validation.
+3. Start `MtlsLineServer` on TCP/8443.
+4. Run `MtlsLineClient` with a valid client certificate and server-permitted URI SAN.
+5. Verify `health` is received **after** the handshake and `OK:spiffe://...` is returned.
 
-Ví dụ dùng OpenSSL client để kiểm tra độc lập:
+Example using the OpenSSL client for independent verification:
 
 ~~~bash
-# Kết nối tới loopback nhưng xác minh danh tính DNS trong certificate.
+# Connect to loopback while verifying the DNS identity in the certificate.
 openssl s_client \
   -connect 127.0.0.1:8443 \
   -servername api.service.example \
@@ -1284,216 +1284,211 @@ openssl s_client \
   -tls1_3
 ~~~
 
-Sau khi bắt tay, nhập một dòng `health` rồi nhấn Enter nếu OpenSSL client đang chạy tương tác theo phiên bản hỗ trợ. Lệnh này là **minh họa**, không phải kết quả đã được thực thi.
+After the handshake, type `health` and press Enter if running `s_client` interactively per your OpenSSL version. This command is **illustrative**, not pre-executed output.
 
-Các tùy chọn:
+Options:
 
-- `-CAfile server-ca.pem`: xác minh certificate chain của server.
-- `-servername ...`: gửi SNI để server chọn certificate.
-- `-verify_hostname ...`: xác minh hostname qua TLS client.
-- `-verify_return_error`: không bỏ qua lỗi verification.
-- `-cert` và `-key`: danh tính client để server mTLS xác thực.
-- `-tls1_3`: dùng TLS 1.3 phù hợp với demo server chỉ cho phép TLSv1.3.
+- `-CAfile server-ca.pem`: validates the server's certificate chain.
+- `-servername ...`: sends SNI so the server picks the right certificate.
+- `-verify_hostname ...`: enforces hostname verification in the TLS client.
+- `-verify_return_error`: refuses to ignore verification errors.
+- `-cert` and `-key`: client identity authenticated by the mTLS server.
+- `-tls1_3`: uses TLS 1.3 matching the demo server's `TLSv1.3`-only setting.
 
-Khi client không gửi cert hoặc server không trust client-ca, TLS 1.3 có thể báo alert/close với biểu hiện khác nhau ở hai đầu. **Đừng chỉ nhìn “TCP connect thành công” hoặc một dòng output chưa đầy đủ rồi kết luận mTLS success**. Phải xác minh TLS kết thúc thành công và application trao đổi đúng một request sau handshake; đồng thời quan sát server-side identity authorization.
+When a client omits a cert or the server distrusts `client-ca`, TLS 1.3 may signal alerts/closure differently on each side. **Never observe "TCP connect succeeded" or partial output and conclude mTLS succeeded**. Confirm TLS completed cleanly, the application exchanged one post-handshake request, and server-side identity authorization ran.
 
-### Ma trận bắt buộc kiểm chứng
+### Mandatory Verification Matrix
 
-| Trường hợp | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Server cert đúng CA, SAN khớp; client cert đúng CA, URI SAN được phép | TLS và authorization thành công |
-| Client không cung cấp certificate | Server yêu cầu mTLS và từ chối |
-| Client certificate do CA không được tin | TLS failure ở server |
-| Client certificate hết hạn/chưa hiệu lực | TLS failure theo cert path policy |
-| Client certificate có EKU không phù hợp | Validation fail theo trust policy/provider |
-| Client cert trusted nhưng URI SAN khác allowlist | TLS có thể success, app close/deny |
-| Server certificate do CA không tin | Client TLS failure |
-| Server certificate hợp lệ nhưng SAN sai host | Client hostname verification failure |
-| Chỉ bật SNI nhưng tắt endpoint identification | Test phải phát hiện cấu hình thiếu an toàn |
-| Server không hỗ trợ TLS 1.3 khi demo bắt buộc TLS 1.3 | Protocol negotiation failure |
-| TCP kết nối rồi không gửi TLS handshake | Handshake timeout/close |
-| Authorization IAM bị timeout | Fail closed, không nhận business request |
-| Client gửi command trước READY | Command không được dispatch |
-| Channel đóng khi app còn Pending requests | Promises fail, timers/buffers cleanup |
-| Certificate rotation trong thời gian rollout | Không làm mất kết nối ngoài policy |
-| Thu hồi principal khi Channel còn sống | Authorization/connection lifetime policy có hiệu lực |
+| Server cert valid CA + matching SAN; client cert valid CA + allowed URI SAN | Both TLS and authorization succeed |
+| Client supplies no certificate | mTLS server requires cert and rejects |
+| Client certificate from untrusted CA | Server TLS failure |
+| Expired/not-yet-valid client certificate | TLS failure per cert path policy |
+| Client certificate with wrong EKU | Validation fails per trust policy/provider |
+| Trusted client cert whose URI SAN is not allowlisted | TLS may succeed, app closes/denies |
+| Server certificate from untrusted CA | Client TLS failure |
+| Valid server cert with wrong host SAN | Client hostname verification failure |
+| SNI enabled while endpoint identification is off | Test must catch insecure config |
+| Server lacks TLS 1.3 when demo mandates TLS 1.3 | Protocol negotiation failure |
+| TCP connects then sends no TLS handshake | Handshake timeout/close |
+| IAM authorization times out | Fail closed, accept no business requests |
+| Client sends command before READY | Command is not dispatched |
+| Channel closes while app has pending requests | Promises fail, timers/buffers clean up |
+| Certificate rotation during rollout | No unexpected drops outside policy |
+| Principal revoked while Channel stays open | Authorization/connection lifetime policy enforces close |
 
-### Điều không được coi là bằng chứng mTLS
+### What Must Never Count as Proof of mTLS
 
 - `channel.isActive() == true`.
 - `Bootstrap.connect().isSuccess()`.
-- Một request HTTP trả status 200 qua proxy mà không biết hop TLS nào xác thực client.
-- Có file `client-chain.pem` trên đĩa nhưng client chưa cấu hình `keyManager()`.
-- Trust tất cả certificates để “test cho dễ”.
-- Một test EmbeddedChannel tự fire handshake success event.
+- An HTTP request returning status 200 behind a proxy without knowing which TLS hop verified the client.
+- Having `client-chain.pem` on disk without configuring `keyManager()` on the client.
+- Trusting all certificates to "make tests pass easily."
+- An `EmbeddedChannel` test manually firing a synthetic handshake success event.
 
-## 23. Các sai lầm phổ biến và cách sửa
+## 23. Common Mistakes and Fixes
 
-| Sai lầm | Rủi ro | Cách xử lý |
+| Mistake | Risk | Remediation |
 | --- | --- | --- |
-| Chỉ cấu hình server certificate | Server chỉ được client xác thực, chưa có mTLS | Thêm trustManager(client CA) + `ClientAuth.REQUIRE` |
-| Dùng `ClientAuth.OPTIONAL` cho endpoint bắt buộc client identity | Client không cert vẫn handshake được trong policy cho phép | Dùng REQUIRE hoặc kiến trúc listener/policy rõ |
-| Client có trustManager nhưng không verify hostname | Server sai tên nhưng cùng CA có thể được tin | SSLParameters HTTPS endpoint identification |
-| Bật SNI rồi nghĩ đã verify hostname | SNI chỉ là gợi ý chọn certificate | Bật hostname verification riêng |
-| Dùng `InsecureTrustManagerFactory` để “làm lab chạy” trong production | Chấp nhận peer không được tin | Trust anchors đúng và certificate SAN phù hợp |
-| Dùng CN contains thay cho SAN exact match | Mạo danh do string matching yếu | Parse SAN đúng type/trust domain |
-| Tin mọi client cert từ một CA đều có quyền admin | Lẫn authentication/authorization | Principal→permission mapping |
-| Lấy clientId từ JSON/header và gọi đó là mTLS identity | Dữ liệu attacker tự khai | Lấy danh tính từ verified peer cert/session |
-| Gọi `sync()/await()` trong EventLoop | Deadlock/latency | Listeners và async policy |
-| Gửi payload nhạy cảm ngay sau TCP connect | Chưa xác thực TLS peer | Đợi handshakeFuture + READY |
-| Có `SslHandler` nhưng đặt sau HTTP codec | Decoder thấy TLS records thay vì plaintext | SslHandler gần HEAD hơn protocol codec |
-| Chỉ cấu hình client keyManager, quên server trust | Client không kiểm chứng server đúng | Bật chain + hostname verification |
-| Chỉ trust clientCA, không REQUIRE | Server có thể không yêu cầu chứng chỉ | clientAuth REQUIRE |
-| Client cert có EKU không đúng | Vi phạm mục đích dùng khóa | PKI issuance + validation policy |
-| Trust store dùng CA quá rộng | Peer không liên quan có chain hợp lệ | Thu hẹp CA và authorization |
-| Assume `channelActive()` là TLS READY | Dispatch trước handshake | Listen handshake event/future |
-| Handshake fail nhưng fallback plaintext | Lộ dữ liệu/downgrade | Fail closed, không cleartext fallback |
-| Quá nhiều handshake không timeout | Socket/CPU exhaustion | Timeout và admission limits |
-| Thay PEM nhưng không reload SslContext | New connections tiếp tục dùng cert cũ | Hot reload/rolling deploy đã xác minh |
-| Gỡ CA cũ trước khi clients chuyển xong | Hàng loạt handshake failure | Trust overlap rollout |
-| Cert bị revoked nhưng giữ connection dài vô hạn | Principal cũ còn hoạt động | Revalidation/connection max age |
-| Tin `X-Client-Identity` từ Internet | Client tự giả danh | Gateway strip/assert + trusted hop |
-| Không phân biệt proxy cert với original client | Audit/authorization sai | Trust boundary rõ ràng |
-| Log raw private key/token để debug | Lộ credential nghiêm trọng | Metadata/metrics an toàn |
-| Offload worker dùng `ByteBuf` không retain | Use-after-release | Copy/retain đúng owner |
-| Retain buffer nhưng thiếu cleanup khi close | Memory leak | Per-owner finally/registry cleanup |
-| Close listener rồi tắt EventLoop ngay | Children/pending state chưa cleanup | Drain + ChannelGroup + shutdown |
-| Test tự phát success event rồi tuyên bố mTLS hoạt động | Không kiểm tra crypto hoặc hostname | Loopback TLS integration + negative tests |
+| Configuring only server cert | Server authenticated by client, no mTLS yet | Add `trustManager(client CA)` + `ClientAuth.REQUIRE` |
+| Using `ClientAuth.OPTIONAL` for mandatory client-identity endpoints | Clients without certs still handshake when policy allows | Use `REQUIRE` or clear listener/policy architecture |
+| Client has `trustManager` without hostname verification | Wrong-name server under same CA can be trusted | `SSLParameters` HTTPS endpoint identification |
+| Enabling SNI and thinking hostname is verified | SNI is only a certificate-selection hint | Enable hostname verification separately |
+| Using `InsecureTrustManagerFactory` to "get the lab running" in production | Accepts untrusted peers | Use proper trust anchors and matching certificate SANs |
+| Using `CN.contains` instead of exact SAN match | Spoofing via weak string matching | Parse exact SAN type and trust domain |
+| Trusting every client cert from a CA with admin privileges | Conflates authentication and authorization | Principal → permission mapping |
+| Taking `clientId` from JSON/header and calling it mTLS identity | Attacker-controlled input | Derive identity from verified peer cert/session |
+| Calling `sync()/await()` in EventLoop | Deadlocks and latency spikes | Async listeners and policy lookups |
+| Sending sensitive payloads right after TCP connect | TLS peer not yet authenticated | Wait for `handshakeFuture` + `READY` |
+| Placing `SslHandler` after HTTP codec | Decoder sees raw TLS records instead of plaintext | Put `SslHandler` closer to HEAD than protocol codecs |
+| Configuring client `keyManager` but forgetting server trust | Client fails to verify server properly | Enable chain + hostname verification |
+| Setting `trustManager(clientCA)` without `REQUIRE` | Server may not mandate certificates | Set `clientAuth(ClientAuth.REQUIRE)` |
+| Client cert has wrong EKU | Violates key purpose constraints | Fix PKI issuance and validation policy |
+| Trust store contains overly broad CAs | Unrelated peers pass chain checks | Narrow CAs and enforce authorization |
+| Assuming `channelActive()` means TLS READY | Dispatches before handshake | Listen to handshake event/future |
+| Falling back to plaintext on handshake failure | Data leakage / downgrade attack | Fail closed, never fall back to cleartext |
+| Too many handshakes without timeouts | Socket/CPU exhaustion | Enforce timeouts and admission limits |
+| Swapping PEMs on disk without reloading `SslContext` | New connections keep using old cert | Verified hot reload or rolling deploy |
+| Removing old CA before clients rotate | Mass handshake failures | Phased trust-overlap rollout |
+| Leaving revoked cert on endless long-lived connections | Revoked principal stays active | Revalidation and max connection age |
+| Trusting `X-Client-Identity` from the Internet | Client spoofs identity | Gateway strips/asserts over trusted hop |
+| Failing to distinguish proxy cert from original client | Broken auditing and authorization | Clear trust boundaries |
+| Logging raw private keys/tokens to debug | Severe credential leak | Safe metadata and metrics only |
+| Offloading `ByteBuf` to worker without retain | Use-after-release | Copy/retain with clear ownership |
+| Retaining buffers without cleanup on close | Memory leaks | Per-owner `finally` / registry cleanup |
+| Closing listener and stopping EventLoop immediately | Children/pending state uncleaned | Drain + `ChannelGroup` + ordered shutdown |
+| Firing synthetic success event and claiming mTLS works | Neither crypto nor hostname tested | Real loopback TLS integration + negative tests |
 
-### Ba lỗi khó phát hiện nhất
+### The Three Hardest Bugs to Spot
 
-**Lỗi 1 — Trusted CA nhưng sai server:** client tin CA đúng, vẫn bắt tay được với server có certificate thuộc DNS name khác vì hostname verification bị bỏ qua.
+**Bug 1 — Trusted CA yet wrong server:** the client trusts the right CA and still completes a handshake with a server holding a certificate for another DNS name because hostname verification was omitted.
 
-**Lỗi 2 — Trusted client nhưng sai quyền:** server xác thực client certificate thành công nhưng cấp quyền theo CA thay vì principal cụ thể; client service cấp thấp có thể gọi endpoint nhạy cảm.
+**Bug 2 — Trusted client yet wrong permissions:** the server authenticates the client certificate cleanly yet authorizes by CA instead of specific principal, letting a low-privilege client service call sensitive endpoints.
 
-**Lỗi 3 — Gateway che dấu client identity:** backend kết nối mTLS với sidecar và nhầm rằng SAN sidecar là SAN client đầu cuối. Cần truyền và kiểm chứng principal qua trust boundary đúng cách.
+**Bug 3 — Gateway masking client identity:** the backend speaks mTLS to a sidecar and mistakes the sidecar's SAN for the end client's SAN. Propagate and verify principals across trust boundaries properly.
 
-## 24. Tình huống thiết kế: hai microservices giao tiếp mTLS
+## 24. Design Scenario: Two Microservices Communicating Over mTLS
 
-**Bối cảnh:** service `orders` gọi service `payments` qua Netty TCP, có thao tác đọc trạng thái và một số thao tác thay đổi dữ liệu. Kết nối dùng TLS 1.3; orders và payments có private keys/chứng chỉ riêng.
+**Context:** service `orders` calls service `payments` over Netty TCP, performing status reads and some state-mutating operations. Connections use TLS 1.3; `orders` and `payments` hold separate private keys and certificates.
 
-### Thiết kế identities và trust
+### Designing Identities and Trust
 
 ~~~text
 orders-client (client)
   cert URI SAN = spiffe://corp.example/ns/core/sa/orders
-  trust server CA cho payments
+  trusts server CA for payments
 
          | TLS 1.3 mTLS |
          v             v
 
 payments-server (server)
   cert DNS SAN = payments.internal.example
-  trust client CA cho orders
+  trusts client CA for orders
   app policy:
     spiffe://corp.example/ns/core/sa/orders
       -> payment:read
-      -> payment:authorize (nếu business policy cho phép)
+      -> payment:authorize (when business policy permits)
 ~~~
 
-Lưu ý nếu certificate client do CA chung cấp, chính sách server vẫn phải deny những service không có URI SAN/permission phù hợp. Một sidecar hoặc service mesh có thể thực hiện chứng thực workload ở network layer, nhưng permissions của thao tác nghiệp vụ vẫn cần được kiểm chứng.
+Note that if client certificates are issued by a shared CA, the server policy must still deny services lacking matching URI SANs or permissions. A sidecar or service mesh can verify workload identity at the network layer, yet business-operation permissions still need verification.
 
-### Luồng một request thành công
+### Flow of a Successful Request
 
-1. `orders` kết nối TCP tới DNS `payments.internal.example`, port đúng với policy.
-2. Client `SslHandler` có trustManager server CA, client certificate và `SSLParameters` với endpoint hostname verification.
-3. Server `SslHandler` có server certificate/key, trustManager client CA và `ClientAuth.REQUIRE`.
-4. TLS handshake thành công: hai phía đã chứng minh private-key possession và certificate validation theo SSL engine policy.
-5. Payments ánh xạ URI SAN của orders thành principal, tra quyền `payment:read`.
-6. Connection chuyển READY; client gửi request đã đóng frame hợp lệ.
-7. Server xử lý async, áp dụng deadline, body quota và authorization theo resource.
-8. Response được ghi qua encoder rồi SslHandler; outbound buffers do pipeline quản lý.
-9. Khi connection close, registry fail pending requests còn lại và hủy timers; không tự retry thao tác có side effect nếu chưa có idempotency key.
+1. `orders` opens TCP to DNS `payments.internal.example` on the policy-defined port.
+2. Client `SslHandler` has the server CA `trustManager`, client certificate, and `SSLParameters` with endpoint hostname verification.
+3. Server `SslHandler` has the server certificate/key, client CA `trustManager`, and `ClientAuth.REQUIRE`.
+4. TLS handshake succeeds: both sides proved private-key possession and passed certificate validation under SSL engine policy.
+5. `payments` maps `orders`'s URI SAN to a principal and checks `payment:read` permission.
+6. The connection transitions to `READY`; the client sends a properly framed request.
+7. The server processes asynchronously, applying deadlines, body quotas, and resource-level authorization.
+8. The response writes through the encoder and `SslHandler`; outbound buffers are managed by the pipeline.
+9. On connection close, the registry fails remaining pending requests and cancels timers; never automatically retry side-effecting operations without an idempotency key.
 
-### Khi nào phải reject?
+### When Must Requests Be Rejected?
 
-| Tình huống | Điểm reject hợp lý |
+| Scenario | Appropriate Rejection Point |
 | --- | --- |
-| Orders kết nối vào server giả mạo có SAN sai | Client TLS hostname validation |
-| Orders không có client certificate | Server TLS handshake |
-| Orders certificate thuộc CA chưa được phép | Server TLS chain validation |
-| Client được tin nhưng URI SAN của một workload khác | Application identity policy |
-| Principal orders có quyền read nhưng gọi delete | Per-operation authorization |
-| JSON/body quá lớn | Application codec/quota |
-| Backend bận, connection dù TLS hợp lệ | Backpressure/admission policy |
-| Payment commit thành công nhưng reply mất | Retry/idempotency policy |
-| Principal bị thu hồi giữa một connection lâu dài | Session lifetime/revalidation |
+| `orders` hits a spoofed server with wrong SAN | Client TLS hostname validation |
+| `orders` has no client certificate | Server TLS handshake |
+| `orders` certificate belongs to an untrusted CA | Server TLS chain validation |
+| Trusted client presents URI SAN of another workload | Application identity policy |
+| `orders` principal has `read` yet calls `delete` | Per-operation authorization |
+| Oversized JSON/body | Application codec/quota |
+| Busy backend despite valid TLS connection | Backpressure/admission policy |
+| Payment commits yet reply drops | Retry/idempotency policy |
+| Principal is revoked mid-way through a long-lived connection | Session lifetime/revalidation |
 
-### Nếu chuyển từ TCP custom protocol sang HTTP/2
+### Switching from Custom TCP Protocol to HTTP/2
 
-Những nguyên tắc mTLS về trust, hostname và clientAuth giữ nguyên. Nhưng HTTP/2 có streams trên một TLS parent connection; per-stream authorization, deadline và cleanup vẫn phải thiết kế. Không mặc định “mTLS trên connection” cho phép mọi request trên connection đó.
+The mTLS principles for trust, hostname, and `clientAuth` stay identical. However, HTTP/2 multiplexes streams on a single TLS parent connection; per-stream authorization, deadlines, and cleanup must still be designed. Never assume "mTLS on the connection" authorizes every request arriving on that connection.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. **mTLS khác TLS thông thường ở đâu?** Server còn yêu cầu và xác thực danh tính client bằng chứng chỉ; client vẫn phải xác thực server.
-2. **Có phải cứ `trustManager(clientCa)` là đã bật mTLS?** Không. Server còn cần `ClientAuth.REQUIRE` nếu chính sách bắt buộc mọi client trình certificate.
-3. **Client có `keyManager()` thì đã xác thực được server chưa?** Chưa. Cần trustManager đúng và hostname verification.
-4. **SNI có thay hostname verification không?** Không. SNI hỗ trợ server chọn certificate; hostname verification quyết định certificate có khớp endpoint không.
-5. **Certificate server có CN đúng nhưng SAN DNS sai có nên được chấp nhận?** Không dựa vào CN để bỏ qua SAN mismatch trong policy hiện đại.
-6. **Server chấp nhận một CA có nghĩa tất cả client từ CA đó được phép gọi admin API?** Không. Cần map principal và authorization theo operation/resource.
-7. **Client cert trusted nhưng URI SAN không nằm allowlist sẽ xảy ra gì?** TLS có thể thành công, application vẫn phải deny/close.
-8. **Có thể đọc cert bằng `getPeerCertificates()` trước khi handshake thành công không?** Không nên. Đợi handshake completion rồi đọc peer session.
-9. **Vì sao `channelActive()` không chứng minh kênh an toàn?** Nó là trạng thái TCP, không phải TLS handshake/authorization state.
-10. **Vì sao không dùng `sync()` trên `handshakeFuture()` ở EventLoop?** Chặn thread phải xử lý I/O để handshake tiến triển.
-11. **Khi client thiếu certificate và server REQUIRE, nên trả HTTP 401 không?** Thường handshake đã fail trước HTTP; không thể dựa vào HTTP status.
-12. **Kết nối tới IP nhưng cert chỉ có DNS SAN phải làm gì?** Dùng hostname đúng để xác thực/SNI và resolve theo policy; không tắt hostname verification.
-13. **TLS termination tại proxy làm backend thấy cert của ai?** Backend thường thấy peer trực tiếp (proxy) nếu dùng mTLS hop riêng; original client identity cần cơ chế forwarding đáng tin.
-14. **Khi certificate bị thu hồi, connection đã mở có tự mất hiệu lực ngay?** Không nhất thiết. Cần session lifetime/revalidation/close policy.
-15. **Thay PEM trên đĩa có tự làm SslContext cũ đổi certificate không?** Không mặc định. Cần reload/swap context cho connections mới.
-16. **mTLS có ngăn peer hợp lệ gửi 1 GiB payload không?** Không. Vẫn phải giới hạn body/frames/queues/rate.
-17. **Bài EmbeddedChannel fire handshake success đã chứng minh crypto mTLS chưa?** Chưa. Chỉ chứng minh application state gating.
-18. **Nếu client handshake fail, có thể tự fallback plaintext không?** Không. Đó là downgrade nguy hiểm.
-19. **Có cần kiểm tra EKU clientAuth/serverAuth không?** Có theo certificate validation policy; cần issuer/PKI phát hành đúng.
-20. **TLS write Future success có nghĩa business operation đã commit?** Không. Cần application response/ACK và idempotency khi retry.
+1. **How does mTLS differ from standard TLS?** The server also demands and verifies the client's identity via certificate; the client still authenticates the server.
+2. **Does calling `trustManager(clientCa)` alone enable mTLS?** No. The server also needs `ClientAuth.REQUIRE` when policy mandates client certificates from all clients.
+3. **If a client configures `keyManager()`, has it authenticated the server?** Not yet. It still needs an accurate `trustManager` and hostname verification.
+4. **Does SNI replace hostname verification?** No. SNI helps the server pick a certificate; hostname verification decides whether that certificate matches the endpoint.
+5. **Should a server certificate with a matching CN yet mismatched DNS SAN be accepted?** Do not fall back on CN to ignore a SAN mismatch under modern policy.
+6. **If a server trusts a CA, can every client from that CA call admin APIs?** No. Map principals and authorize per operation and resource.
+7. **What happens if a client cert is trusted yet its URI SAN is not in the allowlist?** TLS may succeed; the application must still deny and close.
+8. **Can you read certificates via `getPeerCertificates()` before the handshake succeeds?** You should not. Wait for handshake completion before inspecting the peer session.
+9. **Why does `channelActive()` not prove a secure channel?** It reflects TCP state, not TLS handshake or authorization state.
+10. **Why avoid `sync()` on `handshakeFuture()` inside the EventLoop?** It blocks the very thread needed to drive I/O for the handshake to progress.
+11. **When a client omits a cert and the server sets `REQUIRE`, should the server return HTTP 401?** Usually the handshake fails before HTTP forms; you cannot rely on HTTP status codes.
+12. **What to do when connecting by IP while the certificate carries only a DNS SAN?** Use the proper hostname for verification/SNI and resolve per policy; never disable hostname verification.
+13. **With TLS termination at a proxy, whose cert does the backend see?** The backend typically sees the direct peer (the proxy) on a separate mTLS hop; original client identity needs trusted forwarding.
+14. **When a certificate is revoked, do already-open connections invalidate immediately?** Not necessarily. Enforce session lifetimes, revalidation, or proactive close policies.
+15. **Does replacing a PEM file on disk update certs on existing `SslContext` instances automatically?** Not by default. Reload and swap contexts for new connections.
+16. **Does mTLS stop a valid peer from sending a 1 GiB payload?** No. Still enforce body, frame, queue, and rate limits.
+17. **Does an `EmbeddedChannel` test firing handshake success prove mTLS cryptography works?** No. It tests only application state gating.
+18. **If a client handshake fails, can it fall back to plaintext automatically?** No. That is a dangerous downgrade.
+19. **Should `clientAuth`/`serverAuth` EKUs be verified?** Yes, per certificate validation policy; PKI must issue matching profiles.
+20. **Does a successful TLS write Future mean a business operation committed?** No. Require application responses/ACKs and idempotency on retries.
 
-## 26. Checklist triển khai mTLS với Netty
+## 26. Netty mTLS Deployment Checklist
 
-- [ ] Xác định endpoint/client/server identities và trust domains được phép.
-- [ ] Server certificate có SAN đúng, chain hợp lệ, key bảo mật và EKU phù hợp.
-- [ ] Client certificate có identity SAN đúng, chain hợp lệ, key bảo mật và EKU clientAuth.
-- [ ] Server dùng `SslContextBuilder.forServer(...)` với server key/cert.
-- [ ] Server cấu hình `trustManager(clientCa)` và `ClientAuth.REQUIRE`.
-- [ ] Client dùng `SslContextBuilder.forClient()` với client key/cert.
-- [ ] Client cấu hình `trustManager(serverCa)`.
-- [ ] Client bật endpoint hostname verification bằng `SSLParameters` trước handshake.
-- [ ] Client dùng SNI cho DNS hostname phù hợp khi cần.
-- [ ] Không dùng trust-all, disabled hostname verification hoặc plaintext fallback.
-- [ ] `SslHandler` đứng trước application codecs trong inbound pipeline.
-- [ ] Có handshake timeout và admission limits cho kết nối chưa xác thực.
-- [ ] Không xử lý business request trước TLS verified + application authorized.
-- [ ] Principal lấy từ peer certificate đã xác thực; SAN được kiểm tra đúng type/trust domain.
-- [ ] Authorization theo operation/resource/tenant, không theo CA chung.
-- [ ] Không blocking EventLoop trong TLS callback/policy lookup.
-- [ ] Có deadline và cleanup pending request/ByteBuf khi Channel close.
-- [ ] Có backpressure, giới hạn request rate, body size, connections và worker queue.
-- [ ] Có TLS/CA/certificate rotation, trust overlap, revocation và session lifetime.
-- [ ] Xác định rõ trust boundary khi có proxy/ingress/sidecar.
-- [ ] Logs/metrics không lộ private key, tokens hay dữ liệu nhạy cảm.
-- [ ] EmbeddedChannel test readiness/error branches.
-- [ ] Integration test mTLS thật cho cả thành công và các lỗi chain/SAN/EKU/hostname.
-- [ ] Test TLS provider, OS/JDK, TLS versions, certificate rotation và shutdown thật.
-- [ ] Không coi local write success là xác nhận side effect nghiệp vụ.
+- [ ] Define permitted endpoint/client/server identities and trust domains.
+- [ ] Server certificate has valid SANs, valid chain, protected key, and matching EKU.
+- [ ] Client certificate has valid identity SAN, valid chain, protected key, and `clientAuth` EKU.
+- [ ] Server uses `SslContextBuilder.forServer(...)` with server key/cert.
+- [ ] Server configures `trustManager(clientCa)` and `ClientAuth.REQUIRE`.
+- [ ] Client uses `SslContextBuilder.forClient()` with client key/cert.
+- [ ] Client configures `trustManager(serverCa)`.
+- [ ] Client enables endpoint hostname verification via `SSLParameters` before handshake.
+- [ ] Client sets SNI for DNS hostnames appropriately when needed.
+- [ ] No trust-all, disabled hostname verification, or plaintext fallback.
+- [ ] `SslHandler` precedes application codecs in the inbound pipeline.
+- [ ] Handshake timeout and admission limits bound unauthenticated connections.
+- [ ] Business requests are blocked until TLS verified + application authorized.
+- [ ] Principal comes from verified peer certificate; SAN type and trust domain are checked.
+- [ ] Authorization checks operation/resource/tenant rather than broad CA trust.
+- [ ] No blocking on EventLoop inside TLS callbacks or policy lookups.
+- [ ] Deadlines and pending request/`ByteBuf` cleanup on Channel close.
+- [ ] Backpressure, request rate limits, body size caps, connection limits, and bounded worker queues.
+- [ ] TLS/CA/certificate rotation, trust overlap, revocation, and session lifetime policies.
+- [ ] Explicit trust boundaries across proxies, ingress, and sidecars.
+- [ ] Logs/metrics never expose private keys, tokens, or sensitive payloads.
+- [ ] `EmbeddedChannel` tests cover readiness and error branches.
+- [ ] Real mTLS integration tests cover success and chain/SAN/EKU/hostname failures.
+- [ ] Tests cover TLS providers, OS/JDK, TLS versions, certificate rotation, and clean shutdown.
+- [ ] Local write success is never treated as proof of committed business side effects.
 
-## 27. Tổng kết và tài liệu tham chiếu
+## 27. Summary and References
 
-Những tài liệu nền tảng nên đối chiếu khi triển khai hệ thống thực:
+Key foundational references to consult when building real systems:
 
-| Tài liệu | Nội dung liên quan |
+| Document | Relevant Topic |
 | --- | --- |
-| TLS 1.3 — RFC 8446 | Handshake, certificate authentication và record protection |
-| TLS 1.2 — RFC 5246 | Kiến trúc/handshake TLS 1.2 trong hệ thống vẫn hỗ trợ |
+| TLS 1.3 — RFC 8446 | Handshake, certificate authentication, and record protection |
+| TLS 1.2 — RFC 5246 | TLS 1.2 architecture/handshake for systems still supporting it |
 | RFC 5280 | X.509 certificate path validation |
-| RFC 9525 | Xác minh danh tính dịch vụ bằng certificate trong TLS |
-| Netty `SslContextBuilder` API | Server/client TLS context, keyManager, trustManager, ClientAuth |
-| Netty `SslHandler` API | TLS handshake future, timeout và close lifecycle |
-| Java JSSE `SSLParameters` API | Endpoint identification và SNI configuration |
-| RFC 6125 (historical guidance) | Tham chiếu lịch sử về service identity, được cập nhật bởi RFC 9525 |
+| RFC 9525 | Service identity verification via certificates in TLS |
+| Netty `SslContextBuilder` API | Server/client TLS context, `keyManager`, `trustManager`, `ClientAuth` |
+| Netty `SslHandler` API | TLS handshake future, timeouts, and close lifecycle |
+| Java JSSE `SSLParameters` API | Endpoint identification and SNI configuration |
+| RFC 6125 (historical guidance) | Historical reference on service identity, updated by RFC 9525 |
 
-Tài liệu chuẩn và API cần được áp dụng theo **phiên bản Netty, JDK, TLS provider và chính sách PKI** thực tế. Các snippets Netty ở bài là ví dụ cấu trúc cho Netty 4.x/JDK TLS 1.3; chưa chạy biên dịch hay integration test trong bước biên soạn, nên khi tích hợp phải xác minh dependencies và certificate materials.
+Standards and APIs must be applied against your actual **Netty version, JDK, TLS provider, and PKI policy**. Netty snippets here are structural examples for Netty 4.x/JDK TLS 1.3; compilation and integration tests were not run during authoring, so verify dependencies and certificate materials when integrating.
 
-**Ghi nhớ:** **mTLS chỉ đúng khi cả hai phía xác minh danh tính của nhau theo chính sách tin cậy phù hợp.** Server cần yêu cầu và kiểm tra client certificate; client cần kiểm tra server chain **và hostname**. Khi TLS handshake thành công, application vẫn phải ánh xạ certificate SAN thành principal và kiểm tra quyền truy cập. Trên Netty, quản lý điều đó bằng `SslContext`, `SslHandler`, handshake Future/event, authorization bất đồng bộ, các hạn mức tài nguyên và kiểm thử mTLS thật — không chỉ bằng việc mở một TCP Channel thành công.
-
-
-
-
-
+**Takeaway:** **mTLS is only sound when both sides verify each other's identity under matching trust policies.** The server must demand and validate the client certificate; the client must verify the server chain **and hostname**. After the TLS handshake succeeds, the application must still map the certificate SAN to a principal and check permissions. In Netty, manage this using `SslContext`, `SslHandler`, handshake Futures/events, asynchronous authorization, resource budgets, and real mTLS tests—not merely opening a TCP Channel successfully.

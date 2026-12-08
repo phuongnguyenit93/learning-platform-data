@@ -1,101 +1,101 @@
-# Phân biệt mẫu mã nguy hiểm với rủi ro thực tế của hệ thống
+# Distinguishing Dangerous Code Patterns from Real System Risk
 
-Khi công cụ phân tích mã báo “có nguy cơ SQL injection”, “sử dụng thuật toán mã hóa yếu” hay “đầu vào không được kiểm tra”, nhóm phát triển cần xem đó là tín hiệu quan trọng. Tuy nhiên, **một mẫu mã đáng ngờ không tự chứng minh một lỗ hổng đang có thể bị khai thác**, và ngược lại, **một hệ thống có thể gặp rủi ro nghiêm trọng dù mã vượt qua các bộ quy tắc kiểm tra tĩnh**.
+When a code analysis tool warns of "potential SQL injection," "weak cryptographic algorithm," or "unvalidated input," the team must treat it as an important signal. However, **a suspicious code pattern does not automatically prove an exploitable vulnerability**, and conversely, **a system can carry severe risk even when code passes static rule checks**.
 
-Bài học thuộc chương **Bảo mật** của **CODE_QUALITY_FUNDAMENTALS**. Theo mục tiêu của module, chất lượng mã cần hỗ trợ hệ thống **đáng tin cậy khi vận hành, dễ hiểu khi đọc và dễ thay đổi khi yêu cầu phát triển**. Nội dung này hướng dẫn phân biệt *dấu hiệu trong mã*, *điểm yếu bảo mật*, *đường khai thác khả dĩ*, *tác động nghiệp vụ* và *mức rủi ro trong môi trường thực tế*.
+This lesson belongs to the **Security** chapter of **CODE_QUALITY_FUNDAMENTALS**. Aligned with the module's goal, code quality should support systems that are **reliable in operation, understandable when read, and easy to change as requirements evolve**. It guides how to distinguish *code signals*, *security weaknesses*, *plausible attack paths*, *business impact*, and *real-world system risk*.
 
-## 1. Bốn cấp độ cần phân biệt
+## 1. Four Levels to Distinguish
 
-### 1.1. Mẫu mã nguy hiểm hoặc đáng ngờ
+### 1.1. Dangerous or Suspicious Code Patterns
 
-**Mẫu mã nguy hiểm** là cấu trúc lập trình thường liên quan đến một nhóm lỗi bảo mật, chẳng hạn:
+A **dangerous code pattern** is a programming construct commonly associated with a class of security flaws, such as:
 
-- Nối chuỗi để tạo câu SQL từ dữ liệu không đáng tin.
-- Đưa dữ liệu người dùng vào lệnh hệ điều hành.
-- Dùng một hàm sinh số ngẫu nhiên không phù hợp để tạo token bảo mật.
-- Ghi token, mật khẩu hoặc dữ liệu nhạy cảm vào log.
-- Tắt bước kiểm tra chứng chỉ TLS.
-- Tải tài nguyên từ URL do người dùng kiểm soát mà không giới hạn đích.
-- Lựa chọn đối tượng chỉ dựa vào ID gửi từ client mà không kiểm tra quyền.
+- Concatenating untrusted data into SQL statements.
+- Passing user input into OS commands.
+- Using an unsuitable random number generator for security tokens.
+- Logging tokens, passwords, or sensitive data.
+- Disabling TLS certificate verification.
+- Fetching resources from user-controlled URLs without destination restrictions.
+- Selecting objects solely by a client-sent ID without checking permissions.
 
-Mẫu này có thể được nhận diện qua review, static application security testing (**SAST**), linter bảo mật hoặc kiểm tra kiến trúc. Đây là **tín hiệu cần điều tra**, vì công cụ thường không nắm đầy đủ dữ liệu nghiệp vụ, cấu hình triển khai, nguồn gốc dữ liệu và các cơ chế bảo vệ bên ngoài đoạn mã.
+These patterns can be spotted through reviews, static application security testing (**SAST**), security linters, or architecture reviews. They are **signals to investigate**, because tools typically lack full business context, deployment configs, data provenance, and external protections.
 
-### 1.2. Điểm yếu và lỗ hổng
+### 1.2. Weaknesses and Vulnerabilities
 
-**Điểm yếu (weakness)** là thiếu sót trong thiết kế, mã hoặc vận hành có thể dẫn đến vấn đề bảo mật. Nhiều nhóm điểm yếu được đặt tên trong danh mục CWE, ví dụ kiểu lỗi xử lý dữ liệu đầu vào không an toàn.
+A **weakness** is a flaw in design, code, or operations that can lead to a security issue. Many weakness classes are cataloged in CWE, such as unsafe input handling.
 
-**Lỗ hổng (vulnerability)** là điểm yếu cụ thể trong bối cảnh hệ thống, có thể tạo điều kiện vi phạm một yêu cầu bảo mật. Muốn kết luận một cảnh báo là lỗ hổng có thể khai thác, cần kiểm tra nguồn dữ liệu, đường đi tới thao tác nguy hiểm, điều kiện thực thi và các biện pháp kiểm soát hiệu quả.
+A **vulnerability** is a concrete weakness in a system's context that creates conditions to violate a security requirement. Concluding that a warning is an exploitable vulnerability requires verifying data sources, paths to dangerous operations, execution conditions, and effective controls.
 
-Ví dụ, biểu thức SQL được ghép từ một hằng số lập trình viên chọn nội bộ có tính chất khác với biểu thức SQL ghép từ tham số trong request Internet. Dù vậy, cách nối chuỗi vẫn có thể **làm tăng rủi ro khi code được thay đổi** hoặc khi một nguồn tưởng đáng tin bị thay thế bằng dữ liệu không đáng tin.
+For instance, a SQL expression built from an internal developer-chosen constant behaves differently from one built from an Internet request parameter. Even so, string concatenation can **increase risk when code changes later** or when an assumed-trusted source gets replaced by untrusted input.
 
-### 1.3. Đường khai thác và điều kiện tiên quyết
+### 1.3. Attack Paths and Preconditions
 
-Để một điểm yếu gây hậu quả, thường phải có **đường tác động** từ tác nhân đến tài sản cần bảo vệ:
+For a weakness to cause harm, there is usually an **impact path** from an actor to a protected asset:
 
-1. Tác nhân có thể tiếp cận một điểm vào.
-2. Tác nhân kiểm soát được dữ liệu hoặc hành động liên quan.
-3. Dữ liệu đi qua các bước xử lý và đến thao tác nhạy cảm.
-4. Các kiểm soát trên đường đi không chặn được hành vi gây hại.
-5. Kết quả có thể vi phạm tính bảo mật, toàn vẹn hoặc sẵn sàng của hệ thống.
+1. An actor can reach an entry point.
+2. The actor controls relevant data or actions.
+3. Data flows through processing steps to a sensitive operation.
+4. Controls along the path fail to block harmful behavior.
+5. The outcome can violate system confidentiality, integrity, or availability.
 
-Có lỗ hổng không cần dữ liệu đầu vào trực tiếp, ví dụ cấu hình công khai nhầm một tài nguyên nhạy cảm. Vì thế, không nên thu hẹp mọi đánh giá về mô hình “tham số người dùng → hàm nguy hiểm”.
+Some vulnerabilities need no direct user input, such as accidentally misconfiguring a sensitive resource as public. Therefore, do not narrow every assessment strictly to "user parameter → dangerous function."
 
-### 1.4. Rủi ro thực tế
+### 1.4. Real-World Risk
 
-**Rủi ro bảo mật** xem xét điều có thể xảy ra trong bối cảnh cụ thể và hậu quả đối với hệ thống. Hai điểm yếu cùng loại có thể có mức ưu tiên khác nhau vì:
+**Security risk** evaluates what can happen in a specific context and its consequences for the system. Two weaknesses of the same kind can warrant different priorities based on:
 
-- Độ phơi lộ: Internet công khai, mạng đối tác, mạng nội bộ hay tác vụ chỉ chạy trên máy cô lập.
-- Quyền cần có: khách chưa đăng nhập, tài khoản thường, quản trị viên hay tác nhân có quyền vận hành.
-- Dữ liệu và tài sản: dữ liệu giả, dữ liệu khách hàng, tiền, bí mật, khả năng sửa cấu hình hoặc điều khiển hạ tầng.
-- Điều kiện khai thác: đơn giản, cần nhiều bước, cần trạng thái hiếm hoặc cần tương tác của người dùng.
-- Kiểm soát đã có: xác thực, phân quyền, cách ly mạng, giới hạn quyền, kiểm tra hợp đồng, giám sát và khả năng phục hồi.
-- Quy mô tác động: một bản ghi, một tenant, toàn bộ cơ sở dữ liệu hoặc hệ thống liên quan.
-- Khả năng phát hiện và ứng phó: có log, cảnh báo, thu hồi quyền, khôi phục hoặc đối soát hay không.
+- Exposure: public Internet, partner network, internal network, or isolated machine.
+- Required privileges: unauthenticated guest, regular account, administrator, or operator.
+- Data and assets: dummy data, customer data, money, secrets, configuration changes, or infrastructure control.
+- Exploitation conditions: trivial, multi-step, rare state, or requiring user interaction.
+- Existing controls: authentication, authorization, network isolation, privilege limits, contract validation, monitoring, and recovery capability.
+- Blast radius: one record, one tenant, an entire database, or connected systems.
+- Detection and response capability: logs, alerts, revocation, recovery, or reconciliation.
 
-**Kết luận:** cảnh báo mã nguồn là một đầu mối; xác định rủi ro là hoạt động nối đầu mối đó với **mô hình đe dọa, đường đi thực tế và tác động nghiệp vụ**.
+**Conclusion:** a source-code alert is a clue; assessing risk connects that clue to **threat models, real execution paths, and business impact**.
 
-## 2. Không đánh đồng các thuật ngữ
+## 2. Do Not Conflate Terms
 
-| Thuật ngữ | Câu hỏi trả lời | Ví dụ |
+| Term | Question Answered | Example |
 | --- | --- | --- |
-| **Security code smell / pattern** | Cấu trúc mã nào thường dẫn tới lỗi? | Ghép tham số vào chuỗi SQL |
-| **Weakness** | Lỗi thiết kế hoặc cách sử dụng API nào đang tồn tại? | Dữ liệu không đáng tin bị xử lý như cú pháp SQL |
-| **Vulnerability** | Trong hệ thống này, điểm yếu có tạo điều kiện vi phạm an toàn không? | Endpoint truy cập được có thể đưa đầu vào đến câu SQL không an toàn |
-| **Exploitability** | Tác nhân nào, từ đâu và với điều kiện gì có thể lợi dụng? | Người dùng bên ngoài kiểm soát tham số được dùng trực tiếp trong truy vấn |
-| **Impact** | Nếu thành công thì hậu quả là gì? | Đọc hoặc sửa dữ liệu vượt quyền, gián đoạn dịch vụ |
-| **Risk** | Mức đáng lo và mức ưu tiên xử lý ở bối cảnh hiện tại là bao nhiêu? | Phụ thuộc tác động, khả năng xảy ra và kiểm soát thực tế |
-| **Finding** | Một kết quả kiểm tra/report đang nói gì? | Cảnh báo từ SAST hoặc phát hiện trong review |
-| **Incident** | Sự kiện vi phạm bảo mật đã xảy ra hoặc đang được xử lý? | Có bằng chứng truy cập dữ liệu trái phép |
+| **Security code smell / pattern** | Which code structure often leads to bugs? | Concatenating parameters into SQL strings |
+| **Weakness** | What design or API-usage flaw exists? | Untrusted data handled as SQL syntax |
+| **Vulnerability** | In this system, does the weakness enable a security violation? | Reachable endpoint passes input into unsafe SQL |
+| **Exploitability** | Which actor, from where, and under what conditions can abuse it? | External user controls a parameter used directly in a query |
+| **Impact** | If exploited, what is the consequence? | Unauthorized data reads/writes, service disruption |
+| **Risk** | How concerning and urgent is it in the current context? | Depends on impact, likelihood, and active controls |
+| **Finding** | What does an inspection or tool report state? | SAST alert or code review finding |
+| **Incident** | Has a security breach occurred or is one underway? | Evidence of unauthorized data access |
 
-Một **finding** không mặc nhiên là sự cố, cũng không thể loại bỏ chỉ vì chưa có bằng chứng sự cố. “Chưa thấy ai khai thác” không phải bằng chứng rằng điểm yếu không thể bị khai thác.
+A **finding** is neither automatically an incident nor dismissible simply because no incident has been observed. "Nobody has exploited it yet" is not proof that a weakness cannot be exploited.
 
-## 3. Đánh giá theo ranh giới tin cậy, không chỉ theo dòng mã
+## 3. Assess by Trust Boundaries, Not Only Lines of Code
 
-Một **ranh giới tin cậy (trust boundary)** phân chia các vùng có mức tin cậy, quyền hoặc trách nhiệm khác nhau. Ví dụ: trình duyệt và backend, dịch vụ và database, ứng dụng và hệ điều hành, một tenant và tenant khác, hệ thống nội bộ và API đối tác.
+A **trust boundary** separates zones with different trust levels, privileges, or responsibilities—such as browser and backend, service and database, application and OS, one tenant and another, or internal systems and partner APIs.
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng / hệ thống bên ngoài] --> A[API nhận dữ liệu]
-    A --> V[Xác thực và phân quyền]
-    V --> B[Logic ứng dụng]
-    B --> Q[Thao tác nhạy cảm: DB / tệp / API]
-    Q --> D[Dữ liệu và tài nguyên được bảo vệ]
+    U[Users / external systems] --> A[API receiving data]
+    A --> V[Authentication and authorization]
+    V --> B[Application logic]
+    B --> Q[Sensitive operations: DB / files / APIs]
+    Q --> D[Protected data and resources]
 ~~~
 
-Trên sơ đồ, chỉ có các hộp “xác thực” và “phân quyền” không bảo đảm chúng làm đúng nhiệm vụ. Cần xem **điều kiện thực tế**: quyền có được kiểm tra theo đúng bản ghi, hành động, tenant và trạng thái nghiệp vụ hay không?
+On the diagram, merely having "authentication" and "authorization" boxes does not prove they do their jobs properly. Check **actual conditions**: are permissions verified against the exact record, action, tenant, and business state?
 
-Một cách phân tích thường dùng là **source → propagation → sink**:
+A common analysis lens is **source → propagation → sink**:
 
-- **Source:** nơi dữ liệu hoặc hành động có thể bị điều khiển, ví dụ query parameter, HTTP header, message, file upload hoặc dữ liệu từ đối tác.
-- **Propagation:** dữ liệu được truyền, nối, giải mã, ánh xạ hoặc lưu thế nào; có bị biến đổi làm mất ý nghĩa bảo vệ không?
-- **Sink:** điểm mà dữ liệu trở thành lệnh, truy vấn, đường dẫn, URL, nội dung HTML hoặc quyết định phân quyền.
-- **Control:** kiểm soát phù hợp tại ranh giới, như parameterized query, xác minh quyền trên đối tượng, giới hạn điểm đến hoặc encoding cho đúng ngữ cảnh đầu ra.
+- **Source:** where data or actions can be controlled, such as query parameters, HTTP headers, messages, uploads, or partner payloads.
+- **Propagation:** how data is passed, concatenated, decoded, mapped, or stored; do transformations break protective assumptions?
+- **Sink:** where data becomes a command, query, file path, URL, HTML content, or authorization decision.
+- **Control:** appropriate boundary protection, such as parameterized queries, object-level permission checks, destination limits, or output encoding for the right context.
 
-**Điểm cần chú ý:** cùng một giá trị có thể an toàn ở một sink nhưng nguy hiểm ở sink khác. Ví dụ, kiểm tra “chỉ gồm chữ số” có thể phù hợp với một số ID, nhưng không thay thế kiểm tra quyền; HTML escaping không phải cơ chế bảo vệ SQL; mã hóa URL không tự làm an toàn việc truy cập tài nguyên mạng.
+**Note:** the same value may be safe at one sink yet dangerous at another. Checking "digits only" can fit some IDs, yet does not replace authorization; HTML escaping does not protect SQL; URL encoding does not make network fetching safe.
 
-## 4. Ví dụ Java: nhìn thấy mẫu SQL nguy hiểm, xác định đường tác động
+## 4. Java Example: Spotting a Dangerous SQL Pattern and Tracing Impact
 
-Giả sử một API cho phép tìm tài khoản theo email. Một phiên bản triển khai ghép email vào câu truy vấn:
+Suppose an API looks up accounts by email. One implementation concatenates the email into the query:
 
 ~~~java
 import java.sql.Connection;
@@ -118,21 +118,21 @@ final class UnsafeAccountLookup {
 }
 ~~~
 
-**Mẫu đáng ngờ:** dữ liệu **email** được chèn vào **cú pháp SQL** bằng nối chuỗi. Nếu email đến từ yêu cầu của người dùng và không có cách xử lý tách dữ liệu khỏi cú pháp, có khả năng phát sinh lỗi **SQL injection**.
+**Suspicious pattern:** **email** data is inserted into **SQL syntax** via string concatenation. If email comes from user requests without separating data from syntax, **SQL injection** can occur.
 
-Để kết luận trong hệ thống cụ thể, cần làm rõ:
+To conclude within a specific system, clarify:
 
-1. Ai cung cấp email? Có từ form hoặc API công khai không?
-2. Luồng gọi hàm có thật sự được dùng ở môi trường đang xem xét không?
-3. Có bước nào biến email thành một giá trị đã được xác nhận theo hợp đồng không?
-4. Tài khoản kết nối DB có những quyền gì? Chỉ đọc một bảng hay có thể sửa nhiều dữ liệu?
-5. Có kiểm soát nào khác không, và nó bảo vệ được chính trường hợp này theo cách nào?
-6. Lỗi có thể ảnh hưởng đến thông tin của một người hay nhiều người?
-7. Khi sau này nguồn email thay đổi, giả thiết an toàn hiện tại có còn đúng không?
+1. Who supplies `email`? Does it come from a public form or API?
+2. Is this call path actually invoked in the environment under review?
+3. Does any step restrict `email` to contract-verified values?
+4. What privileges does the DB connection account hold? Read-only on one table, or broad write access?
+5. Do other controls exist, and how specifically do they protect this exact path?
+6. Could the bug affect one user's data or many users?
+7. If the source of `email` changes later, do current safety assumptions still hold?
 
-Không nên coi **kiểm tra định dạng email** là cơ chế phòng vệ chính cho SQL injection. Giải pháp bền vững là **tách tham số dữ liệu khỏi cú pháp SQL**.
+Never treat **email format validation** as the primary defense against SQL injection. The durable fix is **separating data parameters from SQL syntax**.
 
-### 4.1. Dùng PreparedStatement đúng chỗ
+### 4.1. Using `PreparedStatement` in the Right Place
 
 ~~~java
 import java.sql.Connection;
@@ -161,40 +161,40 @@ final class AccountLookup {
 }
 ~~~
 
-Dấu **?** được bind với giá trị email qua API có hỗ trợ tham số. Cơ sở dữ liệu không cần diễn giải chuỗi email như một phần cú pháp SQL.
+The **?** placeholder is bound with the email value via a parameter-supporting API. The database does not need to parse the email string as SQL syntax.
 
-Cần lưu ý:
+Keep in mind:
 
-- **PreparedStatement** bảo vệ phần **giá trị tham số** được bind đúng cách, không tự bảo vệ các đoạn SQL động vẫn được ghép chuỗi.
-- Tên bảng, tên cột, chiều sắp xếp hoặc mệnh đề SQL cấu trúc thường không thể bind như một giá trị; phải lựa chọn từ **danh sách cho phép** đã xác định trên server.
-- Truy vấn an toàn trước injection **không tự bảo đảm phân quyền**, tính đúng nghiệp vụ hay quyền DB tối thiểu.
-- Tài khoản DB của ứng dụng nên có quyền phù hợp với chức năng, nhằm giảm tác động nếu một lớp bảo vệ thất bại.
+- **PreparedStatement** protects **parameter values** bound properly, not dynamic SQL fragments still built by string concatenation.
+- Table names, column names, sort directions, or structural SQL clauses generally cannot be bound as values; select them from a **server-defined allowlist**.
+- Injection-safe queries **do not guarantee authorization**, business correctness, or least-privilege DB accounts.
+- Application DB accounts should carry minimal privileges needed for their role, limiting damage if one layer fails.
 
-### 4.2. Hai bối cảnh với cùng mẫu mã
+### 4.2. Two Contexts with the Same Code Pattern
 
-| Bối cảnh | Nhận định phù hợp |
+| Context | Appropriate Assessment |
 | --- | --- |
-| Email nhận trực tiếp từ endpoint công khai, chèn vào câu SQL có quyền đọc dữ liệu thật | Có đường đầu vào đến sink đáng ngờ; cần ưu tiên xác minh và xử lý, không chờ xảy ra sự cố |
-| Đoạn mã chỉ nằm trong PoC chưa triển khai, giá trị hiện lấy từ hằng số thử nghiệm | Có mẫu nguy hiểm và nguy cơ lan sang cách dùng không an toàn; tác động hiện tại có thể thấp hơn, nhưng phải sửa trước khi đưa vào môi trường có dữ liệu thật |
-| Dữ liệu chỉ đến từ một dịch vụ nội bộ | **Không tự động an toàn**: dịch vụ nội bộ có thể nhận dữ liệu bên ngoài, bị cấu hình sai hoặc thay đổi hợp đồng |
-| Truy vấn dùng parameter binding và chỉ chấp nhận một trong vài cột được server ánh xạ cố định | Khả năng bị injection theo đường này thấp hơn; vẫn cần kiểm thử hợp đồng và phân quyền |
+| Email taken directly from a public endpoint, embedded in SQL reading real data | Unchecked input path reaches a suspicious sink; prioritize verification and remediation rather than waiting for an incident |
+| Code sits only in an undeployed PoC, currently fed test constants | Has a dangerous pattern and risks spreading into unsafe usage; current impact may be lower, yet fix before touching real data |
+| Data comes only from an internal service | **Not automatically safe**: internal services may forward external data, be misconfigured, or change contracts |
+| Query uses parameter binding and accepts only server-mapped fixed column names | Injection via this path is far less likely; still verify contracts and authorization |
 
-Việc phân loại theo bối cảnh không phải giấy phép giữ lại kiểu xử lý không an toàn. Một cách sửa đơn giản, ít ảnh hưởng và loại bỏ cả rủi ro tương lai thường đáng thực hiện ngay.
+Contextual triage is not an excuse to keep unsafe constructs. A simple, low-risk fix that removes future danger as well is usually worth making right away.
 
-## 5. Ví dụ ngược lại: mã SQL an toàn nhưng kiểm soát quyền không an toàn
+## 5. Converse Example: Safe SQL Code Yet Unsafe Access Control
 
-Giả sử API nhận **orderId** từ URL. Ứng dụng dùng PreparedStatement, vì vậy không có mẫu ghép chuỗi SQL nguy hiểm:
+Suppose an API accepts **orderId** from the URL. The application uses `PreparedStatement`, so there is no dangerous SQL string concatenation:
 
 ~~~java
 String sql = "SELECT id, owner_id, total_vnd "
         + "FROM orders WHERE id = ?";
 ~~~
 
-Nếu API cho phép một người đã đăng nhập thay **orderId** để đọc đơn hàng của người khác, hệ thống có thể gặp **lỗi phân quyền theo đối tượng**. Trường hợp này thường được gọi là broken object-level authorization (BOLA) hoặc IDOR tùy ngữ cảnh.
+If the API lets a logged-in user swap **orderId** to read someone else's order, the system can suffer from **object-level authorization failure**. Depending on context, this is commonly termed broken object-level authorization (BOLA) or IDOR.
 
-Câu truy vấn an toàn trước injection **không trả lời câu hỏi “người gọi có được xem đơn này không?”**. Xác thực chỉ chứng minh danh tính của người dùng; nó không chứng minh quyền xem **mọi** bản ghi.
+An injection-safe query **does not answer "is the caller allowed to view this order?"**. Authentication only proves who the user is; it does not grant access to **every** record.
 
-Nếu nghiệp vụ là “mỗi người chỉ xem đơn thuộc sở hữu của chính mình”, có thể kết hợp phạm vi chủ sở hữu vào câu truy vấn:
+If the business rule is "users view only orders they own," combine the owner scope into the query:
 
 ~~~java
 String sql = "SELECT id, owner_id, total_vnd "
@@ -206,38 +206,38 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 
     try (ResultSet result = statement.executeQuery()) {
         if (!result.next()) {
-            // Không trả dữ liệu của đơn hàng nằm ngoài quyền truy cập.
+            // Do not return data for orders outside access scope.
             return null;
         }
-        // Ánh xạ các trường cần thiết sang DTO phù hợp.
+        // Map needed fields to an appropriate DTO.
     }
 }
 ~~~
 
-**Giả thiết bắt buộc:** **authenticatedUserId** phải được lấy từ ngữ cảnh xác thực đáng tin ở server, không phải từ tham số mà client tự khai. Quy tắc phân quyền thật có thể còn gồm tenant, vai trò hỗ trợ, trạng thái đơn, quyền được ủy quyền hoặc quyền xem có thời hạn. Không được suy diễn rằng **owner_id** là chính sách đầy đủ cho mọi dự án.
+**Mandatory assumption:** **authenticatedUserId** must come from a trusted server authentication context, not a client-claimed parameter. Real authorization rules may also involve tenants, support roles, order statuses, delegated permissions, or time-limited access. Never assume **owner_id** suffices as the full policy for every project.
 
-Điểm chính: **không có cảnh báo injection vẫn có thể có lỗ hổng nghiêm trọng**, vì rủi ro đến từ việc không áp dụng đúng chính sách truy cập theo nghiệp vụ.
+Key point: **zero injection warnings can still coexist with severe vulnerabilities** when risk comes from failing to enforce business access policies.
 
-## 6. Nhiều mẫu bảo mật không thể chấm mức rủi ro từ tên API
+## 6. Many Security Patterns Cannot Be Scored by API Name Alone
 
-| Mẫu thường bị cảnh báo | Khi nào đáng lo | Điều phải kiểm tra trước khi kết luận |
+| Commonly Flagged Pattern | When Truly Concerning | What Must Be Checked Before Concluding |
 | --- | --- | --- |
-| Nối dữ liệu vào SQL | Dữ liệu không đáng tin có thể trở thành cú pháp truy vấn | Nguồn dữ liệu, parameter binding thực tế, quyền DB, khả năng truy cập |
-| Tạo lệnh hệ điều hành động | Dữ liệu tác nhân có thể thay đổi lệnh hoặc đối số theo cách nguy hiểm | Có gọi shell không, đầu vào nào kiểm soát được, quyền tiến trình và mục đích thao tác |
-| Tạo đường dẫn từ đầu vào | Có thể đọc/ghi ra ngoài vùng cho phép | Đường dẫn gốc, chuẩn hóa, symlink, quyền hệ điều hành, giới hạn kiểu tệp |
-| Tải URL do bên ngoài cung cấp | Hệ thống có thể gọi tài nguyên nội bộ không được phép (SSRF) | Đích cho phép, DNS/redirect, chính sách egress, mạng riêng, quyền dịch vụ |
-| Ghi request/response vào log | Bí mật hoặc dữ liệu nhạy cảm bị ghi và lưu trữ | Trường dữ liệu thực, người có quyền đọc log, thời gian lưu, cách che dữ liệu |
-| Tắt kiểm tra chứng chỉ TLS | Mất bảo đảm xác thực máy chủ trong đường truyền | Có nằm ở luồng thật không, môi trường triển khai, mạng có thể bị can thiệp |
-| Sinh token bằng công cụ ngẫu nhiên không thích hợp | Token bảo mật có thể đoán được | Token dùng để làm gì, yêu cầu entropy, nguồn ngẫu nhiên và tuổi thọ |
-| Dùng hàm băm nhanh cho mật khẩu | Mật khẩu lưu có thể bị dò dễ hơn khi dữ liệu bị lộ | Mục đích hash, thuật toán lưu mật khẩu, salt, cấu hình work factor, quy trình nâng cấp |
-| Deserialization dữ liệu không tin cậy | Đối tượng được tạo hoặc hành vi không mong đợi | Định dạng, kiểu được phép, thư viện và cấu hình, ranh giới tin cậy |
-| Thiếu kiểm tra quyền đối tượng | Người dùng xem/sửa dữ liệu nằm ngoài phạm vi cho phép | Quy tắc ownership/tenant, auth context đáng tin, kiểm tra tại điểm truy cập |
+| Concatenating data into SQL | Untrusted data can become query syntax | Data origin, actual parameter binding, DB rights, reachability |
+| Building dynamic OS commands | Actor data can alter commands or arguments dangerously | Is a shell invoked, which inputs are controlled, process privileges, and purpose |
+| Building file paths from input | Can read/write outside permitted areas | Base path, normalization, symlinks, OS rights, file-type limits |
+| Fetching externally provided URLs | System may hit forbidden internal targets (SSRF) | Allowed targets, DNS/redirects, egress policy, private networks, service rights |
+| Logging requests/responses | Secrets or sensitive data get stored in logs | Actual logged fields, log viewers, retention, redaction methods |
+| Disabling TLS certificate checks | Loses server-authentication guarantees in transit | Is it in active paths, deployment environment, network interceptability |
+| Generating tokens with weak RNG | Security tokens become predictable | Purpose of token, entropy needs, randomness source, and lifetime |
+| Fast hashing for passwords | Stored passwords become easier to crack if leaked | Purpose of hash, password algorithm, salt, work factor, upgrade plan |
+| Deserializing untrusted data | Unexpected object creation or behavior | Format, allowed types, library & config, trust boundaries |
+| Missing object-level permission checks | Users view/edit data outside permitted scope | Ownership/tenant rules, trusted auth context, enforcement at access point |
 
-Đây là bảng **định hướng điều tra**, không phải danh sách cho phép dùng hay cấm tuyệt đối mọi API.
+This is an **investigation guide**, not an allowlist or blanket ban for every API.
 
-### 6.1. Đường dẫn tệp: normalize chưa giải quyết toàn bộ vấn đề
+### 6.1. File Paths: `normalize` Does Not Solve Everything
 
-Ví dụ, hệ thống lưu báo cáo theo tên tệp người dùng gửi. Đặt đường dẫn gốc và kiểm tra đường dẫn sau chuẩn hóa là một phần phòng vệ:
+For example, a system stores reports by user-supplied filename. Setting a root directory and checking the normalized path is part of defense:
 
 ~~~java
 import java.nio.file.Path;
@@ -260,240 +260,240 @@ final class ReportPathPolicy {
 }
 ~~~
 
-**Giới hạn quan trọng:** phương thức này kiểm tra đường dẫn theo cấu trúc cú pháp. Nó **chưa bảo vệ hoàn toàn trước symlink, thay đổi tệp giữa lúc kiểm tra và sử dụng (TOCTOU), hay quyền truy cập sai của tiến trình**. Với hệ thống ghi/đọc tệp từ đầu vào không tin cậy, cần chính sách tên tệp cho phép, quyền tối thiểu, cơ chế mở tệp an toàn theo nền tảng và thiết kế tránh phụ thuộc vào đường dẫn tùy ý khi khả thi.
+**Important limitation:** this method checks path syntax structure. It **does not fully protect against symlinks, file swaps between check and use (TOCTOU), or overly broad process permissions**. Systems reading/writing files from untrusted inputs need filename allowlists, least privilege, platform-safe file-opening mechanisms, and designs avoiding arbitrary paths whenever feasible.
 
-Nếu báo cáo chỉ có các mã đã biết do hệ thống sinh, phương án tốt hơn có thể là ánh xạ **reportId → tên tệp server tự tạo**, thay vì chấp nhận một đường dẫn đầy đủ từ client.
+When reports only correspond to system-generated IDs, a better approach is mapping **reportId → server-generated filename** instead of accepting arbitrary paths from clients.
 
-### 6.2. Đầu ra log: hữu ích cho vận hành nhưng có thể làm lộ dữ liệu
+### 6.2. Log Output: Useful for Ops Yet Capable of Leaking Data
 
 ~~~java
-// Không nên ghi toàn bộ header Authorization hoặc payload nhạy cảm.
+// Do not log full Authorization headers or sensitive payloads.
 logger.info("checkoutFailed requestId={} errorType={}",
         requestId, errorCategory);
 ~~~
 
-Bản ghi có chọn lọc giúp chẩn đoán mà không cần lưu token hoặc dữ liệu thanh toán. Tuy nhiên, cả **requestId** cũng có thể chứa thông tin nhạy cảm nếu cách sinh hoặc quy tắc lưu trữ không phù hợp. Cần có chính sách dữ liệu, giới hạn quyền đọc log, thời gian lưu và cơ chế xóa/che dữ liệu theo yêu cầu.
+Selective logging helps diagnostics without storing tokens or payment details. However, even **requestId** can carry sensitive data if generated poorly or stored improperly. Enforce data policies, log read restrictions, retention limits, and deletion/redaction rules.
 
-### 6.3. Hàm băm và ngữ cảnh sử dụng
+### 6.3. Hashing and Usage Context
 
-Cảnh báo “dùng hàm băm nhanh” cần phân biệt hai nhu cầu:
+Warnings about "fast hash functions" must distinguish two needs:
 
-- Tính checksum không dùng để bảo vệ trước đối thủ, hoặc lập chỉ mục/băm dữ liệu thông thường: các tiêu chí chủ yếu là hiệu năng, độ ổn định và phát hiện lỗi theo mục đích.
-- **Lưu mật khẩu:** cần dùng thuật toán chuyên dụng có khả năng làm chậm việc thử đoán mật khẩu, chẳng hạn Argon2id, scrypt, bcrypt hoặc PBKDF2 với cấu hình được lựa chọn theo môi trường và chính sách bảo mật.
+- Non-adversarial checksums, indexing, or general data hashing: criteria center on performance, stability, and error detection for that goal.
+- **Password storage:** requires dedicated slow algorithms built to resist brute-force guessing, such as Argon2id, scrypt, bcrypt, or PBKDF2 configured for the environment and security policy.
 
-Việc dùng SHA-256 cho checksum không đồng nghĩa hệ thống có lỗ hổng lưu mật khẩu; ngược lại, dùng hash nhanh trực tiếp để lưu mật khẩu không trở nên an toàn chỉ vì đầu vào được giữ bí mật trước khi lưu. Phải xác định **tài sản và mục đích bảo vệ** trước khi kết luận.
+Using SHA-256 for file checksums does not mean the system has a password-storage flaw; conversely, storing passwords directly with a fast hash does not become safe merely because inputs stay secret beforehand. Always establish the **asset and protection goal** before concluding.
 
-## 7. Rủi ro phụ thuộc vào môi trường và quyền hạn
+## 7. Risk Depends on Environment and Privileges
 
-Giả sử công cụ SAST báo hai đoạn mã cùng dùng một API dễ gây lỗi. Muốn ưu tiên sửa, không thể chỉ nhìn tên hàm:
+Suppose SAST flags two snippets calling the same error-prone API. Prioritizing fixes cannot look solely at function names:
 
-| Câu hỏi | Trường hợp A: script thử nghiệm | Trường hợp B: API sản xuất |
+| Question | Case A: Experimental Script | Case B: Production API |
 | --- | --- | --- |
-| Có được triển khai không? | Chỉ chạy trên máy dev cô lập | Chạy thường xuyên ở môi trường phục vụ người dùng |
-| Dữ liệu xử lý | Dữ liệu giả | Dữ liệu đơn hàng và khách hàng thật |
-| Ai có thể đưa đầu vào? | Tác giả tự tạo tập dữ liệu | Người dùng hoặc hệ thống ngoài có thể kiểm soát một phần |
-| Quyền thực thi | Tài khoản thử nghiệm giới hạn | Tài khoản dịch vụ có quyền đọc/ghi nghiệp vụ |
-| Phạm vi ảnh hưởng | Kết quả thử nghiệm | Nhiều khách hàng hoặc tài nguyên quan trọng |
-| Cách xử lý | Sửa hoặc loại bỏ trước khi tái sử dụng; ghi giới hạn | Ưu tiên xác minh đường khai thác, kiểm soát rủi ro và sửa mã |
+| Is it deployed? | Runs only on an isolated dev machine | Runs continuously serving users |
+| Data handled | Synthetic test data | Real customer and order data |
+| Who supplies inputs? | Author supplies fixed datasets | Users or external systems partly control inputs |
+| Execution privileges | Limited test account | Service account with read/write business rights |
+| Blast radius | Test outputs | Many customers or critical assets |
+| Handling | Fix or remove before reuse; document limits | Prioritize verifying attack path, mitigating risk, and fixing code |
 
-**Script nội bộ không mặc nhiên an toàn.** Một script chỉ do hai quản trị viên chạy nhưng có quyền xóa kho dữ liệu sản xuất có thể có hậu quả rất lớn. Mức phơi lộ thấp chỉ là một yếu tố; quyền cao và tác động nặng vẫn có thể tạo rủi ro đáng ưu tiên.
+**Internal scripts are not harmless by default.** A script run by only two admins that holds rights to wipe production datastores carries enormous potential impact. Low exposure is just one factor; high privileges and severe blast radius still merit priority.
 
-Bên cạnh đó, môi trường đang xét có thể thay đổi: một PoC hôm nay trở thành công cụ nội bộ ngày mai, rồi được đưa vào workflow sản xuất. Cần ghi **điều kiện phải đánh giá lại** khi quyền, nguồn dữ liệu, người dùng hoặc phạm vi triển khai thay đổi.
+Moreover, environments evolve: today's PoC becomes tomorrow's internal tool, then enters a production workflow. Record **conditions requiring re-evaluation** whenever privileges, data sources, users, or deployment scopes change.
 
-## 8. Mô hình đe dọa giúp định nghĩa rủi ro thực tế
+## 8. Threat Modeling Helps Define Real Risk
 
-**Threat modeling** không nhất thiết là tài liệu lớn. Với một luồng nghiệp vụ, có thể bắt đầu bằng các câu hỏi:
+**Threat modeling** need not be a giant document. For a single business flow, start with:
 
-1. **Tài sản cần bảo vệ:** thông tin cá nhân, bí mật, số dư, dữ liệu đơn hàng, tính toàn vẹn báo cáo, tính sẵn sàng?
-2. **Tác nhân và khả năng:** khách chưa đăng nhập, tài khoản hợp lệ, đối tác, nhân viên, tiến trình bị chiếm quyền, lỗi cấu hình?
-3. **Điểm vào và ranh giới:** API, thông điệp, file, callback, dữ liệu trong DB, quy trình triển khai?
-4. **Hành động nhạy cảm:** đọc hoặc sửa bản ghi, xuất dữ liệu, gửi tiền, truy cập mạng nội bộ, thực thi tác vụ?
-5. **Kiểm soát hiện có:** xác thực, phân quyền theo đối tượng, tách tenant, tham số truy vấn, sandbox, hạn mức, giám sát?
-6. **Hệ quả nếu kiểm soát sai:** một bản ghi sai, nhiều tài khoản bị lộ, mất khả năng phục hồi, gián đoạn dài?
-7. **Giả thiết còn thiếu:** ai xác minh được kiểm soát thực sự có hiệu lực trong môi trường chạy?
+1. **Assets to protect:** personal data, secrets, balances, order data, report integrity, availability?
+2. **Actors and capabilities:** unauthenticated guests, valid accounts, partners, staff, compromised processes, misconfigurations?
+3. **Entry points and boundaries:** APIs, messages, files, callbacks, DB records, deployment pipelines?
+4. **Sensitive actions:** reading/editing records, exporting data, sending funds, accessing internal networks, executing tasks?
+5. **Existing controls:** authentication, object-level authorization, tenant separation, query parameters, sandboxes, rate limits, monitoring?
+6. **Consequences if controls fail:** one wrong record, many exposed accounts, lost recovery, prolonged outage?
+7. **Missing assumptions:** who verified that controls genuinely hold in runtime environments?
 
-Ví dụ với chức năng xuất hóa đơn: mục tiêu không chỉ là “SQL không bị injection”. Nó còn phải bảo đảm **người gọi chỉ xuất hóa đơn họ có quyền xem**, tệp được lưu đúng không gian/tenant, đường dẫn tải xuống không bị lộ và dữ liệu nhạy cảm không bị ghi log trái phép.
+For example, an invoice-export feature's goal is not just "no SQL injection." It must also ensure **callers only export invoices they may view**, files stay in the right tenant space, download links do not leak, and sensitive data stays out of logs.
 
-Một **lớp kiểm soát tốt** có thể giảm rủi ro nhưng không nên được dùng làm lý do bỏ qua lỗi gốc khi có thể sửa. Ví dụ, WAF hoặc kiểm tra đầu vào ở gateway có thể giúp giảm bề mặt tấn công, nhưng không thay thế parameter binding và phân quyền đúng trong ứng dụng.
+A **strong outer control** reduces risk yet should not excuse leaving root bugs unfixed when fixable. For instance, a WAF or gateway validation shrinks attack surface, yet never replaces parameter binding and proper authorization inside the application.
 
-## 9. Phương pháp đánh giá một finding có hệ thống
+## 9. A Systematic Method to Evaluate a Finding
 
-### Bước 1 — Xác nhận chính xác cảnh báo
+### Step 1 — Confirm the Exact Alert
 
-Ghi vị trí mã, dữ liệu/cấu hình liên quan, quy tắc công cụ, phiên bản analyzer và loại hành vi nguy hiểm được cho là có thể xảy ra. Đừng chỉ giữ tiêu đề “High Severity” mà không đọc đường phân tích.
+Record code location, relevant data/configs, tool rule, analyzer version, and the claimed dangerous behavior. Never copy only a "High Severity" label without reading the analysis path.
 
-### Bước 2 — Tìm đường từ điểm vào tới thao tác nhạy cảm
+### Step 2 — Trace Paths from Entry to Sensitive Operation
 
-Xem dữ liệu có thể bị tác nhân kiểm soát hay không, có đi tới sink không và các bước biến đổi có làm thay đổi tính an toàn không. Nếu cảnh báo chỉ dựa trên một chuỗi ký tự nhưng không có đường đi khả thi, cần ghi lại lý do.
+Check whether an actor can control the data, whether it reaches the sink, and whether transformations alter safety properties. If an alert merely matches a string pattern with no feasible path, document why.
 
-### Bước 3 — Xác định điều kiện thực thi
+### Step 3 — Determine Execution Conditions
 
-Đoạn mã có được gọi trong production không? Có feature flag, vai trò hoặc điều kiện dữ liệu nào ảnh hưởng? Việc kiểm soát bằng quyền có đủ chặt và được kiểm tra ở server không?
+Is the code reachable in production? Which feature flags, roles, or data states affect it? Are permission controls strong enough and enforced server-side?
 
-### Bước 4 — Mô tả hậu quả và phạm vi ảnh hưởng
+### Step 4 — Describe Consequences and Impact Scope
 
-Kết luận phải gắn với tài sản và quyền thật: đọc dữ liệu của người khác, sửa đơn, tạo giao dịch không hợp lệ, làm hệ thống ngừng phục vụ hoặc lộ token. Tránh ghi mơ hồ “ảnh hưởng bảo mật” khi chưa làm rõ ảnh hưởng gì.
+Conclusions must tie to real assets and privileges: reading others' data, modifying orders, creating invalid transactions, taking down service, or leaking tokens. Avoid vague "security impact" claims without specifying the concrete impact.
 
-### Bước 5 — Đánh giá kiểm soát hiện tại
+### Step 5 — Evaluate Active Controls
 
-Kiểm tra từ cấu hình và hành vi thực tế: quyền DB, phân quyền endpoint, mức cô lập tenant, network policy, validation/encoding, cơ chế ghi log và giám sát. Một kiểm soát trên giấy nhưng không được áp dụng vào đường đi nguy hiểm không được coi là biện pháp bảo vệ có hiệu lực.
+Verify against real configs and runtime behavior: DB privileges, endpoint authz, tenant isolation, network policies, validation/encoding, logging, and monitoring. A control on paper not enforced along the risky path counts as ineffective.
 
-### Bước 6 — Phân loại kết quả
+### Step 6 — Classify the Outcome
 
-| Trạng thái | Khi nào có thể dùng | Điều cần ghi |
+| Status | When Applicable | What to Record |
 | --- | --- | --- |
-| **Vulnerability confirmed** | Có bằng chứng đủ mạnh về điểm yếu cụ thể trong bối cảnh hệ thống | Đường tác động, điều kiện tiên quyết, hậu quả, phạm vi và biện pháp xử lý |
-| **Potential vulnerability** | Có điểm yếu khả dĩ nhưng thiếu một vài dữ kiện quan trọng | Giả thiết đang chờ xác minh, chủ sở hữu và cách kiểm tra |
-| **False positive** | Có bằng chứng đáng tin rằng quy tắc báo sai đối với trường hợp này | Vì sao đường khai thác không tồn tại hoặc sink được bảo vệ |
-| **Accepted risk** | Chủ sở hữu có thẩm quyền đã chấp nhận rủi ro còn lại theo quy trình | Lý do, giới hạn, biện pháp bù trừ, hạn xem lại và người phê duyệt |
-| **Mitigated/fixed** | Lỗi đã được xử lý và kiểm chứng theo phạm vi đã xác định | Thay đổi, test bảo vệ và bằng chứng triển khai nếu cần |
+| **Vulnerability confirmed** | Strong evidence of a concrete weakness in system context | Impact path, preconditions, consequences, scope, and remediation |
+| **Potential vulnerability** | Plausible weakness missing key facts | Pending assumptions, owner, and verification plan |
+| **False positive** | Credible proof the rule misfired for this case | Why no attack path exists or how the sink is protected |
+| **Accepted risk** | Authorized owner formally accepts residual risk per process | Rationale, scope limits, compensating controls, review date, approver |
+| **Mitigated/fixed** | Issue addressed and verified within defined scope | Changes, protective tests, and deployment evidence if needed |
 
-Không nên dùng “false positive” để chỉ mọi việc chưa đủ thời gian điều tra. **Chưa xác minh** và **đã chứng minh không có rủi ro theo đường cảnh báo** là hai trạng thái khác nhau.
+Never use "false positive" as a bucket for things you lacked time to investigate. **Unverified** and **proven risk-free along the alerted path** are two different states.
 
-### Bước 7 — Xếp ưu tiên dựa trên rủi ro còn lại
+### Step 7 — Prioritize Based on Residual Risk
 
-Có thể xem xét đồng thời mức ảnh hưởng, điều kiện/khả năng bị khai thác, độ phơi lộ, kiểm soát có hiệu lực và khả năng khôi phục. Những hệ thống có chính sách định lượng có thể dùng phương pháp chấm điểm nhất quán, nhưng không nên coi phép nhân vài số cảm tính là kết luận chắc chắn.
+Consider impact, exploitability/preconditions, exposure, effective controls, and recoverability together. Organizations with quantitative policies may apply consistent scoring models, yet never treat multiplying subjective numbers as infallible truth.
 
-Nếu cần ghi **CVSS**, hãy hiểu đó là khung mô tả mức nghiêm trọng kỹ thuật theo các thông số được xác định; **điểm CVSS không thay thế đánh giá tác động nghiệp vụ, mức phơi lộ và biện pháp giảm thiểu cụ thể**. Một lỗ hổng có điểm kỹ thuật tương tự có thể tạo mức ưu tiên sửa khác nhau ở hai hệ thống.
+When recording **CVSS**, understand it as a technical severity scoring framework along defined metrics; **CVSS scores do not replace assessing business impact, exposure, and concrete mitigations**. Two systems with vulnerabilities of identical technical scores can assign very different remediation priorities.
 
-### Bước 8 — Sửa và xác nhận bằng bằng chứng đúng loại
+### Step 8 — Fix and Confirm with Appropriate Evidence
 
-Phòng vệ thường cần kết hợp:
+Remediation often combines:
 
-- **Sửa nguyên nhân gốc:** parameterized query, kiểm tra quyền theo đối tượng, giới hạn đích kết nối, xử lý dữ liệu đầu ra đúng ngữ cảnh, thay cơ chế token không an toàn.
-- **Giảm quyền và bề mặt tác động:** least privilege, tách tài khoản, hạn chế endpoint, network segmentation, giới hạn tài nguyên.
-- **Kiểm thử hồi quy bảo mật:** kiểm tra trường hợp được phép/bị từ chối, dữ liệu biên, quyền khác nhau, dữ liệu không đáng tin và hành vi lỗi.
-- **Xác minh ngoài mã:** cấu hình triển khai, bí mật, kiểm soát quyền, quyền truy cập log và giám sát.
+- **Root-cause fixes:** parameterized queries, object-level authorization, destination limits, contextual output encoding, replacing weak token generators.
+- **Privilege and blast-radius reduction:** least privilege, account separation, endpoint restriction, network segmentation, resource limits.
+- **Security regression tests:** permitted/denied paths, boundary inputs, varied roles, untrusted inputs, and error behavior.
+- **Non-code verification:** deployment configs, secrets, permissions, log access, and monitoring.
 
-Nếu chỉ sửa code nhưng thay đổi chưa được triển khai tới môi trường ảnh hưởng, không nên tuyên bố rủi ro thực tế đã được loại bỏ.
+If code is fixed yet not deployed to affected environments, never claim the real-world risk has been eliminated.
 
-## 10. Bằng chứng bảo mật cần tương xứng với kết luận
+## 10. Security Evidence Must Match Claims
 
-| Câu hỏi | Bằng chứng hữu ích | Giới hạn |
+| Question | Useful Evidence | Limitations |
 | --- | --- | --- |
-| Có mẫu mã nguy hiểm? | Review mã hoặc SAST có chỉ rõ dữ liệu và sink | Có thể có false positive/negative |
-| Đường đầu vào đến sink có thật? | Data-flow review, trace có kiểm soát, kiểm thử tích hợp | Có thể thiếu đường đi hiếm hoặc cấu hình khác |
-| Kiểm tra quyền có đúng? | Unit/integration test với nhiều user, tenant, vai trò | Test giả lập không chứng minh mọi cấu hình production |
-| Cơ chế mã hóa/khóa có đúng? | Review cấu hình và API, kiểm thử tính năng theo hợp đồng | Không tự chứng minh không có lộ khóa ở môi trường |
-| Không còn lỗi sau khi sửa? | Regression test + kiểm tra bản build/triển khai | Chưa bao quát mọi biến thể hoặc thay đổi tương lai |
-| Rủi ro còn lại chấp nhận được? | Threat model, mức ảnh hưởng, kiểm soát, quyết định người phụ trách | Là đánh giá tại thời điểm và bối cảnh xác định |
+| Is there a dangerous pattern? | Code review or SAST identifying data and sink | May have false positives/negatives |
+| Is the input-to-sink path real? | Data-flow review, controlled tracing, integration tests | May miss rare branches or alternate configs |
+| Are permissions enforced properly? | Unit/integration tests across multiple users, tenants, roles | Mocked tests do not prove every production config |
+| Are crypto/keys handled properly? | Config/API review and contract tests | Does not prove keys cannot leak in runtime environments |
+| Is the bug gone after fixing? | Regression tests + build/deployment verification | Does not cover all variants or future changes |
+| Is residual risk acceptable? | Threat model, impact, controls, owner sign-off | Point-in-time assessment under stated context |
 
-**Cần phân biệt việc “test không thất bại” với “đã có bằng chứng không thể khai thác”.** Một kiểm thử chỉ dùng tài khoản quản trị không đủ xác nhận người dùng thường không đọc được dữ liệu ngoài phạm vi. Một bài test SQL với đầu vào an toàn không chứng minh đường SQL động không bị tác động bởi dữ liệu không tin cậy.
+**Distinguish "tests didn't fail" from "proven unexploitable."** Testing solely with an admin account does not verify regular users cannot read out-of-scope data. Testing SQL with benign inputs does not prove dynamic SQL resists untrusted inputs.
 
-Nếu kiểm tra hành vi khai thác, chỉ thực hiện trong **môi trường và phạm vi được phép**, dùng dữ liệu kiểm thử an toàn và không làm ảnh hưởng hệ thống bên ngoài. Đối với rủi ro cao, nên phối hợp với người phụ trách bảo mật để chọn mức kiểm chứng phù hợp.
+When verifying exploitability, act only within **authorized environments and scope**, using safe test data without harming external systems. For high-risk issues, coordinate with security owners on appropriate verification depth.
 
-## 11. Hai tình huống để thấy “mẫu” và “rủi ro” khác nhau
+## 11. Two Scenarios Showing "Pattern" and "Risk" Differ
 
-### 11.1. Cảnh báo nguy hiểm nhưng môi trường hiện chưa tạo đường tác động rõ
+### 11.1. Dangerous Warning Without a Clear Impact Path Yet
 
-Một phương thức có chuỗi truy vấn SQL ghép từ các hằng số do nhóm phát triển định nghĩa, chỉ chạy trong tool thử nghiệm trên dữ liệu giả. SAST báo vì phát hiện **String concatenation**.
+A method builds a SQL query by concatenating developer-defined constants, running solely in an experimental tool against dummy data. SAST flags **String concatenation**.
 
-Nhận định phù hợp:
+Appropriate assessment:
 
-- **Mẫu mã cần xem xét:** có.
-- **Đường dữ liệu không đáng tin tới cú pháp SQL:** chưa thấy trong phạm vi hiện tại, cần kiểm tra thực tế.
-- **Phạm vi tài sản:** môi trường và dữ liệu thử nghiệm theo giả thiết đã xác nhận.
-- **Hậu quả hiện tại:** có thể thấp hơn hệ thống production, nhưng không bằng 0 nếu tool dùng quyền cao hoặc kết nối nhầm môi trường.
-- **Xử lý:** cân nhắc đổi sang truy vấn có tham số, tránh tái sử dụng sai; ghi điều kiện cần rà soát khi nguồn dữ liệu hoặc môi trường thay đổi.
+- **Code pattern worth reviewing:** yes.
+- **Untrusted data path to SQL syntax:** none observed in current scope; verify empirically.
+- **Asset scope:** test environment and dummy data per confirmed assumptions.
+- **Current impact:** likely lower than production, yet not zero if the tool uses privileged credentials or connects to the wrong environment.
+- **Action:** consider switching to parameterized queries to prevent unsafe reuse; document triggers requiring re-review if data sources or environments change.
 
-Không nên bỏ qua phát hiện bằng câu “đây chỉ là tool nội bộ” nếu chưa xác minh tài khoản, dữ liệu và môi trường đang dùng.
+Never dismiss findings with "it's just an internal tool" without checking which credentials, data, and environments it actually uses.
 
-### 11.2. Mã không có mẫu nguy hiểm rõ ràng nhưng rủi ro cao
+### 11.2. Clean-Looking Code with High Risk
 
-Một endpoint dùng ORM chuẩn, không nối SQL, không chứa mật khẩu trong mã và đã bật HTTPS. Tuy nhiên, việc tải tài liệu chỉ kiểm tra **người dùng đã đăng nhập**, không kiểm tra tài liệu có thuộc về người đó hoặc được chia sẻ hợp lệ hay không.
+An endpoint uses standard ORM calls, performs no SQL concatenation, contains no hardcoded passwords, and enables HTTPS. However, downloading documents checks only **whether the user is logged in**, not whether the document belongs to them or was shared with them.
 
-Nhận định phù hợp:
+Appropriate assessment:
 
-- **Mẫu bị SAST gắn cờ:** có thể không.
-- **Điểm yếu:** thiếu phân quyền theo đối tượng ở ranh giới dữ liệu.
-- **Đường tác động:** tài khoản hợp lệ thay đổi mã tài liệu trong request.
-- **Hậu quả:** có thể lộ tài liệu của người dùng hoặc tenant khác.
-- **Xử lý:** áp dụng chính sách phân quyền đúng ở server, kiểm tra ở điểm đọc và ở mọi đường truy cập khác; bổ sung test với hai danh tính, hai nhóm dữ liệu và cả ca bị từ chối.
+- **Pattern flagged by SAST:** possibly none.
+- **Weakness:** missing object-level authorization at the data boundary.
+- **Impact path:** any valid account alters the document ID in the request.
+- **Consequence:** exposure of documents belonging to other users or tenants.
+- **Action:** enforce server-side authorization policies at the read point and every alternate access route; add tests across two identities, two datasets, and denied paths.
 
-Đây là lý do review bảo mật phải xét **ngữ nghĩa nghiệp vụ và danh tính**, không chỉ các hàm API thường được coi là nguy hiểm.
+This is why security reviews must examine **business semantics and identity**, not only APIs commonly tagged as dangerous.
 
-## 12. Bài tập phân loại
+## 12. Classification Exercises
 
-### Bài tập A — Cảnh báo về SQL động
+### Exercise A — Dynamic SQL Alert
 
-Một công cụ báo “SQL constructed from strings”. Đoạn truy vấn dùng tên cột được chọn từ enum do server định nghĩa và giá trị đầu vào được bind qua PreparedStatement.
+A tool warns "SQL constructed from strings." The query selects a column name from a server-defined enum and binds input values with `PreparedStatement`.
 
-**Câu hỏi:** có thể kết luận SQL injection ngay không?
+**Question:** Can you immediately conclude SQL injection?
 
-**Gợi ý:** chưa thể kết luận từ tên cảnh báo. Cần xem chuỗi tên cột có hoàn toàn đến từ danh sách cố định hay bị tác nhân điều khiển, việc bind giá trị có đúng không và những đoạn truy vấn còn lại có chứa dữ liệu không đáng tin không. Nếu đã kiểm chứng chỉ có tên cột từ allowlist, nên ghi lý do và kiểm thử hợp đồng; không xem cảnh báo đơn lẻ là bằng chứng khai thác.
+**Hint:** Do not conclude from the alert title alone. Verify the column string comes strictly from the fixed allowlist without actor control, confirm parameter binding is proper, and verify no remaining fragments embed untrusted data. Once verified, document rationale and add contract tests rather than treating a single warning as proof of exploitability.
 
-### Bài tập B — Random dùng cho hai mục đích
+### Exercise B — Randomness for Two Purposes
 
-Một dịch vụ dùng công cụ sinh số ngẫu nhiên thông thường để chia người dùng vào hai giao diện A/B; một dịch vụ khác dùng cùng loại công cụ để sinh mã khôi phục mật khẩu.
+One service uses a standard pseudo-random generator to split users into A/B UI variants; another uses the same generator to issue password-reset codes.
 
-**Câu hỏi:** hai tình huống có cùng hậu quả không?
+**Question:** Do both carry the same consequence?
 
-**Gợi ý:** không. Chia A/B phục vụ mục tiêu phân phối hoặc thử nghiệm có yêu cầu khác với token xác thực. Mã khôi phục mật khẩu cần nguồn ngẫu nhiên bảo mật, thời hạn hiệu lực, giới hạn thử, bảo vệ dữ liệu lưu và quy trình thu hồi. Đánh giá phải dựa vào **mục đích của giá trị**, không chỉ tên class.
+**Hint:** No. A/B bucketing serves distribution/experimentation with very different requirements from authentication tokens. Password-reset codes require cryptographically secure randomness, expiration, attempt limits, protected storage, and revocation workflows. Evaluate based on **what the value protects**, not just class name.
 
-### Bài tập C — API nội bộ có quyền quá rộng
+### Exercise C — Over-Privileged Internal API
 
-Một endpoint chỉ nhận request từ mạng nội bộ nhưng dùng tài khoản DB có quyền sửa mọi bảng và ghi trạng thái theo ID do caller gửi.
+An endpoint only accepts internal network traffic, yet uses a DB account able to alter any table and updates status by caller-supplied ID.
 
-**Câu hỏi:** có thể đánh giá rủi ro thấp vì “không public” không?
+**Question:** Can you rate risk low just because it is "not public"?
 
-**Gợi ý:** mạng nội bộ giảm một số đường tiếp cận nhưng không thay thế xác thực, phân quyền, giới hạn quyền DB hoặc kiểm tra ID. Một tài khoản nội bộ bị chiếm quyền hoặc một hệ thống gọi khác bị lỗi vẫn có thể tạo tác động lớn. Cần xác minh ranh giới và thu hẹp đặc quyền.
+**Hint:** Internal networks reduce some external paths yet do not replace authentication, authorization, least-privilege DB rights, or ID checks. A compromised internal service or buggy caller can still cause major damage. Verify boundaries and narrow privileges.
 
-### Bài tập D — Đã sửa code nhưng vẫn còn nguy cơ
+### Exercise D — Code Fixed Yet Risk Remains
 
-Nhóm thay truy vấn ghép chuỗi bằng PreparedStatement. Tuy nhiên, một phiên bản cũ vẫn chạy trên job theo lịch ở một môi trường khác.
+The team replaced concatenated queries with `PreparedStatement`. However, an older version still runs on a scheduled job in another environment.
 
-**Câu hỏi:** có thể đóng finding “fixed” cho toàn hệ thống chưa?
+**Question:** Can you close the finding as "fixed" system-wide?
 
-**Gợi ý:** chỉ có thể xác nhận **mã nguồn nhánh mới đã sửa**. Cần rà soát phiên bản triển khai và phạm vi ảnh hưởng, dừng/nâng cấp job cũ, kiểm chứng trạng thái chạy và theo dõi dấu hiệu bất thường trước khi kết luận mọi đường liên quan đã được xử lý.
+**Hint:** You can only confirm **the new source branch is fixed**. Audit deployed versions and affected scope, stop/upgrade old jobs, verify runtime state, and monitor anomalies before concluding all paths are remediated.
 
-### Bài tập E — Cảnh báo logger không đủ ngữ cảnh
+### Exercise E — Logger Alert Lacking Context
 
-SAST báo logger nhận trực tiếp một biến chuỗi. Đó có thể là **correlationId do server sinh** hoặc **header Authorization** lấy nguyên từ HTTP request.
+SAST flags a logger receiving a string variable directly. It could be a **server-generated correlationId** or a raw **Authorization header** copied from the HTTP request.
 
-**Câu hỏi:** cần tìm bằng chứng gì?
+**Question:** What evidence do you need?
 
-**Gợi ý:** xác định nguồn và tính chất dữ liệu, chính sách cho phép ghi log, khả năng chứa bí mật, quyền xem và thời gian lưu log. Hai chuỗi dùng cùng hàm logger nhưng khác mức độ rủi ro. Ngay cả correlationId cũng cần được thiết kế để không lộ dữ liệu nhạy cảm.
+**Hint:** Determine data provenance and sensitivity, logging allowlist policy, secret exposure potential, log viewers, and retention. Two strings hitting the same logger function carry completely different risks. Even `correlationId` should be designed not to leak sensitive details.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-**“SAST báo High tức là chắc chắn bị khai thác được.”** Không đúng. SAST phát hiện mẫu hoặc luồng dữ liệu theo khả năng phân tích; cần kiểm tra điều kiện, quyền và tác động thật. Tuy vậy, cảnh báo nghiêm trọng không nên bị trì hoãn vô hạn vì thiếu bằng chứng khai thác.
+**"SAST says High, so it is definitely exploitable."** Incorrect. SAST detects patterns or data flows within its analysis limits; check real conditions, permissions, and impact. Still, serious warnings should not linger indefinitely just waiting for exploit demos.
 
-**“Không có cảnh báo thì đã an toàn.”** Sai. Thiếu phân quyền, logic nghiệp vụ sai, cấu hình công khai, vấn đề quyền sở hữu dữ liệu và hành vi theo thời gian có thể không bị nhận ra qua static rules.
+**"No alerts means we are safe."** Wrong. Missing authorization, flawed business logic, public misconfigurations, data-ownership bugs, and time-dependent races often evade static rules.
 
-**“Dữ liệu nội bộ đều đáng tin.”** Không. Dữ liệu từ database, message broker hay service khác có thể có nguồn gốc từ người dùng, từ phiên bản cũ, từ quy trình nhập liệu hoặc từ tài khoản bị xâm nhập.
+**"Internal data is always trustworthy."** No. Data from databases, message brokers, or sibling services can originate from users, legacy versions, import pipelines, or compromised accounts.
 
-**“Chỉ cần validate đầu vào là xong mọi lỗ hổng.”** Không. Parameter binding, output encoding, quyền theo đối tượng, xác thực máy chủ, phân tách tenant và cơ chế retry an toàn giải quyết những vấn đề khác nhau.
+**"Validating inputs fixes all vulnerabilities."** No. Parameter binding, output encoding, object-level authorization, server verification, tenant isolation, and safe retries solve distinct problems.
 
-**“Có WAF nên không cần sửa query nguy hiểm.”** Không. WAF có thể là biện pháp giảm thiểu bổ sung; nó không thay thế cách xử lý dữ liệu đúng tại sink, cũng không bảo đảm bảo vệ mọi đường truy cập.
+**"We have a WAF, so we don't need to fix risky queries."** No. A WAF can serve as supplementary mitigation; it does not replace safe handling at the sink or guarantee protection across every access path.
 
-**“Điểm CVSS thấp nghĩa là luôn có thể bỏ qua.”** Không. Rủi ro với một hệ thống có dữ liệu trọng yếu hoặc nhiều phụ thuộc nghiệp vụ có thể khác đánh giá kỹ thuật nền tảng; cũng phải xem khả năng khai thác và các kiểm soát có hiệu lực.
+**"Low CVSS means always ignorable."** No. Risk to systems holding critical assets or business dependencies can diverge from baseline technical scores; also weigh exploitability and active controls.
 
-**“Cần chứng minh bằng cách khai thác production.”** Không. Có thể dùng phân tích luồng dữ liệu, hợp đồng, test an toàn ở môi trường được phép và review cấu hình. Không nên gây tác động không cần thiết để xác nhận một rủi ro đã có đủ bằng chứng.
+**"We must prove it by exploiting production."** No. Use data-flow analysis, contract checks, safe tests in authorized environments, and config reviews. Never cause unnecessary harm just to prove an already well-evidenced risk.
 
-**“Không thể khai thác hôm nay thì không có việc phải làm.”** Không hẳn. Mẫu nguy hiểm có thể gây khó bảo trì và trở thành lỗ hổng khi nguồn dữ liệu, quyền hoặc phạm vi triển khai đổi. Nên sửa nguyên nhân gốc hoặc ghi rõ điều kiện xem lại.
+**"Unexploitable today means nothing to do."** Not necessarily. Dangerous patterns hurt maintainability and turn into vulnerabilities when data sources, privileges, or deployment scopes shift. Fix root causes or document review triggers.
 
-**“Bảo mật tốt thì mã chắc dễ bảo trì.”** Không mặc nhiên. Một cơ chế phòng vệ dàn trải, lặp quy tắc quyền ở nhiều nơi có thể khó thay đổi và dễ sửa thiếu. Nên đặt kiểm soát tại ranh giới rõ ràng, ghi hợp đồng và viết test phù hợp.
+**"Secure code is automatically maintainable code."** Not by default. Scattered defenses duplicating permission rules everywhere become hard to change and easy to miss. Place controls at clear boundaries, document contracts, and write matching tests.
 
-## 14. Checklist review: từ mã đáng ngờ tới rủi ro có căn cứ
+## 14. Review Checklist: From Suspicious Code to Evidenced Risk
 
-Trước khi ưu tiên hoặc đóng một cảnh báo, hãy trả lời:
+Before prioritizing or closing an alert, answer:
 
-1. **Mẫu gì?** Quy tắc nào báo, loại thao tác nhạy cảm là gì?
-2. **Nguồn nào?** Ai kiểm soát dữ liệu hoặc hành động đưa vào đường xử lý?
-3. **Đường đi nào?** Có đường khả thi từ điểm vào tới sink, có điều kiện hoặc trạng thái đặc biệt không?
-4. **Ranh giới nào?** Dữ liệu có đi qua vùng quyền khác nhau, tenant khác nhau hoặc thành phần ngoài không?
-5. **Quy tắc bảo mật nào?** Tính bí mật, toàn vẹn, sẵn sàng hay yêu cầu phân quyền cụ thể nào phải giữ?
-6. **Tài sản gì?** Dữ liệu, tiền, bí mật, năng lực thực thi hoặc hoạt động nghiệp vụ nào bị ảnh hưởng?
-7. **Kiểm soát có hiệu lực?** Đã kiểm tra chính sách và triển khai thật, không chỉ nhìn tên lớp/hàm?
-8. **Phạm vi và khả năng?** Điều kiện tiên quyết, người có thể tiếp cận, số đối tượng và quy mô hệ quả?
-9. **Bằng chứng nào?** Mã, test, luồng dữ liệu, cấu hình, số liệu quan sát và độ chắc chắn của kết luận?
-10. **Hành động và chủ sở hữu?** Sửa nguyên nhân gốc, giảm quyền, test hồi quy, triển khai và đánh giá rủi ro còn lại?
-11. **Khi nào xem lại?** Quyền, dữ liệu, nguồn đầu vào, phụ thuộc, phiên bản hoặc mục đích sử dụng thay đổi có kích hoạt rà soát không?
+1. **What pattern?** Which rule triggered, and what sensitive operation is involved?
+2. **What source?** Who controls the data or action entering the flow?
+3. **What path?** Is there a reachable path from entry to sink, and under what conditions or states?
+4. **What boundaries?** Does data cross privilege zones, tenant boundaries, or external components?
+5. **What security property?** Confidentiality, integrity, availability, or specific authorization rule?
+6. **What assets?** Which data, funds, secrets, execution rights, or business operations are exposed?
+7. **Are controls effective?** Verified in real config and implementation, not just assumed from class/method names?
+8. **What scope and likelihood?** Preconditions, reachable actors, affected records, and blast radius?
+9. **What evidence?** Code, tests, data flows, configs, telemetry, and confidence level?
+10. **Actions and owner?** Root-cause fix, privilege reduction, regression tests, deployment, and residual-risk review?
+11. **When to revisit?** Do changes in privileges, data, input sources, dependencies, versions, or usage trigger re-review?
 
-Một ghi nhận hữu ích có thể dùng cấu trúc **Phát hiện → Bối cảnh → Đường tác động → Tài sản và hậu quả → Kiểm soát → Mức chắc chắn → Phương án xử lý → Bằng chứng xác nhận**. Cấu trúc này giúp nhóm tránh hai sai lầm đối lập: sửa hàng loạt theo nhãn cảnh báo mà không hiểu hệ thống, hoặc gạt bỏ điểm yếu chỉ vì chưa thấy sự cố.
+A helpful documentation format is **Finding → Context → Impact Path → Assets & Consequences → Controls → Confidence → Remediation → Verification Evidence**. This structure helps teams avoid two opposite errors: blindly mass-patching by alert labels without understanding the system, or dismissing weaknesses merely because no incident has happened yet.
 
-## 15. Kết luận
+## 15. Conclusion
 
-**Mẫu mã nguy hiểm là dấu hiệu để đặt câu hỏi; rủi ro thực tế là kết luận về hệ thống, quyền, dữ liệu và tác động trong một bối cảnh xác định.** Nhận diện mẫu bằng công cụ rất hữu ích, nhưng cần bổ sung phân tích luồng dữ liệu, mô hình đe dọa, kiểm tra hợp đồng và kiểm thử hành vi bảo mật để biết điều gì thật sự cần được bảo vệ.
+**A dangerous code pattern is a cue to ask questions; real risk is a conclusion about the system, privileges, data, and impact within a defined context.** Automated pattern detection helps, yet must be paired with data-flow analysis, threat modeling, contract checks, and security testing to understand what truly needs protection.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, cách tiếp cận này khiến mã không chỉ **ít mẫu nguy hiểm hơn**, mà còn **đáng tin cậy hơn trước hành vi ngoài dự kiến, dễ hiểu hơn về ranh giới trách nhiệm và dễ thay đổi hơn khi môi trường hoặc mối đe dọa thay đổi**. Bảo mật hiệu quả là bảo vệ đúng tài sản bằng đúng kiểm soát, dựa trên bằng chứng thay vì chỉ một điểm số hay một cảnh báo tự động.
+In **CODE_QUALITY_FUNDAMENTALS**, this mindset leaves code not only with **fewer dangerous patterns**, but **more reliable against unexpected inputs, clearer in responsibility boundaries, and easier to evolve as environments or threats change**. Effective security protects the right assets with the right controls, grounded in evidence rather than a single score or automated alert.

@@ -1,22 +1,22 @@
-# `src/main/java` và tổ chức package mã nguồn chính trong dự án Maven
+# `src/main/java` and Main Source Package Organization in a Maven Project
 
-## 1. `src/main/java` là gì và vì sao Maven cần cấu trúc này?
+## 1. What is `src/main/java` and why does Maven need this structure?
 
-Trong dự án Java dùng Apache Maven, `src/main/java` là **thư mục gốc của mã nguồn Java thuộc sản phẩm chính** (main source root). Các lớp và giao diện ở đây được biên dịch để tạo chương trình hoặc thư viện mà dự án phát hành.
+In a Java project using Apache Maven, `src/main/java` is the **root directory of Java source code belonging to the main product** (main source root). The classes and interfaces here are compiled to produce the application or library that the project delivers.
 
-Maven theo nguyên tắc **convention over configuration**: nếu dự án đi theo bố cục chuẩn, không cần khai báo thủ công chỗ tìm mã Java trong `pom.xml`. Maven xác định đường dẫn tương đối từ **thư mục chứa `pom.xml` của module hiện tại**:
+Maven follows the **convention over configuration** principle: if the project follows the standard layout, there is no need to manually declare where to find Java sources in `pom.xml`. Maven resolves relative paths from **the directory containing the `pom.xml` of the current module**:
 
-- `src/main/java`: mã nguồn Java chính, ví dụ `App.java`, `OrderService.java`.
-- `src/main/resources`: tài nguyên chính, ví dụ file cấu hình và dữ liệu cần nằm trên classpath.
-- `src/test/java`: mã nguồn test; tách biệt với mã nguồn sản phẩm.
-- `src/test/resources`: tài nguyên phục vụ test.
-- `target/classes`: tệp `.class` đã biên dịch từ mã Java chính và các tài nguyên chính đã được copy.
-- `target/test-classes`: tệp `.class` của test và tài nguyên test (sau các pha build tương ứng).
-- `target/*.jar` hoặc artifact tương ứng: sản phẩm của bước đóng gói, tùy `packaging`.
+- `src/main/java`: main Java source code, e.g., `App.java`, `OrderService.java`.
+- `src/main/resources`: main resources, e.g., configuration files and data that need to be on the classpath.
+- `src/test/java`: test source code, separated from production source code.
+- `src/test/resources`: resources used for testing.
+- `target/classes`: compiled `.class` files from main Java code and copied main resources.
+- `target/test-classes`: test `.class` files and test resources (after the corresponding build phases).
+- `target/*.jar` or corresponding artifact: the output of the packaging step, depending on `packaging`.
 
-`src/main/java` là **đường dẫn tương đối trong cây dự án**, không phải tên Java package. `src`, `main` và `java` chỉ là phần của quy ước thư mục Maven; package thực sự bắt đầu ở **bên dưới** `src/main/java`.
+`src/main/java` is a **relative path within the project tree**, not a Java package name. `src`, `main`, and `java` are merely part of the Maven directory convention; the actual package begins **underneath** `src/main/java`.
 
-Ví dụ cây thư mục:
+Example directory tree:
 
 ```text
 catalog-demo/
@@ -34,55 +34,55 @@ catalog-demo/
 │   └── test/
 │       ├── java/
 │       └── resources/
-└── target/                     # Maven tạo sau khi build
+└── target/                     # Created by Maven after building
 ```
 
-Trong ví dụ, `App.java` mang package `com.example.catalog`, còn `GreetingService.java` mang package `com.example.catalog.service`. Hai package là **hai namespace khác nhau**, dù một tên có tiền tố của tên kia.
+In this example, `App.java` has the package `com.example.catalog`, while `GreetingService.java` has the package `com.example.catalog.service`. The two packages are **two distinct namespaces**, even though one name is a prefix of the other.
 
-## 2. Maven tìm mã Java và tạo output như thế nào?
+## 2. How Does Maven Find Java Code and Produce Output?
 
-Với dự án có `packaging` là `jar` (hoặc mặc định là `jar`), Maven liên kết các goal của plugin với vòng đời build:
+For a project with `jar` packaging (or defaulting to `jar`), Maven binds plugin goals to the build lifecycle:
 
-1. Ở pha `process-resources`, Maven xử lý/copy tài nguyên thuộc `src/main/resources` sang `target/classes`.
-2. Ở pha `compile`, `maven-compiler-plugin` gọi trình biên dịch Java để biên dịch nguồn thuộc `src/main/java` và tạo tệp `.class` dưới `target/classes`.
-3. Ở các pha tiếp theo, Maven có thể biên dịch test dưới `src/test/java`, chạy test và đóng gói sản phẩm.
+1. In the `process-resources` phase, Maven processes/copies resources from `src/main/resources` to `target/classes`.
+2. In the `compile` phase, `maven-compiler-plugin` invokes the Java compiler to compile sources under `src/main/java` and generate `.class` files under `target/classes`.
+3. In subsequent phases, Maven can compile tests under `src/test/java`, run tests, and package the deliverable.
 
-Ví dụ `src/main/java/com/example/catalog/App.java` chứa lớp `com.example.catalog.App`. Tệp biên dịch thông thường là:
+For example, `src/main/java/com/example/catalog/App.java` contains the class `com.example.catalog.App`. The typical compiled file is:
 
 ```text
 target/classes/com/example/catalog/App.class
 ```
 
-Khi tạo JAR thông thường, đường dẫn entry của lớp trong JAR giữ cấu trúc tương ứng:
+When creating a standard JAR, the class entry path inside the JAR preserves the corresponding structure:
 
 ```text
 com/example/catalog/App.class
 ```
 
-Không nhầm mã nguồn với output: **chỉnh sửa mã ở `src/main/java`**, không sửa `.class` tại `target/classes`; thư mục `target` được sinh lại và thường bị bỏ qua trong Git.
+Do not confuse source code with output: **edit code in `src/main/java`**, never edit `.class` files in `target/classes`; the `target` directory is regenerated and is typically ignored in Git.
 
-Đường dẫn nguồn và output mặc định có thể cấu hình qua `pom.xml`/plugin, nhưng chỉ thay đổi khi có yêu cầu thực tế. Dùng cấu trúc mặc định giúp công cụ, IDE và các thành viên dự án hiểu cùng một bố cục.
+Default source and output paths can be configured via `pom.xml`/plugins, but should only be changed when there is an actual requirement. Using the default layout helps tools, IDEs, and team members understand the same structure.
 
-## 3. Quy tắc ánh xạ package Java sang cây thư mục
+## 3. Rules for Mapping Java Packages to Directory Trees
 
-Dòng khai báo package ở đầu tệp xác định namespace của một kiểu Java:
+The `package` declaration at the top of a file defines the namespace of a Java type:
 
 ```java
 package com.example.catalog;
 ```
 
-Theo quy ước chuẩn, các dấu chấm `.` trong package chuyển thành các cấp thư mục, tính từ **source root**:
+By standard convention, dots `.` in the package name map to directory levels starting from the **source root**:
 
-| Khai báo trong nguồn | Đường dẫn tệp từ gốc dự án |
+| Declaration in source | File path from project root |
 | --- | --- |
 | `package com.example.catalog;` | `src/main/java/com/example/catalog/App.java` |
 | `package com.example.catalog.service;` | `src/main/java/com/example/catalog/service/GreetingService.java` |
 | `package com.example.catalog.model;` | `src/main/java/com/example/catalog/model/Item.java` |
 | `package org.acme.billing.api;` | `src/main/java/org/acme/billing/api/BillingApi.java` |
 
-Phần cuối tên tệp còn phải tuân thủ quy tắc Java: nếu một tệp khai báo một lớp top-level `public class App` thì tên file phải là `App.java`, đúng chữ hoa/chữ thường. Trên hệ thống phân biệt chữ hoa, `app.java` và `App.java` là hai tên khác nhau.
+The final filename must also obey Java rules: if a file declares a top-level `public class App`, the filename must be `App.java`, matching exact uppercase/lowercase. On case-sensitive filesystems, `app.java` and `App.java` are two different names.
 
-**Ví dụ đúng:**
+**Valid project organization example:**
 
 ```text
 src/main/java/com/example/catalog/service/GreetingService.java
@@ -95,7 +95,7 @@ public class GreetingService {
 }
 ```
 
-**Ví dụ sai về tổ chức dự án (dù một số lệnh biên dịch thủ công có thể chấp nhận vị trí khác):**
+**Incorrect project organization example (even though some manual compilation commands might accept a different location):**
 
 ```text
 src/main/java/com/example/catalog/GreetingService.java
@@ -105,36 +105,36 @@ src/main/java/com/example/catalog/GreetingService.java
 package com.example.catalog.service;
 ```
 
-Java package được xác định bởi câu lệnh `package`, không được suy ra trực tiếp từ vị trí file như một quy tắc ngôn ngữ tuyệt đối. Tuy vậy, để Maven/IDE và các công cụ tìm nguồn hoạt động nhất quán, **hãy đặt đường dẫn trùng với cấu trúc package**. Không cần khai báo mỗi folder là một source root riêng.
+A Java package is determined by the `package` statement, not inferred strictly from the file location as an absolute language rule. However, for Maven, IDEs, and source-lookup tools to behave consistently, **match the directory path to the package structure**. Do not declare every folder as a separate source root.
 
-Ngoài ra, hãy tránh bỏ dòng `package`: lớp sẽ thuộc **unnamed/default package**, khó tổ chức, khó import từ lớp thuộc named package và không phù hợp dự án Java lớn.
+Also, avoid omitting the `package` statement: the class would belong to the **unnamed/default package**, which is hard to organize, hard to import from classes in named packages, and unsuitable for larger Java projects.
 
-## 4. Chọn tên package: gọn, hợp lệ, dễ phát triển
+## 4. Choosing Package Names: Concise, Valid, and Maintainable
 
-Quy ước Java thường dùng **tên miền đảo ngược** để giảm xung đột:
+Java convention typically uses **reverse domain names** to reduce naming collisions:
 
-- Tổ chức sở hữu tên miền `example.com` → tiền tố minh họa `com.example`.
-- Ứng dụng catalog → `com.example.catalog`.
-- Mã xử lý nghiệp vụ → `com.example.catalog.service`.
-- Mô hình dữ liệu → `com.example.catalog.model`.
-- API công khai → `com.example.catalog.api`.
+- An organization owning `example.com` → illustrative prefix `com.example`.
+- Catalog application → `com.example.catalog`.
+- Business logic code → `com.example.catalog.service`.
+- Data models → `com.example.catalog.model`.
+- Public API → `com.example.catalog.api`.
 
-Quy ước quan trọng:
+Key conventions:
 
-- Dùng chữ thường cho các thành phần package, ví dụ `com.example.order`; tránh `com.Example.Order`.
-- Mỗi thành phần phải là một định danh Java hợp lệ; tránh dấu gạch nối (`order-service`), dấu cách, ký tự đầu là chữ số và keyword Java.
-- Tên package nên phản ánh **quyền sở hữu và phạm vi nghiệp vụ**, không cần chứa tên mọi công cụ sử dụng.
-- Có thể chia theo tính năng (`catalog`, `customer`, `billing`) hoặc vai trò (`service`, `repository`, `api`) tùy quy mô và kiến trúc; giữ cách chia nhất quán.
-- Tránh đẩy tất cả lớp vào `com.example.util` hoặc chia quá nhiều tầng khi chưa có ranh giới rõ ràng.
-- Tránh sử dụng tiền tố nền tảng dành riêng như `java.*` cho ứng dụng.
+- Use lowercase for package segments, e.g., `com.example.order`; avoid `com.Example.Order`.
+- Each segment must be a valid Java identifier; avoid hyphens (`order-service`), spaces, starting with digits, and Java keywords.
+- Package names should reflect **ownership and business scope**, and do not need to include the names of every tool used.
+- You can organize by feature (`catalog`, `customer`, `billing`) or by role (`service`, `repository`, `api`) depending on scale and architecture; keep the scheme consistent.
+- Avoid dumping all classes into `com.example.util` or creating too many layers before clear boundaries exist.
+- Avoid using reserved platform prefixes such as `java.*` for application code.
 
-Đừng nhầm tên package với Maven coordinates. `groupId`, `artifactId`, `version` xác định **artifact Maven**, còn câu lệnh `package` xác định **namespace Java**. Chẳng hạn, artifact `com.example:catalog-demo:1.0.0` có thể chứa lớp `com.example.catalog.App`; `artifactId` không nhất thiết phải trùng một phần tên package.
+Do not confuse package names with Maven coordinates. `groupId`, `artifactId`, and `version` identify a **Maven artifact**, whereas the `package` statement defines a **Java namespace**. For instance, the artifact `com.example:catalog-demo:1.0.0` can contain the class `com.example.catalog.App`; `artifactId` does not have to match part of the package name.
 
-## 5. Ví dụ hoàn chỉnh Java 17: hai package trong một module Maven
+## 5. Complete Java 17 Example: Two Packages in One Maven Module
 
-Tạo một thư mục `catalog-demo` và lưu **đúng ba tệp** sau. Ví dụ không cần thư viện bên ngoài; yêu cầu JDK 17+ và Apache Maven phù hợp.
+Create a `catalog-demo` directory and save the **exact three files** below. The example requires no external libraries; it requires JDK 17+ and a compatible Apache Maven installation.
 
-### 5.1. `pom.xml` ở thư mục gốc
+### 5.1. `pom.xml` at the Root Directory
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -165,7 +165,7 @@ Tạo một thư mục `catalog-demo` và lưu **đúng ba tệp** sau. Ví dụ
 </project>
 ```
 
-`maven.compiler.release=17` yêu cầu trình biên dịch tạo bytecode/API mục tiêu Java 17; bản thân lệnh Maven vẫn phải chạy trên JDK đáp ứng yêu cầu. Phiên bản plugin `3.14.1` được ghi cố định ở đây để ví dụ có thể lặp lại; không có nghĩa dự án luôn phải dùng phiên bản đó. Thuộc tính `project.build.sourceEncoding` đặt encoding nguồn (ví dụ này dùng UTF-8).
+`maven.compiler.release=17` instructs the compiler to emit bytecode and target APIs for Java 17; the Maven command itself must still run on a JDK that meets this requirement. The plugin version `3.14.1` is pinned here so the example is reproducible; it does not mean every project must always use that exact version. The `project.build.sourceEncoding` property sets the source encoding (UTF-8 in this example).
 
 ### 5.2. `src/main/java/com/example/catalog/service/GreetingService.java`
 
@@ -179,7 +179,7 @@ public class GreetingService {
 }
 ```
 
-Lớp nằm trong package `com.example.catalog.service`, có phương thức `public` để mã từ package khác gọi. Đây là một lớp Java chính thức sẽ được Maven biên dịch.
+The class resides in package `com.example.catalog.service` and has a `public` method so code from another package can call it. This is a proper Java class that Maven will compile.
 
 ### 5.3. `src/main/java/com/example/catalog/App.java`
 
@@ -196,47 +196,47 @@ public class App {
 }
 ```
 
-`App` nằm trong package khác `GreetingService`, vì vậy dùng `import` kèm tên đầy đủ để gọi lớp. Java cũng cho phép viết `new com.example.catalog.service.GreetingService()` trực tiếp, nhưng `import` giúp mã dễ đọc.
+`App` is in a different package from `GreetingService`, so it uses `import` with the fully qualified name to reference the class. Java also allows writing `new com.example.catalog.service.GreetingService()` directly, but `import` keeps the code readable.
 
-### 5.4. Biên dịch và chạy
+### 5.4. Compiling and Running
 
-Trong terminal ở thư mục chứa `pom.xml`:
+In a terminal inside the directory containing `pom.xml`:
 
 ```bash
 mvn -B -ntp clean package
 java -cp target/classes com.example.catalog.App
 ```
 
-**Stdout của riêng lệnh `java` thứ hai:**
+**Stdout of the second `java` command alone:**
 
 ```text
 Hello, Maven!
 ```
 
-Lệnh `mvn` thứ nhất còn hiển thị log Maven; không nên nhầm log đó với stdout của chương trình. Sau khi compile, ta có thể thấy:
+The first `mvn` command also prints Maven logs; do not confuse those logs with the program's stdout. After compilation, you should see:
 
 ```text
 target/classes/com/example/catalog/App.class
 target/classes/com/example/catalog/service/GreetingService.class
 ```
 
-Một cách chạy tương đương sau pha `package`:
+An equivalent way to run after the `package` phase:
 
 ```bash
 java -cp target/catalog-demo-1.0.0.jar com.example.catalog.App
 ```
 
-Vì POM mẫu **chưa khai báo `Main-Class` trong manifest**, `java -jar target/catalog-demo-1.0.0.jar` không phải lệnh chạy phù hợp với ví dụ này. Dùng `-cp` và tên lớp đầy đủ (fully qualified class name) như trên.
+Because the sample POM **does not declare `Main-Class` in the manifest**, `java -jar target/catalog-demo-1.0.0.jar` is not an appropriate run command for this example. Use `-cp` and the fully qualified class name as shown above.
 
-Nếu dự án đã cung cấp Maven Wrapper, có thể thay `mvn` bằng `./mvnw` (Linux/macOS) hoặc `.\mvnw.cmd` (Windows), nhưng không phải dự án Maven nào cũng có sẵn Wrapper.
+If the project provides a Maven Wrapper, you can replace `mvn` with `./mvnw` (Linux/macOS) or `.\mvnw.cmd` (Windows), though not every Maven project includes a Wrapper.
 
-## 6. Hiểu `import`, phạm vi truy cập và package con
+## 6. Understanding `import`, Access Scope, and Subpackages
 
-Các lớp thuộc **cùng một package** có thể tham chiếu nhau bằng tên ngắn mà không cần `import`. Lớp thuộc package khác thường cần `import` hoặc tên lớp đầy đủ.
+Classes in the **same package** can reference one another by their short names without an `import`. Classes in different packages normally require an `import` or the fully qualified class name.
 
-Điểm dễ nhầm: `com.example.catalog` và `com.example.catalog.service` là **hai package độc lập**. Việc package thứ hai có tên bắt đầu bằng package thứ nhất **không có nghĩa** chúng chia sẻ quyền truy cập package-private.
+Common misconception: `com.example.catalog` and `com.example.catalog.service` are **two independent packages**. The fact that the second package name begins with the first **does not mean** they share package-private access.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.catalog.service;
@@ -248,35 +248,35 @@ class InternalFormatter {
 }
 ```
 
-`InternalFormatter` không có modifier `public` và phương thức `normalize` cũng có phạm vi package-private. Một lớp ở `com.example.catalog` không thể sử dụng chúng trực tiếp, dù cùng nằm dưới cây thư mục `com/example/catalog`. Đây là đặc tính của Java, không phải giới hạn riêng của Maven.
+`InternalFormatter` has no `public` modifier, and the `normalize` method is also package-private. A class in `com.example.catalog` cannot use them directly, even though both live under the `com/example/catalog` directory tree. This is a Java language rule, not a Maven-specific limitation.
 
-Ở chiều ngược lại, đặt mọi lớp thành `public` chỉ để tiện gọi cũng có thể tạo API rộng không cần thiết. Khi thiết kế package, nên xác định lớp nào thực sự cần công khai, lớp nào chỉ là chi tiết triển khai trong package của nó.
+Conversely, making every class `public` just for convenience can expose an unnecessarily wide API. When designing packages, decide which classes genuinely need to be public and which are implementation details internal to their package.
 
-## 7. Phân biệt mã chính, tài nguyên và mã test
+## 7. Distinguishing Main Code, Resources, and Test Code
 
-`src/main/java` chỉ dành cho **mã Java chính**. Các nội dung liên quan nằm ở các vùng khác:
+`src/main/java` is solely for **main Java code**. Related content lives in other areas:
 
-| Thư mục | Nội dung điển hình | Vai trò khi build |
+| Directory | Typical contents | Build role |
 | --- | --- | --- |
-| `src/main/java` | `.java` ứng dụng/thư viện | Biên dịch thành `target/classes`, được đóng gói tùy loại artifact |
-| `src/main/resources` | `.properties`, `.xml`, tài nguyên text, template | Copy/đưa vào main classpath, thường cùng JAR |
-| `src/test/java` | Unit test, integration-oriented test code tùy plugin | Biên dịch riêng thành `target/test-classes` |
-| `src/test/resources` | Dữ liệu test và cấu hình test | Đưa vào test classpath, thường không nằm trong JAR sản phẩm |
-| `target/` | Lớp đã biên dịch, report, JAR và file trung gian | Output sinh tự động; không là nguồn sửa chính |
+| `src/main/java` | Application/library `.java` files | Compiled to `target/classes`, packaged according to artifact type |
+| `src/main/resources` | `.properties`, `.xml`, text resources, templates | Copied/placed onto the main classpath, usually bundled in the JAR |
+| `src/test/java` | Unit tests, integration-oriented test code depending on plugins | Compiled separately into `target/test-classes` |
+| `src/test/resources` | Test data and test configuration | Placed onto the test classpath, normally excluded from the production JAR |
+| `target/` | Compiled classes, reports, JARs, and intermediate files | Auto-generated output; not an editing source |
 
-Ví dụ `src/main/resources/com/example/catalog/messages.properties` sẽ được copy tương đối vào `target/classes/com/example/catalog/messages.properties`. Code có thể tải tài nguyên qua classpath, không nên dùng đường dẫn tuyệt đối của máy lập trình.
+For example, `src/main/resources/com/example/catalog/messages.properties` is copied to `target/classes/com/example/catalog/messages.properties`. Code can load resources from the classpath rather than relying on absolute developer machine paths.
 
-Test cho `GreetingService` thường nằm tại:
+Tests for `GreetingService` usually reside at:
 
 ```text
 src/test/java/com/example/catalog/service/GreetingServiceTest.java
 ```
 
-Nó có thể khai báo cùng package `com.example.catalog.service` để tổ chức dễ đối chiếu, nhưng vẫn ở **source root test**; package giống nhau không làm mã test tự động trở thành mã sản phẩm. Test framework như JUnit cần dependency/test plugin thích hợp; bài ví dụ ở trên không tự nhận đã cung cấp bộ test hoàn chỉnh.
+It can declare the same package `com.example.catalog.service` for easy correspondence, while still remaining in the **test source root**; sharing a package name does not automatically make test code part of production code. Test frameworks like JUnit require appropriate test dependencies and plugins; the example above does not claim to include a complete test suite.
 
-## 8. Tổ chức nhiều package khi dự án lớn dần
+## 8. Organizing Multiple Packages as a Project Grows
 
-Không bắt buộc mọi dự án dùng một mô hình cố định. Ví dụ với phạm vi ứng dụng catalog:
+Not every project is forced into a single fixed layout. For example, within a catalog application scope:
 
 ```text
 src/main/java/com/example/catalog/
@@ -290,7 +290,7 @@ src/main/java/com/example/catalog/
     └── ItemRepository.java
 ```
 
-Cách chia theo vai trò giúp định vị nhanh API, model, nghiệp vụ và lưu trữ. Với ứng dụng nhiều tính năng độc lập, cũng có thể chia theo feature:
+Splitting by role helps quickly locate APIs, models, business logic, and persistence. For an application with many independent features, you can also split by feature:
 
 ```text
 src/main/java/com/example/shop/
@@ -304,13 +304,13 @@ src/main/java/com/example/shop/
     └── CustomerService.java
 ```
 
-Các tên lớp trên **chỉ là minh họa tổ chức**, không phải một chương trình có thể biên dịch độc lập. Đừng nhầm cấu trúc thư mục đẹp với ranh giới module hay kiểm soát dependency: Java package là namespace/ranh giới truy cập; **module Maven** được xác định bởi `pom.xml` và quan hệ module/dependency. Thiết kế phụ thuộc vẫn phải được quản lý bằng code, API và Maven dependencies.
+The class names above **are solely organizational illustrations**, not an independently compilable program. Do not confuse a neat directory structure with module boundaries or dependency enforcement: Java packages are namespaces/access boundaries; **Maven modules** are defined by `pom.xml` and module/dependency relationships. Dependency design still has to be managed through code, APIs, and Maven dependencies.
 
-Trong **dự án Maven đa module**, mỗi module Java thông thường có một `pom.xml` và **`src/main/java` riêng**:
+In a **multi-module Maven project**, each standard Java module has its own `pom.xml` and **its own `src/main/java`**:
 
 ```text
 shop-parent/
-├── pom.xml                       # POM aggregator, thường packaging=pom
+├── pom.xml                       # aggregator POM, typically packaging=pom
 ├── catalog-service/
 │   ├── pom.xml
 │   └── src/main/java/...
@@ -319,53 +319,53 @@ shop-parent/
     └── src/main/java/...
 ```
 
-Đặt mã dưới `shop-parent/src/main/java` không tự khiến chúng thuộc cả hai module con. Tương tự, hai module khác nhau có package tên giống nhau không làm Maven tự tạo dependency giữa chúng.
+Placing code under `shop-parent/src/main/java` does not automatically make it belong to both child modules. Similarly, two different modules having packages with the same name does not cause Maven to create a dependency between them.
 
-## 9. Đổi tên package và di chuyển nguồn an toàn
+## 9. Safely Renaming Packages and Moving Sources
 
-Khi đổi `com.example.catalog.service` sang `com.example.catalog.application`, phải cập nhật **cả đường dẫn nguồn và khai báo `package`**, sau đó sửa mọi `import`/tham chiếu tương ứng. Nếu dùng IDE, ưu tiên thao tác **Refactor > Move/Rename** có khả năng cập nhật tham chiếu.
+When changing `com.example.catalog.service` to `com.example.catalog.application`, you must update **both the source path and the `package` declaration**, then fix all corresponding `import` statements and references. If using an IDE, prefer **Refactor > Move/Rename** operations that update references automatically.
 
-Một quy trình bảo trì hợp lý:
+A sensible maintenance workflow:
 
-1. Xác định package hiện tại và các nơi tham chiếu lớp đó, kể cả test.
-2. Di chuyển tệp `.java` sang thư mục ứng với package mới.
-3. Cập nhật `package`, `import` và chuỗi tên lớp đầy đủ được dùng trong cấu hình/reflection nếu có.
-4. Kiểm tra tài nguyên liên quan bằng classpath và các test trong `src/test/java`.
-5. Chạy `mvn clean verify` (hoặc Wrapper tương ứng); đánh giá lỗi biên dịch/test trước khi commit.
+1. Identify the current package and all references to the class, including tests.
+2. Move the `.java` file to the directory corresponding to the new package.
+3. Update `package`, `import`, and any fully qualified class name strings used in configuration or reflection if present.
+4. Check related classpath resources and tests in `src/test/java`.
+5. Run `mvn clean verify` (or the corresponding Wrapper); review compiler/test errors before committing.
 
-Không di chuyển mã nguồn vào `target` để chữa lỗi đường dẫn; Maven có thể xóa `target` trong bước `clean`. Không sửa mã `.class` sau build.
+Do not move source code into `target` to fix path errors; Maven can delete `target` during `clean`. Never edit `.class` files after building.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Điều cần kiểm tra | Cách sửa |
+| Symptom | What to check | How to fix |
 | --- | --- | --- |
-| `No sources to compile` | File nằm ngoài `src/main/java` hoặc đang chạy Maven từ POM/module khác; source root bị cấu hình lệch. | Đặt nguồn đúng root của module, chạy `mvn compile` từ đúng POM. |
-| `package ... does not exist` | Import sai tên, file thuộc package khác, dependency thiếu hoặc nguồn ở module khác chưa được khai báo. | So khớp `package`/`import`, kiểm tra dependency Maven và đường dẫn nguồn. |
-| `cannot find symbol` | Sai tên lớp/phương thức, chưa import, class chưa được compile hoặc thiếu dependency. | Đọc lỗi cụ thể, kiểm tra tên đúng chữ hoa/chữ thường và phạm vi `public`. |
-| `class App is public, should be declared in a file named App.java` | Tên file và top-level public class không trùng. | Đổi tên file thành `App.java`. |
-| `Could not find or load main class` | Dùng tên lớp thiếu package hoặc classpath sai. | Chạy `java -cp target/classes com.example.catalog.App` sau `mvn compile`. |
-| `java -jar ...` báo thiếu main manifest | JAR không được cấu hình `Main-Class`. | Với ví dụ này dùng `java -cp ... com.example.catalog.App`; cấu hình manifest khi có yêu cầu executable JAR. |
-| Test không tìm thấy code chính | Nguồn test/production đặt sai root; build/IDE chưa cập nhật. | Kiểm tra `src/test/java`, `src/main/java` và chạy lại lifecycle phù hợp. |
-| Code bị mất sau `mvn clean` | Vô tình đặt/sửa mã trong `target`. | Chuyển bản nguồn chính vào `src/main/java` và dùng Git để quản lý. |
-| Package con không truy cập được package-private | Xem package con như cùng một package với package cha. | Chọn API `public` cần thiết hoặc tái tổ chức mã có chủ đích. |
+| `No sources to compile` | Files are outside `src/main/java`, Maven is running against a different POM/module, or the source root is misconfigured. | Place sources in the module's proper root and run `mvn compile` from the right POM. |
+| `package ... does not exist` | Misspelled import, file is in another package, missing dependency, or source is in an undeclared module. | Match `package`/`import`, check Maven dependencies and source paths. |
+| `cannot find symbol` | Wrong class/method name, missing import, class not compiled yet, or missing dependency. | Read the specific error, check exact casing and `public` visibility. |
+| `class App is public, should be declared in a file named App.java` | Filename and top-level public class name do not match. | Rename the file to `App.java`. |
+| `Could not find or load main class` | Class name is missing the package or classpath is wrong. | Run `java -cp target/classes com.example.catalog.App` after `mvn compile`. |
+| `java -jar ...` reports no main manifest attribute | The JAR has no `Main-Class` configured. | For this example, use `java -cp ... com.example.catalog.App`; configure the manifest when an executable JAR is needed. |
+| Tests cannot find main code | Test/production sources placed in wrong roots; build/IDE out of sync. | Verify `src/test/java`, `src/main/java`, and re-run the appropriate lifecycle. |
+| Code lost after `mvn clean` | Accidentally placed or edited code inside `target`. | Move canonical sources into `src/main/java` and track them with Git. |
+| Subpackage cannot access package-private members | Treating a subpackage as the same package as its parent package. | Expose the required `public` API or intentionally reorganize the code. |
 
-Nếu build thất bại, hãy đọc **lỗi Maven/Java đầu tiên có liên quan** và đường dẫn file được báo. Việc xóa cache hoặc thay đổi cấu hình POM hàng loạt thường không giải quyết lỗi package/source root.
+If a build fails, read **the first relevant Maven/Java error** and the reported file path. Clearing caches or making sweeping POM changes usually does not fix package or source root errors.
 
-## 11. Checklist tự kiểm tra
+## 11. Self-Check Checklist
 
-Sau khi tạo hoặc chỉnh sửa module Maven, tự xác nhận:
+After creating or modifying a Maven module, verify:
 
-- `pom.xml` nằm tại gốc của module cần build; đang chạy Maven từ đúng thư mục.
-- Mã Java chính nằm dưới `src/main/java`, tài nguyên dưới `src/main/resources`, test dưới `src/test/java`.
-- Mỗi file Java có `package` phù hợp cấu trúc thư mục và tên file phù hợp top-level public class.
-- Khi gọi lớp từ package khác, `import` đúng và quyền truy cập cho phép.
-- Tên package viết thường và phản ánh ranh giới có ích; không nhầm với `groupId`/`artifactId`.
-- `mvn clean compile` hoặc `mvn clean verify` chạy đúng JDK; `target/classes` được sinh, không sửa thủ công.
-- Trong dự án đa module, mỗi nguồn thuộc đúng module và dependency giữa các module được khai báo rõ.
+- `pom.xml` is at the root of the module being built; Maven is being run from the right directory.
+- Main Java code is under `src/main/java`, resources under `src/main/resources`, tests under `src/test/java`.
+- Every Java file has a `package` matching its directory structure and a filename matching its top-level public class.
+- When referencing classes from another package, `import` statements are accurate and access modifiers permit access.
+- Package names are lowercase and reflect useful boundaries; not confused with `groupId`/`artifactId`.
+- `mvn clean compile` or `mvn clean verify` runs with the proper JDK; `target/classes` is generated and not manually edited.
+- In a multi-module project, each source belongs to the correct module and inter-module dependencies are explicitly declared.
 
-**Kết quả cần hiểu:** `src/main/java` giúp Maven xác định **nguồn nào thuộc ứng dụng/thư viện chính**; câu lệnh `package` giúp Java xác định **lớp thuộc namespace nào**. Phối hợp đúng hai quy ước tạo dự án dễ biên dịch, import, kiểm thử, đóng gói và bảo trì.
+**Key takeaway:** `src/main/java` tells Maven **which sources belong to the main application/library**; the `package` statement tells Java **which namespace a class belongs to**. Combining both conventions yields a project that is easy to compile, import, test, package, and maintain.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Apache Maven — Introduction to the Standard Directory Layout](https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout)
 - [Apache Maven — Getting Started Guide](https://maven.apache.org/guides/getting-started/)

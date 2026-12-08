@@ -1,73 +1,73 @@
-# Thiết lập systemd unit và biến môi trường
+# Configuring systemd Units and Environment Variables
 
-Một Tomcat có thể chạy bình thường khi kỹ sư gõ lệnh trong terminal nhưng không khởi động được sau reboot, bị chạy nhầm phiên bản Java, ghi log vào thư mục không có quyền, không dừng được bằng systemctl hoặc liên tục restart khi ứng dụng WAR khởi tạo lỗi. Những sự cố đó thường xuất phát từ **hợp đồng giữa systemd, tiến trình JVM, script Catalina và cấu hình môi trường**, chứ không nhất thiết từ Servlet.
+A Tomcat instance may run normally when an engineer types commands in a terminal, yet fail to start after a reboot, run the wrong Java version, write logs into an unprivileged directory, fail to stop via systemctl, or restart endlessly when the WAR application fails initialization. Those incidents usually stem from **the contract between systemd, the JVM process, Catalina scripts, and environment configuration**, rather than necessarily from the Servlet itself.
 
-Trên Linux dùng systemd, mục tiêu là để systemd quản lý **một tiến trình Tomcat chính**, chạy dưới tài khoản ít quyền, có đường dẫn và biến môi trường minh bạch, khởi động/dừng/restart có giới hạn, phát log quan sát được và có quy trình kiểm chứng sau khi triển khai. Bài này thiết kế một system service thực tế cho Apache Tomcat 10.1; các đường dẫn chỉ là ví dụ và phải được điều chỉnh theo bản phân phối Linux, JDK, topology, phương án lưu log và hệ thống quản lý cấu hình.
+On Linux with systemd, the goal is to have systemd manage **a single main Tomcat process**, running under a least-privilege account, with transparent paths and environment variables, bounded start/stop/restart behavior, observable logs, and a post-deployment verification procedure. This lesson designs a realistic system service for Apache Tomcat 10.1; the paths are examples and must be adjusted to match your Linux distribution, JDK, topology, log storage strategy, and configuration management system.
 
-Bài thuộc chương **Dịch vụ và container** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, trong lộ trình học kiến trúc và vận hành Tomcat như servlet container Java từ Connector, vòng đời Servlet, classloader, WAR, HttpSession và JNDI tới TLS, logging, monitoring, hiệu năng và xử lý sự cố production. Trọng tâm ở đây là **thiết lập systemd unit và biến môi trường**; các phần container chỉ giúp phân biệt quản lý process bằng systemd với quản lý process bởi Docker/Kubernetes, không thay thế chủ đề chính.
+This lesson belongs to the **Services and Containers** chapter of module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, along the learning path for Tomcat architecture and operations as a Java servlet container—from Connectors, Servlet lifecycle, classloaders, WARs, HttpSession, and JNDI to TLS, logging, monitoring, performance, and production troubleshooting. The focus here is **configuring systemd units and environment variables**; container sections serve only to contrast systemd process management with Docker/Kubernetes process management, not to replace the main topic.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader will be able to:
 
-- Giải thích quan hệ giữa systemd service, process JVM, Tomcat Catalina và HTTP readiness.
-- Chọn cách khởi động phù hợp: catalina.sh run dưới Type=simple/exec, thay vì phối Type=forking với startup.sh một cách thiếu kiểm soát.
-- Phân biệt CATALINA_HOME, CATALINA_BASE, JAVA_HOME, JRE_HOME, JAVA_OPTS, CATALINA_OPTS, CATALINA_TMPDIR, CATALINA_PID và các cấu hình môi trường của ứng dụng.
-- Viết một file tomcat-inventory.service và EnvironmentFile với đường dẫn, quyền đọc/ghi, giới hạn tài nguyên, restart policy và log phù hợp.
-- Sử dụng systemctl daemon-reload, enable, start, status, show, cat, restart, stop; dùng journalctl và công cụ JVM/OS để xác minh.
-- Nhận biết startup failure, wrong Java runtime, missing configuration, incorrect permissions, port conflict, failed WAR Context và restart loop.
-- Bảo vệ service account, credentials và dữ liệu; thực hiện thay đổi production có canary/rollback, không để JVM bị quản lý trùng bởi hai service managers.
+- Explain the relationship between a systemd service, the JVM process, Tomcat Catalina, and HTTP readiness.
+- Choose the right startup method: `catalina.sh run` under `Type=simple`/`exec`, rather than combining `Type=forking` with `startup.sh` carelessly.
+- Distinguish `CATALINA_HOME`, `CATALINA_BASE`, `JAVA_HOME`, `JRE_HOME`, `JAVA_OPTS`, `CATALINA_OPTS`, `CATALINA_TMPDIR`, `CATALINA_PID`, and application environment configurations.
+- Write a `tomcat-inventory.service` file and `EnvironmentFile` with appropriate paths, read/write permissions, resource limits, restart policy, and logging.
+- Use `systemctl daemon-reload`, `enable`, `start`, `status`, `show`, `cat`, `restart`, `stop`; use `journalctl` and JVM/OS tools for verification.
+- Recognize startup failures, wrong Java runtimes, missing configurations, incorrect permissions, port conflicts, failed WAR Contexts, and restart loops.
+- Protect service accounts, credentials, and data; execute production changes with canary/rollback without letting two service managers manage the same JVM.
 
-## 2. Kiến trúc từ systemd tới Servlet
+## 2. Architecture from systemd to Servlet
 
 ~~~mermaid
 flowchart TB
     PID1[systemd PID 1] --> U[tomcat-inventory.service]
-    U --> E[Environment và EnvironmentFile]
+    U --> E[Environment and EnvironmentFile]
     U --> SH[catalina.sh run]
     SH --> J[JVM main process]
     J --> BO[org.apache.catalina.startup.Bootstrap]
     BO --> T[Tomcat Server / Service / Engine]
     T --> C[HTTP Connector]
     T --> W[Host / Context / Servlet / WAR]
-    J --> LOG[journald và JULI logs]
+    J --> LOG[journald and JULI logs]
     U --> CG[systemd cgroup, restart, resource limits]
 ~~~
 
-Trong cấu hình khuyến nghị của bài, catalina.sh run sử dụng **exec** để thay shell bằng JVM, nhờ đó systemd có thể giám sát PID chính thay vì chỉ theo dõi shell launcher. Đây là điểm khác biệt quan trọng với startup.sh hoặc catalina.sh start vốn thường tạo tiến trình chạy nền.
+In this lesson's recommended configuration, `catalina.sh run` uses **exec** to replace the shell with the JVM, allowing systemd to monitor the main PID instead of merely tracking a shell launcher. This is an important difference from `startup.sh` or `catalina.sh start`, which typically spawn a background process.
 
-### 2.1. Bốn trạng thái không nên đánh đồng
+### 2.1. Four States Not to Conflate
 
-| Kiểm tra | Được chứng minh | Chưa được chứng minh |
+| Check | Proven | Not proven |
 |---|---|---|
-| systemctl is-enabled | Unit được bật theo chính sách khởi động | JVM đang chạy, ứng dụng khỏe |
-| systemctl is-active | Unit đang ở trạng thái active theo systemd | WAR khởi tạo thành công |
-| HTTP port nhận kết nối | Connector đã bind và có listener | Mọi Context/Servlet đều phục vụ đúng |
-| GET /inventory/health/ready đạt | Endpoint kiểm tra readiness theo contract | Cluster failover, TLS ở proxy hay mọi giao dịch đều đúng |
+| `systemctl is-enabled` | Unit is enabled per startup policy | JVM is running, app is healthy |
+| `systemctl is-active` | Unit is active according to systemd | WAR initialized successfully |
+| HTTP port accepts connections | Connector bound and listening | Every Context/Servlet serves properly |
+| `GET /inventory/health/ready` succeeds | Readiness endpoint passes per contract | Cluster failover, proxy TLS, or all transactions work |
 
-Ví dụ ServletContextListener khởi tạo thất bại có thể làm ứng dụng /inventory không hoạt động trong khi Tomcat process vẫn active và HTTP Connector vẫn nhận request cho Context khác. Do đó cần **readiness của ứng dụng**, không chỉ health của process.
+For example, a failing `ServletContextListener` initialization can break the `/inventory` application while the Tomcat process remains active and the HTTP Connector still accepts requests for other Contexts. Hence **application readiness** is required, not just process health.
 
-### 2.2. Phạm vi áp dụng
+### 2.2. Scope of Applicability
 
-systemd thường quản lý một JVM Tomcat chạy trực tiếp trên Linux host hoặc VM. Trong container chạy dưới Docker/Kubernetes, container runtime/orchestrator thường trực tiếp quản lý process PID 1; thêm systemd bên trong container không phải mặc định cần thiết và có thể gây xung đột restart/shutdown. Nếu ứng dụng dùng Tomcat nhúng trong Spring Boot executable JAR, ExecStart có thể gọi java -jar trực tiếp, còn các biến CATALINA_* và catalina.sh chỉ thích hợp với Tomcat distribution/scripts.
+systemd typically manages a Tomcat JVM running directly on a Linux host or VM. In containers running under Docker/Kubernetes, the container runtime/orchestrator usually manages the PID 1 process directly; adding systemd inside a container is not needed by default and can cause restart/shutdown conflicts. If an application uses embedded Tomcat inside a Spring Boot executable JAR, `ExecStart` can invoke `java -jar` directly, whereas `CATALINA_*` variables and `catalina.sh` apply specifically to Tomcat distributions/scripts.
 
-## 3. Chuẩn bị môi trường và nguyên tắc phân quyền
+## 3. Preparing the Environment and Permission Principles
 
-Giả sử có Linux VM dùng systemd, JDK đã được cài hợp lệ, một Tomcat distribution đã được xác thực checksum/signature theo quy trình của tổ chức và một WAR inventory:
+Assume a Linux VM using systemd, a validly installed JDK, a Tomcat distribution verified by checksum/signature per organizational process, and an inventory WAR:
 
 ~~~text
-/opt/tomcat/apache-tomcat-10.1.x/  # Tomcat binaries thực tế
-/opt/tomcat/current               # Symlink đến release đang dùng
-/srv/tomcat/inventory/            # CATALINA_BASE cho một instance
-/etc/tomcat/inventory.env         # EnvironmentFile; root quản lý
+/opt/tomcat/apache-tomcat-10.1.x/  # Actual Tomcat binaries
+/opt/tomcat/current               # Symlink to active release
+/srv/tomcat/inventory/            # CATALINA_BASE for one instance
+/etc/tomcat/inventory.env         # EnvironmentFile; root-managed
 /etc/systemd/system/tomcat-inventory.service
 ~~~
 
-Tên current và vị trí thư mục là **quy ước ví dụ**, không do Tomcat hoặc systemd bắt buộc. Trong triển khai thật, versioned path và symlink phải được quản lý bởi deployment tool, không để tài khoản Tomcat có quyền thay mục tiêu symlink.
+The name `current` and directory paths are **example conventions**, not mandated by Tomcat or systemd. In real deployments, versioned paths and symlinks must be managed by deployment tools without granting the Tomcat account permission to change the symlink target.
 
-### 3.1. Service account riêng
+### 3.1. Dedicated Service Account
 
-Ví dụ trên một số bản Linux:
+Example on some Linux distributions:
 
 ~~~bash
 sudo useradd --system \
@@ -76,40 +76,40 @@ sudo useradd --system \
   tomcat
 ~~~
 
-Đây chỉ là ví dụ khi tài khoản chưa tồn tại; tùy distro có thể dùng adduser, đường nologin khác và user/group policy của tổ chức. **Không chạy lại lệnh tạo user trên một host đã có service account** mà chưa kiểm tra hiện trạng. Mục tiêu:
+This is only an example when the account does not yet exist; depending on distro, `adduser`, a different `nologin` path, and organizational user/group policies may apply. **Do not rerun user creation commands on a host that already has a service account** without checking current state. Goals:
 
-- Tomcat chạy với User=tomcat, Group=tomcat, không phải root.
-- Account không có interactive login hoặc sudo.
-- Tomcat binaries, unit file, config gốc do root/deploy system quản lý.
-- Tài khoản tomcat chỉ ghi được các thư mục cần thiết cho runtime.
-- WARs và credentials có owner/permissions rõ, không mở quyền 777.
+- Tomcat runs with `User=tomcat`, `Group=tomcat`, not root.
+- Account has no interactive login or sudo access.
+- Tomcat binaries, unit files, and base configs are managed by root/deploy system.
+- The `tomcat` account only writes to directories required at runtime.
+- WARs and credentials have clear owners/permissions; never open 777 permissions.
 
-### 3.2. Phân loại thư mục
+### 3.2. Directory Classification
 
-| Thư mục | Mục đích | Quyền gợi ý |
+| Directory | Purpose | Recommended permissions |
 |---|---|---|
-| CATALINA_HOME/bin, lib | Script và libraries versioned | tomcat có quyền đọc/execute; không được sửa |
-| CATALINA_BASE/conf | server.xml, web.xml, catalina.properties | root quản lý; tomcat đọc |
-| CATALINA_BASE/webapps | WAR/exploded app | Deployment pipeline quản lý, tomcat chỉ ghi nếu thật sự cần auto-deploy |
-| CATALINA_BASE/logs | JULI và application log files | tomcat ghi, có retention |
-| CATALINA_BASE/work | Compiled JSP, work files | tomcat ghi |
-| CATALINA_BASE/temp | Tomcat temporary files/multipart | tomcat ghi, có disk quota |
-| /etc/tomcat/inventory.env | Runtime settings | root quản lý; hạn chế người đọc |
+| `CATALINA_HOME/bin`, `lib` | Versioned scripts and libraries | `tomcat` can read/execute; cannot modify |
+| `CATALINA_BASE/conf` | `server.xml`, `web.xml`, `catalina.properties` | root-managed; `tomcat` reads |
+| `CATALINA_BASE/webapps` | WAR/exploded app | Managed by deployment pipeline; `tomcat` writes only if auto-deploy truly needed |
+| `CATALINA_BASE/logs` | JULI and application log files | `tomcat` writes, with retention |
+| `CATALINA_BASE/work` | Compiled JSP, work files | `tomcat` writes |
+| `CATALINA_BASE/temp` | Tomcat temporary files/multipart | `tomcat` writes, with disk quota |
+| `/etc/tomcat/inventory.env` | Runtime settings | root-managed; restrict readers |
 
-Đây là nguyên tắc **phân quyền tối thiểu**; các mode cụ thể tùy chính sách owner/group/ACL, filesystem mount và tính năng autoDeploy/unpackWARs.
+This follows the **principle of least privilege**; exact modes depend on owner/group/ACL policies, filesystem mounts, and `autoDeploy`/`unpackWARs` settings.
 
-### 3.3. Tách CATALINA_HOME và CATALINA_BASE
+### 3.3. Separating CATALINA_HOME and CATALINA_BASE
 
-CATALINA_HOME là thư mục binary distribution (bin, lib). CATALINA_BASE là cấu hình và dữ liệu runtime của **một instance**. Khi không đặt BASE, mặc định BASE=HOME. Tách chúng tạo lợi ích:
+`CATALINA_HOME` is the binary distribution directory (`bin`, `lib`). `CATALINA_BASE` holds the configuration and runtime data of **a single instance**. When BASE is unset, it defaults to BASE=HOME. Separating them provides benefits:
 
-- Cùng một Tomcat binary có thể phục vụ nhiều instance cấu hình độc lập.
-- Dễ upgrade/rollback binary version mà không xóa log/config/ứng dụng.
-- Giới hạn quyền write trên binary để giảm rủi ro sửa mã runtime.
-- Phân tách server.xml, port, JVM heap, logs và webapps giữa các instance.
+- One Tomcat binary can serve multiple independently configured instances.
+- Easy binary version upgrade/rollback without deleting logs/configs/apps.
+- Restricting write permissions on binaries reduces runtime code tampering risk.
+- Isolating `server.xml`, ports, JVM heap, logs, and webapps between instances.
 
-Tomcat 10.1 có yêu cầu các file conf cần thiết trong BASE, đặc biệt conf/server.xml và conf/web.xml. Không chỉ tạo BASE rỗng rồi trỏ tới nó; cần copy/kiểm soát cấu hình hợp lệ và chuẩn bị thư mục runtime.
+Tomcat 10.1 requires essential conf files in BASE, especially `conf/server.xml` and `conf/web.xml`. Do not just create an empty BASE and point to it; copy/manage valid configs and prepare runtime directories.
 
-Ví dụ về **bố cục**:
+Example **layout**:
 
 ~~~text
 /srv/tomcat/inventory/
@@ -120,7 +120,7 @@ Ví dụ về **bố cục**:
     catalina.properties
     logging.properties
   bin/
-    setenv.sh          # Chỉ khi tổ chức dùng cơ chế này
+    setenv.sh          # Only if the organization uses this mechanism
   webapps/
     inventory.war
   logs/
@@ -128,84 +128,84 @@ Ví dụ về **bố cục**:
   work/
 ~~~
 
-Không tự giả định Tomcat sẽ lấy mọi cấu hình thiếu ở BASE từ HOME: theo tài liệu Tomcat, các config files thiết yếu không được fallback đơn giản như shared libraries. Phải validate đầy đủ trước lần khởi động đầu tiên.
+Do not assume Tomcat will pull every missing configuration from HOME: per Tomcat docs, essential config files do not fall back as simply as shared libraries. Fully validate before the first startup.
 
-## 4. Các biến môi trường Tomcat cần biết
+## 4. Tomcat Environment Variables to Know
 
-| Biến | Vai trò | Chỗ khai báo thích hợp |
+| Variable | Role | Appropriate declaration place |
 |---|---|---|
-| CATALINA_HOME | Root của Tomcat binary distribution | systemd Environment/EnvironmentFile |
-| CATALINA_BASE | Config/logs/webapps/work cho instance | systemd Environment/EnvironmentFile |
-| JAVA_HOME | Đường dẫn JDK dùng khi khởi chạy | EnvironmentFile hoặc setenv.sh |
-| JRE_HOME | Java runtime; nếu cùng có thể được ưu tiên hơn JAVA_HOME trong script Tomcat | Chỉ khi có lý do rõ |
-| CATALINA_OPTS | JVM flags cho việc chạy server, ví dụ -Xmx, GC logs | EnvironmentFile hoặc setenv.sh |
-| JAVA_OPTS | JVM flags áp dụng cho cả start/stop/other commands | Chỉ các flags dùng chung cần thiết |
-| CATALINA_TMPDIR | Temp directory của Catalina/JVM | Environment hoặc setenv.sh |
-| CATALINA_PID | PID file cho chế độ fork/start theo script | Không cần cho Type=exec/run trong bài |
-| CATALINA_OUT | File stdout/stderr cho chế độ background theo script | Tránh nhầm với journald trong run mode |
-| UMASK | File creation mask trong catalina.sh | Có thể kết hợp UMask của systemd theo policy |
+| `CATALINA_HOME` | Root of Tomcat binary distribution | systemd `Environment`/`EnvironmentFile` |
+| `CATALINA_BASE` | Config/logs/webapps/work for the instance | systemd `Environment`/`EnvironmentFile` |
+| `JAVA_HOME` | JDK path used on launch | `EnvironmentFile` or `setenv.sh` |
+| `JRE_HOME` | Java runtime; if both exist, may take precedence over `JAVA_HOME` in Tomcat scripts | Only with clear reason |
+| `CATALINA_OPTS` | JVM flags for running the server, e.g. `-Xmx`, GC logs | `EnvironmentFile` or `setenv.sh` |
+| `JAVA_OPTS` | JVM flags applied to start/stop/other commands | Only shared flags truly needed |
+| `CATALINA_TMPDIR` | Catalina/JVM temp directory | `Environment` or `setenv.sh` |
+| `CATALINA_PID` | PID file for script fork/start mode | Not needed for `Type=exec`/`run` in this lesson |
+| `CATALINA_OUT` | stdout/stderr file for script background mode | Avoid confusing with journald in `run` mode |
+| `UMASK` | File creation mask in `catalina.sh` | Can be combined with systemd `UMask` per policy |
 
-Tomcat RUNNING.txt nhấn mạnh **Tomcat application không tự đọc tất cả các biến trên**; script khởi động dùng chúng để chuẩn bị Java command. Nếu tự gọi java -cp ... Bootstrap hoặc java -jar Spring Boot, cơ chế xử lý CATALINA_OPTS của catalina.sh **không tự xảy ra**.
+Tomcat `RUNNING.txt` emphasizes that **the Tomcat application itself does not read all of the above variables**; startup scripts use them to prepare the Java command. If invoking `java -cp ... Bootstrap` or `java -jar` Spring Boot directly, `catalina.sh`'s handling of `CATALINA_OPTS` **does not happen automatically**.
 
-### 4.1. JAVA_HOME và JRE_HOME
+### 4.1. JAVA_HOME and JRE_HOME
 
-Với Tomcat 10.1, Java 11+ được hỗ trợ, nhưng doanh nghiệp thường chuẩn hóa JDK 17 hoặc 21 cho hệ thống của mình. Ví dụ:
+With Tomcat 10.1, Java 11+ is supported, though enterprises typically standardize on JDK 17 or 21. Example:
 
 ~~~text
 JAVA_HOME=/usr/lib/jvm/java-17-openjdk
 ~~~
 
-Đường dẫn **phải xác minh trên host thực**, không giả định mọi distro dùng đúng thư mục này. Khi JAVA_HOME và JRE_HOME đều đặt, startup script Tomcat có thể ưu tiên JRE_HOME; vì vậy một unit ghi JAVA_HOME=JDK17 nhưng thực tế chạy JRE_HOME=Java11 là lỗi cấu hình cần tìm.
+Paths **must be verified on the real host**; do not assume every distro uses this exact directory. When both `JAVA_HOME` and `JRE_HOME` are set, Tomcat startup scripts can prioritize `JRE_HOME`; thus a unit specifying `JAVA_HOME=JDK17` while actually running `JRE_HOME=Java11` is a configuration bug to watch for.
 
-Xác minh cả binary mà service process thật đang dùng, không chỉ kết quả java -version trong shell của người vận hành:
+Verify the binary the actual service process uses, not just `java -version` in an operator's shell:
 
 ~~~bash
 systemctl show tomcat-inventory.service -p MainPID -p Environment
 sudo -u tomcat /usr/lib/jvm/java-17-openjdk/bin/java -version
 ~~~
 
-Lệnh thứ hai là ví dụ kiểm tra executable path; không chứng minh process đã chạy bằng binary đó. Khi service hoạt động, xem /proc/<PID>/exe hoặc thông tin JVM process theo quyền được phép.
+The second command is an example executable path check; it does not prove the service process is already running that binary. When the service is active, inspect `/proc/<PID>/exe` or JVM process info as permissions allow.
 
-### 4.2. CATALINA_OPTS khác JAVA_OPTS
+### 4.2. CATALINA_OPTS vs. JAVA_OPTS
 
-Ví dụ flags thuộc CATALINA_OPTS:
+Example flags belonging in `CATALINA_OPTS`:
 
 ~~~text
 -Xms512m -Xmx1024m -XX:+ExitOnOutOfMemoryError
 ~~~
 
-JAVA_OPTS được Tomcat startup scripts sử dụng cả cho các tác vụ phụ, bao gồm stop/version trong nhiều trường hợp. Vì vậy **không đặt memory limits trong JAVA_OPTS**: Java helper process để dừng Tomcat không cần heap lớn. Một số JVM options cần áp ở mọi invocation có thể đặt JAVA_OPTS theo tài liệu version đang chạy.
+`JAVA_OPTS` is used by Tomcat startup scripts for auxiliary tasks as well, including stop/version in many cases. Therefore, **do not put memory limits in `JAVA_OPTS`**: the helper Java process to stop Tomcat does not need a large heap. Some JVM options required on every invocation can go into `JAVA_OPTS` per the running version's documentation.
 
-### 4.3. Thứ tự nguồn cấu hình
+### 4.3. Configuration Source Precedence
 
-Khi dùng catalina.sh run, môi trường process được systemd tạo từ Environment/EnvironmentFile và các nguồn khác; script sau đó tìm và source setenv.sh từ BASE/bin (ưu tiên) hoặc HOME/bin. Một biến được gán lại trong setenv.sh có thể override giá trị truyền từ systemd, vì đó là shell script chạy **sau khi process bắt đầu**.
+When using `catalina.sh run`, the process environment is constructed by systemd from `Environment`/`EnvironmentFile` and other sources; the script then locates and sources `setenv.sh` from `BASE/bin` (preferred) or `HOME/bin`. A variable reassigned in `setenv.sh` can override values passed from systemd, since it is a shell script executed **after the process starts**.
 
-Mô hình:
+Model:
 
 ~~~text
 systemd Environment= + EnvironmentFile=
   -> fork/exec catalina.sh
-     -> source CATALINA_BASE/bin/setenv.sh nếu có
-        hoặc CATALINA_HOME/bin/setenv.sh
+     -> source CATALINA_BASE/bin/setenv.sh if present
+        or CATALINA_HOME/bin/setenv.sh
      -> setclasspath.sh, JAVA_OPTS/CATALINA_OPTS
      -> exec JVM org.apache.catalina.startup.Bootstrap start
 ~~~
 
-Không đặt CATALINA_HOME hoặc CATALINA_BASE lần đầu trong setenv.sh: Tomcat cần hai giá trị này để xác định **đường dẫn tới setenv.sh**. Với cấu hình production, chọn **một nơi làm nguồn chính của JVM options** và ghi rõ precedence để tránh đè lẫn nhau.
+Do not set `CATALINA_HOME` or `CATALINA_BASE` for the first time inside `setenv.sh`: Tomcat needs those two values to locate **the path to `setenv.sh`**. For production configurations, choose **one place as the primary source of JVM options** and document precedence to avoid overwriting each other.
 
-## 5. Hiểu systemd unit thay vì coi nó là shell script
+## 5. Understanding systemd Units Instead of Treating Them as Shell Scripts
 
-Một file .service gồm ba nhóm chính:
+A `.service` file has three main sections:
 
-| Section | Chịu trách nhiệm |
+| Section | Responsibility |
 |---|---|
-| [Unit] | Mô tả và dependency ordering giữa các units |
-| [Service] | User, environment, ExecStart, restart, shutdown, permissions, resource limits |
-| [Install] | Unit được gắn vào target nào khi enable |
+| `[Unit]` | Description and dependency ordering between units |
+| `[Service]` | User, environment, ExecStart, restart, shutdown, permissions, resource limits |
+| `[Install]` | Which target the unit attaches to when enabled |
 
-Nội dung file unit **không được hệ thống tự chạy như một script Bash**. Cách systemd parse các chỉ thị Environment, EnvironmentFile, ExecStart và các specifiers khác với cú pháp shell.
+Unit file contents **are not automatically executed by the system as a Bash script**. How systemd parses `Environment`, `EnvironmentFile`, `ExecStart`, and specifiers differs from shell syntax.
 
-### 5.1. After và Wants khác nhau
+### 5.1. After and Wants Differ
 
 ~~~ini
 [Unit]
@@ -214,45 +214,45 @@ Wants=network-online.target
 After=network-online.target
 ~~~
 
-Wants= yêu cầu kéo một unit/target vào transaction khi khởi động nhưng không đồng nghĩa service bị fail nếu dependency fail. After= chỉ xác định **thứ tự** nếu cả hai unit cùng được khởi động; tự nó không yêu cầu unit kia start. Kết hợp hai chỉ thị khi ứng dụng thực sự cần chờ mạng được đánh dấu online tại boot.
+`Wants=` pulls a unit/target into the startup transaction, but does not mean the service fails if the dependency fails. `After=` only defines **ordering** if both units are started; by itself it does not request the other unit to start. Combine both directives when the app genuinely needs to wait for networking to be marked online at boot.
 
-Lưu ý network-online.target **không** bảo đảm DNS, PostgreSQL, identity provider hoặc endpoint API từ xa đã sẵn sàng. Readiness và retry của ứng dụng vẫn phải được thiết kế; không thêm After=postgresql.service nếu database nằm ở host khác hoặc service name đó không tồn tại.
+Note that `network-online.target` **does not** guarantee DNS, PostgreSQL, an identity provider, or remote API endpoints are ready. Application readiness and retries must still be designed; do not add `After=postgresql.service` if the database is on another host or that service name does not exist.
 
-### 5.2. Type=simple, Type=exec và Type=forking
+### 5.2. Type=simple, Type=exec, and Type=forking
 
-| Type | systemd nhận diện startup như thế nào? | Tình huống |
+| Type | How systemd detects startup? | Situation |
 |---|---|---|
-| simple | Sau khi fork process; có thể báo started trước khi executable được exec | Tương thích rộng, thích hợp foreground Tomcat |
-| exec | Sau khi exec thành công chương trình trong ExecStart | Nên chọn khi bản systemd hỗ trợ; phát hiện nhanh executable/User không hợp lệ |
-| forking | Sau khi parent process thoát, cần nhận diện daemon child | Chỉ dùng khi launcher thật sự fork, có PIDFile hoặc cơ chế tracking tin cậy |
-| notify | Service gửi READY=1 bằng sd_notify protocol | Không tự có khi dùng catalina.sh run bình thường |
+| `simple` | Immediately after forking the process; may report started before the executable is exec'd | Broadly compatible, suitable for foreground Tomcat |
+| `exec` | After successfully executing the program in `ExecStart` | Prefer when systemd version supports it; quickly catches invalid executable/User |
+| `forking` | After parent process exits, needs to identify daemon child | Only use when launcher truly forks, with `PIDFile` or reliable tracking |
+| `notify` | Service sends `READY=1` via `sd_notify` protocol | Not available automatically with standard `catalina.sh run` |
 
-**Type=exec cũng không xác nhận WAR/Connector sẵn sàng**. Nó mới xác nhận tiến trình ExecStart đã được thực thi. Với ExecStart gọi shell script, systemd thấy script được khởi chạy, trong khi lỗi Java runtime hoặc Context có thể xảy ra sau đó.
+**`Type=exec` also does not confirm the WAR/Connector is ready.** It only confirms the `ExecStart` process was executed. When `ExecStart` calls a shell script, systemd sees the script launched, while Java runtime or Context errors can occur afterward.
 
-Ở một số hệ thống cũ không hỗ trợ Type=exec, Type=simple là lựa chọn tương thích cho foreground process. Kiểm tra systemd --version trên host và tài liệu distro thay vì chọn Type=notify mà ứng dụng không phát READY=1.
+On some older systems lacking `Type=exec`, `Type=simple` is a compatible choice for foreground processes. Check `systemd --version` on the host and distro docs instead of picking `Type=notify` when the app does not emit `READY=1`.
 
-### 5.3. ExecStart phải chạy tiến trình chính foreground
+### 5.3. ExecStart Must Run the Main Process in the Foreground
 
-Nên dùng:
+Recommended:
 
 ~~~ini
 ExecStart=/opt/tomcat/current/bin/catalina.sh run
 ~~~
 
-Tomcat catalina.sh run thông thường thực hiện exec vào Java command. systemd theo dõi JVM như main process; lúc JVM exit, trạng thái service phản ánh kết quả. **Không** ghép Type=simple hoặc Type=exec với startup.sh rồi nghĩ systemd sẽ tự nhận diện Java child như một foreground process.
+Tomcat `catalina.sh run` normally performs an `exec` into the Java command. systemd monitors the JVM as the main process; when the JVM exits, service status reflects the outcome. **Do not** pair `Type=simple` or `Type=exec` with `startup.sh` assuming systemd will automatically adopt the Java child as a foreground process.
 
-Không khuyến nghị:
+Not recommended:
 
 ~~~ini
-# Dễ sai khi kết hợp với Type=simple vì launcher chạy nền rồi thoát.
+# Error-prone with Type=simple because the launcher backgrounds and exits.
 ExecStart=/opt/tomcat/current/bin/startup.sh
 ~~~
 
-Nếu tổ chức bắt buộc dùng catalina.sh start (forking), cần cấu hình Type=forking, CATALINA_PID/PIDFile, quyền PID directory, shutdown behavior và cleanup PID stale theo cách được kiểm chứng. Không tạo PID file chỉ vì nghe nói systemd luôn cần PIDFile: với Type=exec/run, systemd đã theo dõi main PID.
+If an organization mandates `catalina.sh start` (forking), you must configure `Type=forking`, `CATALINA_PID`/`PIDFile`, PID directory permissions, shutdown behavior, and verified stale PID cleanup. Do not create a PID file just because you heard systemd always needs `PIDFile`: with `Type=exec`/`run`, systemd already tracks the main PID.
 
-## 6. Environment= và EnvironmentFile= trong systemd
+## 6. Environment= and EnvironmentFile= in systemd
 
-### 6.1. Environment= đặt biến trực tiếp
+### 6.1. Environment= Sets Variables Directly
 
 ~~~ini
 [Service]
@@ -261,23 +261,23 @@ Environment="CATALINA_BASE=/srv/tomcat/inventory"
 Environment="JAVA_HOME=/usr/lib/jvm/java-17-openjdk"
 ~~~
 
-Dấu nháy kép ở đây bao quanh **toàn bộ phép gán** theo cú pháp unit. systemd không gọi /bin/sh để mở rộng biến:
+Double quotes here surround **the entire assignment** per unit syntax. systemd does not invoke `/bin/sh` to expand variables:
 
 ~~~ini
-# Sai nếu kỳ vọng expansion kiểu shell.
+# Wrong if expecting shell-style expansion.
 Environment="CATALINA_BASE=$CATALINA_HOME/instance"
 ~~~
 
-Giá trị biến trên có thể chứa chuỗi $CATALINA_HOME theo nghĩa literal, không được tự thay bằng giá trị CATALINA_HOME đã khai báo. Dùng đường dẫn tuyệt đối, hoặc thiết kế cơ chế template/specifier theo systemd khi thực sự cần.
+The variable value above may contain the literal string `$CATALINA_HOME`, not expanded to the previously declared `CATALINA_HOME`. Use absolute paths, or design systemd templates/specifiers when truly needed.
 
-### 6.2. EnvironmentFile= đọc các phép gán từ một file
+### 6.2. EnvironmentFile= Reads Assignments from a File
 
 ~~~ini
 [Service]
 EnvironmentFile=/etc/tomcat/inventory.env
 ~~~
 
-Ví dụ nội dung file /etc/tomcat/inventory.env:
+Example `/etc/tomcat/inventory.env` contents:
 
 ~~~text
 JAVA_HOME=/usr/lib/jvm/java-17-openjdk
@@ -286,71 +286,71 @@ CATALINA_OPTS="-Xms512m -Xmx1024m -XX:+ExitOnOutOfMemoryError"
 APP_ENV=production
 ~~~
 
-systemd đọc file theo quy tắc EnvironmentFile riêng, **không source như Bash**. Nó hỗ trợ một số quy tắc quoting/escaping tương tự shell, nhưng không chạy lệnh export, command substitution, pipes, functions hoặc $(...) trong file đó. Nội dung phải là các dòng gán NAME=VALUE hợp lệ và comment theo syntax của phiên bản systemd.
+systemd reads the file using its own `EnvironmentFile` rules, **not sourcing it like Bash**. It supports some quoting/escaping rules similar to shell, but does not execute `export`, command substitution, pipes, functions, or `$(...)`. Contents must be valid `NAME=VALUE` assignments and comments per the systemd version's syntax.
 
-Không viết:
+Do not write:
 
 ~~~bash
-# Đây là shell script; không dùng làm EnvironmentFile.
+# This is a shell script; do not use as an EnvironmentFile.
 export JAVA_HOME=/usr/lib/jvm/java-17-openjdk
 export CATALINA_OPTS="$CATALINA_OPTS -Xmx1024m"
 DB_PASS=$(cat /run/secrets/db-password)
 ~~~
 
-Với biến có spaces, quote cả giá trị trong EnvironmentFile như ví dụ CATALINA_OPTS; systemd sẽ đặt giá trị đã parse vào môi trường của process. catalina.sh sẽ xử lý CATALINA_OPTS theo cách riêng của Tomcat; đặc biệt các giá trị -D phức tạp có embedded quotes, dấu $ hoặc ký tự shell nên được kiểm thử bằng JVM command line thực tế.
+For variables with spaces, quote the value in `EnvironmentFile` as in the `CATALINA_OPTS` example; systemd places the parsed value into the process environment. `catalina.sh` handles `CATALINA_OPTS` in Tomcat's own way; in particular, complex `-D` values containing embedded quotes, `$`, or shell characters should be tested via the actual JVM command line.
 
-### 6.3. Precedence và file bắt buộc
+### 6.3. Precedence and Mandatory Files
 
-Nếu cùng một biến được đặt bằng Environment= và EnvironmentFile=, giá trị trong file có thể ghi đè giá trị Environment= theo thứ tự và quy tắc systemd. Các chỉ thị EnvironmentFile= được áp theo thứ tự khai báo. Sau đó setenv.sh (nếu được script Catalina source) có thể thay đổi môi trường một lần nữa.
+If the same variable is set by `Environment=` and `EnvironmentFile=`, the file value can override `Environment=` according to systemd's order and rules. Multiple `EnvironmentFile=` directives apply in declaration order. Afterward, `setenv.sh` (if sourced by Catalina scripts) can modify the environment once more.
 
 ~~~text
 Environment= / manager defaults
         ↓
-EnvironmentFile= (giá trị từ file)
+EnvironmentFile= (values from file)
         ↓
-Tomcat setenv.sh (nếu tồn tại, là shell script)
+Tomcat setenv.sh (if present; is a shell script)
         ↓
 JVM process arguments and environment
 ~~~
 
-Không dùng cùng một biến ở ba nơi mà không mô tả owner và precedence. Với bài này, chọn **unit quản lý HOME/BASE**, EnvironmentFile quản lý JAVA_HOME/CATALINA_OPTS, và không dùng setenv.sh trừ khi ứng dụng thật cần.
+Do not set the same variable in three places without documenting ownership and precedence. For this lesson, have **the unit manage HOME/BASE**, `EnvironmentFile` manage `JAVA_HOME`/`CATALINA_OPTS`, and avoid `setenv.sh` unless the app genuinely needs it.
 
-Thêm dấu trừ vào đầu đường dẫn:
+Prefixing the path with a minus sign:
 
 ~~~ini
 EnvironmentFile=-/etc/tomcat/inventory.env
 ~~~
 
-có nghĩa bỏ qua lỗi thiếu file theo semantics systemd. Điều này phù hợp với file **thực sự optional**. Với các giá trị bắt buộc như JAVA_HOME hoặc tham số bảo mật, nên **không dùng dấu trừ** để service fail sớm khi file vắng mặt.
+means ignoring a missing file per systemd semantics. This is suitable for **truly optional** files. For mandatory values such as `JAVA_HOME` or security parameters, **omit the minus sign** so the service fails early when the file is absent.
 
-### 6.4. Khác biệt với shell expansion trong ExecStart
+### 6.4. Difference from Shell Expansion in ExecStart
 
-ExecStart không phải command shell. Một số cú pháp thay thế biến môi trường được systemd hỗ trợ ở **arguments** của ExecStart theo quy tắc riêng; điều đó không biến nó thành Bash và không có redirection hay glob tự nhiên.
+`ExecStart` is not a command shell. Certain environment variable substitutions are supported by systemd in `ExecStart` **arguments** under specific rules; that does not turn it into Bash and there is no native redirection or globbing.
 
 ~~~ini
-# Không được hiểu như lệnh Bash.
+# Not interpreted as a Bash command.
 ExecStart=/opt/tomcat/current/bin/catalina.sh run > /var/log/tomcat.log 2>&1
 ~~~
 
-Redirection ở đây không có semantics shell như mong đợi. Muốn quản lý stdout/stderr, sử dụng StandardOutput=/StandardError= của systemd hoặc cấu hình logging của Tomcat/JULI. Muốn chạy shell thực sự thì phải gọi /bin/sh -c rõ, nhưng cách đó làm quoting, signal handling và security phức tạp hơn; tránh khi không cần.
+Redirection here does not have expected shell semantics. To manage stdout/stderr, use systemd's `StandardOutput=`/`StandardError=` or configure Tomcat/JULI logging. To run an actual shell, invoke `/bin/sh -c` explicitly, though that complicates quoting, signal handling, and security; avoid unless needed.
 
-### 6.5. Environment không phải kho bí mật
+### 6.5. Environment Is Not a Secret Vault
 
-Biến môi trường và unit settings có thể lộ qua các giao diện kiểm tra cấu hình/systemd D-Bus, thông tin process, diagnostic dumps hoặc log. **Không xem Environment= hay EnvironmentFile= là secret store bảo mật theo mặc định.**
+Environment variables and unit settings can be exposed via configuration inspection/systemd D-Bus interfaces, process info, diagnostic dumps, or logs. **Do not treat `Environment=` or `EnvironmentFile=` as a secure secret store by default.**
 
-Đối với DB password, token signing key, TLS private key:
+For DB passwords, token signing keys, and TLS private keys:
 
-- Sử dụng secret manager hoặc cơ chế cung cấp secret file/credential được OS cho phép.
-- Các systemd versions hỗ trợ LoadCredential=/SetCredentialEncrypted= có thể cung cấp file dưới CREDENTIALS_DIRECTORY với quyền phù hợp, nhưng ứng dụng phải biết đọc file.
-- Nếu dùng file cấu hình chứa secret, bảo vệ owner/mode, mount và rotation; không đặt vào world-readable unit.
-- Tránh in systemctl show Environment, ps args hoặc JVM command line ra báo cáo công khai.
-- Tuyệt đối không commit secrets vào Git, tài liệu học hoặc artifact log.
+- Use a secret manager or OS-authorized secret file/credential mechanism.
+- systemd versions supporting `LoadCredential=`/`SetCredentialEncrypted=` can provide files under `CREDENTIALS_DIRECTORY` with proper permissions, though the app must know how to read files.
+- If using a config file holding secrets, protect owner/mode, mounts, and rotation; do not place secrets in world-readable units.
+- Avoid printing `systemctl show Environment`, `ps` args, or JVM command lines in public reports.
+- Never commit secrets to Git, learning docs, or log artifacts.
 
-Một EnvironmentFile root-only được PID1 đọc có thể giảm quyền truy cập trực tiếp file, nhưng **giá trị sau khi truyền vẫn trở thành môi trường của JVM**; nó không tương đương secret store đã mã hóa và có kiểm soát truy cập.
+A root-only `EnvironmentFile` read by PID 1 reduces direct file access, but **once passed, the values still enter the JVM's environment**; it is not equivalent to an encrypted, access-controlled secret store.
 
-## 7. File unit systemd hoàn chỉnh cho Tomcat
+## 7. Complete systemd Unit File for Tomcat
 
-Ví dụ tại /etc/systemd/system/tomcat-inventory.service:
+Example at `/etc/systemd/system/tomcat-inventory.service`:
 
 ~~~ini
 [Unit]
@@ -387,58 +387,58 @@ SyslogIdentifier=tomcat-inventory
 WantedBy=multi-user.target
 ~~~
 
-**Đây là cấu hình tham khảo, không phải file đã được cài vào host.** Kiểm tra đường dẫn hiện hữu và executable bit của catalina.sh, khả năng đọc file env, config BASE, JDK path, Linux permissions và tính hỗ trợ của systemd version. Trước khi mở production, bổ sung hardening/network policy, secret handling, JMX/logs, monitoring, rolling shutdown và resource budgeting theo hạ tầng thật.
+**This is a reference configuration, not a pre-installed host file.** Verify existing paths and executable bit of `catalina.sh`, readability of the env file, BASE config, JDK path, Linux permissions, and systemd version support. Before opening to production, add hardening/network policy, secret handling, JMX/logs, monitoring, rolling shutdown, and resource budgeting tailored to real infrastructure.
 
-### 7.1. Vì sao chưa đặt ExecStop?
+### 7.1. Why Not Set ExecStop Yet?
 
-Với Type=exec + catalina.sh run, systemd đã biết main PID; khi stop, systemd gửi SIGTERM theo chính sách KillSignal/KillMode. JVM thông thường xử lý shutdown hooks, Tomcat có Catalina shutdown behavior khi cấu hình phù hợp. Dùng SIGTERM là con đường thường dùng để stop foreground JVM, sau đó systemd đợi tối đa TimeoutStopSec trước khi escalation.
+With `Type=exec` + `catalina.sh run`, systemd already knows the main PID; on stop, systemd sends SIGTERM per `KillSignal`/`KillMode` policy. The JVM normally processes shutdown hooks, and Tomcat executes Catalina shutdown behavior when properly configured. Sending SIGTERM is the standard path to stop a foreground JVM, after which systemd waits up to `TimeoutStopSec` before escalating.
 
-Thêm ExecStop=catalina.sh stop **không tự tốt hơn**:
+Adding `ExecStop=catalina.sh stop` **is not automatically better**:
 
-- Script stop có thể dùng Tomcat shutdown port hoặc PID logic khác với service đang chạy.
-- Nếu shutdown port disabled, cách dừng qua script có thể thất bại.
-- Nếu lệnh stop gửi tín hiệu rồi exit ngay, systemd có thể tiếp tục kill processes theo semantics của service, không chờ graceful completion như mong muốn.
+- The stop script may use the Tomcat shutdown port or PID logic that differs from the running service.
+- If the shutdown port is disabled, script-based stopping can fail.
+- If the stop command sends a signal and exits immediately, systemd may proceed to kill processes per service semantics without waiting for graceful completion as intended.
 
-Nếu cần ExecStop custom để drain, phải thiết kế nó thực sự đợi graceful shutdown (và đặt timeout đủ), hoặc dùng một bước bên ngoài LB để ngừng cấp traffic trước khi systemctl stop. Không trộn nhiều shutdown controllers mà không hiểu trình tự.
+If a custom `ExecStop` is needed to drain, design it to genuinely wait for graceful shutdown (with sufficient timeout), or use an external LB step to stop traffic before `systemctl stop`. Do not mix multiple shutdown controllers without understanding their sequence.
 
-### 7.2. Restart=on-failure không giống always
+### 7.2. Restart=on-failure Is Not the Same as always
 
-Restart=on-failure thường restart khi main process exit bất thường hoặc bị signal/failure phù hợp. Khi operator gọi systemctl stop, systemd không tự restart theo cùng cách; điều này cho phép bảo trì.
+`Restart=on-failure` typically restarts when the main process exits abnormally or receives a qualifying signal/failure. When an operator runs `systemctl stop`, systemd does not automatically restart in the same way, allowing maintenance.
 
-Một số khác biệt:
+Differences:
 
-| Chính sách | Ý nghĩa |
+| Policy | Meaning |
 |---|---|
-| no | Không tự restart |
-| on-failure | Restart khi failure result theo quy tắc systemd |
-| on-abnormal | Restart với một tập nguyên nhân bất thường (signal, timeout, watchdog...) |
-| always | Có thể restart cả khi process exit thành công ngoài manual stop |
+| `no` | Do not auto-restart |
+| `on-failure` | Restart on failure result per systemd rules |
+| `on-abnormal` | Restart on a set of abnormal causes (signal, timeout, watchdog...) |
+| `always` | Can restart even on clean exit outside manual stop |
 
-Trên production, on-failure thường là điểm khởi đầu hợp lý nhưng vẫn cần StartLimitIntervalSec/StartLimitBurst, backoff và on-call policy. Restart loop có thể tạo áp lực lên database, port binding, disk logs và session continuity.
+In production, `on-failure` is usually a sensible starting point, but still requires `StartLimitIntervalSec`/`StartLimitBurst`, backoff, and an on-call policy. A restart loop can strain databases, port bindings, disk logs, and session continuity.
 
-### 7.3. LimitNOFILE và NoNewPrivileges
+### 7.3. LimitNOFILE and NoNewPrivileges
 
-LimitNOFILE nâng resource limit số file descriptors mà process có thể mở, hữu ích khi nhiều HTTP sockets/log files. Không chọn một giá trị chỉ theo thói quen: phải đối chiếu hard/soft limits, workload, maxConnections và OS capacity.
+`LimitNOFILE` raises the resource limit on file descriptors a process may open, useful for high HTTP socket/log file counts. Do not pick a number out of habit: verify hard/soft limits, workload, `maxConnections`, and OS capacity.
 
-NoNewPrivileges=yes hạn chế khả năng process thu thêm quyền qua execve, là một bước hardening cơ bản; nhưng nó không thay network isolation và file permissions. Các hardening directives phức tạp hơn phải được thử với Connector, JNI/native libraries, JMX, WARs và filesystem requirements.
+`NoNewPrivileges=yes` restricts the process from gaining additional privileges via `execve`, serving as basic hardening; it does not replace network isolation or file permissions. Stricter hardening directives must be tested against Connectors, JNI/native libraries, JMX, WARs, and filesystem requirements.
 
-### 7.4. Log qua journald và JULI
+### 7.4. Logging via journald and JULI
 
-Với catalina.sh run, stdout/stderr có thể được systemd dẫn tới journal bằng StandardOutput=journal. Tomcat JULI/java.util.logging còn có handlers riêng ghi vào files ở CATALINA_BASE/logs tùy logging.properties. Chúng là **hai nguồn/log streams khác nhau**, không đảm bảo journal tự chứa mọi access logs hoặc application logs.
+With `catalina.sh run`, stdout/stderr can be routed by systemd to the journal via `StandardOutput=journal`. Tomcat JULI/`java.util.logging` also has its own handlers writing to files in `CATALINA_BASE/logs` depending on `logging.properties`. These are **two distinct log sources/streams**; the journal does not automatically contain all access logs or application logs.
 
-Không dùng CATALINA_OUT như cách kiểm soát journald nếu chạy foreground run; CATALINA_OUT chủ yếu liên quan cách scripts redirect stdout/stderr trong mode start/fork. Nếu có file-based JULI logs, cần log rotation/retention cùng quyền ghi, và tránh ghi duplicate toàn bộ logs cả vào file lẫn journal mà không có nhu cầu.
+Do not try to use `CATALINA_OUT` to control journald when running in foreground `run` mode; `CATALINA_OUT` primarily relates to how scripts redirect stdout/stderr in `start`/fork mode. If file-based JULI logs are used, configure log rotation/retention and write permissions, and avoid needlessly duplicating all logs to both files and journal.
 
-### 7.5. Type=simple khi systemd cũ
+### 7.5. Type=simple on Older systemd
 
-Nếu host không hỗ trợ Type=exec, dùng Type=simple với cùng ExecStart foreground có thể phù hợp. Khác biệt chính ở thời điểm systemd coi service đã được start; cả hai đều **không** thay readiness probe của ứng dụng.
+If the host does not support `Type=exec`, using `Type=simple` with the same foreground `ExecStart` can work. The main difference is when systemd considers the service started; neither replaces an application readiness probe.
 
-## 8. Triển khai cấu trúc thư mục và quyền truy cập
+## 8. Deploying Directory Structure and Access Permissions
 
-Các lệnh bên dưới là **runbook mẫu** trên Linux host được cấp quyền. Không chạy nguyên cụm lệnh trên production khi chưa xác nhận instance name, JDK location, owner, mount và quy trình deploy. Đặc biệt, không ghi đè conf/server.xml có cấu hình production.
+The commands below are a **sample runbook** on an authorized Linux host. Do not run the full command block on production without verifying instance name, JDK location, owner, mounts, and deploy process. In particular, do not overwrite a `conf/server.xml` that holds production configs.
 
-### 8.1. Tạo thư mục dành riêng cho instance
+### 8.1. Creating Instance-Specific Directories
 
-Giả sử user và group tomcat đã được tạo:
+Assuming user and group `tomcat` already exist:
 
 ~~~bash
 sudo install -d -o root   -g root   -m 0755 /etc/tomcat
@@ -451,11 +451,11 @@ sudo install -d -o tomcat -g tomcat -m 0750 /srv/tomcat/inventory/temp
 sudo install -d -o tomcat -g tomcat -m 0750 /srv/tomcat/inventory/work
 ~~~
 
-Với user tomcat chỉ được phép đọc binary/config/War và ghi log/temp/work, ví dụ này hướng tới giảm quyền sửa file được deploy. Nhưng Tomcat có thể **cần ghi vào webapps khi unpackWARs hoặc autoDeploy được bật**: nếu dùng filesystem webapps read-only, deployment pipeline nên giải nén WAR trước, hoặc cấp một vùng writable có kiểm soát, hoặc đặt cấu hình Host phù hợp. Không bật chính sách read-only rồi ngạc nhiên khi Context khởi động lỗi do không giải nén được WAR.
+By letting `tomcat` only read binaries/configs/WARs and write to logs/temp/work, this example reduces modification rights on deployed files. However, Tomcat may **need to write to `webapps` when `unpackWARs` or `autoDeploy` is enabled**: if using a read-only `webapps` filesystem, the deployment pipeline should unpack the WAR beforehand, grant a controlled writable area, or configure the Host accordingly. Do not enforce read-only policy and then be surprised when Context startup fails because it cannot unpack the WAR.
 
-### 8.2. Copy cấu hình ban đầu
+### 8.2. Copying Initial Configuration
 
-Tomcat khuyến nghị BASE chứa những cấu hình cần thiết trong conf. Ví dụ tạo base mới trên **staging**:
+Tomcat recommends BASE contain required configs in `conf`. Example creating a new BASE on **staging**:
 
 ~~~bash
 sudo cp -a /opt/tomcat/current/conf/. /srv/tomcat/inventory/conf/
@@ -464,9 +464,9 @@ sudo find /srv/tomcat/inventory/conf -type d -exec chmod 0750 {} +
 sudo find /srv/tomcat/inventory/conf -type f -exec chmod 0640 {} +
 ~~~
 
-Đây là ví dụ đối với một BASE **mới**: không chạy cp -a đè conf hiện có nếu đã có chỉnh sửa, private key hoặc Resource definitions khác. Kiểm tra từng file: một số file/secret cần mode chặt hơn và group phù hợp; Apache Tomcat script còn cần quyền đọc các file cấu hình liên quan. Không dùng chown -R cho toàn bộ /opt/tomcat/current vì binary nên là root-owned.
+This example is for a **new** BASE: do not run `cp -a` over an existing `conf` that has edits, private keys, or Resource definitions. Inspect each file: some files/secrets need tighter modes and groups; Apache Tomcat scripts also need read access to relevant config files. Do not run `chown -R` on all of `/opt/tomcat/current`, as binaries should remain root-owned.
 
-### 8.3. Xác minh quyền trước khi bật systemd
+### 8.3. Verifying Permissions Before Enabling systemd
 
 ~~~bash
 namei -l /opt/tomcat/current/bin/catalina.sh
@@ -478,27 +478,27 @@ sudo -u tomcat test -w /srv/tomcat/inventory/temp
 sudo -u tomcat test -w /srv/tomcat/inventory/work
 ~~~
 
-Các lệnh test -x/-r/-w trả exit code; khi dùng trong script tự động, cần kiểm tra kết quả từng lệnh thay vì chỉ nhìn stdout trống. SELinux/AppArmor, mount flags hoặc systemd namespace restrictions vẫn có thể từ chối truy cập dù POSIX file mode nhìn có vẻ đúng.
+`test -x`/`-r`/`-w` commands return exit codes; when automating, check each exit code instead of looking at empty stdout. SELinux/AppArmor, mount flags, or systemd namespace restrictions can still deny access even when POSIX file modes look right.
 
-### 8.4. Phân phối WAR
+### 8.4. Distributing the WAR
 
-Ví dụ đưa một WAR đã qua pipeline kiểm tra vào BASE/webapps bằng một bước deploy riêng. Tài khoản chạy Tomcat **không nên có quyền đổi artifact và tự thay binary**. Nếu app cần uploads/session files, đặt dữ liệu nghiệp vụ ngoài WEB-INF/webapps theo chính sách lưu trữ rõ, tránh dữ liệu bị xóa khi redeploy.
+For example, place a pipeline-tested WAR into `BASE/webapps` via a separate deploy step. The Tomcat runtime account **should not have permission to swap artifacts or alter binaries itself**. If the app needs uploads/session files, place business data outside `WEB-INF`/`webapps` under a clear storage policy so data is not deleted during redeploys.
 
-Trong production, cân nhắc Host autoDeploy/deployOnStartup/unpackWARs và quyền write tương ứng; chọn **một** mô hình deploy đã kiểm thử, không bật đồng thời nhiều cơ chế thay WAR khi server đang chạy rồi gây race hoặc half-deployed state.
+In production, review Host `autoDeploy`/`deployOnStartup`/`unpackWARs` and corresponding write rights; pick **one** tested deployment model rather than enabling multiple hot-WAR replacement mechanisms simultaneously and risking races or half-deployed states.
 
-## 9. Cài unit, EnvironmentFile và kích hoạt dịch vụ
+## 9. Installing the Unit, EnvironmentFile, and Activating the Service
 
-### 9.1. Ghi unit vào đường dẫn do systemd quản lý
+### 9.1. Writing the Unit to a systemd-Managed Path
 
-Lưu nội dung mục 7 tại:
+Save the section 7 content at:
 
 ~~~text
 /etc/systemd/system/tomcat-inventory.service
 ~~~
 
-File unit nên thuộc root:root và thường readable bởi người dùng khác vì nó không chứa secrets. EnvironmentFile /etc/tomcat/inventory.env được quản lý riêng, quyền root-only hoặc theo chính sách đọc hạn chế. Không thêm password trong dòng Environment= của file unit.
+The unit file should be owned by `root:root` and is typically readable by others since it contains no secrets. `EnvironmentFile` `/etc/tomcat/inventory.env` is managed separately with root-only or restricted read permissions. Do not put passwords in `Environment=` lines inside the unit file.
 
-Một cách đặt quyền ví dụ:
+Example permission setup:
 
 ~~~bash
 sudo chown root:root /etc/systemd/system/tomcat-inventory.service
@@ -507,9 +507,9 @@ sudo chown root:root /etc/tomcat/inventory.env
 sudo chmod 0600 /etc/tomcat/inventory.env
 ~~~
 
-Vì PID1/systemd manager đọc EnvironmentFile rồi tạo environment cho service process, file root-only vẫn có thể dùng với User=tomcat trên một system service thông thường. Tuy nhiên sau khi spawn, giá trị env vẫn có thể hiển thị trong process context; không biến file thành nơi lưu secret lý tưởng.
+Because PID 1/the systemd manager reads `EnvironmentFile` and constructs the environment for the service process, a root-only file still works with `User=tomcat` on a standard system service. However, once spawned, env values may still be visible in the process context; do not treat the file as an ideal secret store.
 
-### 9.2. Kiểm tra cấu trúc unit
+### 9.2. Checking Unit Structure
 
 ~~~bash
 sudo systemd-analyze verify /etc/systemd/system/tomcat-inventory.service
@@ -517,11 +517,11 @@ sudo systemctl daemon-reload
 sudo systemctl cat tomcat-inventory.service
 ~~~
 
-systemd-analyze verify giúp phát hiện nhiều lỗi cú pháp, dependency hoặc tham số không được hỗ trợ. Nó **không chạy ứng dụng**, không kiểm tra mọi filesystem permission, không bảo đảm JAVA_HOME là JDK thật và không chứng minh WAR init thành công.
+`systemd-analyze verify` catches many syntax, dependency, or unsupported parameter errors. It **does not run the application**, check all filesystem permissions, verify `JAVA_HOME` is a real JDK, or prove the WAR initializes cleanly.
 
-systemctl daemon-reload yêu cầu systemd nạp lại unit files và dependency graph. Nếu chỉ thay nội dung EnvironmentFile, thường cần restart service để process mới nhận môi trường; daemon-reload không cần thiết chỉ vì value trong env file thay đổi mà unit directive không đổi. **daemon-reload khác restart**.
+`systemctl daemon-reload` instructs systemd to reload unit files and the dependency graph. If you only change `EnvironmentFile` contents, you normally need to restart the service for the new process to pick up the environment; `daemon-reload` is unnecessary when only env file values change without changing unit directives. **`daemon-reload` is not `restart`.**
 
-### 9.3. Enable và start
+### 9.3. Enabling and Starting
 
 ~~~bash
 sudo systemctl enable --now tomcat-inventory.service
@@ -530,18 +530,18 @@ sudo systemctl is-enabled tomcat-inventory.service
 sudo systemctl is-active tomcat-inventory.service
 ~~~
 
-enable --now tạo boot dependency theo [Install] và khởi động ngay. Nếu muốn kiểm soát hai thao tác riêng:
+`enable --now` creates the boot dependency per `[Install]` and starts immediately. To control the two operations separately:
 
 ~~~bash
 sudo systemctl enable tomcat-inventory.service
 sudo systemctl start tomcat-inventory.service
 ~~~
 
-systemctl enable không đồng nghĩa service đang chạy. systemctl start có thể trả exit 0 sau khi executable được start nhưng ứng dụng vẫn đang init WAR; phải dùng readiness probe thực.
+`systemctl enable` does not mean the service is running. `systemctl start` can return exit 0 once the executable starts while the app is still initializing the WAR; use a real readiness probe.
 
-### 9.4. Chứng minh Connector và ứng dụng hoạt động
+### 9.4. Proving the Connector and Application Work
 
-Giả sử server.xml dùng HTTP Connector bind loopback 8080 và ứng dụng cung cấp endpoint readiness riêng:
+Assuming `server.xml` binds the HTTP Connector to loopback 8080 and the application provides a dedicated readiness endpoint:
 
 ~~~bash
 sudo systemctl show tomcat-inventory.service -p MainPID -p SubState -p Result
@@ -551,78 +551,78 @@ curl --fail --silent --show-error \
   http://127.0.0.1:8080/inventory/health/ready
 ~~~
 
-Endpoint ở đây là **ví dụ API do ứng dụng tự implement**, không phải endpoint Tomcat tự có. Nếu Tomcat Connector được cấu hình port khác hoặc chỉ HTTPS, thay URI tương ứng và kiểm tra certificate. Nếu cần quyền xem PID trong ss, sử dụng công cụ và permissions phù hợp.
+The endpoint here is an **example API implemented by the app**, not a built-in Tomcat endpoint. If the Tomcat Connector uses another port or HTTPS only, adjust the URI and inspect certificates. If elevated permissions are needed to see PIDs in `ss`, use appropriate tools and permissions.
 
-Readiness nên phản ánh các dependency thiết yếu và app startup state; nó không nên thực hiện truy vấn database nặng mỗi lần được probe. Số HTTP status 200 có thể vẫn không chứng minh business workflow hoàn chỉnh nếu endpoint kiểm tra quá hời hợt.
+Readiness should reflect essential dependencies and app startup state; it should not run heavy database queries on every probe. An HTTP 200 status can still fail to prove full business workflows if the check is superficial.
 
-### 9.5. Kiểm tra sau reboot
+### 9.5. Post-Reboot Verification
 
-Để xác nhận enable có hiệu lực:
+To confirm `enable` takes effect:
 
-1. Kiểm tra unit đã enabled, các mount cần thiết sẵn sàng, service account/permissions đúng.
-2. Thực hiện reboot chỉ trong **maintenance window trên môi trường được cấp phép**, không reboot production tùy tiện.
-3. Khi host trở lại, xác nhận systemctl is-active và MainPID/uptime đã thay đổi.
-4. Kiểm tra health endpoint, logs, database connectivity và traffic flow.
-5. Kiểm tra không có duplicate Tomcat process hoặc port conflict do init script cũ.
+1. Verify the unit is enabled, required mounts are ready, and service account/permissions are correct.
+2. Perform a reboot only during a **maintenance window in an authorized environment**; never reboot production casually.
+3. When the host returns, verify `systemctl is-active` and that `MainPID`/uptime changed.
+4. Check the health endpoint, logs, database connectivity, and traffic flow.
+5. Verify there are no duplicate Tomcat processes or port conflicts from legacy init scripts.
 
-Nếu dùng VM autoscaling, cân nhắc kiểm tra systemd và readiness như một phần bootstrap smoke test. Một unit có thể enabled nhưng không start nếu filesystem mount, env file hoặc network boot ordering thay đổi.
+With VM autoscaling, consider checking systemd and readiness as part of a bootstrap smoke test. A unit can be enabled yet fail to start if filesystem mounts, env files, or network boot ordering change.
 
-## 10. Thao tác thường dùng với systemctl
+## 10. Common systemctl Operations
 
-| Lệnh | Mục đích | Lưu ý |
+| Command | Purpose | Notes |
 |---|---|---|
-| systemctl status tomcat-inventory | State, MainPID, recent logs | Một phần log bị cắt; dùng journalctl để xem |
-| systemctl start tomcat-inventory | Khởi động service | Có thể chưa app-ready |
-| systemctl stop tomcat-inventory | Dừng theo policy | Có thể làm mất availability nếu chỉ có một node |
-| systemctl restart tomcat-inventory | Stop rồi start | Tạo downtime hoặc session impact nếu không draining |
-| systemctl reload tomcat-inventory | Gọi ExecReload nếu có | **Không mặc định** hỗ trợ reload Tomcat JVM config |
-| systemctl daemon-reload | Đọc lại unit definitions | Không tự restart JVM |
-| systemctl enable tomcat-inventory | Bật ở boot target | Không tự start nếu thiếu --now |
-| systemctl disable tomcat-inventory | Tắt autostart | Không tự stop nếu thiếu --now |
-| systemctl cat tomcat-inventory | Xem unit và drop-ins có hiệu lực | Không có nghĩa xem mọi env values an toàn |
-| systemctl show tomcat-inventory | Thuộc tính đã parse | Có thể chứa env/config nhạy cảm |
-| systemctl reset-failed tomcat-inventory | Xóa trạng thái failed/rate limit khi phù hợp | Không chữa root cause |
+| `systemctl status tomcat-inventory` | State, MainPID, recent logs | Logs may be truncated; use `journalctl` to inspect |
+| `systemctl start tomcat-inventory` | Start the service | May not be app-ready yet |
+| `systemctl stop tomcat-inventory` | Stop per policy | Causes downtime if single-node |
+| `systemctl restart tomcat-inventory` | Stop then start | Causes downtime or session impact without draining |
+| `systemctl reload tomcat-inventory` | Invokes `ExecReload` if defined | **Does not by default** reload Tomcat JVM configs |
+| `systemctl daemon-reload` | Re-read unit definitions | Does not restart the JVM |
+| `systemctl enable tomcat-inventory` | Enable on boot target | Does not start without `--now` |
+| `systemctl disable tomcat-inventory` | Disable autostart | Does not stop without `--now` |
+| `systemctl cat tomcat-inventory` | View effective unit and drop-ins | Does not mean viewing all env values is safe |
+| `systemctl show tomcat-inventory` | Parsed properties | May contain sensitive env/config |
+| `systemctl reset-failed tomcat-inventory` | Clear failed/rate-limit state when appropriate | Does not fix root cause |
 
-Trong những lệnh ngắn có tên service bỏ hậu tố .service, systemctl thường tự suy ra đơn vị phù hợp; với tài liệu/runbook chính thức, ghi đầy đủ tomcat-inventory.service giúp tránh nhập nhằng.
+In short commands omitting the `.service` suffix, `systemctl` normally infers the matching unit; in formal docs/runbooks, writing `tomcat-inventory.service` in full avoids ambiguity.
 
-### 10.1. Cập nhật JVM flags an toàn
+### 10.1. Updating JVM Flags Safely
 
-Ví dụ thay -Xmx512m thành -Xmx1024m trong /etc/tomcat/inventory.env:
+Example changing `-Xmx512m` to `-Xmx1024m` in `/etc/tomcat/inventory.env`:
 
-1. Lưu bản cấu hình cũ bằng quy trình quản lý thay đổi.
-2. Kiểm tra memory budget (heap + native + direct + thread stacks + Metaspace) so với host/cgroup limit.
-3. Cập nhật file env, giữ permissions và validate cú pháp.
-4. Drain node khỏi LB nếu cần.
-5. Restart đúng service unit; chỉ daemon-reload nếu unit file hoặc drop-in thay đổi.
-6. Xác minh JVM flags thực, MainPID mới, readiness, GC/memory và error rate.
-7. Rollback nếu p95/p99, OOMKilled hoặc request failures xấu đi.
+1. Save the previous configuration via change management.
+2. Check the memory budget (heap + native + direct + thread stacks + Metaspace) against host/cgroup limits.
+3. Update the env file, preserve permissions, and validate syntax.
+4. Drain the node from the LB if needed.
+5. Restart the exact service unit; only run `daemon-reload` if the unit file or drop-in changed.
+6. Verify effective JVM flags, new `MainPID`, readiness, GC/memory, and error rate.
+7. Roll back if p95/p99, OOMKilled, or request failures degrade.
 
-**Không kỳ vọng JVM đang chạy tự nhận -Xmx mới** chỉ vì bạn sửa EnvironmentFile. Những options truyền lúc khởi động JVM chỉ có hiệu lực trên process mới.
+**Do not expect a running JVM to pick up a new `-Xmx`** just because you edited `EnvironmentFile`. Startup options take effect only on a new process.
 
-### 10.2. systemctl reload không tự nạp server.xml/JVM flags
+### 10.2. systemctl reload Does Not Reload server.xml/JVM Flags
 
-Nếu unit không khai báo ExecReload, systemctl reload thường không hỗ trợ theo ý người vận hành. Tomcat còn có một số cơ chế reload cho webapp Context hoặc quản trị qua Manager, nhưng đó **không phải full JVM restart**, cũng không có nghĩa các biến môi trường, JVM heap hoặc Connector XML đều được nạp lại an toàn.
+If the unit does not declare `ExecReload`, `systemctl reload` is usually unsupported for operator intent. Tomcat has mechanisms to reload a webapp Context or administer via Manager, but that **is not a full JVM restart**, nor does it safely reload environment variables, JVM heap, or Connector XML.
 
-Khi chỉnh server.xml, JVM flags, JAVA_HOME, catalina.properties hoặc service hardening, dùng deployment procedure/rolling restart được thiết kế. Không xây một ExecReload=kill -HUP mà chưa xác minh ứng dụng/JVM hiểu SIGHUP là reload hợp lệ.
+When modifying `server.xml`, JVM flags, `JAVA_HOME`, `catalina.properties`, or service hardening, use a designed deployment/rolling restart procedure. Do not build an `ExecReload=kill -HUP` without verifying the app/JVM treats SIGHUP as a valid reload.
 
-### 10.3. Override riêng bằng drop-in
+### 10.3. Custom Overrides via Drop-Ins
 
-systemd hỗ trợ drop-ins ở thư mục đơn vị tương ứng, và systemctl edit:
+systemd supports drop-ins in the corresponding unit directory and `systemctl edit`:
 
 ~~~bash
 sudo systemctl edit tomcat-inventory.service
 ~~~
 
-Ví dụ một override hợp lệ:
+Example of a valid override:
 
 ~~~ini
 [Service]
 RestartSec=20s
 ~~~
 
-Sau khi ghi drop-in, cần daemon-reload và restart khi thay đổi thuộc tính chỉ có hiệu lực với process mới. Dùng systemctl cat để thấy cả base unit và drop-ins. Không sửa unit do package manager quản lý tại /usr/lib/systemd/system hoặc /lib/systemd/system nếu có thể dùng /etc/systemd/system drop-in, vì nâng package có thể ghi đè.
+After writing a drop-in, run `daemon-reload`, and restart when modifying properties that only affect a new process. Use `systemctl cat` to view both the base unit and drop-ins. Do not edit package-managed units under `/usr/lib/systemd/system` or `/lib/systemd/system` when `/etc/systemd/system` drop-ins can be used, because package upgrades can overwrite them.
 
-Một số directives dạng danh sách, ví dụ ExecStart, cần reset bằng một assignment rỗng trước khi đặt giá trị mới:
+List-type directives such as `ExecStart` must be reset with an empty assignment before specifying a new value:
 
 ~~~ini
 [Service]
@@ -630,11 +630,11 @@ ExecStart=
 ExecStart=/opt/tomcat/current/bin/catalina.sh run
 ~~~
 
-Chỉ làm khi thật sự thay ExecStart; với service đơn giản, duy trì một nguồn cấu hình rõ ràng sẽ dễ audit hơn nhiều drop-ins cạnh tranh.
+Only do this when genuinely changing `ExecStart`; for simple services, maintaining one clear configuration source is easier to audit than competing drop-ins.
 
-## 11. Logs: journald, JULI và access logs
+## 11. Logs: journald, JULI, and Access Logs
 
-### 11.1. Quan sát logs của systemd unit
+### 11.1. Inspecting systemd Unit Logs
 
 ~~~bash
 sudo journalctl -u tomcat-inventory.service -n 100 --no-pager
@@ -642,41 +642,41 @@ sudo journalctl -u tomcat-inventory.service -f
 sudo journalctl -u tomcat-inventory.service --since "2026-11-28 09:00:00"
 ~~~
 
-Ví dụ timestamp ở trên chỉ minh họa syntax filter; khi điều tra, dùng đúng incident time và timezone. journalctl -f là một lệnh **theo dõi tương tác liên tục**; thoát khi đã đủ bằng chứng, không để nó chạy trong CI job không có timeout.
+The example timestamp illustrates filter syntax; during investigations, use the real incident time and timezone. `journalctl -f` is a **continuous interactive follow** command; exit once you have enough evidence and do not leave it running in a CI job without a timeout.
 
-### 11.2. Tomcat JULI và logs dưới BASE
+### 11.2. Tomcat JULI and Logs Under BASE
 
-Các handler trong CATALINA_BASE/conf/logging.properties có thể viết file logs trong BASE/logs, ví dụ catalina.YYYY-MM-DD.log, localhost.YYYY-MM-DD.log hoặc app-specific logs, tùy config. AccessLogValve có log riêng nếu bật. Chúng không được đảm bảo tự xuất hiện đầy đủ trong journal khi Tomcat dùng JULI file handlers.
+Handlers in `CATALINA_BASE/conf/logging.properties` can write log files in `BASE/logs`, such as `catalina.YYYY-MM-DD.log`, `localhost.YYYY-MM-DD.log`, or app-specific logs, depending on config. `AccessLogValve` has its own log if enabled. They are not guaranteed to appear completely in the journal when Tomcat uses JULI file handlers.
 
-Điểm kiểm tra:
+Checkpoints:
 
-- Có ghi stdout/stderr vào journal hay một cơ chế thu log khác?
-- JULI logs có nằm tại BASE/logs đúng instance không?
-- Access logs đã bật theo request/response policy và không ghi credentials/PII?
-- Disk quota, rotation, retention và quyền đọc log theo đúng nhu cầu?
-- Thời gian log có timezone/clock consistent với proxy/database/traces?
+- Are stdout/stderr sent to the journal or another log collector?
+- Are JULI logs located under the right instance's `BASE/logs`?
+- Are access logs enabled per request/response policy and free of credentials/PII?
+- Are disk quota, rotation, retention, and log read permissions properly configured?
+- Are log timestamps consistent in timezone/clock with proxies/databases/traces?
 
-Không thêm hai FileHandlers và Stdout handlers rồi đếm cùng một event hai lần mà không chủ ý; monitoring pipeline có thể ingest duplicate và làm sai log-based metrics.
+Do not configure both FileHandlers and Stdout handlers and count the same event twice unintentionally; monitoring pipelines may ingest duplicates and skew log-based metrics.
 
-### 11.3. Java GC logs
+### 11.3. Java GC Logs
 
-Ví dụ trên JDK hỗ trợ Unified Logging:
+Example on a JDK supporting Unified Logging:
 
 ~~~text
 -Xlog:gc*,safepoint:file=/srv/tomcat/inventory/logs/gc.log:time,uptime,level,tags:filecount=5,filesize=20M
 ~~~
 
-Đặt flag trong CATALINA_OPTS theo đúng cú pháp/quoting đã kiểm tra, bảo đảm JVM user có quyền ghi và đã có quota/rotation. Không mặc định JDK 8 cũ hỗ trợ cú pháp này. Đối với production, phân tích GC alongside heap, CPU, direct memory và container limits thay vì chỉ đọc một log line.
+Place the flag in `CATALINA_OPTS` with verified syntax/quoting, ensuring the JVM user has write permissions and quota/rotation are configured. Do not assume legacy JDK 8 supports this syntax. For production, analyze GC alongside heap, CPU, direct memory, and container limits rather than reading a single log line.
 
-### 11.4. Không log bí mật hoặc môi trường đầy đủ
+### 11.4. Do Not Log Secrets or Full Environments
 
-Tránh dump env và JVM system properties nguyên văn vào journal: JDBC URL có thể chứa password, API keys hoặc token. Khi cần điều tra, chỉ xuất các **tên config và thông số an toàn**, ví dụ JDK version, CATALINA_BASE và heap max; không in Authorization, Cookie hoặc key material.
+Avoid dumping raw env and JVM system properties into the journal: JDBC URLs may contain passwords, API keys, or tokens. During investigation, output only **safe config names and metrics** such as JDK version, `CATALINA_BASE`, and max heap; never print Authorization, Cookie, or key material.
 
-## 12. Stop, SIGTERM và graceful shutdown
+## 12. Stop, SIGTERM, and Graceful Shutdown
 
-### 12.1. Từ systemctl stop tới JVM shutdown
+### 12.1. From systemctl stop to JVM Shutdown
 
-Với Type=exec hoặc simple và ExecStart=catalina.sh run:
+With `Type=exec` or `simple` and `ExecStart=catalina.sh run`:
 
 ~~~mermaid
 sequenceDiagram
@@ -684,8 +684,8 @@ sequenceDiagram
     participant L as Load balancer
     participant S as systemd
     participant J as JVM/Tomcat
-    O->>L: Đưa node khỏi route mới / bắt đầu drain
-    L-->>O: Đã giảm traffic theo chính sách
+    O->>L: Remove node from new routes / begin drain
+    L-->>O: Traffic reduced per policy
     O->>S: systemctl stop tomcat-inventory
     S->>J: SIGTERM
     J->>J: JVM shutdown hooks / Catalina stop
@@ -694,50 +694,50 @@ sequenceDiagram
     S-->>O: Unit inactive
 ~~~
 
-Đây là luồng mục tiêu. Trình tự lifecycle cụ thể phụ thuộc Tomcat/JDK version và cấu hình, nhất là request bất đồng bộ, background tasks, JDBC pool, native libraries. Một SIGTERM bình thường cho JVM cơ hội thực thi shutdown hooks; **SIGKILL thì không**. Sau TimeoutStopSec, systemd có thể ép kết thúc còn lại theo policy.
+This is the target flow. Exact lifecycle ordering depends on Tomcat/JDK version and configuration, especially for async requests, background tasks, JDBC pools, and native libraries. A normal SIGTERM gives the JVM a chance to run shutdown hooks; **SIGKILL does not**. After `TimeoutStopSec`, systemd may force-terminate remaining processes per policy.
 
-### 12.2. Shutdown timeout phải có ngân sách
+### 12.2. Shutdown Timeouts Must Have a Budget
 
-Giả sử:
+Suppose:
 
-- LB draining cần tối đa 15 giây.
-- Một request nghiệp vụ đã bắt đầu có deadline 20 giây.
-- Các resources cần 5–10 giây để đóng.
-- systemd TimeoutStopSec đặt 60 giây.
+- LB draining takes up to 15 seconds.
+- Already-started business requests have a 20-second deadline.
+- Resources need 5–10 seconds to close.
+- systemd `TimeoutStopSec` is set to 60 seconds.
 
-Đây là số minh họa; quyết định thực tế cần dựa trên p99 request duration, async work, application shutdown hooks và SLO của deployment. Nếu service luôn kẹt trong shutdown, tăng TimeoutStopSec vô hạn chỉ kéo dài outage; phải tìm executor, connection hoặc thread không đóng.
+These are illustrative numbers; real decisions must be based on p99 request duration, async work, application shutdown hooks, and deployment SLOs. If the service consistently hangs during shutdown, raising `TimeoutStopSec` indefinitely only prolongs the outage; locate the unclosed executor, connection, or thread.
 
-### 12.3. systemd stop không tự thực hiện LB draining
+### 12.3. systemctl stop Does Not Perform LB Draining Automatically
 
-systemd quản lý process cục bộ; nó không tự biết Nginx/HAProxy/cloud LB nào đang route request vào Tomcat. Để rolling maintenance:
+systemd manages local processes; it does not automatically know which Nginx/HAProxy/cloud LB routes requests to Tomcat. For rolling maintenance:
 
-1. Đặt node không ready hoặc rút khỏi upstream theo cơ chế đã được phê duyệt.
-2. Chờ backend active connections/in-flight requests giảm theo policy.
-3. Gọi systemctl stop cho **một node**.
-4. Kiểm tra process đã exit, không còn port listener và app-owned threads.
-5. Deploy/upgrade rồi start, kiểm tra readiness trước khi thêm lại traffic.
+1. Mark the node not ready or withdraw it from upstream via an approved mechanism.
+2. Wait for backend active connections/in-flight requests to drop per policy.
+3. Run `systemctl stop` on **one node**.
+4. Verify the process exited and no port listeners or app-owned threads remain.
+5. Deploy/upgrade, then start and verify readiness before re-adding traffic.
 
-Nếu service chỉ có một node, stop gây downtime. Cần maintenance window, failover capacity hoặc phương án rolling topology phù hợp; systemctl không tự tạo HA.
+If a service has only one node, stopping causes downtime. Plan a maintenance window, failover capacity, or an appropriate rolling topology; `systemctl` does not create HA by itself.
 
-### 12.4. Khi nào dùng KillMode khác mặc định?
+### 12.4. When to Use Non-Default KillMode?
 
-systemd mặc định quản lý toàn bộ cgroup của unit; trong một service Tomcat bình thường không nên spawn thêm JVM nền không thuộc quyền kiểm soát. Thay KillMode=process có thể để lại child/helper processes, port và leaked resources sau stop. Chỉ thay theo yêu cầu cụ thể, có bằng chứng ownership và test shutdown.
+systemd by default manages the unit's entire cgroup; a normal Tomcat service should not spawn unmanaged background JVMs. Changing to `KillMode=process` can leave orphaned child/helper processes, open ports, and leaked resources after stop. Only change it for specific requirements with clear ownership and shutdown tests.
 
-Không dùng KillSignal=SIGKILL làm lựa chọn bình thường vì ngăn JVM cleanup. Dùng systemctl kill hoặc force-stop chỉ theo incident runbook khi graceful shutdown đã thất bại và đã đánh giá side effects.
+Never use `KillSignal=SIGKILL` as a normal choice because it prevents JVM cleanup. Use `systemctl kill` or force-stop only per an incident runbook after graceful shutdown has failed and side effects are evaluated.
 
-### 12.5. Shutdown port của Tomcat
+### 12.5. Tomcat Shutdown Port
 
-server.xml có cấu hình Server shutdown port; một số triển khai đặt port=-1 để vô hiệu đường shutdown socket. Điều này không ngăn systemd gửi SIGTERM tới JVM foreground. Nếu chọn ExecStop=catalina.sh stop, phải hiểu cách command đó sử dụng shutdown port/PID file và hành vi khi port bị disabled.
+`server.xml` configures the Server shutdown port; some deployments set `port=-1` to disable the shutdown socket path. This does not prevent systemd from sending SIGTERM to the foreground JVM. If choosing `ExecStop=catalina.sh stop`, understand how that command uses the shutdown port/PID file and behaves when the port is disabled.
 
-Đừng mở shutdown port ra mạng công khai. Nó là một giao diện quản trị nhạy cảm; an toàn hơn là không phụ thuộc vào một socket shutdown không được bảo vệ cho điều phối service.
+Do not expose the shutdown port to public networks. It is a sensitive management interface; it is safer not to rely on an unprotected shutdown socket for service control.
 
-## 13. Restart loops, giới hạn tốc độ và failure recovery
+## 13. Restart Loops, Rate Limiting, and Failure Recovery
 
-### 13.1. Lỗi liên tiếp sẽ thế nào?
+### 13.1. What Happens on Consecutive Failures?
 
-Một unit dùng Restart=on-failure sẽ cố chạy lại khi Java process exit bất thường theo policy. Nếu JDK path sai, WAR lỗi init khiến process thoát, hoặc Connector port bị chiếm, việc restart có thể lặp lại.
+A unit using `Restart=on-failure` retries when the Java process exits abnormally per policy. If the JDK path is wrong, a WAR init error causes exit, or the Connector port is occupied, restarts can repeat.
 
-Ví dụ:
+Example:
 
 ~~~text
 10:00:00 systemd starts Tomcat
@@ -749,11 +749,11 @@ Ví dụ:
 ... startup burst limit may be reached
 ~~~
 
-**Restart không sửa root cause.** Nó có thể làm đầy log/disk, spam metrics và tạo áp lực lên DB, JNDI, caches, classloading hoặc session recovery nếu app chạy một phần trước khi fail.
+**Restarting does not fix the root cause.** It can fill logs/disks, spam metrics, and strain the DB, JNDI, caches, classloading, or session recovery if the app partially starts before failing.
 
-### 13.2. Start limit
+### 13.2. Start Limits
 
-Các phiên bản systemd hỗ trợ rate limiting của việc start:
+systemd versions support rate limiting of starts:
 
 ~~~ini
 [Unit]
@@ -765,42 +765,42 @@ Restart=on-failure
 RestartSec=10s
 ~~~
 
-Đây là ngưỡng ví dụ để giới hạn số lần start trong một khoảng thời gian, không phải SLO chung. Đặt quá thấp có thể ngăn phục hồi khi một dependency mạng thoáng qua, quá cao có thể tạo restart storm. Cấu hình thích hợp phụ thuộc failure frequency và alerting.
+These are example thresholds to cap start attempts in a time window, not a universal SLO. Setting them too low can block recovery during transient network dependency glitches; setting them too high can cause a restart storm. Appropriate values depend on failure frequency and alerting.
 
-Khi gặp result=start-limit-hit, đừng chỉ chạy systemctl reset-failed rồi khởi động lại liên tục; trước tiên tìm lỗi gốc và sửa cấu hình. reset-failed là thao tác xóa trạng thái thất bại/rate counter theo semantics systemd, không giải quyết JDK/WAR/port lỗi.
+When hitting `result=start-limit-hit`, do not simply run `systemctl reset-failed` and restart repeatedly; find the root error first and fix the config. `reset-failed` clears failure state/rate counters per systemd semantics; it does not fix broken JDKs/WARs/ports.
 
-### 13.3. Khi nào không restart tự động?
+### 13.3. When Not to Auto-Restart?
 
-- Application đang thực hiện migration/schema change không an toàn để lặp lại.
-- Một lỗi dữ liệu/config cố định sẽ luôn tái phát, cần dừng và alert.
-- Dịch vụ có side effects không idempotent khi startup, phải sửa ứng dụng.
-- Host memory cạn kiệt, nhiều JVMs cùng auto-restart làm tình hình tệ hơn.
+- The application runs schema migrations/changes unsafe to repeat.
+- A persistent data/config error will always recur, requiring stop and alert.
+- The service has non-idempotent startup side effects that must be fixed in the app.
+- Host memory is exhausted and multiple auto-restarting JVMs worsen the situation.
 
-Trong các hệ thống này, giảm auto-restart hoặc dùng cảnh báo/supervisor policy khác có thể phù hợp; quyết định thuộc reliability design, không phải đặt always mặc định.
+In such systems, reducing auto-restarts or using a different alert/supervisor policy may be appropriate; this is a reliability design decision, not blindly setting `always`.
 
-### 13.4. JVM OutOfMemoryError và systemd restart
+### 13.4. JVM OutOfMemoryError and systemd Restarts
 
-Java OutOfMemoryError đôi khi xảy ra trên request thread mà JVM không exit. Khi đó systemd vẫn thấy MainPID sống và không restart chỉ vì một dòng OOME xuất hiện trong log. Nếu policy đòi JVM exit sau OOME, một số JDK HotSpot có flag -XX:+ExitOnOutOfMemoryError hoặc -XX:+CrashOnOutOfMemoryError; chúng có tác động lên availability và crash artifact, phải thử trên staging.
+A Java `OutOfMemoryError` can occur on a request thread without the JVM exiting. systemd still sees `MainPID` alive and will not restart simply because an OOME line appeared in a log. If policy requires the JVM to exit on OOME, HotSpot JDKs offer `-XX:+ExitOnOutOfMemoryError` or `-XX:+CrashOnOutOfMemoryError`; these affect availability and crash artifacts and must be tested on staging.
 
-Ngược lại, Linux OOM killer/cgroup có thể SIGKILL JVM không cho shutdown hooks hoàn thành. systemd thấy process chết bất thường và có thể restart theo policy, nhưng cần capacity/heap/native budget để tránh một vòng OOMKilled→restart vô hạn.
+Conversely, the Linux OOM killer/cgroup can SIGKILL the JVM without letting shutdown hooks finish. systemd sees the abnormal process death and may restart per policy, so capacity/heap/native budgets are needed to avoid an endless `OOMKilled -> restart` loop.
 
-## 14. Resource controls: file descriptors, memory và tasks
+## 14. Resource Controls: File Descriptors, Memory, and Tasks
 
-### 14.1. systemd cgroup budget khác JVM flags
+### 14.1. systemd cgroup Budget vs. JVM Flags
 
-| Giới hạn | Điều khiển | Lưu ý |
+| Limit | Controls | Notes |
 |---|---|---|
-| -Xmx | Java heap max | Không bao gồm toàn bộ native/JVM RSS |
-| -XX:MaxDirectMemorySize | Một số đường cấp phát direct ByteBuffer | Không áp mọi JNI/native allocations |
-| MemoryMax= | Cgroup memory limit ở systemd | Chạm limit có thể OOMKill process |
-| TasksMax= | Giới hạn tasks/threads của unit cgroup | ThreadPool, platform threads, GC/JIT threads tính vào |
-| LimitNOFILE= | Per-process fd limit | Sockets, logs, files và libraries cùng dùng |
-| CPUQuota= / CPUWeight= | Cgroup CPU controls | Có thể tăng p99 nếu throttle cao |
-| TimeoutStartSec= / TimeoutStopSec= | Startup/stop timeouts | Không thay ứng dụng readiness/SLO |
+| `-Xmx` | Java max heap | Excludes total native/JVM RSS |
+| `-XX:MaxDirectMemorySize` | Certain direct ByteBuffer allocations | Does not cap all JNI/native allocations |
+| `MemoryMax=` | systemd cgroup memory limit | Hitting limit may OOMKill process |
+| `TasksMax=` | Unit cgroup tasks/threads limit | ThreadPool, platform threads, GC/JIT threads count against it |
+| `LimitNOFILE=` | Per-process FD limit | Shared by sockets, logs, files, and libraries |
+| `CPUQuota=` / `CPUWeight=` | Cgroup CPU controls | High throttling can raise p99 |
+| `TimeoutStartSec=` / `TimeoutStopSec=` | Startup/stop timeouts | Does not replace app readiness/SLO |
 
-Nếu MemoryMax=1G nhưng -Xmx=1G, JVM còn cần Metaspace, direct buffers, native stacks, code cache và GC runtime. Process có thể bị OOMKilled trước khi heap đầy. Không dùng cùng một con số cho cgroup memory và heap max nếu chưa đo native headroom.
+If `MemoryMax=1G` while `-Xmx=1G`, the JVM still needs Metaspace, direct buffers, native stacks, code cache, and GC runtime. The process can be OOMKilled before the heap fills. Do not set the same value for cgroup memory and max heap without measuring native headroom.
 
-### 14.2. Ví dụ resource budget
+### 14.2. Example Resource Budget
 
 ~~~ini
 [Service]
@@ -809,15 +809,15 @@ TasksMax=1024
 LimitNOFILE=65535
 ~~~
 
-Các ngưỡng chỉ minh họa và có thể không phù hợp với workload thật. Tomcat có request Executor, async threads, JDBC pool, metrics agents, GC/JIT threads, network buffers và session objects; cần đặt ngân sách dựa trên monitoring và thử tải.
+These thresholds are illustrative and may not fit real workloads. Tomcat has a request Executor, async threads, JDBC pool, metrics agents, GC/JIT threads, network buffers, and session objects; budget based on monitoring and load testing.
 
-Không coi systemd MemoryMax là cấu hình tự động resize JVM heap; nếu dùng JVM ergonomics theo container/cgroup, phải xác minh version Java nhận diện giới hạn đúng.
+Do not treat systemd `MemoryMax` as an automatic JVM heap resizer; if using container/cgroup JVM ergonomics, verify the Java version detects the limit accurately.
 
-### 14.3. Kết quả khi TasksMax quá thấp
+### 14.3. What Happens When TasksMax Is Too Low
 
-Nếu Tomcat maxThreads=400 nhưng TasksMax chỉ cho 256 tasks tính chung cả JVM/OS threads, một số requests hoặc background workers có thể lỗi unable to create native thread hoặc không tạo đủ pool threads. Tăng maxThreads lúc này không giúp.
+If Tomcat `maxThreads=400` while `TasksMax` only allows 256 tasks across all JVM/OS threads, requests or background workers may fail with `unable to create native thread` or fail to grow the thread pool. Increasing `maxThreads` will not help here.
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 systemctl show tomcat-inventory.service -p TasksCurrent -p TasksMax
@@ -825,36 +825,36 @@ systemctl show tomcat-inventory.service -p MemoryCurrent -p MemoryMax
 systemctl show tomcat-inventory.service -p LimitNOFILE
 ~~~
 
-Một số properties/outputs có thể khác theo version hoặc quyền truy cập. Khi cần, đối chiếu cgroup files và process limits trên host đúng.
+Some properties/outputs vary by version or access rights. When needed, cross-check cgroup files and process limits on the actual host.
 
-### 14.4. CPU limits và tail latency
+### 14.4. CPU Limits and Tail Latency
 
-Nếu CPUQuota quá thấp, GC threads, request processing và TLS handshake có thể bị throttle, gây p95/p99 tăng. CPUWeight tương đối chỉ có nghĩa khi tranh tài nguyên trong hierarchy; không dùng nó thay cho yêu cầu xác định throughput.
+If `CPUQuota` is too low, GC threads, request processing, and TLS handshakes can be throttled, increasing p95/p99. Relative `CPUWeight` matters only under resource contention in the hierarchy; do not substitute it for deterministic throughput capacity.
 
-Sau khi đổi unit resource directives, restart/verify behavior theo semantics; đừng chỉ xem systemctl status “active” rồi kết luận service không bị throttling.
+After changing unit resource directives, restart/verify behavior per semantics; do not just see `systemctl status` "active" and conclude the service is unthrottled.
 
-## 15. Hardening systemd: tăng dần và kiểm thử
+## 15. systemd Hardening: Incrementally and With Testing
 
-Tomcat nhận HTTP requests và có thể triển khai nhiều WAR. Đặt quyền tối thiểu quan trọng, nhưng thêm sandbox directives sai có thể làm JSP compilation, upload, certificate loading hoặc JDBC native libraries hỏng.
+Tomcat receives HTTP requests and may deploy multiple WARs. Applying least privilege is important, but incorrect sandbox directives can break JSP compilation, uploads, certificate loading, or JDBC native libraries.
 
-### 15.1. Những lựa chọn thường cân nhắc
+### 15.1. Commonly Considered Directives
 
-| Directive | Lợi ích | Rủi ro tương thích |
+| Directive | Benefit | Compatibility risk |
 |---|---|---|
-| User=tomcat / Group=tomcat | Không chạy root | File permissions, low ports |
-| UMask=0027 | Giảm quyền files mới | Application có thể kỳ vọng chia sẻ file |
-| NoNewPrivileges=yes | Ngăn tăng quyền qua exec | Helper có đặc quyền không chạy |
-| PrivateTmp=yes | Cô lập /tmp và /var/tmp | App chia sẻ temp với process khác có thể hỏng |
-| ProtectSystem=strict | Đặt nhiều filesystem paths read-only | Tomcat cần viết work/logs/temp/webapps tùy config |
-| ProtectHome=yes | Hạn chế đọc home directories | Nếu BASE/JDK/app data nằm trong /home sẽ bị chặn |
-| ReadWritePaths=... | Mở các vùng writable cần thiết khi ProtectSystem bật | Phải liệt kê đủ directories |
-| RestrictAddressFamilies=... | Giảm các socket families khả dụng | DNS/Unix sockets/JMX/native cần family tương ứng |
-| CapabilityBoundingSet=... | Giới hạn Linux capabilities | Binding cổng thấp, native tools |
-| SystemCallFilter=... | Hạn chế syscalls | JVM/GC/JIT/native libraries có thể cần syscalls bị chặn |
+| `User=tomcat` / `Group=tomcat` | Avoid running as root | File permissions, low ports |
+| `UMask=0027` | Restrict permissions on new files | App may expect shared file access |
+| `NoNewPrivileges=yes` | Prevent privilege escalation via exec | Privileged helpers won't run |
+| `PrivateTmp=yes` | Isolate `/tmp` and `/var/tmp` | Apps sharing temp with other processes may break |
+| `ProtectSystem=strict` | Make many filesystem paths read-only | Tomcat may need to write work/logs/temp/webapps depending on config |
+| `ProtectHome=yes` | Restrict reading home directories | Blocked if BASE/JDK/app data sits in `/home` |
+| `ReadWritePaths=...` | Open needed writable regions when `ProtectSystem` is on | Must list all needed directories |
+| `RestrictAddressFamilies=...` | Reduce allowed socket families | DNS/Unix sockets/JMX/native need matching families |
+| `CapabilityBoundingSet=...` | Limit Linux capabilities | Low-port binding, native tools |
+| `SystemCallFilter=...` | Restrict syscalls | JVM/GC/JIT/native libs may need blocked syscalls |
 
-Không bật tất cả trong một lần deploy. Bắt đầu từ service user/permissions, sau đó thêm từng directive trên staging, chạy test startup, HTTP, TLS, JSP, JNDI, uploads, thread dumps và graceful stop.
+Do not turn everything on in a single deployment. Start with the service user/permissions, then add directives one by one on staging, testing startup, HTTP, TLS, JSP, JNDI, uploads, thread dumps, and graceful stop.
 
-### 15.2. Ví dụ hardening mở rộng có điều kiện
+### 15.2. Conditional Extended Hardening Example
 
 ~~~ini
 [Service]
@@ -866,37 +866,37 @@ ReadWritePaths=/srv/tomcat/inventory/work
 ReadWritePaths=/srv/tomcat/inventory/temp
 ~~~
 
-Điều này chỉ phù hợp **nếu** WAR/webapps không cần ghi lúc runtime và các đường dẫn thực đã được tạo. Nếu Tomcat tự giải nén WAR, dùng autoDeploy, hoặc app ghi uploads tại path khác, cần thiết kế lại writable paths/Host config thay vì vô hiệu quyền bảo vệ tùy tiện.
+This only fits **if** the WAR/`webapps` do not require runtime writes and actual directories already exist. If Tomcat unpacks WARs itself, uses `autoDeploy`, or the app writes uploads elsewhere, redesign writable paths/Host config rather than stripping protections arbitrarily.
 
-Một số paths có thể được systemd tự tạo qua StateDirectory, CacheDirectory, LogsDirectory, RuntimeDirectory khi phù hợp version/distro; nếu dùng, phải hiểu đường dẫn mặc định, owner và sự tương tác với CATALINA_BASE. Chúng không tự đặt CATALINA_HOME/BASE theo suy đoán.
+Some paths can be auto-created by systemd via `StateDirectory`, `CacheDirectory`, `LogsDirectory`, `RuntimeDirectory` when supported by version/distro; if used, understand their default paths, ownership, and interaction with `CATALINA_BASE`. They do not automatically set `CATALINA_HOME`/`BASE`.
 
-### 15.3. Không chạy Tomcat bằng root chỉ để bind 443
+### 15.3. Do Not Run Tomcat as Root Just to Bind 443
 
-Đối với ứng dụng có TLS termination ở reverse proxy, Tomcat có thể bind loopback/non-privileged port như 8080/8443 và để Nginx/HAProxy phục vụ 443. Nếu Tomcat cần trực tiếp bind cổng thấp, phải đánh giá socket activation hoặc capability cụ thể theo policy, tránh chạy cả JVM bằng root.
+For apps terminating TLS at a reverse proxy, Tomcat can bind a loopback/non-privileged port like 8080/8443 while Nginx/HAProxy serves 443. If Tomcat must bind a low port directly, evaluate socket activation or targeted capabilities per policy rather than running the entire JVM as root.
 
-Không thêm AmbientCapabilities=CAP_NET_BIND_SERVICE nếu không có nhu cầu thực hoặc chưa kiểm thử; quyền mở cổng thấp còn phụ thuộc kernel sysctl và container/network topology.
+Do not add `AmbientCapabilities=CAP_NET_BIND_SERVICE` without genuine need or testing; binding low ports also depends on kernel sysctls and container/network topology.
 
-### 15.4. SELinux/AppArmor và ownership
+### 15.4. SELinux/AppArmor and Ownership
 
-Ngay cả khi chmod/chown đúng, policy MAC có thể chặn file hoặc socket; trong audit logs có thể thấy AVC denials. Không tắt SELinux/AppArmor toàn host để “sửa nhanh” mà chưa xác định context/label, policy và path cần cho Tomcat. Dùng quy trình security team được cấp quyền để điều chỉnh policy.
+Even with correct `chmod`/`chown`, MAC policies can block files or sockets; audit logs may show AVC denials. Do not disable SELinux/AppArmor host-wide as a "quick fix" without identifying required contexts/labels, policies, and paths for Tomcat. Follow an authorized security team process to adjust policy.
 
-### 15.5. Bảo vệ RMI/JMX/Manager endpoints
+### 15.5. Securing RMI/JMX/Manager Endpoints
 
-systemd service riêng không tự ngăn Tomcat Manager, JMX/RMI hoặc shutdown port bị expose. Kiểm tra Connector bind addresses, firewall/security group, TLS/auth/RBAC và health endpoint accessibility. Không truyền JMX remote port/password qua world-readable unit hoặc bật unauthenticated JMX chỉ để lấy metrics.
+A dedicated systemd service does not stop Tomcat Manager, JMX/RMI, or the shutdown port from being exposed. Verify Connector bind addresses, firewalls/security groups, TLS/auth/RBAC, and health endpoint accessibility. Do not pass JMX remote ports/passwords in world-readable units or enable unauthenticated JMX just to collect metrics.
 
-## 16. Biến môi trường của ứng dụng và JVM system properties
+## 16. Application Environment Variables and JVM System Properties
 
-### 16.1. Ba loại cấu hình nên phân biệt
+### 16.1. Three Configuration Types to Distinguish
 
-| Loại | Ví dụ | Ai thường đọc |
+| Type | Examples | Typically read by |
 |---|---|---|
-| Tomcat script environment | CATALINA_HOME, CATALINA_BASE, CATALINA_OPTS | catalina.sh và startup scripts |
-| JVM system properties | -Dapp.env=production, -Duser.timezone=UTC | Java runtime và application qua System.getProperty |
-| Application environment | APP_ENV=production, INVENTORY_FEATURE_X=false | Application/framework qua System.getenv hoặc config binding |
+| Tomcat script environment | `CATALINA_HOME`, `CATALINA_BASE`, `CATALINA_OPTS` | `catalina.sh` and startup scripts |
+| JVM system properties | `-Dapp.env=production`, `-Duser.timezone=UTC` | Java runtime and app via `System.getProperty` |
+| Application environment | `APP_ENV=production`, `INVENTORY_FEATURE_X=false` | App/framework via `System.getenv` or config binding |
 
-Đây là ba lớp liên quan nhưng không đồng nhất. Biến APP_ENV xuất hiện trong environment của process không tự trở thành System.getProperty("app.env"). Tương tự, -Dapp.env=production chỉ được ứng dụng nhìn thấy theo Java system property, không biến thành environment variable APP_ENV.
+These three layers are related but distinct. Having `APP_ENV` in the process environment does not turn it into `System.getProperty("app.env")`. Likewise, `-Dapp.env=production` is visible to the app only as a Java system property, not as an `APP_ENV` environment variable.
 
-### 16.2. Ví dụ Java đọc hai nguồn
+### 16.2. Java Example Reading Both Sources
 
 ~~~java
 String env = System.getenv("APP_ENV");
@@ -904,23 +904,23 @@ String property = System.getProperty("app.env");
 System.out.printf("APP_ENV=%s; app.env=%s%n", env, property);
 ~~~
 
-Đây là ví dụ trên dữ liệu **không nhạy cảm**. Không dùng cách in tương tự cho DB passwords, API keys hoặc tokens; stdout/stderr có thể được ghi vào journal và gửi tới central logging.
+This example uses **non-sensitive** data. Do not print DB passwords, API keys, or tokens this way; stdout/stderr may be recorded in the journal and shipped to central logging.
 
-### 16.3. JVM flags có thể chứa nhiều giá trị
+### 16.3. JVM Flags Can Contain Multiple Values
 
-Ví dụ:
+Example:
 
 ~~~text
 CATALINA_OPTS="-Xms512m -Xmx1024m -Dapp.env=production -Duser.timezone=UTC"
 ~~~
 
-Tomcat script xử lý CATALINA_OPTS thành Java command line. Nếu một property cần **giá trị chứa spaces, dấu nháy hoặc ký tự shell đặc biệt**, shell evaluation trong catalina.sh có thể gây tách argument ngoài mong muốn. Không chỉ viết file env theo cú pháp systemd hợp lệ rồi tin JVM nhận đúng arguments; hãy xác minh command line thực tế và giá trị property an toàn.
+The Tomcat script parses `CATALINA_OPTS` into the Java command line. If a property needs a **value containing spaces, quotes, or special shell characters**, shell evaluation inside `catalina.sh` can split arguments unexpectedly. Do not merely write a valid systemd env file and assume the JVM receives the right arguments; verify the actual command line and safe property values.
 
-Khi cấu hình JVM arguments phức tạp, có thể cần wrapper được quản lý cẩn thận, JVM argument file hoặc phương án config được framework hỗ trợ. Tránh sử dụng user-controlled string trong CATALINA_OPTS vì có thể biến thành shell injection risk thông qua startup script.
+For complex JVM arguments, you may need a carefully managed wrapper, JVM argument files, or framework-supported config methods. Avoid putting user-controlled strings into `CATALINA_OPTS`, as that can become a shell injection risk through startup scripts.
 
-### 16.4. setenv.sh khác EnvironmentFile
+### 16.4. setenv.sh Differs from EnvironmentFile
 
-Ví dụ Tomcat BASE/bin/setenv.sh:
+Example Tomcat `BASE/bin/setenv.sh`:
 
 ~~~sh
 JAVA_HOME=/usr/lib/jvm/java-17-openjdk
@@ -928,30 +928,30 @@ CATALINA_OPTS="-Xms512m -Xmx1024m -Dapp.env=production"
 export JAVA_HOME CATALINA_OPTS
 ~~~
 
-Đây là **shell script được catalina.sh source**, nên có thể dùng shell variable expansion, conditionals hoặc tham số được tính toán. Nhưng nếu tổ chức đã đặt cùng flags trong EnvironmentFile, một setenv.sh còn sót lại có thể âm thầm ghi đè. Nên chọn một chiến lược:
+This is a **shell script sourced by `catalina.sh`**, so it can use shell variable expansion, conditionals, or computed parameters. However, if the organization already places those flags in `EnvironmentFile`, a leftover `setenv.sh` can silently override them. Pick one strategy:
 
-- **Mô hình A:** systemd EnvironmentFile là nguồn chính, không để setenv.sh tùy tiện.
-- **Mô hình B:** systemd quản lý HOME/BASE, setenv.sh quản lý Java flags, file này được kiểm soát/versioned.
-- **Mô hình C:** orchestration/secret management inject một phần biến, ứng dụng đọc config riêng; precedence phải tài liệu hóa.
+- **Model A:** systemd `EnvironmentFile` is the primary source; no arbitrary `setenv.sh`.
+- **Model B:** systemd manages HOME/BASE, `setenv.sh` manages Java flags and is version-controlled.
+- **Model C:** orchestration/secret management injects some variables, and the app reads dedicated configs; precedence must be documented.
 
-Không dùng trực tiếp setenv.sh làm EnvironmentFile= nếu file chứa cú pháp shell như export, if, source hoặc phép nội suy. Hai parser khác nhau.
+Do not point `EnvironmentFile=` directly at `setenv.sh` if it contains shell syntax like `export`, `if`, `source`, or interpolation. The two parsers are different.
 
-### 16.5. Cấu hình JNDI và database
+### 16.5. JNDI and Database Configuration
 
-Nếu Tomcat có Resource trong CATALINA_BASE/conf/context.xml hoặc Context descriptor, cần kiểm soát JDBC driver trong BASE/lib/HOME/lib đúng classloader, JNDI resource name và credentials. Không mặc định biến DB_URL trong EnvironmentFile sẽ tự được Tomcat JNDI DataSource đọc: điều đó phụ thuộc cấu hình factory hoặc framework ứng dụng.
+If Tomcat defines a `Resource` in `CATALINA_BASE/conf/context.xml` or a Context descriptor, verify the JDBC driver is in `BASE/lib`/`HOME/lib` under the proper classloader, along with the JNDI resource name and credentials. Do not assume a `DB_URL` variable in `EnvironmentFile` is automatically read by a Tomcat JNDI DataSource: that depends on the factory or app framework.
 
-Một service có thể start thành công dù JNDI lookup thất bại tại Servlet initialization hoặc request đầu tiên. Readiness test nên kiểm tra dependency theo hợp đồng ứng dụng, không chỉ ping HTTP Connector.
+A service can start successfully even though JNDI lookup fails at Servlet initialization or the first request. Readiness tests should check dependencies per app contract rather than merely pinging the HTTP Connector.
 
-## 17. Nhiều Tomcat instances trên một host
+## 17. Multiple Tomcat Instances on One Host
 
-Một Tomcat HOME có thể dùng nhiều BASE instances. Đây là trường hợp rất phù hợp với systemd template units nếu số instance và cách naming có quy tắc.
+One Tomcat HOME can serve multiple BASE instances. This is a great fit for systemd template units when instance counts and naming follow a consistent convention.
 
-### 17.1. Bố cục đa instance
+### 17.1. Multi-Instance Layout
 
 ~~~text
 /opt/tomcat/current/
 /srv/tomcat/inventory/
-  conf/server.xml     # Connector 8081, shutdown policy riêng
+  conf/server.xml     # Connector 8081, separate shutdown policy
   webapps/
   logs/
   temp/
@@ -966,11 +966,11 @@ Một Tomcat HOME có thể dùng nhiều BASE instances. Đây là trường h�
 /etc/tomcat/orders.env
 ~~~
 
-Các instances cần không trùng Connector ports, JMX ports, JVM debug ports, PID files, logging paths hoặc mutable temp/work directories. Nếu cùng dùng user tomcat, mức cách ly giữa hai ứng dụng yếu hơn so với dùng service account riêng cho mỗi instance.
+Instances must not collide on Connector ports, JMX ports, JVM debug ports, PID files, logging paths, or mutable `temp`/`work` directories. Sharing the `tomcat` user gives weaker isolation between two apps than using dedicated service accounts per instance.
 
-### 17.2. systemd template unit minh họa
+### 17.2. Illustrative systemd Template Unit
 
-Tại /etc/systemd/system/tomcat@.service:
+At `/etc/systemd/system/tomcat@.service`:
 
 ~~~ini
 [Unit]
@@ -997,9 +997,9 @@ StandardError=journal
 WantedBy=multi-user.target
 ~~~
 
-%i là systemd instance specifier, **không phải cú pháp của Bash**. Chỉ dùng các instance names được hệ thống quản trị cho phép; nếu tên chứa các ký tự cần escaping, kiểm tra quy tắc systemd-escape và khác biệt giữa %i/%I. Cần tạo user, directory, env files và conf của từng instance trước khi start.
+`%i` is a systemd instance specifier, **not Bash syntax**. Only use instance names permitted by management rules; if names contain characters requiring escaping, check `systemd-escape` rules and the difference between `%i`/`%I`. Create users, directories, env files, and confs for each instance before starting.
 
-Ví dụ:
+Example:
 
 ~~~bash
 sudo systemctl daemon-reload
@@ -1007,95 +1007,95 @@ sudo systemctl enable --now tomcat@inventory.service
 sudo systemctl enable --now tomcat@orders.service
 ~~~
 
-Hai service cùng dùng Tomcat binaries nhưng có BASE và biến môi trường khác nhau. Họ vẫn chia sẻ host CPU/RAM/network; cần đặt memory quotas, fd limits và port allocations có chủ đích.
+Both services share Tomcat binaries while keeping separate BASEs and environment variables. They still share host CPU/RAM/network; configure memory quotas, FD limits, and port allocations deliberately.
 
-### 17.3. Service account riêng cho nhiều tenants
+### 17.3. Dedicated Service Accounts for Multiple Tenants
 
-Nếu inventory và orders thuộc hai trust domains hoặc vận hành bởi những nhóm khác nhau, nên xem xét tài khoản riêng và filesystem ACL riêng, không dùng chung User=tomcat theo mẫu. Template có thể dùng User=tomcat-%i **nếu** các accounts thật được provision tương ứng và deployment policy bảo đảm, nhưng đây là quyết định bảo mật cần review.
+If `inventory` and `orders` belong to separate trust domains or teams, consider separate accounts and filesystem ACLs rather than sharing `User=tomcat` as in the template. A template can use `User=tomcat-%i` **if** the actual accounts are provisioned and deployment policy guarantees them, though this is a security decision requiring review.
 
-Tránh dùng cùng thư mục work/temp/logs cho hai instances; stale session serialization/JSP compiled classes có thể gây lỗi khó chẩn đoán sau upgrade.
+Avoid sharing `work`/`temp`/`logs` directories across two instances; stale serialized sessions/JSP compiled classes can cause hard-to-diagnose errors after upgrades.
 
-### 17.4. TOMCAT_HOME symlink và nâng version
+### 17.4. TOMCAT_HOME Symlink and Version Upgrades
 
-Khi chuyển /opt/tomcat/current từ release cũ sang release mới, đang chạy JVM **không tự thay đổi bytecode/JAR đã nạp**. Muốn áp dụng version mới, phải restart theo quy trình kiểm chứng. Cần test tương thích server.xml, web.xml, CATALINA_BASE/lib, Java version và WARs trước khi đổi symlink.
+When switching `/opt/tomcat/current` from an old release to a new release, a running JVM **does not swap already-loaded bytecode/JARs**. To apply the new version, perform a verified restart. Test `server.xml`, `web.xml`, `CATALINA_BASE/lib`, Java version, and WAR compatibility before switching the symlink.
 
-Đừng thay symlink đồng thời trên tất cả nodes rồi restart toàn bộ cùng lúc nếu yêu cầu HA. Kiểm tra từng node/instance theo canary, có rollback path tới version cũ và lưu cấu hình đầy đủ.
+Do not swap symlinks across all nodes simultaneously and restart everything at once if HA is required. Canary per node/instance, keep a rollback path to the old version, and back up full configurations.
 
-## 18. Phối hợp service với database, proxy và filesystem mounts
+## 18. Coordinating the Service with Databases, Proxies, and Filesystem Mounts
 
-### 18.1. Dựa vào unit ordering đúng mức
+### 18.1. Relying Appropriately on Unit Ordering
 
-After=network-online.target không chờ DB remote ready. Nếu ứng dụng yêu cầu shared storage mount cho uploads/temp, systemd có thể dùng RequiresMountsFor= hoặc dependency được suy từ WorkingDirectory/ReadWritePaths theo docs/version; phải kiểm tra mount cụ thể. Không dùng After=postgresql.service khi PostgreSQL là managed cloud DB.
+`After=network-online.target` does not wait for a remote DB to be ready. If the app needs shared storage mounts for uploads/temp, systemd can use `RequiresMountsFor=` or implicit dependencies from `WorkingDirectory`/`ReadWritePaths` per docs/version; verify the specific mount. Never use `After=postgresql.service` when PostgreSQL is a managed cloud DB.
 
-Một app Java nên:
+A Java app should:
 
-- Có connection timeout và retry/backoff hợp lý cho dependencies chưa sẵn sàng.
-- Không retry vô hạn giữ startup thread rồi hệ thống tưởng app đã ready.
-- Có readiness phản ánh dependencies thiết yếu, liveness không quá phụ thuộc DB để tránh restart storm.
-- Không cho startup migration phá database khi nhiều nodes cùng khởi động mà thiếu lock/coordination.
+- Have reasonable connection timeouts and retry/backoff for unready dependencies.
+- Not retry indefinitely while holding a startup thread or letting the system think it is ready.
+- Expose readiness reflecting essential dependencies, while keeping liveness decoupled from DB to avoid restart storms.
+- Avoid having startup migrations corrupt the database when multiple nodes boot concurrently without locking/coordination.
 
-### 18.2. Reverse proxy và forwarded headers
+### 18.2. Reverse Proxy and Forwarded Headers
 
-Nếu Nginx/HAProxy phục vụ TLS 443 còn Tomcat dùng 127.0.0.1:8080, systemd unit không tự cấu hình proxy routing hoặc RemoteIpValve. Hãy kiểm tra:
+If Nginx/HAProxy serves TLS 443 while Tomcat uses `127.0.0.1:8080`, the systemd unit does not configure proxy routing or `RemoteIpValve`. Check:
 
-- Tomcat Connector address/port thực.
-- Nginx upstream health, retries và graceful draining.
-- X-Forwarded-Proto/Forwarded được chấp nhận **chỉ từ proxy tin cậy**.
-- Redirect Location, Host/Scheme và session cookie Secure flags.
-- Access logs giữa proxy và Tomcat có correlation ID phù hợp.
+- Actual Tomcat Connector address/port.
+- Nginx upstream health checks, retries, and graceful draining.
+- `X-Forwarded-Proto`/`Forwarded` accepted **only from trusted proxies**.
+- Redirect `Location`, Host/Scheme, and session cookie `Secure` flags.
+- Access logs between proxy and Tomcat share an appropriate correlation ID.
 
-Tomcat có thể trả 200 ở localhost nhưng người dùng vẫn gặp 502/504 do proxy upstream sai cổng hoặc app chưa ready.
+Tomcat may return 200 on localhost while users still see 502/504 due to wrong proxy upstream ports or unready apps.
 
-### 18.3. DNS và transient dependency failures
+### 18.3. DNS and Transient Dependency Failures
 
-Đặt After=network-online.target không bảo đảm external DNS trả lời hay một API bên ngoài hoạt động sau reboot. Ứng dụng cần phân biệt “dependency temporarily unavailable” với “invalid configuration” và chọn behavior phù hợp: retry có giới hạn, fail startup hoặc degrade capability.
+Setting `After=network-online.target` does not guarantee external DNS responds or an external API works after reboot. Applications must distinguish "dependency temporarily unavailable" from "invalid configuration" and choose appropriate behavior: bounded retry, fail startup, or degraded capability.
 
-systemd Restart=on-failure chỉ là cơ chế cuối, không phải thay cho circuit breakers, connection retries hay application readiness.
+systemd `Restart=on-failure` is a last resort, not a replacement for circuit breakers, connection retries, or application readiness.
 
-## 19. systemd trên host khác với Tomcat trong container
+## 19. Host systemd vs. Tomcat in Containers
 
-### 19.1. Khi chạy Docker/Kubernetes
+### 19.1. When Running Docker/Kubernetes
 
 ~~~mermaid
 flowchart LR
-    A[Linux host với systemd] --> B[Docker/containerd/kubelet services]
+    A[Linux host with systemd] --> B[Docker/containerd/kubelet services]
     B --> C[Container runtime]
-    C --> D[Tomcat/JVM PID 1 trong container]
+    C --> D[Tomcat/JVM PID 1 in container]
     D --> E[Servlet/Connector]
 ~~~
 
-Trong container điển hình, **container runtime** quản lý lifecycle của Tomcat process. Không cần chạy systemd trong chính container chỉ để giữ JVM sống. Dockerfile ENTRYPOINT/command và Kubernetes probes/rolling updates thay thế nhiều tác vụ của unit ở cấp ứng dụng.
+In a typical container, the **container runtime** manages the Tomcat process lifecycle. There is no need to run systemd inside the container just to keep the JVM alive. Dockerfile `ENTRYPOINT`/command and Kubernetes probes/rolling updates replace many unit duties at the application level.
 
-### 19.2. Bảng đối chiếu
+### 19.2. Comparison Table
 
-| Cần quản lý | systemd host/VM | Container/Kubernetes |
+| Aspect to manage | Host/VM systemd | Container/Kubernetes |
 |---|---|---|
-| Main process | ExecStart + Type=exec/simple | ENTRYPOINT/CMD |
-| Variables | Environment, EnvironmentFile, credentials | env, ConfigMap, Secret, mounted files |
-| Restart | Restart= và StartLimit | Docker restart policy / Kubernetes controllers |
-| Memory/CPU | MemoryMax/CPUQuota/cgroup | limits/requests và container cgroup |
-| Health/readiness | Health script/external LB/monitor | readiness/liveness/startup probes |
+| Main process | `ExecStart` + `Type=exec`/`simple` | `ENTRYPOINT`/`CMD` |
+| Variables | `Environment`, `EnvironmentFile`, credentials | `env`, ConfigMap, Secret, mounted files |
+| Restart | `Restart=` and `StartLimit` | Docker restart policy / Kubernetes controllers |
+| Memory/CPU | `MemoryMax`/`CPUQuota`/cgroup | `limits`/`requests` and container cgroup |
+| Health/readiness | Health script/external LB/monitor | `readiness`/`liveness`/`startup` probes |
 | Logs | journald + file handlers | stdout/stderr pipeline + logging backend |
-| User | User=tomcat | USER/runAsUser, securityContext |
+| User | `User=tomcat` | `USER`/`runAsUser`, `securityContext` |
 | Rolling replacement | LB draining + systemctl automation | Deployment rollout strategy |
 
-Một pod với Tomcat là PID 1 vẫn cần nhận SIGTERM và có thời gian dừng trước SIGKILL theo terminationGracePeriodSeconds. Nếu entrypoint là shell script không dùng exec hoặc không forward signals, graceful shutdown có thể bị lỗi tương tự service unit dùng startup.sh sai cách.
+A Pod with Tomcat as PID 1 still needs to receive SIGTERM and have time to stop before SIGKILL per `terminationGracePeriodSeconds`. If the entrypoint is a shell script not using `exec` or not forwarding signals, graceful shutdown fails just like a service unit misusing `startup.sh`.
 
-### 19.3. Tránh hai process supervisors
+### 19.3. Avoid Two Process Supervisors
 
-Không để systemd trên host restart Tomcat process bên trong container theo một đường, trong khi kubelet cũng đang restart container theo đường khác. Xác định **ai là chủ quản lifecycle**. Trên VM, thường là systemd; trên Kubernetes, là pod/container controller, còn host systemd chỉ quản lý kubelet/container runtime.
+Do not let host systemd restart a Tomcat process inside a container on one path while kubelet also restarts the container on another. Clarify **who owns the lifecycle**. On a VM, it is usually systemd; on Kubernetes, it is the Pod/container controller, while host systemd only manages kubelet/container runtime.
 
-### 19.4. JVM memory headroom trong container
+### 19.4. JVM Memory Headroom in Containers
 
-Ngay cả khi không dùng systemd unit trong container, bài học về heap vs native memory vẫn áp dụng. Nếu container memory limit=2 GiB, đặt -Xmx=2 GiB có thể gây OOMKilled do Metaspace, buffers, thread stacks và JIT. Cấu hình Java flags phải được truyền qua entrypoint/config phù hợp thay vì giả định CATALINA_OPTS luôn được sử dụng.
+Even without a systemd unit in a container, the lesson on heap vs. native memory still applies. If a container memory limit is 2 GiB, setting `-Xmx=2 GiB` can cause `OOMKilled` due to Metaspace, buffers, thread stacks, and JIT. Java flags must be passed via the proper entrypoint/config rather than assuming `CATALINA_OPTS` is always used.
 
-## 20. Thực hành trên staging: cấu hình và kiểm chứng một Tomcat service
+## 20. Staging Lab: Configuring and Verifying a Tomcat Service
 
-**Giới hạn bài thực hành:** Chỉ thực hiện trên VM/staging được cấp phép và dùng WAR dữ liệu giả. Không chạy lệnh stop/reboot/restart vào một node production đang phục vụ traffic khi chưa có maintenance window, draining và kế hoạch rollback. Không tạo system user hoặc thay conf của một instance không thuộc quyền sở hữu.
+**Lab restrictions:** Perform only on authorized VMs/staging using dummy WAR data. Do not run stop/reboot/restart on a production node serving traffic without a maintenance window, draining, and a rollback plan. Do not create system users or modify configs of instances you do not own.
 
-### 20.1. Lab A — xác minh Java và cấu trúc Tomcat
+### 20.1. Lab A — Verify Java and Tomcat Structure
 
-Chuẩn bị các giá trị của môi trường staging:
+Prepare values for the staging environment:
 
 ~~~text
 CATALINA_HOME=/opt/tomcat/current
@@ -1105,19 +1105,19 @@ SERVICE=tomcat-inventory.service
 CONNECTOR_HTTP=127.0.0.1:8080
 ~~~
 
-Đây là giá trị minh họa, có thể khác hoàn toàn trên host thực. Trước khi cài:
+These are illustrative values and may differ completely on an actual host. Before installing:
 
-1. Kiểm tra Java executable tại JAVA_HOME/bin/java tồn tại và chạy.
-2. Kiểm tra HOME chứa bin/catalina.sh, bin/bootstrap.jar, lib.
-3. Kiểm tra BASE/conf có server.xml/web.xml và thư mục logs/temp/work.
-4. Kiểm tra executable bit, owner/group, read/write permissions theo service account.
-5. Kiểm tra Connector port 8080 chưa được service khác sử dụng.
+1. Verify the Java executable at `JAVA_HOME/bin/java` exists and runs.
+2. Verify HOME contains `bin/catalina.sh`, `bin/bootstrap.jar`, `lib`.
+3. Verify `BASE/conf` has `server.xml`/`web.xml` and `logs`/`temp`/`work` directories.
+4. Verify executable bits, owner/group, and read/write permissions for the service account.
+5. Verify Connector port 8080 is not in use by another service.
 
-**PASS:** user tomcat đọc được binaries/config và ghi được runtime paths, không có port conflict. Không cần start service để giả định preflight đã pass.
+**PASS:** user `tomcat` can read binaries/configs and write runtime paths, with no port conflicts. Do not skip starting/testing and assume preflight passed.
 
-### 20.2. Lab B — EnvironmentFile không dùng Bash
+### 20.2. Lab B — EnvironmentFile Without Bash
 
-Tạo /etc/tomcat/inventory.env bằng phương án quản lý file được cấp phép:
+Create `/etc/tomcat/inventory.env` via an authorized file management method:
 
 ~~~text
 JAVA_HOME=/usr/lib/jvm/java-17-openjdk
@@ -1126,9 +1126,9 @@ CATALINA_OPTS="-Xms512m -Xmx1024m -Dapp.env=staging"
 APP_ENV=staging
 ~~~
 
-Ghi unit Type=exec/ExecStart=catalina.sh run như mục 7. Đừng dùng export hoặc $(...) trong file này. Đặt quyền file root-only, validate bằng systemd-analyze verify và systemctl cat. Không thêm database password giả vào EnvironmentFile chỉ để làm test dễ chạy; nếu ứng dụng cần credentials hãy dùng secret file/test secret store đúng policy.
+Write the `Type=exec`/`ExecStart=catalina.sh run` unit as in section 7. Do not use `export` or `$(...)` in this file. Set root-only file permissions, and validate with `systemd-analyze verify` and `systemctl cat`. Do not add fake database passwords to `EnvironmentFile` just to make tests easy; if credentials are needed, use a secret file/test secret store per policy.
 
-### 20.3. Lab C — start và kiểm tra thực tế
+### 20.3. Lab C — Start and Real Verification
 
 ~~~bash
 sudo systemd-analyze verify /etc/systemd/system/tomcat-inventory.service
@@ -1138,23 +1138,23 @@ sudo systemctl status tomcat-inventory.service --no-pager
 sudo journalctl -u tomcat-inventory.service -n 60 --no-pager
 ~~~
 
-Sau đó kiểm tra readiness endpoint **được ứng dụng cung cấp**. Nếu không có /inventory/health/ready, thay bằng HTTP endpoint có contract kiểm tra startup/Context thật. Không tự bịa một endpoint trong Tomcat distribution.
+Then test the readiness endpoint **provided by the application**. If `/inventory/health/ready` does not exist, replace it with an HTTP endpoint contracted to check real startup/Context state. Do not invent an endpoint in the Tomcat distribution.
 
-**PASS:** MainPID là JVM được khởi chạy, port bind đúng, Context/WAR healthy, request HTTP thật chạy thành công và log có source đúng.
+**PASS:** `MainPID` is the launched JVM, port binds properly, Context/WAR is healthy, real HTTP requests succeed, and logs have the right sources.
 
-### 20.4. Lab D — restart nhận flags mới
+### 20.4. Lab D — Restart to Apply New Flags
 
-1. Ghi lại JVM heap max và JAVA_HOME hiện tại của process.
-2. Sửa CATALINA_OPTS trong EnvironmentFile staging.
-3. Restart service theo quy trình có kiểm soát.
-4. Xem MainPID mới và flags trong JVM mới.
-5. So sánh status, readiness và GC behavior.
+1. Record the current JVM max heap and `JAVA_HOME` of the process.
+2. Edit `CATALINA_OPTS` in staging `EnvironmentFile`.
+3. Restart the service via controlled procedure.
+4. Inspect the new `MainPID` and flags inside the new JVM.
+5. Compare status, readiness, and GC behavior.
 
-Nếu chỉ sửa env file rồi chạy daemon-reload mà không restart, JVM đang chạy sẽ không đổi heap settings. Bài test cần cố ý quan sát điều này để hiểu **process environment được chụp lúc exec**, không phải liên kết sống với file config.
+If you only edit the env file and run `daemon-reload` without restarting, the running JVM will not change heap settings. This test intentionally demonstrates that **the process environment is captured at `exec`**, not dynamically linked to the config file.
 
-### 20.5. Lab E — dừng service an toàn
+### 20.5. Lab E — Safe Service Stop
 
-Trên staging:
+On staging:
 
 ~~~bash
 sudo systemctl stop tomcat-inventory.service
@@ -1162,162 +1162,162 @@ sudo systemctl is-active tomcat-inventory.service
 sudo journalctl -u tomcat-inventory.service -n 50 --no-pager
 ~~~
 
-Kiểm tra process chính đã thoát, HTTP Connector không còn accept connection, app executor/JDBC resources đóng phù hợp. Nếu stop timeout, dùng thread dump/logs và phân tích lifecycle trước khi tăng TimeoutStopSec.
+Verify the main process exited, the HTTP Connector no longer accepts connections, and app executor/JDBC resources closed properly. If stop times out, use thread dumps/logs and analyze the lifecycle before raising `TimeoutStopSec`.
 
-**PASS:** service inactive, không còn listener cũ/child JVM trôi nổi, có thể start lại mà không đụng port/PID stale.
+**PASS:** service is inactive, no stale listeners/orphaned child JVMs remain, and it can start again without port/stale PID collisions.
 
-### 20.6. Lab F — intentional failure trong môi trường cô lập
+### 20.6. Lab F — Intentional Failure in an Isolated Environment
 
-Chọn một lỗi **không làm ảnh hưởng host khác**, ví dụ trên staging đổi JAVA_HOME trỏ tới một thư mục JDK không tồn tại:
+Pick a failure **that does not affect other hosts**, e.g., on staging point `JAVA_HOME` to a non-existent JDK directory:
 
-1. Backup EnvFile hiện hành.
-2. Dùng môi trường test có rollback tự động, cập nhật path sai.
-3. Restart unit một lần và kiểm tra failure cause qua journal.
-4. Hoàn nguyên EnvFile và restart.
-5. Xác minh service trở lại healthy, không mắc start-limit-hit.
+1. Back up the current EnvFile.
+2. In an isolated test environment with clean rollback, update the wrong path.
+3. Restart the unit once and inspect the failure cause in the journal.
+4. Restore EnvFile and restart.
+5. Verify the service returns healthy without hitting `start-limit-hit`.
 
-Không tạo lỗi bằng cách xóa JDK/binaries đang dùng chung, chiếm cổng production hoặc cố OOMKill host. Mục tiêu là chứng minh systemd báo startup failure và runbook có thể khôi phục, không phải gây outage lớn.
+Do not induce failures by deleting shared JDKs/binaries, hijacking production ports, or trying to OOMKill the host. The goal is to prove systemd reports startup failures and the runbook can recover, not to cause a major outage.
 
-### 20.7. Lab G — reboots và autostart
+### 20.7. Lab G — Reboots and Autostart
 
-Chỉ trong maintenance window của staging VM:
+Only within a staging VM maintenance window:
 
-1. Xác minh unit enabled.
-2. Xác minh Network/mount dependencies cần thiết.
-3. Reboot staging host bằng quy trình được phép.
-4. Đợi host trở lại, kiểm tra is-active, logs, PID/uptime.
-5. Gửi HTTP readiness request, kiểm tra database integration.
+1. Verify the unit is enabled.
+2. Verify required network/mount dependencies.
+3. Reboot the staging host via an authorized procedure.
+4. When the host returns, verify `is-active`, logs, PID/uptime.
+5. Send an HTTP readiness request and verify database integration.
 
-Nếu phụ thuộc managed DB, có thể cố tình startup khi database chưa ready trong một test isolation để quan sát retry/backoff/readiness, nhưng không ngắt DB dùng chung của đội khác.
+If relying on a managed DB, you can intentionally start while the DB is unready in an isolated test to observe retry/backoff/readiness, without taking down another team's shared DB.
 
-## 21. Troubleshooting từ systemd tới Tomcat
+## 21. Troubleshooting from systemd to Tomcat
 
-### 21.1. Cây chẩn đoán
+### 21.1. Diagnostic Tree
 
 ~~~mermaid
 flowchart TD
-    A[Tomcat không phục vụ request] --> B{systemctl is-active?}
-    B -->|Không| C[systemctl status và journalctl]
-    C --> D{Exec/User/env lỗi?}
-    D -->|Có| E[Fix path, permission, EnvironmentFile]
-    D -->|Không| F[Kiểm tra JVM exit, port, OOM, startup logs]
-    B -->|Có| G{HTTP Connector bind/nhận request?}
-    G -->|Không| H[server.xml, port, TLS, firewall, Connector logs]
-    G -->|Có| I{Ứng dụng Context ready?}
-    I -->|Không| J[WAR, ServletListener, JNDI, DB, classloader]
-    I -->|Có| K[Proxy/LB, auth, dependency, endpoint errors]
+    A[Tomcat not serving requests] --> B{systemctl is-active?}
+    B -->|No| C[systemctl status and journalctl]
+    C --> D{Exec/User/env error?}
+    D -->|Yes| E[Fix path, permission, EnvironmentFile]
+    D -->|No| F[Check JVM exit, port, OOM, startup logs]
+    B -->|Yes| G{HTTP Connector binding/accepting?}
+    G -->|No| H[server.xml, port, TLS, firewall, Connector logs]
+    G -->|Yes| I{App Context ready?}
+    I -->|No| J[WAR, ServletListener, JNDI, DB, classloader]
+    I -->|Yes| K[Proxy/LB, auth, dependency, endpoint errors]
 ~~~
 
-Chọn nhánh có bằng chứng cụ thể. Một lỗi HTTP 502 tại Nginx có thể do upstream sai cổng hoặc không có healthy backend, không phải vì unit mất hiệu lực. Một unit active có thể vẫn trả 404 cho mọi request của /inventory vì Context fail.
+Choose branches based on concrete evidence. An HTTP 502 at Nginx can stem from an upstream port mismatch or missing healthy backend, not an inactive unit. An active unit can still return 404 for all `/inventory` requests because the Context failed.
 
-### 21.2. systemd status và journal codes
+### 21.2. systemd Status and Journal Codes
 
-Một số dạng lỗi hay gặp:
+Common failure patterns:
 
-| Hiện tượng | Nguyên nhân khả dĩ | Kiểm tra |
+| Symptom | Possible cause | Checks |
 |---|---|---|
-| Failed at step EXEC | ExecStart path/permission/binary/shell interpreter lỗi | namei, file permissions, shebang, journal |
-| Failed at step USER | User= không tồn tại hoặc account issue | getent passwd, user/group policy |
-| Failed at step CHDIR | WorkingDirectory không tồn tại/không cho truy cập | ls/namei/mounts, service account |
-| EnvironmentFile missing | File bắt buộc không tồn tại hoặc sai quyền/parse | unit property, file path, journal |
-| Port 8080 in use | Duplicate Tomcat/another service | ss, process list, Connector config |
-| Process exits 1 | JVM/Bootstrap/Context fatal error | startup stack trace, Catalina logs |
-| Start request repeated too quickly | Start limit bị vượt do restart loop | Result, RestartSec, underlying exception |
-| Stop timeout | App shutdown hooks/threads chưa xong | thread dump, task ownership, TimeoutStopSec |
-| Unit active nhưng endpoint 404 | Context không deploy hoặc mapping sai | Context state, webapps, deployment logs |
-| Unit active nhưng 502 qua proxy | LB/upstream mismatch hoặc app unavailable | proxy logs, local curl, readiness |
-| OOMKilled/restarts | Cgroup/system memory, heap/native headroom | journal/kernel metrics, MemoryMax, JVM flags |
+| `Failed at step EXEC` | Invalid `ExecStart` path/permission/binary/shebang | `namei`, file permissions, shebang, journal |
+| `Failed at step USER` | Missing `User=` or account issue | `getent passwd`, user/group policy |
+| `Failed at step CHDIR` | `WorkingDirectory` missing/inaccessible | `ls`/`namei`/mounts, service account |
+| `EnvironmentFile missing` | Mandatory file missing or invalid permissions/parse | unit property, file path, journal |
+| `Port 8080 in use` | Duplicate Tomcat/another service | `ss`, process list, Connector config |
+| `Process exits 1` | JVM/Bootstrap/Context fatal error | startup stack trace, Catalina logs |
+| `Start request repeated too quickly` | Start limit exceeded due to restart loop | Result, `RestartSec`, underlying exception |
+| `Stop timeout` | App shutdown hooks/threads unfinished | thread dump, task ownership, `TimeoutStopSec` |
+| Unit active but endpoint 404 | Context undeployed or wrong mapping | Context state, `webapps`, deployment logs |
+| Unit active but 502 via proxy | LB/upstream mismatch or app unavailable | proxy logs, local curl, readiness |
+| `OOMKilled`/restarts | Cgroup/system memory, heap/native headroom | journal/kernel metrics, `MemoryMax`, JVM flags |
 
-Các mã systemd cụ thể như 203/EXEC hoặc 217/USER có thể hữu ích nhưng phải đối chiếu status/journal thực; không kết luận chỉ từ một con số vì nguyên nhân phụ vẫn cần được kiểm tra.
+Specific systemd codes like `203/EXEC` or `217/USER` are helpful, but cross-check actual status/journal; do not conclude from a number alone because secondary causes still need inspection.
 
-### 21.3. Quy trình điều tra theo lớp
+### 21.3. Layered Investigation Procedure
 
-1. **Unit parse:** systemd-analyze verify, systemctl cat, systemctl show ExecStart/User/EnvironmentFiles.
+1. **Unit parse:** `systemd-analyze verify`, `systemctl cat`, `systemctl show ExecStart/User/EnvironmentFiles`.
 2. **OS access:** user/group, file modes, parent directory traversal, SELinux/AppArmor denials.
-3. **Launch:** JDK binary, CATALINA_HOME/BASE và setenv.sh precedence.
-4. **JVM:** heap/native/threads, OOM/fatal exits, flags thực, Java version.
-5. **Tomcat:** server.xml, Connector, JULI logs, Context deployment, classloader/JNDI.
+3. **Launch:** JDK binary, `CATALINA_HOME`/`BASE`, and `setenv.sh` precedence.
+4. **JVM:** heap/native/threads, OOM/fatal exits, effective flags, Java version.
+5. **Tomcat:** `server.xml`, Connector, JULI logs, Context deployment, classloader/JNDI.
 6. **Application:** Servlet/Filter/Listener init, WAR version, database/auth dependencies.
 7. **Traffic:** local readiness, reverse proxy target, forwarded headers, TLS/cookies.
 
-Không bỏ qua lớp 1–3 rồi sửa application code nếu JVM thực chất chưa khởi động.
+Do not skip layers 1–3 and edit application code when the JVM never actually started.
 
-### 21.4. Đọc runtime process thay vì tin shell của operator
+### 21.4. Inspect the Runtime Process Instead of Trusting the Operator's Shell
 
-Một kỹ sư có thể gõ java -version thấy JDK 21, nhưng systemd service dùng JRE_HOME từ setenv.sh nên thực tế khởi động JDK 17. Cần đo:
+An engineer running `java -version` may see JDK 21, while the systemd service picks up `JRE_HOME` from `setenv.sh` and launches JDK 17. Measure:
 
 ~~~bash
 systemctl show tomcat-inventory.service -p MainPID -p ExecStart
-# Thay PID_THUC_TE bằng MainPID thu từ systemctl.
-readlink -f /proc/PID_THUC_TE/exe
-ps -o pid,ppid,rss,etime,args -p PID_THUC_TE
+# Replace ACTUAL_PID with MainPID obtained from systemctl.
+readlink -f /proc/ACTUAL_PID/exe
+ps -o pid,ppid,rss,etime,args -p ACTUAL_PID
 ~~~
 
-Lệnh ps args có thể lộ JVM flags/paths/secret values; chỉ dùng trong terminal hoặc output được bảo vệ. Không dùng ps output nguyên văn cho báo cáo public. Một số container/procfs hidepid policies giới hạn truy cập và cần kỹ thuật phù hợp.
+`ps args` can reveal JVM flags/paths/secrets; use only in terminals or protected outputs. Do not include raw `ps` output in public reports. Some container/`procfs` `hidepid` policies restrict access and require appropriate techniques.
 
-### 21.5. Lỗi service start rồi exit ngay
+### 21.5. Service Starts Then Exits Immediately
 
-Nguyên nhân có thể:
+Possible causes:
 
-- Dùng catalina.sh start dưới Type=simple; script parent thoát ngay, JVM child không được tracking như kỳ vọng.
-- Chọn JAVA_HOME sai, thiếu JDK hoặc executable permission.
-- CATALINA_BASE/conf/server.xml thiếu hoặc invalid.
+- Using `catalina.sh start` under `Type=simple`; parent script exits immediately, child JVM not tracked as expected.
+- Wrong `JAVA_HOME`, missing JDK, or missing executable permission.
+- `CATALINA_BASE/conf/server.xml` missing or invalid.
 - Connector bind error, port conflict.
-- Native library/Java classloader lỗi khi bootstrap.
-- JVM options unsupported sau khi nâng JDK, ví dụ GC logging option cũ.
+- Native library/Java classloader error during bootstrap.
+- Unsupported JVM options after a JDK upgrade, e.g. old GC logging flags.
 
-Sửa cơ chế foreground/lifecycle hoặc root cause tương ứng; đừng thêm sleep 30 để “giữ service sống”.
+Fix the foreground/lifecycle mechanism or corresponding root cause; do not add `sleep 30` to "keep the service alive".
 
-### 21.6. Lỗi Permission denied tại work/logs/temp
+### 21.6. Permission Denied on work/logs/temp
 
-Đọc đúng path trong exception, kiểm tra service User/Group, quyền traverse của từng parent directory và nếu có ProtectSystem/ReadWritePaths. Với SELinux/AppArmor, kiểm tra MAC audit logs. Không chmod -R 777 để test; điều đó tạo bề mặt rủi ro và che lỗi ownership thật.
+Read the exact path in the exception, verify service `User`/`Group`, traverse permissions on every parent directory, and `ProtectSystem`/`ReadWritePaths` if enabled. With SELinux/AppArmor, inspect MAC audit logs. Never `chmod -R 777` to test; that widens risk and masks real ownership errors.
 
-Nếu Tomcat cố unpack WAR vào webapps dưới read-only policy, cần chọn giải pháp deploy/exploded app được quản lý hoặc giới hạn quyền ghi có chủ đích, không tắt mọi hardening toàn unit.
+If Tomcat attempts to unpack a WAR into `webapps` under a read-only policy, adopt a managed exploded-app deployment or deliberately scoped write access rather than disabling all unit hardening.
 
-### 21.7. NoClassDefFoundError sau khi upgrade Tomcat
+### 21.7. NoClassDefFoundError After Upgrading Tomcat
 
-Một bản Tomcat 10.1 dùng jakarta.servlet.*, nhưng WAR cũ vẫn phụ thuộc javax.servlet.*. systemd start thành công, Connector active nhưng Context fail. Kiểm tra WAR namespace, dependency tree, classloader và framework compatibility; không tăng RestartSec để chữa class mismatch.
+Tomcat 10.1 uses `jakarta.servlet.*`, whereas an older WAR may still depend on `javax.servlet.*`. systemd starts cleanly and the Connector becomes active, yet the Context fails. Check WAR namespace, dependency tree, classloaders, and framework compatibility; do not raise `RestartSec` to cure class mismatches.
 
-### 21.8. Log không xuất hiện trong journal
+### 21.8. Logs Missing from the Journal
 
-Có thể Tomcat JULI file handler ghi vào BASE/logs thay vì stdout. Hoặc application logback/slf4j có appender riêng. Đọc logging.properties/application logging config rồi xác định pipeline; StandardOutput=journal không bắt buộc redirect mọi Java logging implementation.
+Tomcat's JULI file handler may be writing to `BASE/logs` instead of stdout, or application Logback/SLF4J may use a separate appender. Read `logging.properties`/application logging config to trace the pipeline; `StandardOutput=journal` does not force-redirect every Java logging implementation.
 
-### 21.9. File EnvironmentFile cập nhật nhưng flags không đổi
+### 21.9. EnvironmentFile Updated but Flags Unchanged
 
-Các nguyên nhân có thể:
+Possible causes:
 
-- Không restart sau khi đổi env file.
-- Đã sửa file không được unit trỏ tới.
-- setenv.sh ghi đè giá trị.
-- Có drop-in EnvironmentFile khác xuất hiện sau.
-- JAVA_HOME/JRE_HOME precedence khác dự kiến.
-- JVM flags đã bị cấu hình trùng/override.
-- Service process vẫn là PID cũ vì thao tác reload chứ không restart.
+- Forgot to restart after editing the env file.
+- Edited a file not referenced by the unit.
+- `setenv.sh` overwrote the values.
+- Another drop-in `EnvironmentFile` appeared later.
+- `JAVA_HOME`/`JRE_HOME` precedence differed from expectations.
+- Duplicate/overridden JVM flags.
+- The service process still has the old PID because `reload` was run instead of `restart`.
 
-Kiểm tra systemctl cat/show và JVM VM.command_line/flags theo quyền, không suy từ EnvFile nội dung.
+Check `systemctl cat`/`show` and JVM `VM.command_line`/`flags` per permissions rather than inferring from EnvFile text.
 
-## 22. Quy trình thay đổi production và rollback
+## 22. Production Change and Rollback Procedure
 
-### 22.1. Pre-change checklist
+### 22.1. Pre-Change Checklist
 
-- Ghi artifact SHA/digest của Tomcat binary và WAR.
-- Ghi systemd version, Java version, current service unit và drop-ins.
-- Snapshot các files: /etc/tomcat/inventory.env, BASE/conf, unit.
-- Ghi MainPID, heap/GC/RSS, HTTP p95/p99, 5xx, active sessions.
-- Xác nhận node khác đủ capacity nếu rút một Tomcat khỏi LB.
-- Chọn rollout từng node và cửa sổ theo lưu lượng thật.
-- Kiểm tra service account/quyền với cấu hình sẽ áp dụng.
-- Chuẩn bị chính xác rollback path cho unit/env/Tomcat binary/WAR.
+- Record SHA/digest of Tomcat binary and WAR artifacts.
+- Record systemd version, Java version, current service unit, and drop-ins.
+- Snapshot files: `/etc/tomcat/inventory.env`, `BASE/conf`, unit file.
+- Record `MainPID`, heap/GC/RSS, HTTP p95/p99, 5xx, active sessions.
+- Confirm remaining nodes have capacity if removing one Tomcat from the LB.
+- Schedule node-by-node rollout during an appropriate traffic window.
+- Verify service account/permissions against the upcoming configuration.
+- Prepare exact rollback paths for unit/env/Tomcat binary/WAR.
 
-### 22.2. Rollout một node
+### 22.2. Single-Node Rollout
 
 ~~~text
 Backup config + artifact
   -> Validate unit/paths/options
-  -> Drain node khỏi LB
-  -> Stop service đúng unit
+  -> Drain node from LB
+  -> Stop service via proper unit
   -> Apply versioned config/WAR changes
-  -> daemon-reload nếu unit/drop-in đổi
+  -> daemon-reload if unit/drop-in changed
   -> Start service
   -> Verify process and app readiness
   -> Observe p95/p99, errors, memory and logs
@@ -1325,32 +1325,32 @@ Backup config + artifact
   -> Repeat on next node
 ~~~
 
-Tùy hệ thống, việc stop trước khi deploy có thể không cần khi dùng immutable replacement; ở đây chỉ mô tả service-managed VM rollout. Đừng dùng cùng một thư mục writable cho nhiều workers deploy đồng thời nếu không có locking/atomic replacement.
+Depending on the system, stopping before deploy may be skipped with immutable replacement; here we describe service-managed VM rollouts. Do not let multiple workers deploy into the same writable directory concurrently without locking/atomic replacement.
 
 ### 22.3. Rollback
 
-Nếu một thay đổi dẫn tới lỗi:
+If a change causes errors:
 
-1. Không tiếp tục rollout những node còn tốt.
-2. Rút node lỗi khỏi LB, lưu logs và thông tin phiên bản.
-3. Khôi phục unit/drop-in/env/BASE config và Tomcat/WAR artifact đúng bản trước.
-4. daemon-reload nếu unit đã thay đổi, start process mới.
-5. Kiểm tra readiness, classloading/session compatibility, database migration implications.
-6. Thêm node lại khi SLO ổn định.
+1. Halt rollout to healthy remaining nodes.
+2. Remove the broken node from the LB, preserving logs and version info.
+3. Restore the previous unit/drop-in/env/BASE config and Tomcat/WAR artifacts.
+4. Run `daemon-reload` if the unit changed, then start the new process.
+5. Check readiness, classloading/session compatibility, and database migration implications.
+6. Re-add the node once SLOs stabilize.
 
-**Rollback WAR không luôn rollback schema database.** Nếu migration không tương thích, cần kế hoạch riêng. Session Java serialization giữa WAR versions cũng có thể không backward compatible; khi rollback phải test các sessions đã được version mới tạo.
+**Rolling back a WAR does not always roll back the database schema.** If a migration is incompatible, a separate plan is needed. Java session serialization between WAR versions may also not be backward-compatible; during rollback, test sessions created by the new version.
 
-### 22.4. Không dùng systemctl restart cả cụm một lần
+### 22.4. Do Not Restart the Entire Cluster with systemctl at Once
 
-Với nhiều nodes, restart đồng thời làm mất availability và có thể tạo login/session loss, connection storm tới DB hoặc thundering herd khi caches warm lại. Phải phối hợp LB, warmup, stateful session policy và capacity budget; một service unit chạy tốt riêng lẻ không chứng minh rollout cả cụm an toàn.
+With multiple nodes, simultaneous restarts cause availability loss and can trigger login/session loss, DB connection storms, or thundering herds as caches warm up. Coordinate LB draining, warm-up, stateful session policies, and capacity budgets; a single unit working alone does not prove a fleet-wide restart is safe.
 
-## 23. Case studies: cùng một lỗi Tomcat nhưng khác nguyên nhân vận hành
+## 23. Case Studies: Same Tomcat Symptom, Different Operational Causes
 
-Các ví dụ dưới đây là **tình huống giả định để học phương pháp điều tra**, không phải báo cáo incident từ một hệ thống thật. Điều quan trọng là nối triệu chứng tới bằng chứng ở tầng systemd, JVM, Tomcat và ứng dụng.
+The examples below are **hypothetical scenarios for practicing investigation methodology**, not incident reports from a real system. The key is linking symptoms to evidence across systemd, JVM, Tomcat, and application layers.
 
-### 23.1. Case A — systemctl status hiển thị inactive sau startup.sh
+### 23.1. Case A — systemctl status Shows Inactive After startup.sh
 
-Đội vận hành tạo unit:
+An operations team creates a unit:
 
 ~~~ini
 [Service]
@@ -1359,263 +1359,263 @@ ExecStart=/opt/tomcat/current/bin/startup.sh
 Restart=always
 ~~~
 
-startup.sh chạy JVM ở background rồi thoát. systemd theo dõi quá trình ExecStart không còn sống như mong đợi, service có thể bị đánh dấu inactive/restart liên tục hoặc child process bị dọn theo cgroup policy.
+`startup.sh` launches the JVM in the background and exits. systemd sees the `ExecStart` process terminate unexpectedly, marking the service inactive/restarting continuously or cleaning up child processes per cgroup policy.
 
-**Khắc phục:** dùng catalina.sh run với Type=exec (hoặc simple trên systemd cũ), tránh PID file khi không cần. Kiểm chứng MainPID là Java, có SIGTERM shutdown và port được giải phóng sau stop. Không thêm RemainAfterExit=yes để che việc mất process ownership.
+**Fix:** use `catalina.sh run` with `Type=exec` (or `simple` on older systemd), avoiding unnecessary PID files. Verify `MainPID` is Java, SIGTERM shutdown works, and the port is released on stop. Do not add `RemainAfterExit=yes` to mask lost process ownership.
 
-### 23.2. Case B — JAVA_HOME trỏ đúng nhưng Tomcat chạy JDK khác
+### 23.2. Case B — JAVA_HOME Points Correctly, Yet Tomcat Runs Another JDK
 
-EnvironmentFile có JAVA_HOME=/opt/jdk-17, nhưng BASE/bin/setenv.sh chứa JRE_HOME=/opt/jdk-11. Khi startup, catalina.sh ưu tiên JRE_HOME và JVM thực tế chạy Java 11; một WAR dùng Java 17 bytecode gặp UnsupportedClassVersionError.
+`EnvironmentFile` has `JAVA_HOME=/opt/jdk-17`, but `BASE/bin/setenv.sh` contains `JRE_HOME=/opt/jdk-11`. On startup, `catalina.sh` prioritizes `JRE_HOME` and the JVM runs Java 11; a WAR compiled for Java 17 bytecode hits `UnsupportedClassVersionError`.
 
-**Bằng chứng:** /proc/MainPID/exe và JVM version khác với lệnh java -version của operator; journal/stack trace có class major version error.
+**Evidence:** `/proc/MainPID/exe` and JVM version differ from the operator's `java -version`; journal/stack trace shows a class major version error.
 
-**Khắc phục:** thống nhất JDK nguồn, loại bỏ JRE_HOME không mong muốn, kiểm tra precedence và restart. Không chạy toàn server bằng root để chữa lỗi Java version.
+**Fix:** standardize the JDK source, remove the unwanted `JRE_HOME`, verify precedence, and restart. Never run the entire server as root to fix a Java version error.
 
-### 23.3. Case C — EnvFile chứa export và không nạp đúng flags
+### 23.3. Case C — EnvFile Contains export and Fails to Load Flags
 
-Người vận hành đưa vào EnvironmentFile:
+An operator places the following in `EnvironmentFile`:
 
 ~~~sh
 export CATALINA_OPTS="-Xmx1024m -Dapp.env=staging"
 ~~~
 
-Đây là cú pháp shell, không phải phép gán EnvironmentFile chuẩn. Service có thể fail parse hoặc không nhận biến như dự kiến. Sau đó Tomcat chạy heap mặc định và gặp memory pressure.
+This is shell syntax, not a standard `EnvironmentFile` assignment. The service may fail to parse or miss variables as intended. Tomcat then runs with default heap and hits memory pressure.
 
-**Khắc phục:** đổi thành CATALINA_OPTS="...", giữ file owner/permissions hợp lý, restart và kiểm tra JVM flags thực. Không chỉ xem file text rồi suy JVM đã nhận -Xmx.
+**Fix:** change to `CATALINA_OPTS="..."`, maintain appropriate file ownership/permissions, restart, and inspect real JVM flags. Do not merely read the text file and assume the JVM received `-Xmx`.
 
-### 23.4. Case D — Permission denied khi biên dịch JSP
+### 23.4. Case D — Permission Denied When Compiling JSP
 
-Tomcat service chạy bằng tomcat user, config và WAR readable, nhưng BASE/work thuộc root và không writable. HTTP static endpoint trả 200, còn JSP request đầu tiên gây error liên quan file compilation/work dir.
+The Tomcat service runs as user `tomcat`, with readable configs and WAR, but `BASE/work` is owned by `root` and not writable. Static HTTP endpoints return 200, while the first JSP request triggers a file compilation/work dir error.
 
-**Bằng chứng:** journal/JULI báo Permission denied tại BASE/work; systemctl active; CPU bình thường.
+**Evidence:** journal/JULI reports `Permission denied` on `BASE/work`; `systemctl` is active; CPU is normal.
 
-**Khắc phục:** cấp quyền ghi tối thiểu vào đúng work directory; kiểm tra ProtectSystem/ReadWritePaths/SELinux; không chmod 777 toàn bộ Tomcat tree. Giữ quyền write trên binary/config gốc ở mức cần thiết.
+**Fix:** grant minimal write permission specifically to the `work` directory; check `ProtectSystem`/`ReadWritePaths`/SELinux; never `chmod 777` the whole Tomcat tree. Keep base binaries/configs read-only as required.
 
-### 23.5. Case E — Unit active, WAR fail init vì không có JNDI
+### 23.5. Case E — Unit Active, WAR Init Fails Due to Missing JNDI
 
-JVM khởi động, HTTP Connector nhận request, systemctl báo active. ServletContextListener khởi tạo DataSource thất bại vì CATALINA_BASE/conf/context.xml khác bản được chạy thủ công.
+The JVM starts, the HTTP Connector accepts requests, and `systemctl` reports active. `ServletContextListener` fails initializing the `DataSource` because `CATALINA_BASE/conf/context.xml` differs from the one used when run manually.
 
-**Bằng chứng:** curl /inventory/health/ready trả 404/503; context startup log có NamingException; MainPID vẫn sống.
+**Evidence:** `curl /inventory/health/ready` returns 404/503; context startup log shows `NamingException`; `MainPID` remains alive.
 
-**Khắc phục:** kiểm tra BASE thực, JNDI resource name, JDBC driver classloader và app config; thêm readiness check theo Context. Không restart loop liên tục khi cấu hình Resource vẫn sai.
+**Fix:** inspect the actual BASE, JNDI resource name, JDBC driver classloader, and app config; add Context-aware readiness checks. Do not keep looping restarts while the Resource config remains broken.
 
-### 23.6. Case F — Restart storm do trùng HTTP port
+### 23.6. Case F — Restart Storm Caused by Duplicate HTTP Port
 
-Một admin đã chạy Tomcat thủ công trên 8080 rồi systemd unit cũng cố bind 8080. catalina.sh run fail, Restart=on-failure kích hoạt lại mỗi vài giây, tạo log spam.
+An admin ran Tomcat manually on 8080 and the systemd unit also attempts to bind 8080. `catalina.sh run` fails, `Restart=on-failure` retries every few seconds, generating log spam.
 
-**Bằng chứng:** ss thấy PID lạ đang listen, Connector logs có BindException, service result failure/start-limit-hit.
+**Evidence:** `ss` shows an unfamiliar PID listening, Connector logs contain `BindException`, and service result shows failure/`start-limit-hit`.
 
-**Khắc phục:** xác định owner chính của Tomcat process, dừng process thừa theo quyền và runbook, không kill bừa mọi Java PID. Sau khi giải quyết port conflict, start đúng unit và kiểm tra không còn cơ chế startup tự động thứ hai.
+**Fix:** identify the legitimate owner of the Tomcat process, stop the stray process per permissions and runbook without killing random Java PIDs. Once the port conflict is cleared, start the right unit and verify no second auto-start mechanism exists.
 
-### 23.7. Case G — Tăng -Xmx rồi JVM bị OOMKilled sớm hơn
+### 23.7. Case G — Increasing -Xmx Causes Earlier OOMKilled
 
-VM có MemoryMax=2G cho unit, -Xmx nâng từ 1G lên 1900m. Dưới tải cao JVM cần Metaspace, direct buffers, thread stacks, GC/JIT native memory nên vượt cgroup limit; process bị SIGKILL và systemd restart.
+A VM has `MemoryMax=2G` on the unit, and `-Xmx` is raised from `1G` to `1900m`. Under load, the JVM needs Metaspace, direct buffers, thread stacks, and GC/JIT native memory, exceeding the cgroup limit; the process receives SIGKILL and systemd restarts it.
 
-**Bằng chứng:** JVM heap used chưa chạm 1900m, nhưng cgroup memory current/peak sát 2G, kernel/cgroup OOM events xuất hiện. Không có Java OOME dump là điều có thể xảy ra.
+**Evidence:** JVM heap used never reached `1900m`, yet cgroup `memory.current`/peak approached 2G and kernel/cgroup OOM events occurred. Absence of a Java OOME dump is expected.
 
-**Khắc phục:** lập tổng native/heap budget, giảm -Xmx hoặc nâng memory quota sau capacity review, kiểm soát concurrency/buffers. Không chỉ bật ExitOnOutOfMemoryError vì kernel OOMKill có thể xảy ra trước Java exception.
+**Fix:** build a combined native/heap budget, lower `-Xmx` or increase the memory quota after capacity review, and control concurrency/buffers. Do not rely solely on `ExitOnOutOfMemoryError`, since kernel OOMKill can strike before a Java exception.
 
-### 23.8. Case H — App log mất khỏi journal sau khi bật JULI FileHandler
+### 23.8. Case H — App Logs Missing from Journal After Enabling JULI FileHandler
 
-Operator thấy journalctl chỉ có một vài dòng Catalina bootstrap, còn lỗi request xuất hiện trong BASE/logs/localhost.*.log vì JULI đang ghi file riêng.
+An operator sees only a few Catalina bootstrap lines in `journalctl`, while request errors appear in `BASE/logs/localhost.*.log` because JULI is writing to files.
 
-**Khắc phục:** kiểm tra logging.properties và app logging appenders; xác định pipeline chuẩn, retention và central collector. Không suy không có exception chỉ vì journal không chứa log của Context.
+**Fix:** check `logging.properties` and app logging appenders; define a standard pipeline, retention, and central collector. Do not assume there are no exceptions merely because the journal lacks Context logs.
 
-### 23.9. Case I — Proxy trả 502 dù Tomcat vẫn active
+### 23.9. Case I — Proxy Returns 502 Despite Tomcat Being Active
 
-systemd unit chạy, Tomcat đang listen 127.0.0.1:8081, nhưng Nginx upstream tiếp tục gửi 127.0.0.1:8080. 502 tăng; systemctl status vẫn xanh.
+The systemd unit runs and Tomcat listens on `127.0.0.1:8081`, but Nginx upstream keeps sending to `127.0.0.1:8080`. 502s climb while `systemctl status` stays green.
 
-**Bằng chứng:** ss cho port 8081, curl local tới 8081 thành công, proxy error log có connect refused tới 8080.
+**Evidence:** `ss` shows port 8081, local `curl` to 8081 succeeds, and proxy error logs show `connect refused` to 8080.
 
-**Khắc phục:** đồng bộ Connector/server.xml và LB upstream, dùng deploy change theo cùng transaction/rollout plan; đừng thay JVM heap hoặc chmod files. Nếu proxy nằm host khác, 127.0.0.1 ở proxy **không** trỏ đến Tomcat host.
+**Fix:** align Connector/`server.xml` with LB upstream, deploying changes under the same transaction/rollout plan; do not tweak JVM heap or `chmod` files. If the proxy is on a different host, `127.0.0.1` on the proxy **does not** point to the Tomcat host.
 
-### 23.10. Case J — ProtectSystem=strict chặn WAR unpack
+### 23.10. Case J — ProtectSystem=strict Blocks WAR Unpacking
 
-Security hardening được bật với ProtectSystem=strict, chỉ ReadWritePaths=logs/work/temp, nhưng Host unpackWARs=true vẫn cần ghi trong webapps. WAR không được triển khai dù service start.
+Security hardening enables `ProtectSystem=strict` with only `ReadWritePaths=logs/work/temp`, yet Host `unpackWARs=true` still needs to write into `webapps`. The WAR is not deployed even though the service starts.
 
-**Khắc phục:** chuẩn bị artifact exploded read-only hoặc cấp vùng writable cụ thể theo ownership policy và pipeline. Không xóa mọi hardening nếu chỉ một path cần giải quyết. Test cùng kiểu deploy production, không chỉ một Servlet đã được đăng ký bằng code.
+**Fix:** deploy an exploded read-only artifact or provision a specific writable area per ownership policy and pipeline. Do not strip all hardening when only one path needs attention. Test the exact production deployment style rather than only a code-registered Servlet.
 
-### 23.11. Case K — Restart service khiến active sessions mất
+### 23.11. Case K — Service Restart Drops Active Sessions
 
-Một Tomcat node lưu HttpSession chỉ trong local JVM và không có replication/persistence. Admin restart node để áp environment mới, người dùng phải login lại hoặc mất giỏ hàng.
+A Tomcat node stores `HttpSession` only in local JVM memory without replication/persistence. An admin restarts the node to apply a new environment, logging users out or emptying shopping carts.
 
-**Khắc phục:** hiểu stateful session strategy trước khi restart; nếu có nhiều nodes, drain và chuyển traffic, nhưng sticky session một mình không bảo đảm failover. Có thể cần Tomcat session replication, external session store hoặc business state trong DB tùy RPO/RTO.
+**Fix:** understand stateful session strategy before restarting; across multiple nodes, drain and shift traffic, keeping in mind sticky sessions alone do not guarantee failover. Tomcat session replication, an external session store, or DB-backed business state may be needed depending on RPO/RTO.
 
-### 23.12. Case L — systemctl reload được dùng thay restart khi đổi GC
+### 23.12. Case L — systemctl reload Used Instead of Restart When Changing GC
 
-Đội vận hành sửa CATALINA_OPTS, chạy systemctl daemon-reload hoặc reload, thấy không lỗi và cho rằng JVM dùng GC flags mới. MainPID không đổi, JVM vẫn giữ startup options cũ.
+An operations team edits `CATALINA_OPTS`, runs `systemctl daemon-reload` or `reload`, sees no errors, and assumes the JVM picked up the new GC flags. `MainPID` did not change, and the JVM keeps its old startup options.
 
-**Khắc phục:** restart có kiểm soát, kiểm tra MainPID, JVM flags và metrics sau restart. daemon-reload chỉ nạp definitions; không chạy lại catalina.sh hoặc JVM.
+**Fix:** perform a controlled restart, then verify `MainPID`, JVM flags, and metrics afterward. `daemon-reload` only reloads definitions; it does not rerun `catalina.sh` or the JVM.
 
-## 24. Những hiểu nhầm cần tránh
+## 24. Misconceptions to Avoid
 
-**“systemctl active nghĩa là ứng dụng phục vụ khỏe.”** Không. Cần readiness endpoint đúng Context và dependency checks.
+**"systemctl active means the app is serving healthily."** No. You need a readiness endpoint for the actual Context plus dependency checks.
 
-**“Type=forking tốt hơn Type=simple cho mọi server.”** Không. Foreground catalina.sh run thường phù hợp với simple/exec; forking cần launcher/PID tracking tương ứng.
+**"Type=forking is better than Type=simple for every server."** No. Foreground `catalina.sh run` usually fits `simple`/`exec`; forking requires corresponding launcher/PID tracking.
 
-**“startup.sh và catalina.sh run là hai cách giống nhau dưới systemd.”** Không. Startup.sh fork/background; run giữ tiến trình foreground qua exec.
+**"startup.sh and catalina.sh run are equivalent under systemd."** No. `startup.sh` forks/backgrounds; `run` keeps the process in the foreground via `exec`.
 
-**“Type=exec đợi WAR startup hoàn tất.”** Không. Nó xác minh executable được gọi, không đợi ServletContextListener và endpoint ready.
+**"Type=exec waits for WAR startup to complete."** No. It verifies the executable was invoked, not that `ServletContextListener` and endpoints are ready.
 
-**“systemd unit là script Bash nên có thể dùng export, $VAR và > redirection tùy ý.”** Không. Environment/ExecStart có parser riêng; dùng shell chỉ khi được gọi rõ.
+**"A systemd unit is a Bash script so export, $VAR, and > redirection work arbitrarily."** No. `Environment`/`ExecStart` have their own parsers; invoke a shell only when explicitly intended.
 
-**“EnvironmentFile sẽ chạy $(cat secret).”** Không. Nó đọc assignments, không thực thi shell commands.
+**"EnvironmentFile executes $(cat secret)."** No. It reads assignments, not shell commands.
 
-**“EnvironmentFile= với dấu - là an toàn cho mọi config.”** Không. Dấu - bỏ qua file vắng mặt; config bắt buộc nên fail rõ.
+**"EnvironmentFile= with a leading - is safe for all configs."** No. The `-` suppresses missing-file errors; mandatory configs should fail clearly.
 
-**“JAVA_HOME trong shell operator quyết định JDK của systemd service.”** Không. Service có environment riêng, setenv.sh và JRE_HOME precedence có thể thay đổi.
+**"JAVA_HOME in the operator's shell determines the systemd service's JDK."** No. The service has its own environment, and `setenv.sh` and `JRE_HOME` precedence can alter it.
 
-**“JAVA_OPTS là nơi mặc định để đặt heap.”** Không theo Tomcat RUNNING.txt; memory limits cho server nên nằm ở CATALINA_OPTS.
+**"JAVA_OPTS is the default place to set heap."** Not according to Tomcat `RUNNING.txt`; server memory limits belong in `CATALINA_OPTS`.
 
-**“setenv.sh và EnvironmentFile tương đương.”** Không. Một cái được source bởi shell, một cái được systemd parse.
+**"setenv.sh and EnvironmentFile are equivalent."** No. One is sourced by a shell; the other is parsed by systemd.
 
-**“Sửa env file là process đang chạy tự cập nhật.”** Không. Cần restart để JVM nhận startup flags mới.
+**"Editing the env file updates the running process automatically."** No. A restart is required for the JVM to receive new startup flags.
 
-**“systemctl daemon-reload sẽ restart Tomcat.”** Không. daemon-reload nạp unit definitions, không restart process.
+**"systemctl daemon-reload restarts Tomcat."** No. `daemon-reload` reloads unit definitions without restarting processes.
 
-**“systemctl reload tương đương nạp lại server.xml và JVM flags.”** Không. Phụ thuộc ExecReload và app semantics; thường cần restart.
+**"systemctl reload is equivalent to reloading server.xml and JVM flags."** No. It depends on `ExecReload` and app semantics; a restart is normally required.
 
-**“Có systemd thì luôn phải tạo CATALINA_PID.”** Không. PIDFile có ý nghĩa cho forking model, không cần cho foreground run.
+**"With systemd, you must always create CATALINA_PID."** No. `PIDFile` applies to the forking model and is unnecessary for foreground `run`.
 
-**“ExecStop=catalina.sh stop luôn an toàn.”** Không nếu shutdown port disabled, launcher dùng PID khác hoặc không chờ graceful completion.
+**"ExecStop=catalina.sh stop is always safe."** Not if the shutdown port is disabled, the launcher uses another PID, or it does not wait for graceful completion.
 
-**“SIGKILL giúp Tomcat đóng nhanh và sạch.”** Không. Nó bỏ qua shutdown hooks và resource cleanup.
+**"SIGKILL closes Tomcat quickly and cleanly."** No. It skips shutdown hooks and resource cleanup.
 
-**“Restart=always tự sửa cấu hình sai.”** Không. Nó có thể tạo restart storm hoặc start-limit-hit.
+**"Restart=always fixes broken configs automatically."** No. It can trigger a restart storm or `start-limit-hit`.
 
-**“MemoryMax=1G và -Xmx=1G là một cấu hình hợp lý mặc định.”** Không. JVM cần thêm native memory ngoài Java heap.
+**"MemoryMax=1G and -Xmx=1G is a sensible default configuration."** No. The JVM needs additional native memory beyond Java heap.
 
-**“Tăng LimitNOFILE bảo đảm server chịu được mọi connection.”** Không. CPU, memory, maxThreads/maxConnections, accept backlog và backend resources vẫn có giới hạn.
+**"Increasing LimitNOFILE guarantees the server handles every connection."** No. CPU, memory, `maxThreads`/`maxConnections`, accept backlog, and backend resources still impose limits.
 
-**“Tăng maxThreads sẽ luôn tăng throughput.”** Không. Có thể tăng thread stacks, DB wait và heap pressure.
+**"Increasing maxThreads always increases throughput."** No. It can raise thread stack usage, DB wait time, and heap pressure.
 
-**“ProtectSystem=strict không ảnh hưởng Tomcat.”** Có thể chặn writes vào work/temp/logs/webapps hoặc ứng dụng.
+**"ProtectSystem=strict does not affect Tomcat."** It can block writes to `work`/`temp`/`logs`/`webapps` or the application.
 
-**“Đưa tất cả files trong CATALINA_HOME và BASE thành tomcat-owned tiện hơn.”** Điều đó giảm an toàn, cho process khả năng sửa binaries/config.
+**"Making all files in CATALINA_HOME and BASE tomcat-owned is more convenient."** That reduces security by allowing the process to alter binaries/configs.
 
-**“Port 8080 open chứng minh /inventory healthy.”** Không. Connector có thể hoạt động trong khi WAR Context fail.
+**"Port 8080 open proves /inventory is healthy."** No. The Connector can be active while the WAR Context failed.
 
-**“Network-online.target bảo đảm DB/cloud API đã sẵn sàng.”** Không. Nó không thay readiness/retry của dependencies.
+**"Network-online.target guarantees DB/cloud APIs are ready."** No. It does not replace dependency readiness/retries.
 
-**“journald tự thu mọi JULI/access logs.”** Không; logging handlers/Valves có thể ghi file riêng.
+**"journald automatically captures all JULI/access logs."** No; logging handlers/Valves may write separate files.
 
-**“EnvironmentFile chmod 0600 đồng nghĩa secrets không lộ qua process.”** Không. Env values có thể đi vào process environment và diagnostic surfaces.
+**"EnvironmentFile chmod 0600 means secrets cannot leak via the process."** No. Env values enter the process environment and diagnostic surfaces.
 
-**“Không cần hardening vì Tomcat nằm sau Nginx.”** Không. Service user, filesystem, management ports và secret access vẫn là yêu cầu độc lập.
+**"No hardening is needed because Tomcat sits behind Nginx."** No. Service user, filesystem, management ports, and secret access remain independent requirements.
 
-**“Một Tomcat với systemd là HA.”** Không. systemd giám sát một process; cần nhiều nodes, LB, session/business state strategy cho HA.
+**"One Tomcat with systemd is HA."** No. systemd monitors one process; HA requires multiple nodes, LBs, and session/business state strategies.
 
-**“Tomcat trong Kubernetes phải chạy thêm systemd.”** Không. Orchestrator quản lý container lifecycle; chạy hai supervisors tăng phức tạp.
+**"Tomcat in Kubernetes must also run systemd."** No. The orchestrator manages container lifecycles; running two supervisors adds complexity.
 
-**“Unit file có thể copy nguyên từ một host sang host khác.”** Cần đối chiếu systemd/JDK versions, filesystem, SELinux/AppArmor, ports, Java flags và application topology.
+**"A unit file can be copied verbatim from one host to another."** You must verify systemd/JDK versions, filesystems, SELinux/AppArmor, ports, Java flags, and application topology.
 
-## 25. Checklist triển khai và vận hành production
+## 25. Production Deployment and Operations Checklist
 
-### 25.1. Service ownership và filesystem
+### 25.1. Service Ownership and Filesystem
 
-- [ ] Xác định rõ service name, Tomcat/JDK versions, host/VM và team owner.
-- [ ] Tài khoản chạy Tomcat không phải root, có group/quyền đúng.
-- [ ] Không dùng tài khoản có interactive login/sudo để chạy Servlet container.
-- [ ] CATALINA_HOME và CATALINA_BASE trỏ tới đường dẫn tuyệt đối đúng.
-- [ ] Binaries/HOME root/deploy-owned; Tomcat chỉ có quyền đọc/execute.
-- [ ] BASE/conf và webapps được quản lý qua deployment pipeline có review.
-- [ ] Logs, temp, work và đường upload có quyền ghi tối thiểu đúng.
-- [ ] BASE/conf/server.xml, web.xml và các file cần thiết được provision đầy đủ.
-- [ ] Quyền parent directories, SELinux/AppArmor labels và mount options đã kiểm tra.
-- [ ] Không có file mode 777 hoặc credentials trong file world-readable.
+- [ ] Clearly identify service name, Tomcat/JDK versions, host/VM, and owning team.
+- [ ] Tomcat account is non-root with appropriate group/permissions.
+- [ ] Do not run the Servlet container under an account with interactive login/sudo.
+- [ ] `CATALINA_HOME` and `CATALINA_BASE` point to exact absolute paths.
+- [ ] Binaries/HOME are root/deploy-owned; Tomcat only has read/execute access.
+- [ ] `BASE/conf` and `webapps` are managed through a reviewed deployment pipeline.
+- [ ] Logs, temp, work, and upload paths have minimal required write permissions.
+- [ ] `BASE/conf/server.xml`, `web.xml`, and required files are fully provisioned.
+- [ ] Parent directory permissions, SELinux/AppArmor labels, and mount options verified.
+- [ ] No file mode 777 or credentials in world-readable files.
 
-### 25.2. Unit file và launcher
+### 25.2. Unit File and Launcher
 
-- [ ] Type=exec hoặc simple phù hợp với systemd version; không dùng Type=forking sai.
-- [ ] ExecStart chạy catalina.sh run (foreground), không chạy startup.sh theo sai type.
-- [ ] systemd xác định MainPID là Java process, không bỏ lại child JVM ngoài quản lý.
-- [ ] Không thêm PIDFile/CATALINA_PID khi không cần cho foreground process.
-- [ ] WorkingDirectory, User, Group và UMask được kiểm chứng.
-- [ ] After/Wants/Requires chỉ dùng theo dependency semantics chính xác.
-- [ ] Có Restart/RestartSec/StartLimit và alert cho restart loops.
-- [ ] TimeoutStopSec và SIGTERM đủ để graceful shutdown, có phương án xử lý stop timeout.
-- [ ] StandardOutput/Error, JULI logging và access logs có pipeline/retention rõ.
-- [ ] Unit đã qua systemd-analyze verify và systemctl cat.
-- [ ] Drop-ins không ghi đè ExecStart/EnvironmentFile ngoài chủ đích.
+- [ ] `Type=exec` or `simple` matches systemd version; no improper `Type=forking`.
+- [ ] `ExecStart` runs `catalina.sh run` (foreground), not `startup.sh` under the wrong type.
+- [ ] systemd tracks `MainPID` as the Java process without leaving unmanaged child JVMs.
+- [ ] Omit `PIDFile`/`CATALINA_PID` when unnecessary for a foreground process.
+- [ ] `WorkingDirectory`, `User`, `Group`, and `UMask` verified.
+- [ ] `After`/`Wants`/`Requires` used strictly per accurate dependency semantics.
+- [ ] `Restart`/`RestartSec`/`StartLimit` configured with alerts for restart loops.
+- [ ] `TimeoutStopSec` and SIGTERM are sufficient for graceful shutdown with a timeout plan.
+- [ ] `StandardOutput`/`Error`, JULI logging, and access logs have clear pipelines/retention.
+- [ ] Unit passed `systemd-analyze verify` and `systemctl cat`.
+- [ ] Drop-ins do not unintentionally override `ExecStart`/`EnvironmentFile`.
 
-### 25.3. Biến môi trường và JVM
+### 25.3. Environment Variables and JVM
 
-- [ ] Đã xác nhận JAVA_HOME/JRE_HOME thực và JVM binary của MainPID.
-- [ ] CATALINA_OPTS chứa JVM server flags cần thiết; JAVA_OPTS không chứa heap size bất hợp lý.
-- [ ] EnvironmentFile dùng NAME=VALUE, không dùng export/$()/Bash.
-- [ ] Config files bắt buộc không dùng EnvironmentFile=- để che việc thiếu file.
-- [ ] Có quy tắc precedence giữa unit Environment, EnvironmentFile và setenv.sh.
-- [ ] CATALINA_HOME/BASE không chỉ được đặt trong setenv.sh.
-- [ ] Startup JVM flags được kiểm tra bằng command line/JVM diagnostics, không chỉ từ file.
-- [ ] Heap/native/direct/thread memory headroom đủ dưới host/cgroup limit.
-- [ ] CATALINA_TMPDIR, GC logs, heap dumps có thư mục/permissions/quota hợp lý.
-- [ ] Không đưa secrets vào environment/unit hoặc command line khi có cách đọc credential file an toàn hơn.
-- [ ] Có quy trình restart/canary khi đổi JVM flags thay vì chỉ daemon-reload.
+- [ ] Real `JAVA_HOME`/`JRE_HOME` and `MainPID`'s JVM binary verified.
+- [ ] `CATALINA_OPTS` holds server JVM flags; `JAVA_OPTS` has no unreasonable heap sizes.
+- [ ] `EnvironmentFile` uses `NAME=VALUE`, no `export`/`$()`/Bash syntax.
+- [ ] Mandatory config files do not use `EnvironmentFile=-` to hide missing files.
+- [ ] Clear precedence rules exist across unit `Environment`, `EnvironmentFile`, and `setenv.sh`.
+- [ ] `CATALINA_HOME`/`BASE` are not set solely inside `setenv.sh`.
+- [ ] Startup JVM flags checked via command line/JVM diagnostics, not just config files.
+- [ ] Heap/native/direct/thread memory headroom fits within host/cgroup limits.
+- [ ] `CATALINA_TMPDIR`, GC logs, and heap dumps have reasonable paths/permissions/quotas.
+- [ ] Avoid placing secrets in environment/unit/command line when safer credential files are available.
+- [ ] Follow a restart/canary procedure when changing JVM flags rather than just `daemon-reload`.
 
-### 25.4. Application và network readiness
+### 25.4. Application and Network Readiness
 
-- [ ] Connector address/port/TLS config đúng, không trùng với process khác.
-- [ ] systemctl active được xác minh cùng readiness endpoint của chính ứng dụng.
-- [ ] ServletContextListener, JNDI, WAR deployment và classloading không có startup errors.
-- [ ] Proxy/LB upstream match Connector port, Host/Scheme và forwarded header policy.
-- [ ] Management/JMX/shutdown interfaces không expose công khai.
-- [ ] App có bounded connection/DB retries, không để dependency transient tạo restart storm.
-- [ ] Readiness không gây query nặng và liveness không phụ thuộc quá mức DB.
-- [ ] Khi rolling restart có LB draining, capacity dự phòng và session state strategy.
-- [ ] Deployment version/rollback có xem xét session schema và DB migrations.
+- [ ] Connector address/port/TLS config is valid and does not collide with another process.
+- [ ] `systemctl active` verified alongside the application's own readiness endpoint.
+- [ ] `ServletContextListener`, JNDI, WAR deployment, and classloading start without errors.
+- [ ] Proxy/LB upstream matches Connector port, Host/Scheme, and forwarded header policy.
+- [ ] Management/JMX/shutdown interfaces are not publicly exposed.
+- [ ] App has bounded connection/DB retries so transient dependencies don't cause restart storms.
+- [ ] Readiness avoids heavy queries and liveness avoids hard DB dependency.
+- [ ] Rolling restarts use LB draining, spare capacity, and a session state strategy.
+- [ ] Deployment versioning/rollback accounts for session schema and DB migrations.
 
-### 25.5. Bảo mật và monitoring
+### 25.5. Security and Monitoring
 
-- [ ] File unit/root config chỉ nhóm quản trị có thể sửa.
-- [ ] Service account không có quyền sửa Tomcat binaries hoặc private key ngoài nhu cầu.
-- [ ] PrivateTmp/ProtectSystem/ReadWritePaths được kiểm thử với JSP, uploads và WAR unpack.
-- [ ] Firewall/security groups giới hạn HTTP/JMX/cluster/management ports.
-- [ ] Logs có rotation/retention, không ghi API token/JSESSIONID/password.
-- [ ] Có systemd restart/failure rate, MainPID/uptime và journald alerts.
-- [ ] Có JVM heap/GC/RSS/cgroup, Tomcat threads/requests/sessions và app SLI alerts.
-- [ ] Có owner/runbook cho outage, OOMKilled, StartLimit, Context deploy failure.
-- [ ] Có evidence backup/rollback cho env, unit, Tomcat version và WAR.
-- [ ] Kiểm thử startup/stop/reboot trên staging trước khi áp dụng nhiều nodes.
+- [ ] Unit files/root configs are editable only by authorized admin groups.
+- [ ] Service account cannot alter Tomcat binaries or private keys beyond necessity.
+- [ ] `PrivateTmp`/`ProtectSystem`/`ReadWritePaths` tested with JSPs, uploads, and WAR unpacking.
+- [ ] Firewalls/security groups restrict HTTP/JMX/cluster/management ports.
+- [ ] Logs have rotation/retention and do not print API tokens/`JSESSIONID`/passwords.
+- [ ] Alerts configured for systemd restart/failure rate, `MainPID`/uptime, and journald errors.
+- [ ] Alerts configured for JVM heap/GC/RSS/cgroup, Tomcat threads/requests/sessions, and app SLIs.
+- [ ] Owner/runbooks exist for outages, OOMKilled, StartLimit, and Context deploy failures.
+- [ ] Backup/rollback evidence exists for env, unit, Tomcat version, and WAR.
+- [ ] Startup/stop/reboot tested on staging before broad rollout.
 
-### 25.6. Quy trình kiểm chứng nhanh sau thay đổi
+### 25.6. Quick Post-Change Verification Flow
 
 ~~~text
-1. systemd-analyze verify       -> Unit syntax và dependencies
-2. systemctl daemon-reload      -> Chỉ khi unit/drop-in thay đổi
-3. systemctl start/restart      -> JVM process mới nhận options
-4. systemctl show MainPID       -> Process đúng đang được theo dõi
-5. journalctl + JULI logs       -> Không có fatal startup errors
-6. ss / curl readiness         -> Connector và Context thật hoạt động
-7. JVM flags / heap / GC        -> Đúng runtime config
-8. LB + SLI                    -> Traffic thật phục hồi, p95/5xx ổn
-9. Rollback prepared           -> Có đường khôi phục nếu regression
+1. systemd-analyze verify       -> Unit syntax and dependencies
+2. systemctl daemon-reload      -> Only when unit/drop-in changed
+3. systemctl start/restart      -> New JVM process picks up options
+4. systemctl show MainPID       -> Right process is being tracked
+5. journalctl + JULI logs       -> No fatal startup errors
+6. ss / curl readiness         -> Real Connector and Context work
+7. JVM flags / heap / GC        -> Correct runtime config
+8. LB + SLI                    -> Real traffic recovers, p95/5xx stable
+9. Rollback prepared           -> Recovery path ready on regression
 ~~~
 
-Checklist này dùng để tổ chức việc kiểm tra; **không có nghĩa mọi production system có thể start/restart mà không có change approval**. Chỉ người có quyền và đúng maintenance process mới được thao tác.
+This checklist organizes verification; **it does not mean any production system can be started/restarted without change approval**. Only authorized personnel following the proper maintenance process may act.
 
-## 26. Tài liệu tham khảo chính thức
+## 26. Official References
 
-- [Apache Tomcat 10.1 — RUNNING.txt](https://tomcat.apache.org/tomcat-10.1-doc/RUNNING.txt): Java minimum, CATALINA_HOME/BASE, JAVA_HOME/JRE_HOME, CATALINA_OPTS/JAVA_OPTS, setenv.sh và cách chạy Catalina.
-- [Apache Tomcat 10.1 — Introduction](https://tomcat.apache.org/tomcat-10.1-doc/introduction.html): cấu trúc thư mục, phân biệt HOME và BASE và yêu cầu cấu hình instance.
-- [Apache Tomcat 10.1 — Configuration Reference](https://tomcat.apache.org/tomcat-10.1-doc/config/index.html): Server, Service, Engine, Host, Context và deployment configuration.
-- [Apache Tomcat 10.1 — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): Connector ports, connections, threads, timeouts, limits và TLS.
-- [Apache Tomcat 10.1 — Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): docBase, Context lifecycle, resources, antiResourceLocking và deployment.
-- [Apache Tomcat 10.1 — Host Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): appBase, autoDeploy, deployOnStartup và unpackWARs.
-- [Apache Tomcat 10.1 — Logging](https://tomcat.apache.org/tomcat-10.1-doc/logging.html): JULI handlers, logging.properties, stdout/stderr và file logs.
-- [Apache Tomcat 10.1 — Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): hệ thống quyền, quản trị và hardening container.
-- [Apache Tomcat 10.1 — JNDI Resources](https://tomcat.apache.org/tomcat-10.1-doc/jndi-resources-howto.html): Tomcat naming resources và connection pool integration.
+- [Apache Tomcat 10.1 — RUNNING.txt](https://tomcat.apache.org/tomcat-10.1-doc/RUNNING.txt): Java minimum, `CATALINA_HOME`/`BASE`, `JAVA_HOME`/`JRE_HOME`, `CATALINA_OPTS`/`JAVA_OPTS`, `setenv.sh`, and running Catalina.
+- [Apache Tomcat 10.1 — Introduction](https://tomcat.apache.org/tomcat-10.1-doc/introduction.html): directory layout, HOME vs. BASE distinction, and instance config requirements.
+- [Apache Tomcat 10.1 — Configuration Reference](https://tomcat.apache.org/tomcat-10.1-doc/config/index.html): Server, Service, Engine, Host, Context, and deployment configuration.
+- [Apache Tomcat 10.1 — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): Connector ports, connections, threads, timeouts, limits, and TLS.
+- [Apache Tomcat 10.1 — Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): docBase, Context lifecycle, resources, antiResourceLocking, and deployment.
+- [Apache Tomcat 10.1 — Host Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): appBase, autoDeploy, deployOnStartup, and unpackWARs.
+- [Apache Tomcat 10.1 — Logging](https://tomcat.apache.org/tomcat-10.1-doc/logging.html): JULI handlers, `logging.properties`, stdout/stderr, and file logs.
+- [Apache Tomcat 10.1 — Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): permissions, management, and container hardening.
+- [Apache Tomcat 10.1 — JNDI Resources](https://tomcat.apache.org/tomcat-10.1-doc/jndi-resources-howto.html): Tomcat naming resources and connection pool integration.
 - [systemd.service manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html): Type, ExecStart, restart/stop policies, timeouts, failure semantics.
-- [systemd.exec manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html): Environment, EnvironmentFile, WorkingDirectory, User/Group, file descriptors và sandboxing.
-- [systemd.unit manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html): unit sections, dependencies, drop-ins, specifiers và [Install] semantics.
-- [systemd.kill manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.kill.html): KillSignal, KillMode, FinalKillSignal và shutdown behavior.
-- [systemd.resource-control manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html): MemoryMax, CPUQuota/CPUWeight và TasksMax.
+- [systemd.exec manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html): Environment, EnvironmentFile, WorkingDirectory, User/Group, file descriptors, and sandboxing.
+- [systemd.unit manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html): unit sections, dependencies, drop-ins, specifiers, and `[Install]` semantics.
+- [systemd.kill manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.kill.html): KillSignal, KillMode, FinalKillSignal, and shutdown behavior.
+- [systemd.resource-control manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html): MemoryMax, CPUQuota/CPUWeight, and TasksMax.
 - [systemd.systemctl manual](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html): start/stop/restart/enable/show/cat/reset-failed/daemon-reload.
-- [systemd.journalctl manual](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html): truy vấn logs theo unit, time window và realtime follow.
-- [systemd-analyze manual](https://www.freedesktop.org/software/systemd/man/latest/systemd-analyze.html): verify unit files và phân tích startup.
-- [systemd.exec — Credentials](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#Credentials): các cách nạp credential files thay vì đặt secret trực tiếp trong environment.
-- [Java 17 — java command manual](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): JVM startup flags, heap sizing và runtime options.
-- [OpenJDK — jcmd diagnostic command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): kiểm tra JVM command line, flags, GC và các chẩn đoán có kiểm soát.
+- [systemd.journalctl manual](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html): querying logs by unit, time window, and realtime follow.
+- [systemd-analyze manual](https://www.freedesktop.org/software/systemd/man/latest/systemd-analyze.html): verifying unit files and analyzing startup.
+- [systemd.exec — Credentials](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#Credentials): ways to load credential files instead of placing secrets directly in environment variables.
+- [Java 17 — java command manual](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): JVM startup flags, heap sizing, and runtime options.
+- [OpenJDK — jcmd diagnostic command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): checking JVM command line, flags, GC, and controlled diagnostics.
 
-Tài liệu freedesktop ở nhánh latest có thể mô tả directive mới hơn systemd của distro đang dùng; không copy một option chỉ được hỗ trợ trong version mới sang Linux lâu năm rồi suy rằng hệ thống có cùng semantics. Ví dụ dùng Tomcat 10.1 và Java 17 minh họa; triển khai Tomcat 9/11 hoặc JDK khác cần kiểm tra namespace, JVM flags, startup scripts và các quyền/trình quản lý dịch vụ tương ứng.
+Freedesktop docs on the `latest` branch may describe directives newer than your distro's systemd version; do not copy an option supported only in newer releases onto older Linux hosts assuming identical semantics. Examples illustrate Tomcat 10.1 and Java 17; deploying Tomcat 9/11 or other JDKs requires checking corresponding namespaces, JVM flags, startup scripts, and service permissions/managers.
 
-**Kết luận:** systemd vận hành Tomcat đáng tin cậy khi **sở hữu đúng main JVM process**, tạo môi trường khởi động nhất quán, áp quyền hạn phù hợp và có quy trình dừng/restart quan sát được. Trên host Linux, cách tham khảo là Type=exec (hoặc simple) với catalina.sh run, CATALINA_HOME cho binaries, CATALINA_BASE cho một instance, EnvironmentFile làm nguồn cấu hình có kiểm soát, CATALINA_OPTS cho JVM server flags, logging qua journald/JULI và restart policy có giới hạn. Khi triển khai, phải đo cả process state lẫn readiness thật của WAR/Servlet, bảo vệ secrets, tránh restart storm, tính heap/native budget, dùng LB draining cho các node đang phục vụ và luôn chuẩn bị rollback. systemd giúp quản lý **vòng đời của JVM**; nó không tự thay thế application health checks, database resilience, TLS/proxy configuration hay chiến lược HA của nhiều Tomcat nodes.
+**Conclusion:** systemd operates Tomcat reliably when it **owns the real main JVM process**, builds a consistent startup environment, enforces appropriate permissions, and provides observable stop/restart procedures. On a Linux host, the reference approach is `Type=exec` (or `simple`) with `catalina.sh run`, `CATALINA_HOME` for binaries, `CATALINA_BASE` per instance, `EnvironmentFile` as a controlled configuration source, `CATALINA_OPTS` for server JVM flags, logging via journald/JULI, and bounded restart policies. When deploying, measure both process state and real WAR/Servlet readiness, protect secrets, avoid restart storms, calculate heap/native budgets, use LB draining for active nodes, and always prepare a rollback. systemd manages **the lifecycle of the JVM**; it does not replace application health checks, database resilience, TLS/proxy configuration, or multi-node Tomcat HA strategies.

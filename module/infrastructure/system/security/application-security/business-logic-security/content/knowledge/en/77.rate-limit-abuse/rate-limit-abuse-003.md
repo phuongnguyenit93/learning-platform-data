@@ -1,77 +1,77 @@
-# Inventory claim velocity — Kiểm soát tốc độ chiếm giữ tồn kho
+# Inventory claim velocity — Controlling the rate of inventory holds
 
-## 1. Bài toán: hệ thống vẫn chạy nhưng khách không còn hàng để mua
+## 1. Problem: the system is up, yet customers have nothing left to buy
 
-Trong chương **Rate Limit Abuse** của module bảo mật logic nghiệp vụ, inventory claim velocity là tốc độ một chủ thể hoặc một nhóm chủ thể tạo các lượt giữ hàng, giữ vé, giữ ghế hoặc giữ suất dịch vụ. Tài sản cần bảo vệ là khả năng tiếp cận nguồn cung hữu hạn của người dùng hợp lệ.
+In the **Rate Limit Abuse** chapter of the business logic security module, inventory claim velocity is the rate at which a subject or group of subjects creates holds on inventory, tickets, seats, or service slots. The asset to protect is legitimate users' access to finite supply.
 
-Một request giữ hàng có thể đúng schema, đã đăng nhập và không vượt giới hạn request thông thường. Tuy vậy, chuỗi request giữ rồi bỏ có thể khiến hàng luôn ở trạng thái không khả dụng, trong khi hệ thống gần như không bán được gì.
+A hold request can satisfy schema validation, be authenticated, and stay below normal request rate limits. Yet a sequence of hold-and-abandon requests can keep items continuously unavailable while the system sells almost nothing.
 
-OWASP API6 nêu việc mua gom sản phẩm và chiếm giữ chỗ đặt trước là những ví dụ lạm dụng luồng nghiệp vụ nhạy cảm. Điều này cho thấy chỉ bảo vệ tài nguyên máy chủ chưa đủ để bảo vệ cơ hội mua hàng. Xem [API6:2023 — Unrestricted Access to Sensitive Business Flows](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/).
+OWASP API6 lists bulk purchasing of items and hoarding reservation slots as examples of abusing sensitive business flows. This shows that protecting server resources alone is insufficient to protect purchasing opportunity. See [API6:2023 — Unrestricted Access to Sensitive Business Flows](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/).
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt tốc độ request, tốc độ tạo lượt giữ, số lượng đang giữ và tổng lượng được mua.
-- Viết invariant về tồn kho, quota và thời hạn giữ.
-- Chọn phạm vi giới hạn, thuật toán thời gian và đơn vị tính phù hợp.
-- Kết hợp transaction, state machine, quyền theo đối tượng và idempotency để chống lạm dụng.
-- Kiểm thử tình huống tranh chấp đồng thời, retry, hết hạn và đổi danh tính.
+- Distinguish request rate, claim creation rate, active held quantity, and total purchased quantity.
+- Write invariants for inventory, quotas, and hold durations.
+- Choose appropriate limit scopes, time algorithms, and counting units.
+- Combine transactions, state machines, object-level authorization, and idempotency to resist abuse.
+- Test concurrent contention, retries, expiration, and identity changes.
 
-Các con số và mô hình dữ liệu trong bài là **ví dụ thiết kế**, không phải ngưỡng chung cho mọi sản phẩm. Phần SQL minh họa một nguồn tồn kho có thẩm quyền duy nhất; hệ thống phân tán nhiều vùng cần cơ chế phân bổ quyền cấp hàng riêng.
+Numbers and data models in this lesson are **design examples**, not universal thresholds for every product. The SQL section illustrates a single authoritative inventory source; multi-region distributed systems require dedicated allocation mechanisms.
 
-## 2. Định nghĩa đúng hành động được tính
+## 2. Defining the right counted action
 
-### 2.1. Claim khác với request và đơn đã mua
+### 2.1. Claims differ from requests and completed orders
 
-Trong bài này, một **claim** là bản ghi giữ một số đơn vị tồn kho cho một chủ thể trong thời hạn xác định. Một claim mới chỉ được xem là thành công khi transaction tạo claim và giữ tồn kho đã commit.
+In this lesson, a **claim** is a record holding a number of inventory units for a subject for a defined duration. A new claim is only considered successful once the transaction creating the claim and reserving inventory has committed.
 
-| Đại lượng | Đơn vị | Ví dụ |
+| Quantity | Unit | Example |
 | --- | --- | --- |
-| Request velocity | Request mỗi khoảng thời gian | 30 lần gọi API giữ hàng trong một phút |
-| Claim velocity | Claim mới hoặc đơn vị hàng được giữ mới mỗi khoảng thời gian | 6 đơn vị được cấp giữ trong cửa sổ 60 giây |
-| Active held units | Đơn vị đang được hạch toán là giữ chỗ | Đang giữ tổng cộng 2 chiếc |
-| Committed purchase units | Đơn vị đã được chốt mua theo chính sách | Đã mua 2 chiếc trong đợt bán |
-| Hold duration | Thời gian tài nguyên bị giữ | Một claim giữ hàng tối đa 120 giây |
+| Request velocity | Requests per interval | 30 calls to the hold API in one minute |
+| Claim velocity | New claims or newly held units per interval | 6 units granted holds within a 60-second window |
+| Active held units | Units currently accounted as held | Currently holding 2 items total |
+| Committed purchase units | Units finalized for purchase per policy | Purchased 2 items in the sale event |
+| Hold duration | Duration a resource remains held | One claim holds inventory for at most 120 seconds |
 
-Một request chứa `quantity=20` có thể chiếm nhiều tài nguyên hơn 20 request mỗi request giữ một đơn vị. Vì vậy, đối với tồn kho, đếm theo số đơn vị thường cần thiết bên cạnh đếm số claim.
+A single request with `quantity=20` can tie up more supply than 20 requests each holding one unit. Thus, for inventory, counting by units is often necessary alongside counting claims.
 
-Một request retry có thể là lần truyền HTTP mới nhưng vẫn thuộc cùng một thao tác giữ hàng. Nó không được tạo claim hoặc gia hạn giữ hàng thêm lần nữa.
+A retried request may be a new HTTP transmission yet still belong to the same hold operation. It must not create another claim or extend the hold again.
 
-### 2.2. Ba loại ngân sách cần tách riêng
+### 2.2. Three budgets to keep separate
 
-1. **Ngân sách tiếp nhận request:** bảo vệ CPU, kết nối, xác thực và truy vấn.
-2. **Ngân sách tạo claim theo thời gian:** hạn chế việc liên tục cấp các lượt giữ mới.
-3. **Ngân sách chiếm dụng và mua hàng:** giới hạn số đang giữ và tổng số được chốt mua.
+1. **Request admission budget:** protects CPU, connections, authentication, and queries.
+2. **Time-based claim creation budget:** restricts continuously obtaining new holds.
+3. **Occupancy and purchase budget:** bounds currently held units and total finalized purchases.
 
-Hủy claim có thể trả hàng về kho và giảm số đang giữ. Nó không nhất thiết hoàn lại ngân sách tạo claim trong cửa sổ thời gian. Nếu mỗi lần hủy đều xóa lịch sử tạo claim, kẻ lạm dụng có thể giữ, hủy rồi giữ lại không giới hạn.
+Canceling a claim can return items to stock and decrease active held units. It must not necessarily refund the claim creation budget within the time window. If every cancellation erased claim history, an abuser could hold, cancel, and re-hold without limit.
 
-Tương tự, “chỉ mua tối đa hai chiếc” không tự hạn chế việc một tài khoản giữ hai chiếc rồi bỏ hàng trăm lần.
+Similarly, "buy at most two items" does not by itself prevent an account from holding two items and abandoning them hundreds of times.
 
-## 3. Ví dụ lạm dụng và tác động kinh doanh
+## 3. Abuse example and business impact
 
-Giả sử một đợt bán có 200 chiếc, thời hạn giữ là 120 giây và mỗi tài khoản được giữ tối đa 2 chiếc. Một nhóm 100 tài khoản tạo mỗi tài khoản một claim giữ 2 chiếc. Chỉ 100 request đã có thể làm toàn bộ 200 chiếc tạm thời không khả dụng.
+Suppose a sale has 200 items, hold duration is 120 seconds, and each account may hold at most 2 items. A group of 100 accounts creates one claim holding 2 items each. Just 100 requests can make all 200 items temporarily unavailable.
 
-Mỗi tài khoản có thể còn rất xa ngưỡng 30 request/phút. Hệ thống không nhất thiết quá tải, nhưng khách thực sự muốn mua vẫn không lấy được hàng.
+Each account may still sit far below 30 requests/minute. The system is not necessarily overloaded, yet genuine buyers still cannot obtain stock.
 
-Các biến thể thường cần xem xét:
+Variants often requiring review:
 
-| Hành vi | Vì sao giới hạn đơn giản chưa đủ | Kiểm soát cần phối hợp |
+| Behavior | Why simple limits fall short | Controls to combine |
 | --- | --- | --- |
-| Một request giữ số lượng rất lớn | Đếm request bỏ qua trọng số số lượng | Giới hạn quantity và số đơn vị được cấp |
-| Giữ rồi hủy liên tục | Hoàn lại toàn bộ quota sẽ cho phép quay vòng | Lịch sử claim không bị xóa khi hủy |
-| Giữ đến sát hạn rồi gia hạn | Mỗi lần renew có thể kéo dài vô hạn | Hạn tuyệt đối tính từ lần tạo đầu |
-| Đổi IP hoặc dùng nhiều phiên | Khóa theo IP không theo đúng chủ thể | Giới hạn theo actor và nguồn tồn kho |
-| Gọi qua web, mobile và GraphQL | Mỗi endpoint có bộ đếm riêng | Một chính sách tại dịch vụ nghiệp vụ |
-| Dùng nhiều tài khoản | Quota từng tài khoản không kiểm soát cụm | Phân tích quan hệ, hàng chờ và phân bổ công bằng hơn |
-| Gửi song song nhiều request | Các request cùng thấy quota còn đủ | Kiểm tra và cập nhật nguyên tử |
-| Gọi xác nhận sau khi hết hạn | Claim cũ có thể tranh hàng đã cấp cho người khác | State machine và kiểm tra hạn dưới khóa |
+| One request holding a very large quantity | Request counting ignores quantity weight | Cap quantity and granted unit counts |
+| Repeatedly holding and canceling | Refunding full quota enables cycling | Claim history not deleted on cancellation |
+| Holding until near expiration and renewing | Each renewal can extend indefinitely | Absolute cap measured from initial creation |
+| Changing IP or using multiple sessions | IP keys fail to track the true subject | Limit by actor and inventory pool |
+| Calling via web, mobile, and GraphQL | Each endpoint has separate counters | Single policy at the business service |
+| Using multiple accounts | Per-account quota misses coordinated clusters | Relationship analysis, queues, and fairer allocation |
+| Sending parallel requests | Requests read remaining quota simultaneously | Atomic check and update |
+| Confirming after expiration | Stale claim may contend for stock already reallocated | State machine and expiration check under lock |
 
-Không được suy ra rằng mọi người dùng giữ rồi bỏ đều có ý đồ xấu. Người mua có thể đổi ý, mất mạng hoặc gặp lỗi thanh toán. Phản ứng cần dựa trên chính sách rõ ràng và tác động quan sát được.
+Do not infer that every user who holds and abandons has malicious intent. Buyers can change their minds, lose connectivity, or hit payment errors. Responses must rest on clear policy and observed impact.
 
-## 4. Viết invariant trước khi chọn rate limiter
+## 4. Writing invariants before picking a rate limiter
 
-### 4.1. Invariant về tồn kho
+### 4.1. Inventory invariant
 
-Để đơn giản, xét một nguồn hàng cố định chưa có nhập thêm, trả hàng hoặc điều chuyển:
+For simplicity, consider a fixed stock pool without restocking, returns, or transfers:
 
 ```text
 S = available_units + held_units + committed_units
@@ -81,20 +81,20 @@ held_units >= 0
 committed_units >= 0
 ```
 
-Trong đó:
+Where:
 
-- `S` là tổng số đơn vị được phân bổ cho nguồn hàng trong ví dụ.
-- `available_units` là số có thể cấp giữ mới.
-- `held_units` là số đang được hạch toán cho claim ở trạng thái HELD.
-- `committed_units` là số đã chuyển từ giữ sang chốt mua.
+- `S` is the total units allocated to the stock pool in the example.
+- `available_units` is what can be newly claimed.
+- `held_units` is what is accounted to claims in the HELD state.
+- `committed_units` is what moved from held to finalized purchase.
 
-Khi tạo claim số lượng `q`: available giảm `q`, held tăng `q`. Khi xác nhận: held giảm `q`, committed tăng `q`. Khi hủy hoặc giải phóng claim hết hạn: held giảm `q`, available tăng `q`.
+When creating a claim of quantity `q`: available decreases by `q`, held increases by `q`. On confirmation: held decreases by `q`, committed increases by `q`. On cancellation or expiration release: held decreases by `q`, available increases by `q`.
 
-Đây là mô hình phân bổ của bài, không thay thế toàn bộ kế toán kho vật lý. Hàng giao đi, hàng trả lại và thay đổi nguồn cung cần những chuyển dịch nghiệp vụ riêng.
+This is the lesson's allocation model and does not replace full physical warehouse accounting. Shipments, returns, and supply adjustments require separate business transitions.
 
-### 4.2. Invariant về chủ thể và đợt bán
+### 4.2. Subject and sale invariants
 
-Một chính sách minh họa:
+An illustrative policy:
 
 ```text
 1 <= quantity_per_claim <= 2
@@ -105,149 +105,149 @@ initial_hold_duration = 120 seconds
 absolute_hold_lifetime <= 180 seconds
 ```
 
-Phạm vi của các giới hạn trên là cùng tenant, đợt bán và nguồn tồn kho. Giới hạn tổng lượng được mua không được tự reset vì người dùng tạo giỏ hàng mới hoặc đổi thiết bị.
+These limits are scoped to the same tenant, sale, and stock pool. Total purchase limits must never reset merely because a user creates a new cart or switches devices.
 
-Thời hạn 180 giây chỉ áp dụng nếu sản phẩm cho phép gia hạn có điều kiện. Nếu không có nghiệp vụ gia hạn, giữ nguyên hạn 120 giây; không tạo endpoint renew chỉ vì mô hình có thể hỗ trợ.
+The 180-second cap applies only if the product allows conditional extensions. If no renewal workflow exists, stick to the 120-second limit; do not create a renew endpoint just because a model can support it.
 
-### 4.3. Invariant về quyền và dữ liệu
+### 4.3. Authorization and data invariants
 
-- Actor và tenant lấy từ ngữ cảnh xác thực, không lấy từ trường tùy ý client gửi.
-- SKU, biến thể và kho được ánh xạ về nguồn tồn kho có thẩm quyền ở server.
-- Chỉ chủ thể có quyền mới được đọc, xác nhận hoặc hủy claim.
-- Giá, ưu đãi và điều kiện mua được xác định từ dữ liệu server.
-- Claim chỉ có một chuyển trạng thái kết thúc có hiệu lực.
-- Retry cùng operation không tạo thêm claim, không cộng thêm tồn kho và không đổi thời điểm tạo ban đầu.
+- Actor and tenant come from authenticated context, not arbitrary client-sent fields.
+- SKUs, variants, and warehouses map to authoritative stock pools on the server.
+- Only authorized subjects may read, confirm, or cancel a claim.
+- Price, discounts, and purchase eligibility are determined from server data.
+- A claim can have only one effective terminal state transition.
+- Retrying the same operation creates no extra claim, adds no extra stock, and preserves the original creation timestamp.
 
-Một điểm rủi ro thấp, một vé hàng chờ hợp lệ hoặc CAPTCHA đã giải không được tạo ngoại lệ cho các invariant này.
+A low risk score, a valid queue ticket, or a solved CAPTCHA must never carve out exceptions to these invariants.
 
-## 5. Chọn khóa giới hạn đúng phạm vi
+## 5. Choosing properly scoped limit keys
 
-Khóa chỉ theo URL thường quá nông; khóa chỉ theo account có thể vô tình trộn nhiều đợt bán không liên quan. Cần diễn đạt chính sách dưới dạng phạm vi dữ liệu rõ ràng.
+URL-only keys are usually too shallow; account-only keys can inadvertently mix unrelated sales. Policies must be expressed with explicit data scopes.
 
-| Phạm vi | Mục đích |
+| Scope | Purpose |
 | --- | --- |
-| `tenant + actor + sale + stock_pool` | Kiểm soát tốc độ và chiếm dụng của một chủ thể với một nguồn hàng |
-| `tenant + actor + sale` | Giới hạn tổng mua trên nhiều SKU nếu sản phẩm quy định |
-| `tenant + sale + stock_pool` | Bảo vệ khả năng cấp hàng và điều tiết cạnh tranh toàn nguồn |
-| Nguồn mạng đáng tin cậy | Giảm tải request hoặc bổ sung tín hiệu rủi ro |
-| Cụm danh tính có bằng chứng | Phát hiện nhóm tài khoản phối hợp, cần cơ chế quản trị riêng |
+| `tenant + actor + sale + stock_pool` | Controls velocity and occupancy of one subject on one stock pool |
+| `tenant + actor + sale` | Caps total purchases across multiple SKUs if product rules specify |
+| `tenant + sale + stock_pool` | Protects allocation capacity and throttles pool-wide contention |
+| Trusted network source | Sheds request load or supplements risk signals |
+| Evidenced identity cluster | Detects coordinated account groups; requires dedicated governance |
 
-`stock_pool` là định danh server dùng cho nguồn cung thực sự. Nếu nhiều alias SKU cùng trỏ một nguồn hàng nhưng mỗi alias có quota riêng, người dùng có thể quay vòng alias để vượt giới hạn.
+`stock_pool` is a server identifier for the actual supply source. If multiple SKU aliases point to the same pool but each alias has its own quota, users can cycle aliases to exceed limits.
 
-Nếu quota là “hai chiếc cho toàn bộ đợt bán”, khóa có SKU sẽ chưa đủ. Khi đó cần thêm ngân sách cấp đợt bán và bảo vệ mọi ngân sách liên quan trong cùng giao thức cấp hàng.
+If the quota is "two items for the entire sale," SKU-scoped keys are insufficient. A sale-level budget is needed, and all relevant budgets must be protected within the allocation protocol.
 
-IP không đại diện chắc chắn cho một người. Văn phòng, trường học và mạng di động có thể có nhiều người chung IP; một người cũng có thể đổi IP. Quota tài khoản cũng không chứng minh quota theo con người nếu hệ thống cho phép tạo nhiều tài khoản.
+IP does not reliably represent one person. Offices, campuses, and mobile networks put many people behind one IP; one person can also change IPs. Account quotas also do not enforce human-level quotas if creating multiple accounts is allowed.
 
-## 6. Tính vận tốc theo thời gian một cách nhất quán
+## 6. Measuring velocity over time consistently
 
-Với thời điểm quyết định `t`, một cách định nghĩa số đơn vị claim mới là:
+At decision time `t`, one way to define newly claimed units is:
 
 ```text
 C(actor, t, Δ)
-  = tổng quantity của các claim được tạo thành công
-    có created_at trong khoảng (t - Δ, t]
+  = sum of quantity across successfully created claims
+    with created_at in (t - Δ, t]
 
-Điều kiện nhận claim mới:
-C(actor, t, 60 giây) + requested_quantity <= 6
+Condition to admit new claim:
+C(actor, t, 60 seconds) + requested_quantity <= 6
 ```
 
-Khoảng trên loại biên trái và bao gồm biên phải. `created_at` là thời điểm quyết định do server có thẩm quyền ghi, không phải timestamp do client truyền.
+This interval excludes the left boundary and includes the right boundary. `created_at` is the authoritative server-recorded decision timestamp, never a client-passed timestamp.
 
-Claim đã hủy, đã hết hạn hoặc đã chốt mua vẫn đóng góp vào lịch sử tạo claim cho đến khi ra khỏi cửa sổ. Trạng thái hiện tại dùng để tính chiếm dụng; lịch sử tạo dùng để tính tốc độ. Không dùng cùng một bộ đếm thay thế cả hai.
+Canceled, expired, or finalized claims still contribute to claim-creation history until they age out of the window. Current state determines occupancy; creation history determines velocity. Never substitute one counter for both.
 
-### 6.1. Đếm trước hay sau transaction?
+### 6.1. Count before or after the transaction?
 
-Cần đặt tên rõ cho đại lượng:
+Name quantities clearly:
 
-- `attempt_count`: số lần thử, có thể tăng cả khi lệnh bị từ chối.
-- `admission_units`: số đơn vị được limiter cho đi tiếp, có thể chưa tạo claim được.
-- `created_claim_units`: số đơn vị thuộc các claim đã được commit.
-- `active_held_units`: số đơn vị vẫn đang được hạch toán là giữ.
+- `attempt_count`: number of tries, which may increment even when rejected.
+- `admission_units`: units permitted by the limiter to proceed, which might not yet create a claim.
+- `created_claim_units`: units belonging to committed claims.
+- `active_held_units`: units still accounted as held.
 
-Nếu lấy token Redis trước rồi transaction tạo claim thất bại, token đã tiêu thụ không tự trở thành “claim thành công”. Có thể chấp nhận tiêu thụ bảo thủ để chống thử liên tục, nhưng phải mô tả đúng ngữ nghĩa và theo dõi riêng.
+If taking Redis tokens beforehand and the claim-creation transaction fails, consumed tokens do not become a "successful claim." Conservative consumption can be accepted to deter continuous probing, provided its semantics are documented and tracked separately.
 
-Trong mô hình transaction ở phần sau, giới hạn bắt buộc dựa vào lịch sử claim trong cùng cơ sở dữ liệu. Tạo claim thất bại không tăng `created_claim_units`; một giới hạn attempt độc lập vẫn có thể ghi nhận lần thử đó.
+In the transaction model below, mandatory limits rely on claim history inside the same database. Failed claim creation does not increment `created_claim_units`; an independent attempt limit can still record that try.
 
-### 6.2. Chọn thuật toán theo ý nghĩa cam kết
+### 6.2. Choosing algorithms by commitment semantics
 
-| Thuật toán | Đặc điểm | Điều cần hiểu |
+| Algorithm | Characteristics | What to understand |
 | --- | --- | --- |
-| Cửa sổ cố định | Dễ triển khai, lưu trữ ít | Có thể tạo đợt dồn ở ranh giới hai cửa sổ |
-| Sliding log có trọng số | Cộng quantity của các claim còn trong cửa sổ | Cần lưu lịch sử và thao tác nguyên tử |
-| Sliding window xấp xỉ | Tiết kiệm hơn log đầy đủ | Có sai số, cần xác định mức vượt được chấp nhận |
-| Token bucket | Cho phép burst và nạp lại theo tốc độ | Không tương đương giới hạn cứng của mọi cửa sổ trượt |
-| Hàng chờ cấp quyền | Điều tiết lượt vào khu vực cạnh tranh | Vé hàng chờ chưa phải quyền đã giữ được hàng |
+| Fixed window | Easy to implement, low storage | Can produce spikes at boundaries between windows |
+| Weighted sliding log | Sums quantities of claims still in window | Requires storing history and atomic operations |
+| Approximate sliding window | More compact than full log | Has error; acceptable overshoot must be defined |
+| Token bucket | Allows bursts and refills at a rate | Not equivalent to a hard cap over every sliding window |
+| Admission queue | Throttles entry into high-contention zone | A queue ticket is not a guaranteed hold on inventory |
 
-Ví dụ token bucket có sức chứa `B=2` đơn vị và tốc độ nạp `r=6` đơn vị/phút có thể cho đi khoảng `B + r × T` đơn vị trong khoảng dài `T` khi bắt đầu đầy. Vì vậy, nó không có cùng cam kết với “tối đa 6 đơn vị trong mọi cửa sổ 60 giây”.
+For example, a token bucket with capacity `B=2` units and refill rate `r=6` units/minute can admit roughly `B + r × T` units over a long period `T` starting full. Thus, it does not carry the same guarantee as "at most 6 units in every 60-second window."
 
-Có thể kết hợp một giới hạn ngắn để giảm burst, một giới hạn dài để chống quay vòng và một trần chiếm dụng đồng thời. Mỗi giới hạn phải có tên, phạm vi và đơn vị riêng.
+You can combine a short limit to curb bursts, a long limit to deter cycling, and a cap on concurrent occupancy. Each limit needs its own name, scope, and unit.
 
-## 7. Luồng tạo claim cần kiểm soát nhiều lớp
+## 7. Multi-layered claim creation flow
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```mermaid
 flowchart TD
-    A["Request giữ hàng"] --> B["Giới hạn ingress và xác thực"]
-    B --> C["Chuẩn hóa SKU, quantity và kiểm tra quyền"]
-    C --> D["Transaction: nhận và khóa idempotency"]
-    D --> E{"Đã có kết quả?"}
-    E -->|"Có"| F["Trả lại kết quả theo quyền hiện tại"]
-    E -->|"Chưa"| G["Khóa guard của actor rồi nguồn tồn kho"]
-    G --> H["Lấy thời gian và kiểm tra điều kiện hiện tại"]
-    H --> I["Kiểm tra velocity, chiếm dụng và quota mua"]
-    I --> J["Giữ tồn kho và tạo claim"]
-    J --> K["Lưu kết quả idempotency và outbox"]
-    K --> L["Commit rồi trả claim cùng expires_at"]
+    A["Hold request"] --> B["Ingress limits and authentication"]
+    B --> C["Normalize SKU, quantity, and check authorization"]
+    C --> D["Transaction: claim and lock idempotency"]
+    D --> E{"Result already exists?"}
+    E -->|"Yes"| F["Return result per current permissions"]
+    E -->|"No"| G["Lock actor guard then stock pool"]
+    G --> H["Read timestamp and verify current eligibility"]
+    H --> I["Check velocity, occupancy, and purchase quota"]
+    I --> J["Reserve inventory and create claim"]
+    J --> K["Save idempotency result and outbox"]
+    K --> L["Commit and return claim with expires_at"]
 ```
 
-Các nhánh từ chối cần trả lý do đúng, không làm thay đổi tồn kho. Giới hạn ingress vẫn có thể tác động request replay khi hệ thống đang quá tải; điều đó không được làm mất khả năng tra cứu một claim đã tạo thành công.
+Rejection branches must return accurate reasons without altering inventory. Ingress limits can still affect replay requests under overload; that must not remove the ability to look up an already-created claim.
 
-### 7.1. Không có bước nào thay thế bước khác
+### 7.1. No step replaces another
 
-- Rate limiter không chứng minh tồn kho còn đủ.
-- Kiểm tra tồn kho không chứng minh người dùng chưa vượt quota.
-- Idempotency không ngăn người dùng cố tình tạo nhiều key mới.
-- Xác thực không đồng nghĩa có quyền hủy claim bất kỳ.
-- Một phiên hợp lệ không làm giá client gửi trở thành giá có thẩm quyền.
+- Rate limiters do not prove sufficient stock remains.
+- Stock checks do not prove the user is still within quota.
+- Idempotency does not stop a user from deliberately generating new keys.
+- Authentication does not imply authorization to cancel arbitrary claims.
+- A valid session does not make client-sent prices authoritative.
 
-Mọi đường tạo hoặc tăng lượng giữ, gồm giỏ hàng, checkout nhanh, API đối tác và công cụ nội bộ, phải đi qua cùng quy tắc nghiệp vụ hoặc một quy trình được cấp quyền và kiểm soát tương đương.
+Every path creating or increasing holds—including carts, express checkout, partner APIs, and internal tools—must follow the same business rules or an equivalently authorized and controlled workflow.
 
-Nếu cho sửa quantity, việc tăng từ 1 lên 2 phải xin cấp thêm một đơn vị qua các kiểm tra tương ứng. Không cho endpoint “sửa giỏ” tăng giữ hàng mà không đi qua kiểm soát cấp hàng.
+If quantity edits are allowed, increasing from 1 to 2 must request 1 additional unit through corresponding checks. Never let an "update cart" endpoint increase held inventory without passing allocation controls.
 
-### 7.2. Ràng buộc idempotency với ý nghĩa của lệnh
+### 7.2. Binding idempotency to command semantics
 
-Khóa idempotency cần được đặt trong phạm vi tenant, actor và loại thao tác. Server tính fingerprint từ payload đã chuẩn hóa, bao gồm nguồn hàng, đợt bán, số lượng và các trường làm thay đổi tác động nghiệp vụ.
+Idempotency keys must be scoped to tenant, actor, and operation type. The server computes a fingerprint from the normalized payload, including stock pool, sale, quantity, and fields altering business impact.
 
-- Cùng key, cùng fingerprint, đã tạo claim: trả kết quả của claim đó.
-- Cùng key, khác fingerprint: từ chối xung đột.
-- Hai request cùng key đến đồng thời: một request xử lý; request còn lại chờ hoặc nhận trạng thái đang xử lý theo hợp đồng.
-- Key mới nhưng cùng actor và nguồn hàng: vẫn bị kiểm tra velocity, chiếm dụng và quota.
+- Same key, same fingerprint, claim created: return that claim's result.
+- Same key, different fingerprint: reject with conflict.
+- Two concurrent requests with same key: one executes; the other waits or receives in-progress status per contract.
+- New key with same actor and pool: still checked for velocity, occupancy, and quota.
 
-Replay không thay `created_at`, `expires_at` hay quantity. Kết quả được lưu có thể chứa hạn gốc đã qua; client phải hiểu đây là kết quả operation cũ và có thể tra cứu trạng thái hiện tại. Không tạo claim mới để làm cho một replay cũ “còn hiệu lực”.
+Replays do not alter `created_at`, `expires_at`, or quantity. Stored results may reflect an already-passed expiration; clients must treat it as the historical operation result and can query current state. Never mint a new claim just to keep an old replay "valid."
 
-## 8. Một thiết kế transaction có thẩm quyền
+## 8. An authoritative transaction design
 
-Phần này minh họa mô hình PostgreSQL với mức cô lập **READ COMMITTED**, một nơi có quyền ghi cho mỗi nguồn hàng và giao thức khóa được tất cả đường ghi tuân thủ.
+This section illustrates a PostgreSQL model under **READ COMMITTED** isolation, with a single authoritative writer per stock pool and a locking protocol obeyed by all write paths.
 
-### 8.1. Dữ liệu tối thiểu
+### 8.1. Minimal data model
 
-| Dữ liệu | Trách nhiệm |
+| Table | Responsibility |
 | --- | --- |
-| `inventory_stock` | Số available, held và committed theo nguồn hàng |
-| `actor_inventory_guard` | Hàng khóa ổn định cùng số đang giữ và đã mua của actor |
-| `inventory_claim` | Chủ sở hữu, quantity, thời điểm tạo, hạn giữ và trạng thái |
-| `idempotency_operation` | Fingerprint và kết quả thao tác đã được ghi bền vững |
-| `outbox_event` | Sự kiện cần phát sau commit |
+| `inventory_stock` | Available, held, and committed counts per stock pool |
+| `actor_inventory_guard` | Stable lock row plus actor's held and purchased totals |
+| `inventory_claim` | Owner, quantity, creation time, hold expiration, and state |
+| `idempotency_operation` | Fingerprint and durably persisted operation outcome |
+| `outbox_event` | Events to publish after commit |
 
-Khóa duy nhất của guard phải khớp phạm vi quota, trong ví dụ là `(tenant_id, actor_id, sale_id, stock_pool_id)`. Nếu chưa có guard, tạo an toàn bằng thao tác có unique constraint và xử lý tranh chấp; không dùng chuỗi “SELECT không thấy rồi INSERT không có bảo vệ”.
+The guard's unique key must match the quota scope, in this example `(tenant_id, actor_id, sale_id, stock_pool_id)`. If no guard row exists yet, create it safely using a unique-constraint insert with contention handling; never use an unprotected "SELECT missing then INSERT" sequence.
 
-### 8.2. Khóa hàng guard trước khi đọc lịch sử
+### 8.2. Locking the guard row before reading history
 
-Các câu SQL sau là những phần của **cùng transaction**, với tham số được bind bởi thư viện truy cập dữ liệu:
+The following SQL statements are part of the **same transaction**, with parameters bound via the data-access library:
 
 ```sql
--- 1. Hàng guard phải tồn tại, đúng phạm vi và được khóa.
+-- 1. Guard row must exist, match scope, and be locked.
 SELECT held_units, purchased_units
 FROM actor_inventory_guard
 WHERE tenant_id = :tenant_id
@@ -256,7 +256,7 @@ WHERE tenant_id = :tenant_id
   AND stock_pool_id = :stock_pool_id
 FOR UPDATE;
 
--- 2. Khóa nguồn hàng theo thứ tự chung của toàn hệ thống.
+-- 2. Lock stock pool in consistent system-wide order.
 SELECT available_units, held_units, committed_units
 FROM inventory_stock
 WHERE tenant_id = :tenant_id
@@ -264,10 +264,10 @@ WHERE tenant_id = :tenant_id
   AND stock_pool_id = :stock_pool_id
 FOR UPDATE;
 
--- 3. Lấy mốc quyết định sau khi đã có các khóa cần thiết.
+-- 3. Capture decision timestamp after acquiring required locks.
 SELECT clock_timestamp() AS decision_at;
 
--- 4. Dùng đúng mốc decision_at cho truy vấn lịch sử.
+-- 4. Use exact decision_at for the history query.
 SELECT COALESCE(SUM(quantity), 0) AS claimed_units
 FROM inventory_claim
 WHERE tenant_id = :tenant_id
@@ -278,27 +278,27 @@ WHERE tenant_id = :tenant_id
   AND created_at <= :decision_at;
 ```
 
-Truy vấn lịch sử **không lọc theo trạng thái hiện tại**. Claim đã chuyển sang CANCELLED, EXPIRED hoặc CONFIRMED vẫn đại diện một lần đã được cấp giữ.
+The history query **does not filter by current state**. Claims transitioned to CANCELLED, EXPIRED, or CONFIRMED still represent holds once granted.
 
-Tại READ COMMITTED, truy vấn lịch sử là statement riêng chạy sau khi lấy được guard. Khi mọi lần tạo claim cùng phạm vi đều khóa guard trước, hai transaction không thể đồng thời đọc cùng một ngân sách rồi cùng vượt trần.
+Under READ COMMITTED, the history query is a separate statement executed after acquiring the guard. When all claim creations in the same scope lock the guard first, two transactions cannot concurrently read the same budget and exceed the cap together.
 
-Chỉ đặt `@Transactional` quanh một phép `SELECT SUM` rồi `INSERT` mà không có giao thức đồng bộ phù hợp không tạo ra bảo đảm này. Việc khóa guard cũng không tự ngăn một đường ghi khác bỏ qua nó.
+Merely placing `@Transactional` around a `SELECT SUM` and `INSERT` without a proper synchronization protocol provides no such guarantee. Locking the guard also does not stop another write path that bypasses it.
 
-PostgreSQL mô tả `FOR UPDATE` dùng để khóa các hàng được chọn và giữ khóa đến khi transaction kết thúc. Thiết kế vẫn cần thứ tự lấy khóa nhất quán để giảm deadlock. Xem [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
+PostgreSQL documents that `FOR UPDATE` locks selected rows and holds the locks until the transaction ends. The design still requires consistent lock ordering to minimize deadlocks. See [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
 
-### 8.3. Dùng thời gian đúng với thời điểm quyết định
+### 8.3. Using timestamps aligned with decision time
 
-Không lấy timestamp từ client. Nếu transaction phải chờ khóa, thời điểm bắt đầu transaction có thể đã cũ khi đến bước cấp hàng.
+Never take timestamps from the client. If a transaction waits on a lock, the transaction start time may already be stale by the time allocation runs.
 
-Trong PostgreSQL, `CURRENT_TIMESTAMP` phản ánh thời điểm bắt đầu transaction, còn `clock_timestamp()` phản ánh thời gian hiện tại khi được gọi. Ví dụ chọn một mốc sau khi lấy khóa và dùng lại nhất quán. Xem [PostgreSQL — Current Date/Time](https://www.postgresql.org/docs/current/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
+In PostgreSQL, `CURRENT_TIMESTAMP` reflects transaction start time, whereas `clock_timestamp()` reflects current wall time when called. The example picks one timestamp after acquiring locks and reuses it consistently. See [PostgreSQL — Current Date/Time](https://www.postgresql.org/docs/current/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
 
-Cần định nghĩa rõ “được cấp tại thời điểm nào”. Trong ví dụ, `created_at` là mốc quyết định dưới khóa, được lưu cùng transaction; thời điểm phát sự kiện hoặc nhận phản hồi không thay thế mốc này.
+Define clearly "when it was granted." Here, `created_at` is the decision timestamp under lock, saved within the transaction; event emission or response receipt times do not replace it.
 
-Transaction cần ngắn, không gọi dịch vụ thanh toán hoặc chờ người dùng bên trong. Đặt giới hạn thời gian chờ khóa và có chính sách retry cho lỗi tranh chấp. Khi nguồn thời gian sai lệch bất thường, không cho timestamp tương lai hoặc nhảy lùi làm quota tự mở rộng ngoài chính sách.
+Transactions should be short—never call payment gateways or wait for user input inside them. Set lock wait timeouts and define retry policies for contention errors. If time sources drift abnormally, never let future timestamps or backward jumps expand quota outside policy.
 
-### 8.4. Cập nhật tồn kho có điều kiện
+### 8.4. Conditional inventory update
 
-Sau khi kiểm tra các quota:
+After checking quotas:
 
 ```sql
 UPDATE inventory_stock
@@ -310,21 +310,21 @@ WHERE tenant_id = :tenant_id
   AND available_units >= :quantity;
 ```
 
-Ứng dụng phải kiểm tra đúng một hàng được cập nhật. Kết quả bằng 0 là không cấp được từ nguồn hàng đó hoặc dữ liệu đích không tồn tại; không được tiếp tục insert một claim thành công.
+The application must verify exactly one row was updated. Zero updated rows means stock could not be allocated from that pool or the target row does not exist; do not proceed to insert a successful claim.
 
-Trong cùng transaction, ứng dụng còn phải:
+Within the same transaction, the application must also:
 
-1. Tăng `held_units` của guard với quantity tương ứng.
-2. Tạo đúng một claim trạng thái HELD.
-3. Lưu `created_at` và `expires_at` do server xác định.
-4. Lưu kết quả idempotency.
-5. Ghi sự kiện outbox.
+1. Increment `held_units` on the guard by the matching quantity.
+2. Insert exactly one claim in HELD state.
+3. Save server-determined `created_at` and `expires_at`.
+4. Save the idempotency result.
+5. Append the outbox event.
 
-Nếu một bước thất bại, toàn bộ thay đổi cấp giữ phải rollback. Có thể bổ sung CHECK constraint cho số lượng dương và các số dư không âm; chúng là lớp bảo vệ thêm, không thay thế toàn bộ logic giao dịch.
+If any step fails, all hold modifications must roll back. CHECK constraints for positive quantities and non-negative balances can be added; they act as defense-in-depth rather than replacing full transaction logic.
 
-### 8.5. Minh họa điều phối bằng mã giả Java
+### 8.5. Orchestration illustrated in Java-style pseudocode
 
-Đoạn dưới là **mã giả theo phong cách Java**. Các repository và kiểu dữ liệu biểu diễn hợp đồng cần triển khai, không phải một chương trình hoàn chỉnh.
+The snippet below is **Java-style pseudocode**. Repositories and types represent contracts to implement, not a complete runnable program.
 
 ```java
 ClaimResult createClaim(AuthenticatedActor actor, ClaimCommand cmd) {
@@ -389,70 +389,70 @@ ClaimResult createClaim(AuthenticatedActor actor, ClaimCommand cmd) {
 }
 ```
 
-Các ngưỡng trong mã được viết trực tiếp để dễ theo dõi ví dụ; triển khai thực tế cần lấy từ policy có phiên bản, thống nhất với schema, phạm vi khóa và thời gian áp dụng.
+Thresholds are hardcoded here for clarity; real implementations should pull them from versioned policies aligned with schemas, key scopes, and effective windows.
 
-Ở đây, `rejectAndComplete` lưu kết quả từ chối cho operation hiện tại nhưng không thay đổi tồn kho. Nếu API chọn hợp đồng này, replay cùng key vẫn trả từ chối cũ; người dùng thử một operation mới sau thời gian chờ cần key mới. Một hợp đồng khác có thể không lưu bền vững một số lỗi tạm thời, nhưng phải được định nghĩa và kiểm thử rõ ràng.
+Here, `rejectAndComplete` persists the rejection for the current operation without modifying stock. If the API chooses this contract, replaying the same key returns the stored rejection; trying a new operation after waiting requires a new key. Another contract may choose not to durably store certain transient errors, which must be clearly specified and tested.
 
-Các lỗi bất ngờ như lỗi insert, constraint hoặc lỗi kết nối không được chuyển thành kết quả thành công. Khi không rõ commit đã xảy ra chưa, tra cứu hoặc retry bằng cùng key để xác định kết quả; không vội tạo key mới.
+Unexpected failures such as insert errors, constraint violations, or connection drops must never turn into success results. When commit status is unknown, query or retry with the same key to determine the outcome; do not rush to mint a new key.
 
-## 9. State machine cho giữ, xác nhận và giải phóng
+## 9. State machine for hold, confirmation, and release
 
 ```mermaid
 stateDiagram-v2
-    [*] --> HELD: Cấp giữ thành công
-    HELD --> CONFIRMED: Đủ điều kiện và chưa hết hạn
-    HELD --> CANCELLED: Hủy có quyền
-    HELD --> EXPIRED: Đã hết hạn và được giải phóng
+    [*] --> HELD: Hold granted
+    HELD --> CONFIRMED: Eligible and unexpired
+    HELD --> CANCELLED: Authorized cancellation
+    HELD --> EXPIRED: Expired and released
     CONFIRMED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
 ```
 
-Gia hạn hợp lệ, nếu có, chỉ cập nhật hạn của claim vẫn còn HELD. Nó không tạo lại trạng thái ban đầu và không thay `created_at`.
+Valid renewals, if supported, only update expiration on claims still in HELD. They never recreate initial state or alter `created_at`.
 
-### 9.1. Hết hạn về thời gian chưa đồng nghĩa đã hạch toán trả kho
+### 9.1. Time expiration is not the same as stock return accounting
 
-Khi `now >= expires_at`, claim không được dùng để xác nhận mua nữa. Tuy nhiên, nếu worker chưa xử lý, số lượng có thể vẫn nằm trong `held_units`.
+When `now >= expires_at`, the claim can no longer be used to confirm a purchase. However, if the cleanup worker has not processed it yet, its quantity may still sit in `held_units`.
 
-Trong mô hình này, hàng chỉ trở lại available khi transaction giải phóng chuyển trạng thái và cập nhật số dư. Độ trễ worker có thể làm giảm khả năng bán tạm thời, nhưng không được sửa bằng cách vừa coi hàng đã tự trả vừa cho worker cộng trả thêm lần nữa.
+In this model, stock returns to available only when a release transaction transitions state and updates balances. Worker lag can temporarily reduce sellable supply, yet it must never be "fixed" by simultaneously treating stock as auto-returned and letting the worker add it back again.
 
-TTL của một khóa Redis hoặc việc key biến mất không tự tạo transaction trả kho trong cơ sở dữ liệu. Nguồn dữ liệu có thẩm quyền phải ghi nhận chuyển dịch đó.
+Redis key TTLs or key disappearances do not automatically execute database stock-return transactions. The authoritative datastore must record that transition.
 
-### 9.2. Confirm và expire phải tranh chấp cùng claim
+### 9.2. Confirmation and expiration must contend on the same claim
 
-Mọi đường xác nhận, hủy và hết hạn tuân thủ thứ tự khóa đã thiết kế: guard, nguồn hàng, rồi claim. Khi nhiều đối tượng cùng loại cần khóa, dùng thứ tự định danh nhất quán.
+All confirmation, cancellation, and expiration paths follow the designed lock order: guard, stock pool, then claim. When multiple entities of the same kind need locking, use a consistent ID order.
 
-Sau khi lấy khóa:
+Once locked:
 
-- Nếu trạng thái không còn HELD, không được áp dụng lại chuyển dịch số dư.
-- Nếu xác nhận khi `decision_at < expires_at` và mọi điều kiện mua hợp lệ, chuyển held sang committed.
-- Nếu thời điểm đã bằng hoặc vượt hạn, không xác nhận từ claim này; có thể thực hiện đường giải phóng theo chính sách.
-- Nếu giải phóng thắng trước, request xác nhận đến sau không được hồi sinh claim.
-- Nếu xác nhận hợp lệ thắng trước, worker expire đến sau không được cộng trả tồn kho.
+- If state is no longer HELD, never reapply balance transitions.
+- If confirming while `decision_at < expires_at` and all purchase rules hold, move held to committed.
+- If time equals or exceeds expiration, never confirm from this claim; run the release path per policy.
+- If release wins first, a subsequent confirmation request must never resurrect the claim.
+- If valid confirmation wins first, a subsequent expiration worker must never add stock back.
 
-Một câu cập nhật dạng `WHERE state = 'HELD'` và việc kiểm tra số hàng cập nhật hỗ trợ chống thực thi trùng. Tất cả thay đổi claim, stock và guard vẫn phải commit cùng nhau.
+An update clause like `WHERE state = 'HELD'` combined with checking affected row count helps prevent duplicate execution. All claim, stock, and guard updates must still commit together.
 
-### 9.3. Thanh toán là một bước nghiệp vụ riêng
+### 9.3. Payment is a separate business step
 
-Nếu thanh toán cần gọi dịch vụ bên ngoài, không mở transaction kho trong suốt thời gian gọi mạng. Cần xác định rõ cơ chế ủy quyền thanh toán, callback có xác thực, idempotency và đối soát.
+If payment requires external service calls, never keep database inventory transactions open across network calls. Define payment authorization, verified callbacks, idempotency, and reconciliation explicitly.
 
-Thanh toán thành công sau khi claim hết hạn không tự cho phép lấy hàng từ claim đã giải phóng. Sản phẩm phải có quy trình xử lý như xin cấp lại hàng nếu còn, hoàn tiền hoặc đưa vào đối soát; tránh chốt mua bằng cách làm âm tồn kho.
+Payment success after claim expiration does not automatically permit taking stock from a released claim. The product must have workflows such as requesting reallocation if stock remains, refunding, or routing to reconciliation; avoid finalizing purchases by driving stock negative.
 
-Nếu cần bảo vệ thời gian cho thanh toán đang xử lý, dùng trạng thái hoặc quyền giữ có thời hạn được thiết kế rõ. Không để việc bắt đầu thanh toán tạo một lần giữ vô hạn.
+If time protection is needed for in-flight payments, use explicitly designed states or bounded hold extensions. Never let starting payment create an infinite hold.
 
-## 10. Chặn quay vòng hủy và gia hạn
+## 10. Blocking cancellation and renewal cycling
 
-Khi hủy một claim 2 đơn vị:
+Upon canceling a 2-unit claim:
 
 ```text
-active_held_units giảm 2
-available_units tăng 2
-created_claim_units trong cửa sổ hiện tại không giảm
+active_held_units decreases by 2
+available_units increases by 2
+created_claim_units in current window does not decrease
 ```
 
-Nếu ngay sau đó tạo một claim mới, lần cấp mới tiếp tục tiêu thụ ngân sách velocity. Cách này hạn chế việc dùng cùng một lượng tồn kho để tạo vô hạn lượt giữ.
+If a new claim is immediately created afterward, the new grant continues consuming velocity budget. This stops using the same inventory amount to generate unlimited holds.
 
-Nếu cho phép gia hạn, một công thức minh họa là:
+If renewals are permitted, an illustrative formula is:
 
 ```text
 new_expires_at
@@ -460,106 +460,106 @@ new_expires_at
         original_created_at + absolute_max_lifetime)
 ```
 
-Cần kiểm tra claim vẫn HELD và còn trong điều kiện được gia hạn dưới khóa. Replay cùng operation gia hạn không được cộng thêm thời gian lần nữa. Có thể giới hạn cả số lần gia hạn và tổng thời gian; công thức trên không tự quy định ai được phép gia hạn.
+Verify under lock that the claim is still HELD and eligible for renewal. Replaying the same renewal operation must not add extra time again. Both renewal count and total duration can be capped; this formula alone does not decide who is authorized to renew.
 
-Ngoài trần tức thời, có thể theo dõi số lượt hủy, tỷ lệ chuyển thành mua và thời gian chiếm dụng tích lũy trong một khoảng dài hơn. Ví dụ, giữ 2 chiếc suốt nhiều chu kỳ vẫn có thể gây hại dù mỗi cửa sổ ngắn chưa vượt ngưỡng. Những tín hiệu này cần phản ứng phù hợp, tránh phạt người mua chỉ vì một lần thanh toán lỗi.
+Beyond instantaneous caps, cancellation counts, purchase conversion rates, and cumulative hold duration can be tracked over longer windows. For example, holding 2 items continuously across many cycles can still cause harm even if each short window stays under threshold. Such signals require proportionate responses, avoiding punishing buyers over a single payment glitch.
 
-## 11. Nhiều node, Redis và giới hạn của tính nguyên tử
+## 11. Multiple nodes, Redis, and boundaries of atomicity
 
-### 11.1. Bộ đếm trong bộ nhớ từng node không tạo quota chung
+### 11.1. Per-node in-memory counters do not create a shared quota
 
-Nếu mỗi node cho actor tạo 6 đơn vị/phút, bốn node độc lập có thể cho tổng cộng 24 đơn vị/phút. Sticky session không phải bảo đảm nghiệp vụ vì request có thể đổi tuyến, node có thể khởi động lại và client có thể đi qua nhiều đường truy cập.
+If each node lets an actor claim 6 units/minute, four independent nodes can allow 24 units/minute total. Sticky sessions are not a business guarantee since requests reroute, nodes restart, and clients use multiple access paths.
 
-Nếu quota là cam kết bắt buộc, cần một nơi quyết định có thẩm quyền hoặc cơ chế phân bổ ngân sách có chứng minh giới hạn tổng. Cache cục bộ có thể hỗ trợ giảm tải nhưng không được tự mở thêm quyền cấp hàng.
+If a quota is a mandatory commitment, an authoritative decision store or a budget-allocation mechanism with proven global bounds is required. Local caches can help shed load, but must never grant additional allocation rights.
 
-Trong mô hình của bài, lịch sử claim và guard nằm tại cơ sở dữ liệu ghi có thẩm quyền. Không đọc quota bắt buộc từ replica có độ trễ rồi mặc định kết quả vẫn đúng lúc ghi.
+In this lesson's model, claim history and guards live in the authoritative write database. Never read mandatory quotas from lagging replicas and assume values remain valid at write time.
 
-### 11.2. Bộ đếm Redis cần thao tác nguyên tử
+### 11.2. Redis counters require atomic operations
 
-Một chuỗi như sau dễ sai:
+A sequence like the following is error-prone:
 
 ```text
 GET counter
-nếu counter còn nhỏ thì cho đi
+if counter is still small then allow
 INCR counter
 EXPIRE counter
 ```
 
-Nhiều request có thể cùng đọc giá trị cũ; hoặc tiến trình dừng sau INCR nhưng trước EXPIRE. Redis mô tả rủi ro tách thao tác tăng đếm và đặt hạn, cùng cách gom logic thích hợp bằng transaction hoặc script. Xem [Redis INCR — Pattern: rate limiter](https://redis.io/docs/latest/commands/incr/#pattern-rate-limiter).
+Multiple requests can read the old value together; or a process can crash after INCR but before EXPIRE. Redis documents the risk of splitting increment and expiration, along with grouping logic via transactions or scripts. See [Redis INCR — Pattern: rate limiter](https://redis.io/docs/latest/commands/incr/#pattern-rate-limiter).
 
-Cần xác định chính xác toàn bộ điều kiện nhận, cập nhật và TTL nào phải nguyên tử. Với giới hạn có trọng số, các thao tác đọc số đã dùng, kiểm tra `used + quantity` và tiêu thụ ngân sách không được tách thành các bước có thể tranh chấp.
+Identify precisely which admission checks, updates, and TTL operations must be atomic. For weighted limits, reading usage, checking `used + quantity`, and consuming budget must never be split into race-prone steps.
 
-Một counter có TTL từ lần đầu dùng không tự trở thành cửa sổ trượt. Không làm mới TTL trên mọi request nếu policy không chủ ý kéo dài cửa sổ theo hoạt động.
+A counter with a TTL set on first use does not automatically become a sliding window. Do not refresh the TTL on every request unless policy deliberately intends an activity-extended window.
 
-### 11.3. Redis và database không có transaction chung mặc định
+### 11.3. Redis and databases do not share a transaction by default
 
-Nếu Redis cho đi rồi database rollback, không thể mặc định hai bên tự đồng bộ lại. Các lựa chọn thiết kế gồm:
+If Redis admits and the database rolls back, the two cannot be assumed to stay synchronized automatically. Design options include:
 
-- Dùng Redis làm lớp hạn chế attempt hoặc admission bảo thủ, chấp nhận token đã tiêu thụ dù chưa có claim.
-- Giữ quota bắt buộc trong cùng transaction cơ sở dữ liệu với thao tác cấp hàng như ví dụ.
-- Thiết kế giao thức reservation ngân sách và đối soát riêng nếu thật sự cần tách hệ thống.
+- Using Redis as a conservative attempt/admission limiter, accepting consumed tokens even if no claim commits.
+- Keeping mandatory quotas inside the same database transaction as the allocation operation, as shown earlier.
+- Designing dedicated budget reservation and reconciliation protocols if decoupling systems is genuinely required.
 
-Không hoàn token chỉ vì client báo timeout: transaction tạo claim có thể đã commit. Hoàn không kiểm chứng có thể giúp cùng một thao tác nhận thêm ngân sách rồi tiếp tục chiếm hàng.
+Never refund tokens merely because a client reports a timeout: the claim transaction may have committed. Unverified refunds can let the same operation gain extra budget and keep hoarding inventory.
 
-Atomic script bảo vệ một thao tác trên nơi thực thi, không tự bảo đảm bộ đếm không mất khi failover, eviction hoặc mất dữ liệu. Cấu hình triển khai và chính sách lỗi phải phù hợp với việc quota là bắt buộc hay chỉ giảm rủi ro.
+Atomic scripts protect single-execution semantics at the execution node, without guaranteeing counters survive failover, eviction, or data loss. Deployment configs and failure policies must align with whether a quota is mandatory or best-effort risk reduction.
 
-Nếu giới hạn bắt buộc không kiểm tra được, có thể từ chối tạm thời hoặc đưa yêu cầu vào hàng chờ theo chính sách. Không âm thầm bỏ giới hạn chỉ để duy trì tỷ lệ thành công.
+If a mandatory limit cannot be checked, reject temporarily or queue requests per policy. Never silently drop limits just to keep success rates high.
 
-### 11.4. Tồn kho nhiều vùng cần ngân sách cấp hàng riêng
+### 11.4. Multi-region inventory needs dedicated allocation budgets
 
-Hai vùng cùng thấy “còn 200 chiếc” rồi mỗi vùng cấp 200 là sai dù rate limiter ở mỗi vùng hoạt động đúng.
+Two regions both seeing "200 items left" and each granting 200 is broken even if each region's rate limiter works correctly.
 
-Một mô hình là phân bổ hạn mức hàng cho từng vùng sao cho tổng quyền cấp không vượt nguồn cung. Mô hình khác là đưa quyết định cấp về một nơi ghi có thẩm quyền. Việc chuyển quyền giữa vùng, failover và chống chủ cũ tiếp tục ghi cần giao thức riêng.
+One model allocates regional stock quotas so total grantable units never exceed supply. Another routes allocation decisions to a single authoritative writer. Transferring authority across regions, failing over, and fencing stale writers require dedicated protocols.
 
-Giới hạn tốc độ không sửa được lỗi phân bổ tồn kho. Trước khi tối ưu throughput, cần xác định nơi nào có quyền trừ số dư và cách ngăn hai nơi cùng sử dụng một đơn vị.
+Rate limiting cannot fix inventory-partitioning bugs. Before optimizing throughput, define where balance deductions are authoritative and how two sites are prevented from allocating the same unit.
 
-## 12. Phân bổ công bằng hơn khi nhu cầu vượt nguồn cung
+## 12. Fairer allocation when demand exceeds supply
 
-Một quota theo tài khoản vẫn có thể bị vượt qua bằng nhiều tài khoản. Giới hạn theo IP mạnh tay lại dễ chặn cả nhóm người hợp lệ dùng chung mạng.
+Per-account quotas can still be bypassed with multiple accounts. Aggressive IP limits risk blocking entire groups of legitimate users sharing a network.
 
-Có thể phối hợp:
+Controls can combine:
 
-- Vé hàng chờ do server ký hoặc quản lý, ràng buộc với phiên hoặc actor theo hợp đồng.
-- Số lượng khách được vào khu vực tạo claim có giới hạn.
-- Vé được tiêu thụ nguyên tử, chống phát lại để vào nhiều lượt.
-- Giới hạn đang giữ và tổng mua ở dịch vụ tồn kho dù đã qua hàng chờ.
-- Đánh giá các cụm hành vi có bằng chứng, với biện pháp xác minh có thể phục hồi.
-- Cách phân bổ phù hợp sản phẩm, chẳng hạn theo đợt hoặc bốc thăm có quy tắc rõ ràng.
+- Server-signed or server-managed queue tickets bound to session or actor per contract.
+- Capping how many shoppers enter the claim-creation zone concurrently.
+- Atomic consumption of queue tickets to prevent replay across entries.
+- Active-hold and total-purchase limits at the inventory service even after clearing the queue.
+- Evaluating evidenced behavioral clusters with recoverable verification steps.
+- Product-appropriate allocation methods, such as batches or lotteries with transparent rules.
 
-Vé hàng chờ là quyền thử tiếp cận luồng, không phải cam kết đã có hàng. Kiểm tra còn hàng vẫn phải xảy ra tại quyết định cấp giữ.
+A queue ticket grants a right to attempt the flow, not a guarantee inventory remains. Availability checks must still happen at hold-grant time.
 
-Không đưa người dùng vào bước CAPTCHA hoặc xác minh kéo dài sau khi đã giữ hàng nếu không có ngân sách thời gian rõ ràng; chính bước đó có thể kéo dài chiếm dụng. Nếu cần xác minh trước cấp hàng, vé hoặc kết quả phải được ràng buộc với thao tác và có hạn.
+Do not force users into lengthy CAPTCHAs or verification after already holding inventory without strict time budgets; that step itself can prolong occupancy. If verification is needed prior to holding, the ticket or proof must be bound to the operation and expire.
 
-Đối tác bán sỉ hoặc công cụ vận hành có thể có chính sách khác nhưng phải được nhận diện bằng quyền và hợp đồng rõ ràng. Không dùng một header do client tự khai như `X-Trusted-Client: true` để bỏ qua quota.
+Wholesale partners or operational tools may have separate policies, but must be identified through explicit permissions and contracts. Never accept client-asserted headers like `X-Trusted-Client: true` to bypass quotas.
 
-## 13. Phản hồi cho client và hành vi retry
+## 13. Client responses and retry behavior
 
-Client cần phân biệt các lý do để tránh tự tạo thêm tải hoặc hiểu sai kết quả.
+Clients need to distinguish rejection reasons to avoid generating extra load or misinterpreting outcomes.
 
-| Kết quả | Ngữ nghĩa | Hành vi phù hợp của client |
+| Outcome | Semantics | Appropriate client behavior |
 | --- | --- | --- |
-| Tạo claim thành công | Đã giữ quantity đến hạn được trả về | Lưu claim ID, idempotency key và expires_at |
-| Replay kết quả cũ | Không tạo lượt giữ mới | Dùng claim cũ và tra trạng thái nếu cần |
-| `CLAIM_VELOCITY_EXCEEDED` | Chưa được tạo thêm lượt giữ theo cửa sổ | Chờ theo hướng dẫn; không lặp tức thời |
-| `ACTOR_ALLOCATION_LIMIT` | Đang giữ hoặc đã mua đủ theo phạm vi | Hiển thị claim hiện có hoặc giới hạn mua |
-| `STOCK_UNAVAILABLE` | Không cấp được hàng từ nguồn đó lúc quyết định | Không mô tả thành lỗi tài khoản |
-| `CLAIM_EXPIRED` | Claim không còn dùng để xác nhận | Không tự kéo dài claim; tạo thao tác mới nếu được phép |
-| Xung đột idempotency | Key đã gắn với payload khác | Sửa cách quản lý operation, không gửi lặp vô hạn |
-| Không xác định do timeout | Chưa biết kết quả cuối | Tra cứu hoặc retry bằng cùng key |
+| Claim created | Reserved quantity until returned expiration | Store claim ID, idempotency key, and expires_at |
+| Replayed prior result | No new hold created | Use existing claim and query status if needed |
+| `CLAIM_VELOCITY_EXCEEDED` | Cannot create more holds within window yet | Wait per guidance; do not loop immediately |
+| `ACTOR_ALLOCATION_LIMIT` | Already holding or bought enough within scope | Display existing claim or purchase cap |
+| `STOCK_UNAVAILABLE` | Unable to allocate from pool at decision time | Do not present as an account error |
+| `CLAIM_EXPIRED` | Claim no longer usable for confirmation | Do not auto-extend; start a new operation if permitted |
+| Idempotency conflict | Key already bound to different payload | Fix operation tracking; do not retry endlessly |
+| Unknown due to timeout | Final outcome unknown | Poll status or retry using the same key |
 
-Có thể dùng HTTP 429 cho giới hạn tốc độ và kèm `Retry-After` phù hợp hợp đồng API. Các lỗi hết hàng, quota tổng hoặc trạng thái cần mã nghiệp vụ riêng; cách ánh xạ HTTP nên nhất quán trong sản phẩm.
+HTTP 429 can be used for velocity limits alongside `Retry-After` per API contract. Out-of-stock, total quota, and state errors need distinct business codes; HTTP status mapping should be consistent across the product.
 
-Với cửa sổ có trọng số, thời điểm sớm nhất có thể nhận thêm phụ thuộc lượng cần xin và các claim sẽ rời cửa sổ. Một giá trị “còn 10 giây” không bảo đảm chắc chắn sẽ nhận được hàng sau 10 giây, vì nguồn cung và cạnh tranh có thể đã thay đổi.
+With weighted windows, earliest retry time depends on requested quantity and when existing claims leave the window. A "10 seconds remaining" hint does not guarantee stock will be obtained in 10 seconds, since supply and contention may shift.
 
-Client nên dùng backoff có jitter cho lỗi tạm thời và tôn trọng hướng dẫn retry. Retry do mất phản hồi phải giữ cùng key; một ý định tạo claim mới thực sự mới dùng key mới. Không coi thay key liên tục là cách xử lý 429.
+Clients should use jittered backoff for transient errors and honor retry guidance. Retries due to lost responses must preserve the same key; only genuinely new hold intents use a new key. Never treat rotating keys continuously as a way to handle 429s.
 
-Không giới hạn việc hủy hợp lệ theo cách khiến khách không thể trả hàng về kho. Endpoint hủy vẫn cần quyền và kiểm soát tải riêng, nhưng nên thiết kế để giảm chiếm dụng được thực hiện an toàn.
+Do not rate-limit valid cancellations in ways that stop customers from returning stock. Cancellation endpoints still require authorization and separate load control, but should enable reducing occupancy safely.
 
-## 14. Quan sát đúng tác động của kiểm soát
+## 14. Observing control impact accurately
 
-### 14.1. Sự kiện cần có ý nghĩa nghiệp vụ
+### 14.1. Events should carry business semantics
 
-Một sự kiện claim mới có thể chứa:
+A claim-created event may contain:
 
 ```json
 {
@@ -580,122 +580,122 @@ Một sự kiện claim mới có thể chứa:
 }
 ```
 
-Sự kiện thành công đi qua outbox gắn với transaction đã commit. Consumer khử trùng theo event ID; gửi lại cùng sự kiện không phải một claim mới.
+Success events go through an outbox tied to the committed transaction. Consumers deduplicate by event ID; redelivering the same event is not a new claim.
 
-Các sự kiện bổ sung gồm claim bị từ chối, đã xác nhận, đã hủy và đã giải phóng do hết hạn. Phân biệt mã lý do `VELOCITY`, `ALLOCATION_LIMIT`, `STOCK_UNAVAILABLE` và lỗi hệ thống.
+Additional events include rejected, confirmed, canceled, and expiration-released claims. Distinguish reason codes `VELOCITY`, `ALLOCATION_LIMIT`, `STOCK_UNAVAILABLE`, and system errors.
 
-Không ghi access token, cookie phiên hoặc payload thanh toán vào bằng chứng giữ hàng. Tham chiếu actor và quan hệ thiết bị cần quyền truy cập, thời hạn lưu giữ và mục đích điều tra rõ ràng.
+Do not log access tokens, session cookies, or payment payloads inside hold evidence. Actor references and device links need access controls, retention periods, and clear investigative purpose.
 
-### 14.2. Chỉ số cần theo dõi cùng nhau
+### 14.2. Metrics to monitor together
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Request nhận / claim tạo thành công | Tách tải truyền thông khỏi tác động tồn kho |
-| Đơn vị claim mới theo actor và cửa sổ | Kiểm tra vận tốc được cấp thực tế |
-| Held / nguồn hàng được phân bổ | Xem mức chiếm dụng |
-| Thời gian giữ trung bình và các phân vị | Nhận ra hàng bị giữ lâu |
-| Tỷ lệ claim chuyển thành mua | Phát hiện biến động cần điều tra |
-| Tỷ lệ hủy và hết hạn | Theo dõi quay vòng và vấn đề trải nghiệm |
-| Độ trễ giải phóng sau expires_at | Đánh giá hàng bị treo do worker |
-| Độ trễ khóa và transaction | Nhận ra điểm tranh chấp |
-| Sai lệch giữa stock, guard và claim | Phát hiện lỗi hạch toán |
-| Tỷ lệ khách hợp lệ bị giới hạn | Đánh giá chi phí của chính sách |
+| Requests received / claims created | Separates API traffic from inventory impact |
+| Newly claimed units by actor and window | Verifies actual granted velocity |
+| Held / allocated supply | Shows occupancy ratio |
+| Average and percentile hold duration | Identifies lingering holds |
+| Claim-to-purchase conversion rate | Detects shifts needing investigation |
+| Cancellation and expiration rates | Tracks cycling and UX friction |
+| Release lag past expires_at | Evaluates inventory stuck due to workers |
+| Lock and transaction latency | Pinpoints contention hotspots |
+| Discrepancy across stock, guard, and claims | Detects accounting bugs |
+| Legitimate customer throttling rate | Evaluates policy cost |
 
-Khi tính tỷ lệ chuyển thành mua, nên dùng nhóm claim đã đủ thời gian quan sát. Claim vừa tạo còn đang chờ thanh toán không nên bị coi ngay là thất bại.
+When computing purchase conversion rates, use cohorts of claims given enough observation time. Newly created claims awaiting payment should not be immediately counted as failures.
 
-Có thể đo thêm số **đơn vị × thời gian giữ** để thấy một nhóm giữ ít mỗi lần nhưng chiếm dụng dai dẳng. Giảm tổng request không tự chứng minh cơ hội mua hàng đã công bằng hơn.
+You can also measure **units × hold duration** to spot groups holding small amounts per claim yet maintaining persistent occupancy. Lowering total requests alone does not prove purchasing fairness improved.
 
-Metric vận hành nên có nhãn được giới hạn như policy, kết quả và đợt bán được quản trị. Chi tiết từng actor nằm trong kho sự kiện; không tạo nhãn riêng cho vô hạn tài khoản hoặc idempotency key.
+Operational metrics should have bounded labels such as policy, outcome, and managed sale IDs. Per-actor detail stays in the event store; never create unbounded labels for accounts or idempotency keys.
 
-## 15. Ma trận kiểm thử bảo vệ logic
+## 15. Business logic protection test matrix
 
-Các tình huống dưới đây là đặc tả kiểm thử trên môi trường được kiểm soát. Cần xác minh kết quả API, trạng thái claim, các số dư và lịch sử cấp hàng cùng lúc.
+The scenarios below serve as test specifications in controlled environments. Verify API responses, claim state, balances, and allocation history simultaneously.
 
-| Tình huống | Kết quả cần bảo đảm |
+| Scenario | Guaranteed outcome |
 | --- | --- |
-| Quantity bằng 0, âm, quá lớn hoặc sai kiểu | Từ chối trước khi cấp; số dư không đổi |
-| Client sửa actor, tenant, giá hoặc hạn giữ | Không dùng dữ liệu đó để vượt quyền hoặc policy |
-| Hai request cùng key, cùng payload | Tối đa một claim mới và một lần trừ available |
-| Cùng key nhưng khác quantity | Xung đột; không sửa claim cũ |
-| Mất phản hồi sau commit | Retry cùng key lấy lại kết quả; không cấp lần hai |
-| Tạo key mới sau mỗi request | Vẫn chịu velocity và quota theo actor |
-| Lịch sử có 5 đơn vị, hai request song song mỗi request xin 1 | Chỉ một request được nhận theo trần 6 của ví dụ |
-| Nhiều actor tranh đơn vị cuối | Tổng cấp không vượt tồn kho; chỉ bên thắng giữ được đơn vị đó |
-| Đã giữ 1 và đã mua 1, xin thêm 1 | Bị từ chối theo tổng phân bổ 2 |
-| Hủy claim rồi tạo lại ngay | Số đang giữ giảm nhưng lịch sử velocity vẫn tính claim trước |
-| Claim hết hạn rồi tạo lại | Lượt cấp mới tiếp tục chịu kiểm tra velocity |
-| Replay claim cũ sau khi đã hủy hoặc hết hạn | Không hồi sinh claim hoặc làm mới expires_at |
-| Tạo claim đúng ranh giới cửa sổ | Tuân thủ khoảng `(t - Δ, t]` đã quy định |
-| Chờ khóa lâu qua expires_at | Dùng thời điểm kiểm tra mới dưới khóa; không xác nhận bằng thời gian cũ |
-| Confirm đồng thời với cancel hoặc expire | Chỉ một chuyển trạng thái có tác động số dư |
-| Worker expire chạy lại hoặc nhận sự kiện trùng | Không cộng available nhiều lần |
-| Gia hạn lặp cùng operation | Không cộng thêm thời gian do replay |
-| Gia hạn qua hạn tuyệt đối | Không vượt original_created_at cộng trần lifetime |
-| TTL cache mất nhưng claim DB chưa giải phóng | Không tự coi cả hai bên đều đã trả hàng |
-| Node hoặc Redis khởi động lại | Không làm quota bắt buộc mở vô hạn |
-| Gọi xen kẽ web, mobile và API khác | Chính sách nghiệp vụ vẫn cộng cùng phạm vi |
-| Nhiều alias SKU dùng cùng nguồn hàng | Không nhân quota do khác tên đầu vào |
-| Nhiều người dùng hợp lệ chung IP | Không kết luận cùng một người chỉ từ IP |
-| Hai tenant có ID cục bộ giống nhau | Không trộn quota, lịch sử hoặc quyền đối tượng |
-| Transaction lỗi sau cập nhật stock nhưng trước insert claim | Toàn bộ cấp giữ rollback |
-| Thanh toán thành công sau khi claim hết hạn | Đi qua quy trình xử lý riêng, không làm âm tồn kho |
-| Thay đổi policy trong đợt bán | Phiên bản áp dụng rõ ràng; không trộn ngưỡng và cách tính |
-| Worker giải phóng bị dừng rồi chạy lại | Hàng được giải phóng có kiểm soát; không thất thoát hoặc trả trùng |
+| Quantity 0, negative, too large, or wrong type | Rejected before allocation; balances unchanged |
+| Client alters actor, tenant, price, or hold expiration | Data ignored for bypassing authorization or policy |
+| Two requests with same key and payload | At most one new claim and one deduction from available |
+| Same key with different quantity | Conflict; does not mutate original claim |
+| Lost response after commit | Retry with same key retrieves result; no second allocation |
+| New key generated on every request | Still governed by actor velocity and quotas |
+| History has 5 units; two parallel requests each ask for 1 | Only one request succeeds under the example cap of 6 |
+| Multiple actors contend for the last unit | Total allocated never exceeds stock; only winner holds that unit |
+| Already holding 1 and bought 1, requesting 1 more | Rejected per total allocation cap of 2 |
+| Cancel claim then recreate immediately | Held units drop, yet velocity history still counts prior claim |
+| Claim expires then recreate | New allocation continues through velocity checks |
+| Replay old claim after cancellation or expiration | Does not resurrect claim or refresh expires_at |
+| Create claim right on window boundary | Adheres to defined `(t - Δ, t]` interval |
+| Wait on lock past expires_at | Uses fresh check timestamp under lock; never confirms using stale time |
+| Confirm concurrently with cancel or expire | Only one state transition affects balances |
+| Expire worker reruns or receives duplicate events | Never adds available back multiple times |
+| Repeated renewal with same operation | Does not add extra time on replay |
+| Renew past absolute cap | Never exceeds original_created_at plus lifetime cap |
+| Cache TTL expires while DB claim unreleased | Never assumes both sides returned inventory |
+| Node or Redis restarts | Does not open mandatory quotas indefinitely |
+| Interleave calls across web, mobile, and other APIs | Business policy still aggregates the same scope |
+| Multiple SKU aliases sharing one stock pool | Does not multiply quotas across different input names |
+| Many legitimate users sharing an IP | Does not infer a single person from IP alone |
+| Two tenants with identical local IDs | Never mixes quotas, history, or object permissions |
+| Transaction fails after stock update before claim insert | Entire hold rolls back |
+| Payment succeeds after claim expires | Follows dedicated recovery workflow; never drives stock negative |
+| Policy changes mid-sale | Applied version is explicit; never mixes thresholds and accounting |
+| Release worker stops then restarts | Inventory released cleanly; no leaks or double returns |
 
-Kiểm thử tranh chấp cần dùng nhiều transaction hoặc kết nối thật với điểm đồng bộ để tạo cùng thời điểm cạnh tranh. Mock một giá trị counter không kiểm chứng được giao thức khóa cơ sở dữ liệu.
+Contention tests must use real transactions or connections with synchronization barriers to hit exact concurrency points. Mocking a counter value does not test database locking protocols.
 
-Kiểm thử thời gian cần điều khiển được mốc đánh giá hoặc dữ liệu thời gian của môi trường thử. Kiểm tra cả ngay trước, bằng và ngay sau biên 60 giây, 120 giây và trần gia hạn nếu có.
+Time tests require controllable evaluation clocks or test timestamps. Verify just before, exactly at, and immediately after the 60-second, 120-second, and any renewal-cap boundaries.
 
-## 16. Dòng thời gian kiểm chứng ngữ nghĩa cửa sổ
+## 16. Timeline verifying window semantics
 
-Xét cùng một actor, một nguồn hàng, trần 6 đơn vị trong cửa sổ trượt 60 giây. Các claim trong ví dụ đều giữ 2 đơn vị và bị hủy ngay sau khi tạo; không có hàng đã mua.
+Consider one actor, one stock pool, cap of 6 units in a 60-second sliding window. Each claim in this example holds 2 units and is canceled right after creation; no purchases are finalized.
 
-| Mốc tính từ lần đầu | Hành vi | Kết quả |
+| Elapsed time | Action | Outcome |
 | --- | --- | --- |
-| 0 giây | Tạo claim A giữ 2 rồi hủy | Lịch sử trong cửa sổ là 2 |
-| 10 giây | Tạo claim B giữ 2 rồi hủy | Lịch sử là 4 |
-| 20 giây | Tạo claim C giữ 2 rồi hủy | Lịch sử là 6 |
-| 30 giây | Xin tạo claim D giữ 2 | Bị từ chối dù không còn giữ hàng |
-| 60 giây | Xin một operation mới giữ 2 | A đúng biên trái nên ra khỏi cửa sổ; có thể đủ quota nếu điều kiện khác đạt |
-| 65 giây | Replay key của claim A | Trả kết quả operation A, không tạo giữ mới |
+| 0 seconds | Create claim A for 2 then cancel | Window history is 2 |
+| 10 seconds | Create claim B for 2 then cancel | History is 4 |
+| 20 seconds | Create claim C for 2 then cancel | History is 6 |
+| 30 seconds | Request claim D for 2 | Denied even though zero units are currently held |
+| 60 seconds | Request a new operation for 2 | A sits on the left boundary so it exits the window; eligible if other checks pass |
+| 65 seconds | Replay claim A's key | Returns operation A's result; creates no new hold |
 
-Bảng này chỉ kiểm chứng một điều kiện của ví dụ. Việc đủ ngân sách tốc độ không bảo đảm hàng còn, quota tổng còn hoặc người dùng còn đủ quyền.
+This table verifies only one condition of the example. Having velocity budget does not guarantee stock remains, total quota remains, or the user stays authorized.
 
-Nếu dùng counter cửa sổ cố định hoặc token bucket, kết quả ranh giới có thể khác. Khi thay thuật toán phải cập nhật cam kết, tài liệu và kiểm thử; không chỉ thay thư viện rồi giữ nguyên cách diễn giải.
+If using fixed windows or token buckets, boundary outcomes will differ. When changing algorithms, update guarantees, documentation, and tests together; never just swap libraries while leaving interpretations untouched.
 
-## 17. Triển khai và xử lý sự cố
+## 17. Rollout and incident response
 
-Một lộ trình triển khai phù hợp:
+An appropriate rollout sequence:
 
-1. Xác định nguồn hàng có thẩm quyền, đơn vị tính và phạm vi các quota.
-2. Bảo đảm state machine, chống cấp vượt tồn kho và idempotency hoạt động trước khi thêm đánh giá hành vi.
-3. Đo riêng attempts, admission, claim mới và số đang giữ.
-4. Chạy quan sát các ngưỡng mới để đánh giá khách hợp lệ và tác động khuyến mãi.
-5. Bật giới hạn trên phạm vi nhỏ, theo dõi thời gian chờ và khả năng thanh toán.
-6. Kiểm tra worker giải phóng, đối soát số dư và quy trình khôi phục.
-7. Điều chỉnh có phiên bản, người phụ trách và khả năng quay lại cấu hình trước.
+1. Identify authoritative stock pools, counting units, and quota scopes.
+2. Ensure state machines, oversell prevention, and idempotency work before adding behavioral rules.
+3. Measure attempts, admissions, new claims, and active holds separately.
+4. Observe new thresholds to assess legitimate customer impact and promotional behavior.
+5. Enable limits on a small scope; monitor wait times and checkout completion.
+6. Verify release workers, balance reconciliation, and recovery procedures.
+7. Tune with versioning, clear ownership, and rollback capability to prior configs.
 
-Giới hạn bắt buộc đã có hiệu lực vẫn phải được bảo vệ khi thử nghiệm một chính sách mới ở chế độ quan sát. Tắt một rule phát hiện không được đồng thời tắt constraint tồn kho hoặc kiểm tra quyền.
+Already-enforced mandatory limits must remain protected while testing a new policy in observation mode. Disabling a detection rule must never simultaneously disable inventory constraints or authorization checks.
 
-Với query lịch sử, cần index phù hợp phạm vi và thời gian. Dữ liệu phục vụ cửa sổ bắt buộc không được xóa trước khi hết nhu cầu tính; trạng thái claim và bằng chứng idempotency có yêu cầu lưu giữ riêng. Tối ưu bằng bảng tổng hợp phải giữ đúng ngữ nghĩa và tính nguyên tử, không âm thầm biến quota cứng thành số liệu trễ.
+For history queries, ensure indexes match scopes and timestamps. Data backing mandatory windows must not be purged before calculation needs expire; claim states and idempotency proof have their own retention requirements. Optimizing via summary tables must preserve semantics and atomicity, never silently turning hard quotas into delayed metrics.
 
-Nếu đối soát phát hiện stock, guard và claim lệch nhau, dùng quy trình sửa có thẩm quyền và dấu vết. Không tùy tiện đặt counter về 0 vì thao tác đó có thể vừa cấp thêm hàng vừa xóa giới hạn mua.
+If reconciliation reveals mismatches across stock, guard, and claims, use an authoritative repair procedure with audit trails. Never arbitrarily reset counters to zero, as that can simultaneously grant extra stock and erase purchase limits.
 
-Khi gặp lưu lượng quá lớn, có thể giảm số người được vào luồng giữ, giới hạn hàng đợi hoặc tạm ngừng nhận claim mới. Mục tiêu là giữ đúng số dư và điều kiện cấp hàng, đồng thời cho người dùng biết trạng thái thực tế.
+Under extreme load spikes, admission into the hold flow can be throttled, queues capped, or new claims paused. The goal is preserving accurate balances and allocation rules while communicating actual status to users.
 
-## 18. Các dấu hiệu thiết kế cần sửa
+## 18. Design smell checklist
 
-- Dùng request/phút làm kiểm soát duy nhất cho nguồn cung hữu hạn.
-- Chỉ giới hạn số đang giữ nhưng cho hủy để nhận lại toàn bộ ngân sách tốc độ.
-- Reset TTL hoặc thời điểm tạo trên mỗi retry.
-- Cho endpoint tăng quantity bỏ qua kiểm tra cấp thêm.
-- Đọc quota rồi cập nhật trong hai bước không có đồng bộ.
-- Dùng counter theo node như thể đó là quota toàn hệ thống.
-- Lọc chỉ claim HELD khi tính lịch sử tạo claim.
-- Coi khóa cache hết hạn đồng nghĩa hàng đã được trả về nguồn có thẩm quyền.
-- Cho worker hết hạn cộng trả mà không kiểm tra chuyển trạng thái.
-- Chỉ bảo vệ đường tạo claim mà bỏ đường confirm, cancel và renew.
-- Cho quyền nội bộ hoặc client tự khai bỏ qua invariant.
-- Đo thành công bằng số request bị chặn mà không đo thời gian chiếm dụng và cơ hội mua.
+- Using requests/minute as the sole control for finite supply.
+- Limiting only active held items while letting cancellations refund full velocity budget.
+- Resetting TTL or creation time on every retry.
+- Allowing quantity-increase endpoints to skip incremental allocation checks.
+- Reading quota and updating it in two unsynchronized steps.
+- Treating per-node counters as system-wide quotas.
+- Filtering only HELD claims when computing claim creation history.
+- Treating cache key expiration as inventory returned to the authoritative source.
+- Letting expiration workers add stock back without verifying state transition.
+- Protecting only claim creation while neglecting confirm, cancel, and renew paths.
+- Letting internal privileges or client-asserted flags bypass invariants.
+- Measuring success by blocked request counts without measuring occupancy duration and purchase fairness.
 
-Một cơ chế kiểm soát inventory claim velocity đạt mục đích khi trả lời được: **ai được xin giữ, bao nhiêu đơn vị được cấp trong từng khoảng thời gian, đang chiếm dụng bao nhiêu, quyền giữ kết thúc thế nào và mọi trường hợp tranh chấp có giữ đúng số dư hay không**.
+An inventory claim velocity control achieves its goal when it can answer: **who may request a hold, how many units are granted per time window, how much is currently occupied, how holds terminate, and whether every contention case preserves exact balances**.

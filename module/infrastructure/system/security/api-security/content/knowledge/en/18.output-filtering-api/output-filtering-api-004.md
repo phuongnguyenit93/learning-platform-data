@@ -1,23 +1,23 @@
-# Khác biệt response theo role và field authorization
+# Role-based response differences and field authorization
 
-Một API trả về hồ sơ nhân viên có thể chứa tên, email công việc, số điện thoại cá nhân, mức lương, ghi chú nhân sự và đánh giá nội bộ. Nhân viên đó có thể xem tên và email của chính mình; quản lý trực tiếp có thể xem thêm một số thông tin phục vụ quản lý; bộ phận nhân sự có thể được phép xem mức lương; đồng nghiệp thông thường không được nhận các trường nội bộ.
+An API returning an employee profile might contain name, work email, personal phone number, salary, HR notes, and internal evaluations. The employee may view their own name and email; a direct manager may view additional management information; Human Resources may be permitted to view salary; ordinary colleagues must not receive internal fields.
 
-Nếu API chỉ kiểm tra người gọi đã đăng nhập rồi serialize toàn bộ database entity thành JSON, response có thể làm lộ dữ liệu dù giao diện không hiển thị các trường đó. Ẩn cột trong UI, dùng CSS để che giá trị hoặc bỏ field khỏi JavaScript không bảo vệ được dữ liệu đã gửi qua mạng.
+If the API merely checks that the caller is logged in and then serializes the entire database entity to JSON, the response can leak data even when the UI does not display those fields. Hiding columns in the UI, using CSS to conceal values, or stripping fields in JavaScript does not protect data already sent over the network.
 
-**Output filtering là việc quyết định dữ liệu nào được phép xuất hiện trong response trước khi gửi về client. Field-level authorization đánh giá quyền đọc từng thuộc tính theo principal, object và ngữ cảnh.** Role có thể là một đầu vào của policy, nhưng không nên là căn cứ duy nhất nếu quyền còn phụ thuộc tenant, quan hệ với object, mục đích sử dụng hoặc trạng thái nghiệp vụ.
+**Output filtering is deciding which data is permitted to appear in a response before sending it to the client. Field-level authorization evaluates read permissions for each attribute based on the principal, object, and context.** Roles can be an input to the policy, yet should not be the sole basis when permissions also depend on tenant, relationship to the object, purpose of use, or business state.
 
-## 1. Response filtering bảo vệ điều gì?
+## 1. What does response filtering protect?
 
-Output filtering (lọc dữ liệu đầu ra) kiểm soát nội dung API trả về. Nó giúp giảm excessive data exposure, bảo vệ dữ liệu cá nhân và thông tin nội bộ, đồng thời làm rõ hợp đồng dữ liệu giữa server và client.
+Output filtering controls the content an API returns. It reduces excessive data exposure, protects personal data and internal information, and clarifies the data contract between server and client.
 
-Ví dụ, endpoint:
+For example, an endpoint:
 
 ```http
 GET /api/employees/emp-104
 Authorization: Bearer <access-token>
 ```
 
-Database có thể lưu:
+The database might store:
 
 ```json
 {
@@ -33,88 +33,88 @@ Database có thể lưu:
 }
 ```
 
-Không phải principal nào cũng được nhận mọi field. API cần tạo response phù hợp với quyền đọc đã được xác minh, chẳng hạn chỉ trả `id`, `displayName` và `workEmail` cho đồng nghiệp; trả thêm `salary` cho nhân sự có permission phù hợp; chỉ trả `personalPhone` cho chính nhân viên hoặc người có nhiệm vụ hợp lệ.
+Not every principal should receive every field. The API must build a response matching verified read permissions—for example, returning only `id`, `displayName`, and `workEmail` to colleagues; additionally returning `salary` to HR staff with the appropriate permission; and returning `personalPhone` only to the employee themselves or someone with a valid duty.
 
-### 1.1. Output filtering không phải là UI filtering
+### 1.1. Output filtering is not UI filtering
 
-UI filtering quyết định phần nào được hiển thị trên màn hình. Output filtering quyết định phần nào được gửi khỏi server.
+UI filtering decides what is displayed on screen. Output filtering decides what is sent from the server.
 
-| Cách làm | Tác động | Có bảo vệ dữ liệu ở API không? |
+| Approach | Effect | Does it protect API data? |
 |---|---|---|
-| Ẩn field bằng CSS hoặc component condition | Field vẫn có thể nằm trong response hoặc DOM | Không |
-| Không hiển thị nút cho role thấp | Giảm thao tác trong UI | Không thay thế authorization phía server |
-| Xóa field trong JavaScript sau khi nhận JSON | Dữ liệu đã đi tới client | Không |
-| Server tạo DTO chỉ chứa field được phép | Field không được cấp không xuất hiện trong response | Có, nếu policy được đánh giá đúng |
-| Server query projection chỉ lấy field cần thiết | Giảm cả dữ liệu tải vào ứng dụng và nguy cơ vô tình serialize | Có, là lớp giảm thiểu hữu ích |
+| Hide fields with CSS or component conditions | Fields may still exist in the response or DOM | No |
+| Hide buttons for lower roles | Reduces actions shown in the UI | Does not replace server-side authorization |
+| Delete fields in JavaScript after receiving JSON | Data has already reached the client | No |
+| Server builds a DTO containing only permitted fields | Unpermitted fields never appear in the response | Yes, if the policy is evaluated properly |
+| Server query projection fetches only needed fields | Reduces both data loaded into the app and accidental serialization risk | Yes, a useful mitigation layer |
 
-Client luôn có thể xem response bằng Developer Tools, proxy hoặc HTTP client. Vì vậy, dữ liệu không được phép đọc phải bị loại bỏ ở server trước khi response rời khỏi ranh giới tin cậy.
+Clients can always inspect responses using Developer Tools, proxies, or HTTP clients. Therefore, data that is not permitted to be read must be stripped on the server before the response leaves the trust boundary.
 
-### 1.2. Phân biệt object authorization và field authorization
+### 1.2. Distinguish object authorization from field authorization
 
-Object-level authorization trả lời principal có được truy cập object này không. Field-level authorization trả lời principal được đọc những thuộc tính nào của object đó.
+Object-level authorization answers whether the principal may access this object. Field-level authorization answers which attributes of that object the principal may read.
 
-Ví dụ, quản lý có quyền xem hồ sơ nhân viên thuộc nhóm mình, nhưng chỉ được đọc tên, email công việc và trạng thái công việc. Họ không được xem số tài khoản ngân hàng hoặc ghi chú kỷ luật. Quyền đọc object không tự động cấp quyền đọc tất cả field.
+For example, a manager has permission to view employee profiles in their team, yet is only permitted to read name, work email, and employment status. They are not permitted to view bank account numbers or disciplinary records. Permission to read an object does not automatically grant permission to read all its fields.
 
-Một response an toàn cần qua ít nhất hai lớp:
+A secure response needs at least two layers:
 
-1. Kiểm tra principal có được đọc object trong tenant/quan hệ hiện tại không.
-2. Với object được phép đọc, kiểm tra từng field hoặc nhóm field nào được đưa vào response.
+1. Check whether the principal is allowed to read the object within the current tenant/relationship.
+2. For an object allowed to be read, check which fields or field groups may be included in the response.
 
-### 1.3. Output filtering khác output encoding
+### 1.3. Output filtering differs from output encoding
 
-Hai kiểm soát này giải quyết hai rủi ro khác nhau:
+These two controls address two distinct risks:
 
-- **Output filtering** quyết định field hoặc dữ liệu nào được phép gửi cho caller. Ví dụ, loại `internalNote` khỏi response của nhân viên không có quyền.
-- **Output encoding** biểu diễn dữ liệu an toàn theo ngữ cảnh sử dụng để tránh nội dung bị hiểu thành cú pháp thực thi. Ví dụ, khi đưa tên do người dùng nhập vào HTML, frontend cần escape theo ngữ cảnh HTML thay vì chèn trực tiếp bằng `innerHTML`.
+- **Output filtering** decides which fields or data are permitted to be sent to the caller. For example, omitting `internalNote` from responses to unauthorized employees.
+- **Output encoding** represents data safely for its usage context so content is not interpreted as executable syntax. For example, when placing a user-entered name into HTML, the frontend must HTML-escape it instead of inserting it directly with `innerHTML`.
 
-Một response chỉ chứa field được phép vẫn có thể chứa chuỗi độc hại nếu client đưa chuỗi đó vào HTML không an toàn. Ngược lại, escape HTML không làm cho field nhạy cảm trở nên được phép đọc. API cần lọc dữ liệu theo quyền; client cần render dữ liệu an toàn theo ngữ cảnh.
+A response containing only permitted fields can still contain malicious strings if the client injects those strings into HTML unsafely. Conversely, HTML-escaping does not make a sensitive field permitted to read. The API must filter data by permissions; the client must render data safely for its context.
 
-## 2. Field authorization theo role và ngữ cảnh
+## 2. Field authorization by role and context
 
-Role-Based Access Control (RBAC) có thể gán các permission cho role. Field authorization thường cần kết hợp RBAC với thuộc tính và quan hệ (ABAC/ReBAC) để quyết định field nào được đọc.
+Role-Based Access Control (RBAC) can assign permissions to roles. Field authorization often needs to combine RBAC with attributes and relationships (ABAC/ReBAC) to decide which fields may be read.
 
-Một policy có thể phụ thuộc vào:
+A policy can depend on:
 
-- **Principal:** user, service account hoặc client đã xác thực.
+- **Principal:** authenticated user, service account, or client.
 - **Role/permission:** `EMPLOYEE`, `MANAGER`, `HR_SPECIALIST`, `employee:salary:read`.
-- **Object:** hồ sơ nhân viên, hóa đơn, giao dịch hoặc tài liệu cụ thể.
+- **Object:** specific employee profile, invoice, transaction, or document.
 - **Field:** `salary`, `bankAccount`, `internalNote`, `paymentToken`.
-- **Context:** tenant, quan hệ quản lý, mục đích xử lý, trạng thái hồ sơ, mức xác thực và thời điểm.
+- **Context:** tenant, management relationship, processing purpose, profile state, authentication level, and time.
 
-Có thể biểu diễn quyết định:
+The decision can be expressed as:
 
 ```text
 canReadField(principal, object, field, context)
 ```
 
-Không nên dùng một hàm quá tổng quát như `isAdmin()` rồi cho phép serialize mọi field. Một quản trị viên hỗ trợ khách hàng có thể cần quyền khóa tài khoản nhưng không cần xem số tài khoản ngân hàng hoặc ghi chú nhân sự. Role khác nhau có thể cùng được phép một số field; một role cũng có thể bị giới hạn theo tenant hoặc object.
+Do not use an overly broad function like `isAdmin()` to allow serializing every field. A customer support administrator may need permission to lock accounts without needing to see bank account numbers or HR notes. Different roles may share some permitted fields; a role may also be scoped to specific tenants or objects.
 
-### 2.1. Ví dụ ma trận role và field
+### 2.1. Example role-and-field matrix
 
-Giả sử API trả hồ sơ nhân viên với các field sau:
+Suppose an API returns employee profiles with the following fields:
 
-| Field | Nhân viên chính chủ | Quản lý trực tiếp | Nhân sự (HR) | Đồng nghiệp |
+| Field | Employee (self) | Direct manager | HR | Colleague |
 |---|---|---|---|---|
-| `id`, `displayName` | Được đọc | Được đọc trong phạm vi quản lý | Được đọc theo nhiệm vụ | Được đọc nếu directory cho phép |
-| `workEmail` | Được đọc | Được đọc trong phạm vi quản lý | Được đọc theo nhiệm vụ | Được đọc nếu directory cho phép |
-| `personalPhone` | Được đọc | Chỉ khi có mục đích/quyền cụ thể | Được đọc theo nhiệm vụ | Không |
-| `salary` | Theo chính sách self-service | Chỉ khi có quyền lương riêng | Được đọc theo nhiệm vụ | Không |
-| `bankAccount` | Có thể xem dạng che một phần | Không | Chỉ nhóm được cấp quyền | Không |
-| `performanceNote` | Theo quy trình công bố | Được đọc trong phạm vi quản lý | Được đọc theo nhiệm vụ | Không |
-| `disciplinaryRecord` | Theo chính sách và quy định áp dụng | Không mặc định | Chỉ nhóm có thẩm quyền | Không |
+| `id`, `displayName` | Readable | Readable within management scope | Readable per duty | Readable if directory allows |
+| `workEmail` | Readable | Readable within management scope | Readable per duty | Readable if directory allows |
+| `personalPhone` | Readable | Only with specific purpose/permission | Readable per duty | No |
+| `salary` | Per self-service policy | Only with dedicated salary permission | Readable per duty | No |
+| `bankAccount` | May view partially masked | No | Only specifically authorized group | No |
+| `performanceNote` | Per release workflow | Readable within management scope | Readable per duty | No |
+| `disciplinaryRecord` | Per applicable policy and regulations | Not by default | Only authorized group | No |
 
-Bảng này chỉ là ví dụ. Quyền thực tế phải dựa trên chính sách tổ chức, pháp luật áp dụng và mục đích xử lý dữ liệu. Không nên suy ra mọi người có role `HR` đều cần truy cập mọi trường nhạy cảm.
+This table is only an example. Actual permissions must be based on organizational policy, applicable laws, and data processing purposes. Do not assume everyone with the `HR` role needs access to every sensitive field.
 
-### 2.2. Permission theo field thường rõ hơn role tổng quát
+### 2.2. Per-field permissions are clearer than broad roles
 
-Thay vì hard-code:
+Instead of hard-coding:
 
 ```pseudo
 if principal.role == "HR":
     include all employee fields
 ```
 
-có thể dùng permission rõ ràng:
+explicit permissions can be used:
 
 ```text
 employee:profile:read
@@ -124,13 +124,13 @@ employee:bank-account:read
 employee:performance-note:read
 ```
 
-Role là cách gom permission để quản lý dễ hơn. Policy vẫn cần kiểm tra object scope và context. Ví dụ, `employee:salary:read` chỉ áp dụng cho hồ sơ thuộc tenant hoặc phạm vi công việc mà principal được giao.
+Roles are a way to group permissions for easier management. Policies must still check object scope and context. For example, `employee:salary:read` applies only to profiles within the tenant or work scope assigned to the principal.
 
-### 2.3. Quyền đọc field và quyền cập nhật field là hai quyền riêng
+### 2.3. Read field permission and update field permission are separate
 
-Bài này tập trung vào dữ liệu đầu ra, nhưng cùng một field có thể có chính sách đọc và ghi khác nhau. Được phép xem `paymentStatus` không có nghĩa được phép sửa trạng thái đó; được phép sửa `displayName` không có nghĩa được sửa `role` hoặc `tenantId`.
+This article focuses on outbound data, yet the same field can have different read and write policies. Being allowed to view `paymentStatus` does not mean being allowed to modify that status; being allowed to edit `displayName` does not mean being allowed to edit `role` or `tenantId`.
 
-Ví dụ:
+Example:
 
 ```text
 employee:salary:read
@@ -139,33 +139,33 @@ employee:bank-account:read
 employee:bank-account:update
 ```
 
-Khi xử lý `PATCH`, server cần dùng request DTO/allowlist riêng và kiểm tra quyền cập nhật từng thuộc tính. Không dùng output DTO làm request model, không bind toàn bộ entity và không suy ra quyền ghi từ quyền đọc. Field filtering ở response không tự ngăn mass assignment ở request.
+When handling `PATCH`, the server must use a dedicated request DTO/allowlist and check update permissions for each attribute. Do not use an output DTO as a request model, do not bind an entire entity, and do not infer write permissions from read permissions. Field filtering on responses does not automatically prevent mass assignment on requests.
 
 ### 2.4. Deny by default
 
-Nếu field không có rule cho phép, mặc định không đưa field đó vào response. Cách này an toàn hơn việc serialize tất cả rồi cố liệt kê một số field bị cấm.
+If a field has no allow rule, omit it from the response by default. This is safer than serializing everything and trying to list a few prohibited fields.
 
-Đặc biệt với field mới được thêm vào entity hoặc schema, mặc định deny giúp field không tự động xuất hiện trong response của mọi role chỉ vì serializer tự phát hiện thuộc tính mới.
+Especially when a new field is added to an entity or schema, deny-by-default ensures the field does not automatically appear in responses for every role simply because the serializer discovers the new property.
 
-## 3. Phân loại dữ liệu trước khi thiết kế response
+## 3. Classify data before designing responses
 
-Không thể xây dựng field policy tốt nếu không biết field nào nhạy cảm và vì sao cần bảo vệ. Nên phân loại dữ liệu theo tác động khi bị lộ, người được phép sử dụng và thời hạn cần giữ.
+You cannot build good field policies without knowing which fields are sensitive and why they need protection. Classify data according to impact if exposed, authorized users, and required retention period.
 
-Một cách phân loại minh họa:
+An illustrative classification:
 
-| Nhóm | Ví dụ | Cách xử lý đầu ra thường gặp |
+| Category | Examples | Common output handling |
 |---|---|---|
-| Công khai | Tên sản phẩm, mô tả công khai | Có thể trả cho mọi caller theo policy |
-| Nội bộ | Trạng thái xử lý, mã vận hành | Chỉ trả cho user/service có nhiệm vụ |
-| Dữ liệu cá nhân | Email, số điện thoại, địa chỉ | Giới hạn theo mục đích, object và role |
-| Nhạy cảm cao | Số tài khoản, thông tin tài chính, hồ sơ kỷ luật | Permission riêng, tối thiểu hóa, có thể mask hoặc audit |
-| Bí mật xác thực | Password hash, API secret, private key, reset token | Không trả qua API thông thường |
+| Public | Product name, public description | Can be returned to any caller per policy |
+| Internal | Processing status, operational code | Return only to users/services with a duty |
+| Personal data | Email, phone number, address | Restrict by purpose, object, and role |
+| Highly sensitive | Account number, financial details, disciplinary records | Dedicated permission, minimization, may be masked or audited |
+| Authentication secrets | Password hash, API secret, private key, reset token | Do not return through normal APIs |
 
-Một số field tuyệt đối không nên xuất hiện trong response nghiệp vụ, kể cả với administrator thông thường: password hash, private signing key, secret dùng chung, token reset còn hiệu lực hoặc dữ liệu kỹ thuật có thể dùng để chiếm quyền. Nếu có chức năng quản trị credential, hãy cung cấp thao tác riêng như tạo mới, rotate hoặc revoke; không trả secret đã lưu.
+Some fields should never appear in business responses, even for ordinary administrators: password hashes, private signing keys, shared secrets, active reset tokens, or technical data that could be used for privilege escalation. If credential administration exists, provide dedicated actions such as create, rotate, or revoke; do not return stored secrets.
 
-### 3.1. Gắn metadata phân loại với field
+### 3.1. Attach classification metadata to fields
 
-Có thể duy trì data catalog hoặc metadata trong code/schema để biết field thuộc nhóm nào, owner là ai và permission nào cần thiết. Ví dụ:
+A data catalog or metadata can be maintained in code/schemas to record a field's category, owner, and required permissions. Example:
 
 ```text
 Employee.salary
@@ -181,41 +181,41 @@ Employee.workEmail
   auditRequired: false
 ```
 
-Đây là cách biểu diễn minh họa, không phải chuẩn metadata bắt buộc. Điều quan trọng là field mới phải được review về phân loại, quyền đọc/ghi và cách serialize trước khi phát hành.
+This is an illustrative representation, not a mandatory metadata standard. What matters is that new fields are reviewed for classification, read/write permissions, and serialization behavior before release.
 
-## 4. Quy trình tạo response an toàn
+## 4. Secure response construction workflow
 
-Một luồng xử lý có thể được tổ chức như sau:
+A processing flow can be structured as follows:
 
 ```mermaid
 flowchart TD
     R[Request] --> A[Authenticate principal]
-    A --> O[Authorize object và tenant]
-    O --> Q[Query projection trong phạm vi được phép]
-    Q --> F[Đánh giá quyền đọc từng field]
-    F --> D[Map sang response DTO]
-    D --> M[Mask / omit / transform nếu policy yêu cầu]
+    A --> O[Authorize object and tenant]
+    O --> Q[Query projection within permitted scope]
+    Q --> F[Evaluate read permission per field]
+    F --> D[Map to response DTO]
+    D --> M[Mask / omit / transform if policy requires]
     M --> V[Validate response contract]
     V --> S[Send response]
 ```
 
-Các bước cần được thực hiện ở phía server:
+Steps to perform on the server:
 
-1. Xác thực principal và tạo security context từ credential đã được xác minh.
-2. Kiểm tra quyền đọc object, tenant và quan hệ liên quan.
-3. Chỉ truy vấn những cột hoặc dữ liệu cần thiết khi có thể xác định trước.
-4. Đánh giá field policy dựa trên principal, object, field và context.
-5. Tạo response DTO/representation riêng, chỉ chứa field được phép.
-6. Áp dụng masking hoặc transform khi policy cho phép trả dữ liệu một phần.
-7. Kiểm tra response theo schema/hợp đồng rồi mới gửi.
+1. Authenticate the principal and build the security context from verified credentials.
+2. Check read permissions for the object, tenant, and related relationships.
+3. Query only the necessary columns or data when determinable up front.
+4. Evaluate the field policy based on principal, object, field, and context.
+5. Construct a dedicated response DTO/representation containing only permitted fields.
+6. Apply masking or transformation when the policy permits returning partial data.
+7. Validate the response against the schema/contract before sending.
 
-Không nên để serializer tự động duyệt toàn bộ entity database. Entity thường chứa field nội bộ, relationship lazy-loaded, metadata và thuộc tính được thêm trong tương lai mà client không cần biết.
+Do not let the serializer automatically traverse the entire database entity. Entities often contain internal fields, lazy-loaded relationships, metadata, and future attributes that clients do not need to know.
 
-## 5. Dùng DTO và allowlist thay vì serialize raw entity
+## 5. Use DTOs and allowlists instead of serializing raw entities
 
-DTO (Data Transfer Object) là cấu trúc dành riêng cho dữ liệu trao đổi qua API. DTO giúp xác định rõ hợp đồng response và tránh để thay đổi model database tự động thay đổi dữ liệu công khai.
+A DTO (Data Transfer Object) is a structure dedicated to data exchanged over an API. DTOs clearly define the response contract and prevent database model changes from automatically changing published data.
 
-### 5.1. Cách làm rủi ro
+### 5.1. Risky approach
 
 ```java
 @GetMapping("/employees/{id}")
@@ -224,9 +224,9 @@ public Employee getEmployee(@PathVariable String id) {
 }
 ```
 
-Nếu `Employee` có `salary`, `bankAccount`, `disciplinaryRecord` hoặc field nội bộ khác, serializer có thể đưa chúng vào JSON. Một thay đổi schema trong tương lai cũng có thể vô tình mở rộng response.
+If `Employee` has `salary`, `bankAccount`, `disciplinaryRecord`, or other internal fields, the serializer may put them into JSON. A future schema change can also accidentally expand the response.
 
-### 5.2. Cách làm rõ hợp đồng hơn
+### 5.2. Clearer contract approach
 
 ```java
 public record EmployeeBasicResponse(
@@ -243,7 +243,7 @@ public record EmployeeHrResponse(
 ) {}
 ```
 
-Service xác minh object scope và permission trước khi chọn response representation:
+The service verifies object scope and permissions before choosing the response representation:
 
 ```pseudo
 principal = authenticate(request)
@@ -265,21 +265,21 @@ return EmployeeBasicResponse(
 )
 ```
 
-Trong ví dụ, việc chọn DTO dựa trên permission đã được kiểm tra. Với hệ thống có nhiều field và nhiều policy, có thể dùng một response mapper/policy-aware projection tập trung thay vì tạo một DTO cho mọi tổ hợp role. Tuy nhiên, cần giữ allowlist rõ ràng để field mới không tự động được xuất ra.
+In this example, choosing the DTO depends on verified permissions. For systems with many fields and policies, a centralized response mapper/policy-aware projection can be used instead of creating a DTO for every role combination. However, maintain a clear allowlist so new fields are not automatically emitted.
 
-Không nên dựa vào annotation serializer tĩnh như `@JsonIgnore` để biểu diễn policy thay đổi theo role. Annotation kiểu này thường ẩn field cho mọi caller hoặc phụ thuộc cấu hình toàn cục; nó không tự đánh giá principal, object và context của request. Annotation có thể phù hợp để loại field tuyệt đối không được public, còn quyền động nên được xử lý bằng DTO/mapper/policy rõ ràng.
+Do not rely on static serializer annotations like `@JsonIgnore` to express policies that vary by role. Such annotations typically hide fields for all callers or depend on global configuration; they do not evaluate the request's principal, object, and context. Annotations can be suitable for excluding fields that must never be public, whereas dynamic permissions should be handled through explicit DTOs/mappers/policies.
 
-### 5.3. Vì sao denylist dễ bị bỏ sót?
+### 5.3. Why are denylists easy to miss?
 
-Một denylist kiểu “serialize mọi field trừ `password` và `secret`” có rủi ro khi entity được thêm `bankAccount`, `internalNote` hoặc `riskScore`. Field mới có thể tự động xuất hiện vì chưa được thêm vào danh sách cấm.
+A denylist like "serialize every field except `password` and `secret`" creates risk when `bankAccount`, `internalNote`, or `riskScore` is added to the entity. The new field can appear automatically because it has not yet been added to the prohibited list.
 
-Allowlist xác định field nào được trả cho một representation. Khi có field mới, nó không xuất hiện cho đến khi được review và thêm vào response contract một cách chủ đích.
+An allowlist defines which fields are returned for a representation. When a new field is added, it does not appear until it is reviewed and intentionally added to the response contract.
 
-## 6. Query projection và giảm dữ liệu nhạy cảm trong bộ nhớ
+## 6. Query projections and minimizing sensitive data in memory
 
-DTO filtering sau khi tải toàn bộ entity có thể ngăn field xuất hiện trong JSON, nhưng ứng dụng vẫn đã đọc dữ liệu nhạy cảm vào process. Điều đó có thể làm tăng nguy cơ lộ qua debug log, exception, trace hoặc code mapping khác.
+DTO filtering after loading the full entity can prevent fields from appearing in JSON, yet the application has still read sensitive data into the process. That increases the risk of exposure through debug logs, exceptions, traces, or other mapping code.
 
-Nếu biết trước principal/role cần những field nào, hãy chọn cột phù hợp ngay trong query:
+When it is known up front which fields a principal/role needs, select only the appropriate columns in the query:
 
 ```sql
 SELECT employee_id, display_name, work_email
@@ -288,31 +288,31 @@ WHERE employee_id = :employeeId
   AND tenant_id = :principalTenantId;
 ```
 
-Khi principal có permission xem lương, một query/projection khác có thể bổ sung `salary` sau khi policy được kiểm tra. Với policy phụ thuộc object, có thể cần lấy metadata tối thiểu trước, kiểm tra quyền rồi mới query field nhạy cảm.
+When the principal has permission to view salary, a separate query/projection can add `salary` after the policy is checked. With object-dependent policies, you may need to fetch minimal metadata first, verify permissions, and then query sensitive fields.
 
-Query projection không thay thế authorization. Điều kiện tenant và object vẫn phải lấy từ principal đã xác minh; không được để client tự chọn `tenantId` rồi truy vấn tùy ý. Đồng thời, hãy kiểm tra các query phụ, ORM relationship và lazy loading để không tải dữ liệu ngoài phạm vi.
+Query projections do not replace authorization. Tenant and object conditions must still come from the verified principal; never let the client pick an arbitrary `tenantId` to query. Also inspect secondary queries, ORM relationships, and lazy loading so out-of-scope data is not loaded.
 
-### 6.1. Tránh serialize trực tiếp ORM entity
+### 6.1. Avoid serializing ORM entities directly
 
-ORM entity thường chứa quan hệ như `employee.manager`, `employee.payrollRecords` hoặc `employee.auditEvents`. Serializer có thể duyệt sâu, kích hoạt lazy loading, tạo vòng lặp hoặc vô tình đưa dữ liệu nhạy cảm của object liên quan vào response.
+ORM entities often contain relationships such as `employee.manager`, `employee.payrollRecords`, or `employee.auditEvents`. Serializers can traverse deeply, trigger lazy loading, cause cycles, or unintentionally include sensitive data from related objects in responses.
 
-Hãy map sang DTO tường minh và giới hạn graph cần trả. Không bật serialization toàn bộ quan hệ chỉ vì framework hỗ trợ tự động.
+Map explicitly to DTOs and bound the returned graph. Do not enable automatic serialization of all relationships just because the framework supports it.
 
-## 7. Chọn giữa omit, mask, redact và null
+## 7. Choosing among omit, mask, redact, and null
 
-Không phải lúc nào cũng cần loại bỏ hoàn toàn field. Có thể dùng nhiều cách biểu diễn tùy mục đích và hợp đồng API.
+Fields do not always have to be stripped completely. Multiple representations can be used depending on the purpose and API contract.
 
-| Cách xử lý | Ý nghĩa | Ví dụ |
+| Handling | Meaning | Example |
 |---|---|---|
-| Omit | Không đưa field vào response | Không trả `salary` cho đồng nghiệp |
-| Mask | Chỉ hiển thị một phần giá trị | `**** 4821` cho số tài khoản |
-| Redact | Thay giá trị bằng nhãn đã loại bỏ | `[REDACTED]` trong một báo cáo nội bộ |
-| Transform | Chỉ trả dạng tổng hợp/ít nhạy cảm hơn | Trả `salaryBand` thay vì mức lương chính xác |
-| Null | Field có trong schema nhưng giá trị null | Chỉ dùng khi null có nghĩa nghiệp vụ rõ ràng |
+| Omit | Do not include the field in the response | Do not return `salary` to a colleague |
+| Mask | Show only a partial value | `**** 4821` for an account number |
+| Redact | Replace the value with a removed-label marker | `[REDACTED]` in an internal report |
+| Transform | Return only an aggregated/less sensitive form | Return `salaryBand` instead of exact salary |
+| Null | Field exists in schema with a null value | Use only when null has clear business semantics |
 
-### 7.1. Omit khi caller không có quyền đọc
+### 7.1. Omit when the caller lacks read permission
 
-Omit thường phù hợp khi field không thuộc representation của principal. Ví dụ response của đồng nghiệp không chứa `salary`:
+Omission is usually appropriate when a field does not belong to the principal's representation. For example, a colleague's response does not contain `salary`:
 
 ```json
 {
@@ -322,37 +322,37 @@ Omit thường phù hợp khi field không thuộc representation của principa
 }
 ```
 
-Không nên trả một placeholder có thể làm lộ field tồn tại hoặc phân biệt chính sách nếu điều đó không cần thiết. Hợp đồng API cần mô tả rằng một số field có thể không xuất hiện tùy quyền.
+Do not return a placeholder that could disclose that the field exists or distinguish policies when unnecessary. The API contract should document that certain fields may be absent depending on permissions.
 
-### 7.2. Mask khi một phần dữ liệu vẫn cần thiết
+### 7.2. Mask when partial data is still needed
 
-Masking có thể hữu ích khi người dùng cần xác nhận một thông tin mà không cần biết toàn bộ giá trị. Ví dụ, màn hình thanh toán có thể hiển thị bốn chữ số cuối của thẻ hoặc tài khoản.
+Masking is useful when users need to confirm information without knowing the full value. For example, a payment screen might show the last four digits of a card or account.
 
-Masking phải được thực hiện phía server. Không gửi giá trị đầy đủ rồi yêu cầu UI che đi. Cũng cần bảo đảm không có endpoint phụ, log hoặc export trả lại giá trị đầy đủ cho cùng principal nếu họ không có permission.
+Masking must be performed server-side. Do not send the full value and ask the UI to mask it. Also ensure no secondary endpoint, log, or export returns the full value to the same principal if they lack permission.
 
-### 7.3. Null không đồng nghĩa với bị từ chối quyền
+### 7.3. Null does not mean permission denied
 
-Nếu `salary: null` có thể có nghĩa “chưa được nhập”, “không áp dụng” hoặc “caller không có quyền”, client sẽ khó phân biệt và có thể suy luận sai. Dùng null để che quyền còn có thể làm lộ rằng field có tồn tại.
+If `salary: null` could mean "not yet entered", "not applicable", or "caller lacks permission", clients will struggle to distinguish them and may draw wrong conclusions. Using null to conceal permissions can also reveal that the field exists.
 
-Nên định nghĩa rõ semantics:
+Define semantics clearly:
 
-- `null` biểu diễn dữ liệu thực sự không có hoặc không áp dụng theo schema.
-- Omit biểu diễn field không thuộc response representation hoặc không được cấp theo policy, nếu hợp đồng cho phép.
-- Error response được dùng khi client yêu cầu rõ một field mà policy không cho phép và API chọn từ chối toàn request.
+- `null` represents data that is genuinely absent or not applicable according to the schema.
+- Omit represents a field that does not belong to the response representation or is not granted by policy, if the contract allows.
+- Error response is used when the client explicitly requests a field disallowed by policy and the API chooses to reject the entire request.
 
-Không có một cách duy nhất cho mọi API; điều quan trọng là nhất quán và không vô tình tiết lộ dữ liệu hoặc cấu trúc nhạy cảm.
+There is no single approach for every API; what matters is consistency and avoiding accidental disclosure of sensitive data or structure.
 
-## 8. Field selection và query parameter `fields`
+## 8. Field selection and the `fields` query parameter
 
-Một số API cho client yêu cầu tập field cần thiết:
+Some APIs allow clients to request the set of fields they need:
 
 ```http
 GET /api/employees/emp-104?fields=id,displayName,workEmail
 ```
 
-Field selection có thể giảm payload và giúp client lấy đúng dữ liệu. Tuy nhiên, danh sách field do client yêu cầu không phải là quyền. Server vẫn phải áp dụng allowlist và field authorization.
+Field selection can reduce payload size and help clients retrieve only needed data. However, the client-requested field list is not authorization. The server must still enforce an allowlist and field authorization.
 
-Ví dụ:
+Example:
 
 ```pseudo
 requestedFields = parseAndValidateFieldSelection(request.query.fields)
@@ -367,22 +367,22 @@ if requestedFields contains field not in allowedFields:
 return project(employee, requestedFields intersect allowedFields)
 ```
 
-Hai cách xử lý field không được phép thường gặp:
+Two common ways to handle unpermitted fields:
 
-- **Từ chối request:** phù hợp khi client yêu cầu tường minh field nhạy cảm; có thể trả lỗi chung theo chính sách để không tiết lộ field có tồn tại hay không.
-- **Bỏ qua field bị cấm:** phù hợp với một số API linh hoạt, nhưng cần tài liệu hóa và tránh khiến client hiểu nhầm rằng dữ liệu không tồn tại.
+- **Reject the request:** suitable when the client explicitly requests a sensitive field; a generic error can be returned per policy so it does not reveal whether the field exists.
+- **Ignore prohibited fields:** suitable for some flexible APIs, yet must be documented and avoid misleading clients into thinking the data does not exist.
 
-Không nên âm thầm trả giá trị đầy đủ chỉ vì client đã nêu tên field. Cũng cần giới hạn số field, độ sâu path và kích thước response để field selection không trở thành cách truy vấn quá rộng.
+Do not silently return full values merely because the client named the field. Also limit the number of fields, path depth, and response size so field selection cannot become an overly broad querying mechanism.
 
-### 8.1. Hợp đồng API khi response thay đổi theo quyền
+### 8.1. API contracts when responses vary by permission
 
-Nếu cùng một endpoint trả các tập field khác nhau theo principal, tài liệu API cần mô tả field nào luôn có, field nào optional hoặc chỉ xuất hiện theo permission. Với các representation khác biệt lớn, có thể định nghĩa response DTO/schema riêng hoặc `oneOf` trong OpenAPI để client hiểu các dạng response hợp lệ.
+If the same endpoint returns different field sets depending on the principal, API documentation must clearly describe which fields are always present and which are optional or appear only with specific permissions. When representations differ significantly, define separate response DTOs/schemas or `oneOf` in OpenAPI so clients understand valid response shapes.
 
-Không nên để client phụ thuộc vào việc một field nhạy cảm luôn có mặt rồi trả `null` khi bị cấm nếu `null` vốn mang nghĩa dữ liệu không tồn tại. Client cần xử lý field optional và không được coi việc một field vắng mặt là bằng chứng về quyền của người dùng. Khi thêm field mới, cập nhật schema, policy, test và tài liệu cùng một thay đổi.
+Do not let clients rely on a sensitive field always being present and returning `null` when prohibited if `null` normally means the data does not exist. Clients should handle optional fields and not treat a missing field as proof of user permissions. When adding a new field, update the schema, policy, tests, and documentation in the same change.
 
-## 9. Field authorization cho nested response và collection
+## 9. Field authorization for nested responses and collections
 
-Response có thể chứa object lồng nhau:
+Responses can contain nested objects:
 
 ```json
 {
@@ -400,25 +400,25 @@ Response có thể chứa object lồng nhau:
 }
 ```
 
-Quyền đọc order không tự động cấp quyền đọc mọi field của customer hoặc payment. Cần áp dụng policy cho từng nested object và field nhạy cảm. Nếu user được xem `customer.displayName` nhưng không được xem `customer.personalPhone`, serializer phải xử lý đúng ở cấp nested.
+Permission to read an order does not automatically grant permission to read every field of customer or payment. Apply policies to each nested object and sensitive field. If a user may view `customer.displayName` but not `customer.personalPhone`, the serializer must handle that properly at the nested level.
 
-### 9.1. Collection có thể chứa object với quyền khác nhau
+### 9.1. Collections can contain objects with differing permissions
 
-Một danh sách nhân viên có thể chứa người thuộc nhiều team hoặc tenant. Không nên tính một bộ field allowlist theo role rồi áp dụng cho mọi object nếu quyền phụ thuộc quan hệ với từng object.
+An employee list may include people from multiple teams or tenants. Do not compute a single field allowlist by role and apply it to every object if permissions depend on the relationship to each individual object.
 
-Ví dụ, một quản lý có thể xem `performanceNote` của nhân viên trong nhóm mình nhưng không được xem ghi chú của nhân viên thuộc nhóm khác. API phải lọc object trước, rồi tính field representation theo policy trên từng object hoặc theo nhóm object có cùng policy.
+For example, a manager may view `performanceNote` for employees on their team but not for employees on other teams. The API must filter objects first, then compute the field representation according to policy for each object or per group of objects sharing the same policy.
 
-### 9.2. Pagination, count và aggregation
+### 9.2. Pagination, counts, and aggregation
 
-Field filtering cần nhất quán với list/search/count/export. Không để endpoint detail che field nhưng endpoint search trả `salary`, hoặc response list không trả object nhưng `totalCount` tiết lộ số object ngoài phạm vi.
+Field filtering must be consistent across list/search/count/export endpoints. Do not have the detail endpoint hide a field while the search endpoint returns `salary`, or have a list response omit objects while `totalCount` reveals the number of out-of-scope objects.
 
-Các phép aggregate cũng có thể làm lộ dữ liệu khi nhóm quá nhỏ. Ví dụ, một quản lý không xem được lương từng người nhưng có thể suy ra lương của một nhân viên nếu API trả average salary của team chỉ có một thành viên. Hãy đánh giá quyền trên cả dữ liệu tổng hợp và khả năng suy luận từ kết quả.
+Aggregations can also leak data when groups are too small. For example, a manager who cannot view individual salaries could deduce an employee's salary if the API returns the average salary of a team with only one member. Evaluate permissions on both aggregated data and inference risks from the results.
 
-## 10. Field authorization trong GraphQL và API linh hoạt
+## 10. Field authorization in GraphQL and flexible APIs
 
-GraphQL cho client chọn field trong query, nhưng schema visibility hoặc việc field có trong schema không đồng nghĩa caller được phép đọc field đó.
+GraphQL allows clients to pick fields in queries, yet schema visibility or a field's presence in the schema does not mean the caller is authorized to read that field.
 
-Ví dụ:
+Example:
 
 ```graphql
 query Employee($id: ID!) {
@@ -431,121 +431,121 @@ query Employee($id: ID!) {
 }
 ```
 
-Resolver hoặc service layer phải kiểm tra quyền với `salary` và `disciplinaryRecord`. Chỉ bảo vệ resolver cấp `employee` là chưa đủ nếu nested resolver có thể được gọi độc lập hoặc DataLoader tải dữ liệu không giới hạn.
+The resolver or service layer must check permissions for `salary` and `disciplinaryRecord`. Protecting only the `employee` resolver is insufficient if nested resolvers can be invoked independently or DataLoaders load unbounded data.
 
-Các nguyên tắc:
+Key principles:
 
-- Áp dụng authorization ở resolver/service layer cho field nhạy cảm.
-- Dùng DataLoader có cache key phù hợp với principal/tenant hoặc chỉ cache dữ liệu đã được phân quyền ở lớp dùng chung an toàn.
-- Giới hạn query depth, complexity và số object để tránh resource abuse.
-- Kiểm tra nested object và field độc lập; không giả định quyền của parent truyền xuống mọi child.
-- Quyết định rõ cách xử lý field bị cấm: lỗi field-level, null theo schema hay response khác; không để lỗi vô tình làm lộ giá trị.
-- Bảo vệ introspection/schema metadata theo threat model, nhưng không coi việc ẩn schema là authorization.
+- Enforce authorization at the resolver/service layer for sensitive fields.
+- Use DataLoaders with cache keys suited to principal/tenant, or cache only data already authorized in a safe shared layer.
+- Limit query depth, complexity, and object counts to prevent resource abuse.
+- Verify nested objects and fields independently; do not assume parent permissions propagate down to every child.
+- Decide clearly how prohibited fields are handled: field-level error, null per schema, or another response; do not let errors accidentally leak values.
+- Protect introspection/schema metadata according to the threat model, yet do not treat hiding the schema as authorization.
 
-Với REST, JSON:API, OData hoặc endpoint có sparse fieldset, nguyên tắc tương tự: client có thể chọn representation nhưng server quyết định field nào được phép trả.
+For REST, JSON:API, OData, or endpoints with sparse fieldsets, the same principle applies: clients can choose the representation, while the server decides which fields are permitted to be returned.
 
-## 11. Field authorization cho event, export và background job
+## 11. Field authorization for events, exports, and background jobs
 
-Không chỉ response HTTP đồng bộ mới cần lọc field. Dữ liệu có thể rời hệ thống qua:
+Synchronous HTTP responses are not the only place where fields need filtering. Data can leave the system via:
 
-- WebSocket hoặc server-sent events.
-- Webhook gửi tới đối tác.
-- File CSV/PDF export.
-- Email notification và báo cáo định kỳ.
-- Message queue hoặc event stream.
-- Background job tạo file tải xuống sau vài phút.
+- WebSockets or server-sent events.
+- Webhooks sent to partners.
+- CSV/PDF file exports.
+- Email notifications and scheduled reports.
+- Message queues or event streams.
+- Background jobs generating downloadable files minutes later.
 
-Mỗi kênh cần representation và policy riêng. Không nên serialize raw entity thành event rồi gửi cho mọi subscriber. Khi quyền thay đổi, subscription hoặc job đang chờ có thể cần đánh giá lại quyền trước khi phát dữ liệu.
+Each channel needs its own representation and policy. Do not serialize raw entities into events and broadcast them to all subscribers. When permissions change, pending subscriptions or jobs may need to re-evaluate permissions before emitting data.
 
-Với export, cần kiểm tra quyền ở thời điểm tạo yêu cầu và khi job thực thi nếu dữ liệu hoặc permission có thể thay đổi. File tạo ra phải có phạm vi truy cập phù hợp, thời hạn tải và audit. Signed URL chỉ được phát hành sau khi kiểm tra quyền download; URL là bearer capability trong thời hạn hiệu lực.
+For exports, check permissions at request creation time and when the job executes if data or permissions may have changed. Generated files must have appropriate access scope, download expiration, and auditing. Issue signed URLs only after verifying download permissions; the URL acts as a bearer capability during its validity window.
 
-## 12. Cache và response khác nhau theo role
+## 12. Caching and role-varying responses
 
-Khi response thay đổi theo principal hoặc role, cache trở thành một ranh giới bảo mật quan trọng. Nếu cache key chỉ dựa trên URL, response đã tạo cho HR có thể bị trả cho một đồng nghiệp khác.
+When responses vary by principal or role, caching becomes a critical security boundary. If the cache key is based only on the URL, a response generated for HR could be served to another colleague.
 
-Ví dụ:
+Example:
 
-1. HR gọi `/api/employees/emp-104` và nhận response có `salary`.
-2. CDN hoặc reverse proxy cache response theo URL.
-3. Đồng nghiệp gọi cùng URL và nhận response từ cache mà không chạy field authorization.
+1. HR calls `/api/employees/emp-104` and receives a response containing `salary`.
+2. A CDN or reverse proxy caches the response by URL.
+3. A colleague calls the same URL and receives the cached response without running field authorization.
 
-Đây là rò rỉ dữ liệu dù API origin có policy đúng.
+This is a data leak even though the origin API enforces the right policy.
 
-Biện pháp:
+Measures:
 
-- Với response chứa dữ liệu riêng tư, dùng `Cache-Control: private` hoặc `no-store` theo yêu cầu và kiểm tra cấu hình proxy/CDN.
-- Nếu cache ở application layer, key phải cô lập theo principal/tenant/permission context cần thiết; không dùng role name đơn giản nếu quyền còn phụ thuộc object.
-- Invalidate cache khi role, permission, tenant membership hoặc object classification thay đổi.
-- Đặt TTL phù hợp với thời gian policy có thể thay đổi.
-- Kiểm thử cache warm bằng role cao rồi request bằng role thấp, và ngược lại.
-- Xem xét ETag/304, shared cache, browser cache và cache của DataLoader.
+- For responses containing private data, use `Cache-Control: private` or `no-store` as required and verify proxy/CDN configuration.
+- If caching at the application layer, keys must be isolated by the necessary principal/tenant/permission context; do not use a simple role name if permissions also depend on the object.
+- Invalidate caches when roles, permissions, tenant memberships, or object classifications change.
+- Set TTLs suited to how quickly policies can change.
+- Test warming the cache with a high-privilege role and then requesting with a low-privilege role, and vice versa.
+- Review `ETag`/304, shared caches, browser caches, and DataLoader caches.
 
-`Vary: Authorization` có thể hỗ trợ một số mô hình HTTP cache nhưng không thay thế cấu hình cache an toàn. Cần xác minh CDN/proxy thực sự tôn trọng header, không log hoặc chia sẻ response riêng tư ngoài ý muốn.
+`Vary: Authorization` can assist some HTTP caching models, yet does not replace secure cache configuration. Verify that CDNs/proxies actually honor the header and do not unintentionally log or share private responses.
 
-## 13. HTTP status và lỗi khi field không được phép
+## 13. HTTP statuses and errors when a field is not permitted
 
-API cần định nghĩa nhất quán cách xử lý khi object được phép truy cập nhưng một field cụ thể không được phép đọc.
+The API must consistently define how to handle requests where an object is accessible but a specific field is not permitted to be read.
 
-Một số lựa chọn:
+Common options:
 
-- Trả response DTO đã loại field theo representation của principal, thường vẫn là `200`.
-- Nếu client yêu cầu tường minh một field bị cấm, từ chối toàn request bằng `403` hoặc response che giấu phù hợp theo chính sách.
-- Nếu object bản thân không được phép truy cập, dùng `403` hoặc `404` theo chính sách object authorization và chống enumeration.
-- Nếu tên field không thuộc schema công khai hoặc query không hợp lệ, trả lỗi validation như `400`.
+- Return a response DTO omitting the field per the principal's representation, typically still `200`.
+- If the client explicitly requests a prohibited field, reject the entire request with `403` or an appropriate concealed response per policy.
+- If the object itself is not accessible, use `403` or `404` per object authorization and anti-enumeration policy.
+- If a field name does not belong to the public schema or the query is invalid, return a validation error such as `400`.
 
-Không trả giá trị nhạy cảm trong error detail, stack trace hoặc validation message. Cũng không nên để thông báo “field salary exists but is restricted” làm lộ schema nội bộ nếu client không cần biết. Log nội bộ có thể ghi reason code rõ hơn nhưng phải bảo vệ quyền truy cập.
+Do not return sensitive values in error details, stack traces, or validation messages. Nor should a message like "field salary exists but is restricted" expose internal schema details if the client does not need to know. Internal logs can record clearer reason codes, but access to them must be protected.
 
-## 14. Những lỗi output filtering thường gặp
+## 14. Common output filtering mistakes
 
-| Lỗi | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Remediation |
 |---|---|---|
-| Trả thẳng ORM/entity | Field nội bộ tự xuất hiện | Dùng DTO/allowlist |
-| Chỉ ẩn field ở frontend | Client vẫn nhận toàn bộ dữ liệu | Lọc ở server trước response |
-| Denylist một vài field bí mật | Field mới tự lọt ra | Default deny và allowlist |
-| Dùng role admin chung cho mọi field | Quyền quá rộng | Permission riêng theo field/action và context |
-| Kiểm tra object nhưng không kiểm tra field | Lộ thuộc tính nhạy cảm | Field-level authorization |
-| Chỉ lọc endpoint detail | List/export/search vẫn lộ | Dùng policy nhất quán cho mọi representation |
-| Serialize nested entity tự động | Lộ field trong object con | DTO và policy cho từng nested resource |
-| Cache chỉ theo URL | Response role cao bị dùng lại cho role thấp | Cache isolation và private/no-store |
-| Dùng null để che mọi field | Mơ hồ giữa absent và unauthorized | Định nghĩa rõ omit/mask/null |
-| Ghi response đầy đủ vào log | Dữ liệu bị lộ ngoài API | Mask/minimize log và giới hạn truy cập |
-| Policy lỗi thì trả toàn bộ dữ liệu | Fail-open | Deny by default; fail closed cho field nhạy cảm |
-| Thêm field vào schema nhưng không review | Mở rộng response ngoài dự kiến | Review data classification và contract khi thêm field |
+| Returning raw ORM/entities | Internal fields appear automatically | Use allowlist DTOs |
+| Hiding fields only on the frontend | Clients still receive full data | Filter on the server before responding |
+| Denylisting a few secret fields | New fields leak out automatically | Default deny and allowlists |
+| Using a generic admin role for all fields | Overly broad permissions | Dedicated permissions per field/action and context |
+| Checking object without checking fields | Exposes sensitive attributes | Field-level authorization |
+| Filtering only detail endpoints | List/export/search still leak | Use a consistent policy across all representations |
+| Auto-serializing nested entities | Leaks fields in child objects | DTOs and policies for each nested resource |
+| Caching solely by URL | High-role response reused for low-role callers | Cache isolation and private/no-store |
+| Using null to conceal every field | Ambiguity between absent and unauthorized | Define clear semantics for omit/mask/null |
+| Logging full responses | Data leaks outside the API | Mask/minimize logs and restrict access |
+| Returning all data on policy error | Fail-open | Deny by default; fail closed for sensitive fields |
+| Adding fields to schema without review | Unexpected response expansion | Review data classification and contracts when adding fields |
 
-## 15. Kiểm thử field authorization
+## 15. Testing field authorization
 
-Kiểm thử cần bao phủ principal, role, object, tenant, field và cách response được tạo. Một test “admin thấy field salary” chưa đủ; cần chứng minh role thấp không thể lấy field bằng cách gọi API trực tiếp, chọn field hoặc đi qua endpoint khác.
+Testing must cover principals, roles, objects, tenants, fields, and how responses are built. One test verifying that "admin sees the salary field" is not enough; you must prove lower roles cannot obtain the field via direct API calls, field selection, or alternative endpoints.
 
-### 15.1. Ma trận kiểm thử cơ bản
+### 15.1. Basic test matrix
 
-| Principal | Object | Field yêu cầu | Kết quả mong đợi |
+| Principal | Object | Requested field | Expected outcome |
 |---|---|---|---|
-| Nhân viên chính chủ | Hồ sơ của mình | `displayName`, `workEmail` | Có field theo policy |
-| Nhân viên chính chủ | Hồ sơ của mình | `bankAccount` | Mask hoặc cho phép theo policy self-service |
-| Đồng nghiệp | Hồ sơ người khác | `salary` | Không có giá trị trong response |
-| Quản lý | Hồ sơ thuộc team mình | `performanceNote` | Có nếu policy cho phép |
-| Quản lý | Hồ sơ team khác | `performanceNote` | Không được đọc |
-| HR có permission | Hồ sơ thuộc phạm vi được giao | `salary` | Được đọc và audit nếu yêu cầu |
-| HR không có permission riêng | Hồ sơ bất kỳ | `bankAccount` | Bị từ chối hoặc omit theo policy |
-| User tenant A | Hồ sơ tenant B | Bất kỳ field riêng tư | Object authorization từ chối |
-| Service account export | Dữ liệu được giao | Field được phép export | Chỉ các field trong export policy |
+| Employee (self) | Own profile | `displayName`, `workEmail` | Present per policy |
+| Employee (self) | Own profile | `bankAccount` | Masked or permitted per self-service policy |
+| Colleague | Another's profile | `salary` | No value in response |
+| Manager | Team member's profile | `performanceNote` | Present if policy allows |
+| Manager | Other team's profile | `performanceNote` | Not readable |
+| HR with permission | Assigned-scope profile | `salary` | Readable and audited if required |
+| HR without specific permission | Any profile | `bankAccount` | Denied or omitted per policy |
+| Tenant A user | Tenant B profile | Any private field | Denied by object authorization |
+| Export service account | Assigned data | Export-permitted fields | Only fields in the export policy |
 
-### 15.2. Các nhóm test cần có
+### 15.2. Required test groups
 
-1. **Role matrix:** so sánh response của các role khác nhau trên cùng object.
-2. **Object/tenant matrix:** cùng role nhưng khác owner, team hoặc tenant.
-3. **Field selection:** thử yêu cầu field nhạy cảm qua query parameter, GraphQL hoặc sparse fieldset.
-4. **Nested resource:** kiểm tra field của object con và quan hệ liên quan.
-5. **Collection/export:** kiểm tra list, search, count, aggregate, CSV/PDF và background job.
-6. **Cache isolation:** làm nóng cache bằng principal quyền cao rồi truy cập bằng principal quyền thấp.
-7. **Error behavior:** kiểm tra status/body/header không làm lộ field hoặc schema ngoài policy.
-8. **Schema evolution:** thêm field mới trong test và xác minh field không tự xuất hiện trong DTO của role cũ.
-9. **Logging:** kiểm tra field nhạy cảm không xuất hiện trong application log, trace hoặc error report.
-10. **Policy failure:** mô phỏng PDP/permission store lỗi và xác minh field nhạy cảm không được trả theo fail-open.
+1. **Role matrix:** compare responses across different roles on the same object.
+2. **Object/tenant matrix:** same role, different owner, team, or tenant.
+3. **Field selection:** attempt to request sensitive fields via query parameters, GraphQL, or sparse fieldsets.
+4. **Nested resources:** check fields on child objects and related relationships.
+5. **Collection/export:** test list, search, count, aggregate, CSV/PDF, and background jobs.
+6. **Cache isolation:** warm the cache with a high-privilege principal, then access with a low-privilege principal.
+7. **Error behavior:** check that status/body/headers do not expose out-of-policy fields or schemas.
+8. **Schema evolution:** add a new field in tests and verify it does not automatically appear in existing role DTOs.
+9. **Logging:** verify sensitive fields do not appear in application logs, traces, or error reports.
+10. **Policy failure:** simulate PDP/permission store failure and verify sensitive fields are not returned via fail-open.
 
-### 15.3. Kiểm tra response thực tế
+### 15.3. Inspect actual responses
 
-Không chỉ kiểm tra object DTO trong unit test. Hãy gọi endpoint qua HTTP integration test và xác minh JSON cuối cùng:
+Do not test only Java DTO objects in unit tests. Call the endpoint via HTTP integration tests and verify the final JSON:
 
 ```pseudo
 response = GET /api/employees/emp-104 with tokenFor("COLLEAGUE")
@@ -556,13 +556,13 @@ assert response.json does not contain "bankAccount"
 assert response.body does not contain knownSalaryValue
 ```
 
-Kiểm tra cả field name, alias, nested property, response header, error detail và dữ liệu bị cache. Nếu API dùng compression hoặc encoding, test nên parse response theo giao thức thay vì chỉ tìm chuỗi trong raw bytes.
+Check field names, aliases, nested properties, response headers, error details, and cached data. If the API uses compression or encoding, tests should parse responses according to the protocol rather than searching raw bytes for substrings.
 
-## 16. Logging, audit và giám sát output filtering
+## 16. Logging, auditing, and monitoring output filtering
 
-Với field nhạy cảm, hệ thống có thể cần audit ai đã đọc field nào, trên object nào và theo mục đích nào. Không nhất thiết ghi toàn bộ response; có thể ghi sự kiện access với field group và reason code.
+For sensitive fields, the system may need to audit who read which field, on which object, and for what purpose. It is not necessary to log entire responses; access events can record the field group and reason code.
 
-Ví dụ audit event:
+Example audit event:
 
 ```json
 {
@@ -578,49 +578,49 @@ Ví dụ audit event:
 }
 ```
 
-Không ghi giá trị field nhạy cảm vào audit event nếu không cần thiết. Log cần có quyền truy cập giới hạn, mã hóa, retention và khả năng phát hiện sửa đổi.
+Do not log sensitive field values into audit events unless necessary. Logs require restricted access, encryption, retention, and tamper-detection capabilities.
 
-Các tín hiệu có thể theo dõi:
+Signals to monitor:
 
-- Số lần đọc field nhạy cảm theo principal, role, tenant và endpoint.
-- Tăng đột biến request yêu cầu field `salary`, `bankAccount`, `internalNote` hoặc field nhóm bí mật.
-- Tỷ lệ field authorization deny và số lần thử field không thuộc schema.
-- Export chứa field nhạy cảm và số lượng object được trả.
-- Cache response có khác biệt theo permission nhưng dùng chung cache key.
-- Policy decision timeout hoặc lỗi mapping khiến field bị omit/allow bất thường.
+- Read counts for sensitive fields by principal, role, tenant, and endpoint.
+- Spikes in requests asking for `salary`, `bankAccount`, `internalNote`, or secret-category fields.
+- Field authorization denial rates and attempts to query fields not in the schema.
+- Exports containing sensitive fields and the number of objects returned.
+- Cached responses that differ by permission yet share a cache key.
+- Policy decision timeouts or mapping errors causing abnormal field omissions/allows.
 
-Không tạo metric label cardinality không giới hạn bằng mọi object ID hoặc user ID. Dùng metric tổng hợp theo nhóm; chi tiết điều tra nằm trong log/audit có kiểm soát.
+Do not create unbounded metric label cardinality using every object ID or user ID. Use aggregated metrics by group; investigation details belong in controlled logs/audits.
 
-## 17. Checklist trước khi phát hành response có dữ liệu theo role
+## 17. Pre-release checklist for responses with role-based data
 
-- [ ] Phân loại field theo mức nhạy cảm, mục đích và owner dữ liệu.
-- [ ] Xác định rõ principal, object, field và context dùng trong policy.
-- [ ] Kiểm tra object authorization trước khi đánh giá field permission.
-- [ ] Dùng DTO/allowlist; không serialize raw ORM entity hoặc object graph tự động.
-- [ ] Field mới mặc định không xuất hiện cho đến khi được review và cho phép.
-- [ ] Query projection chỉ lấy dữ liệu cần thiết khi có thể.
-- [ ] Nested object, list, search, count, aggregate, export và event đều có filtering phù hợp.
-- [ ] Omit/mask/redact/null có semantics rõ ràng và nhất quán.
-- [ ] Field selection do client yêu cầu vẫn được server authorize.
-- [ ] Cache được cô lập theo principal/tenant/policy hoặc response được đánh dấu private/no-store phù hợp.
-- [ ] Error, log, trace, analytics và export không làm lộ field ngoài policy.
-- [ ] Policy engine lỗi không làm field nhạy cảm được trả mặc định.
-- [ ] Có integration tests cho role, object, tenant, field, nested response và cache.
-- [ ] Có audit/monitoring cho truy cập field nhạy cảm theo yêu cầu.
+- [ ] Classify fields by sensitivity level, purpose, and data owner.
+- [ ] Clearly define the principal, object, field, and context used in policies.
+- [ ] Verify object authorization before evaluating field permissions.
+- [ ] Use DTOs/allowlists; do not serialize raw ORM entities or object graphs automatically.
+- [ ] New fields do not appear by default until reviewed and permitted.
+- [ ] Query projections fetch only necessary data when possible.
+- [ ] Nested objects, lists, searches, counts, aggregates, exports, and events all apply appropriate filtering.
+- [ ] Omit/mask/redact/null have clear and consistent semantics.
+- [ ] Client-requested field selections are still authorized by the server.
+- [ ] Caches are isolated by principal/tenant/policy or responses are marked private/no-store appropriately.
+- [ ] Errors, logs, traces, analytics, and exports do not expose out-of-policy fields.
+- [ ] Policy engine failures do not cause sensitive fields to be returned by default.
+- [ ] Integration tests exist for roles, objects, tenants, fields, nested responses, and caching.
+- [ ] Auditing/monitoring is in place for sensitive field access as required.
 
-## 18. Nguyên tắc cần ghi nhớ
+## 18. Key principles to remember
 
-Response là một phần của ranh giới bảo mật API. Một user có thể được phép đọc object nhưng không được phép đọc mọi field bên trong. Role giúp gom permission, nhưng field policy vẫn cần xét object, tenant, quan hệ và context. Hãy phân loại dữ liệu, dùng allowlist/DTO và chỉ serialize những field đã được phép.
+The response is part of the API security boundary. A user may be allowed to read an object without being allowed to read every field inside it. Roles help group permissions, yet field policies must still consider the object, tenant, relationship, and context. Classify data, use allowlists/DTOs, and serialize only permitted fields.
 
-Ẩn field ở UI, xóa field trong JavaScript hoặc serialize entity rồi hy vọng không ai để ý đều không bảo vệ dữ liệu. Query projection giúp giảm dữ liệu nhạy cảm đi vào process; DTO và policy-aware mapper giúp kiểm soát hợp đồng response. Omit, mask, redact và null phải có semantics rõ ràng.
+Hiding fields in the UI, removing fields in JavaScript, or serializing entities while hoping no one notices does not protect data. Query projections reduce sensitive data entering the process; DTOs and policy-aware mappers control the response contract. Omit, mask, redact, and null must have clear semantics.
 
-Hãy kiểm thử response HTTP thực tế qua detail, list, search, GraphQL, export, event và cache. Một field bị ẩn trong endpoint chính nhưng xuất hiện trong nested response hoặc CDN cache vẫn là lỗ hổng. Nếu không có rule cho phép, mặc định không trả field; khi policy service lỗi, không để dữ liệu nhạy cảm được gửi đi.
+Test actual HTTP responses across detail, list, search, GraphQL, export, event, and cache paths. A field hidden in the primary endpoint that appears in a nested response or CDN cache is still a vulnerability. When no allow rule exists, do not return the field by default; when the policy service fails, do not let sensitive data be sent out.
 
-## Tài liệu tham khảo
+## References
 
 - OWASP API Security Top 10 (2023) — API3:2023 Broken Object Property Level Authorization.
-- OWASP Authorization Cheat Sheet — deny by default và kiểm tra quyền trên mọi request.
-- OWASP REST Security Cheat Sheet — response data minimization và kiểm soát truy cập.
-- OWASP GraphQL Cheat Sheet — authorization ở resolver, giới hạn query và bảo vệ field.
-- OWASP Mass Assignment Cheat Sheet — allowlist thuộc tính có thể bind và cập nhật.
-- RFC 9110 — HTTP Semantics: cache directives, status code và representation.
+- OWASP Authorization Cheat Sheet — deny by default and verify permissions on every request.
+- OWASP REST Security Cheat Sheet — response data minimization and access control.
+- OWASP GraphQL Cheat Sheet — authorization in resolvers, query limits, and field protection.
+- OWASP Mass Assignment Cheat Sheet — allowlisting properties that may be bound and updated.
+- RFC 9110 — HTTP Semantics: cache directives, status codes, and representations.

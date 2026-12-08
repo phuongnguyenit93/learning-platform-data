@@ -1,175 +1,175 @@
-# Khóa, MVCC và góc nhìn dữ liệu theo phiên bản
+# Locking, MVCC, and Versioned Data Views
 
-## 1. Vì sao cơ sở dữ liệu cần kiểm soát đồng thời?
+## 1. Why do databases need concurrency control?
 
-Một hệ quản trị dữ liệu thường phục vụ nhiều giao dịch cùng lúc. Một giao dịch có thể đọc số dư tài khoản, giao dịch khác cập nhật số dư; một giao dịch đang sửa đơn hàng trong khi giao dịch khác tính tổng tồn kho. Nếu các thao tác xen kẽ không được kiểm soát, kết quả có thể phụ thuộc vào thứ tự thực thi và làm vi phạm quy tắc nghiệp vụ.
+A database management system typically serves many transactions simultaneously. One transaction may read an account balance while another updates it; one transaction edits an order while another sums inventory. If interleaved operations are uncontrolled, outcomes can depend on execution order and violate business rules.
 
-**Kiểm soát đồng thời (concurrency control)** bảo đảm các giao dịch có thể chạy chồng lấp mà dữ liệu vẫn tuân theo những quy tắc nhất quán đã định nghĩa. Hai nhóm cơ chế phổ biến là:
+**Concurrency control** ensures transactions can overlap while data still obeys defined consistency rules. Two common mechanism families are:
 
-- **Khóa (locking):** giao dịch xin quyền truy cập một tài nguyên. Giao dịch khác phải chờ hoặc bị từ chối nếu yêu cầu xung đột với khóa đang giữ.
-- **MVCC (Multi-Version Concurrency Control):** cơ sở dữ liệu giữ nhiều phiên bản của một hàng dữ liệu. Giao dịch đọc phiên bản phù hợp với snapshot của nó, trong khi giao dịch khác có thể tạo phiên bản mới.
+- **Locking:** a transaction requests permission to access a resource. Other transactions must wait or be rejected if their request conflicts with held locks.
+- **MVCC (Multi-Version Concurrency Control):** the database maintains multiple versions of a data row. Each transaction reads the version matching its snapshot while other transactions create new versions.
 
-Hai cơ chế không loại trừ nhau. Nhiều hệ quản trị kết hợp MVCC cho consistent read với khóa cho thao tác ghi, locking read, DDL hoặc những trường hợp cần bảo vệ một điều kiện nghiệp vụ.
+The two mechanisms are not mutually exclusive. Many DBMSs combine MVCC for consistent reads with locks for write operations, locking reads, DDL, or cases needing protection of a business condition.
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Giao dịch (transaction):** một đơn vị công việc có ranh giới bắt đầu, commit hoặc rollback.
-- **Khóa (lock):** quyền truy cập tạm thời vào dữ liệu hoặc phạm vi dữ liệu nhằm ngăn thao tác xung đột.
-- **Snapshot/versioned view:** góc nhìn nhất quán về những phiên bản dữ liệu mà một giao dịch được phép nhìn thấy tại một thời điểm logic.
+- **Transaction:** a unit of work with start, commit, or rollback boundaries.
+- **Lock:** temporary access permission on data or a data range to prevent conflicting operations.
+- **Snapshot/versioned view:** a consistent view of data versions a transaction is allowed to see at a logical point in time.
 
-Bài học này giải thích cách khóa và MVCC phối hợp, các mức cô lập giao dịch, những bất thường khi truy cập đồng thời và cách lựa chọn cơ chế phù hợp.
+This lesson explains how locks and MVCC work together, transaction isolation levels, concurrency anomalies, and how to choose appropriate mechanisms.
 
-## 2. Những bất thường khi nhiều giao dịch chạy đồng thời
+## 2. Anomalies when multiple transactions run concurrently
 
 ### 2.1. Lost update
 
-Hai giao dịch cùng đọc một giá trị rồi ghi kết quả dựa trên giá trị cũ. Một cập nhật có thể ghi đè cập nhật còn lại.
+Two transactions read the same value and write results computed from the old value. One update can overwrite the other.
 
-Giả sử số dư ban đầu là 1.000:
+Suppose initial balance is 1,000:
 
-| Bước | Giao dịch T1 | Giao dịch T2 |
+| Step | Transaction T1 | Transaction T2 |
 |---|---|---|
-| 1 | Đọc 1.000 | |
-| 2 | | Đọc 1.000 |
-| 3 | Cộng 100, ghi 1.100 | |
-| 4 | | Trừ 50, ghi 950 |
+| 1 | Read 1,000 | |
+| 2 | | Read 1,000 |
+| 3 | Add 100, write 1,100 | |
+| 4 | | Subtract 50, write 950 |
 | 5 | Commit | Commit |
 
-Kết quả cuối là 950, trong khi nếu hai thao tác được thực hiện tuần tự thì kết quả phải là 1.050. Cập nhật cộng 100 đã bị mất.
+The final result is 950, whereas sequential execution yields 1,050. The +100 update was lost.
 
-Có thể tránh lost update bằng cách dùng câu lệnh cập nhật nguyên tử như `UPDATE account SET balance = balance + 100`, khóa hàng trước khi đọc-sửa-ghi, hoặc dùng optimistic concurrency control với cột version và điều kiện so khớp.
+Lost updates can be avoided using atomic update statements like `UPDATE account SET balance = balance + 100`, locking the row before read-modify-write, or using optimistic concurrency control with a `version` column and matching condition.
 
 ### 2.2. Dirty read
 
-Một giao dịch đọc dữ liệu mà giao dịch khác đã ghi nhưng chưa commit. Nếu giao dịch ghi sau đó rollback, giao dịch đọc đã sử dụng dữ liệu chưa từng trở thành trạng thái đã commit.
+A transaction reads data written by another transaction that has not yet committed. If the writing transaction later rolls back, the reading transaction has used data that never became committed state.
 
-Ví dụ: T1 tạm ghi số dư 500; T2 đọc 500 và quyết định cho phép thanh toán; T1 rollback, số dư quay lại 900. T2 đã dựa trên một giá trị không được commit.
+Example: T1 temporarily writes balance 500; T2 reads 500 and approves a payment; T1 rolls back, restoring balance to 900. T2 acted on an uncommitted value.
 
 ### 2.3. Non-repeatable read
 
-Một giao dịch đọc cùng một hàng hai lần nhưng nhận kết quả khác nhau vì giao dịch khác đã commit cập nhật giữa hai lần đọc.
+A transaction reads the same row twice and gets different values because another transaction committed an update between the two reads.
 
-T1 đọc giá sản phẩm là 100. T2 đổi giá thành 120 rồi commit. T1 đọc lại và nhận 120. Nếu nghiệp vụ yêu cầu một góc nhìn ổn định trong toàn giao dịch, đây là vấn đề.
+T1 reads a product price as 100. T2 updates the price to 120 and commits. T1 reads again and sees 120. If business logic requires a stable view throughout the transaction, this is problematic.
 
 ### 2.4. Phantom read
 
-Một giao dịch chạy lại truy vấn theo điều kiện nhưng nhận thêm hoặc mất hàng vì giao dịch khác đã insert, delete hoặc thay đổi hàng khiến nó thỏa điều kiện.
+A transaction re-runs a conditional query and sees additional or missing rows because another transaction inserted, deleted, or modified rows affecting condition matching.
 
-Ví dụ, T1 đếm số đơn hàng có trạng thái `PENDING`. Trong lúc đó T2 thêm một đơn hàng mới thỏa điều kiện. Khi T1 chạy lại truy vấn, số lượng tăng dù các hàng cũ không đổi.
+For example, T1 counts orders with status `PENDING`. Meanwhile T2 inserts a new matching order. When T1 re-runs the query, the count rises even though old rows did not change.
 
-Phantom liên quan tới một **tập hàng theo predicate/range**, không chỉ một hàng đã được đọc trước đó.
+Phantoms involve a **set of rows matching a predicate/range**, not merely a single previously read row.
 
-### 2.5. Read skew và write skew
+### 2.5. Read skew and write skew
 
-- **Read skew:** một giao dịch đọc các phần dữ liệu liên quan ở những thời điểm logic khác nhau và nhận một tổ hợp không nhất quán. Ví dụ, đọc số dư tài khoản A trước khi chuyển tiền và tài khoản B sau khi chuyển tiền.
-- **Write skew:** hai giao dịch đọc cùng một snapshot thỏa một quy tắc nghiệp vụ, sau đó cập nhật các hàng khác nhau. Mỗi giao dịch riêng lẻ không thấy xung đột ghi, nhưng kết quả kết hợp lại vi phạm quy tắc.
+- **Read skew:** a transaction reads related pieces of data at different logical times and receives an inconsistent combination. For instance, reading account A before a transfer and account B after the transfer.
+- **Write skew:** two transactions read the same snapshot satisfying a business rule, then update different rows. Each transaction sees no direct write conflict, yet their combined outcome breaks the rule.
 
-Write skew đặc biệt quan trọng khi dùng snapshot isolation: các giao dịch có thể ghi những hàng khác nhau mà vẫn phá vỡ một invariant phụ thuộc nhiều hàng.
+Write skew is especially important under snapshot isolation: transactions can write to distinct rows and still break an invariant spanning multiple rows.
 
-## 3. Khóa là gì?
+## 3. What is a lock?
 
-### 3.1. Mục tiêu của khóa
+### 3.1. Purpose of locks
 
-Khóa là cơ chế phối hợp giữa các giao dịch khi chúng truy cập cùng dữ liệu hoặc phạm vi dữ liệu. Nếu hai yêu cầu tương thích, chúng có thể cùng tồn tại. Nếu xung đột, một giao dịch phải chờ, bị hủy hoặc nhận lỗi theo chính sách của hệ quản trị.
+Locks coordinate transactions when they access the same data or data range. If two requests are compatible, they can coexist. If they conflict, one transaction must wait, abort, or receive an error per DBMS policy.
 
-Khóa có thể được áp dụng ở nhiều cấp:
+Locks can be applied at multiple granularities:
 
-- **Row lock:** khóa một hàng.
-- **Page lock:** khóa một trang chứa nhiều hàng.
-- **Table lock:** khóa cả bảng.
-- **Range/predicate lock:** bảo vệ một khoảng khóa hoặc tập hàng được xác định bằng điều kiện.
-- **Metadata/schema lock:** bảo vệ cấu trúc bảng hoặc metadata trong lúc DDL chạy.
+- **Row lock:** locks a single row.
+- **Page lock:** locks a page containing multiple rows.
+- **Table lock:** locks an entire table.
+- **Range/predicate lock:** protects a key range or set of rows defined by a condition.
+- **Metadata/schema lock:** protects table structure or metadata during DDL execution.
 
-Không phải mọi hệ quản trị đều triển khai mọi loại khóa giống nhau. Tên gọi và phạm vi khóa phụ thuộc engine.
+Not every DBMS implements all lock types identically. Naming and lock scope depend on the engine.
 
-### 3.2. Shared lock và exclusive lock
+### 3.2. Shared locks and exclusive locks
 
-Hai chế độ khái niệm cơ bản:
+Two basic conceptual modes:
 
-- **Shared lock (S):** cho phép nhiều giao dịch cùng đọc theo giao thức khóa.
-- **Exclusive lock (X):** dành quyền ghi độc quyền; thường xung đột với cả S và X khác trên cùng tài nguyên.
+- **Shared lock (S):** allows multiple transactions to read concurrently under a locking protocol.
+- **Exclusive lock (X):** reserves exclusive write access; typically conflicts with both S and other X locks on the same resource.
 
-Ma trận tương thích đơn giản:
+Simple compatibility matrix:
 
-| Khóa đang giữ | Yêu cầu S | Yêu cầu X |
+| Held lock | S requested | X requested |
 |---|---:|---:|
-| Không có khóa | Cho phép | Cho phép |
-| S | Cho phép | Chờ/xung đột |
-| X | Chờ/xung đột | Chờ/xung đột |
+| None | Granted | Granted |
+| S | Granted | Wait/conflict |
+| X | Wait/conflict | Wait/conflict |
 
-Một số hệ quản trị có thêm update lock, key-share lock hoặc các mode khác. Bảng trên chỉ mô tả mô hình S/X cơ bản.
+Some DBMSs add update locks, key-share locks, or other modes. The table above shows the basic S/X model.
 
-### 3.3. Intention lock
+### 3.3. Intention locks
 
-Khi hệ quản trị hỗ trợ khóa nhiều cấp, một giao dịch có thể khóa một số hàng nhưng hệ thống vẫn cần biết rằng bên dưới một bảng đang có khóa chi tiết. **Intention lock** biểu thị ý định lấy khóa ở cấp thấp hơn.
+When a DBMS supports multi-granularity locking, a transaction may lock a few rows while the system still needs to know finer-grained locks exist beneath a table. **Intention locks** signal intent to acquire locks at a lower level.
 
-Các mode thường được mô tả gồm:
+Commonly described modes include:
 
-- **IS (Intention Shared):** có ý định lấy khóa đọc ở cấp thấp hơn.
-- **IX (Intention Exclusive):** có ý định lấy khóa ghi ở cấp thấp hơn.
-- **SIX (Shared with Intention Exclusive):** khóa đọc ở cấp hiện tại và có ý định lấy khóa ghi ở cấp thấp hơn.
+- **IS (Intention Shared):** intent to acquire read locks at a lower level.
+- **IX (Intention Exclusive):** intent to acquire write locks at a lower level.
+- **SIX (Shared with Intention Exclusive):** read lock at the current level plus intent to acquire write locks at a lower level.
 
-Intention lock giúp hệ quản trị kiểm tra xung đột giữa khóa cấp bảng và khóa cấp hàng mà không cần duyệt mọi hàng.
+Intention locks let the DBMS check conflicts between table-level and row-level locks without scanning every row.
 
-### 3.4. Khóa đọc và khóa ghi trong thực tế
+### 3.4. Read and write locks in practice
 
-Một truy vấn đọc thông thường có thể không cần giữ shared lock lâu nếu engine dùng MVCC. Ngược lại, `SELECT ... FOR UPDATE` thường yêu cầu khóa hàng để bảo vệ thao tác đọc-sửa-ghi.
+A normal read query may not need to hold shared locks long if the engine uses MVCC. By contrast, `SELECT ... FOR UPDATE` usually requests row locks to protect a read-modify-write sequence.
 
-Một câu `UPDATE` thường phải lấy khóa phù hợp trên các hàng bị sửa. Nếu giao dịch khác đang giữ khóa xung đột, câu lệnh có thể chờ. Thời gian chờ, timeout và lỗi deadlock được xử lý theo cấu hình của hệ quản trị.
+An `UPDATE` statement typically acquires appropriate locks on modified rows. If another transaction holds a conflicting lock, the statement may wait. Wait durations, timeouts, and deadlock errors are handled according to DBMS configuration.
 
-## 4. Phạm vi và độ hạt của khóa
+## 4. Lock scope and granularity
 
-### 4.1. Fine-grained và coarse-grained lock
+### 4.1. Fine-grained and coarse-grained locks
 
-**Fine-grained locking** khóa phạm vi nhỏ như từng hàng. Nhiều giao dịch có thể làm việc trên các hàng khác nhau đồng thời.
+**Fine-grained locking** locks small scopes such as individual rows. Multiple transactions can operate on distinct rows concurrently.
 
-**Coarse-grained locking** khóa phạm vi lớn như trang hoặc bảng. Cách này có thể giảm chi phí quản lý hàng nghìn khóa nhỏ, nhưng cũng làm nhiều giao dịch không liên quan phải chờ nhau.
+**Coarse-grained locking** locks large scopes such as pages or tables. This reduces the overhead of managing thousands of small locks, but causes unrelated transactions to wait on each other.
 
-| Độ hạt | Ưu điểm | Đánh đổi |
+| Granularity | Advantage | Trade-off |
 |---|---|---|
-| Hàng | Mức đồng thời cao khi giao dịch chạm các hàng khác nhau | Quản lý nhiều lock entry, overhead lớn |
-| Trang | Cân bằng giữa số lượng khóa và phạm vi xung đột | Các hàng khác nhau trên cùng trang có thể chặn nhau |
-| Bảng | Dễ quản lý, phù hợp thao tác phạm vi lớn | Giảm concurrency mạnh |
-| Predicate/range | Bảo vệ điều kiện truy vấn hoặc khoảng khóa | Có thể khóa nhiều hàng/khoảng không trực tiếp được sửa |
+| Row | High concurrency when transactions touch different rows | Manages many lock entries, higher overhead |
+| Page | Balances lock count and conflict scope | Unrelated rows on the same page can block each other |
+| Table | Simple to manage, suits broad operations | Sharp drop in concurrency |
+| Predicate/range | Protects query conditions or key ranges | May lock rows/gaps not directly modified |
 
 ### 4.2. Lock escalation
 
-Một số hệ quản trị có thể nâng nhiều khóa nhỏ thành khóa lớn hơn khi số lượng khóa tăng hoặc bộ nhớ quản lý khóa chịu áp lực. Quá trình này gọi là **lock escalation**.
+Some DBMSs promote many small locks into a larger lock when lock counts rise or lock manager memory comes under pressure. This process is called **lock escalation**.
 
-Ví dụ, hàng nghìn row lock có thể được thay bằng table lock. Điều này giảm overhead quản lý nhưng có thể làm các giao dịch khác bị chặn nhiều hơn.
+For example, thousands of row locks may be replaced by a table lock. This cuts management overhead but can block other transactions more broadly.
 
-Lock escalation là hành vi phụ thuộc engine và cấu hình; không nên giả định mọi database đều tự động thực hiện.
+Lock escalation depends on the engine and configuration; do not assume every database performs it automatically.
 
-### 4.3. Predicate lock, gap lock và next-key lock
+### 4.3. Predicate locks, gap locks, and next-key locks
 
-Một truy vấn range cần bảo vệ tập hàng thỏa điều kiện, kể cả hàng chưa tồn tại. Có nhiều cách triển khai:
+A range query needs to protect the set of matching rows, including rows that do not yet exist. Implementations vary:
 
-- **Predicate lock:** khóa logic một predicate hoặc phạm vi kết quả.
-- **Gap lock:** khóa khoảng trống giữa các key trong index để ngăn insert vào khoảng đó.
-- **Next-key lock:** kết hợp khóa một record với khoảng đứng trước record trong một số engine.
+- **Predicate lock:** logically locks a predicate or result range.
+- **Gap lock:** locks the gap between index keys to prevent inserts into that range.
+- **Next-key lock:** combines a record lock with the gap preceding that record in some engines.
 
-Các cơ chế này giúp ngăn một số phantom hoặc xung đột range, nhưng có thể làm insert/update ở vùng lân cận phải chờ. Hành vi cụ thể phụ thuộc isolation level, index và engine.
+These mechanisms help prevent phantoms or range conflicts, though they can cause nearby inserts/updates to wait. Exact behavior depends on isolation level, indexes, and engine.
 
 ## 5. Two-Phase Locking (2PL)
 
-### 5.1. Hai giai đoạn
+### 5.1. Two phases
 
-Two-Phase Locking là giao thức kiểm soát đồng thời trong đó một giao dịch có hai giai đoạn:
+Two-Phase Locking is a concurrency control protocol in which a transaction has two phases:
 
-1. **Growing phase:** giao dịch lấy thêm khóa, không giải phóng khóa đã lấy.
-2. **Shrinking phase:** giao dịch giải phóng khóa và không lấy khóa mới.
+1. **Growing phase:** the transaction acquires locks and does not release any held locks.
+2. **Shrinking phase:** the transaction releases locks and acquires no new locks.
 
-Quy tắc này giúp bảo đảm conflict serializability trong mô hình áp dụng 2PL.
+This rule guarantees conflict serializability in models applying 2PL.
 
 ### 5.2. Strict 2PL
 
-Trong **Strict 2PL**, khóa ghi (và trong biến thể rigorous 2PL, mọi khóa) được giữ tới khi transaction commit hoặc rollback. Việc giữ khóa lâu hơn làm giảm concurrency nhưng đơn giản hóa xử lý dữ liệu chưa commit và ngăn một số cascading abort.
+In **Strict 2PL**, write locks (and in rigorous 2PL, all locks) are held until the transaction commits or rolls back. Holding locks longer lowers concurrency but simplifies handling uncommitted data and prevents cascading aborts.
 
-Nhiều hệ quản trị quan hệ dùng các biến thể locking protocol phù hợp với engine của mình. Không nên suy luận rằng mọi truy vấn đều thực hiện đúng một dạng 2PL thuần túy; MVCC và các cơ chế khác có thể cùng tham gia.
+Many relational DBMSs use locking protocol variants suited to their engines. Do not assume every query follows pure textbook 2PL; MVCC and other mechanisms often participate alongside locks.
 
-### 5.3. Ví dụ khóa hàng tường minh
+### 5.3. Explicit row locking example
 
-Câu lệnh sau minh họa cách đọc một hàng để cập nhật trong cùng transaction:
+The following statements illustrate reading a row for update within the same transaction:
 
 ~~~sql
 BEGIN;
@@ -186,132 +186,132 @@ WHERE account_id = 42;
 COMMIT;
 ~~~
 
-`FOR UPDATE` thường yêu cầu khóa các hàng phù hợp để giao dịch khác không thể cập nhật chúng theo cách xung đột trước khi transaction kết thúc. Cú pháp và semantics chính xác có thể khác giữa hệ quản trị.
+`FOR UPDATE` generally locks matching rows so other transactions cannot modify them in conflicting ways before the transaction finishes. Exact syntax and semantics vary across DBMSs.
 
-Không nên giữ transaction mở trong lúc chờ người dùng nhập dữ liệu hoặc thực hiện một cuộc gọi mạng chậm. Thời gian giữ khóa dài làm tăng lock wait và nguy cơ deadlock.
+Do not hold transactions open while waiting for user input or executing slow network calls. Long lock hold times increase lock waits and deadlock risks.
 
-## 6. Deadlock và cách xử lý
+## 6. Deadlocks and handling
 
-### 6.1. Deadlock là gì?
+### 6.1. What is a deadlock?
 
-Deadlock xảy ra khi các giao dịch chờ lẫn nhau theo một chu trình, khiến không giao dịch nào có thể tiếp tục nếu không có can thiệp.
+A deadlock occurs when transactions wait on each other in a cycle, preventing any of them from proceeding without intervention.
 
-Ví dụ:
+Example:
 
-| Thời điểm | T1 | T2 |
+| Time | T1 | T2 |
 |---|---|---|
-| 1 | Khóa hàng A | |
-| 2 | | Khóa hàng B |
-| 3 | Yêu cầu khóa B, phải chờ T2 | |
-| 4 | | Yêu cầu khóa A, phải chờ T1 |
+| 1 | Locks row A | |
+| 2 | | Locks row B |
+| 3 | Requests lock on B, waits for T2 | |
+| 4 | | Requests lock on A, waits for T1 |
 
-T1 giữ A và chờ B; T2 giữ B và chờ A. Hai giao dịch tạo thành chu trình chờ.
+T1 holds A and waits for B; T2 holds B and waits for A. Both transactions form a wait cycle.
 
 ### 6.2. Wait-for graph
 
-Hệ quản trị có thể biểu diễn quan hệ chờ bằng **wait-for graph**:
+A DBMS can represent wait relationships using a **wait-for graph**:
 
-- Mỗi node là một transaction.
-- Cạnh T1 → T2 nghĩa là T1 đang chờ tài nguyên do T2 giữ.
-- Một chu trình trong graph cho thấy deadlock trong mô hình khóa tương ứng.
+- Each node is a transaction.
+- An edge T1 → T2 means T1 is waiting for a resource held by T2.
+- A cycle in the graph indicates a deadlock under that locking model.
 
-Ví dụ:
+Example:
 
     T1 ---- waits for ----> T2
      ^                       |
      |                       |
      +------ waits for ------+
 
-Khi phát hiện deadlock, database thường chọn một transaction làm victim, rollback nó để giải phóng khóa và cho transaction còn lại tiếp tục. Việc chọn victim tùy engine và chi phí rollback.
+When a deadlock is detected, the database typically picks a victim transaction, rolls it back to release locks, and lets the remaining transaction proceed. Victim selection depends on the engine and rollback cost.
 
-### 6.3. Phòng ngừa deadlock
+### 6.3. Preventing deadlocks
 
-Một số cách giảm nguy cơ:
+Ways to reduce risk:
 
-- Lấy khóa theo cùng một thứ tự toàn hệ thống, ví dụ luôn khóa tài khoản có ID nhỏ trước.
-- Giữ transaction ngắn.
-- Chỉ khóa các hàng cần thiết.
-- Tạo index phù hợp để truy vấn không quét và khóa phạm vi lớn ngoài dự kiến.
-- Tránh chờ I/O bên ngoài khi đang giữ khóa.
-- Dùng timeout cho lock wait theo chính sách.
-- Thiết kế retry có giới hạn cho lỗi deadlock hoặc serialization failure.
+- Acquire locks in the same global order everywhere, such as always locking lower account IDs first.
+- Keep transactions short.
+- Lock only the rows needed.
+- Create appropriate indexes so queries do not scan and lock unexpectedly large ranges.
+- Avoid waiting on external I/O while holding locks.
+- Use lock wait timeouts per policy.
+- Design bounded retries for deadlock or serialization failures.
 
-Không thể chỉ dựa vào việc “đã có deadlock detector”. Ứng dụng vẫn cần xử lý transaction bị rollback và chạy lại toàn bộ đơn vị công việc nếu thao tác có thể retry an toàn.
+You cannot rely solely on "having a deadlock detector." Applications still must handle rolled-back transactions and rerun the entire unit of work when safe to retry.
 
-### 6.4. Retry đúng cách
+### 6.4. Retrying properly
 
-Nếu database trả lỗi deadlock, transaction victim đã bị rollback hoặc không thể tiếp tục. Ứng dụng nên:
+If the database returns a deadlock error, the victim transaction has already been rolled back or cannot continue. The application should:
 
-1. Nhận diện mã lỗi có thể retry.
-2. Rollback và giải phóng tài nguyên phía ứng dụng.
-3. Chờ ngẫu nhiên một khoảng ngắn (backoff).
-4. Mở transaction mới và chạy lại toàn bộ thao tác.
-5. Giới hạn số lần retry.
-6. Bảo đảm side effect bên ngoài có tính idempotent hoặc được thực hiện sau commit.
+1. Recognize retryable error codes.
+2. Roll back and release application-side resources.
+3. Wait a short randomized duration (backoff).
+4. Open a new transaction and rerun the entire operation.
+5. Limit the number of retries.
+6. Ensure external side effects are idempotent or executed after commit.
 
-Không chỉ chạy lại câu SQL cuối cùng nếu các bước trước đó của transaction đã bị rollback.
+Do not rerun only the final SQL statement if earlier steps of the transaction were rolled back.
 
-## 7. MVCC: nhiều phiên bản của cùng một hàng
+## 7. MVCC: multiple versions of the same row
 
-### 7.1. Ý tưởng cốt lõi
+### 7.1. Core idea
 
-**Multi-Version Concurrency Control (MVCC)** cho phép cơ sở dữ liệu giữ nhiều phiên bản của một hàng thay vì ghi đè ngay phiên bản cũ theo cách khiến mọi reader phải chờ writer.
+**Multi-Version Concurrency Control (MVCC)** allows the database to retain multiple versions of a row rather than overwriting the old version immediately in a way that blocks all readers behind writers.
 
-Khi một transaction cập nhật hàng, engine tạo hoặc duy trì một phiên bản mới. Giao dịch đọc chọn phiên bản phù hợp với snapshot và quy tắc visibility của nó.
+When a transaction updates a row, the engine creates or maintains a new version. Reading transactions select the version appropriate for their snapshot and visibility rules.
 
-Ví dụ, một hàng có thể có các phiên bản:
+For example, a row might have versions:
 
-| Phiên bản | Giá trị | Bắt đầu có hiệu lực | Kết thúc có hiệu lực |
+| Version | Value | Valid from | Valid until |
 |---|---|---|---|
-| V1 | `balance = 1000` | Trước T1 | Khi T1 commit phiên bản mới |
-| V2 | `balance = 900` | Khi T1 commit | Khi T2 commit phiên bản mới |
-| V3 | `balance = 950` | Khi T2 commit | Hiện tại |
+| V1 | `balance = 1000` | Before T1 | When T1 commits new version |
+| V2 | `balance = 900` | When T1 commits | When T2 commits new version |
+| V3 | `balance = 950` | When T2 commits | Current |
 
-Transaction có snapshot cũ có thể tiếp tục đọc V1, trong khi transaction bắt đầu sau đó đọc V2 hoặc V3 theo trạng thái commit và visibility.
+A transaction with an older snapshot can continue reading V1, while transactions starting later read V2 or V3 depending on commit status and visibility.
 
-Bảng chỉ minh họa ý tưởng version interval. Engine thực tế có thể lưu transaction ID, commit sequence, undo record hoặc metadata khác thay vì hai timestamp tường minh.
+This table illustrates the version-interval concept. Real engines may store transaction IDs, commit sequence numbers, undo records, or other metadata instead of two explicit timestamps.
 
-### 7.2. Snapshot và quy tắc visibility
+### 7.2. Snapshots and visibility rules
 
-Một **snapshot/read view** xác định những transaction hoặc phiên bản nào được xem là đã commit và có thể nhìn thấy tại thời điểm logic của snapshot.
+A **snapshot/read view** determines which transactions or versions are considered committed and visible at the snapshot's logical point in time.
 
-Quy tắc visibility thường phải xét:
+Visibility rules typically evaluate:
 
-- Phiên bản được tạo bởi transaction nào.
-- Transaction tạo phiên bản đã commit hay chưa.
-- Transaction đọc bắt đầu snapshot khi nào.
-- Phiên bản đã bị thay thế trước hay sau snapshot.
-- Các thay đổi do chính transaction đọc thực hiện.
+- Which transaction created the version.
+- Whether the creating transaction has committed.
+- When the reading transaction began its snapshot.
+- Whether the version was superseded before or after the snapshot.
+- Changes made by the reading transaction itself.
 
-Một transaction thường nhìn thấy thay đổi của chính nó theo quy tắc của engine, nhưng không nhìn thấy thay đổi chưa commit của transaction khác trong các isolation mode loại trừ dirty read.
+A transaction usually sees its own changes per engine rules, while not seeing uncommitted changes of other transactions in isolation modes that exclude dirty reads.
 
-Snapshot không đơn giản là bản sao vật lý toàn bộ database. Nó là góc nhìn logic được tạo từ metadata phiên bản và trạng thái transaction.
+A snapshot is not simply a physical copy of the entire database. It is a logical view constructed from version metadata and transaction states.
 
-### 7.3. MVCC giảm chặn giữa reader và writer
+### 7.3. MVCC reduces blocking between readers and writers
 
-Trong nhiều engine MVCC, một consistent read có thể đọc phiên bản cũ trong khi writer tạo phiên bản mới. Reader không cần chờ writer commit chỉ để đọc giá trị nhất quán tại snapshot của nó.
+In many MVCC engines, a consistent read can read an older version while a writer creates a new version. Readers do not need to wait for writers to commit just to read a value consistent with their snapshot.
 
-Điều này cải thiện concurrency cho workload đọc nhiều. Tuy nhiên:
+This improves concurrency for read-heavy workloads. However:
 
-- Hai writer sửa cùng hàng vẫn có thể xung đột.
-- Locking read như `SELECT ... FOR UPDATE` vẫn có thể phải chờ.
-- DDL và thao tác metadata có thể cần khóa.
-- Giao dịch có thể bị serialization failure hoặc deadlock.
-- MVCC không tự bảo vệ mọi invariant nghiệp vụ qua nhiều hàng.
+- Two writers modifying the same row can still conflict.
+- Locking reads like `SELECT ... FOR UPDATE` may still wait.
+- DDL and metadata operations may require locks.
+- Transactions can still hit serialization failures or deadlocks.
+- MVCC does not automatically enforce business invariants spanning multiple rows.
 
-MVCC giảm một số loại blocking; nó không làm database trở thành hệ thống không cần khóa.
+MVCC reduces certain types of blocking; it does not turn a database into a lock-free system.
 
-## 8. Cách lưu phiên bản và thu hồi phiên bản cũ
+## 8. Storing and reclaiming old versions
 
-### 8.1. Version chain và undo log
+### 8.1. Version chains and undo logs
 
-Các engine có thể lưu lịch sử phiên bản theo nhiều cách:
+Engines store version history in different ways:
 
-- **Tuple versioning:** tạo tuple/row version mới và giữ phiên bản cũ cho snapshot còn cần.
-- **Undo log:** lưu thông tin đủ để tái dựng phiên bản trước khi hàng bị cập nhật.
-- **Kết hợp:** dùng record hiện tại cùng undo history để phục vụ consistent read.
+- **Tuple versioning:** creates new tuple/row versions and retains old versions while active snapshots need them.
+- **Undo logs:** stores enough information to reconstruct prior row versions before updates.
+- **Hybrid:** uses the current record plus undo history to serve consistent reads.
 
-Ví dụ khái niệm:
+Conceptual example:
 
     Current row: balance = 950
           |
@@ -321,122 +321,122 @@ Ví dụ khái niệm:
           v
     Older version: balance = 1000
 
-Reader có snapshot cũ có thể lần theo version history để lấy giá trị phù hợp. Đây là sơ đồ logic; cấu trúc lưu trữ cụ thể phụ thuộc engine.
+A reader with an older snapshot can follow the version history to obtain the matching value. This is a logical diagram; exact storage layout depends on the engine.
 
-### 8.2. Garbage collection và vacuum
+### 8.2. Garbage collection and vacuuming
 
-Phiên bản cũ chỉ có thể được xóa khi không còn transaction/snapshot nào cần nhìn thấy nó. Engine phải xác định thời điểm an toàn để thu hồi version history.
+Old versions can only be removed once no transaction or snapshot needs to see them. The engine must determine when it is safe to reclaim version history.
 
-Trong một số hệ thống, quá trình này được gọi là vacuum, purge hoặc garbage collection. Nếu giữ quá nhiều phiên bản cũ, database có thể gặp:
+In various systems, this process is called vacuum, purge, or garbage collection. Retaining too many old versions can cause:
 
-- Table/index bloat hoặc undo history tăng.
-- Tốn dung lượng đĩa và I/O.
-- Chi phí scan cao hơn.
-- Chậm quá trình cleanup.
-- Tăng độ trễ cho backup, replication hoặc recovery tùy engine.
+- Table/index bloat or growing undo history.
+- Increased disk space and I/O consumption.
+- Higher scan costs.
+- Slower cleanup passes.
+- Increased latency for backups, replication, or recovery depending on the engine.
 
-### 8.3. Long-running transaction
+### 8.3. Long-running transactions
 
-Một transaction mở quá lâu có thể giữ snapshot cũ. Dù ứng dụng không liên tục đọc dữ liệu, snapshot cũ vẫn có thể khiến engine không thu hồi được các phiên bản mà transaction đó còn có khả năng cần.
+A transaction kept open too long can pin an old snapshot. Even if the application is not actively querying data, the old snapshot can prevent the engine from reclaiming versions that the transaction might still need.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Mở transaction trước khi gọi API bên ngoài rồi chờ lâu.
-- Một báo cáo chạy hàng giờ dùng snapshot nhất quán.
-- Connection pool giữ transaction ở trạng thái idle-in-transaction.
-- Consumer quên commit/rollback sau khi xử lý lỗi.
+- Opening a transaction before calling an external API and waiting a long time.
+- A multi-hour report using a single consistent snapshot.
+- A connection pool holding a transaction in an `idle-in-transaction` state.
+- A consumer forgetting to commit or roll back after error handling.
 
-Cần theo dõi transaction age, idle-in-transaction, lượng version/undo history và hoạt động cleanup. Đóng transaction ngay khi đơn vị công việc hoàn tất.
+Monitor transaction age, idle-in-transaction sessions, version/undo history size, and cleanup activity. Close transactions immediately once the unit of work finishes.
 
-## 9. Snapshot isolation và các mức cô lập giao dịch
+## 9. Snapshot isolation and transaction isolation levels
 
-### 9.1. Isolation level
+### 9.1. Isolation levels
 
-Isolation level mô tả mức độ một transaction được tách khỏi thay đổi đồng thời của transaction khác. SQL định nghĩa các mức phổ biến:
+An isolation level describes how strongly a transaction is isolated from concurrent changes by other transactions. SQL defines standard levels:
 
 - Read Uncommitted.
 - Read Committed.
 - Repeatable Read.
 - Serializable.
 
-Tên isolation level không đảm bảo mọi engine có cùng implementation hoặc cùng chi tiết hành vi. Cần đọc tài liệu của hệ quản trị đang dùng và kiểm thử các anomaly quan trọng với workload thực tế.
+An isolation level name does not guarantee identical implementations or exact behaviors across all engines. Read your DBMS documentation and test critical anomalies under realistic workloads.
 
 ### 9.2. Read Uncommitted
 
-Read Uncommitted cho phép đọc dữ liệu chưa commit theo mô hình SQL. Đây là mức yếu nhất và có thể cho dirty read.
+Read Uncommitted permits reading uncommitted data in the SQL model. It is the weakest level and can allow dirty reads.
 
-Một số engine MVCC không thực sự cung cấp dirty read ngay cả khi yêu cầu mức này; chúng có thể triển khai tương đương Read Committed. Không nên dựa vào tên mức cô lập mà không kiểm tra semantics của engine.
+Some MVCC engines do not actually allow dirty reads even when this level is requested; they may behave identically to Read Committed. Do not rely on isolation level names without checking engine semantics.
 
 ### 9.3. Read Committed
 
-Read Committed bảo đảm transaction chỉ đọc dữ liệu đã commit. Trong nhiều hệ thống, mỗi statement có snapshot riêng tại thời điểm statement bắt đầu.
+Read Committed ensures a transaction only reads committed data. In many systems, each statement gets its own snapshot at statement start.
 
-Do snapshot thay đổi giữa các statement, cùng một transaction có thể đọc lại một hàng và thấy giá trị mới đã commit, tức non-repeatable read vẫn có thể xảy ra. Truy vấn range cũng có thể thấy thêm hàng mới ở statement sau.
+Because snapshots advance between statements, the same transaction can re-read a row and see a newly committed value, meaning non-repeatable reads can still occur. Range queries can also see new rows in subsequent statements.
 
 ### 9.4. Repeatable Read
 
-Repeatable Read thường nhằm giữ góc nhìn ổn định hơn cho những lần đọc lặp lại trong một transaction. Trong engine MVCC, điều này thường dựa trên snapshot ở cấp transaction.
+Repeatable Read generally aims to provide a stable view across repeated reads within a transaction. In MVCC engines, this typically relies on a transaction-level snapshot.
 
-Tuy nhiên, semantics phantom và write skew khác nhau giữa hệ quản trị. Một số engine dùng khóa range/predicate; một số engine cung cấp snapshot isolation nhưng vẫn có thể cho write skew. Cần phân biệt tên isolation level của SQL với mô hình snapshot isolation cụ thể.
+However, phantom and write skew semantics vary across DBMSs. Some engines use range/predicate locks; some provide snapshot isolation that still allows write skew. Distinguish SQL isolation level names from specific snapshot isolation models.
 
 ### 9.5. Serializable
 
-Serializable hướng tới kết quả tương đương với một thứ tự tuần tự nào đó của các transaction, như thể từng transaction chạy lần lượt.
+Serializable aims for results equivalent to some serial ordering of transactions, as though each transaction ran one after another.
 
-Engine có thể đạt mục tiêu này bằng khóa, predicate locking, Serializable Snapshot Isolation (SSI) hoặc cơ chế khác. Một transaction có thể bị hủy với serialization failure nếu hệ thống không thể chứng minh lịch thực thi an toàn.
+Engines can achieve this using locks, predicate locking, Serializable Snapshot Isolation (SSI), or other mechanisms. A transaction may be aborted with a serialization failure if the system cannot prove the schedule is safe.
 
-Ứng dụng phải có logic retry toàn bộ transaction cho các lỗi serialization có thể phục hồi.
+Applications must implement full-transaction retry logic for recoverable serialization errors.
 
-### 9.6. Bảng tổng hợp anomaly
+### 9.6. Anomaly summary table
 
-Bảng sau mô tả xu hướng khái niệm theo chuẩn SQL; mức bảo đảm thực tế cần kiểm tra theo engine:
+The table below shows conceptual tendencies under the SQL standard; actual guarantees must be verified per engine:
 
 | Isolation level | Dirty read | Non-repeatable read | Phantom read |
 |---|---|---|---|
-| Read Uncommitted | Có thể | Có thể | Có thể |
-| Read Committed | Không | Có thể | Có thể |
-| Repeatable Read | Không | Không theo mục tiêu chuẩn | Theo chuẩn có thể còn; engine có thể mạnh hơn |
-| Serializable | Không | Không | Không theo mục tiêu tuần tự hóa |
+| Read Uncommitted | Possible | Possible | Possible |
+| Read Committed | No | Possible | Possible |
+| Repeatable Read | No | No per standard goal | Possible per standard; engines may be stronger |
+| Serializable | No | No | No per serializability goal |
 
-Bảng này không thể hiện mọi anomaly như lost update, read skew hay write skew. Một engine có thể ngăn một anomaly bằng cơ chế riêng dù isolation level không bắt buộc phải ngăn theo mô hình SQL tối thiểu.
+This table does not list every anomaly such as lost update, read skew, or write skew. An engine may prevent an anomaly via its own mechanisms even when the minimal SQL model for an isolation level does not require it.
 
-## 10. Snapshot isolation và write skew
+## 10. Snapshot isolation and write skew
 
-### 10.1. Ví dụ quy tắc nghiệp vụ nhiều hàng
+### 10.1. Multi-row business rule example
 
-Giả sử một phòng trực có hai bác sĩ A và B. Quy tắc là luôn phải có ít nhất một bác sĩ đang trực. Cả hai giao dịch cùng bắt đầu từ snapshot trong đó A và B đều đang trực.
+Suppose an on-call room has two doctors, A and B. The rule is that at least one doctor must always be on call. Both transactions start from a snapshot where both A and B are on call.
 
-- T1 đọc A=on, B=on rồi cập nhật A=off.
-- T2 đọc A=on, B=on rồi cập nhật B=off.
-- Hai transaction ghi hai hàng khác nhau.
-- Nếu hệ thống chỉ kiểm tra xung đột ghi trên từng hàng, cả hai có thể commit.
+- T1 reads A=on, B=on, then updates A=off.
+- T2 reads A=on, B=on, then updates B=off.
+- The two transactions write to two different rows.
+- If the system only checks write conflicts per row, both can commit.
 
-Kết quả là A=off và B=off, vi phạm invariant “ít nhất một người trực”.
+The result is A=off and B=off, violating the invariant "at least one on call."
 
-### 10.2. Vì sao MVCC không tự ngăn write skew?
+### 10.2. Why does MVCC not automatically prevent write skew?
 
-Snapshot giúp mỗi transaction đọc một góc nhìn nhất quán. Nhưng hai transaction có thể cùng đọc điều kiện giống nhau rồi ghi các hàng khác nhau. Không có write-write conflict trực tiếp trên cùng một row để engine đơn giản phát hiện.
+Snapshots give each transaction a consistent read view. However, two transactions can read the same condition and write to different rows. There is no direct write-write conflict on the same row for a simple engine check to flag.
 
-Đây là khác biệt giữa **snapshot consistency** và **serializability**. Một snapshot có thể nhất quán nhưng lịch thực thi tổng thể vẫn không tương đương với bất kỳ thứ tự tuần tự hợp lệ nào.
+This is the difference between **snapshot consistency** and **serializability**. A snapshot can be consistent while the overall execution schedule is not equivalent to any valid serial order.
 
-### 10.3. Cách xử lý
+### 10.3. How to handle it
 
-Một số lựa chọn:
+Options include:
 
-- Dùng Serializable isolation và xử lý serialization failure bằng retry.
-- Khóa một hàng đại diện/guard row trước khi kiểm tra invariant.
-- Dùng khóa range/predicate phù hợp với engine.
-- Chuyển invariant thành constraint có thể được database kiểm tra nguyên tử, nếu mô hình dữ liệu cho phép.
+- Use Serializable isolation and handle serialization failures with retries.
+- Lock a representative/guard row before checking the invariant.
+- Use engine-appropriate range/predicate locks.
+- Express the invariant as a constraint enforceable atomically by the database, if the data model permits.
 
-Không nên chỉ khóa các hàng sẽ được cập nhật nếu invariant phụ thuộc vào toàn bộ tập dữ liệu mà transaction đã đọc.
+Do not lock only the rows to be updated if the invariant depends on a broader set of data the transaction read.
 
-## 11. Locking read và consistent read
+## 11. Locking reads and consistent reads
 
-### 11.1. Consistent read
+### 11.1. Consistent reads
 
-Consistent read là truy vấn đọc theo snapshot, thường không yêu cầu khóa ghi trên các hàng được đọc. Reader có thể nhìn thấy phiên bản đã commit phù hợp với read view của nó.
+A consistent read queries data against a snapshot, typically without requiring write locks on read rows. Readers observe committed versions matching their read view.
 
-Ví dụ:
+Example:
 
 ~~~sql
 BEGIN;
@@ -445,16 +445,16 @@ SELECT balance
 FROM account
 WHERE account_id = 42;
 
--- Xử lý dữ liệu theo snapshot mà transaction đang sử dụng.
+-- Process data according to the snapshot used by the transaction.
 
 COMMIT;
 ~~~
 
-Snapshot được chọn theo isolation level và engine. Ở Read Committed, hai statement có thể dùng hai snapshot khác nhau; ở transaction-level snapshot, các statement có thể dùng chung một read view.
+The snapshot is chosen according to isolation level and engine. Under Read Committed, two statements can use different snapshots; under transaction-level snapshots, statements share a single read view.
 
-### 11.2. Locking read
+### 11.2. Locking reads
 
-Locking read yêu cầu khóa trên hàng hoặc phạm vi được chọn, thường dùng khi kết quả đọc sẽ quyết định một cập nhật tiếp theo.
+A locking read acquires locks on selected rows or ranges, typically used when the read result drives a subsequent update.
 
 ~~~sql
 BEGIN;
@@ -472,78 +472,78 @@ WHERE product_id = 7
 COMMIT;
 ~~~
 
-Ví dụ minh họa thao tác đọc-sửa-ghi. Ứng dụng vẫn cần kiểm tra số hàng được cập nhật để biết việc trừ tồn kho có thành công hay không. Nếu muốn thao tác nguyên tử đơn giản hơn, có thể đưa điều kiện vào một câu `UPDATE` và kiểm tra affected rows.
+This example illustrates a read-modify-write sequence. The application still must verify the updated row count to know whether deducting stock succeeded. If a simpler atomic operation works, place the condition directly in a single `UPDATE` and inspect affected rows.
 
-### 11.3. NOWAIT và SKIP LOCKED
+### 11.3. NOWAIT and SKIP LOCKED
 
-Một số engine hỗ trợ tùy chọn:
+Some engines support options:
 
-- **NOWAIT:** nếu hàng cần khóa đang bị giao dịch khác giữ, trả lỗi ngay thay vì chờ.
-- **SKIP LOCKED:** bỏ qua các hàng đang bị khóa và tiếp tục lấy hàng khác.
+- **NOWAIT:** if a row needing a lock is held by another transaction, return an error immediately instead of waiting.
+- **SKIP LOCKED:** skip rows currently locked and continue fetching other rows.
 
-Ví dụ, `SKIP LOCKED` có thể hữu ích cho nhiều worker lấy công việc từ một bảng queue. Tuy nhiên, nó không bảo đảm thứ tự FIFO tuyệt đối; một hàng bị khóa lâu có thể bị bỏ qua nhiều lần. Cần có cơ chế retry, visibility timeout hoặc kiểm tra hàng tồn đọng.
+For instance, `SKIP LOCKED` can be helpful when multiple workers pull jobs from a queue table. However, it does not guarantee strict FIFO order; a locked row may be skipped repeatedly. You still need retry handling, visibility timeouts, or stale-item monitoring.
 
-Cú pháp và semantics cụ thể phụ thuộc hệ quản trị.
+Exact syntax and semantics depend on the DBMS.
 
 ## 12. Optimistic concurrency control
 
-### 12.1. Ý tưởng
+### 12.1. Idea
 
-Optimistic concurrency control giả định xung đột không thường xuyên. Thay vì giữ khóa trong suốt thời gian người dùng chỉnh sửa, ứng dụng đọc một phiên bản, thực hiện tính toán rồi chỉ ghi nếu phiên bản chưa thay đổi.
+Optimistic concurrency control assumes conflicts are infrequent. Instead of holding locks while a user edits data, the application reads a version, computes updates, and writes only if the version has not changed.
 
-Một bảng có thể có cột `version` tăng sau mỗi lần cập nhật.
+A table can include a `version` column incremented on every update:
 
 ~~~sql
 UPDATE document
-SET body = 'Nội dung mới',
+SET body = 'New content',
     version = version + 1
 WHERE document_id = 10
   AND version = 7;
 ~~~
 
-Nếu affected rows bằng 1, cập nhật thành công với version mong đợi. Nếu bằng 0, dữ liệu đã thay đổi hoặc bản ghi không tồn tại; ứng dụng cần tải lại, hợp nhất hoặc báo xung đột.
+If affected rows equal 1, the update succeeded against the expected version. If 0, the data changed or the record does not exist; the application must reload, merge, or report a conflict.
 
-### 12.2. So sánh pessimistic và optimistic
+### 12.2. Comparing pessimistic and optimistic approaches
 
-| Cách tiếp cận | Pessimistic locking | Optimistic concurrency |
+| Approach | Pessimistic locking | Optimistic concurrency |
 |---|---|---|
-| Giả định | Xung đột có thể xảy ra, cần khóa trước | Xung đột ít xảy ra, kiểm tra lúc ghi |
-| Cơ chế | Lấy lock trước khi đọc-sửa-ghi | Dùng version/timestamp hoặc compare-and-swap |
-| Khi xung đột | Giao dịch khác chờ hoặc lỗi | Một cập nhật thất bại và cần xử lý lại |
-| Phù hợp | Tài nguyên tranh chấp cao, thao tác ngắn | Nhiều lần đọc, ít ghi xung đột |
-| Rủi ro | Lock wait, deadlock | Retry/conflict liên tục, ghi đè nếu thiếu điều kiện version |
+| Assumption | Conflicts are likely; lock upfront | Conflicts are rare; check at write time |
+| Mechanism | Acquire locks before read-modify-write | Use version/timestamp or compare-and-swap |
+| On conflict | Other transactions wait or fail | An update fails and must be retried/resolved |
+| Good fit | High-contention resources, short operations | Many reads, rare conflicting writes |
+| Risks | Lock waits, deadlocks | Repeated retries/conflicts, overwrites if version check omitted |
 
-Optimistic concurrency không có nghĩa không dùng transaction hoặc không có lock ở tầng database. Câu `UPDATE` vẫn phải được thực thi nguyên tử và tuân theo cơ chế khóa của engine.
+Optimistic concurrency does not mean avoiding transactions or having zero locks in the database layer. The `UPDATE` statement still executes atomically and follows the engine's locking rules.
 
-## 13. MVCC và khóa phối hợp trong một transaction
+## 13. MVCC and locks cooperating within a transaction
 
-Một engine MVCC có thể dùng snapshot cho câu đọc thông thường, nhưng vẫn dùng khóa trong các tình huống:
+An MVCC engine may use snapshots for ordinary reads while still using locks for:
 
-- Hai transaction cùng cập nhật một hàng.
-- `SELECT ... FOR UPDATE` hoặc locking read tương đương.
-- Kiểm tra unique constraint hoặc foreign key.
-- Thao tác DDL và thay đổi metadata.
-- Khóa predicate/range để đạt isolation mạnh hơn.
-- Điều phối các cấu trúc nội bộ của storage engine.
+- Two transactions updating the same row.
+- `SELECT ... FOR UPDATE` or equivalent locking reads.
+- Enforcing unique constraints or foreign keys.
+- DDL operations and metadata changes.
+- Predicate/range locking for stronger isolation.
+- Coordinating internal storage engine structures.
 
-Một transaction có thể vừa đọc phiên bản cũ theo snapshot, vừa xin khóa để cập nhật phiên bản hiện tại. Khi phiên bản hiện tại đã bị transaction khác thay đổi, engine cần áp dụng quy tắc riêng: chờ, đọc lại, báo lỗi hoặc abort transaction.
+A transaction can simultaneously read old versions via its snapshot and request locks to update the current version. When the current version was already modified by another transaction, the engine applies its specific rule: wait, re-read, error, or abort the transaction.
 
-Do đó, khi phân tích hiệu năng, cần đo cả lock wait lẫn chi phí quản lý version history. Chỉ nhìn số lượng row lock không phản ánh toàn bộ chi phí MVCC.
+Therefore, when analyzing performance, measure both lock waits and version-history management overhead. Looking only at row lock counts does not capture the full cost of MVCC.
 
-## 14. Tình huống thực tế: chuyển tiền giữa hai tài khoản
+## 14. Practical scenario: transferring money between two accounts
 
-Giả sử chuyển 100 từ tài khoản A sang B. Quy tắc là tổng số dư phải được bảo toàn và tài khoản nguồn không được âm.
+Suppose we transfer 100 from account A to B. The rules are that total balance must be conserved and the source account must not go negative.
 
-Một transaction cần:
+A transaction needs to:
 
-1. Bắt đầu transaction.
-2. Khóa hai hàng theo cùng một thứ tự ID để giảm nguy cơ deadlock.
-3. Kiểm tra số dư A.
-4. Kiểm tra điều kiện nghiệp vụ.
-5. Trừ 100 ở A và cộng 100 ở B.
-6. Commit cả hai thay đổi cùng nhau.
+1. Start a transaction.
+2. Lock both rows in consistent ID order to reduce deadlock risk.
+3. Check A's balance.
+4. Check business conditions.
+5. Debit 100 from A and credit 100 to B.
+6. Commit both changes together.
 
-Ví dụ SQL khái niệm:
+Conceptual SQL example:
 
 ~~~sql
 BEGIN;
@@ -554,14 +554,14 @@ WHERE account_id IN (10, 20)
 ORDER BY account_id
 FOR UPDATE;
 
--- Ứng dụng kiểm tra balance của tài khoản nguồn.
+-- Application checks the source account's balance.
 
 UPDATE account
 SET balance = balance - 100
 WHERE account_id = 10
   AND balance >= 100;
 
--- Kiểm tra đúng một hàng đã được cập nhật.
+-- Verify exactly one row was updated.
 
 UPDATE account
 SET balance = balance + 100
@@ -570,93 +570,92 @@ WHERE account_id = 20;
 COMMIT;
 ~~~
 
-Ví dụ giả định account 10 là nguồn, account 20 là đích và ứng dụng kiểm tra số hàng cập nhật. Trong production, cần xử lý trường hợp tài khoản đích không tồn tại, lỗi giữa chừng, retry deadlock, idempotency cho yêu cầu chuyển tiền và audit trail. Nếu bất kỳ bước nào thất bại, rollback toàn transaction để tránh chỉ trừ mà không cộng.
+This example assumes account 10 is source, account 20 is destination, and the application checks updated row counts. In production, handle missing destination accounts, mid-flow errors, deadlock retries, idempotency for transfer requests, and audit trails. If any step fails, roll back the entire transaction so a debit never occurs without its matching credit.
 
-## 15. Quan sát lock và MVCC trong vận hành
+## 15. Observing locks and MVCC in operations
 
-### 15.1. Chỉ số liên quan tới locking
+### 15.1. Locking metrics
 
-Theo dõi:
+Monitor:
 
-- Số transaction đang chờ khóa.
-- Lock wait time và lock timeout.
-- Deadlock count và victim transaction.
-- Transaction age và thời gian giữ khóa.
-- Top query hoặc code path thường gây contention.
-- Số hàng bị khóa và mức độ xung đột theo bảng/index.
+- Number of transactions waiting for locks.
+- Lock wait time and lock timeouts.
+- Deadlock counts and victim transactions.
+- Transaction age and lock hold duration.
+- Top queries or code paths frequently causing contention.
+- Locked row counts and contention levels by table/index.
 
-Một lock wait kéo dài có thể do transaction quên commit, query quét phạm vi lớn, thiếu index hoặc một thao tác DDL. Cần tìm transaction đang giữ khóa và câu lệnh tạo ra nó.
+Prolonged lock waits can result from transactions forgetting to commit, queries scanning wide ranges, missing indexes, or DDL operations. Locate the blocking transaction and the statement holding the lock.
 
-### 15.2. Chỉ số liên quan tới MVCC
+### 15.2. MVCC metrics
 
-Theo dõi tùy engine:
+Monitor per engine:
 
-- Số lượng version/undo record còn tồn.
-- Tuổi snapshot hoặc transaction lâu nhất.
+- Count of retained old versions/undo records.
+- Age of the oldest snapshot or active transaction.
 - Table/index bloat.
-- Tốc độ vacuum/purge/garbage collection.
-- Dung lượng transaction log và tốc độ cleanup.
-- Serialization failure hoặc transaction retry rate.
+- Vacuum/purge/garbage collection rate.
+- Transaction log size and cleanup pace.
+- Serialization failure or transaction retry rate.
 
-Nếu version history tăng liên tục, cần kiểm tra long-running transaction, replica lag hoặc cleanup không theo kịp. Không nên xóa thủ công dữ liệu nội bộ của engine để giảm dung lượng.
+If version history grows continuously, check for long-running transactions, replica lag, or lagging cleanup. Never manually delete internal engine files to reclaim space.
 
-### 15.3. Quy trình điều tra một truy vấn chậm
+### 15.3. Workflow for investigating a slow query
 
-1. Xác định truy vấn đang chậm do CPU/I/O hay đang chờ lock.
-2. Nếu chờ lock, tìm blocker và transaction giữ khóa.
-3. Kiểm tra transaction có mở quá lâu hoặc chờ tác vụ ngoài database không.
-4. Xem execution plan và index để phát hiện scan phạm vi lớn.
-5. Kiểm tra isolation level và kiểu read (consistent hay locking).
-6. Nếu liên quan MVCC, xem tuổi snapshot và áp lực cleanup.
-7. Sửa transaction/query/index hoặc chính sách retry rồi đo lại.
+1. Determine whether the query is slow due to CPU/I/O or waiting on locks.
+2. If waiting on locks, identify the blocker and lock-holding transaction.
+3. Check whether a transaction stayed open too long or waited on non-DB work.
+4. Inspect the execution plan and indexes to detect large range scans.
+5. Check the isolation level and read type (consistent vs. locking).
+6. If MVCC-related, check snapshot age and cleanup pressure.
+7. Fix the transaction/query/index or retry policy, then re-measure.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common misconceptions
 
-**“MVCC nghĩa là không có khóa.”** Không. MVCC giảm một số xung đột reader-writer, nhưng writer, locking read, DDL và các constraint vẫn có thể cần khóa.
+**"MVCC means no locks."** No. MVCC reduces certain reader-writer conflicts, yet writers, locking reads, DDL, and constraints can still require locks.
 
-**“Mỗi transaction luôn thấy dữ liệu tại thời điểm BEGIN.”** Không nhất thiết. Read Committed thường tạo snapshot cho từng statement; cách chọn snapshot phụ thuộc isolation level và engine.
+**"Every transaction always sees data as of BEGIN."** Not necessarily. Read Committed usually takes a snapshot per statement; snapshot selection depends on isolation level and engine.
 
-**“Repeatable Read luôn tương đương Serializable.”** Không. Snapshot isolation có thể vẫn cho write skew hoặc anomaly khác; Serializable cần bảo đảm lịch tương đương thực thi tuần tự.
+**"Repeatable Read is always equivalent to Serializable."** No. Snapshot isolation can still allow write skew or other anomalies; Serializable must ensure schedules equivalent to serial execution.
 
-**“SELECT thông thường luôn khóa hàng.”** Không. Trong engine MVCC, consistent read thường dùng snapshot mà không giữ row lock ghi trên hàng được đọc.
+**"Regular SELECT always locks rows."** No. In MVCC engines, consistent reads usually use snapshots without holding write locks on read rows.
 
-**“Khóa bảng luôn an toàn và nhanh hơn.”** Khóa phạm vi lớn có thể giảm overhead nhưng làm giảm concurrency và tăng thời gian chờ.
+**"Table locks are always safer and faster."** Coarse locks can lower management overhead but reduce concurrency and increase wait times.
 
-**“Deadlock detector ngăn mọi transaction thất bại.”** Detector thường chọn victim và rollback một transaction. Ứng dụng vẫn phải xử lý lỗi và retry đúng cách.
+**"Deadlock detectors prevent transactions from failing."** Detectors usually pick a victim and roll back one transaction. Applications still must handle errors and retry properly.
 
-**“Snapshot là bản sao vật lý toàn bộ database.”** Không. Snapshot là quy tắc visibility trên các phiên bản và trạng thái transaction.
+**"A snapshot is a physical copy of the entire database."** No. A snapshot is a visibility rule over row versions and transaction states.
 
-**“Có version column là đã giải quyết mọi xung đột.”** Không. Version column giúp phát hiện cập nhật cạnh tranh trên một bản ghi; invariant nhiều hàng vẫn có thể cần transaction, khóa hoặc Serializable.
+**"Adding a version column solves all conflicts."** No. Version columns detect competing updates on one record; multi-row invariants may still need transactions, locks, or Serializable.
 
-**“Transaction ngắn chỉ là tối ưu hiệu năng.”** Transaction ngắn còn giảm thời gian giữ khóa, tuổi snapshot và lượng version cũ phải duy trì.
+**"Short transactions are purely a performance optimization."** Short transactions also reduce lock hold times, snapshot ages, and old-version retention overhead.
 
-## 17. Nguyên tắc thiết kế giao dịch an toàn
+## 17. Principles for designing safe transactions
 
-Khi thiết kế một luồng ghi dữ liệu đồng thời:
+When designing a concurrent write flow:
 
-1. Xác định invariant nghiệp vụ cần luôn đúng, kể cả khi nhiều giao dịch chạy cùng lúc.
-2. Chọn isolation level theo anomaly cần ngăn và semantics của engine.
-3. Dùng câu lệnh cập nhật nguyên tử khi có thể.
-4. Nếu cần đọc-sửa-ghi, dùng locking read hoặc optimistic version check.
-5. Lấy khóa theo thứ tự nhất quán và giữ transaction ngắn.
-6. Xử lý deadlock, lock timeout và serialization failure bằng retry có giới hạn.
-7. Không gọi dịch vụ bên ngoài khi đang giữ khóa nếu có thể tránh.
-8. Theo dõi transaction age, lock wait và version cleanup.
-9. Kiểm thử bằng nhiều transaction đồng thời, không chỉ test tuần tự.
-10. Bảo đảm side effect ngoài database có idempotency hoặc chỉ phát sinh sau commit.
+1. Define business invariants that must hold even when multiple transactions run concurrently.
+2. Choose an isolation level based on anomalies to prevent and engine semantics.
+3. Use atomic update statements whenever possible.
+4. If read-modify-write is required, use locking reads or optimistic version checks.
+5. Acquire locks in a consistent order and keep transactions short.
+6. Handle deadlocks, lock timeouts, and serialization failures with bounded retries.
+7. Avoid calling external services while holding locks whenever possible.
+8. Monitor transaction age, lock waits, and version cleanup.
+9. Test with concurrent transactions, not just sequential tests.
+10. Ensure external side effects are idempotent or triggered only after commit.
 
-Không có một isolation level hay primitive khóa phù hợp cho mọi nghiệp vụ. Cần bắt đầu từ invariant, mô hình dữ liệu và kiểu xung đột có thể xảy ra, sau đó chọn cơ chế vừa đủ và xác minh bằng thử nghiệm đồng thời.
+No single isolation level or locking primitive fits every business operation. Start from invariants, data models, and plausible conflict patterns, pick a sufficient mechanism, and verify under concurrent testing.
 
-## 18. Kết nối với nền tảng hệ thống máy tính
+## 18. Connection to computer system foundations
 
-Khóa và MVCC kết nối trực tiếp với nhiều lớp của hệ thống:
+Locking and MVCC connect directly to multiple system layers:
 
-- **Bộ nhớ và lưu trữ:** version history, undo log, page, index và cache quyết định chi phí đọc/ghi.
-- **Đồng thời:** lock manager, wait-for graph, scheduler và transaction lifecycle điều phối nhiều giao dịch.
-- **Hệ điều hành:** thread có thể block khi chờ khóa; context switch và I/O wait ảnh hưởng latency.
-- **Tính nhất quán dữ liệu:** ACID, isolation level, snapshot và serializability xác định kết quả có thể quan sát.
-- **Mạng và hệ phân tán:** replication lag, transaction coordinator và retry có thể làm thay đổi góc nhìn dữ liệu giữa node.
-- **Độ tin cậy:** commit/rollback, write-ahead log, recovery và idempotency giúp giữ trạng thái sau lỗi.
+- **Memory and storage:** version history, undo logs, pages, indexes, and caches determine read/write cost.
+- **Concurrency:** lock managers, wait-for graphs, schedulers, and transaction lifecycles coordinate concurrent transactions.
+- **Operating system:** threads can block waiting on locks; context switches and I/O waits affect latency.
+- **Data consistency:** ACID, isolation levels, snapshots, and serializability define observable outcomes.
+- **Networking and distributed systems:** replication lag, transaction coordinators, and retries alter data visibility across nodes.
+- **Reliability:** commit/rollback, write-ahead logs, recovery, and idempotency preserve state after errors.
 
-Khi đọc một truy vấn hoặc điều tra một giao dịch chậm, hãy xác định transaction đang nhìn phiên bản nào, đang giữ hoặc chờ khóa nào, snapshot còn được dùng tới khi nào và invariant nào cần bảo vệ. Bốn câu hỏi này giúp phân biệt vấn đề contention, visibility, version cleanup và logic nghiệp vụ.
-
+When inspecting a query or debugging a slow transaction, ask: which version is the transaction reading, which locks does it hold or wait on, how long is its snapshot retained, and which invariant needs protection? These four questions distinguish contention, visibility, version cleanup, and business logic issues.

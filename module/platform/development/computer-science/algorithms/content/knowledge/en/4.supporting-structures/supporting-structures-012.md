@@ -1,163 +1,163 @@
-# Tính bất biến, quyền sửa dữ liệu và ảnh hưởng đến lời giải
+# Immutability, Mutation Permissions, and Impact on Solutions
 
-Trong thuật toán, đôi khi một lời giải “nhanh và tiết kiệm bộ nhớ” lại âm thầm làm thay đổi dữ liệu đầu vào. Một lời giải khác trả đúng kết quả cho bài kiểm thử đơn lẻ nhưng gây lỗi khi người gọi tiếp tục dùng mảng, khi nhiều nơi cùng giữ tham chiếu đến một đối tượng, hoặc khi cấu trúc băm chứa khóa đã bị sửa. Vì vậy, **quyền được sửa dữ liệu** là một phần của đặc tả thuật toán, quan trọng như đầu vào, đầu ra, thời gian và bộ nhớ.
+In algorithms, a solution that looks "fast and memory-efficient" sometimes silently mutates the caller's input. Another solution passes isolated unit tests yet fails when the caller reuses the array, when multiple references point to the same object, or when a hash key is modified after insertion. **Permission to mutate data** is therefore part of the algorithm's specification—just as important as inputs, outputs, time, and space.
 
-Bài học này giải thích dữ liệu bất biến, trạng thái có thể thay đổi, quyền sở hữu và chia sẻ tham chiếu, sự khác biệt giữa lời giải tại chỗ và lời giải bảo toàn đầu vào, cùng cách những lựa chọn này tác động đến **tính đúng, độ phức tạp, cách kiểm thử và thiết kế API**. Ví dụ sử dụng Java 17+.
+This lesson explains immutable data, mutable state, ownership and aliasing, the difference between in-place and input-preserving solutions, and how these choices shape **correctness, complexity, testing, and API design**. Examples use Java 17+.
 
-## 1. Hai khái niệm dễ nhầm: dữ liệu bất biến và bất biến thuật toán
+## 1. Two easily confused concepts: data immutability vs. algorithmic invariants
 
-**Bất biến dữ liệu (immutability)** nghĩa là trạng thái có thể quan sát của một giá trị không thay đổi sau khi tạo. Ví dụ `String` trong Java là immutable: thao tác nối chuỗi tạo chuỗi mới, không chỉnh các ký tự của chuỗi cũ. Ngược lại, `int[]`, `ArrayList` và `HashMap` là các cấu trúc **mutable**: nội dung có thể thay đổi.
+**Data immutability** means the observable state of a value never changes after creation. For example, `String` in Java is immutable: concatenation creates a new string instead of altering characters in the old string. Conversely, `int[]`, `ArrayList`, and `HashMap` are **mutable**: their contents can change.
 
-**Bất biến thuật toán (invariant)** là một mệnh đề logic **luôn đúng tại các mốc đã xác định** trong quá trình chạy, dù biến và dữ liệu có thể được cập nhật. Ví dụ trong thuật toán hai con trỏ trên mảng tăng dần: “mọi cặp chưa bị chứng minh vô nghiệm đều nằm trong đoạn từ `left` đến `right`” là một bất biến hỗ trợ chứng minh tính đúng.
+An **algorithmic invariant** is a logical predicate that **always holds at defined points** during execution, even while variables and data structures are updated. For example, in two-pointers on a sorted array: "every pair not yet ruled out lies within `[left, right]`" is an invariant used to prove correctness.
 
-Hai khái niệm độc lập:
+These two concepts are orthogonal:
 
-- Dùng **input không thay đổi** nhưng vẫn cập nhật các biến `left`, `right` để duyệt. Thuật toán có thể có bất biến vòng lặp tốt mà không sửa dữ liệu gốc.
-- Cập nhật **mảng tại chỗ** trong sắp xếp hoặc quy hoạch động nhưng vẫn duy trì bất biến: “tiền tố đã xử lý được sắp xếp” hoặc “`dp[c]` là kết quả từ các món hàng đã xét”.
-- Khai báo `final int[] a` chỉ cấm **gán lại tham chiếu `a`** trong phạm vi đó; `a[0] = 7` vẫn hợp lệ. `final` không tự biến mảng thành immutable.
+- Using an **immutable input** while updating index variables `left` and `right` to scan it: an algorithm can maintain strong loop invariants without mutating original data.
+- Mutating an **array in place** during sorting or dynamic programming while maintaining invariants such as "the processed prefix is sorted" or "`dp[c]` holds the best value using processed items."
+- Declaring `final int[] a` only prevents **reassigning the variable `a`** within its scope; `a[0] = 7` remains legal. `final` does not make an array immutable.
 
-**Quy tắc thực hành:** Khi đọc đề, tách riêng (1) **dữ liệu nào được phép thay đổi?** và (2) **mệnh đề nào phải luôn đúng để thuật toán chính xác?**. Nhầm lẫn hai câu hỏi sẽ dẫn tới lời giải sai hợp đồng hoặc chứng minh thiếu.
+**Practical rule:** when reading a problem, separate (1) **which data may be mutated?** from (2) **which predicate must always hold for correctness?**. Confusing the two produces solutions that violate contracts or lack proofs.
 
-## 2. Trước khi chọn cấu trúc hỗ trợ, hãy xác định quyền sửa
+## 2. Before choosing supporting structures, clarify mutation permissions
 
-Trong bài toán thuật toán, phân loại dữ liệu thành:
+In an algorithmic problem, classify data into:
 
-| Loại dữ liệu | Ví dụ | Quyền sửa cần nêu rõ |
+| Data category | Example | Mutation permission to clarify |
 | --- | --- | --- |
-| **Input của người gọi** | `int[] values`, danh sách sự kiện, đồ thị được truyền vào | Chỉ được sửa nếu đặc tả/API cho phép; mặc định nên hỏi hoặc bảo toàn khi chưa rõ |
-| **Bản sao làm việc** | `values.clone()`, bản sao danh sách cạnh | Thuật toán sở hữu, có thể sắp xếp/đánh dấu mà không ảnh hưởng trực tiếp đến input gốc |
-| **Trạng thái cục bộ** | `left`, `right`, `visited`, `dp`, bộ đếm | Được cập nhật theo bất biến và quy tắc quay lui; không để lọt ra ngoài ngoài ý muốn |
-| **Kết quả trả về** | Mảng nghiệm, danh sách tổ hợp, đối tượng đường đi | Cần quyết định người gọi có thể sửa kết quả hay không; kết quả có chia sẻ phần tử với input không |
-| **Dữ liệu chia sẻ** | Cache, khóa trong `HashMap`, đồ thị dùng lại qua nhiều lời gọi | Mutation có thể tác động đến nhiều thuật toán hoặc luồng khác, đòi hỏi hợp đồng rõ ràng |
+| **Caller's input** | `int[] values`, event list, passed graph | Mutate only if the spec/API permits; default to asking or preserving when unspecified |
+| **Working copy** | `values.clone()`, copied adjacency lists | Owned by the algorithm; safe to sort/mark without directly affecting original input |
+| **Local state** | `left`, `right`, `visited`, `dp`, counters | Updated per invariants and backtracking rules; must not leak unexpectedly |
+| **Return value** | Solution array, list of combinations, path object | Decide whether the caller may mutate the result, and whether it shares elements with input |
+| **Shared data** | Cache, `HashMap` keys, graph reused across calls | Mutation can impact other algorithms or threads, requiring strict contracts |
 
-Hai kiểu hợp đồng tiêu biểu:
+Two typical contracts:
 
-- **Không sửa input:** Hàm chỉ đọc đầu vào, nếu cần sắp xếp thì sao chép trước. Hữu ích khi dữ liệu được dùng lại, khi phải giữ thứ tự/chỉ số gốc, hoặc khi muốn dễ kiểm thử và tái sử dụng.
-- **Được sửa input tại chỗ (in-place):** Hàm có thể đổi thứ tự, thay phần tử hoặc chỉ giữ lại một **tiền tố kết quả**. Đổi lại có thể giảm bộ nhớ phụ và tránh sao chép; caller phải chấp nhận trạng thái sau khi chạy.
+- **Do not mutate input:** the function only reads input, copying first if sorting is needed. Ideal when inputs are reused, original order/indices matter, or easy testing and composability are desired.
+- **In-place mutation allowed:** the function may reorder, overwrite elements, or compact a **valid prefix**. This saves auxiliary copy space and allocation; the caller accepts the post-call state.
 
-*“Có thể sửa” không đồng nghĩa “phải sửa”.* Một API nên mô tả **phần nào bị sửa, trạng thái nào được bảo đảm sau khi trả về**, và liệu một lỗi/ngoại lệ có thể để lại dữ liệu đã bị sửa một phần hay không.
+*"Allowed to mutate" does not mean "must mutate."* An API should document **what gets modified, what state is guaranteed on return**, and whether throwing an exception can leave the input partially mutated.
 
-Ví dụ đầu vào `[4,1,3,2]`, câu hỏi “có hai số tổng bằng 5?” có thể trả `true` sau khi sort, nhưng nếu hàm sort trực tiếp thì input trở thành `[1,2,3,4]`. Kết quả boolean đúng vẫn có thể **vi phạm đặc tả bảo toàn đầu vào**.
+For example, given `[4, 1, 3, 2]`, "do two numbers sum to 5?" can return `true` after sorting, yet sorting directly leaves the caller's array as `[1, 2, 3, 4]`. Returning the right boolean can still **violate an input-preservation contract**.
 
-## 3. Aliasing: hai biến cùng trỏ một vùng dữ liệu
+## 3. Aliasing: two variables pointing to the same data
 
-Trong Java, gán một mảng vào biến thứ hai **không sao chép phần tử**:
+In Java, assigning an array to a second variable **does not copy its elements**:
 
 ```java
 int[] original = {4, 1, 3, 2};
 int[] alias = original;
-Arrays.sort(alias); // Cũng sửa original, vì cả hai trỏ cùng mảng.
+Arrays.sort(alias); // Also mutates original, since both reference the same array.
 ```
 
-Đây là đoạn minh họa; cần `import java.util.Arrays;` trong chương trình đầy đủ.
+This is an illustrative snippet; `import java.util.Arrays;` is needed in a full program.
 
-Sau câu lệnh trên, cả `alias` và `original` đều nhìn thấy `[1,2,3,4]`. Tương tự, nếu một phương thức nhận `int[]` rồi sửa phần tử trong mảng, người gọi thấy thay đổi đó vì tham chiếu được truyền theo giá trị, nhưng **đối tượng mảng được chia sẻ**.
+Afterward, both `alias` and `original` observe `[1, 2, 3, 4]`. Similarly, passing an `int[]` to a method that modifies its elements makes those changes visible to the caller because the reference is passed by value while **the underlying array object is shared**.
 
-Phân biệt ba thao tác:
+Distinguish three operations:
 
-- `int[] b = a;`: **thêm tham chiếu**, `O(1)`, cả hai cùng mảng.
-- `int[] b = a.clone();`: **sao chép mảng một chiều**, `O(n)` thời gian và `O(n)` bộ nhớ cho mảng mới.
-- `int[][] b = a.clone();`: chỉ sao chép **mảng ngoài**; các mảng con như `a[0]` và `b[0]` vẫn là cùng đối tượng. Muốn bản sao sâu của dữ liệu lồng nhau, phải sao chép cả các tầng cần độc lập.
+- `int[] b = a;`: **adds an alias**, `O(1)`, both share the same array.
+- `int[] b = a.clone();`: **copies a 1D array**, `O(n)` time and `O(n)` space for the new array.
+- `int[][] b = a.clone();`: copies only the **outer array**; inner rows like `a[0]` and `b[0]` still reference the exact same sub-arrays. A deep copy of nested data requires copying each nested level that needs isolation.
 
-**Bất biến tham chiếu không kéo theo bất biến nội dung.** Nếu một `List` không được phép thêm/xóa phần tử nhưng chứa các đối tượng mutable, người khác vẫn có thể sửa trường của từng phần tử và làm thay đổi kết quả quan sát được.
+**Reference immutability does not imply content immutability.** If a `List` disallows adding/removing elements yet holds mutable objects, callers can still mutate fields of those objects and alter observable state.
 
-### Bẫy `record` và `final`
+### The `record` and `final` trap
 
-`record Holder(int[] data) {}` tự sinh accessor `data()` trả về **tham chiếu đến cùng mảng**. Dù thành phần record không thể gán lại, gọi `holder.data()[0] = 42` vẫn sửa phần tử. Nếu muốn một đối tượng thực sự bảo vệ mảng, cần sao chép đầu vào khi tạo và sao chép đầu ra khi cung cấp mảng; hoặc chỉ cung cấp các phép đọc cần thiết.
+`record Holder(int[] data) {}` generates an accessor `data()` returning a **reference to the same array**. Even though the record component cannot be reassigned, `holder.data()[0] = 42` still mutates the array. To truly protect an array inside an object, defensively copy on construction and on return—or expose only read methods.
 
-## 4. Tại sao quyền sửa dữ liệu làm thay đổi **thuật toán phù hợp**
+## 4. Why mutation permissions change the **right algorithm**
 
-Cùng một yêu cầu tính toán có thể có những lời giải khác nhau chỉ vì một ràng buộc về mutation.
+The exact same computational goal can demand different algorithms purely due to mutation constraints.
 
-### Trường hợp A — Tìm cặp có tổng bằng target
+### Case A — Finding a pair summing to `target`
 
-Nếu chỉ cần `boolean`, ta có thể:
+If only a `boolean` is needed, we can:
 
-1. **Sắp xếp tại chỗ + hai con trỏ:** Sửa thứ tự `values`; sau bước sort, phần quét hai con trỏ dùng `O(1)` bộ nhớ phụ và `O(n)` thời gian. **Tổng** chi phí vẫn gồm sort, bộ nhớ phụ của sort phụ thuộc cách triển khai, không nên tự mặc định toàn bộ thuật toán là `O(1)` bộ nhớ.
-2. **Sao chép + sắp xếp + hai con trỏ:** Bảo toàn input. Trả cùng boolean, đổi lại `O(n)` bộ nhớ cho bản sao và `O(n)` thời gian sao chép, cộng thời gian sort.
-3. **Tra cứu phần bù bằng `HashSet`:** Không cần sắp xếp và không sửa input; trung bình `O(n)` thời gian, `O(n)` bộ nhớ. Kiểm tra phần bù trong tập các phần tử **đã gặp** trước khi thêm phần tử hiện tại để không dùng cùng một vị trí hai lần.
+1. **In-place sort + two pointers:** Reorders `values`; after sorting, the two-pointer scan uses `O(1)` auxiliary space and `O(n)` time. **Total** cost still includes sorting, whose working memory depends on the sort implementation—never assume the whole algorithm uses `O(1)` space.
+2. **Copy + sort + two pointers:** Preserves input. Returns the same boolean, at the cost of `O(n)` space and `O(n)` copy time plus sorting.
+3. **Complement lookup via `HashSet`:** Requires no sorting and leaves input untouched; average `O(n)` time and `O(n)` space. Check the set of **already-seen** elements for the complement before adding the current element so the same position is never paired with itself.
 
-Nếu đề chuyển sang **trả về chỉ số gốc**, sắp xếp mảng trực tiếp mà không giữ ánh xạ chỉ số sẽ phá thông tin cần trả; dùng `HashMap<giá trị, chỉ số>` hoặc sort các cặp `(giá trị,chỉ số)` sẽ phù hợp hơn. Đặc tả output và quyền sửa dữ liệu cùng ảnh hưởng lựa chọn.
+If the specification instead asks for **original indices**, sorting the array directly without retaining an index map destroys the needed indices; using `HashMap<value, index>` or sorting `(value, index)` pairs fits better. Output specs and mutation permissions jointly steer the choice.
 
-### Trường hợp B — Loại phần tử trùng trong mảng đã sắp xếp
+### Case B — Deduplicating a sorted array
 
-Hai con trỏ `read`/`write` có thể ghi đè một phần mảng để nén giá trị duy nhất về **tiền tố**. Với `[1,1,2,2,3]`, sau xử lý độ dài logic là `3` và tiền tố là `[1,2,3]`. **Độ dài vật lý của mảng Java vẫn là 5**; phần đuôi sau vị trí logic không còn ý nghĩa kết quả, có thể chứa dữ liệu cũ. Vì vậy API phải trả về độ dài logic hoặc tạo một mảng kết quả mới.
+Two pointers `read`/`write` can overwrite the front of the array to compact unique values into a **prefix**. Given `[1, 1, 2, 2, 3]`, the logical length becomes `3` with prefix `[1, 2, 3]`. **The physical Java array length remains `5`**; trailing slots past the logical prefix hold leftover values and carry no result meaning. The API must therefore return the logical length or allocate a trimmed result array.
 
-- Nếu cho phép sửa input đã sắp xếp: có thể làm `O(n)` thời gian và `O(1)` bộ nhớ phụ, không tính phần output phải lưu riêng.
-- Nếu cần giữ input: sao chép trước, hoặc tạo cấu trúc kết quả mới. Với dữ liệu chưa sắp xếp, cần tính cả việc sort hoặc cơ chế đánh dấu đã thấy.
-- Nếu cần giữ **thứ tự xuất hiện đầu tiên**, sort rồi nén sẽ thay đổi thứ tự; một `LinkedHashSet` hoặc thuật toán khác có thể phù hợp, tùy yêu cầu bộ nhớ và hiệu năng.
+- If mutating the sorted input is allowed: `O(n)` time and `O(1)` auxiliary space (excluding any separate output allocation).
+- If input must stay intact: copy first or build a new result structure. For unsorted inputs, account for sorting or a seen-tracking structure.
+- If **first-occurrence order** must be preserved: sorting then compacting alters order; `LinkedHashSet` or another approach may fit depending on space and performance budgets.
 
-### Trường hợp C — Sắp xếp hoặc cập nhật dữ liệu làm mất khóa tra cứu
+### Case C — Sorting or updating data invalidates lookup keys
 
-Nếu một đối tượng mutable được dùng làm khóa trong `HashMap`/`HashSet` rồi các trường tham gia `equals`/`hashCode` bị sửa, cấu trúc băm có thể không tìm lại được khóa tại vị trí băm cũ. Một khóa nên có **giá trị ổn định trong suốt thời gian nó nằm trong bảng băm**; record chỉ an toàn theo nghĩa này khi các trường có ảnh hưởng đến bằng nhau/hash cũng không thay đổi theo cách quan sát được.
+If a mutable object is placed as a key in a `HashMap`/`HashSet` and fields used by `equals`/`hashCode` are later mutated, the hash table may fail to locate the key under its old bucket. A key should remain **value-stable for the entire time it resides in the hash table**; a `record` is safe in this sense only when its equality/hash-relevant components are also unobservably mutable.
 
-Trong thuật toán dựa trên chỉ số, thứ tự là một phần bản sắc của vị trí. Việc sort, xóa hoặc chèn vào danh sách có thể khiến chỉ số lưu trong cấu trúc hỗ trợ trở nên lỗi thời. Nếu input thay đổi sau khi xây **prefix sum** hay chỉ mục tìm kiếm, các giá trị đã tiền xử lý có thể không còn tương ứng với dữ liệu.
+In index-based algorithms, position is part of an element's identity. Sorting, deleting, or inserting into a list renders indices stored in auxiliary structures stale. If input mutates after building **prefix sums** or search indices, precomputed values no longer reflect current data.
 
-**Câu hỏi quan trọng:** Bài toán cần một **ảnh chụp trạng thái** tại thời điểm xử lý hay cần phản ánh **mọi thay đổi mới nhất**? Với nhiều truy vấn, quyền cập nhật quyết định liệu có thể tiền xử lý một lần hay phải duy trì chỉ mục động.
+**Key question:** does the problem require a **snapshot** at one point in time or must it reflect **every latest mutation**? Across many queries, update permissions determine whether one-time preprocessing works or a dynamic index is needed.
 
-## 5. Bất biến thuật toán vẫn cần được chứng minh khi dùng mutation
+## 5. Algorithmic invariants still require proof when mutating
 
-Đổi chỗ, nén hoặc cập nhật `dp` không tự sai. Cần xác định **mệnh đề bất biến sau mỗi bước**.
+Swapping, compacting, or updating `dp` is not inherently wrong. You must state **the invariant preserved after each step**.
 
-### Hai con trỏ trên mảng đã sắp xếp
+### Two pointers on a sorted array
 
-Khi tìm cặp tổng bằng target, mảng tăng dần cho phép lập luận: nếu `a[left]+a[right] < target` thì phần tử ở `left` không thể ghép với bất kỳ phần tử còn lại trong đoạn để đạt target, nên được phép tăng `left`. Nếu tổng lớn thì giảm `right`. Các con trỏ thay đổi nhưng tính chất cần bảo toàn là **không bỏ qua bất kỳ cặp hợp lệ chưa loại trừ**.
+When searching for a pair summing to `target`, ascending order justifies: if `a[left] + a[right] < target`, the element at `left` cannot pair with any remaining element in `[left, right]` to reach `target`, so advancing `left` is safe. If the sum is too large, decrement `right`. The pointers move while preserving the invariant **no valid uneliminated pair is ever skipped**.
 
-Chính giả định mảng tăng dần, chứ không phải việc được phép sửa dữ liệu, tạo điều kiện cho bước loại trừ. Nếu chỉ có mảng chưa sắp xếp và không được sort input, có thể sort bản sao hoặc chọn một thuật toán khác.
+It is the sortedness assumption—not permission to mutate—that justifies elimination. If input is unsorted and cannot be mutated, sort a copy or choose a different algorithm.
 
-### Nén mảng tăng dần tại chỗ
+### In-place compaction of a sorted array
 
-Đặt `write` là số lượng giá trị phân biệt đã ghi ở tiền tố; sau khi xét `read` phần tử, bất biến là **`a[0..write)` chứa chính các giá trị phân biệt trong tiền tố input đã duyệt, theo thứ tự tăng dần**. Nếu phần tử mới khác giá trị cuối đã ghi, chép nó vào `a[write]` rồi tăng `write`. Vì `write≤read`, các phần tử chưa đọc ở bên phải không bị ghi đè trước khi đọc.
+Let `write` be the count of distinct values written in the prefix; after inspecting `read` elements, the invariant is **`a[0..write)` holds the exact distinct values in the scanned input prefix, in ascending order**. Whenever a new element differs from the last written value, copy it to `a[write]` and increment `write`. Because `write ≤ read`, unread elements to the right are never overwritten before being read.
 
-Kết thúc, `write` là độ dài logic của kết quả. Đó là một chứng minh về trạng thái **có thay đổi**, không phải về tính immutable của input.
+Upon termination, `write` is the logical result length. This is a proof over **mutable** state, not input immutability.
 
-### Cập nhật quy hoạch động: thứ tự duyệt có thể đổi **nghĩa** bài toán
+### Dynamic programming updates: loop direction can change the **problem semantics**
 
-Trong 0/1 knapsack, mỗi món có thể chọn **tối đa một lần**. Khi tối ưu từ bảng 2D xuống `dp[capacity+1]` một chiều, cập nhật dung lượng theo **chiều giảm** cho từng món:
+In 0/1 knapsack, each item may be chosen **at most once**. When collapsing a 2D table into a 1D `dp[capacity + 1]` array, iterate capacity in **descending order** per item:
 
 ```java
-// Đoạn minh họa: weight > 0, value >= 0, capacity >= 0;
-// dp là long[capacity + 1] và thể hiện giá trị tốt nhất.
+// Illustrative snippet: weight > 0, value >= 0, capacity >= 0;
+// dp is long[capacity + 1] holding best value.
 for (int c = capacity; c >= weight; c--) {
     dp[c] = Math.max(dp[c], dp[c - weight] + value);
 }
 ```
 
-**Bất biến sau mỗi món:** `dp[c]` chỉ dùng các món đã xử lý, mỗi món tối đa một lần. Duyệt `c` giảm giúp phần `dp[c-weight]` còn thuộc trạng thái **trước khi xử lý món hiện tại**, nên không sử dụng lại cùng món.
+**Invariant after each item:** `dp[c]` uses only processed items, each at most once. Iterating `c` downward guarantees `dp[c - weight]` still holds the state **prior to considering the current item**, preventing reuse of the same item.
 
-Nếu duyệt `c` **tăng**, có thể đọc giá trị `dp[c-weight]` vừa được cập nhật bằng **món hiện tại**, khiến món đó được dùng nhiều lần. Ví dụ chỉ có một món `weight=2, value=3`, túi `capacity=4`: 0/1 knapsack đúng là `3`; duyệt tăng có thể tạo `dp[4]=6`, biến thành hành vi kiểu unbounded knapsack. Đây là trường hợp quyền cập nhật **cùng một mảng trạng thái** đòi hỏi chọn đúng hướng duyệt để không phá bất biến.
+Iterating `c` **upward** reads `dp[c - weight]` already updated with the **current item**, allowing multiple uses. For instance, with one item `(weight = 2, value = 3)` and `capacity = 4`: 0/1 knapsack is `3`, whereas upward iteration yields `dp[4] = 6`—unbounded knapsack behavior. Here, mutating **a single state array in place** demands the right iteration order to preserve the invariant.
 
-## 6. Copy, view và immutable collection trong Java
+## 6. Copies, views, and immutable collections in Java
 
-Java có nhiều cách nhìn giống “không sửa được”, nhưng ngữ nghĩa khác nhau:
+Java offers several constructs that look "unmodifiable" yet carry different semantics:
 
-| Cách tạo | Có sửa được nội dung trực tiếp? | Có phản ánh thay đổi từ nguồn? |
+| Creation expression | Directly mutable? | Reflects changes to the source? |
 | --- | --- | --- |
-| `List.of("A","B")` | Không thêm, xóa hoặc thay phần tử qua API list | Không có danh sách nguồn mutable để theo dõi |
-| `List.copyOf(existing)` | Không sửa cấu trúc list qua API trả về | Đưa ra cấu trúc phần tử chụp tại thời điểm copy; **không sao chép sâu** các đối tượng phần tử |
-| `Collections.unmodifiableList(existing)` | Không sửa qua view trả về | **Có**: nếu nơi khác giữ `existing` và sửa, view phản ánh thay đổi |
-| `Arrays.asList(array)` với mảng object | Không thêm/xóa (size cố định), nhưng có thể `set` | **Có**: list và mảng backing có thể nhìn thấy các sửa đổi của nhau |
-| `new ArrayList<>(existing)` | Có thể thêm/xóa/thay phần tử | Sao chép cấu trúc tại thời điểm tạo; các phần tử mutable vẫn có thể được chia sẻ |
-| `int[] copy = original.clone()` | Các phần tử `copy` có thể sửa | Mảng 1D `int[]` có vùng chứa riêng, không bị ảnh hưởng bởi sửa phần tử của `original` |
+| `List.of("A", "B")` | Cannot add, remove, or replace via list API | No mutable backing list to track |
+| `List.copyOf(existing)` | Cannot structurally mutate via returned list | Captures structural snapshot at copy time; **does not deep-copy** element objects |
+| `Collections.unmodifiableList(existing)` | Cannot mutate through returned view | **Yes**: mutating `existing` elsewhere shows up in the view |
+| `Arrays.asList(array)` for object arrays | Cannot add/remove (fixed size), yet `set` works | **Yes**: list and backing array reflect each other's changes |
+| `new ArrayList<>(existing)` | Can add, remove, and replace elements | Copies list structure at creation time; mutable elements are still shared |
+| `int[] copy = original.clone()` | Elements of `copy` can be modified | 1D `int[]` has independent backing storage, unaffected by element writes to `original` |
 
-**Điểm khó:** Một list bất biến về **cấu trúc** không mặc nhiên bất biến về **đối tượng phần tử**. `List.copyOf` chứa một đối tượng mutable thì đối tượng đó vẫn có thể bị sửa thông qua tham chiếu khác. Muốn bảo đảm ảnh chụp sâu, phải sao chép dữ liệu phần tử cần thiết; nếu các phần tử đã immutable, sao chép sâu thường không cần.
+**Subtlety:** a list immutable in **structure** is not automatically immutable in **element contents**. A `List.copyOf` containing mutable objects still allows those objects to be mutated through external references. Ensuring a deep snapshot requires copying element data where necessary; if elements are already immutable, deep copying is unnecessary.
 
-`List.copyOf` và `List.of` không chấp nhận phần tử `null`. `Collections.unmodifiableList` là **view không sửa được qua tham chiếu đó**, không phải snapshot. Chọn sai loại có thể dẫn đến bug “đọc lại thì thấy dữ liệu tự thay đổi”.
+`List.copyOf` and `List.of` reject `null` elements. `Collections.unmodifiableList` is a **read-only view through that reference**, not a snapshot. Picking the wrong one leads to "re-reading the list shows unexpected changes" bugs.
 
-Với `record Snapshot(int[] data)` hoặc một lớp giữ mảng, cần **defensive copy** cả lúc nhận và lúc trả mảng. Ví dụ bên dưới dùng lớp cung cấp `get(index)` và `copy()`, không phơi tham chiếu nội bộ.
+For `record Snapshot(int[] data)` or array-holding classes, perform **defensive copies** on both input and output. The example below uses a class exposing `get(index)` and `copy()` without leaking internal array references.
 
-## 7. Java 17+ — chương trình độc lập so sánh các hợp đồng
+## 7. Java 17+ — standalone program comparing contracts
 
-Ví dụ dưới đây cố tình đặt hai hàm với tên rõ ràng:
+The program intentionally contrasts clearly named methods:
 
-- `hasPairWithoutMutation` nhận input chỉ đọc, sort bản sao.
-- `hasPairInPlace` được phép sort trực tiếp input, làm đổi thứ tự.
-- `twoSumOriginalIndexes` trả **chỉ số gốc** bằng bảng băm và không làm đổi input.
-- `uniqueSortedInPlace` nén **tiền tố hợp lệ** thay vì rút ngắn độ dài vật lý.
-- `IntSnapshot` bảo vệ mảng bằng bản sao khi nhận và trả.
-- `knapsack01` cập nhật một mảng `dp` theo chiều giảm để giữ tính đúng của 0/1 knapsack.
+- `hasPairWithoutMutation` treats input as read-only and sorts a copy.
+- `hasPairInPlace` is permitted to sort input directly, reordering it.
+- `twoSumOriginalIndexes` returns **original indices** using a hash map without altering input.
+- `uniqueSortedInPlace` compacts the **valid prefix** rather than shrinking physical array length.
+- `IntSnapshot` protects its array by copying on construction and retrieval.
+- `knapsack01` updates a single `dp` array downward to preserve 0/1 knapsack semantics.
 
-Lưu thành **MutationContractDemo.java**:
+Save as **MutationContractDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -168,7 +168,7 @@ import java.util.List;
 import java.util.Map;
 
 public class MutationContractDemo {
-    // Tiền điều kiện: input đã tăng dần. Hàm không sửa mảng.
+    // Precondition: input is sorted ascending. Method does not mutate array.
     static boolean hasPairOnSorted(int[] sorted, int target) {
         int left = 0;
         int right = sorted.length - 1;
@@ -186,20 +186,20 @@ public class MutationContractDemo {
         return false;
     }
 
-    // Bảo toàn mọi phần tử và thứ tự của input.
+    // Preserves all elements and order of input.
     static boolean hasPairWithoutMutation(int[] input, int target) {
         int[] copy = input.clone();
         Arrays.sort(copy);
         return hasPairOnSorted(copy, target);
     }
 
-    // Hợp đồng: được phép đổi thứ tự của input.
+    // Contract: permitted to reorder input.
     static boolean hasPairInPlace(int[] input, int target) {
         Arrays.sort(input);
         return hasPairOnSorted(input, target);
     }
 
-    // Trả chỉ số của input gốc; không sắp xếp input.
+    // Returns indices in the original input; does not sort input.
     static int[] twoSumOriginalIndexes(int[] input, int target) {
         Map<Long, Integer> firstIndex = new HashMap<>();
         for (int i = 0; i < input.length; i++) {
@@ -213,8 +213,8 @@ public class MutationContractDemo {
         return new int[0];
     }
 
-    // Tiền điều kiện: sorted đã tăng dần.
-    // Trả độ dài logic; chỉ a[0..write) là kết quả.
+    // Precondition: sorted is ascending.
+    // Returns logical length; only a[0..write) holds the result.
     static int uniqueSortedInPlace(int[] sorted) {
         if (sorted.length == 0) {
             return 0;
@@ -236,7 +236,7 @@ public class MutationContractDemo {
         return Arrays.copyOf(copy, used);
     }
 
-    // Không phơi tham chiếu đến mảng nội bộ.
+    // Does not expose references to internal array.
     static final class IntSnapshot {
         private final int[] data;
 
@@ -323,7 +323,7 @@ public class MutationContractDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ```bash
 javac -encoding UTF-8 MutationContractDemo.java
@@ -348,92 +348,92 @@ Snapshot list: [A]
 0/1 knapsack: 3
 ```
 
-### Cách đọc kết quả
+### Reading the output
 
-- `hasPairWithoutMutation` và `hasPairInPlace` đều trả `true`. Chỉ phương án thứ hai đổi input. Vì `alias` trỏ cùng mảng, nó thấy thứ tự đã sắp.
-- `twoSumOriginalIndexes` trả `[0,1]` vì `numbers[0]=4` và `numbers[1]=1` có tổng bằng `5`; kết quả được tính **trước** khi mảng bị sắp xếp.
-- `uniqueValuesWithoutMutation` không thay `withDuplicates`; `uniqueSortedInPlace` chỉ trả về **độ dài logic** thay vì “rút” được kích thước mảng.
-- `IntSnapshot` sao chép khi tạo và khi trả, nên sửa `mutableSource` hay `outwardCopy` không sửa dữ liệu bên trong.
-- `Collections.unmodifiableList(base)` phản ánh việc `base.add("B")`, trong khi `List.copyOf(base)` đã chụp cấu trúc danh sách trước thay đổi.
-- Ví dụ túi chỉ có một món trọng lượng 2 và giá trị 3, dung lượng 4: đáp án **0/1** là 3, không phải 6. Vòng `c` giảm bảo đảm món không bị dùng lại.
+- Both `hasPairWithoutMutation` and `hasPairInPlace` return `true`. Only the second mutates the input. Since `alias` references the same array, it observes the sorted order.
+- `twoSumOriginalIndexes` returns `[0, 1]` because `numbers[0] = 4` and `numbers[1] = 1` sum to `5`; this runs **before** the array is sorted.
+- `uniqueValuesWithoutMutation` leaves `withDuplicates` intact; `uniqueSortedInPlace` returns only a **logical length** rather than shrinking the array.
+- `IntSnapshot` copies on construction and retrieval, so mutating `mutableSource` or `outwardCopy` leaves internal data untouched.
+- `Collections.unmodifiableList(base)` reflects `base.add("B")`, whereas `List.copyOf(base)` captured the list structure prior to the mutation.
+- The knapsack example has one item `(weight = 2, value = 3)` and `capacity = 4`: the **0/1** answer is `3`, not `6`. Iterating `c` downward prevents reusing the item.
 
-Code chủ đích xem `input` không null và đối với `uniqueSortedInPlace`, dữ liệu đã sắp xếp. Kiểm tra tiền điều kiện ở **biên API** nếu xây thư viện công khai. Tổng hai số `int` được nâng lên `long` để tránh tràn; bảng băm dùng `Long` cho phần bù nhằm giữ phép tính đúng theo giá trị toán học.
+The code assumes non-null `input` and, for `uniqueSortedInPlace`, already-sorted data. Add explicit precondition checks at **public API boundaries** in production libraries. Summing two `int`s promotes to `long` to avoid overflow; the map stores `Long` complements to stay faithful to mathematical integer values.
 
-## 8. Đánh đổi về thời gian, bộ nhớ và độ tin cậy
+## 8. Trade-offs in time, space, and reliability
 
-Không có quy tắc “immutable lúc nào cũng tốt hơn” hay “in-place lúc nào cũng nhanh hơn”; phụ thuộc kích thước dữ liệu, số lần dùng lại và điều kiện hệ thống.
+There is no universal rule that "immutable is always better" or "in-place is always faster"; it depends on data size, reuse frequency, and system constraints.
 
-| Quyết định | Thời gian bổ sung | Bộ nhớ bổ sung | Ảnh hưởng |
+| Decision | Extra time | Extra space | Impact |
 | --- | --- | --- | --- |
-| Truyền thêm tham chiếu `b=a` | `O(1)` | `O(1)` | Mọi nơi cùng nhìn đối tượng; thay đổi ở một nơi ảnh hưởng nơi khác |
-| `int[] b=a.clone()` | `O(n)` | `O(n)` | Hai mảng nguyên thủy độc lập, đổi phần tử không tác động lẫn nhau |
-| Sort bản sao + hai con trỏ | `O(n)` sao chép + chi phí sort + `O(n)` quét | `O(n)` bản sao và bộ nhớ sort | Bảo toàn thứ tự input, nhưng vẫn có chi phí |
-| Sort input tại chỗ + hai con trỏ | Chi phí sort + `O(n)` quét | Không cấp phát **bản sao input**; sort có thể có bộ nhớ làm việc | Đổi thứ tự input, có thể làm chỉ số/cấu trúc phụ trợ cũ mất nghĩa |
-| `HashMap` tìm hai chỉ số gốc | Trung bình `O(n)` | `O(n)` | Không sửa input, giữ chỉ số, dùng thêm bảng băm |
-| Nén mảng tăng dần tại chỗ | `O(n)` | `O(1)` phụ cho phần nén | Chỉ tiền tố độ dài logic là kết quả; phần đuôi vẫn tồn tại |
-| Tạo snapshot sâu của cấu trúc lồng nhau | Theo tổng lượng dữ liệu được sao chép | Theo tổng dữ liệu được sao chép | Có thể tốn kém, nhưng loại liên kết mutation giữa các nhánh sở hữu |
+| Alias assignment `b = a` | `O(1)` | `O(1)` | Both references view the same object; mutation through one affects the other |
+| `int[] b = a.clone()` | `O(n)` | `O(n)` | Independent 1D primitive arrays; element writes do not cross-affect |
+| Sort copy + two pointers | `O(n)` copy + sort cost + `O(n)` scan | `O(n)` copy + sort scratch space | Preserves input order, at extra copy cost |
+| In-place sort + two pointers | Sort cost + `O(n)` scan | No **input copy** allocated; sort itself may use working memory | Reorders input, potentially invalidating external indices/structures |
+| `HashMap` for original Two Sum indices | Average `O(n)` | `O(n)` | Preserves input, retains indices, allocates hash table |
+| In-place sorted compaction | `O(n)` | `O(1)` auxiliary for compaction | Only logical prefix holds result; trailing elements persist |
+| Deep snapshot of nested structures | Proportional to total copied data | Proportional to total copied data | Can be costly, yet eliminates shared-mutation coupling between owners |
 
-Nếu một input được dùng qua **nhiều truy vấn**, bản sao hoặc cấu trúc chỉ mục duy nhất được xây một lần có thể hợp lý; nhưng việc dữ liệu thay đổi giữa các truy vấn sẽ ảnh hưởng hiệu lực của chỉ mục. Không nên chỉ so độ phức tạp một lần gọi mà quên **chi phí khởi tạo, cập nhật và sao chép**.
+If an input serves **many queries**, building a single copy or index upfront can pay off; however, subsequent mutations invalidate that index. Never compare single-call complexity while forgetting **initialization, update, and copy costs**.
 
-### Tính thuần (purity) không đồng nghĩa “không có biến thay đổi”
+### Purity does not mean "zero mutable variables"
 
-Một hàm **không sửa input** vẫn có thể thay các biến cục bộ hoặc tạo mảng tạm và cập nhật nó. Một hàm thực sự *thuần* có cùng output cho cùng input và không có tác dụng phụ quan sát được; nếu hàm đọc cache toàn cục thay đổi, thời gian, số ngẫu nhiên hoặc I/O thì không thuần dù không sửa tham số. Đối với bài thuật toán, lời hứa thực tế thường là **không mutate dữ liệu đầu vào**; đừng tự suy ra mọi đặc tính thuần từ lời hứa đó.
+A function that **does not mutate its input** may still mutate local variables or temporary scratch arrays. A truly *pure* function yields identical outputs for identical inputs with no observable side effects; reading a mutable global cache, wall-clock time, RNG, or I/O makes it impure even if parameters go untouched. In algorithmic problems, the practical contract is usually **do not mutate input data**; do not automatically conflate that with full functional purity.
 
-Lợi ích của việc giảm mutation chia sẻ gồm: kiểm thử dễ vì ít phụ thuộc thứ tự gọi, có thể tái dùng kết quả làm mốc, và giảm nguy cơ race condition. **Immutable snapshot không tự làm mọi thuật toán đa luồng trở nên an toàn** nếu các thành phần còn lại vẫn là trạng thái chia sẻ có thể sửa.
+Reducing shared mutation brings clear benefits: easier testing without call-order coupling, reusable baseline results, and lower risk of race conditions. **Immutable snapshots alone do not make multi-threaded algorithms thread-safe** if other shared mutable state remains.
 
-## 9. Quy ước API để tránh sai hợp đồng
+## 9. API conventions to prevent contract violations
 
-Một hàm dễ dùng nên ghi rõ:
+A clear method contract documents:
 
-1. **Tiền điều kiện:** mảng đã sắp xếp? `null` hợp lệ? Có số âm? Độ dài các danh sách đi kèm có phải bằng nhau?
-2. **Quyền sửa:** Có thể sort, ghi đè, thêm/xóa? Phần tử hay cả cấu trúc? Có sửa input khi gặp ngoại lệ không?
-3. **Kết quả:** Trả giá trị mới, view, snapshot hay tham chiếu tới chính input? Kết quả có thể thay đổi sau lần gọi không?
-4. **Ý nghĩa chỉ số:** Tham chiếu vị trí trước hay sau khi sort? Kết quả nén mảng có độ dài logic bao nhiêu?
-5. **Chi phí:** Có sao chép `O(n)`, sort `O(n log n)`, cấp phát bảng băm, hay giữ bộ nhớ theo dung lượng `capacity`?
-6. **Tính ổn định khi dùng lại:** Input có thể bị cập nhật bởi phần khác? Nếu đang dùng cache/index từ dữ liệu cũ thì khi nào phải xây lại?
+1. **Preconditions:** must the array be sorted? Are `null`s allowed? Negative values? Must paired lists match in length?
+2. **Mutation permissions:** can it sort, overwrite, add/remove? Elements only or structure too? Can input end up mutated if an exception is thrown?
+3. **Return semantics:** returns a new value, a live view, a snapshot, or a reference into input? Can the result mutate after the call returns?
+4. **Index semantics:** do indices refer to pre-sort or post-sort positions? What logical length does an in-place compaction return?
+5. **Costs:** does it copy in `O(n)`, sort in `O(n log n)`, allocate a hash table, or retain `capacity`-sized backing memory?
+6. **Stability across reuse:** can external code mutate the input? If caching/indexing old data, when must indices be rebuilt?
 
-Đặt tên rõ nghĩa như `sortInPlace`, `sortedCopy`, `removeDuplicatesInPlace` hoặc `getImmutableSnapshot` giúp người gọi nhận biết hợp đồng. Tên gọi hữu ích nhưng **không thay thế mô tả hành vi**.
+Explicit names like `sortInPlace`, `sortedCopy`, `removeDuplicatesInPlace`, or `getImmutableSnapshot` communicate intent clearly. Descriptive names help, yet **do not replace documented behavior specifications**.
 
-### Giữ đầu vào an toàn khi có lỗi
+### Keeping inputs safe on errors
 
-Một thuật toán chỉnh input tại chỗ có thể đã thay đổi dữ liệu **một phần** rồi mới ném ngoại lệ. Nếu ứng dụng yêu cầu tính nguyên tử về dữ liệu, có thể xử lý trên bản sao, kiểm tra trước toàn bộ điều kiện, rồi mới áp dụng cập nhật; đổi lại có chi phí bộ nhớ và/hoặc thời gian. Với hệ thống nhiều luồng, sao chép **cùng lúc đang có người sửa** cũng cần cơ chế đồng bộ hoặc snapshot có ngữ nghĩa phù hợp; `clone()` đơn thuần không chứng minh được một bức ảnh nhất quán khi tác giả khác sửa đồng thời.
+An in-place algorithm may have **partially** mutated the input before throwing an exception. If atomicity is required, compute on a copy, validate all preconditions upfront, and only then commit updates—trading memory and/or time. In multi-threaded systems, copying **concurrently with mutations** also requires proper synchronization or snapshot semantics; `clone()` alone does not guarantee a consistent snapshot under concurrent writes.
 
-Trong thuật toán đồ thị, nếu tạm thêm/xóa cạnh để thử phương án, cần hoàn tác chính xác ở mọi nhánh và mọi đường thoát được dự kiến. Trạng thái hỗ trợ như `visited` có thể là mutable và **cần** mutable; điều quan trọng là nó không làm rò thay đổi trái hợp đồng và luôn thỏa bất biến của tìm kiếm.
+In graph algorithms, temporarily adding/removing edges during search must be undone cleanly along every branch and exit path. Supporting state like `visited` can and **should** be mutable; what matters is avoiding unintended state leaks across calls and upholding the search invariant.
 
-## 10. Lỗi phổ biến và checklist kiểm thử
+## 10. Common pitfalls and testing checklist
 
-- **Bỏ qua alias:** Gọi `Arrays.sort(a)` rồi nghĩ chỉ thay biến cục bộ; thực tế caller giữ tham chiếu tới chính mảng đó.
-- **Hiểu sai `final`:** Cấm gán lại tên biến, không cấm sửa phần tử mảng hoặc trường mutable của đối tượng.
-- **Nhầm view với snapshot:** `Collections.unmodifiableList(list)` không đóng băng trạng thái của `list`.
-- **Sao chép nông dữ liệu lồng nhau:** Mảng 2D hoặc list chứa đối tượng vẫn chia sẻ mảng con/phần tử mutable.
-- **Dùng khóa mutable trong bảng băm:** Thay trường ảnh hưởng `equals/hashCode` có thể làm lookup sai.
-- **Làm mất chỉ số gốc sau khi sort:** Trả chỉ số của mảng đã sắp thay cho input ban đầu.
-- **Gọi nén tại chỗ rồi coi toàn mảng là kết quả:** Phần đuôi chưa được xóa và kích thước mảng không thay đổi.
-- **Duyệt sai chiều khi tối ưu DP 2D xuống 1D:** Dùng lại cùng món trong 0/1 knapsack, phá bất biến “mỗi món tối đa một lần”.
-- **Kết luận in-place luôn `O(1)`:** Cấu trúc hỗ trợ của sort, recursion stack, bảng băm và output có thể vẫn tiêu tốn bộ nhớ.
+- **Overlooking aliases:** calling `Arrays.sort(a)` thinking only a local variable changed, while the caller still holds a reference to that array.
+- **Misinterpreting `final`:** prevents reassigning the variable, not mutating array elements or mutable object fields.
+- **Confusing views with snapshots:** `Collections.unmodifiableList(list)` does not freeze `list`'s state.
+- **Shallow-copying nested structures:** 2D arrays or lists of objects still share mutable sub-arrays or elements.
+- **Using mutable keys in hash tables:** modifying fields affecting `equals`/`hashCode` breaks subsequent lookups.
+- **Losing original indices after sorting:** returning sorted-array indices instead of original input positions.
+- **Treating the entire array as valid after in-place compaction:** trailing slots are unzeroed and array length stays unchanged.
+- **Iterating the wrong direction when optimizing 2D DP to 1D:** reuses the same item in 0/1 knapsack, breaking the "at most once" invariant.
+- **Concluding every in-place algorithm is `O(1)` space:** sort scratch buffers, recursion stacks, hash tables, and outputs can still consume memory.
 
-**Checklist cho một bài mới:**
+**Checklist for a new problem:**
 
-1. Ghi rõ phần dữ liệu caller giao có được mutate không; có cần giữ thứ tự/chỉ số gốc không.
-2. Đánh dấu tham chiếu nào là alias; cấu trúc nào dùng chung với nơi khác; bản sao cần sâu đến mức nào.
-3. Chọn phương pháp: xử lý trực tiếp, tạo working copy, hoặc cấu trúc hỗ trợ không phá input; tính đúng chi phí thực tế.
-4. Nêu bất biến thuật toán và chứng minh mọi cập nhật, đặc biệt điều kiện skip/cắt nhánh/thứ tự DP, vẫn bảo toàn mệnh đề.
-5. Kiểm tra input trước và sau lời gọi; nếu hàm “không mutate”, so sánh **toàn bộ nội dung** trước/sau chứ không chỉ kết quả trả về.
-6. Thử hai biến cùng giữ tham chiếu; cấu trúc lồng nhau; khóa băm; mảng rỗng, một phần tử, giá trị lặp, giá trị biên kiểu số.
-7. Nếu có tiền xử lý, chạy thêm phép cập nhật dữ liệu rồi kiểm tra chỉ mục/cache có cần tạo lại không.
+1. Clarify which caller-supplied inputs may be mutated and whether original order/indices must be preserved.
+2. Identify aliased references, shared structures, and required copy depth.
+3. Choose the strategy: in-place mutation, working copy, or input-preserving auxiliary structure; account for actual costs.
+4. State the algorithmic invariant and prove every update—especially skips, pruning, and DP loop order—preserves it.
+5. Check inputs before and after calls; for "non-mutating" methods, verify **full contents** remain unchanged, not just the return value.
+6. Test shared aliases, nested structures, hash keys, empty arrays, single-element arrays, duplicates, and numeric boundaries.
+7. If using preprocessing, run follow-up data updates and check whether indices/caches must be invalidated or rebuilt.
 
-## 11. Bài tự luyện
+## 11. Practice exercises
 
-**Bài 1 — Hợp đồng hai sum.** Với `[4,1,3,2]`, cần trả `boolean` và giữ nguyên input. Trình bày hai cách hợp lệ, độ phức tạp và lý do sort trực tiếp không phù hợp. Nếu đổi đề thành trả **chỉ số gốc**, cần làm gì?
+**Exercise 1 — Two Sum contracts.** Given `[4, 1, 3, 2]`, return a `boolean` while keeping the input intact. Present two valid approaches, their complexities, and why sorting in place is inappropriate. If changed to returning **original indices**, what must change?
 
-**Bài 2 — Aliasing.** Cho `int[][] grid = {{1},{2}}; int[][] copy = grid.clone(); copy[0][0] = 9;`. Giá trị `grid[0][0]` là bao nhiêu? Tạo bản sao thế nào để không còn chia sẻ mảng con? Giải thích chi phí theo tổng số phần tử.
+**Exercise 2 — Aliasing.** Given `int[][] grid = {{1}, {2}}; int[][] copy = grid.clone(); copy[0][0] = 9;`, what is `grid[0][0]`? How do you construct a copy that shares no sub-arrays? Explain the cost in terms of total element count.
 
-**Bài 3 — Unmodifiable view.** Tạo một `ArrayList`, rồi lần lượt gọi `Collections.unmodifiableList` và `List.copyOf`. Sửa list gốc; mô tả kết quả quan sát được từ hai tham chiếu, cùng trường hợp phần tử trong list là đối tượng mutable.
+**Exercise 3 — Unmodifiable view.** Create an `ArrayList`, then wrap it with `Collections.unmodifiableList` and `List.copyOf`. Mutate the original list; describe what each reference observes, including the case where elements are mutable objects.
 
-**Bài 4 — DP một chiều.** Chỉ có một món `(weight=2,value=3)`, túi dung lượng 4. Viết tay bảng `dp[0..4]` khi duyệt chiều tăng và chiều giảm. Chứng minh vì sao mỗi hướng tương ứng với những giả định khác nhau về số lần được dùng một món.
+**Exercise 4 — 1D DP.** Suppose there is only one item `(weight = 2, value = 3)` and capacity `4`. Hand-trace `dp[0..4]` under ascending and descending loops. Explain why each direction corresponds to different assumptions on item reuse.
 
-**Bài 5 — Nén mảng tại chỗ.** Với `[1,1,2,2,3]`, chứng minh tiền tố độ dài `write` luôn có đúng những giá trị phân biệt đã xét. Sau khi kết thúc, tại sao không được hứa rằng phần đuôi mảng là rỗng?
+**Exercise 5 — In-place compaction.** Given `[1, 1, 2, 2, 3]`, prove the prefix of length `write` always contains the exact distinct values seen so far. Upon finishing, why can't you promise the trailing portion of the array is empty?
 
-**Bài 6 — Khóa bảng băm.** Thiết kế `record Key(List<Integer> values)` rồi đưa vào `HashSet`. Nếu list gốc vẫn có thể thay đổi, điều gì có thể xảy ra với `hashCode` và phép kiểm tra `contains`? Hãy đề xuất cách tạo khóa có dữ liệu ổn định.
+**Exercise 6 — Hash table keys.** Define `record Key(List<Integer> values)` and insert it into a `HashSet`. If the underlying list can still mutate, what can happen to `hashCode` and `contains` checks? Propose how to construct keys with stable data.
 
-**Tiêu chí hoàn thành:** Bạn có thể phân biệt **immutability của dữ liệu** và **invariant của thuật toán**; xác định chính xác ai sở hữu/được sửa từng cấu trúc, phát hiện alias và copy nông, chọn phương án in-place hay copy theo đặc tả, chứng minh cập nhật giữ đúng thuật toán, và phân tích đầy đủ thời gian/bộ nhớ cùng những ảnh hưởng quan sát được đối với caller.
+**Completion criteria:** You can distinguish **data immutability** from **algorithmic invariants**; pinpoint ownership and mutation rights for every structure; spot aliases and shallow copies; choose in-place vs. copy strategies per spec; prove updates preserve correctness; and analyze full time, space, and caller-visible effects.

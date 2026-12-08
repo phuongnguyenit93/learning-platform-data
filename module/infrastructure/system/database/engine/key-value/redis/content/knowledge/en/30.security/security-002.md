@@ -1,195 +1,195 @@
-# Protected mode, bind và tường lửa trong Redis
+# Protected Mode, Bind, and Firewalls in Redis
 
-Redis được sử dụng rộng rãi làm cache, kho dữ liệu khóa–giá trị, bộ đếm, hàng đợi Redis Streams và thành phần hỗ trợ phiên đăng nhập trong các ứng dụng Java. Redis có độ trễ thấp, nhưng chính đặc điểm đó cũng làm một Redis mở sai cổng mạng trở thành mục tiêu dễ bị truy cập trái phép: người lạ có thể thử đọc dữ liệu, xóa key hoặc thay đổi trạng thái dịch vụ nếu không có các lớp kiểm soát thích hợp.
+Redis is widely used as a cache, key-value data store, counter, Redis Streams queue, and login session component in Java applications. Redis has low latency, yet that very characteristic makes a Redis instance with misconfigured network ports an easy target for unauthorized access: outsiders can try to read data, delete keys, or alter service state without proper control layers.
 
-Một lỗi cấu hình thường gặp là nhìn thấy `protected-mode yes` rồi kết luận Redis “đã an toàn”, trong khi tiến trình thực tế đang lắng nghe trên mọi interface và được Docker/Kubernetes hoặc firewall công bố rộng hơn dự kiến. Lỗi ngược lại là bật `bind 127.0.0.1` trên một Redis cần phục vụ ứng dụng ở máy khác, khiến client Java nhận `Connection refused`; người vận hành vội tắt protected mode mà không giải quyết đúng bài toán mạng.
+A common configuration mistake is seeing `protected-mode yes` and concluding Redis is "safe," while the actual process listens on all interfaces and is exposed more broadly than intended by Docker/Kubernetes or a firewall. The opposite mistake is enabling `bind 127.0.0.1` on a Redis instance serving an application on another machine, causing the Java client to get `Connection refused`; operators then rush to disable protected mode without solving the actual networking issue.
 
-Bài này thuộc chương **Bảo mật** của mô-đun `DATABASE_ENGINE_KEY_VALUE_REDIS`. Trong lộ trình tìm hiểu String, Hash, Set, Sorted Set, Streams, TTL, persistence, replication, Redis Cluster, Java client và chẩn đoán hiệu năng, chúng ta sẽ tập trung vào ba cơ chế nền tảng:
+This lesson belongs to the **Security** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module. Across the learning path covering String, Hash, Set, Sorted Set, Streams, TTL, persistence, replication, Redis Cluster, Java clients, and performance diagnostics, we focus here on three foundational mechanisms:
 
-- **Protected mode:** cơ chế phòng vệ mặc định của Redis trong một số tình huống cấu hình thiếu kiểm soát.
-- **`bind`:** chỉ định những địa chỉ IP/interface mà Redis lắng nghe.
-- **Tường lửa và chính sách mạng:** quyết định nguồn nào có thể đi tới cổng Redis qua đường mạng thực tế.
+- **Protected mode:** Redis's default defensive mechanism in certain uncontrolled configuration scenarios.
+- **`bind`:** specifies which IP addresses/interfaces Redis listens on.
+- **Firewalls and network policies:** decide which sources can reach the Redis port over actual network paths.
 
-Mục tiêu là giải thích chính xác **mỗi lớp bảo vệ điều gì, không bảo vệ điều gì**, thiết kế cấu hình theo topology, tự kiểm chứng từ đúng góc nhìn client, phân biệt lỗi connectivity với authentication/TLS và thực hành trên Docker network cô lập.
+The goal is to explain precisely **what each layer protects and does not protect**, design configurations per topology, self-verify from the proper client perspective, distinguish connectivity errors from authentication/TLS errors, and practice on an isolated Docker network.
 
-**Nguyên tắc xuyên suốt:** không công khai Redis trực tiếp lên Internet. Dùng **phòng vệ nhiều lớp**: mạng riêng + firewall/allowlist + bind thích hợp + Redis ACL với quyền tối thiểu + TLS khi cần bảo vệ dữ liệu trên đường truyền + giám sát và vận hành có kiểm soát.
+**Guiding principle:** never expose Redis directly to the Internet. Use **defense in depth**: private network + firewall/allowlist + appropriate bind + least-privilege Redis ACL + TLS when transit data protection is needed + controlled monitoring and operations.
 
-## 1. Vì sao Redis cần được bảo vệ ngay từ lớp mạng?
+## 1. Why must Redis be protected starting at the network layer?
 
-Một Redis dùng cho nền tảng học tập có thể chứa:
+A Redis instance used for a learning platform may hold:
 
-- Cache hồ sơ khóa học, cấu hình hoặc dữ liệu cá nhân.
-- Session, trạng thái đăng nhập và khóa thu hồi token.
-- Counter lượt xem, trạng thái hàng chờ và dữ liệu công việc chưa hoàn tất.
-- Lua script/Redis Functions được phép thực hiện nhiều thao tác cập nhật.
-- Metadata replication, Sentinel hoặc Redis Cluster liên quan hạ tầng.
+- Course profile cache, configurations, or personal data.
+- Sessions, login states, and token revocation keys.
+- View counters, queue states, and incomplete job data.
+- Lua scripts/Redis Functions permitted to perform multiple update operations.
+- Replication, Sentinel, or Redis Cluster metadata tied to infrastructure.
 
-Nếu client không có quyền truy cập nhưng vẫn **kết nối được tới cổng Redis**, kẻ tấn công đã có một điểm tương tác với dịch vụ. Nếu lớp xác thực/phân quyền cấu hình yếu hoặc bỏ trống, rủi ro tăng đáng kể.
+If an unauthorized client can still **connect to the Redis port**, an attacker already has an interaction point with the service. If authentication/authorization is weak or missing, risk increases substantially.
 
-Một phân tích tối thiểu:
+A minimal analysis:
 
-| Tài sản | Điều cần bảo vệ | Hậu quả khi lộ/sai quyền |
+| Asset | What needs protection | Consequences of exposure/wrong privileges |
 | --- | --- | --- |
-| Key/value cache | Tính bí mật và toàn vẹn phù hợp | Rò dữ liệu, sửa dữ liệu sai |
-| Session/token metadata | Quyền truy cập và vòng đời | Chiếm phiên, bypass kiểm soát nghiệp vụ |
-| Streams/queue | Tính toàn vẹn và sẵn sàng | Mất/nhân đôi công việc, gián đoạn xử lý |
-| Redis primary | Khả năng phục vụ ghi | Thay đổi dữ liệu, xóa key, downtime |
-| Replica/Sentinel/Cluster | Topology và cơ chế failover | Mất sẵn sàng, kết nối nhầm node |
-| ACL/TLS secrets | Thông tin xác thực | Truy cập trái phép kéo dài |
+| Key/value cache | Appropriate confidentiality and integrity | Data leakage, incorrect data modification |
+| Session/token metadata | Access rights and lifecycle | Session hijacking, bypassing business controls |
+| Streams/queues | Integrity and availability | Lost/duplicated work, processing disruption |
+| Redis primary | Write serving capability | Data alteration, key deletion, downtime |
+| Replica/Sentinel/Cluster | Topology and failover mechanism | Loss of availability, connecting to wrong node |
+| ACL/TLS secrets | Authentication credentials | Persistent unauthorized access |
 
-**Bảo mật Redis không chỉ là đặt password.** Cần ngăn các đường kết nối không cần thiết *trước khi* client đến bước gửi lệnh hoặc xác thực.
+**Securing Redis is not just setting a password.** Unnecessary connection paths must be blocked *before* a client reaches the command or authentication step.
 
-## 2. Ba lớp không thay thế cho nhau
+## 2. Three layers that do not replace one another
 
 ```mermaid
 flowchart LR
-    A["Java client / nguồn kết nối"] --> B{"Firewall, security group, NetworkPolicy"}
-    B -->|"Cho phép đường mạng"| C{"Redis có lắng nghe IP:port bằng bind?"}
-    B -->|"Chặn"| X["Timeout / network denied"]
-    C -->|"Có"| D{"Protected mode / TLS / ACL"}
-    C -->|"Không"| Y["Không có listener phù hợp"]
-    D -->|"Hợp lệ"| E["Redis command"]
-    D -->|"Từ chối"| Z["DENIED / NOAUTH / WRONGPASS / TLS error"]
+    A["Java client / connection source"] --> B{"Firewall, security group, NetworkPolicy"}
+    B -->|"Network path allowed"| C{"Does Redis listen on IP:port via bind?"}
+    B -->|"Blocked"| X["Timeout / network denied"]
+    C -->|"Yes"| D{"Protected mode / TLS / ACL"}
+    C -->|"No"| Y["No matching listener"]
+    D -->|"Valid"| E["Redis command"]
+    D -->|"Rejected"| Z["DENIED / NOAUTH / WRONGPASS / TLS error"]
 ```
 
-| Lớp | Nơi áp dụng | Câu hỏi được giải quyết | Không giải quyết |
+| Layer | Where applied | Question answered | Does not solve |
 | --- | --- | --- | --- |
-| **Firewall/SG/NetworkPolicy** | Host, cloud, container/orchestrator, router | Nguồn nào được đến Redis? | Redis ACL có cho phép lệnh gì |
-| **`bind`** | Redis process | Redis lắng nghe địa chỉ nội bộ nào? | Có xác thực client hoặc mã hóa dữ liệu không |
-| **Protected mode** | Redis server | Có từ chối kết nối không an toàn ở một số cấu hình mặc định không? | Thay thế firewall, TLS hay ACL đầy đủ |
-| **ACL** | Redis command/identity layer | Ai được chạy lệnh nào, với key/channel nào? | Ngăn packet từ mạng không tin cậy tới listener |
-| **TLS** | Kênh truyền | Mã hóa và xác minh kênh truyền theo cấu hình | Chọn subnet nào được phép kết nối |
+| **Firewall/SG/NetworkPolicy** | Host, cloud, container/orchestrator, router | Which sources may reach Redis? | Which commands Redis ACL permits |
+| **`bind`** | Redis process | Which local addresses does Redis listen on? | Client authentication or data encryption |
+| **Protected mode** | Redis server | Should insecure connections be rejected in certain default configs? | Replacing firewall, TLS, or full ACLs |
+| **ACL** | Redis command/identity layer | Who may run which command on which key/channel? | Preventing packets from untrusted networks reaching listener |
+| **TLS** | Transport channel | Encrypts and verifies channel per configuration | Choosing which subnets may connect |
 
-Mỗi lớp có một ranh giới trách nhiệm. Nếu firewall đã chặn đường vào, Redis không cần xử lý request từ nguồn đó; nếu mạng cho kết nối, ACL và TLS trở thành những lớp kiểm tra tiếp theo.
+Each layer has a boundary of responsibility. If the firewall blocks incoming paths, Redis does not have to process requests from that source; if the network allows connections, ACL and TLS become the next inspection layers.
 
-## 3. Protected mode hoạt động thế nào?
+## 3. How does protected mode work?
 
-Redis có tùy chọn cấu hình:
+Redis provides the configuration option:
 
 ```conf
 protected-mode yes
 ```
 
-**Protected mode không phải một firewall tổng quát.** Trên các phiên bản Redis OSS thông dụng, khi protected mode bật, Redis được chạy theo một kiểu cấu hình **không khai báo địa chỉ `bind` cụ thể** và **default user không yêu cầu mật khẩu**, Redis có cơ chế từ chối những connection không thuộc địa chỉ loopback. Đây là lớp cảnh báo/phòng vệ dành cho trường hợp người vận hành khởi động Redis thiếu cấu hình an toàn.
+**Protected mode is not a general-purpose firewall.** On common Redis OSS versions, when protected mode is enabled and Redis runs in a state **without specific `bind` addresses declared** and the **default user requires no password**, Redis has a mechanism to reject connections from non-loopback addresses. This is a warning/safeguard layer for cases where an operator starts Redis without secure configuration.
 
-**Chi tiết kích hoạt phụ thuộc phiên bản và cấu hình xác thực/ACL.** Không suy ra toàn bộ hành vi chỉ từ một dòng `protected-mode yes`; cần kiểm tra tài liệu Redis của phiên bản triển khai, các địa chỉ được bind, trạng thái default user, ACL và thử từ đúng mạng client.
+**Exact activation details depend on the version and auth/ACL configuration.** Do not infer full behavior solely from a single `protected-mode yes` line; check Redis documentation for the deployed version, bound addresses, default user status, ACLs, and test from the actual client network.
 
-### Điểm dễ hiểu sai nhất
+### The most common misunderstanding
 
-Một cấu hình:
+A configuration:
 
 ```conf
 protected-mode yes
 bind 0.0.0.0
 ```
 
-**không có nghĩa** Redis chỉ cho phép client từ localhost. `bind 0.0.0.0` là khai báo rõ Redis lắng nghe mọi địa chỉ IPv4 của container/host; không được coi protected mode là bộ lọc truy cập theo IP khi người quản trị đã chỉ định lắng nghe như vậy. Cần **firewall, ACL, TLS và phạm vi mạng** để bảo vệ listener.
+**does not mean** Redis allows clients only from localhost. `bind 0.0.0.0` explicitly declares that Redis listens on all IPv4 addresses of the container/host; protected mode must not be treated as an IP access filter when the administrator explicitly specified listening that way. **Firewalls, ACLs, TLS, and network scoping** are needed to protect the listener.
 
-Nếu thêm:
+Adding:
 
 ```conf
 protected-mode no
 ```
 
-thì bạn chủ động tắt một lớp phòng vệ. **Không làm vậy chỉ để sửa lỗi kết nối Java**, đặc biệt khi Redis có thể bị truy cập từ mạng không tin cậy.
+actively disables a safeguard layer. **Do not do this just to fix a Java connection error**, especially when Redis may be reachable from untrusted networks.
 
-### Tại sao protected mode không đủ?
+### Why is protected mode insufficient?
 
-- Không thay thế danh sách IP nguồn được phép.
-- Không thay thế user/password/ACL để kiểm soát command.
-- Không mã hóa lưu lượng hay đảm bảo client kết nối đúng server.
-- Không biết môi trường Docker/Kubernetes/cloud có publish cổng ra đâu.
-- Không thay thế việc giám sát phiên bản, patch, logging và backup.
+- Does not replace an allowlist of permitted source IPs.
+- Does not replace user/password/ACL for command control.
+- Does not encrypt traffic or ensure the client connects to the right server.
+- Is unaware of where Docker/Kubernetes/cloud publishes ports.
+- Does not replace version monitoring, patching, logging, and backups.
 
-**Cách vận hành đúng:** để `protected-mode yes` theo chính sách phù hợp, đồng thời khai báo listener và kiểm soát mạng/xác thực một cách **chủ đích**.
+**Proper operation:** keep `protected-mode yes` per appropriate policy, while **intentionally** declaring listeners and network/authentication controls.
 
-## 4. bind: Redis lắng nghe trên IP/interface nào?
+## 4. bind: which IP/interface does Redis listen on?
 
-`bind` kiểm soát địa chỉ **đích cục bộ** mà Redis mở socket lắng nghe:
+`bind` controls the **local destination** addresses on which Redis opens a listening socket:
 
 ```conf
 bind 127.0.0.1
 ```
 
-Nghĩa là Redis nghe trên IPv4 loopback của **chính host/container chạy Redis**. Một ứng dụng Java chạy ở máy khác không thể truy cập bằng cách dùng IP private của host nếu Redis chỉ bind loopback.
+This means Redis listens on the IPv4 loopback of the **same host/container running Redis**. A Java application on another machine cannot connect using the host's private IP if Redis only binds to loopback.
 
-Các mẫu cấu hình:
+Configuration patterns:
 
-| `bind` | Ý nghĩa thực hành | Đánh giá |
+| `bind` | Practical meaning | Assessment |
 | --- | --- | --- |
-| `bind 127.0.0.1` | Chỉ lắng nghe IPv4 loopback | Phù hợp Redis và client cùng network namespace |
-| `bind 127.0.0.1 ::1` | Lắng nghe IPv4 và IPv6 loopback nếu host hỗ trợ | Phù hợp local-only; kiểm tra IPv6 |
-| `bind 127.0.0.1 10.10.1.20` | Lắng nghe loopback và một IPv4 private có mặt trên máy | Phù hợp server private network có kiểm soát |
-| `bind 10.10.1.20` | Chỉ lắng nghe IP private đó | Cần bảo đảm địa chỉ tồn tại khi khởi động |
-| `bind 0.0.0.0` | Lắng nghe mọi địa chỉ **IPv4** khả dụng | Chỉ dùng khi có network firewall/ACL/TLS phù hợp |
-| `bind ::` | Lắng nghe wildcard IPv6 nếu được cấu hình/hỗ trợ | Cần đánh giá cả khả năng truy cập IPv6 |
+| `bind 127.0.0.1` | Listen only on IPv4 loopback | Suitable when Redis and client share a network namespace |
+| `bind 127.0.0.1 ::1` | Listen on IPv4 and IPv6 loopback if supported | Suitable for local-only; verify IPv6 |
+| `bind 127.0.0.1 10.10.1.20` | Listen on loopback and one private IPv4 present on host | Suitable for controlled private-network servers |
+| `bind 10.10.1.20` | Listen only on that private IP | Ensure address exists at startup |
+| `bind 0.0.0.0` | Listen on all available **IPv4** addresses | Use only with proper network firewall/ACL/TLS |
+| `bind ::` | Listen on IPv6 wildcard if configured/supported | Must also assess IPv6 reachability |
 
-**`0.0.0.0` không phải địa chỉ để Java client kết nối.** Nó là wildcard phía listener. Java phải dùng một địa chỉ thực hoặc tên DNS có thể route được, ví dụ `redis-cache.internal:6379`.
+**`0.0.0.0` is not an address for a Java client to connect to.** It is a listener-side wildcard. Java must use a real, routable IP address or DNS name, such as `redis-cache.internal:6379`.
 
-### Một IP trên host khác không thể bind tùy ý
+### You cannot arbitrarily bind an IP belonging to another host
 
-Nếu host Redis không sở hữu `10.10.1.20`, Redis có thể không mở được listener theo cấu hình này. Kiểm tra địa chỉ thực trên host/network namespace; Docker container thường **không** có IP của Docker host bên trong container.
+If the Redis host does not own `10.10.1.20`, Redis may fail to open the listener under this configuration. Check actual addresses on the host/network namespace; Docker containers typically do **not** have the Docker host's IP inside the container.
 
-### Một lưu ý về thay đổi cấu hình
+### A note on configuration changes
 
-`bind` là cấu hình listener; cần lập kế hoạch restart/redeploy theo cách Redis và platform hỗ trợ. **Đừng cho rằng chạy `CONFIG SET bind ...` trên production sẽ luôn được chấp nhận hoặc đảm bảo đổi listener ngay**. Đọc cấu hình startup, trạng thái socket thực tế và kiểm chứng từ client sau thay đổi.
+`bind` is a listener configuration; plan restarts/redeploys as supported by Redis and your platform. **Do not assume running `CONFIG SET bind ...` in production will always be accepted or guaranteed to swap listeners immediately.** Check startup config, actual socket state, and verify from the client after changes.
 
-## 5. Loopback là loopback của ai?
+## 5. Whose loopback is loopback?
 
-Đây là nguồn gây nhầm lẫn nhiều nhất trong Docker/Kubernetes:
+This is the biggest source of confusion in Docker/Kubernetes:
 
 ```text
-Host máy A:
+Host machine A:
   127.0.0.1 -> Host A
 
 Redis container:
-  127.0.0.1 -> chính Redis container
+  127.0.0.1 -> the Redis container itself
 
 Java container:
-  127.0.0.1 -> chính Java container
+  127.0.0.1 -> the Java container itself
 
-Pod Kubernetes:
-  các container cùng Pod thường chia sẻ network namespace;
-  127.0.0.1 trong cùng Pod có thể tới nhau.
+Kubernetes Pod:
+  containers in the same Pod typically share a network namespace;
+  127.0.0.1 inside the same Pod can reach each other.
 ```
 
-Nếu Redis và Java nằm ở **hai container khác nhau** trên Docker bridge network, Java dùng `127.0.0.1:6379` sẽ trỏ về **Java container**, không phải Redis container.
+If Redis and Java are in **two different containers** on a Docker bridge network, Java using `127.0.0.1:6379` points to the **Java container**, not the Redis container.
 
-Nếu Redis trong container chỉ `bind 127.0.0.1`, một container ngang hàng kết nối tới IP/hostname container Redis có thể bị từ chối do Redis không nghe trên IP đó. **Publish `-p 6379:6379` không tự thay đổi địa chỉ Redis đang bind bên trong container.**
+If Redis inside a container only sets `bind 127.0.0.1`, a peer container connecting to the Redis container's IP/hostname will be refused because Redis does not listen on that IP. **Publishing `-p 6379:6379` does not automatically change the address Redis binds to inside the container.**
 
-### Tự kiểm tra bằng hai hướng
+### Self-check from two directions
 
-1. **Bên trong Redis container:** dùng `redis-cli -h 127.0.0.1 -p 6379 PING`.
-2. **Từ chính network namespace của Java:** thử DNS, TCP/TLS và Redis AUTH theo policy.
+1. **Inside the Redis container:** run `redis-cli -h 127.0.0.1 -p 6379 PING`.
+2. **From Java's actual network namespace:** test DNS, TCP/TLS, and Redis AUTH per policy.
 
-Một lần `PING` thành công từ `docker exec` **không chứng minh** Java container hoặc VM khác kết nối được.
+A successful `PING` from `docker exec` **does not prove** a Java container or another VM can connect.
 
-## 6. Tường lửa: lọc nguồn truy cập vào đúng cổng Redis
+## 6. Firewalls: filtering access sources to the right Redis port
 
-Redis mặc định thường dùng TCP **6379**, nhưng port có thể được thay bằng cấu hình hoặc TLS. Với host/cloud, chính sách mạng nên có nguyên tắc:
+Redis defaults commonly to TCP **6379**, though the port can be changed via config or TLS. For hosts/cloud, network policies should follow these principles:
 
-1. **Deny inbound theo mặc định** đối với Redis từ những nguồn không được tin cậy.
-2. Chỉ cho phép **subnet/host/service identity** thật sự phải giao tiếp với Redis.
-3. Chỉ mở **port và protocol** cần thiết.
-4. Không mở Redis cho `0.0.0.0/0` hoặc `::/0` chỉ để “test cho nhanh”.
-5. Kiểm tra cả firewall host, security group/cloud firewall, routing, Docker port publishing, IPv4/IPv6 và NetworkPolicy nếu có.
-6. Có quy trình ghi nhận và rà soát các ngoại lệ truy cập.
+1. **Default-deny inbound** to Redis from untrusted sources.
+2. Allow only **subnets/hosts/service identities** that genuinely must communicate with Redis.
+3. Open only the required **ports and protocols**.
+4. Never open Redis to `0.0.0.0/0` or `::/0` just for a "quick test."
+5. Check host firewalls, cloud security groups/firewalls, routing, Docker port publishing, IPv4/IPv6, and NetworkPolicies if applicable.
+6. Maintain a process to record and review access exceptions.
 
-### Ví dụ policy
+### Policy example
 
-| Nguồn | Đích | Port | Quyết định |
+| Source | Destination | Port | Decision |
 | --- | --- | --- | --- |
-| Java backend private subnet | Redis primary/private IP | TCP 6379 hoặc TLS port | **Allow** có điều kiện |
-| Redis replica được đăng ký | Redis primary | Cổng replication/Redis thích hợp | **Allow** |
-| Sentinel được triển khai | Redis data node và Sentinel peer | TCP 6379/26379 theo topology | **Allow** có điều kiện |
-| Người dùng Internet | Redis private endpoint | Bất kỳ Redis port | **Deny** |
-| Máy quản trị qua VPN/bastion | Redis management endpoint | Theo quy trình vận hành | **Allow** ngắn hạn/giới hạn |
+| Java backend private subnet | Redis primary/private IP | TCP 6379 or TLS port | **Allow** conditionally |
+| Registered Redis replica | Redis primary | Appropriate replication/Redis port | **Allow** |
+| Deployed Sentinel | Redis data nodes and Sentinel peers | TCP 6379/26379 per topology | **Allow** conditionally |
+| Internet users | Redis private endpoint | Any Redis port | **Deny** |
+| Admin workstation via VPN/bastion | Redis management endpoint | Per operational procedure | **Allow** short-term/restricted |
 
-**Không phải cứ “private IP” là an toàn.** Một subnet private có thể chứa nhiều workload không được quyền đọc/ghi Redis. Hãy hạn chế theo service identity, source security group hoặc IP/subnet nhỏ nhất phù hợp.
+**"Private IP" does not automatically mean safe.** A private subnet may contain workloads unauthorized to read/write Redis. Restrict by service identity, source security group, or smallest appropriate IP/subnet.
 
-## 7. Ví dụ firewall Linux: hiểu trước khi áp dụng
+## 7. Linux firewall example: understand before applying
 
-Trên host Linux có UFW, để **chỉ cho** một subnet ứng dụng đến port Redis (ví dụ minh họa `10.20.10.0/24`):
+On a Linux host with UFW, to allow **only** an application subnet to the Redis port (illustrative example `10.20.10.0/24`):
 
 ```bash
 sudo ufw status verbose
@@ -197,34 +197,34 @@ sudo ufw allow from 10.20.10.0/24 to any port 6379 proto tcp
 sudo ufw status numbered
 ```
 
-**Đây là lệnh thay đổi firewall — không chạy chỉ để đọc bài trên production.** Nó tạo một allow rule; **không tự thiết lập default deny hoặc xóa các allow rule rộng đang tồn tại**. Nếu trước đó firewall đã cho phép mọi nơi truy cập 6379, thêm rule hẹp **không giải quyết** lỗ hổng đó.
+**These are firewall-modifying commands — do not run them on production just while reading this article.** They add an allow rule; **they do not automatically set default-deny or remove existing broad allow rules**. If the firewall previously allowed all sources to 6379, adding a narrow rule **does not fix** that exposure.
 
-Một thiết kế production cần kiểm tra:
+A production design must verify:
 
-- Default inbound policy và các rule ưu tiên/trùng lặp.
-- SSH/VPN/bastion: tránh tự khóa quyền quản trị khi bật/đổi firewall.
-- Cổng SSH, health check, replication và monitoring cần thiết.
-- IPv6 rules tương ứng, không chỉ IPv4.
-- Firewall của cloud và thứ tự xử lý packet qua container bridge.
-- Cửa sổ thay đổi, rollback plan, đối chiếu bằng thử nghiệm từ nguồn được phép lẫn bị chặn.
+- Default inbound policy and rule precedence/overlaps.
+- SSH/VPN/bastion: avoid locking out administrative access when enabling/changing the firewall.
+- Required SSH, health check, replication, and monitoring ports.
+- Corresponding IPv6 rules, not just IPv4.
+- Cloud firewalls and packet traversal order through container bridges.
+- Change windows, rollback plans, and verification via tests from both allowed and blocked sources.
 
-Không tự áp lệnh `ufw enable` hoặc cấu hình deny-all trên remote host đang phục vụ người dùng nếu chưa có cách đảm bảo phiên quản trị/rollback.
+Do not blindly run `ufw enable` or set deny-all on a remote host serving users without ensuring admin session recovery/rollback.
 
 ### Cloud firewall / security group
 
-Ví dụ, security group của Redis chỉ cho phép inbound TCP port Redis từ **security group của Java backend**, thay vì một CIDR rất rộng. Với hệ thống có replica, Sentinel hoặc Cluster, thêm rule nội bộ riêng giữa những node tương ứng. Cloud SG không tự thay Redis ACL/TLS.
+For example, Redis's security group allows inbound TCP on the Redis port only from the **Java backend's security group**, instead of a broad CIDR. For setups with replicas, Sentinel, or Cluster, add dedicated internal rules among the corresponding nodes. Cloud SGs do not replace Redis ACL/TLS.
 
-## 8. Bảo vệ song song IPv4 và IPv6
+## 8. Protecting IPv4 and IPv6 in parallel
 
-Chỉ khóa TCP 6379 trên IPv4 **không đủ** nếu host có địa chỉ IPv6 toàn cục và Redis đang nghe trên IPv6 wildcard.
+Locking down TCP 6379 on IPv4 **is not enough** if the host has a global IPv6 address and Redis listens on the IPv6 wildcard.
 
-Đo trên host Linux trong môi trường được phép:
+Check on a Linux host in an authorized environment:
 
 ```bash
 ss -ltnp
 ```
 
-Nhìn:
+Look for:
 
 ```text
 127.0.0.1:6379   -> IPv4 loopback
@@ -234,56 +234,56 @@ Nhìn:
 [::]:6379        -> IPv6 wildcard
 ```
 
-Đây là **hình thức output minh họa**. Trên Linux, cách socket IPv6 tương tác với IPv4-mapped addresses phụ thuộc option/hệ điều hành; cần kiểm tra kết nối thật thay vì chỉ đoán từ `[::]:6379`.
+This is an **illustrative output format**. On Linux, how IPv6 sockets interact with IPv4-mapped addresses depends on OS options/settings; verify actual connectivity rather than guessing solely from `[::]:6379`.
 
-**Hệ quả:** phải xác minh firewall/SG cả IPv4 và IPv6, DNS A/AAAA, interface thực và cách Redis bind.
+**Implication:** verify firewalls/SGs for both IPv4 and IPv6, DNS A/AAAA records, actual interfaces, and how Redis binds.
 
-## 9. ACL: ai được dùng Redis sau khi kết nối?
+## 9. ACL: who may use Redis after connecting?
 
-Ngay cả khi firewall cho phép đúng Java backend, các container hoặc dịch vụ nội bộ vẫn có thể bị chiếm quyền. Redis 6+ có **ACL users** để hạn chế command và key/channel theo ứng dụng.
+Even when the firewall allows only the Java backend, internal containers or services can still be compromised. Redis 6+ provides **ACL users** to restrict commands and keys/channels per application.
 
-Một ví dụ cấu hình **dùng để giải thích**:
+An **explanatory configuration example**:
 
 ```conf
-# redis.conf, giá trị đường dẫn chỉ là ví dụ
+# redis.conf, path values are examples only
 protected-mode yes
 bind 127.0.0.1 10.10.1.20
 port 6379
 aclfile /etc/redis/users.acl
 ```
 
-Trong ACL file được quản lý bằng secrets mechanism phù hợp:
+Inside an ACL file managed by an appropriate secrets mechanism:
 
 ```text
 user default off
 user appcache on >REPLACE_WITH_LONG_RANDOM_SECRET ~edu:cache:* +ping +get +mget +set +del
 ```
 
-**Không triển khai nguyên mẫu mật khẩu `REPLACE_WITH_LONG_RANDOM_SECRET`.** Tạo secret mạnh riêng, lưu ngoài repo, giới hạn quyền đọc file, rotate định kỳ và không log ra telemetry. Cú pháp ACL trên là minh họa một user được giới hạn theo prefix `edu:cache:*` với một số command. Quyền thực tế phải kiểm tra theo command Redis version, kiểu dữ liệu và command path ứng dụng.
+**Do not deploy the literal password `REPLACE_WITH_LONG_RANDOM_SECRET`.** Generate a dedicated strong secret, store it outside the repository, restrict file read permissions, rotate periodically, and never log it to telemetry. The ACL syntax above illustrates a user restricted to the `edu:cache:*` prefix with specific commands. Actual permissions must be verified against the Redis version's commands, data types, and application command paths.
 
-### Đừng lạm dụng default user
+### Do not abuse the default user
 
-Nếu mọi service đều dùng tài khoản có toàn quyền, một backend bị xâm nhập có thể ảnh hưởng mọi key và chức năng quản trị Redis. Ưu tiên **user riêng cho từng service/role**, giới hạn:
+If every service uses an account with full privileges, one compromised backend can impact every key and Redis admin function. Prefer **a dedicated user per service/role**, restricting:
 
-- Command category hoặc danh sách command thật sự cần.
-- Key patterns được phép đọc và ghi (trên Redis ACL hỗ trợ phân biệt selector/pattern phù hợp).
-- Pub/Sub channels nếu ứng dụng dùng.
-- Quản lý Redis: quyền admin riêng, không nhúng trong application credentials.
+- Command categories or the exact list of actually needed commands.
+- Key patterns permitted for reading and writing (on Redis ACLs supporting read/write selectors/patterns).
+- Pub/Sub channels if used by the application.
+- Redis administration: separate admin privileges, never embedded in application credentials.
 
-Đối với ứng dụng Java chỉ đọc cache, đừng cấp các command thay đổi config, xóa toàn database hoặc quản trị cluster.
+For a Java cache-reading app, never grant commands that alter config, wipe entire databases, or administer the cluster.
 
-### ACL không thay cho tường lửa
+### ACL does not replace a firewall
 
-ACL bảo vệ sau khi socket/TLS handshake đã đến Redis. Nó **không giảm** tổng số kết nối từ nguồn không tin cậy như một firewall đúng nghĩa. Cũng không tự mã hóa nội dung truyền trên mạng.
+ACL enforces protection after the socket/TLS handshake reaches Redis. It **does not reduce** total connections from untrusted sources like a true firewall. Nor does it encrypt payloads transmitted over the network.
 
-## 10. TLS: bảo mật đường truyền
+## 10. TLS: securing the transport path
 
-Khi dữ liệu đi qua mạng giữa nhiều máy, cân nhắc **TLS** để bảo vệ tính bí mật và toàn vẹn kênh truyền. Redis OSS hỗ trợ TLS trên những bản/build được cấu hình phù hợp.
+When data traverses networks between multiple machines, consider **TLS** to protect channel confidentiality and integrity. Redis OSS supports TLS on builds configured appropriately.
 
-Ví dụ tham khảo:
+Reference example:
 
 ```conf
-# Đường dẫn chứng chỉ chỉ là ví dụ, không phải file có sẵn.
+# Certificate paths are examples only, not pre-existing files.
 port 0
 tls-port 6379
 tls-cert-file /etc/redis/tls/redis.crt
@@ -293,52 +293,52 @@ tls-auth-clients yes
 protected-mode yes
 ```
 
-`port 0` là cách tắt listener TCP **không TLS** trong cấu hình này; `tls-port` mở listener có TLS khi Redis hỗ trợ và certificate/secret hợp lệ. Tùy topology, replica, Sentinel, Cluster client và cluster bus có thể cần thêm các tùy chọn TLS tương ứng.
+`port 0` disables the **non-TLS** TCP listener in this configuration; `tls-port` opens a TLS listener when Redis supports it and valid certificates/secrets are present. Depending on topology, replicas, Sentinel, Cluster clients, and the cluster bus may need corresponding TLS options.
 
-**Không dùng `tls-auth-clients yes` nếu chưa có kế hoạch cấp phát chứng chỉ client**, vì client chưa có certificate có thể không kết nối được. Ngược lại, tắt client certificate authentication cũng cần đánh giá yêu cầu bảo mật và phương án ACL.
+**Do not use `tls-auth-clients yes` without a plan to issue client certificates**, as clients without certificates will fail to connect. Conversely, disabling client certificate authentication must be evaluated against security requirements and ACL strategy.
 
-Ví dụ CLI khi có TLS:
+CLI example with TLS:
 
 ```bash
 redis-cli --tls --cacert /path/to/ca.crt -h redis.internal -p 6379 PING
 ```
 
-Tùy cấu hình mTLS, client còn cần `--cert` và `--key`. Không tắt kiểm tra chứng chỉ chỉ để kết nối được. Bên cạnh TLS, **Redis ACL vẫn cần được thiết kế đúng quyền**.
+Depending on mTLS configuration, the client also needs `--cert` and `--key`. Never disable certificate verification just to connect. Alongside TLS, **Redis ACLs must still be properly scoped**.
 
-## 11. Docker: bind trong container khác port publishing ở host
+## 11. Docker: bind inside a container vs. host port publishing
 
-Một Docker network chứa Redis và Java thường có hai tầng:
+A Docker network containing Redis and Java typically has two layers:
 
 ```mermaid
 flowchart LR
-    I["Internet / máy bên ngoài"] --> H{"Docker host published ports?"}
-    H -->|"Có -p"| D["Container Redis IP:6379"]
-    J["Java container cùng network"] --> D
+    I["Internet / external machine"] --> H{"Docker host published ports?"}
+    H -->|"Yes -p"| D["Redis container IP:6379"]
+    J["Java container on same network"] --> D
     D --> B{"Redis bind / TLS / ACL"}
-    H -->|"Không publish"| X["Không có listener host-published qua đường đó"]
+    H -->|"Not published"| X["No host-published listener via that path"]
 ```
 
-### Hai lệnh có nghĩa khác nhau
+### Two commands with different meanings
 
 ```bash
-# Host publish TCP 6379 trên tất cả interface host: RỦI RO.
+# Host publishes TCP 6379 on all host interfaces: RISKY.
 docker run -p 6379:6379 ...
 
-# Host publish chỉ trên IPv4 loopback host:
+# Host publishes only on host IPv4 loopback:
 docker run -p 127.0.0.1:6379:6379 ...
 ```
 
-Đây là **cú pháp minh họa, không phải lệnh Docker hoàn chỉnh**; không dán các dòng có `...` vào terminal. Thứ nhất có thể cho phép truy cập từ các mạng đến được Docker host nếu firewall không chặn. Thứ hai hạn chế điểm publish vào host loopback trong triển khai thông thường, nhưng cần kiểm tra behavior **theo phiên bản Docker và cấu hình networking**: một số phiên bản/cấu hình cũ có những ngoại lệ truy cập cổng publish loopback. **Không coi `127.0.0.1:6379:6379` là sự thay thế tuyệt đối cho firewall.**
+This is **illustrative syntax, not complete Docker commands**; do not paste lines with `...` into a terminal. The first may expose access from networks reaching the Docker host if not blocked by a firewall. The second restricts host publishing to host loopback in typical deployments, though behavior must be checked **against the Docker version and networking configuration**: some older versions/configs had exceptions for loopback-published ports. **Do not treat `127.0.0.1:6379:6379` as an absolute substitute for a firewall.**
 
-### Một nguyên tắc dễ thực hiện
+### An easy principle to follow
 
-Nếu Java và Redis đều chạy trên **cùng Docker network**, thường **không cần publish Redis ra Docker host**. Java có thể dùng tên service/container Redis và cổng bên trong, nhưng Redis phải bind một địa chỉ có thể nhận kết nối qua network đó, và mạng/ACL phải được kiểm soát.
+If Java and Redis run on the **same Docker network**, there is usually **no need to publish Redis to the Docker host**. Java can use the Redis service/container name and internal port, while Redis must bind an address capable of receiving connections on that network, and network/ACL must be controlled.
 
-**Chỉ định `bind 0.0.0.0` trong container không tự tạo host port publishing**, nhưng nó cho phép Redis nghe trên các interface của container. Các container khác trên cùng network có thể là nguồn kết nối; đó là lý do phải giới hạn network membership, auth/TLS và privilege.
+**Specifying `bind 0.0.0.0` inside a container does not create host port publishing**, though it allows Redis to listen on the container's interfaces. Other containers on the same network can act as connection sources; hence network membership, auth/TLS, and privileges must be restricted.
 
-## 12. Docker Compose và phân tách network
+## 12. Docker Compose and network isolation
 
-Một cách phòng vệ là đặt Redis trong **private backend network**, không khai báo `ports` cho service Redis:
+One defensive approach is placing Redis in a **private backend network** without declaring `ports` for the Redis service:
 
 ```yaml
 services:
@@ -349,7 +349,7 @@ services:
       - ./redis.conf:/usr/local/etc/redis/redis.conf:ro
     networks:
       - backend
-    # Không có ports: 6379:6379
+    # No ports: 6379:6379
 
   application:
     image: your-java-app:example
@@ -363,21 +363,21 @@ networks:
   frontend: {}
 ```
 
-Đây là **sơ đồ Compose minh họa**, không chạy nguyên mẫu khi chưa có `redis.conf`, ứng dụng, secrets và network policy đầy đủ. `internal: true` giới hạn kết nối ra/vào theo semantics của Docker network, nhưng **không phải cơ chế ACL cho từng container ở cùng backend network**.
+This is an **illustrative Compose blueprint**, not runnable verbatim without complete `redis.conf`, application, secrets, and network policies. `internal: true` restricts inbound/outbound connectivity per Docker network semantics, but **is not a per-container ACL mechanism within the same backend network**.
 
-Vì vậy cần:
+Therefore, ensure:
 
-1. Không cho các container không tin cậy tham gia backend network.
-2. Không publish Redis port nếu không có yêu cầu được phê duyệt.
-3. Trong Redis container, chọn `bind` phù hợp với network namespace.
-4. Bảo vệ Redis bằng ACL/TLS khi cần, không chỉ dựa vào tên network.
-5. Kiểm chứng từ một container **được phép** và một nguồn **không được phép**.
+1. Untrusted containers are not allowed onto the backend network.
+2. Redis ports are not published without an approved requirement.
+3. Inside the Redis container, choose `bind` appropriate for the network namespace.
+4. Protect Redis with ACL/TLS where needed, not solely by network name.
+5. Verify from an **authorized** container and an **unauthorized** source.
 
-## 13. Kubernetes: Service không phải firewall
+## 13. Kubernetes: Service is not a firewall
 
-Trong Kubernetes, Redis thường đứng sau `Service` kiểu `ClusterIP`. Một Service có địa chỉ nội bộ **không mặc nhiên** giới hạn mọi pod trong cluster; khả năng truy cập còn phụ thuộc CNI và **NetworkPolicy**.
+In Kubernetes, Redis often sits behind a `ClusterIP` `Service`. An internal Service address **does not inherently** restrict all pods in the cluster; reachability depends on the CNI and **NetworkPolicy**.
 
-Mẫu policy **chỉ minh họa nguyên tắc**:
+Policy template **illustrating the principle only**:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -401,51 +401,51 @@ spec:
           port: 6379
 ```
 
-Trong một namespace có default-deny hoặc các NetworkPolicy tương tác, cần đánh giá **tính hợp của các allow rules**: NetworkPolicy thường bổ sung quyền cho phép, không phải rule deny có thứ tự như một số firewall truyền thống. Một policy khác có thể cho phép nguồn rộng hơn. CNI phải hỗ trợ enforcement thì NetworkPolicy mới có hiệu lực.
+In a namespace with default-deny or interacting NetworkPolicies, evaluate the **union of allow rules**: NetworkPolicy generally adds permitted flows rather than acting as ordered deny rules like some traditional firewalls. Another policy might permit a broader source. The CNI must support enforcement for NetworkPolicy to take effect.
 
-### Lưu ý vận hành
+### Operational notes
 
-- Chọn namespace/podSelector đúng workload; một label trùng rộng có thể mở quyền ngoài ý muốn.
-- Nếu client/Redis khác namespace, cấu hình `namespaceSelector`/`podSelector` cẩn thận.
-- Replica, Sentinel, monitoring và Cluster bus cần chính sách riêng theo topology.
-- Không tạo `Service type: LoadBalancer` hoặc `NodePort` cho Redis nếu chưa có yêu cầu, bảo mật và kiểm thử rõ ràng.
-- Redis `bind 127.0.0.1` trong Pod thường **không đáp ứng** kết nối qua ClusterIP của Service từ Pod khác.
-- Nếu Redis và Java nằm cùng Pod và thực sự chia sẻ network namespace, loopback có thể phù hợp; đánh giá security boundary và lifecycle của kiểu triển khai này.
+- Choose namespace/podSelector matching the exact workload; an overly broad shared label can grant unintended access.
+- If client and Redis are in different namespaces, configure `namespaceSelector`/`podSelector` carefully.
+- Replicas, Sentinel, monitoring, and Cluster bus need separate policies per topology.
+- Do not create `Service type: LoadBalancer` or `NodePort` for Redis without explicit need, security controls, and testing.
+- Redis `bind 127.0.0.1` inside a Pod typically **will not serve** connections via a Service ClusterIP from another Pod.
+- If Redis and Java are in the same Pod and actually share a network namespace, loopback may fit; assess the security boundary and lifecycle of that pattern.
 
-## 14. Redis replication, Sentinel và Cluster cần nhiều tuyến mạng hơn
+## 14. Redis replication, Sentinel, and Cluster require more network paths
 
-Không phải mọi topology Redis chỉ sử dụng một cổng:
+Not every Redis topology uses only one port:
 
-| Thành phần | Tuyến giao tiếp | Cổng phổ biến | Điều phải giới hạn |
+| Component | Communication path | Common port | What must be restricted |
 | --- | --- | --- | --- |
-| Client Java → Redis data node | GET/SET và command | TCP 6379 hoặc TLS port | Chỉ client/role được phép |
-| Replica → primary | Replication | Cổng Redis data của primary | Chỉ replica liên quan |
-| Sentinel ↔ Redis data | Monitoring, discovery/reconfiguration | Cổng Redis data | Chỉ Sentinel được phép |
-| Sentinel ↔ Sentinel | Coordination/HELLO | TCP 26379 mặc định cho Sentinel | Chỉ peer Sentinel và client cần discovery |
-| Redis Cluster node ↔ node | Cluster bus/gossip/failover | Thường data port + 10000, ví dụ 16379 | Chỉ node Cluster được phép |
-| Client Cluster → primary/replica | Routing đến đúng node | Cổng Redis data từng node | Client phải route được tới advertised endpoint |
+| Java client → Redis data node | GET/SET and commands | TCP 6379 or TLS port | Only authorized clients/roles |
+| Replica → primary | Replication | Primary's Redis data port | Only relevant replicas |
+| Sentinel ↔ Redis data | Monitoring, discovery/reconfiguration | Redis data port | Only authorized Sentinels |
+| Sentinel ↔ Sentinel | Coordination/HELLO | TCP 26379 default for Sentinel | Only Sentinel peers and clients needing discovery |
+| Redis Cluster node ↔ node | Cluster bus/gossip/failover | Usually data port + 10000, e.g., 16379 | Only Cluster nodes |
+| Cluster client → primary/replica | Routing to the right node | Each node's Redis data port | Client must route to advertised endpoints |
 
-**Không mở cluster bus hoặc Sentinel port ra Internet.** Với cluster bus, port thực tế có thể được cấu hình bằng tham số tương ứng; **không mặc định 16379 nếu data port hoặc cluster-port đã đổi**.
+**Do not expose the cluster bus or Sentinel port to the Internet.** For the cluster bus, the actual port can be configured via its corresponding parameter; **do not assume 16379 if the data port or `cluster-port` has changed**.
 
-### Redis Cluster và địa chỉ advertise
+### Redis Cluster and advertised addresses
 
-Redis Cluster client có thể nhận `MOVED`/`ASK` và địa chỉ node từ topology. Dù client đầu tiên kết nối được entry node, các IP/port mà Cluster công bố phải **truy cập được từ Java** và được firewall cho phép. Nếu IP advertise là IP container không route được từ ứng dụng, lỗi có thể chỉ xuất hiện khi key rơi vào slot thuộc node khác.
+A Redis Cluster client may receive `MOVED`/`ASK` and node addresses from topology. Even if the client connects to an entry node initially, the IPs/ports advertised by the Cluster must be **reachable from Java** and permitted by firewalls. If an advertised IP is an unroutable container IP, errors may only surface when a key hashes to a slot owned by another node.
 
 ### Sentinel discovery
 
-Java client dùng Sentinel có thể hỏi `SENTINEL GET-MASTER-ADDR-BY-NAME` rồi kết nối tới primary được trả về. ACL/firewall phải cho phép cả **tuyến Java → Sentinel** và **Java → Redis primary thực**. Việc Sentinel trả địa chỉ đúng không bảo đảm socket đến primary được firewall cho qua.
+A Java client using Sentinel may query `SENTINEL GET-MASTER-ADDR-BY-NAME` and then connect to the returned primary. ACLs/firewalls must permit both **Java → Sentinel** and **Java → actual Redis primary**. Sentinel returning the right address does not guarantee firewalls pass sockets to the primary.
 
-## 15. Java client: xác thực không phải chỉ đặt host và port
+## 15. Java client: authentication is not just setting host and port
 
-Một ví dụ ứng dụng Redis standalone qua Jedis (chỉ biểu diễn kết nối, **không bao gồm secrets cụ thể**):
+A standalone Redis application example using Jedis (demonstrating connectivity only, **excluding concrete secrets**):
 
 ```java
 import redis.clients.jedis.Jedis;
 
 public class RedisConnectivityProbe {
     public static void main(String[] args) {
-        // Địa chỉ này phải trỏ đến endpoint Redis được phép truy cập.
-        // Ví dụ chỉ dùng khi Redis và JVM ở cùng host/network namespace.
+        // This address must point to an authorized Redis endpoint.
+        // Example only applies when Redis and JVM share the host/network namespace.
         try (Jedis jedis = new Jedis("127.0.0.1", 6379)) {
             System.out.println(jedis.ping());
         }
@@ -453,9 +453,9 @@ public class RedisConnectivityProbe {
 }
 ```
 
-Ví dụ trên chỉ phù hợp với **Redis loopback trong lab hoặc môi trường đã được phép kết nối**. Production phải dùng cấu hình SDK tương ứng để cung cấp **ACL username/password**, TLS/truststore/certificate, timeout, connection pool và host DNS đã được kiểm chứng. Cú pháp constructors và TLS setup thay đổi theo phiên bản Jedis, Lettuce hoặc Spring Data Redis.
+The example above suits only **loopback Redis in a lab or already-permitted environment**. Production must use appropriate SDK configuration providing **ACL username/password**, TLS/truststore/certificates, timeouts, connection pooling, and verified host DNS. Constructor syntax and TLS setup vary across Jedis, Lettuce, and Spring Data Redis versions.
 
-### Cấu hình dạng ý tưởng, không chứa secret
+### Conceptual configuration, containing no secrets
 
 ```text
 redis.endpoint=redis-cache.internal
@@ -467,26 +467,26 @@ redis.connect-timeout=...
 redis.command-timeout=...
 ```
 
-Đây là **tên cấu hình minh họa**, không phải keys chuẩn áp dụng cho mọi Java framework. Không hardcode password vào source code, command line, Docker image, application log hoặc repository.
+These are **illustrative property names**, not standard keys across all Java frameworks. Never hardcode passwords in source code, command lines, Docker images, application logs, or repositories.
 
-### Những kết quả khác nhau cần phân loại
+### Different outcomes to classify
 
-| Kết quả | Lớp vấn đề thường gặp | Bước điều tra |
+| Outcome | Common problem layer | Investigation step |
 | --- | --- | --- |
-| `Connection refused` | Redis không nghe IP/port đó, container/service không hoạt động | `bind`, `ss`, service/pod status |
-| `Connection timed out` | Đường mạng, firewall drop, route, policy | SG, UFW, NetworkPolicy, route |
-| `DENIED Redis is running in protected mode` | Protected mode từ chối nguồn | Cấu hình bind/auth/network; không tắt bừa |
-| `NOAUTH Authentication required` | Kết nối tới Redis nhưng chưa xác thực | ACL user/password từ secret manager |
-| `WRONGPASS` | Thông tin đăng nhập hoặc user không hợp lệ | ACL/config/rotation, không log secret |
-| `NOPERM` | User có auth nhưng không được phép command/key | ACL rule, quyền tối thiểu đúng chức năng |
-| TLS handshake/cert error | Sai protocol, CA, cert/SNI/hostname | Cấu hình TLS và trust chain |
-| `READONLY` trên write | Ghi vào replica thay vì primary | Sentinel/Cluster routing/role |
+| `Connection refused` | Redis not listening on that IP/port, container/service down | `bind`, `ss`, service/pod status |
+| `Connection timed out` | Network path, firewall drop, route, policy | SG, UFW, NetworkPolicy, route |
+| `DENIED Redis is running in protected mode` | Protected mode rejects source | Configure bind/auth/network; do not blindly disable |
+| `NOAUTH Authentication required` | Connected to Redis without authenticating | ACL user/password from secret manager |
+| `WRONGPASS` | Invalid credentials or disabled user | ACL/config/rotation, do not log secret |
+| `NOPERM` | User authenticated but lacks command/key permission | ACL rules, proper functional least privilege |
+| TLS handshake/cert error | Wrong protocol, CA, cert/SNI/hostname | TLS config and trust chain |
+| `READONLY` on write | Writing to a replica instead of primary | Sentinel/Cluster routing/role |
 
-**Không dùng cách xử lý “nếu lỗi thì thử lại bằng user admin”** trong ứng dụng. Hãy sửa role, route hoặc ACL theo nguyên tắc quyền tối thiểu.
+**Never implement "if error, retry as admin user"** in an application. Fix the role, route, or ACL following least privilege.
 
-## 16. Kiểm tra cấu hình Redis đang chạy
+## 16. Inspecting running Redis configuration
 
-Trên Redis được phép quản trị, các lệnh đọc:
+On a Redis instance authorized for administration, read commands:
 
 ```redis
 PING
@@ -500,76 +500,76 @@ INFO clients
 INFO replication
 ```
 
-**Một số CONFIG/ACL command có thể bị ACL hạn chế**; đó là tính năng bảo vệ, không phải dấu hiệu Redis hỏng. Không cấp quyền quản trị cho application user chỉ để dashboard đọc config.
+**Some CONFIG/ACL commands may be restricted by ACL**; that is a security feature, not a sign Redis is broken. Never grant admin permissions to an application user just so a dashboard can read config.
 
-### CONFIG và file config không phải lúc nào cũng giống nhau
+### CONFIG and the config file do not always match
 
-`CONFIG GET` cho biết trạng thái runtime mà server hỗ trợ công bố; file `redis.conf` được dùng khi startup có thể khác nếu một số cấu hình đã được sửa lúc chạy hoặc được cung cấp qua command line/entrypoint. Khi chẩn đoán cần xác định:
+`CONFIG GET` shows the runtime state reported by a supporting server; the `redis.conf` used at startup may differ if settings were changed at runtime or passed via command line/entrypoint. When diagnosing, determine:
 
-1. Redis thực sự đọc file config nào khi khởi động?
-2. Command line arguments hay environment/config operator có override không?
-3. Runtime `CONFIG GET` phản ánh gì?
-4. Socket thực đang lắng nghe những interface nào?
-5. Network/security group/port publishing cho phép những đường nào?
-6. Redis có được restart sau thay đổi file hay không?
+1. Which config file did Redis actually read at startup?
+2. Do command-line arguments or environment/config operators override it?
+3. What does runtime `CONFIG GET` report?
+4. Which interfaces are real sockets listening on?
+5. Which paths do network/security groups/port publishing allow?
+6. Was Redis restarted after file edits?
 
-**Đừng chỉ đọc mỗi một file `redis.conf` rồi khẳng định hệ thống đang dùng đúng cấu hình ấy.**
+**Never read only `redis.conf` and assert the running system uses that exact configuration.**
 
-## 17. Kiểm chứng từ ba góc nhìn: server, client được phép, nguồn bị chặn
+## 17. Verifying from three perspectives: server, allowed client, blocked source
 
-Một quy trình xác minh có bằng chứng:
+An evidence-based verification workflow:
 
 ```mermaid
 flowchart TD
-    A["Đọc redis.conf + runtime CONFIG GET"] --> B["Xem listener thực trên host/container"]
-    B --> C["Thử từ client đúng source network"]
-    C --> D{"Được phép kết nối + AUTH/TLS OK?"}
-    D -->|"Có"| E["Thử command theo ACL tối thiểu"]
-    D -->|"Không"| F["Đối chiếu bind/route/firewall/DNS/TLS"]
-    E --> G["Thử từ nguồn không được phép"]
-    G --> H{"Nguồn bị chặn?"}
-    H -->|"Có"| I["Ghi nhận bằng chứng/pass"]
-    H -->|"Không"| J["BLOCKER: bề mặt mạng mở quá rộng"]
+    A["Read redis.conf + runtime CONFIG GET"] --> B["Check real listeners on host/container"]
+    B --> C["Test from client on proper source network"]
+    C --> D{"Connection + AUTH/TLS OK?"}
+    D -->|"Yes"| E["Test commands per least-privilege ACL"]
+    D -->|"No"| F["Cross-check bind/route/firewall/DNS/TLS"]
+    E --> G["Test from unauthorized source"]
+    G --> H{"Source blocked?"}
+    H -->|"Yes"| I["Record evidence/pass"]
+    H -->|"No"| J["BLOCKER: network surface too broad"]
 ```
 
-### Tại server
+### At the server
 
-Trên Linux host, đọc listener:
+On a Linux host, inspect listeners:
 
 ```bash
 ss -ltnp
 ```
 
-Nếu chạy Docker, xem cấu hình publish **trên đúng container**, và kiểm tra Redis từ network namespace của nó. Nếu dùng Kubernetes, kiểm tra Service endpoint, Pod IP và NetworkPolicy.
+If running Docker, check publish settings **on the exact container**, and test Redis from its network namespace. In Kubernetes, check Service endpoints, Pod IPs, and NetworkPolicies.
 
-### Tại Java client được phép
+### At an authorized Java client
 
-Xác minh:
+Verify:
 
-- DNS trả endpoint thích hợp.
-- TCP/TLS handshake thành công.
-- ACL user xác thực thành công.
-- Lệnh `PING`/`GET` hoặc command được phép chạy.
-- Command **không được phép** thực sự bị `NOPERM` (chỉ trong lab/test account).
+- DNS returns the appropriate endpoint.
+- TCP/TLS handshake succeeds.
+- ACL user authenticates successfully.
+- `PING`/`GET` or permitted commands execute.
+- **Disallowed** commands actually fail with `NOPERM` (only on lab/test accounts).
 
-### Từ nguồn không được phép
+### From an unauthorized source
 
-Xác minh kết nối bị chặn/không có route theo chính sách. **Không quét mạng bên thứ ba**, không dùng công cụ tấn công hoặc dò port diện rộng ngoài phạm vi được ủy quyền. Thử đúng IP/port lab hoặc endpoint thuộc hệ thống bạn quản lý và có sự cho phép.
+Verify connections are blocked/unroutable per policy. **Do not scan third-party networks**, and do not use attack tools or broad port scanners outside authorized scope. Test only lab IPs/ports or endpoints you manage with authorization.
 
-## 18. Lab Docker: Redis chỉ nghe loopback dù cùng Docker network
+## 18. Docker Lab: Redis listening only on loopback despite sharing a Docker network
 
-Lab này minh họa chính xác **`bind` khác firewall/network**. Chỉ dùng **hai loại container lab** trên một Docker network `--internal`, không publish cổng Redis lên host. Không dùng Redis chứa dữ liệu quan trọng.
+This lab demonstrates precisely that **`bind` differs from firewall/network**. Use only **two lab container types** on an `--internal` Docker network, publishing no Redis ports to the host. Do not use Redis instances holding critical data.
 
-### Bước A — Tạo network nội bộ của riêng bài
+### Step A — Create a dedicated internal network for the lab
 
 ```bash
 docker pull redis:7.4
 docker network create --internal redis-security-bind-lab-net
 ```
 
-`--internal` giới hạn kết nối ra/vào theo semantics Docker network; nó **không cấp quyền ACL** giữa các container cùng network. Chỉ sử dụng Docker engine/network riêng cho lab, không gắn thêm workload khác vào network này.
+`--internal` restricts external inbound/outbound connectivity per Docker network semantics; it **does not grant ACLs** between containers on the same network. Use a dedicated Docker engine/network for the lab; do not attach unrelated workloads.
 
-### Bước B — Khởi động Redis chỉ bind loopback
+### Step B — Start Redis bound only to loopback
 
 ```bash
 docker run --name redis-security-loopback-lab --rm \
@@ -581,20 +581,20 @@ docker run --name redis-security-loopback-lab --rm \
 docker exec redis-security-loopback-lab redis-cli -h 127.0.0.1 PING
 ```
 
-**Dự kiến:** Redis CLI chạy **bên trong chính container Redis** trả `PONG`. Lệnh này **không chứng minh** container khác kết nối được; nó chỉ truy cập listener qua loopback của Redis container.
+**Expected:** Redis CLI running **inside the Redis container itself** returns `PONG`. This command **does not prove** another container can connect; it only reaches the listener via the Redis container's loopback.
 
-### Bước C — Thử từ container khác trên cùng network
+### Step C — Try from another container on the same network
 
 ```bash
 docker run --rm --network redis-security-bind-lab-net \
   redis:7.4 redis-cli -h redis-security-loopback-lab -p 6379 PING
 ```
 
-**Kết quả mong đợi:** kết nối không thành công, thường do không có listener trên IP private của Redis container. Trường hợp DNS/network khác biệt có thể cho thông báo lỗi khác. Mục tiêu là **thử từ góc nhìn client khác**, không kiểm tra nội dung secret.
+**Expected result:** connection fails, typically because there is no listener on the Redis container's private IP. Different DNS/network setups may return different error messages. The goal is **testing from another client's perspective**, not inspecting secret contents.
 
-**Giải thích:** Redis đang `bind 127.0.0.1` **bên trong Redis container**, nên một client container khác không thể đến loopback của container Redis chỉ bằng hostname Docker.
+**Explanation:** Redis has `bind 127.0.0.1` **inside the Redis container**, so another client container cannot reach the Redis container's loopback via Docker hostname alone.
 
-### Bước D — Đọc cấu hình runtime của Redis
+### Step D — Read Redis runtime configuration
 
 ```bash
 docker exec redis-security-loopback-lab redis-cli CONFIG GET bind
@@ -603,33 +603,33 @@ docker exec redis-security-loopback-lab redis-cli CONFIG GET port
 docker exec redis-security-loopback-lab redis-cli ACL WHOAMI
 ```
 
-Kỳ vọng `bind` thể hiện địa chỉ loopback, `protected-mode` là `yes`. **Không suy từ giá trị protected mode rằng đây là nguyên nhân duy nhất của việc client container khác bị chặn**: ở lab này, việc không có listener trên IP container đã đủ giải thích.
+Expect `bind` showing the loopback address and `protected-mode` as `yes`. **Do not infer from protected mode that it was the sole reason the other client container was blocked**: in this lab, having no listener on the container IP already explains it.
 
-### Bước E — Không “sửa” bằng cách tắt protected mode
+### Step E — Do not "fix" by disabling protected mode
 
-Lệnh sau **không được thực hiện** trong bài lab:
+The following command **must not be executed** in this lab:
 
 ```text
 CONFIG SET protected-mode no
 ```
 
-Vì Redis vẫn chỉ bind loopback, tắt protected mode **không biến địa chỉ 127.0.0.1 thành listener trên interface Docker**. Đây là một ví dụ vì sao thay đổi sai lớp bảo vệ vừa không sửa nguyên nhân, vừa tạo thói quen vận hành nguy hiểm.
+Because Redis still binds only to loopback, disabling protected mode **does not turn 127.0.0.1 into a listener on the Docker interface**. This illustrates why changing the wrong security layer both fails to fix the root cause and builds dangerous operational habits.
 
-### Bước F — Dọn đúng tài nguyên lab
+### Step F — Clean up exact lab resources
 
 ```bash
 docker stop redis-security-loopback-lab
 docker network rm redis-security-bind-lab-net
 ```
 
-Container được tạo với `--rm` và không gắn volume, nên dữ liệu lab bị bỏ khi stop. **Chỉ dừng/xóa đúng container và network do chính bạn tạo**. Không dùng `FLUSHALL`/`FLUSHDB` hoặc thay cấu hình Redis dùng chung.
+The container was created with `--rm` and no mounted volumes, so lab data is discarded upon stop. **Stop/remove only the exact container and network you created.** Never run `FLUSHALL`/`FLUSHDB` or alter shared Redis configs.
 
-## 19. Một cấu hình remote Redis an toàn cần đủ điều kiện nào?
+## 19. What conditions must a secure remote Redis config meet?
 
-Nếu Java backend ở máy khác **cần** kết nối Redis qua private network, cấu hình phải thay đổi có chủ đích:
+If a Java backend on another machine **needs** to connect to Redis over a private network, configuration must change deliberately:
 
 ```conf
-# redis.conf: minh họa cấu hình riêng cho mạng private
+# redis.conf: illustrative dedicated config for a private network
 bind 127.0.0.1 10.20.1.10
 protected-mode yes
 port 0
@@ -641,148 +641,148 @@ tls-auth-clients yes
 aclfile /etc/redis/users.acl
 ```
 
-**Đây là mẫu ý tưởng**, không phải cấu hình sẵn sàng triển khai: phải bảo đảm `10.20.1.10` là IP thực của Redis host; TLS build/certificates/CA và mTLS của client đã chuẩn bị; ACL file chứa secret mạnh; firewall chỉ cho những source service cần thiết; application kết nối đúng hostname chứng chỉ. **Không tự thay IP/cổng rồi áp vào production** khi chưa kiểm tra đường quản trị, health checks và failover.
+**This is a conceptual template**, not a deployment-ready config: ensure `10.20.1.10` is an actual IP of the Redis host; TLS build/certificates/CA and client mTLS are prepared; the ACL file contains strong secrets; firewalls permit only necessary source services; and the application connects to the proper certificate hostname. **Never swap in IPs/ports and push to production** without checking admin paths, health checks, and failover.
 
-### Một lối suy luận đúng
+### Proper reasoning workflow
 
 ```text
-Yêu cầu: Java từ subnet 10.20.10.0/24 phải kết nối Redis.
+Requirement: Java from subnet 10.20.10.0/24 must connect to Redis.
 
-Bước 1: Redis có IP private 10.20.1.10 thực không?
-Bước 2: bind và TLS listener có sẵn trên IP đó không?
-Bước 3: firewall/SG có CHỈ cho source được duyệt tới cổng không?
-Bước 4: ACL user của Java chỉ có lệnh/key cần dùng không?
-Bước 5: Java có DNS, truststore/client certificate và timeout đúng không?
-Bước 6: thử cả nguồn allow và nguồn deny, rồi ghi kết quả.
+Step 1: Does Redis actually have private IP 10.20.1.10?
+Step 2: Are bind and TLS listener active on that IP?
+Step 3: Does the firewall/SG ONLY allow approved sources to the port?
+Step 4: Does Java's ACL user have only the commands/keys needed?
+Step 5: Does Java have valid DNS, truststore/client certificate, and timeouts?
+Step 6: Test both allowed and denied sources, then record results.
 ```
 
-Không dùng `bind 0.0.0.0` + không ACL + mở public port chỉ vì “môi trường dev”. Nếu cần test từ máy cá nhân, chọn VPN/bastion/tunnel có kiểm soát và scope phù hợp.
+Never use `bind 0.0.0.0` + no ACL + open public port just because "it's a dev environment." To test from a personal machine, use a controlled VPN/bastion/tunnel with appropriate scope.
 
-## 20. Những lỗi cấu hình thường gặp
+## 20. Common configuration errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bước xác minh |
+| Symptom | Possible cause | Verification step |
 | --- | --- | --- |
-| `redis-cli` trong container trả PONG nhưng Java container bị refused | Redis chỉ bind loopback bên trong container | `CONFIG GET bind`, listener trên IP container |
-| Redis protected mode báo DENIED | Cấu hình không đáp ứng điều kiện bảo vệ mặc định của Redis | Bind/auth/ACL và nguồn kết nối |
-| `protected-mode yes` nhưng người ngoài vẫn kết nối được | Bind/network công bố listener, protected mode không phải IP firewall | SG/UFW/Docker publish, ACL/TLS |
-| Đã thêm UFW rule hẹp nhưng port vẫn public | Rule allow rộng đã có, Docker/cloud route khác | Toàn bộ policy effective và các lớp firewall |
-| Java timeout, Redis không ghi log auth | Packet không tới Redis hoặc bị drop | Route, security group, NetworkPolicy |
-| `NOAUTH` hoặc `WRONGPASS` | Sai/missing credentials | Secret manager, ACL config/rotation |
-| `NOPERM` cho `GET` | User auth thành công nhưng thiếu quyền | ACL key pattern và command permission |
-| TLS handshake fail | Client plain TCP vào TLS port hoặc CA/cert mismatch | TLS port, truststore, mTLS |
-| Java kết nối được node A nhưng Redis Cluster redirect lỗi | Node advertise IP không route, thiếu port/data-node firewall | `CLUSTER SHARDS`, `MOVED`/`ASK`, network |
-| Sentinel trả primary nhưng Java không ghi được | Java không route được data endpoint hoặc primary đổi | Sentinel discovery, ACL/TLS, role |
-| Bind tới IP private làm Redis không start | Host/container không sở hữu IP đó | Interface/IP trong network namespace |
-| Host có IPv6 public, policy chỉ chặn IPv4 | Listener IPv6 và firewall v6 chưa kiểm tra | `ss`, IPv6 SG/UFW, DNS AAAA |
-| Docker `-p 127.0.0.1` nhưng tool bên ngoài vẫn truy cập | Engine/networking/version hoặc route khác | Kiểm tra Docker version, firewall và test từ nguồn ngoài |
-| NetworkPolicy không có tác dụng | CNI không thực thi hoặc policy khác allow rộng | CNI, policy effective, label selector |
-| Redis bị OOM/đứt kết nối dù ACL đúng | Quyền truy cập không giải quyết capacity/DoS | RAM, maxmemory, clients, rate limit |
+| `redis-cli` inside container returns PONG but Java container is refused | Redis binds only loopback inside container | `CONFIG GET bind`, listener on container IP |
+| Redis protected mode reports DENIED | Config fails Redis default protection criteria | Bind/auth/ACL and connection source |
+| `protected-mode yes` yet outsiders still connect | Bind/network exposes listener; protected mode is not an IP firewall | SG/UFW/Docker publish, ACL/TLS |
+| Narrow UFW rule added yet port stays public | Broad allow rule already exists, or Docker/cloud routing bypasses | Full effective policy and all firewall layers |
+| Java times out, Redis logs no auth error | Packets do not reach Redis or are dropped | Route, security group, NetworkPolicy |
+| `NOAUTH` or `WRONGPASS` | Wrong/missing credentials | Secret manager, ACL config/rotation |
+| `NOPERM` for `GET` | User auth succeeded but lacks privileges | ACL key patterns and command permissions |
+| TLS handshake fail | Plain TCP client hitting TLS port or CA/cert mismatch | TLS port, truststore, mTLS |
+| Java connects to node A yet Redis Cluster redirects fail | Node advertises unroutable IP, missing port/data-node firewall | `CLUSTER SHARDS`, `MOVED`/`ASK`, network |
+| Sentinel returns primary yet Java cannot write | Java cannot route to data endpoint or primary changed | Sentinel discovery, ACL/TLS, role |
+| Binding to private IP prevents Redis from starting | Host/container does not own that IP | Interfaces/IPs in network namespace |
+| Host has public IPv6, policy blocks only IPv4 | IPv6 listener and v6 firewall unchecked | `ss`, IPv6 SG/UFW, DNS AAAA |
+| Docker `-p 127.0.0.1` yet external tool accesses it | Engine/networking/version or another route | Check Docker version, firewall, test externally |
+| NetworkPolicy has no effect | CNI not enforcing or another policy allows broadly | CNI, effective policies, label selectors |
+| Redis OOMs/disconnects despite proper ACL | Access permissions do not solve capacity/DoS | RAM, maxmemory, clients, rate limits |
 
-**Đừng gom mọi lỗi thành “Redis firewall”.** Kết nối bị từ chối ở TCP, lỗi TLS, thiếu xác thực, thiếu ACL permission và lệnh `READONLY` là các vấn đề ở những lớp khác nhau.
+**Do not lump every error under "Redis firewall."** TCP refusals, TLS failures, missing auth, missing ACL permissions, and `READONLY` errors occur at distinct layers.
 
-## 21. Quan sát vận hành và phát hiện bề mặt mạng ngoài ý muốn
+## 21. Operational observability and detecting unintended network exposure
 
-Một dashboard bảo mật Redis nên theo dõi **cấu hình lắng nghe và khả năng kết nối**, không chỉ metric lưu lượng:
+A Redis security dashboard should monitor **listener configuration and connectivity**, not just traffic metrics:
 
-| Tín hiệu | Nguồn | Hành động khi bất thường |
+| Signal | Source | Action on anomaly |
 | --- | --- | --- |
-| Listener IP/port thay đổi | OS `ss`, config management | So sánh allowlist, change log |
-| Docker published ports mới | Container/orchestration config | Xác định ai phê duyệt |
-| Cloud SG mở rộng | Audit log/IaC drift | Review source CIDR/SG |
-| Kubernetes Service/NetworkPolicy drift | IaC, K8s audit | Kiểm tra từ pod allow/deny |
-| ACL auth failures | Redis logs/metrics phù hợp | Điều tra credential misuse |
-| `connected_clients` tăng bất thường | `INFO clients` | Kiểm tra nguồn, pool và abuse |
-| Network input/output bất thường | `INFO stats` và OS | Xác định client và command mix |
-| TLS errors/cert sắp hết hạn | Logs, cert monitor | Rotate cert theo kế hoạch |
-| Sentinel/Cluster route lỗi | Client logs, topology | Xác minh advertised IP và firewall |
+| Listener IP/port changed | OS `ss`, config management | Compare allowlist, change logs |
+| New Docker published ports | Container/orchestration config | Identify who approved |
+| Cloud SG broadened | Audit log/IaC drift | Review source CIDR/SG |
+| Kubernetes Service/NetworkPolicy drift | IaC, K8s audit | Test from allow/deny pods |
+| ACL auth failures | Appropriate Redis logs/metrics | Investigate credential misuse |
+| `connected_clients` spikes | `INFO clients` | Inspect sources, pools, and abuse |
+| Unusual network input/output | `INFO stats` and OS | Identify client and command mix |
+| TLS errors/certs near expiry | Logs, cert monitor | Rotate certs per schedule |
+| Sentinel/Cluster route errors | Client logs, topology | Verify advertised IPs and firewall |
 
-Tùy phiên bản Redis, có thể dùng một số quan sát liên quan ACL như `ACL LOG` để điều tra lỗi xác thực/phân quyền, nhưng **đây là command quản trị nhạy cảm**; phân quyền, retention và việc xem log phải phù hợp chính sách.
+Depending on Redis version, ACL observations like `ACL LOG` can investigate auth/authorization failures, but **this is a sensitive admin command**; permissions, retention, and log viewing must follow policy.
 
-### Gắn nhãn nguồn bằng chứng
+### Labeling evidence sources
 
-Ví dụ:
+Example:
 
 ```text
 timestamp, environment, redis-node-id, role, listener-ip,
 port, source-service, expected-policy, observed-result
 ```
 
-Không log mật khẩu, private key, token hoặc raw payload Redis trong công cụ giám sát không được bảo vệ.
+Never log passwords, private keys, tokens, or raw Redis payloads into unprotected monitoring tools.
 
-## 22. Runbook khi phát hiện Redis có thể truy cập ngoài ý muốn
+## 22. Runbook when unintended Redis accessibility is discovered
 
-Khi thấy Redis listener hoặc host port mở rộng ngoài dự kiến:
+When an unexpected Redis listener or host port exposure is found:
 
-1. **Xác nhận phạm vi:** endpoint nào, IP IPv4/IPv6 nào, port nào và môi trường nào.
-2. **Không tự thực hiện truy vấn xóa/ghi thử trên production.** Dùng phép kiểm tra kết nối/read-only có quyền và bằng chứng mạng.
-3. **Giới hạn đường vào tại lớp mạng** theo incident/change procedure, tránh làm mất tuyến quản trị/replication hợp lệ.
-4. **Kiểm tra ACL/TLS:** có user không password, quyền quá rộng hoặc certificate không hợp lệ không.
-5. **Xem lịch sử thay đổi:** Docker publish, Compose, Kubernetes Service, Security Group, IaC diff, startup args.
-6. **Điều tra dấu hiệu truy cập trái phép** trong log/ACL log/network telemetry, bảo quản bằng chứng.
-7. **Rotate credentials** và khóa quyền khi xác định secret có thể đã lộ, theo quy trình không gây outage ngoài ý muốn.
-8. **Xác minh lại từ nguồn allow và deny**, gồm IPv4/IPv6 và client Java thật.
-9. **Khôi phục giám sát, backup và kiểm tra dữ liệu** nếu có bằng chứng integrity bị ảnh hưởng.
-10. **Ghi hậu kiểm**: nguyên nhân, ranh giới trách nhiệm, test hồi quy để ngăn lỗi lặp lại.
+1. **Confirm scope:** which endpoint, which IPv4/IPv6 IP, which port, and which environment.
+2. **Do not run destructive write/delete queries on production.** Use authorized connectivity/read-only checks and network evidence.
+3. **Restrict inbound paths at the network layer** per incident/change procedure, avoiding cutting legitimate admin/replication paths.
+4. **Inspect ACL/TLS:** are there passwordless users, overly broad permissions, or invalid certificates?
+5. **Review change history:** Docker publish, Compose, Kubernetes Service, Security Group, IaC diff, startup args.
+6. **Investigate signs of unauthorized access** in logs/ACL logs/network telemetry, preserving evidence.
+7. **Rotate credentials** and lock down privileges if secrets may have leaked, following a zero-surprise-outage procedure.
+8. **Re-verify from allow and deny sources**, covering IPv4/IPv6 and real Java clients.
+9. **Restore monitoring, backups, and verify data** if integrity compromise is evidenced.
+10. **Write post-mortem:** root cause, responsibility boundaries, regression tests to prevent recurrence.
 
-Nếu Redis chứa dữ liệu quan trọng, một lần exposure không thể được “sửa xong” chỉ bằng cách đóng port. Cần đánh giá dấu hiệu đọc/ghi trái phép, trạng thái dữ liệu, credentials và khả năng phục hồi.
+If Redis holds critical data, an exposure is not "fixed" merely by closing the port. Assess signs of unauthorized reads/writes, data integrity, credentials, and recovery options.
 
-## 23. Checklist cấu hình bảo mật trước production
+## 23. Pre-production security configuration checklist
 
-1. **Không có Redis port public** trừ khi có ngoại lệ cực kỳ cụ thể, được thiết kế bảo mật và phê duyệt.
-2. Kiểm tra `bind` theo **địa chỉ thuộc host/container thực**, không dựa vào hostname ở một namespace khác.
-3. Giữ `protected-mode yes` theo baseline và hiểu điều kiện kích hoạt, **không dựa vào nó thay firewall**.
-4. Firewall/SG chỉ allow những nguồn cần thiết; kiểm tra cả IPv4, IPv6 và các rule hiệu lực.
-5. Redis ACL user riêng theo service, **default user** bị hạn chế/tắt phù hợp, quyền command/key tối thiểu.
-6. Secrets sinh ngẫu nhiên, lưu trong secret manager/file được bảo vệ, rotate; không hardcode trong repo.
-7. TLS và kiểm tra certificate/hostname khi threat model yêu cầu; mTLS theo chính sách.
-8. Docker Redis service không dùng `ports` nếu không cần host publish; phân tách networks.
-9. Kubernetes dùng Service/NetworkPolicy/IaC phù hợp, xác minh CNI và policy effective.
-10. Khi dùng replication, Sentinel hoặc Cluster, mở **chính xác** các đường nội bộ cần cho topology.
-11. Node address Redis Cluster/Sentinel công bố **route được từ Java**, không công khai ngoài ranh giới đã duyệt.
-12. Thử connectivity từ client hợp lệ và client bị chặn; một lần PONG nội bộ không đủ.
-13. Kiểm tra `NOAUTH`/`NOPERM`/TLS lỗi riêng, không chữa bằng tắt security controls.
-14. Dùng Redis/OS logs, metrics, audit và alert để phát hiện policy drift và truy cập bất thường.
-15. Có phương án rollback khi đổi firewall để không tự cắt đường quản trị/replication.
-16. Không sử dụng Redis làm nơi lưu secret không cần thiết; áp dụng phân loại dữ liệu, TTL và encryption phù hợp.
-17. Có backup/restore, patching, kiểm thử dependency và incident response; firewall không thay các cơ chế này.
+1. **No public Redis ports** unless an extremely specific, securely designed and approved exception exists.
+2. Verify `bind` matches **actual host/container addresses**, not a hostname in another namespace.
+3. Keep `protected-mode yes` as baseline and understand its triggers, **never relying on it instead of a firewall**.
+4. Firewall/SG permits only necessary sources; verify both IPv4, IPv6, and effective rules.
+5. Dedicated Redis ACL user per service, **`default` user** appropriately restricted/disabled, least-privilege command/key rights.
+6. Secrets generated randomly, stored in protected secret manager/files, rotated; never hardcoded in repos.
+7. TLS and certificate/hostname verification enabled when threat model requires; mTLS per policy.
+8. Docker Redis service omits `ports` unless host publishing is needed; separate networks.
+9. Kubernetes uses proper Service/NetworkPolicy/IaC, verifying CNI and effective policies.
+10. For replication, Sentinel, or Cluster, open **exactly** the internal paths needed by the topology.
+11. Node addresses announced by Redis Cluster/Sentinel are **routable from Java**, not exposed beyond approved boundaries.
+12. Test connectivity from both legitimate clients and blocked sources; a single internal PONG is insufficient.
+13. Diagnose `NOAUTH`/`NOPERM`/TLS errors individually, never fixing them by disabling security controls.
+14. Use Redis/OS logs, metrics, audits, and alerts to detect policy drift and anomalous access.
+15. Maintain a firewall rollback plan so admin/replication paths are not accidentally severed.
+16. Do not use Redis to store unnecessary secrets; apply data classification, TTL, and encryption properly.
+17. Maintain backup/restore, patching, dependency testing, and incident response; firewalls do not replace these mechanisms.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-check questions
 
-1. Redis protected mode khác một network firewall ở điểm nào?
-2. Vì sao `protected-mode yes` không đủ khi Redis đã được cấu hình lắng nghe trên mọi IPv4 interface?
-3. `bind 127.0.0.1` có nghĩa gì khi Redis chạy trong Docker container khác Java container?
-4. Vì sao Docker `-p 6379:6379` không tự làm Redis đang bind loopback nghe trên interface container?
-5. `0.0.0.0` có phải địa chỉ IP để client Java kết nối không?
-6. Khi `bind 10.20.1.10` mà Redis không start, cần kiểm tra điều kiện nào?
-7. Tại sao chỉ chặn IPv4 6379 vẫn có thể để lộ Redis trên IPv6?
-8. UFW allow một subnet hẹp có đủ bảo vệ nếu một allow rule `0.0.0.0/0` vẫn còn không?
-9. Một Redis trong private subnet có cần ACL không? Vì sao?
-10. ACL giới hạn command/key khác firewall giới hạn source IP như thế nào?
-11. Password Redis có tự mã hóa nội dung lệnh truyền qua mạng không?
-12. `port 0` và `tls-port 6379` cùng xuất hiện có ý nghĩa gì?
-13. Vì sao bật `tls-auth-clients yes` có thể làm Java client chưa cấu hình mTLS không kết nối được?
-14. Trong Docker, sự khác nhau giữa `networks` và `ports` là gì?
-15. Vì sao Kubernetes Service `ClusterIP` không đồng nghĩa chỉ một backend pod được kết nối Redis?
-16. NetworkPolicy có thể bị vô hiệu hóa hoặc mở rộng do những điều kiện nào?
-17. Với Redis Sentinel, Java cần kết nối những loại endpoint nào để ghi sau failover?
-18. Redis Cluster thường có cổng cluster bus khác cổng dữ liệu như thế nào?
-19. Vì sao một Java Cluster client kết nối entry node được nhưng vẫn lỗi ở key của shard khác?
-20. Hãy phân biệt `Connection refused`, `timeout`, `DENIED protected mode`, `NOAUTH`, `NOPERM` và TLS certificate error.
-21. Nếu `redis-cli PING` chạy thành công trong Redis container, cần làm gì để chứng minh Java container thật sự được phép kết nối?
-22. Vì sao không được dùng `CONFIG SET protected-mode no` làm bước sửa lỗi đầu tiên?
-23. Khi nghi Redis bị lộ ra Internet, ngoài đóng port còn phải đánh giá những hậu quả gì?
-24. Bạn sẽ thiết kế phép thử allow/deny nào cho Redis trong một private network?
+1. How does Redis protected mode differ from a network firewall?
+2. Why is `protected-mode yes` insufficient once Redis is configured to listen on all IPv4 interfaces?
+3. What does `bind 127.0.0.1` mean when Redis runs in a different Docker container from the Java container?
+4. Why does Docker `-p 6379:6379` not make a loopback-bound Redis listen on the container interface?
+5. Is `0.0.0.0` an IP address for a Java client to connect to?
+6. When `bind 10.20.1.10` prevents Redis from starting, what condition should be checked?
+7. Why can blocking only IPv4 6379 still leave Redis exposed on IPv6?
+8. Does a narrow UFW allow rule protect Redis if a `0.0.0.0/0` allow rule still remains?
+9. Does Redis in a private subnet still need ACLs? Why?
+10. How does ACL restriction of commands/keys differ from firewall restriction of source IPs?
+11. Does a Redis password encrypt command contents transmitted over the network?
+12. What does having both `port 0` and `tls-port 6379` mean?
+13. Why can enabling `tls-auth-clients yes` break a Java client not yet configured for mTLS?
+14. In Docker, what is the difference between `networks` and `ports`?
+15. Why does a Kubernetes `ClusterIP` Service not mean only one backend pod can connect to Redis?
+16. Under what conditions can a NetworkPolicy be ineffective or broadened?
+17. With Redis Sentinel, which types of endpoints must Java connect to in order to write after failover?
+18. How does a Redis Cluster's cluster bus port typically differ from its data port?
+19. Why can a Java Cluster client connect to the entry node yet fail on keys in another shard?
+20. Distinguish `Connection refused`, `timeout`, `DENIED protected mode`, `NOAUTH`, `NOPERM`, and TLS certificate errors.
+21. If `redis-cli PING` succeeds inside the Redis container, what must be done to prove the Java container can actually connect?
+22. Why must `CONFIG SET protected-mode no` not be used as the first troubleshooting step?
+23. When suspecting Redis was exposed to the Internet, what consequences must be assessed besides closing the port?
+24. What allow/deny tests would you design for Redis in a private network?
 
-**Ghi nhớ:** `protected-mode` là **phòng vệ an toàn mặc định cho một số cấu hình Redis thiếu kiểm soát**, còn `bind` quyết định Redis lắng nghe interface cục bộ nào và **firewall/SG/NetworkPolicy** quyết định nguồn mạng nào được tiếp cận. **Không lớp nào tự thay cho ACL hoặc TLS**. Một Redis chỉ `bind 127.0.0.1` trong Docker không được client container khác truy cập qua Docker network; ngược lại, Redis `bind 0.0.0.0` và được publish port có thể tạo bề mặt tấn công rộng nếu network rule sai. Muốn triển khai an toàn, cần cấu hình theo topology, phân quyền tối thiểu, mã hóa khi cần và **kiểm chứng từ góc nhìn server, client được phép và nguồn bị chặn**. Chỉ thay đổi security settings khi có kế hoạch kiểm thử và rollback.
+**Key takeaways:** `protected-mode` is a **default safety guard for certain uncontrolled Redis configurations**, `bind` decides which local interfaces Redis listens on, and **firewalls/SGs/NetworkPolicies** decide which network sources can reach it. **No single layer replaces ACL or TLS.** A Redis instance with only `bind 127.0.0.1` in Docker cannot be reached by other client containers over the Docker network; conversely, Redis with `bind 0.0.0.0` and published ports can expose a wide attack surface if network rules are wrong. To deploy securely, configure per topology, apply least privilege, encrypt where needed, and **verify from the perspectives of server, permitted client, and blocked source**. Modify security settings only with a test and rollback plan.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
-- [Redis security — protected mode, network security, ACL và TLS](https://redis.io/docs/latest/operate/oss_and_stack/management/security/).
-- [Redis configuration — redis.conf và các tùy chọn cấu hình](https://redis.io/docs/latest/operate/oss_and_stack/management/config/).
-- [Redis ACL — phân quyền người dùng và command/key patterns](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/).
-- [Redis TLS — cấu hình kênh bảo mật](https://redis.io/docs/latest/operate/oss_and_stack/management/security/encryption/).
-- [Redis replication — đường kết nối primary/replica](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
-- [Redis Sentinel — discovery và failover](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/).
-- [Redis Cluster specification — node addressing và cluster bus](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
-- [Docker networking — bridge networks và published ports](https://docs.docker.com/engine/network/).
-- [Kubernetes NetworkPolicy — lọc lưu lượng pod](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+- [Redis security — protected mode, network security, ACL, and TLS](https://redis.io/docs/latest/operate/oss_and_stack/management/security/).
+- [Redis configuration — redis.conf and configuration options](https://redis.io/docs/latest/operate/oss_and_stack/management/config/).
+- [Redis ACL — user authorization and command/key patterns](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/).
+- [Redis TLS — configuring secure channels](https://redis.io/docs/latest/operate/oss_and_stack/management/security/encryption/).
+- [Redis replication — primary/replica connection paths](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
+- [Redis Sentinel — discovery and failover](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/).
+- [Redis Cluster specification — node addressing and cluster bus](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
+- [Docker networking — bridge networks and published ports](https://docs.docker.com/engine/network/).
+- [Kubernetes NetworkPolicy — filtering pod traffic](https://kubernetes.io/docs/concepts/services-networking/network-policies/).

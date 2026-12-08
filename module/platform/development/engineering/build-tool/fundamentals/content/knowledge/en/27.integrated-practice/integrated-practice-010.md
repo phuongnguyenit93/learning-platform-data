@@ -1,33 +1,33 @@
-# Tự đánh giá khả năng đọc và giải thích một dự án build chưa quen
+# Self-Assessing Your Ability to Read and Explain an Unfamiliar Build Project
 
-Khi nhận một repository Gradle chưa từng làm việc, mục tiêu đầu tiên không phải là nhớ hết mọi file hay chạy ngay mọi task. Mục tiêu là dựng được một mô hình đủ chính xác về cách dự án được cấu hình, dependency đi qua các project như thế nào, task nào tạo ra sản phẩm và lệnh nào được dùng trong CI.
+When taking over a Gradle repository you have never worked with, the first goal is not to memorize every file or run every task right away. The goal is to construct an accurate enough mental model of how the project is configured, how dependencies flow across projects, which tasks produce outputs, and which commands are used in CI.
 
-Một người đọc build tốt có thể trả lời những câu hỏi thực tế:
+A capable build reader can answer practical questions:
 
-- Đây là một Gradle build đơn hay build nhiều project?
-- Phiên bản Gradle và JVM nào đang được yêu cầu?
-- Plugin và build logic được lấy từ đâu?
-- Source set, dependency và variant nào tạo nên compile/runtime classpath?
-- Task graph của lệnh build chính gồm những bước nào?
-- Output được tạo ở đâu và task nào sở hữu output đó?
-- Test, package, publish và deploy được tổ chức ra sao?
-- Những kết luận nào đã được xác nhận bằng file hoặc lệnh, và những điểm nào vẫn chỉ là giả thuyết?
+- Is this a single Gradle build or a multi-project build?
+- Which Gradle and JVM versions are required?
+- Where do plugins and build logic come from?
+- Which source sets, dependencies, and variants form the compile/runtime classpaths?
+- Which steps make up the task graph of the primary build command?
+- Where are outputs created and which task owns those outputs?
+- How are testing, packaging, publishing, and deployment organized?
+- Which conclusions have been confirmed by files or commands, and which points remain hypotheses?
 
-Bài này đưa ra một phương pháp thực hành để đọc một dự án build chưa quen, từ việc định hướng repository đến việc giải thích toàn bộ luồng build bằng bằng chứng. Cuối bài có một bài tập mô phỏng và thang tự đánh giá để xác định phần kỹ năng đã vững và phần cần luyện thêm.
+This lesson presents a practical method for reading an unfamiliar build project, from orienting in the repository to explaining the entire build flow with evidence. At the end is a simulated exercise and a self-assessment rubric to identify solid skills and areas needing practice.
 
-## 1. Đọc build như một hệ thống có nhiều lớp
+## 1. Reading a Build as a Layered System
 
-Một dự án Gradle thường có nhiều lớp cấu hình. Nếu đọc file theo thứ tự ngẫu nhiên, rất dễ bỏ lỡ quan hệ giữa chúng.
+A Gradle project often has multiple configuration layers. Reading files in random order makes it easy to miss relationships between them.
 
-Có thể chia việc tìm hiểu thành các lớp:
+Investigation can be broken into layers:
 
-1. **Entry point:** Wrapper, Gradle version, JVM và lệnh build.
-2. **Build structure:** settings, root project, subprojects và included builds.
-3. **Build logic:** plugin, convention plugin, version catalog và buildSrc.
-4. **Project model:** source set, configurations, dependencies và variants.
-5. **Task model:** task registration, task graph, input/output và ordering.
-6. **Deliverables:** classes, JAR/WAR, distributions, reports và publication.
-7. **Automation:** CI workflow, cache, artifact handoff và release process.
+1. **Entry point:** Wrapper, Gradle version, JVM, and build commands.
+2. **Build structure:** settings, root project, subprojects, and included builds.
+3. **Build logic:** plugins, convention plugins, version catalogs, and `buildSrc`.
+4. **Project model:** source sets, configurations, dependencies, and variants.
+5. **Task model:** task registrations, task graph, inputs/outputs, and ordering.
+6. **Deliverables:** classes, JAR/WAR, distributions, reports, and publications.
+7. **Automation:** CI workflows, caches, artifact handoffs, and release processes.
 
 ~~~text
 Developer / CI command
@@ -60,15 +60,15 @@ Tests / archives / reports / publications
 CI artifacts and release
 ~~~
 
-Mỗi lớp trả lời một nhóm câu hỏi. Chẳng hạn, settings cho biết project nào thuộc build; build script và plugin cấu hình các project; dependency declarations ảnh hưởng classpath; task graph cho biết các bước được chọn; task outputs và publication xác định sản phẩm cuối.
+Each layer answers a set of questions. For example, `settings` tells which projects belong to the build; build scripts and plugins configure projects; dependency declarations shape classpaths; the task graph shows selected steps; task outputs and publications define final products.
 
-Không nên suy luận toàn bộ build chỉ từ một file build.gradle. Build logic có thể được đặt trong settings, convention plugin, included build hoặc plugin bên ngoài.
+Do not infer the entire build from a single `build.gradle` file. Build logic may reside in settings, convention plugins, included builds, or external plugins.
 
-## 2. Bắt đầu từ repository và Wrapper
+## 2. Starting from the Repository and Wrapper
 
-Trước khi đọc logic chi tiết, hãy xác định root của repository và những file chỉ dẫn cách build.
+Before reading detailed logic, identify the repository root and files directing how the build runs.
 
-Các dấu hiệu thường gặp:
+Common indicators:
 
 ~~~text
 repository/
@@ -85,57 +85,57 @@ repository/
     libs.versions.toml
 ~~~
 
-Không phải repository nào cũng có đủ các file trên. Kotlin DSL dùng settings.gradle.kts và build.gradle.kts. Một số project không có version catalog hoặc root build script.
+Not every repository has all of the files above. Kotlin DSL uses `settings.gradle.kts` and `build.gradle.kts`. Some projects lack a version catalog or root build script.
 
-### Wrapper cho biết Gradle distribution được chọn
+### The Wrapper Tells Which Gradle Distribution Is Selected
 
-Mở gradle/wrapper/gradle-wrapper.properties và tìm distributionUrl.
+Open `gradle/wrapper/gradle-wrapper.properties` and locate `distributionUrl`.
 
-Ví dụ:
+Example:
 
 ~~~~properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-8.10.2-bin.zip
 ~~~~
 
-Giá trị này cho biết Wrapper sẽ dùng Gradle distribution nào. Nó là bằng chứng quan trọng khi đọc plugin API, syntax và khả năng tương thích.
+This value tells which Gradle distribution the Wrapper uses. It is critical evidence when reading plugin APIs, syntax, and compatibility.
 
-Ưu tiên Wrapper khi chạy build của repository:
+Prefer the Wrapper when running repository builds:
 
 ~~~~shell
 ./gradlew --version
 ~~~~
 
-Trên Windows:
+On Windows:
 
 ~~~~powershell
 .\gradlew.bat --version
 ~~~~
 
-Kết quả giúp xác định Gradle version và JVM thực tế được dùng trong lần chạy. Đừng mặc định version Gradle cài toàn hệ thống là version của project.
+The output identifies the Gradle version and actual JVM used for that run. Do not assume a globally installed Gradle version matches the project's version.
 
-### Phân biệt Wrapper với JVM
+### Distinguishing the Wrapper from the JVM
 
-Wrapper chọn Gradle distribution. JVM chạy Gradle cần đáp ứng yêu cầu của Gradle version đó. Java toolchain có thể chọn JDK khác cho compile hoặc test.
+The Wrapper selects the Gradle distribution. The JVM running Gradle must satisfy that Gradle version's requirements. A Java toolchain can select a different JDK for compiling or testing.
 
-Khi đọc project, ghi nhận riêng:
+When reading a project, record separately:
 
 - Gradle Wrapper version.
-- JVM chạy Gradle daemon.
-- Java toolchain được cấu hình cho compile/test.
-- JDK tối thiểu mà project tuyên bố hỗ trợ.
-- JVM mà IDE hoặc CI runner sử dụng.
+- JVM running the Gradle daemon.
+- Java toolchain configured for compile/test.
+- Minimum JDK the project claims to support.
+- JVM used by the IDE or CI runner.
 
-Một dòng java version trong terminal không tự chứng minh Gradle dùng cùng JDK. Hãy kiểm tra output của Wrapper và cấu hình liên quan.
+A single Java version line in the terminal does not prove Gradle uses the same JDK. Check Wrapper output and relevant configuration.
 
-### Đừng chạy build trước khi hiểu môi trường
+### Do Not Run the Build Before Understanding the Environment
 
-Nếu project cần credential, service hoặc property nội bộ, một lệnh build toàn diện có thể thất bại vì thiếu điều kiện môi trường. Đầu tiên hãy đọc README hoặc hướng dẫn trong repository, sau đó chọn lệnh kiểm tra phù hợp.
+If the project requires credentials, services, or internal properties, a full build command might fail due to missing environment conditions. First read the `README` or repository instructions, then choose appropriate inspection commands.
 
-## 3. Xác định root project và cấu trúc build
+## 3. Identifying the Root Project and Build Structure
 
-File settings.gradle hoặc settings.gradle.kts là điểm bắt đầu để hiểu build gồm những project nào.
+The `settings.gradle` or `settings.gradle.kts` file is the starting point for understanding which projects belong to the build.
 
-Ví dụ:
+Example:
 
 ~~~~groovy
 rootProject.name = 'commerce-platform'
@@ -146,7 +146,7 @@ include 'application'
 include 'integration-tests'
 ~~~~
 
-Cấu trúc thư mục có thể tương ứng:
+Directory layout might correspond as:
 
 ~~~~text
 commerce-platform/
@@ -162,83 +162,83 @@ commerce-platform/
     build.gradle
 ~~~~
 
-Từ đây có thể đưa ra giả thuyết ban đầu:
+From here, initial hypotheses can be formed:
 
-- domain chứa model hoặc API lõi.
-- service phụ thuộc domain.
-- application kết hợp các thành phần để chạy ứng dụng.
-- integration-tests kiểm tra tích hợp.
+- `domain` holds core models or APIs.
+- `service` depends on `domain`.
+- `application` combines components to run the application.
+- `integration-tests` tests integration.
 
-Nhưng tên project không chứng minh trách nhiệm thực tế. Cần xác nhận qua build script, source tree, dependency declarations và task.
+However, project names do not prove actual responsibilities. Confirm via build scripts, source trees, dependency declarations, and tasks.
 
-### Dùng lệnh projects
+### Using the projects Command
 
 ~~~~shell
 ./gradlew projects
 ~~~~
 
-Lệnh này liệt kê root project và các subproject Gradle đã nhận diện. Nó hữu ích khi thư mục không phản ánh trực tiếp project path hoặc settings có ánh xạ projectDir tùy chỉnh.
+This command lists the root project and subprojects recognized by Gradle. It is useful when directories do not directly reflect project paths or settings use custom `projectDir` mappings.
 
-Ví dụ settings có thể ánh xạ:
+For example, settings might map:
 
 ~~~~groovy
 include 'domain'
 project(':domain').projectDir = file('modules/core-domain')
 ~~~~
 
-Project path là :domain, dù thư mục thật là modules/core-domain.
+The project path is `:domain`, even though the actual directory is `modules/core-domain`.
 
-### Included build và composite build
+### Included Builds and Composite Builds
 
-Settings có thể include một build khác:
+Settings can include another build:
 
 ~~~~groovy
 includeBuild('build-logic')
 ~~~~
 
-Included build có lifecycle và settings riêng. Nó thường được dùng để phát triển convention plugin hoặc build logic dùng chung.
+An included build has its own lifecycle and settings. It is commonly used to develop convention plugins or shared build logic.
 
-Khi thấy includeBuild, hãy xác định:
+When seeing `includeBuild`, determine:
 
-- Đường dẫn included build.
-- Mục đích của build đó.
-- Nó cung cấp plugin, dependency substitution hay component nào.
-- Nó có được dùng trong build chính hoặc chỉ trong plugin management không.
+- Path of the included build.
+- Purpose of that build.
+- Whether it provides plugins, dependency substitutions, or components.
+- Whether it is used in the main build or only in plugin management.
 
-Đừng nhầm included build với subproject. Subproject thuộc cùng Gradle build; included build là một build riêng được kết nối với build hiện tại.
+Do not confuse an included build with a subproject. Subprojects belong to the same Gradle build; an included build is a separate build connected to the current build.
 
-### Dựng bản đồ project
+### Building a Project Map
 
-Sau khi đọc settings và xem kết quả projects, tạo bảng tạm:
+After reading settings and checking `projects` output, create a temporary table:
 
-| Project path | Thư mục | Vai trò dự kiến | Bằng chứng cần tìm |
+| Project path | Directory | Expected Role | Evidence to Find |
 |---|---|---|---|
-| :domain | domain/ | API/model lõi | Plugin, source, public types |
-| :service | service/ | Logic nghiệp vụ | Dependency tới domain, task |
-| :application | application/ | Ứng dụng chạy được | Application plugin, main class |
-| :integration-tests | integration-tests/ | Kiểm thử tích hợp | Test source set, runtime dependency |
+| `:domain` | `domain/` | Core API/model | Plugins, sources, public types |
+| `:service` | `service/` | Business logic | Dependency on domain, tasks |
+| `:application` | `application/` | Runnable application | Application plugin, main class |
+| `:integration-tests` | `integration-tests/` | Integration testing | Test source sets, runtime dependencies |
 
-Đây là bản đồ để định hướng đọc, không phải kết luận cuối cùng.
+This map guides reading, not final conclusions.
 
-## 4. Tìm build logic dùng chung
+## 4. Finding Shared Build Logic
 
-Trong dự án lớn, build.gradle của từng module có thể rất ngắn vì phần lớn logic được đưa vào plugin hoặc convention plugin.
+In large projects, individual module `build.gradle` files can be very short because most logic lives in plugins or convention plugins.
 
-Các vị trí nên tìm:
+Places to look:
 
-- buildSrc/
-- build-logic/
-- gradle/
-- settings.gradle(.kts)
-- pluginManagement trong settings
-- plugins block trong từng project
-- Included builds được khai báo trong settings
+- `buildSrc/`
+- `build-logic/`
+- `gradle/`
+- `settings.gradle(.kts)`
+- `pluginManagement` in settings
+- `plugins` block in each project
+- Included builds declared in settings
 
-### BuildSrc
+### buildSrc
 
-buildSrc là một build đặc biệt mà Gradle tự nhận diện để cung cấp build logic cho build chính. Nó có thể chứa plugin, task type, extension và helper code.
+`buildSrc` is a special build automatically recognized by Gradle to supply build logic to the main build. It can contain plugins, task types, extensions, and helper code.
 
-Ví dụ:
+Example:
 
 ~~~~text
 buildSrc/
@@ -249,7 +249,7 @@ buildSrc/
         JavaLibraryConventionPlugin.kt
 ~~~~
 
-Nếu một project dùng:
+If a project uses:
 
 ~~~~kotlin
 plugins {
@@ -257,21 +257,21 @@ plugins {
 }
 ~~~~
 
-nhưng không thấy plugin đó trong plugin portal hoặc plugin repository, hãy tìm trong buildSrc hoặc included build.
+yet that plugin is absent from the plugin portal or plugin repositories, look inside `buildSrc` or included builds.
 
-### Convention plugin
+### Convention Plugins
 
-Convention plugin đóng gói cấu hình dùng chung, chẳng hạn:
+Convention plugins encapsulate shared configuration, such as:
 
-- Java toolchain và compiler options.
-- Test framework.
+- Java toolchain and compiler options.
+- Test frameworks.
 - Dependency constraints.
-- Checkstyle hoặc static analysis.
+- Checkstyle or static analysis.
 - Publication metadata.
-- Quy tắc source set.
-- Cấu hình cache hoặc reproducibility.
+- Source set conventions.
+- Cache or reproducibility settings.
 
-Ví dụ plugin convention:
+Example convention plugin:
 
 ~~~~kotlin
 class AcmeJavaLibraryPlugin : Plugin<Project> {
@@ -291,13 +291,13 @@ class AcmeJavaLibraryPlugin : Plugin<Project> {
 }
 ~~~~
 
-Khi project áp dụng plugin này, một phần cấu hình không nằm trong build.gradle của project. Vì vậy, muốn giải thích compile behavior phải lần theo plugin implementation.
+When a project applies this plugin, part of the configuration does not reside in the project's `build.gradle`. Therefore, explaining compile behavior requires tracing into the plugin implementation.
 
-### Version catalog
+### Version Catalog
 
-File gradle/libs.versions.toml có thể tập trung version và alias dependency.
+`gradle/libs.versions.toml` can centralize versions and dependency aliases.
 
-Ví dụ:
+Example:
 
 ~~~~toml
 [versions]
@@ -312,7 +312,7 @@ slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 spring-boot = { id = "org.springframework.boot", version = "3.3.5" }
 ~~~~
 
-Build script có thể dùng alias:
+Build scripts can use aliases:
 
 ~~~~kotlin
 dependencies {
@@ -321,46 +321,46 @@ dependencies {
 }
 ~~~~
 
-Khi thấy alias, hãy lần về version catalog để xác định tọa độ và version thực tế. Nếu version được quản lý qua platform, constraint hoặc plugin logic, cần tiếp tục lần theo nguồn đó.
+When seeing an alias, trace back to the version catalog to determine actual coordinates and versions. If versions are managed via platforms, constraints, or plugin logic, continue tracing to those sources.
 
-### Tìm nơi cấu hình version
+### Finding Where Versions Are Configured
 
-Không phải version nào cũng nằm trong libs.versions.toml. Tìm cả:
+Not every version resides in `libs.versions.toml`. Also check:
 
-- Plugin version trong settings hoặc plugins block.
-- gradle.properties.
-- Build logic convention.
-- Platform/BOM.
+- Plugin versions in settings or `plugins` blocks.
+- `gradle.properties`.
+- Build logic conventions.
+- Platforms/BOMs.
 - Dependency constraints.
 - Dependency locking files.
-- Version được truyền từ CI qua -P hoặc environment variable.
+- Versions passed from CI via `-P` or environment variables.
 
-Mục tiêu là xác định version cuối cùng được resolve, không chỉ tìm chuỗi version đầu tiên xuất hiện.
+The goal is identifying the final resolved version, not merely stopping at the first version string spotted.
 
-## 5. Đọc plugin để hiểu khả năng của từng project
+## 5. Reading Plugins to Understand Each Project's Capabilities
 
-Plugin định hình nhiều phần của project model và lifecycle task.
+Plugins shape many parts of the project model and lifecycle tasks.
 
-Một số plugin thường gặp:
+Common plugins:
 
-| Plugin | Điều thường cung cấp |
+| Plugin | What It Usually Provides |
 |---|---|
-| java | Java source sets, compile/test/JAR tasks |
-| java-library | Java library component và API/implementation configurations |
-| application | Cấu hình main class và distribution/application tasks |
-| war | WAR packaging |
-| maven-publish | Publication và publish tasks |
-| java-gradle-plugin | Cấu trúc phát triển Gradle plugin |
-| jacoco | Coverage instrumentation/report tasks |
-| checkstyle | Static analysis task |
-| org.springframework.boot | Spring Boot packaging và boot tasks |
-| base | Lifecycle tasks như clean, assemble, check |
+| `java` | Java source sets, compile/test/JAR tasks |
+| `java-library` | Java library component and `api`/`implementation` configurations |
+| `application` | Main class configuration and distribution/application tasks |
+| `war` | WAR packaging |
+| `maven-publish` | Publications and publish tasks |
+| `java-gradle-plugin` | Gradle plugin development structure |
+| `jacoco` | Coverage instrumentation/report tasks |
+| `checkstyle` | Static analysis tasks |
+| `org.springframework.boot` | Spring Boot packaging and boot tasks |
+| `base` | Lifecycle tasks such as `clean`, `assemble`, `check` |
 
-Plugin bên thứ ba có thể thêm extension, configuration và task riêng.
+Third-party plugins can add their own extensions, configurations, and tasks.
 
-### Phân biệt plugin được áp dụng trực tiếp và plugin được áp dụng qua convention
+### Distinguishing Directly Applied Plugins from Convention-Applied Plugins
 
-Ví dụ:
+Example:
 
 ~~~~kotlin
 plugins {
@@ -368,13 +368,13 @@ plugins {
 }
 ~~~~
 
-Project không viết id("java-library"), nhưng convention plugin có thể áp dụng nó. Khi đó các task compileJava, test và jar vẫn xuất hiện.
+The project does not write `id("java-library")`, yet the convention plugin may apply it. Then tasks `compileJava`, `test`, and `jar` still appear.
 
-Để hiểu project, hãy đọc implementation của convention plugin hoặc tài liệu nội bộ tương ứng. Đừng kết luận rằng project không dùng Java plugin chỉ vì build.gradle không khai báo trực tiếp.
+To understand the project, read the convention plugin's implementation or corresponding internal docs. Do not conclude a project lacks the Java plugin just because `build.gradle` does not declare it directly.
 
-### Tìm plugin resolution
+### Finding Plugin Resolution
 
-Plugin DSL có thể dùng repository được cấu hình trong settings:
+The Plugin DSL can use repositories configured in settings:
 
 ~~~~kotlin
 pluginManagement {
@@ -385,13 +385,13 @@ pluginManagement {
 }
 ~~~~
 
-Nếu plugin không tìm thấy, kiểm tra pluginManagement và version trước. Dependency repository trong project không tự động thay thế plugin repository.
+If a plugin is not found, inspect `pluginManagement` and versions first. Project dependency repositories do not automatically substitute for plugin repositories.
 
-## 6. Đọc source tree và source sets
+## 6. Reading Source Trees and Source Sets
 
-Sau khi hiểu project structure và plugin, xác định code được biên dịch từ đâu.
+After understanding project structure and plugins, determine where code is compiled from.
 
-Với Java plugin, cấu trúc mặc định thường là:
+With the Java plugin, the default layout is usually:
 
 ~~~~text
 src/
@@ -403,7 +403,7 @@ src/
     resources/
 ~~~~
 
-Các source set bổ sung có thể được tạo:
+Additional source sets can be created:
 
 ~~~~text
 src/
@@ -415,20 +415,20 @@ src/
     resources/
 ~~~~
 
-Source set ảnh hưởng task compile, runtime classpath và output directory.
+Source sets affect compile tasks, runtime classpaths, and output directories.
 
-### Source set mặc định
+### Default Source Sets
 
-| Source set | Source | Task thường gặp |
+| Source Set | Sources | Common Tasks |
 |---|---|---|
-| main | src/main/java, src/main/resources | compileJava, processResources, classes |
-| test | src/test/java, src/test/resources | compileTestJava, processTestResources, testClasses, test |
+| `main` | `src/main/java`, `src/main/resources` | `compileJava`, `processResources`, `classes` |
+| `test` | `src/test/java`, `src/test/resources` | `compileTestJava`, `processTestResources`, `testClasses`, `test` |
 
-Tên và task có thể thay đổi theo plugin hoặc custom configuration.
+Names and tasks can vary by plugin or custom configuration.
 
-### Source set bổ sung
+### Additional Source Sets
 
-Một project có thể khai báo integration test:
+A project can declare integration tests:
 
 ~~~~groovy
 sourceSets {
@@ -442,50 +442,50 @@ sourceSets {
 }
 ~~~~
 
-Đây mới là một phần cấu hình source set. Để chạy integration test đúng cách, project còn cần configuration dependency, Test task và quan hệ lifecycle tương ứng.
+This is only part of configuring a source set. To run integration tests properly, the project also needs dependency configurations, a `Test` task, and corresponding lifecycle wiring.
 
-Khi đọc source set bổ sung, tìm:
+When reading an additional source set, look for:
 
 - Source directories.
 - Compile classpath.
 - Runtime classpath.
 - Dependency configurations.
-- Task compile/test được tạo.
-- Task nào gắn vào check hoặc build.
-- Output directory và report location.
+- Generated compile/test tasks.
+- Which tasks attach to `check` or `build`.
+- Output directories and report locations.
 
-### Generated source
+### Generated Sources
 
-Source code có thể được tạo bởi task generator thay vì nằm trong repository.
+Source code may be produced by generator tasks instead of sitting in the repository.
 
-Tìm:
+Look for:
 
-- sourceSets hoặc java.srcDir.
-- outputDirectory của generator.
-- TaskProvider output được nối vào source set.
-- Annotation processor.
-- Code generation plugin.
-- Thư mục build/generated.
+- `sourceSets` or `java.srcDir`.
+- Generator's `outputDirectory`.
+- `TaskProvider` outputs wired into source sets.
+- Annotation processors.
+- Code generation plugins.
+- `build/generated` directory.
 
-Nếu generated source nằm trong build directory, hãy tìm task tạo nó. Không giả định file đã có sẵn trong checkout.
+If generated sources reside inside the build directory, find the task creating them. Do not assume files pre-exist in the checkout.
 
-## 7. Hiểu dependency configurations
+## 7. Understanding Dependency Configurations
 
-Khai báo dependency chỉ là điểm bắt đầu. Cần biết dependency phục vụ compile, runtime, test hay một mục đích khác.
+Dependency declarations are only the starting point. You must know whether a dependency serves compile, runtime, test, or another purpose.
 
-Với Java Library plugin, các configuration thường gặp:
+With the Java Library plugin, common configurations include:
 
-| Configuration | Vai trò khái quát |
+| Configuration | General Role |
 |---|---|
-| api | Dependency thuộc API được công bố cho consumer |
-| implementation | Dependency phục vụ implementation |
-| compileOnly | Cần khi compile nhưng không được đưa vào runtime classpath theo cách thông thường |
-| runtimeOnly | Chỉ cần ở runtime |
-| testImplementation | Dependency cho test compile/runtime |
-| testRuntimeOnly | Dependency chỉ cần khi chạy test |
-| annotationProcessor | Processor chạy trong compile |
+| `api` | Dependency belonging to the API published to consumers |
+| `implementation` | Dependency serving implementation |
+| `compileOnly` | Needed at compile time yet excluded from runtime classpath normally |
+| `runtimeOnly` | Needed only at runtime |
+| `testImplementation` | Dependency for test compile/runtime |
+| `testRuntimeOnly` | Dependency needed only when running tests |
+| `annotationProcessor` | Processor running during compilation |
 
-Ví dụ:
+Example:
 
 ~~~~kotlin
 dependencies {
@@ -496,49 +496,49 @@ dependencies {
 }
 ~~~~
 
-Để giải thích classpath, cần biết configuration cụ thể chứ không chỉ đọc tên thư viện.
+To explain classpaths, know the exact configuration rather than just reading library names.
 
-### api và implementation
+### api and implementation
 
-Nếu public API của thư viện dùng type từ một dependency khác, dependency đó có thể cần được khai báo bằng api. implementation dành cho dependency nội bộ mà consumer không cần nhìn thấy trên compile API.
+If a library's public API uses types from another dependency, that dependency may need declaring with `api`. `implementation` is for internal dependencies that consumers do not need to see on their compile API.
 
-Cách chọn configuration ảnh hưởng cả compilation của consumer và metadata publication.
+Choosing configurations affects both consumer compilation and publication metadata.
 
-### Dependency graph
+### Dependency Graph
 
-Dùng:
+Use:
 
 ~~~~shell
 ./gradlew :application:dependencies --configuration runtimeClasspath
 ~~~~
 
-Hoặc:
+Or:
 
 ~~~~shell
 ./gradlew :application:dependencies --configuration compileClasspath
 ~~~~
 
-Lệnh dependencies cho biết dependency tree của configuration được chọn.
+The `dependencies` command shows the dependency tree of the selected configuration.
 
-Khi cần hiểu tại sao một version được chọn:
+When needing to understand why a version was selected:
 
 ~~~~shell
 ./gradlew :application:dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
 ~~~~
 
-Dependency insight có thể chỉ ra:
+Dependency insight can reveal:
 
-- Dependency được yêu cầu từ đâu.
-- Version nào được chọn.
+- Where the dependency is requested from.
+- Which version was selected.
 - Conflict resolution.
-- Constraint hoặc rule ảnh hưởng.
-- Vì sao một version bị nâng hoặc hạ.
+- Influencing constraints or rules.
+- Why a version was upgraded or downgraded.
 
-Không cần dump toàn bộ dependency graph ngay từ đầu. Chọn configuration liên quan đến câu hỏi đang điều tra.
+Do not dump the entire dependency graph upfront. Pick the configuration relevant to the question being investigated.
 
-### Project dependency
+### Project Dependencies
 
-Trong multi-project build:
+In multi-project builds:
 
 ~~~~kotlin
 dependencies {
@@ -546,83 +546,83 @@ dependencies {
 }
 ~~~~
 
-Điều này tạo quan hệ component giữa project consumer và producer. Gradle chọn variant phù hợp và nối các task cần để tạo output component.
+This creates a component relationship between consumer and producer projects. Gradle picks the matching variant and wires tasks needed to build component outputs.
 
-Project dependency khác với việc tự gọi task của project khác hoặc đọc file từ build directory của project khác.
+A project dependency differs from directly calling another project's task or reading files out of another project's build directory.
 
-## 8. Hiểu variants và attributes ở mức cần thiết
+## 8. Understanding Variants and Attributes at the Needed Level
 
-Gradle component có thể công bố nhiều variants. Mỗi variant mô tả cách component được sử dụng, ví dụ compile hoặc runtime, cùng attributes và artifact.
+Gradle components can expose multiple variants. Each variant describes how the component is used, such as compile or runtime, along with attributes and artifacts.
 
-Một số attribute thường gặp:
+Common attributes:
 
-- Usage: java-api hoặc java-runtime.
-- Category: library, platform, documentation.
-- LibraryElements: jar, classes hoặc dạng khác.
+- Usage: `java-api` or `java-runtime`.
+- Category: `library`, `platform`, `documentation`.
+- LibraryElements: `jar`, `classes`, or other forms.
 - Target JVM version.
-- Bundling hoặc custom attributes.
+- Bundling or custom attributes.
 
-Ví dụ một project Java library có thể cung cấp API variant và runtime variant. Consumer compile chọn API variant; runtime chọn runtime variant.
+For example, a Java library project can provide an API variant and a runtime variant. Compile consumers pick the API variant; runtime picks the runtime variant.
 
-Nếu thấy lỗi no matching variant, cần đọc cả phía consumer và producer:
+If encountering a "no matching variant" error, inspect both consumer and producer sides:
 
-1. Consumer configuration yêu cầu attributes nào?
-2. Producer có variants nào?
-3. Attributes nào không tương thích?
-4. Target JVM có phù hợp không?
-5. Consumer có đang yêu cầu library, platform hay documentation không?
+1. Which attributes does the consumer configuration request?
+2. Which variants does the producer have?
+3. Which attributes are incompatible?
+4. Does the target JVM match?
+5. Is the consumer requesting a library, platform, or documentation?
 
-Đừng giải quyết variant mismatch bằng cách thêm JAR file path ngay lập tức. Làm vậy có thể bỏ qua metadata và dependency semantics của component.
+Do not resolve a variant mismatch by immediately adding a raw JAR file path. Doing so bypasses component metadata and dependency semantics.
 
-## 9. Đọc task model và task graph
+## 9. Reading the Task Model and Task Graph
 
-Sau khi hiểu project, plugin, source set và dependency, hãy xác định lệnh build chính tạo graph nào.
+After understanding projects, plugins, source sets, and dependencies, determine what graph the main build command constructs.
 
-Liệt kê task:
+List tasks:
 
 ~~~~shell
 ./gradlew :application:tasks --all
 ~~~~
 
-Xem thông tin task:
+Inspect task info:
 
 ~~~~shell
 ./gradlew help --task test
 ~~~~
 
-Xem graph dự kiến:
+View planned graph:
 
 ~~~~shell
 ./gradlew :application:build --dry-run
 ~~~~
 
-Task graph được tạo từ các task được yêu cầu và dependency của chúng. Task registration không có nghĩa task luôn chạy.
+The task graph is built from requested tasks and their dependencies. Registering a task does not mean the task always runs.
 
-### Các quan hệ task quan trọng
+### Key Task Relationships
 
-| Cơ chế | Ý nghĩa |
+| Mechanism | Meaning |
 |---|---|
-| dependsOn | Thêm task producer/ prerequisite vào graph |
-| Output Provider nối vào input | Consumer nhận dữ liệu và có thể suy ra producer |
-| mustRunAfter | Chỉ ràng buộc thứ tự khi cả hai task đã được chọn |
-| shouldRunAfter | Gợi ý thứ tự, có thể bị bỏ qua |
-| finalizedBy | Thêm task kết thúc sau task được finalize |
-| builtBy | Gắn producer với file collection |
+| `dependsOn` | Adds producer/prerequisite task to graph |
+| Output Provider wired to input | Consumer receives data and can infer producer |
+| `mustRunAfter` | Constrains order only when both tasks are selected |
+| `shouldRunAfter` | Ordering hint, can be ignored |
+| `finalizedBy` | Adds finalizer task after finalized task |
+| `builtBy` | Attaches producer to file collection |
 
-Một trong những câu hỏi quan trọng khi đọc build là: nếu gọi task cuối trực tiếp, Gradle có tự đưa các bước tạo input vào graph không?
+One of the key questions when reading a build is: if invoking the final task directly, does Gradle automatically pull input-producing steps into the graph?
 
-Nếu câu trả lời phụ thuộc vào việc developer chạy trước một lệnh khác trong shell, build model có thể chưa mô tả đủ quan hệ.
+If the answer relies on developers running another shell command beforehand, the build model may not fully describe its relationships.
 
-### Lifecycle task
+### Lifecycle Tasks
 
-Với Java plugin, các task như check, assemble và build gom nhiều bước:
+With the Java plugin, tasks like `check`, `assemble`, and `build` aggregate multiple steps:
 
-- check thường gom các bước verification.
-- assemble gom các artifact.
-- build kết hợp verification và assemble.
-- clean xóa output build của project.
+- `check` usually aggregates verification steps.
+- `assemble` aggregates artifacts.
+- `build` combines verification and `assemble`.
+- `clean` deletes project build outputs.
 
-Project có thể gắn task tùy chỉnh vào lifecycle:
+Projects can attach custom tasks to lifecycles:
 
 ~~~~groovy
 tasks.named('check') {
@@ -630,42 +630,42 @@ tasks.named('check') {
 }
 ~~~~
 
-Khi thấy task custom, hãy xác định nó có được gắn vào lifecycle hay chỉ chạy khi được gọi trực tiếp.
+When seeing a custom task, check whether it is wired into a lifecycle or only runs when invoked directly.
 
-### Đọc output task
+### Reading Task Outputs
 
-Tìm annotation hoặc cấu hình:
+Look for annotations or configurations:
 
-- @Input, @InputFile, @InputFiles, @InputDirectory.
-- @OutputFile, @OutputDirectory.
+- `@Input`, `@InputFile`, `@InputFiles`, `@InputDirectory`.
+- `@OutputFile`, `@OutputDirectory`.
 - Task output properties.
 - Provider wiring.
-- builtBy.
-- destinationDirectory và archive properties.
+- `builtBy`.
+- `destinationDirectory` and archive properties.
 
-Các khai báo này giúp hiểu dữ liệu task tiêu thụ, output nằm ở đâu và producer nào cần chạy.
+These declarations clarify which data a task consumes, where outputs reside, and which producers must run.
 
-## 10. Truy vết một lệnh build từ đầu đến cuối
+## 10. Tracing a Build Command End to End
 
-Đừng chỉ nói “build chạy compile rồi test”. Hãy chọn một lệnh thật và truy vết các bước cụ thể.
+Do not merely say "the build runs compile then test". Pick an actual command and trace specific steps.
 
-Ví dụ lệnh:
+Example command:
 
 ~~~~shell
 ./gradlew :application:build
 ~~~~
 
-Một cách điều tra:
+One way to investigate:
 
-1. Xác nhận Wrapper và JVM.
-2. Xác định project path :application.
-3. Đọc plugin được áp dụng trực tiếp hoặc qua convention plugin.
-4. Xác định source sets và dependency configurations.
-5. Dùng --dry-run để xem graph dự kiến.
-6. Dùng --info để quan sát task outcome và resolution.
-7. Xác định task nào tạo JAR hoặc distribution.
-8. Đọc output path và publication configuration nếu có.
-9. Xác định CI job nào gọi lệnh và artifact nào được upload.
+1. Verify Wrapper and JVM.
+2. Identify project path `:application`.
+3. Read plugins applied directly or via convention plugins.
+4. Identify source sets and dependency configurations.
+5. Use `--dry-run` to inspect the planned graph.
+6. Use `--info` to observe task outcomes and resolution.
+7. Identify which task creates the JAR or distribution.
+8. Read output paths and publication configuration if present.
+9. Identify which CI job calls the command and which artifacts are uploaded.
 
 ~~~text
 :application:build
@@ -686,62 +686,62 @@ Một cách điều tra:
                  +--> :application:jar
 ~~~
 
-Sơ đồ là ví dụ minh họa. Graph thật phải được xác nhận bằng task list, --dry-run hoặc build log của repository đang đọc.
+The diagram is an illustrative example. Actual graphs must be confirmed from the task list, `--dry-run`, or build logs of the repository being read.
 
-### Phân biệt task graph với execution outcome
+### Distinguishing Task Graph from Execution Outcomes
 
---dry-run cho biết task graph và thứ tự dự kiến, nhưng không chạy action. Khi build thật, một task có thể:
+`--dry-run` shows the task graph and planned order, without running actions. In an actual build, a task can be:
 
-- SUCCESS: đã thực thi thành công.
-- UP-TO-DATE: output hiện có còn hợp lệ.
-- FROM-CACHE: output được khôi phục từ build cache.
-- NO-SOURCE: không có source phù hợp.
-- SKIPPED: bị bỏ qua theo điều kiện.
-- FAILED: thực thi thất bại.
+- `SUCCESS`: executed successfully.
+- `UP-TO-DATE`: existing outputs remain valid.
+- `FROM-CACHE`: outputs restored from build cache.
+- `NO-SOURCE`: no matching sources.
+- `SKIPPED`: skipped due to conditions.
+- `FAILED`: execution failed.
 
-Một task xuất hiện trong graph không có nghĩa action của nó luôn chạy.
+A task appearing in the graph does not mean its action always runs.
 
-## 11. Lần theo input và output của một task quan trọng
+## 11. Tracing Inputs and Outputs of a Key Task
 
-Chọn một task đại diện, ví dụ compileJava, generateSources, test hoặc jar. Tìm hiểu:
+Pick a representative task such as `compileJava`, `generateSources`, `test`, or `jar`. Investigate:
 
-- Nó đọc file nào?
-- Nó nhận configuration/classpath nào?
-- Nó dùng toolchain nào?
-- Nó tạo output ở đâu?
-- Task nào tạo các input được sinh tự động?
-- Task nào tiêu thụ output của nó?
-- Input/output có được khai báo để Gradle theo dõi không?
+- Which files does it read?
+- Which configuration/classpath does it receive?
+- Which toolchain does it use?
+- Where does it write outputs?
+- Which task creates auto-generated inputs?
+- Which task consumes its outputs?
+- Are inputs/outputs declared for Gradle to track?
 
-### Ví dụ compileJava
+### compileJava Example
 
-Với Java plugin, compileJava thường dùng:
+With the Java plugin, `compileJava` typically uses:
 
-- Source file trong main source set.
+- Source files in the `main` source set.
 - Compile classpath.
 - Compiler options.
 - Java toolchain/compiler.
-- Annotation processor path nếu có.
+- Annotation processor path if any.
 
-Output thường nằm trong:
+Outputs normally reside in:
 
 ~~~~text
 build/classes/java/main/
 ~~~~
 
-Task jar sau đó sử dụng classes và resources để tạo JAR:
+The `jar` task then uses classes and resources to build the JAR:
 
 ~~~~text
 build/libs/<archive-name>.jar
 ~~~~
 
-Đây là output path mặc định thường gặp; project có thể thay đổi destination hoặc archive naming.
+These are common default output paths; projects may alter destination or archive naming.
 
-### Ví dụ task generator
+### Generator Task Example
 
-Nếu compileJava cần generated source, hãy tìm task tạo generated source và cách source set nhận output provider.
+If `compileJava` needs generated sources, find the task producing generated sources and how the source set receives the output provider.
 
-Một mô hình đúng thường có dạng:
+A proper model typically looks like:
 
 ~~~text
 schema files
@@ -759,120 +759,120 @@ compileJava
 class files
 ~~~
 
-Nếu generator chỉ được chạy trước bằng shell script mà không được nối vào Gradle graph, gọi compileJava trực tiếp có thể thất bại.
+If the generator was only invoked beforehand via a shell script without being wired into the Gradle graph, invoking `compileJava` directly can fail.
 
-## 12. Hiểu test strategy
+## 12. Understanding the Test Strategy
 
-Một dự án có thể có nhiều loại test:
+A project can have multiple types of tests:
 
-- Unit test.
-- Integration test.
-- Functional test.
-- Contract test.
-- End-to-end test.
-- Test chạy trên nhiều JDK hoặc OS.
+- Unit tests.
+- Integration tests.
+- Functional tests.
+- Contract tests.
+- End-to-end tests.
+- Tests running across multiple JDKs or OSes.
 
-Tìm source set, Test task, test framework và lifecycle wiring.
+Inspect source sets, `Test` tasks, test frameworks, and lifecycle wiring.
 
-### Test task mặc định
+### Default Test Task
 
-Với Java plugin, test thường dùng test source set và chạy trên runtime classpath của test.
+With the Java plugin, `test` normally uses the `test` source set and runs on the test runtime classpath.
 
-Có thể chạy riêng:
+Can be run individually:
 
 ~~~~shell
 ./gradlew :application:test
 ~~~~
 
-Xem test report thường ở:
+Test reports are usually viewed at:
 
 ~~~~text
 build/reports/tests/test/
 build/test-results/test/
 ~~~~
 
-Đường dẫn cụ thể có thể được tùy chỉnh.
+Exact paths may be customized.
 
-### Integration test riêng
+### Separate Integration Tests
 
-Nếu project có integrationTest, hãy tìm:
+If the project has `integrationTest`, look for:
 
 - Integration test source set.
-- Configuration dependency.
-- Test task riêng.
+- Dependency configurations.
+- Separate `Test` task.
 - Runtime classpath.
-- Test task có gắn vào check không.
-- Service hoặc container cần thiết.
-- System property và environment variable.
+- Whether the test task is wired to `check`.
+- Required services or containers.
+- System properties and environment variables.
 
-Không giả định một source directory tên integrationTest tự động được chạy. Cần tìm task và quan hệ lifecycle.
+Do not assume a source directory named `integrationTest` runs automatically. Look for tasks and lifecycle relationships.
 
-### Test có thể phụ thuộc môi trường
+### Tests May Depend on the Environment
 
-Một integration test có thể cần database, message broker hoặc endpoint. Khi build thất bại, phân biệt lỗi assertion/code với lỗi không khởi động được service.
+An integration test might require a database, message broker, or endpoint. When a build fails, distinguish assertion/code bugs from failures to start services.
 
-Đọc Test task configuration, test logs và CI service declarations để hiểu điều kiện thực thi.
+Read `Test` task configuration, test logs, and CI service declarations to understand execution conditions.
 
-## 13. Tìm sản phẩm đầu ra và publication
+## 13. Finding Deliverables and Publications
 
-Một project build thành công có thể tạo nhiều loại output:
+A successful project build can create many output types:
 
 - JAR/WAR.
 - ZIP/TAR distribution.
-- Executable.
-- Generated source.
-- Test report.
-- Coverage report.
+- Executables.
+- Generated sources.
+- Test reports.
+- Coverage reports.
 - POM/Gradle Module Metadata.
-- Container image.
-- SBOM hoặc checksum.
+- Container images.
+- SBOMs or checksums.
 
-Tìm plugin và task tạo chúng. Ví dụ:
+Find the plugins and tasks creating them. Examples:
 
-| Output | Dấu hiệu cần tìm |
+| Output | Clues to Look For |
 |---|---|
-| JAR | Java plugin, jar task |
-| WAR | War plugin, war task |
-| Executable Spring Boot JAR | Spring Boot plugin, bootJar |
-| Distribution ZIP/TAR | Application plugin, distZip/distTar |
-| Test report | Test task, reports configuration |
-| Coverage | JaCoCo plugin, jacocoTestReport |
-| Maven publication | maven-publish, publishing block |
-| Gradle plugin | java-gradle-plugin, plugin marker publication |
+| JAR | Java plugin, `jar` task |
+| WAR | War plugin, `war` task |
+| Executable Spring Boot JAR | Spring Boot plugin, `bootJar` |
+| Distribution ZIP/TAR | Application plugin, `distZip`/`distTar` |
+| Test report | `Test` task, `reports` configuration |
+| Coverage | JaCoCo plugin, `jacocoTestReport` |
+| Maven publication | `maven-publish`, `publishing` block |
+| Gradle plugin | `java-gradle-plugin`, plugin marker publication |
 
-### Publication không đồng nghĩa artifact local
+### Publication Is Not Synonymous with Local Artifacts
 
-Nếu thấy maven-publish, đọc:
+If seeing `maven-publish`, read:
 
 - Publication name.
-- Component hoặc artifact được publish.
+- Published component or artifacts.
 - Group, artifact, version.
-- Repository đích.
+- Target repository.
 - Credential source.
 - Publish task.
-- Signing hoặc metadata configuration nếu có.
+- Signing or metadata configuration if present.
 
-Build task jar tạo file trong workspace. Publish task chuyển publication đến repository. Hai bước khác nhau.
+The `jar` build task creates files in the workspace. The publish task transfers publications to repositories. These are two separate steps.
 
-### Tìm output path thực tế
+### Finding Actual Output Paths
 
-Không nên chỉ dựa vào quy ước mặc định. Tìm:
+Do not rely solely on default conventions. Search for:
 
-- destinationDirectory.
-- archiveFileName.
-- archiveBaseName.
-- archiveVersion.
-- archiveClassifier.
-- outputFile/outputDirectory của custom task.
-- buildDir hoặc layout.buildDirectory override.
+- `destinationDirectory`.
+- `archiveFileName`.
+- `archiveBaseName`.
+- `archiveVersion`.
+- `archiveClassifier`.
+- `outputFile`/`outputDirectory` of custom tasks.
+- `buildDir` or `layout.buildDirectory` overrides.
 
-Một project có thể thay output path để phù hợp với packaging hoặc CI.
+A project may alter output paths to fit packaging or CI.
 
-## 14. Đọc CI để biết build được dùng như thế nào
+## 14. Reading CI to Learn How the Build Is Used
 
-CI workflow cho biết lệnh nào thực sự được chạy trong môi trường tự động.
+CI workflows show which commands actually run in automated environments.
 
-Tìm file trong các vị trí thường gặp:
+Look for files in common locations:
 
 ~~~text
 .github/workflows/
@@ -883,30 +883,30 @@ azure-pipelines.yml
 buildkite/
 ~~~
 
-Không phải dự án nào cũng dùng cùng nền tảng.
+Not every project uses the same platform.
 
-### Các câu hỏi cần trả lời
+### Questions to Answer
 
-- CI chạy trên OS/image nào?
-- JDK nào được cài và chọn?
-- Dùng Wrapper hay Gradle cài sẵn?
-- Lệnh build chính là gì?
-- Có truyền project property hoặc environment variable không?
-- Cache nào được restore/save?
-- Test nào chạy?
-- Artifact nào được upload?
-- Có publish/deploy không?
-- Release có approval hoặc branch/tag condition không?
+- Which OS/image does CI run on?
+- Which JDK is installed and selected?
+- Does it use the Wrapper or pre-installed Gradle?
+- What is the primary build command?
+- Are project properties or environment variables passed?
+- Which caches are restored/saved?
+- Which tests run?
+- Which artifacts are uploaded?
+- Is there publishing/deploying?
+- Do releases have approvals or branch/tag conditions?
 
-### Phân biệt cache với artifact
+### Distinguishing Cache from Artifacts
 
-CI cache thường dùng để tăng tốc, ví dụ giữ Gradle dependency cache. CI artifact dùng để bàn giao file cụ thể giữa jobs hoặc giữ kết quả của pipeline run.
+CI caches typically speed up runs, such as keeping Gradle dependency caches. CI artifacts hand over specific files between jobs or store results of a pipeline run.
 
-Nếu deploy job cần JAR, hãy tìm upload/download artifact hoặc package repository. Không giả định deploy job sẽ tìm được JAR trong Gradle cache.
+If a deploy job needs a JAR, look for artifact upload/download or package repositories. Do not assume the deploy job will find the JAR inside the Gradle cache.
 
-### Lần theo job dependency
+### Tracing Job Dependencies
 
-Ví dụ workflow:
+Example workflow:
 
 ~~~text
 build
@@ -929,56 +929,56 @@ test         |
      deploy
 ~~~
 
-Đây là mô hình minh họa. Job graph thật phải được đọc từ workflow configuration.
+This is an illustrative model. Actual job graphs must be read from workflow configurations.
 
-## 15. Đọc properties và environment mà build yêu cầu
+## 15. Reading Properties and Environment Required by the Build
 
-Build script có thể đọc property:
+Build scripts can read properties:
 
 ~~~~groovy
 def target = providers.gradleProperty('targetEnvironment')
     .orElse('local')
 ~~~~
 
-CI có thể truyền:
+CI may pass:
 
 ~~~~shell
 ./gradlew build -PtargetEnvironment=staging
 ~~~~
 
-Tìm các property trong:
+Look for properties in:
 
-- gradle.properties của repository.
+- Repository's `gradle.properties`.
 - Gradle User Home properties.
 - CI workflow variables.
-- Environment variable.
-- Command line -P.
-- Convention plugin.
-- Settings script.
+- Environment variables.
+- Command-line `-P`.
+- Convention plugins.
+- Settings scripts.
 
-Không đọc hoặc in secret ra log. Khi cần hiểu credential, chỉ xác định tên biến và nơi được cấp, không tiết lộ giá trị.
+Do not read or print secrets to logs. When needing to understand credentials, identify only variable names and where they are supplied, without exposing values.
 
-### Phân biệt project property và environment variable
+### Distinguishing Project Properties and Environment Variables
 
-Project property thường được đọc qua providers.gradleProperty hoặc project.findProperty. Environment variable được đọc qua providers.environmentVariable hoặc System.getenv.
+Project properties are typically read via `providers.gradleProperty` or `project.findProperty`. Environment variables are read via `providers.environmentVariable` or `System.getenv`.
 
-Hai loại có scope và nguồn cấp khác nhau. Nếu build chỉ chạy trong CI, hãy tìm workflow variable tương ứng trước khi kết luận giá trị mặc định.
+The two types have different scopes and supply mechanisms. If a build runs only in CI, locate corresponding workflow variables before assuming default values.
 
-## 16. Kiểm tra cấu hình repository và dependency resolution
+## 16. Checking Repository Configuration and Dependency Resolution
 
-Một dự án có thể dùng nhiều repository cho nhiều mục đích:
+A project can use multiple repositories for different purposes:
 
-- Plugin repository trong pluginManagement.
-- Dependency repository trong dependencyResolutionManagement hoặc repositories.
-- Legacy buildscript repository.
-- Publishing repository.
-- Repository nội bộ.
+- Plugin repositories in `pluginManagement`.
+- Dependency repositories in `dependencyResolutionManagement` or `repositories`.
+- Legacy `buildscript` repositories.
+- Publishing repositories.
+- Internal repositories.
 
-Khi dependency resolve thất bại, xác định đúng configuration và đúng loại repository.
+When dependency resolution fails, identify the exact configuration and right repository type.
 
-### Đọc repository declarations
+### Reading Repository Declarations
 
-Ví dụ:
+Example:
 
 ~~~~kotlin
 dependencyResolutionManagement {
@@ -991,9 +991,9 @@ dependencyResolutionManagement {
 }
 ~~~~
 
-Settings có thể kiểm soát repository cho các project. Nếu repositoriesMode được cấu hình, repository khai báo trong project có thể bị hạn chế hoặc từ chối.
+Settings can control repositories across projects. If `repositoriesMode` is configured, project-declared repositories may be restricted or rejected.
 
-### Không nhầm repository resolve với repository publish
+### Do Not Confuse Resolution Repositories with Publishing Repositories
 
 ~~~~groovy
 repositories {
@@ -1001,7 +1001,7 @@ repositories {
 }
 ~~~~
 
-dùng để resolve dependency trong project.
+is used to resolve dependencies in the project.
 
 ~~~~groovy
 publishing {
@@ -1013,31 +1013,31 @@ publishing {
 }
 ~~~~
 
-dùng để publish artifact.
+is used to publish artifacts.
 
-Một repository xuất hiện trong publishing không tự động trở thành dependency repository và ngược lại.
+A repository appearing in `publishing` does not automatically become a dependency repository and vice versa.
 
-## 17. Kiểm tra cache và tính tái lập
+## 17. Checking Caching and Reproducibility
 
-Khi đọc build chưa quen, cần hiểu cache được dùng ở lớp nào:
+When reading an unfamiliar build, understand at which layer caching is used:
 
-- Dependency cache: metadata và artifact dependency.
-- Up-to-date checking: output hiện có của task khi input không đổi.
-- Build cache: output task được lưu theo cache key.
-- Configuration cache: kết quả cấu hình build.
+- Dependency cache: dependency metadata and artifacts.
+- Up-to-date checking: existing task outputs when inputs are unchanged.
+- Build cache: task outputs stored by cache key.
+- Configuration cache: build configuration results.
 
-Tìm:
+Look for:
 
-- org.gradle.caching.
-- org.gradle.configuration-cache.
-- buildCache trong settings.
-- CI cache key và paths.
-- Task cacheability annotation.
-- Input/output declaration.
+- `org.gradle.caching`.
+- `org.gradle.configuration-cache`.
+- `buildCache` in settings.
+- CI cache keys and paths.
+- Task cacheability annotations.
+- Input/output declarations.
 
-Không kết luận build reproducible chỉ vì có build cache. Tính tái lập phụ thuộc input đầy đủ, toolchain, dependency version, môi trường và hành vi task.
+Do not conclude a build is reproducible merely because build caching exists. Reproducibility depends on complete inputs, toolchains, dependency versions, environment, and task behavior.
 
-### Các lệnh hữu ích
+### Useful Commands
 
 ~~~~shell
 ./gradlew build --info
@@ -1046,155 +1046,155 @@ Không kết luận build reproducible chỉ vì có build cache. Tính tái l�
 ./gradlew build --offline
 ~~~~
 
-Chọn lệnh theo câu hỏi. Không chạy tùy chọn thay đổi hành vi nếu chưa hiểu tác động của nó đến môi trường hoặc output.
+Choose commands according to the question. Do not run flags that alter behavior without understanding their impact on the environment or outputs.
 
-## 18. Đọc lỗi theo giai đoạn
+## 18. Reading Errors by Stage
 
-Khi thử một lệnh và build thất bại, xác định giai đoạn trước khi sửa.
+When trying a command and the build fails, identify the stage before fixing.
 
-| Dấu hiệu | Nơi bắt đầu điều tra |
+| Symptom | Where to Start Investigating |
 |---|---|
-| Wrapper không tải distribution | URL, proxy, TLS, Gradle User Home |
-| JVM không khởi động | JAVA_HOME, Gradle JVM, Gradle version |
-| Settings/project path lỗi | settings.gradle(.kts), included build |
-| Plugin không tìm thấy | pluginManagement, plugin ID/version |
-| Build script lỗi | DSL, plugin implementation, property |
-| Dependency không resolve | Coordinates, repository, credentials |
+| Wrapper fails to download distribution | URL, proxy, TLS, Gradle User Home |
+| JVM fails to start | `JAVA_HOME`, Gradle JVM, Gradle version |
+| Settings/project path error | `settings.gradle(.kts)`, included builds |
+| Plugin not found | `pluginManagement`, plugin ID/version |
+| Build script error | DSL, plugin implementation, properties |
+| Dependency fails to resolve | Coordinates, repositories, credentials |
 | No matching variant | Consumer/producer attributes |
-| Compile error | Source, classpath, toolchain, generated source |
-| Test failure | Test report, test runtime, service dependency |
-| Task không ghi được file | Output path, permission, file lock |
-| Publish thất bại | Publication, repository, credential, signing |
+| Compile error | Sources, classpath, toolchain, generated sources |
+| Test failure | Test reports, test runtime, service dependencies |
+| Task cannot write file | Output path, permissions, file locks |
+| Publish failure | Publication, repository, credentials, signing |
 
-Dùng stacktrace và info log:
+Use stacktrace and info logs:
 
 ~~~~shell
 ./gradlew :application:build --stacktrace
 ./gradlew :application:build --info --stacktrace
 ~~~~
 
-Đọc phần What went wrong và các dòng Caused by. Task path trong log là nơi lỗi được báo; exception mới giúp xác định nguyên nhân.
+Read the `What went wrong` section and `Caused by` lines. The task path in logs is where the failure was reported; exceptions pinpoint the cause.
 
-## 19. Một quy trình đọc repository có giới hạn và có bằng chứng
+## 19. A Bounded, Evidence-Based Repository Reading Workflow
 
-Khi nhận repository mới, không cần đọc tất cả file ngay lập tức. Hãy đi theo câu hỏi đang cần trả lời.
+When receiving a new repository, there is no need to read every file immediately. Follow the question that needs answering.
 
-### Vòng 1 — Định hướng
+### Pass 1 — Orientation
 
-1. Xác định repository root.
-2. Đọc Wrapper properties.
-3. Đọc settings.
-4. Liệt kê project bằng lệnh projects.
-5. Tìm buildSrc và included build.
-6. Xác định build script của root và các project chính.
+1. Identify repository root.
+2. Read Wrapper properties.
+3. Read settings.
+4. List projects using the `projects` command.
+5. Locate `buildSrc` and included builds.
+6. Identify build scripts of the root and main projects.
 
-Kết quả mong muốn: biết build gồm những phần nào và build logic được đặt ở đâu.
+Expected result: knowing which parts comprise the build and where build logic lives.
 
-### Vòng 2 — Hiểu cấu hình
+### Pass 2 — Understand Configuration
 
-1. Đọc plugin của project quan trọng.
-2. Lần convention plugin nếu có.
-3. Đọc version catalog và properties.
-4. Xác định source sets.
-5. Đọc dependency configurations.
-6. Kiểm tra repository và variant nếu cần.
+1. Read plugins of key projects.
+2. Trace into convention plugins if present.
+3. Read version catalog and properties.
+4. Identify source sets.
+5. Read dependency configurations.
+6. Inspect repositories and variants if needed.
 
-Kết quả mong muốn: biết code nào được build, dependency nào được dùng và cấu hình đến từ đâu.
+Expected result: knowing which code gets built, which dependencies are used, and where configuration originates.
 
-### Vòng 3 — Hiểu execution
+### Pass 3 — Understand Execution
 
-1. Xác định lệnh build chính từ README/CI.
-2. Liệt kê task liên quan.
-3. Xem task graph bằng dry-run.
-4. Chọn task quan trọng và lần input/output.
-5. Xác định test, package và report.
-6. Kiểm tra cache/outcome nếu cần.
+1. Identify main build commands from README/CI.
+2. List relevant tasks.
+3. Inspect the task graph with dry-run.
+4. Pick key tasks and trace inputs/outputs.
+5. Identify tests, packaging, and reports.
+6. Check caching/outcomes if needed.
 
-Kết quả mong muốn: có thể mô tả thứ tự thực thi và output của build.
+Expected result: able to describe execution order and build outputs.
 
-### Vòng 4 — Hiểu delivery
+### Pass 4 — Understand Delivery
 
-1. Xác định artifact được tạo.
-2. Tìm upload/download giữa CI jobs.
-3. Tìm publication/deploy tasks.
-4. Xác định version và commit identity.
-5. Tìm release condition và approval.
+1. Identify created artifacts.
+2. Locate uploads/downloads across CI jobs.
+3. Locate publication/deploy tasks.
+4. Identify versioning and commit identity.
+5. Locate release conditions and approvals.
 
-Kết quả mong muốn: biết binary đi từ source đến người nhận như thế nào.
+Expected result: knowing how binaries travel from source to recipients.
 
-### Ghi lại bằng chứng
+### Recording Evidence
 
-Với mỗi kết luận, ghi file hoặc lệnh đã chứng minh nó.
+For every conclusion, record the file or command that proved it.
 
-| Kết luận | Bằng chứng |
+| Conclusion | Evidence |
 |---|---|
-| Build có 4 subprojects | settings.gradle và output projects |
-| Dùng Gradle 8.x | gradle-wrapper.properties và --version |
-| Java toolchain 21 | Convention plugin hoặc Java extension |
-| :app phụ thuộc :domain | build.gradle của :app và dependency report |
-| check chạy integration test | Task wiring và dry-run graph |
-| JAR được upload trong CI | Workflow upload-artifact step |
-| Release publish lên Maven repository | publishing block và CI publish command |
+| Build has 4 subprojects | `settings.gradle` and `projects` output |
+| Uses Gradle 8.x | `gradle-wrapper.properties` and `--version` |
+| Java toolchain 21 | Convention plugin or Java extension |
+| `:app` depends on `:domain` | `:app`'s `build.gradle` and dependency report |
+| `check` runs integration tests | Task wiring and dry-run graph |
+| JAR uploaded in CI | Workflow `upload-artifact` step |
+| Release publishes to Maven repo | `publishing` block and CI publish command |
 
-Phân biệt rõ ba trạng thái:
+Clearly distinguish three states:
 
-- **Đã xác nhận:** có bằng chứng trực tiếp.
-- **Suy luận hợp lý:** có một số dấu hiệu nhưng chưa kiểm chứng đầy đủ.
-- **Chưa biết:** chưa tìm thấy bằng chứng.
+- **Confirmed:** supported by direct evidence.
+- **Reasonable inference:** supported by some clues yet not fully verified.
+- **Unknown:** no evidence found yet.
 
-Điều này giúp giải thích trung thực và tránh biến tên thư mục hoặc tên task thành sự thật chưa được xác nhận.
+This keeps explanations honest and avoids turning directory names or task names into unverified facts.
 
-## 20. Viết bản giải thích dự án cho người khác
+## 20. Writing a Project Explanation for Others
 
-Sau khi đọc, thử giải thích dự án bằng cấu trúc ngắn gọn nhưng đủ thông tin.
+After reading, try explaining the project concisely yet informatively.
 
-### A. Tổng quan
+### A. Overview
 
-- Dự án giải quyết vấn đề gì?
-- Root project và các module chính là gì?
-- Build được gọi bằng lệnh nào?
-- Gradle/JDK version nào được yêu cầu?
+- What problem does the project solve?
+- What are the root project and main modules?
+- Which command invokes the build?
+- Which Gradle/JDK versions are required?
 
-### B. Build logic
+### B. Build Logic
 
-- Plugin nào được áp dụng?
-- Convention plugin nằm ở đâu?
-- Version catalog và properties quản lý gì?
-- Repository nào được dùng để resolve plugin/dependency?
+- Which plugins are applied?
+- Where do convention plugins reside?
+- What do the version catalog and properties manage?
+- Which repositories resolve plugins/dependencies?
 
-### C. Dependency và source
+### C. Dependencies and Sources
 
-- Source set chính là gì?
-- Module phụ thuộc nhau ra sao?
-- Dependency compile/runtime/test được khai báo thế nào?
-- Có generated source hoặc annotation processor không?
+- What are the main source sets?
+- How do modules depend on each other?
+- How are compile/runtime/test dependencies declared?
+- Are there generated sources or annotation processors?
 
-### D. Task flow
+### D. Task Flow
 
-- Lệnh build chính chọn task nào?
-- Task graph có những nhánh nào?
-- Verification được gắn vào đâu?
-- Output được tạo bởi task nào?
+- Which tasks does the main build command select?
+- What branches does the task graph have?
+- Where is verification attached?
+- Which tasks produce outputs?
 
 ### E. Delivery
 
-- Artifact nào được tạo?
-- File nằm ở đâu?
-- CI upload artifact nào?
-- Publish/deploy được kích hoạt trong điều kiện nào?
+- Which artifacts are produced?
+- Where do files reside?
+- Which artifacts does CI upload?
+- Under what conditions are publish/deploy triggered?
 
-### F. Rủi ro hoặc điểm chưa rõ
+### F. Risks or Open Points
 
-- Có dependency version động không?
-- Có property/secret cần môi trường nội bộ không?
-- Có task phụ thuộc trạng thái bên ngoài không?
-- Có module hoặc plugin chưa hiểu rõ không?
+- Are there dynamic dependency versions?
+- Are properties/secrets required from internal environments?
+- Do tasks depend on external state?
+- Are any modules or plugins not yet understood?
 
-Một lời giải thích tốt cho biết cả điều đã xác nhận và giới hạn của việc tìm hiểu. Không cần mô tả từng task không liên quan đến luồng build chính.
+A good explanation conveys both confirmed findings and the boundaries of investigation. There is no need to describe every task unrelated to the main build flow.
 
-## 21. Bài tập thực hành: nhận một repository Gradle chưa quen
+## 21. Practice Exercise: Taking Over an Unfamiliar Gradle Repository
 
-Giả sử bạn được giao một repository có cấu trúc:
+Suppose you are handed a repository with structure:
 
 ~~~~text
 store-platform/
@@ -1225,200 +1225,200 @@ store-platform/
     release.yml
 ~~~~
 
-Bạn chưa biết dự án. Không giả định vai trò module chỉ từ tên. Thực hiện các phần sau.
+You do not know the project yet. Do not assume module roles solely from names. Complete the following parts.
 
-### Nhiệm vụ 1 — Xác định build structure
+### Task 1 — Identify Build Structure
 
-Trả lời:
+Answer:
 
-1. Root project tên gì?
-2. Có bao nhiêu subproject?
-3. Có included build không?
-4. Project path nào ánh xạ tới thư mục nào?
-5. Build logic dùng chung nằm ở đâu?
+1. What is the root project's name?
+2. How many subprojects exist?
+3. Are there any included builds?
+4. Which project path maps to which directory?
+5. Where does shared build logic reside?
 
-Bằng chứng cần có: settings file, cấu trúc thư mục và output projects.
+Required evidence: settings file, directory structure, and `projects` output.
 
-### Nhiệm vụ 2 — Xác định môi trường
+### Task 2 — Identify the Environment
 
-Trả lời:
+Answer:
 
-1. Gradle Wrapper dùng version nào?
-2. JVM chạy Gradle là gì?
-3. Java toolchain có được cấu hình không?
-4. Có property bắt buộc nào không?
-5. CI dùng OS/image và JDK nào?
+1. Which version does Gradle Wrapper use?
+2. What is the JVM running Gradle?
+3. Is a Java toolchain configured?
+4. Are there mandatory properties?
+5. Which OS/image and JDK does CI use?
 
-Bằng chứng cần có: Wrapper properties, --version, properties/convention plugin và workflow.
+Required evidence: Wrapper properties, `--version`, properties/convention plugins, and workflows.
 
-### Nhiệm vụ 3 — Dựng dependency map
+### Task 3 — Construct the Dependency Map
 
-Trả lời:
+Answer:
 
-1. application phụ thuộc module nào?
-2. persistence có phụ thuộc domain không?
-3. Dependency nào là api, implementation, runtimeOnly?
-4. Test framework được khai báo ở đâu?
-5. Có dependency nào được quản lý qua platform hoặc version catalog?
+1. Which modules does `application` depend on?
+2. Does `persistence` depend on `domain`?
+3. Which dependencies are `api`, `implementation`, `runtimeOnly`?
+4. Where are test frameworks declared?
+5. Are any dependencies managed via platforms or version catalogs?
 
-Bằng chứng cần có: project build scripts, version catalog và dependency report.
+Required evidence: project build scripts, version catalog, and dependency reports.
 
-### Nhiệm vụ 4 — Giải thích task graph
+### Task 4 — Explain the Task Graph
 
-Chọn lệnh:
+Choose the command:
 
 ~~~~shell
 ./gradlew :application:build
 ~~~~
 
-Trả lời:
+Answer:
 
-1. Task graph có những task compile/test/package nào?
-2. acceptance-tests có chạy trong lệnh này không?
-3. Custom verification task được gắn vào lifecycle nào?
-4. Nếu gọi :application:jar trực tiếp, producer cần thiết có được đưa vào graph không?
-5. Task nào có thể up-to-date hoặc from-cache?
+1. Which compile/test/package tasks are in the task graph?
+2. Does `acceptance-tests` run in this command?
+3. Which lifecycle are custom verification tasks attached to?
+4. If invoking `:application:jar` directly, are required producers included in the graph?
+5. Which tasks can be `UP-TO-DATE` or `FROM-CACHE`?
 
-Bằng chứng cần có: task list, task wiring, dry-run và log khi build.
+Required evidence: task list, task wiring, dry-run, and build logs.
 
-### Nhiệm vụ 5 — Truy vết deliverable
+### Task 5 — Trace Deliverables
 
-Trả lời:
+Answer:
 
-1. Artifact cuối là JAR, WAR hay distribution?
-2. Task nào tạo nó?
-3. Output path và tên file thực tế là gì?
-4. CI upload file nào?
-5. Release workflow lấy đúng file nào để publish/deploy?
+1. Is the final artifact a JAR, WAR, or distribution?
+2. Which task produces it?
+3. What are the actual output path and filename?
+4. Which files does CI upload?
+5. Which exact file does the release workflow fetch to publish/deploy?
 
-Bằng chứng cần có: archive task configuration, output file, workflow và publication block.
+Required evidence: archive task configuration, output files, workflows, and publication blocks.
 
-### Nhiệm vụ 6 — Viết bản giải thích
+### Task 6 — Write the Explanation
 
-Viết một bản giải thích khoảng một đến hai trang, đủ để một developer mới biết:
+Write an explanation roughly one to two pages long, sufficient for a new developer to know:
 
-- Cách khởi động build.
-- Cấu trúc module.
-- Dependency chính.
-- Luồng task của lệnh build.
-- Test và package.
-- Artifact được bàn giao thế nào.
-- Các yêu cầu môi trường và điểm còn chưa rõ.
+- How to start the build.
+- Module structure.
+- Core dependencies.
+- Task flow of the build command.
+- Testing and packaging.
+- How artifacts are handed over.
+- Environment requirements and remaining open points.
 
-Không cần đoán những điều không có bằng chứng. Ghi rõ câu hỏi còn mở.
+Do not guess things lacking evidence. Explicitly list open questions.
 
-## 22. Các câu hỏi tự kiểm tra sau khi đọc
+## 22. Self-Check Questions After Reading
 
-Hãy tự trả lời mà không nhìn lại build script trước. Sau đó mở file/lệnh để kiểm tra bằng chứng.
+Answer on your own without looking back at build scripts first. Then open files/commands to verify evidence.
 
-1. Wrapper lấy Gradle distribution từ đâu?
-2. Root build gồm những project path nào?
-3. Included build khác subproject ở điểm nào?
-4. Convention plugin nào cấu hình Java toolchain?
-5. Dependency version được quản lý ở đâu?
-6. Project nào cung cấp API mà application tiêu thụ?
-7. Compile classpath khác runtime classpath như thế nào?
-8. Generated source được tạo bởi task nào?
-9. Task cuối có tự kéo producer vào graph không?
-10. mustRunAfter khác dependsOn ra sao?
-11. Input và output của task quan trọng là gì?
-12. Test nào được chạy bởi check?
-13. Artifact nào được tạo và ở đâu?
-14. CI có upload artifact đó không?
-15. Cache đang lưu dữ liệu gì?
-16. Publish task đẩy artifact đến repository nào?
-17. Lệnh nào giúp xem dependency insight?
-18. Lệnh nào giúp xem task graph?
-19. Nếu build chỉ lỗi trên CI, những khác biệt môi trường nào cần so sánh?
-20. Có kết luận nào bạn đang suy đoán thay vì có bằng chứng?
+1. Where does the Wrapper fetch the Gradle distribution from?
+2. Which project paths does the root build include?
+3. How does an included build differ from a subproject?
+4. Which convention plugin configures the Java toolchain?
+5. Where are dependency versions managed?
+6. Which project supplies APIs consumed by `application`?
+7. How does the compile classpath differ from the runtime classpath?
+8. Which task produces generated sources?
+9. Does the final task pull producers into the graph automatically?
+10. How does `mustRunAfter` differ from `dependsOn`?
+11. What are the inputs and outputs of a key task?
+12. Which tests are run by `check`?
+13. Which artifact is created and where?
+14. Does CI upload that artifact?
+15. What data is the cache storing?
+16. To which repository does the publish task push artifacts?
+17. Which command inspects dependency insight?
+18. Which command inspects the task graph?
+19. If a build fails only in CI, which environment differences must be compared?
+20. Are any conclusions you made guesses rather than backed by evidence?
 
-Một câu trả lời chỉ được tính là vững khi bạn có thể giải thích vì sao và chỉ ra nơi xác nhận.
+An answer counts as solid only when you can explain why and point to where to verify it.
 
-## 23. Thang tự đánh giá khả năng đọc build
+## 23. Build-Reading Self-Assessment Rubric
 
-Dùng thang điểm 0–3 cho từng năng lực:
+Use a 0–3 scale for each competency:
 
-- **0 — Chưa làm được:** không biết bắt đầu ở đâu hoặc chưa thể giải thích.
-- **1 — Làm được khi có hướng dẫn:** tìm được file/lệnh sau khi được gợi ý.
-- **2 — Tự làm được:** tự tìm ra và giải thích bằng bằng chứng.
-- **3 — Giải thích và chẩn đoán được:** có thể hướng dẫn người khác, nhận ra giả định sai và truy vết lỗi.
+- **0 — Unable yet:** unsure where to start or unable to explain.
+- **1 — Capable with guidance:** finds files/commands after hints.
+- **2 — Capable independently:** locates and explains with evidence.
+- **3 — Can explain and diagnose:** can guide others, spot false assumptions, and trace failures.
 
-| Năng lực | Điểm 0–3 | Bằng chứng nên có |
-|---|---:|---|
-| Đọc Wrapper và xác định Gradle/JVM |  | Wrapper properties, --version |
-| Hiểu settings và project structure |  | settings, projects |
-| Tìm convention plugin/build logic |  | buildSrc, included build, plugin source |
-| Hiểu version catalog và properties |  | TOML, gradle.properties, CI variables |
-| Đọc source sets |  | source directories, generated source |
-| Hiểu dependency configurations |  | build scripts, dependency report |
-| Hiểu variants/attributes cơ bản |  | module metadata hoặc variant error |
-| Giải thích task graph |  | task list, dry-run |
-| Truy vết input/output |  | Task properties, provider wiring |
-| Hiểu test strategy |  | Test tasks, source sets, reports |
-| Xác định deliverables |  | archive configuration và output |
-| Đọc CI cache/artifact handoff |  | workflow configuration |
-| Hiểu publication/release |  | publishing block và release job |
-| Chẩn đoán lỗi theo giai đoạn |  | stacktrace, info log, dependency insight |
-| Trình bày bằng chứng và điểm chưa rõ |  | bản giải thích có nguồn xác nhận |
+| Competency | Score 0–3 | Expected Evidence |
+|---|---|---|
+| Reading Wrapper and identifying Gradle/JVM | | Wrapper properties, `--version` |
+| Understanding settings and project structure | | settings, `projects` |
+| Locating convention plugins/build logic | | `buildSrc`, included builds, plugin source |
+| Understanding version catalog and properties | | TOML, `gradle.properties`, CI variables |
+| Reading source sets | | source directories, generated sources |
+| Understanding dependency configurations | | build scripts, dependency reports |
+| Understanding basic variants/attributes | | module metadata or variant errors |
+| Explaining the task graph | | task list, dry-run |
+| Tracing inputs/outputs | | Task properties, provider wiring |
+| Understanding test strategy | | Test tasks, source sets, reports |
+| Identifying deliverables | | archive configuration and outputs |
+| Reading CI cache/artifact handoffs | | workflow configuration |
+| Understanding publication/release | | publishing block and release jobs |
+| Diagnosing failures by stage | | stacktrace, info logs, dependency insight |
+| Presenting evidence and open unknowns | | explanation with verified sources |
 
-Tổng điểm tối đa là 45.
+Maximum total score is 45.
 
-### Diễn giải kết quả
+### Interpreting Results
 
-| Tổng điểm | Mức tự chủ | Ý nghĩa |
+| Total Score | Autonomy Level | Meaning |
 |---:|---|---|
-| 0–14 | Mới bắt đầu | Cần luyện định hướng repository và nhận diện các file cốt lõi |
-| 15–25 | Đang hình thành | Có thể đọc từng lớp nhưng chưa nối được toàn bộ luồng |
-| 26–35 | Tự chủ thực hành | Có thể giải thích build chính và điều tra nhiều vấn đề phổ biến |
-| 36–41 | Vững | Có thể truy vết build logic phức tạp và trình bày bằng chứng rõ |
-| 42–45 | Thành thạo | Có thể dẫn dắt người khác đọc build, chẩn đoán và đề xuất thay đổi có cơ sở |
+| 0–14 | Beginner | Needs practice orienting repositories and recognizing core files |
+| 15–25 | Developing | Can read individual layers yet cannot connect the whole flow |
+| 26–35 | Practical Autonomy | Can explain core builds and investigate many common issues |
+| 36–41 | Solid | Can trace complex build logic and present clear evidence |
+| 42–45 | Proficient | Can guide others in reading builds, diagnosing, and proposing well-founded changes |
 
-Điểm số chỉ là công cụ định hướng học tập. Một điểm tổng cao không bù được một lỗ hổng nghiêm trọng ở năng lực quan trọng. Ví dụ, nếu chưa thể xác định đúng artifact được deploy, cần luyện phần delivery dù tổng điểm tốt.
+The score is only a learning guide. A high total score does not compensate for a critical gap in an essential competency. For example, if unable to identify the exact deployed artifact, practice the delivery portion even with a good overall score.
 
-## 24. Tự đánh giá bằng một lần giải thích không có ghi chú
+## 24. Self-Assessing via a Note-Free Explanation
 
-Một bài kiểm tra hữu ích là giải thích build trong khoảng mười phút mà không mở file trong lúc trình bày. Sau đó mở repository để xác minh những điểm chưa chắc chắn.
+A helpful test is explaining the build in about ten minutes without opening files while presenting. Afterward, open the repository to verify uncertain points.
 
-Có thể dùng trình tự:
+You can use this sequence:
 
-1. Mô tả root build và các module.
-2. Nêu Gradle/JDK version.
-3. Giải thích plugin và build logic dùng chung.
-4. Mô tả dependency giữa các module.
-5. Vẽ task graph cho lệnh build chính.
-6. Chỉ ra input/output của một task tiêu biểu.
-7. Giải thích test và package.
-8. Nêu artifact được upload/publish/deploy.
-9. Trình bày một rủi ro hoặc lỗi có thể xảy ra.
-10. Chỉ ra bằng chứng và điểm chưa biết.
+1. Describe the root build and modules.
+2. State Gradle/JDK versions.
+3. Explain plugins and shared build logic.
+4. Describe dependencies across modules.
+5. Sketch the task graph for the main build command.
+6. Point out inputs/outputs of a representative task.
+7. Explain testing and packaging.
+8. State which artifacts are uploaded/published/deployed.
+9. Present one potential risk or failure.
+10. Point out evidence and unknowns.
 
-Nếu chỉ nhớ tên task nhưng không giải thích được task nhận input gì, tạo output nào và ai dùng output đó, bạn mới nhớ cấu trúc bề mặt. Nếu có thể truy vết được dữ liệu qua task graph và CI, bạn đã hiểu build như một hệ thống.
+If you only remember task names without explaining which inputs a task takes, which outputs it creates, and who consumes those outputs, you have only memorized surface structure. If you can trace data through the task graph and CI, you understand the build as a system.
 
-## 25. Dấu hiệu cho thấy bạn đang đọc build quá nông
+## 25. Signs You Are Reading a Build Too Shallowly
 
-Một số biểu hiện thường gặp:
+Common indicators:
 
-- Chỉ đọc root build.gradle rồi kết luận cách mọi module hoạt động.
-- Dựa vào tên thư mục để gán trách nhiệm mà không xem source/dependency.
-- Không kiểm tra Wrapper version và JVM.
-- Thấy alias dependency nhưng không lần về version catalog.
-- Thấy task được đăng ký và cho rằng nó luôn chạy.
-- Thấy mustRunAfter và cho rằng producer chắc chắn được chạy.
-- Không tìm convention plugin nên bỏ lỡ phần cấu hình chính.
-- Không kiểm tra source set bổ sung.
-- Chỉ chạy build mà không đọc task graph.
-- Thấy JAR trong build/libs và cho rằng nó đã được publish.
-- Thấy CI cache và cho rằng deploy job dùng cache làm artifact.
-- Đọc dòng lỗi cuối cùng mà bỏ qua Caused by.
-- Trình bày giả thuyết như sự thật đã xác nhận.
+- Reading only the root `build.gradle` and concluding how every module behaves.
+- Relying on directory names to assign responsibilities without checking sources/dependencies.
+- Not checking Wrapper version and JVM.
+- Seeing a dependency alias without tracing back to the version catalog.
+- Seeing a registered task and assuming it always runs.
+- Seeing `mustRunAfter` and assuming the producer definitely runs.
+- Not locating convention plugins and thereby missing primary configuration.
+- Not checking additional source sets.
+- Merely running the build without inspecting the task graph.
+- Seeing a JAR in `build/libs` and assuming it was published.
+- Seeing a CI cache and assuming the deploy job uses the cache as an artifact.
+- Reading only the last error line while ignoring `Caused by`.
+- Presenting hypotheses as confirmed facts.
 
-Khi gặp những dấu hiệu này, quay lại câu hỏi: kết luận đó dựa trên file, task graph, output hay log nào?
+When noticing these signs, return to the question: which file, task graph, output, or log supports that conclusion?
 
-## 26. Cách ghi chú để người khác có thể tiếp tục
+## 26. Note-Taking Style So Others Can Continue
 
-Ghi chú đọc build nên đủ ngắn để tra cứu nhưng có đường dẫn đến bằng chứng.
+Build reading notes should be brief enough to look up quickly yet include paths to evidence.
 
-Ví dụ:
+Example:
 
 ~~~~markdown
 # Build orientation
@@ -1454,128 +1454,128 @@ Ví dụ:
 - Is integrationTest included in the default check lifecycle?
 ~~~~
 
-Ví dụ này là định dạng ghi chú, không phải thông tin của một repository cụ thể. Thay từng mục bằng dữ liệu đã xác nhận.
+This example is a note format, not data from a specific repository. Replace each item with confirmed data.
 
-### Ghi nguồn cho kết luận
+### Citing Sources for Conclusions
 
-Một ghi chú tốt nên kèm đường dẫn file hoặc lệnh xác nhận:
+Good notes should include confirming file paths or commands:
 
-- settings.gradle.kts: project inclusion.
-- build-logic/src/main/kotlin/...: convention plugin.
-- application/build.gradle.kts: project dependency.
-- --dry-run: task graph.
+- `settings.gradle.kts`: project inclusion.
+- `build-logic/src/main/kotlin/...`: convention plugins.
+- `application/build.gradle.kts`: project dependencies.
+- `--dry-run`: task graph.
 - CI workflow: artifact upload.
-- dependencyInsight: selected version.
+- `dependencyInsight`: selected versions.
 
-Khi build thay đổi, người đọc sau có thể kiểm tra lại nguồn thay vì tin một mô tả cũ.
+When the build changes, future readers can re-check sources rather than trusting an outdated description.
 
-## 27. Khi nào cần đào sâu và khi nào nên dừng?
+## 27. When to Dig Deeper and When to Stop?
 
-Không phải task nào cũng cần đọc source code implementation. Chọn độ sâu theo câu hỏi.
+Not every task requires reading source code implementations. Choose depth by question.
 
-**Chỉ cần định hướng** khi bạn cần biết project nào chịu trách nhiệm và lệnh build cơ bản.
+**Orientation only** when needing to know which project holds responsibility and the basic build command.
 
-**Cần đọc sâu build logic** khi plugin hoặc convention quyết định toolchain, dependency, source set hay task behavior.
+**Read build logic deeply** when plugins or conventions dictate toolchains, dependencies, source sets, or task behavior.
 
-**Cần xem task implementation** khi output, cacheability, input hoặc side effect chưa rõ.
+**Inspect task implementation** when outputs, cacheability, inputs, or side effects are unclear.
 
-**Cần xem dependency metadata** khi version conflict, variant mismatch hoặc publication behavior là trọng tâm.
+**Inspect dependency metadata** when version conflicts, variant mismatches, or publication behavior are central.
 
-**Cần xem CI** khi build local khác CI, artifact không được bàn giao hoặc release gate chưa rõ.
+**Inspect CI** when local builds differ from CI, artifacts are not handed over, or release gates are unclear.
 
-Dừng khi bạn có đủ bằng chứng để trả lời câu hỏi đang cần, biết những điểm còn mở và có thể chỉ ra bước tiếp theo để xác minh. Đọc mọi file trong repository không phải mục tiêu; hiểu đúng luồng liên quan mới là mục tiêu.
+Stop when you have enough evidence to answer the current question, know what remains open, and can identify the next step to verify. Reading every file in the repository is not the goal; accurately understanding the relevant flow is the goal.
 
-## 28. Lộ trình luyện tập để tăng mức tự chủ
+## 28. Practice Path to Increase Autonomy
 
-Có thể luyện kỹ năng theo các repository tăng dần độ phức tạp:
+Skills can be practiced across repositories of increasing complexity:
 
-### Mức 1 — Một project Java đơn giản
+### Level 1 — A Simple Java Project
 
-Tập trung:
+Focus:
 
 - Wrapper.
-- Một build script.
-- Source sets main/test.
-- compileJava, test, jar.
+- One build script.
+- `main`/`test` source sets.
+- `compileJava`, `test`, `jar`.
 - Dependency configurations.
-- Output directory.
+- Output directories.
 
-Mục tiêu: giải thích được lệnh build và JAR được tạo như thế nào.
+Goal: explain the build command and how the JAR is produced.
 
-### Mức 2 — Multi-project build
+### Level 2 — Multi-Project Build
 
-Tập trung:
+Focus:
 
-- settings và project paths.
+- `settings` and project paths.
 - Project dependencies.
-- API/implementation.
-- Task graph liên project.
-- Outgoing variants cơ bản.
+- `api`/`implementation`.
+- Cross-project task graph.
+- Basic outgoing variants.
 
-Mục tiêu: giải thích được module nào cung cấp component cho module nào.
+Goal: explain which module supplies components to which module.
 
-### Mức 3 — Build logic dùng chung
+### Level 3 — Shared Build Logic
 
-Tập trung:
+Focus:
 
-- buildSrc hoặc included build.
+- `buildSrc` or included builds.
 - Convention plugins.
-- Version catalog.
+- Version catalogs.
 - Custom task types.
 - Provider wiring.
 
-Mục tiêu: truy được cấu hình thực tế dù nó không nằm trong build script của project.
+Goal: trace actual configuration even when it does not reside in project build scripts.
 
-### Mức 4 — CI và release
+### Level 4 — CI and Release
 
-Tập trung:
+Focus:
 
 - CI job graph.
-- Cache và artifact.
+- Caches and artifacts.
 - Test reports.
-- Publication.
+- Publications.
 - Signing/provenance.
 - Artifact promotion.
 
-Mục tiêu: giải thích được đường đi từ source commit đến binary được phát hành.
+Goal: explain the path from source commit to released binary.
 
-### Mức 5 — Chẩn đoán và tối ưu
+### Level 5 — Diagnosis and Optimization
 
-Tập trung:
+Focus:
 
-- Stacktrace và --info.
+- Stacktraces and `--info`.
 - Dependency insight.
-- Variant mismatch.
-- Up-to-date checking và build cache.
+- Variant mismatches.
+- Up-to-date checking and build cache.
 - Configuration cache.
-- Parallel execution và task isolation.
+- Parallel execution and task isolation.
 
-Mục tiêu: đưa ra giả thuyết có bằng chứng, cô lập nguyên nhân và giải thích tác động của thay đổi.
+Goal: form evidence-backed hypotheses, isolate root causes, and explain change impacts.
 
-## 29. Bảng tra cứu nhanh
+## 29. Quick Reference Table
 
-| Câu hỏi | File hoặc lệnh bắt đầu |
+| Question | File or Command to Start With |
 |---|---|
-| Dùng Gradle version nào? | gradle-wrapper.properties, --version |
-| Root build có project nào? | settings.gradle(.kts), projects |
-| Build logic dùng chung ở đâu? | buildSrc, build-logic, includeBuild |
-| Plugin được resolve từ đâu? | pluginManagement.repositories |
-| Dependency version ở đâu? | libs.versions.toml, constraints, locking |
-| Project dùng source nào? | sourceSets, src/, generated source |
-| Dependency graph ra sao? | dependencies, dependencyInsight |
-| Task nào được chọn? | tasks --all, --dry-run |
-| Task nhận và tạo dữ liệu gì? | Task annotations, Provider, outputs |
-| Test nào được chạy? | Test tasks, check wiring |
-| JAR/ZIP nằm ở đâu? | jar/Zip task configuration, output files |
-| Artifact được bàn giao ra sao? | CI upload/download steps |
-| Package publish ở đâu? | publishing.repositories |
-| Lỗi xảy ra ở giai đoạn nào? | --stacktrace, --info, Caused by |
-| Build có dùng cache không? | gradle.properties, settings, task outcome |
+| Which Gradle version is used? | `gradle-wrapper.properties`, `--version` |
+| Which projects are in the root build? | `settings.gradle(.kts)`, `projects` |
+| Where is shared build logic? | `buildSrc`, `build-logic`, `includeBuild` |
+| Where are plugins resolved from? | `pluginManagement.repositories` |
+| Where are dependency versions? | `libs.versions.toml`, constraints, locking |
+| Which sources does the project use? | `sourceSets`, `src/`, generated sources |
+| What is the dependency graph? | `dependencies`, `dependencyInsight` |
+| Which tasks are selected? | `tasks --all`, `--dry-run` |
+| What data do tasks consume and produce? | Task annotations, `Provider`, outputs |
+| Which tests run? | `Test` tasks, `check` wiring |
+| Where is the JAR/ZIP located? | `jar`/`Zip` task configuration, output files |
+| How are artifacts handed over? | CI upload/download steps |
+| Where are packages published? | `publishing.repositories` |
+| At which stage did an error occur? | `--stacktrace`, `--info`, `Caused by` |
+| Does the build use caching? | `gradle.properties`, settings, task outcomes |
 
-## 30. Nguyên tắc tự đánh giá
+## 30. Principles for Self-Assessment
 
-Khả năng đọc một dự án build chưa quen không được đo bằng số file đã mở hoặc số task đã chạy. Nó được đo bằng khả năng dựng một mô hình đúng và giải thích mô hình đó bằng bằng chứng.
+The ability to read an unfamiliar build project is not measured by how many files you opened or how many tasks you ran. It is measured by the ability to build an accurate model and explain that model with evidence.
 
-Bạn cần biết build bắt đầu từ đâu, project được cấu thành như thế nào, build logic đến từ đâu, dependency và source được đưa vào classpath ra sao, task graph được tạo thế nào và artifact đi đến người dùng bằng đường nào.
+You need to know where the build starts, how projects are structured, where build logic comes from, how dependencies and sources enter classpaths, how the task graph is constructed, and by what path artifacts reach users.
 
-Khi có thể trả lời những câu hỏi đó, chỉ ra file/lệnh xác nhận và phân biệt rõ điều đã biết với điều chưa biết, bạn đã có thể tiếp nhận một repository Gradle mới một cách chủ động. Hãy dùng bài tập và thang tự đánh giá để xác định phần cần luyện tiếp, rồi lặp lại quy trình trên một dự án có cấu trúc khác.
+When you can answer those questions, point to confirming files/commands, and clearly separate known facts from unknowns, you are ready to take over a new Gradle repository proactively. Use the exercise and self-assessment rubric to spot what needs further practice, then repeat the workflow on a differently structured project.

@@ -1,27 +1,27 @@
-# Acceptor, Poller và luồng xử lý giao thức
+# Acceptor, Poller, and Protocol Processing Flow
 
-Khi Tomcat nhận một kết nối HTTP, công việc không được thực hiện bởi một thread duy nhất từ đầu đến cuối. Connector chia việc tiếp nhận kết nối, theo dõi trạng thái I/O và xử lý giao thức thành các phần riêng. Với NIO Connector, ba thành phần thường được nhắc đến là **Acceptor**, **Poller** và nhóm thread xử lý request. Cách tổ chức này cho phép Tomcat quản lý nhiều kết nối đồng thời mà không cần giữ một thread xử lý riêng cho mọi socket đang chờ dữ liệu.
+When Tomcat receives an HTTP connection, the work is not performed by a single thread from start to finish. The Connector separates connection acceptance, I/O state monitoring, and protocol processing into distinct parts. With an NIO Connector, the three commonly referenced components are the **Acceptor**, the **Poller**, and the request-processing thread pool. This organization lets Tomcat manage many concurrent connections without dedicating a processing thread to every socket waiting for data.
 
-Điểm cần nắm vững:
+Key points to master:
 
-- **Acceptor** chấp nhận kết nối TCP mới từ socket đang lắng nghe.
-- **Poller** theo dõi sự kiện I/O của các kết nối đã được đăng ký, chẳng hạn socket có dữ liệu để đọc hoặc có thể ghi tiếp.
-- **Worker/SocketProcessor** xử lý sự kiện socket, gọi bộ xử lý giao thức và đưa request vào phần còn lại của Tomcat.
-- **Protocol Processor** phân tích byte theo giao thức cụ thể, ví dụ HTTP/1.1, tạo request/response Coyote và chuyển request vào Catalina.
+- **Acceptor** accepts new TCP connections from the listening socket.
+- **Poller** monitors I/O events on registered connections, such as when a socket has data to read or can write more data.
+- **Worker/SocketProcessor** handles socket events, invokes the protocol processor, and hands the request off to the rest of Tomcat.
+- **Protocol Processor** parses bytes according to a specific protocol, such as HTTP/1.1, creates the Coyote request/response, and passes the request into Catalina.
 
-Acceptor xử lý kết nối, Poller theo dõi khả năng đọc/ghi, còn processor xử lý nội dung giao thức. Ba vai trò này liên quan chặt chẽ nhưng không thay thế nhau. Đặc biệt, một kết nối TCP không đồng nghĩa với một HTTP request: HTTP/1.1 có thể tái sử dụng kết nối cho nhiều request, còn HTTP/2 có thể mang nhiều stream/request trên cùng một kết nối.
+The Acceptor handles connection acceptance, the Poller tracks read/write readiness, and the processor handles protocol content. These three roles are closely linked but do not replace each other. In particular, one TCP connection does not equate to one HTTP request: HTTP/1.1 can reuse a connection for many requests, and HTTP/2 can carry many streams/requests over a single connection.
 
-## 1. Vị trí của Acceptor và Poller trong Connector
+## 1. Where Acceptor and Poller sit in the Connector
 
-Tomcat sử dụng kiến trúc Coyote để tiếp nhận và xử lý các giao thức kết nối. Một Connector thường gồm ProtocolHandler và Endpoint:
+Tomcat uses the Coyote architecture to accept and process connection protocols. A Connector typically consists of a ProtocolHandler and an Endpoint:
 
-- **Connector** là điểm cấu hình kết nối trong server.xml, ví dụ cổng HTTP 8080.
-- **ProtocolHandler** triển khai giao thức ở phía Coyote, quản lý processor và phối hợp với Endpoint.
-- **Endpoint** quản lý tài nguyên mạng và cơ chế I/O cụ thể.
-- **Acceptor, Poller và SocketProcessor** là các thành phần quan trọng trong cách Endpoint NIO quản lý kết nối.
-- **Processor** phân tích và xử lý dữ liệu theo giao thức, sau đó chuyển request vào Adapter để nối với Catalina.
+- **Connector** is the connection configuration point in `server.xml`, such as HTTP port 8080.
+- **ProtocolHandler** implements the protocol on the Coyote side, manages processors, and coordinates with the Endpoint.
+- **Endpoint** manages network resources and the specific I/O mechanism.
+- **Acceptor, Poller, and SocketProcessor** are key components in how the NIO Endpoint manages connections.
+- **Processor** parses and processes data according to the protocol, then passes the request to an Adapter to connect with Catalina.
 
-Sơ đồ khái quát:
+High-level diagram:
 
 ~~~text
 Client
@@ -33,11 +33,11 @@ ServerSocketChannel / listening socket
   v
 Acceptor
   |
-  | accept() -> socket mới
+  | accept() -> new socket
   v
 NioChannel / SocketWrapper
   |
-  | đăng ký sự kiện I/O
+  | register I/O events
   v
 Poller + Selector
   |
@@ -56,96 +56,96 @@ Coyote Request / Response
 Adapter -> Catalina Container -> Servlet / Application
 ~~~
 
-Đây là sơ đồ khái niệm cho NIO Endpoint. Tên lớp nội bộ, cách phân phối SocketProcessor và một số chi tiết triển khai có thể thay đổi giữa các phiên bản Tomcat. Khi điều tra một bản Tomcat cụ thể, cần đối chiếu đúng source và tài liệu của phiên bản đó.
+This is a conceptual diagram for the NIO Endpoint. Internal class names, how `SocketProcessor` is dispatched, and certain implementation details can vary across Tomcat versions. When investigating a specific Tomcat release, consult the source and documentation for that exact version.
 
-## 2. Acceptor: tiếp nhận kết nối TCP mới
+## 2. Acceptor: accepting new TCP connections
 
-Acceptor là thread chuyên chờ kết nối mới đến listening socket của Connector. Khi client bắt đầu TCP connection đến cổng Tomcat, hệ điều hành hoàn tất quá trình bắt tay TCP và đưa kết nối vào hàng đợi chờ ứng dụng chấp nhận. Acceptor gọi thao tác accept để lấy socket mới từ hàng đợi đó.
+The Acceptor is a dedicated thread waiting for new connections on the Connector's listening socket. When a client initiates a TCP connection to the Tomcat port, the operating system completes the TCP handshake and places the connection into a queue waiting for the application to accept it. The Acceptor calls `accept` to retrieve the new socket from that queue.
 
-Các công việc chính của Acceptor:
+Main responsibilities of the Acceptor:
 
-1. Chờ kết nối mới trên socket đang lắng nghe.
-2. Chấp nhận kết nối TCP khi có kết nối sẵn sàng.
-3. Áp dụng các tùy chọn socket cần thiết theo cấu hình Endpoint.
-4. Tạo hoặc bọc socket trong cấu trúc nội bộ của Tomcat.
-5. Đăng ký socket mới với Poller để theo dõi các sự kiện I/O tiếp theo.
+1. Wait for incoming connections on the listening socket.
+2. Accept a TCP connection when one is ready.
+3. Apply required socket options according to the Endpoint configuration.
+4. Create or wrap the socket in Tomcat's internal structures.
+5. Register the new socket with the Poller to track subsequent I/O events.
 
-Acceptor không phân tích URL, không chạy servlet và không xử lý logic nghiệp vụ. Tại thời điểm accept, nó mới biết có một kết nối TCP được thiết lập; dữ liệu HTTP có thể chưa đến hoặc chưa đầy đủ.
+The Acceptor does not parse URLs, run servlets, or process business logic. At accept time, it only knows a TCP connection has been established; HTTP data may not have arrived yet or may be incomplete.
 
-### Kết nối TCP khác với HTTP request
+### A TCP connection is different from an HTTP request
 
-Một client có thể thiết lập kết nối TCP rồi gửi request sau đó. Với HTTP/1.1 keep-alive, sau khi response đầu tiên hoàn tất, client có thể gửi request tiếp theo trên cùng socket. Acceptor chỉ nhận socket lúc kết nối được thiết lập; nó không chạy lại cho mỗi request trên kết nối đó.
+A client may establish a TCP connection and send a request later. With HTTP/1.1 keep-alive, after the first response finishes, the client can send the next request over the same socket. The Acceptor only picks up the socket when the connection is established; it does not run again for every request on that connection.
 
-Vì vậy:
+Therefore:
 
-- Một kết nối được Acceptor chấp nhận có thể mang nhiều HTTP request theo thời gian.
-- Một HTTP request có thể được gửi qua kết nối đã tồn tại từ trước.
-- Khi kết nối bị đóng và client kết nối lại, Acceptor mới nhận một socket mới.
-- Với HTTP/2, nhiều stream có thể cùng tồn tại trên một TCP connection; số request không bằng số lần accept.
+- One connection accepted by the Acceptor can carry many HTTP requests over time.
+- An HTTP request may arrive over an already established connection.
+- Only when the connection closes and the client reconnects does the Acceptor receive a new socket.
+- With HTTP/2, many streams can coexist over a single TCP connection; the number of requests does not equal the number of accepts.
 
-### Nếu Acceptor bị nghẽn thì sao?
+### What happens if the Acceptor becomes a bottleneck?
 
-Nếu tốc độ kết nối mới cao hơn khả năng accept hoặc Acceptor bị chặn quá lâu, hàng đợi kết nối ở tầng hệ điều hành có thể tăng. Client có thể thấy kết nối chậm, timeout hoặc bị từ chối tùy trạng thái listen backlog, giới hạn hệ điều hành và cấu hình mạng.
+If the rate of new connections exceeds accept capacity or the Acceptor is blocked too long, the OS-level connection queue can grow. Clients may experience slow connects, timeouts, or connection refusals depending on the listen backlog state, OS limits, and network configuration.
 
-Nguyên nhân có thể gồm:
+Possible causes include:
 
-- Lượng kết nối mới tăng đột biến.
-- Hệ điều hành hoặc giới hạn file descriptor không đủ.
-- Endpoint đã đạt giới hạn kết nối.
-- CPU hoặc tài nguyên hệ thống bị bão hòa.
-- Cấu hình socket hoặc mạng khiến việc thiết lập kết nối bị chậm.
+- A sudden spike in new connections.
+- Insufficient OS or file descriptor limits.
+- The Endpoint reaching its connection limit.
+- Saturated CPU or system resources.
+- Socket or network configuration slowing connection establishment.
 
-Không nên kết luận Acceptor thiếu thread chỉ từ số lượng kết nối cao. Cần đối chiếu connection rate, số connection đang mở, backlog, CPU, lỗi bind/accept và metrics của Connector.
+Do not conclude the Acceptor lacks threads solely from a high connection count. Cross-check connection rate, open connections, backlog, CPU, bind/accept errors, and Connector metrics.
 
-## 3. Poller: theo dõi sự kiện I/O của socket
+## 3. Poller: monitoring socket I/O events
 
-Sau khi Acceptor chấp nhận socket, NIO Endpoint đăng ký socket đó với Poller. Poller sử dụng cơ chế Selector của Java NIO để theo dõi các sự kiện I/O mà socket có thể thực hiện mà không phải chờ chặn trên từng socket.
+After the Acceptor accepts a socket, the NIO Endpoint registers that socket with the Poller. The Poller uses Java NIO's `Selector` mechanism to monitor I/O events sockets can perform without blocking on each individual socket.
 
-Các sự kiện thường gặp:
+Common events:
 
-- **OP_READ:** socket có dữ liệu sẵn sàng để đọc hoặc có trạng thái đọc cần xử lý.
-- **OP_WRITE:** socket có thể ghi thêm dữ liệu mà không bị chặn tại thời điểm đó.
-- **OP_CONNECT:** sự kiện hoàn tất kết nối trong những tình huống dùng non-blocking connect; với socket server đã accept, đây không phải luồng xử lý request thông thường.
-- **OP_ACCEPT:** sự kiện accept trên listening channel; trong Tomcat, Acceptor thường đảm nhiệm việc chấp nhận kết nối mới, còn Poller theo dõi socket đã được đăng ký.
+- **OP_READ:** the socket has data ready to read or a read state needing attention.
+- **OP_WRITE:** the socket can write more data without blocking at that moment.
+- **OP_CONNECT:** connection-completion event used in non-blocking connect scenarios; for accepted server sockets, this is not part of normal request handling.
+- **OP_ACCEPT:** accept event on a listening channel; in Tomcat, the Acceptor usually handles accepting new connections while the Poller monitors registered sockets.
 
-Poller chờ Selector báo các key sẵn sàng. Khi có sự kiện, nó kích hoạt xử lý socket tương ứng, thường bằng cách đưa SocketProcessor vào Executor. Worker thread sau đó thực hiện đọc/ghi và xử lý protocol theo trạng thái socket.
+The Poller waits for the Selector to report ready keys. When an event fires, it triggers processing for the corresponding socket, usually by submitting a `SocketProcessor` to the Executor. A worker thread then performs reads/writes and protocol processing according to the socket's state.
 
-Poller không phải thread chạy controller. Nó cũng không parse toàn bộ HTTP request hoặc truy vấn database. Trách nhiệm chính của nó là điều phối sự kiện I/O để worker chỉ được đánh thức khi socket có việc cần xử lý.
+The Poller is not the thread running controllers. Nor does it parse full HTTP requests or query databases. Its primary responsibility is coordinating I/O events so workers are only woken up when a socket has work to do.
 
-### Vì sao NIO cần Poller?
+### Why does NIO need a Poller?
 
-Nếu mỗi socket phải có một thread ngồi chờ dữ liệu, một hệ thống với hàng nghìn kết nối keep-alive có thể cần rất nhiều thread dù phần lớn kết nối đang rảnh. Mỗi thread còn tiêu thụ stack memory và tạo thêm chi phí scheduling.
+If every socket required a dedicated thread sitting idle waiting for data, a system with thousands of keep-alive connections would need a huge number of threads even while most connections are idle. Each thread also consumes stack memory and adds scheduling overhead.
 
-NIO dùng Selector để theo dõi nhiều socket trên một hoặc một số Poller thread. Thread xử lý request chỉ được sử dụng khi có công việc cần đọc, parse, xử lý hoặc ghi dữ liệu. Nhờ đó số kết nối đồng thời có thể lớn hơn đáng kể số worker thread, trong giới hạn tài nguyên và cấu hình của hệ thống.
+NIO uses a Selector to monitor many sockets on one or a few Poller threads. Request-processing threads are only used when there is actual work to read, parse, process, or write data. This enables concurrent connections to substantially exceed worker threads within the system's resource and configuration limits.
 
-Điều này không có nghĩa Poller có thể xử lý mọi tải mà không giới hạn. Poller vẫn dùng CPU, bộ nhớ và selector; worker vẫn có thể cạn; socket vẫn chiếm tài nguyên; dữ liệu lớn và TLS vẫn tiêu thụ CPU. NIO giảm nhu cầu thread chờ I/O, không loại bỏ chi phí xử lý request.
+This does not mean the Poller can handle unlimited load. The Poller still uses CPU, memory, and selectors; workers can still be exhausted; sockets still occupy resources; and large payloads and TLS still consume CPU. NIO reduces threads spent waiting on I/O, not the cost of processing requests.
 
-## 4. Worker, SocketProcessor và Protocol Processor
+## 4. Worker, SocketProcessor, and Protocol Processor
 
-Khi Poller phát hiện socket có sự kiện cần xử lý, Tomcat chuyển công việc đến tầng xử lý socket. Trong NIO Endpoint, SocketProcessor đại diện cho tác vụ xử lý sự kiện của một socket. Tác vụ thường được thực thi bởi Executor của Endpoint hoặc một Executor được cấu hình dùng chung.
+When the Poller detects a socket with an event to handle, Tomcat hands the work to the socket-processing layer. In the NIO Endpoint, `SocketProcessor` represents the task of handling a socket event. The task is typically executed by the Endpoint's Executor or a configured shared Executor.
 
-Worker thread thực hiện các công việc như:
+Worker threads perform tasks such as:
 
-1. Lấy trạng thái socket và sự kiện I/O.
-2. Đọc byte từ socket khi dữ liệu sẵn sàng.
-3. Gọi Protocol Processor tương ứng.
-4. Tiếp tục parse request, gọi adapter khi request hoàn chỉnh và có thể được xử lý.
-5. Chuẩn bị response, ghi dữ liệu ra socket hoặc đăng ký sự kiện ghi tiếp nếu socket chưa thể ghi hết.
-6. Trả socket về trạng thái chờ I/O nếu kết nối vẫn được giữ.
+1. Retrieving the socket state and I/O event.
+2. Reading bytes from the socket when data is ready.
+3. Invoking the corresponding Protocol Processor.
+4. Continuing to parse the request and invoking the adapter once the request is complete and dispatchable.
+5. Preparing the response, writing data to the socket, or registering a write-interest event if the socket cannot write everything immediately.
+6. Returning the socket to I/O wait state if the connection remains open.
 
-Với HTTP/1.1, processor thường là Http11Processor. Nó phân tích request line, header và body theo HTTP/1.1; kiểm tra giới hạn, method, URI và trạng thái kết nối; sau đó tạo Coyote Request/Response và chuyển request qua Coyote Adapter đến Catalina.
+For HTTP/1.1, the processor is typically `Http11Processor`. It parses the request line, headers, and body per HTTP/1.1; checks limits, method, URI, and connection state; then creates the Coyote Request/Response and forwards the request through the Coyote Adapter to Catalina.
 
-Ở tầng Catalina, request tiếp tục đi qua Engine, Host, Context, Wrapper, Filter và Servlet. Servlet hoặc framework xử lý nghiệp vụ rồi tạo response. Response đi ngược lại qua adapter, protocol processor và Endpoint để được ghi ra socket.
+At the Catalina layer, the request continues through Engine, Host, Context, Wrapper, Filter, and Servlet. The servlet or framework executes business logic and generates the response. The response travels back through the adapter, protocol processor, and Endpoint to be written to the socket.
 
-### Không phải mỗi request đều cần một kết nối mới
+### Not every request needs a new connection
 
-Với HTTP/1.1 keep-alive, sau khi xử lý một request, nếu kết nối được phép giữ lại thì processor chuẩn bị trạng thái cho request tiếp theo và socket quay về Poller chờ dữ liệu. Khi client gửi request kế tiếp, Poller lại phát sự kiện đọc và worker xử lý tiếp. Acceptor không cần chạy lại.
+With HTTP/1.1 keep-alive, after a request finishes, if the connection is allowed to persist, the processor resets state for the next request and the socket returns to the Poller to wait for data. When the client sends the next request, the Poller raises a read event and a worker processes it. The Acceptor does not need to run again.
 
-Với HTTP/1.1 pipelining, nhiều request có thể được gửi liên tiếp mà không chờ response trước; tuy nhiên khả năng triển khai và thứ tự response của server cần tuân theo giao thức. Ứng dụng hiện đại thường dựa vào keep-alive và nhiều kết nối hoặc HTTP/2 thay vì chủ động phụ thuộc pipelining.
+With HTTP/1.1 pipelining, multiple requests can be sent back-to-back without waiting for prior responses; however, server implementation support and response ordering must obey the protocol. Modern applications typically rely on keep-alive with multiple connections or HTTP/2 rather than actively depending on pipelining.
 
-## 5. Luồng xử lý từ accept đến response
+## 5. Processing flow from accept to response
 
-Ví dụ client truy cập:
+Example client request:
 
 ~~~http
 GET /shop/products/42 HTTP/1.1
@@ -154,20 +154,20 @@ Connection: keep-alive
 Accept: application/json
 ~~~
 
-Đường đi khái quát:
+High-level path:
 
-1. Client mở TCP connection đến địa chỉ và cổng Connector.
-2. Acceptor nhận socket mới.
-3. NIO Endpoint tạo wrapper/channel và đăng ký socket với Poller.
-4. Client gửi byte của HTTP request.
-5. Selector báo socket có thể đọc; Poller nhận sự kiện và kích hoạt SocketProcessor.
-6. Worker thread gọi Http11Processor để đọc và phân tích request line, headers và body.
-7. Coyote tạo Request/Response và Adapter chuyển request vào Catalina.
-8. Catalina chọn Engine, Host, Context và Wrapper; Filter/Servlet xử lý request.
-9. Ứng dụng tạo response; Coyote processor chuẩn bị byte HTTP và Endpoint ghi ra socket.
-10. Nếu response hoàn tất và keep-alive còn hiệu lực, socket được đăng ký lại để Poller theo dõi request tiếp theo; nếu không, socket được đóng.
+1. The client opens a TCP connection to the Connector's address and port.
+2. The Acceptor receives the new socket.
+3. The NIO Endpoint creates a wrapper/channel and registers the socket with the Poller.
+4. The client sends the HTTP request bytes.
+5. The Selector signals the socket is readable; the Poller receives the event and triggers `SocketProcessor`.
+6. A worker thread invokes `Http11Processor` to read and parse the request line, headers, and body.
+7. Coyote creates the Request/Response and the Adapter passes the request into Catalina.
+8. Catalina selects the Engine, Host, Context, and Wrapper; Filters/Servlets process the request.
+9. The application produces a response; the Coyote processor encodes HTTP bytes and the Endpoint writes them to the socket.
+10. If the response completes and keep-alive remains active, the socket is re-registered with the Poller for the next request; otherwise, the socket is closed.
 
-Sơ đồ sequence:
+Sequence diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -189,36 +189,36 @@ sequenceDiagram
     Worker->>Poller: Re-register for next read (keep-alive)
 ~~~
 
-Sơ đồ thể hiện một request HTTP/1.1 đơn giản. TLS handshake, xử lý request body lớn, asynchronous I/O, HTTP/2 và các nhánh lỗi có thể làm luồng thực tế phức tạp hơn.
+The diagram shows a simple HTTP/1.1 request. TLS handshakes, large request body handling, asynchronous I/O, HTTP/2, and error paths make the actual flow more complex.
 
-## 6. Keep-alive và giới hạn kết nối
+## 6. Keep-alive and connection limits
 
-Keep-alive cho phép tái sử dụng TCP connection cho nhiều request HTTP/1.1. Cơ chế này giảm chi phí thiết lập TCP và TLS lặp lại, nhưng socket nhàn rỗi vẫn chiếm một slot connection và tài nguyên kernel/Tomcat.
+Keep-alive allows reusing a TCP connection across multiple HTTP/1.1 requests. This avoids repeated TCP and TLS setup costs, though idle sockets still occupy a connection slot and kernel/Tomcat resources.
 
-Một số thuộc tính Connector thường liên quan:
+Commonly related Connector attributes:
 
-| Thuộc tính | Ý nghĩa vận hành |
+| Attribute | Operational meaning |
 |---|---|
-| maxConnections | Giới hạn số kết nối đồng thời mà Endpoint quản lý; không phải số HTTP request/giây |
-| acceptCount | Độ dài backlog chờ kết nối khi giới hạn kết nối đã đạt; hành vi cuối cùng còn phụ thuộc hệ điều hành |
-| maxThreads | Số worker thread tối đa của Executor nội bộ khi Connector dùng pool mặc định; nếu dùng Executor ngoài thì pool ngoài quản lý thread |
-| connectionTimeout | Thời gian chờ ở giai đoạn thiết lập/nhận request ban đầu theo semantics của Connector |
-| keepAliveTimeout | Thời gian chờ request tiếp theo trên một kết nối keep-alive |
-| maxKeepAliveRequests | Số request tối đa trên một kết nối keep-alive trước khi đóng; giá trị đặc biệt và mặc định tùy phiên bản |
-| maxHeaderCount | Giới hạn số lượng header được chấp nhận |
-| maxHttpRequestHeaderSize | Giới hạn kích thước request line và header theo phiên bản/cấu hình |
+| `maxConnections` | Limit on concurrent connections managed by the Endpoint; not HTTP requests per second |
+| `acceptCount` | Backlog length of pending connections when the connection limit is reached; final behavior also depends on the OS |
+| `maxThreads` | Maximum worker threads in the internal Executor when the Connector uses its default pool; if an external Executor is used, that external pool manages threads |
+| `connectionTimeout` | Wait time during initial connection setup/request reception per Connector semantics |
+| `keepAliveTimeout` | Wait time for the next request on a keep-alive connection |
+| `maxKeepAliveRequests` | Maximum requests on a keep-alive connection before closing; special values and defaults depend on version |
+| `maxHeaderCount` | Limit on the number of headers accepted |
+| `maxHttpRequestHeaderSize` | Limit on request line and header size per version/configuration |
 
-Phải phân biệt ba giới hạn:
+You must distinguish three limits:
 
-- **maxConnections** giới hạn socket/kết nối đồng thời.
-- **maxThreads** giới hạn năng lực xử lý đồng thời bằng worker thread trong pool tương ứng.
-- **acceptCount** kiểm soát backlog chờ accept khi hệ thống đã đạt giới hạn kết nối.
+- **`maxConnections`** limits concurrent sockets/connections.
+- **`maxThreads`** limits concurrent processing capacity via worker threads in the corresponding pool.
+- **`acceptCount`** controls the accept backlog when the system has reached its connection limit.
 
-Ví dụ, có thể có nhiều socket keep-alive đang mở nhưng phần lớn không có request cần xử lý. Khi đó số connection cao không nhất thiết đồng nghĩa worker thread đang bận. Ngược lại, số connection thấp nhưng request chậm ở database vẫn có thể làm toàn bộ worker thread bị giữ lâu.
+For example, many keep-alive sockets may be open with most having no active request to process. In that case, a high connection count does not necessarily mean worker threads are busy. Conversely, a low connection count with slow database requests can tie up all worker threads for extended periods.
 
-## 7. Cấu hình NIO Connector minh họa
+## 7. Illustrative NIO Connector configuration
 
-Một Connector HTTP/1.1 có thể được khai báo như sau:
+An HTTP/1.1 Connector can be declared as follows:
 
 ~~~xml
 <Connector
@@ -234,9 +234,9 @@ Một Connector HTTP/1.1 có thể được khai báo như sau:
     maxHttpRequestHeaderSize="16384" />
 ~~~
 
-Các con số trên chỉ là ví dụ để giải thích thuộc tính, không phải cấu hình production dùng chung. Giá trị phù hợp phụ thuộc CPU, RAM, số kết nối nhàn rỗi, tỷ lệ request, thời gian xử lý ứng dụng, database pool, giới hạn file descriptor, proxy và phiên bản Tomcat.
+The numbers above are examples to explain attributes, not a universal production configuration. Suitable values depend on CPU, RAM, idle connections, request rate, application processing time, database pool, file descriptor limits, proxy, and Tomcat version.
 
-Nếu dùng Executor riêng:
+If using a dedicated Executor:
 
 ~~~xml
 <Service name="Catalina">
@@ -259,173 +259,173 @@ Nếu dùng Executor riêng:
 </Service>
 ~~~
 
-Khi Connector dùng Executor được khai báo, pool ngoài chịu trách nhiệm cấp worker thread. Không nên giả định thuộc tính maxThreads đặt trực tiếp trên Connector vẫn điều khiển số thread của Executor ngoài. Hãy kiểm tra cấu hình và tài liệu đúng phiên bản.
+When a Connector uses a declared Executor, the external pool is responsible for providing worker threads. Do not assume a `maxThreads` attribute placed directly on the Connector still controls the thread count of an external Executor. Check the configuration and documentation for your exact version.
 
-## 8. HTTP/2: nhiều stream trên một kết nối
+## 8. HTTP/2: multiple streams on one connection
 
-HTTP/2 thay đổi cách tổ chức request ở tầng giao thức. Một TCP connection có thể chứa nhiều stream độc lập, mỗi stream mang một request/response. Các frame của nhiều stream được multiplex trên cùng kết nối.
+HTTP/2 changes how requests are organized at the protocol layer. A single TCP connection can contain multiple independent streams, each carrying one request/response. Frames from multiple streams are multiplexed over the same connection.
 
-Điều này tạo ra một số khác biệt:
+This introduces several differences:
 
-- Acceptor vẫn nhận TCP connection, không nhận từng HTTP/2 request riêng.
-- Poller vẫn theo dõi sự kiện I/O của socket theo cơ chế Endpoint.
-- Protocol handler HTTP/2 phân tích frame và quản lý trạng thái connection/stream.
-- Nhiều request có thể đang hoạt động trên cùng connection.
-- Giới hạn connection không thể được hiểu đơn giản là giới hạn số request đồng thời.
+- The Acceptor still accepts the TCP connection, not individual HTTP/2 requests.
+- The Poller still monitors socket I/O events per the Endpoint mechanism.
+- The HTTP/2 protocol handler parses frames and manages connection/stream states.
+- Multiple requests can be active simultaneously on the same connection.
+- Connection limits cannot simply be treated as concurrent request limits.
 
-HTTP/2 thường được kích hoạt qua TLS ALPN hoặc cơ chế upgrade phù hợp với cấu hình Connector và phiên bản Tomcat. Mỗi stream có trạng thái, flow control và giới hạn đồng thời riêng. Khi chẩn đoán, cần phân biệt số TCP connection với số HTTP/2 stream đang mở.
+HTTP/2 is typically enabled via TLS ALPN or an upgrade mechanism matching the Connector config and Tomcat version. Each stream has its own state, flow control, and concurrency limits. When diagnosing, distinguish the number of TCP connections from the number of open HTTP/2 streams.
 
-HTTP/2 multiplexing loại bỏ kiểu head-of-line blocking ở tầng HTTP/1.1 do một response chậm chặn response tiếp theo trên cùng connection, nhưng vẫn có thể chịu ảnh hưởng của TCP-level packet loss và các giới hạn tài nguyên khác. HTTP/3 sử dụng QUIC trên UDP và không đi qua Tomcat TCP NIO Connector theo cùng mô hình này.
+HTTP/2 multiplexing eliminates HTTP/1.1-style head-of-line blocking where one slow response blocks subsequent responses on the same connection, though it remains subject to TCP-level packet loss and other resource limits. HTTP/3 uses QUIC over UDP and does not pass through the Tomcat TCP NIO Connector under this same model.
 
-## 9. NIO, NIO2 và Native/APR
+## 9. NIO, NIO2, and Native/APR
 
-Acceptor/Poller là cách mô tả quen thuộc cho NIO Endpoint sử dụng Java NIO Selector. Tomcat còn có thể chạy với các cơ chế I/O khác tùy phiên bản và môi trường:
+Acceptor/Poller is the familiar description for an NIO Endpoint using a Java NIO Selector. Tomcat can also run with other I/O mechanisms depending on version and environment:
 
-| Cơ chế | Đặc điểm khái quát | Cần lưu ý |
+| Mechanism | High-level characteristics | Notes |
 |---|---|---|
-| NIO | Non-blocking I/O dựa trên Selector; Poller theo dõi readiness của socket | Đây là mô hình Acceptor/Poller thường được dùng để giải thích |
-| NIO2 | Dựa trên asynchronous channel và completion handler | Mô hình callback/completion khác với vòng lặp Selector/Poller; không áp dụng nguyên xi mọi chi tiết NIO |
-| Native/APR | Dựa trên thư viện native được Tomcat hỗ trợ ở các phiên bản/môi trường tương ứng | Tính sẵn có, tên protocol và khuyến nghị sử dụng phụ thuộc phiên bản Tomcat và thư viện native |
+| NIO | Non-blocking I/O based on Selector; Poller monitors socket readiness | This is the Acceptor/Poller model commonly used in explanations |
+| NIO2 | Based on asynchronous channels and completion handlers | Callback/completion model differs from the Selector/Poller loop; do not apply every NIO detail verbatim |
+| Native/APR | Based on native libraries supported by Tomcat in corresponding versions/environments | Availability, protocol names, and usage recommendations depend on Tomcat version and native libraries |
 
-Tên protocol thường được chọn trong Connector, ví dụ Http11NioProtocol hoặc Http11Nio2Protocol ở các phiên bản hỗ trợ. Giá trị protocol rút gọn HTTP/1.1 có thể để Tomcat chọn implementation mặc định theo phiên bản và thư viện sẵn có. Khi cần biết Endpoint thực tế, kiểm tra log khởi động và cấu hình của bản Tomcat đang chạy.
+The protocol name is typically selected in the Connector, such as `Http11NioProtocol` or `Http11Nio2Protocol` in supported versions. The shorthand `HTTP/1.1` value lets Tomcat pick the default implementation based on version and available libraries. When you need to know the actual Endpoint, inspect the startup logs and configuration of the running Tomcat instance.
 
-Không nên thay NIO bằng NIO2 hoặc Native chỉ vì tên gọi nghe nhanh hơn. Hãy đo latency, throughput, CPU, memory, TLS cost, số kết nối, thread usage và độ ổn định dưới workload đại diện.
+Do not replace NIO with NIO2 or Native just because the name sounds faster. Measure latency, throughput, CPU, memory, TLS cost, connection count, thread usage, and stability under representative workloads.
 
-## 10. Quan hệ với Servlet asynchronous processing
+## 10. Relationship to Servlet asynchronous processing
 
-Servlet API hỗ trợ asynchronous processing thông qua AsyncContext. Khi servlet gọi startAsync, container có thể trả worker thread ban đầu về pool trong khi ứng dụng chờ một tác vụ bất đồng bộ hoàn thành. Sau đó ứng dụng có thể gọi dispatch hoặc complete theo hợp đồng Servlet.
+The Servlet API supports asynchronous processing via `AsyncContext`. When a servlet calls `startAsync`, the container can return the initial worker thread to the pool while the application waits for an asynchronous task to complete. Afterward, the application can call `dispatch` or `complete` per the Servlet contract.
 
-AsyncContext và Poller giải quyết hai vấn đề khác nhau:
+`AsyncContext` and the Poller solve two different problems:
 
-- Poller là cơ chế của Connector NIO để theo dõi khả năng đọc/ghi trên socket.
-- AsyncContext là API Servlet để ứng dụng điều khiển vòng đời xử lý request bất đồng bộ.
+- The Poller is a Connector NIO mechanism for monitoring socket read/write readiness.
+- `AsyncContext` is a Servlet API for applications to control the asynchronous request-processing lifecycle.
 
-Một request dùng AsyncContext vẫn đi qua Connector và protocol handler. Ứng dụng có thể dùng executor riêng để thực hiện công việc nền; khi cần gửi response, container tiếp tục xử lý theo trạng thái request. Không nên dùng Poller như một thread pool nghiệp vụ hoặc tự tạo thread không giới hạn trong servlet.
+A request using `AsyncContext` still passes through the Connector and protocol handler. Applications can use a dedicated executor for background work; when ready to send the response, the container resumes handling according to request state. Do not treat the Poller as a business thread pool or spawn unbounded threads inside servlets.
 
-## 11. Tuning và chẩn đoán theo từng tầng
+## 11. Layer-by-layer tuning and diagnosis
 
-Khi hệ thống chậm, hãy tìm xem thời gian bị tiêu tốn ở accept, chờ I/O, worker, protocol parsing hay ứng dụng.
+When the system is slow, determine whether time is being spent in accept, I/O wait, workers, protocol parsing, or the application.
 
-### Dấu hiệu ở tầng Acceptor / kết nối
+### Signs at the Acceptor / connection layer
 
-- Client timeout khi mở TCP connection.
-- Tỷ lệ connection reset/refused tăng.
-- Số kết nối mới tăng mạnh hoặc listen backlog thường xuyên đầy.
-- Cổng Connector không bind được hoặc tiến trình không lắng nghe.
+- Clients time out while opening TCP connections.
+- Connection reset/refused rate increases.
+- New connection rate surges or listen backlog is frequently full.
+- Connector port fails to bind or process is not listening.
 
-Kiểm tra:
+Check:
 
-- Cổng, địa chỉ bind, firewall và route mạng.
-- Giới hạn file descriptor và socket của hệ điều hành.
-- Connection rate, current connections, maxConnections và accept backlog.
-- CPU và trạng thái tiến trình Tomcat.
+- Port, bind address, firewall, and network routing.
+- OS file descriptor and socket limits.
+- Connection rate, current connections, `maxConnections`, and accept backlog.
+- CPU and Tomcat process state.
 
-### Dấu hiệu ở tầng Poller / I/O
+### Signs at the Poller / I/O layer
 
-- Nhiều kết nối mở nhưng dữ liệu đọc/ghi tiến triển chậm.
-- Socket write bị chậm vì client đọc response chậm.
-- CPU tăng ở tầng I/O hoặc TLS.
-- Số connection keep-alive lớn và giữ tài nguyên lâu.
+- Many open connections with slow read/write progress.
+- Socket writes stall because clients read responses slowly.
+- CPU spikes in I/O or TLS layers.
+- Large number of keep-alive connections holding resources for a long time.
 
-Kiểm tra:
+Check:
 
-- Poller/Endpoint metrics nếu phiên bản và monitoring expose chúng.
-- Network throughput, retransmission, packet loss và socket state.
-- Timeout, keepAliveTimeout, kích thước response và tốc độ đọc của client.
-- TLS handshake, cipher và chi phí mã hóa nếu Connector xử lý HTTPS.
+- Poller/Endpoint metrics if exposed by your version and monitoring setup.
+- Network throughput, retransmissions, packet loss, and socket states.
+- Timeouts, `keepAliveTimeout`, response size, and client read speed.
+- TLS handshakes, ciphers, and encryption overhead if the Connector handles HTTPS.
 
-### Dấu hiệu ở worker / protocol processor
+### Signs at the worker / protocol processor layer
 
-- Worker thread bận gần chạm giới hạn.
-- Request queue tăng hoặc latency p95/p99 cao.
-- CPU tăng khi parse header/body hoặc xử lý protocol.
-- Request lớn, header bất thường hoặc client gửi dữ liệu chậm.
+- Busy worker threads consistently approach the limit.
+- Request queues grow or p95/p99 latency is high.
+- CPU increases while parsing headers/bodies or handling protocol logic.
+- Large requests, abnormal headers, or slow-sending clients.
 
-Kiểm tra:
+Check:
 
-- maxThreads hoặc Executor đang dùng.
-- Thread dump để xác định worker đang chạy code, chờ lock hay chờ dependency.
-- Request/header/body size và giới hạn bảo vệ.
-- HTTP/1.1 keep-alive hoặc HTTP/2 stream concurrency.
+- `maxThreads` or active Executor.
+- Thread dumps to see whether workers are executing code, waiting on locks, or waiting on dependencies.
+- Request/header/body sizes and protective limits.
+- HTTP/1.1 keep-alive or HTTP/2 stream concurrency.
 
-### Dấu hiệu ở tầng ứng dụng
+### Signs at the application layer
 
-- Worker thread chủ yếu chờ database, HTTP client hoặc lock.
-- Một endpoint có latency cao hơn hẳn endpoint khác.
-- Tomcat nhận request nhanh nhưng response hoàn tất chậm.
+- Worker threads are mostly waiting on databases, HTTP clients, or locks.
+- One endpoint has markedly higher latency than others.
+- Tomcat receives requests quickly, but responses take a long time to finish.
 
-Kiểm tra application trace, SQL latency, connection pool, external API timeout, retry và transaction duration. Tăng maxThreads khi database đã bão hòa có thể làm số request chờ database lớn hơn và khiến hệ thống tệ hơn.
+Check application traces, SQL latency, connection pools, external API timeouts, retries, and transaction durations. Raising `maxThreads` when the database is already saturated can increase the number of requests waiting on the database and make the system worse.
 
-## 12. Các lệnh và số liệu hữu ích
+## 12. Useful commands and metrics
 
-Trên Linux, có thể kiểm tra socket đang lắng nghe:
+On Linux, inspect listening sockets:
 
 ~~~bash
 ss -lntp
 ~~~
 
-Đếm kết nối theo trạng thái cho một cổng cụ thể:
+Count connections by state for a specific port:
 
 ~~~bash
 ss -ant | grep ':8080'
 ~~~
 
-Gửi request có hiển thị thông tin kết nối:
+Send a request showing connection details:
 
 ~~~bash
 curl -v -i http://127.0.0.1:8080/
 ~~~
 
-Lấy thread dump khi có quyền truy cập JVM:
+Take a thread dump when you have JVM access:
 
 ~~~bash
 jcmd <pid> Thread.print
 ~~~
 
-Thay <pid> bằng process ID Tomcat. Bảo vệ thread dump và log vì chúng có thể chứa đường dẫn, tên lớp, URL hoặc dữ liệu nội bộ.
+Replace `<pid>` with the Tomcat process ID. Protect thread dumps and logs because they may contain paths, class names, URLs, or internal data.
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 |---|---|
-| Kết nối | current connections, max connections, connection rate, connection errors |
-| Endpoint | accept count/backlog nếu hệ điều hành expose, socket read/write, poller/endpoint activity nếu có |
-| Worker | current threads, busy threads, max threads, queue length hoặc rejected tasks |
+| Connections | `current connections`, `max connections`, `connection rate`, `connection errors` |
+| Endpoint | `accept count`/backlog if exposed by OS, socket read/write, poller/endpoint activity if available |
+| Workers | `current threads`, `busy threads`, `max threads`, queue length or rejected tasks |
 | HTTP | request rate, status distribution, request size, keep-alive reuse, latency p50/p95/p99 |
-| JVM | CPU, heap, GC pause, thread count, file descriptors |
-| Dependency | database pool wait, query latency, external API latency và timeout |
+| JVM | CPU, heap, GC pauses, thread count, file descriptors |
+| Dependencies | database pool wait, query latency, external API latency and timeouts |
 
-Không phải mọi phiên bản Tomcat đều expose cùng tên hoặc cùng bộ metrics cho Acceptor và Poller. Có thể cần JMX, Micrometer, Prometheus exporter hoặc công cụ giám sát của nền tảng để thu thập. Đừng suy diễn một metric không tồn tại từ tên thành phần nội bộ.
+Not all Tomcat versions expose the exact same metric names or sets for Acceptor and Poller. You may need JMX, Micrometer, a Prometheus exporter, or platform monitoring tools to collect them. Do not assume a metric exists just from an internal component name.
 
-## 13. Tình huống: kết nối tăng nhưng request vẫn chậm
+## 13. Scenario: connections increase while requests remain slow
 
-Giả sử hệ thống có 7.000 kết nối TCP đến Tomcat. Dashboard cho thấy số busy worker thread chỉ khoảng 80 trên giới hạn 200, nhưng một số request API có latency p99 cao.
+Suppose a system has 7,000 TCP connections to Tomcat. Dashboards show only about 80 busy worker threads out of a 200 limit, yet some API requests experience high p99 latency.
 
-Nếu chỉ nhìn số connection, có thể nghĩ Tomcat thiếu worker. Tuy nhiên:
+Looking only at connection count, one might think Tomcat lacks workers. However:
 
-1. Nhiều connection đang ở trạng thái keep-alive và không có request đang chạy.
-2. Acceptor đã nhận các socket mới và Poller đang theo dõi chúng.
-3. Worker chỉ được dùng khi có sự kiện I/O và cần xử lý request.
-4. Các request chậm có trace cho thấy phần lớn thời gian nằm ở truy vấn database.
-5. Database connection pool thường xuyên hết connection rảnh.
+1. Many connections are in keep-alive state with no active request running.
+2. The Acceptor accepted the new sockets and the Poller is monitoring them.
+3. Workers are only used when an I/O event arrives and a request needs processing.
+4. Traces for the slow requests show most of the time is spent in database queries.
+5. The database connection pool frequently runs out of free connections.
 
-Trong trường hợp này, tăng maxThreads không giải quyết nguyên nhân. Nó có thể cho phép nhiều request cùng chờ database hơn, làm pool và database chịu tải nặng hơn. Hướng điều tra nên tập trung vào query, transaction, pool sizing, giới hạn concurrency và thời gian phản hồi dependency.
+In this case, raising `maxThreads` does not address the root cause. It may allow even more requests to wait on the database simultaneously, placing heavier load on the pool and database. Investigation should focus on queries, transactions, pool sizing, concurrency limits, and dependency response times.
 
-Một tình huống khác: số connection mới tăng đột biến, backlog đầy và client không thiết lập được TCP. Khi đó cần điều tra Acceptor, maxConnections, acceptCount, giới hạn socket và năng lực hệ điều hành. Hai biểu hiện đều được gọi chung là “Tomcat chậm” nhưng nằm ở các tầng khác nhau.
+Another scenario: a sudden spike in new connections fills the backlog and clients fail to establish TCP connections. Here you should investigate the Acceptor, `maxConnections`, `acceptCount`, socket limits, and OS capacity. Both symptoms are loosely called "Tomcat is slow", yet they sit at completely different layers.
 
-## 14. Checklist vận hành Connector
+## 14. Connector operations checklist
 
-1. Xác định Connector dùng NIO, NIO2 hay implementation khác từ cấu hình và log khởi động.
-2. Xác nhận Acceptor có thể nhận kết nối mới và cổng đang bind đúng địa chỉ.
-3. Kiểm tra current connections so với maxConnections.
-4. Đối chiếu backlog/acceptCount và lỗi kết nối từ phía client.
-5. Theo dõi Poller/Endpoint và network I/O nếu có metrics.
-6. Kiểm tra worker busy threads, queue và Executor thực tế.
-7. Phân biệt HTTP/1.1 connection với request; nếu dùng HTTP/2, kiểm tra stream concurrency.
-8. Đo thời gian protocol, servlet và dependency bằng access log/trace.
-9. Điều chỉnh timeout, keep-alive, maxConnections, acceptCount và worker pool dựa trên số liệu.
-10. Kiểm thử dưới tải đại diện, theo dõi cả latency, throughput, error rate, CPU và memory trước khi triển khai rộng.
+1. Confirm whether the Connector uses NIO, NIO2, or another implementation from config and startup logs.
+2. Confirm the Acceptor can accept new connections and the port is bound to the right address.
+3. Check `current connections` against `maxConnections`.
+4. Cross-check backlog/`acceptCount` and client-side connection errors.
+5. Monitor Poller/Endpoint and network I/O metrics if available.
+6. Check worker busy threads, queues, and the actual Executor.
+7. Distinguish HTTP/1.1 connections from requests; if using HTTP/2, check stream concurrency.
+8. Measure protocol, servlet, and dependency timings via access logs/traces.
+9. Tune timeouts, keep-alive, `maxConnections`, `acceptCount`, and worker pools based on data.
+10. Test under representative load, monitoring latency, throughput, error rate, CPU, and memory before broad rollout.
 
-## Kết luận
+## Conclusion
 
-Trong NIO Connector của Tomcat, Acceptor nhận kết nối TCP mới, Poller dùng Selector để theo dõi sự kiện đọc/ghi, còn SocketProcessor và worker phối hợp với Protocol Processor để phân tích giao thức và chuyển request vào Catalina. Keep-alive cho phép nhiều HTTP/1.1 request dùng lại một socket; HTTP/2 cho phép nhiều stream trên một TCP connection. Vì vậy cần tách biệt số kết nối, số request và số worker đang xử lý. Khi vận hành, hãy đo từng tầng từ accept, I/O, worker đến ứng dụng và dependency trước khi thay đổi thread pool hoặc giới hạn kết nối.
+In Tomcat's NIO Connector, the Acceptor accepts new TCP connections, the Poller uses a Selector to monitor read/write events, and the SocketProcessor and workers coordinate with the Protocol Processor to parse the protocol and pass requests into Catalina. Keep-alive lets multiple HTTP/1.1 requests reuse a single socket; HTTP/2 allows multiple streams over a single TCP connection. Therefore, you must separate connection counts, request counts, and active workers. In operations, measure each layer—accept, I/O, workers, application, and dependencies—before changing thread pools or connection limits.

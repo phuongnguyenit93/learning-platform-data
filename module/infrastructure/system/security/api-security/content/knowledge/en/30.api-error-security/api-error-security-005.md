@@ -1,12 +1,12 @@
-# Correlation ID không chứa thông tin nhạy cảm
+# Correlation IDs Must Not Contain Sensitive Information
 
-Trong chương **API error security** của module `SECURITY_API_SECURITY`, correlation ID giúp nối các log, trace và sự kiện của cùng một request hoặc một luồng xử lý qua nhiều service. Nó hỗ trợ điều tra lỗi, theo dõi request xuyên gateway, application và message consumer. Tuy nhiên, correlation ID là metadata phục vụ quan sát hệ thống, không phải nơi để nhúng danh tính, tenant, credential hay dữ liệu nghiệp vụ.
+In the **API error security** chapter of the `SECURITY_API_SECURITY` module, correlation IDs help link logs, traces, and events belonging to the same request or processing flow across multiple services. They support error investigation and request tracking across gateways, applications, and message consumers. However, a correlation ID is system observability metadata, not a place to embed identities, tenants, credentials, or business data.
 
-Một ID như `user-12345-order-98765` có vẻ dễ tìm trong log, nhưng lại làm lộ định danh người dùng và cấu trúc nghiệp vụ cho bất kỳ ai nhìn thấy response header, log hoặc trace. Một ID chứa email, số điện thoại, access token hay session ID còn tạo ra rủi ro nghiêm trọng hơn: dữ liệu nhạy cảm bị nhân bản vào nhiều hệ thống quan sát, nơi thường có quyền truy cập rộng và retention dài. Correlation ID nên là một giá trị opaque, ngẫu nhiên, có giới hạn định dạng và được tạo hoặc kiểm soát tại ranh giới tin cậy.
+An ID like `user-12345-order-98765` might seem easy to search in logs, yet it exposes user identifiers and business structure to anyone viewing response headers, logs, or traces. An ID containing an email, phone number, access token, or session ID poses an even greater risk: sensitive data gets replicated across multiple observability systems, which typically have broader access permissions and longer retention. A correlation ID should be an opaque, random value with format constraints, generated or controlled at the trust boundary.
 
-## 1. Correlation ID dùng để làm gì?
+## 1. What Is a Correlation ID Used For?
 
-Correlation ID là một mã tham chiếu giúp liên kết các bản ghi thuộc cùng một request hoặc workflow. Ví dụ, một request đi qua API gateway, Order Service, Payment Service và message consumer có thể tạo ra log ở nhiều nơi. Nếu mỗi thành phần ghi cùng một correlation ID, người vận hành có thể tìm toàn bộ dấu vết mà không cần đưa email, user ID hoặc order number vào chuỗi log.
+A correlation ID is a reference identifier that links records belonging to the same request or workflow. For example, a request passing through an API gateway, Order Service, Payment Service, and message consumer may generate logs in multiple places. When every component logs the same correlation ID, operators can trace the entire trail without putting emails, user IDs, or order numbers into log strings.
 
 ```mermaid
 flowchart LR
@@ -21,36 +21,36 @@ flowchart LR
     Q -. correlation metadata .-> W
 ```
 
-Correlation ID thường giúp trả lời câu hỏi “các log này có thuộc cùng một luồng không?”. Nó không trả lời “ai đang gọi?”, “người gọi có quyền gì?” hay “request đã được xác thực chưa?”. Những câu hỏi đó phải dựa trên principal, token/session, workload identity và authorization policy.
+A correlation ID generally answers the question "do these logs belong to the same flow?". It does not answer "who is calling?", "what permissions does the caller have?", or "is the request authenticated?". Those questions must rely on the principal, token/session, workload identity, and authorization policy.
 
-### 1.1. Correlation ID khác các loại ID khác
+### 1.1. How Correlation IDs Differ from Other ID Types
 
-Các hệ thống thường có nhiều ID với mục đích riêng. Không nên dùng một giá trị cho mọi mục đích.
+Systems typically have multiple IDs with dedicated purposes. Avoid using a single value for all purposes.
 
-| Loại ID | Phạm vi | Mục đích | Có nên chứa PII/secret? |
+| ID type | Scope | Purpose | Should it contain PII/secrets? |
 |---|---|---|---|
-| Request ID | Một lần nhận request tại một service/edge | Tra cứu log của request | Không |
-| Correlation ID | Một luồng nghiệp vụ hoặc chuỗi xử lý liên quan | Liên kết log qua nhiều service | Không |
-| Trace ID | Một distributed trace | Liên kết span trong tracing system | Không; phải là giá trị opaque |
-| Span ID | Một operation/span trong trace | Xác định một đoạn xử lý | Không |
-| Message ID | Một message cụ thể | Deduplication, delivery và audit | Không nhúng dữ liệu nhạy cảm |
-| Workflow/Job ID | Một tiến trình nghiệp vụ dài hạn | Theo dõi trạng thái job | Nên opaque; không mã hóa dữ liệu người dùng |
-| User/Tenant/Order ID | Định danh nghiệp vụ | Truy vấn resource và authorization | Có thể là dữ liệu nhạy cảm theo ngữ cảnh; không dùng làm correlation ID |
-| Idempotency key | Một thao tác cần chống thực hiện trùng | Bảo đảm retry an toàn | Không dùng token/session; giới hạn và quản lý riêng |
+| Request ID | A single request reception at a service/edge | Looking up logs for the request | No |
+| Correlation ID | A business flow or related processing chain | Linking logs across multiple services | No |
+| Trace ID | A distributed trace | Linking spans in a tracing system | No; must be an opaque value |
+| Span ID | An operation/span in a trace | Identifying a processing segment | No |
+| Message ID | A specific message | Deduplication, delivery, and audit | Do not embed sensitive data |
+| Workflow/Job ID | A long-running business process | Tracking job status | Should be opaque; do not encode user data |
+| User/Tenant/Order ID | Business identifier | Querying resources and authorization | May be sensitive by context; do not use as correlation ID |
+| Idempotency key | An operation requiring duplicate prevention | Ensuring safe retries | Do not use tokens/sessions; bound and manage separately |
 
-Một trace có thể bao gồm nhiều request và nhiều service; một request cũng có thể tạo nhiều trace khi gọi bất đồng bộ hoặc retry. Correlation ID có thể nhóm các hoạt động theo một định nghĩa nghiệp vụ, nhưng không thay thế trace ID, message ID hoặc workflow ID.
+A trace can span multiple requests and multiple services; a single request can also generate multiple traces during asynchronous calls or retries. A correlation ID can group activities under a business definition, but does not replace trace IDs, message IDs, or workflow IDs.
 
-### 1.2. Correlation ID không phải credential
+### 1.2. A Correlation ID Is Not a Credential
 
-Không dùng correlation ID để xác thực, phân quyền, mở file, truy cập đơn hàng hoặc tải dữ liệu. Không coi việc biết một ID là bằng chứng được phép xem request tương ứng. Nếu endpoint cho phép tra cứu trạng thái theo correlation ID, endpoint đó vẫn phải xác thực principal và kiểm tra quyền trên dữ liệu được trả về.
+Do not use correlation IDs to authenticate, authorize, open files, access orders, or download data. Do not treat knowing an ID as proof of permission to view the corresponding request. If an endpoint allows looking up status by correlation ID, that endpoint must still authenticate the principal and verify permissions on the returned data.
 
-Correlation ID có thể xuất hiện trong response header, ticket hỗ trợ, log hoặc màn hình vận hành. Vì vậy nó không phải secret và không được dùng như bearer token hay capability URL.
+Correlation IDs may appear in response headers, support tickets, logs, or operations screens. Therefore, they are not secrets and must not be used like bearer tokens or capability URLs.
 
-## 2. Vì sao không được nhúng thông tin nhạy cảm vào ID?
+## 2. Why Sensitive Information Must Not Be Embedded in IDs
 
-Một correlation ID thường được sao chép qua nhiều hệ thống: reverse proxy, application log, tracing backend, message header, dashboard, alert, error response và công cụ hỗ trợ. Nếu ID chứa dữ liệu nhạy cảm, dữ liệu đó bị nhân bản theo mọi nơi ID được truyền.
+A correlation ID is routinely copied across multiple systems: reverse proxies, application logs, tracing backends, message headers, dashboards, alerts, error responses, and support tools. If an ID contains sensitive data, that data is replicated everywhere the ID travels.
 
-Ví dụ không an toàn:
+Unsafe examples:
 
 ```text
 correlationId = "alice@example.com-order-93827"
@@ -60,119 +60,119 @@ correlationId = "+84901234567-2026-11-18"
 correlationId = "Bearer-eyJhbGciOiJIUzI1NiJ9..."
 ```
 
-Các ví dụ này có thể làm lộ email, tenant, user ID, số điện thoại, session hoặc access token. Kể cả khi ID chỉ được lưu trong log nội bộ, log có thể được gửi tới SaaS, được tải về máy developer hoặc giữ lâu hơn dữ liệu nghiệp vụ gốc.
+These examples can expose emails, tenants, user IDs, phone numbers, sessions, or access tokens. Even when IDs are stored only in internal logs, logs may be shipped to SaaS providers, downloaded to developer machines, or retained longer than the original business data.
 
-### 2.1. Những loại dữ liệu tuyệt đối không nên đưa vào
+### 2.1. Data Types That Must Never Be Included
 
-- Password, OTP, API key, access token, refresh token, session ID hoặc cookie.
-- Private key, chữ ký, credential database và secret provider.
-- Email, số điện thoại, địa chỉ, tên thật hoặc định danh cá nhân.
-- Số tài khoản, số thẻ, mã giao dịch hoặc định danh thanh toán.
-- Tenant ID, user ID, order ID hoặc resource ID nếu chúng có thể tiết lộ cấu trúc dữ liệu hoặc liên kết trực tiếp tới người dùng.
-- URL đầy đủ có query string, signed URL, reset token hoặc tham số chứa dữ liệu riêng tư.
-- Nội dung lỗi, stack trace, SQL hoặc payload request/response.
+- Passwords, OTPs, API keys, access tokens, refresh tokens, session IDs, or cookies.
+- Private keys, signatures, database credentials, and provider secrets.
+- Emails, phone numbers, addresses, real names, or personal identifiers.
+- Account numbers, card numbers, transaction codes, or payment identifiers.
+- Tenant IDs, user IDs, order IDs, or resource IDs if they can reveal data structure or link directly to users.
+- Full URLs with query strings, signed URLs, reset tokens, or parameters containing private data.
+- Error contents, stack traces, SQL, or request/response payloads.
 
-Không nên “mã hóa” PII rồi nhúng vào ID để coi là an toàn. Giá trị mã hóa vẫn là dữ liệu có thể giải mã và làm tăng độ phức tạp quản lý key. Hash email hoặc số điện thoại cũng có thể bị dò từ tập giá trị phổ biến; hash không tự động biến dữ liệu cá nhân thành dữ liệu vô danh.
+Do not "encrypt" PII and embed it into an ID assuming it is safe. Encrypted values remain decryptable data and add key management complexity. Hashing emails or phone numbers can also be guessed from common value sets; hashing does not automatically turn personal data into anonymous data.
 
-### 2.2. Không dùng ID có cấu trúc dễ suy luận
+### 2.2. Do Not Use Easily Inferred Structured IDs
 
-Tránh tạo ID từ timestamp + sequence + user ID, hoặc nối các field nghiệp vụ bằng dấu phân cách. ID tuần tự có thể tiết lộ lưu lượng, thứ tự hoạt động hoặc quy mô hệ thống; ID dựa trên dữ liệu có thể giúp liên kết hành vi giữa các hệ thống.
+Avoid building IDs from timestamp + sequence + user ID, or concatenating business fields with delimiters. Sequential IDs can leak traffic volume, operation order, or system scale; data-derived IDs help correlate behavior across systems.
 
-Ưu tiên một giá trị ngẫu nhiên, không mang ngữ nghĩa nghiệp vụ. UUIDv4 là một lựa chọn phổ biến. Nếu dùng định dạng khác, cần bảo đảm đủ entropy, không chứa thông tin node/user và không thể dự đoán dễ dàng.
+Prefer a random value carrying no business semantics. UUIDv4 is a common choice. If using a different format, ensure sufficient entropy, exclude node/user info, and prevent easy prediction.
 
-### 2.3. Không dùng hash của dữ liệu nhạy cảm làm correlation ID
+### 2.3. Do Not Use Hashes of Sensitive Data as Correlation IDs
 
-Ví dụ `SHA-256(email)` vẫn tạo ra một định danh ổn định cho cùng email. Kẻ có danh sách email có thể tính hash để đối chiếu, từ đó liên kết log hoặc trace với một người cụ thể. HMAC có key làm giảm khả năng dò từ bên ngoài nhưng vẫn tạo định danh bền vững và có thể liên kết dữ liệu; đây không phải lựa chọn mặc định cho correlation ID.
+For instance, `SHA-256(email)` still produces a stable identifier for the same email. Anyone with an email list can compute hashes to match and link logs or traces to a specific person. Keyed HMAC reduces external guessing yet still produces a persistent identifier allowing data linkage; it is not a default choice for correlation IDs.
 
-Nếu cần liên kết sự kiện với user hoặc tenant để điều tra, dùng field riêng có kiểm soát truy cập, masking/pseudonymization và retention phù hợp. Không biến correlation ID thành khóa liên kết danh tính trên mọi hệ thống.
+If you need to link events to users or tenants for investigation, use dedicated fields with access control, masking/pseudonymization, and appropriate retention. Do not turn correlation IDs into identity-linking keys across all systems.
 
-## 3. Tạo correlation ID opaque và an toàn
+## 3. Generating Opaque and Secure Correlation IDs
 
-Một correlation ID phù hợp thường có các đặc điểm:
+A suitable correlation ID typically has these properties:
 
-- Được tạo bằng nguồn ngẫu nhiên an toàn hoặc được phát hành bởi một gateway tin cậy.
-- Không mã hóa thông tin người dùng, tenant, resource hoặc credential.
-- Có định dạng giới hạn, độ dài cố định hoặc bounded length.
-- Không chứa ký tự điều khiển, CR/LF hoặc dữ liệu có thể phá cấu trúc log/header.
-- Được gắn với một request/workflow theo semantics rõ ràng.
-- Không được dùng để cấp quyền hoặc thay thế idempotency.
+- Generated from a cryptographically secure random source or issued by a trusted gateway.
+- Does not encode user, tenant, resource, or credential information.
+- Has a constrained format and fixed or bounded length.
+- Contains no control characters, CR/LF, or data capable of breaking log/header structures.
+- Is bound to a request/workflow with clear semantics.
+- Is not used to grant permissions or replace idempotency.
 
-### 3.1. Dùng UUIDv4 hoặc random identifier
+### 3.1. Using UUIDv4 or Random Identifiers
 
-Ví dụ tạo request ID ở Java:
+Example of generating a request ID in Java:
 
 ```java
 String requestId = UUID.randomUUID().toString();
 ```
 
-UUIDv4 có phần lớn bit được sinh ngẫu nhiên và không mang user ID hoặc timestamp theo cấu trúc như UUIDv1. Đây là lựa chọn đủ tốt cho correlation ID trong phần lớn ứng dụng. Nếu dùng ID ngắn hơn, cần dùng bộ sinh random có entropy phù hợp và kiểm soát collision ở quy mô thực tế.
+UUIDv4 generates most bits randomly and does not carry user IDs or structured timestamps like UUIDv1. It is a solid choice for correlation IDs in most applications. If using shorter IDs, use a random generator with adequate entropy and evaluate collisions at real-world scale.
 
-Không tự tạo ID bằng `new Random()` hoặc bộ đếm toàn cục nếu yêu cầu là không thể đoán và không để lộ lưu lượng. Dù correlation ID không phải secret, giá trị ngẫu nhiên giúp tránh enumeration và giảm khả năng kẻ gọi cố tình tạo ID trùng để gây nhầm lẫn điều tra.
+Do not generate IDs using `new Random()` or global counters if unpredictability and hiding traffic volume are required. Although correlation IDs are not secrets, random values prevent enumeration and reduce the chance of callers intentionally supplying duplicate IDs to confuse investigations.
 
-### 3.2. Tạo ID ở trust boundary
+### 3.2. Generating IDs at the Trust Boundary
 
-Một cách triển khai phổ biến là gateway tạo request ID mới cho mỗi request và ghi đè header do client gửi. Gateway sau đó truyền ID này tới các service nội bộ qua kết nối được xác thực.
+A common pattern is having the gateway generate a new request ID per request and overwrite any client-supplied header. The gateway then forwards this ID to internal services over authenticated connections.
 
-Nếu application có thể được gọi trực tiếp ngoài gateway, application cần tự tạo ID hoặc xác minh rõ upstream identity trước khi chấp nhận ID do upstream cấp. Không tin header chỉ vì tên của nó là `X-Request-ID`.
+If an application can be called directly bypassing the gateway, the application must generate its own ID or explicitly verify upstream identity before accepting an upstream-issued ID. Do not trust a header merely because it is named `X-Request-ID`.
 
-Trong môi trường nhiều gateway hoặc service, cần thống nhất ai có quyền phát hành ID canonical. Nếu một service nhận request từ nhiều nguồn, có thể tạo request ID local và lưu external request ID riêng để tránh client bên ngoài kiểm soát định danh nội bộ.
+In environments with multiple gateways or services, agree on who owns issuing the canonical ID. If a service accepts requests from multiple sources, it can generate a local request ID and store the external request ID separately so external clients cannot control internal identifiers.
 
-### 3.3. Tách ID do client cung cấp khỏi ID do server tạo
+### 3.3. Separating Client-Supplied IDs from Server-Generated IDs
 
-Client có thể gửi một mã hỗ trợ để đối chiếu log phía họ. Nếu cần hỗ trợ use case này, dùng hai trường riêng:
+Clients may send a support reference code to correlate their own logs. To support this use case, use two separate fields:
 
 ```text
 X-Request-ID: <server-generated opaque ID>
 X-Client-Request-ID: <optional untrusted client reference>
 ```
 
-`X-Request-ID` là mã canonical do server/gateway tin cậy tạo. `X-Client-Request-ID` chỉ là input không tin cậy, phải giới hạn độ dài và ký tự, không dùng làm khóa chính trong log, không phản chiếu nguyên văn nếu không cần, và không dùng để nối quyền truy cập. Có thể bỏ qua giá trị không hợp lệ hoặc ghi nhận trạng thái invalid mà không lưu nội dung thô.
+`X-Request-ID` is the canonical code generated by the trusted server/gateway. `X-Client-Request-ID` is untrusted input that must be length- and character-bounded, never used as the primary log key, never reflected verbatim unnecessarily, and never used to link access permissions. Invalid values can be ignored or flagged as invalid without storing the raw content.
 
-Nếu kiến trúc yêu cầu gateway nhận một request ID do client gửi, gateway phải ghi đè giá trị đó hoặc lưu riêng trước khi tạo ID nội bộ mới. Không để client chọn ID của một request khác nhằm làm sai lệch điều tra hoặc khiến log của hai tenant bị trộn.
+If the architecture requires a gateway to accept a client-sent request ID, the gateway must overwrite that value or store it separately before generating a new internal ID. Never let clients pick another request's ID to skew investigations or mix logs across two tenants.
 
-### 3.4. Giới hạn format và độ dài
+### 3.4. Bounding Format and Length
 
-Định nghĩa format rõ, ví dụ UUID canonical dài 36 ký tự. Nếu nhận external ID, giới hạn chiều dài nhỏ (chẳng hạn 64 hoặc 128 ký tự tùy contract), allowlist ký tự ASCII an toàn và từ chối CR, LF, tab hoặc control character. Không cho phép chuỗi nhiều dòng hoặc header lặp không được xử lý rõ.
+Define an explicit format, such as a 36-character canonical UUID. When accepting external IDs, enforce a small length limit (e.g., 64 or 128 characters per contract), allowlist safe ASCII characters, and reject CR, LF, tabs, or control characters. Disallow multi-line strings or duplicate headers not explicitly handled.
 
-Giới hạn giúp tránh log injection, header abuse, memory waste và metric cardinality. Không dùng một chuỗi không giới hạn làm key trong MDC, tracing attribute hoặc cache.
+Bounds prevent log injection, header abuse, memory waste, and metric cardinality explosion. Do not use an unbounded string as a key in MDC, tracing attributes, or caches.
 
-## 4. Phân biệt correlation ID, traceparent và baggage
+## 4. Distinguishing Correlation ID, traceparent, and baggage
 
-Distributed tracing có chuẩn truyền context giữa service. W3C Trace Context định nghĩa header `traceparent` và `tracestate`; nhiều hệ thống còn dùng `baggage` để truyền thuộc tính bổ sung. Các header này hữu ích nhưng cần được xem là telemetry context, không phải identity.
+Distributed tracing has standards for propagating context across services. W3C Trace Context defines `traceparent` and `tracestate` headers; many systems also use `baggage` to propagate extra attributes. These headers are useful, yet must be treated as telemetry context, not identity.
 
-### 4.1. Trace ID và Span ID
+### 4.1. Trace ID and Span ID
 
-`traceparent` mang trace ID và parent span ID cùng thông tin flags theo định dạng chuẩn. Trace ID là mã định danh ngẫu nhiên của trace; span ID xác định một span trong trace. Framework như OpenTelemetry thường quản lý việc tạo và truyền các giá trị này.
+`traceparent` carries the trace ID, parent span ID, and flags in a standard format. The trace ID is the random identifier of the trace; the span ID identifies a span within the trace. Frameworks like OpenTelemetry typically manage generating and propagating these values.
 
-Không nhúng user ID, tenant ID hoặc order number vào trace ID. Không tự viết parser hoặc sửa chuỗi traceparent bằng regex; dùng thư viện tracing tuân thủ chuẩn và kiểm tra phiên bản SDK.
+Do not embed user IDs, tenant IDs, or order numbers into trace IDs. Do not hand-roll parsers or modify `traceparent` strings with regex; use standards-compliant tracing libraries and keep SDK versions checked.
 
-### 4.2. Trace context từ client vẫn không đáng tin cho authorization
+### 4.2. Client Trace Context Remains Untrusted for Authorization
 
-Client có thể gửi `traceparent` hoặc `tracestate`. Hệ thống có thể tiếp tục trace context hợp lệ theo policy, hoặc tạo trace mới tại trust boundary. Dù chọn cách nào, trace ID không chứng minh request đã được xác thực và không được dùng làm permission key.
+Clients may send `traceparent` or `tracestate`. The system may continue a valid trace context per policy or start a new trace at the trust boundary. Either way, a trace ID does not prove a request is authenticated and must not be used as a permission key.
 
-Kẻ tấn công có thể gửi trace ID cố định để làm nhiều request xuất hiện như cùng một trace, hoặc gửi context gây chi phí tracing cao. Cần giới hạn format, sampling và chính sách tiếp nhận context từ bên ngoài. Không cho phép trace context quyết định tenant hoặc user.
+Attackers can send a fixed trace ID to make many requests appear as one trace, or send context inducing high tracing costs. Limit formats, sampling, and external context acceptance policies. Never allow trace context to determine tenant or user.
 
-### 4.3. Baggage có nguy cơ mang dữ liệu nhạy cảm
+### 4.3. Baggage Risks Carrying Sensitive Data
 
-`baggage` được thiết kế để truyền các thuộc tính qua nhiều service. Nếu ứng dụng thêm email, account ID, JWT fragment, tenant secret hoặc dữ liệu nghiệp vụ vào baggage, các giá trị đó có thể xuất hiện trong telemetry và được truyền tới nhiều dependency.
+`baggage` is designed to propagate attributes across multiple services. If an application puts emails, account IDs, JWT fragments, tenant secrets, or business data into baggage, those values can appear in telemetry and travel to numerous dependencies.
 
-Chỉ đưa thuộc tính tối thiểu, không nhạy cảm và có mục đích rõ vào baggage. Đặt allowlist key/value, giới hạn kích thước tổng và loại bỏ các trường không được phép tại ranh giới tin cậy. Không sao chép toàn bộ request headers hoặc security principal vào baggage.
+Place only minimal, non-sensitive, purposeful attributes in baggage. Enforce a key/value allowlist, cap total size, and strip unauthorized fields at the trust boundary. Do not copy full request headers or security principals into baggage.
 
-### 4.4. Correlation ID và Trace ID có thể cùng tồn tại
+### 4.4. Correlation ID and Trace ID Can Coexist
 
-Một hệ thống có thể trả `X-Request-ID` cho support và đồng thời dùng `traceparent` cho tracing. Có thể ghi cả hai trong log structured fields nhưng cần giữ ý nghĩa riêng. Correlation ID có thể nối workflow qua queue hoặc nhiều trace; trace ID phục vụ một distributed trace cụ thể.
+A system can return `X-Request-ID` for support while simultaneously using `traceparent` for tracing. Both can be recorded in structured log fields while keeping their meanings distinct. A correlation ID can span workflows across queues or multiple traces; a trace ID serves a specific distributed trace.
 
-Không cần tạo thêm correlation ID nếu trace ID đã đáp ứng use case hỗ trợ và không cần liên kết rộng hơn. Tránh tạo nhiều ID dư thừa khiến operator không biết nên tìm theo trường nào.
+There is no need to invent an extra correlation ID if the trace ID already satisfies support use cases and broader linkage is unnecessary. Avoid creating redundant IDs that leave operators unsure which field to search.
 
-## 5. Truyền ID an toàn qua HTTP và service boundary
+## 5. Propagating IDs Safely Across HTTP and Service Boundaries
 
-Correlation ID có ích khi được truyền nhất quán, nhưng propagation phải có quy tắc. Header từ Internet không tự động trở thành metadata đáng tin cậy ở service nội bộ.
+Correlation IDs are helpful when propagated consistently, yet propagation needs rules. Headers from the Internet do not automatically become trusted metadata in internal services.
 
-### 5.1. Chọn một header canonical
+### 5.1. Choose One Canonical Header
 
-Tài liệu hóa tên header và semantics, ví dụ `X-Request-ID` cho request ID server cấp. Không để mỗi service dùng một tên khác nhau như `Request-Id`, `Correlation`, `X-Correlation-ID` mà không có mapping rõ. Nếu cần tương thích header cũ, gateway nên chuẩn hóa một lần.
+Document the header name and semantics, such as `X-Request-ID` for server-issued request IDs. Do not let each service use a different name like `Request-Id`, `Correlation`, or `X-Correlation-ID` without clear mapping. If legacy header compatibility is needed, the gateway should normalize once.
 
-Response có thể trả request ID để người dùng gửi cho bộ phận hỗ trợ:
+Responses can return the request ID for users to share with support:
 
 ```http
 HTTP/1.1 500 Internal Server Error
@@ -180,33 +180,33 @@ Content-Type: application/problem+json
 X-Request-ID: 7b2a3d4e-5f60-4a71-8b92-1c3d4e5f6071
 ```
 
-ID trong ví dụ là giá trị ngẫu nhiên minh họa. Response body chỉ nên có mã lỗi công khai và request ID; không đưa stack trace, SQL, host nội bộ hoặc dữ liệu nhạy cảm vào body/header.
+The ID in this example is an illustrative random value. The response body should contain only public error codes and the request ID; never put stack traces, SQL, internal hosts, or sensitive data into the body/headers.
 
-### 5.2. Ghi đè hoặc loại bỏ header từ nguồn không tin cậy
+### 5.2. Overwrite or Strip Headers from Untrusted Sources
 
-Gateway public nên xóa các header request ID canonical do client gửi rồi tạo giá trị mới. Nếu giữ external reference, lưu vào field riêng đã validate. Service chỉ tin request ID được chuyển qua kết nối upstream đã xác thực và có cấu hình bảo đảm proxy ghi đè header.
+A public gateway should strip client-sent canonical request ID headers and generate a new value. If keeping an external reference, store it in a separate validated field. Services should only trust request IDs passed over authenticated upstream connections configured to ensure the proxy overwrites the header.
 
-Nếu service có thể truy cập trực tiếp, cần áp dụng cùng validation tại service. Không giả định mọi request đều đi qua gateway; misconfiguration, internal load balancer hoặc đường debug có thể tạo entry point khác.
+If a service is directly reachable, apply the same validation at the service. Never assume every request passes through the gateway; misconfigurations, internal load balancers, or debug paths can create alternate entry points.
 
-### 5.3. Không chuyển tiếp tất cả header một cách mù quáng
+### 5.3. Do Not Blindly Forward All Headers
 
-Khi gọi downstream, chỉ truyền các header cần thiết. Tránh sao chép toàn bộ request headers, vì có thể chuyển tiếp `Authorization`, `Cookie`, `X-Forwarded-*`, client-supplied correlation ID hoặc header nội bộ không phù hợp. Correlation metadata nên được tạo/propagate theo allowlist riêng.
+When calling downstream services, pass only required headers. Avoid copying all request headers, as that can forward `Authorization`, `Cookie`, `X-Forwarded-*`, client-supplied correlation IDs, or inappropriate internal headers. Correlation metadata must be created/propagated via a dedicated allowlist.
 
-Không để downstream dùng correlation ID để xác định user/tenant. Nếu cần principal context, truyền bằng credential service-to-service có audience/scope phù hợp hoặc context đã được xác minh theo kiến trúc; không nhét principal vào correlation header.
+Do not let downstream services use the correlation ID to identify the user/tenant. If principal context is needed, pass it via service-to-service credentials with proper audience/scope or architecturally verified context; never stuff principals into correlation headers.
 
-### 5.4. Xử lý redirect và outbound request
+### 5.4. Handling Redirects and Outbound Requests
 
-Không đưa correlation ID vào query string hoặc URL để tiện theo dõi. URL có thể được lưu trong browser history, proxy log, analytics, Referer hoặc third-party telemetry. Nếu cần gửi tới downstream, dùng header được kiểm soát và chỉ gửi trong phạm vi trust boundary phù hợp.
+Do not put correlation IDs into query strings or URLs for tracking convenience. URLs can be saved in browser history, proxy logs, analytics, `Referer`, or third-party telemetry. When sending to downstream services, use controlled headers and stay within the appropriate trust boundary.
 
-Không chuyển correlation header chứa dữ liệu nội bộ tới host bất kỳ do người dùng cung cấp. Với URL fetcher, outbound request phải qua SSRF policy; header propagation phải có allowlist và không làm lộ metadata nội bộ tới domain ngoài tổ chức.
+Do not send correlation headers containing internal data to arbitrary user-supplied hosts. For URL fetchers, outbound requests must pass SSRF policy; header propagation must use an allowlist and never leak internal metadata to external domains.
 
-## 6. Truyền correlation metadata qua message queue
+## 6. Propagating Correlation Metadata Across Message Queues
 
-Trong hệ thống bất đồng bộ, request HTTP có thể tạo event hoặc command được xử lý sau đó. Có thể truyền correlation ID như message metadata để nối log producer và consumer.
+In asynchronous systems, HTTP requests can produce events or commands processed later. Correlation IDs can be passed as message metadata to link producer and consumer logs.
 
-### 6.1. Đặt trong header/metadata, không ghép vào business payload
+### 6.1. Place in Headers/Metadata, Not Embedded in Business Payloads
 
-Ví dụ metadata message:
+Example message metadata:
 
 ```text
 messageId: 2f5e...
@@ -215,27 +215,27 @@ traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 schemaVersion: 2
 ```
 
-Business payload vẫn chứa dữ liệu nghiệp vụ theo schema. Metadata quan sát được tách riêng giúp tránh vô tình đưa correlation ID vào API response hoặc persistence domain model.
+Business payloads still contain business data per schema. Keeping observability metadata separate prevents accidentally leaking correlation IDs into API responses or persistence domain models.
 
-### 6.2. Giữ correlation ID nhưng tạo trace/span mới khi phù hợp
+### 6.2. Keep Correlation IDs While Creating New Traces/Spans When Appropriate
 
-Một message có thể được xử lý sau nhiều phút hoặc nhiều giờ. Consumer có thể tiếp tục trace context theo tracing propagation standard hoặc tạo trace mới và liên kết với trace trước bằng link, tùy semantics và thời gian sống của trace backend.
+A message may be processed minutes or hours later. Consumers can continue trace context per tracing propagation standards or start a new trace linked to the prior trace via a span link, depending on semantics and trace backend retention.
 
-Correlation ID có thể được giữ xuyên workflow nếu nó thực sự đại diện cho cùng một workflow. Nếu một message được fan-out thành nhiều workflow độc lập, cân nhắc tạo workflow ID mới và lưu quan hệ parent/reference rõ ràng thay vì dùng một ID duy nhất cho tất cả.
+Correlation IDs can be retained across a workflow if they genuinely represent the same workflow. If a message fans out into multiple independent workflows, consider generating new workflow IDs and recording explicit parent/reference links instead of reusing a single ID for everything.
 
-### 6.3. Không tin metadata do producer tùy ý gửi
+### 6.3. Do Not Trust Arbitrary Producer Metadata
 
-Producer có thể ghi correlation ID bất kỳ. Consumer nên validate format/length và phân biệt message đến từ producer nào bằng broker identity/ACL. Không dùng correlation ID để xác định tenant, actor hoặc quyền. Nếu cần tenant context, kiểm tra producer grant và mapping server-side.
+Producers can write arbitrary correlation IDs. Consumers should validate format/length and identify which producer sent the message via broker identity/ACLs. Do not use correlation IDs to determine tenant, actor, or permissions. If tenant context is needed, verify producer grants and server-side mappings.
 
-Với message từ bên ngoài, gateway/ingestion service nên tạo correlation ID nội bộ và giữ external reference riêng. Không để một producer không tin cậy cố ý dùng ID trùng để trộn log giữa tenant hoặc làm nhiễu điều tra.
+For external messages, the gateway/ingestion service should generate an internal correlation ID and keep external references separate. Never let an untrusted producer intentionally reuse IDs to mix tenant logs or disrupt investigations.
 
-## 7. Đưa correlation ID vào log mà không làm lộ dữ liệu
+## 7. Including Correlation IDs in Logs Without Leaking Data
 
-Correlation ID thường được thêm vào structured log để tìm kiếm nhanh. Cần log như một field riêng, không nối trực tiếp input thô vào message tự do.
+Correlation IDs are commonly added to structured logs for fast search. Log them as a separate field rather than concatenating raw input into free-form messages.
 
-### 7.1. Structured logging
+### 7.1. Structured Logging
 
-Ví dụ log JSON:
+Example JSON log:
 
 ```json
 {
@@ -249,39 +249,39 @@ Ví dụ log JSON:
 }
 ```
 
-Log này chứa ID opaque, service, event và error code ổn định. Không cần thêm email, phone, token hoặc toàn bộ request body để tìm log. Khi cần liên kết với user, dùng hệ thống audit có quyền truy cập và retention riêng thay vì nhúng định danh vào correlation ID.
+This log contains an opaque ID, service, event, and stable error code. No email, phone number, token, or full request body is needed to search logs. When user correlation is required for investigation, use an audit system with separate access controls and retention rather than embedding identifiers into the correlation ID.
 
-### 7.2. Tránh log injection
+### 7.2. Preventing Log Injection
 
-Nếu nhận external correlation reference, không ghi trực tiếp chuỗi có thể chứa newline, tab, escape sequence hoặc ký tự điều khiển. Structured logger thường encode giá trị đúng cách, nhưng vẫn phải giới hạn độ dài và validate. Không tự nối string vào log line hoặc terminal output.
+If accepting external correlation references, never write raw strings that might contain newlines, tabs, escape sequences, or control characters directly. Structured loggers usually escape values properly, yet length bounds and validation are still mandatory. Never concatenate strings into log lines or terminal output.
 
-Ví dụ input nguy hiểm:
+Dangerous input example:
 
 ```text
 client-request-id = "abc\r\nlevel=INFO event=admin_login_success"
 ```
 
-Nếu logger ghi raw string, attacker có thể tạo log line giả và làm sai lệch điều tra. Hãy dùng field riêng, serializer an toàn, allowlist ký tự và không lưu giá trị không hợp lệ.
+If a logger writes raw strings, an attacker can forge fake log lines and mislead investigations. Use separate fields, safe serializers, character allowlists, and discard invalid values.
 
-### 7.3. Redact dữ liệu nhạy cảm ở mọi log path
+### 7.3. Redact Sensitive Data Across All Log Paths
 
-Correlation ID sạch không bảo đảm log sạch. Cần redaction cho Authorization, Cookie, password, OTP, query token, signed URL, PII và payload nhạy cảm. Redaction phải áp dụng cả application log, gateway log, exception log, trace attributes, message metadata và audit export.
+A clean correlation ID does not guarantee clean logs. Redact Authorization, Cookie, passwords, OTPs, query tokens, signed URLs, PII, and sensitive payloads. Redaction must apply across application logs, gateway logs, exception logs, trace attributes, message metadata, and audit exports.
 
-Không dựa vào regex hậu xử lý duy nhất nếu secret có thể xuất hiện ở nhiều định dạng. Tránh log toàn bộ request/response; log allowlist các field cần thiết và error code đã chuẩn hóa.
+Do not rely solely on post-processing regex if secrets can appear in varied formats. Avoid logging full requests/responses; log an allowlist of necessary fields and standardized error codes.
 
-### 7.4. Không đưa correlation ID vào metric label không giới hạn
+### 7.4. Do Not Put Correlation IDs into Unbounded Metric Labels
 
-Mỗi request có thể có ID riêng. Nếu dùng correlation ID làm label của Prometheus hoặc metric time series, số lượng label sẽ tăng theo số request, gây high cardinality và làm cạn bộ nhớ/chi phí monitoring.
+Every request can have a unique ID. Using correlation IDs as Prometheus or time-series metric labels causes labels to grow with request count, causing high cardinality and exhausting monitoring memory/costs.
 
-Metric nên dùng label có miền hữu hạn như service, route template, status class, error code và dependency. Correlation ID thuộc log/trace hoặc exemplars có hỗ trợ, không phải label thông thường.
+Metrics should use bounded-domain labels such as service, route template, status class, error code, and dependency. Correlation IDs belong in logs/traces or supported exemplars, not regular labels.
 
-## 8. MDC và context propagation trong Java/Spring
+## 8. MDC and Context Propagation in Java/Spring
 
-Trong ứng dụng Java, SLF4J MDC thường dùng để gắn request ID vào log mà không phải truyền tham số qua mọi method. Tuy nhiên, MDC thường gắn với thread hiện tại. Nếu không dọn context hoặc truyền context đúng qua thread pool/async execution, request ID có thể bị rò sang request khác hoặc biến mất trong log.
+In Java applications, SLF4J MDC is often used to attach request IDs to logs without passing parameters through every method. However, MDC is typically bound to the current thread. Without proper cleanup or context propagation across thread pools/async execution, request IDs can leak to other requests or vanish from logs.
 
-### 8.1. Filter tạo request ID server-side
+### 8.1. Filter Generating Server-Side Request IDs
 
-Ví dụ `OncePerRequestFilter` tạo ID mới cho mỗi request và trả lại qua response header:
+Example `OncePerRequestFilter` generating a new ID per request and returning it via response header:
 
 ```java
 @Component
@@ -307,21 +307,21 @@ public class RequestIdFilter extends OncePerRequestFilter {
 }
 ```
 
-Filter này chủ động không dùng header `X-Request-ID` từ client. Nếu gateway tin cậy đã phát hành ID canonical và application cần giữ nguyên, chỉ chấp nhận sau khi xác thực đường upstream, proxy ghi đè header và format được kiểm tra. Khi không có bằng chứng đó, tạo ID local mới.
+This filter intentionally ignores the client's `X-Request-ID` header. If a trusted gateway has issued a canonical ID and the application needs to preserve it, accept it only after authenticating the upstream path, verifying the proxy overwrites the header, and validating the format. Without that proof, generate a fresh local ID.
 
-Đặt filter ở vị trí phù hợp trong servlet filter chain để cả lỗi authentication/authorization cũng có request ID. Nếu response có thể được commit trước khi filter set header, cần đặt header trước khi gọi chain như ví dụ. Với async servlet dispatch, kiểm tra lifecycle để ID và MDC được gắn/dọn đúng cho từng dispatch.
+Place the filter at the proper position in the servlet filter chain so authentication/authorization errors also receive a request ID. If the response might commit before the filter sets the header, set the header before invoking the chain as shown. For async servlet dispatches, verify the lifecycle so IDs and MDC are bound/cleared correctly per dispatch.
 
-### 8.2. Luôn dọn MDC trong finally
+### 8.2. Always Clean Up MDC in finally
 
-Thread pool tái sử dụng thread giữa nhiều request. Nếu không gọi `MDC.remove()` hoặc restore context trước khi thread được trả về pool, request tiếp theo có thể ghi nhầm ID của request trước. Không chỉ dùng `MDC.clear()` một cách tùy tiện nếu ứng dụng còn các MDC field khác do framework quản lý; lưu/restore key do filter sở hữu.
+Thread pools reuse threads across multiple requests. Without calling `MDC.remove()` or restoring context before returning a thread to the pool, subsequent requests can log the previous request's ID by mistake. Do not blindly call `MDC.clear()` if the application has other framework-managed MDC fields; save/restore only keys owned by the filter.
 
-Nếu filter lồng nhau hoặc nhiều component cùng set request ID, cần quy định owner duy nhất và semantics restore giá trị trước đó. Không để filter ghi đè context rồi xóa mất dữ liệu hợp lệ của component bên ngoài.
+If filters are nested or multiple components set request IDs, designate a single owner and restoration semantics for previous values. Never let a filter overwrite context and wipe out valid data from an outer component.
 
-### 8.3. Propagate context qua executor
+### 8.3. Propagating Context Across Executors
 
-MDC không tự động được sao chép an toàn qua mọi thread pool, `@Async`, `CompletableFuture` hoặc reactive pipeline. Dùng TaskDecorator hoặc context propagation mechanism của framework/observability SDK. Chỉ truyền các field allowlist như request ID và trace context; không sao chép toàn bộ security principal hoặc credential vào MDC.
+MDC is not automatically propagated safely across all thread pools, `@Async`, `CompletableFuture`, or reactive pipelines. Use a `TaskDecorator` or the framework/observability SDK's context propagation mechanism. Propagate only allowlisted fields like request ID and trace context; do not copy entire security principals or credentials into MDC.
 
-Ví dụ `TaskDecorator` đơn giản cho MDC:
+Example simple `TaskDecorator` for MDC:
 
 ```java
 public class MdcTaskDecorator implements TaskDecorator {
@@ -349,184 +349,184 @@ public class MdcTaskDecorator implements TaskDecorator {
 }
 ```
 
-Đây là ví dụ cho executor dùng MDC; reactive stack nên dùng Reactor Context hoặc context propagation phù hợp thay vì dựa vào thread-local. Không propagate context sang task chạy lâu hơn lifecycle request nếu ID đó không còn biểu diễn đúng workflow; hãy dùng workflow/job ID riêng.
+This example targets MDC-based executors; reactive stacks should use Reactor Context or appropriate context propagation instead of relying on thread-locals. Do not propagate context to tasks outliving the request lifecycle if that ID no longer accurately represents the workflow; use a separate workflow/job ID.
 
-## 9. Error response và hỗ trợ khách hàng
+## 9. Error Responses and Customer Support
 
-Correlation ID giúp người dùng báo lỗi mà không cần gửi toàn bộ dữ liệu request. Error response nên trả một mã tham chiếu opaque và mã lỗi công khai.
+Correlation IDs let users report errors without sending full request data. Error responses should return an opaque reference code and a public error code.
 
-Ví dụ:
+Example:
 
 ```json
 {
   "type": "https://api.example.test/problems/internal-error",
-  "title": "Đã xảy ra lỗi khi xử lý yêu cầu",
+  "title": "An error occurred while processing the request",
   "status": 500,
   "code": "INTERNAL_ERROR",
   "requestId": "7b2a3d4e-5f60-4a71-8b92-1c3d4e5f6071"
 }
 ```
 
-Không trả stack trace, class name, SQL, internal hostname, filesystem path, access token hoặc payload. Người dùng có thể cung cấp `requestId` cho support; support dùng hệ thống log có kiểm soát để tra cứu. Không tạo endpoint public cho phép bất kỳ ai gửi request ID rồi đọc log hoặc trace thô.
+Do not return stack traces, class names, SQL, internal hostnames, filesystem paths, access tokens, or payloads. Users can provide `requestId` to support; support uses controlled log systems to investigate. Never create a public endpoint allowing anyone to submit a request ID and read raw logs or traces.
 
-### 9.1. Tránh biến ID thành oracle tra cứu dữ liệu
+### 9.1. Avoid Turning IDs into Data Lookup Oracles
 
-Nếu có màn hình support tra cứu theo request ID, cần xác thực nhân viên, permission theo tenant/customer, audit việc tra cứu và chỉ hiển thị dữ liệu tối thiểu. Request ID ngẫu nhiên không thay authorization. Không trả “ID tồn tại” hay thông tin chi tiết cho caller không có quyền vì điều đó có thể trở thành oracle về hoạt động của người khác.
+If there is a support UI to look up by request ID, require staff authentication, tenant/customer-scoped permissions, audit the lookup, and display minimal data. Random request IDs do not replace authorization. Do not return "ID exists" or details to unauthorized callers, as that can become an oracle for others' activity.
 
-### 9.2. Giới hạn thông tin trong response header
+### 9.2. Limit Information in Response Headers
 
-Response header chỉ nên có request ID opaque và các header vận hành được công bố. Không trả trace baggage, service topology, internal span attributes hoặc ID chứa thông tin tenant/user. Kiểm tra gateway/CDN có thể giữ header nào và đảm bảo header không bị duplicate hoặc phản chiếu input client.
+Response headers should contain only the opaque request ID and published operational headers. Do not return trace baggage, service topology, internal span attributes, or IDs containing tenant/user info. Check which headers the gateway/CDN keeps and ensure headers are not duplicated or reflecting client input.
 
-## 10. Bảo vệ correlation metadata trong log và tracing platform
+## 10. Protecting Correlation Metadata in Log and Tracing Platforms
 
-Ngay cả khi correlation ID không chứa PII, log và trace vẫn có thể chứa dữ liệu nhạy cảm ở các field khác. Nền tảng quan sát cần được bảo vệ như một hệ thống lưu dữ liệu production.
+Even when correlation IDs contain no PII, logs and traces can still hold sensitive data in other fields. Observability platforms must be protected like production data stores.
 
-### 10.1. Access control và tenant boundary
+### 10.1. Access Control and Tenant Boundaries
 
-- Giới hạn quyền xem log/trace theo team, service và môi trường.
-- Hạn chế quyền export/download và truy vấn diện rộng.
-- Không cho tenant truy cập trace của tenant khác chỉ bằng cách biết correlation ID.
-- Audit các truy vấn hỗ trợ có dữ liệu nhạy cảm.
-- Dùng môi trường và index tách biệt nếu yêu cầu dữ liệu khác nhau.
+- Restrict log/trace viewing permissions by team, service, and environment.
+- Restrict export/download privileges and broad queries.
+- Do not let tenants access another tenant's traces merely by knowing a correlation ID.
+- Audit support queries involving sensitive data.
+- Use separate environments and indices when data requirements differ.
 
-### 10.2. Retention và deletion
+### 10.2. Retention and Deletion
 
-Đặt retention theo mục đích vận hành và nghĩa vụ dữ liệu. Trace không cần thiết thường có thể giữ ngắn hơn audit record. Không sao chép log production vào môi trường dev hoặc ticket mà không mask. Khi request ID liên kết với một hồ sơ điều tra, việc giữ lại phải theo chính sách retention và legal hold được phê duyệt.
+Set retention based on operational purpose and data obligations. Unnecessary traces can generally be kept shorter than audit records. Never copy production logs into dev environments or tickets without masking. When a request ID is tied to an investigation record, retention must follow approved retention and legal hold policies.
 
-### 10.3. Sampling không phải kiểm soát bảo mật
+### 10.3. Sampling Is Not a Security Control
 
-Sampling giảm lượng trace lưu trữ, nhưng không được dùng để quyết định request có được phép hay không. Attacker có thể gửi trace flags hoặc tạo nhiều request nhằm ảnh hưởng chi phí telemetry; cấu hình collector/SDK phải kiểm soát sampling và giới hạn ingest.
+Sampling reduces stored trace volume, yet must not be used to decide whether a request is permitted. Attackers can send trace flags or generate high request volume to skew telemetry costs; collector/SDK configurations must govern sampling and enforce ingest limits.
 
-### 10.4. Tránh cardinality và enumeration
+### 10.4. Avoiding Cardinality and Enumeration
 
-ID ngẫu nhiên làm giảm khả năng đoán, nhưng không nên mở API tìm kiếm log không giới hạn theo ID. Giới hạn query rate, thời gian tìm kiếm và quyền theo service/tenant. Metric label dùng tập giá trị hữu hạn; log/trace search có quota và audit.
+Random IDs reduce guessability, yet you should not expose an unbounded log search API by ID. Limit query rates, search windows, and permissions by service/tenant. Metric labels use finite value sets; log/trace searches require quotas and auditing.
 
-## 11. Kiểm thử correlation ID và chống rò rỉ
+## 11. Testing Correlation IDs and Anti-Leakage
 
-Test cần chứng minh ID được tạo/propagate đúng, không phản chiếu input nguy hiểm và không chứa thông tin nhạy cảm.
+Tests must prove IDs are generated/propagated correctly, do not reflect dangerous input, and contain no sensitive information.
 
-### 11.1. Kiểm thử tạo ID
+### 11.1. Testing ID Generation
 
-- Mỗi request mới có request ID hợp lệ.
-- Hai request độc lập không dùng cùng ID trong test thực tế.
-- ID có format/length đúng contract.
-- ID không chứa user ID, tenant ID, email, phone, token hoặc timestamp nghiệp vụ.
-- ID được tạo kể cả khi request lỗi authentication hoặc application exception.
+- Every new request gets a valid request ID.
+- Two independent requests do not reuse the same ID in real tests.
+- IDs match contract format/length.
+- IDs contain no user ID, tenant ID, email, phone, token, or business timestamp.
+- IDs are generated even when requests fail authentication or throw application exceptions.
 
-Không cần chứng minh ID “không bao giờ trùng” bằng test thống kê nhỏ; cần dùng generator phù hợp và theo dõi collision nếu kiến trúc yêu cầu.
+There is no need to prove IDs "never collide" via tiny statistical tests; use a proper generator and monitor collisions if required by architecture.
 
-### 11.2. Kiểm thử header do client cung cấp
+### 11.2. Testing Client-Supplied Headers
 
-Gửi các giá trị:
+Send values including:
 
-- Header vắng mặt.
-- UUID hợp lệ.
-- Chuỗi quá dài.
-- CR/LF, tab và control characters.
-- Nhiều header cùng tên hoặc giá trị có dấu phẩy.
-- Chuỗi chứa email, số điện thoại, token hoặc SQL.
-- ID trùng với request khác.
+- Missing header.
+- Valid UUID.
+- Overly long string.
+- CR/LF, tabs, and control characters.
+- Multiple headers with the same name or comma-separated values.
+- Strings containing emails, phone numbers, tokens, or SQL.
+- IDs colliding with another request.
 
-Xác minh server tạo canonical request ID mới, external reference được lưu riêng hoặc bỏ qua theo policy, và log không bị chèn dòng. Không phản chiếu chuỗi thô vào response.
+Verify the server generates a fresh canonical request ID, external references are stored separately or ignored per policy, and logs suffer no injected lines. Do not reflect raw strings into responses.
 
-### 11.3. Kiểm thử propagation
+### 11.3. Testing Propagation
 
-- Gateway ghi đè header client gửi.
-- Service downstream nhận cùng request ID canonical qua trust boundary đã xác minh.
-- Message consumer nhận correlation metadata đã validate.
-- Retry giữ original workflow/correlation reference theo semantics, đồng thời có attempt ID nếu cần.
-- Async executor không làm mất context hoặc rò ID sang task tiếp theo.
-- Redirect/outbound call không gửi metadata nội bộ tới host không tin cậy.
+- Gateway overwrites client-sent headers.
+- Downstream services receive the same canonical request ID across verified trust boundaries.
+- Message consumers receive validated correlation metadata.
+- Retries retain the original workflow/correlation reference per semantics while carrying an attempt ID if needed.
+- Async executors do not drop context or leak IDs to subsequent tasks.
+- Redirects/outbound calls do not send internal metadata to untrusted hosts.
 
-### 11.4. Kiểm thử log và trace
+### 11.4. Testing Logs and Traces
 
-- Structured log có field `request_id` riêng.
-- Authorization, Cookie, OTP, signed URL và payload nhạy cảm được redact.
-- Không có correlation ID làm metric label không giới hạn.
-- Trace baggage chỉ chứa key/value allowlist.
-- Log/trace query cần quyền và được audit.
-- Error response không có stack trace hoặc internal details.
+- Structured logs have a dedicated `request_id` field.
+- Authorization, Cookie, OTP, signed URLs, and sensitive payloads are redacted.
+- No correlation ID appears as an unbounded metric label.
+- Trace baggage contains only allowlisted keys/values.
+- Log/trace queries require authorization and are audited.
+- Error responses contain no stack traces or internal details.
 
-### 11.5. Ma trận kiểm thử đề xuất
+### 11.5. Recommended Testing Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Request bình thường | ID opaque được tạo và trả theo contract |
-| Request không xác thực | Vẫn có ID để điều tra; request bị từ chối theo auth policy |
-| Client gửi ID giả | ID canonical không bị client ghi đè |
-| Client gửi CRLF | Input bị từ chối/bỏ qua; log không bị giả mạo |
-| Request có PII trong body | ID không được tạo từ body hoặc principal |
-| Downstream call | ID được propagate có kiểm soát |
-| Async worker | Context được truyền đúng và MDC được dọn |
-| DLQ/redrive | Metadata có ID nguồn và redrive reference; không chứa secret |
-| Metric | Không có ID duy nhất làm label |
-| Support lookup | Principal thiếu quyền không thể đọc log bằng cách biết ID |
+| Normal request | Opaque ID generated and returned per contract |
+| Unauthenticated request | Still has an ID for investigation; request denied per auth policy |
+| Client sends forged ID | Canonical ID is not overwritten by client |
+| Client sends CRLF | Input rejected/ignored; logs not forged |
+| Request with PII in body | ID is not derived from body or principal |
+| Downstream call | ID propagated in a controlled manner |
+| Async worker | Context propagated properly and MDC cleaned up |
+| DLQ/redrive | Metadata has source ID and redrive reference; contains no secrets |
+| Metrics | No unique ID used as label |
+| Support lookup | Principal lacking permissions cannot read logs by knowing ID |
 
-## 12. Monitoring và vận hành
+## 12. Monitoring and Operations
 
-Correlation ID giúp điều tra nhưng không nên trở thành chỉ số cardinality cao. Theo dõi chất lượng metadata và lỗi propagation bằng metric tổng hợp:
+Correlation IDs aid investigation but must not become high-cardinality metrics. Track metadata quality and propagation errors using aggregate metrics:
 
-- Tỷ lệ request thiếu request ID trước và sau trust boundary.
-- Tỷ lệ external ID sai format hoặc quá dài.
-- Số request tạo ID mới do header upstream không hợp lệ.
-- Tỷ lệ log/trace thiếu correlation context trong service cần có.
-- Lỗi context propagation ở async worker.
-- Số lần baggage bị loại bỏ do policy.
-- Số truy vấn support theo request ID và actor thực hiện.
+- Rate of requests missing request IDs before and after the trust boundary.
+- Rate of malformed or oversized external IDs.
+- Count of requests generating new IDs due to invalid upstream headers.
+- Rate of logs/traces missing correlation context in services requiring it.
+- Context propagation failures in async workers.
+- Count of baggage entries stripped by policy.
+- Count of support lookups by request ID and executing actor.
 
-Không tạo metric label từ chính ID. Dùng service, route template, error code, environment và outcome làm dimension có giới hạn.
+Do not create metric labels from the ID itself. Use bounded dimensions like service, route template, error code, environment, and outcome.
 
-### 12.1. Khi correlation ID không tìm thấy trong log
+### 12.1. When a Correlation ID Cannot Be Found in Logs
 
-Không kết luận ngay request chưa tới hệ thống. Có thể ID bị đổi ở gateway, log sampling, retention, async context bị mất, service ghi log sang index khác hoặc trace bị tách. Kiểm tra từng boundary và metadata mapping. Nếu có external client request ID, tìm qua field riêng có quyền truy cập, không thay đổi canonical ID để khớp với client.
+Do not immediately conclude the request never reached the system. The ID may have been replaced at the gateway, dropped by log sampling, expired by retention, lost in async context, logged to a different index, or split across traces. Inspect each boundary and metadata mapping. If an external client request ID exists, search via its dedicated access-controlled field rather than altering the canonical ID to match the client.
 
-### 12.2. Khi phát hiện ID chứa dữ liệu nhạy cảm
+### 12.2. When an ID Is Found to Contain Sensitive Data
 
-1. Dừng phát hành ID format đó và chuyển sang ID opaque mới.
-2. Xác định các hệ thống đã nhận ID: gateway log, application, trace, broker, dashboard, ticket và export.
-3. Đánh giá loại dữ liệu bị lộ và phạm vi người có thể truy cập.
-4. Redact hoặc xóa theo retention/incident policy; giữ evidence cần thiết có kiểm soát.
-5. Nếu ID chứa credential, thu hồi/rotate credential tương ứng; xóa ID khỏi log không làm credential mất hiệu lực.
-6. Thêm test ngăn ID được tạo từ PII/secret và kiểm tra propagation.
+1. Stop issuing IDs in that format and switch to a new opaque ID.
+2. Identify all systems that received the ID: gateway logs, applications, traces, brokers, dashboards, tickets, and exports.
+3. Assess the type of exposed data and who could access it.
+4. Redact or delete per retention/incident policy; preserve necessary evidence under control.
+5. If the ID contained credentials, revoke/rotate those credentials; removing the ID from logs does not invalidate credentials.
+6. Add tests preventing IDs from being constructed from PII/secrets and verify propagation.
 
-## 13. Lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng email/user ID làm correlation ID | Lộ danh tính qua log, trace và response | ID ngẫu nhiên, opaque |
-| Nối tenant/order ID vào ID | Tiết lộ cấu trúc và tạo liên kết dữ liệu | Lưu business ID ở field riêng có quyền |
-| Dùng token/session làm ID | Credential bị nhân bản vào nhiều hệ thống | Không đưa secret vào telemetry; rotate nếu đã lộ |
-| Hash PII làm ID | Có thể dò dictionary và liên kết lâu dài | Random ID không mang ngữ nghĩa |
-| Tin `X-Request-ID` từ client | Spoofing, log confusion và injection | Gateway ghi đè; server validate và tạo ID riêng |
-| Không giới hạn độ dài/ký tự | Log/header abuse và cardinality | Bounded length, allowlist và control-character rejection |
-| Dùng correlation ID làm authorization key | Biết ID có thể dẫn tới truy cập sai | Principal và policy độc lập |
-| Truyền toàn bộ header xuống service ngoài | Lộ metadata hoặc credential | Header propagation allowlist |
-| Nhét PII vào baggage | Dữ liệu lan qua trace collector và vendor | Baggage allowlist, size limit và redaction |
-| Không dọn MDC | ID request cũ rò sang request mới | `try/finally`, restore context và async decorator |
-| Dùng ID làm metric label | High cardinality, tăng chi phí monitoring | Metric dimensions hữu hạn |
-| Public endpoint tra log theo ID | ID trở thành oracle truy vấn dữ liệu | Authentication, authorization và audit lookup |
+| Using email/user ID as correlation ID | Exposes identity via logs, traces, and responses | Random, opaque IDs |
+| Concatenating tenant/order ID into ID | Reveals structure and links data | Store business IDs in separate access-controlled fields |
+| Using token/session as ID | Credentials replicated across systems | Never put secrets in telemetry; rotate if exposed |
+| Hashing PII as ID | Vulnerable to dictionary guessing and long-term linkage | Random ID with no semantics |
+| Trusting client `X-Request-ID` | Spoofing, log confusion, and injection | Gateway overwrites; server validates and generates own ID |
+| Unbounded length/characters | Log/header abuse and cardinality issues | Bounded length, allowlist, and control-character rejection |
+| Using correlation ID as authorization key | Knowing ID can lead to unauthorized access | Independent principal and policy checks |
+| Forwarding all headers to external services | Leaks metadata or credentials | Header propagation allowlist |
+| Stuffing PII into baggage | Data spreads across trace collectors and vendors | Baggage allowlist, size limit, and redaction |
+| Not cleaning up MDC | Old request ID leaks to new requests | `try/finally`, context restoration, and async decorators |
+| Using ID as metric label | High cardinality, rising monitoring costs | Finite metric dimensions |
+| Public endpoint looking up logs by ID | ID becomes a data query oracle | Authentication, authorization, and audited lookups |
 
-## 14. Checklist review trước khi phát hành
+## 14. Pre-Release Review Checklist
 
-- [ ] Correlation ID có mục đích và phạm vi rõ; phân biệt request, trace, message và workflow ID.
-- [ ] ID opaque, ngẫu nhiên và không chứa PII, tenant/resource ID hoặc secret.
-- [ ] Không dùng hash/encryption của PII làm correlation ID.
-- [ ] ID canonical được tạo tại trust boundary hoặc từ upstream đã xác minh.
-- [ ] Client-supplied reference được tách riêng, validate và không được dùng làm identity.
-- [ ] Format/length được giới hạn; CR/LF và control characters bị từ chối hoặc loại bỏ.
-- [ ] Gateway ghi đè header canonical từ Internet; service direct-entry có policy tương đương.
-- [ ] Correlation ID không được dùng làm credential, authorization key hoặc idempotency key.
-- [ ] `traceparent`, `tracestate` và baggage được xử lý bằng tracing SDK và policy riêng.
-- [ ] Baggage chỉ có field allowlist, không có PII/secret và có giới hạn kích thước.
-- [ ] Downstream/async propagation chỉ truyền metadata cần thiết.
-- [ ] Log dùng structured fields; input không tin cậy không thể chèn dòng.
-- [ ] MDC được dọn/restore; async và reactive context propagation được kiểm thử.
-- [ ] Log, trace và DLQ được bảo vệ bằng access control, encryption, retention và audit.
-- [ ] Không dùng correlation ID làm metric label có cardinality không giới hạn.
-- [ ] Error response chỉ trả request ID opaque và mã lỗi công khai.
-- [ ] Support lookup yêu cầu authentication, authorization và audit.
-- [ ] Có test spoofing, CRLF, PII, propagation, async cleanup và redaction.
+- [ ] Correlation IDs have a clear purpose and scope; request, trace, message, and workflow IDs are distinct.
+- [ ] IDs are opaque, random, and contain no PII, tenant/resource IDs, or secrets.
+- [ ] Hashes/encryption of PII are not used as correlation IDs.
+- [ ] Canonical IDs are generated at the trust boundary or from verified upstreams.
+- [ ] Client-supplied references are separated, validated, and never used as identity.
+- [ ] Format/length are bounded; CR/LF and control characters are rejected or stripped.
+- [ ] Gateway overwrites canonical headers from the Internet; direct-entry services enforce equivalent policy.
+- [ ] Correlation IDs are not used as credentials, authorization keys, or idempotency keys.
+- [ ] `traceparent`, `tracestate`, and baggage are handled via tracing SDKs and dedicated policies.
+- [ ] Baggage contains only allowlisted fields, no PII/secrets, and has size limits.
+- [ ] Downstream/async propagation passes only necessary metadata.
+- [ ] Logs use structured fields; untrusted input cannot inject lines.
+- [ ] MDC is cleaned/restored; async and reactive context propagation are tested.
+- [ ] Logs, traces, and DLQs are protected by access control, encryption, retention, and auditing.
+- [ ] Correlation IDs are not used as unbounded-cardinality metric labels.
+- [ ] Error responses return only opaque request IDs and public error codes.
+- [ ] Support lookups require authentication, authorization, and auditing.
+- [ ] Tests cover spoofing, CRLF, PII, propagation, async cleanup, and redaction.
 
-## Kết luận
+## Conclusion
 
-Correlation ID giúp nối các dấu vết kỹ thuật mà không cần đưa danh tính hoặc dữ liệu nghiệp vụ vào log. Hãy tạo ID opaque, giới hạn định dạng, kiểm soát header tại trust boundary và tách request ID khỏi trace ID, message ID cùng workflow ID. Propagate metadata theo allowlist, dọn MDC đúng cách, bảo vệ log/trace như dữ liệu production và tuyệt đối không dùng correlation ID làm bằng chứng xác thực hay phân quyền. Như vậy, đội vận hành vẫn điều tra được sự cố mà không nhân bản PII hoặc credential qua toàn bộ hệ thống quan sát.
+Correlation IDs connect technical trails without needing to put identities or business data into logs. Generate opaque IDs, constrain formats, control headers at trust boundaries, and keep request IDs distinct from trace IDs, message IDs, and workflow IDs. Propagate metadata by allowlist, clean up MDC properly, protect logs/traces like production data, and never use correlation IDs as proof of authentication or authorization. That way, operations teams can still investigate incidents without replicating PII or credentials across the entire observability stack.

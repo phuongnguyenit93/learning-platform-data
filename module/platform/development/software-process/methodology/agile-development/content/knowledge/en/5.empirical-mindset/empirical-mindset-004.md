@@ -1,428 +1,428 @@
-# Đặt giả thuyết trước khi triển khai giải pháp
+# Forming Hypotheses Before Implementing Solutions
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **sự kiện quan sát được**, **vấn đề**, **giả định**, **giả thuyết có thể kiểm chứng** và **giải pháp đề xuất**.
-- Viết giả thuyết đủ cụ thể về đối tượng, thay đổi dự kiến, cơ chế tác động, tín hiệu đo lường và điều kiện để chấp nhận hoặc bác bỏ.
-- Chọn cách thử nghiệm nhỏ, an toàn và phù hợp với mức độ bất định trước khi đầu tư phát triển toàn bộ tính năng.
-- Đọc kết quả một cách thận trọng, điều chỉnh product backlog và ghi lại quyết định dựa trên bằng chứng.
-- Liên hệ tư duy thực nghiệm với Agile, user story, Scrum, Kanban, XP và các chỉ số phản ánh giá trị thực tế.
+- Distinguish **observed facts**, **problems**, **assumptions**, **testable hypotheses**, and **proposed solutions**.
+- Write hypotheses specific enough regarding target audience, intended change, causal mechanism, measurable signals, and acceptance or rejection criteria.
+- Choose small, safe tests aligned with the level of uncertainty before investing in building a full feature.
+- Interpret results cautiously, update the product backlog, and record evidence-based decisions.
+- Connect empirical thinking to Agile, user stories, Scrum, Kanban, XP, and metrics reflecting real value.
 
-## 1. Vì sao cần có giả thuyết trước khi viết giải pháp?
+## 1. Why Form a Hypothesis Before Writing a Solution?
 
-Phát triển phần mềm thường bắt đầu khi đội ngũ **chưa biết chắc** người dùng gặp vấn đề gì, giải pháp nào có tác dụng và điều kiện kỹ thuật nào có thể cản trở. Một yêu cầu nghe hợp lý chưa chắc giải quyết được vấn đề lớn; một tính năng được hoàn thiện đúng đặc tả cũng chưa chắc tạo ra giá trị.
+Software development often starts when the team **is not yet certain** what problem users face, which solution works, or what technical constraints might get in the way. A reasonable-sounding request does not guarantee solving a major problem; a feature built strictly to spec does not guarantee delivering value.
 
-Chẳng hạn, nhóm phát triển nền tảng học tập nhận đề xuất: “Hãy xây hệ thống gợi ý khóa học bằng AI để học viên học thường xuyên hơn”. Đề xuất này chứa ít nhất ba điều chưa được xác minh:
+For instance, a learning platform team receives a suggestion: “Build an AI course recommender so learners study more regularly.” This proposal contains at least three unverified beliefs:
 
-1. Học viên thực sự học không thường xuyên vì **khó tìm khóa học phù hợp**.
-2. Gợi ý cá nhân hóa giúp họ **quay lại học và hoàn thành bài** nhiều hơn một cách tìm kiếm hoặc sắp xếp khóa học đơn giản.
-3. Đội ngũ có **dữ liệu, kỹ thuật và chi phí vận hành** phù hợp để tạo gợi ý đáng tin cậy.
+1. Learners actually study infrequently because **it is hard to find suitable courses**.
+2. Personalized recommendations help them **return and complete lessons** more than simple search or course sorting.
+3. The team has the **data, engineering capability, and operational budget** suited to producing reliable recommendations.
 
-Nếu xây ngay toàn bộ hệ thống, đội ngũ có thể mất nhiều tuần rồi mới biết vấn đề gốc là thời gian học bị gián đoạn, chứ không phải khâu khám phá khóa học. Cách tiếp cận thực nghiệm bắt đầu bằng câu hỏi: **“Chúng ta đang tin điều gì là đúng, và bằng chứng nào có thể khiến chúng ta thay đổi suy nghĩ?”**
+If they build the whole system right away, the team may spend weeks only to learn the root problem is interrupted study time, not course discovery. An empirical approach begins with the question: **“What are we assuming to be true, and what evidence could change our minds?”**
 
-### Liên hệ với Agile
+### Connection to Agile
 
-Agile ưu tiên **phần mềm hoạt động được, cộng tác với khách hàng và thích ứng khi nhận thông tin mới**. Để thực hiện các giá trị ấy, nhóm cần một vòng học hỏi: đưa ra giả thuyết, tạo cách kiểm chứng, quan sát kết quả rồi điều chỉnh quyết định.
+Agile prioritizes **working software, customer collaboration, and adapting when new information arrives**. To realize those values, teams need a learning loop: state a hypothesis, create a way to test it, observe outcomes, and adjust decisions.
 
 ```mermaid
 flowchart LR
-    A[Quan sát vấn đề] --> B[Đặt giả thuyết]
-    B --> C[Chọn phép thử phù hợp]
-    C --> D[Thu thập bằng chứng]
-    D --> E{Kết quả nói gì?}
-    E -->|Ủng hộ| F[Mở rộng hoặc kiểm chứng tiếp]
-    E -->|Bác bỏ| G[Đổi giả thuyết hoặc giải pháp]
-    E -->|Chưa rõ| H[Cải thiện cách đo hoặc thử tiếp]
+    A[Observe problem] --> B[Form hypothesis]
+    B --> C[Choose suitable test]
+    C --> D[Collect evidence]
+    D --> E{What do results say?}
+    E -->|Support| F[Expand or verify further]
+    E -->|Refute| G[Change hypothesis or solution]
+    E -->|Unclear| H[Improve measurement or test further]
     F --> A
     G --> A
     H --> C
 ```
 
-Đây là một **mô hình học hỏi** hữu ích cho phát triển phần mềm thích ứng. Không phải mọi quyết định đều cần thí nghiệm A/B, cũng không phải mọi nhóm đều phải dùng cùng biểu mẫu. Điều quan trọng là làm rõ phần nào đang là kiến thức đáng tin cậy, phần nào mới là suy đoán và cần bằng chứng nào trước khi mở rộng đầu tư.
+This is a practical **learning model** for adaptive software development. Not every decision needs an A/B experiment, nor must every team use the same template. What matters is clarifying what is reliable knowledge, what is still guesswork, and what evidence is required before scaling investment.
 
-## 2. Phân biệt quan sát, giả định, giả thuyết và giải pháp
+## 2. Distinguishing Observation, Assumption, Hypothesis, and Solution
 
-Những khái niệm này dễ bị trộn lẫn trong cuộc họp lập kế hoạch.
+These concepts are easily conflated during planning meetings.
 
-| Thành phần | Câu hỏi trọng tâm | Ví dụ trong nền tảng học trực tuyến |
+| Component | Core Question | Example in an Online Learning Platform |
 | --- | --- | --- |
-| **Quan sát** | Chúng ta đã thấy hoặc đo được điều gì? | Trong dữ liệu của tháng trước, nhiều học viên mở ứng dụng rồi rời đi mà không vào bài học. |
-| **Vấn đề cần hiểu** | Kết quả nào chưa đạt, ai bị ảnh hưởng và ở tình huống nào? | Học viên quay lại khó bắt đầu học tiếp, dẫn đến thời gian học bị gián đoạn. |
-| **Giả định** | Ta đang tin điều gì nhưng chưa có đủ bằng chứng? | Học viên rời đi chủ yếu vì không nhớ bài đang học dở nằm ở đâu. |
-| **Giả thuyết** | Nếu can thiệp một cách nhất định, ta dự kiến điều gì thay đổi và đo ra sao? | Nếu có lối vào bài học đang dở trên trang chủ, tỷ lệ quay lại được bài trong 2 phút sẽ tăng ở nhóm học viên đủ điều kiện. |
-| **Giải pháp đề xuất** | Ta dự định tạo hoặc thay đổi thứ gì? | Thêm nút “Tiếp tục học” liên kết đến bài đang dở gần nhất. |
-| **Bằng chứng kiểm chứng** | Dữ liệu nào sẽ giúp ta đánh giá giả thuyết? | Quan sát thao tác, thời gian vào bài, tỷ lệ tiếp tục học, lỗi điều hướng sau khi thử nghiệm. |
+| **Observation** | What have we seen or measured? | In last month’s data, many learners opened the app and left without entering a lesson. |
+| **Problem to understand** | What outcome is falling short, who is affected, and in what situation? | Returning learners struggle to resume studying, causing interrupted learning continuity. |
+| **Assumption** | What are we believing without enough evidence? | Learners leave mainly because they forget where their in-progress lesson is located. |
+| **Hypothesis** | If we intervene in a specific way, what do we expect to change and how will we measure it? | If an entry point to the in-progress lesson appears on the home page, the rate of reaching the lesson within 2 minutes will rise among eligible learners. |
+| **Proposed solution** | What do we plan to create or change? | Add a “Continue Learning” button linking to the most recent unfinished lesson. |
+| **Verification evidence** | What data will help evaluate the hypothesis? | Interaction observation, time to enter lesson, resume rate, navigation errors after testing. |
 
-Một **giả định** có thể đúng hoặc sai nhưng thường chưa chỉ rõ phép đo. Một **giả thuyết** biến giả định thành nhận định cụ thể có thể đem ra đối chiếu với bằng chứng. Còn **giải pháp** là một lựa chọn hành động, không phải sự thật cần tin tuyệt đối.
+An **assumption** can be true or false, yet usually lacks a specified test. A **hypothesis** turns an assumption into a concrete claim that can be checked against evidence. Meanwhile, a **solution** is an action option, not an absolute truth to believe blindly.
 
-### Cạm bẫy: đặt tên tính năng thành giả thuyết
+### Pitfall: Labeling a Feature as a Hypothesis
 
-Những câu dưới đây chưa đủ tốt:
+The statements below are not good enough:
 
-> “Chúng tôi tin rằng cần làm chatbot AI.”
+> “We believe we need to build an AI chatbot.”
 
-> “Giả thuyết của chúng tôi là người dùng sẽ thích giao diện mới.”
+> “Our hypothesis is that users will like the new interface.”
 
-Câu thứ nhất chỉ mô tả giải pháp. Câu thứ hai chưa nói rõ **ai**, **thích theo nghĩa nào**, **cách đo**, **điều kiện thử nghiệm** và **kết quả nào sẽ làm nhóm đổi quyết định**. Một bản phát hành được nhiều người nhấn vào cũng chưa chứng minh được nó làm người dùng hoàn thành công việc tốt hơn.
+The first merely describes a solution. The second fails to specify **who**, **what “like” means**, **how to measure**, **test conditions**, and **what result would change the team’s decision**. A release getting lots of clicks still does not prove it helps users accomplish their task better.
 
-Thay vào đó, hãy đặt vấn đề dưới dạng kết quả:
+Instead, frame the statement in terms of outcomes:
 
-> “Với học viên đã ghi danh nhưng chưa hoàn thành khóa, nếu hiển thị bài học đang dở ngay tại trang chủ, chúng tôi dự đoán tỷ lệ truy cập lại bài đó trong vòng 2 phút kể từ lúc mở ứng dụng sẽ tăng, bởi họ không còn phải tìm thủ công trong danh mục khóa học.”
+> “For enrolled learners who have not completed their course, if we display the in-progress lesson directly on the home page, we predict the rate of accessing that lesson within 2 minutes of opening the app will increase, because they no longer have to search manually through the course catalog.”
 
-Câu này đã chỉ ra **đối tượng, can thiệp, kết quả dự kiến và cơ chế tác động**. Để có kế hoạch kiểm chứng hoàn chỉnh, vẫn cần bổ sung cách đo, đường cơ sở, thời gian, mức thay đổi có ý nghĩa và các giới hạn an toàn.
+This phrasing identifies **audience, intervention, expected outcome, and causal mechanism**. For a complete verification plan, you still need measurement definitions, baseline, timeframe, meaningful lift, and safety guardrails.
 
-## 3. Công thức viết một giả thuyết có thể kiểm chứng
+## 3. Formula for Writing a Testable Hypothesis
 
-Một mẫu thực dụng cho sản phẩm phần mềm là:
+A pragmatic template for software products is:
 
-> **Chúng tôi tin rằng** [đối tượng trong bối cảnh cụ thể] đang gặp [vấn đề]. **Nếu** [thay đổi hoặc cách tiếp cận], **thì** [kết quả quan sát hoặc đo được] sẽ [xu hướng/mức thay đổi] **vì** [cơ chế dự kiến]. Chúng tôi sẽ kiểm chứng qua [phương pháp, nhóm thử, khoảng thời gian]; kết quả đủ để [tiếp tục/điều chỉnh/dừng] là [tiêu chí quyết định], với điều kiện [rào chắn chất lượng hoặc an toàn].
+> **We believe that** [target audience in specific context] experiences [problem]. **If** [change or approach], **then** [observable or measurable outcome] will [direction/magnitude of change] **because** [expected mechanism]. We will test via [method, test group, timeframe]; results sufficient to [proceed/adjust/stop] are [decision criteria], provided [quality or safety guardrails].
 
-Mẫu này có thể rút gọn khi quyết định ít rủi ro. Đối với khoản đầu tư lớn hoặc thay đổi ảnh hưởng nhiều người dùng, nên làm rõ các thành phần sau.
+This template can be shortened for low-risk decisions. For major investments or changes affecting many users, clarify the components below.
 
-| Thành phần | Ý nghĩa | Câu hỏi cần trả lời |
+| Component | Meaning | Questions to Answer |
 | --- | --- | --- |
-| **Đối tượng** | Nhóm người dùng hoặc hệ thống chịu tác động | Ai? Họ có cùng nhu cầu và điều kiện sử dụng không? |
-| **Vấn đề** | Kết quả hiện tại chưa tốt | Vấn đề được quan sát trong hoàn cảnh nào? |
-| **Can thiệp** | Thay đổi có thể thử nghiệm | Ta định thay đổi một yếu tố hay quá nhiều yếu tố cùng lúc? |
-| **Cơ chế** | Lý do kỳ vọng thay đổi tạo ra kết quả | Vì sao can thiệp này có thể giải quyết vấn đề? |
-| **Kết quả mong đợi** | Hành vi hoặc kết quả có ý nghĩa với người dùng | Người dùng sẽ làm điều gì tốt hơn? |
-| **Thước đo và đường cơ sở** | Cách quan sát thay đổi so với hiện trạng | Tử số, mẫu số, mốc bắt đầu/kết thúc được định nghĩa thế nào? |
-| **Ngưỡng ra quyết định** | Mức kết quả đáng để tiếp tục đầu tư | Cải thiện bao nhiêu là có ý nghĩa về sản phẩm hoặc vận hành? |
-| **Giới hạn an toàn** | Điều không được đánh đổi | Có làm tăng lỗi, độ trễ, chi phí hoặc rủi ro dữ liệu không? |
+| **Target audience** | User group or system affected | Who? Do they share similar needs and usage conditions? |
+| **Problem** | Current suboptimal outcome | Under what circumstances is the problem observed? |
+| **Intervention** | Testable change | Are we changing one factor or too many factors at once? |
+| **Mechanism** | Reason the change is expected to produce the outcome | Why could this intervention solve the problem? |
+| **Expected outcome** | Meaningful behavior or result for users | What will users be able to do better? |
+| **Metrics and baseline** | How change is observed against the current state | How are numerator, denominator, and start/end milestones defined? |
+| **Decision threshold** | Result level worth continued investment | How much improvement is practically meaningful for product or operations? |
+| **Safety guardrails** | What must not be traded off | Does it raise bugs, latency, cost, or data risk? |
 
-### Những tiêu chí của giả thuyết tốt
+### Criteria for a Good Hypothesis
 
-**Có thể bác bỏ:** cần tồn tại kết quả quan sát được khiến nhóm thừa nhận giả thuyết chưa đúng. Câu “giao diện đẹp sẽ tốt hơn” khó bác bỏ; “người dùng hoàn thành thao tác đăng ký nhanh hơn mà tỷ lệ lỗi không tăng” cụ thể hơn.
+**Falsifiable:** there must exist an observable result that would make the team acknowledge the hypothesis was wrong. “A prettier UI will be better” is hard to disprove; “users complete signup faster without higher error rates” is more concrete.
 
-**Có thể đo hoặc quan sát:** định lượng thường hữu ích, nhưng bằng chứng định tính từ phỏng vấn hay quan sát thao tác cũng có giá trị, đặc biệt khi đang khám phá vấn đề. Đừng ép mọi câu hỏi vào một con số nếu chưa có định nghĩa hợp lý.
+**Measurable or observable:** quantitative data helps, yet qualitative evidence from interviews or task observation is also valuable, especially during problem discovery. Do not force every question into a single number without a sound definition.
 
-**Tập trung:** nếu đồng thời sửa chức năng tìm kiếm, cấu trúc danh mục, thông báo và giao diện trang chủ, nhóm khó biết yếu tố nào tạo ra kết quả. Khi không thể tách riêng, cần thừa nhận giới hạn đó khi diễn giải.
+**Focused:** if you simultaneously revamp search, catalog structure, notifications, and the home UI, it is hard to know which factor drove the outcome. When changes cannot be isolated, acknowledge that limitation in interpretation.
 
-**Có quan hệ với mục tiêu sản phẩm:** nhấp chuột vào nút mới là tín hiệu sử dụng chức năng; người học thực sự quay lại bài học và duy trì tiến độ mới gần với giá trị mong muốn hơn.
+**Tied to product goals:** clicking a new button signals feature usage; learners actually resuming lessons and maintaining progress sits closer to desired value.
 
-**Có thời điểm xem lại:** một kết luận không gắn với kỳ quan sát hoặc điều kiện đủ dữ liệu dễ trở thành lời hứa “sẽ đo sau”.
+**Has a review point:** a claim untied to an observation window or data sufficiency condition easily becomes a vague promise to “measure later.”
 
-### Ví dụ sửa một giả thuyết mơ hồ
+### Example of Refining a Vague Hypothesis
 
-| Mức độ | Cách phát biểu | Hạn chế hoặc cải thiện |
+| Level | Statement | Limitation or Improvement |
 | --- | --- | --- |
-| Chưa đạt | “Làm dashboard mới để giảng viên hài lòng hơn.” | Chỉ nói giải pháp và cảm nhận mơ hồ. |
-| Khá hơn | “Nếu thêm tổng hợp tiến độ lớp học, giảng viên sẽ dành ít thời gian kiểm tra kết quả học viên hơn.” | Nêu đối tượng, can thiệp và kết quả nhưng chưa có phương pháp đo. |
-| Có thể thử | “Với giảng viên phụ trách từ 30 học viên, bảng tổng hợp tiến độ có thể giảm thời gian xác định những học viên cần hỗ trợ so với quy trình hiện tại. Chúng tôi sẽ cho giảng viên hoàn thành cùng bộ tác vụ trên nguyên mẫu và giao diện cũ, đo thời gian, độ chính xác và hỏi về điểm chưa rõ.” | Nêu được đối tượng, so sánh, tác vụ và bằng chứng; ngưỡng quyết định có thể bổ sung trước phép thử. |
+| Weak | “Build a new dashboard so instructors are happier.” | States only a solution and vague sentiment. |
+| Better | “Adding a class progress summary will reduce time instructors spend checking learner results.” | States audience, intervention, and outcome, yet lacks a measurement method. |
+| Testable | “For instructors managing 30+ learners, a progress summary board can reduce time spent identifying learners needing help compared to the current flow. We will have instructors complete the same task set on a prototype and the old UI, measuring time, accuracy, and asking about unclear points.” | Identifies audience, comparison, tasks, and evidence; decision thresholds can be added prior to testing. |
 
-## 4. Tìm giả định rủi ro nhất trước khi chọn phép thử
+## 4. Finding the Riskiest Assumption Before Picking a Test
 
-Không phải mọi giả định đều đáng kiểm chứng ngay. Nếu một giả định sai có thể khiến toàn bộ giải pháp thất bại, nhóm nên học về nó sớm, trước khi xây phần tốn kém hoặc khó đảo ngược.
+Not every assumption is worth testing right away. If a wrong assumption could cause the entire solution to fail, the team should learn about it early—before building expensive or hard-to-reverse parts.
 
-Một cách phân nhóm hữu ích:
+A useful categorization:
 
-| Loại giả định | Câu hỏi | Ví dụ | Phép thử nhỏ có thể dùng |
+| Assumption Type | Question | Example | Small Test Options |
 | --- | --- | --- | --- |
-| **Nhu cầu / giá trị (desirability)** | Người dùng thực sự có vấn đề này và có muốn giải quyết không? | Học viên khó tìm bài đang học dở hay chỉ ít thời gian học? | Phỏng vấn dựa trên hành vi gần đây, quan sát tác vụ, phân tích hành trình người dùng. |
-| **Khả năng sử dụng (usability)** | Người dùng có hiểu và dùng được giải pháp không? | Họ có nhận ra nút “Tiếp tục học” và hiểu nó dẫn tới đâu? | Nguyên mẫu tương tác, thử nghiệm sử dụng với tác vụ cụ thể. |
-| **Khả thi kỹ thuật (feasibility)** | Hệ thống và đội ngũ có thực hiện được không? | Có thể đồng bộ vị trí học giữa thiết bị mà không nhầm khóa? | Proof of concept, technical spike có giới hạn thời gian, kiểm thử tải và tích hợp. |
-| **Hiệu quả kinh doanh (viability)** | Giá trị thu được có xứng chi phí và phù hợp định hướng không? | Chi phí vận hành cá nhân hóa có phù hợp quy mô học viên? | Ước lượng chi phí, thử nghiệm giá trị, phân tích tỷ lệ sử dụng và hiệu quả đầu tư. |
-| **Pháp lý, đạo đức, vận hành** | Giải pháp có thể triển khai an toàn và đúng trách nhiệm không? | Dữ liệu học tập có bị sử dụng ngoài phạm vi đã cho phép? | Rà soát quyền truy cập, dữ liệu, rủi ro và thử trên môi trường kiểm soát. |
+| **Desirability / Value** | Do users genuinely have this problem and want it solved? | Do learners struggle to find unfinished lessons, or simply lack study time? | Recent-behavior interviews, task observation, user journey analysis. |
+| **Usability** | Do users understand and know how to use the solution? | Do they notice the “Continue Learning” button and know where it leads? | Interactive prototype, task-based usability testing. |
+| **Technical Feasibility** | Can the system and team build it reliably? | Can lesson position sync across devices without mixing up courses? | Proof of concept, timeboxed technical spike, load and integration tests. |
+| **Business Viability** | Is the value worth the cost and aligned with direction? | Does operating personalization fit the learner scale? | Cost estimation, value tests, usage and ROI analysis. |
+| **Legal, Ethical, Operational** | Can the solution be deployed safely and responsibly? | Could learning data be used beyond granted consent? | Access review, data/risk audit, testing in controlled environments. |
 
-Ví dụ: nếu chưa biết **học viên có cần tính năng cá nhân hóa hay không**, kiểm chứng mô hình AI chính xác hơn có thể là giải đúng bài toán sai. Ngược lại, nếu nhu cầu đã rõ nhưng việc lưu vị trí học có rủi ro mất dữ liệu, một technical spike có thể quan trọng hơn phỏng vấn thêm nhiều người.
+Example: if it is still unknown **whether learners need personalization at all**, validating a more accurate AI model may be solving the wrong problem accurately. Conversely, if demand is clear but saving lesson position risks data loss, a technical spike matters more than interviewing additional users.
 
-Có thể ưu tiên giả định theo hai chiều **mức độ ảnh hưởng nếu sai** và **mức độ thiếu bằng chứng**. Với thay đổi khó đảo ngược, thêm chiều **chi phí hoặc rủi ro triển khai**. Không cần biến mọi đánh giá thành phép tính điểm số tuyệt đối: mục đích của khung là làm rõ lý do nên kiểm chứng điều gì trước.
+Assumptions can be prioritized along two dimensions: **impact if wrong** and **lack of evidence**. For hard-to-reverse changes, add **cost or deployment risk**. Avoid turning every judgment into absolute numerical scoring: the framework’s purpose is clarifying why something should be verified first.
 
-## 5. Quy trình thực hành: từ vấn đề đến quyết định dựa trên bằng chứng
+## 5. Practical Workflow: From Problem to Evidence-Based Decision
 
-### Bước 1 — Bắt đầu từ kết quả cần cải thiện
+### Step 1 — Start from the Outcome to Improve
 
-Diễn đạt mục tiêu ở mức giá trị người dùng hoặc doanh nghiệp, chẳng hạn “học viên dễ tiếp tục khóa đang học” hoặc “giảng viên phát hiện học viên cần hỗ trợ kịp thời”. Tránh định nghĩa mục tiêu ban đầu là “phải xây chatbot” hoặc “phải phát hành 20 user story”.
+Express the goal in terms of user or business value, such as “learners easily resume active courses” or “instructors spot struggling learners promptly.” Avoid defining the initial goal as “build a chatbot” or “ship 20 user stories.”
 
-Kiểm tra dữ liệu hiện có, quan sát thao tác và trò chuyện với người liên quan để hiểu **ai gặp vấn đề, khi nào, mức độ nghiêm trọng ra sao**. Ghi lại phần đã quan sát được và phần vẫn chỉ là giả định.
+Inspect existing data, observe workflows, and talk with stakeholders to understand **who faces the problem, when, and how severe it is**. Document what has been observed versus what remains an assumption.
 
-### Bước 2 — Liệt kê giả định và chọn điều quan trọng nhất
+### Step 2 — List Assumptions and Pick the Most Critical One
 
-Tạo một danh sách ngắn những điều cần phải đúng để giải pháp có giá trị. Hỏi: “Nếu điều nào trong đây sai, chúng ta sẽ không nên tiếp tục cách làm hiện tại?” Ưu tiên các giả định vừa có tác động lớn vừa thiếu bằng chứng.
+Create a short list of things that must hold true for the solution to deliver value. Ask: “If any of these is false, should we stop pursuing the current approach?” Prioritize assumptions with both high impact and scarce evidence.
 
-Một nhóm có thể đồng thời có các giả định về nhu cầu, kỹ thuật và mô hình kinh doanh. Hãy chọn **phép thử phù hợp với từng câu hỏi**, thay vì mặc định tất cả đều phải viết mã.
+A team may hold assumptions across demand, engineering, and business model simultaneously. Pick **the test suited to each question**, rather than defaulting to coding everything.
 
-### Bước 3 — Viết giả thuyết và tiêu chí ra quyết định trước khi thử
+### Step 3 — Write the Hypothesis and Decision Criteria Before Testing
 
-Xác định nhóm người dùng, can thiệp, kết quả dự kiến, cách đo, khoảng thời gian và các giới hạn chất lượng. Nếu đặt ngưỡng như “cải thiện ít nhất 10 điểm phần trăm”, hãy giải thích **vì sao mức đó có ý nghĩa** dựa trên chi phí đầu tư, tác động người dùng hoặc mục tiêu sản phẩm. Không được coi một ngưỡng tự chọn là bằng chứng thống kê.
+Specify target users, intervention, expected outcome, measurement method, timeframe, and quality guardrails. If setting a threshold like “at least a 10 percentage-point improvement,” explain **why that level is meaningful** based on investment cost, user impact, or product goals. Never treat an arbitrarily chosen threshold as statistical proof.
 
-Quan trọng hơn, thống nhất từ trước việc nhóm sẽ **tiếp tục**, **điều chỉnh**, **dừng** hoặc **thu thập thêm dữ liệu** trong điều kiện nào. Việc này giảm xu hướng chỉ chọn những con số có lợi sau khi đã phát hành.
+More importantly, agree upfront on the conditions under which the team will **proceed**, **adjust**, **stop**, or **gather more data**. This reduces the tendency to cherry-pick favorable numbers after release.
 
-### Bước 4 — Chọn phép thử nhỏ nhất có thể trả lời câu hỏi
+### Step 4 — Choose the Smallest Test That Can Answer the Question
 
-| Câu hỏi đang cần trả lời | Phép thử gợi ý | Kết quả có thể học | Giới hạn cần nhớ |
+| Question to Answer | Suggested Test | What Can Be Learned | Limitations to Remember |
 | --- | --- | --- | --- |
-| Người dùng có gặp vấn đề thật không? | Phỏng vấn theo tình huống gần đây; quan sát cách họ làm việc hiện tại. | Biết bối cảnh, tần suất và hậu quả của vấn đề. | Lời nói về ý định tương lai không đồng nghĩa hành vi thực tế. |
-| Người dùng có hiểu cách dùng giải pháp không? | Nguyên mẫu giấy hoặc nguyên mẫu tương tác; tác vụ usability. | Thấy nơi người dùng mắc kẹt và cách họ hiểu giao diện. | Nguyên mẫu chưa chứng minh lợi ích dài hạn. |
-| Một quy tắc hoặc công nghệ có khả thi không? | Technical spike, proof of concept, benchmark trên dữ liệu đại diện. | Biết giới hạn tích hợp, độ trễ, chi phí, độ chính xác. | Một bản mẫu chạy được chưa bảo đảm sẵn sàng vận hành thật. |
-| Thay đổi có cải thiện hành vi không? | Phát hành giới hạn, thử nghiệm so sánh hoặc A/B nếu đủ điều kiện. | Đo thay đổi trong hành vi và các tác động phụ. | Cần thiết kế đối chứng phù hợp, đủ dữ liệu và kiểm soát yếu tố nhiễu. |
-| Hành vi có duy trì theo thời gian không? | Theo dõi nhóm người dùng theo kỳ, phỏng vấn bổ sung. | Thấy tác dụng lâu dài, tỷ lệ quay lại và sự thay đổi thói quen. | Thời gian quan sát ngắn có thể bỏ sót tác động trễ. |
+| Do users truly have the problem? | Recent-situation interviews; observe current workflow. | Context, frequency, and consequences of the problem. | Statements about future intent do not equal real behavior. |
+| Do users understand how to use the solution? | Paper or interactive prototype; usability tasks. | Where users get stuck and how they interpret the UI. | Prototypes do not prove long-term benefit. |
+| Is a rule or technology feasible? | Technical spike, proof of concept, benchmark on representative data. | Integration limits, latency, cost, accuracy. | A working prototype does not guarantee production readiness. |
+| Does the change improve behavior? | Limited rollout, comparative or A/B test if conditions fit. | Measure behavioral shifts and side effects. | Needs proper control design, enough data, and confounder control. |
+| Does behavior hold up over time? | Cohort tracking across periods, follow-up interviews. | Long-term effects, retention, and habit changes. | Short observation windows can miss delayed effects. |
 
-**Phép thử nhỏ nhất** không nhất thiết là một phiên bản tính năng chạy trong môi trường thật. Khi chưa hiểu nhu cầu, năm buổi quan sát có mục tiêu có thể trả lời đúng câu hỏi hơn nhiều ngày lập trình. Nhưng số buổi quan sát ít chỉ giúp phát hiện vấn đề ban đầu, **không đủ để ước lượng chính xác tỷ lệ gặp vấn đề của toàn bộ người dùng**.
+The **smallest test** does not have to be a live feature in production. When demand is unclear, five targeted observation sessions can answer the right question better than days of coding. However, small observation counts only help uncover initial issues—they are **not enough to accurately estimate problem prevalence across all users**.
 
-### Bước 5 — Chuẩn bị phép đo và bảo vệ người tham gia
+### Step 5 — Prepare Measurement and Protect Participants
 
-Trước khi thu thập dữ liệu, định nghĩa rõ sự kiện và mẫu số. Ví dụ “tỷ lệ tiếp tục học” phải nêu ai được tính là học viên đủ điều kiện, mốc bắt đầu tính thời gian, hành vi nào được xem là tiếp tục học thành công và loại trừ những trường hợp nào.
+Before collecting data, clearly define events and denominators. For instance, “resume-learning rate” must specify who counts as an eligible learner, when the clock starts, what behavior counts as successful resumption, and which cases are excluded.
 
-Chỉ thu thập dữ liệu cần thiết, giới hạn quyền truy cập, xử lý thông tin cá nhân theo quy định và chính sách áp dụng. Không nên thử nghiệm rủi ro cao trực tiếp trên người dùng nếu chưa có cơ chế bảo vệ, giám sát và khôi phục.
+Collect only necessary data, restrict access permissions, and handle personal data per applicable regulations and policies. Do not run high-risk experiments directly on users without safeguards, monitoring, and rollback mechanisms.
 
-### Bước 6 — Thực hiện, kiểm tra dữ liệu và diễn giải
+### Step 6 — Execute, Verify Data, and Interpret
 
-Trong lúc thử, cần bảo đảm hệ thống ghi nhận đúng sự kiện. Kiểm tra các lỗi như ghi trùng sự kiện, mất dữ liệu khi mất mạng, nhóm người dùng khác nhau về đặc điểm quan trọng, hoặc một chiến dịch truyền thông chạy cùng thời gian khiến hành vi đổi.
+During the test, ensure the system logs events accurately. Check for bugs like duplicate events, lost data on network drops, differing user group characteristics, or a concurrent marketing campaign shifting behavior.
 
-Phân biệt **quan sát thấy hai đại lượng đi cùng nhau** với **kết luận một thay đổi gây ra kết quả**. Nếu chỉ so sánh tuần trước và tuần sau, những sự kiện bên ngoài có thể giải thích sự khác biệt. Để ước lượng tác động nhân quả tốt hơn, có thể dùng nhóm đối chứng hoặc phân bổ ngẫu nhiên khi phù hợp và đủ điều kiện.
+Distinguish **observing two quantities move together** from **concluding one change caused the outcome**. If only comparing week-before and week-after, external events may explain the gap. To better estimate causal effect, use a control group or random assignment when appropriate and feasible.
 
-### Bước 7 — Ra quyết định và cập nhật backlog
+### Step 7 — Decide and Update the Backlog
 
-Sau thử nghiệm, ghi lại:
+After testing, record:
 
-- Giả thuyết ban đầu và bằng chứng đã có trước khi thử.
-- Phép thử thực sự đã làm, ai tham gia, dữ liệu nào được thu thập và giới hạn của dữ liệu.
-- Điều quan sát được, điều chưa chắc chắn và rủi ro phát sinh.
-- Quyết định tiếp tục, mở rộng, điều chỉnh, quay lại khám phá vấn đề hoặc dừng.
-- Các hạng mục cần thêm, sửa, giảm phạm vi hoặc hủy trong **product backlog**; thời điểm kiểm tra lại.
+- Initial hypothesis and evidence available before testing.
+- What test was actually run, who participated, what data was collected, and data limitations.
+- What was observed, remaining uncertainties, and emerging risks.
+- Decision to proceed, expand, adjust, return to problem discovery, or stop.
+- Items to add, modify, descope, or cancel in the **product backlog**; next review timing.
 
-Một phép thử cho kết quả không như dự đoán vẫn có ích nếu giúp nhóm **tránh khoản đầu tư sai** hoặc hiểu vấn đề tốt hơn. Giá trị của thực nghiệm nằm ở **chất lượng của quyết định sau đó**, không nằm ở tỷ lệ giả thuyết được “chứng minh đúng”.
+A test yielding unexpected results is still useful if it helps the team **avoid a bad investment** or understand the problem better. The value of experimentation lies in **the quality of the subsequent decision**, not the percentage of hypotheses “proven right.”
 
-## 6. Ví dụ đầy đủ: có nên thêm nút “Tiếp tục học”?
+## 6. Full Example: Should We Add a “Continue Learning” Button?
 
-Giả sử nhóm phát triển nền tảng học trực tuyến nhận thấy nhiều học viên mở ứng dụng nhưng không quay lại bài học đang dở. Nhóm dự định bổ sung nút **“Tiếp tục học”** trên trang chủ. Thay vì xem đề xuất là chắc chắn đúng, nhóm viết kế hoạch kiểm chứng.
+Suppose an online learning platform team notices many learners open the app without returning to their in-progress lesson. The team plans to add a **“Continue Learning”** button on the home page. Instead of treating the proposal as surely right, the team writes a verification plan.
 
-### 6.1. Từ dữ liệu đến giả thuyết
+### 6.1. From Data to Hypothesis
 
-| Thành phần | Nội dung minh họa |
+| Component | Illustrative Content |
 | --- | --- |
-| **Mục tiêu sản phẩm** | Học viên dễ quay lại nội dung đang học, góp phần cải thiện tiến độ học tập. |
-| **Quan sát** | Một số học viên quay lại ứng dụng rồi mất thời gian tìm bài học trước đó. |
-| **Giả định có rủi ro** | Khó tìm bài đang dở là nguyên nhân đáng kể khiến họ rời ứng dụng. |
-| **Giả thuyết** | Nếu hiển thị lối vào bài học đang dở trên trang chủ cho học viên đủ điều kiện, tỷ lệ truy cập thành công bài đó trong 2 phút sau khi mở ứng dụng sẽ tăng vì không cần đi qua nhiều màn hình. |
-| **Đối tượng đủ điều kiện** | Học viên đã đăng nhập, có ít nhất một bài học đã bắt đầu nhưng chưa hoàn thành và quay lại ứng dụng sau một khoảng nghỉ được xác định trước. |
-| **Chỉ số chính** | Số phiên đủ điều kiện truy cập thành công bài đang dở trong vòng 2 phút / tổng số phiên đủ điều kiện. |
-| **Tín hiệu phụ** | Thời gian trung vị đến khi tiếp tục bài; tỷ lệ học tiếp sau 5 phút; phản hồi về khả năng tìm bài. |
-| **Rào chắn** | Không làm tăng lỗi điều hướng, truy cập sai khóa, mất tiến độ hoặc độ trễ trang chủ vượt mức chấp nhận được. |
+| **Product goal** | Learners easily return to active content, helping improve study progress. |
+| **Observation** | Some learners reopen the app and spend time searching for their previous lesson. |
+| **Risky assumption** | Difficulty finding the unfinished lesson is a major reason they leave the app. |
+| **Hypothesis** | If an entry point to the unfinished lesson appears on the home page for eligible learners, the rate of successfully accessing that lesson within 2 minutes of opening the app will increase because navigating multiple screens is avoided. |
+| **Eligible audience** | Logged-in learners with at least one started but unfinished lesson returning after a pre-defined break interval. |
+| **Primary metric** | Eligible sessions accessing the unfinished lesson within 2 minutes / total eligible sessions. |
+| **Secondary signals** | Median time to resume lesson; rate of continued study after 5 minutes; feedback on findability. |
+| **Guardrails** | No unacceptable increase in navigation errors, wrong-course access, lost progress, or home-page latency. |
 
-**Để minh họa cách ra quyết định**, giả sử đường cơ sở trước đó khoảng **30%** và nhóm coi mức **45%** là một mức cải thiện có ý nghĩa về sản phẩm để cân nhắc đầu tư tiếp. Đây là các **con số giả định**, không phải dữ liệu được đo từ một nền tảng thật hoặc ngưỡng thống kê có giá trị chung.
+**To illustrate decision-making**, suppose the prior baseline is roughly **30%** and the team views **45%** as a practically meaningful product lift to consider further investment. These are **illustrative figures**, not measurements from a real platform or universal statistical thresholds.
 
-### 6.2. Chọn phép thử theo thứ tự chi phí và rủi ro
+### 6.2. Sequencing Tests by Cost and Risk
 
-**Phép thử 1 — Xác minh vấn đề:** mời một số học viên phù hợp thực hiện tác vụ “mở lại bài đang học dở” trên giao diện hiện tại. Quan sát họ đi qua những màn hình nào, họ tìm sai ở đâu và hỏi về lần gặp khó khăn gần đây. Nếu đa số người được quan sát không gặp vấn đề tìm bài, nhóm cần xem lại giả định hoặc chọn đúng phân khúc hơn.
+**Test 1 — Verify the problem:** invite several fitting learners to perform the task “reopen your unfinished lesson” on the current interface. Watch which screens they visit, where they look mistakenly, and ask about recent difficulties. If most observed users have no trouble finding lessons, the team must revisit the assumption or narrow the segment.
 
-**Phép thử 2 — Kiểm tra cách dùng:** tạo nguyên mẫu trang chủ có nút “Tiếp tục học”. Yêu cầu người tham gia tiếp tục bài từ trạng thái ứng dụng vừa mở; xem họ có nhận ra nút, có hiểu bài được chọn và có lo về quyền truy cập sai khóa không.
+**Test 2 — Check usability:** build a home-page prototype with the “Continue Learning” button. Ask participants to resume from a freshly opened app state; see if they spot the button, understand which lesson is selected, and worry about wrong-course access.
 
-**Phép thử 3 — Kiểm tra tác động khi có sản phẩm chạy được:** nếu hai bước đầu ủng hộ hướng tiếp cận và rủi ro kỹ thuật chấp nhận được, nhóm triển khai lát cắt nhỏ, có kiểm thử hồi quy và ghi nhận sự kiện. Nếu đủ lưu lượng và các điều kiện thử nghiệm được đáp ứng, có thể so sánh nhóm được hiển thị nút với nhóm đối chứng thông qua phân bổ ngẫu nhiên. Nếu không đủ điều kiện A/B, có thể phát hành giới hạn rồi đánh giá với sự thận trọng về yếu tố nhiễu.
+**Test 3 — Test impact with working software:** if the first two steps support the direction and technical risk is acceptable, implement a vertical slice with regression tests and event logging. If traffic and test conditions allow, compare a group seeing the button against a control group via randomized assignment. If A/B conditions are unmet, do a limited rollout and evaluate cautiously regarding confounders.
 
 ```mermaid
 flowchart TD
-    A[Phản hồi: khó tìm bài đang học] --> B{Vấn đề được quan sát rõ?}
-    B -->|Chưa| C[Quan sát thêm và làm rõ phân khúc]
-    B -->|Có| D[Thử nguyên mẫu tiếp tục học]
-    D --> E{Người dùng thực hiện được?}
-    E -->|Không| F[Sửa luồng và thử lại]
-    E -->|Có| G[Triển khai nhỏ và đo tác động]
-    G --> H{Giá trị và an toàn đạt yêu cầu?}
-    H -->|Có| I[Cân nhắc mở rộng]
-    H -->|Không| J[Điều chỉnh hoặc dừng]
+    A[Feedback: hard to find active lesson] --> B{Problem clearly observed?}
+    B -->|Not yet| C[Observe more and clarify segment]
+    B -->|Yes| D[Test continue-learning prototype]
+    D --> E{Can users complete it?}
+    E -->|No| F[Fix flow and retest]
+    E -->|Yes| G[Small rollout and measure impact]
+    G --> H{Value and safety met?}
+    H -->|Yes| I[Consider expanding]
+    H -->|No| J[Adjust or stop]
     C --> B
     F --> D
 ```
 
-### 6.3. Định nghĩa đo lường để không tự đánh lừa
+### 6.3. Defining Measurement to Avoid Self-Deception
 
-Một bản mô tả sự kiện ngắn gọn có thể như sau:
+A concise event sketch might look like:
 
 ```text
 event: learning_session_opened
-  session_id: ID ngẫu nhiên của phiên
-  learner_id: ID giả danh hoặc khóa định danh được phép sử dụng
-  opened_at: Thời điểm mở phiên
-  eligible_for_resume: Học viên có bài đang dở theo quy tắc đã chốt?
+  session_id: Random session ID
+  learner_id: Pseudonymous ID or permitted identifier key
+  opened_at: Session open timestamp
+  eligible_for_resume: Does the learner have an unfinished lesson per agreed rule?
 
 event: unfinished_lesson_opened
-  session_id: Liên kết với phiên mở ứng dụng
-  elapsed_ms: Thời gian từ mở ứng dụng đến mở đúng bài đang dở
-  entry_point: Trang chủ / danh sách khóa / vị trí khác
+  session_id: Linked to app open session
+  elapsed_ms: Time from opening app to opening the right unfinished lesson
+  entry_point: Home page / course list / other location
 
 event: resume_navigation_failed
-  session_id: Liên kết với phiên mở ứng dụng
-  failure_category: Không đủ quyền / không tìm thấy tiến độ / lỗi hệ thống
+  session_id: Linked to app open session
+  failure_category: Insufficient permission / progress not found / system error
 ```
 
-Đây là **phác thảo thiết kế đo lường**, không phải một schema bắt buộc. Chỉ ghi những thuộc tính thực sự cần thiết, tránh thu thập nội dung học tập nhạy cảm hoặc thông tin cá nhân ngoài mục đích. Dữ liệu đã ẩn danh/giả danh vẫn cần biện pháp quản trị phù hợp với khả năng liên kết trở lại người dùng.
+This is a **measurement design sketch**, not a mandatory schema. Log only truly necessary properties, avoiding sensitive study content or personal data outside scope. Anonymized/pseudonymized data still requires governance suited to re-identification potential.
 
-Nếu nhóm chỉ đếm lượt nhấn “Tiếp tục học”, chỉ số có thể tăng đơn giản vì nút được đặt nổi bật, trong khi người học chưa chắc tìm đúng bài hoặc học tiếp. Cần kết hợp **sự kiện thành công** với tín hiệu chất lượng và kết quả tiếp theo.
+If the team only counts clicks on “Continue Learning,” the metric may rise simply because the button is prominent, while learners still fail to reach the right lesson or continue studying. Pair **success events** with quality signals and downstream outcomes.
 
-### 6.4. Đọc kết quả và quyết định
+### 6.4. Interpreting Results and Deciding
 
-| Kết quả minh họa | Cách diễn giải phù hợp | Quyết định khả dĩ |
+| Illustrative Result | Proper Interpretation | Possible Decision |
 | --- | --- | --- |
-| Tỷ lệ tiếp tục học tăng rõ, chất lượng ổn định và dữ liệu đủ tin cậy. | Có bằng chứng ủng hộ giả thuyết trong phạm vi đã thử. | Cân nhắc mở rộng theo kế hoạch, tiếp tục theo dõi tác dụng lâu dài. |
-| Nhiều lượt nhấn nút nhưng tỷ lệ truy cập đúng bài gần như không đổi. | Mức độ sử dụng giao diện tăng nhưng chưa chứng minh cải thiện kết quả chính. | Rà soát luồng điều hướng, logic chọn bài và cách đo. |
-| Kết quả chính tăng nhưng phát sinh truy cập sai khóa hoặc mất tiến độ. | Lợi ích tiềm năng đi kèm rủi ro vượt rào chắn. | Dừng mở rộng, xử lý vấn đề an toàn và kiểm thử lại. |
-| Chênh lệch nhỏ, số phiên thấp hoặc dữ liệu thiếu nhất quán. | Chưa thể kết luận tin cậy. | Sửa lỗi đo, tăng thời gian quan sát hợp lý hoặc chọn thử nghiệm phù hợp hơn. |
-| Phỏng vấn cho thấy vấn đề thật là thiếu thời gian học, không phải tìm bài. | Giả định về cơ chế tác động có thể sai. | Quay lại khám phá vấn đề và xem xét giải pháp khác. |
+| Resume rate rises clearly, quality holds steady, data is reliable. | Evidence supports the hypothesis within tested scope. | Consider planned rollout; continue monitoring long-term effect. |
+| High button clicks yet right-lesson access rate barely moves. | UI engagement rose without proving improvement in primary outcome. | Audit navigation flow, lesson selection logic, and tracking. |
+| Primary metric rises but wrong-course access or progress loss occurs. | Potential benefit comes with unacceptable guardrail violations. | Halt expansion, fix safety issues, and retest. |
+| Small gap, low session volume, or inconsistent data. | Cannot conclude reliably yet. | Fix measurement bugs, extend observation appropriately, or pick a better test. |
+| Interviews show the real issue is lack of study time, not finding lessons. | Assumption about causal mechanism may be wrong. | Return to problem discovery and explore alternative solutions. |
 
-Không nên nhìn một mức tăng từ 30% lên 45% ở một nhóm bất kỳ rồi mặc định **nút mới gây ra mức tăng ấy**. Cần xem thiết kế phép thử, độ bất định của ước lượng, đặc điểm người tham gia, biến động theo thời gian và tác động bên ngoài. Ngưỡng sản phẩm dùng để ra quyết định và tiêu chuẩn suy luận thống kê là hai khái niệm khác nhau.
+Do not see a jump from 30% to 45% in an arbitrary cohort and assume **the new button caused that increase**. Check test design, estimate uncertainty, participant makeup, time variation, and external factors. Product decision thresholds and statistical inference standards are two separate concepts.
 
-## 7. Đưa giả thuyết vào user story, backlog và thực hành Agile
+## 7. Embedding Hypotheses into User Stories, Backlogs, and Agile Practices
 
-Một **user story** mô tả nhu cầu nhìn từ góc nhìn người dùng, chẳng hạn:
+A **user story** describes a need from the user’s perspective, such as:
 
-> Là một học viên có bài học đang dở, tôi muốn tiếp tục bài đó từ trang chủ để không phải tìm lại thủ công.
+> As a learner with an unfinished lesson, I want to resume it from the home page so I don’t have to search for it manually.
 
-**Tiêu chí chấp nhận** xác định hành vi mà tính năng cần đáp ứng: khi học viên có bài đang dở và đủ quyền truy cập, nút dẫn tới đúng bài; khi không có bài đang dở, nút không xuất hiện hoặc được thay bằng hành động phù hợp.
+**Acceptance criteria** specify required feature behavior: when the learner has an unfinished lesson and valid access, the button leads to that lesson; when none exists, the button is hidden or replaced by an appropriate action.
 
-**Giả thuyết về giá trị** lại hỏi điều khác: *Tính năng này có thực sự làm học viên tiếp tục học nhanh và thường xuyên hơn không?*
+A **value hypothesis** asks a different question: *Does this feature actually make learners resume studying faster and more regularly?*
 
-| Tài liệu hoặc hoạt động | Nó giúp trả lời điều gì? | Ví dụ |
+| Artifact or Activity | What Does It Help Answer? | Example |
 | --- | --- | --- |
-| **Giả thuyết** | Vì sao việc này đáng đầu tư? Ta kỳ vọng điều gì sẽ thay đổi? | Giảm thời gian tìm bài sẽ tăng tỷ lệ tiếp tục học. |
-| **User story / Product Backlog Item** | Người dùng cần khả năng gì? | Truy cập bài đang dở từ trang chủ. |
-| **Tiêu chí chấp nhận** | Thực hiện đúng yêu cầu ở mức hành vi có nghĩa là gì? | Liên kết đúng bài, xử lý người chưa có tiến độ và người hết quyền. |
-| **Definition of Done** | Sản phẩm đã đạt chuẩn hoàn thành chung của nhóm chưa? | Kiểm thử, tích hợp, bảo mật và tài liệu cần thiết đạt yêu cầu. |
-| **Kiểm chứng sau phát hành** | Giá trị kỳ vọng có xuất hiện không? | Thay đổi tỷ lệ tiếp tục học, thời gian vào bài, lỗi phát sinh. |
+| **Hypothesis** | Why is this worth investing in? What do we expect to change? | Cutting search time will raise lesson-resumption rates. |
+| **User story / Product Backlog Item** | What capability does the user need? | Access unfinished lesson from the home page. |
+| **Acceptance criteria** | What does fulfilling the behavior correctly mean? | Links to right lesson, handles no-progress and expired-access users. |
+| **Definition of Done** | Does the product meet the team’s shared completion standard? | Tests, integration, security, and needed documentation pass checks. |
+| **Post-release validation** | Did the expected value appear? | Changes in resume rate, time to enter lesson, raised bugs. |
 
-**Một sản phẩm có thể đạt mọi tiêu chí chấp nhận mà giả thuyết về giá trị vẫn sai.** Điều đó không có nghĩa triển khai kém chất lượng; nó có thể cho thấy vấn đề hoặc cơ chế tác động đã được hiểu chưa đúng. Nhóm nên dùng phát hiện ấy để quyết định ưu tiên tiếp theo.
+**A product can pass every acceptance criterion while the value hypothesis is still wrong.** That does not mean poor implementation quality; it can reveal the problem or causal mechanism was misunderstood. Teams should use that finding to decide next priorities.
 
-### Scrum: thực nghiệm qua minh bạch, kiểm tra và thích nghi
+### Scrum: Empiricism Through Transparency, Inspection, and Adaptation
 
-Scrum dựa trên **empiricism**: quyết định dựa trên điều được quan sát, đồng thời sử dụng **minh bạch, kiểm tra và thích nghi**. Product Owner chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý Product Backlog. Developers xây dựng Increment có thể dùng được. Sprint Review là một cơ hội để các bên xem kết quả và trao đổi bước đi tiếp theo.
+Scrum rests on **empiricism**: deciding from observed facts using **transparency, inspection, and adaptation**. The Product Owner is accountable for maximizing product value and managing the Product Backlog. Developers build a usable Increment. Sprint Review provides an occasion for stakeholders to inspect results and discuss next steps.
 
-Đội có thể nối **Product Goal** với kết quả cần đạt, xác định một **Sprint Goal** có ý nghĩa và chọn những hạng mục nhỏ làm tăng hiểu biết hoặc tạo giá trị. Tuy nhiên, **Sprint không bắt buộc phải là một thí nghiệm A/B**, và không nên biến Sprint Review thành nghi thức chỉ trình diễn giao diện mà không xem lại phản hồi hoặc tác động.
+Teams can link the **Product Goal** to target outcomes, craft a meaningful **Sprint Goal**, and select small items that increase knowledge or deliver value. However, **a Sprint does not have to be an A/B test**, and Sprint Review should not turn into a UI-demo ritual skipping feedback or impact review.
 
-Ví dụ: Sprint Goal có thể là “Giúp học viên quay lại khóa đang học thuận tiện hơn”. Sprint Backlog có thể bao gồm một lát cắt giao diện, kiểm thử điều hướng và cơ chế ghi sự kiện. Sau khi Increment được hoàn thành, nhóm còn cần khoảng quan sát phù hợp để đánh giá tác động thật.
+Example: a Sprint Goal could be “Make it easier for learners to return to active courses.” The Sprint Backlog might include a UI slice, navigation tests, and event tracking. After the Increment is finished, the team still needs an adequate observation window to assess real impact.
 
-### Kanban: giả thuyết cải tiến dòng công việc
+### Kanban: Hypotheses for Workflow Improvement
 
-Tư duy đặt giả thuyết cũng áp dụng cho **chính quy trình phát triển**, không chỉ tính năng sản phẩm. Ví dụ:
+Hypothesis thinking also applies to **the development process itself**, not just product features. For example:
 
-> “Nếu giới hạn số hạng mục đang làm ở bước kiểm thử và ưu tiên giải quyết mục bị chặn trước khi kéo việc mới, chúng tôi kỳ vọng thời gian chờ kiểm thử giảm mà số lỗi lọt sản xuất không tăng.”
+> “If we cap items in testing and prioritize resolving blocked items before pulling new work, we expect testing wait times to drop without increasing escaped production bugs.”
 
-Nhóm có thể làm rõ cách đo **WIP**, **cycle time**, **throughput**, thời gian công việc bị chặn và lỗi sau phát hành; quan sát theo những khoảng thời gian đủ phù hợp và xét khác biệt về loại công việc. Đặt giới hạn WIP là **can thiệp**, còn dòng chảy có thực sự cải thiện hay không là **giả thuyết cần đánh giá**.
+The team can define how to measure **WIP**, **cycle time**, **throughput**, blocked duration, and post-release defects; observe across appropriate periods and account for work-type differences. Setting WIP limits is the **intervention**; whether flow actually improves is a **hypothesis to evaluate**.
 
-### XP: kiểm chứng ý tưởng với rủi ro kỹ thuật thấp hơn
+### XP: Validating Ideas with Lower Technical Risk
 
-Các thực hành như kiểm thử tự động, phát triển hướng kiểm thử (TDD), tích hợp liên tục, tái cấu trúc mã và phát hành nhỏ giúp nhóm thay đổi phần mềm mà vẫn nhận phản hồi kỹ thuật nhanh. Chúng không tự chứng minh một tính năng có giá trị với khách hàng, nhưng làm **chi phí thử nghiệm và sửa sai** dễ kiểm soát hơn.
+Practices like automated testing, test-driven development (TDD), continuous integration, refactoring, and small releases help teams alter software while receiving rapid technical feedback. They do not by themselves prove a feature has customer value, yet they make **the cost of experimenting and fixing mistakes** far more manageable.
 
-Ví dụ: khi thử nút “Tiếp tục học”, nhóm nên có kiểm thử cho quyền truy cập, trường hợp mất tiến độ và chọn sai khóa. Nếu kết quả sản phẩm khiến nhóm quyết định sửa thiết kế, các kiểm thử đó giúp bảo vệ hành vi quan trọng trong lần triển khai tiếp theo.
+For example, when testing the “Continue Learning” button, the team should have tests for access rights, missing progress, and wrong-course selection. If product outcomes prompt a design change, those tests protect critical behavior in the next deployment.
 
-## 8. Đọc dữ liệu thực nghiệm một cách có trách nhiệm
+## 8. Reading Empirical Data Responsibly
 
-### 8.1. Phân biệt chỉ số đầu ra, kết quả và tác động
+### 8.1. Distinguishing Output, Adoption, Outcome, and Impact Metrics
 
-| Cấp độ | Ví dụ | Điều chỉ số chưa chứng minh được |
+| Level | Example | What the Metric Does Not Yet Prove |
 | --- | --- | --- |
-| **Đầu ra (output)** | Đã phát hành nút “Tiếp tục học”. | Chưa biết người dùng dùng được hay không. |
-| **Mức sử dụng (adoption)** | Có bao nhiêu học viên nhấn nút. | Chưa biết nút có giúp họ học tốt hơn không. |
-| **Kết quả hành vi (outcome)** | Tỷ lệ tiếp tục đúng bài trong 2 phút tăng. | Chưa chứng minh tác động dài hạn tới việc hoàn thành khóa. |
-| **Tác động dài hạn (impact)** | Tỷ lệ hoàn thành khóa, mức duy trì học tập cải thiện. | Cần thêm thời gian và xem xét các yếu tố ngoài tính năng. |
+| **Output** | Released the “Continue Learning” button. | Unknown whether users can use it. |
+| **Adoption** | How many learners clicked the button. | Unknown whether the button helps them learn better. |
+| **Behavioral outcome** | Rate of resuming the right lesson within 2 minutes rose. | Does not prove long-term impact on course completion. |
+| **Long-term impact** | Course completion rates and learning retention improve. | Requires more time and consideration of external factors. |
 
-Thước đo nên **gần với giả thuyết**, nhưng đừng đánh mất mục tiêu cuối cùng. Nếu một chỉ số trung gian cải thiện trong khi trải nghiệm thực tế xấu đi, nhóm cần điều tra trước khi mở rộng.
+Metrics should stay **close to the hypothesis**, without losing sight of the ultimate goal. If an intermediate metric improves while actual experience degrades, investigate before expanding.
 
-### 8.2. Đường cơ sở, nhóm so sánh và độ bất định
+### 8.2. Baselines, Comparison Groups, and Uncertainty
 
-Trước phép thử, xem tỷ lệ hiện tại biến động thế nào theo tuần, thiết bị, nhóm học viên và mùa học. Nếu không có đường cơ sở, nhóm khó đánh giá cải thiện. Nếu không có nhóm so sánh phù hợp, nhóm cần thận trọng khi gán nguyên nhân cho một thay đổi.
+Before testing, inspect how current rates fluctuate by week, device, learner cohort, and study season. Without a baseline, improvement is hard to judge. Without an appropriate comparison group, teams must be careful attributing causation to a change.
 
-Thử nghiệm A/B với phân bổ ngẫu nhiên có thể giúp đánh giá tác động nhân quả, nhưng **chỉ khi được thiết kế đúng**: xác định đơn vị phân bổ, tránh một người thấy nhiều phiên bản gây nhiễu, dự kiến cỡ mẫu và độ nhạy cần thiết, kiểm soát việc nhìn kết quả quá sớm và báo cáo độ bất định của ước lượng. Một kết quả không đạt ngưỡng ý nghĩa thống kê **không phải bằng chứng rằng tác động bằng không**; cũng không nên chọn riêng phân khúc hoặc thời điểm đẹp nhất sau khi thấy dữ liệu rồi trình bày như kết luận chắc chắn.
+Randomized A/B testing can help estimate causal impact, **only when properly designed**: specify randomization unit, prevent one user from seeing multiple variants, plan sample size and needed sensitivity, avoid peeking and stopping early, and report estimate uncertainty. A result missing a statistical significance threshold **is not proof of zero impact**; nor should teams cherry-pick the prettiest segment or timeframe post-hoc and present it as firm proof.
 
-Không có đủ người tham gia để A/B vẫn có thể học hỏi qua quan sát, nguyên mẫu, phỏng vấn hoặc phát hành giới hạn. Chỉ cần **ghi rõ phép thử đó trả lời được câu hỏi nào và không trả lời được câu hỏi nào**.
+When user counts are too small for A/B testing, learning is still possible via observation, prototypes, interviews, or limited rollouts. Simply **state explicitly which questions the test can and cannot answer**.
 
-### 8.3. Chất lượng và an toàn là rào chắn
+### 8.3. Quality and Safety Are Guardrails
 
-Một cải thiện ngắn hạn không đáng để đánh đổi dữ liệu, quyền riêng tư hoặc trải nghiệm của người dùng. Hãy đặt trước tiêu chí dừng hoặc quay lui khi có lỗi nghiêm trọng, sai quyền truy cập, suy giảm hiệu năng, chi phí bất thường hay phản hồi có hại. Với thay đổi liên quan thanh toán, sức khỏe, an toàn, dữ liệu nhạy cảm hoặc pháp luật, cần tuân thủ cơ chế kiểm soát tương ứng; không lấy lý do “thử nghiệm” để bỏ qua các nghĩa vụ này.
+Short-term gains are never worth trading away user data, privacy, or experience. Pre-define stop or rollback triggers for severe bugs, broken permissions, performance degradation, abnormal costs, or harmful feedback. For changes involving payments, health, safety, sensitive data, or regulations, follow corresponding compliance controls; never use “experimentation” as an excuse to bypass obligations.
 
-## 9. Những sai lầm thường gặp khi đặt giả thuyết
+## 9. Common Mistakes When Forming Hypotheses
 
-| Sai lầm | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why Dangerous | How to Fix |
 | --- | --- | --- |
-| **Viết giải pháp dưới nhãn giả thuyết** | Nhóm mặc định phải xây tính năng trước khi hiểu vấn đề. | Viết rõ người dùng, vấn đề, cơ chế tác động và kết quả kỳ vọng. |
-| **Chỉ chọn chỉ số dễ tăng** | Nút được nhấn nhiều nhưng mục tiêu sử dụng không cải thiện. | Gắn chỉ số chính với hành vi có giá trị, thêm chỉ số chất lượng. |
-| **Chọn ngưỡng thành công sau khi xem kết quả** | Dễ tự thuyết phục rằng phép thử “đã thắng”. | Đặt tiêu chí quyết định và cách đo trước khi thử; ghi lại mọi điều chỉnh. |
-| **Đo không có mẫu số rõ ràng** | Chỉ số không so sánh được giữa các kỳ hoặc phân khúc. | Định nghĩa đối tượng đủ điều kiện, mốc thời gian và sự kiện thành công. |
-| **Gộp quá nhiều thay đổi trong một phép thử** | Khó biết yếu tố nào tạo ra kết quả. | Giảm số biến can thiệp hoặc thừa nhận giới hạn suy luận. |
-| **Lấy lời hứa của người dùng làm hành vi chắc chắn** | Ý định được tự thuật có thể khác việc họ thực hiện. | Quan sát tác vụ hoặc hành vi thực tế khi an toàn, phù hợp. |
-| **Chỉ đòi dữ liệu định lượng** | Có thể bỏ qua nguyên nhân và bối cảnh phía sau con số. | Kết hợp phân tích dữ liệu, quan sát và phỏng vấn. |
-| **Thấy số tăng rồi kết luận có quan hệ nhân quả** | Chiến dịch, mùa vụ hoặc thay đổi tệp người dùng có thể gây nhiễu. | Dùng thiết kế so sánh tốt hơn; trình bày độ bất định. |
-| **Thất bại thì bỏ qua kết quả** | Nhóm lặp lại sai lầm và tiếp tục đầu tư theo cảm tính. | Ghi lại điều đã học và cập nhật ưu tiên hoặc giả thuyết mới. |
-| **Thử nghiệm bất chấp rủi ro** | Có thể gây tổn hại người dùng và mất niềm tin. | Định nghĩa rào chắn, phê duyệt cần thiết và phương án dừng/khôi phục. |
+| **Writing a solution disguised as a hypothesis** | Team defaults to building features before understanding the problem. | Clearly write user, problem, causal mechanism, and expected outcome. |
+| **Picking only easy-to-inflate metrics** | Button gets lots of clicks while real goal fails to improve. | Tie primary metric to valuable behavior; add quality guardrails. |
+| **Choosing success thresholds after viewing results** | Easy to convince oneself the test “won.” | Set decision criteria and measurement before testing; log any changes. |
+| **Measuring without a clear denominator** | Metrics cannot be compared across periods or segments. | Define eligible audience, timeframe, and success event. |
+| **Bundling too many changes in one test** | Hard to know which factor caused the outcome. | Reduce intervention variables or acknowledge inference limits. |
+| **Treating user promises as guaranteed behavior** | Self-reported intent often differs from actual behavior. | Observe tasks or real behavior when safe and suitable. |
+| **Demanding quantitative data only** | Misses underlying reasons and context behind numbers. | Combine data analysis with observation and interviews. |
+| **Seeing numbers rise and concluding causation** | Campaigns, seasonality, or user-mix shifts may confound. | Use better comparison designs; report uncertainty. |
+| **Ignoring results when a test fails** | Team repeats mistakes and keeps investing on gut feel. | Document learnings and update priorities or new hypotheses. |
+| **Experimenting regardless of risk** | Can harm users and erode trust. | Define guardrails, needed approvals, and stop/rollback plans. |
 
-## 10. Mẫu thực hành có thể áp dụng ngay
+## 10. Ready-to-Use Practical Template
 
-Sử dụng mẫu ngắn này khi một bên đề xuất tính năng mới hoặc một cải tiến quy trình:
+Use this short template when someone proposes a new feature or process improvement:
 
 ```text
-TÊN GIẢ THUYẾT:
-Mục tiêu sản phẩm / quy trình:
-Quan sát và bằng chứng hiện có:
-Đối tượng và bối cảnh:
-Vấn đề cần giải quyết:
-Giả định rủi ro nhất:
+HYPOTHESIS NAME:
+Product / process goal:
+Current observations and evidence:
+Audience and context:
+Problem to solve:
+Riskiest assumption:
 
-NẾU [can thiệp hoặc thay đổi]
-THÌ [hành vi / kết quả kỳ vọng]
-VÌ [cơ chế giải thích]
+IF [intervention or change]
+THEN [expected behavior / outcome]
+BECAUSE [explanatory mechanism]
 
-Phép thử nhỏ nhất có thể trả lời câu hỏi:
-Đường cơ sở (nếu có):
-Chỉ số / bằng chứng chính và cách định nghĩa:
-Chỉ số phụ / rào chắn an toàn:
-Khoảng thời gian và đối tượng thử:
-Tiêu chí để tiếp tục / điều chỉnh / dừng:
-Giới hạn suy luận và yếu tố gây nhiễu cần theo dõi:
-Người chịu trách nhiệm quyết định:
+Smallest test that can answer the question:
+Baseline (if any):
+Primary metric / evidence and definition:
+Secondary metrics / safety guardrails:
+Test timeframe and audience:
+Criteria to proceed / adjust / stop:
+Inference limits and confounders to monitor:
+Decision owner:
 
-KẾT QUẢ SAU THỬ:
-Điều quan sát được:
-Điều chưa chắc chắn:
-Quyết định và lý do:
-Thay đổi trong backlog / bước kế tiếp:
+POST-TEST RESULTS:
+What was observed:
+What remains uncertain:
+Decision and rationale:
+Backlog changes / next steps:
 ```
 
-Mẫu này nhằm hỗ trợ cuộc trao đổi và ghi lại kiến thức đã học. Nó **không thay thế** yêu cầu kiểm thử, tiêu chí chấp nhận, quản trị rủi ro hay các nghĩa vụ phê duyệt đặc thù của tổ chức.
+This template aids discussion and captures organizational learning. It **does not replace** testing requirements, acceptance criteria, risk governance, or organization-specific approval obligations.
 
-## 11. Bài tập tự luyện
+## 11. Practice Exercises
 
-### Tình huống A — Giảm tỷ lệ bỏ dở đăng ký khóa học
+### Scenario A — Reducing Course Enrollment Drop-Off
 
-Đội sản phẩm nhận đề xuất “thêm chatbot để trả lời mọi câu hỏi trước khi ghi danh”. Dữ liệu cho thấy nhiều người truy cập trang chi tiết khóa nhưng không ghi danh; nhóm chưa biết nguyên nhân.
+The product team receives a suggestion to “add a chatbot to answer all questions before enrollment.” Data shows many visitors view course detail pages without enrolling; the team does not yet know why.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết ít nhất ba giả định có thể giải thích hành vi bỏ dở (ví dụ: thiếu thông tin học phí, yêu cầu kiến thức đầu vào khó hiểu, quy trình thanh toán phức tạp).
-2. Chọn một giả định có tác động lớn và thiếu bằng chứng, rồi viết một giả thuyết theo cấu trúc **Nếu – Thì – Vì**.
-3. Chọn một phép thử có chi phí thấp trước khi xây chatbot và nêu dữ liệu cần thu thập.
-4. Đặt một chỉ số giá trị và một rào chắn an toàn; cho biết điều kiện nào khiến bạn đổi hướng.
+1. Write at least three assumptions that could explain the drop-off (e.g., missing tuition info, confusing prerequisites, complex checkout flow).
+2. Pick one assumption with high impact and low evidence, then write a hypothesis using the **If – Then – Because** structure.
+3. Choose a low-cost test before building a chatbot and list what data to collect.
+4. Set one value metric and one safety guardrail; state what conditions would make you pivot.
 
-**Gợi ý:** quan sát người học hoàn thành tác vụ ghi danh và phỏng vấn về lần họ dừng gần đây. Nếu nguyên nhân chính là thông tin học phí khó tìm, thử trình bày học phí rõ hơn có thể hợp lý hơn xây chatbot. Khi đo tỷ lệ ghi danh, cần kiểm tra cả lỗi thanh toán và phản hồi người dùng, không chỉ lượt nhấp vào nút đăng ký.
+**Hint:** observe learners completing the enrollment task and interview them about a recent drop-off. If tuition details are simply hard to find, testing clearer pricing display makes more sense than building a chatbot. When measuring enrollment rates, inspect payment errors and user feedback as well, not just clicks on the register button.
 
-### Tình huống B — Cải tiến luồng công việc của đội phát triển
+### Scenario B — Improving Development Team Workflow
 
-Một đội Kanban thấy nhiều hạng mục dồn ở bước kiểm thử. Đề xuất là “tăng số việc lập trình đồng thời để làm nhanh hơn”.
+A Kanban team sees many items piling up in testing. A proposal suggests “increasing concurrent coding tasks to go faster.”
 
-**Yêu cầu:** viết một giả thuyết thay thế liên quan tới **giảm WIP hoặc xử lý công việc bị chặn**, chỉ rõ thước đo trước/sau, thời gian quan sát và điều kiện để không gây suy giảm chất lượng.
+**Task:** write an alternative hypothesis focused on **reducing WIP or resolving blocked work**, specifying before/after metrics, observation window, and conditions preventing quality degradation.
 
-**Gợi ý:** nếu giới hạn việc mới được kéo vào khi cột kiểm thử đã đầy và cùng hỗ trợ hoàn tất hạng mục đang chờ, nhóm có thể giảm thời gian chờ kiểm thử. Hãy theo dõi cycle time, tuổi hạng mục đang làm, throughput, lỗi lọt ra sản phẩm và lưu ý chênh lệch về loại công việc giữa các kỳ.
+**Hint:** limiting new work pulled when the testing column is full and swarming to clear waiting items may lower testing wait times. Track cycle time, work item age, throughput, escaped production bugs, and account for work-type differences across periods.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao một user story hoàn thành đúng yêu cầu vẫn có thể không xác nhận giả thuyết về giá trị?
-- Khi nào nên phỏng vấn, khi nào dùng nguyên mẫu, khi nào cần technical spike hoặc A/B?
-- Sự khác nhau giữa ngưỡng cải thiện có ý nghĩa kinh doanh và bằng chứng thống kê là gì?
-- Nếu số liệu sau thử nghiệm không rõ ràng, nhóm nên làm gì trước khi mở rộng phát hành?
-- Làm thế nào để giữ tinh thần thích ứng nhưng không đánh đổi bảo mật, chất lượng và trách nhiệm với người dùng?
+- Why can a user story built strictly to spec still fail to validate a value hypothesis?
+- When should you use interviews, prototypes, technical spikes, or A/B tests?
+- What is the difference between a business-meaningful improvement threshold and statistical evidence?
+- If test results are inconclusive, what should the team do before expanding rollout?
+- How do you preserve adaptability without trading away security, quality, and user responsibility?
 
-## 12. Ghi nhớ cốt lõi
+## 12. Core Takeaways
 
-**Đặt giả thuyết trước khi triển khai giải pháp** giúp đội phát triển phần mềm quyết định nên học điều gì, bằng cách nào và khi nào nên đầu tư thêm. Giả thuyết tốt bắt đầu từ vấn đề có bối cảnh, nêu dự đoán có thể kiểm chứng và chỉ rõ bằng chứng có thể khiến nhóm thay đổi quyết định.
+**Forming hypotheses before implementing solutions** helps software teams decide what to learn, how to learn it, and when to invest further. Good hypotheses start from a contextualized problem, make a testable prediction, and specify what evidence could change the team’s decision.
 
-Trong Agile, giả thuyết kết nối **mục tiêu sản phẩm** với **user story và backlog**, biến các lần giao sản phẩm tăng dần thành cơ hội nhận phản hồi sớm. Scrum cung cấp nhịp kiểm tra và thích nghi; Kanban hỗ trợ thực nghiệm với luồng công việc; XP giúp duy trì chất lượng kỹ thuật để sửa đổi an toàn. **Đo được điều gì không đồng nghĩa đã hiểu nguyên nhân**, và một thử nghiệm có ích ngay cả khi kết quả bác bỏ kỳ vọng ban đầu.
+In Agile, hypotheses connect **product goals** with **user stories and the backlog**, turning incremental deliveries into early feedback opportunities. Scrum supplies the cadence to inspect and adapt; Kanban supports workflow experimentation; XP maintains technical quality for safe modification. **Measuring something does not mean understanding its cause**, and an experiment is valuable even when outcomes refute initial expectations.
 
-Câu hỏi nên xuất hiện trước khi bắt đầu một tính năng lớn là: **“Điều gì phải đúng để giải pháp này tạo giá trị, và chúng ta có thể kiểm chứng điều đó bằng phép thử nhỏ, đáng tin cậy và an toàn nào?”**
+The question to ask before starting a major feature is: **“What must be true for this solution to create value, and what small, reliable, safe test can verify it?”**
 
-## Tài liệu tham khảo
+## References
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — bốn giá trị nền tảng của Agile.
-- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — các nguyên tắc giao giá trị sớm, đón nhận thay đổi, hợp tác và cải tiến.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — empiricism, transparency, inspection, adaptation và các thành phần Product Goal, Sprint Goal, Product Backlog.
-- [The Lean Startup — Principles](https://theleanstartup.com/principles) — cách tiếp cận học hỏi có kiểm chứng (*validated learning*) và thử nghiệm trong phát triển sản phẩm.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — the four foundational values of Agile.
+- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — principles of early value delivery, welcoming change, collaboration, and improvement.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — empiricism, transparency, inspection, adaptation, Product Goal, Sprint Goal, and Product Backlog.
+- [The Lean Startup — Principles](https://theleanstartup.com/principles) — *validated learning* and experimentation in product development.

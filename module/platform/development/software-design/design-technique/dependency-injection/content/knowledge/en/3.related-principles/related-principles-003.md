@@ -1,59 +1,59 @@
-# Giảm liên kết (coupling) và tăng gắn kết trách nhiệm (cohesion)
+# Reducing Coupling and Increasing Cohesion
 
-## 1. Hai tiêu chí thiết kế giải quyết hai câu hỏi khác nhau
+## 1. Two design criteria answering two different questions
 
-Trong thiết kế phần mềm, **coupling (mức liên kết giữa các thành phần)** cho biết một thành phần phụ thuộc vào thành phần khác đến mức nào. **Cohesion (mức gắn kết trách nhiệm bên trong một thành phần)** cho biết các hành vi và dữ liệu của chính thành phần đó có cùng phục vụ một mục tiêu rõ ràng hay không.
+In software design, **coupling** indicates how strongly one component depends on another. **Cohesion** indicates whether the behaviors and data inside a single component work together toward a clear purpose.
 
-Hai câu hỏi nên được đặt riêng:
+The two questions should be asked separately:
 
-- **Coupling:** Nếu thay cách lưu dữ liệu, gửi thông báo hoặc gọi hệ thống ngoài, cần sửa bao nhiêu nơi? Thành phần nghiệp vụ có phải biết chi tiết triển khai của các cộng tác viên không?
-- **Cohesion:** Nếu quy tắc của một nghiệp vụ thay đổi, các dòng mã liên quan có tập trung vào một trách nhiệm dễ nhận diện không? Một class có đang gánh những lý do thay đổi không liên quan không?
+- **Coupling:** If how data is stored, notifications are sent, or external systems are called changes, how many places need to be modified? Does the business component have to know implementation details of its collaborators?
+- **Cohesion:** If a business rule changes, are the relevant lines of code concentrated in an easily identifiable responsibility? Is one class carrying unrelated reasons to change?
 
-Mục tiêu phổ biến là **liên kết hợp lý, càng ít phụ thuộc không cần thiết càng tốt** (*loose coupling*) và **trách nhiệm có tính thống nhất cao** (*high cohesion*). Đây là những đặc điểm về cách mã nguồn được tổ chức, không phải phép đếm số class, interface hay constructor.
+A common goal is **reasonable, minimal unnecessary dependencies** (*loose coupling*) and **highly unified responsibility** (*high cohesion*). These are characteristics of how source code is organized, not a count of classes, interfaces, or constructors.
 
-Trong module **DEPENDENCY_INJECTION**, ta học **Dependency Injection (DI)** và **Inversion of Control (IoC)** để tách việc *dùng* phụ thuộc khỏi việc *tạo và lắp ghép* đối tượng. DI là một **công cụ hỗ trợ giảm một số kiểu coupling**: đối tượng nghiệp vụ nhận cộng tác viên từ bên ngoài nên không cần tự chọn hay tự tạo lớp triển khai. Tuy nhiên, dùng DI không tự động bảo đảm cohesion tốt; một class có mười trách nhiệm vẫn rời rạc dù cả mười phụ thuộc đều được inject.
+In the **DEPENDENCY_INJECTION** module, we learn **Dependency Injection (DI)** and **Inversion of Control (IoC)** to separate *using* dependencies from *creating and wiring* objects. DI is a **tool that helps reduce certain forms of coupling**: the business object receives collaborators from outside so it does not have to choose or instantiate implementation classes itself. However, using DI does not automatically guarantee good cohesion; a class with ten responsibilities remains fragmented even if all ten dependencies are injected.
 
-| Tiêu chí | Nhìn vào đâu? | Biểu hiện cần cải thiện | Kết quả mong muốn |
+| Criterion | Where to look? | Signs needing improvement | Desired outcome |
 | --- | --- | --- | --- |
-| **Coupling** | Quan hệ giữa các thành phần | Service tự mở kết nối database; biết API của nhà cung cấp email; thay một chi tiết phải sửa nhiều consumer. | Consumer phụ thuộc vào hợp đồng vừa đủ, thông tin triển khai nằm ở biên lắp ghép. |
-| **Cohesion** | Quan hệ giữa các hành vi trong một thành phần | Một service vừa xác nhận đặt chỗ, vừa tính lương, xuất báo cáo, quản trị người dùng. | Mỗi thành phần có trách nhiệm có thể diễn đạt rõ, các phương thức phục vụ trách nhiệm đó. |
+| **Coupling** | Relationships between components | A service opens DB connections itself; knows the email provider's API; changing one detail requires editing many consumers. | Consumers depend on just-enough contracts; implementation details stay at the wiring boundary. |
+| **Cohesion** | Relationships among behaviors inside one component | One service confirms bookings, calculates payroll, exports reports, and administers users. | Each component has a clearly expressible responsibility, with methods serving that responsibility. |
 
-**Phụ thuộc không phải điều xấu tuyệt đối.** Một `BookingService` bắt buộc phải cộng tác với nơi lưu đặt chỗ nếu nghiệp vụ yêu cầu. Điều cần giảm là *mức phụ thuộc vào chi tiết không liên quan*, *số quan hệ không cần thiết* và *sự lan truyền khi có thay đổi*.
+**Dependencies are not inherently bad.** A `BookingService` must collaborate with booking storage if the business requires it. What should be reduced is *coupling to irrelevant details*, *unnecessary relationships*, and *the ripple effect of changes*.
 
-## 2. Nhận diện các dạng coupling thường gặp
+## 2. Identifying common forms of coupling
 
-Không phải mọi quan hệ phụ thuộc đều nguy hiểm như nhau. Khi xem xét một service, hãy phân biệt:
+Not all dependency relationships carry equal risk. When inspecting a service, distinguish:
 
-1. **Coupling với lớp triển khai:** `BookingService` gọi `new JdbcBookingRepository(...)`, quyết định driver hoặc URL database. Khi đổi cơ chế lưu trữ, service phải sửa.
-2. **Coupling với API cụ thể của nhà cung cấp:** service tự gắn HTTP header, token và payload của dịch vụ thông báo. Thay nhà cung cấp sẽ lan đến nghiệp vụ.
-3. **Coupling với dữ liệu nội bộ:** thành phần bên ngoài dựa trực tiếp vào cấu trúc bảng hoặc định dạng file riêng của một module.
-4. **Coupling theo thứ tự/thời điểm:** consumer buộc phải gọi `initialize()` trước `confirm()`; quên một bước sẽ lỗi khi chạy. Constructor hoàn chỉnh giúp giảm loại phụ thuộc ngầm này, dù không triệt tiêu mọi ràng buộc về thứ tự nghiệp vụ.
-5. **Coupling với vòng đời:** đối tượng dùng chung lâu dài giữ tham chiếu tới trạng thái chỉ nên tồn tại trong một yêu cầu. Đây là ràng buộc về scope, không giải quyết được chỉ bằng thêm interface.
+1. **Coupling to an implementation class:** `BookingService` calls `new JdbcBookingRepository(...)`, deciding the database driver or URL. When changing storage mechanisms, the service must be modified.
+2. **Coupling to a specific provider API:** the service builds HTTP headers, tokens, and payloads for a notification service itself. Changing providers leaks into business logic.
+3. **Coupling to internal data:** an external component relies directly on another module's table structure or private file format.
+4. **Temporal/ordering coupling:** consumers must call `initialize()` before `confirm()`; forgetting a step causes a runtime error. Complete constructors help reduce this implicit coupling, though they do not eliminate all business ordering constraints.
+5. **Lifecycle coupling:** a long-lived shared object holds a reference to state that should only exist within a single request. This is a scope constraint, not solved merely by adding an interface.
 
-Một dấu hiệu coupling chặt là khi thay một quyết định hạ tầng buộc sửa class nghiệp vụ vốn không chịu trách nhiệm về quyết định ấy. Ngược lại, mã lắp ghép ở điểm khởi động ứng dụng (*composition root*) **được phép biết lớp triển khai**: đó chính là nơi lựa chọn và nối các cộng tác viên.
+One sign of tight coupling is when changing an infrastructure decision forces edits to a business class that is not responsible for that decision. Conversely, wiring code at the application startup point (*composition root*) **is allowed to know implementation classes**: that is precisely where collaborators are chosen and connected.
 
-### Vì sao số import hoặc số tham số constructor chưa nói hết vấn đề?
+### Why import count or constructor parameter count does not tell the whole story
 
-Service có hai dependency nhưng trực tiếp điều khiển chi tiết JDBC và SMTP có thể bị coupling chặt hơn service có ba dependency đều mô tả các hợp đồng nghiệp vụ rõ ràng. Constructor dài là **tín hiệu cần xem xét**, không phải bằng chứng chắc chắn. Phải đọc các trách nhiệm, mối quan hệ thay đổi và hợp đồng thực tế.
+A service with two dependencies that directly drives JDBC and SMTP details can be more tightly coupled than a service with three dependencies that each represent clear business contracts. A long constructor is a **signal to review**, not definitive proof. You must inspect responsibilities, change relationships, and actual contracts.
 
-## 3. Nhận diện cohesion theo lý do thay đổi
+## 3. Identifying cohesion by reasons to change
 
-Một thành phần có cohesion cao khi các thành viên cùng phục vụ **một trách nhiệm nhất quán**. Trách nhiệm thường được hiểu qua **lý do để mã phải thay đổi**, không phải số lượng phương thức.
+A component has high cohesion when its members together serve **one coherent responsibility**. Responsibility is usually understood through **reasons why code must change**, not the number of methods.
 
-Ví dụ với hệ thống đặt chỗ:
+For example, in a booking system:
 
-- `BookingService` điều phối *ca sử dụng xác nhận đặt chỗ*: kiểm tra điều kiện nghiệp vụ, yêu cầu cập nhật xác nhận, phát sự kiện hoặc yêu cầu thông báo phù hợp. Các bước phối hợp này có thể cùng tạo thành một trách nhiệm là xử lý ca sử dụng.
-- `BookingRepository` chịu trách nhiệm cung cấp thao tác lưu/truy xuất đặt chỗ cho nghiệp vụ. Việc ánh xạ bảng, tạo câu SQL thuộc một adapter triển khai repository.
-- `BookingNotifier` chịu trách nhiệm gửi thông báo đặt chỗ theo hợp đồng ứng dụng. Adapter cụ thể có thể dùng console, email hoặc API.
-- `MonthlyPayrollReporter` tính và xuất báo cáo lương; không có lý do rõ để đặt trong `BookingService` chỉ vì cùng ứng dụng.
+- `BookingService` orchestrates the *confirm booking use case*: checking business conditions, requesting confirmation update, and emitting an event or requesting an appropriate notification. These coordinated steps can together form one responsibility: handling the use case.
+- `BookingRepository` is responsible for providing booking save/retrieval operations for business logic. Table mapping and SQL generation belong in a repository implementation adapter.
+- `BookingNotifier` is responsible for sending booking notifications per the application contract. A concrete adapter may use console, email, or an API.
+- `MonthlyPayrollReporter` calculates and exports payroll reports; there is no clear reason to place it inside `BookingService` just because it is in the same application.
 
-Không nên cực đoan tách **mỗi phương thức thành một class**. Nếu nhiều phương thức cùng giữ một bất biến nghiệp vụ hoặc cùng hoàn thành một ca sử dụng, việc gom chúng trong một thành phần có thể giúp cohesion cao hơn. Ngược lại, một class có duy nhất một phương thức nhưng làm quá nhiều việc không tự nhiên có cohesion cao.
+Do not go to the extreme of splitting **every method into its own class**. If multiple methods uphold the same business invariant or together complete one use case, grouping them inside one component can yield higher cohesion. Conversely, a class with a single method that does too many things does not naturally have high cohesion.
 
-**Câu hỏi kiểm tra hữu ích:** “Khi một quy tắc xác nhận đặt chỗ thay đổi, lớp nào cần sửa? Khi công nghệ gửi email thay đổi, lớp nào cần sửa?” Nếu cả hai thay đổi đều bắt buộc đụng vào cùng một class, có thể các trách nhiệm đang bị trộn.
+**Useful test question:** "When a booking confirmation rule changes, which class needs to change? When email-sending technology changes, which class needs to change?" If both changes force touching the same class, responsibilities may be mixed.
 
-## 4. Trước và sau khi áp dụng DI: một tình huống cụ thể
+## 4. Before and after applying DI: a concrete scenario
 
-Xét cách viết sau (ví dụ minh họa; `JdbcBookingStore` và `SmtpGateway` là tên hạ tầng giả định, không phải API chuẩn của JDK):
+Consider the following code (illustrative example; `JdbcBookingStore` and `SmtpGateway` are hypothetical infrastructure names, not standard JDK APIs):
 
 ```java
 class BookingManager {
@@ -64,47 +64,47 @@ class BookingManager {
 
     void confirmBooking(String bookingId, String customerEmail) {
         store.markConfirmed(bookingId);
-        smtp.send(customerEmail, "Đặt chỗ đã xác nhận: " + bookingId);
+        smtp.send(customerEmail, "Booking confirmed: " + bookingId);
     }
 
     void exportMonthlyPayrollReport() {
-        // Tính và xuất dữ liệu lương nhân viên.
+        // Calculate and export employee payroll data.
     }
 }
 ```
 
-Có **hai vấn đề độc lập**:
+There are **two independent problems**:
 
-- **Coupling chặt:** `BookingManager` biết chính xác hạ tầng lưu trữ và gửi email. Không thể kiểm thử luồng xác nhận mà không đối mặt với khởi tạo hạ tầng hoặc can thiệp sâu vào mã.
-- **Cohesion thấp:** hàm báo cáo lương không phục vụ trách nhiệm xác nhận đặt chỗ. Thay quy định báo cáo lương có thể buộc sửa và phát hành lại thành phần xử lý đặt chỗ.
+- **Tight coupling:** `BookingManager` knows the exact storage and email-sending infrastructure. The confirmation flow cannot be tested without confronting infrastructure initialization or deeply altering the code.
+- **Low cohesion:** the payroll report method does not serve the booking confirmation responsibility. Changing payroll reporting rules can force editing and re-releasing the booking component.
 
-Một bước cải thiện là **tách báo cáo lương sang trách nhiệm riêng** và **cho consumer nhận cộng tác viên qua constructor**. Mã nghiệp vụ vẫn phụ thuộc vào hành vi cần thiết, nhưng không quyết định cách các hành vi đó được triển khai.
+One improvement step is **separating payroll reporting into its own responsibility** and **having the consumer receive collaborators via its constructor**. Business code still depends on the required behaviors, but does not decide how those behaviors are implemented.
 
-### Đồ thị quan hệ sau khi điều chỉnh
+### Relationship graph after adjustment
 
 ```mermaid
 flowchart TD
     ROOT["Main.main() / Composition root"]
-    SVC["BookingService<br/>Xác nhận đặt chỗ"]
-    REPO["BookingRepository<br/>Hợp đồng lưu trữ"]
-    NOTIFY["BookingNotifier<br/>Hợp đồng thông báo"]
+    SVC["BookingService<br/>Confirm booking"]
+    REPO["BookingRepository<br/>Storage contract"]
+    NOTIFY["BookingNotifier<br/>Notification contract"]
     MEM["InMemoryBookingRepository"]
     CONSOLE["ConsoleBookingNotifier"]
-    PAYROLL["PayrollReportService<br/>Trách nhiệm báo cáo lương"]
+    PAYROLL["PayrollReportService<br/>Payroll reporting responsibility"]
 
-    ROOT -. "Tạo và truyền phụ thuộc" .-> SVC
-    ROOT -. "Lắp ghép độc lập khi cần" .-> PAYROLL
-    SVC -->|"Gọi hợp đồng"| REPO
-    SVC -->|"Gọi hợp đồng"| NOTIFY
+    ROOT -. "Create and pass dependencies" .-> SVC
+    ROOT -. "Wire independently when needed" .-> PAYROLL
+    SVC -->|"Call contract"| REPO
+    SVC -->|"Call contract"| NOTIFY
     MEM -. "implements" .-> REPO
     CONSOLE -. "implements" .-> NOTIFY
 ```
 
-Sơ đồ phân biệt hai chiều quan trọng: **consumer gọi hợp đồng** khi chạy, còn **composition root tạo và kết nối triển khai** khi khởi động. Điều này giúp thay adapter mà không phải làm lại luồng nghiệp vụ.
+The diagram distinguishes two important directions: **the consumer calls contracts** at runtime, while **the composition root creates and connects implementations** at startup. This allows swapping adapters without reworking the business flow.
 
-## 5. Ví dụ Java thuần hoàn chỉnh
+## 5. Complete plain Java example
 
-Lưu đoạn mã sau vào `Main.java`. Không cần framework, annotation hoặc DI container.
+Save the following code to `Main.java`. No framework, annotations, or DI container required.
 
 ```java
 import java.util.HashMap;
@@ -112,7 +112,7 @@ import java.util.Map;
 import java.util.Objects;
 
 public class Main {
-    // Hai hợp đồng nhỏ, chỉ mô tả điều BookingService cần.
+    // Two small contracts describing only what BookingService needs.
     interface BookingRepository {
         void markConfirmed(String bookingId);
     }
@@ -121,8 +121,8 @@ public class Main {
         void confirmed(String bookingId, String customerEmail);
     }
 
-    // Cohesion: xử lý một ca sử dụng xác nhận đặt chỗ.
-    // Coupling: sử dụng hợp đồng; không biết lớp triển khai.
+    // Cohesion: handles one booking-confirmation use case.
+    // Coupling: uses contracts; unaware of implementation classes.
     static final class BookingService {
         private final BookingRepository repository;
         private final BookingNotifier notifier;
@@ -134,10 +134,10 @@ public class Main {
 
         void confirm(String bookingId, String customerEmail) {
             if (bookingId == null || bookingId.isBlank()) {
-                throw new IllegalArgumentException("Mã đặt chỗ không được rỗng");
+                throw new IllegalArgumentException("Booking ID must not be blank");
             }
             if (customerEmail == null || customerEmail.isBlank()) {
-                throw new IllegalArgumentException("Email không được rỗng");
+                throw new IllegalArgumentException("Email must not be blank");
             }
 
             repository.markConfirmed(bookingId);
@@ -145,7 +145,7 @@ public class Main {
         }
     }
 
-    // Adapter hạ tầng có trách nhiệm lưu trạng thái đặt chỗ.
+    // Infrastructure adapter responsible for storing booking status.
     static final class InMemoryBookingRepository implements BookingRepository {
         private final Map<String, Boolean> confirmed = new HashMap<>();
 
@@ -157,7 +157,7 @@ public class Main {
         public void markConfirmed(String bookingId) {
             if (!confirmed.containsKey(bookingId)) {
                 throw new IllegalArgumentException(
-                        "Không tồn tại đặt chỗ: " + bookingId);
+                        "Booking does not exist: " + bookingId);
             }
             confirmed.put(bookingId, true);
         }
@@ -167,18 +167,18 @@ public class Main {
         }
     }
 
-    // Adapter hạ tầng có trách nhiệm xuất thông báo.
+    // Infrastructure adapter responsible for outputting notifications.
     static final class ConsoleBookingNotifier implements BookingNotifier {
         @Override
         public void confirmed(String bookingId, String customerEmail) {
             System.out.println(
-                    "Thông báo cho " + customerEmail + ": " + bookingId
-                    + " đã được xác nhận.");
+                    "Notice to " + customerEmail + ": " + bookingId
+                    + " has been confirmed.");
         }
     }
 
     public static void main(String[] args) {
-        // Composition root: biết implementation và quản lý việc lắp ghép.
+        // Composition root: knows implementations and manages wiring.
         InMemoryBookingRepository repository =
                 new InMemoryBookingRepository();
         BookingNotifier notifier = new ConsoleBookingNotifier();
@@ -186,43 +186,43 @@ public class Main {
 
         bookingService.confirm("B-101", "khach@example.com");
 
-        System.out.println("Đã lưu xác nhận: "
+        System.out.println("Confirmation saved: "
                 + repository.isConfirmed("B-101"));
     }
 }
 ```
 
-Biên dịch và chạy với JDK 11 trở lên (ví dụ dùng `String.isBlank()`):
+Compile and run with JDK 11 or later (the example uses `String.isBlank()`):
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-Thông báo cho khach@example.com: B-101 đã được xác nhận.
-Đã lưu xác nhận: true
+Notice to khach@example.com: B-101 has been confirmed.
+Confirmation saved: true
 ```
 
-**Ranh giới trách nhiệm trong mã:**
+**Responsibility boundaries in the code:**
 
-| Thành phần | Việc nó biết | Việc nó không phải biết |
+| Component | What it knows | What it does not need to know |
 | --- | --- | --- |
-| `BookingService` | Luồng xác nhận, điều kiện dữ liệu đầu vào, hợp đồng repository và notifier. | `HashMap`, console, địa chỉ SMTP, cách mở kết nối DB. |
-| `InMemoryBookingRepository` | Cách lưu trạng thái xác nhận trong bộ nhớ. | Thông báo gửi cho ai, trình bày nội dung thông báo. |
-| `ConsoleBookingNotifier` | Cách xuất thông báo trong ví dụ. | Quy tắc lưu trạng thái xác nhận. |
-| `Main.main()` | Triển khai cụ thể nào được khởi tạo và truyền vào đâu. | Chi tiết của quy tắc xác nhận nằm trong service. |
+| `BookingService` | Confirmation flow, input data rules, repository and notifier contracts. | `HashMap`, console, SMTP address, how to open DB connections. |
+| `InMemoryBookingRepository` | How to store confirmation state in memory. | Who receives notifications, how notification content is formatted. |
+| `ConsoleBookingNotifier` | How to output notifications in the example. | Rules for storing confirmation status. |
+| `Main.main()` | Which concrete implementations are instantiated and passed where. | Details of confirmation rules inside the service. |
 
-Ở đây `BookingService` vẫn **có liên kết** với hai interface. Đó là liên kết có chủ đích vì service cần hai khả năng này. Điều giảm đi là liên kết trực tiếp với công nghệ và quyết định khởi tạo.
+Here `BookingService` is still **coupled** to two interfaces. That is intentional coupling because the service needs those two capabilities. What has been reduced is direct coupling to technology and instantiation decisions.
 
-### Đổi triển khai không cần sửa consumer
+### Swapping implementations without modifying the consumer
 
-Muốn gửi thông báo vào một hàng đợi, ta có thể viết adapter mới:
+To send notifications to a queue, we can write a new adapter:
 
 ```java
-// Ví dụ minh họa phần triển khai; QueueClient là hợp đồng giả định.
+// Illustrative implementation snippet; QueueClient is a hypothetical contract.
 final class QueueBookingNotifier implements Main.BookingNotifier {
     private final QueueClient queue;
 
@@ -237,13 +237,13 @@ final class QueueBookingNotifier implements Main.BookingNotifier {
 }
 ```
 
-Composition root sẽ tạo `QueueClient` và `QueueBookingNotifier` rồi truyền vào `BookingService`. Đoạn minh họa này không nằm trong ví dụ chạy độc lập ở trên vì `QueueClient` không thuộc JDK; mục đích là chỉ ra **vị trí thay đổi**. Mã `BookingService` không cần phụ thuộc vào API queue.
+The composition root will create `QueueClient` and `QueueBookingNotifier` and pass them into `BookingService`. This snippet is not part of the standalone runnable example above because `QueueClient` is not in the JDK; its purpose is to show **where changes occur**. `BookingService` code does not need to depend on the queue API.
 
-Cần lưu ý rằng “không sửa consumer” chỉ đúng nếu **hợp đồng nghiệp vụ vẫn phù hợp**. Nếu yêu cầu mới buộc thay hẳn ý nghĩa của việc xác nhận, bản thân service có thể phải đổi; DI không thể loại bỏ những thay đổi thật sự của nghiệp vụ.
+Note that "not modifying the consumer" only holds if the **business contract still fits**. If new requirements fundamentally alter the meaning of confirmation, the service itself may have to change; DI cannot eliminate genuine business changes.
 
-## 6. Kiểm chứng bằng fake: test hành vi, không kiểm tra cách lắp ghép nội bộ
+## 6. Verifying with fakes: testing behavior, not internal wiring
 
-Nhờ constructor injection, có thể kiểm thử service bằng cộng tác viên ghi nhận lời gọi. Thêm class sau vào cuối `Main.java` ở mục 5 (không đặt `public`):
+Thanks to constructor injection, the service can be tested with call-recording collaborators. Add the following class to the end of `Main.java` in section 5 (do not mark it `public`):
 
 ```java
 class BookingServiceTest {
@@ -277,117 +277,117 @@ class BookingServiceTest {
         service.confirm("B-202", "test@example.com");
 
         if (!"B-202".equals(repo.confirmedId)) {
-            throw new AssertionError("Repository chưa nhận mã đúng");
+            throw new AssertionError("Repository did not receive correct ID");
         }
         if (!"B-202".equals(notifier.id)
                 || !"test@example.com".equals(notifier.email)
                 || notifier.timesCalled != 1) {
-            throw new AssertionError("Notifier chưa nhận dữ liệu đúng");
+            throw new AssertionError("Notifier did not receive correct data");
         }
 
-        System.out.println("PASS: BookingService đã phối hợp đúng");
+        System.out.println("PASS: BookingService coordinated correctly");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java BookingServiceTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
-PASS: BookingService đã phối hợp đúng
+PASS: BookingService coordinated correctly
 ```
 
-Phép kiểm tra này chứng minh `BookingService` dùng đúng các dependency đã cấp và phối hợp chúng trong trường hợp thành công. Nó không xác minh giao dịch database, thời gian gửi email, hay tình huống repository thành công nhưng notifier thất bại. Với ứng dụng thực tế, độ tin cậy giữa lưu trạng thái và phát thông báo có thể cần **transactional outbox**, hàng đợi hoặc cơ chế retry; đó là bài toán kiến trúc khác, không được DI tự động giải quyết.
+This check proves `BookingService` uses the supplied dependencies properly and coordinates them in the success case. It does not verify database transactions, email delivery time, or the scenario where the repository succeeds while the notifier fails. In real applications, reliability between persisting state and publishing notifications may require a **transactional outbox**, a queue, or a retry mechanism; that is a separate architectural problem, not automatically solved by DI.
 
-**Coupling thấp hỗ trợ test:** ta có thể đổi adapter thật thành fake tại composition root của bài test. **Cohesion cao hỗ trợ test:** trường hợp cần kiểm thử được mô tả gần với một trách nhiệm cụ thể, ít phải dựng trạng thái của các chức năng không liên quan.
+**Low coupling aids testing:** we can swap real adapters for fakes at the test's composition root. **High cohesion aids testing:** test cases are described close to a specific responsibility, requiring less setup of unrelated features' state.
 
-## 7. DI, IoC và các nguyên lý thiết kế có liên quan
+## 7. DI, IoC, and related design principles
 
-DI có quan hệ chặt với một số nguyên lý thiết kế, nhưng không nên xem các thuật ngữ này là đồng nghĩa.
+DI is closely related to several design principles, yet these terms should not be treated as synonymous.
 
-| Nguyên lý / kỹ thuật | Liên hệ với coupling và cohesion | Điểm cần phân biệt |
+| Principle / technique | Connection to coupling and cohesion | Key distinction |
 | --- | --- | --- |
-| **Inversion of Control (IoC)** | Consumer không điều khiển việc lựa chọn/tạo toàn bộ cộng tác viên; ứng dụng cấp chúng từ ngoài. | IoC là ý tưởng rộng; DI là một cách thể hiện. |
-| **Dependency Injection (DI)** | Constructor injection làm các dependency bắt buộc hiện rõ và cho phép thay thế đối tượng đã cấp. | Injection không tự bảo đảm rằng interface hợp lý hoặc class có ít trách nhiệm. |
-| **Single Responsibility Principle (SRP)** | Khuyến khích một module có một lý do thay đổi nhất quán, thường cải thiện cohesion. | “Một trách nhiệm” không đồng nghĩa “một phương thức”. |
-| **Dependency Inversion Principle (DIP)** | Chính sách cấp cao không nên phụ thuộc trực tiếp vào chi tiết cấp thấp; cả hai có thể phụ thuộc abstraction phù hợp. | DIP là nguyên lý về **hướng phụ thuộc mã nguồn**; DI là kỹ thuật cấp đối tượng lúc chạy. Có thể dùng riêng. |
-| **Interface Segregation Principle (ISP)** | Consumer chỉ cần biết những thao tác thật sự sử dụng, giảm phụ thuộc vào API thừa. | Không phải cứ tạo nhiều interface một phương thức là tốt; abstraction cần có nghĩa. |
-| **Open/Closed Principle (OCP)** | Có thể bổ sung adapter mới mà không sửa phần nghiệp vụ ổn định nếu hợp đồng không đổi. | Không có nghĩa mọi thay đổi đều không phải sửa mã cũ. |
+| **Inversion of Control (IoC)** | The consumer does not control choosing/creating all collaborators; the application provides them from outside. | IoC is a broad idea; DI is one realization. |
+| **Dependency Injection (DI)** | Constructor injection makes required dependencies explicit and enables swapping supplied objects. | Injection does not automatically guarantee a sound interface or a class with few responsibilities. |
+| **Single Responsibility Principle (SRP)** | Encourages a module to have a single coherent reason to change, generally improving cohesion. | "Single responsibility" does not mean "single method." |
+| **Dependency Inversion Principle (DIP)** | High-level policies should not depend directly on low-level details; both can depend on appropriate abstractions. | DIP is a principle about **source-code dependency direction**; DI is a runtime technique for supplying objects. They can be used separately. |
+| **Interface Segregation Principle (ISP)** | Consumers only need to know the operations they actually use, reducing dependence on superfluous APIs. | Creating lots of single-method interfaces is not automatically good; abstractions must be meaningful. |
+| **Open/Closed Principle (OCP)** | New adapters can be added without modifying stable business logic if contracts remain unchanged. | Does not mean no change ever requires touching existing code. |
 
-### Hướng phụ thuộc quan trọng hơn vị trí đặt interface
+### Dependency direction matters more than where interfaces live
 
-Trong ví dụ, service phụ thuộc vào `BookingRepository` và `BookingNotifier`. Để giảm coupling kiến trúc, các hợp đồng này nên thể hiện **nhu cầu của ứng dụng** (ví dụ `markConfirmed`), không phơi các thao tác chỉ phục vụ một công nghệ như `executeSqlUpdate` hoặc `sendSmtpPacket`.
+In the example, the service depends on `BookingRepository` and `BookingNotifier`. To reduce architectural coupling, these contracts should express **application needs** (such as `markConfirmed`), rather than exposing operations specific to one technology like `executeSqlUpdate` or `sendSmtpPacket`.
 
-Nếu interface chỉ sao chép nguyên API của nhà cung cấp, service vẫn bị ràng buộc về khái niệm với nhà cung cấp ấy, dù không gọi đến một class cụ thể. Đó là lý do **trừu tượng hóa đúng ranh giới** quan trọng hơn việc thêm từ khóa `interface`.
+If an interface merely copies a provider's API verbatim, the service remains conceptually coupled to that provider even without calling a concrete class. That is why **abstracting at the right boundary** matters more than adding the `interface` keyword.
 
-### Cohesion và coupling hỗ trợ nhau nhưng không thay thế nhau
+### Cohesion and coupling support each other but do not replace each other
 
-Hai trục này có thể thay đổi độc lập:
+These two axes can vary independently:
 
-- Một `BookingService` chỉ lo ca sử dụng xác nhận nhưng gọi trực tiếp JDBC có thể **cohesion tương đối cao, coupling chặt**.
-- Một `UniversalManager` được tiêm mười interface độc lập cho đặt chỗ, kế toán, báo cáo và đăng nhập có thể **không trực tiếp phụ thuộc lớp triển khai, nhưng cohesion thấp**.
-- Một service tập trung vào đặt chỗ, dùng hợp đồng repository và notifier vừa đủ có cơ hội đạt **cả cohesion cao và coupling hợp lý**.
+- A `BookingService` focused solely on the confirmation use case yet calling JDBC directly can have **relatively high cohesion and tight coupling**.
+- A `UniversalManager` injected with ten independent interfaces for booking, accounting, reporting, and login may have **no direct concrete-class dependencies, yet low cohesion**.
+- A service focused on bookings, using just-enough repository and notifier contracts, has a good chance of achieving **both high cohesion and reasonable coupling**.
 
-Không thể nhìn một đoạn code có constructor injection rồi kết luận hai tiêu chí đều đã tối ưu.
+You cannot look at a snippet with constructor injection and conclude both criteria are already optimized.
 
-## 8. Khi giảm coupling quá mức lại phản tác dụng
+## 8. When reducing coupling too far backfires
 
-Giảm coupling là mục tiêu có đánh đổi. Một số cách làm tưởng như tăng tính linh hoạt nhưng khiến mã khó hiểu:
+Reducing coupling is a goal with trade-offs. Certain practices that seem to increase flexibility end up making code harder to follow:
 
-**Tạo interface cho mọi class.** Interface có ích khi có ranh giới thay thế, vai trò rõ, nhu cầu kiểm thử hoặc khi chính sách cần độc lập với chi tiết. Một đối tượng giá trị bất biến đơn giản thường không cần `IAddress` và `AddressImpl`. Trừu tượng hóa không có ý nghĩa tạo thêm tệp, thêm bước điều hướng mà không giúp thay đổi độc lập.
+**Creating an interface for every class.** Interfaces are useful where there is a substitution boundary, a clear role, testing needs, or where policy must be independent of details. A simple immutable value object typically does not need `IAddress` and `AddressImpl`. Meaningless abstraction adds files and navigation steps without enabling independent change.
 
-**Chia một ca sử dụng thành quá nhiều service nhỏ.** Nếu mỗi bước chỉ được dùng một lần, sở hữu quá ít ý nghĩa và liên tục chuyển dữ liệu qua nhiều lớp, việc chia nhỏ có thể làm tăng coupling giữa các thành phần. Nên chọn ranh giới theo trách nhiệm và lý do thay đổi.
+**Splitting one use case into too many tiny services.** If each step is used only once, holds minimal meaning, and continually passes data across many layers, over-splitting can increase coupling between components. Choose boundaries by responsibility and reasons to change.
 
-**Dùng service locator hoặc registry toàn cục.** Consumer gọi `GlobalContainer.get(BookingRepository.class)` để tự tìm đối tượng. Kiểu này có thể che dependency khỏi constructor; người đọc và người viết test phải biết các đăng ký ngầm. Constructor injection thể hiện rõ điều kiện cần để object hoạt động.
+**Using a service locator or global registry.** Consumers call `GlobalContainer.get(BookingRepository.class)` to look up objects themselves. This style hides dependencies from constructors; readers and test authors must know hidden registrations. Constructor injection explicitly states prerequisites for an object to function.
 
-**Chuyển mọi quyết định nghiệp vụ vào composition root.** Composition root nên chọn cách lắp ghép và vòng đời. Nó không nên chứa quy tắc tính tiền, điều kiện xác nhận hay xử lý nghiệp vụ theo từng yêu cầu. Nếu không, cohesion của điểm khởi động sẽ kém đi.
+**Moving all business decisions into the composition root.** The composition root should choose wiring and lifecycles. It should not contain pricing rules, confirmation conditions, or per-request business logic. Otherwise, the startup point's cohesion degrades.
 
-**Dùng chung phụ thuộc có trạng thái theo request.** Một singleton service giữ trạng thái thay đổi theo từng khách hàng tạo coupling giữa các yêu cầu, có thể dẫn đến race condition. Với chương trình đồng thời, `HashMap` trong ví dụ chỉ dành cho minh họa; cần cân nhắc lưu trữ đồng thời an toàn, database thật hoặc scope thích hợp. DI không chọn scope thay cho lập trình viên khi lắp ghép thủ công.
+**Sharing request-stateful dependencies.** A singleton service holding mutable per-customer state introduces coupling across requests and can lead to race conditions. In concurrent programs, `HashMap` in the example is for illustration only; consider thread-safe storage, a real database, or an appropriate scope. DI does not choose scopes for the developer during manual wiring.
 
-**Giấu mọi thứ sau abstraction bất kể chi phí.** Không cần thêm factory, adapter và interface chỉ để tránh viết một lần `new StringBuilder()`. Các giá trị, cấu trúc dữ liệu cục bộ và phép tính đơn giản không tự nhiên là dependency cần inject.
+**Hiding everything behind abstractions regardless of cost.** There is no need to add a factory, adapter, and interface just to avoid writing `new StringBuilder()` once. Values, local data structures, and simple computations are not naturally dependencies needing injection.
 
-## 9. Cách đánh giá một thiết kế đang cải thiện hay phức tạp thêm
+## 9. How to evaluate whether a design is improving or getting more complex
 
-Hãy thử đánh giá thay đổi bằng tình huống thực tế thay vì quy tắc máy móc:
+Evaluate changes using concrete scenarios rather than mechanical rules:
 
-| Tình huống thay đổi | Thiết kế tốt cho thấy gì? | Nếu phải sửa ở nhiều lớp, nên xem lại |
+| Change scenario | What does a good design show? | If multiple layers must be edited, reconsider |
 | --- | --- | --- |
-| Chuyển console notifier sang email API | Thay adapter và mã lắp ghép; service giữ hợp đồng cũ. | Service đang biết API gửi hoặc payload nhà cung cấp. |
-| Đổi `HashMap` thành database | Thay repository adapter và cấu hình, không thay luồng xác nhận. | Consumer đang thao tác trực tiếp cấu trúc lưu trữ. |
-| Đổi điều kiện đủ để xác nhận đặt chỗ | Sửa logic nghiệp vụ trong nơi chịu trách nhiệm về điều kiện ấy. | Quy tắc bị rải ở controller, repository và notifier. |
-| Đổi chính sách tính lương | Chỉ ảnh hưởng thành phần tính lương. | Class đặt chỗ đang chứa trách nhiệm không liên quan. |
-| Thêm test cho `BookingService` | Dựng fake của các hợp đồng cần thiết và gọi một ca sử dụng. | Phải khởi động mọi hạ tầng hoặc đăng ký service locator ngầm. |
+| Switch console notifier to email API | Swap adapter and wiring code; service keeps old contract. | Service knows sending APIs or provider payloads. |
+| Switch `HashMap` to a database | Swap repository adapter and config, without changing confirmation flow. | Consumer directly manipulates storage structures. |
+| Change eligibility conditions to confirm a booking | Edit business logic in the place responsible for those conditions. | Rules are scattered across controller, repository, and notifier. |
+| Change payroll calculation policy | Only affects the payroll calculation component. | Booking class holds unrelated responsibilities. |
+| Add a test for `BookingService` | Stand up fakes for needed contracts and invoke one use case. | Must boot all infrastructure or register hidden service locators. |
 
-### Quy trình refactor theo từng bước
+### Step-by-step refactoring process
 
-1. **Tìm lý do thay đổi.** Liệt kê các nhiệm vụ chính của class hiện tại; nhóm các nhiệm vụ liên quan mật thiết đến cùng một ca sử dụng hoặc bất biến. Đừng tách chỉ vì số dòng.
-2. **Xác định cộng tác viên ngoài ranh giới.** Phân biệt repository, client dịch vụ bên ngoài và cấu hình với dữ liệu đầu vào của một lần gọi như `bookingId`.
-3. **Tạo hợp đồng sát nhu cầu consumer.** Ưu tiên tên và thao tác mang nghĩa nghiệp vụ; tránh truyền thẳng interface khổng lồ chỉ vì đã có sẵn.
-4. **Áp dụng constructor injection.** Consumer nhận dependency bắt buộc từ constructor, kiểm tra trạng thái hợp lệ, không tạo adapter ở trong.
-5. **Chuyển quyết định triển khai về composition root.** Ở `main()` hoặc bootstrap, chọn triển khai, tạo đối tượng, truyền vào và sắp xếp vòng đời.
-6. **Kiểm tra bằng phép thay đổi và test.** Thay fake cho adapter để kiểm tra một ca sử dụng. Thử thay triển khai hạ tầng: số lớp nghiệp vụ phải sửa có giảm hay không? Đồng thời xem class có trách nhiệm rõ hơn không.
+1. **Find reasons to change.** List the main tasks of the current class; group closely related tasks belonging to the same use case or invariant. Do not split purely based on line count.
+2. **Identify collaborators outside the boundary.** Distinguish repositories, external service clients, and configuration from per-call input data like `bookingId`.
+3. **Create contracts tailored to the consumer's needs.** Favor business-meaningful names and operations; avoid passing through giant interfaces just because they already exist.
+4. **Apply constructor injection.** The consumer accepts required dependencies from the constructor, validates valid state, and does not create adapters internally.
+5. **Move implementation decisions to the composition root.** In `main()` or bootstrap, choose implementations, instantiate objects, pass them in, and arrange lifecycles.
+6. **Verify through change scenarios and tests.** Substitute fakes for adapters to test a use case. Try swapping an infrastructure implementation: does the number of business classes requiring edits decrease? Also check whether class responsibilities are clearer.
 
-## 10. Bài thực hành
+## 10. Exercises
 
-**Bài 1 — Phân loại vấn đề.** Cho `PaymentManager` vừa kiểm tra thanh toán, gửi email, kết xuất thống kê truy cập và tự tạo `HttpPaymentGateway`. Hãy chỉ ra chỗ nào là coupling với chi tiết triển khai và chỗ nào là cohesion thấp. Việc gửi thông báo hoàn tất thanh toán có nhất thiết phải tách khỏi quy trình thanh toán không? Giải thích theo phạm vi ca sử dụng.
+**Exercise 1 — Classify issues.** Given `PaymentManager` which validates payments, sends emails, exports access statistics, and creates `HttpPaymentGateway` itself. Point out what represents coupling to implementation details and what represents low cohesion. Must sending a payment completion notice necessarily be separated from the payment workflow? Explain in terms of use-case scope.
 
-**Bài 2 — Refactor từng bước.** Từ `BookingManager` ở mục 4, xây dựng một `BookingService` nhận `BookingRepository` và `BookingNotifier` bằng constructor. Để mã lắp ghép chọn implementation. Đưa chức năng báo cáo lương sang thành phần riêng. Thử thay notifier mà không đổi service.
+**Exercise 2 — Step-by-step refactoring.** Starting from `BookingManager` in section 4, build a `BookingService` that accepts `BookingRepository` and `BookingNotifier` via constructor. Let wiring code choose implementations. Move payroll reporting into a separate component. Try swapping the notifier without editing the service.
 
-**Bài 3 — Kiểm thử thay đổi.** Sửa fake notifier ở mục 6 để ném `IllegalStateException`. Quan sát thứ tự gọi repository và notifier; nếu repository đã lưu trước khi lỗi, hệ thống ở trạng thái gì? Đề xuất chiến lược xử lý lỗi phù hợp thực tế, phân biệt quyết định này với lợi ích giảm coupling từ DI.
+**Exercise 3 — Testing for change.** Modify the fake notifier in section 6 to throw `IllegalStateException`. Observe the call order of repository and notifier; if the repository already saved before the error, what state is the system in? Propose a realistic error-handling strategy, distinguishing this decision from the decoupling benefit of DI.
 
-**Bài 4 — Chọn scope.** Nếu nhiều request cùng dùng một `BookingService`, liệu service có an toàn luồng không? Điều gì xảy ra với `InMemoryBookingRepository` trong ví dụ? Phân biệt rủi ro trạng thái trong service với trạng thái của phụ thuộc được tiêm.
+**Exercise 4 — Choosing scope.** If multiple requests share one `BookingService`, is the service thread-safe? What happens with `InMemoryBookingRepository` in the example? Distinguish state risk inside the service from state inside injected dependencies.
 
-### Gợi ý tự đối chiếu
+### Self-check hints
 
-- **Bài 1:** tự tạo `HttpPaymentGateway` gây coupling với công nghệ; thống kê truy cập là ứng viên trách nhiệm khác. Gửi thông báo có thể vẫn là một bước trong ca sử dụng thanh toán, nhưng phần thao tác gửi cụ thể nên do adapter đảm nhận. Cách xử lý thất bại giữa các bước cần thiết kế riêng.
-- **Bài 2:** service chỉ biết hai hợp đồng; composition root quyết định đối tượng cụ thể; báo cáo lương không còn nằm trong class xử lý đặt chỗ.
-- **Bài 3:** nếu cập nhật đã thành công mà gửi thông báo thất bại, có nguy cơ trạng thái đặt chỗ đã xác nhận nhưng khách chưa được báo. Có thể cân nhắc outbox, retry với idempotency hoặc kiến trúc sự kiện tùy yêu cầu; injection chỉ giúp thay thế và kiểm thử adapter.
-- **Bài 4:** `BookingService` mẫu chỉ giữ tham chiếu `final` và không có trạng thái thay đổi theo request, nhưng tính an toàn của **toàn luồng** phụ thuộc cả repository, notifier và cách chúng được triển khai. `HashMap` không an toàn khi nhiều thread thay đổi đồng thời; singleton service không làm dependency tự nhiên an toàn.
+- **Exercise 1:** self-creating `HttpPaymentGateway` causes technology coupling; access statistics is a candidate for a separate responsibility. Sending notifications can remain a step within the payment use case, while the concrete sending mechanics should be handled by an adapter. Handling failures between steps requires a separate design.
+- **Exercise 2:** the service knows only two contracts; the composition root decides concrete objects; payroll reporting is no longer inside the booking class.
+- **Exercise 3:** if the update already succeeded while sending the notification failed, there is a risk the booking is confirmed yet the customer was not notified. Consider an outbox, retries with idempotency, or an event-driven architecture depending on requirements; injection only makes swapping and testing adapters easier.
+- **Exercise 4:** the sample `BookingService` holds only `final` references and no per-request mutable state, yet **end-to-end** safety also depends on the repository, notifier, and how they are implemented. `HashMap` is unsafe under concurrent modification by multiple threads; a singleton service does not make its dependencies automatically safe.
 
-Khi đọc hoặc thiết kế một hệ thống DI, hãy đánh giá đồng thời **quan hệ giữa các thành phần** và **trách nhiệm bên trong mỗi thành phần**. *Giảm coupling* giúp thay đổi công nghệ, cấu hình và kiểm thử ít lan sang nghiệp vụ; *tăng cohesion* giúp mỗi thành phần dễ hiểu, có lý do thay đổi rõ. Constructor injection và composition root tạo ranh giới cho việc lắp ghép; các quyết định về scope, vòng đời và phân tách trách nhiệm vẫn cần được thiết kế có chủ đích trước khi áp dụng DI container.
+When reading or designing a DI system, evaluate both **relationships between components** and **responsibilities inside each component**. *Reducing coupling* helps changes in technology, configuration, and testing stay isolated from business logic; *increasing cohesion* makes each component easier to understand with clear reasons to change. Constructor injection and the composition root establish a boundary for wiring; decisions about scope, lifecycle, and responsibility separation still need to be designed intentionally before introducing a DI container.

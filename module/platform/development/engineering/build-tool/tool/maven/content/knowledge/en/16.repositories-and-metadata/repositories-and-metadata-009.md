@@ -1,34 +1,34 @@
-# Thứ tự truy cập kho và chẩn đoán artifact không tìm thấy trong Maven
+# Repository Access Order and Diagnosing Missing Artifacts in Maven
 
-## 1. Vấn đề: tại sao Maven báo không tìm thấy artifact dù “trên kho có file”?
+## 1. The problem: why does Maven report an artifact not found even when "the file is on the repo"?
 
-Khi chạy `mvn clean package`, bạn có thể gặp những thông báo như:
+When running `mvn clean package`, you may encounter messages such as:
 
 ```text
 Could not resolve dependencies for project ...
 Could not find artifact org.example:client-lib:jar:2.0.0
 ```
 
-hoặc:
+or:
 
 ```text
 ... was not found in ... during a previous attempt.
 This failure was cached in the local repository ...
 ```
 
-Nguyên nhân có thể là **tọa độ sai, repository chưa được cấu hình, mirror chặn hoặc chuyển hướng, kho không cho phép loại artifact đó, token hết hạn, mạng/TLS lỗi, hoặc Maven đang dùng một kết quả không tìm thấy đã cache**. Cũng có trường hợp kho đúng nhưng artifact thiếu POM, thiếu JAR, khác classifier hoặc nằm trong snapshot repository khác release repository.
+The cause can be **wrong coordinates, an unconfigured repository, a mirror blocking or redirecting requests, the repository disallowing that artifact kind, an expired token, network/TLS errors, or Maven using a cached not-found result**. There are also cases where the repository is right, yet the artifact lacks a POM, lacks a JAR, has a different classifier, or resides in a snapshot repository rather than a release repository.
 
-Để chẩn đoán hiệu quả cần trả lời **ba câu hỏi theo thứ tự**:
+To diagnose effectively, answer **three questions in order**:
 
-1. **Maven đang cần tìm artifact nào?** Xác định chính xác `groupId:artifactId:version`, `type`, `classifier`, dependency/plugin/parent/BOM và policy release hay snapshot.
-2. **Maven thực sự kiểm tra những kho nào?** Tính đến local repository, effective settings, POM/parent/Super POM, active profiles và mirror.
-3. **Khi truy cập kho, chuyện gì đã xảy ra?** Không tìm thấy thật (404), chưa có quyền (401/403), DNS/TLS/timeout, bị Maven chặn HTTP, bị cache hoặc bị offline mode.
+1. **Which artifact is Maven looking for?** Identify the exact `groupId:artifactId:version`, `type`, `classifier`, whether it is a dependency/plugin/parent/BOM, and release vs. snapshot policy.
+2. **Which repositories is Maven actually checking?** Account for the local repository, effective settings, POM/parent/Super POM, active profiles, and mirrors.
+3. **When accessing the repository, what happened?** Genuine not found (404), unauthorized (401/403), DNS/TLS/timeout, Maven HTTP blocker, cached failure, or offline mode.
 
-**Nguyên tắc trọng tâm:** đọc **error message + tọa độ artifact + repository ID/URL hiệu lực**, không chỉ nhìn dòng “artifact not found” rồi xóa toàn bộ thư mục `~/.m2`.
+**Core principle:** read **the error message + artifact coordinates + effective repository ID/URL**, rather than seeing "artifact not found" and deleting the entire `~/.m2` directory.
 
-## 2. Một lần resolve dependency gồm những lớp nào?
+## 2. Which layers make up a dependency resolution?
 
-Mô hình tư duy đơn giản:
+Simplified mental model:
 
 ```text
 pom.xml + parent POM + active profiles + settings.xml
@@ -41,51 +41,51 @@ pom.xml + parent POM + active profiles + settings.xml
        Local repository manager
       (cache + locally installed)
               |
-       chưa thỏa điều kiện?
+       not yet satisfied?
               v
-       Danh sách remote repositories
-       theo effective configuration
+       List of remote repositories
+       per effective configuration
               |
               v
-       Áp dụng mirror selection
-       trước từng remote request
+       Apply mirror selection
+       before each remote request
               |
               v
        Metadata / POM / JAR / checksum
               |
-          thành công?
-       /              \
-      có              không
-      |                 |
-      v                 v
- cập nhật cache     lỗi phù hợp / cache kết quả
-      |
-      v
- dependency graph / classpath / plugin execution
+           succeeded?
+        /              \
+      yes               no
+       |                 |
+       v                 v
+  update cache    appropriate error / cache result
+       |
+       v
+  dependency graph / classpath / plugin execution
 ```
 
-Lược đồ này mô tả tư duy, không phải sơ đồ triển khai nội bộ cố định cho mọi Maven/Resolver version. Local repository manager của Maven có thể lưu thông tin **nguồn gốc remote** của artifact; một file đã có trên đĩa không phải lúc nào cũng được coi là hợp lệ với tập repositories của một build khác.
+This diagram is a mental model, not a fixed internal implementation chart for every Maven/Resolver version. Maven's local repository manager can store **remote origin** information for artifacts; a file already on disk is not always considered valid for a different build's repository set.
 
-Bốn loại artifact thường dễ lẫn:
+Four commonly confused artifact types:
 
-| Loại cần resolve | Ví dụ | Vị trí cấu hình quan trọng |
+| Type to resolve | Example | Key configuration location |
 | --- | --- | --- |
 | **Project dependency** | `org.apache.commons:commons-lang3:3.14.0` | `<dependencies>`, `<repositories>`, dependency management |
 | **Build plugin** | `org.apache.maven.plugins:maven-compiler-plugin:3.13.0` | `<build><plugins>`, `<pluginRepositories>` |
 | **Parent POM** | `dev.company:company-parent:pom:1.0.0` | `<parent>`, `relativePath`, repositories |
-| **Imported BOM POM** | `dev.company:company-bom:pom:1.0.0` | `<dependencyManagement>` với `type=pom`, `scope=import` |
+| **Imported BOM POM** | `dev.company:company-bom:pom:1.0.0` | `<dependencyManagement>` with `type=pom`, `scope=import` |
 
-Một lỗi plugin resolution không nhất thiết được chữa bằng cách thêm `<repository>` của project; Maven dùng cấu hình **plugin repositories** cho việc tìm plugin.
+A plugin resolution failure is not necessarily fixed by adding a project `<repository>`; Maven uses **`pluginRepositories`** configuration when looking up plugins.
 
-## 3. Local repository: kiểm tra trước, nhưng không phải “cứ có file là dùng”
+## 3. Local repository: checked first, yet "file exists" does not guarantee use
 
-Vị trí local repository phổ biến:
+Common local repository locations:
 
 - Linux/macOS: `~/.m2/repository`.
 - Windows: `%USERPROFILE%\.m2\repository`.
-- Có thể thay đổi bằng settings hoặc `-Dmaven.repo.local=/path/to/repository`.
+- Can be changed via settings or `-Dmaven.repo.local=/path/to/repository`.
 
-Với artifact `org.apache.commons:commons-lang3:3.14.0`:
+For artifact `org.apache.commons:commons-lang3:3.14.0`:
 
 ```text
 ~/.m2/repository/
@@ -94,34 +94,34 @@ Với artifact `org.apache.commons:commons-lang3:3.14.0`:
     └── commons-lang3-3.14.0.jar
 ```
 
-Local repository chứa **artifact đã tải từ remote** và **artifact do `mvn install` cài vào**. Khi các artifact hợp lệ đã sẵn có và thỏa bối cảnh resolution, Maven thường không cần tải lại từng file ở mỗi build.
+The local repository holds **artifacts downloaded from remotes** and **artifacts installed via `mvn install`**. When valid artifacts are already present and satisfy the resolution context, Maven typically skips re-downloading every file on each build.
 
-Tuy nhiên, Maven Resolver với **enhanced local repository manager** có thể lưu metadata về repository nguồn, chẳng hạn file `_remote.repositories`. Ví dụ artifact từng tải từ repository A nhưng build mới chỉ cho phép repository B có thể không coi file cache đó là đủ điều kiện, dù cùng tọa độ và file vẫn nằm trên disk. Không nên dùng việc nhìn thấy `.jar` trong `~/.m2` làm bằng chứng Maven nhất định sẽ sử dụng nó.
+However, Maven Resolver with its **enhanced local repository manager** can store metadata about the source repository, such as `_remote.repositories`. For instance, an artifact previously downloaded from repository A might not be treated as eligible by a new build permitting only repository B, even though the same coordinates and file sit on disk. Do not treat seeing a `.jar` in `~/.m2` as proof Maven will definitely use it.
 
-Các khả năng thường gặp:
+Common situations:
 
-- **Cache hoàn chỉnh, nguồn hợp lệ:** Maven có thể dùng artifact tại local.
-- **Local `.pom` có nhưng `.jar` thiếu:** chưa đủ cho dependency kiểu JAR.
-- **POM phụ thuộc/parent không resolve được:** artifact JAR có thể tồn tại nhưng model của dependency chưa dựng được.
-- **File metadata nguồn hoặc trạng thái cache mâu thuẫn:** Maven cần kiểm tra remote tương ứng.
-- **Artifact cài bằng `mvn install`:** thường được nhận là artifact local install, khác với bản tải từ remote.
-- **Chạy `-o` offline:** Maven không được truy cập remote; nếu local thiếu điều cần thiết thì build thất bại.
+- **Complete cache, valid origin:** Maven can use the local artifact.
+- **Local `.pom` present yet `.jar` missing:** insufficient for a JAR dependency.
+- **Dependency's parent/ancestors cannot resolve:** the artifact JAR may exist while the dependency's model cannot be built.
+- **Conflicting origin metadata or cache state:** Maven needs to check the corresponding remote.
+- **Artifact installed via `mvn install`:** typically recognized as a local install artifact, distinct from remote downloads.
+- **Running `-o` offline:** Maven cannot reach remotes; if anything required is missing locally, the build fails.
 
-Đừng chỉnh tay `_remote.repositories` hoặc xóa ngẫu nhiên cache để lừa Maven nhận artifact. Hãy xác định repository thực sự phải cung cấp artifact.
+Do not manually edit `_remote.repositories` or wipe cache randomly to trick Maven into accepting an artifact. Identify which repository must actually supply the artifact.
 
-## 4. Thứ tự các remote repository mà Maven xem xét
+## 4. Order of remote repositories Maven considers
 
-Theo hướng dẫn **Setting up Multiple Repositories** của Apache Maven, khi cần lấy artifact từ remote, Maven xem xét các địa chỉ repository theo thứ tự ưu tiên cấu hình (sau khi đã xử lý project model và active profiles):
+Per Apache Maven's **Setting up Multiple Repositories** guide, when fetching artifacts from remotes, Maven considers repository addresses in configuration precedence order (after processing the project model and active profiles):
 
-1. **Effective settings**: cấu hình từ global `settings.xml` và user `settings.xml`.
-2. **Local effective build POM**: `pom.xml` đang build, các parent POM theo chuỗi kế thừa, rồi **Super POM**.
-3. **Effective POMs nằm trên dependency path** dẫn tới artifact cần resolve.
+1. **Effective settings**: configuration from global `settings.xml` and user `settings.xml`.
+2. **Local effective build POM**: the `pom.xml` being built, parent POMs up the inheritance chain, then **Super POM**.
+3. **Effective POMs along the dependency path** leading to the artifact being resolved.
 
-Ở mỗi nguồn cấu hình, **repositories trong những profile được kích hoạt** được xem xét theo cơ chế thứ tự profile của Maven. Các cấu hình cùng ID được hợp nhất/ghi đè theo quy tắc effective model, nên đừng hiểu đơn giản rằng Maven cứ nối mọi danh sách XML nguyên trạng rồi gọi tất cả.
+Within each configuration source, **repositories in active profiles** are evaluated according to Maven's profile ordering rules. Configurations sharing an ID are merged/overridden under effective model rules, so do not simply assume Maven concatenates every XML list verbatim and queries them all.
 
-**Trước khi gửi request tải từ một repository, Maven áp dụng cấu hình mirror**. Do đó thứ tự cấu hình logic và URL HTTP(S) thực sự được gọi **có thể khác nhau**.
+**Before sending a download request to a repository, Maven applies mirror configuration**. Therefore, the logical configuration order and the actual HTTP(S) URLs called **can differ**.
 
-Ví dụ:
+Example:
 
 ```text
 Effective repository candidate list:
@@ -135,17 +135,17 @@ Actual remote endpoint for both candidates:
   https://repo.example.invalid/repository/maven-group/
 ```
 
-Trong trường hợp này, việc sửa `<url>` của `central` trong POM mà bỏ qua `mirrorOf="*"` có thể không thay đổi URL mà Maven sử dụng để tải.
+In this situation, editing `central`'s `<url>` in the POM while ignoring `mirrorOf="*"` may not change the URL Maven actually uses for downloads.
 
-### 4.1. Super POM và Maven Central
+### 4.1. Super POM and Maven Central
 
-Nếu project không khai repository bổ sung và không có mirror ghi đè, Maven sử dụng repository mặc định từ **Super POM**, thường được nhận diện bởi ID `central` và URL Maven Central. Nhưng một doanh nghiệp có thể cấu hình mirror bắt toàn bộ request qua proxy/nội bộ.
+If a project declares no extra repositories and no mirror overrides it, Maven uses the default repository from the **Super POM**, typically identified by ID `central` and the Maven Central URL. Yet an enterprise may configure a mirror routing all requests through an internal proxy.
 
-**Không nên kết luận “Maven đang kết nối trực tiếp Maven Central” chỉ vì error/log chứa repository ID `central`.** Hãy kiểm tra mirror selection và URL thực tế. Với Maven hiện đại, HTTPS là mặc định phù hợp; đừng cấu hình lại thành HTTP không bảo mật để khắc phục lỗi TLS.
+**Do not conclude "Maven is connecting directly to Maven Central" merely because errors/logs mention repository ID `central`.** Check mirror selection and the actual URL. In modern Maven, HTTPS is the proper default; never reconfigure to insecure HTTP to work around TLS errors.
 
-### 4.2. Repository trong settings khác repository trong POM thế nào?
+### 4.2. How do repositories in settings differ from repositories in a POM?
 
-Trong POM, project có thể khai:
+In a POM, a project might declare:
 
 ```xml
 <repositories>
@@ -156,7 +156,7 @@ Trong POM, project có thể khai:
 </repositories>
 ```
 
-Đây là **đoạn POM minh họa**, không phải địa chỉ có thật. Trong `settings.xml`, repository có thể xuất hiện **bên trong một profile**:
+This is an **illustrative POM snippet**, not a live address. In `settings.xml`, repositories can appear **inside a profile**:
 
 ```xml
 <profiles>
@@ -175,11 +175,11 @@ Trong POM, project có thể khai:
 </activeProfiles>
 ```
 
-Đây là **đoạn trích bên trong `<settings>`**. Một profile **không active** có thể khiến repository bạn nhìn thấy trong file settings **không tham gia resolution**.
+This is a **snippet inside `<settings>`**. An **inactive** profile can prevent a repository visible in the settings file from participating in resolution.
 
-Maven sử dụng **repository ID** để nhận diện repository trong metadata/cấu hình; mỗi ID cần được quản lý nhất quán. Nếu POM và settings dùng cùng ID, effective settings có thể thay thế repository trong POM theo cơ chế ưu tiên của Maven. Cần nhìn **effective settings/POM** thay vì chỉ đọc XML nguồn.
+Maven uses **repository ID** to identify repositories in metadata/configuration; each ID should be managed consistently. If POM and settings share an ID, effective settings may override the POM's repository per Maven precedence rules. Inspect **effective settings/POM** instead of reading only raw XML sources.
 
-### 4.3. Lệnh quan sát nguồn cấu hình
+### 4.3. Commands to inspect configuration sources
 
 ```bash
 mvn help:active-profiles
@@ -187,15 +187,15 @@ mvn help:effective-settings
 mvn help:effective-pom -Dverbose
 ```
 
-- `help:active-profiles`: profile nào đang hoạt động.
-- `help:effective-settings`: cấu hình settings Maven đã hợp nhất, bao gồm mirror, profiles, servers và repository liên quan.
-- `help:effective-pom -Dverbose`: POM hiệu lực, có thể thêm chú thích nguồn cho các phần của model tùy version Help Plugin.
+- `help:active-profiles`: which profiles are currently active.
+- `help:effective-settings`: merged Maven settings configuration, including mirrors, profiles, servers, and related repositories.
+- `help:effective-pom -Dverbose`: effective POM, potentially adding source annotations for model sections depending on Help Plugin version.
 
-**Lưu ý bảo mật:** effective settings và log debug có thể chứa thông tin cấu hình nhạy cảm; các plugin/phiên bản có thể ẩn password theo cách khác nhau. Không gửi output nguyên văn lên ticket/public chat khi chưa redact credentials/token/URL chứa thông tin xác thực.
+**Security note:** effective settings and debug logs can expose sensitive configuration; plugins/versions may mask passwords differently. Never post raw output to tickets/public chats without redacting credentials/tokens/URLs containing auth details.
 
-## 5. Mirror: nguồn gây bất ngờ phổ biến nhất
+## 5. Mirrors: the most common source of surprises
 
-Mirror được cấu hình **trong settings**, không phải trong POM của thư viện:
+Mirrors are configured **in settings**, not inside a library's POM:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
@@ -211,24 +211,24 @@ Mirror được cấu hình **trong settings**, không phải trong POM của th
 </settings>
 ```
 
-**Đây chỉ là settings mẫu minh họa**: domain `repo.example.invalid` không hoạt động. Nếu dùng nguyên mẫu, mọi request bị chuyển về URL giả và build thật sẽ lỗi. Hãy thay bằng repository manager thật do tổ chức quản lý.
+**This is only an illustrative sample settings file**: the `repo.example.invalid` domain does not work. If used verbatim, all requests redirect to the fake URL and real builds will fail. Replace it with an actual repository manager governed by your organization.
 
-Ý nghĩa:
+Meaning:
 
-- `id`: ID của **mirror endpoint** thực sự.
-- `url`: nơi Maven gửi request sau khi áp dụng mirror.
-- `mirrorOf=*`: mirror cho tất cả repository ID đủ điều kiện.
-- `mirrorOf=central`: mirror riêng cho repository có ID `central`.
-- `mirrorOf=external:*`: bắt các repository không thuộc localhost hoặc file-based.
-- `mirrorOf=*,!internal-staging`: bắt mọi repository trừ `internal-staging`.
+- `id`: ID of the actual **mirror endpoint**.
+- `url`: where Maven sends requests after applying the mirror.
+- `mirrorOf=*`: mirrors all eligible repository IDs.
+- `mirrorOf=central`: mirrors only the repository with ID `central`.
+- `mirrorOf=external:*`: catches repositories that are neither localhost nor file-based.
+- `mirrorOf=*,!internal-staging`: catches all repositories except `internal-staging`.
 
-Đặt **một** mirror cho một repository trong một lần resolution, không phải “mirror A lỗi thì thử mirror B như hai remote bình thường”. Nếu bạn muốn gộp nhiều nguồn, sử dụng **repository manager group/proxy** được cấu hình upstream đúng cách.
+**One** mirror is assigned to a repository during a resolution pass, not "if mirror A fails, try mirror B like two normal remotes". If you want to combine multiple sources, use a **repository manager group/proxy** properly configured upstream.
 
-### 5.1. Khi nhiều mirror cùng khớp
+### 5.1. When multiple mirrors match
 
-Maven tìm **mirror có `mirrorOf` khớp chính xác repository ID** trước. Nếu không có exact match, nó chọn **mirror đầu tiên** khớp theo quy tắc wildcard/list, vì vậy **thứ tự khai mirrors trong settings có ý nghĩa**.
+Maven searches for a **mirror whose `mirrorOf` exactly matches the repository ID** first. If there is no exact match, it selects the **first mirror** matching by wildcard/list rules, so **declaration order of mirrors in settings matters**.
 
-Ví dụ:
+Example:
 
 ```xml
 <mirrors>
@@ -245,11 +245,11 @@ Ví dụ:
 </mirrors>
 ```
 
-Đây là đoạn settings minh họa. Với repository ID `central`, mirror có exact match `central-proxy` được ưu tiên hơn wildcard `all-proxy` dù xuất hiện sau.
+This is an illustrative settings snippet. For repository ID `central`, the exact-match mirror `central-proxy` takes precedence over wildcard `all-proxy` even though it appears afterward.
 
-### 5.2. Credentials phải khớp ID endpoint thực tế
+### 5.2. Credentials must match the actual endpoint ID
 
-Nếu Maven dùng mirror `corporate-group` và repository đó cần xác thực, credentials trong `settings.xml` thường phải được cấu hình dưới `<servers><server><id>corporate-group</id>`. Chỉ cấu hình server ID của repository gốc có thể không đủ sau khi nó được mirror.
+If Maven uses mirror `corporate-group` and that repository requires authentication, credentials in `settings.xml` usually must be configured under `<servers><server><id>corporate-group</id>`. Configuring only the server ID of the original repository may be insufficient once mirrored.
 
 ```xml
 <servers>
@@ -261,21 +261,21 @@ Nếu Maven dùng mirror `corporate-group` và repository đó cần xác thực
 </servers>
 ```
 
-Đây là **đoạn settings**, biến môi trường phải được CI/terminal cung cấp thực. Không commit plaintext token/password vào POM, script hoặc repository Git. Khác biệt giữa 401 (chưa xác thực đúng) và 403 (thường là không đủ quyền/policy) phải được kiểm tra cùng server ID và quyền của token.
+This is a **settings snippet**; environment variables must actually be supplied by CI/terminal. Never commit plaintext tokens/passwords to POMs, scripts, or Git repositories. Distinguish 401 (unauthenticated/wrong credentials) from 403 (typically insufficient permissions/policy) together with server ID and token scopes.
 
-### 5.3. Maven 3.8.1+ và HTTP blocker
+### 5.3. Maven 3.8.1+ and the HTTP blocker
 
-Các bản Maven 3.8.1+ thường có cấu hình chặn những repository HTTP bên ngoài (không an toàn), khiến log nhắc `maven-default-http-blocker`/`Blocked mirror for repositories`. Đây không phải dấu hiệu artifact chắc chắn không tồn tại. **Sửa repository URL thành HTTPS hoặc cấu hình proxy an toàn**; không vô hiệu hóa xác minh TLS/HTTP blocker chỉ để build chạy.
+Maven 3.8.1+ distributions typically include default configuration blocking external (insecure) HTTP repositories, causing logs to mention `maven-default-http-blocker`/`Blocked mirror for repositories`. This is not proof the artifact does not exist. **Fix the repository URL to HTTPS or configure a secure proxy**; never disable TLS verification or the HTTP blocker just to get a build passing.
 
-## 6. Dependency repository, plugin repository và nơi deploy là ba khái niệm khác nhau
+## 6. Dependency repositories, plugin repositories, and deploy targets are three distinct concepts
 
-| Cấu hình | Dùng cho | Không nên lẫn với |
+| Configuration | Used for | Do not confuse with |
 | --- | --- | --- |
-| `<repositories>` | Tìm project dependencies và metadata thích hợp | Plugin repository |
-| `<pluginRepositories>` | Tìm Maven build plugins/metadata plugin | Dependency repository |
-| `<distributionManagement>` | Chỉ nơi **upload/deploy** artifact khi phát hành | Nơi Maven tự động tải dependency |
+| `<repositories>` | Finding project dependencies and relevant metadata | Plugin repositories |
+| `<pluginRepositories>` | Finding Maven build plugins and plugin metadata | Dependency repositories |
+| `<distributionManagement>` | Specifying where to **upload/deploy** artifacts on publish | Where Maven automatically downloads dependencies |
 
-Ví dụ dự án cần cả dependency từ private repo và plugin nội bộ:
+Example of a project needing both dependencies from a private repo and an internal plugin:
 
 ```xml
 <repositories>
@@ -293,23 +293,23 @@ Ví dụ dự án cần cả dependency từ private repo và plugin nội bộ:
 </pluginRepositories>
 ```
 
-Đây là **hai đoạn POM minh họa**, cần đặt trong POM hoàn chỉnh. Nếu lỗi `PluginResolutionException` cho compiler/plugin khác, hãy kiểm tra `pluginRepositories`, mirror và plugin version chứ không chỉ `repositories`.
+These are **two illustrative POM fragments**, meant to live inside a complete POM. On `PluginResolutionException` for compiler or another plugin, inspect `pluginRepositories`, mirrors, and plugin versions—not only `repositories`.
 
-**`distributionManagement` không phải nơi bổ sung repository tải dependency.** Một POM khai URL publish chỉ giúp Deploy Plugin xác định đích phát hành; nó không tự bảo đảm Maven sẽ tìm thấy các artifact ở URL ấy khi build.
+**`distributionManagement` does not add a dependency download repository.** A POM declaring a publish URL only tells Deploy Plugin where to publish; it does not make Maven search that URL during builds.
 
-### Lỗi “No plugin found for prefix ...”
+### "No plugin found for prefix ..." error
 
-Ngoài việc resolve plugin artifact, cú pháp viết tắt `mvn myplugin:goal` còn có thể cần **plugin prefix metadata** và plugin group configuration. Nếu plugin được triển khai nội bộ, hãy kiểm tra `pluginGroups` trong settings, plugin repositories và metadata, hoặc gọi goal bằng **tọa độ đầy đủ**:
+Besides resolving the plugin artifact, shorthand syntax `mvn myplugin:goal` can require **plugin prefix metadata** and plugin group configuration. For internally deployed plugins, check `pluginGroups` in settings, plugin repositories, and metadata, or invoke the goal with **full coordinates**:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ```
 
-Việc ghi đầy đủ `groupId:artifactId:version:goal` giúp tránh lỗi **prefix lookup**, nhưng Maven vẫn phải resolve plugin version và phụ thuộc của plugin.
+Writing out full `groupId:artifactId:version:goal` avoids **prefix lookup** errors, yet Maven still must resolve the plugin version and its plugin dependencies.
 
-## 7. POM, JAR và metadata: Maven tải những file nào?
+## 7. POM, JAR, and metadata: which files does Maven download?
 
-Tọa độ artifact Maven được dùng để tạo path theo quy ước. Ví dụ:
+Maven artifact coordinates are used to derive paths by convention. For example:
 
 ```text
 GAV:
@@ -325,13 +325,13 @@ Expected artifacts:
   commons-lang3-3.14.0.jar
 ```
 
-`.pom` mô tả project và dependencies, `.jar` chứa bytecode/resources. Một dependency `type=pom` thì cần POM artifact, không nhất thiết có JAR tương ứng. Nếu artifact dùng `classifier` như `tests` hoặc `sources`, Maven cần file với classifier ấy; **JAR không classifier không thay thế được artifact classifier bị thiếu**.
+`.pom` describes the project and dependencies; `.jar` contains bytecode/resources. A `type=pom` dependency requires the POM artifact and does not necessarily have a corresponding JAR. If an artifact uses a `classifier` like `tests` or `sources`, Maven needs the file with that classifier; **a JAR without a classifier does not substitute for a missing classified artifact**.
 
-### 7.1. Metadata dùng cho việc gì?
+### 7.1. What is metadata used for?
 
-Các file như `maven-metadata.xml` giúp Maven hoặc repository resolver tìm thông tin version/snapshot, phiên bản timestamped của snapshot, v.v. Với release version cố định, Maven thường có thể dựng path trực tiếp tới POM/JAR. Nhưng với `1.2.0-SNAPSHOT`, metadata remote có vai trò xác định snapshot build cụ thể.
+Files such as `maven-metadata.xml` help Maven or repository resolvers find version/snapshot information, timestamped snapshot builds, etc. For a fixed release version, Maven can usually build the direct path to the POM/JAR. For `1.2.0-SNAPSHOT`, however, remote metadata determines the concrete snapshot build.
 
-Snapshot thường phát hành ở dạng timestamped artifacts trên remote repo, ví dụ ý niệm:
+Snapshots are normally published as timestamped artifacts on remote repos, conceptual example:
 
 ```text
 1.2.0-SNAPSHOT/
@@ -340,11 +340,11 @@ Snapshot thường phát hành ở dạng timestamped artifacts trên remote rep
   sample-lib-1.2.0-20261015.091122-3.jar
 ```
 
-Đây chỉ là tên minh họa. Không sửa tay metadata rồi tin Maven đã có phiên bản snapshot mới. Dùng quy trình publish đúng và kiểm tra metadata trên repository manager.
+These are illustrative names only. Never hand-edit metadata believing Maven now has a new snapshot version. Use proper publishing workflows and inspect metadata on the repository manager.
 
-### 7.2. Release và snapshot policies
+### 7.2. Release and snapshot policies
 
-Repository có thể quy định tải release, snapshot và update policy riêng. Ví dụ:
+Repositories can configure separate release, snapshot, and update policies. Example:
 
 ```xml
 <repositories>
@@ -362,13 +362,13 @@ Repository có thể quy định tải release, snapshot và update policy riên
 </repositories>
 ```
 
-Đây là **đoạn POM chỉ để giải thích**, URL phải được thay. Với cấu hình này, repository chỉ cho phép tìm snapshots, không phải release thông thường. Nếu khai `<version>2.0.0</version>` nhưng chỉ mở snapshot repo, Maven có thể không tìm được dù server còn hoạt động.
+This is an **explanatory POM snippet only**; the URL must be replaced. With this config, the repository allows only snapshots, not normal releases. If you declare `<version>2.0.0</version>` while enabling only a snapshot repo, Maven may fail to find it even though the server is up.
 
-Các giá trị `updatePolicy` phổ biến: `always`, `daily` (thường là mặc định), `interval:X` (phút), `never`. Chúng ảnh hưởng thời điểm Maven kiểm tra lại metadata/artifact theo quy tắc tương ứng; **không bảo đảm server có phiên bản mới** hoặc cho phép bỏ qua lỗi quyền mạng.
+Common `updatePolicy` values: `always`, `daily` (usually the default), `interval:X` (minutes), `never`. They control when Maven re-checks metadata/artifacts per rules; **they do not guarantee the server has a new version** or bypass network/permission errors.
 
-## 8. Negative cache: vì sao kho đã có artifact mà Maven vẫn báo “previous attempt”?
+## 8. Negative cache: why does Maven report "previous attempt" even when the repo has the file?
 
-Khi Maven từng thử tải một artifact/metadata và nhận **không tìm thấy**, Maven Resolver có thể ghi trạng thái lỗi vào local repository, thường qua file hậu tố:
+When Maven previously tried downloading an artifact/metadata and received **not found**, Maven Resolver can record the failure state in the local repository, often via suffix files:
 
 ```text
 commons-lang3-3.14.0.jar.lastUpdated
@@ -376,9 +376,9 @@ commons-lang3-3.14.0.pom.lastUpdated
 maven-metadata-<repoId>.xml.lastUpdated
 ```
 
-Tên metadata và layout cụ thể tùy loại artifact/Resolver version. Dấu `.lastUpdated` có thể lưu thông tin request/lỗi và thời điểm kiểm tra lại. Nếu lỗi bị cache, một lần build sau có thể không truy cập network cho tới khi hết update interval hoặc có yêu cầu cập nhật cưỡng bức.
+Exact metadata names and layout vary by artifact type and Resolver version. `.lastUpdated` markers can store request/error info and re-check timestamps. While the failure is cached, a later build may skip hitting the network until the update interval elapses or updates are forced.
 
-Ví dụ message:
+Example message:
 
 ```text
 ... was not found in https://repo.example.invalid/... during a previous attempt.
@@ -386,51 +386,51 @@ This failure was cached in the local repository and resolution is not reattempte
 until the update interval ... has elapsed or updates are forced
 ```
 
-Phân biệt ít nhất hai loại nguyên nhân:
+Distinguish at least two root causes:
 
-1. **Artifact thực sự không tồn tại** (tọa độ/version/classifier sai hoặc chưa publish) — retry bao nhiêu lần cũng không tạo ra artifact.
-2. **Kết quả “không tìm thấy” cũ** — artifact mới được publish sau lần thử trước, nhưng Maven chưa kiểm tra lại do cache.
+1. **The artifact genuinely does not exist** (wrong coordinates/version/classifier or never published) — retrying any number of times will not create the artifact.
+2. **A stale "not found" result** — the artifact was published after the previous attempt, yet Maven has not re-checked due to caching.
 
-Theo tài liệu Maven Resolver, Maven 3 cache lỗi loại *not found* trong local repository, còn lỗi transfer/auth/timeout thuộc loại khác và không mặc nhiên được xử lý giống negative cache. Chính sách cụ thể có thể thay đổi theo Maven/Resolver version.
+Per Maven Resolver documentation, Maven 3 caches *not found* failures in the local repository, whereas transfer/auth/timeout errors belong to a different class and are not by default handled identically to negative caching. Exact policy can vary by Maven/Resolver version.
 
-### `-U` làm gì?
+### What does `-U` do?
 
 ```bash
 mvn -U clean package
 ```
 
-`-U` yêu cầu Maven buộc kiểm tra cập nhật snapshots và những release bị thiếu theo hành vi CLI phiên bản Maven; nó thường hữu ích khi bạn vừa publish artifact mà Maven vẫn giữ kết quả not-found cũ.
+`-U` tells Maven to force checking for snapshot updates and missing releases per Maven CLI version behavior; it is often helpful right after you publish an artifact while Maven still holds a stale not-found cache.
 
-**`-U` không phải lệnh thần kỳ:**
+**`-U` is not a magic wand:**
 
-- Không sửa tọa độ GAV sai.
-- Không mở khóa token hết hạn/401/403.
-- Không bỏ qua TLS/certificate.
-- Không sửa mirror trỏ sai URL.
-- Không tự tạo artifact chưa được publish.
-- Không bảo đảm thay thế một release JAR đã cache hợp lệ bằng nội dung release khác: **không nên overwrite release bất biến**.
+- It does not fix wrong GAV coordinates.
+- It does not unlock expired tokens or 401/403 errors.
+- It does not bypass TLS/certificates.
+- It does not fix a mirror pointing to the wrong URL.
+- It does not create an unpublished artifact.
+- It does not replace a validly cached release JAR with different release content: **immutable releases must not be overwritten**.
 
-Nếu `-U` vẫn lỗi, hãy đi tiếp tới repository ID/URL, policy, metadata, quyền và log, không chạy `-U` liên tục.
+If `-U` still fails, move on to repository IDs/URLs, policies, metadata, permissions, and logs instead of running `-U` repeatedly.
 
-### `-o` và offline mode
+### `-o` and offline mode
 
 ```bash
 mvn -o clean package
 ```
 
-`-o` nghĩa là **offline**: Maven không dùng mạng để tải artifact/plugin/metadata thiếu. Nếu local repo chưa có dependencies hoặc plugins, lỗi trong offline mode là điều dự kiến. Đừng chẩn đoán “Maven Central bị hỏng” từ một command đang chạy `-o`.
+`-o` means **offline**: Maven will not use the network to download missing artifacts/plugins/metadata. If the local repo lacks required dependencies or plugins, failure in offline mode is expected. Do not diagnose "Maven Central is broken" from a command run with `-o`.
 
-### Không xóa toàn bộ `~/.m2/repository` một cách vội vàng
+### Do not hastily delete all of `~/.m2/repository`
 
-Lệnh xóa trọn local repository có thể làm mất hàng GB cache, các artifact nội bộ chỉ cài bằng `mvn install` và khiến mọi build tải lại. Khi cần thử với cache sạch để cô lập lỗi, ưu tiên **local repo riêng cho lệnh test** hoặc chỉ can thiệp tới GAV cụ thể theo quy trình được cho phép.
+Wiping the entire local repository discards gigabytes of cache, wipes internal artifacts installed solely with `mvn install`, and forces every build to re-download. To test with a clean cache and isolate an error, prefer a **dedicated local repo for the test command** or target only the specific GAV through authorized workflows.
 
-## 9. Thực hành Java 17: resolve một dependency thật từ Maven Central
+## 9. Java 17 hands-on: resolving a real dependency from Maven Central
 
-Ví dụ này dùng một artifact công khai ổn định để bạn có thể đối chiếu cache, POM/JAR, dependency graph và cách Maven tải file.
+This example uses a stable public artifact so you can inspect caching, POM/JAR, the dependency graph, and how Maven downloads files.
 
-**Yêu cầu:** JDK 17+, Maven 3.6.3+ (phù hợp với Compiler Plugin bên dưới), internet hoặc repository manager có proxy Maven Central; nếu network bị chặn, phải dùng mirror hợp lệ. Ví dụ dùng `org.apache.commons:commons-lang3:3.14.0`.
+**Requirements:** JDK 17+, Maven 3.6.3+ (compatible with Compiler Plugin below), Internet access or a repository manager proxying Maven Central; if direct Internet is blocked, a valid mirror must be configured. The example uses `org.apache.commons:commons-lang3:3.14.0`.
 
-### 9.1. Tạo project
+### 9.1. Create the project
 
 ```text
 repo-lookup-demo/
@@ -481,7 +481,7 @@ File `pom.xml`:
 </project>
 ```
 
-Không khai `<repositories>` bổ sung: với cấu hình Maven thông thường, Super POM cung cấp Maven Central; nếu máy bạn cấu hình mirror công ty thì Maven sẽ dùng endpoint mirror tương ứng.
+No extra `<repositories>` declared: in standard Maven configuration, the Super POM supplies Maven Central; if your machine configures a corporate mirror, Maven will use that mirror endpoint.
 
 File `src/main/java/demo/App.java`:
 
@@ -501,9 +501,9 @@ public final class App {
 }
 ```
 
-### 9.2. Build và quan sát dependency tree
+### 9.2. Build and inspect the dependency tree
 
-Từ `repo-lookup-demo/`:
+From `repo-lookup-demo/`:
 
 ```bash
 mvn -version
@@ -511,47 +511,47 @@ mvn -B -ntp -U clean package
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ```
 
-Giải thích các tùy chọn:
+Option explanations:
 
-- `-B`: batch mode, không hỏi tương tác.
-- `-ntp`: không in tiến độ tải transfer, giúp log dễ đọc.
-- `-U`: ép kiểm tra cập nhật theo quy tắc Maven, có ích trong bài quan sát cache.
-- `clean package`: xóa output build rồi compile/package; không deploy artifact.
-- `dependency:tree`: xem dependency thực tế đã resolve trong project.
+- `-B`: batch mode, non-interactive.
+- `-ntp`: suppresses transfer progress bars, keeping logs readable.
+- `-U`: forces update checks per Maven rules, useful in a cache-observation exercise.
+- `clean package`: cleans build outputs then compiles/packages; does not deploy artifacts.
+- `dependency:tree`: inspects dependencies actually resolved in the project.
 
-Trong dependency tree, tìm `org.apache.commons:commons-lang3:jar:3.14.0:compile`. Maven cũng cần resolve các **plugin build** (compiler, jar, resources...) để tạo JAR, vì vậy log có thể chứa request tới nhiều artifact khác ngoài dependency của ứng dụng.
+In the dependency tree, look for `org.apache.commons:commons-lang3:jar:3.14.0:compile`. Maven also resolves **build plugins** (compiler, jar, resources, etc.) to produce the JAR, so logs may show requests for many artifacts beyond the application's dependencies.
 
-### 9.3. Chạy ứng dụng với classpath đúng
+### 9.3. Run the application with the proper classpath
 
-Để tránh phụ thuộc đường dẫn `~/.m2` của từng máy, dùng Maven Dependency Plugin copy dependencies sang `target/dependency`:
+To avoid relying on `~/.m2` paths on individual machines, use Maven Dependency Plugin to copy dependencies to `target/dependency`:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target/dependency
 ```
 
-Sau đó trên Linux/macOS (Bash):
+Then on Linux/macOS (Bash):
 
 ```bash
 java -cp "target/classes:target/dependency/*" demo.App
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 java -cp "target\classes;target\dependency\*" demo.App
 ```
 
-**Stdout chính xác từ `App.main`:**
+**Exact stdout from `App.main`:**
 
 ```text
 Repo lookup OK: Artifact resolved
 ```
 
-Điều này chứng minh Maven đã resolve được `commons-lang3` và JVM có lớp `StringUtils` trên runtime classpath. JAR ứng dụng mặc định không phải fat JAR; nếu tự dùng `java -jar target/repo-lookup-demo-1.0.0.jar` mà chưa cấu hình manifest/classpath, bạn có thể gặp lỗi riêng không liên quan repository.
+This proves Maven resolved `commons-lang3` and the JVM has `StringUtils` on the runtime classpath. The default app JAR is not a fat JAR; running `java -jar target/repo-lookup-demo-1.0.0.jar` without manifest/classpath setup causes a separate error unrelated to repositories.
 
-### 9.4. Kiểm tra artifact trong local repository
+### 9.4. Verify the artifact in the local repository
 
-Với local repository mặc định, bạn thường thấy:
+With the default local repository, you typically see:
 
 ```text
 ~/.m2/repository/org/apache/commons/commons-lang3/3.14.0/
@@ -559,64 +559,64 @@ Với local repository mặc định, bạn thường thấy:
   commons-lang3-3.14.0.jar
 ```
 
-Có thể kiểm tra JAR chứa class thật:
+You can inspect the JAR to confirm it holds real classes:
 
 ```bash
 jar tf target/dependency/commons-lang3-3.14.0.jar
 ```
 
-Tìm entry `org/apache/commons/lang3/StringUtils.class`. Cách này phân biệt “artifact JAR thực sự chứa API” với trường hợp build chỉ tải POM metadata mà không có bytecode mong muốn.
+Look for entry `org/apache/commons/lang3/StringUtils.class`. This separates "an artifact JAR actually containing the API" from cases where a build downloaded only POM metadata without the expected bytecode.
 
-### 9.5. Tái hiện resolution bằng local repo riêng (tùy chọn)
+### 9.5. Reproduce resolution with an isolated local repo (optional)
 
-Nếu muốn phân biệt lỗi do cache cũ hay do remote, tạo **một local repository thử nghiệm riêng** thay vì xóa `~/.m2/repository`. Đứng tại `repo-lookup-demo/`:
+To separate stale cache issues from remote issues, create a **dedicated test local repository** instead of deleting `~/.m2/repository`. From `repo-lookup-demo/`:
 
 ```bash
 mvn -B -ntp -U -Dmaven.repo.local=./sandbox-m2 clean package
 ```
 
-`sandbox-m2` là đường dẫn **tương đối**; Maven sẽ dùng nó làm local repository của invocation này. Vì chưa có cache, việc resolve sẽ phụ thuộc remote network/mirror thực tế, bao gồm cả các plugin cần cho build. Thư mục này không phải file output của Maven thông thường, nên hãy đưa `sandbox-m2/` vào `.gitignore` trong project thử nghiệm và xóa nó theo quy trình dọn dẹp khi không còn cần. Không sử dụng kiểu kiểm tra này trên CI có dung lượng hạn chế nếu không cần thiết.
+`sandbox-m2` is a **relative** path; Maven uses it as the local repository for this invocation. Since it has no cache yet, resolution depends on the actual remote network/mirror, including build plugins. This directory is not standard Maven build output, so add `sandbox-m2/` to `.gitignore` in the test project and remove it per cleanup rules when no longer needed. Avoid this check on disk-constrained CI runners unless necessary.
 
-**Diễn giải kết quả:**
+**Interpreting results:**
 
-- Repo cũ build được, repo riêng không build được: có khả năng remote/mirror/auth/network đang có vấn đề nhưng cache cũ che lỗi.
-- Repo riêng build được, repo cũ không build được: cần điều tra cache/source tracking hoặc trạng thái artifact trong local repo cũ.
-- Cả hai lỗi giống nhau: kiểm tra GAV, mirror, quyền, TLS và repository thực tế.
+- Old repo builds, isolated repo fails: remote/mirror/auth/network likely has an issue masked by the old cache.
+- Isolated repo builds, old repo fails: investigate cache/origin tracking or artifact state inside the old local repo.
+- Both fail identically: check GAV, mirrors, permissions, TLS, and the actual repository.
 
-Đây là một kỹ thuật chẩn đoán, không phải bằng chứng tự động rằng lỗi 100% nằm ở cache.
+This is a diagnostic technique, not automatic proof the bug is 100% in the cache.
 
-## 10. Chẩn đoán theo thứ tự: từ dễ xác minh tới khó
+## 10. Ordered diagnostics: from easiest checks to deeper ones
 
-### Bước 1 — chép chính xác tọa độ artifact lỗi
+### Step 1 — copy the exact failing artifact coordinates
 
-Log có thể viết:
+Logs might say:
 
 ```text
 Failed to read artifact descriptor for
 dev.company:private-client:jar:2.5.0
 ```
 
-Điều này gợi ý POM/artifact descriptor/parent của dependency có vấn đề, **không nhất thiết chỉ thiếu JAR chính**.
+This hints that the dependency's POM/artifact descriptor/parent has an issue, **not necessarily only a missing main JAR**.
 
-Xác minh:
+Verify:
 
-- `groupId` đúng chưa (ví dụ `com.acme` khác `org.acme`)?
-- `artifactId` có typo hoặc đổi tên artifact không?
-- `version` có thực sự được phát hành không?
-- `-SNAPSHOT` có đi nhầm release repository?
-- `type=pom` hay `jar`? Có classifier `tests`/`sources` không?
-- Có biến/property chưa resolve như `${revision}`, profile hoặc BOM đang quản lý version không?
-- Lỗi xuất phát từ project dependency, Maven plugin, parent POM hay BOM import?
+- Is `groupId` right (e.g., `com.acme` vs. `org.acme`)?
+- Is there a typo or rename in `artifactId`?
+- Has `version` actually been released?
+- Did `-SNAPSHOT` mistakenly hit a release repository?
+- `type=pom` or `jar`? Is there a `tests`/`sources` classifier?
+- Is an unresolved property like `${revision}`, profile, or BOM managing the version?
+- Did the error come from a project dependency, Maven plugin, parent POM, or imported BOM?
 
-**Thử một artifact cụ thể** bằng Dependency Plugin khi plugin có thể resolve:
+**Test a specific artifact** with Dependency Plugin when plugins can resolve:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get -Dartifact=org.apache.commons:commons-lang3:3.14.0 -Dtransitive=false
 ```
 
-`-Dtransitive=false` chỉ yêu cầu lấy artifact mục tiêu, không test toàn bộ dependency graph của ứng dụng. Với parent/BOM kiểu POM, có thể chỉ định type `pom` ở tọa độ artifact (theo tài liệu plugin). Nếu goal này lỗi vì **chính Maven Dependency Plugin không tải được**, hãy xử lý plugin repositories trước.
+`-Dtransitive=false` requests only the target artifact rather than testing the application's entire dependency graph. For parent/BOM POMs, specify type `pom` in the artifact coordinate (per plugin docs). If this goal fails because **Maven Dependency Plugin itself cannot download**, fix `pluginRepositories` first.
 
-### Bước 2 — kiểm tra chính xác project và profile
+### Step 2 — verify the exact project and profiles
 
 ```bash
 mvn -version
@@ -625,55 +625,55 @@ mvn help:effective-settings
 mvn help:effective-pom -Dverbose
 ```
 
-Nếu đang đứng ở repository root nhiều module, dùng `mvn -f path/to/pom.xml ...` để lấy **đúng** effective POM. Đặc biệt, profile trong settings có thể chỉ active trên CI, còn local IDE không active; hai môi trường do đó nhìn thấy hai danh sách repository khác nhau.
+When standing at a multi-module repository root, pass `mvn -f path/to/pom.xml ...` to inspect the **right** effective POM. In particular, a settings profile might be active only on CI and not in a local IDE; the two environments then see two different repository lists.
 
-Xác minh Maven đang dùng đúng `user.home` và `settings.xml` nào. Trong container/CI, `HOME`, thư mục làm việc, Maven Wrapper và `-s /path/to/settings.xml` có thể khác laptop.
+Verify which `user.home` and `settings.xml` Maven is using. Inside containers/CI, `HOME`, working directory, Maven Wrapper, and `-s /path/to/settings.xml` can differ from a laptop.
 
-### Bước 3 — xem mirror trước khi đổ lỗi cho repository trong POM
+### Step 3 — inspect mirrors before blaming POM repositories
 
-Nếu effective settings có `<mirrors>`, xác định **ID/URL cuối cùng** mà request được gửi đến. Mirror `*` có thể bắt cả `central` và repository riêng; nếu mirror đó không có proxy upstream phù hợp, artifact public/private đều có thể trả 404.
+If effective settings have `<mirrors>`, determine the **final ID/URL** requests are routed to. A `*` mirror can capture both `central` and private repositories; if that mirror lacks the needed upstream proxy, both public and private artifacts can return 404.
 
-Đừng thêm hàng loạt `<repository>` vào POM chỉ vì request đang bị một mirror bắt tất cả. Sửa **repository manager group/mirror configuration** đúng thẩm quyền, hoặc xác định ngoại lệ `mirrorOf` có chủ đích.
+Do not pile `<repository>` entries into the POM when requests are already captured by a catch-all mirror. Fix the **repository manager group/mirror configuration** through proper channels, or define an intentional `mirrorOf` exclusion.
 
-### Bước 4 — xem release/snapshot policy và quyền
+### Step 4 — inspect release/snapshot policies and permissions
 
-Một artifact release `2.0.0` không được mong đợi tồn tại trong kho chỉ phục vụ snapshot; artifact `2.0.1-SNAPSHOT` cần snapshot repository/metadata phù hợp.
+A release artifact `2.0.0` is not expected in a snapshot-only repo; `2.0.1-SNAPSHOT` needs an appropriate snapshot repository/metadata.
 
-Nếu repository có xác thực, xác minh server ID tương ứng với endpoint **sau mirror**, token chưa hết hạn và scope đọc artifact hợp lệ. Không in token ra log để “kiểm tra cho nhanh”.
+If a repository requires auth, verify the server ID matches the **post-mirror** endpoint, the token is not expired, and read scopes cover the artifact. Never print tokens into logs "for quick debugging".
 
-### Bước 5 — phân biệt HTTP/status và vấn đề mạng
+### Step 5 — distinguish HTTP statuses and network issues
 
-| Dấu hiệu trong log | Tình huống thường gặp | Bước tiếp theo |
+| Sign in logs | Typical situation | Next step |
 | --- | --- | --- |
-| `Could not find artifact` / HTTP 404 | Tọa độ sai, version chưa phát hành, repository path/policy sai | Mở repository manager tìm đúng GAV/type/classifier; xem metadata |
-| `previous attempt ... cached` | Negative cache của lần tìm trước | Dùng `-U` một lần, rồi kiểm tra nguyên nhân thật |
-| HTTP 401 | Không có/sai credentials hoặc token hết hạn | Kiểm tra `settings.xml` server ID và phạm vi secrets |
-| HTTP 403 | Quyền/policy từ chối, đôi khi repo che 404 | Kiểm tra read permission/namespace/cấu hình proxy |
-| `Unknown host`/DNS | DNS, proxy, VPN hoặc URL sai | Kiểm tra resolver và network môi trường chạy |
-| `Connection timed out/refused` | Không truy cập được endpoint hoặc service không nghe | Kiểm tra route/firewall/proxy/endpoint |
-| `PKIX path building failed` | JVM không tin CA/certificate chain, có thể corporate proxy | Sửa trust store/CA đúng chuẩn, không tắt TLS validation |
-| `Blocked mirror for repositories` | External HTTP bị Maven blocker chính sách | Chuyển sang HTTPS/đường mirror hợp lệ |
-| `Checksum validation failed` | File tải hỏng, checksum/remote/proxy sai | Kiểm tra repository integrity, proxy/cache và nguồn artifact |
-| `PluginResolutionException` | Plugin hoặc dependency của plugin không tải được | Kiểm tra `pluginRepositories`, mirror và plugin version |
-| `Non-resolvable parent POM` | Parent `relativePath` sai hoặc remote thiếu POM | Kiểm tra parent GAV, relativePath/repository |
+| `Could not find artifact` / HTTP 404 | Wrong coordinates, unreleased version, wrong repo path/policy | Open repository manager to check exact GAV/type/classifier and metadata |
+| `previous attempt ... cached` | Negative cache from prior lookup | Run `-U` once, then inspect root cause |
+| HTTP 401 | Missing/wrong credentials or expired token | Check `settings.xml` server ID and secret scope |
+| HTTP 403 | Permission/policy denial; sometimes repo hides 404 | Check read permissions/namespace/proxy config |
+| `Unknown host`/DNS | DNS, proxy, VPN, or typo in URL | Check resolver and network of the execution environment |
+| `Connection timed out/refused` | Endpoint unreachable or service not listening | Check routing/firewall/proxy/endpoint |
+| `PKIX path building failed` | JVM does not trust CA/certificate chain (often corporate proxy) | Fix truststore/CA properly; never disable TLS validation |
+| `Blocked mirror for repositories` | External HTTP blocked by Maven policy | Switch to HTTPS or valid HTTPS mirror |
+| `Checksum validation failed` | Corrupted download, wrong remote checksum/proxy | Check repository integrity, proxy/cache, and artifact source |
+| `PluginResolutionException` | Plugin or plugin dependency failed to download | Check `pluginRepositories`, mirrors, and plugin version |
+| `Non-resolvable parent POM` | Wrong parent `relativePath` or remote missing POM | Check parent GAV, `relativePath`/repositories |
 
-Tùy repository manager, một lỗi 403 có thể được hiện thực để không tiết lộ sự tồn tại artifact; không coi mapping HTTP status là chuẩn tuyệt đối cho tất cả nhà cung cấp.
+Depending on the repository manager, a 403 may be returned intentionally to avoid leaking artifact existence; do not treat HTTP status mappings as uniform across all vendors.
 
-### Bước 6 — bật log chẩn đoán đủ dùng, bảo vệ thông tin nhạy cảm
+### Step 6 — enable just enough diagnostic logging while protecting sensitive info
 
 ```bash
 mvn -B -ntp -e clean package
 ```
 
-`-e` cho stack trace phù hợp hơn khi chỉ cần phân tích lỗi. Khi thật sự cần chi tiết Resolver:
+`-e` gives cleaner stack traces when analyzing errors. When Resolver details are truly needed:
 
 ```bash
 mvn -B -ntp -X clean package
 ```
 
-**`-X` có thể in rất nhiều thông tin**, bao gồm URL, đường dẫn, system properties, thông tin cấu hình và dữ liệu không nên gửi công khai. Chỉ dùng trong môi trường được phép, không bật trace shell `set -x` quanh secrets, luôn redact dữ liệu nhạy cảm trước khi chia sẻ log.
+**`-X` can print extensive details**, including URLs, paths, system properties, configuration, and data that should not be shared publicly. Use only in authorized environments, avoid shell `set -x` around secrets, and always redact sensitive data before sharing logs.
 
-Trong log, tìm các cụm:
+In logs, search for phrases:
 
 ```text
 Using mirror ...
@@ -684,34 +684,34 @@ Could not find artifact ...
 Resolution is not reattempted ...
 ```
 
-Mục tiêu không phải đọc từng dòng log, mà đối chiếu **artifact GAV + repository ID + URL + outcome**.
+The goal is not reading every log line, but correlating **artifact GAV + repository ID + URL + outcome**.
 
-### Bước 7 — thử lại có kiểm soát
+### Step 7 — controlled retry
 
-Nếu vừa publish một artifact trước đó chưa tồn tại:
+If a previously missing artifact was just published:
 
 ```bash
 mvn -B -ntp -U clean verify
 ```
 
-Nếu muốn thử offline xác nhận cache (chỉ có ý nghĩa sau khi đã tải đầy đủ dependencies/plugins):
+To test offline cache completeness (meaningful only after dependencies/plugins have been downloaded):
 
 ```bash
 mvn -B -ntp -o verify
 ```
 
-Nếu cần cô lập local cache, dùng `-Dmaven.repo.local=...` như mục thực hành. Không lạm dụng `-U` hoặc xóa toàn bộ local repository cho mọi lỗi.
+To isolate the local cache, use `-Dmaven.repo.local=...` as in the practice section. Do not overuse `-U` or wipe the entire local repository for every failure.
 
-## 11. Trường hợp “artifact chính có trên kho nhưng dependency vẫn lỗi”
+## 11. Case: "the main artifact is in the repo, yet dependency resolution still fails"
 
-Một thư viện có thể publish:
+A library may publish:
 
 ```text
 private-client-2.5.0.jar
 private-client-2.5.0.pom
 ```
 
-POM ấy lại khai dependency:
+Yet that POM declares a dependency:
 
 ```xml
 <dependencies>
@@ -723,32 +723,32 @@ POM ấy lại khai dependency:
 </dependencies>
 ```
 
-Nếu `internal-core:4.0.0` không tồn tại ở bất kỳ remote repo hiệu lực nào, **consumer vẫn không resolve đầy đủ dependency graph** dù `private-client:2.5.0` có JAR và POM hợp lệ.
+If `internal-core:4.0.0` does not exist in any effective remote repo, **the consumer still cannot resolve the full dependency graph** even though `private-client:2.5.0` has a valid JAR and POM.
 
-Tương tự:
+Similarly:
 
-- Parent POM của `private-client` chưa được publish.
-- BOM nhập bởi thư viện không resolve được.
-- Dependency classifier riêng chưa được publish.
-- Transitive dependency nằm ở repository mà consumer không cấu hình/không được phép truy cập.
-- Artifact model dùng property/profile khiến version cuối cùng khác kỳ vọng.
+- The parent POM of `private-client` was not published.
+- A BOM imported by the library cannot resolve.
+- A dependency with a special classifier was not published.
+- A transitive dependency resides in a repository the consumer has not configured or cannot access.
+- The artifact model uses properties/profiles yielding a different final version than expected.
 
-Hãy đọc **chuỗi “Caused by” đầu tiên liên quan artifact thực sự thiếu**, không dừng ở artifact trực tiếp mà bạn nhìn thấy trong POM. `mvn dependency:tree` giúp quan sát graph nếu project resolve được tới mức thích hợp; khi model building đã thất bại trước đó, có thể cần đọc POM của artifact và parent/BOM bằng repository manager.
+Read **the first "Caused by" chain naming the actually missing artifact**, rather than stopping at the direct artifact seen in your POM. `mvn dependency:tree` inspects the graph if the project resolves far enough; when model building fails earlier, inspect the artifact's POM and parent/BOM in the repository manager.
 
-## 12. CI, Docker và Maven Wrapper: cùng POM nhưng kết quả khác
+## 12. CI, Docker, and Maven Wrapper: same POM, different results
 
-Những nguyên nhân gây khác biệt thường gặp:
+Common causes of divergence:
 
-- Image Docker dùng user khác nên `~/.m2/settings.xml` và local repo khác.
-- Runner không được truyền `-s` hoặc secret environment cho Maven.
-- CI kích hoạt profile qua `-Pci`, còn laptop không kích hoạt.
-- Mirror nội bộ chỉ truy cập được khi có VPN/proxy.
-- Maven Wrapper bảo đảm Maven version của repo, trong khi global `mvn` trên runner khác version.
-- Một job cache `~/.m2/repository` từ nhánh/môi trường khác với repository origin/tracking khác.
-- Snapshot metadata và updatePolicy làm CI kiểm tra một snapshot khác.
-- Maven phiên bản mới chặn HTTP repository không an toàn, bản cũ không chặn giống vậy.
+- Docker image runs as a different user, so `~/.m2/settings.xml` and local repo differ.
+- Runner was not passed `-s` or secret environment variables for Maven.
+- CI activates a profile via `-Pci`, while the laptop does not.
+- Internal mirrors are reachable only via VPN/proxy.
+- Maven Wrapper pins the repo's Maven version, while global `mvn` on a runner is a different version.
+- A job caches `~/.m2/repository` from another branch/environment with different repository origin/tracking.
+- Snapshot metadata and `updatePolicy` cause CI to check a different snapshot.
+- Newer Maven blocks insecure HTTP repositories while older Maven did not.
 
-Các bước so sánh môi trường an toàn:
+Safe environment comparison steps:
 
 ```bash
 mvn -version
@@ -756,84 +756,84 @@ mvn help:active-profiles
 mvn help:effective-pom -Dverbose
 ```
 
-Với settings, chạy `mvn help:effective-settings` trong môi trường có quyền phù hợp và xử lý log như dữ liệu có thể nhạy cảm. Không đính kèm file settings chứa secrets vào artifact CI.
+For settings, run `mvn help:effective-settings` in an authorized environment and treat logs as potentially sensitive. Never attach settings files containing secrets as CI artifacts.
 
-Khi caching local repo giữa nhiều runners, ưu tiên cache riêng theo project/policy và repository manager đáng tin cậy; không chia sẻ bừa một thư mục `.m2` có thể được sửa đồng thời bởi các tiến trình. Maven Resolver có cơ chế quản lý local repository và locking riêng; shared filesystem không được bảo đảm an toàn chỉ vì Maven chạy bình thường một lần.
+When caching local repos across runners, prefer isolated caches by project/policy and a reliable repository manager; never blindly share one `.m2` directory concurrently writable by multiple processes. Maven Resolver has its own local repository locking; shared filesystems are not guaranteed safe just because Maven ran normally once.
 
-### Publish artifact mới và kiểm tra đường đi
+### Publishing a new artifact and checking the path
 
-Khi team vừa deploy `dev.company:private-client:2.5.0`, hãy kiểm tra:
+When a team just deployed `dev.company:private-client:2.5.0`, verify:
 
-1. Artifact đã được publish hoàn tất lên **repository đích đúng loại** (release/snapshot) chưa?
-2. Group/artifact/version có đúng cả case và classifier không?
-3. Repository manager group mà CI dùng có **bao gồm** hosted repository đã publish không?
-4. Mirror của CI có trỏ vào đúng group/proxy đó không?
-5. Cấu hình quyền cho token read artifact đã được cấp chưa?
-6. Maven có đang giữ negative cache từ trước khi publish không? Thử `-U`.
-7. Các parent/BOM/transitives của artifact có thể resolve từ cùng bối cảnh không?
+1. Was the artifact completely published to the **right repository type** (release/snapshot)?
+2. Do group/artifact/version match including case and classifier?
+3. Does the repository manager group used by CI **include** the hosted repository where it was published?
+4. Does CI's mirror point to that right group/proxy?
+5. Has the artifact-read token been granted access permissions?
+6. Is Maven holding a negative cache from before publication? Try `-U`.
+7. Can the artifact's parents/BOMs/transitives resolve from the same context?
 
-Nếu repo manager group chưa bao gồm hosted repo, **Maven Central cũng không thể trả lời thay cho artifact nội bộ chưa được public**. Sửa routing của repository thay vì thay đổi version dependency ngẫu nhiên.
+If the repo manager group excludes the hosted repo, **Maven Central cannot answer for an unpublished internal artifact either**. Fix repository routing rather than randomly changing dependency versions.
 
-## 13. Bảng quyết định: chọn thao tác phù hợp
+## 13. Decision table: picking the right action
 
-| Nếu thấy... | Hãy làm trước | Tránh làm |
+| If you see... | Do this first | Avoid doing |
 | --- | --- | --- |
-| `Could not find artifact G:A:V` | Xác minh GAV/type/classifier và repo thực chứa artifact | Xóa toàn bộ `.m2` |
-| `... cached in local repository` | Đối chiếu artifact đã publish, thử `-U` | Retry vô hạn mà không xem repo |
-| URL không như trong POM | Kiểm tra effective settings và `mirrorOf` | Thêm repo trùng lặp vào POM |
-| Plugin không resolve | Kiểm tra plugin repo và plugin version | Chỉ sửa `repositories` |
-| Parent POM không resolve | Kiểm tra `relativePath`/parent GAV/repository | Bỏ parent bừa |
-| Snapshot không cập nhật | Kiểm tra snapshot repo, metadata, updatePolicy | Overwrite release bất biến |
-| 401/403 | Kiểm tra `servers.server.id` sau mirror, secrets và scope | In token ra log |
-| TLS/PKIX | Sửa CA, trust store, proxy/TLS endpoint | Tắt kiểm tra SSL |
-| CI lỗi, local OK | So sánh settings/profile/Maven version/cache/mirror | Giả định POM khác |
-| GAV đúng nhưng class vẫn thiếu | Kiểm tra JAR/classifier, transitive graph, runtime classpath | Đổ lỗi ngay cho Maven Central |
+| `Could not find artifact G:A:V` | Verify GAV/type/classifier and which repo actually holds the artifact | Wiping all of `.m2` |
+| `... cached in local repository` | Verify the artifact is published, try `-U` | Retrying infinitely without checking the repo |
+| URL differs from POM | Check effective settings and `mirrorOf` | Adding duplicate repos to POM |
+| Plugin fails to resolve | Check plugin repos and plugin version | Editing only `repositories` |
+| Parent POM fails to resolve | Check `relativePath`/parent GAV/repositories | Removing parent recklessly |
+| Snapshot does not update | Check snapshot repo, metadata, `updatePolicy` | Overwriting immutable releases |
+| 401/403 | Check `servers.server.id` after mirror, secrets, and scopes | Printing tokens to logs |
+| TLS/PKIX | Fix CA, truststore, proxy/TLS endpoint | Disabling SSL verification |
+| CI fails, local passes | Compare settings/profiles/Maven version/cache/mirrors | Assuming the POM differs |
+| GAV right yet class missing | Check JAR/classifier, transitive graph, runtime classpath | Immediately blaming Maven Central |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**Câu 1.** Project đã khai repo nội bộ trong POM, nhưng Maven luôn báo đang tải từ `corporate-group`. Vì sao?
+**Question 1.** The project declared an internal repo in the POM, yet Maven always reports downloading from `corporate-group`. Why?
 
-**Đáp án:** Có thể `settings.xml` có mirror `mirrorOf=*` hoặc pattern phù hợp; mirror được áp dụng trước request download. Xem effective settings và log `Using mirror`.
+**Answer:** `settings.xml` likely has a mirror with `mirrorOf=*` or a matching pattern; mirrors apply before download requests. Check effective settings and `Using mirror` logs.
 
-**Câu 2.** JAR đã có ở local repo, nhưng Maven vẫn cố tải lại. Điều này luôn là bug?
+**Question 2.** The JAR is already in the local repo, yet Maven still tries to download it again. Is this always a bug?
 
-**Đáp án:** Không. Local repository có cơ chế theo dõi nguồn artifact, metadata và trạng thái resolution; file vật lý có mặt chưa chắc hợp lệ với repository context hiện tại.
+**Answer:** No. The local repository tracks artifact origins, metadata, and resolution state; a physical file being present does not guarantee it is valid for the current repository context.
 
-**Câu 3.** Thư viện nội bộ có version `2.1.0-SNAPSHOT`, nhưng chỉ khai release repository. Có hợp lý không?
+**Question 3.** An internal library has version `2.1.0-SNAPSHOT`, yet only a release repository is declared. Does this make sense?
 
-**Đáp án:** Không nếu repository ấy vô hiệu hóa snapshots và không có nguồn snapshot khác. Cần khai nguồn phù hợp, kiểm tra profile/mirror/metadata và quyền.
+**Answer:** No if that repository disables snapshots and no other snapshot source exists. Declare an appropriate source, and check profiles/mirrors/metadata and permissions.
 
-**Câu 4.** `-U` có thể sửa lỗi 401?
+**Question 4.** Can `-U` fix a 401 error?
 
-**Đáp án:** Không. `-U` giúp buộc kiểm tra lại cập nhật phù hợp; lỗi 401 cần xử lý credentials/auth và server ID.
+**Answer:** No. `-U` forces eligible update checks; 401 requires fixing credentials/auth and server IDs.
 
-**Câu 5.** Maven báo `PluginResolutionException`, bạn chỉ thêm dependency repository có đủ?
+**Question 5.** Maven reports `PluginResolutionException`; is adding only a dependency repository enough?
 
-**Đáp án:** Không chắc. Maven plugin thường được resolve từ plugin repositories; cần xác minh `pluginRepositories`, mirror, version và plugin metadata.
+**Answer:** Not necessarily. Maven plugins normally resolve from plugin repositories; verify `pluginRepositories`, mirrors, versions, and plugin metadata.
 
-**Câu 6.** `mvn dependency:get ... -Dtransitive=false` thành công có chứng minh `mvn verify` sẽ thành công?
+**Question 6.** If `mvn dependency:get ... -Dtransitive=false` succeeds, does that prove `mvn verify` will succeed?
 
-**Đáp án:** Không. Nó chỉ kiểm tra mục tiêu resolution được yêu cầu và plugin cần để chạy lệnh; build còn cần parent, dependencies, plugins, test và nhiều cấu hình khác.
+**Answer:** No. It checks only the requested resolution target and the plugin needed to run that command; a full build still needs parents, dependencies, plugins, tests, and more configuration.
 
-## 15. Checklist dùng khi incident
+## 15. Incident checklist
 
-- [ ] Đã xác định **GAV/type/classifier** chính xác của artifact thiếu.
-- [ ] Đã phân biệt project dependency, parent, imported BOM hay Maven plugin.
-- [ ] Đã xác nhận repo vật lý có POM/JAR/metadata đúng path, đúng release/snapshot.
-- [ ] Đã kiểm tra local repository **và** thông tin nguồn/cached resolution, không chỉ file `.jar`.
-- [ ] Đã xem profile active, effective settings và effective POM của **đúng project/module**.
-- [ ] Đã tính tới thứ tự remote repositories và mirror áp dụng trước request.
-- [ ] Đã kiểm tra `repositories` hoặc `pluginRepositories` đúng loại artifact.
-- [ ] Đã kiểm tra server ID sau mirror, credentials, DNS/proxy/TLS và quyền truy cập.
-- [ ] Đã phân biệt negative cache với artifact thực sự không tồn tại.
-- [ ] Chỉ dùng `-U` để kiểm tra lại khi phù hợp; không xóa toàn bộ local repo vô cớ.
-- [ ] Nếu lỗi do transitive, đã theo dấu parent/BOM/dependency descriptor.
-- [ ] Đã so sánh Maven version, settings, profile và cache trên local/CI.
-- [ ] Đã giữ log chẩn đoán an toàn, không in secrets.
+- [ ] Identified exact **GAV/type/classifier** of the missing artifact.
+- [ ] Distinguished project dependency, parent, imported BOM, or Maven plugin.
+- [ ] Confirmed the physical repo contains POM/JAR/metadata at the exact path, right release/snapshot type.
+- [ ] Checked the local repository **and** origin/cached resolution info, not only the `.jar` file.
+- [ ] Inspected active profiles, effective settings, and effective POM of the **right project/module**.
+- [ ] Accounted for remote repository order and mirrors applied before requests.
+- [ ] Checked `repositories` or `pluginRepositories` matching the artifact type.
+- [ ] Checked post-mirror server ID, credentials, DNS/proxy/TLS, and access permissions.
+- [ ] Distinguished negative cache from an actually nonexistent artifact.
+- [ ] Used `-U` only to re-check when appropriate; did not wipe the entire local repo without cause.
+- [ ] If the error is transitive, traced parent/BOM/dependency descriptors.
+- [ ] Compared Maven versions, settings, profiles, and caches between local and CI.
+- [ ] Kept diagnostic logs safe, without printing secrets.
 
-**Kết luận:** Maven không đơn giản “đọc lần lượt các repository URL được viết trong POM”. Nó kết hợp **local repository + effective settings + effective POM/parent/Super POM + repository profiles**, áp dụng **mirror** trước khi truy cập remote và sử dụng **metadata/cache** theo loại artifact, version và update policy. Khi artifact không tìm thấy, hãy đi từ **tọa độ → URL thực sự → trạng thái HTTP/metadata → local cache**, rồi xác minh bằng một lệnh có kiểm soát. Đó là cách sửa nguyên nhân mà không phá hủy cache hoặc làm build phụ thuộc vào một cấu hình máy cá nhân.
+**Conclusion:** Maven does not simply "read repository URLs written in the POM sequentially". It combines **local repository + effective settings + effective POM/parent/Super POM + repository profiles**, applies **mirrors** before remote access, and uses **metadata/caches** by artifact type, version, and update policy. When an artifact is not found, trace from **coordinates → actual URL → HTTP/metadata status → local cache**, then verify with a controlled command. That fixes the root cause without destroying caches or tying builds to one personal machine configuration.
 
-## Tài liệu chính thức
+## Official documentation
 
 - [Apache Maven — Setting up Multiple Repositories (Repository Order)](https://maven.apache.org/guides/mini/guide-multiple-repositories.html)
 - [Apache Maven — Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings.html)

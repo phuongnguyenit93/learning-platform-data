@@ -1,42 +1,42 @@
-# Chính sách nghiệp vụ: quy tắc ra quyết định có tên rõ ràng
+# Business Policy: Named Decision-Making Rules
 
-Trong Domain-Driven Design (DDD), nhiều hành vi nghiệp vụ không chỉ là một phép kiểm tra đơn giản trên entity. Doanh nghiệp có thể có chính sách xác định mức chiết khấu, điều kiện duyệt tín dụng, thứ tự ưu tiên xử lý đơn, cách chọn phương thức giao hàng hoặc điều kiện được hoàn phí. Các quyết định này thường phụ thuộc vào nhiều dữ liệu và có thể thay đổi theo chiến lược, thời điểm hoặc loại khách hàng.
+In Domain-Driven Design (DDD), many business behaviors are more than simple checks on an entity. A business may have policies for determining discount levels, credit approval conditions, order processing priority, shipping method selection, or refund eligibility. These decisions often depend on multiple pieces of data and may change by strategy, effective date, or customer segment.
 
-**Business Policy (chính sách nghiệp vụ)** là một quy tắc ra quyết định có ý nghĩa trong domain, được đặt tên và mô hình hóa rõ ràng. Thay vì để nhiều service tự viết các nhánh `if/else` tương tự, nhóm gom quyết định vào một abstraction có ngôn ngữ nghiệp vụ, đầu vào và kết quả dễ hiểu. Application hoặc aggregate sử dụng policy để ra quyết định; domain vẫn bảo vệ các invariant không được phép vi phạm.
+A **Business Policy** is a meaningful decision-making rule in the domain that is explicitly named and modeled. Instead of letting multiple services write similar `if/else` branches independently, the team encapsulates the decision into an abstraction with domain-oriented language, clear inputs, and understandable outcomes. The application or aggregate uses the policy to make a decision; the domain still protects invariants that must never be violated.
 
-Chính sách có thể được biểu diễn bằng một object, domain service hoặc một tập quy tắc có thể kết hợp. Không phải mọi điều kiện đều cần một class riêng. Chỉ tách policy khi tên gọi, khả năng thay đổi, mức độ phức tạp hoặc việc tái sử dụng làm cho nó trở thành một khái niệm nghiệp vụ đáng được quản lý.
+A policy can be represented as an object, a domain service, or a composable set of rules. Not every condition needs its own class. Extract a policy only when its name, likelihood of change, complexity, or reuse makes it a business concept worth managing explicitly.
 
-## 1. Chính sách nghiệp vụ là gì?
+## 1. What Is a Business Policy?
 
-Một chính sách nghiệp vụ mô tả cách tổ chức đưa ra quyết định trong một tình huống nhất định. Nó trả lời câu hỏi: **với bối cảnh và dữ liệu này, doanh nghiệp nên cho phép, từ chối, chọn hoặc tính điều gì?**
+A business policy describes how an organization makes a decision in a given situation. It answers the question: **given this context and data, what should the business allow, reject, select, or calculate?**
 
-Ví dụ:
+Examples:
 
-- Khách hàng thuộc hạng Gold được áp dụng mức chiết khấu nào?
-- Đơn hàng có đủ điều kiện giao miễn phí không?
-- Một hồ sơ vay có đáp ứng điều kiện duyệt tự động không?
-- Khi tồn kho khan hiếm, đơn nào được ưu tiên phân bổ trước?
-- Khách hàng được hoàn bao nhiêu khi hủy dịch vụ ở một thời điểm cụ thể?
-- Giao dịch nào cần chuyển sang kiểm tra thủ công?
+- Which discount rate applies to a Gold-tier customer?
+- Is an order eligible for free shipping?
+- Does a loan application meet automatic approval criteria?
+- When inventory is scarce, which order is prioritized for allocation first?
+- How much is refunded when a customer cancels a service at a specific time?
+- Which transactions need to be routed to manual review?
 
-Những câu hỏi này không nhất thiết thuộc về một entity duy nhất. Chúng có thể cần kết hợp thông tin khách hàng, sản phẩm, đơn hàng, thời điểm, hợp đồng hoặc chính sách đang có hiệu lực.
+These questions do not necessarily belong to a single entity. They may need to combine customer details, products, orders, timestamps, contracts, or currently effective policies.
 
-### 1.1. Đặc điểm của một policy tốt
+### 1.1. Characteristics of a Good Policy
 
-Một policy có ý nghĩa nghiệp vụ thường có các đặc điểm:
+A business-meaningful policy typically has the following characteristics:
 
-- **Có tên diễn đạt quyết định:** ví dụ `ShippingEligibilityPolicy`, `CreditApprovalPolicy`, `DiscountPolicy`.
-- **Có phạm vi áp dụng:** cho biết loại nghiệp vụ, khách hàng, sản phẩm hoặc tình huống nào.
-- **Có đầu vào rõ:** chỉ nhận dữ liệu cần thiết để ra quyết định.
-- **Có kết quả rõ:** trả quyết định, mức tính toán hoặc lý do từ chối.
-- **Có người sở hữu nghiệp vụ:** domain expert hoặc vai trò có thẩm quyền giải thích và xác nhận quy tắc.
-- **Có thể thay đổi có kiểm soát:** khi chính sách đổi, nhóm biết nơi cập nhật, phiên bản nào có hiệu lực và các ca kiểm thử cần điều chỉnh.
+- **A name expressing the decision:** for example, `ShippingEligibilityPolicy`, `CreditApprovalPolicy`, `DiscountPolicy`.
+- **A clear scope of applicability:** indicating which transaction types, customers, products, or situations it applies to.
+- **Explicit inputs:** receiving only the data required to make the decision.
+- **Explicit outputs:** returning a decision, a calculated amount/rate, or rejection reasons.
+- **A business owner:** a domain expert or authorized role who can explain and validate the rule.
+- **Controlled changeability:** when a policy changes, the team knows where to update it, which version is effective, and which test cases need adjustment.
 
-Không phải policy nào cũng cần thay thế được bằng nhiều implementation. Một quy tắc đơn giản và ổn định có thể được biểu diễn trực tiếp trong aggregate. Policy abstraction hữu ích khi quyết định có bản sắc riêng hoặc có khả năng biến đổi độc lập.
+Not every policy needs to be swappable across multiple implementations. A simple, stable rule can be expressed directly inside an aggregate. A policy abstraction is useful when the decision has a distinct identity or can vary independently.
 
-## 2. Vì sao cần đặt tên và mô hình hóa policy?
+## 2. Why Name and Model a Policy?
 
-Giả sử nhiều use case cần xác định chiết khấu cho khách hàng. Ban đầu, mỗi service có thể tự viết:
+Suppose multiple use cases need to determine a customer's discount. Initially, each service might write its own logic:
 
 ```java
 if (customer.isGold()) {
@@ -48,107 +48,107 @@ if (customer.isGold()) {
 }
 ```
 
-Sau một thời gian, quy tắc được sao chép trong checkout, báo giá, xử lý đơn hàng và chương trình chăm sóc khách hàng. Một nơi thêm ngoại lệ cho sản phẩm khuyến mãi, nơi khác quên cập nhật. Hệ thống đưa ra các quyết định khác nhau cho cùng một khách hàng và cùng một tình huống.
+Over time, this rule gets duplicated across checkout, quoting, order processing, and customer loyalty workflows. One place adds an exception for promotional products, while another forgets to update. The system ends up making different decisions for the same customer in the same situation.
 
-Khi mô hình hóa thành `CustomerDiscountPolicy`, nhóm có thể:
+When modeled as `CustomerDiscountPolicy`, the team can:
 
-- Dùng chung một định nghĩa quyết định trong những use case có cùng ngữ nghĩa.
-- Đặt tên để domain expert và developer cùng thảo luận.
-- Kiểm thử các mức hạng, ngoại lệ và ranh giới số tiền một cách tập trung.
-- Thay đổi chính sách mà không phải tìm và sửa các nhánh điều kiện rải rác.
-- Ghi nhận lý do quyết định để giải thích cho người dùng hoặc bộ phận vận hành.
+- Share a single decision definition across use cases with the same semantics.
+- Give it a name that domain experts and developers can discuss together.
+- Test tiers, exceptions, and monetary boundaries in one centralized place.
+- Change the policy without hunting down and editing scattered conditional branches.
+- Record the decision reason to explain it to users or operations staff.
 
-### 2.1. Policy làm cho quy tắc trở nên có thể thảo luận
+### 2.1. Policies Make Rules Discussable
 
-Một đoạn điều kiện kỹ thuật như `if (score >= 720 && debtRatio < 0.4)` không tự nói lên mục đích nghiệp vụ. Một policy có tên `AutomaticCreditApprovalPolicy` cho biết đây là quyết định duyệt tín dụng tự động. Nhóm có thể thảo luận ai được áp dụng, dữ liệu nào có thẩm quyền, ngưỡng nào được phép thay đổi và trường hợp nào cần chuyển sang chuyên viên.
+A technical conditional like `if (score >= 720 && debtRatio < 0.4)` does not communicate its business intent on its own. A policy named `AutomaticCreditApprovalPolicy` indicates that this is the automatic credit approval decision. The team can discuss who it applies to, which data is authoritative, which thresholds are allowed to change, and which cases should be routed to a specialist.
 
-Tên policy nên dùng ngôn ngữ mà domain expert nhận ra. Tránh tên chung như `RuleManager`, `BusinessHelper` hoặc `CommonValidator` nếu chúng không nói rõ quyết định nào đang được mô hình hóa.
+Policy names should use terminology that domain experts recognize. Avoid generic names like `RuleManager`, `BusinessHelper`, or `CommonValidator` if they do not state clearly which decision is being modeled.
 
-## 3. Phân biệt Policy, Invariant, Specification và Validation
+## 3. Distinguishing Policy, Invariant, Specification, and Validation
 
-Các khái niệm này có liên hệ nhưng giải quyết những câu hỏi khác nhau. Phân biệt chúng giúp tránh đặt sai trách nhiệm.
+These concepts are related, yet they solve different questions. Distinguishing them helps avoid misplacing responsibilities.
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Primary Question | Example |
 |---|---|---|
-| **Invariant** | Điều gì luôn phải đúng để trạng thái domain hợp lệ? | Số lượng tồn kho khả dụng không được âm |
-| **Policy** | Trong bối cảnh này, quyết định nghiệp vụ nào được đưa ra? | Khách hàng Gold được giảm 10% cho nhóm sản phẩm đủ điều kiện |
-| **Specification** | Đối tượng có thỏa một điều kiện xác định hay không? | Khách hàng có đủ điều kiện mua trả góp không? |
-| **Input validation** | Dữ liệu đầu vào có đúng định dạng và giới hạn cơ bản không? | Email đúng định dạng, page size không âm |
-| **Authorization** | Actor hiện tại có quyền thực hiện hành động không? | Nhân viên có quyền phê duyệt hồ sơ này không? |
+| **Invariant** | What must always remain true for domain state to be valid? | Available stock quantity must never be negative |
+| **Policy** | In this context, what business decision should be made? | Gold customers receive 10% off eligible product groups |
+| **Specification** | Does an object satisfy a defined condition? | Is the customer eligible for installment payment? |
+| **Input validation** | Does input data match basic format and bounds? | Valid email format, non-negative page size |
+| **Authorization** | Does the current actor have permission to perform the action? | Is the staff member authorized to approve this application? |
 
-### 3.1. Policy và invariant
+### 3.1. Policy vs. Invariant
 
-Invariant bảo vệ tính hợp lệ của trạng thái. Nó không nên bị bỏ qua chỉ vì policy thay đổi. Policy có thể quyết định mức chiết khấu hoặc điều kiện ưu tiên, nhưng aggregate vẫn phải bảo vệ invariant như tổng tiền không âm hoặc trạng thái đơn chuyển tiếp hợp lệ.
+An invariant protects state validity. It must not be bypassed simply because a policy changes. A policy may decide a discount rate or priority rule, while the aggregate still enforces invariants such as a non-negative order total or valid order state transitions.
 
-Ví dụ, policy quyết định khách hàng được giảm 10% hay 5%. Aggregate `Order` vẫn phải bảo đảm chiết khấu không vượt tổng giá trị hàng hóa theo quy tắc của đơn. Policy cung cấp quyết định; aggregate kiểm tra và áp dụng quyết định đó sao cho trạng thái cuối hợp lệ.
+For example, a policy decides whether a customer gets a 10% or 5% discount. The `Order` aggregate still ensures that the discount does not exceed the total merchandise value according to order rules. The policy provides the decision; the aggregate validates and applies that decision so the resulting state stays valid.
 
-### 3.2. Policy và Specification
+### 3.2. Policy vs. Specification
 
-Specification thường biểu diễn một predicate: một đối tượng hoặc tập dữ liệu có thỏa điều kiện hay không. Ví dụ `EligibleForInstallmentSpecification` có thể trả về `true/false`.
+A specification typically represents a predicate: whether an object or dataset satisfies a condition. For instance, `EligibleForInstallmentSpecification` can return `true/false`.
 
-Policy thường có phạm vi rộng hơn: nó có thể chọn một trong nhiều kết quả, tính mức áp dụng, quyết định bước tiếp theo hoặc trả về lý do. Một policy có thể sử dụng một hoặc nhiều specification làm điều kiện.
+A policy usually has a broader scope: it can choose among multiple outcomes, compute an applicable value, decide the next step, or return reasons. A policy may use one or more specifications as conditions.
 
-Ví dụ:
+Example:
 
 ```java
 boolean eligible = eligibleForInstallment.isSatisfiedBy(application);
 ```
 
-so với:
+compared with:
 
 ```java
 CreditDecision decision = creditApprovalPolicy.decide(application);
 ```
 
-`CreditDecision` có thể là `APPROVE`, `REJECT` hoặc `MANUAL_REVIEW`, kèm mã lý do và hạn mức đề xuất. Dùng specification khi câu hỏi là “có thỏa điều kiện không”; dùng policy khi cần diễn đạt một quyết định nghiệp vụ có kết quả rõ ràng hơn.
+`CreditDecision` might be `APPROVE`, `REJECT`, or `MANUAL_REVIEW`, along with reason codes and a proposed limit. Use a specification when the question is "does it satisfy the condition?"; use a policy when you need to express a business decision with a richer outcome.
 
-### 3.3. Policy và validation
+### 3.3. Policy vs. Validation
 
-Validation thường kiểm tra tính đúng đắn cơ bản của dữ liệu nhận vào, ví dụ trường bắt buộc, định dạng ngày hoặc số lượng phải lớn hơn 0. Policy sử dụng dữ liệu hợp lệ để đưa ra quyết định nghiệp vụ.
+Validation typically checks the basic correctness of incoming data, such as required fields, date formats, or quantities greater than 0. A policy uses valid data to make a business decision.
 
-Ví dụ, `quantity = -1` là input không hợp lệ. Một đơn có số lượng hợp lệ nhưng vượt giới hạn mua tối đa theo chương trình là quyết định nghiệp vụ của `PurchaseLimitPolicy`.
+For example, `quantity = -1` is invalid input. An order with a valid quantity that exceeds the maximum purchase limit under a promotion is a business decision belonging to `PurchaseLimitPolicy`.
 
-## 4. Đặt policy ở đúng nơi trong mô hình
+## 4. Placing Policies in the Right Layer of the Model
 
-Không phải mọi policy đều phải nằm trong domain layer. Vị trí phụ thuộc vào bản chất của quyết định.
+Not every policy belongs in the domain layer. Placement depends on the nature of the decision.
 
-### 4.1. Domain policy
+### 4.1. Domain Policy
 
-Nếu quy tắc thể hiện kiến thức nghiệp vụ và có thể diễn đạt độc lập với giao thức hoặc framework, nó thuộc domain. Policy có thể là một domain service hoặc một object có interface rõ ràng.
+If a rule expresses business knowledge and can be stated independently of protocols or frameworks, it belongs in the domain. A policy can be a domain service or an object with a clear interface.
 
-Ví dụ: chính sách tính chiết khấu theo hạng khách hàng và loại sản phẩm; chính sách đủ điều kiện hoàn phí; chính sách xác định mức hạn mức tín dụng ban đầu.
+Examples: policies for calculating discounts by customer tier and product category; refund eligibility policies; policies for determining initial credit limits.
 
-### 4.2. Application policy
+### 4.2. Application Policy
 
-Một số quyết định điều phối cách use case được thực hiện, nhưng không phải quy tắc cốt lõi của domain. Ví dụ chọn một nhà cung cấp tích hợp theo độ sẵn sàng kỹ thuật, quyết định gọi service nào trước hoặc chọn cách retry. Những quyết định này có thể thuộc application/infrastructure policy.
+Some decisions orchestrate how a use case executes rather than expressing core domain rules. Examples include selecting an integration provider based on technical availability, deciding which service to call first, or choosing a retry approach. These decisions can belong to application or infrastructure policies.
 
-Hãy tránh đặt mọi cấu hình kỹ thuật vào domain chỉ vì chúng có từ “policy”. Chính sách retry HTTP hoặc circuit breaker là chính sách vận hành kỹ thuật, không phải business policy.
+Avoid placing technical configurations into the domain just because they include the word "policy." HTTP retry policies or circuit breakers are technical operational policies, not business policies.
 
-### 4.3. Quy tắc thuộc về aggregate
+### 4.3. Rules Belonging to an Aggregate
 
-Nếu điều kiện gắn chặt với trạng thái nội tại của một aggregate và không cần phối hợp kiến thức bên ngoài, đặt nó trong hành vi của aggregate thường rõ ràng hơn.
+If a condition is tightly tied to an aggregate's internal state and requires no external knowledge coordination, placing it inside the aggregate's behavior is usually clearer.
 
-Ví dụ, `Order.cancel()` kiểm tra đơn có đang ở trạng thái cho phép hủy không. Nếu điều kiện hủy còn phụ thuộc thời điểm, loại hợp đồng, lịch sử thanh toán và chính sách hoàn tiền, một policy riêng có thể quyết định quyền hủy; aggregate vẫn thực thi chuyển trạng thái hợp lệ.
+For example, `Order.cancel()` checks whether the order is in a cancellable state. If cancellation eligibility also depends on timing, contract type, payment history, and refund policy, a separate policy can decide cancellation eligibility while the aggregate still enforces valid state transitions.
 
-### 4.4. Bảng định hướng vị trí
+### 4.4. Placement Guidelines Table
 
-| Câu hỏi | Vị trí thường phù hợp |
+| Question | Typical Appropriate Location |
 |---|---|
-| Đơn có thể chuyển từ `SHIPPED` sang `CANCELLED` không? | Aggregate `Order` |
-| Khách hàng được giảm bao nhiêu theo chương trình hiện hành? | Domain policy |
-| Hồ sơ vay nên được duyệt, từ chối hay chuyển kiểm tra thủ công? | Domain policy / domain service |
-| Request có trường bắt buộc và đúng định dạng không? | Inbound adapter / validation boundary |
-| Actor có quyền phê duyệt hồ sơ không? | Authorization/application security policy |
-| Nên retry HTTP call tối đa bao nhiêu lần? | Infrastructure/resilience policy |
-| Dùng nhà cung cấp thanh toán nào theo cấu hình vận hành? | Application/infrastructure policy, trừ khi lựa chọn là quy tắc sản phẩm |
+| Can an order transition from `SHIPPED` to `CANCELLED`? | `Order` aggregate |
+| How much discount does a customer receive under the active program? | Domain policy |
+| Should a loan application be approved, rejected, or sent to manual review? | Domain policy / domain service |
+| Does the request contain required fields in the proper format? | Inbound adapter / validation boundary |
+| Does the actor have permission to approve an application? | Authorization / application security policy |
+| How many times at most should an HTTP call be retried? | Infrastructure / resilience policy |
+| Which payment provider should be used per operational configuration? | Application / infrastructure policy, unless the choice is a product rule |
 
-Ranh giới cụ thể có thể khác theo mô hình. Hãy hỏi quyết định đó có ý nghĩa nghiệp vụ gì và ai chịu trách nhiệm xác nhận nó.
+Exact boundaries can vary by model. Ask what business meaning the decision carries and who is responsible for validating it.
 
-## 5. Mô hình hóa policy bằng interface và kết quả quyết định
+## 5. Modeling Policies with Interfaces and Decision Results
 
-Khi một policy có thể có nhiều implementation hoặc cần được thay đổi độc lập, có thể định nghĩa interface.
+When a policy may have multiple implementations or needs to vary independently, you can define an interface.
 
-Ví dụ chính sách chiết khấu:
+Discount policy example:
 
 ```java
 public interface DiscountPolicy {
@@ -156,7 +156,7 @@ public interface DiscountPolicy {
 }
 ```
 
-Đầu vào `DiscountContext` chứa dữ liệu cần thiết:
+The `DiscountContext` input contains the required data:
 
 ```java
 public record DiscountContext(
@@ -168,7 +168,7 @@ public record DiscountContext(
 ) {}
 ```
 
-Kết quả nên diễn đạt quyết định nghiệp vụ, không chỉ là một số thập phân không có ngữ cảnh:
+The result should express the business decision rather than being a contextless decimal number:
 
 ```java
 public record DiscountDecision(
@@ -178,7 +178,7 @@ public record DiscountDecision(
 ) {}
 ```
 
-Một implementation:
+An implementation:
 
 ```java
 public final class TieredDiscountPolicy implements DiscountPolicy {
@@ -200,43 +200,43 @@ public final class TieredDiscountPolicy implements DiscountPolicy {
 }
 ```
 
-Ví dụ đã lược bỏ quy tắc làm tròn, giới hạn tối đa và loại sản phẩm bị loại trừ. Hệ thống thực tế phải định nghĩa các điều kiện này bằng nghiệp vụ và dùng kiểu tiền tệ có currency rõ ràng.
+This example omits rounding rules, maximum caps, and excluded product categories. A production system must define those conditions per business rules and use a monetary type with an explicit currency.
 
-### 5.1. Vì sao trả Decision object?
+### 5.1. Why Return a Decision Object?
 
-Một quyết định nghiệp vụ thường cần giải thích được. Thay vì chỉ trả `true/false` hoặc `10`, decision object có thể chứa:
+A business decision often needs to be explainable. Instead of returning only `true/false` or `10`, a decision object can contain:
 
-- Kết quả: được phép, từ chối, cần duyệt thủ công hoặc mức được áp dụng.
-- Mã policy và phiên bản đã dùng.
-- Mã lý do để audit hoặc giải thích.
-- Các điều kiện còn thiếu hoặc bước tiếp theo.
-- Thời điểm quyết định và dữ liệu tham chiếu nếu cần lưu lịch sử.
+- Outcome: allowed, rejected, manual review required, or applied rate/amount.
+- Policy code and version used.
+- Reason codes for auditing or explanation.
+- Missing conditions or next steps.
+- Decision timestamp and reference data if history needs to be stored.
 
-Không nên đưa toàn bộ dữ liệu nhạy cảm vào decision hoặc log. Chỉ lưu thông tin cần thiết cho khả năng giải thích, audit và tuân thủ.
+Avoid placing full sensitive data into decisions or logs. Store only what is needed for explainability, auditing, and compliance.
 
-### 5.2. Policy nên thuần và xác định được
+### 5.2. Policies Should Be Pure and Deterministic
 
-Nếu cùng một input và cùng phiên bản policy mà kết quả thay đổi tùy thời gian hệ thống, random hoặc trạng thái ẩn, việc kiểm thử và giải thích sẽ khó khăn. Khi thời gian là yếu tố nghiệp vụ, truyền `decisionTime` vào context. Khi cần random hoặc dữ liệu ngoài, mô hình hóa dependency và ghi nhận kết quả đầu vào đã dùng.
+If the same input and same policy version produce different results due to system clock time, randomness, or hidden state, testing and explanation become difficult. When time is a business factor, pass `decisionTime` into the context. When randomness or external data is needed, model the dependency explicitly and record the input values used.
 
-Một policy thuần thường không tự truy cập database hoặc gọi HTTP. Application chuẩn bị dữ liệu cần thiết rồi truyền vào. Nếu policy thực sự cần một dịch vụ domain-facing, hãy định nghĩa abstraction phù hợp và làm rõ tác động của nó đến transaction, độ trễ và khả năng kiểm thử.
+A pure policy usually does not query a database or make HTTP calls on its own. The application prepares the required data and passes it in. If a policy genuinely needs a domain-facing service, define an appropriate abstraction and clarify its impact on transactions, latency, and testability.
 
-## 6. Ví dụ 1: chính sách chiết khấu
+## 6. Example 1: Discount Policy
 
-Một cửa hàng có chương trình thành viên. Mức chiết khấu phụ thuộc vào hạng khách hàng và nhóm sản phẩm. Một số sản phẩm đang khuyến mãi không được cộng thêm chiết khấu thành viên.
+A store runs a membership program. The discount rate depends on the customer tier and product group. Some promotional items cannot be combined with member discounts.
 
-### 6.1. Xác định quy tắc
+### 6.1. Defining the Rules
 
-Giả sử chính sách minh họa:
+Suppose the illustrative policy is:
 
-| Hạng khách hàng | Mức giảm trên sản phẩm đủ điều kiện |
+| Customer Tier | Discount Rate on Eligible Products |
 |---|---:|
 | Standard | 0% |
 | Silver | 5% |
 | Gold | 10% |
 
-Ngoại lệ: sản phẩm có `promotionType = EXCLUSIVE` không được áp dụng thêm chiết khấu thành viên. Chiết khấu được tính theo từng dòng hàng đủ điều kiện, sau đó cộng lại.
+Exception: products with `promotionType = EXCLUSIVE` receive no additional member discount. The discount is calculated per eligible order line and summed up.
 
-### 6.2. Cài đặt policy
+### 6.2. Implementing the Policy
 
 ```java
 public final class MemberDiscountPolicy implements DiscountPolicy {
@@ -266,9 +266,9 @@ public final class MemberDiscountPolicy implements DiscountPolicy {
 }
 ```
 
-### 6.3. Áp dụng quyết định vào aggregate
+### 6.3. Applying the Decision to the Aggregate
 
-Policy đưa ra mức giảm; `Order` chịu trách nhiệm áp dụng kết quả và bảo vệ invariant của đơn:
+The policy determines the discount amount; `Order` is responsible for applying the result and protecting order invariants:
 
 ```java
 public void applyDiscount(DiscountDecision decision) {
@@ -283,19 +283,19 @@ public void applyDiscount(DiscountDecision decision) {
 }
 ```
 
-Việc tách này giữ đúng hai trách nhiệm: policy xác định mức được hưởng; aggregate kiểm tra việc áp dụng không phá vỡ trạng thái hợp lệ của đơn. Nếu aggregate chỉ cho phép tính lại chiết khấu ở trạng thái `DRAFT`, quy tắc đó vẫn được bảo vệ dù caller nào sử dụng policy.
+This separation preserves both responsibilities: the policy determines the entitled discount; the aggregate verifies that applying it does not break valid order state. If the aggregate only allows recalculating discounts in `DRAFT` status, that rule remains protected regardless of which caller invokes the policy.
 
-## 7. Ví dụ 2: chính sách duyệt tín dụng
+## 7. Example 2: Credit Approval Policy
 
-Một tổ chức tài chính nhận hồ sơ cấp hạn mức. Quyết định có thể là:
+A financial institution receives credit limit applications. The decision can be:
 
-- `APPROVE`: đáp ứng điều kiện duyệt tự động.
-- `REJECT`: vi phạm điều kiện từ chối rõ ràng.
-- `MANUAL_REVIEW`: cần chuyên viên đánh giá thêm.
+- `APPROVE`: meets automatic approval criteria.
+- `REJECT`: violates an explicit rejection criterion.
+- `MANUAL_REVIEW`: requires further evaluation by a specialist.
 
-Không nên biểu diễn tất cả bằng boolean, vì `false` có thể có nghĩa là bị từ chối hoặc chỉ là chưa đủ dữ liệu.
+Do not represent all outcomes as a boolean, because `false` could mean rejected or merely insufficient data.
 
-### 7.1. Định nghĩa decision
+### 7.1. Defining the Decision
 
 ```java
 public enum CreditDecisionType {
@@ -312,7 +312,7 @@ public record CreditDecision(
 ) {}
 ```
 
-### 7.2. Policy
+### 7.2. The Policy
 
 ```java
 public interface CreditApprovalPolicy {
@@ -354,11 +354,11 @@ public final class StandardCreditApprovalPolicy implements CreditApprovalPolicy 
 }
 ```
 
-Các ngưỡng và quy tắc ở đây chỉ minh họa cách tổ chức code; chúng không phải khuyến nghị tín dụng. Trong hệ thống thực tế, chính sách phải được phê duyệt bởi người có thẩm quyền, có nguồn dữ liệu xác định, xử lý trường hợp thiếu dữ liệu và tuân thủ quy định liên quan.
+The thresholds and rules here only illustrate code organization; they are not credit recommendations. In a real system, the policy must be approved by an authorized person, use authoritative data sources, handle missing data, and comply with relevant regulations.
 
-### 7.3. Application điều phối quyết định
+### 7.3. Application Orchestrating the Decision
 
-Application service tải hồ sơ và dữ liệu cần thiết, gọi policy, sau đó thực hiện hành vi tương ứng:
+The application service loads the application and required data, invokes the policy, and then executes the corresponding behavior:
 
 ```java
 CreditDecision decision = approvalPolicy.decide(application.snapshot());
@@ -372,13 +372,13 @@ switch (decision.type()) {
 applicationRepository.save(application);
 ```
 
-Policy không tự lưu hồ sơ và không gửi email. Nó đưa ra quyết định. Application điều phối workflow; aggregate kiểm tra chuyển trạng thái hợp lệ và lưu lại kết quả quyết định.
+The policy neither persists the application nor sends emails. It produces a decision. The application orchestrates the workflow; the aggregate validates valid state transitions and records the decision outcome.
 
-## 8. Ví dụ 3: chính sách lựa chọn phương thức giao hàng
+## 8. Example 3: Shipping Method Selection Policy
 
-Một đơn hàng có thể giao tiêu chuẩn, giao nhanh hoặc nhận tại cửa hàng. Việc lựa chọn phụ thuộc khu vực, kích thước kiện, thời gian cam kết, giá trị đơn và năng lực của đơn vị vận chuyển.
+An order may use standard delivery, express delivery, or store pickup. The choice depends on region, package dimensions, promised delivery time, order value, and carrier capacity.
 
-Thay vì đặt nhiều nhánh điều kiện trong checkout, có thể tạo `ShippingMethodPolicy`:
+Instead of scattering conditional branches in checkout, you can introduce `ShippingMethodPolicy`:
 
 ```java
 public interface ShippingMethodPolicy {
@@ -393,31 +393,31 @@ public record ShippingDecision(
 ) {}
 ```
 
-Một implementation có thể:
+An implementation may:
 
-1. Loại phương thức không phục vụ khu vực giao.
-2. Loại phương thức không đáp ứng kích thước hoặc trọng lượng.
-3. Tính phí theo chính sách.
-4. Chọn phương thức đáp ứng cam kết thời gian và ưu tiên chi phí.
-5. Trả lý do nếu không có phương thức phù hợp.
+1. Exclude methods that do not serve the delivery region.
+2. Exclude methods that do not meet size or weight constraints.
+3. Calculate fees per policy.
+4. Select the method that meets the delivery commitment while optimizing cost.
+5. Return a reason if no suitable method exists.
 
-Nếu dữ liệu năng lực vận chuyển đến từ nhà cung cấp bên ngoài, application hoặc adapter tải snapshot năng lực trước khi gọi policy. Không nên để policy domain gọi trực tiếp API hãng vận chuyển trong lúc đang tính quyết định.
+If carrier capacity data comes from an external provider, the application or adapter loads a capacity snapshot before invoking the policy. Avoid letting a domain policy call carrier APIs directly while computing a decision.
 
-## 9. Kết hợp nhiều policy
+## 9. Composing Multiple Policies
 
-Một quyết định lớn có thể cần nhiều policy nhỏ. Ví dụ xác định giá cuối cùng có thể cần:
+A large decision may require multiple smaller policies. For example, determining final pricing may require:
 
-- `BasePricePolicy`: giá cơ sở theo sản phẩm và kênh bán.
-- `CustomerDiscountPolicy`: mức giảm theo hạng khách hàng.
-- `PromotionEligibilityPolicy`: xác định sản phẩm hoặc đơn đủ điều kiện khuyến mãi.
-- `ShippingFeePolicy`: tính phí giao hàng.
-- `TaxPolicy`: tính thuế theo khu vực và loại hàng.
+- `BasePricePolicy`: base price by product and sales channel.
+- `CustomerDiscountPolicy`: discount rate by customer tier.
+- `PromotionEligibilityPolicy`: determines whether a product or order is eligible for a promotion.
+- `ShippingFeePolicy`: calculates shipping fees.
+- `TaxPolicy`: calculates taxes by region and goods category.
 
-Không nên tạo một `PricingPolicy` khổng lồ chứa mọi điều kiện nếu các phần có chủ sở hữu, chu kỳ thay đổi hoặc ý nghĩa khác nhau. Tuy nhiên, nếu các quy tắc luôn thay đổi cùng nhau và chỉ có một quyết định thống nhất, một policy tổng hợp có thể hợp lý.
+Avoid creating a monolithic `PricingPolicy` containing every condition if parts have different owners, change cycles, or meanings. However, if rules always change together and represent a single unified decision, a composite policy can make sense.
 
-### 9.1. Policy composition
+### 9.1. Policy Composition
 
-Một policy có thể sử dụng policy khác qua abstraction:
+One policy can use other policies through abstractions:
 
 ```java
 public final class CheckoutPricingPolicy {
@@ -446,11 +446,11 @@ public final class CheckoutPricingPolicy {
 }
 ```
 
-Thứ tự áp dụng policy là một quy tắc nghiệp vụ quan trọng. Ví dụ tính thuế trước hay sau chiết khấu phụ thuộc quy định và loại giao dịch. Hãy ghi rõ thứ tự, làm rõ currency/rounding và kiểm thử các trường hợp biên.
+Policy application order is a critical business rule. For instance, whether tax is calculated before or after discounts depends on regulations and transaction type. Document the order explicitly, clarify currency/rounding rules, and test edge cases.
 
-### 9.2. Kết hợp bằng điều kiện và ưu tiên
+### 9.2. Combining with Conditions and Priority
 
-Một quyết định có thể cần nhiều specification:
+A decision may require multiple specifications:
 
 ```java
 boolean eligible = activeCustomer
@@ -459,23 +459,23 @@ boolean eligible = activeCustomer
     .isSatisfiedBy(context);
 ```
 
-Nếu nhiều rule có thể cho kết quả xung đột, cần một chính sách ưu tiên rõ ràng: rule nào thắng, có cho phép ngoại lệ không, và ai được quyền override. Không nên để thứ tự duyệt collection hoặc thứ tự đăng ký bean ngẫu nhiên quyết định nghiệp vụ.
+If multiple rules can yield conflicting outcomes, you need an explicit priority policy: which rule wins, whether exceptions are allowed, and who has override authority. Never let collection iteration order or arbitrary bean registration order decide business outcomes.
 
-## 10. Policy có thể thay đổi theo thời gian
+## 10. Policies Can Change Over Time
 
-Nhiều chính sách có ngày hiệu lực, ngày hết hiệu lực hoặc phiên bản. Ví dụ chương trình khuyến mãi thay đổi theo mùa; lãi suất hoặc điều kiện tín dụng thay đổi theo quyết định đã phê duyệt; phí giao hàng thay đổi theo vùng.
+Many policies have effective dates, expiration dates, or versions. For example, promotional campaigns change seasonally; interest rates or credit criteria change upon approved decisions; shipping fees vary by region.
 
-Đừng chỉ lưu kết quả cuối nếu doanh nghiệp cần giải thích tại sao quyết định được đưa ra. Có thể lưu:
+Do not store only the final result if the business needs to explain why a decision was made. You can record:
 
-- `policyCode` và `policyVersion`.
-- `decidedAt` hoặc thời điểm nghiệp vụ được dùng để chọn chính sách.
-- Các input quan trọng hoặc snapshot cần thiết để audit.
-- `decisionType`, `reasonCodes` và giá trị được áp dụng.
-- Người hoặc hệ thống đã phê duyệt phiên bản chính sách.
+- `policyCode` and `policyVersion`.
+- `decidedAt` or the business timestamp used to select the policy.
+- Key inputs or snapshots needed for auditing.
+- `decisionType`, `reasonCodes`, and applied values.
+- The person or system that approved the policy version.
 
-### 10.1. Chọn policy theo effective date
+### 10.1. Selecting a Policy by Effective Date
 
-Nếu một chính sách có hiệu lực từ một thời điểm cụ thể, application có thể chọn policy version phù hợp với `decisionTime`. Việc chọn phiên bản là một quy tắc có thể được mô hình hóa bằng `PolicyRegistry` hoặc policy selector.
+If a policy takes effect at a specific point in time, the application can select the policy version matching `decisionTime`. Version selection is itself a rule that can be modeled via a `PolicyRegistry` or policy selector.
 
 ```java
 public interface DiscountPolicyProvider {
@@ -483,76 +483,76 @@ public interface DiscountPolicyProvider {
 }
 ```
 
-Không nên dùng `LocalDate.now()` trực tiếp bên trong policy nếu thời điểm quyết định cần được tái hiện. Truyền `decisionTime` vào rõ ràng để kiểm thử và audit.
+Avoid calling `LocalDate.now()` directly inside a policy if decision timing needs to be reproducible. Pass `decisionTime` explicitly for testing and auditing.
 
-### 10.2. Không tự động áp dụng policy mới cho quyết định cũ
+### 10.2. Do Not Automatically Reapply New Policies to Old Decisions
 
-Một đơn hàng đã được báo giá theo phiên bản `DISCOUNT_V2` có thể cần giữ nguyên mức giá đã cam kết. Nếu khi đọc lại đơn, hệ thống tính lại bằng `DISCOUNT_V3`, kết quả có thể thay đổi và phá vỡ cam kết với khách hàng.
+An order quoted under `DISCOUNT_V2` may need to preserve its committed price. If reading the order recalculates it using `DISCOUNT_V3`, the result could change and break the customer commitment.
 
-Hãy phân biệt:
+Distinguish between:
 
-- **Tính quyết định mới:** dùng policy đang có hiệu lực theo thời điểm và ngữ cảnh mới.
-- **Tái hiện quyết định cũ:** dùng snapshot/version và dữ liệu đã ghi nhận lúc quyết định được đưa ra.
-- **Điều chỉnh quyết định:** là một hành vi nghiệp vụ mới, có quyền, lý do và audit tương ứng.
+- **Computing a new decision:** using the policy currently effective for the new timestamp and context.
+- **Reproducing an old decision:** using the snapshot/version and data recorded when the decision was made.
+- **Adjusting a decision:** a new business action with corresponding authorization, reason, and audit trail.
 
-### 10.3. Policy cấu hình từ dữ liệu
+### 10.3. Data-Driven Policy Configuration
 
-Ngưỡng hoặc bảng tỷ lệ có thể được lưu trong database/configuration store để người có thẩm quyền thay đổi mà không phát hành code. Tuy nhiên, cấu hình đó vẫn là chính sách nghiệp vụ và cần:
+Thresholds or rate tables can be stored in a database or configuration store so authorized staff can update them without deploying code. However, that configuration is still a business policy and requires:
 
-- Schema và validation rõ ràng.
-- Quy trình phê duyệt và quyền chỉnh sửa.
-- Version và effective date.
-- Kiểm tra tính nhất quán trước khi kích hoạt.
-- Audit log cho thay đổi.
-- Cơ chế cache/invalidation có kiểm soát.
-- Khả năng rollback về phiên bản trước.
+- Clear schema and validation.
+- Approval workflow and edit permissions.
+- Versioning and effective dates.
+- Consistency checks before activation.
+- Audit logging for changes.
+- Controlled caching and cache invalidation.
+- Ability to roll back to a previous version.
 
-Không nên biến mọi điều kiện thành cấu hình động. Các quy tắc phức tạp cần code, test và review vẫn có thể an toàn hơn khi được triển khai dưới dạng implementation có phiên bản.
+Do not turn every condition into dynamic configuration. Complex rules requiring code, tests, and review are often safer when deployed as versioned implementations.
 
-## 11. Policy, Strategy Pattern và Domain Service
+## 11. Policy, Strategy Pattern, and Domain Service
 
-Policy có thể được triển khai bằng Strategy Pattern, nhưng hai khái niệm không đồng nghĩa.
+A policy can be implemented using the Strategy Pattern, but the two concepts are not synonymous.
 
-- **Policy** là khái niệm nghiệp vụ: quy tắc ra quyết định nào đang được áp dụng?
-- **Strategy Pattern** là kỹ thuật tổ chức code: thay một thuật toán/implementation bằng một implementation khác qua abstraction.
-- **Domain Service** là nơi đặt hành vi nghiệp vụ không thuộc tự nhiên về một entity hoặc value object cụ thể.
+- **Policy** is a domain concept: which decision-making rule is being applied?
+- **Strategy Pattern** is a code organization technique: swapping one algorithm/implementation for another through an abstraction.
+- **Domain Service** is where domain behavior resides when it does not naturally belong to a specific entity or value object.
 
-Một `DiscountPolicy` có thể được cài đặt bằng Strategy Pattern và cũng có thể là domain service. Nhưng không phải strategy kỹ thuật nào cũng là business policy; ví dụ chiến lược chọn connection pool không phải chính sách nghiệp vụ.
+A `DiscountPolicy` can be implemented via the Strategy Pattern and can also be a domain service. However, not every technical strategy is a business policy; for example, a connection pool selection strategy is not a business policy.
 
-Không cần tạo interface nếu chỉ có một quy tắc nhỏ, ổn định và không có lý do thay thế. Khi cần nhiều implementation, lựa chọn theo tenant, quốc gia, sản phẩm hoặc effective date, abstraction trở nên hữu ích hơn.
+There is no need to introduce an interface if there is only one small, stable rule with no reason to swap implementations. When multiple implementations are needed—selected by tenant, country, product, or effective date—an abstraction becomes much more useful.
 
-## 12. Policy và quyền quyết định
+## 12. Policies and Decision Authority
 
-Chính sách nghiệp vụ thường gắn với thẩm quyền. Không phải mọi người dùng hoặc service đều được quyền chọn hay thay đổi policy.
+Business policies are often tied to authority. Not every user or service is allowed to select or modify a policy.
 
-Hãy làm rõ:
+Clarify:
 
-- Ai sở hữu và phê duyệt policy?
-- Ai được phép yêu cầu đánh giá policy?
-- Ai có quyền override kết quả và trong điều kiện nào?
-- Override có cần lý do, người phê duyệt thứ hai hoặc audit không?
-- Policy version nào được áp dụng cho mỗi loại giao dịch?
-- Khi dữ liệu đầu vào thiếu hoặc không đáng tin cậy, hệ thống từ chối hay chuyển kiểm tra thủ công?
+- Who owns and approves the policy?
+- Who is allowed to request a policy evaluation?
+- Who has authority to override a result and under what conditions?
+- Does an override require a reason, a second approver, or an audit record?
+- Which policy version applies to each transaction type?
+- When input data is missing or unreliable, does the system reject or route to manual review?
 
-Đừng nhầm quyền override với việc bỏ qua invariant. Người có quyền có thể phê duyệt một ngoại lệ được nghiệp vụ cho phép, nhưng trạng thái aggregate vẫn phải hợp lệ theo mô hình. Nếu ngoại lệ là một trường hợp chính thức, hãy mô hình hóa nó thành hành vi và trạng thái có tên.
+Do not confuse override authority with bypassing invariants. An authorized person may approve a business-permitted exception, yet aggregate state must still remain valid according to the model. If an exception is a formal case, model it as a named behavior and state.
 
-## 13. Kiểm thử policy
+## 13. Testing Policies
 
-Policy thường là nơi tập trung nhiều nhánh quyết định, vì vậy cần test theo bảng tình huống và các ranh giới giá trị.
+Policies often concentrate many decision branches, so they should be tested using scenario tables and boundary values.
 
-### 13.1. Unit test theo ví dụ nghiệp vụ
+### 13.1. Unit Testing with Business Examples
 
-Với `MemberDiscountPolicy`, test có thể bao gồm:
+For `MemberDiscountPolicy`, tests can cover:
 
-| Hạng khách hàng | Sản phẩm | Kết quả kỳ vọng |
+| Customer Tier | Product | Expected Outcome |
 |---|---|---:|
-| Standard | Đủ điều kiện | 0% |
-| Silver | Đủ điều kiện | 5% |
-| Gold | Đủ điều kiện | 10% |
-| Gold | Khuyến mãi độc quyền | 0% trên dòng đó |
-| Gold | Có cả dòng đủ điều kiện và dòng độc quyền | Chỉ giảm trên dòng đủ điều kiện |
+| Standard | Eligible | 0% |
+| Silver | Eligible | 5% |
+| Gold | Eligible | 10% |
+| Gold | Exclusive promotion | 0% on that line |
+| Gold | Both eligible and exclusive lines | Discount applied only to eligible lines |
 
-Ví dụ:
+Example:
 
 ```java
 class MemberDiscountPolicyTest {
@@ -574,91 +574,91 @@ class MemberDiscountPolicyTest {
 }
 ```
 
-### 13.2. Test ranh giới và tính tiền
+### 13.2. Testing Boundaries and Monetary Calculations
 
-Với policy tài chính hoặc chiết khấu, cần xác định và test:
+For financial or discount policies, define and test:
 
-- Ngưỡng đúng bằng mức tối thiểu/tối đa.
-- Giá trị ngay dưới và ngay trên ngưỡng.
-- Làm tròn ở từng dòng hay sau khi cộng tổng.
-- Currency khác nhau hoặc thiếu tỷ giá.
-- Ngày bắt đầu và kết thúc hiệu lực.
-- Sản phẩm hoặc khách hàng thuộc nhiều nhóm điều kiện.
-- Dữ liệu thiếu, cũ hoặc không đáng tin cậy.
-- Hai rule cùng áp dụng hoặc có kết quả xung đột.
+- Thresholds equal to the exact minimum/maximum.
+- Values immediately below and immediately above thresholds.
+- Rounding per line versus after summing totals.
+- Different currencies or missing exchange rates.
+- Effective start and end dates.
+- Products or customers belonging to multiple eligibility groups.
+- Missing, stale, or unreliable data.
+- Two rules applying simultaneously or producing conflicting outcomes.
 
-### 13.3. Test policy version và khả năng giải thích
+### 13.3. Testing Policy Versions and Explainability
 
-Với policy có phiên bản, kiểm tra rằng cùng input và cùng version cho kết quả xác định; thời điểm nằm trước/sau effective date chọn đúng version; decision lưu đúng `policyCode`, `policyVersion` và `reasonCodes`.
+For versioned policies, verify that the same input and version produce deterministic results; timestamps before/after an effective date select the right version; decisions accurately record `policyCode`, `policyVersion`, and `reasonCodes`.
 
-Nếu policy phụ thuộc dữ liệu ngoài, test riêng adapter lấy dữ liệu và test policy bằng snapshot đã chuẩn bị. Không cần khởi động database hoặc HTTP server chỉ để kiểm tra logic quyết định thuần.
+If a policy depends on external data, test the data-fetching adapter separately and test the policy using prepared snapshots. There is no need to start a database or HTTP server just to test pure decision logic.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-**Đặt tên policy quá chung.** `BusinessRules` hoặc `PolicyManager` không giúp người đọc hiểu quyết định nào đang được mô hình hóa. Dùng tên thể hiện nghiệp vụ cụ thể.
+**Naming policies too generically.** `BusinessRules` or `PolicyManager` does not help readers understand which decision is modeled. Use names reflecting specific domain semantics.
 
-**Đưa mọi điều kiện vào một policy lớn.** Khi các quy tắc có chủ sở hữu và chu kỳ thay đổi khác nhau, một policy khổng lồ sẽ khó kiểm thử và khó giải thích. Tách theo ý nghĩa nghiệp vụ, không tách theo từng dòng `if`.
+**Putting every condition into one giant policy.** When rules have different owners and change cycles, a huge policy becomes hard to test and explain. Split by business meaning, not line-by-line `if` statements.
 
-**Nhầm policy với invariant.** Policy có thể thay đổi theo thời gian; invariant bảo vệ trạng thái hợp lệ. Không cho phép thay policy làm aggregate vi phạm invariant.
+**Confusing policy with invariant.** Policies can change over time; invariants protect valid state. Never let policy changes cause an aggregate to violate its invariants.
 
-**Nhầm policy với specification.** Specification thường trả lời một predicate; policy có thể tạo quyết định nhiều trạng thái hoặc tính giá trị. Chọn abstraction theo kết quả cần diễn đạt.
+**Confusing policy with specification.** A specification typically answers a predicate; a policy can yield multi-state decisions or compute values. Choose the abstraction based on the outcome you need to express.
 
-**Đặt logic nghiệp vụ trong controller.** Nhiều adapter có thể gọi cùng use case. Quy tắc ra quyết định nên nằm trong domain/application boundary phù hợp, không gắn với HTTP.
+**Placing business logic in controllers.** Multiple adapters may invoke the same use case. Decision-making rules belong in the appropriate domain/application boundary, not coupled to HTTP.
 
-**Để policy gọi database hoặc HTTP client trực tiếp.** Điều này làm quyết định khó kiểm thử, tăng coupling và có thể giữ transaction quá lâu. Chuẩn bị input qua application hoặc port rõ ràng.
+**Letting policies call databases or HTTP clients directly.** This makes decisions hard to test, increases coupling, and can hold transactions open too long. Prepare inputs through the application layer or explicit ports.
 
-**Dùng thời gian hệ thống ẩn.** Gọi `now()` bên trong policy làm kết quả khó tái hiện. Truyền thời điểm quyết định vào context.
+**Using hidden system time.** Calling `now()` inside a policy makes results difficult to reproduce. Pass the decision timestamp in the context.
 
-**Không lưu phiên bản policy.** Khi chính sách thay đổi, hệ thống không thể giải thích vì sao giao dịch cũ có kết quả đó. Lưu version và các thông tin cần thiết theo yêu cầu audit.
+**Not storing the policy version.** When a policy changes, the system cannot explain why an older transaction produced its result. Store the version and required details per audit requirements.
 
-**Để thứ tự thực thi quyết định ưu tiên.** Khi nhiều rule cùng khớp, phải có quy tắc ưu tiên rõ thay vì phụ thuộc thứ tự collection hoặc cấu hình bean.
+**Letting execution order decide priority.** When multiple rules match, define explicit priority rules instead of relying on collection ordering or bean configuration order.
 
-**Tạo abstraction không có lý do.** Nếu chỉ có một phép tính nhỏ, ổn định và không có ý nghĩa riêng, một phương thức trong domain object có thể dễ hiểu hơn một interface và nhiều class.
+**Creating abstractions without a reason.** If there is only a small, stable calculation with no separate identity, a method on a domain object can be clearer than an interface with multiple classes.
 
-## 15. Quy trình thiết kế business policy
+## 15. Business Policy Design Process
 
-1. **Tìm quyết định cần mô hình hóa.** Bắt đầu từ câu hỏi nghiệp vụ lặp lại hoặc có nhiều nhánh và ngoại lệ.
-2. **Trao đổi với domain expert.** Xác định thuật ngữ, mục tiêu, thẩm quyền, trường hợp thường gặp và ngoại lệ.
-3. **Phân biệt với invariant và validation.** Ghi rõ điều gì là quyết định có thể thay đổi và điều gì luôn phải đúng.
-4. **Đặt tên policy.** Dùng ngôn ngữ domain, phản ánh quyết định cụ thể.
-5. **Xác định input và output.** Dùng context rõ ràng và decision object có lý do khi cần.
-6. **Chọn vị trí.** Domain policy, aggregate behavior, application policy hoặc infrastructure policy theo bản chất quy tắc.
-7. **Xác định nguồn dữ liệu.** Làm rõ dữ liệu nào do caller cung cấp, dữ liệu nào cần tải qua port và thời điểm dữ liệu có hiệu lực.
-8. **Xác định version và quyền thay đổi.** Ghi người phê duyệt, effective date, audit và rollback nếu chính sách thay đổi.
-9. **Viết test theo bảng tình huống.** Bao gồm ranh giới, ngoại lệ, xung đột rule và lý do quyết định.
-10. **Tích hợp vào use case.** Application điều phối policy và aggregate thực thi chuyển đổi trạng thái hợp lệ.
+1. **Identify the decision to model.** Start from recurring business questions or rules with multiple branches and exceptions.
+2. **Collaborate with domain experts.** Clarify terminology, goals, authority, common cases, and exceptions.
+3. **Distinguish from invariants and validation.** Document what is a changeable decision versus what must always hold true.
+4. **Name the policy.** Use domain language that reflects the specific decision.
+5. **Define inputs and outputs.** Use a clear context and a decision object with reasons when needed.
+6. **Choose placement.** Domain policy, aggregate behavior, application policy, or infrastructure policy according to the nature of the rule.
+7. **Identify data sources.** Clarify which data is caller-provided, which must be fetched via ports, and the effective timestamp of the data.
+8. **Define versioning and change authority.** Record approvers, effective dates, auditing, and rollback if the policy changes.
+9. **Write scenario-table tests.** Include boundaries, exceptions, rule conflicts, and decision reasons.
+10. **Integrate into the use case.** The application orchestrates the policy, and the aggregate executes valid state transitions.
 
-## 16. Checklist đánh giá
+## 16. Evaluation Checklist
 
-Trước khi hoàn tất một policy, hãy kiểm tra:
+Before finalizing a policy, verify:
 
-- Policy có tên thể hiện quyết định nghiệp vụ rõ ràng không?
-- Domain expert có xác nhận mục tiêu, phạm vi và thuật ngữ không?
-- Đã phân biệt policy với invariant, specification, validation và authorization chưa?
-- Input có đủ và có nguồn dữ liệu đáng tin cậy không?
-- Output có diễn đạt rõ quyết định và lý do cần thiết không?
-- Aggregate có tiếp tục bảo vệ invariant khi áp dụng quyết định không?
-- Policy có phụ thuộc trực tiếp framework, database hoặc HTTP không?
-- Thời gian và phiên bản policy có được xác định rõ không?
-- Các rule xung đột có thứ tự ưu tiên hoặc cách giải quyết rõ không?
-- Ai có quyền thay đổi hoặc override policy đã được xác định chưa?
-- Có audit đủ để giải thích quyết định lịch sử không?
-- Unit test bao phủ các ngưỡng, ngoại lệ và effective date chưa?
-- Có thật sự cần interface hoặc factory cho policy không?
+- Does the policy have a name that clearly expresses a business decision?
+- Have domain experts confirmed its goal, scope, and terminology?
+- Is the policy distinguished from invariants, specifications, validation, and authorization?
+- Are inputs sufficient and sourced from reliable data?
+- Does the output clearly express the decision and necessary reasons?
+- Does the aggregate continue protecting its invariants when applying the decision?
+- Is the policy free of direct dependencies on frameworks, databases, or HTTP?
+- Are evaluation time and policy version clearly specified?
+- Do conflicting rules have a clear priority order or resolution strategy?
+- Has it been defined who has authority to modify or override the policy?
+- Is auditing sufficient to explain historical decisions?
+- Do unit tests cover thresholds, exceptions, and effective dates?
+- Is an interface or factory genuinely needed for this policy?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Business Policy là gì và vì sao nên đặt tên cho một quy tắc ra quyết định?
-2. Phân biệt policy với invariant trong một aggregate.
-3. Khi nào nên dùng Specification thay vì Policy?
-4. Vì sao validation đầu vào không thay thế được kiểm tra điều kiện nghiệp vụ?
-5. Một policy nên nhận dữ liệu đầu vào và trả kết quả theo hình thức nào để dễ giải thích?
-6. Khi nào quy tắc nên nằm trong aggregate thay vì một domain policy riêng?
-7. Vì sao không nên để policy domain tự gọi database hoặc HTTP service?
-8. Tại sao thời điểm quyết định và policy version quan trọng khi chính sách thay đổi?
-9. Phân biệt Business Policy với Strategy Pattern và application/infrastructure policy.
-10. Làm thế nào kiểm thử các ngưỡng, ngoại lệ và thứ tự ưu tiên của nhiều rule?
+1. What is a Business Policy, and why should a decision-making rule be explicitly named?
+2. Distinguish a policy from an invariant inside an aggregate.
+3. When should you use a Specification instead of a Policy?
+4. Why does input validation not replace business condition checks?
+5. How should a policy receive inputs and return results to remain explainable?
+6. When should a rule reside inside an aggregate rather than a separate domain policy?
+7. Why should a domain policy not directly call a database or HTTP service?
+8. Why do decision timestamps and policy versions matter when policies change?
+9. Distinguish Business Policy from the Strategy Pattern and application/infrastructure policies.
+10. How do you test thresholds, exceptions, and priority ordering across multiple rules?
 
-## Kết luận
+## Conclusion
 
-Business Policy giúp mô hình hóa những quy tắc ra quyết định có ý nghĩa nghiệp vụ thành các khái niệm có tên, phạm vi, đầu vào và kết quả rõ ràng. Policy có thể tính toán, lựa chọn hoặc đưa ra quyết định nhiều trạng thái; specification thường kiểm tra một điều kiện; aggregate tiếp tục bảo vệ invariant khi áp dụng kết quả. Đặt policy đúng lớp, cung cấp dữ liệu minh bạch, quản lý phiên bản và kiểm thử theo tình huống giúp đội phát triển thay đổi quy tắc có kiểm soát, đồng thời giữ cho chuyên gia nghiệp vụ và kỹ sư cùng hiểu quyết định mà hệ thống đang thực hiện.
+Business Policies model domain-significant decision rules as concepts with clear names, scopes, inputs, and outcomes. A policy can calculate, select, or produce multi-state decisions; a specification typically checks a condition; an aggregate continues protecting invariants when applying the outcome. Placing policies in the right layer, providing transparent data, managing versions, and testing by scenario allow development teams to evolve rules in a controlled way while keeping business experts and engineers aligned on the decisions the system makes.

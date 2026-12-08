@@ -1,57 +1,57 @@
-# Phân tầng mở: bỏ qua tầng có chủ đích mà không phá vỡ ranh giới
+# Open Layering: Intentionally Bypassing Layers Without Breaking Boundaries
 
-Trong kiến trúc phân tầng, một yêu cầu thường đi qua các tầng theo một thứ tự đã định. Tuy nhiên, không phải yêu cầu nào cũng cần mọi tầng tham gia. Một thao tác đọc đơn giản có thể không cần chạy qua tầng nghiệp vụ; một thành phần ở tầng trên đôi khi có thể gọi một dịch vụ thuộc tầng thấp hơn mà bỏ qua tầng nằm giữa. Cách tổ chức cho phép bỏ qua một số tầng theo quy tắc được công bố được gọi là **phân tầng mở** (*open layering*).
+In a layered architecture, a request normally passes through layers in a defined order. However, not every request needs every layer to participate. A simple read operation might not need to go through the business layer; a component in an upper layer can sometimes call a service in a lower layer while bypassing an intermediate layer. An organization that allows skipping certain layers according to published rules is called **open layering**.
 
-Trong module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` — học tổ chức phần mềm theo kiến trúc phân tầng — chủ đề này giúp ta xác định khi nào đường đi ngắn hơn là hợp lý, đồng thời giữ được trách nhiệm và ranh giới của từng tầng. Phân tầng mở là một lựa chọn thiết kế có đánh đổi; nó không phải giấy phép để mọi thành phần gọi tùy ý mọi thành phần khác.
+In the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module—learning to organize software with layered architecture—this topic helps determine when a shorter path makes sense while preserving the responsibilities and boundaries of each layer. Open layering is a design choice with trade-offs; it is not a license for every component to arbitrarily call every other component.
 
-## 1. Tầng đóng và tầng mở khác nhau ở đâu?
+## 1. Where Do Closed and Open Layers Differ?
 
-Một tầng **đóng** yêu cầu lời gọi từ tầng phía trên phải đi qua nó trước khi tiếp cận tầng thấp hơn. Tầng **mở** cho phép tầng phía trên bỏ qua nó để gọi một tầng thấp hơn, nếu quy tắc kiến trúc cho phép.
+A **closed** layer requires calls from an upper layer to pass through it before reaching a lower layer. An **open** layer allows an upper layer to bypass it to call a lower layer, provided architectural rules permit it.
 
-Ví dụ, xét cách chia thường gặp thành tầng trình bày, tầng nghiệp vụ và tầng truy cập dữ liệu:
+For example, consider a common split into presentation, business/application, and data access layers:
 
 ```mermaid
 flowchart TD
-    P[Trình bày] --> A[Nghiệp vụ / ứng dụng]
-    A --> D[Truy cập dữ liệu]
-    D --> DB[(Cơ sở dữ liệu)]
-    P -. "đường đọc được cho phép" .-> D
+    P[Presentation] --> A[Business / Application]
+    A --> D[Data Access]
+    D --> DB[(Database)]
+    P -. "permitted read path" .-> D
 ```
 
-Trong mô hình đóng, tầng trình bày gọi tầng nghiệp vụ; tầng nghiệp vụ gọi tầng truy cập dữ liệu. Tầng trình bày không gọi trực tiếp tầng truy cập dữ liệu. Trong mô hình mở, kiến trúc có thể cho phép thêm đường gọi trực tiếp từ trình bày đến một API đọc công khai của tầng dữ liệu. Tầng nghiệp vụ vẫn tồn tại và vẫn chịu trách nhiệm với những trường hợp cần quy tắc nghiệp vụ.
+In a closed model, presentation calls business; business calls data access. Presentation does not call data access directly. In an open model, the architecture may allow an additional direct call path from presentation to a public read API in the data layer. The business layer still exists and remains responsible for cases requiring business rules.
 
-Điểm cốt lõi là **quyền bỏ qua một tầng được xác định bằng quy tắc**, không phải do từng lập trình viên tự quyết định trong mỗi lớp. Một kiến trúc cũng có thể đóng ở một số ranh giới và mở ở ranh giới khác. Không có yêu cầu rằng toàn bộ hệ thống phải theo một kiểu duy nhất.
+The core idea is that **permission to skip a layer is governed by rules**, not decided ad hoc by each developer inside individual classes. An architecture can also be closed at some boundaries and open at others. There is no requirement for the entire system to follow a single style.
 
-## 2. Bỏ qua tầng không có nghĩa là bỏ qua trách nhiệm
+## 2. Skipping a Layer Does Not Mean Skipping Responsibility
 
-Mỗi tầng được tạo ra để sở hữu một nhóm trách nhiệm. Đường đi của lời gọi có thể ngắn hơn, nhưng trách nhiệm vẫn phải có nơi thực hiện rõ ràng.
+Each layer is created to own a set of responsibilities. A call path may become shorter, yet every responsibility must still have a clear place where it is fulfilled.
 
-| Trách nhiệm | Nơi thường sở hữu trách nhiệm |
+| Responsibility | Typical Owner of the Responsibility |
 |---|---|
-| Nhận HTTP, kiểm tra định dạng đầu vào, chuyển kết quả thành phản hồi | Tầng trình bày / giao tiếp |
-| Điều phối một ca sử dụng, xác định ranh giới giao dịch | Tầng ứng dụng |
-| Bảo vệ bất biến và quy tắc nghiệp vụ cốt lõi | Tầng miền hoặc thành phần nghiệp vụ tương ứng |
-| Truy vấn, lưu trữ, ánh xạ dữ liệu và làm việc với hệ quản trị cơ sở dữ liệu | Tầng truy cập dữ liệu / hạ tầng |
+| Receiving HTTP, validating input format, converting results to responses | Presentation / Interface layer |
+| Orchestrating a use case, defining transaction boundaries | Application layer |
+| Protecting invariants and core business rules | Domain layer or corresponding business component |
+| Querying, persisting, mapping data, and interacting with the DBMS | Data access / Infrastructure layer |
 
-Nếu một yêu cầu chỉ đọc một nhãn hiển thị đơn giản, không có quy tắc nghiệp vụ cần áp dụng, việc bỏ qua tầng nghiệp vụ có thể hợp lý. Nhưng nếu thao tác là đặt hàng, tính giá, ghi nhận thanh toán hoặc thay đổi trạng thái có điều kiện, việc bỏ qua nơi thực thi quy tắc sẽ làm hệ thống mất khả năng bảo vệ tính đúng đắn.
+If a request only reads a simple display label with no business rules to apply, bypassing the business layer can be reasonable. However, if the operation places an order, calculates pricing, records payment, or performs a conditional state transition, bypassing the place that enforces rules compromises the system's ability to guarantee correctness.
 
-Vì vậy, trước khi mở một đường gọi, hãy trả lời câu hỏi: **tầng bị bỏ qua đang làm công việc gì trên đường đi này?** Nếu câu trả lời là “không có công việc cần thiết”, việc bỏ qua có thể giảm điều phối dư thừa. Nếu câu trả lời bao gồm kiểm tra quyền, áp dụng chính sách, kiểm tra bất biến, ghi lịch sử, quản lý giao dịch hoặc phát sự kiện, phải xác định chính xác thành phần nào sẽ tiếp tục đảm nhận các công việc đó.
+Therefore, before opening a call path, answer this question: **what work is the bypassed layer doing on this path?** If the answer is "no necessary work," skipping it can reduce redundant orchestration. If the answer includes authorization checks, applying policies, checking invariants, audit logging, transaction management, or publishing events, you must pinpoint exactly which component will continue to uphold those responsibilities.
 
-## 3. Ví dụ: cho phép đường đọc đi thẳng đến API dữ liệu
+## 3. Example: Allowing a Read Path Directly to a Data API
 
-Giả sử một ứng dụng Spring Boot có chức năng hiển thị mã và tên khách hàng trong một danh sách tra cứu nội bộ. Yêu cầu chỉ lấy hai trường đã được phép hiển thị; không tính toán giá, thay đổi trạng thái hay thực hiện quy tắc nghiệp vụ. Đội phát triển có thể quy định rằng màn hình tra cứu được phép gọi một hợp đồng đọc công khai của tầng dữ liệu, bỏ qua dịch vụ nghiệp vụ tổng quát.
+Suppose a Spring Boot application has a feature to display a customer's ID and name in an internal lookup list. The request only fetches two fields already permitted for display; it performs no price calculations, state changes, or business rules. The development team may establish a rule that lookup screens are allowed to call a public read contract in the data layer, bypassing the general business service.
 
 ```java
-// Hợp đồng đọc công khai của tầng truy cập dữ liệu.
+// Public read contract of the data access layer.
 public interface CustomerLabelReader {
     Optional<CustomerLabelView> findLabelById(UUID customerId);
 }
 
-// Projection chỉ chứa dữ liệu mà màn hình này cần.
+// Projection containing only the data this screen needs.
 public record CustomerLabelView(UUID id, String displayName) {}
 ```
 
-Controller sử dụng hợp đồng đó:
+The controller uses that contract:
 
 ```java
 @RestController
@@ -72,84 +72,84 @@ class CustomerLookupController {
 record CustomerLabelResponse(UUID id, String displayName) {}
 ```
 
-Ở đây, controller gọi trực tiếp `CustomerLabelReader`, nên đường đi bỏ qua dịch vụ nghiệp vụ tổng quát. Để đường gọi này vẫn có ranh giới rõ ràng:
+Here, the controller calls `CustomerLabelReader` directly, so the path skips the general business service. For this call path to maintain clear boundaries:
 
-- `CustomerLabelReader` là hợp đồng công khai, có tên và mục đích hẹp. Controller không biết câu SQL, cách lập chỉ mục hay loại cơ sở dữ liệu đang dùng.
-- Kết quả là một projection chỉ đọc, không phải entity JPA có thể bị sửa rồi lưu ngoài ý muốn.
-- Phần cài đặt truy vấn nằm trong tầng dữ liệu. Có thể thay JDBC bằng Spring Data JPA hoặc một nguồn dữ liệu khác mà không buộc controller biết chi tiết đó.
-- Controller chỉ chuyển kết quả thành phản hồi HTTP. Truy vấn phải tự áp dụng điều kiện phạm vi dữ liệu cần thiết, chẳng hạn tenant hoặc đơn vị mà người dùng được phép xem. Kiểm soát truy cập vẫn phải được thực hiện ở lớp bảo mật hoặc thành phần có trách nhiệm tương ứng.
+- `CustomerLabelReader` is a public contract with a narrow name and purpose. The controller knows nothing about SQL queries, indexing strategies, or which database is used.
+- The result is a read-only projection, not a JPA entity that could be accidentally modified and persisted.
+- Query implementation lives inside the data layer. JDBC can be swapped for Spring Data JPA or another data source without forcing the controller to know those details.
+- The controller only translates the result into an HTTP response. The query must still apply required data scoping conditions, such as the tenant or organizational unit the user is permitted to view. Access control must still be enforced in the security layer or the responsible component.
 
-Đây là ví dụ cho một quy tắc mở cụ thể: **đường đọc đơn giản được phép gọi API đọc công khai; đường ghi và các thao tác có quy tắc nghiệp vụ vẫn đi qua ca sử dụng**. Nếu hệ thống dùng kiến trúc đảo ngược phụ thuộc, hợp đồng `CustomerLabelReader` có thể được đặt ở tầng trong và tầng hạ tầng cung cấp phần cài đặt. Vị trí đặt interface phụ thuộc mô hình phụ thuộc mà dự án chọn; điều cần giữ là hợp đồng ổn định và chi tiết lưu trữ không rò rỉ lên tầng gọi.
+This illustrates a concrete open rule: **simple read paths are permitted to call a public read API; write paths and operations with business rules still go through use cases**. If the system uses dependency inversion, the `CustomerLabelReader` contract can live in an inner layer while the infrastructure layer provides the implementation. Where the interface sits depends on the project's chosen dependency model; what must be preserved is a stable contract without leaking storage details upward to the caller.
 
-Không nên mở rộng ví dụ này thành quy tắc “controller được gọi repository tùy ý”. Nếu mỗi controller tự tạo truy vấn, tự lọc quyền, tự ghép dữ liệu và tự diễn giải quy tắc, tầng trình bày sẽ dần sở hữu trách nhiệm của các tầng khác. Khi đó, ranh giới đã bị phá vỡ dù mã nguồn vẫn được chia thành nhiều package.
+Do not overgeneralize this example into a rule that "controllers can call any repository at will." If every controller builds queries, filters permissions, joins data, and interprets rules on its own, presentation will gradually take over other layers' responsibilities. At that point, boundaries are broken even if the code remains split across many packages.
 
-## 4. Khi nào không nên bỏ qua tầng?
+## 4. When Should You Not Skip a Layer?
 
-Hãy xét một yêu cầu tạo đơn hàng. Việc tạo đơn có thể phải kiểm tra khách hàng, xác nhận từng mặt hàng còn được bán, tính giá theo chính sách, giữ tồn kho, tạo mã đơn và phát sự kiện sau khi giao dịch thành công. Đây là một ca sử dụng có điều phối và quy tắc nghiệp vụ.
+Consider a request to place an order. Creating an order may require checking the customer, verifying each item is still available for sale, calculating prices per policy, reserving inventory, generating an order number, and publishing an event after the transaction succeeds. This is a use case involving orchestration and business rules.
 
 ```mermaid
 flowchart TD
     C[OrderController] --> S[OrderApplicationService]
-    S --> O[Order / quy tắc miền]
+    S --> O[Order / Domain rules]
     S --> R[OrderRepository]
-    R --> I[Phần cài đặt truy cập dữ liệu]
-    I --> DB[(Cơ sở dữ liệu)]
+    R --> I[Data access implementation]
+    I --> DB[(Database)]
 ```
 
-Trong đường đi này, controller không nên gọi thẳng repository để tạo đơn. Làm vậy có thể bỏ qua việc kiểm tra bất biến, ranh giới giao dịch hoặc các bước phối hợp cần thiết. Một endpoint khác hoặc một tác vụ chạy nền có thể tạo đơn theo cách riêng, khiến cùng một quy tắc được thực hiện không nhất quán.
+On this path, the controller should not call the repository directly to create the order. Doing so could skip invariant checks, transaction boundaries, or required coordination steps. Another endpoint or a background job might create orders differently, causing the same rules to be enforced inconsistently.
 
-Những dấu hiệu cho thấy tầng trung gian cần được giữ lại gồm:
+Signs that an intermediate layer needs to remain in the path include:
 
-- Thao tác làm thay đổi trạng thái có ý nghĩa nghiệp vụ.
-- Có nhiều bước cần phối hợp hoặc cần cùng thành công/thất bại trong một giao dịch.
-- Cần áp dụng chính sách, kiểm tra bất biến hoặc phân quyền ở cấp ca sử dụng.
-- Cần ghi audit, phát sự kiện, cập nhật bộ nhớ đệm hoặc gọi hệ thống bên ngoài theo thứ tự xác định.
-- Nhiều loại giao diện cùng thực hiện một hành động, ví dụ HTTP API, tác vụ theo lịch và thông điệp hàng đợi. Chúng cần dùng chung một điểm điều phối để không nhân bản quy tắc.
+- The operation modifies state in a business-meaningful way.
+- Multiple steps must be coordinated or succeed/fail together within a single transaction.
+- Policies, invariants, or use-case-level authorization must be enforced.
+- Audit logs, events, cache updates, or external system calls must occur in a deterministic order.
+- Multiple interface types execute the same action—such as an HTTP API, scheduled job, and queue consumer. They need a shared orchestration point so rules are not duplicated.
 
-Trong các trường hợp đó, tầng ứng dụng hoặc miền đang cung cấp giá trị thực. Bỏ qua nó chỉ để giảm một lần gọi thường làm tăng chi phí bảo trì và rủi ro sai lệch dữ liệu.
+In these cases, the application or domain layer provides real value. Skipping it just to eliminate one method call typically increases maintenance costs and data inconsistency risks.
 
-## 5. Các quy tắc để đường gọi mở vẫn có giới hạn
+## 5. Rules to Keep Open Call Paths Bounded
 
-Một chính sách phân tầng mở nên được viết thành quy tắc có thể giải thích và kiểm tra. Có thể bắt đầu với các nguyên tắc sau:
+An open layering policy should be written as explainable, verifiable rules. You can start with the following principles:
 
-1. **Chỉ đi theo hướng phụ thuộc được kiến trúc cho phép.** Một tầng trên có thể gọi một API của tầng thấp hơn nếu chính sách cho phép. Tầng thấp hơn không được gọi ngược lên controller hoặc phụ thuộc vào chi tiết giao diện phía trên.
-2. **Chỉ mở API công khai, có mục đích rõ.** Ưu tiên một hợp đồng đọc hẹp như `CustomerLabelReader` thay vì để tầng trên truy cập mọi repository, entity hoặc lớp nội bộ.
-3. **Không chuyển trách nhiệm nghiệp vụ sang tầng gọi.** Tầng bị bỏ qua không cần tham gia một yêu cầu cụ thể, nhưng quy tắc nghiệp vụ vẫn phải được thực thi tại nơi sở hữu chúng.
-4. **Không để lộ chi tiết triển khai.** Tránh trả entity ORM, đối tượng kết nối, câu truy vấn hoặc kiểu dữ liệu riêng của nhà cung cấp qua ranh giới. Dùng DTO, projection hoặc hợp đồng phù hợp với mục đích sử dụng.
-5. **Làm rõ giao dịch và quyền truy cập.** Đường đi trực tiếp vẫn phải có chính sách phân quyền, lọc dữ liệu theo phạm vi người dùng và hành vi giao dịch nhất quán. Đừng giả định rằng một dịch vụ trung gian là nơi duy nhất có thể đang thực hiện các kiểm soát này.
-6. **Giới hạn ngoại lệ.** Ghi rõ tầng nào được gọi tầng nào, qua API nào và vì sao. Nếu mọi đường gọi đều trở thành ngoại lệ, mô hình đã mất khả năng dự đoán.
-7. **Giữ khả năng thay thế và kiểm thử.** Có thể thay phần cài đặt dữ liệu hoặc kiểm thử thành phần gọi bằng một implementation giả mà không phải dựng toàn bộ hệ thống.
+1. **Follow only architecturally permitted dependency directions.** An upper layer may call an API of a lower layer if policy allows it. Lower layers must not call back up to controllers or depend on upper presentation details.
+2. **Expose only public, narrowly scoped APIs.** Prefer a focused read contract like `CustomerLabelReader` instead of letting upper layers access arbitrary repositories, entities, or internal classes.
+3. **Do not shift business responsibilities onto the caller.** A bypassed layer does not participate in a specific request, yet business rules must still be enforced where they are owned.
+4. **Do not expose implementation details.** Avoid returning ORM entities, connection objects, queries, or vendor-specific types across boundaries. Use DTOs, projections, or contracts suited to the intended purpose.
+5. **Keep transactions and access control explicit.** Direct paths must still maintain authorization policies, user-scoped data filtering, and consistent transactional behavior. Never assume an intermediate service is the only place enforcing those controls.
+6. **Limit exceptions.** Specify which layer may call which layer, through which API, and why. If every call path becomes an exception, the model loses predictability.
+7. **Preserve substitutability and testability.** You should be able to swap the data implementation or test the caller with a fake implementation without standing up the entire system.
 
-Một bảng quy tắc mẫu cho kiến trúc phân tầng truyền thống có thể như sau:
+A sample rule table for a traditional layered architecture might look like this:
 
-| Tầng gọi | Tầng đích | Chính sách mẫu |
+| Calling Layer | Target Layer | Sample Policy |
 |---|---|---|
-| Trình bày | Ứng dụng | Cho phép |
-| Trình bày | Miền | Không cho phép gọi trực tiếp |
-| Trình bày | Dữ liệu | Chỉ cho phép một số hợp đồng đọc được liệt kê rõ |
-| Ứng dụng | Miền | Cho phép |
-| Ứng dụng | Dữ liệu | Cho phép qua hợp đồng truy cập dữ liệu phù hợp |
-| Miền | Trình bày | Không cho phép |
-| Dữ liệu | Trình bày | Không cho phép |
+| Presentation | Application | Allowed |
+| Presentation | Domain | Direct calls not allowed |
+| Presentation | Data | Only explicitly listed read contracts allowed |
+| Application | Domain | Allowed |
+| Application | Data | Allowed through appropriate data access contracts |
+| Domain | Presentation | Not allowed |
+| Data | Presentation | Not allowed |
 
-Bảng này chỉ là ví dụ, không phải tiêu chuẩn áp dụng cho mọi dự án. Với kiến trúc dùng dependency inversion, hướng phụ thuộc mã nguồn giữa ứng dụng, miền và adapter dữ liệu có thể khác. Khi đó cần mô tả riêng **hướng gọi lúc chạy** và **hướng phụ thuộc lúc biên dịch** để tránh hiểu nhầm rằng hai hướng luôn giống nhau.
+This table is only an example, not a universal standard for every project. In architectures using dependency inversion, source-code dependency directions between application, domain, and data adapters may differ. In those cases, document **runtime call direction** and **compile-time dependency direction** separately to avoid the misconception that both directions are always identical.
 
-## 6. Phân tầng mở không phải phân tán hệ thống
+## 6. Open Layering Is Not System Distribution
 
-Các tầng là cách chia trách nhiệm logic. Các tầng có thể nằm trong cùng một ứng dụng Spring Boot, cùng một tiến trình và cùng một lần triển khai. Cho phép controller gọi một API đọc ở tầng dữ liệu không có nghĩa là phải tách tầng dữ liệu thành một dịch vụ mạng riêng.
+Layers are a way to divide logical responsibilities. Layers can live inside the same Spring Boot application, the same process, and the same deployment unit. Allowing a controller to call a read API in the data layer does not mean the data layer must be split into a separate network service.
 
-Ngược lại, một hệ thống có nhiều dịch vụ triển khai độc lập vẫn có thể tổ chức từng dịch vụ theo kiến trúc phân tầng. Vì vậy, khi thảo luận về phân tầng mở, hãy tập trung vào quyền phụ thuộc và đường gọi giữa các trách nhiệm trong mã nguồn. Quyết định tách thành các tiến trình hoặc dịch vụ là một vấn đề triển khai khác, có thêm chi phí mạng, vận hành và nhất quán dữ liệu.
+Conversely, a system with multiple independently deployed services can still organize each service using layered architecture. Therefore, when discussing open layering, focus on dependency rights and call paths among responsibilities in source code. Deciding to split into separate processes or services is a separate deployment decision carrying network, operational, and data consistency overhead.
 
-## 7. Kiểm thử và duy trì quy tắc mở
+## 7. Testing and Enforcing Open Rules
 
-Một đường gọi được mở có chủ đích cần được kiểm thử ở cả hành vi lẫn cấu trúc:
+An intentionally opened call path needs to be tested for both behavior and structure:
 
-- **Kiểm thử controller:** thay `CustomerLabelReader` bằng fake hoặc mock để xác nhận phản hồi thành công, trường hợp không tìm thấy và cách xử lý lỗi. Bài kiểm thử này không cần khởi động cơ sở dữ liệu.
-- **Kiểm thử tích hợp tầng dữ liệu:** xác nhận truy vấn trả đúng projection, xử lý bản ghi không tồn tại và luôn áp dụng điều kiện phân vùng dữ liệu hoặc tenant nếu hệ thống yêu cầu.
-- **Kiểm thử ca sử dụng:** với thao tác ghi như tạo đơn hàng, xác nhận các quy tắc nghiệp vụ, giao dịch và các bước phối hợp vẫn được thực thi qua dịch vụ ứng dụng.
-- **Kiểm thử kiến trúc:** dùng ArchUnit hoặc công cụ tương tự để kiểm tra package nào được phép phụ thuộc vào package nào. Có thể đặt API được phép sử dụng trong package công khai, đặt phần cài đặt trong package nội bộ và cấm tầng trình bày phụ thuộc vào package nội bộ. Ngoại lệ nên được thể hiện trong quy tắc kiểm tra thay vì chỉ ghi trong tài liệu.
+- **Controller tests:** replace `CustomerLabelReader` with a fake or mock to verify success responses, not-found cases, and error handling. This test does not need to start a database.
+- **Data-layer integration tests:** verify the query returns the right projection, handles missing records, and always applies data partitioning or tenant filters if required by the system.
+- **Use case tests:** for write operations like creating orders, verify that business rules, transactions, and coordination steps still run through the application service.
+- **Architecture tests:** use ArchUnit or a similar tool to check which packages may depend on which packages. You can place allowed APIs in a public package, keep implementations in an internal package, and forbid presentation from depending on internal packages. Exceptions should be expressed in check rules rather than only written in documentation.
 
-Ví dụ một quy tắc ArchUnit ngăn tầng trình bày phụ thuộc vào chi tiết nội bộ của tầng dữ liệu:
+Example of an ArchUnit rule preventing presentation from depending on data-layer internals:
 
 ```java
 @ArchTest
@@ -160,26 +160,26 @@ static final ArchRule presentation_must_not_use_persistence_internals =
         .resideInAnyPackage("..persistence.internal..");
 ```
 
-Quy tắc trên chỉ minh họa một phần chính sách: nó chặn phụ thuộc vào package nội bộ. Dự án vẫn cần các quy tắc khác để kiểm soát phụ thuộc ngược, quyền truy cập miền và danh sách API đọc được phép. Một bài kiểm thử kiến trúc tốt làm cho ngoại lệ có thể nhìn thấy trong code review và báo lỗi khi một thay đổi vô tình mở rộng phạm vi phụ thuộc.
+This rule illustrates only part of the policy: it blocks dependencies on internal packages. A project still needs other rules to govern reverse dependencies, domain access rights, and the list of permitted read APIs. Good architecture tests make exceptions visible in code review and fail the build when a change accidentally widens dependency scope.
 
-## 8. Đánh đổi khi chọn phân tầng mở
+## 8. Trade-Offs of Choosing Open Layering
 
-Phân tầng mở có thể giảm lớp điều phối không cần thiết, làm đường đọc ngắn hơn và giúp các truy vấn đơn giản dễ tối ưu. Nó cũng cho phép kiến trúc phản ánh khác biệt giữa đường đọc và đường ghi: đường đọc có thể dùng projection trực tiếp, trong khi đường ghi vẫn đi qua ca sử dụng để bảo vệ quy tắc.
+Open layering can eliminate unnecessary orchestration wrappers, shorten read paths, and make simple queries easier to optimize. It also lets an architecture reflect the difference between read and write paths: reads can use projections directly, while writes still travel through use cases to protect rules.
 
-Đổi lại, tầng trên biết nhiều hơn về các API của tầng dưới. Nếu có quá nhiều ngoại lệ, thay đổi tầng dữ liệu có thể ảnh hưởng đến nhiều controller; các quy tắc phân quyền hoặc chuyển đổi dữ liệu có thể bị lặp; người mới khó đoán đường đi chuẩn của một yêu cầu. Các vấn đề này thường xuất hiện dần, khi một ngoại lệ hợp lý ban đầu được sao chép sang những trường hợp có nghiệp vụ phức tạp hơn.
+On the other hand, upper layers learn more about lower-layer APIs. If too many exceptions accumulate, data-layer changes can affect many controllers; authorization checks or data conversions can become duplicated; and newcomers struggle to predict the standard path of a request. These problems often emerge gradually when an initially reasonable exception gets copied into cases with more complex business logic.
 
-Do đó, hãy cân nhắc lợi ích của việc bỏ qua tầng so với chi phí phụ thuộc tăng thêm. Nếu tầng trung gian gần như chỉ chuyển tiếp lời gọi mà không thêm chính sách hay điều phối, có thể xem xét mở đường đi hoặc đơn giản hóa thiết kế. Nếu tầng đó sở hữu quy tắc quan trọng, hãy giữ nó trong đường đi. Không cần ép mọi dự án dùng cùng số lượng tầng, cũng không cần áp dụng DDD cho mọi ứng dụng; điều cần thiết là trách nhiệm và quy tắc phụ thuộc phải rõ ràng với quy mô bài toán.
+Therefore, weigh the benefit of skipping a layer against the cost of increased coupling. If an intermediate layer merely forwards calls without adding policy or orchestration, consider opening the path or simplifying the design. If that layer owns important rules, keep it in the path. You do not need to force every project to use the same number of layers or apply DDD to every application; what is essential is that responsibilities and dependency rules are clear for the scale of the problem.
 
-## 9. Tự kiểm tra trước khi mở một đường gọi
+## 9. Self-Check Before Opening a Call Path
 
-Trước khi cho phép một tầng bỏ qua tầng khác, hãy tự trả lời:
+Before allowing one layer to skip another, ask yourself:
 
-1. Yêu cầu cụ thể này có thật sự cần tầng bị bỏ qua không?
-2. Tầng đó đang sở hữu quy tắc, giao dịch, phân quyền hoặc điều phối nào có liên quan?
-3. Tầng gọi sẽ phụ thuộc vào hợp đồng công khai nào, và hợp đồng đó có tránh để lộ chi tiết triển khai không?
-4. Ngoại lệ có giới hạn cho một loại thao tác rõ ràng, chẳng hạn truy vấn chỉ đọc, hay đang trở thành quyền truy cập chung?
-5. Có kiểm thử hành vi và kiểm thử kiến trúc để bảo vệ quy tắc này không?
+1. Does this specific request genuinely not need the bypassed layer?
+2. Which rules, transactions, authorizations, or orchestrations does that layer own that might be relevant?
+3. Which public contract will the calling layer depend on, and does that contract avoid leaking implementation details?
+4. Is the exception scoped to a clear category of operations, such as read-only queries, or is it turning into general access?
+5. Are there behavioral tests and architecture tests protecting this rule?
 
-Nếu có thể trả lời rõ các câu hỏi trên, nhóm có cơ sở để quyết định mở tầng và giải thích quyết định đó trong review. Nếu chưa thể xác định ai chịu trách nhiệm cho một quy tắc sau khi bỏ qua tầng, hãy giữ đường đi qua tầng đó cho đến khi thiết kế được làm rõ.
+If you can answer these questions clearly, the team has a solid basis for deciding to open a layer and explaining that decision in code review. If it is not yet clear who remains responsible for a rule after bypassing a layer, keep the path going through that layer until the design is clarified.
 
-Phân tầng mở hữu ích khi nó loại bỏ một bước không cần thiết mà vẫn giữ nguyên quyền sở hữu trách nhiệm, hợp đồng công khai và hướng phụ thuộc đã thống nhất. Chất lượng của kiến trúc nằm ở những quy tắc có thể hiểu và kiểm tra được, không nằm ở việc mọi yêu cầu phải đi qua cùng một số tầng.
+Open layering is useful when it removes an unnecessary step while preserving responsibility ownership, public contracts, and agreed dependency directions. Architectural quality lies in rules that can be understood and verified, not in forcing every request through the exact same number of layers.

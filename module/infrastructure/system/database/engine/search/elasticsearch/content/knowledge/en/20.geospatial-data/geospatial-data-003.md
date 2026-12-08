@@ -1,46 +1,46 @@
-# Tìm kiếm theo khoảng cách và vùng giới hạn
+# Searching by Distance and Bounded Regions
 
-Elasticsearch hỗ trợ tìm kiếm địa lý qua hai kiểu dữ liệu chính: `geo_point` để lưu tọa độ điểm và `geo_shape` để biểu diễn geometry như điểm, đường hoặc vùng đa giác. Kết hợp các kiểu dữ liệu này với Query DSL, ứng dụng có thể tìm địa điểm gần người dùng, giới hạn kết quả trong viewport bản đồ, tìm điểm thuộc một vùng và sắp xếp theo khoảng cách.
+Elasticsearch supports geospatial search through two primary data types: `geo_point` for storing point coordinates and `geo_shape` for representing geometries such as points, lines, or polygons. Combining these data types with Query DSL allows applications to find places near a user, restrict results within a map viewport, find points belonging to a region, and sort by distance.
 
-Bài học thuộc chương **Dữ liệu địa lý** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục và tìm kiếm document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Nội dung dưới đây tập trung vào truy vấn khoảng cách và vùng giới hạn, đồng thời kết nối với mapping, sort, pagination và tích hợp ứng dụng.
+This lesson belongs to the **Geospatial Data** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing and searching documents, from mapping, analyzers, Query DSL, and relevance scoring to aggregations, vector search, shard administration, query optimization, security, backup, and Java/Spring Data Elasticsearch integration. The content below focuses on distance and bounded-region queries, while connecting them with mapping, sorting, pagination, and application integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn `geo_point` hoặc `geo_shape` theo yêu cầu nghiệp vụ.
-2. Chuẩn hóa tọa độ WGS84 và phân biệt thứ tự latitude/longitude với GeoJSON.
-3. Tìm document trong bán kính bằng `geo_distance`.
-4. Lọc theo viewport chữ nhật bằng `geo_bounding_box`.
-5. Tìm geometry giao nhau/nằm trong vùng bằng `geo_shape` query.
-6. Sắp xếp theo khoảng cách, kết hợp relevance và phân trang ổn định.
-7. Kiểm tra dữ liệu địa lý không hợp lệ và tối ưu truy vấn.
-8. Tích hợp geo mapping/query vào Java hoặc Spring Data Elasticsearch.
+1. Choose `geo_point` or `geo_shape` based on business requirements.
+2. Normalize WGS84 coordinates and distinguish latitude/longitude order from GeoJSON.
+3. Find documents within a radius using `geo_distance`.
+4. Filter by a rectangular viewport using `geo_bounding_box`.
+5. Find geometries intersecting or contained within a region using `geo_shape` queries.
+6. Sort by distance, combine with relevance, and paginate reliably.
+7. Validate invalid geospatial data and optimize queries.
+8. Integrate geo mappings/queries into Java or Spring Data Elasticsearch.
 
-> Ví dụ REST API dùng cú pháp Elasticsearch 8.19/9.x. Các tùy chọn có thể thay đổi theo phiên bản; đối chiếu tài liệu của cluster đang chạy.
+> REST API examples use Elasticsearch 8.19/9.x syntax. Options may vary by version; consult the documentation for your running cluster.
 
-## 1. Chọn mô hình dữ liệu địa lý
+## 1. Choosing a geospatial data model
 
-| Field type | Dữ liệu | Truy vấn tiêu biểu |
+| Field type | Data | Typical queries |
 |---|---|---|
-| `geo_point` | Một hoặc nhiều điểm tọa độ | `geo_distance`, `geo_bounding_box`, sort theo khoảng cách |
-| `geo_shape` | Point, LineString, Polygon, MultiPolygon và geometry collection được hỗ trợ | `geo_shape` query với quan hệ không gian |
+| `geo_point` | One or more point coordinates | `geo_distance`, `geo_bounding_box`, distance sorting |
+| `geo_shape` | Supported Point, LineString, Polygon, MultiPolygon, and geometry collections | `geo_shape` query with spatial relations |
 
-Chọn field type theo câu hỏi nghiệp vụ:
+Choose the field type based on the business question:
 
-- “Cửa hàng nào cách vị trí người dùng dưới 5 km?” → `geo_point` + `geo_distance`.
-- “Địa điểm nào nằm trong khung bản đồ hiện tại?” → `geo_point` + `geo_bounding_box`.
-- “Địa điểm nào thuộc ranh giới một quận có hình đa giác?” → dùng `geo_shape` query với Polygon; query này có thể lọc cả field `geo_point` và `geo_shape`.
-- “Hai vùng giao nhau hay vùng này nằm hoàn toàn trong vùng kia?” → `geo_shape`.
+- "Which stores are less than 5 km from the user's location?" → `geo_point` + `geo_distance`.
+- "Which places fall inside the current map frame?" → `geo_point` + `geo_bounding_box`.
+- "Which places lie within a polygon-shaped district boundary?" → use a `geo_shape` query with a Polygon; this query can filter both `geo_point` and `geo_shape` fields.
+- "Do two regions intersect, or does one region lie completely inside another?" → `geo_shape`.
 
-`geo_point` thường đơn giản và phù hợp cho distance filtering/sorting. Không cần nhân đôi một điểm sang `geo_shape` chỉ để tìm điểm nằm trong Polygon: `geo_shape` query cũng hỗ trợ field `geo_point`. Chỉ lưu thêm `geo_shape` khi document thực sự cần biểu diễn geometry hoặc ứng dụng có use case riêng cho field đó.
+`geo_point` is usually simpler and suited for distance filtering/sorting. There is no need to duplicate a point into `geo_shape` just to find points inside a Polygon: `geo_shape` queries also support `geo_point` fields. Only store an additional `geo_shape` field when a document genuinely needs to represent a geometry or the application has a dedicated use case for it.
 
-### 1.1. Hệ tọa độ và thứ tự longitude/latitude
+### 1.1. Coordinate system and longitude/latitude order
 
-Elasticsearch dùng hệ tọa độ địa lý WGS84 cho geo fields. Hai thành phần là:
+Elasticsearch uses the WGS84 geographic coordinate system for geo fields. The two components are:
 
-- **Latitude (vĩ độ):** từ -90 đến +90, đo theo hướng Bắc/Nam.
-- **Longitude (kinh độ):** từ -180 đến +180, đo theo hướng Đông/Tây.
+- **Latitude:** from -90 to +90, measuring North/South.
+- **Longitude:** from -180 to +180, measuring East/West.
 
-Một vị trí có thể được biểu diễn theo nhiều cách:
+A location can be represented in several ways:
 
 ```json
 {
@@ -57,23 +57,23 @@ Một vị trí có thể được biểu diễn theo nhiều cách:
 "10.7769,106.7009"
 ```
 
-Điểm dễ nhầm:
+Easy-to-confuse points:
 
-- Object Elasticsearch dùng tên rõ ràng `lat` và `lon`.
-- Array theo GeoJSON dùng thứ tự **longitude trước, latitude sau**: `[lon, lat]`.
-- Chuỗi `"lat,lon"` dùng latitude trước longitude.
+- Elasticsearch objects use explicit names `lat` and `lon`.
+- GeoJSON arrays use **longitude first, latitude second**: `[lon, lat]`.
+- `"lat,lon"` strings use latitude before longitude.
 
-Với TP. Hồ Chí Minh, một điểm gần trung tâm có thể được ghi là `{"lat":10.7769,"lon":106.7009}` hoặc GeoJSON `[106.7009,10.7769]`. Nếu đảo thứ tự, vị trí sẽ sai rất xa hoặc bị từ chối do latitude vượt phạm vi.
+For Ho Chi Minh City, a point near the center can be written as `{"lat":10.7769,"lon":106.7009}` or GeoJSON `[106.7009,10.7769]`. If reversed, the location will be far off or rejected due to latitude exceeding the valid range.
 
-### 1.2. Khoảng cách trên bề mặt Trái Đất
+### 1.2. Distance on the Earth's surface
 
-Kinh độ và vĩ độ là góc trên bề mặt Trái Đất, không phải tọa độ mét trên mặt phẳng. Hai điểm chênh 0,1 độ longitude không tương đương cùng một khoảng cách ở mọi vĩ độ.
+Longitude and latitude are angles on the Earth's surface, not planar meter coordinates. Two points differing by 0.1 degrees of longitude do not correspond to the same distance at every latitude.
 
-Elasticsearch mặc định tính khoảng cách địa lý theo cung lớn trên hình cầu với distance type `arc`. Có thể chọn `plane` trong một số API để tính nhanh hơn cho khu vực nhỏ, nhưng sai số tăng khi khoảng cách lớn hoặc gần vùng cực. Với tìm kiếm vị trí thông thường, ưu tiên mặc định `arc`.
+By default, Elasticsearch computes geographic distance along a great circle on a sphere using distance type `arc`. You can select `plane` in certain APIs for faster calculations over small areas, though inaccuracy increases over long distances or near the poles. For typical location search, prefer the default `arc`.
 
-## 2. Khai báo mapping
+## 2. Declaring the mapping
 
-Tạo index lab có cả hai loại field:
+Create a lab index containing both field types:
 
 ```http
 PUT /places_lab
@@ -95,22 +95,22 @@ PUT /places_lab
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `location` dùng cho radius search, bounding box và khoảng cách.
-- `location_shape` minh họa field `geo_shape` để lưu geometry; query Polygon ở phần sau cũng sẽ chạy trực tiếp trên `location` kiểu `geo_point`.
-- `category` và `district` là keyword để lọc chính xác.
-- `rating` có thể dùng làm tiêu chí sort hoặc scoring riêng.
+- `location` is used for radius search, bounding boxes, and distance.
+- `location_shape` illustrates a `geo_shape` field for storing geometries; the Polygon query later will also run directly against the `geo_point` field `location`.
+- `category` and `district` are keywords for exact filtering.
+- `rating` can be used as a separate sort or scoring criterion.
 
-Mapping nên được khai báo trước khi index dữ liệu. Nếu field đã được tạo với kiểu khác, không thể đổi trực tiếp sang `geo_point` hoặc `geo_shape`; tạo index mới với mapping đúng rồi reindex.
+Mappings should be declared before indexing data. If a field has already been created with another type, it cannot be changed directly to `geo_point` or `geo_shape`; create a new index with the right mapping and reindex.
 
-### 2.1. Kiểm tra mapping
+### 2.1. Checking the mapping
 
 ```http
 GET /places_lab/_mapping
 ```
 
-Kiểm tra Elasticsearch trả về hai field đúng kiểu:
+Verify that Elasticsearch returns both fields with the right types:
 
 ```json
 {
@@ -121,11 +121,11 @@ Kiểm tra Elasticsearch trả về hai field đúng kiểu:
 }
 ```
 
-Đây là trích đoạn minh họa. Mapping thực tế còn chứa các field khác của index.
+This is an illustrative excerpt. The actual mapping also contains the index's other fields.
 
-## 3. Index dữ liệu địa điểm
+## 3. Indexing location data
 
-Với `geo_point`, có thể gửi object có `lat`/`lon`. Ví dụ dùng các địa điểm mẫu tại TP. Hồ Chí Minh:
+For `geo_point`, you can send an object with `lat`/`lon`. Example using sample places in Ho Chi Minh City:
 
 ```http
 POST /places_lab/_bulk?refresh=true
@@ -141,11 +141,11 @@ POST /places_lab/_bulk?refresh=true
 {"place_id":"p5","name":"Công viên Tao Đàn","category":"park","district":"District 1","rating":4.4,"location":{"lat":10.7731,"lon":106.6920},"location_shape":{"type":"Point","coordinates":[106.6920,10.7731]}}
 ```
 
-`refresh=true` giúp lab tìm thấy dữ liệu ngay sau khi bulk hoàn tất. Trong production, tránh ép refresh sau từng batch nhỏ; dùng refresh policy phù hợp với ingestion throughput.
+`refresh=true` makes data searchable immediately after the bulk call finishes in the lab. In production, avoid forcing a refresh after every small batch; use a refresh policy suited to your ingestion throughput.
 
-Lab lưu cùng tọa độ ở cả `location` và `location_shape` để minh họa hai field type. Trong production, chỉ giữ bản `geo_shape` nếu ứng dụng có nhu cầu lưu/truy vấn geometry riêng; tìm điểm trong Polygon vẫn có thể chạy trực tiếp trên `location` kiểu `geo_point`.
+The lab stores the same coordinates in both `location` and `location_shape` to demonstrate both field types. In production, only keep the `geo_shape` copy if the application needs to store/query geometries separately; finding points in a Polygon can still run directly on the `geo_point` field `location`.
 
-Các dạng `geo_point` khác cũng được hỗ trợ:
+Other `geo_point` formats are also supported:
 
 ```json
 {"location": [106.7009, 10.7769]}
@@ -159,13 +159,13 @@ Các dạng `geo_point` khác cũng được hỗ trợ:
 {"location": {"lat": 10.7769, "lon": 106.7009}}
 ```
 
-Dùng object có tên field thường dễ đọc và giảm nhầm lẫn trong code. GeoJSON Point phải theo thứ tự coordinates `[longitude, latitude]`.
+Using a named-field object is usually easier to read and reduces confusion in code. GeoJSON Point coordinates must follow `[longitude, latitude]` order.
 
-## 4. Tìm kiếm theo bán kính với geo_distance
+## 4. Searching by radius with geo_distance
 
-Truy vấn `geo_distance` chọn document có giá trị `geo_point` hoặc `geo_shape` nằm trong bán kính quanh điểm gốc. Với ứng dụng tìm địa điểm và sort theo khoảng cách, `geo_point` thường là lựa chọn đơn giản nhất.
+The `geo_distance` query selects documents whose `geo_point` or `geo_shape` values lie within a radius around an origin point. For finding places and sorting by distance, `geo_point` is usually the simplest choice.
 
-Ví dụ tìm địa điểm trong phạm vi 2 km quanh một vị trí gần trung tâm:
+Example finding places within a 2 km range around a central location:
 
 ```http
 GET /places_lab/_search
@@ -182,21 +182,21 @@ GET /places_lab/_search
 }
 ```
 
-Tham số thường dùng:
+Common parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `distance` | Bán kính, ví dụ `500m`, `2km`, `3mi` |
-| `location` | Điểm gốc dùng để tính khoảng cách |
-| `distance_type` | `arc` hoặc `plane`; mặc định là `arc` |
-| `validation_method` | Cách xử lý tọa độ không hợp lệ |
-| `ignore_unmapped` | Bỏ qua index không có field được truy vấn khi tìm nhiều index |
+| `distance` | Radius, e.g., `500m`, `2km`, `3mi` |
+| `location` | Origin point used to compute distance |
+| `distance_type` | `arc` or `plane`; default is `arc` |
+| `validation_method` | How to handle invalid coordinates |
+| `ignore_unmapped` | Ignore indices without the queried field when searching across multiple indices |
 
-Khoảng cách hỗ trợ các đơn vị metric/imperial như mm, cm, m, km, in, ft, yd, mi và nmi. Nên ghi đơn vị rõ trong chuỗi distance để tránh hiểu nhầm.
+Distance supports metric/imperial units such as mm, cm, m, km, in, ft, yd, mi, and nmi. Always specify the unit explicitly in the distance string to avoid ambiguity.
 
-### 4.1. Kết hợp bán kính với điều kiện nghiệp vụ
+### 4.1. Combining radius with business conditions
 
-Có thể đặt geo filter cùng các filter khác trong bool query:
+Geo filters can be placed alongside other filters in a `bool` query:
 
 ```http
 GET /places_lab/_search
@@ -218,20 +218,20 @@ GET /places_lab/_search
 }
 ```
 
-Kết quả phải đồng thời nằm trong bán kính 3 km, có category là landmark và rating từ 4.5 trở lên. Đặt điều kiện địa lý trong `bool.filter` khi chỉ cần lọc kết quả. Filter context không cộng điểm relevance, giúp score của query text hoặc các scoring clauses khác quyết định thứ tự.
+Results must simultaneously lie within a 3 km radius, have category `landmark`, and have a rating of 4.5 or higher. Place geospatial conditions inside `bool.filter` when you only need to filter results. Filter context does not contribute to relevance scoring, allowing the score of text queries or other scoring clauses to determine ordering.
 
-### 4.2. Nhiều tọa độ trên một document
+### 4.2. Multiple coordinates on a single document
 
-`geo_point` có thể chứa nhiều vị trí. Với `geo_distance`, document khớp nếu một trong các điểm của nó thỏa bán kính. Một chuỗi cửa hàng có thể lưu danh sách vị trí, nhưng nếu mỗi chi nhánh có ID, giờ hoạt động hoặc thuộc tính riêng, mô hình mỗi chi nhánh thành một document thường dễ truy vấn và cập nhật hơn.
+`geo_point` can contain multiple locations. With `geo_distance`, a document matches if any one of its points falls within the radius. A store chain might store a list of locations, but if each branch has its own ID, operating hours, or attributes, modeling each branch as a separate document is usually easier to query and update.
 
-## 5. Tìm trong vùng chữ nhật với geo_bounding_box
+## 5. Searching within a rectangular area with geo_bounding_box
 
-`geo_bounding_box` tìm document có `geo_point` hoặc `geo_shape` giao với hình chữ nhật được xác định bởi hai góc đối diện:
+`geo_bounding_box` finds documents whose `geo_point` or `geo_shape` intersects a rectangle defined by two opposite corners:
 
-- `top_left`: góc phía trên bên trái.
-- `bottom_right`: góc phía dưới bên phải.
+- `top_left`: top-left corner.
+- `bottom_right`: bottom-right corner.
 
-Ví dụ giới hạn một khu vực trên bản đồ:
+Example restricting an area on a map:
 
 ```http
 GET /places_lab/_search
@@ -247,9 +247,9 @@ GET /places_lab/_search
 }
 ```
 
-Đây là lựa chọn phù hợp cho viewport của bản đồ: frontend gửi góc trên trái và dưới phải của vùng đang hiển thị, backend trả các điểm nằm trong vùng.
+This is a natural fit for map viewports: the frontend sends the top-left and bottom-right corners of the visible area, and the backend returns points inside that region.
 
-### 5.1. Dùng bounding box cùng filter
+### 5.1. Using bounding box with filters
 
 ```http
 GET /places_lab/_search
@@ -272,17 +272,17 @@ GET /places_lab/_search
 }
 ```
 
-Trong dạng array, thứ tự là `[longitude, latitude]`. Cẩn thận khi dùng tọa độ lấy từ thư viện bản đồ vì nhiều API trả GeoJSON order, còn object Elasticsearch dùng key `lat`/`lon`.
+In array form, the order is `[longitude, latitude]`. Be careful when using coordinates from mapping libraries because many APIs return GeoJSON order, whereas Elasticsearch objects use `lat`/`lon` keys.
 
-### 5.2. Bounding box và đường đổi ngày quốc tế
+### 5.2. Bounding box and the International Date Line
 
-Bounding box có thể cắt qua kinh tuyến 180 độ. Khi đó longitude của góc trái/phải có thể khiến box đi qua đường đổi ngày quốc tế. Với bản đồ toàn cầu, không tự giả định longitude bên trái luôn có giá trị số nhỏ hơn bên phải; kiểm thử các viewport đi qua antimeridian và kiểm tra kết quả với phiên bản Elasticsearch đang dùng.
+A bounding box can cross the 180-degree meridian. In that case, the longitudes of the left/right corners may cause the box to span across the International Date Line. For global maps, do not assume the left longitude is always numerically smaller than the right longitude; test viewports crossing the antimeridian and verify results with your Elasticsearch version.
 
-Bounding box là vùng chữ nhật theo tọa độ địa lý, không phải đa giác tùy ý. Nếu ranh giới là đường bờ biển, ranh giới hành chính hoặc vùng cấm có hình dạng phức tạp, dùng `geo_shape`.
+A bounding box is a rectangle in geographic coordinates, not an arbitrary polygon. If the boundary is a coastline, administrative border, or complex restricted zone, use `geo_shape`.
 
-## 6. Tìm trong vùng đa giác với geo_shape
+## 6. Searching within a polygon region with geo_shape
 
-Một vùng địa lý phức tạp có thể biểu diễn bằng GeoJSON Polygon. `geo_shape` query hỗ trợ cả field `geo_shape` lẫn `geo_point`, vì vậy có thể tìm trực tiếp các địa điểm đã index bằng `location` kiểu `geo_point`:
+A complex geographic region can be represented as a GeoJSON Polygon. The `geo_shape` query supports both `geo_shape` and `geo_point` fields, so you can search places indexed with a `geo_point` `location` field directly:
 
 ```http
 GET /places_lab/_search
@@ -309,28 +309,28 @@ GET /places_lab/_search
 }
 ```
 
-Polygon có một vòng ngoài. Mỗi coordinate có thứ tự `[longitude, latitude]`. Điểm đầu và cuối của linear ring phải trùng nhau để đóng polygon.
+The Polygon has one outer ring. Each coordinate follows `[longitude, latitude]` order. The first and last points of the linear ring must match to close the polygon.
 
-Vì `location` của từng địa điểm là một `geo_point`, quan hệ `intersects` sẽ khớp các điểm giao với vùng polygon. Với dữ liệu điểm, đây là cách thực tế để tìm những địa điểm nằm trong hoặc trên đường biên vùng truy vấn.
+Because each place's `location` is a `geo_point`, the `intersects` relation matches points intersecting the polygon region. For point data, this is a practical way to find places located inside or on the boundary of the query region.
 
-### 6.1. Quan hệ không gian
+### 6.1. Spatial relations
 
-`geo_shape` query hỗ trợ các quan hệ không gian tùy loại geometry và phiên bản:
+The `geo_shape` query supports spatial relations depending on geometry type and version:
 
-| Relation | Ý nghĩa khái quát |
+| Relation | General meaning |
 |---|---|
-| `intersects` | Geometry được index giao với geometry truy vấn |
-| `within` | Geometry được index nằm hoàn toàn trong geometry truy vấn |
-| `contains` | Geometry được index chứa geometry truy vấn |
-| `disjoint` | Hai geometry không giao nhau |
+| `intersects` | The indexed geometry intersects the query geometry |
+| `within` | The indexed geometry lies completely inside the query geometry |
+| `contains` | The indexed geometry contains the query geometry |
+| `disjoint` | The two geometries do not intersect |
 
-Mặc định thường là `intersects`. Chọn quan hệ theo cách dữ liệu được index và ý nghĩa nghiệp vụ. Với hai Polygon, `within` và `contains` có ý nghĩa khác nhau; không đảo hai quan hệ này.
+The default is usually `intersects`. Choose the relation based on how the data is indexed and the business meaning. Between two Polygons, `within` and `contains` have opposite directions; do not swap them.
 
-Các spatial relation được đánh giá trên biểu diễn không gian hai chiều của longitude/latitude, không phải phép đo khoảng cách cung lớn trên ellipsoid. Với vùng rất rộng hoặc vĩ độ cao, kiểm tra kết quả thực tế; dùng `geo_distance` khi yêu cầu là khoảng cách địa lý trên bề mặt Trái Đất. Relation `within` cũng không hỗ trợ line geometries.
+Spatial relations are evaluated on a 2D representation of longitude/latitude, not great-circle distance measurements on an ellipsoid. For very large regions or high latitudes, verify actual results; use `geo_distance` when the requirement is geographic distance on the Earth's surface. The `within` relation also does not support line geometries.
 
-### 6.2. Polygon có lỗ và MultiPolygon
+### 6.2. Polygons with holes and MultiPolygons
 
-Một Polygon có thể có vòng ngoài và các vòng trong biểu diễn lỗ:
+A Polygon can have an outer ring and inner rings representing holes:
 
 ```json
 {
@@ -354,22 +354,22 @@ Một Polygon có thể có vòng ngoài và các vòng trong biểu diễn lỗ
 }
 ```
 
-Vòng đầu là exterior ring; các vòng sau là interior rings (holes). GeoJSON khuyến nghị quy tắc right-hand: vòng ngoài theo chiều ngược kim đồng hồ, vòng trong theo chiều kim đồng hồ. Kiểm tra orientation và cấu hình mapping khi nhập dữ liệu từ GIS có quy ước khác.
+The first ring is the exterior ring; subsequent rings are interior rings (holes). GeoJSON recommends the right-hand rule: outer ring counterclockwise, inner rings clockwise. Check orientation and mapping configuration when importing data from GIS sources with different conventions.
 
-`MultiPolygon` dùng khi một vùng gồm nhiều polygon rời nhau, ví dụ một quận/huyện có các đảo hoặc một khu bảo tồn gồm nhiều mảnh. Nếu vùng đến từ nguồn GIS, xác minh CRS, thứ tự tọa độ, ring closure và orientation trước khi index.
+`MultiPolygon` is used when a region consists of multiple disjoint polygons, such as a district with islands or a reserve with multiple parcels. If the region comes from a GIS source, verify CRS, coordinate order, ring closure, and orientation before indexing.
 
-### 6.3. Dữ liệu vùng và dữ liệu điểm
+### 6.3. Region data and point data
 
-Có hai mô hình thường gặp:
+There are two common patterns:
 
-1. **Index địa điểm dưới dạng Point, query bằng Polygon:** phù hợp khi cần tìm các điểm nằm trong vùng người dùng vẽ hoặc viewport có đường biên.
-2. **Index vùng dưới dạng Polygon, query bằng Point/Polygon:** phù hợp khi cần xác định vùng hành chính nào chứa một vị trí hoặc tìm vùng giao nhau.
+1. **Index places as Points, query with a Polygon:** suitable when finding points inside a user-drawn area or a bounded viewport.
+2. **Index regions as Polygons, query with a Point/Polygon:** suitable when determining which administrative region contains a location or finding intersecting regions.
 
-`geo_shape` query có thể chạy trên cả field `geo_shape` và `geo_point`. Dùng `geo_point` cho dữ liệu điểm; dùng `geo_shape` khi document cần lưu geometry phức tạp như đường hoặc vùng đa giác. Với point-in-polygon, query Polygon trên field `geo_point` là đủ, không cần tạo field Point trùng lặp.
+The `geo_shape` query can run on both `geo_shape` and `geo_point` fields. Use `geo_point` for point data; use `geo_shape` when documents need to store complex geometries like lines or polygons. For point-in-polygon, querying a Polygon against a `geo_point` field is sufficient—no duplicate Point field is needed.
 
-## 7. Sắp xếp kết quả theo khoảng cách
+## 7. Sorting results by distance
 
-Lọc theo bán kính chỉ quyết định document nào được giữ. Để đưa địa điểm gần nhất lên trước, dùng `_geo_distance` trong phần `sort`:
+Filtering by radius only decides which documents are kept. To bring the nearest places to the top, use `_geo_distance` in the `sort` section:
 
 ```http
 GET /places_lab/_search
@@ -393,21 +393,21 @@ GET /places_lab/_search
 }
 ```
 
-Tham số thường dùng:
+Common parameters:
 
-- `order`: `asc` để gần trước, `desc` để xa trước.
-- `unit`: đơn vị distance trong sort response, ví dụ `km` hoặc `m`.
-- `distance_type`: `arc` hoặc `plane`.
-- `mode`: chọn cách gộp nhiều điểm trên một document; hỗ trợ `min`, `max`, `avg`, `median`.
-- `ignore_unmapped`: xử lý index không có geo field trong truy vấn đa index.
+- `order`: `asc` for nearest first, `desc` for farthest first.
+- `unit`: distance unit in the sort response, such as `km` or `m`.
+- `distance_type`: `arc` or `plane`.
+- `mode`: chooses how to combine multiple points on one document; supports `min`, `max`, `avg`, `median`.
+- `ignore_unmapped`: handles indices without the geo field in multi-index queries.
 
-Khi một document có nhiều geo points, hãy chọn `mode` theo nghiệp vụ. Mặc định, sort tăng dần dùng khoảng cách nhỏ nhất (`min`), sort giảm dần dùng khoảng cách lớn nhất (`max`). Với tìm kiếm chi nhánh gần nhất, `min` thường phù hợp. Đừng mặc định rằng distance sort tự hiểu điểm nào là chi nhánh chính.
+When a document has multiple geo points, choose `mode` according to business logic. By default, ascending sort uses the smallest distance (`min`) and descending sort uses the largest distance (`max`). For finding the nearest branch, `min` is usually appropriate. Do not assume distance sort automatically knows which point is the main branch.
 
-### 7.1. Distance sort không phải relevance score
+### 7.1. Distance sort is not relevance score
 
-`_geo_distance` là sort key. Nó không tự biến khoảng cách thành `_score`. Nếu sort chỉ theo khoảng cách, kết quả được sắp theo khoảng cách; điểm relevance của query không phải tiêu chí ưu tiên chính. Dùng field `geo_point` cho distance sort; `geo_shape` field không hỗ trợ sort theo geometry.
+`_geo_distance` is a sort key. It does not automatically turn distance into `_score`. When sorting solely by distance, results are ordered by distance; the query's relevance score is not the primary ranking factor. Use a `geo_point` field for distance sorting; `geo_shape` fields do not support sorting by geometry.
 
-Có thể kết hợp score và khoảng cách:
+You can combine score and distance:
 
 ```http
 GET /places_lab/_search
@@ -438,11 +438,11 @@ GET /places_lab/_search
 }
 ```
 
-Ở đây relevance score được ưu tiên; khoảng cách dùng để phân xử giữa những kết quả có score bằng nhau. Nếu muốn cân bằng relevance và proximity thành một điểm tổng hợp, hãy thiết kế scoring có chủ đích.
+Here, relevance score takes priority; distance acts as a tie-breaker among results with equal scores. If you want to balance relevance and proximity into a combined score, design the scoring intentionally.
 
-### 7.2. Boost relevance theo khoảng cách bằng distance_feature
+### 7.2. Boosting relevance by distance with distance_feature
 
-Nếu muốn địa điểm gần vị trí người dùng được boost nhưng vẫn giữ các tín hiệu relevance khác, có thể dùng `distance_feature` cho field `geo_point`:
+If you want places near the user's location to be boosted while retaining other relevance signals, you can use `distance_feature` on a `geo_point` field:
 
 ```http
 GET /places_lab/_search
@@ -473,10 +473,10 @@ GET /places_lab/_search
 }
 ```
 
-`pivot` là khoảng cách mà tại đó đóng góp boost giảm theo công thức của distance feature. Điều kiện filter giới hạn phạm vi tối đa, còn distance feature ảnh hưởng score. Đánh giá ranking trên bộ truy vấn thực tế; địa điểm gần nhưng không liên quan không nên tự động vượt kết quả phù hợp hơn nếu nghiệp vụ đặt relevance lên trước.
-## 8. Phân trang kết quả địa lý
+`pivot` is the distance at which the boost contribution decays according to the distance feature formula. The filter condition bounds the maximum range, while the distance feature affects the score. Evaluate ranking on a realistic query set; nearby but irrelevant places should not automatically outrank better matches if business logic prioritizes relevance.
+## 8. Paginating geospatial results
 
-Có thể dùng `from` và `size` cho trang đầu và các trang nông:
+You can use `from` and `size` for the first page and shallow pages:
 
 ```http
 GET /places_lab/_search
@@ -502,11 +502,11 @@ GET /places_lab/_search
 }
 ```
 
-Với kết quả sâu, `from`/`size` làm Elasticsearch phải giữ nhiều kết quả trung gian và bị giới hạn bởi `index.max_result_window` (mặc định thường là 10.000). Dùng `search_after` cho deep pagination.
+For deep results, `from`/`size` forces Elasticsearch to retain many intermediate results and is capped by `index.max_result_window` (typically 10,000 by default). Use `search_after` for deep pagination.
 
-### 8.1. search_after với geo sort
+### 8.1. search_after with geo sort
 
-Giữ nguyên sort fields và truyền mảng `sort` của hit cuối trang trước vào `search_after`:
+Keep the same sort fields and pass the `sort` array from the last hit of the previous page into `search_after`:
 
 ```http
 GET /places_lab/_search
@@ -532,17 +532,17 @@ GET /places_lab/_search
 }
 ```
 
-Giá trị `search_after` trên chỉ minh họa. Trong ứng dụng, lấy chính xác `sort` array từ hit cuối cùng của trang trước; không tự tính lại khoảng cách. Field tie-breaker như `place_id` cần có giá trị duy nhất, ổn định và sortable để tránh hai document có cùng khoảng cách làm phân trang lặp hoặc bỏ sót.
+The `search_after` values above are illustrative only. In the application, take the exact `sort` array from the last hit of the previous page; do not recalculate distance yourself. A tie-breaker field like `place_id` should have unique, stable, sortable values to avoid two documents at the exact same distance causing duplicate or skipped pages.
 
-### 8.2. Giữ snapshot bằng Point in Time
+### 8.2. Keeping a snapshot with Point in Time
 
-Nếu dữ liệu có thể thay đổi trong lúc người dùng chuyển trang, thứ tự khoảng cách và tập kết quả có thể thay đổi. Dùng Point in Time (PIT) cùng `search_after` khi cần duyệt nhất quán trên một snapshot:
+If data can change while the user paginates, distance ordering and result sets can shift. Use Point in Time (PIT) together with `search_after` when consistent traversal over a snapshot is required:
 
 ```http
 POST /places_lab/_pit?keep_alive=1m
 ```
 
-Sau đó gửi `pit.id` trong search body, giữ cùng sort và dùng sort values của hit cuối:
+Then pass `pit.id` in the search body, keep the same sort, and use the last hit's sort values:
 
 ```http
 GET /_search
@@ -572,7 +572,7 @@ GET /_search
 }
 ```
 
-`PIT_ID_FROM_RESPONSE` và sort values là placeholder minh họa; thay bằng giá trị Elasticsearch trả về. Khi dùng PIT, Elasticsearch tự thêm `_shard_doc` làm tie-breaker cuối, vì vậy `search_after` phải chứa toàn bộ sort values của hit cuối, bao gồm giá trị `_shard_doc` này. Gia hạn `keep_alive` phù hợp trong mỗi lần truy vấn và đóng PIT khi hoàn tất:
+`PIT_ID_FROM_RESPONSE` and the sort values are illustrative placeholders; replace them with the values returned by Elasticsearch. When using PIT, Elasticsearch automatically appends `_shard_doc` as the final tie-breaker, so `search_after` must include all sort values of the last hit, including this `_shard_doc` value. Renew `keep_alive` appropriately on each query and close the PIT when done:
 
 ```http
 DELETE /_pit
@@ -581,11 +581,11 @@ DELETE /_pit
 }
 ```
 
-PIT tiêu thụ tài nguyên và cần được đóng khi không còn dùng. Không mở PIT mới cho mỗi trang nếu mục tiêu là giữ cùng một snapshot.
+PIT consumes resources and should be closed when no longer needed. Do not open a new PIT for every page if the goal is to preserve the same snapshot.
 
-## 9. Kết hợp geo query với text search và aggregation
+## 9. Combining geo queries with text search and aggregations
 
-Một search thực tế thường kết hợp vị trí với category, trạng thái, từ khóa và rating:
+Real-world search often combines location with category, status, keywords, and rating:
 
 ```http
 GET /places_lab/_search
@@ -620,11 +620,11 @@ GET /places_lab/_search
 }
 ```
 
-`must` đóng góp relevance score từ text. Các điều kiện địa lý, category và rating trong `filter` chỉ giới hạn tập kết quả, không làm thay đổi score. Sort ưu tiên relevance rồi dùng khoảng cách làm tiêu chí tiếp theo.
+`must` contributes text relevance score. Geospatial, category, and rating conditions in `filter` only restrict the result set without altering the score. Sorting prioritizes relevance and uses distance as the next criterion.
 
-### 9.1. Aggregation theo khoảng cách
+### 9.1. Distance aggregation
 
-`geo_distance` aggregation chia các điểm thành bucket theo khoảng cách tới một origin. Ví dụ đếm số địa điểm trong các vành đai:
+The `geo_distance` aggregation groups points into buckets by distance from an origin. Example counting places within distance bands:
 
 ```http
 GET /places_lab/_search
@@ -648,33 +648,33 @@ GET /places_lab/_search
 }
 ```
 
-Aggregation hữu ích cho dashboard “bao nhiêu địa điểm trong 1 km, 1–3 km, 3–5 km”. Bucket range là các khoảng theo khoảng cách từ origin, không phải vùng hành chính. Nếu cần đếm theo ranh giới địa lý, dùng geo shape/terms theo district hoặc mô hình vùng đã được chuẩn hóa.
+This aggregation is useful for dashboards showing "how many places within 1 km, 1–3 km, 3–5 km". Bucket ranges are distance intervals from the origin, not administrative regions. If you need counts by geographic boundary, use geo shape or terms by district or a normalized zone model.
 
-## 10. Kiểm tra và xử lý tọa độ không hợp lệ
+## 10. Validating and handling invalid coordinates
 
-Các lỗi phổ biến:
+Common errors:
 
-- Latitude vượt [-90, 90].
-- Longitude vượt [-180, 180].
-- Đảo thứ tự longitude/latitude.
-- GeoJSON polygon không đóng vòng.
-- Polygon có ring orientation không như mong đợi.
-- Dữ liệu GIS dùng CRS khác WGS84 nhưng bị hiểu như longitude/latitude.
-- Giá trị null, chuỗi rỗng hoặc tọa độ thiếu một thành phần.
+- Latitude outside [-90, 90].
+- Longitude outside [-180, 180].
+- Swapped longitude/latitude order.
+- Unclosed GeoJSON polygon ring.
+- Polygon with unexpected ring orientation.
+- GIS data using a CRS other than WGS84 interpreted as longitude/latitude.
+- Null values, empty strings, or coordinates missing a component.
 
-Mặc định Elasticsearch xác thực geo data. Có thể cấu hình validation ở mapping/query nhưng không nên bỏ qua dữ liệu sai một cách vô điều kiện.
+By default, Elasticsearch validates geo data. Validation can be configured at the mapping/query level, but invalid data should not be unconditionally ignored.
 
 ### 10.1. Validation method
 
-Một số geo queries có tham số `validation_method`:
+Some geo queries support the `validation_method` parameter:
 
-| Giá trị | Hành vi khái quát |
+| Value | General behavior |
 |---|---|
-| `STRICT` | Từ chối tọa độ không hợp lệ |
-| `COERCE` | Điều chỉnh một số giá trị tọa độ về phạm vi hợp lệ theo quy tắc Elasticsearch |
-| `IGNORE_MALFORMED` | Chấp nhận geo point có latitude/longitude ngoài phạm vi; không tự sửa tọa độ |
+| `STRICT` | Rejects invalid coordinates |
+| `COERCE` | Adjusts certain coordinate values into valid ranges per Elasticsearch rules |
+| `IGNORE_MALFORMED` | Accepts geo points with out-of-range latitude/longitude; does not auto-fix coordinates |
 
-Ví dụ:
+Example:
 
 ```http
 GET /places_lab/_search
@@ -689,46 +689,46 @@ GET /places_lab/_search
 }
 ```
 
-`STRICT` phù hợp để phát hiện lỗi sớm. `COERCE` không thể thay thế quy trình làm sạch dữ liệu nguồn; nếu tọa độ bị đảo, việc ép về phạm vi hợp lệ có thể tạo vị trí sai mà khó phát hiện.
+`STRICT` is suited for catching errors early. `COERCE` cannot replace source data cleansing; if coordinates are swapped, forcing them into valid bounds can produce wrong locations that are hard to notice.
 
-### 10.2. Làm sạch dữ liệu trước khi index
+### 10.2. Cleaning data before indexing
 
-Tại tầng ingest, nên:
+At the ingestion layer, you should:
 
-1. Xác nhận CRS nguồn là WGS84 hoặc chuyển đổi sang WGS84.
-2. Xác thực latitude/longitude theo đúng phạm vi.
-3. Chuẩn hóa một schema duy nhất cho tọa độ.
-4. Chuyển GeoJSON về `[lon, lat]`.
-5. Kiểm tra Polygon ring closure, orientation và self-intersection.
-6. Ghi document lỗi vào dead-letter flow để xử lý, thay vì âm thầm bỏ tọa độ quan trọng.
-7. Giữ raw source hoặc nguồn dữ liệu để có thể tái xử lý khi phát hiện sai CRS.
+1. Confirm the source CRS is WGS84 or transform it to WGS84.
+2. Validate latitude/longitude against valid ranges.
+3. Standardize on a single coordinate schema.
+4. Convert GeoJSON to `[lon, lat]`.
+5. Check Polygon ring closure, orientation, and self-intersection.
+6. Route invalid documents to a dead-letter flow for remediation instead of silently dropping critical coordinates.
+7. Retain the raw source or source data so it can be reprocessed if a wrong CRS is discovered.
 
-## 11. Hiệu năng và thiết kế chỉ mục địa lý
+## 11. Performance and geospatial index design
 
-### 11.1. Chọn đúng field type
+### 11.1. Choosing the right field type
 
-- Dùng `geo_point` cho điểm cửa hàng, thiết bị, người dùng, phương tiện và địa điểm.
-- Dùng `geo_shape` cho vùng phủ sóng, ranh giới hành chính, khu vực giao hàng, vùng cấm và đường đi.
-- Nếu chỉ cần lọc trong viewport chữ nhật, `geo_bounding_box` thường đơn giản hơn polygon query.
-- Nếu chỉ cần bán kính, dùng `geo_distance` thay vì tạo polygon gần đúng quanh tâm.
-- Chỉ lưu đồng thời geo_point và geo_shape Point khi có hai use case thực sự cần.
+- Use `geo_point` for store, device, user, vehicle, and place points.
+- Use `geo_shape` for coverage zones, administrative boundaries, delivery areas, restricted zones, and paths.
+- If you only need to filter within a rectangular viewport, `geo_bounding_box` is usually simpler than a polygon query.
+- If you only need a radius, use `geo_distance` instead of approximating a circle with a polygon around the center.
+- Only store both `geo_point` and `geo_shape` Point simultaneously when two separate use cases genuinely require it.
 
-### 11.2. Đơn giản hóa geometry
+### 11.2. Simplifying geometries
 
-Một polygon có hàng trăm nghìn đỉnh làm tăng chi phí index, lưu trữ và truy vấn. Với dữ liệu bản đồ, cân nhắc simplify geometry theo mức zoom và độ chính xác nghiệp vụ. Không simplify đến mức làm thay đổi ranh giới pháp lý hoặc khiến một địa điểm bị chuyển sang phía sai của vùng.
+A polygon with hundreds of thousands of vertices increases indexing, storage, and query costs. For map data, consider simplifying geometries according to zoom level and business precision. Do not simplify so aggressively that legal boundaries shift or a place ends up on the wrong side of a boundary.
 
-### 11.3. Tránh truy vấn quá rộng
+### 11.3. Avoiding overly broad queries
 
-Geo query trên hàng triệu document vẫn cần xét phạm vi shard và chi phí query. Nên:
+Geo queries over millions of documents still require evaluating shard scope and query cost. You should:
 
-- Thêm filter category/status/tenant nếu nghiệp vụ cho phép.
-- Giới hạn page size và chỉ trả source fields cần thiết.
-- Dùng bounding box của viewport trước khi tải chi tiết.
-- Dùng radius hợp lý thay vì truy vấn toàn cầu khi chỉ cần địa điểm gần người dùng.
-- Giới hạn số polygon/đỉnh và validate geometry đầu vào.
-- Đo query latency, CPU, heap, shard fan-out và response size.
+- Add category/status/tenant filters if business rules allow.
+- Limit page size and return only needed source fields.
+- Use the viewport bounding box before loading details.
+- Use a reasonable radius instead of querying globally when only nearby places are needed.
+- Limit polygon/vertex counts and validate input geometries.
+- Measure query latency, CPU, heap, shard fan-out, and response size.
 
-### 11.4. Profile để tìm bottleneck
+### 11.4. Profiling to find bottlenecks
 
 ```http
 GET /places_lab/_search
@@ -750,13 +750,13 @@ GET /places_lab/_search
 }
 ```
 
-Profile cung cấp breakdown query ở từng shard và có overhead đáng kể. Chỉ bật khi điều tra hoặc benchmark có kiểm soát, không dùng mặc định trên mọi request production.
+Profile provides a per-shard query breakdown and carries noticeable overhead. Enable it only during controlled investigation or benchmarking, not by default on every production request.
 
-## 12. Tích hợp Java và Spring Data Elasticsearch
+## 12. Java and Spring Data Elasticsearch integration
 
-### 12.1. Mô hình Java
+### 12.1. Java model
 
-Một document địa điểm có thể dùng DTO/record:
+A place document can use a DTO/record:
 
 ```java
 public record PlaceDocument(
@@ -769,11 +769,11 @@ public record PlaceDocument(
 ) {}
 ```
 
-`GeoPoint` của Spring Data Elasticsearch biểu diễn latitude/longitude. Khi serializer ghi ra array hoặc GeoJSON, xác nhận JSON thực tế theo thứ tự longitude/latitude của GeoJSON.
+Spring Data Elasticsearch's `GeoPoint` represents latitude/longitude. When a serializer writes out an array or GeoJSON, verify the actual JSON follows GeoJSON's longitude/latitude order.
 
 ### 12.2. Spring Data Elasticsearch mapping
 
-Ví dụ entity với annotation:
+Example entity with annotations:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -801,11 +801,11 @@ public class PlaceEntity {
 }
 ```
 
-Package/type và cách khởi tạo `GeoPoint` phụ thuộc Spring Data Elasticsearch release train. Kiểm tra generated mapping bằng `GET /places_lab/_mapping`; annotation Java không thay thế việc xác minh mapping server.
+Packages/types and `GeoPoint` instantiation depend on the Spring Data Elasticsearch release train. Verify the generated mapping with `GET /places_lab/_mapping`; Java annotations do not replace verifying the server mapping.
 
-### 12.3. Query DSL trong ứng dụng
+### 12.3. Query DSL in the application
 
-REST query tương ứng để tìm địa điểm trong 3 km:
+Corresponding REST query to find places within 3 km:
 
 ```json
 {
@@ -833,25 +833,25 @@ REST query tương ứng để tìm địa điểm trong 3 km:
 }
 ```
 
-Trong Spring Data Elasticsearch, có thể dùng `NativeQuery` với Java API Client builder của release train đang dùng hoặc gửi Query DSL qua client REST tương ứng. Chữ ký builder cho geo distance/geo shape thay đổi theo phiên bản thư viện; hãy kiểm tra request JSON cuối cùng và integration test với đúng server version. Đừng chỉ kiểm tra DTO Java: mapping thực tế trên cluster mới quyết định cách Elasticsearch hiểu field.
+In Spring Data Elasticsearch, you can use `NativeQuery` with the Java API Client builder for your release train or send Query DSL via the corresponding REST client. Builder signatures for `geo_distance`/`geo_shape` vary across library versions; inspect the final JSON request and run integration tests against the exact server version. Do not inspect only Java DTOs: the actual mapping on the cluster dictates how Elasticsearch interprets the field.
 
-## 13. Các lỗi thường gặp
+## 13. Common mistakes
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Solution |
 |---|---|---|
-| Không có kết quả gần vị trí dù tọa độ đúng | Đảo lat/lon hoặc dùng sai đơn vị | Kiểm tra source, mapping và distance unit |
-| Latitude/longitude bị reject | Tọa độ ngoài phạm vi | Xác thực WGS84 và nguồn CRS |
-| GeoJSON point nằm sai vị trí | Coordinates dùng [lat, lon] | Đổi thành [lon, lat] |
-| Geo shape query không khớp địa điểm | Field không được map, tọa độ sai thứ tự hoặc geometry query không hợp lệ | Kiểm tra mapping và GeoJSON; `geo_shape` query hỗ trợ cả `geo_point` lẫn `geo_shape` |
-| Polygon không được index | Ring không đóng, geometry invalid hoặc CRS sai | Kiểm tra ring closure, orientation, validity và CRS |
-| Kết quả bounding box khác viewport | Gửi nhầm top_left/bottom_right hoặc nhầm thứ tự array | Dùng object lat/lon hoặc array lon/lat có kiểm tra |
-| Khoảng cách sort không ổn định khi phân trang | Nhiều hit có cùng distance hoặc dữ liệu thay đổi | Thêm unique tie-breaker, dùng PIT với search_after |
-| Địa điểm gần nhưng xếp hạng thấp | Query sort theo score hoặc distance không được đưa vào scoring | Chọn sort ưu tiên hoặc dùng distance_feature |
-| Query chậm với polygon lớn | Geometry quá nhiều đỉnh hoặc query vùng quá rộng | Simplify theo độ chính xác, giới hạn vùng và profile |
-| Nhiều chi nhánh trên một document cho khoảng cách khó hiểu | Geo point là multi-valued | Chọn mode min/max hoặc tách mỗi chi nhánh thành document |
-| Dữ liệu từ GIS bị lệch | CRS nguồn không phải WGS84 | Chuyển đổi CRS trước khi index |
+| No results near a location despite valid coordinates | Swapped `lat`/`lon` or wrong unit | Check source, mapping, and distance unit |
+| Latitude/longitude rejected | Coordinates out of range | Validate WGS84 and source CRS |
+| GeoJSON point in wrong location | Coordinates used `[lat, lon]` | Change to `[lon, lat]` |
+| `geo_shape` query does not match places | Unmapped field, wrong coordinate order, or invalid query geometry | Check mapping and GeoJSON; `geo_shape` query supports both `geo_point` and `geo_shape` |
+| Polygon cannot be indexed | Unclosed ring, invalid geometry, or wrong CRS | Check ring closure, orientation, validity, and CRS |
+| Bounding box results differ from viewport | Swapped `top_left`/`bottom_right` or wrong array order | Use `lat`/`lon` objects or verified `[lon, lat]` arrays |
+| Unstable distance sort during pagination | Multiple hits with same distance or changing data | Add a unique tie-breaker, use PIT with `search_after` |
+| Nearby place ranked low | Query sorted by score or distance not included in scoring | Choose primary sort or use `distance_feature` |
+| Slow queries with large polygons | Geometry has too many vertices or query region is too broad | Simplify to required precision, limit region, and profile |
+| Multiple branches on one document give confusing distances | `geo_point` is multi-valued | Choose `min`/`max` mode or split each branch into a document |
+| GIS data is shifted | Source CRS is not WGS84 | Transform CRS before indexing |
 
-### 13.1. Bộ lệnh kiểm tra
+### 13.1. Verification command set
 
 ```http
 GET /places_lab/_mapping
@@ -876,73 +876,73 @@ GET /places_lab/_search
 }
 ```
 
-Nếu query không khớp dữ liệu mong muốn, kiểm tra mapping thực tế, raw source, tọa độ, index/alias, filter còn lại và khoảng cách được tính từ đúng origin.
+If the query does not match expected data, inspect the actual mapping, raw source, coordinates, index/alias, remaining filters, and ensure distance is measured from the correct origin.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**Câu 1.** Khi nào dùng `geo_point`?  
-*Đáp án:* Khi lưu vị trí điểm và cần tìm theo bán kính, bounding box hoặc sort theo khoảng cách.
+**Question 1.** When should you use `geo_point`?  
+*Answer:* When storing point locations and needing radius searches, bounding boxes, or distance sorting.
 
-**Câu 2.** Khi nào dùng `geo_shape`?  
-*Đáp án:* Khi lưu và truy vấn geometry như Point, LineString, Polygon hoặc MultiPolygon với quan hệ không gian.
+**Question 2.** When should you use `geo_shape`?  
+*Answer:* When storing and querying geometries such as Point, LineString, Polygon, or MultiPolygon with spatial relations.
 
-**Câu 3.** GeoJSON Point dùng thứ tự tọa độ nào?  
-*Đáp án:* `[longitude, latitude]`.
+**Question 3.** What coordinate order does GeoJSON Point use?  
+*Answer:* `[longitude, latitude]`.
 
-**Câu 4.** Object `geo_point` dùng key nào?  
-*Đáp án:* `lat` và `lon`.
+**Question 4.** Which keys does a `geo_point` object use?  
+*Answer:* `lat` and `lon`.
 
-**Câu 5.** Query nào tìm điểm trong bán kính?  
-*Đáp án:* `geo_distance`.
+**Question 5.** Which query finds points within a radius?  
+*Answer:* `geo_distance`.
 
-**Câu 6.** Query nào lọc điểm trong hình chữ nhật?  
-*Đáp án:* `geo_bounding_box`.
+**Question 6.** Which query filters points inside a rectangle?  
+*Answer:* `geo_bounding_box`.
 
-**Câu 7.** Query nào tìm địa điểm theo ranh giới polygon tùy ý?  
-*Đáp án:* Dùng field `geo_shape` và `geo_shape` query; với document point, query polygon bằng relation phù hợp như `intersects`.
+**Question 7.** Which query finds places within an arbitrary polygon boundary?  
+*Answer:* Use a `geo_shape` field and `geo_shape` query; for point documents, query the polygon using an appropriate relation like `intersects`.
 
-**Câu 8.** `_geo_distance` có tự thay đổi relevance score không?  
-*Đáp án:* Không. Đây là sort key; dùng `distance_feature` hoặc scoring query nếu muốn boost theo độ gần.
+**Question 8.** Does `_geo_distance` automatically change the relevance score?  
+*Answer:* No. It is a sort key; use `distance_feature` or a scoring query if you want to boost by proximity.
 
-**Câu 9.** Vì sao nên thêm tie-breaker khi dùng search_after?  
-*Đáp án:* Để tạo thứ tự ổn định khi nhiều kết quả có cùng khoảng cách.
+**Question 9.** Why should you add a tie-breaker when using `search_after`?  
+*Answer:* To ensure stable ordering when multiple results have the same distance.
 
-**Câu 10.** PIT giúp gì khi phân trang?  
-*Đáp án:* Giữ snapshot nhất quán trong lúc dữ liệu index thay đổi.
+**Question 10.** How does PIT help during pagination?  
+*Answer:* It maintains a consistent snapshot while index data is changing.
 
-**Câu 11.** `plane` và `arc` khác nhau thế nào?  
-*Đáp án:* `arc` tính theo cung lớn trên hình cầu và phù hợp mặc định; `plane` là phép gần đúng nhanh hơn cho phạm vi nhỏ.
+**Question 11.** How do `plane` and `arc` differ?  
+*Answer:* `arc` computes along a great circle on a sphere and is suitable as the default; `plane` is a faster approximation for small areas.
 
-**Câu 12.** `geo_shape` query có dùng được với field `geo_point` không?  
-*Đáp án:* Có. Query hỗ trợ cả `geo_point` và `geo_shape`; có thể dùng Polygon query để tìm các điểm trong vùng mà không cần nhân đôi field.
+**Question 12.** Can a `geo_shape` query be used with a `geo_point` field?  
+*Answer:* Yes. The query supports both `geo_point` and `geo_shape`; a Polygon query can be used to find points in a region without duplicating the field.
 
-**Câu 13.** Vì sao phải xác minh CRS trước khi index?  
-*Đáp án:* Elasticsearch diễn giải geo coordinates theo hệ tọa độ địa lý; CRS khác WGS84 có thể khiến vị trí bị lệch.
+**Question 13.** Why must the CRS be verified before indexing?  
+*Answer:* Elasticsearch interprets geo coordinates in geographic coordinates; a CRS other than WGS84 can shift locations.
 
-**Câu 14.** Một document có nhiều geo points sẽ được xử lý thế nào trong distance query?  
-*Đáp án:* Document khớp nếu một điểm thỏa điều kiện; distance sort cần chọn mode để gộp nhiều khoảng cách.
+**Question 14.** How is a document with multiple geo points handled in a distance query?  
+*Answer:* The document matches if any one point satisfies the condition; distance sorting needs a `mode` to aggregate multiple distances.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official references
 
-1. [Geo-point field type — cách lưu và truy vấn điểm](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/geo-point).
-2. [Geo-shape field type — Point, Polygon và geometry](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/geo-shape).
-3. [Geo-distance query — tìm trong bán kính](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-geo-distance-query).
-4. [Geo-bounding-box query — lọc theo viewport chữ nhật](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-geo-bounding-box-query).
+1. [Geo-point field type — storing and querying points](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/geo-point).
+2. [Geo-shape field type — Point, Polygon, and geometry](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/geo-shape).
+3. [Geo-distance query — searching within a radius](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-geo-distance-query).
+4. [Geo-bounding-box query — filtering by rectangular viewport](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-geo-bounding-box-query).
 5. [Geo-shape query — spatial relations](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-geo-shape-query).
 6. [Sort search results — geo distance sorting](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/sort-search-results).
-7. [Distance feature query — boost theo khoảng cách](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-distance-feature-query).
-8. [Geo-distance aggregation — bucket theo khoảng cách](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-geodistance-aggregation).
-9. [Paginate search results — search_after và PIT](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results).
+7. [Distance feature query — boosting by distance](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-distance-feature-query).
+8. [Geo-distance aggregation — bucketing by distance](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-geodistance-aggregation).
+9. [Paginate search results — search_after and PIT](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results).
 10. [Spring Data Elasticsearch Reference](https://docs.spring.io/spring-data/elasticsearch/reference/).
 
-Đối chiếu tài liệu theo đúng phiên bản Elasticsearch và Spring Data Elasticsearch đang sử dụng, nhất là các tùy chọn geometry, validation và builder API.
+Consult the documentation for the exact Elasticsearch and Spring Data Elasticsearch versions in use, especially regarding geometry options, validation, and builder APIs.
 
-## 16. Dọn dữ liệu lab
+## 16. Cleaning up lab data
 
-Chỉ chạy lệnh xóa sau khi hoàn thành thực hành trên index lab riêng và không còn cần dữ liệu:
+Only run the delete command after completing practice on the dedicated lab index and no longer needing the data:
 
 ```http
 DELETE /places_lab
 ```
 
-Lệnh này xóa index và toàn bộ document bên trong. Không chạy trên production hoặc index dùng chung.
+This command deletes the index and all documents inside it. Do not run on production or shared indices.

@@ -1,78 +1,78 @@
-# Hàng đợi socket, hàng đợi tác vụ và giới hạn tài nguyên
+# Socket Queues, Task Queues, and Resource Limits
 
-## 1. Vì sao cần phân biệt các loại hàng đợi?
+## 1. Why Distinguish Different Types of Queues?
 
-Khi Tomcat nhận nhiều kết nối và request hơn khả năng xử lý hiện tại, công việc có thể phải chờ ở nhiều tầng. Một kết nối TCP mới có thể chờ trong hàng đợi của hệ điều hành; một socket đã được Tomcat nhận có thể chờ sự kiện I/O; một tác vụ xử lý request có thể chờ worker thread; và chính request đang chạy có thể tiếp tục chờ database hoặc dịch vụ bên ngoài.
+When Tomcat receives more connections and requests than its current processing capacity, work may have to wait at multiple layers. A new TCP connection can wait in the operating system's queue; a socket already accepted by Tomcat can wait for I/O events; a request processing task can wait for a worker thread; and the running request itself can continue waiting on a database or external service.
 
-Các hàng đợi này giữ những loại công việc khác nhau và chịu những giới hạn khác nhau. Nếu chỉ tăng `acceptCount` khi thread pool bị bão hòa, hệ thống có thể giữ thêm kết nối chờ nhưng không tăng năng lực xử lý. Nếu chỉ tăng `maxThreads`, ứng dụng có thể tạo quá nhiều truy vấn đồng thời đến database và làm cạn connection pool. Muốn điều chỉnh đúng, cần xác định request đang chờ ở tầng nào.
+These queues hold different kinds of work and are subject to different limits. Simply increasing `acceptCount` when the thread pool is saturated may let the system hold more waiting connections without increasing processing capacity. Simply increasing `maxThreads` may cause the application to issue too many concurrent database queries and exhaust the connection pool. To tune effectively, you need to pinpoint which layer requests are waiting in.
 
-Trong Tomcat, các giới hạn quan trọng thường gặp là:
+In Tomcat, the key limits commonly encountered are:
 
-| Thành phần | Giới hạn tiêu biểu | Kiểm soát điều gì? |
+| Component | Typical Limit | What does it control? |
 |---|---|---|
-| Hàng đợi TCP của hệ điều hành | `acceptCount` cùng giới hạn kernel | Số kết nối mới có thể chờ được accept. |
-| Số kết nối Tomcat quản lý | `maxConnections` | Số connection đồng thời mà Endpoint có thể quản lý. |
-| Bộ xử lý request | `maxThreads` hoặc Executor | Số tác vụ có thể được xử lý đồng thời bằng worker thread. |
-| Hàng đợi tác vụ | `maxQueueSize` của Executor | Số tác vụ có thể chờ worker xử lý. |
-| Tài nguyên hệ điều hành | File descriptor, bộ nhớ, CPU, socket | Giới hạn vật lý và giới hạn của tiến trình/máy chủ. |
-| Tài nguyên phụ thuộc | Connection pool database, HTTP client pool, thread pool ứng dụng | Số thao tác đồng thời mà các dịch vụ phụ trợ có thể tiếp nhận. |
+| Operating system TCP queue | `acceptCount` along with kernel limits | Number of new connections that can wait to be accepted. |
+| Connections managed by Tomcat | `maxConnections` | Maximum concurrent connections the Endpoint can manage. |
+| Request processor | `maxThreads` or Executor | Number of tasks that can be processed concurrently by worker threads. |
+| Task queue | Executor's `maxQueueSize` | Number of tasks that can wait for a worker to process them. |
+| Operating system resources | File descriptors, memory, CPU, sockets | Physical and process/host-level limits. |
+| Dependency resources | Database connection pool, HTTP client pool, app thread pool | Number of concurrent operations downstream services can accept. |
 
-Không có một con số duy nhất đại diện cho “sức chứa Tomcat”. Năng lực thực tế là kết quả của các giới hạn này, thời gian xử lý request và khả năng của những dependency phía sau.
+No single number represents "Tomcat capacity." Actual capacity is the result of these limits, request processing times, and the capacity of backend dependencies.
 
-## 2. Đường đi của kết nối và request trong Tomcat NIO
+## 2. Path of Connections and Requests in Tomcat NIO
 
-Với HTTP/1.1 Connector dùng NIO, Tomcat sử dụng acceptor để nhận kết nối, poller để theo dõi sự kiện socket và worker thread để xử lý công việc request. Sơ đồ khái quát:
+With an HTTP/1.1 Connector using NIO, Tomcat uses an acceptor to accept connections, a poller to monitor socket events, and worker threads to process request work. Overview diagram:
 
 ```text
 Client
   |
   | TCP handshake
   v
-Hàng đợi TCP của hệ điều hành
+Operating system TCP queue
   |  SYN backlog / completed accept queue
-  |  (acceptCount là backlog yêu cầu cho socket listen)
+  |  (acceptCount is the requested backlog for socket listen)
   v
-Acceptor của Tomcat
+Tomcat Acceptor
   |
-  | accept socket, kiểm tra giới hạn kết nối
+  | accept socket, check connection limit
   v
 NIO Endpoint / Poller
-  |  Theo dõi socket và sự kiện đọc/ghi
-  |  Kết nối nhàn rỗi không cần giữ worker thread liên tục
+  |  Monitor sockets and read/write events
+  |  Idle connections do not need to hold a worker thread continuously
   v
-Phân tích HTTP / tạo tác vụ xử lý
+Parse HTTP / create processing task
   |
   v
-Hàng đợi tác vụ của Executor
+Executor task queue
   |  maxQueueSize
   v
 Worker threads
   |  maxThreads
   v
-Servlet / Filter / ứng dụng
+Servlet / Filter / application
   |
   v
 Database, HTTP client pool, message broker...
 ```
 
-Đây là sơ đồ khái niệm; chi tiết nội bộ thay đổi theo phiên bản Tomcat, loại Connector và cách cấu hình Executor. NIO và NIO2 có cơ chế I/O khác nhau, nhưng vẫn cần phân biệt số kết nối, sự kiện I/O, tác vụ được xếp hàng và luồng thực thi ứng dụng.
+This is a conceptual diagram; internal details vary by Tomcat version, Connector type, and Executor configuration. NIO and NIO2 have different I/O mechanisms, yet you still must distinguish connection counts, I/O events, queued tasks, and application execution threads.
 
-Một socket đã được accept không đồng nghĩa với một request đang chạy. Kết nối HTTP keep-alive có thể ở trạng thái nhàn rỗi để chờ request tiếp theo. Với NIO, Tomcat có thể theo dõi nhiều socket nhàn rỗi bằng poller mà không cần dành riêng một worker thread cho mỗi socket trong toàn bộ thời gian chờ. Tuy vậy, mỗi socket vẫn tiêu thụ file descriptor, bộ nhớ và một phần giới hạn `maxConnections`.
+An accepted socket does not equal a running request. An HTTP keep-alive connection can sit idle waiting for the next request. With NIO, Tomcat can monitor many idle sockets using the poller without dedicating a worker thread to each socket for the entire wait. Even so, each socket still consumes a file descriptor, memory, and a slot against `maxConnections`.
 
-Khi request đến trên một kết nối đã mở, Tomcat đọc dữ liệu, phân tích message và đưa công việc xử lý vào cơ chế thực thi. Worker thread chạy filter, servlet và code ứng dụng; nếu ứng dụng gọi database đồng bộ, thread có thể tiếp tục bị chiếm trong lúc chờ database.
+When a request arrives on an open connection, Tomcat reads the data, parses the message, and submits the processing work to the execution mechanism. A worker thread executes filters, servlets, and application code; if the application makes synchronous database calls, the thread remains occupied while waiting on the database.
 
-## 3. Hàng đợi TCP: SYN backlog và accept backlog
+## 3. TCP Queues: SYN Backlog and Accept Backlog
 
-Trước khi Tomcat có thể xử lý một socket, TCP phải thiết lập kết nối. Trên Linux, có thể phân biệt hai hàng đợi ở phía server:
+Before Tomcat can handle a socket, TCP must establish the connection. On Linux, two server-side queues can be distinguished:
 
-- **SYN backlog:** giữ trạng thái của những kết nối đang trong quá trình bắt tay TCP, chưa hoàn tất. Nó chịu ảnh hưởng bởi các thiết lập kernel như `tcp_max_syn_backlog` và cơ chế SYN cookies.
-- **Completed accept queue:** giữ những kết nối đã hoàn tất TCP handshake nhưng ứng dụng server chưa gọi `accept()` để nhận. Đây là hàng đợi mà tham số backlog của socket listen tác động đến.
+- **SYN backlog:** holds the state of connections currently in the middle of the TCP handshake, not yet completed. It is governed by kernel settings such as `tcp_max_syn_backlog` and SYN cookies.
+- **Completed accept queue:** holds connections that have completed the TCP handshake but for which the server application has not yet called `accept()`. This is the queue affected by the socket listen backlog parameter.
 
-`acceptCount` của Tomcat chỉ định độ dài backlog được yêu cầu khi tạo server socket. Giá trị thực tế có thể bị hệ điều hành giới hạn, ví dụ bởi `net.core.somaxconn` trên Linux. Vì vậy, đặt `acceptCount="1000"` không đảm bảo kernel thực sự giữ được 1.000 kết nối chờ; cần kiểm tra giới hạn của hệ điều hành và loại endpoint.
+Tomcat's `acceptCount` specifies the requested backlog length when creating the server socket. The effective value can be capped by the operating system, for instance by `net.core.somaxconn` on Linux. Therefore, setting `acceptCount="1000"` does not guarantee the kernel will actually hold 1,000 waiting connections; check OS limits and endpoint type.
 
-`acceptCount` không phải số request HTTP được xếp hàng. Nó cũng không phải số worker thread hay số connection tối đa mà Tomcat quản lý. Khi hàng đợi accept đầy, kết nối mới có thể bị từ chối, bị reset hoặc chờ đến timeout tùy hệ điều hành, client và tình trạng mạng.
+`acceptCount` is not the number of queued HTTP requests. Nor is it the number of worker threads or maximum connections managed by Tomcat. When the accept queue is full, new connections may be refused, reset, or wait until timeout depending on the OS, client, and network conditions.
 
-Ví dụ cấu hình Connector:
+Example Connector configuration:
 
 ```xml
 <Connector
@@ -83,32 +83,32 @@ Ví dụ cấu hình Connector:
     connectionTimeout="20000" />
 ```
 
-Các giá trị trên chỉ minh họa. Backlog phù hợp phụ thuộc tốc độ kết nối mới, thời gian accept, giới hạn kernel và khả năng phục vụ phía sau. Tăng backlog có thể giúp hấp thụ một đợt kết nối đến ngắn, nhưng nếu server đã quá tải kéo dài, nó chỉ làm client chờ lâu hơn trước khi nhận lỗi.
+The values above are illustrative only. An appropriate backlog depends on new connection rate, accept speed, kernel limits, and backend serving capacity. Increasing the backlog can help absorb a short burst of incoming connections, but if the server is persistently overloaded, it only makes clients wait longer before receiving an error.
 
-## 4. `maxConnections`: giới hạn số socket đồng thời
+## 4. `maxConnections`: Limit on Concurrent Sockets
 
-`maxConnections` xác định số kết nối đồng thời tối đa mà Tomcat Endpoint quản lý. Đây là giới hạn connection, không phải số request được chạy đồng thời. Một client có thể mở kết nối keep-alive rồi để socket nhàn rỗi; socket đó vẫn chiếm một connection slot dù không có servlet thread đang xử lý request.
+`maxConnections` defines the maximum number of concurrent connections managed by the Tomcat Endpoint. This is a connection limit, not the number of concurrently executing requests. A client can open a keep-alive connection and leave the socket idle; that socket still occupies a connection slot even though no servlet thread is processing a request.
 
-Khi số kết nối đạt `maxConnections`, Endpoint hạn chế việc nhận thêm kết nối. Các kết nối mới có thể phải chờ ở tầng TCP backlog; khi backlog đầy, client có thể gặp lỗi kết nối hoặc timeout. Cách xử lý chi tiết phụ thuộc loại Connector và hệ điều hành.
+When the connection count reaches `maxConnections`, the Endpoint restricts accepting additional connections. New connections may have to wait in the TCP backlog; when the backlog is full, clients may encounter connection errors or timeouts. Exact handling depends on the Connector type and operating system.
 
-Ví dụ, nếu `maxConnections` là 8.000 và có 7.000 socket keep-alive đang nhàn rỗi, chỉ còn khoảng 1.000 slot cho các kết nối mới trước khi chạm giới hạn. Điều đó không có nghĩa Tomcat đang xử lý 7.000 request. Số worker thread bận có thể chỉ là vài chục.
+For example, if `maxConnections` is 8,000 and 7,000 keep-alive sockets are idle, only around 1,000 slots remain for new connections before hitting the limit. That does not mean Tomcat is processing 7,000 requests. Busy worker threads might only number a few dozen.
 
-Khi chọn `maxConnections`, hãy tính đến:
+When choosing `maxConnections`, factor in:
 
-- Số client đồng thời và số connection mỗi client mở.
-- Tỷ lệ kết nối keep-alive nhàn rỗi và thời gian `keepAliveTimeout`.
-- Số kết nối backend do reverse proxy mở đến Tomcat.
-- File descriptor giới hạn cho tiến trình và toàn hệ thống.
-- Bộ nhớ native, socket buffer và tài nguyên kernel cho mỗi connection.
-- Khả năng xử lý của thread pool và dependency phía sau.
+- Concurrent clients and connections opened per client.
+- Ratio of idle keep-alive connections and `keepAliveTimeout` duration.
+- Backend connections opened by reverse proxies to Tomcat.
+- Process-wide and system-wide file descriptor limits.
+- Native memory, socket buffers, and kernel resources per connection.
+- Processing capacity of the thread pool and downstream dependencies.
 
-Đặt `maxConnections` quá cao có thể khiến tiến trình giữ nhiều socket và file descriptor hơn khả năng máy chủ. Đặt quá thấp có thể làm từ chối kết nối dù CPU và worker thread còn rảnh. Cần quan sát số connection thực tế thay vì chỉ dựa vào số client hoặc số request mỗi giây.
+Setting `maxConnections` too high can cause the process to hold more sockets and file descriptors than the host can support. Setting it too low can reject connections even while CPU and worker threads are idle. Observe actual connection counts rather than relying solely on client counts or requests per second.
 
-## 5. `maxThreads`: số request worker có thể xử lý đồng thời
+## 5. `maxThreads`: Request Workers Processing Concurrently
 
-`maxThreads` là giới hạn số worker thread dùng để xử lý request khi Connector sử dụng thread pool nội bộ. Mỗi thread có thể chạy filter, servlet, gọi dịch vụ bên ngoài hoặc chờ I/O đồng bộ. Nếu tất cả thread đều bận, công việc mới phải chờ cơ chế xếp hàng hoặc không thể được tiếp nhận ngay.
+`maxThreads` limits the number of worker threads used to process requests when the Connector uses its internal thread pool. Each thread can run filters, servlets, call external services, or wait on synchronous I/O. If all threads are busy, new work must wait in the queuing mechanism or cannot be accepted immediately.
 
-Ví dụ Connector không tham chiếu Executor riêng:
+Example of a Connector without a separate Executor reference:
 
 ```xml
 <Connector
@@ -120,24 +120,24 @@ Ví dụ Connector không tham chiếu Executor riêng:
     acceptCount="200" />
 ```
 
-`minSpareThreads` đặt số worker nhàn rỗi tối thiểu mà thread pool cố duy trì theo cơ chế của Connector. `maxThreads` không đồng nghĩa số kết nối tối đa; với NIO, nhiều connection nhàn rỗi có thể được theo dõi mà không cần một thread xử lý riêng cho từng connection.
+`minSpareThreads` sets the minimum idle workers the thread pool tries to maintain per the Connector's mechanism. `maxThreads` is not synonymous with maximum connections; with NIO, many idle connections can be monitored without a dedicated processing thread per connection.
 
-Tăng `maxThreads` có thể tăng concurrency nếu CPU và dependency còn dư năng lực. Nhưng nếu request thường chờ database, tăng thread có thể tạo thêm nhiều truy vấn đồng thời, làm connection pool cạn nhanh hơn và tăng tải lên database. Nếu CPU đã bão hòa, nhiều thread hơn còn có thể tăng context switching và giảm throughput.
+Increasing `maxThreads` can raise concurrency if CPU and dependencies still have spare capacity. However, if requests often wait on the database, adding threads can generate more concurrent queries, exhausting the connection pool faster and increasing database load. If CPU is already saturated, more threads can increase context switching and reduce throughput.
 
-Khi thread pool bão hòa, cần xác định thread đang làm gì:
+When the thread pool saturates, identify what threads are doing:
 
-- Nếu thread tiêu thụ CPU, kiểm tra thuật toán, serialization, nén, xử lý JSON hoặc vòng lặp tốn CPU.
-- Nếu thread chờ database, kiểm tra pool size, query latency, lock và số connection khả dụng.
-- Nếu thread chờ HTTP client, kiểm tra timeout, pool đến dịch vụ ngoài và độ trễ dependency.
-- Nếu thread bị giữ bởi khóa, xem thread dump để tìm deadlock hoặc contention.
+- If threads consume CPU, inspect algorithms, serialization, compression, JSON processing, or CPU-heavy loops.
+- If threads wait on the database, inspect pool size, query latency, locks, and available connections.
+- If threads wait on an HTTP client, inspect timeouts, external service pools, and dependency latency.
+- If threads are held by locks, inspect thread dumps for deadlocks or contention.
 
-Thread dump tại nhiều thời điểm giúp phân biệt thread đang làm việc, chờ I/O hay mắc kẹt. Một ảnh chụp duy nhất có thể không đủ để xác định xu hướng.
+Thread dumps at multiple timestamps help distinguish threads doing active work, waiting on I/O, or stuck. A single snapshot may not be enough to establish a trend.
 
-## 6. Hàng đợi tác vụ và Executor
+## 6. Task Queue and Executor
 
-Tomcat có thể dùng Executor dùng chung cho nhiều Connector. Khi Connector tham chiếu Executor bằng thuộc tính `executor`, các tác vụ xử lý request được gửi đến thread pool đó. Với `org.apache.catalina.core.StandardThreadExecutor`, các thuộc tính quan trọng gồm `maxThreads`, `minSpareThreads`, `maxQueueSize`, `maxIdleTime` và `namePrefix`.
+Tomcat can use a shared Executor across multiple Connectors. When a Connector references an Executor via the `executor` attribute, request-processing tasks are dispatched to that thread pool. With `org.apache.catalina.core.StandardThreadExecutor`, key attributes include `maxThreads`, `minSpareThreads`, `maxQueueSize`, `maxIdleTime`, and `namePrefix`.
 
-Ví dụ khai báo Executor trong `Service` trước Connector tham chiếu nó:
+Example declaring an Executor in `Service` before the Connector that references it:
 
 ```xml
 <Service name="Catalina">
@@ -158,83 +158,83 @@ Ví dụ khai báo Executor trong `Service` trước Connector tham chiếu nó:
 </Service>
 ```
 
-Trong ví dụ này, `maxQueueSize="300"` giới hạn số tác vụ có thể chờ trong hàng đợi của Executor. Khi cấu hình Connector dùng Executor riêng, thuộc tính `maxThreads` và `minSpareThreads` trên Connector không điều khiển thread pool đó; hãy cấu hình giới hạn trên chính Executor.
+In this example, `maxQueueSize="300"` caps the number of tasks that can wait in the Executor's queue. When configuring a Connector to use a separate Executor, `maxThreads` and `minSpareThreads` on the Connector do not control that thread pool; configure limits on the Executor itself.
 
-Hàng đợi tác vụ hấp thụ chênh lệch ngắn hạn giữa tốc độ task đến và tốc độ worker hoàn thành. Nếu task đến lâu dài nhanh hơn tốc độ xử lý, hàng đợi sẽ đầy. Khi đó task mới có thể bị từ chối, request thất bại hoặc kết nối bị đóng tùy vị trí và thời điểm quá tải.
+The task queue absorbs short-term mismatches between task arrival rate and worker completion rate. If tasks persistently arrive faster than they are processed, the queue fills up. New tasks may then be rejected, requests fail, or connections close depending on where and when overload occurs.
 
-Một hàng đợi quá lớn không làm hệ thống xử lý nhanh hơn. Nó giữ thêm request chờ, làm tăng thời gian phản hồi và bộ nhớ sử dụng. Client có thể timeout trước khi task bắt đầu chạy, trong khi Tomcat vẫn giữ task cũ trong queue. Điều này làm tăng công việc vô ích và tạo hiệu ứng dồn tải khi hệ thống hồi phục.
+An overly large queue does not make the system process faster. It holds more waiting requests, increasing response times and memory usage. Clients may time out before a task even starts running, while Tomcat still keeps the stale task in the queue. This creates wasted work and causes a backlog flush effect when the system recovers.
 
-Nên đặt queue có giới hạn dựa trên độ trễ chờ tối đa có thể chấp nhận. Nếu thời gian xử lý trung bình là 100 ms và có 200 worker bận, queue 300 task đã có thể tạo thời gian chờ đáng kể khi toàn bộ worker bị giữ lâu. Con số thực tế phải dựa trên phân phối latency, không chỉ trung bình.
+Set a bounded queue based on the maximum acceptable queuing delay. If average processing time is 100 ms with 200 busy workers, a 300-task queue can already introduce noticeable wait times when all workers are held long. Actual numbers should be based on latency distributions, not averages alone.
 
-## 7. Phân biệt bốn giới hạn thường bị nhầm
+## 7. Distinguishing Four Commonly Confused Limits
 
-| Tham số | Giới hạn | Khi chạm giới hạn, điều gì xảy ra? |
+| Parameter | Limits | What happens when the limit is reached? |
 |---|---|---|
-| `acceptCount` | Backlog kết nối TCP chờ accept do OS quản lý. | Kết nối mới có thể bị từ chối hoặc timeout khi queue đầy. |
-| `maxConnections` | Số kết nối mà Tomcat Endpoint quản lý cùng lúc. | Tomcat hạn chế accept connection mới; chúng có thể chờ ở backlog. |
-| `maxThreads` | Số worker xử lý tác vụ đồng thời. | Task mới phải chờ queue hoặc bị từ chối khi không còn khả năng tiếp nhận. |
-| `maxQueueSize` | Số task chờ trong Executor. | Task mới có thể bị reject khi queue đầy và pool đã đạt giới hạn thread. |
+| `acceptCount` | OS-managed TCP connection backlog waiting for accept. | New connections may be refused or time out when the queue is full. |
+| `maxConnections` | Connections managed simultaneously by the Tomcat Endpoint. | Tomcat stops/throttles accepting new connections; they may wait in the backlog. |
+| `maxThreads` | Workers processing tasks concurrently. | New tasks must wait in the queue or be rejected when no capacity remains. |
+| `maxQueueSize` | Tasks waiting in the Executor. | New tasks may be rejected when the queue is full and the pool has reached its thread limit. |
 
-Ví dụ một instance có:
+Suppose an instance has:
 
 - `maxConnections=5000`
 - `maxThreads=200`
 - `maxQueueSize=300`
 - `acceptCount=100`
 
-Các con số này không có nghĩa hệ thống xử lý được 5.000 request đồng thời. Tomcat có thể giữ tối đa khoảng 5.000 connection, có tối đa 200 worker thực thi cùng lúc và một số lượng task chờ được giới hạn bởi Executor. Các kết nối mới vượt giới hạn connection có thể chờ ở backlog TCP. Số request thực tế được xử lý còn phụ thuộc HTTP/2 stream, async processing, thời gian request và cấu hình khác.
+These figures do not mean the system processes 5,000 requests concurrently. Tomcat can hold up to about 5,000 connections, run up to 200 workers concurrently, and hold a bounded number of waiting tasks in the Executor. New connections beyond the connection limit may wait in the TCP backlog. Actual handled requests also depend on HTTP/2 streams, async processing, request durations, and other settings.
 
-Với HTTP/2, một TCP connection có thể mang nhiều stream đồng thời. Do đó `maxConnections` không phải giới hạn trực tiếp số HTTP/2 request/stream đang hoạt động. Cần xem thêm giới hạn stream của HTTP/2 và cơ chế thực thi request trong phiên bản Tomcat đang chạy.
+With HTTP/2, one TCP connection can carry multiple concurrent streams. Therefore, `maxConnections` is not a direct limit on active HTTP/2 requests/streams. Check HTTP/2 stream limits and request execution mechanics in your running Tomcat version.
 
-## 8. Backpressure và hành vi khi quá tải
+## 8. Backpressure and Overload Behavior
 
-Backpressure là cách hệ thống làm chậm, giới hạn hoặc từ chối công việc mới khi một tầng phía sau không còn khả năng tiếp nhận. Tomcat có nhiều giới hạn hỗ trợ kiểm soát áp lực, nhưng không tự động tạo ra một chính sách backpressure hoàn chỉnh cho toàn ứng dụng.
+Backpressure is how a system slows down, limits, or rejects new work when a downstream layer can no longer accept more. Tomcat provides several limits that help manage pressure, but it does not automatically build a complete backpressure policy for the entire application.
 
-Khi tải tăng, có thể quan sát các tình huống:
+As load increases, you may observe:
 
-1. Hàng đợi accept tăng vì tốc độ kết nối mới cao hơn tốc độ Tomcat accept.
-2. Connection count tiến sát `maxConnections`, khiến connection mới phải chờ hoặc thất bại.
-3. Worker thread bận gần `maxThreads`, task queue tăng.
-4. Queue đầy, task bị reject hoặc request timeout.
-5. Database pool hoặc HTTP client pool cạn, worker thread bị giữ lâu hơn và queue tiếp tục tăng.
+1. Accept queue grows because the new connection rate exceeds Tomcat's accept rate.
+2. Connection count approaches `maxConnections`, causing new connections to wait or fail.
+3. Busy worker threads approach `maxThreads`, task queue grows.
+4. Queue fills up, tasks are rejected, or requests time out.
+5. Database pool or HTTP client pool exhausts, worker threads are held longer, and the queue keeps growing.
 
-Một chính sách tốt cần giới hạn cả số công việc đang chạy lẫn số công việc chờ. Khi quá tải kéo dài, từ chối sớm bằng lỗi phù hợp thường tốt hơn giữ request quá lâu rồi timeout. Ở tầng ứng dụng hoặc API gateway, có thể áp dụng rate limit, bulkhead, circuit breaker, request deadline và giới hạn concurrency theo loại endpoint.
+A good policy limits both running work and waiting work. Under sustained overload, failing fast with an appropriate error is usually better than holding requests too long until they time out. At the application layer or API gateway, you can apply rate limits, bulkheads, circuit breakers, request deadlines, and per-endpoint concurrency limits.
 
-Không phải mọi lỗi quá tải đều trả `503`. Nếu TCP connection chưa được accept, client có thể nhận connection refused/reset hoặc timeout. Nếu request đã vào HTTP processing, ứng dụng hoặc proxy có thể trả `429` cho giới hạn theo client hoặc `503` cho năng lực dịch vụ tạm thời không đủ. Hãy thiết kế client retry có backoff và jitter; retry tức thì có thể khuếch đại quá tải.
+Not every overload error returns `503`. If the TCP connection has not been accepted, the client may get connection refused/reset or a timeout. If the request has entered HTTP processing, the application or proxy may return `429` for per-client limits or `503` for temporary capacity exhaustion. Design client retries with backoff and jitter; immediate retries can amplify overload.
 
-## 9. Tính toán sơ bộ concurrency và queue
+## 9. Preliminary Concurrency and Queue Calculations
 
-Có thể dùng định luật Little để ước lượng số request đồng thời trung bình:
+Little's Law can be used to estimate average concurrent requests:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- `L` là số request trung bình đang ở trong hệ thống.
-- `λ` là throughput (request/giây).
-- `W` là thời gian trung bình một request ở trong hệ thống (giây).
+- `L` is the average number of requests currently in the system.
+- `λ` is throughput (requests/second).
+- `W` is average time a request spends in the system (seconds).
 
-Ví dụ hệ thống xử lý 600 request/giây, thời gian response trung bình 0,2 giây:
+For example, a system processes 600 requests/second with an average response time of 0.2 seconds:
 
 \[
 L = 600 \times 0.2 = 120
 \]
 
-Trung bình có khoảng 120 request đang ở trong hệ thống. Đây không phải khuyến nghị đặt `maxThreads=120`: cần cộng headroom cho burst, biến động latency, request dài và các công việc không đồng nhất. Đồng thời phải kiểm tra CPU và khả năng của database.
+On average, around 120 requests are in the system. This is not a recommendation to set `maxThreads=120`: add headroom for bursts, latency variance, long requests, and heterogeneous work. Also check CPU and database capacity.
 
-Nếu thời gian xử lý tăng từ 0,2 lên 1 giây trong khi arrival rate vẫn 600 request/giây, số request trung bình trong hệ thống tăng lên 600. Nếu worker pool chỉ có 200 thread, queue hoặc timeout sẽ tăng nhanh. Khi dependency chậm, tăng thread không nhất thiết giúp; điều cần làm có thể là giảm concurrency, tối ưu query, đặt deadline hoặc trả lỗi sớm.
+If processing time increases from 0.2 to 1 second while arrival rate remains 600 requests/second, average requests in the system rise to 600. If the worker pool only has 200 threads, queues or timeouts will grow rapidly. When a dependency is slow, adding threads does not necessarily help; what is needed may be reducing concurrency, optimizing queries, setting deadlines, or failing fast.
 
-Để ước lượng queue, cần xem thời gian chờ tối đa chấp nhận được. Một queue 500 task có thể quá lớn nếu client timeout sau 2 giây và mỗi task cần 100 ms worker time trong điều kiện bình thường. Hãy dùng tải thử và phân phối latency để chọn giới hạn, sau đó quan sát p95/p99 queue wait trong production.
+To size a queue, look at the maximum acceptable wait time. A 500-task queue may be too large if clients time out after 2 seconds and each task needs 100 ms of worker time under normal conditions. Use load tests and latency distributions to pick limits, then monitor p95/p99 queue wait in production.
 
-## 10. Các giới hạn tài nguyên của hệ điều hành
+## 10. Operating System Resource Limits
 
-Tomcat có thể được cấu hình với số connection và thread lớn, nhưng hệ điều hành vẫn giới hạn tài nguyên mà tiến trình có thể sử dụng.
+Tomcat can be configured with large connection and thread counts, yet the operating system still caps the resources a process may use.
 
-**File descriptor**
+**File descriptors**
 
-Mỗi TCP socket thường chiếm một file descriptor. Ngoài socket, tiến trình còn cần descriptor cho log, file cấu hình, WAR, JAR, pipe và các tài nguyên khác. Trên Linux, giới hạn thường được kiểm tra bằng:
+Each TCP socket typically consumes one file descriptor. Beyond sockets, the process also needs descriptors for logs, config files, WARs, JARs, pipes, and other resources. On Linux, limits are commonly checked with:
 
 ```bash
 ulimit -n
@@ -242,103 +242,103 @@ cat /proc/<PID>/limits
 ls /proc/<PID>/fd | wc -l
 ```
 
-Giới hạn của service chạy dưới systemd có thể khác terminal shell; cần kiểm tra đúng PID và cấu hình unit. Khi chạm giới hạn, log có thể xuất hiện lỗi `Too many open files`, Connector không accept được connection hoặc ứng dụng không mở được file.
+Limits for a service running under systemd may differ from a terminal shell; check the actual PID and unit configuration. When hitting the limit, logs may show `Too many open files`, the Connector fails to accept connections, or the application cannot open files.
 
-**Socket và backlog của kernel**
+**Kernel sockets and backlogs**
 
-Trên Linux, có thể xem một số giới hạn mạng:
+On Linux, you can inspect several network limits:
 
 ```bash
 sysctl net.core.somaxconn
 sysctl net.ipv4.tcp_max_syn_backlog
 ```
 
-`somaxconn` ảnh hưởng trần backlog accept được kernel cho phép; `tcp_max_syn_backlog` liên quan hàng đợi bắt tay chưa hoàn tất. Đây là hai vấn đề khác nhau và không thể thay thế bằng việc chỉ tăng `acceptCount`.
+`somaxconn` caps the accept backlog allowed by the kernel; `tcp_max_syn_backlog` relates to the incomplete handshake queue. These are separate concerns and cannot be solved simply by increasing `acceptCount`.
 
-**Bộ nhớ và CPU**
+**Memory and CPU**
 
-Mỗi connection tiêu thụ bộ nhớ kernel cho socket buffer và bộ nhớ trong tiến trình. Mỗi worker thread cần stack và metadata; request đang chạy còn giữ object, buffer và dữ liệu ứng dụng. Tăng `maxConnections`, `maxThreads` và `maxQueueSize` cùng lúc có thể làm tăng bộ nhớ đáng kể.
+Each connection consumes kernel memory for socket buffers plus in-process memory. Each worker thread requires a stack and metadata; running requests also hold objects, buffers, and application data. Increasing `maxConnections`, `maxThreads`, and `maxQueueSize` simultaneously can significantly raise memory consumption.
 
-CPU cũng là giới hạn chung. Nếu CPU đã bão hòa, tăng số thread không tạo thêm năng lực xử lý; nó có thể tăng context switching. Theo dõi CPU utilization, run queue, GC pause, RSS và heap để xác định nút thắt.
+CPU is also a shared limit. If CPU is already saturated, adding threads creates no extra processing capacity; it can increase context switching. Monitor CPU utilization, run queue, GC pauses, RSS, and heap to identify bottlenecks.
 
-## 11. Giới hạn tài nguyên phía sau Tomcat
+## 11. Resource Limits Behind Tomcat
 
-Một request thường đi qua nhiều pool: Tomcat worker thread, datasource pool, HTTP client pool, message producer hoặc executor riêng của ứng dụng. Các pool cần có giới hạn phù hợp với nhau.
+A request typically passes through multiple pools: Tomcat worker threads, datasource pool, HTTP client pool, message producers, or application-owned executors. These pools must have mutually compatible limits.
 
-Ví dụ, Tomcat có 200 worker thread nhưng datasource chỉ cho phép 30 connection. Nếu phần lớn request đều cần database, nhiều thread sẽ chờ lấy connection. Việc tăng worker lên 400 có thể làm tăng số thread chờ mà không tăng throughput database.
+For example, Tomcat has 200 worker threads while the datasource only permits 30 connections. If most requests need the database, many threads will wait to borrow a connection. Increasing workers to 400 may just increase the number of waiting threads without raising database throughput.
 
-Một số nguyên tắc:
+Some principles:
 
-- Đặt tổng số connection database từ tất cả Tomcat instance không vượt quá ngân sách database.
-- Dùng timeout lấy connection và timeout query để thread không chờ vô hạn.
-- Dùng HTTP client connection pool riêng với giới hạn theo dependency.
-- Đặt deadline cho request và truyền deadline đến lời gọi downstream nếu thư viện hỗ trợ.
-- Dùng bulkhead để một dependency chậm không chiếm hết worker của mọi chức năng.
-- Đảm bảo queue ở các tầng không cộng dồn thành một chuỗi chờ rất dài.
+- Ensure total database connections across all Tomcat instances do not exceed the database budget.
+- Use connection acquisition timeouts and query timeouts so threads do not wait indefinitely.
+- Use separate HTTP client connection pools with per-dependency limits.
+- Set request deadlines and propagate deadlines to downstream calls if libraries support it.
+- Use bulkheads so a slow dependency does not consume workers across all features.
+- Ensure queues across layers do not stack into a very long waiting chain.
 
-Nếu mỗi tầng đều có queue lớn, request có thể chờ ở Tomcat, rồi chờ tiếp ở datasource, rồi chờ ở database. Tổng thời gian chờ có thể vượt timeout của client dù từng queue riêng lẻ có vẻ chưa đầy. Thiết kế nên ưu tiên queue ngắn, deadline rõ ràng và phản hồi sớm.
+If every layer has a large queue, a request might wait in Tomcat, then wait again in the datasource, then wait in the database. Total wait time can exceed the client timeout even while each individual queue looks less than full. Design for short queues, clear deadlines, and early responses.
 
-## 12. Điều chỉnh timeout và keep-alive cùng giới hạn connection
+## 12. Tuning Timeouts and Keep-Alive Alongside Connection Limits
 
-`connectionTimeout` điều khiển thời gian chờ dữ liệu request ban đầu theo cấu hình Connector; `keepAliveTimeout` điều khiển thời gian Tomcat chờ request tiếp theo trên kết nối persistent sau response trước. Hai timeout này có vai trò khác nhau.
+`connectionTimeout` controls the wait time for initial request data per Connector configuration; `keepAliveTimeout` controls how long Tomcat waits for the next request on a persistent connection after the previous response. These two timeouts serve different roles.
 
-Nếu `keepAliveTimeout` quá dài, nhiều client nhàn rỗi có thể giữ connection slot và file descriptor lâu hơn cần thiết. Nếu quá ngắn, client phải tạo kết nối mới thường xuyên, làm tăng TCP/TLS handshake và áp lực lên accept path. Cần chọn theo mẫu request giữa các client và timeout của proxy phía trước.
+If `keepAliveTimeout` is too long, many idle clients can hold connection slots and file descriptors longer than necessary. If too short, clients must open new connections frequently, increasing TCP/TLS handshakes and pressure on the accept path. Choose based on client request patterns and upstream proxy timeouts.
 
-Khi dùng reverse proxy, timeout của proxy và Tomcat phải tương thích. Nếu proxy giữ backend connection lâu hơn Tomcat, proxy có thể thử dùng socket đã bị Tomcat đóng. Nếu proxy timeout ngắn hơn nhiều, request có thể bị hủy trong khi Tomcat vẫn tiếp tục xử lý. Hãy đối chiếu timeout nhàn rỗi, timeout request và cơ chế hủy request trên cả hai phía.
+When using a reverse proxy, proxy timeouts and Tomcat timeouts must be compatible. If the proxy keeps backend connections open longer than Tomcat does, the proxy may attempt to reuse a socket Tomcat already closed. If the proxy timeout is much shorter, requests may be aborted while Tomcat continues processing. Align idle timeouts, request timeouts, and cancellation mechanisms on both sides.
 
-## 13. Giám sát hàng đợi và dấu hiệu quá tải
+## 13. Monitoring Queues and Signs of Overload
 
-Không nên chỉ nhìn CPU hoặc số thread tổng. Hãy theo dõi các nhóm metric sau:
+Do not look solely at CPU or total thread counts. Track the following metric groups:
 
-| Nhóm | Metric cần quan sát | Dấu hiệu cảnh báo |
+| Group | Metrics to observe | Warning signs |
 |---|---|---|
-| Connection | Số connection hiện tại, connection tối đa, số lần accept, connection bị đóng | Tiến sát `maxConnections`, tăng connection refused/reset |
-| TCP backlog | Listen queue, số lần overflow/drop theo hệ điều hành | Queue thường xuyên chạm giới hạn, tăng overflow |
-| Thread pool | Current thread count, busy threads, max threads | Busy threads duy trì gần giới hạn |
-| Executor queue | Queue size, remaining capacity, rejected task | Queue tăng liên tục hoặc gần đầy |
-| Request | Throughput, p50/p95/p99 latency, error rate | Latency tăng cùng throughput giảm hoặc lỗi tăng |
-| JVM | Heap, GC pause, RSS, thread count | GC kéo dài, bộ nhớ tăng, số thread bất thường |
-| OS | File descriptor, CPU, run queue, memory pressure | Chạm limit, CPU bão hòa hoặc thiếu RAM |
-| Dependency | DB pool active/idle/wait, query latency, HTTP client pool | Pool cạn, wait tăng, timeout downstream |
+| Connections | Current connections, max connections, accept rate, closed connections | Approaching `maxConnections`, rising connection refused/reset |
+| TCP backlog | Listen queue, OS overflow/drop counts | Queue frequently hitting limit, rising overflows |
+| Thread pool | Current thread count, busy threads, max threads | Busy threads staying near limit |
+| Executor queue | Queue size, remaining capacity, rejected tasks | Queue growing steadily or nearly full |
+| Requests | Throughput, p50/p95/p99 latency, error rate | Latency rising while throughput drops or errors climb |
+| JVM | Heap, GC pause, RSS, thread count | Long GCs, rising memory, abnormal thread counts |
+| OS | File descriptors, CPU, run queue, memory pressure | Hitting limits, CPU saturated, or RAM shortage |
+| Dependencies | DB pool active/idle/wait, query latency, HTTP client pool | Pool exhausted, wait rising, downstream timeouts |
 
-Tomcat có thể cung cấp thông tin Connector/ThreadPool qua JMX. Tên MBean và thuộc tính cụ thể phụ thuộc loại Connector, Executor và phiên bản. Trên Linux, công cụ như `ss` có thể cho biết listen queue và socket state; metric kernel hoặc công cụ giám sát mạng giúp phát hiện backlog overflow. Kết hợp metric Tomcat, JVM, hệ điều hành và database để xác định nơi request đang chờ.
+Tomcat can expose Connector/ThreadPool information via JMX. Specific MBean names and attributes depend on Connector type, Executor, and version. On Linux, tools like `ss` show listen queues and socket states; kernel metrics or network monitoring tools help detect backlog overflows. Combine Tomcat, JVM, OS, and database metrics to pinpoint where requests are waiting.
 
-Ví dụ một số lệnh kiểm tra trên Linux:
+Example diagnostic commands on Linux:
 
 ```bash
-# Socket đang listen và queue
+# Listening sockets and queues
 ss -ltnp
 
-# Tổng file descriptor của tiến trình Tomcat
+# Total file descriptors for the Tomcat process
 ls /proc/<PID>/fd | wc -l
 
-# Giới hạn file descriptor của tiến trình
+# File descriptor limits for the process
 cat /proc/<PID>/limits
 
-# Thread của tiến trình Java
+# Threads of the Java process
 ps -o nlwp= -p <PID>
 ```
 
-Thay `<PID>` bằng PID Tomcat thực tế. Các lệnh này là ảnh chụp tại thời điểm chạy; cần thu thập định kỳ để quan sát xu hướng và đối chiếu với thời điểm lỗi.
+Replace `<PID>` with the actual Tomcat PID. These commands capture a point-in-time snapshot; collect periodically to observe trends and correlate with incident timestamps.
 
-## 14. Quy trình xử lý khi Tomcat quá tải
+## 14. Procedure for Handling an Overloaded Tomcat
 
-Khi response time tăng hoặc client timeout, hãy lần lượt xác định vị trí chờ:
+When response times rise or clients time out, locate the waiting point step by step:
 
-1. **Kiểm tra kết nối:** số connection hiện tại có tiến sát `maxConnections` không? AJP/HTTP/HTTPS có đang listen đúng interface không? Có nhiều keep-alive connection nhàn rỗi không?
-2. **Kiểm tra TCP backlog:** listen queue có tăng hoặc overflow không? `acceptCount` có vượt giới hạn kernel không?
-3. **Kiểm tra worker:** số thread bận có gần `maxThreads` không? Lấy nhiều thread dump cách nhau vài giây để biết thread đang chờ ở đâu.
-4. **Kiểm tra Executor:** queue có tăng liên tục, gần `maxQueueSize` hoặc bị reject không? Thời gian chờ queue có vượt request deadline không?
-5. **Kiểm tra dependency:** datasource/HTTP client pool có cạn không? Database query hoặc dịch vụ ngoài có tăng latency không?
-6. **Kiểm tra JVM/OS:** CPU, GC, heap, RSS, file descriptor và kernel backlog có chạm giới hạn không?
-7. **Giảm áp lực:** rate limit, giảm concurrency, tạm ngừng tác vụ nền, loại endpoint nặng khỏi traffic hoặc scale out nếu dependency còn capacity.
-8. **Điều chỉnh sau khi có bằng chứng:** thay đổi từng giới hạn, chạy load test và so sánh latency, throughput, error rate cùng tài nguyên.
+1. **Check connections:** Is current connection count approaching `maxConnections`? Are AJP/HTTP/HTTPS listening on the right interfaces? Are there many idle keep-alive connections?
+2. **Check TCP backlog:** Is the listen queue growing or overflowing? Does `acceptCount` exceed kernel limits?
+3. **Check workers:** Are busy threads near `maxThreads`? Capture multiple thread dumps seconds apart to see where threads are waiting.
+4. **Check Executor:** Is the queue growing continuously, near `maxQueueSize`, or rejecting tasks? Does queue wait exceed request deadlines?
+5. **Check dependencies:** Are datasource/HTTP client pools exhausted? Is database query or external service latency rising?
+6. **Check JVM/OS:** Are CPU, GC, heap, RSS, file descriptors, and kernel backlogs hitting limits?
+7. **Relieve pressure:** Rate limit, reduce concurrency, pause background tasks, shed heavy endpoints, or scale out if dependencies still have capacity.
+8. **Tune with evidence:** Change one limit at a time, run load tests, and compare latency, throughput, error rate, and resources.
 
-Không tăng đồng thời `acceptCount`, `maxConnections`, `maxThreads` và `maxQueueSize` để “mở rộng” khi chưa xác định bottleneck. Thay đổi nhiều tham số cùng lúc làm mất khả năng biết điều gì đã cải thiện hoặc làm hệ thống tệ hơn.
+Do not raise `acceptCount`, `maxConnections`, `maxThreads`, and `maxQueueSize` simultaneously to "scale up" before identifying the bottleneck. Changing multiple parameters at once destroys the ability to tell what improved or worsened the system.
 
-## 15. Ví dụ cấu hình có giới hạn và cách đọc
+## 15. Bounded Configuration Example and How to Read It
 
-Ví dụ dưới đây minh họa một Connector HTTP/1.1 NIO dùng Executor chung, giới hạn cả worker lẫn queue:
+The example below illustrates an HTTP/1.1 NIO Connector using a shared Executor, bounding both workers and queue:
 
 ```xml
 <Service name="Catalina">
@@ -361,29 +361,29 @@ Ví dụ dưới đây minh họa một Connector HTTP/1.1 NIO dùng Executor ch
 </Service>
 ```
 
-Đọc cấu hình này như sau:
+Read this configuration as follows:
 
-- Endpoint quản lý tối đa 6.000 connection đồng thời theo giới hạn đã cấu hình.
-- Khi cần thêm connection trong lúc endpoint không thể accept, backlog yêu cầu là 150; kernel có thể áp dụng trần thấp hơn.
-- Executor có tối đa 160 worker thread và tối đa 240 task chờ theo `maxQueueSize`.
-- `minSpareThreads` duy trì một số worker nhàn rỗi để giảm độ trễ tạo thread khi tải tăng.
-- `keepAliveTimeout` giới hạn thời gian chờ request kế tiếp trên kết nối persistent.
+- The Endpoint manages up to 6,000 concurrent connections per configured limit.
+- When additional connections arrive while the endpoint cannot accept, the requested backlog is 150; the kernel may enforce a lower ceiling.
+- The Executor has a maximum of 160 worker threads and up to 240 waiting tasks per `maxQueueSize`.
+- `minSpareThreads` maintains a baseline of idle workers to reduce thread creation delay as load rises.
+- `keepAliveTimeout` bounds how long to wait for the next request on a persistent connection.
 
-Các con số phải được hiệu chỉnh bằng tải thử đại diện. Nếu request chờ database lâu, 160 worker có thể vẫn quá nhiều so với capacity database; nếu request ngắn và CPU còn dư, cấu hình có thể cần concurrency khác. Cũng cần kiểm tra các Connector khác dùng chung Executor vì chúng cùng chia sẻ giới hạn worker và queue.
+Numbers must be calibrated via representative load tests. If requests wait long on the database, 160 workers may still be too many for database capacity; if requests are short and CPU has headroom, the configuration may need different concurrency. Also check other Connectors sharing the Executor since they share worker and queue limits.
 
-## 16. Checklist vận hành
+## 16. Operational Checklist
 
-- Phân biệt SYN backlog, completed accept queue, Tomcat connection count và Executor task queue.
-- Đặt `acceptCount` theo tốc độ kết nối mới và giới hạn kernel; không coi đây là HTTP request queue.
-- Đặt `maxConnections` theo socket, file descriptor và bộ nhớ có thể cấp.
-- Đặt `maxThreads` theo CPU, thời gian xử lý và capacity dependency.
-- Nếu dùng Executor, cấu hình giới hạn trên Executor; không dựa vào `maxThreads` của Connector.
-- Giới hạn `maxQueueSize` theo thời gian chờ cho phép và request deadline.
-- Cân đối datasource pool, HTTP client pool và executor riêng của ứng dụng.
-- Đặt timeout kết nối, keep-alive và downstream nhất quán.
-- Theo dõi connection count, backlog, busy threads, queue size, rejection, latency và lỗi.
-- Dùng thread dump và metric để tìm nguyên nhân trước khi tăng giới hạn.
-- Thử nghiệm cả tải đều, burst, dependency chậm và trường hợp queue đầy.
-- Thiết kế rate limit, backpressure và retry có backoff để tránh khuếch đại quá tải.
+- Distinguish SYN backlog, completed accept queue, Tomcat connection count, and Executor task queue.
+- Set `acceptCount` based on new connection rate and kernel limits; do not treat it as an HTTP request queue.
+- Set `maxConnections` based on sockets, file descriptors, and allocatable memory.
+- Set `maxThreads` based on CPU, processing time, and dependency capacity.
+- If using an Executor, configure limits on the Executor; do not rely on Connector `maxThreads`.
+- Bound `maxQueueSize` to acceptable wait time and request deadlines.
+- Balance datasource pools, HTTP client pools, and application-owned executors.
+- Set consistent connection, keep-alive, and downstream timeouts.
+- Monitor connection count, backlog, busy threads, queue size, rejections, latency, and errors.
+- Use thread dumps and metrics to find root causes before raising limits.
+- Test steady load, bursts, slow dependencies, and full queue scenarios.
+- Design rate limits, backpressure, and retries with backoff to avoid amplifying overload.
 
-Tomcat xử lý kết nối và request qua nhiều tầng có giới hạn riêng. Hiểu đúng hàng đợi TCP, `maxConnections`, worker thread và Executor queue giúp xác định nơi request đang chờ, chọn giới hạn phù hợp và giữ hệ thống phản hồi có kiểm soát khi tải vượt năng lực.
+Tomcat processes connections and requests through multiple layers with independent limits. Understanding TCP queues, `maxConnections`, worker threads, and the Executor queue helps pinpoint where requests are waiting, choose appropriate limits, and keep the system responding predictably when load exceeds capacity.

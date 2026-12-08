@@ -1,31 +1,31 @@
-# Bảng xếp hạng, lịch tác vụ và cửa sổ thời gian với Redis Sorted Set
+# Leaderboards, Task Schedulers, and Time Windows with Redis Sorted Set
 
-Redis **Sorted Set** (còn gọi là ZSET) lưu các **member không trùng nhau**, mỗi member gắn với một **score kiểu số thực**. Redis duy trì thứ tự theo score, vì vậy Sorted Set thích hợp cho ba bài toán rất thường gặp:
+Redis **Sorted Set** (also called ZSET) stores **unique members**, each paired with a floating-point **score**. Redis maintains order by score, making Sorted Set well suited for three very common use cases:
 
-1. **Bảng xếp hạng (leaderboard):** score là điểm của người chơi hoặc chỉ số thành tích.
-2. **Lịch tác vụ (scheduler):** score là thời điểm sớm nhất được phép thực thi tác vụ.
-3. **Cửa sổ thời gian (sliding time window):** score là timestamp của sự kiện để đếm hoặc loại sự kiện ngoài khoảng thời gian quan tâm.
+1. **Leaderboards:** score is a player's points or performance metric.
+2. **Task schedulers:** score is the earliest timestamp when a task is allowed to execute.
+3. **Sliding time windows:** score is an event timestamp for counting or purging events outside the window of interest.
 
-Cùng một cấu trúc dữ liệu có thể phục vụ những truy vấn rất khác nhau. Điều quyết định thiết kế đúng là **ý nghĩa của score**, **tính duy nhất của member**, **thứ tự khi score bằng nhau**, giới hạn bộ nhớ và cách nhiều worker cập nhật dữ liệu.
+The exact same data structure can serve very different queries. What makes a design right is **score semantics**, **member uniqueness**, **tie-breaking rules**, memory bounds, and how multiple workers update data concurrently.
 
-Bài thuộc chương **Sorted Set** trong mô-đun Redis, kết nối kiến thức về String/Hash/Set/List/Streams, TTL, thiết kế khóa, cache, giao dịch, replication, clustering, Java client và chẩn đoán hiệu năng. Các ví dụ dùng Redis OSS standalone để minh họa; khi chuyển sang Redis Cluster phải chú ý đến phạm vi hash slot của từng key và các thao tác nhiều key.
+This lesson belongs to the **Sorted Set** chapter in the Redis module, connecting knowledge of String/Hash/Set/List/Streams, TTL, key design, caching, transactions, replication, clustering, Java clients, and performance diagnostics. Examples use standalone Redis OSS for illustration; when moving to Redis Cluster, account for hash-slot scope per key and multi-key operations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Giải thích member, score, rank, score range và thứ tự sắp xếp trong Redis Sorted Set.
-- Xây bảng xếp hạng bằng `ZADD`, `ZINCRBY`, `ZRANGE`, `ZREVRANK` và `ZSCORE`.
-- Thiết kế lịch tác vụ bằng timestamp và phân biệt **đến hạn** với **có điểm số nhỏ nhất**.
-- Giải thích rủi ro khi nhiều worker cùng lấy tác vụ và cách gộp kiểm tra–claim vào một thao tác nguyên tử.
-- Duy trì dữ liệu trong cửa sổ thời gian trượt bằng `ZADD`, `ZREMRANGEBYSCORE`, `ZCOUNT` hoặc `ZCARD`.
-- Phân biệt giới hạn theo số phần tử, TTL cả key và retention theo từng member.
-- Ước lượng chi phí O(log N), lượng dữ liệu trả về, áp lực RAM và ràng buộc Redis Cluster.
-- Chọn Sorted Set, Set, List, Streams hay cơ sở dữ liệu khác theo yêu cầu nghiệp vụ.
+- Explain members, scores, ranks, score ranges, and sorting rules in Redis Sorted Set.
+- Build leaderboards using `ZADD`, `ZINCRBY`, `ZRANGE`, `ZREVRANK`, and `ZSCORE`.
+- Design a task scheduler using timestamps and distinguish **due** from **lowest score**.
+- Explain the risks when multiple workers pop tasks concurrently and how to combine check-and-claim into an atomic operation.
+- Maintain sliding time window data with `ZADD`, `ZREMRANGEBYSCORE`, `ZCOUNT`, or `ZCARD`.
+- Distinguish element count limits, key-level TTL, and per-member retention.
+- Estimate O(log N) cost, response sizes, RAM pressure, and Redis Cluster constraints.
+- Choose among Sorted Set, Set, List, Streams, or another database based on business requirements.
 
-## 2. Mô hình cốt lõi: member duy nhất và score có thứ tự
+## 2. Core Model: Unique Members and Ordered Scores
 
-Một Sorted Set có dạng:
+A Sorted Set looks like:
 
 ```text
 Key: leaderboard:weekly:shop42
@@ -39,49 +39,49 @@ mai            90
 an            120
 ```
 
-**Member** là định danh duy nhất trong một Sorted Set. Nếu gọi `ZADD` lần nữa với cùng member, Redis thường **cập nhật score hiện có**, không tạo thêm bản ghi trùng member. Score là số có thể so sánh được, được lưu dưới dạng số thực double-precision.
+**Member** is a unique identifier within a Sorted Set. Calling `ZADD` again with the same member normally **updates the existing score** without creating a duplicate record. Score is a comparable number stored as a double-precision float.
 
-Về thứ tự:
+Ordering rules:
 
-- Mặc định Redis sắp **score từ thấp đến cao**.
-- Khi score bằng nhau, Redis dùng **thứ tự từ điển theo chuỗi byte của member** để xác định thứ tự, không dựa vào thời điểm thêm vào.
-- Thứ tự đảo ngược dùng cho bảng xếp hạng điểm cao nhất trước.
-- **Rank bắt đầu từ 0**; rank 0 theo thứ tự giảm dần nghĩa là đứng đầu bảng.
+- By default Redis sorts **scores from low to high**.
+- On tied scores, Redis uses **byte-level lexicographical order of the member**, not insertion time.
+- Reversed order serves high-score-first leaderboards.
+- **Rank starts at 0**; rank 0 in descending order means first place.
 
 ```mermaid
 flowchart LR
-    Input["ZADD member + score"] --> Zset["Sorted Set<br/>member duy nhất / score có thứ tự"]
-    Zset --> Rank["Leaderboard<br/>rank theo điểm"]
-    Zset --> Schedule["Scheduler<br/>due time theo score"]
-    Zset --> Window["Time window<br/>lọc theo timestamp"]
+    Input["ZADD member + score"] --> Zset["Sorted Set<br/>unique member / ordered score"]
+    Zset --> Rank["Leaderboard<br/>rank by score"]
+    Zset --> Schedule["Scheduler<br/>due time in score"]
+    Zset --> Window["Time window<br/>filter by timestamp"]
 ```
 
-Một cách diễn giải quan trọng là Sorted Set **không có schema cho score**. Redis không biết một số là điểm, Unix timestamp hay ưu tiên công việc; chính ứng dụng xác định ý nghĩa và đơn vị.
+An important point is that Sorted Set **has no schema for scores**. Redis does not know whether a number represents points, a Unix timestamp, or job priority; the application defines meaning and units.
 
-### 2.1. Lệnh nền tảng và ý nghĩa
+### 2.1. Foundational Commands and Meanings
 
-| Lệnh | Tác dụng | Phạm vi kết quả |
+| Command | Effect | Result Scope |
 | --- | --- | --- |
-| `ZADD key score member` | Thêm member hoặc cập nhật score | Số member mới được thêm |
-| `ZINCRBY key increment member` | Cộng vào score; tạo member nếu chưa có | Score mới |
-| `ZSCORE key member` | Lấy score của một member | Score hoặc nil |
-| `ZRANGE key 0 9 REV WITHSCORES` | Lấy 10 member có điểm cao nhất | Member cùng score |
-| `ZRANK key member` | Rank theo điểm tăng dần | Rank 0-based hoặc nil |
-| `ZREVRANK key member` | Rank theo điểm giảm dần | Rank 0-based hoặc nil |
-| `ZCARD key` | Đếm số member | Một số nguyên |
-| `ZCOUNT key min max` | Đếm member có score trong khoảng | Một số nguyên |
-| `ZREM key member` | Xóa member | Số member bị xóa |
-| `ZREMRANGEBYSCORE key min max` | Xóa các member trong khoảng score | Số member bị xóa |
-| `ZPOPMIN key [count]` | Lấy và xóa member có score nhỏ nhất | Member và score |
-| `ZSCAN key cursor` | Duyệt tăng dần member và score | Cursor và các cặp member-score |
+| `ZADD key score member` | Add member or update score | Count of newly added members |
+| `ZINCRBY key increment member` | Add to score; create member if absent | New score |
+| `ZSCORE key member` | Get one member's score | Score or nil |
+| `ZRANGE key 0 9 REV WITHSCORES` | Get top 10 highest-scoring members | Members with scores |
+| `ZRANK key member` | Rank in ascending score order | 0-based rank or nil |
+| `ZREVRANK key member` | Rank in descending score order | 0-based rank or nil |
+| `ZCARD key` | Count members | An integer |
+| `ZCOUNT key min max` | Count members with scores in range | An integer |
+| `ZREM key member` | Delete member | Count of removed members |
+| `ZREMRANGEBYSCORE key min max` | Delete members within score range | Count of removed members |
+| `ZPOPMIN key [count]` | Pop lowest-scoring members | Members and scores |
+| `ZSCAN key cursor` | Incrementally scan members and scores | Cursor and member-score pairs |
 
-Cú pháp `ZRANGE ... REV`, `ZRANGE ... BYSCORE` sử dụng ở bài này có trên Redis 6.2 trở lên. Các phiên bản cũ có lệnh như `ZREVRANGE` hoặc `ZRANGEBYSCORE`, nhưng nên kiểm tra phiên bản thực tế trước khi sao chép lệnh.
+The `ZRANGE ... REV` and `ZRANGE ... BYSCORE` syntax used here applies to Redis 6.2 and newer. Older versions have commands like `ZREVRANGE` or `ZRANGEBYSCORE`, so verify your actual server version before copying commands.
 
-## 3. Ứng dụng thứ nhất: bảng xếp hạng (leaderboard)
+## 3. First Use Case: Leaderboards
 
-### 3.1. Tạo bảng điểm và lấy top N
+### 3.1. Creating a Scoreboard and Reading Top N
 
-Trên Redis dành riêng cho thực hành:
+On a dedicated practice Redis instance:
 
 ```bash
 redis-cli ZADD demo:zset:leaderboard 100 alice 160 bob 160 linh 90 mai 120 an
@@ -89,7 +89,7 @@ redis-cli ZCARD demo:zset:leaderboard
 redis-cli ZRANGE demo:zset:leaderboard 0 4 REV WITHSCORES
 ```
 
-Giả sử key mới, `ZADD` trả `5`, `ZCARD` là `5`. Thứ tự từ điểm cao xuống thấp là:
+Assuming a fresh key, `ZADD` returns `5` and `ZCARD` is `5`. High-to-low order is:
 
 ```text
 1. linh    160
@@ -99,9 +99,9 @@ Giả sử key mới, `ZADD` trả `5`, `ZCARD` là `5`. Thứ tự từ điểm
 5. mai      90
 ```
 
-Lưu ý `linh` và `bob` có cùng điểm. Trong thứ tự **tăng dần** của Redis, `bob` đứng trước `linh` theo thứ tự từ điển; khi dùng `REV`, thứ tự cặp bằng điểm đảo lại thành `linh` trước `bob`. Nếu sản phẩm muốn đồng hạng thực sự, Redis rank thuần túy không tự tạo cùng một vị trí cho hai member có score bằng nhau.
+Notice `linh` and `bob` share the same score. In Redis's **ascending** order, `bob` precedes `linh` lexicographically; with `REV`, the tied pair flips to `linh` before `bob`. If the product requires true tied ranks, pure Redis ranks do not assign the same position to two equal-score members.
 
-### 3.2. Cập nhật điểm
+### 3.2. Updating Scores
 
 ```bash
 redis-cli ZINCRBY demo:zset:leaderboard 70 alice
@@ -110,18 +110,18 @@ redis-cli ZREVRANK demo:zset:leaderboard alice
 redis-cli ZRANGE demo:zset:leaderboard 0 2 REV WITHSCORES
 ```
 
-Nếu trước đó `alice` được 100, sau `ZINCRBY ... 70` điểm là `170` và Alice đứng đầu (rank `0`). `ZINCRBY` cập nhật điểm trong **một lệnh nguyên tử**, an toàn hơn cách `ZSCORE` rồi tự cộng và `ZADD` từ nhiều client.
+Since `alice` started at 100, after `ZINCRBY ... 70` her score becomes `170` and Alice takes first place (rank `0`). `ZINCRBY` updates the score in **one atomic command**, safer than calling `ZSCORE`, adding in the client, and calling `ZADD` across multiple clients.
 
-Lệnh `ZADD` cũng dùng để cập nhật trực tiếp một score được tính lại bởi hệ thống:
+`ZADD` can also directly set a recalculated authoritative score:
 
 ```bash
 redis-cli ZADD demo:zset:leaderboard 175 alice
 redis-cli ZSCORE demo:zset:leaderboard alice
 ```
 
-Nếu member đã tồn tại, `ZADD` mặc định cập nhật score và **trả 0** vì không có member mới. Có thể dùng tùy chọn `CH` khi muốn số lượng member được thêm **hoặc thay đổi score**; các tùy chọn `NX`, `XX`, `GT`, `LT` giúp kiểm soát điều kiện cập nhật theo phiên bản Redis hỗ trợ.
+If the member already exists, `ZADD` updates the score and **returns 0 by default** because no new member was added. Use `CH` when you want the count of members added **or score-changed**; `NX`, `XX`, `GT`, and `LT` control update conditions on supporting Redis versions.
 
-### 3.3. Tìm vị trí người chơi và lấy một đoạn rank
+### 3.3. Finding a Player's Position and Reading a Rank Slice
 
 ```bash
 redis-cli ZREVRANK demo:zset:leaderboard bob
@@ -130,16 +130,16 @@ redis-cli ZSCORE demo:zset:leaderboard bob
 redis-cli ZRANGE demo:zset:leaderboard 1 3 REV WITHSCORES
 ```
 
-- `ZREVRANK`: đứng thứ mấy nếu tính điểm **giảm dần**, bắt đầu từ 0.
-- `ZRANK`: thứ tự **tăng dần**.
-- `ZSCORE`: điểm số, hoặc nil nếu member không tồn tại.
-- `ZRANGE ... REV WITHSCORES`: lấy một đoạn theo rank, có cả điểm.
+- `ZREVRANK`: 0-based position in **descending** score order.
+- `ZRANK`: **ascending** position.
+- `ZSCORE`: score value, or nil if absent.
+- `ZRANGE ... REV WITHSCORES`: fetches a rank slice with scores.
 
-Với UI hiển thị hạng từ 1, chuyển `displayRank = redisRank + 1`. Với đồng hạng theo điểm, phải chọn và thực hiện **quy tắc xếp hạng nghiệp vụ** riêng (ví dụ rank cạnh tranh, dense rank hoặc tie-break được định nghĩa rõ ràng), không mặc định rank của Redis thỏa mọi quy tắc giải thưởng.
+For 1-based UI display, compute `displayRank = redisRank + 1`. For tied scores, define and implement an explicit **business ranking rule** (e.g., competition rank, dense rank, or explicit tie-breaker) rather than assuming raw Redis rank matches every prize rule.
 
-### 3.4. Thiết kế tên key theo kỳ
+### 3.4. Naming Keys by Period
 
-Một bảng xếp hạng theo tuần có thể dùng key:
+A weekly leaderboard can use keys such as:
 
 ```text
 leaderboard:weekly:2026-W48:shop42
@@ -147,58 +147,58 @@ leaderboard:weekly:2026-W49:shop42
 leaderboard:monthly:2026-11:shop42
 ```
 
-Mỗi key đại diện **một kỳ**, giúp chốt kỳ cũ mà không phải xóa điểm của kỳ đang chạy. Nếu chỉ cần xem top tuần hiện tại, ứng dụng truy vấn trực tiếp đúng key kỳ đó.
+Each key represents **one period**, making it easy to freeze past periods without deleting live scores. Querying the current week's top players hits that period's key directly.
 
-Có thể đặt TTL **cả key** để tự dọn bảng xếp hạng đã hết thời gian lưu:
+You can set a **key-level TTL** to auto-purge expired boards:
 
 ```bash
 redis-cli EXPIRE demo:zset:leaderboard 604800
 redis-cli TTL demo:zset:leaderboard
 ```
 
-Lệnh `EXPIRE` không xóa riêng các member có điểm thấp; nó đặt thời hạn cho toàn bộ key. Đừng đặt TTL trùng thời điểm kết thúc kỳ nếu người dùng còn cần xem kết quả sau khi kỳ đóng.
+`EXPIRE` does not remove low-scoring members individually; it expires the entire key. Never set TTL equal to the period end time if users still need to view results after the period closes.
 
-## 4. Sai lầm thường gặp trong thiết kế leaderboard
+## 4. Common Pitfalls in Leaderboard Design
 
-| Sai lầm | Hệ quả | Giải pháp |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Lưu điểm trong Set thường | Không xếp được theo score | Dùng Sorted Set |
-| Dùng `ZADD` thay cho `ZINCRBY` khi nhiều request cộng điểm | Ghi đè hoặc mất cập nhật nếu tự đọc–tính–ghi | Dùng `ZINCRBY` hoặc giao dịch nguyên tử |
-| Coi `ZADD` trả 0 là thất bại | Hiểu sai kết quả cập nhật điểm | Giá trị trả mặc định đếm member **mới** |
-| Coi member cùng điểm có cùng rank của Redis | UI trao thưởng sai | Định nghĩa tie-break/đồng hạng ở ứng dụng |
-| Một key cho mọi mùa giải | Bảng cũ và mới trộn nhau | Key theo kỳ, có quy trình rollover |
-| `ZRANGE 0 -1` trên bảng hàng triệu user | Phản hồi lớn, tốn RAM/mạng | Chỉ đọc top N hoặc đoạn rank cần thiết |
-| Member là tên hiển thị có thể đổi | Mất nhận diện ổn định | Dùng user ID bất biến làm member |
-| Score được cộng bằng số thực nhiều lần | Sai số floating point khi yêu cầu số chính xác tuyệt đối | Dùng đơn vị nguyên (điểm nhỏ nhất) khi thích hợp |
-| Chỉ dựa Redis làm nguồn kết quả có giá trị pháp lý | Có nguy cơ mất dữ liệu do sự cố/persistence | Lưu sự kiện/nguồn điểm bền vững và có thể tái dựng |
+| Storing scores in a plain Set | Cannot sort by score | Use Sorted Set |
+| Using `ZADD` instead of `ZINCRBY` for concurrent additions | Overwrites or lost updates via read–compute–write | Use `ZINCRBY` or atomic transaction/script |
+| Treating `ZADD` returning 0 as failure | Misinterprets score updates | Default return counts **new** members only |
+| Assuming tied members get equal Redis ranks | UI awards prizes incorrectly | Define tie-breaking/tied ranks in application |
+| One key across all seasons | Old and new boards mix | Key per period with rollover workflow |
+| `ZRANGE 0 -1` on a million-user board | Huge response, heavy RAM/network cost | Read only top N or needed rank slice |
+| Using mutable display names as members | Loss of stable identity | Use immutable user IDs as members |
+| Repeated floating-point additions for scores | Floating-point drift when exactness required | Use integer units (smallest unit) where suitable |
+| Relying on Redis alone for legally binding results | Risk of data loss on failure/persistence gaps | Persist events/authoritative scores durably and support rebuilds |
 
-### 4.1. Xếp hạng gần người chơi
+### 4.1. Neighbor Rankings Around a Player
 
-Nếu biết rank của người chơi là `r`, có thể lấy vùng quanh người đó bằng:
+Given a player's rank `r`, fetch their surroundings via:
 
 ```text
 ZRANGE leaderboard max(0, r-2) r+2 REV WITHSCORES
 ```
 
-Công thức là **mẫu tính toán ở tầng ứng dụng**, không phải cú pháp Redis nguyên văn. Ứng dụng phải chuyển `r` thành hai chỉ số số nguyên hợp lệ. Rank có thể đổi giữa `ZREVRANK` và `ZRANGE` nếu có người khác cập nhật điểm, nên danh sách “xung quanh tôi” không phải snapshot nhất quán qua hai lệnh độc lập.
+This formula is an **application-level calculation**, not literal Redis syntax. Convert `r` into two valid integer bounds before sending. Ranks can shift between `ZREVRANK` and `ZRANGE` if another player updates their score, so "around me" across two independent commands is not an atomic snapshot.
 
-## 5. Ứng dụng thứ hai: lịch tác vụ bằng Sorted Set
+## 5. Second Use Case: Task Scheduler with Sorted Set
 
-Với scheduler, **score không còn là điểm thưởng**. Mỗi member là một task ID, score là **thời điểm sớm nhất được xử lý** (*due time*), thường dùng Unix timestamp tính bằng **mili giây**.
+In a scheduler, **scores are no longer reward points**. Each member is a task ID, and the score is the **earliest execution time** (*due time*), typically a Unix timestamp in **milliseconds**.
 
 ```text
 Key: sched:email:pending
 
-member       score (Unix ms)      ý nghĩa
+member       score (Unix ms)      meaning
 --------------------------------------------------------
-task-101     1893456000000        tới hạn trước
-task-102     1893456060000        tới hạn sau 60 giây
-task-103     1893456120000        tới hạn sau 120 giây
+task-101     1893456000000        due first
+task-102     1893456060000        due 60 seconds later
+task-103     1893456120000        due 120 seconds later
 ```
 
-Các timestamp chỉ để minh họa một lịch trong tương lai; tác vụ thật phải dùng clock và thời gian do nghiệp vụ chỉ định. Quy ước **milliseconds** phải nhất quán giữa Java, Redis và mọi worker; nhầm seconds với milliseconds sẽ khiến task chạy quá sớm hoặc quá muộn rất nhiều.
+These timestamps merely illustrate a future schedule; real jobs must use business-specified clocks and timestamps. The **milliseconds** convention must match across Java, Redis, and every worker; confusing seconds with milliseconds causes jobs to fire wildly early or late.
 
-### 5.1. Thêm và kiểm tra lịch tác vụ
+### 5.1. Adding and Inspecting Scheduled Tasks
 
 ```bash
 redis-cli ZADD demo:sched:pending 1893456000000 task-101
@@ -210,72 +210,72 @@ redis-cli ZSCORE demo:sched:pending task-102
 redis-cli ZCARD demo:sched:pending
 ```
 
-`ZRANGE 0 2 WITHSCORES` trả tác vụ theo score **tăng dần**, tức task có hạn sớm đứng trước. `ZADD` cùng member lần nữa có thể **đổi lịch của tác vụ** thay vì tạo một task trùng, nên cần chủ động quyết định việc reschedule có được phép hay không.
+`ZRANGE 0 2 WITHSCORES` returns tasks in **ascending** score order, so earliest-due tasks appear first. Calling `ZADD` again for the same member **reschedules the task** instead of creating a duplicate, so explicitly decide whether rescheduling is allowed.
 
-Có thể dùng `ZADD NX` để không ghi đè một task đã được lập lịch, hoặc `ZADD XX` chỉ cập nhật task đã có; nhưng điều kiện ghi thực tế phải xét các trạng thái pending/in-flight của job.
+You can use `ZADD NX` to avoid overwriting an already scheduled task, or `ZADD XX` to update only existing ones; real update conditions must also consider pending/in-flight job states.
 
-### 5.2. Chỉ lấy những task đã đến hạn
+### 5.2. Fetching Only Due Tasks
 
-Giả sử thời điểm hiện tại được truyền vào worker là `1893456060000` mili giây. Đọc tối đa 10 task có due time không vượt quá thời điểm này:
+Suppose the current timestamp passed into a worker is `1893456060000` milliseconds. Read up to 10 tasks whose due time does not exceed this timestamp:
 
 ```bash
 redis-cli ZRANGE demo:sched:pending -inf 1893456060000 BYSCORE LIMIT 0 10 WITHSCORES
 ```
 
-Kết quả theo tập dự kiến gồm `task-101` và `task-102`, **không** gồm `task-103` vì task-103 còn ở tương lai. Ở chế độ `BYSCORE`, hai đối số sau key là **cận score** thay vì chỉ số rank. `-inf` nghĩa là không có cận dưới; `LIMIT 0 10` giới hạn số member trả về.
+On the sample data, this returns `task-101` and `task-102`, **excluding** `task-103` which is still in the future. In `BYSCORE` mode, the two arguments after the key are **score bounds**, not rank indices. `-inf` means no lower bound; `LIMIT 0 10` caps returned members.
 
-Trong worker thực tế, cutoff phải là **thời điểm hiện tại** được tính ở tầng ứng dụng hoặc bằng cơ chế clock tin cậy, không phải timestamp cố định trong ví dụ.
+In production workers, the cutoff must be the **current time** from the application or a trusted clock source, not a hardcoded timestamp.
 
-### 5.3. Vì sao không gọi `ZPOPMIN` rồi xử lý ngay?
+### 5.3. Why Not Just Call `ZPOPMIN` and Execute Immediately?
 
-`ZPOPMIN` lấy và xóa member có score nhỏ nhất **không kiểm tra score có ≤ now hay không**:
+`ZPOPMIN` pops the lowest-scoring member **without checking whether score ≤ now**:
 
 ```bash
-# Chỉ minh họa hành vi trên key lab; thao tác này xóa member được lấy.
+# Illustrates behavior on a lab key; this deletes the popped member.
 redis-cli ZPOPMIN demo:sched:pending 1
 ```
 
-Nếu task sớm nhất có hạn **ngày mai**, `ZPOPMIN` vẫn lấy nó. Tương tự, `BZPOPMIN` chờ khi Sorted Set có dữ liệu rồi lấy phần tử nhỏ nhất; nó **không phải** một scheduler tự đợi tới thời điểm được lưu trong score.
+If the earliest task is due **tomorrow**, `ZPOPMIN` still pops it immediately. Likewise, `BZPOPMIN` waits until the Sorted Set is non-empty and then pops the smallest element; it is **not** a timer waiting until the timestamp in the score arrives.
 
-Vì vậy, câu hỏi “có task nào trong Set?” khác câu hỏi “có task **đến hạn** để chạy?”. Scheduler phải kiểm tra due time trước khi claim.
+Therefore, "is there any task in the Set?" differs from "is there a task **due** to run?". A scheduler must verify due time before claiming.
 
-## 6. Nhiều worker: đọc rồi xóa riêng lẻ có thể bị xử lý trùng
+## 6. Multiple Workers: Separate Read and Delete Causes Duplicate Execution
 
-Mẫu sai:
+Wrong pattern:
 
 ```text
 Worker A: ZRANGE pending -inf now BYSCORE LIMIT 0 1 -> task-101
 Worker B: ZRANGE pending -inf now BYSCORE LIMIT 0 1 -> task-101
 Worker A: ZREM pending task-101
 Worker B: ZREM pending task-101
-Worker A: gọi API gửi email
-Worker B: gọi API gửi email
+Worker A: calls email API
+Worker B: calls email API
 ```
 
-Mỗi lệnh Redis đơn lẻ là nguyên tử ở cấp lệnh, nhưng **cặp đọc–xóa** không nguyên tử khi thực hiện bằng hai request. Worker B có thể đã đọc task trước khi A xóa, rồi xử lý dựa trên dữ liệu cũ.
+Each single Redis command is atomic at the command level, yet **read-then-delete** is not atomic across two separate requests. Worker B can read the task before A deletes it and then act on stale state.
 
-Một thao tác **claim nguyên tử** cần vừa tìm task đã đến hạn, vừa đánh dấu rằng worker đã nhận task **trong cùng một Redis transaction/script**.
+An **atomic claim** must locate a due task and mark it claimed by the worker **within one Redis transaction/script**.
 
 ```mermaid
 flowchart TD
-    Pending["Sorted Set pending<br/>score = due timestamp"] --> Check["Lấy task nhỏ nhất có due ≤ now"]
-    Check --> Found{"Có task đến hạn?"}
-    Found -->|"Không"| Sleep["Chờ khoảng ngắn / kích hoạt lại khi có việc"]
-    Found -->|"Có"| Claim["Claim nguyên tử trên Redis"]
-    Claim --> Run["Worker xử lý nghiệp vụ"]
-    Run --> Result{"Thành công?"}
-    Result -->|"Có"| Ack["ACK / kết thúc job"]
-    Result -->|"Lỗi"| Retry["Đưa vào lịch retry theo chính sách"]
+    Pending["Sorted Set pending<br/>score = due timestamp"] --> Check["Find smallest task with due ≤ now"]
+    Check --> Found{"Any task due?"}
+    Found -->|"No"| Sleep["Sleep briefly / wake on new work"]
+    Found -->|"Yes"| Claim["Atomic claim in Redis"]
+    Claim --> Run["Worker executes business logic"]
+    Run --> Result{"Succeeded?"}
+    Result -->|"Yes"| Ack["ACK / complete job"]
+    Result -->|"Error"| Retry["Schedule retry per policy"]
 ```
 
-### 6.1. Lua minh họa claim đúng giờ
+### 6.1. Illustrative Lua Script for Due-Time Claiming
 
-Đoạn script sau dùng **hai Sorted Set**:
+This script uses **two Sorted Sets**:
 
 - `KEYS[1]`: pending, score = due timestamp.
-- `KEYS[2]`: processing, score = thời điểm hết lease.
-- `ARGV[1]`: current time tính bằng milliseconds.
-- `ARGV[2]`: lease duration tính bằng milliseconds.
+- `KEYS[2]`: processing, score = lease expiration time.
+- `ARGV[1]`: current time in milliseconds.
+- `ARGV[2]`: lease duration in milliseconds.
 
 ```lua
 local now = tonumber(ARGV[1])
@@ -299,22 +299,22 @@ redis.call("ZADD", KEYS[2], now + leaseMs, taskId)
 return taskId
 ```
 
-Redis chạy script như một đơn vị nguyên tử, nên hai worker không thể cùng lấy `task-101` từ pending **trong cùng lần claim**. `processing` giữ dấu vết rằng task đã được lấy và có deadline để kiểm tra retry.
+Redis executes the script as an atomic unit, so two workers cannot claim `task-101` from pending **on the same claim attempt**. `processing` records that the task was taken and carries a deadline for retry recovery.
 
-**Đây là mô hình học tập, chưa phải job system production hoàn chỉnh.** Vẫn cần:
+**This is a learning model, not a complete production job system.** You still need:
 
-- **ACK khi thành công**: xóa/đánh dấu task đã hoàn tất, chỉ khi đúng worker/lượt claim có quyền thực hiện.
-- **Reclaim khi lease hết hạn**: đưa task bị bỏ dở trở lại pending hoặc chuyển sang dead-letter theo số lần retry.
-- **Ownership token / attempt ID / fencing**: ngăn worker cũ xóa nhầm claim mới khi lease của nó đã hết.
-- **Idempotency nghiệp vụ**: nếu worker đã gửi email nhưng crash trước ACK, retry có thể gửi lại; Redis không tự bảo đảm exactly-once đối với hệ thống bên ngoài.
-- **Payload bền vững**: lưu thông tin job ở Hash/String/DB tương ứng; member Set chỉ là task ID.
-- **Giám sát**: độ dài pending/processing, tuổi task quá hạn, số retry, số job thất bại và các tình huống clock lệch.
+- **ACK on completion**: delete/mark the task finished only if the rightful worker/claim attempt holds ownership.
+- **Reclaim on lease expiration**: move abandoned tasks back to pending or to a dead-letter queue based on retry count.
+- **Ownership token / attempt ID / fencing**: prevent a slow worker whose lease expired from deleting a newer worker's claim.
+- **Business idempotency**: if a worker sends an email and crashes before ACKing, a retry can resend; Redis does not guarantee external exactly-once effects.
+- **Durable payload**: store task details in a Hash/String/DB; the ZSet member is only the task ID.
+- **Monitoring**: pending/processing depth, overdue task age, retry counts, failures, and clock skew alerts.
 
-Nếu nhiệm vụ cần cơ chế queue có ACK, consumer group, xử lý lại và theo dõi delivery, **Redis Streams** hoặc message broker chuyên dụng thường phù hợp hơn việc tự xây scheduler toàn bộ từ ZSET.
+If requirements call for queues with ACKs, consumer groups, redelivery, and delivery tracking, **Redis Streams** or a dedicated message broker is usually better than building a full scheduler solely on ZSETs.
 
-### 6.2. Đặt tên key cùng slot trong Redis Cluster
+### 6.2. Co-Locating Keys in Redis Cluster
 
-Một script dùng cả pending và processing sẽ phải truy cập các key **cùng hash slot** trên Redis Cluster:
+A script touching both `pending` and `processing` must access keys in the **same hash slot** on Redis Cluster:
 
 ```text
 sched:{email}:pending
@@ -322,19 +322,19 @@ sched:{email}:processing
 sched:{email}:payload:task-101
 ```
 
-Hash tag `{email}` đưa các key cần thao tác chung vào một slot. Nhưng không gom **mọi job của toàn hệ thống** vào cùng một hash tag nếu sẽ làm một primary quá tải. Nếu cần phân chia tải, chọn tag theo tenant, shard logic hoặc loại công việc, rồi điều phối các scheduler tương ứng.
+The `{email}` hash tag maps related keys to the same slot. Never put **every job in the entire system** under one hash tag if that overloads a single primary. To scale out, tag by tenant, logical shard, or job class, and run workers across those partitions.
 
-### 6.3. Không để một script chiếm Redis quá lâu
+### 6.3. Keep Scripts Short Inside Redis
 
-Script ở mục 6 chỉ lấy **một task** và thực hiện vài lệnh Redis, vì thế tương đối ngắn. Không thực thi các công việc dài, vòng lặp nặng hoặc gọi API mạng ngoài Redis trong Lua; script dài sẽ trì hoãn lệnh của các client khác trên cùng node.
+The script in Section 6 claims **one task** with a few Redis calls, keeping it brief. Never run long tasks, heavy loops, or external network calls inside Lua; slow scripts block other clients on that node.
 
-Để tăng throughput, ứng dụng có thể claim theo batch nhỏ, nhưng vẫn cần giới hạn thời gian script, lease, bộ nhớ và số worker đồng thời.
+To raise throughput, claim small batches while still bounding script duration, leases, memory, and concurrent worker count.
 
-## 7. Score timestamp: đơn vị, độ chính xác và clock
+## 7. Timestamp Scores: Units, Precision, and Clocks
 
-Sorted Set score được Redis lưu dưới dạng **IEEE 754 double**. Các số nguyên nằm trong phạm vi có thể biểu diễn chính xác của double (về trị tuyệt đối không quá khoảng `2^53`) có thể giữ chính xác. Unix timestamp tính bằng milliseconds trong các thời điểm thông thường nhỏ hơn nhiều so với giới hạn này.
+Sorted Set scores are stored by Redis as **IEEE 754 doubles**. Integers within double's exact representable range (magnitude up to roughly `2^53`) stay exact. Modern Unix millisecond timestamps are well below this ceiling.
 
-Hãy thống nhất **một đơn vị duy nhất**, thường là milliseconds:
+Standardize **one unit everywhere**, usually milliseconds:
 
 ```text
 Java System.currentTimeMillis()  -> milliseconds
@@ -343,20 +343,20 @@ Window duration                  -> milliseconds
 Lease duration                   -> milliseconds
 ```
 
-Không trộn score giây với cutoff mili giây. Tránh dùng floating point cộng dồn cho thứ tự sự kiện nếu timestamp nguyên là đủ. Trong những tác vụ cần thứ tự **chính xác khi nhiều sự kiện cùng millisecond**, dùng member ID duy nhất và quy tắc tie-break rõ ràng.
+Never mix second scores with millisecond cutoffs. Avoid accumulating floating-point offsets for event ordering when integer timestamps suffice. Where exact ordering is required among events sharing the same millisecond, use unique member IDs and explicit tie-breaking rules.
 
-**Clock skew** là một rủi ro khác: nếu mỗi worker có thời gian hệ thống khác nhau, một worker có thể cho rằng task đã đến hạn trong khi worker khác chưa. Với nghiệp vụ quan trọng, cần đồng bộ clock hoặc sử dụng nguồn thời gian được quy ước nhất quán; không suy ra Redis đảm bảo real-time scheduling chính xác tuyệt đối.
+**Clock skew** is another risk: if workers have unsynchronized clocks, one worker may deem a task due while another does not. For critical schedules, synchronize clocks or use an agreed single clock source; do not assume Redis provides hard real-time millisecond scheduling.
 
-Tác vụ bị trễ còn do polling interval, network, worker quá tải, failover, dữ liệu khôi phục và thời gian xử lý nguồn. Score chỉ lưu **deadline**, không làm hệ điều hành tự chạy task đúng mili giây đó.
+Tasks can also be delayed by polling intervals, network latency, overloaded workers, failovers, recovery, and upstream processing time. Scores store **target deadlines**, not OS real-time interrupts.
 
-## 8. Ứng dụng thứ ba: cửa sổ thời gian trượt
+## 8. Third Use Case: Sliding Time Windows
 
-Một **cửa sổ thời gian trượt** giữ những sự kiện thuộc khoảng gần nhất, ví dụ các request của user trong 60 giây gần đây. Dùng Sorted Set với:
+A **sliding time window** retains events within the most recent interval, such as a user's requests over the last 60 seconds. Use Sorted Set with:
 
-- **Member:** request ID hoặc event ID **duy nhất**.
-- **Score:** timestamp sự kiện theo milliseconds.
+- **Member:** **unique** request ID or event ID.
+- **Score:** event timestamp in milliseconds.
 
-Ví dụ:
+Example:
 
 ```text
 Key: requests:user:42
@@ -369,11 +369,11 @@ req-103           1893456020000
 req-104           1893456060000
 ```
 
-Giả sử thời điểm đọc là `1893456060000`, cửa sổ dài `60000ms`, nên cận dưới là `1893456000000`. Những sự kiện có score **nhỏ hơn cận** cần bị xóa; sự kiện ngay tại cận có thể được giữ nếu chính sách định nghĩa khoảng **[now-window, now]**.
+Suppose the read time is `1893456060000` and the window is `60000ms`, making the lower bound `1893456000000`. Events with scores **below the lower bound** must be removed; an event right on the boundary can be retained if policy defines the window as **[now-window, now]**.
 
-### 8.1. Thêm sự kiện và dọn dữ liệu cũ
+### 8.1. Adding Events and Pruning Old Data
 
-Trong Redis lab:
+In Redis lab:
 
 ```bash
 redis-cli ZADD demo:window:requests:user42 1893456001000 req-101
@@ -385,9 +385,9 @@ redis-cli ZREMRANGEBYSCORE demo:window:requests:user42 -inf '(1893456000000'
 redis-cli ZCOUNT demo:window:requests:user42 1893456000000 1893456060000
 ```
 
-Trong Redis range syntax, `(1893456000000` nghĩa là **loại trừ cận trên**: lệnh xóa các phần tử có score **nhỏ hơn 1893456000000**. Ở ví dụ, tất cả bốn sự kiện đều nằm trong khoảng được giữ, nên `ZCOUNT` là `4`.
+In Redis range syntax, `(1893456000000` means **exclusive upper bound**: it removes elements with scores **strictly less than 1893456000000**. In this example, all four events fall inside the kept window, so `ZCOUNT` returns `4`.
 
-Muốn nhìn thấy sự kiện bị dọn, thêm một phần tử cũ rồi quét tiếp:
+To observe pruning, add an older element and prune again:
 
 ```bash
 redis-cli ZADD demo:window:requests:user42 1893455990000 req-old
@@ -396,59 +396,59 @@ redis-cli ZSCORE demo:window:requests:user42 req-old
 redis-cli ZCARD demo:window:requests:user42
 ```
 
-Lệnh `ZREMRANGEBYSCORE` loại `req-old`; `ZSCORE` sau đó trả nil; `ZCARD` còn `4` nếu không có thao tác khác.
+`ZREMRANGEBYSCORE` removes `req-old`; `ZSCORE` then returns nil; `ZCARD` returns `4` assuming no other writes.
 
-### 8.2. Đếm trong khoảng khác với lấy toàn bộ sự kiện
+### 8.2. Counting in a Range vs. Fetching All Events
 
 ```bash
 redis-cli ZCOUNT demo:window:requests:user42 1893456000000 1893456060000
 redis-cli ZRANGE demo:window:requests:user42 1893456000000 1893456060000 BYSCORE WITHSCORES
 ```
 
-- `ZCOUNT` trả **số lượng**, không gửi toàn bộ member.
-- `ZRANGE ... BYSCORE` trả các member trong khoảng, thích hợp khi thực sự cần dữ liệu chi tiết.
-- `ZCARD` trả tổng member trong key, chỉ tương đương số sự kiện trong cửa sổ nếu tác vụ dọn cũ và timestamp nguồn luôn được quản lý đúng.
+- `ZCOUNT` returns **only the count**, without sending every member.
+- `ZRANGE ... BYSCORE` returns members in the window, useful when event details are genuinely needed.
+- `ZCARD` returns total members in the key, which equals the in-window count only if pruning and source timestamps are strictly maintained.
 
-**Không lấy toàn bộ event ID ở mỗi request chỉ để đếm**; với workload cao, giảm network và đối tượng tạm trên Java sẽ quan trọng.
+**Never download all event IDs on every request just to count them**; under high throughput, saving network bytes and temporary Java objects matters.
 
-### 8.3. TTL key không thay thế loại member cũ
+### 8.3. Key TTL Does Not Replace Pruning Old Members
 
 ```bash
 redis-cli PEXPIRE demo:window:requests:user42 60000
 ```
 
-`PEXPIRE` đặt TTL cho **toàn bộ key**. Nếu key hết hạn thì tất cả member bị xóa cùng lúc. Nó không tự loại member cũ hơn 60 giây trong khi key vẫn đang được cập nhật.
+`PEXPIRE` sets a TTL on the **whole key**. When the key expires, every member vanishes at once. It does not selectively expire members older than 60 seconds while the key stays active.
 
-Để duy trì sliding window, cần hai cơ chế khác nhau:
+Maintaining a sliding window requires two distinct mechanisms:
 
-1. **Dọn theo score:** `ZREMRANGEBYSCORE` loại sự kiện đã ra khỏi cửa sổ.
-2. **TTL của key:** cho phép Redis dọn sạch cả key khi user không còn hoạt động, giảm số key bỏ không.
+1. **Score pruning:** `ZREMRANGEBYSCORE` deletes events that fell out of the window.
+2. **Key TTL:** lets Redis clean up the entire key once a user goes idle, preventing abandoned keys.
 
-Thông thường muốn key không biến mất sớm khi còn nhiều sự kiện mới, bạn đặt/gia hạn key TTL sau khi thêm sự kiện. Cần xác định chính sách đối với client có timestamp đến muộn, đồng hồ lệch hoặc request đến ngoài thứ tự.
+Normally, refresh the key TTL whenever adding a new event so active keys do not disappear prematurely. Also define policies for late-arriving client timestamps, clock skew, and out-of-order requests.
 
-## 9. Sliding-window rate limiter: kiểm tra và thêm phải nguyên tử
+## 9. Sliding-Window Rate Limiter: Check and Add Must Be Atomic
 
-Một ứng dụng muốn giới hạn **3 request trong 60 giây** cho mỗi user. Mẫu sai nếu hai worker chạy song song:
+Suppose an application enforces **3 requests per 60 seconds** per user. Wrong pattern under two concurrent workers:
 
 ```text
 Worker A: ZREMRANGEBYSCORE -> ZCARD = 2
 Worker B: ZREMRANGEBYSCORE -> ZCARD = 2
-Worker A: ZADD request mới
-Worker B: ZADD request mới
-Kết quả: 4 request được nhận, vượt giới hạn 3
+Worker A: ZADD new request
+Worker B: ZADD new request
+Result: 4 requests accepted, exceeding limit 3
 ```
 
-Lý do: **kiểm tra số lượng rồi ghi** bằng nhiều lệnh độc lập có thể xảy ra race condition. Với Redis, dùng Lua hoặc Redis Functions để gói tất cả bước trong **một thao tác nguyên tử**.
+Reason: **check count then write** across separate commands creates a race condition. In Redis, use Lua or Redis Functions to wrap all steps into **one atomic operation**.
 
-### 9.1. Lua minh họa cửa sổ giới hạn chính xác theo count
+### 9.1. Illustrative Lua Script for an Exact Count-Based Window Limiter
 
-Script sau dùng:
+This script takes:
 
-- `KEYS[1]`: key Sorted Set cho một user.
-- `ARGV[1]`: timestamp hiện tại (milliseconds), được lấy từ nguồn đồng hồ đã thống nhất.
+- `KEYS[1]`: Sorted Set key for one user.
+- `ARGV[1]`: current timestamp (milliseconds) from an agreed clock source.
 - `ARGV[2]`: window length (milliseconds).
-- `ARGV[3]`: giới hạn số request trong cửa sổ.
-- `ARGV[4]`: request ID duy nhất trong khoảng đang theo dõi.
+- `ARGV[3]`: request limit within the window.
+- `ARGV[4]`: unique request ID within the tracked interval.
 
 ```lua
 local key = KEYS[1]
@@ -464,12 +464,12 @@ end
 
 local cutoff = now - windowMs
 
--- Chỉ xóa sự kiện có score < cutoff.
+-- Delete only events with score < cutoff.
 redis.call("ZREMRANGEBYSCORE", key, "-inf", "(" .. cutoff)
 
 local current = redis.call("ZCARD", key)
 
--- Nếu requestId đã có trong cửa sổ, đừng tính thêm lần nữa.
+-- If requestId is already in the window, do not count it again.
 if redis.call("ZSCORE", key, requestId) then
     return {1, current}
 end
@@ -484,31 +484,31 @@ redis.call("PEXPIRE", key, windowMs)
 return {1, current + added}
 ```
 
-Kết quả gồm `{allowed, count}`:
+Return tuple `{allowed, count}`:
 
-- `allowed = 1`: request được chấp nhận.
-- `allowed = 0`: request vượt giới hạn, không thêm vào Set.
-- `count`: số member hiện được giữ sau khi kiểm tra hoặc thêm request.
+- `allowed = 1`: request accepted.
+- `allowed = 0`: request exceeded limit, not added to the Set.
+- `count`: number of members retained after checking or adding.
 
-Với `maxCount = 3`, ba request có ID khác nhau được nhận; request thứ tư trong cửa sổ bị từ chối khi chưa có phần tử nào hết hạn.
+With `maxCount = 3`, three requests with distinct IDs are accepted; a fourth request within the window is rejected until an earlier entry expires out.
 
-**Phạm vi bảo đảm:** script tránh race trong **một Redis primary** và một key. Nó không tự đưa ra bảo đảm chính xác toàn cầu khi rate limit trải trên nhiều key/nhiều vùng địa lý, khi clock lệch hoặc khi trạng thái bị mất do sự cố. Trong ứng dụng production, thường cần thêm chính sách reject/retry, xử lý request ID lặp, clock monotonic/trusted time, replication/failover, quotas phân cấp và yêu cầu an toàn khi Redis không sẵn sàng.
+**Scope of guarantee:** the script prevents races on **one Redis primary** and one key. It does not by itself provide global accuracy when rate limiting spans multiple keys/regions, suffers clock skew, or loses state after failures. Production systems typically add rejection/retry headers, duplicate request ID policies, monotonic/trusted clocks, replication/failover handling, tiered quotas, and fail-open/fail-closed behavior when Redis is unavailable.
 
-### 9.2. Độ duy nhất member rất quan trọng
+### 9.2. Member Uniqueness Is Critical
 
-Nếu bạn dùng timestamp làm **member**:
+If you use the timestamp as the **member**:
 
 ```text
 ZADD requests:user:42 1893456060000 1893456060000
 ```
 
-Hai request cùng millisecond sẽ dùng chung member và lần ghi thứ hai **không làm cardinality tăng**. Đó là lỗi nguy hiểm cho rate limiter.
+Two requests arriving in the same millisecond share the same member, so the second write **does not increase cardinality**. That is a dangerous bug for a rate limiter.
 
-Cần member có định danh duy nhất, chẳng hạn `requestId` dạng UUID hoặc một mã có thành phần duy nhất. Timestamp để ở **score**, không phải member duy nhất. Mặt khác, nếu client dùng lại request ID cũ cho các request nghiệp vụ khác nhau thì bộ đếm có thể thiếu; đây là yêu cầu dữ liệu đầu vào phải được bảo đảm.
+Members must have unique identifiers, such as a UUID `requestId` or a code with a unique component. Put the timestamp in the **score**, not as the unique member. Conversely, if a client reuses an old request ID for genuinely different business requests, the limiter may undercount; input uniqueness must be guaranteed.
 
-## 10. Giao diện leaderboards và time windows với Java Lettuce
+## 10. Leaderboards and Time Windows in Java with Lettuce
 
-Ví dụ tối giản Java 17, Lettuce `lettuce-core` và Redis local:
+Minimal Java 17 example using Lettuce `lettuce-core` and local Redis:
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -531,10 +531,10 @@ public class SortedSetLeaderboardExample {
             redis.zadd(key, 160, "bob");
             redis.zadd(key, 120, "linh");
 
-            // Tăng điểm nguyên tử.
+            // Atomic score increment.
             Double newScore = redis.zincrby(key, 20, "alice");
 
-            // Đọc top 3 theo score giảm dần.
+            // Read top 3 in descending score order.
             List<ScoredValue<String>> top =
                     redis.zrevrangeWithScores(key, 0, 2);
 
@@ -543,7 +543,7 @@ public class SortedSetLeaderboardExample {
                 System.out.println(item.getValue() + ": " + item.getScore());
             }
 
-            // Rank của bob theo điểm giảm dần, bắt đầu từ 0.
+            // Bob's 0-based rank in descending score order.
             Long bobRank = redis.zrevrank(key, "bob");
             System.out.println("Bob rank = " + bobRank);
         } finally {
@@ -553,42 +553,42 @@ public class SortedSetLeaderboardExample {
 }
 ```
 
-Ở một số client/version, API lấy rank và range có tên hoặc kiểu phản hồi khác; kiểm tra thư viện được dùng trong dự án. Về mặt Redis, điều quan trọng không đổi: **member duy nhất, score có thứ tự, rank 0-based và thao tác cập nhật điểm có tính nguyên tử ở cấp lệnh**.
+In some clients/versions, rank and range APIs have different names or return types; verify against the library used in your project. On the Redis side, the fundamentals remain unchanged: **unique members, ordered scores, 0-based ranks, and command-level atomic increments**.
 
-Khi Java xử lý scheduler hoặc rate limit, truyền timestamp theo **một đơn vị rõ ràng**, truyền key qua `KEYS` trong Lua và đưa các tham số không phải key qua `ARGV`. Đừng tự ghép ID người dùng vào script string không kiểm soát. Với Redis Cluster, các key một script truy cập phải cùng hash slot, kể cả key processing/retry nếu dùng nhiều key.
+When Java drives a scheduler or rate limiter, pass timestamps in **one unambiguous unit**, pass keys via `KEYS` in Lua, and pass non-key arguments via `ARGV`. Never interpolate unvalidated user IDs directly into Lua source strings. In Redis Cluster, all keys touched by a script must share the same hash slot, including processing/retry keys when multiple keys are used.
 
-## 11. Chi phí thuật toán và bộ nhớ
+## 11. Algorithmic and Memory Cost
 
-Ký hiệu `N` là số member trong Sorted Set, `M` là số member được trả về hoặc xóa tùy lệnh.
+Let `N` be the number of members in the Sorted Set, and `M` be the number of members returned or removed depending on the command.
 
-| Lệnh | Độ phức tạp điển hình | Ứng dụng |
+| Command | Typical Complexity | Use Case |
 | --- | --- | --- |
-| `ZADD` | O(log N) cho một member | Cập nhật điểm hoặc lịch |
-| `ZINCRBY` | O(log N) | Cộng điểm bảng xếp hạng |
-| `ZSCORE` | O(1) | Tra điểm/due time của member |
-| `ZCARD` | O(1) | Đếm member |
-| `ZRANK` / `ZREVRANK` | O(log N) | Tìm vị trí |
-| `ZRANGE` theo rank/score | O(log N + M) trong trường hợp điển hình | Lấy top N, task đến hạn, event trong cửa sổ |
-| `ZCOUNT` | O(log N) | Đếm trong khoảng score |
-| `ZREM` | O(M log N) cho M member yêu cầu | Xóa task/event |
-| `ZREMRANGEBYSCORE` | O(log N + M) | Dọn event cũ hoặc task theo khoảng |
-| `ZPOPMIN` | O(log N × M) với M member được pop | Lấy và xóa phần tử có score thấp nhất |
+| `ZADD` | O(log N) per member | Update score or schedule |
+| `ZINCRBY` | O(log N) | Increment leaderboard score |
+| `ZSCORE` | O(1) | Look up member's score/due time |
+| `ZCARD` | O(1) | Count members |
+| `ZRANK` / `ZREVRANK` | O(log N) | Find position |
+| `ZRANGE` by rank/score | O(log N + M) in typical cases | Fetch top N, due tasks, in-window events |
+| `ZCOUNT` | O(log N) | Count within score range |
+| `ZREM` | O(M log N) for M requested members | Delete tasks/events |
+| `ZREMRANGEBYSCORE` | O(log N + M) | Prune old events or score ranges |
+| `ZPOPMIN` | O(log N × M) for M popped members | Pop lowest-scoring elements |
 
-Chi phí thực tế còn phụ thuộc **độ dài member**, kiểu mã hóa nội bộ, áp lực RAM, tốc độ mạng, mức cạnh tranh giữa client và cơ chế persistence/replication. Truy vấn trả 1 triệu member có thể gây áp lực mạng/Java heap dù phần tìm range hiệu quả.
+Actual cost also depends on **member byte length**, internal encoding, RAM pressure, network bandwidth, client contention, and persistence/replication overhead. A query returning 1 million members strains network and Java heap even if range lookup itself is fast.
 
-### 11.1. Giới hạn số phần tử không đồng nghĩa giới hạn RAM tuyệt đối
+### 11.1. Element Count Limits Do Not Equal Absolute RAM Bounds
 
-Trong leaderboard, member có thể là ID dài; trong sliding window, số lượng sự kiện có thể tăng nhanh khi user gửi request liên tục. Ví dụ 10.000 user × 1.000 sự kiện giữ trong mỗi cửa sổ đã tương đương **10 triệu member**, chưa tính overhead.
+In leaderboards, members may be long IDs; in sliding windows, event counts can surge when users send bursts of requests. For example, 10,000 users × 1,000 retained events per window equals **10 million members**, before overhead.
 
-Vì vậy:
+Therefore:
 
-- Chỉ lưu **ID ngắn, ổn định** và metadata cần thiết; payload lớn nên lưu ở nơi khác theo thiết kế.
-- Với cửa sổ thời gian, dọn member quá hạn thường xuyên và đặt TTL cho key ít được dùng.
-- Với bảng xếp hạng, chỉ duy trì kỳ đang hoạt động và kỳ cần tra cứu.
-- Với scheduler, theo dõi số task pending/in-flight và số lần retry, tránh tồn đọng vô hạn.
-- Đừng lạm dụng `ZRANGE 0 -1` hoặc query trả toàn bộ member trên hot path.
+- Store only **short, stable IDs** and essential metadata; keep large payloads elsewhere by design.
+- For time windows, prune expired members frequently and apply key TTLs for idle cleanup.
+- For leaderboards, retain only active periods and periods needed for lookup.
+- For schedulers, monitor pending/in-flight backlog and retry counts to prevent unbounded growth.
+- Avoid `ZRANGE 0 -1` or full-set queries on hot paths.
 
-### 11.2. Lệnh quan sát
+### 11.2. Observation Commands
 
 ```bash
 redis-cli TYPE demo:zset:leaderboard
@@ -600,17 +600,17 @@ redis-cli SLOWLOG GET 10
 redis-cli LATENCY LATEST
 ```
 
-`SLOWLOG` ghi thời gian thực thi lệnh ở Redis, không bao gồm toàn bộ round-trip mạng hay thời gian xử lý nghiệp vụ. Khi đánh giá lịch tác vụ, còn cần đo **độ trễ từ due time đến lúc worker bắt đầu**, và khi đánh giá rate limiter cần đo tỷ lệ request cho phép/từ chối.
+`SLOWLOG` records Redis server execution time only, excluding network round-trips and application processing. When evaluating a scheduler, also measure **lag from due time to worker start**, and for a rate limiter measure allow/reject ratios.
 
-## 12. Sorted Set trong Redis Cluster và replication
+## 12. Sorted Set in Redis Cluster and Replication
 
-Một key Sorted Set thuộc **một hash slot** và được phục vụ trên primary sở hữu slot đó. Điều này tạo ba hệ quả:
+One Sorted Set key belongs to **one hash slot** and is served by the primary owning that slot. Three consequences follow:
 
-1. Các thao tác trên **một key** như `ZADD leaderboard`, `ZRANGE leaderboard` hoặc `ZCOUNT requests:user:42` có thể được định tuyến tới node đúng bằng cluster-aware client.
-2. Script hoặc transaction truy cập **nhiều key** (ví dụ `sched:{email}:pending` và `sched:{email}:processing`) phải tuân thủ ràng buộc **cùng hash slot**.
-3. Một leaderboard chung cực lớn có thể trở thành **hot key**. Thêm replica không biến một lệnh cập nhật trên key đó thành phép ghi song song trên nhiều primary.
+1. **Single-key** operations such as `ZADD leaderboard`, `ZRANGE leaderboard`, or `ZCOUNT requests:user:42` are routed to the right node by a cluster-aware client.
+2. Scripts or transactions touching **multiple keys** (e.g., `sched:{email}:pending` and `sched:{email}:processing`) must satisfy the **same hash slot** constraint.
+3. One giant shared leaderboard can become a **hot key**. Adding replicas does not turn writes to that key into parallel writes across primaries.
 
-Với nhiều tenant hoặc nhiều nhóm sản phẩm, phân chia key theo phạm vi:
+Across multiple tenants or product groups, shard keys by scope:
 
 ```text
 leaderboard:weekly:{shop42}
@@ -623,50 +623,50 @@ requests:{user42}:window
 requests:{user99}:window
 ```
 
-Hash tag chỉ nên được dùng cho **những key cần thao tác chung**. Dùng cùng tag `{global}` cho mọi user khiến tất cả key bị ép vào một slot và làm giảm khả năng mở rộng.
+Hash tags should be applied only to **keys that truly need to be accessed together**. Using the same tag `{global}` for every user forces all keys onto one slot and destroys horizontal scaling.
 
-Replication Redis thông dụng là bất đồng bộ; một replica có thể đọc kết quả cũ ngay sau `ZADD` trên primary. Với leaderboard có thể chấp nhận độ trễ nhỏ tùy sản phẩm; với scheduler hoặc rate limiter, phải đánh giá chặt chẽ việc đọc/ghi lên đúng primary và các rủi ro khi failover.
+Standard Redis replication is asynchronous; a replica can return stale reads right after a `ZADD` on the primary. Leaderboards may tolerate slight lag depending on product needs; schedulers and rate limiters must carefully route reads/writes to the primary and plan for failover risks.
 
-## 13. Chọn cấu trúc dữ liệu cho từng yêu cầu
+## 13. Choosing the Right Data Structure per Requirement
 
-| Bài toán | Sorted Set | Cấu trúc khác đáng cân nhắc |
+| Problem | Sorted Set | Other Structures Worth Considering |
 | --- | --- | --- |
-| Top N điểm cao nhất, rank người chơi | **Rất phù hợp** | SQL/materialized ranking cho truy vấn phức tạp |
-| Lịch tác vụ theo due timestamp | **Phù hợp làm chỉ mục thứ tự thời gian** | Streams/broker cho delivery, ACK và retry |
-| Sliding-window exact event count trong một key | **Phù hợp**, kết hợp Lua nguyên tử | Fixed-window counter khi chấp nhận độ chính xác khác |
-| Kiểm tra một user có trong nhóm không | Có thể dùng nhưng dư tính năng | Set + `SISMEMBER` đơn giản hơn |
-| Giữ 20 bản ghi mới nhất theo thứ tự đến | Dùng được với score có thứ tự | List + `LPUSH/LTRIM` thường đơn giản hơn |
-| Cần consumer group, ACK, replay theo ID | Không có trực tiếp | **Redis Streams** |
-| Giữ dữ liệu lâu dài để audit | Chỉ là một thành phần, không đủ | Hệ thống nguồn bền vững, backup và audit log |
-| Xóa dữ liệu theo timestamp | **Phù hợp** với `ZREMRANGEBYSCORE` | Stream retention hoặc database thời gian |
+| Top N highest scores, player ranks | **Great fit** | SQL/materialized ranking for complex multi-filter queries |
+| Task schedule by due timestamp | **Fits as a time-ordered index** | Streams/broker for delivery, ACK, and retries |
+| Exact sliding-window event count in one key | **Fits**, paired with atomic Lua | Fixed-window counter when approximate accuracy is acceptable |
+| Check whether a user belongs to a group | Works but overkill | Set + `SISMEMBER` is simpler |
+| Keep latest 20 items in arrival order | Works with ordered scores | List + `LPUSH/LTRIM` is usually simpler |
+| Need consumer groups, ACK, ID replay | Not built in | **Redis Streams** |
+| Long-term data retention for auditing | Only one component, not sufficient | Durable source database, backups, and audit logs |
+| Purge data by timestamp | **Fits** with `ZREMRANGEBYSCORE` | Stream retention or time-series database |
 
-**Một Sorted Set chỉ có một score cho mỗi member.** Nếu score là **điểm**, không thể đồng thời sử dụng chính score đó như timestamp để xóa bản ghi theo tuổi. Nếu cần leaderboard trong cửa sổ trượt, thường phải lưu **sự kiện điểm có timestamp** ở một cấu trúc riêng và duy trì một bảng tổng điểm dẫn xuất, cùng quy trình cộng/trừ sự kiện khi rời cửa sổ.
+**One Sorted Set holds only one score per member.** If score stores **points**, you cannot simultaneously use that same score as a timestamp to age out entries. If you need a sliding-window leaderboard, typically you must store **timestamped score events** in a separate structure and maintain a derived aggregate board that adds/subtracts events as they enter and leave the window.
 
-## 14. Các lỗi triển khai thường gặp
+## 14. Common Implementation Mistakes
 
-| Lỗi | Nguyên nhân | Hướng xử lý |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| `ZADD` trả `0` nên tưởng thất bại | Member đã có, score được cập nhật | Hiểu giá trị trả về mặc định; kiểm tra `ZSCORE` hoặc dùng `CH` |
-| Hai người cùng điểm nhưng rank khác nhau | Tie-break theo member, không phải đồng hạng nghiệp vụ | Định nghĩa cách hiển thị giải thưởng/rank riêng |
-| Scheduler chạy task ngày mai ngay | Gọi `ZPOPMIN` mà không xét `due <= now` | Lọc theo score cutoff rồi claim nguyên tử |
-| Hai worker xử lý cùng task | Đọc và xóa trong hai lệnh rời rạc | Lua/transaction claim và cơ chế lease/ownership |
-| Task biến mất nếu worker crash sau claim | Đã xóa pending nhưng chưa có recovery đủ | In-flight state, retry, ACK, idempotency; cân nhắc Streams |
-| Deadline bị sai 1000 lần | Nhầm Unix seconds và milliseconds | Chuẩn hóa đơn vị và kiểm thử giá trị |
-| Dùng timestamp làm member rate limit | Request cùng millisecond ghi đè nhau | Member phải là request ID duy nhất |
-| Đặt `EXPIRE` rồi cho rằng từng sự kiện hết hạn | TTL áp dụng cho cả key | Dọn theo score + TTL để dọn key nhàn rỗi |
-| Sliding-window check và `ZADD` tách lệnh | Nhiều worker vượt giới hạn | Script nguyên tử trên Redis |
-| Dùng `ZCARD` đếm ngay mà chưa dọn cũ | Đếm cả sự kiện ngoài cửa sổ | Dọn theo score hoặc `ZCOUNT` theo khoảng |
-| Coi offset `ZRANGE` là pagination snapshot | Rank có thể đổi giữa hai lần đọc | Dùng chiến lược dữ liệu/phiên bản phù hợp |
-| Ghi lại score người chơi bằng đọc–tính–ghi | Cập nhật đồng thời có thể mất lượt cộng | Dùng `ZINCRBY` |
-| Một bảng xếp hạng cho mọi tenant | Hot key/hot slot | Phân vùng theo tenant/kỳ nếu nghiệp vụ cho phép |
-| Coi ZSET scheduler là queue exactly-once | Không có ACK/ownership/khôi phục sẵn | Thiết kế retry/idempotency hoặc dùng công cụ chuyên dụng |
-| Phản hồi `ZRANGE` quá lớn | Trả tất cả member | Giới hạn top N/batch và theo dõi RAM/mạng |
+| Thinking `ZADD` returning `0` failed | Member already existed, score updated | Understand default return value; check `ZSCORE` or use `CH` |
+| Two equal-score players have different ranks | Member byte tie-breaker, not business tie-ranking | Define UI prize/tie-ranking rules separately |
+| Scheduler runs tomorrow's job right away | Called `ZPOPMIN` without checking `due <= now` | Filter by score cutoff and claim atomically |
+| Two workers run the same task | Read and delete in two separate commands | Atomic Lua/transaction claim plus lease/ownership |
+| Task disappears if worker crashes after claim | Removed from pending with no recovery | In-flight state, retry, ACK, idempotency; consider Streams |
+| Deadlines off by 1000x | Mixed Unix seconds and milliseconds | Standardize units and validate values in tests |
+| Using timestamp as rate-limiter member | Same-millisecond requests overwrite each other | Member must be a unique request ID |
+| Setting `EXPIRE` thinking individual events expire | TTL applies to the whole key | Prune by score + TTL to clean up idle keys |
+| Separate sliding-window check and `ZADD` | Concurrent requests exceed limit | Atomic server-side script in Redis |
+| Calling `ZCARD` without pruning old items | Counts events outside the window | Prune by score or use `ZCOUNT` with bounds |
+| Treating `ZRANGE` offset pagination as a snapshot | Ranks shift between reads | Use snapshots/versioning as needed |
+| Updating scores via read–compute–write | Concurrent updates lose increments | Use `ZINCRBY` |
+| One leaderboard across all tenants | Hot key / hot slot | Partition by tenant/period where business allows |
+| Treating ZSET scheduler as an exactly-once queue | No built-in ACK/ownership/recovery | Design retries/idempotency or use a dedicated tool |
+| Oversized `ZRANGE` responses | Fetching all members | Cap top N/batches and monitor RAM/network |
 
-## 15. Bài thực hành tổng hợp
+## 15. Comprehensive Practice Exercises
 
-### Bài A — Leaderboard
+### Exercise A — Leaderboard
 
-Tạo key lab mới và thực hiện:
+Create a new lab key and run:
 
 ```bash
 redis-cli ZADD demo:exercise:rank 50 u1 100 u2 75 u3
@@ -675,11 +675,11 @@ redis-cli ZRANGE demo:exercise:rank 0 2 REV WITHSCORES
 redis-cli ZREVRANK demo:exercise:rank u1
 ```
 
-**Đáp án:** Sau khi cộng, `u1 = 80`; thứ tự điểm giảm dần là `u2:100`, `u1:80`, `u3:75`. `ZREVRANK ... u1` trả `1` (vị trí hiển thị thứ 2).
+**Answer:** after incrementing, `u1 = 80`; descending order is `u2:100`, `u1:80`, `u3:75`. `ZREVRANK ... u1` returns `1` (2nd place on display).
 
-### Bài B — Scheduler
+### Exercise B — Scheduler
 
-Cho:
+Given:
 
 ```text
 job-A due = 1000
@@ -688,52 +688,51 @@ job-C due = 3000
 current  = 2200
 ```
 
-**Hỏi:** Các job nào đã đến hạn? Có thể dùng `ZPOPMIN 3` để lấy tất cả job đến hạn không?
+**Question:** Which jobs are due? Can you run `ZPOPMIN 3` to claim all due jobs?
 
-**Đáp án:** Job A và B đến hạn vì score ≤ 2200; C chưa đến hạn. `ZPOPMIN 3` sẽ lấy cả C nếu Set có ba member, nên không thể coi đó là cách chỉ lấy task đến hạn. Cần lọc theo score và claim nguyên tử.
+**Answer:** Jobs A and B are due because score ≤ 2200; C is not due yet. `ZPOPMIN 3` would also pop C since the Set has three members, so it cannot be used to claim only due tasks. Filter by score and claim atomically.
 
-### Bài C — Cửa sổ thời gian
+### Exercise C — Time Window
 
-Cho cửa sổ 60.000ms, now = 200.000ms, các sự kiện có score lần lượt 139.999, 140.000, 160.000, 200.000.
+Given a 60,000ms window, now = 200,000ms, and events with scores 139,999, 140,000, 160,000, 200,000.
 
-**Đáp án:** Nếu giữ khoảng **[140.000, 200.000]**, sự kiện 139.999 bị xóa; ba sự kiện còn lại ở trong cửa sổ. Lệnh dọn dùng cận trên **loại trừ** `(140000` để chỉ xóa score nhỏ hơn 140.000.
+**Answer:** if keeping the interval **[140,000, 200,000]**, event 139,999 is purged; the remaining three events stay in the window. The prune command uses an **exclusive** upper bound `(140000` to delete only scores strictly below 140,000.
 
-### Bài D — Rate limit đồng thời
+### Exercise D — Concurrent Rate Limiting
 
-Hai request đến đúng lúc số event trong cửa sổ bằng limit − 1. Nếu cả hai cùng gọi `ZCARD` rồi `ZADD` riêng, điều gì xảy ra?
+Two requests arrive right when the window event count equals `limit - 1`. If both separately call `ZCARD` and then `ZADD`, what happens?
 
-**Đáp án:** Cả hai có thể cùng thấy còn chỗ rồi đều thêm, vượt giới hạn. Cần gộp **dọn cũ → đếm → xét limit → ghi** vào Lua/script/Redis Function nguyên tử.
+**Answer:** Both can observe room left and both add their entry, exceeding the limit. Combine **prune old → count → check limit → write** inside an atomic Lua/script/Redis Function.
 
-### Bài E — Cấu trúc nào phù hợp?
+### Exercise E — Which Structure Fits?
 
-Ứng dụng muốn hiển thị top 10 người có điểm cao nhất, xử lý công việc có ACK và truy vấn lịch sử sự kiện trong 1 phút gần nhất.
+An application wants to show the top 10 highest-scoring players, process background jobs with ACK, and query event history over the last 1 minute.
 
-**Đáp án:** Sorted Set cho leaderboard; Streams hoặc queue/broker phù hợp cho xử lý có ACK/retry; Sorted Set theo timestamp có thể dùng cho cửa sổ sự kiện. Nếu kết hợp nhiều cấu trúc, cần xác định nguồn dữ liệu chính và chính sách đồng bộ để tránh lệch trạng thái.
+**Answer:** Sorted Set for the leaderboard; Streams or an ACK/retry-capable queue/broker for jobs; timestamped Sorted Set for the event window. When combining structures, define the primary source of truth and synchronization policy to avoid state drift.
 
-## 16. Checklist triển khai và quan sát
+## 16. Implementation and Observability Checklist
 
-Trước khi đưa một trong ba mô hình vào ứng dụng Java:
+Before shipping any of the three patterns in a Java application:
 
-1. **Định nghĩa score:** điểm, Unix ms hay giá trị khác? Có quy ước đơn vị và độ chính xác không?
-2. **Định nghĩa member:** user ID, task ID hoặc request ID; có ổn định và duy nhất không?
-3. **Chọn thứ tự:** tăng/giảm; rank 0-based; xử lý đồng điểm ra sao?
-4. **Giới hạn truy vấn:** chỉ top N, batch task đến hạn hoặc time range cần dùng; tránh tải trọn ZSET lớn.
-5. **Tính nguyên tử:** các thao tác đọc–xét–ghi đồng thời đã được gộp nếu cần chưa?
-6. **Vòng đời dữ liệu:** dọn member theo score, đặt TTL cả key, giữ lịch sử theo kỳ hoặc retry job.
-7. **Khả năng phục hồi:** có source of truth, AOF/RDB, backup, idempotency và policy khi Redis không sẵn sàng không?
-8. **Redis Cluster:** thao tác một key hay nhiều key? Nếu script nhiều key, chúng có cùng hash slot không?
-9. **Hiệu năng:** đo cardinality, `MEMORY USAGE`, commandstats, CPU, p95/p99 latency, độ trễ scheduler và cache/rate-limit counters.
-10. **Lỗi nghiệp vụ:** clock skew, đồng điểm, event đến muộn, failover, duplicate request và retry sau timeout đã có cách xử lý chưa?
+1. **Score definition:** points, Unix ms, or something else? Are units and precision standardized?
+2. **Member definition:** user ID, task ID, or request ID; is it stable and unique?
+3. **Sort direction:** ascending/descending; 0-based rank; how are ties handled?
+4. **Query bounds:** only top N, due batches, or needed time ranges; avoid loading giant ZSETs whole.
+5. **Atomicity:** are concurrent read–check–write sequences grouped atomically where needed?
+6. **Data lifecycle:** score pruning, key-level TTL, periodic retention, or job retries.
+7. **Resilience:** do you have a source of truth, AOF/RDB, backups, idempotency, and Redis unavailability policies?
+8. **Redis Cluster:** single-key or multi-key operations? If a script uses multiple keys, do they share a hash slot?
+9. **Performance:** measure cardinality, `MEMORY USAGE`, commandstats, CPU, p95/p99 latency, scheduler lag, and cache/rate-limit counters.
+10. **Business edge cases:** clock skew, ties, late-arriving events, failover, duplicate requests, and retries after timeouts—are all handled?
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Sorted Set = member duy nhất + score có thứ tự.** Thứ tự score và quy tắc tie-break phải được hiểu rõ trước khi dùng.
-- **Leaderboard** dùng score là điểm; `ZINCRBY` cập nhật nguyên tử, `ZRANGE ... REV` lấy top, `ZREVRANK` trả vị trí bắt đầu từ 0.
-- **Scheduler** dùng score là due timestamp; `ZPOPMIN` không tự đợi đến hạn. Cần lọc `score <= now`, claim nguyên tử, retry/lease/ACK và xử lý idempotency.
-- **Cửa sổ thời gian** dùng score là timestamp, member là ID duy nhất; `ZREMRANGEBYSCORE` dọn sự kiện cũ, `ZCOUNT` đếm trong khoảng. TTL chỉ xóa **cả key**, không xóa riêng member.
-- **Nhiều lệnh Redis riêng lẻ không tự nguyên tử.** Với rate limit, thao tác dọn–đếm–xét–thêm cần gộp trong script hoặc cơ chế tương đương.
-- **Sorted Set không giải quyết mọi yêu cầu.** Streams phù hợp hơn khi cần delivery/ACK, còn kho dữ liệu bền vững cần thiết cho audit và khả năng tái dựng.
-- **Chi phí vận hành** phụ thuộc số member, kích thước phản hồi, phân phối tải và hash slot. Không để một key lớn hoặc script dài trở thành điểm nghẽn của Redis.
+- **Sorted Set = unique member + ordered score.** Score order and tie-breaking rules must be understood before use.
+- **Leaderboards** use scores for points; `ZINCRBY` increments atomically, `ZRANGE ... REV` reads top entries, and `ZREVRANK` returns 0-based position.
+- **Schedulers** use scores for due timestamps; `ZPOPMIN` does not wait until due time. Filter `score <= now`, claim atomically, and add retries/leases/ACK and idempotency.
+- **Time windows** use scores for timestamps and unique IDs for members; `ZREMRANGEBYSCORE` prunes old events and `ZCOUNT` counts within ranges. TTL expires **the entire key**, not individual members.
+- **Multiple separate Redis commands are not atomic together.** For rate limiting, prune–count–check–add must run in a single script or equivalent atomic mechanism.
+- **Sorted Set does not solve every requirement.** Streams fits delivery/ACK better, and durable datastores are necessary for auditing and rebuildability.
+- **Operational cost** depends on member count, response sizes, load distribution, and hash slots. Never let one huge key or slow script bottleneck Redis.
 
-Khi chọn đúng ý nghĩa score và vòng đời member, Sorted Set cung cấp nền tảng hiệu quả cho bảng xếp hạng, lập lịch theo thời điểm và cửa sổ dữ liệu gần đây. Đối với ứng dụng có nhiều client hoặc nhiều shard, hãy bổ sung quy tắc đồng thời, phục hồi, TTL và theo dõi hiệu năng ngay từ lúc thiết kế.
-
+When score semantics and member lifecycles are chosen well, Sorted Set provides an effective foundation for leaderboards, time-based scheduling, and recent-event windows. In multi-client or multi-shard applications, design concurrency, durability, TTL, and performance monitoring from day one.

@@ -1,110 +1,110 @@
-# Vai trò của Alibaba Cloud trong kiến trúc ứng dụng
+# Role of Alibaba Cloud in Application Architecture
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Một ứng dụng hiện đại không chỉ có mã nguồn. Để người dùng có thể truy cập ổn định, ứng dụng còn cần máy tính chạy dịch vụ, mạng, lưu trữ, cơ sở dữ liệu, phân quyền, cơ chế triển khai, giám sát, sao lưu và quy trình xử lý sự cố. **Alibaba Cloud** cung cấp các dịch vụ điện toán đám mây để xây dựng và vận hành những thành phần đó.
+A modern application is more than just source code. For users to access it reliably, an application also needs compute to run services, networking, storage, databases, access control, deployment mechanisms, monitoring, backups, and incident response procedures. **Alibaba Cloud** provides cloud computing services to build and operate those components.
 
-Trong phạm vi **CLOUD_PROVIDERS_ALIBABA**, mục tiêu là hiểu cách tổ chức ứng dụng trên Alibaba Cloud, từ tài khoản, Resource Access Management (RAM), Virtual Private Cloud (VPC), Elastic Compute Service (ECS), Object Storage Service (OSS) và cơ sở dữ liệu đến container, serverless, sự kiện, bảo mật, khả năng mở rộng, quan sát hệ thống và kiểm soát chi phí. Bài này tập trung vào câu hỏi nền tảng: **Alibaba Cloud đứng ở đâu trong kiến trúc ứng dụng, giải quyết vấn đề gì và những quyết định nào vẫn thuộc về nhóm phát triển?**
+Within the scope of **CLOUD_PROVIDERS_ALIBABA**, the goal is to understand how to organize applications on Alibaba Cloud, from accounts, Resource Access Management (RAM), Virtual Private Cloud (VPC), Elastic Compute Service (ECS), Object Storage Service (OSS), and databases to containers, serverless, events, security, scalability, observability, and cost control. This lesson focuses on the foundational question: **Where does Alibaba Cloud sit in application architecture, what problems does it solve, and which decisions still belong to the development team?**
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt trách nhiệm của ứng dụng với các năng lực hạ tầng và dịch vụ do Alibaba Cloud cung cấp.
-- Gắn một yêu cầu kiến trúc như cân bằng tải, lưu dữ liệu, xử lý bất đồng bộ hay phục hồi sự cố với nhóm dịch vụ phù hợp.
-- Phác thảo đường đi của một yêu cầu từ người dùng đến ứng dụng, cơ sở dữ liệu và hệ thống quan sát.
-- Giải thích các đánh đổi giữa ECS, container và serverless; giữa khả năng mở rộng, độ sẵn sàng, bảo mật và chi phí.
-- Đề xuất một kiến trúc khởi đầu có thể triển khai, đo lường và cải tiến theo nhu cầu thực tế.
+- Distinguish application responsibilities from infrastructure capabilities and services provided by Alibaba Cloud.
+- Map an architectural requirement such as load balancing, data storage, asynchronous processing, or incident recovery to the appropriate service group.
+- Sketch the path of a request from users to the application, database, and observability system.
+- Explain the trade-offs between ECS, containers, and serverless; and between scalability, availability, security, and cost.
+- Propose a starter architecture that can be deployed, measured, and evolved according to real-world needs.
 
-### 1.1. Từ yêu cầu kinh doanh đến thành phần kỹ thuật
+### 1.1. From Business Requirements to Technical Components
 
-Giả sử một cửa hàng trực tuyến cần cung cấp API sản phẩm, giỏ hàng, đặt hàng và tải ảnh. Các yêu cầu kinh doanh thường chuyển thành nhu cầu kỹ thuật như sau:
+Suppose an online store needs to provide product APIs, a shopping cart, order placement, and image uploads. Business requirements typically translate into technical needs as follows:
 
-| Yêu cầu của ứng dụng | Nhu cầu kiến trúc | Ví dụ năng lực trên Alibaba Cloud |
+| Application Requirement | Architectural Need | Example Capability on Alibaba Cloud |
 |---|---|---|
-Khách hàng truy cập website/API | Định tuyến, tên miền, TLS, cân bằng lưu lượng | DNS, Application Load Balancer (ALB), CDN/WAF khi phù hợp |
-Chạy backend liên tục | Năng lực tính toán và triển khai | ECS, Container Service for Kubernetes (ACK), Serverless App Engine (SAE) |
-Lưu đơn hàng có tính nhất quán giao dịch | Cơ sở dữ liệu quan hệ và sao lưu | ApsaraDB RDS hoặc dịch vụ cơ sở dữ liệu phù hợp |
-Lưu ảnh và tệp tải lên | Lưu trữ đối tượng có thể mở rộng | OSS |
-Giảm tải truy vấn thường xuyên | Bộ nhớ đệm | Tair hoặc dịch vụ cache tương thích |
-Gửi thông báo sau khi đặt hàng | Truyền thông điệp, xử lý theo sự kiện | Message Queue for Apache RocketMQ, Message Service (MNS), EventBridge |
-Phân quyền cho người và dịch vụ | Danh tính, chính sách truy cập, thông tin xác thực | RAM, vai trò RAM, Security Token Service (STS) khi cần |
-Theo dõi lỗi và hiệu năng | Metric, log, trace, cảnh báo | CloudMonitor, Simple Log Service (SLS), Application Real-Time Monitoring Service (ARMS) |
-Khôi phục sau lỗi | Dự phòng, sao lưu, quy trình khôi phục | Thiết kế nhiều vùng khả dụng, tính năng HA/backup của dịch vụ đã chọn |
+Customers access the website/API | Routing, domain name, TLS, traffic balancing | DNS, Application Load Balancer (ALB), CDN/WAF when appropriate |
+Run the backend continuously | Compute capacity and deployment | ECS, Container Service for Kubernetes (ACK), Serverless App Engine (SAE) |
+Store orders with transactional consistency | Relational database and backup | ApsaraDB RDS or an appropriate database service |
+Store uploaded images and files | Scalable object storage | OSS |
+Reduce load from frequent queries | Caching | Tair or a compatible cache service |
+Send notifications after order placement | Messaging, event-driven processing | Message Queue for Apache RocketMQ, Message Service (MNS), EventBridge |
+Authorize users and services | Identity, access policies, credentials | RAM, RAM roles, Security Token Service (STS) when needed |
+Track errors and performance | Metrics, logs, traces, alerts | CloudMonitor, Simple Log Service (SLS), Application Real-Time Monitoring Service (ARMS) |
+Recover from failures | Redundancy, backup, recovery procedures | Multi-availability-zone design, HA/backup features of the chosen service |
 
-Đây là **bản đồ năng lực**, không phải danh sách dịch vụ bắt buộc mua. Mỗi dịch vụ chỉ nên xuất hiện khi có yêu cầu chứng minh được lợi ích của nó.
+This is a **capability map**, not a mandatory shopping list of services. Each service should only appear when there is a requirement that proves its benefit.
 
-## 2. Vai trò kiến trúc của Alibaba Cloud
+## 2. Architectural Role of Alibaba Cloud
 
-### 2.1. Lớp hạ tầng cho ứng dụng
+### 2.1. Infrastructure Layer for Applications
 
-Tại trung tâm dữ liệu tự quản lý, đội kỹ thuật phải chuẩn bị máy chủ, mạng, ổ đĩa, nguồn điện và phần mềm hệ thống. Trên Alibaba Cloud, họ có thể cấp phát tài nguyên theo nhu cầu thông qua giao diện quản trị, API hoặc Infrastructure as Code (IaC). Ví dụ:
+In a self-managed data center, the engineering team must prepare servers, networking, disks, power, and system software. On Alibaba Cloud, they can provision resources on demand via the management console, APIs, or Infrastructure as Code (IaC). For example:
 
-- **Region** là khu vực địa lý triển khai tài nguyên; vị trí ảnh hưởng đến độ trễ, yêu cầu lưu trú dữ liệu và phạm vi khôi phục sự cố.
-- **Zone (Availability Zone)** là phạm vi hạ tầng tách biệt bên trong một region; dùng nhiều zone có thể giảm ảnh hưởng của sự cố tại một zone nếu toàn bộ chuỗi phụ thuộc được thiết kế phù hợp.
-- **VPC** định nghĩa không gian mạng riêng; **vSwitch** chia mạng theo phạm vi zone, phục vụ bố trí tài nguyên và chính sách kết nối.
-- **ECS** cung cấp máy ảo để chạy hệ điều hành, runtime, ứng dụng và công cụ do nhóm vận hành lựa chọn.
-- **Cloud Disk** cung cấp lưu trữ dạng khối gắn với tài nguyên tính toán; **OSS** lưu đối tượng như ảnh, tài liệu, bản xuất báo cáo.
+- **Region** is the geographic area where resources are deployed; its location affects latency, data residency requirements, and disaster recovery scope.
+- **Zone (Availability Zone)** is an isolated infrastructure domain within a region; using multiple zones can reduce the impact of a single-zone failure if the entire dependency chain is designed appropriately.
+- **VPC** defines a private network space; **vSwitch** partitions the network per zone, supporting resource placement and connectivity policies.
+- **ECS** provides virtual machines to run the operating system, runtime, application, and tools chosen by the operations team.
+- **Cloud Disk** provides block storage attached to compute resources; **OSS** stores objects such as images, documents, and exported reports.
 
-Alibaba Cloud giúp cấp phát và quản lý nền tảng hạ tầng; nhóm xây dựng ứng dụng vẫn quyết định cấu trúc dịch vụ, chính sách dữ liệu, quy trình phát hành, mô hình phân quyền và mục tiêu độ tin cậy.
+Alibaba Cloud helps provision and manage the underlying infrastructure platform; the team building the application still decides the service structure, data policies, release workflows, authorization model, and reliability targets.
 
-### 2.2. Các lớp nền tảng và dịch vụ quản lý
+### 2.2. Platform Layers and Managed Services
 
-Không phải workload nào cũng cần tự vận hành máy ảo. Ví dụ, nhóm có thể sử dụng RDS để giảm khối lượng quản trị cơ sở dữ liệu hoặc dùng dịch vụ container được quản lý để tập trung vào ứng dụng. Mức độ kiểm soát và trách nhiệm vận hành thay đổi theo cách triển khai.
+Not every workload requires operating virtual machines yourself. For example, a team can use RDS to reduce database administration workload or use a managed container service to focus on the application. The level of control and operational responsibility varies by deployment model.
 
-| Cách chạy ứng dụng | Phần nhóm phát triển thường kiểm soát | Khi nào cân nhắc | Đánh đổi chính |
+| How the Application Runs | What the Development Team Typically Controls | When to Consider | Main Trade-off |
 |---|---|---|---|
-**ECS** | Hệ điều hành, runtime, tiến trình, bản vá, cấu hình triển khai | Ứng dụng cũ, yêu cầu tùy biến sâu, phần mềm đặc thù | Chủ động cao nhưng tự vận hành nhiều |
-**ACK (Kubernetes)** | Image, manifest, workload, tài nguyên và chính sách ứng dụng | Nhiều dịch vụ container, cần hệ sinh thái Kubernetes | Tính linh hoạt cao nhưng kiến trúc/vận hành phức tạp hơn |
-**SAE** | Mã ứng dụng, cấu hình, tài nguyên chạy, cách phát hành | Dịch vụ web/API muốn giảm gánh nặng quản lý hạ tầng container | Ít quyền kiểm soát nền tảng thấp hơn |
-**Function Compute** | Hàm, sự kiện kích hoạt, cấu hình thực thi | Tác vụ theo sự kiện, xử lý ngắn hạn hoặc tải biến thiên | Phụ thuộc giới hạn thực thi, cách gọi và mô hình tính phí của dịch vụ |
+**ECS** | OS, runtime, processes, patches, deployment configuration | Legacy applications, deep customization requirements, specialized software | High control, but heavy self-operation |
+**ACK (Kubernetes)** | Images, manifests, workloads, application resources and policies | Multiple containerized services, need for the Kubernetes ecosystem | High flexibility, but more complex architecture/operations |
+**SAE** | Application code, configuration, runtime resources, release strategy | Web/API services wanting to reduce container infrastructure management overhead | Less low-level platform control |
+**Function Compute** | Functions, event triggers, execution configuration | Event-driven tasks, short-lived processing, or variable traffic | Subject to service execution limits, invocation model, and billing model |
 
-Một hệ thống có thể phối hợp nhiều mô hình: API chính chạy trên SAE/ACK, tác vụ chuyển đổi ảnh chạy trên Function Compute, batch đặc thù chạy trên ECS. Chọn công nghệ theo tính chất workload và năng lực đội ngũ, không theo mức độ mới của sản phẩm.
+A single system can combine multiple models: main APIs running on SAE/ACK, image transformation tasks running on Function Compute, and specialized batch jobs running on ECS. Choose technology based on workload characteristics and team capability, not on how new a product is.
 
-### 2.3. Các lớp năng lực cắt ngang
+### 2.3. Cross-Cutting Capability Layers
 
-Kiến trúc ứng dụng còn có các mối quan tâm xuyên suốt:
+Application architecture also involves cross-cutting concerns:
 
-1. **Danh tính và quyền hạn:** ai được tạo tài nguyên, triển khai ứng dụng, đọc dữ liệu, gọi API của dịch vụ.
-2. **Kết nối:** đường đi từ Internet vào ứng dụng, từ ứng dụng đến database, từ hệ thống đến dịch vụ bên ngoài.
-3. **Quan sát:** biết điều gì đang xảy ra, ở đâu, ảnh hưởng đến ai và vì sao.
-4. **Tính liên tục:** phân tán rủi ro, sao lưu, phục hồi và kiểm thử lỗi.
-5. **Quản trị chi phí:** cấp phát đúng mức, đo mức sử dụng, phát hiện tài nguyên nhàn rỗi và ràng buộc ngân sách.
+1. **Identity and permissions:** who can create resources, deploy applications, read data, and call service APIs.
+2. **Connectivity:** the path from the Internet to the application, from the application to the database, and from the system to external services.
+3. **Observability:** knowing what is happening, where, who is affected, and why.
+4. **Continuity:** risk distribution, backups, recovery, and failure testing.
+5. **Cost governance:** right-sizing provisioning, measuring usage, detecting idle resources, and enforcing budget constraints.
 
-Nếu chỉ triển khai thành công backend mà bỏ qua các lớp này, hệ thống mới đáp ứng được chức năng, chưa chắc vận hành an toàn khi có người dùng thật.
+If you only succeed in deploying the backend while ignoring these layers, the system only satisfies functional requirements and is not yet assured of operating safely with real users.
 
-## 3. Kiến trúc tham chiếu cho ứng dụng web/API
+## 3. Reference Architecture for a Web/API Application
 
-Sơ đồ sau mô tả một phương án tham chiếu cho hệ thống thương mại điện tử. Các thành phần CDN, WAF, cache, queue và công cụ quan sát được đưa vào khi có nhu cầu tương ứng. Sơ đồ không hàm ý tất cả dịch vụ phải nằm trong cùng subnet hoặc có thể thay thế cấu hình mạng thực tế.
+The following diagram illustrates a reference option for an e-commerce system. Components such as CDN, WAF, cache, queue, and observability tools are included when corresponding needs exist. The diagram does not imply that all services must reside in the same subnet or serve as a substitute for actual network configuration.
 
 ```mermaid
 flowchart TB
-    U["Người dùng Web / Mobile"]
-    EDGE["DNS, CDN, WAF (khi cần)"]
-    LB["ALB - điểm vào HTTP/HTTPS"]
+    U["Web / Mobile Users"]
+    EDGE["DNS, CDN, WAF (when needed)"]
+    LB["ALB - HTTP/HTTPS Entry Point"]
     U --> EDGE --> LB
 
-    subgraph REGION["Một Alibaba Cloud Region"]
-        subgraph VPC["VPC ứng dụng"]
+    subgraph REGION["An Alibaba Cloud Region"]
+        subgraph VPC["Application VPC"]
             subgraph ZA["Zone A"]
-                APP_A["Ứng dụng - bản sao A"]
+                APP_A["Application - Replica A"]
             end
             subgraph ZB["Zone B"]
-                APP_B["Ứng dụng - bản sao B"]
+                APP_B["Application - Replica B"]
             end
-            DB[("RDS - dữ liệu giao dịch")]
-            CACHE[("Cache - khi cần")]
-            MQ["Hàng đợi / sự kiện"]
-            WORKER["Worker xử lý nền"]
+            DB[("RDS - Transactional Data")]
+            CACHE[("Cache - when needed")]
+            MQ["Queue / Events"]
+            WORKER["Background Worker"]
         end
-        OSS[("OSS - ảnh và tệp")]
-        OBS["Metric / Log / Trace"]
+        OSS[("OSS - Images and Files")]
+        OBS["Metrics / Logs / Traces"]
     end
 
     LB --> APP_A
     LB --> APP_B
     APP_A --> DB
     APP_B --> DB
-    APP_A -. "tra cứu nhanh" .-> CACHE
-    APP_B -. "tra cứu nhanh" .-> CACHE
+    APP_A -. "fast lookup" .-> CACHE
+    APP_B -. "fast lookup" .-> CACHE
     APP_A --> MQ
     APP_B --> MQ
     MQ --> WORKER
@@ -115,132 +115,132 @@ flowchart TB
     WORKER -. "telemetry" .-> OBS
 ```
 
-**Diễn giải luồng chính:**
+**Explanation of the main flow:**
 
-1. Người dùng gửi yêu cầu qua tên miền. Lớp biên có thể phân phối nội dung tĩnh qua CDN, áp dụng WAF cho lưu lượng web và chuyển yêu cầu động đến ALB.
-2. ALB chuyển yêu cầu đến bản sao ứng dụng khỏe mạnh theo quy tắc cân bằng tải. Việc phát hiện trạng thái cần cấu hình health check và triển khai đủ bản sao.
-3. Ứng dụng thực hiện nghiệp vụ, đọc/ghi RDS và chỉ dùng cache khi có chiến lược hết hạn, làm mới, xử lý dữ liệu cũ.
-4. Ảnh sản phẩm, tệp hóa đơn hoặc bản xuất dữ liệu có thể lưu trên OSS. Backend tạo quyền truy cập thích hợp, chẳng hạn URL ký có thời hạn, thay vì mở quyền đọc công khai ngoài ý muốn.
-5. Tác vụ không nhất thiết hoàn thành trong request HTTP (ví dụ gửi email, tạo thumbnail) được đưa qua cơ chế thông điệp/sự kiện cho worker.
-6. Các thành phần gửi metric, log và trace về công cụ quan sát; hệ thống cảnh báo dựa trên dấu hiệu ảnh hưởng dịch vụ.
+1. Users send requests via a domain name. The edge layer can distribute static content via CDN, apply WAF to web traffic, and forward dynamic requests to ALB.
+2. ALB routes requests to healthy application replicas according to load-balancing rules. Health detection requires configuring health checks and deploying enough replicas.
+3. The application executes business logic, reads/writes RDS, and uses cache only when there is a strategy for expiration, refresh, and stale data handling.
+4. Product images, invoice files, or data exports can be stored on OSS. The backend generates appropriate access permissions, such as time-limited signed URLs, instead of unintentionally opening public read access.
+5. Tasks that do not need to finish within the HTTP request (for example, sending emails, generating thumbnails) are sent via a messaging/event mechanism to workers.
+6. Components send metrics, logs, and traces to observability tools; alerting is based on signs of service impact.
 
-Sơ đồ có hai zone cho lớp ứng dụng để minh họa khả năng chịu lỗi. **Độ sẵn sàng của toàn hệ thống vẫn phụ thuộc cấu hình thực tế** của database, queue, mạng, DNS, vùng triển khai, sao lưu và cơ chế failover. Việc đặt hai máy ảo ở hai zone không tự động tạo ra hệ thống chịu lỗi toàn phần.
+The diagram shows two zones for the application tier to illustrate fault tolerance. **The availability of the overall system still depends on the actual configuration** of the database, queue, network, DNS, deployment zones, backups, and failover mechanisms. Placing two VMs in two zones does not automatically create a fully fault-tolerant system.
 
-### 3.1. Phân biệt đường đi đồng bộ và bất đồng bộ
+### 3.1. Distinguishing Synchronous and Asynchronous Paths
 
-Với yêu cầu xem sản phẩm, phản hồi cần nhanh: client → backend → cache/database → client. Với yêu cầu đặt hàng, việc ghi nhận đơn hàng và thanh toán có ràng buộc nghiệp vụ; không nên tùy tiện tách thành tác vụ nền nếu chưa thiết kế tính nhất quán.
+For product viewing requests, responses must be fast: client → backend → cache/database → client. For order placement requests, recording orders and payments involves business constraints; you should not arbitrarily split them into background tasks without designing consistency first.
 
-Một mẫu phổ biến là:
+A common pattern is:
 
 ```text
 POST /orders
-  -> Xác thực người dùng, kiểm tra giỏ hàng
-  -> Ghi đơn hàng và sự kiện cần phát vào DB (cùng giao dịch)
-  -> Phản hồi mã đơn/trạng thái cho người dùng
-  -> Tiến trình riêng công bố sự kiện từ outbox tới queue
-  -> Worker gửi thông báo, cập nhật chỉ mục, làm báo cáo
+  -> Authenticate user, validate cart
+  -> Write order and event to publish into DB (same transaction)
+  -> Return order ID/status to user
+  -> Separate process publishes event from outbox to queue
+  -> Worker sends notification, updates index, generates reports
 ```
 
-Mẫu **transactional outbox** giúp giảm nguy cơ “đơn hàng đã lưu nhưng sự kiện không được phát” khi ứng dụng gặp lỗi giữa hai thao tác. Consumer vẫn cần xử lý **idempotency** (một sự kiện xử lý lại không tạo hậu quả sai) và cơ chế retry/dead-letter phù hợp. Chọn RocketMQ, MNS hoặc EventBridge theo ngữ nghĩa truyền tin, khả năng tích hợp và yêu cầu nghiệp vụ; chúng có các đặc tính khác nhau.
+The **transactional outbox** pattern helps reduce the risk of “order saved but event not published” when the application fails between the two operations. Consumers still need to handle **idempotency** (reprocessing an event does not produce incorrect side effects) and appropriate retry/dead-letter mechanisms. Choose RocketMQ, MNS, or EventBridge according to messaging semantics, integration capabilities, and business requirements; they have different characteristics.
 
-## 4. Lựa chọn dịch vụ theo nhu cầu kiến trúc
+## 4. Choosing Services Based on Architectural Needs
 
-### 4.1. Năng lực tính toán
+### 4.1. Compute Capacity
 
-Câu hỏi đầu tiên là workload chạy liên tục hay theo sự kiện, có trạng thái cục bộ hay không, cần kiểm soát OS đến đâu và đội ngũ có khả năng vận hành Kubernetes hay không.
+The first questions are whether the workload runs continuously or on events, whether it has local state, how much OS control is needed, and whether the team has the capability to operate Kubernetes.
 
-- **ECS:** dễ hình dung với ứng dụng Spring Boot đóng gói JAR chạy như dịch vụ hệ thống hoặc container trên VM. Cần quản lý bản vá, giám sát, mở rộng, vòng đời máy chủ.
-- **ACK:** hợp lý khi nhiều microservice đã chuẩn hóa container và cần cơ chế orchestration như deployment, service discovery, rollout, policy. Cần quản trị cluster, network, quyền và tài nguyên container.
-- **SAE:** phù hợp để chạy ứng dụng Java/web và phát hành phiên bản mà giảm việc trực tiếp quản lý cluster.
-- **Function Compute:** phù hợp sự kiện từ OSS, HTTP hoặc hệ thống thông điệp, ví dụ tạo ảnh thumbnail. Phải đánh giá giới hạn thời gian chạy, khởi động, kết nối và chi phí theo cách sử dụng.
+- **ECS:** easy to visualize for a Spring Boot application packaged as a JAR running as a system service or container on a VM. Requires managing patches, monitoring, scaling, and server lifecycle.
+- **ACK:** reasonable when multiple microservices are standardized on containers and need orchestration mechanisms such as deployments, service discovery, rollouts, and policies. Requires managing clusters, networking, permissions, and container resources.
+- **SAE:** suitable for running Java/web applications and releasing versions while reducing direct cluster management.
+- **Function Compute:** suitable for events from OSS, HTTP, or messaging systems, such as generating image thumbnails. Execution time limits, startup behavior, connectivity, and usage-based costs must be evaluated.
 
-**Nguyên tắc:** bắt đầu từ mô hình vận hành đơn giản nhất đáp ứng được SLO, bảo mật và giới hạn sản phẩm; chỉ thêm Kubernetes hoặc microservices khi có lợi ích rõ ràng.
+**Principle:** start with the simplest operational model that meets SLOs, security, and product constraints; add Kubernetes or microservices only when there is a clear benefit.
 
-### 4.2. Dữ liệu và lưu trữ
+### 4.2. Data and Storage
 
-| Loại dữ liệu | Đặc tính cần quan tâm | Hướng lựa chọn |
+| Data Type | Characteristics to Consider | Selection Direction |
 |---|---|---|
-Đơn hàng, thanh toán, trạng thái giao dịch | Quan hệ, giao dịch, ràng buộc dữ liệu, phục hồi | RDS cho engine phù hợp (ví dụ MySQL) hoặc cơ sở dữ liệu quản lý tương đương |
-Ảnh, video, tài liệu, bản sao tệp | Object, metadata, tải lên/tải xuống, vòng đời lưu trữ | OSS với bucket policy và lifecycle |
-Dữ liệu truy cập lặp lại, có thể tái tạo | Độ trễ thấp, TTL, tỷ lệ cache hit, cache invalidation | Tair/cache |
-Ổ dữ liệu gắn với máy ảo | Hệ thống tệp, IO block, snapshot, phụ thuộc máy | Cloud Disk |
-Sự kiện và công việc nền | Mất/trùng thông điệp, thứ tự, retry, backpressure | Hệ thống queue/event thích hợp |
+Orders, payments, transaction state | Relational, transactional, data constraints, recovery | RDS for the appropriate engine (e.g., MySQL) or an equivalent managed database |
+Images, videos, documents, file backups | Objects, metadata, upload/download, storage lifecycle | OSS with bucket policies and lifecycle |
+Repeatedly accessed, regenerable data | Low latency, TTL, cache hit rate, cache invalidation | Tair/cache |
+Data volumes attached to VMs | Filesystem, block I/O, snapshots, machine attachment | Cloud Disk |
+Events and background jobs | Message loss/duplication, ordering, retry, backpressure | Appropriate queue/event system |
 
-Không thay thế database giao dịch bằng OSS. OSS lưu object; nếu cần truy vấn bản ghi có transaction và quan hệ, hãy dùng database. Cũng không coi cache là nguồn dữ liệu chính khi nó có thể hết hạn hoặc bị loại bỏ.
+Do not replace a transactional database with OSS. OSS stores objects; if you need to query records with transactions and relations, use a database. Likewise, do not treat a cache as the primary source of truth when it can expire or be evicted.
 
-### 4.3. Kết nối và phân tách mạng
+### 4.3. Connectivity and Network Segmentation
 
-Một cấu trúc mạng khởi đầu thường gồm VPC, các vSwitch cho tài nguyên ứng dụng, phân nhóm quy tắc truy cập và tuyến ra ngoài khi cần. Tư duy triển khai:
+A starter network structure typically includes a VPC, vSwitches for application resources, grouped access rules, and outbound routes when needed. Deployment mindset:
 
-- Chỉ công bố các điểm vào thực sự cần Internet (ví dụ ALB hoặc endpoint được bảo vệ).
-- Ưu tiên kết nối riêng cho backend, database và cache; giới hạn security group theo cổng, nguồn và chức năng.
-- Chỉ cấp lối ra Internet cho thành phần cần gọi dịch vụ bên ngoài; kiểm soát đường đi và chi phí NAT/egress.
-- Xác định dịch vụ nào nằm trong VPC, dịch vụ nào có endpoint/API riêng và cơ chế ủy quyền tương ứng; **không mặc định mọi dịch vụ đều là một máy trong subnet**.
-- Kiểm tra kết nối giữa các zone/region, route, DNS, chính sách truy cập và timeout bằng thử nghiệm thực tế.
+- Expose only entry points that genuinely need Internet access (e.g., ALB or protected endpoints).
+- Prefer private connectivity for the backend, database, and cache; restrict security groups by port, source, and function.
+- Grant Internet egress only to components that need to call external services; control routing paths and NAT/egress costs.
+- Identify which services reside inside a VPC, which have their own endpoints/APIs, and their corresponding authorization mechanisms; **do not assume every service is a machine inside a subnet**.
+- Verify cross-zone/cross-region connectivity, routes, DNS, access policies, and timeouts with actual testing.
 
-Một database có private endpoint vẫn cần credential và kiểm soát quyền truy cập. Phân vùng mạng chỉ là một lớp phòng thủ.
+A database with a private endpoint still requires credentials and access control. Network segmentation is only one layer of defense.
 
-## 5. Bảo mật và mô hình trách nhiệm chia sẻ
+## 5. Security and the Shared Responsibility Model
 
-Nhà cung cấp cloud vận hành các lớp hạ tầng của dịch vụ; khách hàng chịu trách nhiệm cấu hình và sử dụng dịch vụ đúng cách. Tỷ lệ trách nhiệm thay đổi theo ECS, cơ sở dữ liệu quản lý hoặc serverless.
+The cloud provider operates the infrastructure layers of a service; the customer is responsible for configuring and using the service properly. The division of responsibility shifts across ECS, managed databases, or serverless.
 
-| Lĩnh vực | Alibaba Cloud cung cấp/quản lý tùy dịch vụ | Nhóm ứng dụng phải quyết định và kiểm chứng |
+| Area | What Alibaba Cloud Provides/Manages Depending on Service | What the Application Team Must Decide and Verify |
 |---|---|---|
-Hạ tầng vật lý và nền tảng dịch vụ | Trung tâm dữ liệu, máy chủ nền, thành phần nền tảng thuộc phạm vi dịch vụ | Chọn region, kiến trúc dự phòng, mức dịch vụ phù hợp |
-Truy cập tài nguyên | RAM, role, policy, STS và cơ chế xác thực | Nguyên tắc ít quyền nhất; vòng đời tài khoản, phê duyệt, kiểm toán |
-Mạng và bảo vệ biên | VPC, security group, load balancer, WAF và dịch vụ bảo mật | Phân đoạn mạng, cấu hình ingress/egress, TLS, kiểm tra rule |
-Dữ liệu | Khả năng mã hóa, backup, snapshot tùy dịch vụ | Phân loại dữ liệu, quản lý khóa, retention, khôi phục, quyền đọc/ghi |
-Ứng dụng | Runtime và nền tảng chạy tùy mô hình | Chống lỗi xác thực/ủy quyền, kiểm thử, quản lý dependency, xử lý bí mật |
+Physical infrastructure and service platform | Data centers, underlying servers, platform components within service scope | Choose region, redundancy architecture, appropriate service tier |
+Resource access | RAM, roles, policies, STS, and authentication mechanisms | Principle of least privilege; account lifecycle, approvals, auditing |
+Network and perimeter protection | VPC, security groups, load balancers, WAF, and security services | Network segmentation, ingress/egress configuration, TLS, rule verification |
+Data | Encryption, backup, and snapshot capabilities depending on service | Data classification, key management, retention, recovery, read/write permissions |
+Application | Runtime and execution platform depending on model | Preventing auth/authz flaws, testing, dependency management, secret handling |
 
-Trong một môi trường thực hành, áp dụng tối thiểu:
+In a practical environment, apply at minimum:
 
-1. Dùng danh tính cá nhân và **RAM role** cho workload khi được hỗ trợ; tránh hard-code AccessKey trong source, image hoặc file commit. Dùng thông tin xác thực ngắn hạn khi phù hợp.
-2. Phân quyền theo tài nguyên và hành động cần thiết: dịch vụ upload ảnh không cần quyền quản trị toàn bộ OSS.
-3. Bật HTTPS tại điểm vào, bảo vệ API bằng xác thực/ủy quyền của ứng dụng và hạn chế bề mặt tấn công.
-4. Không mở RDS, cache hoặc cổng quản trị máy chủ công khai nếu không có yêu cầu được xem xét kỹ.
-5. Xử lý secret qua cơ chế quản lý bí mật phù hợp; áp dụng rotation, hạn chế log nội dung nhạy cảm.
-6. Tạo và kiểm tra log kiểm toán thao tác quản trị; cấu hình cảnh báo cho thay đổi quyền hoặc truy cập bất thường.
+1. Use personal identities and **RAM roles** for workloads when supported; avoid hard-coding AccessKeys in source code, images, or committed files. Use short-lived credentials when appropriate.
+2. Grant permissions by required resources and actions: an image upload service does not need administrative permissions over all of OSS.
+3. Enable HTTPS at entry points, protect APIs with application authentication/authorization, and minimize the attack surface.
+4. Do not expose RDS, cache, or server management ports publicly without a carefully reviewed requirement.
+5. Handle secrets through an appropriate secrets management mechanism; apply rotation and limit logging of sensitive contents.
+6. Generate and inspect audit logs for administrative actions; configure alerts for permission changes or unusual access.
 
-Ví dụ sai thường gặp là cấp quyền OSS toàn cục cho ứng dụng chỉ cần ghi vào tiền tố `product-images/`. Một policy tối thiểu phải xác định chính xác bucket, thao tác và đường dẫn/tài nguyên cần thiết; cấu trúc policy cụ thể cần đối chiếu với dịch vụ và tài khoản triển khai thực tế.
+A common mistake is granting global OSS permissions to an application that only needs to write to the `product-images/` prefix. A minimal policy must specify the exact bucket, actions, and required path/resource; the concrete policy structure must be verified against the actual deployment service and account.
 
-## 6. Độ sẵn sàng, mở rộng và khôi phục sự cố
+## 6. Availability, Scaling, and Incident Recovery
 
-Cloud có khả năng cấp phát tài nguyên linh hoạt, nhưng ứng dụng chỉ mở rộng được nếu kiến trúc hỗ trợ.
+The cloud can provision resources elastically, but an application can only scale if its architecture supports it.
 
-**Mở rộng ngang:** với API ít trạng thái, chạy nhiều bản sao sau load balancer. Session nên lưu ở kho dùng chung hoặc thiết kế token phù hợp; không phụ thuộc session chỉ nằm trong RAM của một máy. Cấu hình health check, timeout, graceful shutdown và giới hạn kết nối để scale không làm mất request đang xử lý.
+**Horizontal scaling:** for stateless APIs, run multiple replicas behind a load balancer. Sessions should be stored in a shared store or handled with an appropriate token design; do not rely on sessions held only in a single machine's RAM. Configure health checks, timeouts, graceful shutdown, and connection limits so scaling does not drop in-flight requests.
 
-**Mở rộng dữ liệu:** nâng cấu hình RDS có thể giúp giai đoạn đầu, nhưng truy vấn kém, index thiếu, transaction kéo dài hoặc connection pool không đúng vẫn gây nghẽn. Cân nhắc cache, read replica hoặc tách khối lượng truy vấn sau khi có số đo. Read replica có thể xuất hiện độ trễ đồng bộ; không dùng cho luồng yêu cầu đọc ngay dữ liệu vừa ghi nếu chưa thiết kế.
+**Data scaling:** upgrading RDS specs may help early on, but poor queries, missing indexes, long-running transactions, or misconfigured connection pools still cause bottlenecks. Consider caching, read replicas, or separating query workloads after collecting measurements. Read replicas may exhibit replication lag; do not use them for flows that require reading newly written data immediately unless designed for it.
 
-**Dự phòng nhiều zone:** đặt các bản sao tính toán ở nhiều zone và chọn chế độ HA của database/dịch vụ theo mức sẵn sàng cần thiết. Kiểm chứng rằng mỗi zone đủ khả năng tiếp tục phục vụ khi một zone lỗi. Không giả định load balancer, database hay mọi thành phần tự có HA chỉ vì cùng dùng cloud.
+**Multi-zone redundancy:** place compute replicas across multiple zones and choose the database/service HA mode according to the required availability level. Verify that each zone has sufficient capacity to continue serving when one zone fails. Do not assume load balancers, databases, or every component have HA automatically just because they run on the cloud.
 
-**Khôi phục và mất dữ liệu:** xác định trước:
+**Recovery and data loss:** define in advance:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể chấp nhận mất, tính theo thời gian.
-- **RTO (Recovery Time Objective):** khoảng thời gian tối đa để phục hồi chức năng.
+- **RPO (Recovery Point Objective):** the maximum acceptable amount of data loss, measured in time.
+- **RTO (Recovery Time Objective):** the maximum acceptable time to restore functionality.
 
-Ví dụ, `RPO ≤ 15 phút` và `RTO ≤ 2 giờ` là **mục tiêu giả định của bài tập**, không phải cam kết mặc định từ Alibaba Cloud. Chỉ được công bố đạt mục tiêu khi lịch backup, cơ chế replication, runbook và bài diễn tập restore chứng minh được.
+For example, `RPO ≤ 15 minutes` and `RTO ≤ 2 hours` are **hypothetical exercise targets**, not default commitments from Alibaba Cloud. You may only claim these targets are met when backup schedules, replication mechanisms, runbooks, and restore drills prove them.
 
-Đối với sự cố toàn region, thiết kế multi-region kéo theo bài toán bản sao dữ liệu, DNS/routing, secret, thứ tự ghi và chi phí; không nên triển khai chỉ để “đúng chuẩn” khi chưa có yêu cầu kinh doanh.
+For region-wide incidents, a multi-region design brings challenges around data replication, DNS/routing, secrets, write ordering, and cost; do not deploy it just to “meet a standard” when there is no business requirement.
 
-## 7. Quan sát hệ thống và vận hành
+## 7. Observability and Operations
 
-Trong vận hành, câu hỏi quan trọng không chỉ là “máy có chạy không?” mà là “người dùng có đặt được hàng không?”.
+In operations, the key question is not just “is the machine running?” but “can users place orders?”
 
-| Tín hiệu | Ví dụ chỉ số | Quyết định hỗ trợ |
+| Signal | Example Metrics | Decisions Supported |
 |---|---|---|
-Lưu lượng | Requests/giây, số giao dịch, queue depth | Dự báo năng lực, mở rộng |
-Độ trễ | p50, p95, p99 của endpoint; thời gian truy vấn DB | Tìm điểm nghẽn, đặt SLO |
-Lỗi | Tỷ lệ HTTP 5xx, timeout, lỗi thanh toán, retry | Phát hiện và ưu tiên sự cố |
-Tài nguyên | CPU, RAM, disk IOPS, kết nối DB, tỷ lệ cache hit | Điều chỉnh cấu hình, tối ưu chi phí |
-Luồng nền | Tuổi thông điệp, số lần retry, số thông điệp thất bại | Xác định backlog và xử lý trùng |
-Kinh doanh | Tỷ lệ đặt hàng thành công, thời gian xử lý đơn | Đánh giá ảnh hưởng người dùng |
+Traffic | Requests/second, transaction count, queue depth | Capacity forecasting, scaling |
+Latency | Endpoint p50, p95, p99; DB query time | Finding bottlenecks, setting SLOs |
+Errors | HTTP 5xx rate, timeouts, payment failures, retries | Incident detection and prioritization |
+Resources | CPU, RAM, disk IOPS, DB connections, cache hit ratio | Right-sizing, cost optimization |
+Background flows | Message age, retry count, failed message count | Identifying backlogs and handling duplicates |
+Business | Order success rate, order processing time | Assessing user impact |
 
-**CloudMonitor** hữu ích cho metric tài nguyên và cảnh báo; **SLS** để tập trung, tìm kiếm log; **ARMS** có thể dùng cho giám sát ứng dụng và phân tích trace tùy tích hợp. Ứng dụng nên phát sinh correlation/trace ID xuyên suốt request và sự kiện, ghi log có cấu trúc, tránh lộ thông tin cá nhân hoặc secret.
+**CloudMonitor** is useful for resource metrics and alerting; **SLS** for centralizing and searching logs; **ARMS** can be used for application monitoring and trace analysis depending on integration. Applications should generate correlation/trace IDs across requests and events, write structured logs, and avoid exposing personal information or secrets.
 
-Ví dụ cấu hình ứng dụng Spring Boot có thể lấy thông tin database từ môi trường triển khai:
+Example of a Spring Boot application configuration that can retrieve database details from the deployment environment:
 
 ```yaml
-# application.yml - ví dụ nguyên tắc cấu hình, không chứa bí mật thật
+# application.yml - example configuration principle, contains no real secrets
 spring:
   datasource:
     url: ${JDBC_URL}
@@ -254,101 +254,101 @@ management:
         include: health,info,prometheus
 ```
 
-Endpoint health/metric phải được giới hạn truy cập phù hợp. Khai báo endpoint không tự động gửi metric lên hệ thống quan sát; cần cấu hình thư viện, cơ chế thu thập hoặc agent tương ứng. Việc bật `prometheus` còn phụ thuộc dependency và cấu hình Spring Boot Actuator đang dùng.
+Health/metric endpoints must have appropriate access restrictions. Exposing an endpoint does not automatically push metrics to an observability system; you must configure the corresponding library, collection mechanism, or agent. Enabling `prometheus` also depends on the dependencies and Spring Boot Actuator configuration in use.
 
-Một quy trình vận hành tối thiểu: triển khai có kiểm soát → kiểm tra health và chỉ số dịch vụ → cảnh báo theo SLO → phân loại sự cố dựa trên log/trace → rollback hoặc sửa lỗi → tổng kết nguyên nhân và cập nhật runbook.
+A minimal operational workflow: controlled deployment → check health and service metrics → alert on SLOs → triage incidents using logs/traces → rollback or fix → conduct post-incident review and update runbooks.
 
-## 8. Chi phí là một chiều của kiến trúc
+## 8. Cost as an Architectural Dimension
 
-Mô hình cloud làm cho việc thử nghiệm và mở rộng nhanh hơn, nhưng đồng thời tạo ra nhiều điểm phát sinh chi phí. Chi phí ứng dụng không chỉ nằm ở giá máy chủ:
+The cloud model makes experimentation and scaling faster, while simultaneously creating many cost drivers. Application cost does not lie solely in server pricing:
 
-| Nhóm chi phí | Ví dụ nguồn phát sinh | Cách kiểm soát |
+| Cost Category | Example Drivers | Control Measures |
 |---|---|---|
-Compute | ECS, node ACK, tài nguyên SAE, lần gọi hàm | Chọn kích thước theo tải đo được, tự động mở rộng có giới hạn |
-Database/cache | Instance, dung lượng lưu trữ, backup, bản sao | Thiết lập dung lượng, retention và khả năng chịu tải phù hợp |
-Network | Băng thông/Internet egress, NAT, traffic liên zone/region theo biểu phí áp dụng | Theo dõi lưu lượng thực, tối ưu cache và đường đi dữ liệu |
-Storage | Dung lượng OSS, request, lớp lưu trữ, truy xuất dữ liệu | Lifecycle, lưu trữ đúng cấp, xóa tệp không còn cần |
-Observability | Log ingestion, retention, metric/trace theo dịch vụ | Thu thập có chủ đích, quy định thời gian lưu |
-Khả năng sẵn sàng | Bản sao, dự phòng, môi trường DR | Gắn chi phí với RTO/RPO và mức độ ảnh hưởng kinh doanh |
+Compute | ECS, ACK nodes, SAE resources, function invocations | Size according to measured load, cap autoscaling |
+Database/cache | Instances, storage capacity, backups, replicas | Configure appropriate capacity, retention, and throughput |
+Network | Bandwidth/Internet egress, NAT, cross-zone/cross-region traffic per applicable pricing | Monitor actual traffic, optimize caching and data paths |
+Storage | OSS capacity, requests, storage classes, data retrieval | Lifecycle rules, appropriate storage tiers, delete unneeded files |
+Observability | Log ingestion, retention, per-service metrics/traces | Purposeful collection, defined retention periods |
+Availability | Replicas, redundancy, DR environments | Tie cost to RTO/RPO and business impact |
 
-Tại giai đoạn đầu, một hệ thống vừa tải có thể chạy với ít thành phần quản lý tốt thay vì nhiều cluster phức tạp. Khi số liệu cho thấy điểm nghẽn, mới quyết định nâng cấu hình, nhân bản hoặc tách dịch vụ. Thiết lập tag/nhãn cho môi trường và nhóm sở hữu, ngân sách/cảnh báo chi phí, lịch dừng tài nguyên thử nghiệm nếu phù hợp.
+In the early stages, a moderate-load system can run with a few well-managed components instead of multiple complex clusters. Only when measurements reveal bottlenecks should you decide to scale up, replicate, or split services. Set up tags/labels for environments and owning teams, budgets/cost alerts, and shutdown schedules for test resources where appropriate.
 
-Không sử dụng giá hoặc hạn mức định mức trong tài liệu thiết kế khi chưa kiểm tra theo **region, cấu hình, hình thức thanh toán và ngày báo giá**. Chi phí và điều kiện dịch vụ thay đổi theo thời gian.
+Do not use quoted prices or fixed limits in design documents without checking the **region, configuration, billing method, and pricing date**. Service costs and terms change over time.
 
-## 9. Bài toán thực tế: kiến trúc cho một ứng dụng bán hàng
+## 9. Practical Scenario: Architecture for an E-Commerce Application
 
-Giả định nhóm có một ứng dụng Spring Boot dạng modular monolith với API sản phẩm, tài khoản và đơn hàng. Người dùng tải ảnh sản phẩm; email xác nhận có thể đến sau khi đơn hàng được ghi thành công. Đặt một bộ yêu cầu **minh họa**:
+Assume the team has a Spring Boot modular monolith with product, account, and order APIs. Users upload product images; confirmation emails can arrive after an order is successfully recorded. Set an **illustrative** set of requirements:
 
-- Có đợt khuyến mãi tạo tải cao gấp nhiều lần ngày thường, với mục tiêu thử nghiệm ở mức **200 request/giây**.
-- API đọc sản phẩm hướng đến **p95 dưới 500 ms** trong kịch bản đo đã xác định.
-- Dữ liệu đơn hàng cần backup và có quy trình khôi phục được diễn tập.
-- Ngân sách có giới hạn, đội vận hành nhỏ, ưu tiên ít thành phần phải tự quản trị.
+- Promotional campaigns generate traffic several times higher than normal days, with a test target of **200 requests/second**.
+- Product read APIs aim for **p95 under 500 ms** under a defined test scenario.
+- Order data requires backups and a rehearsed recovery procedure.
+- Budget is limited, the operations team is small, and minimizing self-managed components is preferred.
 
-### 9.1. Một thiết kế khởi đầu có thể giải thích được
+### 9.1. An Explainable Starter Design
 
-1. Chọn region gần phần lớn người dùng và phù hợp quy định dữ liệu; xác định mục tiêu độ trễ bằng đo thực tế.
-2. Tạo VPC và vSwitch phục vụ lớp ứng dụng; cấu hình security group giới hạn truy cập.
-3. Chạy backend trên **SAE** hoặc một nhóm **ECS** tùy kinh nghiệm vận hành. Bắt đầu với một ứng dụng được đóng gói rõ ràng và có thể nhân bản. Cân nhắc ACK khi yêu cầu Kubernetes thật sự xuất hiện.
-4. Dùng **ALB** cho API HTTP, TLS và health check; triển khai bản sao ở nhiều zone khi SLO/độ sẵn sàng đòi hỏi.
-5. Lưu đơn hàng trong **RDS**; bật tính năng backup/HA tương ứng gói dịch vụ, xác minh restore. Dùng **OSS** cho ảnh, không ghi ảnh lâu dài vào disk cục bộ của instance.
-6. Khi tác vụ email làm chậm request, thêm queue hoặc event service và worker để xử lý nền, có cơ chế retry/idempotency.
-7. Tích hợp CloudMonitor, log tập trung, trace và cảnh báo; thu thập số liệu trước khi thêm cache hoặc cấu phần phức tạp.
+1. Choose a region close to most users and compliant with data regulations; establish latency targets through actual measurement.
+2. Create a VPC and vSwitches for the application tier; configure security groups to restrict access.
+3. Run the backend on **SAE** or a group of **ECS** instances depending on operational experience. Start with a cleanly packaged, replicable application. Consider ACK when Kubernetes requirements genuinely arise.
+4. Use **ALB** for HTTP APIs, TLS, and health checks; deploy replicas across multiple zones when SLOs/availability require it.
+5. Store orders in **RDS**; enable backup/HA features appropriate to the service tier and verify restore. Use **OSS** for images, avoiding long-term image storage on instance local disks.
+6. When email tasks slow down requests, add a queue or event service and worker for background processing, with retry/idempotency mechanisms.
+7. Integrate CloudMonitor, centralized logging, tracing, and alerting; collect metrics before adding caching or complex components.
 
-### 9.2. Quy trình triển khai gợi ý
+### 9.2. Suggested Deployment Workflow
 
 ```mermaid
 flowchart LR
-    C["Commit mã nguồn"] --> T["Test + quét dependency"]
-    T --> B["Build artifact/image"]
-    B --> R["Đẩy artifact vào kho phù hợp"]
-    R --> D["Triển khai theo phiên bản"]
-    D --> H{"Health, metric, smoke test đạt?"}
-    H -- "Có" --> P["Mở lưu lượng / theo dõi SLO"]
-    H -- "Không" --> RB["Rollback, điều tra log/trace"]
+    C["Code Commit"] --> T["Tests + Dependency Scan"]
+    T --> B["Build Artifact/Image"]
+    B --> R["Push Artifact to Appropriate Registry"]
+    R --> D["Versioned Deployment"]
+    D --> H{"Health, metrics, smoke tests pass?"}
+    H -- "Yes" --> P["Open Traffic / Monitor SLOs"]
+    H -- "No" --> RB["Rollback, Investigate Logs/Traces"]
 ```
 
-IaC có thể mô tả VPC, vSwitch, security group và tài nguyên quản lý bằng một quy trình review như code. Pipeline CI/CD chịu trách nhiệm build, kiểm thử, xuất bản và triển khai; cơ chế release cần hỗ trợ rollback. Cấu hình của dev, staging và production nên tách biệt về quyền, dữ liệu và mục đích sử dụng.
+IaC can describe VPCs, vSwitches, security groups, and managed resources through a code-like review process. The CI/CD pipeline handles building, testing, publishing, and deploying; the release mechanism needs rollback support. Configurations for dev, staging, and production should be separated in terms of permissions, data, and intended use.
 
-### 9.3. Đo trước khi điều chỉnh
+### 9.3. Measure Before Tuning
 
-Tiến hành load test với tập dữ liệu và mô hình traffic gần thực tế. Ghi rõ tổng request/giây, tỷ lệ lỗi, p95/p99, CPU/RAM, kết nối và thời gian truy vấn DB, queue depth, chi phí ước tính. Nếu p95 không đạt, phân tích trace và truy vấn chậm trước khi tăng số instance. Nếu đọc dữ liệu gây tải DB cao, khảo sát index, cache và giới hạn truy vấn. Nếu đặt hàng thất bại khi retry, bổ sung idempotency ở biên API và worker.
+Run load tests with datasets and traffic patterns close to reality. Record total requests/second, error rate, p95/p99, CPU/RAM, DB connections and query times, queue depth, and estimated cost. If p95 misses the target, analyze traces and slow queries before adding instances. If data reads cause high DB load, examine indexes, caching, and query limits. If order placement fails during retries, add idempotency at the API boundary and in workers.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhận định vội vàng | Cách hiểu đúng |
+| Premature Assumption | Correct Understanding |
 |---|---|
-“Đưa ứng dụng lên cloud là tự có HA.” | HA phụ thuộc cấu trúc nhiều bản sao, zone, chế độ HA của từng dịch vụ và diễn tập failover. |
-“Có nhiều instance thì database cũng chịu được tải tăng.” | Database và downstream vẫn là tài nguyên chung; cần giới hạn kết nối và tối ưu truy vấn. |
-“Đặt dữ liệu trong VPC là đã an toàn.” | Vẫn cần kiểm soát danh tính, quyền tài nguyên, mã hóa, secret và kiểm toán. |
-“Serverless không phải vận hành.” | Vẫn phải quản trị code, cấu hình, sự kiện, quota, độ trễ, log, chi phí và dữ liệu. |
-“Dùng càng nhiều dịch vụ managed càng tốt.” | Mỗi dịch vụ thêm độ phức tạp, ràng buộc và chi phí tích hợp; chọn theo nhu cầu. |
-“OSS, Cloud Disk và database là các loại lưu trữ thay thế lẫn nhau.” | Chúng phục vụ object, block/filesystem và dữ liệu có truy vấn/giao dịch khác nhau. |
-“Autoscaling sẽ xử lý mọi spike.” | Phụ thuộc metric kích hoạt, thời gian khởi tạo, quota, giới hạn downstream và thiết kế không trạng thái. |
-“Backup thành công nghĩa là đã có disaster recovery.” | Phải thử khôi phục và đo RPO/RTO trong tình huống giả lập. |
+“Moving an app to the cloud gives you HA automatically.” | HA depends on multi-replica architecture, zones, each service's HA mode, and failover drills. |
+“Adding more instances means the database can handle increased load too.” | Databases and downstream services remain shared resources; connection limits and query optimization are needed. |
+“Putting data in a VPC makes it secure.” | Identity control, resource permissions, encryption, secrets, and auditing are still required. |
+“Serverless requires no operations.” | You still must manage code, configuration, events, quotas, latency, logs, cost, and data. |
+“Using as many managed services as possible is always better.” | Each service adds integration complexity, constraints, and cost; choose according to need. |
+“OSS, Cloud Disk, and databases are interchangeable storage types.” | They serve object, block/filesystem, and queryable/transactional data respectively. |
+“Autoscaling will handle every traffic spike.” | It depends on trigger metrics, startup time, quotas, downstream limits, and stateless design. |
+“A successful backup means you have disaster recovery.” | You must test restoration and measure RPO/RTO in simulated scenarios. |
 
-## 11. Bài thực hành thiết kế
+## 11. Design Exercise
 
-**Đề bài:** thiết kế kiến trúc Alibaba Cloud cho ứng dụng đặt hàng có API Spring Boot, ảnh sản phẩm và chức năng gửi email xác nhận. Dự kiến ban đầu tải vừa phải; có các đợt tăng tải ngắn; đội ngũ ba người phụ trách cả phát triển và vận hành.
+**Prompt:** Design an Alibaba Cloud architecture for an ordering application with a Spring Boot API, product images, and confirmation email functionality. Initial traffic is expected to be moderate with short traffic spikes; a three-person team handles both development and operations.
 
-**Sản phẩm cần nộp:**
+**Deliverables:**
 
-1. Sơ đồ có region/zone, VPC, đường vào Internet, backend, database, object storage và luồng công việc nền nếu cần.
-2. Bảng chọn giữa ECS, ACK, SAE và Function Compute cho từng workload, kèm lý do và trách nhiệm vận hành.
-3. Phác thảo quyền RAM cho pipeline triển khai và cho workload ghi/đọc ảnh, nêu cách xử lý secret.
-4. Ít nhất năm metric hoặc tín hiệu cảnh báo liên hệ trực tiếp đến trải nghiệm đặt hàng.
-5. Giả định RPO/RTO, lịch backup, tình huống thử khôi phục và danh sách điểm lỗi đơn lẻ cần xử lý.
-6. Ước tính các *nhóm* chi phí chính, giả định đo tải và cách đặt cảnh báo ngân sách.
+1. A diagram showing region/zones, VPC, Internet entry path, backend, database, object storage, and background job flow if needed.
+2. A selection table comparing ECS, ACK, SAE, and Function Compute for each workload, along with rationale and operational responsibilities.
+3. An outline of RAM permissions for the deployment pipeline and for image read/write workloads, stating how secrets are handled.
+4. At least five metrics or alert signals directly tied to the ordering experience.
+5. RPO/RTO assumptions, backup schedule, restore test scenario, and a list of single points of failure to address.
+6. Estimates of the main cost *categories*, load test assumptions, and how budget alerts are configured.
 
-**Tiêu chí tự đánh giá:** giải thích được vì sao mỗi dịch vụ xuất hiện; không công bố database; xử lý được retry và mất kết nối; có phương án mở rộng; có log/metric/trace; mục tiêu HA và khôi phục có cách kiểm chứng. Không cần sử dụng tất cả sản phẩm Alibaba Cloud để đạt yêu cầu.
+**Self-evaluation criteria:** able to explain why each service is present; database is not publicly exposed; retries and connection drops are handled; a scaling plan exists; logs/metrics/traces are included; HA and recovery goals have a verification method. You do not need to use every Alibaba Cloud product to meet the requirements.
 
-## 12. Câu hỏi ôn tập
+## 12. Review Questions
 
-1. Alibaba Cloud hỗ trợ những lớp nào của một kiến trúc ứng dụng? Lớp nào đội phát triển vẫn phải chủ động thiết kế?
-2. Vì sao hai bản sao backend ở hai zone chưa đủ để bảo đảm hệ thống đặt hàng luôn khả dụng?
-3. Phân biệt vai trò của ECS, ACK, SAE và Function Compute với ví dụ workload cụ thể.
-4. Khi nào nên chọn RDS, OSS, cache và queue? Điều gì xảy ra nếu dùng nhầm các loại dịch vụ này?
-5. Một API ghi đơn hàng vào DB rồi gửi message ngay có rủi ro nhất quán nào? Transactional outbox và idempotency giải quyết phần nào?
-6. Đâu là các thành phần của chi phí cloud ngoài máy chủ và cách xác minh giả định chi phí?
-7. Làm thế nào chứng minh mục tiêu p95, RPO và RTO thay vì chỉ ghi chúng trong tài liệu?
+1. Which layers of an application architecture does Alibaba Cloud support? Which layers must the development team still actively design?
+2. Why are two backend replicas in two zones not enough to guarantee that an ordering system stays available?
+3. Distinguish the roles of ECS, ACK, SAE, and Function Compute with concrete workload examples.
+4. When should you choose RDS, OSS, cache, and queue? What happens if these service types are misused?
+5. What consistency risk exists when an API writes an order to the DB and immediately sends a message? Which part do transactional outbox and idempotency solve?
+6. What are the components of cloud cost beyond servers, and how do you verify cost assumptions?
+7. How do you prove p95, RPO, and RTO targets instead of merely writing them in documentation?
 
-Alibaba Cloud đóng vai trò nền tảng cung cấp tài nguyên và dịch vụ để hiện thực hóa các quyết định kiến trúc. Bản thiết kế tốt bắt đầu từ luồng nghiệp vụ, rủi ro và mục tiêu đo lường được; sau đó mới ánh xạ sang ECS, VPC, OSS, RDS, container, serverless, dịch vụ sự kiện và các công cụ vận hành tương ứng.
+Alibaba Cloud serves as the platform providing resources and services to realize architectural decisions. A good design starts from business flows, risks, and measurable targets; only then does it map onto ECS, VPC, OSS, RDS, containers, serverless, event services, and the corresponding operational tools.

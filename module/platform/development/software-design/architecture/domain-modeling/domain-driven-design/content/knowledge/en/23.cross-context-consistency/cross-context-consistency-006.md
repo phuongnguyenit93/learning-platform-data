@@ -1,16 +1,16 @@
-# Xử lý thông điệp lặp, đến muộn hoặc sai thứ tự
+# Handling Duplicate, Late, and Out-of-Order Messages
 
-Trong một hệ thống Domain-Driven Design có nhiều Bounded Context, một sự kiện nghiệp vụ thường được tạo ở một context và được tiêu thụ ở context khác. Hai context có mô hình, dữ liệu và vòng đời riêng nên việc gửi thông điệp qua broker không làm cho trạng thái của chúng tự động nhất quán. Consumer có thể nhận cùng một thông điệp nhiều lần, nhận một thông điệp sau khi các thông điệp mới hơn đã được xử lý, hoặc nhận các thông điệp theo thứ tự khác với thứ tự chúng được tạo.
+In a Domain-Driven Design system with multiple Bounded Contexts, a business event is often produced in one context and consumed in another. Because the two contexts have separate models, data, and lifecycles, sending messages over a broker does not automatically make their states consistent. A consumer may receive the same message multiple times, receive a message after newer messages have already been processed, or receive messages in a different order than they were created.
 
-Ví dụ, Order Management phát ra các sự kiện OrderPlaced, OrderCancelled và OrderConfirmed. Inventory phản ứng để giữ hoặc giải phóng tồn kho. Nếu OrderPlaced được giao lại hai lần, Inventory không được giữ hàng hai lần. Nếu OrderCancelled đến trước OrderPlaced, consumer không nên tạo ra một trạng thái hợp lệ chỉ vì nó xử lý mọi thông điệp theo thứ tự nhận được. Nếu OrderPlaced đã được xử lý nhưng OrderCancelled đến muộn, consumer phải có cách xác định phiên bản nào mới hơn.
+For example, Order Management emits `OrderPlaced`, `OrderCancelled`, and `OrderConfirmed`. Inventory reacts to reserve or release stock. If `OrderPlaced` is redelivered twice, Inventory must not reserve stock twice. If `OrderCancelled` arrives before `OrderPlaced`, the consumer should not produce an invalid state merely because it processes messages in arrival order. If `OrderPlaced` was processed but `OrderCancelled` arrives late, the consumer must be able to determine which version is newer.
 
-Vấn đề vì vậy không phải là làm cho toàn bộ hệ thống có một transaction duy nhất. Vấn đề là xác định bất biến nào phải được bảo vệ trong từng Bounded Context, mức nhất quán nào cần đạt qua ranh giới context, rồi thiết kế thông điệp và consumer để chịu được những đặc tính thực tế của hệ thống phân tán.
+The problem, therefore, is not forcing the entire system into a single transaction. The problem is identifying which invariants must be protected inside each Bounded Context, what level of consistency is needed across context boundaries, and then designing messages and consumers to withstand the real-world characteristics of distributed systems.
 
-## 1. Bắt đầu từ bất biến của Bounded Context
+## 1. Start from the Bounded Context's Invariants
 
-Mỗi Bounded Context sở hữu một mô hình và một tập bất biến riêng. Khi một context nhận sự kiện từ context khác, nó phải bảo vệ bất biến của chính nó. Không nên biến consumer thành nơi cố gắng tái tạo toàn bộ mô hình của producer.
+Each Bounded Context owns its own model and set of invariants. When a context receives events from another context, it must protect its own invariants. Do not turn the consumer into a place attempting to replicate the producer's entire model.
 
-Giả sử Order Management sở hữu trạng thái đơn hàng:
+Suppose Order Management owns order status:
 
 ~~~text
 OrderPlaced -> Confirmed -> Shipped -> Completed
@@ -19,7 +19,7 @@ OrderPlaced -> Confirmed -> Shipped -> Completed
               Cancelled
 ~~~
 
-Inventory có một mô hình khác:
+Inventory has a different model:
 
 ~~~text
 InventoryItem
@@ -29,37 +29,37 @@ InventoryItem
     +-- reservations
 ~~~
 
-Inventory không cần biết mọi chi tiết của Order. Nó chỉ cần biết những sự kiện và dữ liệu mà quy tắc giữ hàng của nó yêu cầu. Nếu Inventory nhận OrderCancelled, bất biến cục bộ có thể là:
+Inventory does not need to know every detail of an Order. It only needs the events and data required by its stock reservation rules. If Inventory receives `OrderCancelled`, a local invariant might be:
 
-> Không được giải phóng cùng một reservation nhiều hơn một lần.
+> Never release the same reservation more than once.
 
-Đây là lý do idempotency thuộc trách nhiệm của consumer. Producer có thể gửi cùng một event nhiều lần mà không phá vỡ bất biến của Inventory.
+This is why idempotency is the consumer's responsibility. A producer can emit the same event multiple times without breaking Inventory's invariants.
 
-Một bất biến khác có thể là:
+Another invariant might be:
 
-> Tổng số lượng đã giữ không được vượt quá số lượng có thể giữ.
+> Total reserved quantity must not exceed reservable quantity.
 
-Nếu consumer xử lý sai thứ tự và áp dụng một event cũ lên trạng thái mới, bất biến này có thể bị phá vỡ. Khi đó chỉ kiểm tra eventId là chưa đủ; consumer cần thêm thông tin về phiên bản hoặc thứ tự nghiệp vụ.
+If a consumer processes out of order and applies an old event onto newer state, this invariant can be violated. Checking `eventId` alone is then insufficient; the consumer also needs version or business ordering information.
 
-## 2. Ba lỗi thường gặp không giống nhau
+## 2. Three Common Failure Modes Are Not Identical
 
-Thông điệp lặp, thông điệp đến muộn và thông điệp sai thứ tự thường xuất hiện cùng nhau nhưng cần được xử lý bằng những cơ chế khác nhau.
+Duplicate messages, late messages, and out-of-order messages often appear together, yet require different handling mechanisms.
 
-| Tình huống | Ví dụ | Câu hỏi chính |
+| Scenario | Example | Key Question |
 |---|---|---|
-| Lặp | OrderPlaced có cùng eventId được giao hai lần | Event này đã được xử lý chưa? |
-| Đến muộn | OrderCancelled xảy ra trước nhưng tới consumer sau nhiều phút | Event này còn có ý nghĩa với trạng thái hiện tại không? |
-| Sai thứ tự | Consumer nhận version 5 trước version 4 | Có thể áp dụng version 5 ngay không? |
-| Retry | Consumer lỗi tạm thời rồi broker giao lại | Retry có làm side effect lặp không? |
-| Redelivery sau timeout | Consumer đã ghi DB nhưng chưa acknowledge broker | Broker coi event là chưa xử lý và giao lại |
+| Duplicate | `OrderPlaced` with the same `eventId` delivered twice | Has this event already been processed? |
+| Late | `OrderCancelled` occurred earlier but reaches consumer minutes later | Is this event still meaningful for the current state? |
+| Out of order | Consumer receives version 5 before version 4 | Can version 5 be applied immediately? |
+| Retry | Consumer hits transient failure and broker redelivers | Will retrying duplicate side effects? |
+| Redelivery after timeout | Consumer wrote DB but failed to acknowledge broker | Broker treats event as unprocessed and redelivers |
 
-Một consumer tốt thường phải chịu được cả ba đặc tính cùng lúc. Ví dụ, event version 7 có thể được giao trước version 6, sau đó version 6 được giao lại hai lần. Thiết kế chỉ dựa trên một kỹ thuật duy nhất thường không đủ.
+A well-designed consumer typically must tolerate all three characteristics simultaneously. For example, event version 7 might be delivered before version 6, and then version 6 is delivered twice. Designs relying on a single technique are usually insufficient.
 
-## 3. Event ID và idempotency
+## 3. Event ID and Idempotency
 
-Mỗi domain event hoặc integration event cần có một định danh ổn định. eventId đại diện cho chính message instance, không phải cho mỗi lần broker giao message.
+Every domain event or integration event needs a stable identifier. `eventId` represents the message instance itself, not each broker delivery attempt.
 
-Một envelope có thể có dạng:
+An envelope might look like:
 
 ~~~json
 {
@@ -74,7 +74,7 @@ Một envelope có thể có dạng:
 }
 ~~~
 
-Nếu broker giao lại cùng event, eventId vẫn giữ nguyên. Consumer có thể lưu những event đã xử lý:
+If the broker redelivers the same event, `eventId` remains unchanged. The consumer can record processed events:
 
 ~~~text
 processed_message
@@ -87,19 +87,19 @@ result
 inventory-service | 01J... | ...
 ~~~
 
-Khóa duy nhất trên cặp consumer_name + event_id tạo ra một hàng rào đơn giản chống xử lý lặp.
+A unique key on the pair `consumer_name + event_id` forms a simple barrier against duplicate processing.
 
-Điểm quan trọng là kiểm tra duplicate phải nằm trong cùng transaction với side effect mà nó bảo vệ khi có thể. Nếu consumer thực hiện:
+Crucially, the duplicate check must reside in the same transaction as the side effect it protects whenever possible. If the consumer performs:
 
 ~~~text
-1. kiểm tra eventId chưa tồn tại
-2. cập nhật inventory
-3. ghi eventId đã xử lý
+1. check that eventId does not exist yet
+2. update inventory
+3. record eventId as processed
 ~~~
 
-mà ba bước không cùng transaction, hai consumer thread có thể cùng thấy event chưa được xử lý và cùng tạo side effect.
+without those three steps sharing a transaction, two consumer threads could both see the event as unprocessed and both apply the side effect.
 
-Với cơ sở dữ liệu quan hệ, một cách phổ biến là:
+With a relational database, a common pattern is:
 
 ~~~text
 BEGIN
@@ -107,8 +107,8 @@ BEGIN
 INSERT INTO processed_message(consumer_name, event_id)
 VALUES ('inventory', :eventId)
 
--- Nếu unique constraint báo duplicate:
--- rollback và coi message đã được xử lý.
+-- If unique constraint reports duplicate:
+-- roll back and treat message as already processed.
 
 UPDATE inventory_item
 SET reserved_quantity = reserved_quantity + :quantity
@@ -117,49 +117,49 @@ WHERE sku = :sku;
 COMMIT
 ~~~
 
-Nếu insert thành công nhưng update thất bại, transaction rollback và message có thể được retry. Nếu cả insert và update commit, một lần giao lại sẽ bị unique constraint chặn.
+If the insert succeeds but the update fails, the transaction rolls back and the message can be retried. If both insert and update commit, any subsequent redelivery is blocked by the unique constraint.
 
-Đây là một dạng Inbox pattern. Inbox lưu dấu vết message đã được consumer chấp nhận. Nó đặc biệt hữu ích khi side effect chính nằm trong cùng database transaction với inbox.
+This is a form of the Inbox pattern. The Inbox records messages accepted by the consumer. It is especially effective when the primary side effect lives in the same database transaction as the inbox.
 
-## 4. Idempotency không chỉ là kiểm tra eventId
+## 4. Idempotency Is More Than Checking Event IDs
 
-eventId giúp nhận diện cùng một event được giao lại. Nó không giải quyết trường hợp producer tạo hai event khác nhau nhưng cùng thể hiện một nghiệp vụ mà consumer chỉ nên thực hiện một lần.
+`eventId` identifies a redelivered instance of the same event. It does not solve the case where a producer emits two distinct events representing a single business action that the consumer should execute only once.
 
-Ví dụ:
+Example:
 
 ~~~text
 eventId=A, OrderCharged(order-123, payment-456)
 eventId=B, OrderCharged(order-123, payment-456)
 ~~~
 
-Hai event có eventId khác nhau nhưng cùng tham chiếu một paymentId. Nếu nghiệp vụ yêu cầu một payment chỉ được ghi nhận một lần, consumer cần bất biến dựa trên paymentId, không chỉ dựa trên eventId.
+Two events have different `eventId` values but reference the same `paymentId`. If business rules require a payment to be recorded only once, the consumer needs an invariant keyed by `paymentId`, not just `eventId`.
 
-Có thể cần unique key theo business key:
+A unique key on a business key may be needed:
 
 ~~~text
 payment_id UNIQUE
 ~~~
 
-hoặc một command idempotency key:
+or a command idempotency key:
 
 ~~~text
 requestId + operationName
 ~~~
 
-Vì vậy nên phân biệt:
+Therefore, distinguish:
 
-| Cơ chế | Bảo vệ điều gì |
+| Mechanism | What It Protects |
 |---|---|
-| eventId | Cùng một message được giao lại |
-| aggregateId + version | Phiên bản của cùng một aggregate |
-| businessId | Một nghiệp vụ chỉ được thực hiện một lần |
-| commandId | Cùng một yêu cầu command được retry |
+| `eventId` | The same message being redelivered |
+| `aggregateId + version` | Version of the same aggregate |
+| `businessId` | A business action being executed only once |
+| `commandId` | The same command request being retried |
 
-## 5. Version của aggregate là tín hiệu thứ tự tốt hơn thời gian
+## 5. Aggregate Version Is a Better Ordering Signal Than Time
 
-Timestamp không phải lúc nào cũng thể hiện đúng thứ tự nghiệp vụ. Hai service có clock khác nhau, event có thể nằm trong queue lâu, và một event xảy ra trước có thể được publish sau.
+Timestamps do not always reflect true business order. Two services may have clock skew, events can sit in queues, and an earlier event may be published later.
 
-Nếu producer sở hữu aggregate Order, nó có thể tăng version mỗi lần aggregate thay đổi:
+If a producer owns the `Order` aggregate, it can increment a version on every aggregate change:
 
 ~~~text
 Order v1 -> OrderPlaced
@@ -168,32 +168,32 @@ Order v3 -> OrderConfirmed
 Order v4 -> OrderCancelled
 ~~~
 
-Consumer có thể lưu lastProcessedVersion theo aggregate:
+The consumer can store `lastProcessedVersion` per aggregate:
 
 ~~~text
 order-123 -> version 4
 ~~~
 
-Khi nhận event:
+When receiving an event:
 
 ~~~text
 event.version <= lastProcessedVersion
-    -> event cũ hoặc duplicate, bỏ qua
+    -> stale or duplicate event, ignore
 
 event.version == lastProcessedVersion + 1
-    -> có thể xử lý theo thứ tự
+    -> can be processed in order
 
 event.version > lastProcessedVersion + 1
-    -> đang thiếu event trước đó
+    -> missing earlier event
 ~~~
 
-Tuy nhiên, điều kiện version liên tiếp chỉ phù hợp khi consumer thực sự cần xử lý tuần tự toàn bộ event của aggregate. Có những consumer chỉ quan tâm trạng thái cuối cùng. Khi đó nó có thể chấp nhận version 8 dù chưa thấy version 7, miễn là event 8 chứa đủ dữ liệu hoặc consumer có thể lấy trạng thái hiện tại từ nguồn phù hợp.
+However, consecutive-version checks only fit when the consumer genuinely needs to process every event of the aggregate sequentially. Some consumers care only about the latest state. In that case, they can accept version 8 without seeing version 7, provided event 8 carries sufficient data or the consumer can fetch current state from an appropriate source.
 
-Do đó version là công cụ để thể hiện thứ tự, còn việc có bắt buộc thứ tự hay không vẫn là quyết định nghiệp vụ và kiến trúc.
+Thus, version is a tool for expressing order, whereas whether strict ordering is mandatory remains a business and architectural decision.
 
-## 6. Khi event đến sai thứ tự
+## 6. When Events Arrive Out of Order
 
-Giả sử Inventory nhận:
+Suppose Inventory receives:
 
 ~~~text
 OrderConfirmed v3
@@ -201,21 +201,21 @@ OrderPlaced    v1
 OrderCancelled v4
 ~~~
 
-Có ít nhất ba chiến lược.
+There are at least three strategies.
 
-### Bỏ qua thứ tự
+### Ignore Ordering
 
-Consumer xử lý event theo thứ tự nhận. Cách này chỉ phù hợp khi mỗi event độc lập và thứ tự không ảnh hưởng đến bất biến.
+The consumer processes events in arrival order. This only works when each event is independent and order does not affect invariants.
 
-Ví dụ một consumer dùng event để gửi audit log có thể không cần khôi phục trạng thái chính xác của aggregate.
+For example, a consumer writing events to an audit log might not need to reconstruct exact aggregate state.
 
-### Bỏ event cũ
+### Drop Stale Events
 
-Consumer lưu version mới nhất và bỏ event có version nhỏ hơn hoặc bằng version đã xử lý.
+The consumer stores the latest version and ignores events whose version is less than or equal to the processed version.
 
-Điều này phù hợp với projection mà mục tiêu là phản ánh trạng thái mới nhất.
+This suits projections whose goal is reflecting the latest state.
 
-Ví dụ:
+Example:
 
 ~~~text
 lastVersion = 5
@@ -224,18 +224,18 @@ incomingVersion = 3
 => ignore
 ~~~
 
-Không nên dùng cách này nếu version 3 chứa một side effect bắt buộc phải xảy ra riêng và version 5 không thể thay thế nó.
+Do not use this approach if version 3 carries a mandatory side effect that must happen independently and version 5 cannot supersede it.
 
-### Chờ event bị thiếu
+### Wait for Missing Events
 
-Nếu nhận version 5 trong khi đang ở version 3, consumer có thể lưu version 5 vào vùng pending:
+If receiving version 5 while at version 3, the consumer can store version 5 in a pending buffer:
 
 ~~~text
 lastVersion = 3
 pending = {4, 5}
 ~~~
 
-Khi version 4 tới:
+When version 4 arrives:
 
 ~~~text
 apply v4
@@ -243,13 +243,13 @@ apply v5
 lastVersion = 5
 ~~~
 
-Nếu version 4 không tới trong thời gian cho phép, consumer có thể retry, yêu cầu replay, đọc lại trạng thái từ nguồn, hoặc đưa trường hợp vào dead-letter workflow.
+If version 4 does not arrive within an allowed window, the consumer can retry, request a replay, re-read state from the source, or route the case to a dead-letter workflow.
 
-## 7. Không phải event nào cũng cần được xử lý tuần tự
+## 7. Not Every Event Needs Sequential Processing
 
-Một sai lầm phổ biến là áp dụng ordering toàn hệ thống chỉ vì một số aggregate cần ordering.
+A common mistake is enforcing system-wide ordering just because a single aggregate needs ordering.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order-123:
@@ -259,63 +259,63 @@ Order-456:
   v1 -> v2
 ~~~
 
-Thông thường chỉ cần bảo vệ thứ tự trong phạm vi aggregate có quan hệ nhân quả. Event của Order-123 không cần chặn event của Order-456.
+Typically, ordering only needs to be preserved within a causally related aggregate. Events for `Order-123` do not need to block events for `Order-456`.
 
-Nếu broker hỗ trợ partition key, có thể dùng aggregateId làm partition key để các event của cùng aggregate đi vào cùng một partition:
+If the broker supports partition keys, `aggregateId` can be used as the partition key so events for the same aggregate land in the same partition:
 
 ~~~text
 partition key = orderId
 ~~~
 
-Điều này có thể giúp producer giữ thứ tự publish trong partition, nhưng không loại bỏ hoàn toàn nhu cầu idempotency. Consumer vẫn phải chịu được retry, redelivery và các tình huống phục hồi.
+This helps producers preserve publish order per partition, though it does not eliminate idempotency requirements. Consumers must still tolerate retries, redeliveries, and recovery scenarios.
 
-## 8. Event đến muộn không nhất thiết là event sai
+## 8. Late Events Are Not Necessarily Invalid Events
 
-Event có occurredAt cũ nhưng được xử lý ở thời điểm hiện tại vẫn có thể hoàn toàn hợp lệ.
+An event with an old `occurredAt` processed at the present time can still be completely valid.
 
-Ví dụ:
-
-~~~text
-10:00  OrderCancelled xảy ra
-10:01  PaymentRefundRequested được tạo
-10:05  Payment context mới nhận OrderCancelled
-~~~
-
-OrderCancelled đến sau năm phút không có nghĩa event đã hết hạn. Consumer phải phân biệt:
-
-- thời điểm nghiệp vụ xảy ra;
-- thời điểm message được publish;
-- thời điểm message được broker giao;
-- thời điểm consumer xử lý.
-
-Một envelope tốt có thể chứa cả occurredAt và metadata phục vụ tracing. Consumer không nên dùng thời gian nhận làm bằng chứng rằng event mới hơn event khác nếu nghiệp vụ yêu cầu thứ tự.
-
-## 9. Event muộn và cửa sổ xử lý
-
-Có những bài toán chấp nhận dữ liệu muộn trong một khoảng thời gian xác định. Ví dụ một reporting context tổng hợp doanh thu theo ngày có thể cho phép dữ liệu của ngày hôm qua cập nhật thêm trong vài phút.
-
-Khi đó cần định nghĩa một processing window:
+Example:
 
 ~~~text
-Ngày nghiệp vụ: 2026-11-18
-Cho phép event muộn: 30 phút
-Đóng sổ: 2026-11-19 00:30
+10:00  OrderCancelled occurs
+10:01  PaymentRefundRequested created
+10:05  Payment context receives OrderCancelled
 ~~~
 
-Sau khi đóng sổ, event đến muộn có thể:
+`OrderCancelled` arriving five minutes later does not mean the event expired. Consumers must distinguish:
 
-1. cập nhật correction;
-2. tạo adjustment;
-3. đưa vào quy trình đối soát;
-4. bị từ chối nếu nghiệp vụ thực sự không cho phép thay đổi.
+- when the business event occurred;
+- when the message was published;
+- when the message was delivered by the broker;
+- when the consumer processed it.
 
-Không nên dùng một timeout kỹ thuật để tự quyết định chính sách nghiệp vụ. Cửa sổ chấp nhận event muộn phải xuất phát từ yêu cầu của domain.
+A good envelope includes both `occurredAt` and tracing metadata. Consumers should not use arrival time as proof that one event is newer than another when the business requires ordering.
 
-## 10. Snapshot và trạng thái hiện tại
+## 9. Late Events and Processing Windows
 
-Một consumer gặp event version 12 trong khi đang ở version 8 có thể không nhất thiết phải replay version 9, 10 và 11 nếu domain cho phép lấy trạng thái hiện tại từ một nguồn đáng tin cậy.
+Some problems accept late data within a defined window. For example, a reporting context aggregating daily revenue might allow yesterday's data to update for a few extra minutes.
 
-Ví dụ:
+In that case, define a processing window:
+
+~~~text
+Business date: 2026-11-18
+Late-event grace period: 30 minutes
+Book close: 2026-11-19 00:30
+~~~
+
+After book close, late-arriving events may:
+
+1. apply a correction;
+2. create an adjustment entry;
+3. enter a reconciliation workflow;
+4. be rejected if the business strictly disallows changes.
+
+Do not use an arbitrary technical timeout to dictate business policy. Late-event acceptance windows must come from domain requirements.
+
+## 10. Snapshots and Current State
+
+A consumer encountering event version 12 while at version 8 might not need to replay versions 9, 10, and 11 if the domain permits fetching current state from a trusted source.
+
+Example:
 
 ~~~text
 Event stream
@@ -324,20 +324,20 @@ v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12
                   consumer
 ~~~
 
-Consumer có thể:
+The consumer can:
 
 ~~~text
-1. phát hiện gap 9..11
-2. yêu cầu snapshot hoặc current state
-3. cập nhật projection
-4. ghi nhận lastVersion = 12
+1. detect gap 9..11
+2. request snapshot or current state
+3. update projection
+4. record lastVersion = 12
 ~~~
 
-Điều này phù hợp với read model cần trạng thái hiện tại. Nó không phù hợp nếu mỗi event có một side effect riêng không thể tái tạo từ trạng thái cuối.
+This fits read models needing current state. It does not fit if each event triggers a distinct side effect that cannot be reconstructed from final state.
 
-## 11. Inbox kết hợp với version check
+## 11. Combining Inbox with Version Checks
 
-Trong nhiều hệ thống, một consumer cần cả hai lớp bảo vệ:
+In many systems, a consumer needs both layers of protection:
 
 ~~~text
                  +----------------+
@@ -355,19 +355,19 @@ message -------->| Inbox / dedup  |
                  +----------------+
 ~~~
 
-Inbox trả lời:
+The Inbox answers:
 
-> Đây có phải cùng một message đã xử lý rồi không?
+> Is this the exact same message already processed?
 
-Version check trả lời:
+The Version check answers:
 
-> Message này có phù hợp với trạng thái phiên bản hiện tại của aggregate không?
+> Does this message match the aggregate's current version state?
 
-Hai câu hỏi khác nhau. Một event mới có thể không duplicate nhưng vẫn đến sai thứ tự. Một event đúng thứ tự có thể vẫn được broker giao lại.
+These are two distinct questions. A new event may be non-duplicate yet arrive out of order. An in-order event may still be redelivered by the broker.
 
-## 12. Mẫu xử lý consumer trong Java
+## 12. Consumer Pattern in Java
 
-Một consumer đơn giản có thể biểu diễn chính sách version như sau:
+A simple consumer can express version policy as follows:
 
 ~~~java
 public final class OrderEventConsumer {
@@ -403,11 +403,11 @@ public final class OrderEventConsumer {
 }
 ~~~
 
-Ví dụ trên chỉ minh họa ý tưởng. Trong hệ thống thực, projection.save và inbox.markProcessed nên có chiến lược transaction phù hợp. Nếu hai thao tác không nguyên tử, retry có thể xảy ra và apply phải được thiết kế để chịu được retry.
+This example illustrates the concept only. In a real system, `projection.save` and `inbox.markProcessed` should follow an appropriate transactional strategy. If the two operations are not atomic, retries may happen and `apply` must be designed to tolerate retries.
 
-## 13. Optimistic concurrency ở phía consumer
+## 13. Consumer-Side Optimistic Concurrency
 
-Version cũng có thể được bảo vệ bằng optimistic concurrency:
+Versions can also be protected with optimistic concurrency:
 
 ~~~sql
 UPDATE order_projection
@@ -417,45 +417,45 @@ WHERE order_id = :orderId
   AND last_version = :expectedVersion;
 ~~~
 
-Nếu số dòng cập nhật bằng 0, có thể đã có consumer khác cập nhật projection trước đó hoặc message không còn đúng version kỳ vọng.
+If zero rows are updated, another consumer may have updated the projection first or the message no longer matches the expected version.
 
-Đây là cách hữu ích khi một partition có thể được xử lý song song hoặc khi nhiều worker cùng truy cập một projection.
+This is useful when a partition can be processed concurrently or when multiple workers access the same projection.
 
-## 14. Retry phải đi cùng idempotency
+## 14. Retries Must Accompany Idempotency
 
-Retry là cơ chế xử lý lỗi tạm thời, không phải cơ chế đảm bảo message chỉ được xử lý một lần.
+Retry handles transient errors; it does not guarantee a message is processed only once.
 
-Một consumer có thể thất bại vì:
+A consumer can fail because of:
 
-- database tạm thời không truy cập được;
-- service downstream timeout;
-- network bị ngắt;
+- temporary database unavailability;
+- downstream service timeout;
+- network interruption;
 - lock contention;
-- deployment hoặc restart.
+- deployment or restart.
 
-Nếu broker retry message, consumer phải giả định rằng message có thể được giao lại sau khi một phần side effect đã thành công.
+If the broker retries the message, the consumer must assume the message may be redelivered after part of the side effect already succeeded.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~text
-1. Gọi Payment Provider: charge thành công
-2. Database timeout
-3. Consumer throw exception
-4. Broker retry
-5. Charge lại
+1. Call Payment Provider: charge succeeds
+2. Database times out
+3. Consumer throws exception
+4. Broker retries
+5. Charged again
 ~~~
 
-Ở đây idempotency phải được thiết kế ở boundary của thao tác thanh toán. Có thể dùng paymentId hoặc idempotency key mà Payment Provider hỗ trợ.
+Here, idempotency must be designed at the boundary of the payment operation. Use a `paymentId` or an idempotency key supported by the Payment Provider.
 
-Nguyên tắc là:
+The principle is:
 
-> Mọi side effect có thể bị retry phải có cách nhận biết hoặc hấp thụ việc retry.
+> Any side effect that can be retried must have a way to detect or absorb retries.
 
-## 15. Dead Letter không phải nơi vứt bỏ nghiệp vụ
+## 15. Dead-Letter Queue Is Not a Business Trash Bin
 
-Khi event không thể xử lý sau một số lần retry, hệ thống có thể đưa message vào Dead Letter Queue. Nhưng DLQ chỉ là cơ chế vận hành; nó không quyết định ý nghĩa nghiệp vụ.
+When an event cannot be processed after several retries, the system can move the message to a Dead Letter Queue (DLQ). However, a DLQ is only an operational mechanism; it does not decide business meaning.
 
-Một workflow tốt có thể là:
+A sound workflow might be:
 
 ~~~text
 Broker
@@ -472,34 +472,34 @@ Consumer
   +-- permanent invalid --------> DLQ + alert
 ~~~
 
-Ví dụ event có schema không hợp lệ có thể cần DLQ và alert. Event version 10 đến trước version 9 thì chưa chắc nên đưa thẳng vào DLQ; có thể chỉ đang thiếu message.
+For example, an event with an invalid schema may belong in the DLQ with an alert. Event version 10 arriving before version 9 should not automatically go straight to the DLQ; it may simply be missing an earlier message.
 
-## 16. Poison message và retry vô hạn
+## 16. Poison Messages and Infinite Retries
 
-Một message luôn thất bại vì dữ liệu sai có thể tạo vòng lặp:
+A message that always fails due to bad data can create a loop:
 
 ~~~text
 consume -> fail -> retry -> fail -> retry -> ...
 ~~~
 
-Retry policy nên có giới hạn và phân biệt lỗi tạm thời với lỗi cố định.
+Retry policies should be bounded and distinguish transient errors from permanent errors.
 
-| Loại lỗi | Cách xử lý |
+| Error Type | Handling |
 |---|---|
-| Timeout database | Retry với backoff |
-| Service downstream unavailable | Retry có giới hạn |
-| Duplicate event | Acknowledge và bỏ qua |
-| Version bị thiếu | Chờ/replay |
-| Schema không hợp lệ | DLQ |
-| Business rule bị vi phạm do dữ liệu | DLQ hoặc workflow nghiệp vụ |
+| Database timeout | Retry with backoff |
+| Downstream service unavailable | Bounded retry |
+| Duplicate event | Acknowledge and ignore |
+| Missing version | Wait/replay |
+| Invalid schema | DLQ |
+| Business rule violated due to data | DLQ or business workflow |
 
-Backoff giúp giảm áp lực lên hệ thống khi downstream đang gặp sự cố. Nhưng backoff không thay thế idempotency.
+Backoff reduces load when downstream systems are struggling. Yet backoff does not replace idempotency.
 
-## 17. Correlation ID và Causation ID
+## 17. Correlation ID and Causation ID
 
-Khi một event gây ra nhiều event khác, việc điều tra duplicate hoặc ordering sẽ dễ hơn nếu message giữ quan hệ nhân quả.
+When one event triggers many others, investigating duplicates or ordering is easier if messages preserve causal relationships.
 
-Ví dụ:
+Example:
 
 ~~~text
 PlaceOrder command
@@ -511,9 +511,9 @@ PlaceOrder command
              +--> PaymentAuthorized event
 ~~~
 
-correlationId có thể nối toàn bộ workflow. causationId cho biết message hiện tại được tạo bởi message nào.
+`correlationId` can tie the entire workflow together. `causationId` identifies which message directly caused the current message.
 
-Điều này không giải quyết ordering, nhưng giúp quan sát và chẩn đoán:
+This does not solve ordering, but helps observability and diagnostics:
 
 ~~~text
 correlationId = checkout-123
@@ -530,17 +530,17 @@ PaymentAuthorized
   causationId = e1
 ~~~
 
-## 18. Phân biệt domain event và integration event
+## 18. Distinguishing Domain Events from Integration Events
 
-Domain event mô tả một sự kiện có ý nghĩa trong một Bounded Context. Integration event là thông điệp được thiết kế để context khác có thể hiểu và sử dụng.
+A domain event describes an occurrence meaningful inside a Bounded Context. An integration event is a message designed for other contexts to understand and consume.
 
-Ví dụ domain model có thể có:
+For instance, the domain model might have:
 
 ~~~text
 OrderConfirmed
 ~~~
 
-Integration contract có thể là:
+The integration contract might be:
 
 ~~~json
 {
@@ -551,13 +551,13 @@ Integration contract có thể là:
 }
 ~~~
 
-Consumer không nên phụ thuộc vào mọi chi tiết nội bộ của aggregate. Contract nên chứa đủ dữ liệu để consumer thực hiện trách nhiệm của nó và duy trì bất biến của context đó.
+Consumers should not depend on all internal aggregate details. Contracts should contain enough data for consumers to fulfill their responsibilities and preserve their own context invariants.
 
-## 19. Không dùng distributed transaction để chữa mọi vấn đề
+## 19. Do Not Use Distributed Transactions to Cure Everything
 
-Khi hai context cần cùng commit một transaction, phản xạ đầu tiên thường là cố gắng mở transaction xuyên qua cả hai context. Điều này làm coupling tăng mạnh và làm giảm lợi ích của bounded context.
+When two contexts must commit changes together, the first instinct is often attempting a transaction across both contexts. This sharply increases coupling and erodes the benefits of bounded contexts.
 
-Một lựa chọn thường phù hợp hơn là:
+A usually better alternative is:
 
 ~~~text
 Context A
@@ -577,13 +577,13 @@ Context B
 Inbox + Domain change
 ~~~
 
-Outbox bảo đảm việc thay đổi dữ liệu và ghi message để publish thuộc cùng local transaction. Inbox giúp consumer xử lý redelivery an toàn. Hai pattern kết hợp tạo thành một đường đi thực tế cho eventual consistency.
+The Outbox ensures data changes and writing the message to publish belong to the same local transaction. The Inbox lets consumers handle redeliveries safely. Together, these two patterns form a practical path for eventual consistency.
 
-## 20. Saga và thông điệp đến không đúng thứ tự
+## 20. Sagas and Out-of-Order Messages
 
-Một quy trình dài qua nhiều context có thể được mô hình hóa bằng Saga hoặc Process Manager. Khi đó ordering không chỉ là vấn đề của một aggregate mà còn là vấn đề của workflow.
+A long-running workflow across multiple contexts can be modeled with a Saga or Process Manager. Ordering then becomes not only a single-aggregate concern, but also a workflow concern.
 
-Ví dụ:
+Example:
 
 ~~~text
 OrderPlaced
@@ -598,13 +598,13 @@ AuthorizePayment
 ConfirmOrder
 ~~~
 
-Nếu PaymentAuthorized đến sau OrderCancelled, Process Manager phải có state riêng để biết workflow đang ở đâu và quyết định phản ứng.
+If `PaymentAuthorized` arrives after `OrderCancelled`, the Process Manager must maintain its own state to know where the workflow stands and decide how to react.
 
-Không nên giả định broker sẽ luôn giao message theo đúng thứ tự business process. Process Manager cần biểu diễn trạng thái workflow và các điều kiện chuyển trạng thái.
+Do not assume the broker will always deliver messages in business-process order. The Process Manager must model workflow states and transition conditions.
 
-## 21. State machine cho workflow
+## 21. Workflow State Machine
 
-Một Process Manager có thể có trạng thái:
+A Process Manager may have states:
 
 ~~~text
 WAITING_FOR_INVENTORY
@@ -613,7 +613,7 @@ COMPLETED
 CANCELLED
 ~~~
 
-Khi event đến:
+When events arrive:
 
 ~~~text
 WAITING_FOR_PAYMENT + PaymentAuthorized
@@ -623,69 +623,69 @@ COMPLETED + PaymentAuthorized duplicate
     -> ignore
 
 CANCELLED + PaymentAuthorized late
-    -> compensation hoặc ignore theo policy
+    -> compensate or ignore per policy
 ~~~
 
-Điểm quan trọng là transition phải được định nghĩa theo nghiệp vụ. Không phải event đến muộn nào cũng là lỗi kỹ thuật.
+The key point is that transitions must be defined according to business rules. Not every late-arriving event is a technical error.
 
-## 22. Command và event có yêu cầu khác nhau
+## 22. Commands and Events Have Different Requirements
 
-Command thường có một người gửi yêu cầu và một nơi chịu trách nhiệm quyết định có thực hiện hay không. Event mô tả điều đã xảy ra.
+A command typically has a requester and a single owner responsible for deciding whether to execute it. An event describes what has already happened.
 
-Với command:
+For commands:
 
 ~~~text
 CancelOrder(commandId=cmd-1, orderId=order-123)
 ~~~
 
-Consumer hoặc application service có thể lưu commandId để bảo đảm cùng command được retry mà không thực hiện hai lần.
+The consumer or application service can store `commandId` to ensure a retried command is not executed twice.
 
-Với event:
+For events:
 
 ~~~text
 OrderCancelled(eventId=evt-1, aggregateVersion=4)
 ~~~
 
-Consumer quan tâm event đã xử lý chưa và event có phù hợp với version hiện tại hay không.
+The consumer cares whether the event has already been processed and whether it fits the current version.
 
-Không nên dùng một trường duy nhất để xử lý mọi loại message.
+Do not rely on a single field to handle every message type.
 
-## 23. Khi nào nên lưu toàn bộ Inbox
+## 23. How Long Should Inbox Records Be Retained?
 
-Inbox không nhất thiết phải tồn tại vĩnh viễn. Retention phụ thuộc vào khả năng replay của hệ thống và thời gian broker có thể redeliver message.
+The Inbox does not necessarily have to live forever. Retention depends on the system's replay capabilities and how long the broker can redeliver messages.
 
-Nếu duplicate có thể xuất hiện sau nhiều ngày do replay, việc xóa Inbox quá sớm có thể khiến consumer xử lý lại side effect.
+If duplicates can reappear days later due to replays, purging the Inbox too early can cause consumers to reapply side effects.
 
-Do đó cần trả lời:
+Therefore, answer:
 
-1. Message có thể được replay trong bao lâu?
-2. Side effect có thể được gọi lại an toàn không?
-3. Business key có cung cấp thêm một lớp idempotency không?
-4. Có cần audit lịch sử xử lý không?
+1. Over what time span can messages be replayed?
+2. Can the side effect be safely invoked again?
+3. Does a business key provide an extra layer of idempotency?
+4. Is a processing audit trail required?
 
-Nếu side effect là tài chính hoặc nghiệp vụ không thể đảo ngược, retention và audit thường cần chặt chẽ hơn.
+If side effects are financial or irreversible business actions, retention and auditing generally must be stricter.
 
-## 24. Khi nào không nên deduplicate bằng thời gian
+## 24. When Not to Deduplicate with Time-Bounded Caches
 
-Một cách dễ nhưng nguy hiểm là lưu eventId trong cache với TTL ngắn:
+An easy but dangerous shortcut is caching `eventId` with a short TTL:
 
 ~~~text
 eventId -> Redis TTL 5 minutes
 ~~~
 
-Nếu broker redeliver sau 6 phút, consumer không còn thấy eventId và có thể thực hiện side effect lần nữa.
+If the broker redelivers after 6 minutes, the consumer no longer sees `eventId` and can execute the side effect again.
 
-TTL chỉ phù hợp khi nghiệp vụ cho phép duplicate sau khoảng thời gian đó hoặc khi side effect đã có idempotency riêng. Với bất biến quan trọng, nên dùng storage và retention dựa trên yêu cầu nghiệp vụ.
+TTL is only suitable when the business tolerates duplicates after that period or when the side effect has its own idempotency. For critical invariants, use storage and retention driven by business requirements.
 
-## 25. Ordering và partitioning
+## 25. Ordering and Partitioning
 
-Nếu broker hỗ trợ partition, một chiến lược phổ biến là:
+If the broker supports partitions, a common strategy is:
 
 ~~~text
 partitionKey = aggregateId
 ~~~
 
-Khi đó:
+Then:
 
 ~~~text
 Order-123 -> partition 4
@@ -693,48 +693,48 @@ Order-456 -> partition 7
 Order-789 -> partition 4
 ~~~
 
-Các event của cùng aggregate có thể được xử lý tuần tự trong partition, trong khi các aggregate khác vẫn chạy song song.
+Events for the same aggregate can be processed sequentially within a partition, while other aggregates still run in parallel.
 
-Nhưng partitioning không đảm bảo mọi thứ:
+Yet partitioning does not guarantee everything:
 
-- retry có thể làm message được giao lại;
-- consumer restart có thể thay đổi thời điểm xử lý;
-- event từ các producer khác nhau có thể không có cùng ordering domain;
-- một workflow có nhiều aggregate vẫn có thể cần Process Manager.
+- retries can cause message redelivery;
+- consumer restarts can shift processing timing;
+- events from different producers may not share the same ordering domain;
+- workflows spanning multiple aggregates may still need a Process Manager.
 
-Vì vậy ordering ở broker chỉ là một phần của thiết kế. Bất biến vẫn phải được bảo vệ ở consumer.
+Thus, broker ordering is only part of the design. Invariants must still be protected in the consumer.
 
-## 26. Multi aggregate không có một version duy nhất
+## 26. Multiple Aggregates Lack a Single Version
 
-Giả sử Payment và Order là hai aggregate độc lập:
+Suppose Payment and Order are two independent aggregates:
 
 ~~~text
 Order v10
 Payment v7
 ~~~
 
-Không có một aggregateVersion chung để nói event nào toàn cục mới hơn. OrderConfirmed và PaymentAuthorized có thể được tạo độc lập.
+There is no shared `aggregateVersion` to say which event is globally newer. `OrderConfirmed` and `PaymentAuthorized` can be produced independently.
 
-Không nên cố ghép hai version thành một thứ tự toàn cục giả tạo. Nếu nghiệp vụ yêu cầu một chuỗi hành động, hãy biểu diễn chuỗi đó bằng workflow hoặc process state.
+Do not try to merge two versions into an artificial global sequence. If the business requires a sequence of actions, represent that sequence using workflow or process state.
 
-## 27. Read model có thể chấp nhận eventual consistency
+## 27. Read Models Can Accept Eventual Consistency
 
-Một trang dashboard có thể hiển thị:
+A dashboard page might display:
 
 ~~~text
-Đơn hàng: Đã xác nhận
-Tồn kho: Đang cập nhật
+Order: Confirmed
+Inventory: Updating
 ~~~
 
-Điều này có thể chấp nhận nếu người dùng được thông báo rõ và thao tác quan trọng vẫn kiểm tra dữ liệu authoritative tại context sở hữu.
+This can be acceptable if users are clearly informed and critical write operations still validate authoritative data at the owning context.
 
-Read model không nên trở thành nguồn sự thật chỉ vì nó cập nhật nhanh hơn. Mỗi context cần biết dữ liệu nào là authoritative và dữ liệu nào chỉ là projection.
+A read model should not become the source of truth merely because it updates quickly. Each context must know which data is authoritative and which is only a projection.
 
-## 28. Khi event bị mất
+## 28. When Events Are Lost
 
-Duplicate và out-of-order thường được nhắc đến nhiều hơn lost message, nhưng consumer cũng cần có cách phát hiện hoặc phục hồi gap.
+Duplicates and out-of-order delivery are mentioned more often than lost messages, yet consumers also need ways to detect or recover from gaps.
 
-Nếu consumer nhận:
+If a consumer receives:
 
 ~~~text
 v1
@@ -742,22 +742,22 @@ v2
 v4
 ~~~
 
-thì lastVersion=4 mà không phát hiện thiếu v3 có thể tạo ra projection sai.
+recording `lastVersion=4` without detecting missing `v3` can leave a corrupted projection.
 
-Các cơ chế phục hồi có thể gồm:
+Recovery mechanisms can include:
 
-- broker retention để replay;
-- event store;
-- snapshot;
-- API đọc trạng thái authoritative;
-- reconciliation job;
-- đối soát định kỳ.
+- broker retention for replays;
+- an event store;
+- snapshots;
+- APIs reading authoritative state;
+- reconciliation jobs;
+- periodic cross-checks.
 
-Một hệ thống đáng tin cậy cần có đường phục hồi khi message bị mất hoặc consumer đã xử lý sai.
+A reliable system needs a recovery path when messages are lost or a consumer misprocesses them.
 
-## 29. Reconciliation là lớp bảo vệ cuối
+## 29. Reconciliation as the Final Safety Net
 
-Không nên giả định mọi consumer đều luôn đúng. Một reconciliation process có thể định kỳ so sánh projection với source of truth:
+Never assume every consumer is always accurate. A reconciliation process can periodically compare projections against the source of truth:
 
 ~~~text
 Authoritative Context
@@ -774,13 +774,13 @@ Mismatch detected
         +--> correction
 ~~~
 
-Reconciliation đặc biệt hữu ích cho các context có dữ liệu quan trọng nhưng không yêu cầu transaction đồng bộ.
+Reconciliation is particularly useful for contexts with important data that do not require synchronous transactions.
 
-## 30. Kiểm thử duplicate, late và out-of-order
+## 30. Testing Duplicate, Late, and Out-of-Order Cases
 
-Một consumer có logic idempotency cần test các tình huống mà happy path không thể chứng minh.
+A consumer with idempotency logic needs tests for scenarios the happy path cannot prove.
 
-Ví dụ:
+Example:
 
 ~~~text
 Given lastVersion = 3
@@ -799,21 +799,21 @@ When v5 arrives
 Then v5 and v6 are applied in valid order
 ~~~
 
-Nên có test riêng cho:
+Separate tests should cover:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Cùng eventId hai lần | Side effect một lần |
-| Hai event khác eventId nhưng cùng business key | Bất biến nghiệp vụ vẫn được bảo vệ |
-| Version cũ | Ignore hoặc xử lý theo policy |
-| Version tương lai | Buffer/retry/reject theo policy |
-| Retry sau DB failure | Không tạo side effect kép |
-| Event schema không hợp lệ | DLQ hoặc error workflow |
-| Consumer restart giữa transaction | Có thể tiếp tục an toàn |
+| Same `eventId` twice | Side effect happens once |
+| Two events with different `eventId`s but same business key | Business invariant remains protected |
+| Old version | Ignored or handled per policy |
+| Future version | Buffered/retried/rejected per policy |
+| Retry after DB failure | No duplicate side effects |
+| Invalid event schema | DLQ or error workflow |
+| Consumer restarts mid-transaction | Can resume safely |
 
-## 31. Một ví dụ đầy đủ
+## 31. A Complete Example
 
-Giả sử Order Management phát:
+Suppose Order Management emits:
 
 ~~~text
 OrderPlaced       v1
@@ -821,7 +821,7 @@ OrderConfirmed    v2
 OrderCancelled    v3
 ~~~
 
-Inventory nhận theo thứ tự:
+Inventory receives in order:
 
 ~~~text
 OrderConfirmed v2
@@ -830,7 +830,7 @@ OrderPlaced v1
 OrderCancelled v3
 ~~~
 
-Consumer có thể xử lý như sau:
+The consumer can handle this as follows:
 
 ~~~text
 v2 arrives
@@ -855,11 +855,11 @@ v3 arrives
   -> lastVersion=3
 ~~~
 
-Nếu cancellation release được gọi tới một service khác, thao tác release cũng phải có idempotency key. Bảo vệ ở Inbox của Inventory không tự động bảo vệ side effect bên ngoài.
+If releasing the reservation calls another service, that release operation must also carry an idempotency key. Inventory's Inbox protection does not automatically protect external side effects.
 
-## 32. Thiết kế message envelope
+## 32. Designing the Message Envelope
 
-Một envelope thực dụng có thể chứa:
+A pragmatic envelope can include:
 
 ~~~text
 eventId
@@ -875,135 +875,135 @@ producer
 payload
 ~~~
 
-Không phải hệ thống nào cũng cần mọi trường. Nhưng những trường này thường trả lời được các câu hỏi vận hành quan trọng:
+Not every system needs all fields. However, these fields typically answer key operational questions:
 
-- Đây là message nào?
-- Nó thuộc aggregate nào?
-- Phiên bản nghiệp vụ nào?
-- Nó xảy ra khi nào?
-- Nó được tạo bởi message nào?
-- Nó thuộc workflow nào?
-- Producer nào phát ra?
+- Which message is this?
+- Which aggregate does it belong to?
+- Which business version?
+- When did it occur?
+- Which message caused it?
+- Which workflow does it belong to?
+- Which producer emitted it?
 
-## 33. Chọn chiến lược theo loại consumer
+## 33. Choosing a Strategy by Consumer Type
 
-Không có một chiến lược ordering chung cho mọi consumer.
+There is no single ordering strategy for every consumer.
 
-| Consumer | Thường cần gì |
+| Consumer | Typical Needs |
 |---|---|
-| Audit log | Có thể chấp nhận out-of-order |
-| Search index | Thường cần trạng thái cuối |
-| Projection UI | Version check và bỏ event cũ |
-| Inventory reservation | Idempotency + bất biến + ordering theo aggregate nếu cần |
-| Payment | Idempotency business key rất quan trọng |
-| Analytics | Có thể cần event-time và xử lý late event |
+| Audit log | Can tolerate out-of-order |
+| Search index | Usually needs latest state |
+| UI projection | Version check and drop stale events |
+| Inventory reservation | Idempotency + invariants + per-aggregate ordering if needed |
+| Payment | Business-key idempotency is critical |
+| Analytics | May need event-time and late-event handling |
 | Process Manager | State machine + correlation + compensation |
 
-Thiết kế consumer từ trách nhiệm domain giúp tránh việc áp dụng một cơ chế nặng cho mọi nơi.
+Designing consumers from domain responsibilities prevents applying one heavy mechanism everywhere.
 
-## 34. Quy trình thiết kế
+## 34. Design Process
 
-Khi một Bounded Context tiêu thụ event từ context khác, có thể đi theo quy trình:
+When a Bounded Context consumes events from another context, follow this process:
 
 ~~~text
-1. Xác định source of truth
+1. Identify source of truth
         |
-2. Xác định bất biến của consumer
+2. Identify consumer invariants
         |
-3. Xác định event có cần ordering không
+3. Determine if events require ordering
         |
-4. Chọn identity: eventId, businessId, aggregateVersion
+4. Choose identities: eventId, businessId, aggregateVersion
         |
-5. Thiết kế inbox/dedup
+5. Design inbox/dedup
         |
-6. Thiết kế xử lý gap và event muộn
+6. Design gap and late-event handling
         |
-7. Thiết kế retry và DLQ
+7. Design retries and DLQ
         |
-8. Thiết kế replay/reconciliation
+8. Design replay/reconciliation
         |
-9. Kiểm thử duplicate + late + out-of-order
+9. Test duplicate + late + out-of-order
         |
-10. Quan sát và đo lường production
+10. Observe and measure in production
 ~~~
 
-## 35. Các chỉ số vận hành nên theo dõi
+## 35. Operational Metrics to Monitor
 
-Khi message consistency quan trọng, metrics nên phản ánh cả độ trễ và lỗi ordering:
+When message consistency matters, metrics should reflect both latency and ordering errors:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Consumer lag | Consumer đang chậm bao nhiêu |
-| Duplicate rate | Có bao nhiêu message bị giao lại |
-| Gap count | Có bao nhiêu aggregate đang thiếu version |
-| Pending event count | Có bao nhiêu event đang chờ event trước |
-| DLQ count | Có bao nhiêu message không xử lý được |
-| Processing latency | Event mất bao lâu từ nhận đến commit |
-| Replay count | Có bao nhiêu lần phải phục hồi |
+| Consumer lag | How far behind the consumer is |
+| Duplicate rate | How many messages are redelivered |
+| Gap count | How many aggregates are missing versions |
+| Pending event count | How many events are waiting for earlier events |
+| DLQ count | How many messages could not be processed |
+| Processing latency | How long an event takes from receipt to commit |
+| Replay count | How many times recovery replays occurred |
 
-Các metric này giúp phân biệt lỗi ứng dụng với đặc tính bình thường của hệ thống phân tán.
+These metrics help distinguish application bugs from normal distributed-system behavior.
 
-## 36. Những sai lầm thường gặp
+## 36. Common Mistakes
 
-### Chỉ dùng timestamp để quyết định mới/cũ
+### Using Only Timestamps to Decide Newer vs. Older
 
-Clock và delivery delay khiến timestamp nhận không phản ánh thứ tự nghiệp vụ.
+Clock skew and delivery delays mean arrival timestamps do not reflect business order.
 
-### Chỉ deduplicate bằng eventId
+### Deduplicating Only by `eventId`
 
-Điều này không bảo vệ business key hoặc side effect được tạo từ hai event khác nhau.
+This fails to protect business keys or side effects triggered by two distinct events.
 
-### Cho rằng broker exactly-once giải quyết toàn bộ
+### Assuming Broker Exactly-Once Solves Everything
 
-Exactly-once ở một lớp vận chuyển không tự động làm cho side effect bên ngoài idempotent.
+Exactly-once at one transport layer does not automatically make external side effects idempotent.
 
-### Đưa mọi out-of-order event vào DLQ
+### Sending Every Out-of-Order Event to the DLQ
 
-Event đến sớm có thể chỉ đang chờ event trước đó.
+An early-arriving event may simply be waiting for a preceding event.
 
-### Retry vô hạn
+### Infinite Retries
 
-Poison message có thể làm consumer bị kẹt và che khuất các message hợp lệ.
+Poison messages can stall consumers and obscure valid messages.
 
-### Ép tất cả context dùng một transaction
+### Forcing All Contexts into One Transaction
 
-Điều này làm mất ranh giới ownership và tăng coupling giữa context.
+This breaks ownership boundaries and increases coupling between contexts.
 
-### Không có replay hoặc reconciliation
+### Lacking Replay or Reconciliation
 
-Khi projection sai, hệ thống không có cách phục hồi đáng tin cậy.
+When projections drift, the system has no reliable recovery mechanism.
 
-### Không xác định source of truth
+### Failing to Identify the Source of Truth
 
-Khi dữ liệu giữa hai context khác nhau, không biết context nào authoritative sẽ khiến việc sửa sai trở thành tranh luận thay vì quy tắc rõ ràng.
+When data diverges between two contexts, not knowing which context is authoritative turns repair into a debate rather than an explicit rule.
 
 ## 37. Checklist
 
-Trước khi đưa một integration flow vào production, hãy trả lời:
+Before deploying an integration flow to production, answer:
 
-- Event có eventId ổn định không?
-- Event có identity của aggregate hoặc business operation cần thiết không?
-- Consumer có idempotent không?
-- Duplicate có thể xuất hiện sau thời gian bao lâu?
-- Inbox có retention phù hợp không?
-- Event có cần xử lý đúng thứ tự không?
-- Nếu cần ordering, ordering được xác định bằng gì?
-- Consumer làm gì khi gặp gap?
-- Consumer làm gì khi event đến muộn?
-- Event cũ có thể bỏ qua không?
-- Side effect bên ngoài có idempotency riêng không?
-- Retry có backoff và giới hạn không?
-- Poison message được xử lý thế nào?
-- DLQ có quy trình xử lý không?
-- Có replay hoặc reconciliation không?
-- Projection có source of truth rõ ràng không?
-- Có metrics cho lag, duplicate, gap và DLQ không?
-- Test có bao phủ duplicate, retry, late và out-of-order không?
+- Does the event have a stable `eventId`?
+- Does the event carry the required aggregate or business operation identity?
+- Is the consumer idempotent?
+- After how long can duplicates still appear?
+- Does the Inbox have adequate retention?
+- Must events be processed in exact order?
+- If ordering is required, how is order defined?
+- What does the consumer do upon encountering a gap?
+- What does the consumer do when an event arrives late?
+- Can stale events be ignored?
+- Do external side effects have their own idempotency?
+- Do retries have backoff and limits?
+- How are poison messages handled?
+- Is there a DLQ handling procedure?
+- Are replay or reconciliation in place?
+- Do projections have a clear source of truth?
+- Are metrics tracked for lag, duplicates, gaps, and DLQs?
+- Do tests cover duplicates, retries, late delivery, and out-of-order messages?
 
-## 38. Kết luận
+## 38. Conclusion
 
-Nhất quán liên ngữ cảnh là bài toán quản lý bất biến và trách nhiệm giữa các Bounded Context trong một hệ thống phân tán. Message có thể lặp, đến muộn hoặc sai thứ tự vì retry, broker, partition, consumer restart và nhiều nguyên nhân vận hành khác. Thiết kế tốt bắt đầu từ yêu cầu nghiệp vụ: context nào sở hữu sự thật, bất biến nào cần bảo vệ và mức nhất quán nào đủ cho use case.
+Cross-context consistency is the problem of managing invariants and responsibilities between Bounded Contexts in a distributed system. Messages can duplicate, arrive late, or arrive out of order due to retries, brokers, partitions, consumer restarts, and many operational factors. Good design starts from business requirements: which context owns the truth, which invariants must be protected, and what level of consistency suffices for the use case.
 
-Từ đó, eventId và Inbox xử lý redelivery; business key bảo vệ những nghiệp vụ phải thực hiện một lần; aggregate version giúp phát hiện event cũ hoặc gap; buffering, replay và snapshot xử lý trường hợp thiếu thứ tự; retry và DLQ tạo đường phục hồi; reconciliation giúp sửa projection khi có sai lệch. Các cơ chế này nên được kết hợp theo trách nhiệm của từng consumer thay vì áp dụng một chính sách giống nhau cho toàn hệ thống.
+From there, `eventId` and Inbox handle redelivery; business keys protect operations that must execute once; aggregate versions detect stale events or gaps; buffering, replays, and snapshots handle missing order; retries and DLQs provide recovery paths; reconciliation repairs drifted projections. These mechanisms should be combined according to each consumer's responsibilities rather than applying a uniform policy across the entire system.
 
-Mục tiêu cuối cùng là để mỗi Bounded Context có thể tiến hóa độc lập nhưng vẫn giữ được các cam kết nghiệp vụ cần thiết khi giao tiếp với những context khác.
+The ultimate goal is allowing each Bounded Context to evolve independently while upholding necessary business commitments when communicating with other contexts.

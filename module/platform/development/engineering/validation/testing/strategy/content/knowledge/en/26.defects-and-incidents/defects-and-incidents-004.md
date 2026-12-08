@@ -1,422 +1,422 @@
-# Tổ chức đánh giá lỗi với các bên có quyền quyết định
+# Organizing Defect Reviews with Decision Makers
 
-## 1. Vì sao cần tổ chức đánh giá lỗi?
+## 1. Why Organize Defect Reviews?
 
-Một lỗi phần mềm hiếm khi chỉ liên quan đến người tìm thấy lỗi hoặc người viết đoạn mã gây ra lỗi. Việc đánh giá có thể cần thông tin từ kiểm thử, phát triển, chủ sở hữu dịch vụ, chuyên gia nghiệp vụ, vận hành, bảo mật, dữ liệu, hỗ trợ khách hàng và người có quyền quyết định phát hành. Nếu thiếu đúng bên liên quan, nhóm có thể đánh giá sai tác động, chọn mức ưu tiên không phù hợp, trì hoãn xử lý rủi ro hoặc đưa ra quyết định mà không ai có thẩm quyền chịu trách nhiệm.
+A software defect rarely involves only the person who found it or the person who wrote the code that caused it. Evaluation may require input from testing, development, service owners, domain experts, operations, security, data, customer support, and release authorities. Without the right stakeholders, the team may misjudge impact, choose inappropriate priorities, delay risk remediation, or make decisions with no accountable authority.
 
-**Đánh giá lỗi (defect review)** là hoạt động xem xét có cấu trúc một lỗi hoặc nhóm lỗi để xác nhận thông tin, hiểu tác động, xác định mức độ nghiêm trọng, quyết định ưu tiên và cách xử lý, giao owner cùng thời hạn, đồng thời xác định liệu lỗi có ảnh hưởng đến phát hành hoặc vận hành hay không. Hoạt động này có thể diễn ra trong buổi triage định kỳ, cuộc họp release readiness hoặc một phiên đánh giá khẩn cấp.
+A **defect review** is a structured examination of a defect or group of defects to confirm details, understand impact, determine severity, decide priority and handling approach, assign an owner and deadline, and assess whether the defect affects release or operations. This activity may occur in a regular triage session, a release readiness meeting, or an emergency review.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, tổ chức đánh giá lỗi cần bảo đảm ba điều:
+Within **VALIDATION_TESTING_STRATEGY**, organizing defect reviews must ensure three things:
 
-- Quyết định dựa trên bằng chứng và hiểu biết phù hợp, không chỉ dựa trên chức danh hoặc ý kiến lớn tiếng nhất.
-- Người tham gia có đúng quyền hạn để quyết định nội dung thuộc phạm vi của họ.
-- Mỗi kết luận tạo ra hành động có owner, thời hạn và điều kiện hoàn tất.
+- Decisions rest on evidence and appropriate expertise, not merely job titles or the loudest voice.
+- Participants hold the right authority to decide matters within their scope.
+- Every conclusion produces an action with an owner, deadline, and completion criteria.
 
-Không phải lỗi nào cũng cần một cuộc họp đông người. Lỗi nhỏ, dễ tái hiện và nằm trong quyền xử lý của một nhóm có thể được giải quyết qua quy trình thông thường. Lỗi có tác động liên dịch vụ, ảnh hưởng dữ liệu, bảo mật, khách hàng hoặc quyết định phát hành cần tập hợp đúng chuyên gia và người có thẩm quyền. Mục tiêu là có quyết định đúng lúc, đủ căn cứ và có thể truy xuất.
+Not every defect requires a crowded meeting. Small, easily reproducible defects within one team's remit can be handled through normal workflows. Defects with cross-service impact, data, security, customer, or release-decision effects require bringing together the right specialists and decision makers. The goal is timely, well-grounded, traceable decisions.
 
-## 2. Phân biệt defect review, triage và incident review
+## 2. Distinguishing Defect Review, Triage, and Incident Review
 
-Các hoạt động có liên quan nhưng trả lời những câu hỏi khác nhau:
+Related activities answer different questions:
 
-| Hoạt động | Câu hỏi chính | Kết quả thường có |
+| Activity | Primary Question | Typical Output |
 |---|---|---|
-| Defect triage | Lỗi có hợp lệ không, thuộc phạm vi nào, mức độ và ưu tiên ra sao, ai xử lý? | Phân loại, severity/priority, owner, trạng thái và hạn |
-| Defect review | Các bên có trách nhiệm đã hiểu bằng chứng, tác động và phương án xử lý chưa? | Quyết định sửa, hoãn, loại bỏ, chấp nhận rủi ro hoặc điều tra thêm |
-| Incident response | Dịch vụ đang bị ảnh hưởng thế nào và cần làm gì để khôi phục? | Giảm tác động, khôi phục dịch vụ, thông tin liên lạc và điều phối xử lý |
-| Incident/post-incident review | Vì sao sự cố xảy ra, phản ứng có hiệu quả không và cần cải thiện điều gì? | Nguyên nhân, bài học, hành động phòng ngừa và theo dõi |
-| Change/release review | Thay đổi có đủ bằng chứng và đáp ứng điều kiện chuyển bước không? | Quyết định phát hành, điều kiện, ngoại lệ hoặc hoãn |
+| Defect triage | Is the defect valid, what is its scope, severity, priority, and who handles it? | Classification, severity/priority, owner, status, and due date |
+| Defect review | Have accountable parties understood the evidence, impact, and handling options? | Decision to fix, defer, reject, accept risk, or investigate further |
+| Incident response | How is the service impacted right now and what restores it? | Impact mitigation, service recovery, communications, and response coordination |
+| Incident/post-incident review | Why did the incident happen, how effective was response, and what must improve? | Root causes, lessons, preventive actions, and tracking |
+| Change/release review | Does the change have sufficient evidence and meet promotion criteria? | Release decision, conditions, exceptions, or hold |
 
-Defect review không thay thế incident response. Khi hệ thống đang gây tác động cho người dùng, ưu tiên trước hết là giảm thiểu và khôi phục dịch vụ; điều tra nguyên nhân sâu có thể tiếp tục sau. Ngược lại, một lỗi được phát hiện trong kiểm thử trước phát hành có thể cần defect review và release decision nhưng chưa phải incident đang diễn ra.
+Defect review does not replace incident response. When the system is actively harming users, the first priority is mitigation and service restoration; deep root-cause investigation can follow. Conversely, a defect found in pre-release testing may require defect review and a release decision without being an active incident.
 
-Một lỗi có thể đi qua nhiều hoạt động. Ví dụ, một defect gây sai số dư được phát hiện trong sản xuất sẽ được xử lý qua incident response; sau khi ổn định, nhóm thực hiện post-incident review, mở defect để theo dõi sửa lỗi gốc và bổ sung kiểm thử hồi quy.
+A single defect can pass through multiple activities. For example, a defect causing wrong balances detected in production goes through incident response; once stable, the team holds a post-incident review, opens a defect to track fixing the root cause, and adds regression tests.
 
-## 3. Khi nào cần tổ chức defect review?
+## 3. When Should a Defect Review Be Organized?
 
-Chọn hình thức đánh giá theo mức độ ảnh hưởng, độ bất định và phạm vi quyết định.
+Choose the review format based on impact, uncertainty, and decision scope.
 
-### 3.1. Xử lý trong nhóm
+### 3.1. Within-Team Handling
 
-Phù hợp khi lỗi:
+Appropriate when the defect:
 
-- Có phạm vi trong một thành phần do một nhóm sở hữu.
-- Tác động thấp, đã hiểu rõ và không ảnh hưởng điều kiện phát hành.
-- Có cách tái hiện và phương án sửa rõ.
-- Không cần quyết định từ domain, security, operations hoặc nhóm phụ thuộc.
+- Falls within one component owned by a single team.
+- Has low impact, is well understood, and does not affect release criteria.
+- Has clear reproduction steps and fix path.
+- Needs no decisions from domain, security, operations, or dependent teams.
 
-Nhóm vẫn cần ghi nhận kết luận, owner và trạng thái trong hệ thống quản lý lỗi. Không nên bỏ qua việc lưu bằng chứng chỉ vì không tổ chức cuộc họp.
+The team must still record the conclusion, owner, and status in the defect tracker. Do not skip saving evidence simply because no meeting was held.
 
-### 3.2. Triage liên nhóm
+### 3.2. Cross-Team Triage
 
-Cần khi lỗi:
+Needed when the defect:
 
-- Đi qua nhiều dịch vụ hoặc nhóm sở hữu.
-- Liên quan contract, dữ liệu dùng chung hoặc thay đổi phụ thuộc.
-- Có tác động đến hành trình nghiệp vụ mà một nhóm không thể tự đánh giá.
-- Cần thống nhất ưu tiên hoặc kế hoạch sửa giữa provider và consumer.
-- Có nguyên nhân chưa rõ giữa sản phẩm, dữ liệu, môi trường và hạ tầng.
+- Spans multiple services or owning teams.
+- Involves contracts, shared data, or dependency changes.
+- Affects a business journey that one team cannot evaluate alone.
+- Requires aligning priority or fix plans between provider and consumer.
+- Has an unclear cause across product, data, environment, and infrastructure.
 
-### 3.3. Đánh giá có người quyết định phát hành
+### 3.3. Review with Release Decision Makers
 
-Cần khi lỗi:
+Needed when the defect:
 
-- Có thể làm thay đổi quyết định release hoặc rollout.
-- Ảnh hưởng đến chức năng trọng yếu, doanh thu, dữ liệu hoặc cam kết dịch vụ.
-- Chưa thể sửa trước hạn nhưng cần cân nhắc ngoại lệ.
-- Có rủi ro còn lại cần người có thẩm quyền chấp thuận.
-- Có tranh chấp về mức độ, phạm vi hoặc chấp nhận rủi ro.
+- Could alter a release or rollout decision.
+- Affects critical functionality, revenue, data, or service commitments.
+- Cannot be fixed before the deadline and requires exception consideration.
+- Leaves residual risk requiring authorized sign-off.
+- Involves disagreement over severity, scope, or risk acceptance.
 
-### 3.4. Đánh giá khẩn cấp
+### 3.4. Emergency Review
 
-Với lỗi đang gây tác động lớn, không chờ lịch triage định kỳ. Kích hoạt incident process hoặc escalation theo chính sách, gọi đúng người có quyền điều phối và ra quyết định. Defect record có thể được cập nhật sau khi hành động khẩn cấp đã bắt đầu, nhưng cần bảo toàn mốc thời gian và quyết định.
+For defects causing major active impact, do not wait for scheduled triage. Trigger the incident process or escalation per policy, pulling in the right coordinators and decision makers. The defect record can be updated after emergency actions begin, but timelines and decisions must be preserved.
 
-## 4. Thành phần tham gia và quyền hạn
+## 4. Participants and Authority
 
-Không cần mời tất cả vai trò vào mọi buổi đánh giá. Chọn người dựa trên thông tin họ nắm giữ và quyền quyết định cần thiết.
+No need to invite every role to every review. Select people based on the information they hold and the decision authority required.
 
-| Vai trò | Đóng góp trong đánh giá lỗi | Quyền hoặc trách nhiệm thường có |
+| Role | Contribution in Defect Review | Typical Authority or Responsibility |
 |---|---|---|
-| Facilitator/triage lead | Điều phối, giữ phạm vi, xác nhận quyết định và action | Bảo đảm quy trình rõ; không tự quyết mọi vấn đề chuyên môn |
-| Reporter/tester | Mô tả điều kiện phát hiện, bước tái hiện, expected/actual result và evidence | Làm rõ bằng chứng, bổ sung bước tái hiện |
-| Developer/component owner | Phân tích mã, nguyên nhân kỹ thuật, độ phức tạp và phương án sửa | Chịu trách nhiệm xử lý trong thành phần được giao |
-| Service owner | Đánh giá tác động dịch vụ, dependency và rủi ro còn lại | Chịu trách nhiệm chất lượng và kế hoạch xử lý của service |
-| Product/business owner | Giải thích quy tắc nghiệp vụ, người dùng bị ảnh hưởng và giá trị ưu tiên | Quyết định ưu tiên nghiệp vụ trong phạm vi được giao |
-| Test lead/QA owner | Đánh giá mức bao phủ, khả năng tái hiện, regression impact và kiểm thử xác minh | Đề xuất test bổ sung và tiêu chí đóng |
-| Operations/SRE | Đánh giá tác động vận hành, metric, khả năng giảm thiểu và khôi phục | Điều phối hoặc tư vấn hành động vận hành theo quyền hạn |
-| Security/privacy specialist | Đánh giá rủi ro bảo mật, quyền riêng tư và nghĩa vụ chuyên môn | Quyết định hoặc tư vấn theo policy chuyên môn |
-| Data owner/DB specialist | Đánh giá tính toàn vẹn, migration, khôi phục và đối soát dữ liệu | Xác nhận rủi ro và biện pháp dữ liệu |
-| Support/customer representative | Cung cấp tín hiệu khách hàng, tần suất và mức độ ảnh hưởng thực tế | Thông tin tác động và nhu cầu truyền thông |
-| Release authority | Cân nhắc readiness, ngoại lệ và điều kiện phát hành | Quyết định release trong phạm vi được ủy quyền |
+| Facilitator/triage lead | Facilitates, keeps scope, confirms decisions and actions | Ensures clear process; does not unilaterally decide specialist topics |
+| Reporter/tester | Describes detection conditions, reproduction steps, expected/actual results, and evidence | Clarifies evidence and supplements reproduction steps |
+| Developer/component owner | Analyzes code, technical cause, complexity, and fix options | Accountable for remediation in assigned component |
+| Service owner | Assesses service impact, dependencies, and residual risk | Accountable for service quality and remediation plan |
+| Product/business owner | Explains business rules, affected users, and priority value | Decides business priority within delegated scope |
+| Test lead/QA owner | Assesses coverage, reproducibility, regression impact, and verification testing | Proposes additional tests and closure criteria |
+| Operations/SRE | Assesses operational impact, metrics, mitigation, and recovery capability | Coordinates or advises operational actions per authority |
+| Security/privacy specialist | Assesses security, privacy risks, and specialist obligations | Decides or advises per specialist policy |
+| Data owner/DB specialist | Assesses integrity, migration, recovery, and data reconciliation | Confirms data risks and data actions |
+| Support/customer representative | Provides customer signals, frequency, and real-world impact | Informs impact and communication needs |
+| Release authority | Weighs readiness, exceptions, and release conditions | Makes release decisions within delegated authority |
 
-### 4.1. Người cần có mặt để ra quyết định
+### 4.1. Who Must Attend to Make Decisions
 
-Trước buổi review, xác định loại quyết định cần đưa ra. Nếu cần quyết định ưu tiên nghiệp vụ, phải có product/business owner hoặc người được ủy quyền. Nếu cần chấp thuận rủi ro bảo mật, phải có người có thẩm quyền bảo mật theo policy. Nếu lỗi ảnh hưởng release, release authority cần nhận kết luận hoặc tham gia trực tiếp tùy quy trình.
+Before the review, identify what type of decision is needed. If a business priority decision is needed, the product/business owner or delegate must attend. If security risk acceptance is needed, an authorized security role per policy must participate. If the defect affects release, the release authority must receive the conclusion or attend directly depending on workflow.
 
-Không nên kết thúc bằng câu “các bên đồng ý” nếu không rõ ai chịu trách nhiệm cuối cùng. Có thể có nhiều người được tham vấn, nhưng quyền quyết định cuối cùng phải gắn với vai trò cụ thể.
+Never end with "everyone agreed" if it is unclear who bears final accountability. Many people may be consulted, but final decision authority must attach to a specific role.
 
-### 4.2. Người không cần tham gia trực tiếp
+### 4.2. Who Does Not Need to Attend Live
 
-Những người chỉ cần biết kết quả có thể nhận biên bản hoặc thông báo sau buổi review. Giảm số người tham dự giúp cuộc họp tập trung và không biến việc đánh giá thành một buổi cập nhật trạng thái dài. Người có thông tin chuyên môn quan trọng nhưng không thể dự có thể gửi nhận xét trước hoặc chỉ định đại diện có thẩm quyền phù hợp.
+People who only need to know the outcome can receive minutes or notifications afterward. Limiting attendees keeps meetings focused and avoids turning reviews into long status updates. Someone with critical expertise who cannot attend may send comments beforehand or designate an authorized delegate.
 
-## 5. Chuẩn bị thông tin trước buổi review
+## 5. Preparing Information Before the Review
 
-Một buổi review hiệu quả bắt đầu từ defect record đủ chất lượng. Facilitator cần yêu cầu người báo cáo chuẩn bị:
+An effective review starts with a quality defect record. The facilitator should ask the reporter to prepare:
 
-- Defect ID, tiêu đề ngắn và trạng thái hiện tại.
-- Build, commit, phiên bản dịch vụ và môi trường phát hiện.
-- Thời điểm, tần suất và điều kiện xảy ra.
-- Bước tái hiện, dữ liệu đầu vào và kết quả mong đợi/thực tế.
-- Log, ảnh, video, trace, request/response đã làm sạch.
-- Người dùng, tenant, giao dịch hoặc luồng nghiệp vụ bị ảnh hưởng.
-- Phạm vi dịch vụ và dependency liên quan.
-- Workaround hiện có và giới hạn của workaround.
-- Lịch sử tái hiện, test liên quan và defect tương tự.
-- Tác động nếu lỗi không được sửa trước mốc quyết định.
+- Defect ID, brief title, and current status.
+- Build, commit, service version, and detection environment.
+- Timing, frequency, and occurrence conditions.
+- Reproduction steps, input data, and expected/actual results.
+- Sanitized logs, screenshots, videos, traces, and requests/responses.
+- Affected users, tenants, transactions, or business flows.
+- Involved services and dependencies.
+- Available workarounds and their limitations.
+- Reproduction history, related tests, and similar defects.
+- Impact if left unfixed before the decision milestone.
 
-### 5.1. Kiểm tra chất lượng báo cáo
+### 5.1. Checking Report Quality
 
-Nếu thiếu thông tin để xác nhận lỗi, không vội kết luận “không phải bug”. Có thể chuyển sang trạng thái cần thêm thông tin và chỉ định người bổ sung. Cần phân biệt:
+If information is insufficient to confirm the defect, do not rush to conclude "not a bug." Transition it to need-more-information and assign someone to supplement it. Distinguish:
 
-- **Không tái hiện được:** hiện tại chưa tái hiện trong điều kiện đã thử; chưa đủ căn cứ kết luận lỗi không tồn tại.
-- **Không phải lỗi:** hành vi thực tế phù hợp với yêu cầu đã được xác nhận.
-- **Trùng lặp:** đã có defect khác theo dõi cùng vấn đề; cần liên kết bản ghi.
-- **Ngoài phạm vi:** vấn đề không thuộc sản phẩm hoặc phiên bản đang đánh giá; cần chỉ rõ nơi chuyển tiếp.
-- **Thiếu bằng chứng:** thông tin hiện tại chưa đủ để xác định.
+- **Cannot reproduce:** currently not reproducible under attempted conditions; insufficient basis to conclude the defect does not exist.
+- **Not a defect:** actual behavior matches confirmed requirements.
+- **Duplicate:** another defect already tracks the same issue; link records.
+- **Out of scope:** issue does not belong to the product or version under review; specify where to route it.
+- **Insufficient evidence:** current details are inadequate to determine.
 
-### 5.2. Bảo vệ thông tin nhạy cảm
+### 5.2. Protecting Sensitive Information
 
-Log, request, ảnh chụp hoặc database snapshot có thể chứa token, dữ liệu cá nhân, thông tin thanh toán hoặc bí mật nội bộ. Trước khi chia sẻ, cần làm sạch dữ liệu và dùng kênh có quyền truy cập phù hợp. Không đính kèm secret vào defect ticket hoặc gửi rộng qua email/chat.
+Logs, requests, screenshots, or database snapshots may contain tokens, personal data, payment details, or internal secrets. Before sharing, sanitize data and use channels with proper access controls. Never attach secrets to defect tickets or send them widely over email/chat.
 
-### 5.3. Chuẩn bị phân tích tác động
+### 5.3. Preparing Impact Analysis
 
-Service owner hoặc người phụ trách kỹ thuật nên chuẩn bị bản đồ thành phần và consumer bị ảnh hưởng. Product owner chuẩn bị thông tin về quy tắc nghiệp vụ và nhóm người dùng. Test lead xác định suite, requirement và regression case liên quan. Operations chuẩn bị metric hoặc log vận hành nếu lỗi đã xảy ra trong môi trường thật.
+The service owner or technical lead should prepare a map of affected components and consumers. The product owner prepares business rules and user segment details. The test lead identifies affected suites, requirements, and regression cases. Operations prepares production metrics or logs if the defect occurred in live environments.
 
-## 6. Đánh giá mức độ nghiêm trọng và mức ưu tiên
+## 6. Assessing Severity and Priority
 
-Severity và priority trả lời hai câu hỏi khác nhau:
+Severity and priority answer two different questions:
 
-- **Severity (mức độ nghiêm trọng):** hậu quả của lỗi nếu xảy ra hoặc tiếp tục tồn tại.
-- **Priority (mức ưu tiên):** mức khẩn cấp và thứ tự cần xử lý dựa trên tác động, thời hạn, khả năng khắc phục và quyết định kinh doanh.
+- **Severity:** consequences of the defect if it occurs or persists.
+- **Priority:** urgency and handling order based on impact, deadlines, fixability, and business decisions.
 
-Một lỗi nghiêm trọng có thể cần ưu tiên xử lý ngay. Tuy nhiên, một lỗi ít nghiêm trọng hơn nhưng chặn phát hành, ảnh hưởng nhiều khách hàng hoặc có thời hạn hợp đồng gần kề cũng có thể được ưu tiên cao.
+A critical defect may require immediate priority. However, a less severe defect that blocks a release, affects many customers, or hits an imminent contract deadline may also warrant high priority.
 
-### 6.1. Các chiều đánh giá severity
+### 6.1. Severity Dimensions
 
-- Mức độ sai lệch chức năng hoặc dữ liệu.
-- Số lượng và loại người dùng bị ảnh hưởng.
-- Tác động đến tiền, giao dịch, dữ liệu hoặc hoạt động.
-- Rủi ro bảo mật, quyền riêng tư, an toàn và tuân thủ.
-- Khả năng gây lan truyền sang dịch vụ khác.
-- Mức độ mất khả năng sử dụng hoặc phục hồi.
-- Khả năng phát hiện trước khi người dùng chịu tác động.
+- Degree of functional or data deviation.
+- Number and type of affected users.
+- Impact on money, transactions, data, or operations.
+- Security, privacy, safety, and compliance risks.
+- Potential to propagate to other services.
+- Loss of usability or recoverability.
+- Detectability before users are impacted.
 
-### 6.2. Các chiều đánh giá priority
+### 6.2. Priority Dimensions
 
-- Thời điểm cần phát hành hoặc nghĩa vụ phải đáp ứng.
-- Tần suất xuất hiện và xu hướng tăng.
-- Có workaround an toàn hay không.
-- Chi phí trì hoãn và ảnh hưởng đến roadmap.
-- Mức độ phụ thuộc của nhóm khác.
-- Khả năng sửa và xác minh trong thời gian còn lại.
-- Mức độ rủi ro còn lại nếu hoãn.
+- Target release timing or obligations to meet.
+- Occurrence frequency and upward trend.
+- Availability of a safe workaround.
+- Cost of delay and roadmap impact.
+- Degree of dependency by other teams.
+- Ability to fix and verify in remaining time.
+- Residual risk if deferred.
 
-### 6.3. Ví dụ thang severity
+### 6.3. Example Severity Scale
 
-Tổ chức có thể dùng thang như sau, nhưng cần thống nhất định nghĩa cụ thể:
+Organizations may use a scale like this, provided specific definitions are agreed upon:
 
-| Mức | Diễn giải | Ví dụ |
+| Level | Interpretation | Example |
 |---|---|---|
-| Critical | Tác động rất nghiêm trọng đến an toàn, bảo mật, dữ liệu, giao dịch hoặc dịch vụ cốt lõi; cần hành động khẩn cấp | Lộ dữ liệu nhạy cảm diện rộng, ghi sai số dư, dịch vụ thanh toán ngừng hoạt động |
-| High | Chức năng quan trọng bị hỏng, nhiều người dùng bị ảnh hưởng hoặc không có workaround phù hợp | Không thể hoàn tất đơn hàng cho một nhóm lớn người dùng |
-| Medium | Chức năng bị suy giảm hoặc có lỗi trong điều kiện nhất định, tác động có giới hạn | Một bộ lọc báo cáo cho kết quả sai trong một trường hợp ít gặp |
-| Low | Tác động nhỏ, thường có workaround dễ dàng và không ảnh hưởng dữ liệu trọng yếu | Hiển thị sai một nhãn phụ nhưng hành vi chính vẫn đúng |
+| Critical | Very severe impact on safety, security, data, transactions, or core services; needs urgent action | Broad sensitive data leak, wrong balance recording, payment service outage |
+| High | Important function broken, many users affected, or no suitable workaround | Cannot complete orders for a large user segment |
+| Medium | Function degraded or failing under specific conditions with limited impact | Report filter produces wrong output in a rare case |
+| Low | Minor impact, usually easy workaround, no critical data affected | Secondary label misrendered while main behavior stays correct |
 
-Không dùng ví dụ như quy tắc cứng cho mọi sản phẩm. Một lỗi hiển thị có thể là nghiêm trọng nếu khiến người dùng xác nhận sai giao dịch; một lỗi chỉ xảy ra với ít người vẫn có thể critical nếu liên quan đến quyền riêng tư hoặc an toàn.
+Never apply examples as rigid rules across all products. A display bug can be critical if it causes users to confirm the wrong transaction; a bug affecting few users can still be critical if it involves privacy or safety.
 
-### 6.4. Severity không phải là mức ưu tiên
+### 6.4. Severity Is Not Priority
 
-Ví dụ, một lỗi hiển thị nhỏ trong bản phát hành sắp diễn ra có thể được ưu tiên cao vì sửa nhanh và dễ gây nhầm lẫn cho người dùng. Một lỗi mức high trong chức năng chưa bật có thể được lên kế hoạch xử lý theo điều kiện kích hoạt, nhưng rủi ro cần được theo dõi. Mọi quyết định trì hoãn lỗi nghiêm trọng phải có owner, lý do và thẩm quyền phù hợp.
+For example, a minor display bug in an upcoming release may get high priority because it is quick to fix and easily confuses users. A high-severity bug in an unenabled feature may be scheduled by activation condition, provided the risk is tracked. Any decision to defer a severe defect must have an owner, rationale, and proper authority.
 
-## 7. Đánh giá tác động và phạm vi ảnh hưởng
+## 7. Assessing Impact and Scope
 
-Defect review cần vượt ra ngoài câu hỏi “lỗi nằm ở file nào”. Hãy đánh giá:
+Defect reviews must go beyond "which file is the bug in?". Evaluate:
 
-### 7.1. Tác động chức năng
+### 7.1. Functional Impact
 
-- Hành vi nào sai và expected behavior là gì?
-- Có luồng thay thế hoặc workaround không?
-- Lỗi ảnh hưởng một thao tác hay toàn bộ hành trình?
-- Có thể gây sai trạng thái hoặc tác dụng phụ lặp lại không?
+- What behavior is wrong and what is expected?
+- Is there an alternate path or workaround?
+- Does the bug affect one step or the whole journey?
+- Can it cause invalid states or repeated side effects?
 
-### 7.2. Tác động dữ liệu
+### 7.2. Data Impact
 
-- Dữ liệu bị mất, sai, trùng, thiếu hoặc không nhất quán?
-- Có thể phục hồi từ backup hoặc tái tạo không?
-- Có cần đối soát, sửa dữ liệu hoặc bù trừ giao dịch?
-- Migration hoặc job nền có thể làm lan rộng lỗi không?
+- Is data lost, corrupted, duplicated, missing, or inconsistent?
+- Can it be recovered from backup or regenerated?
+- Is reconciliation, data repair, or transaction compensation needed?
+- Could migrations or background jobs spread the defect?
 
-### 7.3. Tác động người dùng và nghiệp vụ
+### 7.3. User and Business Impact
 
-- Ai bị ảnh hưởng: khách hàng, nhân viên nội bộ, đối tác hay nhóm vận hành?
-- Ảnh hưởng ở khu vực, tenant, loại tài khoản hoặc phiên bản nào?
-- Tần suất và thời gian tồn tại của lỗi?
-- Có ảnh hưởng doanh thu, cam kết dịch vụ hoặc uy tín không?
+- Who is affected: customers, internal staff, partners, or operations?
+- Which regions, tenants, account types, or versions are affected?
+- What is the frequency and duration of the defect?
+- Does it affect revenue, SLAs, or reputation?
 
-### 7.4. Tác động kỹ thuật và phụ thuộc
+### 7.4. Technical and Dependency Impact
 
-- Provider/consumer nào bị ảnh hưởng?
-- Có thay đổi contract, schema, event hoặc cấu hình?
-- Lỗi có lan sang queue, cache, search index hoặc hệ thống báo cáo?
-- Có thể tái hiện trên môi trường khác không?
+- Which providers/consumers are affected?
+- Are contracts, schemas, events, or configs changing?
+- Does the error propagate to queues, caches, search indexes, or reporting systems?
+- Can it reproduce in other environments?
 
-### 7.5. Tác động bảo mật và tuân thủ
+### 7.5. Security and Compliance Impact
 
-- Có khả năng truy cập vượt quyền, lộ dữ liệu hoặc ghi log thông tin nhạy cảm?
-- Có nghĩa vụ thông báo, lưu bằng chứng hoặc xử lý theo thời hạn không?
-- Có yêu cầu chuyên môn hoặc quy trình báo cáo bắt buộc?
+- Is there potential for privilege escalation, data leakage, or logging sensitive data?
+- Are there notification, evidence-preservation, or deadline obligations?
+- Are specialist standards or mandatory reporting procedures triggered?
 
-Nếu một chiều chưa đủ thông tin, ghi rõ bất định và người cần điều tra. Không tự đánh giá bằng 0 chỉ vì chưa có bằng chứng.
+If one dimension lacks data, record the uncertainty and who needs to investigate. Never score it zero simply for lack of evidence.
 
-## 8. Quy trình tổ chức một buổi defect review
+## 8. Process for Running a Defect Review
 
-### Bước 1: Xác định mục tiêu và loại quyết định
+### Step 1: Define Objective and Decision Type
 
-Facilitator xác định buổi review cần quyết định điều gì: xác nhận defect, phân severity, ưu tiên sửa, phân công owner, đánh giá release impact, chấp thuận workaround hay yêu cầu điều tra thêm. Một buổi họp không có câu hỏi quyết định rõ dễ biến thành trao đổi lan man.
+The facilitator specifies what the review must decide: confirm defect, rate severity, prioritize fix, assign owner, assess release impact, approve workaround, or request more investigation. A meeting without clear decision questions easily drifts into unfocused discussion.
 
-### Bước 2: Chọn đúng người tham gia
+### Step 2: Select the Right Attendees
 
-Mời reporter/tester, service/component owner, test lead và vai trò chuyên môn cần thiết. Nếu có quyết định phát hành hoặc ngoại lệ, xác định người có thẩm quyền trước khi họp. Chỉ mời những người có thông tin hoặc trách nhiệm cần thiết.
+Invite the reporter/tester, service/component owner, test lead, and required specialists. If release or exception decisions are involved, identify the decision authority before the meeting. Invite only those with needed information or accountability.
 
-### Bước 3: Gửi thông tin trước
+### Step 3: Distribute Information Ahead of Time
 
-Chia sẻ defect record, bằng chứng đã làm sạch, build/environment, tác động sơ bộ và câu hỏi cần quyết định. Với lỗi khẩn cấp, có thể trao đổi đồng thời trong incident channel nhưng vẫn cần lưu quyết định vào hồ sơ chính thức.
+Share the defect record, sanitized evidence, build/environment, preliminary impact, and decision questions. For urgent bugs, discussion may happen concurrently in an incident channel, but decisions must still be logged in the official record.
 
-### Bước 4: Xác nhận sự kiện và bằng chứng
+### Step 4: Confirm Facts and Evidence
 
-Bắt đầu bằng những điều đã biết: hành vi quan sát, điều kiện, phiên bản, tần suất và cách tái hiện. Phân biệt sự kiện với giả thuyết. Ví dụ, “API trả 500 trong 3/10 lần gọi” là quan sát; “database connection pool bị cạn” là giả thuyết cần bằng chứng.
+Start with known facts: observed behavior, conditions, version, frequency, and reproduction steps. Separate facts from hypotheses. For example, "API returns 500 on 3 of 10 calls" is an observation; "database connection pool exhausted" is a hypothesis needing evidence.
 
-### Bước 5: Đánh giá tác động và rủi ro
+### Step 5: Assess Impact and Risk
 
-Xác định thành phần, consumer, người dùng, dữ liệu và hành trình bị ảnh hưởng. Đánh giá severity, khả năng xảy ra, phạm vi phơi nhiễm, khả năng phát hiện và khôi phục. Ghi rõ phần chưa biết.
+Identify affected components, consumers, users, data, and journeys. Evaluate severity, likelihood, exposure, detectability, and recoverability. Record unknowns.
 
-### Bước 6: Đề xuất phương án
+### Step 6: Propose Options
 
-Các phương án có thể gồm:
+Options may include:
 
-- Sửa lỗi ngay và bổ sung test hồi quy.
-- Thực hiện workaround hoặc giảm phạm vi tính năng.
-- Tắt feature flag hoặc rollback.
-- Điều tra thêm vì bằng chứng chưa đủ.
-- Chấp nhận rủi ro có thời hạn theo thẩm quyền.
-- Đóng lỗi vì không tái hiện được hoặc không phải lỗi, với căn cứ.
-- Liên kết duplicate và tiếp tục theo dõi bản ghi chính.
+- Fix immediately and add regression tests.
+- Apply a workaround or narrow feature scope.
+- Disable a feature flag or roll back.
+- Investigate further due to insufficient evidence.
+- Accept risk with a time limit per authority.
+- Close as cannot reproduce or not a defect, with rationale.
+- Link duplicate and continue tracking the primary record.
 
-### Bước 7: Ra quyết định và xác định quyền hạn
+### Step 7: Make the Decision and Confirm Authority
 
-Ghi ai quyết định, tiêu chí nào được dùng và lý do. Nếu không có người có thẩm quyền, không ghi quyết định như đã được phê duyệt; chuyển lên cấp phù hợp hoặc giữ trạng thái chờ.
+Record who decided, what criteria applied, and the rationale. If no authorized decision maker is present, do not log the decision as approved; escalate appropriately or keep it pending.
 
-### Bước 8: Giao owner và thời hạn
+### Step 8: Assign Owner and Deadline
 
-Mỗi hành động cần một owner, ngày đến hạn, đầu ra mong đợi và người xác minh. Có thể có nhiều người hỗ trợ nhưng cần một người chịu trách nhiệm điều phối hoàn tất.
+Every action needs an owner, due date, expected output, and verifier. Multiple supporters may assist, but one person must own coordination to completion.
 
-### Bước 9: Xác nhận đóng hoặc theo dõi
+### Step 9: Confirm Closure or Follow-Up
 
-Defect chỉ được đóng khi đáp ứng tiêu chí đóng đã thống nhất: sửa đúng, test xác minh đạt, regression được cập nhật, dữ liệu được đối soát nếu cần và bằng chứng được lưu. Nếu hoãn, cần trạng thái, lý do, rủi ro và ngày review tiếp.
+A defect is closed only when agreed closure criteria are met: proper fix, passing verification tests, updated regression, data reconciled if needed, and evidence stored. If deferred, record status, rationale, risk, and next review date.
 
-## 9. Chương trình nghị sự cho buổi review
+## 9. Agenda for a Review Session
 
-Một buổi review thông thường có thể kéo dài 20–45 phút tùy số lượng và độ phức tạp:
+A typical review may run 20–45 minutes depending on count and complexity:
 
-| Phần | Nội dung | Kết quả mong đợi |
+| Section | Content | Expected Outcome |
 |---|---|---|
-| Mở đầu | Mục tiêu, build, phạm vi và quyết định cần có | Mọi người hiểu câu hỏi cần giải quyết |
-| Xác nhận lỗi | Steps, expected/actual, evidence và khả năng tái hiện | Thống nhất sự kiện đã biết |
-| Tác động | Người dùng, dữ liệu, dịch vụ, bảo mật và vận hành | Bản đồ phạm vi ảnh hưởng |
-| Phân loại | Severity, priority, release impact và bất định | Mức đánh giá có căn cứ |
-| Phương án | Sửa, workaround, rollback, điều tra hoặc hoãn | Lựa chọn và trade-off |
-| Quyết định | Người có thẩm quyền, điều kiện và ngoại lệ | Quyết định rõ |
-| Hành động | Owner, hạn, test xác minh và thông báo | Action log có thể theo dõi |
+| Opening | Objective, build, scope, and needed decisions | Everyone understands the questions to resolve |
+| Defect confirmation | Steps, expected/actual, evidence, and reproducibility | Agreement on known facts |
+| Impact | Users, data, services, security, and operations | Map of impact scope |
+| Classification | Severity, priority, release impact, and uncertainty | Well-grounded rating |
+| Options | Fix, workaround, rollback, investigate, or defer | Options and trade-offs |
+| Decision | Authorized role, conditions, and exceptions | Clear decision |
+| Actions | Owner, deadline, verification tests, and communications | Trackable action log |
 
-Với một lỗi duy nhất nhưng nghiêm trọng, thời gian có thể ngắn hơn nếu quyết định khẩn cấp đã rõ. Với nhóm lỗi lớn, nên gửi trước danh sách và xử lý theo mức rủi ro để không dành thời gian ngang nhau cho mọi lỗi.
+For a single critical bug, duration may be shorter if urgent decisions are clear. For large bug batches, circulate the list beforehand and process by risk level rather than giving equal time to every defect.
 
-## 10. Quyền quyết định và ma trận trách nhiệm
+## 10. Decision Authority and Responsibility Matrix
 
-### 10.1. RACI minh họa
+### 10.1. Illustrative RACI
 
-RACI giúp phân biệt Responsible (thực hiện), Accountable (chịu trách nhiệm cuối cùng), Consulted (được tham vấn) và Informed (được thông báo).
+RACI distinguishes Responsible (executes), Accountable (final accountability), Consulted, and Informed.
 
-| Hoạt động | Reporter/tester | Test lead | Service owner | Product owner | Specialist | Release authority |
+| Activity | Reporter/tester | Test lead | Service owner | Product owner | Specialist | Release authority |
 |---|---|---|---|---|---|---|
-| Cung cấp bằng chứng và tái hiện | R | A/C | C | I | C | I |
-| Xác nhận phạm vi kiểm thử | C | A/R | C | C | C | I |
-| Phân tích nguyên nhân kỹ thuật | C | C | A/R | I | C | I |
-| Đánh giá tác động nghiệp vụ | C | C | R | A/R | C | I |
-| Đánh giá chuyên môn bảo mật/dữ liệu | C | C | R | I | A/R | I |
-| Đề xuất severity/priority | C | R | A | C | C | I |
-| Quyết định sửa/hoãn trong service | I | C | A/R | C | C | I |
-| Chấp thuận rủi ro release | I | C | R | C | C* | A* |
-| Xác nhận test sau sửa | R | A | C | I | C | I |
+| Provide evidence and reproduction | R | A/C | C | I | C | I |
+| Confirm test scope | C | A/R | C | C | C | I |
+| Technical root cause analysis | C | C | A/R | I | C | I |
+| Assess business impact | C | C | R | A/R | C | I |
+| Specialist security/data assessment | C | C | R | I | A/R | I |
+| Propose severity/priority | C | R | A | C | C | I |
+| Decide fix/defer within service | I | C | A/R | C | C | I |
+| Approve release risk | I | C | R | C | C* | A* |
+| Verify tests after fix | R | A | C | I | C | I |
 
-Ma trận cần được điều chỉnh theo tổ chức. Với ngoại lệ bảo mật, quyền riêng tư, an toàn hoặc tuân thủ, specialist có thể có quyền phê duyệt riêng theo policy; dấu * nhắc rằng release authority không tự động có quyền miễn trừ mọi yêu cầu chuyên môn.
+Adapt the matrix to your organization. For security, privacy, safety, or compliance exceptions, specialists may hold independent approval rights per policy; the * reminds that release authority cannot automatically waive every specialist requirement.
 
-### 10.2. Phân biệt quyết định kỹ thuật và quyết định nghiệp vụ
+### 10.2. Separating Technical Decisions from Business Decisions
 
-Developer hoặc service owner có thể xác định phương án kỹ thuật và độ phức tạp sửa. Product owner đánh giá giá trị, khách hàng và thứ tự ưu tiên nghiệp vụ. Security/privacy specialist đánh giá rủi ro chuyên môn. Release authority quyết định có phát hành trong điều kiện đã biết hay không.
+Developers or service owners determine technical options and fix complexity. Product owners evaluate value, customers, and business priority. Security/privacy specialists evaluate specialist risks. Release authorities decide whether to release under known conditions.
 
-Một quyết định tốt cần ghi rõ ai có quyền cho từng phần. Không yêu cầu product owner quyết định chi tiết kỹ thuật ngoài chuyên môn; cũng không để kỹ sư tự chấp nhận rủi ro nghiệp vụ hoặc tuân thủ mà họ không được ủy quyền.
+A sound decision explicitly notes who holds authority for each part. Never ask a product owner to decide out-of-domain technical details, nor let engineers unilaterally accept business or compliance risks they are unauthorized to take.
 
-## 11. Xử lý bất đồng trong đánh giá lỗi
+## 11. Handling Disagreements During Defect Reviews
 
-Bất đồng thường xuất hiện khi các nhóm có dữ liệu hoặc mục tiêu khác nhau. Có thể áp dụng quy trình:
+Disagreements often arise when teams hold different data or goals. Follow this process:
 
-1. Tách dữ kiện đã xác nhận khỏi giả thuyết và ý kiến.
-2. Xác định điểm bất đồng cụ thể: tái hiện, severity, phạm vi, nguyên nhân hay ưu tiên.
-3. Yêu cầu bằng chứng bổ sung có thời hạn và owner.
-4. Dùng tiêu chí severity/priority đã thống nhất thay vì thương lượng theo chức danh.
-5. Nếu cần, mời domain expert hoặc specialist độc lập.
-6. Chuyển quyết định lên người có thẩm quyền khi vượt quyền của nhóm.
-7. Ghi nhận ý kiến khác biệt và lý do quyết định cuối cùng.
+1. Separate verified facts from hypotheses and opinions.
+2. Pinpoint the exact point of disagreement: reproduction, severity, scope, cause, or priority.
+3. Request additional evidence with a deadline and owner.
+4. Apply agreed severity/priority criteria instead of negotiating by job title.
+5. Invite an independent domain expert or specialist if needed.
+6. Escalate to the authorized decision maker when outside team authority.
+7. Record dissenting views and the rationale for the final decision.
 
-Không nên trì hoãn vô hạn vì chưa đạt đồng thuận tuyệt đối. Nếu cần hành động khẩn cấp, người có quyền điều phối chọn biện pháp tạm thời an toàn, ghi nhận giả định và đặt thời điểm review lại.
+Do not delay indefinitely waiting for unanimous consensus. When urgent action is needed, the authorized coordinator selects a safe interim measure, documents assumptions, and sets a re-review time.
 
-### 11.1. Tránh thiên kiến trong review
+### 11.1. Avoiding Bias in Reviews
 
-- Không xem reporter là người phải chứng minh lỗi bằng mọi giá; trách nhiệm là cùng xác minh.
-- Không mặc định lỗi ít gặp là ít nghiêm trọng.
-- Không hạ severity chỉ vì sửa khó hoặc ảnh hưởng kế hoạch.
-- Không tăng severity chỉ để đẩy lỗi lên đầu danh sách.
-- Không đóng lỗi vì không tái hiện được trong một lần thử.
-- Không để chức danh hoặc thâm niên thay thế bằng chứng.
-- Không quy lỗi cho cá nhân; tập trung vào hành vi hệ thống và điều kiện gây lỗi.
+- Never treat the reporter as having to prove the bug at all costs; verification is a shared responsibility.
+- Never assume rare bugs are low severity.
+- Never lower severity just because fixing is hard or disrupts plans.
+- Never inflate severity just to push a bug to the top of the queue.
+- Never close a bug because it failed to reproduce on one attempt.
+- Never let title or seniority replace evidence.
+- Never blame individuals; focus on system behavior and failure-inducing conditions.
 
-## 12. Tổ chức review cho lỗi liên dịch vụ
+## 12. Organizing Reviews for Cross-Service Defects
 
-Khi lỗi đi qua nhiều service, cần xác định:
+When a defect spans multiple services, determine:
 
-- Service nào tạo dữ liệu hoặc phát sự kiện?
-- Service nào tiêu thụ API/event?
-- Contract và phiên bản nào được sử dụng?
-- Ai sở hữu dữ liệu nguồn và ai sở hữu bản sao/cache?
-- Lỗi xuất hiện ở provider, consumer, gateway hay môi trường?
-- Có thể giảm tác động bằng rollback hoặc tắt một consumer không?
-- Bằng chứng từ mỗi service có cùng mốc thời gian và correlation ID không?
+- Which service generates the data or emits the event?
+- Which service consumes the API/event?
+- Which contracts and versions are in use?
+- Who owns the source data and who owns replicas/caches?
+- Does the fault occur in provider, consumer, gateway, or environment?
+- Can impact be reduced by rolling back or disabling one consumer?
+- Do evidence artifacts from each service share aligned timestamps and correlation IDs?
 
-Nên chỉ định một incident/defect coordinator để tổng hợp tiến độ. Mỗi service owner chịu trách nhiệm phân tích và hành động trong thành phần của mình. Nhóm điều phối không thay thế ownership của từng service.
+Designate an incident/defect coordinator to synthesize progress. Each service owner remains responsible for analysis and actions within their component. The coordinator does not replace individual service ownership.
 
-Ví dụ, trạng thái thanh toán đúng ở provider nhưng sai ở order service. Payment owner xác nhận event đã phát; order owner kiểm tra consumer và trạng thái lưu; platform owner kiểm tra broker; test lead xác định contract/integration test cần bổ sung. Release authority đánh giá tác động đến phát hành sau khi có kết luận.
+For example, payment status is right in the provider but wrong in the order service. The payment owner confirms the event was emitted; the order owner checks the consumer and saved state; the platform owner checks the broker; the test lead identifies needed contract/integration tests. The release authority evaluates release impact once conclusions are in.
 
-## 13. Khi lỗi trở thành incident
+## 13. When a Defect Becomes an Incident
 
-Nếu lỗi đang gây gián đoạn hoặc tác động thực tế, kích hoạt incident process theo ngưỡng của tổ chức. Defect review cần phối hợp với incident commander hoặc incident lead:
+If a defect is causing active disruption or impact, trigger the incident process per organizational thresholds. Defect review must coordinate with the incident commander or incident lead:
 
-- Incident lead điều phối giảm thiểu và khôi phục.
-- Service owner cung cấp phân tích kỹ thuật và hành động trong service.
-- Operations/SRE theo dõi tình trạng, metric và rollout.
-- Support/customer communication owner quản lý thông tin đến người dùng theo chính sách.
-- Security/privacy/legal specialist tham gia nếu có nghĩa vụ chuyên môn.
-- Defect owner theo dõi sửa lỗi gốc và kiểm thử hồi quy sau sự cố.
+- Incident lead coordinates mitigation and recovery.
+- Service owner provides technical analysis and service-level actions.
+- Operations/SRE monitors status, metrics, and rollouts.
+- Support/customer communication owner manages user updates per policy.
+- Security/privacy/legal specialists join if specialist obligations apply.
+- Defect owner tracks the root-cause fix and post-incident regression testing.
 
-Trong giai đoạn khẩn cấp, không để cuộc họp defect review làm chậm rollback hoặc biện pháp bảo vệ. Ghi lại mốc thời gian và quyết định ngay khi có thể. Sau khi dịch vụ ổn định, tổ chức review nguyên nhân và hành động phòng ngừa.
+During emergencies, never let defect review meetings slow down rollbacks or protective measures. Log timelines and decisions as soon as possible. Once service stabilizes, hold a review on root causes and preventive actions.
 
-## 14. Theo dõi action và tiêu chí đóng lỗi
+## 14. Tracking Actions and Defect Closure Criteria
 
-Mỗi quyết định cần được chuyển thành action record. Một action tốt có:
+Every decision must convert into an action record. A good action has:
 
-- Mô tả hành động cụ thể và đầu ra có thể xác minh.
-- Một owner chịu trách nhiệm điều phối.
-- Due date hoặc mốc review.
-- Mức ưu tiên và quan hệ với release/incident.
-- Điều kiện hoàn tất và người xác minh.
-- Liên kết đến defect, commit, test hoặc bằng chứng.
+- Specific action description and verifiable output.
+- One owner accountable for coordination.
+- Due date or review milestone.
+- Priority and relation to release/incident.
+- Completion criteria and verifier.
+- Links to defects, commits, tests, or evidence.
 
-### 14.1. Tiêu chí đóng defect
+### 14.1. Defect Closure Criteria
 
-Tùy loại lỗi, có thể cần:
+Depending on defect type, you may require:
 
-- Nguyên nhân đã được xử lý hoặc rủi ro đã được quyết định theo policy.
-- Test xác minh tái hiện lỗi trước sửa và đạt sau sửa.
-- Regression test được bổ sung hoặc cập nhật.
-- Kiểm tra liên quan ở các consumer hoặc môi trường cần thiết đã hoàn tất.
-- Dữ liệu bị ảnh hưởng đã được đối soát/khôi phục.
-- Tài liệu, runbook và cảnh báo được cập nhật nếu cần.
-- Bằng chứng và quyết định được lưu trong defect record.
+- Cause addressed or risk formally decided per policy.
+- Verification test reproduces defect pre-fix and passes post-fix.
+- Regression tests added or updated.
+- Relevant checks in affected consumers or environments completed.
+- Affected data reconciled/restored.
+- Documentation, runbooks, and alerts updated if needed.
+- Evidence and decisions saved in the defect record.
 
-Không đóng defect chỉ vì code đã merge. Cần xác minh hành vi trên build phù hợp và đáp ứng điều kiện đóng.
+Never close a defect simply because code was merged. Verify behavior on the appropriate build and satisfy closure conditions.
 
-### 14.2. Lỗi hoãn hoặc chấp nhận rủi ro
+### 14.2. Deferred Defects or Accepted Risks
 
-Nếu không sửa ngay, record cần có:
+If not fixed immediately, the record needs:
 
-- Lý do hoãn và phạm vi ảnh hưởng.
-- Workaround hoặc giới hạn sử dụng.
-- Người sở hữu rủi ro.
-- Người có thẩm quyền chấp thuận nếu policy yêu cầu.
-- Hạn review hoặc điều kiện hết hiệu lực.
-- Điều kiện kích hoạt hành động khẩn cấp.
+- Reason for deferral and impact scope.
+- Workaround or usage limitations.
+- Risk owner.
+- Authorized approver if required by policy.
+- Review deadline or expiration condition.
+- Triggers for emergency action.
 
-Trạng thái hoãn không có nghĩa lỗi đã được giải quyết. Cần theo dõi tuổi lỗi và rà soát định kỳ.
+Deferred status does not mean the defect is solved. Track defect age and re-review periodically.
 
-## 15. Đo lường hiệu quả của hoạt động defect review
+## 15. Measuring Defect Review Effectiveness
 
-Một số chỉ số có thể giúp cải thiện quy trình:
+Metrics that help improve the process:
 
-| Chỉ số | Ý nghĩa | Cách sử dụng |
+| Metric | Meaning | How Used |
 |---|---|---|
-| Time to triage | Thời gian từ khi báo lỗi đến khi có phân loại và owner | Phát hiện chậm trễ trong tiếp nhận |
-| Time to decision | Thời gian từ khi đủ bằng chứng đến khi có quyết định | Đánh giá hiệu quả điều phối |
-| Time to acknowledge | Thời gian owner xác nhận trách nhiệm | Phát hiện action bị bỏ trống |
-| Defect reopen rate | Tỷ lệ lỗi mở lại sau khi đóng | Đánh giá chất lượng sửa và xác minh |
-| Escaped defect rate | Lỗi phát hiện sau phát hành so với tổng lỗi theo phạm vi đo | Xem xét khoảng trống kiểm thử |
-| Aging by severity | Tuổi lỗi theo mức nghiêm trọng | Ưu tiên lỗi tồn đọng rủi ro cao |
-| Unowned defect count | Số lỗi chưa có owner | Đánh giá kỷ luật phân công |
-| Decision reversal rate | Tỷ lệ quyết định phải đảo ngược do thiếu thông tin | Cải thiện chất lượng bằng chứng |
-| Action completion rate | Tỷ lệ hành động hoàn tất đúng hạn | Đánh giá khả năng thực thi |
-| Recurrence rate | Lỗi cùng nguyên nhân xuất hiện lại | Đánh giá hiệu quả phòng ngừa |
+| Time to triage | Time from defect report to classification and owner | Spot intake delays |
+| Time to decision | Time from sufficient evidence to decision | Evaluate coordination effectiveness |
+| Time to acknowledge | Time for owner to accept accountability | Catch orphaned actions |
+| Defect reopen rate | Rate of defects reopened after closure | Assess fix and verification quality |
+| Escaped defect rate | Defects found post-release vs. total defects in measurement scope | Examine testing gaps |
+| Aging by severity | Defect age broken down by severity | Prioritize high-risk backlog items |
+| Unowned defect count | Number of defects lacking an owner | Evaluate assignment discipline |
+| Decision reversal rate | Rate of decisions reversed due to missing info | Improve evidence quality |
+| Action completion rate | Rate of actions finished on time | Evaluate execution capacity |
+| Recurrence rate | Defects with same root cause reappearing | Assess prevention effectiveness |
 
-Không dùng metric để tạo áp lực đóng lỗi nhanh hoặc làm giảm severity. Chỉ số cần được đọc cùng bối cảnh, mức độ phức tạp và rủi ro. Một nhóm có nhiều defect được ghi nhận có thể đang minh bạch hơn chứ không nhất thiết có chất lượng kém hơn.
+Never use metrics to pressure fast defect closure or deflate severity. Read metrics alongside context, complexity, and risk. A team logging more defects may simply be more transparent rather than lower quality.
 
-## 16. Mẫu biên bản defect review
+## 16. Defect Review Minutes Template
 
-Có thể dùng mẫu sau để lưu kết quả:
+Use the following template to record outcomes:
 
 ~~~yaml
 defect_review:
@@ -444,20 +444,20 @@ evidence:
 assessment:
   severity: high
   priority: urgent
-  impact: "Một số yêu cầu hoàn tiền có thể bị xử lý trùng"
+  impact: "Some refund requests may be processed in duplicate"
   affected_scope:
     - "refund-api"
     - "payment-event-consumer"
   uncertainty:
-    - "Chưa xác nhận tỷ lệ xảy ra dưới tải cao"
+    - "Occurrence rate under high load not yet confirmed"
 
 decision:
   outcome: "fix-before-release"
-  rationale: "Rủi ro giao dịch trùng vượt ngưỡng chấp nhận"
+  rationale: "Duplicate transaction risk exceeds acceptable threshold"
 
 actions:
   - id: ACT-01
-    description: "Sửa xử lý idempotency và bổ sung regression test"
+    description: "Fix idempotency handling and add regression tests"
     owner: "payment-service-owner"
     due: "2026-11-17"
     verifier: "payment-test-owner"
@@ -468,29 +468,29 @@ follow_up:
   release_blocker: true
 ~~~
 
-Mẫu này minh họa cấu trúc, không phải phân loại mặc định. Tên, mức severity, priority, người tham gia và quyết định phải dựa trên tình huống thật. Không đưa dữ liệu khách hàng hoặc secret vào biên bản.
+This template illustrates structure, not default ratings. Names, severity, priority, participants, and decisions must reflect the actual situation. Never place customer data or secrets in minutes.
 
-## 17. Mẫu chương trình nghị sự và thông báo
+## 17. Agenda and Notification Templates
 
 ### 17.1. Agenda
 
 ~~~text
 DEFECT REVIEW
-Mục tiêu:
-Defect ID / nhóm lỗi:
-Release/build liên quan:
+Objective:
+Defect ID / defect group:
+Related release/build:
 Facilitator:
-Người có quyền quyết định:
+Decision authority:
 
-1. Xác nhận bằng chứng và điều kiện tái hiện
-2. Phạm vi dịch vụ, người dùng và dữ liệu bị ảnh hưởng
-3. Severity, priority và rủi ro còn lại
-4. Phương án sửa, workaround, rollback hoặc điều tra
-5. Quyết định và căn cứ
-6. Owner, thời hạn, verifier và follow-up
+1. Confirm evidence and reproduction conditions
+2. Scope of affected services, users, and data
+3. Severity, priority, and residual risk
+4. Fix options, workaround, rollback, or investigation
+5. Decision and rationale
+6. Owner, deadline, verifier, and follow-up
 ~~~
 
-### 17.2. Thông báo sau review
+### 17.2. Post-Review Notification
 
 ~~~text
 DEFECT:
@@ -516,57 +516,57 @@ NEXT REVIEW:
 RECORD LINK:
 ~~~
 
-Thông báo cần được lưu tại hệ thống theo dõi chính thức và gửi đến các bên cần biết. Kênh trao đổi nhanh chỉ hỗ trợ phối hợp; không thay thế hồ sơ quyết định.
+Notifications must be stored in the official tracking system and sent to relevant stakeholders. Fast chat channels only support coordination; they do not replace decision records.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-- **Mời sai thành phần:** thiếu người hiểu domain hoặc người có quyền quyết định.
-- **Mời quá đông người:** cuộc họp mất tập trung và không rõ trách nhiệm.
-- **Không chuẩn bị evidence:** dành thời gian tranh luận về những điều chưa xác minh.
-- **Đánh đồng severity và priority:** quyết định không phản ánh cả hậu quả và thời điểm cần xử lý.
-- **Để chức danh quyết định thay bằng chứng:** người có tiếng nói lớn nhất áp đặt kết luận.
-- **Coi không tái hiện là không có lỗi:** bỏ qua điều kiện hiếm hoặc môi trường khác biệt.
-- **Chỉ xem mã nguồn:** bỏ qua dữ liệu, người dùng, dependency và vận hành.
-- **Không ghi bất định:** giả thuyết bị hiểu nhầm thành sự thật.
-- **Không xác định quyền waiver:** người không có thẩm quyền chấp thuận rủi ro.
-- **Không giao owner và hạn:** quyết định không chuyển thành hành động.
-- **Đóng lỗi ngay sau khi merge:** chưa xác minh trên build và chưa cập nhật regression.
-- **Dùng defect review thay incident response:** làm chậm hành động khôi phục khi người dùng đang bị ảnh hưởng.
-- **Đổ lỗi cá nhân:** làm giảm khả năng chia sẻ thông tin và tìm nguyên nhân hệ thống.
-- **Không theo dõi lỗi hoãn:** rủi ro tồn đọng không được xem xét lại.
+- **Inviting the wrong participants:** missing domain experts or decision authorities.
+- **Inviting too many people:** meetings lose focus and blur accountability.
+- **Skipping evidence preparation:** spending time debating unverified claims.
+- **Equating severity and priority:** decisions fail to reflect both consequences and urgency.
+- **Letting job titles override evidence:** the loudest voice dictates conclusions.
+- **Treating non-reproduction as no bug:** ignoring rare conditions or environment differences.
+- **Looking only at source code:** ignoring data, users, dependencies, and operations.
+- **Omitting uncertainty:** hypotheses get mistaken for facts.
+- **Unclear waiver authority:** unauthorized people accepting risks.
+- **Failing to assign owners and due dates:** decisions never turn into actions.
+- **Closing right after merge:** skipping build verification and regression updates.
+- **Using defect review instead of incident response:** delaying recovery while users suffer.
+- **Blaming individuals:** suppressing information sharing and systemic root-cause discovery.
+- **Not tracking deferred defects:** lingering risks never get re-reviewed.
 
-## 19. Checklist tổ chức đánh giá lỗi
+## 19. Defect Review Organization Checklist
 
-### Trước buổi review
+### Before the Review
 
-- [ ] Mục tiêu và quyết định cần có được xác định.
-- [ ] Defect record có ID, build, môi trường và bước tái hiện.
-- [ ] Expected/actual result và bằng chứng đã được chuẩn bị.
-- [ ] Phạm vi người dùng, dịch vụ, dữ liệu và dependency được mô tả.
-- [ ] Thông tin nhạy cảm đã được làm sạch và chia sẻ đúng quyền.
-- [ ] Severity/priority sơ bộ và các điểm chưa rõ được nêu.
-- [ ] Người có chuyên môn và người có quyền quyết định đã được xác định.
+- [ ] Objective and needed decisions are defined.
+- [ ] Defect record contains ID, build, environment, and reproduction steps.
+- [ ] Expected/actual results and evidence are prepared.
+- [ ] Scope of users, services, data, and dependencies is described.
+- [ ] Sensitive info is sanitized and shared with proper permissions.
+- [ ] Preliminary severity/priority and unknowns are noted.
+- [ ] Specialists and decision authorities are identified.
 
-### Trong buổi review
+### During the Review
 
-- [ ] Phân biệt dữ kiện, giả thuyết và ý kiến.
-- [ ] Xác nhận tính hợp lệ và khả năng tái hiện của lỗi.
-- [ ] Đánh giá tác động chức năng, dữ liệu, nghiệp vụ, kỹ thuật và bảo mật.
-- [ ] Phân biệt severity với priority.
-- [ ] Xem xét workaround, sửa lỗi, rollback và biện pháp giảm thiểu.
-- [ ] Ghi quyết định, căn cứ và người có thẩm quyền.
-- [ ] Mỗi action có owner, hạn và điều kiện hoàn tất.
+- [ ] Facts, hypotheses, and opinions are separated.
+- [ ] Validity and reproducibility of the defect are confirmed.
+- [ ] Functional, data, business, technical, and security impacts are assessed.
+- [ ] Severity is distinguished from priority.
+- [ ] Workarounds, fixes, rollbacks, and mitigations are evaluated.
+- [ ] Decision, rationale, and authorized owner are recorded.
+- [ ] Every action has an owner, deadline, and completion criteria.
 
-### Sau buổi review
+### After the Review
 
-- [ ] Biên bản và liên kết evidence được lưu.
-- [ ] Owner đã xác nhận nhận việc.
-- [ ] Defect được liên kết với requirement, test, release hoặc incident khi phù hợp.
-- [ ] Regression test và tiêu chí đóng được xác định.
-- [ ] Ngoại lệ có approver, điều kiện và thời hạn.
-- [ ] Hành động quá hạn được escalation.
-- [ ] Quyết định được xem xét lại khi có bằng chứng mới hoặc phạm vi thay đổi.
+- [ ] Minutes and evidence links are saved.
+- [ ] Owners confirmed acceptance of actions.
+- [ ] Defect is linked to requirements, tests, releases, or incidents as appropriate.
+- [ ] Regression tests and closure criteria are defined.
+- [ ] Exceptions have an approver, conditions, and time limit.
+- [ ] Overdue actions are escalated.
+- [ ] Decisions are revisited when new evidence or scope changes arise.
 
-## Kết luận
+## Conclusion
 
-Đánh giá lỗi có chất lượng cần đúng người, đúng bằng chứng và đúng thẩm quyền. Hãy xác định trước quyết định cần đưa ra, mời các vai trò có thông tin hoặc quyền cần thiết, chuẩn bị defect record và evidence, đánh giá tác động cùng severity/priority, rồi ghi quyết định thành action có owner và thời hạn. Với lỗi liên dịch vụ hoặc sự cố đang diễn ra, cần phối hợp với service owner, specialist và incident process tương ứng. Khi kết luận, ngoại lệ và hành động được lưu truy xuất, nhóm có thể xử lý lỗi nhất quán, giảm tranh chấp và bảo vệ quyết định phát hành.
+High-quality defect reviews require the right people, the right evidence, and the right authority. Define the needed decision upfront, invite roles holding necessary knowledge or authority, prepare the defect record and evidence, assess impact alongside severity/priority, and capture decisions as actions with owners and deadlines. For cross-service bugs or active incidents, coordinate with service owners, specialists, and the incident process. When conclusions, exceptions, and actions remain traceable, teams handle defects consistently, reduce disputes, and protect release decisions.

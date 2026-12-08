@@ -1,41 +1,41 @@
-# Ký hiệu, phân giải ký hiệu, định vị lại và lỗi liên kết
+# Symbols, Symbol Resolution, Relocation, and Linking Errors
 
-Một chương trình C hoặc C++ thường được chia thành nhiều tệp nguồn. Trình biên dịch có thể dịch từng tệp thành một tệp đối tượng (object file) riêng, nhưng các lời gọi hàm và biến toàn cục trong những tệp khác nhau vẫn phải được kết nối thành một chương trình hoàn chỉnh. Công việc đó thuộc về **trình liên kết (linker)**.
+A C or C++ program is typically split across multiple source files. The compiler can compile each file into a separate object file, yet function calls and global variables across different files must still be connected into a complete program. That job belongs to the **linker**.
 
-Để kết nối các phần của chương trình, linker cần biết một tên trong mã nguồn đại diện cho hàm hoặc dữ liệu nào, định nghĩa của nó nằm ở tệp đối tượng hay thư viện nào, và địa chỉ cuối cùng của nó sẽ là bao nhiêu. Ba khái niệm cốt lõi là **symbol (ký hiệu)**, **symbol resolution (phân giải ký hiệu)** và **relocation (định vị lại)**. Khi một bước không thành công, linker có thể báo lỗi như `undefined reference`, `multiple definition` hoặc lỗi relocation.
+To connect the parts of a program, the linker needs to know which function or data a source-level name represents, which object file or library holds its definition, and what its final address will be. The three core concepts are **symbols**, **symbol resolution**, and **relocation**. When one of these steps fails, the linker may report errors such as `undefined reference`, `multiple definition`, or relocation errors.
 
-## 1. Từ tệp nguồn đến tệp thực thi
+## 1. From Source Files to an Executable
 
-Quá trình xây dựng một chương trình nhiều tệp thường gồm các bước:
+Building a multi-file program typically involves the following steps:
 
-1. Tiền xử lý mã nguồn, mở rộng macro và xử lý các chỉ thị `#include`.
-2. Biên dịch từng translation unit thành mã máy và dữ liệu trong tệp đối tượng.
-3. Liên kết các tệp đối tượng với nhau và với thư viện cần thiết.
-4. Tạo executable hoặc shared library với bố cục địa chỉ và các thông tin liên kết phù hợp.
-5. Khi chạy, loader của hệ điều hành nạp chương trình; nếu có thư viện dùng chung, dynamic linker có thể tiếp tục nạp thư viện và giải quyết các ký hiệu động.
+1. Preprocessing source code, expanding macros, and handling `#include` directives.
+2. Compiling each translation unit into machine code and data in an object file.
+3. Linking object files with one another and with required libraries.
+4. Producing an executable or shared library with appropriate address layout and linking metadata.
+5. At runtime, the OS loader loads the program; if shared libraries are used, the dynamic linker may further load libraries and resolve dynamic symbols.
 
 ```mermaid
 flowchart TD
-    A[main.c] --> P1[Tiền xử lý và biên dịch]
-    B[math.c] --> P2[Tiền xử lý và biên dịch]
-    C[io.c] --> P3[Tiền xử lý và biên dịch]
+    A[main.c] --> P1[Preprocessing and compilation]
+    B[math.c] --> P2[Preprocessing and compilation]
+    C[io.c] --> P3[Preprocessing and compilation]
     P1 --> O1[main.o]
     P2 --> O2[math.o]
     P3 --> O3[io.o]
     O1 --> L[Linker]
     O2 --> L
     O3 --> L
-    LIB[Thư viện] --> L
-    L --> EXE[Executable hoặc shared library]
-    EXE --> LD[Loader và dynamic linker]
-    LD --> RUN[Chương trình đang chạy]
+    LIB[Libraries] --> L
+    L --> EXE[Executable or shared library]
+    EXE --> LD[Loader and dynamic linker]
+    LD --> RUN[Running program]
 ```
 
-Mỗi tệp `.c` được biên dịch độc lập thường tạo thành một **translation unit**. Trình biên dịch có thể kiểm tra cú pháp và kiểu dữ liệu trong translation unit hiện tại, nhưng thường chưa biết định nghĩa của mọi hàm được gọi ở tệp khác. Linker xử lý các tham chiếu còn lại sau khi đã có các tệp đối tượng và thư viện đầu vào.
+Each independently compiled `.c` file typically forms a **translation unit**. The compiler can check syntax and data types within the current translation unit, but generally does not yet know the definitions of functions called from other files. The linker handles the remaining references once all input object files and libraries are available.
 
-## 2. Symbol là gì?
+## 2. What Is a Symbol?
 
-**Symbol (ký hiệu)** là tên mà công cụ biên dịch và liên kết dùng để nhận diện một thực thể trong chương trình, chẳng hạn hàm, biến toàn cục, dữ liệu tĩnh hoặc một điểm vào đặc biệt. Ví dụ, trong đoạn mã:
+A **symbol** is a name that compilation and linking tools use to identify an entity in a program, such as a function, global variable, static data, or a special entry point. For example, in the snippet:
 
 ```c
 int total = 0;
@@ -45,25 +45,25 @@ int add(int a, int b) {
 }
 ```
 
-`total` và `add` là các tên có thể xuất hiện trong bảng ký hiệu của tệp đối tượng. Trình biên dịch và linker dùng thông tin này để kết nối nơi định nghĩa với nơi tham chiếu.
+`total` and `add` are names that can appear in the object file's symbol table. The compiler and linker use this information to connect definitions with references.
 
-Một symbol thường có các thuộc tính như:
+A symbol typically has attributes such as:
 
-- **Tên:** tên ký hiệu, hoặc tên đã được biến đổi (mangled name) trong một số ngôn ngữ như C++.
-- **Giá trị (value):** thường là địa chỉ hoặc offset tương đối tới thực thể, tùy loại tệp và loại symbol.
-- **Kích thước (size):** kích thước dữ liệu hoặc hàm nếu định dạng cung cấp.
-- **Loại (type):** ví dụ function, object, section hoặc loại đặc biệt khác.
-- **Binding:** quy định phạm vi liên kết như local, global hoặc weak trong định dạng ELF.
-- **Visibility:** quy định symbol có thể được nhìn thấy hoặc xuất ra ngoài phạm vi nào, đặc biệt với shared library.
-- **Section index:** cho biết symbol thuộc section nào, hoặc là trạng thái đặc biệt như undefined.
+- **Name:** the symbol name, or a mangled name in certain languages such as C++.
+- **Value:** typically an address or relative offset to the entity, depending on the file type and symbol type.
+- **Size:** the size of the data or function if provided by the format.
+- **Type:** for example function, object, section, or another special type.
+- **Binding:** specifies linking scope such as local, global, or weak in ELF.
+- **Visibility:** controls where the symbol can be seen or exported, especially for shared libraries.
+- **Section index:** indicates which section the symbol belongs to, or a special state such as undefined.
 
-Trong tệp đối tượng ELF, thông tin symbol thường nằm trong `.symtab` cùng chuỗi tên `.strtab`. Với chương trình hoặc thư viện dùng liên kết động, `.dynsym` chứa tập ký hiệu phục vụ dynamic linker; `.dynstr` chứa tên tương ứng. Một executable đã strip có thể không còn `.symtab` đầy đủ, nhưng vẫn giữ các thông tin động cần thiết để chạy.
+In an ELF object file, symbol information typically resides in `.symtab` alongside string names in `.strtab`. For dynamically linked programs or libraries, `.dynsym` holds the symbols needed by the dynamic linker; `.dynstr` holds the corresponding names. A stripped executable may no longer have a complete `.symtab`, yet retain the dynamic information needed to run.
 
-### Symbol được định nghĩa và symbol chưa được định nghĩa
+### Defined and Undefined Symbols
 
-Một symbol **defined** có định nghĩa trong tệp đối tượng hiện tại. Một symbol **undefined** là tên được tham chiếu nhưng định nghĩa sẽ được cung cấp từ một tệp đối tượng hoặc thư viện khác.
+A **defined** symbol has a definition within the current object file. An **undefined** symbol is a name referenced there whose definition will be supplied by another object file or library.
 
-Ví dụ, `main.c` gọi `add()` nhưng không định nghĩa hàm đó:
+For example, `main.c` calls `add()` without defining it:
 
 ```c
 /* main.c */
@@ -74,32 +74,32 @@ int main(void) {
 }
 ```
 
-Trong `main.o`, symbol `add` là undefined. Nếu `math.o` định nghĩa hàm `add`, linker có thể kết nối tham chiếu đó với định nghĩa trong `math.o`.
+In `main.o`, the symbol `add` is undefined. If `math.o` defines `add`, the linker can connect that reference to the definition in `math.o`.
 
-## 3. Bảng ký hiệu (symbol table)
+## 3. Symbol Table
 
-Tệp đối tượng chứa bảng ký hiệu để mô tả những tên mà nó định nghĩa hoặc tham chiếu. Bảng này không phải bảng biến của chương trình ở thời điểm chạy; nó là metadata phục vụ công cụ liên kết và, trong một số trường hợp, gỡ lỗi.
+An object file contains a symbol table describing the names it defines or references. This table is not a runtime table of program variables; it is metadata serving linking tools and, in some cases, debugging.
 
-Một cách nhìn đơn giản:
+A simplified view:
 
-| Symbol | Tệp đối tượng | Trạng thái | Ý nghĩa |
+| Symbol | Object File | Status | Meaning |
 | --- | --- | --- | --- |
-| `main` | `main.o` | Defined | Hàm được định nghĩa trong tệp này. |
-| `add` | `main.o` | Undefined | Hàm được gọi nhưng định nghĩa ở nơi khác. |
-| `total` | `math.o` | Defined | Biến toàn cục được định nghĩa trong tệp này. |
-| `printf` | `main.o` | Undefined | Hàm thư viện C được cung cấp khi liên kết với thư viện phù hợp. |
+| `main` | `main.o` | Defined | Function defined in this file. |
+| `add` | `main.o` | Undefined | Function called here but defined elsewhere. |
+| `total` | `math.o` | Defined | Global variable defined in this file. |
+| `printf` | `main.o` | Undefined | C library function provided when linked against the appropriate library. |
 
-Linker so sánh tên và thuộc tính của các symbol để xác định định nghĩa nào đáp ứng tham chiếu. Trong C, tên symbol ở cấp liên kết thường gần với tên hàm hoặc biến trong mã nguồn. Trong C++, tên có thể được **name mangling** để mã hóa namespace, lớp, kiểu tham số và các thông tin khác; do đó một hàm có tên `process` có thể xuất hiện trong symbol table dưới dạng tên dài, khó đọc hơn.
+The linker compares symbol names and attributes to determine which definition satisfies each reference. In C, link-level symbol names are usually close to the function or variable names in source code. In C++, names may undergo **name mangling** to encode namespaces, classes, parameter types, and other details; thus a function named `process` may appear in the symbol table as a longer, less human-readable name.
 
-## 4. Phạm vi liên kết: local, global và weak
+## 4. Linking Scope: Local, Global, and Weak
 
-Trong ELF, thuộc tính binding của symbol ảnh hưởng đến cách linker xử lý tên đó:
+In ELF, a symbol's binding attribute affects how the linker treats that name:
 
-- **Local:** chỉ có ý nghĩa trong tệp đối tượng chứa symbol. Symbol local cùng tên ở tệp khác không xung đột với nó.
-- **Global:** có thể được dùng để đáp ứng tham chiếu từ các tệp đối tượng khác.
-- **Weak:** là định nghĩa hoặc tham chiếu có mức ưu tiên đặc biệt; một định nghĩa global mạnh thường được ưu tiên hơn định nghĩa weak cùng tên.
+- **Local:** meaningful only within the object file containing the symbol. A local symbol with the same name in another file does not conflict with it.
+- **Global:** can be used to satisfy references from other object files.
+- **Weak:** a definition or reference with special precedence; a strong global definition generally takes precedence over a weak definition of the same name.
 
-Trong C, từ khóa `static` ở phạm vi tệp tạo internal linkage cho hàm hoặc biến. Tên đó chỉ được dùng trong translation unit hiện tại:
+In C, the `static` keyword at file scope creates internal linkage for a function or variable. That name is usable only within the current translation unit:
 
 ```c
 /* counter.c */
@@ -110,37 +110,37 @@ static void increment_local(void) {
 }
 ```
 
-Một biến hoặc hàm ở phạm vi tệp không có `static` thường có external linkage, trừ khi có quy tắc ngôn ngữ khác áp dụng. Các tệp khác có thể khai báo tên đó để tham chiếu tới định nghĩa.
+A variable or function at file scope without `static` generally has external linkage, unless other language rules apply. Other files can declare that name to reference the definition.
 
-### Khai báo `extern` và định nghĩa
+### `extern` Declarations and Definitions
 
-Khai báo cho trình biên dịch biết tên và kiểu của thực thể. Định nghĩa cung cấp thực thể thực tế và thường cấp phát lưu trữ cho đối tượng hoặc cung cấp phần thân hàm.
+A declaration tells the compiler the name and type of an entity. A definition provides the actual entity and typically allocates storage for an object or provides the function body.
 
 ```c
 /* settings.h */
-extern int retry_limit;   /* khai báo, không tạo định nghĩa */
+extern int retry_limit;   /* declaration, does not create a definition */
 
 /* settings.c */
-int retry_limit = 5;      /* một định nghĩa */
+int retry_limit = 5;      /* single definition */
 ```
 
-Các tệp khác có thể include `settings.h` và dùng `retry_limit`. Chỉ một translation unit nên chứa định nghĩa biến toàn cục thông thường này. Nếu đặt `int retry_limit = 5;` trực tiếp trong header rồi include ở nhiều tệp, linker có thể báo multiple definition.
+Other files can include `settings.h` and use `retry_limit`. Only one translation unit should contain this ordinary global variable definition. Placing `int retry_limit = 5;` directly in a header included across multiple files can cause the linker to report a multiple definition error.
 
-Với hàm, header thường chứa prototype và một tệp `.c` chứa phần thân hàm. Định nghĩa hàm không có quy tắc cho phép lặp lại đặt trong header rồi được include ở nhiều translation unit có thể tạo nhiều định nghĩa trùng lặp. Trong C++, hàm `inline` và template thường được định nghĩa trong header theo quy tắc ODR của ngôn ngữ; không nên áp dụng cảnh báo về định nghĩa trùng cho các trường hợp này một cách máy móc. Trong C, hàm `static` trong header tạo một bản riêng có internal linkage ở mỗi translation unit; cách này có thể hợp lệ nhưng cần chủ ý về mã sinh ra và trạng thái riêng.
+For functions, a header usually contains the prototype and a single `.c` file contains the function body. Placing a function definition without language rules allowing repetition in a header included across multiple translation units can produce duplicate definitions. In C++, `inline` functions and templates are commonly defined in headers under the language's One Definition Rule (ODR); warnings about duplicate definitions should not be applied mechanically to those cases. In C, a `static` function in a header creates a separate copy with internal linkage in each translation unit; this can be valid, though one must be mindful of generated code and separate state.
 
-## 5. Symbol resolution: linker tìm định nghĩa như thế nào?
+## 5. Symbol Resolution: How Does the Linker Find Definitions?
 
-**Symbol resolution (phân giải ký hiệu)** là quá trình linker tìm một định nghĩa phù hợp cho mỗi tham chiếu tới symbol chưa được định nghĩa. Về khái niệm, linker:
+**Symbol resolution** is the process by which the linker finds a matching definition for each reference to an undefined symbol. Conceptually, the linker:
 
-1. Đọc symbol table của các tệp đối tượng đầu vào.
-2. Thu thập các định nghĩa symbol có thể được xuất ra để liên kết.
-3. Tìm định nghĩa phù hợp cho từng tham chiếu undefined.
-4. Kiểm tra các định nghĩa xung đột, quy tắc binding và những ràng buộc định dạng/kiến trúc.
-5. Ghi nhận địa chỉ hoặc thông tin cần thiết để bước relocation cập nhật các vị trí tham chiếu.
+1. Reads the symbol tables of input object files.
+2. Collects symbol definitions that can be exported for linking.
+3. Finds a matching definition for each undefined reference.
+4. Checks for conflicting definitions, binding rules, and format/architecture constraints.
+5. Records addresses or metadata needed for the relocation step to update reference sites.
 
-Ví dụ, `main.o` tham chiếu `add`, còn `math.o` định nghĩa `add`. Linker ghép tham chiếu ở `main.o` với định nghĩa ở `math.o`. Sau đó, nó có thể thay placeholder trong mã máy của `main.o` bằng địa chỉ hoặc độ lệch thích hợp để lệnh gọi đi tới hàm `add`.
+For example, `main.o` references `add`, while `math.o` defines `add`. The linker matches the reference in `main.o` with the definition in `math.o`. Then it can replace placeholders in the machine code of `main.o` with the appropriate address or offset so the call reaches `add`.
 
-### Ví dụ nhiều tệp C
+### Multi-File C Example
 
 ```c
 /* math_utils.h */
@@ -170,7 +170,7 @@ int main(void) {
 }
 ```
 
-Biên dịch và liên kết:
+Compile and link:
 
 ```bash
 cc -Wall -Wextra -c main.c -o main.o
@@ -179,149 +179,149 @@ cc main.o math_utils.o -o demo
 ./demo
 ```
 
-Hai lệnh `-c` tạo object file mà chưa liên kết thành executable. Lệnh cuối đưa cả hai object file vào linker, cho phép linker tìm định nghĩa `add` và tạo chương trình `demo`.
+The two `-c` commands create object files without linking them into an executable. The final command passes both object files to the linker, allowing it to find the `add` definition and produce the `demo` program.
 
-Nếu bỏ `math_utils.o`:
+If `math_utils.o` is omitted:
 
 ```bash
 cc main.o -o demo
 ```
 
-linker không tìm thấy định nghĩa `add` và thường báo `undefined reference to 'add'` trên hệ GNU toolchain.
+the linker cannot find the definition of `add` and typically reports `undefined reference to 'add'` on GNU toolchains.
 
-## 6. Thư viện tĩnh và thứ tự liên kết
+## 6. Static Libraries and Link Order
 
-Định nghĩa symbol có thể đến từ object file riêng, thư viện tĩnh hoặc thư viện dùng chung.
+Symbol definitions can come from individual object files, static libraries, or shared libraries.
 
-**Thư viện tĩnh** thường là một archive chứa nhiều object file, ví dụ `libmath.a`. Linker có thể lấy những object member cần thiết để giải quyết các symbol chưa được đáp ứng. Với GNU `ld`, thư viện archive truyền thống thường được xử lý theo thứ tự xuất hiện trên dòng lệnh: tại thời điểm gặp archive, linker tìm các member cần thiết cho những tham chiếu đang chưa được giải quyết.
+A **static library** is typically an archive containing multiple object files, such as `libmath.a`. The linker can extract the needed object members to resolve unsatisfied symbols. With GNU `ld`, traditional archive libraries are typically processed in command-line order: when encountering an archive, the linker looks for members needed by currently unresolved references.
 
-Vì vậy, thứ tự thường dùng là đặt object file và thư viện phụ thuộc trước thư viện cung cấp định nghĩa:
+Therefore, the common ordering places object files and dependent libraries before libraries that supply definitions:
 
 ```bash
 cc main.o -lmath -o demo
 ```
 
-Nếu `libmath.a` lại phụ thuộc `libsupport.a`, thứ tự thường là:
+If `libmath.a` in turn depends on `libsupport.a`, the order is typically:
 
 ```bash
 cc main.o -lmath -lsupport -o demo
 ```
 
-Quy tắc cụ thể có thể khác với linker khác hoặc khi dùng group option, whole-archive hay cơ chế liên kết khác. Khi gặp undefined reference dù thư viện đã có mặt, hãy kiểm tra cả đường dẫn thư viện và thứ tự các đối số.
+Exact rules may differ with other linkers or when using group options, whole-archive flags, or other linking mechanisms. When encountering an undefined reference even though the library is present, check both library paths and argument ordering.
 
-**Thư viện dùng chung** (shared library, như `.so` trên Linux) thường được liên kết để chương trình tham chiếu tới symbol động. Executable lưu thông tin phụ thuộc và dynamic symbol cần thiết; khi chạy, dynamic linker tìm và nạp thư viện tương ứng.
+**Shared libraries** (such as `.so` on Linux) are typically linked so the program references dynamic symbols. The executable stores dependency metadata and required dynamic symbols; at runtime, the dynamic linker locates and loads the corresponding library.
 
-## 7. Relocation: cập nhật địa chỉ sau khi bố trí mã và dữ liệu
+## 7. Relocation: Updating Addresses After Code and Data Layout
 
-Khi biên dịch một tệp nguồn riêng lẻ, compiler chưa biết chắc linker sẽ đặt section mã và dữ liệu ở địa chỉ cuối cùng nào. Vì vậy, mã máy trong object file có thể chứa các trường địa chỉ tạm thời hoặc giá trị chưa hoàn chỉnh.
+When compiling a single source file, the compiler does not yet know the exact final addresses where the linker will place code and data sections. Therefore, machine code in an object file may contain temporary address fields or incomplete values.
 
-**Relocation (định vị lại)** là quá trình linker hoặc dynamic linker cập nhật những vị trí cần tham chiếu tới symbol sau khi đã xác định vị trí của chúng. Một **relocation entry** thường mô tả:
+**Relocation** is the process by which the linker or dynamic linker updates locations referencing symbols once their positions are determined. A **relocation entry** typically describes:
 
-- Vị trí cần cập nhật trong section hoặc vùng mã/dữ liệu.
-- Loại relocation, xác định cách tính giá trị cần ghi.
-- Symbol được tham chiếu.
-- Addend (hằng số cộng thêm), nếu loại relocation và định dạng lưu trữ cung cấp.
+- The location to update within a section or code/data region.
+- The relocation type, determining how to compute the value to write.
+- The referenced symbol.
+- The addend (a constant offset to add), if provided by the relocation type and storage format.
 
-Trong ELF, các section relocation thường có tên như `.rel.text`, `.rela.text` hoặc các section relocation khác tùy kiến trúc và object file. Relocation entry trỏ tới symbol table để linker biết tên nào cần được phân giải.
+In ELF, relocation sections typically have names such as `.rel.text`, `.rela.text`, or other relocation sections depending on architecture and object file. A relocation entry points into the symbol table so the linker knows which name needs resolution.
 
-### Ví dụ: lời gọi hàm ở tệp khác
+### Example: Calling a Function in Another File
 
-Giả sử `main.o` chứa lệnh gọi `add()`. Compiler biết có một symbol tên `add` nhưng chưa biết địa chỉ cuối cùng của hàm. Object file có thể chứa một relocation entry tại trường địa chỉ/độ lệch của lệnh gọi, tham chiếu tới symbol `add`.
+Suppose `main.o` contains a call instruction to `add()`. The compiler knows there is a symbol named `add` but does not know the function's final address. The object file may contain a relocation entry at the address/offset field of the call instruction, referencing the symbol `add`.
 
-Khi linker đặt hàm `add` vào executable, nó tính giá trị cần ghi vào trường tham chiếu theo loại relocation của kiến trúc. Lệnh gọi trong `main` sau đó có thể chuyển điều khiển tới đúng địa chỉ của `add`.
+When the linker places `add` in the executable, it computes the value to write into the reference field according to the architecture's relocation type. The call in `main` can then transfer control to the correct address of `add`.
 
-### Công thức relocation khái quát
+### Conceptual Relocation Formulas
 
-Ký hiệu thường dùng trong mô tả relocation:
+Common notation used in relocation descriptions:
 
-- `S`: địa chỉ của symbol sau khi phân giải.
-- `A`: addend, hằng số cộng thêm.
-- `P`: địa chỉ của vị trí chứa trường cần relocation.
+- `S`: resolved address of the symbol.
+- `A`: addend, a constant offset added to the calculation.
+- `P`: address of the location holding the field to be relocated.
 
-Một số dạng relocation phổ biến có thể được mô tả khái quát như sau:
+Some common relocation forms can be described conceptually as follows:
 
-| Dạng | Công thức minh họa | Ý nghĩa |
+| Form | Illustrative Formula | Meaning |
 | --- | --- | --- |
-| Absolute | `S + A` | Ghi địa chỉ hoặc giá trị tuyệt đối liên quan tới symbol. |
-| PC-relative | `S + A - P` | Ghi độ lệch từ vị trí tham chiếu tới symbol. |
+| Absolute | `S + A` | Writes an absolute address or value associated with the symbol. |
+| PC-relative | `S + A - P` | Writes an offset from the reference site to the target symbol. |
 
-Đây là công thức minh họa cho các dạng thường gặp; công thức chính xác, độ rộng trường, quy tắc signed/unsigned và cách xác định `P` phụ thuộc kiến trúc CPU, ABI và loại relocation cụ thể. Ví dụ, lệnh gọi tương đối trên một số kiến trúc dùng độ lệch từ địa chỉ lệnh kế tiếp thay vì đúng địa chỉ byte của trường relocation.
+These are illustrative formulas for common forms; exact formulas, field widths, signed/unsigned rules, and how `P` is determined depend on CPU architecture, ABI, and the specific relocation type. For example, relative call instructions on some architectures use an offset measured from the address of the next instruction rather than the exact byte address of the relocation field.
 
-Relocation không chỉ xuất hiện ở lệnh gọi hàm. Nó cũng có thể cập nhật địa chỉ biến toàn cục, con trỏ tới dữ liệu, bảng hàm, địa chỉ literal hoặc các cấu trúc khác cần tham chiếu giữa những section.
+Relocation does not occur only on function calls. It can also update addresses of global variables, data pointers, function tables, literal addresses, or other structures that require cross-section references.
 
-## 8. Static relocation và dynamic relocation
+## 8. Static Relocation and Dynamic Relocation
 
-Trong **liên kết tĩnh (static linking)**, linker giải quyết các tham chiếu có thể giải quyết tại thời điểm build, bố trí section và áp dụng relocation để tạo executable hoặc thư viện. Nếu toàn bộ mã thư viện được nhúng từ archive tĩnh, chương trình có thể không cần thư viện đó khi chạy, dù vẫn có thể phụ thuộc vào các thành phần runtime khác của hệ thống.
+In **static linking**, the linker resolves references resolvable at build time, lays out sections, and applies relocations to produce an executable or library. If all library code is embedded from static archives, the program may not need that library at runtime, although it may still depend on other system runtime components.
 
-Trong **liên kết động (dynamic linking)**, executable có thể tham chiếu tới symbol được cung cấp bởi shared library. Một số relocation được dynamic linker xử lý khi chương trình nạp; một số lời gọi hàm có thể được phân giải trễ (lazy binding) khi hàm được gọi lần đầu, nếu cấu hình và nền tảng cho phép.
+In **dynamic linking**, the executable may reference symbols provided by shared libraries. Some relocations are handled by the dynamic linker when the program loads; some function calls may be resolved lazily (lazy binding) upon first call if configuration and platform allow.
 
-Trên ELF, hai cấu trúc thường gặp là:
+On ELF, two common structures are:
 
-- **GOT (Global Offset Table):** bảng chứa địa chỉ hoặc giá trị được dùng để truy cập symbol toàn cục/dữ liệu và một số tham chiếu cần địa chỉ được cập nhật khi nạp.
-- **PLT (Procedure Linkage Table):** các stub phục vụ lời gọi hàm qua shared library; PLT có thể chuyển tới dynamic linker để phân giải symbol rồi cập nhật trạng thái cho các lần gọi sau.
+- **GOT (Global Offset Table):** a table holding addresses or values used to access global/data symbols and certain references whose addresses must be updated at load time.
+- **PLT (Procedure Linkage Table):** stubs supporting function calls through shared libraries; the PLT can dispatch to the dynamic linker to resolve a symbol and update state for subsequent calls.
 
-GOT và PLT giúp mã chương trình tham chiếu tới symbol động mà không cần biết trước địa chỉ thư viện trong từng lần chạy. Cách triển khai chi tiết phụ thuộc kiến trúc, ABI, linker và các tùy chọn như eager binding hoặc lazy binding.
+The GOT and PLT allow program code to reference dynamic symbols without knowing library addresses ahead of time across runs. Exact implementation details depend on architecture, ABI, linker, and options such as eager binding or lazy binding.
 
 ```mermaid
 flowchart TD
-    A[Executable có dynamic symbol và relocation] --> B[Loader nạp executable]
-    B --> C[Dynamic linker tìm shared libraries]
-    C --> D[Ánh xạ thư viện vào không gian địa chỉ]
-    D --> E[Phân giải dynamic symbols]
-    E --> F[Áp dụng dynamic relocations]
-    F --> G[Khởi chạy chương trình]
-    G --> H[Lời gọi qua PLT/GOT nếu được dùng]
+    A[Executable with dynamic symbols and relocations] --> B[Loader loads executable]
+    B --> C[Dynamic linker locates shared libraries]
+    C --> D[Maps libraries into address space]
+    D --> E[Resolves dynamic symbols]
+    E --> F[Applies dynamic relocations]
+    F --> G[Starts program execution]
+    G --> H[Calls via PLT/GOT if used]
 ```
 
-## 9. Các lỗi liên kết thường gặp
+## 9. Common Linking Errors
 
-### `undefined reference` hoặc `undefined symbol`
+### `undefined reference` or `undefined symbol`
 
-Linker không tìm thấy định nghĩa phù hợp cho symbol được tham chiếu. Các nguyên nhân thường gặp:
+The linker cannot find a matching definition for a referenced symbol. Common causes:
 
-- Quên đưa object file chứa định nghĩa vào lệnh liên kết.
-- Quên liên kết thư viện cần thiết hoặc dùng sai đường dẫn.
-- Thứ tự thư viện không phù hợp với quy tắc của linker.
-- Tên hoặc kiểu hàm không khớp, đặc biệt khi trộn C và C++ mà không xử lý name mangling.
-- Symbol có internal linkage (`static`) hoặc visibility không cho phép tham chiếu từ bên ngoài.
-- Thư viện được chọn không chứa phiên bản symbol mong muốn.
+- Forgetting to include the object file containing the definition in the link command.
+- Forgetting to link a required library or using the wrong path.
+- Library ordering incompatible with the linker's rules.
+- Mismatched function name or signature, especially when mixing C and C++ without handling name mangling.
+- Symbol has internal linkage (`static`) or visibility disallowing external reference.
+- Selected library does not contain the expected symbol version.
 
-Nếu lỗi xuất hiện lúc build, thường là static linker không giải quyết được tham chiếu. Nếu lỗi xuất hiện khi chạy với thông báo dynamic linker không tìm thấy symbol, hãy kiểm tra shared library thực tế được nạp, phiên bản ABI, symbol export và đường dẫn thư viện.
+If the error occurs at build time, the static linker usually failed to resolve the reference. If the error occurs at runtime with a dynamic linker message stating a symbol was not found, inspect the actual loaded shared library, ABI version, exported symbols, and library search paths.
 
-### `multiple definition` hoặc duplicate symbol
+### `multiple definition` or Duplicate Symbol
 
-Có nhiều định nghĩa mạnh cùng tên trong các object file hoặc thư viện đầu vào. Nguyên nhân phổ biến là đặt định nghĩa biến toàn cục trong header được include ở nhiều tệp, hoặc định nghĩa cùng một hàm ở nhiều translation unit.
+There are multiple strong definitions with the same name across input object files or libraries. A common cause is placing a global variable definition in a header included by multiple files, or defining the same function in multiple translation units.
 
-Cách sửa thường là giữ một định nghĩa trong đúng một tệp nguồn, đưa khai báo `extern` hoặc prototype vào header, rồi include header từ các nơi cần dùng.
+The fix is typically to keep one definition in exactly one source file, place an `extern` declaration or prototype in the header, and include the header wherever needed.
 
 ### `cannot find -l...`
 
-Linker không tìm thấy thư viện được yêu cầu theo tên. Kiểm tra tên thư viện, thư mục tìm kiếm (`-L`), kiến trúc của thư viện và cách cài đặt gói phát triển. Tên `-lmath` thường tìm một file theo quy ước như `libmath.so` hoặc `libmath.a`, tùy nền tảng và tùy chọn linker.
+The linker cannot locate the requested library by name. Check the library name, search directories (`-L`), library architecture, and development package installation. A flag like `-lmath` typically searches for a file following naming conventions such as `libmath.so` or `libmath.a`, depending on platform and linker options.
 
-### Relocation truncated, out of range hoặc relocation không hỗ trợ
+### Relocation Truncated, Out of Range, or Unsupported Relocation
 
-Giá trị cần ghi vào trường relocation không vừa độ rộng hoặc không thỏa ràng buộc của loại relocation. Ví dụ, một lệnh nhảy tương đối có miền độ lệch giới hạn nhưng symbol đích nằm quá xa. Cũng có thể object file được tạo cho kiến trúc hoặc ABI không tương thích với linker/đích đang dùng.
+The value to write into a relocation field does not fit the field width or violates constraints of the relocation type. For example, a relative jump instruction has a limited offset range while the target symbol lies too far away. Or an object file was built for an architecture or ABI incompatible with the linker/target being used.
 
-Hướng xử lý phụ thuộc kiến trúc: chọn code model phù hợp, dùng tùy chọn biên dịch/liên kết tương thích, bố trí section phù hợp hoặc sửa cách truy cập symbol theo yêu cầu của nền tảng. Không nên chỉ thêm một cờ linker bất kỳ khi chưa biết loại relocation gây lỗi.
+The fix depends on architecture: choose an appropriate code model, use compatible compilation/linking flags, arrange sections appropriately, or adjust symbol access as required by the platform. One should not blindly add random linker flags without knowing which relocation type caused the error.
 
-### Không tương thích kiến trúc hoặc ABI
+### Architecture or ABI Incompatibility
 
-Một object file 32-bit không thể luôn được liên kết trực tiếp với object file 64-bit; tương tự, object file cho kiến trúc CPU khác hoặc ABI khác có thể không tương thích. Hãy kiểm tra định dạng, class, machine, calling convention, kiểu dữ liệu và phiên bản thư viện.
+A 32-bit object file cannot always be linked directly with a 64-bit object file; similarly, object files for different CPU architectures or different ABIs may be incompatible. Check the format, class, machine, calling convention, data types, and library versions.
 
-## 10. Công cụ kiểm tra symbol và relocation
+## 10. Tools for Inspecting Symbols and Relocations
 
-Trên hệ thống ELF/Linux, một số công cụ hữu ích gồm:
+On ELF/Linux systems, useful tools include:
 
-| Công cụ | Mục đích |
+| Tool | Purpose |
 | --- | --- |
-| `nm file.o` | Liệt kê symbol; thường hiển thị `U` cho undefined và ký hiệu khác cho định nghĩa. |
-| `nm -C file.o` | Demangle tên symbol C++ để dễ đọc. |
-| `readelf -Ws file.o` | Xem symbol table và các thuộc tính như binding, type, visibility, section index. |
-| `readelf -r file.o` | Xem relocation entries. |
-| `objdump -dr file.o` | Xem disassembly cùng thông tin relocation gần lệnh máy. |
-| `readelf -d app` | Xem dynamic section và thông tin phụ thuộc thư viện. |
+| `nm file.o` | Lists symbols; typically displays `U` for undefined and other letters for definitions. |
+| `nm -C file.o` | Demangles C++ symbol names for readability. |
+| `readelf -Ws file.o` | Displays the symbol table and attributes such as binding, type, visibility, and section index. |
+| `readelf -r file.o` | Displays relocation entries. |
+| `objdump -dr file.o` | Displays disassembly alongside relocation information near machine instructions. |
+| `readelf -d app` | Displays the dynamic section and library dependency metadata. |
 
-Ví dụ:
+Example:
 
 ```bash
 nm main.o
@@ -330,46 +330,46 @@ readelf -r main.o
 objdump -dr main.o
 ```
 
-Nếu `nm main.o` hiển thị `U add`, đó là dấu hiệu `main.o` đang tham chiếu tới symbol `add` nhưng chưa định nghĩa nó trong tệp này. Sau khi liên kết với `math_utils.o`, symbol đó có thể được giải quyết.
+If `nm main.o` displays `U add`, it indicates `main.o` references the symbol `add` without defining it in that file. After linking with `math_utils.o`, that symbol can be resolved.
 
-Khi linker báo lỗi, nên xác định tên symbol bị lỗi trước, tìm tệp nào tham chiếu và tệp nào định nghĩa nó, rồi kiểm tra binding, visibility, kiến trúc và relocation. Cách này giúp khoanh vùng nguyên nhân thay vì đoán từ dòng lệnh build dài.
+When the linker reports an error, identify the failing symbol name first, locate which file references it and which file defines it, and then examine binding, visibility, architecture, and relocations. This systematically isolates the cause instead of guessing from a long build command line.
 
-## 11. Quy trình chẩn đoán một lỗi liên kết
+## 11. Workflow for Diagnosing a Linking Error
 
-Giả sử build báo:
+Suppose a build reports:
 
 ```text
 undefined reference to `add'
 ```
 
-Có thể xử lý theo trình tự:
+You can troubleshoot in the following order:
 
-1. **Xác nhận có định nghĩa:** tìm hàm `add` trong các tệp nguồn và xác định tệp nào thực sự biên dịch định nghĩa đó.
-2. **Kiểm tra object file:** dùng `nm math_utils.o` để xác nhận symbol được xuất ra; dùng `nm main.o` để xác nhận tham chiếu đang là undefined.
-3. **Kiểm tra lệnh liên kết:** bảo đảm `math_utils.o` hoặc thư viện chứa nó có trong lệnh cuối.
-4. **Kiểm tra thứ tự archive:** nếu định nghĩa nằm trong `.a`, đặt thư viện sau object file đang cần symbol theo quy tắc linker.
-5. **Kiểm tra linkage và visibility:** xác nhận định nghĩa không bị giới hạn bởi `static` hoặc visibility ẩn ngoài dự kiến.
-6. **Kiểm tra ngôn ngữ và ABI:** nếu một phía là C++ và phía kia là C, bảo đảm tên symbol được xuất theo quy ước tương thích, ví dụ dùng `extern "C"` cho giao diện C khi cần.
-7. **Liên kết lại và kiểm tra executable:** xác nhận linker không còn báo lỗi và chương trình nạp được các thư viện cần thiết.
+1. **Confirm a definition exists:** locate the `add` function in source files and verify which file actually compiles that definition.
+2. **Inspect object files:** use `nm math_utils.o` to confirm the symbol is exported; use `nm main.o` to confirm the reference is undefined.
+3. **Check the link command:** ensure `math_utils.o` or the library containing it is present in the final link command.
+4. **Check archive order:** if the definition is in a `.a` archive, place the library after object files needing its symbols per linker rules.
+5. **Check linkage and visibility:** verify the definition is not unexpectedly restricted by `static` or hidden visibility.
+6. **Check language and ABI:** if one side is C++ and the other is C, ensure symbol names are exported under compatible conventions, such as using `extern "C"` for C interfaces when needed.
+7. **Relink and test the executable:** confirm the linker reports no errors and the program can load required libraries.
 
-Nếu lỗi là duplicate symbol, hãy tìm tất cả các định nghĩa thay vì chỉ tìm nơi gọi. Nếu lỗi là relocation out of range, cần xem loại relocation và kiến trúc trong thông báo hoặc output `readelf`/`objdump`.
+If the error is a duplicate symbol, search for all definitions rather than only the call sites. If the error is relocation out of range, examine the relocation type and architecture in the diagnostic message or `readelf`/`objdump` output.
 
-## 12. Những điểm cần nhớ khi làm việc với C và C++
+## 12. Key Reminders When Working with C and C++
 
-- Header thường chứa khai báo, kiểu dữ liệu, macro và inline function; định nghĩa biến toàn cục thông thường nên đặt trong một tệp nguồn.
-- `extern` thường khai báo một symbol có định nghĩa ở nơi khác; nó không tự tạo định nghĩa cho biến.
-- `static` ở phạm vi tệp tạo internal linkage trong C, nên symbol không được dùng như một định nghĩa global từ tệp khác.
-- C++ name mangling mã hóa thông tin kiểu và phạm vi tên; hai hàm cùng tên nhưng khác tham số có thể là hai symbol khác nhau.
-- `extern "C"` trong C++ yêu cầu linkage theo quy ước C cho khai báo được bọc, thường dùng để tạo giao diện gọi từ C hoặc tương thích ABI C.
-- Linker thường không kiểm tra đầy đủ tính tương thích kiểu giữa mọi định nghĩa và khai báo ở các translation unit; header dùng chung giúp giảm nguy cơ khai báo không khớp.
-- Static linking và dynamic linking khác nhau về thời điểm phân giải và cách cung cấp mã thư viện; cả hai vẫn cần giải quyết tham chiếu symbol và áp dụng relocation thích hợp.
+- Headers typically contain declarations, data types, macros, and inline functions; ordinary global variable definitions should be placed in a single source file.
+- `extern` typically declares a symbol defined elsewhere; it does not itself create a variable definition.
+- `static` at file scope creates internal linkage in C, so the symbol cannot serve as a global definition from another file.
+- C++ name mangling encodes type and scope information; two functions with the same name but different parameters can be two distinct symbols.
+- `extern "C"` in C++ requests C-style linkage for wrapped declarations, commonly used to create interfaces callable from C or compatible with a C ABI.
+- The linker generally does not fully check type compatibility between every definition and declaration across translation units; shared headers help reduce the risk of mismatched declarations.
+- Static linking and dynamic linking differ in resolution timing and how library code is provided; both still require resolving symbol references and applying appropriate relocations.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Symbol là tên đại diện cho hàm, biến hoặc thực thể mà công cụ biên dịch/liên kết cần nhận diện.
-- Symbol table mô tả symbol được định nghĩa hoặc tham chiếu; undefined symbol có thể được cung cấp bởi object file hay thư viện khác.
-- Symbol resolution tìm định nghĩa phù hợp cho từng tham chiếu; binding và visibility ảnh hưởng đến việc một định nghĩa có thể được dùng hay không.
-- Relocation cập nhật trường địa chỉ hoặc độ lệch trong mã/dữ liệu sau khi linker biết vị trí của symbol và section.
-- Static linker thường xử lý symbol và relocation khi build; dynamic linker tiếp tục xử lý symbol động và relocation khi nạp hoặc trong quá trình chạy.
-- `undefined reference` thường chỉ thiếu định nghĩa phù hợp; `multiple definition` thường có nhiều định nghĩa trùng; relocation out of range phản ánh ràng buộc về địa chỉ hoặc độ rộng trường.
-- Dùng `nm`, `readelf` và `objdump` để xác định symbol nào đang undefined, định nghĩa nằm ở đâu và relocation nào cần xử lý.
+- A symbol is a name representing a function, variable, or entity that compilation/linking tools need to identify.
+- The symbol table describes defined or referenced symbols; undefined symbols can be satisfied by another object file or library.
+- Symbol resolution finds a matching definition for each reference; binding and visibility govern whether a definition can be used.
+- Relocation updates address or offset fields in code/data once the linker knows the locations of symbols and sections.
+- The static linker typically handles symbols and relocations at build time; the dynamic linker continues handling dynamic symbols and relocations at load time or during execution.
+- `undefined reference` usually indicates a missing matching definition; `multiple definition` indicates duplicate definitions; relocation out of range reflects constraints on address distance or field width.
+- Use `nm`, `readelf`, and `objdump` to determine which symbols are undefined, where definitions live, and which relocations need processing.

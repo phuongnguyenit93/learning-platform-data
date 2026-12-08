@@ -1,86 +1,86 @@
-# Xử lý chuyển trạng thái và các quyết định nghiệp vụ quan trọng
+# Handling State Transitions and Critical Business Decisions
 
-Trong module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** (Học tổ chức phần mềm theo kiến trúc phân tầng), tầng nghiệp vụ chịu trách nhiệm bảo vệ các quy tắc quyết định điều gì được phép xảy ra trong hệ thống. Bài học này dùng quy trình xử lý đơn hàng để giải thích cách mô hình hóa trạng thái, kiểm tra điều kiện chuyển trạng thái và đưa ra các quyết định nghiệp vụ quan trọng.
+In the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module (Learning to organize software using layered architecture), the business layer is responsible for protecting the rules that decide what is allowed to happen in the system. This lesson uses an order-processing workflow to explain how to model state, validate state-transition conditions, and make critical business decisions.
 
-Một đơn hàng không thể chuyển tùy ý từ trạng thái này sang trạng thái khác. Đơn chưa thanh toán không thể được giao; đơn đã giao không thể quay lại trạng thái đang xử lý; một đơn đã bị hủy không nên được thanh toán tiếp. Những giới hạn đó là quy tắc nghiệp vụ. Chúng cần được thực thi nhất quán dù yêu cầu đến từ REST API, tác vụ nền, webhook thanh toán hay message consumer.
+An order cannot transition arbitrarily from one state to another. An unpaid order cannot be shipped; a delivered order cannot revert to processing; a cancelled order should not continue to be paid. Those restrictions are business rules. They must be enforced consistently whether a request comes from a REST API, a background job, a payment webhook, or a message consumer.
 
-## 1. Trạng thái biểu diễn điều gì?
+## 1. What does state express?
 
-Trạng thái (state) mô tả tình trạng hiện tại của một đối tượng nghiệp vụ tại một thời điểm. Với đơn hàng, trạng thái giúp hệ thống biết đơn đang chờ thanh toán, đã thanh toán, đang chuẩn bị, đã gửi đi hay đã hoàn tất.
+State describes the current condition of a business object at a point in time. For an order, state tells the system whether the order is awaiting payment, paid, being prepared, shipped, or completed.
 
-Ví dụ, một quy trình đơn hàng có thể dùng các trạng thái:
+For example, an order workflow might use these states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `PENDING_PAYMENT` | Đơn đã được tạo và đang chờ thanh toán |
-| `PAID` | Thanh toán đã được xác nhận |
-| `PROCESSING` | Đơn đang được chuẩn bị để giao |
-| `SHIPPED` | Đơn đã bàn giao cho đơn vị vận chuyển |
-| `DELIVERED` | Đơn đã được giao thành công |
-| `CANCELLATION_PENDING` | Yêu cầu hủy đã được chấp nhận xử lý, còn chờ các bước bù trừ như hoàn tiền |
-| `CANCELLED` | Đơn đã hủy hoàn tất |
+| `PENDING_PAYMENT` | Order has been created and is awaiting payment |
+| `PAID` | Payment has been confirmed |
+| `PROCESSING` | Order is being prepared for shipment |
+| `SHIPPED` | Order has been handed over to the carrier |
+| `DELIVERED` | Order has been successfully delivered |
+| `CANCELLATION_PENDING` | Cancellation request has been accepted for processing, awaiting compensating steps such as refund |
+| `CANCELLED` | Order cancellation is complete |
 
-Không phải ứng dụng nào cũng cần tất cả trạng thái này. Một cửa hàng đơn giản có thể chỉ cần `NEW`, `PAID`, `SHIPPED` và `CANCELLED`. Hãy chọn trạng thái dựa trên những khác biệt có ý nghĩa đối với quy tắc, hành động, quyền hạn hoặc quy trình tiếp theo. Nếu hai trạng thái luôn có cùng điều kiện và hành vi, có thể chúng không cần tách riêng.
+Not every application needs all of these states. A simple store might only need `NEW`, `PAID`, `SHIPPED`, and `CANCELLED`. Choose states based on differences that matter to rules, actions, permissions, or subsequent workflows. If two states always share the exact same conditions and behaviors, they likely do not need to be separated.
 
-Trạng thái không chỉ là nhãn để hiển thị trên giao diện. Nó ảnh hưởng đến việc người dùng được phép làm gì, hệ thống cần gọi dịch vụ nào và dữ liệu nào được phép thay đổi.
+State is not just a label for UI display. It governs what users are allowed to do, which services the system must invoke, and which data may be modified.
 
-## 2. Chuyển trạng thái là một quyết định nghiệp vụ
+## 2. State transition is a business decision
 
-Chuyển trạng thái (state transition) là hành động đưa một đối tượng từ trạng thái hiện tại sang trạng thái mới khi thỏa mãn các điều kiện xác định.
+A state transition is the action of moving an object from its current state to a new state when defined conditions are met.
 
-Với đơn hàng, một số chuyển đổi hợp lệ có thể là:
+For an order, valid transitions might include:
 
-- `PENDING_PAYMENT → PAID`: cổng thanh toán xác nhận đã nhận đúng khoản tiền cần thiết.
-- `PENDING_PAYMENT → CANCELLED`: đơn hết hạn thanh toán và được hủy theo chính sách.
-- `PAID → PROCESSING`: hệ thống đã sẵn sàng bắt đầu chuẩn bị đơn.
-- `PROCESSING → SHIPPED`: kiện hàng đã được bàn giao cho đơn vị vận chuyển.
-- `SHIPPED → DELIVERED`: có xác nhận giao hàng thành công.
-- `PAID → CANCELLATION_PENDING`: yêu cầu hủy được chấp nhận và cần xử lý hoàn tiền, giải phóng nguồn lực.
-- `CANCELLATION_PENDING → CANCELLED`: các bước hủy và bù trừ cần thiết đã hoàn tất.
+- `PENDING_PAYMENT → PAID`: payment gateway confirms receipt of the required amount.
+- `PENDING_PAYMENT → CANCELLED`: order payment expires and is cancelled per policy.
+- `PAID → PROCESSING`: system is ready to begin order preparation.
+- `PROCESSING → SHIPPED`: parcel has been handed over to the carrier.
+- `SHIPPED → DELIVERED`: delivery confirmation is received.
+- `PAID → CANCELLATION_PENDING`: cancellation request is accepted and requires refund processing and resource release.
+- `CANCELLATION_PENDING → CANCELLED`: required cancellation and compensation steps are complete.
 
-Sơ đồ dưới đây minh họa một quy trình có bước chờ xử lý hủy:
+The diagram below illustrates a workflow with a pending cancellation step:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING_PAYMENT
-    PENDING_PAYMENT --> PAID: thanh toán hợp lệ
-    PENDING_PAYMENT --> CANCELLED: hết hạn / hủy trước thanh toán
-    PAID --> PROCESSING: bắt đầu chuẩn bị
-    PAID --> CANCELLATION_PENDING: yêu cầu hủy được chấp nhận
-    PROCESSING --> SHIPPED: bàn giao vận chuyển
-    PROCESSING --> CANCELLATION_PENDING: hủy trước khi gửi
-    CANCELLATION_PENDING --> CANCELLED: hoàn tiền và giải phóng nguồn lực xong
-    SHIPPED --> DELIVERED: giao thành công
+    PENDING_PAYMENT --> PAID: valid payment
+    PENDING_PAYMENT --> CANCELLED: expired / cancelled before payment
+    PAID --> PROCESSING: start preparation
+    PAID --> CANCELLATION_PENDING: cancellation request accepted
+    PROCESSING --> SHIPPED: hand over for shipping
+    PROCESSING --> CANCELLATION_PENDING: cancel before shipping
+    CANCELLATION_PENDING --> CANCELLED: refund and resource release complete
+    SHIPPED --> DELIVERED: delivered successfully
     DELIVERED --> [*]
     CANCELLED --> [*]
 ```
 
-Sơ đồ không có nghĩa mọi đơn hàng đều phải đi qua đúng chuỗi này. Chẳng hạn, một sản phẩm kỹ thuật số có thể không có bước giao vận; một dịch vụ có thể có các trạng thái đặt lịch và hoàn thành. Điều quan trọng là trạng thái và đường chuyển phản ánh quy trình thực tế.
+This diagram does not imply every order must follow this exact sequence. For instance, a digital product may have no shipping step; a service may have scheduled and completed states. What matters is that states and transitions reflect the actual workflow.
 
-### Xác định điều kiện chuyển trạng thái
+### Identifying state transition conditions
 
-Một chuyển đổi thường cần kiểm tra nhiều điều kiện, không chỉ trạng thái hiện tại:
+A transition typically needs to check multiple conditions, not just the current state:
 
-- **Trạng thái nguồn:** hành động có được phép ở trạng thái hiện tại không?
-- **Dữ liệu liên quan:** khoản thanh toán có đủ số tiền và đúng đơn vị tiền tệ không?
-- **Quyền hạn:** người thực hiện có quyền xác nhận, hủy hoặc bàn giao không?
-- **Thời điểm:** thời hạn thanh toán đã hết chưa? Đơn đã được bàn giao cho hãng vận chuyển chưa?
-- **Bất biến:** sau chuyển đổi, đối tượng vẫn phải ở trạng thái hợp lệ không?
-- **Điều kiện phối hợp:** các nguồn lực cần thiết như tồn kho đã được giữ chỗ chưa?
+- **Source state:** is the action permitted in the current state?
+- **Related data:** does the payment have the right amount and currency?
+- **Permissions:** is the actor authorized to confirm, cancel, or hand over?
+- **Timing:** has the payment deadline expired? Has the order already been handed to the carrier?
+- **Invariants:** after the transition, will the object remain in a valid state?
+- **Coordination conditions:** have required resources such as inventory been reserved?
 
-Ví dụ, nhận một webhook báo thanh toán thành công không tự động có nghĩa là có thể chuyển mọi đơn sang `PAID`. Hệ thống cần xác minh webhook đến từ nguồn tin cậy, tham chiếu đúng đơn, đúng số tiền và đúng đơn vị tiền tệ; đồng thời đơn phải đang ở trạng thái chờ thanh toán hoặc sự kiện phải được nhận diện là bản lặp hợp lệ.
+For example, receiving a webhook reporting a successful payment does not automatically mean any order can transition to `PAID`. The system must verify the webhook comes from a trusted source, references the right order, and matches the amount and currency; meanwhile, the order must be awaiting payment or the event must be recognized as an idempotent duplicate.
 
-## 3. Bảo vệ quy tắc trong mô hình nghiệp vụ
+## 3. Protecting rules inside the business model
 
-Một cách dễ gây lỗi là cho phép mọi nơi gán trực tiếp trạng thái:
+An error-prone approach is letting any caller assign state directly:
 
 ```java
 order.setStatus(OrderStatus.DELIVERED);
 ```
 
-Đoạn mã này không cho biết ai được phép giao hàng, đơn đã được gửi đi chưa hoặc có mã vận đơn không. Nếu controller, batch job và message consumer đều có thể gọi setter, mỗi nơi có thể áp dụng quy tắc khác nhau.
+This code does not state who is allowed to deliver, whether the order was shipped, or whether a tracking number exists. If controllers, batch jobs, and message consumers can all call the setter, each place may enforce different rules.
 
-Thay vào đó, mô hình nghiệp vụ nên cung cấp các hành động mang ý nghĩa:
+Instead, the business model should expose meaningful actions:
 
 - `confirmPayment(...)`
 - `beginFulfillment(...)`
@@ -89,11 +89,11 @@ Thay vào đó, mô hình nghiệp vụ nên cung cấp các hành động mang 
 - `requestCancellation(...)`
 - `confirmCancellation(...)`
 
-Mỗi hành động tự kiểm tra điều kiện và giữ các bất biến liên quan. Người gọi yêu cầu thực hiện một hành động; đối tượng nghiệp vụ quyết định hành động đó có hợp lệ hay không.
+Each action checks preconditions itself and preserves related invariants. The caller requests an action; the business object decides whether that action is valid.
 
-### Ví dụ mô hình Order bằng Java
+### Java Order model example
 
-Đoạn mã sau tập trung vào một số quy tắc chính. Các kiểu `Money`, `PaymentConfirmation`, `Shipment` và ngoại lệ là các kiểu minh họa của ứng dụng.
+The following snippet focuses on several core rules. Types `Money`, `PaymentConfirmation`, `Shipment`, and exceptions are illustrative application types.
 
 ```java
 public enum OrderStatus {
@@ -124,21 +124,21 @@ public final class Order {
     public boolean confirmPayment(PaymentConfirmation payment) {
         Objects.requireNonNull(payment);
 
-        // Webhook lặp lại cùng một khoản thanh toán là thao tác idempotent.
+        // Repeated webhook for the same payment is an idempotent operation.
         if (paymentReference != null) {
             if (paymentReference.equals(payment.reference())
                     && total.equals(payment.amount())) {
                 return false;
             }
             throw new BusinessRuleViolation(
-                "Đơn hàng đã ghi nhận một khoản thanh toán khác");
+                "Order has already recorded a different payment");
         }
 
         requireStatus(OrderStatus.PENDING_PAYMENT);
 
         if (!total.equals(payment.amount())) {
             throw new BusinessRuleViolation(
-                "Số tiền thanh toán không khớp với đơn hàng");
+                "Payment amount does not match the order");
         }
 
         this.paymentReference = payment.reference();
@@ -158,7 +158,7 @@ public final class Order {
         if (shipment.trackingNumber() == null
                 || shipment.trackingNumber().isBlank()) {
             throw new BusinessRuleViolation(
-                "Cần mã vận đơn trước khi bàn giao");
+                "Tracking number is required before shipping");
         }
 
         this.trackingNumber = shipment.trackingNumber();
@@ -183,7 +183,7 @@ public final class Order {
         }
 
         throw new BusinessRuleViolation(
-            "Không thể yêu cầu hủy ở trạng thái hiện tại");
+            "Cannot request cancellation in current status");
     }
 
     public void confirmCancellation() {
@@ -194,7 +194,7 @@ public final class Order {
     private void requireStatus(OrderStatus expected) {
         if (status != expected) {
             throw new BusinessRuleViolation(
-                "Hành động không hợp lệ với trạng thái " + status);
+                "Action invalid for status " + status);
         }
     }
 
@@ -204,38 +204,38 @@ public final class Order {
 }
 ```
 
-Một số điểm cần chú ý:
+Several points to note:
 
-1. Constructor tạo đơn ở trạng thái ban đầu hợp lệ.
-2. Không có setter công khai để tùy ý thay đổi trạng thái.
-3. Mỗi phương thức thể hiện một hành động nghiệp vụ và kiểm tra trạng thái nguồn.
-4. Xác nhận thanh toán còn kiểm tra số tiền.
-5. Gửi hàng yêu cầu mã vận đơn.
-6. Hủy đơn đã thanh toán hoặc đang chuẩn bị đi qua trạng thái chờ xử lý để ứng dụng có thể phối hợp hoàn tiền và giải phóng nguồn lực.
-7. Webhook lặp lại với cùng mã tham chiếu thanh toán được xử lý idempotent trong ví dụ.
+1. The constructor creates the order in a valid initial state.
+2. There is no public setter to arbitrarily change status.
+3. Each method represents a business action and validates the source state.
+4. Confirming payment also verifies the amount.
+5. Shipping requires a tracking number.
+6. Cancelling a paid or processing order enters a pending state so the application can coordinate refunds and resource release.
+7. Duplicate webhooks with the same payment reference are handled idempotently in this example.
 
-Trong hệ thống thật, `Money` cần bao gồm số tiền và đơn vị tiền tệ; phép so sánh phải kiểm tra cả hai. Cần xác minh tính xác thực của webhook ở adapter hoặc lớp bảo mật trước khi tạo `PaymentConfirmation`. Mô hình `Order` nhận một xác nhận đã được kiểm tra, không tự gọi cổng thanh toán hay kiểm tra chữ ký HTTP.
+In a real system, `Money` must include both amount and currency; comparison must check both. Webhook authenticity must be verified in the adapter or security layer before constructing `PaymentConfirmation`. The `Order` model accepts an already-verified confirmation rather than calling the payment gateway or validating HTTP signatures itself.
 
-## 4. Phân biệt quyết định nghiệp vụ và điều phối quy trình
+## 4. Distinguishing business decisions from workflow orchestration
 
-Tầng nghiệp vụ có các quyết định như:
+The business layer holds decisions such as:
 
-- Một đơn ở trạng thái hiện tại có được hủy không?
-- Số tiền nhận được có khớp tổng tiền đơn không?
-- Một khách hàng có đủ điều kiện áp dụng mức giảm giá không?
-- Một đơn có thể chuyển sang giao hàng khi chưa có mã vận đơn không?
-- Một đơn đã giao có được sửa địa chỉ giao hàng không?
+- Can an order in its current state be cancelled?
+- Does the received amount match the order total?
+- Is a customer eligible for a discount tier?
+- Can an order transition to shipped without a tracking number?
+- Can a delivered order have its shipping address edited?
 
-Tầng ứng dụng điều phối các bước cần thiết để thực hiện quyết định hoặc hoàn thành use case:
+The application layer orchestrates the steps needed to carry out a decision or complete a use case:
 
-- Tải đơn hàng từ repository.
-- Lấy dữ liệu thanh toán đã xác minh.
-- Gọi phương thức nghiệp vụ để kiểm tra và chuyển trạng thái.
-- Ghi thay đổi trong giao dịch phù hợp.
-- Ghi sự kiện hoặc gửi yêu cầu sang hệ thống khác.
-- Trả kết quả cho adapter gọi vào.
+- Load the order from the repository.
+- Obtain verified payment data.
+- Invoke business methods to validate and transition state.
+- Persist changes within an appropriate transaction.
+- Record events or send requests to external systems.
+- Return a result to the calling adapter.
 
-Một ví dụ application service xử lý xác nhận thanh toán:
+An example application service handling payment confirmation:
 
 ```java
 @Service
@@ -267,21 +267,21 @@ public class ConfirmOrderPaymentService {
 }
 ```
 
-Trong ví dụ, adapter đã xác minh nguồn phát sự kiện trước khi tạo `VerifiedPaymentSucceeded`. Application tải đơn, gọi hành vi nghiệp vụ và lưu kết quả. Outbox ghi sự kiện cùng giao dịch database để một tiến trình khác có thể phát sự kiện sau khi commit. Cấu trúc outbox là một lựa chọn thiết kế; không phải ứng dụng nào cũng cần triển khai nó.
+In this example, the adapter has already verified the event source before constructing `VerifiedPaymentSucceeded`. Application loads the order, invokes business behavior, and saves the result. The outbox records the event in the same database transaction so another process can publish the event after commit. An outbox structure is a design choice; not every application needs to implement it.
 
-Không nên để mô hình miền gửi HTTP request, truy cập Spring Data repository hoặc mở transaction. Mô hình miền tập trung vào quyết định nghiệp vụ; application chịu trách nhiệm phối hợp các thành phần và ranh giới thực thi.
+The domain model should not send HTTP requests, access Spring Data repositories, or open transactions. The domain model focuses on business decisions; application is responsible for coordinating components and execution boundaries.
 
-## 5. Quy tắc đơn giản, chính sách và quyết định có nhiều dữ liệu
+## 5. Simple rules, policies, and data-heavy decisions
 
-Không phải mọi quyết định đều nằm trong một phương thức của entity. Cách đặt quy tắc phụ thuộc vào phạm vi và dữ liệu cần thiết.
+Not every decision lives inside a single entity method. Placement depends on scope and required data.
 
-**Quy tắc thuộc về một đối tượng.** Ví dụ, đơn phải có ít nhất một dòng hàng; đơn đã giao không thể chuyển lại thành đang chuẩn bị. Đặt hành vi trong `Order` giúp đối tượng bảo vệ trạng thái của chính nó.
+**Rules belonging to a single object.** For example, an order must have at least one line; a delivered order cannot revert to processing. Putting behavior in `Order` lets the object protect its own state.
 
-**Quy tắc liên quan nhiều đối tượng.** Ví dụ, khách hàng chỉ được sử dụng một mã khuyến mãi nếu chưa vượt hạn mức và chiến dịch còn hiệu lực. Một domain service hoặc policy có thể phù hợp nếu quyết định cần phối hợp nhiều đối tượng và không tự nhiên thuộc riêng một entity.
+**Rules involving multiple objects.** For example, a customer may only redeem a promo code if they have not exceeded their usage limit and the campaign is still active. A domain service or policy can fit if the decision coordinates multiple objects and does not naturally belong exclusively to one entity.
 
-**Quyết định cần dữ liệu bên ngoài.** Ví dụ, sản phẩm còn được bán hay không có thể cần truy vấn catalog; hạn mức tín dụng có thể cần gọi hệ thống tín dụng. Application tải dữ liệu qua các abstraction, sau đó đưa thông tin cần thiết vào policy/domain model. Không nên để entity tự truy vấn cơ sở dữ liệu để tìm dữ liệu còn thiếu.
+**Decisions requiring external data.** For example, whether a product is still for sale may require querying a catalog; credit limits may require calling a credit system. Application loads data through abstractions and passes the needed information into the policy/domain model. Do not let an entity query the database itself to fetch missing data.
 
-Ví dụ một policy quyết định có thể hủy đơn hay không:
+Example of a policy deciding whether an order can be cancelled:
 
 ```java
 public final class CancellationPolicy {
@@ -300,38 +300,38 @@ public final class CancellationPolicy {
 }
 ```
 
-Policy này minh họa quyết định cần cả trạng thái đơn và thông tin thực hiện giao hàng. Ứng dụng chịu trách nhiệm tải `FulfillmentSnapshot`, gọi policy và chỉ gọi `order.requestCancellation()` khi policy chấp thuận. Nếu việc bàn giao có thể xảy ra đồng thời với yêu cầu hủy, hệ thống còn phải bảo vệ quyết định này trước điều kiện tranh chấp khi ghi dữ liệu; một lần kiểm tra trong bộ nhớ không đủ để bảo đảm tính nhất quán.
+This policy illustrates a decision requiring both order state and fulfillment data. The application is responsible for loading `FulfillmentSnapshot`, calling the policy, and invoking `order.requestCancellation()` only when the policy approves. If carrier handover can occur concurrently with a cancellation request, the system must also protect this decision against race conditions during persistence; an in-memory check alone does not guarantee consistency.
 
-Không cần tạo domain service hoặc policy cho mọi câu lệnh điều kiện. Nếu quy tắc ngắn và thuộc rõ một đối tượng, đặt trực tiếp trong đối tượng thường dễ hiểu hơn.
+There is no need to create a domain service or policy for every `if` statement. If a rule is short and clearly belongs to one object, placing it directly on that object is usually easier to understand.
 
-## 6. Xử lý hủy đơn và các tác động bên ngoài
+## 6. Handling order cancellation and external side effects
 
-Hủy đơn sau khi thanh toán thường không phải chỉ đổi một cột trạng thái. Hệ thống có thể cần:
+Cancelling an order after payment is rarely just flipping one status column. The system may need to:
 
-1. Xác nhận đơn vẫn ở giai đoạn cho phép yêu cầu hủy.
-2. Đánh dấu `CANCELLATION_PENDING` để ngăn quy trình giao hàng tiếp tục.
-3. Yêu cầu cổng thanh toán hoàn tiền.
-4. Giải phóng lượng hàng đã giữ chỗ.
-5. Ghi nhận kết quả và chuyển đơn sang `CANCELLED` khi các bước cần thiết hoàn tất.
+1. Confirm the order is still at a stage where cancellation can be requested.
+2. Mark `CANCELLATION_PENDING` to stop fulfillment from proceeding.
+3. Request a refund from the payment gateway.
+4. Release reserved inventory.
+5. Record outcomes and transition the order to `CANCELLED` once required steps complete.
 
-Các bước này có thể liên quan nhiều hệ thống và không thể được bao phủ bởi một transaction database thông thường. Nếu yêu cầu hoàn tiền thất bại tạm thời, đơn cần giữ trạng thái chờ xử lý để có thể retry. Nếu giải phóng tồn kho thất bại, hệ thống cũng cần ghi nhận và xử lý lại.
+These steps may span multiple systems and cannot be covered by a single ordinary database transaction. If the refund request fails temporarily, the order must stay in a pending state so it can be retried. If releasing inventory fails, the system must also record and retry it.
 
-Một quy trình phối hợp nhiều bước qua các dịch vụ thường được triển khai bằng saga hoặc workflow. Mỗi bước có hành động tiếp theo và có thể có hành động bù trừ. Ví dụ, nếu giữ hàng thành công nhưng thanh toán thất bại, hệ thống có thể giải phóng lượng hàng đã giữ. Cần định nghĩa rõ trạng thái trung gian và cách xử lý khi một bước thất bại; không giả định các hệ thống bên ngoài sẽ rollback cùng database.
+A multi-step workflow across services is often implemented using a saga or workflow. Each step has a forward action and possibly a compensating action. For example, if inventory reservation succeeds but payment fails, the system can release the reserved stock. Intermediate states and failure handling must be clearly defined; never assume external systems roll back alongside the database.
 
-Với thao tác đơn giản trong một database, một transaction có thể đủ. Chỉ khi quy trình thật sự đi qua nhiều tài nguyên độc lập mới cần cơ chế phối hợp phân tán phù hợp.
+For simple operations within a single database, one transaction may suffice. Only when a workflow truly spans multiple independent resources is a distributed coordination mechanism needed.
 
-## 7. Tránh cập nhật trạng thái tùy tiện và xử lý cạnh tranh đồng thời
+## 7. Preventing arbitrary state updates and handling concurrency
 
-Hai yêu cầu có thể đến gần như cùng lúc. Ví dụ, khách hàng gửi yêu cầu hủy trong khi webhook thanh toán đến; hoặc hai worker cùng nhận một sự kiện giao hàng. Cả hai có thể đọc cùng trạng thái cũ rồi cố ghi hai kết quả khác nhau.
+Two requests can arrive almost simultaneously. For instance, a customer submits a cancellation request while a payment webhook arrives; or two workers receive the same shipping event. Both might read the same stale state and attempt to write two conflicting outcomes.
 
-Các kỹ thuật thường dùng:
+Common techniques:
 
-- **Optimistic locking:** thêm cột phiên bản, ví dụ JPA `@Version`. Khi hai transaction cùng sửa một bản ghi, lần ghi dựa trên phiên bản cũ sẽ thất bại và cần tải lại, đánh giá lại hoặc báo xung đột.
-- **Conditional update:** cập nhật có điều kiện theo trạng thái hiện tại, ví dụ chỉ đổi từ `PENDING_PAYMENT` sang `PAID` khi bản ghi vẫn ở trạng thái đó. Kiểm tra số dòng được cập nhật để biết có transaction khác đã thay đổi trạng thái.
-- **Pessimistic locking:** khóa bản ghi trong transaction khi có lý do rõ ràng cần tuần tự hóa thao tác. Cách này có thể giảm xung đột nhưng làm tăng thời gian giữ khóa và nguy cơ nghẽn.
-- **Idempotency:** cùng một yêu cầu hoặc sự kiện được gửi lại không tạo tác động nghiệp vụ lặp ngoài ý muốn. Có thể dùng event ID, payment reference hoặc idempotency key đã lưu để nhận diện bản lặp.
+- **Optimistic locking:** add a version column, such as JPA `@Version`. When two transactions edit the same record, the write based on the stale version fails and must reload, re-evaluate, or report a conflict.
+- **Conditional update:** update conditionally based on current status—for example, changing from `PENDING_PAYMENT` to `PAID` only when the record is still in that status. Check the affected row count to detect whether another transaction already changed the state.
+- **Pessimistic locking:** lock the record during the transaction when there is a clear reason to serialize operations. This reduces conflicts but increases lock hold times and contention risk.
+- **Idempotency:** re-sending the same request or event does not produce unintended duplicate business effects. Stored event IDs, payment references, or idempotency keys can detect duplicates.
 
-Ví dụ entity JPA có version:
+Example JPA entity with version:
 
 ```java
 @Entity
@@ -347,45 +347,45 @@ public class OrderJpaEntity {
 }
 ```
 
-Optimistic locking giúp phát hiện cập nhật cạnh tranh ở tầng lưu trữ. Nó không tự quyết định kết quả nghiệp vụ khi xung đột. Application cần xử lý lỗi phiên bản: tải lại trạng thái mới và đánh giá lại yêu cầu, hoặc trả lỗi xung đột phù hợp. Không nên tự động retry vô hạn một quyết định có thể không còn hợp lệ.
+Optimistic locking detects concurrent updates at the storage layer. It does not automatically decide the business outcome upon conflict. Application must handle the version error: reload fresh state and re-evaluate the request, or return an appropriate conflict error. Avoid blindly retrying indefinitely on a decision that may no longer be valid.
 
-Idempotency cũng cần được thiết kế theo ý nghĩa nghiệp vụ. Một webhook thanh toán lặp lại cùng mã tham chiếu có thể được bỏ qua; một thanh toán mới với mã tham chiếu khác cho cùng đơn có thể là tình huống cần từ chối và điều tra. Không phải mọi lần gọi trùng endpoint đều có thể coi là thành công như nhau.
+Idempotency must also be designed around business semantics. A duplicate payment webhook with the same reference can be ignored; a new payment with a different reference for the same order may be a case to reject and investigate. Not every repeated call to an endpoint can be treated identically as a success.
 
-## 8. Ghi nhận lịch sử và sự kiện nghiệp vụ
+## 8. Recording history and business events
 
-Trong nhiều hệ thống, chỉ lưu trạng thái hiện tại chưa đủ để giải thích điều gì đã xảy ra. Đơn hàng có thể cần lịch sử chuyển trạng thái gồm:
+In many systems, storing only the current state is not enough to explain what happened. An order may need a state-transition history containing:
 
-- Trạng thái trước và sau.
-- Hành động hoặc lý do chuyển đổi.
-- Thời điểm xảy ra.
-- Người dùng hoặc hệ thống thực hiện.
-- Mã tham chiếu của sự kiện liên quan, chẳng hạn payment reference hoặc tracking number.
+- Prior and new states.
+- Action or reason for transition.
+- Timestamp when it occurred.
+- User or system that performed it.
+- Reference ID of the related event, such as payment reference or tracking number.
 
-Lịch sử giúp hỗ trợ khách hàng, kiểm toán và điều tra lỗi. Có thể lưu bảng lịch sử trạng thái cùng transaction thay đổi đơn hàng.
+History aids customer support, auditing, and incident investigation. A state history table can be saved in the same transaction that updates the order.
 
-Sự kiện nghiệp vụ (domain event) biểu diễn một điều có ý nghĩa đã xảy ra, ví dụ `OrderPaid`, `OrderShipped` hoặc `OrderCancelled`. Sự kiện có thể được dùng để thông báo cho thành phần khác, cập nhật báo cáo hoặc kích hoạt quy trình tiếp theo.
+A domain event represents something meaningful that has happened, such as `OrderPaid`, `OrderShipped`, or `OrderCancelled`. Events can notify other components, update reports, or trigger downstream workflows.
 
-Cần phân biệt sự kiện đã xảy ra với yêu cầu thực hiện hành động. `CancelOrder` là một command/yêu cầu; `OrderCancelled` là sự kiện chỉ nên phát khi đơn thực sự đã hủy. Nếu hoàn tiền chưa xong và trạng thái mới chỉ là `CANCELLATION_PENDING`, không nên phát `OrderCancelled` như thể quy trình đã hoàn tất.
+Distinguish an event that has occurred from a command requesting an action. `CancelOrder` is a command/request; `OrderCancelled` is an event that should only be emitted once the order is actually cancelled. If the refund is not finished and the state is only `CANCELLATION_PENDING`, do not emit `OrderCancelled` as though the workflow had completed.
 
-Không phải ứng dụng nào cũng cần event sourcing. Lưu trạng thái hiện tại cùng lịch sử thay đổi hoặc outbox thường đáp ứng được nhu cầu. Event sourcing là lựa chọn kiến trúc riêng, có chi phí về lưu trữ, versioning sự kiện, replay và mô hình đọc; không phải yêu cầu bắt buộc để xử lý chuyển trạng thái đúng.
+Not every application needs event sourcing. Storing current state alongside a change history or outbox usually meets needs. Event sourcing is a separate architectural choice carrying costs in storage, event versioning, replay, and read models; it is not a prerequisite for handling state transitions properly.
 
-## 9. Kiểm thử các chuyển đổi và quyết định
+## 9. Testing transitions and decisions
 
-Kiểm thử nên bao gồm cả đường hợp lệ và đường bị từ chối. Một bảng chuyển đổi giúp xác định phạm vi:
+Testing should cover both allowed paths and rejected paths. A transition table helps define scope:
 
-| Trạng thái hiện tại | Hành động | Kết quả mong đợi |
+| Current State | Action | Expected Outcome |
 |---|---|---|
-| `PENDING_PAYMENT` | Xác nhận thanh toán đúng tiền | `PAID` |
-| `PENDING_PAYMENT` | Xác nhận thanh toán sai tiền | Từ chối, giữ nguyên trạng thái |
-| `PENDING_PAYMENT` | Hết hạn hoặc hủy trước thanh toán | `CANCELLED` |
-| `PAID` | Bắt đầu chuẩn bị | `PROCESSING` |
-| `PAID` | Yêu cầu hủy | `CANCELLATION_PENDING` |
-| `PROCESSING` | Bàn giao với mã vận đơn hợp lệ | `SHIPPED` |
-| `SHIPPED` | Xác nhận giao thành công | `DELIVERED` |
-| `DELIVERED` | Yêu cầu hủy | Từ chối, giữ nguyên trạng thái |
-| `CANCELLATION_PENDING` | Xác nhận các bước hủy hoàn tất | `CANCELLED` |
+| `PENDING_PAYMENT` | Confirm payment with exact amount | `PAID` |
+| `PENDING_PAYMENT` | Confirm payment with wrong amount | Rejected, state unchanged |
+| `PENDING_PAYMENT` | Expire or cancel before payment | `CANCELLED` |
+| `PAID` | Begin fulfillment | `PROCESSING` |
+| `PAID` | Request cancellation | `CANCELLATION_PENDING` |
+| `PROCESSING` | Hand over with valid tracking number | `SHIPPED` |
+| `SHIPPED` | Confirm successful delivery | `DELIVERED` |
+| `DELIVERED` | Request cancellation | Rejected, state unchanged |
+| `CANCELLATION_PENDING` | Confirm cancellation steps complete | `CANCELLED` |
 
-Unit test cho mô hình nghiệp vụ không cần khởi động Spring hoặc database:
+Unit tests for the business model do not need to start Spring or a database:
 
 ```java
 @Test
@@ -404,43 +404,42 @@ void cannotShipAnOrderBeforeItIsBeingProcessed() {
 }
 ```
 
-Các nhóm kiểm thử nên có:
+Test suites to include:
 
-- **Domain unit test:** trạng thái hợp lệ, trạng thái bị cấm, điều kiện thanh toán, mã vận đơn, bất biến và hành động lặp.
-- **Application test:** tải đúng dữ liệu, gọi domain, lưu trạng thái, ghi outbox và xử lý lỗi từ adapter.
-- **Persistence integration test:** mapping trạng thái, optimistic locking, transaction rollback và conditional update hoạt động đúng với database.
-- **Workflow/integration test:** webhook lặp, hoàn tiền thất bại rồi retry, hai yêu cầu cạnh tranh và sự kiện đến sai thứ tự.
+- **Domain unit tests:** valid states, forbidden states, payment conditions, tracking numbers, invariants, and idempotent repeats.
+- **Application tests:** loading right data, calling domain, saving state, writing outbox, and handling adapter failures.
+- **Persistence integration tests:** state mapping, optimistic locking, transaction rollback, and conditional updates working against the database.
+- **Workflow/integration tests:** duplicate webhooks, failed-then-retried refunds, two competing requests, and out-of-order events.
 
-Kiểm thử cạnh tranh cần xác minh một kết quả nhất quán khi hai thao tác cùng cố thay đổi đơn. Unit test đơn lẻ không thể chứng minh database đã ngăn được lost update; cần kiểm thử tích hợp phù hợp với cơ chế khóa hoặc cập nhật có điều kiện đang sử dụng.
+Concurrency tests must verify a consistent outcome when two operations attempt to modify the order simultaneously. Unit tests alone cannot prove the database prevents lost updates; integration tests matching the locking or conditional-update mechanism in use are required.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-**Cho phép setter thay đổi trạng thái ở mọi nơi.** Cách này làm quy tắc phân tán giữa controller, service, batch job và listener. Hãy đưa các hành động hợp lệ thành phương thức có ý nghĩa trong mô hình nghiệp vụ.
+**Allowing setters to mutate state everywhere.** This scatters rules across controllers, services, batch jobs, and listeners. Turn valid actions into meaningful methods in the business model.
 
-**Chỉ kiểm tra trạng thái ở giao diện.** Ẩn nút hủy khi đơn đã giao không bảo vệ hệ thống; API, tác vụ nền hoặc request thủ công vẫn có thể gửi lệnh. Quy tắc phải được kiểm tra phía server.
+**Checking state only in the UI.** Hiding the cancel button on a delivered order does not protect the system; APIs, background jobs, or manual requests can still issue the command. Rules must be enforced server-side.
 
-**Dồn mọi quyết định vào một service khổng lồ.** Application service có thể trở thành nơi chứa toàn bộ chính sách, phép tính và điều kiện. Hãy đặt quy tắc gần đối tượng hoặc policy mà nó mô tả, để application tập trung điều phối.
+**Stuffing all decisions into one giant service.** The application service can turn into a container for every policy, calculation, and condition. Place rules near the object or policy they describe so application focuses on orchestration.
 
-**Coi mọi thay đổi trạng thái là một transaction database đơn giản.** Hoàn tiền, gửi email, giao vận và cập nhật tồn kho có thể xảy ra ở hệ thống khác. Cần trạng thái trung gian, retry và hành động bù trừ khi quy trình không thể commit nguyên tử.
+**Treating every state change as a simple database transaction.** Refunds, emails, shipping, and inventory updates may occur in other systems. Use intermediate states, retries, and compensating actions when workflows cannot commit atomically.
 
-**Không xử lý sự kiện trùng hoặc đến sai thứ tự.** Webhook và message broker thường có thể gửi lại thông điệp. Cần idempotency, kiểm tra trạng thái và lưu dấu sự kiện đã xử lý.
+**Ignoring duplicate or out-of-order events.** Webhooks and message brokers frequently redeliver messages. Use idempotency, state checks, and records of processed events.
 
-**Tạo quá nhiều trạng thái.** Mỗi trạng thái mới làm tăng số đường chuyển và trường hợp kiểm thử. Chỉ tách trạng thái khi có khác biệt thực sự về hành vi, quyền hoặc quy trình.
+**Creating too many states.** Every new state increases transition paths and test cases. Split states only when there is a real difference in behavior, permissions, or workflow.
 
-## 11. Cách rà soát một quyết định nghiệp vụ
+## 11. How to review a business decision
 
-Khi thêm hành động như hoàn tiền, giao hàng hoặc hủy đơn, hãy tự hỏi:
+When adding an action like refunding, shipping, or cancelling an order, ask yourself:
 
-1. Đối tượng đang ở những trạng thái nào và trạng thái nào là trạng thái kết thúc?
-2. Hành động được phép từ trạng thái nào?
-3. Điều kiện dữ liệu, quyền hạn và thời điểm nào phải được kiểm tra?
-4. Bất biến nào phải đúng trước và sau khi chuyển trạng thái?
-5. Quy tắc thuộc một đối tượng hay cần policy phối hợp nhiều dữ liệu?
-6. Application phải gọi những cổng hoặc dịch vụ nào để hoàn thành quy trình?
-7. Điều gì xảy ra nếu một bước bên ngoài thất bại hoặc được gửi lại?
-8. Làm sao phát hiện hai thao tác đồng thời cùng cập nhật một trạng thái?
-9. Lịch sử hoặc sự kiện nào cần được lưu để giải thích quyết định?
-10. Có kiểm thử cả chuyển đổi hợp lệ, chuyển đổi bị cấm, bản lặp và cạnh tranh đồng thời chưa?
+1. Which states can the object be in, and which states are terminal?
+2. From which states is the action allowed?
+3. What data, permission, and timing conditions must be checked?
+4. Which invariants must hold before and after the transition?
+5. Does the rule belong to a single object or need a policy coordinating multiple inputs?
+6. Which ports or services must Application call to complete the workflow?
+7. What happens if an external step fails or is redelivered?
+8. How are two concurrent updates to the same state detected?
+9. What history or events must be stored to explain the decision?
+10. Are valid transitions, forbidden transitions, duplicates, and concurrent contention all tested?
 
-Một thiết kế tốt giúp mỗi hành động nghiệp vụ có điều kiện rõ ràng, trạng thái không thể bị thay đổi tùy tiện và các tác động bên ngoài được điều phối có chủ đích. Nhờ vậy, các adapter khác nhau có thể cùng sử dụng một bộ quy tắc nhất quán, còn tầng nghiệp vụ giữ được vai trò trung tâm trong việc quyết định hệ thống được phép làm gì.
-
+A good design ensures every business action has clear preconditions, state cannot be modified arbitrarily, and external side effects are coordinated intentionally. Thus, different adapters share one consistent rule set while the business layer retains its central role in deciding what the system is permitted to do.

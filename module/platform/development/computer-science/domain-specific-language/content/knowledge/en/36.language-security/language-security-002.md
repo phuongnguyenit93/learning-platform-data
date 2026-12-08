@@ -1,10 +1,10 @@
-# Đầu vào không tin cậy
+# Untrusted Input
 
-Trong bảo mật ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL), **đầu vào không tin cậy (untrusted input)** là mọi dữ liệu đi vào parser, compiler, interpreter, build tool hoặc runtime mà hệ thống không thể mặc nhiên xem là an toàn. Nguồn dữ liệu có thể là file DSL do người dùng viết, cấu hình tải từ xa, biểu thức trong biểu mẫu, tham số API, template, plugin, package metadata, dữ liệu sinh tự động hoặc nội dung được chuyển tiếp từ một hệ thống khác.
+In Domain-Specific Language (DSL) security, **untrusted input** is any data entering the parser, compiler, interpreter, build tool, or runtime that the system cannot implicitly assume to be safe. Data sources can include user-written DSL files, remotely loaded configurations, expressions in forms, API parameters, templates, plugins, package metadata, auto-generated data, or content forwarded from another system.
 
-Một file DSL trông có vẻ chỉ chứa khai báo dữ liệu vẫn có thể làm parser tiêu tốn quá nhiều bộ nhớ, tạo đường dẫn ghi file ra ngoài workspace, kích hoạt biểu thức ngoài ý muốn hoặc khiến runtime truy cập tài nguyên không được phép. Vì vậy, bảo mật DSL không chỉ là kiểm tra cú pháp. Hệ thống phải xác định ranh giới tin cậy, xác thực dữ liệu theo ngữ cảnh, giới hạn tài nguyên, kiểm soát quyền và bảo đảm mọi bước xử lý đều có semantics an toàn.
+A DSL file that appears to contain only data declarations can still cause the parser to consume excessive memory, construct paths that write files outside the workspace, trigger unintended expressions, or cause the runtime to access unauthorized resources. Therefore, DSL security is not just syntax checking. The system must define trust boundaries, validate data in context, limit resources, control permissions, and ensure every processing step has safe semantics.
 
-Ví dụ, một DSL triển khai có thể nhận tên artifact, đường dẫn output và tham số cấu hình từ người dùng:
+For example, a deployment DSL might accept an artifact name, output path, and configuration parameters from a user:
 
 ~~~text
 deployment order_service {
@@ -14,56 +14,56 @@ deployment order_service {
 }
 ~~~
 
-Các trường này cần được kiểm tra theo kiểu và policy. Tên artifact phải thuộc namespace hợp lệ; output path phải nằm trong thư mục được phép; replicas phải nằm trong giới hạn vận hành. Nếu DSL cho phép gọi lệnh hoặc plugin, những quyền đó cần được kiểm soát riêng. Một chuỗi hợp lệ về mặt cú pháp chưa chắc an toàn để sử dụng trong filesystem, shell, database hay deployment API.
+These fields must be checked against types and policies. The artifact name must belong to a valid namespace; the output path must reside within an allowed directory; replicas must fall within operational limits. If the DSL allows invoking commands or plugins, those permissions must be controlled separately. A syntactically valid string is not necessarily safe for use in a filesystem, shell, database, or deployment API.
 
-## 1. Đầu vào không tin cậy là gì?
+## 1. What Is Untrusted Input?
 
-Một đầu vào được xem là không tin cậy khi nguồn gốc, tính toàn vẹn hoặc quyền kiểm soát của nó không đủ để hệ thống dựa vào mà không xác thực. Không cần phải đến từ một kẻ tấn công; dữ liệu do người dùng hợp lệ cung cấp cũng có thể vô tình chứa giá trị sai, quá lớn hoặc không phù hợp với ngữ cảnh.
+An input is considered untrusted when its origin, integrity, or control cannot be relied upon without validation. It does not have to come from an attacker; data provided by legitimate users can also accidentally contain invalid, oversized, or contextually inappropriate values.
 
-### 1.1. Dữ liệu do người dùng nhập
+### 1.1. User-Entered Data
 
-Tên module, biểu thức điều kiện, giá trị cấu hình, tham số build và nội dung template do người dùng nhập đều cần được kiểm tra. Người dùng có thể mắc lỗi, dùng phiên bản cú pháp khác hoặc cố tình cung cấp dữ liệu độc hại.
+Module names, conditional expressions, configuration values, build parameters, and template contents entered by users must all be validated. Users can make mistakes, use a different syntax version, or intentionally provide malicious data.
 
-### 1.2. File được tải lên hoặc nhập từ bên ngoài
+### 1.2. Uploaded or Externally Imported Files
 
-File DSL, archive, schema, model hoặc project template có thể chứa đường dẫn, tham chiếu và metadata không an toàn. Việc file có phần mở rộng đúng hoặc được parse thành công không chứng minh nội dung đáng tin.
+DSL files, archives, schemas, models, or project templates may contain unsafe paths, references, and metadata. Having the right file extension or parsing successfully does not prove the content is trustworthy.
 
-### 1.3. Dữ liệu từ API và hệ thống tích hợp
+### 1.3. Data from APIs and Integrated Systems
 
-DSL có thể nhận request từ web service, message broker, CI pipeline hoặc công cụ quản trị. Dữ liệu từ một service nội bộ vẫn cần xác thực vì service đó có thể bị cấu hình sai hoặc bị xâm nhập.
+A DSL may receive requests from web services, message brokers, CI pipelines, or administrative tools. Data from an internal service still needs validation because that service could be misconfigured or compromised.
 
-### 1.4. Dependency metadata
+### 1.4. Dependency Metadata
 
-Thông tin package, plugin manifest, version descriptor và artifact metadata có thể đến từ registry. Resolver cần xác minh nguồn, cấu trúc và integrity thay vì tin mọi metadata tải về.
+Package information, plugin manifests, version descriptors, and artifact metadata may come from registries. The resolver must verify source, structure, and integrity rather than trusting all downloaded metadata.
 
-### 1.5. Generated input
+### 1.5. Generated Input
 
-Dữ liệu do một generator khác tạo ra vẫn có thể sai hoặc chứa giá trị nguy hiểm. Việc một thành phần trong cùng toolchain sinh dữ liệu không loại bỏ nhu cầu validation ở ranh giới tiếp nhận.
+Data produced by another generator can still be malformed or contain dangerous values. The fact that a component in the same toolchain generated the data does not eliminate the need for validation at the receiving boundary.
 
-### 1.6. Dữ liệu đã được xác thực một phần
+### 1.6. Partially Validated Data
 
-Một giá trị được kiểm tra là số nguyên có thể vẫn không hợp lệ khi dùng làm số worker, kích thước bộ nhớ hoặc cổng mạng. Validation luôn gắn với mục đích sử dụng và policy của trường.
+A value verified to be an integer may still be invalid when used as a worker count, memory size, or network port. Validation is always tied to the intended use and the policy of the field.
 
-## 2. Mô hình đe dọa và ranh giới tin cậy
+## 2. Threat Model and Trust Boundaries
 
-Trước khi thiết kế biện pháp bảo vệ, cần xác định tài sản cần bảo vệ, nguồn dữ liệu, năng lực của đối tượng gửi dữ liệu và tác động có thể xảy ra.
+Before designing safeguards, identify the assets to protect, data sources, sender capabilities, and potential impacts.
 
-### 2.1. Tài sản cần bảo vệ
+### 2.1. Assets to Protect
 
-Trong một DSL toolchain, tài sản có thể gồm:
+In a DSL toolchain, assets may include:
 
-- Source code, project và artifact.
-- File trên filesystem và dữ liệu trong workspace.
-- Secret, token, certificate và credential.
-- Dependency registry và build cache.
-- Máy chạy compiler, interpreter hoặc build worker.
-- Hạ tầng cloud, cluster và dịch vụ production.
-- Tính toàn vẹn của kết quả build và deployment.
-- Dữ liệu người dùng và thông tin vận hành.
+- Source code, projects, and artifacts.
+- Files on the filesystem and data in the workspace.
+- Secrets, tokens, certificates, and credentials.
+- Dependency registries and build caches.
+- Machines running compilers, interpreters, or build workers.
+- Cloud infrastructure, clusters, and production services.
+- Integrity of build and deployment outputs.
+- User data and operational information.
 
-### 2.2. Trust boundary
+### 2.2. Trust Boundaries
 
-Trust boundary là ranh giới mà dữ liệu đi từ một miền có mức tin cậy này sang miền khác. Ví dụ: trình duyệt gửi DSL đến API; API chuyển file vào compiler worker; compiler worker tạo artifact; deployment service sử dụng artifact để thay đổi hạ tầng.
+A trust boundary is where data moves from one trust domain to another. For example: a browser sends DSL to an API; the API passes the file to a compiler worker; the compiler worker produces an artifact; the deployment service uses the artifact to modify infrastructure.
 
 ~~~mermaid
 flowchart LR
@@ -75,727 +75,727 @@ flowchart LR
     F --> G[Target infrastructure]
 ~~~
 
-Mỗi ranh giới cần xác định dữ liệu nào được phép đi qua, danh tính nào được xác thực và quyền nào được cấp.
+Each boundary must define what data is allowed through, what identity is authenticated, and what permissions are granted.
 
-### 2.3. Attacker capability
+### 2.3. Attacker Capabilities
 
-Mô hình đe dọa cần nêu rõ người gửi có thể tải file, chọn template, khai báo biểu thức, thêm dependency, gọi plugin, điều khiển path hay yêu cầu tài nguyên đến mức nào. Không nên giả định người gửi chỉ sử dụng giao diện đúng cách.
+The threat model must specify to what extent a sender can upload files, select templates, declare expressions, add dependencies, invoke plugins, control paths, or request resources. Do not assume senders will only use the interface as intended.
 
-### 2.4. Threat scenario
+### 2.4. Threat Scenarios
 
-Một số tình huống cần xem xét:
+Scenarios to consider:
 
-- File DSL chứa cấu trúc lồng nhau cực sâu làm parser tràn stack.
-- Biểu thức có vòng lặp hoặc phép tính tốn kém làm cạn CPU.
-- Đường dẫn output thoát khỏi workspace và ghi đè file khác.
-- Template chèn nội dung vào shell command mà không escape đúng.
-- Plugin không tin cậy đọc secret từ environment.
-- Dependency metadata trỏ đến artifact giả mạo.
-- Error message vô tình ghi nội dung credential.
+- A DSL file containing deeply nested structures overflows the parser stack.
+- An expression with loops or expensive computations exhausts CPU.
+- An output path escapes the workspace and overwrites another file.
+- A template injects content into a shell command without proper escaping.
+- An untrusted plugin reads secrets from the environment.
+- Dependency metadata points to a spoofed artifact.
+- An error message accidentally logs credential contents.
 
-### 2.5. Threat modeling theo luồng dữ liệu
+### 2.5. Data-Flow Threat Modeling
 
-Vẽ luồng dữ liệu từ nguồn đến sink giúp phát hiện nơi cần kiểm tra. Sink là thao tác có thể tạo tác động như ghi file, thực thi lệnh, mở kết nối, tải package, truy vấn database hoặc triển khai resource.
+Mapping data flows from source to sink helps locate where checks are needed. A sink is an operation that can produce an effect, such as writing a file, executing a command, opening a connection, downloading a package, querying a database, or deploying a resource.
 
-### 2.6. Defense in depth
+### 2.6. Defense in Depth
 
-Không dựa vào một lần kiểm tra duy nhất. Parser, semantic validator, permission checker, sandbox, runtime guard và audit log cần bổ trợ nhau. Nếu một lớp bị bỏ qua hoặc có lỗi, lớp khác vẫn giới hạn được tác động.
+Do not rely on a single check. The parser, semantic validator, permission checker, sandbox, runtime guards, and audit logs must complement one another. If one layer is bypassed or has a bug, other layers still limit the impact.
 
-## 3. Nguyên tắc xử lý dữ liệu an toàn
+## 3. Principles of Safe Data Handling
 
-Một DSL an toàn nên áp dụng các nguyên tắc xuyên suốt vòng đời dữ liệu.
+A secure DSL should apply consistent principles throughout the data lifecycle.
 
-### 3.1. Mặc định không tin cậy
+### 3.1. Untrusted by Default
 
-Chỉ nâng mức tin cậy khi dữ liệu đã qua kiểm tra và nguồn của nó được xác định. Không coi nội dung hợp lệ về cú pháp là an toàn để thực thi.
+Only elevate trust once data has passed verification and its source is established. Do not treat syntactically valid content as safe to execute.
 
-### 3.2. Validate theo ngữ cảnh
+### 3.2. Context-Aware Validation
 
-Một chuỗi có thể hợp lệ làm nhãn hiển thị nhưng không hợp lệ làm tên file, SQL identifier hoặc command argument. Dùng validator riêng cho từng ngữ cảnh.
+A string may be valid as a display label but invalid as a filename, SQL identifier, or command argument. Use dedicated validators for each context.
 
-### 3.3. Allowlist trước denylist
+### 3.3. Allowlists Over Denylists
 
-Ưu tiên xác định tập giá trị, kiểu, độ dài và cấu trúc được phép. Chặn một vài chuỗi nguy hiểm bằng denylist thường bỏ sót biến thể mã hóa hoặc cú pháp mới.
+Prefer defining allowed sets of values, types, lengths, and structures. Blocking a few dangerous strings with a denylist often misses encoded variants or new syntax.
 
-### 3.4. Least privilege
+### 3.4. Least Privilege
 
-Parser không cần quyền ghi file; validator không cần quyền truy cập cloud; task build chỉ cần đọc source và ghi output đã khai báo. Mỗi thành phần chỉ nhận quyền tối thiểu.
+The parser does not need file write permissions; the validator does not need cloud access; a build task only needs to read source and write declared outputs. Each component receives only minimal permissions.
 
-### 3.5. Fail closed
+### 3.5. Fail Closed
 
-Khi không thể xác định dữ liệu có an toàn hay không, từ chối thao tác có tác động. Không tự chuyển lỗi validation thành quyền truy cập rộng hoặc cấu hình mặc định nguy hiểm.
+When it cannot be determined whether data is safe, reject operations with side effects. Never turn validation failures into broad access permissions or dangerous default configurations.
 
-### 3.6. Explicit semantics
+### 3.6. Explicit Semantics
 
-Định nghĩa rõ cách xử lý null, escape, coercion, path, encoding, timeout và lỗi. Hành vi ngầm định làm tăng khả năng mỗi lớp diễn giải cùng dữ liệu theo cách khác nhau.
+Explicitly define how null, escaping, coercion, paths, encoding, timeouts, and errors are handled. Implicit behavior increases the chance that different layers interpret the same data differently.
 
-### 3.7. Revalidate tại ranh giới quan trọng
+### 3.7. Revalidate at Critical Boundaries
 
-Một object có thể được tạo từ dữ liệu đã validate, nhưng nếu nó bị biến đổi hoặc đi qua plugin không tin cậy thì cần kiểm tra lại trước khi thực hiện side effect.
+An object may be constructed from validated data, but if it is transformed or passes through an untrusted plugin, it must be revalidated before performing side effects.
 
-### 3.8. Không dùng validation để thay thế authorization
+### 3.8. Do Not Substitute Validation for Authorization
 
-Tên resource hợp lệ không có nghĩa người gửi được phép thay đổi resource đó. Validation kiểm tra hình dạng và miền dữ liệu; authorization kiểm tra danh tính và quyền.
+A valid resource name does not mean the sender is authorized to modify that resource. Validation checks data shape and domain; authorization checks identity and permissions.
 
-## 4. Các lớp tiếp nhận đầu vào trong DSL
+## 4. Input Ingestion Layers in a DSL
 
-Đầu vào có thể đi qua nhiều lớp trước khi trở thành hành động.
+Input may pass through multiple layers before becoming an action.
 
-### 4.1. Transport layer
+### 4.1. Transport Layer
 
-API hoặc CLI tiếp nhận byte, file, request body và metadata. Lớp này cần giới hạn kích thước, xác thực danh tính, kiểm tra content type và thời gian nhận.
+The API or CLI receives bytes, files, request bodies, and metadata. This layer must enforce size limits, authenticate identity, check content types, and enforce receive timeouts.
 
-### 4.2. Decoding layer
+### 4.2. Decoding Layer
 
-Byte được chuyển thành văn bản hoặc cấu trúc theo encoding. Cần từ chối encoding không hỗ trợ, dữ liệu lỗi và chuỗi không hợp lệ theo chuẩn đã công bố.
+Bytes are converted into text or structured data according to an encoding. Reject unsupported encodings, malformed data, and sequences invalid under the declared standard.
 
-### 4.3. Lexical layer
+### 4.3. Lexical Layer
 
-Lexer nhận diện token. Nó cần giới hạn kích thước token, xử lý comment/string/escape đúng grammar và tránh hành vi không nhất quán giữa các parser.
+The lexer recognizes tokens. It must limit token sizes, handle comments/strings/escapes strictly per the grammar, and avoid inconsistent behavior across parsers.
 
-### 4.4. Parsing layer
+### 4.4. Parsing Layer
 
-Parser tạo AST từ token. Cần giới hạn độ sâu, số node, độ dài cấu trúc và thời gian parse.
+The parser constructs an AST from tokens. Enforce limits on depth, node count, structure length, and parse time.
 
-### 4.5. Semantic layer
+### 4.5. Semantic Layer
 
-Semantic analyzer kiểm tra tên, kiểu, reference, phạm vi và ràng buộc miền. Một AST parse thành công vẫn có thể chứa reference không tồn tại hoặc biểu thức không hợp lệ.
+The semantic analyzer checks names, types, references, scopes, and domain constraints. A successfully parsed AST may still contain nonexistent references or invalid expressions.
 
-### 4.6. Planning layer
+### 4.6. Planning Layer
 
-Build/deploy planner chuyển model thành graph và kế hoạch thao tác. Cần xác minh dependency, quyền, resource budget và destination trước khi thực thi.
+The build/deploy planner turns the model into a graph and operation plan. Verify dependencies, permissions, resource budgets, and destinations before execution.
 
-### 4.7. Execution layer
+### 4.7. Execution Layer
 
-Interpreter, plugin hoặc task runner thực hiện thao tác. Đây là nơi cần sandbox, process isolation, permission check và runtime limit.
+The interpreter, plugin, or task runner performs operations. This is where sandboxing, process isolation, permission checks, and runtime limits are needed.
 
-### 4.8. Output layer
+### 4.8. Output Layer
 
-Artifact, log, diagnostic và report có thể được tiêu thụ bởi hệ thống khác. Cần encode đúng ngữ cảnh và tránh đưa dữ liệu nhạy cảm vào output.
+Artifacts, logs, diagnostics, and reports may be consumed by other systems. Encode appropriately for the output context and avoid leaking sensitive data into outputs.
 
-## 5. Giới hạn kích thước và tài nguyên đầu vào
+## 5. Input Size and Resource Limits
 
-Đầu vào nhỏ về dung lượng vẫn có thể tạo ra cấu trúc tốn nhiều tài nguyên. Giới hạn phải áp dụng cả trước và sau khi parse.
+Inputs that are small in byte size can still produce resource-intensive structures. Limits must be enforced both before and after parsing.
 
-### 5.1. Kích thước request
+### 5.1. Request Size
 
-Đặt giới hạn byte cho request body và file upload. Từ chối dữ liệu quá lớn trước khi đọc toàn bộ vào bộ nhớ.
+Set byte limits on request bodies and file uploads. Reject oversized payloads before reading them entirely into memory.
 
-### 5.2. Số lượng file
+### 5.2. File Count
 
-Project archive có thể chứa hàng trăm nghìn file nhỏ. Giới hạn số entry, tổng dung lượng giải nén và kích thước từng file.
+Project archives can contain hundreds of thousands of small files. Limit entry counts, total uncompressed size, and individual file sizes.
 
-### 5.3. Token và chuỗi
+### 5.3. Tokens and Strings
 
-Giới hạn độ dài identifier, string literal, comment và token. Chuỗi khổng lồ có thể làm tăng chi phí copy, parse và lưu trữ.
+Limit the length of identifiers, string literals, comments, and tokens. Huge strings can inflate copying, parsing, and storage costs.
 
-### 5.4. Độ sâu lồng nhau
+### 5.4. Nesting Depth
 
-Giới hạn nesting depth của object, array, expression, block và AST. Parser đệ quy cần bảo vệ khỏi stack exhaustion.
+Limit nesting depth for objects, arrays, expressions, blocks, and ASTs. Recursive parsers must protect against stack exhaustion.
 
-### 5.5. Số lượng node và edge
+### 5.5. Node and Edge Counts
 
-Một DSL build có thể tạo graph rất lớn. Giới hạn số node, edge, dependency expansion và số lần tham chiếu để tránh memory exhaustion.
+A DSL build can construct a very large graph. Limit node counts, edge counts, dependency expansions, and reference counts to avoid memory exhaustion.
 
-### 5.6. Thời gian xử lý
+### 5.6. Processing Time
 
-Đặt timeout cho decode, parse, validation, dependency resolution, expression evaluation và plugin execution. Timeout cần được truyền xuyên suốt thay vì mỗi lớp tự đặt một khoảng không liên quan.
+Set timeouts for decoding, parsing, validation, dependency resolution, expression evaluation, and plugin execution. Timeouts should propagate end-to-end rather than having each layer set unrelated intervals.
 
-### 5.7. Memory và concurrency budget
+### 5.7. Memory and Concurrency Budgets
 
-Giới hạn memory cho mỗi job và số job đồng thời. Một request hợp lệ riêng lẻ vẫn có thể gây cạn tài nguyên khi nhiều request chạy cùng lúc.
+Limit memory per job and the number of concurrent jobs. An individually valid request can still exhaust resources when many requests run simultaneously.
 
-### 5.8. Decompression bomb
+### 5.8. Decompression Bombs
 
-Archive có thể có kích thước nén nhỏ nhưng giải nén thành dữ liệu khổng lồ. Giới hạn tổng dung lượng sau giải nén và tỷ lệ mở rộng.
+An archive may have a small compressed size yet decompress into massive data. Limit total decompressed size and expansion ratio.
 
-### 5.9. Budget theo tenant
+### 5.9. Per-Tenant Budgets
 
-Trong dịch vụ nhiều người dùng, áp dụng quota theo tenant để một người không chiếm hết CPU, memory, worker hoặc storage của các tenant khác.
+In a multi-user service, apply per-tenant quotas so one user cannot exhaust CPU, memory, workers, or storage for other tenants.
 
-## 6. Kiểm tra cú pháp và parser safety
+## 6. Syntax Checking and Parser Safety
 
-Parser là ranh giới quan trọng vì nó xử lý dữ liệu có cấu trúc do bên ngoài cung cấp.
+The parser is a critical boundary because it processes externally supplied structured data.
 
-### 6.1. Grammar xác định
+### 6.1. Deterministic Grammar
 
-Grammar cần có quy tắc rõ cho token, precedence, associativity, string, comment và escape. Tránh để cùng một chuỗi được hiểu khác nhau giữa parser, formatter và runtime.
+The grammar needs clear rules for tokens, precedence, associativity, strings, comments, and escapes. Avoid letting the same string be interpreted differently by the parser, formatter, and runtime.
 
-### 6.2. Parser không thực thi code
+### 6.2. Parsers Must Not Execute Code
 
-Parsing chỉ nên biến văn bản thành cấu trúc dữ liệu. Không thực thi function, tải plugin hoặc ghi file trong lúc parse.
+Parsing should only turn text into data structures. Never execute functions, load plugins, or write files during parsing.
 
-### 6.3. Tránh parser khác biệt
+### 6.3. Avoid Parser Differentials
 
-Nếu frontend và backend dùng hai parser khác nhau, một file có thể được validator hiểu là an toàn nhưng runtime diễn giải theo cách khác. Nên dùng chung grammar/implementation hoặc kiểm tra tính tương đương.
+If the frontend and backend use two different parsers, a file might be deemed safe by the validator yet interpreted differently by the runtime. Share the same grammar/implementation or test for equivalence.
 
-### 6.4. Ambiguous grammar
+### 6.4. Ambiguous Grammars
 
-Grammar nhập nhằng có thể gây tốn tài nguyên hoặc cho kết quả không nhất quán. Thiết kế precedence và associativity rõ, ưu tiên parser có hành vi thời gian dự đoán được.
+Ambiguous grammars can consume excessive resources or yield inconsistent results. Design clear precedence and associativity, favoring parsers with predictable time complexity.
 
-### 6.5. Deep nesting
+### 6.5. Deep Nesting
 
-Input lồng nhau quá sâu có thể gây stack overflow. Dùng giới hạn độ sâu và parser iterative khi phù hợp.
+Deeply nested input can cause stack overflow. Use depth limits and iterative parsers where appropriate.
 
-### 6.6. Error recovery
+### 6.6. Error Recovery
 
-Parser IDE có thể tiếp tục sau lỗi để hiển thị nhiều diagnostic. Tuy nhiên, AST phục hồi không nên được đưa vào execution path như một chương trình hợp lệ nếu chưa qua validation đầy đủ.
+An IDE parser may continue after errors to show multiple diagnostics. However, a recovered AST must not enter the execution path as a valid program without passing full validation.
 
-### 6.7. Source span
+### 6.7. Source Spans
 
-AST nên giữ vị trí nguồn để diagnostic chỉ ra dòng, cột và đoạn lỗi. Khi hiển thị đoạn source, encode đúng output context và giới hạn độ dài.
+The AST should preserve source locations so diagnostics point to lines, columns, and error spans. When displaying source snippets, encode appropriately for the output context and limit length.
 
 ### 6.8. Unicode
 
-Xác định encoding, chuẩn hóa identifier và cách xử lý ký tự vô hình. Các ký tự nhìn giống nhau có thể có code point khác nhau, gây nhầm lẫn trong tên module hoặc policy.
+Define encoding, identifier normalization, and handling of invisible characters. Visually similar characters may have different code points, causing confusion in module or policy names.
 
-### 6.9. Parser differential tests
+### 6.9. Parser Differential Tests
 
-Kiểm thử cùng bộ input trên parser, formatter, validator và runtime để phát hiện khác biệt trong cách diễn giải.
+Test the same input corpus across the parser, formatter, validator, and runtime to detect differences in interpretation.
 
-## 7. Validation và type safety
+## 7. Validation and Type Safety
 
-Sau parsing, DSL cần xác thực cấu trúc và ý nghĩa của dữ liệu.
+After parsing, the DSL must validate the structure and meaning of the data.
 
-### 7.1. Schema validation
+### 7.1. Schema Validation
 
-Kiểm tra field bắt buộc, field không được hỗ trợ, kiểu dữ liệu, cấu trúc lồng nhau và version schema.
+Check required fields, unsupported fields, data types, nested structures, and schema versions.
 
-### 7.2. Type checking
+### 7.2. Type Checking
 
-Xác minh biểu thức và giá trị có kiểu tương thích. Không tự động biến chuỗi thành command, path hoặc code chỉ vì một API downstream chấp nhận string.
+Verify that expressions and values have compatible types. Never implicitly treat a string as a command, path, or code just because a downstream API accepts strings.
 
-### 7.3. Range validation
+### 7.3. Range Validation
 
-Giới hạn số lượng replica, timeout, kích thước batch, port và các giá trị số theo miền nghiệp vụ.
+Bound replica counts, timeouts, batch sizes, ports, and numeric values according to the business domain.
 
-### 7.4. Enum validation
+### 7.4. Enum Validation
 
-Dùng enum hoặc tập giá trị cho trạng thái, region, operation và mode. Giá trị ngoài tập cần bị từ chối thay vì fallback tùy tiện.
+Use enums or fixed sets of values for statuses, regions, operations, and modes. Values outside the set must be rejected rather than falling back arbitrarily.
 
-### 7.5. Cross-field validation
+### 7.5. Cross-Field Validation
 
-Một trường có thể phụ thuộc trường khác. Ví dụ bật TLS cần certificate reference; chọn deployment target cloud cần region hợp lệ; bật persistence cần storage configuration.
+One field may depend on another. For example, enabling TLS requires a certificate reference; selecting a cloud deployment target requires a valid region; enabling persistence requires storage configuration.
 
-### 7.6. Unknown field
+### 7.6. Unknown Fields
 
-Field không được schema nhận diện có thể là typo hoặc cố gắng truyền option nguy hiểm. Nên từ chối hoặc cảnh báo theo policy, không âm thầm bỏ qua nếu điều đó làm thay đổi ý định.
+A field unrecognized by the schema could be a typo or an attempt to pass a dangerous option. Reject or warn per policy—do not silently ignore it if doing so alters intent.
 
-### 7.7. Versioned schema
+### 7.7. Versioned Schemas
 
-Gắn version cho schema DSL và xác định migration. Không dùng một parser mới để diễn giải file cũ theo semantics khác mà không có version boundary.
+Attach versions to DSL schemas and define migrations. Never use a new parser to interpret an old file under different semantics without a version boundary.
 
-### 7.8. Validation result
+### 7.8. Validation Results
 
-Kết quả validation nên phân biệt error, warning và informational message. Chỉ trạng thái hợp lệ mới được đi vào execution path có side effect.
+Validation results should distinguish errors, warnings, and informational messages. Only a valid state should enter an execution path with side effects.
 
-## 8. Injection và ranh giới giữa dữ liệu với câu lệnh
+## 8. Injection and the Boundary Between Data and Commands
 
-Injection xảy ra khi dữ liệu đầu vào bị diễn giải như một phần của cú pháp điều khiển ở hệ thống đích.
+Injection occurs when input data is interpreted as part of control syntax in a target system.
 
-### 8.1. Command injection
+### 8.1. Command Injection
 
-Nếu DSL ghép chuỗi người dùng vào shell command, ký tự đặc biệt có thể làm thay đổi cấu trúc lệnh. Ưu tiên gọi process bằng executable và argument array, không tạo một chuỗi shell từ dữ liệu.
+If a DSL concatenates user strings into shell commands, special characters can alter command structure. Prefer invoking processes with an executable and argument array rather than building a shell string from data.
 
-### 8.2. SQL injection
+### 8.2. SQL Injection
 
-Nếu DSL tạo truy vấn database, dùng parameterized query và query builder có kiểu. Không nối trực tiếp input vào câu SQL.
+If a DSL generates database queries, use parameterized queries and typed query builders. Never concatenate input directly into SQL statements.
 
-### 8.3. Template injection
+### 8.3. Template Injection
 
-Template engine có thể diễn giải expression hoặc directive. Không render template không tin cậy với quyền truy cập object, filesystem hoặc function tùy ý.
+Template engines can evaluate expressions or directives. Never render untrusted templates with access to arbitrary objects, filesystems, or functions.
 
-### 8.4. Expression injection
+### 8.4. Expression Injection
 
-Không đưa chuỗi do người dùng nhập vào evaluator như code nếu mục đích chỉ là dữ liệu. Dùng literal node hoặc parameter binding.
+Never pass user-entered strings to an evaluator as code if the intent is purely data. Use literal nodes or parameter binding.
 
-### 8.5. HTML và JavaScript output
+### 8.5. HTML and JavaScript Output
 
-Nếu DSL sinh web content, encode theo ngữ cảnh HTML text, attribute, URL hoặc JavaScript. Một cách escape chung không an toàn cho mọi ngữ cảnh.
+If a DSL generates web content, encode according to HTML text, attribute, URL, or JavaScript context. A single generic escaping function is not safe for every context.
 
-### 8.6. Log injection
+### 8.6. Log Injection
 
-Chuỗi chứa newline hoặc ký tự điều khiển có thể giả mạo dòng log. Dùng structured logging, encode control characters và giới hạn trường do người dùng cung cấp.
+Strings containing newlines or control characters can forge log lines. Use structured logging, encode control characters, and limit user-supplied fields.
 
-### 8.7. Context-specific encoding
+### 8.7. Context-Specific Encoding
 
-Encoding là bước cuối trước khi đưa dữ liệu vào sink. Nó không thay thế validation và không nên được dùng như một chuỗi thay thế ký tự tùy tiện.
+Encoding is the final step before passing data to a sink. It does not replace validation and should not be used as an arbitrary character-replacement hack.
 
-## 9. An toàn khi đánh giá biểu thức DSL
+## 9. Safety When Evaluating DSL Expressions
 
-Một số DSL cho phép người dùng viết biểu thức, predicate, function call hoặc script. Đây là bề mặt tấn công lớn nếu evaluator có quyền quá rộng.
+Some DSLs allow users to write expressions, predicates, function calls, or scripts. This is a major attack surface if the evaluator has overly broad privileges.
 
-### 9.1. Expression language giới hạn
+### 9.1. Restricted Expression Languages
 
-Ưu tiên expression language khai báo với tập toán tử và function được kiểm soát thay vì nhúng ngôn ngữ lập trình tổng quát.
+Prefer declarative expression languages with a controlled set of operators and functions over embedding a general-purpose programming language.
 
-### 9.2. Không dùng eval tùy tiện
+### 9.2. Avoid Arbitrary `eval`
 
-Không chuyển input thành source code rồi gọi cơ chế eval hoặc compiler động với quyền của ứng dụng chính.
+Never convert input into source code and invoke `eval` or a dynamic compiler with the main application's privileges.
 
-### 9.3. Allowlist function
+### 9.3. Function Allowlists
 
-Chỉ cung cấp các hàm cần thiết, có semantics thuần và tài liệu rõ. Không tự động expose mọi method của object runtime.
+Provide only necessary functions with pure semantics and clear documentation. Never automatically expose all methods of runtime objects.
 
-### 9.4. Reflection và dynamic loading
+### 9.4. Reflection and Dynamic Loading
 
-Reflection, class loading và dynamic import có thể mở rộng quyền vượt khỏi DSL. Nếu không thật sự cần, không cung cấp; nếu cần, giới hạn package, class và capability.
+Reflection, class loading, and dynamic imports can expand privileges beyond the DSL. If not strictly needed, omit them; if needed, restrict packages, classes, and capabilities.
 
-### 9.5. Side effect
+### 9.5. Side Effects
 
-Condition nên là biểu thức thuần. Hành động có side effect nên được mô tả thành task riêng với quyền và dependency tường minh.
+Conditions should be pure expressions. Actions with side effects should be modeled as separate tasks with explicit permissions and dependencies.
 
-### 9.6. Recursion và loop
+### 9.6. Recursion and Loops
 
-Nếu DSL hỗ trợ recursion hoặc loop, giới hạn độ sâu, số vòng lặp và tổng instruction. Một chương trình hợp lệ vẫn có thể không kết thúc.
+If the DSL supports recursion or loops, limit depth, iteration count, and total instructions. A syntactically valid program may still fail to terminate.
 
-### 9.7. Evaluation budget
+### 9.7. Evaluation Budgets
 
-Đặt budget cho số phép toán, function call, allocation và thời gian. Khi hết budget, dừng có kiểm soát và trả diagnostic.
+Set budgets for operations, function calls, allocations, and time. When the budget is exhausted, stop cleanly and return a diagnostic.
 
 ### 9.8. Determinism
 
-Với quyết định cần tái lập, tránh cho expression truy cập clock, randomness, environment hoặc network trực tiếp. Truyền những giá trị đó như input snapshot có version.
+For decisions requiring reproducibility, avoid letting expressions directly access the clock, randomness, environment, or network. Pass those values as versioned input snapshots.
 
-## 10. Path traversal và filesystem safety
+## 10. Path Traversal and Filesystem Safety
 
-DSL build và deploy thường nhận đường dẫn source, output, template, artifact hoặc file cấu hình. Đường dẫn do người dùng cung cấp phải được xử lý cẩn thận.
+DSL builds and deployments often take paths to source, outputs, templates, artifacts, or config files. User-supplied paths must be handled carefully.
 
-### 10.1. Path traversal
+### 10.1. Path Traversal
 
-Path traversal xảy ra khi đường dẫn chứa thành phần điều hướng ra ngoài thư mục gốc được phép. Chỉ kiểm tra chuỗi có chứa hai dấu chấm là không đủ vì path có thể được encode, chuẩn hóa hoặc kết hợp từ nhiều phần.
+Path traversal occurs when a path contains navigation segments that escape the allowed root directory. Simply checking whether a string contains `..` is insufficient because paths can be encoded, normalized, or composed from multiple parts.
 
 ### 10.2. Canonicalization
 
-Chuyển path thành dạng chuẩn theo filesystem trước khi kiểm tra. So sánh đường dẫn đã resolve với root được phép và xác minh nó vẫn nằm bên trong root đó.
+Convert paths to canonical filesystem form before checking. Compare the resolved path against the allowed root and verify it remains inside that root.
 
-### 10.3. Symlink
+### 10.3. Symlinks
 
-Một đường dẫn nằm trong workspace có thể đi qua symlink trỏ ra ngoài. Cần quyết định có cho phép symlink hay không và kiểm tra target thực tế trước khi đọc/ghi.
+A path inside the workspace may traverse a symlink pointing outside. Decide whether symlinks are allowed and check the actual target before reading or writing.
 
 ### 10.4. TOCTOU
 
-Time-of-check to time-of-use xảy ra khi đường dẫn được kiểm tra rồi bị thay đổi trước khi thao tác. Khi môi trường có thể bị thay đổi đồng thời, dùng API filesystem an toàn, handle đã mở và thao tác tương đối với directory handle nếu nền tảng hỗ trợ.
+Time-of-check to time-of-use occurs when a path is checked and then changed before the operation executes. When the environment can change concurrently, use safe filesystem APIs, open file handles, and directory-relative operations if supported by the platform.
 
-### 10.5. Archive extraction
+### 10.5. Archive Extraction
 
-Khi giải nén project, kiểm tra từng entry để bảo đảm không ghi ra ngoài destination. Kiểm soát symlink, absolute path, duplicate entry, tên file bất thường và dung lượng sau giải nén.
+When extracting projects, check every entry to ensure nothing is written outside the destination. Control symlinks, absolute paths, duplicate entries, unusual filenames, and decompressed size.
 
-### 10.6. File overwrite
+### 10.6. File Overwrites
 
-Không âm thầm ghi đè file người dùng hoặc file nằm ngoài vùng output được quản lý. Dùng staging directory, preview và policy conflict rõ.
+Never silently overwrite user files or files outside managed output areas. Use staging directories, previews, and explicit conflict policies.
 
-### 10.7. File permissions
+### 10.7. File Permissions
 
-Không tạo file output với quyền rộng hơn cần thiết. Secret/config file cần quyền đọc hạn chế theo identity của tiến trình.
+Never create output files with broader permissions than necessary. Secret/config files require read permissions restricted to the process identity.
 
-### 10.8. Temporary files
+### 10.8. Temporary Files
 
-Tạo file tạm trong thư mục được kiểm soát, tên khó đoán và quyền hạn chế. Xóa file tạm khi hoàn tất hoặc khi job bị hủy.
+Create temporary files in controlled directories with unpredictable names and restricted permissions. Clean up temporary files upon completion or job cancellation.
 
-## 11. Network, URL và remote resource
+## 11. Network, URLs, and Remote Resources
 
-Một DSL có thể tham chiếu URL, registry, endpoint hoặc resource từ xa.
+A DSL may reference URLs, registries, endpoints, or remote resources.
 
-### 11.1. URL validation
+### 11.1. URL Validation
 
-Kiểm tra scheme, hostname, port và định dạng. Chỉ cho phép scheme cần thiết như HTTPS hoặc protocol nội bộ đã được phê duyệt.
+Validate scheme, hostname, port, and format. Allow only required schemes such as HTTPS or approved internal protocols.
 
-### 11.2. Server-side request forgery
+### 11.2. Server-Side Request Forgery
 
-Nếu service tải URL do người dùng chỉ định, kẻ gửi có thể tìm cách truy cập địa chỉ nội bộ hoặc metadata endpoint. Áp dụng allowlist host, chặn dải địa chỉ nội bộ không được phép và kiểm tra lại sau DNS resolution.
+If a service fetches a user-specified URL, the sender may attempt to access internal addresses or metadata endpoints. Enforce a host allowlist, block disallowed internal IP ranges, and re-verify after DNS resolution.
 
-### 11.3. Redirect
+### 11.3. Redirects
 
-Một URL công khai có thể redirect đến địa chỉ khác. Giới hạn redirect, kiểm tra từng đích và không giữ credential qua redirect sang host không tin cậy.
+A public URL can redirect to another address. Limit redirects, validate each destination, and do not forward credentials across redirects to untrusted hosts.
 
-### 11.4. DNS rebinding
+### 11.4. DNS Rebinding
 
-Hostname có thể phân giải sang IP khác theo thời điểm. Với request nhạy cảm, cần kiểm tra địa chỉ đã resolve và bảo đảm kết nối thực tế không vượt policy.
+A hostname may resolve to different IPs over time. For sensitive requests, verify the resolved address and ensure the actual connection does not violate policy.
 
-### 11.5. Timeout và response size
+### 11.5. Timeouts and Response Size
 
-Giới hạn connect timeout, read timeout, số redirect, response bytes và tốc độ tải. Không đọc response không giới hạn vào memory.
+Limit connect timeouts, read timeouts, redirect counts, response bytes, and download rates. Never read unbounded responses into memory.
 
-### 11.6. TLS verification
+### 11.6. TLS Verification
 
-Không tắt xác minh certificate để “sửa” lỗi kết nối. Dùng trust store phù hợp và kiểm tra hostname.
+Never disable certificate verification to "fix" connection errors. Use an appropriate trust store and verify hostnames.
 
-### 11.7. Registry trust
+### 11.7. Registry Trust
 
-Package registry và plugin repository cần được cấu hình theo policy. Không tự thêm repository tùy ý từ input DSL rồi tải và thực thi nội dung.
+Package registries and plugin repositories must be configured by policy. Never allow DSL input to add arbitrary repositories and then download and execute content from them.
 
-## 12. Serialization và deserialization an toàn
+## 12. Safe Serialization and Deserialization
 
-DSL có thể trao đổi dữ liệu qua JSON, YAML, XML, binary format hoặc AST serialization.
+A DSL may exchange data via JSON, YAML, XML, binary formats, or AST serialization.
 
-### 12.1. Chỉ dùng parser phù hợp
+### 12.1. Use Appropriate Parsers Only
 
-Dùng parser có cấu hình an toàn và được duy trì. Tránh parser cũ có lỗ hổng hoặc cấu hình cho phép thực thi object constructor từ dữ liệu.
+Use safely configured and actively maintained parsers. Avoid legacy parsers with known vulnerabilities or configurations that allow object construction from data.
 
-### 12.2. YAML tags và object construction
+### 12.2. YAML Tags and Object Construction
 
-Một số YAML loader hỗ trợ tag hoặc object construction có thể tạo object phức tạp. Với dữ liệu không tin cậy, dùng safe loading mode và schema hạn chế.
+Some YAML loaders support tags or object construction capable of instantiating complex objects. For untrusted data, use safe loading mode and a restricted schema.
 
-### 12.3. XML external entities
+### 12.3. XML External Entities
 
-XML parser cần tắt external entity và external DTD nếu không cần. Nếu không, file có thể khiến parser đọc tài nguyên cục bộ hoặc gửi request ra mạng.
+XML parsers must disable external entities and external DTDs when not required. Otherwise, a file can cause the parser to read local resources or make network requests.
 
-### 12.4. Polymorphic deserialization
+### 12.4. Polymorphic Deserialization
 
-Không cho dữ liệu bên ngoài tự chọn class tùy ý để deserialize. Dùng discriminator allowlist và kiểu DTO cụ thể.
+Do not allow external data to choose arbitrary classes to deserialize. Use a discriminator allowlist and concrete DTO types.
 
-### 12.5. Depth và size limit
+### 12.5. Depth and Size Limits
 
-Giới hạn kích thước, độ sâu, số phần tử, số key và độ dài string khi deserialize.
+Limit total size, nesting depth, element count, key count, and string length during deserialization.
 
-### 12.6. Schema evolution
+### 12.6. Schema Evolution
 
-Kiểm tra version và migration trước khi dùng object. Không giả định serialized object cũ luôn tương thích với runtime mới.
+Check versions and run migrations before using objects. Do not assume old serialized objects are always compatible with a new runtime.
 
 ### 12.7. Integrity
 
-Nếu artifact hoặc serialized model được lưu và tải qua nhiều hệ thống, có thể cần checksum hoặc signature để xác minh nguồn gốc và tính toàn vẹn.
+If artifacts or serialized models are stored and loaded across systems, checksums or signatures may be needed to verify origin and integrity.
 
-## 13. An toàn cho template và code generation
+## 13. Template and Code Generation Safety
 
-Template và code generator có thể biến dữ liệu thành source code, configuration hoặc script.
+Templates and code generators can turn data into source code, configuration, or scripts.
 
-### 13.1. Template context tối thiểu
+### 13.1. Minimal Template Context
 
-Chỉ đưa những object và function cần thiết vào template context. Không expose toàn bộ runtime, filesystem hay secret store cho template.
+Pass only necessary objects and functions into the template context. Never expose the entire runtime, filesystem, or secret store to templates.
 
-### 13.2. Auto-escaping
+### 13.2. Auto-Escaping
 
-Nếu template sinh HTML hoặc cấu hình có quy tắc quoting, dùng auto-escaping theo output format. Với source code, dùng AST builder hoặc serializer thay vì nối chuỗi thủ công.
+If a template produces HTML or configuration with quoting rules, use output-format-aware auto-escaping. For source code, use an AST builder or serializer rather than manual string concatenation.
 
-### 13.3. Template trust level
+### 13.3. Template Trust Levels
 
-Phân biệt template chính thức, template nội bộ đã review và template bên ngoài. Quyền của template phải phù hợp với nguồn và policy.
+Distinguish official templates, reviewed internal templates, and external templates. Template permissions must match their source and policy.
 
-### 13.4. Code generation qua AST
+### 13.4. Code Generation via AST
 
-Khi sinh code, xây AST hoặc cấu trúc typed rồi dùng printer của ngôn ngữ đích. Cách này giảm lỗi quoting và injection so với ghép source bằng chuỗi.
+When generating code, construct an AST or typed structure and use a printer for the target language. This reduces quoting bugs and injection compared to concatenating source strings.
 
-### 13.5. Generated file boundary
+### 13.5. Generated File Boundaries
 
-Chỉ ghi file vào output directory được phép. Đặt generated files trong vùng riêng và tránh ghi đè source do người dùng quản lý.
+Write files only to allowed output directories. Place generated files in a dedicated area and avoid overwriting user-managed source.
 
-### 13.6. Post-generation hook
+### 13.6. Post-Generation Hooks
 
-Hook chạy sau khi sinh code có thể thực thi lệnh. Cần allowlist command, giới hạn quyền, timeout, working directory và network access.
+Hooks running after code generation can execute commands. Use command allowlists, permission limits, timeouts, working directory restrictions, and network restrictions.
 
 ### 13.7. Reproducibility
 
-Template output nên ổn định với cùng context. Không chèn dữ liệu môi trường nhạy cảm hoặc timestamp tùy tiện vào artifact.
+Template output should be deterministic for the same context. Avoid injecting sensitive environment data or arbitrary timestamps into artifacts.
 
-## 14. Plugin và extension không tin cậy
+## 14. Untrusted Plugins and Extensions
 
-Plugin có thể mở rộng parser, compiler, build system hoặc runtime. Chúng thường có quyền cao hơn dữ liệu cấu hình thông thường.
+Plugins can extend the parser, compiler, build system, or runtime. They typically hold higher privileges than ordinary configuration data.
 
-### 14.1. Plugin metadata
+### 14.1. Plugin Metadata
 
-Khai báo ID, version, nguồn, API compatibility, capability, dependency và quyền cần thiết. Không nạp plugin chỉ dựa vào tên do input cung cấp.
+Declare ID, version, source, API compatibility, capabilities, dependencies, and required permissions. Never load a plugin solely based on a name provided in input.
 
-### 14.2. Plugin signature
+### 14.2. Plugin Signatures
 
-Có thể xác minh chữ ký hoặc checksum của plugin trước khi cài đặt. Integrity không thay thế review, nhưng giúp phát hiện nội dung bị thay đổi.
+Verify plugin signatures or checksums before installation. Integrity does not replace code review, but it helps detect modified content.
 
-### 14.3. Process isolation
+### 14.3. Process Isolation
 
-Chạy plugin trong process riêng giúp giới hạn crash, memory và quyền truy cập. IPC cần có schema, authentication và giới hạn kích thước.
+Running plugins in separate processes helps isolate crashes, memory, and access permissions. IPC must have a schema, authentication, and size limits.
 
-### 14.4. Sandbox
+### 14.4. Sandboxing
 
-Sandbox có thể giới hạn filesystem, network, system calls, CPU và memory. Cần kiểm tra cấu hình sandbox thực sự được áp dụng, không chỉ dựa vào nhãn “sandboxed”.
+A sandbox can restrict filesystem, network, system calls, CPU, and memory. Verify that sandbox settings are actually enforced, rather than relying on a "sandboxed" label.
 
-### 14.5. Capability-based access
+### 14.5. Capability-Based Access
 
-Thay vì cấp plugin quyền truy cập toàn hệ thống, truyền các capability cụ thể như đọc source folder hoặc ghi output folder đã cấp.
+Instead of granting a plugin system-wide access, pass specific capabilities such as reading a designated source folder or writing to an assigned output folder.
 
-### 14.6. Plugin lifecycle
+### 14.6. Plugin Lifecycle
 
-Kiểm soát install, load, update và unload. Một plugin bị thu hồi hoặc không còn tương thích cần bị chặn ở lần chạy tiếp theo.
+Control installation, loading, updating, and unloading. A revoked or incompatible plugin must be blocked on subsequent runs.
 
-### 14.7. Không chạy plugin trong parser process
+### 14.7. Never Run Plugins in the Parser Process
 
-Parser cần hoạt động với quyền thấp và không thực thi extension tùy ý. Việc nạp plugin nên xảy ra ở giai đoạn riêng sau khi xác minh.
+The parser should run with low privileges and not execute arbitrary extensions. Plugin loading should happen in a separate phase after verification.
 
-## 15. Secrets và dữ liệu nhạy cảm
+## 15. Secrets and Sensitive Data
 
-Đầu vào DSL có thể chứa hoặc tham chiếu password, token, private key và thông tin cá nhân.
+DSL input may contain or reference passwords, tokens, private keys, and personal data.
 
-### 15.1. Không ghi secret trực tiếp vào source
+### 15.1. Do Not Write Secrets Directly in Source
 
-Ưu tiên secret reference hoặc environment injection. File DSL và repository thường được chia sẻ rộng hơn nơi lưu credential.
+Prefer secret references or environment injection. DSL files and repositories are usually shared more broadly than credential stores.
 
 ### 15.2. Redaction
 
-Đánh dấu trường nhạy cảm trong schema và che giá trị trong log, diagnostic, trace, report và UI.
+Mark sensitive fields in the schema and mask or redact values in logs, diagnostics, traces, reports, and UIs.
 
-### 15.3. Không log request body mặc định
+### 15.3. Do Not Log Request Bodies by Default
 
-Request DSL có thể chứa secret hoặc dữ liệu cá nhân. Log metadata cần thiết như request ID, kích thước và trạng thái thay vì toàn bộ nội dung.
+DSL requests may contain secrets or personal data. Log necessary metadata such as request ID, size, and status instead of full contents.
 
-### 15.4. Secret lifetime
+### 15.4. Secret Lifetime
 
-Giới hạn thời gian secret tồn tại trong memory khi có thể. Tránh copy không cần thiết và không giữ secret trong cache dùng chung.
+Limit how long secrets remain in memory whenever possible. Avoid unnecessary copies and do not keep secrets in shared caches.
 
-### 15.5. Secret access
+### 15.5. Secret Access
 
-Chỉ cấp secret cho task cần dùng. Parser và static analyzer không cần đọc password production.
+Grant secrets only to tasks that need them. Parsers and static analyzers do not need to read production passwords.
 
-### 15.6. Error handling
+### 15.6. Error Handling
 
-Exception không được chứa toàn bộ input hoặc secret. Diagnostic có thể nêu tên trường và loại lỗi mà không tiết lộ giá trị.
+Exceptions must not contain entire inputs or secrets. Diagnostics can state field names and error types without disclosing values.
 
-### 15.7. Data minimization
+### 15.7. Data Minimization
 
-Chỉ thu thập và lưu dữ liệu cần cho xử lý. Xác định retention và quyền truy cập cho input archive, AST snapshot và audit record.
+Collect and retain only data needed for processing. Define retention and access permissions for input archives, AST snapshots, and audit records.
 
-## 16. Sandbox và cô lập thực thi
+## 16. Sandboxing and Execution Isolation
 
-Nếu DSL cho phép chạy biểu thức, plugin hoặc task do người dùng định nghĩa, cần cô lập môi trường thực thi.
+If a DSL allows running user-defined expressions, plugins, or tasks, isolate the execution environment.
 
-### 16.1. Process boundary
+### 16.1. Process Boundaries
 
-Chạy job trong process riêng giúp áp dụng timeout, kill process và giới hạn resource. Process isolation không tự bảo đảm an toàn nếu process vẫn chạy với quyền host rộng.
+Running jobs in separate processes enables timeouts, process termination, and resource limits. Process isolation alone does not guarantee safety if the process still runs with broad host permissions.
 
-### 16.2. Container isolation
+### 16.2. Container Isolation
 
-Container có thể cung cấp filesystem view, network policy và resource limits. Cần cấu hình user không đặc quyền, read-only filesystem khi phù hợp, capability drop và giới hạn mount.
+Containers can provide filesystem views, network policies, and resource limits. Configure unprivileged users, read-only filesystems where appropriate, dropped capabilities, and restricted mounts.
 
-### 16.3. Operating system sandbox
+### 16.3. Operating System Sandboxes
 
-Có thể dùng seccomp, namespaces, AppArmor, SELinux hoặc cơ chế tương đương để giới hạn system call và quyền truy cập. Cấu hình cụ thể phụ thuộc nền tảng.
+Mechanisms like seccomp, namespaces, AppArmor, SELinux, or equivalents can restrict system calls and permissions. Exact configuration depends on the platform.
 
-### 16.4. Network isolation
+### 16.4. Network Isolation
 
-Job parse hoặc compile thường không cần truy cập internet. Chặn network mặc định và chỉ mở endpoint được phép cho task cần tải dependency.
+Parse or compile jobs rarely need internet access. Deny network by default and open only approved endpoints for tasks that need to fetch dependencies.
 
-### 16.5. Filesystem isolation
+### 16.5. Filesystem Isolation
 
-Chỉ mount source input read-only và output folder được cấp. Không mount credential, socket quản trị hoặc thư mục host nhạy cảm vào sandbox nếu không cần.
+Mount only input sources read-only and assigned output folders. Never mount credentials, admin sockets, or sensitive host directories into the sandbox unless required.
 
-### 16.6. Resource quotas
+### 16.6. Resource Quotas
 
-Giới hạn CPU, memory, process count, file descriptors, disk và thời gian. Theo dõi quota để phân biệt job bị giới hạn với lỗi logic.
+Limit CPU, memory, process count, file descriptors, disk, and time. Track quota hits to distinguish resource-limited jobs from logic errors.
 
-### 16.7. Sandbox escape assumptions
+### 16.7. Sandbox Escape Assumptions
 
-Sandbox có thể có lỗ hổng hoặc cấu hình sai. Cập nhật kernel/runtime, giảm quyền host, dùng worker ephemeral và không đặt secret có giá trị cao trong môi trường xử lý input không tin cậy.
+Sandboxes can have vulnerabilities or misconfigurations. Keep kernels/runtimes patched, reduce host privileges, use ephemeral workers, and avoid placing high-value secrets in environments processing untrusted input.
 
-### 16.8. Multi-tenant isolation
+### 16.8. Multi-Tenant Isolation
 
-Không dùng chung writable workspace, cache hoặc credential giữa tenant nếu không có namespace và permission isolation. Dọn dẹp dữ liệu tạm sau job theo policy.
+Do not share writable workspaces, caches, or credentials across tenants without namespace and permission isolation. Clean up temporary job data according to policy.
 
-## 17. An toàn trong build và deployment
+## 17. Build and Deployment Safety
 
-DSL build/deploy có thể tác động đến package registry, cloud account và production infrastructure. Ranh giới giữa plan và apply cần được kiểm soát.
+Build/deploy DSLs can affect package registries, cloud accounts, and production infrastructure. The boundary between `plan` and `apply` must be controlled.
 
-### 17.1. Plan trước apply
+### 17.1. Plan Before Apply
 
-Tạo deployment plan và cho phép kiểm tra resource sẽ được tạo, sửa hoặc xóa. Không thực hiện thay đổi hạ tầng ngay trong lúc parse file.
+Generate a deployment plan and allow inspection of resources to be created, modified, or deleted. Never mutate infrastructure during file parsing.
 
-### 17.2. Authorization theo resource
+### 17.2. Per-Resource Authorization
 
-Kiểm tra caller có quyền trên project, environment, namespace và resource đích. Một deployment descriptor hợp lệ không cấp quyền tự động.
+Verify the caller has permission on the target project, environment, namespace, and resource. A valid deployment descriptor does not automatically grant permission.
 
-### 17.3. Environment separation
+### 17.3. Environment Separation
 
-Tách credential và policy development, staging, production. Không để job xử lý input tùy ý có quyền production mặc định.
+Separate development, staging, and production credentials and policies. Never allow jobs processing arbitrary inputs to hold production permissions by default.
 
-### 17.4. Approval gate
+### 17.4. Approval Gates
 
-Thao tác có tác động lớn như xóa database, đổi network policy hoặc deploy production có thể cần approval riêng.
+High-impact operations such as deleting databases, changing network policies, or deploying to production may require separate approvals.
 
-### 17.5. Destructive operation
+### 17.5. Destructive Operations
 
-Phân biệt create/update/delete. Xóa resource cần xác nhận target, ownership và tác động phụ thuộc trước khi apply.
+Distinguish create/update/delete. Deleting resources requires confirming target, ownership, and dependent impact before applying.
 
-### 17.6. Artifact provenance
+### 17.6. Artifact Provenance
 
-Chỉ deploy artifact đã được build từ source và dependency đã xác minh. Gắn digest và build identity vào deployment record.
+Deploy only artifacts built from verified sources and dependencies. Attach digests and build identities to deployment records.
 
-### 17.7. Plan/apply consistency
+### 17.7. Plan/Apply Consistency
 
-Nếu resource hoặc config thay đổi sau khi plan được tạo, cần phát hiện drift và tạo plan mới trước khi apply. Không áp dụng một kế hoạch đã lỗi thời mà không kiểm tra.
+If resources or configs change after a plan is generated, detect drift and generate a new plan before applying. Never apply a stale plan without verification.
 
 ### 17.8. Rollback
 
-Chuẩn bị chiến lược rollback hoặc compensation cho thao tác có thể thất bại giữa chừng. Không giả định mọi thay đổi đều có thể đảo ngược.
+Prepare rollback or compensation strategies for operations that may fail midway. Do not assume all changes are reversible.
 
-## 18. Kiểm soát quyền và capability
+## 18. Access Control and Capabilities
 
-Authorization cần được thực hiện dựa trên danh tính và quyền cụ thể.
+Authorization must be enforced based on identity and explicit permissions.
 
 ### 18.1. Authentication
 
-Xác thực ai gửi DSL hoặc yêu cầu build/deploy. Không dùng tên người dùng trong file DSL làm bằng chứng danh tính.
+Authenticate who submits the DSL or build/deploy request. Never use a username written inside a DSL file as proof of identity.
 
 ### 18.2. Authorization
 
-Kiểm tra principal có quyền đọc project, tải plugin, truy cập secret, ghi artifact hoặc triển khai environment hay không.
+Verify whether the principal has permission to read projects, load plugins, access secrets, write artifacts, or deploy to environments.
 
-### 18.3. Capability
+### 18.3. Capabilities
 
-Capability là quyền cụ thể được truyền cho thành phần, chẳng hạn đọc một thư mục, ghi một output path hoặc gọi một API đã chọn.
+A capability is a specific permission passed to a component, such as reading a directory, writing an output path, or calling a selected API.
 
-### 18.4. Permission manifest
+### 18.4. Permission Manifests
 
-Plugin hoặc task có thể khai báo quyền cần thiết. Người quản trị có thể review và cấp quyền theo policy.
+Plugins or tasks can declare required permissions. Administrators can review and grant permissions according to policy.
 
-### 18.5. Context propagation
+### 18.5. Context Propagation
 
-Giữ identity và tenant context qua queue, worker và plugin boundary. Tránh nâng quyền khi chuyển từ API sang worker.
+Preserve identity and tenant context across queues, workers, and plugin boundaries. Avoid privilege escalation when moving from the API to workers.
 
 ### 18.6. Revocation
 
-Quyền có thể bị thu hồi trong khi job đang chờ. Hệ thống cần xác định thời điểm kiểm tra lại và cách dừng job nếu quyền không còn hợp lệ.
+Permissions can be revoked while a job is queued. The system must define when to re-check permissions and how to stop jobs if permissions are no longer valid.
 
-## 19. Diagnostic và xử lý lỗi an toàn
+## 19. Diagnostics and Safe Error Handling
 
-Thông báo lỗi cần giúp sửa dữ liệu mà không tạo thêm rủi ro.
+Error messages should help fix data without introducing new risks.
 
-### 19.1. Vị trí lỗi
+### 19.1. Error Locations
 
-Chỉ ra file, dòng, cột và field liên quan. Điều này giúp người dùng sửa đúng chỗ mà không cần log toàn bộ request.
+Point out the relevant file, line, column, and field. This helps users fix the exact spot without logging the entire request.
 
-### 19.2. Không echo toàn bộ input
+### 19.2. Do Not Echo Full Inputs
 
-Không đưa nguyên văn nội dung độc hại, token hoặc secret vào log. Nếu cần hiển thị đoạn source, giới hạn độ dài và encode ký tự điều khiển.
+Never place verbatim malicious content, tokens, or secrets into logs. If a source snippet must be shown, limit length and encode control characters.
 
-### 19.3. Phân loại lỗi
+### 19.3. Error Classification
 
-Phân biệt syntax error, schema error, authorization failure, resource limit, dependency failure và execution error. Mã lỗi ổn định giúp client xử lý đúng.
+Distinguish syntax errors, schema errors, authorization failures, resource limits, dependency failures, and execution errors. Stable error codes help clients handle failures properly.
 
-### 19.4. Không lộ nội bộ
+### 19.4. Do Not Expose Internals
 
-Không trả stack trace, absolute path host, environment variable hoặc thông tin hạ tầng nhạy cảm cho caller không có quyền.
+Never return stack traces, absolute host paths, environment variables, or sensitive infrastructure details to unauthorized callers.
 
-### 19.5. Correlation ID
+### 19.5. Correlation IDs
 
-Gắn request ID hoặc job ID để tìm log nội bộ đã được bảo vệ mà không phải trả thông tin nhạy cảm về client.
+Attach a request ID or job ID to locate protected internal logs without returning sensitive details to the client.
 
-### 19.6. Safe fallback
+### 19.6. Safe Fallbacks
 
-Khi validation thất bại, dừng thao tác có side effect. Không dùng default quyền rộng hoặc tiếp tục với AST chưa hoàn chỉnh.
+When validation fails, halt operations with side effects. Never fall back to broad-permission defaults or proceed with an incomplete AST.
 
-### 19.7. Rate limiting
+### 19.7. Rate Limiting
 
-Giới hạn tần suất request parse, validate hoặc compile để giảm nguy cơ abuse. Rate limit nên gắn với identity hoặc tenant, đồng thời có giới hạn toàn hệ thống.
+Rate-limit parse, validation, and compile requests to reduce abuse risk. Rate limits should be tied to identity or tenant alongside system-wide limits.
 
-## 20. Supply chain và nguồn gốc đầu vào
+## 20. Supply Chain and Input Provenance
 
-Một project DSL có thể phụ thuộc vào source, template, plugin và package từ nhiều nguồn.
+A DSL project may depend on source, templates, plugins, and packages from many sources.
 
-### 20.1. Source provenance
+### 20.1. Source Provenance
 
-Ghi nguồn file, repository, commit, uploader và thời điểm tiếp nhận khi phù hợp. Điều này hỗ trợ điều tra và tái hiện.
+Record file origin, repository, commit, uploader, and ingestion timestamp where appropriate. This supports investigation and reproduction.
 
-### 20.2. Dependency pinning
+### 20.2. Dependency Pinning
 
-Khóa dependency version và source repository. Tránh để một tên package có thể được giải quyết từ nhiều nguồn không rõ thứ tự.
+Lock dependency versions and source repositories. Avoid letting a package name resolve from multiple unspecified sources in unclear order.
 
-### 20.3. Checksums và signatures
+### 20.3. Checksums and Signatures
 
-Xác minh checksum hoặc chữ ký của artifact trước khi dùng. Metadata chữ ký cần được kiểm tra theo trust policy.
+Verify artifact checksums or signatures before use. Signature metadata must be validated against trust policy.
 
 ### 20.4. SBOM
 
-Sinh Software Bill of Materials từ dependency graph để biết những package nào được đưa vào artifact.
+Generate a Software Bill of Materials from the dependency graph to know which packages are included in an artifact.
 
-### 20.5. Build attestation
+### 20.5. Build Attestation
 
-Ghi nhận source revision, toolchain, dependency lock và kết quả build. Attestation giúp consumer đánh giá artifact được tạo như thế nào.
+Record source revision, toolchain, dependency lock, and build outcome. Attestations help consumers assess how an artifact was produced.
 
-### 20.6. Cache trust
+### 20.6. Cache Trust
 
-Build cache có thể chứa artifact từ job khác. Chỉ chia sẻ cache giữa các trust domain tương thích và xác minh key, ownership, integrity.
+Build caches may contain artifacts from other jobs. Share caches only across compatible trust domains and verify keys, ownership, and integrity.
 
-### 20.7. Artifact quarantine
+### 20.7. Artifact Quarantine
 
-Artifact mới từ nguồn chưa được tin cậy có thể được đưa vào vùng cách ly để scan và xác minh trước khi phát hành hoặc deploy.
+New artifacts from untrusted sources can be placed in quarantine for scanning and verification before release or deployment.
 
-## 21. Quan sát, audit và phát hiện bất thường
+## 21. Observability, Auditing, and Anomaly Detection
 
-Bảo mật cần có khả năng ghi nhận sự kiện đủ để điều tra.
+Security requires recording sufficient events for investigation.
 
-### 21.1. Security events
+### 21.1. Security Events
 
-Ghi nhận validation failure, authorization denial, sandbox termination, resource limit hit, plugin load và deployment approval.
+Record validation failures, authorization denials, sandbox terminations, resource limit hits, plugin loads, and deployment approvals.
 
-### 21.2. Structured audit
+### 21.2. Structured Auditing
 
-Audit record nên có actor, action, target, timestamp, result, source revision và correlation ID. Không lưu secret hoặc nội dung file đầy đủ nếu không cần.
+Audit records should include actor, action, target, timestamp, outcome, source revision, and correlation ID. Avoid storing secrets or full file contents unless required.
 
-### 21.3. Anomaly detection
+### 21.3. Anomaly Detection
 
-Có thể phát hiện job đột ngột tăng CPU, tạo nhiều file, tải nhiều package hoặc gọi endpoint ngoài policy.
+Detect jobs that suddenly spike CPU, create many files, download many packages, or call out-of-policy endpoints.
 
 ### 21.4. Metrics
 
-Theo dõi kích thước input, parse duration, AST node count, timeout, sandbox kill và validation error theo loại. Không dùng dữ liệu nhạy cảm làm metric label.
+Track input size, parse duration, AST node count, timeouts, sandbox kills, and validation errors by category. Never use sensitive data as metric labels.
 
 ### 21.5. Retention
 
-Xác định thời gian lưu input, artifact, log và audit. Dữ liệu không còn cần thiết nên được xóa theo policy.
+Define retention periods for inputs, artifacts, logs, and audits. Data no longer needed should be deleted per policy.
 
 ### 21.6. Alerting
 
-Cảnh báo khi có nhiều request vượt limit, nhiều lần truy cập bị từ chối hoặc plugin bất thường. Alert nên chứa thông tin điều tra cần thiết nhưng không chứa secret.
+Alert on spikes in limit-exceeded requests, access denials, or anomalous plugin behavior. Alerts should include investigation details without exposing secrets.
 
-## 22. Kiểm thử bảo mật đầu vào
+## 22. Input Security Testing
 
-Kiểm thử cần bao phủ cả dữ liệu hợp lệ, dữ liệu sai và trường hợp cực đoan.
+Testing must cover valid data, invalid data, and edge cases.
 
-### 22.1. Negative tests
+### 22.1. Negative Tests
 
-Kiểm tra file sai grammar, field không tồn tại, type mismatch, path không hợp lệ, URL bị cấm và permission thiếu.
+Test grammar errors, nonexistent fields, type mismatches, invalid paths, disallowed URLs, and missing permissions.
 
-### 22.2. Boundary tests
+### 22.2. Boundary Tests
 
-Kiểm tra kích thước tối đa, độ sâu tối đa, số node tối đa, giá trị số ở biên và thời gian timeout.
+Test maximum sizes, maximum depths, maximum node counts, boundary numeric values, and timeouts.
 
-### 22.3. Fuzz testing
+### 22.3. Fuzz Testing
 
-Fuzzer tạo nhiều input biến đổi để tìm crash, hang, parser disagreement hoặc lỗi memory. Fuzz parser nên chạy trong môi trường giới hạn tài nguyên.
+Fuzzers generate mutated inputs to uncover crashes, hangs, parser disagreements, or memory errors. Parser fuzzing should run in resource-limited environments.
 
-### 22.4. Property-based testing
+### 22.4. Property-Based Testing
 
-Định nghĩa thuộc tính như parser không crash với input bất kỳ trong giới hạn, canonical path không vượt root, hoặc validation không cấp quyền mới.
+Define invariants such as: the parser never crashes on any input within limits, canonical paths never escape the root, or validation never grants new permissions.
 
-### 22.5. Differential testing
+### 22.5. Differential Testing
 
-Đưa cùng input qua parser hoặc serializer khác nhau để phát hiện cách diễn giải không thống nhất.
+Feed the same input through different parsers or serializers to uncover inconsistent interpretations.
 
-### 22.6. Sandbox tests
+### 22.6. Sandbox Tests
 
-Xác minh job không thể đọc file ngoài mount, truy cập network bị cấm, vượt quota hoặc gọi capability không được cấp.
+Verify jobs cannot read files outside mounts, access blocked networks, exceed quotas, or invoke ungranted capabilities.
 
-### 22.7. Injection regression tests
+### 22.7. Injection Regression Tests
 
-Lưu fixture cho những lỗi injection đã được phát hiện. Kiểm tra output được parameterize hoặc encode đúng ở từng sink.
+Save fixtures for discovered injection bugs. Verify outputs are properly parameterized or encoded at every sink.
 
-### 22.8. Secret leakage tests
+### 22.8. Secret Leakage Tests
 
-Đưa canary secret giả vào test và xác minh nó không xuất hiện trong log, diagnostic, crash report hoặc artifact.
+Inject fake canary secrets in tests and verify they never appear in logs, diagnostics, crash reports, or artifacts.
 
-### 22.9. Archive tests
+### 22.9. Archive Tests
 
-Kiểm tra path traversal, symlink, duplicate entries, file cực lớn, số lượng entry cao và decompression bomb.
+Test path traversal, symlinks, duplicate entries, huge files, high entry counts, and decompression bombs.
 
-### 22.10. Dependency security tests
+### 22.10. Dependency Security Tests
 
-Kiểm tra repository allowlist, checksum mismatch, package version không được phép và plugin signature invalid.
+Test repository allowlists, checksum mismatches, disallowed package versions, and invalid plugin signatures.
 
-### 22.11. Regression và continuous testing
+### 22.11. Regression and Continuous Testing
 
-Chạy bộ kiểm thử bảo mật cùng pipeline thay đổi parser, evaluator, template engine hoặc deployment adapter. Một thay đổi hiệu năng không được vô tình bỏ qua guard.
+Run security test suites alongside pipelines modifying the parser, evaluator, template engine, or deployment adapter. Performance optimizations must never accidentally bypass guards.
 
-## 23. Quy trình xử lý đầu vào an toàn
+## 23. Safe Input Processing Pipeline
 
-Một pipeline tiếp nhận DSL có thể chia thành các bước sau:
+A DSL ingestion pipeline can be divided into the following stages:
 
 ~~~mermaid
 flowchart TD
@@ -811,41 +811,41 @@ flowchart TD
     J --> K[Store or deploy with approval policy]
 ~~~
 
-### 23.1. Tiếp nhận
+### 23.1. Ingestion
 
-Xác thực caller, giới hạn request và gắn correlation ID. Không cấp quyền chỉ dựa trên metadata trong file.
+Authenticate the caller, rate-limit requests, and attach a correlation ID. Never grant permissions based solely on metadata inside the file.
 
-### 23.2. Decode và parse
+### 23.2. Decode and Parse
 
-Đọc dữ liệu theo encoding đã hỗ trợ, giới hạn kích thước và parse thành AST không tạo side effect.
+Read data using supported encodings, enforce size limits, and parse into an AST without side effects.
 
 ### 23.3. Validate
 
-Kiểm tra schema, type, range, reference, path, URL, dependency và các ràng buộc nghiệp vụ.
+Check schema, types, ranges, references, paths, URLs, dependencies, and business constraints.
 
 ### 23.4. Authorize
 
-Kiểm tra quyền trên từng resource, plugin, secret và environment sẽ được truy cập.
+Verify permissions on every resource, plugin, secret, and environment to be accessed.
 
 ### 23.5. Plan
 
-Tạo execution plan và graph. Xác định tài nguyên, thời gian, quyền và các thao tác có tác động.
+Generate the execution plan and graph. Determine resources, timing, permissions, and side-effecting operations.
 
 ### 23.6. Execute
 
-Chạy trong worker được cô lập với quota và capability tối thiểu.
+Run in an isolated worker with quotas and minimal capabilities.
 
-### 23.7. Verify output
+### 23.7. Verify Output
 
-Kiểm tra output path, artifact integrity, metadata và không có file ngoài phạm vi được phép.
+Check output paths, artifact integrity, metadata, and ensure no files exist outside allowed scope.
 
-### 23.8. Publish hoặc deploy
+### 23.8. Publish or Deploy
 
-Chỉ chuyển artifact qua bước phát hành hoặc deployment sau các kiểm tra và approval cần thiết.
+Advance artifacts to release or deployment only after required checks and approvals.
 
-## 24. Ví dụ: xử lý an toàn một deployment descriptor
+## 24. Example: Safely Processing a Deployment Descriptor
 
-Giả sử người dùng gửi descriptor để triển khai một service:
+Suppose a user submits a descriptor to deploy a service:
 
 ~~~yaml
 service:
@@ -858,41 +858,41 @@ service:
     memory: "512Mi"
 ~~~
 
-### 24.1. Kiểm tra schema
+### 24.1. Schema Validation
 
-Xác minh chỉ có field được hỗ trợ; name là identifier hợp lệ; replicas là integer; image là reference theo schema.
+Verify only supported fields are present; `name` is a valid identifier; `replicas` is an integer; `image` is a schema-compliant reference.
 
-### 24.2. Kiểm tra miền giá trị
+### 24.2. Domain Range Validation
 
-Áp dụng giới hạn replicas, CPU và memory theo policy của tenant và environment. Không cho một project yêu cầu vô hạn worker hoặc resource.
+Enforce limits on `replicas`, `cpu`, and `memory` according to tenant and environment policies. Do not allow one project to request unlimited workers or resources.
 
-### 24.3. Kiểm tra image source
+### 24.3. Image Source Validation
 
-Chỉ chấp nhận registry được phê duyệt, version hoặc digest hợp lệ và artifact có provenance cần thiết.
+Accept only approved registries, valid versions or digests, and artifacts with required provenance.
 
-### 24.4. Kiểm tra output path
+### 24.4. Output Path Validation
 
-Resolve outputDirectory bên trong workspace được cấp. Từ chối absolute path hoặc symlink đưa thao tác ra ngoài root.
+Resolve `outputDirectory` inside the granted workspace. Reject absolute paths or symlinks that direct operations outside the root.
 
-### 24.5. Kiểm tra quyền
+### 24.5. Permission Validation
 
-Xác minh caller có quyền deploy service vào namespace và environment đích. Tên service hợp lệ không chứng minh quyền deploy.
+Verify the caller has permission to deploy the service into the target namespace and environment. A valid service name does not prove deployment permission.
 
-### 24.6. Tạo plan
+### 24.6. Plan Generation
 
-Hiển thị resource sẽ tạo hoặc cập nhật, replica count, image digest và dependency readiness. Thao tác destructive cần approval phù hợp.
+Display resources to be created or updated, replica counts, image digests, and dependency readiness. Destructive operations require appropriate approval.
 
-### 24.7. Thực thi cô lập
+### 24.7. Isolated Execution
 
-Chạy deployment adapter trong worker có credential scope đúng với environment. Không đưa credential production vào parser hoặc validator.
+Run the deployment adapter in a worker with credentials scoped to the environment. Never pass production credentials to the parser or validator.
 
 ### 24.8. Audit
 
-Lưu actor, descriptor revision, image digest, plan ID, approval và kết quả. Không ghi secret hoặc toàn bộ environment vào audit.
+Store actor, descriptor revision, image digest, plan ID, approval, and outcome. Do not log secrets or entire environments in audit records.
 
-## 25. Ví dụ: biểu thức không tin cậy trong DSL
+## 25. Example: Untrusted Expressions in a DSL
 
-Giả sử DSL cho phép người dùng định nghĩa điều kiện để phân loại yêu cầu:
+Suppose a DSL allows users to define conditions to classify requests:
 
 ~~~text
 decision access_level {
@@ -906,168 +906,168 @@ decision access_level {
 }
 ~~~
 
-### 25.1. Dùng grammar giới hạn
+### 25.1. Use a Restricted Grammar
 
-Chỉ cho phép identifier, literal, toán tử Boolean, phép so sánh và hàm allowlist. Không cho biểu thức tự tạo class, truy cập file hoặc gọi method tùy ý.
+Allow only identifiers, literals, Boolean operators, comparisons, and allowlisted functions. Do not allow expressions to instantiate classes, access files, or call arbitrary methods.
 
-### 25.2. Type checking
+### 25.2. Type Checking
 
-Role và ResourceType phải có kiểu xác định. Hàm allowedResources cần trả collection đúng kiểu.
+`Role` and `ResourceType` must have defined types. `allowedResources` must return a collection of the correct type.
 
-### 25.3. Pure evaluation
+### 25.3. Pure Evaluation
 
-Điều kiện không gọi API quản trị hoặc thay đổi quyền. Dữ liệu được cung cấp qua immutable input context.
+Conditions do not call administrative APIs or mutate permissions. Data is supplied through an immutable input context.
 
 ### 25.4. Budget
 
-Giới hạn số node biểu thức, số lần gọi function và thời gian đánh giá.
+Limit expression node count, function call count, and evaluation time.
 
-### 25.5. Authorization ngoài biểu thức
+### 25.5. Authorization Outside the Expression
 
-Kết quả ALLOW của decision DSL vẫn phải được kiểm tra trong authorization enforcement point. Không để một file DSL do người dùng không có quyền sửa tự cấp quyền cho chính người đó.
+The `ALLOW` result of the decision DSL must still be checked at an authorization enforcement point. Never let a DSL file that a user is unauthorized to edit grant permissions to that user.
 
-### 25.6. Trace
+### 25.6. Tracing
 
-Ghi rule ID và reason code. Nếu input chứa thông tin nhạy cảm, trace chỉ lưu trường cần thiết và được redacted.
+Record the rule ID and reason code. If input contains sensitive information, the trace stores only necessary redacted fields.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Mistakes
 
-### 26.1. Chỉ kiểm tra cú pháp
+### 26.1. Checking Syntax Only
 
-File parse thành công vẫn có thể chứa path traversal, biểu thức tốn tài nguyên hoặc reference không được phép. Cần semantic validation và authorization.
+A file that parses cleanly can still contain path traversal, resource-exhausting expressions, or unauthorized references. Semantic validation and authorization are required.
 
-### 26.2. Dùng blacklist chuỗi nguy hiểm
+### 26.2. Using a Dangerous-String Blocklist
 
-Chặn vài ký tự hoặc từ khóa không bao phủ mọi encoding và cú pháp. Xác định grammar và allowlist theo ngữ cảnh hiệu quả hơn.
+Blocking a few characters or keywords fails to cover all encodings and syntactic variants. Defining a grammar and context-specific allowlists is more effective.
 
-### 26.3. Nối input vào shell command
+### 26.3. Concatenating Input into Shell Commands
 
-Chuỗi được ghép có thể bị shell diễn giải thành cú pháp điều khiển. Dùng executable và argument array, hoặc không cho DSL chạy shell nếu không cần.
+Concatenated strings can be interpreted by the shell as control syntax. Use an executable and argument array, or disallow shell execution in the DSL altogether.
 
-### 26.4. Dùng evaluator ngôn ngữ tổng quát
+### 26.4. Using a General-Purpose Language Evaluator
 
-Eval có thể cho phép truy cập filesystem, network, reflection hoặc process. Dùng expression language giới hạn và sandbox.
+`eval` can expose filesystem, network, reflection, or process execution. Use a restricted expression language and sandbox.
 
-### 26.5. Tin file nội bộ
+### 26.5. Trusting Internal Files
 
-File từ repository nội bộ vẫn có thể bị sửa, sinh sai hoặc chứa nội dung độc hại. Xác minh provenance và kiểm tra tại trust boundary.
+Files from internal repositories can still be tampered with, misgenerated, or contain malicious content. Verify provenance and check at trust boundaries.
 
-### 26.6. Kiểm tra path bằng chuỗi
+### 26.6. Checking Paths via String Operations
 
-Kiểm tra tiền tố hoặc loại bỏ một vài ký tự không xử lý symlink, canonicalization và TOCTOU. Dùng path API và xác minh target thực tế.
+Checking prefixes or stripping a few characters does not handle symlinks, canonicalization, and TOCTOU. Use path APIs and verify actual targets.
 
-### 26.7. Không giới hạn tài nguyên
+### 26.7. Omitting Resource Limits
 
-Input nhỏ có thể tạo AST hoặc graph khổng lồ. Giới hạn bytes, depth, node count, CPU, memory, disk và concurrency.
+Small inputs can generate massive ASTs or graphs. Limit bytes, depth, node count, CPU, memory, disk, and concurrency.
 
-### 26.8. Cho plugin quyền của host
+### 26.8. Giving Plugins Host Privileges
 
-Plugin không tin cậy có thể đọc secret hoặc sửa workspace. Dùng process isolation, sandbox và capability hẹp.
+Untrusted plugins can read secrets or modify workspaces. Use process isolation, sandboxes, and narrow capabilities.
 
-### 26.9. Log toàn bộ request
+### 26.9. Logging Entire Requests
 
-Request có thể chứa secret và dữ liệu cá nhân. Log metadata, mã lỗi và source location; redaction nội dung nhạy cảm.
+Requests can contain secrets and personal data. Log metadata, error codes, and source locations; redact sensitive content.
 
-### 26.10. Bỏ qua dependency provenance
+### 26.10. Ignoring Dependency Provenance
 
-Package đúng tên chưa chắc đến từ nguồn đúng. Pin repository, checksum, signature và lock file.
+A package with the right name does not guarantee the right source. Pin repositories, checksums, signatures, and lockfiles.
 
-### 26.11. Coi sandbox là ranh giới tuyệt đối
+### 26.11. Treating a Sandbox as an Absolute Boundary
 
-Sandbox có thể cấu hình sai hoặc có lỗ hổng. Kết hợp sandbox với worker ephemeral, least privilege, patching và secret isolation.
+Sandboxes can be misconfigured or contain vulnerabilities. Combine sandboxing with ephemeral workers, least privilege, patching, and secret isolation.
 
-### 26.12. Validation một lần rồi tin mãi
+### 26.12. Validate Once and Trust Forever
 
-Dữ liệu có thể bị biến đổi bởi plugin hoặc bước trung gian. Revalidate trước sink có side effect và kiểm tra output sau execution.
+Data can be altered by plugins or intermediate steps. Revalidate before side-effecting sinks and verify output after execution.
 
-## 27. Nguyên tắc thiết kế DSL an toàn với đầu vào không tin cậy
+## 27. Design Principles for DSLs Handling Untrusted Input
 
-Một DSL an toàn cần xác định rõ dữ liệu được phép mô tả điều gì và hệ thống có thể thực hiện hành động nào từ dữ liệu đó.
+A secure DSL must clearly define what data is permitted to describe and what actions the system may take from that data.
 
-### 27.1. Xác định trust boundary
+### 27.1. Define Trust Boundaries
 
-Ghi rõ nguồn, luồng dữ liệu, sink và tài sản cần bảo vệ. Đánh giá threat scenario trước khi mở rộng tính năng.
+Document sources, data flows, sinks, and assets to protect. Evaluate threat scenarios before expanding features.
 
-### 27.2. Parse tách khỏi execute
+### 27.2. Separate Parsing from Execution
 
-Parser chỉ tạo AST. Không tải plugin, chạy lệnh, ghi file hoặc truy cập network trong quá trình parse.
+The parser only builds an AST. Never load plugins, run commands, write files, or access the network during parsing.
 
-### 27.3. Grammar và schema chặt chẽ
+### 27.3. Strict Grammar and Schema
 
-Giới hạn syntax, field, type, range, nesting và version. Từ chối dữ liệu không được hỗ trợ.
+Restrict syntax, fields, types, ranges, nesting, and versions. Reject unsupported data.
 
-### 27.4. Validate theo sink
+### 27.4. Validate Per Sink
 
-Kiểm tra path trước filesystem, parameterize query trước database, encode trước output và allowlist trước network request.
+Check paths before filesystem operations, parameterize queries before database calls, encode before output, and allowlist before network requests.
 
-### 27.5. Dùng expression language giới hạn
+### 27.5. Use a Restricted Expression Language
 
-Không expose runtime tổng quát. Dùng function allowlist, pure expression và evaluation budget.
+Do not expose a general-purpose runtime. Use function allowlists, pure expressions, and evaluation budgets.
 
-### 27.6. Least privilege và capability
+### 27.6. Least Privilege and Capabilities
 
-Parser, compiler, plugin, build worker và deploy worker có quyền riêng. Chỉ cấp quyền cần thiết cho từng task.
+Parsers, compilers, plugins, build workers, and deploy workers have distinct permissions. Grant only the permissions needed for each task.
 
-### 27.7. Giới hạn tài nguyên
+### 27.7. Limit Resources
 
-Áp dụng quota cho input, parser, graph, evaluator, archive, network, process và tenant.
+Apply quotas to inputs, parsers, graphs, evaluators, archives, networks, processes, and tenants.
 
-### 27.8. Cô lập thực thi
+### 27.8. Isolate Execution
 
-Chạy code hoặc plugin không tin cậy trong process/container sandbox với filesystem và network được giới hạn.
+Run untrusted code or plugins inside process/container sandboxes with restricted filesystem and network access.
 
-### 27.9. Bảo vệ secret
+### 27.9. Protect Secrets
 
-Không đưa secret vào AST, log hoặc artifact. Chỉ cấp secret cho bước thực sự cần và redaction ở mọi diagnostic.
+Keep secrets out of ASTs, logs, and artifacts. Supply secrets only to steps that actually need them and redact across all diagnostics.
 
-### 27.10. Xác minh supply chain
+### 27.10. Verify the Supply Chain
 
-Kiểm tra nguồn, version, checksum, signature, license và provenance của dependency, plugin và artifact.
+Verify sources, versions, checksums, signatures, licenses, and provenance of dependencies, plugins, and artifacts.
 
-### 27.11. Plan và approval
+### 27.11. Plan and Approval
 
-Tách parse/validate/plan khỏi apply. Các thao tác có tác động lớn cần authorization và approval phù hợp.
+Separate parse/validate/plan from apply. High-impact operations require proper authorization and approval.
 
-### 27.12. Kiểm thử liên tục
+### 27.12. Continuous Testing
 
-Fuzz parser, test boundary, kiểm tra injection, sandbox, path, serialization và secret leakage trong pipeline.
+Fuzz parsers, test boundaries, and verify injection, sandboxing, paths, serialization, and secret leakage controls in the pipeline.
 
-### 27.13. Diagnostic an toàn
+### 27.13. Safe Diagnostics
 
-Trả lỗi có vị trí và mã ổn định, không lộ stack trace, path host, secret hoặc nội dung request không cần thiết.
+Return errors with locations and stable codes without exposing stack traces, host paths, secrets, or unnecessary request contents.
 
-### 27.14. Theo dõi và cập nhật
+### 27.14. Monitoring and Updates
 
-Audit hành động, theo dõi bất thường, cập nhật parser/plugin/runtime và thu hồi artifact hoặc plugin không còn tin cậy.
+Audit actions, monitor anomalies, patch parsers/plugins/runtimes, and revoke untrusted artifacts or plugins.
 
-## 28. Thuật ngữ cần nhớ
+## 28. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Untrusted Input | Dữ liệu chưa đủ cơ sở để mặc nhiên xem là an toàn |
-| Trust Boundary | Ranh giới giữa các miền có mức tin cậy khác nhau |
-| Threat Model | Mô tả tài sản, đối tượng, năng lực và tình huống tấn công |
-| Input Validation | Kiểm tra cấu trúc, kiểu và miền giá trị đầu vào |
-| Allowlist | Tập giá trị hoặc hành vi được cho phép rõ ràng |
-| Least Privilege | Chỉ cấp quyền tối thiểu cần thiết |
-| Fail Closed | Từ chối thao tác khi không thể xác định điều kiện an toàn |
-| Parser Safety | Bảo vệ parser trước input gây crash, ambiguity hoặc cạn tài nguyên |
-| AST | Cây cú pháp trừu tượng được tạo từ source |
-| Injection | Dữ liệu bị diễn giải thành cú pháp điều khiển ở hệ thống đích |
-| Command Injection | Input làm thay đổi lệnh hệ điều hành được thực thi |
-| SQL Injection | Input làm thay đổi cấu trúc câu truy vấn SQL |
-| Path Traversal | Đường dẫn vượt khỏi thư mục được phép |
-| Canonicalization | Chuyển dữ liệu hoặc đường dẫn về dạng chuẩn trước khi kiểm tra |
-| TOCTOU | Lỗi do đối tượng thay đổi giữa lúc kiểm tra và lúc sử dụng |
-| SSRF | Server-side request forgery, khiến server gửi request đến đích không được phép |
-| Safe Deserialization | Chuyển dữ liệu thành object mà không thực thi constructor hoặc class tùy ý |
-| Sandbox | Môi trường thực thi bị giới hạn quyền và tài nguyên |
-| Capability | Quyền cụ thể được cấp cho một thành phần |
-| Resource Quota | Giới hạn CPU, memory, disk, process hoặc thời gian |
-| Fuzz Testing | Tạo input biến đổi để tìm lỗi parser và xử lý dữ liệu |
-| Redaction | Che dữ liệu nhạy cảm trong log và diagnostic |
-| Provenance | Thông tin nguồn gốc của file, dependency hoặc artifact |
-| SBOM | Danh mục thành phần phần mềm có trong artifact |
-| Artifact Attestation | Bằng chứng về nguồn và quy trình tạo artifact |
+| Untrusted Input | Data without sufficient basis to be assumed safe by default |
+| Trust Boundary | Boundary between domains with different trust levels |
+| Threat Model | Description of assets, actors, capabilities, and attack scenarios |
+| Input Validation | Checking structure, types, and value domains of input |
+| Allowlist | Explicitly permitted set of values or behaviors |
+| Least Privilege | Granting only the minimum required permissions |
+| Fail Closed | Rejecting operations when safe conditions cannot be established |
+| Parser Safety | Protecting parsers against inputs causing crashes, ambiguity, or resource exhaustion |
+| AST | Abstract syntax tree generated from source |
+| Injection | Data interpreted as control syntax in a target system |
+| Command Injection | Input altering the operating system command executed |
+| SQL Injection | Input altering the structure of an SQL query |
+| Path Traversal | A path escaping an allowed directory |
+| Canonicalization | Converting data or paths to standard form before checking |
+| TOCTOU | Bug caused by an object changing between check time and use time |
+| SSRF | Server-side request forgery, causing a server to send requests to unauthorized destinations |
+| Safe Deserialization | Converting data into objects without running arbitrary constructors or classes |
+| Sandbox | Execution environment with restricted permissions and resources |
+| Capability | Specific permission granted to a component |
+| Resource Quota | Limits on CPU, memory, disk, processes, or time |
+| Fuzz Testing | Generating mutated inputs to find parser and data-handling bugs |
+| Redaction | Hiding or removing sensitive data in logs and diagnostics |
+| Provenance | Origin information for files, dependencies, or artifacts |
+| SBOM | Software bill of materials listing components in an artifact |
+| Artifact Attestation | Evidence of the origin and build process of an artifact |
 
-Đầu vào không tin cậy là một phần bình thường của mọi DSL có người dùng, file, API, plugin hoặc hệ thống tích hợp. Bảo vệ hệ thống đòi hỏi nhiều lớp: giới hạn dữ liệu ngay khi tiếp nhận, parse không side effect, validate schema và kiểu, kiểm tra quyền theo resource, kiểm soát injection tại từng sink và cô lập mọi thao tác có thể thực thi code hoặc thay đổi hệ thống. Khi kết hợp least privilege, resource quota, sandbox, provenance, audit và kiểm thử bảo mật liên tục, DSL có thể xử lý dữ liệu bên ngoài một cách dự đoán được mà vẫn giữ được khả năng mở rộng và tích hợp.
+Untrusted input is a normal reality for any DSL with users, files, APIs, plugins, or integrated systems. Protecting the system requires multiple layers: bounding data on ingestion, parsing without side effects, validating schemas and types, checking resource permissions, preventing injection at every sink, and isolating any operation that can execute code or mutate the system. By combining least privilege, resource quotas, sandboxing, provenance, auditing, and continuous security testing, a DSL can process external data predictably while retaining extensibility and integration.

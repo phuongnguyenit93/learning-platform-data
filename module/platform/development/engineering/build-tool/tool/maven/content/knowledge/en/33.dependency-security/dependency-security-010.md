@@ -1,66 +1,66 @@
-# Build mã từ nguồn chưa tin cậy trong môi trường có quyền hạn phù hợp
+# Building Code from Untrusted Sources in an Appropriately Privileged Environment
 
-> **Ngữ cảnh:** An toàn phụ thuộc — Build Tool Maven. Bài học hướng dẫn xây dựng và kiểm tra một dự án Maven đến từ pull request, fork, archive tải về hoặc một dependency/parent POM chưa được thẩm định mà **không trao cho mã đó quyền của tài khoản phát hành, máy developer hay hạ tầng nội bộ**.
+> **Context:** Dependency Security — Maven Build Tool. This lesson guides building and inspecting a Maven project coming from a pull request, fork, downloaded archive, or unvetted dependency/parent POM **without granting that code the privileges of a publishing account, a developer's workstation, or internal infrastructure**.
 
-## 1. Hiểu đúng mô hình bảo mật của Maven
+## 1. Understanding Maven's security model accurately
 
-Maven là hệ thống **thực thi build**, không chỉ là bộ đọc cấu hình XML. Maven đọc POM, parent POM, profiles, build extensions, resolves plugins/dependencies và chạy các goals trong lifecycle. Những thành phần đó có thể thực thi mã với **quyền của tiến trình Maven**.
+Maven is a **build execution** system, not merely an XML configuration reader. Maven reads POMs, parent POMs, profiles, and build extensions, resolves plugins/dependencies, and runs lifecycle goals. Those components can execute code with **the privileges of the Maven process**.
 
-Tài liệu bảo mật Apache Maven nêu rõ rằng Maven giả định bạn tin tưởng `pom.xml`, mã nguồn, dependencies, plugins và repositories được dùng trong build; muốn build mã chưa tin cậy, **người vận hành phải cung cấp lớp cô lập phù hợp**.
+Apache Maven security documentation explicitly notes that Maven assumes you trust `pom.xml`, source code, dependencies, plugins, and repositories used in a build; to build untrusted code, **the operator must provide an appropriate isolation layer**.
 
-Vì vậy, quy tắc căn bản:
+Therefore, the fundamental rule is:
 
-**Hãy xem `mvn clean verify` trên một repository chưa tin cậy như việc chạy chương trình của người khác, không phải như việc mở một file văn bản.**
+**Treat running `mvn clean verify` on an untrusted repository like executing someone else's program, not like opening a text file.**
 
-Một dự án Java có thể chứa code hợp pháp, nhưng thay đổi độc hại có thể ẩn ở POM, test, plugin, annotation processor, build extension, Maven Wrapper hoặc một dependency. Không cần có method tên `main` để thực thi mã ngoài ý muốn.
+A Java project may contain legitimate application code while malicious changes hide in POMs, tests, plugins, annotation processors, build extensions, the Maven Wrapper, or a dependency. Code does not need a `main` method to execute unintended behavior.
 
-### Mục tiêu bảo vệ
+### Protection goals
 
-- **Confidentiality:** mã chưa tin cậy không đọc được token, mật khẩu, SSH keys, Maven `settings.xml` có secrets, source của repository khác, cloud credentials, metadata credentials hoặc dữ liệu nội bộ.
-- **Integrity:** mã đó không push Git, ghi đè Maven repository, làm nhiễm shared cache, sửa output của job khác, sửa host filesystem hoặc mở quyền truy cập ngoài dự kiến.
-- **Availability:** không thể tiêu thụ không giới hạn CPU, RAM, số process, dung lượng disk hoặc thời gian của runner/host.
-- **Traceability:** biết Git commit/checksum nào được build, với Maven/JDK/image nào, reports nào được tạo và artifact nào đủ điều kiện đi tới giai đoạn đáng tin hơn.
+- **Confidentiality:** untrusted code cannot read tokens, passwords, SSH keys, Maven `settings.xml` containing secrets, source from other repositories, cloud credentials, metadata credentials, or internal data.
+- **Integrity:** it cannot push to Git, overwrite Maven repositories, poison shared caches, alter outputs of other jobs, modify the host filesystem, or open unexpected permissions.
+- **Availability:** it cannot consume unbounded CPU, RAM, processes, disk space, or runner/host time.
+- **Traceability:** know which Git commit/checksum was built, with which Maven/JDK/image, which reports were produced, and which artifacts qualify to move to more trusted stages.
 
-Không có một flag Maven duy nhất cung cấp cả bốn. Cần thiết kế **trust boundary** bằng cách kết hợp tách quyền CI, môi trường ephemeral, network controls, filesystem permissions, limits và chính sách tiếp nhận artifacts.
+No single Maven flag provides all four. Design a **trust boundary** combining CI privilege separation, ephemeral environments, network controls, filesystem permissions, resource limits, and artifact intake policies.
 
-## 2. Nguồn chưa tin cậy là những gì?
+## 2. What counts as an untrusted source?
 
-“Chưa tin cậy” không chỉ có nghĩa code của hacker. Đó là mọi input **chưa đi qua chính sách đánh giá và phê duyệt của bạn**.
+"Untrusted" does not mean only a hacker's code. It means any input **that has not passed through your review and approval policy**.
 
-Ví dụ:
+Examples:
 
-1. Pull request từ fork hoặc contributor chưa được cấp quyền trong repository.
-2. Source archive được tải từ website, email hoặc ticket.
-3. Repository Git bên thứ ba dùng làm template/example.
-4. PR do nội bộ tạo nhưng thay đổi `pom.xml`, `.mvn` hoặc CI workflow chưa được review.
-5. Dependency/parent POM/plugin có provenance chưa xác minh hoặc đang lấy từ repository mới.
-6. Build script và test code do bot/AI tạo mà chưa được người có trách nhiệm rà soát.
-7. Artifact, test report, coverage report, cache được chuyển từ một workflow không đáng tin sang workflow có secrets.
-8. Một project từng an toàn nhưng cho phép dependency/plugin SNAPSHOT hoặc dynamic version tự cập nhật.
+1. A pull request from a fork or an unprivileged contributor to the repository.
+2. A source archive downloaded from a website, email, or ticket.
+3. A third-party Git repository used as a template or example.
+4. An internal PR modifying `pom.xml`, `.mvn`, or CI workflows that has not yet been reviewed.
+5. A dependency, parent POM, or plugin with unverified provenance or fetched from a new repository.
+6. Build scripts and test code generated by bots/AI not yet reviewed by a responsible maintainer.
+7. Artifacts, test reports, coverage reports, or caches passed from an untrusted workflow into a secret-bearing workflow.
+8. A previously safe project that allows SNAPSHOT or dynamic dependency/plugin versions to auto-update.
 
-**Lưu ý:** việc một contributor đã được mời vào tổ chức hoặc dependency nằm ở repository nổi tiếng **không tự chứng minh mọi version và mọi mã trong nó đều an toàn**. Độ tin cậy phải gắn với identity, commit/version, nội dung và quy trình kiểm duyệt.
+**Note:** the fact that a contributor was invited to an organization or a dependency sits in a well-known repository **does not prove every version and every line of code in it is safe**. Trust must be tied to identity, commit/version, contents, and review processes.
 
-## 3. Maven thực thi mã ở những điểm nào?
+## 3. Where does Maven execute code?
 
-| Bề mặt | Khi nào có thể hoạt động | Rủi ro cần xét |
+| Surface | When it can run | Risks to consider |
 | --- | --- | --- |
-| `pom.xml` và POM parent | Khi Maven dựng model/build plan | Chọn plugins, executions, profiles, repositories, dependencies và mục tiêu thực thi |
-| `.mvn/extensions.xml` | Khi Maven khởi tạo core extensions | Extension có thể được tải/khởi chạy **trước** nhiều goals thông thường |
-| `.mvn/maven.config`, `.mvn/jvm.config` | Khi Maven launcher/JVM đọc cấu hình | Có thể thay tham số, repo, JVM options; xem kỹ cấu hình từ source |
-| `mvnw`, `mvnw.cmd`, Maven Wrapper assets | Khi chạy `./mvnw`/`mvnw.cmd` | Đây là launcher/script từ source; có thể chạy code trước Maven |
-| Build plugins: `exec`, `antrun`, custom Mojo, generator | Các phases/goals đã bind hoặc gọi trực tiếp | Có thể chạy process, ghi file, mở network, gọi command tùy plugin |
-| Annotation processors/compiler plugins | Phase `compile`/`test-compile` | Processor Java có thể thực thi trong quá trình biên dịch |
-| Unit/integration tests | Surefire ở `test`, Failsafe ở `integration-test`/`verify` | Tests là **mã chương trình**, không phải dữ liệu vô hại |
-| Build extensions, custom lifecycle packaging | Từ build model và Maven runtime | Thay đổi hành vi build/lifecycle, có thể có quyền rộng |
-| Dependencies và test libraries | Khi plugin/framework/test/app load hoặc chạy classes | Bytecode bên thứ ba có thể thực thi khi được sử dụng |
-| Report/scan plugins | Khi gọi một goal như `site`, `dependency:tree` hoặc `help:*` | Scanner/reporting goal vẫn là một plugin chạy trong môi trường có quyền |
-| Git hooks, native tools, shell scripts | Khi workflow dùng các lệnh bên ngoài Maven | Có thể thực thi nội dung ngoài `src/main/java` |
+| `pom.xml` and parent POMs | When Maven builds the model/build plan | Selects plugins, executions, profiles, repositories, dependencies, and execution targets |
+| `.mvn/extensions.xml` | When Maven initializes core extensions | Extensions can load/start **before** most ordinary goals |
+| `.mvn/maven.config`, `.mvn/jvm.config` | When the Maven launcher/JVM reads config | Can change flags, repos, JVM options; inspect source config carefully |
+| `mvnw`, `mvnw.cmd`, Maven Wrapper assets | When running `./mvnw`/`mvnw.cmd` | Repository-owned launcher/scripts; can run code before Maven |
+| Build plugins: `exec`, `antrun`, custom Mojos, generators | Bound phases/goals or direct calls | Can spawn processes, write files, open network sockets, run commands per plugin |
+| Annotation processors/compiler plugins | `compile`/`test-compile` phases | Java processors execute during compilation |
+| Unit/integration tests | Surefire at `test`, Failsafe at `integration-test`/`verify` | Tests are **executable programs**, not harmless data |
+| Build extensions, custom lifecycle packaging | From build model and Maven runtime | Alters build/lifecycle behavior, potentially with broad permissions |
+| Dependencies and test libraries | When plugins/frameworks/tests/apps load or run classes | Third-party bytecode executes when invoked |
+| Report/scan plugins | When invoking goals like `site`, `dependency:tree`, or `help:*` | Scanner/reporting goals are still plugins running in a privileged environment |
+| Git hooks, native tools, shell scripts | When workflows run commands outside Maven | Can execute content outside `src/main/java` |
 
-**Phân biệt cho chính xác:** download một file JAR dependency **không tự làm mọi class của JAR đó được chạy**. Rủi ro xuất hiện khi JAR/plugin/extension/processor/test được load hoặc có luồng thực thi khác sử dụng nó. Nhưng vì Maven có nhiều điểm load và thực thi, không nên coi một build thông thường là phép kiểm an toàn đối với project chưa tin cậy.
+**Distinguish accurately:** downloading a dependency JAR **does not automatically execute every class in that JAR**. Risk arises when the JAR, plugin, extension, processor, or test is loaded or invoked by another execution path. Still, because Maven has so many load and execution points, never treat an ordinary build as a safe inspection tool for an untrusted project.
 
-### Vì sao `mvn validate` chưa hẳn “an toàn để thăm dò”?
+### Why isn't `mvn validate` necessarily "safe for probing"?
 
-Phase `validate` có thể đã có plugin execution được bind. Core extensions có thể được nạp trước khi lifecycle chạy. Ngay cả lệnh như:
+The `validate` phase may already have plugin executions bound. Core extensions can load before the lifecycle even begins. Even commands like:
 
 ```bash
 mvn validate
@@ -68,44 +68,44 @@ mvn help:effective-pom
 mvn dependency:tree
 ```
 
-cũng phải được thực hiện **sau khi thiết lập trust boundary** với một repository thực sự chưa tin cậy. Đừng chạy chúng trên laptop có toàn quyền Git/SSH/cloud chỉ vì nghe có vẻ “read-only”.
+must be executed **only after establishing a trust boundary** for genuinely untrusted repositories. Never run them on a laptop holding full Git/SSH/cloud privileges just because they sound "read-only".
 
-### Tại sao `-DskipTests` không biến build thành an toàn?
+### Why doesn't `-DskipTests` make a build safe?
 
 ```bash
 mvn -DskipTests clean package
 mvn -Dmaven.test.skip=true package
 ```
 
-Cờ skip có thể bỏ chạy test hoặc cả compile test sources tùy plugin; chúng **không vô hiệu hóa toàn bộ build plugins, extensions, Java compiler/annotation processors hoặc execution ở lifecycle phases khác**.
+Skip flags may bypass running tests or compiling test sources depending on the plugin; they **do not disable all build plugins, extensions, Java compiler/annotation processors, or executions in other lifecycle phases**.
 
-Tương tự, `mvn -o` (offline) giới hạn **Maven artifact resolution**, nhưng **không phải firewall cho arbitrary plugin/test code**. Muốn chặn network egress, cần kiểm soát ở container/VM/network policy.
+Similarly, `mvn -o` (offline) restricts **Maven artifact resolution**, **not arbitrary plugin/test code acting as a firewall**. To block network egress, enforce controls at the container/VM/network policy level.
 
-## 4. Threat model: mã chưa tin cậy sẽ làm gì nếu có quyền?
+## 4. Threat model: what can untrusted code do if given privileges?
 
-Hãy giả định một PR có thể thay `pom.xml` hoặc file test. Nếu job chạy bằng tài khoản có quyền rộng, mã được thực thi trong build có thể:
+Suppose a PR can edit `pom.xml` or a test file. If the job runs under a broad-privilege account, code executed during the build can:
 
-- Đọc `~/.m2/settings.xml` và credentials đã cấu hình.
-- Đọc `~/.ssh/id_*`, SSH agent socket, `~/.git-credentials` hoặc Git remote URL chứa token.
-- Đọc environment variables chứa repository token, cloud access keys, signing keys.
-- Dùng `GITHUB_TOKEN` hoặc CI token có quyền write để push branch/tag hoặc sửa workflow.
-- Kết nối tới network nội bộ, dịch vụ chỉ runner truy cập được hoặc cloud metadata endpoint.
-- Ghi đè thư mục source/outputs của jobs khác nếu filesystem mount có quyền ghi.
-- Nhiễm shared Maven local repository hoặc CI caches được trusted job tái sử dụng.
-- Tạo quá nhiều processes, threads, file descriptors, logs hoặc dữ liệu để làm cạn resources.
-- Gắn mã độc vào JAR/ZIP hoặc artifacts mà downstream job lầm tưởng là đáng tin.
+- Read `~/.m2/settings.xml` and configured credentials.
+- Read `~/.ssh/id_*`, SSH agent sockets, `~/.git-credentials`, or Git remote URLs containing tokens.
+- Read environment variables holding repository tokens, cloud access keys, or signing keys.
+- Abuse `GITHUB_TOKEN` or a write-capable CI token to push branches/tags or alter workflows.
+- Connect to internal networks, runner-reachable services, or cloud metadata endpoints.
+- Overwrite source/output directories of other jobs if filesystem mounts are writable.
+- Poison shared Maven local repositories or CI caches reused by trusted jobs.
+- Spawn excessive processes, threads, file descriptors, logs, or data to exhaust resources.
+- Inject malicious code into JARs/ZIPs or artifacts that downstream jobs mistakenly trust.
 
-**Không cần mô phỏng hành vi tấn công để hiểu bài.** Đây là lý do chính sách phải loại bỏ quyền từ **môi trường** thay vì chỉ cố tìm “dòng Java độc hại”.
+**You do not need to simulate an attack to understand this lesson.** This is why policy must strip privileges from **the environment** rather than trying solely to spot "malicious Java lines".
 
-## 5. Phân tách ba mức tin cậy trong CI
+## 5. Separating three trust tiers in CI
 
-| Mức | Đối tượng | Quyền nên cấp |
+| Tier | Subject | Privileges to grant |
 | --- | --- | --- |
-| **Untrusted build** | PR/fork/third-party source chưa review | Read-only source, ephemeral workspace, không có publisher secrets, không có Git write, network bị chặn hoặc chỉ đi tới nguồn allowlist; CPU/RAM/time limits |
-| **Trusted verification/review** | Code và reports đã qua bước nhận dạng, reviewer/automation được kiểm soát | Quyền đọc source, kiểm tra outputs/report như **dữ liệu**, có thể truy cập hệ thống kiểm tra nội bộ nếu cần và theo whitelist |
-| **Privileged release/deploy** | Commit/tag đã approved và provenance đã xác nhận | Short-lived credentials có phạm vi tối thiểu để publish artifacts/deploy; phải kiểm tra trust boundary trước khi nhận input từ job thấp quyền |
+| **Untrusted build** | Unreviewed PR/fork/third-party source | Read-only source, ephemeral workspace, no publisher secrets, no Git write, network blocked or allowlisted only; CPU/RAM/time limits |
+| **Trusted verification/review** | Identified code/reports handled by controlled reviewers/automation | Read source, inspect outputs/reports strictly as **data**, access internal inspection systems only as needed and allowlisted |
+| **Privileged release/deploy** | Approved commit/tag with verified provenance | Short-lived, minimally scoped credentials to publish/deploy; must enforce trust boundary before consuming anything from lower-privilege jobs |
 
-**Luồng đúng:**
+**Proper flow:**
 
 ```text
 Untrusted commit / fork PR
@@ -134,105 +134,105 @@ Untrusted commit / fork PR
   Publish with scoped credentials
 ```
 
-Một báo cáo `BUILD SUCCESS` ở tầng untrusted **chỉ cho biết code chạy và tests đã hoàn thành trong sandbox**, không tự nâng độ tin cậy của artifact hoặc biến PR thành release-ready.
+A `BUILD SUCCESS` report at the untrusted tier **only indicates the code ran and tests finished inside the sandbox**; it does not elevate artifact trust or make a PR release-ready.
 
-## 6. Nguyên tắc quyền tối thiểu
+## 6. Principle of least privilege
 
-### 6.1. Không cung cấp secret ngay từ đầu
+### 6.1. Provide no secrets in the first place
 
-Khi thực thi mã chưa tin cậy, loại khỏi environment:
+When executing untrusted code, exclude from the environment:
 
-- `GITHUB_TOKEN` có quyền write, PAT, GitHub App private key, GitLab CI job token có quyền nhạy cảm.
-- `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, cloud provider token.
-- SSH private keys, `SSH_AUTH_SOCK`, host SSH agent socket.
-- `MAVEN_OPTS`/`JAVA_TOOL_OPTIONS` có chứa secrets hoặc đường dẫn credentials.
-- `~/.m2/settings.xml` có username/password/token, `settings-security.xml` có secret encryption material.
-- Docker/Kubernetes client contexts, `/var/run/docker.sock` và Kubernetes service-account tokens.
-- Files trong home của developer hoặc directories chứa các repos khác.
+- Write-capable `GITHUB_TOKEN`, PATs, GitHub App private keys, or sensitive GitLab CI job tokens.
+- `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, cloud provider tokens.
+- SSH private keys, `SSH_AUTH_SOCK`, host SSH agent sockets.
+- `MAVEN_OPTS`/`JAVA_TOOL_OPTIONS` containing secrets or credential paths.
+- `~/.m2/settings.xml` containing usernames/passwords/tokens, `settings-security.xml` holding secret encryption material.
+- Docker/Kubernetes client contexts, `/var/run/docker.sock`, and Kubernetes service-account tokens.
+- Files in developer home directories or folders containing other repositories.
 
-**Ngay cả token read-only cũng có giá trị cần bảo vệ.** Nếu thực sự phải fetch private source, nên làm ở bước checkout được kiểm soát trước, rồi **đưa một source export đã được rà soát, không có .git/credentials**, vào sandbox.
+**Even read-only tokens have value worth protecting.** If private source truly must be fetched, perform checkout in a controlled preceding step, then **pass a reviewed source export without `.git`/credentials** into the sandbox.
 
-### 6.2. Non-root và không nâng quyền
+### 6.2. Non-root and no privilege escalation
 
-- Chạy process bằng user ID không phải root (Linux UID/GID không đặc quyền).
-- Không sử dụng `--privileged`.
-- Drop Linux capabilities không cần thiết.
-- Chặn privilege escalation bằng `no-new-privileges`.
-- Giữ seccomp/AppArmor/SELinux security profiles thích hợp; không tắt vì build gặp lỗi mà chưa điều tra.
-- Không chia sẻ host process/pid/net namespace, devices hoặc Docker daemon socket.
+- Run processes under an unprivileged non-root UID/GID.
+- Never use `--privileged`.
+- Drop unnecessary Linux capabilities.
+- Block privilege escalation with `no-new-privileges`.
+- Retain appropriate seccomp/AppArmor/SELinux profiles; never disable them simply because a build fails without investigating.
+- Never share host process/pid/net namespaces, devices, or the Docker daemon socket.
 
-### 6.3. File system tối thiểu
+### 6.3. Minimal filesystem
 
-- Mount source **read-only**, hoặc copy từ source export read-only vào sandbox scratch.
-- Workspace writable chỉ tồn tại bên trong VM/container tạm.
-- Root filesystem read-only khi runtime hỗ trợ.
-- Maven local repository **riêng từng run**, không cho mã chưa tin cậy ghi vào cache/trusted home dùng cho các jobs khác.
-- Giới hạn disk/temp size; tránh symlink/hardlink escape khi thu thập output.
-- Không mount `/`, `$HOME`, `~/.m2`, `~/.ssh`, `/etc`, cloud metadata secrets hay source repos khác từ host.
+- Mount source **read-only**, or copy from a read-only source export into sandbox scratch space.
+- Writable workspaces exist solely inside the ephemeral VM/container.
+- Keep the root filesystem read-only where supported by the runtime.
+- Dedicated per-run Maven local repository; never let untrusted code write to shared caches/trusted homes used by other jobs.
+- Limit disk/temp sizes; watch for symlink/hardlink escapes when collecting outputs.
+- Never mount `/`, `$HOME`, `~/.m2`, `~/.ssh`, `/etc`, cloud metadata secrets, or other host source repos.
 
 ### 6.4. Network
 
-- Tốt nhất cho phép thử đầu: **no network** sau khi Maven dependencies/plugins đã được chuẩn bị bằng quy trình đáng tin.
-- Nếu cần mạng: allowlist chính xác repository proxy/hosts, không cho outbound Internet tùy ý hay internal control plane.
-- Chặn metadata service, link-local/internal endpoints; DNS egress cũng cần kiểm soát.
-- Với remote repository, pin trust/TLS, quản lý mirrors qua settings **không chứa secrets trong sandbox**, scan/vet packages/plugin inputs.
-- Network “có proxy” không tự là sandbox; code có thể gửi dữ liệu qua một endpoint proxy được cho phép nếu không có kiểm soát nội dung/chính sách.
+- Best for initial execution: **no network** once Maven dependencies/plugins are provisioned via a trusted workflow.
+- If network is required: strictly allowlist the repository proxy/hosts, blocking arbitrary outbound Internet and internal control planes.
+- Block metadata services and link-local/internal endpoints; control DNS egress too.
+- For remote repositories, pin trust/TLS, manage mirrors via settings **holding no secrets inside the sandbox**, and scan/vet package/plugin inputs.
+- Having an HTTP proxy is not a sandbox by itself; code can still exfiltrate data through an allowed proxy endpoint unless content/policies restrict it.
 
-### 6.5. Giới hạn tài nguyên và thời gian
+### 6.5. Resource and time limits
 
-- CPU và RAM quota.
-- `pids-limit`/thread/process limits.
+- CPU and RAM quotas.
+- `pids-limit`/thread/process caps.
 - Disk/temp quotas.
-- Job timeout và cancel policy.
-- Logging/output size limit.
-- Ngân sách cho dependencies download và concurrent builds.
+- Job timeouts and cancellation policies.
+- Logging/output size caps.
+- Dependency download budgets and concurrency limits.
 
-Không tin mã thử nghiệm sẽ tự kết thúc đúng hạn. Một vòng lặp vô hạn hoặc fork bomb có thể làm hỏng runner nếu không giới hạn resource.
+Never assume untrusted code will terminate on time. An infinite loop or fork bomb can take down a runner lacking resource caps.
 
-## 7. Docker là công cụ hỗ trợ, không phải “bảo đảm an toàn tuyệt đối”
+## 7. Docker is a supporting tool, not an "absolute safety guarantee"
 
-Docker có các lựa chọn hữu ích như:
+Docker offers useful options such as:
 
-- `--network none`: container không có kết nối network ngoài sandbox trong cấu hình thông thường.
-- `--read-only`: root filesystem của container ở chế độ read-only.
-- `--cap-drop ALL`: loại các Linux capabilities được cấp mặc định.
-- `--security-opt no-new-privileges`: ngăn tiến trình nhận thêm privileges.
-- `--user UID:GID`: không chạy với UID 0.
-- `--pids-limit`, `--memory`, `--cpus`: đặt trần tài nguyên.
-- `--tmpfs`: tạo vùng ghi tạm, mất khi container bị hủy.
-- `--mount type=bind,...,readonly`: chỉ cho đọc một thư mục host đã duyệt.
+- `--network none`: container has no external network connectivity in standard setups.
+- `--read-only`: mounts the container root filesystem read-only.
+- `--cap-drop ALL`: strips default Linux capabilities.
+- `--security-opt no-new-privileges`: prevents processes from gaining additional privileges.
+- `--user UID:GID`: avoids running as UID 0.
+- `--pids-limit`, `--memory`, `--cpus`: enforce resource caps.
+- `--tmpfs`: creates ephemeral writable scratch discarded when the container exits.
+- `--mount type=bind,...,readonly`: exposes only a vetted host directory read-only.
 
-**Quan trọng:** container dùng kernel của host; cấu hình Docker không thể loại trừ mọi lỗi kernel/runtime. Với mã rủi ro cao hoặc host có dữ liệu quan trọng, dùng **ephemeral VM/microVM** hoặc sandbox bổ sung như gVisor/Kata (nếu được tổ chức hỗ trợ), và vận hành trên runner không chia sẻ secrets/production network.
+**Important:** containers share the host kernel; Docker options cannot eliminate every kernel or runtime vulnerability. For high-risk code or hosts holding sensitive data, use **ephemeral VMs/microVMs** or stronger sandboxes like gVisor/Kata (where supported), running on runners isolated from secrets and production networks.
 
-### Điều không bao giờ làm chỉ để build PR
+### What never to do just to build a PR
 
 ```bash
-# PHẢN VÍ DỤ — KHÔNG CHẠY với mã chưa tin cậy:
+# ANTI-PATTERN — DO NOT RUN with untrusted code:
 docker run --privileged -v /var/run/docker.sock:/var/run/docker.sock ...
 docker run -v "$HOME:/home/host-user" ...
 docker run --network host ...
 ```
 
-Đây là fragment minh họa **thiết lập nguy hiểm**, không phải command hoàn chỉnh. Docker socket cho phép thao tác với host Docker daemon; nếu daemon đặc quyền, hậu quả có thể tương đương host control. `--privileged` loại bỏ nhiều lớp cô lập. Bind-mount toàn bộ home sẽ phơi bày secrets ngay cả khi mount read-only.
+These are snippets illustrating **dangerous setups**, not complete commands. The Docker socket grants access to the host Docker daemon; if the daemon is privileged, impact can equal full host compromise. `--privileged` strips away isolation layers. Bind-mounting the entire home directory exposes secrets even when mounted read-only.
 
-## 8. Một quy trình build offline trong sandbox có quyền tối thiểu
+## 8. An offline build workflow in a least-privilege sandbox
 
-Đây là **mẫu cho môi trường Linux** có Docker Engine được quản trị và source export không chứa credentials. Nó trình bày các lớp phòng vệ thực tế, **không yêu cầu bạn đưa Docker socket vào sandbox**.
+This is a **Linux pattern** using a managed Docker Engine and a credential-free source export. It demonstrates practical defense layers **without passing the Docker socket into the sandbox**.
 
-### 8.1. Các điều kiện bắt buộc trước khi chạy
+### 8.1. Prerequisites before running
 
-Một người/vòng CI đáng tin cần chuẩn bị **bên ngoài** sandbox:
+A trusted operator or CI stage must prepare **outside** the sandbox:
 
-1. Một **source export sạch**, ví dụ `/srv/quarantine/untrusted-source`, chỉ chứa source cần build (không có `.git` chứa remote URL/token, không có `.ssh`, settings, secrets, archive chưa kiểm tra).
-2. Một Maven local repository **đã vet và chỉ chứa artifacts/plugins công khai được phép**, ví dụ `/srv/cache/maven-public-vetted`. Bao gồm dependencies/plugins/transitive artifacts cần cho `mvn clean verify`.
-3. Docker Maven image `maven:3.9.16-eclipse-temurin-17` đã được provision bởi bộ phận đáng tin. Trong production, **pin image bằng immutable digest** đã xác minh thay vì chỉ dùng tag di động.
-4. Các paths trên được tạo ở runner chuyên dụng, không trỏ tới home hay directory chứa tài sản của team khác.
-5. Runner/daemon/container runtime đã được patch/hardened, phù hợp độ rủi ro. Nếu quy định tổ chức yêu cầu VM riêng, không thay VM bằng container chỉ vì ví dụ ngắn.
-6. Nguồn đã được kiểm tra về symlinks/traversal và những file nhạy cảm; source export là dữ liệu không tin cậy nhưng không vô tình chứa secrets sẵn.
+1. A **clean source export**, e.g., `/srv/quarantine/untrusted-source`, containing only the source to build (no `.git` with remote URLs/tokens, no `.ssh`, settings, secrets, or unvetted archives).
+2. A **vetted Maven local repository containing only approved public artifacts/plugins**, e.g., `/srv/cache/maven-public-vetted`, holding all dependencies, plugins, and transitives needed for `mvn clean verify`.
+3. Docker Maven image `maven:3.9.16-eclipse-temurin-17` provisioned by a trusted party. In production, **pin the image by verified immutable digest** instead of a mutable tag alone.
+4. Ensure these paths sit on a dedicated runner, never pointing into home folders or directories holding another team's assets.
+5. Ensure the runner/daemon/container runtime is patched and hardened appropriately for the risk level. If organizational policy mandates dedicated VMs, never substitute containers merely for brevity.
+6. Inspect the source for symlinks/traversal and sensitive files; the source export is untrusted data, yet should not inadvertently already contain secrets.
 
-**Không dùng một lệnh Maven trong privileged host để “chuẩn bị cache nhanh” từ project chưa tin cậy.** Dependency prefetch cũng có thể load build extensions/plugins. Seed cache phải được xây dựng bởi pipeline đáng tin riêng, với policy repository/provenance, hoặc trong sandbox giai đoạn có network restricted và sau đó chuyển sang offline.
+**Never run a Maven command on a privileged host to "quickly seed a cache" from an untrusted project.** Dependency prefetching can still load build extensions and plugins. Seed caches must be built by a separate trusted pipeline using repository/provenance policies, or inside a network-restricted staging sandbox before switching offline.
 
-### 8.2. Lệnh minh họa
+### 8.2. Illustrative command
 
 ```bash
 docker run --rm \
@@ -269,50 +269,50 @@ docker run --rm \
   '
 ```
 
-**Đây là lệnh có điều kiện, không phải cách chạy một project bất kỳ mà không cần chuẩn bị.** Nó giả định image, source export và vetted cache **đã tồn tại**; nếu thiếu dependency/plugin, `mvn -o` sẽ fail, và **đó là hành vi an toàn hơn tự bật Internet hoặc gắn credential vào container**.
+**This is a conditional command, not a recipe for running arbitrary projects unprepared.** It assumes the image, source export, and vetted cache **already exist**; if any dependency or plugin is missing, `mvn -o` fails, which **is far safer than enabling Internet access or attaching credentials to the container**.
 
-### 8.3. Giải thích từng ranh giới
+### 8.3. Explaining each boundary
 
-- `--pull never` không tự kéo image trong bước untrusted. Admin đã chuẩn bị image trước. Để production tái lập/chống thay image, dùng digest immutable đã được kiểm chứng.
-- `--network none` chặn outbound network của container; `mvn -o` bổ sung cơ chế Maven offline artifact resolution. Hai biện pháp **bổ trợ, không thay thế nhau**.
-- `--read-only` giữ image root filesystem không ghi được; chỉ `/work` và `/tmp` là tmpfs writable.
-- `mode=1777` ở tmpfs cho non-root UID có quyền tạo file trong hai vùng scratch; không đặt chúng thành host bind mounts.
-- `--user 10001:10001` loại việc chạy Maven dưới root.
-- `--cap-drop ALL` và `no-new-privileges` giảm khả năng làm thao tác đặc quyền.
-- `--pids-limit`, `--memory`, `--cpus` giảm tác động resource exhaustion; vẫn cần **CI timeout** bên ngoài container.
-- `/src` được bind read-only từ source export. `cp -R` đưa nó vào `/work` scratch để Maven có thể tạo `target`.
-- `/seed` là vetted cache read-only từ host, **không phải shared writable Maven cache**. Code chưa tin cậy chỉ được sửa bản copy `/tmp/m2` và bản copy này mất đi khi container kết thúc.
-- `-s /tmp/settings.xml` sử dụng settings không có `<servers>`/credentials trong ví dụ. Global Maven settings của image cũng phải được admin kiểm tra.
-- `--entrypoint /bin/sh` dùng launcher của image, **không chạy `./mvnw` từ source**. Tuy vậy Maven có thể đọc `.mvn/extensions.xml`/POM trong sandbox — đó chính là lý do sandbox tồn tại.
-- `java -jar` chạy **artifact vừa được package** trong cùng môi trường sandbox, không đưa nó lên host.
-- `--rm` xóa container khi thoát; build outputs trong tmpfs biến mất. Nếu cần lưu, phải có quy trình **export/quarantine** riêng (mục 15).
+- `--pull never` prevents pulling images during the untrusted step; admins provision the image beforehand. For production reproducibility and anti-tampering, use verified immutable digests.
+- `--network none` blocks outbound container networking; `mvn -o` adds Maven offline resolution enforcement. The two controls **complement rather than replace each other**.
+- `--read-only` keeps the image root filesystem immutable; only `/work` and `/tmp` are writable tmpfs mounts.
+- `mode=1777` on tmpfs lets the non-root UID create files in those two scratch areas without using host bind mounts.
+- `--user 10001:10001` avoids running Maven as root.
+- `--cap-drop ALL` and `no-new-privileges` curb privilege escalation.
+- `--pids-limit`, `--memory`, and `--cpus` mitigate resource exhaustion; an external **CI timeout** is still required.
+- `/src` is bind-mounted read-only from the source export. `cp -R` copies it into `/work` scratch so Maven can write `target`.
+- `/seed` is the read-only vetted cache from the host, **not a shared writable Maven cache**. Untrusted code writes only to the `/tmp/m2` copy, which vanishes when the container exits.
+- `-s /tmp/settings.xml` supplies settings with no `<servers>` or credentials. Global Maven settings inside the image must also be vetted by admins.
+- `--entrypoint /bin/sh` uses the image's launcher, **never running `./mvnw` from source**. Maven still reads `.mvn/extensions.xml`/POM inside the sandbox—which is precisely why the sandbox exists.
+- `java -jar` executes **the newly packaged artifact** inside the same sandbox, never bringing it onto the host.
+- `--rm` destroys the container on exit; scratch build outputs vanish. If outputs must be retained, use a separate **export/quarantine** workflow (section 15).
 
-### 8.4. Không nhầm stdout với giấy chứng nhận an toàn
+### 8.4. Do not confuse stdout with a safety certificate
 
-Nếu source demo ở mục 10 được build thành công, chương trình in:
+When the demo source from section 9 builds successfully, the program prints:
 
 ```text
 SANDBOX_OK=5
 ```
 
-Một repository chưa tin cậy khác có thể in bất kỳ nội dung nào, thay POM, chạy test code hoặc đưa nội dung tùy ý vào log. Không lấy stdout/`BUILD SUCCESS` làm bằng chứng không có malicious behavior.
+Another untrusted repository could print anything, alter the POM, run test code, or inject arbitrary strings into logs. Never treat stdout or `BUILD SUCCESS` as proof there is no malicious behavior.
 
-### 8.5. Giới hạn của lệnh Docker này
+### 8.5. Limitations of this Docker command
 
-- Chỉ dành cho **Linux Docker host** đã harden; cú pháp/mounts khác trên Windows/macOS Docker Desktop.
-- Cần đủ Maven dependencies/plugins trong `/seed`. Offline Maven có thể đòi metadata/plugins mà prefetch thiếu; **không tự sửa bằng cách cho internet toàn quyền**.
-- Với project có database, Docker-in-Docker, browser hoặc native tools, build có thể fail do sandbox policy. **Không mở thêm host mounts/privileges vô tội vạ** để làm xanh.
-- Container không được coi là strong security boundary chống mọi kernel/runtime escape. Với mã thực sự nguy hiểm, chọn VM/microVM và policy nghiêm hơn.
-- Nếu build cần nhiều hơn 512 MiB scratch, chính sách quotas phải được đánh giá/điều chỉnh bởi người có thẩm quyền; không tắt giới hạn chỉ vì timeout.
-- Output không tự thoát khỏi container. Nếu cần đưa report ra CI, thiết kế cơ chế thu thập file tạm với validation và **không truyền dữ liệu đó trực tiếp vào privileged shell**.
+- Intended strictly for a **hardened Linux Docker host**; syntax/mounts differ on Windows/macOS Docker Desktop.
+- Requires all Maven dependencies/plugins in `/seed`. Offline Maven may require metadata/plugins omitted during prefetch; **never fix this by granting unrestricted Internet access**.
+- Projects requiring databases, Docker-in-Docker, browsers, or native tools may fail under sandbox policy. **Do not blindly widen host mounts or privileges** just to turn builds green.
+- Containers are not an impenetrable boundary against all kernel/runtime escapes. For genuinely high-risk code, choose VMs/microVMs and stricter policies.
+- If a build legitimately needs more than 512 MiB of scratch space, quotas must be reviewed/adjusted by an authorized owner; never turn off limits simply due to timeouts.
+- Outputs do not automatically leave the container. If reports must reach CI, build a temporary collection step with validation and **never feed that data directly into a privileged shell**.
 
-## 9. Java 17 demo: project Maven đơn giản để kiểm tra lệnh trong sandbox
+## 9. Java 17 demo: simple Maven project to test commands inside the sandbox
 
-Demo sau chỉ thực hiện phép cộng và hai JUnit tests; **không chứa payload độc hại**. Độ an toàn của bài học đến từ cách chạy, không phải giả lập tấn công.
+The following demo performs only integer addition and two JUnit tests; **it contains no malicious payloads**. The lesson's security comes from how it is executed, not from simulating an attack.
 
-Lưu tất cả files vào source export được phép thử. **Trước khi chạy bất kỳ repository ngoài nào, phải áp dụng cùng trust boundary như ví dụ Docker**.
+Place all files into an authorized test source export. **Before running any external repository, apply the same trust boundary illustrated in the Docker example.**
 
-### 9.1. Cấu trúc project
+### 9.1. Project structure
 
 ```text
 untrusted-build-lab/
@@ -322,7 +322,7 @@ untrusted-build-lab/
     └── test/java/dev/lesson/sandbox/SafeCalculatorTest.java
 ```
 
-### 9.2. `pom.xml` hoàn chỉnh
+### 9.2. Complete `pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -394,7 +394,7 @@ untrusted-build-lab/
 </project>
 ```
 
-Đây là POM Java bình thường, không có external network trong application code. Nhưng vì POM là một **input mà PR có thể thay**, quy tắc an toàn là **không được tin POM mới chỉ vì nó trông giống ví dụ**; phải dùng sandbox kể cả với code demo nếu source đến từ người chưa tin cậy.
+This is a normal Java POM making no external network calls in application code. Yet because the POM is an **input that a PR can alter**, the safety rule is **never trust a new POM merely because it looks like a benign sample**; always sandbox demo-like code when the source is untrusted.
 
 ### 9.3. `src/main/java/dev/lesson/sandbox/SafeCalculator.java`
 
@@ -416,7 +416,7 @@ public final class SafeCalculator {
 }
 ```
 
-`Math.addExact` là Java standard library; nó ném `ArithmeticException` khi phép cộng `int` bị tràn.
+`Math.addExact` is part of the Java standard library; it throws `ArithmeticException` on `int` overflow.
 
 ### 9.4. `src/test/java/dev/lesson/sandbox/SafeCalculatorTest.java`
 
@@ -445,11 +445,11 @@ class SafeCalculatorTest {
 }
 ```
 
-Có **hai JUnit unit tests**. Plugin Surefire 3.5.2 phát hiện class `*Test` và JUnit Jupiter engine từ dependency; không cần Gradle hay application server.
+There are **two JUnit unit tests**. Surefire Plugin 3.5.2 discovers `*Test` classes and the JUnit Jupiter engine from dependencies; no Gradle or application server is needed.
 
-### 9.5. Lệnh chạy sau khi đã tạo môi trường cô lập
+### 9.5. Commands to run after creating the isolated environment
 
-Ở trong sandbox đã chuẩn bị cache, Maven thực thi:
+Inside the sandbox with the prepared cache, Maven runs:
 
 ```bash
 mvn -o -B -ntp -s /tmp/settings.xml \
@@ -460,13 +460,13 @@ mvn -o -B -ntp -s /tmp/settings.xml \
 java -jar target/untrusted-build-lab-1.0.0.jar
 ```
 
-**Đầu ra do Java main in (không phải toàn bộ Maven log):**
+**Output printed by Java main (not the full Maven log):**
 
 ```text
 SANDBOX_OK=5
 ```
 
-Các file Maven sẽ tạo (ở scratch trong container):
+Files Maven creates (inside container scratch):
 
 ```text
 target/classes/dev/lesson/sandbox/SafeCalculator.class
@@ -475,51 +475,51 @@ target/surefire-reports/
 target/untrusted-build-lab-1.0.0.jar
 ```
 
-**Không chạy lệnh này trên host có Maven credentials, source bí mật hoặc quyền phát hành** chỉ để “tiết kiệm cấu hình sandbox”.
+**Never run these commands on a host holding Maven credentials, secret source, or publishing rights** just to "save sandbox setup time".
 
-### 9.6. Không làm gì sau build?
+### 9.6. What must you not do after the build?
 
-Kết quả `verify` pass không làm project tự trở thành trusted. Nếu muốn release, source commit phải qua review/security policy; artifacts phải được kiểm tra rồi được build lại trong **trusted release environment** không kế thừa cache/outputs không đáng tin.
+Passing `verify` does not make the project automatically trusted. To release, the source commit must clear review/security policy; artifacts must be inspected and then rebuilt inside a **trusted release environment** that inherits no untrusted caches or outputs.
 
-## 10. Tại sao không chỉ quét POM rồi mới quyết định sandbox?
+## 10. Why not simply scan the POM and then decide whether to sandbox?
 
-Static review hữu ích để **hiểu rủi ro**, nhưng không thể chứng minh code không có hành vi nguy hiểm, vì:
+Static review is valuable for **understanding risk**, yet cannot prove code has no dangerous behavior because:
 
-- POM có thể khai parent POM hoặc profile cung cấp executions khác với snippet đang xem.
-- Maven core extensions được load sớm và có thể đến từ project configuration.
-- Plugin/transitive dependencies có bytecode không nằm trong repository.
-- Test code hoặc annotation processors có thể thực thi logic ẩn.
-- Một plugin trông hợp lệ vẫn có thể có version compromise hoặc configuration nguy hiểm.
-- Cấu hình có thể thay theo `-D` properties, OS, Java version, environment, active profiles.
+- A POM may declare a parent POM or profile supplying executions absent from the snippet you viewed.
+- Maven core extensions load early and can originate from project configuration.
+- Plugin/transitive dependencies contain bytecode not visible inside the source repository.
+- Test code or annotation processors can run hidden logic.
+- A legitimate-looking plugin can have a compromised version or dangerous configuration.
+- Configuration can change based on `-D` properties, OS, Java version, environment, or active profiles.
 
-Vì vậy nên dùng **static inspection để phân loại và thiết kế sandbox**, không coi inspection là giấy phép chạy ngoài sandbox.
+Therefore use **static inspection to triage and design the sandbox**, never treating inspection as permission to run outside a sandbox.
 
-### Những nơi cần đọc bằng công cụ xem file, không thực thi
+### Places to inspect with file viewers without executing
 
-- `pom.xml` root và mọi module/parent POMs mà bạn có thể kiểm tra.
+- Root `pom.xml` and every module/parent POM you can inspect.
 - `.mvn/extensions.xml`, `.mvn/maven.config`, `.mvn/jvm.config`.
-- `mvnw`, `mvnw.cmd`, `.mvn/wrapper/*` nếu workflow định dùng wrapper.
+- `mvnw`, `mvnw.cmd`, `.mvn/wrapper/*` if the workflow intends to invoke the wrapper.
 - `<build><plugins>`, `<pluginManagement>`, `<executions>`, `<profiles>`, `<repositories>`, `<pluginRepositories>`.
 - Java `META-INF/services/javax.annotation.processing.Processor`, configured annotation processors, test code/fixtures.
-- CI workflow YAML, Git hooks/scripts, submodules, generator scripts, shell/PowerShell execution.
-- Maven `settings.xml`, global settings và trusted parent POMs **chỉ trong môi trường người quản trị kiểm soát**.
+- CI workflow YAML, Git hooks/scripts, submodules, generator scripts, shell/PowerShell invocations.
+- Maven `settings.xml`, global settings, and trusted parent POMs **strictly inside an admin-controlled environment**.
 
-**Đừng dùng `mvn help:effective-pom` như công cụ static viewer bên ngoài sandbox.** Nó khởi động Maven trên project và có thể nạp extensions. Nếu muốn kiểm tra effective POM, hãy chạy command đó **bên trong sandbox**, rồi xem kết quả như output chưa tin cậy.
+**Never use `mvn help:effective-pom` as a static viewer outside the sandbox.** It boots Maven on the project and can load extensions. To inspect the effective POM, run that command **inside the sandbox** and treat its output as untrusted data.
 
-## 11. Maven repositories: cho tải artifact không đồng nghĩa cho thực thi đáng tin
+## 11. Maven repositories: permitting artifact downloads does not imply trusted execution
 
-Maven có thể tải:
+Maven can download:
 
-- Build plugins từ `pluginRepositories`.
-- Project dependencies từ `repositories`.
-- Parent POM và plugin dependencies từ những nguồn resolver tìm tới theo settings/POM/super POM.
-- Artifacts transitive theo dependency graph.
+- Build plugins from `pluginRepositories`.
+- Project dependencies from `repositories`.
+- Parent POMs and plugin dependencies from sources Resolver locates via settings/POM/Super POM.
+- Transitive artifacts across the dependency graph.
 
-Quyền truy cập artifact repository **không nên được nhầm** với quyền phát hành. Với untrusted build, thường chỉ cần **download** từ proxy/mirror được kiểm soát; không cấp token `deploy`.
+Artifact repository read access **must never be confused** with publishing privileges. Untrusted builds normally need only **downloads** from a controlled proxy/mirror; never grant a `deploy` token.
 
-### 11.1. Mirror do trusted infrastructure kiểm soát
+### 11.1. Mirrors controlled by trusted infrastructure
 
-Ví dụ settings cho một trusted public artifact proxy (không có credentials, chỉ là domain minh họa):
+Example settings for a trusted public artifact proxy (no credentials, illustrative domain only):
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
@@ -535,44 +535,44 @@ Ví dụ settings cho một trusted public artifact proxy (không có credential
 </settings>
 ```
 
-**Đây là XML minh họa, chưa dùng được** vì `repo.example.invalid` không phải endpoint hoạt động. `mirrorOf=*` buộc Maven mirror các repository requests qua một đích tương ứng, nhưng:
+**This XML is illustrative and unusable as-is** because `repo.example.invalid` is not a live endpoint. `mirrorOf=*` routes Maven repository requests through the designated target, yet:
 
-- Nó không cấp policy kiểm duyệt artifact nếu proxy cho tải mọi byte không kiểm tra.
-- Nó không phải firewall ngăn plugin/test tự mở HTTP connections.
-- Nó có thể ảnh hưởng repositories khác (kể cả file/local URL theo rules); phải kiểm tra business requirements.
-- Nó không tự xác minh signature/provenance hoặc ngăn malicious code chạy.
-- Nó không thay thế cô lập host/process/filesystem.
+- It enforces no artifact-vetting policy if the proxy serves uninspected bytes.
+- It is not a firewall preventing plugins/tests from opening direct HTTP connections.
+- It can affect other repositories (including file/local URLs per matching rules); verify business requirements.
+- It does not automatically verify signatures/provenance or stop malicious code from running.
+- It does not replace host/process/filesystem isolation.
 
-**Kiểm soát egress phải ở network layer.** Nếu có internet allowlist, pipeline vẫn cần chặn cloud metadata/internal services và giới hạn DNS/redirect behavior theo kiến trúc.
+**Egress control must happen at the network layer.** Even with an Internet allowlist, the pipeline must still block cloud metadata/internal services and constrain DNS/redirect behavior per architecture.
 
-### 11.2. Maven local repository riêng
+### 11.2. Dedicated Maven local repository
 
-Một project untrusted không được phép ghi vào `~/.m2/repository` của release runner hoặc developer. Dùng một path scratch:
+An untrusted project must never write to `~/.m2/repository` on a release runner or developer workstation. Use a scratch path:
 
 ```bash
 mvn -Dmaven.repo.local=/tmp/untrusted-m2 clean verify
 ```
 
-**Chỉ chạy lệnh này trong sandbox.** Tham số này chỉ chọn đường Maven local repository; bản thân nó **không sandbox** POM/plugins. Nếu directory là shared cache giữa jobs, code trong sandbox có thể ghi artifact giả/metadata độc hại vào đó và ảnh hưởng job khác.
+**Run this command only inside the sandbox.** This parameter only selects Maven's local repository path; it **does not sandbox** POMs/plugins on its own. If the directory is a cache shared across jobs, sandboxed code could write forged artifacts or malicious metadata affecting subsequent jobs.
 
-Trong Docker demo, cache vetted host chỉ được **mount read-only**, rồi copy vào `/tmp/m2` writable riêng. Không xuất ngược bản copy đó về shared cache.
+In the Docker demo, the host's vetted cache is **mounted read-only**, then copied into a private writable `/tmp/m2`. Never copy that scratch directory back into the shared cache.
 
-### 11.3. Thứ tự xây trusted cache
+### 11.3. Sequence for building a trusted cache
 
-Vì `--network none` không thể tự tải JUnit/plugins, cần cache đã chuẩn bị. Một mẫu vận hành:
+Because `--network none` cannot download JUnit/plugins itself, a pre-populated cache is required. One operational pattern:
 
-1. Trusted pipeline xác định build policy/toolchain và dependency allowlist.
-2. Tải/provision artifacts vào cache **trong môi trường mạng restricted, có kiểm tra và không có release secrets**.
-3. Vet origin, versions, checksums/signatures theo chính sách.
-4. Publish một bản cache/OCI layer immutable để sandbox **chỉ đọc**.
-5. Sandbox copy cache đó vào private scratch rồi chạy `mvn -o`.
-6. Nếu thiếu artifact, quay lại trusted provisioning process; **không bật quyền mạng tùy ý trong untrusted job**.
+1. A trusted pipeline defines the build policy/toolchain and dependency allowlist.
+2. Fetch/provision artifacts into the cache **in a restricted-network, audited environment with no release secrets**.
+3. Vet origins, versions, and checksums/signatures per policy.
+4. Publish an immutable cache or OCI layer for the sandbox **read-only**.
+5. The sandbox copies that cache into private scratch and runs `mvn -o`.
+6. If an artifact is missing, return to the trusted provisioning workflow; **never grant arbitrary network access inside the untrusted job**.
 
-**Không nên chạy `mvn dependency:go-offline` trên source chưa tin cậy ở privileged host để tạo cache.** Goal này vẫn chạy Maven/plugin và có thể kích hoạt extensions; nếu phải dùng, chạy trong môi trường cô lập phù hợp.
+**Never run `mvn dependency:go-offline` on untrusted source on a privileged host to populate a cache.** That goal still boots Maven/plugins and can trigger extensions; if used, run it inside an appropriately isolated environment.
 
-## 12. Không trộn build PR và release pipeline
+## 12. Never mix PR builds with the release pipeline
 
-Một pipeline thường có những job như:
+A typical pipeline separates stages:
 
 ```text
 PR/Fork event
@@ -596,19 +596,19 @@ PR/Fork event
        Sign/publish with short-lived scoped credentials
 ```
 
-**Với untrusted PR, build job không có quyền `deploy`/`release:prepare`/push Git**, kể cả mã nguồn khai goal như vậy. Bảo vệ bằng credentials và network policies, không chỉ bằng lời hứa POM sẽ không gọi plugin deploy.
+**On untrusted PRs, the build job has no rights to `deploy`, `release:prepare`, or push Git**, even if the source declares those goals. Enforce this via credentials and network policies, not by trusting the POM not to invoke deploy plugins.
 
-### GitHub Actions: trigger nào là bẫy?
+### GitHub Actions: which triggers are traps?
 
-GitHub phân biệt:
+GitHub distinguishes:
 
-- `pull_request`: thông thường phù hợp hơn để build PR từ fork, với token read-only và không cấp secrets của base repo theo chính sách fork; vẫn cần giới hạn build sandbox/resources.
-- `pull_request_target`: chạy workflow trong ngữ cảnh base repo, có thể có **privileged token và secrets**. **Không checkout rồi build/test code từ fork trong job privileged này**.
-- `workflow_run`/`issue_comment` cũng có thể có quyền cao hơn; nếu chúng download artifacts do PR tạo rồi **thực thi** artifacts hoặc đưa nội dung vào shell, vẫn có nguy cơ vượt trust boundary.
+- `pull_request`: typically safer for building fork PRs, with a read-only token and without exposing base-repo secrets per fork policy; still enforce build sandboxing and resource caps.
+- `pull_request_target`: runs in the context of the base repo and may hold **privileged tokens and secrets**. **Never check out and build/test code from a fork inside this privileged job.**
+- `workflow_run`/`issue_comment` can also carry elevated privileges; if they download PR-created artifacts and **execute** them or interpolate contents into a shell, trust boundaries can still be breached.
 
-**Không “lách” bằng cách cấp một token write cho PR để tests truy cập private registry.** Tách bước cần quyền khỏi bước thực thi code chưa tin cậy. Nếu cần scan private dependencies, dùng môi trường có quyền network/proxy rất hẹp, không đưa publisher credentials vào process chứa untrusted code.
+**Never "work around" this by passing a write token to PRs so tests can hit a private registry.** Separate privileged steps from executing untrusted code. If private dependencies must be scanned, use a tightly scoped network/proxy setup without putting publisher credentials into the untrusted process.
 
-### YAML tối thiểu để thể hiện phân quyền
+### Minimal YAML illustrating low privilege
 
 ```yaml
 name: Untrusted PR Verify
@@ -631,140 +631,140 @@ jobs:
         run: git rev-parse HEAD
 ```
 
-**Đây chỉ là đoạn cấu hình minh họa quyền thấp và checkout, không phải pipeline sandbox đầy đủ.** Nó chưa chạy Maven, chưa bảo vệ network hoặc filesystem; với repository chưa tin cậy, **bước build phải dùng sandbox** như phần 8 hoặc hosted isolated runner policy do platform cung cấp. Không đặt publisher secrets trong job này.
+**This snippet only illustrates low permissions and checkout, not a complete sandboxed pipeline.** It does not run Maven or isolate network/filesystem yet; for untrusted repositories, **the build step must run inside a sandbox** like section 8 or a platform-provided isolated runner policy. Never place publisher secrets in this job.
 
-Cũng không nên coi `permissions: contents: read` là đồng nghĩa không còn token: nếu GitHub cấp `GITHUB_TOKEN` read-only, nó vẫn có quyền đọc một số nội dung. `persist-credentials: false` giúp không lưu checkout token trong Git config, nhưng chính sách secrets và isolated execution mới là ranh giới quan trọng.
+Also do not treat `permissions: contents: read` as meaning zero token exists: if GitHub issues a read-only `GITHUB_TOKEN`, it can still read certain contents. `persist-credentials: false` avoids storing the checkout token in Git config, yet secret policies and isolated execution remain the primary boundaries.
 
-## 13. Vì sao dùng self-hosted runner chung nguy hiểm?
+## 13. Why is using shared self-hosted runners dangerous?
 
-Một runner tự quản lý có thể có:
+A self-hosted runner may contain:
 
-- Disk chứa artifact của job trước.
-- Credentials/service tokens trong home/environment.
-- Docker socket, cloud CLI credentials và Kube config.
-- Access tới private package registry, VPN, databases hoặc metadata service.
-- Shared Maven cache và Git worktrees.
-- Network route tới production control plane.
+- Disk artifacts from previous jobs.
+- Credentials/service tokens in home or environment variables.
+- Docker sockets, cloud CLI credentials, and kubeconfigs.
+- Network reachability to private package registries, VPNs, databases, or metadata services.
+- Shared Maven caches and Git worktrees.
+- Network routes to production control planes.
 
-Nếu chạy một PR chưa tin cậy dưới tài khoản runner đó, code có thể đọc/ghi tất cả những gì identity hiện tại cho phép — container sơ sài với host mount rộng không giải quyết vấn đề.
+Running an untrusted PR under that runner's identity lets PR code read/write whatever that identity permits—a sloppy container with broad host mounts will not save it.
 
-**Ưu tiên runner ephemeral riêng từng job**, reset/discard sau khi hoàn thành. Với self-hosted infrastructure, áp dụng network segmentation, short-lived workload identity, tắt service account token mount nếu không cần (ví dụ Kubernetes `automountServiceAccountToken: false`), filesystem isolation và log/audit.
+**Prefer per-job ephemeral runners** that reset or are destroyed upon completion. On self-hosted infrastructure, enforce network segmentation, short-lived workload identities, disabled service-account token mounts where unneeded (e.g., Kubernetes `automountServiceAccountToken: false`), filesystem isolation, and audit logging.
 
-Không đặt build untrusted cùng node/VM có production credentials nếu có thể tránh. Docker-in-Docker/host Docker socket không phải giải pháp an toàn mặc định.
+Avoid placing untrusted builds on the same node/VM as production credentials whenever possible. Docker-in-Docker or mounting the host Docker socket is not a safe default.
 
-## 14. Cách tiếp nhận build artifacts từ môi trường thấp quyền
+## 14. Safely ingesting build artifacts from low-privilege environments
 
-Output của untrusted build vẫn là **dữ liệu chưa tin cậy**. Một file tên `target/app.jar` không trở thành an toàn chỉ vì Surefire báo xanh.
+Outputs from an untrusted build remain **untrusted data**. A file named `target/app.jar` does not become safe merely because Surefire passed.
 
-Các rủi ro downstream:
+Downstream risks:
 
-- Một JAR chứa class thực thi logic nguy hiểm.
-- Archive path traversal (ví dụ đường dẫn `../`) nếu job privileged giải nén thiếu validation.
-- Symlinks/hardlinks trong tar/zip trỏ ra ngoài directory staging.
-- Test report XML/HTML có dữ liệu được chèn để làm hỏng report viewer hoặc khai thác parser.
-- File chứa tên/giá trị cố tình gây shell injection khi CI script ghép không quote.
-- Cache hoặc artifact có đường dẫn trùng tên input tin cậy, dẫn tới cache poisoning.
-- User-generated logs chứa escape/control sequences, secrets mà job khác đã vô tình cấp.
+- A JAR containing classes with malicious logic.
+- Archive path traversal (e.g., `../` paths) if a privileged job unpacks without validation.
+- Symlinks/hardlinks inside tar/zip archives pointing outside the staging directory.
+- Test report XML/HTML crafted to break report viewers or exploit parsers.
+- Filenames/values crafted for shell injection when CI scripts concatenate unquoted variables.
+- Caches or artifacts colliding with trusted input paths, causing cache poisoning.
+- User-generated logs containing escape/control sequences or secrets leaked by another misconfigured job.
 
-### Quy trình đúng
+### Proper workflow
 
-1. Lưu candidate artifacts dưới quyền/namespace **quarantine**, gắn Git SHA và job ID.
-2. Không auto-execute JAR/scripts đó trong publisher.
-3. Scan/validate archive entries, sizes, decompression limits, allowed file types, symlink policy.
-4. Parse reports bằng tool được harden, xem toàn bộ nội dung như **data**, không ghép vào shell command hoặc workflow YAML.
-5. Nếu cần công bố release, **rebuild từ commit đã approved** bằng trusted toolchain/caches, đối chiếu provenance/checksums và chạy release tests.
-6. Publisher dùng token scope tối thiểu, publish đúng artifact/GAV/version sau approval.
-7. Không upload caches từ PR vào shared caches mà release job sẽ trust.
+1. Store candidate artifacts under a **quarantine** permission/namespace tied to Git SHA and job ID.
+2. Never auto-execute candidate JARs or scripts inside the publisher.
+3. Scan/validate archive entries, sizes, decompression bounds, allowed file types, and symlink policies.
+4. Parse reports with hardened tools, treating all content strictly as **data**—never interpolating into shell commands or workflow YAML.
+5. To publish a release, **rebuild from the approved commit** using a trusted toolchain/caches, verify provenance/checksums, and run release tests.
+6. The publisher uses a minimally scoped token, publishing only the approved artifact/GAV/version post-approval.
+7. Never promote PR-written caches into shared caches trusted by release jobs.
 
-**Một checksum đúng chỉ chứng minh byte identity của một file**, không cho biết file an toàn về mặt nghiệp vụ hay security. SBOM/provenance/attestation và vulnerability scanning bổ trợ, không thay isolation.
+**A matching checksum only proves byte identity for a file**; it says nothing about business or security safety. SBOMs, provenance/attestation, and vulnerability scanning supplement isolation—they never replace it.
 
-## 15. Tình huống thực tế: chọn policy nào?
+## 15. Practical scenarios: choosing the right policy
 
-| Trường hợp | Policy phù hợp | Tại sao |
+| Scenario | Appropriate policy | Why |
 | --- | --- | --- |
-| PR công khai chỉ cần compile/unit tests | Ephemeral runner, no release secrets, read-only token nếu thật sự cần, resource/time limits, network restricted | Build code có thể chạy arbitrary logic, không cần deploy |
-| Source archive từ website lạ | Disposable VM/microVM không secrets; offline/vetted deps khi có thể | Không biết POM/extensions/wrapper có gì |
-| PR cần private Maven dependency | Trusted provisioning proxy hoặc restricted dependency fetch, không đưa publisher token vào process untrusted | Download permission khác write/publish |
-| Parent POM mới trỏ custom plugin repository | Static review + sandbox + allowlisted repository manager | Parent POM/plugin cũng là executable build input |
-| Dự án cần database IT | Ephemeral test DB mạng riêng, account chỉ truy cập synthetic data, không route production | IT không cần production credentials/data |
-| Dự án cần Docker để integration tests | Dedicated ephemeral VM/runner với nested isolation phù hợp, không chia host Docker socket mặc định | Docker socket có quyền quản lý host |
-| Build yêu cầu native code/process spawning | Sandbox có allowlisted syscalls/tools, no privileges, quotas | Test capabilities không đồng nghĩa admin access |
-| Tạo release từ protected branch | Trusted job sau approvals, short-lived signer/publisher token và source provenance | Release cần quyền cao nhưng không được dùng code PR chưa review |
-| CI chỉ muốn xem POM/dependency tree | Static file inspection bên ngoài; nếu gọi Maven, vẫn chạy trong sandbox | Maven extension/goal có thể thực thi |
-| Cần ghép report PR với comment bot | Bot xử lý report như dữ liệu, không thực thi/deserialize tùy tiện, có quyền ghi đúng API scope | Job có token không được chạy mã PR |
+| Public PR needing only compile/unit tests | Ephemeral runner, no release secrets, read-only token only if truly needed, resource/time limits, restricted network | Build code can run arbitrary logic without needing to deploy |
+| Source archive from an unfamiliar website | Disposable VM/microVM with no secrets; offline/vetted deps where possible | Unknown POM/extensions/wrapper contents |
+| PR needing a private Maven dependency | Trusted provisioning proxy or restricted dependency fetch; no publisher token in untrusted process | Download privilege differs from write/publish |
+| New parent POM pointing to a custom plugin repository | Static review + sandbox + allowlisted repository manager | Parent POMs and plugins are executable build inputs |
+| Project needing a DB for integration tests | Ephemeral isolated test DB, synthetic-data-only account, no production route | ITs do not need production credentials or data |
+| Project needing Docker for integration tests | Dedicated ephemeral VM/runner with appropriate nested isolation; no shared host Docker socket | Host Docker socket grants host-level daemon control |
+| Build requiring native code/process spawning | Sandbox with allowlisted syscalls/tools, no privileges, quotas | Test capabilities do not equate to admin access |
+| Creating a release from a protected branch | Trusted job post-approval, short-lived signer/publisher tokens, source provenance | Release needs high privileges but must never run unreviewed PR code |
+| CI only wants to inspect POM/dependency tree | Static file inspection externally; if invoking Maven, still run inside the sandbox | Maven extensions/goals can execute code |
+| Posting PR report summaries via comment bot | Bot treats report as data without arbitrary execution/deserialization; minimal API write scope | Token-bearing job must not run PR code |
 
-### Khi nào quyết định “không build”?
+### When should you decide "do not build"?
 
-Có thể hợp lý khi:
+Refusing to run is justified when:
 
-- Chưa có sandbox đáp ứng độ rủi ro.
-- Project bắt buộc chạy privileged Docker host/production VPN để test.
-- Dependency nguồn gốc không kiểm soát, có yêu cầu cấp secrets vào Maven process.
-- Network/proxy policy không thể chặn truy cập tài nguyên nội bộ.
-- Runtime không thể giới hạn resource/time hoặc chưa có khả năng cleanup.
-- Bên ngoài yêu cầu chạy `curl ... | sh` từ URL không được thẩm định ngay trên runner tin cậy.
+- No sandbox matching the risk level exists.
+- The project insists on running a privileged Docker host or production VPN to test.
+- Unvetted dependencies demand injecting secrets into the Maven process.
+- Network/proxy policies cannot block access to internal resources.
+- The runtime cannot bound resources/time or guarantee cleanup.
+- External instructions require running `curl ... | sh` from an unvetted URL on a trusted runner.
 
-Trong các trường hợp này, **không chạy** cho đến khi có môi trường tương ứng tốt hơn; chuyển sang static review/VM riêng hoặc yêu cầu thay đổi test architecture. Một build đỏ do thiếu quyền không phải lý do để cấp admin cho mã chưa tin cậy.
+In these cases, **do not run** until a better environment exists; switch to static review, a dedicated isolated VM, or require test architecture changes. A red build caused by missing privileges is never a reason to grant admin rights to untrusted code.
 
-## 16. Những hiểu nhầm nguy hiểm
+## 16. Dangerous misconceptions
 
-### “Chỉ chạy compile chứ không chạy main nên an toàn”
+### "Only compiling without running main is safe"
 
-Sai. Annotation processors, compiler plugins, build extensions và goals ở phases sớm có thể chạy code. Không cần chạy `java -jar` mới có side effect.
+False. Annotation processors, compiler plugins, build extensions, and early-phase goals can execute code. You do not need `java -jar` to trigger side effects.
 
-### “Chạy `mvn -o` thì Java không thể gọi network”
+### "Running `mvn -o` prevents Java from using the network"
 
-Sai. Offline mode của Maven kiểm soát artifact resolution qua Maven; custom plugin/test có thể mở sockets nếu network namespace cho phép. Muốn giới hạn egress, dùng firewall/network isolation.
+False. Maven offline mode governs Maven's artifact resolver; custom plugins/tests can still open sockets if the network namespace permits. To restrict egress, enforce firewalls/network isolation.
 
-### “Bỏ qua tests sẽ chặn code lạ”
+### "Skipping tests stops unfamiliar code"
 
-Sai. `-DskipTests` không tắt mọi plugin/goals/extension/compile logic.
+False. `-DskipTests` does not disable all plugins, goals, extensions, or compile logic.
 
-### “Docker là đủ, cứ mount `~/.m2` để build nhanh”
+### "Docker is enough—just mount `~/.m2` for faster builds"
 
-Không. Home Maven repo có thể chứa `settings.xml`, credentials và cached artifacts ảnh hưởng trusted jobs. Nếu mount write vào shared cache, project chưa tin cậy có thể làm nhiễm repository. Chỉ cung cấp cache public vetted read-only, copy thành scratch riêng.
+No. Home Maven directories can hold `settings.xml`, credentials, and cached artifacts relied upon by trusted jobs. Mounting a shared cache writable lets untrusted projects poison the repository. Supply vetted public caches read-only and copy to isolated scratch.
 
-### “Source mount read-only thì không thể gây hại host”
+### "Mounting source read-only means it cannot harm the host"
 
-Không đúng hoàn toàn. Code có thể đọc những gì được mount, dùng network, Docker socket hoặc kernel attack surface nếu các quyền khác còn mở. Read-only ngăn sửa source mount, không đồng nghĩa ngăn exfiltration hay host compromise.
+Not completely. Code can still read whatever is mounted and abuse network access, Docker sockets, or kernel attack surfaces if other privileges remain open. Read-only stops modifying the source mount—it does not stop exfiltration or host compromise.
 
-### “Cứ bật `--privileged` để integration test chạy”
+### "Just enable `--privileged` so integration tests pass"
 
-Đó là xóa bỏ lớp bảo vệ mạnh. Đánh giá nhu cầu Testcontainers/Docker-in-Docker và dùng runner/VM chuyên dụng có quyền giới hạn; không trao Docker daemon host cho PR chưa tin cậy.
+That tears down core protections. Evaluate Testcontainers/Docker-in-Docker requirements and use dedicated restricted runners/VMs; never hand the host Docker daemon to untrusted PRs.
 
-### “Pull request đã pass tests thì có thể dùng artifact của nó để release”
+### "A PR passed tests, so its artifact can be released"
 
-Không. Tests do PR có thể bị sửa và artifact vẫn là output chưa được phê duyệt. Release nên có provenance/approved commit/trusted rebuild và quyền publish được tách.
+No. PR tests can be altered, and the artifact remains unapproved output. Releases require provenance, approved commits, trusted rebuilds, and separated publish privileges.
 
-### “Maven settings dùng mirror là đã chặn plugin gửi dữ liệu ra ngoài”
+### "Maven settings use a mirror, so plugins cannot send data outbound"
 
-Không. Mirror điều khiển Maven repository resolution, không ràng buộc network API của mã/plugin tùy ý. Firewall/container egress policy phải độc lập.
+No. Mirrors govern Maven repository resolution, not arbitrary network APIs called by code/plugins. Firewall/container egress policies must be enforced independently.
 
-### “`permissions: contents: read` nghĩa là không có rủi ro”
+### "`permissions: contents: read` means zero risk"
 
-Không. Read-only token vẫn có thể tiết lộ private data nếu không ngăn exfil. Bảo vệ cần xem toàn bộ secrets, môi trường, caches và runner network.
+No. Read-only tokens can still expose private data if exfiltration isn't blocked. Defense requires examining all secrets, environments, caches, and runner networking.
 
-## 17. Diagnostic khi sandbox build fail
+## 17. Diagnostics when a sandboxed build fails
 
-| Triệu chứng | Khả năng cao | Hướng xử lý an toàn |
+| Symptom | Likely cause | Safe handling |
 | --- | --- | --- |
-| Maven offline không tìm được plugin | Seed cache thiếu plugin/transitive artifacts | Quay lại trusted cache-provisioning; không mở unrestricted network |
-| `Could not resolve dependencies` | Cache thiếu, artifact không được phép, repo policy chặn | Kiểm tra GAV và approval list; không nhét private token vào sandbox |
-| `Permission denied` ở `target` | Workspace read-only/nonroot không ghi được | Dùng scratch writable nội bộ; không chuyển host source mount sang rw |
-| Không có `java.home`/user home | UID non-root không có home, runtime config sai | Set HOME/user.home tới tmpfs, không mount host home |
-| `OutOfMemoryError`/job killed | Resource limits quá thấp hoặc code bất thường | Review logs và quotas, không auto-unlimit cho untrusted job |
-| Timeout ở test | Test chờ network/DB/time hoặc vòng lặp | Xác định sandbox limitation, dùng synthetic dependencies; không cấp production network |
-| Test cần Docker socket | Plugin/Testcontainers cần daemon | Dùng dedicated disposable VM hoặc mô hình builder an toàn, không mount host socket |
-| Parent/plugin repository bị chặn | Build đang cố sử dụng endpoint ngoài allowlist | Review POM/parent; vet repository hoặc từ chối |
-| Build pass nhưng output không thấy trên host | Scratch tmpfs xóa sau `--rm` | Đúng design; export theo quarantine workflow riêng |
-| Maven Wrapper fail | Launcher/permissions/URL wrapper khác chính sách | Không chạy wrapper chưa review; dùng pinned Maven image |
-| POM goal execute trước `test` | Maven lifecycle plugin execution | Review effective POM **trong sandbox**, không skip test là đủ |
-| CI PR build có secrets | Trigger/checkout/job permissions sai | Tắt job, rotate secrets bị lộ, tách trusted/untrusted workflows |
-| Trusted pipeline nhận malicious report | Report/artifact treated as executable | Quarantine, sanitize parser/unpack và audit cache paths |
+| Maven offline cannot find plugin | Seed cache missing plugin/transitive artifacts | Return to trusted cache provisioning; do not open unrestricted network |
+| `Could not resolve dependencies` | Missing from cache, unapproved artifact, or repo policy block | Verify GAV and allowlist; never inject private tokens into sandbox |
+| `Permission denied` in `target` | Read-only workspace / non-root cannot write | Use internal writable scratch; do not switch host source mount to rw |
+| Missing `java.home`/user home | Non-root UID lacks home or wrong runtime config | Point `HOME`/`user.home` to tmpfs; never mount host home |
+| `OutOfMemoryError`/job killed | Resource limits too low or abnormal code | Review logs and quotas; never auto-remove limits for untrusted jobs |
+| Test timeout | Test waits on network/DB/time or loops | Identify sandbox constraint, use synthetic deps; never grant prod network |
+| Test needs Docker socket | Plugin/Testcontainers requires daemon | Use dedicated disposable VM or safe builder model; never mount host socket |
+| Parent/plugin repository blocked | Build attempts endpoint outside allowlist | Review POM/parent; vet repository or reject |
+| Build passes yet no output on host | Scratch tmpfs discarded after `--rm` | By design; export via separate quarantine workflow |
+| Maven Wrapper fails | Wrapper launcher/permissions/URL violates policy | Never run unreviewed wrappers; use pinned Maven image |
+| POM goal runs before `test` | Maven lifecycle plugin execution | Review effective POM **inside sandbox**; skipping tests is insufficient |
+| CI PR build holds secrets | Misconfigured trigger/checkout/job permissions | Disable job, rotate leaked secrets, separate trusted/untrusted workflows |
+| Trusted pipeline ingests malicious report | Report/artifact treated as executable | Quarantine, sanitize parsers/unpackers, audit cache paths |
 
-**Đừng diễn giải “sandbox chặn được thao tác” là lỗi cần sửa bằng cách tắt sandbox.** Với untrusted code, giới hạn là một phần chức năng bảo mật dự kiến.
+**Never interpret "the sandbox blocked an operation" as a bug to fix by disabling the sandbox.** With untrusted code, restrictions are an expected security function.
 
-### Lệnh xem Maven runtime *chỉ bên trong sandbox*
+### Commands to inspect Maven runtime *strictly inside the sandbox*
 
 ```bash
 mvn -version
@@ -776,93 +776,93 @@ mvn -o -B -ntp -s /tmp/settings.xml \
   dependency:tree
 ```
 
-Các goals này có thể cần plugins đã seed. **Chỉ chạy sau khi isolation được thiết lập**, không chạy để “chứng minh an toàn” ở host.
+These goals may require pre-seeded plugins. **Run only after isolation is in place**, never on the host to "prove it is safe".
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**Câu 1.** Vì sao `mvn clean verify` từ một PR chưa review phải được xem là chạy mã?
+**Q1.** Why must running `mvn clean verify` from an unreviewed PR be treated like executing code?
 
-**Đáp án:** Maven có thể thực thi plugins, extensions, annotation processors, tests và các công cụ khác được cấu hình bởi POM/source.
+**Answer:** Maven can execute plugins, extensions, annotation processors, tests, and other tools configured by the POM/source.
 
-**Câu 2.** `-DskipTests` có ngăn mọi hành vi thực thi không?
+**Q2.** Does `-DskipTests` stop all code execution?
 
-**Đáp án:** Không. Nó không tắt extension/plugin/goals ở phases khác và không phải security boundary.
+**Answer:** No. It does not disable extensions, plugins, or goals in other phases and is not a security boundary.
 
-**Câu 3.** `mvn -o` có phải firewall không?
+**Q3.** Is `mvn -o` a firewall?
 
-**Đáp án:** Không. Nó giới hạn Maven artifact resolution offline; arbitrary code vẫn có thể kết nối nếu network policy cho phép.
+**Answer:** No. It restricts Maven artifact resolution offline; arbitrary code can still make connections if network policies permit.
 
-**Câu 4.** Tại sao không mount `~/.m2` writable từ host vào container?
+**Q4.** Why not mount `~/.m2` writable from the host into the container?
 
-**Đáp án:** Có thể lộ settings/secrets, và build chưa tin cậy có thể ghi artifacts/metadata gây cache poisoning cho các jobs sau.
+**Answer:** It can leak settings/secrets, and untrusted builds can write artifacts/metadata causing cache poisoning for future jobs.
 
-**Câu 5.** Trong demo, vì sao Maven local repo được copy từ `/seed` vào `/tmp/m2`?
+**Q5.** In the demo, why is the Maven local repo copied from `/seed` into `/tmp/m2`?
 
-**Đáp án:** `/seed` vetted cache chỉ đọc, còn `/tmp/m2` là private scratch writable để Maven vận hành không thay shared trusted cache.
+**Answer:** `/seed` is a read-only vetted cache, while `/tmp/m2` is private writable scratch so Maven operates without modifying the shared trusted cache.
 
-**Câu 6.** `--network none` cộng `mvn -o` có bảo đảm chống mọi host compromise không?
+**Q6.** Do `--network none` plus `mvn -o` guarantee protection against all host compromise?
 
-**Đáp án:** Không. Chúng giảm network/exfil, nhưng vẫn cần nonroot, read-only, capabilities/seccomp, resource limits, VM isolation và patched runtime khi phù hợp.
+**Answer:** No. They curb networking/exfiltration, yet non-root execution, read-only filesystems, capabilities/seccomp, resource limits, VM isolation, and patched runtimes remain necessary where appropriate.
 
-**Câu 7.** `pull_request_target` với checkout từ fork và chạy Maven có nguy hiểm không?
+**Q7.** Is `pull_request_target` with a fork checkout running Maven dangerous?
 
-**Đáp án:** Có, nếu job có secrets/write token. Không chạy untrusted PR code trong privileged workflow; dùng `pull_request` hoặc phân tách trust boundary theo GitHub policy.
+**Answer:** Yes, if the job holds secrets or write tokens. Never execute untrusted PR code inside privileged workflows; use `pull_request` or separate trust boundaries per GitHub policy.
 
-**Câu 8.** Build pass trong sandbox có nên ngay lập tức publish JAR bằng release token không?
+**Q8.** If a sandbox build passes, should its JAR immediately be published using a release token?
 
-**Đáp án:** Không. Candidate artifact vẫn là dữ liệu chưa tin cậy; cần review, approved commit, trusted rebuild và provenance/scan.
+**Answer:** No. Candidate artifacts remain untrusted data; require review, an approved commit, a trusted rebuild, and provenance/scanning.
 
-**Câu 9.** Lệnh Docker mẫu có chạy được với Maven local repository rỗng và không có mạng không?
+**Q9.** Will the sample Docker command succeed with an empty Maven local repository and no network?
 
-**Đáp án:** Thường không, vì phải resolve plugins/dependencies. Cần seed vetted cache đủ hoặc một trusted/provisioned image trước; không tự cấp network unrestricted.
+**Answer:** Usually not, because plugins/dependencies must resolve. Seed a complete vetted cache or use a trusted pre-provisioned image first; never grant unrestricted networking.
 
-**Câu 10.** Nếu tests yêu cầu production database, cách đúng có phải đưa production DB credentials vào PR build không?
+**Q10.** If tests need a production database, is providing production DB credentials to the PR build right?
 
-**Đáp án:** Không. Dùng synthetic data và ephemeral test DB riêng, hoặc chuyển loại kiểm thử cần quyền cao sang trusted post-approval environment.
+**Answer:** No. Use synthetic data and a dedicated ephemeral test DB, or defer privileged testing to a trusted post-approval environment.
 
-**Câu 11.** Khi dùng Docker container, tại sao không mount `/var/run/docker.sock`?
+**Q11.** When using Docker containers, why never mount `/var/run/docker.sock`?
 
-**Đáp án:** Nó cung cấp quyền điều khiển Docker daemon host; trong môi trường daemon đặc quyền có thể dẫn tới kiểm soát host.
+**Answer:** It grants control over the host Docker daemon; with a privileged daemon, this can lead to full host takeover.
 
-**Câu 12.** Một file report từ PR có được xem là trusted chỉ vì phần mở rộng `.xml`/`.json` không?
+**Q12.** Should a report file from a PR be trusted just because it has an `.xml`/`.json` extension?
 
-**Đáp án:** Không. Cần parse an toàn như dữ liệu chưa tin cậy và không chạy code/command lấy từ report.
+**Answer:** No. Parse it safely as untrusted data and never execute code or commands extracted from reports.
 
-## 19. Checklist trước khi cho phép build mã chưa tin cậy
+## 19. Pre-build checklist for untrusted code
 
-- [ ] Xác định source/commit/archive và lý do nó chưa tin cậy.
-- [ ] Không chạy Maven/Wrapper/goals của source trên laptop hoặc privileged runner.
-- [ ] Có static review cho POM, parent, profiles, `.mvn`, plugins, repositories và CI configs.
-- [ ] Không xem static review là thay thế sandbox.
-- [ ] Sandbox có isolation phù hợp mức độ rủi ro; dùng VM/microVM khi cần.
-- [ ] Runner ephemeral, không lưu trạng thái/credentials giữa jobs.
-- [ ] Không có secrets, Git write token, signing key, Maven deploy password hay cloud credentials.
-- [ ] Không mount `$HOME`, `~/.m2/settings.xml`, `~/.ssh`, Docker socket hoặc cloud credential directories.
-- [ ] Source export không chứa `.git` credential leaks hay secret files.
-- [ ] Source mount read-only; scratch workspace riêng.
-- [ ] Maven local repo riêng, không ghi ngược vào trusted/shared cache.
-- [ ] Non-root UID, capabilities tối thiểu, `no-new-privileges`.
-- [ ] Không dùng `--privileged`, host network hay unrestricted device mounts.
-- [ ] Network blocked hoặc only allowlisted vetted dependency hosts.
-- [ ] Chặn egress tới cloud metadata/internal control plane.
-- [ ] Maven/JDK/container image pin versions và kiểm tra nguồn, digest khi production.
-- [ ] CPU/RAM/pids/disk/time/log-size limits rõ ràng.
-- [ ] Offline build có vetted Maven cache đầy đủ; không bật unrestricted network khi cache thiếu.
-- [ ] Không nhầm `-DskipTests`/`mvn -o`/Maven mirror thành security sandbox.
-- [ ] CI trigger phù hợp: không build fork PR với privileged `pull_request_target`.
-- [ ] Log/report/artifact từ untrusted jobs luôn được xử lý như untrusted data.
-- [ ] Không tái sử dụng PR-written caches trong release jobs.
-- [ ] Có validate/sanitize archive outputs trước khi downstream đọc hoặc giải nén.
-- [ ] Release chạy từ approved commit/tag với trusted rebuild và scoped publisher credentials.
-- [ ] Có ghi nhận Git SHA, build image/toolchain, permissions và audit logs.
-- [ ] Có quy trình dừng, điều tra và rotate/revoke secrets nếu phát hiện rò rỉ.
+- [ ] Identified the source/commit/archive and why it is untrusted.
+- [ ] Never run source Maven/Wrapper/goals on a laptop or privileged runner.
+- [ ] Statically reviewed POMs, parents, profiles, `.mvn`, plugins, repositories, and CI configs.
+- [ ] Never treat static review as a substitute for sandboxing.
+- [ ] Sandbox provides isolation matching the risk level; use VMs/microVMs where needed.
+- [ ] Ephemeral runner retains no state or credentials between jobs.
+- [ ] No secrets, Git write tokens, signing keys, Maven deploy passwords, or cloud credentials.
+- [ ] Never mount `$HOME`, `~/.m2/settings.xml`, `~/.ssh`, Docker socket, or cloud credential directories.
+- [ ] Source export contains no `.git` credential leaks or secret files.
+- [ ] Source mounted read-only; dedicated scratch workspace.
+- [ ] Dedicated Maven local repo; never writes back to trusted/shared caches.
+- [ ] Non-root UID, minimal capabilities, `no-new-privileges`.
+- [ ] No `--privileged`, host network, or unrestricted device mounts.
+- [ ] Network blocked or restricted strictly to allowlisted vetted dependency hosts.
+- [ ] Egress to cloud metadata and internal control planes blocked.
+- [ ] Maven/JDK/container image versions pinned and checked for provenance/digests in production.
+- [ ] Explicit CPU/RAM/pids/disk/time/log-size limits enforced.
+- [ ] Offline builds have complete vetted Maven caches; never open unrestricted network when caches lack artifacts.
+- [ ] Never mistake `-DskipTests`, `mvn -o`, or Maven mirrors for a security sandbox.
+- [ ] Appropriate CI triggers: never build fork PRs under privileged `pull_request_target`.
+- [ ] Logs, reports, and artifacts from untrusted jobs always treated as untrusted data.
+- [ ] Never reuse PR-written caches in release jobs.
+- [ ] Validate/sanitize archive outputs before downstream reading or unpacking.
+- [ ] Releases run from approved commits/tags with trusted rebuilds and scoped publisher credentials.
+- [ ] Recorded Git SHA, build image/toolchain, permissions, and audit logs.
+- [ ] Incident procedure ready to halt, investigate, and rotate/revoke secrets if leakage occurs.
 
-**Kết luận:** Maven có thể thực thi mã không tin cậy ngay trong build model/plugins/extensions/compile/tests. Vì vậy **quyền của môi trường build chính là giới hạn thiệt hại nếu mã đó hành xử xấu**. Một quy trình đúng phải cô lập source trong runner ephemeral, không cấp secrets/Git write/repository deploy, hạn chế mạng và filesystem, chạy non-root với resource quotas, và chỉ chuyển **dữ liệu** qua bước review sang trusted release pipeline. `BUILD SUCCESS` chứng minh build chạy được trong điều kiện thử; **không phải giấy chứng nhận an toàn của source**.
+**Conclusion:** Maven can execute untrusted code right inside the build model, plugins, extensions, compilation, and tests. Therefore, **the build environment's privileges define the blast radius if that code misbehaves**. A sound workflow isolates the source in an ephemeral runner, provides no secrets, Git write access, or repository deploy tokens, restricts network and filesystem access, runs non-root with resource quotas, and passes only **data** through review into a trusted release pipeline. `BUILD SUCCESS` proves the build completed under test conditions—**it is not a safety certificate for the source**.
 
-## Nguồn chính thức và đọc thêm
+## Official sources and further reading
 
-- [Apache Maven — Security Reports và Security Model](https://maven.apache.org/security)
-- [Apache Maven — Build Lifecycle và Plugin Executions](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
+- [Apache Maven — Security Reports and Security Model](https://maven.apache.org/security)
+- [Apache Maven — Build Lifecycle and Plugin Executions](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven — Plugins and Goals](https://maven.apache.org/guides/mini/guide-configuring-plugins.html)
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings.html)
@@ -875,4 +875,4 @@ Các goals này có thể cần plugins đã seed. **Chỉ chạy sau khi isolat
 - [GitHub Actions — Compromised Runners](https://docs.github.com/en/actions/concepts/security/compromised-runners)
 - [OpenSSF — Scorecard Project](https://github.com/ossf/scorecard)
 
-*Bài dùng Maven 3.9.16, JDK 17 và Maven plugins được pin. Docker command là ví dụ có điều kiện, chỉ nên chạy trên runner đã chuẩn bị nguồn/cache/image phù hợp; không có bất kỳ mã PR chưa tin cậy, Docker container hay build thực tế nào được chạy khi biên soạn bài học.*
+*This lesson uses Maven 3.9.16, JDK 17, and pinned Maven plugins. The Docker command is a conditional example to run only on runners provisioned with proper sources, caches, and images; no untrusted PR code, Docker containers, or live builds were executed while authoring this lesson.*

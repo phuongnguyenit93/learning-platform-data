@@ -1,14 +1,14 @@
-# Tệp nguồn, tài liệu API và các artifact bổ trợ
+# Sources, API Documentation, and Auxiliary Artifacts
 
-Một thư viện Java thường được phát hành dưới dạng JAR chứa bytecode và resource để ứng dụng khác có thể sử dụng. Tuy nhiên, người dùng thư viện còn cần đọc mã nguồn khi debug, xem tài liệu API khi tích hợp, tải các file kiểm thử dùng chung hoặc xác minh nguồn gốc và tính toàn vẹn của bản phát hành. Vì vậy, một lần release có thể tạo nhiều artifact đi kèm với JAR chính.
+A Java library is typically released as a JAR containing bytecode and resources so other applications can consume it. However, library users also need to read source code when debugging, view API documentation when integrating, download shared test files, or verify the provenance and integrity of a release. Consequently, a single release can produce multiple artifacts alongside the primary JAR.
 
-Các artifact bổ trợ thường gặp gồm **Sources JAR** chứa mã nguồn, **Javadoc JAR** chứa tài liệu API HTML, test JAR hoặc test fixtures, archive phân phối ZIP/TAR, SBOM, checksum và chữ ký. Chúng thường dùng chung tọa độ Maven cơ bản với artifact chính nhưng được phân biệt bằng classifier hoặc phần mở rộng file. Build tool có trách nhiệm tạo chúng từ đúng đầu vào, gắn chúng vào publication và publish cùng phiên bản.
+Common auxiliary artifacts include a **Sources JAR** containing source code, a **Javadoc JAR** containing HTML API documentation, a test JAR or test fixtures, ZIP/TAR distribution archives, an SBOM, checksums, and signatures. They usually share base Maven coordinates with the primary artifact while being distinguished by a classifier or file extension. The build tool is responsible for generating them from the right inputs, attaching them to the publication, and publishing them under the same version.
 
-Bài này giải thích vai trò của từng loại artifact, cách Maven và Gradle tạo cũng như phát hành chúng, cách consumer tải đúng biến thể và những điểm cần lưu ý để bản phát hành có thể sử dụng, debug và xác minh được.
+This lesson explains the role of each artifact type, how Maven and Gradle generate and publish them, how consumers retrieve the right variants, and what to watch out for so releases are usable, debuggable, and verifiable.
 
-## 1. Artifact chính và artifact bổ trợ
+## 1. Primary Artifact and Auxiliary Artifacts
 
-Một project Maven/Gradle có thể tạo nhiều file từ cùng một source tree. Ví dụ một thư viện có thể phát hành:
+A Maven/Gradle project can produce multiple files from the same source tree. For example, a library might release:
 
 ```text
 customer-model-1.4.0.jar
@@ -21,37 +21,37 @@ customer-model-1.4.0.jar.sha256
 customer-model-1.4.0.jar.asc
 ```
 
-Đây là danh sách minh họa; không phải dự án nào cũng tạo mọi file. Vai trò điển hình:
+This is an illustrative list; not every project produces every file. Typical roles:
 
-| Artifact | Nội dung | Người sử dụng chính |
+| Artifact | Contents | Primary Consumer |
 |---|---|---|
-| JAR chính | Bytecode và resource của thư viện/ứng dụng | JVM, project phụ thuộc |
-| Sources JAR | File `.java` tương ứng với phiên bản đã phát hành | IDE, developer debug và đọc implementation |
-| Javadoc JAR | HTML tài liệu API được sinh từ Javadoc comments | IDE, developer tích hợp thư viện |
-| Test JAR/test fixtures | Test class hoặc tiện ích kiểm thử được chia sẻ | Project kiểm thử khác |
-| Distribution ZIP/TAR | Ứng dụng, thư viện phụ thuộc, script và file hướng dẫn | Người triển khai/vận hành |
-| POM/Gradle Module Metadata | Tọa độ, dependency và metadata publication | Maven/Gradle khi resolve |
-| SBOM | Danh sách thành phần phần mềm và thông tin liên quan | Security, compliance, vận hành |
-| Checksum | Digest để kiểm tra nội dung file | Client hoặc pipeline xác minh tải xuống |
-| Chữ ký | Bằng chứng mật mã gắn với artifact | Consumer xác minh publisher và tính toàn vẹn |
+| Primary JAR | Bytecode and resources of the library/application | JVM, dependent projects |
+| Sources JAR | `.java` files matching the released version | IDEs, developers debugging and reading implementations |
+| Javadoc JAR | HTML API documentation generated from Javadoc comments | IDEs, developers integrating the library |
+| Test JAR/test fixtures | Shared test classes or test utilities | Other test projects |
+| Distribution ZIP/TAR | Application, dependency libraries, scripts, and guides | Deployers/operators |
+| POM/Gradle Module Metadata | Coordinates, dependencies, and publication metadata | Maven/Gradle during resolution |
+| SBOM | Software Bill of Materials and related details | Security, compliance, operations |
+| Checksum | Digest for verifying file contents | Clients or pipelines verifying downloads |
+| Signature | Cryptographic proof bound to the artifact | Consumers verifying publisher and integrity |
 
-Artifact chính và artifact bổ trợ thường được tạo từ cùng một version/release. Việc phát hành chúng đồng bộ giúp người dùng tải được đúng source và tài liệu tương ứng với binary mà họ đang sử dụng.
+The primary artifact and auxiliary artifacts are typically built from the same version/release. Publishing them together lets users download the exact source and documentation matching the binary they are using.
 
-## 2. Classifier và cách định danh artifact bổ trợ
+## 2. Classifiers and Identifying Auxiliary Artifacts
 
-Trong Maven repository, artifact chính thường được nhận diện bằng tọa độ:
+In a Maven repository, the primary artifact is usually identified by coordinates:
 
 ```text
 groupId:artifactId:version
 ```
 
-Một artifact bổ trợ có thể dùng thêm **classifier** để phân biệt biến thể:
+An auxiliary artifact can add a **classifier** to distinguish a variant:
 
 ```text
 groupId:artifactId:version:classifier:extension
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 vn.acme:customer-model:1.4.0              -> customer-model-1.4.0.jar
@@ -60,23 +60,23 @@ vn.acme:customer-model:1.4.0:javadoc      -> customer-model-1.4.0-javadoc.jar
 vn.acme:customer-model:1.4.0:tests        -> customer-model-1.4.0-tests.jar
 ```
 
-Classifier không thay thế `groupId`, `artifactId` hoặc `version`. Nó xác định một biến thể được phát hành cùng artifact chính. Extension cho biết định dạng file, ví dụ `jar`, `zip` hoặc `tar.gz`.
+A classifier does not replace `groupId`, `artifactId`, or `version`. It identifies a variant released alongside the primary artifact. The extension indicates the file format, such as `jar`, `zip`, or `tar.gz`.
 
-Một số quy ước phổ biến:
+Some common conventions:
 
-- `sources`: mã nguồn.
-- `javadoc`: tài liệu API HTML.
-- `tests`: test classes hoặc test utilities.
-- `all`: thường được một số plugin dùng cho archive tổng hợp, nhưng không phải classifier chuẩn chung cho mọi dự án.
-- `linux-x86_64`, `windows-x86_64`: classifier tùy dự án để phân biệt binary theo nền tảng.
+- `sources`: source code.
+- `javadoc`: HTML API documentation.
+- `tests`: test classes or test utilities.
+- `all`: often used by some plugins for bundled archives, though not a universal standard classifier across all projects.
+- `linux-x86_64`, `windows-x86_64`: project-specific classifiers distinguishing binaries per platform.
 
-Classifier phải được consumer khai báo đúng khi cần tải artifact phụ. Ví dụ, khai báo dependency JAR chính không có nghĩa Maven tự tải Sources JAR hoặc Javadoc JAR vào compile/runtime classpath. IDE có thể tải source và documentation riêng để hiển thị khi người dùng yêu cầu.
+Consumers must declare the right classifier when requesting an auxiliary artifact. For example, declaring a dependency on the primary JAR does not make Maven automatically pull the Sources JAR or Javadoc JAR onto the compile/runtime classpath. IDEs can download sources and documentation separately to display upon user request.
 
-## 3. Sources JAR: mã nguồn đi kèm binary
+## 3. Sources JAR: Source Code Accompanying the Binary
 
-Sources JAR là archive chứa mã nguồn `.java` tương ứng với một phiên bản artifact đã phát hành. Tên file thường có hậu tố `-sources.jar` và classifier `sources`.
+A Sources JAR is an archive containing the `.java` source files corresponding to a released artifact version. The filename typically carries the `-sources.jar` suffix and the `sources` classifier.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ```text
 customer-model-1.4.0-sources.jar
@@ -88,43 +88,43 @@ customer-model-1.4.0-sources.jar
             └── CustomerRepository.java
 ```
 
-Sources JAR giúp IDE hiển thị source khi developer điều hướng vào class của dependency, đặt breakpoint, xem implementation hoặc đọc logic xử lý. Nó cũng giúp người dùng hiểu hành vi của thư viện khi Javadoc chưa giải thích đủ.
+A Sources JAR enables IDEs to display source when developers navigate into a dependency's classes, set breakpoints, inspect implementations, or read processing logic. It also helps users understand library behavior when Javadoc alone does not explain enough.
 
-### 3.1. Sources JAR khác source repository
+### 3.1. Sources JAR vs. Source Repository
 
-Sources JAR chỉ là snapshot các file nguồn được đóng gói cho một version. Nó không thay thế Git repository:
+A Sources JAR is only a snapshot of source files packaged for a single version. It does not replace a Git repository:
 
-- Không chứa lịch sử commit, branch, tag, issue hoặc pull request.
-- Không nhất thiết chứa toàn bộ build script, CI workflow và tài liệu dự án.
-- Thường chỉ chứa source tương ứng với artifact/module được phát hành.
-- Không cung cấp quy trình đóng góp hoặc review như VCS.
+- It contains no commit history, branches, tags, issues, or pull requests.
+- It does not necessarily include all build scripts, CI workflows, and project docs.
+- It usually contains only source belonging to the released artifact/module.
+- It provides no contribution or review workflow like a VCS.
 
-Git tag có thể chỉ ra commit đã tạo ra Sources JAR, nhưng Sources JAR và Git repository có mục đích khác nhau.
+A Git tag may point to the commit that produced the Sources JAR, yet a Sources JAR and a Git repository serve different purposes.
 
-### 3.2. Nguồn nào được đưa vào Sources JAR?
+### 3.2. Which Sources Go Into the Sources JAR?
 
-Thông thường Sources JAR chứa source của source set chính. Dự án cần xác định có đưa vào các nguồn sau hay không:
+Typically, a Sources JAR includes sources from the main source set. Projects must decide whether to include:
 
-- Source Java do developer viết.
-- Source được sinh bởi annotation processor.
-- Source được sinh bởi task code generator riêng.
-- Source của module con trong publication đa module.
+- Developer-written Java sources.
+- Sources generated by annotation processors.
+- Sources generated by custom code-generator tasks.
+- Submodule sources in multi-module publications.
 
-Generated source có thể nằm trong thư mục `target/generated-sources/...` hoặc `build/generated/sources/...`. Nếu muốn Sources JAR chứa chúng, phải cấu hình source set/source roots hoặc plugin tương ứng. Không nên giả định mọi generated source đều tự động được đưa vào archive.
+Generated sources may reside under `target/generated-sources/...` or `build/generated/sources/...`. If the Sources JAR should contain them, configure source sets/source roots or the corresponding plugin. Do not assume all generated sources are automatically included in the archive.
 
-Không đưa test source vào Sources JAR production nếu không có chủ đích. Test source thường được phát hành riêng hoặc giữ trong source repository.
+Do not place test sources into a production Sources JAR unless intentional. Test sources are typically released separately or kept in the source repository.
 
-### 3.3. Sources JAR phải khớp binary
+### 3.3. The Sources JAR Must Match the Binary
 
-Sources JAR cần được tạo từ cùng commit, version và cấu hình nguồn với binary JAR. Nếu binary được build từ tag `v1.4.0` nhưng Sources JAR được tạo từ nhánh đang phát triển sau tag, IDE có thể hiển thị code không khớp với bytecode đang debug.
+The Sources JAR must be created from the exact same commit, version, and source configuration as the binary JAR. If the binary was built from tag `v1.4.0` while the Sources JAR was created from a development branch after that tag, IDEs may display code that does not match the bytecode being debugged.
 
-Pipeline release nên tạo binary, source và tài liệu từ cùng một checkout và cùng version. Không nên upload thủ công Sources JAR được build ở một thời điểm khác rồi gắn vào tọa độ release đã có.
+Release pipelines should build binaries, sources, and documentation from the same checkout and version. Do not manually upload a Sources JAR built at another time and attach it to an existing release coordinate.
 
-## 4. Javadoc JAR: tài liệu API được đóng gói
+## 4. Javadoc JAR: Packaged API Documentation
 
-Javadoc JAR là archive chứa HTML được tạo bởi công cụ Javadoc từ source code và Javadoc comments. Tên file thường có hậu tố `-javadoc.jar` và classifier `javadoc`.
+A Javadoc JAR is an archive containing HTML generated by the Javadoc tool from source code and Javadoc comments. The filename typically has the `-javadoc.jar` suffix and the `javadoc` classifier.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ```text
 customer-model-1.4.0-javadoc.jar
@@ -140,58 +140,58 @@ customer-model-1.4.0-javadoc.jar
 └── resources/
 ```
 
-Tên file và cấu trúc HTML cụ thể thay đổi theo phiên bản JDK/Javadoc tool. Điều quan trọng là Javadoc JAR chứa tài liệu đã sinh, không phải source code và cũng không phải bytecode chạy ứng dụng.
+Exact filenames and HTML structure vary with the JDK/Javadoc tool version. What matters is that the Javadoc JAR holds generated documentation, not source code and not application bytecode.
 
-### 4.1. Javadoc comments
+### 4.1. Javadoc Comments
 
-Javadoc lấy thông tin từ comment theo cú pháp `/** ... */` gắn với class, interface, method, constructor, field và package/module.
+Javadoc extracts information from `/** ... */` comments attached to classes, interfaces, methods, constructors, fields, and packages/modules.
 
-Ví dụ:
+Example:
 
 ```java
 /**
- * Tìm khách hàng theo định danh.
+ * Finds a customer by identifier.
  *
- * @param id định danh khách hàng cần tìm
- * @return khách hàng nếu tồn tại
- * @throws IllegalArgumentException nếu id là null
+ * @param id the customer identifier to look up
+ * @return the customer if present
+ * @throws IllegalArgumentException if id is null
  */
 public Optional<Customer> findById(CustomerId id) {
     // implementation
 }
 ```
 
-Javadoc có thể tạo trang mô tả API, hierarchy, package, method và các liên kết giữa kiểu dữ liệu. Các tag thường dùng:
+Javadoc can generate API description pages, hierarchies, packages, methods, and links between data types. Common tags:
 
-| Tag | Mục đích |
+| Tag | Purpose |
 |---|---|
-| `@param` | Mô tả tham số method/constructor hoặc type parameter |
-| `@return` | Mô tả giá trị trả về |
-| `@throws` / `@exception` | Mô tả exception có thể được ném |
-| `@since` | Chỉ phiên bản API được thêm vào |
-| `@deprecated` | Đánh dấu API không còn được khuyến nghị và nêu cách thay thế |
-| `@see` | Tham chiếu đến API hoặc tài liệu liên quan |
-| `{@link ...}` | Liên kết đến kiểu/thành viên API khác |
-| `{@code ...}` | Hiển thị đoạn code inline |
-| `{@inheritDoc}` | Kế thừa mô tả từ declaration cha khi phù hợp |
+| `@param` | Describes a method/constructor parameter or type parameter |
+| `@return` | Describes the return value |
+| `@throws` / `@exception` | Describes exceptions that may be thrown |
+| `@since` | Indicates the API version in which the element was added |
+| `@deprecated` | Marks an API as no longer recommended and notes the replacement |
+| `@see` | References related APIs or documentation |
+| `{@link ...}` | Links inline to another API type/member |
+| `{@code ...}` | Renders an inline code snippet |
+| `{@inheritDoc}` | Inherits documentation from a super-declaration where appropriate |
 
-Javadoc tốt nên mô tả hợp đồng sử dụng, điều kiện đầu vào, kết quả, side effect, exception và giới hạn của API. Chỉ lặp lại tên method hoặc viết comment chung chung sẽ không giúp người tích hợp hiểu hành vi.
+Good Javadoc describes the usage contract, input preconditions, results, side effects, exceptions, and API constraints. Merely repeating the method name or writing generic comments does not help integrators understand behavior.
 
-### 4.2. Javadoc cho API công khai và API nội bộ
+### 4.2. Javadoc for Public APIs vs. Internal APIs
 
-Thư viện được publish nên ưu tiên tài liệu hóa public/protected API mà consumer có thể sử dụng. Với module system, có thể dùng các tùy chọn Javadoc để kiểm soát package được đưa vào tài liệu. API nội bộ không nên vô tình trở thành hợp đồng được người dùng phụ thuộc.
+Published libraries should prioritize documenting public/protected APIs intended for consumers. With the module system, Javadoc options can control which packages appear in documentation. Internal APIs should not inadvertently become contracts users rely on.
 
-Tài liệu cần đồng bộ với version binary. Khi API thay đổi, Javadoc JAR phải được tạo lại cùng release; không dùng tài liệu từ một version khác để đính kèm.
+Documentation must stay synchronized with the binary version. When APIs change, the Javadoc JAR must be regenerated for that release; never attach documentation from another version.
 
-### 4.3. Liên kết đến Javadoc của dependency
+### 4.3. Linking to Dependency Javadoc
 
-Javadoc có thể tạo liên kết đến tài liệu API bên ngoài bằng tùy chọn `-link` hoặc cấu hình tương ứng của plugin. Ví dụ tài liệu của thư viện có thể liên kết đến Java SE API hoặc Javadoc của dependency.
+Javadoc can link to external API docs using the `-link` option or corresponding plugin configuration. For example, a library's docs can link to Java SE APIs or dependency Javadocs.
 
-Liên kết ngoài giúp người đọc chuyển từ kiểu dependency sang tài liệu chính thức. Tuy nhiên, build có thể phụ thuộc mạng nếu plugin cần tải package list/element list từ URL. Với CI offline hoặc mạng hạn chế, cần xem cách cung cấp tài liệu ngoài và xử lý warning/error.
+External links let readers jump from dependency types to official docs. However, builds may become network-dependent if the plugin needs to fetch package lists/element lists from URLs. For offline or restricted-network CI, plan how external docs are supplied and how warnings/errors are handled.
 
-## 5. Maven: tạo Sources JAR
+## 5. Maven: Creating a Sources JAR
 
-Maven Source Plugin tạo source archive và có thể attach nó vào project publication. Cấu hình thường đặt trong `build/plugins` của POM:
+The Maven Source Plugin creates a source archive and can attach it to the project publication. Configuration usually sits under `build/plugins` in the POM:
 
 ```xml
 <build>
@@ -213,23 +213,23 @@ Maven Source Plugin tạo source archive và có thể attach nó vào project p
 </build>
 ```
 
-Goal `jar-no-fork` tạo Sources JAR và attach vào project để các phase publish như `install` hoặc `deploy` có thể xử lý cùng artifact chính. Có thể chạy goal trực tiếp hoặc theo lifecycle đã cấu hình:
+The `jar-no-fork` goal creates the Sources JAR and attaches it to the project so publish phases like `install` or `deploy` handle it alongside the primary artifact. You can run the goal directly or via the configured lifecycle:
 
 ```bash
 ./mvnw clean package
 ```
 
-Sau build, kiểm tra thư mục `target/` để xác nhận có file `*-sources.jar`. Tên và thời điểm tạo phụ thuộc plugin configuration và lifecycle execution.
+After building, inspect `target/` to confirm a `*-sources.jar` file exists. Exact timing and naming depend on plugin configuration and lifecycle execution.
 
-### 5.1. Đưa generated source vào Sources JAR
+### 5.1. Including Generated Sources in the Sources JAR
 
-Nếu project có source được sinh bởi annotation processor hoặc code generator, hãy xác nhận source root đó đã được đăng ký với Maven project/compiler plugin. Source Plugin có các tùy chọn cấu hình để xử lý source roots được thêm trong build. Cách tích hợp cụ thể phụ thuộc generator và plugin version.
+If the project has sources generated by annotation processors or code generators, confirm those source roots are registered with the Maven project/compiler plugin. The Source Plugin has options for processing source roots added during the build. Exact integration depends on the generator and plugin version.
 
-Không nên copy thủ công mọi thư mục `target/generated-sources` vào source archive. Chỉ đưa những source thuộc API/implementation mà dự án có chủ đích phát hành, tránh file trung gian hoặc source được sinh cho mục đích nội bộ.
+Do not manually copy all `target/generated-sources` folders into the source archive. Include only sources belonging to APIs/implementations the project intends to release, avoiding intermediate files or internal-only generated sources.
 
-## 6. Maven: tạo Javadoc JAR
+## 6. Maven: Creating a Javadoc JAR
 
-Maven Javadoc Plugin tạo tài liệu HTML và có goal `jar` để đóng gói tài liệu thành Javadoc JAR. Ví dụ:
+The Maven Javadoc Plugin generates HTML documentation and provides the `jar` goal to package it into a Javadoc JAR. Example:
 
 ```xml
 <build>
@@ -251,32 +251,32 @@ Maven Javadoc Plugin tạo tài liệu HTML và có goal `jar` để đóng gói
 </build>
 ```
 
-Khi chạy lifecycle package phù hợp, plugin tạo HTML, đóng gói và attach classifier `javadoc`. Có thể chạy:
+When the matching package lifecycle runs, the plugin generates HTML, packages it, and attaches the `javadoc` classifier. You can run:
 
 ```bash
 ./mvnw clean package
 ```
 
-Hoặc gọi goal Javadoc trực tiếp trong giai đoạn phát triển:
+or invoke the Javadoc goal directly during development:
 
 ```bash
 ./mvnw javadoc:javadoc
 ```
 
-Goal `javadoc:javadoc` tạo tài liệu trong output directory nhưng không nhất thiết attach Javadoc JAR để publish. Muốn phát hành classifier `javadoc`, dùng goal `javadoc:jar` hoặc execution tương ứng.
+The `javadoc:javadoc` goal builds documentation in the output directory without necessarily attaching a Javadoc JAR for publishing. To release the `javadoc` classifier, use `javadoc:jar` or the corresponding execution.
 
-### 6.1. Cấu hình Javadoc cho API phức tạp
+### 6.1. Configuring Javadoc for Complex APIs
 
-Một số dự án cần cấu hình thêm:
+Some projects require extra configuration:
 
-- `source` hoặc `release` phù hợp với phiên bản Java.
-- `links` đến Javadoc của Java platform hoặc dependency.
-- `doclint` để kiểm tra cú pháp và nội dung documentation.
-- `failOnError`/`failOnWarnings` theo chính sách chất lượng của dự án.
-- Include/exclude package hoặc source file.
-- Encoding của source và tài liệu.
+- `source` or `release` matching the Java version.
+- `links` to Java platform or dependency Javadocs.
+- `doclint` to check documentation syntax and completeness.
+- `failOnError`/`failOnWarnings` per project quality policy.
+- Including/excluding packages or source files.
+- Source and documentation encoding.
 
-Ví dụ cấu hình rút gọn:
+Condensed configuration example:
 
 ```xml
 <configuration>
@@ -289,25 +289,25 @@ Ví dụ cấu hình rút gọn:
 </configuration>
 ```
 
-Tên parameter và cách truyền vào Javadoc tool phụ thuộc phiên bản Maven Javadoc Plugin. Khi nâng JDK, cần kiểm tra plugin có hỗ trợ JDK đó và các tùy chọn doclint có còn phù hợp không.
+Parameter names and how they pass to the Javadoc tool depend on the Maven Javadoc Plugin version. When upgrading JDKs, verify plugin compatibility with that JDK and whether doclint options remain valid.
 
-### 6.2. Javadoc lỗi do comment hoặc dependency
+### 6.2. Javadoc Failures from Comments or Dependencies
 
-Javadoc có thể thất bại dù compile thành công, ví dụ:
+Javadoc can fail even when compilation succeeds, for example:
 
-- Link đến kiểu không tồn tại hoặc không nằm trong doclet classpath.
-- Tag `@param` không khớp tên tham số.
-- HTML trong comment không hợp lệ.
-- Javadoc tool không truy cập được tài liệu external link.
-- Module/package không được chọn đúng khi chạy Javadoc.
+- Linking to a nonexistent type or one absent from the doclet classpath.
+- A `@param` tag not matching parameter names.
+- Invalid HTML inside comments.
+- The Javadoc tool failing to reach an external link's docs.
+- Modules/packages not selected properly when Javadoc runs.
 
-Nên xử lý warning/error theo chính sách của dự án. Nếu tạm thời phải bỏ qua một số lỗi do dependency bên ngoài, hãy cấu hình có mục đích và giữ tài liệu API của chính thư viện ở trạng thái rõ ràng.
+Handle warnings/errors according to project policy. If certain errors from external dependencies must be temporarily suppressed, configure exclusions purposefully while keeping your library's own API documentation clean.
 
-## 7. Gradle: tạo Sources JAR
+## 7. Gradle: Creating a Sources JAR
 
-Gradle Java plugin có thể tạo Sources JAR bằng `withSourcesJar()`. Khi bật, plugin đăng ký task `sourcesJar` và thêm source artifact vào outgoing variants/publication của Java component.
+The Gradle Java plugin can build a Sources JAR via `withSourcesJar()`. When enabled, the plugin registers a `sourcesJar` task and adds the source artifact to the Java component's outgoing variants/publication.
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ```kotlin
 plugins {
@@ -331,27 +331,27 @@ publishing {
 }
 ```
 
-Gradle tạo task `sourcesJar`. Chạy:
+Gradle registers the `sourcesJar` task. Run:
 
 ```bash
 ./gradlew sourcesJar
 ```
 
-hoặc:
+or:
 
 ```bash
 ./gradlew build
 ```
 
-File thường xuất hiện trong `build/libs/` với classifier `sources`, ví dụ `project-1.4.0-sources.jar`.
+The file typically appears in `build/libs/` with the `sources` classifier, e.g. `project-1.4.0-sources.jar`.
 
-`withSourcesJar()` lấy source từ source set chính theo cấu hình Java plugin. Nếu có generated source hoặc source directory bổ sung, hãy đăng ký chúng vào đúng source set để artifact phản ánh nội dung mong muốn.
+`withSourcesJar()` reads sources from the main source set per Java plugin configuration. If there are generated sources or additional source directories, register them with the appropriate source set so the artifact reflects intended contents.
 
-## 8. Gradle: tạo Javadoc JAR
+## 8. Gradle: Creating a Javadoc JAR
 
-Gradle Java plugin có thể tạo Javadoc JAR bằng `withJavadocJar()`. Tùy chọn này đăng ký task `javadocJar` và gắn tài liệu Javadoc vào outgoing Java component.
+The Gradle Java plugin can build a Javadoc JAR via `withJavadocJar()`. This option registers a `javadocJar` task and attaches Javadoc documentation to the outgoing Java component.
 
-Ví dụ:
+Example:
 
 ```kotlin
 plugins {
@@ -373,18 +373,18 @@ publishing {
 }
 ```
 
-Các task liên quan:
+Related tasks:
 
 ```bash
 ./gradlew javadoc
 ./gradlew javadocJar
 ```
 
-Task `javadoc` tạo HTML trong build output; `javadocJar` đóng gói HTML thành archive có classifier `javadoc`. Nếu chỉ cần publish tài liệu, cần bảo đảm `withJavadocJar()` hoặc cấu hình publication tương đương đã được bật.
+The `javadoc` task generates HTML in the build output; `javadocJar` packages the HTML into an archive with the `javadoc` classifier. If you want to publish documentation, ensure `withJavadocJar()` or an equivalent publication setting is enabled.
 
-### 8.1. Cấu hình Javadoc task
+### 8.1. Configuring the Javadoc Task
 
-Có thể cấu hình task Javadoc để điều chỉnh encoding, source level, links và doclint:
+You can configure the `Javadoc` task to adjust encoding, source level, links, and doclint:
 
 ```kotlin
 tasks.withType<Javadoc>().configureEach {
@@ -396,53 +396,53 @@ tasks.withType<Javadoc>().configureEach {
 }
 ```
 
-Ví dụ minh họa cách cấu hình Javadoc task bằng Kotlin DSL. Cần import các type tương ứng hoặc để build script dùng API được Gradle cung cấp; tùy chọn doclet có thể khác theo JDK. Nên kiểm tra tài liệu Javadoc tool của phiên bản JDK mục tiêu.
+This example demonstrates configuring the `Javadoc` task using Kotlin DSL. Import the relevant types or use the APIs exposed by Gradle; doclet options may vary by JDK. Consult the Javadoc tool documentation for your target JDK version.
 
-## 9. Phát hành Sources/Javadoc cùng publication
+## 9. Publishing Sources/Javadoc Alongside the Publication
 
-Tạo file trong `build/libs/` hoặc `target/` chưa đồng nghĩa artifact đã được publish. Build phải gắn artifact vào publication hoặc cấu hình deploy để repository nhận chúng.
+Creating files in `build/libs/` or `target/` does not automatically mean those artifacts are published. The build must attach the artifacts to a publication or configure deployment so the repository receives them.
 
 ### 9.1. Maven
 
-Khi Source Plugin và Javadoc Plugin attach classifier vào Maven project, các phase `install` và `deploy` có thể cài/publish artifact bổ trợ cùng artifact chính:
+When the Source Plugin and Javadoc Plugin attach classifiers to the Maven project, `install` and `deploy` phases can install/publish auxiliary artifacts alongside the primary artifact:
 
 ```bash
-# Cài vào local repository để thử nghiệm
+# Install into local repository for testing
 ./mvnw clean install
 
-# Publish lên remote repository đã cấu hình
+# Publish to the configured remote repository
 ./mvnw clean deploy
 ```
 
-Thông thường repository sẽ nhận JAR chính, POM, Sources JAR và Javadoc JAR nếu các execution tương ứng chạy thành công. Nếu plugin chỉ tạo file mà không attach artifact, file có thể nằm trong `target/` nhưng không được deploy.
+Normally the repository receives the primary JAR, POM, Sources JAR, and Javadoc JAR if their corresponding executions ran cleanly. If a plugin creates a file without attaching the artifact, the file may sit in `target/` without being deployed.
 
 ### 9.2. Gradle
 
-Khi dùng `maven-publish` và `from(components["java"])`, Java component có thể mang theo binary, sources và Javadoc variants đã được bật bằng `withSourcesJar()`/`withJavadocJar()`.
+When using `maven-publish` and `from(components["java"])`, the Java component carries binary, sources, and Javadoc variants enabled by `withSourcesJar()`/`withJavadocJar()`.
 
-Publish vào Maven Local:
+Publish to Maven Local:
 
 ```bash
 ./gradlew publishToMavenLocal
 ```
 
-Publish lên repository được cấu hình:
+Publish to the configured repository:
 
 ```bash
 ./gradlew publish
 ```
 
-Các task cụ thể có thể có tên theo publication và repository, ví dụ `publishMavenJavaPublicationToCompanyRepository`. Dùng `./gradlew tasks --all` để xem task thực tế.
+Specific task names depend on publication and repository names, such as `publishMavenJavaPublicationToCompanyRepository`. Use `./gradlew tasks --all` to inspect exact task names.
 
-Khi publication được tạo thủ công thay vì `from(components["java"])`, cần khai báo các artifact bổ trợ rõ ràng. Nếu không, `sourcesJar` hoặc `javadocJar` có thể được tạo nhưng không xuất hiện trong repository.
+When a publication is constructed manually instead of `from(components["java"])`, declare auxiliary artifacts explicitly. Otherwise `sourcesJar` or `javadocJar` may be built yet never appear in the repository.
 
-## 10. Test JAR và test fixtures
+## 10. Test JARs and Test Fixtures
 
-Một số thư viện muốn chia sẻ test utilities giữa nhiều module, chẳng hạn fixture tạo dữ liệu, mock server hoặc helper kiểm thử. Có thể phát hành test JAR riêng, nhưng cần tránh đưa test-only class vào artifact production.
+Some libraries want to share test utilities across modules, such as data-building fixtures, mock servers, or test helpers. You can release a separate test JAR, while avoiding putting test-only classes into production artifacts.
 
-### 10.1. Maven test JAR
+### 10.1. Maven Test JAR
 
-Maven JAR Plugin cung cấp goal `test-jar` để đóng gói test classes thành artifact classifier `tests`:
+The Maven JAR Plugin provides the `test-jar` goal to package test classes as an artifact with the `tests` classifier:
 
 ```xml
 <plugin>
@@ -459,7 +459,7 @@ Maven JAR Plugin cung cấp goal `test-jar` để đóng gói test classes thàn
 </plugin>
 ```
 
-Consumer có thể khai báo artifact test với type/classifier tương ứng:
+Consumers can declare the test artifact using the matching type/classifier:
 
 ```xml
 <dependency>
@@ -472,11 +472,11 @@ Consumer có thể khai báo artifact test với type/classifier tương ứng:
 </dependency>
 ```
 
-Test JAR thường chỉ được dùng trong test scope. Consumer vẫn cần khai báo dependency production cần thiết; không nên giả định test JAR tự mang theo đầy đủ dependency runtime của thư viện.
+Test JARs are normally used only in `test` scope. Consumers still must declare needed production dependencies; do not assume a test JAR carries all runtime dependencies of the library.
 
-### 10.2. Gradle test fixtures
+### 10.2. Gradle Test Fixtures
 
-Gradle có Java Test Fixtures plugin để tổ chức test utility như một source set riêng:
+Gradle provides the Java Test Fixtures plugin to organize test utilities as a dedicated source set:
 
 ```kotlin
 plugins {
@@ -485,14 +485,14 @@ plugins {
 }
 ```
 
-Test fixtures thường được đặt trong:
+Test fixtures usually reside in:
 
 ```text
 src/testFixtures/java/
 src/testFixtures/resources/
 ```
 
-Module khác có thể dùng fixture qua cấu hình dependency phù hợp, ví dụ:
+Other modules can consume fixtures via the matching dependency helper, for example:
 
 ```kotlin
 dependencies {
@@ -500,20 +500,20 @@ dependencies {
 }
 ```
 
-Test Fixtures plugin tạo variant riêng cho fixture và hỗ trợ publish/consume theo metadata Gradle. Nếu publish ra Maven repository cho consumer Maven, cần hiểu cách variant được biểu diễn bằng classifier/metadata và xác nhận tương thích với consumer. Test fixtures là API hỗ trợ test, không phải API production mặc định.
+The Test Fixtures plugin creates a distinct variant for fixtures and supports publishing/consuming through Gradle metadata. When publishing to a Maven repository for Maven consumers, understand how the variant maps to classifiers/metadata and confirm consumer compatibility. Test fixtures are test-support APIs, not default production APIs.
 
-## 11. Distribution archive: ZIP và TAR
+## 11. Distribution Archives: ZIP and TAR
 
-Ngoài JAR, ứng dụng có thể cần một gói phân phối gồm:
+Beyond JARs, an application may need a distribution bundle containing:
 
-- JAR ứng dụng.
-- Các dependency runtime trong thư mục `lib/`.
-- Script khởi chạy.
-- File cấu hình mẫu.
-- README, license và notice.
-- File hỗ trợ vận hành hoặc migration.
+- The application JAR.
+- Runtime dependencies inside a `lib/` directory.
+- Launch scripts.
+- Sample configuration files.
+- README, license, and notices.
+- Operational or migration helper files.
 
-Một distribution có thể có cấu trúc:
+A distribution might have the layout:
 
 ```text
 order-service-1.4.0/
@@ -531,11 +531,11 @@ order-service-1.4.0/
 └── NOTICE
 ```
 
-Archive phân phối thường được phát hành dưới dạng `.zip` hoặc `.tar.gz`. Nó khác JAR: archive có thể chứa nhiều file và script, trong khi JAR là package Java có cấu trúc/metadata riêng.
+Distribution archives are normally published as `.zip` or `.tar.gz`. They differ from JARs: an archive can contain arbitrary files and scripts, whereas a JAR is a Java package with specific structure/metadata.
 
-### 11.1. Gradle Application plugin và Distribution plugin
+### 11.1. Gradle Application Plugin and Distribution Plugin
 
-Gradle Application plugin có thể tạo distribution gồm application JAR, runtime dependencies và script launcher:
+Gradle's Application plugin can build a distribution containing the application JAR, runtime dependencies, and launcher scripts:
 
 ```kotlin
 plugins {
@@ -547,7 +547,7 @@ application {
 }
 ```
 
-Các task thường gặp:
+Common tasks:
 
 ```bash
 ./gradlew installDist
@@ -555,9 +555,9 @@ Các task thường gặp:
 ./gradlew distTar
 ```
 
-`installDist` tạo cấu trúc distribution trong build directory; `distZip` và `distTar` tạo archive tương ứng. Nội dung được lấy từ application distribution conventions và có thể tùy chỉnh qua `distributions`.
+`installDist` builds the distribution layout inside the build directory; `distZip` and `distTar` create the corresponding archives. Contents follow application distribution conventions and can be customized via `distributions`.
 
-Ví dụ thêm file tài liệu:
+Example adding documentation files:
 
 ```kotlin
 distributions {
@@ -573,11 +573,11 @@ distributions {
 }
 ```
 
-Không nên đưa cấu hình chứa secret hoặc file chỉ dành cho máy developer vào distribution. Hãy đóng gói file mẫu và để môi trường triển khai cung cấp giá trị thực.
+Never place configuration containing secrets or developer-machine-only files into a distribution. Package sample files and let the deployment environment supply real values.
 
 ### 11.2. Maven Assembly Plugin
 
-Maven Assembly Plugin có thể tạo archive ZIP/TAR theo descriptor. Ví dụ một assembly descriptor có thể quy định:
+The Maven Assembly Plugin can build ZIP/TAR archives from a descriptor. For instance, an assembly descriptor might specify:
 
 ```xml
 <assembly xmlns="http://maven.apache.org/ASSEMBLY/2.2.0">
@@ -602,34 +602,34 @@ Maven Assembly Plugin có thể tạo archive ZIP/TAR theo descriptor. Ví dụ 
 </assembly>
 ```
 
-Descriptor đầy đủ còn có thể cấu hình file mode, include/exclude, output name và dependency filtering. Chỉ đưa dependency runtime cần thiết vào archive; không copy test dependency hoặc build-time processor nếu ứng dụng không dùng chúng lúc chạy.
+A full descriptor can also configure file permissions, includes/excludes, output names, and dependency filtering. Include only needed runtime dependencies in the archive; omit test dependencies or build-time processors unless the application uses them at runtime.
 
-## 12. SBOM: danh sách thành phần phần mềm
+## 12. SBOM: Software Bill of Materials
 
-SBOM (Software Bill of Materials) là tài liệu có cấu trúc liệt kê các thành phần phần mềm trong một sản phẩm. SBOM có thể ghi nhận:
+An SBOM (Software Bill of Materials) is a structured document listing the software components inside a product. An SBOM can record:
 
-- Tên và version của dependency.
-- Package URL (purl) hoặc định danh package.
-- Nhà cung cấp và thông tin nguồn nếu có.
-- Quan hệ dependency giữa các thành phần.
-- License và thông tin bản quyền khi được xác định.
-- Hash hoặc thông tin xác minh artifact nếu công cụ hỗ trợ.
+- Component names and versions.
+- Package URLs (`purl`) or package identifiers.
+- Suppliers and origin info where available.
+- Dependency relationships among components.
+- Licenses and copyright info when identified.
+- Hashes or artifact verification info if supported by tooling.
 
-Các định dạng thường gặp gồm CycloneDX và SPDX. SBOM có thể được phát hành như một file JSON/XML riêng, đính kèm vào release hoặc lưu trong hệ thống quản lý artifact/security.
+Common formats include CycloneDX and SPDX. An SBOM can be released as a separate JSON/XML file, attached to the release, or stored in an artifact/security management system.
 
-SBOM không phải Javadoc và cũng không phải dependency tree đơn thuần. Nó phục vụ khả năng kiểm kê thành phần, đánh giá lỗ hổng, license và truy xuất nguồn gốc. SBOM cần được tạo từ dependency graph và artifact thực tế của đúng release; nếu chỉ lấy khai báo dependency trực tiếp, nó có thể thiếu dependency bắc cầu.
+An SBOM is neither Javadoc nor a plain dependency tree. It serves component inventory, vulnerability assessment, license tracking, and provenance traceability. Generate SBOMs from the actual resolved dependency graph and artifacts of that exact release; relying only on direct dependency declarations can miss transitive dependencies.
 
-Trong Maven/Gradle, có thể dùng plugin hoặc công cụ chuyên dụng để tạo SBOM trong CI. Nên lưu SBOM cùng version với artifact chính và xác định rõ nó mô tả build variant, profile hoặc platform nào.
+In Maven/Gradle, plugins or dedicated tools can generate SBOMs in CI. Store the SBOM alongside the same version as the primary artifact and clarify which build variant, profile, or platform it describes.
 
-## 13. Checksum và chữ ký artifact
+## 13. Artifact Checksums and Signatures
 
-Checksum và chữ ký đều có thể được phát hành kèm artifact, nhưng phục vụ các mục tiêu khác nhau.
+Checksums and signatures may both accompany artifacts, yet serve distinct goals.
 
-### 13.1. Checksum
+### 13.1. Checksums
 
-Checksum là digest tính từ nội dung file, thường dùng SHA-256 hoặc SHA-512. Consumer tải artifact và tính lại digest để kiểm tra file có bị thay đổi hoặc hỏng trong quá trình truyền hay không.
+A checksum is a digest computed from file contents, commonly SHA-256 or SHA-512. Consumers download the artifact and recompute the digest to verify the file was not altered or corrupted in transit.
 
-Ví dụ tạo SHA-256:
+Examples generating SHA-256:
 
 ```bash
 # Linux
@@ -642,37 +642,37 @@ shasum -a 256 customer-model-1.4.0.jar
 Get-FileHash customer-model-1.4.0.jar -Algorithm SHA256
 ```
 
-Checksum chỉ xác nhận nội dung khớp với digest được đối chiếu. Nếu attacker có thể thay cả artifact và file checksum ở cùng nơi mà không có cơ chế xác thực, checksum đơn thuần không chứng minh publisher đáng tin cậy.
+A checksum only confirms contents match the compared digest. If an attacker can replace both the artifact and the checksum file at the same unauthenticated location, a checksum alone does not prove a trusted publisher.
 
-### 13.2. Chữ ký số
+### 13.2. Digital Signatures
 
-Chữ ký số gắn nội dung artifact với khóa ký của publisher. Với JAR, JDK cung cấp công cụ `jarsigner` để ký và xác minh archive. Một số repository/pipeline còn dùng detached signature, chẳng hạn file `.asc` được tạo bằng hệ thống ký phù hợp.
+A digital signature binds artifact contents to the publisher's signing key. For JARs, the JDK provides `jarsigner` to sign and verify archives. Some repositories/pipelines also use detached signatures, such as `.asc` files produced by a compatible signing system.
 
-Consumer cần xác minh chữ ký và tin cậy public key/certificate theo chính sách. Chỉ thấy file chữ ký bên cạnh JAR không có nghĩa artifact đã được xác minh.
+Consumers must verify the signature and trust the public key/certificate according to policy. Seeing a signature file next to a JAR does not by itself mean the artifact was verified.
 
-Không commit private key hoặc password keystore vào source repository. CI release nên lấy khóa từ secret manager/HSM hoặc cơ chế bảo vệ khóa của tổ chức, giới hạn quyền ký và ghi nhận audit.
+Never commit private keys or keystore passwords into a source repository. Release CI should retrieve keys from a secret manager/HSM or organizational key-protection system, restrict signing permissions, and keep audit logs.
 
-## 14. Metadata publication: POM và Gradle Module Metadata
+## 14. Publication Metadata: POM and Gradle Module Metadata
 
-Artifact repository thường lưu metadata đi kèm binary để build tool biết cách sử dụng artifact.
+Artifact repositories store metadata alongside binaries so build tools know how to consume artifacts.
 
-**Maven POM** mô tả tọa độ, dependency, scope, packaging và một số metadata khác. Khi publish Sources/Javadoc JAR bằng classifier, Maven consumer có thể tải các file đó theo tọa độ/variant tương ứng.
+**Maven POM** describes coordinates, dependencies, scopes, packaging, and other metadata. When Sources/Javadoc JARs are published with classifiers, Maven consumers can fetch those files via the corresponding coordinates/variants.
 
-**Gradle Module Metadata** thường có phần mở rộng `.module`, mô tả variants, capabilities, attributes và dependency theo mô hình Gradle. Nó có thể biểu diễn nhiều variant chính xác hơn POM Maven truyền thống.
+**Gradle Module Metadata** typically has a `.module` extension and describes variants, capabilities, attributes, and dependencies under Gradle's model. It can express multi-variant publications more accurately than traditional Maven POMs.
 
-Một publication Gradle có thể tạo cả POM và Gradle Module Metadata tùy cấu hình/repository. Consumer Gradle có thể sử dụng metadata phù hợp; Maven consumer chủ yếu dựa trên POM và artifact/classifier.
+A Gradle publication can produce both a POM and Gradle Module Metadata depending on configuration/repository. Gradle consumers can leverage rich metadata; Maven consumers primarily rely on POM and artifact/classifier coordinates.
 
-Metadata không thay thế JAR. Nó mô tả cách phân giải và lựa chọn artifact. Nếu metadata khai báo variant hoặc classifier nhưng file tương ứng không được publish, consumer có thể gặp lỗi khi resolve hoặc tải artifact.
+Metadata does not replace JARs. It describes how to resolve and select artifacts. If metadata advertises a variant or classifier whose corresponding file was not published, consumers can fail when resolving or downloading the artifact.
 
-## 15. Maven: kiểm tra và phát hành toàn bộ artifact
+## 15. Maven: Checking and Publishing All Artifacts
 
-Sau khi cấu hình Source Plugin, Javadoc Plugin và các plugin bổ trợ, có thể chạy:
+After configuring the Source Plugin, Javadoc Plugin, and auxiliary plugins, you can run:
 
 ```bash
 ./mvnw clean package
 ```
 
-Liệt kê thư mục output:
+List the output directory:
 
 ```text
 target/
@@ -682,50 +682,50 @@ target/
 └── ...
 ```
 
-Kiểm tra file cụ thể:
+Inspect individual files:
 
 ```bash
 jar --list --file target/customer-model-1.4.0-sources.jar
 jar --list --file target/customer-model-1.4.0-javadoc.jar
 ```
 
-Sau đó publish:
+Then publish:
 
 ```bash
 ./mvnw deploy
 ```
 
-Để release hoàn chỉnh, cần bảo đảm mọi execution attach artifact đã chạy thành công trước phase deploy. Nếu chỉ chạy một goal tạo file thủ công nhưng không attach vào MavenProject, deploy có thể chỉ upload artifact chính và bỏ qua file phụ.
+For a complete release, ensure every artifact-attaching execution ran cleanly before the `deploy` phase. Running a goal manually to generate a file without attaching it to `MavenProject` may result in `deploy` uploading only the primary artifact and skipping auxiliary files.
 
-Với multi-module Maven, mỗi module có thể có artifact chính và artifact phụ riêng. Cần đặt plugin execution ở parent phù hợp hoặc khai báo tại module cần publish, tránh vô tình tạo Javadoc/test artifact cho module không phát hành.
+In multi-module Maven builds, each module can have its own primary and auxiliary artifacts. Place plugin executions in the appropriate parent or declare them on modules meant to be published, avoiding accidental Javadoc/test artifact creation for unpublished modules.
 
-## 16. Gradle: kiểm tra và phát hành toàn bộ artifact
+## 16. Gradle: Checking and Publishing All Artifacts
 
-Với Java plugin, có thể chạy:
+With the Java plugin, you can run:
 
 ```bash
 ./gradlew clean jar sourcesJar javadocJar
 ```
 
-Kiểm tra output trong `build/libs/`. Khi publication dùng `from(components["java"])`, sources/Javadoc variants đã bật có thể được đưa vào Maven publication.
+Check outputs in `build/libs/`. When a publication uses `from(components["java"])`, enabled sources/Javadoc variants can be included in the Maven publication.
 
-Publish thử vào local Maven repository:
+Test-publish to the local Maven repository:
 
 ```bash
 ./gradlew publishToMavenLocal
 ```
 
-Sau đó kiểm tra tọa độ trong:
+Then inspect coordinates under:
 
 ```text
 ~/.m2/repository/<group path>/<artifact>/<version>/
 ```
 
-Khi publish remote, kiểm tra task publication cụ thể, credential và repository endpoint. Không nên suy luận rằng mọi task `jar`, `sourcesJar`, `javadocJar` được chạy thì tất cả file đều tự động xuất hiện trên remote; phải xem publication đã gắn các artifact tương ứng chưa.
+When publishing remotely, check the specific publication task, credentials, and repository endpoint. Do not assume that because `jar`, `sourcesJar`, and `javadocJar` ran, all files automatically appear on the remote; verify that the publication actually includes those artifacts.
 
-## 17. Đồng bộ version và provenance
+## 17. Synchronizing Versions and Provenance
 
-Binary, source, Javadoc, SBOM và distribution archive nên cùng phản ánh một release. Ví dụ:
+The binary, sources, Javadoc, SBOM, and distribution archive should all reflect a single release. For example:
 
 ```text
 Git tag:             customer-model-v1.4.0
@@ -739,98 +739,98 @@ Checksum:            customer-model-1.4.0.jar.sha256
 Signature:           customer-model-1.4.0.jar.asc
 ```
 
-Pipeline nên tạo các artifact từ cùng commit và ghi lại thông tin build như JDK, build tool version, dependency graph, build number và repository destination nếu cần. Điều này giúp consumer xác định binary đang dùng, developer mở đúng source và security team đối chiếu SBOM.
+Pipelines should generate all artifacts from the same commit and record build metadata such as JDK, build tool version, dependency graph, build number, and repository destination if needed. This lets consumers identify the running binary, developers open matching sources, and security teams reconcile SBOMs.
 
-Release version đã publish nên bất biến. Nếu source hoặc Javadoc thay đổi sau khi phát hành, hãy tạo version mới hoặc thực hiện quy trình sửa release được tổ chức cho phép; không âm thầm thay file dưới cùng tọa độ release.
+Published release versions should be immutable. If sources or Javadoc change after release, cut a new version or follow an organization-approved release correction process; never silently replace files under existing release coordinates.
 
-## 18. Reproducible artifacts và thời điểm tạo file
+## 18. Reproducible Artifacts and File Creation Timestamps
 
-Để hai lần build cùng source/configuration tạo artifact có nội dung ổn định, cần kiểm soát các yếu tố ảnh hưởng đến archive:
+For two builds with identical source and configuration to yield consistent or byte-identical artifacts, control factors that affect archives:
 
-- Thứ tự entry trong ZIP/JAR.
-- Timestamp của file entry.
-- Version JDK và build plugin.
-- Encoding và locale.
-- Generated documentation có chứa ngày/giờ hoặc đường dẫn máy hay không.
-- Dependency và plugin được resolve.
-- Thông tin build được ghi vào manifest hoặc metadata.
+- Entry ordering in ZIP/JAR files.
+- File entry timestamps.
+- JDK and build plugin versions.
+- Encoding and locale.
+- Whether generated documentation embeds dates/times or machine paths.
+- Resolved dependencies and plugins.
+- Build metadata written into manifests or metadata files.
 
-Reproducible build không có nghĩa mọi file đều giống byte-for-byte nếu pipeline chủ động thêm timestamp hoặc build ID. Nếu cần tính tái lập, hãy dùng tính năng reproducible archive của build tool/plugin, pin version công cụ và dependency, đồng thời tránh đưa đường dẫn tuyệt đối hoặc dữ liệu môi trường không ổn định vào artifact.
+Reproducibility does not mean every file is byte-for-byte identical if the pipeline intentionally embeds timestamps or build IDs. When reproducibility is needed, enable reproducible archive features of your build tool/plugins, pin tool and dependency versions, and avoid embedding absolute paths or unstable environment data in artifacts.
 
-Sources JAR và Javadoc JAR cũng cần được tạo theo cùng nguyên tắc. Nếu binary reproducible nhưng Javadoc chứa timestamp hiện tại hoặc nguồn link thay đổi theo môi trường, artifact bổ trợ vẫn có thể khác giữa các lần build.
+Sources JARs and Javadoc JARs should follow the same principles. If the binary is reproducible yet Javadoc embeds current timestamps or environment-dependent links, auxiliary artifacts can still differ across builds.
 
-## 19. Những lỗi thường gặp khi phát hành artifact bổ trợ
+## 19. Common Errors When Releasing Auxiliary Artifacts
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| IDE không tải được source | Sources JAR chưa được publish hoặc classifier sai | Kiểm tra `*-sources.jar` và publication |
-| IDE không hiển thị API docs | Javadoc JAR thiếu hoặc Javadoc goal chỉ tạo HTML local | Dùng goal/variant attach Javadoc JAR và publish |
-| Source không khớp bytecode | Sources JAR tạo từ commit/version khác | Tạo mọi artifact từ cùng checkout/release |
-| Javadoc build thất bại | Comment/tag/HTML/link/module configuration không hợp lệ | Xem log Javadoc, doclint và external links |
-| File có trong `target/` nhưng không có remote repository | Artifact chưa được attach hoặc publication không include | Kiểm tra Maven execution/Gradle publication components |
-| Test JAR không được consumer resolve | Sai classifier/type hoặc chưa publish artifact | Kiểm tra tọa độ dependency và repository content |
-| Distribution thiếu dependency | Archive descriptor chỉ lấy JAR chính hoặc sai scope | Kiểm tra runtime dependency set và nội dung ZIP/TAR |
-| SBOM không khớp artifact | Tạo từ graph khác profile/variant hoặc thời điểm khác | Tạo SBOM từ đúng release build và ghi metadata version |
-| Checksum không khớp | File bị thay đổi sau khi tính digest hoặc tải sai | Tính lại từ artifact cuối cùng sau mọi bước đóng gói/ký |
-| Chữ ký không hợp lệ | Archive bị sửa sau khi ký hoặc key/certificate không đúng | Ký sau cùng và xác minh trên file phát hành cuối |
+| IDE fails to download sources | Sources JAR not published or wrong classifier | Check `*-sources.jar` and publication |
+| IDE shows no API docs | Javadoc JAR missing or Javadoc goal only wrote local HTML | Use goal/variant that attaches Javadoc JAR and publish |
+| Source mismatches bytecode | Sources JAR built from different commit/version | Build all artifacts from the same checkout/release |
+| Javadoc build fails | Invalid comment/tag/HTML/link/module configuration | Check Javadoc logs, doclint, and external links |
+| File exists in `target/` yet missing from remote repository | Artifact not attached or publication omitted it | Check Maven executions / Gradle publication components |
+| Consumer fails to resolve test JAR | Wrong classifier/type or artifact not published | Check dependency coordinates and repository contents |
+| Distribution lacks dependencies | Archive descriptor grabbed only main JAR or wrong scope | Check runtime dependency set and ZIP/TAR contents |
+| SBOM mismatches artifact | Generated from different profile/variant or timing | Generate SBOM from exact release build and record version metadata |
+| Checksum mismatch | File modified after computing digest or corrupted download | Recompute from final artifact after all packaging/signing steps |
+| Invalid signature | Archive modified after signing or wrong key/certificate | Sign last and verify against the final released file |
 
-## 20. Quy trình release gợi ý
+## 20. Suggested Release Workflow
 
-Một pipeline phát hành thư viện Java có thể thực hiện theo thứ tự:
+A Java library release pipeline can run in this order:
 
 ```text
 Checkout release tag / commit
           |
           v
-Thiết lập JDK và build tool đã pin
+Set up pinned JDK and build tool
           |
           v
-Resolve dependency và build sạch
+Resolve dependencies and clean build
           |
           v
-Compile + test + kiểm tra chất lượng
+Compile + test + quality checks
           |
           v
-Tạo JAR/WAR chính
+Build primary JAR/WAR
           |
-          +--> Tạo Sources JAR
+          +--> Build Sources JAR
           |
-          +--> Tạo Javadoc JAR
+          +--> Build Javadoc JAR
           |
-          +--> Tạo test artifact nếu cần
+          +--> Build test artifact if needed
           |
-          +--> Tạo distribution archive nếu cần
+          +--> Build distribution archive if needed
           |
-          +--> Tạo SBOM/provenance nếu quy trình yêu cầu
-          |
-          v
-Kiểm tra nội dung và metadata artifact
+          +--> Generate SBOM/provenance if required by policy
           |
           v
-Tính checksum / ký artifact
+Inspect artifact contents and metadata
           |
           v
-Publish cùng version lên artifact repository
+Compute checksums / sign artifacts
           |
           v
-Ghi release metadata và lưu liên kết tới source commit
+Publish under same version to artifact repository
+          |
+          v
+Record release metadata and link to source commit
 ```
 
-Thứ tự ký và tạo checksum cần tuân theo quy trình của repository/publisher. Nếu một bước làm thay đổi file sau khi checksum hoặc signature đã được tạo, phải tạo lại dữ liệu xác minh cho đúng nội dung cuối cùng.
+The order of signing and checksum generation must follow repository/publisher workflows. If any step alters a file after checksums or signatures were produced, regenerate verification data for the final contents.
 
-Không phải project nào cũng cần mọi artifact. Thư viện public thường có lợi khi phát hành Sources JAR và Javadoc JAR; ứng dụng nội bộ có thể cần distribution ZIP/TAR; pipeline bảo mật có thể yêu cầu SBOM và chữ ký. Chọn artifact dựa trên cách consumer sử dụng sản phẩm.
+Not every project needs every artifact. Public libraries generally benefit from publishing Sources JARs and Javadoc JARs; internal applications may need distribution ZIP/TAR archives; security pipelines may require SBOMs and signatures. Pick artifacts based on how consumers use the product.
 
-## 21. Những điều cần ghi nhớ
+## 21. Key Takeaways
 
-- Artifact chính thường là JAR/WAR; artifact bổ trợ cung cấp source, API docs, test utilities, distribution hoặc thông tin xác minh.
-- Classifier như `sources`, `javadoc`, `tests` phân biệt biến thể cùng GAV; nó không thay thế tọa độ chính.
-- Sources JAR chứa mã nguồn của version đã phát hành, không chứa lịch sử Git và không thay thế source repository.
-- Javadoc JAR chứa HTML được tạo từ Javadoc comments; nó giúp consumer hiểu API mà không cần đọc implementation.
-- Maven Source Plugin và Maven Javadoc Plugin có thể attach artifact phụ để `install`/`deploy` phát hành cùng binary.
-- Gradle Java plugin hỗ trợ `withSourcesJar()` và `withJavadocJar()`; publication cần lấy các variants từ Java component hoặc khai báo artifact rõ ràng.
-- Test JAR/test fixtures phục vụ chia sẻ test code và không nên bị nhầm với API production.
-- Distribution ZIP/TAR có thể chứa application, runtime libraries, launcher, cấu hình mẫu và tài liệu.
-- SBOM, checksum và chữ ký phục vụ kiểm kê, xác minh và truy xuất nguồn gốc; chúng có vai trò khác nhau.
-- Tạo tất cả artifact từ cùng commit/version, kiểm tra publication và giữ release artifact bất biến.
+- Primary artifacts are usually JARs/WARs; auxiliary artifacts supply sources, API docs, test utilities, distributions, or verification data.
+- Classifiers like `sources`, `javadoc`, and `tests` distinguish variants under the same GAV; they do not replace primary coordinates.
+- A Sources JAR holds source code for the released version, contains no Git history, and does not replace a source repository.
+- A Javadoc JAR holds HTML generated from Javadoc comments; it helps consumers understand APIs without reading implementations.
+- Maven Source Plugin and Maven Javadoc Plugin can attach auxiliary artifacts so `install`/`deploy` release them alongside the binary.
+- Gradle's Java plugin supports `withSourcesJar()` and `withJavadocJar()`; publications must pull variants from the Java component or declare artifacts explicitly.
+- Test JARs/test fixtures share test code and must not be confused with production APIs.
+- Distribution ZIP/TAR bundles can hold the application, runtime libraries, launchers, sample configuration, and documentation.
+- SBOMs, checksums, and signatures serve inventory, verification, and provenance; each has a distinct role.
+- Build all artifacts from the same commit/version, inspect publications, and keep release artifacts immutable.
 
-Khi chuẩn bị phát hành một thư viện Java, hãy xác định consumer cần binary, source, tài liệu API hay cả gói phân phối. Cấu hình build để tạo đúng artifact, gắn chúng vào cùng publication và publish từ một checkout/version duy nhất. Nhờ vậy, developer có thể debug bằng source tương ứng, tích hợp bằng Javadoc chính xác và hệ thống vận hành có đủ metadata để xác minh cũng như truy xuất nguồn gốc bản phát hành.
+When preparing to release a Java library, identify whether consumers need binaries, sources, API docs, or distribution bundles as well. Configure the build to generate the right artifacts, attach them to the same publication, and publish from a single checkout/version. That ensures developers can debug with matching sources, integrate using accurate Javadoc, and operations have complete metadata to verify and trace the release.

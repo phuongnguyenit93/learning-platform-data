@@ -1,16 +1,16 @@
-# Đồng bộ các thư viện cần đi cùng một bộ phiên bản
+# Aligning Libraries That Must Move Together as a Version Set
 
-Một ứng dụng Java thường dùng nhiều thư viện thuộc cùng một hệ sinh thái. Ví dụ, Jackson có các module để xử lý JSON, YAML và kiểu dữ liệu Java 8; Spring có nhiều module phục vụ context, web, transaction và dữ liệu; Netty cũng được chia thành nhiều artifact. Các module này thường được phát hành theo một dòng phiên bản tương thích với nhau.
+A Java application often uses multiple libraries belonging to the same ecosystem. For example, Jackson has modules for JSON, YAML, and Java 8 data types; Spring has many modules for context, web, transactions, and data; Netty is also split into multiple artifacts. These modules are typically released together along a mutually compatible version line.
 
-Nếu mỗi module được khai báo phiên bản riêng ở nhiều nơi, dự án có thể vô tình kết hợp những phiên bản không được thiết kế để dùng cùng nhau. Build vẫn có thể biên dịch, nhưng khi chạy có thể gặp `NoSuchMethodError`, `NoClassDefFoundError`, lỗi `ClassCastException` hoặc hành vi không tương thích. Khi nâng cấp, nhóm cũng phải tìm và sửa nhiều dòng cấu hình.
+If each module is declared with its own version in multiple places, a project can inadvertently combine versions that were never designed to work together. The build may still compile, yet at runtime it can hit `NoSuchMethodError`, `NoClassDefFoundError`, `ClassCastException`, or incompatible behavior. When upgrading, the team must also find and edit many configuration lines.
 
-Để giải quyết vấn đề đó, build tool hỗ trợ cơ chế quản lý một **bộ phiên bản thống nhất**. Trong Gradle, cơ chế quan trọng là *platform* và *BOM*. Trong Maven, cơ chế tương ứng là *Bill of Materials* được nhập qua `dependencyManagement`. Các cơ chế này cho phép một nơi định nghĩa phiên bản của nhiều thư viện có liên quan để các module trong dự án cùng sử dụng một bộ phiên bản.
+To solve that problem, build tools support mechanisms for managing a **unified version set**. In Gradle, the key mechanisms are *platforms* and *BOMs*. In Maven, the corresponding mechanism is a *Bill of Materials* imported via `dependencyManagement`. These mechanisms allow defining the versions of multiple related libraries in one place so modules across the project share a consistent version set.
 
-## 1. Vì sao các thư viện cần được đồng bộ phiên bản?
+## 1. Why do libraries need version alignment?
 
-Một thư viện lớn thường được chia thành nhiều artifact nhỏ. Mỗi artifact có thể được phát hành độc lập về mặt đóng gói, nhưng vẫn phụ thuộc vào API hoặc implementation của những artifact cùng dòng.
+A large library is often split into smaller artifacts. Each artifact may be packaged and published independently, yet still depend on APIs or implementations of sibling artifacts from the same release line.
 
-Ví dụ, ứng dụng dùng hai module Jackson:
+For example, an application uses two Jackson modules:
 
 ```text
 application
@@ -20,9 +20,9 @@ application
    +----> jackson-datatype-jsr310
 ```
 
-`jackson-databind` cung cấp chức năng ánh xạ dữ liệu JSON sang object Java. `jackson-datatype-jsr310` bổ sung hỗ trợ cho các kiểu ngày giờ như `LocalDate` và `LocalDateTime`. Hai module có thể cần các API nội bộ hoặc API chung tương thích nhau.
+`jackson-databind` provides JSON-to-Java object mapping. `jackson-datatype-jsr310` adds support for date/time types such as `LocalDate` and `LocalDateTime`. The two modules may require compatible internal or shared APIs.
 
-Nếu cấu hình thành:
+If configured as:
 
 ```groovy
 dependencies {
@@ -31,23 +31,23 @@ dependencies {
 }
 ```
 
-thì dự án đang yêu cầu hai module thuộc hai phiên bản khác nhau. Có thể chúng vẫn hoạt động trong một số trường hợp, nhưng nhóm đang tự chịu rủi ro tương thích và phải kiểm tra từng cặp phiên bản.
+then the project is requesting two modules from two different versions. They might still work in some cases, yet the team is taking on compatibility risk and must verify each version pair manually.
 
-Khi thư viện phát hành BOM hoặc platform, nhà cung cấp đã công bố một tập phiên bản được kiểm thử hoặc quản lý cùng nhau. Dự án có thể sử dụng bộ đó thay vì tự chọn từng phiên bản.
+When a library publishes a BOM or platform, the vendor has published a set of versions tested or managed together. A project can adopt that set instead of picking individual versions by hand.
 
-### Những lợi ích của đồng bộ phiên bản
+### Benefits of version alignment
 
-- **Tương thích:** các module trong cùng hệ sinh thái dùng phiên bản được thiết kế để phối hợp.
-- **Nâng cấp tập trung:** thay đổi bộ phiên bản tại một điểm thay vì sửa nhiều module.
-- **Ít xung đột hơn:** dependency bắc cầu được quản lý theo các constraint của platform/BOM.
-- **Dễ xem xét:** người đọc build file biết dự án đang theo release train hoặc BOM nào.
-- **Tái lập build:** kết hợp bộ phiên bản rõ ràng với dependency locking giúp các lần build chọn cùng graph đã được ghi nhận.
+- **Compatibility:** modules within the same ecosystem use versions designed to work together.
+- **Centralized upgrades:** change the version set in one place instead of editing multiple modules.
+- **Fewer conflicts:** transitive dependencies are governed by the platform/BOM constraints.
+- **Easier review:** readers of the build file see which release train or BOM the project follows.
+- **Build reproducibility:** combining an explicit version set with dependency locking ensures builds select the recorded graph.
 
-## 2. BOM là gì?
+## 2. What is a BOM?
 
-BOM là viết tắt của *Bill of Materials*. Trong hệ sinh thái Maven, BOM thường là một artifact có packaging `pom`, chủ yếu chứa phần `dependencyManagement` để quy định version và metadata cho các dependency liên quan.
+BOM stands for *Bill of Materials*. In the Maven ecosystem, a BOM is typically an artifact with `pom` packaging whose primary content is a `dependencyManagement` section specifying versions and metadata for related dependencies.
 
-Một BOM có thể quản lý nhiều artifact:
+A BOM can manage many artifacts:
 
 ```text
 jackson-bom:2.17.2
@@ -61,13 +61,13 @@ jackson-bom:2.17.2
     +---- jackson-datatype-jsr310:2.17.2
 ```
 
-BOM tập trung thông tin phiên bản. Nó không nhất thiết tự thêm tất cả artifact vào ứng dụng. Module vẫn khai báo những thư viện mà mã nguồn thực sự sử dụng; BOM giúp build tool biết nên dùng phiên bản nào cho các artifact được BOM quản lý.
+A BOM centralizes version information. It does not automatically add all artifacts to the application. Modules still declare the libraries their source code actually uses; the BOM tells the build tool which versions to select for BOM-managed artifacts.
 
-Điểm này rất quan trọng: **quản lý phiên bản và thêm dependency là hai việc khác nhau**. Import BOM không có nghĩa ứng dụng tự động nhận tất cả thư viện trong BOM vào classpath.
+This point is critical: **managing versions and adding dependencies are two separate concerns**. Importing a BOM does not mean the application automatically pulls every library in the BOM onto the classpath.
 
-## 3. Dùng BOM trong Gradle
+## 3. Using a BOM in Gradle
 
-Gradle hỗ trợ Maven BOM thông qua dependency dạng platform. Với Jackson, có thể khai báo:
+Gradle supports Maven BOMs via platform dependencies. For Jackson, you can declare:
 
 ```groovy
 dependencies {
@@ -78,19 +78,19 @@ dependencies {
 }
 ```
 
-`platform(...)` nhập các dependency constraints từ BOM vào configuration. Sau đó, các dependency Jackson được khai báo mà không cần lặp lại version trên từng dòng. Gradle sử dụng các constraint để giải quyết phiên bản của những module mà BOM quản lý.
+`platform(...)` imports dependency constraints from the BOM into the configuration. Afterward, Jackson dependencies can be declared without repeating the version on each line. Gradle uses those constraints to resolve versions for modules managed by the BOM.
 
-Nếu chỉ dùng một số module Jackson, hãy khai báo đúng những module đó. Không cần thêm tất cả artifact trong BOM.
+If you use only certain Jackson modules, declare only those modules. There is no need to add every artifact in the BOM.
 
-### BOM và dependency bắc cầu
+### BOMs and transitive dependencies
 
-Một dependency có thể kéo theo module khác thông qua metadata. Ví dụ `jackson-databind` có thể kéo `jackson-core` và `jackson-annotations`. Khi platform/BOM cung cấp constraint cho những artifact đó, Gradle có thể dùng các constraint trong quá trình giải quyết dependency graph, kể cả khi một artifact được kéo vào theo đường bắc cầu.
+A dependency can pull in other modules via metadata. For example, `jackson-databind` can pull in `jackson-core` and `jackson-annotations`. When a platform/BOM provides constraints for those artifacts, Gradle can apply the constraints during dependency graph resolution, even when an artifact is pulled in transitively.
 
-Điều này hữu ích hơn việc chỉ đặt cùng một version trong vài dòng dependency trực tiếp. Nếu module khác đưa một phiên bản khác vào graph, constraint của platform vẫn tham gia vào quy trình giải quyết phiên bản.
+This is more effective than merely placing the same version on a few direct dependency lines. If another module introduces a different version into the graph, the platform's constraints still participate in version resolution.
 
-### `platform` và `enforcedPlatform`
+### `platform` and `enforcedPlatform`
 
-Gradle có hai cách nhập platform thường gặp:
+Gradle has two common ways to import a platform:
 
 ```groovy
 dependencies {
@@ -98,7 +98,7 @@ dependencies {
 }
 ```
 
-`platform(...)` thêm các constraint theo cơ chế platform thông thường. Nó tham gia giải quyết phiên bản cùng với các dependency và constraint khác trong graph.
+`platform(...)` adds constraints using standard platform semantics. It participates in version resolution alongside other dependencies and constraints in the graph.
 
 ```groovy
 dependencies {
@@ -106,15 +106,15 @@ dependencies {
 }
 ```
 
-`enforcedPlatform(...)` áp đặt các version trong platform mạnh hơn, kể cả khi dependency khác yêu cầu phiên bản khác. Ràng buộc được áp đặt có thể ảnh hưởng đến consumer khi dependency được truyền tiếp qua module được publish. Vì vậy, không nên dùng `enforcedPlatform` như lựa chọn mặc định cho thư viện dùng chung nếu không muốn áp đặt version lên ứng dụng tiêu thụ.
+`enforcedPlatform(...)` imposes the platform's versions more forcefully, even if other dependencies request different versions. Enforced constraints can affect consumers when propagated through published modules. Therefore, do not use `enforcedPlatform` as the default for shared libraries if you do not intend to impose versions onto consuming applications.
 
-Với ứng dụng cuối hoặc môi trường build do nhóm kiểm soát, `enforcedPlatform` có thể hữu ích khi chính sách yêu cầu một bộ version bắt buộc. Với thư viện được phát hành cho nhiều consumer, platform thông thường thường linh hoạt hơn.
+For final applications or build environments controlled by a single team, `enforcedPlatform` can be helpful when policy mandates a fixed version set. For libraries published to multiple consumers, a standard platform is usually more flexible.
 
-## 4. Tạo platform riêng trong Gradle
+## 4. Creating an internal platform in Gradle
 
-Không phải lúc nào dự án cũng có một BOM bên ngoài đáp ứng đúng nhu cầu. Một tổ chức có thể cần thống nhất version của các thư viện nội bộ hoặc kết hợp nhiều thư viện bên ngoài thành một bộ đã được kiểm thử. Gradle hỗ trợ tạo platform riêng bằng plugin `java-platform`.
+Projects do not always have an external BOM that fits every need. An organization may need to align internal libraries or combine multiple external libraries into a tested set. Gradle supports creating a custom platform with the `java-platform` plugin.
 
-Ví dụ cấu trúc build:
+Example build layout:
 
 ```text
 commerce/
@@ -151,9 +151,9 @@ dependencies {
 }
 ```
 
-Project `dependency-platform` không cần chứa mã nguồn ứng dụng. Nó mô tả các constraint để những project khác trong build có thể dùng chung.
+The `dependency-platform` project does not need to contain application source code. It describes constraints that other projects in the build can share.
 
-Trong `app/build.gradle`:
+In `app/build.gradle`:
 
 ```groovy
 dependencies {
@@ -164,7 +164,7 @@ dependencies {
 }
 ```
 
-Trong `services/build.gradle`:
+In `services/build.gradle`:
 
 ```groovy
 dependencies {
@@ -174,24 +174,24 @@ dependencies {
 }
 ```
 
-Cả hai module sử dụng cùng bộ constraint. Khi cần nâng cấp Jackson, nhóm thay đổi phiên bản ở `dependency-platform` rồi kiểm tra các module tiêu thụ.
+Both modules share the same constraint set. When Jackson needs to be upgraded, the team updates the version in `dependency-platform` and verifies consuming modules.
 
-### Constraint không tự thêm thư viện
+### Constraints do not add libraries by themselves
 
-Trong `java-platform`, khối `constraints` mô tả phiên bản của module. Nó không có nghĩa mọi module tiêu thụ đều tự động nhận các artifact đó vào classpath. `app` vẫn phải khai báo `jackson-databind` nếu mã nguồn sử dụng nó.
+In `java-platform`, the `constraints` block describes module versions. It does not cause every consuming module to automatically receive those artifacts onto its classpath. `app` still must declare `jackson-databind` if its source code uses it.
 
-Sự tách biệt này giúp platform chỉ định chính sách phiên bản, còn từng module tự khai báo dependency thực sự cần.
+This separation allows the platform to specify version policy while each module declares the dependencies it actually needs.
 
-## 5. Quản lý constraint và version policy trong Gradle
+## 5. Managing constraints and version policies in Gradle
 
-Platform có thể sử dụng dependency constraints để quy định version. Với build logic lớn, cần phân biệt một số cách chỉ định version:
+A platform can use dependency constraints to prescribe versions. In large build logic, distinguish between several ways of specifying versions:
 
-- **Version yêu cầu:** phiên bản được khai báo trong dependency hoặc constraint và tham gia vào giải quyết xung đột.
-- **Preferred version:** phiên bản được ưu tiên khi có thể, nhưng có thể chọn phiên bản khác nếu graph yêu cầu.
-- **Strict version:** chỉ cho phép một phiên bản hoặc tập phiên bản được chỉ định; nếu không thể đáp ứng thì resolution thất bại.
-- **Rejected version:** phiên bản không được phép chọn.
+- **Required version:** the version declared in a dependency or constraint that participates in conflict resolution.
+- **Preferred version:** a version preferred when possible, though another version may be chosen if the graph requires it.
+- **Strict version:** permits only a specified version or set of versions; if unsatisfiable, resolution fails.
+- **Rejected version:** a version not permitted to be selected.
 
-Ví dụ constraint nghiêm ngặt:
+Example of a strict constraint:
 
 ```groovy
 dependencies {
@@ -200,21 +200,21 @@ dependencies {
             version {
                 strictly '4.2.1'
             }
-            because 'Các module của ứng dụng phải dùng cùng bản đã được kiểm thử'
+            because 'Application modules must use the same tested release'
         }
     }
 }
 ```
 
-`strictly` phù hợp khi phiên bản khác thực sự không được chấp nhận. Nếu dùng quá nhiều strict constraint, việc nâng cấp hoặc tích hợp thư viện mới có thể trở nên khó khăn vì các yêu cầu version xung đột sẽ làm resolution thất bại.
+`strictly` fits when no other version is acceptable. If too many strict constraints are used, upgrading or integrating new libraries can become difficult because conflicting version requests will cause resolution failures.
 
-Một constraint thông thường thường đủ để điều hướng phiên bản trong platform. Chỉ dùng `strictly`, `reject` hoặc cơ chế áp đặt mạnh khi có chính sách tương thích rõ ràng và nhóm hiểu tác động tới toàn dependency graph.
+Ordinary constraints are usually sufficient to steer versions within a platform. Use `strictly`, `reject`, or forceful mechanisms only when backed by an explicit compatibility policy and when the team understands the impact across the entire dependency graph.
 
-## 6. Version catalog khác gì platform/BOM?
+## 6. How does a version catalog differ from a platform/BOM?
 
-Gradle version catalog thường được khai báo trong `gradle/libs.versions.toml`. Nó tập trung tên alias, tọa độ và version để build script dùng lại.
+A Gradle version catalog is typically declared in `gradle/libs.versions.toml`. It centralizes aliases, coordinates, and versions for reuse across build scripts.
 
-Ví dụ:
+For example:
 
 ```toml
 [versions]
@@ -226,7 +226,7 @@ jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind" }
 jackson-jsr310 = { module = "com.fasterxml.jackson.datatype:jackson-datatype-jsr310" }
 ```
 
-Trong build script:
+In the build script:
 
 ```groovy
 dependencies {
@@ -236,20 +236,20 @@ dependencies {
 }
 ```
 
-Ở đây có hai vai trò:
+Two distinct roles are at work here:
 
-- Version catalog cung cấp alias và cách quản lý tọa độ/version ở một nơi.
-- BOM được nhập qua `platform(...)` cung cấp constraint để đồng bộ các module thuộc bộ Jackson.
+- The version catalog provides aliases and centralized coordinate/version management.
+- The BOM imported via `platform(...)` provides constraints to align modules in the Jackson suite.
 
-Version catalog một mình không tự đảm bảo mọi dependency bắc cầu trong một họ thư viện được căn chỉnh. Nếu chỉ khai báo nhiều alias với cùng một số version, các module sử dụng alias đó sẽ có version được ghi rõ, nhưng những module được kéo vào theo metadata có thể vẫn cần constraint/platform để được quản lý đồng bộ.
+A version catalog alone does not guarantee all transitive dependencies in a library family are aligned. Declaring multiple aliases referencing the same version number specifies explicit versions for modules using those aliases, yet modules pulled in via metadata may still need constraints/platforms to be aligned consistently.
 
-Có thể dùng version catalog và platform cùng nhau. Đây là cách phổ biến để vừa có tên alias dễ đọc, vừa có chính sách version alignment.
+A version catalog and a platform can be used together. This is a common pattern to achieve both readable aliases and a version alignment policy.
 
-## 7. Import Maven BOM trong Maven
+## 7. Importing a Maven BOM in Maven
 
-Maven hỗ trợ BOM thông qua một dependency có `type` là `pom` và `scope` là `import`, đặt bên trong `dependencyManagement`.
+Maven supports BOMs through a dependency with `type` set to `pom` and `scope` set to `import`, placed inside `dependencyManagement`.
 
-Ví dụ POM của dự án:
+Example project POM:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -287,13 +287,13 @@ Ví dụ POM của dự án:
 </project>
 ```
 
-Maven đọc BOM và dùng các version được quản lý cho những dependency tương ứng. Các dependency thực tế vẫn được khai báo trong `<dependencies>` mà project sử dụng.
+Maven reads the BOM and applies managed versions for the matching dependencies. Actual dependencies are still declared in `<dependencies>` where the project uses them.
 
-### `dependencyManagement` không giống `dependencies`
+### `dependencyManagement` is not the same as `dependencies`
 
-`dependencies` khai báo thư viện mà project cần. `dependencyManagement` định nghĩa cách quản lý version/scope cho dependency khi chúng được khai báo.
+`dependencies` declares libraries the project needs. `dependencyManagement` defines how versions and scopes are managed when dependencies are declared.
 
-Ví dụ:
+For example:
 
 ```xml
 <dependencyManagement>
@@ -307,7 +307,7 @@ Ví dụ:
 </dependencyManagement>
 ```
 
-Đoạn này không tự thêm Jackson vào classpath. Module con hoặc POM hiện tại vẫn phải khai báo:
+This snippet does not add Jackson to the classpath on its own. The child module or current POM must still declare:
 
 ```xml
 <dependencies>
@@ -318,13 +318,13 @@ Ví dụ:
 </dependencies>
 ```
 
-Khi version được quản lý, dependency có thể bỏ phần `<version>` và nhận version từ `dependencyManagement`.
+When a version is managed, the dependency can omit `<version>` and inherit the version from `dependencyManagement`.
 
-## 8. Đặt BOM ở POM cha để nhiều module cùng sử dụng
+## 8. Placing a BOM in a parent POM for multiple modules to share
 
-Trong Maven multi-module, BOM hoặc các version được quản lý có thể đặt trong POM cha. Các module con kế thừa chính sách đó và chỉ khai báo những dependency mình thực sự cần.
+In a multi-module Maven project, a BOM or managed versions can be placed in a parent POM. Child modules inherit that policy and declare only the dependencies they actually need.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 commerce/
@@ -337,7 +337,7 @@ commerce/
     └── pom.xml
 ```
 
-POM cha:
+Parent POM:
 
 ```xml
 <packaging>pom</packaging>
@@ -361,7 +361,7 @@ POM cha:
 </dependencyManagement>
 ```
 
-Trong `domain/pom.xml`, nếu cần Jackson:
+In `domain/pom.xml`, if Jackson is needed:
 
 ```xml
 <dependencies>
@@ -372,7 +372,7 @@ Trong `domain/pom.xml`, nếu cần Jackson:
 </dependencies>
 ```
 
-Trong `infrastructure/pom.xml`, nếu cần module hỗ trợ Java Time:
+In `infrastructure/pom.xml`, if Java Time support is needed:
 
 ```xml
 <dependencies>
@@ -383,34 +383,34 @@ Trong `infrastructure/pom.xml`, nếu cần module hỗ trợ Java Time:
 </dependencies>
 ```
 
-Cả hai module nhận cùng chính sách version từ POM cha. Khi nâng cấp BOM, nhóm có một điểm quản lý chính sách chung để xem xét.
+Both modules receive the same version policy from the parent POM. When upgrading the BOM, the team has a single central policy point to review.
 
-## 9. Dùng BOM của framework hay platform do tổ chức quản lý?
+## 9. Framework BOM or organization-managed platform?
 
-Nhiều framework cung cấp BOM chính thức. Ví dụ, Spring Boot có BOM quản lý các dependency mà hệ sinh thái Spring Boot kiểm thử cùng nhau. Một dự án có thể chọn BOM framework làm nền tảng version, sau đó bổ sung constraint cho những thư viện nội bộ hoặc thư viện ngoài phạm vi BOM.
+Many frameworks provide official BOMs. For instance, Spring Boot provides a BOM managing dependencies that the Spring Boot ecosystem tests together. A project can adopt a framework BOM as its version baseline, then add constraints for internal libraries or libraries outside the BOM's scope.
 
-Một tổ chức cũng có thể tạo BOM/platform riêng để:
+An organization can also create its own BOM/platform to:
 
-- Đồng bộ thư viện nội bộ được publish ở repository riêng.
-- Chọn một bộ phiên bản đã được kiểm thử cùng nhau.
-- Kết hợp version policy của nhiều framework.
-- Chặn một số phiên bản đã biết có lỗi hoặc không tương thích.
-- Cung cấp một quy ước chung cho nhiều dự án.
+- Align internal libraries published to a private repository.
+- Curate a set of versions tested together.
+- Combine version policies across multiple frameworks.
+- Block versions known to have bugs or incompatibilities.
+- Establish a shared convention across multiple projects.
 
-Không nên tạo một BOM riêng chỉ để sao chép danh sách version từ một BOM chính thức nếu không có chính sách bổ sung. Nếu framework đã cung cấp release train phù hợp, sử dụng BOM chính thức giúp giảm trách nhiệm duy trì một bản sao version policy.
+Do not create a custom BOM merely to copy the version list from an official BOM without adding policy value. When a framework already provides an appropriate release train, using the official BOM avoids maintaining a duplicate version policy.
 
-Khi kết hợp nhiều BOM, cần xác định BOM nào sở hữu version của từng artifact. Nếu hai BOM cùng quản lý một thư viện với version khác nhau, kết quả có thể phụ thuộc vào quy tắc ưu tiên của build tool và cấu hình cụ thể. Hãy kiểm tra effective model hoặc resolved dependency graph thay vì giả định BOM nào cũng có thể chồng lên BOM khác một cách vô hại.
+When combining multiple BOMs, determine which BOM owns the version of each artifact. If two BOMs manage the same library with different versions, the outcome can depend on the build tool's precedence rules and specific configuration. Inspect the effective model or resolved dependency graph rather than assuming BOMs stack harmlessly.
 
-## 10. Đồng bộ phiên bản không có nghĩa mọi thư viện dùng cùng một số version
+## 10. Version alignment does not mean every library shares the same version number
 
-Một bộ phiên bản thống nhất không có nghĩa tất cả thư viện trong ứng dụng phải mang cùng một số version. Jackson có thể dùng `2.17.2`, Spring Framework dùng `6.1.x`, JUnit dùng `5.11.x` và PostgreSQL driver dùng `42.7.x`.
+A unified version set does not mean every library in the application must carry the exact same version number. Jackson might use `2.17.2`, Spring Framework `6.1.x`, JUnit `5.11.x`, and the PostgreSQL driver `42.7.x`.
 
-Điều cần đồng bộ là **các artifact có quan hệ phiên bản với nhau** theo release train hoặc chính sách tương thích của nhà cung cấp. BOM mô tả mối quan hệ đó bằng cách quản lý version cho từng tọa độ.
+What needs alignment are **artifacts whose versions are coupled** according to a release train or vendor compatibility policy. A BOM captures that relationship by managing the version for each coordinate.
 
-Ví dụ:
+For example:
 
 ```text
-Platform của ứng dụng
+Application platform
     |
     +---- Jackson family: 2.17.2
     |
@@ -421,40 +421,40 @@ Platform của ứng dụng
     +---- PostgreSQL driver: 42.7.4
 ```
 
-Mỗi nhóm có thể có version riêng. Platform/BOM không ép chúng về một con số chung; nó cung cấp bộ version đã được lựa chọn cho từng module.
+Each family can have its own version. A platform/BOM does not force unrelated families onto one common number; it supplies the curated set of versions for each module.
 
-## 11. Gradle platform và Maven BOM: điểm giống và khác
+## 11. Gradle platforms and Maven BOMs: similarities and differences
 
-| Khía cạnh | Gradle platform | Maven BOM |
+| Aspect | Gradle platform | Maven BOM |
 |---|---|---|
-| Cách biểu diễn phổ biến | Dependency dạng `platform(...)` hoặc project dùng `java-platform` | POM có `dependencyManagement` |
-| Mục đích | Cung cấp dependency constraints và version policy | Quản lý version/scope cho dependency |
-| Thêm thư viện vào classpath | Không tự thêm mọi module trong platform | Không tự thêm mọi dependency được quản lý trong BOM |
-| Dùng từ repository | Có thể import Maven BOM hoặc Gradle platform metadata | Import BOM từ repository |
-| Bộ version nội bộ | Tạo project với plugin `java-platform` | Tạo POM BOM riêng |
-| Kiểm tra kết quả | `dependencies`, `dependencyInsight` | `dependency:tree`, effective POM |
+| Common representation | `platform(...)` dependency or project using `java-platform` | POM with `dependencyManagement` |
+| Purpose | Supplies dependency constraints and version policy | Manages versions/scopes for dependencies |
+| Adding libraries to classpath | Does not automatically add every module in the platform | Does not automatically add every managed dependency in the BOM |
+| Consuming from repositories | Can import Maven BOMs or Gradle platform metadata | Imports BOMs from repositories |
+| Internal version set | Create a project with the `java-platform` plugin | Create a custom BOM POM |
+| Inspecting results | `dependencies`, `dependencyInsight` | `dependency:tree`, effective POM |
 
-Hai hệ thống có khái niệm tương đồng nhưng không nên giả định mọi chi tiết resolution giống hệt nhau. Khi dự án chuyển build tool hoặc publish thư viện cho consumer dùng công cụ khác, cần xác nhận metadata được xuất bản và cách consumer diễn giải platform/BOM.
+Both systems share similar concepts, yet you should not assume every resolution detail behaves identically. When migrating build tools or publishing libraries for consumers using another tool, verify the published metadata and how consumers interpret the platform/BOM.
 
-## 12. Version catalog, BOM và dependency locking phối hợp như thế nào?
+## 12. How do version catalogs, BOMs, and dependency locking work together?
 
-Ba cơ chế này giải quyết các vấn đề liên quan nhưng khác nhau:
+These three mechanisms solve related yet distinct problems:
 
-| Cơ chế | Câu hỏi mà nó giải quyết |
+| Mechanism | Question it answers |
 |---|---|
-| Version catalog | Làm sao đặt tên và khai báo tọa độ/version tập trung trong Gradle? |
-| Platform/BOM | Làm sao quản lý và căn chỉnh version của một nhóm artifact liên quan? |
-| Dependency locking | Làm sao ghi lại những phiên bản thực tế đã được resolve để lần build sau dùng lại? |
+| Version catalog | How do we name and declare coordinates/versions centrally in Gradle? |
+| Platform/BOM | How do we manage and align versions across a group of related artifacts? |
+| Dependency locking | How do we record actual resolved versions so future builds reuse them? |
 
-Ví dụ, version catalog có thể khai báo alias cho BOM và thư viện. Platform nhập BOM để đưa constraints vào graph. Dependency locking ghi lại các phiên bản đã được chọn trong từng configuration được lock.
+For example, a version catalog can declare aliases for a BOM and libraries. A platform imports the BOM to feed constraints into the graph. Dependency locking records the selected versions in each locked configuration.
 
-Không cơ chế nào thay thế hoàn toàn cơ chế còn lại. Một catalog không tự bảo đảm dependency bắc cầu được align; một BOM không nhất thiết khóa toàn bộ graph vào một kết quả bất biến; locking không thay thế chính sách tương thích mà BOM cung cấp.
+None of these mechanisms completely replaces the others. A catalog does not automatically ensure transitive dependencies are aligned; a BOM does not necessarily lock the entire graph to an immutable result; locking does not replace the compatibility policy provided by a BOM.
 
-## 13. Khóa phiên bản đã resolve trong Gradle
+## 13. Locking resolved versions in Gradle
 
-Sau khi platform/BOM giúp chọn bộ version mong muốn, dự án có thể bật dependency locking để ghi lại kết quả resolution.
+Once a platform/BOM helps select the desired version set, a project can enable dependency locking to record resolution results.
 
-Trong `build.gradle`:
+In `build.gradle`:
 
 ```groovy
 dependencyLocking {
@@ -462,31 +462,31 @@ dependencyLocking {
 }
 ```
 
-Sau đó chạy một task có resolve configuration, đồng thời yêu cầu ghi lock state:
+Then run a task that resolves configurations while instructing Gradle to write lock state:
 
 ```bash
 ./gradlew build --write-locks
 ```
 
-Gradle tạo hoặc cập nhật lock state cho các configuration được cấu hình locking và đã được resolve. Theo cách mặc định hiện nay, lock state được lưu trong tệp `gradle.lockfile` ở thư mục gốc của project; các build cũ có thể dùng định dạng lockfile theo từng configuration trong `gradle/dependency-locks/`.
+Gradle creates or updates lock state for locked configurations that were resolved. By modern defaults, lock state is stored in `gradle.lockfile` at the project root; older builds may use per-configuration lockfiles under `gradle/dependency-locks/`.
 
-Khi commit lock state vào repository, các lần build sau có thể dùng cùng các version đã khóa, giảm khả năng dependency bắc cầu thay đổi ngoài dự kiến. Khi nâng cấp BOM hoặc dependency, nhóm cần chủ động cập nhật lock state và xem xét diff.
+When lock state is committed to the repository, subsequent builds can reuse the locked versions, reducing unexpected shifts in transitive dependencies. When upgrading a BOM or dependency, the team should intentionally update lock state and inspect the diff.
 
-Dependency locking đặc biệt hữu ích khi dùng version selector linh hoạt, platform có nhiều dependency bắc cầu hoặc cần tái lập kết quả giữa máy phát triển và CI. Nó không thay thế việc chọn version policy hợp lý.
+Dependency locking is especially helpful when using flexible version selectors, platforms with many transitive dependencies, or when reproducing results across developer workstations and CI. It does not replace a sound version policy.
 
-## 14. Kiểm tra phiên bản thực tế được chọn
+## 14. Inspecting the actual selected versions
 
-Không nên chỉ nhìn dòng khai báo BOM rồi giả định toàn bộ graph đã đúng. Hãy xem kết quả dependency resolution.
+Do not look solely at a BOM declaration line and assume the entire graph is right. Inspect the dependency resolution outcome.
 
-### Gradle: xem dependency tree
+### Gradle: viewing the dependency tree
 
 ```bash
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ```
 
-Lệnh này hiển thị dependency graph của `runtimeClasspath`. Tìm các module thuộc cùng thư viện và xác nhận chúng đang ở các version mong muốn.
+This command prints the dependency graph of `runtimeClasspath`. Locate modules belonging to the same library family and verify they are at the expected versions.
 
-### Gradle: tìm lý do một version được chọn
+### Gradle: finding why a version was selected
 
 ```bash
 ./gradlew :app:dependencyInsight \
@@ -494,31 +494,31 @@ Lệnh này hiển thị dependency graph của `runtimeClasspath`. Tìm các mo
   --configuration runtimeClasspath
 ```
 
-`dependencyInsight` giải thích dependency được yêu cầu từ đâu, constraint nào ảnh hưởng và vì sao một version được chọn. Có thể thay `jackson-databind` bằng module cần kiểm tra.
+`dependencyInsight` explains where the dependency is requested from, which constraints influenced it, and why a version was selected. Substitute `jackson-databind` with the module you need to inspect.
 
-### Maven: xem dependency tree
+### Maven: viewing the dependency tree
 
 ```bash
 mvn dependency:tree
 ```
 
-Để lọc một dependency:
+To filter for a specific dependency:
 
 ```bash
 mvn dependency:tree -Dincludes=com.fasterxml.jackson.core:jackson-databind
 ```
 
-### Maven: xem effective POM
+### Maven: viewing the effective POM
 
 ```bash
 mvn help:effective-pom
 ```
 
-Effective POM giúp xem cấu hình sau khi Maven kết hợp POM cha, profile và `dependencyManagement`. Đây là cách hữu ích để xác nhận BOM hoặc version quản lý có được áp dụng như dự kiến hay không.
+The effective POM shows configuration after Maven merges parent POMs, profiles, and `dependencyManagement`. This is useful for confirming whether a BOM or managed version is applied as intended.
 
-## 15. Xử lý khi có version conflict
+## 15. Handling version conflicts
 
-Một dependency graph có thể có nhiều yêu cầu version cho cùng module:
+A dependency graph can contain multiple version requests for the same module:
 
 ```text
 application
@@ -530,35 +530,35 @@ application
    +---- platform -----> jackson-core 2.17.2
 ```
 
-Khi đó, build tool phải giải quyết các yêu cầu theo cơ chế của nó. Thay vì đoán, hãy làm theo các bước:
+The build tool must resolve these requests using its mechanisms. Instead of guessing, follow these steps:
 
-1. Xác định artifact bị xung đột và configuration đang resolve.
-2. Xem module nào yêu cầu từng version.
-3. Xác định BOM/platform nào quản lý artifact đó.
-4. Kiểm tra constraint, strict version hoặc rule ghi đè đang có.
-5. Chọn bộ version tương thích và cập nhật BOM/platform tại nơi sở hữu chính sách.
-6. Chạy lại dependency insight/tree để xác nhận kết quả.
-7. Chạy kiểm thử phù hợp và cập nhật lock state nếu dự án dùng dependency locking.
+1. Identify the conflicting artifact and the configuration being resolved.
+2. Inspect which modules request each version.
+3. Identify which BOM/platform manages that artifact.
+4. Check for active constraints, strict versions, or overriding rules.
+5. Select a compatible version set and update the BOM/platform at the policy owner's location.
+6. Re-run `dependencyInsight` or `dependency:tree` to verify the outcome.
+7. Run appropriate tests and update lock state if the project uses dependency locking.
 
-Không nên thêm một dòng version ngẫu nhiên ở module đang lỗi chỉ để làm build qua. Cách đó có thể che giấu xung đột nhưng làm version policy của toàn dự án khó hiểu hơn.
+Do not add an arbitrary version line to a failing module just to get the build passing. That can mask conflicts while making the project's overall version policy harder to understand.
 
-## 16. Những rủi ro khi quản lý version không tập trung
+## 16. Risks of decentralized version management
 
-**Khai báo version lặp lại.** Nhiều module cùng ghi version của một thư viện. Khi nâng cấp, có thể bỏ sót một nơi.
+**Repeated version declarations.** Multiple modules write a library's version independently. When upgrading, one location can easily be missed.
 
-**Dùng dynamic version thiếu kiểm soát.** Các selector như `1.+` hoặc `latest.release` có thể resolve sang version khác theo thời điểm. Điều này làm build khó tái lập và khiến lỗi xuất hiện dù mã nguồn không đổi.
+**Uncontrolled dynamic versions.** Selectors like `1.+` or `latest.release` can resolve to different versions over time. This harms reproducibility and causes failures without source changes.
 
-**Trộn các release train không tương thích.** Các module trong cùng hệ sinh thái có thể gọi API nội bộ hoặc public API đã thay đổi. Chỉ nhìn số version riêng lẻ không đủ để biết chúng có tương thích hay không.
+**Mixing incompatible release trains.** Modules in the same ecosystem may invoke internal or changed public APIs. Looking at individual version numbers alone is insufficient to know whether they are compatible.
 
-**Áp đặt version quá mạnh.** `enforcedPlatform` hoặc strict constraints có thể ép một dependency bắc cầu dùng version không tương thích với consumer khác. Cần dùng theo chính sách rõ ràng.
+**Overly forceful version imposition.** `enforcedPlatform` or strict constraints can force a transitive dependency onto a version incompatible with another consumer. Use them under a clear policy.
 
-**Nhầm catalog với platform.** Version catalog làm cấu hình dễ đọc nhưng không tự thay thế BOM hoặc dependency constraints.
+**Confusing catalogs with platforms.** A version catalog improves readability but does not replace a BOM or dependency constraints.
 
-**Import nhiều BOM mà không kiểm tra chồng lấn.** Hai BOM có thể quản lý cùng artifact. Cần xác định nguồn sở hữu version và kiểm tra kết quả resolution.
+**Importing multiple BOMs without checking overlap.** Two BOMs may manage the same artifact. Identify which source owns the version and inspect resolution results.
 
-## 17. Ví dụ hoàn chỉnh với Gradle multi-project
+## 17. Complete example with a Gradle multi-project build
 
-Giả sử build có ba module `app`, `domain` và `integration`, tất cả đều sử dụng một số thư viện Jackson. Tạo project `dependency-platform` để quản lý bộ version.
+Suppose a build has three modules—`app`, `domain`, and `integration`—all using several Jackson libraries. Create a `dependency-platform` project to manage the version set.
 
 `settings.gradle`:
 
@@ -579,7 +579,7 @@ dependencies {
 }
 ```
 
-Trong ví dụ này, platform nội bộ nhập BOM chính thức của Jackson và chuyển tiếp các constraint của nó. Nếu cần quản lý thêm thư viện nội bộ, có thể khai báo constraint trong cùng platform:
+In this example, the internal platform imports the official Jackson BOM and propagates its constraints. If internal libraries also need management, constraints can be declared in the same platform:
 
 ```groovy
 dependencies {
@@ -618,7 +618,7 @@ dependencies {
 }
 ```
 
-Module `app` có thể sử dụng các module nội bộ và platform theo chính sách dự án:
+Module `app` can consume the internal modules and platform per project policy:
 
 ```groovy
 plugins {
@@ -632,13 +632,13 @@ dependencies {
 }
 ```
 
-Ở đây, `dependency-platform` là nơi quản lý bộ version. Các module vẫn khai báo những dependency chúng thực sự sử dụng. Khi cần nâng cấp Jackson, nhóm cập nhật BOM trong platform, kiểm tra dependency graph của các module và chạy kiểm thử tích hợp.
+Here, `dependency-platform` owns the version set. Modules still declare the dependencies they actually use. When Jackson needs to be upgraded, the team updates the BOM in the platform, inspects the dependency graphs of the modules, and runs integration tests.
 
-## 18. Ví dụ hoàn chỉnh với Maven multi-module
+## 18. Complete example with a Maven multi-module build
 
-Maven có thể đạt kết quả tương tự bằng BOM import trong POM cha.
+Maven achieves a similar result via BOM import in the parent POM.
 
-POM gốc:
+Root POM:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -671,7 +671,7 @@ POM gốc:
 </project>
 ```
 
-POM của module `domain`:
+POM for the `domain` module:
 
 ```xml
 <dependencies>
@@ -682,7 +682,7 @@ POM của module `domain`:
 </dependencies>
 ```
 
-POM của module `integration`:
+POM for the `integration` module:
 
 ```xml
 <dependencies>
@@ -693,45 +693,45 @@ POM của module `integration`:
 </dependencies>
 ```
 
-Các module kế thừa version policy từ parent POM. Khi chạy Maven từ root, reactor xây dựng các module theo quan hệ phụ thuộc. Để xác nhận version thực tế, dùng `mvn dependency:tree` trong từng module hoặc `mvn help:effective-pom`.
+Modules inherit the version policy from the parent POM. When running Maven from the root, the reactor builds modules according to their dependency relationships. To confirm actual versions, run `mvn dependency:tree` in each module or `mvn help:effective-pom`.
 
-## 19. Quy trình nâng cấp một bộ thư viện
+## 19. Workflow for upgrading a library suite
 
-Khi cần nâng cấp một release train, nên thực hiện có kiểm soát:
+When upgrading a release train, proceed in a controlled manner:
 
-1. Xác định BOM/platform đang quản lý thư viện.
-2. Đọc ghi chú phát hành và yêu cầu Java tối thiểu của phiên bản mới.
-3. Thay đổi version BOM/platform tại nơi sở hữu chính sách.
-4. Resolve lại dependency graph để phát hiện constraint xung đột hoặc module bị kéo về version ngoài dự kiến.
-5. Kiểm tra dependency insight/tree của các artifact quan trọng.
-6. Chạy unit test, integration test và các build task liên quan.
-7. Cập nhật dependency lock state nếu dự án bật locking.
-8. Review diff để bảo đảm thay đổi version đúng phạm vi và không làm lộ dependency ngoài ý muốn.
+1. Identify the BOM/platform managing the libraries.
+2. Read release notes and minimum Java requirements for the new version.
+3. Update the BOM/platform version at the policy owner's location.
+4. Re-resolve the dependency graph to detect conflicting constraints or modules pulled to unexpected versions.
+5. Check `dependencyInsight` or `dependency:tree` for key artifacts.
+6. Run unit tests, integration tests, and related build tasks.
+7. Update dependency lock state if the project has locking enabled.
+8. Review diffs to ensure version changes are properly scoped and do not expose unintended dependencies.
 
-Không nên nâng cấp một module riêng lẻ khỏi bộ version nếu nhà cung cấp không hỗ trợ hoặc nhóm chưa xác minh tương thích. Nếu cần dùng một phiên bản ngoại lệ, hãy ghi rõ lý do và kiểm thử phần tích hợp bị ảnh hưởng.
+Do not upgrade a single module out of its version set if the vendor does not support it or the team has not verified compatibility. If an exception version is needed, document the reason clearly and test affected integrations.
 
-## 20. Những nhầm lẫn thường gặp
+## 20. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Import BOM là thêm tất cả thư viện trong BOM vào ứng dụng | BOM quản lý version; module vẫn khai báo dependency thực sự cần. |
-| Tất cả thư viện trong một bộ phải có cùng số version | Mỗi artifact có version riêng; BOM định nghĩa bộ version tương thích. |
-| Version catalog tự căn chỉnh mọi dependency bắc cầu | Catalog tập trung alias/version; platform/BOM hoặc constraints mới cung cấp version alignment. |
-| `platform(...)` và `enforcedPlatform(...)` giống nhau | Enforced platform áp đặt version mạnh hơn và có thể ảnh hưởng consumer. |
-| Maven `dependencyManagement` tự thêm dependency | Nó quản lý version/scope cho dependency được khai báo ở nơi khác. |
-| Dependency locking thay thế BOM | Locking ghi lại version đã resolve; BOM/platform định nghĩa chính sách version. |
-| Có BOM là không cần kiểm tra dependency graph | Cần kiểm tra kết quả thực tế vì có thể có constraint khác hoặc nhiều BOM chồng lấn. |
-| Chỉ cần sửa version ở module đang lỗi | Nên cập nhật tại nơi quản lý bộ version để các module dùng chung chính sách. |
+| Importing a BOM adds every library in the BOM to the application | A BOM manages versions; modules still declare the dependencies they actually need. |
+| Every library in a suite must share the same version number | Each artifact can have its own version; a BOM defines a compatible version set. |
+| A version catalog automatically aligns all transitive dependencies | A catalog centralizes aliases/versions; platforms/BOMs or constraints provide version alignment. |
+| `platform(...)` and `enforcedPlatform(...)` are identical | An enforced platform imposes versions more strongly and can affect consumers. |
+| Maven `dependencyManagement` adds dependencies automatically | It manages versions/scopes for dependencies declared elsewhere. |
+| Dependency locking replaces a BOM | Locking records resolved versions; a BOM/platform defines version policy. |
+| Having a BOM removes the need to check the dependency graph | Actual results must still be verified because other constraints or overlapping BOMs may exist. |
+| You only need to fix the version in the failing module | Update the version set manager so modules share a unified policy. |
 
-## 21. Những nguyên tắc nên áp dụng
+## 21. Principles to apply
 
-- Dùng BOM/platform do nhà cung cấp phát hành khi các thư viện thuộc cùng một hệ sinh thái và BOM đó phù hợp với dự án.
-- Tạo platform hoặc BOM nội bộ khi tổ chức cần một bộ version đã được kiểm thử và dùng chung.
-- Để một nơi sở hữu chính sách version; các module khai báo dependency chúng thực sự cần.
-- Kết hợp Gradle version catalog với platform khi cần cả alias tập trung lẫn alignment.
-- Dùng `enforcedPlatform` hoặc strict constraints có chủ đích, vì chúng có thể hạn chế consumer hoặc gây resolution failure.
-- Kiểm tra dependency graph sau khi thêm hoặc nâng cấp BOM.
-- Dùng dependency locking khi cần cố định kết quả resolution giữa các lần build.
-- Không xem việc build thành công là bằng chứng duy nhất cho tính tương thích runtime; cần chạy kiểm thử phù hợp.
+- Use vendor-published BOMs/platforms when libraries belong to the same ecosystem and that BOM fits the project.
+- Create an internal platform or BOM when the organization needs a tested, shared set of versions.
+- Keep version policy ownership in one place; modules declare the dependencies they actually use.
+- Combine Gradle version catalogs with platforms when both centralized aliases and alignment are needed.
+- Use `enforcedPlatform` or strict constraints deliberately, as they can restrict consumers or cause resolution failures.
+- Inspect the dependency graph after adding or upgrading a BOM.
+- Use dependency locking when resolution results must remain fixed across builds.
+- Do not treat a successful build as sole proof of runtime compatibility; run appropriate tests.
 
-Đồng bộ các thư viện theo một bộ phiên bản giúp dự án quản lý tương thích ở cấp hệ sinh thái thay vì xử lý từng dependency rời rạc. Gradle platform/BOM và Maven BOM tạo ra một chính sách version tập trung; version catalog giúp khai báo dễ đọc; dependency locking giúp tái lập kết quả đã resolve. Kết hợp đúng các cơ chế này giúp việc nâng cấp và bảo trì dependency có thể kiểm soát hơn.
+Aligning libraries under a unified version set lets a project manage compatibility at the ecosystem level rather than wrangling isolated dependencies piecemeal. Gradle platforms/BOMs and Maven BOMs establish a centralized version policy; version catalogs keep declarations readable; dependency locking makes resolved outcomes reproducible. Combining these mechanisms properly makes upgrading and maintaining dependencies far more controllable.

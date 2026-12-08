@@ -1,287 +1,287 @@
-# Chọn tổ hợp cấu hình theo rủi ro và tương tác cần kiểm chứng
+# Selecting Configuration Combinations by Risk and Required Interactions
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một sản phẩm có thể chạy trên nhiều hệ điều hành, trình duyệt, thiết bị, vai trò người dùng, ngôn ngữ, vùng dữ liệu, phương thức xác thực và cấu hình tính năng. Mỗi chiều cấu hình có thể có nhiều giá trị. Nếu kiểm thử mọi tổ hợp, số trường hợp tăng rất nhanh và thường vượt quá thời gian, môi trường và nhân lực sẵn có. Nếu chỉ chọn một vài tổ hợp thuận tiện, nhóm có thể bỏ sót lỗi chỉ xuất hiện khi các yếu tố tương tác với nhau.
+A product may run across multiple operating systems, browsers, devices, user roles, languages, data regions, authentication methods, and feature configurations. Each configuration dimension can have many values. Testing every combination causes case counts to grow rapidly, often exceeding available time, environments, and staff. Choosing only a few convenient combinations risks missing defects that surface only when factors interact.
 
-Trong chiến lược VALIDATION_TESTING_STRATEGY, thiết kế bao phủ cần chọn tổ hợp cấu hình dựa trên rủi ro và tương tác cần kiểm chứng. Nhóm phải xác định những yếu tố nào có ảnh hưởng đến hành vi, tổ hợp nào hợp lệ, cặp hoặc nhóm yếu tố nào có thể gây lỗi, và những điều kiện nào có hậu quả đủ lớn để cần kiểm tra chuyên sâu. Các kỹ thuật như phân vùng tương đương, kiểm thử giá trị biên, pairwise và t-wise giúp giảm số trường hợp mà vẫn giữ được mức bao phủ có chủ đích.
+In the VALIDATION_TESTING_STRATEGY, coverage design must select configuration combinations based on risk and the interactions requiring verification. The team must identify which factors affect behavior, which combinations are valid, which pairs or groups of factors can trigger defects, and which conditions have consequences large enough to require deep testing. Techniques such as equivalence partitioning, boundary value testing, pairwise, and t-wise reduce case volume while maintaining purposeful coverage.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định các chiều cấu hình và giá trị có ý nghĩa đối với sản phẩm.
-- Giải thích vì sao kiểm thử toàn bộ tổ hợp thường không khả thi.
-- Phân biệt kiểm thử một yếu tố, pairwise, t-wise và kiểm thử toàn bộ tổ hợp.
-- Chọn tổ hợp theo rủi ro, tương tác, điều kiện biên và lịch sử lỗi.
-- Áp dụng ràng buộc để loại tổ hợp không hợp lệ.
-- Xây dựng bộ kiểm thử có thể truy vết, tái lập và cập nhật khi cấu hình thay đổi.
-- Đánh giá giới hạn của pairwise và bổ sung kiểm thử chuyên sâu khi cần.
+- Identify configuration dimensions and meaningful values for the product.
+- Explain why testing all combinations is usually infeasible.
+- Distinguish single-factor, pairwise, t-wise, and exhaustive combination testing.
+- Select combinations based on risk, interactions, boundary conditions, and defect history.
+- Apply constraints to exclude invalid combinations.
+- Build a test suite that is traceable, reproducible, and updatable when configurations change.
+- Evaluate limitations of pairwise and add targeted deep tests when needed.
 
-## 1. Vì sao cần thiết kế tổ hợp cấu hình?
+## 1. Why Design Configuration Combinations?
 
-Lỗi cấu hình thường không xuất hiện khi từng yếu tố được kiểm tra riêng lẻ. Một ứng dụng có thể hoạt động trên Chrome và Firefox, đồng thời hỗ trợ tiếng Việt và tiếng Anh, nhưng vẫn lỗi khi Firefox dùng tiếng Việt và người dùng có vai trò quản trị. Một API có thể hoạt động với từng phương thức xác thực, nhưng lỗi khi token hết hạn cùng lúc hệ thống bật một feature flag mới.
+Configuration defects rarely appear when each factor is tested in isolation. An application may work on Chrome and Firefox, and support Vietnamese and English, yet fail when Firefox uses Vietnamese and the user holds an admin role. An API may work with each authentication method individually, yet fail when a token expires at the exact moment a new feature flag is enabled.
 
-Các chiều cấu hình thường gặp:
+Common configuration dimensions:
 
-- **Nền tảng:** hệ điều hành, phiên bản hệ điều hành, kiến trúc CPU, trình duyệt và phiên bản trình duyệt.
-- **Thiết bị:** máy tính, điện thoại, máy tính bảng, kích thước màn hình, bộ nhớ và khả năng phần cứng.
-- **Vai trò và quyền:** khách, nhân viên, quản lý, quản trị viên, quyền đọc/ghi hoặc quyền theo phạm vi dữ liệu.
-- **Ngôn ngữ và vùng:** locale, múi giờ, tiền tệ, định dạng ngày giờ, quy tắc số và vùng pháp lý.
-- **Xác thực và bảo mật:** mật khẩu, MFA, SSO, token, thời hạn phiên, chính sách cookie và quyền truy cập.
-- **Dữ liệu và trạng thái:** dữ liệu rỗng, dữ liệu lớn, bản ghi cũ, trạng thái giao dịch, dữ liệu biên và dữ liệu không hợp lệ.
-- **Cấu hình sản phẩm:** feature flag, gói dịch vụ, hạn mức, chế độ tương thích và cấu hình tenant.
-- **Điều kiện vận hành:** mạng nhanh/chậm, mất kết nối, tải đồng thời, vùng triển khai và dịch vụ phụ thuộc.
+- **Platform:** operating system, OS version, CPU architecture, browser, and browser version.
+- **Device:** desktop, mobile phone, tablet, screen size, memory, and hardware capabilities.
+- **Roles and permissions:** guest, staff, manager, administrator, read/write permissions, or data-scoped permissions.
+- **Language and region:** locale, time zone, currency, date/time format, number formatting, and regulatory region.
+- **Authentication and security:** password, MFA, SSO, tokens, session timeout, cookie policy, and access rights.
+- **Data and state:** empty data, large data, legacy records, transaction state, boundary data, and invalid data.
+- **Product configuration:** feature flags, service tiers, limits, compatibility modes, and tenant settings.
+- **Operational conditions:** fast/slow network, disconnect, concurrent load, deployment region, and dependent services.
 
-Một lỗi có thể do một chiều riêng lẻ, nhưng nhiều lỗi khác xuất hiện do tương tác giữa hai hoặc nhiều chiều. Thiết kế tổ hợp giúp nhóm kiểm tra các tương tác có khả năng làm thay đổi hành vi thay vì chỉ kiểm tra danh sách giá trị một cách rời rạc.
+A defect may stem from a single dimension, yet many others arise from interactions between two or more dimensions. Combination design helps teams test interactions likely to alter behavior rather than testing disconnected lists of values.
 
-## 2. Bùng nổ số lượng tổ hợp
+## 2. Combinatorial Explosion
 
-Giả sử ứng dụng hỗ trợ:
+Suppose an application supports:
 
-- 3 hệ điều hành.
-- 4 trình duyệt hoặc loại client.
-- 3 vai trò.
-- 2 ngôn ngữ.
-- 2 phương thức xác thực.
-- 3 trạng thái mạng.
+- 3 operating systems.
+- 4 browsers or client types.
+- 3 roles.
+- 2 languages.
+- 2 authentication methods.
+- 3 network states.
 
-Nếu mọi chiều đều độc lập và mọi giá trị đều có thể kết hợp, số tổ hợp là:
+If every dimension is independent and every value can combine, the number of combinations is:
 
 \[
 3 \times 4 \times 3 \times 2 \times 2 \times 3 = 432
 \]
 
-Chỉ sáu chiều đã tạo ra 432 tổ hợp. Nếu mỗi tổ hợp cần nhiều kịch bản nghiệp vụ, thời gian kiểm thử còn tăng thêm. Trong thực tế, nhiều chiều có thể có hàng chục giá trị, hoặc tổ hợp còn phải chạy trên nhiều phiên bản dữ liệu và nhiều luồng nghiệp vụ.
+Just six dimensions create 432 combinations. If each combination needs multiple business scenarios, testing time multiplies further. In practice, many dimensions have dozens of values, or combinations must also run across multiple data versions and business flows.
 
-Kiểm thử toàn bộ tổ hợp (exhaustive testing) có thể phù hợp khi số giá trị rất nhỏ hoặc hậu quả yêu cầu bằng chứng đầy đủ cho một phạm vi hẹp. Với hệ thống lớn, nhóm thường cần chiến lược giảm tổ hợp có căn cứ.
+Exhaustive testing can fit when value counts are very small or consequences require complete evidence within a narrow scope. For large systems, teams typically need a justified combination-reduction strategy.
 
-Cần phân biệt hai vấn đề:
+Two distinct concerns must be separated:
 
-1. **Bao phủ giá trị:** mỗi giá trị của từng chiều có được kiểm tra ít nhất một lần không?
-2. **Bao phủ tương tác:** các cặp hoặc nhóm giá trị có khả năng ảnh hưởng lẫn nhau có được kiểm tra không?
+1. **Value coverage:** has each value of each dimension been tested at least once?
+2. **Interaction coverage:** have pairs or groups of values likely to influence each other been tested?
 
-Một bộ test có thể bao phủ tất cả giá trị riêng lẻ nhưng vẫn bỏ sót tương tác. Ví dụ, Chrome và Firefox đều được kiểm tra, tiếng Việt và tiếng Anh đều được kiểm tra, nhưng không có trường hợp Firefox kết hợp tiếng Việt.
+A test suite can cover all individual values yet miss interactions. For instance, Chrome and Firefox are both tested, and Vietnamese and English are both tested, yet no case combines Firefox with Vietnamese.
 
-## 3. Xác định chiều cấu hình và giá trị cần kiểm tra
+## 3. Identifying Configuration Dimensions and Values to Test
 
-Không nên đưa mọi thuộc tính có thể cấu hình vào ma trận ngay lập tức. Trước tiên, xác định yếu tố nào có khả năng làm thay đổi hành vi hoặc rủi ro của sản phẩm.
+Do not throw every configurable attribute into a matrix immediately. First, identify which factors can alter product behavior or risk.
 
-### 3.1. Lập danh sách chiều cấu hình
+### 3.1. Listing Configuration Dimensions
 
-Với mỗi chiều, ghi lại tên, các giá trị, nguồn thông tin và phạm vi áp dụng.
+For each dimension, record its name, values, information source, and applicable scope.
 
-| Chiều | Ví dụ giá trị | Vì sao có thể quan trọng |
+| Dimension | Example values | Why it may matter |
 |---|---|---|
-| Trình duyệt | Chrome, Firefox, Safari, Edge | Khác biệt engine, cookie, font, API và cách hiển thị. |
-| Hệ điều hành | Windows, macOS, Android, iOS | Khác biệt quyền, bàn phím, hệ thống tệp và khả năng thiết bị. |
-| Vai trò | Khách, nhân viên, quản lý, quản trị viên | Quyền và dữ liệu được phép truy cập khác nhau. |
-| Locale | vi-VN, en-US, ja-JP | Định dạng ngày, số, tiền tệ và độ dài văn bản khác nhau. |
-| Phương thức xác thực | Mật khẩu, SSO, MFA | Khác biệt luồng đăng nhập, phiên và xử lý lỗi. |
-| Trạng thái dữ liệu | Rỗng, bình thường, lớn, biên | Có thể kích hoạt nhánh xử lý hoặc giới hạn khác nhau. |
-| Feature flag | Bật, tắt | Có thể thay đổi luồng, dữ liệu và khả năng tương thích. |
-| Mạng | Ổn định, độ trễ cao, gián đoạn | Ảnh hưởng timeout, retry, đồng bộ và trải nghiệm. |
+| Browser | Chrome, Firefox, Safari, Edge | Differences in engines, cookies, fonts, APIs, and rendering. |
+| Operating system | Windows, macOS, Android, iOS | Differences in permissions, keyboards, file systems, and device capabilities. |
+| Role | Guest, staff, manager, administrator | Differing permissions and accessible data. |
+| Locale | vi-VN, en-US, ja-JP | Differing date, number, currency formats, and text lengths. |
+| Auth method | Password, SSO, MFA | Differing login flows, sessions, and error handling. |
+| Data state | Empty, normal, large, boundary | Can trigger different processing branches or limits. |
+| Feature flag | Enabled, disabled | Can alter flows, data, and compatibility. |
+| Network | Stable, high latency, intermittent | Affects timeouts, retries, synchronization, and experience. |
 
-### 3.2. Chọn giá trị đại diện
+### 3.2. Selecting Representative Values
 
-Với chiều có nhiều giá trị, có thể nhóm thành các phân vùng tương đương nếu các giá trị trong nhóm được kỳ vọng có hành vi tương tự. Ví dụ, các phiên bản trình duyệt cùng engine và còn được hỗ trợ có thể được đại diện bằng một số phiên bản theo chính sách hỗ trợ. Tuy nhiên, phiên bản mới nhất và phiên bản cũ nhất còn được hỗ trợ thường cần được xem xét riêng.
+For dimensions with many values, group them into equivalence partitions if values within a group are expected to behave similarly. For instance, supported browser versions sharing the same engine might be represented by a few versions per support policy. However, the newest and oldest supported versions often warrant separate review.
 
-Không nên gộp các giá trị chỉ vì chúng có tên gần nhau. Cần dựa trên hành vi, nền tảng, lịch sử lỗi và cam kết hỗ trợ. Các giá trị có khác biệt về quyền, bảo mật, locale hoặc giới hạn thường không nên bị gộp nếu khác biệt đó có thể ảnh hưởng kết quả.
+Do not merge values solely because their names look similar. Base grouping on behavior, platform, defect history, and support commitments. Values differing in permissions, security, locale, or limits usually should not be merged if those differences can affect outcomes.
 
-### 3.3. Xác định miền giá trị và điều kiện biên
+### 3.3. Defining Value Domains and Boundary Conditions
 
-Mỗi chiều có thể cần giá trị đại diện và giá trị biên. Ví dụ:
+Each dimension may need representative and boundary values. Examples:
 
-- Dung lượng tải lên: 0 byte, dưới giới hạn, đúng giới hạn, vượt giới hạn.
-- Số lượng bản ghi: 0, 1, số lượng thông thường, gần giới hạn, vượt giới hạn.
-- Phiên đăng nhập: mới tạo, gần hết hạn, hết hạn, bị thu hồi.
-- Kích thước màn hình: nhỏ nhất hỗ trợ, phổ biến, lớn nhất hỗ trợ.
-- Phiên bản API: hiện tại, phiên bản trước còn được hỗ trợ và phiên bản sắp ngừng hỗ trợ.
+- Upload size: 0 bytes, below limit, exact limit, over limit.
+- Record count: 0, 1, typical count, near limit, over limit.
+- Login session: freshly created, nearly expired, expired, revoked.
+- Screen size: smallest supported, common, largest supported.
+- API version: current, previous supported version, version nearing deprecation.
 
-Thiết kế tổ hợp không thay thế kiểm thử giá trị biên. Một ma trận pairwise có thể kết hợp các giá trị đại diện nhưng vẫn cần thêm trường hợp biên cho những chiều có ngưỡng nghiệp vụ hoặc kỹ thuật quan trọng.
+Combination design does not replace boundary value testing. A pairwise matrix may combine representative values yet still need extra boundary cases for dimensions with critical business or technical thresholds.
 
-## 4. Chọn mức bao phủ tương tác
+## 4. Choosing Interaction Coverage Levels
 
-### 4.1. Kiểm thử một yếu tố (single-factor)
+### 4.1. Single-Factor Testing
 
-Mỗi lần kiểm thử thay đổi một yếu tố trong khi các yếu tố còn lại giữ cố định. Cách này giúp phát hiện lỗi liên quan đến từng giá trị riêng lẻ và dễ xác định nguyên nhân.
+Each test varies one factor while holding all others fixed. This helps catch defects linked to individual values and simplifies root-cause isolation.
 
-Ví dụ, giữ trình duyệt Chrome, vai trò nhân viên, locale vi-VN và kiểm tra lần lượt các phương thức xác thực. Sau đó, có thể giữ các chiều khác cố định và đổi trình duyệt.
+For example, hold Chrome, staff role, and vi-VN locale constant while testing each authentication method in turn. Next, hold other dimensions fixed and vary the browser.
 
-Ưu điểm là đơn giản và dễ chẩn đoán. Hạn chế là bỏ sót lỗi chỉ xuất hiện khi nhiều yếu tố kết hợp. Vì vậy, single-factor thường là nền tảng ban đầu, không phải chiến lược bao phủ tương tác đầy đủ.
+Its strength is simplicity and easy diagnosis. Its limitation is missing bugs that emerge only when multiple factors combine. Hence, single-factor is a starting baseline, not a complete interaction coverage strategy.
 
-### 4.2. Pairwise testing (bao phủ từng cặp)
+### 4.2. Pairwise Testing
 
-Pairwise testing chọn các tổ hợp sao cho mọi cặp giá trị giữa hai chiều đều xuất hiện ít nhất một lần trong bộ kiểm thử. Ví dụ, nếu có chiều trình duyệt, vai trò và ngôn ngữ, bộ kiểm thử pairwise cần bao phủ mọi cặp:
+Pairwise testing selects combinations such that every pair of values between any two dimensions appears at least once in the test suite. For example, given browser, role, and language, a pairwise suite must cover every pair:
 
-- Trình duyệt × vai trò.
-- Trình duyệt × ngôn ngữ.
-- Vai trò × ngôn ngữ.
+- Browser × role.
+- Browser × language.
+- Role × language.
 
-Giả định thực hành thường dùng là nhiều lỗi tương tác xuất hiện do một hoặc hai yếu tố kết hợp. Pairwise có thể giảm đáng kể số test so với exhaustive testing, nhưng không đảm bảo phát hiện lỗi cần ba hoặc nhiều yếu tố đồng thời.
+A common practical assumption is that many interaction defects stem from one or two factors combining. Pairwise can sharply reduce test counts compared to exhaustive testing, though it does not guarantee catching defects requiring three or more simultaneous factors.
 
-Ví dụ với ba chiều nhị phân:
+Example with three binary dimensions:
 
-| Trường hợp | Trình duyệt | Vai trò | Ngôn ngữ |
+| Case | Browser | Role | Language |
 |---|---|---|---|
-| T1 | Chrome | Quản trị | vi-VN |
-| T2 | Chrome | Nhân viên | en-US |
-| T3 | Firefox | Quản trị | en-US |
-| T4 | Firefox | Nhân viên | vi-VN |
+| T1 | Chrome | Admin | vi-VN |
+| T2 | Chrome | Staff | en-US |
+| T3 | Firefox | Admin | en-US |
+| T4 | Firefox | Staff | vi-VN |
 
-Bốn trường hợp này bao phủ đủ bốn cặp giá trị của từng cặp chiều. Tuy nhiên, nếu có lỗi chỉ xảy ra khi Firefox + Quản trị + vi-VN + MFA, bộ pairwise trên chưa thể phát hiện vì nó không bao phủ tương tác bốn chiều đó.
+These four cases cover all four value pairs for every pair of dimensions. However, if a bug occurs only with Firefox + Admin + vi-VN + MFA, the pairwise set above will not detect it because it does not cover that four-way interaction.
 
-### 4.3. T-wise testing
+### 4.3. T-wise Testing
 
-T-wise testing tổng quát hóa pairwise. Với mức t, bộ kiểm thử được thiết kế để mọi tổ hợp giá trị của mọi nhóm t chiều đều xuất hiện ít nhất một lần, trong phạm vi các ràng buộc hợp lệ.
+T-wise testing generalizes pairwise. For level t, the test suite is designed so every combination of values across every group of t dimensions appears at least once within valid constraints.
 
-- **2-wise:** bao phủ từng cặp.
-- **3-wise:** bao phủ mọi tổ hợp của ba chiều.
-- **4-wise:** bao phủ mọi tổ hợp của bốn chiều.
+- **2-wise:** pairwise coverage.
+- **3-wise:** covers every combination of three dimensions.
+- **4-wise:** covers every combination of four dimensions.
 
-Mức t càng cao, số test thường càng tăng. Chọn t dựa trên độ phức tạp, lịch sử lỗi, hậu quả và tương tác đã biết. Không nên tăng t cho toàn bộ hệ thống nếu chỉ một số vùng có rủi ro tương tác cao.
+Higher t increases test volume. Choose t based on complexity, defect history, consequences, and known interactions. Avoid raising t across the entire system if only certain areas carry high interaction risk.
 
-### 4.4. Kiểm thử toàn bộ tổ hợp có chọn lọc
+### 4.4. Selective Exhaustive Testing
 
-Với một vùng nhỏ nhưng có hậu quả nghiêm trọng, nhóm có thể kiểm thử toàn bộ các tổ hợp hợp lệ. Ví dụ, một ma trận quyền truy cập gồm ba vai trò và hai loại tài nguyên có thể đủ nhỏ để kiểm tra đầy đủ. Cách này phù hợp khi phạm vi giới hạn và việc bỏ sót tổ hợp không thể chấp nhận.
+For a small area with severe consequences, teams may test all valid combinations. For example, an access-control matrix of three roles and two resource types may be small enough for full testing. This fits when scope is bounded and missing a combination is unacceptable.
 
-Có thể dùng exhaustive testing cho một nhóm chiều trọng yếu, đồng thời dùng pairwise hoặc t-wise cho phần còn lại.
+Exhaustive testing can be used for a critical subset of dimensions alongside pairwise or t-wise for the remainder.
 
-## 5. Chọn tổ hợp theo rủi ro
+## 5. Selecting Combinations by Risk
 
-Không phải mọi cặp hay mọi giá trị có tầm quan trọng như nhau. Một tổ hợp có thể cần ưu tiên cao nếu nó liên quan đến:
+Not every pair or value holds equal importance. A combination may deserve high priority if it involves:
 
-- Luồng nghiệp vụ cốt lõi như thanh toán, đăng nhập, phê duyệt hoặc ghi nhận giao dịch.
-- Quyền truy cập, dữ liệu nhạy cảm, tenant isolation hoặc ranh giới bảo mật.
-- Thiết bị, trình duyệt hoặc phiên bản được sử dụng phổ biến.
-- Giá trị biên hoặc trạng thái lỗi có hậu quả lớn.
-- Thay đổi mới, thành phần vừa tái cấu trúc hoặc phụ thuộc vừa nâng cấp.
-- Lịch sử lỗi từng xuất hiện với tổ hợp tương tự.
-- Tổ hợp có độ bất định cao hoặc khó phát hiện khi vận hành.
+- Core business flows such as payment, login, approval, or transaction recording.
+- Access permissions, sensitive data, tenant isolation, or security boundaries.
+- Widely used devices, browsers, or versions.
+- Boundary values or error states with major consequences.
+- Recent changes, newly refactored components, or newly upgraded dependencies.
+- Defect history on similar combinations.
+- High uncertainty or low operational detectability.
 
-### 5.1. Đánh giá rủi ro cho tổ hợp
+### 5.1. Assessing Risk for Combinations
 
-Có thể đánh giá từng tổ hợp hoặc nhóm tương tác theo các yếu tố:
+Each combination or interaction group can be evaluated by:
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 |---|---|
-| Tác động | Nếu tổ hợp này lỗi, hậu quả đối với người dùng, dữ liệu hoặc nghiệp vụ là gì? |
-| Khả năng xảy ra | Các giá trị này có tạo điều kiện dễ phát sinh lỗi không? |
-| Mức phơi nhiễm | Có bao nhiêu người dùng, giao dịch hoặc môi trường sử dụng tổ hợp này? |
-| Độ bất định | Thành phần hoặc tương tác đã được kiểm chứng trước đây chưa? |
-| Khả năng phát hiện | Có thể phát hiện lỗi trước phát hành hay chỉ khi người dùng gặp? |
-| Khả năng phục hồi | Có thể tắt tính năng, rollback hoặc khôi phục dữ liệu nhanh không? |
+| Impact | If this combination fails, what are the consequences for users, data, or business? |
+| Likelihood | Do these values create conditions prone to defects? |
+| Exposure | How many users, transactions, or environments use this combination? |
+| Uncertainty | Has the component or interaction been verified previously? |
+| Detectability | Can defects be caught before release, or only when users encounter them? |
+| Recoverability | Can the feature be toggled off, rolled back, or data restored quickly? |
 
-Nhóm có thể dùng thang định tính thấp/trung bình/cao hoặc quy đổi thành điểm để sắp xếp. Điểm số chỉ là công cụ hỗ trợ; cần ghi rõ giả định và không tạo độ chính xác giả tạo khi dữ liệu còn thiếu.
+Teams can use qualitative scales (low/medium/high) or numeric scores for ranking. Scores are merely decision aids; state assumptions clearly and avoid false precision when data is lacking.
 
-### 5.2. Tăng mức bao phủ ở vùng rủi ro cao
+### 5.2. Increasing Coverage in High-Risk Areas
 
-Một chiến lược thực tế có thể kết hợp:
+A practical strategy might combine:
 
-- Pairwise cho các chiều cấu hình phổ biến.
-- 3-wise cho nhóm tương tác có lịch sử lỗi hoặc độ phức tạp cao.
-- Exhaustive testing cho ma trận nhỏ nhưng trọng yếu.
-- Kiểm thử giá trị biên cho giới hạn và ngưỡng.
-- Kiểm thử chuyên biệt cho bảo mật, hiệu năng, tương thích và phục hồi.
-- Kiểm thử khám phá để tìm tương tác chưa được mô hình hóa.
+- Pairwise for common configuration dimensions.
+- 3-wise for interaction groups with defect history or high complexity.
+- Exhaustive testing for small, critical matrices.
+- Boundary value testing for limits and thresholds.
+- Specialized testing for security, performance, compatibility, and recovery.
+- Exploratory testing to uncover unmodeled interactions.
 
-Không nên coi một ma trận pairwise đạt là bằng chứng rằng mọi rủi ro đã được kiểm soát.
+Do not treat a passing pairwise matrix as proof that all risks are controlled.
 
-## 6. Xử lý ràng buộc và tổ hợp không hợp lệ
+## 6. Handling Constraints and Invalid Combinations
 
-Trong thực tế, không phải mọi giá trị đều có thể kết hợp. Ví dụ:
+In practice, not all values can combine. Examples:
 
-- Một phương thức xác thực chỉ hỗ trợ trên trình duyệt hoặc nền tảng nhất định.
-- Một tính năng chỉ có trong gói dịch vụ cao cấp.
-- Một vai trò không được phép truy cập loại dữ liệu nhất định.
-- Một phiên bản ứng dụng không hỗ trợ phiên bản API mới.
-- Một chế độ thiết bị không có trên hệ điều hành cụ thể.
+- An authentication method is only supported on specific browsers or platforms.
+- A feature exists only in premium service tiers.
+- A role is barred from accessing certain data types.
+- An app version does not support a new API version.
+- A device mode does not exist on a specific OS.
 
-Những điều kiện này gọi là ràng buộc (constraints). Khi tạo tổ hợp, cần loại bỏ các trường hợp không hợp lệ theo quy tắc sản phẩm. Tuy nhiên, không được loại bỏ một tổ hợp chỉ vì nó khó kiểm thử hoặc ít phổ biến nếu đó là trạng thái hợp lệ mà người dùng có thể gặp.
+These conditions are called constraints. When generating combinations, exclude invalid cases per product rules. However, do not exclude a combination simply because it is hard to test or uncommon if it represents a valid state users can encounter.
 
-### 6.1. Phân biệt không hợp lệ và không được hỗ trợ
+### 6.1. Distinguishing Invalid vs. Unsupported
 
-- **Tổ hợp không hợp lệ:** sản phẩm không cho phép theo quy tắc nghiệp vụ hoặc kỹ thuật. Cần kiểm tra hệ thống từ chối hoặc xử lý đúng.
-- **Tổ hợp không được hỗ trợ:** nằm ngoài cam kết hỗ trợ. Cần xác định sản phẩm phải từ chối rõ ràng, hiển thị thông báo hay có hành vi dự phòng.
-- **Tổ hợp hợp lệ nhưng hiếm:** có thể ít được dùng nhưng vẫn cần xem xét theo rủi ro.
-- **Tổ hợp chưa rõ:** cần làm rõ yêu cầu hoặc chính sách trước khi quyết định loại khỏi bộ kiểm thử.
+- **Invalid combination:** disallowed by product business or technical rules. Verify the system rejects or handles it properly.
+- **Unsupported combination:** outside support commitments. Determine whether the product must explicitly reject, display a message, or provide fallback behavior.
+- **Valid but rare combination:** used infrequently yet still needs risk-based evaluation.
+- **Unclear combination:** clarify requirements or policy before deciding to exclude it from the suite.
 
-Ví dụ, nếu MFA không hỗ trợ trên một thiết bị cũ, cần kiểm tra người dùng nhận được hướng dẫn phù hợp và không bị rơi vào trạng thái không thể đăng nhập. Không nên đơn giản xóa tổ hợp đó khỏi ma trận mà không xác minh hành vi từ chối.
+For instance, if MFA is unsupported on an older device, verify the user receives clear guidance and is not trapped in an un-loginable state. Do not simply delete that combination from the matrix without verifying rejection behavior.
 
-### 6.2. Ghi ràng buộc một cách tường minh
+### 6.2. Documenting Constraints Explicitly
 
-Có thể mô tả ràng buộc bằng ngôn ngữ dễ hiểu:
+Constraints can be expressed in plain language:
 
 ~~~text
-- Nếu platform = iOS, browser phải thuộc nhóm trình duyệt được hỗ trợ trên iOS.
-- Nếu plan = Basic, advancedExport phải = false.
-- Nếu role = Guest, accessLevel không được là Admin.
-- Nếu authMethod = SSO, tenant phải có cấu hình identity provider.
+- If platform = iOS, browser must belong to the supported browser group on iOS.
+- If plan = Basic, advancedExport must = false.
+- If role = Guest, accessLevel cannot be Admin.
+- If authMethod = SSO, tenant must have an identity provider configured.
 ~~~
 
-Ràng buộc nên có nguồn căn cứ như yêu cầu, chính sách sản phẩm hoặc giới hạn kỹ thuật. Khi quy tắc thay đổi, ma trận tổ hợp cần được tạo lại hoặc rà soát.
+Constraints should cite authoritative bases such as requirements, product policies, or technical limits. When rules change, regenerate or review the combination matrix.
 
-## 7. Kết hợp pairwise với phân vùng tương đương và giá trị biên
+## 7. Combining Pairwise with Equivalence Partitioning and Boundary Values
 
-Pairwise giải quyết tương tác giữa các chiều, còn phân vùng tương đương và giá trị biên giải quyết cách chọn giá trị trong từng chiều. Chúng bổ sung cho nhau.
+Pairwise addresses interactions across dimensions, whereas equivalence partitioning and boundary values address value selection within each dimension. They complement each other.
 
-Ví dụ với trường số lượng sản phẩm:
+Example with a product quantity field:
 
-- Phân vùng hợp lệ: từ 1 đến 100.
-- Phân vùng không hợp lệ: nhỏ hơn 1 và lớn hơn 100.
-- Giá trị biên: 0, 1, 2, 99, 100, 101.
+- Valid partition: 1 to 100.
+- Invalid partitions: less than 1 and greater than 100.
+- Boundary values: 0, 1, 2, 99, 100, 101.
 
-Nếu chỉ đưa một giá trị đại diện là 10 vào ma trận pairwise, các lỗi ở giới hạn 1 hoặc 100 có thể bị bỏ sót. Nhóm nên xác định bộ giá trị biên riêng rồi chọn cách kết hợp với các chiều quan trọng.
+Putting only one representative value (like 10) into a pairwise matrix risks missing bugs at limits 1 or 100. Teams should define a separate boundary set and choose how to combine it with critical dimensions.
 
-Một cách làm hiệu quả:
+An effective workflow:
 
-1. Xác định các phân vùng tương đương cho từng chiều.
-2. Chọn giá trị đại diện trong mỗi phân vùng.
-3. Bổ sung giá trị biên và trạng thái đặc biệt.
-4. Xác định ràng buộc giữa các chiều.
-5. Tạo bộ pairwise hoặc t-wise trên các giá trị đại diện hợp lệ.
-6. Thêm các trường hợp biên hoặc tổ hợp rủi ro cao chưa được bao phủ.
-7. Kiểm tra lại rằng mọi yêu cầu trọng yếu đều có bằng chứng.
+1. Identify equivalence partitions for each dimension.
+2. Select representative values within each partition.
+3. Add boundary values and special states.
+4. Identify constraints between dimensions.
+5. Generate a pairwise or t-wise set over valid representative values.
+6. Add uncovered boundary cases or high-risk combinations.
+7. Double-check that all critical requirements have evidence.
 
-## 8. Quy trình thiết kế bộ tổ hợp cấu hình
+## 8. Process for Designing a Configuration Combination Suite
 
-### Bước 1: Xác định mục tiêu và phạm vi
+### Step 1: Define Objectives and Scope
 
-Mô tả chức năng, luồng nghiệp vụ hoặc rủi ro cần kiểm tra. Xác định phiên bản sản phẩm, môi trường và nhóm người dùng liên quan.
+Describe the feature, business flow, or risk to verify. Identify product version, environments, and relevant user groups.
 
-### Bước 2: Liệt kê chiều cấu hình
+### Step 2: List Configuration Dimensions
 
-Ghi lại các yếu tố có thể ảnh hưởng đến hành vi: nền tảng, trình duyệt, vai trò, locale, xác thực, dữ liệu, feature flag và điều kiện vận hành.
+Record factors that can influence behavior: platform, browser, role, locale, authentication, data, feature flags, and operational conditions.
 
-### Bước 3: Chọn giá trị đại diện và biên
+### Step 3: Select Representative and Boundary Values
 
-Dùng phân vùng tương đương để giảm số giá trị, nhưng giữ các phiên bản, trạng thái và ngưỡng có ý nghĩa. Xem xét giá trị phổ biến, hiếm nhưng quan trọng và các giá trị có lịch sử lỗi.
+Use equivalence partitioning to reduce value counts while retaining meaningful versions, states, and thresholds. Consider common values, rare but critical values, and values with defect history.
 
-### Bước 4: Xác định ràng buộc
+### Step 4: Define Constraints
 
-Loại tổ hợp không hợp lệ theo quy tắc đã được xác nhận. Ghi rõ tổ hợp không được hỗ trợ và hành vi từ chối cần kiểm tra.
+Exclude invalid combinations per confirmed rules. Document unsupported combinations and rejection behaviors requiring verification.
 
-### Bước 5: Đánh giá tương tác và rủi ro
+### Step 5: Assess Interactions and Risk
 
-Xác định những chiều có khả năng tương tác. Chọn mức 2-wise, 3-wise hoặc mức cao hơn cho vùng cần thiết. Đánh dấu các tổ hợp có hậu quả nghiêm trọng để kiểm tra riêng.
+Identify dimensions likely to interact. Choose 2-wise, 3-wise, or higher levels for needed areas. Flag high-consequence combinations for dedicated testing.
 
-### Bước 6: Tạo và rà soát bộ tổ hợp
+### Step 6: Generate and Review the Combination Set
 
-Dùng công cụ tạo covering array hoặc lập ma trận có kiểm soát. Kiểm tra mọi giá trị và cặp cần bao phủ, ràng buộc, dữ liệu và tính khả thi của môi trường.
+Use covering-array generators or build controlled matrices. Verify all required values and pairs are covered, along with constraints, data, and environment feasibility.
 
-### Bước 7: Gắn tổ hợp với kịch bản kiểm thử
+### Step 7: Attach Combinations to Test Scenarios
 
-Mỗi tổ hợp cần gắn với mục tiêu kiểm tra cụ thể. Không phải mọi tổ hợp đều cần chạy toàn bộ luồng E2E; có thể dùng unit, API, integration hoặc kiểm tra giao diện tùy rủi ro.
+Each combination must map to a specific test objective. Not every combination needs full E2E execution; unit, API, integration, or UI checks can be used depending on risk.
 
-### Bước 8: Thực thi và lưu bằng chứng
+### Step 8: Execute and Store Evidence
 
-Lưu cấu hình, phiên bản, dữ liệu, môi trường, kết quả và lỗi. Bảo đảm có thể tái lập tổ hợp khi test thất bại.
+Save configuration, version, data, environment, results, and defects. Ensure combinations can be reproduced when a test fails.
 
-### Bước 9: Cập nhật khi sản phẩm thay đổi
+### Step 9: Update When the Product Changes
 
-Khi thêm trình duyệt, vai trò, phương thức xác thực hoặc feature flag, rà soát lại ma trận và các ràng buộc. Không tiếp tục dùng bộ tổ hợp cũ nếu nó không còn đại diện cho cấu hình được hỗ trợ.
+When adding browsers, roles, auth methods, or feature flags, review the matrix and constraints. Do not continue using an old combination set if it no longer represents supported configurations.
 
-## 9. Ví dụ thực tế: ứng dụng quản lý đơn hàng
+## 9. Practical Example: Order Management Application
 
-Một ứng dụng quản lý đơn hàng được sử dụng trên trình duyệt máy tính và thiết bị di động. Nhóm cần kiểm tra màn hình chi tiết đơn hàng với các chiều:
+An order management app runs on desktop browsers and mobile devices. The team needs to test the order detail screen across dimensions:
 
 - Platform: Desktop, Mobile.
 - Browser: Chrome, Firefox, Safari.
@@ -289,96 +289,96 @@ Một ứng dụng quản lý đơn hàng được sử dụng trên trình duy�
 - Locale: vi-VN, en-US.
 - Auth: Password, SSO.
 
-Nếu tạo mọi tổ hợp, có 2 × 3 × 2 × 2 × 2 = 48 trường hợp trước khi tính đến dữ liệu và trạng thái mạng. Nhóm xác định ràng buộc: Safari chỉ được hỗ trợ trên các nền tảng phù hợp; SSO chỉ bật cho tenant có cấu hình identity provider.
+Generating all combinations yields 2 × 3 × 2 × 2 × 2 = 48 cases before considering data and network states. The team identifies constraints: Safari is supported only on eligible platforms; SSO is enabled only for tenants with an identity provider configured.
 
-Nhóm chọn cách tiếp cận:
+The team chooses this approach:
 
-1. Kiểm tra mọi role với các hành động nhạy cảm như xem, sửa và hoàn tiền ở API/service test.
-2. Dùng pairwise cho các chiều platform, browser, locale và auth trong phạm vi tổ hợp hợp lệ.
-3. Bổ sung 3-wise cho các tương tác có rủi ro cao như browser × locale × auth nếu lịch sử lỗi cho thấy vấn đề về cookie, redirect hoặc định dạng.
-4. Kiểm tra giá trị biên với đơn hàng có tổng tiền bằng 0, rất lớn hoặc có nhiều loại tiền tệ nếu sản phẩm hỗ trợ.
-5. Giữ một số E2E đại diện cho nhân viên và quản lý để xác minh hành trình thực tế.
-6. Chạy kiểm tra bảo mật chuyên biệt cho quyền hoàn tiền và tenant isolation.
+1. Test all roles against sensitive actions like view, edit, and refund in API/service tests.
+2. Use pairwise for platform, browser, locale, and auth within valid combinations.
+3. Add 3-wise for high-risk interactions like browser × locale × auth if defect history indicates issues with cookies, redirects, or formatting.
+4. Test boundary values with orders totaling 0, very large amounts, or multiple currencies if supported.
+5. Keep a few representative E2E tests for staff and manager to verify real journeys.
+6. Run dedicated security tests for refund permissions and tenant isolation.
 
-Nhóm không cần chạy mọi trường hợp E2E trên tất cả 48 tổ hợp. Mỗi loại kiểm tra được đặt ở tầng phù hợp với rủi ro. Nếu lỗi xuất hiện trên Safari với SSO và locale vi-VN, nhóm lưu lại tổ hợp chính xác để tái hiện, sau đó xem xét tăng mức bao phủ cho các tương tác liên quan.
+The team does not need to run every E2E case across all 48 combinations. Each check sits at a layer matching its risk. If a bug surfaces on Safari with SSO and vi-VN locale, the team saves the exact combination to reproduce it, then considers increasing coverage for related interactions.
 
-## 10. Dùng covering array và công cụ tạo tổ hợp
+## 10. Using Covering Arrays and Combination Generators
 
-Với nhiều chiều và ràng buộc phức tạp, nhóm có thể dùng công cụ sinh tổ hợp theo pairwise hoặc t-wise. Kết quả thường được gọi là covering array: một tập test được thiết kế để bao phủ mọi nhóm giá trị có kích thước t trong các tổ hợp hợp lệ.
+With many dimensions and complex constraints, teams can use pairwise or t-wise generators. The output is typically called a covering array: a test set designed to cover every value group of size t within valid combinations.
 
-Công cụ giúp giảm lỗi khi lập ma trận thủ công, nhưng không tự biết rủi ro nghiệp vụ. Người thiết kế vẫn phải:
+Tools reduce errors from manual matrix construction, yet they do not inherently understand business risk. Designers must still:
 
-- Chọn chiều và giá trị đúng.
-- Xác định ràng buộc hợp lệ.
-- Chọn mức t phù hợp.
-- Bổ sung trường hợp biên và tổ hợp rủi ro cao.
-- Kiểm tra kết quả sinh ra có thể chạy trong môi trường thật.
-- Đảm bảo mỗi tổ hợp có dữ liệu và kịch bản cần thiết.
+- Choose the right dimensions and values.
+- Specify valid constraints.
+- Choose the appropriate t level.
+- Add boundary cases and high-risk combinations.
+- Verify generated combinations can actually run in real environments.
+- Ensure each combination has required data and scenarios.
 
-Không nên chọn công cụ chỉ vì nó tạo ra ít test nhất. Mục tiêu là bộ kiểm thử nhỏ nhất có thể đáp ứng mức bằng chứng cần thiết, không phải tối thiểu số lượng bằng mọi giá.
+Do not choose a tool solely because it produces the fewest tests. The goal is the smallest test suite that meets needed evidence levels, not minimizing test count at all costs.
 
-## 11. Tái lập và quản lý kết quả kiểm thử
+## 11. Reproducing and Managing Test Results
 
-Một test thất bại chỉ hữu ích khi nhóm có thể tái hiện và xác định điều kiện xảy ra. Với kiểm thử cấu hình, cần lưu:
+A failing test is only useful when the team can reproduce it and pinpoint its conditions. For configuration testing, store:
 
-- Mã test hoặc tên kịch bản.
-- Các chiều và giá trị cấu hình.
-- Phiên bản ứng dụng, build và commit.
-- Hệ điều hành, trình duyệt, thiết bị và phiên bản.
-- Feature flag, vai trò, locale và phương thức xác thực.
-- Dữ liệu đầu vào và trạng thái ban đầu.
-- Môi trường, cấu hình mạng và phụ thuộc liên quan.
-- Kết quả mong đợi, kết quả thực tế, log và bằng chứng.
-- Mức rủi ro và lý do chọn tổ hợp.
+- Test ID or scenario name.
+- Configuration dimensions and values.
+- Application version, build, and commit.
+- OS, browser, device, and versions.
+- Feature flags, role, locale, and authentication method.
+- Input data and initial state.
+- Environment, network settings, and related dependencies.
+- Expected result, actual result, logs, and evidence.
+- Risk level and rationale for selecting the combination.
 
-Tránh lưu token, mật khẩu hoặc dữ liệu cá nhân trong log và báo cáo. Có thể lưu mã tham chiếu hoặc dữ liệu đã ẩn danh để tái lập trong môi trường kiểm thử an toàn.
+Avoid storing tokens, passwords, or personal data in logs and reports. Reference IDs or anonymized data can be saved to reproduce safely in test environments.
 
-Khi một tổ hợp không còn được hỗ trợ, cần cập nhật ma trận và ghi nhận quyết định. Không nên âm thầm bỏ một cấu hình khỏi bộ kiểm thử vì nó thường xuyên thất bại; cần xác định lỗi sản phẩm, môi trường hay chính sách hỗ trợ.
+When a combination is no longer supported, update the matrix and record the decision. Do not silently drop a configuration from the suite because it fails frequently; determine whether it is a product defect, environment issue, or support policy change.
 
-## 12. Đo lường chất lượng bao phủ
+## 12. Measuring Coverage Quality
 
-Một số chỉ số hữu ích:
+Useful metrics include:
 
-| Chỉ số | Ý nghĩa | Cách sử dụng |
+| Metric | Meaning | How to use |
 |---|---|---|
-| Giá trị được bao phủ | Tỷ lệ giá trị của từng chiều đã được kiểm tra. | Phát hiện giá trị cấu hình chưa có bằng chứng. |
-| Bao phủ cặp hoặc t-wise | Tỷ lệ cặp/nhóm giá trị hợp lệ đã xuất hiện trong bộ test. | Đánh giá mức bao phủ tương tác theo thiết kế. |
-| Bao phủ rủi ro | Tỷ lệ rủi ro quan trọng có tổ hợp và kịch bản kiểm tra. | Bảo đảm bộ test phản ánh hậu quả và lịch sử lỗi. |
-| Tỷ lệ lỗi theo tổ hợp | Lỗi phát hiện theo nền tảng, vai trò, locale hoặc nhóm tương tác. | Nhận diện cấu hình có vấn đề lặp lại. |
-| Thời gian chạy | Chi phí thực thi bộ tổ hợp. | Cân bằng độ sâu và phản hồi pipeline. |
-| Khả năng tái lập | Tỷ lệ lỗi có thể tái hiện từ thông tin cấu hình đã lưu. | Đánh giá chất lượng dữ liệu và môi trường kiểm thử. |
+| Values covered | Percentage of each dimension's values tested. | Spot configuration values lacking evidence. |
+| Pairwise or t-wise coverage | Percentage of valid value pairs/groups appearing in the test set. | Evaluate interaction coverage per design. |
+| Risk coverage | Percentage of critical risks with combinations and test scenarios. | Ensure the suite reflects consequences and defect history. |
+| Defect rate by combination | Defects found by platform, role, locale, or interaction group. | Spot configurations with recurring issues. |
+| Execution time | Cost to run the combination suite. | Balance depth and pipeline feedback speed. |
+| Reproducibility | Percentage of defects reproducible from saved configuration info. | Assess test data and environment quality. |
 
-Không nên chỉ báo cáo “đã chạy 100 test”. Cần cho biết 100 test đó bao phủ chiều nào, cặp nào, rủi ro nào và các tổ hợp nào chưa được kiểm tra. Bao phủ pairwise 100% không đồng nghĩa với bao phủ mọi lỗi có thể xảy ra.
+Do not merely report "ran 100 tests." State which dimensions, pairs, and risks those 100 tests covered, and which combinations remain untested. Achieving 100% pairwise coverage does not mean all possible defects are covered.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Chỉ kiểm tra từng giá trị riêng lẻ:** bỏ sót lỗi do tương tác giữa các chiều.
-- **Dùng pairwise như bảo đảm tuyệt đối:** lỗi ba chiều hoặc nhiều chiều vẫn có thể bị bỏ qua.
-- **Chọn tổ hợp ngẫu nhiên không có căn cứ:** khó chứng minh rủi ro quan trọng đã được bao phủ.
-- **Gộp giá trị khác biệt về hành vi:** có thể che khuất lỗi phiên bản, quyền hoặc locale.
-- **Loại tổ hợp khó chạy mà không xác nhận:** có thể bỏ qua một cấu hình hợp lệ mà người dùng vẫn sử dụng.
-- **Bỏ qua giá trị biên:** ma trận tương tác không tự động bao phủ các ngưỡng dữ liệu.
-- **Tạo ma trận nhưng không gắn kịch bản:** biết cấu hình nào được chạy nhưng không biết điều gì đã được xác minh.
-- **Chạy mọi tổ hợp bằng E2E:** làm bộ kiểm thử chậm, tốn tài nguyên và khó bảo trì.
-- **Không lưu cấu hình chính xác:** lỗi không thể tái hiện khi phiên bản trình duyệt hoặc feature flag đã thay đổi.
-- **Không cập nhật ma trận khi sản phẩm thay đổi:** bộ kiểm thử dần mất tính đại diện.
-- **Chỉ tối ưu số lượng test:** giảm test nhưng bỏ rơi tương tác rủi ro cao không phải là cải thiện.
+- **Testing only individual values:** missing defects caused by interactions across dimensions.
+- **Treating pairwise as an absolute guarantee:** three-way or higher-order defects can still slip through.
+- **Choosing random combinations without rationale:** difficult to prove critical risks were covered.
+- **Merging behaviorally distinct values:** can mask version, permission, or locale defects.
+- **Dropping hard-to-run combinations without confirmation:** may omit a valid configuration users actually use.
+- **Ignoring boundary values:** interaction matrices do not automatically cover data thresholds.
+- **Creating matrices without attached scenarios:** knowing which configurations ran without knowing what was verified.
+- **Running every combination as E2E:** makes suites slow, resource-heavy, and hard to maintain.
+- **Not saving exact configurations:** bugs cannot be reproduced once browser versions or feature flags change.
+- **Failing to update matrices when products change:** suites gradually lose representativeness.
+- **Optimizing only for test count:** cutting tests while dropping high-risk interactions is not an improvement.
 
-## 14. Checklist trước khi chốt bộ tổ hợp
+## 14. Pre-Finalization Checklist for Combination Sets
 
-- [ ] Mục tiêu kiểm thử và rủi ro cần xác minh đã được xác định.
-- [ ] Các chiều cấu hình có ảnh hưởng đến hành vi đã được liệt kê.
-- [ ] Giá trị đại diện, phân vùng tương đương và giá trị biên đã được chọn.
-- [ ] Các ràng buộc hợp lệ và không được hỗ trợ đã được ghi rõ.
-- [ ] Mức bao phủ single-factor, pairwise hoặc t-wise phù hợp với rủi ro.
-- [ ] Các tương tác ba chiều hoặc nhiều chiều có rủi ro cao được kiểm tra riêng.
-- [ ] Tổ hợp không hợp lệ có hành vi từ chối hoặc thông báo được xác minh khi cần.
-- [ ] Mỗi tổ hợp được gắn với kịch bản và tầng kiểm thử phù hợp.
-- [ ] Môi trường, dữ liệu và cấu hình có thể tái lập.
-- [ ] Kết quả được lưu cùng phiên bản, cấu hình và bằng chứng.
-- [ ] Có kế hoạch cập nhật ma trận khi cấu hình sản phẩm thay đổi.
-- [ ] Báo cáo nêu rõ phần đã bao phủ và phần còn rủi ro.
+- [ ] Testing objectives and risks to verify have been identified.
+- [ ] Configuration dimensions affecting behavior have been listed.
+- [ ] Representative values, equivalence partitions, and boundary values have been chosen.
+- [ ] Valid constraints and unsupported combinations are clearly documented.
+- [ ] Single-factor, pairwise, or t-wise coverage levels fit the risk.
+- [ ] High-risk three-way or multi-way interactions are tested separately.
+- [ ] Invalid combinations have verified rejection behaviors or messages where needed.
+- [ ] Each combination is tied to an appropriate test scenario and layer.
+- [ ] Environments, data, and configurations are reproducible.
+- [ ] Results are saved alongside version, configuration, and evidence.
+- [ ] A plan exists to update the matrix when product configurations change.
+- [ ] Reports clearly state covered areas and remaining risks.
 
-## Kết luận
+## Conclusion
 
-Thiết kế tổ hợp cấu hình cần bắt đầu từ các chiều có thể làm thay đổi hành vi, ràng buộc hợp lệ và rủi ro của tương tác. Kiểm thử từng yếu tố giúp xác minh giá trị riêng; pairwise và t-wise giúp mở rộng bao phủ tương tác với chi phí thấp hơn exhaustive testing; các tổ hợp nhỏ nhưng trọng yếu có thể được kiểm tra đầy đủ. Không có kỹ thuật giảm tổ hợp nào thay thế đánh giá rủi ro, giá trị biên và bằng chứng chuyên biệt. Bộ kiểm thử tốt cần có lý do lựa chọn rõ ràng, gắn từng tổ hợp với mục tiêu, có thể tái lập và được cập nhật cùng sản phẩm.
+Designing configuration combinations must begin with dimensions that can alter behavior, valid constraints, and interaction risks. Single-factor testing verifies individual values; pairwise and t-wise expand interaction coverage at lower cost than exhaustive testing; small yet critical combinations can be tested exhaustively. No combination-reduction technique replaces risk assessment, boundary values, and specialized evidence. A strong test suite has clear selection rationales, links every combination to an objective, remains reproducible, and updates alongside the product.

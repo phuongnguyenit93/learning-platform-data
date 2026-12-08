@@ -1,16 +1,16 @@
-# Bất đồng bộ
+# Asynchronous Programming
 
-## Cơ chế đẩy, kéo và phối hợp đẩy–kéo trong trao đổi dữ liệu
+## Push, Pull, and Push–Pull Coordination in Data Exchange
 
-Khi hai thành phần trao đổi dữ liệu, một câu hỏi quan trọng là: bên nào quyết định thời điểm chuyển phần tử tiếp theo? Với cơ chế kéo (pull), bên nhận chủ động yêu cầu dữ liệu khi sẵn sàng. Với cơ chế đẩy (push), bên phát thông báo cho bên nhận ngay khi có dữ liệu mới. Mỗi cách có ưu điểm riêng về quyền kiểm soát, độ trễ và cách sử dụng tài nguyên.
+When two components exchange data, a key question arises: which side decides when the next element moves? With pull, the receiver actively requests data when ready. With push, the producer notifies the receiver as soon as new data arrives. Each approach has distinct trade-offs in control, latency, and resource utilization.
 
-Trong ứng dụng Java, vòng lặp đọc **Iterator** hoặc thao tác trên **Stream** thường thể hiện cách kéo. Callback và listener thường thể hiện cách đẩy. Reactive Streams kết hợp hai ý tưởng: Subscriber gửi nhu cầu bằng **request(n)**, còn Publisher truyền các phần tử bằng tín hiệu **onNext** khi có thể đáp ứng nhu cầu đó. Đây là nền tảng của backpressure trong Project Reactor và các thư viện tương thích.
+In Java applications, reading via an **Iterator** loop or consuming a **Stream** typically reflects pull. Callbacks and listeners typically reflect push. Reactive Streams combines both ideas: the Subscriber sends demand via **request(n)**, while the Publisher delivers elements via **onNext** signals when it can satisfy that demand. This forms the foundation of backpressure in Project Reactor and compatible libraries.
 
-### 1. Cơ chế kéo: bên nhận chủ động lấy dữ liệu
+### 1. Pull: The Receiver Actively Fetches Data
 
-Với pull, consumer điều khiển nhịp đọc. Nó yêu cầu hoặc lấy phần tử kế tiếp khi đã xử lý xong phần tử trước đó. Nguồn dữ liệu không cần gửi liên tục đến một consumer chưa sẵn sàng.
+With pull, the consumer controls the reading pace. It requests or fetches the next element once it finishes handling the previous one. The data source does not need to stream continuously into an unready consumer.
 
-Ví dụ đơn giản với **Iterator**:
+Simple example using **Iterator**:
 
 ~~~java
 import java.util.Iterator;
@@ -23,9 +23,9 @@ while (iterator.hasNext()) {
 }
 ~~~
 
-Vòng lặp gọi **hasNext()** và **next()** để lấy dữ liệu theo nhu cầu. Nếu **process** xử lý tuần tự, phần tử kế tiếp chỉ được lấy sau khi phần tử hiện tại đã xử lý xong. Consumer có quyền kiểm soát nhịp đọc và có thể dừng vòng lặp khi không cần thêm dữ liệu.
+The loop calls **hasNext()** and **next()** to fetch data on demand. If **process** runs sequentially, the next item is fetched only after the current item finishes processing. The consumer controls the read rate and can exit the loop when no more data is needed.
 
-Java Stream cũng thường được tiêu thụ theo cách kéo:
+Java Stream is also typically consumed in a pull fashion:
 
 ~~~java
 import java.util.stream.Stream;
@@ -38,15 +38,15 @@ try (Stream<OrderEvent> events = eventRepository.streamEvents()) {
 }
 ~~~
 
-Các phép toán trung gian của Stream thường được thực thi lười; thao tác kết thúc như **forEach** bắt đầu quá trình duyệt nguồn. Khi consumer yêu cầu phần tử tiếp theo, pipeline lấy dữ liệu từ nguồn và áp dụng các phép biến đổi. **Stream** là API xử lý dữ liệu đồng bộ theo mô hình pull; nó không tự cung cấp giao thức truyền tín hiệu bất đồng bộ hoặc backpressure giữa các thành phần độc lập.
+Intermediate Stream operations are normally evaluated lazily; a terminal operation such as **forEach** initiates traversal of the source. As the consumer demands the next item, the pipeline pulls data from the source and applies transformations. **Stream** is a synchronous pull-based data-processing API; it does not natively provide an asynchronous signaling protocol or backpressure between independent components.
 
-Pull phù hợp khi consumer cần kiểm soát tốc độ đọc, xử lý theo lô hoặc truy vấn nguồn theo từng trang. Nó cũng thuận tiện khi nguồn hỗ trợ cursor, iterator hoặc API poll. Tuy nhiên, nếu dữ liệu chỉ xuất hiện rải rác theo thời gian, consumer có thể phải chờ hoặc liên tục kiểm tra nguồn. Khi nhiều nguồn cập nhật độc lập, việc tự quản lý vòng lặp chờ và ghép dữ liệu có thể phức tạp.
+Pull works well when the consumer needs to control read rate, process in batches, or query a source page by page. It is also convenient when the source exposes a cursor, iterator, or polling API. However, if data arrives sporadically over time, the consumer may have to wait or poll repeatedly. When multiple independent sources update concurrently, managing poll loops and merging data manually can become complex.
 
-### 2. Cơ chế đẩy: bên phát thông báo khi có dữ liệu
+### 2. Push: The Producer Notifies When Data Arrives
 
-Với push, producer quyết định khi nào phát tín hiệu. Consumer đăng ký một callback hoặc listener; khi có sự kiện, producer gọi callback tương ứng. Consumer không cần liên tục hỏi nguồn xem đã có dữ liệu mới chưa.
+With push, the producer decides when to emit signals. The consumer registers a callback or listener; when an event occurs, the producer invokes the corresponding callback. The consumer does not need to keep asking the source whether new data is available.
 
-Ví dụ một nguồn sự kiện đơn hàng:
+Example of an order event source:
 
 ~~~java
 import java.util.List;
@@ -73,29 +73,29 @@ final class OrderEventBus {
 }
 ~~~
 
-Khi trạng thái đơn hàng thay đổi, producer gọi **publish**; mỗi listener đã đăng ký nhận sự kiện qua **onEvent**. Cách làm này phù hợp với giao diện cần cập nhật ngay, callback từ thư viện I/O, hoặc hệ thống thông báo sự kiện.
+When an order state changes, the producer calls **publish**; every registered listener receives the event via **onEvent**. This pattern fits UIs requiring immediate updates, callbacks from I/O libraries, or event notification systems.
 
-Push giúp giảm việc thăm dò liên tục và có thể giảm độ trễ giữa lúc sự kiện phát sinh với lúc consumer biết đến sự kiện. Nhưng nếu producer phát nhanh hơn consumer xử lý, callback có thể làm chậm chính luồng phát hoặc dữ liệu có thể tích tụ trong hàng đợi trung gian. Ví dụ trên gọi listener đồng bộ, nên một listener chậm có thể làm chậm lời gọi **publish**. Nếu chuyển callback sang executor hoặc hàng đợi, hệ thống phải xác định giới hạn hàng đợi, chính sách khi đầy và cách xử lý lỗi.
+Push avoids continuous polling and can reduce latency between event occurrence and consumer awareness. However, if the producer emits faster than the consumer processes, callbacks can slow down the publishing thread itself or data can pile up in intermediate queues. The example above calls listeners synchronously, so one slow listener delays the **publish** call. If callbacks are offloaded to an executor or queue, the system must define queue bounds, full-queue policies, and error handling.
 
-Một listener đơn giản thường không có cách chuẩn để nói rằng nó chỉ muốn nhận thêm 10 sự kiện. Producer có thể tiếp tục phát dù consumer đang quá tải. Vì vậy, push thuần túy cần một chính sách điều tiết riêng nếu tốc độ phát và tốc độ xử lý khác nhau đáng kể.
+A plain listener normally has no standard way to say it only wants 10 more events. The producer can keep emitting even while the consumer is overloaded. Therefore, pure push requires an explicit throttling or overflow policy whenever emission and processing rates diverge significantly.
 
-### 3. So sánh pull và push
+### 3. Comparing Pull and Push
 
-| Khía cạnh | Pull | Push |
+| Aspect | Pull | Push |
 | --- | --- | --- |
-| Ai quyết định nhịp trao đổi? | Consumer yêu cầu phần tử khi sẵn sàng | Producer phát khi có dữ liệu |
-| Cách tiêu thụ phổ biến | Iterator, cursor, truy vấn theo trang | Callback, listener, notification |
-| Khi nguồn không có dữ liệu | Consumer có thể chờ hoặc hỏi lại | Consumer thường chờ tín hiệu |
-| Khi consumer chậm | Có thể giảm hoặc dừng yêu cầu tiếp theo | Cần hàng đợi, bộ đệm hoặc cơ chế điều tiết |
-| Điểm cần quản lý | Vòng lặp đọc, thời gian chờ, phân trang | Đăng ký, hủy đăng ký, tốc độ phát và hàng đợi |
+| Who sets the exchange pace? | Consumer requests items when ready | Producer emits when data is available |
+| Common consumption styles | Iterator, cursor, paginated queries | Callback, listener, notification |
+| When source has no data | Consumer may wait or poll again | Consumer normally waits for signals |
+| When consumer is slow | Can reduce or stop further requests | Needs queues, buffers, or throttling |
+| Concerns to manage | Read loop, timeouts, pagination | Registration, unregistration, emission rate, queues |
 
-Không có cơ chế nào luôn tốt hơn. Pull tạo quyền kiểm soát rõ cho bên tiêu thụ; push phù hợp với sự kiện xuất hiện bất chợt. Hệ thống thực tế thường kết hợp hai cách tùy theo khả năng của nguồn dữ liệu và yêu cầu nghiệp vụ.
+Neither mechanism is universally superior. Pull gives explicit control to the consumer; push fits events occurring unpredictably. Real systems often combine both depending on data-source capabilities and business requirements.
 
-### 4. Reactive Streams: yêu cầu theo kiểu kéo, truyền theo kiểu đẩy
+### 4. Reactive Streams: Pull-Style Demand, Push-Style Delivery
 
-Reactive Streams định nghĩa một giao thức bất đồng bộ gồm **Publisher**, **Subscriber** và **Subscription**. Subscriber đăng ký với Publisher. Publisher gọi **onSubscribe(subscription)** để cấp Subscription; sau đó Subscriber gọi **request(n)** để yêu cầu số phần tử muốn nhận. Khi có dữ liệu và còn nhu cầu đã được yêu cầu, Publisher truyền phần tử qua **onNext(value)**.
+Reactive Streams defines an asynchronous protocol consisting of **Publisher**, **Subscriber**, and **Subscription**. The Subscriber registers with the Publisher. The Publisher calls **onSubscribe(subscription)** to supply a Subscription; the Subscriber then calls **request(n)** to declare how many items it wants to receive. When data is available and demand remains, the Publisher delivers items via **onNext(value)**.
 
-Trình tự rút gọn:
+Abbreviated sequence:
 
 ~~~text
 Subscriber                    Publisher
@@ -113,32 +113,32 @@ Subscriber                    Publisher
     |<------- onComplete() -------|
 ~~~
 
-Trong ví dụ, Subscriber yêu cầu hai phần tử đầu tiên rồi yêu cầu thêm một phần tử. Publisher truyền dữ liệu bằng các tín hiệu đẩy, nhưng chỉ trong giới hạn nhu cầu mà Subscriber đã công bố. Khi hoàn tất bình thường, Publisher gửi **onComplete**; nếu xảy ra lỗi, Publisher gửi **onError**. Subscriber có thể gọi **cancel()** để hủy đăng ký và ngừng yêu cầu thêm dữ liệu.
+In the diagram, the Subscriber requests two initial items and then requests one more. The Publisher delivers data via push signals, strictly within the demand declared by the Subscriber. Upon normal completion, the Publisher sends **onComplete**; on failure, it sends **onError**. The Subscriber can call **cancel()** to unsubscribe and stop requesting further items.
 
-**request(n)** là một thông báo nhu cầu, không phải lời gọi đồng bộ kiểu **next()** để lấy đúng một phần tử ngay tại thời điểm gọi. Publisher có thể phát các phần tử bất đồng bộ sau đó, miễn tuân thủ tổng nhu cầu đã được yêu cầu. Các yêu cầu dương được cộng dồn; **Long.MAX_VALUE** biểu thị nhu cầu không giới hạn. Yêu cầu không hợp lệ, chẳng hạn số âm hoặc bằng không, dẫn đến tín hiệu lỗi theo hợp đồng.
+**request(n)** is a demand notification, not a synchronous call like **next()** to fetch one item immediately at the call site. The Publisher may emit items asynchronously afterward, provided it respects cumulative demand. Positive requests accumulate; **Long.MAX_VALUE** indicates unbounded demand. Invalid requests, such as negative or zero counts, trigger an error signal per the contract.
 
-Do đó, Reactive Streams không đơn thuần là pull hay push. Subscriber dùng ý tưởng pull để cho biết khả năng tiếp nhận; Publisher dùng ý tưởng push để chuyển dữ liệu khi sẵn sàng. Cách phối hợp này thường được gọi là mô hình đẩy–kéo (push–pull) hoặc push có kiểm soát nhu cầu.
+Hence, Reactive Streams is neither pure pull nor pure push. The Subscriber uses pull semantics to advertise capacity; the Publisher uses push semantics to deliver data when ready. This coordination is often called a push–pull model or demand-controlled push.
 
-### 5. Backpressure điều hòa tốc độ giữa hai phía
+### 5. Backpressure Harmonizes Speed Between Both Sides
 
-Giả sử một nguồn phát 15.000 sự kiện mỗi giây, trong khi consumer chỉ xử lý được 3.000 sự kiện mỗi giây. Nếu producer liên tục đẩy sự kiện vào một hàng đợi không giới hạn, hàng đợi sẽ tăng dần, tiêu thụ bộ nhớ và có thể làm ứng dụng dừng hoạt động.
+Suppose a source emits 15,000 events per second while a consumer processes only 3,000 events per second. If the producer pushes continuously into an unbounded queue, the queue grows steadily, consumes memory, and can crash the application.
 
-Backpressure cho phép consumer giới hạn lượng dữ liệu mà nó sẵn sàng nhận. Trong Reactive Streams, cơ chế cơ bản là **Subscription.request(n)**. Publisher tuân theo nhu cầu đã được yêu cầu thay vì phát vô hạn phần tử cho subscriber. Khi consumer xử lý xong và có khả năng nhận thêm, nó yêu cầu thêm dữ liệu.
+Backpressure lets the consumer cap how much data it is willing to accept. In Reactive Streams, the foundational mechanism is **Subscription.request(n)**. The Publisher honors the requested demand rather than pushing unbounded items to the subscriber. Once the consumer finishes work and has room for more, it requests additional data.
 
-Backpressure chỉ có thể điều tiết những nguồn và thành phần tham gia hoặc có thể được chuyển đổi sang giao thức nhu cầu. Một thiết bị, callback thư viện hoặc hệ thống bên ngoài có thể tiếp tục phát dù consumer đã yêu cầu dừng. Khi đó, adapter cần chọn chính sách cụ thể:
+Backpressure can only regulate sources and components that participate in or can be adapted to the demand protocol. A hardware device, library callback, or external system may keep emitting even after a consumer asks it to stop. In such cases, the adapter must choose a concrete policy:
 
-- **Buffer:** lưu tạm một lượng phần tử có giới hạn để hấp thụ chênh lệch ngắn hạn.
-- **Drop:** bỏ phần tử mới hoặc phần tử theo quy tắc đã chọn khi quá tải, nếu nghiệp vụ cho phép mất dữ liệu.
-- **Latest:** chỉ giữ giá trị mới nhất khi các giá trị trung gian không còn quan trọng.
-- **Error:** báo lỗi khi vượt giới hạn để hệ thống có thể xử lý tình trạng quá tải một cách tường minh.
+- **Buffer:** temporarily store a bounded number of items to absorb short-term rate mismatches.
+- **Drop:** discard incoming or selected items under overload if business rules tolerate data loss.
+- **Latest:** retain only the most recent value when intermediate values are no longer important.
+- **Error:** signal an error when limits are exceeded so the system handles overload explicitly.
 
-Chính sách phải phù hợp với ý nghĩa dữ liệu. Với sự kiện thanh toán hoặc chuyển trạng thái đơn hàng, bỏ sự kiện có thể làm sai nghiệp vụ. Với dữ liệu nhiệt độ cập nhật liên tục, giữ giá trị mới nhất có thể hữu ích hơn việc xử lý mọi mẫu cũ. Buffer cũng cần giới hạn và quy tắc khi đầy; một hàng đợi không giới hạn chỉ trì hoãn thời điểm cạn bộ nhớ.
+The policy must match data semantics. For payment events or order state transitions, dropping events can corrupt business logic. For continuously updated temperature readings, keeping the latest value can be more useful than processing stale samples. Buffers also need bounds and overflow rules; an unbounded queue only postpones running out of memory.
 
-### 6. Kết hợp pull và push trong Project Reactor
+### 6. Combining Pull and Push in Project Reactor
 
-Project Reactor biểu diễn luồng bằng **Flux<T>** và kết quả có không hoặc một phần tử bằng **Mono<T>**. Cả hai triển khai **Publisher**, vì vậy có thể tham gia giao thức Reactive Streams.
+Project Reactor models multi-item streams with **Flux<T>** and zero-or-one results with **Mono<T>**. Both implement **Publisher**, enabling them to participate in the Reactive Streams protocol.
 
-Một nguồn đồng bộ có thể được chuyển thành **Flux**:
+A synchronous source can be turned into a **Flux**:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -152,9 +152,9 @@ events
     .subscribe(this::sendNotification);
 ~~~
 
-**Flux.fromIterable** chuyển một Iterable thành Publisher. Khi có subscriber và nhu cầu, publisher duyệt nguồn để phát các phần tử. Nguồn ban đầu được đọc theo kiểu pull, còn dữ liệu sau đó được truyền qua các tín hiệu reactive. Đây là cách đưa một nguồn dữ liệu quen thuộc vào pipeline có thể kết hợp với các publisher khác.
+**Flux.fromIterable** adapts an Iterable into a Publisher. When subscribed to with demand, the publisher iterates the source to emit elements. The initial source is read via pull, while downstream data flows via reactive signals. This brings familiar data sources into pipelines composable with other publishers.
 
-Với consumer cần kiểm soát lượng yêu cầu, Reactor cung cấp **BaseSubscriber**:
+For consumers needing fine-grained request control, Reactor offers **BaseSubscriber**:
 
 ~~~java
 import org.reactivestreams.Subscription;
@@ -177,9 +177,9 @@ events.subscribe(new BaseSubscriber<OrderEvent>() {
 });
 ~~~
 
-Subscriber trong ví dụ chỉ yêu cầu một phần tử ban đầu. Sau khi **process** xử lý xong phần tử hiện tại, nó yêu cầu thêm một phần tử. Đây là cách minh họa demand theo từng phần tử. Trong ứng dụng thực tế, **process** cần hoàn tất công việc đồng bộ trước khi yêu cầu tiếp; nếu xử lý là I/O bất đồng bộ, nên biểu diễn thao tác đó thành Mono hoặc Flux và dùng các toán tử kết hợp có giới hạn concurrency thay vì chặn callback.
+The Subscriber in this example requests one element initially. After **process** finishes handling the current item, it requests one more. This demonstrates one-at-a-time demand. In production code, **process** must finish synchronous work before requesting the next item; if processing involves asynchronous I/O, express that operation as a Mono or Flux and use concurrency-bounded composition operators rather than blocking inside callbacks.
 
-Nếu muốn yêu cầu theo lô, có thể dùng **limitRate** để điều chỉnh cách Reactor chuyển nhu cầu từ downstream lên upstream:
+To request in batches, use **limitRate** to tune how Reactor forwards demand from downstream to upstream:
 
 ~~~java
 import reactor.core.scheduler.Schedulers;
@@ -191,11 +191,11 @@ events
     .subscribe(this::sendNotification);
 ~~~
 
-**limitRate(64)** chia nhu cầu upstream thành các đợt có kích thước giới hạn, giúp kiểm soát lượng phần tử được yêu cầu trước. **publishOn** chuyển các bước phía sau sang scheduler được chọn. Việc đổi scheduler không thay thế backpressure: nếu downstream chậm, nhu cầu vẫn cần được quản lý và mọi vùng đệm cần có giới hạn phù hợp.
+**limitRate(64)** splits upstream demand into bounded batches, controlling how many elements are requested ahead. **publishOn** shifts downstream steps onto the selected scheduler. Switching schedulers does not replace backpressure: if downstream lags, demand must still be managed and any buffers must stay bounded.
 
-### 7. Chuyển nguồn push bên ngoài thành Publisher
+### 7. Bridging External Push Sources into a Publisher
 
-Một nguồn callback thường phát dữ liệu theo kiểu push. Để đưa nó vào Reactor, ta cần một adapter đăng ký listener, chuyển mỗi callback thành phần tử và hủy listener khi subscription kết thúc. **Flux.create** có thể dùng để kết nối callback với **FluxSink**:
+Callback sources typically emit data via push. To bring one into Reactor, build an adapter that registers a listener, turns each callback into an item, and removes the listener when the subscription ends. **Flux.create** can connect callbacks to a **FluxSink**:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -210,33 +210,33 @@ Flux<OrderEvent> eventFlux =
             try {
                 registration.close();
             } catch (Exception error) {
-                // Ghi log hoặc xử lý lỗi đóng đăng ký theo chính sách ứng dụng.
+                // Log or handle registration close failure per application policy.
             }
         });
     }, FluxSink.OverflowStrategy.LATEST);
 ~~~
 
-Đây là ví dụ khung: **externalOrderBus.register** đại diện cho API đăng ký callback của hệ thống bên ngoài. Khi callback phát sự kiện, **sink.next** chuyển sự kiện thành phần tử của Flux. Khi subscription bị hủy hoặc kết thúc, **onDispose** đóng đăng ký để giải phóng tài nguyên.
+This is a skeleton example: **externalOrderBus.register** represents the external system's callback registration API. When the callback emits an event, **sink.next** emits it into the Flux. When the subscription is cancelled or terminates, **onDispose** closes the registration to release resources.
 
-Nguồn callback không nhất thiết tuân theo demand. Vì vậy, adapter phải xác định cách xử lý khi sự kiện đến nhanh hơn downstream. **OverflowStrategy.LATEST** phù hợp khi chỉ cần giữ giá trị mới nhất; nếu mọi sự kiện đều quan trọng, cần một chiến lược buffer có giới hạn hoặc cơ chế xác nhận/đọc lại từ nguồn. Với nhiều luồng producer đồng thời, cần chọn API tạo Flux phù hợp và bảo đảm nguồn callback an toàn luồng.
+Callback sources do not inherently obey demand. Therefore, the adapter must decide how to handle events arriving faster than downstream consumption. **OverflowStrategy.LATEST** fits when only the newest value matters; if every event is critical, use a bounded buffer strategy or an acknowledgment/replay mechanism from the source. With multiple concurrent producer threads, choose the appropriate Flux factory and ensure callback thread safety.
 
-### 8. Kết hợp snapshot kiểu pull với cập nhật kiểu push
+### 8. Combining Pull Snapshots with Push Updates
 
-Một mẫu thường gặp trong ứng dụng là lấy trạng thái hiện tại từ API rồi tiếp tục nhận sự kiện thay đổi. Ví dụ, màn hình đơn hàng gọi REST để lấy snapshot hiện tại, sau đó mở WebSocket để nhận cập nhật. Snapshot là thao tác pull; sự kiện trực tiếp là push.
+A common application pattern fetches current state from an API and then listens for change events. For instance, an order screen calls REST for a current snapshot, then opens a WebSocket for updates. The snapshot is a pull operation; live events are push.
 
-Mẫu này có một vấn đề về thứ tự. Nếu trạng thái thay đổi sau khi snapshot được tạo nhưng trước khi WebSocket đăng ký thành công, ứng dụng có thể bỏ lỡ thay đổi đó. Nếu sự kiện đến trước snapshot nhưng được áp dụng sau, trạng thái cũ từ snapshot có thể ghi đè dữ liệu mới.
+This pattern presents an ordering issue. If state changes after the snapshot is produced but before WebSocket subscription succeeds, the application can miss that update. If an event arrives before the snapshot yet is applied afterward, stale snapshot data can overwrite newer state.
 
-Để phối hợp an toàn, nguồn dữ liệu nên cung cấp sequence number, version hoặc offset. Một quy trình thường dùng là:
+To coordinate safely, the data source should supply sequence numbers, versions, or offsets. A common procedure is:
 
-1. Đọc snapshot kèm version tại thời điểm chụp.
-2. Đăng ký hoặc đọc lại luồng sự kiện từ version/offset đó.
-3. Bỏ qua sự kiện có version đã được áp dụng và xử lý sự kiện mới theo thứ tự.
-4. Nếu phát hiện khoảng trống version, yêu cầu đọc bù hoặc lấy snapshot mới.
+1. Read the snapshot along with its version at capture time.
+2. Subscribe to or replay the event stream starting from that version/offset.
+3. Ignore events whose version is already applied and process newer events in order.
+4. If a version gap is detected, request a catch-up read or fetch a fresh snapshot.
 
-Nếu hệ thống hỗ trợ đăng ký trước rồi lấy snapshot, cần xác định cách giữ các sự kiện đến trong lúc snapshot đang tải và cách ghép chúng để không áp dụng sai thứ tự. Chỉ ghép một **Mono<Snapshot>** với một **Flux<Event>** không tự bảo đảm tính nhất quán; giao thức giữa hai nguồn phải định nghĩa điểm đồng bộ.
+If the system supports subscribing first and then fetching the snapshot, define how events arriving while the snapshot loads are buffered and merged so they are not applied out of order. Merely combining a **Mono<Snapshot>** with a **Flux<Event>** does not automatically guarantee consistency; the protocol between the two sources must define the synchronization point.
 
-### 9. Chọn mô hình trao đổi theo yêu cầu
+### 9. Choosing an Exchange Model Based on Requirements
 
-Khi thiết kế một luồng dữ liệu, hãy xác định ai có thể điều khiển tốc độ, nguồn có hỗ trợ demand hay không, và dữ liệu có được phép mất hay không. Pull thường hợp lý cho truy vấn theo trang, cursor và xử lý theo lô. Push thường hợp lý cho thông báo tức thời và sự kiện phát sinh không đều. Reactive Streams hữu ích khi cần truyền bất đồng bộ nhưng vẫn muốn consumer công bố nhu cầu để giới hạn lượng dữ liệu đang được gửi.
+When designing a data flow, determine who can control speed, whether the source supports demand, and whether data loss is acceptable. Pull usually fits paginated queries, cursors, and batch processing. Push usually fits instant notifications and irregularly occurring events. Reactive Streams is useful when asynchronous delivery is needed while letting consumers declare demand to bound in-flight data.
 
-Trong hệ sinh thái Java, có thể kết hợp các mô hình: đọc dữ liệu bằng API pull, chuyển thành **Flux**, nhận callback từ nguồn push qua adapter, rồi dùng các toán tử Reactor để ghép và biến đổi. Cần quản lý rõ buffer, demand, thứ tự, lỗi và vòng đời subscription. Những quyết định đó giúp pipeline vừa phản ứng kịp thời với dữ liệu mới vừa giữ được giới hạn tài nguyên khi tốc độ giữa producer và consumer không cân bằng.
+In the Java ecosystem, models can be combined: read data via a pull API, turn it into a **Flux**, receive push callbacks through an adapter, and use Reactor operators to merge and transform streams. Explicitly manage buffers, demand, ordering, errors, and subscription lifecycles. Those decisions allow pipelines to react promptly to new data while respecting resource limits when producer and consumer speeds are unbalanced.

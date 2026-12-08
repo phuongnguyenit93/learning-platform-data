@@ -1,36 +1,36 @@
-# Phân biệt nghẽn CPU, I/O, thread pool và connection pool
+# Distinguishing CPU, I/O, Thread Pool, and Connection Pool Bottlenecks
 
-Một ứng dụng Java chạy trên Apache Tomcat có thể phản hồi chậm dù CPU còn rảnh, và cũng có thể có CPU cao trong khi số HTTP connections rất ít. Nếu chỉ nhìn một chỉ số như CPU usage, heap hoặc số request đang xử lý, người vận hành dễ tăng sai tham số: thêm Servlet threads khi database đã cạn connections, tăng JDBC pool khi truy vấn SQL đang chậm, hoặc tăng heap khi thực chất một luồng CPU-bound đang chiếm toàn bộ core.
+A Java application running on Apache Tomcat can respond slowly even when CPU is idle, and can also show high CPU with very few HTTP connections. Looking at a single metric such as CPU usage, heap, or active requests easily leads operators to tune the wrong parameter: adding Servlet threads when the database is out of connections, enlarging the JDBC pool when SQL queries are slow, or increasing heap when a CPU-bound thread is saturating a core.
 
-**Chẩn đoán hiệu năng** là xác định request đang tiêu tốn thời gian ở đâu, tài nguyên nào đạt giới hạn trước tiên, và giới hạn đó có phải nguyên nhân trực tiếp hay hệ quả của một nghẽn khác. Bài học thuộc chương **Hiệu năng** của module `RUNTIME_SERVLET_CONTAINER_TOMCAT`, trong bối cảnh vận hành Tomcat như servlet container cho ứng dụng Java web: từ Connector và vòng đời Servlet, classloader, WAR, session, JNDI tới TLS, logging, giám sát và xử lý sự cố production.
+**Performance diagnosis** means identifying where requests spend time, which resource reaches its limit first, and whether that limit is a direct root cause or the downstream consequence of another bottleneck. This lesson belongs to the **Performance** chapter of module `RUNTIME_SERVLET_CONTAINER_TOMCAT`, set in the context of operating Tomcat as a servlet container for Java web applications: from Connectors and Servlet lifecycle, classloaders, WARs, sessions, and JNDI to TLS, logging, monitoring, and production troubleshooting.
 
-Trọng tâm là phân biệt **nghẽn CPU**, **nghẽn I/O**, **cạn worker thread pool của Tomcat** và **cạn connection pool** (đặc biệt JDBC). Các nguồn nghẽn này có thể xuất hiện đồng thời và tạo hiệu ứng dây chuyền. Mục tiêu không phải thuộc một bảng “CPU cao thì tăng CPU”, mà là có **quy trình thu thập bằng chứng, xác nhận giả thuyết và thử thay đổi có kiểm soát**.
+The focus is distinguishing **CPU bottlenecks**, **I/O bottlenecks**, **Tomcat worker thread pool exhaustion**, and **connection pool exhaustion** (especially JDBC). These bottlenecks can appear concurrently and trigger cascading chains. The goal is not memorizing a "high CPU means add CPU" table, but establishing a **process for collecting evidence, validating hypotheses, and testing controlled changes**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người đọc có thể:
+After this lesson, you will be able to:
 
-1. Mô tả hành trình HTTP request qua Tomcat Endpoint, Executor/worker, Servlet, JDBC pool, database và response.
-2. Phân biệt **throughput**, **latency**, **concurrency**, **utilization**, **queueing** và **saturation**.
-3. Đọc dấu hiệu CPU-bound, blocking I/O, Servlet thread exhaustion và database connection pool exhaustion.
-4. Hiểu rằng thread trạng thái `RUNNABLE` trong Java **không chắc đang thực thi CPU**, và CPU thấp không có nghĩa application đang khỏe.
-5. Thu thập JMX metrics cho Connector/Executor, database pool metrics, JVM CPU/GC, OS CPU, disk/network và downstream latency.
-6. Dùng thread dump, JFR, CPU profiling và connection/SQL metrics để chứng minh request đang chờ ở đâu.
-7. Phân biệt `maxThreads`, `maxConnections`, `acceptCount`, `maxTotal`, `maxActive` và các timeout theo đúng tầng.
-8. Giải thích vì sao tăng pool sai cách có thể làm p99 latency xấu hơn hoặc gây quá tải database.
-9. Thiết kế thử nghiệm an toàn trên staging, ghi baseline và kiểm tra kết quả sau khi điều chỉnh.
-10. Xây dựng runbook xử lý hiệu năng production không cần suy đoán từ một biểu đồ đơn lẻ.
+1. Trace an HTTP request through the Tomcat Endpoint, Executor/worker, Servlet, JDBC pool, database, and response.
+2. Distinguish **throughput**, **latency**, **concurrency**, **utilization**, **queueing**, and **saturation**.
+3. Recognize signs of CPU-bound work, blocking I/O, Servlet thread exhaustion, and database connection pool exhaustion.
+4. Understand that a Java thread in `RUNNABLE` state **is not necessarily executing on the CPU**, and low CPU does not mean the application is healthy.
+5. Collect JMX metrics for Connector/Executor, database pool metrics, JVM CPU/GC, OS CPU, disk/network, and downstream latency.
+6. Use thread dumps, JFR, CPU profiling, and connection/SQL metrics to prove where requests are waiting.
+7. Distinguish `maxThreads`, `maxConnections`, `acceptCount`, `maxTotal`, `maxActive`, and timeouts at their proper layers.
+8. Explain why enlarging pools improperly can worsen p99 latency or overload the database.
+9. Design safe staging experiments, capture baselines, and validate results after tuning.
+10. Build a production performance troubleshooting runbook without guessing from a single chart.
 
-## 2. Bốn loại nghẽn không phải bốn lỗi độc lập
+## 2. Four Bottleneck Types Are Not Four Independent Bugs
 
-| Loại nghẽn | Tài nguyên/giới hạn chính | Request thường đang làm gì? | Dấu hiệu gợi ý |
+| Bottleneck type | Primary resource/limit | What are requests usually doing? | Indicative signals |
 |---|---|---|---|
-| **CPU** | CPU cores, CPU quota, scheduler | Parse, serialize JSON, mã hóa, nén, xử lý thuật toán, GC | CPU utilization/throttling cao, profile có hot methods |
-| **I/O** | Disk, network, database/remote response time | Chờ socket read/write, filesystem, downstream call | Latency downstream tăng, I/O wait/queue hoặc TCP retransmission |
-| **Thread pool** | Tomcat Connector/Executor worker threads | Request chờ được phân worker hoặc workers đang bận lâu | `currentThreadsBusy` gần giới hạn, queue/latency tăng |
-| **Connection pool** | JDBC/HTTP-client connections, database capacity | Chờ mượn DB/HTTP connection hoặc pool không có connection hợp lệ | Active pool gần max, waiters/borrow timeout tăng |
+| **CPU** | CPU cores, CPU quota, scheduler | JSON parsing/serialization, encryption, compression, algorithms, GC | High CPU utilization/throttling, hot methods in profiles |
+| **I/O** | Disk, network, database/remote response time | Waiting on socket read/write, filesystem, downstream calls | Rising downstream latency, I/O wait/queue, or TCP retransmissions |
+| **Thread pool** | Tomcat Connector/Executor worker threads | Waiting for a worker assignment or workers busy for long durations | `currentThreadsBusy` near limit, rising queues/latency |
+| **Connection pool** | JDBC/HTTP-client connections, database capacity | Waiting to borrow a DB/HTTP connection or no valid connection available | Pool active near max, rising waiters/borrow timeouts |
 
-Một failure chain thường gặp:
+A common failure chain:
 
 ~~~mermaid
 flowchart LR
@@ -41,18 +41,18 @@ flowchart LR
     T --> R[Request latency and 503/timeout increase]
 ~~~
 
-Ở đây biểu đồ **thread pool đầy là hậu quả**, không phải nguyên nhân đầu tiên. Tăng `maxThreads` sẽ cho nhiều request cùng chờ JDBC pool; tăng `maxTotal` có thể tạo thêm nhiều query đổ vào database vốn đã chậm. Hướng xử lý là phân biệt giai đoạn nào bị kéo dài trước và dữ liệu nào xác nhận.
+In this diagram, **a full thread pool is a consequence**, not the initial cause. Raising `maxThreads` lets more requests block on the JDBC pool simultaneously; raising `maxTotal` can send even more queries into an already slow database. The right approach is identifying which stage lengthened first and what data confirms it.
 
-### 2.1. Bốn câu hỏi mở đầu
+### 2.1. Four Opening Questions
 
-Trước khi chỉnh cấu hình:
+Before changing configuration:
 
-1. **Request có vào Tomcat chưa?** Nếu chưa, phải kiểm tra proxy, load balancer, TCP/TLS/Connector và các giới hạn kết nối.
-2. **Request đang chạy hay đang xếp hàng?** Phân biệt đợi thread, đợi connection, đợi I/O và chạy CPU.
-3. **Giới hạn nào chạm trần?** CPU quota, Tomcat workers, DB pool, HTTP client pool, database sessions, disk/network hay một hàng đợi khác?
-4. **Nghẽn bắt đầu từ đâu?** Correlate thời điểm traffic tăng, deploy, GC, DB slow query, downstream outage và các metrics liên quan.
+1. **Are requests reaching Tomcat?** If not, inspect proxies, load balancers, TCP/TLS/Connectors, and connection limits.
+2. **Are requests running or queueing?** Separate thread waits, connection waits, I/O waits, and CPU execution.
+3. **Which limit hit the ceiling?** CPU quota, Tomcat workers, DB pool, HTTP client pool, database sessions, disk/network, or another queue?
+4. **Where did the bottleneck begin?** Correlate timestamps of traffic rises, deploys, GC, slow DB queries, downstream outages, and related metrics.
 
-## 3. Dòng chảy một request qua Tomcat
+## 3. Flow of a Request Through Tomcat
 
 ~~~mermaid
 flowchart TD
@@ -72,26 +72,26 @@ flowchart TD
     RESP --> PX
 ~~~
 
-Sơ đồ là mô hình chức năng, không phải thứ tự cố định của mọi Servlet. Với synchronous Servlet, worker thường được chiếm trong khi code chờ I/O. Với Servlet async, non-blocking I/O hoặc framework reactive, một request có thể rời worker rồi được tiếp tục bởi callback/thread khác; do đó **không mặc định một request bằng một worker từ đầu đến cuối**.
+This diagram is a functional model, not a rigid sequence for every Servlet. With synchronous Servlets, a worker is usually held while code waits on I/O. With Servlet async, non-blocking I/O, or reactive frameworks, a request can leave a worker and resume on another callback/thread; thus **never assume one request equals one worker from start to finish**.
 
-### 3.1. Connection khác request khác worker
+### 3.1. Connections vs. Requests vs. Workers
 
-Trong HTTP/1.1 keep-alive, một TCP connection có thể phục vụ nhiều request **theo thời gian**. Với HTTP/2, nhiều streams có thể hoạt động đồng thời trên một TCP/TLS connection. Tomcat NIO dùng cơ chế non-blocking socket I/O; điều này **không tự động** biến JDBC hay Servlet code đồng bộ thành non-blocking.
+In HTTP/1.1 keep-alive, one TCP connection can serve multiple requests **over time**. With HTTP/2, multiple streams can be active concurrently on one TCP/TLS connection. Tomcat NIO uses non-blocking socket I/O; that **does not automatically** make JDBC or synchronous Servlet code non-blocking.
 
-| Đối tượng | Ví dụ | Không nên đồng nhất với |
+| Entity | Example | Do not equate with |
 |---|---|---|
-| TCP connection | Kết nối giữa proxy và Tomcat | HTTP request count |
-| HTTP/2 stream | Request/response độc lập trên h2 connection | TCP connection |
-| Tomcat worker thread | Thread thực thi/dispatch request processing | Connection hoặc session |
-| Servlet request | Một đơn vị xử lý HTTP | Database transaction |
-| JDBC connection | Physical/logical connection tới DB | HTTP/TCP connection của client |
-| DB query | Một hoặc nhiều statements trong transaction | Toàn bộ thời gian request |
+| TCP connection | Connection between proxy and Tomcat | HTTP request count |
+| HTTP/2 stream | Independent request/response over an h2 connection | TCP connection |
+| Tomcat worker thread | Thread executing/dispatching request processing | Connection or session |
+| Servlet request | One HTTP processing unit | Database transaction |
+| JDBC connection | Physical/logical connection to DB | Client HTTP/TCP connection |
+| DB query | One or more statements in a transaction | Entire request duration |
 
-Nếu `maxConnections` cao nhưng `maxThreads` nhỏ, Tomcat có thể giữ nhiều sockets đồng thời trong khi chỉ có số worker hữu hạn để chạy synchronous application code. Nếu `maxThreads` lớn nhưng JDBC pool nhỏ, worker có thể bận chờ pool.
+If `maxConnections` is high while `maxThreads` is small, Tomcat can keep many sockets open simultaneously while having finite workers to run synchronous application code. If `maxThreads` is large while the JDBC pool is small, workers may sit blocked waiting on the pool.
 
-### 3.2. Thời gian được tiêu ở nhiều chặng
+### 3.2. Time Is Spent Across Multiple Stages
 
-Mô hình khái niệm:
+Conceptual model:
 
 ~~~text
 End-to-end latency
@@ -101,7 +101,7 @@ End-to-end latency
   + response transmission
 ~~~
 
-Trong application:
+Inside the application:
 
 ~~~text
 Servlet time
@@ -112,114 +112,114 @@ Servlet time
   + scheduling/GC and other overhead
 ~~~
 
-Không cộng thẳng **p99 của từng thành phần** để suy ra p99 end-to-end: các phân vị không cộng tuyến tính khi thành phần biến thiên/correlate. Để tách thành phần, cần per-request spans hoặc sample traces có đồng hồ nhất quán, sau đó đối chiếu metrics tổng hợp.
+Do not directly add **per-component p99s** to estimate end-to-end p99: quantiles do not add linearly when components vary or correlate. To break down components, use per-request spans or sampled traces with synchronized clocks, then cross-check against aggregate metrics.
 
-## 4. Định nghĩa các đại lượng trước khi đo
+## 4. Defining Quantities Before Measuring
 
-| Đại lượng | Ý nghĩa | Cách thể hiện |
+| Quantity | Meaning | How expressed |
 |---|---|---|
-| **Throughput** | Số request hoàn tất theo thời gian | requests/s hoặc transactions/s |
-| **Response time/latency** | Thời gian từ điểm đo tới lúc response hoàn tất | ms, p50/p95/p99 |
-| **Concurrency** | Số request/tác vụ đang active cùng lúc | In-flight requests |
-| **Utilization** | Phần thời gian một tài nguyên bận | CPU %, active/max pool |
-| **Saturation** | Tài nguyên hết khả năng nhận thêm việc mà không phải chờ hoặc từ chối | Queue depth, waiting count, rejects, timeout |
-| **Error rate** | Tỷ lệ request lỗi theo định nghĩa SLO | 5xx, connect errors, timeouts |
-| **Service time** | Thời gian tài nguyên thực sự phục vụ công việc | CPU ms per request, DB query execution |
-| **Queue wait** | Thời gian request chờ trước khi được phục vụ | Pool acquire ms, executor queue delay |
+| **Throughput** | Requests completed per unit time | requests/s or transactions/s |
+| **Response time/latency** | Time from measurement point until response completes | ms, p50/p95/p99 |
+| **Concurrency** | Tasks/requests active simultaneously | In-flight requests |
+| **Utilization** | Fraction of time a resource is busy | CPU %, active/max pool |
+| **Saturation** | Resource can take no more work without queueing or rejecting | Queue depth, waiting count, rejects, timeouts |
+| **Error rate** | Ratio of failed requests per SLO definition | 5xx, connect errors, timeouts |
+| **Service time** | Time a resource actually spends serving work | CPU ms per request, DB query execution |
+| **Queue wait** | Time a request waits before being served | Pool acquire ms, executor queue delay |
 
-Một số chỉ số cần phân biệt *rate* và *gauge*: `requestCount` là counter tích lũy; phải lấy chênh lệch theo thời gian mới suy requests/s. `currentThreadsBusy` là gauge hiện thời; một snapshot thoáng qua không đủ chứng minh saturation liên tục.
+Distinguish *rate* from *gauge*: `requestCount` is a cumulative counter; take deltas over time to derive requests/s. `currentThreadsBusy` is a current gauge; a fleeting snapshot does not prove sustained saturation.
 
-### 4.1. Little's Law giúp hiểu nghẽn
+### 4.1. Little's Law Helps Explain Bottlenecks
 
-Với hệ thống ổn định và cùng phạm vi đo, quan hệ cơ bản:
+In a stable system with consistent measurement boundaries, the fundamental relation holds:
 
 \[
 L = \lambda W
 \]
 
-trong đó:
+where:
 
-- \(L\): số công việc trung bình đang tồn tại trong hệ thống đang xét.
-- \(\lambda\): throughput trung bình (request/s).
-- \(W\): thời gian trung bình một request ở trong hệ thống (giây).
+- \(L\): average number of work items present inside the system under study.
+- \(\lambda\): average throughput (requests/s).
+- \(W\): average time one request spends inside the system (seconds).
 
-Ví dụ: service hoàn tất trung bình `200 requests/s`, response time trung bình `0,25 s`, thì số request in-flight trung bình xấp xỉ `50`. Nếu latency tăng lên `1 s` trong khi throughput giữ ở `200 requests/s`, in-flight có thể tăng lên `200`. Đây là trực giác vì sao request chờ database lâu có thể làm Tomcat worker pool đầy mà CPU vẫn thấp.
+Example: a service completes an average of `200 requests/s` with `0.25 s` mean response time, so average in-flight requests are approximately `50`. If latency climbs to `1 s` while throughput stays at `200 requests/s`, in-flight count can rise to `200`. That explains intuitively why requests waiting on a slow database can fill Tomcat's worker pool while CPU stays low.
 
-**Điều kiện:** Little's Law giả định trung bình trên cùng phạm vi, hệ thống ổn định và không bỏ sót những request bị reject. Đây là công cụ diễn giải, không thay thế telemetry thực. Khi hệ thống đang phát sinh outage hoặc queue tăng không giới hạn, không áp dụng con số như một định luật sizing tức thời.
+**Conditions:** Little's Law assumes averages over the same boundary, a stable system, and no omitted rejected requests. It is an explanatory tool, not a replacement for real telemetry. During an active outage or unbounded queue growth, do not apply it as an instant sizing law.
 
-### 4.2. Queueing và “vách” p99
+### 4.2. Queueing and the p99 "Cliff"
 
-Khi một tài nguyên tiến gần mức tối đa, thời gian chờ hàng đợi có thể tăng rất nhanh. Ví dụ pool có 20 DB connections và mỗi transaction chiếm connection lâu hơn vì database lock, throughput hữu ích không nhất thiết tăng nếu thêm requests; thay vào đó waiters tăng, timeout xảy ra và p99 latency vọt lên.
+When a resource nears full utilization, queue wait times can jump sharply. For example, if a pool has 20 DB connections and each transaction holds a connection longer due to a database lock, useful throughput will not increase with more requests; instead waiters climb, timeouts occur, and p99 latency spikes.
 
-Nên theo dõi **throughput + latency + error rate + utilization + saturation** đồng thời. CPU 80% riêng lẻ không nói được hệ thống có nghẽn; CPU 80% cùng CPU throttling, queue tăng và p99 cao lại là một câu chuyện khác.
+Track **throughput + latency + error rate + utilization + saturation** together. 80% CPU alone does not tell whether the system is bottlenecked; 80% CPU alongside CPU throttling, growing queues, and high p99 is a completely different picture.
 
-## 5. Phân biệt CPU-bound và I/O-bound
+## 5. Distinguishing CPU-Bound vs. I/O-Bound
 
-**CPU-bound:** workload chủ yếu bị giới hạn bởi lượng phép tính CPU có thể thực hiện trong một khoảng thời gian. Khi tăng concurrency, số CPU cores hoặc CPU quota không đủ khiến tasks cạnh tranh CPU.
+**CPU-bound:** workloads limited primarily by how many CPU instructions can run in a given time. Raising concurrency causes tasks to compete for scarce CPU cores or CPU quota.
 
-**I/O-bound:** workload dành nhiều thời gian đợi dữ liệu từ disk, network hoặc external service; một worker có thể đang chờ rất lâu mà hầu như không tiêu CPU.
+**I/O-bound:** workloads spending most of their time waiting for data from disk, network, or external services; a worker can wait a long time while consuming almost no CPU.
 
-### 5.1. Dấu hiệu CPU-bound
+### 5.1. CPU-Bound Indicators
 
-- CPU utilization cao **theo đúng core/quota được cấp cho process/container**.
-- CPU throttling ở cgroup nếu container bị giới hạn quota.
-- Thread CPU time tăng, CPU profile có hot methods phù hợp với workload.
-- Tăng request load khiến queue/latency tăng, throughput chạm trần.
-- Thêm worker threads không tăng throughput tương xứng, context-switch overhead có thể cao hơn.
-- JFR có nhiều samples trong serialization, compression, cryptography, regex, computation hoặc GC.
+- High CPU utilization **relative to the cores/quota allotted to the process/container**.
+- cgroup CPU throttling when the container has a quota cap.
+- Rising thread CPU time, with CPU profiles showing hot methods matching the workload.
+- Increasing request load drives up queues/latency while throughput hits a ceiling.
+- Adding worker threads does not raise throughput proportionally; context-switch overhead may worsen.
+- JFR shows many samples in serialization, compression, cryptography, regex, computation, or GC.
 
-### 5.2. Dấu hiệu I/O-bound
+### 5.2. I/O-Bound Indicators
 
-- CPU process có thể thấp/trung bình dù response time cao.
-- Nhiều request chờ JDBC socket read, HTTP client, filesystem hoặc network.
-- Per-dependency p95/p99 latency, TCP retransmissions hoặc disk read/write latency tăng.
-- Thread dumps có nhiều stack lặp ở socket read, JDBC driver, HTTP client hoặc I/O waits.
-- DB query time tăng trước khi Tomcat thread pool đầy.
-- Thay đổi downstream latency ảnh hưởng rõ rệt end-to-end time.
+- Process CPU may be low/moderate despite high response times.
+- Many requests waiting on JDBC socket reads, HTTP clients, filesystems, or network.
+- Rising per-dependency p95/p99 latency, TCP retransmissions, or disk read/write latency.
+- Thread dumps show repeated stacks in socket reads, JDBC drivers, HTTP clients, or I/O waits.
+- DB query time climbs before Tomcat's thread pool fills up.
+- Changes in downstream latency visibly swing end-to-end latency.
 
-### 5.3. Một bảng đối chiếu
+### 5.3. Comparison Table
 
-| Quan sát | CPU nghẽn | I/O nghẽn |
+| Observation | CPU bottleneck | I/O bottleneck |
 |---|---|---|
-| Process CPU | Thường cao so với quota | Có thể thấp |
-| Request duration | Tăng khi CPU scheduling/GC bận | Tăng do chờ downstream/disk/network |
-| Thread CPU time | Tăng đáng kể ở hot threads | Ít tăng so với wall-clock request time |
-| Thread dump | Nhiều runnable tasks có CPU work thực | Socket/JDBC/lock waits, nhưng trạng thái JVM cần diễn giải |
-| Profile | Hot CPU method/call tree | Wall-time profiler/trace cho biết waits |
-| Cách kiểm chứng | JFR CPU events, OS per-thread CPU | Timings downstream, DB slow query, network/disk metrics |
-| Thay đổi có thể giúp | Tối ưu thuật toán, CPU capacity, giảm work | Giảm I/O latency, batching, timeout, cache phù hợp |
+| Process CPU | Typically high relative to quota | May be low |
+| Request duration | Rises as CPU scheduling/GC saturates | Rises waiting on downstream/disk/network |
+| Thread CPU time | Rises markedly on hot threads | Rises little compared to wall-clock request time |
+| Thread dump | Many runnable tasks doing real CPU work | Socket/JDBC/lock waits, though JVM state needs interpretation |
+| Profile | Hot CPU methods/call trees | Wall-time profiler/traces reveal waits |
+| How to verify | JFR CPU events, OS per-thread CPU | Downstream timings, DB slow queries, network/disk metrics |
+| Changes that may help | Optimize algorithms, CPU capacity, reduce work | Reduce I/O latency, batching, timeouts, proper caching |
 
-**Quan trọng:** một Java thread được báo `RUNNABLE` **có thể đang chờ native I/O** và không chiếm CPU liên tục. Ngược lại, thread `WAITING` có thể đợi lock/condition do CPU-bound thread giữ quá lâu. Phải kết hợp stack + thread CPU deltas + OS metrics để suy nguyên nhân.
+**Important:** a Java thread marked `RUNNABLE` **may be blocked in native I/O** rather than consuming CPU continuously. Conversely, a `WAITING` thread may be waiting on a lock/condition held too long by a CPU-bound thread. Combine stacks + thread CPU deltas + OS metrics to infer root cause.
 
-## 6. Nghẽn CPU: chẩn đoán theo process, thread và call stack
+## 6. CPU Bottlenecks: Diagnosing by Process, Thread, and Call Stack
 
-Một biểu đồ CPU cao là tín hiệu ban đầu, **không phải kết luận**. Cần trả lời: CPU cao ở process nào, trên bao nhiêu cores, có vượt container quota không, thread nào thực sự tiêu CPU, và code/GC nào làm việc đó?
+A high CPU graph is an initial signal, **not a conclusion**. Answer: which process has high CPU, across how many cores, is it hitting a container quota, which threads actually burn CPU, and which code or GC activity is doing it?
 
-### 6.1. CPU utilization trong Linux và container
+### 6.1. CPU Utilization on Linux and in Containers
 
-Một số công cụ quan sát trên Linux (chỉ dùng khi được phép trên host/container của mình):
+Some Linux observation tools (use only when authorized on your host/container):
 
 ~~~bash
-# Chụp nhanh mức CPU và bộ nhớ của process
+# Snapshot CPU and memory usage of a process
 top -p <PID>
 
-# Thống kê CPU per-thread nếu procps top hỗ trợ
+# Per-thread CPU statistics if procps top supports it
 top -H -p <PID>
 
-# Đo process CPU theo khoảng lấy mẫu nếu có sysstat
+# Sample process CPU at intervals if sysstat is installed
 pidstat -p <PID> -u 1
 
-# Tổng quan CPU, run queue, context switch, blocked tasks
+# Overview of CPU, run queue, context switches, blocked tasks
 vmstat 1
 ~~~
 
-`<PID>` là placeholder cho PID Tomcat thật, không dán ký tự angle brackets vào shell khi chạy. Lệnh phụ thuộc hệ điều hành, quyền và packages đã cài; trong Windows hoặc container hardened có thể không dùng trực tiếp được.
+`<PID>` is a placeholder for the real Tomcat PID; do not paste angle brackets into the shell. Commands depend on OS, permissions, and installed packages; on Windows or hardened containers they may not run directly.
 
-Một process Java nhiều threads có thể được `top` hiển thị hơn `100%` CPU vì một logical CPU core tương ứng khoảng `100%` trong cách hiển thị thường gặp. Ngược lại, một container giới hạn **1 CPU** có thể bị throttling khi đạt quota dù host còn nhiều core rảnh.
+A multi-threaded Java process can show over `100%` CPU in `top` because one logical CPU core commonly equals `100%`. Conversely, a container capped at **1 CPU** can suffer throttling at its quota even while the host has many idle cores.
 
-### 6.2. CPU quota và throttling
+### 6.2. CPU Quotas and Throttling
 
-Đối với Tomcat chạy trong container:
+For Tomcat running in a container:
 
 ~~~text
 Host: 16 logical CPUs
@@ -227,66 +227,66 @@ Tomcat container CPU quota: 1.5 CPUs
 Java process uses 1.5 CPUs continuously
 ~~~
 
-Nếu đọc **host-level CPU = 10%** rồi kết luận process chưa chạm CPU limit, bạn có thể bỏ sót cgroup throttling. Hãy kiểm tra container CPU usage so với request/limit/quota, throttled periods/time và CPU shares/weight của nền tảng đang dùng.
+If you read **host-level CPU = 10%** and conclude the process has not hit a CPU limit, you miss cgroup throttling. Inspect container CPU usage relative to requests/limits/quotas, throttled periods/time, and CPU shares/weights on your platform.
 
-CPU saturation trong môi trường giới hạn tài nguyên phải được đánh giá theo **CPU được phép sử dụng**, không theo tổng CPU của máy chủ.
+CPU saturation in resource-constrained environments must be judged against **allotted CPU**, not total host CPU.
 
-### 6.3. CPU utilization cao do ứng dụng hay GC?
+### 6.3. Is High CPU from the Application or GC?
 
-CPU có thể bị tiêu bởi:
+CPU can be consumed by:
 
-- Logic nghiệp vụ có vòng lặp nhiều phép tính, regex backtracking hoặc algorithm độ phức tạp cao.
-- JSON/XML serialize/deserialize và mapping object.
+- Business logic with heavy loops, regex backtracking, or high-complexity algorithms.
+- JSON/XML serialization/deserialization and object mapping.
 - TLS, compression/gzip, hashing, encryption.
-- Logging quá nhiều, synchronous appenders, format string và stacktrace.
-- Garbage collection do allocation pressure, heap pressure hoặc cấu hình GC.
-- Runtime/JIT compilation và hoạt động nền của JVM.
+- Excessive logging, synchronous appenders, string formatting, and stacktraces.
+- Garbage collection driven by allocation pressure, heap pressure, or GC tuning.
+- Runtime/JIT compilation and background JVM activity.
 
-Không khẳng định “CPU cao do GC” chỉ vì heap usage cao. Cần quan sát **GC pause times, allocation rate, GC CPU, JFR events**, thời điểm GC và CPU process.
+Do not claim "high CPU is due to GC" merely because heap usage is high. Check **GC pause times, allocation rate, GC CPU, JFR events**, and correlate GC timestamps with process CPU.
 
-### 6.4. Dùng Java Flight Recorder (JFR)
+### 6.4. Using Java Flight Recorder (JFR)
 
-JFR có thể ghi samples/events để phân tích CPU hot methods, allocation, thread parks, monitor contention và một số I/O events. Ví dụ với JDK có `jcmd`:
+JFR records samples/events to analyze hot CPU methods, allocations, thread parks, monitor contention, and certain I/O events. For example, on a JDK with `jcmd`:
 
 ~~~bash
-# Xem các lệnh JFR hỗ trợ ở JVM hiện hành
+# List JFR commands supported by the running JVM
 jcmd <PID> JFR.check
 
-# Trên môi trường staging được phép, bắt đầu recording có thời lượng giới hạn
+# In an authorized staging environment, start a time-bounded recording
 jcmd <PID> JFR.start name=tomcat-perf settings=profile duration=60s filename=/tmp/tomcat-perf.jfr
 ~~~
 
-Lệnh không được chạy trong bài viết; đây là hướng dẫn minh họa. Cần kiểm tra JDK/version, quyền ghi file và overhead. Một số event/setting có chi phí đáng kể; chọn cấu hình được hỗ trợ, thời lượng ngắn, và lưu file recording ở nơi có quyền truy cập hạn chế vì recording có thể mang class names, paths và dữ liệu nhạy cảm khác.
+These commands are illustrative guidance, not executed here. Check JDK/version, file write permissions, and overhead. Some events/settings carry significant cost; choose supported profiles, keep durations short, and store recording files with restricted permissions because recordings can expose class names, paths, and other sensitive details.
 
-JFR **sampling** cho biết phân bố CPU work theo stack, không tự biến mọi sample thành root cause. Đối chiếu thời điểm record với load, GC và request traces; nếu hệ thống ít request, một background thread có thể chiếm top CPU samples dù không liên quan route đang chậm.
+JFR **sampling** shows CPU distribution across stacks, not an automatic root cause. Correlate recording windows with load, GC, and request traces; under very low traffic, a background thread can dominate CPU samples despite being unrelated to the slow route.
 
-### 6.5. Hot threads và hexadecimal nid
+### 6.5. Hot Threads and Hexadecimal `nid`
 
-Thread dumps thường có `nid=0x...`, trong khi Linux tools có thể hiển thị thread ID dạng thập phân. Có thể đổi cơ số để đối chiếu *native thread ID* khi JDK/OS cung cấp thông tin đó. Không dựa duy nhất vào **tên thread** (ví dụ `http-nio-8080-exec-17`): thread name có thể được tái sử dụng, và một task có thể chạy trên các threads khác nhau.
+Thread dumps usually include `nid=0x...`, whereas Linux tools often display decimal thread IDs. Convert bases to match the *native thread ID* where JDK/OS expose it. Never rely solely on **thread names** (such as `http-nio-8080-exec-17`): names get reused, and a task can run across different threads.
 
-Thay vì một snapshot, thu CPU per-thread trong khoảng ngắn và so với một vài dumps/JFR samples. Thread chạy code hot method liên tục thường có CPU time tăng mạnh; thread chờ socket read có wall time lớn nhưng CPU time tăng ít.
+Instead of a single snapshot, collect per-thread CPU over a short window alongside a couple of thread dumps or JFR samples. A thread running hot CPU code accumulates CPU time rapidly; a thread blocked in socket read shows long wall time with minimal CPU growth.
 
-## 7. Nghẽn I/O: phân biệt disk, network và downstream
+## 7. I/O Bottlenecks: Separating Disk, Network, and Downstreams
 
-“I/O chậm” không phải một chẩn đoán đủ cụ thể. Nó có thể là:
+"Slow I/O" is not a specific enough diagnosis. It can mean:
 
-- File upload/download lớn qua network.
-- Disk I/O đọc file, ghi log hoặc temporary file.
-- JDBC chờ database execute query/trả rows.
-- HTTP client chờ remote API.
-- DNS resolution hoặc TLS handshake tới downstream.
-- TCP retransmissions, receive window nhỏ hoặc client đọc response chậm.
-- Lock của database: ứng dụng thấy socket read chậm nhưng gốc nằm ở DB transaction contention.
+- Large file uploads/downloads over the network.
+- Disk I/O reading files, writing logs, or temporary files.
+- JDBC waiting for the database to execute a query/return rows.
+- An HTTP client waiting on a remote API.
+- DNS resolution or TLS handshakes to downstreams.
+- TCP retransmissions, small receive windows, or slow response-reading clients.
+- Database locks: the app sees a slow socket read while the real root is DB transaction contention.
 
-### 7.1. OS-level disk và network
+### 7.1. OS-Level Disk and Network
 
-Trên Linux có quyền phù hợp:
+On Linux with appropriate privileges:
 
 ~~~bash
-# Theo dõi disk throughput, IOPS và latency nếu có sysstat
+# Monitor disk throughput, IOPS, and latency if sysstat is present
 iostat -xz 1
 
-# Process I/O counters và disk traffic
+# Process I/O counters and disk traffic
 pidstat -p <PID> -d 1
 
 # Socket state / TCP statistics
@@ -294,25 +294,25 @@ ss -s
 ss -tan
 ~~~
 
-Quan sát:
+Inspect:
 
-| Metric | Ý nghĩa | Lưu ý |
+| Metric | Meaning | Notes |
 |---|---|---|
-| Disk read/write latency | Độ trễ thiết bị hoặc storage backend | Cao khi volume bão hòa hoặc backend chậm |
-| Disk queue depth | Số thao tác I/O chờ | Cần so với IOPS/latency và loại storage |
-| IOPS / throughput | Cường độ I/O | Cao không tự đồng nghĩa nghẽn |
-| TCP retransmission | Dữ liệu phải gửi lại | Có thể là loss/congestion |
-| Network RTT | Thời gian đi-về tới dependency | Quan trọng với nhiều sequential round trips |
-| Downstream p95/p99 | Thời gian HTTP/DB call | Có thể bao gồm queue ở phía server kia |
-| Open sockets / CLOSE_WAIT | Trạng thái connections | Có thể phát hiện client leak hoặc close handling sai |
+| Disk read/write latency | Device or storage backend delay | High when volumes saturate or storage slows |
+| Disk queue depth | Pending I/O operations | Interpret alongside IOPS/latency and storage type |
+| IOPS / throughput | I/O intensity | High values alone do not prove a bottleneck |
+| TCP retransmissions | Data needing retransmission | Suggests packet loss or congestion |
+| Network RTT | Round-trip time to dependency | Critical with many sequential round trips |
+| Downstream p95/p99 | HTTP/DB call duration | May include queueing on the remote server |
+| Open sockets / `CLOSE_WAIT` | Connection states | Can uncover client leaks or improper closing |
 
-`iowait` CPU là thời gian CPU idle khi có I/O block pending theo semantics hệ điều hành; **không phải phần trăm thời gian tất cả Java threads đang chờ disk**. I/O bottleneck vẫn có thể tồn tại khi `iowait` thấp vì CPU đang bận hoặc vì remote DB/network wait không phản ánh thành disk iowait trên Tomcat host.
+CPU `iowait` is the time the CPU sits idle with pending block I/O per OS semantics; **it is not the percentage of time all Java threads wait on disk**. An I/O bottleneck can exist even when `iowait` is low—either because CPU is busy elsewhere or because remote DB/network waits do not register as local disk `iowait` on the Tomcat host.
 
-### 7.2. Dấu hiệu JDBC I/O chậm
+### 7.2. Signs of Slow JDBC I/O
 
-Một request có thể dành `30 ms` lấy JDBC connection và `900 ms` chờ query trả kết quả. Khi đó **đây không phải** connection pool exhaustion; pool đã cấp connection nhanh, nhưng connection bị giữ lâu vì database execute/query/network.
+A request might spend `30 ms` acquiring a JDBC connection and `900 ms` waiting for the query result. Here, **this is not** connection pool exhaustion; the pool granted a connection quickly, yet the connection stayed held due to database execution/query/network latency.
 
-Cần phân tách:
+Break it down:
 
 ~~~text
 DB acquire wait:      30 ms
@@ -322,51 +322,51 @@ Other work:          50 ms
 Total approximately: 1000 ms
 ~~~
 
-Để biết query chậm do SQL planner, lock, CPU/disk hoặc network, phải dùng **database metrics**, slow query logs, query plans và lock wait monitoring ở database. Thread dump phía Tomcat có thể chỉ cho thấy đang ở `SocketInputStream.read` hoặc JDBC driver class; nó không phân biệt query đang chạy CPU, đợi lock hay chậm mạng bên DB.
+To know whether the query is slow from the SQL planner, locks, CPU/disk, or network, inspect **database metrics**, slow query logs, query plans, and DB lock-wait monitoring. A Tomcat thread dump may only show `SocketInputStream.read` or a JDBC driver frame; it cannot distinguish a query running CPU on the DB from one waiting on a DB lock or slow network.
 
-### 7.3. Đo từng chặng của outbound HTTP
+### 7.3. Measuring Each Stage of Outbound HTTP
 
-Nếu Servlet gọi một API bên ngoài, cần quan sát riêng:
+When a Servlet calls an external API, observe separately:
 
-- Chờ có connection trong HTTP client pool.
+- Waiting for a connection in the HTTP client pool.
 - DNS lookup.
-- TCP connect và TLS handshake.
-- Thời gian chờ server bắt đầu trả response.
-- Download/stream response body.
+- TCP connect and TLS handshake.
+- Time waiting for the server to start responding.
+- Downloading/streaming the response body.
 
-Một số HTTP client có metrics/timings cho từng giai đoạn. Nếu chỉ thấy `client.execute()` mất 2 giây, chưa thể biết nghẽn do pool, DNS, connect, remote API hay client đọc chậm.
+Some HTTP clients expose per-phase metrics/timings. Seeing only that `client.execute()` took 2 seconds leaves you guessing among pool wait, DNS, connect, remote API delay, or slow client reads.
 
-HTTP client connection pool là **một connection pool khác** JDBC pool; nó có giới hạn per-route và total riêng. Một request chờ HTTP-client pool có thể làm Tomcat worker bận tương tự chờ JDBC pool, nhưng sửa `maxTotal` của DBCP không giúp gì.
+An HTTP client connection pool is **a separate connection pool** from the JDBC pool, with its own per-route and total limits. Waiting on the HTTP-client pool keeps Tomcat workers busy just like waiting on JDBC, yet raising DBCP `maxTotal` helps nothing.
 
-### 7.4. Slow client và response writes
+### 7.4. Slow Clients and Response Writes
 
-Một ứng dụng streaming hoặc gửi response lớn có thể bị client/proxy đọc chậm; network send buffers hoặc HTTP/2 flow control khiến response writes bị chặn. Khi đó CPU thấp, worker có thể chờ I/O (hoặc callback scheduling), số kết nối đang hoạt động tăng.
+An app streaming or sending large responses can be slowed down by slow-reading clients or proxies; network send buffers or HTTP/2 flow control block response writes. CPU stays low, workers wait on I/O (or callback scheduling), and active connections climb.
 
-Cần đo outbound bytes, duration response, client/network RTT, HTTP/2 stream flow-control waits và proxy buffers. Đừng tự tăng `maxThreads` khi thực tế proxy/client không tiêu thụ dữ liệu nhanh bằng ứng dụng tạo ra.
+Measure outbound bytes, response duration, client/network RTT, HTTP/2 stream flow-control waits, and proxy buffers. Do not raise `maxThreads` blindly when proxies/clients simply consume data slower than the app produces it.
 
-### 7.5. Lưu ý về logs như I/O bottleneck
+### 7.5. Logs as an I/O Bottleneck
 
-Một synchronous file appender ghi hàng nghìn log entries mỗi request có thể bão hòa disk I/O và tăng CPU format/serialization. Do đó log level, appender queue, log shipping/rotation và disk throughput cũng thuộc performance diagnosis. Nhưng **không tắt audit/security logging tùy tiện**; cần thiết kế sampling, structured log và non-blocking buffering phù hợp, không bỏ dữ liệu cần tuân thủ.
+A synchronous file appender writing thousands of log lines per request can saturate disk I/O and drive up formatting/serialization CPU. Therefore log levels, appender queues, shipping/rotation, and disk throughput belong in performance diagnosis. Still, **never disable audit/security logging arbitrarily**; use sampling, structured logging, and properly sized non-blocking buffering without dropping compliance records.
 
-## 8. Nghẽn Tomcat worker thread pool
+## 8. Tomcat Worker Thread Pool Bottlenecks
 
-Tomcat Connector/Executor cấp threads để xử lý request. Với synchronous Servlet, thời gian một request giữ thread thường gồm cả CPU và blocking waits. Nếu hầu hết threads đều bận, request mới có thể chờ, được xử lý chậm hoặc bị từ chối theo giới hạn/queue/timeout cấu hình.
+Tomcat Connectors/Executors supply threads to handle requests. For synchronous Servlets, the time a request holds a thread typically covers both CPU and blocking waits. If most threads are busy, new requests wait, slow down, or get rejected per configured limits/queues/timeouts.
 
-### 8.1. Các khái niệm cấu hình
+### 8.1. Configuration Concepts
 
-| Thuộc tính / thành phần | Chức năng | Không nhầm với |
+| Attribute / component | Function | Do not confuse with |
 |---|---|---|
-| Connector `maxThreads` | Số request processing threads tối đa khi Connector dùng internal executor | Số TCP connections |
-| Connector `minSpareThreads` | Số threads dự phòng tối thiểu theo implementation | Request queue depth |
-| Shared `Executor` | Thread pool dùng chung cho một hoặc nhiều Connectors | JDBC connection pool |
-| Executor `maxThreads` | Thread limit khi external Executor điều khiển | Connector maxThreads nếu Connector không tự quản lý |
-| Connector `maxConnections` | Giới hạn số connections Tomcat chấp nhận/quản lý theo protocol/implementation | Active HTTP requests/streams |
-| Connector `acceptCount` | Backlog/connection acceptance khi đã tới ngưỡng, phụ thuộc OS và Endpoint | FIFO queue dành riêng cho Servlet work |
-| `connectionTimeout` | Timeout theo network/read/connection semantics của Connector/version | End-to-end business request timeout |
+| Connector `maxThreads` | Maximum request-processing threads when Connector uses its internal executor | TCP connection count |
+| Connector `minSpareThreads` | Minimum spare threads per implementation | Request queue depth |
+| Shared `Executor` | Thread pool shared across one or more Connectors | JDBC connection pool |
+| Executor `maxThreads` | Thread cap when an external Executor governs execution | Connector `maxThreads` when Connector delegates |
+| Connector `maxConnections` | Limit on connections accepted/managed per protocol/implementation | Active HTTP requests/streams |
+| Connector `acceptCount` | Connection acceptance backlog at threshold, dependent on OS and Endpoint | Dedicated FIFO queue for Servlet work |
+| `connectionTimeout` | Network/read/connection timeout per Connector/version semantics | End-to-end business request timeout |
 
-Tomcat có thể sử dụng internal Executor hoặc một `<Executor>` riêng được Connector tham chiếu. Khi dùng shared Executor, nhiều cấu hình thread của Connector có thể bị bỏ qua hoặc không còn có hiệu lực theo cách bạn kỳ vọng. **Phải đọc topology đang chạy**, không chỉ nhìn một `maxThreads` trong `server.xml`.
+Tomcat can use an internal Executor or a separate `<Executor>` referenced by the Connector. With a shared Executor, Connector-level thread settings may be ignored or behave differently from expectations. **Read the running topology**, not just a single `maxThreads` line in `server.xml`.
 
-### 8.2. Ví dụ Connector với internal thread pool
+### 8.2. Example Connector with Internal Thread Pool
 
 ~~~xml
 <Connector
@@ -379,9 +379,9 @@ Tomcat có thể sử dụng internal Executor hoặc một `<Executor>` riêng 
     connectionTimeout="20000" />
 ~~~
 
-Các giá trị là **ví dụ thử nghiệm**, không phải đề xuất cấu hình mặc định tối ưu cho production. Một số thuộc tính có semantics khác với HTTP/2/AJP/NIO2 hoặc khi sử dụng shared Executor. Cần xác minh đúng nhánh Tomcat và Connector protocol. `acceptCount` không phải “số request bị xếp hàng tối đa” theo nghĩa một queue nghiệp vụ độc lập; nó liên quan tới quá trình chấp nhận connection/socket backlog và giới hạn của hệ điều hành.
+These values are **test examples**, not recommended production defaults. Several attributes have different semantics for HTTP/2, AJP, NIO2, or shared Executors. Verify against your exact Tomcat branch and Connector protocol. `acceptCount` is not a "maximum queued requests" limit for an independent business queue; it pertains to socket connection acceptance/backlog and OS limits.
 
-### 8.3. Ví dụ shared Executor
+### 8.3. Example Shared Executor
 
 ~~~xml
 <Service name="Catalina">
@@ -396,35 +396,35 @@ Các giá trị là **ví dụ thử nghiệm**, không phải đề xuất cấ
         executor="sharedWorkers"
         connectionTimeout="20000" />
 
-    <!-- Engine và Host khác đã được cấu hình trong Service thực tế. -->
+    <!-- Engine and Hosts configured in the real Service. -->
 </Service>
 ~~~
 
-Đoạn này chỉ minh họa vị trí Executor và Connector, **không phải** `Service` đầy đủ; không tạo trùng Service khi sửa cấu hình hiện có. Nếu có nhiều Connectors tham chiếu `sharedWorkers`, chúng cạnh tranh cùng thread capacity. Khi đó một Connector bận có thể ảnh hưởng Connector khác.
+This snippet shows Executor and Connector placement, **not** a complete `Service`; do not create duplicate `Service` blocks when editing existing configs. If multiple Connectors reference `sharedWorkers`, they share the same thread capacity, so one busy Connector can starve another.
 
-### 8.4. Dấu hiệu thread saturation
+### 8.4. Signs of Thread Saturation
 
-- `currentThreadsBusy` sát `currentThreadCount` và gần effective `maxThreads` lâu dài.
-- Executor task queue/queued requests tăng nếu implementation expose metrics.
-- Proxy có thể thấy `502/503/504`, reset hoặc upstream timeout tùy tầng.
-- Request latency p95/p99 tăng mạnh dù không có dấu hiệu CPU saturating.
-- Thread dumps cho thấy nhiều worker giữ connection/lock hoặc chờ downstream.
+- `currentThreadsBusy` stays near `currentThreadCount` and effective `maxThreads`.
+- Executor task queue/queued requests climb where metrics expose them.
+- Proxies may report `502/503/504`, resets, or upstream timeouts depending on layer.
+- Request p95/p99 latency spikes with no sign of CPU saturation.
+- Thread dumps show many workers holding connections/locks or waiting on downstreams.
 
-**Nếu busy/max gần 100% không đủ kết luận nghẽn thread pool là root cause.** Quan sát thread đang làm gì và từ lúc nào; nếu 190/200 workers cùng chờ JDBC pool size 20, thủ phạm có thể ở DB/pool.
+**`busy/max` near 100% alone does not prove the thread pool is the root cause.** Check what those threads are doing and since when; if 190 of 200 workers are all waiting on a size-20 JDBC pool, the culprit lies in the DB/pool.
 
-### 8.5. HTTP/2 và async Servlet
+### 8.5. HTTP/2 and Async Servlets
 
-Một HTTP/2 connection có nhiều streams; `maxConnections` không giới hạn số active streams theo cách `maxThreads` giới hạn workers. Tomcat có `Http2Protocol` với các tham số stream concurrency/execution riêng theo version; nếu dùng HTTP/2 cần theo dõi streams và worker pool cùng nhau.
+One HTTP/2 connection carries many streams; `maxConnections` does not cap active streams the way `maxThreads` caps workers. Tomcat's `Http2Protocol` has its own stream concurrency/execution settings per version; monitor streams and the worker pool together.
 
-Servlet 3.1 non-blocking I/O hoặc `AsyncContext` cho phép một số request giải phóng worker trong lúc đợi, nhưng chỉ khi ứng dụng/libraries thực sự non-blocking. Nếu code async gọi một thư viện JDBC đồng bộ trên cùng limited thread pool, blocking vẫn xảy ra; chỉ chuyển nơi chờ, **không xóa latency/downstream bottleneck**.
+Servlet 3.1 non-blocking I/O or `AsyncContext` lets requests release workers while waiting, but only when application code and libraries are genuinely non-blocking. If async code calls a synchronous JDBC library on another bounded thread pool, blocking still occurs; you only moved where requests wait **without removing downstream latency/bottlenecks**.
 
-## 9. Nghẽn connection pool: DB và HTTP client
+## 9. Connection Pool Bottlenecks: DB and HTTP Client
 
-Trong Tomcat, “connection pool” thường ám chỉ JNDI JDBC DataSource hoặc pool do framework quản lý, nhưng còn có outgoing HTTP connection pool, Redis pool, messaging pool. Mỗi loại có **giới hạn và metric riêng**.
+In Tomcat, "connection pool" usually refers to a JNDI JDBC DataSource or a framework-managed pool, though outgoing HTTP, Redis, and messaging pools also exist. Each has **its own limits and metrics**.
 
-### 9.1. DBCP 2 qua JNDI
+### 9.1. DBCP 2 via JNDI
 
-Ví dụ Resource trong Context:
+Example Resource inside Context:
 
 ~~~xml
 <Context>
@@ -446,42 +446,42 @@ Ví dụ Resource trong Context:
 </Context>
 ~~~
 
-Đây là cấu hình **lab**; không dùng mật khẩu mẫu hoặc đưa secret thật vào repository. Trong production phải bảo vệ Context descriptor, secrets và JDBC TLS. `maxTotal` là số connections pool có thể quản lý cùng lúc (active và idle), **không** phải số HTTP requests.
+This is a **lab** configuration; never use sample passwords or commit real secrets to repositories. In production, secure Context descriptors, secrets, and JDBC TLS. `maxTotal` is the total connections the pool can manage concurrently (active plus idle), **not** HTTP request count.
 
-### 9.2. Các tên tham số không thể trộn giữa pools
+### 9.2. Parameter Names Cannot Be Mixed Across Pools
 
-| Pool | Giới hạn connections | Borrow timeout |
+| Pool | Connection limit | Borrow timeout |
 |---|---|---|
 | Tomcat DBCP 2 | `maxTotal` | `maxWaitMillis` |
 | Tomcat JDBC Pool | `maxActive` | `maxWait` |
-| HikariCP | `maximumPoolSize` | `connectionTimeout` (mili giây) |
+| HikariCP | `maximumPoolSize` | `connectionTimeout` (milliseconds) |
 
-Với Tomcat JDBC Pool, `maxWait` là thời gian chờ mượn connection; với HikariCP, `connectionTimeout` không phải Connector `connectionTimeout`. Các implementation có giá trị mặc định, validation, eviction và metrics khác nhau. **Đọc đúng factory/implementation đang chạy**, không áp tên thuộc tính của một pool cho pool khác.
+In Tomcat JDBC Pool, `maxWait` is connection borrow wait time; in HikariCP, `connectionTimeout` is not Connector `connectionTimeout`. Implementations differ in defaults, validation, eviction, and metrics. **Check the actual factory/implementation running** rather than applying one pool's attribute names to another.
 
-### 9.3. Dấu hiệu pool exhaustion
+### 9.3. Signs of Pool Exhaustion
 
-- Pool active connections sát `maxTotal` hoặc `maxActive`.
-- Idle connections gần 0 trong lúc có nhu cầu.
-- Pending/waiting borrowers tăng; `getConnection()` mất nhiều thời gian.
-- Borrow timeout/SQLException tăng.
-- Thread dumps có nhiều workers bị park/chờ bên trong pool implementation.
-- CPU Tomcat có thể vẫn thấp; DB có thể nhanh, chậm hoặc đã đạt connection/session limit.
+- Active connections near `maxTotal` or `maxActive`.
+- Idle connections near 0 while demand persists.
+- Pending/waiting borrowers rise; `getConnection()` takes much longer.
+- Borrow timeouts/`SQLException`s rise.
+- Thread dumps show many workers parked/waiting inside the pool implementation.
+- Tomcat CPU may remain low; the DB may be fast, slow, or at its own connection/session limit.
 
-### 9.4. Pool full không tự có nghĩa pool quá nhỏ
+### 9.4. A Full Pool Does Not Automatically Mean the Pool Is Too Small
 
-Ba trường hợp khác nhau:
+Three distinct cases:
 
-| Kịch bản | Quan sát | Hướng xử lý |
+| Scenario | Observation | Remediation |
 |---|---|---|
-| Pool quá nhỏ so với DB capacity và workload | Borrow wait cao, DB còn headroom, transactions ngắn | Cân nhắc tăng pool có kiểm chứng |
-| Connection leak | Active connections không giảm sau khi traffic dừng | Sửa `close()`, cleanup async/error paths |
-| Slow queries / locks | Active connections giữ lâu, DB wait/query time cao | Tối ưu SQL, indexes, locks và transaction duration |
+| Pool too small relative to DB capacity and workload | High borrow wait, DB has headroom, short transactions | Consider verified pool increase |
+| Connection leak | Active connections stay high after traffic stops | Fix `close()`, async/error cleanup paths |
+| Slow queries / locks | Active connections held long, high DB wait/query time | Optimize SQL, indexes, locks, and transaction length |
 
-Tăng `maxTotal` trong hai trường hợp sau có thể làm tình hình tệ hơn. Pool full cũng có thể do DB connection creation thất bại (authentication, network) khiến pool không nạp đủ connections dù các threads cần.
+Raising `maxTotal` in the second or third case can make matters worse. A full pool can also result from DB connection creation failures (auth, network) preventing the pool from refilling as threads ask for connections.
 
-### 9.5. Connection lifetime và logic ứng dụng
+### 9.5. Connection Lifetime and Application Logic
 
-Đúng:
+Correct:
 
 ~~~java
 try (Connection connection = dataSource.getConnection();
@@ -489,25 +489,25 @@ try (Connection connection = dataSource.getConnection();
          connection.prepareStatement("SELECT status FROM orders WHERE id = ?")) {
     ps.setLong(1, orderId);
     try (ResultSet rs = ps.executeQuery()) {
-        // Xử lý kết quả; connection sẽ được trả lại sau khối try.
+        // Process results; connection is returned after try block.
     }
 }
 ~~~
 
-Sai về quản lý resource:
+Incorrect resource handling:
 
 ~~~java
 Connection connection = dataSource.getConnection();
-// Nếu exception xảy ra trước khi close, connection bị giữ.
+// If an exception occurs before close, the connection leaks.
 performBusinessWork(connection);
-// Không có finally/try-with-resources.
+// No finally / try-with-resources.
 ~~~
 
-Với pool, `Connection.close()` thường **trả logical connection về pool**, không nhất thiết đóng physical TCP connection. Không chia sẻ một `Connection` làm field của Servlet nhiều threads, hoặc giữ connection suốt thời gian chờ API/network khác nếu transaction không yêu cầu.
+With pooling, `Connection.close()` usually **returns the logical connection to the pool**, not necessarily closing the physical TCP socket. Never store a `Connection` as a multi-threaded Servlet field, or hold a connection across unrelated external API/network waits unless transactionally required.
 
-### 9.6. Borrow wait khác query time
+### 9.6. Borrow Wait vs. Query Time
 
-Một request có thể có:
+A request may experience:
 
 ~~~text
 HTTP request enters Servlet
@@ -517,7 +517,7 @@ HTTP request enters Servlet
   -> respond
 ~~~
 
-Đó là pool acquire bottleneck. Nếu ngược lại:
+That is a pool-acquire bottleneck. Conversely:
 
 ~~~text
 getConnection() completes in 2 ms
@@ -525,121 +525,121 @@ getConnection() completes in 2 ms
   -> respond
 ~~~
 
-đó là **downstream DB/SQL latency**, dù hậu quả cuối cùng vẫn có thể là pool connections bị chiếm lâu và các request sau phải chờ.
+That is **downstream DB/SQL latency**, even if the side effect is connections staying checked out and subsequent requests queueing.
 
-### 9.7. HTTP client connection pool
+### 9.7. HTTP Client Connection Pool
 
-Một ứng dụng gọi nhiều outbound HTTP services có thể cạn connections của HTTP client dù JDBC pool còn trống. Kiểm tra metrics như leased/available/pending connections, total/max per route, pending acquire time và response read time theo **đúng HTTP library** đang dùng (Apache HttpClient, Reactor Netty, OkHttp, JDK HttpClient, v.v.).
+An app calling outbound HTTP services can exhaust its HTTP client pool while the JDBC pool sits idle. Inspect leased/available/pending connections, per-route and total maxes, pending acquire time, and response read time for the **exact HTTP library** used (Apache HttpClient, Reactor Netty, OkHttp, JDK HttpClient, etc.).
 
-Không dùng JDBC pool metrics để kết luận về outbound HTTP. Tên `connectionTimeout` trong các thư viện cũng khác nhau: có thể là connect-to-host timeout, acquire timeout hoặc timeout đọc response.
+Never use JDBC pool metrics to judge outbound HTTP health. Even `connectionTimeout` means different things across libraries: TCP connect timeout, pool acquire timeout, or response read timeout.
 
-## 10. Bộ metrics tối thiểu để phân biệt nghẽn
+## 10. Minimum Metric Set to Distinguish Bottlenecks
 
-Khi hệ thống chậm, tối thiểu cần thấy **cùng một time window** của bốn nhóm metrics. Nếu dashboard Tomcat đo 1 phút còn database đo 15 phút, hoặc timestamps lệch timezone, dễ suy quan hệ nhân quả sai.
+When the system slows down, view **the exact same time window** across at least four metric groups. Comparing 1-minute Tomcat dashboards against 15-minute DB averages, or mismatched timezones, easily produces false causal stories.
 
-| Tầng | Metrics cốt lõi | Nguyên nhân cần xác minh |
+| Layer | Core metrics | What to verify |
 |---|---|---|
-| Client/LB | RPS, status, p50/p95/p99 latency, upstream connect/read time, retry | Độ trễ xảy ra trước/sau Tomcat |
-| Tomcat Connector/Executor | Busy/current threads, effective max, connections, requestCount/errorCount/processingTime | Nghẽn dispatch, worker, socket |
+| Client/LB | RPS, status, p50/p95/p99 latency, upstream connect/read time, retries | Whether delay occurs before or after Tomcat |
+| Tomcat Connector/Executor | Busy/current threads, effective max, connections, `requestCount`/`errorCount`/`processingTime` | Dispatch, worker, or socket bottlenecks |
 | JVM/process | Process CPU, thread CPU, CPU throttling, GC pauses, allocation rate | CPU work, memory pressure, GC |
-| JDBC pool | Active, idle, max, borrow wait, pending borrowers, borrow timeouts | Pool size, leaks, slow transactions |
-| Database | Active sessions, queries/sec, SQL p95/p99, lock waits, CPU, disk latency | DB là nguồn chậm đầu tiên hay không |
-| Outgoing HTTP pool | Leased/idle/pending, connection acquisition wait, remote latency | Chờ remote pool hay remote service |
-| OS/storage/network | CPU run queue, disk latency, IOPS, network RTT/loss/retransmits | Vấn đề hạ tầng bên dưới |
+| JDBC pool | Active, idle, max, borrow wait, pending borrowers, borrow timeouts | Pool sizing, leaks, slow transactions |
+| Database | Active sessions, queries/sec, SQL p95/p99, lock waits, CPU, disk latency | Whether DB is the primary source of slowness |
+| Outgoing HTTP pool | Leased/idle/pending, acquire wait, remote latency | Waiting on remote pool vs. remote service |
+| OS/storage/network | CPU run queue, disk latency, IOPS, network RTT/loss/retransmits | Underlying infrastructure issues |
 
-**Ưu tiên tỷ lệ và số tuyệt đối cùng nhau**: `busyThreads=180` chỉ có nghĩa sát trần nếu effective `maxThreads` khoảng `200`; nếu max là 1000 thì vẫn còn headroom. Tương tự `activeConnections=20` chỉ là saturation nếu pool max khoảng 20 và có waiters.
+**Always pair ratios with absolute counts**: `busyThreads=180` means near-saturation only if effective `maxThreads` is ~200; if max is 1,000, plenty of headroom remains. Likewise `activeConnections=20` indicates saturation only if pool max is ~20 and waiters exist.
 
-### 10.1. JMX của Tomcat
+### 10.1. Tomcat JMX
 
-Tomcat có nhiều MBeans qua JMX. Với cấu hình HTTP NIO thông thường, bạn có thể thấy các object names tương tự:
+Tomcat exposes several MBeans via JMX. In a typical HTTP NIO configuration, you may see ObjectNames similar to:
 
 ~~~text
 Catalina:type=ThreadPool,name="http-nio-8080"
 Catalina:type=GlobalRequestProcessor,name="http-nio-8080"
 ~~~
 
-Các thuộc tính thường liên quan:
+Commonly relevant attributes:
 
-| JMX MBean / attribute | Cách đọc |
+| JMX MBean / attribute | How to read |
 |---|---|
-| ThreadPool `currentThreadCount` | Số threads trong pool được báo cáo |
-| ThreadPool `currentThreadsBusy` | Số workers đang bận theo implementation |
-| ThreadPool `connectionCount` | Số connections ở Connector khi có attribute này |
-| ThreadPool `maxThreads` | Giá trị thread cap (cần lưu ý Executor nếu dùng) |
-| GlobalRequestProcessor `requestCount` | Counter request đã xử lý |
-| GlobalRequestProcessor `errorCount` | Counter lỗi theo semantics Tomcat |
-| GlobalRequestProcessor `processingTime` | Tổng thời gian xử lý requests theo bộ đo |
-| GlobalRequestProcessor `maxTime` | Thời gian xử lý lớn nhất được quan sát |
+| ThreadPool `currentThreadCount` | Reported thread count in the pool |
+| ThreadPool `currentThreadsBusy` | Busy worker count per implementation |
+| ThreadPool `connectionCount` | Connector connection count when exposed |
+| ThreadPool `maxThreads` | Thread cap value (watch out if an Executor is used) |
+| GlobalRequestProcessor `requestCount` | Cumulative processed request counter |
+| GlobalRequestProcessor `errorCount` | Error counter per Tomcat semantics |
+| GlobalRequestProcessor `processingTime` | Cumulative request processing time per meter |
+| GlobalRequestProcessor `maxTime` | Maximum observed processing time |
 
-Tên MBean, attribute, cách tính và việc chúng xuất hiện khác theo phiên bản Tomcat, protocol, shared Executor và configuration. Không assume có thể truy vấn `queueSize` hoặc `connectionCount` ở mọi môi trường. **Liệt kê MBeans thực tế và kiểm tra documentation/version**, sau đó xác nhận metric nào được exporter publish.
+MBean names, attributes, calculations, and availability vary by Tomcat version, protocol, shared Executor, and configuration. Never assume `queueSize` or `connectionCount` exists everywhere. **List actual MBeans, check version docs**, and confirm what your exporter publishes.
 
-### 10.2. Tính requests/s từ counter
+### 10.2. Computing Requests/s from Counters
 
-Giả sử `requestCount` tăng từ `120000` lên `126000` trong 60 giây, throughput xấp xỉ `100 requests/s`. Đừng lấy `requestCount=126000` và hiển thị “126000 requests/s”.
+If `requestCount` increases from `120000` to `126000` over 60 seconds, throughput is roughly `100 requests/s`. Never plot `requestCount=126000` and label it "126000 requests/s".
 
-Với Prometheus/Micrometer, dùng rate/increase function phù hợp loại counter. Khi Tomcat restart counter reset, exporter/query engine phải xử lý reset; nếu không có thể xuất hiện spikes giả.
+In Prometheus/Micrometer, use rate/increase functions matching counter types. When Tomcat restarts and counters reset, exporters/query engines must handle resets or false spikes will appear.
 
-### 10.3. p99 không thể suy từ mean
+### 10.3. p99 Cannot Be Derived from the Mean
 
-Giả sử 99% requests phản hồi rất nhanh nhưng 1% chờ pool 5 giây. Average có thể vẫn “đẹp” trong khi người dùng bị timeout. Cần đo histogram hoặc latency distribution và tính p95/p99 từ dữ liệu thích hợp. Một phép lấy trung bình của p99 từng node không cho p99 toàn cluster chính xác.
+If 99% of requests respond quickly while 1% wait 5 seconds on a pool, the mean may still look "good" while users time out. Measure histograms or latency distributions and compute p95/p99 properly. Averaging per-node p99s does not give an accurate cluster p99.
 
-Nếu dùng OpenTelemetry/Prometheus, lưu ý histogram buckets, sampling và label cardinality; route labels nên là **template**, không phải raw URL chứa IDs.
+With OpenTelemetry/Prometheus, watch histogram buckets, sampling, and label cardinality; route labels should be **templates**, not raw URLs containing IDs.
 
-### 10.4. Một bảng phân tích đồng thời
+### 10.4. Simultaneous Pattern Table
 
-| Quan sát | CPU | Busy workers | JDBC active/max | JDBC wait | DB query latency | Giả thuyết mạnh |
+| Pattern | CPU | Busy workers | JDBC active/max | JDBC wait | DB query latency | Strong hypothesis |
 |---|---|---|---|---|---|---|
-| A | Cao/quota full | Cao | Thấp | Thấp | Thấp | CPU bottleneck |
-| B | Thấp | Cao | Full | Cao | Bình thường | JDBC pool bottleneck hoặc leak |
-| C | Thấp | Cao | Full | Cao | Rất cao | DB/SQL chậm kéo theo pool/thread |
-| D | Thấp | Cao | Thấp | Thấp | Thấp | Chờ I/O khác, locks hoặc HTTP client pool |
-| E | Thấp | Thấp | Thấp | Thấp | Bình thường | Chậm ở proxy/network/queue trước Tomcat |
+| A | High/quota full | High | Low | Low | Low | CPU bottleneck |
+| B | Low | High | Full | High | Normal | JDBC pool bottleneck or leak |
+| C | Low | High | Full | High | Very high | Slow DB/SQL cascading to pool/threads |
+| D | Low | High | Low | Low | Low | Other I/O wait, locks, or HTTP client pool |
+| E | Low | Low | Low | Low | Normal | Slowness in proxy/network/queue before Tomcat |
 
-Bảng là gợi ý để **hình thành giả thuyết**, không phải classifier tuyệt đối. Ví dụ CPU cao + JDBC pool full vẫn có thể xảy ra khi DB query chậm và ứng dụng liên tục retry/serialize; cần thêm timeline/trace.
+This table aids **hypothesis formation**, not automated classification. For instance, high CPU + full JDBC pool can co-occur when DB queries slow down and the app retries/serializes heavily; inspect timelines and traces.
 
-## 11. Thread dump: nhìn wait state và call stack cùng lúc
+## 11. Thread Dumps: Inspecting Wait State and Call Stack Together
 
-Thread dump cho biết stacks và trạng thái JVM threads ở một thời điểm. Đây là công cụ quan trọng để phân biệt **nhiều workers đang chạy CPU**, **đang chờ JDBC pool**, **đang chờ socket read** hay **kẹt lock**.
+Thread dumps capture JVM thread stacks and states at one instant. They are crucial for separating **workers burning CPU**, **waiting on the JDBC pool**, **waiting on socket reads**, or **blocked on locks**.
 
-### 11.1. Thu thread dumps
+### 11.1. Capturing Thread Dumps
 
-Trên JDK hỗ trợ:
+On supporting JDKs:
 
 ~~~bash
-# In toàn bộ Java thread stacks từ process đang chạy
+# Print all Java thread stacks from a running process
 jcmd <PID> Thread.print
 
-# Tùy JDK, jstack cũng cung cấp snapshot threads
+# Depending on JDK, jstack also captures thread snapshots
 jstack <PID>
 ~~~
 
-Chỉ thực hiện khi có quyền và quy trình cho phép. Dumps có thể chứa class names, SQL statements, paths và dữ liệu nội bộ; lưu trong vị trí hạn chế truy cập. Đừng paste toàn bộ production thread dump vào ticket công khai hoặc hệ thống AI bên ngoài nếu chưa được phê duyệt.
+Capture only with authorization and approved procedures. Dumps can contain class names, SQL statements, paths, and internal data; store them in restricted locations. Never paste full production thread dumps into public tickets or unapproved external AI tools.
 
-### 11.2. Thu nhiều snapshots để nhìn chuyển động
+### 11.2. Capture Multiple Snapshots to Observe Motion
 
-Một snapshot chỉ nói một thread đang ở đâu đúng lúc chụp, không biết nó ở đó 1 ms hay 20 giây. Nếu có thể, thu vài snapshots cách nhau một khoảng phù hợp và đối chiếu với:
+One snapshot shows only where a thread sat at that exact instant, not whether it stayed there 1 ms or 20 seconds. Where possible, capture several snapshots spaced appropriately and correlate with:
 
-- Request/trace IDs nếu có công cụ gắn tương quan.
+- Request/trace IDs if tooling attaches them.
 - Per-thread CPU deltas.
-- Pool active/wait queue và DB query metrics.
-- JVM GC pause và OS CPU throttling.
+- Pool active/wait queues and DB query metrics.
+- JVM GC pauses and OS CPU throttling.
 
-Thread chờ cố định cùng một `Future.get()`/`Object.wait()` nhiều lần khác thread thay đổi stack liên tục do request bình thường. Tuy nhiên, một thread pool worker chờ queue khi không có việc là trạng thái **bình thường**, không phải lỗi.
+A thread stuck on the exact same `Future.get()`/`Object.wait()` across snapshots differs from one advancing across request frames. Conversely, an idle pool worker waiting on a queue is **normal**, not a bug.
 
-### 11.3. Java Thread.State và diễn giải
+### 11.3. Java `Thread.State` and Interpretation
 
-| Trạng thái | Ý nghĩa chung | Không nên kết luận ngay |
+| State | General meaning | Do not jump to concluding |
 |---|---|---|
-| `RUNNABLE` | Đang runnable ở cấp Java VM, có thể chạy hoặc đang trong native code | Không chắc đang tiêu CPU |
-| `BLOCKED` | Chờ vào monitor `synchronized` | Không phải mọi I/O wait |
-| `WAITING` | Chờ vô thời hạn theo JVM primitive/park | Không luôn là deadlock |
-| `TIMED_WAITING` | Chờ có timeout như sleep/park | Không luôn là inefficiency |
-| `NEW` | Thread chưa chạy | Thường không liên quan saturation |
-| `TERMINATED` | Thread đã kết thúc | Không có nghĩa request trước đó thành công |
+| `RUNNABLE` | Runnable at JVM level; executing or inside native code | Guaranteed to be burning CPU |
+| `BLOCKED` | Waiting to enter a `synchronized` monitor | Every kind of I/O wait |
+| `WAITING` | Waiting indefinitely on a JVM primitive/park | Always a deadlock |
+| `TIMED_WAITING` | Waiting with a timeout such as sleep/park | Always inefficiency |
+| `NEW` | Thread not yet started | Usually unrelated to saturation |
+| `TERMINATED` | Thread has exited | Prior request succeeded |
 
-Ví dụ **worker bình thường rảnh** có thể xuất hiện ở `ThreadPoolExecutor.getTask()`, park/wait trong queue. Nếu tất cả workers được báo WAITING nhưng queue rỗng và latency bình thường, không có saturation.
+For example, an **idle normal worker** commonly appears in `ThreadPoolExecutor.getTask()`, parked/waiting on its queue. Seeing all workers `WAITING` when the queue is empty and latency is normal means there is no saturation.
 
-### 11.4. Stack minh họa: chờ connection pool
+### 11.4. Illustrative Stack: Waiting on Connection Pool
 
 ~~~text
 "http-nio-8080-exec-43" TIMED_WAITING
@@ -651,9 +651,9 @@ Ví dụ **worker bình thường rảnh** có thể xuất hiện ở `ThreadPo
   at com.example.orders.OrderServlet.doGet(...)
 ~~~
 
-Đây là stack **minh họa đã giản lược**, không phải tên đầy đủ hay trạng thái được bảo đảm ở mọi DBCP/JDK. Nó gợi ý worker đang đợi pool **cấp connection**, chưa chắc đang chờ database execute SQL.
+This is a **simplified illustrative stack**, not guaranteed exact frames across every DBCP/JDK version. It indicates the worker is waiting for the pool **to grant a connection**, not yet waiting on the database to run SQL.
 
-### 11.5. Stack minh họa: đang đọc từ JDBC socket
+### 11.5. Illustrative Stack: Reading from a JDBC Socket
 
 ~~~text
 "http-nio-8080-exec-57" RUNNABLE
@@ -664,9 +664,9 @@ Ví dụ **worker bình thường rảnh** có thể xuất hiện ở `ThreadPo
   at com.example.orders.OrderRepository.search(...)
 ~~~
 
-Thread có thể được JVM đánh `RUNNABLE` trong native socket read, nhưng CPU time thực tế thấp. Cần đối chiếu DB slow queries, lock waits và network RTT trước khi gọi đây là Java CPU bottleneck.
+The JVM marks the thread `RUNNABLE` inside a native socket read, yet actual CPU time is low. Cross-check DB slow queries, lock waits, and network RTT before calling this a Java CPU bottleneck.
 
-### 11.6. Stack minh họa: lock contention
+### 11.6. Illustrative Stack: Lock Contention
 
 ~~~text
 "http-nio-8080-exec-61" BLOCKED (on object monitor)
@@ -674,9 +674,9 @@ Thread có thể được JVM đánh `RUNNABLE` trong native socket read, nhưng
   - waiting to lock <0x...>
 ~~~
 
-Nhiều workers `BLOCKED` trên một monitor có thể tạo saturation dù CPU process thấp. Cần tìm thread giữ monitor, hiểu critical section, external calls bên trong lock và mức tranh chấp; đừng chỉ tăng thread pool. Một profiler/wait contention event có thể phù hợp hơn việc nhìn một dump.
+Many workers `BLOCKED` on one monitor can saturate the pool even at low process CPU. Find the lock-holding thread, examine the critical section, check for external calls inside the lock, and measure contention rather than raising the thread pool. A profiler or lock-contention event often reveals more than a single dump.
 
-### 11.7. CPU hot worker
+### 11.7. CPU-Hot Worker
 
 ~~~text
 "http-nio-8080-exec-9" RUNNABLE
@@ -685,11 +685,11 @@ Nhiều workers `BLOCKED` trên một monitor có thể tạo saturation dù CPU
   at com.example.orders.OrderService.quote(...)
 ~~~
 
-Nếu thread này có CPU time tăng nhanh và JFR cho thấy cùng hot method chiếm nhiều samples, bạn có bằng chứng về CPU-bound code (có thể có thuật toán đệ quy tốn CPU). Nếu chỉ xuất hiện một lần trong dump, chưa đủ kết luận.
+If this thread's CPU time rises rapidly and JFR confirms the same hot method dominates CPU samples, you have strong evidence of CPU-bound code (such as an expensive recursive algorithm). Appearing once in one dump is not enough by itself.
 
-## 12. Phân biệt bốn triệu chứng qua timeline
+## 12. Distinguishing the Four Symptoms Over a Timeline
 
-Để tìm **nguyên nhân đầu tiên**, cần so thứ tự xuất hiện:
+To find the **first cause**, compare the order of appearance:
 
 ~~~mermaid
 sequenceDiagram
@@ -706,23 +706,23 @@ sequenceDiagram
     Note over LB: 504 and retry spikes
 ~~~
 
-Nếu DB query latency tăng **trước** pool wait rồi worker saturation, DB/SQL là nghi phạm gốc. Nếu ngược lại Tomcat CPU quota bị throttle, requests chạy chậm rồi DB transaction duration tăng, CPU có thể là nguồn ban đầu.
+If DB query latency climbs **before** pool waits and worker saturation, DB/SQL is the primary suspect. Conversely, if Tomcat's CPU quota throttled first, causing requests to slow down and DB transaction durations to stretch, CPU may be the initial source.
 
-### 12.1. Dấu hiệu nhân quả và phản ứng dây chuyền
+### 12.1. Causal Order and Cascading Reactions
 
-| Thứ tự | Điều quan sát | Giả thuyết |
+| Order | Observation | Hypothesis |
 |---|---|---|
-| (1) | CPU throttling tăng | CPU quota bị chạm |
-| (2) | Worker occupancy tăng | Mỗi request bị kéo dài |
-| (3) | JDBC active tăng | Transaction giữ connection lâu hơn |
-| (4) | Pool borrow wait tăng | Request mới xếp hàng |
-| (5) | Proxy timeouts tăng | Hệ quả đến người dùng |
+| (1) | CPU throttling increases | CPU quota reached |
+| (2) | Worker occupancy increases | Each request takes longer |
+| (3) | JDBC active rises | Transactions hold connections longer |
+| (4) | Pool borrow wait rises | New requests queue up |
+| (5) | Proxy timeouts rise | Impact hits users |
 
-Trong chuỗi này, JDBC pool đầy **có thể là hậu quả của CPU nghẽn**, không nhất thiết là nguyên nhân. Trường hợp khác: slow DB query có thể là bước (1). Cần timeline đo cùng độ phân giải và request traces để suy đúng.
+In this chain, a full JDBC pool **can be a consequence of CPU saturation**, not necessarily the root cause. In another incident, a slow DB query might be step (1). Aligned-resolution timelines and request traces are essential to tell them apart.
 
-### 12.2. Vì sao cần đo CPU time và wall-clock time
+### 12.2. Why Measure Both CPU Time and Wall-Clock Time
 
-Giả sử một request mất `1200 ms` wall time:
+Suppose a request takes `1200 ms` wall time:
 
 ~~~text
 CPU executing business code:   30 ms
@@ -732,13 +732,13 @@ Other waits/overhead:         70 ms
 Total wall time:             1200 ms
 ~~~
 
-Tăng CPU cores sẽ ít giúp nếu pool wait 800 ms. Ngược lại, một request mất 800 ms CPU trên container quota 1 core và không gọi downstream thì tăng JDBC connections cũng không giúp.
+Adding CPU cores helps little when 800 ms goes to pool waits. Conversely, a request spending 800 ms of CPU on a 1-core container with no downstream calls gets no help from adding JDBC connections.
 
-Với asynchronous/parallel processing, tổng CPU time của nhiều threads có thể vượt wall-clock request time; phép cộng trên chỉ minh họa trường hợp sequential, không phải công thức chung của mọi pipeline.
+With asynchronous/parallel work, total CPU time across multiple threads can exceed wall-clock request time; the sum above illustrates sequential execution, not a universal rule for all pipelines.
 
-## 13. Tomcat maxThreads, maxConnections, acceptCount và backpressure
+## 13. Tomcat `maxThreads`, `maxConnections`, `acceptCount`, and Backpressure
 
-Các tham số này được nhắc đến cùng nhau nhưng **cấp phát/giới hạn tài nguyên khác nhau**:
+These parameters are frequently grouped together, yet **allocate/limit distinct resources**:
 
 ~~~mermaid
 flowchart TD
@@ -754,69 +754,69 @@ flowchart TD
     JP -->|no| PW[Pool borrow wait]
 ~~~
 
-Sơ đồ khái quát, không biểu diễn chi tiết native socket backlog, epoll/selectors hay internal queues của từng phiên bản.
+This conceptual diagram omits native socket backlog internals, epoll/selectors, and version-specific internal queues.
 
-### 13.1. maxConnections
+### 13.1. `maxConnections`
 
-`maxConnections` thường giới hạn số connections Tomcat nhận và xử lý đồng thời qua Connector, với chi tiết khác nhau theo connector implementation. Đối với HTTP/2, một connection có thể mang nhiều streams nên **connection count không bằng active request count**.
+`maxConnections` generally caps connections accepted and processed concurrently via the Connector, with implementation details varying across connectors. For HTTP/2, one connection carries multiple streams, so **connection count does not equal active request count**.
 
-Nếu connection count sát trần nhưng busy workers thấp, cần điều tra keep-alive, idle connections, WebSocket/long-lived sessions, slow clients hoặc số connections từ proxy. Tăng workers không tự giải quyết thiếu connection slots.
+If connection count hits the ceiling while busy workers are low, inspect keep-alive, idle connections, WebSocket/long-lived sessions, slow clients, or proxy connections. Adding workers will not directly relieve scarce connection slots.
 
-### 13.2. acceptCount
+### 13.2. `acceptCount`
 
-`acceptCount` liên quan backlog của connection requests khi Tomcat không thể chấp nhận thêm connections theo trạng thái hiện tại. Hành vi thực tế chịu ảnh hưởng OS listen backlog, kernel limits và Connector Endpoint. Nó **không** phải một HTTP request queue với timeout, FIFO và cách phân phối xác định cho mọi traffic.
+`acceptCount` relates to the backlog of incoming connection requests when Tomcat cannot accept more connections in its current state. Real behavior depends on OS listen backlogs, kernel limits, and the Connector Endpoint. It is **not** a deterministic FIFO HTTP request queue with per-request timeouts for all traffic.
 
-Khi có connection refusals hoặc long SYN/accept queues, cần đo TCP metrics, load balancer connect timeouts và backend listener. Không cứ thấy p99 cao là tăng `acceptCount`.
+When connection refusals or long SYN/accept queues appear, check TCP metrics, load-balancer connect timeouts, and backend listeners. Do not raise `acceptCount` whenever p99 rises.
 
-### 13.3. maxThreads
+### 13.3. `maxThreads`
 
-`maxThreads` giới hạn số request processing threads khi Connector dùng thread pool nội bộ; nếu có shared Executor, tham số có hiệu lực cần kiểm tra ở Executor. Tăng workers:
+`maxThreads` caps request-processing threads when the Connector uses its internal thread pool; with a shared Executor, inspect the effective limit on the Executor. Adding workers:
 
-- Có thể tăng concurrency **nếu các requests chủ yếu chờ I/O và downstream còn capacity**.
-- Có thể làm giảm throughput nếu CPU-bound vì thêm context switching.
-- Có thể làm nặng thêm DB pool/DB locks nếu cho nhiều transactions chạy/đợi hơn.
-- Có thể tăng memory do stacks và request state.
+- Can raise concurrency **if requests mainly wait on I/O and downstreams have spare capacity**.
+- Can lower throughput if CPU-bound due to extra context switching.
+- Can worsen DB pool/DB lock contention by letting more transactions run or wait concurrently.
+- Increases memory footprint via stacks and request state.
 
-Do đó, không điều chỉnh thread limit tách rời CPU quota, pool sizing, request latency và downstream saturation.
+Therefore never adjust thread limits in isolation from CPU quotas, pool sizing, request latency, and downstream saturation.
 
-### 13.4. Queueing và load shedding
+### 13.4. Queueing and Load Shedding
 
-Một queue quá lớn có thể giấu vấn đề bằng cách giữ nhiều request rồi timeout sau đó. Mô hình tốt thường có **bounded queues, backpressure, concurrency limits và timeout budgets** theo khả năng downstream, thay vì nhận không giới hạn mọi requests.
+An overly large queue hides problems by holding many requests until they time out. Good designs use **bounded queues, backpressure, concurrency limits, and timeout budgets** aligned with downstream capacity rather than accepting unlimited requests.
 
-Tùy mô hình triển khai, có thể dùng:
+Depending on deployment topology, use:
 
-- Reverse proxy/ingress giới hạn concurrency và rate.
-- Bounded application executors và queue size.
-- Circuit breaker cho downstream hỏng.
-- HTTP `429 Too Many Requests` hoặc `503 Service Unavailable` khi phù hợp với hợp đồng API.
-- Timeout và retry budgets có giới hạn.
+- Reverse proxy/ingress concurrency and rate limits.
+- Bounded application executors and queue depths.
+- Circuit breakers for failing downstreams.
+- HTTP `429 Too Many Requests` or `503 Service Unavailable` where consistent with API contracts.
+- Bounded timeouts and retry budgets.
 
-Các status code không tự xác định được error origin; proxy và ứng dụng có thể cùng trả 503. Cần correlation ID và metrics để xác định tầng nào từ chối request.
+Status codes alone do not identify error origin; both proxy and app can emit 503. Use correlation IDs and metrics to see which layer rejected a request.
 
-## 14. Timeout: cùng một từ nhưng nhiều tầng khác nhau
+## 14. Timeouts: One Word Across Many Different Layers
 
-Một ứng dụng có thể có hàng chục timeouts: TCP connect, TLS handshake, HTTP read, Servlet async, chờ borrow connection, JDBC statement, transaction, database idle session và proxy response timeout. **Đổi timeout ở sai tầng không làm request chạy nhanh hơn**; chỉ khiến lỗi xuất hiện sớm hoặc muộn.
+An application can have a dozen timeouts: TCP connect, TLS handshake, HTTP read, Servlet async, pool borrow, JDBC statement, transaction, DB idle session, and proxy response timeouts. **Changing a timeout at the wrong layer never speeds up requests**; it only shifts when errors surface.
 
-| Timeout | Thành phần | Nó thường giới hạn gì? |
+| Timeout | Component | What it typically bounds |
 |---|---|---|
-| Proxy upstream connect timeout | Reverse proxy | Đợi thiết lập kết nối tới Tomcat |
-| Proxy read/response timeout | Reverse proxy | Đợi một phần/toàn response theo semantics proxy |
-| Connector `connectionTimeout` | Tomcat Connector | Network read/connection timeout theo protocol/version |
-| Servlet async timeout | `AsyncContext`/web framework | Thời gian chờ xử lý async theo hợp đồng |
-| JDBC pool `maxWaitMillis` | Tomcat DBCP 2 | Chờ mượn một connection từ pool |
-| Tomcat JDBC Pool `maxWait` | Tomcat JDBC Pool | Chờ mượn connection |
-| HikariCP `connectionTimeout` | HikariCP | Chờ lấy connection từ Hikari pool |
-| JDBC driver connect timeout | JDBC driver | Thiết lập physical DB connection |
-| JDBC driver socket/read timeout | JDBC driver | Chờ hoạt động socket tới DB |
-| JDBC `Statement.setQueryTimeout()` | Driver | Thời gian query/statement theo giây, tùy driver |
-| DB statement/lock timeout | Database | Cắt truy vấn/lock wait theo chính sách DB |
-| App transaction timeout | Framework/transaction manager | Tổng transaction theo hợp đồng |
+| Proxy upstream connect timeout | Reverse proxy | Waiting to establish a connection to Tomcat |
+| Proxy read/response timeout | Reverse proxy | Waiting for partial/full response per proxy semantics |
+| Connector `connectionTimeout` | Tomcat Connector | Network read/connection timeout per protocol/version |
+| Servlet async timeout | `AsyncContext`/web framework | Async processing wait window per contract |
+| JDBC pool `maxWaitMillis` | Tomcat DBCP 2 | Waiting to borrow a connection from the pool |
+| Tomcat JDBC Pool `maxWait` | Tomcat JDBC Pool | Waiting to borrow a connection |
+| HikariCP `connectionTimeout` | HikariCP | Waiting to obtain a connection from Hikari pool |
+| JDBC driver connect timeout | JDBC driver | Establishing physical DB connection |
+| JDBC driver socket/read timeout | JDBC driver | Waiting on DB socket activity |
+| JDBC `Statement.setQueryTimeout()` | Driver | Query/statement duration in seconds, driver-dependent |
+| DB statement/lock timeout | Database | Aborting queries/lock waits per DB policy |
+| App transaction timeout | Framework/transaction manager | Total transaction duration per contract |
 
-Timeout là **giới hạn**, không phải tuning để cải thiện service time. Nếu query cần 900 ms mà proxy chỉ chờ 100 ms, người dùng gặp timeout dù DB hoạt động đúng theo tải; tăng proxy timeout có thể cần thiết cho nghiệp vụ nhưng không thay query speed hoặc concurrency budget.
+A timeout is a **boundary**, not a tuning knob to improve service time. If a query takes 900 ms while the proxy waits only 100 ms, users time out even though the DB operates normally for that load; raising the proxy timeout may be functionally necessary, yet it neither speeds up the query nor expands concurrency budgets.
 
-### 14.1. Timeout ngân sách end-to-end
+### 14.1. End-to-End Timeout Budgets
 
-Một request có SLO p99 `1.5 giây` có thể phải đi qua:
+A request with a `1.5-second` p99 SLO may traverse:
 
 ~~~text
 Proxy connect to Tomcat
@@ -827,23 +827,23 @@ Proxy connect to Tomcat
  -> serialize and send response
 ~~~
 
-Nếu mỗi tầng tự có timeout 5 giây và có retries, request có thể tồn tại lâu hơn mục tiêu latency rất nhiều. Thiết kế deadline/budget tổng và per-stage phù hợp; khi deadline gần hết, dừng việc không cần thiết và tránh retry vô hạn.
+If every layer independently defaults to 5 seconds plus retries, a request can linger far past its latency target. Design an overall budget and per-stage caps; when remaining budget runs out, skip unnecessary work and avoid endless retries.
 
-### 14.2. Cancel và timeout không giống close
+### 14.2. Cancellation and Timeouts Are Not Close
 
-Khi client mất kết nối hoặc proxy timeout, Servlet code có thể vẫn đang thực thi SQL hoặc HTTP call. Một timeout ở tầng proxy **không bảo đảm** statement/transaction tự hủy. Cần cấu hình cancellation/timeout tại downstream, cleanup trong `finally` và thiết kế idempotency để không gây duplicate writes khi retry.
+When a client disconnects or a proxy times out, Servlet code may still be executing SQL or an HTTP call. A proxy-layer timeout **does not guarantee** statements/transactions abort automatically. Configure downstream cancellation/timeouts, clean up in `finally`, and enforce idempotency to prevent duplicate writes on retry.
 
-`Statement.setQueryTimeout()` tùy driver/database mà có thể dùng cancel request, socket timeout hoặc phương pháp khác; không giả định statement bị kill đúng mili giây trên mọi hệ.
+Depending on the driver/database, `Statement.setQueryTimeout()` may send a cancel request, use a socket timeout, or behave differently; never assume queries die to the exact millisecond on every engine.
 
-### 14.3. Phân biệt pool acquisition timeout với connect timeout
+### 14.3. Distinguishing Pool Acquisition Timeouts from Connect Timeouts
 
-Ví dụ:
+For example:
 
 ~~~text
 Timeout waiting for idle object
 ~~~
 
-thường gợi ý **borrow wait** trong pool. Trong khi:
+usually points to **borrow wait** inside the pool. Whereas:
 
 ~~~text
 Connection refused
@@ -851,45 +851,45 @@ Connection timed out
 Too many connections
 ~~~
 
-có thể gợi ý physical DB connection/network/DB limits. Cần đọc nested exception/SQLState và logs thay vì áp một giải pháp chung “tăng timeout”.
+can point to physical DB connectivity, network issues, or DB session limits. Read nested exceptions/SQLStates and logs instead of applying a blanket "increase timeout" fix.
 
-## 15. Garbage collection và memory pressure: nguồn nghẽn phụ
+## 15. Garbage Collection and Memory Pressure: Secondary Bottlenecks
 
-Bài học tập trung vào CPU, I/O và pools, nhưng **GC hoặc memory pressure** có thể là nguyên nhân khiến cả CPU và request latency xấu đi.
+This lesson focuses on CPU, I/O, and pools, yet **GC or memory pressure** can degrade both CPU and request latency simultaneously.
 
-### 15.1. GC pause và throughput
+### 15.1. GC Pauses and Throughput
 
-Khi JVM thực hiện một số giai đoạn stop-the-world GC, application threads có thể tạm dừng. Một request đang chờ DB sẽ không được xử lý tiếp dù database đã trả response. Nếu GC pauses dài/tần suất cao, request p99 và queue có thể tăng.
+During stop-the-world GC phases, application threads pause. A request waiting on the DB cannot resume even if the DB already replied. Frequent or long GC pauses inflate p99 and grow queues.
 
-Theo dõi:
+Monitor:
 
-- GC pause duration và frequency.
-- Allocation rate, old-gen occupancy, heap after GC.
-- Process CPU dùng cho GC/JIT/application.
-- Heap sizing so với container memory limit.
-- OutOfMemoryError hoặc process bị OOM killer.
+- GC pause duration and frequency.
+- Allocation rate, old-gen occupancy, post-GC heap.
+- Process CPU spent in GC/JIT/application code.
+- Heap sizing relative to container memory limits.
+- `OutOfMemoryError` or OS/cgroup OOM kills.
 
-Đừng tăng `-Xmx` khi chưa biết process có bị memory pressure hay không; heap quá lớn với container memory limit không đủ headroom có thể gây OOM kill. Java process còn dùng off-heap/direct buffers, thread stacks, metaspace và native allocations.
+Do not raise `-Xmx` without checking whether the process suffers memory pressure; sizing heap too close to container memory limits without headroom risks OOM kills. Java processes also consume off-heap/direct buffers, thread stacks, metaspace, and native allocations.
 
-### 15.2. Cấu hình GC logging (minh họa)
+### 15.2. GC Logging Configuration (Illustrative)
 
-Với JDK hỗ trợ Unified Logging:
+On JDKs supporting Unified Logging:
 
 ~~~text
 -Xlog:gc*,safepoint:file=/var/log/tomcat/gc.log:time,uptime,level,tags:filecount=5,filesize=20M
 ~~~
 
-Đây là ví dụ option JVM cần được áp dụng qua cơ chế startup/cấu hình được phê duyệt và đảm bảo directory có quyền ghi. Cú pháp/khả năng tương thích khác giữa JDK 8 và JDK hiện đại. Ghi GC log có volume/IO overhead; không bật mọi tag TRACE khi chỉ cần theo dõi pause.
+Apply JVM options through approved startup mechanisms and ensure the directory is writable. Syntax/compatibility differs between JDK 8 and modern JDKs. Writing GC logs incurs disk/IO overhead; avoid enabling every `TRACE` tag when only pause metrics are needed.
 
-### 15.3. Heap dump và dữ liệu nhạy cảm
+### 15.3. Heap Dumps and Sensitive Data
 
-Heap dump có thể chứa passwords, tokens, session data, HTTP request bodies và objects nghiệp vụ. Chỉ thu khi được phép và trong kho lưu trữ hạn chế quyền. Trong nhiều tình huống performance, có thể bắt đầu từ **GC metrics/JFR allocation profiling** trước khi cần heap dump.
+Heap dumps can contain passwords, tokens, session data, HTTP request bodies, and business objects. Capture them only when authorized and store them under strict access control. In many performance cases, start with **GC metrics and JFR allocation profiling** before taking a heap dump.
 
-## 16. Lock contention và thread starvation không do CPU/I/O thuần túy
+## 16. Lock Contention and Thread Starvation Not Strictly CPU or I/O
 
-Một worker có thể chờ monitor/lock, semaphore, synchronized block hoặc CompletableFuture. Đây là một dạng **synchronization contention**, không hẳn là CPU-bound hay network I/O-bound. Tuy nhiên hậu quả thường là `currentThreadsBusy` tăng và requests xếp hàng.
+A worker can wait on a monitor/lock, semaphore, `synchronized` block, or `CompletableFuture`. This is **synchronization contention**, neither purely CPU-bound nor purely network I/O-bound. Still, it drives `currentThreadsBusy` up and queues requests.
 
-Ví dụ không tốt:
+Bad example:
 
 ~~~java
 public class OrderCache {
@@ -897,7 +897,7 @@ public class OrderCache {
 
     public String readAndRefresh() {
         synchronized (lock) {
-            // Sai nếu phương thức gọi network/database chậm dưới lock.
+            // Bad if this performs slow network/database calls under lock.
             return fetchFromRemoteService();
         }
     }
@@ -908,29 +908,29 @@ public class OrderCache {
 }
 ~~~
 
-Đoạn code minh họa anti-pattern, **không** chạy như ứng dụng hoàn chỉnh. Một request giữ lock trong lúc chờ remote API có thể khiến hàng chục threads khác `BLOCKED`, dù CPU và JDBC pool đều còn rảnh.
+This snippet illustrates an anti-pattern, **not** a runnable application. Holding a lock while waiting on a remote API can leave dozens of threads `BLOCKED` even while CPU and the JDBC pool remain idle.
 
-### 16.1. Phân biệt ba loại thời gian chờ
+### 16.1. Distinguishing Three Types of Waiting
 
-| Chờ cái gì? | Stack/metric thường thấy | Hướng xử lý |
+| Waiting on what? | Typical stack/metric | Remediation focus |
 |---|---|---|
-| Pool capacity | `getConnection()`, `borrowObject()`, pending waiters | Leak, max pool, query duration |
-| Remote I/O | Socket read, HTTP client response, SQL execution | Network, downstream, timeout |
-| Lock/condition | `synchronized`, `ReentrantLock`, `Future.get()` | Critical section, producer/consumer, deadlock |
+| Pool capacity | `getConnection()`, `borrowObject()`, pending waiters | Leaks, max pool size, query duration |
+| Remote I/O | Socket reads, HTTP client responses, SQL execution | Network, downstream health, timeouts |
+| Lock/condition | `synchronized`, `ReentrantLock`, `Future.get()` | Critical sections, producer/consumer design, deadlocks |
 
-JFR có monitor enter/thread park events hữu ích, còn thread dumps cho biết nhiều threads đang đợi cùng object/lock. **Tăng maxThreads** có thể làm số thread chờ lock nhiều hơn, không tăng tốc critical section.
+JFR records helpful monitor-enter/thread-park events, while thread dumps show multiple threads waiting on the same object/lock. **Raising `maxThreads`** simply lets more threads pile up on the lock without speeding up the critical section.
 
-### 16.2. Deadlock khác starvation
+### 16.2. Deadlock vs. Starvation
 
-**Deadlock:** nhiều threads hoặc resources chờ lẫn nhau, không thể tiếp tục nếu không có can thiệp. `jcmd Thread.print`/deadlock detection có thể giúp với một số kiểu Java monitor/ownable synchronizer.
+**Deadlock:** multiple threads or resources wait cyclically on one another and cannot progress without intervention. `jcmd Thread.print`/deadlock detection can identify several Java monitor/ownable-synchronizer cycles.
 
-**Starvation:** task không được cấp thread/resource đủ lâu vì pool/budget bị chiếm hoặc ưu tiên công việc lệch. Không nhất thiết có cycle deadlock. Một async task bị submit vào chính fixed-size Executor mà worker hiện tại đang chờ kết quả của task ấy có thể tạo thread starvation deadlock.
+**Starvation:** tasks cannot obtain threads/resources for long periods because pools/budgets are monopolized or scheduling priorities skew, without necessarily forming a deadlock cycle. Submitting an async task onto the very same fixed-size Executor whose calling worker blocks waiting for that task's result can cause thread-starvation deadlock.
 
-### 16.3. Khi mọi worker chờ một HTTP API
+### 16.3. When All Workers Wait on One HTTP API
 
-Đừng mở rộng Tomcat thread pool vô hạn nếu remote API có concurrency limit nhỏ. Giới hạn số outbound calls, dùng bulkhead/semaphore, timeouts, circuit breaker, bounded queue và asynchronous design đúng cách. Nếu ứng dụng có lựa chọn degradation, hãy trả response được thiết kế trước thay vì treo tới proxy timeout.
+Never expand Tomcat's thread pool indefinitely when a remote API has a small concurrency limit. Cap outbound calls, apply bulkheads/semaphores, timeouts, circuit breakers, bounded queues, and proper async design. Where graceful degradation is valid, return a designed fallback rather than hanging until proxy timeout.
 
-## 17. CPU, I/O, thread và connection pool: cây quyết định
+## 17. CPU, I/O, Thread, and Connection Pool Decision Tree
 
 ~~~mermaid
 flowchart TD
@@ -947,36 +947,36 @@ flowchart TD
     J -->|No| W[Thread dumps, locks, socket I/O and request traces]
 ~~~
 
-Cây quyết định rút gọn giúp chọn hướng thu thập, **không thay thế việc kiểm tra các trường hợp đồng thời**. CPU có thể cao *và* JDBC pool đang cạn; một issue có thể xuất hiện đầu tiên và issue còn lại là hậu quả.
+This condensed tree guides data collection; **it does not replace checking for concurrent bottlenecks**. CPU can be high *and* the JDBC pool exhausted simultaneously—one starting first and the other following.
 
-### 17.1. Nguyên tắc xác nhận giả thuyết
+### 17.1. Hypothesis Validation Principle
 
-Giả thuyết tốt có ba thành phần:
+A strong hypothesis has three elements:
 
-1. **Quan sát có thể đo:** “90% workers đang chờ pool borrow, p99 acquire time tăng.”
-2. **Giải thích cơ chế:** “20 JDBC connections bị giữ bởi SQL lock, khiến workers không mượn được.”
-3. **Phép kiểm chứng an toàn:** “DB lock wait metrics tăng trước pool wait; sau khi xử lý lock ở staging, acquire time giảm.”
+1. **Measurable observation:** "90% of workers are waiting on pool borrow, and acquire p99 rose."
+2. **Causal mechanism:** "20 JDBC connections are held by SQL locks, preventing workers from borrowing."
+3. **Safe verification test:** "DB lock-wait metrics rose before pool waits; after fixing the lock in staging, acquire time dropped."
 
-Tránh tuyên bố không thể kiểm chứng như “Tomcat chậm vì máy yếu” hoặc “pool cần lớn hơn” nếu không có dữ liệu.
+Avoid untestable claims like "Tomcat is slow because the VM is weak" or "the pool needs to be bigger" without supporting evidence.
 
-### 17.2. Bảng quan sát - bằng chứng bổ sung - hành động
+### 17.2. Observation – Additional Evidence – What Not to Do
 
-| Hiện tượng | Cần thu thêm | Không nên làm ngay |
+| Symptom | Additional data to collect | Do not do immediately |
 |---|---|---|
-| CPU 100% của container | Throttling, thread CPU, JFR, GC | Tăng maxThreads |
-| Busy workers gần max | Thread dumps, pool wait, downstream traces | Tăng maxThreads trước khi xem wait |
-| JDBC active/max=100% | Borrow wait, transactions, DB sessions, leaks | Tăng maxTotal vô điều kiện |
-| DB query p99 cao | Slow query, lock wait, index/query plan | Chỉ tăng Tomcat timeout |
-| Socket read wait cao | Network RTT/loss, downstream server status | Khẳng định CPU yếu vì RUNNABLE |
-| 504 ở proxy | Response origin, upstream timings, application work | Chỉ tăng proxy timeout |
-| RPS thấp, latency cao | Load profile, LB routing, saturation/queue | Kết luận service không có tải |
-| GC pauses cao | Allocation rate, heap/GC events, memory limit | Tăng heap không đo |
-| Connection count cao, workers rảnh | Keep-alive, h2/WebSocket, idle sockets | Tăng threads/DB pool |
-| High 5xx under retries | Retry counts, idempotency, downstream errors | Tăng số retry |
+| Container CPU at 100% | Throttling, thread CPU, JFR, GC | Raise `maxThreads` |
+| Busy workers near max | Thread dumps, pool waits, downstream traces | Raise `maxThreads` before checking waits |
+| JDBC active/max = 100% | Borrow waits, transactions, DB sessions, leaks | Raise `maxTotal` unconditionally |
+| High DB query p99 | Slow queries, lock waits, indexes/query plans | Merely raise Tomcat timeouts |
+| High socket read wait | Network RTT/loss, downstream server status | Blame CPU because state is `RUNNABLE` |
+| 504s at proxy | Error origin, upstream timings, app work | Merely raise proxy timeout |
+| Low RPS, high latency | Load profile, LB routing, saturation/queues | Conclude the service has no load |
+| High GC pauses | Allocation rate, heap/GC events, memory limits | Raise heap without measuring |
+| High connections, idle workers | Keep-alive, h2/WebSockets, idle sockets | Raise threads/DB pool |
+| High 5xx under retries | Retry counts, idempotency, downstream errors | Increase retry attempts |
 
-## 18. Một ví dụ thực tế: database chậm làm Tomcat tưởng như nghẽn threads
+## 18. Realistic Example: A Slow Database Makes Tomcat Look Thread-Bottlenecked
 
-Giả sử một service có:
+Suppose a service runs with:
 
 ~~~text
 Tomcat worker maxThreads = 200
@@ -985,9 +985,9 @@ Normal DB query duration = 30 ms
 Traffic target           = 150 req/s
 ~~~
 
-Khi một index bị thiếu hoặc một transaction giữ lock, query duration tăng lên khoảng `1 giây`. Các connections bị giữ lâu hơn, JDBC pool chạm `maxTotal=20`. Tomcat vẫn có nhiều threads, nhưng những request mới không lấy được connection nên dần dần `currentThreadsBusy` tiến tới 200.
+When a missing index or lock-holding transaction stretches query duration to ~`1 second`, connections stay checked out longer and the JDBC pool hits `maxTotal=20`. Tomcat still has threads, yet incoming requests cannot acquire connections, so `currentThreadsBusy` gradually climbs toward 200.
 
-Triệu chứng có thể:
+Observed symptoms:
 
 ~~~text
 Tomcat CPU           = 25% of quota
@@ -999,17 +999,17 @@ DB lock wait         = high
 Proxy 504            = increasing
 ~~~
 
-**Kết luận tạm thời:** không phải Java CPU-bound. Worker saturation là hậu quả của JDBC pool bị chiếm; pool bị chiếm vì SQL/DB lock. Phải xác minh bằng DB queries/locks và request traces.
+**Provisional conclusion:** not Java CPU-bound. Worker saturation resulted from JDBC pool exhaustion, which resulted from SQL/DB locks. Confirm via DB queries/locks and request traces.
 
-**Không nên:** tăng Tomcat `maxThreads` lên 600 và `maxTotal` lên 120 ngay. Những thay đổi ấy có thể cho nhiều transactions đồng thời cạnh tranh lock/database hơn, tạo cascade.
+**Do not:** immediately raise Tomcat `maxThreads` to 600 and `maxTotal` to 120. Those edits let more concurrent transactions fight over locks/DB resources, triggering a cascade.
 
-**Nên:** xử lý lock/query ở database, giảm transaction duration, áp statement timeout/bounded borrow, tạm giới hạn concurrency nếu cần, kiểm tra retry budgets và chỉ điều chỉnh pool sau load testing có bằng chứng.
+**Do:** fix the lock/query in the database, shorten transactions, enforce statement timeouts and bounded borrow waits, cap concurrency temporarily if needed, review retry budgets, and adjust pool sizes only after load-tested evidence.
 
-## 19. Ba tình huống tương tự nhưng cần cách sửa khác
+## 19. Three Similar Symptoms Requiring Different Fixes
 
-### 19.1. Case A: tính toán CPU quá nặng
+### 19.1. Case A: Heavy CPU Computation
 
-Trạng thái giả lập:
+Simulated state:
 
 ~~~text
 Container CPU limit     = 2 CPUs
@@ -1021,19 +1021,19 @@ DB query p95            = stable
 JFR top CPU method      = ReportSerializer.writeLargeJson
 ~~~
 
-Vấn đề không nằm ở JDBC pool. Một request tạo báo cáo lớn cần nhiều CPU; giới hạn CPU làm tăng wall time và backlog. Hướng xử lý:
+The issue is not the JDBC pool. Generating large reports consumes heavy CPU; hitting the CPU limit stretches wall time and builds backlogs. Remediation:
 
-1. Profile serialization/allocation/GC và xác nhận CPU consumption per report.
-2. Giới hạn kích thước report, pagination/streaming, batch/buffer phù hợp.
-3. Caching precomputed results nếu dữ liệu cho phép.
-4. Giới hạn concurrency của tác vụ CPU-bound nặng.
-5. Tăng CPU quota/replicas sau khi đã có benchmark phù hợp; chú ý DB pressure sau scale.
+1. Profile serialization/allocations/GC and confirm per-report CPU cost.
+2. Bound report size, apply pagination/streaming, and tune batching/buffers.
+3. Cache precomputed results where data consistency allows.
+4. Cap concurrency of heavy CPU-bound tasks.
+5. Increase CPU quota/replicas after benchmarking; watch DB pressure after scaling out.
 
-Thêm workers quá nhiều có thể làm OS chạy nhiều threads tranh giành 2 CPUs mà throughput không tăng.
+Adding many more workers only makes more OS threads contend for 2 CPUs without raising throughput.
 
-### 19.2. Case B: Tomcat workers đầy vì outbound HTTP
+### 19.2. Case B: Tomcat Workers Exhausted by Outbound HTTP
 
-Trạng thái giả lập:
+Simulated state:
 
 ~~~text
 CPU process                  = 20%
@@ -1044,13 +1044,13 @@ Outgoing HTTP pool pending   = 145
 Remote API p99               = 2.5 s
 ~~~
 
-Đây có thể là nghẽn **HTTP client connection pool** hoặc remote API bị chậm. Muốn biết yếu tố đầu tiên, đo acquire wait của HTTP pool và response time sau khi mượn được connection. Nếu remote API p99 tăng trước, tăng HTTP pool có thể chỉ làm remote quá tải.
+This indicates an **HTTP client connection pool** bottleneck or slow remote API. To identify which came first, measure HTTP pool acquire wait vs. response time after acquiring a connection. If remote API p99 spiked first, enlarging the HTTP pool can overload the remote API further.
 
-Biện pháp gồm bounded concurrency, request deadline, timeout, circuit breaker, cache/degraded response và tối ưu upstream. Một Tomcat worker đang chờ HTTP client vẫn chiếm thread nếu code đồng bộ, dù CPU rảnh.
+Controls include bounded concurrency, request deadlines, timeouts, circuit breakers, cached/degraded responses, and upstream optimization. A Tomcat worker waiting on an HTTP client still ties up a thread in synchronous code even when CPU is idle.
 
-### 19.3. Case C: connection slots hết nhưng worker threads còn dư
+### 19.3. Case C: Connection Slots Exhausted While Worker Threads Sit Idle
 
-Trạng thái giả lập:
+Simulated state:
 
 ~~~text
 Tomcat connections          = near maxConnections
@@ -1060,11 +1060,11 @@ Many idle keep-alive or long-lived connections
 New connections have high connect latency
 ~~~
 
-Đây không phải một trường hợp trực tiếp của thread/DB pool exhaustion. Cần kiểm tra keep-alive, WebSocket, HTTP/2 streams, reverse proxy backend pooling và connection lifecycle. Tăng `maxThreads` sẽ không trực tiếp tăng `maxConnections` hoặc giảm idle sockets.
+This is not thread or DB pool exhaustion. Inspect keep-alive, WebSockets, HTTP/2 streams, reverse-proxy backend pooling, and connection lifecycles. Raising `maxThreads` neither raises `maxConnections` nor reduces idle sockets.
 
-Nếu tăng `maxConnections`, phải đánh giá file descriptor limits, memory/socket buffers, CPU/network capacity, proxy/client timeouts và policy chống slow clients. Không tăng chỉ để “có thêm kết nối” khi lỗi gốc là connection leak.
+Before raising `maxConnections`, evaluate file descriptor limits, memory/socket buffers, CPU/network capacity, proxy/client timeouts, and slow-client protections. Never raise it just to "allow more connections" if the real bug is a connection leak.
 
-### 19.4. Case D: một synchronized block làm nghẽn cả ứng dụng
+### 19.4. Case D: A `synchronized` Block Bottlenecks the Entire App
 
 ~~~text
 CPU process            = 35%
@@ -1074,13 +1074,13 @@ Thread dump            = many BLOCKED on one monitor
 Owner thread           = waiting for remote API inside synchronized block
 ~~~
 
-Tăng cả Tomcat/JDBC pool đều không sửa được lock contention. Cần giảm critical section, không gọi I/O chậm trong lock, xem xét immutable data/concurrent structures và đo lock contention sau thay đổi.
+Raising either Tomcat or JDBC pools fixes nothing for lock contention. Shrink critical sections, keep slow I/O outside locks, evaluate immutable data/concurrent structures, and re-measure lock contention afterward.
 
-## 20. Đo riêng thời gian mượn connection và thời gian sử dụng
+## 20. Measuring Connection Acquire Time Separately from Usage Time
 
-Đối với ứng dụng Java, việc thêm **timers theo giai đoạn** là một cách đơn giản để tránh nhầm pool acquire với SQL execution.
+In Java applications, adding **per-phase timers** cleanly separates pool acquisition from SQL execution.
 
-### 20.1. Ví dụ repository có timing ở hai giai đoạn
+### 20.1. Example Repository Timing Two Phases
 
 ~~~java
 package com.example.orders;
@@ -1133,29 +1133,29 @@ public final class OrderRepository {
     }
 
     private static void recordTiming(String name, long millis) {
-        // Ví dụ minh họa: thay bằng MeterRegistry/metrics client.
-        // Không log mỗi giá trị vào stdout trong production.
+        // Illustrative only: replace with MeterRegistry/metrics client.
+        // Do not log every sample to stdout in production.
     }
 }
 ~~~
 
-Code trình bày rõ **mốc trước/sau getConnection()** và mốc trước/sau SQL + fetch. Nhưng vì việc ghi metrics nằm sau `executeQuery()` thành công, **những lỗi/timeout sẽ không được đo đầy đủ**. Production instrumentation phải dùng `finally` hoặc timer sample quanh từng giai đoạn và ghi outcome/error label an toàn; không để telemetry tạo thêm exception hoặc kéo dài transaction.
+The code clearly marks **before/after `getConnection()`** and before/after SQL + fetch. However, because metric recording runs only after `executeQuery()` succeeds, **failures and timeouts go unmeasured**. Production instrumentation must use `finally` or timer samples around each phase with safe outcome/error labels, ensuring telemetry neither throws exceptions nor extends transactions.
 
-Một phiên bản tối ưu cần:
+An improved version should:
 
-- Theo dõi acquire success/failure/timeouts riêng.
-- Đo duration ngay cả khi `getConnection()` hoặc SQL ném exception.
-- Không dùng SQL parameters hay user IDs làm metric labels.
-- Dùng histogram/timer có ngưỡng phù hợp SLO.
-- Đóng connection trong mọi code paths.
+- Track acquire successes, failures, and timeouts separately.
+- Record durations even when `getConnection()` or SQL throws an exception.
+- Never put SQL parameters or user IDs into metric labels.
+- Use histograms/timers with SLO-aligned buckets.
+- Close connections on every code path.
 
-### 20.2. Vì sao không dùng `System.currentTimeMillis()`?
+### 20.2. Why Not Use `System.currentTimeMillis()`?
 
-Để đo **elapsed duration**, `System.nanoTime()` là đồng hồ monotonic phù hợp; wall clock `currentTimeMillis()` có thể bị điều chỉnh bởi NTP hoặc clock changes. Sau khi đo, có thể quy đổi sang milliseconds cho metrics.
+For **elapsed durations**, `System.nanoTime()` is monotonic; wall-clock `currentTimeMillis()` can jump due to NTP or clock adjustments. Convert elapsed nanos to milliseconds when emitting metrics.
 
-Không đưa `nanoTime()` thô vào distributed trace để so sánh giữa các máy vì giá trị mốc của mỗi process không được dùng làm timestamp cross-host.
+Never send raw `nanoTime()` across hosts in distributed traces, as each JVM's origin point is process-local and meaningless across machines.
 
-### 20.3. Một thiết kế metrics có cardinality thấp
+### 20.3. Low-Cardinality Metric Design
 
 ~~~text
 db_pool_acquire_duration_seconds{pool="orders-read"} histogram
@@ -1164,11 +1164,11 @@ http_server_request_duration_seconds{route="orders.list",method="GET"} histogram
 tomcat_executor_busy_threads{connector="http-nio-8080"} gauge
 ~~~
 
-Đây là **tên metric minh họa**, không phải API cố định mà Tomcat luôn expose. Các labels như `route`, `statement` và `pool` nên lấy từ danh sách hữu hạn do ứng dụng cấu hình. Không đặt raw URL, SQL statement chứa parameters, email, request ID hoặc `JSESSIONID` vào metric labels vì gây dữ liệu nhạy cảm và bùng nổ time-series cardinality.
+These are **illustrative metric names**, not fixed metrics automatically exposed by Tomcat. Labels like `route`, `statement`, and `pool` should come from bounded app-defined sets. Never put raw URLs, parameterized SQL statements, emails, request IDs, or `JSESSIONID` in metric labels—they leak sensitive data and cause time-series cardinality explosions.
 
-### 20.4. Dùng tracing khi cần diễn giải một request
+### 20.4. Using Tracing to Explain a Single Request
 
-Một trace có thể mô tả:
+A trace can show:
 
 ~~~text
 HTTP GET /orders/{id}      1200 ms
@@ -1178,53 +1178,53 @@ HTTP GET /orders/{id}      1200 ms
  └── response serialize     85 ms
 ~~~
 
-Các thời gian trên là giả lập; trong trường hợp tuần tự, chúng có thể cộng gần end-to-end span. Nếu spans lồng nhau hoặc chạy song song, **không cộng tất cả span durations** như tổng latency. Tracing cũng phải tránh raw URL, Authorization headers, SQL parameters, exception messages chứa credentials.
+These durations are simulated; for sequential steps, they roughly sum to the end-to-end span. When spans overlap or run in parallel, **do not sum all span durations** as total latency. Tracing must also strip raw URLs, `Authorization` headers, SQL parameters, and credential-bearing exception messages.
 
-## 21. Điều chỉnh tài nguyên theo thứ tự hợp lý
+## 21. Tuning Resources in a Sound Order
 
-Tuning nên được coi là **một phép thử giả thuyết**, không phải một loạt tham số “tăng cho nhanh”.
+Treat tuning as **hypothesis testing**, not "turning knobs higher for speed".
 
-### 21.1. Khi xác nhận CPU-bound
+### 21.1. When Confirmed CPU-Bound
 
-Thứ tự gợi ý:
+Suggested order:
 
-1. Xem CPU quota/core utilization, GC và JFR hot methods.
-2. Giảm công việc CPU không cần thiết: thuật toán, JSON payload size, nén/trùng lặp parse, logging.
-3. Tăng caching hoặc precomputation khi consistency/privacy cho phép.
-4. Giới hạn concurrency của job CPU-heavy.
-5. Tăng CPU capacity/replicas nếu workload đã được tối ưu hợp lý và downstream còn headroom.
-6. Load test xác nhận throughput tăng, p99 và error rate giảm, không tạo nghẽn DB mới.
+1. Check CPU quota/core utilization, GC, and JFR hot methods.
+2. Eliminate unnecessary CPU work: algorithms, JSON payload size, compression/repeated parsing, logging.
+3. Add caching or precomputation where consistency and privacy permit.
+4. Cap concurrency of CPU-heavy jobs.
+5. Add CPU capacity/replicas once code is reasonably optimized and downstreams have headroom.
+6. Load-test to confirm higher throughput, lower p99/errors, and no new DB bottleneck.
 
-### 21.2. Khi xác nhận I/O-bound
+### 21.2. When Confirmed I/O-Bound
 
-1. Tách giai đoạn disk, DB, network, downstream API.
-2. Điều tra endpoint/query cụ thể và upstream health.
-3. Giảm số round trips, batching/pagination, payload size, query latency/lock.
-4. Thêm timeout và bounded concurrency phù hợp.
-5. Xem cơ chế async/non-blocking cho những tác vụ I/O thích hợp, nhưng không coi nó là thay thế capacity downstream.
-6. Đo lại tail latency và số connections/requests in-flight.
+1. Separate disk, DB, network, and downstream API phases.
+2. Investigate specific endpoints/queries and upstream health.
+3. Reduce round trips via batching/pagination, smaller payloads, and better query latency/locks.
+4. Add proper timeouts and bounded concurrency.
+5. Evaluate async/non-blocking for appropriate I/O tasks without treating it as extra downstream capacity.
+6. Re-measure tail latency and in-flight connection/request counts.
 
-### 21.3. Khi xác nhận thread pool bottleneck
+### 21.3. When Confirmed Thread-Pool-Bottlenecked
 
-1. Xác định Connector có dùng shared Executor không; đo effective pool size.
-2. Xem busy workers, queueing, CPU quota và thread dumps.
-3. Xử lý nguyên nhân giữ threads lâu: DB/HTTP waits, synchronized lock, blocking file writes, CPU hotspots.
-4. Xem xét `maxThreads`/Executor queue/bulkhead khi downstream và CPU còn capacity.
-5. Tránh thread count lớn không kiểm soát; đo thread stack memory/context switching và throughput.
-6. So sánh error rate và p99 theo cùng workload.
+1. Confirm whether the Connector uses a shared Executor; measure effective pool size.
+2. Inspect busy workers, queueing, CPU quota, and thread dumps.
+3. Fix whatever holds threads long: DB/HTTP waits, `synchronized` locks, blocking file writes, CPU hotspots.
+4. Consider adjusting `maxThreads`/Executor queue/bulkheads when downstreams and CPU have headroom.
+5. Avoid uncontrolled large thread counts; measure thread-stack memory, context switching, and throughput.
+6. Compare error rates and p99 under identical workloads.
 
-### 21.4. Khi xác nhận connection pool bottleneck
+### 21.4. When Confirmed Connection-Pool-Bottlenecked
 
-1. Đo active/idle/waiters/borrow timeouts của **đúng pool**.
-2. Phân biệt leak, SQL chậm, remote connection creation failure và pool max quá thấp.
-3. Sửa code resource cleanup và transaction duration trước khi mở pool.
-4. Kiểm tra database/session limits, số Tomcat nodes và các pools khác đang kết nối.
-5. Chọn cap/pending queue/borrow timeout theo DB capacity; dùng backpressure thay vì mở vô hạn.
-6. Nếu tăng pool, thử theo bước nhỏ và đo DB latency, lock waits, CPU và p99 ở các nodes.
+1. Measure active/idle/waiters/borrow timeouts on the **right pool**.
+2. Separate leaks, slow SQL, remote connection creation failures, and undersized pools.
+3. Fix resource cleanup and transaction durations before expanding the pool.
+4. Check database/session limits, Tomcat node count, and all other connecting pools.
+5. Set caps, pending queues, and borrow timeouts to fit DB capacity; apply backpressure instead of opening unlimited connections.
+6. If expanding the pool, step up gradually while monitoring DB latency, lock waits, CPU, and p99 across nodes.
 
-### 21.5. Không đổi quá nhiều biến một lúc
+### 21.5. Do Not Change Too Many Variables at Once
 
-Ví dụ thay đồng thời:
+For example, changing all of these together:
 
 ~~~text
 maxThreads 200 -> 600
@@ -1233,26 +1233,26 @@ Proxy timeout 2s -> 20s
 Replica count 3 -> 6
 ~~~
 
-nếu hệ thống nhanh hơn hoặc chậm đi, bạn không biết tham số nào gây ra. Thay đổi có kiểm soát, giữ **baseline, giả thuyết, predicted effect, metrics và rollback** cho từng bước. Khi incident cần mitigation khẩn cấp, có thể nhiều thay đổi tạm thời, nhưng phải ghi lại và đánh giá nguyên nhân sau đó.
+makes it impossible to know which knob improved or hurt performance. Make controlled edits with **baseline, hypothesis, predicted effect, metrics, and rollback** per step. During urgent incident mitigation, multiple emergency changes may be needed, but log them and analyze root cause afterward.
 
-## 22. Thiết kế load test để không tự tạo kết luận sai
+## 22. Designing Load Tests That Do Not Mislead You
 
-Một phép test tốt cần workload đại diện và ranh giới rõ.
+A sound test requires a representative workload and explicit boundaries.
 
-### 22.1. Những điều phải quyết định trước
+### 22.1. Decisions to Make Upfront
 
-- Số users/clients, request mix (GET, POST, upload, streaming).
-- Response payload size và tỷ lệ cache hits/misses.
-- Kết nối HTTP/1.1 keep-alive hay HTTP/2 multiplexing.
-- Tỷ lệ reads/writes, database transaction mix, dữ liệu test.
-- CPU/memory quotas, JVM/GC settings, số Tomcat replicas.
-- Downstream DB/API capacity và các timeout đang áp dụng.
-- Warm-up đủ cho JIT, classloading, pool initialization và cache.
-- Load generator không phải nguồn nghẽn.
+- Client/user counts and request mix (GET, POST, uploads, streaming).
+- Response payload sizes and cache hit/miss ratios.
+- HTTP/1.1 keep-alive vs. HTTP/2 multiplexing.
+- Read/write ratios, database transaction mix, and test dataset.
+- CPU/memory quotas, JVM/GC settings, and Tomcat replica count.
+- Downstream DB/API capacity and configured timeouts.
+- Adequate warm-up for JIT, classloading, pool initialization, and caches.
+- Ensuring the load generator itself is not bottlenecked.
 
-Đừng dùng một endpoint trả chuỗi `OK` từ bộ nhớ để suy năng lực của một API gọi database và remote API; endpoint ấy bỏ qua các bottlenecks chính.
+Never use an endpoint returning an in-memory `OK` string to predict the capacity of an API hitting databases and remote services; that skips every real bottleneck.
 
-### 22.2. Test theo các giai đoạn
+### 22.2. Staged Testing
 
 ~~~mermaid
 flowchart TD
@@ -1268,32 +1268,32 @@ flowchart TD
     R --> D[Compare before and after]
 ~~~
 
-Nên có một ngưỡng dừng test theo p99, error rate, CPU/DB headroom và hệ thống staging khác. Không chạy stress/load test trên production hoặc hạ tầng dùng chung khi chưa có phê duyệt và capacity isolation.
+Define test abort thresholds for p99, error rate, CPU/DB headroom, and adjacent staging systems. Never run stress/load tests in production or shared infrastructure without authorization and capacity isolation.
 
-### 22.3. Open-loop và closed-loop load
+### 22.3. Open-Loop vs. Closed-Loop Load
 
-- **Closed-loop:** mỗi simulated client thường chờ response trước khi gửi request mới. Khi latency tăng, rate tạo request tự giảm, có thể **che** overload.
-- **Open-loop:** load generator cố gửi request theo rate đã định; dễ quan sát queueing khi hệ thống không xử lý kịp, nhưng cần cấu hình chặn làm ngập ngoài chủ đích.
+- **Closed-loop:** each simulated client typically waits for a response before sending the next request. When latency rises, request generation slows down, potentially **hiding** overload.
+- **Open-loop:** the generator issues requests at a scheduled rate, making queueing easy to spot when the system falls behind, though safeguards are needed to avoid unintended flooding.
 
-Phải ghi **achieved request rate**, arrival rate, completed rate và errors. Nếu tool chỉ gửi được 100 RPS khi đặt mục tiêu 500 RPS vì chính load generator bị nghẽn, không thể kết luận Tomcat “chỉ chịu được 100 RPS”.
+Record **achieved request rate**, arrival rate, completion rate, and errors. If the tool only manages 100 RPS against a 500 RPS target because the generator saturated, you cannot claim Tomcat "maxes out at 100 RPS".
 
-### 22.4. Coordinated omission và tail latency
+### 22.4. Coordinated Omission and Tail Latency
 
-Một số benchmark tools bỏ qua thời gian lẽ ra requests phải được gửi khi client bị chậm, dẫn tới latency histogram nhìn đẹp hơn thực tế. Chọn công cụ/thiết kế load test biết điểm này và đo từ phía client **với arrival schedule phù hợp**, không chỉ server handler duration.
+Some benchmarking tools skip counting intervals when requests should have been sent while the client stalled, producing overly optimistic latency histograms. Choose load-testing tools/designs that account for this and measure from the client side **with proper arrival schedules**, not just server handler duration.
 
-Thành công của tuning phải thể hiện ở **end-to-end** p95/p99, throughput và error rate, không chỉ việc một internal timer giảm.
+Tuning success must show up in **end-to-end** p95/p99, throughput, and error rates, not just a drop in an internal timer.
 
-### 22.5. Giữ dữ liệu và trạng thái ổn định
+### 22.5. Keep Data and State Stable
 
-Nếu test thực hiện nhiều writes, database có thể tích lũy dữ liệu, index/locks/cache thay đổi khiến lần test sau không tương đương lần trước. Dùng dataset ổn định, isolation và cleanup strategy. Với session-heavy workload, đo skew do sticky sessions để tránh so sánh sai capacity giữa nodes.
+Write-heavy tests accumulate rows in the database, altering index/lock/cache behavior across runs. Use consistent datasets, isolation, and cleanup strategies. For session-heavy workloads, watch for sticky-session skew so node comparisons stay valid.
 
-## 23. Thực hành chẩn đoán theo bốn nguồn nghẽn
+## 23. Hands-On Diagnostics Across the Four Bottleneck Types
 
-Các bài thực hành dưới đây dùng **Tomcat staging/lab được phép**, dữ liệu giả và tài nguyên được cô lập. Không cố ý gây cạn CPU, database connections, file descriptors hoặc mạng trên production. Phải đặt giới hạn thời gian, mức tải và điều kiện dừng rõ ràng.
+These exercises run in **authorized staging/lab Tomcat** with synthetic data and isolated resources. Never intentionally exhaust CPU, database connections, file descriptors, or networks in production. Enforce clear time limits, load caps, and abort thresholds.
 
-### Bài 1: CPU-bound Servlet
+### Exercise 1: CPU-Bound Servlet
 
-Tạo một servlet lab chỉ thực hiện phép tính số học có giới hạn thay vì truy vấn database:
+Create a lab servlet running bounded arithmetic instead of database queries:
 
 ~~~java
 import jakarta.servlet.annotation.WebServlet;
@@ -1308,7 +1308,7 @@ public class CpuLabServlet extends HttpServlet {
     protected void doGet(HttpServletRequest request,
                          HttpServletResponse response) throws IOException {
         long result = 0;
-        // Chỉ chạy trong lab và giới hạn iterations cố định.
+        // Lab only with a fixed iteration bound.
         for (int i = 1; i <= 100_000; i++) {
             result += (i * 37L) % 97L;
         }
@@ -1319,21 +1319,21 @@ public class CpuLabServlet extends HttpServlet {
 }
 ~~~
 
-Thí nghiệm:
+Experiment:
 
-1. Chạy ở traffic thấp, ghi baseline p95 latency và CPU process.
-2. Tăng load **theo bước nhỏ**, xem CPU usage so với CPU quota.
-3. Quan sát throughput có plateau không và p99 tăng lúc nào.
-4. Thu JFR CPU samples trong lab, tìm `CpuLabServlet.doGet` hoặc hot method phù hợp.
-5. Giảm iterations (thay workload có kiểm soát) và đo lại.
+1. Run at low traffic; record baseline p95 latency and process CPU.
+2. Step up load **in small increments**, comparing CPU usage against CPU quota.
+3. Observe whether throughput plateaus and when p99 rises.
+4. Capture JFR CPU samples in the lab and locate `CpuLabServlet.doGet` or the corresponding hot method.
+5. Lower iterations (controlled workload reduction) and re-measure.
 
-Đây là toy workload để thấy mối quan hệ, không phải benchmark tuyệt đối của JVM. JIT có thể tối ưu phép tính và CPU profile có thể thay đổi theo build/JDK; nếu kết quả không tạo CPU load kỳ vọng, điều chỉnh workload trong lab nhưng **không dùng infinite loop**.
+This is a toy workload to demonstrate relationships, not an absolute JVM benchmark. JIT may optimize the loop and CPU profiles vary across builds/JDKs; adjust lab iterations if needed, **never using an infinite loop**.
 
-**Câu hỏi:** Khi CPU đã chạm quota, tăng `maxThreads` có cải thiện throughput không? Vì sao context switching có thể tăng?
+**Question:** Once CPU hits its quota, does raising `maxThreads` improve throughput? Why can context switching increase?
 
-### Bài 2: Blocking I/O nhưng CPU thấp
+### Exercise 2: Blocking I/O with Low CPU
 
-Trong lab, dùng một mock downstream có thời gian chờ cố định (ví dụ 300 ms) và một Servlet đồng bộ gọi client HTTP tới mock server. Không dùng `Thread.sleep` trên production để giả lập lỗi. Ghi:
+In the lab, use a mock downstream with a bounded delay (e.g., 300 ms) and a synchronous Servlet calling it over an HTTP client. Never put `Thread.sleep` in production to simulate faults. Record:
 
 ~~~text
 Tomcat CPU
@@ -1343,13 +1343,13 @@ Outgoing HTTP response time
 End-to-end p95/p99
 ~~~
 
-Khi tăng số concurrent clients, quan sát busy workers tăng dù CPU có thể thấp. Nếu HTTP client pool có cap riêng, đo thời gian chờ mượn connection để phân biệt **HTTP-client pool bottleneck** với mock server processing delay.
+As concurrent clients increase, watch busy workers climb even while CPU stays low. If the HTTP client pool has its own cap, measure connection borrow wait to separate an **HTTP-client pool bottleneck** from mock-server delay.
 
-**Câu hỏi:** Dùng Servlet async có giảm worker occupancy không nếu tác vụ outbound HTTP vẫn chạy bằng blocking library trên một Executor riêng với cap nhỏ?
+**Question:** Does Servlet async reduce worker occupancy if the outbound HTTP call still uses a blocking library on a separate Executor with a small cap?
 
-### Bài 3: JDBC pool exhaustion có giới hạn
+### Exercise 3: Bounded JDBC Pool Exhaustion
 
-Trên database lab, dùng DBCP 2 `maxTotal=2` và `maxWaitMillis=1500`, không chạy load lớn. Mở hai transactions lab và giữ connections tạm thời theo kịch bản test có deadline, rồi thử mượn connection thứ ba:
+On a lab database, set DBCP 2 `maxTotal=2` and `maxWaitMillis=1500` without heavy load. Open two lab transactions holding connections temporarily under a bounded test deadline, then attempt to borrow a third connection:
 
 ~~~text
 Pool maxTotal       = 2
@@ -1358,13 +1358,13 @@ Pool idle           = 0
 Third borrow        = waits / times out if no connection returns
 ~~~
 
-Quan sát thời gian `getConnection()` và thông báo timeout. Sau đó đóng một connection trong `finally`/try-with-resources; xác nhận borrow thứ ba có thể thành công.
+Observe `getConnection()` duration and the timeout message. Then close one connection via `finally`/try-with-resources and confirm the third borrow succeeds.
 
-**Câu hỏi:** CPU có nhất thiết cao khi `maxTotal` chạm trần không? Những worker nào đang chờ và thể hiện ra sao trong thread dump?
+**Question:** Must CPU be high when `maxTotal` hits its ceiling? Which workers wait, and how do they appear in a thread dump?
 
-### Bài 4: DB query chậm nhưng pool vẫn cấp connection nhanh
+### Exercise 4: Slow DB Query While the Pool Grants Connections Fast
 
-Trong staging, tạo dataset nhỏ và một câu SQL hoặc mock DB response có delay có kiểm soát theo khả năng database test. Đo riêng:
+In staging, use a small dataset and a SQL query or mock DB response with controlled delay appropriate for the test database. Measure separately:
 
 ~~~text
 db.acquire.ms
@@ -1372,49 +1372,49 @@ db.query_and_fetch.ms
 db.total.ms
 ~~~
 
-So sánh trường hợp pool còn idle với trường hợp nhiều requests giữ connection vì query chậm. Chú ý DB lock wait/cancellation và cleanup. Không sử dụng lệnh lock table hoặc sleep lâu trên database dùng chung.
+Compare when the pool still has idle connections against when multiple slow queries exhaust the pool. Watch DB lock-wait/cancellation and cleanup behavior. Never run table locks or long sleeps against a shared database.
 
-**Câu hỏi:** Query latency tăng ở thời điểm nào so với pool borrow wait và currentThreadsBusy?
+**Question:** When does query latency rise relative to pool borrow wait and `currentThreadsBusy`?
 
-### Bài 5: Thread pool saturation bằng mô hình an toàn
+### Exercise 5: Safe Thread-Pool Saturation Model
 
-Trong một Tomcat lab riêng, đặt internal Executor/Connector `maxThreads` nhỏ và workload có response delay bounded, rồi gửi requests với concurrency tăng vừa phải. Quan sát:
+In an isolated lab Tomcat, set a small internal Executor/Connector `maxThreads` with a bounded-delay workload, then send requests at moderately increasing concurrency. Observe:
 
-| Dữ liệu | Khi thấp tải | Khi tới cap |
+| Metric | Under low load | At cap |
 |---|---|---|
-| currentThreadsBusy | Dưới giới hạn | Có thể sát giới hạn |
-| Request latency | Ổn định | Tăng vì chờ |
-| CPU | Tùy workload | Không nhất thiết cao |
-| DB pool active | Tùy workload | Có thể vẫn thấp |
-| Error rate | Gần 0 | Có thể xuất hiện timeouts/rejections |
+| `currentThreadsBusy` | Below limit | Near limit |
+| Request latency | Stable | Rises due to queueing |
+| CPU | Workload-dependent | Not necessarily high |
+| DB pool active | Workload-dependent | May stay low |
+| Error rate | Near 0 | Timeouts/rejections may appear |
 
-Không suy currentThreadsBusy phản ánh mọi queueing nếu dùng một framework async/virtual-thread design khác; xác định Executor topology đang thử.
+Do not assume `currentThreadsBusy` captures all queueing when using an async or virtual-thread Executor design; identify the Executor topology under test.
 
-**Câu hỏi:** Khi worker saturation xuất hiện, thread dumps cho thấy workers đang làm CPU, chờ socket hay bị `BLOCKED` trên lock?
+**Question:** When worker saturation occurs, do thread dumps show workers burning CPU, waiting on sockets, or `BLOCKED` on locks?
 
-### Bài 6: Connection count cao nhưng worker count thấp
+### Exercise 6: High Connection Count with Low Worker Count
 
-Sử dụng client keep-alive trong staging để mở một số HTTP connections trong giới hạn đã phê duyệt, gửi rất ít requests rồi giữ idle. Đo connection count và busy worker threads.
+Use a keep-alive client in staging to open an approved number of HTTP connections, send minimal requests, and leave them idle. Measure connection count vs. busy worker threads.
 
-**Kỳ vọng:** số TCP connections có thể tăng mà số busy workers vẫn thấp. Với HTTP/2, so sánh một connection chứa nhiều request streams để thấy thêm sự khác biệt.
+**Expected:** TCP connection count can climb while busy workers remain low. With HTTP/2, compare one connection carrying many request streams to see the further distinction.
 
-**Câu hỏi:** Tại sao số TCP connections không phải số simultaneous Servlet requests?
+**Question:** Why is TCP connection count not the number of simultaneous Servlet requests?
 
-### Bài 7: JFR và nhiều thread snapshots
+### Exercise 7: JFR and Multiple Thread Snapshots
 
-Trong lab, bắt đầu JFR recording có thời lượng ngắn, chụp ba thread dumps trong một thời điểm workload ổn định, đo process/thread CPU cùng giai đoạn. Phân loại:
+In the lab, start a short JFR recording, capture three thread dumps during a steady workload window, and measure process/thread CPU over the same interval. Classify:
 
-- CPU samples trong code tính toán.
-- Stack đang chờ JDBC pool.
-- Stack đang đọc network.
-- Stack `BLOCKED` trên một monitor.
-- Idle executor worker chờ queue.
+- CPU samples inside computational code.
+- Stacks waiting on the JDBC pool.
+- Stacks reading from the network.
+- Stacks `BLOCKED` on a monitor.
+- Idle executor workers waiting on their task queue.
 
-Đừng diễn giải mọi WAITING là nghẽn; idle workers cần chờ công việc là bình thường.
+Never treat every `WAITING` thread as a bottleneck; idle workers waiting for work are healthy.
 
-### Bài 8: Tính capacity toàn cụm
+### Exercise 8: Cluster-Wide Capacity Calculation
 
-Giả sử:
+Suppose:
 
 ~~~text
 Number of Tomcat instances = 5
@@ -1423,21 +1423,21 @@ Other services DB budget   = 40
 Admin/migration reserve    = 10
 ~~~
 
-Số connections tối đa có thể được yêu cầu nếu cả năm pools đều full là `5 × 30 = 150`. Cộng phần dành cho services khác và reserve được budget `200` theo giả định.
+Maximum connections requested if all five pools fill is `5 × 30 = 150`. Including other services and the reserve yields an assumed budget of `200`.
 
-Thử thay pool maxTotal lên 60: potential connections tăng thành `300` chỉ cho Tomcat, chưa tính services khác. Nếu database không chịu được concurrency đó, tăng pool có thể gây overload dù Tomcat hết borrow timeout.
+Test changing `maxTotal` to 60: potential connections jump to `300` for Tomcat alone, excluding other services. If the database cannot sustain that concurrency, enlarging the pool can overload the DB even as Tomcat borrow timeouts vanish.
 
-**Câu hỏi:** Khi rolling/blue-green deployment có thêm nodes trong thời gian chuyển tiếp, connection budget phải thay đổi thế nào?
+**Question:** When rolling/blue-green deployments temporarily add extra nodes during transition, how must the connection budget change?
 
-### Bài 9: Kiểm tra timeout budgets
+### Exercise 9: Testing Timeout Budgets
 
-Trên mock downstream staging, đặt response delay trong một khoảng giới hạn. Định nghĩa proxy timeout, Servlet async timeout (nếu dùng), HTTP client read timeout, JDBC query timeout và pool acquire timeout sao cho có một request deadline rõ ràng. Ghi nhận timeout ở tầng nào được kích hoạt.
+Against a staging mock downstream, configure a bounded response delay. Set proxy timeout, Servlet async timeout (if used), HTTP client read timeout, JDBC query timeout, and pool acquire timeout to enforce one clear request deadline. Record which layer's timeout triggers.
 
-**Câu hỏi:** Nếu proxy timeout trước nhưng SQL vẫn đang chạy, hệ thống có thể tiêu tốn resource thêm bao lâu?
+**Question:** If the proxy times out first while SQL keeps running, how much longer can the system waste resources?
 
-### Bài 10: Báo cáo nguyên nhân và kết quả
+### Exercise 10: Cause-and-Effect Report
 
-Với mỗi bài, lập bản ghi:
+For each exercise, record:
 
 ~~~text
 Hypothesis:
@@ -1455,141 +1455,141 @@ Validation:
    database CPU/locks stable, no new thread saturation."
 ~~~
 
-Một thí nghiệm chỉ được coi là hữu ích nếu biết **trước/sau** và có thể loại trừ những biến gây nhiễu chính.
+An experiment is useful only when **before/after** states are known and major confounders are ruled out.
 
-## 24. Runbook production: xác định nghẽn mà không gây thêm sự cố
+## 24. Production Runbook: Isolating Bottlenecks Without Causing Further Outages
 
-### 24.1. Phút đầu: ổn định và định phạm vi
+### 24.1. First Minutes: Stabilize and Scope
 
-1. Xác định người dùng/route/tenant bị ảnh hưởng, service và environment.
-2. Ghi thời điểm bắt đầu, SLO bị vi phạm, RPS, error rate, p95/p99.
-3. Xác minh có deploy, traffic spike, certificate/secret rotation, DB maintenance hoặc proxy thay đổi gần đó không.
-4. Kiểm tra các nodes: một node xấu hay toàn cụm xấu?
-5. Xem LB health, active backends và retries; tránh load balancer tự dồn traffic vào vài nodes.
-6. Giữ baseline metrics/traces; không restart toàn cluster trước khi lấy bằng chứng nếu chưa có yêu cầu khẩn cấp an toàn.
+1. Identify affected users/routes/tenants, service, and environment.
+2. Record start time, breached SLOs, RPS, error rate, and p95/p99.
+3. Check for recent deploys, traffic spikes, certificate/secret rotations, DB maintenance, or proxy edits.
+4. Check nodes: is one node degraded or the entire cluster?
+5. Check LB health, active backends, and retries; prevent the load balancer from concentrating traffic onto a few nodes.
+6. Preserve baseline metrics/traces; avoid restarting the whole cluster before capturing evidence unless an urgent safety rule demands it.
 
-### 24.2. Phân loại theo tài nguyên
+### 24.2. Triage by Resource
 
-| Nếu thấy | Ưu tiên làm tiếp |
+| If you observe | Next priority |
 |---|---|
-| CPU quota full/throttling | JFR/CPU profile, GC, hot code, traffic mix |
-| Busy threads gần max, CPU thấp | Thread dump, JDBC/HTTP pool wait, locks |
-| JDBC active=max | Borrow wait, DB query duration, connection leak |
-| DB slow queries/locks tăng | DB metrics/locks/index, slow transactions |
-| Connections gần max, workers rảnh | Keep-alive/idle/long-lived connections, proxies |
-| Không có request tới Tomcat | LB/proxy/TCP/TLS/Connector acceptance |
-| GC pause tăng đột biến | GC logs, allocation/heap limit, JFR |
-| Chỉ một node chậm | Thread dump/node config, noisy neighbor, GC, file/network |
-| Tất cả nodes chậm | Shared DB/dependency, load spike, common deployment |
+| Full CPU quota / throttling | JFR/CPU profile, GC, hot code, traffic mix |
+| Busy threads near max, low CPU | Thread dumps, JDBC/HTTP pool waits, locks |
+| JDBC active = max | Borrow wait, DB query duration, connection leaks |
+| Rising DB slow queries/locks | DB metrics/locks/indexes, slow transactions |
+| Connections near max, idle workers | Keep-alive/idle/long-lived connections, proxies |
+| Traffic not reaching Tomcat | LB/proxy/TCP/TLS/Connector acceptance |
+| Sudden jump in GC pauses | GC logs, allocation/heap limits, JFR |
+| Only one node slow | Thread dump/node config, noisy neighbor, GC, file/network |
+| All nodes slow | Shared DB/dependency, load spike, common deployment |
 
-### 24.3. Phép can thiệp giảm tác hại
+### 24.3. Targeted Mitigation Actions
 
-Tùy quyền và quy trình incident:
+Subject to permissions and incident procedures:
 
-- Giảm traffic cho node xấu hoặc đưa nó vào draining/maintenance nếu còn healthy capacity.
-- Rate limit/load shed để ngăn queue và retry storm.
-- Tạm thời disable một route/job CPU-heavy theo feature flag đã chuẩn bị trước.
-- Circuit break hoặc degraded mode với dependency đang lỗi.
-- Rollback deployment gần đây nếu có bằng chứng và rollback an toàn với schema/state.
-- Scale capacity nếu tài nguyên thực sự thiếu và downstream còn headroom.
+- Shift traffic away from a degraded node or put it into draining/maintenance if healthy capacity remains.
+- Rate-limit or load-shed to stop queue buildup and retry storms.
+- Temporarily disable a CPU-heavy route/job via a pre-built feature flag.
+- Trip circuit breakers or switch to degraded mode for a failing dependency.
+- Roll back a recent deployment if evidence supports it and schema/state rollback is safe.
+- Scale capacity if resources are genuinely exhausted and downstreams have headroom.
 
-Không thay `maxThreads`/`maxTotal` trên mọi node cùng lúc nếu chưa hiểu nguyên nhân. Một thao tác thay server.xml có thể yêu cầu restart và khiến capacity giảm trong thời điểm hệ thống đang chịu tải.
+Never change `maxThreads`/`maxTotal` across all nodes at once before understanding root cause. Editing `server.xml` may require restarts that reduce capacity right when the system is under heavy load.
 
-### 24.4. Sau khi ổn định
+### 24.4. After Stabilization
 
-1. So sánh pre/post latency/error/RPS và saturation metrics.
-2. Xác minh root cause bằng timeline: CPU/DB/I/O thay đổi trước hay pool/thread?
-3. Điều chỉnh threshold, dashboard và alerts: busy worker, pool wait, DB lock, CPU throttling.
-4. Bổ sung bounded timeouts, concurrency limits, connection cleanup và SLO tests.
-5. Ghi lại incident hypothesis, evidence, fix và rollback criteria.
-6. Đưa regression load test vào staging để ngăn cấu hình tương tự tái diễn.
+1. Compare pre/post latency, errors, RPS, and saturation metrics.
+2. Confirm root cause via timeline: did CPU/DB/I/O shift first or pools/threads?
+3. Tune thresholds, dashboards, and alerts: busy workers, pool waits, DB locks, CPU throttling.
+4. Add bounded timeouts, concurrency limits, connection cleanup, and SLO tests.
+5. Document incident hypothesis, evidence, fix, and rollback criteria.
+6. Add a staging regression load test to prevent similar misconfigurations.
 
-## 25. Những nhầm lẫn nguy hiểm
+## 25. Dangerous Misconceptions
 
-**“CPU thấp nghĩa là Tomcat còn rảnh.”** Sai. Threads có thể bận chờ JDBC pool, HTTP API, lock hoặc slow client; CPU thấp là điều thường gặp trong nghẽn I/O.
+**"Low CPU means Tomcat is idle."** False. Threads may be blocked waiting on JDBC pools, HTTP APIs, locks, or slow clients; low CPU is typical during I/O bottlenecks.
 
-**“Thread `RUNNABLE` tức là đang chạy CPU.”** Không chắc. JVM có thể hiển thị RUNNABLE trong native socket I/O; cần per-thread CPU deltas/JFR.
+**"A `RUNNABLE` thread is burning CPU."** Not necessarily. The JVM can show `RUNNABLE` during native socket I/O; verify with per-thread CPU deltas/JFR.
 
-**“Tăng maxThreads luôn tăng RPS.”** Không. CPU, JDBC pool và downstream có thể không đủ capacity; threads nhiều gây thêm context switching/queueing.
+**"Raising `maxThreads` always increases RPS."** No. CPU, JDBC pools, and downstreams may lack headroom; extra threads add context switching and queueing.
 
-**“maxConnections = maxThreads.”** Sai. HTTP keep-alive và HTTP/2 cho nhiều connections/streams độc lập với worker count; cần đo hai giới hạn riêng.
+**"`maxConnections = maxThreads`."** False. HTTP keep-alive and HTTP/2 allow connections/streams independent of worker counts; size both limits separately.
 
-**“acceptCount là queue dành cho Servlet requests.”** Sai. Nó liên quan socket connection acceptance/backlog theo Connector/OS.
+**"`acceptCount` is the queue for Servlet requests."** False. It relates to socket connection acceptance/backlog per Connector/OS.
 
-**“JDBC pool đầy tức là nên tăng maxTotal.”** Không. Có thể do SQL chậm, lock, connection leak hoặc DB connection creation failure.
+**"A full JDBC pool means raise `maxTotal`."** No. It may stem from slow SQL, locks, connection leaks, or DB connection creation failures.
 
-**“DB query chậm và pool borrow chậm là cùng một metric.”** Không. `getConnection()` acquire wait xảy ra trước hoặc trong pool; SQL execution xảy ra sau khi có connection.
+**"Slow DB queries and slow pool borrows are the same metric."** No. `getConnection()` acquire wait happens in the pool before SQL runs; SQL execution happens afterward.
 
-**“connectionTimeout của Connector là query timeout.”** Sai. Cùng tên timeout nhưng khác tầng và mục tiêu.
+**"Connector `connectionTimeout` is a query timeout."** False. Similar name, completely different layer and purpose.
 
-**“Đã dùng NIO nghĩa là mọi Servlet không chiếm thread khi chờ DB.”** Sai. NIO socket processing không tự làm JDBC driver hoặc framework sync thành nonblocking.
+**"Using NIO means Servlets never hold threads while waiting on DB."** False. NIO socket handling does not turn JDBC drivers or synchronous frameworks into non-blocking I/O.
 
-**“Thêm virtual threads sẽ chữa DB connection pool exhaustion.”** Không. Nếu runtime/framework Tomcat có hỗ trợ virtual threads ở một phiên bản/JDK cụ thể, virtual threads có thể giảm chi phí chờ của một số tác vụ nhưng **không tăng số connections hoặc throughput DB**. Cần vẫn dùng semaphore/pool và bounded concurrency, xem vấn đề pinning/driver support theo JDK/version.
+**"Adding virtual threads cures DB connection pool exhaustion."** No. Where a Tomcat/JDK version supports virtual threads, they reduce wait overhead for compatible blocking work, **but never increase DB connection counts or DB throughput**. Semaphores/pools and bounded concurrency are still required, along with auditing pinning and driver support by JDK/version.
 
-**“Nhiều HTTP/2 streams chỉ dùng một worker.”** Sai. Streams có thể được xử lý đồng thời, tùy worker/async model và HTTP/2 settings.
+**"Multiple HTTP/2 streams use only one worker."** False. Streams can be processed concurrently depending on worker/async models and HTTP/2 settings.
 
-**“Thấy nhiều thread WAITING là deadlock.”** Sai. Idle pool workers thường chờ queue; deadlock cần bằng chứng về cycle/ownership.
+**"Many `WAITING` threads mean a deadlock."** False. Idle pool workers normally wait on their queue; deadlocks require evidence of cyclical lock ownership.
 
-**“Process CPU chỉ 25% nên CPU không nghẽn.”** Có thể sai nếu một thread đơn luồng đang dùng hết một core, hoặc CPU quota/host metric bị đọc lệch phạm vi.
+**"Process CPU is only 25%, so CPU is not bottlenecked."** Can be false if a single thread pegs one core, or if CPU quota vs. host metrics are read at the wrong scope.
 
-**“Tăng timeout là tối ưu hiệu năng.”** Không. Nó có thể giảm timeout errors nhưng tăng request lifetime, queue và resource consumption; phải sửa service time/saturation.
+**"Increasing timeouts optimizes performance."** No. It may hide timeout errors while extending request lifetimes, queues, and resource consumption; fix service time/saturation instead.
 
-**“Tăng retries giúp hệ thống bền hơn.”** Có thể gây retry storm và duplicate writes. Cần retry budget, idempotency và deadlines.
+**"Increasing retries makes systems more resilient."** It can trigger retry storms and duplicate writes. Use retry budgets, idempotency, and deadlines.
 
-**“p99 toàn cụm bằng trung bình p99 của từng node.”** Sai. Quantiles cần được tính từ phân phối/histogram tổng hợp phù hợp.
+**"Cluster p99 equals the average of each node's p99."** False. Quantiles must be computed from properly merged distributions/histograms.
 
-**“Load test trả 200 thì hệ thống chịu tải.”** Không đủ. Cần representative workload, tail latency, error budget, saturation và DB/headroom.
+**"Load tests returning 200 prove the system handles load."** Insufficient. You need a representative workload, tail latency, error budgets, saturation metrics, and DB/headroom checks.
 
-## 26. Checklist vận hành và tối ưu
+## 26. Operations and Optimization Checklist
 
-- [ ] Phân biệt traffic đến proxy hay đã tới Tomcat, biết chính xác hop cần đo.
-- [ ] Ghi baseline RPS, p50/p95/p99, error rate và in-flight requests trước khi tuning.
-- [ ] Đo CPU theo process/container quota, không chỉ host CPU; có CPU throttling metrics.
-- [ ] Có GC pause/allocation metrics và alert khi memory pressure bất thường.
-- [ ] Biết Connector dùng internal pool hay shared Executor; đọc effective thread limit.
-- [ ] Theo dõi `currentThreadsBusy`, thread count, connection count và task queue nếu có.
-- [ ] Không đồng nhất TCP connections, HTTP/2 streams, workers và JDBC connections.
-- [ ] Biết tên JMX MBeans/metrics thật theo Tomcat version, tránh hardcode giả định.
-- [ ] Đo JDBC active/idle/max, borrow wait, borrow timeouts và connection create errors.
-- [ ] Đo outgoing HTTP client pool riêng; không chỉ quan sát DBCP.
-- [ ] Tách SQL query time, lock wait, DB connection creation và JDBC pool acquisition.
-- [ ] Có thread dump/JFR workflow được phê duyệt, bảo vệ dữ liệu nhạy cảm trong artifacts.
-- [ ] Diễn giải Java Thread.State cùng stack và thread CPU deltas.
-- [ ] Không tăng `maxThreads` khi chưa biết worker đang chờ gì.
-- [ ] Không tăng `maxTotal` trước khi loại trừ SQL chậm/leak/DB capacity.
-- [ ] Query/transaction/borrow/connect/proxy timeout budgets được thiết kế riêng.
-- [ ] Connection được đóng bằng try-with-resources trên cả success/error/timeout paths.
-- [ ] Không giữ JDBC connection khi đang chờ remote HTTP service nếu không cần.
-- [ ] Có bounded concurrency, queue, retry budget và circuit breaker cho dependency.
-- [ ] Đánh giá impact của GC, logging sync I/O, CPU hotspot và lock contention.
-- [ ] Metrics labels dùng route templates/statement IDs, không raw URL/PII.
-- [ ] Load test đại diện workload, warm-up, host/container quota và data state.
-- [ ] Load generator không phải bottleneck; đo arrival rate và achieved throughput.
-- [ ] Có điều kiện dừng load test và rollback mọi thay đổi production.
-- [ ] Tính database connection budget cho tất cả replicas/pools, kể cả rollout overlap.
-- [ ] Có bảng diễn giải timeline để phân biệt root cause và các nghẽn dây chuyền.
-- [ ] Sau tuning, so sánh **end-to-end SLO**, error rate và saturation ở các tầng.
+- [ ] Distinguished whether traffic stalls at the proxy or inside Tomcat; know exact hop to measure.
+- [ ] Recorded baseline RPS, p50/p95/p99, error rate, and in-flight requests before tuning.
+- [ ] Measured CPU against process/container quota rather than raw host CPU; tracking CPU throttling.
+- [ ] Have GC pause/allocation metrics and alerts for abnormal memory pressure.
+- [ ] Know whether the Connector uses an internal pool or shared Executor; read effective thread limit.
+- [ ] Tracking `currentThreadsBusy`, thread count, connection count, and task queue where available.
+- [ ] Never conflating TCP connections, HTTP/2 streams, workers, and JDBC connections.
+- [ ] Verified actual JMX MBean/metric names for your Tomcat version instead of hardcoding guesses.
+- [ ] Measuring JDBC active/idle/max, borrow wait, borrow timeouts, and connection creation errors.
+- [ ] Measuring outgoing HTTP client pools separately rather than watching DBCP alone.
+- [ ] Separated SQL query time, lock waits, DB connection creation, and JDBC pool acquisition.
+- [ ] Approved thread dump/JFR workflow with sensitive-data protection on artifacts.
+- [ ] Interpreting Java `Thread.State` alongside call stacks and per-thread CPU deltas.
+- [ ] Not raising `maxThreads` before knowing what workers are waiting on.
+- [ ] Not raising `maxTotal` before ruling out slow SQL, leaks, and DB capacity limits.
+- [ ] Designed query/transaction/borrow/connect/proxy timeout budgets independently.
+- [ ] Closing connections with try-with-resources on all success/error/timeout paths.
+- [ ] Avoiding holding JDBC connections while waiting on remote HTTP services whenever possible.
+- [ ] Enforced bounded concurrency, queues, retry budgets, and circuit breakers for dependencies.
+- [ ] Evaluated impact of GC, synchronous logging I/O, CPU hotspots, and lock contention.
+- [ ] Metric labels use route templates/statement IDs, never raw URLs or PII.
+- [ ] Load tests reflect representative workloads, warm-up, host/container quotas, and data state.
+- [ ] Load generator is not the bottleneck; measuring both arrival rate and achieved throughput.
+- [ ] Have load-test abort thresholds and rollback plans for all production changes.
+- [ ] Calculated DB connection budgets across all replicas/pools, including rollout overlaps.
+- [ ] Have a timeline comparison table separating root causes from cascading bottlenecks.
+- [ ] After tuning, compared **end-to-end SLOs**, error rates, and multi-layer saturation.
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-**CPU bottleneck** xảy ra khi CPU execution/quota là giới hạn; cần đo CPU thực tiêu thụ và hot methods/GC. **I/O bottleneck** xảy ra khi request chờ disk, database, network hoặc external services; CPU có thể thấp dù latency rất cao. **Thread pool bottleneck** là trạng thái Tomcat không còn đủ workers hoặc dispatch capacity; nó có thể là kết quả của CPU, I/O hoặc lock chậm. **Connection pool bottleneck** là lúc JDBC/outbound client không cấp connection kịp; nguyên nhân có thể là pool cap quá nhỏ, leak, transaction chậm hoặc downstream capacity.
+A **CPU bottleneck** happens when CPU execution or quota is the limit; measure real CPU consumption and hot methods/GC. An **I/O bottleneck** happens when requests wait on disk, databases, networks, or external services; CPU can remain low even with very high latency. A **thread pool bottleneck** occurs when Tomcat runs out of workers or dispatch capacity; it is often downstream of slow CPU, I/O, or locks. A **connection pool bottleneck** occurs when JDBC/outbound clients cannot supply connections fast enough; causes include undersized caps, leaks, slow transactions, or exhausted downstream capacity.
 
-Khi các chỉ số cùng xấu đi, hỏi **“điều gì xấu đi đầu tiên?”**: DB query latency, acquire wait, worker occupancy, CPU throttling hay proxy timeouts. Kết hợp metrics cùng time window, JMX, JFR/thread dumps, DB locks/slow queries và tracing. Chỉ thay đổi `maxThreads`, `maxConnections`, `maxTotal`, timeout hoặc CPU/replicas sau khi có giả thuyết có thể kiểm chứng.
+When metrics degrade together, ask **"what degraded first?"**: DB query latency, acquire wait, worker occupancy, CPU throttling, or proxy timeouts. Correlate same-window metrics, JMX, JFR/thread dumps, DB locks/slow queries, and tracing. Adjust `maxThreads`, `maxConnections`, `maxTotal`, timeouts, or CPU/replicas only from a testable hypothesis.
 
-Tuning tốt là **giảm thời gian giữ tài nguyên và hạn chế công việc đồng thời theo capacity thực**, không chỉ nâng mọi giới hạn. Quan sát thêm p95/p99, errors, database pressure và throughput sau mỗi thay đổi để tránh chuyển nghẽn từ tầng Tomcat sang database hoặc reverse proxy.
+Effective tuning **shortens resource hold times and bounds concurrency to real capacity**, rather than lifting every limit. Re-check p95/p99, errors, database pressure, and throughput after every change to avoid pushing bottlenecks from Tomcat into the database or reverse proxy.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat – The HTTP Connector](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html): `maxThreads`, `maxConnections`, `acceptCount` và Connector lifecycle.
-- [Apache Tomcat – The Executor Component](https://tomcat.apache.org/tomcat-11.0-doc/config/executor.html): internal/shared Executor, workers, queues và giới hạn thread.
-- [Apache Tomcat – JNDI DataSource HOW-TO](https://tomcat.apache.org/tomcat-11.0-doc/jndi-datasource-examples-howto.html): DataSource và JDBC connection pooling.
-- [Apache Tomcat – JDBC Connection Pool](https://tomcat.apache.org/tomcat-11.0-doc/jdbc-pool.html): pool factory, maxActive, maxWait, validation và metrics.
-- [Apache Tomcat – HTTP/2 Upgrade Protocol](https://tomcat.apache.org/tomcat-11.0-doc/config/http2.html): stream concurrency và HTTP/2 connection behavior.
-- [Apache Commons DBCP 2 – Configuration](https://commons.apache.org/proper/commons-dbcp/configuration.html): `maxTotal`, `maxWaitMillis`, abandoned connection và validation.
-- [Oracle Java – JDK Flight Recorder and JFR](https://docs.oracle.com/en/java/javase/21/jfapi/flight-recorder.html): events/profiling và recording.
-- [Oracle Java – jcmd tool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): thread, JFR và JVM diagnostic commands.
-- [Java Thread.State API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.State.html): `RUNNABLE`, `BLOCKED`, `WAITING` và `TIMED_WAITING`.
-- [HikariCP configuration](https://github.com/brettwooldridge/HikariCP): `maximumPoolSize`, `connectionTimeout` và pool metrics.
-- [Google SRE Book – Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/): latency, traffic, errors và saturation.
+- [Apache Tomcat – The HTTP Connector](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html): `maxThreads`, `maxConnections`, `acceptCount`, and Connector lifecycle.
+- [Apache Tomcat – The Executor Component](https://tomcat.apache.org/tomcat-11.0-doc/config/executor.html): internal/shared Executors, workers, queues, and thread limits.
+- [Apache Tomcat – JNDI DataSource HOW-TO](https://tomcat.apache.org/tomcat-11.0-doc/jndi-datasource-examples-howto.html): DataSources and JDBC connection pooling.
+- [Apache Tomcat – JDBC Connection Pool](https://tomcat.apache.org/tomcat-11.0-doc/jdbc-pool.html): pool factories, `maxActive`, `maxWait`, validation, and metrics.
+- [Apache Tomcat – HTTP/2 Upgrade Protocol](https://tomcat.apache.org/tomcat-11.0-doc/config/http2.html): stream concurrency and HTTP/2 connection behavior.
+- [Apache Commons DBCP 2 – Configuration](https://commons.apache.org/proper/commons-dbcp/configuration.html): `maxTotal`, `maxWaitMillis`, abandoned connections, and validation.
+- [Oracle Java – JDK Flight Recorder and JFR](https://docs.oracle.com/en/java/javase/21/jfapi/flight-recorder.html): events/profiling and recording.
+- [Oracle Java – jcmd tool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): thread, JFR, and JVM diagnostic commands.
+- [Java Thread.State API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.State.html): `RUNNABLE`, `BLOCKED`, `WAITING`, and `TIMED_WAITING`.
+- [HikariCP configuration](https://github.com/brettwooldridge/HikariCP): `maximumPoolSize`, `connectionTimeout`, and pool metrics.
+- [Google SRE Book – Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/): latency, traffic, errors, and saturation.
 
-Những ví dụ lệnh/config dùng Tomcat, JDK và công cụ Linux hiện đại; thuộc tính JMX, cấu hình thread, HTTP/2, virtual threads, pool factory và timeout semantics có thể thay đổi theo **Tomcat 9/10.1/11, JDK, Connector và framework**. Phải đối chiếu đúng phiên bản đang vận hành và không chạy thử nghiệm gây tải hoặc thu thập dữ liệu nhạy cảm trên production ngoài quy trình được phê duyệt.
+These command/config examples target modern Tomcat, JDK, and Linux tools; JMX attributes, thread configuration, HTTP/2, virtual threads, pool factories, and timeout semantics vary across **Tomcat 9/10.1/11, JDKs, Connectors, and frameworks**. Verify against your exact running version and never run load tests or collect sensitive data in production outside approved procedures.

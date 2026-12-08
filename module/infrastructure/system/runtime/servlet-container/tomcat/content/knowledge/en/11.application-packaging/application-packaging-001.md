@@ -1,26 +1,26 @@
-# Cấu trúc WAR và thư mục ứng dụng đã giải nén
+# WAR Structure and Exploded Application Directory
 
-Apache Tomcat triển khai ứng dụng web Java theo mô hình Web Application. Ứng dụng có thể được đóng gói thành file `WAR` (Web Application Archive) hoặc được đặt dưới dạng **thư mục đã giải nén** (*exploded web application*). Hai dạng này có cùng cấu trúc nội dung; khác nhau ở cách lưu trữ và cách đưa artifact vào môi trường chạy.
+Apache Tomcat deploys Java web applications according to the Web Application model. An application can be packaged into a `WAR` (Web Application Archive) file or placed as an **exploded directory** (*exploded web application*). Both forms share the same content structure; they differ in how they are stored and how the artifact is delivered to the runtime environment.
 
-Hiểu cấu trúc WAR giúp xác định lớp Java, thư viện, tài nguyên tĩnh, descriptor và metadata nằm ở đâu. Hiểu exploded directory giúp vận hành triển khai, phân quyền, cập nhật và xử lý sự cố đúng cách. Đây là kiến thức nền tảng khi xây dựng artifact có thể lặp lại và triển khai an toàn trên Tomcat.
+Understanding WAR structure helps identify where Java classes, libraries, static resources, descriptors, and metadata reside. Understanding the exploded directory helps handle deployment, permissions, updates, and troubleshooting properly. This is foundational knowledge for building repeatable artifacts and deploying safely on Tomcat.
 
-## 1. WAR là gì?
+## 1. What is a WAR?
 
-WAR là một file archive theo định dạng ZIP, chứa nội dung của một ứng dụng web theo quy ước của Java/Jakarta Servlet. Tomcat đọc cấu trúc bên trong WAR để tạo Web Application Context, nạp lớp Java, thư viện, tài nguyên và deployment metadata.
+A WAR is an archive file in ZIP format that contains the contents of a web application following Java/Jakarta Servlet conventions. Tomcat reads the internal structure of the WAR to create a Web Application Context and load Java classes, libraries, resources, and deployment metadata.
 
-Ví dụ tên file:
+Example filenames:
 
-- `orders.war`: ứng dụng đặt hàng.
-- `inventory.war`: ứng dụng quản lý kho.
-- `ROOT.war`: ứng dụng gốc của một Host.
+- `orders.war`: ordering application.
+- `inventory.war`: inventory management application.
+- `ROOT.war`: root application of a Host.
 
-WAR là artifact triển khai. Nó không phải một file Java chạy độc lập như executable JAR; Tomcat cung cấp Servlet container, class loading và HTTP runtime để chạy ứng dụng bên trong WAR.
+A WAR is a deployment artifact. It is not a standalone runnable Java file like an executable JAR; Tomcat provides the Servlet container, class loading, and HTTP runtime to run the application inside the WAR.
 
-Một WAR đúng cấu trúc có các thư mục ứng dụng ở ngay cấp gốc của archive. Không nên đóng gói thêm một thư mục dự án bao bên ngoài khiến `WEB-INF` bị lồng sai cấp.
+A properly structured WAR has the application directories directly at the root of the archive. You should not package an extra outer project directory that nests `WEB-INF` at the wrong level.
 
-## 2. Cấu trúc chuẩn bên trong WAR
+## 2. Standard Structure Inside a WAR
 
-Một ứng dụng web có thể có cấu trúc tổng quát như sau:
+A web application can have a general structure like this:
 
 ~~~text
 orders.war
@@ -48,48 +48,48 @@ orders.war
     └── context.xml
 ~~~
 
-Không phải ứng dụng nào cũng cần mọi file và thư mục trên. Ví dụ, ứng dụng sử dụng annotation có thể không cần `WEB-INF/web.xml`; ứng dụng không dùng JSP có thể không có `WEB-INF/views`. Các thành phần quan trọng:
+Not every application needs all of the files and directories above. For example, an application using annotations may not need `WEB-INF/web.xml`; an application that does not use JSP may not have `WEB-INF/views`. Key components:
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 |---|---|
-| File ở cấp gốc | Tài nguyên có thể được truy cập qua HTTP như HTML, CSS, JavaScript và hình ảnh |
-| `WEB-INF/` | Chứa thành phần nội bộ của ứng dụng, không được truy cập trực tiếp qua URL |
-| `WEB-INF/web.xml` | Deployment descriptor của ứng dụng |
-| `WEB-INF/classes/` | Lớp Java đã biên dịch và tài nguyên trên classpath của ứng dụng |
-| `WEB-INF/lib/` | Các JAR dependency của ứng dụng |
-| `WEB-INF/views/` | Có thể chứa JSP hoặc view nội bộ, thường được truy cập qua forward |
-| `META-INF/` | Metadata của archive và metadata tích hợp với nền tảng/container |
+| Root-level files | Resources accessible over HTTP such as HTML, CSS, JavaScript, and images |
+| `WEB-INF/` | Contains internal application components, not directly accessible via URL |
+| `WEB-INF/web.xml` | Deployment descriptor of the application |
+| `WEB-INF/classes/` | Compiled Java classes and resources on the application classpath |
+| `WEB-INF/lib/` | JAR dependencies of the application |
+| `WEB-INF/views/` | May contain JSPs or internal views, typically accessed via forward |
+| `META-INF/` | Archive metadata and platform/container integration metadata |
 
-Tên thư mục chuẩn là `WEB-INF` và `META-INF`. Trên Linux, filesystem thường phân biệt chữ hoa/chữ thường, vì vậy `web-inf` hoặc `Web-Inf` không tương đương `WEB-INF`.
+The standard directory names are `WEB-INF` and `META-INF`. On Linux, filesystems are typically case-sensitive, so `web-inf` or `Web-Inf` is not equivalent to `WEB-INF`.
 
-## 3. WEB-INF và ranh giới tài nguyên công khai
+## 3. WEB-INF and the Public Resource Boundary
 
-`WEB-INF` là thư mục đặc biệt của Web Application. Container không cho client truy cập trực tiếp nội dung bên trong qua URL.
+`WEB-INF` is a special directory of a Web Application. The container does not allow clients to directly access its contents via URL.
 
-Ví dụ:
+For example:
 
-- `https://example.com/orders/index.html` có thể phục vụ file `index.html` ở cấp gốc.
-- `https://example.com/orders/WEB-INF/web.xml` không được phép trả trực tiếp nội dung file.
-- `https://example.com/orders/WEB-INF/views/order-detail.jsp` không được gọi trực tiếp từ browser.
+- `https://example.com/orders/index.html` can serve the `index.html` file at the root level.
+- `https://example.com/orders/WEB-INF/web.xml` is not allowed to return the file contents directly.
+- `https://example.com/orders/WEB-INF/views/order-detail.jsp` cannot be requested directly from the browser.
 
-Nếu JSP được đặt trong `WEB-INF/views`, một Servlet hoặc controller có thể chuyển tiếp request tới JSP bằng `RequestDispatcher.forward()`. Cách này giúp tránh để người dùng gọi thẳng trang view và bỏ qua bước kiểm tra nghiệp vụ.
+If a JSP is placed in `WEB-INF/views`, a Servlet or controller can forward the request to the JSP using `RequestDispatcher.forward()`. This prevents users from calling the view page directly and bypassing business validation steps.
 
-`WEB-INF` không phải một cơ chế phân quyền filesystem. Nó là quy tắc truy cập tài nguyên HTTP của web application. Tài khoản hệ điều hành chạy Tomcat vẫn cần quyền file phù hợp, và ứng dụng vẫn phải kiểm tra quyền truy cập nghiệp vụ.
+`WEB-INF` is not a filesystem permission mechanism. It is a web application HTTP resource access rule. The OS account running Tomcat still needs appropriate file permissions, and the application must still enforce business authorization checks.
 
-## 4. WEB-INF/web.xml: deployment descriptor
+## 4. WEB-INF/web.xml: Deployment Descriptor
 
-`web.xml` mô tả các thành phần triển khai của ứng dụng, ví dụ:
+`web.xml` describes the deployment components of the application, for example:
 
-- Servlet và servlet mapping.
-- Filter và filter mapping.
-- Listener.
-- Context parameter.
+- Servlets and servlet mappings.
+- Filters and filter mappings.
+- Listeners.
+- Context parameters.
 - Session configuration.
-- Welcome file.
-- Security constraint và login configuration.
-- Tham chiếu tới resource như JNDI.
+- Welcome files.
+- Security constraints and login configuration.
+- References to resources such as JNDI.
 
-Ví dụ descriptor Jakarta Servlet 6.0:
+Example Jakarta Servlet 6.0 descriptor:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -123,15 +123,15 @@ Ví dụ descriptor Jakarta Servlet 6.0:
 </web-app>
 ~~~
 
-Descriptor phải tương thích với Servlet API mà phiên bản Tomcat hỗ trợ. Ví dụ trên dùng Jakarta Servlet 6.0, phù hợp với Tomcat 10.1. Ứng dụng trên Tomcat 9 dùng namespace `javax.servlet` và descriptor theo Servlet 4.0.
+The descriptor must be compatible with the Servlet API supported by the Tomcat version. The example above uses Jakarta Servlet 6.0, suitable for Tomcat 10.1. Applications on Tomcat 9 use the `javax.servlet` namespace and a Servlet 4.0 descriptor.
 
-Ứng dụng có thể khai báo Servlet bằng annotation và không cần `web.xml` nếu không có cấu hình descriptor bổ sung. Tuy nhiên, khi `web.xml` tồn tại, cần hiểu quy tắc kết hợp metadata với annotation và web fragment; thuộc tính `metadata-complete` cũng có thể ảnh hưởng việc quét metadata.
+An application can declare Servlets using annotations and omit `web.xml` if no additional descriptor configuration is needed. However, when `web.xml` exists, you must understand the rules for merging metadata with annotations and web fragments; the `metadata-complete` attribute can also affect metadata scanning.
 
-## 5. WEB-INF/classes: lớp Java và tài nguyên classpath
+## 5. WEB-INF/classes: Java Classes and Classpath Resources
 
-Các lớp Java đã biên dịch được đặt dưới `WEB-INF/classes`. Cấu trúc thư mục phải phản ánh package của lớp.
+Compiled Java classes are placed under `WEB-INF/classes`. The directory structure must reflect the class package.
 
-Ví dụ lớp:
+Example class:
 
 ~~~java
 package com.example.orders;
@@ -141,15 +141,15 @@ public class OrderService {
 }
 ~~~
 
-File biên dịch cần nằm tại:
+The compiled file needs to be located at:
 
 ~~~text
 WEB-INF/classes/com/example/orders/OrderService.class
 ~~~
 
-Nếu ứng dụng cần file cấu hình hoặc tài nguyên được đọc bằng classloader, các file đó có thể nằm trong `WEB-INF/classes` theo cấu trúc package tương ứng.
+If the application needs configuration files or resources read by the classloader, those files can reside in `WEB-INF/classes` following the corresponding package structure.
 
-Ví dụ:
+For example:
 
 ~~~text
 WEB-INF/classes/
@@ -157,7 +157,7 @@ WEB-INF/classes/
 └── com/example/orders/messages.properties
 ~~~
 
-Ứng dụng có thể đọc resource bằng classloader:
+The application can read the resource using the classloader:
 
 ~~~java
 try (InputStream input =
@@ -169,17 +169,17 @@ try (InputStream input =
         throw new IllegalStateException("Resource not found");
     }
 
-    // Đọc nội dung resource
+    // Read resource content
 }
 ~~~
 
-Không đặt file secret, private key hoặc dữ liệu vận hành nhạy cảm trong `WEB-INF/classes` nếu WAR được lưu trong repository, artifact registry hoặc chia sẻ cho nhiều môi trường. Nên đưa cấu hình theo môi trường ra ngoài artifact và cấp quyền đọc theo tài khoản service.
+Do not place secret files, private keys, or sensitive operational data in `WEB-INF/classes` if the WAR is stored in a repository, artifact registry, or shared across multiple environments. Environment-specific configuration should be externalized outside the artifact with read permissions granted to the service account.
 
-## 6. WEB-INF/lib: thư viện phụ thuộc
+## 6. WEB-INF/lib: Dependency Libraries
 
-Các JAR mà ứng dụng cần trong runtime thường được đặt trong `WEB-INF/lib`. Tomcat đưa các thư viện này vào phạm vi classloader của Web Application.
+JARs required by the application at runtime are typically placed in `WEB-INF/lib`. Tomcat puts these libraries within the scope of the Web Application classloader.
 
-Ví dụ:
+For example:
 
 ~~~text
 WEB-INF/lib/
@@ -189,18 +189,18 @@ WEB-INF/lib/
 └── logging-adapter.jar
 ~~~
 
-Cần lưu ý:
+Note the following:
 
-- Chỉ đóng gói dependency cần thiết ở runtime.
-- Không đóng gói Servlet API hoặc JSP API mà Tomcat cung cấp.
-- Tránh đóng gói nhiều phiên bản của cùng một thư viện.
-- Kiểm tra dependency transitively được đưa vào WAR.
-- Tránh đưa thư viện nội bộ của Tomcat vào `WEB-INF/lib`.
-- Xác nhận giấy phép và nguồn gốc của thư viện bên thứ ba.
+- Package only dependencies needed at runtime.
+- Do not package Servlet API or JSP API provided by Tomcat.
+- Avoid packaging multiple versions of the same library.
+- Inspect transitive dependencies brought into the WAR.
+- Avoid putting Tomcat internal libraries into `WEB-INF/lib`.
+- Verify the licenses and provenance of third-party libraries.
 
-Nếu đóng gói `jakarta.servlet-api` hoặc `javax.servlet-api` vào WAR như một dependency runtime thông thường, ứng dụng có thể gặp xung đột class loading hoặc lỗi kiểu dữ liệu giữa API của ứng dụng và API do container cung cấp. Với Maven, dependency Servlet API thường được khai báo scope `provided`.
+If `jakarta.servlet-api` or `javax.servlet-api` is packaged into the WAR as a normal runtime dependency, the application may encounter class loading conflicts or type errors between the application's API and the container-provided API. With Maven, the Servlet API dependency is typically declared with scope `provided`.
 
-Ví dụ cho ứng dụng nhắm tới Tomcat 10.1:
+Example for an application targeting Tomcat 10.1:
 
 ~~~xml
 <dependency>
@@ -211,21 +211,21 @@ Ví dụ cho ứng dụng nhắm tới Tomcat 10.1:
 </dependency>
 ~~~
 
-`provided` có nghĩa dependency được dùng khi biên dịch và kiểm thử nhưng không được đóng gói như thư viện runtime của ứng dụng. Hãy chọn phiên bản API phù hợp với phiên bản Tomcat mục tiêu.
+`provided` means the dependency is used for compilation and testing but is not packaged as an application runtime library. Choose an API version appropriate for the target Tomcat version.
 
-## 7. META-INF và metadata trong ứng dụng web
+## 7. META-INF and Metadata in Web Applications
 
-`META-INF` ở cấp gốc WAR chứa metadata của archive. Một số file thường gặp:
+`META-INF` at the WAR root contains archive metadata. Some common files:
 
-| Đường dẫn | Mục đích |
+| Path | Purpose |
 |---|---|
-| `META-INF/MANIFEST.MF` | Metadata của archive, ví dụ thông tin build hoặc version |
-| `META-INF/context.xml` | Context descriptor riêng của Tomcat, nếu cơ chế triển khai được cấu hình sử dụng |
-| `META-INF/services/` | Khai báo Java Service Provider cho các API hỗ trợ cơ chế SPI |
+| `META-INF/MANIFEST.MF` | Archive metadata, such as build or version information |
+| `META-INF/context.xml` | Tomcat-specific Context descriptor, if the deployment mechanism is configured to use it |
+| `META-INF/services/` | Java Service Provider declarations for APIs supporting the SPI mechanism |
 
-`META-INF/context.xml` là cấu hình đặc thù của Tomcat, không phải deployment descriptor portable thay thế `WEB-INF/web.xml`. Nó có thể chứa cấu hình Context như Resource hoặc Valve tùy nhu cầu. Trong môi trường production, Context descriptor đặt ngoài WAR dưới `CATALINA_BASE/conf/<Engine>/<Host>/` thường dễ quản lý và thay đổi độc lập với artifact hơn.
+`META-INF/context.xml` is Tomcat-specific configuration, not a portable deployment descriptor replacing `WEB-INF/web.xml`. It can contain Context configuration such as Resource or Valve as needed. In production environments, an external Context descriptor placed outside the WAR under `CATALINA_BASE/conf/<Engine>/<Host>/` is generally easier to manage and change independently from the artifact.
 
-Ví dụ descriptor bên ngoài cho ứng dụng `orders`:
+Example external descriptor for the `orders` application:
 
 ~~~text
 $CATALINA_BASE/
@@ -235,23 +235,23 @@ $CATALINA_BASE/
             └── orders.xml
 ~~~
 
-Nội dung có thể tham chiếu tới một WAR nằm ngoài `appBase`:
+The content can reference a WAR located outside `appBase`:
 
 ~~~xml
 <Context docBase="/srv/apps/orders/releases/orders.war" />
 ~~~
 
-Khi dùng Context descriptor bên ngoài, tên file descriptor xác định context path theo quy tắc triển khai của Tomcat. Không đặt thêm thuộc tính `path` tùy tiện trong descriptor này. Hãy bảo đảm `docBase` trỏ tới artifact hoặc thư mục tồn tại và tài khoản Tomcat có quyền đọc.
+When using an external Context descriptor, the descriptor filename determines the context path according to Tomcat's deployment rules. Do not arbitrarily add a `path` attribute in this descriptor. Ensure `docBase` points to an existing artifact or directory and that the Tomcat account has read permission.
 
-## 8. META-INF/resources trong thư viện JAR
+## 8. META-INF/resources in JAR Libraries
 
-Servlet specification hỗ trợ tài nguyên web trong thư viện JAR tại:
+The Servlet specification supports web resources inside JAR libraries at:
 
 ~~~text
 META-INF/resources/
 ~~~
 
-Ví dụ một JAR UI component:
+Example of a UI component JAR:
 
 ~~~text
 ui-components.jar
@@ -264,13 +264,13 @@ ui-components.jar
             └── icon.svg
 ~~~
 
-Các tài nguyên này có thể được cung cấp như tài nguyên của Web Application theo quy tắc Servlet. Cơ chế này hữu ích cho thư viện đóng gói CSS, JavaScript, hình ảnh hoặc tài nguyên giao diện mà ứng dụng sử dụng.
+These resources can be served as Web Application resources under Servlet rules. This mechanism is useful for libraries packaging CSS, JavaScript, images, or UI assets used by the application.
 
-Không nhầm `META-INF/resources` với `WEB-INF`: đây là cách thư viện đóng góp tài nguyên web, còn `WEB-INF` chứa thành phần nội bộ không được truy cập trực tiếp.
+Do not confuse `META-INF/resources` with `WEB-INF`: the former is how libraries contribute web resources, whereas `WEB-INF` holds internal components that cannot be accessed directly.
 
-## 9. Cấu trúc exploded web application
+## 9. Exploded Web Application Structure
 
-Exploded web application là nội dung WAR đã được giải nén thành một thư mục. Ví dụ:
+An exploded web application is the WAR contents unpacked into a directory. For example:
 
 ~~~text
 $CATALINA_BASE/webapps/
@@ -290,17 +290,17 @@ $CATALINA_BASE/webapps/
         └── MANIFEST.MF
 ~~~
 
-Nếu thư mục nằm trong `appBase` của Host, tên thư mục thường xác định context path. Ví dụ:
+If the directory resides in the Host's `appBase`, the directory name typically determines the context path. For example:
 
-| Tên thư mục | Context path |
+| Directory Name | Context Path |
 |---|---|
 | `orders/` | `/orders` |
 | `inventory/` | `/inventory` |
-| `ROOT/` | Context gốc `/` (chuỗi rỗng trong Servlet API) |
+| `ROOT/` | Root context `/` (empty string in the Servlet API) |
 
-Exploded directory có cùng cấu trúc nội dung như WAR. Khác biệt là filesystem hiển thị từng file, thuận tiện khi kiểm tra, phân quyền hoặc phục vụ tài nguyên trực tiếp.
+An exploded directory has the same content structure as a WAR. The difference is that the filesystem exposes individual files, which is convenient for inspection, setting permissions, or serving resources directly.
 
-Không tạo thêm một cấp thư mục bao ngoài. Ví dụ sai:
+Do not add an extra outer wrapper directory level. Incorrect example:
 
 ~~~text
 orders/
@@ -309,13 +309,13 @@ orders/
     └── WEB-INF/
 ~~~
 
-Trong ví dụ sai, Tomcat nhìn thấy thư mục `orders` ở cấp đầu tiên nhưng không thấy `WEB-INF` tại vị trí gốc của ứng dụng. Hãy đặt `WEB-INF`, `META-INF` và tài nguyên public trực tiếp dưới thư mục ứng dụng.
+In the incorrect example, Tomcat sees the `orders` directory at the first level but does not find `WEB-INF` at the application root. Place `WEB-INF`, `META-INF`, and public resources directly under the application directory.
 
-## 10. Tomcat giải nén WAR như thế nào?
+## 10. How Does Tomcat Unpack a WAR?
 
-Thuộc tính `unpackWARs` trên Host quyết định Tomcat có giải nén WAR thành exploded directory khi triển khai hay không.
+The `unpackWARs` attribute on Host determines whether Tomcat unpacks a WAR into an exploded directory upon deployment.
 
-Ví dụ:
+For example:
 
 ~~~xml
 <Host
@@ -327,33 +327,33 @@ Ví dụ:
 </Host>
 ~~~
 
-Với `unpackWARs="true"`, Tomcat thường giải nén WAR vào thư mục cùng tên trong `appBase`. Điều này tạo ra exploded application để container truy cập file theo filesystem.
+With `unpackWARs="true"`, Tomcat typically unpacks the WAR into a directory of the same name inside `appBase`. This creates an exploded application so the container can access files via the filesystem.
 
-Với `unpackWARs="false"`, Tomcat có thể triển khai trực tiếp từ WAR mà không tạo bản giải nén đầy đủ trong `appBase`. Tuy vậy, ứng dụng vẫn có thể cần vùng `work`, `temp`, log và các dữ liệu runtime khác. Không nên hiểu tùy chọn này là Tomcat không ghi file nào lên đĩa.
+With `unpackWARs="false"`, Tomcat can deploy directly from the WAR without creating a full unpacked copy in `appBase`. However, the application may still need `work`, `temp`, log areas, and other runtime data. This option should not be interpreted as Tomcat writing no files to disk at all.
 
-Các thuộc tính liên quan:
+Related attributes:
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| `appBase` | Thư mục chứa WAR và exploded applications của Host |
-| `unpackWARs` | Có giải nén WAR khi deploy hay không |
-| `autoDeploy` | Có theo dõi thay đổi và triển khai khi Tomcat đang chạy hay không |
-| `deployOnStartup` | Có triển khai các ứng dụng tìm thấy khi khởi động Host hay không |
+| `appBase` | Directory containing WARs and exploded applications of the Host |
+| `unpackWARs` | Whether to unpack WARs upon deployment |
+| `autoDeploy` | Whether to watch for changes and deploy while Tomcat is running |
+| `deployOnStartup` | Whether to deploy applications found when the Host starts |
 
-Các tùy chọn này cần được xem cùng quy trình release. Nếu pipeline triển khai artifact bất biến và chủ động restart/redeploy, có thể tắt auto-deploy để tránh Tomcat quan sát một file đang được copy dở.
+These options must be considered together with the release process. If a pipeline deploys immutable artifacts and performs explicit restarts/redeploys, auto-deploy can be disabled to prevent Tomcat from observing a partially copied file.
 
-## 11. Tên WAR và cách Tomcat xác định Context path
+## 11. WAR Naming and How Tomcat Determines the Context Path
 
-Khi triển khai WAR trong `appBase`, Tomcat thường suy ra context path từ tên artifact:
+When deploying a WAR in `appBase`, Tomcat typically derives the context path from the artifact filename:
 
-| Tên artifact | Context path |
+| Artifact Name | Context Path |
 |---|---|
-| `ROOT.war` | `/` (context path rỗng) |
+| `ROOT.war` | `/` (empty context path) |
 | `orders.war` | `/orders` |
 | `inventory.war` | `/inventory` |
 | `reports.war` | `/reports` |
 
-Ví dụ:
+For example:
 
 ~~~text
 webapps/
@@ -362,35 +362,35 @@ webapps/
 └── inventory.war
 ~~~
 
-Các URL tương ứng có thể là:
+The corresponding URLs can be:
 
 - `https://shop.example.com/`
 - `https://shop.example.com/orders/`
 - `https://shop.example.com/inventory/`
 
-Tên file có ý nghĩa triển khai, không chỉ là tên hiển thị. Nếu đổi `orders.war` thành `order-api.war`, context path mặc định cũng thay đổi thành `/order-api`. Client, reverse proxy, callback URL và health check cần được cập nhật tương ứng.
+The filename carries deployment semantics, not just a display name. If you rename `orders.war` to `order-api.war`, the default context path also changes to `/order-api`. Clients, reverse proxies, callback URLs, and health checks must be updated accordingly.
 
-Tomcat hỗ trợ parallel deployment bằng cách gắn version vào tên artifact, ví dụ `orders##v2.war`. Context path vẫn là `/orders`, còn `v2` là version identifier phục vụ cơ chế triển khai song song. Cần quản lý session và thời điểm loại bỏ phiên bản cũ theo quy tắc parallel deployment.
+Tomcat supports parallel deployment by attaching a version to the artifact name, for example `orders##v2.war`. The context path remains `/orders`, while `v2` is the version identifier for the parallel deployment mechanism. Sessions and the timing for removing old versions must be managed according to parallel deployment rules.
 
-## 12. WAR và exploded directory: nên dùng dạng nào?
+## 12. WAR vs. Exploded Directory: Which Form Should You Use?
 
-| Tiêu chí | WAR | Exploded directory |
+| Criterion | WAR | Exploded Directory |
 |---|---|---|
-| Phân phối | Một file artifact | Một cây thư mục |
-| Kiểm tra nội dung | Cần liệt kê hoặc giải nén archive | Có thể duyệt trực tiếp |
-| Tính bất biến | Dễ checksum và lưu trữ theo version | Cần quản lý toàn bộ cây file |
-| Triển khai | Copy hoặc publish một artifact | Đồng bộ nhiều file/thư mục |
-| Quyền truy cập | Quyền đọc file WAR và vùng runtime | Quyền đọc trên toàn bộ cây thư mục |
-| Cập nhật | Thay artifact theo quy trình deploy | Cần thay cây thư mục theo cách nhất quán |
-| Phù hợp | CI/CD, artifact repository, release có version | Một số mô hình triển khai nội bộ hoặc debug có kiểm soát |
+| Distribution | A single artifact file | A directory tree |
+| Content inspection | Requires listing or extracting the archive | Can be browsed directly |
+| Immutability | Easy to checksum and store by version | Requires managing the entire file tree |
+| Deployment | Copy or publish a single artifact | Synchronize multiple files/directories |
+| Access permissions | Read permission on the WAR file and runtime areas | Read permission across the entire directory tree |
+| Updates | Replace the artifact following a deploy process | Requires replacing the directory tree consistently |
+| Best suited for | CI/CD, artifact repositories, versioned releases | Certain internal deployment models or controlled debugging |
 
-WAR thường thuận tiện cho CI/CD vì tạo ra một artifact có thể checksum, lưu trong registry và triển khai giống nhau ở nhiều môi trường. Exploded directory hữu ích khi cần xem cấu trúc file hoặc triển khai theo cơ chế đồng bộ thư mục.
+A WAR is usually convenient for CI/CD because it produces a single artifact that can be checksummed, stored in a registry, and deployed identically across environments. An exploded directory is useful when inspecting file layout or deploying via directory synchronization mechanisms.
 
-Dù chọn dạng nào, không nên sửa trực tiếp file trong ứng dụng đang phục vụ traffic. Cập nhật từng file có thể khiến request đọc được một trạng thái nửa cũ nửa mới. Hãy tạo release mới hoàn chỉnh rồi chuyển đổi theo quy trình có kiểm soát.
+Whichever form you choose, do not modify files directly in an application serving live traffic. Updating files piecemeal can cause requests to read a half-old, half-new state. Create a complete new release and switch over through a controlled process.
 
-## 13. Tạo WAR bằng Maven
+## 13. Building a WAR with Maven
 
-Với Maven, project web thường có packaging là `war`. Cấu trúc nguồn phổ biến:
+With Maven, a web project typically has packaging `war`. Common source layout:
 
 ~~~text
 orders/
@@ -407,7 +407,7 @@ orders/
                 └── web.xml
 ~~~
 
-Ví dụ khai báo packaging và Servlet API:
+Example packaging and Servlet API declaration:
 
 ~~~xml
 <project>
@@ -435,90 +435,90 @@ Build:
 mvn clean package
 ~~~
 
-Artifact thường được tạo tại:
+The artifact is typically generated at:
 
 ~~~text
 target/orders-1.0.0.war
 ~~~
 
-Maven WAR Plugin lấy nội dung web từ `src/main/webapp`, lớp biên dịch từ `target/classes` và dependency runtime để tạo cấu trúc archive. Dependency có scope `provided` không được đóng gói như thư viện runtime trong `WEB-INF/lib`.
+The Maven WAR Plugin takes web content from `src/main/webapp`, compiled classes from `target/classes`, and runtime dependencies to assemble the archive structure. Dependencies with scope `provided` are not packaged as runtime libraries in `WEB-INF/lib`.
 
-Tên file WAR có thể được điều chỉnh trong cấu hình build. Nếu đổi tên artifact khi phát hành, cần xác nhận context path mà Tomcat sẽ tạo từ tên mới.
+The WAR filename can be adjusted in the build configuration. If you change the artifact name upon release, confirm the context path Tomcat will create from the new name.
 
-## 14. Kiểm tra nội dung WAR trước khi deploy
+## 14. Inspecting WAR Contents Before Deployment
 
-Có thể dùng `jar` để liệt kê nội dung:
+You can use `jar` to list contents:
 
 ~~~bash
 jar tf target/orders-1.0.0.war
 ~~~
 
-Hoặc dùng công cụ ZIP tương ứng:
+Or use the corresponding ZIP tool:
 
 ~~~bash
 unzip -l target/orders-1.0.0.war
 ~~~
 
-Kiểm tra các điểm:
+Check the following points:
 
-- `WEB-INF/` nằm ở cấp gốc archive.
-- Lớp Java có trong `WEB-INF/classes`.
-- Dependency runtime có trong `WEB-INF/lib`.
-- Servlet API không bị đóng gói sai scope.
-- `web.xml` và descriptor có namespace/version đúng.
-- Không có file secret, keystore hoặc dữ liệu môi trường production.
-- Không có file tạm, log, thư mục build hoặc source không cần thiết.
-- Không có hai phiên bản xung đột của cùng một dependency.
-- Static resources nằm ở vị trí dự kiến.
+- `WEB-INF/` is at the archive root level.
+- Java classes are present in `WEB-INF/classes`.
+- Runtime dependencies are present in `WEB-INF/lib`.
+- The Servlet API is not packaged with the wrong scope.
+- `web.xml` and descriptors have the right namespace/version.
+- No secret files, keystores, or production environment data are included.
+- No temporary files, logs, build directories, or unnecessary source files are included.
+- No two conflicting versions of the same dependency exist.
+- Static resources are in their expected locations.
 
-Có thể tạo checksum để xác định artifact giữa các môi trường:
+You can generate a checksum to verify the artifact across environments:
 
 ~~~bash
 sha256sum target/orders-1.0.0.war
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-FileHash .\target\orders-1.0.0.war -Algorithm SHA256
 ~~~
 
-Checksum giúp xác nhận file được triển khai đúng với artifact đã build. Nó không thay thế kiểm tra nguồn gốc artifact, chữ ký số hoặc quy trình kiểm soát quyền truy cập vào artifact repository.
+A checksum confirms the deployed file matches the built artifact. It does not replace artifact provenance verification, digital signatures, or access control processes for the artifact repository.
 
-## 15. Triển khai WAR vào appBase
+## 15. Deploying a WAR into appBase
 
-Với Host dùng `appBase="webapps"`, có thể triển khai WAR vào:
+With a Host using `appBase="webapps"`, you can deploy the WAR into:
 
 ~~~text
 $CATALINA_BASE/webapps/orders.war
 ~~~
 
-Tomcat có thể phát hiện và triển khai ứng dụng khi khởi động hoặc khi `autoDeploy` được bật. Khi triển khai thành công, log sẽ ghi nhận Context được deploy.
+Tomcat can detect and deploy the application at startup or when `autoDeploy` is enabled. Upon successful deployment, the logs record that the Context has been deployed.
 
-Một quy trình triển khai cơ bản:
+A basic deployment process:
 
-1. Build WAR từ source đã được review.
-2. Kiểm tra cấu trúc và dependency của WAR.
-3. Tạo checksum và lưu artifact vào nơi phát hành.
-4. Chuyển artifact tới máy chủ theo quy trình đã phê duyệt.
-5. Đặt WAR vào appBase theo cách tránh để Tomcat đọc file đang copy dở.
-6. Theo dõi log deploy và xác nhận Context khởi động.
-7. Chạy smoke test cho endpoint quan trọng.
-8. Theo dõi error rate và log sau phát hành.
+1. Build the WAR from reviewed source.
+2. Inspect the WAR structure and dependencies.
+3. Generate a checksum and store the artifact in the release location.
+4. Transfer the artifact to the server following an approved process.
+5. Place the WAR in appBase in a way that avoids having Tomcat read a partially copied file.
+6. Monitor deploy logs and confirm Context startup.
+7. Run smoke tests for critical endpoints.
+8. Monitor error rates and logs after release.
 
-Nếu `autoDeploy` đang bật, copy trực tiếp một file WAR lớn vào appBase có thể khiến Tomcat phát hiện file trước khi quá trình copy hoàn tất, tùy cách triển khai và thời điểm scan. Có thể upload vào thư mục staging nằm ngoài appBase, xác minh file xong rồi chuyển/đổi tên vào vị trí triển khai bằng thao tác phù hợp với hệ điều hành và quy trình release.
+If `autoDeploy` is enabled, copying a large WAR file directly into appBase can cause Tomcat to detect the file before the copy finishes, depending on the deployment method and scan timing. You can upload to a staging directory outside appBase, verify the file, and then move/rename it into the deployment location using an operation appropriate for the OS and release workflow.
 
-Nếu triển khai exploded directory, hãy tạo toàn bộ cây file ở vị trí staging rồi chuyển đổi nguyên cây theo quy trình có kiểm soát. Không đồng bộ từng file vào thư mục đang phục vụ traffic.
+If deploying an exploded directory, construct the entire file tree in a staging location and then switch the whole tree using a controlled process. Do not synchronize files individually into a directory actively serving traffic.
 
-## 16. Phân biệt appBase, docBase và Context descriptor
+## 16. Distinguishing appBase, docBase, and Context Descriptor
 
-Ba khái niệm thường bị nhầm:
+Three concepts that are often confused:
 
-- `appBase` là thư mục gốc mà Host dùng để tìm các ứng dụng triển khai.
-- `docBase` là WAR hoặc thư mục cụ thể làm nguồn nội dung cho một Context.
-- Context descriptor là file cấu hình riêng cho Context, có thể đặt trong `CATALINA_BASE/conf/<Engine>/<Host>/`.
+- `appBase` is the root directory the Host uses to locate deployed applications.
+- `docBase` is the specific WAR or directory serving as the content source for a Context.
+- A Context descriptor is a Context-specific configuration file that can be placed in `CATALINA_BASE/conf/<Engine>/<Host>/`.
 
-Ví dụ:
+For example:
 
 ~~~text
 CATALINA_BASE/
@@ -530,87 +530,86 @@ CATALINA_BASE/
     └── ROOT.war
 ~~~
 
-Nội dung `orders.xml`:
+Content of `orders.xml`:
 
 ~~~xml
 <Context docBase="/srv/apps/orders/releases/orders-1.0.0.war" />
 ~~~
 
-Trong trường hợp này, Context descriptor có tên `orders.xml`, vì vậy ứng dụng được gắn với context path `/orders`. `docBase` tham chiếu tới WAR ở vị trí ngoài appBase.
+In this case, the Context descriptor is named `orders.xml`, so the application is bound to the `/orders` context path. `docBase` references the WAR at a location outside appBase.
 
-Không nên khai báo cùng một ứng dụng đồng thời theo nhiều cách khiến Tomcat triển khai trùng Context. Đặc biệt, nếu Context descriptor bên ngoài tham chiếu `docBase`, hãy đặt artifact ở vị trí phù hợp với quy tắc triển khai và tránh tạo thêm một bản trùng trong appBase.
+Do not declare the same application simultaneously in multiple ways that cause Tomcat to deploy duplicate Contexts. In particular, if an external Context descriptor references `docBase`, place the artifact in a location compliant with deployment rules and avoid creating a duplicate copy inside appBase.
 
-## 17. Thư mục runtime không thuộc WAR
+## 17. Runtime Directories Not Belonging to the WAR
 
-Tomcat và ứng dụng có thể tạo file trong các vùng runtime:
+Tomcat and the application can create files in runtime areas:
 
-| Thư mục | Vai trò |
+| Directory | Role |
 |---|---|
-| `CATALINA_BASE/logs` | Log của Tomcat và ứng dụng theo cấu hình |
-| `CATALINA_BASE/temp` | File tạm |
-| `CATALINA_BASE/work` | Dữ liệu làm việc, ví dụ JSP được biên dịch |
-| `CATALINA_BASE/webapps` | WAR hoặc exploded applications nếu dùng làm appBase |
-| Thư mục dữ liệu riêng | Upload, export hoặc file nghiệp vụ cần lưu lâu dài |
+| `CATALINA_BASE/logs` | Tomcat and application logs per configuration |
+| `CATALINA_BASE/temp` | Temporary files |
+| `CATALINA_BASE/work` | Working data, such as compiled JSPs |
+| `CATALINA_BASE/webapps` | WARs or exploded applications when used as appBase |
+| Dedicated data directory | Uploads, exports, or business files requiring long-term retention |
 
-Các file được tạo trong `work` hoặc `temp` không phải thành phần nguồn của WAR. Ví dụ, JSP có thể được Tomcat biên dịch thành servlet class và lưu trong work directory. Không nên chỉnh sửa các file sinh ra này để thay đổi logic ứng dụng; hãy sửa source và build lại WAR.
+Files generated in `work` or `temp` are not source components of the WAR. For instance, JSPs can be compiled by Tomcat into servlet classes and stored in the work directory. Do not edit these generated files to change application logic; modify the source and rebuild the WAR.
 
-Không lưu dữ liệu nghiệp vụ cần giữ lâu dài trong `temp` hoặc `work`. Khi redeploy hoặc dọn runtime, các thư mục này có thể được xóa và tạo lại.
+Do not store business data requiring long-term retention in `temp` or `work`. During redeployment or runtime cleanup, these directories may be deleted and recreated.
 
-## 18. Quyền truy cập và bảo vệ artifact
+## 18. Access Permissions and Artifact Protection
 
-Tài khoản Tomcat thường cần đọc WAR hoặc cây exploded application. Quyền ghi phụ thuộc cách deploy:
+The Tomcat account typically needs read access to the WAR or exploded application tree. Write permissions depend on the deployment approach:
 
-- Nếu Tomcat tự bung WAR, nó cần quyền ghi vào vị trí giải nén.
-- Nếu pipeline chuẩn bị sẵn exploded directory, Tomcat thường chỉ cần đọc nội dung ứng dụng.
-- Tomcat cần quyền ghi vào các thư mục runtime như `logs`, `temp` và `work`.
-- Tài khoản triển khai có thể là tài khoản khác với tài khoản chạy Tomcat.
+- If Tomcat unpacks the WAR itself, it needs write access to the extraction target.
+- If the pipeline prepares the exploded directory ahead of time, Tomcat usually only needs read access to the application contents.
+- Tomcat needs write access to runtime directories such as `logs`, `temp`, and `work`.
+- The deployment account may be a different account from the one running Tomcat.
 
-Không cấp quyền ghi toàn bộ cây cài đặt cho tiến trình Tomcat nếu không cần. Nếu ứng dụng bị khai thác, quyền ghi rộng có thể cho phép mã chạy trong JVM sửa artifact hoặc cấu hình.
+Do not grant write permissions across the entire installation tree to the Tomcat process if unnecessary. If the application is compromised, broad write permissions could allow code running in the JVM to modify artifacts or configurations.
 
-Các nguyên tắc bảo vệ:
+Protection principles:
 
-- Không đóng gói password, API token, private key hoặc keystore production vào WAR.
-- Không đặt file upload của người dùng trong thư mục có thể thực thi như một ứng dụng mới.
-- Giới hạn quyền ghi vào appBase và Context descriptor.
-- Xác minh nguồn gốc và checksum của artifact.
-- Quét dependency và kiểm tra giấy phép thư viện.
-- Không cho phép người dùng cuối upload WAR hoặc JAR vào vị trí triển khai.
-- Tách dữ liệu runtime khỏi artifact bất biến.
+- Do not package passwords, API tokens, private keys, or production keystores into the WAR.
+- Do not place user-uploaded files in a directory that could be executed as a new application.
+- Restrict write permissions to appBase and Context descriptors.
+- Verify artifact provenance and checksums.
+- Scan dependencies and check library licenses.
+- Do not allow end users to upload WARs or JARs into deployment locations.
+- Separate runtime data from immutable artifacts.
 
-## 19. Lỗi thường gặp khi đóng gói và triển khai
+## 19. Common Packaging and Deployment Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Tomcat báo không tìm thấy `WEB-INF/web.xml` hoặc lớp | Archive có thêm một thư mục bao ngoài, cấu trúc sai cấp | Dùng `jar tf` và kiểm tra vị trí `WEB-INF` |
-| Context không được deploy | WAR hỏng, tên file không hợp lệ hoặc lỗi descriptor | Kiểm tra ZIP, startup/deploy log và `web.xml` |
-| `ClassNotFoundException` | Thiếu JAR hoặc lớp nằm sai package path | Kiểm tra `WEB-INF/classes` và `WEB-INF/lib` |
-| `NoClassDefFoundError` hoặc lỗi linkage | Dependency thiếu, trùng version hoặc namespace không tương thích | Kiểm tra dependency tree và nội dung WAR |
-| `ClassCastException` liên quan Servlet API | Đóng gói API container hoặc dùng lẫn `javax` và `jakarta` | Kiểm tra scope và phiên bản API |
-| 404 sau khi đổi tên WAR | Context path đổi theo tên artifact | Kiểm tra URL, proxy route và health check |
-| Ứng dụng vẫn chạy code cũ | Exploded directory cũ, session gắn version hoặc deploy chưa hoàn tất | Kiểm tra artifact, Context version và deploy log |
-| Tomcat không giải nén WAR | `unpackWARs` hoặc quyền appBase không phù hợp | Kiểm tra Host config và quyền tài khoản service |
-| Static resource không tải được | File nằm trong `WEB-INF`, sai case hoặc mapping tĩnh bị thay đổi | Kiểm tra archive path, DefaultServlet và URL |
-| JSP báo lỗi biên dịch | JSP, dependency hoặc quyền work directory có vấn đề | Kiểm tra log Jasper và `CATALINA_BASE/work` |
+| Tomcat reports `WEB-INF/web.xml` or classes not found | Archive has an extra outer wrapper directory, wrong level structure | Use `jar tf` and check the position of `WEB-INF` |
+| Context fails to deploy | Corrupted WAR, invalid filename, or descriptor error | Check ZIP integrity, startup/deploy logs, and `web.xml` |
+| `ClassNotFoundException` | Missing JAR or class in wrong package path | Inspect `WEB-INF/classes` and `WEB-INF/lib` |
+| `NoClassDefFoundError` or linkage error | Missing dependency, duplicate versions, or incompatible namespace | Inspect dependency tree and WAR contents |
+| `ClassCastException` related to Servlet API | Container API packaged or `javax` and `jakarta` mixed | Check dependency scope and API version |
+| 404 after renaming WAR | Context path changed with artifact name | Check URL, proxy routes, and health checks |
+| Application still runs old code | Stale exploded directory, version-pinned session, or incomplete deploy | Check artifact, Context version, and deploy logs |
+| Tomcat does not unpack WAR | `unpackWARs` or appBase permissions inappropriate | Check Host config and service account permissions |
+| Static resource fails to load | File inside `WEB-INF`, wrong casing, or altered static mapping | Check archive path, DefaultServlet, and URL |
+| JSP compilation error | Issue with JSP, dependency, or work directory permissions | Check Jasper logs and `CATALINA_BASE/work` |
 
-Khi xử lý sự cố, hãy xác định artifact đã được build đúng chưa trước khi thay đổi cấu hình Tomcat. Một WAR thiếu class hoặc có dependency sai không thể được sửa bằng cách tăng thread hay đổi Connector.
+When troubleshooting, verify that the artifact was built properly before changing Tomcat configuration. A WAR missing classes or having wrong dependencies cannot be fixed by increasing threads or changing the Connector.
 
-## 20. Checklist nghiệm thu WAR và exploded application
+## 20. Acceptance Checklist for WAR and Exploded Applications
 
-Trước khi phát hành, xác nhận:
+Before release, verify:
 
-- [ ] WAR có cấu trúc đúng và `WEB-INF` nằm ở cấp gốc.
-- [ ] `web.xml` dùng đúng Servlet namespace và version nếu có.
-- [ ] Lớp Java nằm đúng package path trong `WEB-INF/classes`.
-- [ ] Dependency runtime nằm trong `WEB-INF/lib`.
-- [ ] Servlet/JSP API do container cung cấp không bị đóng gói trùng.
-- [ ] Không có secret, private key, log hoặc dữ liệu môi trường trong WAR.
-- [ ] Tài nguyên public và tài nguyên nội bộ được đặt đúng vị trí.
-- [ ] Context path suy ra từ tên WAR/thư mục đúng với URL dự kiến.
-- [ ] `appBase`, `docBase`, `unpackWARs` và `autoDeploy` phù hợp quy trình deploy.
-- [ ] Tài khoản Tomcat có quyền đọc artifact và ghi đúng các thư mục runtime.
-- [ ] Artifact có checksum và được lưu theo version.
-- [ ] Đã triển khai trên staging và chạy smoke test.
-- [ ] Có phương án rollback về artifact đã nghiệm thu trước đó.
+- [ ] The WAR has the correct structure and `WEB-INF` is at the root level.
+- [ ] `web.xml` uses the right Servlet namespace and version if present.
+- [ ] Java classes are in the correct package paths under `WEB-INF/classes`.
+- [ ] Runtime dependencies are in `WEB-INF/lib`.
+- [ ] Container-provided Servlet/JSP APIs are not packaged redundantly.
+- [ ] No secrets, private keys, logs, or environment data are inside the WAR.
+- [ ] Public resources and internal resources are placed in the right locations.
+- [ ] The context path derived from the WAR/directory name matches the expected URL.
+- [ ] `appBase`, `docBase`, `unpackWARs`, and `autoDeploy` fit the deployment workflow.
+- [ ] The Tomcat account has read permission on the artifact and write permission only on the proper runtime directories.
+- [ ] The artifact has a checksum and is stored by version.
+- [ ] Deployed on staging and smoke tests passed.
+- [ ] A rollback plan exists to revert to a previously accepted artifact.
 
-WAR là đơn vị đóng gói thuận tiện để phân phối và triển khai ứng dụng web; exploded directory là biểu diễn đã giải nén với cùng cấu trúc nội dung. Khi hiểu rõ `WEB-INF`, `META-INF`, `classes`, `lib`, context path và các thư mục runtime, bạn có thể tạo artifact nhất quán, phân quyền đúng và triển khai Tomcat theo quy trình có thể lặp lại.
-
+A WAR is a convenient packaging unit for distributing and deploying web applications; an exploded directory is its unpacked representation with the same content structure. By understanding `WEB-INF`, `META-INF`, `classes`, `lib`, context paths, and runtime directories, you can produce consistent artifacts, assign proper permissions, and deploy Tomcat through a repeatable process.

@@ -1,123 +1,123 @@
-# Vẽ browser trust boundary
+# Drawing Browser Trust Boundaries
 
-Browser trust boundary là ranh giới giữa các thành phần có mức độ tin cậy, quyền kiểm soát và khả năng truy cập dữ liệu khác nhau trong một ứng dụng web. Vẽ đúng ranh giới giúp nhóm phát triển nhìn thấy nơi dữ liệu đi qua, nơi credential được gửi, nơi mã có thể thực thi và nơi phải kiểm tra quyền. Sơ đồ này là đầu vào cho threat modeling, thiết kế cookie/CORS/CSP, kiểm thử bảo mật và xử lý sự cố.
+A browser trust boundary is the boundary between components that have different levels of trust, control, and data access in a web application. Drawing boundaries accurately helps the development team see where data flows, where credentials are sent, where code can execute, and where authorization checks must happen. This diagram serves as an input for threat modeling, cookie/CORS/CSP design, security testing, and incident response.
 
-Bài thực hành sử dụng một cổng khách hàng có đăng nhập, BFF, identity provider, API nghiệp vụ, CDN, iframe thanh toán và tiện ích mở rộng trình duyệt. Bạn sẽ lập sơ đồ theo các vùng tin cậy, đánh dấu luồng dữ liệu và credential, sau đó xác định mối đe dọa cùng biện pháp kiểm soát. Mục tiêu là tạo được một sơ đồ mà người khác có thể dùng để kiểm tra kiến trúc, thay vì chỉ vẽ các hộp máy chủ và đường kết nối.
+This exercise uses a customer portal with login, a BFF, an identity provider, a business API, a CDN, a payment iframe, and browser extensions. You will map out trust zones, mark data and credential flows, and then identify threats along with controls. The goal is to produce a diagram that others can use to audit the architecture, rather than merely drawing server boxes and connecting lines.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài thực hành, bạn có thể:
+After this exercise, you will be able to:
 
-- Phân biệt origin, site, domain của cookie và ranh giới tin cậy.
-- Nhận diện thành phần nào chạy trong browser, thành phần nào nằm phía server và ai kiểm soát chúng.
-- Vẽ luồng navigation, fetch/XHR, cookie, token, iframe, postMessage, service worker và tài nguyên CDN.
-- Đánh dấu dữ liệu nhạy cảm, credential, điểm vào và nơi thực thi mã.
-- Giải thích Same-Origin Policy, CORS, SameSite, CSP và sandbox tác động lên luồng nào.
-- Xác định rủi ro XSS, CSRF, clickjacking, token theft, confused deputy, SSRF và dữ liệu cache rò rỉ.
-- Chuyển sơ đồ thành test case và checklist kiểm chứng.
+- Distinguish between origin, site, cookie domain, and trust boundaries.
+- Identify which components run in the browser, which reside on the server, and who controls them.
+- Diagram navigation, fetch/XHR, cookie, token, iframe, postMessage, service worker, and CDN resource flows.
+- Mark sensitive data, credentials, entry points, and code execution locations.
+- Explain which flows are affected by Same-Origin Policy, CORS, SameSite, CSP, and sandbox.
+- Identify risks of XSS, CSRF, clickjacking, token theft, confused deputy, SSRF, and leaked cached data.
+- Translate the diagram into test cases and a verification checklist.
 
-Sơ đồ phải trả lời được các câu hỏi: ai gửi dữ liệu, gửi tới đâu, bằng cơ chế nào, credential nào tự động đi kèm, thành phần nhận tin cậy điều gì và kiểm tra nào được thực hiện trước khi hành động.
+The diagram must answer these questions: who sends the data, where is it sent, by what mechanism, which credentials are attached automatically, what does the receiving component trust, and what checks are performed before taking action.
 
-## 2. Bối cảnh hệ thống dùng trong bài tập
+## 2. System Context Used in the Exercise
 
-Một doanh nghiệp cung cấp cổng khách hàng tại `https://portal.example.test`. Người dùng đăng nhập để xem hồ sơ và đơn hàng, sau đó có thể thanh toán qua trang đối tác được nhúng bằng iframe.
+An enterprise provides a customer portal at `https://portal.example.test`. Users log in to view their profiles and orders, and can then pay through a partner page embedded via an iframe.
 
-Kiến trúc giả định gồm các thành phần sau:
+The hypothetical architecture consists of the following components:
 
-| Thành phần | Địa chỉ hoặc vị trí | Vai trò | Mức tin cậy ban đầu |
+| Component | Address or Location | Role | Initial Trust Level |
 |---|---|---|---|
-| Browser tab | Máy người dùng | Hiển thị portal, chạy JavaScript và gửi request | Không đáng tin cậy |
-| Portal frontend | `https://portal.example.test` | HTML, CSS, JavaScript và giao diện khách hàng | Mã do đội portal kiểm soát; dữ liệu đầu vào vẫn không đáng tin |
-| BFF | `https://portal.example.test/bff/*` | Quản lý session, kiểm tra CSRF/quyền và gọi API phía server | Thành phần tin cậy của hệ thống |
-| Session store | Mạng nội bộ | Lưu session opaque, trạng thái và tham chiếu token | Tin cậy cao, cần giới hạn truy cập |
-| Identity provider | `https://login.identity.test` | Xác thực người dùng và thực hiện OAuth/OIDC | Bên tin cậy theo cấu hình issuer |
-| Orders API | `https://orders.internal` | Cung cấp dữ liệu đơn hàng | Chỉ truy cập từ mạng/service được phép |
-| Payments iframe | `https://pay.partner.test` | Thu thập thông tin thanh toán và xử lý giao dịch | Đối tác độc lập; không cùng trust domain |
-| Static CDN | `https://static.example-cdn.test` | Phục vụ JavaScript, CSS, font và ảnh | Tin cậy theo nguồn phát hành và cấu hình CDN |
-| Upload storage | `https://files.example-upload.test` | Phục vụ file người dùng tải lên | Nội dung không đáng tin cậy |
-| Service worker | Scope `/` của portal | Cache tài nguyên và xử lý request trong scope của nó | Mã do portal phát hành, chạy trong origin portal |
-| Browser extension | Trình duyệt người dùng | Có thể đọc/sửa trang theo quyền được cấp | Không do portal kiểm soát |
+| Browser tab | User's machine | Renders the portal, executes JavaScript, and sends requests | Untrusted |
+| Portal frontend | `https://portal.example.test` | HTML, CSS, JavaScript, and customer UI | Code controlled by the portal team; input data remains untrusted |
+| BFF | `https://portal.example.test/bff/*` | Manages sessions, checks CSRF/authorization, and calls server-side APIs | Trusted system component |
+| Session store | Internal network | Stores opaque sessions, state, and token references | Highly trusted, requires restricted access |
+| Identity provider | `https://login.identity.test` | Authenticates users and performs OAuth/OIDC | Trusted party per issuer configuration |
+| Orders API | `https://orders.internal` | Provides order data | Accessible only from authorized networks/services |
+| Payments iframe | `https://pay.partner.test` | Collects payment information and processes transactions | Independent partner; not in the same trust domain |
+| Static CDN | `https://static.example-cdn.test` | Serves JavaScript, CSS, fonts, and images | Trusted based on release source and CDN configuration |
+| Upload storage | `https://files.example-upload.test` | Serves user-uploaded files | Untrusted content |
+| Service worker | Portal scope `/` | Caches resources and handles requests within its scope | Code published by the portal, runs in the portal origin |
+| Browser extension | User's browser | Can read/modify the page according to granted permissions | Not controlled by the portal |
 
-Đây là mô hình minh họa. Tên miền `.test` và `.internal` không phải địa chỉ dịch vụ thật. Khi làm bài với hệ thống thực tế, thay bằng hostname, cổng, reverse proxy, CDN, IdP và API thực tế; không suy ra một thành phần là tin cậy chỉ từ tên miền hoặc vị trí mạng.
+This is an illustrative model. The `.test` and `.internal` domains are not real service addresses. When doing this exercise for a real system, replace them with actual hostnames, ports, reverse proxies, CDNs, IdPs, and APIs; do not infer that a component is trusted solely from its domain name or network location.
 
-### Luồng nghiệp vụ
+### Business Flow
 
-1. Người dùng mở portal qua HTTPS.
-2. Portal chuyển browser tới IdP để đăng nhập bằng OAuth 2.0/OIDC Authorization Code Flow.
-3. BFF xử lý callback, xác minh kết quả đăng nhập và tạo session phía server.
-4. Browser nhận cookie phiên opaque có `Secure`, `HttpOnly` và `SameSite` phù hợp.
-5. JavaScript của portal gọi BFF cùng origin; browser tự gửi cookie theo quy tắc cookie.
-6. BFF xác minh session, kiểm tra quyền và dùng token phía server để gọi Orders API.
-7. Người dùng mở màn hình thanh toán; portal nhúng Payments iframe.
-8. Portal và iframe trao đổi trạng thái qua `postMessage` theo một hợp đồng đã xác định.
-9. Service worker có thể phục vụ tài nguyên đã cache hoặc chuyển tiếp request trong scope của nó.
-10. Extension của người dùng có thể tương tác với trang tùy theo quyền mà người dùng đã cấp.
+1. The user opens the portal over HTTPS.
+2. The portal redirects the browser to the IdP to log in using the OAuth 2.0/OIDC Authorization Code Flow.
+3. The BFF handles the callback, verifies the login result, and creates a server-side session.
+4. The browser receives an opaque session cookie with `Secure`, `HttpOnly`, and an appropriate `SameSite` attribute.
+5. The portal's JavaScript calls the same-origin BFF; the browser automatically sends cookies according to cookie rules.
+6. The BFF verifies the session, checks authorization, and uses a server-side token to call the Orders API.
+7. The user opens the payment screen; the portal embeds the Payments iframe.
+8. The portal and iframe exchange status via `postMessage` following a defined contract.
+9. The service worker may serve cached resources or forward requests within its scope.
+10. The user's extension may interact with the page depending on permissions granted by the user.
 
-## 3. Phân biệt origin, site và cookie domain
+## 3. Distinguishing Origin, Site, and Cookie Domain
 
-Trước khi vẽ, hãy xác định các khái niệm này vì chúng tạo ra những ranh giới khác nhau.
+Before drawing, define these concepts because they establish different boundaries.
 
-**Origin** được xác định bởi bộ ba scheme, host và port. Ví dụ:
+**Origin** is defined by the tuple of scheme, host, and port. For example:
 
-| URL | Origin | So sánh với portal |
+| URL | Origin | Comparison with Portal |
 |---|---|---|
-| `https://portal.example.test/home` | `https://portal.example.test:443` | Cùng origin với portal |
-| `https://portal.example.test:8443/home` | `https://portal.example.test:8443` | Khác origin do port |
-| `http://portal.example.test/home` | `http://portal.example.test:80` | Khác origin do scheme |
-| `https://api.example.test/data` | `https://api.example.test:443` | Khác origin do host |
-| `https://login.identity.test/` | `https://login.identity.test:443` | Khác origin |
+| `https://portal.example.test/home` | `https://portal.example.test:443` | Same origin as portal |
+| `https://portal.example.test:8443/home` | `https://portal.example.test:8443` | Different origin due to port |
+| `http://portal.example.test/home` | `http://portal.example.test:80` | Different origin due to scheme |
+| `https://api.example.test/data` | `https://api.example.test:443` | Different origin due to host |
+| `https://login.identity.test/` | `https://login.identity.test:443` | Different origin |
 
-Same-Origin Policy (SOP) giới hạn việc một document hoặc script tương tác và đọc dữ liệu từ origin khác. SOP không ngăn mọi request cross-origin: browser vẫn có thể điều hướng, tải ảnh, gửi form hoặc gửi một số request; khả năng đọc response bằng JavaScript chịu các quy tắc riêng như CORS.
+The Same-Origin Policy (SOP) restricts how a document or script interacts with and reads data from another origin. SOP does not prevent all cross-origin requests: the browser can still navigate, load images, submit forms, or send certain requests; whether JavaScript can read the response is governed by separate rules such as CORS.
 
-**Site** thường được hiểu theo schemeful site: scheme cùng registrable domain. Site được dùng trong một số cơ chế như SameSite cookie và Fetch Metadata. Hai subdomain có thể khác origin nhưng cùng site. Ví dụ `https://portal.example.test` và `https://api.example.test` là hai origin khác nhau nhưng thường cùng schemeful site. Vì vậy, SameSite cookie không thay thế kiểm tra origin hoặc CSRF token.
+**Site** is typically understood as a schemeful site: scheme plus registrable domain. Site is used in mechanisms such as SameSite cookies and Fetch Metadata. Two subdomains can have different origins yet belong to the same site. For example, `https://portal.example.test` and `https://api.example.test` are two different origins but are typically the same schemeful site. Therefore, SameSite cookies do not replace origin checks or CSRF tokens.
 
-**Cookie domain** là phạm vi hostname mà cookie có thể được gửi tới. Cookie không được gắn với origin theo cách JavaScript origin hoạt động. Cookie không có thuộc tính `Domain` là host-only cookie. Cookie có `Domain=example.test` có thể được gửi tới các subdomain phù hợp, làm tăng phạm vi ảnh hưởng nếu một subdomain bị chiếm quyền.
+**Cookie domain** is the hostname scope to which a cookie can be sent. Cookies are not bound to an origin the way JavaScript origins work. A cookie without a `Domain` attribute is a host-only cookie. A cookie with `Domain=example.test` can be sent to matching subdomains, increasing the blast radius if a subdomain is compromised.
 
-Một cookie host-only dùng prefix `__Host-` phải có `Secure`, `Path=/` và không có `Domain`. Ví dụ:
+A host-only cookie using the `__Host-` prefix must have `Secure`, `Path=/`, and no `Domain`. For example:
 
 ```http
 Set-Cookie: __Host-portal_session=<opaque-value>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cookie này được giới hạn cho host đã phát hành nó. Không đưa session ID, access token hoặc thông tin quyền hạn vào URL. Cookie `HttpOnly` không thể đọc bằng JavaScript, nhưng browser vẫn tự gửi cookie khi request đáp ứng các quy tắc cookie.
+This cookie is restricted to the host that issued it. Do not put session IDs, access tokens, or permission information in URLs. An `HttpOnly` cookie cannot be read by JavaScript, but the browser still sends the cookie automatically when requests match cookie rules.
 
-Khi vẽ, ghi riêng ba thuộc tính cho mỗi thành phần: origin, site và phạm vi cookie. Đừng gộp tất cả thành một nhãn “cùng domain”.
+When drawing, record three attributes separately for each component: origin, site, and cookie scope. Do not merge them all into a single "same domain" label.
 
-## 4. Xác định vùng tin cậy trước khi vẽ
+## 4. Identifying Trust Zones Before Drawing
 
-Một trust boundary xuất hiện khi dữ liệu hoặc quyền đi qua một vùng có chủ sở hữu, chính sách bảo mật hoặc mức tin cậy khác. Ranh giới có thể nằm giữa browser và server, giữa hai origin, giữa ứng dụng và nhà cung cấp, hoặc giữa dữ liệu đã xác minh và dữ liệu chưa xác minh trong cùng một service.
+A trust boundary appears whenever data or authority crosses a region with a different owner, security policy, or trust level. A boundary can exist between the browser and the server, between two origins, between the application and a provider, or between verified and unverified data within the same service.
 
-Dùng các vùng sau cho bài tập:
+Use the following zones for the exercise:
 
-| Vùng | Thành phần | Điều kiện để tin cậy |
+| Zone | Components | Conditions for Trust |
 |---|---|---|
-| TB-1: Browser runtime | Browser tab/document portal, iframe, service worker, cache và extension | Thiết bị và mọi dữ liệu/request từ client đều không đáng tin cậy; mã trang chạy trong vùng này |
-| TB-2: Portal application tier | Web server và BFF endpoint được công bố dưới portal origin | Tin cậy mã server đã phát hành; vẫn xác minh mọi request, cookie và dữ liệu browser gửi |
-| TB-3: Identity domain | IdP và callback endpoints | Tin issuer đã cấu hình, kiểm tra state/nonce/PKCE và token |
-| TB-4: Internal service zone | Session store, token vault, Orders API và token service | Chỉ service identity được phép; xác minh principal, audience, scope và quyền nghiệp vụ |
-| TB-5: Partner origin | Payments iframe và API của đối tác | Tin theo hợp đồng tích hợp; xác minh message và giao dịch |
-| TB-6: Static delivery | CDN và artifact phát hành | Tin theo quy trình build/sign/release và kiểm soát cache |
-| TB-7: Untrusted content | File upload, ảnh, tài liệu và nội dung do người dùng tạo | Xem là dữ liệu không tin cậy; cách ly origin và xử lý theo loại nội dung |
+| TB-1: Browser runtime | Portal browser tab/document, iframe, service worker, cache, and extension | The device and all client data/requests are untrusted; page code executes in this zone |
+| TB-2: Portal application tier | Web server and BFF endpoints published under the portal origin | Released server code is trusted; still verify every request, cookie, and browser-sent data |
+| TB-3: Identity domain | IdP and callback endpoints | Trust the configured issuer; verify state/nonce/PKCE and tokens |
+| TB-4: Internal service zone | Session store, token vault, Orders API, and token service | Authorized service identities only; verify principal, audience, scope, and business authorization |
+| TB-5: Partner origin | Payments iframe and partner API | Trust per integration contract; verify messages and transactions |
+| TB-6: Static delivery | CDN and release artifacts | Trust based on build/sign/release pipeline and cache controls |
+| TB-7: Untrusted content | Uploaded files, images, documents, and user-generated content | Treat as untrusted data; isolate origin and handle by content type |
 
-Một thành phần có thể nằm trong cùng hạ tầng nhưng vẫn thuộc trust zone khác. Ngược lại, hai hostname khác nhau có thể cùng một tổ chức quản trị nhưng vẫn là hai origin và cần cấu hình CORS/credential riêng. Trust boundary được xác định bởi quyền kiểm soát, dữ liệu và giả định bảo mật; nó không chỉ là đường phân chia mạng.
+A component may reside in the same infrastructure yet still belong to a different trust zone. Conversely, two different hostnames may be administered by the same organization yet remain two separate origins requiring separate CORS/credential configurations. Trust boundaries are determined by control, data, and security assumptions; they are not merely network partition lines.
 
-Phân biệt origin với execution zone: document có origin `https://portal.example.test` được tải về và chạy trên thiết bị trong TB-1; endpoint `/bff/*` có thể cùng origin nhưng mã BFF thực thi phía server trong TB-2. Cùng origin giúp browser áp dụng quy tắc SOP/cookie nhất quán, nhưng không biến browser thành vùng tin cậy của server. Tương tự, site isolation và renderer process sandbox là cơ chế triển khai của browser; không dùng chúng thay cho xác thực, phân quyền hoặc ranh giới dữ liệu ở ứng dụng.
+Distinguish origin from execution zone: a document with origin `https://portal.example.test` is downloaded and executed on the device in TB-1; `/bff/*` endpoints may share the same origin, but BFF code executes server-side in TB-2. Being same-origin lets the browser apply SOP/cookie rules consistently, but it does not turn the browser into a trusted server zone. Similarly, site isolation and renderer process sandboxes are browser implementation mechanisms; do not use them in place of authentication, authorization, or application-level data boundaries.
 
-## 5. Vẽ sơ đồ context cấp hệ thống
+## 5. Drawing the System-Level Context Diagram
 
-Bắt đầu với sơ đồ context, chỉ đặt các actor và hệ thống có tương tác trực tiếp. Đánh dấu trust boundary bằng subgraph hoặc đường viền, không chỉ dùng màu. Mỗi mũi tên cần có tên giao thức hoặc dữ liệu quan trọng.
+Start with a context diagram, placing only actors and systems that interact directly. Mark trust boundaries with subgraphs or borders, not color alone. Every arrow should be labeled with the protocol or key data.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] -->|Điều hướng HTTPS| B[Portal document trong browser]
-    subgraph TB1["TB-1 Browser runtime - không tin cậy"]
+    U[User] -->|HTTPS navigation| B[Portal document in browser]
+    subgraph TB1["TB-1 Browser runtime - untrusted"]
         B
         SW[Service worker]
         EXT[Browser extension]
         CACHE[(Browser cache)]
         B <--> SW
         SW <--> CACHE
-        EXT -.->|Có thể can thiệp theo quyền| B
+        EXT -.->|Can interfere per permissions| B
     end
     subgraph TB2["TB-2 Portal application tier"]
         WEB[Portal web server]
@@ -150,23 +150,23 @@ flowchart LR
     BFF -->|Bearer token / service identity| API
     B -->|Load scripts, CSS, fonts| CDN
     B -->|Embed cross-origin iframe| PAY
-    PAY <-->|postMessage trạng thái giao dịch| B
+    PAY <-->|postMessage transaction status| B
     B -->|Load isolated user content| FILES
 ```
 
-Sơ đồ này là bản đồ hệ thống, chưa phải sơ đồ luồng dữ liệu đầy đủ. Hãy bổ sung các đường phản hồi, các endpoint callback và các dịch vụ thực sự có quyền truy cập dữ liệu. Không nối trực tiếp Browser với Orders API nếu kiến trúc yêu cầu mọi request đi qua BFF.
+This diagram is a system map, not yet a complete data flow diagram. Add return paths, callback endpoints, and services that actually have data access. Do not connect the Browser directly to the Orders API if the architecture requires all requests to go through the BFF.
 
-Đối với một hệ thống lớn, vẽ sơ đồ context trước, sau đó tạo sơ đồ chi tiết cho từng luồng có dữ liệu nhạy cảm. Không nhồi mọi route và mọi header vào một hình khiến người xem không đọc được.
+For a large system, draw the context diagram first, then create detailed diagrams for each flow handling sensitive data. Do not cram every route and header into a single diagram that becomes unreadable.
 
-## 6. Vẽ chi tiết vùng browser và các luồng dữ liệu
+## 6. Detailing the Browser Zone and Data Flows
 
-Trong sơ đồ chi tiết, tách các thành phần bên trong browser: top-level document, iframe, service worker, browser storage, cache và extension. Chúng có quyền và nguồn mã khác nhau. BFF, session store và token vault phải được đặt trong các vùng server tương ứng, kể cả khi BFF dùng cùng hostname với frontend.
+In the detailed diagram, separate the components inside the browser: top-level document, iframe, service worker, browser storage, cache, and extension. They have different privileges and code sources. The BFF, session store, and token vault must be placed in their respective server zones, even when the BFF shares the same hostname as the frontend.
 
 ```mermaid
 flowchart TB
-    subgraph DEVICE["TB-1: Browser trên thiết bị người dùng"]
+    subgraph DEVICE["TB-1: Browser on user device"]
         TOP["Top-level document<br/>portal.example.test"]
-        DOM["DOM và JavaScript context"]
+        DOM["DOM and JavaScript context"]
         SW["Service worker scope /"]
         BCACHE[("HTTP cache / Cache API")]
         EXT["Extension context"]
@@ -174,8 +174,8 @@ flowchart TB
         TOP <--> DOM
         SW <--> BCACHE
         EXT -.->|Content script / extension API| DOM
-        TOP -->|Nhúng frame| IFRAME
-        DOM <-->|postMessage có kiểm tra| IFRAME
+        TOP -->|Embeds frame| IFRAME
+        DOM <-->|Validated postMessage| IFRAME
     end
     subgraph APP["TB-2: Portal application tier"]
         BFF["BFF endpoint"]
@@ -191,77 +191,77 @@ flowchart TB
     subgraph IDENTITY["TB-3: Identity provider"]
         IDP["OIDC authorization server"]
     end
-    DOM -->|Fetch cùng origin + cookie| BFF
+    DOM -->|Same-origin fetch + cookie| BFF
     BFF -->|Authorization Code exchange| IDP
-    TOP <-->|Redirect tới IdP / callback| IDP
-    ORDERS -->|JSON nghiệp vụ| BFF
-    BFF -->|JSON đã kiểm tra quyền và lọc| DOM
+    TOP <-->|Redirect to IdP / callback| IDP
+    ORDERS -->|Business JSON| BFF
+    BFF -->|Authorized and filtered JSON| DOM
 ```
 
-Trên mỗi luồng, ghi tối thiểu:
+On each flow, document at minimum:
 
-- **Source và destination:** thành phần nào khởi tạo, thành phần nào nhận.
-- **Direction:** request, response, redirect, event hay message.
-- **Protocol:** HTTPS, fetch, form submit, cookie, OAuth/OIDC, postMessage hoặc service-to-service.
-- **Credential:** session cookie, CSRF token, authorization code, access token hoặc service identity.
-- **Data classification:** public, internal, personal, sensitive hoặc secret.
-- **Validation:** kiểm tra origin, session, token, schema, quyền hoặc message source ở đâu.
-- **Failure behavior:** từ chối, redirect, fallback, retry hay ghi audit.
+- **Source and destination:** which component initiates, which component receives.
+- **Direction:** request, response, redirect, event, or message.
+- **Protocol:** HTTPS, fetch, form submit, cookie, OAuth/OIDC, postMessage, or service-to-service.
+- **Credential:** session cookie, CSRF token, authorization code, access token, or service identity.
+- **Data classification:** public, internal, personal, sensitive, or secret.
+- **Validation:** where origin, session, token, schema, authorization, or message source is checked.
+- **Failure behavior:** reject, redirect, fallback, retry, or audit log.
 
-Một request từ Browser tới BFF có thể tự động kèm cookie, nhưng browser không tự chứng minh người dùng có quyền trên object ID trong URL. BFF phải xác minh session, lấy principal từ server-side session và kiểm tra quyền đối với object đó. Một request BFF tới Orders API có bearer token vẫn cần audience/scope và authorization theo nghiệp vụ.
+A request from the Browser to the BFF may automatically carry a cookie, but the browser does not prove that the user is authorized for the object ID in the URL. The BFF must verify the session, retrieve the principal from the server-side session, and check authorization for that object. A request from the BFF to the Orders API with a bearer token still requires audience/scope validation and business authorization.
 
-## 7. Đánh dấu credential và dữ liệu nhạy cảm
+## 7. Marking Credentials and Sensitive Data
 
-Dùng ký hiệu thống nhất trong sơ đồ. Ví dụ: `C` cho credential, `S` cho secret, `P` cho personal data, `U` cho untrusted input và `A` cho authorization decision. Đừng đưa giá trị thật của secret vào sơ đồ hoặc tài liệu.
+Use consistent notation across the diagram. For example: `C` for credential, `S` for secret, `P` for personal data, `U` for untrusted input, and `A` for authorization decision. Do not include actual secret values in diagrams or documentation.
 
-| Dữ liệu | Nơi xuất hiện | Nhãn | Quy tắc |
+| Data | Where It Appears | Label | Rule |
 |---|---|---|---|
-| Session cookie | Browser cookie jar → BFF | C | Opaque, Secure, HttpOnly, SameSite phù hợp; không log |
-| CSRF token | Frontend memory → BFF header | C | Gắn với session/giao dịch; không đặt trong URL |
-| Authorization code | IdP redirect → BFF callback | C | Dùng một lần, thời hạn ngắn, không log query |
-| ID token | IdP → BFF token endpoint | C | Xác minh chữ ký, issuer, audience, thời hạn và nonce |
-| Access token | Token vault → Resource API | C | Giữ phía server, audience/scope tối thiểu, không trả về browser |
-| Refresh token | Token vault ↔ IdP | S | Bảo vệ chặt, rotation, xử lý reuse và concurrency |
-| Hồ sơ khách hàng | Orders/Profile API → BFF → Browser | P | Kiểm tra quyền, lọc field, cache policy phù hợp |
-| File upload | Browser → upload endpoint/storage | U | Kiểm tra nội dung, MIME, kích thước và cách ly origin |
-| postMessage payload | Iframe ↔ portal | U | Kiểm tra origin/source/schema và trạng thái giao dịch |
-| Browser telemetry | Browser → telemetry endpoint | U/P | Có thể bị giả mạo; giảm thiểu dữ liệu cá nhân |
+| Session cookie | Browser cookie jar → BFF | C | Opaque, Secure, HttpOnly, appropriate SameSite; do not log |
+| CSRF token | Frontend memory → BFF header | C | Bound to session/transaction; do not place in URL |
+| Authorization code | IdP redirect → BFF callback | C | Single-use, short-lived, do not log query |
+| ID token | IdP → BFF token endpoint | C | Verify signature, issuer, audience, expiration, and nonce |
+| Access token | Token vault → Resource API | C | Keep server-side, minimal audience/scope, do not return to browser |
+| Refresh token | Token vault ↔ IdP | S | Strictly protected, rotation, handle reuse and concurrency |
+| Customer profile | Orders/Profile API → BFF → Browser | P | Check authorization, filter fields, appropriate cache policy |
+| File upload | Browser → upload endpoint/storage | U | Validate content, MIME, size, and isolate origin |
+| postMessage payload | Iframe ↔ portal | U | Validate origin/source/schema and transaction state |
+| Browser telemetry | Browser → telemetry endpoint | U/P | Can be spoofed; minimize personal data |
 
-Đánh dấu nơi dữ liệu được tạo, xác minh, biến đổi, lưu trữ và xóa. Đặc biệt, phân biệt token mà browser nhìn thấy với token chỉ tồn tại phía server. Nếu access token xuất hiện trong DevTools response của portal, sơ đồ BFF hoặc cách triển khai đã có điểm rò rỉ cần điều tra.
+Mark where data is created, verified, transformed, stored, and deleted. In particular, distinguish tokens visible to the browser from tokens that exist only server-side. If an access token appears in the portal's DevTools responses, the BFF diagram or implementation has a leak that needs investigation.
 
-## 8. Phân tích SOP và CORS trên sơ đồ
+## 8. Analyzing SOP and CORS on the Diagram
 
-SOP giới hạn việc đọc dữ liệu giữa origin. CORS là cơ chế server khai báo origin nào được phép đọc response qua browser. Khi vẽ CORS, hãy ghi rõ request nào là simple request, request nào cần preflight, request có credentials hay không và response header được trả từ server nào.
+SOP restricts reading data across origins. CORS is the mechanism by which a server declares which origins are allowed to read responses via the browser. When mapping CORS, specify which requests are simple requests, which require preflight, whether requests carry credentials, and which server returns the response headers.
 
-| Tình huống | Browser có thể gửi request? | JavaScript có thể đọc response? | Điều cần kiểm soát |
+| Scenario | Can Browser Send Request? | Can JavaScript Read Response? | What Needs Control |
 |---|---|---|---|
-| Portal gọi BFF cùng origin | Có | Có, theo quyền của document | Session, CSRF, authorization |
-| Portal gọi API khác origin không có CORS | Một số loại request vẫn gửi được | Bị chặn đọc bởi CORS nếu policy không cho phép | Không dựa CORS để chống CSRF |
-| Portal gọi API khác origin có CORS phù hợp | Có; preflight nếu cần | Có theo policy | Allowlist origin, credentials, method/header |
-| Portal submit form tới origin khác | Có thể | Thông thường script không đọc response cross-origin | CSRF và hành vi nghiệp vụ của endpoint nhận |
-| Portal load ảnh từ CDN | Có | Hiển thị được; đọc pixel qua canvas có điều kiện CORS | Cache, nguồn phát hành và CORS nếu cần canvas |
-| Iframe đối tác | Có thể nhúng nếu policy cho phép | DOM bị SOP cách ly | CSP frame-src/frame-ancestors, sandbox, postMessage |
+| Portal calls same-origin BFF | Yes | Yes, per document privileges | Session, CSRF, authorization |
+| Portal calls cross-origin API without CORS | Some request types can still be sent | Blocked from reading by CORS if policy disallows | Do not rely on CORS to prevent CSRF |
+| Portal calls cross-origin API with appropriate CORS | Yes; preflight if needed | Yes per policy | Origin allowlist, credentials, method/header |
+| Portal submits form to another origin | Possible | Normally script cannot read cross-origin response | CSRF and business behavior of receiving endpoint |
+| Portal loads image from CDN | Yes | Can display; reading pixels via canvas has CORS conditions | Cache, release source, and CORS if canvas is needed |
+| Partner iframe | Can embed if policy allows | DOM isolated by SOP | CSP frame-src/frame-ancestors, sandbox, postMessage |
 
-Nếu browser cần gửi cookie trong CORS request cross-origin, client phải bật credentials và server phải trả origin cụ thể cùng `Access-Control-Allow-Credentials: true`. Không thể dùng `Access-Control-Allow-Origin: *` cho response credentialed. Nếu response thay đổi theo origin được phản chiếu, cần `Vary: Origin` để cache không phục vụ nhầm policy.
+If the browser needs to send cookies in a cross-origin CORS request, the client must enable credentials and the server must return a specific origin along with `Access-Control-Allow-Credentials: true`. `Access-Control-Allow-Origin: *` cannot be used for credentialed responses. If the response varies by reflected origin, `Vary: Origin` is needed so caches do not serve the wrong policy.
 
-CORS không xác minh người dùng có quyền nghiệp vụ. Một origin được phép đọc API vẫn có thể gửi request với dữ liệu không hợp lệ hoặc truy cập object ngoài phạm vi. Server phải xác thực và phân quyền độc lập.
+CORS does not verify that a user has business authorization. An origin permitted to read an API can still send requests with invalid data or access out-of-scope objects. The server must perform authentication and authorization independently.
 
-## 9. Phân tích cookie, SameSite và CSRF
+## 9. Analyzing Cookies, SameSite, and CSRF
 
-Cookie được browser quản lý và tự gửi theo quy tắc domain, path, Secure, SameSite, expiry và context của request. Sơ đồ phải ghi nơi cookie được set, hostname nào nhận cookie, loại request nào mang cookie và server nào kiểm tra session.
+Cookies are managed and automatically sent by the browser based on domain, path, Secure, SameSite, expiry, and request context rules. The diagram must record where cookies are set, which hostnames receive them, which request types carry them, and which server validates the session.
 
-Hãy kiểm tra các trường hợp:
+Check the following cases:
 
-- Cookie host-only cho `portal.example.test` không tự gửi tới `api.example.test`.
-- Cookie có `Domain=example.test` có thể được gửi tới các subdomain phù hợp, làm tăng phạm vi tin cậy.
-- `SameSite=Lax` thường cho phép cookie trong top-level safe navigation cross-site, nhưng hạn chế nhiều request subresource hoặc POST cross-site; cần kiểm thử luồng đăng nhập thật.
-- `SameSite=None` yêu cầu `Secure` và cho phép cookie trong nhiều ngữ cảnh cross-site; phải có CSRF defense tương ứng.
-- `HttpOnly` ngăn JavaScript đọc cookie, nhưng script XSS vẫn có thể gọi BFF bằng cookie tự động được gửi.
-- `Secure` yêu cầu gửi cookie qua HTTPS; không bảo vệ cookie khỏi script chạy trong origin nếu script có thể tạo request HTTPS.
+- A host-only cookie for `portal.example.test` is not automatically sent to `api.example.test`.
+- A cookie with `Domain=example.test` can be sent to matching subdomains, increasing the trust scope.
+- `SameSite=Lax` generally allows cookies on safe top-level cross-site navigations, while restricting many subresource or cross-site POST requests; test the actual login flow.
+- `SameSite=None` requires `Secure` and allows cookies in many cross-site contexts; corresponding CSRF defenses must be in place.
+- `HttpOnly` prevents JavaScript from reading the cookie, but an XSS script can still call the BFF using the automatically sent cookie.
+- `Secure` requires sending the cookie over HTTPS; it does not protect the cookie from scripts running in the origin if those scripts can make HTTPS requests.
 
-Đánh dấu mọi endpoint thay đổi trạng thái như đổi email, tạo đơn, thanh toán, thêm/xóa MFA và logout. Với mỗi endpoint, ghi CSRF control: synchronizer token hoặc double-submit an toàn, kiểm tra Origin, Fetch Metadata và method phù hợp. Không dùng GET cho thao tác thay đổi trạng thái.
+Mark every state-changing endpoint such as changing email, creating orders, paying, adding/removing MFA, and logging out. For each endpoint, document the CSRF controls: synchronizer token or secure double-submit, Origin check, Fetch Metadata, and appropriate HTTP method. Do not use GET for state-changing operations.
 
-Sơ đồ ví dụ cho request thay đổi email:
+Example diagram/request for an email change request:
 
 ```http
 POST /bff/profile/email HTTP/1.1
@@ -274,22 +274,22 @@ X-CSRF-Token: <session-bound-token>
 {"email":"new@example.test"}
 ```
 
-Trong sơ đồ, cookie là credential do browser tự gửi; CSRF token là bằng chứng bổ sung mà frontend gửi rõ ràng; BFF kiểm tra cả hai cùng quyền thay đổi email. CORS không thay thế bước kiểm tra này.
+In the diagram, the cookie is a credential automatically sent by the browser; the CSRF token is additional proof explicitly sent by the frontend; the BFF checks both along with permission to change the email. CORS does not replace this check.
 
-## 10. Vẽ iframe, sandbox và postMessage
+## 10. Drawing Iframes, Sandbox, and postMessage
 
-Iframe tạo một browsing context riêng. Nếu iframe có origin khác, SOP ngăn parent đọc trực tiếp DOM của frame và ngược lại. Ứng dụng thường cần trao đổi một số trạng thái qua `postMessage`, vì vậy phải thiết kế hợp đồng message thay vì mở quyền DOM.
+An iframe creates a separate browsing context. If the iframe has a different origin, SOP prevents the parent from directly reading the frame's DOM and vice versa. Applications often need to exchange some state via `postMessage`, so a message contract must be designed instead of opening DOM access.
 
-Khi nhúng Payments iframe:
+When embedding the Payments iframe:
 
-- `frame-src` trong CSP của portal quy định nguồn frame mà portal được phép tải.
-- `frame-ancestors` trong CSP của trang thanh toán quy định origin nào được phép nhúng trang đó.
-- `X-Frame-Options` có thể hỗ trợ một số trình duyệt cũ; CSP `frame-ancestors` là cơ chế hiện đại linh hoạt hơn.
-- Thuộc tính `sandbox` trên iframe giới hạn tính năng của nội dung được nhúng. Chỉ cấp token như `allow-scripts`, `allow-forms` hoặc `allow-same-origin` khi luồng thực sự cần.
-- Không ghép `allow-scripts` và `allow-same-origin` cho nội dung cùng origin với parent nếu điều đó làm nội dung có thể thoát khỏi mục đích sandbox.
-- Không tin dữ liệu message chỉ vì nó đến từ iframe đã được nhúng; kiểm tra `event.origin`, `event.source`, schema, kích thước và trạng thái giao dịch.
+- `frame-src` in the portal's CSP specifies which frame sources the portal is allowed to load.
+- `frame-ancestors` in the payment page's CSP specifies which origins are allowed to embed that page.
+- `X-Frame-Options` can support some older browsers; CSP `frame-ancestors` is the more flexible modern mechanism.
+- The `sandbox` attribute on the iframe restricts capabilities of the embedded content. Grant tokens such as `allow-scripts`, `allow-forms`, or `allow-same-origin` only when the flow truly needs them.
+- Do not combine `allow-scripts` and `allow-same-origin` for content sharing the parent's origin if doing so lets the content escape the sandbox's purpose.
+- Do not trust message data just because it came from an embedded iframe; verify `event.origin`, `event.source`, schema, size, and transaction state.
 
-Ví dụ gửi message an toàn theo origin dự kiến:
+Example of sending messages safely to an expected origin:
 
 ```javascript
 const paymentFrame = document.querySelector("#payment-frame");
@@ -315,139 +315,139 @@ window.addEventListener("message", (event) => {
   if (typeof message.transactionRef !== "string") return;
   if (message.transactionRef !== serverIssuedTransactionRef) return;
 
-  // Kiểm tra schema và trạng thái nghiệp vụ trước khi cập nhật UI.
+  // Validate schema and business state before updating the UI.
 });
 ```
 
-`targetOrigin` nên là origin chính xác, không dùng wildcard cho frame có origin thông thường. Phía nhận cần xác minh cả `origin` lẫn `source`, sau đó kiểm tra schema và transaction reference. Message từ iframe chỉ là tín hiệu; trạng thái thanh toán cuối cùng phải được xác minh qua server-to-server hoặc API có thẩm quyền. Không hoàn tất đơn hàng chỉ vì frame gửi message “success”.
+`targetOrigin` should be an exact origin; do not use a wildcard for frames with normal origins. The receiver must verify both `origin` and `source`, then validate the schema and transaction reference. Messages from the iframe are only signals; the final payment status must be verified via server-to-server communication or an authoritative API. Never finalize an order simply because the frame sent a "success" message.
 
-Với iframe sandbox có opaque origin, `event.origin` có thể là chuỗi `null`. Khi đó không thể xác thực bằng cách so sánh với hostname thông thường. Nếu bắt buộc giao tiếp, thiết kế handshake bằng capability ngẫu nhiên có thời hạn, kiểm tra `event.source`, ràng buộc channel và giảm quyền message. Tránh dùng `postMessage(..., "*")` như cách sửa lỗi tiện lợi.
+For a sandboxed iframe with an opaque origin, `event.origin` may be the string `null`. In that case, you cannot authenticate it by comparing against a normal hostname. If communication is unavoidable, design a handshake using a short-lived random capability, verify `event.source`, bind the channel, and minimize message privileges. Avoid using `postMessage(..., "*")` as a convenient workaround.
 
-## 11. Service worker, cache và extension trong trust model
+## 11. Service Workers, Cache, and Extensions in the Trust Model
 
-Service worker chạy trong origin của ứng dụng và có thể kiểm soát request trong scope đã đăng ký. Nó có thể phục vụ cache offline, xử lý fetch event và ảnh hưởng dữ liệu browser nhận được. Vì vậy, service worker là một thành phần có quyền đáng kể trong sơ đồ. Ghi rõ script URL, scope, quy trình update và loại response được cache.
+A service worker runs in the application's origin and can control requests within its registered scope. It can serve offline cache, handle fetch events, and affect the data the browser receives. Therefore, the service worker is a privileged component in the diagram. Document its script URL, scope, update process, and types of cached responses.
 
-Không cache response chứa session, token hoặc dữ liệu cá nhân nếu không có chiến lược phân tách theo người dùng và xóa khi logout. Cache API có thể tồn tại qua lần tải trang và chuyển tài khoản. Nếu ứng dụng hỗ trợ nhiều tài khoản trên cùng profile, phải kiểm tra cache key và purge behavior. Service worker không nên nhận lệnh từ message không xác thực để truy cập URL hoặc dữ liệu tùy ý.
+Do not cache responses containing sessions, tokens, or personal data without a per-user partitioning strategy and logout cleanup. The Cache API can persist across page loads and account switches. If the application supports multiple accounts on the same profile, inspect cache keys and purge behavior. The service worker should not accept commands from unauthenticated messages to fetch arbitrary URLs or data.
 
-Browser extension có thể có content script chạy trong isolated world nhưng vẫn tương tác với DOM trang. Extension có quyền rộng có thể đọc nội dung hiển thị, sửa DOM hoặc quan sát request theo quyền đã cấp. Portal không thể coi extension là mã do mình kiểm soát. Khi điều tra, ghi nhận extension là một actor riêng; không đặt extension vào trust zone của ứng dụng chỉ vì nó chạy trong cùng browser.
+A browser extension may have content scripts running in an isolated world while still interacting with the page DOM. An extension with broad permissions can read visible content, modify the DOM, or observe requests according to granted permissions. The portal cannot treat an extension as code under its own control. During investigations, record extensions as a separate actor; do not place extensions in the application's trust zone merely because they run in the same browser.
 
-Tài nguyên CDN cũng cần ranh giới rõ. Script được tải từ CDN và thực thi trong document có thể chạy với quyền của origin document. Việc script nằm ở hostname CDN không có nghĩa script bị giới hạn trong origin CDN. Kiểm soát pipeline phát hành, CSP, Subresource Integrity khi phù hợp và quyền quản trị CDN. Không phục vụ HTML/SVG/file upload không tin cậy trên cùng origin có cookie và quyền như portal.
+CDN resources also require clear boundaries. Scripts loaded from a CDN and executed in a document run with the privileges of the document's origin. Hosting a script on a CDN hostname does not mean the script is confined to the CDN origin. Control the release pipeline, CSP, Subresource Integrity where appropriate, and CDN administration permissions. Do not serve untrusted HTML/SVG/uploaded files on the same origin that holds portal cookies and privileges.
 
-## 12. Phân tích threat trên từng trust boundary
+## 12. Threat Analysis Across Each Trust Boundary
 
-Sau khi vẽ sơ đồ, liệt kê mối đe dọa theo luồng. Dùng STRIDE hoặc một phương pháp threat modeling khác để tránh bỏ sót. Bảng dưới đây là mẫu khởi đầu.
+After drawing the diagram, list threats per flow. Use STRIDE or another threat modeling methodology to avoid omissions. The table below is a starting template.
 
-| Ranh giới/luồng | Mối đe dọa | Tác động | Kiểm soát cần thể hiện |
+| Boundary/Flow | Threat | Impact | Controls to Represent |
 |---|---|---|---|
-| Browser → Portal | XSS hoặc input tampering | Script chạy trong origin portal, gọi BFF dưới session hiện tại | Output encoding, sanitization, CSP, Trusted Types, authorization server-side |
-| Browser → BFF bằng cookie | CSRF | Request thay đổi trạng thái ngoài ý muốn | SameSite, CSRF token, Origin/Fetch Metadata, method đúng |
-| Portal → IdP → callback | Login CSRF, code injection hoặc callback mix-up | Gắn nhầm phiên với tài khoản hoặc giao dịch khác | State, nonce, PKCE, issuer/redirect URI allowlist, code one-time |
-| BFF → Orders API | Confused deputy hoặc over-privileged token | Đọc/sửa dữ liệu vượt quyền người dùng | Audience/scope tối thiểu, principal delegation, object-level authorization |
-| Portal ↔ Payments iframe | Message spoofing hoặc clickjacking | Giả trạng thái thanh toán hoặc lừa người dùng thao tác | Origin/source/schema check, frame policy, xác minh trạng thái qua server |
-| Browser → CDN | Script supply-chain compromise | Mã bên thứ ba chạy trong portal origin | CSP, SRI, quản trị release/CDN, dependency review |
-| Browser → Upload storage | Stored XSS hoặc content sniffing | File được mở như nội dung chủ động trong portal origin | Origin riêng, MIME chính xác, nosniff, attachment/sandbox |
-| Service worker → Cache | Cache poisoning hoặc dữ liệu chéo tài khoản | Trả response cũ hoặc dữ liệu người khác | Cache allowlist, cache key, purge, update integrity |
-| Extension → DOM | Đọc hoặc sửa dữ liệu trang | Rò rỉ dữ liệu qua extension độc hại | Giảm dữ liệu hiển thị, cảnh báo thiết bị không quản lý, kiểm tra extension trong IR |
-| BFF → Upstream URL | SSRF | BFF truy cập metadata, localhost hoặc mạng nội bộ | Upstream allowlist, DNS/IP validation, redirect control, timeout |
+| Browser → Portal | XSS or input tampering | Script runs in portal origin, calling BFF under current session | Output encoding, sanitization, CSP, Trusted Types, server-side authorization |
+| Browser → BFF with cookie | CSRF | Unintended state-changing request | SameSite, CSRF token, Origin/Fetch Metadata, proper HTTP method |
+| Portal → IdP → callback | Login CSRF, code injection, or callback mix-up | Session bound to wrong account or transaction | State, nonce, PKCE, issuer/redirect URI allowlist, one-time code |
+| BFF → Orders API | Confused deputy or over-privileged token | Reading/modifying data beyond user permissions | Minimal audience/scope, principal delegation, object-level authorization |
+| Portal ↔ Payments iframe | Message spoofing or clickjacking | Spoofed payment status or tricking user actions | Origin/source/schema check, frame policy, server-side status verification |
+| Browser → CDN | Script supply-chain compromise | Third-party code runs in portal origin | CSP, SRI, release/CDN governance, dependency review |
+| Browser → Upload storage | Stored XSS or content sniffing | File opened as active content in portal origin | Separate origin, accurate MIME, nosniff, attachment/sandbox |
+| Service worker → Cache | Cache poisoning or cross-account data | Serving stale responses or another user's data | Cache allowlist, cache key, purge, update integrity |
+| Extension → DOM | Reading or modifying page data | Data leakage via malicious extension | Minimize displayed data, warn on unmanaged devices, check extensions in IR |
+| BFF → Upstream URL | SSRF | BFF accesses metadata, localhost, or internal network | Upstream allowlist, DNS/IP validation, redirect control, timeout |
 
-Với mỗi mối đe dọa, ghi thêm owner, khả năng khai thác, mức ảnh hưởng, control hiện có, bằng chứng kiểm thử và hành động còn thiếu. Không đánh giá rủi ro chỉ dựa trên tên control. Ví dụ, có CSP header chưa chứng minh CSP đủ chặt; có CSRF token chưa chứng minh mọi endpoint thay đổi trạng thái đều kiểm tra token.
+For each threat, also record the owner, exploitability, impact level, existing controls, test evidence, and missing actions. Do not assess risk based solely on the name of a control. For instance, having a CSP header does not prove the CSP is strict enough; having a CSRF token does not prove every state-changing endpoint checks it.
 
-## 13. Quy trình thực hành: vẽ từ hệ thống đến luồng chi tiết
+## 13. Practical Workflow: Drawing from System Level to Detailed Flows
 
-Thực hiện theo các bước sau. Mỗi bước tạo ra một phần của deliverable.
+Follow these steps. Each step produces a portion of the deliverable.
 
-### Bước 1: Kiểm kê actor và tài sản
+### Step 1: Inventory Actors and Assets
 
-Liệt kê người dùng, browser, extension, portal frontend, BFF, IdP, session store, token vault, API, CDN, iframe đối tác, upload storage và telemetry. Ghi owner, hostname, môi trường, dữ liệu sở hữu và quyền truy cập. Tách actor bên ngoài khỏi service do tổ chức quản lý.
+List users, browsers, extensions, portal frontend, BFF, IdP, session store, token vault, APIs, CDN, partner iframes, upload storage, and telemetry. Record the owner, hostname, environment, owned data, and access permissions. Separate external actors from services managed by the organization.
 
-### Bước 2: Liệt kê dữ liệu và credential
+### Step 2: List Data and Credentials
 
-Lập danh sách session cookie, CSRF token, authorization code, ID/access/refresh token, dữ liệu cá nhân, file upload và message giữa iframe. Với từng loại, ghi nguồn tạo, nơi lưu, nơi truyền, thời hạn, ai có thể đọc và cách xóa.
+Compile a list of session cookies, CSRF tokens, authorization codes, ID/access/refresh tokens, personal data, uploaded files, and inter-iframe messages. For each type, record creation source, storage location, transmission path, lifetime, who can read it, and how it is deleted.
 
-### Bước 3: Ghi origin và cookie scope
+### Step 3: Record Origin and Cookie Scope
 
-Với từng document hoặc endpoint browser truy cập, ghi scheme, host, port. Xác định site, cookie host-only hay Domain cookie, SameSite, Secure, HttpOnly, Path và thời hạn. Ghi rõ CORS policy nếu browser cần đọc response cross-origin.
+For each document or endpoint accessed by the browser, record the scheme, host, and port. Identify the site, whether cookies are host-only or Domain cookies, SameSite, Secure, HttpOnly, Path, and expiration. Specify the CORS policy if the browser needs to read cross-origin responses.
 
-### Bước 4: Vẽ trust zone
+### Step 4: Draw Trust Zones
 
-Đặt các thành phần vào vùng theo quyền kiểm soát và giả định bảo mật. Tạo đường ranh giới tại browser/server, portal/IdP, portal/partner, portal/CDN và trusted/untrusted content. Đừng đặt các hệ thống chỉ vì cùng subnet vào chung một vùng nếu chúng có owner hoặc quyền khác nhau.
+Place components into zones based on control and security assumptions. Draw boundaries at browser/server, portal/IdP, portal/partner, portal/CDN, and trusted/untrusted content. Do not group systems into the same zone merely because they share a subnet if they have different owners or privileges.
 
-### Bước 5: Vẽ luồng và đánh nhãn
+### Step 5: Draw Flows and Add Labels
 
-Vẽ request, response, redirect, event và message theo hướng thực tế. Mỗi đường ghi giao thức, credential, loại dữ liệu và kiểm tra ở destination. Dùng đường liền cho request/response, đường nét đứt cho event hoặc luồng tùy chọn; thêm legend để người xem hiểu ký hiệu.
+Draw requests, responses, redirects, events, and messages in their actual directions. On each line, note the protocol, credentials, data type, and validation at the destination. Use solid lines for requests/responses and dashed lines for events or optional flows; add a legend so readers understand the notation.
 
-### Bước 6: Đặt điểm kiểm soát
+### Step 6: Place Control Points
 
-Gắn kiểm tra xác thực, phân quyền, CSRF, CORS, CSP, sandbox, token validation, schema validation, rate limit, logging và cache policy vào đúng thành phần thực thi. Nếu control nằm ở reverse proxy hoặc CDN, thể hiện rõ vị trí đó.
+Attach authentication, authorization, CSRF, CORS, CSP, sandbox, token validation, schema validation, rate limiting, logging, and cache policy checks to the exact component enforcing them. If a control sits at a reverse proxy or CDN, show that location explicitly.
 
-### Bước 7: Tạo threat list và test
+### Step 7: Create Threat List and Tests
 
-Đi qua từng trust boundary, đặt câu hỏi: dữ liệu có thể bị giả mạo không, có thể bị đọc bởi bên khác không, credential có tự gửi không, redirect có đổi host không, message có thể giả mạo không, cache có thể dùng chéo session không? Chuyển mỗi câu trả lời rủi ro thành test case.
+Walk through every trust boundary and ask: can data be spoofed, can it be read by another party, are credentials sent automatically, can redirects change the host, can messages be forged, can cache be reused across sessions? Convert every identified risk into a test case.
 
-### Bước 8: Review với owner
+### Step 8: Review with Owners
 
-Nhờ owner của frontend, identity, API, CDN, security và đối tác xác nhận sơ đồ. Ghi ngày xác minh, phiên bản kiến trúc và các giả định chưa được kiểm chứng. Sơ đồ trust boundary cần được cập nhật khi thêm origin, iframe, CDN, service worker, endpoint hoặc loại credential mới.
+Have the owners of frontend, identity, API, CDN, security, and partners confirm the diagram. Record the verification date, architecture version, and unverified assumptions. Trust boundary diagrams must be updated whenever a new origin, iframe, CDN, service worker, endpoint, or credential type is added.
 
-## 14. Bộ câu hỏi review sơ đồ
+## 14. Diagram Review Questions
 
-Dùng các câu hỏi sau khi review:
+Use the following questions during review:
 
-**Browser và origin**
+**Browser and origin**
 
-- Có ghi scheme, host và port cho mọi origin không?
-- Có nhầm “cùng site” với “cùng origin” không?
-- Có thành phần browser nào bị bỏ sót như iframe, worker, cache hoặc extension không?
-- Có nội dung không tin cậy được phục vụ dưới origin portal không?
+- Are scheme, host, and port recorded for every origin?
+- Is "same site" confused with "same origin"?
+- Are any browser components omitted, such as iframes, workers, cache, or extensions?
+- Is any untrusted content served under the portal origin?
 
-**Cookie và session**
+**Cookies and sessions**
 
-- Cookie nào được browser tự động gửi? Tới hostname nào?
-- Cookie có Domain rộng hoặc subdomain không được quản lý không?
-- Session ID có được rotate sau đăng nhập, MFA hoặc nâng quyền không?
-- Logout có thu hồi session phía server hay chỉ xóa cookie?
+- Which cookies are automatically sent by the browser? To which hostnames?
+- Does any cookie have a broad Domain or unmanaged subdomains?
+- Is the session ID rotated after login, MFA, or privilege elevation?
+- Does logout revoke the session server-side or only delete the cookie?
 
-**CORS và CSRF**
+**CORS and CSRF**
 
-- Endpoint cross-origin nào cần CORS và tại sao?
-- Credentialed CORS có allowlist origin cụ thể không?
-- Endpoint thay đổi trạng thái có CSRF protection không?
-- Có endpoint nào dùng GET để thay đổi dữ liệu không?
+- Which cross-origin endpoints require CORS and why?
+- Does credentialed CORS use a specific origin allowlist?
+- Do state-changing endpoints have CSRF protection?
+- Are any endpoints using GET to modify data?
 
-**Iframe và message**
+**Iframes and messages**
 
-- Origin nào được phép nhúng trang portal? Portal được phép nhúng origin nào?
-- Iframe có sandbox và allow permissions tối thiểu không?
-- postMessage có targetOrigin cụ thể, kiểm tra origin/source và schema không?
-- Trạng thái thanh toán có được xác minh qua server không?
+- Which origins are allowed to embed portal pages? Which origins is the portal allowed to embed?
+- Do iframes have minimal sandbox and allow permissions?
+- Does `postMessage` specify a concrete `targetOrigin`, verify origin/source, and validate schema?
+- Is payment status verified server-side?
 
-**BFF và API**
+**BFF and API**
 
-- Browser có bao giờ nhìn thấy access token hoặc refresh token không?
-- BFF có thể bị điều khiển gọi URL tùy ý không?
-- Resource API có kiểm tra audience, scope và quyền object-level không?
-- Response có chứa dữ liệu hoặc header nội bộ không cần thiết không?
+- Does the browser ever see access tokens or refresh tokens?
+- Can the BFF be steered to call arbitrary URLs?
+- Does the Resource API verify audience, scope, and object-level permissions?
+- Do responses contain unnecessary internal data or headers?
 
-**CDN, file và telemetry**
+**CDN, files, and telemetry**
 
-- Script CDN có chạy với quyền của portal document không?
-- Upload có được tách origin hoặc phục vụ dưới dạng attachment không?
-- Cache có thể trả dữ liệu của session cũ hoặc người dùng khác không?
-- Telemetry client có bị xem là dữ liệu không tin cậy không?
+- Do CDN scripts run with the privileges of the portal document?
+- Are uploads isolated to a separate origin or served as attachments?
+- Could caches return data from an old session or another user?
+- Is client telemetry treated as untrusted data?
 
-## 15. Kiểm chứng bằng DevTools và HTTP client
+## 15. Verification Using DevTools and HTTP Clients
 
-Sơ đồ cần được đối chiếu với hành vi thật. Trong DevTools:
+The diagram must be verified against actual behavior. In DevTools:
 
-1. Mở tab Network, bật Preserve log và kiểm tra redirect chain đăng nhập.
-2. Xem response callback và xác minh cookie phiên được set với đúng thuộc tính.
-3. Kiểm tra request browser → BFF có cookie, CSRF header và Origin như thiết kế.
-4. Kiểm tra response headers: CSP, HSTS, Referrer-Policy, Permissions-Policy, nosniff, cache directives và CORS.
-5. Mở Application/Storage để xem cookie, service worker registration và Cache Storage; không sao chép secret vào tài liệu.
-6. Kiểm tra frame tree, origin của iframe và message listener trong Sources.
-7. Kiểm tra console để phát hiện CSP violation, CORS failure, mixed content và lỗi postMessage.
-8. Dùng Network Initiator để xác định script hoặc frame nào tạo request.
+1. Open the Network tab, enable Preserve log, and inspect the login redirect chain.
+2. Inspect the callback response and verify the session cookie is set with the right attributes.
+3. Verify browser → BFF requests carry the cookie, CSRF header, and Origin as designed.
+4. Check response headers: CSP, HSTS, Referrer-Policy, Permissions-Policy, nosniff, cache directives, and CORS.
+5. Open Application/Storage to inspect cookies, service worker registrations, and Cache Storage; do not copy secrets into documentation.
+6. Inspect the frame tree, iframe origins, and message listeners in Sources.
+7. Check the console for CSP violations, CORS failures, mixed content, and postMessage errors.
+8. Use Network Initiator to determine which script or frame initiated a request.
 
-Có thể dùng curl để kiểm tra header của portal và route đại diện:
+You can use curl to inspect headers on the portal and representative routes:
 
 ```bash
 curl -sS -D - -o /dev/null https://portal.example.test/
@@ -455,86 +455,86 @@ curl -sS -D - -o /dev/null https://portal.example.test/bff/api/profile
 curl -sS -D - -o /dev/null https://portal.example.test/oauth/callback
 ```
 
-Các request trên là ví dụ kiểm tra header. Callback thật thường yêu cầu state/code hợp lệ; gọi trực tiếp bằng curl có thể trả lỗi và không chứng minh toàn bộ OAuth flow. Dùng browser test hoặc test harness có IdP giả lập để xác minh redirect, state, nonce, PKCE và cookie.
+The requests above are header-checking examples. Real callbacks typically require a valid state/code; calling them directly with curl may return errors and does not prove the entire OAuth flow. Use browser tests or a test harness with a mock IdP to verify redirects, state, nonce, PKCE, and cookies.
 
-Không dùng `curl -k` để kết luận TLS an toàn. Không đưa cookie thật, bearer token, authorization code hoặc CSRF token vào command history, screenshot hay ticket. Khi cần kiểm tra request có cookie, dùng test account và credential tạm thời trong môi trường kiểm thử; xóa dữ liệu sau khi hoàn thành.
+Do not use `curl -k` to conclude TLS is secure. Never put real cookies, bearer tokens, authorization codes, or CSRF tokens into command history, screenshots, or tickets. When testing requests with cookies, use test accounts and temporary credentials in a test environment; clean up the data afterward.
 
-## 16. Ma trận kiểm thử theo trust boundary
+## 16. Trust Boundary Test Matrix
 
-| ID | Kiểm thử | Kết quả mong đợi |
+| ID | Test | Expected Result |
 |---|---|---|
-| TB-01 | Thử đọc DOM của iframe cross-origin từ portal | SOP ngăn truy cập trực tiếp |
-| TB-02 | Fetch cross-origin không có CORS allowlist | JavaScript không đọc được response |
-| TB-03 | Gửi request thay đổi trạng thái cross-site bằng cookie | BFF từ chối khi thiếu CSRF proof hoặc Origin không hợp lệ |
-| TB-04 | Thử cookie portal từ subdomain khác | Host-only/`__Host-` cookie không bị gửi tới subdomain |
-| TB-05 | Đọc session cookie từ JavaScript | Không đọc được khi cookie là HttpOnly |
-| TB-06 | Chèn message từ origin không phải payment partner | Listener từ chối |
-| TB-07 | Gửi message đúng origin nhưng sai schema/transaction | Listener từ chối |
-| TB-08 | Nhúng portal vào origin không được phép | `frame-ancestors` chặn |
-| TB-09 | Tải script ngoài CSP allowlist | Browser chặn và ghi violation |
-| TB-10 | Truy cập file upload HTML/SVG từ portal origin | File được cách ly hoặc phục vụ theo chính sách an toàn |
-| TB-11 | Dùng service worker cache sau khi logout/đổi user | Không trả dữ liệu của session trước |
-| TB-12 | Gửi URL metadata hoặc localhost tới BFF proxy | BFF từ chối và không tạo outbound connection |
-| TB-13 | Gửi userId/tenantId của người khác tới BFF | Authorization từ chối |
-| TB-14 | Upstream redirect tới host ngoài allowlist | BFF không theo redirect |
-| TB-15 | Kiểm tra log và telemetry | Không có token, cookie, code hoặc dữ liệu nhạy cảm ngoài allowlist |
-| TB-16 | Kiểm tra header trên redirect và response lỗi | Header cần thiết vẫn có mặt theo policy |
+| TB-01 | Attempt to read cross-origin iframe DOM from portal | SOP prevents direct access |
+| TB-02 | Cross-origin fetch without CORS allowlist | JavaScript cannot read the response |
+| TB-03 | Send cross-site state-changing request with cookie | BFF rejects when CSRF proof is missing or Origin is invalid |
+| TB-04 | Test portal cookie from another subdomain | Host-only/`__Host-` cookie is not sent to subdomains |
+| TB-05 | Read session cookie from JavaScript | Cannot read when cookie is HttpOnly |
+| TB-06 | Inject message from non-payment-partner origin | Listener rejects |
+| TB-07 | Send message with valid origin but invalid schema/transaction | Listener rejects |
+| TB-08 | Embed portal in a disallowed origin | `frame-ancestors` blocks |
+| TB-09 | Load script outside CSP allowlist | Browser blocks and logs violation |
+| TB-10 | Access HTML/SVG uploaded file from portal origin | File is isolated or served under safe policy |
+| TB-11 | Use service worker cache after logout/user switch | Does not return data from the previous session |
+| TB-12 | Send metadata or localhost URL to BFF proxy | BFF rejects and makes no outbound connection |
+| TB-13 | Send another user's userId/tenantId to BFF | Authorization rejects |
+| TB-14 | Upstream redirects to host outside allowlist | BFF does not follow redirect |
+| TB-15 | Inspect logs and telemetry | No tokens, cookies, codes, or sensitive data outside allowlist |
+| TB-16 | Check headers on redirects and error responses | Required headers remain present per policy |
 
-Ghi lại browser/version, môi trường, request ID, bước tái hiện, kết quả mong đợi, kết quả thực tế và bằng chứng đã loại bỏ dữ liệu nhạy cảm. Nếu một test không thể thực hiện do thiếu quyền hoặc môi trường, ghi rõ chưa xác minh thay vì đánh dấu PASS.
+Record the browser/version, environment, request ID, reproduction steps, expected result, actual result, and redacted evidence. If a test cannot be executed due to missing permissions or environment constraints, explicitly mark it as unverified rather than marking PASS.
 
-## 17. Các lỗi khi vẽ trust boundary
+## 17. Common Mistakes When Drawing Trust Boundaries
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 |---|---|---|
-| Vẽ một hộp “Browser” duy nhất | Bỏ sót iframe, service worker, cache và extension | Tách các browsing context và thành phần có quyền riêng |
-| Coi mọi subdomain là cùng origin | Origin phụ thuộc scheme, host và port | Ghi origin tuple và site riêng |
-| Coi CORS là xác thực hoặc CSRF protection | CORS kiểm soát việc đọc response cross-origin | Xác thực, phân quyền và CSRF ở server |
-| Cho rằng HttpOnly ngăn XSS | Script vẫn có thể gọi endpoint bằng cookie tự động gửi | Phòng XSS và giới hạn quyền endpoint |
-| Tin message từ iframe vì đã nhúng frame | Message có thể giả mạo hoặc sai giao dịch | Kiểm tra origin, source, schema và xác minh qua server |
-| Coi script CDN là mã ngoài origin | Script chạy trong quyền của document đã tải nó | Kiểm soát pipeline, CSP, SRI và quyền CDN |
-| Đặt file upload cùng origin portal | HTML/SVG chủ động có thể chạy trong vùng tin cậy portal | Tách site/origin và dùng MIME/attachment/sandbox |
-| Bỏ qua service worker | Worker có thể intercept và cache request trong scope | Đưa worker, scope và cache vào sơ đồ |
-| Chỉ vẽ luồng request | Không thấy dữ liệu trả về, redirect và side effect | Vẽ cả request, response, callback và event |
-| Không đánh dấu credential | Không biết token/cookie được tạo, lưu và truyền ở đâu | Đánh dấu loại credential và điểm xác minh |
-| Vẽ control ở sai lớp | Không xác định được ai thực thi chính sách | Đặt control tại browser, BFF, proxy, IdP hoặc API đúng nơi |
+| Drawing a single "Browser" box | Omits iframes, service workers, cache, and extensions | Separate browsing contexts and components with distinct privileges |
+| Treating all subdomains as same-origin | Origin depends on scheme, host, and port | Record origin tuples and sites separately |
+| Treating CORS as authentication or CSRF protection | CORS controls cross-origin response reading | Enforce authentication, authorization, and CSRF on the server |
+| Assuming HttpOnly prevents XSS | Scripts can still call endpoints using automatically sent cookies | Prevent XSS and limit endpoint privileges |
+| Trusting messages from an iframe just because it is embedded | Messages can be spoofed or belong to the wrong transaction | Verify origin, source, schema, and verify server-side |
+| Treating CDN scripts as outside the origin | Scripts execute with the privileges of the loading document's origin | Control pipeline, CSP, SRI, and CDN permissions |
+| Placing file uploads on the portal origin | Active HTML/SVG can execute inside the portal trust zone | Separate site/origin and use MIME/attachment/sandbox |
+| Ignoring service workers | Workers can intercept and cache requests within scope | Include workers, scope, and cache in the diagram |
+| Drawing only request flows | Misses returned data, redirects, and side effects | Draw requests, responses, callbacks, and events |
+| Not marking credentials | Unclear where tokens/cookies are created, stored, and transmitted | Mark credential types and verification points |
+| Placing controls at the wrong layer | Unclear who enforces the policy | Place controls accurately at browser, BFF, proxy, IdP, or API |
 
-## 18. Deliverable và tiêu chí hoàn thành
+## 18. Deliverables and Completion Criteria
 
-Một bài vẽ hoàn chỉnh cần có:
+A complete diagramming deliverable should include:
 
-1. Sơ đồ context toàn hệ thống với actor, origin và trust zone.
-2. Sơ đồ chi tiết browser có top-level document, iframe, service worker, cache và extension.
-3. Bảng origin/site/cookie scope cho các thành phần browser truy cập.
-4. Danh sách luồng dữ liệu và credential kèm classification.
-5. Bảng threat/control cho từng trust boundary.
-6. Ma trận kiểm thử có kết quả và bằng chứng.
-7. Danh sách giả định, điểm chưa xác minh, owner và ngày review.
+1. A system-wide context diagram with actors, origins, and trust zones.
+2. A detailed browser diagram showing top-level document, iframes, service worker, cache, and extensions.
+3. An origin/site/cookie scope table for components accessed by the browser.
+4. A list of data and credential flows with classifications.
+5. A threat/control table for each trust boundary.
+6. A test matrix with results and evidence.
+7. A list of assumptions, unverified items, owners, and review dates.
 
-Có thể dùng thang điểm sau để tự đánh giá:
+You can use the following rubric for self-evaluation:
 
-| Tiêu chí | Điểm |
+| Criterion | Points |
 |---|---:|
-| Actor, origin và trust zone được nhận diện đúng | 20 |
-| Luồng request/response/redirect/message có hướng và giao thức | 20 |
-| Cookie, token, dữ liệu nhạy cảm và điểm xác minh được đánh dấu | 20 |
-| Threat và control gắn đúng trust boundary | 20 |
-| Test case có kết quả, bằng chứng và trạng thái xác minh | 15 |
-| Sơ đồ có legend, owner, version và ngày review | 5 |
-| **Tổng** | **100** |
+| Actors, origins, and trust zones are correctly identified | 20 |
+| Request/response/redirect/message flows include direction and protocol | 20 |
+| Cookies, tokens, sensitive data, and verification points are marked | 20 |
+| Threats and controls are mapped to the right trust boundaries | 20 |
+| Test cases include results, evidence, and verification status | 15 |
+| Diagram includes legend, owner, version, and review date | 5 |
+| **Total** | **100** |
 
-Một sơ đồ đạt yêu cầu phải cho reviewer xác định được nơi credential đi qua, nơi dữ liệu chưa tin cậy được xử lý, ai có quyền quyết định và test nào chứng minh control hoạt động. Nếu chỉ có các hộp “frontend”, “backend” và “database” mà không thể trả lời các câu hỏi này, sơ đồ chưa đủ chi tiết để dùng cho threat modeling.
+A passing diagram must enable a reviewer to trace where credentials travel, where untrusted data is processed, who holds decision authority, and which tests prove controls work. If it only contains "frontend", "backend", and "database" boxes that cannot answer these questions, the diagram is not detailed enough for threat modeling.
 
-## 19. Checklist cuối bài
+## 19. Final Checklist
 
-- [ ] Đã liệt kê actor, browser context, service, third-party và dữ liệu không tin cậy.
-- [ ] Đã ghi scheme, host, port, site và cookie scope riêng cho từng origin.
-- [ ] Đã vẽ top-level document, iframe, service worker, cache và extension.
-- [ ] Đã vẽ đầy đủ request, response, redirect, callback và postMessage.
-- [ ] Đã đánh dấu cookie, CSRF token, authorization code, access token và refresh token.
-- [ ] Đã ghi điểm xác thực, phân quyền, schema validation và nơi phát sinh quyết định.
-- [ ] Đã xác định SOP/CORS, SameSite, CSP, frame-ancestors và sandbox áp dụng ở đâu.
-- [ ] Đã đánh giá XSS, CSRF, clickjacking, SSRF, confused deputy, cache leakage và supply-chain risk.
-- [ ] Đã chuyển threat thành test case có kết quả mong đợi.
-- [ ] Đã ghi owner, version, giả định và các điểm chưa xác minh.
+- [ ] Listed actors, browser contexts, services, third parties, and untrusted data.
+- [ ] Recorded scheme, host, port, site, and cookie scope separately for each origin.
+- [ ] Drawn top-level document, iframe, service worker, cache, and extensions.
+- [ ] Drawn all requests, responses, redirects, callbacks, and postMessages.
+- [ ] Marked cookies, CSRF tokens, authorization codes, access tokens, and refresh tokens.
+- [ ] Documented authentication, authorization, schema validation points, and where decisions originate.
+- [ ] Identified where SOP/CORS, SameSite, CSP, frame-ancestors, and sandbox apply.
+- [ ] Assessed XSS, CSRF, clickjacking, SSRF, confused deputy, cache leakage, and supply-chain risks.
+- [ ] Converted threats into test cases with expected results.
+- [ ] Recorded owner, version, assumptions, and unverified items.
 
-Browser trust boundary là mô hình về quyền kiểm soát và luồng dữ liệu. Khi sơ đồ thể hiện chính xác origin, credential, browsing context, đối tác và điểm kiểm tra ở server, nhóm có thể dùng nó để rà soát thiết kế, xây dựng test và nhận diện thay đổi kiến trúc có thể mở rộng bề mặt tấn công.
+A browser trust boundary is a model of control and data flows. When a diagram accurately captures origins, credentials, browsing contexts, partners, and server-side check points, the team can use it to review designs, build tests, and spot architectural changes that could expand the attack surface.

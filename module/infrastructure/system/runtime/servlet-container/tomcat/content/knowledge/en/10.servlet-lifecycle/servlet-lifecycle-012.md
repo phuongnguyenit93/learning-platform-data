@@ -1,24 +1,24 @@
-# Ranh giới giữa trách nhiệm Servlet chuẩn và cơ chế riêng của Tomcat
+# Boundaries Between Standard Servlet Responsibilities and Tomcat-Specific Mechanisms
 
-Servlet là một chuẩn của nền tảng Java web, còn Apache Tomcat là một implementation của chuẩn đó. Servlet Specification định nghĩa API và hành vi mà ứng dụng web có thể dựa vào, chẳng hạn vòng đời Servlet, Filter, Listener, request/response, session, dispatch, async processing, bảo mật khai báo và multipart. Tomcat cung cấp runtime để thực thi các hợp đồng này, đồng thời bổ sung cơ chế riêng để cấu hình connector, classloader, Realm, Valve, triển khai ứng dụng, quản trị và giám sát.
+Servlet is a Java web platform standard, whereas Apache Tomcat is an implementation of that standard. The Servlet Specification defines the APIs and behaviors web applications can rely upon—such as Servlet, Filter, and Listener lifecycles, request/response handling, sessions, dispatching, async processing, declarative security, and multipart uploads. Tomcat supplies the runtime that fulfills these contracts while adding its own mechanisms for configuring connectors, classloaders, Realms, Valves, application deployment, administration, and monitoring.
 
-Phân biệt hai phạm vi giúp ứng dụng dễ chuyển đổi giữa các Servlet container và giúp đội vận hành biết cấu hình nào thuộc ứng dụng, cấu hình nào gắn với Tomcat. `web.xml`, `@WebServlet`, `HttpServletRequest` và `HttpSession` thuộc API/chuẩn Servlet; `server.xml`, `Catalina`, Coyote Connector, Valve và `UserDatabaseRealm` là các khái niệm hoặc cơ chế triển khai riêng của Tomcat.
+Distinguishing these two boundaries keeps applications portable across Servlet containers and clarifies for operations teams which configurations belong to the application versus which belong to Tomcat. `web.xml`, `@WebServlet`, `HttpServletRequest`, and `HttpSession` belong to the Servlet API/standard; `server.xml`, `Catalina`, Coyote Connectors, Valves, and `UserDatabaseRealm` are Tomcat-specific concepts or implementation mechanisms.
 
-## 1. Chuẩn Servlet và Apache Tomcat là hai lớp khác nhau
+## 1. The Servlet standard and Apache Tomcat are two distinct layers
 
-Servlet Specification mô tả hợp đồng giữa web application và Servlet container. Chuẩn quy định các interface, annotation, deployment descriptor, hành vi xử lý request, vòng đời thành phần và một số yêu cầu bảo mật. Ứng dụng sử dụng API chuẩn có thể chạy trên nhiều Servlet container tương thích, miễn là không phụ thuộc vào extension riêng của một nhà cung cấp.
+The Servlet Specification describes the contract between a web application and a Servlet container. It governs interfaces, annotations, deployment descriptors, request-handling behavior, component lifecycles, and baseline security rules. Applications built against standard APIs can run on any compliant Servlet container, provided they avoid vendor-specific extensions.
 
-Apache Tomcat triển khai hợp đồng đó bằng các thành phần nội bộ. Tomcat tiếp nhận kết nối, phân tích HTTP, chọn ứng dụng, tạo và quản lý Servlet, gọi Filter, quản lý session, cung cấp JNDI resource theo cấu hình và điều phối vòng đời. Tomcat cũng có API và cấu hình mở rộng để quản trị instance.
+Apache Tomcat implements that contract using internal components. Tomcat accepts connections, parses HTTP, selects target applications, instantiates and manages Servlets, invokes Filters, manages sessions, provisions JNDI resources per configuration, and orchestrates lifecycles. Tomcat also exposes extension APIs and configurations for instance administration.
 
-Có thể hình dung hai lớp như sau:
+Think of the two layers as follows:
 
 ```mermaid
 flowchart TB
-    APP[Ứng dụng Java Web]
+    APP[Java Web Application]
     API[Servlet API / Servlet Specification]
     CONTAINER[Servlet Container: Apache Tomcat]
-    IMPL[Cơ chế triển khai: Catalina, Coyote, Realm, Valve, Manager]
-    OS[JVM và hệ điều hành]
+    IMPL[Implementation mechanisms: Catalina, Coyote, Realm, Valve, Manager]
+    OS[JVM and Operating System]
 
     APP --> API
     API --> CONTAINER
@@ -26,76 +26,76 @@ flowchart TB
     IMPL --> OS
 ```
 
-Ứng dụng nên phụ thuộc vào Servlet API mà container cung cấp và các hợp đồng chuẩn. Tomcat vận hành implementation bên dưới. Khi ứng dụng gọi trực tiếp lớp `org.apache.catalina.*` hoặc đọc cấu hình riêng trong `server.xml`, nó đã phụ thuộc vào Tomcat và có thể cần thay đổi nếu chuyển sang container khác.
+Applications should depend on container-provided Servlet APIs and standard contracts. Tomcat runs the implementation underneath. When an application calls `org.apache.catalina.*` classes directly or reads `server.xml`-specific settings, it becomes coupled to Tomcat and may require changes when migrating to another container.
 
-## 2. Phạm vi của Servlet Specification
+## 2. Scope of the Servlet Specification
 
-Chuẩn Servlet quy định nhiều khả năng mà ứng dụng web sử dụng trực tiếp:
+The Servlet standard governs many capabilities that web applications consume directly:
 
-| Nhóm | API hoặc cấu hình chuẩn | Trách nhiệm chính |
+| Area | Standard API or configuration | Core responsibility |
 |---|---|---|
-| Servlet | `Servlet`, `GenericServlet`, `HttpServlet` | Nhận và xử lý request, tạo response |
-| Request/response | `ServletRequest`, `ServletResponse`, `HttpServletRequest`, `HttpServletResponse` | Truy cập dữ liệu request và xây dựng response |
-| Filter | `Filter`, `FilterConfig`, `FilterChain` | Chặn, bổ sung hoặc biến đổi xử lý request/response |
-| Listener | `ServletContextListener`, `HttpSessionListener`, request listeners | Nhận sự kiện vòng đời và sự kiện web application |
-| Context | `ServletContext` | Chia sẻ thông tin và tài nguyên ở phạm vi web application |
-| Session | `HttpSession`, session listener và cookie/session tracking | Quản lý trạng thái giữa các request |
-| Dispatch | `RequestDispatcher`, forward, include, error dispatch | Chuyển xử lý tới tài nguyên web khác |
-| Async | `AsyncContext`, `AsyncListener`, async-supported | Xử lý request bất đồng bộ |
-| Bảo mật | `security-constraint`, `login-config`, role và API security | Khai báo yêu cầu xác thực/phân quyền |
-| Multipart | `Part`, `@MultipartConfig`, `<multipart-config>` | Nhận và xử lý multipart request |
-| Deployment | `web.xml`, annotation và quy tắc đóng gói WAR | Khai báo thành phần và cấu hình ứng dụng |
+| Servlet | `Servlet`, `GenericServlet`, `HttpServlet` | Receive and process requests, generate responses |
+| Request/response | `ServletRequest`, `ServletResponse`, `HttpServletRequest`, `HttpServletResponse` | Access request data and construct responses |
+| Filter | `Filter`, `FilterConfig`, `FilterChain` | Intercept, augment, or transform request/response processing |
+| Listener | `ServletContextListener`, `HttpSessionListener`, request listeners | Receive web application and lifecycle events |
+| Context | `ServletContext` | Share information and resources scoped to a web application |
+| Session | `HttpSession`, session listeners, and cookie/session tracking | Maintain state across requests |
+| Dispatch | `RequestDispatcher`, forward, include, error dispatch | Route processing to other web resources |
+| Async | `AsyncContext`, `AsyncListener`, `async-supported` | Process requests asynchronously |
+| Security | `security-constraint`, `login-config`, roles, and security APIs | Declare authentication/authorization requirements |
+| Multipart | `Part`, `@MultipartConfig`, `<multipart-config>` | Receive and process multipart requests |
+| Deployment | `web.xml`, annotations, and WAR packaging rules | Declare components and application configuration |
 
-Các API trên thuộc package `javax.servlet.*` ở các thế hệ Java EE/Servlet cũ và `jakarta.servlet.*` ở các thế hệ Jakarta EE mới. Khi build ứng dụng, package và phiên bản API phải tương thích với Servlet container đích.
+These APIs belong to `javax.servlet.*` in older Java EE/Servlet generations and `jakarta.servlet.*` in modern Jakarta EE generations. When building an application, API packages and versions must match the target Servlet container.
 
-Chuẩn định nghĩa hành vi và contract, nhưng không buộc mọi container dùng cùng cấu trúc thread, cùng HTTP connector, cùng thuật toán classloader nội bộ hoặc cùng cách lưu session trên đĩa. Những chi tiết đó thuộc implementation hoặc cấu hình của container.
+The specification defines behavior and contracts, without forcing every container to share identical thread models, HTTP connectors, internal classloading algorithms, or on-disk session storage formats. Those details belong to each container's implementation or configuration.
 
-## 3. Tomcat chịu trách nhiệm gì ngoài API chuẩn?
+## 3. What does Tomcat handle beyond the standard API?
 
-Tomcat cung cấp nhiều thành phần để hiện thực hóa Servlet Specification và hỗ trợ vận hành:
+Tomcat provides numerous components to implement the Servlet Specification and support operations:
 
-- **Catalina:** kiến trúc container và vòng đời các thành phần Server, Service, Engine, Host, Context, Wrapper.
-- **Coyote:** framework giao thức và các Connector nhận HTTP/AJP theo phiên bản, cấu hình hỗ trợ.
-- **Tomcat Webapp ClassLoader:** nạp class và resource của web application theo quy tắc của Tomcat.
-- **Realm:** tích hợp nguồn user/role để container xác thực và cung cấp principal.
-- **Valve:** các thành phần xử lý trong pipeline của Tomcat ở cấp Engine, Host hoặc Context.
-- **Manager:** triển khai, dừng, reload và quản lý trạng thái web application qua cơ chế quản trị.
-- **JNDI Resource:** khai báo datasource hoặc tài nguyên khác do Tomcat quản lý.
-- **JMX và JULI:** cung cấp thông tin quản trị và logging cho runtime Tomcat.
+- **Catalina:** container architecture and lifecycle for `Server`, `Service`, `Engine`, `Host`, `Context`, and `Wrapper`.
+- **Coyote:** protocol framework and Connectors accepting HTTP/AJP per supported versions and configurations.
+- **Tomcat Webapp ClassLoader:** loads web application classes and resources per Tomcat rules.
+- **Realm:** integrates user/role stores so the container can authenticate users and provide principals.
+- **Valve:** processing components in Tomcat's pipeline at the Engine, Host, or Context level.
+- **Manager:** deploys, stops, reloads, and manages web application states via management interfaces.
+- **JNDI Resource:** declares DataSources or other container-managed resources.
+- **JMX and JULI:** provides management metrics and runtime logging for Tomcat.
 
-Đây là các cơ chế có thể thay đổi theo phiên bản và cấu hình. Ứng dụng không nên mặc định rằng một class, thuộc tính hoặc MBean riêng của Tomcat cũng tồn tại trên mọi Servlet container khác.
+These mechanisms can vary across Tomcat versions and setups. Applications must never assume Tomcat-specific classes, attributes, or MBeans exist on other Servlet containers.
 
-## 4. Phân biệt API chuẩn và cấu hình triển khai
+## 4. Distinguishing standard APIs from deployment configuration
 
-Một cách phân biệt thực tế là xem nơi cấu hình và package mà ứng dụng sử dụng:
+A practical way to draw the line is inspecting configuration locations and packages used by the application:
 
-| Thành phần | Phạm vi | Có tính portable không? |
+| Component | Scope | Portable? |
 |---|---|---|
-| `web.xml` với Servlet, Filter, Listener, security constraint | Deployment descriptor chuẩn | Có, nếu tuân thủ đúng phiên bản Servlet |
-| `@WebServlet`, `@WebFilter`, `@WebListener` | Annotation chuẩn | Có, nếu container hỗ trợ Servlet version tương ứng và annotation được scan |
-| `HttpServlet`, `HttpSession`, `ServletContext` | Servlet API | Có |
-| `server.xml` | Cấu hình instance Tomcat | Không, là cấu hình riêng của Tomcat |
-| `conf/context.xml` và context descriptor của Tomcat | Cấu hình Context/container | Không, là cơ chế riêng của Tomcat |
-| `org.apache.catalina.*` | API nội bộ/mở rộng của Tomcat | Không nên coi là API Servlet portable |
-| `org.apache.coyote.*` | Protocol/Connector implementation của Tomcat | Không |
-| `<Valve>` và `RemoteIpValve` | Pipeline extension của Tomcat | Không |
-| `<Realm>` và `UserDatabaseRealm` | Xác thực theo implementation Tomcat | Không |
-| `<Resource>` trong cấu hình Tomcat | Khai báo tài nguyên do Tomcat cung cấp | Cấu hình không portable; JNDI lookup phía ứng dụng có thể dùng API chuẩn |
+| `web.xml` with Servlets, Filters, Listeners, security constraints | Standard deployment descriptor | Yes, if compliant with target Servlet version |
+| `@WebServlet`, `@WebFilter`, `@WebListener` | Standard annotations | Yes, if container supports that Servlet version and scans annotations |
+| `HttpServlet`, `HttpSession`, `ServletContext` | Servlet API | Yes |
+| `server.xml` | Tomcat instance configuration | No; Tomcat-specific configuration |
+| `conf/context.xml` and Tomcat context descriptors | Context/container configuration | No; Tomcat-specific mechanism |
+| `org.apache.catalina.*` | Tomcat internal/extension APIs | Should not be treated as portable Servlet API |
+| `org.apache.coyote.*` | Tomcat protocol/Connector implementation | No |
+| `<Valve>` and `RemoteIpValve` | Tomcat pipeline extension | No |
+| `<Realm>` and `UserDatabaseRealm` | Tomcat-specific authentication implementation | No |
+| `<Resource>` in Tomcat configuration | Provisioning Tomcat-supplied resources | Configuration is non-portable; app JNDI lookup can use standard APIs |
 
-Không phải mọi file XML đều là “chuẩn Servlet”. `web.xml` là deployment descriptor của ứng dụng theo schema Servlet; `server.xml` là file cấu hình instance Tomcat. Việc cả hai đều là XML không làm chúng có cùng phạm vi hoặc khả năng chuyển đổi.
+Not every XML file is a "Servlet standard." `web.xml` is the application's Servlet-schema deployment descriptor; `server.xml` configures the Tomcat instance. Sharing the XML format does not give them the same scope or portability.
 
-## 5. Servlet lifecycle: hợp đồng chuẩn và cách Tomcat thực thi
+## 5. Servlet lifecycle: standard contract vs. Tomcat execution
 
-Servlet Specification định nghĩa vòng đời logic của Servlet:
+The Servlet Specification defines the logical Servlet lifecycle:
 
-1. Container nạp class Servlet và tạo instance theo cấu hình.
-2. Container gọi `init(ServletConfig)` để khởi tạo Servlet.
-3. Container gọi `service()` cho request; với `HttpServlet`, `service()` phân phối tới `doGet()`, `doPost()` và các method HTTP tương ứng.
-4. Khi Servlet bị loại khỏi service, container gọi `destroy()` để giải phóng tài nguyên.
+1. Container loads the Servlet class and instantiates it per configuration.
+2. Container calls `init(ServletConfig)` to initialize the Servlet.
+3. Container calls `service()` for requests; in `HttpServlet`, `service()` dispatches to `doGet()`, `doPost()`, and matching HTTP methods.
+4. When taking the Servlet out of service, the container calls `destroy()` to release resources.
 
-Tomcat hiện thực vòng đời này thông qua các đối tượng nội bộ của Catalina, trong đó Wrapper quản lý một Servlet declaration/instance và trạng thái vòng đời liên quan. Wrapper, `StandardWrapper` và các sự kiện Lifecycle của Catalina là chi tiết Tomcat; ứng dụng portable chỉ cần dựa vào hợp đồng Servlet API.
+Tomcat implements this lifecycle using Catalina internals, where a `Wrapper` manages a Servlet declaration/instance and its lifecycle state. `Wrapper`, `StandardWrapper`, and Catalina `Lifecycle` events are Tomcat details; portable applications rely solely on the Servlet API contract.
 
-Ví dụ ứng dụng chuẩn:
+Standard application example:
 
 ```java
 import jakarta.servlet.ServletException;
@@ -108,7 +108,7 @@ public class HealthServlet extends HttpServlet {
 
     @Override
     public void init() throws ServletException {
-        // Khởi tạo tài nguyên thuộc vòng đời Servlet.
+        // Initialize resources tied to the Servlet lifecycle.
     }
 
     @Override
@@ -121,47 +121,47 @@ public class HealthServlet extends HttpServlet {
 
     @Override
     public void destroy() {
-        // Giải phóng tài nguyên do Servlet sở hữu.
+        // Release resources owned by the Servlet.
     }
 }
 ```
 
-Code trên chỉ phụ thuộc Servlet API. Ứng dụng không cần gọi `StandardWrapper` hoặc API Catalina để được Tomcat khởi tạo và gọi Servlet.
+This code depends exclusively on the Servlet API. Applications never need to invoke `StandardWrapper` or Catalina APIs for Tomcat to instantiate and run Servlets.
 
-## 6. Filter và Listener: chuẩn Servlet, không phải Valve
+## 6. Filters and Listeners: Servlet standard, not Valves
 
-Filter và Listener là API chuẩn của Servlet. Chúng được khai báo trong `web.xml`, annotation hoặc programmatic registration và có phạm vi gắn với web application.
+Filters and Listeners are standard Servlet APIs. They are declared in `web.xml`, via annotations, or through programmatic registration and are scoped to a web application.
 
-Tomcat cũng cung cấp Valve trong pipeline của Catalina. Valve có thể chạy ở cấp Engine, Host hoặc Context, trước/sau các bước xử lý container tương ứng. Valve không phải Servlet Filter và không thuộc Servlet API.
+Tomcat also offers Valves inside Catalina's pipeline. Valves can run at the Engine, Host, or Context level, before/after corresponding container processing steps. A Valve is not a Servlet Filter and is not part of the Servlet API.
 
-| Tiêu chí | Servlet Filter | Tomcat Valve |
+| Criterion | Servlet Filter | Tomcat Valve |
 |---|---|---|
-| Nguồn | Servlet Specification | Extension của Tomcat |
-| Phạm vi | Web application và các mapping của nó | Pipeline Engine, Host hoặc Context tùy vị trí gắn |
-| Cấu hình | `web.xml`, `@WebFilter`, `ServletContext.addFilter()` | `server.xml`, Context descriptor hoặc cấu hình Tomcat tương ứng |
-| API | `jakarta.servlet.Filter` hoặc `javax.servlet.Filter` | `org.apache.catalina.Valve` và các lớp liên quan |
-| Tính portable | Cao khi chỉ dùng API chuẩn | Phụ thuộc Tomcat |
+| Origin | Servlet Specification | Tomcat extension |
+| Scope | Web application and its mappings | Engine, Host, or Context pipeline depending on placement |
+| Configuration | `web.xml`, `@WebFilter`, `ServletContext.addFilter()` | `server.xml`, Context descriptor, or Tomcat configuration |
+| API | `jakarta.servlet.Filter` or `javax.servlet.Filter` | `org.apache.catalina.Valve` and related classes |
+| Portability | High when using standard APIs only | Coupled to Tomcat |
 
-Ví dụ, `RemoteIpValve` xử lý thông tin client/protocol được proxy chuyển tiếp là Valve của Tomcat. Một Filter tự viết có thể xử lý header, nhưng không tự động thay thế toàn bộ chức năng và vị trí pipeline của Valve.
+For instance, `RemoteIpValve`, which handles proxy-forwarded client/protocol headers, is a Tomcat Valve. A custom Filter can inspect headers, yet does not automatically replicate a Valve's full behavior or pipeline position.
 
-Nên dùng Filter khi logic thuộc ứng dụng web và cần portable. Chọn Valve khi yêu cầu vận hành gắn với Tomcat, cần chạy ở cấp container hoặc muốn dùng extension Tomcat đã được hỗ trợ.
+Use Filters when logic belongs to the web application and needs portability. Choose Valves when operational requirements tie directly to Tomcat, need container-level pipeline placement, or leverage supported Tomcat extensions.
 
-## 7. Deployment descriptor chuẩn và cấu hình Tomcat
+## 7. Standard deployment descriptors vs. Tomcat configuration
 
-`web.xml` mô tả thành phần và chính sách của một web application: Servlet, Filter, Listener, mapping, welcome file, error page, security constraint, session configuration và resource reference.
+`web.xml` describes a web application's components and policies: Servlets, Filters, Listeners, mappings, welcome files, error pages, security constraints, session configuration, and resource references.
 
-Tomcat dùng thêm các file riêng để cấu hình instance và Context:
+Tomcat uses additional files to configure instances and Contexts:
 
-| File/cấu hình | Vai trò |
+| File/configuration | Role |
 |---|---|
-| `conf/server.xml` | Server, Service, Connector, Engine, Host và một số Realm/Valve/Listener cấp container |
-| `conf/context.xml` | Context mặc định theo cấu hình Tomcat |
-| `conf/Catalina/localhost/<app>.xml` | Context descriptor riêng cho ứng dụng/Host theo quy tắc Tomcat |
-| `META-INF/context.xml` trong ứng dụng | Context descriptor mà Tomcat có thể dùng theo chính sách deploy |
-| `conf/web.xml` | Deployment descriptor mặc định của Tomcat áp dụng làm mặc định cho web application |
-| `WEB-INF/web.xml` | Deployment descriptor riêng của ứng dụng theo chuẩn Servlet |
+| `conf/server.xml` | Server, Service, Connector, Engine, Host, and container-level Realms/Valves/Listeners |
+| `conf/context.xml` | Default Context configuration for Tomcat |
+| `conf/Catalina/localhost/<app>.xml` | App/Host-specific Context descriptor per Tomcat rules |
+| `META-INF/context.xml` inside app | Context descriptor Tomcat may apply per deployment policy |
+| `conf/web.xml` | Tomcat's default deployment descriptor providing baseline defaults for web apps |
+| `WEB-INF/web.xml` | Application's own standard Servlet deployment descriptor |
 
-Ví dụ chuẩn trong `web.xml`:
+Standard example in `web.xml`:
 
 ```xml
 <servlet>
@@ -175,7 +175,7 @@ Ví dụ chuẩn trong `web.xml`:
 </servlet-mapping>
 ```
 
-Ví dụ Tomcat-specific trong `server.xml`:
+Tomcat-specific example in `server.xml`:
 
 ```xml
 <Service name="Catalina">
@@ -186,15 +186,15 @@ Ví dụ Tomcat-specific trong `server.xml`:
 </Service>
 ```
 
-Đoạn thứ nhất mô tả Servlet mapping của ứng dụng. Đoạn thứ hai cấu hình cách instance Tomcat nhận request và tổ chức virtual host. Không chuyển một Connector hoặc Host definition vào `web.xml` vì chúng không thuộc deployment descriptor Servlet.
+The first snippet describes the application's Servlet mapping. The second configures how the Tomcat instance accepts traffic and organizes virtual hosts. Never place a Connector or Host definition inside `web.xml`, as they do not belong to Servlet deployment descriptors.
 
-## 8. Connector và protocol handler là cơ chế của Tomcat
+## 8. Connectors and protocol handlers are Tomcat mechanisms
 
-Servlet Specification không bắt buộc container dùng một cấu trúc HTTP connector cụ thể, cũng không quy định thuộc tính `maxThreads`, `maxConnections`, `acceptCount` hoặc protocol handler NIO/NIO2. Đây là chi tiết triển khai của Tomcat và hệ điều hành.
+The Servlet Specification does not dictate a specific HTTP connector structure, nor does it define `maxThreads`, `maxConnections`, `acceptCount`, or NIO/NIO2 protocol handlers. These are implementation details of Tomcat and the OS.
 
-Trong Tomcat, Connector thường nằm trong Service và chuyển request đã được tiếp nhận tới Engine. Coyote đảm nhiệm phần protocol handling; Catalina quản lý container và ứng dụng. Ứng dụng Servlet nhìn thấy request qua `HttpServletRequest`, không cần biết request đi vào qua NIO hay NIO2.
+In Tomcat, Connectors typically belong to a Service and pass accepted requests to the Engine. Coyote handles protocol processing while Catalina manages containers and applications. Servlets observe requests through `HttpServletRequest` without knowing whether traffic arrived over NIO or NIO2.
 
-Ví dụ Connector:
+Connector example:
 
 ```xml
 <Connector port="8080"
@@ -204,31 +204,31 @@ Ví dụ Connector:
            acceptCount="100" />
 ```
 
-Các thuộc tính và class trong ví dụ thuộc Tomcat. Nếu chuyển ứng dụng sang một Servlet container khác, cần cấu hình network listener và thread pool theo cơ chế của container mới; code Servlet không cần thay đổi chỉ vì Connector implementation khác.
+These attributes and classes belong to Tomcat. Moving the application to another Servlet container requires configuring network listeners and thread pools via the new container's mechanisms; Servlet code needs no changes simply because Connector implementations differ.
 
-## 9. Classloader: yêu cầu của ứng dụng và chiến lược của Tomcat
+## 9. Classloaders: application requirements vs. Tomcat strategy
 
-Ứng dụng web có thể sử dụng classpath của container và thư viện riêng đóng gói trong `WEB-INF/classes` hoặc `WEB-INF/lib`. Servlet Specification đặt ra các yêu cầu về khả năng truy cập API và class của ứng dụng; cách tổ chức đầy đủ của classloader là chi tiết implementation.
+Web applications can access container classpath APIs as well as private libraries packaged in `WEB-INF/classes` or `WEB-INF/lib`. The Servlet Specification states requirements on visibility of APIs and application classes; the exact classloader hierarchy is an implementation detail.
 
-Tomcat dùng hệ classloader riêng. Ở mức khái quát có bootstrap/platform/system classloader của JVM, Common classloader của Tomcat và Webapp classloader cho từng ứng dụng. Tùy cấu hình, có thể có thêm server/shared loader. Các thư viện ở cấp container và thư viện trong từng WAR có phạm vi nhìn thấy khác nhau.
+Tomcat builds its own classloader hierarchy. At a high level, it includes the JVM's bootstrap/platform/system loaders, Tomcat's Common loader, and a Webapp classloader per application, plus optional server/shared loaders depending on configuration. Container libraries and per-WAR libraries have distinct visibility scopes.
 
-Một khác biệt đáng chú ý là quy tắc delegation. Webapp classloader của Tomcat thường ưu tiên tìm class trong web application trước, với các nhóm class được bảo vệ và các quy tắc đặc biệt để không cho ứng dụng thay thế API nền tảng/container. Thuộc tính `delegate` của Context có thể thay đổi hành vi parent-first theo cấu hình Tomcat. Đây không phải một nút cấu hình chuẩn của Servlet Specification.
+A notable detail is delegation order. Tomcat's Webapp classloader normally searches inside the web application first, while protecting core platform/container classes so applications cannot override them. The Context `delegate` attribute flips to parent-first behavior via Tomcat configuration—this is not a standard Servlet Specification knob.
 
-Ví dụ cấu hình Tomcat:
+Tomcat configuration example:
 
 ```xml
 <Context delegate="false">
-    <!-- Cấu hình riêng của web application -->
+    <!-- Web application-specific configuration -->
 </Context>
 ```
 
-Không nên đổi `delegate` chỉ để che giấu xung đột dependency. Cần kiểm tra dependency tree, vị trí thư viện, API Servlet bị đóng gói nhầm và phiên bản thư viện tương thích. Không đưa `servlet-api.jar` hoặc `jakarta.servlet-api` vào `WEB-INF/lib` như một thư viện ứng dụng thông thường khi container đã cung cấp API đó.
+Do not tweak `delegate` merely to mask dependency conflicts. Audit the dependency tree, library placement, accidentally bundled Servlet APIs, and compatible library versions. Never package `servlet-api.jar` or `jakarta.servlet-api` inside `WEB-INF/lib` as a normal app dependency when the container already supplies that API.
 
-## 10. Session: API chuẩn và cách lưu trữ của Tomcat
+## 10. Sessions: standard API vs. Tomcat storage
 
-`HttpSession` là API chuẩn cho trạng thái gắn với một phiên người dùng qua nhiều HTTP request. Ứng dụng có thể tạo session, đọc/ghi attribute, đặt timeout và nhận sự kiện qua `HttpSessionListener`.
+`HttpSession` is the standard API for per-user state across multiple HTTP requests. Applications can create sessions, read/write attributes, set timeouts, and react to events via `HttpSessionListener`.
 
-Ví dụ chuẩn:
+Standard example:
 
 ```java
 HttpSession session = request.getSession(true);
@@ -237,17 +237,17 @@ session.setAttribute("cartId", cartId);
 String currentCart = (String) session.getAttribute("cartId");
 ```
 
-Servlet Specification không buộc session phải được lưu trong RAM, file, database hay distributed cache. Nó quy định contract của `HttpSession` và hành vi quan sát được của ứng dụng.
+The Servlet Specification does not mandate storing sessions in RAM, files, databases, or distributed caches. It specifies `HttpSession`'s contract and observable application behavior.
 
-Tomcat cung cấp các implementation Manager/Session riêng. `StandardManager` quản lý session của Context và có thể hỗ trợ persistence qua restart theo cấu hình; `PersistentManager` cùng Store là cơ chế riêng của Tomcat trong các phiên bản hỗ trợ. Tomcat cũng có các cơ chế clustering/replication riêng để chia sẻ session giữa các node.
+Tomcat supplies its own `Manager`/`Session` implementations. `StandardManager` manages Context sessions and can persist them across restarts per configuration; `PersistentManager` paired with a `Store` is a Tomcat-specific mechanism in supported versions. Tomcat also offers its own clustering/replication mechanisms for sharing sessions across nodes.
 
-Nếu triển khai nhiều Tomcat instance sau load balancer, session trong bộ nhớ một JVM không tự đồng bộ sang instance khác. Cần lựa chọn sticky session, session replication hoặc external session store theo yêu cầu availability và consistency. Các lựa chọn này thuộc kiến trúc triển khai, không được tự động đảm bảo chỉ bằng việc dùng `HttpSession`.
+When deploying multiple Tomcat instances behind a load balancer, in-memory sessions on one JVM do not automatically sync to another instance. Choose sticky sessions, session replication, or an external session store based on availability and consistency requirements. These belong to deployment architecture and are not guaranteed merely by using `HttpSession`.
 
-## 11. Bảo mật: security constraint chuẩn và Realm của Tomcat
+## 11. Security: standard security constraints vs. Tomcat Realms
 
-Servlet Specification hỗ trợ khai báo bảo mật trong `web.xml`: URL pattern được bảo vệ, role được yêu cầu, cơ chế login và transport guarantee. Ứng dụng có thể dùng `HttpServletRequest.isUserInRole()` hoặc `getUserPrincipal()` để truy cập danh tính do container cung cấp.
+The Servlet Specification supports declarative security in `web.xml`: protected URL patterns, required roles, login mechanisms, and transport guarantees. Applications can call `HttpServletRequest.isUserInRole()` or `getUserPrincipal()` to inspect container-provided identities.
 
-Ví dụ khai báo chuẩn:
+Standard declaration example:
 
 ```xml
 <security-constraint>
@@ -265,15 +265,15 @@ Ví dụ khai báo chuẩn:
 </security-role>
 ```
 
-Realm là cơ chế của Tomcat để xác thực và lấy thông tin user/role từ nguồn dữ liệu. Các loại như `UserDatabaseRealm`, `JDBCRealm`, `JNDIRealm` và `DataSourceRealm` là implementation riêng. Cấu hình Realm trong `server.xml` hoặc Context không thuộc Servlet Specification.
+A `Realm` is Tomcat's mechanism for authenticating users and loading roles from identity stores. Implementations such as `UserDatabaseRealm`, `JDBCRealm`, `JNDIRealm`, and `DataSourceRealm` are Tomcat-specific. Realm declarations in `server.xml` or Context files are outside the Servlet Specification.
 
-Có thể thay Realm bằng nguồn danh tính khác khi chuyển container, nhưng cần cấu hình tương đương ở container mới. Ứng dụng dùng API security chuẩn có thể giữ nguyên phần lớn logic; ứng dụng gọi trực tiếp class Realm của Tomcat sẽ bị phụ thuộc implementation.
+You can swap a Realm for another container's identity provider when migrating, mapping equivalent configuration in the target container. Applications relying on standard security APIs retain most logic unchanged; applications calling Tomcat Realm classes directly become implementation-coupled.
 
-## 12. JNDI: API lookup và resource implementation
+## 12. JNDI: standard lookup API vs. resource implementation
 
-JNDI là API của Java để tra cứu resource theo tên. Web application có thể khai báo resource reference trong `web.xml` và tra cứu qua `java:comp/env`.
+JNDI is the Java API for looking up resources by name. Web applications can declare resource references in `web.xml` and look them up under `java:comp/env`.
 
-Ví dụ khai báo reference:
+Standard reference declaration:
 
 ```xml
 <resource-ref>
@@ -283,11 +283,11 @@ Ví dụ khai báo reference:
 </resource-ref>
 ```
 
-Với namespace và phiên bản Servlet/Jakarta phù hợp, khai báo resource reference là một phần của deployment descriptor chuẩn. Cách tạo datasource thực tế, pool implementation, driver và credential là trách nhiệm của container hoặc nền tảng triển khai.
+With matching Servlet/Jakarta versions and namespaces, declaring resource references is part of the standard deployment descriptor. Actually instantiating the datasource, pool implementation, driver, and credentials is the container or deployment platform's responsibility.
 
-Trong Tomcat, tài nguyên có thể được khai báo bằng `<Resource>` trong `server.xml`, `context.xml` hoặc Context descriptor theo phạm vi mong muốn. Đây là cấu hình Tomcat-specific. Ứng dụng lookup bằng JNDI có thể giữ tính portable hơn nếu chỉ phụ thuộc tên resource và interface chuẩn như `javax.sql.DataSource`, nhưng việc provision resource phải được ánh xạ lại khi đổi container.
+In Tomcat, resources can be declared via `<Resource>` in `server.xml`, `context.xml`, or Context descriptors at the desired scope. This is Tomcat-specific configuration. Applications using JNDI lookups stay more portable when relying only on the resource name and standard interfaces like `javax.sql.DataSource`, though resource provisioning must be re-mapped on a new container.
 
-Ví dụ lookup trong ứng dụng dùng Jakarta/Java naming API:
+Application lookup example using Jakarta/Java naming APIs:
 
 ```java
 import javax.naming.InitialContext;
@@ -297,7 +297,7 @@ InitialContext context = new InitialContext();
 DataSource dataSource = (DataSource) context.lookup("java:comp/env/jdbc/Orders");
 ```
 
-Ví dụ resource phía Tomcat:
+Tomcat-side resource example:
 
 ```xml
 <Context>
@@ -313,39 +313,39 @@ Ví dụ resource phía Tomcat:
 </Context>
 ```
 
-Các thuộc tính factory và pool phụ thuộc phiên bản, thư viện pool và cấu hình Tomcat. Không lưu credential thật trực tiếp trong file được commit; dùng secret/configuration management phù hợp và bảo vệ quyền đọc cấu hình.
+Factory and pool attributes vary by Tomcat version, pool library, and configuration. Never commit real credentials directly into configuration files; inject them via secret/configuration management with strict read permissions.
 
-## 13. Async processing và các giới hạn implementation
+## 13. Async processing and implementation limits
 
-Servlet API định nghĩa `AsyncContext`, `AsyncListener`, `startAsync()` và cơ chế dispatch/complete. Ứng dụng có thể xử lý request mà không giữ worker thread ban đầu trong suốt thời gian chờ.
+The Servlet API defines `AsyncContext`, `AsyncListener`, `startAsync()`, and dispatch/complete mechanics. Applications can handle requests without pinning the initial worker thread during wait periods.
 
-Ví dụ API chuẩn:
+Standard API example:
 
 ```java
 AsyncContext async = request.startAsync();
 async.start(() -> {
     try {
-        // Thực hiện công việc I/O hoặc xử lý dài.
+        // Perform I/O or long-running work.
         async.getResponse().getWriter().write("done");
     } catch (IOException ex) {
-        // Ghi nhận lỗi theo chính sách ứng dụng.
+        // Record error per application policy.
     } finally {
         async.complete();
     }
 });
 ```
 
-Đây là ví dụ rút gọn; code thực tế phải xử lý exception, timeout, thread safety của response và tránh gọi `complete()` nhiều lần. Servlet API định nghĩa contract async, nhưng cách container quản lý thread pool, executor, timeout và connection là chi tiết implementation.
+This is an abbreviated example; real code must handle exceptions, timeouts, response thread safety, and prevent duplicate `complete()` calls. While the Servlet API specifies the async contract, how the container manages thread pools, executors, timeouts, and connections remains an implementation detail.
 
-Tomcat có cấu hình Connector/Executor riêng. Không giả định async processing tự động tăng throughput nếu ứng dụng vẫn chờ đồng bộ trên cùng một dependency hoặc tự tạo quá nhiều thread. Cần thiết kế backpressure, giới hạn concurrency và timeout ở application layer.
+Tomcat has its own Connector/Executor settings. Do not assume async processing automatically raises throughput if code still blocks synchronously on the same dependency or spawns unbounded threads. Design backpressure, concurrency bounds, and timeouts at the application layer.
 
-## 14. Multipart upload: API chuẩn và giới hạn của container
+## 14. Multipart uploads: standard API vs. container limits
 
-Servlet API định nghĩa `Part`, `@MultipartConfig` và `<multipart-config>` để ứng dụng nhận multipart request. Ứng dụng có thể đọc part qua `getPart()` hoặc `getParts()`.
+The Servlet API defines `Part`, `@MultipartConfig`, and `<multipart-config>` for handling multipart requests. Applications read parts via `getPart()` or `getParts()`.
 
-Tomcat thực thi parser và quản lý vùng tạm. Các thuộc tính Connector như `maxPostSize`, `maxSwallowSize` hoặc các giới hạn part theo phiên bản là cấu hình Tomcat-specific; chúng không thay thế `maxFileSize` và `maxRequestSize` trong Servlet multipart config.
+Tomcat runs the parser and manages temporary storage. Connector attributes such as `maxPostSize`, `maxSwallowSize`, or version-specific part limits are Tomcat-specific settings; they do not replace `maxFileSize` and `maxRequestSize` in Servlet multipart configuration.
 
-Ví dụ chuẩn:
+Standard example:
 
 ```java
 @WebServlet("/upload")
@@ -356,93 +356,93 @@ Ví dụ chuẩn:
     fileSizeThreshold = 1024 * 1024
 )
 public class UploadServlet extends HttpServlet {
-    // getPart("file") và xử lý nội dung
+    // getPart("file") and process contents
 }
 ```
 
-Giá trị giới hạn phải phù hợp với reverse proxy, filesystem, số upload đồng thời và yêu cầu nghiệp vụ. Thư mục tạm và cơ chế cleanup thực tế phụ thuộc container và cấu hình triển khai.
+Configured limits must align with reverse proxies, filesystem capacity, concurrent uploads, and business needs. Actual temporary directory management and cleanup behavior depend on the container and deployment configuration.
 
-## 15. Logging, JMX và quản trị
+## 15. Logging, JMX, and administration
 
-Servlet API không định nghĩa một hệ thống logging hoặc JMX MBean chuẩn cho toàn bộ container. Ứng dụng có thể dùng logging framework của mình; Tomcat có JULI để quản lý log runtime. Access log thường được cấu hình bằng Valve và pattern riêng của Tomcat.
+The Servlet Specification does not define a container-wide logging system or standard JMX MBeans. Applications choose their own logging frameworks; Tomcat provides JULI for runtime logging. Access logs are typically configured with Tomcat-specific Valves and patterns.
 
-Tomcat cũng công bố thông tin quản trị qua JMX, chẳng hạn trạng thái Connector, thread pool, session manager và các thành phần runtime. Tên MBean, thuộc tính và cách bật remote JMX phụ thuộc phiên bản và cấu hình. Đây là công cụ vận hành, không phải API Servlet mà ứng dụng portable có thể mặc định sử dụng trên mọi container.
+Tomcat also exposes management telemetry via JMX—such as Connector status, thread pools, session managers, and runtime components. MBean names, attributes, and remote JMX setup depend on Tomcat version and configuration. These are operational tools, not portable Servlet APIs an application should depend upon.
 
-Khi thiết kế monitoring:
+When designing monitoring:
 
-- Dùng log ứng dụng cho sự kiện nghiệp vụ và lỗi trong code.
-- Dùng access log để theo dõi HTTP request ở cấp container/proxy.
-- Dùng metric JVM và JMX để theo dõi heap, GC, thread, connection và session.
-- Liên kết các tầng bằng correlation ID/trace ID.
-- Không công khai remote JMX hoặc giao diện quản trị nếu chưa có xác thực, mã hóa và giới hạn mạng.
+- Use application logs for business events and code errors.
+- Use access logs to trace HTTP requests at the container/proxy layer.
+- Use JVM and JMX metrics to monitor heap, GC, threads, connections, and sessions.
+- Correlate layers using correlation IDs / trace IDs.
+- Never expose remote JMX or management consoles without authentication, encryption, and network restrictions.
 
-## 16. Những dấu hiệu ứng dụng đang phụ thuộc riêng vào Tomcat
+## 16. Signs an application is coupled to Tomcat
 
-Các dấu hiệu sau cho thấy code hoặc cấu hình không còn thuần Servlet portable:
+The following indicators show that code or configuration is no longer pure portable Servlet:
 
-- Import trực tiếp `org.apache.catalina.*`, `org.apache.coyote.*` hoặc `org.apache.tomcat.*`.
-- Đọc hoặc sửa `server.xml`, `context.xml`, `catalina.properties` từ logic ứng dụng.
-- Cấu hình `Valve`, `Realm`, Tomcat Manager hoặc Tomcat-specific Session Manager.
-- Dùng classloader implementation hoặc thuộc tính `delegate` riêng của Tomcat.
-- Gọi JMX MBean với tên/attribute phụ thuộc Tomcat.
-- Dựa vào hành vi riêng của Connector hoặc một thuộc tính không thuộc Servlet API.
+- Directly importing `org.apache.catalina.*`, `org.apache.coyote.*`, or `org.apache.tomcat.*`.
+- Reading or modifying `server.xml`, `context.xml`, or `catalina.properties` from application logic.
+- Relying on `Valve`, `Realm`, Tomcat Manager, or Tomcat-specific Session Managers.
+- Depending on Tomcat's classloader implementation or the `delegate` attribute.
+- Querying JMX MBeans using Tomcat-specific names/attributes.
+- Depending on custom Connector behaviors or attributes outside the Servlet API.
 
-Phụ thuộc implementation không nhất thiết là sai. Một hệ thống được chuẩn hóa chỉ chạy trên Tomcat có thể chủ động dùng Valve, Realm hoặc JMX của Tomcat để đáp ứng yêu cầu vận hành. Điều quan trọng là ghi rõ ranh giới phụ thuộc và không nhầm các extension đó với chuẩn Servlet.
+Implementation coupling is not inherently wrong. Systems standardized exclusively on Tomcat may intentionally use Valves, Realms, or Tomcat JMX to satisfy operational requirements. What matters is documenting dependency boundaries clearly and never mistaking vendor extensions for the Servlet standard.
 
-## 17. Quy trình đánh giá tính portable khi chuyển container
+## 17. Process for evaluating portability when migrating containers
 
-Khi cần chuyển ứng dụng sang một Servlet container khác, hãy kiểm tra theo từng lớp:
+When migrating an application to another Servlet container, audit layer by layer:
 
-1. **API dependency:** xác nhận ứng dụng chỉ dùng Servlet/Jakarta API tương thích và không đóng gói API container vào WAR.
-2. **Deployment metadata:** rà soát `web.xml`, annotation, fragment và phiên bản schema.
-3. **Tomcat-specific class:** tìm import `org.apache.catalina`, `org.apache.coyote` và `org.apache.tomcat`.
-4. **Configuration:** tìm `server.xml`, `context.xml`, Valve, Realm, Connector và thuộc tính riêng.
-5. **Session:** xác định có dùng Tomcat Manager, persistence hoặc clustering riêng hay không.
-6. **JNDI:** giữ interface lookup ổn định nhưng ánh xạ resource/pool sang cơ chế của container mới.
-7. **Security:** giữ role và security constraint chuẩn, thay Realm bằng nguồn xác thực tương đương.
-8. **Observability:** thay JMX MBean, access log và metric riêng bằng cơ chế tương ứng.
-9. **Load test:** so sánh thread, connection, latency, timeout, session và hành vi shutdown.
-10. **Integration test:** kiểm thử deploy, authentication, multipart, async, error dispatch và session trên container đích.
+1. **API dependencies:** confirm the app only uses compatible Servlet/Jakarta APIs and does not bundle container APIs inside the WAR.
+2. **Deployment metadata:** review `web.xml`, annotations, fragments, and schema versions.
+3. **Tomcat-specific classes:** search for imports of `org.apache.catalina`, `org.apache.coyote`, and `org.apache.tomcat`.
+4. **Configuration:** locate `server.xml`, `context.xml`, Valves, Realms, Connectors, and vendor-specific attributes.
+5. **Sessions:** check whether Tomcat Managers, persistence, or clustering extensions are in use.
+6. **JNDI:** keep lookup interfaces standard while re-mapping resource/pool provisioning to the new container.
+7. **Security:** retain standard roles and security constraints; replace Realms with an equivalent identity provider.
+8. **Observability:** replace Tomcat-specific JMX MBeans, access logs, and metrics with target container equivalents.
+9. **Load testing:** compare thread, connection, latency, timeout, session, and shutdown behavior.
+10. **Integration testing:** test deployment, authentication, multipart, async, error dispatches, and sessions on the target container.
 
-Không chỉ kiểm tra compile thành công. Một WAR có thể build được nhưng thất bại khi deploy do khác biệt Servlet version, namespace, classloader, resource naming hoặc security provider.
+Never assume a successful compile guarantees portability. A WAR can build cleanly yet fail to deploy due to Servlet version mismatches, namespaces, classloaders, resource naming, or security provider differences.
 
-## 18. Ví dụ chọn đúng lớp cho một yêu cầu
+## 18. Example: choosing the right layer for a requirement
 
-| Nhu cầu | Nên dùng chuẩn Servlet | Khi nào dùng cơ chế Tomcat |
+| Requirement | Prefer Servlet standard | When to use Tomcat mechanism |
 |---|---|---|
-| Ánh xạ URL tới Servlet | `@WebServlet` hoặc `web.xml` | Chỉ cần cấu hình container nếu có yêu cầu deploy đặc biệt |
-| Xử lý request trước Servlet | `Filter` | Valve khi cần xử lý ở pipeline container hoặc cấp Host/Engine |
-| Nhận sự kiện ứng dụng | Servlet Listener | Catalina Lifecycle Listener khi cần theo dõi vòng đời nội bộ Tomcat |
-| Quản lý trạng thái người dùng | `HttpSession` | Manager/Store/Cluster khi cần persistence hoặc replication cụ thể |
-| Khai báo role và URL cần bảo vệ | `security-constraint`, Servlet security API | Realm để kết nối nguồn danh tính cụ thể |
-| Tra cứu datasource | JNDI API và `resource-ref` | `<Resource>` để provision datasource trong Tomcat |
-| Cấu hình cổng HTTP | Không có API Servlet tương ứng | Connector trong `server.xml` hoặc cơ chế cấu hình Tomcat |
-| Theo dõi request | Logging trong ứng dụng | AccessLogValve/JMX khi cần quan sát ở cấp container |
+| Map URLs to Servlets | `@WebServlet` or `web.xml` | Container config only if special deployment requirements apply |
+| Pre-process requests before Servlets | `Filter` | `Valve` when container-pipeline or Host/Engine-wide interception is needed |
+| React to application events | Servlet Listeners | Catalina Lifecycle Listeners when observing internal Tomcat lifecycles |
+| Manage user session state | `HttpSession` | Manager/Store/Cluster when specific persistence or replication is required |
+| Declare roles and protected URLs | `security-constraint`, Servlet security APIs | `Realm` to integrate with a concrete identity store |
+| Look up a datasource | JNDI API and `resource-ref` | `<Resource>` to provision datasources inside Tomcat |
+| Configure HTTP ports | No equivalent Servlet API | `Connector` in `server.xml` or Tomcat configuration |
+| Track requests | Application logging | `AccessLogValve`/JMX for container-level telemetry |
 
-Quy tắc thực tế: phần nào mô tả hành vi của web application thì ưu tiên API và metadata chuẩn; phần nào quản lý instance, mạng, pool, danh tính, logging hoặc pipeline của container thì cấu hình theo implementation. Có thể kết hợp cả hai, nhưng phải giữ ranh giới rõ ràng.
+Practical rule of thumb: favor standard APIs and metadata for web application behavior; configure container implementations for managing instances, networking, pools, identity stores, logging, or pipelines. Both can be combined while maintaining clean boundaries.
 
-## 19. Các nhầm lẫn thường gặp
+## 19. Common misconceptions
 
-- **Tomcat không phải toàn bộ Jakarta EE application server.** Tomcat là Servlet container và triển khai các công nghệ web liên quan theo phiên bản; không nên mặc định nó cung cấp mọi dịch vụ của một Jakarta EE full platform.
-- **`server.xml` không phải deployment descriptor Servlet.** Nó cấu hình instance Tomcat; `web.xml` cấu hình web application theo chuẩn.
-- **Valve không phải Filter.** Filter thuộc Servlet API; Valve là extension pipeline của Tomcat.
-- **Realm không phải interface xác thực portable của Servlet.** Realm là cơ chế Tomcat cung cấp nguồn principal/role cho container.
-- **Servlet API không quy định thread pool của Tomcat.** `maxThreads`, Executor và protocol handler là chi tiết implementation.
-- **`HttpSession` không quy định cách session được lưu hoặc replicate.** Manager, persistence và clustering phụ thuộc container.
-- **JNDI lookup có thể portable nhưng khai báo datasource thường phụ thuộc container.** Tên resource và interface phải được ánh xạ trong môi trường triển khai.
-- **Dùng API chuẩn không bảo đảm WAR chạy trên mọi phiên bản container.** Vẫn phải tương thích Servlet version, Java version và namespace `javax`/`jakarta`.
+- **Tomcat is not a full Jakarta EE application server.** Tomcat is a Servlet container implementing related web technologies by version; do not assume it provides every service of a full Jakarta EE platform.
+- **`server.xml` is not a Servlet deployment descriptor.** It configures the Tomcat instance; `web.xml` configures the web application per the standard.
+- **A Valve is not a Filter.** Filters belong to the Servlet API; Valves are Tomcat pipeline extensions.
+- **A Realm is not a portable Servlet authentication interface.** Realms are Tomcat's mechanism for feeding principals/roles to the container.
+- **The Servlet API does not standardize Tomcat thread pools.** `maxThreads`, Executors, and protocol handlers are implementation details.
+- **`HttpSession` does not dictate how sessions are stored or replicated.** Managers, persistence, and clustering are container-dependent.
+- **JNDI lookups can be portable, while datasource declarations usually depend on the container.** Resource names and interfaces must be mapped per deployment environment.
+- **Using standard APIs does not guarantee a WAR runs on any container version.** It must still match the Servlet version, Java version, and `javax`/`jakarta` namespace.
 
-## 20. Tự kiểm tra kiến thức
+## 20. Self-check questions
 
-1. Servlet Specification quy định những gì và Tomcat quyết định những gì ở tầng implementation?
-2. Vì sao `web.xml` portable hơn `server.xml`?
-3. Phân biệt Filter của Servlet API với Valve của Tomcat.
-4. `HttpSession` có đảm bảo session được replicate giữa hai Tomcat instance không? Giải thích.
-5. Phần nào của JNDI resource declaration có thể thuộc deployment descriptor chuẩn và phần nào do Tomcat provision?
-6. Vì sao thay protocol handler NIO sang NIO2 không yêu cầu sửa Servlet code?
-7. Khi nào dùng Realm hoặc `RemoteIpValve` làm ứng dụng phụ thuộc Tomcat?
-8. Những bước nào cần thực hiện khi chuyển WAR từ Tomcat sang một Servlet container khác?
+1. What does the Servlet Specification define, and what does Tomcat decide at the implementation layer?
+2. Why is `web.xml` more portable than `server.xml`?
+3. Distinguish a Servlet API `Filter` from a Tomcat `Valve`.
+4. Does `HttpSession` guarantee sessions replicate across two Tomcat instances? Explain.
+5. Which parts of a JNDI resource declaration belong to the standard deployment descriptor, and which are provisioned by Tomcat?
+6. Why does switching the protocol handler from NIO to NIO2 require no changes to Servlet code?
+7. When does using a Realm or `RemoteIpValve` couple an application to Tomcat?
+8. What steps should be taken when migrating a WAR from Tomcat to another Servlet container?
 
-## 21. Kết luận
+## 21. Conclusion
 
-Servlet Specification định nghĩa hợp đồng portable giữa ứng dụng web và container: Servlet, Filter, Listener, request/response, session, dispatch, async, multipart và security metadata. Apache Tomcat hiện thực hợp đồng đó bằng Catalina, Coyote, classloader, Manager và các extension như Valve, Realm, JNDI Resource, JMX và JULI. Ứng dụng nên dùng API chuẩn cho logic web và chỉ phụ thuộc extension Tomcat khi có yêu cầu vận hành cụ thể. Khi hiểu ranh giới này, đội phát triển có thể giữ code dễ chuyển đổi, còn đội vận hành vẫn khai thác được các khả năng cấu hình và quản trị chuyên biệt của Tomcat.
+The Servlet Specification defines the portable contract between a web application and its container: Servlets, Filters, Listeners, request/response, sessions, dispatching, async, multipart, and security metadata. Apache Tomcat implements this contract using Catalina, Coyote, classloaders, Managers, and extensions such as Valves, Realms, JNDI Resources, JMX, and JULI. Applications should rely on standard APIs for web logic and depend on Tomcat extensions only when specific operational needs warrant them. Understanding this boundary lets development teams keep code portable while enabling operations teams to leverage Tomcat's specialized configuration and management capabilities.

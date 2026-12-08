@@ -1,30 +1,30 @@
-# Tách cơ chế can thiệp khỏi dịch vụ xử lý dùng chung trong AOP
+# Separating Interception Mechanisms from Shared Processing Services in AOP
 
-> **Mục tiêu học tập:** Thiết kế một aspect sao cho cơ chế **chọn điểm can thiệp, nhận quyền điều khiển và chuyển tiếp lời gọi** được tách khỏi phần **xử lý dùng chung**. Người học sẽ hiểu vai trò của pointcut, advice, join point adapter, dữ liệu ngữ cảnh chuẩn hóa và shared service; cách dùng lại một handler ở nhiều điểm can thiệp mà không phụ thuộc vào cú pháp weaving; cách bảo toàn return value/exception, xử lý đồng thời, phạm vi state, reentrancy, async và kiểm thử. Nội dung là AOP tổng quát cơ bản và nâng cao; các API Java 17 minh họa nguyên lý bằng chương trình tự chạy, không giả định một engine AOP hoặc ngôn ngữ pointcut cụ thể.
+> **Learning objective:** Design an aspect so the mechanism that **selects interception points, acquires control, and forwards calls** is decoupled from **shared processing logic**. Learners will understand the roles of pointcuts, advice, join-point adapters, normalized context data, and shared services; how to reuse a handler across multiple interception points without depending on weaving syntax; and how to preserve return values/exceptions, handle concurrency, scope state, manage reentrancy, handle async, and test effectively. Content covers general basic and advanced AOP; Java 17 APIs illustrate principles via standalone runnable programs without assuming a specific AOP engine or pointcut language.
 
-## 1. Bài toán: cùng một cách xử lý, nhiều ranh giới can thiệp
+## 1. The problem: one processing flow, multiple interception boundaries
 
-Giả sử một ứng dụng cần ghi lại những sự kiện kỹ thuật mỗi khi một thao tác quan trọng bắt đầu, trả kết quả hoặc thất bại. Các thao tác có thể xuất hiện ở nhiều nơi:
+Suppose an application needs to record technical events whenever an important operation starts, returns a result, or fails. Operations can appear in many places:
 
-- Method thực thi một truy vấn dữ liệu.
-- Method hoàn tất một phép tính nghiệp vụ.
-- Callback được chạy sau một tác vụ bất đồng bộ.
-- Một ranh giới xử lý lệnh do ứng dụng tự định nghĩa.
+- A method executing a data query.
+- A method completing a business computation.
+- A callback executed after an asynchronous task.
+- A command-handling boundary defined by the application itself.
 
-Nếu mỗi advice tự thực hiện định dạng log, phân loại lỗi, tạo correlation ID, kiểm tra chính sách ghi và gọi event sink, cùng một logic sẽ bị sao chép. Khi yêu cầu thay đổi cách xử lý sự kiện, người viết phải sửa nhiều aspect.
+If every advice formats logs, classifies errors, generates correlation IDs, checks logging policies, and calls an event sink on its own, identical logic is duplicated. Whenever event-processing requirements change, authors must edit multiple aspects.
 
-Ngược lại, nếu đưa nguyên object join point của một công cụ vào một dịch vụ xử lý chung, dịch vụ đó lại phụ thuộc vào API AOP, loại join point và cơ chế weaving. Người viết đã **chuyển chỗ sự phụ thuộc** chứ chưa tách nó.
+Conversely, passing a tool's raw join-point object directly into a shared processing service couples that service to the AOP API, join-point kinds, and weaving mechanism. The author has merely **relocated the dependency**, not separated it.
 
-Mục tiêu của bài:
+Goal of this article:
 
 ~~~text
-Nhiều ranh giới can thiệp
+Multiple interception boundaries
         |
         v
-Những advice/adapter mỏng
+Thin advice / adapters
         |
         v
-Dữ liệu ngữ cảnh chuẩn hóa
+Normalized context data
         |
         v
 Shared Processing Service
@@ -33,34 +33,34 @@ Shared Processing Service
 Policy / formatter / event sink / metrics backend
 ~~~
 
-**Đường phụ thuộc phải đi từ cơ chế can thiệp tới hợp đồng xử lý dùng chung**, không buộc dịch vụ dùng chung phải biết pointcut engine nào gọi nó.
+**The dependency arrow must run from the interception mechanism to the shared processing contract**, rather than forcing the shared service to know which pointcut engine called it.
 
-## 2. Phân biệt pointcut, advice và shared service
+## 2. Distinguishing pointcuts, advice, and shared services
 
-| Thành phần | Trách nhiệm | Điều không nên ôm đồm |
+| Component | Responsibility | What it should not take on |
 |---|---|---|
-| **Join point** | Điểm/sự kiện runtime mà mô hình AOP hỗ trợ can thiệp | Không tự là một record xử lý nghiệp vụ tổng quát |
-| **Pointcut** | Chọn những join point phù hợp | Không tự thay thế thuật toán xử lý sự kiện |
-| **Weaver/interceptor** | Kết hợp advice vào đường thực thi | Không nên trở thành nơi xử lý chính sách tùy ý |
-| **Advice/adapter** | Nhận invocation, rút metadata, gọi handler và chuyển tiếp | Không sao chép toàn bộ xử lý dùng chung |
-| **Shared service/handler** | Áp dụng logic chuẩn hóa, phân loại, phát sự kiện hoặc thực thi một tác vụ dùng chung | Không nhất thiết biết đối tượng join point hoặc cú pháp pointcut |
-| **Sink/port** | Nhận kết quả xử lý qua một hợp đồng | Không cần biết lời gọi đến từ loại weaving nào |
+| **Join point** | Runtime point/event supported for interception by the AOP model | Not itself a general business-processing record |
+| **Pointcut** | Selects matching join points | Does not replace event-processing algorithms |
+| **Weaver/interceptor** | Integrates advice into execution paths | Should not become a dumping ground for arbitrary policies |
+| **Advice/adapter** | Intercepts invocation, extracts metadata, invokes handler, forwards call | Does not duplicate all shared processing logic |
+| **Shared service/handler** | Applies normalization, classification, event emission, or shared tasks | Need not know join-point objects or pointcut syntax |
+| **Sink/port** | Receives processed output via a contract | Need not know which weaving type produced the call |
 
-Từ **“dịch vụ”** trong bài chỉ một thành phần phần mềm có API rõ ràng, không nhất thiết là dịch vụ mạng hoặc một container bên ngoài.
+The word **“service”** here refers to a software component with a clear API, not necessarily a network service or external container.
 
-### 2.1. Advice không phải một tầng nghiệp vụ mới mặc định
+### 2.1. Advice is not a new default business layer
 
-Advice là **điểm kết nối với luồng thực thi**. Nó có thể bao quanh, chặn, thay tham số, thay kết quả hoặc xử lý lỗi nếu cơ chế hỗ trợ. Tuy nhiên việc advice có quyền làm điều đó **không có nghĩa** mọi chính sách xử lý đều nên được viết trực tiếp trong advice.
+Advice is an **attachment point to the execution flow**. It can wrap, block, alter parameters, alter results, or handle errors if supported by the mechanism. However, having that power **does not mean** all processing policy should be written directly inside advice.
 
-Một advice dùng cho quan sát thuần túy thường cần phần thân ngắn, trong khi logic phân loại, chuẩn hóa và gửi sự kiện có thể đặt vào các thành phần dùng chung để kiểm thử độc lập.
+Purely observational advice usually needs a thin body, while classification, normalization, and event dispatch logic can reside in shared components for independent testing.
 
-## 3. Ba lớp hợp lý: lựa chọn, thích ứng, xử lý
+## 3. Three logical layers: selection, adaptation, processing
 
-**Lớp 1 — Selection/interception mechanism:** chứa định nghĩa điểm được chọn và đặc tả kiểu advice; phụ thuộc vào khả năng của hệ AOP.
+**Layer 1 — Selection/interception mechanism:** holds definitions of selected points and advice kind specifications; depends on the AOP system's capabilities.
 
-**Lớp 2 — Adapter:** chuyển các dữ kiện ở join point sang một hợp đồng ổn định, ví dụ operation name, phase, outcome và một correlation key. Adapter chịu trách nhiệm ranh giới return/throw của lời gọi.
+**Layer 2 — Adapter:** translates join-point facts into a stable contract such as operation name, phase, outcome, and correlation key. The adapter owns the call's return/throw boundary.
 
-**Lớp 3 — Shared processor:** làm việc trên các DTO/value objects độc lập với engine. Bộ xử lý có thể được gọi bởi adapter A, adapter B, unit test hoặc một application component bình thường.
+**Layer 3 — Shared processor:** operates on engine-independent DTOs/value objects. It can be invoked by adapter A, adapter B, unit tests, or ordinary application components.
 
 ~~~text
 AOP selector ──> MethodAdviceAdapter ─┐
@@ -71,27 +71,27 @@ Manual invocation ────────────────────�
                                                 EventSink
 ~~~
 
-Không phải mọi hệ thống cần đúng ba class vật lý. Đây là **phân tách trách nhiệm**, có thể hiện thực bằng vài class nhỏ hoặc nhiều module tùy quy mô.
+Not every system needs three physical classes. This is a **separation of responsibilities**, implementable as a few small classes or multiple modules depending on scale.
 
-## 4. Tại sao không cho handler nhận JoinPoint trực tiếp?
+## 4. Why not pass `JoinPoint` directly to the handler?
 
-Một thiết kế coupling cao:
+A tightly coupled design:
 
 ~~~text
 SharedHandler.process(rawJoinPoint)
 ~~~
 
-Handler phải biết:
+The handler must know:
 
-- Cách engine biểu diễn signature.
-- Cách lấy target và argument array.
-- Các loại call/execution/constructor join points được phép.
-- API proceed và trạng thái can thiệp.
-- Quy tắc class loading, proxy hoặc weaving.
-- Kiểu exception được API của engine bọc.
-- Quyền truy cập raw arguments, có thể chứa dữ liệu nhạy cảm.
+- How the engine represents signatures.
+- How to obtain targets and argument arrays.
+- Permitted call/execution/constructor join-point kinds.
+- The `proceed` API and interception state.
+- Class loading, proxy, or weaving rules.
+- Engine-specific wrapped exception types.
+- Access to raw arguments, which may contain sensitive data.
 
-Một API ổn định hơn:
+A more stable API:
 
 ~~~text
 SharedHandler.handle(
@@ -104,17 +104,17 @@ SharedHandler.handle(
 )
 ~~~
 
-Event là **dữ liệu đã chuẩn hóa**. Handler có thể hoạt động khi không có môi trường weaving, giúp unit test chỉ việc tạo Event.
+`Event` is **normalized data**. The handler can run without any weaving environment, allowing unit tests simply to construct an `Event`.
 
-### 4.1. Chỉ copy metadata cần thiết
+### 4.1. Copy only necessary metadata
 
-Không cần đưa cả target object, raw arguments hoặc toàn bộ Throwable tới mọi handler nếu nó chỉ cần tên operation, phase và error class. Việc thu hẹp DTO làm giảm coupling, memory retention, cardinality và nguy cơ lộ dữ liệu.
+Do not pass the whole target object, raw arguments, or full `Throwable` to every handler if it only needs operation name, phase, and error class. Narrowing the DTO reduces coupling, memory retention, cardinality, and data-leak risks.
 
-Một thiết kế chuyên sâu có thể truyền thông tin lỗi dưới dạng error record đã kiểm duyệt, đồng thời giữ Throwable gốc ở ranh giới sở hữu lỗi. Không nên tự động lưu Throwable trong một hàng đợi sống lâu chỉ để ghi metrics.
+An advanced design may pass error info via a sanitized error record while keeping the original `Throwable` at the error-owning boundary. Do not automatically store `Throwable` instances in a long-lived queue solely for metrics.
 
-## 5. Hướng phụ thuộc: từ adapter tới hợp đồng chung
+## 5. Dependency direction: from adapter to shared contract
 
-Một kiến trúc mong muốn:
+Desired architecture:
 
 ~~~text
 AOP-specific advice adapter
@@ -126,7 +126,7 @@ AOP-specific advice adapter
        Sink interfaces
 ~~~
 
-Không mong muốn:
+Undesirable architecture:
 
 ~~~text
 SharedProcessor
@@ -136,13 +136,13 @@ SharedProcessor
      decides weaving precedence
 ~~~
 
-Việc gọi proceed, quyết định có short-circuit hay không và bảo toàn kết quả của lời gọi thuộc về **hợp đồng can thiệp**. SharedProcessor xử lý **thông điệp/đối tượng xử lý ổn định**; nếu cần điều phối nghiệp vụ, hãy tách riêng một policy rõ ràng thay vì giấu điều khiển luồng trong một method handleEvent không có mô tả.
+Calling `proceed`, deciding whether to short-circuit, and preserving invocation results belong to the **interception contract**. `SharedProcessor` handles **stable messages/processing objects**; if business orchestration is needed, extract an explicit policy instead of hiding control flow in an undocumented `handleEvent` method.
 
-### 5.1. Hợp đồng ổn định không nhất thiết là hợp đồng tối giản cực đoan
+### 5.1. A stable contract need not be minimalist to an extreme
 
-DTO chỉ có một String message có thể quá yếu: handler phải parse text rồi suy phase hoặc failure type. Hợp đồng tốt nên có **những trường có ý nghĩa** nhưng không mang API cụ thể của engine.
+A DTO containing just a single `String message` may be too weak: handlers have to parse text to guess phase or failure type. A good contract has **meaningful fields** free of engine-specific APIs.
 
-Ví dụ:
+Example:
 
 ~~~text
 Observation {
@@ -156,92 +156,92 @@ Observation {
 }
 ~~~
 
-Những trường không cần thiết không nên tạo ra chỉ cho đẹp. Cấu trúc phụ thuộc mục tiêu quan sát hay policy đang được hiện thực.
+Unnecessary fields should not be invented just for show. Structure depends on the observation or policy goal being implemented.
 
-## 6. Một concern dùng chung có thể có nhiều adapter
+## 6. One shared concern can have multiple adapters
 
-Cùng một EventProcessor có thể nhận:
+The same `EventProcessor` can receive:
 
-- MethodStarted và MethodFinished từ method-execution advice.
-- CallbackStarted và CallbackCompleted từ wrapper quanh callback execution.
-- OperationSubmitted từ interceptor quanh scheduling API.
-- JobCompleted từ một thành phần ứng dụng chủ động phát event.
+- `MethodStarted` and `MethodFinished` from method-execution advice.
+- `CallbackStarted` and `CallbackCompleted` from a wrapper around callback execution.
+- `OperationSubmitted` from an interceptor around a scheduling API.
+- `JobCompleted` from an application component emitting events explicitly.
 
-Sự đa dạng đó làm rõ **reusability**: mỗi adapter biết cách trích thông tin từ **boundary của nó**, còn processor không cần biết sự kiện đến từ một join point nào.
+This variety demonstrates **reusability**: each adapter knows how to extract data from **its boundary**, while the processor does not need to know which join point produced the event.
 
-**Không phải mọi boundary ở trên đều được mọi công cụ AOP hỗ trợ như join point.** Có thể dùng một wrapper thủ công nếu model không có join point phù hợp; nguyên tắc phân tách vẫn được giữ.
+**Not every boundary above is supported as a join point by every AOP tool.** Manual wrappers can be used where the model lacks a suitable join point; the separation principle still holds.
 
-## 7. Không gắn processing service với cú pháp pointcut
+## 7. Do not tie the processing service to pointcut syntax
 
-Ví dụ sai ở mức thiết kế:
+Flawed design-level example:
 
 ~~~text
 Service.recordFailure(pointcutExpression, rawJoinPoint, proceedHandle)
 ~~~
 
-Handler vừa phải hiểu cách chọn điểm, vừa phải tham gia quyền điều khiển. Mỗi lần thay engine, đổi loại join point hoặc đổi cách matching, handler có nguy cơ cần sửa.
+The handler both has to understand point selection and participate in control flow. Changing engines, join-point kinds, or matching rules risks breaking the handler.
 
-Ví dụ ổn định hơn:
+More stable example:
 
 ~~~text
 Advice:
-  nếu được gọi tại điểm phù hợp:
+  when invoked at a matching point:
     event = mapJoinPointToEvent(...)
     sharedProcessor.accept(event)
-    tiếp tục theo advice contract
+    continue per advice contract
 ~~~
 
-Sự khác nhau: pointcut xác định **khi nào gọi**, adapter xác định **thông tin gì được gửi**, processor xác định **xử lý thông tin đó thế nào**.
+The difference: the pointcut determines **when to invoke**, the adapter determines **what information is sent**, and the processor determines **how that information is processed**.
 
-## 8. Mở rộng xử lý mà không thay mọi advice
+## 8. Extending processing without editing every advice
 
-Một lợi ích của tách lớp:
+Benefits of layering:
 
-- Thay event sink từ console sang collector khác: sửa implementation processor/sink.
-- Thêm quy tắc redaction: sửa normalizer hoặc processor có trách nhiệm.
-- Đổi cách lấy operation name ở một loại join point: sửa adapter của loại đó.
-- Thay đổi pointcut chọn nhiều hoặc ít method: sửa selection mechanism.
-- Thêm adapter cho callback: tái sử dụng processor đã có.
+- Switch event sink from console to another collector: update the processor/sink implementation.
+- Add redaction rules: update the responsible normalizer or processor.
+- Change how operation names are extracted for one join-point kind: update only that kind's adapter.
+- Broaden or narrow matched methods: update the selection mechanism.
+- Add a callback adapter: reuse the existing processor.
 
-Điều kiện là **hợp đồng Event/Processor ổn định về semantics**. Nếu nhét dữ liệu không có nghĩa chung vào một field String, các thay đổi vẫn có thể lan rộng.
+The prerequisite is that **the `Event`/`Processor` contract remains semantically stable**. Stuffing unrelated data into a single `String` field will still cause changes to ripple.
 
-### 8.1. Tách trách nhiệm không đồng nghĩa phải tạo quá nhiều interface
+### 8.1. Separating responsibilities does not require excessive interfaces
 
-Trong một ứng dụng nhỏ, một record Event, một interface EventProcessor, một implementation và một adapter có thể đủ. Không cần xây một bus sự kiện đa tầng nếu chưa có yêu cầu thực tế.
+In a small app, one `Event` record, one `EventProcessor` interface, one implementation, and one adapter may suffice. Do not build a multi-tier event bus unless real requirements demand it.
 
-Mục tiêu là **giảm coupling và làm rõ ownership**, không phải tối đa hóa số class.
+The goal is **reducing coupling and clarifying ownership**, not maximizing class count.
 
-## 9. Quyết định để cơ chế hay dịch vụ thực hiện việc gì
+## 9. Deciding whether mechanism or service performs a task
 
-| Quyết định | Nơi phù hợp hơn |
+| Decision | Better home |
 |---|---|
-| Chọn method execution theo signature | Pointcut/selection |
-| Trích tên operation từ signature | Adapter |
-| Đếm số lần handler được gọi | Handler/metrics processing |
-| Nên gọi continuation hay short-circuit? | Advice hoặc policy điều khiển riêng được chỉ định |
-| Chuyển exception thành metadata an toàn | Adapter/error mapper ở boundary |
-| Có cần redaction trường nhạy cảm? | Normalizer/processor theo hợp đồng |
-| Sử dụng một sink hay nhiều sinks | Processor/composition |
-| Ai sở hữu transaction rollback? | Contract xử lý nghiệp vụ/transaction riêng |
-| Xử lý lỗi sink bằng fail-open hay fail-closed? | Policy rõ ở ranh giới giữa adapter và processor |
-| Có truyền context sang worker không? | Adapter ở async boundary/context scope owner |
+| Select method execution by signature | Pointcut/selection |
+| Extract operation name from signature | Adapter |
+| Count how many times handler ran | Handler/metrics processing |
+| Call continuation or short-circuit? | Advice or dedicated explicit control policy |
+| Translate exceptions into safe metadata | Boundary adapter/error mapper |
+| Redact sensitive fields? | Normalizer/processor per contract |
+| Use one sink or multiple sinks | Processor/composition |
+| Who owns transaction rollback? | Dedicated business/transaction contract |
+| Handle sink errors fail-open or fail-closed? | Explicit policy at adapter–processor boundary |
+| Propagate context to workers? | Adapter at async boundary / context scope owner |
 
-Bảng chỉ mô tả một cách phân quyền trách nhiệm **hợp lý**, không phải luật ép mọi ứng dụng phải có cùng cách phân lớp.
+This table describes one **reasonable** allocation of responsibilities, not a rigid rule forcing every app into the same layering.
 
-## 10. Ví dụ Java 17 số 1: advice mỏng và processor dùng chung
+## 10. Java 17 example #1: thin advice and shared processor
 
-Chương trình hoàn chỉnh này mô phỏng một quanh advice nhận tên thao tác và một continuation. Adapter chỉ:
+This complete program simulates around advice accepting an operation name and a continuation. The adapter only:
 
-1. Chuyển event BEGIN cho processor.
-2. Gọi phần gốc đúng một lần.
-3. Báo RETURN hoặc THROW theo kết quả.
-4. Trả lại đúng value hoặc ném lại đúng exception.
+1. Sends a `BEGIN` event to the processor.
+2. Invokes the core operation exactly once.
+3. Reports `RETURN` or `THROW` according to the outcome.
+4. Returns the exact value or rethrows the exact exception.
 
-Processor nhận Event đã chuẩn hóa và in kết quả. Cùng processor có thể được gọi trực tiếp ở ngoài advice, chứng minh nó **không phụ thuộc vào join point API**.
+The processor receives normalized `Event`s and prints output. The same processor can be called directly outside advice, proving it **does not depend on join-point APIs**.
 
-**Lưu ý:** Đây là Java thuần mô phỏng advice. Không có parser pointcut, bytecode weaving hay một engine AOP tự động.
+**Note:** This is plain Java simulating advice. There is no pointcut parser, bytecode weaving, or automatic AOP engine.
 
-Lưu file **InterceptionSeparationDemo.java**:
+Save file **InterceptionSeparationDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -327,14 +327,14 @@ public class InterceptionSeparationDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17:
+Compile and run with JDK 17:
 
 ~~~bash
 javac InterceptionSeparationDemo.java
 java InterceptionSeparationDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 [processor] BEGIN Catalog.load -
@@ -348,58 +348,58 @@ java InterceptionSeparationDemo
 [processor] MANUAL Maintenance ready
 ~~~
 
-### 10.1. Vì sao processor không cần biết join point?
+### 10.1. Why doesn't the processor need to know join points?
 
-ConsoleProcessor chỉ xử lý Event. Nó không dùng method signature API, target, proxy, continuation hoặc bộ dệt nào. Một unit test có thể gọi processor.handle(new Event(...)) mà không dựng môi trường AOP.
+`ConsoleProcessor` processes only `Event`. It uses no method-signature APIs, targets, proxies, continuations, or weavers. Unit tests can call `processor.handle(new Event(...))` without spinning up an AOP environment.
 
-Đây là **reusability theo hợp đồng xử lý**, không phải chỉ việc nhiều advice cùng copy/paste một đoạn log.
+This is **reusability by processing contract**, not merely multiple advices copy-pasting a log statement.
 
-### 10.2. Vì sao adapter nên giữ nhiệm vụ chuyển tiếp?
+### 10.2. Why should the adapter keep the forwarding responsibility?
 
-AdviceAdapter có trách nhiệm gọi work.run và giữ return/throw contract. Nếu handler tự gọi work.run, handler sẽ phụ thuộc cơ chế continuation và phải hiểu từng loại điểm can thiệp.
+`AdviceAdapter` owns invoking `work.run` and preserving the return/throw contract. If the handler called `work.run` itself, the handler would depend on continuation mechanisms and have to understand every interception point kind.
 
-Đối với **observer thuần**, việc handler không điều khiển proceed giúp tránh lỗi gọi phần gốc hai lần hoặc vô tình không gọi phần gốc.
+For **pure observers**, keeping `proceed` control out of the handler prevents accidentally calling the original twice or skipping it.
 
-### 10.3. Processor có thể được gọi ngoài AOP
+### 10.3. The processor can be called outside AOP
 
-Dòng MANUAL Maintenance ready được phát trực tiếp từ main thông qua cùng EventProcessor. Đó là bằng chứng cụ thể rằng logic xử lý **dùng lại được ở một ranh giới không có AOP**.
+The line `MANUAL Maintenance ready` is emitted directly from `main` via the same `EventProcessor`. That is concrete proof that processing logic is **reusable at a non-AOP boundary**.
 
-Trong ứng dụng thật, một event thủ công nên có phân loại để tránh lẫn với method execution event; ví dụ có eventKind tường minh.
+In real apps, manual events should carry a distinct classification to avoid mixing with method-execution events, e.g., an explicit `eventKind`.
 
-### 10.4. Giới hạn liên quan lỗi của processor
+### 10.4. Limitation regarding processor errors
 
-ConsoleProcessor trong ví dụ không cố tình ném lỗi. Nếu processor.handle tự ném RuntimeException ở nhánh RETURN, catch của adapter có thể bắt **lỗi processor** như thể đó là lỗi từ work, rồi tiếp tục gọi processor để phát THROW. Nếu processor lại lỗi, exception khác có thể che exception đầu.
+`ConsoleProcessor` in the example does not intentionally throw. If `processor.handle` throws a `RuntimeException` on the `RETURN` branch, the adapter's `catch` would treat the **processor error** as if it came from `work`, and call `processor` again to emit `THROW`. If the processor fails again, the second exception can mask the first.
 
-Điều này cho thấy: **tách class thôi chưa đủ; phải thiết kế ranh giới lỗi của observer với lời gọi nghiệp vụ**. Phần sau xây dựng một chính sách best-effort rõ ràng để tránh gây false failure hoặc masking ngoài dự kiến.
+This shows: **separating classes is not enough; you must design the observer's failure boundary separately from the business call**. A later section develops an explicit best-effort policy to prevent false failures or unexpected masking.
 
-## 11. Đừng lẫn “độc lập về API” với “độc lập về failure”
+## 11. Do not confuse “API independence” with “failure independence”
 
-Một handler không dùng JoinPoint nhưng vẫn có thể:
+A handler that never imports `JoinPoint` can still:
 
-- Ném RuntimeException từ sink.
-- Block trong I/O.
-- Gây deadlock nếu callback gọi lại điểm đang được advice.
-- Dùng shared mutable state không an toàn.
-- Đọc dữ liệu nhạy cảm không phù hợp.
-- Kéo dài thời gian của mọi method được quan sát.
+- Throw `RuntimeException` from its sink.
+- Block on I/O.
+- Deadlock if a callback invokes an advised point.
+- Use unsafe shared mutable state.
+- Read inappropriate sensitive data.
+- Slow down every observed method.
 
-Vì vậy còn cần ranh giới về **failure policy, latency policy và state ownership**, bên cạnh ranh giới loại dữ liệu.
+Thus you also need boundaries around **failure policy, latency policy, and state ownership**, alongside data-type boundaries.
 
-## 12. Một processor có thể chuyên về policy nhưng không nên tùy ý thay business outcome
+## 12. A processor can specialize in policy, yet must not arbitrarily alter business outcomes
 
-Shared service có thể:
+A shared service can:
 
-- Phân loại event.
-- Chuẩn hóa operation naming.
-- Kiểm duyệt metadata.
-- Ghi metric.
-- Xử lý event hợp lệ/không hợp lệ.
-- Gửi tới một hoặc nhiều event sinks.
-- Quản lý batching hoặc buffering khi được thiết kế.
+- Classify events.
+- Normalize operation naming.
+- Sanitize metadata.
+- Record metrics.
+- Handle valid/invalid events.
+- Route to one or more event sinks.
+- Manage batching or buffering when designed to do so.
 
-Nếu nó phải **quyết định business operation có được tiếp tục hay không**, đó không còn là một event processor quan sát thuần. Một cách rõ ràng hơn là định nghĩa một **PolicyDecision** làm kết quả của policy service, rồi để advice diễn giải quyết định và gọi/không gọi continuation theo hợp đồng can thiệp.
+If it must **decide whether a business operation may proceed**, it is no longer a pure observational event processor. A clearer approach defines a **`PolicyDecision`** returned by a policy service, letting the advice interpret the decision and call or skip continuation per the interception contract.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 Advice:
@@ -411,30 +411,30 @@ Advice:
         proceed exactly once
 ~~~
 
-Cần giữ khác biệt giữa **side-effect observation handler** và **control policy service**. Hai loại có thể cùng được chia sẻ, nhưng không nên dùng một tên handle chung mơ hồ che đi quyền thay đổi luồng thực thi.
+Preserve the distinction between a **side-effect observation handler** and a **control policy service**. Both can be shared, yet never hide execution-flow-altering authority behind an ambiguous `handle` name.
 
-## 13. Contract của event phải có semantics rõ
+## 13. Event contracts need clear semantics
 
-Các trường thường hữu ích:
+Commonly useful fields:
 
-| Trường | Ý nghĩa | Nguồn phù hợp |
+| Field | Meaning | Appropriate source |
 |---|---|---|
-| eventKind | Invocation, callback, submission... | Adapter |
-| operation | Tên ổn định mô tả việc được xử lý | Adapter/normalizer |
-| phase | BEGIN, RETURN, THROW, COMPLETE... | Advice boundary |
-| outcome | SUCCESS, FAILURE, RECOVERED... theo hợp đồng | Owner của outcome |
-| correlationId | Tương quan giữa nhiều events | Context scope |
-| errorCategory | Nhóm lỗi đã chuẩn hóa | Error mapper |
-| elapsedNanos | Duration ở ranh giới đo xác định | Timer owner |
-| attempt | Lần thử của retry nếu có | Retry owner |
+| `eventKind` | Invocation, callback, submission... | Adapter |
+| `operation` | Stable name describing the work performed | Adapter/normalizer |
+| `phase` | BEGIN, RETURN, THROW, COMPLETE... | Advice boundary |
+| `outcome` | SUCCESS, FAILURE, RECOVERED... per contract | Outcome owner |
+| `correlationId` | Correlation across multiple events | Context scope |
+| `errorCategory` | Normalized error group | Error mapper |
+| `elapsedNanos` | Duration at a defined measurement boundary | Timer owner |
+| `attempt` | Retry attempt number if applicable | Retry owner |
 
-Không phải event nào cũng có đủ các trường. Nên định nghĩa **schema version** hoặc vài event types riêng khi semantics khác nhau rõ rệt, thay vì bắt tất cả vào một record khổng lồ với nhiều null không được mô tả.
+Not every event needs every field. Define a **schema version** or distinct event types when semantics diverge significantly, rather than forcing everything into one giant record full of undocumented nulls.
 
-Một processor dễ tái sử dụng vì nó nhận **hợp đồng có ý nghĩa ổn định**, không phải vì nó nhận Object rồi tự đoán mọi thứ bằng instanceof.
+A processor is reusable because it receives a **semantically stable contract**, not because it takes `Object` and guesses via `instanceof`.
 
-## 14. Shared service có thể dùng lại ở nhiều loại adapter
+## 14. One shared service can serve multiple adapter types
 
-Một adapter cho method execution biết cách gọi continuation của method. Một adapter cho callback execution biết cách gọi callback. Chúng có thể khác nhau về method signature và exception model, nhưng tạo cùng loại Observation cho một shared handler.
+A method-execution adapter knows how to invoke a method continuation. A callback-execution adapter knows how to run a callback. They may differ in method signatures and exception models, yet emit the same `Observation` for one shared handler.
 
 ~~~text
 MethodAdapter:
@@ -449,20 +449,20 @@ Both:
   SharedProcessor.handle(Observation)
 ~~~
 
-Không nên gom cả hai vào một advice khổng lồ kiểm tra “nếu là callback thì làm A, nếu là method thì làm B” khi ranh giới return/throw khác nhau. Tách các **adapter nhỏ**, dùng cùng **processor chung**.
+Do not merge both into one giant advice checking “if callback do A, if method do B” when return/throw boundaries differ. Keep **small adapters** feeding one **shared processor**.
 
-## 15. Ví dụ Java 17 số 2: một service, hai loại adapter
+## 15. Java 17 example #2: one service, two adapter types
 
-Chương trình sau có:
+The following program contains:
 
-- Một **SharedObservationService** ghi sự kiện theo cấu trúc.
-- Một **MethodAdapter** gọi một supplier rồi phát BEGIN/RETURN/THROW.
-- Một **CallbackAdapter** chạy một Runnable rồi phát BEGIN/RETURN/THROW.
-- Một bộ nhớ event để in lại, chứng minh tất cả sự kiện đi qua cùng service.
+- One **`SharedObservationService`** recording structured events.
+- One **`MethodAdapter`** calling a `Supplier` and emitting BEGIN/RETURN/THROW.
+- One **`CallbackAdapter`** running a `Runnable` and emitting BEGIN/RETURN/THROW.
+- An event buffer printed at the end, proving all events flow through the same service.
 
-Callback trong ví dụ được **gọi đồng bộ có chủ đích** để stdout xác định; nó minh họa **ranh giới thực thi callback**, không mô phỏng một hệ lập lịch async.
+Callbacks in the example are **invoked synchronously on purpose** for deterministic stdout; this illustrates the **callback execution boundary**, not an async scheduler.
 
-Lưu file **SharedHandlerReuseDemo.java**:
+Save file **SharedHandlerReuseDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -567,14 +567,14 @@ public class SharedHandlerReuseDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac SharedHandlerReuseDemo.java
 java SharedHandlerReuseDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 [target] find
@@ -588,31 +588,31 @@ java SharedHandlerReuseDemo
 [event] CALLBACK onError THROW:IllegalStateException
 ~~~
 
-### 15.1. Một service không cần biết lời gọi gốc ra sao
+### 15.1. One service does not need to know how original calls work
 
-ObservationService chỉ có accept(Observation). Nó không gọi Supplier.get hoặc Runnable.run và không phụ thuộc vào một JoinPoint object. Hai adapter tự chịu trách nhiệm **tiếp tục thao tác đúng contract** của mình.
+`ObservationService` only has `accept(Observation)`. It neither invokes `Supplier.get` or `Runnable.run` nor depends on any `JoinPoint` object. Each adapter owns **continuing its operation per its own contract**.
 
-### 15.2. Cùng service giữ một luồng event
+### 15.2. Same service maintains a unified event stream
 
-Cả MethodAdapter và CallbackAdapter sử dụng **cùng instance** SharedObservationService. Vì vậy printSnapshot in cả sự kiện METHOD và CALLBACK, theo thứ tự các invocation được gọi trong demo.
+Both `MethodAdapter` and `CallbackAdapter` use the **same instance** of `SharedObservationService`. Hence `printSnapshot` prints both `METHOD` and `CALLBACK` events in invocation order in the demo.
 
-Trong môi trường đồng thời, ArrayList chưa phải thread safe. Dùng một implementation handler có concurrency model phù hợp hoặc serialize access nếu nhiều thread cùng gọi accept.
+In concurrent environments, `ArrayList` is not thread-safe. Use a handler implementation with an appropriate concurrency model or serialize access if multiple threads call `accept`.
 
-### 15.3. Callback registration và callback execution vẫn phải tách
+### 15.3. Callback registration and callback execution must remain distinct
 
-Ở ví dụ, callbacks.invoke thực sự gọi Runnable.run, do đó event CALLBACK BEGIN/RETURN phản ánh **thời điểm callback được thực thi**. Một advice chỉ thấy method dùng để **đăng ký callback** không tự có cùng semantics.
+In the example, `callbacks.invoke` actually runs `Runnable.run`, so `CALLBACK BEGIN/RETURN` reflects **when the callback executes**. Advice seeing only a **callback registration** method does not share the same semantics.
 
-Nếu callback chạy trên executor, adapter/handler phải được đặt ở boundary callback thực thi, đồng thời quản lý context/cancellation tương ứng.
+If callbacks run on an executor, the adapter/handler must sit at the callback execution boundary while managing context and cancellation accordingly.
 
-### 15.4. Đừng cho handler tự quyết định gọi continuation
+### 15.4. Do not let the handler decide whether to invoke continuation
 
-Nếu SharedObservationService nhận luôn Runnable rồi tự gọi run, nó có thể trở thành tầng điều phối, khó biết ai có quyền retry hoặc short-circuit. Trong minh họa, **adapter giữ quyền gọi** và handler **chỉ xử lý Observation**.
+If `SharedObservationService` accepted `Runnable` and called `run` itself, it would become an orchestration layer, blurring who holds retry or short-circuit authority. In the illustration, **adapters retain invocation ownership** and the handler **processes `Observation`s only**.
 
-Nếu yêu cầu thật sự là policy orchestration, nên tạo interface riêng như ExecutionPolicy hoặc RetryCoordinator với hợp đồng rõ.
+If policy orchestration is truly needed, create a separate interface such as `ExecutionPolicy` or `RetryCoordinator` with a clear contract.
 
-## 16. Chú ý lỗi của service ở đường thành công
+## 16. Watch out for service errors on the success path
 
-Hai chương trình minh họa dùng handler bình thường, nên một lối viết đơn giản là:
+Both demo programs use benign handlers, so a naive pattern looks like:
 
 ~~~text
 try:
@@ -624,9 +624,9 @@ catch:
     rethrow
 ~~~
 
-Nhưng nếu processor.handle(RETURN) tự ném lỗi, catch có thể tưởng đó là lỗi từ proceed và phát THROW giả. Lúc đó một **failure của observer** bị ghi như failure của business operation.
+However, if `processor.handle(RETURN)` throws an error, `catch` mistakes it for an error from `proceed` and emits a spurious `THROW`. An **observer failure** is then recorded as a business operation failure.
 
-Một cách khắc phục là **giới hạn try/catch quanh đúng lời gọi Original**:
+One fix is **scoping `try/catch` strictly around the Original call**:
 
 ~~~text
 try:
@@ -639,43 +639,43 @@ safelyObserve(RETURN, null)
 return result
 ~~~
 
-Phân tách hai loại failure giúp metric không báo “business operation failed” chỉ vì sink lỗi.
+Separating the two failure sources prevents metrics from reporting “business operation failed” simply because a sink errored.
 
-### 16.1. Không tự chọn fail-open cho mọi concern
+### 16.1. Do not choose fail-open automatically for every concern
 
-Nếu service chỉ gửi metrics best-effort, có thể quyết định bỏ qua lỗi sink (sau khi chẩn đoán bằng kênh phù hợp). Nếu service thực thi kiểm soát an toàn hoặc audit bắt buộc, một chính sách fail-closed có thể được yêu cầu.
+If a service merely sends best-effort metrics, ignoring sink failures (after logging diagnostics via an appropriate channel) may be acceptable. If it enforces safety checks or mandatory audits, a fail-closed policy may be required.
 
-Vì vậy failure isolation là **hợp đồng rõ**, không chỉ catch(RuntimeException) rồi luôn nuốt. Cần phân biệt **lỗi hệ thống quan sát** với **lỗi nghiệp vụ** trong cả log, metrics và kết quả caller.
+Thus failure isolation is an **explicit contract**, never blind `catch(RuntimeException)` swallowing. Distinguish **observation-system errors** from **business errors** in logs, metrics, and caller results.
 
-## 17. Bảo toàn exception và return value
+## 17. Preserving exceptions and return values
 
-Một advice quan sát thuần nên bảo toàn:
+Purely observational advice should preserve:
 
-1. **Số lần Original được gọi**: đúng một lần khi không có chính sách điều khiển khác.
-2. **Giá trị trả về**: cùng dữ liệu, không tự thay thành fallback.
-3. **Loại và identity của exception** khi đã thỏa contract.
-4. **Cause và suppressed** nếu có chuyển loại/cleanup.
-5. **Các side effects của Original**: không lặp do advice vô tình retry.
+1. **Number of Original invocations**: exactly once when no other control policy applies.
+2. **Return value**: exact same data, never substituted with a fallback.
+3. **Exception type and identity** per contract.
+4. **Cause and suppressed exceptions** if translation or cleanup occurs.
+5. **Original side effects**: never duplicated by accidental advice retries.
 
-Một handler muốn ghi message về exception có thể nhận một ErrorSummary đã chuẩn hóa, trong khi adapter vẫn ném lại lỗi gốc. Đừng bắt tất cả Exception rồi trả null chỉ để handler không phải xử lý lỗi.
+A handler wanting exception details can receive a normalized `ErrorSummary`, while the adapter rethrows the original error. Never catch all `Exception`s and return `null` just to spare the handler from error paths.
 
-### 17.1. Error cũng là đường điều khiển cần cân nhắc
+### 17.1. Errors are also control paths to consider
 
-Một observer có thể chọn dùng finally để cleanup/ghi duration, nhưng không nên bắt Throwable rồi cố biến mọi lỗi VM thành success. Trong tình huống tài nguyên cạn, chính logger có thể không hoạt động. Không có bảo đảm một sự kiện quan sát được phát thành công sau mọi dạng lỗi.
+An observer may use `finally` to clean up or record duration, yet must not catch `Throwable` and turn VM errors into success. Under resource exhaustion, the logger itself may fail. There is no guarantee an observation event succeeds after every kind of error.
 
-## 18. Một adapter không nên vừa sở hữu fallback vừa sở hữu metric policy
+## 18. One adapter should not own both fallback and metrics policies
 
-Nếu cùng một advice:
+If a single advice:
 
-- Validate input.
-- Retry.
-- Chuyển exception thành fallback.
-- Đo latency.
-- Redact arguments.
-- Gửi event.
-- Mở transaction.
+- Validates inputs.
+- Retries.
+- Converts exceptions into fallbacks.
+- Measures latency.
+- Redacts arguments.
+- Sends events.
+- Opens transactions.
 
-thì chỉ tách một class ObservationService chưa đủ làm thiết kế dễ hiểu. Cần chia **mối quan tâm** thành những hợp đồng có ownership:
+then extracting `ObservationService` alone will not make the design clean. Split **concerns** into contracts with clear ownership:
 
 ~~~text
 Guard decision
@@ -685,13 +685,13 @@ Observation
 Error mapping
 ~~~
 
-Mỗi phần nên có trách nhiệm rõ; precedence giữa các aspect cần phản ánh ngữ nghĩa, không dựa vào thứ tự tên class. Shared processor không nên dần trở thành một nơi chứa mọi chính sách không liên quan.
+Each part should have clear responsibility; precedence among aspects should reflect semantics, not alphabetical class names. Shared processors must not gradually become dumping grounds for unrelated policies.
 
-## 19. Tách xử lý chung khỏi business service
+## 19. Separating shared processing from business services
 
-Một bài toán dễ hiểu sai: “Tách cơ chế can thiệp khỏi dịch vụ xử lý dùng chung” **không có nghĩa phải chuyển thuật toán nghiệp vụ vào aspect**.
+A common misunderstanding: “Separating interception mechanisms from shared processing services” **does not mean moving business algorithms into aspects**.
 
-Dịch vụ nghiệp vụ vẫn nên thể hiện nghiệp vụ:
+Business services should still express business logic:
 
 ~~~text
 CatalogService.load
@@ -699,67 +699,67 @@ PaymentService.pay
 InventoryService.reserve
 ~~~
 
-Shared ObservationProcessor xử lý **quan sát**, không tự quyết định số tiền thanh toán hay tồn kho, trừ khi một API policy được thiết kế chuyên biệt yêu cầu điều đó.
+A shared `ObservationProcessor` handles **observation**, not deciding payment amounts or inventory quantities, unless a specialized policy API explicitly calls for it.
 
-Một aspect không nên biến toàn bộ business code thành callback để đưa vào một “universal service” khó đọc. AOP thích hợp cho những chức năng xuyên suốt có ranh giới lựa chọn rõ.
+An aspect should not turn all business code into callbacks fed into an unreadable “universal service”. AOP fits cross-cutting functions with clear selection boundaries.
 
-## 20. Shared service không bắt buộc là singleton
+## 20. Shared services need not be singletons
 
-Việc nhiều adapter tái sử dụng một interface không buộc mọi invocation chia sẻ **cùng instance**.
+Multiple adapters reusing one interface does not force every invocation to share **the same instance**.
 
-Các scope có thể có:
+Possible scopes:
 
-| Scope của processor | Khi phù hợp | Nguy cơ |
+| Processor scope | When appropriate | Risk |
 |---|---|---|
-| Stateless singleton | Xử lý thuần hoặc đẩy qua thread-safe sink | Phải bảo đảm thread safety |
-| Per-request | Bộ tích lũy trong một logical request | Cần propagation và cleanup |
-| Per-invocation | State tạm riêng mỗi lời gọi | Tạo nhiều objects nếu hot path |
-| Per-target | State gắn object đích | Không đồng nghĩa per-request |
-| Per-thread | State theo worker thread | Thread pool reuse và async boundary |
-| External shared store | Events được lưu ngoài process | Backpressure, idempotency, failure semantics |
+| Stateless singleton | Pure processing or forwarding to thread-safe sinks | Must guarantee thread safety |
+| Per-request | Accumulator within one logical request | Needs propagation and cleanup |
+| Per-invocation | Temporary state per call | High allocation on hot paths |
+| Per-target | State tied to target object | Not equivalent to per-request |
+| Per-thread | Worker-thread state | Thread pool reuse and async boundaries |
+| External shared store | Events stored out-of-process | Backpressure, idempotency, failure semantics |
 
-**Reuse về interface/implementation không đồng nghĩa share mutable state vô điều kiện.**
+**Reusing an interface/implementation does not mean unconditionally sharing mutable state.**
 
-Một processor stateless có thể được nhiều adapter dùng chung mà không tạo nguy cơ trộn request. Một processor tích lũy List<Event> như ví dụ thứ hai cần được giới hạn concurrency và lifetime.
+A stateless processor can be shared across adapters without request mixing. A processor accumulating `List<Event>` like the second example must constrain concurrency and lifetime.
 
-## 21. Concurrency và quyền sở hữu state
+## 21. Concurrency and state ownership
 
-Nếu nhiều threads gọi shared handler đồng thời, phải biết những object nào mutable:
+If multiple threads invoke a shared handler concurrently, identify every mutable object:
 
-- Bộ đếm sự kiện.
-- Hàng đợi.
-- Cache metadata.
-- Bộ lọc sampling.
-- Bộ định dạng có buffer nội bộ.
+- Event counters.
+- Queues.
+- Metadata caches.
+- Sampling filters.
+- Formatters with internal buffers.
 - Correlation maps.
-- Batch accumulator.
-- Các kết nối/sessions tới sink.
+- Batch accumulators.
+- Connections/sessions to sinks.
 
-Một handler dùng HashMap hoặc ArrayList không thread safe trong demo tuần tự không tự thành thread safe khi được gọi từ các advice của server nhiều thread.
+A handler using non-thread-safe `HashMap` or `ArrayList` in a sequential demo does not magically become thread-safe when invoked from multi-threaded server advice.
 
-Các cách thiết kế:
+Design options:
 
-- Stateless processor với immutable events.
-- Thread-safe queue hoặc collection phù hợp.
-- Serial executor với bounded capacity.
-- Lock có phạm vi được xác định.
-- Per-invocation buffers nếu thật sự cần.
-- Backpressure hoặc sampling khi khối lượng tăng.
+- Stateless processors with immutable events.
+- Thread-safe queues or appropriate collections.
+- Serial executors with bounded capacity.
+- Scoped locks.
+- Per-invocation buffers when genuinely needed.
+- Backpressure or sampling under high volume.
 
-Không che rủi ro bằng synchronized toàn bộ handler nếu việc ghi I/O chậm hoặc có khả năng gọi lại các điểm được advice: điều đó có thể gây contention hoặc deadlock.
+Do not paper over risks with `synchronized` around the entire handler if I/O is slow or may re-enter advised points: that causes contention or deadlocks.
 
-## 22. Context propagation không thuộc processor một cách tùy tiện
+## 22. Context propagation does not belong arbitrarily inside the processor
 
-Adapter ở ranh giới can thiệp biết:
+The adapter at the interception boundary knows:
 
-- Điểm nào đang được gọi.
-- Thread/scope hiện tại.
-- Có continuation hay không.
-- Khi nào method return hoặc Future được trả.
+- Which point is being invoked.
+- The current thread/scope.
+- Whether a continuation exists.
+- When a method returns or yields a `Future`.
 
-Shared handler thường không nên tự đọc một ThreadLocal không được khai báo trong hợp đồng rồi suy requestId; như vậy hidden dependency có thể khiến unit test sai và async callbacks mất correlation.
+A shared handler generally should not read an undeclared `ThreadLocal` to guess `requestId`; hidden dependencies break unit tests and lose correlation across async callbacks.
 
-Tốt hơn là adapter hoặc context extractor tạo một **immutable context snapshot đã được kiểm duyệt**, rồi đưa vào Event.
+Instead, let the adapter or context extractor create a **sanitized immutable context snapshot** and attach it to `Event`.
 
 ~~~text
 Advice extracts ContextSnapshot
@@ -771,11 +771,11 @@ Observation(Event, ContextSnapshot)
 SharedProcessor
 ~~~
 
-Với async, việc một method trả Future không nghĩa công việc đã hoàn tất. Adapter cho scheduling và adapter cho completion là những boundary khác nhau; processor chỉ nhận event đã chỉ rõ loại.
+For async, a method returning a `Future` does not mean work is done. Scheduling adapters and completion adapters sit at different boundaries; the processor simply receives events clearly tagged by kind.
 
-## 23. Nested calls và reentrancy
+## 23. Nested calls and reentrancy
 
-Giả sử processor ghi sự kiện bằng cách gọi một method mà pointcut cũng chọn:
+Suppose a processor records events by calling a method that the pointcut also selects:
 
 ~~~text
 Advice for businessMethod
@@ -786,36 +786,36 @@ Advice for businessMethod
                -> ...
 ~~~
 
-Điều này có thể tạo vòng recursion không mong muốn.
+This can trigger unwanted infinite recursion.
 
-Một số giải pháp:
+Solutions:
 
-- Loại trừ các method hạ tầng của processor/sink khỏi pointcut nếu mô hình cho phép.
-- Tránh để handler gọi lại trực tiếp same intercepted operation.
-- Dùng một guard reentrancy được quản lý theo execution scope khi cần.
-- Đảm bảo guard được phục hồi trong finally, kể cả lỗi.
-- Kiểm thử nested invocations và lời gọi từ nhiều threads.
+- Exclude processor/sink infrastructure methods from the pointcut where supported.
+- Avoid having the handler invoke the same intercepted operation directly.
+- Use a reentrancy guard scoped to execution when needed.
+- Ensure guards reset in `finally`, including on error paths.
+- Test nested invocations and multi-threaded calls.
 
-Một boolean static chung như isLogging có thể vô tình chặn sự kiện của **thread khác**, vì vậy không nên dùng làm guard per-invocation thiếu thiết kế.
+A global static boolean like `isLogging` can accidentally block events on **other threads**, so never use it as an undesigned per-invocation guard.
 
-## 24. Đừng nhầm callback registration với callback execution
+## 24. Do not confuse callback registration with callback execution
 
-Khi một API đăng ký callback, advice quanh **registration** chỉ biết callback được đưa vào hệ thống. Nó không tự biết callback:
+When an API registers a callback, advice around **registration** knows only that the callback was submitted. It does not know whether the callback:
 
-- Đã bắt đầu chạy.
-- Đã hoàn tất.
-- Đã ném lỗi.
-- Bị hủy trước khi chạy.
-- Chạy trên thread nào.
-- Có bị gọi qua một wrapper khác hay không.
+- Started running.
+- Completed.
+- Threw an error.
+- Was cancelled before running.
+- Ran on which thread.
+- Passed through another wrapper.
 
-Nếu shared processor dùng chung cho METHOD và CALLBACK, các adapter cần đặt **eventKind** và **phase** đúng. Không được gọi một event REGISTRATION là CALLBACK_SUCCESS.
+If a shared processor serves both `METHOD` and `CALLBACK`, adapters must set `eventKind` and `phase` accurately. Never label a `REGISTRATION` event as `CALLBACK_SUCCESS`.
 
-Một callback wrapper có thể tạo event ở thời điểm thực thi; nhưng không được hứa mọi công cụ AOP tự can thiệp lambda/async callback nếu không có join point model phù hợp.
+A callback wrapper can emit execution-time events, yet never promise every AOP tool intercepts lambdas/async callbacks automatically without a supporting join-point model.
 
-## 25. Timing service và sự khác nhau về boundary
+## 25. Timing services and boundary differences
 
-Một DurationProcessor chỉ tính đúng latency khi adapter cung cấp hai mốc tương ứng:
+A `DurationProcessor` computes latency accurately only when adapters supply matching timestamps:
 
 ~~~text
 Method execution:
@@ -828,121 +828,121 @@ Logical request:
    request accepted -> final completion
 ~~~
 
-Nếu một method trả CompletableFuture, thời điểm return handle khác thời điểm future completion. Dịch vụ dùng chung có thể xử lý DurationEvent từ cả ba loại, nhưng **adapter phải ghi đúng loại và interval**.
+If a method returns `CompletableFuture`, handle-return time differs from future-completion time. A shared service can process `DurationEvent`s from all three, provided **adapters record the exact kind and interval**.
 
-Tốt hơn dùng nguồn thời gian monotonic để đo duration trong process; không dùng timestamp wall-clock tùy tiện rồi coi mọi chênh lệch đều là latency đáng tin.
+Prefer monotonic time sources for in-process durations; avoid arbitrary wall-clock timestamp differences treated as reliable latency.
 
-Handler không nên tự lấy System.nanoTime ở thời điểm batch processing và nghĩ đó là thời điểm task thực sự kết thúc. Nếu event bị buffer, thời điểm handler nhận event có thể trễ hơn ranh giới sự kiện.
+Handlers must not sample `System.nanoTime` during batch processing assuming it marks actual task completion. If events are buffered, handler receipt lags behind the real event boundary.
 
-## 26. Trạng thái per-request và vòng đời context
+## 26. Per-request state and context lifecycle
 
-Nếu cần correlation ID, processor có thể nhận nó qua Event. Không nên lưu currentRequestId trong một singleton processor field vì nhiều requests có thể chạy đồng thời.
+When correlation IDs are needed, processors can receive them via `Event`. Avoid storing `currentRequestId` in a singleton processor field because concurrent requests overlap.
 
-ThreadLocal có thể phù hợp trong call stack đồng bộ nhưng:
+`ThreadLocal` can fit synchronous call stacks, provided:
 
-- Cần remove/restore khi scope kết thúc.
-- Thread pool tái sử dụng thread.
-- Async work có thể chạy thread khác.
-- Nested scope phải restore previous.
-- Cancellation và failure paths phải có cleanup thích hợp.
+- Removed/restored when scope ends.
+- Account for thread-pool reuse.
+- Async work may run on different threads.
+- Nested scopes restore prior values.
+- Cancellation and failure paths clean up properly.
 
-**Một service xử lý dùng chung không tự là context owner.** Nếu nó chỉ nhận Event có correlation ID tường minh, code và test thường dễ kiểm chứng hơn.
+**A shared processing service is not automatically the context owner.** Receiving `Event`s with explicit correlation IDs keeps code and tests far easier to verify.
 
-## 27. Adapter có thể chuẩn hóa dữ liệu, processor có thể chuẩn hóa chính sách
+## 27. Adapters normalize technical data; processors normalize policy
 
-Có hai kiểu chuẩn hóa không nên trộn:
+Two types of normalization should stay distinct:
 
-**Chuẩn hóa kỹ thuật (adapter):**
+**Technical normalization (adapter):**
 
-- Tên phương thức thành operation code.
-- Signature thành metadata định dạng trung lập.
-- Một lỗi runtime thành error category/summary.
-- Method execution thành eventKind METHOD.
-- Callback execution thành eventKind CALLBACK.
+- Method names into operation codes.
+- Signatures into neutral metadata formats.
+- Runtime errors into error categories/summaries.
+- Method executions into `eventKind = METHOD`.
+- Callback executions into `eventKind = CALLBACK`.
 
-**Chuẩn hóa chính sách (processor):**
+**Policy normalization (processor):**
 
-- Lọc những event không cần lưu.
-- Tính mức độ ưu tiên kỹ thuật.
-- Redact theo dữ liệu đã được phân loại.
-- Áp dụng sampling.
-- Định tuyến event theo loại.
-- Tổng hợp metrics hoặc chuyển sang sink phù hợp.
+- Filtering out unstored events.
+- Computing technical priority levels.
+- Redacting per data classification.
+- Applying sampling.
+- Routing events by type.
+- Aggregating metrics or dispatching to appropriate sinks.
 
-Vị trí cụ thể của một phép chuẩn hóa phụ thuộc hệ thống; nguyên tắc là **adapter biết cơ chế, processor biết chính sách xử lý chung**.
+Exact placement depends on the system; the rule of thumb is **adapters know the mechanism, processors know shared processing policies**.
 
-## 28. Fail-open và fail-closed phải là lựa chọn có chủ đích
+## 28. Fail-open and fail-closed must be intentional choices
 
-Một observation processor ghi metrics lỗi có thể chọn fail-open: nếu metric sink lỗi, không làm hỏng business operation. Một audit bắt buộc có thể chọn fail-closed, nhưng cần một **contract tường minh** và thử nghiệm đặc biệt.
+An observation processor recording failure metrics may choose fail-open: if the metrics sink fails, do not break business operations. Mandatory audits may choose fail-closed, requiring an **explicit contract** and dedicated tests.
 
-Nguy cơ của processor dùng chung:
+Risks of shared processors:
 
-- Nếu nó ném lỗi sau business success, caller có thể thấy failure mới.
-- Nếu nó ném lỗi trong catch/finally, lỗi processor có thể che lỗi gốc.
-- Nếu nó block quá lâu, tất cả intercepted calls chậm theo.
-- Nếu có policy retry sink không giới hạn, một business call có thể kẹt.
-- Nếu nó nuốt mọi Throwable, có thể che sự cố nghiêm trọng.
+- Throwing after business success causes callers to see a new failure.
+- Throwing inside `catch`/`finally` masks the original error.
+- Blocking too long slows down every intercepted call.
+- Unlimited sink retry policies stall business calls.
+- Swallowing all `Throwable`s hides severe incidents.
 
-Một lời giải kiến trúc hợp lý thường có **ObserverFailurePolicy** hoặc cơ chế tương đương để phân biệt lỗi handler với lỗi continuation. Không có một chính sách chung áp dụng được cho logging best-effort và an toàn/kiểm toán bắt buộc.
+A sound architecture often includes an **`ObserverFailurePolicy`** or equivalent to separate handler errors from continuation errors. No single policy suits both best-effort logging and mandatory security/auditing.
 
-## 29. Khi xử lý bất đồng bộ, tránh truyền raw JoinPoint qua hàng đợi
+## 29. For async processing, avoid queueing raw `JoinPoint`s
 
-Một advice có thể phát event vào queue để processor chạy sau. Nếu đẩy **nguyên object join point**, target hoặc argument array mutable sang queue:
+Advice might push events onto a queue for later processing. Pushing **raw join-point objects**, targets, or mutable argument arrays means:
 
-- Dữ liệu có thể bị thay đổi trước khi handler xử lý.
-- Raw arguments có thể chứa token hoặc thông tin riêng tư.
-- Target có thể bị giữ tham chiếu lâu hơn yêu cầu.
-- Hệ xử lý phải phụ thuộc API engine.
-- Nếu join point chỉ hợp lệ trong một execution scope, dùng muộn có thể sai hợp đồng.
+- Data may be mutated before the handler processes it.
+- Raw arguments may hold tokens or private data.
+- Targets may be retained longer than needed.
+- Downstream processing couples to engine APIs.
+- If a join point is valid only within an execution scope, delayed access violates contracts.
 
-Nên tạo **immutable snapshot** ngay tại ranh giới can thiệp, chỉ bao gồm những trường có ý nghĩa, đã redaction và an toàn để chuyển qua thread.
+Create an **immutable snapshot** right at the interception boundary containing only meaningful, redacted, thread-safe fields.
 
-Nếu event sink bất đồng bộ, cần biết sự kiện nào phải đảm bảo durable delivery và chính sách overflow/backpressure ra sao. Một phương thức accept() trả bình thường chưa chắc event đã được ghi bền vững.
+If the event sink is asynchronous, define which events require durable delivery and what overflow/backpressure policies apply. `accept()` returning normally does not prove an event is durably persisted.
 
-## 30. Versioning hợp đồng giữa adapters và processor
+## 30. Versioning the contract between adapters and processors
 
-Khi số adapter tăng, Event contract trở thành một giao diện chung. Nếu muốn thêm phase CANCELLED hoặc field callbackId:
+As adapters multiply, the `Event` contract becomes a shared interface. Adding a `CANCELLED` phase or `callbackId` field requires:
 
-- Xác định nghĩa và default của field mới.
-- Không làm handler cũ hiểu nhầm CANCELLED thành FAILURE.
-- Phân biệt unknown value với empty value.
-- Duy trì mapping nhất quán giữa các adapter.
-- Có test schema compatibility.
-- Nếu event được gửi qua network hoặc lưu dài hạn, cần cân nhắc version.
+- Defining semantics and defaults for new fields.
+- Ensuring old handlers do not mistake `CANCELLED` for `FAILURE`.
+- Distinguishing unknown values from empty values.
+- Keeping consistent mappings across adapters.
+- Testing schema compatibility.
+- Versioning if events cross the network or require long-term storage.
 
-Không chỉ đổi String phase ở một advice rồi để processor khác parse bằng điều kiện mơ hồ. Một enum hoặc kiểu event được tài liệu hóa có thể làm lỗi hiện sớm hơn; nếu sự kiện cần tương thích nhiều phiên bản, thiết kế serialization/schema rõ.
+Do not simply change a `String phase` in one advice and make processors parse it with vague conditionals. Documented enums or event types catch mistakes earlier; if events need multi-version compatibility, design explicit serialization/schemas.
 
-## 31. Tách kiểm thử service và kiểm thử adapter
+## 31. Separating service tests from adapter tests
 
-Một lợi ích lớn là có **hai tầng test độc lập**.
+A major benefit is **two independent test tiers**.
 
-**Test SharedProcessor:**
+**Testing `SharedProcessor`:**
 
-- Với Event BEGIN/RETURN/THROW cho trước, processor tạo output chính xác.
-- Policy redaction đúng.
-- Không phát event ngoài allowlist.
-- Concurrent calls có behavior phù hợp.
-- Handler failures theo fail-open/fail-closed contract.
-- Không cần dựng join point engine.
+- Given `BEGIN`/`RETURN`/`THROW` events, produces exact expected outputs.
+- Redaction policy works properly.
+- Out-of-allowlist events are excluded.
+- Concurrent calls behave correctly.
+- Handler failures obey fail-open/fail-closed contracts.
+- No join-point engine setup required.
 
-**Test Adapter:**
+**Testing Adapters:**
 
-- Pointcut/join point phù hợp.
-- Trích operation metadata đúng.
-- Tạo đúng phase.
-- Gọi continuation đúng số lần.
-- Bảo toàn return/throw của Original.
-- Truyền context snapshot đúng.
-- Không để scope rò ở exceptional path.
-- Không phát callback-completion khi chỉ quan sát callback registration.
+- Pointcuts/join points match properly.
+- Operation metadata is extracted accurately.
+- Correct phases are produced.
+- Continuation is called the exact right number of times.
+- Original returns/throws are preserved.
+- Context snapshots are passed properly.
+- Scopes do not leak on exceptional paths.
+- Callback completion is not emitted when observing only callback registration.
 
-**Integration test:** bật đúng các aspects/engines có thật rồi xác minh end-to-end wiring, selection, ordering và độ bao phủ của proxy/weaving.
+**Integration tests:** activate real aspects/engines to verify end-to-end wiring, selection, ordering, and proxy/weaving coverage.
 
-## 32. Mock handler để kiểm tra advice chính xác
+## 32. Mocking handlers to verify advice accuracy
 
-Khi adapter chỉ phụ thuộc vào interface EventProcessor, test có thể cung cấp một spy implementation ghi Event vào List hoặc tăng counter.
+When adapters depend only on an `EventProcessor` interface, tests can supply a spy storing `Event`s in a `List` or incrementing counters.
 
-Một test có thể assert:
+A test can assert:
 
 ~~~text
 originalCount == 1
@@ -954,7 +954,7 @@ observedEvents:
 returnedValue == originalValue
 ~~~
 
-Ở exceptional case:
+On the exceptional path:
 
 ~~~text
 original throws E
@@ -964,13 +964,13 @@ observedEvents:
 caller receives same E
 ~~~
 
-Đây là pseudocode cho assertions, không phải Java runnable snippet.
+This is assertion pseudocode, not a runnable Java snippet.
 
-Cần kiểm tra cả chuyện **service được gọi sai thứ tự** hoặc một event trùng do retry, nested advice, reflection wrapper, double proxy.
+Also check whether **the service is called out of order** or emits duplicate events due to retries, nested advice, reflection wrappers, or double proxies.
 
-## 33. Testing processor mà không cần AOP
+## 33. Testing processors without AOP
 
-Một processor nhận Event có thể được test trực tiếp:
+A processor accepting `Event` can be tested directly:
 
 ~~~text
 given:
@@ -983,60 +983,60 @@ then:
   sink stores expected safe classification
 ~~~
 
-Nhờ vậy người học có thể kiểm tra thuật toán xử lý, phân loại lỗi hoặc schema mà không cần chạy bytecode weaving.
+This lets learners test processing algorithms, error classification, or schemas without running bytecode weaving.
 
-Điều này không phủ nhận integration test: nó chỉ làm unit test **nhanh hơn và ít coupling hơn**. Các giới hạn của pointcut scope và callback path vẫn cần được xác minh khi các lớp được kết hợp thật.
+This does not negate integration tests; it simply makes unit tests **faster and less coupled**. Pointcut scope limits and callback paths still need verification when classes are wired together for real.
 
-## 34. Kiểm thử nhiều adapter dùng cùng handler
+## 34. Testing multiple adapters sharing one handler
 
-Phải kiểm tra:
+Verify:
 
-1. Adapter A cho METHOD và adapter B cho CALLBACK cùng gọi một processor.
-2. Event.source/eventKind được gắn đúng.
-3. Không lẫn completion của task với registration.
-4. Handler không cần kiểu dữ liệu cụ thể của AOP engine.
-5. Event của hai adapter không trùng key ngoài ý muốn.
-6. Nếu service có shared state, đồng thời không gây race.
-7. Nếu processor lọc event, hai adapter hiểu cùng một schema.
-8. Nếu một adapter bị short-circuit, handler không bịa event Original đã chạy.
-9. Nếu một adapter retry, số events được giải thích theo request/attempt.
-10. Nếu callback bị hủy, có event đúng nghĩa và không giả SUCCESS.
+1. Adapter A (`METHOD`) and Adapter B (`CALLBACK`) invoke the same processor.
+2. `Event.source`/`eventKind` tags are set accurately.
+3. Task completion is never confused with registration.
+4. Handler requires no AOP-engine-specific data types.
+5. Events from two adapters do not collide unexpectedly on keys.
+6. If the service holds shared state, concurrency introduces no races.
+7. If the processor filters events, both adapters follow the same schema.
+8. If an adapter short-circuits, the handler never fabricates an event claiming Original ran.
+9. If an adapter retries, event counts distinguish request vs. attempt.
+10. If a callback is cancelled, a proper event is emitted rather than faking `SUCCESS`.
 
-Một handler tái sử dụng được không chỉ khi **code compile**, mà còn khi **semantics không mâu thuẫn** giữa các nguồn sự kiện.
+A handler is truly reusable not merely when **code compiles**, but when **semantics remain consistent** across event sources.
 
-## 35. Perf: chi phí của adapter và processor
+## 35. Performance: adapter and processor overhead
 
-Tách lớp có thể cải thiện bảo trì nhưng không tự đảm bảo nhanh. Chi phí có thể gồm:
+Layering improves maintainability, yet does not guarantee speed automatically. Costs can include:
 
-- Pointcut dynamic matching.
+- Dynamic pointcut matching.
 - Interceptor dispatch.
-- Tạo DTO/immutable snapshot.
-- Đọc reflection signature.
-- Định dạng string.
-- Ghi queue và lock.
+- DTO/immutable snapshot allocation.
+- Reflection signature inspection.
+- String formatting.
+- Queue writes and locks.
 - Event serialization.
-- I/O tới sink.
+- Sink I/O.
 - GC pressure.
-- Retry/backpressure.
+- Retries/backpressure.
 
-Một phương thức hot path được gọi hàng triệu lần có thể không phù hợp gửi event giàu metadata mỗi invocation.
+A hot-path method called millions of times may be unsuitable for rich metadata events on every invocation.
 
-Các cách tối ưu hợp lý:
+Reasonable optimizations:
 
-- Điểm chọn đủ hẹp.
-- Cache metadata tĩnh đúng vòng đời.
-- Tránh dựng strings nếu event bị sampling bỏ qua.
-- Dùng snapshot tối thiểu.
-- Có bounded queue/backpressure.
-- Tránh log raw arguments.
-- Đo chi phí với tất cả aspects đang bật.
-- Phân biệt latency của business path và thời gian xử lý ở background.
+- Narrow selection points sufficiently.
+- Cache static metadata with proper lifecycles.
+- Skip string building when events are dropped by sampling.
+- Use minimal snapshots.
+- Enforce bounded queues/backpressure.
+- Avoid logging raw arguments.
+- Measure overhead with all aspects enabled.
+- Separate business-path latency from background processing time.
 
-Không đổ lỗi mọi overhead cho “AOP” nếu nguồn chính là một handler làm I/O đồng bộ.
+Do not blame all overhead on “AOP” when the main bottleneck is a handler performing synchronous I/O.
 
-## 36. Khi nào không cần AOP?
+## 36. When is AOP unnecessary?
 
-Nếu chỉ có một lời gọi nghiệp vụ cần handler, gọi shared service trực tiếp có thể đơn giản hơn:
+If only one business call needs the handler, invoking the shared service directly can be simpler:
 
 ~~~text
 BusinessService:
@@ -1044,206 +1044,206 @@ BusinessService:
   doWork()
 ~~~
 
-Nhưng nếu cùng concern xuất hiện ở nhiều ranh giới và muốn tránh lặp code kết nối, advice có thể là lựa chọn hợp lý.
+Yet when the same concern spans many boundaries and you want to avoid repetitive glue code, advice can be the right choice.
 
-Không nên dùng AOP chỉ để gọi một service dùng chung mà ứng dụng vốn đã có một API rõ và kiểm soát được. Mấu chốt là **có lợi ích của một selection/interception layer hay không**.
+Do not use AOP solely to invoke a shared service where the application already has an explicit, controllable API. The deciding factor is **whether a selection/interception layer provides real value**.
 
-## 37. Những phản ví dụ quan trọng
+## 37. Important anti-patterns
 
-**Phản ví dụ 1 — Processor nhận raw join point.** Không thật sự độc lập khỏi AOP engine; đổi engine có thể phải sửa processor.
+**Anti-pattern 1 — Processor receives raw join points.** Not truly independent from the AOP engine; switching engines forces processor rewrites.
 
-**Phản ví dụ 2 — Advice chỉ có một dòng nhưng mọi logic nằm trong static utility phụ thuộc ThreadLocal.** Vẫn có hidden dependency, khó test và dễ rò context.
+**Anti-pattern 2 — One-line advice where all logic sits in a `ThreadLocal`-bound static utility.** Still carries hidden dependencies, hard to test and prone to context leaks.
 
-**Phản ví dụ 3 — Handler tự gọi proceed.** Handler nay sở hữu control flow; khó dùng cho callback với hợp đồng khác.
+**Anti-pattern 3 — Handler calls `proceed` itself.** The handler now owns control flow; hard to reuse for callbacks with different contracts.
 
-**Phản ví dụ 4 — Processor chứa currentUser mutable singleton field.** Nhiều requests có thể trộn dữ liệu.
+**Anti-pattern 4 — Processor holds a mutable singleton `currentUser` field.** Concurrent requests mix data.
 
-**Phản ví dụ 5 — Tách class rồi bắt mọi exception và trả null.** Hợp đồng nghiệp vụ vẫn bị phá.
+**Anti-pattern 5 — Splitting classes while catching all exceptions and returning `null`.** Business contracts remain broken.
 
-**Phản ví dụ 6 — Processor ghi cùng một loại event cho callback registration và execution.** Số liệu không có ý nghĩa.
+**Anti-pattern 6 — Processor logs the same event type for callback registration and execution.** Metrics lose meaning.
 
-**Phản ví dụ 7 — Shared service tự đọc toàn bộ raw arguments.** Tăng coupling và nguy cơ bảo mật.
+**Anti-pattern 7 — Shared service reads all raw arguments unconditionally.** Increases coupling and security exposure.
 
-**Phản ví dụ 8 — AOP pointcut quan sát method submit được coi là đo xong async task.** Ranh giới sai.
+**Anti-pattern 8 — AOP pointcut on `submit` treated as measuring async task completion.** Wrong boundary.
 
-**Phản ví dụ 9 — Hai adapters cùng có retry policy ẩn.** Original có thể chạy nhiều lần ngoài dự kiến.
+**Anti-pattern 9 — Two adapters both hiding retry policies.** Original may execute far more times than intended.
 
-**Phản ví dụ 10 — Handler lưu events bằng ArrayList rồi dùng từ nhiều worker.** Không có thread safety dù interface rất sạch.
+**Anti-pattern 10 — Handler stores events in an `ArrayList` accessed across multiple workers.** Lacks thread safety despite a clean interface.
 
-**Phản ví dụ 11 — Sink exception xảy ra sau work.run rồi bị log như business THROW.** Dữ liệu telemetry báo sai và có thể che kết quả gốc.
+**Anti-pattern 11 — Sink exception after `work.run` gets logged as a business `THROW`.** Corrupts telemetry and may mask the original result.
 
-**Phản ví dụ 12 — Một pointcut quá rộng chọn cả processor.handle.** Tạo reentrancy/recursion.
+**Anti-pattern 12 — Overly broad pointcut matches `processor.handle` itself.** Triggers reentrancy/recursion.
 
-**Phản ví dụ 13 — DTO chỉ gồm một String.** Processor phải parse văn bản không có schema, không ổn định khi tái sử dụng.
+**Anti-pattern 13 — DTO is a single `String`.** Processor must parse unstructured text, brittle under reuse.
 
-**Phản ví dụ 14 — EventProcessor dùng để kiểm tra quyền và bị đặt ở vị trí chỉ quan sát sau khi nghiệp vụ chạy.** Policy bắt buộc cần đúng boundary, không chỉ chung interface.
+**Anti-pattern 14 — `EventProcessor` used for authorization placed in a post-execution observation hook.** Mandatory policies require the right boundary, not just a shared interface.
 
-**Phản ví dụ 15 — Đo throughput của handler riêng rồi suy toàn bộ overhead trong weaving là như vậy.** Cần đo cả điểm can thiệp thực tế và khối lượng event.
+**Anti-pattern 15 — Benchmarking the handler alone and assuming weaving overhead matches it.** Must measure actual interception points and event volumes.
 
-## 38. Bảng chọn kiến trúc theo nhu cầu
+## 38. Architecture selection table by need
 
-| Nhu cầu | Cách tiếp cận nên xem xét |
+| Need | Approach to consider |
 |---|---|
-| Chỉ thêm log ở nhiều method | Thin advice + shared observation handler |
-| Xử lý một event ở cả advice và ứng dụng thường | Shared EventProcessor độc lập AOP |
-| Nhiều loại join point có metadata khác | Adapter riêng + Event DTO chuẩn |
-| Chặn lời gọi theo policy | Policy service + advice điều phối rõ |
-| Retry với điều kiện nghiệp vụ | Retry coordinator có hợp đồng idempotency |
-| Async callback instrumentation | Wrapper/adapter ở callback execution boundary |
-| Context propagation | Snapshot + scope owner ở từng thread/boundary |
-| Cần hiệu năng trên hot path | Sampling, bounded queue, tối giản DTO, đo thực tế |
-| Ghi audit bắt buộc | Failure/consistency policy tường minh |
-| Đang có chỉ một nơi dùng handler | Gọi service trực tiếp có thể đơn giản hơn |
+| Simply add logging across many methods | Thin advice + shared observation handler |
+| Process an event from both advice and normal app code | AOP-independent shared `EventProcessor` |
+| Multiple join-point types with differing metadata | Dedicated adapters + normalized `Event` DTO |
+| Block calls by policy | Policy service + explicit coordinating advice |
+| Business-conditioned retry | Retry coordinator with idempotency contract |
+| Async callback instrumentation | Wrapper/adapter at callback execution boundary |
+| Context propagation | Snapshot + scope owner per thread/boundary |
+| Hot-path performance | Sampling, bounded queues, minimal DTOs, real benchmarks |
+| Mandatory audit logging | Explicit failure/consistency policy |
+| Single call site using handler | Direct service call may be simpler |
 
-Bảng chỉ định hướng quyết định, không quy định một engine hoặc syntax cụ thể.
+This table guides decisions without prescribing a specific engine or syntax.
 
-## 39. Ma trận kiểm thử hoàn chỉnh
+## 39. Complete test matrix
 
-| Ca | Điều cần xác minh |
+| Case | What to verify |
 |---|---|
-| Một method khớp pointcut | Adapter vào đúng ranh giới |
-| Method không khớp | Handler không nhận event ngoài ý muốn |
-| Original trả bình thường | Giá trị được giữ nguyên |
-| Original ném checked exception | Caller nhận tín hiệu lỗi đúng contract |
-| Original ném RuntimeException | Không bị nuốt |
-| Shared processor lỗi khi RETURN | Không gán nhầm là business failure |
-| Shared processor lỗi khi THROW | Không che primary ngoài policy |
-| Pointcut chọn cả EventSink | Không gây vòng advice vô hạn |
-| Hai adapters dùng cùng processor | Schema thống nhất |
-| Callback đăng ký mà chưa chạy | Không phát CALLBACK_RETURN giả |
-| Async task thất bại sau method return | Completion được quan sát tại boundary phù hợp |
-| Retry nhiều attempts | Event count phân biệt request/attempt |
-| Nested scope | Context cha được phục hồi |
-| Thread pool tái sử dụng | Không có stale context |
-| Handler stateless singleton | Concurrent calls đúng |
-| Handler có mutable cache | Thread safety và lifecycle phù hợp |
-| Queue đầy | Backpressure/failure policy rõ |
-| Dữ liệu nhạy cảm | Redaction/allowlist hiệu lực |
-| Woven/proxy path khác nhau | Adapter coverage được chứng minh |
-| Original bị gọi qua đường không có advice | Không tuyên bố luôn được quan sát |
+| Method matches pointcut | Adapter enters at the right boundary |
+| Method does not match | Handler receives no unintended events |
+| Original returns normally | Value is preserved unchanged |
+| Original throws checked exception | Caller receives error signal per contract |
+| Original throws `RuntimeException` | Never swallowed |
+| Shared processor fails on `RETURN` | Not misclassified as a business failure |
+| Shared processor fails on `THROW` | Does not mask primary error outside policy |
+| Pointcut matches `EventSink` | No infinite advice loop |
+| Two adapters share processor | Schema remains consistent |
+| Callback registered but not yet run | No fake `CALLBACK_RETURN` emitted |
+| Async task fails after method return | Completion observed at appropriate boundary |
+| Multi-attempt retry | Event counts distinguish request vs. attempt |
+| Nested scope | Parent context restored |
+| Thread pool reuse | No stale context |
+| Stateless singleton handler | Concurrent calls behave properly |
+| Handler with mutable cache | Thread safety and lifecycle match needs |
+| Full queue | Explicit backpressure/failure policy |
+| Sensitive data | Redaction/allowlist enforced |
+| Varying woven/proxy paths | Adapter coverage proven |
+| Original called via unadvised path | Never claimed to always be observed |
 
-## 40. Checklist xây một shared handling service
+## 40. Checklist for building a shared handling service
 
-- [ ] Có định nghĩa rõ đó là **observation**, **policy** hay **orchestration** service.
-- [ ] Không buộc handler import raw join point types khi không cần.
-- [ ] Advice giữ việc gọi continuation/proceed theo hợp đồng.
-- [ ] DTO có semantics ổn định, không chỉ một String mơ hồ.
-- [ ] Có eventKind/phase rõ cho những boundary khác nhau.
-- [ ] Handler được gọi lại ở nhiều adapter mà không copy code.
-- [ ] Không giữ raw target/arguments/Throwable không cần thiết.
-- [ ] Return value và exception của Original được bảo toàn nếu là observer.
-- [ ] Có failure policy riêng cho handler/sink.
-- [ ] Không log handler failure thành business failure.
-- [ ] Có policy cho processor latency, queue và backpressure.
-- [ ] Không có singleton mutable request state không an toàn.
-- [ ] Có context propagation và cleanup cho async path.
-- [ ] Pointcut loại trừ mã hạ tầng tạo recursion khi cần.
-- [ ] Có tests processor độc lập khỏi AOP.
-- [ ] Có tests adapter trên normal/exceptional paths.
-- [ ] Có integration tests cho proxy/weaving/scheduling path thật.
-- [ ] Có metrics và audit semantics rõ: request, attempt, task hay callback.
+- [ ] Clearly defined as an **observation**, **policy**, or **orchestration** service.
+- [ ] Does not force handlers to import raw join-point types unnecessarily.
+- [ ] Advice preserves continuation/`proceed` invocation per contract.
+- [ ] DTO has stable semantics, not a single ambiguous `String`.
+- [ ] Clear `eventKind`/`phase` for distinct boundaries.
+- [ ] Handler is reused across multiple adapters without duplicating code.
+- [ ] Does not retain raw targets/arguments/`Throwable`s unnecessarily.
+- [ ] Preserves Original return values and exceptions when acting as an observer.
+- [ ] Explicit failure policy for handler/sink.
+- [ ] Never logs handler failures as business failures.
+- [ ] Policy exists for processor latency, queues, and backpressure.
+- [ ] No unsafe singleton mutable request state.
+- [ ] Context propagation and cleanup exist for async paths.
+- [ ] Pointcuts exclude infrastructure code that causes recursion when needed.
+- [ ] Processor unit tests run independently of AOP.
+- [ ] Adapter tests cover both normal and exceptional paths.
+- [ ] Integration tests cover real proxy/weaving/scheduling paths.
+- [ ] Clear metrics and audit semantics: request, attempt, task, or callback.
 
-## 41. Bài tập tự kiểm tra
+## 41. Self-check exercises
 
-### Câu 1 — Vị trí của proceed
+### Q1 — Where does `proceed` belong?
 
-SharedObservationService muốn xử lý Event. Nên để nó gọi proceed trực tiếp không?
+`SharedObservationService` wants to process `Event`s. Should it call `proceed` directly?
 
-**Đáp án:** nếu service chỉ quan sát, không nên. Advice/adapter chịu trách nhiệm continuation và gửi Event đến processor. Nếu yêu cầu điều phối, tạo một interface policy/orchestrator có hợp đồng riêng.
+**Answer:** If the service only observes, no. The advice/adapter handles continuation and sends `Event`s to the processor. If orchestration is needed, define a separate policy/orchestrator interface with its own contract.
 
-### Câu 2 — Cùng logic trên hai điểm can thiệp
+### Q2 — Same logic across two interception points
 
-Một method-execution advice và một callback adapter đều cần chuẩn hóa Event. Có nên copy/paste toàn bộ xử lý vào mỗi adapter?
+Both a method-execution advice and a callback adapter need to normalize `Event`s. Should you copy/paste all processing into each adapter?
 
-**Đáp án:** không. Mỗi adapter chuyển metadata đặc thù sang một DTO chuẩn rồi gọi shared processor.
+**Answer:** No. Each adapter maps its specific metadata into a normalized DTO and calls the shared processor.
 
-### Câu 3 — Raw join point trong handler
+### Q3 — Raw join points in handlers
 
-Tại sao SharedProcessor.handle(rawJoinPoint) có thể làm giảm tái sử dụng?
+Why can `SharedProcessor.handle(rawJoinPoint)` reduce reusability?
 
-**Đáp án:** processor phụ thuộc API công cụ, loại điểm và vòng đời join point. Một DTO chuẩn làm processor độc lập hơn.
+**Answer:** The processor becomes coupled to tool APIs, point kinds, and join-point lifecycles. A normalized DTO keeps the processor independent.
 
-### Câu 4 — Proxy và target
+### Q4 — Proxies and targets
 
-Một adapter chỉ chạy khi caller đi qua proxy. Có thể khẳng định mọi call trực tiếp tới target đều được quan sát không?
+An adapter runs only when callers go through a proxy. Can you claim every direct call to the target is observed?
 
-**Đáp án:** không. Phải kiểm thử interception scope thực tế.
+**Answer:** No. Verify actual interception scope.
 
-### Câu 5 — Lỗi của processor
+### Q5 — Processor errors
 
-Original trả thành công, nhưng processor ghi RETURN tự ném RuntimeException. Có được log business THROW không?
+Original returns normally, yet the processor recording `RETURN` throws `RuntimeException`. Should a business `THROW` be logged?
 
-**Đáp án:** không nếu đó chỉ là lỗi observer. Cần phân biệt nguồn lỗi và áp dụng failure policy đã định.
+**Answer:** No if it is merely an observer error. Separate error sources and apply the defined failure policy.
 
-### Câu 6 — Async completion
+### Q6 — Async completion
 
-Method trả Future bình thường, nhưng task lỗi sau đó. Event METHOD_RETURN có phải task success không?
+A method returns a `Future` normally, then the task fails later. Is `METHOD_RETURN` a task success?
 
-**Đáp án:** không. Task completion cần event riêng ở đúng boundary.
+**Answer:** No. Task completion needs its own event at the proper boundary.
 
-### Câu 7 — Singleton service
+### Q7 — Singleton services
 
-Một EventProcessor singleton lưu currentRequestId trong field mutable. Nguy cơ?
+A singleton `EventProcessor` stores `currentRequestId` in a mutable field. What is the risk?
 
-**Đáp án:** nhiều requests/threads dùng chung state và trộn dữ liệu; nên truyền context theo Event hoặc scope thích hợp.
+**Answer:** Concurrent requests/threads share state and mix data; pass context via `Event` or appropriate scopes.
 
-### Câu 8 — Handler ArrayList
+### Q8 — `ArrayList` in handlers
 
-Một SharedObservationService dùng ArrayList để ghi events, nhiều threads gọi accept đồng thời. Có chắc đúng không?
+A `SharedObservationService` uses `ArrayList` to store events while multiple threads call `accept` concurrently. Is this safe?
 
-**Đáp án:** không. ArrayList không bảo đảm an toàn cho writes đồng thời; cần thiết kế state/collection phù hợp.
+**Answer:** No. `ArrayList` is not safe for concurrent writes; design thread-safe state/collections instead.
 
-### Câu 9 — Xử lý policy
+### Q9 — Policy handling
 
-Một policy service trả REJECT. Ai cần chịu trách nhiệm không gọi continuation?
+A policy service returns `REJECT`. Who is responsible for skipping continuation?
 
-**Đáp án:** advice hoặc một lớp điều phối có hợp đồng rõ với pointcut/interception boundary; không giấu trong một observation handler.
+**Answer:** The advice or an orchestration layer with an explicit contract with the pointcut/interception boundary; never hide it inside an observation handler.
 
-### Câu 10 — Reentrancy
+### Q10 — Reentrancy
 
-Processor gửi event bằng một method cũng bị cùng pointcut chọn. Có thể xảy ra gì?
+A processor emits events by calling a method matched by the same pointcut. What can happen?
 
-**Đáp án:** vòng advice/processor lặp lại vô hạn. Cần scope exclusion hoặc guard reentrancy phù hợp.
+**Answer:** An infinite advice/processor loop. Use scope exclusions or appropriate reentrancy guards.
 
-### Câu 11 — Dữ liệu event
+### Q11 — Event data
 
-Handler chỉ cần phase và operation. Có nên chuyển toàn bộ mảng args chưa kiểm duyệt?
+A handler only needs `phase` and `operation`. Should you pass the full unsanitized `args` array?
 
-**Đáp án:** không. Chỉ dùng snapshot tối thiểu, đã lọc dữ liệu nhạy cảm.
+**Answer:** No. Use minimal snapshots with sensitive data filtered out.
 
-### Câu 12 — Unit test
+### Q12 — Unit tests
 
-Có thể kiểm tra phân loại Event mà không chạy weaving không?
+Can you test `Event` classification without running weaving?
 
-**Đáp án:** có, nếu processor nhận DTO/interface ổn định. Nhưng vẫn cần integration test cho điểm can thiệp và thứ tự thực tế.
+**Answer:** Yes, if the processor accepts a stable DTO/interface. Still run integration tests for actual interception points and ordering.
 
-### Câu 13 — Request vs attempt
+### Q13 — Request vs. attempt
 
-Một retry khiến Original chạy ba lần. Handler nhận ba event FAILURE và một event REQUEST_COMPLETE. Số sự kiện có chắc sai?
+A retry runs Original three times. The handler receives three `FAILURE` events and one `REQUEST_COMPLETE` event. Are the event counts necessarily wrong?
 
-**Đáp án:** không; nếu loại sự kiện khác nhau theo attempt/request thì có thể đúng. Cần tên và định nghĩa rõ.
+**Answer:** No; if event types distinguish attempts from requests, that can be accurate. Ensure clear names and definitions.
 
-### Câu 14 — Khi nào không cần advice?
+### Q14 — When is advice unnecessary?
 
-Chỉ có một method muốn dùng SharedProcessor và không cần chọn điểm tự động. Có bắt buộc dùng AOP không?
+Only one method uses `SharedProcessor`, with no automatic point selection needed. Must you use AOP?
 
-**Đáp án:** không. Gọi service trực tiếp thường đơn giản hơn.
+**Answer:** No. Calling the service directly is usually simpler.
 
-## 42. Tổng kết
+## 42. Summary
 
-**Tách cơ chế can thiệp khỏi dịch vụ xử lý dùng chung** là một cách tổ chức AOP để pointcut/weaver chỉ quyết định **khi nào và ở đâu advice được vào**, advice/adapter quyết định **cách chuyển dữ liệu và giữ hợp đồng lời gọi**, còn shared processor quyết định **cách xử lý dữ liệu đã chuẩn hóa**.
+**Separating interception mechanisms from shared processing services** structures AOP so pointcuts/weavers decide **when and where advice enters**, advice/adapters decide **how to translate data and uphold invocation contracts**, and shared processors decide **how to handle normalized data**.
 
-Những nguyên tắc quan trọng:
+Key principles:
 
-- **Chọn điểm khác xử lý sự kiện.** Pointcut và processor không nên bị trộn vào một class lớn.
-- **Advice mỏng nhưng có trách nhiệm.** Nó phải bảo toàn return/throw và không gọi Original sai số lần.
-- **Dùng DTO trung lập thay raw JoinPoint** khi logic xử lý không thực sự cần API engine.
-- **Một shared service có thể phục vụ nhiều adapters**, kể cả một đường gọi trực tiếp không dùng AOP.
-- **Reusability không tự bảo đảm thread safety.** State, vòng đời và concurrency cần hợp đồng rõ.
-- **Failure của observation service không phải business failure.** Phải có fail-open/fail-closed policy có chủ đích.
-- **Async registration, execution và completion là những boundary khác nhau.** Dùng eventKind/phase phù hợp.
-- **Pointcut nên tránh can thiệp chính hạ tầng xử lý sự kiện** nếu nó tạo recursion.
-- **Kiểm thử chia tầng**: processor độc lập, adapter theo contract, rồi integration trong runtime thật.
-- **Không tự dùng AOP ở mọi nơi**: khi gọi trực tiếp một service là rõ ràng hơn thì đó có thể là lựa chọn hợp lý.
+- **Selecting points differs from processing events.** Pointcuts and processors should not be tangled in one large class.
+- **Thin yet responsible advice.** It must preserve returns/throws and invoke Original the exact right number of times.
+- **Prefer neutral DTOs over raw `JoinPoint`s** whenever processing does not genuinely require engine APIs.
+- **One shared service can serve multiple adapters**, including direct non-AOP calls.
+- **Reusability does not guarantee thread safety.** State, lifecycle, and concurrency require explicit contracts.
+- **An observation service failure is not a business failure.** Choose fail-open vs. fail-closed intentionally.
+- **Async registration, execution, and completion are separate boundaries.** Use matching `eventKind`/`phase` values.
+- **Pointcuts should avoid intercepting event-processing infrastructure itself** if it causes recursion.
+- **Layered testing**: independent processor tests, contract-level adapter tests, then integration in the real runtime.
+- **Do not apply AOP everywhere reflexively**: when calling a service directly is clearer, that is often the better choice.
 
-**Câu hỏi tự đánh giá thiết kế:** *Nếu ngày mai thay công cụ can thiệp hoặc thêm một loại join point mới, tôi có thể giữ nguyên dịch vụ xử lý dùng chung và chỉ sửa hoặc thêm một adapter mỏng hay không?*
+**Self-assessment design question:** *If tomorrow we switch interception tools or add a new join-point kind, can I keep the shared processing service untouched and simply edit or add one thin adapter?*

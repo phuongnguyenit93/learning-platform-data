@@ -1,45 +1,45 @@
-# Xây build Java console với compile, test, jar, run và clean bằng Apache Ant
+# Building a Java Console Application with Compile, Test, JAR, Run, and Clean Using Apache Ant
 
-Trong bài thực hành này, bạn sẽ tự tạo một ứng dụng **Java console** nhỏ và dùng **Apache Ant** để điều khiển toàn bộ vòng đời build: biên dịch mã nguồn, chạy kiểm thử, đóng gói thành file JAR có thể thực thi, chạy chương trình và dọn các file được sinh ra. Cuối bài, chỉ cần một file `build.xml` và các lệnh `ant`, bạn có thể thực hiện lại quy trình trên máy khác mà không phải biên dịch thủ công từng file `.java`.
+In this practical exercise, you will create a small **Java console** application and use **Apache Ant** to control the entire build lifecycle: compiling source code, running tests, packaging into an executable JAR file, running the program, and cleaning generated files. By the end, with just a single `build.xml` file and `ant` commands, you can reproduce the process on another machine without manually compiling each `.java` file.
 
-Ứng dụng mẫu nhận tên người dùng rồi in câu chào. Mã nghiệp vụ được tách khỏi lớp `main` để có thể kiểm thử độc lập. Các bài test dùng một **test runner Java đơn giản** nên dự án thực hành không cần tải JUnit hay thêm thư viện bên ngoài. Đây là một lựa chọn có chủ ý để tập trung vào luồng build Ant; với dự án lớn, bạn có thể thay runner này bằng JUnit hoặc framework kiểm thử phù hợp.
+The sample application accepts a user's name and prints a greeting. Business logic is separated from the `main` class so that it can be tested independently. The tests use a **simple Java test runner** so the practice project does not need to download JUnit or add external libraries. This is an intentional choice to focus on the Ant build flow; for larger projects, you can replace this runner with JUnit or an appropriate testing framework.
 
-## 1. Kết quả cần đạt và luồng công việc
+## 1. Expected Outcomes and Workflow
 
-Sau khi hoàn thành, bạn sẽ có thể:
+After completing this exercise, you will be able to:
 
-1. Viết project Ant với `<project>`, property, target và quan hệ `depends`.
-2. Dùng `<javac>` để biên dịch code ứng dụng vào `build/classes`.
-3. Biên dịch mã test riêng và dùng `<java>` để chạy test, làm build thất bại nếu test sai.
-4. Tạo `dist/java-console-ant.jar` bằng `<jar>`, kèm `Main-Class` trong manifest.
-5. Chạy ứng dụng bằng cả target `run` và lệnh `java -jar`.
-6. Dùng `clean` để loại bỏ đúng các thư mục output trước khi build lại.
+1. Write an Ant project with `<project>`, properties, targets, and `depends` relationships.
+2. Use `<javac>` to compile application code into `build/classes`.
+3. Compile test code separately and use `<java>` to run tests, failing the build if tests fail.
+4. Create `dist/java-console-ant.jar` using `<jar>`, including `Main-Class` in the manifest.
+5. Run the application using both the `run` target and the `java -jar` command.
+6. Use `clean` to remove the exact output directories before rebuilding.
 
-Đồ thị target cuối cùng:
+Final target graph:
 
 ~~~mermaid
 flowchart TD
-    I[init<br/>Tạo thư mục] --> C[compile<br/>Biên dịch ứng dụng]
-    C --> TC[compile-test<br/>Biên dịch test]
-    TC --> T[test<br/>Chạy kiểm thử]
-    T --> J[jar<br/>Đóng gói JAR]
-    C --> R[run<br/>Chạy class]
-    J --> RJ[run-jar<br/>Chạy JAR]
-    CL[clean<br/>Xóa output cũ]
+    I[init<br/>Create directories] --> C[compile<br/>Compile application]
+    C --> TC[compile-test<br/>Compile tests]
+    TC --> T[test<br/>Run tests]
+    T --> J[jar<br/>Package JAR]
+    C --> R[run<br/>Run classes]
+    J --> RJ[run-jar<br/>Run JAR]
+    CL[clean<br/>Delete old outputs]
 ~~~
 
-Target `clean` độc lập với nhánh build: người chạy quyết định có cần xóa output trước hay không. Target `jar` phụ thuộc `test`, vì vậy việc đóng gói chỉ diễn ra sau khi các bài kiểm thử hoàn thành thành công. Target `run` có thể chạy ứng dụng từ các class đã biên dịch mà không cần tạo JAR.
+The `clean` target is independent of the build branch: the caller decides whether old outputs need to be deleted beforehand. The `jar` target depends on `test`, so packaging only occurs after tests complete successfully. The `run` target can execute the application from compiled classes without creating a JAR.
 
-## 2. Chuẩn bị môi trường
+## 2. Environment Setup
 
-Bài tập giả định:
+This exercise assumes:
 
-- Có **JDK 17 trở lên** (ví dụ JDK 17 hoặc JDK 21), không chỉ JRE; thuộc tính `release="17"` trong `<javac>` yêu cầu compiler hỗ trợ mức Java 17.
-- Có Apache Ant phiên bản 1.10.x tương thích với JDK đang dùng và hỗ trợ thuộc tính `release` của task `<javac>`.
-- Lệnh `java`, `javac` và `ant` có thể gọi từ terminal.
-- Terminal có thể ghi file vào thư mục dự án; ví dụ được lưu dưới dạng UTF-8.
+- **JDK 17 or higher** (e.g., JDK 17 or JDK 21), not just a JRE; the `release="17"` attribute in `<javac>` requires a compiler that supports Java 17 level.
+- Apache Ant version 1.10.x compatible with the installed JDK and supporting the `release` attribute of the `<javac>` task.
+- The `java`, `javac`, and `ant` commands can be invoked from the terminal.
+- The terminal can write files to the project directory; examples are saved as UTF-8.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 java -version
@@ -47,7 +47,7 @@ javac -version
 ant -version
 ~~~
 
-Ví dụ kết quả có thể tương tự:
+Example output might look similar to:
 
 ~~~text
 openjdk version "21.x" ...
@@ -55,9 +55,9 @@ javac 21.x
 Apache Ant(TM) version 1.10.x compiled on ...
 ~~~
 
-Các phiên bản trên chỉ minh họa; không cần kết quả trùng từng ký tự. Nếu `javac` không được nhận diện dù `java` hoạt động, hãy kiểm tra JDK và cấu hình `JAVA_HOME`/`PATH`. Trên Windows dùng PowerShell hoặc Command Prompt; trên Linux/macOS dùng terminal thông thường.
+The versions above are illustrative only; exact character-for-character matches are not required. If `javac` is not recognized even though `java` works, check the JDK installation and `JAVA_HOME`/`PATH` configuration. On Windows, use PowerShell or Command Prompt; on Linux/macOS, use a standard terminal.
 
-Tạo thư mục dự án và các thư mục nguồn:
+Create the project directory and source directories:
 
 ~~~text
 java-console-ant/
@@ -74,22 +74,22 @@ java-console-ant/
 │           └── demo/
 │               └── console/
 │                   └── GreeterTest.java
-├── build/                   # Ant sinh ra sau khi chạy
+├── build/                   # Generated by Ant after running
 │   ├── classes/
 │   └── test-classes/
-└── dist/                    # Ant sinh ra sau khi đóng gói
+└── dist/                    # Generated by Ant after packaging
     └── java-console-ant.jar
 ~~~
 
-Ban đầu chỉ tạo `build.xml` và ba file `.java` trong `src/`. Các thư mục `build/`, `dist/` và file `.jar` là output của Ant, **không cần tạo thủ công**. Đặt thư mục output tách khỏi `src/` để thao tác `clean` không xóa mã nguồn.
+Initially, only create `build.xml` and the three `.java` files inside `src/`. The `build/`, `dist/`, and `.jar` file are Ant outputs and **do not need to be created manually**. Place output directories separate from `src/` so that running `clean` does not delete source code.
 
-## 3. Viết mã ứng dụng Java console
+## 3. Writing the Java Console Application
 
-Chương trình có hai lớp: `Greeter` chứa chức năng tạo lời chào, còn `App` nhận đối số dòng lệnh và in kết quả.
+The program has two classes: `Greeter` contains the greeting logic, while `App` accepts command-line arguments and prints the result.
 
-### 3.1. Lớp nghiệp vụ `Greeter.java`
+### 3.1. Business Logic Class `Greeter.java`
 
-Tạo file `src/main/java/demo/console/Greeter.java`:
+Create `src/main/java/demo/console/Greeter.java`:
 
 ~~~java
 package demo.console;
@@ -97,7 +97,7 @@ package demo.console;
 public final class Greeter {
 
     private Greeter() {
-        // Lop tien ich, khong can tao instance.
+        // Utility class, no need to instantiate.
     }
 
     public static String greet(String input) {
@@ -110,17 +110,17 @@ public final class Greeter {
 }
 ~~~
 
-Quy tắc của `greet`:
+Rules for `greet`:
 
-- Với `"An"`, trả về `"Xin chào, An!"`.
-- Với `""`, `"   "` hoặc `null`, dùng tên mặc định `"bạn"`.
-- Với `"  Lan  "`, loại bỏ khoảng trắng ở hai đầu và trả về `"Xin chào, Lan!"`.
+- For `"An"`, returns `"Xin chào, An!"`.
+- For `""`, `"   "`, or `null`, uses the default name `"bạn"`.
+- For `"  Lan  "`, trims leading and trailing whitespace and returns `"Xin chào, Lan!"`.
 
-Hai phương thức `String.isBlank()` và `String.strip()` có trong các phiên bản Java hiện đại, bao gồm Java 17. Việc tách logic này giúp test trực tiếp, không cần đọc hay phân tích output của console.
+Both `String.isBlank()` and `String.strip()` are available in modern Java versions, including Java 17. Separating this logic makes it easy to test directly without reading or parsing console output.
 
-### 3.2. Điểm vào `App.java`
+### 3.2. Entry Point `App.java`
 
-Tạo `src/main/java/demo/console/App.java`:
+Create `src/main/java/demo/console/App.java`:
 
 ~~~java
 package demo.console;
@@ -140,17 +140,17 @@ public final class App {
 }
 ~~~
 
-`main(String[] args)` là điểm vào của ứng dụng console. Nếu không có đối số, chương trình chào `bạn`; nếu có, ghép các đối số thành tên. Sau khi build xong, bạn sẽ chạy chương trình này bằng Ant hoặc bằng JAR độc lập.
+`main(String[] args)` is the entry point of the console application. If no arguments are passed, the program greets `bạn`; if arguments are passed, it joins them into a name. After building, you will run this program using Ant or as a standalone JAR.
 
-### 3.3. Tại sao cấu trúc package phải khớp đường dẫn?
+### 3.3. Why Must the Package Structure Match the Directory Path?
 
-Hai file khai báo:
+Both files declare:
 
 ~~~java
 package demo.console;
 ~~~
 
-Vì vậy nên đặt chúng dưới `src/main/java/demo/console/`. Khi `<javac>` biên dịch, Ant ghi các class theo package:
+Therefore, they should be placed under `src/main/java/demo/console/`. When `<javac>` compiles them, Ant writes the classes according to their package:
 
 ~~~text
 build/classes/
@@ -160,11 +160,11 @@ build/classes/
         └── Greeter.class
 ~~~
 
-Tên lớp đầy đủ (**fully qualified class name**) của điểm vào là `demo.console.App`. Đây sẽ là giá trị của property `main.class` và thuộc tính `Main-Class` trong JAR manifest.
+The **fully qualified class name** of the entry point is `demo.console.App`. This will be the value of the `main.class` property and the `Main-Class` attribute in the JAR manifest.
 
-## 4. Viết test runner Java không cần thư viện ngoài
+## 4. Writing a Java Test Runner Without External Libraries
 
-Tạo `src/test/java/demo/console/GreeterTest.java`:
+Create `src/test/java/demo/console/GreeterTest.java`:
 
 ~~~java
 package demo.console;
@@ -197,13 +197,13 @@ public final class GreeterTest {
 }
 ~~~
 
-Đây là một chương trình Java bình thường với phương thức `main`, nhưng chức năng của nó là kiểm tra các đầu ra kỳ vọng. Nếu mọi điều kiện đúng, chương trình in `PASS: 5 checks` và kết thúc bình thường. Nếu một điều kiện sai, `AssertionError` không được bắt, JVM thoát với mã lỗi khác 0.
+This is an ordinary Java program with a `main` method, whose purpose is to verify expected outputs. If all assertions pass, it prints `PASS: 5 checks` and exits normally. If an assertion fails, an uncaught `AssertionError` is thrown and the JVM exits with a non-zero exit code.
 
-Chính **mã thoát** này sẽ được Ant sử dụng để quyết định target `test` thành công hay thất bại. Trong bài này không cần phụ thuộc JUnit. Tuy nhiên test runner tự viết chưa có tính năng của các framework chuyên dụng như discovery, reporting, fixture hay tích hợp IDE/CI phong phú; về lâu dài, dự án lớn nên dùng framework phù hợp.
+This **exit code** is what Ant uses to determine whether the `test` target succeeded or failed. No JUnit dependency is needed in this exercise. However, a hand-written test runner lacks features of dedicated frameworks such as test discovery, reporting, fixtures, or rich IDE/CI integration; in the long run, larger projects should use an appropriate framework.
 
-## 5. Khai báo `build.xml` hoàn chỉnh
+## 5. Complete `build.xml` Declaration
 
-Tạo file `build.xml` ở gốc dự án với nội dung sau:
+Create `build.xml` at the project root with the following contents:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -211,7 +211,7 @@ Tạo file `build.xml` ở gốc dự án với nội dung sau:
          default="jar"
          basedir=".">
 
-    <!-- 1. Duong dan source va output. -->
+    <!-- 1. Source and output paths. -->
     <property name="main.src.dir" location="src/main/java"/>
     <property name="test.src.dir" location="src/test/java"/>
     <property name="build.dir" location="build"/>
@@ -219,13 +219,13 @@ Tạo file `build.xml` ở gốc dự án với nội dung sau:
     <property name="test.classes.dir" location="${build.dir}/test-classes"/>
     <property name="dist.dir" location="dist"/>
 
-    <!-- 2. Ten class va artifact. -->
+    <!-- 2. Class names and artifact names. -->
     <property name="main.class" value="demo.console.App"/>
     <property name="test.class" value="demo.console.GreeterTest"/>
     <property name="jar.name" value="java-console-ant.jar"/>
     <property name="run.name" value="Ant"/>
 
-    <!-- 3. Classpath dung de chay app va test. -->
+    <!-- 3. Classpaths used to run the app and tests. -->
     <path id="main.classpath">
         <pathelement location="${classes.dir}"/>
     </path>
@@ -235,20 +235,20 @@ Tạo file `build.xml` ở gốc dự án với nội dung sau:
         <pathelement location="${test.classes.dir}"/>
     </path>
 
-    <!-- 4. Don output duoc sinh ra. -->
+    <!-- 4. Clean generated outputs. -->
     <target name="clean" description="Remove generated files">
         <delete dir="${build.dir}" failonerror="true"/>
         <delete dir="${dist.dir}" failonerror="true"/>
     </target>
 
-    <!-- 5. Tao thu muc cho viec build. -->
+    <!-- 5. Create directories for the build. -->
     <target name="init" description="Create build directories">
         <mkdir dir="${classes.dir}"/>
         <mkdir dir="${test.classes.dir}"/>
         <mkdir dir="${dist.dir}"/>
     </target>
 
-    <!-- 6. Bien dich ma ung dung. -->
+    <!-- 6. Compile application code. -->
     <target name="compile"
             depends="init"
             description="Compile application Java sources">
@@ -259,7 +259,7 @@ Tạo file `build.xml` ở gốc dự án với nội dung sau:
                includeantruntime="false"/>
     </target>
 
-    <!-- 7. Bien dich test va tham chieu classes cua app. -->
+    <!-- 7. Compile tests and reference application classes. -->
     <target name="compile-test" depends="compile">
         <javac srcdir="${test.src.dir}"
                destdir="${test.classes.dir}"
@@ -270,7 +270,7 @@ Tạo file `build.xml` ở gốc dự án với nội dung sau:
         </javac>
     </target>
 
-    <!-- 8. Chay test; JVM tra ma loi thi Ant that bai. -->
+    <!-- 8. Run tests; if the JVM returns an error code, Ant fails. -->
     <target name="test"
             depends="compile-test"
             description="Run Java checks">
@@ -281,7 +281,7 @@ Tạo file `build.xml` ở gốc dự án với nội dung sau:
         </java>
     </target>
 
-    <!-- 9. Dong goi class ung dung thanh JAR co Main-Class. -->
+    <!-- 9. Package application classes into a JAR with Main-Class. -->
     <target name="jar"
             depends="test"
             description="Test and package executable JAR">
@@ -293,7 +293,7 @@ Tạo file `build.xml` ở gốc dự án với nội dung sau:
         </jar>
     </target>
 
-    <!-- 10. Chay app truc tiep tu classes, chua can JAR. -->
+    <!-- 10. Run the app directly from classes, without needing a JAR. -->
     <target name="run"
             depends="compile"
             description="Run application from classes">
@@ -305,7 +305,7 @@ Tạo file `build.xml` ở gốc dự án với nội dung sau:
         </java>
     </target>
 
-    <!-- 11. Dong goi va chay JAR. -->
+    <!-- 11. Package and run the JAR. -->
     <target name="run-jar"
             depends="jar"
             description="Test, package and run JAR">
@@ -318,23 +318,23 @@ Tạo file `build.xml` ở gốc dự án với nội dung sau:
 </project>
 ~~~
 
-**Lưu ý:** toàn bộ file XML ở trên là một ví dụ độc lập. Bạn có thể lưu nguyên vẹn để thực hành, với đúng ba file Java đã tạo. Phần `<jar>` đóng gói từ `classes.dir`, vì vậy JAR cuối cùng chứa class ứng dụng mà **không chứa class test** ở `test-classes`.
+**Note:** the entire XML file above is a self-contained example. You can save it as-is for practice along with the three Java files you created. The `<jar>` task packages from `classes.dir`, so the final JAR contains application classes **without including test classes** in `test-classes`.
 
-## 6. Hiểu cấu trúc `build.xml` trước khi chạy
+## 6. Understanding the Structure of `build.xml` Before Running
 
-### `<project>`: tên, target mặc định và thư mục gốc
+### `<project>`: Name, Default Target, and Base Directory
 
 ~~~xml
 <project name="java-console-ant" default="jar" basedir=".">
 ~~~
 
-- `name` giúp nhận diện project trong log.
-- `default="jar"` có nghĩa khi chạy `ant` mà không nêu target, Ant thực thi target `jar`.
-- `basedir="."` đặt gốc để diễn giải đường dẫn tương đối của build. Đây là lý do ta không phải ghi đường dẫn tuyệt đối của từng máy.
+- `name` helps identify the project in logs.
+- `default="jar"` means when running `ant` without specifying a target, Ant executes the `jar` target.
+- `basedir="."` sets the root for resolving relative build paths. This is why we do not need to hardcode machine-specific absolute paths.
 
-Trong Ant, file project phải là XML hợp lệ; thiếu thẻ đóng, tên task viết nhầm hoặc đường dẫn sai có thể khiến build thất bại trước khi chương trình Java chạy.
+In Ant, a project file must be valid XML; missing closing tags, misspelled task names, or incorrect paths can cause the build to fail before any Java program runs.
 
-### `<property>`: dùng chung thông số
+### `<property>`: Sharing Parameters
 
 ~~~xml
 <property name="main.src.dir" location="src/main/java"/>
@@ -342,11 +342,11 @@ Trong Ant, file project phải là XML hợp lệ; thiếu thẻ đóng, tên ta
 <property name="main.class" value="demo.console.App"/>
 ~~~
 
-`location` phù hợp với đường dẫn file/thư mục; `value` phù hợp với chuỗi như tên lớp hoặc tên artifact. Tên property được tham chiếu bằng `${...}`. Các property thông thường được gán một lần: thứ tự định nghĩa quan trọng nếu property này phụ thuộc property khác.
+`location` is suited for file/directory paths; `value` is suited for strings such as class names or artifact names. Property names are referenced using `${...}`. Standard properties are set once: definition order matters if one property depends on another.
 
-Ví dụ, `build.dir` phải được xác lập trước khi Ant đánh giá `classes.dir` trong cấu hình này. Có thể thay đổi giá trị cấu hình bằng `-D` khi chạy Ant, nhưng không nên tự ý cho thư mục build trỏ vào thư mục mã nguồn, vì target `clean` sẽ xóa đường dẫn đó.
+For example, `build.dir` must be defined before Ant evaluates `classes.dir` in this configuration. You can override configuration values using `-D` when running Ant, but you should never point the build directory to the source code directory, because the `clean` target will delete that path.
 
-### `<path>` và `<classpath>`: chỉ rõ class Ant/Java được nạp từ đâu
+### `<path>` and `<classpath>`: Specifying Where Ant/Java Loads Classes From
 
 ~~~xml
 <path id="test.classpath">
@@ -355,11 +355,11 @@ Ví dụ, `build.dir` phải được xác lập trước khi Ant đánh giá `c
 </path>
 ~~~
 
-Khi chạy test, JVM cần cả class test `GreeterTest.class` và class nghiệp vụ `Greeter.class`. Khi chạy ứng dụng, JVM chỉ cần class chính trong `classes.dir`. Việc tách hai classpath này làm rõ phần nào được dùng trong quá trình kiểm thử và phần nào là ứng dụng.
+When running tests, the JVM needs both the test class `GreeterTest.class` and the business class `Greeter.class`. When running the application, the JVM only needs the main classes in `classes.dir`. Separating these two classpaths clarifies which part is used for testing and which is the application.
 
-`id` đặt tên tham chiếu; `refid` sử dụng lại tham chiếu đó ở task khác. Ant/Java sẽ dùng dấu phân cách classpath phù hợp với hệ điều hành; không cần viết thủ công dấu `;` trên Windows hay dấu `:` trên Unix trong ví dụ này.
+`id` names the reference; `refid` reuses that reference in another task. Ant/Java will automatically use the appropriate classpath separator for the operating system; there is no need to manually write `;` on Windows or `:` on Unix in this example.
 
-### `depends`: biểu diễn quan hệ giữa các target
+### `depends`: Expressing Relationships Between Targets
 
 ~~~xml
 <target name="test" depends="compile-test">
@@ -371,7 +371,7 @@ Khi chạy test, JVM cần cả class test `GreeterTest.class` và class nghiệ
 </target>
 ~~~
 
-Khi chạy `ant jar`, Ant thực hiện các target phụ thuộc cần thiết trước:
+When running `ant jar`, Ant executes the required dependent targets first:
 
 ~~~text
 init
@@ -381,23 +381,23 @@ init
               -> jar
 ~~~
 
-Khi chạy `ant run`, đường đi ngắn hơn:
+When running `ant run`, the path is shorter:
 
 ~~~text
 init -> compile -> run
 ~~~
 
-Quan hệ phụ thuộc giúp người dùng không phải nhớ gọi thủ công tất cả bước tiền đề. Target `clean` không nằm trong dependency của `jar` để build có thể tận dụng class đã biên dịch khi nguồn không thay đổi.
+Dependency relationships relieve users from having to manually invoke every prerequisite step. The `clean` target is not in `jar`'s dependencies so that builds can reuse compiled classes when sources have not changed.
 
-## 7. Bước thực hành 1 — chạy `compile`
+## 7. Practice Step 1 — Running `compile`
 
-Mở terminal ở thư mục chứa `build.xml`:
+Open a terminal in the directory containing `build.xml`:
 
 ~~~bash
 ant -f build.xml compile
 ~~~
 
-Kết quả log điển hình (đường dẫn và số dòng có thể khác):
+Typical log output (paths and line numbers may vary):
 
 ~~~text
 Buildfile: .../java-console-ant/build.xml
@@ -414,7 +414,7 @@ BUILD SUCCESSFUL
 Total time: ...
 ~~~
 
-Quan sát thư mục `build/classes`:
+Inspect the `build/classes` directory:
 
 ~~~text
 build/classes/
@@ -424,31 +424,31 @@ build/classes/
         └── Greeter.class
 ~~~
 
-Điểm cần hiểu:
+Key points to understand:
 
-- `<mkdir>` chuẩn bị thư mục trước khi biên dịch.
-- `<javac>` đọc `src/main/java` và ghi file `.class` vào `build/classes`.
-- `encoding="UTF-8"` giúp compiler đọc đúng ký tự tiếng Việt trong source.
-- `release="17"` yêu cầu biên dịch theo API/ngôn ngữ của Java 17.
-- `includeantruntime="false"` tránh tự động đưa các thư viện Ant vào classpath của ứng dụng.
+- `<mkdir>` prepares the directories before compilation.
+- `<javac>` reads `src/main/java` and writes `.class` files to `build/classes`.
+- `encoding="UTF-8"` helps the compiler properly read Vietnamese characters in the source.
+- `release="17"` instructs the compiler to target Java 17 APIs and language level.
+- `includeantruntime="false"` avoids automatically adding Ant's own libraries to the application's classpath.
 
-Chạy lại cùng lệnh mà không sửa source:
+Run the same command again without editing any source files:
 
 ~~~bash
 ant -f build.xml compile
 ~~~
 
-Thông thường `<javac>` chỉ biên dịch những file mà nó xác định cần cập nhật; vì vậy log lần thứ hai có thể không còn dòng `Compiling 2 source files`. Đó là đặc trưng của **build tăng dần**. Nếu muốn quan sát quá trình biên dịch từ đầu, dùng `clean` trước.
+Normally, `<javac>` only compiles files it determines need updating; therefore, the second run's log may no longer show `Compiling 2 source files`. This is a characteristic of an **incremental build**. If you want to observe compilation from scratch, run `clean` first.
 
-## 8. Bước thực hành 2 — biên dịch và chạy `test`
+## 8. Practice Step 2 — Compiling and Running `test`
 
-Chạy:
+Run:
 
 ~~~bash
 ant -f build.xml test
 ~~~
 
-Ant thực hiện `init`, `compile`, `compile-test` rồi `test`. Ví dụ output:
+Ant executes `init`, `compile`, `compile-test`, and then `test`. Example output:
 
 ~~~text
 compile-test:
@@ -461,9 +461,9 @@ BUILD SUCCESSFUL
 Total time: ...
 ~~~
 
-### Vì sao phải biên dịch test riêng?
+### Why Compile Tests Separately?
 
-Mã nguồn kiểm thử nằm ở `src/test/java`, không thuộc `src/main/java`. Nếu chỉ biên dịch class ứng dụng, JVM chưa có `GreeterTest.class`. Target `compile-test` tạo file test:
+Test sources live in `src/test/java`, not in `src/main/java`. If only application classes are compiled, the JVM does not yet have `GreeterTest.class`. The `compile-test` target produces the test class files:
 
 ~~~text
 build/test-classes/
@@ -472,9 +472,9 @@ build/test-classes/
         └── GreeterTest.class
 ~~~
 
-Lệnh `<javac>` của test dùng classpath chứa output của ứng dụng, vì `GreeterTest` gọi `Greeter.greet(...)`. Khi chạy test, `test.classpath` chứa cả hai nhóm `.class`.
+The test `<javac>` command uses a classpath containing the application's output, because `GreeterTest` calls `Greeter.greet(...)`. When running tests, `test.classpath` includes both sets of `.class` files.
 
-### Vì sao `fork="true"` và `failonerror="true"` quan trọng?
+### Why Are `fork="true"` and `failonerror="true"` Important?
 
 ~~~xml
 <java classname="${test.class}"
@@ -484,24 +484,24 @@ Lệnh `<javac>` của test dùng classpath chứa output của ứng dụng, v�
 </java>
 ~~~
 
-- `fork="true"` khiến Ant chạy chương trình test trong JVM con thay vì thực thi trong cùng JVM với Ant. Điều này tách trạng thái chương trình và giúp quản lý mã thoát.
-- `failonerror="true"` yêu cầu Ant báo lỗi nếu chương trình Java kết thúc không thành công; nhờ đó build không đi tiếp tới `jar` khi kiểm thử thất bại.
+- `fork="true"` makes Ant run the test program in a child JVM rather than inside Ant's own JVM. This isolates program state and makes exit-code handling reliable.
+- `failonerror="true"` tells Ant to report an error if the Java program terminates unsuccessfully; this prevents the build from continuing to `jar` when tests fail.
 
-### Chủ động tạo một test thất bại để thấy Ant dừng build
+### Intentionally Creating a Failing Test to See Ant Stop the Build
 
-Để thử cơ chế này, tạm đổi một dòng trong `GreeterTest.java`:
+To test this mechanism, temporarily change one line in `GreeterTest.java`:
 
 ~~~java
 expect("Xin chào, Sai!", Greeter.greet("An"));
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~bash
 ant -f build.xml jar
 ~~~
 
-`Greeter.greet("An")` thực tế trả về `"Xin chào, An!"`, nên test ném `AssertionError`. Output có thể tương tự:
+`Greeter.greet("An")` actually returns `"Xin chào, An!"`, so the test throws an `AssertionError`. The output may look similar to:
 
 ~~~text
 test:
@@ -512,31 +512,31 @@ BUILD FAILED
 .../build.xml:...: Java returned: 1
 ~~~
 
-Vì `jar` phụ thuộc `test`, Ant **không thực thi task đóng gói trong target `jar` của lượt chạy thất bại**. Lưu ý: nếu từ lượt build trước đã tồn tại file `dist/java-console-ant.jar`, nó vẫn có thể còn trên đĩa; việc test lỗi không tự động xóa artifact cũ.
+Because `jar` depends on `test`, Ant **does not execute the packaging task in the `jar` target on a failed run**. Note: if `dist/java-console-ant.jar` already existed from a previous build, it may still remain on disk; a test failure does not automatically delete old artifacts.
 
-Sau khi quan sát, **khôi phục lại**:
+After observing this, **restore the line**:
 
 ~~~java
 expect("Xin chào, An!", Greeter.greet("An"));
 ~~~
 
-Và chạy lại `ant -f build.xml test` để xác nhận kiểm thử thành công.
+And re-run `ant -f build.xml test` to confirm that the tests pass.
 
-## 9. Bước thực hành 3 — tạo JAR có thể thực thi
+## 9. Practice Step 3 — Creating an Executable JAR
 
-Khi test đã đúng:
+Once the tests pass:
 
 ~~~bash
 ant -f build.xml jar
 ~~~
 
-Hoặc đơn giản:
+Or simply:
 
 ~~~bash
 ant -f build.xml
 ~~~
 
-Vì `default="jar"`, hai lệnh cùng chọn target cuối là `jar`. Ant thực hiện đủ dependency, rồi chạy:
+Since `default="jar"`, both commands select `jar` as the final target. Ant runs all dependencies and then executes:
 
 ~~~xml
 <jar destfile="${dist.dir}/${jar.name}"
@@ -547,14 +547,14 @@ Vì `default="jar"`, hai lệnh cùng chọn target cuối là `jar`. Ant thực
 </jar>
 ~~~
 
-`destfile` xác định tên file JAR đầu ra; `basedir` xác định thư mục được đóng gói. Manifest chứa tên lớp `main` đầy đủ. Sau khi thực hiện, ta có:
+`destfile` specifies the output JAR filename; `basedir` specifies the directory to package. The manifest contains the fully qualified `main` class name. After execution, we get:
 
 ~~~text
 dist/
 └── java-console-ant.jar
 ~~~
 
-Nội dung JAR về cơ bản:
+The JAR contents are essentially:
 
 ~~~text
 META-INF/
@@ -565,60 +565,60 @@ demo/
     └── Greeter.class
 ~~~
 
-Không nên có `GreeterTest.class` vì JAR chỉ đóng gói `build/classes`. Đây là lý do cần tách `classes.dir` và `test.classes.dir` từ đầu.
+`GreeterTest.class` should not be present because the JAR only packages `build/classes`. This is why `classes.dir` and `test.classes.dir` must be separated from the start.
 
-### Kiểm tra nội dung archive và manifest
+### Inspecting Archive Contents and Manifest
 
-JDK cung cấp công cụ `jar`:
+The JDK provides the `jar` tool:
 
 ~~~bash
 jar tf dist/java-console-ant.jar
 ~~~
 
-Lệnh này liệt kê nội dung JAR; tìm `App.class`, `Greeter.class` và `META-INF/MANIFEST.MF`. Nếu muốn xem nội dung manifest, có thể dùng công cụ giải nén hoặc chức năng của IDE để đọc file `META-INF/MANIFEST.MF` trong archive. Manifest kỳ vọng có thông tin tương đương:
+This command lists the JAR contents; look for `App.class`, `Greeter.class`, and `META-INF/MANIFEST.MF`. If you want to view the manifest contents, you can use an archive extraction tool or an IDE feature to read `META-INF/MANIFEST.MF` inside the archive. The expected manifest contains information equivalent to:
 
 ~~~text
 Manifest-Version: 1.0
 Main-Class: demo.console.App
 ~~~
 
-Ant/JAR có thể bổ sung các thuộc tính manifest khác. Điều cần xác nhận là `Main-Class` trỏ đến đúng `demo.console.App`, nơi có phương thức `public static void main(String[] args)`.
+Ant/JAR may add other manifest attributes. What needs to be verified is that `Main-Class` points directly to `demo.console.App`, which contains `public static void main(String[] args)`.
 
-### Chạy JAR trực tiếp bằng Java
+### Running the JAR Directly with Java
 
 ~~~bash
 java -jar dist/java-console-ant.jar
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Xin chào, bạn!
 ~~~
 
-Truyền tên:
+Passing a name:
 
 ~~~bash
 java -jar dist/java-console-ant.jar An
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Xin chào, An!
 ~~~
 
-Nếu JAR không có `Main-Class`, Java có thể báo `no main manifest attribute`. Nếu manifest tham chiếu lớp không tồn tại trong archive, lỗi có thể liên quan `Could not find or load main class`. Cả hai tình huống phải được xử lý tại cấu hình đóng gói hoặc đường dẫn output của compiler.
+If the JAR lacks `Main-Class`, Java may report `no main manifest attribute`. If the manifest references a class not present in the archive, the error may involve `Could not find or load main class`. Both situations must be fixed in the packaging configuration or compiler output paths.
 
-## 10. Bước thực hành 4 — chạy target `run`
+## 10. Practice Step 4 — Running the `run` Target
 
-Target `run` khởi động ứng dụng từ các file class:
+The `run` target launches the application from the compiled class files:
 
 ~~~bash
 ant -f build.xml run
 ~~~
 
-Log minh họa:
+Illustrative log:
 
 ~~~text
 init:
@@ -632,63 +632,63 @@ BUILD SUCCESSFUL
 Total time: ...
 ~~~
 
-Tên `Ant` được lấy từ property mặc định:
+The name `Ant` comes from the default property:
 
 ~~~xml
 <property name="run.name" value="Ant"/>
 ~~~
 
-Muốn truyền tên khác:
+To pass a different name:
 
 ~~~bash
 ant -f build.xml -Drun.name=Lan run
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [java] Xin chào, Lan!
 ~~~
 
-Nếu giá trị chứa dấu cách, đặt đối số `-D` trong dấu nháy:
+If the value contains spaces, enclose the `-D` argument in quotes:
 
 ~~~bash
 ant -f build.xml "-Drun.name=Lan Anh" run
 ~~~
 
-Giá trị `run.name` được truyền qua:
+The `run.name` value is passed via:
 
 ~~~xml
 <arg value="${run.name}"/>
 ~~~
 
-`<arg value="...">` truyền toàn bộ giá trị như một đối số Java, kể cả khi có khoảng trắng. Nếu dùng `<arg line="...">`, việc tách nhiều đối số sẽ theo quy tắc phân tích riêng; ở đây chỉ muốn truyền một tên nên `value` dễ dự đoán hơn.
+`<arg value="...">` passes the entire value as a single Java argument, even when it contains spaces. If `<arg line="...">` is used, splitting into multiple arguments follows separate parsing rules; here we only want to pass a single name, so `value` is more predictable.
 
-### `run` và `run-jar` khác nhau như thế nào?
+### How Do `run` and `run-jar` Differ?
 
-| Target | Nguồn chạy | Các bước cần hoàn thành | Khi nào dùng? |
+| Target | Execution Source | Steps Required | When to Use? |
 |---|---|---|---|
-`run` | `build/classes` | `init → compile → run` | Phát triển nhanh, chạy ứng dụng mà chưa cần đóng gói |
-`run-jar` | `dist/java-console-ant.jar` | `init → compile → compile-test → test → jar → run-jar` | Kiểm tra artifact sau khi đóng gói |
-Lệnh `java -jar ...` | JAR đã tồn tại | Không tự gọi Ant | Kiểm tra file phân phối hoặc chạy ứng dụng độc lập |
+`run` | `build/classes` | `init → compile → run` | Rapid development, running the app without packaging yet |
+`run-jar` | `dist/java-console-ant.jar` | `init → compile → compile-test → test → jar → run-jar` | Verifying the artifact after packaging |
+`java -jar ...` command | Existing JAR | Does not invoke Ant | Testing the distribution file or running the application standalone |
 
-Thử:
+Try:
 
 ~~~bash
 ant -f build.xml -Drun.name=Minh run-jar
 ~~~
 
-Target `run-jar` yêu cầu test và đóng gói trước khi chạy; khi chạy ứng dụng từ JAR, lời chào vẫn đến từ mã nguồn `Greeter` đã biên dịch.
+The `run-jar` target requires testing and packaging before running; when running the application from the JAR, the greeting still comes from the compiled `Greeter` code.
 
-## 11. Bước thực hành 5 — `clean` và clean build
+## 11. Practice Step 5 — `clean` and Clean Builds
 
-Chạy:
+Run:
 
 ~~~bash
 ant -f build.xml clean
 ~~~
 
-Task `<delete>` xóa hai thư mục output:
+The `<delete>` task removes the two output directories:
 
 ~~~xml
 <target name="clean">
@@ -697,101 +697,101 @@ Task `<delete>` xóa hai thư mục output:
 </target>
 ~~~
 
-Sau đó, `build/classes`, `build/test-classes` và file JAR cũ không còn. Các file mã nguồn trong `src/` và `build.xml` phải được giữ nguyên.
+Afterward, `build/classes`, `build/test-classes`, and the old JAR file are gone. Source files in `src/` and `build.xml` must remain intact.
 
-Muốn dọn và tạo lại toàn bộ artifact trong một lệnh:
+To clean and rebuild all artifacts in a single command:
 
 ~~~bash
 ant -f build.xml clean jar
 ~~~
 
-Ant thực hiện target `clean` trước, rồi chạy các dependency của `jar` và tạo JAR mới. Đây là **clean build** trong cấu trúc bài học.
+Ant runs the `clean` target first, then executes `jar`'s dependencies and creates a new JAR. This is a **clean build** in the structure of this lesson.
 
-### Vì sao không để `jar depends="clean,test"`?
+### Why Not Make `jar depends="clean,test"`?
 
-Nếu target `jar` luôn phụ thuộc `clean`, mỗi lần đóng gói đều xóa file class cũ trước khi biên dịch, kể cả khi source không thay đổi. Điều này loại bỏ lợi ích của build tăng dần và có thể khiến vòng lặp phát triển chậm hơn.
+If the `jar` target always depended on `clean`, every packaging run would delete old class files before compiling, even when no sources changed. This eliminates the benefit of incremental builds and can slow down the development loop.
 
-Trong dự án thực tế, CI có thể chọn chủ động chạy `clean jar` để tăng tính tái lập; người phát triển có thể chỉ chạy `jar` hoặc `run` khi cần. Luồng chính phải thể hiện lựa chọn này rõ ràng, không nên ép mọi thao tác đều bắt đầu bằng xóa output.
+In real projects, CI may explicitly run `clean jar` to improve reproducibility; developers can simply run `jar` or `run` as needed. The primary workflow should make this choice explicit rather than forcing every action to start by deleting outputs.
 
-### Chỉ xóa output do build sở hữu
+### Only Delete Outputs Owned by the Build
 
-Đặt `build.dir` và `dist.dir` thành các đường dẫn dự án có thể xóa an toàn. Không trỏ các property này đến `src/`, thư mục chứa tài liệu hoặc thư mục chung của người dùng. Nếu file đang được tiến trình Java khác mở, việc xóa có thể thất bại trên một số hệ điều hành; hãy dừng tiến trình liên quan rồi chạy lại, thay vì bỏ qua lỗi và dùng artifact cũ.
+Set `build.dir` and `dist.dir` to project paths that can be safely deleted. Never point these properties at `src/`, documentation directories, or general user directories. If a file is currently locked by another Java process, deletion may fail on some operating systems; stop the related process and re-run rather than ignoring errors and using stale artifacts.
 
-## 12. Toàn bộ lệnh thường dùng
+## 12. Summary of Common Commands
 
-| Mục đích | Lệnh | Kết quả |
+| Purpose | Command | Result |
 |---|---|---|
-Xem mục tiêu có mô tả | `ant -f build.xml -projecthelp` | Danh sách target và mô tả |
-Biên dịch ứng dụng | `ant -f build.xml compile` | Class trong `build/classes` |
-Chạy test | `ant -f build.xml test` | Test thành công hoặc build thất bại |
-Đóng gói JAR | `ant -f build.xml jar` | `dist/java-console-ant.jar` |
-Build theo target mặc định | `ant -f build.xml` | Tương đương chọn `jar` |
-Chạy từ class | `ant -f build.xml run` | Ứng dụng chạy với tên mặc định |
-Chạy với tham số | `ant -f build.xml -Drun.name=Lan run` | In lời chào cho `Lan` |
-Tạo rồi chạy JAR | `ant -f build.xml run-jar` | Test, đóng gói và khởi động artifact |
-Chạy JAR độc lập | `java -jar dist/java-console-ant.jar An` | Không gọi Ant |
-Dọn output | `ant -f build.xml clean` | Xóa `build/` và `dist/` |
-Build sạch | `ant -f build.xml clean jar` | Xóa output, biên dịch, test và đóng gói lại |
+View targets with descriptions | `ant -f build.xml -projecthelp` | List of targets and descriptions |
+Compile application | `ant -f build.xml compile` | Classes in `build/classes` |
+Run tests | `ant -f build.xml test` | Tests pass or build fails |
+Package JAR | `ant -f build.xml jar` | `dist/java-console-ant.jar` |
+Build default target | `ant -f build.xml` | Equivalent to selecting `jar` |
+Run from classes | `ant -f build.xml run` | Runs application with default name |
+Run with parameter | `ant -f build.xml -Drun.name=Lan run` | Prints greeting for `Lan` |
+Build and run JAR | `ant -f build.xml run-jar` | Tests, packages, and launches artifact |
+Run standalone JAR | `java -jar dist/java-console-ant.jar An` | Without invoking Ant |
+Clean outputs | `ant -f build.xml clean` | Deletes `build/` and `dist/` |
+Clean build | `ant -f build.xml clean jar` | Deletes outputs, compiles, tests, and repackages |
 
-Lưu ý rằng `ant clean jar` là **hai target được yêu cầu theo thứ tự**, không phải một target tên `clean jar`. Ant sẽ không xóa mã nguồn nếu `clean` chỉ nhắm đúng hai thư mục output như trong `build.xml` của bài.
+Note that `ant clean jar` specifies **two targets requested in order**, not a single target named `clean jar`. Ant will not delete source code as long as `clean` only targets the two output directories as configured in this lesson's `build.xml`.
 
-## 13. Các lỗi thường gặp khi thực hành
+## 13. Common Errors During Practice
 
-### 13.1. `Unable to find a javac compiler` hoặc `javac` không được nhận diện
+### 13.1. `Unable to find a javac compiler` or `javac` Not Recognized
 
-**Triệu chứng:** Ant có thể chạy nhưng target `compile` thất bại vì không tìm được Java compiler.
+**Symptom:** Ant runs, but the `compile` target fails because no Java compiler can be found.
 
-**Kiểm tra:** chạy `javac -version`, xác nhận đang dùng JDK và kiểm tra `JAVA_HOME`/`PATH`. Ant cần truy cập compiler tương thích với mức `release` đang yêu cầu. Nếu bạn dùng JDK thấp hơn 17, hãy nâng JDK cho bài thực hành hoặc thay đổi yêu cầu phiên bản một cách có chủ đích.
+**Check:** Run `javac -version`, verify you are using a JDK, and inspect `JAVA_HOME`/`PATH`. Ant needs access to a compiler compatible with the requested `release` level. If you are on a JDK older than 17, upgrade your JDK for this exercise or intentionally change the version requirement.
 
-### 13.2. `release` không được hỗ trợ hoặc sai phiên bản Java
+### 13.2. `release` Not Supported or Wrong Java Version
 
-**Triệu chứng:** phiên bản Ant quá cũ không nhận thuộc tính `release`, hoặc compiler báo không hỗ trợ release yêu cầu.
+**Symptom:** An older Ant version does not recognize the `release` attribute, or the compiler reports it does not support the requested release.
 
-**Kiểm tra:** `ant -version` và `javac -version`. Ví dụ này giả định JDK 17+ và Ant 1.10.x phù hợp. Không nên chỉ xóa thuộc tính `release` để che khác biệt phiên bản, vì khi đó ứng dụng có thể vô tình dùng API không phù hợp với runtime mục tiêu.
+**Check:** `ant -version` and `javac -version`. This example assumes JDK 17+ and a suitable Ant 1.10.x. Do not simply remove the `release` attribute to hide version differences, as the application could accidentally use APIs incompatible with the target runtime.
 
-### 13.3. Lỗi `package demo.console does not exist` hoặc `cannot find symbol` khi biên dịch test
+### 13.3. `package demo.console does not exist` or `cannot find symbol` When Compiling Tests
 
-**Nguyên nhân có thể:** test chưa thấy class ứng dụng hoặc package/path chưa khớp.
+**Possible cause:** Tests cannot see application classes, or package/path declarations do not match.
 
-**Kiểm tra:** target `compile-test` phải phụ thuộc `compile`, classpath test phải chứa `build/classes`, và `GreeterTest.java` phải khai báo đúng `package demo.console;`. Tên class được gọi phải đúng chữ hoa/thường.
+**Check:** The `compile-test` target must depend on `compile`, the test classpath must include `build/classes`, and `GreeterTest.java` must declare `package demo.console;`. Referenced class names must match exact casing.
 
 ### 13.4. `Could not find or load main class demo.console.App`
 
-**Nguyên nhân có thể:** tên `main.class` sai, file `App.class` chưa được biên dịch hoặc classpath không chứa `build/classes`.
+**Possible cause:** `main.class` is misspelled, `App.class` has not been compiled, or the classpath does not contain `build/classes`.
 
-**Kiểm tra:** trong `build/classes/demo/console/` phải có `App.class`. Không đặt `main.class` thành đường dẫn file `demo/console/App.class`; Java yêu cầu tên lớp đầy đủ `demo.console.App`.
+**Check:** `build/classes/demo/console/` must contain `App.class`. Do not set `main.class` to a file path like `demo/console/App.class`; Java requires the fully qualified class name `demo.console.App`.
 
-### 13.5. `no main manifest attribute` khi chạy `java -jar`
+### 13.5. `no main manifest attribute` When Running `java -jar`
 
-**Nguyên nhân:** JAR thiếu thuộc tính `Main-Class` trong `META-INF/MANIFEST.MF`.
+**Cause:** The JAR is missing the `Main-Class` attribute in `META-INF/MANIFEST.MF`.
 
-**Kiểm tra:** target `jar` có `<manifest>` với `<attribute name="Main-Class" value="..."/>`. Sau khi sửa, chạy lại `ant clean jar` rồi kiểm tra đúng file JAR mới được tạo, tránh vô tình chạy bản cũ ở đường dẫn khác.
+**Check:** The `jar` target has `<manifest>` with `<attribute name="Main-Class" value="..."/>`. After fixing, run `ant clean jar` again and verify the newly created JAR file, avoiding accidentally running an older copy in another path.
 
-### 13.6. Test in `AssertionError` rồi `BUILD FAILED`
+### 13.6. Test Prints `AssertionError` Then `BUILD FAILED`
 
-**Đây là kết quả mong muốn nếu kiểm thử sai.** Đọc hai giá trị `Expected` và `got`, tìm phương thức cần sửa hoặc dữ liệu kỳ vọng chưa đúng. `failonerror="true"` giúp pipeline không đóng gói một phiên bản đang lỗi test.
+**This is the expected outcome if a check fails.** Read the `Expected` and `got` values to locate the method to fix or incorrect expected data. `failonerror="true"` prevents the pipeline from packaging a build that fails tests.
 
-Nếu trong `dist/` còn JAR từ build trước, đừng nhầm file đó với artifact vừa được tạo trong lượt test thất bại.
+If a JAR from a previous build remains in `dist/`, do not mistake it for a newly built artifact from the failed run.
 
-### 13.7. Chạy `ant jar` thành công nhưng output không như kỳ vọng
+### 13.7. `ant jar` Succeeds But Output Is Not as Expected
 
-**Kiểm tra:** có đang chạy đúng `build.xml` không? Đường dẫn `src/main/java` và `dist/` có đúng project hiện tại không? Source mới đã được lưu trước khi build chưa? Có nhiều bản JAR cùng tên ở những thư mục khác nhau không?
+**Check:** Are you running the right `build.xml`? Do `src/main/java` and `dist/` belong to the current project? Were modified sources saved before building? Are there multiple JAR copies with the same name in different directories?
 
-Nếu nghi output cũ, chạy `ant -f build.xml clean jar` rồi dùng `jar tf` để xem nội dung. Đừng sửa task `<jar>` khi lỗi thực tế là chạy nhầm artifact.
+If stale outputs are suspected, run `ant -f build.xml clean jar` and use `jar tf` to inspect the contents. Do not modify the `<jar>` task when the actual issue is running the wrong artifact.
 
-### 13.8. Không xóa được `build/` hoặc `dist/`
+### 13.8. Unable to Delete `build/` or `dist/`
 
-**Nguyên nhân có thể:** JAR/file log đang được một process khác sử dụng, quyền của thư mục không phù hợp hoặc tiến trình khác cùng thao tác output.
+**Possible cause:** A JAR or log file is locked by another process, directory permissions are insufficient, or another process is concurrently accessing the outputs.
 
-**Kiểm tra:** đóng JVM đang chạy ứng dụng, IDE/trình xem archive có thể giữ file, và kiểm tra quyền truy cập. Trên Windows, handle có thể chặn xóa file; trên Linux/macOS, việc xóa file đang mở có hành vi khác. Không dùng `failonerror="false"` như giải pháp mặc định vì có thể tạo ra kết quả không sạch.
+**Check:** Close any JVM running the application—IDEs or archive viewers may hold file locks—and check access permissions. On Windows, open handles can block file deletion; on Linux/macOS, deleting open files behaves differently. Do not use `failonerror="false"` as a default workaround, as it can leave dirty state behind.
 
-### 13.9. Ký tự tiếng Việt bị lỗi
+### 13.9. Vietnamese Characters Are Corrupted
 
-**Kiểm tra:** ba file Java phải được lưu dưới dạng UTF-8, task `<javac>` có `encoding="UTF-8"` và terminal hiển thị Unicode đúng. Ở Windows, vấn đề còn có thể đến từ code page/font của terminal; không nhầm lỗi hiển thị với lỗi logic Java hoặc lỗi compiler.
+**Check:** All three Java files must be saved as UTF-8, `<javac>` must specify `encoding="UTF-8"`, and the terminal must display Unicode properly. On Windows, the issue may also stem from terminal code page or font settings; do not confuse display issues with Java logic or compiler errors.
 
-## 14. Quan sát log để hiểu Ant đã làm gì
+## 14. Reading Logs to Understand What Ant Did
 
-Log Ant thường được chia theo tên target:
+Ant logs are typically grouped by target name:
 
 ~~~text
 Buildfile: .../build.xml
@@ -815,70 +815,70 @@ BUILD SUCCESSFUL
 Total time: ...
 ~~~
 
-Một số task có thể không in nhiều dòng nếu không có việc mới, đặc biệt với build tăng dần. Đừng suy ra target không chạy chỉ vì không thấy dòng `[javac] Compiling...`; hãy đối chiếu tên target và trạng thái output.
+Some tasks may print few lines when there is no new work to do, especially in incremental builds. Do not assume a target did not run just because `[javac] Compiling...` is absent; check the target names and output state.
 
-Khi cần thêm chi tiết:
+When more detail is needed:
 
 ~~~bash
 ant -f build.xml -verbose jar
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 ant -f build.xml -debug jar
 ~~~
 
-`-verbose` và `-debug` giúp quan sát đường dẫn, task và classpath rõ hơn, nhưng tạo log dài hơn. Dùng chúng khi chẩn đoán, không cần bật thường xuyên cho mọi lần thực hành.
+`-verbose` and `-debug` help inspect paths, tasks, and classpaths more clearly, but produce longer logs. Use them for diagnostics; there is no need to enable them routinely on every run.
 
-Nếu Ant báo lỗi:
+If Ant reports an error:
 
 ~~~text
 BUILD FAILED
-.../build.xml:NN: <thông báo>
+.../build.xml:NN: <message>
 ~~~
 
-Số dòng trong `build.xml` chỉ tới vị trí task/configuration liên quan. Nếu log compiler báo thêm `src/main/java/.../Greeter.java:NN`, cần mở **file Java** theo số dòng đó để sửa mã nguồn. Nếu test báo `AssertionError`, hãy đối chiếu đầu vào, giá trị kỳ vọng và kết quả thực tế.
+The line number in `build.xml` points to the relevant task or configuration. If the compiler log also reports `src/main/java/.../Greeter.java:NN`, open the **Java file** at that line number to fix the source code. If tests report `AssertionError`, compare the input, expected value, and actual result.
 
-## 15. Bài tập mở rộng từ project đã tạo
+## 15. Extension Exercises Based on the Project
 
-### Bài 1 — Thêm tên mặc định mới
+### Exercise 1 — Adding a New Default Name
 
-Đổi trong `build.xml`:
+Change in `build.xml`:
 
 ~~~xml
 <property name="run.name" value="Người học"/>
 ~~~
 
-Chạy `ant -f build.xml run`. Sau đó thử ghi đè bằng `-Drun.name=Phuong` và quan sát lời chào thay đổi mà không phải sửa Java. Bài tập này giúp hiểu property của Ant điều khiển tham số thực thi.
+Run `ant -f build.xml run`. Then try overriding with `-Drun.name=Phuong` and observe how the greeting changes without editing Java code. This exercise helps clarify how Ant properties control runtime arguments.
 
-### Bài 2 — Tạo test mới cho tên có khoảng trắng ở giữa
+### Exercise 2 — Adding a New Test for Names With Internal Spaces
 
-Thêm vào `GreeterTest.main`:
+Add to `GreeterTest.main`:
 
 ~~~java
 expect("Xin chào, Lan Anh!", Greeter.greet("  Lan Anh  "));
 ~~~
 
-Sửa số kiểm tra kỳ vọng trong mô tả kết quả nếu bạn dùng output mới. Chạy `ant test`; vì source test đã thay đổi, Ant cần biên dịch lại lớp test. Bài tập kiểm tra tính độc lập giữa source ứng dụng và source test.
+Update the expected check count in your output description if you customize the output. Run `ant test`; since the test source changed, Ant must recompile the test class. This exercise verifies independence between application sources and test sources.
 
-### Bài 3 — Chỉ cho phép tạo JAR khi test thành công
+### Exercise 3 — Allowing JAR Creation Only When Tests Pass
 
-Thử cố tình cho một kỳ vọng sai trong `GreeterTest` rồi chạy `ant clean jar`. Quan sát rằng quá trình dừng ở `test` và file JAR mới không được tạo. Sau đó khôi phục test và chạy lại. So sánh việc có `depends="test"` với việc chỉ dùng `depends="compile"` trong target `jar`, từ đó giải thích vai trò của kiểm thử trong pipeline.
+Intentionally put a wrong expectation in `GreeterTest` and run `ant clean jar`. Observe that execution stops at `test` and no new JAR is created. Then restore the test and re-run. Compare having `depends="test"` versus only `depends="compile"` on the `jar` target, and explain the role of testing in the pipeline.
 
-### Bài 4 — Đổi tên artifact mà không sửa Java
+### Exercise 4 — Renaming the Artifact Without Modifying Java Code
 
-Thay:
+Change:
 
 ~~~xml
 <property name="jar.name" value="greeting-console.jar"/>
 ~~~
 
-Chạy `ant clean jar` rồi kiểm tra file mới ở `dist/greeting-console.jar`. Mã Java vẫn có `demo.console.App` làm điểm vào; tên file JAR không cần trùng tên class.
+Run `ant clean jar` and verify the new file at `dist/greeting-console.jar`. The Java code still uses `demo.console.App` as the entry point; the JAR filename does not need to match the class name.
 
-### Bài 5 — Bổ sung tài nguyên vào JAR
+### Exercise 5 — Including Resources in the JAR
 
-Tạo file `src/main/resources/message.txt` và mở rộng `build.xml` bằng target copy tài nguyên:
+Create `src/main/resources/message.txt` and extend `build.xml` with a resource-copy target:
 
 ~~~xml
 <property name="resources.dir" location="src/main/resources"/>
@@ -890,63 +890,63 @@ Tạo file `src/main/resources/message.txt` và mở rộng `build.xml` bằng t
 </target>
 ~~~
 
-Sau đó đổi dependency target `jar` từ `depends="test"` thành `depends="test,resources"` để tài nguyên được copy vào `classes.dir` trước khi đóng gói. Lưu ý cần thêm `<property>` ở cấp project và target `resources` ở cấp project, không đặt lồng vào target khác.
+Then change the `jar` target's dependencies from `depends="test"` to `depends="test,resources"` so resources are copied into `classes.dir` before packaging. Remember to add `<property>` at the project level and the `resources` target at the project level, not nested inside another target.
 
-Chạy `ant clean jar` và dùng `jar tf` để xem `message.txt` có xuất hiện không. Bài tập minh họa cách thêm một giai đoạn mà vẫn giữ quan hệ phụ thuộc rõ ràng.
+Run `ant clean jar` and use `jar tf` to check whether `message.txt` appears. This exercise demonstrates adding a phase while keeping dependency relationships clear.
 
-### Bài 6 — Thử build từ đầu và build tăng dần
+### Exercise 6 — Comparing a Clean Build and an Incremental Build
 
-Chạy hai lệnh liên tiếp:
+Run two consecutive commands:
 
 ~~~bash
 ant -f build.xml clean jar
 ant -f build.xml jar
 ~~~
 
-Quan sát các dòng của `<javac>` trong log. Lần đầu phải tạo class mới, còn lần thứ hai có thể ít công việc biên dịch hơn vì output đã được cập nhật. Từ đó giải thích tại sao target `clean` không nên trở thành dependency bắt buộc của mọi target.
+Observe the `<javac>` lines in the log. The first run must create new class files, whereas the second run may perform less compilation work because outputs are already up to date. Explain why `clean` should not be made a mandatory dependency of every target.
 
-## 16. Nâng cấp khi dự án có nhiều bài test
+## 16. Scaling Up When a Project Has Many Tests
 
-Test runner `GreeterTest` đủ cho mục đích thực hành điều phối Ant và hiểu mã thoát. Dự án Java thực tế thường chọn JUnit để quản lý nhiều lớp test, assertion, fixture, báo cáo và tích hợp CI. Khi chuyển sang JUnit:
+The `GreeterTest` runner is sufficient for practicing Ant orchestration and understanding exit codes. Real-world Java projects typically choose JUnit to manage multiple test classes, assertions, fixtures, reporting, and CI integration. When moving to JUnit:
 
-- Test sẽ dùng API của một phiên bản JUnit cụ thể thay vì phương thức `main` tự viết.
-- Target biên dịch test cần classpath chứa thư viện kiểm thử và output của ứng dụng.
-- Target `test` phải gọi runner tương ứng. Với JUnit 4, Ant có task tùy chọn `<junit>` nhưng cần các thư viện Ant/JUnit tương thích; với JUnit 5 (JUnit Platform), cách tích hợp khác và phải chọn launcher/task phù hợp.
-- Mã lỗi kiểm thử vẫn phải khiến Ant báo `BUILD FAILED` để `jar` không chạy tiếp khi test chưa đạt.
+- Tests use a specific JUnit version's API instead of a hand-written `main` method.
+- The test compilation target needs a classpath containing the testing library and application outputs.
+- The `test` target must invoke the corresponding runner. For JUnit 4, Ant has an optional `<junit>` task, though it requires compatible Ant/JUnit libraries; for JUnit 5 (JUnit Platform), integration differs and requires choosing an appropriate launcher/task.
+- Test failures must still make Ant report `BUILD FAILED` so that `jar` does not proceed when tests fail.
 
-Không cần đổi sang JUnit để hoàn thành bài này. Điều cần nắm vững trước là **target test phải thực sự chạy kiểm thử**, nhận biết thất bại và là điều kiện để đóng gói artifact.
+You do not need to switch to JUnit to finish this lesson. What matters first is mastering the principle that **the test target must actually run tests**, detect failures, and act as a prerequisite for packaging artifacts.
 
-## 17. Tự tổng kết vòng đời của project
+## 17. Self-Review of the Project Lifecycle
 
-Một quy trình hoàn chỉnh mà bạn có thể thực hiện từ trạng thái sạch:
+A complete workflow you can execute from a clean state:
 
 ~~~bash
-# 1. Xóa output của lần build trước
+# 1. Remove outputs from previous builds
 ant -f build.xml clean
 
-# 2. Biên dịch class ứng dụng
+# 2. Compile application classes
 ant -f build.xml compile
 
-# 3. Biên dịch test và chạy 5 phép kiểm tra
+# 3. Compile tests and run the 5 checks
 ant -f build.xml test
 
-# 4. Tạo JAR, tự đảm bảo test được chạy
+# 4. Create the JAR, automatically ensuring tests run
 ant -f build.xml jar
 
-# 5. Chạy ứng dụng từ class
+# 5. Run the application from classes
 ant -f build.xml -Drun.name=Lan run
 
-# 6. Chạy JAR trực tiếp
+# 6. Run the JAR directly
 java -jar dist/java-console-ant.jar Minh
 
-# 7. Dọn output sau thực hành
+# 7. Clean outputs after practice
 ant -f build.xml clean
 ~~~
 
-Khi đã quen, bạn có thể thay các lệnh ở bước 1–4 bằng:
+Once comfortable, you can replace steps 1–4 with:
 
 ~~~bash
 ant -f build.xml clean jar
 ~~~
 
-Với Ant, **`compile` tạo bytecode, `test` xác minh hành vi, `jar` tạo artifact, `run` chạy ứng dụng và `clean` trả thư mục output về trạng thái sạch**. Giá trị của `build.xml` là mô tả được mối quan hệ giữa những công việc này: mỗi lần chạy, Ant tự thực hiện các điều kiện tiên quyết và dừng tại bước lỗi, giúp quá trình xây dựng ứng dụng Java console rõ ràng và lặp lại được.
+With Ant, **`compile` produces bytecode, `test` verifies behavior, `jar` produces the artifact, `run` executes the application, and `clean` returns output directories to a clean state**. The value of `build.xml` lies in describing the relationships among these tasks: on every run, Ant automatically fulfills prerequisites and stops on any failing step, keeping the Java console application build process clear and repeatable.

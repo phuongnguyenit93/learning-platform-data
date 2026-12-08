@@ -1,23 +1,23 @@
-# Giới hạn kiểm tra thay đổi của javac và vai trò của depend
+# Change Detection Limitations of javac and the Role of depend
 
-Apache Ant hỗ trợ biên dịch Java theo kiểu incremental. Khi chạy lại build, task **javac** có thể bỏ qua những tệp nguồn mà Ant cho rằng không cần biên dịch lại. Cách kiểm tra mặc định này nhanh và phù hợp với nhiều dự án, nhưng chủ yếu dựa trên sự tồn tại và dấu thời gian của các cặp tệp nguồn và tệp class tương ứng.
+Apache Ant supports incremental Java compilation. When re-running a build, the **javac** task can skip source files that Ant considers unnecessary to recompile. This default check is fast and suits many projects, but it primarily relies on the existence and timestamps of pairs of source files and their corresponding class files.
 
-Giới hạn xuất hiện khi một lớp cần biên dịch lại vì lớp khác mà nó phụ thuộc đã thay đổi, dù source của lớp đó không mới hơn class file tương ứng. Task **depend** của Ant xử lý một phần vấn đề này bằng cách phân tích quan hệ giữa các class file, sau đó xóa những class file bị ảnh hưởng để javac biên dịch lại chúng.
+A limitation arises when a class needs recompilation because another class it depends on has changed, even though that class's own source file is not newer than its corresponding class file. Ant's **depend** task partially addresses this issue by analyzing relationships between class files and deleting affected class files so javac recompiles them.
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **javac mặc định** chọn source cần biên dịch dựa trên tên tệp và timestamp.
-- **Task depend** phân tích class dependency và xóa class file phụ thuộc vào class đã lỗi thời.
-- **Thuộc tính depend="true" của javac** là tùy chọn riêng cho một số compiler cũ như Jikes và classic. Nó không phải task depend và không bật cơ chế phân tích dependency của Ant cho compiler javac hiện đại.
+- **Default javac** selects sources to compile based on filename and timestamp.
+- **The depend task** analyzes class dependencies and deletes class files depending on outdated classes.
+- **The depend="true" attribute on javac** is an option specific to certain older compilers like Jikes and classic. It is not the depend task and does not enable Ant's dependency analysis mechanism for the modern javac compiler.
 
-## 1. Cách javac quyết định tệp nào cần biên dịch
+## 1. How javac Decides Which Files Need Compilation
 
-Khi task javac được thực thi, Ant quét cây thư mục nguồn và thư mục đích. Với mỗi tệp Java, Ant tìm class file tương ứng. Một source được đưa vào danh sách biên dịch nếu:
+When the javac task executes, Ant scans the source directory tree and destination directory. For each Java file, Ant looks for the corresponding class file. A source file is added to the compilation list if:
 
-- Chưa có class file tương ứng.
-- Class file tương ứng cũ hơn source.
+- No corresponding class file exists yet.
+- The corresponding class file is older than the source.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -25,7 +25,7 @@ Ví dụ:
        includeantruntime="false"/>
 ~~~
 
-Giả sử dự án có:
+Suppose the project has:
 
 ~~~text
 src/main/java/
@@ -41,21 +41,21 @@ build/classes/
     └── Model.class
 ~~~
 
-Nếu **Service.java** mới hơn **Service.class**, Ant đưa **Service.java** vào lần biên dịch. Nếu class file của App và Model vẫn mới hơn hoặc bằng source tương ứng, Ant có thể bỏ qua hai source đó.
+If **Service.java** is newer than **Service.class**, Ant adds **Service.java** to the compilation pass. If the class files of App and Model are still newer than or as recent as their respective sources, Ant can skip those two sources.
 
-| Source | Class tương ứng | Quyết định theo timestamp |
+| Source | Corresponding Class | Decision by Timestamp |
 |---|---|---|
-| **App.java** | Không có App.class | Biên dịch |
-| **Service.java** | Service.class cũ hơn | Biên dịch |
-| **Model.java** | Model.class mới hơn | Bỏ qua |
+| **App.java** | No App.class | Compile |
+| **Service.java** | Service.class is older | Compile |
+| **Model.java** | Model.class is newer | Skip |
 
-Đây là kiểm tra dựa trên thời gian sửa đổi, không phải so sánh nội dung byte của source và class. Ant không đọc toàn bộ mã Java để suy luận mọi lớp bị ảnh hưởng.
+This check is based on modification times, not a byte-by-byte comparison of sources and classes. Ant does not parse all Java code to infer every affected class.
 
-## 2. Giới hạn: javac không tự phân tích toàn bộ quan hệ phụ thuộc
+## 2. Limitation: javac Does Not Automatically Analyze All Dependency Relationships
 
-Cách chọn source mặc định của Ant chủ yếu dựa trên tên source/class và timestamp. Nó không quét mã nguồn để xây dựng đồ thị quan hệ giữa các lớp. Vì vậy, có thể xuất hiện tình huống một class cần biên dịch lại nhưng cặp source/class của chính nó không cho thấy điều đó.
+Ant's default source selection relies primarily on source/class names and timestamps. It does not scan source code to construct a dependency graph across classes. Consequently, situations can arise where a class needs recompiling yet its own source/class pair does not indicate it.
 
-Ví dụ:
+Example:
 
 ~~~java
 // Model.java
@@ -91,7 +91,7 @@ public class App {
 }
 ~~~
 
-Quan hệ phụ thuộc:
+Dependency relationships:
 
 ~~~text
 App ───────► Service
@@ -102,38 +102,38 @@ App ───────► Service
              Service
 ~~~
 
-Giả sử Model.java thay đổi chữ ký phương thức getCode() hoặc một kiểu dữ liệu công khai. Model.java mới hơn Model.class, nên Ant nhận ra cần biên dịch Model.java.
+Suppose Model.java changes the signature of the getCode() method or a public data type. Model.java is newer than Model.class, so Ant recognizes that Model.java must be compiled.
 
-Nhưng Service.java và App.java có thể không thay đổi. Nếu class file tương ứng của chúng vẫn mới hơn source, bộ quét timestamp của Ant không nhất thiết đưa chúng vào danh sách biên dịch, dù bytecode của chúng có thể không còn tương thích với class Model mới.
+However, Service.java and App.java may remain unchanged. If their corresponding class files are still newer than their sources, Ant's timestamp scanner does not necessarily add them to the compilation list, even though their bytecode may no longer be compatible with the new Model class.
 
-Hai loại kiểm tra trả lời hai câu hỏi khác nhau:
+The two checks answer two different questions:
 
-- **Kiểm tra timestamp:** Source này có mới hơn class tương ứng không?
-- **Kiểm tra dependency:** Class nào tham chiếu tới class đã thay đổi và vì vậy có thể cần biên dịch lại?
+- **Timestamp check:** Is this source newer than its corresponding class?
+- **Dependency check:** Which classes reference the changed class and therefore may need recompilation?
 
-## 3. Những trường hợp javac mặc định có thể bỏ sót
+## 3. Cases Default javac Can Miss
 
-### Thay đổi API của lớp được sử dụng bởi lớp khác
+### API Changes in a Class Used by Other Classes
 
-Nếu một lớp thay đổi phương thức, kiểu trả về, constructor hoặc thành viên được lớp khác sử dụng, các lớp tiêu thụ có thể cần biên dịch lại. Tuy nhiên, source của chúng có thể không mới hơn class tương ứng.
+If a class changes a method, return type, constructor, or member used by other classes, consumer classes may need recompilation. However, their sources may not be newer than their corresponding classes.
 
-Ví dụ, Model đổi từ:
+For example, Model changes from:
 
 ~~~java
 public String getCode()
 ~~~
 
-thành:
+to:
 
 ~~~java
 public int getCode()
 ~~~
 
-Service.java vẫn gọi model.getCode() như trước. Source của Service không thay đổi, nhưng nó cần được biên dịch lại để kiểm tra và tạo bytecode phù hợp với API mới. Kiểm tra timestamp đơn thuần không suy ra được quan hệ này.
+Service.java still calls model.getCode() as before. Service's source has not changed, yet it needs recompiling to verify and produce bytecode compatible with the new API. Timestamp checks alone cannot infer this relationship.
 
-### Lớp lồng nhau và tên class khác tên source
+### Nested Classes and Class Names Differing from Source Names
 
-Một tệp source có thể tạo ra nhiều class file:
+A single source file can produce multiple class files:
 
 ~~~java
 public class Report {
@@ -142,62 +142,62 @@ public class Report {
 }
 ~~~
 
-Compiler có thể tạo Report.class và Report$Row.class. Cách kiểm tra mặc định của Ant dựa vào tên source/class tương ứng, không phân tích source để hiểu mọi lớp lồng nhau hoặc lớp có tên khác với tệp source.
+The compiler may generate Report.class and Report$Row.class. Ant's default check relies on matching source/class filenames rather than parsing sources to understand every nested class or class named differently from its source file.
 
-Nếu một class file phụ được tạo ra bị xóa hoặc lỗi thời trong khi class file tương ứng với tên source vẫn còn mới, kiểm tra tên/timestamp cơ bản có thể không nhận ra toàn bộ trạng thái cần xây dựng lại.
+If an auxiliary generated class file is deleted or becomes outdated while the class file matching the source name remains new, basic name/timestamp checks may fail to recognize the full state requiring rebuild.
 
-### Thay đổi lớp phụ thuộc trong thư viện dự án
+### Changes to Dependent Classes in Project Libraries
 
-Nếu một lớp trong dự án phụ thuộc vào một JAR nội bộ được cập nhật, source của lớp tiêu thụ không đổi. Ant không tự suy luận mọi class file nào cần biên dịch lại chỉ từ việc JAR mới hơn.
+If a class in the project depends on an internal JAR that gets updated, the consuming class's source does not change. Ant does not automatically deduce every class file needing recompilation merely from the JAR being newer.
 
-Task depend có thể kiểm tra thêm dependency đối với class hoặc JAR được khai báo trong classpath của nó.
+The depend task can additionally check dependencies against classes or JARs declared in its classpath.
 
-### Tệp được tạo hoặc thay đổi ngoài quy tắc timestamp thông thường
+### Files Created or Modified Outside Normal Timestamp Rules
 
-Một số đầu ra như native header, resource được sinh bởi công cụ khác hoặc tệp class được tạo bởi quy trình riêng có thể không được phản ánh đầy đủ trong cặp Java source/class mà Ant đang dùng để chọn source.
+Certain outputs such as native headers, resources generated by other tools, or class files produced by separate processes may not be fully reflected in the Java source/class pairs Ant uses for source selection.
 
-Với native header được tạo qua thuộc tính **nativeheaderdir**, tài liệu javac lưu ý logic chọn source không tính đến timestamp của native header. Nếu class mới hơn source nhưng native header cần cập nhật, task có thể không biên dịch lại source chỉ vì header đã cũ.
+With native headers generated via the **nativeheaderdir** attribute, javac documentation notes that source selection logic does not account for native header timestamps. If a class is newer than its source yet its native header needs updating, the task may not recompile the source solely because the header is stale.
 
-## 4. Task depend làm gì?
+## 4. What Does the depend Task Do?
 
-Task **depend** bổ sung bước phân tích dependency giữa các class file. Nó hoạt động theo trình tự khái quát:
+The **depend** task adds a dependency analysis step across class files. It operates in the following general sequence:
 
-1. Xác định class nào đã lỗi thời so với source tương ứng bằng cơ chế timestamp.
-2. Đọc class file để lấy các tham chiếu tới class khác đã được compiler ghi vào bytecode.
-3. Xác định những class phụ thuộc vào class đã lỗi thời.
-4. Xóa class file của các lớp bị ảnh hưởng khỏi thư mục đích.
-5. Khi javac chạy sau đó, các source có class file bị xóa được xem là chưa có đầu ra và được biên dịch lại.
+1. Identifies which classes are outdated relative to their corresponding sources using timestamps.
+2. Reads class files to extract references to other classes recorded in bytecode by the compiler.
+3. Determines which classes depend on outdated classes.
+4. Deletes the class files of affected classes from the destination directory.
+5. When javac runs afterward, sources whose class files were deleted are treated as having no output and are recompiled.
 
-Task depend **không biên dịch Java source**. Nó chỉ phân tích quan hệ class và xóa class file cần được tạo lại. Vì vậy, nó thường được đặt trước task javac trong target compile.
+The depend task **does not compile Java sources**. It only analyzes class relationships and deletes class files that need to be regenerated. Therefore, it is typically placed before the javac task in the compile target.
 
-Ví dụ luồng xử lý:
+Example processing flow:
 
 ~~~text
-Model.java mới hơn Model.class
+Model.java newer than Model.class
              │
              ▼
-       depend kiểm tra
+       depend checks
              │
              ▼
-  Phát hiện Service.class phụ thuộc Model
+  Detects Service.class depends on Model
              │
              ▼
-       Xóa Service.class
+       Deletes Service.class
              │
              ▼
-        javac chạy
+        javac runs
              │
        ┌─────┴─────┐
        ▼           ▼
-  Biên dịch     Biên dịch
+   Compile     Compile
   Model.java   Service.java
 ~~~
 
-Lớp bị thay đổi và những lớp phụ thuộc được đưa trở lại danh sách biên dịch thông qua việc class file tương ứng không còn tồn tại.
+The modified class and dependent classes are brought back into the compilation list via the absence of their corresponding class files.
 
-## 5. Cấu hình task depend cơ bản
+## 5. Basic depend Task Configuration
 
-Một cấu hình thường gặp:
+A common configuration:
 
 ~~~xml
 <depend srcdir="src/main/java"
@@ -210,19 +210,19 @@ Một cấu hình thường gặp:
        includeantruntime="false"/>
 ~~~
 
-Các thuộc tính chính:
+Key attributes:
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| **srcdir** | Thư mục gốc chứa Java source cần xét |
-| **destdir** | Thư mục gốc chứa class file đã biên dịch |
-| **cache** | Thư mục lưu thông tin dependency để tái sử dụng giữa các lượt build |
-| **closure** | Có xét cả quan hệ phụ thuộc gián tiếp hay chỉ quan hệ trực tiếp |
-| **classpath** | Class/JAR bổ sung để kiểm tra dependency với các thư viện được khai báo |
-| **dump** | Ghi thông tin dependency ở mức log debug |
-| **warnOnRmiStubs** | Điều khiển cảnh báo đối với các tệp có vẻ là RMI stub/skeleton nhưng không có source tương ứng |
+| **srcdir** | Root directory containing Java sources to inspect |
+| **destdir** | Root directory containing compiled class files |
+| **cache** | Directory storing dependency information for reuse across builds |
+| **closure** | Whether to check transitive dependencies or only direct ones |
+| **classpath** | Additional classes/JARs to check dependencies against declared libraries |
+| **dump** | Logs dependency information at debug log level |
+| **warnOnRmiStubs** | Controls warnings for files appearing to be RMI stubs/skeletons without matching sources |
 
-Nếu có nhiều source root, srcdir có thể nhận một Path gồm nhiều thư mục. Có thể dùng include/exclude để giới hạn source cần xét:
+If there are multiple source roots, srcdir can accept a Path of multiple directories. Include/exclude can be used to restrict inspected sources:
 
 ~~~xml
 <depend srcdir="src/main/java"
@@ -233,36 +233,36 @@ Nếu có nhiều source root, srcdir có thể nhận một Path gồm nhiều 
 </depend>
 ~~~
 
-Phạm vi source được xét bởi depend nên tương ứng với phạm vi mà javac sẽ biên dịch. Nếu hai task dùng tập source khác nhau, một class có thể bị xóa nhưng source tương ứng lại bị loại khỏi javac, hoặc một dependency cần thiết không được kiểm tra.
+The source scope inspected by depend should match the scope compiled by javac. If the two tasks use different source sets, a class might be deleted while its source is excluded from javac, or a required dependency might go unchecked.
 
-## 6. Vai trò của closure
+## 6. Role of closure
 
-Thuộc tính **closure** quyết định depend chỉ xóa các class phụ thuộc trực tiếp hay tiếp tục theo quan hệ phụ thuộc bắc cầu.
+The **closure** attribute determines whether depend deletes only directly dependent classes or continues following transitive dependencies.
 
-Giả sử:
+Suppose:
 
 ~~~text
-A phụ thuộc B
-B phụ thuộc C
+A depends on B
+B depends on C
 ~~~
 
-Khi source của C lỗi thời:
+When C's source becomes outdated:
 
-- **closure="false"**: depend xóa class trực tiếp phụ thuộc vào C, tức B.class.
-- **closure="true"**: depend tiếp tục xét quan hệ bắc cầu và xóa cả B.class lẫn A.class.
+- **closure="false"**: depend deletes the class directly depending on C, namely B.class.
+- **closure="true"**: depend follows transitive relationships and deletes both B.class and A.class.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart LR
     A["A.class"] --> B["B.class"]
     B --> C["C.class"]
-    C --> D["C.java thay đổi"]
+    C --> D["C.java changed"]
 ~~~
 
-Với closure false, chỉ lớp ở cạnh trực tiếp của C bị vô hiệu hóa. Với closure true, Ant đi ngược toàn bộ chuỗi phụ thuộc liên quan để xóa các class bị ảnh hưởng gián tiếp.
+With closure false, only classes directly adjacent to C are invalidated. With closure true, Ant walks back along the entire relevant dependency chain to delete indirectly affected classes.
 
-Cấu hình:
+Configuration:
 
 ~~~xml
 <depend srcdir="src"
@@ -271,15 +271,15 @@ Cấu hình:
         closure="true"/>
 ~~~
 
-Mặc định của closure là false. Bật closure có thể làm nhiều class file bị xóa hơn, kéo theo nhiều source được javac biên dịch lại. Điều này tăng độ bao phủ của việc vô hiệu hóa nhưng cũng có thể làm build tốn thời gian hơn.
+The default for closure is false. Enabling closure can delete more class files, causing more sources to be recompiled by javac. This increases invalidation coverage but can also make builds take longer.
 
-Trong nhiều dự án, các quan hệ trực tiếp là đủ vì lớp phụ thuộc thường có tham chiếu trực tiếp tới kiểu mà nó sử dụng. Chọn true khi cần theo toàn bộ chuỗi phụ thuộc gián tiếp và chấp nhận số lượng biên dịch lại tăng lên.
+In many projects, direct relationships suffice because dependent classes typically hold direct references to the types they use. Choose true when you need to follow the entire indirect dependency chain and accept increased recompilation volume.
 
-## 7. Kiểm tra dependency với JAR hoặc class bên ngoài
+## 7. Checking Dependencies Against External JARs or Classes
 
-Task depend có thể nhận **classpath** để xét các class/JAR mà mã nguồn dự án phụ thuộc. Đây là trường hợp hữu ích khi dự án có thư viện nội bộ được build ở một bước khác.
+The depend task can take a **classpath** to inspect classes/JARs that project source code depends on. This is useful when the project has internal libraries built in another step.
 
-Ví dụ, ứng dụng dùng một JAR API nội bộ:
+For example, an application uses an internal API JAR:
 
 ~~~xml
 <path id="project.api.path">
@@ -299,13 +299,13 @@ Ví dụ, ứng dụng dùng một JAR API nội bộ:
 </javac>
 ~~~
 
-Nếu company-api.jar được cập nhật, depend có thể phát hiện class file của ứng dụng phụ thuộc vào phần tử classpath đã cũ và xóa các class file liên quan để javac biên dịch lại.
+If company-api.jar is updated, depend can detect application class files depending on the outdated classpath element and delete affected class files so javac recompiles them.
 
-Classpath dành cho depend không nhất thiết phải giống hoàn toàn classpath biên dịch. Nên đưa vào những thư viện có khả năng thay đổi mà dự án cần theo dõi, chẳng hạn JAR do chính nhóm build. Không cần đưa các thư viện ổn định như JDK runtime hoặc mọi JAR bên thứ ba không dự kiến thay đổi, vì điều đó làm tăng thời gian phân tích mà không đem lại lợi ích tương ứng.
+The classpath for depend does not need to be identical to the compile classpath. Include libraries likely to change that the project needs to track, such as team-built JARs. There is no need to include stable libraries like the JDK runtime or every third-party JAR not expected to change, as doing so increases analysis time without commensurate benefit.
 
-## 8. Đặt depend trước javac trong quy trình build
+## 8. Placing depend Before javac in the Build Process
 
-Một target compile có thể tổ chức như sau:
+A compile target can be structured as follows:
 
 ~~~xml
 <project name="inventory" default="compile" basedir=".">
@@ -320,7 +320,7 @@ Một target compile có thể tổ chức như sau:
     </target>
 
     <target name="compile" depends="prepare"
-            description="Kiểm tra dependency và biên dịch Java">
+            description="Check dependencies and compile Java">
 
         <depend srcdir="${src.dir}"
                 destdir="${classes.dir}"
@@ -342,18 +342,18 @@ Một target compile có thể tổ chức như sau:
 </project>
 ~~~
 
-Thứ tự có ý nghĩa:
+Ordering matters:
 
-1. **prepare** tạo thư mục class.
-2. **depend** kiểm tra source/class và quan hệ giữa các class, xóa những class file bị ảnh hưởng.
-3. **javac** quét source và biên dịch những tệp chưa có class hoặc class cũ hơn source.
-4. Những class file bị depend xóa sẽ khiến source tương ứng được đưa vào lần biên dịch.
+1. **prepare** creates the classes directory.
+2. **depend** inspects sources/classes and inter-class relationships, deleting affected class files.
+3. **javac** scans sources and compiles files lacking class files or having classes older than sources.
+4. Class files deleted by depend cause their corresponding sources to enter the compilation pass.
 
-Điều quan trọng là giữ phạm vi include/exclude nhất quán giữa depend và javac. Nếu depend theo dõi một tập source khác với javac, kết quả vô hiệu hóa có thể không phản ánh đúng tập source được biên dịch.
+It is important to keep include/exclude scopes consistent between depend and javac. If depend tracks a different source set from javac, invalidation results may not reflect the compiled source set accurately.
 
-### Khi dùng target riêng cho dependency
+### Using a Separate Target for Dependencies
 
-Có thể tách thành hai target để dễ đọc:
+You can split this into two targets for readability:
 
 ~~~xml
 <target name="check-dependencies">
@@ -364,20 +364,20 @@ Có thể tách thành hai target để dễ đọc:
 </target>
 
 <target name="compile" depends="prepare,check-dependencies"
-        description="Biên dịch source sau khi xử lý dependency">
+        description="Compile sources after resolving dependencies">
     <javac srcdir="${src.dir}"
            destdir="${classes.dir}"
            includeantruntime="false"/>
 </target>
 ~~~
 
-Cách này phù hợp khi các bước build cần tái sử dụng bước kiểm tra dependency. Tuy nhiên, hãy bảo đảm prepare chạy trước check-dependencies nếu depend cần thư mục đích tồn tại, và giữ thứ tự target rõ ràng qua thuộc tính depends.
+This approach works well when build steps need to reuse the dependency check step. However, ensure prepare runs before check-dependencies if depend requires the destination directory to exist, and keep target order explicit via the depends attribute.
 
-## 9. Phân biệt task depend với thuộc tính depend của javac
+## 9. Distinguishing the depend Task from javac's depend Attribute
 
-Hai cấu hình có tên gần giống nhau nhưng vai trò khác nhau.
+These two configurations have similar names yet different roles.
 
-### Task depend
+### The depend Task
 
 ~~~xml
 <depend srcdir="src"
@@ -385,9 +385,9 @@ Hai cấu hình có tên gần giống nhau nhưng vai trò khác nhau.
         cache="build/depend-cache"/>
 ~~~
 
-Đây là task riêng của Ant. Nó phân tích class file để xác định lớp nào phụ thuộc vào class đã lỗi thời, rồi xóa class file của lớp bị ảnh hưởng. Task này thường được đặt trước javac.
+This is a dedicated Ant task. It analyzes class files to determine which classes depend on outdated classes, then deletes class files of affected classes. This task is normally placed before javac.
 
-### Thuộc tính depend="true" trên javac
+### The depend="true" Attribute on javac
 
 ~~~xml
 <javac srcdir="src"
@@ -395,37 +395,37 @@ Hai cấu hình có tên gần giống nhau nhưng vai trò khác nhau.
        depend="true"/>
 ~~~
 
-Thuộc tính này yêu cầu bật dependency tracking ở những compiler có hỗ trợ. Theo tài liệu Ant, các compiler được hỗ trợ là **Jikes** và **classic**. Nó không bật task depend và không cung cấp cơ chế phân tích dependency của Ant cho compiler **modern/javac** hiện đại.
+This attribute requests enabling dependency tracking in compilers that support it. According to Ant documentation, supported compilers are **Jikes** and **classic**. It does not invoke the depend task and does not provide Ant's dependency analysis mechanism for the **modern/javac** compiler.
 
-Với compiler hiện đại, không nên dựa vào:
+With modern compilers, do not rely on:
 
 ~~~xml
 <javac depend="true"/>
 ~~~
 
-để giải quyết khoảng trống dependency của cơ chế timestamp. Nếu cần bước phân tích class dependency của Ant, hãy cấu hình task depend riêng trước javac.
+to bridge dependency gaps in the timestamp mechanism. If Ant's class dependency analysis step is needed, configure the standalone depend task before javac.
 
-| Tiêu chí | Task depend | Thuộc tính javac depend="true" |
+| Criterion | depend Task | javac depend="true" Attribute |
 |---|---|---|
-| Hình thức | Task độc lập | Thuộc tính của task javac |
-| Cách hoạt động | Phân tích class file và xóa class bị ảnh hưởng | Bật tùy chọn dependency tracking của compiler |
-| Compiler | Cơ chế của Ant | Chỉ compiler hỗ trợ như Jikes và classic |
-| Vị trí trong build | Trước javac | Nằm trong khai báo javac |
-| Dùng với modern javac | Có thể dùng như task riêng nếu task có sẵn | Không phải cơ chế dependency tracking của modern javac |
+| Form | Standalone task | Attribute of the javac task |
+| How it works | Analyzes class files and deletes affected classes | Enables the compiler's dependency tracking option |
+| Compiler | Ant's mechanism | Only supporting compilers like Jikes and classic |
+| Position in build | Before javac | Inside the javac declaration |
+| Use with modern javac | Can be used as a standalone task if available | Not a dependency tracking mechanism of modern javac |
 
-## 10. Giới hạn của chính task depend
+## 10. Limitations of the depend Task Itself
 
-Task depend mở rộng việc kiểm tra nhưng không thể phát hiện mọi quan hệ source. Nó phân tích class file, không phân tích mã nguồn Java. Do đó, kết quả phụ thuộc vào các tham chiếu mà compiler đã ghi vào bytecode.
+The depend task extends checking but cannot detect every source relationship. It analyzes class files, not Java source code. Therefore, results depend on references recorded into bytecode by the compiler.
 
-Một số trường hợp có thể không được phát hiện:
+Several cases may go undetected:
 
-- Compiler tối ưu và loại bỏ một quan hệ class khỏi bytecode dù source ban đầu có quan hệ đó.
-- Lớp không public gây khó khăn trong việc liên kết class file với source file. Task depend không thể luôn xác định class file tương ứng với source.
-- Thay đổi một hằng primitive compile-time được khai báo trong class khác có thể không làm class tiêu thụ được nhận diện là phụ thuộc, vì giá trị hằng có thể đã được nhúng trực tiếp vào bytecode của lớp sử dụng.
-- Các lớp không public bị thiếu có thể không được task depend hoặc compiler task phát hiện đầy đủ.
-- Dependency ngoài phạm vi source, destdir và classpath được cấu hình sẽ không được kiểm tra.
+- The compiler optimizes away a class relationship from bytecode even though the original source contained that relationship.
+- Non-public classes make linking class files to source files difficult. The depend task cannot always determine the class file corresponding to a source.
+- Changing a compile-time primitive constant declared in another class may not cause the consuming class to be recognized as dependent, because the constant value may have been inlined directly into the consuming class's bytecode.
+- Missing non-public classes may not be fully detected by the depend task or compiler task.
+- Dependencies outside the configured source, destdir, and classpath scope will not be checked.
 
-Ví dụ về hằng compile-time:
+Example of a compile-time constant:
 
 ~~~java
 public final class BuildFlags {
@@ -433,53 +433,52 @@ public final class BuildFlags {
 }
 ~~~
 
-Một lớp khác sử dụng **BuildFlags.DEBUG** có thể được compiler nhúng giá trị false trực tiếp vào bytecode. Nếu giá trị trong BuildFlags đổi thành true, class file của lớp sử dụng không nhất thiết chứa tham chiếu tới BuildFlags để depend phát hiện và xóa nó. Vì vậy, lớp tiêu thụ có thể cần biên dịch lại dù task depend không nhận ra quan hệ này.
+Another class using **BuildFlags.DEBUG** may have the value false embedded directly into its bytecode by the compiler. If the value in BuildFlags changes to true, the consuming class's class file does not necessarily contain a reference to BuildFlags for depend to detect and delete it. Hence, the consuming class may need recompiling even though the depend task does not recognize this relationship.
 
-Với những trường hợp như vậy, có thể cần clean build, biên dịch lại toàn bộ module hoặc thiết kế quy trình build rõ ràng hơn khi thay đổi API/hằng số.
+For such cases, a clean build, recompiling the entire module, or designing clearer build workflows when APIs/constants change may be required.
 
-## 11. Hiệu năng và lựa chọn chiến lược
+## 11. Performance and Strategy Selection
 
-Task depend phải đọc class file và xây dựng thông tin quan hệ. Chi phí phụ thuộc vào số class, độ phức tạp của đồ thị và số class bị lỗi thời.
+The depend task must read class files and build relationship metadata. Overhead depends on class count, graph complexity, and the number of outdated classes.
 
-| Chiến lược | Ưu điểm | Hạn chế |
+| Strategy | Advantages | Limitations |
 |---|---|---|
-| Chỉ dùng javac timestamp | Đơn giản, nhanh, ít cấu hình | Có thể bỏ sót class tiêu thụ cần biên dịch lại khi dependency thay đổi |
-| depend rồi javac | Xử lý được nhiều thay đổi class dependency hơn | Thêm thời gian phân tích và có thể xóa nhiều class |
-| Clean rồi javac | Kết quả build mới từ đầu, tránh class cũ còn sót | Tốn thời gian biên dịch toàn bộ |
-| Công cụ build có đồ thị dependency riêng | Có thể mô hình hóa đầu vào/đầu ra và quan hệ module rõ hơn | Cần cấu hình hoặc công cụ khác; không tự động thay thế mọi giới hạn của compiler |
+| javac timestamp only | Simple, fast, minimal configuration | May miss consumer classes needing recompilation when dependencies change |
+| depend then javac | Handles more class dependency changes | Adds analysis time and may delete many classes |
+| Clean then javac | Fresh build output from scratch, avoids stale classes | Time-consuming full recompilation |
+| Build tool with its own dependency graph | Can model inputs/outputs and module relationships more clearly | Requires different configuration or tool; does not automatically bypass every compiler limitation |
 
-Với dự án nhỏ, clean build có thể đơn giản và đáng tin cậy hơn việc duy trì cache dependency. Với dự án lớn có thời gian biên dịch đáng kể, depend có thể giảm rủi ro class tiêu thụ còn cũ trong incremental build. Nên đo thời gian thực tế trước khi bật closure hoặc đưa nhiều thư viện vào classpath của depend.
+For small projects, a clean build may be simpler and more reliable than maintaining a dependency cache. For large projects with significant compilation time, depend can reduce the risk of stale consumer classes in incremental builds. Measure actual timings before enabling closure or adding many libraries to depend's classpath.
 
-## 12. Những lỗi thường gặp
+## 12. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Sửa API một class nhưng class sử dụng không được biên dịch lại | javac chỉ thấy source tiêu thụ không mới hơn class tương ứng | Chạy depend trước javac |
-| depend không xóa class mong đợi | Dependency không có trong bytecode hoặc source/destdir không khớp cấu trúc package | Kiểm tra cấu trúc source/class và giới hạn của bytecode analysis |
-| javac biên dịch lại quá nhiều class | Bật closure true hoặc classpath có nhiều phần tử thay đổi | Xem lại closure và thu hẹp classpath theo dõi |
-| depend không thấy thay đổi trong JAR nội bộ | JAR chưa được khai báo trong classpath của depend | Thêm JAR dự án vào nested classpath |
-| javac depend true không có tác dụng | Compiler đang dùng không hỗ trợ thuộc tính này | Dùng task depend độc lập với modern javac |
-| Class file bị xóa nhưng source không được biên dịch | Include/exclude của depend và javac không đồng nhất | Đồng bộ phạm vi source giữa hai task |
-| Thay đổi hằng số nhưng lớp tiêu thụ vẫn dùng giá trị cũ | Compiler đã inline hằng vào bytecode, dependency không còn thể hiện | Clean hoặc biên dịch lại các lớp tiêu thụ |
-| Build chậm sau khi bật depend | Phân tích graph tốn chi phí hoặc closure làm xóa nhiều class | Đo hiệu năng, điều chỉnh closure/cache và phạm vi theo dõi |
+| Editing a class API does not recompile using classes | javac sees consumer sources are not newer than their classes | Run depend before javac |
+| depend does not delete expected classes | Dependency absent from bytecode or source/destdir does not match package layout | Check source/class layout and bytecode analysis limitations |
+| javac recompiles too many classes | closure true enabled or classpath has many changing elements | Review closure and narrow monitored classpath |
+| depend misses changes in internal JAR | JAR not declared in depend's classpath | Add project JAR to nested classpath |
+| javac depend true has no effect | Compiler in use does not support this attribute | Use standalone depend task with modern javac |
+| Class file deleted but source not compiled | Include/exclude of depend and javac are inconsistent | Align source scope between both tasks |
+| Constant changed yet consumer class still uses old value | Compiler inlined constant into bytecode; dependency no longer visible | Clean or recompile consuming classes |
+| Build slows down after enabling depend | Graph analysis overhead or closure deletes many classes | Measure performance, tune closure/cache and monitored scope |
 
-## 13. Nguyên tắc sử dụng
+## 13. Usage Principles
 
-- Hiểu rằng javac mặc định chọn source theo sự tồn tại và timestamp của class file tương ứng.
-- Đặt source root ở thư mục gốc package; dùng include/exclude để lọc package thay vì cắt mất một phần cấu trúc package khỏi srcdir.
-- Dùng task depend khi cần phát hiện và vô hiệu hóa class tiêu thụ bị ảnh hưởng bởi class đã lỗi thời.
-- Đặt depend trước javac để các class file bị xóa được biên dịch lại trong cùng lượt build.
-- Giữ phạm vi source của depend và javac nhất quán.
-- Chỉ khai báo classpath của depend cho những class/JAR có khả năng thay đổi và cần được theo dõi.
-- Chọn closure theo mức độ bao phủ mong muốn và chi phí biên dịch lại.
-- Không nhầm task depend với thuộc tính depend="true" của javac; thuộc tính đó chỉ dành cho Jikes và classic.
-- Dùng clean build khi thay đổi có thể nằm ngoài khả năng phát hiện của timestamp hoặc bytecode dependency analysis, đặc biệt với compile-time constants.
+- Understand that default javac selects sources by existence and timestamps of corresponding class files.
+- Set the source root at the package root directory; use include/exclude to filter packages instead of stripping part of the package layout from srcdir.
+- Use the depend task when you need to detect and invalidate consumer classes affected by outdated classes.
+- Place depend before javac so deleted class files are recompiled in the same build pass.
+- Keep source scopes of depend and javac consistent.
+- Declare depend's classpath only for classes/JARs that may change and need monitoring.
+- Choose closure based on desired coverage and recompilation cost.
+- Do not confuse the depend task with javac's depend="true" attribute; that attribute applies only to Jikes and classic.
+- Use clean builds when changes may fall outside timestamp or bytecode dependency analysis detection, especially for compile-time constants.
 
-Javac incremental giúp tránh biên dịch lại source không thay đổi, nhưng timestamp không mô tả đầy đủ quan hệ giữa các lớp. Task depend bổ sung bước phân tích class dependency, xóa các class file bị ảnh hưởng để javac tạo lại chúng. Khi hiểu đúng giới hạn của cả hai cơ chế, build Ant có thể cân bằng giữa tốc độ incremental và độ tin cậy của kết quả biên dịch.
+Incremental javac avoids recompiling unchanged sources, but timestamps do not fully describe relationships between classes. The depend task adds a class dependency analysis step, deleting affected class files so javac regenerates them. Understanding the limits of both mechanisms lets an Ant build balance incremental speed with compilation output reliability.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant — Javac Task](https://ant.apache.org/manual/Tasks/javac.html)
 - [Apache Ant — Depend Task](https://ant.apache.org/manual/Tasks/depend.html)
 - [Apache Ant — Overview of Tasks](https://ant.apache.org/manual/tasksoverview.html)
-

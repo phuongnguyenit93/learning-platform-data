@@ -1,77 +1,77 @@
-# Vị trí codec, handler giao thức và handler nghiệp vụ
+# Placement of Codecs, Protocol Handlers, and Business Handlers
 
-Trong Netty, `ChannelPipeline` không chỉ là một danh sách handler “chạy lần lượt”. Nó là đường truyền sự kiện **hai chiều**: sự kiện **inbound** thường đi từ đầu đến cuối pipeline, trong khi sự kiện **outbound** thường đi theo chiều ngược lại. Vì vậy, vị trí của **frame decoder**, **message decoder**, **handler giao thức**, **handler nghiệp vụ** và **encoder** quyết định kiểu dữ liệu mà mỗi handler nhìn thấy, cách phản hồi được mã hóa và nơi lỗi được phát hiện.
+In Netty, `ChannelPipeline` is not merely a list of handlers that “run sequentially.” It is a **bidirectional** event highway: **inbound** events normally travel from the head to the tail of the pipeline, whereas **outbound** events normally travel in the opposite direction. Therefore, the placement of **frame decoders**, **message decoders**, **protocol handlers**, **business handlers**, and **encoders** determines the data type each handler sees, how responses are encoded, and where errors are detected.
 
-Bài thuộc chương **Pipeline** của module `RUNTIME_NETWORK_ENGINE_NETTY`. Module hướng đến xây dựng client/server mạng bất đồng bộ bằng Netty; hiểu `EventLoop`, `Channel`, codec và transport TCP/UDP; quản lý `ByteBuf`, reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel` và tránh chặn event loop. Trong bài này, ta sẽ tập trung vào câu hỏi: **Đặt handler nào ở đâu để từng tầng chỉ xử lý đúng trách nhiệm của mình?**
+This lesson belongs to the **Pipeline** chapter of module `RUNTIME_NETWORK_ENGINE_NETTY`. The module focuses on building asynchronous network clients/servers with Netty; understanding `EventLoop`, `Channel`, codecs, and TCP/UDP transports; managing `ByteBuf`, reference counting, backpressure, TLS, testing with `EmbeddedChannel`, and avoiding blocking the event loop. In this lesson, we focus on the question: **Where should each handler be placed so that each layer processes only its own responsibility?**
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **frame decoder**, **message decoder**, **handler giao thức**, **handler nghiệp vụ**, **response encoder** và **frame encoder**.
-2. Chỉ ra đường inbound/outbound trên một `ChannelPipeline`, kể cả trường hợp handler không tham gia một chiều sự kiện.
-3. Giải thích vì sao `ctx.writeAndFlush(msg)` và `channel.writeAndFlush(msg)` có thể đi qua những outbound handler khác nhau.
-4. Sắp đúng thứ tự pipeline cho giao thức TCP có **4-byte length prefix** và payload UTF-8.
-5. Thiết kế protocol handler chỉ xác minh/lắp ráp lệnh, còn business handler thực hiện nghiệp vụ.
-6. Thêm TLS, kiểm tra lỗi, kiểm soát giới hạn frame và quản lý bộ nhớ mà không trộn lẫn trách nhiệm.
-7. Viết `EmbeddedChannel` test xác nhận dữ liệu chia/gộp frame, câu trả lời đã được encode và từng handler thấy đúng kiểu message.
+1. Distinguish **frame decoder**, **message decoder**, **protocol handler**, **business handler**, **response encoder**, and **frame encoder**.
+2. Trace the inbound/outbound paths on a `ChannelPipeline`, including cases where a handler does not participate in one event direction.
+3. Explain why `ctx.writeAndFlush(msg)` and `channel.writeAndFlush(msg)` may traverse different outbound handlers.
+4. Arrange the correct pipeline order for a TCP protocol with a **4-byte length prefix** and UTF-8 payload.
+5. Design a protocol handler that only validates/assembles commands, while the business handler executes business logic.
+6. Add TLS, error checking, frame-limit controls, and memory management without mixing responsibilities.
+7. Write `EmbeddedChannel` tests verifying split/coalesced frames, encoded replies, and that each handler sees the expected message type.
 
-**Nền tảng cần biết:** Java, TCP stream, `ByteBuf`, `ChannelInitializer`, `ChannelInboundHandler`, `ChannelOutboundHandler` và `EventLoop`. Bài minh họa bằng API Netty 4.x.
+**Prerequisites:** Java, TCP streams, `ByteBuf`, `ChannelInitializer`, `ChannelInboundHandler`, `ChannelOutboundHandler`, and `EventLoop`. This lesson demonstrates using Netty 4.x APIs.
 
-## 2. Đầu tiên: phân biệt các tầng dữ liệu
+## 2. First: Distinguish the Data Layers
 
-Hãy tưởng tượng server nhận một lệnh:
+Imagine a server receives a command:
 
 ~~~text
 PING
 ~~~
 
-Đây mới là **nội dung nghiệp vụ**. Trên dây TCP, giao thức ví dụ của ta quy định:
+This is only the **business content**. On the TCP wire, our example protocol specifies:
 
 ~~~text
-[4 byte unsigned payload length, big-endian][payload UTF-8]
+[4-byte unsigned payload length, big-endian][UTF-8 payload]
 
-PING = 4 byte payload
+PING = 4 bytes payload
 00 00 00 04 | 50 49 4E 47
-    length   |  P  I  N  G
+   length   |  P  I  N  G
 ~~~
 
-Để biến bytes thành hành động, pipeline phải đi qua các tầng:
+To turn bytes into action, the pipeline must pass through these layers:
 
-| Tầng | Đầu vào | Đầu ra | Câu hỏi cần trả lời |
+| Layer | Input | Output | Question to answer |
 | --- | --- | --- | --- |
-| **Transport** | Dữ liệu TCP từ socket | `ByteBuf` đọc được trong đợt I/O | Đã có những byte nào? |
-| **Framing decoder** | Dòng byte chưa có ranh giới request | `ByteBuf` chứa **một frame/payload hoàn chỉnh** | Đã đủ byte theo định dạng khung chưa? |
-| **Message decoder** | Frame byte | `String` hoặc đối tượng dữ liệu cú pháp | Bytes đó biểu diễn giá trị gì? |
-| **Protocol handler** | Message đã decode | Lệnh/request hợp lệ theo giao thức | Đây có phải lệnh hỗ trợ? Phải phản hồi lỗi giao thức không? |
-| **Business handler** | Request có cấu trúc | Kết quả nghiệp vụ, ví dụ `Reply` | Yêu cầu này cần được thực hiện như thế nào? |
-| **Response encoder** | `Reply` | Chuỗi/đối tượng thông điệp gửi | Kết quả được biểu diễn ra sao trong protocol? |
-| **Message encoder** | Chuỗi hoặc giá trị đã định dạng | `ByteBuf` UTF-8 | Chuyển giá trị thành những byte nào? |
-| **Frame encoder** | Payload bytes | `ByteBuf` có prefix/định dạng frame | Đầu nhận sẽ biết ranh giới thông điệp thế nào? |
+| **Transport** | TCP data from socket | `ByteBuf` read during an I/O batch | Which bytes have arrived? |
+| **Framing decoder** | Byte stream without request boundaries | `ByteBuf` containing **one complete frame/payload** | Have enough bytes arrived per the frame format? |
+| **Message decoder** | Frame bytes | `String` or syntax data object | What value do those bytes represent? |
+| **Protocol handler** | Decoded message | Valid protocol command/request | Is this a supported command? Must a protocol error be returned? |
+| **Business handler** | Structured request | Business result, e.g., `Reply` | How should this request be executed? |
+| **Response encoder** | `Reply` | Outgoing message string/object | How is the result represented in the protocol? |
+| **Message encoder** | Formatted string or value | UTF-8 `ByteBuf` | Which bytes represent this value? |
+| **Frame encoder** | Payload bytes | `ByteBuf` with prefix/frame formatting | How will the receiver recognize message boundaries? |
 
-**Lưu ý về tên:** Netty cung cấp các lớp có sẵn như `LengthFieldBasedFrameDecoder`, `StringDecoder`, `StringEncoder` và `LengthFieldPrepender`. “Protocol handler” hay “business handler” thường là **vai trò kiến trúc** do dự án tự triển khai, không phải tên một lớp Netty bắt buộc.
+**Naming note:** Netty provides built-in classes such as `LengthFieldBasedFrameDecoder`, `StringDecoder`, `StringEncoder`, and `LengthFieldPrepender`. “Protocol handler” or “business handler” are usually **architectural roles** implemented by your project, not mandatory Netty class names.
 
-### 2.1. Vì sao TCP bắt buộc phải xét framing?
+### 2.1. Why Must TCP Always Consider Framing?
 
-TCP chỉ truyền **dòng byte có thứ tự**, không giữ ranh giới `write()` của ứng dụng. Một frame có thể đến trong nhiều `channelRead` thô; một lần đọc cũng có thể chứa nhiều frame.
+TCP only delivers an **ordered stream of bytes**, without preserving application `write()` boundaries. One frame may arrive across multiple raw `channelRead` calls; a single read may also contain multiple frames.
 
 ~~~text
-Server cần 8 byte: 00 00 00 04 50 49 4E 47
+Server needs 8 bytes: 00 00 00 04 50 49 4E 47
 
-Cách A: read #1 = 00 00
+Case A: read #1 = 00 00
         read #2 = 00 04 50
         read #3 = 49 4E 47
 
-Cách B: read #1 = 00 00 00 04 50 49 4E 47
+Case B: read #1 = 00 00 00 04 50 49 4E 47
 
-Cách C: read #1 = [toàn frame PING][toàn frame tiếp theo]
+Case C: read #1 = [entire PING frame][entire next frame]
 ~~~
 
-Nếu business handler nhận `ByteBuf` thô rồi tự chuyển ngay thành `String`, request có thể bị thiếu hoặc dính nhau. **Frame decoder phải đứng trước bước giải mã message nghiệp vụ** và chịu trách nhiệm chờ đủ byte.
+If a business handler receives raw `ByteBuf`s and immediately converts each to a `String`, requests can be truncated or glued together. **The frame decoder must stand before business message decoding** and take responsibility for waiting until enough bytes arrive.
 
-## 3. Inbound và outbound đi theo chiều nào?
+## 3. Which Directions Do Inbound and Outbound Follow?
 
-Một pipeline đơn giản có thứ tự đăng ký:
+A simple pipeline has the registration order:
 
 ~~~text
 HEAD
@@ -83,25 +83,25 @@ HEAD
   +-- replyEncoder          (outbound)
   +-- protocol              (inbound)
   +-- business              (inbound)
-  +-- errorBoundary         (exception inbound)
+  +-- errorBoundary         (inbound exception)
   |
 TAIL
 ~~~
 
-### 3.1. Chiều nhận: từ HEAD đến TAIL
+### 3.1. Receive Path: From HEAD to TAIL
 
 ~~~mermaid
 flowchart LR
-    Socket["Socket TCP"] --> Head["HEAD"]
+    Socket["TCP Socket"] --> Head["HEAD"]
     Head --> Frame["LengthFieldBasedFrameDecoder<br/>ByteBuf → frame ByteBuf"]
     Frame --> Text["StringDecoder<br/>frame ByteBuf → String"]
     Text --> Protocol["ProtocolHandler<br/>String → Request"]
     Protocol --> Business["BusinessHandler<br/>Request → Reply"]
 ~~~
 
-Inbound chỉ đi qua những handler phù hợp với **inbound event**. `LengthFieldPrepender`, `StringEncoder` và `ReplyEncoder` là outbound handler nên không tự xử lý sự kiện `channelRead` dù nằm ở giữa danh sách.
+Inbound passes only through handlers suited for **inbound events**. `LengthFieldPrepender`, `StringEncoder`, and `ReplyEncoder` are outbound handlers, so they do not handle `channelRead` events even though they sit in the middle of the list.
 
-### 3.2. Chiều gửi: từ vị trí phát write về HEAD
+### 3.2. Send Path: From the Write Origin Toward HEAD
 
 ~~~mermaid
 flowchart RL
@@ -112,75 +112,75 @@ flowchart RL
     Head --> Client["TCP client"]
 ~~~
 
-**Điểm dễ nhầm:** Danh sách đăng ký `frameEncoder → textEncoder → replyEncoder` chính là để khi **đi ngược**, dữ liệu đi qua `replyEncoder → textEncoder → frameEncoder`. Nếu đặt `LengthFieldPrepender` sau `StringEncoder` rồi gọi `ctx.writeAndFlush` từ cuối, có nguy cơ chạy prepend **trước** khi String được đổi thành ByteBuf, gây sai kiểu hoặc bỏ qua encoder theo cách bố trí.
+**Common pitfall:** The registration order `frameEncoder → textEncoder → replyEncoder` exists specifically so that when **traversing backward**, data passes through `replyEncoder → textEncoder → frameEncoder`. If you place `LengthFieldPrepender` after `StringEncoder` and call `ctx.writeAndFlush` from the end, you risk running the prepender **before** the String is converted to a ByteBuf, causing a type mismatch or skipped encoder depending on layout.
 
-Thứ tự không đơn giản là “decode đầu, encode cuối”. Cần thiết kế dựa trên **chiều sự kiện** và **kiểu đầu vào/đầu ra của mỗi bước**.
+Ordering is not simply “decode first, encode last.” It must be designed based on **event direction** and the **input/output types of each step**.
 
-### 3.3. ctx.writeAndFlush khác Channel.writeAndFlush ra sao?
+### 3.3. How Does ctx.writeAndFlush Differ from Channel.writeAndFlush?
 
-- `ctx.writeAndFlush(msg)`: outbound event bắt đầu **từ `ChannelHandlerContext` của handler hiện tại** và tìm outbound handler phù hợp về phía **HEAD**. Những outbound handler nằm **sau** context đó về phía TAIL có thể không nhận message này.
-- `ctx.channel().writeAndFlush(msg)` (hoặc `channel.writeAndFlush(msg)`): bắt đầu outbound từ **TAIL** của pipeline và đi về HEAD, nên có thể đi qua nhiều outbound handler hơn.
-- `ctx.fireChannelRead(msg)`: phát inbound event **sau** context hiện tại về phía TAIL; không gửi ngược về HEAD.
-- `ctx.pipeline().fireChannelRead(msg)`: phát inbound bắt đầu theo đường pipeline từ HEAD. Đây không phải thao tác thay thế tùy tiện cho `ctx.fireChannelRead` trong handler trung gian.
+- `ctx.writeAndFlush(msg)`: outbound event starts **from the current handler's `ChannelHandlerContext`** and searches for matching outbound handlers toward **HEAD**. Outbound handlers located **after** that context toward TAIL may not receive this message.
+- `ctx.channel().writeAndFlush(msg)` (or `channel.writeAndFlush(msg)`): starts outbound from the **TAIL** of the pipeline and travels toward HEAD, so it can traverse more outbound handlers.
+- `ctx.fireChannelRead(msg)`: fires an inbound event **after** the current context toward TAIL; does not send backward toward HEAD.
+- `ctx.pipeline().fireChannelRead(msg)`: fires inbound starting down the pipeline from HEAD. This is not an arbitrary replacement for `ctx.fireChannelRead` in intermediate handlers.
 
-Ví dụ một encoder `AuditOutboundHandler` đặt **sau business handler**: write từ `ctx` của business có thể bỏ qua audit handler, trong khi write qua `channel` từ TAIL có thể đi qua nó. Vì vậy nếu ghi log outbound, áp hạn mức hoặc mã hóa là bắt buộc, hãy kiểm tra **tất cả vị trí phát write** có đi qua handler quan trọng ấy.
+For example, suppose an `AuditOutboundHandler` encoder is placed **after the business handler**: writes from business's `ctx` bypass the audit handler, while writes via `channel` from TAIL pass through it. Therefore, if outbound logging, rate limiting, or encryption is mandatory, verify that **all write call sites** pass through that critical handler.
 
-## 4. Các loại handler và ranh giới trách nhiệm
+## 4. Handler Categories and Responsibility Boundaries
 
-Một pipeline dễ kiểm thử nên có **hợp đồng dữ liệu** rõ cho từng lớp:
+An easily testable pipeline should have a clear **data contract** per layer:
 
-| Vai trò | Trách nhiệm nên có | Không nên biến thành |
+| Role | Expected responsibility | What it should not become |
 | --- | --- | --- |
-| **Frame decoder** | Tách frame và giới hạn max length | Truy vấn database, xác thực tài khoản |
-| **Message decoder** | Parse format/charset/schema cơ bản | Thực hiện giao dịch nghiệp vụ |
-| **Protocol handler** | Version, command, request ID, lệnh không hợp lệ, quy tắc phiên, xác thực tầng giao thức khi phù hợp | Lớp chứa toàn bộ nghiệp vụ sản phẩm |
-| **Business handler** | Xử lý request hợp lệ, gọi service, tạo reply, phối hợp timeout/ACK ứng dụng | Lớp tự chia TCP bytes hoặc tự giải mã TLS |
-| **Response/message encoder** | Chuyển kết quả thành format bên gửi hiểu | Thao tác DB hay thay đổi state không liên quan serialization |
-| **Frame encoder** | Tạo delimiter/length prefix | Gắn meaning nghiệp vụ tùy tiện |
-| **Error boundary** | Quan sát lỗi, đóng Channel/phản hồi theo policy, cleanup | Cố nuốt mọi lỗi rồi tiếp tục với state hỏng |
+| **Frame decoder** | Split frames and enforce max length | Query databases, authenticate accounts |
+| **Message decoder** | Parse basic format/charset/schema | Execute business transactions |
+| **Protocol handler** | Version, command, request ID, invalid commands, session rules, protocol-level auth when appropriate | Class holding all product business logic |
+| **Business handler** | Process valid requests, call services, build replies, coordinate timeouts/application ACKs | Class splitting TCP bytes or decrypting TLS |
+| **Response/message encoder** | Convert results into wire format understood by peer | Perform DB operations or mutate state unrelated to serialization |
+| **Frame encoder** | Create delimiter/length prefix | Attach arbitrary business meaning |
+| **Error boundary** | Observe errors, close Channel/reply per policy, clean up | Swallow every error and continue with corrupted state |
 
-Phân tách này giúp thay protocol mà giữ business logic, tái sử dụng codec trong test và dễ giới hạn nguồn gây lỗi. Ví dụ đổi format từ dòng văn bản sang protobuf thường ảnh hưởng decoder/encoder và một phần protocol mapping, không nhất thiết phải viết lại toàn bộ service nghiệp vụ.
+This separation lets you swap protocols while keeping business logic, reuse codecs in tests, and easily isolate error sources. For example, switching wire format from text lines to protobuf typically affects decoders/encoders and part of protocol mapping without rewriting entire business services.
 
-### 4.1. Protocol handler nên làm gì?
+### 4.1. What Should the Protocol Handler Do?
 
-Ví dụ protocol chỉ hỗ trợ hai lệnh:
+Suppose a protocol supports only two commands:
 
-- `PING` → cần phản hồi `PONG`.
-- `ECHO hello` → cần phản hồi `OK:hello`.
+- `PING` → must reply `PONG`.
+- `ECHO hello` → must reply `OK:hello`.
 
-Protocol handler xác minh chuỗi có thuộc tập lệnh cho phép, lấy phần payload và tạo đối tượng `Request`. Nếu gặp `DELETE EVERYTHING`, nó phát lỗi `ERR unsupported-command` thay vì gửi một `String` không rõ nghĩa xuống business handler.
+The protocol handler verifies whether the string belongs to the allowed command set, extracts the payload, and creates a `Request` object. If it encounters `DELETE EVERYTHING`, it emits an error `ERR unsupported-command` instead of passing an ambiguous `String` down to the business handler.
 
-Tuy nhiên **format hợp lệ chưa có nghĩa được phép**: nếu hệ thống yêu cầu identity, role, hạn mức hoặc chính sách bảo mật, đặt các bước này ở protocol/security handler phù hợp, trước khi cho yêu cầu tới business. Đừng coi `StringDecoder` đã giải mã là “request được tin tưởng”.
+However, **valid format does not mean authorized**: if the system requires identity, roles, quotas, or security policies, place those checks in an appropriate protocol/security handler before letting requests reach business. Do not treat a `String` decoded by `StringDecoder` as a “trusted request.”
 
-### 4.2. Business handler nên nhận gì?
+### 4.2. What Should the Business Handler Receive?
 
-Business handler nên nhận **request có cấu trúc** và trả về **reply có cấu trúc**, không cần biết 4-byte prefix hoặc cách mã hóa UTF-8. Nó có thể biết request ID, trạng thái phiên, ngữ cảnh xác thực và lời gọi service, nhưng không nên tự tìm newline trong TCP bytes.
+The business handler should receive a **structured request** and return a **structured reply**, without needing to know about the 4-byte prefix or UTF-8 encoding. It may know about request IDs, session state, authentication context, and service calls, but it should not scan for newlines in TCP bytes.
 
-Khi nghiệp vụ là blocking JDBC/HTTP hoặc tính toán CPU nặng, **không chạy trực tiếp lâu trên `EventLoop`**. Một worker EventLoop có thể phục vụ nhiều Channel; callback lâu khiến các Channel khác chờ. Hãy dùng API bất đồng bộ thực sự hoặc executor có queue và concurrency giới hạn, kèm chính sách timeout, hủy, thứ tự phản hồi và ownership dữ liệu.
+When business work involves blocking JDBC/HTTP or heavy CPU computation, **do not run it long directly on the `EventLoop`**. One worker EventLoop may serve many Channels; long callbacks make other Channels wait. Use genuinely asynchronous APIs or an executor with bounded queue and concurrency, along with policies for timeouts, cancellation, response ordering, and data ownership.
 
-## 5. Ví dụ hoàn chỉnh: server TCP có ranh giới protocol và business rõ ràng
+## 5. Complete Example: TCP Server with Clear Protocol and Business Boundaries
 
-Ta dùng giao thức `[4-byte length][UTF-8 command]`. Mỗi frame có tối đa 4.096 byte **bao gồm** prefix. Server đọc `PING` hoặc `ECHO <text>`, phản hồi bằng cùng cấu trúc length-prefix.
+We use the protocol `[4-byte length][UTF-8 command]`. Each frame is at most 4,096 bytes **including** the prefix. The server reads `PING` or `ECHO <text>` and replies using the same length-prefixed structure.
 
-### 5.1. Sơ đồ pipeline được chọn
+### 5.1. Chosen Pipeline Diagram
 
 ~~~text
 TCP inbound:
-  transport -> (TLS nếu có) -> LengthFieldBasedFrameDecoder
+  transport -> (TLS if enabled) -> LengthFieldBasedFrameDecoder
             -> StringDecoder -> ProtocolHandler -> BusinessHandler
 
-TCP outbound từ BusinessHandler:
+TCP outbound from BusinessHandler:
   ReplyEncoder -> StringEncoder -> LengthFieldPrepender
-               -> (TLS nếu có) -> transport
+               -> (TLS if enabled) -> transport
 
-Thứ tự addLast(...) trên pipeline:
+Order of addLast(...) on the pipeline:
   frameDecoder, textDecoder, lengthPrepender, textEncoder,
   replyEncoder, protocol, business, errorBoundary
 ~~~
 
-Trong cách tổ chức trên, `ProtocolHandler` chỉ nhận `String` và phát `Request`; `BusinessHandler` chỉ nhận `Request` rồi gửi `Reply`. `ReplyEncoder` tạo String theo giao thức; `StringEncoder` tạo UTF-8 ByteBuf; `LengthFieldPrepender` chèn prefix trước khi ghi.
+In this layout, `ProtocolHandler` only receives `String` and emits `Request`; `BusinessHandler` only receives `Request` and writes `Reply`. `ReplyEncoder` creates protocol Strings; `StringEncoder` produces UTF-8 ByteBufs; `LengthFieldPrepender` prepends the prefix before writing.
 
-### 5.2. Mã Java server
+### 5.2. Server Java Code
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -207,7 +207,7 @@ import java.util.List;
 public final class CommandProtocolServer {
     private static final int MAX_FRAME_LENGTH = 4096;
 
-    // Đối tượng không phụ thuộc cách encode TCP/UTF-8.
+    // Objects independent of TCP/UTF-8 encoding details.
     static final class Request {
         final String command;
         final String argument;
@@ -226,7 +226,7 @@ public final class CommandProtocolServer {
         }
     }
 
-    // Inbound: String -> Request (hoặc tạo Reply cho lỗi giao thức).
+    // Inbound: String -> Request (or produces Reply for protocol errors).
     static final class ProtocolHandler
             extends SimpleChannelInboundHandler<String> {
         @Override
@@ -243,7 +243,7 @@ public final class CommandProtocolServer {
         }
     }
 
-    // Inbound: Request -> Reply. Không cần biết length prefix.
+    // Inbound: Request -> Reply. Does not need to know about length prefix.
     static final class BusinessHandler
             extends SimpleChannelInboundHandler<Request> {
         @Override
@@ -266,7 +266,7 @@ public final class CommandProtocolServer {
         }
     }
 
-    // Outbound: Reply -> String. Netty chuyển tiếp String cho encoder trước.
+    // Outbound: Reply -> String. Netty forwards String to preceding encoder.
     static final class ReplyEncoder
             extends MessageToMessageEncoder<Reply> {
         @Override
@@ -278,19 +278,19 @@ public final class CommandProtocolServer {
         }
     }
 
-    // Điểm kết thúc đường exception inbound.
+    // End of the inbound exception path.
     static final class ErrorBoundary extends ChannelInboundHandlerAdapter {
         @Override
         public void exceptionCaught(
                 ChannelHandlerContext ctx, Throwable cause) {
-            // Demo: production phải log/classify có kiểm soát,
-            // có policy riêng cho TooLongFrameException, timeout...
+            // Demo: production must log/classify in a controlled way,
+            // with dedicated policies for TooLongFrameException, timeouts, etc.
             cause.printStackTrace();
             ctx.close();
         }
     }
 
-    // Dùng chung phương thức cấu hình cho server và unit test.
+    // Shared configuration helper for both server and unit tests.
     static void installPlaintextPipeline(Channel ch) {
         ChannelPipeline pipeline = ch.pipeline();
 
@@ -300,7 +300,7 @@ public final class CommandProtocolServer {
             .addLast("textDecoder",
                 new StringDecoder(StandardCharsets.UTF_8))
 
-            // Thứ tự addLast cho outbound là NGƯỢC thứ tự xử lý.
+            // addLast order for outbound is REVERSE of processing order.
             .addLast("lengthPrepender",
                 new LengthFieldPrepender(4))
             .addLast("textEncoder",
@@ -327,7 +327,7 @@ public final class CommandProtocolServer {
                     }
                 });
 
-            // Chặn thread main để chờ bind; không chặn callback I/O.
+            // Block main thread to wait for bind; do not block I/O callbacks.
             Channel listening = bootstrap.bind("127.0.0.1", 9000)
                 .sync().channel();
 
@@ -341,43 +341,43 @@ public final class CommandProtocolServer {
 }
 ~~~
 
-**Ý nghĩa của các lớp và vị trí:**
+**Meaning of the classes and positions:**
 
-1. `LengthFieldBasedFrameDecoder(4096, 0, 4, 0, 4)` đọc 4 byte length từ offset 0; giá trị length là số byte payload; `lengthAdjustment=0` và `initialBytesToStrip=4` loại prefix khỏi frame phát xuống dưới. Giới hạn **4096 áp dụng cho toàn frame**, tức prefix cộng payload.
-2. `StringDecoder` chuyển payload ByteBuf thành UTF-8 String. Đây là bước giải mã cú pháp/charset, **không chứng minh request hợp lệ hay người gửi có quyền**.
-3. `ProtocolHandler` nhận String, định tuyến lệnh hợp lệ thành `Request` qua `ctx.fireChannelRead(...)`. Lệnh không hỗ trợ tạo `Reply` lỗi qua đường outbound mà không cho business xử lý.
-4. `BusinessHandler` nhận `Request` (Java object thông thường), trả `Reply`. Nó không phải nhớ vị trí prefix hoặc quản lý `readerIndex`.
-5. Khi `BusinessHandler` gọi `ctx.writeAndFlush(new Reply(...))`, outbound đi ngược: `ReplyEncoder` → `StringEncoder` → `LengthFieldPrepender` → socket.
-6. `ErrorBoundary` đặt sau business để xử lý những exception được chuyển tiếp theo đường inbound; vì chỉ là inbound handler, nó không làm thay đổi đường outbound của business.
-7. `ServerBootstrap.childHandler(...)` bảo đảm mỗi accepted TCP Channel có pipeline riêng. Các decoder/handler có trạng thái được tạo bằng `new` cho từng Channel, không dùng chung trái phép.
+1. `LengthFieldBasedFrameDecoder(4096, 0, 4, 0, 4)` reads 4 length bytes starting at offset 0; the length value is the payload byte count; `lengthAdjustment=0` and `initialBytesToStrip=4` strip the prefix from the emitted frame. The **4096 limit applies to the whole frame**, i.e., prefix plus payload.
+2. `StringDecoder` converts the payload ByteBuf into a UTF-8 String. This is a syntax/charset decoding step; it **does not prove the request is valid or that the sender is authorized**.
+3. `ProtocolHandler` receives String and routes valid commands as `Request` via `ctx.fireChannelRead(...)`. Unsupported commands generate an error `Reply` via the outbound path without letting business handle them.
+4. `BusinessHandler` receives `Request` (a plain Java object) and writes `Reply`. It does not have to track prefix offsets or manage `readerIndex`.
+5. When `BusinessHandler` calls `ctx.writeAndFlush(new Reply(...))`, outbound goes backward: `ReplyEncoder` → `StringEncoder` → `LengthFieldPrepender` → socket.
+6. `ErrorBoundary` is placed after business to handle exceptions forwarded along the inbound path; because it is inbound-only, it does not alter business's outbound path.
+7. `ServerBootstrap.childHandler(...)` ensures each accepted TCP Channel gets its own pipeline. Stateful decoders/handlers are instantiated with `new` per Channel, avoiding unsafe sharing.
 
-### 5.3. Tại sao code không dùng netcat trực tiếp?
+### 5.3. Why Can't This Code Be Tested Directly with netcat?
 
-Lệnh `PING` của giao thức **không chỉ là bốn ký tự in ra terminal**. Trên wire phải có prefix:
+The `PING` command of this protocol is **not just four characters typed in a terminal**. On the wire there must be a prefix:
 
 ~~~text
 00 00 00 04  50 49 4E 47    --> request PING
 00 00 00 04  50 4F 4E 47    <-- reply PONG
 ~~~
 
-Một `nc` thông thường nhập `PING` và Enter sẽ gửi byte văn bản cùng newline, **không tự thêm 4-byte prefix**, vì vậy server không nhận một frame hợp lệ. Hãy dùng client Netty có `LengthFieldPrepender` hoặc kiểm thử `EmbeddedChannel` ở mục 9.
+A normal `nc` session typing `PING` and pressing Enter sends text bytes plus a newline, **without adding a 4-byte prefix**, so the server will not receive a valid frame. Use a Netty client with `LengthFieldPrepender` or the `EmbeddedChannel` tests in Section 9.
 
-**Một điểm triển khai:** `StringDecoder` thường chuyển chuỗi byte theo charset được cung cấp; nếu giao thức đòi hỏi **từ chối UTF-8 không hợp lệ một cách nghiêm ngặt**, bổ sung bước decode/validation có chính sách rõ ràng thay vì mặc định rằng nhận được String đồng nghĩa dữ liệu byte ban đầu hợp lệ.
+**Implementation note:** `StringDecoder` generally converts byte sequences using the supplied charset; if the protocol requires **strictly rejecting invalid UTF-8**, add an explicit decoding/validation step with a clear policy instead of assuming receiving a String means the original bytes were valid.
 
-## 6. Một client Netty phải đặt codec theo chiều ngược ra sao?
+## 6. How Should a Netty Client Place Codecs in Reverse?
 
-Client cùng protocol có thể dùng `Bootstrap` và `NioSocketChannel`. Vì outbound được phát qua `channel.writeAndFlush("PING")` từ TAIL, một pipeline tối thiểu như sau là đủ:
+A client speaking the same protocol can use `Bootstrap` and `NioSocketChannel`. Because outbound is fired via `channel.writeAndFlush("PING")` from TAIL, a minimal pipeline like the following suffices:
 
 ~~~java
-// Trong ChannelInitializer<SocketChannel> của Netty client:
+// Inside Netty client's ChannelInitializer<SocketChannel>:
 ch.pipeline()
-    // Response inbound: frame -> String.
+    // Inbound responses: frame -> String.
     .addLast("frameDecoder",
         new LengthFieldBasedFrameDecoder(4096, 0, 4, 0, 4))
     .addLast("textDecoder",
         new StringDecoder(StandardCharsets.UTF_8))
 
-    // Request outbound: String -> ByteBuf -> length-prefixed ByteBuf.
+    // Outbound requests: String -> ByteBuf -> length-prefixed ByteBuf.
     .addLast("lengthPrepender", new LengthFieldPrepender(4))
     .addLast("textEncoder",
         new StringEncoder(StandardCharsets.UTF_8))
@@ -391,64 +391,64 @@ ch.pipeline()
     });
 ~~~
 
-Sau khi kết nối thành công, client có thể gọi `channel.writeAndFlush("PING")` hoặc `channel.writeAndFlush("ECHO hello")`. Không cần `ReplyEncoder` ở client vì client gửi `String` trực tiếp; cũng không cần server-side `ProtocolHandler` nếu phía client chỉ đọc String phản hồi.
+After connecting successfully, the client can call `channel.writeAndFlush("PING")` or `channel.writeAndFlush("ECHO hello")`. No `ReplyEncoder` is needed on the client because the client sends `String` directly; nor is a server-side `ProtocolHandler` needed if the client only reads response Strings.
 
-Khi ghép vào ứng dụng thật, phải thêm khởi tạo/đóng `EventLoopGroup`, `connect()` future listener, timeout, xử lý exception và cleanup. `System.out` trong handler chỉ dùng minh họa; logging đồng bộ thường xuyên có thể chặn EventLoop.
+When integrating into a real application, add `EventLoopGroup` initialization/shutdown, `connect()` future listeners, timeouts, exception handling, and cleanup. `System.out` inside a handler is for illustration only; frequent synchronous logging can block the EventLoop.
 
-## 7. Lỗi vị trí điển hình: đọc theo kiểu dữ liệu
+## 7. Typical Placement Mistakes: Reading by Data Type
 
-Giả sử ta xáo thứ tự:
+Suppose we scramble the order:
 
 ~~~text
-Sai #1:
+Mistake #1:
   textDecoder -> frameDecoder -> business
 
-Sai #2:
+Mistake #2:
   lengthPrepender -> replyEncoder -> textEncoder -> business
 
-Sai #3:
+Mistake #3:
   frameDecoder -> textDecoder -> business -> replyEncoder
                                ctx.writeAndFlush(Reply)
 ~~~
 
-### 7.1. Sai #1: message decoder trước frame decoder
+### 7.1. Mistake #1: Message Decoder Before Frame Decoder
 
-`StringDecoder` có thể đổi từng `ByteBuf` thô thành String trước khi phân khung. Khi TCP chia một frame thành nhiều phần, decoder sẽ phá ranh giới dự kiến, khiến các bước sau không còn nhìn thấy layout `[length][payload]` đúng như thiết kế. Với giao thức length-prefixed, **frame decoder phải nhìn thấy bytes gốc trước**.
+`StringDecoder` can convert each raw `ByteBuf` into a String before framing. When TCP splits a frame into multiple parts, the decoder breaks expected boundaries, preventing downstream steps from seeing the designed `[length][payload]` layout. For length-prefixed protocols, **the frame decoder must see raw bytes first**.
 
-### 7.2. Sai #2: encoder đi ngược sai thứ tự kiểu
+### 7.2. Mistake #2: Encoders Traversing Backward in the Wrong Type Order
 
-Nếu outbound bắt đầu từ business và đi về HEAD, chuỗi `lengthPrepender → replyEncoder → textEncoder` (theo thứ tự addLast) được đi ngược thành:
+If outbound starts at business and moves toward HEAD, the chain `lengthPrepender → replyEncoder → textEncoder` (in `addLast` order) is traversed backward as:
 
 ~~~text
 Business -> textEncoder -> replyEncoder -> lengthPrepender
               ^              ^
-       gặp Reply, nhưng   chưa kịp đổi
-       đòi String        Reply thành String
+       sees Reply, but   has not yet turned
+       expects String    Reply into String
 ~~~
 
-`StringEncoder` không phải encoder cho `Reply`, nên không xử lý `Reply`. `ReplyEncoder` có thể phát String sau khi vị trí `StringEncoder` đã bị vượt qua; dữ liệu sẽ không được đổi đúng thành ByteBuf. Kết quả có thể là exception, sai định dạng outbound hoặc write thất bại. Giải pháp: **đặt các encoder sao cho outbound đi qua chúng theo đúng chuỗi chuyển kiểu**.
+`StringEncoder` is not an encoder for `Reply`, so it does not handle `Reply`. `ReplyEncoder` emits a String after `StringEncoder`'s position has already been passed; the data will not be properly converted into a ByteBuf. The result can be an exception, malformed outbound data, or a failed write. Solution: **place encoders so outbound traverses them in the proper type-conversion sequence**.
 
-### 7.3. Sai #3: ctx.write bỏ qua encoder phía TAIL
+### 7.3. Mistake #3: ctx.write Skips an Encoder on the TAIL Side
 
-Khi `ReplyEncoder` nằm sau business handler, `ctx.writeAndFlush(reply)` của business **bắt đầu từ context của business** và đi ngược về HEAD, nên có thể không đi qua ReplyEncoder. Thay vì thử đổi sang `channel.writeAndFlush` để “chữa cháy” mà không hiểu tác động tới các handler khác, nên **bố trí encoder bắt buộc trước vị trí phát write**.
+When `ReplyEncoder` sits after the business handler, business's `ctx.writeAndFlush(reply)` **starts from business's context** and moves backward toward HEAD, so it can miss ReplyEncoder. Instead of blindly switching to `channel.writeAndFlush` as a quick fix without understanding the impact on other handlers, **place mandatory encoders before the write call site**.
 
-### 7.4. Bảng kiểm tra nhanh kiểu dữ liệu
+### 7.4. Quick Data-Type Check Table
 
-| Handler | Đầu vào hợp lệ | Nếu nhận sai kiểu |
+| Handler | Valid input | If it receives the wrong type |
 | --- | --- | --- |
-| `LengthFieldBasedFrameDecoder` | `ByteBuf` có length header và payload | Không thể dùng String làm frame bytes |
-| `StringDecoder` | `ByteBuf` chứa bytes cần decode | Không tự xử lý `Request` object |
-| `ProtocolHandler` của ví dụ | `String` đã decode | Không nhận byte thô; lỗi framing chưa được giải |
-| `BusinessHandler` của ví dụ | `Request` | Không tự parse String hay ByteBuf |
-| `ReplyEncoder` | `Reply` | Không có trách nhiệm đổi String thành bytes |
-| `StringEncoder` | `CharSequence/String` | Không tự encode Reply object tùy ý |
-| `LengthFieldPrepender` | `ByteBuf` payload | Không tự giải thích request nghiệp vụ |
+| `LengthFieldBasedFrameDecoder` | `ByteBuf` with length header and payload | Cannot use String as frame bytes |
+| `StringDecoder` | `ByteBuf` containing bytes to decode | Does not handle `Request` objects |
+| Example's `ProtocolHandler` | Decoded `String` | Does not accept raw bytes; framing was not solved |
+| Example's `BusinessHandler` | `Request` | Does not parse String or ByteBuf |
+| `ReplyEncoder` | `Reply` | Not responsible for turning String into bytes |
+| `StringEncoder` | `CharSequence/String` | Does not encode arbitrary Reply objects |
+| `LengthFieldPrepender` | Payload `ByteBuf` | Does not interpret business requests |
 
-**Khi debug outbound:** log kiểu của message *trước và sau* một outbound handler và vị trí của handler trên pipeline. Hạn chế log nội dung nhạy cảm, không làm log đồng bộ quá nhiều trên EventLoop.
+**When debugging outbound:** log the message type *before and after* an outbound handler along with the handler's position in the pipeline. Avoid logging sensitive content, and do not perform heavy synchronous logging on the EventLoop.
 
-## 8. TLS và xử lý bảo mật nên đặt ở đâu?
+## 8. Where Should TLS and Security Handling Be Placed?
 
-Với TCP qua TLS, pipeline thường có `SslHandler` **gần HEAD**, để dữ liệu từ socket được giải mã trước khi các decoder ứng dụng xử lý, và chiều outbound đi qua mã hóa TLS cuối cùng trước khi ra socket:
+For TCP over TLS, the pipeline typically places `SslHandler` **near HEAD**, so socket data is decrypted before application decoders run, and outbound goes through TLS encryption last before hitting the socket:
 
 ~~~text
                inbound:
@@ -460,27 +460,27 @@ business -> replyEncoder -> textEncoder -> lengthPrepender
          -> SslHandler -> socket
 ~~~
 
-Trong `ChannelInitializer`, trước khi gọi `installPlaintextPipeline(ch)`, có thể cài:
+Inside `ChannelInitializer`, before calling `installPlaintextPipeline(ch)`, you can install:
 
 ~~~java
-// sslContext là SslContext cho server đã cấu hình cert/key phù hợp.
+// sslContext is a server SslContext configured with appropriate cert/key.
 ch.pipeline().addLast("tls", sslContext.newHandler(ch.alloc()));
 installPlaintextPipeline(ch);
 ~~~
 
-Cần chú ý:
+Things to watch:
 
-- `channelActive()` của TCP **không có nghĩa TLS handshake đã hoàn tất**. Theo dõi `SslHandler.handshakeFuture()` hoặc sự kiện handshake phù hợp, áp timeout.
-- `SslHandler` giải mã ciphertext; frame decoder tiếp theo đọc **plaintext byte stream**. Không đặt frame decoder ứng dụng trước `SslHandler` nếu protocol thiết kế trên plaintext.
-- TLS xác thực và bảo vệ kênh truyền theo cấu hình, **không thay thế** authorization và validation nghiệp vụ.
-- Không dùng cùng `SslHandler` của TLS stream trực tiếp như một implementation DTLS cho UDP; UDP cần cách bảo vệ datagram riêng.
-- Chứng chỉ, trust anchors, phiên bản TLS và chính sách xác thực phải được cấu hình theo môi trường thực, không bỏ xác minh peer tùy tiện.
+- TCP `channelActive()` **does not mean the TLS handshake is complete**. Monitor `SslHandler.handshakeFuture()` or the corresponding handshake event, and apply timeouts.
+- `SslHandler` decrypts ciphertext; the subsequent frame decoder reads a **plaintext byte stream**. Do not put an application frame decoder before `SslHandler` if the protocol is designed over plaintext.
+- TLS authenticates and protects the transport channel as configured; it **does not replace** business authorization and validation.
+- Do not directly reuse stream TLS `SslHandler` as a DTLS implementation for UDP; UDP requires dedicated datagram security.
+- Certificates, trust anchors, TLS versions, and verification policies must be configured for the real environment; do not arbitrarily disable peer verification.
 
-## 9. Kiểm thử pipeline không cần socket bằng EmbeddedChannel
+## 9. Testing the Pipeline Without Sockets Using EmbeddedChannel
 
-`EmbeddedChannel` cho phép tạo pipeline giống server, đưa `ByteBuf` inbound qua decoder rồi quan sát dữ liệu outbound. Đây là cách nhanh để kiểm tra **vị trí handler, đúng kiểu, framing chia/gộp và kết quả đã mã hóa**.
+`EmbeddedChannel` lets you assemble the same pipeline as the server, feed inbound `ByteBuf`s through decoders, and inspect outbound data. This is a fast way to verify **handler placement, type correctness, split/coalesced framing, and encoded results**.
 
-Ví dụ JUnit 5 dưới đây dùng `CommandProtocolServer.installPlaintextPipeline(...)` trong cùng package với server ở mục 5. Mỗi test tạo một pipeline mới để các decoder có trạng thái tích lũy byte riêng.
+The JUnit 5 example below uses `CommandProtocolServer.installPlaintextPipeline(...)` in the same package as the server in Section 5. Each test creates a fresh pipeline so decoders have isolated byte-accumulation state.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -518,7 +518,7 @@ class CommandPipelineTest {
             assertEquals(length, buf.readableBytes());
             return buf.toString(StandardCharsets.UTF_8);
         } finally {
-            buf.release();             // Test nhận ownership outbound.
+            buf.release();             // Test receives outbound ownership.
         }
     }
 
@@ -526,7 +526,7 @@ class CommandPipelineTest {
     void partialFrameWaitsUntilAllBytesArrive() {
         EmbeddedChannel ch = newChannel();
         try {
-            // Prefix = 4; chia làm hai lần đưa vào inbound pipeline.
+            // Prefix = 4; split across two writes into inbound pipeline.
             assertFalse(ch.writeInbound(
                 Unpooled.wrappedBuffer(new byte[]{0, 0})));
             assertNull(ch.readOutbound());
@@ -573,162 +573,161 @@ class CommandPipelineTest {
 }
 ~~~
 
-**Vì sao các assertion có ý nghĩa?**
+**Why are these assertions meaningful?**
 
-- `writeInbound(...)` trả `false` vì không còn message trong **inbound queue của EmbeddedChannel**: các business/protocol handler đã tiêu thụ message hoặc decoder đang tích lũy frame. Điều đó **không có nghĩa outbound không được tạo**.
-- Đợt đầu chỉ có 2 byte length prefix, chưa đủ header. Decoder phải chờ tiếp và **không phát Request**.
-- Đợt tiếp theo đủ 4 byte header và `PING`, protocol handler phát Request, business tạo Reply, encoder biến thành `[length=4][PONG]`.
-- Test gộp hai frame xác nhận một `ByteBuf` inbound có thể dẫn đến **hai response**.
-- Test lệnh không hỗ trợ xác nhận việc chặn được quyết định ở **tầng giao thức**, không phải parser byte hay nghiệp vụ.
-- Hàm `readFramedReply` phải `release()` outbound ByteBuf do test đọc ra; `finishAndReleaseAll()` dọn các message còn nằm trong Channel khi kết thúc.
+- `writeInbound(...)` returns `false` because no message remains in the **EmbeddedChannel's inbound queue**: the business/protocol handler consumed the message or the decoder is still accumulating a frame. That **does not mean no outbound was produced**.
+- The first batch only has 2 bytes of the length prefix, insufficient for the header. The decoder must keep waiting and **not emit a Request**.
+- The next batch completes the 4-byte header and `PING`; the protocol handler emits Request, business produces Reply, and encoders turn it into `[length=4][PONG]`.
+- The two-coalesced-frames test confirms one inbound `ByteBuf` can produce **two responses**.
+- The unsupported-command test confirms blocking happens at the **protocol layer**, not in the byte parser or business logic.
+- `readFramedReply` must `release()` the outbound ByteBuf read by the test; `finishAndReleaseAll()` cleans up remaining messages in the Channel when finished.
 
-**Phân biệt kiểm thử:** `EmbeddedChannel` xác minh logic handler và pipeline, không tự chứng minh TCP server thật bind được, boss/worker phân chia thread thế nào, TLS handshake qua mạng hay client chậm tác động đến socket thực. Những phần này cần integration test và đo đạc trên transport thích hợp.
+**Testing distinction:** `EmbeddedChannel` verifies handler and pipeline logic, but does not by itself prove that a real TCP server can bind, how boss/worker threads schedule, TLS handshakes over a network, or how slow clients affect real sockets. Those parts require integration tests and measurements on an appropriate transport.
 
-### 9.1. Bài test khi đổi thứ tự encoder
+### 9.1. Experimenting by Swapping Encoder Order
 
-Hãy cố tình đảo `replyEncoder` với `textEncoder` và chạy bộ test. Dự kiến dữ liệu outbound không còn qua chuỗi kiểu `Reply → String → ByteBuf → prefixed ByteBuf` như mong muốn; test sẽ phát hiện không có ByteBuf đúng cấu trúc hoặc lỗi write. Sau đó đưa thứ tự về đúng và bổ sung test làm regression guard.
+Intentionally swap `replyEncoder` and `textEncoder` and run the test suite. Expectedly, outbound data will no longer follow the `Reply → String → ByteBuf → prefixed ByteBuf` conversion chain; tests will catch either missing structured ByteBufs or write failures. Then restore the correct order and keep the tests as regression guards.
 
-Đây là cách dùng `EmbeddedChannel` **để chứng minh** thứ tự handler có ảnh hưởng, thay vì chỉ tranh luận dựa vào sơ đồ.
+This is how `EmbeddedChannel` is used **to prove** handler order matters, rather than merely arguing from diagrams.
 
-## 10. ByteBuf ownership đi qua những lớp nào?
+## 10. Which Layers Does ByteBuf Ownership Cross?
 
-Một pipeline có nhiều handler thì quyền sở hữu message phải rõ ở **từng bước chuyển**.
+When a pipeline has multiple handlers, message ownership must be clear at **every handoff**.
 
-| Trường hợp | Quy tắc |
+| Case | Rule |
 | --- | --- |
-| `ChannelInboundHandlerAdapter` chỉ quan sát rồi chuyển tiếp `ByteBuf` | Gọi `ctx.fireChannelRead(msg)`; không release cùng ownership đã chuyển |
-| Handler nhận `ByteBuf` và tiêu thụ hẳn | `ReferenceCountUtil.release(msg)` trong mọi nhánh hoàn tất, kể cả ngoại lệ |
-| `ByteToMessageDecoder` tích lũy frame | Để decoder quản lý cumulation và phát frame; không lấy buffer nội bộ rồi tự release |
-| `SimpleChannelInboundHandler<ByteBuf>` | Mặc định auto-release message được xử lý sau `channelRead0` |
-| Handler gửi chính `ByteBuf` đang auto-release | Thường `msg.retain()` trước khi chuyển quyền sở hữu cho outbound write |
-| `MessageToMessageDecoder/Encoder` | Có cơ chế auto-release message đầu vào của lớp; khi tạo output phải chuyển ownership đúng hợp đồng |
-| Handler đưa `ByteBuf` sang executor/task async | Dùng copy có giới hạn hoặc retain/release rõ trách nhiệm và thời điểm |
-| Output là `String`/`Request`/`Reply` POJO | Không thuộc reference-counting chỉ vì đi qua pipeline; vẫn quản lý lifetime và queue phù hợp |
+| `ChannelInboundHandlerAdapter` only observes and forwards `ByteBuf` | Call `ctx.fireChannelRead(msg)`; do not release the transferred ownership |
+| Handler receives `ByteBuf` and completely consumes it | `ReferenceCountUtil.release(msg)` on every completion path, including exceptions |
+| `ByteToMessageDecoder` accumulates frames | Let the decoder manage cumulation and emit frames; do not grab internal buffers and release them yourself |
+| `SimpleChannelInboundHandler<ByteBuf>` | Automatically releases handled messages after `channelRead0` by default |
+| Handler sends out the same auto-released `ByteBuf` | Usually call `msg.retain()` before transferring ownership to outbound write |
+| `MessageToMessageDecoder/Encoder` | Has class-level auto-release for input messages; when emitting outputs, transfer ownership per contract |
+| Handler passes `ByteBuf` to an async executor/task | Use bounded copy or retain/release with explicit responsibility and timing |
+| Output is `String`/`Request`/`Reply` POJO | Not reference-counted simply by passing through the pipeline; still manage lifetime and queues properly |
 
-Trong ví dụ `CommandProtocolServer`, `LengthFieldBasedFrameDecoder` và `StringDecoder` thực hiện phần quản lý ByteBuf phù hợp với lớp hỗ trợ của Netty, còn `ProtocolHandler`/`BusinessHandler` chỉ dùng Java object. Điều này giảm đáng kể nguy cơ business code truy cập buffer đã release.
+In the `CommandProtocolServer` example, `LengthFieldBasedFrameDecoder` and `StringDecoder` handle the ByteBuf management per Netty's supporting classes, while `ProtocolHandler`/`BusinessHandler` work purely with Java objects. This greatly reduces the risk of business code accessing a released buffer.
 
-**Một lỗi điển hình:**
+**A typical bug:**
 
 ~~~java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
     ctx.fireChannelRead(msg);
-    // SAI: đã bàn giao msg rồi vẫn tự release!
+    // WRONG: already handed over msg, yet still releasing it!
     ReferenceCountUtil.release(msg);
 }
 ~~~
 
-Bên nhận có thể sử dụng đối tượng đã bị giải phóng. Nếu muốn vừa ghi audit vừa forward, nên chỉ đọc những thông tin cần thiết **trong callback** hoặc tạo một bản sao có ownership rõ ràng, không giữ trực tiếp buffer mà không retain.
+The downstream receiver may use an already released object. If you want to both audit and forward, read only needed info **inside the callback** or create a copy with explicit ownership, rather than holding the buffer directly without retaining.
 
-## 11. Handler giao thức và nghiệp vụ khi xử lý lỗi
+## 11. Error Handling in Protocol and Business Handlers
 
-Lỗi phát sinh ở những tầng khác nhau nên có phản ứng phù hợp:
+Errors arising at different layers should receive appropriate responses:
 
-| Nguồn lỗi | Ví dụ | Chính sách thường cân nhắc |
+| Error source | Example | Policy typically considered |
 | --- | --- | --- |
-| **Framing** | Prefix không hợp lệ, frame quá dài, thiếu byte khi đóng | Giới hạn frame, đóng kết nối hoặc trả lỗi nếu còn giao thức an toàn để trả |
-| **Message decode** | Dữ liệu UTF-8/syntax không hợp lệ | Từ chối message, nêu lỗi giao thức hoặc đóng kết nối |
-| **Protocol** | Lệnh không được hỗ trợ, version sai, thiếu request ID | Reply lỗi theo protocol; không đưa request xuống business |
-| **Authentication/authorization** | Token hết hạn, không có quyền, vượt quota | Trả lỗi có kiểm soát, giới hạn thử lại, không leak dữ liệu |
-| **Business** | Dịch vụ phụ thuộc timeout, object không tồn tại | Kết quả nghiệp vụ có cấu trúc và deadline |
-| **Outbound encode** | Reply không serialize được, kiểu message không khớp | Ghi log lỗi, thất bại future, đóng Channel nếu không thể khôi phục |
-| **Transport** | Client đóng socket, write fail | Release tài nguyên và hủy công việc liên quan |
+| **Framing** | Invalid prefix, frame too long, truncated bytes on close | Frame limits, close connection or reply with error if protocol safely allows |
+| **Message decode** | Invalid UTF-8/syntax data | Reject message, emit protocol error, or close connection |
+| **Protocol** | Unsupported command, wrong version, missing request ID | Protocol error reply; do not pass request down to business |
+| **Authentication/authorization** | Expired token, unauthorized, over quota | Return controlled error, rate-limit retries, do not leak data |
+| **Business** | Downstream dependency timeout, object not found | Structured business error result and deadline |
+| **Outbound encode** | Reply cannot be serialized, message type mismatch | Log error, fail future, close Channel if unrecoverable |
+| **Transport** | Client closes socket, write fails | Release resources and cancel related work |
 
-Lỗi do `LengthFieldBasedFrameDecoder` có thể khiến decoder không còn đồng bộ với stream nếu tiếp tục đọc tùy tiện; không nên biến mọi lỗi thành `"ERR"` rồi giữ kết nối sống mãi. Ngược lại, command không hỗ trợ nhưng frame hợp lệ có thể trả một lỗi protocol có cấu trúc mà không cần đóng.
+Errors from `LengthFieldBasedFrameDecoder` can leave the decoder out of sync with the stream if reading continues arbitrarily; do not turn every error into `"ERR"` and keep the connection alive forever. Conversely, an unsupported command inside a valid frame can return a structured protocol error without closing.
 
-Trong ví dụ, `ErrorBoundary` đóng Channel khi một exception được chuyển đến. Đây là **chính sách tối giản cho bài học**, không phải chuẩn duy nhất cho mọi ứng dụng. Trong production, phân loại lỗi, hạn chế thông tin nhạy cảm trong log, đặt metrics và kiểm tra những write đang chờ.
+In the example, `ErrorBoundary` closes the Channel whenever an exception reaches it. This is a **minimal policy for the lesson**, not the only standard for every application. In production, classify errors, redact sensitive data in logs, record metrics, and inspect pending writes.
 
-## 12. Backpressure và không chặn EventLoop
+## 12. Backpressure and Not Blocking the EventLoop
 
-Một pipeline đặt đúng codec vẫn có thể quá tải: có thể có nhiều frame được giải mã và business handler sinh response nhanh hơn client đọc. Một `EventLoop` thường phục vụ **nhiều Channel**; một callback chặn có thể làm các Channel khác chậm.
+Even a pipeline with correctly placed codecs can overload: many frames may be decoded and the business handler may generate responses faster than the client reads. An `EventLoop` usually serves **many Channels**; one blocking callback slows down other Channels.
 
-### 12.1. Giới hạn ở từng tầng
+### 12.1. Limits at Each Layer
 
-- **Frame decoder:** max frame length 4096 trong ví dụ, bảo vệ khỏi length prefix quá lớn.
-- **Protocol handler:** giới hạn số command, session state, request ID, tỷ lệ lệnh lỗi.
-- **Business handler:** giới hạn số request đang xử lý, timeout, queue, concurrency và hủy.
-- **Outbound:** theo dõi `Channel.isWritable()`, `channelWritabilityChanged()`, `WriteBufferWaterMark` và hạn mức hàng đợi ứng dụng.
-- **TLS:** cấu hình timeout handshake, phiên bản protocol, chứng chỉ và các hạn mức phía bảo mật.
-- **EventLoop:** tránh `Thread.sleep()`, `Future.get()`, JDBC/HTTP đồng bộ, blocking logging hoặc CPU loop nặng trong callback.
+- **Frame decoder:** max frame length 4096 in the example, protecting against oversized length prefixes.
+- **Protocol handler:** limits on command count, session state, request IDs, and error command rate.
+- **Business handler:** limits on in-flight requests, timeouts, queues, concurrency, and cancellation.
+- **Outbound:** monitor `Channel.isWritable()`, `channelWritabilityChanged()`, `WriteBufferWaterMark`, and application queue quotas.
+- **TLS:** configure handshake timeouts, protocol versions, certificates, and security-layer limits.
+- **EventLoop:** avoid `Thread.sleep()`, `Future.get()`, synchronous JDBC/HTTP, blocking logging, or heavy CPU loops inside callbacks.
 
-**Cảnh báo:** `Channel.isWritable()` liên quan đến trạng thái khả năng ghi của Channel và hàng đợi outbound, không phải cùng API với `ByteBuf.isWritable()`. `writeAndFlush()` trả `ChannelFuture` phản ánh kết quả thao tác ghi của Netty, **không phải** bằng chứng client đã xử lý reply nghiệp vụ.
+**Warning:** `Channel.isWritable()` refers to the Channel's writability state and outbound queue, not the same API as `ByteBuf.isWritable()`. `writeAndFlush()` returns a `ChannelFuture` reflecting Netty's write result, **not** proof that the client processed the business reply.
 
-Nếu muốn tạm dừng inbound bằng `AUTO_READ=false`, phải có chính sách `read()`/resume dựa trên sức chứa thực và tránh kẹt với frame chưa đủ byte. Nếu offload business sang executor, giới hạn queue và bảo đảm `ByteBuf` ownership/correlation ID khi kết quả về không theo thứ tự request.
+If pausing inbound with `AUTO_READ=false`, you need a `read()`/resume policy based on actual capacity and must avoid stalling with incomplete frames. If offloading business logic to an executor, bound the queue and ensure `ByteBuf` ownership and correlation IDs when results finish out of request order.
 
-### 12.2. Handler có state và @Sharable
+### 12.2. Stateful Handlers and @Sharable
 
-Pipeline thuộc về **từng Channel**, nhưng một handler có thể được dùng chung giữa nhiều pipeline **chỉ khi được thiết kế an toàn**. Các decoder có state tích lũy byte và business handler giữ trạng thái phiên thường cần **instance riêng cho từng Channel**. Không đánh dấu `@Sharable` cho một handler chỉ để Netty cho phép gắn lại nếu field trong handler chứa state không được phân tách theo Channel.
+A pipeline belongs to **each Channel**, though a handler instance can be shared across multiple pipelines **only when designed safely**. Decoders holding byte accumulation state and business handlers holding session state normally need **a separate instance per Channel**. Do not annotate a handler with `@Sharable` merely so Netty lets you attach it multiple times if its fields hold unisolated per-Channel state.
 
-Trong ví dụ `installPlaintextPipeline(ch)`, mỗi lần gọi đều tạo mới `LengthFieldBasedFrameDecoder`, `StringDecoder`, `ReplyEncoder`, `ProtocolHandler`, `BusinessHandler` và `ErrorBoundary`. Vì vậy mỗi kết nối có đường xử lý và state riêng.
+In `installPlaintextPipeline(ch)`, each invocation creates fresh instances of `LengthFieldBasedFrameDecoder`, `StringDecoder`, `ReplyEncoder`, `ProtocolHandler`, `BusinessHandler`, and `ErrorBoundary`. Thus each connection has its own processing path and state.
 
-## 13. TCP, UDP và Unix domain socket: điểm giống và khác
+## 13. TCP, UDP, and Unix Domain Sockets: Similarities and Differences
 
-Thứ tự trách nhiệm **codec → protocol → business** có thể áp dụng cho nhiều transport, nhưng lớp framing và message đầu vào khác nhau:
+The responsibility order **codec → protocol → business** applies to multiple transports, though framing and inbound message types differ:
 
-| Transport | Message thô inbound | Có cần stream framing? | Cách tổ chức thường gặp |
+| Transport | Raw inbound message | Needs stream framing? | Common organization |
 | --- | --- | --- | --- |
-| **TCP** | `ByteBuf` dòng byte | **Có** nếu ứng dụng có ranh giới request | `ServerBootstrap`, child `NioSocketChannel`, frame decoder trong child pipeline |
-| **UDP** | `DatagramPacket` chứa `ByteBuf` + địa chỉ sender/recipient | **Không theo kiểu TCP stream**; datagram đã giữ ranh giới gói | `Bootstrap` + `NioDatagramChannel`; protocol handler xử lý từng datagram |
-| **Unix domain stream** | `ByteBuf` dòng byte cục bộ | **Có** khi giao thức cần frame | Channel UDS stream phù hợp platform, pipeline tương tự TCP stream |
+| **TCP** | Byte-stream `ByteBuf` | **Yes** if the application has request boundaries | `ServerBootstrap`, child `NioSocketChannel`, frame decoder in child pipeline |
+| **UDP** | `DatagramPacket` containing `ByteBuf` + sender/recipient addresses | **Not like TCP stream**; datagrams already preserve packet boundaries | `Bootstrap` + `NioDatagramChannel`; protocol handler processes each datagram |
+| **Unix domain stream** | Local byte-stream `ByteBuf` | **Yes** when protocol requires frames | Platform-appropriate UDS stream Channel, pipeline similar to TCP stream |
 
-Với UDP, không nên chỉ sao chép `LengthFieldBasedFrameDecoder` vào pipeline rồi kỳ vọng nó tự xử lý `DatagramPacket` như một `ByteBuf` TCP. Cần decoder hoặc adapter phù hợp với `DatagramPacket` và quy tắc giao thức datagram, đặc biệt nếu ứng dụng dùng nhiều packet cho một giao dịch.
+With UDP, do not simply copy `LengthFieldBasedFrameDecoder` into the pipeline expecting it to process `DatagramPacket` like a TCP `ByteBuf`. You need a decoder or adapter suited for `DatagramPacket` and datagram protocol rules, especially if an application spans multiple packets per transaction.
 
-Trong hệ thống có TLS qua TCP, `SslHandler` nên đứng trước codec plaintext như đã mô tả. Bảo mật datagram (ví dụ DTLS) **không đồng nhất** với stream TLS.
+In systems with TLS over TCP, `SslHandler` should stand before plaintext codecs as described. Datagram security (e.g., DTLS) is **not identical** to stream TLS.
 
-## 14. Checklist review thứ tự handler
+## 14. Handler Order Review Checklist
 
-- [ ] Ghi rõ pipeline đang gắn với server Channel, accepted child Channel hay datagram Channel.
-- [ ] Có sơ đồ inbound và outbound, không chỉ một danh sách handler theo `addLast`.
-- [ ] TCP stream có frame decoder trước message decoder, và max frame được giới hạn.
-- [ ] Protocol handler chỉ nhận message đúng kiểu; request không hợp lệ không tới business.
-- [ ] Business handler nhận dữ liệu có cấu trúc, không phụ thuộc readerIndex hoặc prefix byte.
-- [ ] Mọi write từ business/protocol đều đi qua các outbound encoder bắt buộc.
-- [ ] Thứ tự encode khi đi ngược là `Reply → String → ByteBuf → prefixed ByteBuf`.
-- [ ] Nếu có TLS, `SslHandler` giải mã trước frame decoder và mã hóa cuối đường outbound.
-- [ ] Lỗi framing/decode/protocol/business được phân loại; exception không bị nuốt âm thầm.
-- [ ] Handler có state riêng tạo instance theo Channel; `@Sharable` chỉ dùng khi an toàn.
-- [ ] Quyền sở hữu `ByteBuf`/`DatagramPacket` được chuyển và release đúng hợp đồng.
-- [ ] Callback I/O không chặn EventLoop; executor có giới hạn và chính sách overload.
-- [ ] Có backpressure, giới hạn frame, giới hạn outstanding request và timeout.
-- [ ] `EmbeddedChannel` test được split/coalesced frames, command lỗi và outbound wire format.
-- [ ] Integration test xác minh kết nối thật, TLS, slow consumer và shutdown có kiểm soát.
+- [ ] Clearly state whether the pipeline belongs to a server Channel, accepted child Channel, or datagram Channel.
+- [ ] Have both inbound and outbound diagrams, not just a list of handlers by `addLast`.
+- [ ] TCP streams place the frame decoder before the message decoder, with max frame size bounded.
+- [ ] Protocol handler receives only the right message type; invalid requests do not reach business.
+- [ ] Business handler receives structured data, independent of readerIndex or prefix bytes.
+- [ ] All writes from business/protocol pass through mandatory outbound encoders.
+- [ ] Reverse encode order is `Reply → String → ByteBuf → prefixed ByteBuf`.
+- [ ] If TLS is enabled, `SslHandler` decrypts before the frame decoder and encrypts at the end of outbound.
+- [ ] Framing/decode/protocol/business errors are classified; exceptions are not silently swallowed.
+- [ ] Stateful handlers instantiate per Channel; `@Sharable` is used only when genuinely safe.
+- [ ] `ByteBuf`/`DatagramPacket` ownership is transferred and released per contract.
+- [ ] I/O callbacks do not block the EventLoop; executors have bounded queues and overload policies.
+- [ ] `EmbeddedChannel` tests cover split/coalesced frames, invalid commands, and outbound wire format.
+- [ ] Integration tests verify real connections, TLS, slow consumers, and controlled shutdown.
 
-## 15. Bài tập tự thực hành
+## 15. Self-Practice Exercises
 
-**Bài A — vẽ hai chiều.** Từ danh sách `frameDecoder, textDecoder, lengthPrepender, textEncoder, replyEncoder, protocol, business`, hãy vẽ inbound từ socket và outbound từ `ctx` của business. Đánh dấu những handler bị bỏ qua ở mỗi chiều. Nếu đưa `replyEncoder` ra sau business, điều gì xảy ra?
+**Exercise A — Draw Both Directions.** Given the list `frameDecoder, textDecoder, lengthPrepender, textEncoder, replyEncoder, protocol, business`, draw inbound from the socket and outbound from business's `ctx`. Mark which handlers are skipped in each direction. If `replyEncoder` is moved after business, what happens?
 
-**Bài B — thay protocol.** Bổ sung lệnh `UPPER <text>`. Chỉ thay `ProtocolHandler` để tạo Request có command mới và `BusinessHandler` để xử lý nội dung; giữ nguyên frame decoder, message decoder và response encoder. Viết test cho `UPPER tiếng việt` để kiểm chứng length prefix tính theo **byte UTF-8**.
+**Exercise B — Change Protocol.** Add the command `UPPER <text>`. Change only `ProtocolHandler` to create a Request with the new command and `BusinessHandler` to handle its content; keep the frame decoder, message decoder, and response encoder unchanged. Write a test for `UPPER tiếng việt` to verify the length prefix counts **UTF-8 bytes**.
 
-**Bài C — lệnh sai.** Gửi `DELETE ALL`. Giải thích tại sao `ProtocolHandler` phải chặn lệnh và không cho business chạy. Test wire output chứa `ERR unsupported-command` đúng length prefix.
+**Exercise C — Invalid Command.** Send `DELETE ALL`. Explain why `ProtocolHandler` must block the command and prevent business from running. Test that wire output contains `ERR unsupported-command` with the exact length prefix.
 
-**Bài D — thử đảo encoder.** Thay thứ tự `replyEncoder` và `textEncoder`. Dùng `EmbeddedChannel` xác minh phản hồi không còn có kiểu wire như mong đợi. Khôi phục thứ tự và bổ sung test chống hồi quy.
+**Exercise D — Try Swapping Encoders.** Swap the order of `replyEncoder` and `textEncoder`. Use `EmbeddedChannel` to verify responses no longer match the expected wire format. Restore the order and add a regression-guard test.
 
-**Bài E — tách business async.** Thay `PING` bằng lệnh gọi database giả lập chậm. Thiết kế execution boundary dùng API async hoặc executor bounded; mô tả timeout, cancellation, thứ tự phản hồi, `Channel.isWritable()` và ownership của message.
+**Exercise E — Isolate Async Business.** Replace `PING` with a simulated slow database call. Design an execution boundary using async APIs or a bounded executor; describe timeouts, cancellation, response ordering, `Channel.isWritable()`, and message ownership.
 
-**Bài F — thêm TLS.** Đặt `SslHandler` vào pipeline. Giải thích inbound byte mã hóa được chuyển thành plaintext trước bước nào; outbound được mã hóa sau bước nào. Tại sao `channelActive()` chưa chứng minh TLS handshake hoàn thành?
+**Exercise F — Add TLS.** Place `SslHandler` in the pipeline. Explain before which step inbound encrypted bytes become plaintext, and after which step outbound becomes encrypted. Why doesn't `channelActive()` prove the TLS handshake is complete?
 
-Tự đánh giá nhanh:
+Quick self-check:
 
-1. Vì sao `StringEncoder` không thể tự mã hóa một `Reply` class tùy ý?
-2. `ctx.writeAndFlush` bắt đầu từ đâu so với `channel.writeAndFlush`?
-3. Khi có hai frame trong một `ByteBuf` TCP, protocol handler nhận mấy String?
-4. Thứ tự đúng giữa `LengthFieldPrepender` và `StringEncoder` trong **danh sách addLast** là gì khi outbound đi từ business về HEAD?
-5. Ai quyết định request có quyền thực hiện giao dịch: frame decoder hay handler phía sau?
-6. Làm sao phát hiện encoder bị bỏ qua mà không phải mở socket thật?
-7. Handler có `ByteBuf` trong field dùng chung giữa nhiều Channel có những rủi ro gì?
+1. Why can't `StringEncoder` automatically encode an arbitrary `Reply` class?
+2. Where does `ctx.writeAndFlush` start compared to `channel.writeAndFlush`?
+3. When two frames arrive in a single TCP `ByteBuf`, how many Strings does the protocol handler receive?
+4. What is the correct order of `LengthFieldPrepender` and `StringEncoder` in the **`addLast` list** when outbound runs from business toward HEAD?
+5. Who decides whether a request is authorized to execute a transaction: the frame decoder or a downstream handler?
+6. How do you detect a skipped encoder without opening a real socket?
+7. What are the risks of a handler holding a `ByteBuf` field shared across multiple Channels?
 
-**Tiêu chí hoàn thành:** Bạn giải thích được từng mũi tên trong hai chiều pipeline, tự lắp chuỗi codec/protocol/business của ví dụ, viết test kiểm tra frame đầu vào và cấu trúc byte đầu ra, đồng thời biết đặt bảo mật, giới hạn tải và xử lý lỗi ở đúng ranh giới.
+**Completion criteria:** You can explain every arrow in both pipeline directions, assemble the example's codec/protocol/business chain yourself, write tests checking inbound frames and outbound byte layout, and place security, load limits, and error handling at the proper boundaries.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-- [Netty User Guide for 4.x](https://netty.io/wiki/user-guide-for-4.x.html) — cấu trúc pipeline, handler và client/server.
-- [`ChannelPipeline` API](https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html) — chiều inbound/outbound và thứ tự propagation.
-- [`ChannelHandlerContext` API](https://netty.io/4.1/api/io/netty/channel/ChannelHandlerContext.html) — điểm bắt đầu của `ctx.write` và `ctx.fireChannelRead`.
-- [`LengthFieldBasedFrameDecoder` API](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html) — đọc length prefix và giới hạn frame.
-- [`LengthFieldPrepender` API](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldPrepender.html) — thêm length prefix ở chiều outbound.
-- [`StringDecoder` API](https://netty.io/4.1/api/io/netty/handler/codec/string/StringDecoder.html) và [`StringEncoder` API](https://netty.io/4.1/api/io/netty/handler/codec/string/StringEncoder.html) — chuyển UTF-8.
-- [`MessageToMessageEncoder` API](https://netty.io/4.1/api/io/netty/handler/codec/MessageToMessageEncoder.html) — chuyển kiểu message outbound.
-- [`EmbeddedChannel` API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — kiểm thử handler/pipeline.
-- [Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — quyền sở hữu `ByteBuf`.
+- [Netty User Guide for 4.x](https://netty.io/wiki/user-guide-for-4.x.html) — pipeline structure, handlers, and client/server setup.
+- [`ChannelPipeline` API](https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html) — inbound/outbound direction and propagation order.
+- [`ChannelHandlerContext` API](https://netty.io/4.1/api/io/netty/channel/ChannelHandlerContext.html) — starting points for `ctx.write` and `ctx.fireChannelRead`.
+- [`LengthFieldBasedFrameDecoder` API](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html) — reading length prefixes and frame limits.
+- [`LengthFieldPrepender` API](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldPrepender.html) — prepending length prefixes on outbound.
+- [`StringDecoder` API](https://netty.io/4.1/api/io/netty/handler/codec/string/StringDecoder.html) and [`StringEncoder` API](https://netty.io/4.1/api/io/netty/handler/codec/string/StringEncoder.html) — UTF-8 conversion.
+- [`MessageToMessageEncoder` API](https://netty.io/4.1/api/io/netty/handler/codec/MessageToMessageEncoder.html) — outbound message type conversion.
+- [`EmbeddedChannel` API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — handler/pipeline testing.
+- [Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — `ByteBuf` ownership.
 
-*Lưu ý phiên bản:* Nội dung và mã ví dụ dựa trên API Netty 4.x. Cấu hình và hành vi cụ thể cần đối chiếu dependency Netty của dự án; các bài test trong tài liệu minh họa logic, chưa thay thế vòng Content QA chuyên sâu hoặc kiểm thử tích hợp trên transport thật.
+*Version note:* Content and code examples are based on Netty 4.x APIs. Specific configurations and behaviors should be verified against your project's Netty dependency; the tests in this document illustrate logic and do not replace thorough Content QA or integration testing on real transports.

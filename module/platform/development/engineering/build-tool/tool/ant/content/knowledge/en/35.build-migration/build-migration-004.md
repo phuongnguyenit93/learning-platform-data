@@ -1,10 +1,10 @@
-# Chuyển quản lý JAR thủ công sang cơ chế dependency có phiên bản trong Apache Ant
+# Migrating Manual JAR Management to Versioned Dependencies in Apache Ant
 
-## 1. Bài toán: thư mục `lib/` chứa JAR nhưng thiếu hợp đồng dependency
+## 1. The Problem: A `lib/` Directory Full of JARs Without a Dependency Contract
 
-Nhiều dự án Java dùng **Apache Ant** khởi đầu bằng cách tải thủ công các file `.jar`, chép vào `lib/`, rồi cấu hình `<javac>`, `<java>` hoặc `<jar>` dùng toàn bộ thư mục này. Cách làm đó dễ bắt đầu nhưng khó kiểm soát khi dự án phát triển: một file có thể bị thay mà không đổi tên, một thư viện cần nhiều JAR phụ thuộc đi kèm, hoặc hai người làm việc sử dụng hai bộ JAR khác nhau.
+Many Java projects using **Apache Ant** start by manually downloading `.jar` files, copying them into `lib/`, and configuring `<javac>`, `<java>`, or `<jar>` to consume the entire directory. This approach is easy to start with but hard to control as the project grows: a file can be replaced without changing its name, a library may require multiple accompanying JARs, or two developers may end up using two different sets of JARs.
 
-Ví dụ cấu hình kiểu cũ:
+Legacy configuration example:
 
 ```xml
 <project name="legacy-ant" default="compile" basedir=".">
@@ -26,9 +26,9 @@ Ví dụ cấu hình kiểu cũ:
 </project>
 ```
 
-File `build.xml` trên chỉ biết **những byte JAR đang có trên đĩa**; nó không tự biết nhà phát hành, phiên bản, nguồn tải hoặc quan hệ phụ thuộc của từng JAR. Nếu thư mục `lib/` chứa `commons-lang3.jar`, người đọc có thể không xác định được đó là bản nào nếu thiếu tài liệu và checksum.
+That `build.xml` only knows about **the JAR bytes currently sitting on disk**; it does not know the publisher, version, download source, or dependency relationships of each JAR. If `lib/` contains `commons-lang3.jar`, a reader cannot tell which release it is without documentation and checksums.
 
-Mục tiêu chuyển đổi là thay tập file không có mô tả bằng **dependency có tọa độ, phiên bản, phạm vi sử dụng và repository xác định**. Trong hệ sinh thái Java, tọa độ thường có dạng:
+The migration goal is to replace an undocumented set of files with **dependencies that have coordinates, versions, usage scopes, and defined repositories**. In the Java ecosystem, coordinates typically take the form:
 
 ```text
 group / organisation  +  artifact / module  +  version
@@ -36,33 +36,33 @@ org.apache.commons        commons-lang3        3.14.0
 junit                     junit                4.13.2
 ```
 
-Trong Apache Ivy, các thành phần tương ứng thường được đặt tên là `org`, `name` và `rev`. Khi build, một resolver biết cách lấy artifact của tọa độ này từ kho Maven/Ivy, đồng thời xác định dependency gián tiếp nếu metadata của gói có khai báo.
+In Apache Ivy, the corresponding parts are normally named `org`, `name`, and `rev`. During a build, a resolver fetches the artifact for these coordinates from a Maven/Ivy repository and resolves transitive dependencies if declared in the package metadata.
 
-Sau khi chuyển đổi, repository nên trả lời được các câu hỏi: **Dự án phụ thuộc thư viện nào? Phiên bản bao nhiêu? Cần cho biên dịch, chạy hay kiểm thử? Tải từ kho nào? Khi bị thay đổi thì có thể kiểm tra lại bằng cách nào?**
+After migration, the repository should answer: **Which libraries does the project depend on? Which versions? Are they needed for compilation, runtime, or testing? Which repository supplies them? How can changes be verified?**
 
-## 2. Mục tiêu và phạm vi của quá trình chuyển đổi
+## 2. Migration Goal and Scope
 
-Đối với dự án tiếp tục sử dụng Ant, lựa chọn quen thuộc là **Apache Ivy**: Ivy xử lý dependency và Ant giữ nguyên nhiệm vụ điều phối target, compile, test, package. Đây là đường chuyển đổi có mức xáo trộn thấp vì không bắt buộc viết lại toàn bộ build sang Maven hoặc Gradle.
+For projects continuing to use Ant, a common choice is **Apache Ivy**: Ivy handles dependencies while Ant keeps orchestrating targets, compilation, tests, and packaging. This is a low-disruption migration path because it does not require rewriting the entire build into Maven or Gradle.
 
-| Nội dung | JAR thủ công | Quản lý dependency có phiên bản |
+| Aspect | Manual JARs | Versioned Dependency Management |
 |---|---|---|
-| Khai báo phụ thuộc | Tên file có trong `lib/` | `org:name:revision` trong metadata |
-| Nguồn artifact | Do người dùng chép vào | Resolver/repository được cấu hình |
-| Phụ thuộc gián tiếp | Người dùng tự bổ sung | Resolver có thể suy từ metadata và quy tắc resolve |
-| Phiên bản | Có thể thiếu hoặc không đáng tin | Được khai báo rõ và có thể kiểm soát thay đổi |
-| Phân loại compile/test/runtime | Thường trộn trong một classpath | Có configuration/scope riêng |
-| Tái hiện môi trường | Cần sao chép thư mục JAR chính xác | Có thể resolve lại từ cấu hình và repository đã quản lý |
-| Kiểm soát nguồn cung ứng | Chủ yếu kiểm tra file thủ công | Có cơ hội quản lý nguồn, checksum, license và chính sách version tập trung |
+| Dependency declaration | Filenames present in `lib/` | `org:name:revision` in metadata |
+| Artifact origin | Copied manually by users | Configured resolver/repository |
+| Transitive dependencies | Added manually by users | Inferred by resolver from metadata and resolution rules |
+| Versions | May be missing or unreliable | Explicitly declared with controllable updates |
+| Compile/test/runtime split | Often mixed in one classpath | Dedicated configurations/scopes |
+| Environment reproducibility | Requires copying the exact JAR folder | Re-resolved from configuration and managed repositories |
+| Supply-chain control | Mostly manual file inspection | Enables centralized control of sources, checksums, licenses, and version policies |
 
-**Quản lý dependency có phiên bản không tự động đồng nghĩa với build hoàn toàn tái lập.** Nếu repository đổi nội dung của một artifact đã phát hành, metadata transitive sử dụng dải phiên bản hoặc plugin được cập nhật không kiểm soát, hai lần resolve vẫn có thể khác nhau. Phiên bản được ghim là nền tảng; nguồn repository, checksum, metadata, toolchain và cache cũng cần chính sách rõ ràng.
+**Versioned dependency management does not automatically equal a fully reproducible build.** If a repository overwrites a released artifact's content, transitive metadata uses version ranges, or plugins update uncontrollably, two resolves can still diverge. Pinning versions is foundational; repository sources, checksums, metadata, toolchains, and caches also need explicit policies.
 
-Ở cuối bài có một ví dụ tự chứa với `ivy.xml`, `ivysettings.xml`, `build.xml`, Java source và test, cùng lệnh Ant để thực hành.
+At the end of this lesson, a self-contained example with `ivy.xml`, `ivysettings.xml`, `build.xml`, Java source and tests, and Ant commands is provided for hands-on practice.
 
-## 3. Bước 1 — Kiểm kê JAR đang dùng trước khi sửa build
+## 3. Step 1 — Inventory Existing JARs Before Changing the Build
 
-Đừng xóa ngay `lib/`. Trước tiên cần xác định mỗi JAR phục vụ mục đích gì và tương ứng với artifact nào.
+Do not delete `lib/` immediately. First identify what purpose each JAR serves and which artifact it corresponds to.
 
-Ví dụ một dự án cũ:
+Example legacy project:
 
 ```text
 legacy-app/
@@ -77,32 +77,32 @@ legacy-app/
     └── test/java/
 ```
 
-Tạo bảng kiểm kê:
+Create an inventory table:
 
-| File hiện có | Tọa độ/nguồn cần xác minh | Vai trò dự kiến | Câu hỏi cần giải quyết |
+| Existing File | Coordinates/Source to Verify | Intended Role | Open Questions |
 |---|---|---|---|
-| `commons-lang3-3.12.0.jar` | `org.apache.commons:commons-lang3:3.12.0` | Compile và runtime | Có đang dùng API nào không tương thích với bản mới hơn? |
-| `junit-4.13.2.jar` | `junit:junit:4.13.2` | Test | Có cần JUnit khi chạy ứng dụng production không? |
-| `hamcrest-core-1.3.jar` | Dependency gián tiếp của JUnit 4.13.2 | Test | Có cần khai báo trực tiếp, hay để resolver lấy transitively? |
-| `vendor-internal.jar` | Chưa rõ | Chưa rõ | Ai sở hữu? Có tọa độ, POM hoặc kho nội bộ không? |
+| `commons-lang3-3.12.0.jar` | `org.apache.commons:commons-lang3:3.12.0` | Compile and runtime | Are any APIs incompatible with newer releases? |
+| `junit-4.13.2.jar` | `junit:junit:4.13.2` | Test | Is JUnit needed when running the production app? |
+| `hamcrest-core-1.3.jar` | Transitive dependency of JUnit 4.13.2 | Test | Declare directly or let the resolver fetch transitively? |
+| `vendor-internal.jar` | Unknown | Unknown | Who owns it? Does it have coordinates, a POM, or an internal repo? |
 
-**Cách điều tra metadata** của JAR có thể gồm:
+**Ways to inspect JAR metadata** include:
 
-- Kiểm tra tên file, tài liệu dự án và thư mục chứa JAR.
-- Đọc `META-INF/MANIFEST.MF` nếu có `Implementation-Version`, `Bundle-Version` hoặc tên module.
-- Kiểm tra `META-INF/maven/<group>/<artifact>/pom.properties` và POM đính kèm khi thư viện cung cấp.
-- Tính SHA-256 để phân biệt hai bản có cùng tên file.
-- Tra cứu nguồn phát hành hoặc artifact nội bộ từ nhà cung cấp; đối chiếu byte/checksum trước khi kết luận đó là một phiên bản cụ thể.
+- Checking filenames, project documentation, and parent directories.
+- Reading `META-INF/MANIFEST.MF` for `Implementation-Version`, `Bundle-Version`, or module names.
+- Inspecting `META-INF/maven/<group>/<artifact>/pom.properties` and embedded POMs when supplied by the library.
+- Computing SHA-256 digests to distinguish two files sharing the same filename.
+- Checking official release sources or internal vendor artifacts; verify bytes/checksums before concluding a file matches a specific version.
 
-Tên file và manifest **không phải bằng chứng chắc chắn** về danh tính artifact. Với file tự đổi tên, bản được vá nội bộ hoặc JAR không có metadata, cần xác minh với người sở hữu mã hoặc kho artifact trước khi gán tọa độ.
+Filenames and manifests **are not definitive proof** of artifact identity. For renamed files, internally patched builds, or JARs lacking metadata, verify with the code owner or artifact repository before assigning coordinates.
 
-Trên Linux/macOS (khi có `sha256sum`):
+On Linux/macOS (when `sha256sum` is available):
 
 ```bash
 sha256sum lib/*.jar
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Get-ChildItem -LiteralPath .\lib -Filter *.jar |
@@ -111,53 +111,53 @@ Get-ChildItem -LiteralPath .\lib -Filter *.jar |
     }
 ```
 
-Lưu danh sách phiên bản, đường dẫn và checksum trong tài liệu chuyển đổi hoặc công cụ quản trị dependency của dự án. Chỉ xác định xong **nguồn và vai trò** mới thay dần từng nhóm thư viện.
+Record the version list, paths, and checksums in the migration document or dependency management tool. Only replace library groups incrementally after establishing **their origins and roles**.
 
-### 3.1. Phát hiện những JAR có thể không cần giữ
+### 3.1. Identifying JARs That May No Longer Be Needed
 
-Một thư mục `lib/` lâu năm có thể chứa JAR đã lỗi thời hoặc không còn được sử dụng:
+An aging `lib/` directory often contains obsolete or unused JARs:
 
-- Thư viện test bị đưa vào gói production.
-- Hai phiên bản của cùng một artifact, khiến classpath có class trùng nhau.
-- JAR gián tiếp được chép thủ công dù một dependency khác đã cung cấp.
-- JAR từ framework cũ không còn được gọi trong source.
-- JAR bị chỉnh sửa riêng của đội dự án nhưng tên giống bản phát hành công khai.
+- Test libraries bundled into production packages.
+- Two versions of the same artifact, placing duplicate classes on the classpath.
+- Transitive JARs copied manually even though another dependency already provides them.
+- Legacy framework JARs no longer referenced in source.
+- Project-customized JARs carrying the same name as a public release.
 
-**Không xóa chỉ vì không thấy import trực tiếp.** Các ứng dụng có thể nạp class bằng reflection, `ServiceLoader`, XML, tên class trong cấu hình hoặc plugin runtime. Cần xét thêm cách khởi chạy, test tích hợp và đặc điểm đóng gói.
+**Do not delete a JAR solely because no direct import appears.** Applications can load classes via reflection, `ServiceLoader`, XML, class names in config files, or runtime plugins. Also inspect startup behavior, integration tests, and packaging details.
 
-## 4. Bước 2 — Chọn cơ chế quản lý phiên bản phù hợp với Ant
+## 4. Step 2 — Choose a Versioned Dependency Mechanism Compatible with Ant
 
-Trong dự án Ant, có một vài hướng phổ biến:
+In Ant projects, several common options exist:
 
-| Hướng | Khi phù hợp | Điểm cần cân nhắc |
+| Approach | When Suitable | Considerations |
 |---|---|---|
-| **Apache Ivy + Ant** | Muốn giữ target Ant, thêm dependency có metadata | Cần bootstrap Ivy và quản lý `ivy.xml`/`ivysettings.xml` |
-| **Maven Ant Tasks hoặc cầu nối tương đương** | Dự án đang có cơ chế dùng Maven repository đặc thù | Phải kiểm tra tình trạng duy trì và sự tương thích của công cụ tích hợp |
-| **Chuyển toàn bộ build sang Maven/Gradle** | Muốn thay cả mô hình lifecycle, plugin, test và publish | Phạm vi lớn hơn việc thay thư mục JAR |
-| **Kho artifact nội bộ + Ant tự tải có kiểm tra** | Có một ít JAR đặc thù chưa publish theo metadata chuẩn | Tự chịu trách nhiệm quan hệ transitive, version mapping và kiểm tra toàn vẹn |
+| **Apache Ivy + Ant** | Keep Ant targets while adding metadata-driven dependencies | Requires bootstrapping Ivy and managing `ivy.xml`/`ivysettings.xml` |
+| **Maven Ant Tasks or similar bridge** | Project already relies on specific Maven repository mechanics | Must verify maintenance status and integration compatibility |
+| **Full migration to Maven/Gradle** | Want to replace the entire lifecycle, plugin, testing, and publishing model | Scope is much broader than replacing a JAR folder |
+| **Internal artifact repo + verified Ant download** | A few specialized JARs not published with standard metadata | Team owns transitive tracking, version mapping, and integrity checks |
 
-Ví dụ xuyên suốt dùng **Apache Ivy** vì nó có metadata dependency, resolver và task tích hợp trực tiếp vào `build.xml`.
+The running example uses **Apache Ivy** because it provides dependency metadata, resolvers, and tasks that integrate directly into `build.xml`.
 
-Ivy không thay thế `<javac>`, `<junit>`, `<java>` hoặc `<jar>`. Nó giải quyết một câu hỏi đứng trước các task đó: **những JAR nào tạo thành classpath ở mỗi giai đoạn?**
+Ivy does not replace `<javac>`, `<junit>`, `<java>`, or `<jar>`. It answers a prerequisite question before those tasks run: **which JARs make up the classpath at each stage?**
 
-Luồng sau chuyển đổi:
+Flow after migration:
 
 ```mermaid
 flowchart TD
-    A["ivy.xml: khai báo dependency và phiên bản"] --> R["Ivy resolve"]
+    A["ivy.xml: declare dependencies and versions"] --> R["Ivy resolve"]
     S["ivysettings.xml: resolver/repository"] --> R
-    R --> C["Cache artifact và metadata"]
-    C --> T["Ivy retrieve vào thư mục output"]
-    T --> CP["Classpath compile/test/runtime"]
+    R --> C["Artifact and metadata cache"]
+    C --> T["Ivy retrieve into output directory"]
+    T --> CP["Compile/test/runtime classpaths"]
     CP --> J["Ant: javac, java/JUnit, jar"]
-    J --> O["Artifact và báo cáo"]
+    J --> O["Artifacts and reports"]
 ```
 
-## 5. Bước 3 — Khai báo dependency có phiên bản bằng `ivy.xml`
+## 5. Step 3 — Declare Versioned Dependencies in `ivy.xml`
 
-### 5.1. Cấu trúc `ivy.xml`
+### 5.1. Structure of `ivy.xml`
 
-Giả sử ứng dụng dùng **Apache Commons Lang** khi chạy và **JUnit 4** khi kiểm thử. Tạo file `ivy.xml` tại root:
+Suppose the application uses **Apache Commons Lang** at runtime and **JUnit 4** for tests. Create `ivy.xml` at the project root:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -167,13 +167,13 @@ Giả sử ứng dụng dùng **Apache Commons Lang** khi chạy và **JUnit 4**
 
     <configurations>
         <conf name="compile"
-              description="Dependency để biên dịch mã chính"/>
+              description="Dependencies for compiling main code"/>
         <conf name="runtime"
               extends="compile"
-              description="Dependency khi chạy ứng dụng"/>
+              description="Dependencies for running the application"/>
         <conf name="test"
               extends="runtime"
-              description="Dependency phục vụ kiểm thử"/>
+              description="Dependencies for testing"/>
     </configurations>
 
     <dependencies>
@@ -190,45 +190,45 @@ Giả sử ứng dụng dùng **Apache Commons Lang** khi chạy và **JUnit 4**
 </ivy-module>
 ```
 
-Ý nghĩa các thành phần:
+Component breakdown:
 
-- `<info>`: danh tính Ivy module hiện tại; ví dụ chọn `example.org:ant-deps-demo`.
-- `<configurations>`: các tập dependency theo mục đích. `runtime` kế thừa `compile`; `test` kế thừa `runtime`.
-- `<dependency org="..." name="..." rev="...">`: tọa độ artifact trực tiếp.
-- `conf="compile->default"`: map configuration của dự án là `compile` tới configuration `default` được resolver cung cấp cho dependency tương ứng. Đối với POM Maven, Ivy tạo/ánh xạ các configuration thích hợp từ metadata đọc được.
-- `rev="3.14.0"` và `rev="4.13.2"`: phiên bản **cụ thể**, không dùng `latest.integration`, `latest.release` hoặc dải version trong ví dụ.
+- `<info>`: identity of the current Ivy module; the example uses `example.org:ant-deps-demo`.
+- `<configurations>`: dependency sets by purpose. `runtime` extends `compile`; `test` extends `runtime`.
+- `<dependency org="..." name="..." rev="...">`: direct artifact coordinates.
+- `conf="compile->default"`: maps the project's `compile` configuration to the `default` configuration exposed by the resolver for that dependency. For Maven POMs, Ivy synthesizes/maps appropriate configurations from the parsed metadata.
+- `rev="3.14.0"` and `rev="4.13.2"`: **explicit** versions, avoiding `latest.integration`, `latest.release`, or version ranges in the example.
 
-Với cấu hình trên, thư viện Apache Commons Lang xuất hiện trong đường dẫn compile, runtime và test nhờ quan hệ kế thừa configuration. JUnit chỉ xuất hiện trong test và những dependency gián tiếp cần thiết sẽ được Ivy resolve theo metadata.
+With this configuration, Apache Commons Lang appears on compile, runtime, and test paths via configuration inheritance. JUnit appears only in `test`, and required transitive dependencies are resolved by Ivy from metadata.
 
-Các tên `compile`, `runtime`, `test` ở đây là **configuration do dự án Ivy tự định nghĩa**, không phải tên target Ant hay scope Maven có hiệu lực tự động. Nếu dự án có nhu cầu khác, có thể thêm configuration như `integrationTest` hoặc `provided` với quan hệ phù hợp.
+The names `compile`, `runtime`, and `test` here are **project-defined Ivy configurations**, not Ant target names or Maven scopes with built-in magic. If a project has different needs, you can add configurations such as `integrationTest` or `provided` with appropriate mappings.
 
-### 5.2. Phụ thuộc trực tiếp và gián tiếp
+### 5.2. Direct vs. Transitive Dependencies
 
-Hai loại dependency cần phân biệt:
+Two dependency categories must be distinguished:
 
-- **Trực tiếp:** Java source hoặc quy tắc runtime của dự án chủ động yêu cầu thư viện. Ví dụ `commons-lang3` được ứng dụng import.
-- **Gián tiếp (transitive):** thư viện đã khai báo cần thư viện khác. Ví dụ `junit:junit:4.13.2` có quan hệ phụ thuộc với Hamcrest theo metadata phát hành.
+- **Direct:** the project's Java source or runtime rules actively require the library. For example, `commons-lang3` is imported by the application.
+- **Transitive:** a declared library requires other libraries. For example, `junit:junit:4.13.2` depends on Hamcrest in its published metadata.
 
-Với Ivy, thông thường **không cần chép thủ công mọi JAR gián tiếp** vào thư mục `lib/`. Resolver tải chúng theo metadata. Tuy nhiên, nếu metadata thiếu, dependency bị đánh dấu optional hoặc thư viện được nạp động, vẫn có thể cần khai báo trực tiếp một dependency mà ứng dụng thật sự sử dụng.
+With Ivy, you normally **do not need to manually copy every transitive JAR** into `lib/`. The resolver downloads them according to metadata. However, if metadata is missing, a dependency is marked optional, or a library is loaded dynamically, you may still need to declare a dependency directly if the application actually uses it.
 
-Nếu cố ý tắt transitive cho một dependency, có thể dùng thuộc tính như `transitive="false"` trên khai báo tương ứng, nhưng khi đó nhóm tự chịu trách nhiệm khai báo các JAR đi kèm. **Không tắt transitive chỉ để làm danh sách file ngắn hơn** nếu chưa hiểu dependency graph.
+If you intentionally disable transitive resolution for a dependency, you can set `transitive="false"` on that declaration, but the team then assumes responsibility for declaring accompanying JARs. **Do not disable transitive resolution merely to shorten the file list** without understanding the dependency graph.
 
-### 5.3. Quy tắc về phiên bản động
+### 5.3. Rules on Dynamic Revisions
 
-Các revision như `latest.integration`, `latest.release` hoặc dải version tạo thuận tiện khi muốn tự động theo bản mới. Nhưng chúng cũng khiến đầu ra của lần build hôm nay có thể khác lần build sau ngay cả khi source không đổi.
+Revisions such as `latest.integration`, `latest.release`, or version ranges are convenient for automatically tracking new releases. However, they also allow today's build output to differ from tomorrow's build even when source code has not changed.
 
-Đối với pipeline ổn định:
+For stable pipelines:
 
-1. Khai báo phiên bản trực tiếp cụ thể.
-2. Xác định chính sách dependency transitive, xử lý xung đột và repository.
-3. Cập nhật phiên bản bằng commit riêng có review và test.
-4. Với yêu cầu tái lập nghiêm ngặt, ghi nhận artifact đã resolve cùng checksum và metadata; cân nhắc một kho artifact bất biến hoặc quy trình lưu bộ dependency đã được duyệt.
+1. Declare specific direct versions.
+2. Define policies for transitive dependencies, conflict resolution, and repositories.
+3. Update versions in dedicated commits with review and tests.
+4. For strict reproducibility, record resolved artifacts with checksums and metadata; consider an immutable artifact repository or a process for storing approved dependency sets.
 
-**Ivy cổ điển không có một cơ chế lockfile đồng nhất với mọi workflow như người dùng thường kỳ vọng ở package manager hiện đại.** Do đó không nên tuyên bố chỉ cần có `ivy.xml` là mọi transitive dependency đã được khóa vĩnh viễn.
+**Classic Ivy does not provide a universal lockfile mechanism matching what users often expect from modern package managers.** Therefore, never claim that having `ivy.xml` alone permanently locks all transitive dependencies.
 
-## 6. Bước 4 — Chỉ định repository bằng `ivysettings.xml`
+## 6. Step 4 — Specify Repositories via `ivysettings.xml`
 
-Tạo file `ivysettings.xml`:
+Create `ivysettings.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -243,48 +243,48 @@ Tạo file `ivysettings.xml`:
 </ivysettings>
 ```
 
-Ở đây:
+Here:
 
-- `defaultResolver="mavenCentral"` chọn resolver mặc định.
-- `<ibiblio ... m2compatible="true">` cho Ivy truy vấn repository theo cấu trúc tọa độ Maven.
-- `root` là địa chỉ repository công khai dùng trong **ví dụ học tập**.
+- `defaultResolver="mavenCentral"` chooses the default resolver.
+- `<ibiblio ... m2compatible="true">` instructs Ivy to query the repository using Maven coordinate layout.
+- `root` is a public repository URL used in this **learning example**.
 
-Dự án doanh nghiệp thường nên dùng **repository/mirror nội bộ** đã cấu hình kiểm soát quyền đọc và policy về artifact. Khi đó đổi `root` sang địa chỉ nội bộ đã xác minh, hoặc định nghĩa nhiều resolver với thứ tự rõ ràng nếu cần.
+Enterprise projects should normally use an **internal repository/mirror** configured with read access controls and artifact policies. In that setup, point `root` to the verified internal URL, or define multiple resolvers in an explicit resolution order if needed.
 
-Một hệ thống dùng repository công khai + nội bộ phải tránh tình huống thư viện nội bộ bị trùng tọa độ với package công khai. Cần chính sách tên nhóm, thứ tự resolve, nguồn tin cậy và kiểm tra provenance để giảm rủi ro **dependency confusion**.
+A system combining public and internal repositories must prevent internal libraries from colliding in coordinates with public packages. Establish group naming policies, resolution ordering, trusted sources, and provenance checks to mitigate **dependency confusion** risks.
 
-### 6.1. Địa chỉ repository không thay thế kiểm tra toàn vẹn
+### 6.1. Repository URLs Do Not Replace Integrity Verification
 
-Đường truyền HTTPS giúp bảo vệ khi truyền dữ liệu nhưng không tự xác nhận mọi vấn đề về nguồn gốc artifact. Đối với dự án quan trọng, nên:
+HTTPS protects transport in transit, but does not by itself verify artifact provenance. For critical projects, you should:
 
-- Cố định repository hoặc mirror được phép truy cập.
-- Sử dụng phiên bản bất biến và hạn chế ghi đè artifact đã phát hành.
-- Kiểm tra checksum/chữ ký theo công cụ và chính sách có sẵn.
-- Kiểm tra giấy phép và cảnh báo bảo mật của phiên bản dependency.
-- Ghi lại nguồn download và danh sách phiên bản trong báo cáo build/SBOM khi cần.
-- Tránh để token ghi artifact xuất hiện trong job CI chỉ cần tải dependency.
+- Pin allowed repositories or mirrors.
+- Use immutable versions and restrict overwriting published artifacts.
+- Verify checksums/signatures using available tools and policies.
+- Audit licenses and security advisories for dependency versions.
+- Record download sources and version lists in build reports/SBOMs when needed.
+- Avoid exposing artifact-publishing tokens in CI jobs that only download dependencies.
 
-Không đưa tài khoản hoặc mật khẩu vào `ivysettings.xml` được commit. Nếu dùng kho riêng, cấp credential bằng cơ chế secret của CI và phương thức xác thực được Ivy/repository hỗ trợ, không in credential ra log Ant.
+Never commit accounts or passwords in `ivysettings.xml`. When using private repositories, provide credentials via CI secret mechanisms and authentication methods supported by Ivy/the repository, and never print credentials to Ant logs.
 
-## 7. Bước 5 — Tích hợp Ivy vào `build.xml`
+## 7. Step 5 — Integrate Ivy into `build.xml`
 
-### 7.1. Chuẩn bị Apache Ivy cho Ant
+### 7.1. Preparing Apache Ivy for Ant
 
-Ant và Ivy là hai thành phần khác nhau. Task `ivy:resolve`, `ivy:retrieve` không xuất hiện chỉ vì đã tạo file `ivy.xml`. Cần có Ivy JAR ở **classpath của Ant**.
+Ant and Ivy are separate components. Tasks like `ivy:resolve` and `ivy:retrieve` do not appear simply by creating `ivy.xml`. The Ivy JAR must be on **Ant's classpath**.
 
-Trong ví dụ dưới đây, giả định bạn đã lấy bản phát hành Apache Ivy được phê duyệt, kiểm tra nguồn/checksum và đặt JAR tại:
+The example below assumes you have obtained an approved Apache Ivy release, verified its source/checksum, and placed the JAR at:
 
 ```text
 tools/ivy/ivy-2.5.2.jar
 ```
 
-`2.5.2` là **phiên bản minh họa được ghim**; không có yêu cầu mọi dự án phải dùng đúng phiên bản này. Có thể cài Ivy thông qua image/agent thay vì lưu binary trong repository, miễn đường dẫn được định nghĩa rõ. Nếu môi trường đã cấp Ivy qua `ant -lib`, có thể điều chỉnh cách khai báo task cho phù hợp.
+`2.5.2` is a **pinned illustrative version**; there is no requirement that every project use this exact version. You can provision Ivy through an image/agent instead of storing the binary in the repository, provided the path is clearly defined. If the environment supplies Ivy via `ant -lib`, adjust task declarations accordingly.
 
-**Không nhúng lệnh tải Ivy không có checksum vào target `ci` rồi để mã build tự tải tool với quyền không giới hạn.** Bước chuẩn bị toolchain phải được CI quản lý hoặc có quy trình xác minh riêng.
+**Do not embed an unverified Ivy download without checksum checks into a `ci` target and let build code pull tools with unrestricted privileges.** Toolchain provisioning must be managed by CI or a dedicated verification process.
 
-### 7.2. Ví dụ `build.xml` hoàn chỉnh
+### 7.2. Complete `build.xml` Example
 
-Cấu trúc dự án sau chuyển đổi:
+Project structure after migration:
 
 ```text
 ant-deps-demo/
@@ -297,14 +297,14 @@ ant-deps-demo/
 ├── src/
 │   ├── main/java/example/App.java
 │   └── test/java/example/AppTest.java
-├── build/                  # Sinh trong lúc build
+├── build/                  # Generated during build
 │   ├── classes/
 │   ├── test-classes/
 │   └── deps/
-└── dist/                   # Sinh trong lúc build
+└── dist/                   # Generated during build
 ```
 
-Nội dung `build.xml`:
+Contents of `build.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -322,7 +322,7 @@ Nội dung `build.xml`:
     <property name="classes.test" location="${build.dir}/test-classes"/>
     <property name="dist.dir" location="dist"/>
 
-    <!-- Đăng ký Ivy task từ JAR đã chuẩn bị trước. -->
+    <!-- Register Ivy tasks from the pre-provisioned JAR. -->
     <path id="ivy.tool.classpath">
         <pathelement location="${ivy.jar}"/>
     </path>
@@ -331,7 +331,7 @@ Nội dung `build.xml`:
              resource="org/apache/ivy/ant/antlib.xml"
              classpathref="ivy.tool.classpath"/>
 
-    <!-- Fileset được sử dụng sau target resolve/retrieve. -->
+    <!-- Filesets used after the resolve/retrieve target runs. -->
     <path id="compile.classpath">
         <fileset dir="${deps.dir}/compile" includes="*.jar"/>
     </path>
@@ -380,7 +380,7 @@ Nội dung `build.xml`:
                classpathref="test.classpath"/>
     </target>
 
-    <!-- JUnitCore trả mã lỗi nếu có test thất bại. -->
+    <!-- JUnitCore returns a non-zero exit code if any test fails. -->
     <target name="test" depends="compile-test">
         <java classname="org.junit.runner.JUnitCore"
               fork="true"
@@ -394,7 +394,7 @@ Nội dung `build.xml`:
         </java>
     </target>
 
-    <!-- JAR ở đây chỉ đóng gói classes của ứng dụng. -->
+    <!-- The JAR here packages only application classes. -->
     <target name="dist" depends="test">
         <mkdir dir="${dist.dir}"/>
 
@@ -411,20 +411,20 @@ Nội dung `build.xml`:
 </project>
 ```
 
-Diễn giải:
+Explanation:
 
-1. `<taskdef>` đăng ký các task Ivy trước khi chúng được gọi.
-2. `resolve` đọc `ivysettings.xml` và `ivy.xml`, giải quyết các dependency của ba configuration.
-3. `ivy:retrieve` đưa các artifact đã resolve vào `build/deps/<configuration>/`. `sync="true"` giúp thư mục retrieve phản ánh tập artifact hiện tại; **chỉ dùng trong một thư mục output chuyên dụng** vì file không thuộc tập retrieve có thể bị xóa trong quá trình đồng bộ.
-4. `compile` dùng JAR từ `build/deps/compile`.
-5. `compile-test` và `test` dùng bộ `test` cùng classes chính.
-6. `dist` tạo `dist/app.jar` từ classes đã biên dịch. Artifact chính không bị trộn với bộ JAR test.
+1. `<taskdef>` registers Ivy tasks before they are invoked.
+2. `resolve` reads `ivysettings.xml` and `ivy.xml`, resolving dependencies across the three configurations.
+3. `ivy:retrieve` places resolved artifacts into `build/deps/<configuration>/`. `sync="true"` keeps the retrieved directory aligned with the current artifact set; **use it only on a dedicated output directory** because files not in the retrieved set may be deleted during synchronization.
+4. `compile` uses JARs from `build/deps/compile`.
+5. `compile-test` and `test` use the `test` set alongside main classes.
+6. `dist` creates `dist/app.jar` from compiled classes. The main artifact is not polluted with test JARs.
 
-Trong ví dụ này, lệnh `ant ci` chạy `clean`, sau đó `resolve`, compile, test và tạo JAR. `clean` xóa output riêng của build, **không xóa cache toàn cục của Ivy**, do đó lần chạy sau thường có thể tái sử dụng dependency cache phù hợp.
+In this example, `ant ci` runs `clean`, followed by `resolve`, compile, test, and JAR creation. `clean` removes project-specific build outputs **without clearing Ivy's global cache**, so subsequent runs can typically reuse eligible cached dependencies.
 
-Vì `<path>` chứa `<fileset>` được dùng sau khi target `resolve` hoàn tất, classpath sẽ tham chiếu đến tập JAR đã được retrieve. Nếu script đặc thù đánh giá classpath sớm trước khi retrieve, cần tổ chức lại target/định nghĩa path để tránh dùng thư mục chưa tồn tại.
+Because the `<path>` containing `<fileset>` is evaluated after `resolve` completes, the classpath references the retrieved JARs. If a custom script evaluates the classpath eagerly before retrieval, reorganize targets or path definitions to avoid referencing directories that do not yet exist.
 
-### 7.3. Hai file Java để chạy thử
+### 7.3. Two Java Files for Testing
 
 `src/main/java/example/App.java`:
 
@@ -466,11 +466,11 @@ public class AppTest {
 }
 ```
 
-Khi chạy, mã chính cần Commons Lang; test cần JUnit và bộ thư viện hỗ trợ JUnit. Phạm vi `test` đã kế thừa `runtime`, vì vậy classpath test còn chứa Commons Lang của ứng dụng.
+At runtime, main code requires Commons Lang; tests require JUnit and JUnit's supporting libraries. The `test` scope extends `runtime`, so the test classpath also includes the application's Commons Lang.
 
-### 7.4. Lệnh chạy và đầu ra dự kiến
+### 7.4. Run Commands and Expected Output
 
-Sau khi chuẩn bị JDK 17+, Ant và Ivy JAR:
+After preparing JDK 17+, Ant, and the Ivy JAR:
 
 ```bash
 java -version
@@ -478,7 +478,7 @@ ant -version
 ant -noinput -f build.xml ci
 ```
 
-Một lần chạy thành công sẽ có cấu trúc tương tự:
+A successful run produces a structure similar to:
 
 ```text
 build/
@@ -499,33 +499,33 @@ dist/
 └── app.jar
 ```
 
-Danh sách file minh họa cách Ivy dùng các configuration; đầu ra thực tế phụ thuộc metadata và resolver của phiên bản thư viện đã chọn. JUnitCore sẽ in kết quả test ra console; ví dụ chưa cấu hình báo cáo JUnit XML dành cho dashboard CI.
+This file list illustrates how Ivy populates configurations; actual outputs depend on the metadata and resolver of the chosen library versions. `JUnitCore` prints test results to the console; the example does not yet configure JUnit XML reporting for CI dashboards.
 
-Chạy ứng dụng sau khi build:
+Run the application after building:
 
 ```bash
-# Linux/macOS: dấu ':' phân tách phần tử classpath
+# Linux/macOS: ':' separates classpath entries
 java -cp "dist/app.jar:build/deps/runtime/*" example.App
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
-# Windows: dấu ';' phân tách phần tử classpath
+# Windows: ';' separates classpath entries
 java -cp "dist/app.jar;build/deps/runtime/*" example.App
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 Hello Ivy
 ```
 
-**Không mặc định rằng `java -jar dist/app.jar` sẽ chạy được.** Ví dụ đặt `Main-Class` nhưng không nhúng Commons Lang vào JAR và không khai báo Class-Path manifest trỏ tới thư viện. `-jar` không tự thêm thư mục `build/deps/runtime` vào classpath; đó là hai cách triển khai khác nhau.
+**Do not assume `java -jar dist/app.jar` will work.** The example sets `Main-Class`, but neither embeds Commons Lang into the JAR nor declares a `Class-Path` manifest entry pointing to the libraries. `-jar` does not automatically add `build/deps/runtime` to the classpath; those are two different deployment approaches.
 
-## 8. Phân biệt compile, runtime và test để tránh classpath bị pha trộn
+## 8. Separating Compile, Runtime, and Test to Prevent Classpath Mixing
 
-Khi quản lý JAR thủ công, nhiều dự án viết:
+When managing JARs manually, many projects write:
 
 ```xml
 <path id="all.classpath">
@@ -533,33 +533,33 @@ Khi quản lý JAR thủ công, nhiều dự án viết:
 </path>
 ```
 
-Cách này có thể che lỗi: mã production vô tình import thư viện chỉ được phép có ở test; hoặc test thành công nhờ JAR mà gói triển khai không mang theo.
+This hides bugs: production code can accidentally import test-only libraries, or tests can pass because of a JAR that the deployed package does not ship.
 
-Với Ivy:
+With Ivy:
 
-| Configuration của dự án | Thường chứa | Được dùng ở đâu |
+| Project Configuration | Typical Contents | Where Used |
 |---|---|---|
-| `compile` | API cần để biên dịch mã chính | `<javac>` cho `src/main/java` |
-| `runtime` | Tập cần khi chạy, trong ví dụ kế thừa `compile` | Lệnh `java`, script chạy hoặc gói triển khai |
-| `test` | Thư viện test và các phụ thuộc runtime cần cho test | `<javac>` test và test runner |
+| `compile` | APIs required to compile main code | `<javac>` for `src/main/java` |
+| `runtime` | Set needed at runtime; extends `compile` in the example | `java` command, run scripts, or deployment package |
+| `test` | Test libraries and runtime dependencies needed for tests | Test `<javac>` and test runner |
 
-Đây là **một mô hình đơn giản**. Ứng dụng thực tế có thể có dependency chỉ cần lúc chạy (`runtimeOnly`), dependency do app server cung cấp (`provided`), native libraries hoặc nhiều test suite. Trong Ivy cần định nghĩa configuration và mapping tương ứng; tên gọi không tự mang lại đúng semantics nếu mapping sai.
+This is **a simplified model**. Real applications may have runtime-only dependencies (`runtimeOnly`), app-server-provided dependencies (`provided`), native libraries, or multiple test suites. In Ivy, define corresponding configurations and mappings; configuration names alone do not enforce semantics if mappings are wrong.
 
-Nếu một thư viện vừa có mặt trong test vừa runtime nhưng chỉ được khai báo ở test, chương trình có thể chạy sai khi deploy. Việc chạy test dưới đúng classpath runtime nên là một phần của đánh giá migration.
+If a library is needed in both test and runtime yet is declared only in `test`, the program may fail after deployment. Testing under the actual runtime classpath should be part of migration verification.
 
-## 9. Phụ thuộc nội bộ hoặc JAR không có trên Maven Central
+## 9. Internal Dependencies or JARs Not on Maven Central
 
-Không phải mọi JAR thủ công đều có tọa độ công khai. Với `vendor-internal.jar`, có ba tình huống:
+Not every manual JAR has public coordinates. For `vendor-internal.jar`, three scenarios arise:
 
-### 9.1. Thư viện là sản phẩm của tổ chức
+### 9.1. Organization-Owned Library
 
-Nếu tổ chức sở hữu mã và quy trình phát hành, hãy publish artifact vào **Maven/Ivy repository nội bộ** với tọa độ và phiên bản rõ ràng, ví dụ minh họa:
+If your organization owns the code and release process, publish the artifact to an **internal Maven/Ivy repository** with explicit coordinates and version, for example:
 
 ```text
 com.example.internal:report-client:1.6.0
 ```
 
-Sau đó khai báo cùng cách như thư viện công khai:
+Then declare it the same way as public libraries:
 
 ```xml
 <dependency org="com.example.internal"
@@ -568,72 +568,72 @@ Sau đó khai báo cùng cách như thư viện công khai:
             conf="compile->default"/>
 ```
 
-Cần cấu hình resolver được phép đọc repository nội bộ và cơ chế xác thực tương ứng. Tọa độ trên chỉ là ví dụ; không nên tự gán phiên bản cho một JAR không biết nguồn gốc.
+Configure a resolver authorized to read the internal repository along with corresponding authentication. The coordinates above are illustrative; never invent a version for a JAR of unknown origin.
 
-### 9.2. Thư viện của nhà cung cấp chỉ có file JAR
+### 9.2. Vendor Library Provided Only as a JAR File
 
-Có thể làm việc với nhà cung cấp để lấy POM/metadata chính thức hoặc tạo **artifact có tọa độ trong kho nội bộ** kèm metadata được nhóm chịu trách nhiệm duyệt. Nếu JAR cần những JAR khác, metadata phải mô tả quan hệ đó thay vì mong mọi người tự chép thêm file.
+Work with the vendor to obtain an official POM/metadata, or create a **coordinate-backed artifact in the internal repository** accompanied by metadata reviewed by the responsible team. If that JAR requires other JARs, metadata must describe those relationships instead of expecting everyone to copy extra files manually.
 
-Khi repository nội bộ chỉ lưu một JAR mà không có metadata transitive, resolver không thể tự suy ra những dependency chưa được khai báo. Bởi vậy, bước kiểm kê ban đầu vẫn cần thiết.
+When an internal repository stores a bare JAR without transitive metadata, the resolver cannot infer undeclared dependencies. Therefore, the initial inventory remains essential.
 
-### 9.3. Chưa thể migrate toàn bộ
+### 9.3. Unable to Migrate Everything Yet
 
-Có thể tạm giữ một số JAR legacy ở thư mục **riêng**, ví dụ `lib/legacy/`, nhưng phải công bố rõ file nào còn thủ công và vì sao. Không nên trộn cả `lib/legacy/*.jar` lẫn JAR Ivy với cùng một artifact trong một classpath mơ hồ.
+You can temporarily retain certain legacy JARs in a **separate** folder, such as `lib/legacy/`, while explicitly documenting which files remain manual and why. Avoid mixing `lib/legacy/*.jar` and Ivy-managed JARs for the same artifact on an ambiguous classpath.
 
-Một chuyển đổi theo giai đoạn hợp lý:
+A sensible phased transition:
 
-1. Giữ một baseline chạy được trước thay đổi.
-2. Chuyển từng thư viện đã xác minh tọa độ sang Ivy.
-3. Xóa JAR thủ công tương ứng khỏi classpath, tránh bản kép.
-4. Chạy lại test và kiểm tra classpath runtime.
-5. Chỉ kết thúc migration khi đã biết cách quản lý mọi JAR còn lại.
+1. Keep a working baseline before making changes.
+2. Migrate libraries with verified coordinates to Ivy one group at a time.
+3. Remove the corresponding manual JARs from the classpath to prevent duplicates.
+4. Re-run tests and inspect the runtime classpath.
+5. Conclude migration only once every remaining JAR has a known management plan.
 
-Tốt hơn nên giữ một danh sách ngoại lệ có chủ sở hữu và thời điểm xử lý, thay vì để `lib/legacy/` trở thành nơi tích trữ không kiểm soát.
+It is far better to maintain an exception list with owners and target dates than to let `lib/legacy/` turn into an unmonitored dumping ground.
 
-## 10. Xung đột phiên bản và cách Ivy chọn dependency
+## 10. Version Conflicts and How Ivy Selects Dependencies
 
-Tình huống phổ biến:
+Common situation:
 
 ```text
-Ứng dụng
+Application
 ├── A:1.0
 │   └── shared-lib:2.0
 └── B:1.0
     └── shared-lib:3.0
 ```
 
-Nếu metadata của A và B đưa đến hai revision của `shared-lib`, Ivy cần áp dụng **conflict manager** để chọn hoặc phát hiện xung đột theo cấu hình. Kết quả cũng phụ thuộc resolver và metadata của các thư viện.
+If metadata for A and B leads to two revisions of `shared-lib`, Ivy applies a **conflict manager** to select or flag conflicts per configuration. Outcomes also depend on resolvers and library metadata.
 
-Không nên dựa vào việc một JAR tình cờ đứng trước trên classpath để giải quyết xung đột:
+Never rely on whichever JAR happens to appear first on the classpath to resolve conflicts:
 
-- Compile có thể lấy API phiên bản này, runtime lại nạp phiên bản khác.
-- Một method đổi signature có thể tạo `NoSuchMethodError`.
-- Class đã xóa hoặc đổi package có thể gây `NoClassDefFoundError` hoặc `ClassNotFoundException`.
-- Hai artifact khác nhau chứa cùng class có thể dẫn đến hành vi khác nhau theo classloader.
+- Compilation may see one API version while runtime loads another.
+- A changed method signature can throw `NoSuchMethodError`.
+- Removed or moved classes can cause `NoClassDefFoundError` or `ClassNotFoundException`.
+- Two different artifacts containing the same class can behave differently depending on the classloader.
 
-Khi gặp xung đột:
+When encountering a conflict:
 
-1. Xem dependency graph và phiên bản thực tế Ivy đã resolve.
-2. Xác định thư viện nào phụ thuộc vào revision cũ/mới.
-3. Kiểm tra tính tương thích của API và hành vi trên đúng ứng dụng.
-4. Nếu cần, khai báo dependency trực tiếp, exclusion hoặc conflict policy **có chủ đích**, rồi chạy test.
-5. Ghi chú lý do chọn revision vì một bản nâng cấp ở dependency khác có thể làm xung đột quay lại.
+1. Inspect the dependency graph and the actual revisions Ivy resolved.
+2. Identify which libraries depend on the older/newer revisions.
+3. Verify API and behavioral compatibility within the actual application.
+4. If needed, apply an **intentional** direct dependency, exclusion, or conflict policy, then run tests.
+5. Document why the revision was chosen, as upgrading another dependency later can reintroduce the conflict.
 
-Ivy hỗ trợ các cơ chế như conflict manager, override và exclusion. Tuy nhiên, mỗi cơ chế có phạm vi khác nhau; không nên thêm `<exclude>` một cách tùy tiện để làm build xanh khi runtime thật sự cần thư viện bị loại.
+Ivy supports conflict managers, overrides, and exclusions. Each mechanism has a different scope; do not sprinkle `<exclude>` arbitrarily just to make a build green when runtime actually requires the excluded library.
 
-## 11. Kiểm tra dependency graph sau migration
+## 11. Inspecting the Dependency Graph After Migration
 
-Sau khi resolve, người bảo trì cần biết **đã tải những gì** chứ không chỉ nhìn target Ant thành công.
+After resolving, maintainers must know **what was actually downloaded**, not just observe that the Ant target succeeded.
 
-Các nguồn quan sát:
+Observation sources:
 
-- Log của `ivy:resolve`: module được resolve, số artifact tải về, thay đổi/xung đột phiên bản.
-- Thư mục `build/deps/compile`, `runtime`, `test`: tập JAR có mặt trong từng configuration.
-- Báo cáo dependency bằng task `ivy:report` nếu dự án cấu hình dùng báo cáo Ivy.
-- Thông tin trong repository manager hoặc SBOM do công cụ bổ sung tạo.
-- Lệnh `jar tf` và kiểm tra classpath thực tế của chương trình khi cần xác định nội dung đóng gói.
+- `ivy:resolve` logs: resolved modules, downloaded artifacts, version changes/conflicts.
+- `build/deps/compile`, `runtime`, `test` folders: the set of JARs present per configuration.
+- Dependency reports via the `ivy:report` task if configured.
+- Data in a repository manager or SBOM generated by supplementary tools.
+- `jar tf` and inspecting the program's actual runtime classpath when verifying packaged contents.
 
-Ví dụ muốn Ivy tạo báo cáo có thể thêm target riêng (đặt trong cùng project đã đăng ký Ivy task):
+For example, to have Ivy generate reports, you can add a dedicated target (within the same project where Ivy tasks are registered):
 
 ```xml
 <target name="dependency-report" depends="resolve">
@@ -643,48 +643,48 @@ Ví dụ muốn Ivy tạo báo cáo có thể thêm target riêng (đặt trong 
 </target>
 ```
 
-Sau đó gọi:
+Then run:
 
 ```bash
 ant -noinput dependency-report
 ```
 
-Báo cáo giúp xem những dependency nào được kéo vào, nhưng **không thay thế việc chạy test và xác minh cách đóng gói runtime**.
+Reports show which dependencies were pulled in, but **do not replace running tests and verifying runtime packaging**.
 
-### 11.1. So sánh trước và sau theo hành vi, không chỉ theo số JAR
+### 11.1. Comparing Before and After by Behavior, Not Just JAR Count
 
-Danh sách JAR mới có thể khác danh sách cũ: transitive dependency có thể xuất hiện thêm, trùng lặp có thể biến mất, tên JAR có thể mang phiên bản rõ ràng hơn.
+The new JAR list may differ from the old one: additional transitive dependencies may appear, duplicates may vanish, and JAR filenames may include explicit versions.
 
-Điều cần xác minh qua test và quan sát chạy thực tế:
+Things to verify via tests and runtime observation:
 
-- Biên dịch lại từ đầu có thành công không?
-- Unit test và integration test cũ có giữ nguyên kết quả không?
-- Ứng dụng có chạy bằng đúng classpath runtime không?
-- Kịch bản dùng reflection, plugin, JDBC driver, logging binding hoặc `ServiceLoader` có còn hoạt động không?
-- Gói triển khai có chứa hoặc đi kèm dependency runtime cần thiết không?
-- Có lỗi classpath trùng, thiếu class hoặc xung đột phiên bản không?
+- Does a clean build from scratch succeed?
+- Do existing unit and integration tests preserve their results?
+- Does the application start and run using the exact runtime classpath?
+- Do scenarios relying on reflection, plugins, JDBC drivers, logging bindings, or `ServiceLoader` still work?
+- Does the deployment package include or ship with required runtime dependencies?
+- Are there duplicate classpath entries, missing classes, or version conflicts?
 
-Với hệ thống có giao diện API công khai, cũng nên kiểm tra các thay đổi ABI có thể gây lỗi chỉ khi chạy tích hợp với module khác.
+For systems exposing public APIs, also check for ABI changes that might break only when integrated with downstream modules.
 
-## 12. Làm gì với artifact đầu ra sau khi không còn `lib/` thủ công?
+## 12. Handling Output Artifacts After Removing Manual `lib/`
 
-Ant tạo JAR từ classes của ứng dụng:
+Ant builds the JAR from application classes:
 
 ```xml
 <jar destfile="dist/app.jar" basedir="build/classes"/>
 ```
 
-Điều này **không tự nhúng dependency JAR** vào `app.jar`. Đó là lựa chọn đóng gói độc lập với việc dùng Ivy.
+This **does not embed dependency JARs** into `app.jar`. Packaging strategy is an independent choice from using Ivy.
 
-Có ba chiến lược thường gặp:
+Three common strategies:
 
-| Chiến lược | Kết quả | Khi phù hợp |
+| Strategy | Output | When Suitable |
 |---|---|---|
-| **JAR thường + thư mục `lib/` runtime** | `app.jar` bên cạnh những JAR cần chạy | Script khởi động kiểm soát classpath |
-| **Fat/Uber JAR** | Một artifact gồm classes/dependency được xử lý đóng gói | Cần cơ chế merge resource, service descriptor, license và manifest phù hợp |
-| **Triển khai vào container/server có classpath riêng** | App và dependency được lắp ghép ở môi trường chạy | Server quản lý lớp dependency hoặc image đóng gói theo từng layer |
+| **Plain JAR + runtime `lib/` folder** | `app.jar` alongside required runtime JARs | Startup scripts control the classpath |
+| **Fat/Uber JAR** | Single artifact containing merged classes/dependencies | Requires proper merging of resources, service descriptors, licenses, and manifest |
+| **Deploying to a container/server with its own classpath** | App and dependencies assembled in the runtime environment | Server manages dependency layers or container images package layer by layer |
 
-Ví dụ tạo gói phân phối có dependencies runtime bên cạnh ứng dụng:
+Example creating a distribution bundle with runtime dependencies alongside the application:
 
 ```xml
 <target name="bundle" depends="dist">
@@ -700,48 +700,48 @@ Ví dụ tạo gói phân phối có dependencies runtime bên cạnh ứng dụ
 </target>
 ```
 
-Đây là **một target thêm vào project minh họa**, chạy sau `dist`, không được hiểu là làm JAR thành executable qua `java -jar`. Để chạy bằng classpath, cần script khởi động tương ứng:
+This is **an additional target for the illustrative project**, running after `dist`, and should not be mistaken for making the JAR executable via `java -jar`. To launch via classpath, use a matching startup command:
 
 ```bash
 java -cp "dist/bundle/app.jar:dist/bundle/lib/*" example.App
 ```
 
-Trên Windows đổi dấu `:` giữa các phần tử classpath thành `;`.
+On Windows, change `:` between classpath entries to `;`.
 
-Nếu cần `java -jar`, manifest phải cung cấp `Class-Path` phù hợp với cấu trúc phát hành hoặc dự án phải chọn cách đóng gói khác. Không nên ép mọi JAR vào một file duy nhất bằng cách giải nén/ghép thẳng mà chưa xử lý các trùng lặp metadata, chữ ký JAR và resource đặc biệt.
+If `java -jar` is required, the manifest must specify a `Class-Path` matching the distribution layout, or the project must adopt another packaging method. Do not merge every JAR into one file by naively unpacking and repacking without handling duplicate metadata, JAR signatures, and special resources.
 
-## 13. Cache, offline và quyền mạng trong CI
+## 13. Cache, Offline Builds, and Network Permissions in CI
 
-Khi dùng Ivy, build có thêm bước tải dependency. Điều này có tác động trực tiếp đến CI/CD.
+Using Ivy introduces a dependency-download step, which directly affects CI/CD.
 
-### 13.1. Cache Ivy dùng để tăng tốc
+### 13.1. Using Ivy Cache for Speed
 
-Ivy thường lưu artifact/metadata trong vùng cache của người dùng hoặc đường dẫn cache được cấu hình. Một runner có cache phù hợp sẽ hạn chế tải lặp.
+Ivy typically stores artifacts/metadata in a user cache or configured cache path. A properly cached runner reduces repeated downloads.
 
-**Cache không phải bằng chứng rằng dependency đã được kiểm tra an toàn.** Một cache được ghi bởi job không tin cậy có thể chứa file sai, và dùng chung cache giữa nhiều nhánh có thể làm khó điều tra.
+**A cache is not proof that dependencies were safely vetted.** A cache written by an untrusted job can contain wrong files, and sharing caches across branches can complicate debugging.
 
-Các nguyên tắc:
+Principles:
 
-- Khóa phiên bản trực tiếp, quản lý metadata và repository.
-- Tách vùng cache tin cậy với cache từ PR không đáng tin cậy khi cần.
-- Không ghi secret vào cache.
-- Có cách dựng lại cache từ repository được phép và kiểm tra checksum.
-- Không lưu `build/deps` như một thư mục nguồn sự thật không có metadata; đó là sản phẩm retrieve có thể tái tạo.
+- Pin direct versions and manage metadata and repositories.
+- Separate trusted caches from untrusted PR caches when necessary.
+- Never write secrets into caches.
+- Maintain a way to rebuild caches from authorized repositories with checksum verification.
+- Do not treat `build/deps` as a metadata-free source of truth; it is a reproducible retrieve output.
 
-### 13.2. Build offline sau khi chuẩn bị dependency
+### 13.2. Offline Builds After Provisioning Dependencies
 
-Nếu CI muốn chạy compile/test khi không có internet, hãy thiết kế rõ hai giai đoạn:
+If CI needs to compile and test without internet access, design two distinct stages:
 
-1. Một giai đoạn tin cậy resolve và chuẩn bị đúng dependency đã duyệt.
-2. Giai đoạn build/test sử dụng tập dependency được cấp và bị hạn chế mạng bằng cơ chế của runner/container.
+1. A trusted stage resolves and prepares the approved dependencies.
+2. The build/test stage uses the supplied dependency set while network access is restricted by runner/container controls.
 
-Không đủ chỉ truyền một property `-Doffline=true` cho Ant trừ khi tất cả task cần thiết tuân thủ property đó; bản thân Ant/Ivy có quy tắc resolve riêng. Với môi trường cần offline hoàn toàn, phải bảo đảm cache/repository cục bộ đã có đầy đủ artifact và metadata.
+Passing `-Doffline=true` to Ant is insufficient unless all relevant tasks honor that property; Ant/Ivy have their own resolution settings. For fully offline environments, ensure the local cache/repository already holds all required artifacts and metadata.
 
-Nếu yêu cầu bảo đảm byte-identical build, cần cố định cả phiên bản JDK, Ant, Ivy, tool phụ trợ và xử lý timestamp của JAR/ZIP, chứ không chỉ dependency.
+If byte-identical builds are required, pin JDK, Ant, Ivy, auxiliary tool versions, and handle JAR/ZIP timestamps—not just dependencies.
 
-### 13.3. Jenkins hoặc GitHub Actions gọi lại cùng target
+### 13.3. Jenkins or GitHub Actions Invoking the Same Target
 
-Một pipeline Jenkins tối giản, với agent đã có JDK/Ant/Ivy chuẩn bị sẵn:
+A minimal Jenkins pipeline with an agent pre-configured with JDK/Ant/Ivy:
 
 ```groovy
 pipeline {
@@ -766,7 +766,7 @@ pipeline {
 }
 ```
 
-Một đoạn workflow GitHub Actions tương đương, giả định **Ivy JAR đã được kiểm soát và có đúng tại đường dẫn trong `build.xml`**:
+An equivalent GitHub Actions workflow, assuming **the Ivy JAR is controlled and present at the path expected in `build.xml`**:
 
 ```yaml
 name: Ant + Ivy CI
@@ -804,115 +804,114 @@ jobs:
           if-no-files-found: error
 ```
 
-Trong môi trường thật, việc cung cấp `tools/ivy/ivy-2.5.2.jar` cần được thực hiện bằng nguồn tin cậy (repository đã duyệt, image chuẩn hoặc bước bootstrap có kiểm tra checksum). Nếu chọn cách không lưu binary tool trong Git, hãy sửa đường dẫn trong `build.xml` hoặc cấu hình classpath task tương ứng.
+In a real environment, provisioning `tools/ivy/ivy-2.5.2.jar` should come from a trusted source (approved repository, standard image, or checksum-verified bootstrap step). If you choose not to store tool binaries in Git, adjust the path in `build.xml` or task classpath configuration accordingly.
 
-CI từ pull request không tin cậy nên chỉ được quyền đọc source/dependency cần thiết, tránh cấp token publish cho target resolve/build. Việc publish artifact cần một job có điều kiện và credential riêng.
+CI triggered by untrusted pull requests should receive only read permissions needed for sources/dependencies; avoid exposing publish tokens to resolve/build targets. Artifact publishing belongs in a separate job with dedicated conditions and credentials.
 
-## 14. Bước 6 — Dọn bỏ JAR thủ công mà không làm mất dữ liệu quan trọng
+## 14. Step 6 — Cleaning Up Manual JARs Without Losing Important Data
 
-Sau khi dependency đã được chuyển và kiểm chứng ở môi trường build, mới dọn những file được thay thế.
+Only remove replaced files after dependencies have been migrated and verified in the build environment.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. Đưa `ivy.xml` và `ivysettings.xml` vào version control.
-2. Chuẩn bị và công bố cách lấy Ivy tool JAR đúng phiên bản.
-3. Thay `legacy.classpath` trong `build.xml` bằng những classpath được Ivy retrieve.
-4. Kiểm tra compile, test, package và chạy runtime classpath từ đầu.
-5. Xác định file `lib/` nào đã được thay thế hoàn toàn, file nào còn ngoại lệ vì chưa có tọa độ.
-6. Gỡ bỏ những JAR trùng lặp khỏi classpath và repository theo quy trình review của nhóm.
-7. Cập nhật tài liệu build, cách chạy local/CI, cấu hình IDE nếu trước đây trỏ trực tiếp tới `lib/`.
-8. Cấu hình ignore cho output được sinh như `build/`, `dist/` và thư mục retrieve; cân nhắc chính sách riêng cho binary bootstrap hoặc artifact nội bộ được quản lý.
+1. Commit `ivy.xml` and `ivysettings.xml` to version control.
+2. Provision and document how to obtain the exact Ivy tool JAR version.
+3. Replace `legacy.classpath` in `build.xml` with classpaths retrieved by Ivy.
+4. Verify compilation, tests, packaging, and runtime classpath execution from scratch.
+5. Identify which `lib/` files are fully replaced and which remain exceptions lacking coordinates.
+6. Remove duplicated JARs from classpaths and the repository per team review procedures.
+7. Update build docs, local/CI instructions, and IDE settings if they previously pointed directly at `lib/`.
+8. Configure ignores for generated outputs like `build/`, `dist/`, and retrieve folders; establish explicit policies for bootstrap binaries or managed internal artifacts.
 
-Một `.gitignore` minh họa:
+Illustrative `.gitignore`:
 
 ```gitignore
 /build/
 /dist/
 ```
 
-Nếu dự án còn `lib/legacy/`, cần chính sách riêng thay vì ignore toàn bộ `lib/` rồi vô tình loại những binary vẫn là input bắt buộc. Không xóa artifact nội bộ chỉ vì đã xóa đường dẫn tương ứng khỏi `<fileset>`.
+If the project retains `lib/legacy/`, define a specific policy instead of ignoring all of `lib/` and accidentally excluding binaries that are still required inputs. Do not delete internal artifacts merely because their paths were removed from a `<fileset>`.
 
-### 14.1. Không dùng hai nguồn dependency song song lâu dài
+### 14.1. Do Not Keep Two Dependency Sources Running Side by Side Long-Term
 
-Một sai lầm thường gặp trong quá trình chuyển đổi là giữ cả:
+A common migration mistake is keeping both:
 
 ```xml
 <fileset dir="lib" includes="**/*.jar"/>
 <fileset dir="build/deps/runtime" includes="**/*.jar"/>
 ```
 
-Nếu cùng một thư viện có hai version ở hai nơi, kết quả phụ thuộc thứ tự classpath, classloader và cách Java load class. Điều này có thể che giấu lỗi trong nhiều tháng.
+If the same library exists in two versions across both locations, behavior depends on classpath order, classloaders, and Java class-loading quirks. That can mask bugs for months.
 
-Tạm giữ `lib/legacy` cho dependency không thể resolve là hợp lý nếu danh sách được ghi rõ; nhưng **mỗi artifact chỉ nên có một chủ sở hữu và một nguồn version được công bố**.
+Keeping `lib/legacy` temporarily for unresolvable dependencies is reasonable if the list is explicitly documented; however, **every artifact should have a single owner and a single declared version source**.
 
-## 15. Các lỗi thường gặp khi chuyển từ JAR thủ công sang Ivy
+## 15. Common Errors When Migrating from Manual JARs to Ivy
 
-| Biểu hiện | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `Problem: failed to create task or type ivy:resolve` | Ivy task chưa được đăng ký hoặc Ivy JAR không nằm trong classpath task | Kiểm tra JAR path, `<taskdef>` và antlib URI |
-| `module not found` | Sai tọa độ, version hoặc resolver | Đối chiếu `org/name/rev`, `ivysettings.xml`, quyền truy cập kho |
-| Lỗi TLS/proxy khi resolve | CI không truy cập repository hoặc thiếu CA/proxy | Cấu hình đúng mạng/CA và kho được phép; không vô hiệu hóa kiểm tra TLS |
-| `ClassNotFoundException` khi chạy | Runtime classpath thiếu JAR | Resolve/retrieve configuration `runtime` và đóng gói/khởi chạy với bộ JAR đó |
-| `NoSuchMethodError` | Xung đột version hoặc phiên bản runtime khác compile | Xem graph và classpath thực tế; thống nhất version tương thích |
-| Compile OK, test lỗi thiếu JUnit/Hamcrest | Mapping `test` sai hoặc dependency test bị bỏ | Kiểm tra `conf`, quan hệ `extends` và artifact retrieve |
-| Một JAR có trong cả `lib/` và Ivy retrieve | Hai nguồn dependency trùng nhau | Loại khỏi một classpath, chỉ giữ phiên bản đã duyệt |
-| `ivy:retrieve sync` xóa file không mong muốn | Dùng chung thư mục đích với file do người khác quản lý | Retrieve vào thư mục output chuyên dụng |
-| Chỉ fail trên CI | JDK, Ant, Ivy, repository hoặc credential khác local | In tool version, so sánh settings/metadata và nguồn artifact |
-| Lần build sau tải khác dù source không đổi | Revision động, metadata thay đổi hoặc repository cho ghi đè | Dùng version cụ thể, repo bất biến, checksum và policy pin |
-| `java -jar` lỗi thiếu commons-lang3 | Manifest `Main-Class` không tự khai báo dependency | Dùng classpath runtime hoặc định nghĩa gói triển khai phù hợp |
-| Test pass nhưng sản phẩm thiếu thư viện khi deploy | Test dùng classpath rộng hơn runtime hoặc không đóng gói dependency runtime | Chạy thử đúng gói phát hành và runtime classpath |
+| `Problem: failed to create task or type ivy:resolve` | Ivy tasks not registered or Ivy JAR missing from task classpath | Verify JAR path, `<taskdef>`, and antlib URI |
+| `module not found` | Wrong coordinates, version, or resolver | Check `org/name/rev`, `ivysettings.xml`, and repository access |
+| TLS/proxy error during resolve | CI cannot reach repository or lacks CA/proxy settings | Configure network/CA and approved repos properly; do not disable TLS checks |
+| `ClassNotFoundException` at runtime | Runtime classpath missing JARs | Resolve/retrieve `runtime` configuration and package/launch with those JARs |
+| `NoSuchMethodError` | Version conflict or runtime version differs from compile | Inspect graph and actual classpath; align on compatible version |
+| Compile succeeds, tests fail missing JUnit/Hamcrest | Wrong `test` mapping or excluded test dependencies | Verify `conf`, `extends` relationships, and retrieved artifacts |
+| Same JAR exists in both `lib/` and Ivy retrieve | Duplicate dependency sources | Remove from one classpath, keeping only the approved version |
+| `ivy:retrieve sync` deletes unexpected files | Destination directory shared with externally managed files | Retrieve into a dedicated output directory |
+| Fails only on CI | Different JDK, Ant, Ivy, repository, or credentials vs. local | Print tool versions, compare settings/metadata and artifact sources |
+| Later build downloads different files without source changes | Dynamic revisions, changed metadata, or mutable repository overwrites | Use specific versions, immutable repos, checksums, and pinning policies |
+| `java -jar` fails missing commons-lang3 | `Main-Class` manifest does not declare external dependencies | Use runtime classpath or configure an appropriate deployment package |
+| Tests pass, yet deployed artifact lacks libraries | Tests use a broader classpath than runtime or runtime dependencies are not packaged | Test against the actual release package and runtime classpath |
 
-### 15.1. Khi tìm lỗi resolve, kiểm tra theo thứ tự
+### 15.1. Troubleshooting Resolve Errors in Order
 
-1. **Tool:** Ant có tìm thấy đúng Ivy JAR và đăng ký antlib không?
-2. **Metadata:** `ivy.xml` có khai báo đúng `org/name/rev` và configuration không?
-3. **Repository:** `ivysettings.xml` đang trỏ tới kho nào? Có cần xác thực không?
-4. **Network:** runner có kết nối và tin cậy chứng chỉ của repository không?
-5. **Transitive:** những artifact gián tiếp nào đã được chọn, có conflict hoặc exclusion không?
-6. **Classpath:** task compile/test/runtime có đang dùng đúng thư mục đã retrieve không?
-7. **Packaging:** file phát hành và cơ chế khởi chạy có gồm đủ runtime dependency không?
+1. **Tool:** Does Ant locate the exact Ivy JAR and register the antlib?
+2. **Metadata:** Does `ivy.xml` declare the right `org/name/rev` and configurations?
+3. **Repository:** Where does `ivysettings.xml` point? Is authentication required?
+4. **Network:** Can the runner connect to and trust the repository's certificate?
+5. **Transitive:** Which transitive artifacts were selected; are there conflicts or exclusions?
+6. **Classpath:** Do compile/test/runtime tasks point to the right retrieved directories?
+7. **Packaging:** Do the release artifact and launch mechanism include all runtime dependencies?
 
-Lệnh `ant -verbose` hữu ích để chẩn đoán một lần khi cần. Tránh in secret hoặc toàn bộ biến môi trường vào log CI, đặc biệt khi repository nội bộ dùng token.
+`ant -verbose` is useful for one-off diagnostics when needed. Avoid printing secrets or all environment variables into CI logs, especially when private repositories use tokens.
 
-## 16. Bài thực hành chuyển đổi từng bước
+## 16. Step-by-Step Migration Exercise
 
-Hãy thử trên một dự án Ant nhỏ trước khi áp dụng vào ứng dụng doanh nghiệp lớn.
+Practice on a small Ant project before applying changes to a large enterprise application.
 
-**Giai đoạn A — Mô hình cũ**
+**Phase A — Legacy Model**
 
-1. Tạo mã `App.java` sử dụng `StringUtils` của Commons Lang.
-2. Chạy bằng JAR chép thủ công trong `lib/`, với `<fileset dir="lib" ...>` như phần đầu bài.
-3. Ghi lại tên, SHA-256, nguồn và version của các JAR đang dùng.
+1. Create `App.java` using Commons Lang's `StringUtils`.
+2. Run using manually copied JARs in `lib/`, with `<fileset dir="lib" ...>` as shown at the beginning.
+3. Record filenames, SHA-256 hashes, origins, and versions of the JARs in use.
 
-**Giai đoạn B — Chuyển sang phiên bản có metadata**
+**Phase B — Move to Versioned Metadata**
 
-4. Tạo `ivy.xml` với Commons Lang `3.14.0` và JUnit `4.13.2`.
-5. Tạo `ivysettings.xml` cho repository đã xác định.
-6. Chuẩn bị đúng Apache Ivy JAR và cập nhật `build.xml` theo phần 7.
-7. Chạy `ant -noinput ci` và quan sát các JAR nằm trong `build/deps/compile`, `runtime`, `test`.
+4. Create `ivy.xml` with Commons Lang `3.14.0` and JUnit `4.13.2`.
+5. Create `ivysettings.xml` pointing to the designated repository.
+6. Provision the exact Apache Ivy JAR and update `build.xml` per Section 7.
+7. Run `ant -noinput ci` and inspect the JARs under `build/deps/compile`, `runtime`, and `test`.
 
-**Giai đoạn C — Kiểm chứng và vận hành**
+**Phase C — Verify and Operate**
 
-8. Chạy test, sau đó chạy ứng dụng với runtime classpath.
-9. Giữ lại đúng các ngoại lệ chưa migrate; tránh đưa một artifact vào classpath hai lần.
-10. Chạy lại trên môi trường CI sạch với cùng toolchain và repository.
-11. Thay đổi **một** version bằng commit thử nghiệm, xem dependency graph, kết quả test và artifact thay đổi ra sao.
-12. Khi kết quả đạt yêu cầu, cập nhật hướng dẫn dự án: cách bootstrap Ivy, cách resolve, cách build/test và cách phát hành.
+8. Run tests, then run the application using the runtime classpath.
+9. Retain only unmigrated exceptions explicitly; never place the same artifact on a classpath twice.
+10. Re-run in a clean CI environment with the same toolchain and repository.
+11. Change **one** version in a test commit and observe how the dependency graph, test results, and artifacts change.
+12. Once verified, update project docs: how to bootstrap Ivy, resolve, build/test, and release.
 
-Các câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Nếu xóa thư mục `build/deps`, cấu hình còn đủ thông tin để lấy lại JAR không?
-- Nếu một dependency cần JAR gián tiếp, metadata nào đang quyết định việc tải nó?
-- Vì sao `junit` không nên nằm trong runtime classpath của ứng dụng thông thường?
-- Nếu `vendor-internal.jar` không có tọa độ, cần thu thập thông tin gì trước khi di chuyển?
-- Vì sao `Main-Class` trong manifest chưa đủ để `java -jar` chạy ứng dụng có thư viện ngoài?
-- Khi một dependency transitive đổi version, bằng chứng nào giúp nhóm phát hiện?
+- If you delete `build/deps`, does the configuration retain enough information to re-fetch the JARs?
+- When a dependency requires a transitive JAR, which metadata governs downloading it?
+- Why should `junit` not appear on a typical application's runtime classpath?
+- If `vendor-internal.jar` lacks coordinates, what information must be collected before migrating?
+- Why is `Main-Class` in the manifest insufficient for `java -jar` to run an app with external libraries?
+- When a transitive dependency changes version, what evidence helps the team detect it?
 
-## 17. Kết luận
+## 17. Conclusion
 
-Chuyển **quản lý JAR thủ công** sang **dependency có phiên bản** là thay đổi về nguồn dữ liệu của build: từ tập file trong `lib/` sang cấu hình tọa độ, revision, resolver và configuration được review cùng mã nguồn.
+Migrating from **manual JAR management** to **versioned dependencies** changes the build's source of truth: from files sitting in `lib/` to reviewed coordinates, revisions, resolvers, and configurations versioned alongside source code.
 
-Với dự án vẫn dùng Apache Ant, **Apache Ivy** cung cấp cách chuyển đổi từng bước: `ivy.xml` khai báo dependency, `ivysettings.xml` khai báo kho, còn `build.xml` gọi `ivy:resolve`/`ivy:retrieve` để tạo classpath cho compile, test và runtime. Sau khi chuyển đổi, kiểm tra lại toàn bộ đường chạy, đóng gói và CI; quản lý cả dependency gián tiếp, artifact nội bộ và xung đột phiên bản.
+For projects staying on Apache Ant, **Apache Ivy** enables an incremental migration: `ivy.xml` declares dependencies, `ivysettings.xml` defines repositories, and `build.xml` invokes `ivy:resolve`/`ivy:retrieve` to construct classpaths for compile, test, and runtime. After migrating, verify every execution path, packaging layout, and CI job, while actively managing transitive dependencies, internal artifacts, and version conflicts.
 
-Kết quả mong muốn không chỉ là **không còn các JAR bị chép tay**. Một dự án được chuyển đổi tốt phải giúp người bảo trì biết *ứng dụng đang dùng thư viện nào, vì sao dùng, version đến từ đâu, và cách dựng lại môi trường đó một cách có kiểm soát*.
-
+The desired outcome is not merely **having no hand-copied JARs**. A well-migrated project lets maintainers know *which libraries the app uses, why it uses them, where each version comes from, and how to reconstruct that environment under control*.

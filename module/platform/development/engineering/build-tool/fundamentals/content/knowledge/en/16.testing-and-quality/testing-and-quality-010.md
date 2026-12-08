@@ -1,83 +1,83 @@
-# Lưu báo cáo để kiểm chứng và chẩn đoán sau khi build
+# Storing Reports for Post-Build Verification and Diagnostics
 
-Một lần build không chỉ tạo ra file JAR hoặc WAR. Quá trình build còn tạo ra bằng chứng cho biết mã nguồn đã được biên dịch và kiểm thử như thế nào: test nào đã chạy, test nào thất bại, lỗi xảy ra ở đâu, độ bao phủ mã nguồn ra sao và công cụ phân tích chất lượng đã phát hiện vấn đề gì.
+A build does more than produce a JAR or WAR file. It also generates evidence showing how source code was compiled and tested: which tests ran, which failed, where errors occurred, what code coverage looks like, and which issues quality tools found.
 
-Những bằng chứng đó thường được lưu thành báo cáo HTML, XML, log và các artifact chẩn đoán. Nếu chỉ xem vài dòng cuối trong terminal rồi bỏ toàn bộ thư mục báo cáo, nhóm sẽ khó điều tra lỗi xuất hiện trên CI, khó so sánh giữa các lần build và khó chứng minh một thay đổi đã được kiểm thử.
+This evidence is commonly stored as HTML reports, XML files, logs, and diagnostic artifacts. If you inspect only the last few terminal lines and discard the entire report directory, the team will struggle to diagnose CI failures, compare builds over time, and prove a change was verified.
 
-Lưu báo cáo có nghĩa là cấu hình build tool tạo đầu ra có thể kiểm tra, biết chính xác chúng nằm ở đâu, giữ lại chúng sau khi build kết thúc và cung cấp chúng cho người cần phân tích. Một quy trình tốt vẫn lưu được báo cáo khi test thất bại, bởi chính lúc đó báo cáo thường có giá trị nhất.
+Storing reports means configuring the build tool to produce inspectable outputs, knowing exactly where they reside, preserving them after the build completes, and making them accessible to anyone who needs to analyze them. A sound workflow still saves reports when tests fail, because that is usually when reports are most valuable.
 
-## 1. Báo cáo build là gì?
+## 1. What Is a Build Report?
 
-Báo cáo build (*build report*) là đầu ra có cấu trúc mô tả kết quả của một hoặc nhiều bước trong quá trình build. Tùy công cụ và plugin, báo cáo có thể chứa:
+A **build report** is structured output describing the results of one or more steps in a build. Depending on the tools and plugins, reports can contain:
 
-- Danh sách test suite, test case và trạng thái pass/fail/skip.
-- Thông báo lỗi, stack trace, thời gian chạy và output của test.
-- Kết quả đo độ bao phủ mã nguồn.
-- Cảnh báo hoặc lỗi từ công cụ phân tích tĩnh.
-- Thống kê biên dịch, kiểm tra dependency hoặc đóng gói.
-- Thông tin về task, thời gian thực thi và môi trường build.
+- Lists of test suites, test cases, and pass/fail/skip statuses.
+- Error messages, stack traces, execution durations, and test output.
+- Code coverage measurements.
+- Warnings or errors from static analysis tools.
+- Statistics on compilation, dependency checks, or packaging.
+- Task details, execution timings, and build environment metadata.
 
-Các định dạng phổ biến:
+Common formats:
 
-| Định dạng | Mục đích | Đặc điểm |
+| Format | Purpose | Characteristics |
 |---|---|---|
-| HTML | Người phát triển đọc trong trình duyệt | Có thể trình bày tổng quan, liên kết đến test và chi tiết lỗi |
-| XML | CI hoặc công cụ khác xử lý tự động | Có cấu trúc ổn định hơn để nhập kết quả test và thống kê |
-| JSON | Tích hợp với công cụ hoặc dashboard | Phù hợp khi plugin cung cấp schema JSON rõ ràng |
-| TXT/log | Đọc nhanh và điều tra | Thường chứa thông điệp, stack trace hoặc output theo dòng |
-| CSV | Phân tích dữ liệu dạng bảng | Hữu ích cho số liệu hoặc danh sách có cấu trúc nếu plugin hỗ trợ |
+| HTML | Human reading in a browser | Presents summaries, test links, and failure details |
+| XML | Automated processing by CI or other tools | More stable structure for ingesting test results and statistics |
+| JSON | Integration with tools or dashboards | Suitable when a plugin provides a clear JSON schema |
+| TXT/log | Quick reading and investigation | Often holds messages, stack traces, or line-by-line output |
+| CSV | Tabular data analysis | Useful for metrics or structured lists when supported by plugins |
 
-Không phải mọi plugin đều tạo tất cả định dạng. Hãy xem tài liệu plugin và cấu hình report tương ứng.
+Not every plugin generates every format. Consult plugin documentation and report settings.
 
-## 2. Phân biệt báo cáo, log và artifact build
+## 2. Distinguishing Reports, Logs, and Build Artifacts
 
-Ba loại đầu ra này có liên quan nhưng phục vụ những mục đích khác nhau.
+These three outputs are related, yet serve different purposes.
 
-**Báo cáo** tóm tắt kết quả theo một cấu trúc dễ đọc hoặc dễ nhập vào hệ thống khác. Ví dụ, báo cáo test cho biết 120 test thành công, 2 test thất bại và 1 test bị bỏ qua.
+**Reports** summarize results in a structure easy to read or ingest into other systems. For example, a test report shows 120 tests passed, 2 failed, and 1 skipped.
 
-**Log** ghi lại diễn biến thực thi. Log có thể chứa lệnh, thông tin task, thông báo compiler, stack trace, output do chương trình in ra và thông tin môi trường. Log thường cần thiết khi báo cáo chỉ cho biết test thất bại nhưng không giải thích nguyên nhân đầy đủ.
+**Logs** record the execution narrative. Logs can contain commands, task metadata, compiler messages, stack traces, stdout output, and environment details. Logs are often needed when a report indicates a failure without fully explaining why.
 
-**Artifact build** là sản phẩm hoặc tệp được tạo ra để phân phối, triển khai hay sử dụng ở bước sau, ví dụ JAR, WAR, Docker image hoặc gói cài đặt. Báo cáo test không thay thế artifact ứng dụng và artifact ứng dụng cũng không thay thế báo cáo test.
+**Build artifacts** are deliverables or files produced for distribution, deployment, or downstream stages—such as JARs, WARs, Docker images, or installers. Test reports do not substitute for application artifacts, and application artifacts do not substitute for test reports.
 
-| Đầu ra | Câu hỏi được trả lời | Ví dụ |
+| Output | Question Answered | Example |
 |---|---|---|
-| Test report | Test nào đã chạy và kết quả ra sao? | HTML, JUnit XML |
-| Coverage report | Những dòng hoặc nhánh mã nào được thực thi? | JaCoCo HTML/XML |
-| Static analysis report | Quy tắc chất lượng nào bị vi phạm? | Checkstyle, PMD, SpotBugs report |
-| Build log | Task nào chạy, lệnh nào thất bại và stack trace là gì? | Log Gradle/Maven |
-| Build artifact | Sản phẩm nào được tạo để phân phối? | `application.jar` |
+| Test report | Which tests ran and what were the outcomes? | HTML, JUnit XML |
+| Coverage report | Which lines or branches were executed? | JaCoCo HTML/XML |
+| Static analysis report | Which quality rules were violated? | Checkstyle, PMD, SpotBugs reports |
+| Build log | Which tasks ran, which command failed, and what was the stack trace? | Gradle/Maven logs |
+| Build artifact | What deliverable was produced for distribution? | `application.jar` |
 
-Một lần build có thể tạo tất cả các loại đầu ra này. Cần lưu chúng theo đúng mục đích và thời gian cần sử dụng.
+A single build can produce all of these outputs. Store each according to its purpose and required retention period.
 
-## 3. Vì sao phải giữ báo cáo sau khi build?
+## 3. Why Preserve Reports After a Build?
 
-### Điều tra lỗi sau khi pipeline kết thúc
+### Investigating Failures After the Pipeline Ends
 
-CI thường chạy trong một máy ảo hoặc container tạm thời. Khi job kết thúc, workspace có thể bị xóa. Nếu báo cáo chỉ tồn tại trong workspace đó, người phát triển sẽ không còn dữ liệu để kiểm tra.
+CI usually runs on ephemeral virtual machines or containers. When a job ends, the workspace may be destroyed. If reports exist only inside that workspace, developers lose the data needed for inspection.
 
-Giữ báo cáo như artifact của job cho phép tải lại sau khi pipeline kết thúc, ngay cả khi runner đã bị thu hồi.
+Saving reports as job artifacts lets anyone download them after the pipeline finishes, even after the runner has been torn down.
 
-### Xác minh thay đổi đã được kiểm thử
+### Verifying That Changes Were Tested
 
-Khi review một thay đổi, nhóm có thể kiểm tra báo cáo để biết test nào đã chạy, số lượng test và kết quả cụ thể. Điều này đặc biệt hữu ích khi một job có nhiều module hoặc nhiều loại test.
+When reviewing a change, teams can inspect reports to confirm which tests ran, test counts, and exact outcomes. This is especially valuable when a job covers multiple modules or test categories.
 
-### So sánh giữa các lần build
+### Comparing Across Builds
 
-Báo cáo được lưu theo commit hoặc build number giúp nhận ra xu hướng: test chạy chậm dần, số lượng test giảm, coverage thay đổi hoặc một nhóm lỗi xuất hiện thường xuyên.
+Reports stored per commit or build number reveal trends: tests slowing down, test counts dropping, coverage shifting, or recurring failure clusters.
 
-### Điều tra lỗi chập chờn
+### Investigating Intermittent Failures
 
-Test flaky có thể chỉ thất bại trong một lần chạy. Nếu không lưu log và báo cáo của lần chạy đó, nhóm có thể không còn bằng chứng để xác định điều kiện gây lỗi.
+A flaky test may fail in only a single run. Without saving that run's logs and reports, the team may lose the evidence needed to identify the failure conditions.
 
-### Cung cấp dữ liệu cho công cụ khác
+### Feeding Downstream Tools
 
-Nhiều nền tảng CI, dashboard chất lượng và công cụ quản lý test có thể đọc JUnit XML hoặc định dạng báo cáo được hỗ trợ. Báo cáo có cấu trúc giúp tự động hóa việc hiển thị kết quả.
+Many CI platforms, quality dashboards, and test management tools parse JUnit XML or other supported report formats. Structured reports automate result visualization.
 
-## 4. Báo cáo test trong Gradle
+## 4. Test Reports in Gradle
 
-Với Gradle Java Plugin, task `test` sử dụng test framework và test engine đã cấu hình để chạy kiểm thử. Task `Test` mặc định tạo báo cáo HTML và kết quả XML.
+With the Gradle Java Plugin, the `test` task uses the configured test framework and engine to run tests. The `Test` task generates HTML reports and XML results by default.
 
-Với task tên `test`, các vị trí mặc định thường gặp là:
+For a task named `test`, common default locations are:
 
 ```text
 build/
@@ -91,21 +91,21 @@ build/
         └── ...
 ```
 
-- `build/reports/tests/test/index.html`: báo cáo HTML để người phát triển đọc.
-- `build/test-results/test/`: kết quả test dạng XML và dữ liệu liên quan.
+- `build/reports/tests/test/index.html`: HTML report for human inspection.
+- `build/test-results/test/`: XML test results and related data.
 
-Nếu task có tên khác, ví dụ `integrationTest`, đường dẫn report thường sử dụng tên task đó:
+If the task has a different name, such as `integrationTest`, report paths typically use that task name:
 
 ```text
 build/reports/tests/integrationTest/index.html
 build/test-results/integrationTest/
 ```
 
-Đường dẫn cụ thể có thể thay đổi khi dự án cấu hình lại `reports` hoặc `binaryResultsDirectory`.
+Exact paths can change if a project reconfigures `reports` or `binaryResultsDirectory`.
 
-### Cấu hình báo cáo Gradle
+### Configuring Gradle Reports
 
-Trong `build.gradle` (Groovy DSL):
+In `build.gradle` (Groovy DSL):
 
 ```groovy
 tasks.named('test', Test) {
@@ -116,7 +116,7 @@ tasks.named('test', Test) {
 }
 ```
 
-Với `build.gradle.kts` (Kotlin DSL):
+In `build.gradle.kts` (Kotlin DSL):
 
 ```kotlin
 tasks.named<Test>("test") {
@@ -127,11 +127,11 @@ tasks.named<Test>("test") {
 }
 ```
 
-Hai cấu hình trên yêu cầu Gradle tạo cả báo cáo HTML và JUnit XML cho task `test`. Đây thường là lựa chọn phù hợp khi vừa cần người phát triển đọc báo cáo, vừa cần CI nhập kết quả tự động.
+Both configurations instruct Gradle to produce HTML and JUnit XML reports for the `test` task. This is usually the right choice when both human readability and automated CI ingestion are needed.
 
-### Cấu hình nơi lưu báo cáo
+### Configuring Report Locations
 
-Có thể thay đổi thư mục report:
+You can change the report output directories:
 
 ```groovy
 tasks.named('test', Test) {
@@ -148,21 +148,21 @@ tasks.named('test', Test) {
 }
 ```
 
-Khi đổi vị trí, cần cập nhật đường dẫn mà CI dùng để thu thập artifact. Nếu CI vẫn tìm `build/reports/tests/test/` trong khi report đã chuyển sang `build/reports/verification/unit-tests/`, artifact upload có thể không tìm thấy file.
+When changing locations, update the paths CI uses to collect artifacts. If CI still looks in `build/reports/tests/test/` while reports moved to `build/reports/verification/unit-tests/`, artifact uploads will miss the files.
 
-## 5. Đọc báo cáo HTML và JUnit XML của Gradle
+## 5. Reading Gradle HTML and JUnit XML Reports
 
-Báo cáo HTML thường cung cấp trang tổng quan với:
+HTML reports typically provide an overview page showing:
 
-- Tổng số test.
-- Số test thành công, thất bại và bị bỏ qua.
-- Thời gian chạy.
-- Danh sách test suite và test case.
-- Chi tiết lỗi và stack trace.
+- Total tests.
+- Passed, failed, and skipped counts.
+- Execution duration.
+- List of test suites and test cases.
+- Error details and stack traces.
 
-JUnit XML được thiết kế để máy có thể phân tích. Một file XML thường mô tả một test suite và các test case bên trong. Hệ thống CI có thể đọc file này để hiển thị test result ngay trên giao diện pipeline.
+JUnit XML is designed for machine parsing. Each XML file normally describes one test suite and its test cases. CI systems read these files to show test results directly in the pipeline UI.
 
-Ví dụ cấu trúc rút gọn:
+Condensed structure example:
 
 ```xml
 <testsuite name="com.example.OrderServiceTest"
@@ -179,13 +179,13 @@ Ví dụ cấu trúc rút gọn:
 </testsuite>
 ```
 
-Đây chỉ là ví dụ cấu trúc để minh họa. XML thực tế được Gradle/Test framework tạo và có thể chứa thêm thuộc tính, thời gian, output hoặc phần tử mở rộng.
+This is an illustrative structural example. Actual XML produced by Gradle/test frameworks may include extra attributes, timings, stdout/stderr, or extended elements.
 
-Không nên chỉnh sửa trực tiếp XML do test task tạo. Hãy xem nó là bằng chứng đầu ra của lần chạy. Nếu cần một định dạng khác, tạo bước chuyển đổi riêng để giữ nguyên báo cáo gốc.
+Never directly edit XML generated by a test task. Treat it as run evidence. If another format is needed, create a separate transformation step that preserves the original report.
 
-## 6. Lưu log kiểm thử trong Gradle
+## 6. Saving Test Logs in Gradle
 
-Báo cáo HTML và XML không phải lúc nào cũng chứa toàn bộ output mà test in ra. Có thể cấu hình `testLogging` để Gradle hiển thị những sự kiện cần thiết trong console:
+HTML and XML reports do not always include all console output printed by tests. You can configure `testLogging` so Gradle prints needed events to the console:
 
 ```groovy
 tasks.named('test', Test) {
@@ -197,9 +197,9 @@ tasks.named('test', Test) {
 }
 ```
 
-Các thiết lập này giúp log console hiển thị test đã pass, skip, fail, stack trace đầy đủ và standard output/error của test.
+These settings display passed, skipped, and failed tests, full stack traces, and test stdout/stderr in the console log.
 
-Trong Kotlin DSL:
+In Kotlin DSL:
 
 ```kotlin
 tasks.named<Test>("test") {
@@ -211,25 +211,25 @@ tasks.named<Test>("test") {
 }
 ```
 
-Không phải dự án nào cũng nên bật `showStandardStreams = true` cho toàn bộ test. Nếu test in nhiều dữ liệu, log có thể rất lớn và làm khó tìm thông tin quan trọng. Có thể bật tạm khi điều tra hoặc chỉ cho một nhóm test cần thiết.
+Not every project should enable `showStandardStreams = true` for all tests. If tests print heavily, logs can grow huge and obscure important details. Enable it temporarily during investigation or only for a specific test group.
 
-### Tăng mức chi tiết của Gradle
+### Increasing Gradle Log Verbosity
 
-Các tùy chọn dòng lệnh hữu ích:
+Helpful CLI options:
 
 ```bash
 ./gradlew test --stacktrace
 ./gradlew test --info
 ```
 
-- `--stacktrace` hiển thị stack trace khi build thất bại.
-- `--info` tăng mức chi tiết log để hiểu task và quá trình thực thi.
+- `--stacktrace` prints stack traces when the build fails.
+- `--info` increases log detail to understand tasks and execution flow.
 
-`--debug` tạo log rất chi tiết. Log debug có thể chứa đường dẫn, thuộc tính môi trường hoặc dữ liệu nhạy cảm tùy plugin và build logic. Chỉ nên dùng khi cần, hạn chế quyền truy cập và kiểm tra nội dung trước khi chia sẻ ra ngoài.
+`--debug` produces very verbose logs. Debug logs can include paths, environment properties, or sensitive data depending on plugins and build logic. Use only when needed, restrict access, and inspect contents before sharing externally.
 
-## 7. Báo cáo test trong Maven Surefire
+## 7. Test Reports in Maven Surefire
 
-Maven Surefire Plugin chạy unit test trong giai đoạn `test` của lifecycle. Theo cấu hình mặc định phổ biến, báo cáo được lưu trong:
+The Maven Surefire Plugin runs unit tests in the `test` lifecycle phase. Under common default settings, reports are saved in:
 
 ```text
 target/surefire-reports/
@@ -238,14 +238,14 @@ target/surefire-reports/
 └── ...
 ```
 
-- File `TEST-*.xml` chứa kết quả test theo định dạng XML tương thích với nhiều hệ thống CI.
-- File `.txt` thường chứa output hoặc thông tin chi tiết phục vụ điều tra.
+- `TEST-*.xml` files contain test results in XML format compatible with many CI systems.
+- `.txt` files typically contain output or detailed diagnostics for investigation.
 
-Khi một test thất bại, Surefire thường vẫn tạo báo cáo của test đã chạy trước khi Maven kết thúc với trạng thái thất bại. Vì vậy, CI cần thu thập `target/surefire-reports/` ngay cả khi lệnh Maven trả về mã lỗi.
+When a test fails, Surefire still usually generates reports for executed tests before Maven exits with a failure code. CI must therefore collect `target/surefire-reports/` even when the Maven command returns a non-zero exit code.
 
-### Cấu hình Surefire
+### Configuring Surefire
 
-Ví dụ cấu hình trong `pom.xml`:
+Example configuration in `pom.xml`:
 
 ```xml
 <build>
@@ -264,25 +264,25 @@ Ví dụ cấu hình trong `pom.xml`:
 </build>
 ```
 
-Ví dụ này chỉ định rõ thư mục báo cáo và yêu cầu giữ stack trace đầy đủ trong phần báo cáo theo cấu hình plugin. Phiên bản plugin cần được chọn theo chính sách tương thích của dự án.
+This example sets the report directory explicitly and preserves full stack traces in reports per plugin configuration. Choose a plugin version matching the project's compatibility policy.
 
-Nếu thay đổi `reportsDirectory`, phải cập nhật đường dẫn artifact mà CI thu thập.
+If `reportsDirectory` changes, update the artifact path CI collects.
 
-### Chạy test và xem báo cáo
+### Running Tests and Inspecting Reports
 
 ```bash
 mvn test
 ```
 
-Sau khi lệnh kết thúc, mở các file trong `target/surefire-reports/`. Nếu Maven build thất bại do test assertion, hãy xem XML và TXT để biết test case nào thất bại và stack trace tương ứng.
+After completion, inspect files inside `target/surefire-reports/`. If the Maven build fails on a test assertion, check the XML and TXT files to see which test case failed and its stack trace.
 
-Để xem dependency hoặc plugin configuration không phải mục tiêu của Surefire report; hãy dùng các lệnh chẩn đoán riêng như `mvn help:effective-pom` khi cần xác định cấu hình plugin hiệu lực.
+Inspecting dependencies or plugin configuration is not the purpose of Surefire reports; use separate diagnostic commands such as `mvn help:effective-pom` when checking effective plugin settings.
 
-## 8. Báo cáo integration test trong Maven Failsafe
+## 8. Integration Test Reports in Maven Failsafe
 
-Unit test và integration test thường có vòng đời khác nhau. Maven Failsafe Plugin được thiết kế để chạy integration test ở các phase `integration-test` và `verify`.
+Unit tests and integration tests often follow different lifecycles. The Maven Failsafe Plugin is designed to run integration tests in the `integration-test` and `verify` phases.
 
-Báo cáo thường nằm trong:
+Reports normally reside in:
 
 ```text
 target/failsafe-reports/
@@ -291,7 +291,7 @@ target/failsafe-reports/
 └── ...
 ```
 
-Một cấu hình điển hình:
+A typical configuration:
 
 ```xml
 <plugin>
@@ -309,23 +309,23 @@ Một cấu hình điển hình:
 </plugin>
 ```
 
-Chạy:
+Run:
 
 ```bash
 mvn verify
 ```
 
-`verify` chạy các phase trước đó trong lifecycle, bao gồm integration test và bước kiểm tra kết quả của Failsafe. Đây là cách gọi thông thường để bảo đảm lỗi integration test được phản ánh ở cuối quy trình.
+`verify` runs earlier lifecycle phases, including integration tests and Failsafe's result-checking step. This is the normal way to ensure integration test failures are reflected at the end of the workflow.
 
-Failsafe được thiết kế để cho phép các bước teardown hoặc post-integration-test chạy trước khi kết luận build thất bại do test. Vì vậy, khi điều tra integration test, cần xem cả log và `target/failsafe-reports/`.
+Failsafe is designed to let teardown or `post-integration-test` steps execute before declaring build failure due to tests. Therefore, when investigating integration tests, inspect both logs and `target/failsafe-reports/`.
 
-## 9. Báo cáo coverage với JaCoCo
+## 9. Coverage Reports with JaCoCo
 
-Test report cho biết test nào chạy và kết quả ra sao. Nó không tự trả lời mã nguồn được thực thi đến mức nào. Để đo coverage, dự án Java thường dùng JaCoCo.
+Test reports show which tests ran and their outcomes. They do not answer how much source code was executed. To measure coverage, Java projects commonly use JaCoCo.
 
-JaCoCo có thể tạo báo cáo HTML và XML. HTML phù hợp để người phát triển xem package, class, method, line và branch coverage. XML thường được công cụ CI hoặc hệ thống phân tích chất lượng nhập vào.
+JaCoCo can generate HTML and XML reports. HTML suits developers reviewing package, class, method, line, and branch coverage. XML is commonly ingested by CI or quality analysis platforms.
 
-### Cấu hình JaCoCo trong Gradle
+### Configuring JaCoCo in Gradle
 
 ```groovy
 plugins {
@@ -346,20 +346,20 @@ tasks.jacocoTestReport {
 }
 ```
 
-Với cấu hình mặc định thường gặp, báo cáo được tạo tại:
+With common defaults, reports are generated at:
 
 ```text
 build/reports/jacoco/test/html/index.html
 build/reports/jacoco/test/jacocoTestReport.xml
 ```
 
-`test` chạy trước và `jacocoTestReport` sử dụng dữ liệu thực thi để tạo báo cáo. `finalizedBy` giúp report task được thực thi sau task test trong quy trình được cấu hình; `dependsOn` thể hiện report task cần kết quả test.
+`test` runs first and `jacocoTestReport` uses execution data to generate reports. `finalizedBy` runs the report task after `test` in the configured flow; `dependsOn` expresses that the report task needs test results.
 
-Trong dự án thực tế, hãy kiểm tra task graph và cấu hình hiện có để tránh tạo dependency cycle hoặc chạy report không cần thiết. Nếu test thất bại, cần xác nhận task report có được thực thi và dữ liệu execution có được tạo hay không.
+In real projects, inspect the existing task graph and configuration to avoid dependency cycles or unnecessary report runs. If tests fail, verify whether the report task still ran and whether execution data was produced.
 
-### Cấu hình JaCoCo trong Maven
+### Configuring JaCoCo in Maven
 
-Maven JaCoCo Plugin thường được cấu hình với goal `prepare-agent` để gắn Java agent khi test chạy, sau đó goal `report` tạo báo cáo:
+The Maven JaCoCo Plugin is typically configured with `prepare-agent` to attach the Java agent during tests, followed by the `report` goal to generate reports:
 
 ```xml
 <plugin>
@@ -383,36 +383,36 @@ Maven JaCoCo Plugin thường được cấu hình với goal `prepare-agent` đ
 </plugin>
 ```
 
-Báo cáo thường nằm trong:
+Reports typically reside in:
 
 ```text
 target/site/jacoco/index.html
 target/site/jacoco/jacoco.xml
 ```
 
-Phiên bản plugin trong ví dụ cần được điều chỉnh theo JDK và dependency policy của dự án.
+Adjust the plugin version in the example to match your project's JDK and dependency policy.
 
-### Coverage không đồng nghĩa với chất lượng
+### Coverage Does Not Equal Quality
 
-Coverage cao không chứng minh test có assertion tốt hoặc mọi trường hợp biên đã được kiểm tra. Một dòng code có thể được chạy nhưng không có assertion xác nhận kết quả đúng. Vì vậy, hãy xem coverage cùng test report, chất lượng assertion và các kiểm tra khác.
+High coverage does not prove tests have strong assertions or that all edge cases were tested. A line of code can execute without any assertion confirming the right outcome. Therefore, read coverage alongside test reports, assertion quality, and other checks.
 
-## 10. Báo cáo từ static analysis và công cụ chất lượng
+## 10. Reports from Static Analysis and Quality Tools
 
-Ngoài test và coverage, build có thể tạo báo cáo từ các công cụ:
+Beyond tests and coverage, builds can produce reports from tools such as:
 
-- Checkstyle: vi phạm coding style và quy tắc định dạng.
-- PMD: các mẫu code có nguy cơ hoặc khó bảo trì.
-- SpotBugs: phát hiện một số lỗi tiềm ẩn từ bytecode.
-- Error Prone: kiểm tra bổ sung trong quá trình biên dịch.
-- Dependency analysis: dependency không dùng, dependency dư thừa hoặc vấn đề version.
+- Checkstyle: coding style and formatting violations.
+- PMD: risky or hard-to-maintain code patterns.
+- SpotBugs: potential bytecode-level defects.
+- Error Prone: extra compile-time checks.
+- Dependency analysis: unused dependencies, redundant dependencies, or version issues.
 
-Đường dẫn báo cáo phụ thuộc plugin, task, module và cấu hình. Ví dụ một plugin có thể ghi HTML vào `build/reports/checkstyle/` hoặc XML vào một thư mục khác. Không nên hardcode một đường dẫn dựa trên giả định; hãy đọc cấu hình task/report hoặc log để biết vị trí thực tế.
+Report paths depend on the plugin, task, module, and configuration. For instance, a plugin might write HTML to `build/reports/checkstyle/` or XML to another directory. Do not hardcode paths based on assumptions; read task/report configuration or logs to find exact locations.
 
-Khi CI cần nhập báo cáo, ưu tiên định dạng máy đọc được mà plugin cung cấp. Đồng thời lưu HTML để người phát triển có thể mở chi tiết. Một số công cụ cần cả file dữ liệu trung gian và report; nếu chỉ upload HTML, dữ liệu gốc phục vụ tái tạo có thể bị mất.
+When CI ingests reports, prefer machine-readable formats provided by the plugin. Also retain HTML so developers can open detailed views. Some tools need both intermediate data files and final reports; uploading HTML alone can lose raw data needed for regeneration.
 
-## 11. Báo cáo trong build nhiều module
+## 11. Reports in Multi-Module Builds
 
-Trong build nhiều module, mỗi module có thể chạy test và tạo report riêng:
+In multi-module builds, each module can run tests and produce its own reports:
 
 ```text
 commerce/
@@ -424,30 +424,30 @@ commerce/
     └── build/reports/tests/test/index.html
 ```
 
-Nếu CI chỉ thu thập `app/build/reports/`, kết quả của `domain` và `infrastructure` sẽ bị bỏ sót. Hãy cấu hình artifact path để bao gồm tất cả module, hoặc tạo báo cáo tổng hợp.
+If CI collects only `app/build/reports/`, results from `domain` and `infrastructure` are missed. Configure artifact paths to include all modules, or generate an aggregated report.
 
-### Báo cáo tổng hợp trong Gradle
+### Aggregated Reports in Gradle
 
-Gradle có plugin `test-report-aggregation` để tổng hợp kết quả test từ các project tham gia. Plugin này phù hợp với build multi-project khi cần một trang báo cáo chung thay vì yêu cầu người xem mở từng module.
+Gradle provides the `test-report-aggregation` plugin to aggregate test results across participating projects. This plugin fits multi-project builds needing a single unified report page rather than forcing reviewers to open every module individually.
 
-Việc cấu hình phụ thuộc vào quan hệ project, test suite và plugin đã áp dụng. Hãy khai báo các project cần tổng hợp theo mô hình aggregation của Gradle và kiểm tra task report được tạo. Báo cáo tổng hợp nên bổ sung khả năng điều hướng, không thay thế việc lưu XML gốc của từng task nếu CI hoặc công cụ khác cần chúng.
+Configuration depends on project relationships, test suites, and applied plugins. Declare projects to aggregate according to Gradle's aggregation model and inspect the generated report task. Aggregated reports should improve navigation rather than replacing per-task raw XML when CI or other tools need it.
 
-### Báo cáo tổng hợp trong Maven
+### Aggregated Reports in Maven
 
-Maven reactor chạy các module trong một lần build, nhưng báo cáo Surefire/Failsafe thường vẫn được tạo trong từng module. Có thể dùng plugin báo cáo hoặc cơ chế CI để tổng hợp các XML từ mọi module.
+The Maven reactor builds modules in one run, yet Surefire/Failsafe reports are normally still created per module. Reporting plugins or CI mechanisms can aggregate XML files across modules.
 
-Khi tổng hợp, cần giữ thông tin module trong tên hoặc metadata báo cáo để không nhầm hai test có cùng tên ở các module khác nhau. Cũng cần tránh chỉ giữ báo cáo tổng hợp mà xóa báo cáo gốc khi nhóm cần điều tra chi tiết.
+When aggregating, preserve module information in report names or metadata so two tests with identical names in different modules are not confused. Also avoid keeping only the aggregated summary while discarding raw per-module reports when teams need detailed diagnostics.
 
-## 12. Lưu báo cáo ngay cả khi build thất bại
+## 12. Saving Reports Even When the Build Fails
 
-Đây là một yêu cầu quan trọng khi thiết kế pipeline. Nếu bước upload artifact chỉ chạy khi build thành công, các báo cáo có giá trị nhất có thể bị mất đúng lúc test thất bại.
+This is a critical pipeline design requirement. If the artifact upload step only runs on build success, the most valuable reports are lost precisely when tests fail.
 
-CI nên có hai phần độc lập:
+CI should split into two independent parts:
 
-1. Chạy build và ghi nhận exit code.
-2. Thu thập log/report/artifact chẩn đoán với điều kiện luôn chạy, kể cả khi bước build thất bại hoặc bị hủy theo cách nền tảng hỗ trợ.
+1. Run the build and capture its exit code.
+2. Collect diagnostic logs, reports, and artifacts with an always-run condition, even when the build step fails or is canceled as supported by the platform.
 
-Ví dụ khái quát:
+Conceptual flow:
 
 ```text
 Checkout source
@@ -470,7 +470,7 @@ Upload artifacts
 Publish final job status
 ```
 
-Trong GitHub Actions, có thể dùng `if: always()` cho bước upload artifact:
+In GitHub Actions, you can use `if: always()` on the artifact upload step:
 
 ```yaml
 - name: Run tests
@@ -488,15 +488,15 @@ Trong GitHub Actions, có thể dùng `if: always()` cho bước upload artifact
     retention-days: 14
 ```
 
-Ví dụ này minh họa cách thu thập báo cáo Gradle trong GitHub Actions. Với Maven, thay các đường dẫn bằng `**/target/surefire-reports/**` và `**/target/failsafe-reports/**`. Cú pháp và giới hạn retention cần tuân theo nền tảng CI đang sử dụng.
+This example shows collecting Gradle reports in GitHub Actions. With Maven, replace the paths with `**/target/surefire-reports/**` and `**/target/failsafe-reports/**`. Syntax and retention limits must follow the CI platform in use.
 
-`if: always()` giúp bước upload được xem xét chạy ngay cả khi bước trước thất bại. Tuy nhiên, nếu job bị hủy cứng, runner mất kết nối hoặc nền tảng không còn khả năng thực thi bước sau, upload vẫn có thể không hoàn tất. Vì vậy, cần kiểm tra kết quả upload và trạng thái artifact thực tế.
+`if: always()` schedules the upload step even if the previous step failed. However, if a job is forcefully killed, the runner disconnects, or the platform can no longer execute subsequent steps, the upload may still fail to finish. Verify upload outcomes and actual artifacts.
 
-## 13. Chọn đường dẫn artifact rõ ràng
+## 13. Choosing Clear Artifact Paths
 
-Một lỗi thường gặp là CI upload sai thư mục vì build tool dùng output directory khác dự kiến.
+A common error is CI uploading the wrong directory because the build tool uses a different output location than expected.
 
-Ví dụ Gradle:
+Gradle examples:
 
 ```text
 build/reports/tests/test/index.html
@@ -505,7 +505,7 @@ build/reports/jacoco/test/html/index.html
 build/reports/jacoco/test/jacocoTestReport.xml
 ```
 
-Ví dụ Maven:
+Maven examples:
 
 ```text
 target/surefire-reports/TEST-*.xml
@@ -514,120 +514,120 @@ target/site/jacoco/index.html
 target/site/jacoco/jacoco.xml
 ```
 
-Các đường dẫn trên là mặc định thường gặp; cấu hình project hoặc plugin có thể thay đổi chúng. Khi pipeline không tìm thấy report:
+These paths are common defaults; project or plugin settings can override them. When a pipeline cannot find reports:
 
-- Xem log task để biết task có thực sự chạy không.
-- Kiểm tra output directory của task/plugin.
-- Xác nhận tên task hoặc module.
-- Kiểm tra pattern glob của CI.
-- Xem report có bị xóa bởi `clean` hoặc bước cleanup sau build không.
+- Check task logs to verify whether the task actually ran.
+- Check the task/plugin output directory.
+- Confirm task or module names.
+- Check CI glob patterns.
+- Check whether `clean` or a post-build cleanup step deleted reports.
 
-Không nên dùng pattern quá rộng như upload toàn bộ workspace nếu không cần. Nó có thể đưa cả file cache, dữ liệu lớn hoặc thông tin không nên chia sẻ vào artifact.
+Do not use overly broad patterns like uploading the entire workspace unnecessarily. That can sweep in caches, large data, or files that should not be shared into artifacts.
 
-## 14. Lưu log có thể tái hiện và chẩn đoán
+## 14. Storing Reproducible and Diagnostic Logs
 
-Report thường cho biết điều gì thất bại; log giúp hiểu tại sao. Để log hữu ích, cần giữ ngữ cảnh:
+Reports normally tell you what failed; logs explain why. For logs to be useful, preserve context:
 
-- Commit SHA hoặc source revision.
-- Build number hoặc pipeline run ID.
-- Phiên bản JDK và vendor.
-- Phiên bản Gradle/Maven và plugin quan trọng.
-- Hệ điều hành hoặc container image.
-- Lệnh build và tham số được dùng.
-- Module/task thất bại.
-- Thời điểm bắt đầu/kết thúc và exit code.
+- Commit SHA or source revision.
+- Build number or pipeline run ID.
+- JDK version and vendor.
+- Gradle/Maven version and key plugins.
+- Operating system or container image.
+- Build command and arguments used.
+- Failing module/task.
+- Start/end timestamps and exit code.
 
-Không cần ghi toàn bộ thông tin máy nếu không liên quan. Hãy lưu những yếu tố có thể ảnh hưởng đến kết quả hoặc giúp tái tạo lỗi.
+There is no need to dump unrelated machine details. Save factors that can affect results or help reproduce errors.
 
-### Log Gradle
+### Gradle Logs
 
 ```bash
 ./gradlew test --stacktrace --info
 ```
 
-`--stacktrace` giúp xem nguyên nhân lỗi; `--info` cung cấp thêm thông tin quá trình chạy. Nếu cần log chi tiết hơn, dùng `--debug` có kiểm soát và kiểm tra nội dung trước khi lưu hoặc chia sẻ.
+`--stacktrace` shows the cause of errors; `--info` provides additional execution detail. If deeper logs are required, use `--debug` carefully and inspect contents before saving or sharing.
 
-### Log Maven
+### Maven Logs
 
 ```bash
 mvn test -e
 ```
 
-`-e` hiển thị stack trace lỗi. Maven có `-X` để bật debug output:
+`-e` prints error stack traces. Maven provides `-X` for debug output:
 
 ```bash
 mvn test -X
 ```
 
-Debug output có thể rất dài và tùy plugin có thể chứa giá trị thuộc tính hoặc đường dẫn nhạy cảm. Không upload log debug công khai nếu chưa kiểm tra và redaction.
+Debug output can be very long and, depending on plugins, may contain sensitive property values or paths. Never upload debug logs publicly without inspection and redaction.
 
-## 15. Bảo vệ thông tin nhạy cảm trong báo cáo và log
+## 15. Protecting Sensitive Information in Reports and Logs
 
-Báo cáo và log có thể chứa nhiều dữ liệu hơn dự kiến:
+Reports and logs can contain more data than expected:
 
-- URL có token hoặc query parameter nhạy cảm.
-- Tên người dùng, email hoặc dữ liệu khách hàng trong test fixture.
-- Đường dẫn nội bộ và tên máy.
-- Biến môi trường hoặc cấu hình dịch vụ.
-- Thông tin xác thực do test in ra khi thất bại.
+- URLs with tokens or sensitive query parameters.
+- Usernames, emails, or customer data inside test fixtures.
+- Internal paths and hostnames.
+- Environment variables or service configurations.
+- Credentials printed by tests when failing.
 
-Trước khi lưu artifact ở nơi nhiều người có thể truy cập, cần xác định quyền truy cập và thời hạn lưu. Không đưa password, access token, private key hoặc dữ liệu cá nhân thật vào log. Test nên dùng dữ liệu giả lập hoặc đã ẩn danh.
+Before storing artifacts where broad audiences can access them, define access permissions and retention limits. Never put passwords, access tokens, private keys, or real personal data into logs. Tests should use synthetic or anonymized data.
 
-Nếu cần debug một lần chạy, hãy redaction log trước khi chia sẻ bên ngoài phạm vi nhóm. Việc đặt artifact ở chế độ private không thay thế nguyên tắc không ghi bí mật vào log.
+If debug output from a run is needed, redact logs before sharing outside the team. Marking artifacts private does not replace the principle of never logging secrets.
 
-## 16. Chính sách retention và dung lượng
+## 16. Retention Policies and Storage Size
 
-Giữ báo cáo vô thời hạn có thể làm tăng dung lượng lưu trữ và chi phí. Không phải mọi loại artifact cần cùng thời hạn.
+Keeping reports indefinitely increases storage usage and cost. Not every artifact type needs the same retention period.
 
-Một chính sách tham khảo:
+Reference policy:
 
-| Loại dữ liệu | Thời hạn tham khảo | Lý do |
+| Data Type | Suggested Retention | Rationale |
 |---|---|---|
-| Test report của pull request | 7–14 ngày | Đủ thời gian review và điều tra lỗi gần nhất |
-| Report của release build | Theo chính sách phát hành | Có thể cần đối chiếu với phiên bản đã phát hành |
-| Log debug chi tiết | Ngắn hơn log thông thường | Dung lượng lớn và có thể chứa dữ liệu nhạy cảm |
-| Coverage report theo nhánh | Theo nhu cầu xu hướng chất lượng | Cần so sánh qua nhiều lần build |
-| Build artifact phát hành | Theo chính sách artifact/release | Phục vụ triển khai, rollback hoặc kiểm toán |
+| Pull request test reports | 7–14 days | Sufficient for review and recent failure investigation |
+| Release build reports | Per release policy | May need correlation with published versions |
+| Verbose debug logs | Shorter than regular logs | Large size and potential sensitive data |
+| Branch coverage reports | Per quality trend needs | Needed to compare across multiple builds |
+| Release build artifacts | Per artifact/release policy | Supports deployment, rollback, or auditing |
 
-Các con số là ví dụ để bắt đầu thảo luận, không phải tiêu chuẩn chung. Tổ chức cần xác định thời hạn theo yêu cầu vận hành, chi phí, bảo mật và quy định lưu trữ.
+These numbers are discussion starters, not universal rules. Organizations should set retention based on operational requirements, cost, security, and compliance rules.
 
-Nên phân biệt artifact tạm của pull request với artifact phát hành. Có thể giữ report PR ngắn ngày, nhưng giữ report và artifact release lâu hơn để phục vụ truy vết.
+Separate temporary pull-request artifacts from release artifacts. PR reports can have short lifetimes, while release reports and artifacts should be retained longer for traceability.
 
-## 17. Báo cáo khi test không chạy hoặc build thất bại sớm
+## 17. Reports When Tests Do Not Run or Builds Fail Early
 
-Không phải lần build thất bại nào cũng tạo test report.
+Not every failed build produces a test report.
 
-Ví dụ:
+Examples:
 
-| Điểm thất bại | Có thể có test report? | Nơi điều tra trước |
+| Failure Point | Test Report Likely? | Where to Investigate First |
 |---|---|---|
-| Dependency resolution thất bại | Không, test task chưa chạy | Build log, repository và dependency resolution |
-| Compile thất bại | Thường không có report test cho task chưa chạy | Compiler output, source file và toolchain |
-| Test assertion thất bại | Có, nếu test task đã chạy và report được tạo | HTML/XML test report và test log |
-| Test process bị crash | Có thể có report một phần hoặc không đầy đủ | Test worker log, process exit và CI log |
-| Job bị hủy trước khi upload | Report có thể còn trong workspace nhưng chưa được lưu bên ngoài | Runner/job cancellation và artifact step |
-| Report task thất bại | Có thể có dữ liệu test nhưng thiếu report cuối | Log của report task và dữ liệu trung gian |
+| Dependency resolution fails | No, test task did not run | Build logs, repositories, and dependency resolution |
+| Compilation fails | Usually no test report for unrun tasks | Compiler output, source files, and toolchain |
+| Test assertion fails | Yes, if the test task ran and generated reports | HTML/XML test reports and test logs |
+| Test process crashes | Possible partial or incomplete report | Test worker logs, process exit code, and CI logs |
+| Job canceled before upload | Reports may exist in workspace but were not saved externally | Runner/job cancellation and artifact upload step |
+| Report task fails | Test data may exist while final report is missing | Report task logs and intermediate data |
 
-Khi CI báo không tìm thấy report, đừng lập tức kết luận plugin bị lỗi. Hãy xác định task tạo report có chạy hay chưa. Nếu build dừng ở bước compile, không có test report là kết quả bình thường.
+When CI finds no reports, do not immediately assume the plugin is broken. Determine whether the report-generating task actually ran. If the build stopped at compilation, having no test report is expected.
 
-## 18. Phân biệt test report và test result
+## 18. Distinguishing Test Reports from Test Results
 
-Một test task có thể tạo dữ liệu kết quả trung gian, sau đó một report task dùng dữ liệu đó để tạo HTML hoặc XML. Nếu chỉ upload HTML, có thể thiếu dữ liệu gốc mà một công cụ tổng hợp cần. Nếu chỉ upload XML, người phát triển vẫn có thể cần HTML để điều hướng và đọc nhanh.
+A test task may generate intermediate result data, which a reporting task later converts into HTML or XML. Uploading only HTML can omit raw data needed by an aggregator tool. Uploading only XML still leaves developers wanting HTML for quick browsing.
 
-Với Gradle, `Test` task có các thuộc tính liên quan đến reports và binary results. Với Maven, Surefire/Failsafe ghi report theo cấu hình plugin. Hãy giữ cả:
+In Gradle, the `Test` task exposes properties for reports and binary results. In Maven, Surefire/Failsafe write reports per plugin settings. Keep:
 
-- Báo cáo dễ đọc cho người.
-- Kết quả có cấu trúc để CI nhập.
-- Log phục vụ chẩn đoán.
-- Dữ liệu coverage hoặc analysis khi cần.
+- Human-readable reports.
+- Structured results for CI ingestion.
+- Diagnostic logs.
+- Coverage or analysis data when needed.
 
-Không phải dự án nào cũng cần mọi loại đầu ra cho mọi job. Hãy chọn dựa trên câu hỏi cần trả lời và chi phí lưu trữ.
+Not every project needs every output on every job. Choose based on the questions you need answered and storage cost.
 
-## 19. Tự động hóa việc thu thập report trong Gradle
+## 19. Automating Report Collection in Gradle
 
-Trong build nhiều module, có thể gom các report vào một vị trí dễ thu thập. Tuy nhiên, không nên copy thủ công mọi thứ sau mỗi task nếu Gradle đã có report aggregation hoặc plugin cung cấp output provider.
+In multi-module builds, reports can be gathered into an easy-to-collect location. However, avoid manually copying everything after every task if Gradle's report aggregation or plugin output providers already handle it.
 
-Nếu cần một task đóng gói báo cáo để CI tải về, hãy khai báo input từ output của các task report và output riêng cho archive. Ví dụ ý tưởng:
+If a packaging task is needed for CI to download reports, declare inputs from report task outputs and a dedicated archive output. Conceptual example:
 
 ```groovy
 tasks.register('packageVerificationReports', Zip) {
@@ -638,44 +638,44 @@ tasks.register('packageVerificationReports', Zip) {
 }
 ```
 
-Đây là ví dụ đơn giản trong một project. Trong multi-project, cần lấy output từ từng subproject hoặc dùng report aggregation; không giả định mọi report đều nằm dưới build directory của root project.
+This is a simple single-project example. In multi-project builds, pull outputs from each subproject or use report aggregation; never assume every report sits under the root project's build directory.
 
-Nếu task đóng gói chạy trong pipeline, cần bảo đảm các task test/report đã hoàn thành trước. Dùng dependency rõ ràng tới các task tạo report hoặc cấu trúc lifecycle phù hợp, thay vì dựa vào thứ tự tình cờ.
+If a packaging task runs in the pipeline, ensure test and report tasks have finished first. Declare explicit dependencies on report-producing tasks or structure lifecycles properly rather than relying on accidental execution order.
 
-## 20. Điều tra một test thất bại bằng báo cáo
+## 20. Investigating a Failed Test Using Reports
 
-Giả sử CI báo task `:orders:test` thất bại. Một quy trình điều tra:
+Suppose CI reports that `:orders:test` failed. An investigation workflow:
 
-1. Mở `orders/build/reports/tests/test/index.html` để xem tổng quan.
-2. Tìm test case thất bại và đọc assertion message.
-3. Mở chi tiết stack trace để xác định dòng mã và nguyên nhân.
-4. Kiểm tra XML tương ứng trong `orders/build/test-results/test/` nếu cần dữ liệu máy đọc hoặc tích hợp CI.
-5. Đọc log task/test worker để tìm output trước khi lỗi xảy ra.
-6. Ghi nhận commit, JDK, Gradle version và lệnh chạy.
-7. Tái hiện test cụ thể hoặc test suite trong môi trường tương đương.
-8. Sau khi sửa, chạy lại và so sánh report mới với report của lần lỗi.
+1. Open `orders/build/reports/tests/test/index.html` for an overview.
+2. Locate the failing test case and read the assertion message.
+3. Open the stack trace to pinpoint the code line and cause.
+4. Inspect the corresponding XML in `orders/build/test-results/test/` if machine-readable data or CI integration is needed.
+5. Read task/test worker logs for output printed prior to failure.
+6. Record the commit, JDK, Gradle version, and invoked command.
+7. Reproduce the specific test or suite in an equivalent environment.
+8. After fixing, rerun and compare the new report against the failing run's report.
 
-Nếu lỗi chỉ xuất hiện trong CI, hãy giữ cả report lẫn môi trường chạy. Một test có thể phụ thuộc timezone, locale, filesystem case sensitivity, thứ tự test, port, biến môi trường hoặc dữ liệu bên ngoài. Report đơn lẻ có thể không đủ để tái hiện nếu không có ngữ cảnh môi trường.
+If a failure occurs only in CI, preserve both the reports and runtime environment details. A test can depend on timezone, locale, filesystem case sensitivity, test ordering, ports, environment variables, or external data. A report alone may be insufficient to reproduce without environment context.
 
-## 21. Điều tra test flaky
+## 21. Investigating Flaky Tests
 
-Test flaky là test có lúc pass, lúc fail trong điều kiện tưởng như giống nhau. Báo cáo và log của từng lần chạy là bằng chứng cần thiết để so sánh.
+A flaky test passes sometimes and fails other times under seemingly identical conditions. Reports and logs from individual runs are essential evidence for comparison.
 
-Hãy lưu:
+Save:
 
-- Test name và test suite.
-- Timestamp và build/run ID.
-- Số lần retry nếu framework hoặc plugin hỗ trợ.
-- Stack trace và assertion message.
-- Output của test trước khi thất bại.
-- Phiên bản JDK, OS và cấu hình chạy.
-- Thông tin về parallel test execution nếu có.
+- Test name and test suite.
+- Timestamp and build/run ID.
+- Retry count if supported by the framework or plugin.
+- Stack trace and assertion message.
+- Test output prior to failure.
+- JDK version, OS, and execution settings.
+- Parallel test execution details if applicable.
 
-Không nên chỉ lưu kết quả cuối sau retry. Nếu test fail lần đầu rồi pass lần hai, trạng thái cuối có thể là success nhưng lần fail ban đầu vẫn là tín hiệu quan trọng. Hãy kiểm tra plugin/framework có xuất thông tin retry và cấu hình CI có giữ được report của các lần chạy đó không.
+Never store only the final result after retries. If a test fails first and passes on the second attempt, the final status may be success yet the initial failure remains an important signal. Check whether plugins/frameworks export retry info and whether CI retains reports from those attempts.
 
-## 22. Báo cáo và bằng chứng cho một bản phát hành
+## 22. Reports and Evidence for a Release
 
-Với release build, nên liên kết báo cáo với chính artifact được phát hành. Một tập bằng chứng có thể gồm:
+For release builds, link reports directly to the released artifact. An evidence bundle might look like:
 
 ```text
 release-1.4.0/
@@ -691,52 +691,52 @@ release-1.4.0/
     └── build.log
 ```
 
-`build-info.txt` có thể ghi commit SHA, build number, JDK, build tool version và thời điểm tạo. Cần bảo đảm thông tin này không chứa secret.
+`build-info.txt` can record the commit SHA, build number, JDK, build tool version, and build timestamp. Ensure this metadata contains no secrets.
 
-Lưu báo cáo cùng metadata của artifact giúp nhóm trả lời: artifact này được tạo từ commit nào, bằng môi trường nào và đã qua những kiểm thử nào. Hệ thống phát hành có thể lưu báo cáo riêng nhưng cần có liên kết rõ đến version hoặc digest của artifact.
+Saving reports alongside artifact metadata helps teams answer which commit produced an artifact, in which environment, and which checks it passed. Release systems may store reports separately, yet need clear links to the artifact's version or digest.
 
-## 23. Những lỗi thường gặp khi lưu báo cáo
+## 23. Common Errors When Storing Reports
 
-| Vấn đề | Nguyên nhân có thể | Hướng xử lý |
+| Issue | Possible Cause | Resolution |
 |---|---|---|
-| CI không tìm thấy HTML report | Sai glob hoặc output directory đã được đổi | Kiểm tra cấu hình report và đường dẫn thực tế |
-| Test fail nhưng không có report | Test task chưa chạy, process bị crash hoặc report task không hoàn tất | Kiểm tra log và trạng thái task |
-| Report chỉ có một module | Artifact path chỉ trỏ đến một build directory | Thu thập mọi module hoặc tạo report tổng hợp |
-| Upload chỉ chạy khi build success | Bước upload không có điều kiện chạy khi failure | Dùng cơ chế always/always-run của CI |
-| XML được upload nhưng CI không hiển thị test | Sai định dạng hoặc pattern không khớp | Kiểm tra schema và đường dẫn XML |
-| Report cũ bị dùng nhầm | Workspace tái sử dụng và output chưa được dọn | Làm sạch output có kiểm soát hoặc phân biệt theo build run |
-| Log quá lớn | Bật standard streams/debug cho mọi test | Giới hạn mức log và chỉ bật chi tiết khi cần |
-| Artifact chứa secret | Test hoặc plugin in cấu hình nhạy cảm | Redact, dùng dữ liệu giả và giới hạn quyền truy cập |
-| Không so sánh được các lần build | Thiếu commit/build metadata hoặc retention quá ngắn | Lưu metadata và đặt retention phù hợp |
+| CI cannot find HTML reports | Wrong glob or customized output directory | Check report configuration and actual output paths |
+| Tests failed yet no report exists | Test task never ran, process crashed, or report task did not finish | Inspect logs and task statuses |
+| Reports cover only one module | Artifact path points to a single build directory | Collect across all modules or create an aggregated report |
+| Upload runs only on build success | Upload step lacks a failure-run condition | Use CI's always/always-run mechanism |
+| XML uploaded yet CI displays no tests | Wrong format or pattern mismatch | Check XML schema and paths |
+| Stale reports picked up by mistake | Reused workspace and uncleaned outputs | Clean outputs safely or separate by build run |
+| Logs are huge | Standard streams/debug enabled for all tests | Limit log verbosity and turn on details only when needed |
+| Artifacts contain secrets | Tests or plugins printed sensitive configs | Redact, use synthetic data, and restrict access |
+| Cannot compare across builds | Missing commit/build metadata or overly short retention | Store metadata and set suitable retention |
 
-## 24. Quy trình thiết lập lưu báo cáo cho dự án mới
+## 24. Process for Setting Up Report Storage on a New Project
 
-Khi thiết lập build cho dự án, có thể thực hiện theo thứ tự:
+When setting up a project's build, follow these steps:
 
-1. Xác định các bước cần bằng chứng: unit test, integration test, coverage, static analysis và build log.
-2. Bật report HTML để người phát triển xem và XML/định dạng máy đọc được cho CI.
-3. Xác nhận output directory thực tế của từng task và từng module.
-4. Chạy một lần thành công để kiểm tra report được tạo và có dữ liệu.
-5. Chạy một trường hợp test thất bại có kiểm soát để xác nhận report vẫn được tạo.
-6. Cấu hình CI thu thập report ngay cả khi build thất bại.
-7. Kiểm tra artifact tải về có đủ file, mở được HTML và XML có thể được CI nhận diện.
-8. Đặt retention theo loại artifact và mức độ cần lưu.
-9. Kiểm tra log/report không chứa secret hoặc dữ liệu thật nhạy cảm.
-10. Ghi lại commit, JDK, build tool và build run ID để hỗ trợ tái hiện.
+1. Identify steps needing evidence: unit tests, integration tests, coverage, static analysis, and build logs.
+2. Enable HTML reports for human inspection and XML/machine-readable formats for CI.
+3. Confirm actual output directories for every task and every module.
+4. Run a passing build to verify reports generate and contain data.
+5. Run a controlled failing test case to confirm reports are still generated.
+6. Configure CI to collect reports even when the build fails.
+7. Inspect downloaded artifacts to confirm all files are present, HTML opens cleanly, and XML is recognized by CI.
+8. Set retention by artifact type and retention needs.
+9. Verify logs and reports contain no secrets or real sensitive data.
+10. Record commit, JDK, build tool, and build run ID to support reproducibility.
 
-## 25. Checklist khi chẩn đoán sau build
+## 25. Post-Build Diagnostic Checklist
 
-Khi một build hoàn thành hoặc thất bại, hãy xác định:
+When a build finishes or fails, check:
 
-- Build dừng ở dependency resolution, compilation, test hay report task?
-- Task tạo report có thực sự chạy không?
-- HTML và XML được lưu ở thư mục nào?
-- CI đã upload artifact khi job thất bại chưa?
-- Có report của tất cả module và tất cả test suite không?
-- Log có stack trace và output cần thiết không?
-- Coverage/static analysis report có tương ứng cùng commit và build run không?
-- Có metadata về JDK, build tool, OS và commit SHA không?
-- Artifact có bị xóa hoặc ghi đè bởi build run khác không?
-- Quyền truy cập và thời hạn lưu có phù hợp không?
+- Did the build stop at dependency resolution, compilation, tests, or reporting?
+- Did the report-generating task actually run?
+- Which directories store HTML and XML outputs?
+- Did CI upload artifacts when the job failed?
+- Are reports present for all modules and all test suites?
+- Do logs include required stack traces and output?
+- Do coverage and static analysis reports match the same commit and build run?
+- Is metadata present for JDK, build tool, OS, and commit SHA?
+- Could artifacts be deleted or overwritten by another build run?
+- Are access permissions and retention periods appropriate?
 
-Lưu báo cáo sau build giúp kết quả kiểm thử và chất lượng trở thành bằng chứng có thể kiểm tra lại. Gradle và Maven đều tạo được báo cáo test ở các thư mục mặc định; JaCoCo và các plugin phân tích bổ sung bằng chứng về coverage và chất lượng. Khi CI luôn thu thập những đầu ra này, kể cả khi build thất bại, nhóm có thể điều tra lỗi dựa trên dữ liệu thực tế thay vì chỉ dựa vào một thông báo cuối cùng trong terminal.
+Storing reports after a build turns test and quality outcomes into inspectable evidence. Both Gradle and Maven generate test reports in default directories; JaCoCo and analysis plugins add coverage and quality evidence. When CI consistently collects these outputs—even when builds fail—teams can investigate defects using real data rather than guessing from a single final line in the terminal.

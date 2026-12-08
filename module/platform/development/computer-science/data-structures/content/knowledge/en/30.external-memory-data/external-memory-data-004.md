@@ -1,73 +1,73 @@
-# Thiết kế nút theo trang và tận dụng quét liên tiếp
+# Page-Aligned Node Design and Exploiting Sequential Scans
 
-## Vì sao cấu trúc dữ liệu ngoài bộ nhớ cần cách thiết kế riêng?
+## Why Do External-Memory Data Structures Need Specialized Design?
 
-Mảng, cây tìm kiếm và bảng băm thường được giới thiệu với giả định dữ liệu nằm trong RAM. Khi dữ liệu lớn hơn bộ nhớ chính, chương trình phải đọc và ghi dữ liệu qua thiết bị lưu trữ. Lúc này, chi phí truy cập phụ thuộc nhiều vào số lần chuyển dữ liệu giữa thiết bị lưu trữ và RAM, chứ không chỉ số phép so sánh hay phép tính của CPU.
+Arrays, search trees, and hash tables are usually introduced under the assumption that data resides in RAM. When data is larger than main memory, programs must read and write data through storage devices. At that point, access cost depends heavily on the number of data transfers between storage and RAM, not just the number of CPU comparisons or computations.
 
-Thiết bị lưu trữ chuyển dữ liệu theo đơn vị khối hoặc trang. Vì vậy, đọc một phần tử nhỏ thường kéo theo việc nạp cả trang chứa phần tử đó. Nếu chương trình liên tục truy cập các trang rời rạc, thời gian chờ I/O có thể lấn át thời gian xử lý. Ngược lại, nếu một lần đọc mang về nhiều dữ liệu hữu ích và chương trình xử lý chúng liên tiếp, chi phí I/O được chia đều cho nhiều bản ghi.
+Storage devices transfer data in blocks or pages. Consequently, reading a small element usually triggers loading the entire page containing that element. If a program repeatedly accesses scattered pages, I/O wait time can dominate processing time. Conversely, if one read brings in a lot of useful data and the program processes it consecutively, the I/O cost is amortized over many records.
 
-Trong module cấu trúc dữ liệu, ta học cách lựa chọn mảng, danh sách liên kết, cây, heap, bảng băm và đồ thị theo thao tác cùng độ phức tạp thời gian, bộ nhớ. Với dữ liệu ngoài bộ nhớ, cần thêm một câu hỏi: **mỗi thao tác phải đọc hoặc ghi bao nhiêu trang?** Thiết kế nút theo trang và tổ chức quét liên tiếp là hai cách quan trọng để giảm số lần I/O.
+In the data structures module, we learn to choose arrays, linked lists, trees, heaps, hash tables, and graphs based on operations along with time and space complexity. For external-memory data, one more question must be added: **how many pages must each operation read or write?** Designing page-sized nodes and organizing sequential scans are two key ways to reduce I/O counts.
 
-## Mô hình I/O ngoài bộ nhớ
+## The External-Memory I/O Model
 
-Một mô hình đơn giản thường dùng có ba tham số:
+A simple commonly used model has three parameters:
 
-- `N`: số phần tử hoặc bản ghi của dữ liệu.
-- `B`: số phần tử có thể chứa trong một khối/trang I/O.
-- `M`: số phần tử có thể giữ trong bộ nhớ chính để xử lý cùng lúc.
+- `N`: number of data elements or records.
+- `B`: number of elements that fit in one I/O block/page.
+- `M`: number of elements that can be held in main memory for simultaneous processing.
 
-Một lần đọc hoặc ghi một trang được tính là một I/O. Phép tính trên dữ liệu đã ở trong RAM được xem là miễn phí trong phân tích I/O cơ bản. Mô hình này không mô tả đầy đủ mọi đặc tính của SSD, HDD hay hệ thống lưu trữ phân tán, nhưng giúp so sánh cách tổ chức dữ liệu.
+Reading or writing a single page counts as one I/O. Computations on data already in RAM are treated as free in basic I/O analysis. This model does not capture every characteristic of SSDs, HDDs, or distributed storage, yet helps compare data organizations.
 
-Nếu đọc toàn bộ `N` phần tử theo từng trang, số I/O cần thiết xấp xỉ:
+If all `N` elements are read page by page, the required number of I/Os is approximately:
 
 `ceil(N / B)`
 
-Do đó, quét tuần tự toàn bộ dữ liệu có chi phí I/O là `O(N/B)`. Trong khi đó, nếu mỗi lần tìm kiếm phải đọc một trang mới ở vị trí khó dự đoán, một thao tác có thể tốn gần một I/O dù chỉ cần một bản ghi.
+Therefore, sequentially scanning all data has I/O complexity `O(N/B)`. Meanwhile, if every search must read a new page at a hard-to-predict location, one operation can cost nearly one I/O even when only a single record is needed.
 
-Cần phân biệt hai loại độ phức tạp:
+We must distinguish two types of complexity:
 
-| Đại lượng | Câu hỏi trả lời | Ví dụ |
+| Metric | Question answered | Example |
 |---|---|---|
-| CPU time | Cần bao nhiêu phép so sánh, tính toán? | Tìm nhị phân trong một trang có `O(log B)` phép so sánh |
-| I/O complexity | Cần đọc/ghi bao nhiêu trang? | Tìm một trang trong cây B có `O(log_B N)` I/O |
+| CPU time | How many comparisons and computations are needed? | Binary search inside a page takes `O(log B)` comparisons |
+| I/O complexity | How many pages must be read/written? | Searching a page in a B-tree takes `O(log_B N)` I/Os |
 
-Một thuật toán có ít phép so sánh vẫn có thể chậm nếu nó gây ra nhiều lần đọc trang ngẫu nhiên. Ngược lại, quét nhiều bản ghi có thể hiệu quả nếu chúng nằm trong các trang được đọc liên tiếp.
+An algorithm with few comparisons can still be slow if it causes many random page reads. Conversely, scanning many records can be efficient if they lie in pages read sequentially.
 
-## Vì sao nút cây nên vừa một trang?
+## Why Should a Tree Node Fit One Page?
 
-Trong RAM, nút cây nhị phân thường có hai nhánh. Với dữ liệu ngoài bộ nhớ, cây nhị phân có thể quá cao: mỗi mức có thể buộc chương trình đọc một trang khác. Cây B và cây B+ giải quyết vấn đề bằng cách lưu nhiều khóa và nhiều con trong một nút.
+In RAM, a binary tree node typically has two branches. For external-memory data, a binary tree can become too tall: each level may force the program to read a different page. B-trees and B+-trees solve this by storing many keys and many children in a single node.
 
-Một nút có kích thước gần bằng một trang cho phép một lần I/O nạp toàn bộ khóa và con trỏ cần thiết ở mức đó. Vì mỗi nút có nhiều nhánh, chiều cao cây giảm đáng kể. Nếu một nút có hệ số phân nhánh trung bình là `f`, chiều cao có quy mô `O(log_f N)` thay vì `O(log₂ N)`.
+A node sized close to one page allows a single I/O to load all keys and pointers needed at that level. Because each node has many branches, tree height drops significantly. If a node has an average branching factor `f`, height scales as `O(log_f N)` instead of `O(log₂ N)`.
 
-Đặt `f` xấp xỉ số nhánh tối đa của nút. Khi trang lớn hơn hoặc mỗi khóa và con trỏ nhỏ hơn, nút có thể chứa nhiều nhánh hơn. Tuy nhiên, không nên chỉ tối đa hóa số khóa bằng mọi giá: nút còn cần header, metadata, vùng trống cho cập nhật, thông tin kiểm tra lỗi và có thể cả dữ liệu có độ dài thay đổi.
+Let `f` be roughly the maximum branching factor of a node. When pages are larger or each key and pointer is smaller, a node can hold more branches. However, one should not blindly maximize key count at all costs: a node also needs headers, metadata, free space for updates, error-checking info, and possibly variable-length data.
 
-### Ước lượng số nhánh của một nút
+### Estimating a Node's Branching Factor
 
-Giả sử một trang có kích thước `P` byte. Một nút nội bộ lưu:
+Suppose a page has size `P` bytes. An internal node stores:
 
-- `p` con trỏ đến các nút con, mỗi con trỏ `c` byte.
-- `p - 1` khóa phân cách, mỗi khóa có kích thước cố định `k` byte.
-- Header và metadata có tổng kích thước `h` byte.
+- `p` pointers to child nodes, each pointer `c` bytes.
+- `p - 1` separator keys, each fixed-size key `k` bytes.
+- Header and metadata totaling `h` bytes.
 
-Điều kiện để nút vừa một trang là:
+The condition for the node to fit in one page is:
 
 `p*c + (p - 1)*k + h <= P`
 
-Suy ra:
+Which implies:
 
 `p <= floor((P - h + k) / (c + k))`
 
-Ví dụ, trang có `P = 4096` byte, header chiếm `h = 64` byte, khóa và con trỏ đều dài `8` byte. Khi đó:
+For example, a page with `P = 4096` bytes, header `h = 64` bytes, and keys and pointers both `8` bytes long gives:
 
 `p <= floor((4096 - 64 + 8) / 16) = 252`
 
-Nút nội bộ có thể chứa tối đa khoảng `252` con trỏ và `251` khóa theo giả định đơn giản này. Số thực tế thường thấp hơn do căn chỉnh bộ nhớ, slot directory, checksum, vùng trống, khóa có độ dài biến đổi hoặc metadata của hệ thống.
+An internal node can hold up to about `252` pointers and `251` keys under this simplified assumption. Actual numbers are usually lower due to memory alignment, slot directories, checksums, free space, variable-length keys, or system metadata.
 
-Nếu cây có hệ số phân nhánh khoảng `200`, số mức cần thiết để định tuyến tới hàng tỷ khóa nhỏ hơn nhiều so với cây nhị phân. Mỗi mức vẫn có thể cần một I/O nếu trang chưa nằm trong cache, nên giảm chiều cao thường đem lại lợi ích trực tiếp.
+If a tree has a branching factor around `200`, the number of levels needed to route to billions of keys is much smaller than in a binary tree. Each level can still require one I/O if the page is not cached, so reducing height usually provides a direct benefit.
 
-### Ví dụ trực quan về một nút
+### Visual Example of a Node
 
-Một nút nội bộ có các khóa phân cách theo thứ tự:
+An internal node has separator keys in order:
 
 ~~~
 +------------------------------------------------+
@@ -77,175 +77,175 @@ Một nút nội bộ có các khóa phân cách theo thứ tự:
 +------------------------------------------------+
 ~~~
 
-Nếu khóa cần tìm nhỏ hơn `K1`, đi theo `P0`; nếu nằm giữa `K1` và `K2`, đi theo `P1`; nếu lớn hơn mọi khóa, đi theo `Pt`. Các khóa trong nút thường được sắp xếp để có thể tìm nhánh bằng tìm kiếm nhị phân hoặc một chiến lược tìm kiếm phù hợp với kích thước trang.
+If the search key is smaller than `K1`, follow `P0`; if it lies between `K1` and `K2`, follow `P1`; if larger than all keys, follow `Pt`. Keys inside a node are usually sorted so the branch can be found via binary search or a search strategy suited to the page size.
 
-Sơ đồ trên chỉ minh họa quan hệ giữa khóa và con trỏ. Cách bố trí byte thực tế có thể đặt khóa và con trỏ xen kẽ, dùng mảng riêng, hoặc dùng slot directory để hỗ trợ bản ghi biến độ dài.
+The diagram above only illustrates the relationship between keys and pointers. Actual byte layouts may interleave keys and pointers, use separate arrays, or use a slot directory to support variable-length records.
 
-## Tổ chức dữ liệu bên trong trang
+## Organizing Data Inside a Page
 
-Một trang là đơn vị I/O, nhưng cách sắp xếp dữ liệu bên trong trang ảnh hưởng đến tốc độ tìm kiếm, cập nhật và quét.
+A page is the unit of I/O, yet how data is arranged inside a page affects search, update, and scan speed.
 
-### Bản ghi có kích thước cố định
+### Fixed-Size Records
 
-Nếu mỗi khóa và con trỏ có kích thước cố định, có thể lưu chúng trong các mảng liên tiếp. Vị trí của phần tử thứ `i` tính trực tiếp từ địa chỉ đầu và kích thước phần tử. Cách này giảm metadata và thuận tiện cho truy cập tuần tự hoặc tìm kiếm nhị phân.
+If each key and pointer has fixed size, they can be stored in contiguous arrays. The location of the `i`-th element is computed directly from the start address and element size. This reduces metadata and suits sequential access or binary search.
 
-Ví dụ, trang có vùng header `64` byte, mỗi mục chiếm `16` byte thì trang chứa được tối đa `floor((4096 - 64)/16) = 252` mục. Khi đọc trang, CPU có thể kiểm tra các khóa trong bộ nhớ mà không cần thêm I/O.
+For instance, a page with a `64`-byte header and `16`-byte entries holds at most `floor((4096 - 64)/16) = 252` entries. Once the page is read, the CPU can inspect keys in memory with no extra I/O.
 
-### Bản ghi có kích thước biến đổi
+### Variable-Size Records
 
-Tên, chuỗi, khóa ghép hoặc payload có thể dài ngắn khác nhau. Nếu nối các bản ghi trực tiếp mà không có chỉ mục vị trí, việc chèn/xóa có thể khiến phải dịch chuyển nhiều byte. Một cách phổ biến là dùng **slotted page**:
+Names, strings, composite keys, or payloads can vary in length. If records are concatenated directly without a position index, insertions or deletions may require shifting many bytes. A common approach is the **slotted page**:
 
-- Header lưu số slot và vị trí vùng dữ liệu còn trống.
-- Slot directory lưu offset và độ dài của từng bản ghi.
-- Các bản ghi được xếp trong vùng dữ liệu của trang.
-- Slot trỏ tới bản ghi tương ứng, nên vị trí logic của bản ghi có thể giữ ổn định dù dữ liệu được dồn lại.
+- The header stores the slot count and the position of the free space region.
+- The slot directory stores the offset and length of each record.
+- Records are packed in the page's data area.
+- Slots point to corresponding records, so a record's logical slot position stays stable even when data is compacted.
 
-Minh họa:
+Illustration:
 
 ~~~
-Đầu trang
+Start of page
 +----------------------------------------+
 | Header | Slot 0 | Slot 1 | Slot 2 | ... |
 +----------------------------------------+
 |                                        |
-|         Vùng trống có thể mở rộng      |
+|           Expandable free space        |
 |                                        |
 +----------------------------------------+
 | Record 2 | Record 1 | Record 0          |
 +----------------------------------------+
-Cuối trang
+End of page
 ~~~
 
-Khi xóa bản ghi, hệ thống có thể đánh dấu slot là trống và tái sử dụng sau. Khi phân mảnh làm vùng trống bị chia nhỏ, trang có thể cần compact: di chuyển bản ghi để gom vùng trống liên tục rồi cập nhật offset trong slot directory. Việc compact tiêu tốn CPU và ghi lại trang, vì vậy thường được thực hiện khi cần cấp phát chỗ mới hoặc theo chính sách bảo trì.
+When a record is deleted, the system can mark the slot free and reuse it later. When fragmentation breaks free space into small pieces, the page may need compaction: moving records to consolidate contiguous free space and updating offsets in the slot directory. Compaction costs CPU and rewrites the page, so it is typically done when space is needed for new allocations or under a maintenance policy.
 
-### Giữ thứ tự khóa và dành vùng trống
+### Maintaining Key Order and Reserving Free Space
 
-Trong nút cây tìm kiếm, các khóa phải duy trì thứ tự. Với trang có khóa cố định, chèn khóa có thể cần dịch chuyển một đoạn các mục trong trang. Với khóa biến độ dài, slot directory giúp tách vị trí logic khỏi vị trí byte vật lý.
+In a search-tree node, keys must remain ordered. On a page with fixed-size keys, inserting a key may require shifting a slice of entries within the page. With variable-length keys, a slot directory separates logical order from physical byte offsets.
 
-Trang thường không được lấp đầy tuyệt đối ngay sau khi xây dựng. Giữ lại một tỷ lệ vùng trống giúp các lần chèn sau ít phải tách trang hơn. Mức lấp đầy phù hợp phụ thuộc vào workload: dữ liệu chủ yếu đọc có thể xây dựng trang khá đầy; dữ liệu thường xuyên chèn ở giữa cần nhiều chỗ trống hơn.
+Pages are usually not packed completely full immediately after construction. Leaving a fraction of free space makes later insertions less likely to trigger page splits. The right fill level depends on workload: mostly-read data can build fairly full pages; data with frequent mid-range insertions needs more spare room.
 
-## Cây B và cây B+: giảm I/O khi tìm kiếm
+## B-trees and B+-trees: Reducing I/O During Search
 
-Cây B là cây tìm kiếm nhiều nhánh, trong đó các khóa trong mỗi nút được sắp xếp và các cây con tương ứng với các khoảng khóa. Cây duy trì cân bằng để mọi đường đi từ gốc đến lá có độ dài tương đương.
+A B-tree is a multi-way search tree in which keys inside each node are sorted and subtrees correspond to key intervals. The tree stays balanced so all paths from root to leaf have the same length.
 
-Cây B+ có cấu trúc thường gặp trong hệ quản trị cơ sở dữ liệu và chỉ mục trên đĩa:
+A B+-tree has a structure commonly found in database management systems and on-disk indexes:
 
-- Nút nội bộ chủ yếu chứa khóa phân cách và con trỏ tới nút con.
-- Nút lá chứa khóa cùng bản ghi hoặc tham chiếu tới bản ghi.
-- Các nút lá thường được liên kết theo thứ tự khóa để hỗ trợ quét phạm vi.
+- Internal nodes mainly hold separator keys and pointers to child nodes.
+- Leaf nodes hold keys together with records or references to records.
+- Leaf nodes are typically linked in key order to support range scans.
 
-Việc giữ phần lớn dữ liệu tra cứu ở lá giúp nút nội bộ chứa được nhiều nhánh hơn. Liên kết lá tạo đường đi tuần tự sau khi đã tìm được khóa đầu của một truy vấn phạm vi.
+Keeping most lookup payload in leaves lets internal nodes hold more branches. Leaf links provide a sequential path once the first key of a range query has been located.
 
-### Tìm một khóa
+### Searching for a Single Key
 
-Quy trình tìm khóa trong cây B+:
+The process of finding a key in a B+-tree:
 
-1. Đọc trang gốc nếu chưa có trong bộ nhớ.
-2. Tìm khoảng khóa phù hợp trong nút nội bộ.
-3. Đọc trang con được chọn và lặp lại đến nút lá.
-4. Tìm khóa trong trang lá và trả về bản ghi hoặc tham chiếu.
+1. Read the root page if it is not already in memory.
+2. Find the matching key interval in the internal node.
+3. Read the chosen child page and repeat until reaching a leaf.
+4. Search for the key in the leaf page and return the record or reference.
 
-Nếu mỗi nút có hệ số phân nhánh trung bình `f`, số mức cây có quy mô `O(log_f N)`. Do đó, số I/O cho tìm kiếm một khóa có quy mô `O(log_f N)` khi các trang trên đường đi chưa được cache. Nếu gốc và một số mức trên thường xuyên nằm trong RAM, số I/O thực tế có thể thấp hơn.
+If each node has average branching factor `f`, the number of tree levels scales as `O(log_f N)`. Thus, the I/O cost for a single-key search scales as `O(log_f N)` when pages along the path are not cached. If the root and top levels frequently reside in RAM, actual I/Os can be lower.
 
-### Truy vấn một khoảng khóa
+### Querying a Key Range
 
-Giả sử cần lấy tất cả khóa trong đoạn `[a, z]`:
+Suppose we need all keys in `[a, z]`:
 
-1. Tìm bằng cây B+ trang lá chứa khóa đầu tiên không nhỏ hơn `a`.
-2. Đọc các mục phù hợp trong trang lá đó.
-3. Khi hết trang, theo con trỏ lá kế tiếp để đọc trang tiếp theo.
-4. Dừng khi gặp khóa lớn hơn `z` hoặc hết dữ liệu.
+1. Use the B+-tree to find the leaf page containing the first key not less than `a`.
+2. Read the matching entries in that leaf page.
+3. At the end of the page, follow the next-leaf pointer to read the next page.
+4. Stop upon encountering a key greater than `z` or reaching the end of data.
 
-Nếu kết quả gồm `k` bản ghi và các bản ghi được lưu theo thứ tự trong các trang lá, chi phí I/O có quy mô:
+If the result has `k` records and records are stored in order in leaf pages, the I/O cost scales as:
 
 `O(log_f N + k/B)`
 
-Thành phần đầu là chi phí định vị trang bắt đầu; thành phần sau là số trang cần đọc để đi qua kết quả. Nếu quét toàn bộ chỉ mục lá, chi phí là `O(N/B)`.
+The first term is the cost of locating the starting page; the second term is the number of pages read to walk through the results. Scanning the entire leaf level costs `O(N/B)`.
 
-Công thức `O(log_f N + k/B)` giả định dữ liệu kết quả nằm trong các trang được quét tuần tự hoặc có thể lấy trực tiếp từ lá. Nếu lá chỉ chứa record ID trỏ đến các bản ghi nằm rải rác trên nhiều trang dữ liệu, việc tải từng bản ghi có thể phát sinh thêm nhiều I/O ngẫu nhiên. Khi đó, tổ chức dữ liệu theo cụm khóa hoặc dùng chỉ mục bao phủ (covering index) có thể giúp giảm chi phí.
+The formula `O(log_f N + k/B)` assumes result data lies in sequentially scanned pages or can be retrieved directly from leaves. If leaves only contain record IDs pointing to records scattered across many data pages, fetching each record can incur many extra random I/Os. In that case, clustering data by key or using a covering index can help reduce cost.
 
-## Vì sao quét liên tiếp nhanh?
+## Why Are Sequential Scans Fast?
 
-Quét liên tiếp (sequential scan) là đọc các trang theo thứ tự vật lý hoặc theo chuỗi trang mà hệ thống lưu trữ có thể truy cập hiệu quả. Khi một trang được đọc, các trang kế tiếp có khả năng được đọc trước (read-ahead/prefetch), giúp giảm thời gian chờ giữa các lần xử lý.
+A sequential scan reads pages in physical order or along a page sequence that the storage system can access efficiently. When one page is read, subsequent pages are likely to be read ahead (read-ahead/prefetch), reducing wait times between processing steps.
 
-Giả sử cần đọc `N` bản ghi, mỗi trang chứa `B` bản ghi:
+Suppose `N` records need to be read, with `B` records per page:
 
-- Quét tuần tự cần khoảng `ceil(N/B)` lần đọc trang.
-- Đọc từng bản ghi qua các vị trí rời rạc có thể cần tới `N` lần đọc trang trong trường hợp xấu nhất.
-- Nếu mỗi trang có thể phục vụ nhiều truy vấn hoặc nhiều bản ghi liên tiếp, chi phí trung bình trên mỗi bản ghi giảm mạnh.
+- A sequential scan needs roughly `ceil(N/B)` page reads.
+- Reading individual records from scattered positions can need up to `N` page reads in the worst case.
+- If each page serves many queries or many consecutive records, the average cost per record drops sharply.
 
-Ví dụ, cần đọc `1.000.000` bản ghi và mỗi trang chứa `100` bản ghi. Quét tuần tự cần khoảng `10.000` lần đọc trang. Nếu mỗi bản ghi buộc phải đọc một trang khác nhau, số lần đọc có thể lên tới `1.000.000`. Hai cách đều trả về cùng số bản ghi nhưng lượng I/O khác nhau rất lớn.
+For example, suppose we need to read `1,000,000` records and each page holds `100` records. A sequential scan takes about `10,000` page reads. If every record forces reading a different page, reads can reach `1,000,000`. Both return the same number of records, yet the I/O volume differs enormously.
 
-Đây là lý do các cấu trúc ngoài bộ nhớ thường cố gắng gom các phần tử có liên quan vào cùng trang, đồng thời tạo đường đi tuần tự giữa các trang.
+This is why external-memory structures try to group related elements onto the same page while providing sequential paths across pages.
 
-### Tận dụng quét tuần tự trong cây B+
+### Exploiting Sequential Scans in B+-trees
 
-Con trỏ liên kết giữa các lá cho phép bộ xử lý đi từ trang lá hiện tại sang trang lá kế tiếp mà không quay lại gốc ở mỗi bản ghi. Để quét nhanh hơn:
+Links between leaves allow the processor to move from the current leaf page to the next leaf page without returning to the root for each record. To scan faster:
 
-- Đọc trước một nhóm trang lá kế tiếp khi phát hiện truy vấn sẽ tiếp tục theo cùng thứ tự.
-- Xử lý nhiều mục trong một trang trước khi chuyển sang trang khác.
-- Tránh truy cập ngẫu nhiên tới payload nếu có thể lấy các cột cần thiết ngay từ lá.
-- Khi cần tải bản ghi gốc, gom các record ID theo trang để đọc theo lô và giảm số lần chuyển trang.
-- Dùng buffer để giữ các trang đang được quét, tránh đọc lại khi bộ xử lý cần truy cập chúng trong thời gian ngắn.
+- Prefetch a batch of upcoming leaf pages when the query is detected to continue in the same order.
+- Process multiple entries on a page before switching to another page.
+- Avoid random accesses to payloads if the required columns can be retrieved directly from the leaves.
+- When base records must be loaded, batch record IDs by page to read in batches and reduce page switches.
+- Use buffers to hold pages currently being scanned, avoiding re-reads when the processor accesses them again shortly.
 
-Prefetch cần dự đoán đúng hướng truy cập. Với truy vấn có thể dừng sớm hoặc nhảy giữa nhiều vùng, đọc trước quá xa sẽ tiêu tốn băng thông và bộ nhớ cho dữ liệu không được sử dụng.
+Prefetching needs to predict access direction accurately. For queries that may stop early or jump across regions, prefetching too far ahead wastes bandwidth and memory on unused data.
 
-## Xây dựng chỉ mục để quét hiệu quả
+## Building Indexes for Efficient Scanning
 
-Khi tạo cây B+ từ một tập dữ liệu lớn đã có sẵn, có thể xây dựng theo kiểu bulk loading:
+When creating a B+-tree from an existing large dataset, it can be built via bulk loading:
 
-1. Sắp xếp các khóa theo thứ tự.
-2. Gom các mục liên tiếp vào các trang lá theo mức lấp đầy đã chọn.
-3. Liên kết các trang lá theo thứ tự khóa.
-4. Tạo các nút nội bộ từ khóa phân cách và con trỏ tới các trang ở tầng dưới.
-5. Lặp lại cho đến khi tạo được nút gốc.
+1. Sort the keys in order.
+2. Pack consecutive entries into leaf pages according to the chosen fill factor.
+3. Link leaf pages in key order.
+4. Build internal nodes from separator keys and pointers to lower-level pages.
+5. Repeat until a single root node is created.
 
-Bulk loading tránh việc chèn từng khóa một rồi liên tục tách và cân bằng nút. Nó cũng giúp các trang lá được tạo theo thứ tự, thuận lợi cho quét phạm vi và giảm phân mảnh ban đầu.
+Bulk loading avoids inserting keys one by one and repeatedly splitting and rebalancing nodes. It also creates leaf pages in order, favoring range scans and reducing initial fragmentation.
 
-Nếu dữ liệu tiếp tục được cập nhật, cây phải xử lý chèn, xóa và tách trang. Khi một trang đầy, hệ thống có thể chia trang thành hai trang và cập nhật khóa phân cách ở cha. Tách trang có thể làm thay đổi các liên kết lá; thao tác này phải duy trì thứ tự và tính nhất quán của cây.
+If data continues to be updated, the tree must handle insertions, deletions, and page splits. When a page fills up, the system can split it into two pages and update the separator key in the parent. Splitting a page can modify leaf links; this operation must maintain tree order and consistency.
 
-Một chính sách fill factor thấp hơn `100%` dành lại chỗ cho cập nhật. Nếu chọn quá thấp, cây cần nhiều trang hơn và có thể tăng chiều cao; nếu chọn quá cao, cập nhật dễ gây split. Hãy chọn theo tỷ lệ đọc, chèn và cập nhật thực tế.
+A fill factor below `100%` reserves room for updates. Choosing too low a factor requires more pages and can increase tree height; choosing too high a factor causes frequent splits on updates. Choose based on the actual ratio of reads, inserts, and updates.
 
-## So sánh tìm kiếm ngẫu nhiên và quét liên tiếp
+## Comparing Random Search and Sequential Scan
 
-| Tác vụ | Cách tổ chức | Chi phí I/O điển hình | Khi phù hợp |
+| Task | Organization | Typical I/O cost | When suitable |
 |---|---|---:|---|
-| Tìm một khóa | Cây B/B+ có nút theo trang | `O(log_f N)` | Truy vấn điểm, cần định vị nhanh |
-| Lấy một khoảng khóa | Tìm lá đầu rồi quét các lá liên tiếp | `O(log_f N + k/B)` nếu dữ liệu được lưu theo cụm | Truy vấn phạm vi |
-| Đọc toàn bộ dữ liệu | Quét trang tuần tự | `O(N/B)` | Báo cáo, tổng hợp, xử lý batch |
-| Tra cứu nhiều khóa rời rạc | Nhiều lần định vị trang | Có thể gần `O(q)` với `q` trang khác nhau | Các truy vấn điểm không có tính cục bộ |
-| Tra cứu theo lô đã sắp xếp | Sắp xếp khóa truy vấn rồi quét dữ liệu phù hợp | Có thể giảm số lần quay lại trang | Nhiều truy vấn độc lập trên cùng dữ liệu |
+| Find one key | B/B+-tree with page-aligned nodes | `O(log_f N)` | Point queries needing fast lookup |
+| Fetch a key range | Find first leaf then scan consecutive leaves | `O(log_f N + k/B)` if data is clustered | Range queries |
+| Read entire dataset | Sequential page scan | `O(N/B)` | Reporting, aggregation, batch processing |
+| Lookup many scattered keys | Multiple page locations | Can approach `O(q)` for `q` distinct pages | Point queries lacking locality |
+| Sorted batch lookups | Sort query keys then scan matching data | Can reduce revisiting pages | Many independent queries on the same data |
 
-Các độ phức tạp là mô hình điển hình, không phải cam kết về thời gian thực tế. Cache, kích thước trang, độ dài khóa, tỷ lệ lấp đầy, phân mảnh, tốc độ thiết bị và mức độ phân tán của dữ liệu đều có thể ảnh hưởng kết quả.
+These complexities are typical models, not guarantees of real-world runtime. Caches, page size, key length, fill factor, fragmentation, device speed, and data dispersion can all affect results.
 
-## Các lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-**Nút nhỏ hơn nhiều so với trang.** Một trang có thể chứa nhiều nút nhưng mỗi nút lại được đọc riêng. Điều này làm lãng phí phần dữ liệu đã được nạp và tăng số lần I/O.
+**Nodes much smaller than a page.** A single page can fit multiple nodes, yet each node is read separately. This wastes part of the loaded data and increases I/O counts.
 
-**Nút quá lớn.** Nút lớn giảm số mức cây nhưng làm tăng lượng byte phải xử lý cho mỗi lần đọc, tăng áp lực cache và có thể làm thao tác tìm khóa trong nút tốn CPU. Kích thước nút nên gắn với kích thước trang và đặc tính thiết bị.
+**Nodes too large.** Large nodes reduce tree levels, yet increase bytes processed per read, raise cache pressure, and can make key lookup within a node CPU-expensive. Node size should match page size and device characteristics.
 
-**Chỉ mục lá trỏ đến dữ liệu rải rác.** Quét lá có vẻ tuần tự nhưng mỗi record ID lại dẫn đến một trang dữ liệu ngẫu nhiên. Hãy cân nhắc clustering, covering index hoặc đọc theo lô.
+**Leaf index pointing to scattered data.** Leaf scans look sequential, yet each record ID leads to a random data page. Consider clustering, covering indexes, or batch reads.
 
-**Không duy trì liên kết lá.** Khi truy vấn phạm vi phải quay lại gốc để tìm trang tiếp theo, chi phí định vị bị lặp lại. Liên kết lá giúp tiếp tục quét theo thứ tự.
+**Not maintaining leaf links.** When range queries must return to the root to find the next page, navigation costs repeat. Leaf links allow continuing scans in order.
 
-**Lấp đầy trang quá mức.** Không có vùng trống khiến các lần chèn thường xuyên gây split và ghi nhiều trang. Hãy dành không gian phù hợp với workload.
+**Overfilling pages.** Having no free space causes insertions to split frequently and write many pages. Reserve space suited to the workload.
 
-**Prefetch không phù hợp.** Đọc trước quá nhiều trang cho truy vấn dừng sớm gây lãng phí I/O. Độ sâu read-ahead nên phản ánh độ dài quét dự kiến và khả năng dừng.
+**Poorly tuned prefetching.** Prefetching too many pages for early-terminating queries wastes I/O. Read-ahead depth should reflect expected scan length and early-stop likelihood.
 
-## Chọn cách tổ chức theo workload
+## Choosing Organization by Workload
 
-Trước khi thiết kế, hãy xác định thao tác nào chiếm phần lớn thời gian:
+Before designing, identify which operations consume most of the time:
 
-- Nếu phần lớn truy vấn tìm một khóa, ưu tiên chỉ mục nhiều nhánh với nút vừa trang để giảm số mức phải đọc.
-- Nếu thường lấy một khoảng khóa, dùng cấu trúc giữ thứ tự và hỗ trợ đi tiếp giữa các trang lá.
-- Nếu thường đọc toàn bộ dữ liệu, quét tuần tự có thể tốt hơn việc đi qua chỉ mục cho từng bản ghi.
-- Nếu truy vấn nhiều khóa rời rạc, gom chúng thành lô, sắp xếp theo khóa hoặc theo trang để tái sử dụng mỗi trang đã nạp.
-- Nếu dữ liệu thường xuyên cập nhật, cân bằng giữa fill factor, chi phí split, kích thước khóa và số lần ghi trang.
+- If most queries look up a single key, favor a multi-way index with page-sized nodes to minimize levels read.
+- If a key range is frequently fetched, use an order-preserving structure that supports moving directly across leaf pages.
+- If the whole dataset is frequently read, a sequential scan can beat traversing an index for every record.
+- If many scattered keys are queried, batch them and sort by key or page to reuse each loaded page.
+- If data is frequently updated, balance fill factor, split costs, key size, and page writes.
 
-Khi đo hiệu năng, hãy ghi nhận số trang đọc/ghi, tỷ lệ cache hit, kích thước trang, số lần split và thời gian quét. Chỉ đo thời gian CPU có thể che khuất nguyên nhân thật sự của nút thắt I/O.
+When measuring performance, log pages read/written, cache hit rate, page size, split counts, and scan duration. Measuring only CPU time can mask the true root cause of an I/O bottleneck.
 
-## Kết luận
+## Conclusion
 
-Thiết kế nút theo trang giúp mỗi lần I/O mang về đủ khóa và con trỏ để xử lý một mức của cấu trúc tìm kiếm. Nhiều nhánh làm cây thấp hơn, giảm số trang phải đọc khi tìm kiếm. Liên kết các trang theo thứ tự và tổ chức dữ liệu gần nhau giúp truy vấn phạm vi chuyển từ nhiều lần đọc ngẫu nhiên sang quét liên tiếp.
+Page-aligned node design ensures each I/O brings back enough keys and pointers to process one level of a search structure. High branching factors make the tree shorter, reducing pages read during searches. Linking pages in order and placing related data nearby turns range queries from many random reads into sequential scans.
 
-Khi chọn cấu trúc dữ liệu ngoài bộ nhớ, hãy đồng thời xem xét số phép tính trong RAM, số trang I/O, mức độ liên tục của truy cập và chi phí cập nhật. Một thiết kế tốt tận dụng mỗi trang đã đọc để xử lý càng nhiều công việc hữu ích càng tốt.
+When choosing an external-memory data structure, consider in-RAM computation counts, page I/Os, access contiguity, and update costs together. A good design uses every page read to perform as much useful work as possible.

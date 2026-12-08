@@ -1,143 +1,143 @@
-# Tệp đối tượng, tệp thực thi và định dạng ELF, PE ở mức khái niệm
+# Object Files, Executables, and Conceptual Overview of ELF and PE Formats
 
-Khi một chương trình được biên dịch, kết quả không nhất thiết là một tệp có thể chạy ngay. Trình biên dịch thường tạo ra các tệp đối tượng chứa mã máy và thông tin để liên kết; trình liên kết kết hợp những phần này thành tệp thực thi hoặc thư viện; sau đó hệ điều hành và bộ nạp chương trình đưa nội dung cần thiết vào không gian địa chỉ của tiến trình. Tệp đối tượng và tệp thực thi vì thế là hai sản phẩm khác nhau trong vòng đời xây dựng và chạy chương trình.
+When a program is compiled, the output is not necessarily a file that can run immediately. The compiler typically produces object files containing machine code and information for linking; the linker combines these parts into an executable or library; then the operating system and program loader bring the necessary contents into the process's address space. Object files and executables are therefore two distinct artifacts in the build and execution lifecycle of a program.
 
-Trên các hệ thống Unix-like, định dạng ELF (*Executable and Linkable Format*) mô tả tệp đối tượng, tệp thực thi, thư viện dùng chung và một số loại tệp lõi. Trên Windows, ảnh thực thi và thư viện DLL thường dùng định dạng PE (*Portable Executable*); các tệp đối tượng dùng định dạng COFF thuộc cùng họ cấu trúc và được đưa vào linker. Các định dạng này cung cấp thông tin để công cụ liên kết và bộ nạp hiểu mã máy, dữ liệu, ký hiệu, địa chỉ và các phụ thuộc của chương trình.
+On Unix-like systems, the ELF (*Executable and Linkable Format*) describes object files, executables, shared libraries, and certain core files. On Windows, executable images and DLL libraries commonly use the PE (*Portable Executable*) format; object files use the COFF format from the same structural family and are fed into the linker. These formats provide information that allows linking tools and loaders to understand the program's machine code, data, symbols, addresses, and dependencies.
 
-Hiểu ELF và PE giúp kết nối kiến thức biên dịch với hệ điều hành, bộ nhớ ảo, thư viện, quyền truy cập và gỡ lỗi. Khi một chương trình không liên kết được, không tìm thấy thư viện hoặc không khởi chạy được, nguyên nhân thường nằm ở một bước cụ thể trong chuỗi tạo tệp, liên kết hoặc nạp chương trình.
+Understanding ELF and PE helps connect compilation concepts with the operating system, virtual memory, libraries, access permissions, and debugging. When a program fails to link, cannot locate a library, or fails to launch, the root cause often lies in a specific step along the file-creation, linking, or loading pipeline.
 
-## 1. Từ mã nguồn đến chương trình đang chạy
+## 1. From Source Code to a Running Program
 
-Một chương trình thường đi qua nhiều giai đoạn trước khi CPU thực thi lệnh máy. Tên công cụ và số bước có thể khác nhau theo ngôn ngữ, hệ điều hành và chuỗi công cụ, nhưng luồng khái niệm phổ biến như sau:
+A program typically passes through multiple stages before the CPU executes machine instructions. Tool names and step counts can vary by language, operating system, and toolchain, but the common conceptual flow is as follows:
 
 ~~~mermaid
 flowchart LR
-    SRC["Mã nguồn"] --> PRE["Tiền xử lý"]
-    PRE --> COMP["Biên dịch"]
-    COMP --> ASM["Mã hợp ngữ"]
-    ASM --> AS["Hợp dịch"]
-    AS --> OBJ["Tệp đối tượng"]
-    OBJ --> LINK["Liên kết"]
-    LIB["Thư viện và tệp đối tượng khác"] --> LINK
-    LINK --> EXE["Tệp thực thi / thư viện"]
-    EXE --> LOAD["Bộ nạp của hệ điều hành"]
-    LOAD --> PROC["Không gian địa chỉ tiến trình"]
-    PROC --> CPU["CPU thực thi"]
+    SRC["Source code"] --> PRE["Preprocessing"]
+    PRE --> COMP["Compilation"]
+    COMP --> ASM["Assembly code"]
+    ASM --> AS["Assembly"]
+    AS --> OBJ["Object files"]
+    OBJ --> LINK["Linking"]
+    LIB["Libraries and other object files"] --> LINK
+    LINK --> EXE["Executable / library"]
+    EXE --> LOAD["Operating system loader"]
+    LOAD --> PROC["Process address space"]
+    PROC --> CPU["CPU execution"]
 ~~~
 
-### Biên dịch và hợp dịch
+### Compilation and Assembly
 
-Trình biên dịch phân tích mã nguồn, kiểm tra ngữ nghĩa, tối ưu và tạo mã cho kiến trúc đích. Tùy chuỗi công cụ, đầu ra trung gian có thể là mã hợp ngữ, mã máy hoặc một biểu diễn trung gian khác. Trình hợp dịch (*assembler*) chuyển mã hợp ngữ thành mã máy và tạo tệp đối tượng.
+The compiler parses source code, performs semantic checks, optimizes, and generates code for the target architecture. Depending on the toolchain, the intermediate output may be assembly code, machine code, or another intermediate representation. The assembler translates assembly code into machine code and creates an object file.
 
-Tệp đối tượng thường chứa các đoạn mã và dữ liệu, bảng ký hiệu, thông tin định vị lại và metadata phục vụ linker. Một tệp đối tượng chưa chắc có địa chỉ cuối cùng cho mọi hàm hoặc biến. Ví dụ, một hàm trong tệp A gọi hàm được định nghĩa trong tệp B; tại thời điểm tạo tệp A, trình hợp dịch có thể chỉ biết tên ký hiệu mà chưa biết địa chỉ cuối cùng của hàm trong B.
+An object file typically contains code and data regions, a symbol table, relocation information, and metadata for the linker. An object file does not necessarily have final addresses for every function or variable. For example, a function in file A calls a function defined in file B; when file A is created, the assembler may only know the symbol name without knowing the final address of the function in B.
 
-### Liên kết
+### Linking
 
-Trình liên kết (*linker*) kết hợp các tệp đối tượng và thư viện để giải quyết tham chiếu giữa các thành phần. Nó tìm định nghĩa của ký hiệu, kiểm tra các ký hiệu chưa được giải quyết, sắp xếp các đoạn mã và dữ liệu, xử lý relocation rồi tạo đầu ra theo định dạng mà hệ điều hành và kiến trúc đích hỗ trợ.
+The linker combines object files and libraries to resolve references among components. It locates symbol definitions, checks for unresolved symbols, arranges code and data regions, processes relocations, and produces an output in a format supported by the target operating system and architecture.
 
-Liên kết có thể diễn ra theo hai cách thường gặp:
+Linking commonly happens in two ways:
 
-- **Liên kết tĩnh (*static linking*):** mã cần thiết từ thư viện được đưa vào tệp đầu ra. Tệp thường lớn hơn, nhưng giảm phụ thuộc vào việc tìm thư viện động tương ứng khi chạy. Việc cập nhật thư viện thường cần xây dựng lại chương trình để nhận mã mới.
-- **Liên kết động (*dynamic linking*):** tệp thực thi giữ thông tin về các thư viện cần dùng. Khi chạy, dynamic loader hoặc bộ nạp hệ điều hành ánh xạ thư viện vào tiến trình và giải quyết các tham chiếu cần thiết. Cách này giúp chia sẻ mã thư viện và cập nhật thư viện độc lập, nhưng tạo thêm phụ thuộc về phiên bản, đường dẫn và cấu hình môi trường.
+- **Static linking:** required code from libraries is embedded into the output file. The file is typically larger, but reduces dependence on locating the corresponding dynamic library at runtime. Updating the library generally requires rebuilding the program to pick up the new code.
+- **Dynamic linking:** the executable retains information about the required libraries. At runtime, the dynamic loader or OS loader maps the libraries into the process and resolves necessary references. This allows library code sharing and independent library updates, but introduces dependencies on versions, search paths, and environment configuration.
 
-### Nạp và thực thi
+### Loading and Execution
 
-Bộ nạp chương trình (*loader*) đọc định dạng tệp, kiểm tra thông tin cần thiết, thiết lập không gian địa chỉ, ánh xạ các vùng mã và dữ liệu, chuẩn bị ngăn xếp, heap và trạng thái ban đầu, rồi chuyển quyền điều khiển đến điểm vào chương trình. Với chương trình liên kết động, loader còn phối hợp với dynamic linker để nạp thư viện và hoàn tất các tham chiếu động.
+The program loader reads the file format, verifies required information, sets up the address space, maps code and data regions, prepares the stack, heap, and initial state, and transfers control to the program entry point. For dynamically linked programs, the loader also coordinates with the dynamic linker to load libraries and complete dynamic references.
 
-Tệp thực thi vì thế không đơn giản là một dãy byte được chép nguyên xi vào RAM. Loader diễn giải metadata để biết vùng nào cần ánh xạ, quyền truy cập nào áp dụng, địa chỉ tương đối được tính ra sao và các phụ thuộc nào cần được xử lý.
+An executable is therefore not simply a byte sequence copied verbatim into RAM. The loader interprets metadata to determine which regions to map, which access permissions apply, how relative addresses are computed, and which dependencies must be handled.
 
-## 2. Tệp đối tượng và tệp thực thi khác nhau thế nào?
+## 2. How Do Object Files and Executables Differ?
 
-Tệp đối tượng (*object file*) và tệp thực thi (*executable file*) có thể cùng chứa mã máy, nhưng phục vụ các giai đoạn khác nhau.
+An *object file* and an *executable file* may both contain machine code, but they serve different stages.
 
-| Đặc điểm | Tệp đối tượng | Tệp thực thi |
+| Characteristic | Object File | Executable File |
 |---|---|---|
-| Mục đích | Đầu vào cho linker hoặc công cụ xử lý nhị phân. | Đầu vào cho loader để tạo tiến trình hoặc chạy chương trình. |
-| Địa chỉ | Nhiều ký hiệu và đoạn dữ liệu còn cần relocation. | Các vùng đã được tổ chức theo quy tắc nạp; có điểm vào hoặc thông tin khởi tạo phù hợp. |
-| Ký hiệu | Thường có ký hiệu định nghĩa và ký hiệu chưa giải quyết. | Có thể đã loại bỏ nhiều ký hiệu không cần cho chạy, nhưng vẫn có thể giữ symbol/debug information. |
-| Phụ thuộc | Có thể tham chiếu các tệp đối tượng và thư viện khác. | Có thể liên kết tĩnh hoặc khai báo thư viện động cần nạp. |
-| Cách sử dụng | Thường không được hệ điều hành chạy trực tiếp như chương trình hoàn chỉnh. | Được loader nhận diện và nạp nếu kiến trúc, hệ điều hành và quyền truy cập phù hợp. |
+| Purpose | Input to the linker or binary processing tools. | Input to the loader to create a process or run the program. |
+| Addresses | Many symbols and data sections still require relocation. | Regions are organized according to loading rules; has an entry point or appropriate startup metadata. |
+| Symbols | Typically contains defined symbols and unresolved symbols. | May have stripped many symbols unnecessary for execution, though it can still retain symbol/debug information. |
+| Dependencies | May reference other object files and libraries. | May be statically linked or declare dynamic libraries to load. |
+| Usage | Not typically executed directly by the OS as a complete program. | Recognized and loaded by the loader if the architecture, OS, and permissions match. |
 
-Một thư viện cũng có thể là đầu ra của linker. Thư viện tĩnh thường là tập hợp các tệp đối tượng được đóng gói để linker lấy những phần cần thiết. Thư viện động là một ảnh có thể được ánh xạ vào không gian địa chỉ tiến trình và cung cấp các ký hiệu cho chương trình khác.
+A library can also be an output of the linker. A static library is typically a collection of object files packaged so the linker can extract needed pieces. A dynamic library is an image that can be mapped into a process's address space and provide symbols to other programs.
 
-Đuôi tên tệp như .o, .obj, .a, .lib, .so, .dll hoặc .exe là quy ước phổ biến, không phải bằng chứng tuyệt đối về nội dung. Cần xem cấu trúc nhị phân và metadata bên trong để biết tệp thực sự thuộc định dạng nào và được tạo cho kiến trúc nào.
+File extensions such as `.o`, `.obj`, `.a`, `.lib`, `.so`, `.dll`, or `.exe` are common conventions, not absolute proof of contents. One must inspect the binary structure and internal metadata to know what format a file actually uses and which architecture it was built for.
 
-## 3. Các khái niệm nhị phân dùng chung
+## 3. Shared Binary Concepts
 
-Trước khi xem ELF và PE, cần hiểu một số khái niệm mà các định dạng thực thi thường biểu diễn.
+Before examining ELF and PE, it is necessary to understand several concepts that executable formats commonly represent.
 
-### Header và metadata
+### Header and Metadata
 
-Header chứa thông tin giúp công cụ diễn giải phần còn lại của tệp. Tùy định dạng, header có thể mô tả kiến trúc CPU, loại tệp, kích thước cấu trúc, vị trí bảng, điểm vào, địa chỉ cơ sở dự kiến và đặc điểm nạp.
+The header contains information that helps tools interpret the rest of the file. Depending on the format, the header may describe CPU architecture, file type, structure sizes, table locations, entry point, expected base address, and loading characteristics.
 
-Metadata là dữ liệu mô tả dữ liệu khác. Ví dụ, một bảng có thể cho biết đoạn mã bắt đầu ở byte nào trong tệp, cần được ánh xạ đến địa chỉ ảo nào, có kích thước bao nhiêu và được phép đọc, ghi hay thực thi.
+Metadata is data describing other data. For example, a table can specify at which byte in the file a code segment begins, which virtual address it should be mapped to, how large it is, and whether it is readable, writable, or executable.
 
-### Section và segment
+### Section and Segment
 
-Hai khái niệm này thường gây nhầm lẫn:
+These two concepts are frequently confused:
 
-- **Section** là đơn vị tổ chức nội dung ở góc nhìn của linker và công cụ phân tích. Ví dụ, mã có thể nằm trong .text, dữ liệu chỉ đọc trong .rodata và dữ liệu có thể ghi trong .data.
-- **Segment** là đơn vị mô tả vùng cần nạp hoặc ánh xạ ở góc nhìn của loader. Một segment có thể bao gồm nội dung từ nhiều section.
+- A **Section** is a unit for organizing content from the perspective of the linker and analysis tools. For example, code may reside in `.text`, read-only data in `.rodata`, and writable data in `.data`.
+- A **Segment** is a unit describing a region to be loaded or mapped from the perspective of the loader. One segment can contain contents from multiple sections.
 
-Trong ELF, section header table mô tả các section; program header table mô tả các segment mà loader quan tâm. Với tệp thực thi ELF, loader chủ yếu dựa vào program header để ánh xạ các vùng vào bộ nhớ. Không phải mọi tệp ELF đều cần section header table khi chạy.
+In ELF, the section header table describes sections; the program header table describes segments that the loader cares about. For an ELF executable, the loader primarily relies on program headers to map regions into memory. Not every ELF file needs a section header table at runtime.
 
-PE tổ chức nội dung thành các section trong section table. Loader Windows dùng thông tin header và section để ánh xạ các vùng vào bộ nhớ theo đặc tính của từng section. Cách gọi và chi tiết cấu trúc khác ELF, nên không nên coi section của hai định dạng là các cấu trúc giống hệt nhau.
+PE organizes content into sections in a section table. The Windows loader uses header and section information to map regions into memory according to each section's attributes. Terminology and structural details differ from ELF, so sections of the two formats should not be treated as identical structures.
 
-### File offset, địa chỉ ảo và địa chỉ thực
+### File Offset, Virtual Address, and Physical Address
 
-Một byte trong tệp có **file offset**: vị trí tính từ đầu tệp. Khi được nạp, byte đó có thể xuất hiện tại một địa chỉ trong không gian địa chỉ ảo của tiến trình. CPU phát sinh địa chỉ ảo; phần cứng quản lý bộ nhớ và hệ điều hành phối hợp ánh xạ nó đến trang vật lý khi cần.
+A byte in a file has a **file offset**: its position measured from the beginning of the file. Once loaded, that byte can appear at an address in the process's virtual address space. The CPU generates virtual addresses; memory management hardware and the OS coordinate to map them to physical pages as needed.
 
-Ba khái niệm cần phân biệt:
+Three concepts to distinguish:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| File offset | Vị trí byte trong tệp trên thiết bị lưu trữ. |
-| Virtual address (VA) | Địa chỉ trong không gian địa chỉ của tiến trình. |
-| Physical address | Địa chỉ vị trí trong bộ nhớ vật lý sau khi dịch địa chỉ. |
+| File offset | Byte position within the file on a storage device. |
+| Virtual address (VA) | Address within a process's address space. |
+| Physical address | Location address in physical memory after address translation. |
 
-Địa chỉ trong tệp không nhất thiết bằng địa chỉ khi chạy. Loader có thể ánh xạ một vùng tại địa chỉ khác, đặc biệt khi dùng ASLR (*Address Space Layout Randomization*). Một định dạng cần có quy tắc để liên hệ vị trí dữ liệu trong tệp với địa chỉ ảo và xử lý các tham chiếu phụ thuộc địa chỉ.
+An address recorded in a file does not necessarily equal the runtime address. The loader may map a region at a different address, especially when using ASLR (*Address Space Layout Randomization*). A format must define rules to relate file locations to virtual addresses and handle address-dependent references.
 
-### Symbol và relocation
+### Symbol and Relocation
 
-**Symbol** là tên đại diện cho một thực thể như hàm, biến hoặc đối tượng dữ liệu. Trong quá trình biên dịch, một tệp có thể tham chiếu symbol được định nghĩa ở tệp khác. Linker cần tìm địa chỉ của symbol đó và cập nhật các vị trí trong mã hoặc dữ liệu đang trỏ đến nó.
+A **Symbol** is a name representing an entity such as a function, variable, or data object. During compilation, one file may reference a symbol defined in another file. The linker needs to find that symbol's address and update locations in code or data that point to it.
 
-**Relocation** là thông tin mô tả vị trí cần được điều chỉnh và cách tính giá trị mới. Ví dụ, lệnh gọi hàm có thể chứa trường địa chỉ tương đối; linker hoặc loader sẽ tính độ lệch từ vị trí lệnh đến hàm đích rồi ghi giá trị thích hợp. Có nhiều loại relocation khác nhau tùy kiến trúc, định dạng và kiểu liên kết.
+**Relocation** is information describing a location that needs adjustment and how to compute the new value. For example, a function call instruction may contain a relative address field; the linker or loader computes the offset from the instruction's location to the target function and writes the appropriate value. There are many relocation types depending on architecture, format, and linking type.
 
-### Vùng mã và dữ liệu
+### Code and Data Regions
 
-Các vùng thường gặp trong chương trình:
+Common regions in a program:
 
-| Vùng | Nội dung điển hình | Đặc tính khi chạy |
+| Region | Typical Content | Runtime Characteristics |
 |---|---|---|
-| .text | Lệnh máy. | Thường đọc và thực thi, không cần ghi. |
-| .rodata | Hằng số và chuỗi chỉ đọc. | Thường chỉ đọc. |
-| .data | Biến toàn cục hoặc static đã khởi tạo. | Đọc và ghi. |
-| .bss | Biến toàn cục hoặc static chưa khởi tạo hoặc khởi tạo bằng 0. | Đọc và ghi; vùng nhớ được cấp phát và khởi tạo về 0 khi nạp. |
+| `.text` | Machine instructions. | Typically readable and executable, not writable. |
+| `.rodata` | Constants and read-only strings. | Typically read-only. |
+| `.data` | Initialized global or static variables. | Readable and writable. |
+| `.bss` | Uninitialized or zero-initialized global or static variables. | Readable and writable; memory is allocated and zero-initialized upon loading. |
 
-Tên section là quy ước thông dụng, không phải tất cả định dạng hoặc tệp đều phải có đầy đủ các tên trên. Một số section chỉ phục vụ linker hoặc debug, không cần được ánh xạ vào bộ nhớ khi chương trình chạy.
+Section names are common conventions; not every format or file must have all of these names. Some sections serve only the linker or debugging and do not need to be mapped into memory when the program runs.
 
-## 4. ELF là gì?
+## 4. What Is ELF?
 
-ELF (*Executable and Linkable Format*) là định dạng nhị phân phổ biến trên Linux và nhiều hệ thống Unix-like. ELF được dùng cho tệp đối tượng, tệp thực thi, thư viện dùng chung và tệp core ghi lại trạng thái tiến trình khi có sự cố.
+ELF (*Executable and Linkable Format*) is a common binary format on Linux and many Unix-like systems. ELF is used for object files, executables, shared libraries, and core files that capture process state upon failure.
 
-ELF có thể chứa mã cho nhiều kiến trúc. Trường nhận dạng và header cho biết tệp được tạo cho lớp ELF 32-bit hay 64-bit, thứ tự byte, kiến trúc máy và loại tệp. Loader cần kiểm tra những thông tin này trước khi nạp.
+ELF can hold code for many architectures. Identification fields and headers indicate whether the file is built for 32-bit or 64-bit ELF class, byte order, machine architecture, and file type. The loader must verify this information before loading.
 
-### Các loại tệp ELF
+### ELF File Types
 
-Trường e_type trong ELF header phân biệt một số loại chính:
+The `e_type` field in the ELF header distinguishes several main types:
 
-| Giá trị | Tên | Ý nghĩa |
+| Value | Name | Meaning |
 |---|---|---|
-| ET_REL | Relocatable file | Tệp đối tượng cần được linker sắp xếp và xử lý relocation. |
-| ET_EXEC | Executable file | Tệp thực thi theo mô hình địa chỉ truyền thống. |
-| ET_DYN | Shared object | Thường là thư viện dùng chung; cũng được dùng cho executable dạng PIE có thể nạp tại địa chỉ thay đổi. |
-| ET_CORE | Core file | Ảnh chụp trạng thái tiến trình phục vụ phân tích lỗi. |
+| `ET_REL` | Relocatable file | Object file requiring linker layout and relocation processing. |
+| `ET_EXEC` | Executable file | Executable file using a traditional fixed-address model. |
+| `ET_DYN` | Shared object | Typically a shared library; also used for PIE executables that can be loaded at varying addresses. |
+| `ET_CORE` | Core file | Snapshot of process state for fault analysis. |
 
-Không thể kết luận rằng mọi ET_DYN đều là thư viện. Tệp thực thi PIE (*Position Independent Executable*) cũng thường dùng ET_DYN để có thể được nạp tại địa chỉ cơ sở thay đổi. Cần xem thêm metadata và cách tệp được sử dụng.
+One cannot conclude that every `ET_DYN` is a library. A PIE (*Position Independent Executable*) typically also uses `ET_DYN` so it can be loaded at varying base addresses. One must examine additional metadata and how the file is used.
 
-### Cấu trúc tổng thể của ELF
+### Overall Structure of ELF
 
-Một tệp ELF thường có ELF header, nội dung các section và có thể có program header table:
+An ELF file typically has an ELF header, section contents, and optionally a program header table:
 
 ~~~text
 +------------------------------+
@@ -159,79 +159,79 @@ Một tệp ELF thường có ELF header, nội dung các section và có thể 
 +------------------------------+
 ~~~
 
-Sơ đồ chỉ biểu diễn quan hệ khái niệm. Vị trí và thứ tự thực tế của các bảng, section và vùng dữ liệu phụ thuộc tệp. Một số tệp đã loại bỏ section header table hoặc có bố cục khác với sơ đồ minh họa.
+This diagram shows only conceptual relationships. Actual positions and ordering of tables, sections, and data regions depend on the file. Some files have had their section header table stripped or have layouts different from this illustration.
 
-### ELF header
+### ELF Header
 
-ELF header nằm ở đầu tệp và giúp công cụ nhận diện định dạng. Những trường quan trọng gồm:
+The ELF header sits at the start of the file and enables tools to identify the format. Important fields include:
 
-- e_ident: nhận diện ELF, lớp 32/64-bit, thứ tự byte và phiên bản.
-- e_type: loại tệp như ET_REL, ET_EXEC hoặc ET_DYN.
-- e_machine: kiến trúc đích, chẳng hạn x86-64 hoặc AArch64.
-- e_entry: địa chỉ điểm vào khi tệp được nạp theo quy tắc tương ứng.
-- e_phoff và e_phnum: vị trí và số lượng program header.
-- e_shoff và e_shnum: vị trí và số lượng section header.
+- `e_ident`: identifies ELF, 32/64-bit class, byte order, and version.
+- `e_type`: file type such as `ET_REL`, `ET_EXEC`, or `ET_DYN`.
+- `e_machine`: target architecture, such as x86-64 or AArch64.
+- `e_entry`: entry point address when loaded according to the corresponding rules.
+- `e_phoff` and `e_phnum`: location and count of program headers.
+- `e_shoff` and `e_shnum`: location and count of section headers.
 
-Điểm vào không nhất thiết là hàm main trong mã nguồn. Với chương trình C/C++ thông thường, điểm vào ở mức ELF thường là mã khởi động runtime; mã này chuẩn bị môi trường rồi mới gọi main.
+The entry point is not necessarily the `main` function in source code. For typical C/C++ programs, the ELF-level entry point is usually runtime startup code; this code prepares the environment before calling `main`.
 
-### Section header table
+### Section Header Table
 
-Section header table mô tả các section và thuộc tính của chúng. Một section header thường cung cấp tên section thông qua string table, loại section, cờ, địa chỉ ảo nếu có, file offset, kích thước và thông tin liên kết với section khác.
+The section header table describes sections and their attributes. A section header typically provides the section name via a string table, section type, flags, virtual address if applicable, file offset, size, and link information to other sections.
 
-Một số section thường gặp:
+Common sections:
 
-| Section | Vai trò |
+| Section | Role |
 |---|---|
-| .text | Mã máy. |
-| .rodata | Dữ liệu chỉ đọc. |
-| .data | Dữ liệu đã khởi tạo và có thể ghi. |
-| .bss | Mô tả vùng dữ liệu chưa khởi tạo; thường không chiếm số byte tương ứng trong tệp. |
-| .symtab | Bảng symbol thường phục vụ liên kết và phân tích. |
-| .strtab | Chuỗi tên symbol. |
-| .dynsym | Bảng symbol cần cho liên kết động. |
-| .dynstr | Chuỗi tên liên quan đến symbol động. |
-| .rela.* hoặc .rel.* | Thông tin relocation. |
-| .dynamic | Thông tin phục vụ liên kết động. |
-| .debug_* | Thông tin gỡ lỗi, thường không cần cho việc chạy thông thường. |
+| `.text` | Machine code. |
+| `.rodata` | Read-only data. |
+| `.data` | Initialized writable data. |
+| `.bss` | Describes uninitialized data region; typically does not occupy corresponding bytes in the file. |
+| `.symtab` | Symbol table typically used for linking and analysis. |
+| `.strtab` | Symbol name strings. |
+| `.dynsym` | Symbol table needed for dynamic linking. |
+| `.dynstr` | Name strings associated with dynamic symbols. |
+| `.rela.*` or `.rel.*` | Relocation information. |
+| `.dynamic` | Information for dynamic linking. |
+| `.debug_*` | Debugging information, typically not needed for normal execution. |
 
-Tên section có thể thay đổi hoặc bị lược bỏ. Một tệp đã strip có thể không còn symbol và debug information thông thường, nhưng vẫn có thể chạy nếu metadata cần thiết cho loader còn đầy đủ.
+Section names may vary or be omitted. A stripped file may no longer have normal symbols and debug information, yet still run if metadata required by the loader remains intact.
 
-### Program header table và segment
+### Program Header Table and Segments
 
-Program header table mô tả các segment. Mỗi program header cho biết loại segment, quyền truy cập, vị trí trong tệp, địa chỉ ảo, kích thước dữ liệu trong tệp và kích thước vùng nhớ sau khi nạp.
+The program header table describes segments. Each program header indicates the segment type, access permissions, file location, virtual address, file data size, and memory size after loading.
 
-Một số loại program header:
+Some program header types:
 
-| Loại | Vai trò |
+| Type | Role |
 |---|---|
-| PT_LOAD | Mô tả vùng cần ánh xạ vào không gian địa chỉ tiến trình. |
-| PT_INTERP | Chỉ ra đường dẫn đến dynamic linker nếu chương trình yêu cầu. |
-| PT_DYNAMIC | Chứa thông tin phục vụ liên kết động. |
-| PT_NOTE | Chứa ghi chú hoặc metadata bổ sung. |
-| PT_TLS | Mô tả vùng dữ liệu dùng cho thread-local storage. |
-| PT_GNU_STACK | Trên hệ sinh thái GNU, mang thông tin về thuộc tính stack, chẳng hạn yêu cầu stack có thực thi hay không. |
+| `PT_LOAD` | Describes a region to map into the process address space. |
+| `PT_INTERP` | Specifies the path to the dynamic linker if the program requires one. |
+| `PT_DYNAMIC` | Contains information for dynamic linking. |
+| `PT_NOTE` | Contains notes or supplementary metadata. |
+| `PT_TLS` | Describes the data region used for thread-local storage. |
+| `PT_GNU_STACK` | In the GNU ecosystem, carries stack attribute information, such as whether the stack requires execution permission. |
 
-Với PT_LOAD, p_offset là vị trí bắt đầu trong tệp, p_vaddr là địa chỉ ảo mục tiêu theo mô hình ELF, p_filesz là số byte có nội dung trong tệp và p_memsz là kích thước vùng nhớ cần có. Nếu p_memsz lớn hơn p_filesz, phần còn lại được khởi tạo bằng 0; đây là cách phổ biến để biểu diễn vùng như .bss.
+For `PT_LOAD`, `p_offset` is the starting position in the file, `p_vaddr` is the target virtual address under the ELF model, `p_filesz` is the number of bytes present in the file, and `p_memsz` is the required memory size. If `p_memsz` is greater than `p_filesz`, the remainder is zero-initialized; this is a common way to represent regions like `.bss`.
 
-Quyền của segment thường thể hiện khả năng đọc, ghi và thực thi. Việc tách mã thực thi khỏi dữ liệu có thể ghi giúp áp dụng nguyên tắc trang mã không cần ghi và trang dữ liệu không cần thực thi. Loader cùng cơ chế bộ nhớ ảo thiết lập quyền trang phù hợp khi ánh xạ.
+Segment permissions typically represent read, write, and execute capabilities. Separating executable code from writable data allows enforcing the principle that code pages need not be writable and data pages need not be executable. The loader and virtual memory mechanism establish appropriate page permissions when mapping.
 
-### Liên kết động trong ELF
+### Dynamic Linking in ELF
 
-Một chương trình ELF liên kết động thường chứa thông tin trong .dynamic và các cấu trúc liên quan để loader biết cần thư viện nào, tìm symbol ở đâu và xử lý relocation nào. PT_INTERP có thể chỉ ra dynamic linker, chẳng hạn một đường dẫn đến trình nạp động dành cho kiến trúc và môi trường cụ thể.
+A dynamically linked ELF program typically contains information in `.dynamic` and related structures so the loader knows which libraries are needed, where to find symbols, and which relocations to process. `PT_INTERP` may point to a dynamic linker, such as a path to a dynamic loader for a specific architecture and environment.
 
-Dynamic linker nạp các thư viện phụ thuộc, ánh xạ các segment của chúng, giải quyết symbol và thực hiện relocation cần thiết. Một số tham chiếu hàm có thể được giải quyết lười (*lazy binding*) thông qua PLT (*Procedure Linkage Table*) và GOT (*Global Offset Table*); cấu hình khác có thể yêu cầu giải quyết sớm. Chi tiết phụ thuộc kiến trúc, ABI và tùy chọn liên kết.
+The dynamic linker loads dependent libraries, maps their segments, resolves symbols, and performs necessary relocations. Some function references may be resolved lazily (*lazy binding*) through the PLT (*Procedure Linkage Table*) and GOT (*Global Offset Table*); other configurations may require eager resolution. Details depend on architecture, ABI, and link options.
 
-Một chương trình có thể liên kết thành công nhưng không chạy được nếu thư viện cần thiết không tồn tại, sai kiến trúc, không tương thích ABI hoặc không được tìm thấy theo quy tắc của loader. Đây là lỗi ở giai đoạn nạp hoặc liên kết động, không nhất thiết là lỗi cú pháp hay lỗi biên dịch.
+A program can link successfully yet fail to run if a required library does not exist, has the wrong architecture, is ABI-incompatible, or cannot be located according to loader rules. This is a loading or dynamic-linking error, not necessarily a syntax or compilation error.
 
-## 5. PE là gì?
+## 5. What Is PE?
 
-PE (*Portable Executable*) là định dạng ảnh thực thi được dùng trong Windows cho các chương trình và thư viện như EXE và DLL. Họ định dạng này dựa trên cấu trúc COFF (*Common Object File Format*); các tệp đối tượng COFF cũng được dùng làm đầu vào cho linker.
+PE (*Portable Executable*) is the executable image format used on Windows for programs and libraries such as EXEs and DLLs. This format family is based on the COFF (*Common Object File Format*) structure; COFF object files are also used as inputs to the linker.
 
-PE hỗ trợ thông tin về kiến trúc, section, điểm vào, địa chỉ cơ sở, import, export, relocation, tài nguyên, ngoại lệ và các bảng dữ liệu khác mà loader hoặc công cụ hệ thống cần sử dụng.
+PE supports information about architecture, sections, entry point, base address, imports, exports, relocations, resources, exceptions, and other data tables required by the loader or system tools.
 
-### Cấu trúc tổng thể của PE
+### Overall Structure of PE
 
-Một tệp PE điển hình có bố cục khái quát:
+A typical PE file has the following conceptual layout:
 
 ~~~text
 +----------------------------------+
@@ -259,148 +259,148 @@ Một tệp PE điển hình có bố cục khái quát:
 +----------------------------------+
 ~~~
 
-Đây là sơ đồ khái niệm; kích thước và vị trí cụ thể phụ thuộc loại PE32 hay PE32+, số section và các trường trong header. Trường e_lfanew trong DOS header cho biết vị trí bắt đầu PE signature và các header theo sau.
+This is a conceptual diagram; exact sizes and offsets depend on whether the format is PE32 or PE32+, the number of sections, and header fields. The `e_lfanew` field in the DOS header gives the starting offset of the PE signature and subsequent headers.
 
-### DOS header và PE signature
+### DOS Header and PE Signature
 
-Tệp PE thường bắt đầu bằng hai byte nhận dạng MZ. DOS header có trường e_lfanew trỏ đến PE signature. Phần DOS stub có thể chứa thông báo hoặc mã tương thích rất đơn giản cho môi trường DOS cũ; hệ điều hành Windows hiện đại dùng PE header để xử lý ảnh thực thi.
+A PE file typically starts with the two identifying bytes `MZ`. The DOS header has an `e_lfanew` field pointing to the PE signature. The DOS stub may contain a message or very simple compatibility code for legacy DOS environments; modern Windows operating systems use the PE header to process executable images.
 
-PE signature là chuỗi byte PE theo sau bởi hai byte 0. Nó giúp công cụ xác định vị trí PE header. Nếu chữ ký hoặc offset không hợp lệ, tệp có thể bị từ chối hoặc được xem là tệp hỏng.
+The PE signature is the byte sequence `PE` followed by two zero bytes. It helps tools locate the PE header. If the signature or offset is invalid, the file may be rejected or treated as corrupted.
 
-### COFF file header
+### COFF File Header
 
-COFF header mô tả thông tin cơ bản của ảnh, bao gồm:
+The COFF header describes basic image metadata, including:
 
-- Machine: kiến trúc đích, ví dụ AMD64 hoặc ARM64.
-- NumberOfSections: số section trong section table.
-- TimeDateStamp: trường dấu thời gian theo định dạng COFF; cách diễn giải có thể phụ thuộc công cụ tạo tệp.
-- SizeOfOptionalHeader: kích thước optional header.
-- Characteristics: các cờ mô tả đặc điểm tệp.
+- `Machine`: target architecture, such as AMD64 or ARM64.
+- `NumberOfSections`: number of sections in the section table.
+- `TimeDateStamp`: timestamp field in the COFF format; interpretation may depend on the tool that generated the file.
+- `SizeOfOptionalHeader`: size of the optional header.
+- `Characteristics`: flags describing file attributes.
 
-### Optional header
+### Optional Header
 
-Tên gọi optional header có thể gây hiểu nhầm: với ảnh thực thi PE thông thường, phần này rất quan trọng và thường bắt buộc để loader hiểu cách nạp ảnh. Nó có hai dạng chính:
+The name "optional header" can be misleading: for typical PE executable images, this part is crucial and generally required for the loader to know how to load the image. It has two main forms:
 
-- PE32, thường dùng cho ảnh 32-bit.
-- PE32+, thường dùng cho ảnh 64-bit.
+- `PE32`, typically used for 32-bit images.
+- `PE32+`, typically used for 64-bit images.
 
-Một số trường đáng chú ý:
+Notable fields:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| AddressOfEntryPoint | RVA của điểm vào trong ảnh. |
-| ImageBase | Địa chỉ cơ sở ưu tiên mà ảnh mong muốn được nạp. |
-| SectionAlignment | Căn chỉnh section trong bộ nhớ. |
-| FileAlignment | Căn chỉnh dữ liệu section trong tệp. |
-| SizeOfImage | Kích thước tổng thể của ảnh sau khi ánh xạ vào bộ nhớ. |
-| SizeOfHeaders | Kích thước phần header được tính trong ảnh. |
-| Subsystem | Loại môi trường hệ thống mà ảnh hướng đến, ví dụ giao diện Windows hoặc console. |
-| DllCharacteristics | Các cờ liên quan đến đặc tính nạp và bảo vệ, tùy phiên bản và công cụ. |
+| `AddressOfEntryPoint` | RVA of the entry point within the image. |
+| `ImageBase` | Preferred base address at which the image wishes to be loaded. |
+| `SectionAlignment` | Alignment of sections in memory. |
+| `FileAlignment` | Alignment of section data within the file. |
+| `SizeOfImage` | Overall size of the image after mapping into memory. |
+| `SizeOfHeaders` | Size of headers counted within the image. |
+| `Subsystem` | Type of system environment the image targets, such as Windows GUI or console. |
+| `DllCharacteristics` | Flags related to loading and protection attributes, depending on version and tools. |
 
-### RVA, VA và ImageBase
+### RVA, VA, and ImageBase
 
-PE dùng **RVA** (*Relative Virtual Address*) để biểu diễn địa chỉ tương đối so với ImageBase. Địa chỉ ảo thực tế khi ảnh được nạp thường được tính:
+PE uses **RVA** (*Relative Virtual Address*) to represent an address relative to `ImageBase`. The actual virtual address when an image is loaded is typically computed as:
 
 ~~~text
 VA = ActualLoadBase + RVA
 ~~~
 
-ActualLoadBase có thể bằng ImageBase nếu vị trí mong muốn còn trống và chính sách nạp cho phép. Nếu ảnh được nạp ở vị trí khác, loader có thể cần áp dụng base relocation nếu ảnh có thông tin relocation phù hợp. ASLR có thể làm vị trí nạp thay đổi để gây khó khăn cho việc dự đoán địa chỉ.
+`ActualLoadBase` can equal `ImageBase` if the preferred location is free and loading policy allows it. If the image is loaded elsewhere, the loader may need to apply base relocations if the image carries appropriate relocation information. ASLR can cause the load address to vary to make predicting addresses harder.
 
-RVA không phải file offset. Muốn tìm byte tương ứng trong tệp, công cụ phải xác định section chứa RVA đó rồi chuyển đổi dựa trên VirtualAddress và PointerToRawData cùng các kích thước section. Header và dữ liệu chưa được lưu dưới dạng raw bytes trong tệp có thể cần xử lý riêng.
+An RVA is not a file offset. To locate the corresponding byte in the file, tools must identify the section containing that RVA and convert using `VirtualAddress` and `PointerToRawData` along with section sizes. Headers and data not stored as raw bytes in the file may need special handling.
 
-### Section table và các section thường gặp
+### Section Table and Common Sections
 
-Section table mô tả từng section, thường gồm tên, VirtualSize, VirtualAddress, SizeOfRawData, PointerToRawData, các cờ và thông tin relocation/line number nếu có.
+The section table describes each section, typically including name, `VirtualSize`, `VirtualAddress`, `SizeOfRawData`, `PointerToRawData`, flags, and relocation/line-number info if present.
 
-| Section thường gặp | Nội dung phổ biến |
+| Common Section | Typical Content |
 |---|---|
-| .text | Mã máy thực thi. |
-| .rdata | Dữ liệu chỉ đọc, hằng số và một số bảng. |
-| .data | Dữ liệu đã khởi tạo có thể ghi. |
-| .bss | Dữ liệu chưa khởi tạo hoặc vùng cần cấp phát khi chạy; cách biểu diễn cụ thể phụ thuộc công cụ. |
-| .idata | Dữ liệu import, mô tả thư viện và symbol cần nhập. |
-| .edata | Dữ liệu export do DLL cung cấp. |
-| .rsrc | Tài nguyên như biểu tượng, hộp thoại, chuỗi hoặc dữ liệu giao diện. |
-| .reloc | Thông tin base relocation. |
+| `.text` | Executable machine code. |
+| `.rdata` | Read-only data, constants, and certain tables. |
+| `.data` | Writable initialized data. |
+| `.bss` | Uninitialized data or region to allocate at runtime; exact representation depends on tools. |
+| `.idata` | Import data describing libraries and symbols to import. |
+| `.edata` | Export data provided by a DLL. |
+| `.rsrc` | Resources such as icons, dialogs, strings, or UI data. |
+| `.reloc` | Base relocation information. |
 
-Tên section là quy ước thường thấy. Chúng có thể khác, được gộp hoặc bị đổi tên; loader dựa vào metadata và cờ section chứ không chỉ dựa vào tên dễ đọc.
+Section names are common conventions. They may differ, be merged, or be renamed; the loader relies on metadata and section flags rather than human-readable names alone.
 
-### Data directories, import và export
+### Data Directories, Imports, and Exports
 
-Optional header có các data directory trỏ đến cấu trúc quan trọng bên trong ảnh. Các directory có thể mô tả import, export, resource, exception, security, base relocation, TLS và các bảng khác.
+The optional header contains data directories pointing to important structures inside the image. Directories can describe imports, exports, resources, exceptions, security, base relocations, TLS, and other tables.
 
-**Import table** cho biết ảnh cần sử dụng thư viện nào và các hàm hoặc symbol nào từ thư viện đó. Loader Windows nạp các DLL cần thiết và điền các địa chỉ hàm đã giải quyết vào Import Address Table (IAT). Mã chương trình có thể gọi qua các ô địa chỉ trong IAT.
+The **Import table** indicates which libraries the image uses and which functions or symbols from those libraries. The Windows loader loads the required DLLs and populates the resolved function addresses into the Import Address Table (IAT). Program code can call through the address slots in the IAT.
 
-**Export table** mô tả những hàm hoặc symbol mà DLL cung cấp cho ảnh khác. Việc liên kết import/export cho phép chương trình sử dụng chức năng từ DLL mà không cần sao chép toàn bộ mã thư viện vào EXE.
+The **Export table** describes the functions or symbols a DLL provides to other images. Import/export linking allows a program to use functionality from a DLL without copying the entire library code into the EXE.
 
-Nếu DLL không tìm thấy, sai kiến trúc hoặc thiếu symbol được yêu cầu, tiến trình có thể thất bại khi nạp. Do đó, một tệp EXE hợp lệ về cấu trúc vẫn có thể không chạy được vì phụ thuộc động không được đáp ứng.
+If a DLL cannot be found, has the wrong architecture, or lacks a required symbol, the process can fail to load. Thus, a structurally valid EXE may still fail to run because dynamic dependencies are not satisfied.
 
-## 6. So sánh ELF và PE
+## 6. Comparing ELF and PE
 
-ELF và PE cùng phục vụ mục tiêu mô tả mã, dữ liệu, symbol, relocation và cách nạp chương trình, nhưng tổ chức dữ liệu theo các quy tắc khác nhau.
+ELF and PE serve the same goal of describing code, data, symbols, relocations, and how to load a program, but organize data according to different rules.
 
-| Khía cạnh | ELF | PE |
+| Aspect | ELF | PE |
 |---|---|---|
-| Môi trường thường gặp | Linux và nhiều hệ Unix-like. | Windows. |
-| Họ định dạng | ELF cho object, executable, shared object và core. | PE cho EXE, DLL; object COFF là đầu vào liên kết cùng họ. |
-| Nhận diện đầu tệp | Magic bytes 0x7F, E, L, F. | Thường bắt đầu MZ, sau đó có PE signature tại vị trí được chỉ ra bởi e_lfanew. |
-| Thông tin kiến trúc | ELF header, e_machine và class. | COFF machine field và PE32/PE32+. |
-| Tổ chức linker | Section header table, symbol table, relocation sections. | COFF symbols/relocations ở object; section table và các directory trong ảnh PE. |
-| Đơn vị nạp chính | Program headers mô tả segments, đặc biệt PT_LOAD. | PE headers, section table và thuộc tính section. |
-| Địa chỉ | Địa chỉ ảo và relocation theo ABI ELF; ET_DYN thường hỗ trợ nạp linh hoạt. | RVA tương đối với ImageBase; base relocation khi cần. |
-| Liên kết động | Dynamic section, symbol tables, relocation, PLT/GOT và dynamic linker. | Import/export directories, IAT và DLL loader. |
-| Thông tin debug | Có thể dùng DWARF trong các section .debug_*. | Thường dùng CodeView/PDB và thông tin debug liên quan. |
+| Common environments | Linux and many Unix-like systems. | Windows. |
+| Format family | ELF for objects, executables, shared objects, and core dumps. | PE for EXEs, DLLs; COFF objects serve as same-family link inputs. |
+| File header identification | Magic bytes `0x7F`, `E`, `L`, `F`. | Typically starts with `MZ`, then has PE signature at the offset indicated by `e_lfanew`. |
+| Architecture info | ELF header, `e_machine`, and class. | COFF `Machine` field and PE32/PE32+. |
+| Linker organization | Section header table, symbol table, relocation sections. | COFF symbols/relocations in objects; section table and directories in PE images. |
+| Primary loading unit | Program headers describing segments, especially `PT_LOAD`. | PE headers, section table, and section attributes. |
+| Addressing | Virtual addresses and relocations per ELF ABI; `ET_DYN` commonly supports flexible loading. | RVAs relative to `ImageBase`; base relocations when needed. |
+| Dynamic linking | Dynamic section, symbol tables, relocations, PLT/GOT, and dynamic linker. | Import/export directories, IAT, and DLL loader. |
+| Debug information | Can use DWARF in `.debug_*` sections. | Typically uses CodeView/PDB and related debug info. |
 
-Không nên so sánh trực tiếp một ELF section với một PE section rồi kết luận chúng có vai trò giống hệt. ELF phân biệt rõ section phục vụ linker và segment phục vụ loader; PE có section table cùng các directory và thuộc tính phục vụ việc ánh xạ ảnh. Muốn so sánh đúng cần xét chức năng cụ thể như mã máy, dữ liệu chỉ đọc, import hay relocation.
+One should not directly compare an ELF section to a PE section and conclude they have identical roles. ELF clearly distinguishes sections for the linker and segments for the loader; PE uses a section table along with directories and attributes to drive image mapping. Proper comparison requires examining specific functions such as machine code, read-only data, imports, or relocations.
 
-## 7. Điều gì xảy ra khi loader tạo tiến trình?
+## 7. What Happens When the Loader Creates a Process?
 
-Loader thực hiện nhiều công việc phối hợp với hệ điều hành và bộ nhớ ảo. Các bước sau là mô hình khái niệm; trình tự và chi tiết khác nhau giữa ELF/Linux, PE/Windows và các môi trường khác.
+The loader performs many tasks in coordination with the operating system and virtual memory. The following steps are a conceptual model; exact ordering and details differ among ELF/Linux, PE/Windows, and other environments.
 
-1. **Nhận diện và kiểm tra ảnh:** xác định định dạng, kiến trúc, loại tệp, quyền thực thi và các thông tin header cần thiết.
-2. **Tạo không gian địa chỉ:** thiết lập không gian địa chỉ ảo mới cho tiến trình, bao gồm các vùng dành cho ảnh chương trình, thư viện, stack, heap và các vùng quản lý khác.
-3. **Ánh xạ ảnh chương trình:** ánh xạ các segment ELF hoặc section PE vào địa chỉ ảo, thiết lập quyền đọc/ghi/thực thi và căn chỉnh cần thiết.
-4. **Chuẩn bị dữ liệu khởi tạo:** phần dữ liệu có trong tệp được ánh xạ hoặc nạp; vùng chưa khởi tạo được cấp phát và khởi tạo theo quy tắc định dạng.
-5. **Xử lý địa chỉ và thư viện:** áp dụng relocation khi cần, nạp thư viện phụ thuộc và giải quyết symbol động.
-6. **Thiết lập môi trường ban đầu:** chuẩn bị stack, tham số dòng lệnh, biến môi trường, dữ liệu khởi tạo runtime và các cấu trúc mà chương trình cần.
-7. **Chuyển đến điểm vào:** thiết lập trạng thái CPU ban đầu và chuyển quyền điều khiển đến entry point phù hợp.
+1. **Image identification and validation:** determine format, architecture, file type, execution permissions, and necessary header fields.
+2. **Address space creation:** establish a new virtual address space for the process, including regions for the program image, libraries, stack, heap, and other management regions.
+3. **Mapping the program image:** map ELF segments or PE sections into virtual addresses, configuring read/write/execute permissions and required alignment.
+4. **Preparing initialized data:** file-backed data is mapped or loaded; uninitialized regions are allocated and initialized per format rules.
+5. **Handling addresses and libraries:** apply relocations when needed, load dependent libraries, and resolve dynamic symbols.
+6. **Setting up the initial environment:** prepare the stack, command-line arguments, environment variables, runtime initialization data, and structures needed by the program.
+7. **Transferring to the entry point:** initialize CPU state and transfer control to the appropriate entry point.
 
-### Ánh xạ file vào bộ nhớ
+### Mapping Files into Memory
 
-Hệ điều hành thường dùng cơ chế bộ nhớ ảo để ánh xạ vùng của tệp vào không gian địa chỉ tiến trình. Nhờ đó, không nhất thiết phải đọc toàn bộ tệp vào RAM ngay lập tức. Các trang có thể được nạp khi tiến trình truy cập chúng (*demand paging*), tùy chính sách hệ điều hành và loại vùng nhớ.
+Operating systems typically use virtual memory to map file regions into the process's address space. As a result, the entire file does not necessarily need to be read into RAM immediately. Pages can be loaded as the process accesses them (*demand paging*), depending on OS policy and memory region type.
 
-Một vùng mã có thể được ánh xạ chỉ đọc và thực thi; vùng dữ liệu có thể được ánh xạ đọc/ghi nhưng không thực thi. Các trang có thể được chia sẻ giữa nhiều tiến trình nếu cùng ánh xạ một thư viện hoặc phần mã không thay đổi. Khi tiến trình ghi vào trang dùng cơ chế copy-on-write, hệ điều hành có thể tạo bản sao riêng cho tiến trình đó.
+A code region can be mapped read-only and executable; a data region can be mapped read/write but non-executable. Pages can be shared across multiple processes if they map the same library or unmodified code. When a process writes to a page using copy-on-write, the operating system can create a private copy for that process.
 
-Các quyền trang là một phần của bảo vệ bộ nhớ. NX/DEP giúp ngăn thực thi mã từ vùng không được đánh dấu thực thi. ASLR làm thay đổi vị trí nạp của các vùng để giảm khả năng đoán địa chỉ. Các cơ chế này hỗ trợ giảm rủi ro khai thác, nhưng không thay thế kiểm tra đầu vào, phân quyền hoặc sửa lỗi phần mềm.
+Page permissions are part of memory protection. NX/DEP helps prevent executing code from regions not marked executable. ASLR varies the load locations of regions to reduce address predictability. These mechanisms help mitigate exploitation risk, but do not replace input validation, access control, or fixing software bugs.
 
-### Điểm vào và hàm main
+### Entry Point and the `main` Function
 
-Điểm vào được khai báo trong metadata tệp là địa chỉ mà quá trình nạp sẽ chuyển quyền điều khiển đến theo quy tắc nền tảng. Trong nhiều chương trình C/C++, entry point thường thuộc runtime startup code. Runtime thiết lập môi trường thư viện, xử lý khởi tạo toàn cục và sau đó gọi hàm main. Khi main trả về, runtime có thể thực hiện dọn dẹp và chuyển giá trị trả về thành trạng thái kết thúc tiến trình.
+The entry point declared in file metadata is the address to which the loading process transfers control according to platform rules. In many C/C++ programs, the entry point typically belongs to runtime startup code. The runtime sets up the library environment, handles global initialization, and then calls `main`. When `main` returns, the runtime may perform cleanup and pass the return value as the process exit status.
 
-Vì vậy, entry point trong ELF hoặc PE không nên được hiểu đơn giản là địa chỉ của hàm main trong mã nguồn. Trình biên dịch, runtime và linker cùng quyết định chuỗi khởi động cụ thể.
+Therefore, the entry point in ELF or PE should not be assumed to simply be the address of the `main` function in source code. The compiler, runtime, and linker jointly determine the concrete startup sequence.
 
-## 8. Liên kết động và quản lý thư viện
+## 8. Dynamic Linking and Library Management
 
-Liên kết động giúp nhiều chương trình dùng chung thư viện trong bộ nhớ và cho phép cập nhật một thư viện mà không cần đóng gói lại toàn bộ mã thư viện vào từng chương trình. Tuy nhiên, chương trình phải tìm được đúng thư viện và giao diện nhị phân phải tương thích.
+Dynamic linking allows multiple programs to share libraries in memory and enables updating a library without repackaging all library code into every program. However, the program must locate the right library and the binary interface must be compatible.
 
-### Thư viện được tìm như thế nào?
+### How Are Libraries Found?
 
-Quy tắc tìm thư viện phụ thuộc hệ điều hành, định dạng, loader, cấu hình và môi trường. Các yếu tố có thể gồm đường dẫn được ghi trong tệp, thư mục hệ thống, cache thư viện, biến môi trường, manifest hoặc cơ chế tìm kiếm đặc thù của nền tảng.
+Library search rules depend on the operating system, format, loader, configuration, and environment. Factors may include paths embedded in the file, system directories, library caches, environment variables, manifests, or platform-specific search mechanisms.
 
-Không nên dựa vào thư mục làm việc hiện tại hoặc một biến môi trường không được kiểm soát để tìm thư viện quan trọng trong ứng dụng đặc quyền. Nếu kẻ tấn công có thể đặt một thư viện giả vào vị trí được ưu tiên, chương trình có thể nạp mã ngoài ý muốn.
+Privileged applications should not rely on the current working directory or an uncontrolled environment variable to locate critical libraries. If an attacker can place a malicious library in a prioritized location, the program could load unintended code.
 
-### Tương thích ABI
+### ABI Compatibility
 
-ABI (*Application Binary Interface*) quy định cách các thành phần đã biên dịch tương tác ở mức nhị phân, gồm quy ước gọi hàm, cách truyền tham số, bố trí dữ liệu, tên symbol, cách xử lý ngoại lệ và các quy tắc liên quan. Hai thư viện có cùng tên hàm ở mã nguồn vẫn có thể không tương thích ABI nếu khác kiến trúc, quy ước gọi, phiên bản symbol hoặc cách bố trí kiểu dữ liệu.
+An ABI (*Application Binary Interface*) defines how compiled components interact at the binary level, including calling conventions, parameter passing, data layout, symbol names, exception handling, and related rules. Two libraries with the same function names in source code can still be ABI-incompatible if they differ in architecture, calling convention, symbol version, or data type layout.
 
-Lỗi thiếu symbol, symbol version không phù hợp, DLL sai kiến trúc hoặc runtime không tương thích thường xuất hiện ở bước liên kết hoặc nạp động. Cần phân biệt chúng với lỗi logic xảy ra sau khi chương trình đã bắt đầu chạy.
+Errors such as missing symbols, mismatched symbol versions, wrong-architecture DLLs, or incompatible runtimes typically appear during linking or dynamic loading. They should be distinguished from logic errors occurring after the program has started running.
 
-## 9. Quan sát và phân tích tệp
+## 9. Inspecting and Analyzing Files
 
-Có thể dùng các công cụ phân tích nhị phân để kiểm tra metadata mà không cần chạy tệp. Công cụ phù hợp phụ thuộc hệ điều hành và định dạng.
+Binary analysis tools can inspect metadata without executing the file. Appropriate tools depend on the operating system and format.
 
-### Trên Linux và hệ Unix-like
+### On Linux and Unix-like Systems
 
 ~~~bash
 file program
@@ -412,19 +412,19 @@ readelf -Ws program
 objdump -x program
 ~~~
 
-Ý nghĩa ở mức khái niệm:
+Conceptual meaning:
 
-- file nhận diện loại tệp dựa trên nội dung.
-- readelf -h hiển thị ELF header.
-- readelf -S liệt kê section.
-- readelf -l hiển thị program header và segment.
-- readelf -d hiển thị thông tin liên kết động.
-- readelf -Ws hiển thị bảng symbol.
-- objdump có thể hiển thị header, section và nội dung disassembly tùy tùy chọn.
+- `file` identifies the file type based on its contents.
+- `readelf -h` displays the ELF header.
+- `readelf -S` lists sections.
+- `readelf -l` displays program headers and segments.
+- `readelf -d` displays dynamic linking information.
+- `readelf -Ws` displays the symbol table.
+- `objdump` can display headers, sections, and disassembly depending on options.
 
-### Trên Windows
+### On Windows
 
-Các công cụ như dumpbin, link và công cụ phân tích PE trong Windows SDK hoặc Visual Studio có thể hiển thị header, section, import, export và symbol. Ví dụ:
+Tools such as `dumpbin`, `link`, and PE analysis tools in the Windows SDK or Visual Studio can display headers, sections, imports, exports, and symbols. Example:
 
 ~~~powershell
 dumpbin /headers program.exe
@@ -433,67 +433,67 @@ dumpbin /imports program.exe
 dumpbin /exports library.dll
 ~~~
 
-Các lệnh trên chỉ là ví dụ cho môi trường có cài công cụ tương ứng. Tên tùy chọn và đầu ra có thể thay đổi theo phiên bản công cụ.
+These commands are examples for environments with the corresponding tools installed. Option names and outputs may vary by tool version.
 
-### Đọc kết quả theo câu hỏi
+### Reading Results by Question
 
-Khi phân tích một tệp, nên đặt câu hỏi cụ thể:
+When analyzing a file, ask targeted questions:
 
-- Tệp được tạo cho kiến trúc nào và 32-bit hay 64-bit?
-- Đây là object, executable, shared library hay loại tệp khác?
-- Điểm vào ở đâu?
-- Có những vùng mã và dữ liệu nào?
-- Segment hoặc section nào được phép ghi hay thực thi?
-- Tệp phụ thuộc thư viện nào?
-- Có symbol chưa giải quyết hoặc relocation nào cần xử lý?
-- Định dạng có metadata debug không?
-- Vì sao loader có thể từ chối tệp?
+- Which architecture was the file built for, and is it 32-bit or 64-bit?
+- Is it an object, executable, shared library, or another file type?
+- Where is the entry point?
+- Which code and data regions exist?
+- Which segments or sections are writable or executable?
+- Which libraries does the file depend on?
+- Are there unresolved symbols or relocations to process?
+- Does the format contain debug metadata?
+- Why might the loader reject the file?
 
-Không nên kết luận một tệp an toàn chỉ vì header hợp lệ hoặc antivirus không cảnh báo. Phân tích định dạng cho biết cách tệp được cấu trúc và nạp; nó không chứng minh mã bên trong không độc hại.
+One should not conclude a file is safe merely because its header is valid or antivirus does not warn about it. Format analysis tells how a file is structured and loaded; it does not prove the code inside is benign.
 
-## 10. Lỗi thường gặp trong biên dịch, liên kết và nạp
+## 10. Common Errors in Compilation, Linking, and Loading
 
-| Triệu chứng | Giai đoạn có thể liên quan | Hướng kiểm tra |
+| Symptom | Potentially Involved Stage | What to Check |
 |---|---|---|
-| Undefined reference hoặc unresolved external symbol | Liên kết | Kiểm tra tệp đối tượng/thư viện đầu vào, tên symbol, thứ tự liên kết và kiến trúc. |
-| Wrong format hoặc bad executable format | Nhận diện/nạp | Kiểm tra magic, loại tệp, kiến trúc và hệ điều hành đích. |
-| Cannot open shared object hoặc DLL not found | Nạp động | Kiểm tra phụ thuộc, đường dẫn tìm kiếm và cấu hình môi trường. |
-| Symbol not found hoặc entry point not found | Liên kết động | Kiểm tra phiên bản thư viện, export/import và ABI. |
-| Permission denied | Quyền hệ thống tệp hoặc chính sách thực thi | Kiểm tra quyền tệp, mount option, chính sách bảo mật và vị trí chạy. |
-| Segmentation fault hoặc access violation sau khi bắt đầu chạy | Thực thi | Phân tích địa chỉ truy cập, quyền trang, con trỏ, stack và lỗi bộ nhớ. |
+| `Undefined reference` or `unresolved external symbol` | Linking | Check input object files/libraries, symbol names, link order, and architecture. |
+| `Wrong format` or `bad executable format` | Identification/loading | Check magic bytes, file type, architecture, and target OS. |
+| `Cannot open shared object` or `DLL not found` | Dynamic loading | Check dependencies, search paths, and environment configuration. |
+| `Symbol not found` or `entry point not found` | Dynamic linking | Check library version, exports/imports, and ABI. |
+| `Permission denied` | Filesystem permissions or execution policy | Check file permissions, mount options, security policies, and execution location. |
+| `Segmentation fault` or `access violation` after starting | Execution | Analyze accessed address, page permissions, pointers, stack, and memory errors. |
 
-Một lỗi có thể xuất hiện ở nhiều giai đoạn. Ví dụ, thư viện sai kiến trúc có thể bị linker từ chối khi xây dựng hoặc bị loader từ chối khi chạy. Cần xác định thông báo lỗi xuất hiện tại thời điểm nào trước khi chọn hướng xử lý.
+A single error can surface at multiple stages. For example, a wrong-architecture library might be rejected by the linker at build time or by the loader at runtime. Determine when the error message appears before choosing a remediation path.
 
-## 11. Các nguyên tắc bảo mật liên quan đến tệp thực thi
+## 11. Security Principles Related to Executables
 
-Định dạng nhị phân và quy trình nạp chương trình cũng là một phần của bề mặt tấn công. Một số nguyên tắc cần quan tâm:
+Binary formats and program loading are also part of the attack surface. Key principles to consider:
 
-- **Nguồn gốc và tính toàn vẹn:** chỉ cài đặt chương trình từ nguồn đáng tin cậy; xác minh chữ ký hoặc hash theo quy trình phù hợp. Hash chỉ xác nhận nội dung khớp với giá trị tham chiếu; chữ ký số còn hỗ trợ xác minh người ký nếu chuỗi tin cậy được thiết lập đúng.
-- **Phụ thuộc phần mềm:** theo dõi thư viện động, phiên bản, nguồn cung cấp và cập nhật bản vá. Một ứng dụng có thể an toàn ở mã riêng nhưng vẫn chịu rủi ro từ thư viện phụ thuộc.
-- **Quyền nạp và thực thi:** giới hạn ai được cài đặt, thay thế hoặc cấu hình đường dẫn thư viện; tránh để ứng dụng đặc quyền nạp mã từ thư mục mà người dùng không tin cậy có thể sửa.
-- **Phân quyền khi chạy:** chạy tiến trình với quyền tối thiểu để lỗi trong ứng dụng không tự động trở thành quyền quản trị toàn hệ thống.
-- **Bảo vệ bộ nhớ:** tận dụng ASLR, NX/DEP, stack protection và các cơ chế bảo vệ phù hợp của nền tảng. Đây là lớp giảm thiểu, không loại bỏ nhu cầu viết mã an toàn.
-- **Thông tin debug:** cân nhắc tách symbol và dữ liệu debug khỏi gói triển khai công khai khi chúng làm lộ thông tin nội bộ, nhưng vẫn lưu trữ an toàn để phục vụ chẩn đoán.
+- **Provenance and integrity:** install programs only from trusted sources; verify signatures or hashes according to proper procedures. A hash only confirms content matches a reference value; digital signatures further help verify the signer if the trust chain is properly established.
+- **Software dependencies:** track dynamic libraries, versions, sources, and patch updates. An application can have safe proprietary code yet still carry risk from dependent libraries.
+- **Loading and execution permissions:** restrict who can install, replace, or configure library paths; avoid allowing privileged applications to load code from directories writable by untrusted users.
+- **Runtime least privilege:** run processes with minimal privileges so a bug in the application does not automatically grant system-wide administrative access.
+- **Memory protections:** leverage ASLR, NX/DEP, stack protection, and suitable platform mitigations. These are mitigation layers and do not eliminate the need for safe coding.
+- **Debug information:** consider separating symbols and debug data from public deployment packages when they expose internal details, while storing them securely for diagnostics.
 
-## 12. Tự kiểm tra mức độ hiểu
+## 12. Check Your Understanding
 
-Hãy thử trả lời các câu hỏi sau:
+Try answering the following questions:
 
-1. Vì sao tệp đối tượng có thể chứa tham chiếu symbol chưa được giải quyết?
-2. Linker thực hiện những công việc gì để tạo tệp thực thi từ nhiều tệp đối tượng?
-3. Phân biệt static linking với dynamic linking về kích thước tệp, phụ thuộc và cập nhật thư viện.
-4. Vì sao ELF có cả section header table và program header table? Loader quan tâm bảng nào khi ánh xạ chương trình?
-5. PT_LOAD biểu diễn điều gì? Vì sao p_memsz có thể lớn hơn p_filesz?
-6. ET_DYN luôn là thư viện dùng chung hay còn có thể là loại chương trình nào?
-7. Trong PE, RVA khác file offset và VA như thế nào?
-8. Import Address Table có vai trò gì khi chương trình dùng DLL?
-9. Vì sao entry point không nhất thiết trùng với hàm main?
-10. Một tệp có cấu trúc PE hợp lệ nhưng vẫn có thể không chạy vì những nguyên nhân nào?
+1. Why can an object file contain unresolved symbol references?
+2. What tasks does the linker perform to create an executable from multiple object files?
+3. Compare static linking and dynamic linking in terms of file size, dependencies, and library updates.
+4. Why does ELF have both a section header table and a program header table? Which table does the loader care about when mapping a program?
+5. What does `PT_LOAD` represent? Why can `p_memsz` be larger than `p_filesz`?
+6. Is `ET_DYN` always a shared library, or what other type of program can it be?
+7. In PE, how does an RVA differ from a file offset and a VA?
+8. What role does the Import Address Table play when a program uses a DLL?
+9. Why does the entry point not necessarily coincide with the `main` function?
+10. Why might a structurally valid PE file still fail to run?
 
-Nếu có thể giải thích mối quan hệ giữa object file, linker, executable, loader, địa chỉ ảo và thư viện động, bạn đã nắm được chuỗi cơ bản từ sản phẩm biên dịch đến tiến trình đang chạy.
+If you can explain the relationships among object files, linkers, executables, loaders, virtual addresses, and dynamic libraries, you have grasped the core chain from build artifacts to a running process.
 
-## Kết luận
+## Conclusion
 
-Tệp đối tượng là sản phẩm trung gian chứa mã máy, dữ liệu, symbol và relocation để linker kết hợp các thành phần. Tệp thực thi mô tả chương trình theo cách loader có thể kiểm tra, ánh xạ vào không gian địa chỉ và khởi chạy. Liên kết tĩnh đưa mã thư viện vào ảnh đầu ra; liên kết động để loader tìm và kết nối thư viện khi chạy.
+Object files are intermediate artifacts containing machine code, data, symbols, and relocations so the linker can combine components. Executables describe programs in a way the loader can validate, map into an address space, and launch. Static linking embeds library code into the output image; dynamic linking relies on the loader to locate and connect libraries at runtime.
 
-ELF và PE giải quyết các nhu cầu chung bằng cấu trúc riêng. ELF dùng section cho tổ chức và liên kết, program header để mô tả segment nạp; PE dùng header, section table và data directory để mô tả ảnh, import, export và relocation. Khi hiểu file offset, RVA, địa chỉ ảo, symbol và relocation, người học có thể đọc metadata nhị phân, chẩn đoán lỗi liên kết/nạp và hiểu rõ hơn cách hệ điều hành biến một tệp trên đĩa thành tiến trình mà CPU thực thi.
+ELF and PE address common needs with their own structures. ELF uses sections for organization and linking, and program headers to describe loaded segments; PE uses headers, a section table, and data directories to describe the image, imports, exports, and relocations. By understanding file offsets, RVAs, virtual addresses, symbols, and relocations, learners can inspect binary metadata, diagnose linking/loading failures, and better understand how the operating system turns a file on disk into a process executed by the CPU.

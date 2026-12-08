@@ -1,14 +1,14 @@
-# Cấu trúc XML: phần tử, thuộc tính, nội dung lồng và chú thích
+# XML Structure: Elements, Attributes, Nested Content, and Comments
 
-Apache Ant sử dụng XML để mô tả build file. Các chỉ dẫn như project, target và task được biểu diễn bằng phần tử XML; thông tin cấu hình được đặt trong thuộc tính hoặc nội dung lồng bên trong phần tử. Chú thích XML giúp người viết giải thích mục đích của cấu hình mà không làm thay đổi công việc Ant thực thi.
+Apache Ant uses XML to describe build files. Directives such as project, target, and task are represented as XML elements; configuration information is placed in attributes or nested content inside an element. XML comments help authors explain the purpose of a configuration without altering the work Ant executes.
 
-Hiểu cấu trúc XML giúp bạn đọc và viết `build.xml` đúng cú pháp, xác định task nào đang được thực thi, phân biệt cấu hình của task với task con, đồng thời xử lý những lỗi thường gặp như thiếu thẻ đóng, đặt sai thuộc tính hoặc dùng ký tự đặc biệt chưa được escape.
+Understanding XML structure helps you read and write syntactically valid `build.xml` files, identify which task is being executed, distinguish a task's configuration from child tasks, and troubleshoot common errors such as missing closing tags, misplaced attributes, or unescaped special characters.
 
-## 1. XML trong build file Ant
+## 1. XML in Ant Build Files
 
-XML là ngôn ngữ đánh dấu có cấu trúc. Một tài liệu XML được tạo thành từ các phần tử, thuộc tính, nội dung văn bản và có thể có chú thích. XML quy định cú pháp chung; Ant quy định ý nghĩa của những phần tử cụ thể được dùng trong build file.
+XML is a structured markup language. An XML document consists of elements, attributes, text content, and optionally comments. XML defines the general syntax; Ant defines the meaning of the specific elements used in a build file.
 
-Ví dụ:
+Example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -19,18 +19,18 @@ Ví dụ:
 </project>
 ```
 
-Trong ví dụ này, XML parser trước tiên đọc cấu trúc tài liệu. Sau đó Ant diễn giải `<project>` là project build, `<target>` là một target và `<echo>` là task in thông báo. Cùng một cú pháp XML có thể mô tả nhiều loại dữ liệu khác nhau; chính ngữ cảnh Ant quyết định phần tử nào có ý nghĩa build.
+In this example, the XML parser first reads the document structure. Ant then interprets `<project>` as the build project, `<target>` as a target, and `<echo>` as the task that prints a message. The same XML syntax can describe many kinds of data; the Ant context determines which elements carry build semantics.
 
-Một build file cần tuân thủ cả hai lớp quy tắc:
+A build file must follow both layers of rules:
 
-- Quy tắc XML: tài liệu phải well-formed, nghĩa là cấu trúc thẻ, thuộc tính, ký tự và thứ tự phần tử hợp lệ.
-- Quy tắc Ant: phần tử, thuộc tính và nội dung lồng phải được Ant hỗ trợ trong vị trí đang sử dụng.
+- XML rules: the document must be well-formed, meaning tag structure, attributes, characters, and element ordering are valid.
+- Ant rules: elements, attributes, and nested content must be supported by Ant in the position where they are used.
 
-Một tệp có thể hợp lệ về cú pháp XML nhưng vẫn lỗi khi Ant thực thi nếu dùng tên task không tồn tại, đặt thuộc tính sai hoặc lồng phần tử mà task không hỗ trợ.
+A file can be syntactically valid XML yet still fail when Ant executes it if it uses a nonexistent task name, sets an invalid attribute, or nests an element that the task does not support.
 
-## 2. Phần tử XML
+## 2. XML Elements
 
-Phần tử (element) là đơn vị cấu trúc cơ bản của XML. Một phần tử thường có thẻ mở, nội dung và thẻ đóng:
+An element is the basic structural unit of XML. An element typically has an opening tag, content, and a closing tag:
 
 ```xml
 <target name="build">
@@ -38,11 +38,11 @@ Phần tử (element) là đơn vị cấu trúc cơ bản của XML. Một ph�
 </target>
 ```
 
-`<target>` là thẻ mở, `</target>` là thẻ đóng và phần nội dung nằm giữa hai thẻ là các phần tử con. Tên phần tử được viết sau dấu `<` ở thẻ mở và sau `</` ở thẻ đóng.
+`<target>` is the opening tag, `</target>` is the closing tag, and the content between the two tags consists of child elements. The element name is written after `<` in the opening tag and after `</` in the closing tag.
 
-### 2.1. Thẻ mở và thẻ đóng
+### 2.1. Opening and Closing Tags
 
-Phần tử có nội dung hoặc phần tử con phải được đóng đúng tên:
+An element that has content or child elements must be closed with the exact matching name:
 
 ```xml
 <target name="compile">
@@ -50,29 +50,29 @@ Phần tử có nội dung hoặc phần tử con phải được đóng đúng 
 </target>
 ```
 
-Các lỗi như thiếu `</target>`, viết nhầm `</project>` hoặc đặt sai thứ tự đóng thẻ sẽ khiến XML không well-formed. XML không tự suy đoán thẻ đóng mà người viết định sử dụng.
+Errors such as omitting `</target>`, mistyping `</project>`, or closing tags in the wrong order make the XML not well-formed. XML does not guess which closing tag the author intended to use.
 
-Phần tử XML phân biệt chữ hoa và chữ thường. Vì vậy `<target>` và `<Target>` là hai tên khác nhau. Với các phần tử Ant, hãy dùng đúng cách viết tên task và cấu trúc mà tài liệu Ant quy định.
+XML elements are case-sensitive. Therefore, `<target>` and `<Target>` are two different names. For Ant elements, use the exact casing of task names and structures specified by the Ant documentation.
 
-### 2.2. Phần tử rỗng
+### 2.2. Empty Elements
 
-Nếu một phần tử không có nội dung và không có phần tử con, XML cho phép viết dạng tự đóng:
+If an element has no content and no child elements, XML allows writing it in self-closing form:
 
 ```xml
 <echo message="Build started"/>
 ```
 
-Dạng trên tương đương với:
+The form above is equivalent to:
 
 ```xml
 <echo message="Build started"></echo>
 ```
 
-Trong build file Ant, các task không cần nội dung lồng thường được viết bằng dạng tự đóng để ngắn gọn. Không được bỏ dấu `/` ở cuối nếu không viết thẻ đóng tương ứng.
+In Ant build files, tasks that do not require nested content are commonly written in self-closing form for conciseness. Do not omit the trailing `/` unless you write a corresponding closing tag.
 
-### 2.3. Phần tử gốc
+### 2.3. Root Element
 
-Một tài liệu XML well-formed có đúng một phần tử gốc (document element). Với build file Ant, phần tử gốc thông thường là `<project>`:
+A well-formed XML document has exactly one root element (document element). For an Ant build file, the root element is normally `<project>`:
 
 ```xml
 <project name="sample" default="build">
@@ -82,15 +82,15 @@ Một tài liệu XML well-formed có đúng một phần tử gốc (document e
 </project>
 ```
 
-Các target phải nằm trong project. Không đặt hai phần tử `<project>` ngang hàng trong cùng một build file, và không đặt `<target>` ở ngoài phần tử gốc.
+Targets must reside inside the project. Do not place two sibling `<project>` elements in the same build file, and do not place `<target>` outside the root element.
 
-Tệp có thể có khai báo XML ở đầu và chú thích ở ngoài phần tử gốc, nhưng toàn bộ nội dung tài liệu vẫn chỉ có một document element.
+A file may have an XML declaration at the top and comments outside the root element, but the entire document still has only one document element.
 
-## 3. Thuộc tính XML
+## 3. XML Attributes
 
-Thuộc tính (attribute) bổ sung thông tin cho phần tử. Thuộc tính được viết bên trong thẻ mở, theo dạng `tên="giá trị"` hoặc `tên='giá trị'`.
+An attribute attaches additional information to an element. Attributes are written inside the opening tag in the form `name="value"` or `name='value'`.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="sample" default="build" basedir=".">
@@ -100,11 +100,11 @@ Ví dụ:
 </project>
 ```
 
-Trong phần tử `<project>`, `name`, `default` và `basedir` là tên thuộc tính; `sample`, `build` và `.` là các giá trị tương ứng. Trong `<echo>`, `message` là thuộc tính chứa thông báo cần in.
+In the `<project>` element, `name`, `default`, and `basedir` are attribute names; `sample`, `build`, and `.` are their corresponding values. In `<echo>`, `message` is the attribute containing the message to print.
 
-### 3.1. Cách viết thuộc tính
+### 3.1. Attribute Syntax
 
-Mỗi thuộc tính phải có tên và giá trị đặt trong dấu nháy đơn hoặc nháy kép. Hai cách viết sau đều hợp lệ:
+Every attribute must have a name and a value enclosed in single or double quotes. Both of the following forms are valid:
 
 ```xml
 <target name="compile">
@@ -118,15 +118,15 @@ Mỗi thuộc tính phải có tên và giá trị đặt trong dấu nháy đơ
 </target>
 ```
 
-Không được bỏ dấu nháy quanh giá trị. Không khai báo lặp cùng một tên thuộc tính trên một phần tử, ví dụ `name="one" name="two"`, vì đó là XML không hợp lệ.
+Do not omit the quotes around the value. Do not declare the same attribute name more than once on a single element, such as `name="one" name="two"`, as that is invalid XML.
 
-Tên thuộc tính phân biệt chữ hoa và chữ thường. Với Ant, giá trị thuộc tính còn phải đúng kiểu và đúng ý nghĩa mà phần tử yêu cầu. Ví dụ, `default` của `<project>` là tên target, còn `message` của `<echo>` là nội dung thông báo.
+Attribute names are case-sensitive. For Ant, an attribute value must also match the type and meaning required by the element. For example, `default` on `<project>` is a target name, whereas `message` on `<echo>` is the message text.
 
-### 3.2. Thuộc tính khác với phần tử con
+### 3.2. Attributes vs. Child Elements
 
-Thuộc tính mô tả một giá trị trực tiếp của phần tử. Phần tử con biểu diễn một cấu trúc riêng, có thể chứa thuộc tính hoặc phần tử con khác.
+An attribute describes a direct value on an element. A child element represents a separate structure, which may itself contain attributes or further child elements.
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="build" depends="prepare">
@@ -134,47 +134,47 @@ Ví dụ:
 </target>
 ```
 
-Ở đây `name` và `depends` là thuộc tính của `<target>`. `<echo>` là phần tử con, đại diện cho một task được thực thi trong target.
+Here, `name` and `depends` are attributes of `<target>`. `<echo>` is a child element representing a task executed within the target.
 
-Không thể tùy ý đổi một thuộc tính thành phần tử con hoặc ngược lại. Cách biểu diễn nào được chấp nhận phụ thuộc vào định nghĩa của phần tử Ant đang sử dụng.
+You cannot arbitrarily convert an attribute into a child element or vice versa. Which representation is accepted depends on the definition of the Ant element being used.
 
-### 3.3. Giá trị thuộc tính và ký tự đặc biệt
+### 3.3. Attribute Values and Special Characters
 
-XML dùng một số ký tự làm dấu cú pháp. Khi cần đưa chúng vào giá trị thuộc tính hoặc nội dung văn bản, phải dùng entity reference phù hợp.
+XML reserves certain characters as syntax delimiters. When you need to include them in an attribute value or text content, you must use the appropriate entity reference.
 
-| Ký tự cần biểu diễn | Cách viết XML | Ý nghĩa |
+| Character to represent | XML syntax | Meaning |
 |---|---|---|
-| `&` | `&amp;` | Dấu và |
-| `<` | `&lt;` | Dấu nhỏ hơn |
-| `>` | `&gt;` | Dấu lớn hơn; có thể viết trực tiếp trong phần lớn ngữ cảnh XML, nhưng entity giúp biểu diễn rõ ràng |
-| `"` | `&quot;` | Dấu nháy kép khi giá trị thuộc tính dùng nháy kép |
-| `'` | `&apos;` | Dấu nháy đơn khi giá trị thuộc tính dùng nháy đơn |
+| `&` | `&amp;` | Ampersand |
+| `<` | `&lt;` | Less-than sign |
+| `>` | `&gt;` | Greater-than sign; can be written directly in most XML contexts, though the entity makes representation explicit |
+| `"` | `&quot;` | Double quote when the attribute value is enclosed in double quotes |
+| `'` | `&apos;` | Single quote when the attribute value is enclosed in single quotes |
 
-Ví dụ, nếu muốn in biểu thức `a < b` bằng task `<echo>`, có thể viết:
+For example, if you want to print the expression `a < b` using the `<echo>` task, you can write:
 
 ```xml
-<echo message="Điều kiện a &lt; b đang được kiểm tra"/>
+<echo message="Checking condition a &lt; b"/>
 ```
 
-Nếu giá trị chứa dấu `&`, hãy viết `&amp;`:
+If the value contains `&`, write `&amp;`:
 
 ```xml
 <echo message="Research &amp; Development"/>
 ```
 
-Không viết trực tiếp `message="Research & Development"`, vì dấu `&` mở đầu một entity reference trong XML. Parser có thể báo lỗi nếu phần tiếp theo không tạo thành entity hợp lệ.
+Do not write `message="Research & Development"` directly, because `&` starts an entity reference in XML. The parser will report an error if the following characters do not form a valid entity.
 
-Khi cần chứa dấu nháy trùng với dấu bao quanh thuộc tính, hãy dùng entity tương ứng hoặc đổi loại dấu nháy bao quanh. Ví dụ:
+When a value needs to contain quotes matching the attribute delimiter, use the corresponding entity or switch the surrounding quote style. Example:
 
 ```xml
 <echo message="The word &quot;build&quot; is used here"/>
 ```
 
-## 4. Nội dung lồng và quan hệ cha-con
+## 4. Nested Content and Parent-Child Relationships
 
-Nội dung lồng (nested content) là nội dung nằm bên trong một phần tử. Nội dung đó có thể là văn bản, phần tử con hoặc sự kết hợp của chúng theo quy tắc XML và quy tắc của Ant.
+Nested content is the content inside an element. It may consist of text, child elements, or a combination of both according to XML and Ant rules.
 
-Trong build file, các phần tử thường tạo thành một cây cấu trúc:
+In a build file, elements typically form a tree structure:
 
 ```xml
 <project name="sample" default="build">
@@ -184,7 +184,7 @@ Trong build file, các phần tử thường tạo thành một cây cấu trúc
 </project>
 ```
 
-Có thể đọc quan hệ cha-con như sau:
+You can read the parent-child relationship as follows:
 
 ```text
 project
@@ -192,11 +192,11 @@ project
     └── echo
 ```
 
-`project` là cha của `target`; `target` là cha của `echo`. Phần tử `echo` đồng thời là con của `target` và là hậu duệ của `project`. Cấu trúc lồng thể hiện ngữ cảnh mà mỗi phần tử thuộc về.
+`project` is the parent of `target`; `target` is the parent of `echo`. The `echo` element is both a child of `target` and a descendant of `project`. Nesting expresses the context to which each element belongs.
 
-### 4.1. Thứ tự lồng phải đúng
+### 4.1. Proper Nesting Order
 
-Các phần tử phải được đóng theo thứ tự ngược lại với thứ tự mở. Ví dụ sau hợp lệ:
+Elements must be closed in the reverse order in which they were opened. The following example is valid:
 
 ```xml
 <project name="sample" default="build">
@@ -206,7 +206,7 @@ Các phần tử phải được đóng theo thứ tự ngược lại với th�
 </project>
 ```
 
-Ví dụ sau không hợp lệ vì đóng `project` trước khi đóng `target`:
+The following example is invalid because `project` is closed before `target`:
 
 ```xml
 <project name="sample" default="build">
@@ -216,11 +216,11 @@ Ví dụ sau không hợp lệ vì đóng `project` trước khi đóng `target`
     </target>
 ```
 
-XML không cho phép các phần tử chồng lấn. Mỗi phần tử con phải được đóng hoàn toàn trước khi phần tử cha được đóng.
+XML does not allow overlapping elements. Every child element must be completely closed before its parent element is closed.
 
-### 4.2. Phần tử lồng trong task Ant
+### 4.2. Nested Elements in Ant Tasks
 
-Ant hỗ trợ một số task nhận cấu hình lồng để mô tả dữ liệu phức tạp hơn. Ví dụ, task `<copy>` có thể nhận một `<fileset>` để chỉ định tập tin cần sao chép:
+Ant supports tasks that accept nested configuration to describe more complex data. For example, the `<copy>` task can accept a `<fileset>` to specify the files to copy:
 
 ```xml
 <target name="copy-resources">
@@ -233,16 +233,16 @@ Ant hỗ trợ một số task nhận cấu hình lồng để mô tả dữ li�
 </target>
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- `<copy>` là task thực hiện thao tác sao chép; `todir` là thuộc tính chỉ định thư mục đích.
-- `<fileset>` là cấu hình lồng mô tả tập tin nguồn; `dir` chỉ định thư mục gốc để tìm tập tin.
-- `<include>` chọn các đường dẫn phù hợp với mẫu `**/*.properties`.
-- `<exclude>` loại bỏ các đường dẫn phù hợp với mẫu `**/secret.properties` khỏi tập được chọn.
+- `<copy>` is the task performing the copy operation; `todir` is the attribute specifying the destination directory.
+- `<fileset>` is the nested configuration describing the source files; `dir` specifies the root directory in which to search for files.
+- `<include>` selects paths matching the pattern `**/*.properties`.
+- `<exclude>` removes paths matching the pattern `**/secret.properties` from the selected set.
 
-Ant xử lý cấu trúc lồng theo hợp đồng của task và datatype tương ứng. Không phải task nào cũng chấp nhận `<fileset>`, `<include>` hoặc một phần tử bất kỳ. Nếu lồng sai phần tử, Ant có thể báo lỗi rằng phần tử lồng không được hỗ trợ.
+Ant processes nested structures according to the contract of the corresponding task and datatype. Not every task accepts `<fileset>`, `<include>`, or arbitrary elements. If you nest an unsupported element, Ant reports an error stating that the nested element is not supported.
 
-Một ví dụ khác là cấu hình classpath cho task `<javac>`:
+Another example is configuring the classpath for the `<javac>` task:
 
 ```xml
 <target name="compile">
@@ -255,77 +255,77 @@ Một ví dụ khác là cấu hình classpath cho task `<javac>`:
 </target>
 ```
 
-Ở đây `<classpath>` lồng trong `<javac>` mô tả classpath dùng khi biên dịch; `<pathelement>` cung cấp một vị trí thư viện. Các phần tử lồng này có ý nghĩa vì task `javac` hỗ trợ cấu trúc classpath.
+Here, `<classpath>` nested inside `<javac>` describes the classpath used during compilation; `<pathelement>` supplies a library location. These nested elements are meaningful because the `javac` task supports a classpath structure.
 
-### 4.3. Nội dung văn bản bên trong phần tử
+### 4.3. Text Content Inside Elements
 
-XML cũng cho phép nội dung văn bản giữa thẻ mở và thẻ đóng:
+XML also allows text content between an opening tag and a closing tag:
 
 ```xml
 <description>
-    Build file dùng để biên dịch và đóng gói ứng dụng.
+    Build file for compiling and packaging the application.
 </description>
 ```
 
-Trong Ant, phần tử `<description>` ở cấp project có thể mô tả mục đích của build file. Một số task cũng cho phép nội dung văn bản trực tiếp hoặc phần tử con. Hãy kiểm tra tài liệu của task để biết nội dung nào được chấp nhận.
+In Ant, the `<description>` element at the project level can describe the purpose of the build file. Some tasks also allow direct text content or child elements. Check the task's documentation to see what content is accepted.
 
-Không nên giả định rằng mọi khoảng trắng hoặc văn bản nằm giữa hai thẻ đều bị bỏ qua. Với các phần tử có xử lý nội dung văn bản, khoảng trắng và xuống dòng có thể là dữ liệu. Hãy giữ định dạng nhất quán và chỉ đặt nội dung ở vị trí mà phần tử hỗ trợ.
+Do not assume that all whitespace or text between tags is ignored. For elements that process text content, spaces and newlines can be part of the data. Keep formatting consistent and only place content where the element supports it.
 
-## 5. Chú thích XML
+## 5. XML Comments
 
-Chú thích (comment) dùng để giải thích cấu hình cho người đọc. XML parser bỏ qua nội dung chú thích khi xây dựng cấu trúc tài liệu, vì vậy Ant không thực thi nội dung được viết trong comment.
+Comments are used to explain the configuration to human readers. The XML parser ignores comment contents when building the document structure, so Ant does not execute anything written inside a comment.
 
-Cú pháp:
+Syntax:
 
 ```xml
-<!-- Đây là chú thích XML -->
+<!-- This is an XML comment -->
 ```
 
-Ví dụ trong build file:
+Example in a build file:
 
 ```xml
 <project name="sample" default="build">
 
-    <!-- Target mặc định để chạy quy trình build -->
+    <!-- Default target to run the build process -->
     <target name="build">
-        <!-- In thông báo để xác nhận target đã được gọi -->
+        <!-- Print a message to confirm the target was invoked -->
         <echo message="Building project"/>
     </target>
 
 </project>
 ```
 
-Chú thích có thể đặt giữa các phần tử ở những vị trí XML cho phép, chẳng hạn trước project, giữa các target hoặc giữa các task trong một target. Dùng comment để ghi rõ lý do của cấu hình, yêu cầu đặc biệt hoặc cách dùng một nhóm target.
+Comments can be placed between elements wherever XML permits, such as before the project, between targets, or between tasks inside a target. Use comments to clarify the rationale behind a configuration, special requirements, or how a group of targets should be used.
 
-### 5.1. Quy tắc viết comment
+### 5.1. Rules for Writing Comments
 
-Một comment bắt đầu bằng `<!--` và kết thúc bằng `-->`. Nội dung comment không được chứa chuỗi `--` liên tiếp. Vì vậy, ví dụ sau không hợp lệ:
+A comment starts with `<!--` and ends with `-->`. Comment content must not contain two consecutive hyphens (`--`). Therefore, the following example is invalid:
 
 ```xml
-<!-- Không dùng dấu gạch nối kép -- trong comment -->
+<!-- Do not use double hyphens -- inside a comment -->
 ```
 
-Comment XML không được lồng comment khác bên trong. Nếu cần tạm thời vô hiệu hóa một đoạn cấu hình, hãy kiểm tra ranh giới comment để tránh tạo chuỗi mở/đóng không hợp lệ.
+XML comments cannot be nested inside other comments. If you need to temporarily disable a configuration block, check comment boundaries carefully to avoid creating invalid opening/closing sequences.
 
-Không đặt comment bên trong dấu nháy của một thuộc tính với ý định chú thích một phần giá trị. Ví dụ sau không hợp lệ vì comment không thể xuất hiện bên trong giá trị thuộc tính:
+Do not place a comment inside the quotes of an attribute to annotate part of a value. The following example is invalid because a comment cannot appear inside an attribute value:
 
 ```xml
 <target name="build <!-- main target -->">
 </target>
 ```
 
-Hãy đặt comment bên ngoài thẻ:
+Place the comment outside the tag instead:
 
 ```xml
-<!-- Target chính của build -->
+<!-- Main build target -->
 <target name="build">
     <echo message="Building"/>
 </target>
 ```
 
-### 5.2. Comment không phải task
+### 5.2. Comments Are Not Tasks
 
-Nội dung trong comment không được Ant thực thi. Ví dụ:
+Content inside a comment is not executed by Ant. Example:
 
 ```xml
 <target name="build">
@@ -334,31 +334,31 @@ Nội dung trong comment không được Ant thực thi. Ví dụ:
 </target>
 ```
 
-Khi chạy target `build`, chỉ task `<echo>` nằm ngoài comment được thực thi. Comment không thay thế cơ chế điều kiện, thuộc tính hoặc target phụ thuộc của Ant; nó chỉ ghi chú hoặc tạm ẩn văn bản XML.
+When running the `build` target, only the `<echo>` task outside the comment is executed. Comments do not replace Ant's conditions, properties, or target dependencies; they only serve as notes or to temporarily hide XML text.
 
-Không nên dùng comment để duy trì lâu dài những đoạn cấu hình cũ không còn cần thiết. Nếu một cấu hình không còn được sử dụng, hãy xử lý nó theo quy trình quản lý build file của dự án để người đọc không nhầm lẫn giữa cấu hình hiện hành và ví dụ đã bỏ.
+Avoid using comments to retain obsolete configuration blocks over the long term. If a configuration is no longer used, handle it according to your project's build file maintenance practices so readers do not confuse active configuration with discarded examples.
 
-## 6. Khai báo XML và định dạng tài liệu
+## 6. XML Declaration and Document Formatting
 
-Ở đầu build file có thể đặt khai báo XML:
+At the top of a build file, you can include an XML declaration:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 ```
 
-`version` chỉ định phiên bản XML; `encoding` cho biết cách mã hóa ký tự của tệp. Nếu khai báo UTF-8, hãy lưu file thật sự bằng UTF-8 để các ký tự tiếng Việt được đọc chính xác.
+`version` specifies the XML version; `encoding` indicates the file's character encoding. If you declare UTF-8, save the actual file in UTF-8 so non-ASCII characters (such as Vietnamese text) are read accurately.
 
-Khai báo XML, nếu có, phải xuất hiện ở đầu tài liệu, trước phần tử gốc và trước comment hoặc nội dung khác. Không chèn dòng trống hay comment lên trước khai báo XML.
+The XML declaration, if present, must appear at the very beginning of the document, before the root element and before any comments or other content. Do not insert blank lines or comments before the XML declaration.
 
-XML không yêu cầu thụt lề theo một số lượng dấu cách cố định. Thụt lề không làm thay đổi quan hệ cha-con, nhưng giúp người đọc nhận biết cấu trúc lồng. Nên chọn một kiểu thụt lề nhất quán, thường là bốn dấu cách hoặc hai dấu cách, và dùng thống nhất trong toàn bộ build file.
+XML does not mandate a specific number of indentation spaces. Indentation does not change parent-child relationships, but it helps readers recognize nested structure. Choose a consistent indentation style—typically four spaces or two spaces—and apply it uniformly throughout the build file.
 
-Ví dụ định dạng dễ đọc:
+Example of readable formatting:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="sample" default="build" basedir=".">
     <description>
-        Build ứng dụng mẫu.
+        Build the sample application.
     </description>
 
     <target name="prepare">
@@ -371,11 +371,11 @@ Ví dụ định dạng dễ đọc:
 </project>
 ```
 
-Khoảng trắng giữa các phần tử giúp phân tách các nhóm cấu hình. Không chèn khoảng trắng tùy tiện vào giá trị thuộc tính nếu khoảng trắng đó có thể làm thay đổi đường dẫn, tên hoặc dữ liệu mà task nhận.
+Blank lines between elements help separate groups of configurations. Do not insert arbitrary whitespace inside attribute values if that whitespace could alter paths, names, or data passed to a task.
 
-## 7. Kết hợp thuộc tính Ant và cú pháp XML
+## 7. Combining Ant Properties and XML Syntax
 
-Trong build file, Ant thường dùng biểu thức thuộc tính như `${build.dir}`. Đây là cú pháp thay thế thuộc tính của Ant được đặt bên trong giá trị XML:
+In build files, Ant frequently uses property expressions such as `${build.dir}`. This is Ant's property substitution syntax embedded inside XML values:
 
 ```xml
 <project name="sample" default="build" basedir=".">
@@ -387,51 +387,51 @@ Trong build file, Ant thường dùng biểu thức thuộc tính như `${build.
 </project>
 ```
 
-XML parser trước tiên đọc giá trị thuộc tính `dir` là chuỗi `${build.dir}`. Trong quá trình xử lý build, Ant thay thế biểu thức bằng giá trị thuộc tính đã khai báo, ở đây là `build`.
+The XML parser first reads the value of the `dir` attribute as the string `${build.dir}`. During build processing, Ant substitutes the expression with the declared property value, which here is `build`.
 
-Khi viết build file, cần phân biệt hai cơ chế:
+When writing build files, distinguish between the two mechanisms:
 
-- XML xử lý cấu trúc thẻ, dấu nháy, entity reference và comment.
-- Ant xử lý các quy ước riêng của build như `${property}`, target, task và dependency.
+- XML handles tag structure, quotes, entity references, and comments.
+- Ant handles build-specific conventions such as `${property}`, targets, tasks, and dependencies.
 
-Một chuỗi có thể hợp lệ với Ant nhưng vẫn phải tuân thủ cú pháp XML trước khi Ant có thể đọc nó. Ví dụ, nếu giá trị Ant cần có dấu `&` theo nghĩa ký tự thông thường, vẫn phải escape thành `&amp;` trong XML.
+A string may be valid for Ant yet still have to conform to XML syntax before Ant can read it. For example, if an Ant value needs a literal `&`, it must still be escaped as `&amp;` in XML.
 
-## 8. Lỗi XML thường gặp trong build file
+## 8. Common XML Errors in Build Files
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `The element type ... must be terminated` hoặc lỗi thẻ chưa đóng | Thiếu thẻ đóng hoặc viết sai tên thẻ đóng | Đối chiếu từng cặp thẻ mở/đóng và kiểm tra phần tử lồng sâu nhất trước |
-| `The markup in the document following the root element must be well-formed` | Có nội dung hoặc phần tử gốc thứ hai sau khi project đã đóng | Bảo đảm build file chỉ có một phần tử gốc `<project>`; di chuyển nội dung thừa vào trong project hoặc xóa nó |
-| `Attribute ... was already specified` | Một phần tử khai báo trùng tên thuộc tính | Xóa thuộc tính trùng và giữ một giá trị duy nhất |
-| `The value of attribute ... must not contain the '<' character` | Có dấu `<` trực tiếp trong giá trị thuộc tính | Thay bằng `&lt;` hoặc biểu diễn nội dung theo cấu trúc phù hợp |
-| Lỗi entity reference hoặc `The entity name must immediately follow the '&'` | Dùng dấu `&` trực tiếp hoặc viết entity sai | Dùng `&amp;`, `&lt;`, `&gt;`, `&quot;` hoặc `&apos;` phù hợp |
-| `Content is not allowed in prolog` | Có ký tự hoặc nội dung không hợp lệ trước phần tử gốc, thường do khai báo XML đặt sai vị trí hoặc mã hóa không khớp | Kiểm tra byte đầu tệp, khai báo XML và encoding thực tế |
-| Ant báo nested element không được hỗ trợ | Phần tử con không thuộc cấu trúc mà task cha chấp nhận | Đọc tài liệu task và đặt đúng nested element vào đúng task |
-| Ant báo không tìm thấy task hoặc target | Tên phần tử không phải task được Ant nhận diện, hoặc tên target được gọi chưa khai báo | Kiểm tra tên phần tử, tên target và taskdef nếu đang dùng custom task |
+| `The element type ... must be terminated` or unclosed tag error | Missing closing tag or misspelled closing tag name | Match each opening/closing tag pair and check the innermost nested elements first |
+| `The markup in the document following the root element must be well-formed` | Content or a second root element appears after the project has closed | Ensure the build file has only one `<project>` root element; move extra content inside the project or remove it |
+| `Attribute ... was already specified` | An element declares a duplicate attribute name | Remove the duplicate attribute and keep a single value |
+| `The value of attribute ... must not contain the '<' character` | A literal `<` appears in an attribute value | Replace with `&lt;` or express the content using an appropriate structure |
+| Entity reference error or `The entity name must immediately follow the '&'` | Unescaped literal `&` or malformed entity | Use `&amp;`, `&lt;`, `&gt;`, `&quot;`, or `&apos;` as appropriate |
+| `Content is not allowed in prolog` | Invalid characters or content before the root element, often due to a misplaced XML declaration or mismatched encoding | Check leading bytes of the file, the XML declaration, and the actual file encoding |
+| Ant reports an unsupported nested element | The child element is not part of the structure accepted by the parent task | Check the task documentation and place the right nested element inside the right task |
+| Ant reports task or target not found | The element name is not a recognized Ant task, or the invoked target name has not been declared | Check element names, target names, and `taskdef` if using a custom task |
 
-Khi gặp lỗi, hãy đọc vị trí dòng và cột mà XML parser hoặc Ant báo. Lỗi được phát hiện tại một dòng đôi khi bắt nguồn từ thẻ mở hoặc dấu nháy bị thiếu ở dòng trước đó. Kiểm tra từ vị trí lỗi ngược lên phần tử cha gần nhất thường giúp tìm nguyên nhân nhanh hơn.
+When an error occurs, read the line and column numbers reported by the XML parser or Ant. An error detected on one line sometimes originates from a missing closing tag or quote on an earlier line. Inspecting from the reported error location backward up to the nearest parent element often reveals the cause faster.
 
-## 9. Ví dụ tổng hợp
+## 9. Comprehensive Example
 
-Ví dụ sau kết hợp phần tử gốc, thuộc tính, nội dung lồng, task, comment và entity reference trong một build file:
+The following example combines the root element, attributes, nested content, tasks, comments, and entity references in one build file:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="xml-structure-demo" default="build" basedir=".">
 
-    <!-- Thư mục chứa đầu ra của build -->
+    <!-- Directory holding build outputs -->
     <property name="build.dir" value="build"/>
 
     <description>
-        Ví dụ minh họa cấu trúc XML trong Apache Ant.
+        Example illustrating XML structure in Apache Ant.
     </description>
 
-    <!-- Chuẩn bị thư mục đầu ra -->
+    <!-- Prepare the output directory -->
     <target name="prepare">
         <mkdir dir="${build.dir}"/>
     </target>
 
-    <!-- Target mặc định phụ thuộc vào prepare -->
+    <!-- Default target depending on prepare -->
     <target name="build" depends="prepare">
         <echo message="Output directory: ${build.dir}"/>
         <echo message="Research &amp; Development"/>
@@ -445,27 +445,27 @@ Ví dụ sau kết hợp phần tử gốc, thuộc tính, nội dung lồng, ta
 </project>
 ```
 
-Trong ví dụ này, `<project>` là phần tử gốc và có ba thuộc tính. `<property>` và `<description>` là các phần tử nằm trực tiếp trong project. Hai phần tử `<target>` định nghĩa hai nhóm công việc. Target `build` có thuộc tính `depends="prepare"`, vì vậy Ant thực hiện `prepare` trước khi thực hiện task của `build`.
+In this example, `<project>` is the root element and has three attributes. `<property>` and `<description>` are elements placed directly inside the project. The two `<target>` elements define two groups of work. The `build` target has `depends="prepare"`, so Ant runs `prepare` before running the tasks in `build`.
 
-Bên trong `build`, hai task `<echo>` sử dụng thuộc tính để truyền thông báo. Task `<copy>` có nội dung lồng `<fileset>`, và fileset có phần tử con `<include>`. Comment giải thích vai trò của từng nhóm nhưng không được thực thi. Dấu `&` trong thông báo được viết thành `&amp;` để tài liệu XML hợp lệ.
+Inside `build`, two `<echo>` tasks use attributes to pass messages. The `<copy>` task has nested `<fileset>` content, and the fileset has an `<include>` child element. Comments explain the role of each group without being executed. The `&` in the message is written as `&amp;` so the XML document remains valid.
 
-Chạy lệnh sau từ thư mục chứa file:
+Run the following command from the directory containing the file:
 
 ```bash
 ant
 ```
 
-Ant chọn target mặc định `build`, thực hiện dependency `prepare`, sau đó chạy các task trong `build`. Để ví dụ sao chép tài nguyên thành công, thư mục `src` cần tồn tại và có thể chứa các tệp `.properties`; nếu chưa có tài nguyên phù hợp, phần task copy có thể không tạo ra tệp nào nhưng cấu trúc build file vẫn minh họa cách lồng XML.
+Ant selects the default target `build`, executes the `prepare` dependency, and then runs the tasks in `build`. For the resource-copying example to copy files successfully, the `src` directory must exist and contain `.properties` files; if no matching resources exist yet, the copy task may produce no files, while the build file structure still demonstrates XML nesting.
 
-## 10. Nguyên tắc đọc và viết XML trong Ant
+## 10. Principles for Reading and Writing XML in Ant
 
-- Bắt đầu từ phần tử gốc `<project>`, sau đó lần theo các phần tử con để hiểu cấu trúc build.
-- Đọc thuộc tính trên từng phần tử để biết tên, đường dẫn, target mặc định, dependency hoặc tham số task.
-- Phân biệt thuộc tính với phần tử con; phần tử con thường biểu diễn một cấu trúc dữ liệu hoặc cấu hình lồng riêng.
-- Đóng các phần tử theo đúng thứ tự ngược với thứ tự mở và dùng nhất quán chữ hoa/chữ thường.
-- Escape ký tự đặc biệt như `&` và `<` khi chúng xuất hiện trong nội dung hoặc giá trị thuộc tính.
-- Dùng comment để giải thích mục đích cấu hình, không dùng comment như một task hoặc một cơ chế điều khiển build.
-- Chỉ lồng các phần tử mà task Ant tương ứng hỗ trợ.
-- Giữ encoding của tệp nhất quán với khai báo XML, đặc biệt khi build file có nội dung tiếng Việt.
+- Start from the `<project>` root element, then trace down into child elements to understand the build structure.
+- Read attributes on each element to identify names, paths, default target, dependencies, or task parameters.
+- Distinguish attributes from child elements; child elements typically represent a separate data structure or nested configuration.
+- Close elements in the exact reverse order of opening and maintain consistent casing.
+- Escape special characters such as `&` and `<` when they appear in text content or attribute values.
+- Use comments to explain configuration intent, not as tasks or build control mechanisms.
+- Only nest elements supported by the corresponding Ant task.
+- Keep the file's actual encoding consistent with its XML declaration, especially when the build file contains non-ASCII characters.
 
-Khi nắm được phần tử, thuộc tính, nội dung lồng và comment, bạn có thể đọc cấu trúc `build.xml` từ ngoài vào trong, hiểu được mỗi cấu hình thuộc về phần nào và tránh phần lớn lỗi cú pháp XML cơ bản trong quá trình xây dựng Ant build file.
+Once you understand elements, attributes, nested content, and comments, you can read `build.xml` from the outside in, understand which part of the build each configuration belongs to, and avoid most basic XML syntax errors when creating Ant build files.

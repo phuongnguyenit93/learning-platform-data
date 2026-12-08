@@ -1,38 +1,38 @@
-# HTTP: yêu cầu, phản hồi, phương thức, mã trạng thái và header
+# HTTP: Requests, Responses, Methods, Status Codes, and Headers
 
-Khi trình duyệt tải một trang web hoặc ứng dụng gửi dữ liệu tới API, hai phía cần thống nhất cách biểu diễn yêu cầu và kết quả. **HTTP (Hypertext Transfer Protocol)** là giao thức tầng ứng dụng định nghĩa cách client gửi request và server trả response. HTTP quy định cấu trúc thông điệp, phương thức, mã trạng thái và các trường header để hai phía hiểu tài nguyên nào đang được yêu cầu, dữ liệu được biểu diễn ra sao và kết quả xử lý là gì.
+When a browser loads a web page or an application sends data to an API, both sides must agree on how to represent requests and results. **HTTP (Hypertext Transfer Protocol)** is the application-layer protocol defining how a client sends a request and a server returns a response. HTTP specifies message structure, methods, status codes, and header fields so both sides understand which resource is being requested, how data is represented, and what the processing outcome is.
 
-HTTP được dùng cho trang web, API, tải tệp, dịch vụ phân tán và nhiều giao tiếp giữa các thành phần phần mềm. Giao thức có ngữ nghĩa request/response và về cơ bản là stateless: mỗi request được hiểu theo thông điệp của nó; nếu ứng dụng cần duy trì phiên người dùng, nó thường dùng cookie, token hoặc cơ chế trạng thái ở tầng ứng dụng.
+HTTP is used for web pages, APIs, file downloads, distributed services, and many kinds of communication between software components. The protocol has request/response semantics and is fundamentally stateless: each request is interpreted from its own message; if an application needs to maintain a user session, it typically uses cookies, tokens, or an application-layer state mechanism.
 
-Bài này thuộc chương **Giao thức ứng dụng** trong lộ trình nền tảng hệ thống máy tính. Người học sẽ đọc được một HTTP request/response, chọn method phù hợp, diễn giải status code, hiểu các header phổ biến và phân biệt cách HTTP/1.1, HTTP/2, HTTP/3 truyền thông điệp.
+This lesson belongs to the **Application Protocols** chapter in the computer science system foundations track. Learners will be able to read an HTTP request/response, choose appropriate methods, interpret status codes, understand common headers, and distinguish how HTTP/1.1, HTTP/2, and HTTP/3 transmit messages.
 
-## 1. Client, server và vòng đời request/response
+## 1. Clients, servers, and the request/response lifecycle
 
-Trong mô hình cơ bản:
+In the basic model:
 
-- **Client** khởi tạo request, ví dụ trình duyệt, ứng dụng di động hoặc một dịch vụ gọi API.
-- **Server** nhận request, định tuyến tới tài nguyên hoặc logic xử lý rồi tạo response.
-- **Resource** là tài nguyên được định danh bằng URI, thường gồm scheme, host, port và path.
-- **HTTP message** là thông điệp request hoặc response được truyền giữa hai phía.
+- **Client:** initiates the request, such as a browser, mobile app, or a service calling an API.
+- **Server:** receives the request, routes it to a resource or processing logic, and generates a response.
+- **Resource:** an entity identified by a URI, typically including scheme, host, port, and path.
+- **HTTP message:** a request or response message transmitted between the two sides.
 
-Một chu trình đơn giản:
+A simple cycle:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant S as HTTP Server
     C->>S: HTTP request
-    S->>S: Phân tích method, target, headers và body
-    S->>S: Xác thực, xử lý logic và truy cập dữ liệu
+    S->>S: Parse method, target, headers, and body
+    S->>S: Authenticate, process logic, and access data
     S-->>C: HTTP response
-    C->>C: Đọc status, headers và body
+    C->>C: Read status, headers, and body
 ~~~
 
-HTTP định nghĩa cách trao đổi thông điệp. Nó không bắt buộc server phải dùng ngôn ngữ lập trình, cơ sở dữ liệu hay kiến trúc nội bộ cụ thể nào. Một server có thể trả nội dung tĩnh, gọi một dịch vụ khác hoặc thực hiện nhiều bước xử lý trước khi tạo response.
+HTTP defines how messages are exchanged. It does not require the server to use any specific programming language, database, or internal architecture. A server may return static content, call another service, or perform multiple processing steps before producing a response.
 
-## 2. Cấu trúc một HTTP request
+## 2. Structure of an HTTP request
 
-Trong HTTP/1.1, request thường có cấu trúc văn bản như sau:
+In HTTP/1.1, a request typically has a textual structure like this:
 
 ~~~http
 GET /products?id=42 HTTP/1.1
@@ -42,26 +42,26 @@ User-Agent: ExampleClient/1.0
 
 ~~~
 
-Các thành phần:
+Components:
 
-1. **Request line:** gồm method, request-target và HTTP version, phân tách bằng dấu cách.
-2. **Header fields:** cung cấp thông tin về request, nội dung mong muốn, xác thực, cache hoặc điều kiện xử lý.
-3. **Dòng trống:** kết thúc phần header.
-4. **Message body:** dữ liệu gửi kèm nếu request có nội dung.
+1. **Request line:** consists of method, request-target, and HTTP version, separated by spaces.
+2. **Header fields:** provide information about the request, desired content, authentication, caching, or processing conditions.
+3. **Blank line:** terminates the header section.
+4. **Message body:** attached payload data if the request carries content.
 
-Request line trong ví dụ có:
+The request line in the example has:
 
 - Method: GET.
 - Request-target: /products?id=42.
 - Version: HTTP/1.1.
 
-Header Host xác định tên host đích trong HTTP/1.1, đặc biệt quan trọng khi nhiều website dùng chung một địa chỉ IP. Query string id=42 là một phần của request-target và thường được ứng dụng dùng để chọn tài nguyên hoặc tham số.
+The Host header identifies the target host in HTTP/1.1, which is especially important when multiple websites share one IP address. The query string id=42 is part of the request-target and is commonly used by applications to select resources or parameters.
 
-Không phải request nào cũng có body. GET thường dùng để lấy dữ liệu và không có request content theo ngữ nghĩa thông thường. POST thường gửi dữ liệu cần server xử lý. Một số method khác cũng có thể mang body theo định nghĩa hoặc thỏa thuận ứng dụng.
+Not every request has a body. GET is normally used to retrieve data and has no request content under standard semantics. POST typically sends data for the server to process. Certain other methods may also carry a body according to specification or application agreement.
 
-## 3. Cấu trúc một HTTP response
+## 3. Structure of an HTTP response
 
-HTTP/1.1 response có status line, header fields, dòng trống và body tùy trường hợp:
+An HTTP/1.1 response has a status line, header fields, a blank line, and an optional body:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -73,58 +73,58 @@ Cache-Control: no-store
 {"id":42,"name":"Keyboard"}
 ~~~
 
-Các thành phần:
+Components:
 
-- **Status line:** gồm HTTP version, status code và reason phrase.
-- **Response headers:** mô tả nội dung, cache, server, cookie hoặc thông tin điều khiển.
-- **Dòng trống:** phân cách header và body.
-- **Response body:** dữ liệu trả về, nếu response có nội dung.
+- **Status line:** consists of HTTP version, status code, and reason phrase.
+- **Response headers:** describe content, caching, server, cookies, or control directives.
+- **Blank line:** separates headers from the body.
+- **Response body:** returned payload, if the response carries content.
 
-Status code 200 cho biết request đã được xử lý thành công. Content-Type mô tả kiểu nội dung trong body; Content-Length cho biết số byte của message content trong HTTP/1.1 khi trường này được dùng. Cache-Control: no-store yêu cầu cache không lưu response theo chỉ thị này.
+Status code 200 indicates the request was processed successfully. Content-Type describes the media type in the body; Content-Length specifies the byte count of the message content in HTTP/1.1 when this field is used. Cache-Control: no-store instructs caches not to store the response per this directive.
 
-Reason phrase như OK giúp con người đọc log dễ hơn. Ứng dụng nên dựa vào status code và header được định nghĩa, không nên phân tích reason phrase để quyết định logic vì HTTP/2 và HTTP/3 không truyền reason phrase như HTTP/1.1.
+The reason phrase such as OK helps humans read logs more easily. Applications should rely on the status code and defined headers rather than parsing the reason phrase to drive logic, since HTTP/2 and HTTP/3 do not transmit reason phrases like HTTP/1.1.
 
-## 4. Request-target và URI
+## 4. Request-target and URI
 
-Một request có thể dùng các dạng request-target khác nhau tùy loại giao dịch:
+A request can use different forms of request-target depending on the transaction type:
 
-- **Origin-form:** path và query, ví dụ /items/42?view=full. Đây là dạng thường gặp khi client kết nối trực tiếp tới origin server.
-- **Absolute-form:** URI đầy đủ, ví dụ http://example.com/items. Client thường dùng dạng này khi gửi request tới HTTP proxy.
-- **Authority-form:** host và port, ví dụ example.com:443, dùng với CONNECT để yêu cầu tạo tunnel.
-- **Asterisk-form:** dấu *, thường dùng với OPTIONS để hỏi khả năng của server ở phạm vi server.
+- **Origin-form:** path and query, e.g., /items/42?view=full. This is the common form when a client connects directly to an origin server.
+- **Absolute-form:** full URI, e.g., http://example.com/items. Clients usually use this form when sending requests to an HTTP proxy.
+- **Authority-form:** host and port, e.g., example.com:443, used with CONNECT to request establishing a tunnel.
+- **Asterisk-form:** an asterisk `*`, commonly used with OPTIONS to query server-wide capabilities.
 
-Trong HTTP/1.1, Host là header bắt buộc đối với request thông thường. Với HTTP/2 và HTTP/3, thông tin tương ứng thường được biểu diễn bằng pseudo-header :authority; cấu trúc thông điệp không còn là dòng request văn bản như HTTP/1.1.
+In HTTP/1.1, Host is a mandatory header for normal requests. In HTTP/2 and HTTP/3, the corresponding information is typically represented by the `:authority` pseudo-header; message framing is no longer a textual request line like HTTP/1.1.
 
-## 5. Các phương thức HTTP phổ biến
+## 5. Common HTTP methods
 
-Method cho biết loại hành động client muốn thực hiện trên tài nguyên. Method không tự quyết định cách server triển khai bên trong; server cần tuân theo ngữ nghĩa chuẩn của method.
+The method indicates the type of action the client wants to perform on the resource. The method does not dictate the server's internal implementation; the server should follow the standard semantics of the method.
 
-| Method | Mục đích thường gặp | Có thể có request body? | Tính chất ngữ nghĩa |
+| Method | Common purpose | Can have request body? | Semantic properties |
 |---|---|---|---|
-| GET | Lấy biểu diễn của tài nguyên | Không có ngữ nghĩa nội dung request được định nghĩa chung | Safe, idempotent |
-| HEAD | Lấy header tương tự GET nhưng không trả response body | Không có ngữ nghĩa nội dung request được định nghĩa chung | Safe, idempotent |
-| POST | Gửi dữ liệu để server xử lý hoặc tạo hành động | Có | Không mặc nhiên idempotent |
-| PUT | Tạo hoặc thay thế trạng thái tài nguyên tại URI đích | Có | Idempotent |
-| PATCH | Áp dụng thay đổi một phần lên tài nguyên | Có | Không mặc nhiên idempotent |
-| DELETE | Xóa hoặc loại bỏ liên kết tới tài nguyên theo ngữ nghĩa server | Có thể, nhưng nội dung không có ngữ nghĩa chung | Idempotent |
-| OPTIONS | Hỏi khả năng giao tiếp hoặc method được hỗ trợ | Thường không cần | Safe, idempotent |
-| CONNECT | Thiết lập tunnel tới đích | Không dùng như body thông thường | Có ngữ nghĩa riêng |
-| TRACE | Chẩn đoán đường đi của request qua trung gian | Không cần | Safe, idempotent; thường bị vô hiệu hóa vì lý do bảo mật |
+| GET | Retrieve a representation of the resource | No generally defined request content semantics | Safe, idempotent |
+| HEAD | Retrieve headers similar to GET without response body | No generally defined request content semantics | Safe, idempotent |
+| POST | Send data for server processing or trigger an action | Yes | Not inherently idempotent |
+| PUT | Create or replace resource state at target URI | Yes | Idempotent |
+| PATCH | Apply partial modifications to a resource | Yes | Not inherently idempotent |
+| DELETE | Delete or remove association to a resource per server semantics | Possible, though content has no general semantics | Idempotent |
+| OPTIONS | Query communication options or supported methods | Usually not needed | Safe, idempotent |
+| CONNECT | Establish a tunnel to a destination | Not used as a normal body | Has dedicated semantics |
+| TRACE | Diagnose request path through intermediaries | Not needed | Safe, idempotent; often disabled for security |
 
-### Safe và idempotent
+### Safe and idempotent
 
-Hai khái niệm này quan trọng khi thiết kế API và retry:
+These two concepts are critical when designing APIs and retries:
 
-- **Safe method:** client không yêu cầu server thay đổi trạng thái tài nguyên. GET và HEAD là ví dụ. Server vẫn có thể ghi log hoặc cập nhật số liệu vận hành; điều đó không làm method mất tính safe theo ngữ nghĩa HTTP.
-- **Idempotent method:** gửi cùng một request một hoặc nhiều lần có cùng hiệu ứng dự kiến trên trạng thái tài nguyên như gửi một lần. PUT và DELETE là các ví dụ chuẩn.
+- **Safe method:** the client does not request the server to alter resource state. GET and HEAD are examples. The server may still write logs or update operational metrics; that does not strip the method of safety under HTTP semantics.
+- **Idempotent method:** sending the same request one or more times has the same intended effect on resource state as sending it once. PUT and DELETE are standard examples.
 
-Idempotent không có nghĩa mọi response phải giống hệt nhau. Ví dụ, DELETE lần đầu có thể trả 204, lần sau trả 404, nhưng trạng thái cuối của tài nguyên vẫn là đã bị xóa.
+Idempotent does not mean every response must be identical. For example, the first DELETE may return 204 and a subsequent one may return 404, yet the final state of the resource remains deleted.
 
-POST thường không idempotent: gửi hai lần có thể tạo hai đơn hàng. PATCH cũng không mặc nhiên idempotent; tính chất phụ thuộc định dạng và thao tác patch. Client không nên tự động retry một request không idempotent sau khi mất kết nối nếu không có cơ chế bảo đảm như idempotency key ở tầng ứng dụng.
+POST is typically not idempotent: sending it twice can create two orders. PATCH is also not inherently idempotent; its behavior depends on the patch format and operation. Clients should not automatically retry a non-idempotent request after a connection drop without a safeguard such as an application-layer idempotency key.
 
-## 6. Ví dụ sử dụng method trong API
+## 6. Examples of method usage in APIs
 
-Giả sử API quản lý tài nguyên /users/42:
+Suppose an API manages the `/users/42` resource:
 
 ~~~http
 GET /users/42 HTTP/1.1
@@ -132,7 +132,7 @@ Host: api.example.com
 Accept: application/json
 ~~~
 
-Lấy thông tin người dùng.
+Retrieves user information.
 
 ~~~http
 POST /users HTTP/1.1
@@ -142,7 +142,7 @@ Content-Type: application/json
 {"name":"An","email":"an@example.com"}
 ~~~
 
-Gửi dữ liệu để tạo người dùng mới; server có thể trả 201 Created cùng Location trỏ tới tài nguyên vừa tạo.
+Sends data to create a new user; the server may return 201 Created along with a Location header pointing to the newly created resource.
 
 ~~~http
 PUT /users/42 HTTP/1.1
@@ -152,7 +152,7 @@ Content-Type: application/json
 {"name":"An Nguyen","email":"an@example.com"}
 ~~~
 
-Thay thế biểu diễn tài nguyên tại URI /users/42 theo hợp đồng API.
+Replaces the resource representation at URI `/users/42` according to the API contract.
 
 ~~~http
 PATCH /users/42 HTTP/1.1
@@ -162,94 +162,94 @@ Content-Type: application/merge-patch+json
 {"name":"An Nguyen"}
 ~~~
 
-Thay đổi một phần tài nguyên theo định dạng patch được API hỗ trợ. PATCH không có một định dạng body duy nhất cho mọi API; Content-Type phải xác định định dạng patch.
+Modifies part of the resource according to a patch format supported by the API. PATCH has no single universal body format across all APIs; Content-Type must specify the patch format.
 
 ~~~http
 DELETE /users/42 HTTP/1.1
 Host: api.example.com
 ~~~
 
-Yêu cầu xóa tài nguyên. Server có thể trả 204 No Content hoặc một response khác phù hợp với kết quả.
+Requests deletion of the resource. The server may return 204 No Content or another response matching the outcome.
 
-Ví dụ là thông điệp HTTP/1.1 tối giản. Trong ứng dụng thực tế, request có thể cần Authorization, cookie, CSRF token, header điều kiện hoặc các trường khác.
+These examples are minimal HTTP/1.1 messages. In real applications, requests may require Authorization, cookies, CSRF tokens, conditional headers, or other fields.
 
-## 7. Nhóm mã trạng thái HTTP
+## 7. HTTP status code groups
 
-Status code là số ba chữ số cho biết kết quả xử lý request. Chữ số đầu tiên xác định nhóm:
+A status code is a three-digit number indicating the outcome of processing a request. The first digit identifies the group:
 
-| Nhóm | Ý nghĩa | Cách hiểu |
+| Group | Meaning | How to interpret |
 |---|---|---|
-| 1xx | Informational | Request đang được tiếp tục hoặc giao thức đang chuyển trạng thái |
-| 2xx | Successful | Request đã được nhận, hiểu và xử lý thành công theo mã cụ thể |
-| 3xx | Redirection | Client cần hoặc có thể thực hiện hành động tiếp theo để hoàn tất |
-| 4xx | Client error | Request có vấn đề hoặc không được phép thực hiện trong ngữ cảnh hiện tại |
-| 5xx | Server error | Server hoặc gateway không thể hoàn tất request hợp lệ |
+| 1xx | Informational | The request is continuing or the protocol is switching states |
+| 2xx | Successful | The request was received, understood, and successfully processed per the specific code |
+| 3xx | Redirection | The client needs or can take further action to complete the request |
+| 4xx | Client error | The request has an issue or is not permitted in the current context |
+| 5xx | Server error | The server or gateway failed to fulfill an apparently valid request |
 
-Không nên chỉ nhìn chữ số đầu tiên mà bỏ qua mã cụ thể. 200, 201 và 204 đều thuộc 2xx nhưng có ý nghĩa khác nhau; 301, 302, 307 và 308 cũng khác nhau về tính lâu dài và việc giữ method khi redirect.
+Do not look only at the first digit and ignore the specific code. 200, 201, and 204 are all 2xx but carry different meanings; 301, 302, 307, and 308 also differ regarding permanence and preserving the method during redirect.
 
-### Một số mã 1xx và 2xx thường gặp
+### Common 1xx and 2xx codes
 
-| Mã | Tên | Ý nghĩa |
+| Code | Name | Meaning |
 |---:|---|---|
-| 100 | Continue | Client có thể tiếp tục gửi phần request còn lại |
-| 101 | Switching Protocols | Server đồng ý chuyển giao thức theo cơ chế Upgrade |
-| 200 | OK | Request thành công |
-| 201 | Created | Một hoặc nhiều tài nguyên đã được tạo; thường kèm Location nếu phù hợp |
-| 202 | Accepted | Request được chấp nhận để xử lý, nhưng xử lý có thể chưa hoàn tất |
-| 204 | No Content | Thành công nhưng không có response content |
-| 206 | Partial Content | Trả về một phần biểu diễn, thường do range request |
+| 100 | Continue | The client can proceed with sending the rest of the request |
+| 101 | Switching Protocols | The server agrees to switch protocols via the Upgrade mechanism |
+| 200 | OK | Request succeeded |
+| 201 | Created | One or more resources were created; typically includes Location if applicable |
+| 202 | Accepted | Request accepted for processing, though processing may not be complete |
+| 204 | No Content | Succeeded but no response content is included |
+| 206 | Partial Content | Returns part of a representation, typically due to a range request |
 
-202 không có nghĩa công việc đã hoàn tất; client có thể cần kiểm tra trạng thái xử lý qua một tài nguyên hoặc cơ chế khác.
+202 does not mean the work has finished; the client may need to check processing status via another resource or mechanism.
 
-### Một số mã 3xx thường gặp
+### Common 3xx codes
 
-| Mã | Tên | Ý nghĩa |
+| Code | Name | Meaning |
 |---:|---|---|
-| 301 | Moved Permanently | Tài nguyên đã chuyển vĩnh viễn tới URI khác |
-| 302 | Found | Tài nguyên tạm thời được phục vụ ở URI khác |
-| 303 | See Other | Client nên truy cập URI khác bằng GET hoặc HEAD |
-| 304 | Not Modified | Biểu diễn không thay đổi theo điều kiện cache; dùng lại bản cache |
-| 307 | Temporary Redirect | Chuyển hướng tạm thời và giữ method/body |
-| 308 | Permanent Redirect | Chuyển hướng vĩnh viễn và giữ method/body |
+| 301 | Moved Permanently | Resource has permanently moved to another URI |
+| 302 | Found | Resource is temporarily served at another URI |
+| 303 | See Other | Client should access the other URI using GET or HEAD |
+| 304 | Not Modified | Representation has not changed per cache conditions; reuse cached copy |
+| 307 | Temporary Redirect | Temporary redirect while preserving method and body |
+| 308 | Permanent Redirect | Permanent redirect while preserving method and body |
 
-Điểm khác biệt quan trọng: 307 và 308 yêu cầu giữ method khi redirect; 301/302 có lịch sử triển khai cho phép một số client đổi POST thành GET. 303 chỉ dẫn client lấy tài nguyên đích bằng GET hoặc HEAD. 304 được dùng trong conditional request và không mang body response thông thường.
+Important distinction: 307 and 308 require preserving the method when redirecting; 301/302 have implementation history allowing some clients to change POST into GET. 303 directs the client to fetch the target resource with GET or HEAD. 304 is used in conditional requests and carries no normal response body.
 
-### Một số mã 4xx thường gặp
+### Common 4xx codes
 
-| Mã | Tên | Ý nghĩa |
+| Code | Name | Meaning |
 |---:|---|---|
-| 400 | Bad Request | Request sai cú pháp hoặc không hợp lệ |
-| 401 | Unauthorized | Thiếu hoặc không có thông tin xác thực hợp lệ; thường kèm WWW-Authenticate |
-| 403 | Forbidden | Server hiểu request nhưng từ chối thực hiện |
-| 404 | Not Found | Không tìm thấy biểu diễn/tài nguyên phù hợp hoặc server không muốn tiết lộ sự tồn tại |
-| 405 | Method Not Allowed | Method không được hỗ trợ cho tài nguyên; thường kèm Allow |
-| 409 | Conflict | Request xung đột với trạng thái hiện tại của tài nguyên |
-| 410 | Gone | Tài nguyên không còn tồn tại và trạng thái này có thể được xem là lâu dài |
-| 412 | Precondition Failed | Điều kiện trong request header không được thỏa mãn |
-| 413 | Content Too Large | Nội dung request lớn hơn giới hạn server chấp nhận |
-| 415 | Unsupported Media Type | Kiểu nội dung request không được hỗ trợ |
-| 422 | Unprocessable Content | Nội dung được hiểu nhưng không thể xử lý theo ngữ nghĩa |
-| 429 | Too Many Requests | Client gửi quá nhiều request trong một khoảng thời gian |
+| 400 | Bad Request | Malformed syntax or invalid request |
+| 401 | Unauthorized | Missing or invalid authentication credentials; typically includes WWW-Authenticate |
+| 403 | Forbidden | Server understood the request but refuses to fulfill it |
+| 404 | Not Found | Matching representation/resource not found, or server wishes to hide existence |
+| 405 | Method Not Allowed | Method not supported for the resource; typically includes Allow |
+| 409 | Conflict | Request conflicts with the current state of the resource |
+| 410 | Gone | Resource no longer exists and this condition can be considered permanent |
+| 412 | Precondition Failed | Condition in request headers was not met |
+| 413 | Content Too Large | Request content exceeds the limit accepted by the server |
+| 415 | Unsupported Media Type | Request content media type is not supported |
+| 422 | Unprocessable Content | Content is understood syntactically but cannot be processed semantically |
+| 429 | Too Many Requests | Client sent too many requests in a given timeframe |
 
-401 và 403 không giống nhau: 401 liên quan xác thực (*authentication*), còn 403 là từ chối quyền hoặc chính sách truy cập (*authorization*). Trong thực tế, server có thể dùng 404 để không tiết lộ một tài nguyên tồn tại nhưng người gọi không được phép biết.
+401 and 403 are not the same: 401 relates to *authentication*, whereas 403 is a denial of permissions or access policy (*authorization*). In practice, servers may return 404 to avoid disclosing that a protected resource exists when the caller is not allowed to know.
 
-### Một số mã 5xx thường gặp
+### Common 5xx codes
 
-| Mã | Tên | Ý nghĩa |
+| Code | Name | Meaning |
 |---:|---|---|
-| 500 | Internal Server Error | Lỗi chung trong quá trình xử lý phía server |
-| 501 | Not Implemented | Server không hỗ trợ chức năng cần thiết để đáp ứng request |
-| 502 | Bad Gateway | Gateway/proxy nhận phản hồi không hợp lệ từ upstream |
-| 503 | Service Unavailable | Server tạm thời không thể xử lý, ví dụ quá tải hoặc bảo trì |
-| 504 | Gateway Timeout | Gateway/proxy không nhận được phản hồi upstream đúng hạn |
+| 500 | Internal Server Error | Generic error during server-side processing |
+| 501 | Not Implemented | Server does not support the functionality required to fulfill the request |
+| 502 | Bad Gateway | Gateway/proxy received an invalid response from upstream |
+| 503 | Service Unavailable | Server is temporarily unable to handle the request, e.g., overload or maintenance |
+| 504 | Gateway Timeout | Gateway/proxy did not receive a timely response from upstream |
 
-503 có thể đi cùng Retry-After để gợi ý thời điểm client thử lại. Retry vẫn phải có backoff, giới hạn số lần và xét tính idempotent của thao tác.
+503 may be accompanied by Retry-After to suggest when the client should retry. Retries must still use backoff, attempt limits, and consider operation idempotency.
 
-## 8. Header là gì?
+## 8. What are headers?
 
-**Header field** là trường metadata trong HTTP message. Mỗi trường có tên và giá trị; tên header không phân biệt chữ hoa/chữ thường. Nhiều header có thể xuất hiện trong một thông điệp. Một số trường cho phép nhiều giá trị, một số trường có quy tắc kết hợp riêng.
+A **header field** is a metadata field in an HTTP message. Each field has a name and a value; header names are case-insensitive. Multiple headers can appear in a single message. Some fields allow multiple values, and some have specific combination rules.
 
-Trong HTTP/1.1, header thường được biểu diễn dưới dạng văn bản:
+In HTTP/1.1, headers are normally represented in text form:
 
 ~~~http
 Content-Type: application/json; charset=utf-8
@@ -257,55 +257,55 @@ Cache-Control: no-store
 Accept: application/json
 ~~~
 
-Header giúp client và server trao đổi thông tin về nội dung, xác thực, cache, điều kiện, định tuyến và các tùy chọn giao thức mà không phải nhúng tất cả vào body.
+Headers allow clients and servers to exchange information about content, authentication, caching, conditions, routing, and protocol options without embedding everything inside the body.
 
-### Header trong request
+### Request headers
 
-| Header | Mục đích |
+| Header | Purpose |
 |---|---|
-| Host | Tên host đích trong HTTP/1.1 |
-| User-Agent | Mô tả client hoặc phần mềm gửi request |
-| Accept | Các kiểu media mà client có thể nhận |
-| Accept-Language | Ngôn ngữ ưu tiên |
-| Accept-Encoding | Các dạng mã hóa nội dung client hỗ trợ |
-| Authorization | Thông tin xác thực theo scheme được chọn |
-| Cookie | Gửi cookie đã được lưu cho origin phù hợp |
-| Content-Type | Kiểu dữ liệu trong request body |
-| Content-Length | Độ dài message content theo byte khi được dùng |
-| If-None-Match | Điều kiện dựa trên ETag, thường phục vụ cache validation |
-| If-Modified-Since | Điều kiện dựa trên thời điểm sửa đổi |
-| Origin | Origin khởi tạo request, thường liên quan chính sách CORS của trình duyệt |
+| Host | Target host name in HTTP/1.1 |
+| User-Agent | Describes the client or software sending the request |
+| Accept | Media types the client can receive |
+| Accept-Language | Preferred languages |
+| Accept-Encoding | Content encodings the client supports |
+| Authorization | Authentication credentials per chosen scheme |
+| Cookie | Sends stored cookies for matching origins |
+| Content-Type | Data type in the request body |
+| Content-Length | Length of message content in bytes when used |
+| If-None-Match | Condition based on ETag, commonly for cache validation |
+| If-Modified-Since | Condition based on modification timestamp |
+| Origin | Origin initiating the request, often tied to browser CORS policies |
 
-### Header trong response
+### Response headers
 
-| Header | Mục đích |
+| Header | Purpose |
 |---|---|
-| Date | Thời điểm tạo response theo định dạng HTTP-date |
-| Server | Thông tin phần mềm server; có thể được lược bỏ |
-| Content-Type | Kiểu media của response body |
-| Content-Length | Độ dài message content theo byte khi được dùng |
-| Content-Encoding | Mã hóa nội dung, ví dụ gzip hoặc br |
-| Cache-Control | Chỉ thị lưu cache và tái sử dụng |
-| ETag | Validator định danh phiên bản biểu diễn |
-| Last-Modified | Thời điểm sửa đổi gần nhất |
-| Location | URI đích trong redirect hoặc vị trí tài nguyên mới tạo |
-| Set-Cookie | Yêu cầu client lưu hoặc cập nhật cookie |
-| Vary | Chỉ định request header nào ảnh hưởng tới biến thể response |
-| Allow | Các method được hỗ trợ cho tài nguyên |
-| WWW-Authenticate | Thử thách xác thực mà server yêu cầu |
-| Retry-After | Gợi ý thời gian chờ trước khi thử lại |
+| Date | Timestamp when the response was generated in HTTP-date format |
+| Server | Server software information; may be omitted |
+| Content-Type | Media type of the response body |
+| Content-Length | Length of message content in bytes when used |
+| Content-Encoding | Content encoding applied, e.g., gzip or br |
+| Cache-Control | Caching and reuse directives |
+| ETag | Validator identifying a version of a representation |
+| Last-Modified | Most recent modification timestamp |
+| Location | Target URI in redirects or location of newly created resource |
+| Set-Cookie | Instructs the client to store or update a cookie |
+| Vary | Indicates which request headers affect response variants |
+| Allow | Methods supported for the resource |
+| WWW-Authenticate | Authentication challenge required by the server |
+| Retry-After | Suggested wait time before retrying |
 
-Không phải header nào cũng bắt buộc. Một số header có ý nghĩa chỉ trong một ngữ cảnh cụ thể; ví dụ Location thường quan trọng với 3xx hoặc 201, còn Allow hữu ích với 405.
+Not every header is mandatory. Some headers are meaningful only in specific contexts; for example, Location is important with 3xx or 201, while Allow is useful with 405.
 
-## 9. Content-Type, Content-Encoding và Content-Length
+## 9. Content-Type, Content-Encoding, and Content-Length
 
-Ba header này thường bị nhầm:
+These three headers are frequently confused:
 
-- **Content-Type** mô tả kiểu media của nội dung, ví dụ application/json, text/html hoặc image/png.
-- **Content-Encoding** mô tả phép mã hóa nội dung được áp dụng, ví dụ gzip hoặc br. Client cần giải mã trước khi diễn giải nội dung theo Content-Type.
-- **Content-Length** biểu diễn độ dài message content theo byte trong các trường hợp giao thức sử dụng trường này.
+- **Content-Type** describes the media type of the content, e.g., application/json, text/html, or image/png.
+- **Content-Encoding** describes the content encoding applied, e.g., gzip or br. The client must decode before interpreting the content according to Content-Type.
+- **Content-Length** represents the length of the message content in bytes in cases where the protocol uses this field.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -313,27 +313,27 @@ Content-Type: application/json
 Content-Encoding: gzip
 Content-Length: 128
 
-...128 byte dữ liệu đã nén...
+...128 bytes of compressed data...
 ~~~
 
-Content-Length trong ví dụ là số byte của nội dung đã được mã hóa gzip, không phải độ dài JSON sau giải nén. Ví dụ này chỉ minh họa ý nghĩa trường; body thực tế phải là dữ liệu gzip hợp lệ.
+Content-Length in the example is the byte count of the gzip-encoded content, not the length of the JSON after decompression. This example only illustrates field semantics; an actual body must be valid gzip data.
 
-Trong HTTP/1.1, độ dài message content có thể được xác định bằng Content-Length hoặc cơ chế framing như Transfer-Encoding: chunked. Theo quy tắc gửi thông điệp, sender không được gửi cả Content-Length và Transfer-Encoding trong cùng một message. Nếu một receiver nhận cả hai, việc diễn giải không nhất quán giữa proxy và server có thể tạo lỗ hổng request smuggling; hệ thống nên xử lý trường hợp này như thông điệp đáng ngờ theo chính sách giao thức và đóng kết nối khi cần. HTTP/2 và HTTP/3 dùng framing riêng, không dùng Transfer-Encoding: chunked.
+In HTTP/1.1, message content length can be determined via Content-Length or a framing mechanism such as Transfer-Encoding: chunked. Under message transmission rules, a sender must not send both Content-Length and Transfer-Encoding in the same message. If a receiver receives both, inconsistent interpretation between proxies and servers can create request smuggling vulnerabilities; systems should treat this case as a suspicious message per protocol policy and close the connection when necessary. HTTP/2 and HTTP/3 use their own framing and do not use Transfer-Encoding: chunked.
 
-## 10. Cache HTTP và conditional request
+## 10. HTTP caching and conditional requests
 
-HTTP hỗ trợ cache để giảm độ trễ, tiết kiệm băng thông và giảm tải server. Cache có thể nằm trong trình duyệt, proxy hoặc CDN. Cache-Control điều khiển khả năng lưu và tái sử dụng response.
+HTTP supports caching to reduce latency, save bandwidth, and lower server load. Caches can reside in browsers, proxies, or CDNs. Cache-Control governs whether responses can be stored and reused.
 
-Một số chỉ thị thường gặp:
+Common directives:
 
-- **max-age=N:** response có thể được xem là fresh trong N giây kể từ thời điểm phù hợp theo quy tắc cache.
-- **no-store:** cache không được lưu response.
-- **no-cache:** cache có thể lưu nhưng phải xác thực lại trước khi tái sử dụng trong ngữ cảnh áp dụng.
-- **public:** cho phép shared cache lưu response nếu các điều kiện khác được đáp ứng.
-- **private:** response dành cho cache riêng của người dùng, không được shared cache lưu theo chỉ thị này.
-- **must-revalidate:** khi response hết hạn, cache phải xác thực lại trước khi dùng tiếp.
+- **max-age=N:** the response can be considered fresh for N seconds from the appropriate reference time per cache rules.
+- **no-store:** caches must not store the response.
+- **no-cache:** caches may store the response, but must revalidate before reusing it in applicable contexts.
+- **public:** allows shared caches to store the response if other conditions are met.
+- **private:** response is intended for a user's private cache and must not be stored by shared caches under this directive.
+- **must-revalidate:** once the response expires, caches must revalidate before continuing to use it.
 
-ETag là validator. Client có thể gửi If-None-Match với ETag đã nhận:
+ETag is a validator. A client can send If-None-Match with a previously received ETag:
 
 ~~~http
 GET /catalog.json HTTP/1.1
@@ -341,7 +341,7 @@ Host: shop.example.com
 If-None-Match: "catalog-v7"
 ~~~
 
-Nếu biểu diễn chưa thay đổi, server có thể trả:
+If the representation has not changed, the server can return:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -349,20 +349,20 @@ ETag: "catalog-v7"
 Cache-Control: max-age=60
 ~~~
 
-304 không gửi lại nội dung; client dùng bản cache đã có và cập nhật metadata cache theo response. Nếu nội dung thay đổi, server trả 200 cùng biểu diễn mới và validator mới.
+304 does not resend the content; the client uses its existing cached copy and updates cache metadata according to the response. If the content has changed, the server returns 200 with the new representation and new validator.
 
-Last-Modified cùng If-Modified-Since là một cơ chế xác thực cache khác dựa trên thời điểm sửa đổi. ETag thường hữu ích khi cần validator chính xác hơn thời gian sửa đổi theo độ phân giải của timestamp.
+Last-Modified paired with If-Modified-Since is another cache validation mechanism based on modification time. ETag is often preferable when a validator more accurate than timestamp resolution is needed.
 
-## 11. Cookie và trạng thái phiên
+## 11. Cookies and session state
 
-HTTP có mô hình request/response stateless, nhưng nhiều ứng dụng cần nhận diện người dùng qua nhiều request. Cookie là một cơ chế phổ biến để duy trì trạng thái ở tầng ứng dụng:
+HTTP uses a stateless request/response model, yet many applications need to recognize users across multiple requests. Cookies are a common mechanism for maintaining application-layer state:
 
 ~~~http
 HTTP/1.1 200 OK
 Set-Cookie: session_id=abc123; Secure; HttpOnly; SameSite=Lax; Path=/
 ~~~
 
-Client lưu cookie theo quy tắc của trình duyệt và có thể gửi lại trong request phù hợp:
+The client stores the cookie per browser rules and can send it back in matching requests:
 
 ~~~http
 GET /account HTTP/1.1
@@ -370,48 +370,48 @@ Host: example.com
 Cookie: session_id=abc123
 ~~~
 
-Các thuộc tính quan trọng:
+Important attributes:
 
-- **Secure:** trình duyệt chỉ gửi cookie qua kết nối an toàn theo quy tắc cookie.
-- **HttpOnly:** JavaScript thông thường không đọc được cookie qua API document.cookie.
-- **SameSite:** kiểm soát gửi cookie trong một số ngữ cảnh cross-site, góp phần giảm rủi ro CSRF.
-- **Path và Domain:** giới hạn phạm vi URL/host mà cookie được gửi theo quy tắc.
-- **Max-Age hoặc Expires:** xác định thời hạn cookie phía client.
+- **Secure:** the browser sends the cookie only over secure connections per cookie rules.
+- **HttpOnly:** normal JavaScript cannot read the cookie via the `document.cookie` API.
+- **SameSite:** controls sending cookies in certain cross-site contexts, helping reduce CSRF risk.
+- **Path and Domain:** restrict the URL/host scope to which the cookie is sent per rules.
+- **Max-Age or Expires:** specify the client-side expiration of the cookie.
 
-Cookie chỉ là cơ chế mang dữ liệu trạng thái; server cần xác thực và quản lý session/token an toàn. Không nên đặt mật khẩu hoặc dữ liệu bí mật trực tiếp trong cookie không được bảo vệ.
+Cookies are only a carrier for state data; the server must securely validate and manage sessions/tokens. Passwords or sensitive secrets should not be placed directly inside unprotected cookies.
 
-## 12. HTTP/1.1, HTTP/2 và HTTP/3
+## 12. HTTP/1.1, HTTP/2, and HTTP/3
 
-HTTP giữ ngữ nghĩa request/response ở các phiên bản hiện đại, nhưng cách biểu diễn và truyền thông điệp khác nhau.
+HTTP preserves request/response semantics across modern versions, while differing in how messages are represented and transmitted.
 
-| Phiên bản | Cách truyền chính | Đặc điểm đáng chú ý |
+| Version | Primary transport | Notable characteristics |
 |---|---|---|
-| HTTP/1.1 | Thông điệp dạng văn bản trên kết nối TCP | Persistent connection; có thể dùng pipelining nhưng triển khai phổ biến thường tránh do hạn chế head-of-line ở mức HTTP |
-| HTTP/2 | Framing nhị phân trên TCP | Multiplex nhiều stream trên một kết nối, nén header bằng HPACK |
-| HTTP/3 | Framing HTTP trên QUIC, thường chạy trên UDP | Multiplex stream ở tầng QUIC, dùng QPACK cho header compression, tích hợp bảo mật TLS 1.3 |
+| HTTP/1.1 | Textual messages over TCP | Persistent connections; pipelining is possible, though common implementations avoid it due to HTTP-level head-of-line constraints |
+| HTTP/2 | Binary framing over TCP | Multiplexes multiple streams over one connection, compresses headers using HPACK |
+| HTTP/3 | HTTP framing over QUIC, typically over UDP | Multiplexes streams at the QUIC layer, uses QPACK for header compression, integrates TLS 1.3 security |
 
 ### HTTP/1.1
 
-HTTP/1.1 hỗ trợ kết nối bền (*persistent connection*), cho phép gửi nhiều request/response qua một kết nối TCP theo quy tắc framing. Header và request line được biểu diễn dạng văn bản. Với nhiều request đồng thời, client thường mở nhiều kết nối vì pipelining có thể gặp vấn đề thứ tự phản hồi và head-of-line blocking ở tầng HTTP.
+HTTP/1.1 supports *persistent connections*, allowing multiple requests/responses over a single TCP connection per framing rules. Headers and request lines are represented as text. For concurrent requests, clients typically open multiple connections because pipelining can run into response-ordering issues and HTTP-layer head-of-line blocking.
 
 ### HTTP/2
 
-HTTP/2 chia thông điệp thành các frame nhị phân và tổ chức chúng trên các stream. Nhiều stream có thể được multiplex trên cùng kết nối TCP. Điều này giảm nhu cầu mở nhiều kết nối và cho phép các request/response tiến triển xen kẽ.
+HTTP/2 breaks messages into binary frames and organizes them onto streams. Multiple streams can be multiplexed over the same TCP connection. This reduces the need to open multiple connections and allows requests/responses to progress interleaved.
 
-HTTP/2 dùng HPACK để nén header. Tuy nhiên, vì nhiều stream vẫn chia sẻ một kết nối TCP, mất một gói TCP có thể làm các dữ liệu phía sau trên kết nối phải chờ truyền lại; đây là một dạng head-of-line blocking ở tầng truyền tải.
+HTTP/2 uses HPACK for header compression. However, because multiple streams still share one TCP connection, losing a single TCP packet can stall subsequent data on that connection while waiting for retransmission; this is a form of transport-layer head-of-line blocking.
 
 ### HTTP/3
 
-HTTP/3 chạy trên QUIC, một giao thức truyền tải dựa trên UDP có tích hợp cơ chế bảo mật TLS 1.3. QUIC cung cấp stream độc lập, nên mất dữ liệu trên một stream không nhất thiết chặn tiến triển dữ liệu của các stream khác. HTTP/3 dùng QPACK để nén header.
+HTTP/3 runs on QUIC, a UDP-based transport protocol with integrated TLS 1.3 security. QUIC provides independent streams, so packet loss on one stream does not necessarily block data progress on other streams. HTTP/3 uses QPACK for header compression.
 
-HTTP/3 không có nghĩa ứng dụng tự gửi dữ liệu UDP tùy ý. QUIC cung cấp kết nối, độ tin cậy, điều khiển tắc nghẽn và stream; HTTP/3 định nghĩa cách dùng các stream đó cho request/response.
+HTTP/3 does not mean applications simply send arbitrary raw UDP datagrams. QUIC provides connections, reliability, congestion control, and streams; HTTP/3 defines how those streams are used for requests/responses.
 
 ~~~mermaid
 flowchart TB
-    APP["Ngữ nghĩa HTTP request / response"]
+    APP["HTTP request / response semantics"]
     H1["HTTP/1.1: text message"]
     H2["HTTP/2: binary frames, streams"]
-    H3["HTTP/3: HTTP frames trên QUIC"]
+    H3["HTTP/3: HTTP frames over QUIC"]
     TCP["TCP"]
     QUIC["QUIC + TLS 1.3"]
     UDP["UDP"]
@@ -420,25 +420,25 @@ flowchart TB
     APP --> H3 --> QUIC --> UDP
 ~~~
 
-## 13. HTTPS và bảo mật truyền tải
+## 13. HTTPS and transport security
 
-**HTTPS** là HTTP được truyền qua một kênh bảo mật bằng TLS. TLS cung cấp mã hóa, toàn vẹn dữ liệu và xác thực server bằng chứng thư số theo cách triển khai thông thường. HTTPS không thay đổi ý nghĩa của GET, POST hay status code; nó bảo vệ dữ liệu trong quá trình truyền giữa các điểm kết thúc TLS.
+**HTTPS** is HTTP transmitted over a channel secured by TLS. TLS provides encryption, data integrity, and server authentication via digital certificates in typical deployments. HTTPS does not change the meaning of GET, POST, or status codes; it protects data in transit between TLS termination points.
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- Client kiểm tra chứng thư server và tên miền phù hợp.
-- Dữ liệu request/response được bảo vệ trên kết nối TLS.
-- Header Authorization và cookie vẫn cần được thiết kế an toàn ở tầng ứng dụng.
-- HTTPS không tự bảo vệ server khỏi SQL injection, XSS, lỗi phân quyền hoặc dữ liệu đầu vào không hợp lệ.
-- TLS kết thúc tại reverse proxy/CDN thì dữ liệu có thể được chuyển tiếp ở chặng phía sau theo cấu hình riêng; cần bảo vệ cả các chặng nội bộ phù hợp.
+- Clients verify the server certificate and matching domain name.
+- Request/response data is protected over the TLS connection.
+- Authorization headers and cookies still need to be designed securely at the application layer.
+- HTTPS does not inherently protect servers from SQL injection, XSS, authorization flaws, or invalid input.
+- If TLS terminates at a reverse proxy/CDN, data may be forwarded on backend hops according to separate configuration; internal hops should also be secured as appropriate.
 
-HTTP/3 dùng QUIC, trong đó TLS 1.3 được tích hợp vào quá trình thiết lập kết nối QUIC. Người học không nên giả định HTTP/3 là HTTP/2 đặt trên UDP; framing, stream và quản lý kết nối khác nhau.
+HTTP/3 uses QUIC, where TLS 1.3 is integrated into QUIC connection establishment. Learners should not assume HTTP/3 is simply HTTP/2 placed on UDP; framing, streams, and connection management differ.
 
-## 14. CORS và preflight trong trình duyệt
+## 14. CORS and browser preflight
 
-**CORS (Cross-Origin Resource Sharing)** là cơ chế mà trình duyệt dùng để kiểm soát việc JavaScript trên một origin truy cập tài nguyên ở origin khác. Origin được xác định bởi scheme, host và port.
+**CORS (Cross-Origin Resource Sharing)** is a mechanism browsers use to control whether JavaScript on one origin can access resources on another origin. An origin is defined by scheme, host, and port.
 
-Server có thể trả các header như:
+A server can return headers such as:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
@@ -447,23 +447,23 @@ Access-Control-Allow-Headers: Content-Type, Authorization
 Access-Control-Allow-Credentials: true
 ~~~
 
-Với một số request cross-origin không thuộc nhóm simple request, trình duyệt gửi **preflight request** bằng OPTIONS để hỏi server có cho phép method và header dự kiến hay không. Server trả các header Access-Control-Allow-* để thông báo chính sách.
+For certain cross-origin requests that are not simple requests, the browser sends a **preflight request** using OPTIONS to ask whether the server allows the intended method and headers. The server returns `Access-Control-Allow-*` headers to declare its policy.
 
-CORS là chính sách được trình duyệt thực thi đối với việc đọc phản hồi cross-origin từ script. Nó không phải cơ chế xác thực người dùng và không ngăn mọi client ngoài trình duyệt gửi request tới server. API vẫn cần xác thực, phân quyền và bảo vệ chống CSRF khi phù hợp.
+CORS is a policy enforced by browsers governing script access to cross-origin responses. It is not a user authentication mechanism and does not stop non-browser clients from sending requests to the server. APIs still require authentication, authorization, and CSRF protection where appropriate.
 
-## 15. Thực hành gửi HTTP request bằng curl
+## 15. Practicing sending HTTP requests with curl
 
-curl là công cụ dòng lệnh hữu ích để gửi request và quan sát response.
+curl is a useful command-line tool for sending requests and inspecting responses.
 
-### Gửi GET và xem header
+### Sending GET and viewing headers
 
 ~~~bash
 curl -i https://httpbin.org/get
 ~~~
 
-Tùy chọn -i hiển thị cả response headers và body. Kết quả phụ thuộc dịch vụ đích và kết nối mạng tại thời điểm chạy.
+The `-i` option displays both response headers and body. Results depend on the target service and network connectivity at runtime.
 
-### Gửi POST JSON
+### Sending POST JSON
 
 ~~~bash
 curl -i https://httpbin.org/post \
@@ -472,18 +472,18 @@ curl -i https://httpbin.org/post \
   --data '{"name":"An","active":true}'
 ~~~
 
---data gửi request body; Content-Type mô tả body là JSON. curl thường tự chọn POST khi dùng --data, nhưng viết method tường minh bằng -X không cần thiết trong ví dụ này.
+`--data` sends the request body; `Content-Type` describes the body as JSON. curl normally selects POST automatically when `--data` is used, so specifying the method explicitly with `-X` is unnecessary in this example.
 
-### Gửi request có điều kiện
+### Sending a conditional request
 
 ~~~bash
 curl -i https://example.com/resource \
   -H 'If-None-Match: "version-7"'
 ~~~
 
-Nếu server hỗ trợ validator và biểu diễn chưa thay đổi, có thể nhận 304 Not Modified.
+If the server supports validators and the representation has not changed, `304 Not Modified` may be returned.
 
-### Xem riêng status code và thời gian
+### Viewing only status code and timing
 
 ~~~bash
 curl -sS -o /dev/null \
@@ -491,38 +491,38 @@ curl -sS -o /dev/null \
   https://example.com/
 ~~~
 
-Kết quả giúp quan sát status và thời gian tổng của request. Đây là phép đo từ client, bao gồm các thành phần như phân giải tên, kết nối, TLS và thời gian server phản hồi tùy cách curl được cấu hình.
+The output helps observe status and total request time. This is a client-side measurement including components such as name resolution, connection, TLS, and server response time depending on how curl is configured.
 
-## 16. Cách đọc một request/response khi debug API
+## 16. How to read a request/response when debugging an API
 
-Khi API trả kết quả không như mong đợi, kiểm tra theo thứ tự:
+When an API returns unexpected results, check in order:
 
-1. **Method và URI:** client có gọi đúng endpoint và method không?
-2. **Host/authority:** request có đến đúng virtual host hoặc dịch vụ đích không?
-3. **Header xác thực:** Authorization, Cookie hoặc token có được gửi đúng không?
-4. **Content-Type:** server có hiểu định dạng body không?
-5. **Body:** JSON, form hoặc dữ liệu nhị phân có hợp lệ và đúng schema không?
-6. **Status code:** lỗi thuộc nhóm client, server, redirect hay xử lý bất đồng bộ?
-7. **Response headers:** xem Location, Allow, Retry-After, Cache-Control, ETag và Content-Type.
-8. **Thời gian và trace:** tách thời gian DNS, connect, TLS, chờ server và tải body nếu công cụ hỗ trợ.
+1. **Method and URI:** is the client calling the right endpoint and method?
+2. **Host/authority:** did the request reach the right virtual host or target service?
+3. **Authentication headers:** are Authorization, Cookie, or tokens sent properly?
+4. **Content-Type:** does the server understand the body format?
+5. **Body:** is the JSON, form, or binary payload valid and schema-compliant?
+6. **Status code:** does the error belong to client, server, redirect, or asynchronous processing?
+7. **Response headers:** inspect Location, Allow, Retry-After, Cache-Control, ETag, and Content-Type.
+8. **Timing and trace:** separate DNS, connect, TLS, server wait, and body download timings if tools support it.
 
-Ví dụ: nhận 405 Method Not Allowed thì kiểm tra Allow để biết method được hỗ trợ. Nhận 415 thì kiểm tra Content-Type của request. Nhận 401 thì kiểm tra cơ chế xác thực và WWW-Authenticate; nhận 403 thì xem chính sách phân quyền. Nhận 429 hoặc 503 thì xem Retry-After và áp dụng retry có backoff thay vì gửi dồn dập.
+For example: receiving 405 Method Not Allowed calls for checking `Allow` to see supported methods. Receiving 415 calls for checking the request's `Content-Type`. Receiving 401 prompts checking authentication schemes and `WWW-Authenticate`; receiving 403 points to authorization policies. Receiving 429 or 503 calls for inspecting `Retry-After` and applying backoff retries rather than flooding requests.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common misconceptions
 
-1. **Cho rằng HTTP chỉ dùng cho trang HTML.** HTTP còn được dùng rộng rãi cho JSON API, tải tệp, media và giao tiếp giữa dịch vụ.
-2. **Cho rằng POST luôn tạo tài nguyên.** POST có ngữ nghĩa xử lý theo tài nguyên đích; kết quả cụ thể phụ thuộc hợp đồng API.
-3. **Cho rằng PUT và PATCH giống nhau.** PUT thay thế trạng thái tài nguyên theo biểu diễn được gửi; PATCH áp dụng thay đổi một phần theo định dạng patch.
-4. **Cho rằng idempotent nghĩa response giống nhau.** Nó nói về hiệu ứng dự kiến lên trạng thái, không yêu cầu mọi response giống hệt.
-5. **Cho rằng 401 và 403 giống nhau.** 401 liên quan xác thực; 403 là từ chối thực hiện theo quyền hoặc chính sách.
-6. **Cho rằng 404 luôn chứng minh tài nguyên không tồn tại.** Server có thể dùng 404 để không tiết lộ tài nguyên bị bảo vệ.
-7. **Cho rằng Content-Type và Content-Encoding là một.** Một trường mô tả kiểu media, trường kia mô tả mã hóa nội dung.
-8. **Cho rằng HTTP/2 và HTTP/3 chỉ khác cú pháp.** Chúng dùng framing, multiplexing và tầng truyền tải khác nhau.
-9. **Cho rằng HTTPS tự bảo vệ logic ứng dụng.** TLS bảo vệ đường truyền nhưng không sửa lỗi xác thực, phân quyền hoặc xử lý đầu vào.
-10. **Cho rằng CORS là cơ chế xác thực API.** CORS là chính sách trình duyệt cho truy cập cross-origin; server vẫn phải tự bảo vệ endpoint.
+1. **Thinking HTTP is only for HTML pages.** HTTP is also widely used for JSON APIs, file transfers, media, and service-to-service communication.
+2. **Thinking POST always creates a resource.** POST carries processing semantics defined by the target resource; specific outcomes depend on the API contract.
+3. **Thinking PUT and PATCH are identical.** PUT replaces resource state with the sent representation; PATCH applies partial modifications according to a patch format.
+4. **Thinking idempotent means identical responses.** It concerns expected effects on state, not requiring every response to be identical.
+5. **Thinking 401 and 403 are the same.** 401 relates to authentication; 403 is a denial based on permissions or policy.
+6. **Thinking 404 always proves a resource does not exist.** Servers may use 404 to avoid revealing protected resources.
+7. **Thinking Content-Type and Content-Encoding are one and the same.** One describes the media type, while the other describes content encoding.
+8. **Thinking HTTP/2 and HTTP/3 differ only in syntax.** They use different framing, multiplexing, and transport layers.
+9. **Thinking HTTPS automatically protects application logic.** TLS secures transport but does not fix authentication, authorization, or input handling flaws.
+10. **Thinking CORS is an API authentication mechanism.** CORS is a browser policy for cross-origin access; servers must still secure endpoints themselves.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-HTTP dùng mô hình request/response. Request mang method, target, header và có thể có body; response mang status code, header và body tùy trường hợp. Method mô tả ngữ nghĩa hành động: GET lấy dữ liệu, POST gửi dữ liệu để xử lý, PUT thay thế, PATCH sửa một phần, DELETE loại bỏ tài nguyên. Safe và idempotent là hai thuộc tính khác nhau cần xét khi retry.
+HTTP follows a request/response model. Requests carry method, target, headers, and optionally a body; responses carry status code, headers, and an optional body. Methods express action semantics: GET retrieves data, POST submits data for processing, PUT replaces, PATCH modifies partially, and DELETE removes resources. Safe and idempotent are two distinct properties to evaluate when retrying.
 
-Status code cho biết kết quả theo nhóm 1xx đến 5xx; header mang metadata về nội dung, xác thực, cache và điều khiển. HTTP/1.1 dùng thông điệp văn bản trên TCP, HTTP/2 dùng frame nhị phân và multiplex stream trên TCP, còn HTTP/3 dùng QUIC trên UDP. HTTPS bổ sung bảo mật TLS cho quá trình truyền. Khi debug, hãy đọc method, URI, status, headers và body cùng nhau để tìm đúng tầng gây lỗi.
+Status codes indicate outcomes across groups 1xx through 5xx; headers carry metadata about content, authentication, caching, and control. HTTP/1.1 uses textual messages over TCP, HTTP/2 uses binary frames and stream multiplexing over TCP, and HTTP/3 uses QUIC over UDP. HTTPS adds TLS security to transmission. When debugging, read method, URI, status, headers, and body together to pinpoint the layer causing the failure.

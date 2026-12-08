@@ -1,78 +1,78 @@
-# Client, server và giao thức có thể xây dựng bằng Netty
+# Clients, Servers, and Protocols You Can Build with Netty
 
-## 1. Netty được dùng để xây dựng loại ứng dụng nào?
+## 1. What Kinds of Applications Is Netty Used to Build?
 
-**Netty** là framework mạng bất đồng bộ cho Java, cung cấp nền tảng để triển khai **client** (chủ động kết nối hoặc gửi dữ liệu), **server** (lắng nghe và xử lý dữ liệu từ các client) và các **giao thức ứng dụng** chạy trên những transport như TCP hoặc UDP. Netty giúp quản lý kết nối, đọc/ghi dữ liệu, xử lý sự kiện, buffer và pipeline; quy tắc nghiệp vụ và định dạng thông điệp vẫn do ứng dụng hoặc thư viện giao thức quyết định.
+**Netty** is an asynchronous network framework for Java, providing a foundation for implementing **clients** (actively connecting or sending data), **servers** (listening for and processing data from clients), and **application protocols** running over transports such as TCP or UDP. Netty helps manage connections, read/write data, process events, buffers, and pipelines; business rules and message formats remain determined by the application or protocol library.
 
-Trong phạm vi **RUNTIME_NETWORK_ENGINE_NETTY**, mục tiêu là nắm được cách ghép `Bootstrap`/`ServerBootstrap`, `EventLoop`, `Channel`, `ChannelPipeline`, handler và codec để tạo hệ thống mạng có thể kiểm thử và vận hành an toàn. Các ví dụ bên dưới sử dụng API quen thuộc của **Netty 4.1.x** (Java); khi dùng phiên bản khác, cần đối chiếu tài liệu và dependency tương ứng.
+Within **RUNTIME_NETWORK_ENGINE_NETTY**, the goal is to master assembling `Bootstrap`/`ServerBootstrap`, `EventLoop`, `Channel`, `ChannelPipeline`, handlers, and codecs to build testable and safely operable network systems. The examples below use familiar **Netty 4.1.x** (Java) APIs; when using another version, verify the corresponding documentation and dependencies.
 
-Một số tình huống phù hợp:
+Suitable scenarios include:
 
-- **TCP server:** máy chủ chat, trò chơi nhiều người, điều khiển thiết bị, RPC nội bộ, gateway hoặc proxy kết nối lâu dài.
-- **TCP client:** kết nối dịch vụ từ xa, thu thập dữ liệu, agent gửi telemetry, client giao thức nhị phân riêng.
-- **HTTP server/client:** API gateway, reverse proxy, endpoint web hoặc thành phần trao đổi HTTP.
-- **WebSocket server/client:** bảng điều khiển cập nhật liên tục, thông báo thời gian thực, phiên tương tác hai chiều.
-- **UDP endpoint:** discovery, DNS, telemetry dạng datagram, trò chơi thời gian thực với cơ chế xử lý mất gói ở tầng ứng dụng.
+- **TCP servers:** chat servers, multiplayer games, device control, internal RPC, gateways, or long-lived connection proxies.
+- **TCP clients:** connecting to remote services, data collectors, telemetry-sending agents, custom binary protocol clients.
+- **HTTP servers/clients:** API gateways, reverse proxies, web endpoints, or HTTP-exchanging components.
+- **WebSocket servers/clients:** live-updating dashboards, real-time notifications, bidirectional interactive sessions.
+- **UDP endpoints:** service discovery, DNS, datagram telemetry, real-time games with application-layer packet-loss handling.
 
-Netty không tự bảo đảm tính đúng đắn của protocol, không tự lưu dữ liệu nghiệp vụ và không biến một tác vụ CPU nặng hoặc lệnh gọi database đồng bộ thành bất đồng bộ chỉ vì được gọi trong handler.
+Netty does not automatically guarantee protocol correctness, does not automatically persist business data, and does not make a CPU-heavy task or synchronous database call asynchronous simply because it is invoked inside a handler.
 
-## 2. Những khối cơ bản dùng chung cho client và server
+## 2. Common Building Blocks Shared by Clients and Servers
 
-| Thành phần | Vai trò | Trong trường hợp nào? |
+| Component | Role | When Used? |
 | --- | --- | --- |
-| `ServerBootstrap` | Cấu hình server TCP: nhóm chấp nhận kết nối, nhóm xử lý I/O, loại `Channel`, pipeline cho từng kết nối. | Server TCP. |
-| `Bootstrap` | Cấu hình một kết nối hoặc endpoint: transport, `EventLoopGroup`, pipeline, kết nối/bind. | TCP client, UDP client/server. |
-| `EventLoopGroup` / `EventLoop` | Các luồng xử lý tác vụ I/O và callback. Một `Channel` thường gắn với một `EventLoop` trong vòng đời hoạt động. | Cả hai. |
-| `Channel` | Đại diện kết nối TCP hoặc socket UDP; hỗ trợ đọc/ghi, cấu hình và đóng. | Cả hai. |
-| `ChannelPipeline` | Chuỗi handler để xử lý dữ liệu vào, dữ liệu ra và các sự kiện. | Mỗi `Channel`. |
-| `ChannelInboundHandler` / `ChannelOutboundHandler` | Xử lý sự kiện nhận/đọc và ghi/biến đổi dữ liệu theo hai hướng. | Theo protocol. |
-| `ByteBuf` | Vùng đệm byte có chỉ số đọc/ghi, có thể dùng bộ nhớ trực tiếp và reference counting. | Khi xử lý dữ liệu nhị phân. |
-| `ChannelFuture` / `ChannelPromise` | Quan sát kết quả bất đồng bộ của bind, connect, write, close. | Cả hai. |
+| `ServerBootstrap` | Configures a TCP server: connection-accepting group, I/O group, `Channel` type, per-connection pipeline. | TCP server. |
+| `Bootstrap` | Configures a single connection or endpoint: transport, `EventLoopGroup`, pipeline, connect/bind. | TCP client, UDP client/server. |
+| `EventLoopGroup` / `EventLoop` | Threads executing I/O tasks and callbacks. A `Channel` normally stays bound to one `EventLoop` during its active lifecycle. | Both. |
+| `Channel` | Represents a TCP connection or UDP socket; supports reading/writing, configuration, and closing. | Both. |
+| `ChannelPipeline` | Chain of handlers to process inbound data, outbound data, and events. | Each `Channel`. |
+| `ChannelInboundHandler` / `ChannelOutboundHandler` | Handles read/receive events and write/transform operations in both directions. | Per protocol. |
+| `ByteBuf` | Byte buffer with read/write indices, optional direct memory, and reference counting. | When processing binary data. |
+| `ChannelFuture` / `ChannelPromise` | Observes asynchronous results of bind, connect, write, and close. | Both. |
 
-Luồng xử lý của một TCP server có thể hình dung như sau:
+The processing flow of a TCP server can be visualized as follows:
 
 ```mermaid
 flowchart LR
-    C[Client TCP] --> S[ServerSocketChannel]
+    C[TCP Client] --> S[ServerSocketChannel]
     S --> B[Boss EventLoop: accept]
     B --> W[Worker EventLoop: I/O]
     W --> P[ChannelPipeline]
-    P --> D[Framing và decode]
-    D --> H[Handler nghiệp vụ]
-    H --> E[Encode và write]
+    P --> D[Framing and decode]
+    D --> H[Business handler]
+    H --> E[Encode and write]
     E --> C
 ```
 
-`ServerBootstrap` dùng **boss group** để tiếp nhận kết nối và **worker group** để quản lý các channel đã kết nối. `Bootstrap` của TCP client thường chỉ dùng một `EventLoopGroup`. Với UDP, không có bước `accept` tạo một TCP channel riêng cho mỗi client: một `DatagramChannel` có thể nhận nhiều datagram từ nhiều địa chỉ.
+`ServerBootstrap` uses a **boss group** to accept connections and a **worker group** to manage connected channels. A TCP client's `Bootstrap` typically uses a single `EventLoopGroup`. With UDP, there is no `accept` step creating a separate TCP channel per client: a single `DatagramChannel` can receive datagrams from many addresses.
 
-`ChannelPipeline` có hướng đi quan trọng:
+`ChannelPipeline` has important directional semantics:
 
-- **Inbound:** byte nhận từ socket đi qua framing decoder, decoder dữ liệu, rồi handler nghiệp vụ.
-- **Outbound:** lệnh `write` từ handler nghiệp vụ đi ngược qua các outbound handler (ví dụ encoder), rồi tới socket.
+- **Inbound:** bytes read from the socket flow through framing decoders, data decoders, and then business handlers.
+- **Outbound:** `write` calls from business handlers flow backward through outbound handlers (such as encoders) and then to the socket.
 
-Thứ tự và loại handler phải phù hợp: đặt framing **trước** bước giải mã thông điệp; khi ghi, bảo đảm encoder nhận đúng kiểu đối tượng mà nghiệp vụ tạo ra.
+Handler ordering and types must match: place framing **before** message decoding; when writing, ensure encoders receive the exact object types produced by business logic.
 
-## 3. Các giao thức có thể triển khai trên Netty
+## 3. Protocols That Can Be Implemented on Netty
 
-Netty hỗ trợ xây dựng nhiều giao thức; một số có codec có sẵn, một số cần thư viện bổ sung hoặc protocol do nhóm phát triển thiết kế.
+Netty supports building many protocols; some have built-in codecs, while others require additional libraries or custom application-designed protocols.
 
-| Transport / giao thức | Mô hình trao đổi | Thành phần Netty thường dùng | Ứng dụng ví dụ và điểm cần chú ý |
+| Transport / Protocol | Exchange Model | Common Netty Components | Example Apps & Key Considerations |
 | --- | --- | --- | --- |
-| **TCP thuần + giao thức riêng** | Luồng byte hai chiều, có thứ tự, bảo đảm truyền lại ở tầng TCP. | `NioSocketChannel`, `NioServerSocketChannel`, framing decoder, encoder/decoder tùy biến. | Chat, game state, RPC nhị phân; **phải** tự xác định ranh giới thông điệp. |
-| **HTTP/1.1** | Request/response trên TCP; có thể giữ kết nối. | `HttpServerCodec`/`HttpClientCodec`, `HttpObjectAggregator` khi phù hợp, HTTP message handler. | REST API, API gateway; kiểm soát kích thước body và keep-alive. |
-| **WebSocket** | Kết nối hai chiều lâu dài sau HTTP upgrade. | HTTP codec + `WebSocketServerProtocolHandler` hoặc handshake/client handler tương ứng. | Chat, notification, dashboard; giới hạn kích thước frame, heartbeat và kiểm tra nguồn gốc truy cập khi cần. |
-| **HTTP/2** | Nhiều stream song song trên một kết nối TCP. | `Http2FrameCodec`, `Http2MultiplexHandler` và stream handler. | RPC, gateway; cần hiểu flow control, stream lifecycle và cơ chế thương lượng giao thức/TLS. |
-| **UDP datagram** | Mỗi datagram độc lập, không bảo đảm đến hoặc đúng thứ tự. | `NioDatagramChannel`, `DatagramPacket`, `SimpleChannelInboundHandler<DatagramPacket>`. | Discovery, telemetry, trò chơi; phải thiết kế retry, thứ tự hoặc xác thực nếu bài toán yêu cầu. |
-| **DNS** | Chủ yếu truy vấn/đáp ứng qua UDP; có trường hợp dùng TCP. | Thành phần codec/resolver DNS của Netty. | Resolver, hạ tầng mạng; cần timeout, cache và xử lý các loại bản ghi đúng chuẩn. |
-| **MQTT** | Publish/subscribe với gói tin và trạng thái phiên. | Codec MQTT của Netty kết hợp state machine và broker/client logic. | IoT, message gateway; codec không tự thay thế toàn bộ broker. |
-| **gRPC trên HTTP/2** | RPC có schema và stream. | gRPC Java có transport dựa trên Netty; thường dùng thư viện gRPC thay vì tự lắp từng frame HTTP/2. | Microservice, service-to-service; quy tắc protobuf/RPC thuộc thư viện gRPC. |
-| **QUIC / HTTP/3** | Multiplexed streams trên UDP, tích hợp TLS ở tầng QUIC. | Cần stack/thư viện QUIC tương thích (không phải phần TCP/UDP cơ bản của Netty). | Kết nối độ trễ thấp; không thể lấy `NioDatagramChannel` rồi coi như đã có QUIC. |
+| **Raw TCP + custom protocol** | Bidirectional ordered byte stream with TCP-layer retransmission. | `NioSocketChannel`, `NioServerSocketChannel`, framing decoders, custom encoders/decoders. | Chat, game state, binary RPC; **must** define message boundaries yourself. |
+| **HTTP/1.1** | Request/response over TCP; persistent connections possible. | `HttpServerCodec`/`HttpClientCodec`, `HttpObjectAggregator` when suitable, HTTP message handlers. | REST APIs, API gateways; control body sizes and keep-alive. |
+| **WebSocket** | Long-lived bidirectional connection after HTTP upgrade. | HTTP codec + `WebSocketServerProtocolHandler` or handshake/client handlers. | Chat, notifications, dashboards; limit frame sizes, add heartbeats, and validate origins when needed. |
+| **HTTP/2** | Multiple parallel streams over one TCP connection. | `Http2FrameCodec`, `Http2MultiplexHandler`, and stream handlers. | RPC, gateways; requires understanding flow control, stream lifecycles, and protocol/TLS negotiation. |
+| **UDP datagram** | Each datagram independent; no delivery or order guarantees. | `NioDatagramChannel`, `DatagramPacket`, `SimpleChannelInboundHandler<DatagramPacket>`. | Discovery, telemetry, games; must design retries, ordering, or auth if required. |
+| **DNS** | Mostly query/response over UDP; TCP in some cases. | Netty DNS codec/resolver components. | Resolvers, network infra; needs timeouts, caching, and spec-compliant record handling. |
+| **MQTT** | Publish/subscribe with packets and session state. | Netty MQTT codec combined with state machine and broker/client logic. | IoT, message gateways; the codec alone does not replace an entire broker. |
+| **gRPC over HTTP/2** | Schema-driven RPC with streaming. | gRPC Java provides a Netty-based transport; normally use the gRPC library rather than assembling HTTP/2 frames manually. | Microservices, service-to-service; protobuf/RPC rules belong to the gRPC library. |
+| **QUIC / HTTP/3** | Multiplexed streams over UDP with integrated QUIC-layer TLS. | Requires compatible QUIC stack/library (not Netty's basic TCP/UDP core). | Low-latency connections; you cannot take `NioDatagramChannel` and treat it as QUIC. |
 
-**TLS** không phải một ứng dụng server riêng: `SslHandler` bổ sung lớp mã hóa/xác thực lên giao thức phù hợp như TCP tùy biến, HTTP/1.1 hoặc HTTP/2. Trước khi chọn giao thức, cần xác định ranh giới thông điệp, mức bảo đảm truyền nhận, yêu cầu độ trễ, tương thích client và khả năng giám sát.
+**TLS** is not a standalone server application: `SslHandler` adds an encryption/authentication layer onto an appropriate protocol such as custom TCP, HTTP/1.1, or HTTP/2. Before choosing a protocol, clarify message boundaries, delivery guarantees, latency requirements, client compatibility, and observability.
 
-## 4. Ví dụ: TCP echo server với thông điệp kết thúc bằng xuống dòng
+## 4. Example: TCP Echo Server with Newline-Terminated Messages
 
-Ví dụ đơn giản nhất là một server nhận từng dòng văn bản rồi trả về dòng có tiền tố `ECHO: `. Để phân biệt **một message** với **một lần đọc socket**, quy ước mỗi message kết thúc bằng `\n` và giới hạn mỗi frame tối đa 8.192 byte.
+The simplest example is a server that receives lines of text and replies with each line prefixed by `ECHO: `. To distinguish **one message** from **one socket read**, the convention is that each message ends with `\n`, with a maximum frame size of 8,192 bytes.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -134,18 +134,18 @@ public final class TcpEchoServer {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. `ServerBootstrap` bind cổng 8080 và tạo pipeline mới **cho mỗi kết nối TCP**.
-2. `LineBasedFrameDecoder` gom dữ liệu nhận thành từng dòng, bỏ dấu phân cách và từ chối frame vượt giới hạn cấu hình.
-3. `StringDecoder` biến `ByteBuf` chứa một dòng thành `String`; `StringEncoder` làm chiều ngược lại khi trả dữ liệu.
-4. `SimpleChannelInboundHandler<String>` xử lý message đã giải mã. `sync()` chỉ dùng trên **luồng main** khi khởi động/chờ đóng, không gọi trong callback chạy trên `EventLoop`.
+1. `ServerBootstrap` binds port 8080 and creates a new pipeline **for each TCP connection**.
+2. `LineBasedFrameDecoder` accumulates received data into individual lines, strips the delimiter, and rejects frames exceeding the configured limit.
+3. `StringDecoder` converts a line `ByteBuf` into a `String`; `StringEncoder` performs the reverse when sending data back.
+4. `SimpleChannelInboundHandler<String>` processes decoded messages. `sync()` is used only on the **main thread** during startup/shutdown waiting, never inside callbacks running on `EventLoop`.
 
-**Giới hạn của demo:** chưa có TLS, xác thực, timeout nhàn rỗi, giới hạn tổng số kết nối, rate limiting và quản lý lỗi quy mô production. Để tránh làm một client gửi dòng quá dài ảnh hưởng bộ nhớ, decoder đã đặt giới hạn 8 KiB; ứng dụng thực tế phải chọn giới hạn theo yêu cầu protocol.
+**Demo limitations:** lacks TLS, authentication, idle timeouts, total connection limits, rate limiting, and production-grade error management. To prevent a client sending an overly long line from exhausting memory, the decoder sets an 8 KiB limit; real applications must pick limits according to protocol requirements.
 
-## 5. Ví dụ: TCP client tương ứng
+## 5. Example: Matching TCP Client
 
-TCP client dùng `Bootstrap` và `NioSocketChannel`. Sau khi kết nối, `channelActive` gửi một dòng; khi nhận phản hồi, client đóng kết nối.
+A TCP client uses `Bootstrap` and `NioSocketChannel`. Upon connecting, `channelActive` sends a line; upon receiving a reply, the client closes the connection.
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -184,7 +184,7 @@ public final class TcpEchoClient {
                             @Override
                             protected void channelRead0(
                                     ChannelHandlerContext ctx, String line) {
-                                System.out.println("Phản hồi: " + line);
+                                System.out.println("Response: " + line);
                                 ctx.close();
                             }
 
@@ -208,50 +208,50 @@ public final class TcpEchoClient {
 }
 ```
 
-Nếu chạy server trước rồi chạy client, kết quả dự kiến tại client là `Phản hồi: ECHO: xin chào Netty`. Gửi `"a\nb\n"` là **hai** message; gửi từng phần `"xin "`, `"chào\n"` vẫn là **một** message vì decoder chờ dấu kết thúc dòng. Đây là lý do không được coi mỗi sự kiện `channelRead` là một message hoàn chỉnh.
+If you run the server first and then the client, the expected output at the client is `Response: ECHO: xin chào Netty`. Sending `"a\nb\n"` constitutes **two** messages; sending `"xin "` and `"chào\n"` piecemeal is still **one** message because the decoder waits for the line terminator. This is why every `channelRead` event must not be treated as a complete message.
 
-Trong ứng dụng thực, `connect()`, `writeAndFlush()` và `close()` đều trả về future để quan sát kết quả; nên sử dụng listener/callback, hạn chế `sync()` hoặc `await()` chỉ ở luồng khởi động hay điều phối bên ngoài event loop.
+In real applications, `connect()`, `writeAndFlush()`, and `close()` all return futures to observe results; use listeners/callbacks and restrict `sync()` or `await()` solely to startup or coordination threads outside the event loop.
 
-## 6. Định nghĩa giao thức TCP: framing, codec, state
+## 6. Defining a TCP Protocol: Framing, Codec, State
 
-**TCP là luồng byte, không có ranh giới thông điệp.** Nếu gửi hai gói nghiệp vụ liên tiếp, bên nhận có thể đọc chúng trong một lần hoặc nhiều lần khác nhau. Vì vậy, một giao thức TCP tùy biến cần ít nhất ba quyết định:
+**TCP is a byte stream with no message boundaries.** If two business packets are sent back-to-back, the receiver might read them in one read or across multiple different reads. Therefore, a custom TCP protocol needs at least three decisions:
 
-1. **Framing:** một thông điệp kết thúc ở đâu? Dùng ký tự phân cách, độ dài ở header hay khung có kích thước cố định?
-2. **Encoding:** dữ liệu bên trong là UTF-8, JSON, protobuf, nhị phân tự thiết kế hay định dạng khác?
-3. **Protocol state:** sau khi kết nối có cần handshake, xác thực, request ID, timeout, heartbeat, version hoặc thứ tự trạng thái không?
+1. **Framing:** where does a message end? Use a delimiter character, a length header, or fixed-size frames?
+2. **Encoding:** is the inner data UTF-8, JSON, protobuf, custom binary, or another format?
+3. **Protocol state:** after connecting, are handshakes, authentication, request IDs, timeouts, heartbeats, versioning, or state sequences needed?
 
-Các chiến lược framing thường gặp:
+Common framing strategies:
 
-| Kiểu frame | Netty handler gợi ý | Phù hợp khi |
+| Frame Type | Suggested Netty Handler | Suitable When |
 | --- | --- | --- |
-| Kết thúc bằng `\n` | `LineBasedFrameDecoder` | Giao thức văn bản đơn giản; phải giới hạn độ dài dòng. |
-| Kết thúc bằng delimiter tùy chọn | `DelimiterBasedFrameDecoder` | Giao thức có marker rõ ràng. |
-| Header chứa độ dài phần body | `LengthFieldBasedFrameDecoder` | Thông điệp nhị phân/JSON/protobuf nhiều loại kích thước. |
-| Mỗi frame dài đúng N byte | `FixedLengthFrameDecoder` | Bản tin có cấu trúc cố định. |
+| Terminated by `\n` | `LineBasedFrameDecoder` | Simple text protocols; must bound line length. |
+| Terminated by custom delimiter | `DelimiterBasedFrameDecoder` | Protocols with explicit markers. |
+| Header contains body length | `LengthFieldBasedFrameDecoder` | Variable-sized binary/JSON/protobuf messages. |
+| Every frame is exactly N bytes | `FixedLengthFrameDecoder` | Fixed-structure messages. |
 
-Ví dụ giao thức có **4 byte đầu là chiều dài payload**, theo byte order mặc định big-endian:
+Example protocol with the **first 4 bytes as payload length**, in default big-endian byte order:
 
 ```java
-// Inbound: đọc tối đa 1 MiB cho toàn bộ frame, gồm header.
+// Inbound: read up to 1 MiB for the entire frame, including header.
 pipeline.addLast(new LengthFieldBasedFrameDecoder(
     1_048_576, // maxFrameLength
     0,         // lengthFieldOffset
     4,         // lengthFieldLength
     0,         // lengthAdjustment
-    4          // initialBytesToStrip: bỏ header độ dài
+    4          // initialBytesToStrip: strip length header
 ));
 
-// Outbound: thêm header 4 byte trước payload ByteBuf.
+// Outbound: prepend 4-byte header before ByteBuf payload.
 pipeline.addLast(new LengthFieldPrepender(4));
 ```
 
-Đoạn cấu hình minh họa cần đặt trong pipeline với các import `io.netty.handler.codec.LengthFieldBasedFrameDecoder` và `LengthFieldPrepender`. Decoder có thể trả về `ByteBuf` phần payload để handler hoặc decoder tiếp theo xử lý. `LengthFieldPrepender` chỉ ghi **độ dài**, không tự biến một POJO/`String` thành payload; encoder tạo `ByteBuf` phải được cấu hình sao cho chiều outbound chạy qua encoder đó **trước** khi chạy qua prepender. Hai đầu kết nối cũng phải thống nhất byte order, giới hạn độ dài, phiên bản protocol và ý nghĩa của từng field.
+This illustrative configuration requires placing it in a pipeline with `io.netty.handler.codec.LengthFieldBasedFrameDecoder` and `LengthFieldPrepender` imports. The decoder can return the payload `ByteBuf` for downstream handlers or decoders to process. `LengthFieldPrepender` only writes the **length**; it does not turn a POJO/`String` into a payload by itself; an encoder producing a `ByteBuf` must be positioned so outbound writes pass through that encoder **before** passing through the prepender. Both ends of the connection must also agree on byte order, length limits, protocol version, and the meaning of each field.
 
-Với giao thức có request/response, nên xác định thêm `requestId`, mapping phản hồi, giới hạn số request đang chờ, quy tắc timeout/retry và cách xử lý disconnect. Retry không có kiểm soát có thể tạo thao tác trùng lặp; nên xét tính **idempotent** của từng lệnh.
+For request/response protocols, you should also define `requestId`, response correlation, pending request limits, timeout/retry rules, and disconnect handling. Uncontrolled retries can cause duplicate operations; evaluate the **idempotency** of each command.
 
-## 7. Ví dụ UDP: nhận và trả lại một datagram
+## 7. UDP Example: Receiving and Replying to a Datagram
 
-UDP không tạo kết nối TCP và không tự truyền lại gói tin bị mất. Với Netty, `DatagramPacket` chứa `content()` (`ByteBuf`) và `sender()` (địa chỉ người gửi). Một endpoint có thể dùng `Bootstrap.bind()` trên `NioDatagramChannel` như sau:
+UDP does not create TCP connections and does not automatically retransmit lost packets. In Netty, `DatagramPacket` holds `content()` (`ByteBuf`) and `sender()` (the sender's address). An endpoint can use `Bootstrap.bind()` on `NioDatagramChannel` as follows:
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -299,25 +299,25 @@ public final class UdpEchoServer {
 }
 ```
 
-`SimpleChannelInboundHandler<DatagramPacket>` tự giải phóng reference của datagram **đầu vào** sau khi `channelRead0` kết thúc. Ở ví dụ trên, dữ liệu được **copy** sang `ByteBuf` khác trước khi gửi ra, vì datagram đầu vào sẽ được release; `writeAndFlush` tiếp quản message đầu ra. Khi hệ thống dùng `retain()`/`retainedDuplicate()` để tránh copy, phải theo dõi chính xác quyền sở hữu reference.
+`SimpleChannelInboundHandler<DatagramPacket>` automatically releases the **inbound** datagram reference after `channelRead0` completes. In the example above, data is **copied** into another `ByteBuf` before sending out because the inbound datagram will be released; `writeAndFlush` takes ownership of the outbound message. When systems use `retain()`/`retainedDuplicate()` to avoid copying, reference ownership must be tracked accurately.
 
-UDP hữu ích cho thông điệp nhỏ, nhưng không nên giả định mọi datagram được gửi đều tới nơi, đến một lần duy nhất hoặc đến đúng thứ tự. Nên cân nhắc **MTU**, fragmentation, chống giả mạo nguồn, giới hạn kích thước và cách kiểm soát lưu lượng. Nếu cần truyền tin cậy và có thứ tự, TCP thường là lựa chọn ban đầu đơn giản hơn, trừ khi protocol có yêu cầu cụ thể khác.
+UDP is useful for small messages, yet you must not assume every sent datagram arrives, arrives only once, or arrives in order. Consider **MTU**, fragmentation, source-spoofing mitigation, size limits, and traffic control. If reliable, ordered delivery is needed, TCP is usually the simpler initial choice unless the protocol has specific requirements otherwise.
 
-## 8. HTTP, WebSocket và HTTP/2 được ghép vào pipeline ra sao?
+## 8. How Are HTTP, WebSocket, and HTTP/2 Assembled in a Pipeline?
 
-Với HTTP/1.1, Netty cung cấp decoder/encoder HTTP; phần routing, xác thực, xử lý API và tạo response vẫn là công việc của ứng dụng. Một pipeline server đơn giản có thể có thứ tự:
+For HTTP/1.1, Netty provides HTTP decoders/encoders; routing, authentication, API handling, and response generation remain the application's job. A simple server pipeline might follow this order:
 
 ```text
-Socket TCP
-  -> [SslHandler, nếu chạy HTTPS]
+TCP Socket
+  -> [SslHandler, if running HTTPS]
   -> HttpServerCodec
-  -> HttpObjectAggregator (nếu muốn gom body, có giới hạn)
-  -> Handler xác thực, routing và xử lý HTTP
+  -> HttpObjectAggregator (if body aggregation is desired, bounded)
+  -> Authentication, routing, and HTTP processing handlers
 ```
 
-`HttpObjectAggregator` chuyển chuỗi HTTP content thành full message để lập trình thuận tiện, nhưng **gom toàn bộ body vào bộ nhớ** trong giới hạn cấu hình. Upload lớn nên được đọc theo stream/chunk, có giới hạn kích thước và chính sách kiểm soát bộ nhớ phù hợp.
+`HttpObjectAggregator` converts a sequence of HTTP content chunks into a full message for programming convenience, but **aggregates the entire body in memory** up to a configured limit. Large uploads should be read as streams/chunks with appropriate size limits and memory policies.
 
-WebSocket bắt đầu bằng HTTP upgrade; pipeline có thể gồm:
+WebSocket starts with an HTTP upgrade; the pipeline can include:
 
 ```java
 pipeline.addLast(new HttpServerCodec());
@@ -332,31 +332,31 @@ pipeline.addLast(new SimpleChannelInboundHandler<TextWebSocketFrame>() {
 });
 ```
 
-Trong snippet này cần import handler HTTP, WebSocket và channel tương ứng; khung gửi ra là **frame mới**, vì frame nhận vào sẽ được tự release sau callback. Ứng dụng thực tế còn phải kiểm soát handshake, origin/chính sách truy cập, authentication, ping/pong, giới hạn frame và đóng kết nối có trật tự.
+This snippet requires importing the corresponding HTTP, WebSocket, and channel handlers; the outbound frame is a **new frame**, because the inbound frame is auto-released after the callback. Real-world applications must also enforce handshake checks, origin/access policies, authentication, ping/pong, frame limits, and orderly connection closing.
 
-HTTP/2 không chỉ là thêm `HttpServerCodec` vào TCP: cần codec HTTP/2, xử lý stream độc lập, flow control, HTTP/2 headers, thiết lập TLS/ALPN hoặc cơ chế negotiation phù hợp. Nếu xây dựng dịch vụ gRPC, thường nên để thư viện gRPC đảm nhận framing và trạng thái RPC thay vì tự cài đặt trên raw HTTP/2 handler.
+HTTP/2 is not just adding `HttpServerCodec` onto TCP: it requires HTTP/2 codecs, independent stream handling, flow control, HTTP/2 headers, and TLS/ALPN setup or appropriate protocol negotiation. When building gRPC services, it is usually best to let the gRPC library handle framing and RPC state rather than implementing them manually on raw HTTP/2 handlers.
 
-## 9. Những điều cần đảm bảo khi triển khai thật
+## 9. Things to Ensure in Production Deployments
 
-### Không chặn `EventLoop`
+### Do Not Block `EventLoop`
 
-Handler I/O nên thực hiện nhanh. Nếu một handler gọi JDBC đồng bộ, đọc file lớn, `Thread.sleep()`, `Future.sync()` hoặc tính toán CPU nặng ngay trên `EventLoop`, các channel cùng dùng luồng đó có thể bị chậm. Với công việc có thể block, chuyển sang executor được quản lý hoặc dùng API bất đồng bộ; kiểm soát kích thước queue, timeout và cách chuyển kết quả về channel. Một cách gắn handler nặng sang executor riêng là `pipeline.addLast(executorGroup, handler)`, song không có nghĩa rằng một công việc blocking không giới hạn sẽ tự hết nguy cơ quá tải.
+I/O handlers should finish quickly. If a handler invokes synchronous JDBC, large file reads, `Thread.sleep()`, `Future.sync()`, or heavy CPU calculations directly on `EventLoop`, channels sharing that thread can be slowed down. For potentially blocking work, offload to a managed executor or use asynchronous APIs; control queue sizes, timeouts, and how results are returned to the channel. One way to assign heavy handlers to a dedicated executor is `pipeline.addLast(executorGroup, handler)`, though that does not mean unbounded blocking work will automatically eliminate overload risk.
 
-### Quản lý `ByteBuf` và reference counting
+### Managing `ByteBuf` and Reference Counting
 
-Nhiều `ByteBuf` dùng reference counting. Trong `SimpleChannelInboundHandler<ByteBuf>`, Netty thường tự release message inbound khi callback kết thúc; trong `ChannelInboundHandlerAdapter`, ứng dụng phải **chuyển tiếp, chuyển quyền sở hữu hoặc release** message đúng cách. Nếu cần giữ buffer qua callback, có thể dùng `retain()` và đảm bảo tương ứng một lần `release()`. Không sử dụng buffer sau khi `refCnt()` đã về 0. Đoạn UDP ở trên copy dữ liệu để làm rõ vòng đời bộ nhớ; không giữ `packet.content()` trong danh sách hoặc task async khi callback đã trả về nếu chưa retain/copy.
+Many `ByteBuf` instances use reference counting. In `SimpleChannelInboundHandler<ByteBuf>`, Netty normally auto-releases the inbound message when the callback finishes; in `ChannelInboundHandlerAdapter`, the application must properly **forward, transfer ownership, or release** the message. If you need to keep a buffer beyond the callback, use `retain()` and ensure a matching `release()`. Never use a buffer after `refCnt()` reaches 0. The UDP snippet above copies data to make memory lifecycle explicit; do not store `packet.content()` into a list or async task after the callback returns without retaining/copying.
 
-### Backpressure và an toàn ghi dữ liệu
+### Backpressure and Write Safety
 
-`writeAndFlush()` trả về `ChannelFuture`; nó không bảo đảm đầu nhận đã xử lý nghiệp vụ. Nếu producer gửi nhanh hơn socket truyền, dữ liệu có thể tích tụ ở phía outbound. Sử dụng `WriteBufferWaterMark` và theo dõi `channel.isWritable()`/`channelWritabilityChanged()` để giảm hoặc tạm dừng tốc độ tạo message; xử lý lỗi ghi bằng future listener. `isWritable()` là tín hiệu điều tiết, **không phải** giới hạn bộ nhớ cứng; vẫn cần giới hạn queue và số request trong ứng dụng. Khi tắt `AUTO_READ` để chặn inbound, phải có cơ chế bật lại để tránh nghẽn vô thời hạn.
+`writeAndFlush()` returns a `ChannelFuture`; it does not guarantee the receiving side has processed the business logic. If a producer sends faster than the socket transmits, data can accumulate on the outbound side. Use `WriteBufferWaterMark` and watch `channel.isWritable()`/`channelWritabilityChanged()` to slow down or pause message generation; handle write errors via future listeners. `isWritable()` is a throttling signal, **not** a hard memory cap; you still need to bound queues and request counts in the application. When disabling `AUTO_READ` to throttle inbound traffic, ensure there is a mechanism to re-enable it to avoid indefinite stalls.
 
-### TLS, xác thực và bảo vệ giao thức
+### TLS, Authentication, and Protocol Protection
 
-Với TCP/HTTP cần mã hóa, tạo `SslContext` bằng cấu hình certificate và private key hợp lệ; thêm `SslHandler` **trước các codec ứng dụng** trong pipeline để giải mã TLS trước khi xử lý dữ liệu. Client TLS phải xác minh chuỗi tin cậy và **hostname** của server; không dùng trust-all trong production. Phải đặt hạn chế với độ dài frame, HTTP header/body, số kết nối, tốc độ yêu cầu, handshake timeout và logging dữ liệu nhạy cảm. `SslHandler` không thay thế kiểm tra quyền truy cập ở tầng nghiệp vụ.
+For TCP/HTTP requiring encryption, build an `SslContext` with valid certificates and private keys; add `SslHandler` **before application codecs** in the pipeline so TLS decrypts before data processing. TLS clients must verify the trust chain and server **hostname**; never use trust-all in production. Enforce limits on frame length, HTTP headers/bodies, connection count, request rate, handshake timeouts, and sensitive-data logging. `SslHandler` does not replace business-layer access checks.
 
-### Quan sát và kiểm thử
+### Observability and Testing
 
-Theo dõi số kết nối đang mở, thời gian handshake, latency xử lý, queue outbound, lỗi decode, số lần reconnect, timeout và memory leak. `EmbeddedChannel` cho phép kiểm thử decoder/handler mà không cần mở cổng mạng. Ví dụ kiểm tra TCP framing với hai lần ghi inbound:
+Monitor open connection count, handshake duration, processing latency, outbound queues, decode errors, reconnect counts, timeouts, and memory leaks. `EmbeddedChannel` lets you test decoders/handlers without opening network ports. Example testing TCP framing across two inbound writes:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -377,28 +377,28 @@ assertEquals("xin chào", channel.readInbound());
 channel.finishAndReleaseAll();
 ```
 
-Đoạn kiểm thử trên cần nằm trong một test JUnit 5. Test quan trọng khác: frame vượt giới hạn, message bị chia nhỏ, hai message dính liền, đóng kết nối giữa chừng, lỗi codec, phản hồi chậm, peer không đọc dữ liệu và buffer được giải phóng đúng.
+The test snippet above belongs inside a JUnit 5 test. Other important tests: oversized frames, fragmented messages, two messages coalesced together, mid-stream disconnects, codec errors, slow responses, unread peers, and proper buffer release.
 
-## 10. Chọn client, server và giao thức theo yêu cầu
+## 10. Choosing Client, Server, and Protocol by Requirement
 
-Đặt một vài câu hỏi trước khi bắt đầu thiết kế:
+Ask a few questions before starting the design:
 
-| Yêu cầu | Lựa chọn thường hợp lý | Lý do |
+| Requirement | Usually Reasonable Choice | Reason |
 | --- | --- | --- |
-| Trao đổi lệnh nhị phân liên tục giữa các node nội bộ, cần thứ tự | TCP tùy biến + length-prefixed framing | Dễ kiểm soát định dạng và giới hạn frame; TCP đảm nhiệm truyền lại/giữ thứ tự byte. |
-| API truy cập từ browser hoặc hệ sinh thái công cụ phổ biến | HTTP/1.1 hoặc HTTP/2 | Tương thích client, load balancer, observability và hạ tầng web. |
-| Trình duyệt cần nhận cập nhật hai chiều liên tục | WebSocket trên HTTPS/WSS | Một kết nối lâu dài hỗ trợ gửi/nhận hai chiều. |
-| Phát hiện dịch vụ trong LAN, chấp nhận mất gói | UDP datagram | Overhead thấp, hỗ trợ broadcast/multicast theo cấu hình mạng; cần timeout/retry. |
-| Microservice RPC có schema và streaming | gRPC (transport Netty khi phù hợp) | Thư viện xử lý giao thức RPC, protobuf và HTTP/2 sẵn có. |
+| Continuous binary command exchange between internal nodes, ordered | Custom TCP + length-prefixed framing | Easy control over format and frame limits; TCP handles retransmission/byte ordering. |
+| APIs accessed by browsers or common tool ecosystems | HTTP/1.1 or HTTP/2 | Client, load balancer, observability, and web infrastructure compatibility. |
+| Browser needs continuous bidirectional updates | WebSocket over HTTPS/WSS | Single long-lived connection supporting bidirectional send/receive. |
+| LAN service discovery, packet loss acceptable | UDP datagram | Low overhead, broadcast/multicast support depending on network setup; needs timeouts/retries. |
+| Schema-based microservice RPC with streaming | gRPC (Netty transport when suitable) | Built-in RPC protocol, protobuf, and HTTP/2 libraries. |
 
-**Ví dụ quyết định:** một hệ thống chat có client web và dịch vụ backend có thể dùng **WebSocket** giữa browser với gateway, còn gateway kết nối tới worker backend bằng **TCP có framing** hoặc gRPC. Việc cùng sử dụng Netty ở hai phía không có nghĩa giao thức truyền tin giữa chúng giống nhau: mỗi kết nối phải có quy tắc message, timeout, authentication, versioning và backpressure rõ ràng.
+**Decision example:** a chat system with web clients and backend services can use **WebSocket** between browsers and the gateway, while the gateway connects to backend workers over **framed TCP** or gRPC. Using Netty on both sides does not mean the communication protocol between them has to be identical: each connection must have explicit message rules, timeouts, authentication, versioning, and backpressure.
 
-## 11. Tự kiểm tra kiến thức
+## 11. Self-Check
 
-1. **Vì sao TCP nhận hai lần `channelRead` không đồng nghĩa hai bản tin?** Vì TCP chỉ bảo đảm thứ tự byte; boundary của message do framing decoder định nghĩa.
-2. **Khi nào dùng `ServerBootstrap`, khi nào dùng `Bootstrap`?** `ServerBootstrap` cho TCP server accept nhiều kết nối; `Bootstrap` cho TCP client và UDP endpoint.
-3. **Có thể dùng `HttpServerCodec` để xử lý trực tiếp WebSocket frame không?** Cần thêm bước HTTP upgrade và các WebSocket protocol/frame handler phù hợp.
-4. **Vì sao `ByteBuf` được giữ sau `channelRead0` có thể gây lỗi?** `SimpleChannelInboundHandler` có thể auto-release message khi callback kết thúc; muốn giữ phải retain hoặc copy và quản lý ownership.
-5. **Nếu có 10.000 client cùng gửi nhanh hơn server trả kết quả, điều gì cần giám sát?** EventLoop latency, số request đang chờ, outbound queue, `isWritable()`, giới hạn bộ nhớ và khả năng giảm tốc producer.
+1. **Why do two `channelRead` calls over TCP not equate to two messages?** Because TCP only guarantees byte order; message boundaries are defined by the framing decoder.
+2. **When do you use `ServerBootstrap` vs. `Bootstrap`?** `ServerBootstrap` for TCP servers accepting multiple connections; `Bootstrap` for TCP clients and UDP endpoints.
+3. **Can `HttpServerCodec` alone process WebSocket frames directly?** You also need an HTTP upgrade step and the appropriate WebSocket protocol/frame handlers.
+4. **Why can holding a `ByteBuf` past `channelRead0` cause errors?** `SimpleChannelInboundHandler` may auto-release the message when the callback ends; to keep it, you must retain or copy and manage ownership.
+5. **If 10,000 clients all send faster than the server responds, what should be monitored?** EventLoop latency, pending requests, outbound queues, `isWritable()`, memory limits, and producer throttling capability.
 
-**Bài thực hành:** mở rộng TCP echo server thành giao thức `requestId | length | payload`; viết decoder/encoder, kiểm thử `EmbeddedChannel` với frame phân mảnh và quá kích thước; thêm `IdleStateHandler` để đóng kết nối nhàn rỗi; mô phỏng client gửi nhanh rồi đo ảnh hưởng của backpressure. Sau đó giải thích vì sao cùng bài toán nếu triển khai qua UDP sẽ cần thiết kế thêm acknowledgment, timeout và xử lý gói sai thứ tự.
+**Practice exercise:** extend the TCP echo server into a `requestId | length | payload` protocol; write decoder/encoder handlers and test `EmbeddedChannel` with fragmented and oversized frames; add `IdleStateHandler` to close idle connections; simulate a fast-sending client and measure backpressure effects. Then explain why implementing the same problem over UDP would require designing acknowledgments, timeouts, and out-of-order packet handling.

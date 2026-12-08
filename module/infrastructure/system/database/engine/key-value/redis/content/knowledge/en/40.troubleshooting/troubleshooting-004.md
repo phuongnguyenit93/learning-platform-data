@@ -1,67 +1,67 @@
-# Timeout, lệnh chặn, big key và hot key
+# Timeouts, Blocking Commands, Big Keys, and Hot Keys
 
-Một request Redis bị timeout có thể đã chờ quá lâu trong connection pool, đứng sau một lệnh blocking trên cùng connection, truyền một payload lớn hoặc tranh tài nguyên với một key được truy cập quá nhiều. Redis server cũng có thể đã thực hiện lệnh nhưng phản hồi không đến client đúng hạn.
+A timed-out Redis request may have waited too long in a connection pool, queued behind a blocking command on the same connection, transferred a massive payload, or contended for resources with a heavily accessed key. The Redis server may also have executed the command while the response failed to reach the client on time.
 
-Vì vậy, timeout là một triệu chứng của deadline bị vượt, không phải một chẩn đoán nguyên nhân. Cần đo từng đoạn đường đi, phân biệt lệnh chờ dữ liệu với lệnh thực thi lâu, rồi xem key nào tạo tải theo kích thước hoặc tần suất.
+Therefore, a timeout is a symptom of an exceeded deadline, not a root-cause diagnosis. Measure each segment of the path, distinguish commands waiting for data from slow-executing commands, and check which keys drive load by size or frequency.
 
-Bài học dùng Redis 7.2 làm mốc khái niệm và lệnh quan sát, với ví dụ ứng dụng Java dùng Lettuce hoặc Jedis. Các tùy chọn timeout, pooling và giải mã lỗi cụ thể vẫn phải được đối chiếu theo client đang triển khai.
+This lesson uses Redis 7.2 as the baseline for concepts and observation commands, with Java application examples using Lettuce or Jedis. Specific timeout, pooling, and error-decoding options must still be cross-checked against the deployed client.
 
-## 1. Một request có thể chờ ở nhiều nơi
+## 1. A Request Can Wait in Many Places
 
 ```text
-Request tới ứng dụng
-    -> chờ executor hoặc giới hạn concurrency
-    -> chờ mượn connection khi dùng pool
-    -> kết nối/TLS/xác thực nếu cần
-    -> chờ gửi và truyền lệnh
-    -> Redis chờ hoặc thực thi
-    -> truyền và giải mã phản hồi
-    -> chạy callback hoặc chuyển DTO
-    -> trả kết quả cho caller
+Request enters application
+    -> waits for executor or concurrency limit
+    -> waits to borrow a connection when pooling
+    -> connects/TLS/authenticates if needed
+    -> waits to send and transmit command
+    -> Redis waits or executes
+    -> transmits and decodes response
+    -> runs callbacks or maps DTO
+    -> returns result to caller
 ```
 
-Một phép đo quanh toàn bộ lời gọi Java phản ánh nhiều phần hơn thời gian Redis thực thi lệnh. Ngược lại, slow log của Redis không đo hết thời gian chờ pool, mạng, xử lý phản hồi và callback phía Java.
+Measuring around the entire Java call reflects more parts than Redis command execution time. Conversely, Redis's slow log does not measure pool wait, network, response processing, and Java-side callbacks.
 
-Những dạng timeout cần phân biệt:
+Timeout types to distinguish:
 
-| Dạng | Điểm cần kiểm tra |
+| Type | What to check |
 |---|---|
-| Connect timeout | DNS, route, endpoint, handshake và tải thiết lập kết nối theo API |
-| Pool wait timeout | Tài nguyên đang mượn, thời gian giữ lease và người chờ |
-| Command/read timeout | Đường lệnh và phản hồi theo ngữ nghĩa client |
-| Deadline nghiệp vụ | Tổng thời gian của workflow, gồm retry và downstream |
-| Timeout của lệnh blocking phía Redis | Thời gian chờ dữ liệu mà ứng dụng chủ động yêu cầu |
+| Connect timeout | DNS, route, endpoint, handshake, and connection setup load per API |
+| Pool wait timeout | Borrowed resources, lease hold times, and waiters |
+| Command/read timeout | Command and response path per client semantics |
+| Business deadline | Total workflow time, including retries and downstream calls |
+| Redis blocking command timeout | Data wait time intentionally requested by the application |
 
-Đừng coi các timeout này là một giá trị duy nhất. Cũng không giả định command timeout của thư viện bao trùm mọi bước trước khi lệnh được gửi.
+Do not treat these timeouts as one single value. Nor should you assume the library's command timeout covers every step before the command is sent.
 
-## 2. Bốn hiện tượng thường bị gọi chung là “Redis bị chặn”
+## 2. Four Phenomena Commonly Lumped Together as "Redis Is Blocked"
 
-| Hiện tượng | Điều thực sự bị giữ | Ví dụ |
+| Phenomenon | What is actually held | Example |
 |---|---|---|
-| API Java đồng bộ | Thread gọi phải chờ kết quả | `jedis.get(key)` |
-| Redis blocking command | Connection chờ điều kiện dữ liệu | BLPOP, XREADGROUP BLOCK |
-| Công việc Redis thực thi lâu | Tài nguyên xử lý của node/shard bận | Script dài, HGETALL rất lớn, giải phóng cấu trúc lớn |
-| Thread I/O phía client bị giữ | Các callback hoặc công việc khác trên thread đó chậm theo | Gọi JDBC đồng bộ trong callback Lettuce |
+| Synchronous Java API | Calling thread must wait for result | `jedis.get(key)` |
+| Redis blocking command | Connection waits for data condition | BLPOP, XREADGROUP BLOCK |
+| Long-running Redis work | Node/shard processing resources are busy | Long script, huge HGETALL, freeing large structure |
+| Client-side I/O thread held | Other callbacks or work on that thread slow down too | Synchronous JDBC call inside a Lettuce callback |
 
-Một BLPOP đang chờ không mặc nhiên làm toàn bộ Redis ngừng phục vụ connection khác. Tuy nhiên, các lệnh đi chung một đường connection không được cô lập phù hợp có thể phải chờ phía sau nó.
+A waiting BLPOP does not automatically stop Redis from serving other connections. However, commands sharing an improperly isolated connection path may have to wait behind it.
 
-Redis dùng mô hình xử lý trong đó nhiều công việc thực thi lệnh vẫn cạnh tranh tài nguyên chính của node. Các tính năng I/O threading không có nghĩa thêm socket sẽ làm mọi lệnh nặng tự chạy song song độc lập.
+Redis uses a processing model where many command execution tasks still contend for the node's main processing resource. I/O threading features do not mean adding sockets makes every heavy command run in parallel independently.
 
-Tách connection giải quyết một nhóm nguyên nhân. Tối ưu lệnh nặng và giới hạn tải giải quyết những nhóm khác.
+Separating connections solves one group of causes. Optimizing heavy commands and bounding load solves other groups.
 
-## 3. Thu thập bằng chứng ban đầu
+## 3. Initial Evidence Collection
 
-Nên ghi nhận theo cửa sổ thời gian xảy ra lỗi:
+Record within the error time window:
 
-- Loại timeout và nguyên nhân ngoại lệ bên trong.
-- Command, loại workload và namespace, tránh ghi payload nhạy cảm.
-- Thời gian chờ pool, thời gian giữ lease và số lệnh đang bay.
-- CPU, mạng, bộ nhớ, GC và event-loop delay phía Java khi có số liệu.
-- CPU, mạng, memory, persistence và replication phía Redis.
-- Phân vùng/node nào chậm, có failover hoặc chuyển slot không.
-- Kích thước request/response và những mẫu key nổi bật trong phạm vi được phép.
+- Timeout type and underlying exception cause.
+- Command, workload type, and namespace, avoiding logging sensitive payloads.
+- Pool wait time, lease hold duration, and in-flight command count.
+- Java-side CPU, network, memory, GC, and event-loop delay when metrics exist.
+- Redis-side CPU, network, memory, persistence, and replication.
+- Which partition/node is slow, and whether failover or slot movement occurred.
+- Request/response sizes and prominent key patterns within authorized scope.
 
-Các lệnh Redis quan sát có ích:
+Useful Redis observation commands:
 
 ```redis
 INFO clients
@@ -74,65 +74,65 @@ SLOWLOG GET 20
 LATENCY LATEST
 ```
 
-Latency monitor phải được cấu hình phù hợp thì mới có dữ liệu tương ứng. Một kết quả rỗng không tự chứng minh không có độ trễ.
+The latency monitor must be appropriately configured for data to exist. An empty result does not prove there is no latency.
 
-Slow log có thể chứa argument hoặc thông tin dữ liệu nhạy cảm. Chỉ lấy phạm vi cần thiết, xử lý đầu ra theo quyền và không đổ toàn bộ vào log CI hoặc dashboard công khai.
+Slow logs can contain arguments or sensitive data details. Fetch only the needed scope, handle output under proper permissions, and do not dump everything into CI logs or public dashboards.
 
-## 4. Đọc số liệu đúng phạm vi
+## 4. Read Metrics Within Their True Scope
 
-### 4.1. Slow log
+### 4.1. Slow Log
 
-Slow log giúp tìm lệnh mất thời gian thực thi ở Redis. Nó không phải tổng độ trễ mà người dùng thấy.
+Slow log helps find commands that took long to execute inside Redis. It is not the total latency perceived by users.
 
-Nếu slow log thấp nhưng command latency phía Java cao, cần xem pool, đường mạng, payload, giải mã, callback và tải client. Nếu nhiều command nhỏ cùng chậm trong lúc có một lệnh nặng, lệnh đó có thể đã giữ tài nguyên node và làm lệnh khác chờ trước khi thực thi.
+If slow log is low while Java-side command latency is high, inspect the pool, network path, payload, decoding, callbacks, and client load. If many small commands slow down together during one heavy command, that command may have held node resources and forced other commands to wait before execution.
 
 ### 4.2. Commandstats
 
-Counter theo command cho biết tần suất và chi phí tổng hợp. Cần lấy chênh lệch theo cửa sổ. Trung bình từ lúc server khởi động có thể che một đỉnh trong vài phút gần đây.
+Per-command counters reveal frequency and aggregate cost. Compute windowed deltas. Averages since server startup can mask a spike over the last few minutes.
 
-Commandstats không tự chỉ ra key nào là hot key. Nhiều lệnh GET có thể phân tán trên hàng triệu key hoặc tập trung vào đúng một key.
+Commandstats does not automatically reveal which key is a hot key. Many GET commands could be spread across millions of keys or concentrated on a single key.
 
-### 4.3. Blocked clients
+### 4.3. Blocked Clients
 
-`blocked_clients` tăng có thể là bình thường nếu hệ thống có nhiều reader BLPOP hoặc Streams đang chờ. Nó không đồng nghĩa mọi connection Redis đã bị kẹt.
+Rising `blocked_clients` can be normal if the system has many waiting BLPOP or Streams readers. It does not mean all Redis connections are stuck.
 
-Cần xem chúng có đúng là reader dự kiến, có chiếm hết pool dùng chung và có còn đường dừng/khôi phục không.
+Check whether they are expected readers, whether they exhaust a shared pool, and whether clean stop/recovery paths remain.
 
-### 4.4. Metric tổng không thay metric phân vùng
+### 4.4. Aggregate Metrics Do Not Replace Partition Metrics
 
-Một Cluster có tổng CPU thấp vẫn có thể có một shard quá tải. Một key luôn thuộc một slot, nên tải tập trung của nó có thể bị trung bình toàn cụm che mất.
+A Cluster with low overall CPU can still have one overloaded shard. A key always belongs to one slot, so its concentrated load can be hidden by cluster-wide averages.
 
-## 5. Chẩn đoán lệnh blocking và connection pool
+## 5. Diagnose Blocking Commands and Connection Pools
 
-Ví dụ hai lệnh:
+Consider two commands:
 
 ```redis
 BLPOP jobs:email 2
 XREADGROUP GROUP invoice-v1 invoice-worker-1 BLOCK 2000 COUNT 20 STREAMS orders:stream >
 ```
 
-BLPOP dùng thời gian chờ theo giây, còn BLOCK của XREADGROUP dùng mili giây. Giá trị 0 tương ứng chờ không giới hạn theo lệnh.
+BLPOP uses a wait time in seconds, whereas XREADGROUP BLOCK uses milliseconds. A value of 0 means wait indefinitely per command.
 
-Nếu timeout client ngắn hơn thời gian Redis được yêu cầu chờ, worker có thể timeout liên tục dù server hoạt động đúng. Cần cấu hình ngân sách phù hợp với thời gian blocking và dư địa, đồng thời không dùng cùng deadline ngắn của request cache cho mọi loại workload.
+If the client timeout is shorter than the time Redis was asked to wait, workers may time out repeatedly even though the server behaves correctly. Configure budgets appropriate to blocking duration plus margin, rather than applying the same short cache-request deadline to every workload.
 
-Một tình huống thường gặp:
+A common scenario:
 
 ```text
-pool có 16 connection
-16 worker giữ connection để BLPOP chờ dài
-request GET mới chờ pool
-GET timeout trước khi có cơ hội tới Redis
+pool has 16 connections
+16 workers hold connections for long BLPOP waits
+new GET request waits on pool
+GET times out before ever reaching Redis
 ```
 
-Redis có thể vẫn rất nhẹ. Tăng CPU server hoặc tối ưu GET không sửa được việc tất cả lease bị giữ.
+Redis itself may be very idle. Increasing server CPU or optimizing GET will not fix all leases being held.
 
-Hướng xử lý có thể là connection/pool dành riêng cho reader blocking, giới hạn số reader, lease ngắn cho lệnh tương tác và thời gian chờ pool hữu hạn.
+Remediation may involve dedicated connections/pools for blocking readers, capping reader counts, short leases for interactive commands, and bounded pool wait times.
 
-Với Lettuce, connection chia sẻ cho lệnh độc lập không nên tùy tiện gánh cả blocking reader và request nhạy độ trễ. Với Jedis, pool có thể được chia sẻ nhưng một Jedis đang mượn cần quyền sử dụng đúng phạm vi, không trộn giữa các thread.
+With Lettuce, a shared connection for independent commands should not arbitrarily carry both blocking readers and latency-sensitive requests. With Jedis, a pool can be shared, yet a borrowed Jedis instance must remain scoped and never shared across threads.
 
-## 6. Đo pool wait riêng trong Java
+## 6. Measure Pool Wait Separately in Java
 
-Một đoạn minh họa với Jedis:
+An illustrative snippet with Jedis:
 
 ```java
 long borrowStarted = System.nanoTime();
@@ -155,50 +155,50 @@ try (Jedis jedis = borrowed) {
 }
 ```
 
-`metrics` là abstraction của ứng dụng, cần ghi cả kết quả và loại lỗi theo hợp đồng. Thời gian quanh `get` vẫn bao gồm mạng và xử lý client, không phải chỉ CPU Redis.
+`metrics` is an application abstraction and must record both outcomes and error types per contract. Time around `get` still includes network and client processing, not solely Redis CPU.
 
-Không đưa từng key đầy đủ vào label metric. Có thể dùng label workload/pool/command có giới hạn, rồi dùng log hoặc trace lấy mẫu để liên hệ các request cụ thể.
+Do not place full individual keys into metric labels. Use bounded workload/pool/command labels, then use sampled logs or traces to correlate specific requests.
 
-Nếu pool wait chiếm phần lớn deadline, kiểm tra thời gian giữ lease và connection rò rỉ trước khi tăng pool. Nếu lease bị giữ trong lúc gọi một API bên ngoài không cần Redis, thu hẹp phạm vi mượn có thể giải quyết đúng nguyên nhân hơn.
+If pool wait dominates the deadline, inspect lease hold times and connection leaks before increasing pool size. If a lease is held while calling an external API that does not need Redis, narrowing the borrow scope addresses the real cause better.
 
-## 7. Big key là vấn đề về byte hoặc số phần tử
+## 7. Big Keys Are a Byte or Element-Count Problem
 
-Một key có thể lớn theo nhiều cách:
+A key can be large in multiple ways:
 
-| Kiểu | Dạng lớn cần chú ý |
+| Type | Large shape to watch |
 |---|---|
-| String | Một value rất nhiều byte |
-| Hash | Nhiều field hoặc field value rất lớn |
-| List | Nhiều phần tử hoặc phần tử lớn |
-| Set | Nhiều member và overhead tương ứng |
-| Sorted Set | Nhiều member, score và cấu trúc quản lý |
-| Stream | Nhiều entry, payload lớn và trạng thái group/pending liên quan |
+| String | One value with very many bytes |
+| Hash | Many fields or very large field values |
+| List | Many elements or large elements |
+| Set | Many members and corresponding overhead |
+| Sorted Set | Many members, scores, and management structures |
+| Stream | Many entries, large payloads, and related group/pending state |
 
-Không có một ngưỡng byte đúng cho mọi hệ thống. Một payload vài MiB có thể đã quá lớn cho API độ trễ thấp, trong khi một tập lớn được truy cập có giới hạn ở đường nền có thể chấp nhận được.
+There is no single byte threshold valid for every system. A few MiB payload may already be too large for a low-latency API, whereas a large collection accessed boundedly on a background path might be acceptable.
 
-Key lớn không làm mọi lệnh trên nó đắt như nhau. Lấy số phần tử hoặc truy cập một phần tử theo cấu trúc phù hợp có thể nhẹ hơn đọc toàn bộ. Cần xem chính command, kích thước kết quả và cách mã Java dùng nó.
+A large key does not make every command on it equally expensive. Fetching element count or accessing one element via an appropriate structure can be lighter than reading the whole key. Examine the exact command, result size, and how Java code uses it.
 
-Ví dụ, một GET có thao tác tìm key nhanh nhưng vẫn cần truyền và giải mã toàn bộ value lớn. Một server execution time nhỏ không chứng minh payload đó rẻ ở đường đầu cuối.
+For example, a GET has a fast key lookup yet still transmits and decodes the entire large value. A small server execution time does not prove that payload is cheap end-to-end.
 
-## 8. Những lệnh dễ làm big key lộ thành timeout
+## 8. Commands That Easily Turn Big Keys into Timeouts
 
-| Thao tác | Rủi ro khi dữ liệu lớn | Hướng xem lại |
+| Operation | Risk with large data | Direction to review |
 |---|---|---|
-| GET value rất lớn | Băng thông, buffer, giải mã và GC | Thu nhỏ payload, tách dữ liệu theo nhu cầu đọc |
-| HGETALL | Trả toàn bộ field/value | Chỉ đọc field cần thiết hoặc quét có kiểm soát |
-| SMEMBERS | Trả toàn bộ member | Truy vấn có giới hạn hoặc đổi mô hình |
-| LRANGE/ZRANGE phạm vi rất rộng | Tập kết quả lớn và công việc theo số phần tử | Giới hạn phạm vi đúng nhu cầu |
-| XRANGE không giới hạn phù hợp | Lấy nhiều entry/payload | Batch có COUNT và quy trình đọc rõ |
-| DEL cấu trúc lớn | Công việc giải phóng có thể gây độ trễ | Cân nhắc UNLINK và tốc độ cleanup phù hợp |
-| Script lặp qua nhiều phần tử | Giữ tài nguyên node trong lúc script chạy | Giới hạn dữ liệu và công việc trong mỗi lần gọi |
+| GET very large value | Bandwidth, buffers, decoding, and GC | Shrink payload, split data by read needs |
+| HGETALL | Returns all fields/values | Read only needed fields or scan with control |
+| SMEMBERS | Returns all members | Bounded queries or model change |
+| Very wide LRANGE/ZRANGE | Large result set and work scaling with elements | Limit range to actual need |
+| Unbounded XRANGE | Fetches many entries/payloads | Batch with COUNT and clear read workflow |
+| DEL large structure | Freeing work can cause latency | Consider UNLINK and appropriate cleanup rate |
+| Script looping over many elements | Holds node resources while script runs | Bound data and work per invocation |
 
-HSCAN, SSCAN và ZSCAN có thể giúp xử lý theo cursor, nhưng COUNT chỉ là gợi ý và một số encoding có thể trả nhiều phần tử hơn người viết đoán. Quét khi dữ liệu thay đổi cũng không tạo snapshot hoặc pagination nghiệp vụ ổn định tuyệt đối.
+HSCAN, SSCAN, and ZSCAN help process by cursor, yet COUNT is only a hint and some encodings may return more elements than callers expect. Scanning while data changes also does not provide a snapshot or strictly stable business pagination.
 
-Không chỉ thay HGETALL bằng một vòng quét chạy đến hết trong cùng request rồi kết luận đã giảm tổng công việc. Cần giới hạn số phần tử thực sự được xử lý theo mục tiêu.
+Do not merely replace HGETALL with a scan loop running to completion inside the same request and conclude total work dropped. Limit the elements actually processed to the goal.
 
-## 9. Tìm big key có kiểm soát
+## 9. Find Big Keys Under Control
 
-Với namespace đã được khoanh vùng:
+Within a narrowed namespace:
 
 ```redis
 SCAN 0 MATCH cache:* COUNT 100
@@ -206,7 +206,7 @@ TYPE cache:product:815
 MEMORY USAGE cache:product:815 SAMPLES 5
 ```
 
-Các phép đo theo kiểu:
+Per-type measurements:
 
 ```redis
 STRLEN string:key
@@ -217,191 +217,191 @@ ZCARD sorted-set:key
 XLEN stream:key
 ```
 
-Số phần tử và số byte trả lời hai câu hỏi khác nhau. Một Hash có ít field nhưng một field chứa tài liệu rất lớn vẫn có thể là big key.
+Element count and byte count answer different questions. A Hash with few fields where one field holds a huge document can still be a big key.
 
-`MEMORY USAGE` với sampling là phép đo theo cách Redis tính bộ nhớ, không phải kích thước payload mạng chính xác. Tránh đo đầy đủ mọi cấu trúc khổng lồ cùng lúc khi hệ thống đã quá tải.
+`MEMORY USAGE` with sampling measures according to Redis's memory accounting, not exact network payload size. Avoid fully measuring every giant structure simultaneously when the system is already overloaded.
 
-Công cụ dạng big-key scan cũng cần được hiểu đúng: có công cụ ưu tiên số phần tử chứ không đo byte. Không dùng một báo cáo mà chưa biết tiêu chí của nó để quyết định xóa hoặc chia dữ liệu.
+Big-key scanning tools must also be understood properly: some tools prioritize element counts rather than measuring bytes. Do not use a report without knowing its criteria to decide deletions or data splitting.
 
-## 10. Hot key là vấn đề về tần suất và chi phí tập trung
+## 10. Hot Keys Are a Frequency and Concentrated-Cost Problem
 
-Hot key có thể rất nhỏ nhưng bị truy cập quá nhiều. Một key 64 byte nhận phần lớn lưu lượng có thể làm một shard nóng, trong khi một key lớn ít được truy cập lại không gây tải tương tự.
+A hot key can be tiny yet accessed excessively. A 64-byte key receiving most traffic can heat up a shard, while a rarely accessed large key creates no comparable load.
 
-Nên xem tải của key theo:
-
-```text
-số lần truy cập
-× chi phí mỗi thao tác
-× kích thước request/response
-```
-
-Ngoài ra còn có mức cạnh tranh khi nhiều writer cập nhật cùng trạng thái, retry khi xung đột và tập lệnh cần thực thi tuần tự.
-
-Ví dụ hot key thường gặp:
-
-- Cấu hình chung được mọi request đọc.
-- Bộ đếm toàn hệ thống.
-- Một leaderboard được cập nhật liên tục.
-- Thông tin một sản phẩm đang có chiến dịch lớn.
-- Một Hash gom session của rất nhiều người dùng.
-
-Một key vừa lớn vừa nóng kết hợp cả chi phí mỗi lần đọc và tần suất cao, có thể gây tải mạng lẫn CPU/client buffer.
-
-## 11. Tìm hot key bằng bằng chứng phù hợp
-
-Các nguồn quan sát có thể gồm:
-
-- Sampling ở adapter ứng dụng theo logical key hoặc namespace.
-- Trace cho một phần request, kèm kích thước và command.
-- Bộ đếm tần suất được thiết kế có giới hạn số key theo dõi.
-- Số liệu của dịch vụ Redis hoặc công cụ hỗ trợ theo cấu hình.
-- Thông tin tần suất LFU nếu hệ thống đang dùng policy phù hợp.
-
-Công cụ `redis-cli --hotkeys` dựa vào thông tin LFU và cần điều kiện policy tương ứng. Nó không là bộ đo hot key phổ quát cho mọi Redis. Không đổi eviction policy của dữ liệu quan trọng chỉ để công cụ có thể thu số liệu.
-
-MONITOR có thể tạo chi phí và lộ argument/payload. Nếu được dùng trong một điều tra có kiểm soát, phải có phạm vi và thời gian ngắn phù hợp; không xem nó là nguồn metric chạy thường trực mặc định.
-
-INFO commandstats và keyspace hit/miss không tự phân rã theo key. Chúng giúp định hướng nhưng cần nguồn bổ sung để xác định một key cụ thể.
-
-## 12. Xử lý big key theo đường truy cập
-
-Có thể cân nhắc:
-
-- Tách một object lớn thành các phần được đọc độc lập theo nhu cầu thật.
-- Chia một tập khổng lồ thành bucket có kích thước giới hạn.
-- Giữ ID hoặc summary nhỏ cho đường request, đưa nội dung đầy đủ sang đường phù hợp.
-- Giới hạn range, batch và tổng số byte phản hồi.
-- Dọn dữ liệu cũ theo retention thay vì để tăng vô hạn.
-- Dùng UNLINK khi cần xóa key lớn và cơ chế đó phù hợp với mục tiêu latency.
-
-UNLINK tách key và giải phóng phần dữ liệu ở nền theo cơ chế Redis, không phải cam kết mọi RAM được trả ngay. Theo dõi lazy free, CPU nền và memory khi cleanup nhiều key.
-
-Nén có thể giảm byte truyền và lưu nhưng thêm CPU encode/decode, độ phức tạp hợp đồng và chi phí đọc toàn payload. Cần đo đầu cuối; không tự nén mọi value chỉ vì xuất hiện timeout.
-
-Việc chia key cũng làm tăng overhead, số lượt đọc và nhu cầu nhất quán. Thiết kế phải phản ánh cách ứng dụng đọc/ghi, không chỉ đạt một kích thước key nhỏ hơn trên báo cáo.
-
-## 13. Xử lý hot key đọc và hot key ghi khác nhau
-
-### 13.1. Hot key đọc
-
-Một số lựa chọn:
-
-- Cache cục bộ L1 với TTL hoặc invalidation phù hợp.
-- Gộp những lần tải cùng key theo phạm vi được thiết kế.
-- Đọc replica nếu chấp nhận độ trễ replication.
-- Lưu bản summary hoặc phân tán bản sao đọc khi có quy tắc cập nhật rõ.
-
-L1 có thể tạo dữ liệu cũ và nhiều instance giữ kết quả khác nhau. Đọc replica có thể không đáp ứng read-after-write. Những đánh đổi đó phải nằm trong hợp đồng, không bị che bằng mục tiêu giảm QPS.
-
-### 13.2. Hot key ghi
-
-Thêm cache đọc không giảm số lần phải cập nhật một bộ đếm toàn cục. Có thể cần gom cập nhật, sharded counter hoặc chia miền nghiệp vụ.
-
-Tuy nhiên, cộng nhiều counter con không tự tạo một snapshot nguyên tử toàn cục. Một rate limiter yêu cầu giới hạn chặt có thể không chấp nhận thuật toán xấp xỉ hoặc cập nhật trễ. Cần chọn mô hình theo bất biến cần giữ.
-
-Một key chỉ thuộc một slot. Thêm node Cluster hoặc chuyển slot có thể chuyển điểm nóng sang node khác, nhưng không chia việc của key đó thành nhiều shard. Muốn phân tán, phải đổi mô hình key và giữ rõ cách tổng hợp/cập nhật.
-
-Nếu tạo nhiều bucket nhưng dùng cùng một hash tag cho tất cả, chúng vẫn có thể cùng slot và không đạt mục tiêu phân tán như dự tính.
-
-## 14. Cache stampede là một dạng đột biến hot path
-
-Một key nóng hết TTL có thể làm nhiều request cùng miss và gọi database. Redis có thể không phải nơi chậm nhất sau đó; nguồn dữ liệu thật và executor ứng dụng mới là chỗ nghẽn.
-
-Các cơ chế có thể gồm:
-
-- Giới hạn concurrency khi tải từ nguồn.
-- Single-flight theo key trong một instance hoặc cơ chế phối hợp phù hợp giữa instance.
-- Refresh trước hạn hoặc phục vụ dữ liệu cũ trong khoảng cho phép.
-- TTL có jitter giữa nhiều key để giảm hết hạn đồng loạt.
-
-Jitter giữa nhiều key không tự giải quyết việc rất nhiều request cùng chờ một key duy nhất tại lúc nó miss. Cần kiểm tra đúng hình dạng tải.
-
-Nếu dùng lock phân tán để phối hợp, phải có owner token, thời hạn và xử lý worker cũ tiếp tục chạy sau khi lease hết hạn theo thiết kế. Một khóa ngắn không tự làm mọi lượt tải và cập nhật cache luôn có thứ tự đúng.
-
-## 15. Timeout và retry có thể làm tải tăng theo vòng lặp
-
-Một hệ đang chậm có thể nhận thêm tải từ retry:
+Evaluate key load by:
 
 ```text
-latency tăng
-    -> client timeout
-    -> nhiều request retry
-    -> số lệnh đang bay tăng
-    -> latency tăng tiếp
+access count
+× cost per operation
+× request/response size
 ```
 
-Cần deadline tổng, số lần thử tối đa, backoff/jitter theo loại lỗi và giới hạn concurrency. Không chỉ tăng pool hoặc số future để “tận dụng thêm” server đang quá tải.
+There is also contention when many writers update the same state, conflict retries, and sequential command execution.
 
-Timeout không chứng minh lệnh ghi chưa chạy. Retry INCR, LPUSH hoặc script ghi có thể lặp tác dụng phụ. Cancel future hoặc HTTP request cũng không tự rollback lệnh đã tới Redis.
+Common hot key examples:
 
-Với thao tác không idempotent, cần operation ID và cơ chế nhận ra đã áp dụng, hoặc đối soát kết quả chưa rõ. Với đọc có thể retry, vẫn phải tính chi phí khuếch đại tải và deadline còn lại.
+- Global configuration read by every request.
+- System-wide counters.
+- A continuously updated leaderboard.
+- Product details during a major campaign.
+- A Hash aggregating sessions for very many users.
 
-Tăng timeout có thể là điều chỉnh hợp lý nếu ngân sách cũ không phù hợp với workload được chấp nhận, nhưng phải dựa vào số đo và SLO. Nó không làm payload nhỏ hơn, tạo thêm năng lực shard hoặc giải phóng connection đang bị giữ vô hạn.
+A key that is both large and hot combines high per-read cost with high frequency, straining network as well as CPU/client buffers.
 
-## 16. Ba ví dụ chẩn đoán theo bằng chứng
+## 11. Find Hot Keys with Appropriate Evidence
 
-### Trường hợp A: GET timeout nhưng server nhẹ
+Observation sources can include:
+
+- Sampling at the application adapter by logical key or namespace.
+- Tracing a fraction of requests along with size and command.
+- Frequency counters designed with a bounded number of tracked keys.
+- Metrics from the Redis service or supported tools per configuration.
+- LFU frequency info if the system uses an appropriate policy.
+
+The `redis-cli --hotkeys` tool relies on LFU info and requires the corresponding policy condition. It is not a universal hot-key meter for every Redis setup. Do not switch the eviction policy of critical data solely so the tool can collect stats.
+
+MONITOR incurs overhead and exposes arguments/payloads. If used in a controlled investigation, it must have tight scope and short duration; never treat it as a default continuous metric source.
+
+INFO commandstats and keyspace hits/misses do not break down by key. They guide direction, yet require additional sources to pinpoint a specific key.
+
+## 12. Handle Big Keys According to Access Path
+
+Options to consider:
+
+- Split a large object into parts read independently by real need.
+- Partition a huge collection into size-bounded buckets.
+- Keep small IDs or summaries on the request path, moving full content to a suitable path.
+- Cap ranges, batches, and total response bytes.
+- Prune old data via retention instead of letting it grow unboundedly.
+- Use UNLINK when deleting large keys if that mechanism fits latency goals.
+
+UNLINK unlinks keys and frees data in the background via Redis's mechanism, not a guarantee that all RAM returns immediately. Monitor lazy free, background CPU, and memory when cleaning up many keys.
+
+Compression reduces transfer and storage bytes yet adds encode/decode CPU, contract complexity, and full-payload read costs. Measure end-to-end; do not compress every value blindly just because timeouts appeared.
+
+Splitting keys also adds overhead, read round trips, and consistency requirements. Design must reflect how the application reads/writes, not merely achieve smaller key sizes on a report.
+
+## 13. Read Hot Keys and Write Hot Keys Differ
+
+### 13.1. Read Hot Keys
+
+Several options:
+
+- Local L1 cache with appropriate TTL or invalidation.
+- Coalesce concurrent loads for the same key within a designed scope.
+- Read from replicas if replication lag is acceptable.
+- Store summary copies or distribute read replicas when update rules are clear.
+
+L1 can introduce stale data and different instances holding different results. Replica reads may violate read-after-write. Those trade-offs must sit inside the contract, never hidden behind QPS-reduction goals.
+
+### 13.2. Write Hot Keys
+
+Adding read caches does not reduce updates to a global counter. You may need batched updates, sharded counters, or domain partitioning.
+
+However, summing multiple sub-counters does not automatically yield a globally atomic snapshot. A rate limiter requiring strict limits may not tolerate approximate algorithms or delayed updates. Pick a model based on the invariants to preserve.
+
+One key belongs to only one slot. Adding Cluster nodes or moving slots can shift a hot spot to another node, yet cannot split that key's work across multiple shards. To distribute load, change the key model and clearly maintain aggregation/update semantics.
+
+If you create multiple buckets yet use the same hash tag for all of them, they can still land in the same slot and fail to distribute load as intended.
+
+## 14. Cache Stampede Is a Burst Form of Hot Path
+
+A hot key expiring can cause many requests to miss simultaneously and hit the database. Redis may not be the slowest point afterward; the source of truth and application executors become the bottleneck.
+
+Mechanisms can include:
+
+- Concurrency limiting when loading from the source.
+- Per-key single-flight within an instance or appropriate cross-instance coordination.
+- Pre-expiration refresh or serving stale data within an allowed window.
+- Jittered TTLs across keys to reduce synchronized expiration.
+
+Jitter across multiple keys does not solve many requests waiting on a single key at the moment it misses. Inspect the exact traffic shape.
+
+If using a distributed lock to coordinate, it requires an owner token, expiration, and handling old workers still running after lease expiry by design. A short lock alone does not keep all loads and cache updates strictly ordered.
+
+## 15. Timeouts and Retries Can Amplify Load in a Loop
+
+A slowing system can receive extra load from retries:
 
 ```text
-Độ trễ request: gần một giây
-Thời gian chờ pool: chiếm phần lớn
-Slow log của GET: thấp
-Mọi lease đang do reader BLPOP giữ
+latency increases
+    -> client times out
+    -> many requests retry
+    -> in-flight commands increase
+    -> latency increases further
 ```
 
-Nguyên nhân phù hợp là tài nguyên pool không được cô lập. Biện pháp là dành đường riêng cho reader, giới hạn số vòng đọc và kiểm tra lease, thay vì tối ưu GET hoặc tăng RAM Redis theo phỏng đoán.
+You need total deadlines, maximum retry counts, error-aware backoff/jitter, and concurrency limits. Do not merely expand the pool or future count to "push harder" against an overloaded server.
 
-### Trường hợp B: GET thực thi nhanh nhưng egress lớn
+A timeout does not prove a write command did not run. Retrying INCR, LPUSH, or write scripts can duplicate side effects. Canceling a future or HTTP request also does not roll back commands that already reached Redis.
+
+For non-idempotent operations, use operation IDs and detection of prior application, or reconcile uncertain outcomes. Even for retryable reads, account for load amplification and remaining deadline.
+
+Increasing timeout can be reasonable if the old budget did not fit an accepted workload, yet it must rely on measurements and SLOs. It does not shrink payloads, add shard capacity, or free indefinitely held connections.
+
+## 16. Three Evidence-Based Diagnostic Examples
+
+### Case A: GET Times Out While Server Is Lightly Loaded
 
 ```text
-Một value khoảng 2 MiB
-Khoảng 500 lượt đọc mỗi giây
-Payload chưa tính overhead đã gần 1.000 MiB mỗi giây
+Request latency: nearly one second
+Pool wait time: accounts for most of it
+GET slow log: low
+All leases are held by BLPOP readers
 ```
 
-Lookup có thể nhanh nhưng đường truyền, client buffer và giải mã vẫn tốn chi phí lớn. Cần xem nhu cầu đọc toàn value, kích thước payload, cache L1 hoặc summary, đồng thời đo CPU/GC phía Java.
+An appropriate cause is unisolated pool resources. The fix is dedicating a separate path for readers, limiting read loops, and auditing leases, rather than optimizing GET or adding Redis RAM by guesswork.
 
-### Trường hợp C: một shard nóng, các shard khác nhàn
+### Case B: GET Executes Fast Yet Egress Is Huge
 
 ```text
-Sampling cho thấy một key chiếm phần lớn lượt truy cập
-Key nhỏ nhưng QPS tập trung
-Node sở hữu slot có CPU/latency cao hơn phần còn lại
+One value roughly 2 MiB
+Roughly 500 reads per second
+Payload excluding overhead is nearly 1,000 MiB per second
 ```
 
-Cần phân biệt tải đọc hay ghi để chọn L1, replica, gộp cập nhật hoặc chia mô hình dữ liệu. Thêm shard mà không thay đường truy cập key không tự phân tán điểm nóng.
+Lookup may be fast while network transfer, client buffers, and decoding incur massive costs. Review the need to read the entire value, payload size, L1 cache, or summaries, while measuring Java-side CPU/GC.
 
-Mỗi ví dụ cần kiểm tra thêm bằng số liệu thực tế. Chúng là cách nối triệu chứng với giả thuyết, không phải quy tắc chẩn đoán chỉ dựa trên một chỉ số.
+### Case C: One Hot Shard, Other Shards Idle
 
-## 17. Quy trình xử lý sự cố có thể lặp lại
+```text
+Sampling shows one key takes most accesses
+Small key yet concentrated QPS
+Node owning the slot has higher CPU/latency than the rest
+```
 
-1. Xác định loại timeout và deadline nào bị vượt.
-2. Khoanh workload, node, phân vùng và cửa sổ thời gian.
-3. Tách chờ pool/executor khỏi thời gian command phía client.
-4. So với slow log, commandstats, mạng và tài nguyên Redis.
-5. Kiểm tra blocking reader và việc chia sẻ connection.
-6. Lấy mẫu kích thước payload/key và tần suất truy cập theo phạm vi.
-7. Chọn biện pháp đúng với big key, hot key hoặc điểm chờ đã xác định.
-8. Giới hạn retry và tải trong lúc giảm áp lực.
-9. Xác minh p95/p99, tỷ lệ lỗi, dữ liệu và tải downstream sau thay đổi.
+Distinguish read load from write load to choose L1, replicas, batched updates, or data model sharding. Adding shards without changing the key access path does not distribute the hot spot.
 
-Không lấy p99 tổng trừ p99 xử lý để suy ra p99 chờ pool; các percentile không cộng trừ theo cách đó. Cần đo từng khoảng trên các quan sát phù hợp.
+Each example requires verification with real metrics. They link symptoms to hypotheses, not single-metric diagnostic rules.
 
-Một lần PING nhanh qua connection riêng không loại bỏ vấn đề trong pool của ứng dụng. Một test chỉ một request nối tiếp cũng không thể hiện đúng hành vi của hàng nghìn request đồng thời quanh một key nóng.
+## 17. A Repeatable Troubleshooting Workflow
 
-## 18. Xác minh sau thay đổi
+1. Identify the timeout type and which deadline was exceeded.
+2. Narrow down workload, node, partition, and time window.
+3. Separate pool/executor wait from client-side command duration.
+4. Compare with slow log, commandstats, network, and Redis resources.
+5. Inspect blocking readers and connection sharing.
+6. Sample payload/key sizes and access frequency within scope.
+7. Pick the mitigation matching the identified big key, hot key, or wait point.
+8. Cap retries and load while relieving pressure.
+9. Verify p95/p99, error rates, data, and downstream load after the change.
 
-Các tiêu chí nên gồm:
+Do not subtract processing p99 from total p99 to deduce pool wait p99; percentiles do not add or subtract that way. Measure each segment across appropriate observations.
 
-| Tiêu chí | Điều cần thấy |
+One fast PING over a separate connection does not rule out issues inside the application's pool. A sequential single-request test also fails to reflect thousands of concurrent requests hitting a hot key.
+
+## 18. Verification After Changes
+
+Criteria should include:
+
+| Criterion | What must be observed |
 |---|---|
-| Độ trễ đầu cuối | Cải thiện trong tải và phân bố payload đã nêu |
-| Pool và in-flight | Không còn hàng đợi tăng vô hạn hoặc lease sai phạm vi |
-| Redis node | CPU, mạng và latency không chỉ bị chuyển sang node khác |
-| Dữ liệu | Thứ tự, idempotency, TTL và độ cũ vẫn theo hợp đồng |
-| Downstream | Database/API không bị thêm tải ngoài năng lực |
-| Khôi phục | Reader blocking dừng/reconnect và xử lý pending đúng khi lỗi |
+| End-to-end latency | Improves under stated load and payload distribution |
+| Pool and in-flight | No unbounded queue growth or improperly scoped leases |
+| Redis nodes | CPU, network, and latency not merely shifted to another node |
+| Data | Ordering, idempotency, TTL, and staleness remain per contract |
+| Downstream | Database/APIs not hit with unmanageable extra load |
+| Recovery | Blocking readers stop/reconnect and handle pending items cleanly on errors |
 
-Bài thử có thể bao gồm payload lớn nhất hợp lệ, một key nhận tỷ lệ tải cao, reader chờ không có dữ liệu và sự cố mạng làm mất phản hồi. Tập tình huống phải giữ rõ thao tác nào đã thành công, lỗi hoặc chưa rõ kết quả.
+Tests can include the largest valid payload, a key taking a high load share, readers waiting with no data, and network drops losing responses. Test scenarios must keep clear which operations succeeded, failed, or remain uncertain.
 
-Timeout được xử lý tốt khi biết request đã chờ ở đâu và loại tải nào tạo ra chỗ chờ đó. Phân biệt lệnh blocking, big key và hot key giúp chọn đúng mức cô lập, giới hạn tải và mô hình dữ liệu, đồng thời tránh biến retry hoặc tăng timeout thành một nguồn áp lực mới.
+Timeouts are handled well when you know where requests waited and what workload shape created that wait. Distinguishing blocking commands, big keys, and hot keys guides proper isolation, load limits, and data modeling while avoiding turning retries or higher timeouts into new pressure sources.

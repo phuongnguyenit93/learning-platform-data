@@ -1,83 +1,83 @@
-# Phân biệt trạng thái tiến trình với sức khỏe ứng dụng
+# Distinguishing Process State from Application Health
 
-Apache Tomcat có thể đang hiện `active (running)` trong systemd, tiến trình Java có PID và cổng 8080 vẫn ở trạng thái LISTEN, trong khi người dùng không thể đăng nhập, ứng dụng trả 503 hoặc WAR vừa triển khai bị lỗi. Những tín hiệu này không mâu thuẫn: **tiến trình còn chạy** chỉ là một phần của **sức khỏe ứng dụng**.
+Apache Tomcat can show `active (running)` in systemd, the Java process can have a PID, and port 8080 can still be in the `LISTEN` state, while users cannot log in, the application returns 503, or the newly deployed WAR fails. These signals do not contradict each other: **a running process** is only one part of **application health**.
 
-Một hệ thống production cần phân biệt tình trạng của hệ điều hành, JVM, Connector, Catalina Engine/Host/Context, mã Servlet, các dependency như database và kết quả thực tế người dùng nhận được. Đây là cơ sở thiết kế **liveness**, **readiness**, **startup probe**, HTTP health check của load balancer, metrics, cảnh báo và runbook phục hồi.
+A production system needs to distinguish the state of the operating system, JVM, Connector, Catalina Engine/Host/Context, Servlet code, dependencies such as the database, and the actual outcome users receive. This is the foundation for designing **liveness**, **readiness**, **startup probes**, load balancer HTTP health checks, metrics, alerts, and recovery runbooks.
 
-Bài học trình bày cách nhận biết các tầng khỏe/yếu, viết health endpoint trên Tomcat, tránh restart sai nguyên nhân và xác minh dịch vụ sau deploy hoặc khi một node gặp sự cố.
+This lesson explains how to identify healthy/unhealthy layers, write health endpoints on Tomcat, avoid restarting for the wrong cause, and verify the service after deployment or when a node experiences an incident.
 
-## 1. Process alive không đồng nghĩa application healthy
+## 1. Process alive does not equal application healthy
 
-| Lớp | Câu hỏi | Dấu hiệu | Điều chưa chứng minh |
+| Layer | Question | Signal | What is not yet proven |
 |---|---|---|---|
-| Hệ điều hành | Process Java còn chạy? | PID, exit status, service state | Servlet vẫn phục vụ request |
-| JVM | JVM còn hoạt động? | Uptime, heap, GC, thread | WAR đã deploy thành công |
-| Connector | Port nhận kết nối? | TCP LISTEN, TLS handshake, HTTP status | Đúng Context và chức năng nghiệp vụ |
-| Catalina Context | Ứng dụng đã start? | Deployment log, Context state | Dependency và controller không lỗi |
-| Application | Có thể xử lý request? | Health response, request success, latency | Mọi tính năng đều chính xác |
-| Dependency | DB, queue, auth service có dùng được? | Connection pool, test query, broker metric | Tất cả workflow hoàn tất |
-| Người dùng cuối | Tác vụ có thành công? | Synthetic test, error SLI, conversion | Mọi hành trình người dùng đều hoạt động |
+| Operating system | Is the Java process still running? | PID, exit status, service state | Servlets are still serving requests |
+| JVM | Is the JVM still operating? | Uptime, heap, GC, threads | WAR has deployed successfully |
+| Connector | Is the port accepting connections? | TCP LISTEN, TLS handshake, HTTP status | Correct Context and business functionality |
+| Catalina Context | Has the application started? | Deployment logs, Context state | Dependencies and controllers have no errors |
+| Application | Can it process requests? | Health response, request success, latency | Every feature is working properly |
+| Dependency | Are DB, queue, auth service usable? | Connection pool, test query, broker metric | All workflows complete |
+| End user | Do user actions succeed? | Synthetic test, error SLI, conversion | Every user journey works |
 
-Một kiểm tra PID rất rẻ và phù hợp để nhận biết JVM chết; nhưng **không dùng nó làm bằng chứng duy nhất** cho trạng thái phục vụ ứng dụng.
+A PID check is very cheap and suitable for detecting a dead JVM; however, **do not use it as the sole proof** of application serving status.
 
-## 2. Những trạng thái tưởng như mâu thuẫn
+## 2. Seemingly contradictory states
 
-Giả sử Tomcat chạy `shop.war` tại Context `/shop`:
+Suppose Tomcat runs `shop.war` at Context `/shop`:
 
 ~~~text
 systemd:      tomcat.service = active
-OS:           Java PID 2345 còn tồn tại
+OS:           Java PID 2345 still exists
 Network:      TCP :8080 LISTEN
-GET /:        200 (trang ROOT mặc định)
-GET /shop:    404 hoặc 503
-Deployment:   /shop deploy lỗi
-Người dùng:   Không truy cập được hệ thống
+GET /:        200 (default ROOT page)
+GET /shop:    404 or 503
+Deployment:   /shop failed to deploy
+Users:        Cannot access the system
 ~~~
 
-Tất cả đều có thể đúng cùng lúc. Cổng 8080 đang phục vụ ứng dụng ROOT nhưng chưa bảo đảm `/shop` được triển khai.
+All of these can be true at the same time. Port 8080 is serving the ROOT application but does not guarantee `/shop` has been deployed.
 
-Trường hợp khác:
+Another case:
 
 ~~~text
 Process:      RUNNING
 Liveness:     HTTP 200
 Readiness:    HTTP 503
-Nguyên nhân:  DB chính không khả dụng
-Hành động:    Dừng gửi traffic mới tới node theo chính sách
+Cause:        Primary DB is unavailable
+Action:       Stop sending new traffic to the node according to policy
 ~~~
 
-**Restart Tomcat không nhất thiết chữa lỗi database chung.** Nếu toàn bộ node bị restart do một DB outage, hệ thống có thể phải khởi động lại hàng loạt, làm mất cache và tạo connection storm sau khi DB hồi phục.
+**Restarting Tomcat does not necessarily fix a shared database outage.** If all nodes are restarted due to a DB outage, the system may suffer a mass restart, lose caches, and create a connection storm after the DB recovers.
 
-## 3. Mô hình giám sát theo lớp
+## 3. Layered monitoring model
 
 ~~~mermaid
 flowchart TD
     A[OS process / service] --> B[JVM responsiveness]
     B --> C[Connector / TLS / HTTP]
-    C --> D[Catalina Host và Context]
-    D --> E[Liveness / readiness ứng dụng]
-    E --> F[Dependency thiết yếu]
-    F --> G[Synthetic user journey và SLI]
+    C --> D[Catalina Host and Context]
+    D --> E[Application liveness / readiness]
+    E --> F[Essential dependencies]
+    F --> G[Synthetic user journey and SLI]
 
-    L[Liveness quyết định restart] -.-> B
-    R[Readiness quyết định traffic] -.-> E
-    S[SLI xác nhận trải nghiệm] -.-> G
+    L[Liveness decides restart] -.-> B
+    R[Readiness decides traffic] -.-> E
+    S[SLI confirms experience] -.-> G
 ~~~
 
-Càng xuống dưới, kiểm tra càng gần chất lượng dịch vụ thực tế, nhưng cũng có thể tốn thời gian, cần credential hoặc tạo tác dụng phụ nếu thiết kế không cẩn thận. Không biến một liveness endpoint chạy mỗi 5 giây thành một giao dịch checkout thật.
+The further down you go, the closer the check is to actual service quality, but it can also take more time, require credentials, or create side effects if poorly designed. Do not turn a liveness endpoint running every 5 seconds into an actual checkout transaction.
 
-## 4. Liveness là gì?
+## 4. What is liveness?
 
-**Liveness** trả lời: instance còn có khả năng tiến triển hay đã rơi vào trạng thái không thể phục hồi? Nếu liveness thất bại liên tiếp đủ ngưỡng, orchestrator có thể restart tiến trình/container.
+**Liveness** answers: can the instance still make progress, or has it fallen into an unrecoverable state? If liveness fails consecutively beyond a threshold, the orchestrator may restart the process/container.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /shop/internal/health/live HTTP/1.1
 Host: shop.internal
 ~~~
 
-Response tốt:
+Good response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -87,22 +87,22 @@ Content-Type: text/plain;charset=UTF-8
 UP
 ~~~
 
-Thiết kế tốt cho liveness:
+Good design for liveness:
 
-- Trả lời nhanh, ít tạo đối tượng và không ghi dữ liệu.
-- Không truy cập DB/Redis hoặc API bên ngoài trong mỗi lần probe.
-- Không tạo `HttpSession` hay cần user login.
-- Không trả credential, stack trace hoặc chi tiết hệ thống nhạy cảm.
-- Có timeout và ngưỡng lỗi phù hợp với GC pause/tải thực tế.
-- Không tự suy luận “tất cả nghiệp vụ đều khỏe” chỉ vì endpoint trả 200.
+- Responds quickly, allocates few objects, and does not write data.
+- Does not access DB/Redis or external APIs on every probe.
+- Does not create an `HttpSession` or require user login.
+- Does not return credentials, stack traces, or sensitive system details.
+- Has timeouts and failure thresholds appropriate for GC pauses/actual load.
+- Does not assume “all business logic is healthy” just because the endpoint returns 200.
 
-Một lưu ý: liveness sử dụng **chung HTTP worker threads** với ứng dụng vẫn có thể timeout khi tất cả thread bị chiếm. Cần kết hợp metrics thread pool và không vội xem mọi liveness timeout là JVM chết.
+One note: liveness that **shares HTTP worker threads** with the application can still time out when all threads are occupied. Combine it with thread pool metrics and do not rush to treat every liveness timeout as a dead JVM.
 
-## 5. Readiness là gì?
+## 5. What is readiness?
 
-**Readiness** trả lời: node có đủ điều kiện **nhận request mới** hay không? Nếu readiness thất bại, load balancer hoặc orchestrator thường rút node khỏi danh sách backend sẵn sàng, nhưng tiến trình có thể tiếp tục chạy để tự phục hồi.
+**Readiness** answers: is the node eligible to **receive new requests**? If readiness fails, the load balancer or orchestrator typically removes the node from the ready backend list, while the process can continue running to self-recover.
 
-Ví dụ thành công:
+Success example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -112,7 +112,7 @@ Content-Type: text/plain;charset=UTF-8
 READY
 ~~~
 
-Ví dụ thất bại:
+Failure example:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -122,67 +122,67 @@ Content-Type: text/plain;charset=UTF-8
 NOT_READY
 ~~~
 
-Readiness có thể phản ánh:
+Readiness can reflect:
 
-1. Ứng dụng đã bootstrap xong.
-2. Cấu hình và resource thiết yếu hợp lệ.
-3. Node chưa trong quá trình drain/shutdown.
-4. Những dependency cần để xử lý hầu hết traffic còn sử dụng được.
-5. Node không bị rơi vào trạng thái không thể phục vụ theo chính sách.
+1. The application has finished bootstrapping.
+2. Essential configuration and resources are valid.
+3. The node is not in the middle of draining/shutdown.
+4. Dependencies needed to process most traffic are still usable.
+5. The node has not entered an unservable state according to policy.
 
-**Không đưa tất cả dependency phụ vào readiness**. Ví dụ dịch vụ email có thể tạm lỗi nhưng app vẫn nhận và xử lý đơn hàng bằng queue; đánh dấu toàn bộ app NOT_READY sẽ làm giảm availability không cần thiết.
+**Do not include all secondary dependencies in readiness**. For example, an email service might temporarily fail while the app can still accept and process orders via a queue; marking the entire app `NOT_READY` would unnecessarily reduce availability.
 
-## 6. Startup probe và thời gian Tomcat khởi động
+## 6. Startup probe and Tomcat startup time
 
-Một Tomcat instance có thể khởi động chậm vì:
+A Tomcat instance can start slowly because of:
 
-- JVM warm-up và classloading.
-- Scan annotation, JAR, TLD hoặc JSP.
-- Giải nén WAR và deploy Context.
-- Khởi tạo framework, DataSource, cache.
-- Chờ migration/schema hoặc các bước bootstrap được thiết kế.
+- JVM warm-up and classloading.
+- Scanning annotations, JARs, TLDs, or JSPs.
+- Unpacking the WAR and deploying the Context.
+- Initializing frameworks, DataSource, and caches.
+- Waiting for migrations/schema or designed bootstrap steps.
 
-Nếu liveness kiểm tra quá sớm, container có thể bị restart trước khi app có cơ hội khởi động xong.
+If liveness checks too early, the container may be restarted before the app has a chance to finish starting.
 
-**Startup probe** trên những nền tảng hỗ trợ, như Kubernetes, cung cấp một cửa sổ kiểm tra giai đoạn startup. Chỉ sau khi startup đạt điều kiện mới bắt đầu đánh giá các probe còn lại theo quy tắc nền tảng.
+**Startup probes** on platforms that support them, such as Kubernetes, provide a check window during the startup phase. Only after startup meets its condition do the remaining probes begin evaluating according to platform rules.
 
-Không khắc phục startup lỗi bằng cách nâng mọi timeout lên vô hạn. Cần đo thời gian khởi động bình thường và log nguyên nhân nếu thời gian này tăng bất thường.
+Do not fix a broken startup by raising all timeouts to infinity. Measure normal startup duration and log the cause if this time increases abnormally.
 
-## 7. So sánh ba loại probe và process check
+## 7. Comparing the three probe types and process check
 
-| Tín hiệu | Câu hỏi | Hành động hợp lý | Không nên kiểm tra |
+| Signal | Question | Reasonable action | Should not check |
 |---|---|---|---|
-| Process state | JVM còn tồn tại? | Service manager restart nếu crash và policy cho phép | DB readiness, thanh toán |
-| Liveness | Có nên restart instance vì không tiến triển? | Restart sau các lần lỗi vượt ngưỡng | Dependency chung tạm thời lỗi |
-| Readiness | Node có nên nhận traffic mới? | Rút hoặc đưa node trở lại load balancer | Các dependency không ảnh hưởng route chính |
-| Startup | Khởi động ban đầu đã đủ hoàn tất? | Trì hoãn liveness/readiness sớm | Toàn bộ business journey |
-| Synthetic monitoring | Tác vụ người dùng có thành công? | Alert/triage theo tác động | Restart tức thì mỗi lần test lỗi |
+| Process state | Does the JVM still exist? | Service manager restarts if crashed and policy allows | DB readiness, payments |
+| Liveness | Should the instance be restarted due to lack of progress? | Restart after failures exceed threshold | Temporary shared dependency failure |
+| Readiness | Should the node receive new traffic? | Remove or return node to load balancer | Dependencies not affecting main routes |
+| Startup | Has initial startup completed sufficiently? | Delay early liveness/readiness | Entire business journey |
+| Synthetic monitoring | Do user tasks succeed? | Alert/triage by impact | Immediate restart on every test failure |
 
-Khi một endpoint được dùng làm cả liveness và readiness, một lỗi DB chung có thể gây restart không cần thiết. Trong hệ thống production có orchestration, nên tách rõ semantics.
+When a single endpoint is used for both liveness and readiness, a shared DB failure can trigger unnecessary restarts. In orchestrated production systems, separate their semantics clearly.
 
-## 8. False positive và false negative
+## 8. False positives and false negatives
 
-**False positive:** hệ thống báo khỏe nhưng người dùng thực đang gặp lỗi.
+**False positive:** the system reports healthy while real users experience errors.
 
-- Service manager active, nhưng Context `/shop` failed.
-- TCP port 8080 LISTEN nhưng request treo do worker threads bận.
-- Health endpoint trả 200 nhưng database schema sai.
-- Proxy trả trang cache thay vì gọi backend thật.
-- Health của ROOT trả 200 trong khi WAR nghiệp vụ trả 404.
+- Service manager is active, yet Context `/shop` failed.
+- TCP port 8080 is in `LISTEN`, yet requests hang because worker threads are busy.
+- Health endpoint returns 200, yet the database schema is wrong.
+- Proxy returns a cached page instead of calling the real backend.
+- ROOT health returns 200 while the business WAR returns 404.
 
-**False negative:** hệ thống báo hỏng dù vẫn phục vụ được traffic phù hợp.
+**False negative:** the system reports broken even though it can still serve valid traffic.
 
-- Liveness gọi SMTP không thiết yếu và nhận timeout.
-- Probe timeout quá ngắn khi JVM trải qua GC pause ngắn.
-- Health check gọi sai Host hoặc Context path.
-- Một lần transient network failure khiến orchestrator đánh dấu node chết.
-- Một service gợi ý sản phẩm lỗi nhưng tất cả thao tác mua hàng còn hoạt động.
+- Liveness calls a non-essential SMTP service and times out.
+- Probe timeout is too short when the JVM experiences a brief GC pause.
+- Health check calls the wrong Host or Context path.
+- A single transient network failure causes the orchestrator to mark the node dead.
+- A product recommendation service fails while all purchase operations still work.
 
-Thiết kế probe là thiết kế **quyết định vận hành**, không chỉ tạo một URL trả 200.
+Designing probes is designing **operational decisions**, not just creating a URL that returns 200.
 
-## 9. Kiểm tra trạng thái Tomcat qua systemd
+## 9. Checking Tomcat status via systemd
 
-Trên Linux nếu Tomcat được quản lý bởi systemd:
+On Linux, if Tomcat is managed by systemd:
 
 ~~~bash
 systemctl status tomcat
@@ -190,24 +190,24 @@ systemctl is-active tomcat
 systemctl show tomcat -p ActiveState -p SubState -p MainPID
 ~~~
 
-Tên service `tomcat` chỉ là ví dụ; thực tế có thể là `tomcat10`, `tomcat@prod` hoặc tên nội bộ khác.
+The service name `tomcat` is just an example; in practice it may be `tomcat10`, `tomcat@prod`, or another internal name.
 
-Nếu unit dùng `Type=simple`, systemd thường nhận định service active khi process đã được khởi chạy, **không đợi WAR deploy hoặc readiness trả 200**.
+If the unit uses `Type=simple`, systemd usually considers the service active as soon as the process is launched, **without waiting for WAR deployment or readiness to return 200**.
 
-Có thể kiểm tra JVM từ terminal đã được cấp quyền:
+You can inspect the JVM from an authorized terminal:
 
 ~~~bash
 ps -eo pid,ppid,etime,stat,args
 jcmd <JAVA_PID> VM.uptime
 ~~~
 
-Hãy thay `<JAVA_PID>` bằng PID thật và dùng công cụ JDK khi khả dụng. `jcmd` không phải HTTP health check; JVM có thể phản hồi công cụ chẩn đoán trong khi request nghiệp vụ vẫn thất bại.
+Replace `<JAVA_PID>` with the actual PID and use JDK tools when available. `jcmd` is not an HTTP health check; the JVM may respond to diagnostic tools while business requests still fail.
 
-Một PID file còn tồn tại sau crash có thể bị stale; không dùng sự tồn tại của file `catalina.pid` làm bằng chứng duy nhất.
+A PID file remaining after a crash can be stale; do not use the mere existence of `catalina.pid` as sole proof.
 
-## 10. Trạng thái Tomcat dưới Windows Service
+## 10. Tomcat status under Windows Service
 
-Trong Windows PowerShell:
+In Windows PowerShell:
 
 ~~~powershell
 Get-Service -Name Tomcat* |
@@ -218,48 +218,48 @@ Get-CimInstance Win32_Service |
     Select-Object Name, State, ProcessId
 ~~~
 
-Tên service và phương thức khởi chạy tùy cách cài đặt. Trạng thái `Running` từ Service Control Manager không chứng minh endpoint nghiệp vụ đã sẵn sàng.
+The service name and startup method depend on the installation. A `Running` status from Service Control Manager does not prove business endpoints are ready.
 
-Có thể kiểm tra socket:
+You can check sockets:
 
 ~~~powershell
 Get-NetTCPConnection -State Listen |
     Select-Object LocalAddress, LocalPort, OwningProcess
 ~~~
 
-Đối chiếu PID với đúng instance Tomcat. Máy chủ có thể chạy nhiều JVM và nhiều Connector; không gán mọi cổng Java cho cùng một ứng dụng.
+Match the PID to the exact Tomcat instance. A host may run multiple JVMs and multiple Connectors; do not attribute every Java port to the same application.
 
-## 11. Cổng HTTP/TLS mở chưa đủ
+## 11. An open HTTP/TLS port is not enough
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 ss -ltnp
 ~~~
 
-Cổng 8080 hoặc 8443 ở trạng thái LISTEN mới chứng minh socket sẵn sàng nhận kết nối ở mức transport. Những sự cố vẫn có thể xảy ra:
+Port 8080 or 8443 being in `LISTEN` only proves the socket is ready to accept connections at the transport layer. Incidents can still happen:
 
-- Connector nhận HTTP nhưng toàn bộ Servlet requests trả 503.
-- SNI/certificate sai khiến client không tin kết nối HTTPS.
-- Tomcat deploy đúng `/docs` nhưng ứng dụng `/api` failed.
-- Nhiều worker threads đang chờ JDBC connection.
-- Proxy trỏ tới port/Host khác với port vừa kiểm tra.
-- App trả 200 cho health nhưng 500 cho tất cả route thanh toán.
+- Connector accepts HTTP, yet all Servlet requests return 503.
+- Wrong SNI/certificate causes clients not to trust the HTTPS connection.
+- Tomcat deploys `/docs` fine, yet the `/api` application failed.
+- Many worker threads are waiting for a JDBC connection.
+- Proxy points to a different port/Host than the one just checked.
+- App returns 200 for health yet 500 for all payment routes.
 
-**TCP-only probe** hữu ích để kiểm tra mạng, nhưng **HTTP readiness đúng Context** thường phù hợp hơn để quyết định điều phối traffic.
+A **TCP-only probe** is useful for network checks, while **HTTP readiness on the right Context** is usually better for deciding traffic routing.
 
-## 12. Probe phải gọi đúng Host và Context path
+## 12. Probes must call the right Host and Context path
 
-Với ứng dụng ở `https://shop.example.com/shop`, đường health nên thuộc chính ứng dụng:
+For an application at `https://shop.example.com/shop`, the health paths should belong to the application itself:
 
 ~~~text
 /shop/internal/health/live
 /shop/internal/health/ready
 ~~~
 
-Đừng dùng `GET /` để thay thế nếu ROOT chỉ là trang chào mừng Tomcat.
+Do not use `GET /` as a substitute if ROOT is just the Tomcat welcome page.
 
-Kiểm tra thủ công:
+Manual check:
 
 ~~~bash
 curl --silent --show-error \
@@ -268,9 +268,9 @@ curl --silent --show-error \
   "https://shop.example.com/shop/internal/health/ready"
 ~~~
 
-Cần đọc **HTTP status**, không chỉ exit code của curl; mặc định curl có thể vẫn thoát thành công khi nhận response HTTP 503.
+You must read the **HTTP status**, not just curl's exit code; by default curl can still exit successfully when receiving an HTTP 503 response.
 
-Thử một node cụ thể trong staging, giữ hostname/SNI đúng:
+Testing a specific node in staging while preserving the right hostname/SNI:
 
 ~~~bash
 curl --silent --show-error \
@@ -280,24 +280,24 @@ curl --silent --show-error \
   "https://shop.example.com/shop/internal/health/ready"
 ~~~
 
-`192.0.2.10` là IP tài liệu mẫu. Hãy thay bằng địa chỉ của node kiểm thử và xác minh certificate thật, không coi `--insecure` là cách kiểm tra TLS production hợp lệ.
+`192.0.2.10` is a sample documentation IP. Replace it with the test node's address and verify real certificates; do not treat `--insecure` as a valid production TLS check.
 
-## 13. Endpoint health nên có hợp đồng đơn giản
+## 13. Health endpoints should have a simple contract
 
-Một health endpoint tốt:
+A good health endpoint:
 
-- Dùng GET/HEAD không có tác dụng phụ.
-- Không tạo session, không ghi DB hoặc gửi email.
-- Phản hồi nhanh, có timeout hợp lý.
-- Trả 2xx khi thành công và 503 khi NOT_READY.
-- Thêm `Cache-Control: no-store` để proxy không trả kết quả cũ.
-- Không cần JSON nếu probe chỉ đánh giá status.
-- Không trả secrets, SQL exception stack trace hoặc chi tiết hạ tầng.
-- Chỉ accessible từ mạng giám sát/proxy phù hợp khi có dữ liệu vận hành.
-- Có path/version ổn định qua các lần deploy.
-- Không bị redirect tới trang login rồi được LB xem nhầm là healthy.
+- Uses GET/HEAD with no side effects.
+- Does not create sessions, write to DB, or send emails.
+- Responds quickly, with a reasonable timeout.
+- Returns 2xx on success and 503 when `NOT_READY`.
+- Adds `Cache-Control: no-store` so proxies do not return stale results.
+- Does not require JSON if the probe only evaluates status.
+- Does not return secrets, SQL exception stack traces, or infrastructure details.
+- Is accessible only from appropriate monitoring/proxy networks when exposing operational data.
+- Has a stable path/version across deployments.
+- Is not redirected to a login page and mistakenly treated as healthy by the LB.
 
-Ví dụ readiness không sẵn sàng:
+Example of unready readiness response:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -307,11 +307,11 @@ Cache-Control: no-store
 NOT_READY
 ~~~
 
-**Không trả HTTP 200 với body DOWN** nếu load balancer chỉ hiểu status code; nó có thể tiếp tục gửi traffic tới node chưa ready.
+**Do not return HTTP 200 with a DOWN body** if the load balancer only inspects the status code; it may continue sending traffic to an unready node.
 
-## 14. Ví dụ Servlet triển khai hai endpoint
+## 14. Example Servlet implementing both endpoints
 
-Mẫu trên Tomcat 10.1 dùng Jakarta Servlet API. Với Tomcat 9 cần dùng `javax.servlet` tương ứng.
+The sample on Tomcat 10.1 uses the Jakarta Servlet API. For Tomcat 9, use the corresponding `javax.servlet` packages.
 
 ~~~java
 package com.example.monitoring;
@@ -358,13 +358,13 @@ public final class HealthServlet extends HttpServlet {
 }
 ~~~
 
-Đây là ví dụ **cơ chế**, chưa phải hệ thống readiness đầy đủ. Cờ `app.ready` phải được một thành phần startup/lifecycle của ứng dụng đặt theo điều kiện thực, chứ không nên gán luôn `true` ở mọi lần gọi health.
+This is an example of **the mechanism**, not a complete readiness system. The `app.ready` flag must be set by an application startup/lifecycle component based on actual conditions, rather than always assigning `true` on every health call.
 
-Servlet không dùng `request.getSession()`, nên không tạo hàng nghìn phiên chỉ vì load balancer kiểm tra định kỳ.
+The Servlet does not call `request.getSession()`, so it does not create thousands of sessions simply because the load balancer checks periodically.
 
-## 15. Quản lý readiness trong vòng đời ứng dụng
+## 15. Managing readiness in the application lifecycle
 
-Một listener minh họa cách đặt cờ:
+A listener illustrating how to set the flag:
 
 ~~~java
 package com.example.monitoring;
@@ -379,8 +379,8 @@ public final class ReadinessLifecycle
 
     @Override
     public void contextInitialized(ServletContextEvent event) {
-        // Chỉ đánh dấu ready tại đây nếu toàn bộ
-        // bootstrap thiết yếu đã hoàn tất trước điểm này.
+        // Only mark ready here if all essential
+        // bootstrap steps completed before this point.
         event.getServletContext()
              .setAttribute("app.ready", Boolean.TRUE);
     }
@@ -393,128 +393,128 @@ public final class ReadinessLifecycle
 }
 ~~~
 
-Trong ứng dụng thực, những component khác có thể còn khởi tạo sau listener. **Không giả định `contextInitialized` luôn là thời điểm mọi nghiệp vụ sẵn sàng.**
+In a real application, other components may still initialize after the listener. **Do not assume `contextInitialized` is always the moment all business functionality is ready.**
 
-Mô hình production nên có lifecycle controller:
+A production model should have a lifecycle controller:
 
-1. Mặc định `ready=false`.
-2. Chạy bootstrap/migration/warm-up cần thiết.
-3. Chỉ đặt `ready=true` sau khi mọi điều kiện bắt buộc đã đạt.
-4. Trước drain/rolling shutdown, **chủ động** đặt `ready=false`.
-5. Cho đủ thời gian để load balancer rút node và request đang xử lý kết thúc.
-6. Khi dependency thiết yếu lỗi kéo dài, thay đổi readiness theo chính sách đã kiểm thử.
+1. Default `ready=false`.
+2. Run necessary bootstrap/migration/warm-up.
+3. Only set `ready=true` after all mandatory conditions are met.
+4. Before drain/rolling shutdown, **proactively** set `ready=false`.
+5. Allow enough time for the load balancer to drain the node and in-flight requests to finish.
+6. When an essential dependency fails persistently, change readiness according to a tested policy.
 
-`contextDestroyed` thường quá muộn để giúp drain sớm, vì nó chỉ chạy khi Context đang bị dừng.
+`contextDestroyed` is usually too late to help with early draining, because it only runs when the Context is already being stopped.
 
-## 16. Dependency health: sâu đến đâu là phù hợp?
+## 16. Dependency health: how deep is appropriate?
 
-Giả sử một ứng dụng dùng:
+Suppose an application uses:
 
-| Dependency | Chức năng | Khi lỗi có nên NOT_READY? |
+| Dependency | Function | Should failure trigger NOT_READY? |
 |---|---|---|
-| Database chính | Hầu hết CRUD/checkout | Có thể có, nếu mọi request cần DB |
-| Redis cache | Có fallback sang database | Không nhất thiết |
-| Email service | Gửi thông báo qua queue | Thường không làm node mất readiness |
-| Payment provider | Thanh toán | Có thể chỉ lỗi feature checkout |
-| Recommendation API | Gợi ý sản phẩm | Thường degraded nhưng vẫn ready |
+| Primary database | Most CRUD/checkout | Possibly yes, if every request needs DB |
+| Redis cache | Has fallback to database | Not necessarily |
+| Email service | Sends notifications via queue | Usually should not remove node readiness |
+| Payment provider | Payments | Can fail only the checkout feature |
+| Recommendation API | Product recommendations | Usually degraded but still ready |
 
-Một readiness check gọi `SELECT 1` trên mỗi node mỗi vài giây có thể gây tải lên DB, nhất là khi số Pod lớn. Nếu DB chậm hoặc connection pool đã cạn, **chính các health checks** có thể cạnh tranh tài nguyên với traffic thật.
+A readiness check running `SELECT 1` on every node every few seconds can put load on the DB, especially when the Pod count is large. If the DB is slow or the connection pool is exhausted, **the health checks themselves** can compete for resources with real traffic.
 
-Thực hành:
+Practices:
 
-- Phân loại dependency **thiết yếu** và **tùy chọn**.
-- Dùng timeout và tần suất hợp lý; có thể cache/throttle kết quả rất ngắn nếu cần.
-- Kiểm tra pool/DB theo cách read-only, chi phí thấp.
-- Đo error rate của request thật để phát hiện lỗi sâu hơn.
-- Không gọi external APIs trong liveness.
-- Không restart mọi Tomcat chỉ vì DB chung không hoạt động.
+- Classify **essential** and **optional** dependencies.
+- Use reasonable timeouts and frequencies; cache/throttle results very briefly if needed.
+- Check the pool/DB in a read-only, low-cost way.
+- Measure error rates of real requests to detect deeper errors.
+- Do not call external APIs in liveness.
+- Do not restart every Tomcat just because a shared DB is down.
 
-Một dấu `ready=false` không đồng nghĩa JVM đã hỏng hoặc phải restart.
+A `ready=false` state does not mean the JVM is broken or must be restarted.
 
-## 17. Container state và Context state khác nhau
+## 17. Container state and Context state are different
 
-Catalina có các thành phần Engine, Host và Context. Một Context có thể đã start nhưng controller bên trong vẫn lỗi vì:
+Catalina has Engine, Host, and Context components. A Context may have started while controllers inside still fail because:
 
-- Dependency injection khởi tạo lazy và thất bại tại request đầu.
-- DataSource tồn tại nhưng JDBC login/TLS sai.
-- Database schema không phù hợp bản WAR.
-- Filter/security mapping trả 403 ngoài ý muốn.
-- JSP compile lỗi khi trang được gọi lần đầu.
-- Framework vẫn trả 5xx dù log deploy báo thành công.
+- Lazy dependency injection fails on the first request.
+- DataSource exists, yet JDBC login/TLS is wrong.
+- Database schema does not match the WAR version.
+- Filter/security mapping unexpectedly returns 403.
+- JSP compilation fails when the page is first requested.
+- The framework still returns 5xx even though deployment logs report success.
 
-Vì thế, sau deploy cần kiểm tra **đúng Context path**, readiness và một số smoke tests. Chỉ đọc “Deployment of web application ... has finished” chưa đủ.
+Therefore, after deployment you must check the **exact Context path**, readiness, and a few smoke tests. Reading only “Deployment of web application ... has finished” is not enough.
 
-Nếu dùng Tomcat Manager/JMX để xem Context, phải giới hạn mạng và quyền. Không cài Manager public chỉ để xác minh health.
+If using Tomcat Manager/JMX to inspect Contexts, restrict network access and permissions. Do not expose Manager publicly just to verify health.
 
-## 18. JMX và metrics mở rộng tín hiệu sức khỏe
+## 18. JMX and metrics extend health signals
 
-Tomcat có những MBean liên quan ThreadPool/Executor, RequestProcessor, Manager, Connector và các thành phần khác. JVM có metrics bộ nhớ, garbage collection, thread và runtime uptime.
+Tomcat has MBeans related to ThreadPool/Executor, RequestProcessor, Manager, Connector, and other components. The JVM has metrics for memory, garbage collection, threads, and runtime uptime.
 
-| Nhóm | Metrics đáng theo dõi | Chẩn đoán |
+| Group | Metrics worth tracking | Diagnosis |
 |---|---|---|
 | Connector/Executor | Busy threads, total/current threads, request count | Worker saturation |
 | JVM GC | Pause duration/count, heap usage | Tail latency, memory pressure |
-| HTTP errors | 4xx/5xx, request throughput và processing time | Request thất bại |
-| Session Manager | Active/expired/created sessions | Churn, leak hoặc logout bất thường |
+| HTTP errors | 4xx/5xx, request throughput and processing time | Failed requests |
+| Session Manager | Active/expired/created sessions | Churn, leaks, or abnormal logouts |
 | JDBC pool | Active/idle connections, borrow wait, pool timeouts | DB pool saturation |
-| OS | CPU, memory RSS, file descriptors, disk, network | Cạn tài nguyên |
+| OS | CPU, memory RSS, file descriptors, disk, network | Resource exhaustion |
 | Proxy/LB | Upstream 502/503/504, pending requests | Backend/network issue |
 
-ObjectName và field có thể khác giữa Tomcat version, Connector và pool implementation. Đừng hard-code tên MBean từ một ví dụ không khớp runtime.
+ObjectNames and fields can vary across Tomcat versions, Connectors, and pool implementations. Do not hardcode MBean names from an example that does not match your runtime.
 
-**JMX metric tốt không đồng nghĩa ứng dụng phục vụ đúng:** một lỗi Host routing hoặc schema vẫn có thể làm user journey thất bại khi JVM metrics trông bình thường.
+**Good JMX metrics do not equal the application serving properly:** a Host routing or schema error can still make user journeys fail while JVM metrics look normal.
 
-## 19. Giám sát bằng access log và HTTP request metrics
+## 19. Monitoring with access logs and HTTP request metrics
 
-Health endpoint chỉ đại diện một URL; cần theo dõi cả traffic thực:
+A health endpoint only represents one URL; you must also monitor real traffic:
 
-- Throughput/RPS theo route và instance.
-- 5xx error rate và lỗi nghiệp vụ quan trọng.
+- Throughput/RPS by route and instance.
+- 5xx error rate and critical business errors.
 - Latency p50/p95/p99.
-- Busy threads và pending requests.
-- DB pool borrow time, SQL duration, timeout.
-- Proxy 502/504 và client disconnect.
-- Authentication failures hoặc login success rate.
-- Độ trễ message queue, nếu là chức năng trọng yếu.
+- Busy threads and pending requests.
+- DB pool borrow time, SQL duration, timeouts.
+- Proxy 502/504 and client disconnects.
+- Authentication failures or login success rate.
+- Message queue lag, if it is a critical function.
 
-Tomcat `AccessLogValve` và reverse proxy log có thể phục vụ việc phân tích. **Một lỗi 502 ở proxy có thể xảy ra trước khi request tới Tomcat**, nên chỉ nhìn access log Tomcat có thể bỏ sót sự cố.
+Tomcat `AccessLogValve` and reverse proxy logs can support analysis. **A 502 error at the proxy can occur before the request reaches Tomcat**, so looking only at Tomcat access logs can miss incidents.
 
-Không log Authorization header, JSESSIONID, password hoặc PII. Tránh gắn raw URL/query string chứa token làm label metrics vì cardinality và rò rỉ dữ liệu.
+Do not log Authorization headers, JSESSIONID, passwords, or PII. Avoid attaching raw URLs/query strings containing tokens as metric labels due to cardinality and data leakage.
 
-## 20. SLI/SLO xác định sức khỏe từ góc nhìn người dùng
+## 20. SLI/SLO define health from the user's perspective
 
-Các chỉ báo mức dịch vụ (SLI) thường có:
+Service Level Indicators (SLIs) typically include:
 
-| SLI | Diễn giải | Ví dụ |
+| SLI | Interpretation | Example |
 |---|---|---|
-| Availability | Tỷ lệ request hợp lệ đạt tiêu chí thành công | GET product, POST order |
-| Error rate | Tỷ lệ server/business error trong traffic liên quan | 5xx, không xử lý được checkout |
-| Latency | Phân bố thời gian phản hồi | p95/p99 |
-| Saturation | Mức sử dụng tài nguyên hữu hạn | Busy threads, pool active/max |
-| Freshness | Mức độ cập nhật dữ liệu | Queue lag, replication lag |
-| Synthetic success | Kiểm thử hành trình thực tế | Tìm sản phẩm, xác minh checkout read-only/sandbox |
+| Availability | Fraction of eligible requests meeting success criteria | GET product, POST order |
+| Error rate | Fraction of server/business errors in relevant traffic | 5xx, unable to process checkout |
+| Latency | Response time distribution | p95/p99 |
+| Saturation | Utilization of finite resources | Busy threads, pool active/max |
+| Freshness | Data currency | Queue lag, replication lag |
+| Synthetic success | Testing real user journeys | Search product, read-only/sandbox checkout verification |
 
-Ví dụ SLO “99,9% các request xem sản phẩm hợp lệ thành công trong một cửa sổ 30 ngày” cần định nghĩa rõ điều kiện thành công và loại request nào thuộc mẫu số.
+For example, an SLO of “99.9% of valid product-view requests succeed over a 30-day window” must clearly define the success criteria and which requests belong in the denominator.
 
-Một số ứng dụng có health 200 nhưng p99 tăng 10 giây, người dùng vẫn không dùng được. Vì thế **readiness không thay thế giám sát trải nghiệm thực tế**.
+Some applications have health 200 while p99 spikes to 10 seconds, leaving users unable to use the service. Therefore, **readiness does not replace monitoring real experience**.
 
-## 21. Kết hợp tín hiệu để đưa ra quyết định
+## 21. Combining signals to make decisions
 
-| Process | Liveness | Readiness | Real traffic | Nhận định |
+| Process | Liveness | Readiness | Real traffic | Assessment |
 |---|---|---|---|---|
-| Không tồn tại | Không đến được | Không đến được | Lỗi | Process crash/stop |
-| Đang chạy | Timeout | Timeout | Lỗi | JVM/Connector/worker treo hoặc sai đường probe |
-| Đang chạy | 200 | 503 | Lỗi theo node | App chưa ready, dependency hoặc drain |
-| Đang chạy | 200 | 200 | 5xx cao | Health quá nông hoặc một feature lỗi |
-| Đang chạy | 200 | 200 | Bình thường | Node có tín hiệu tốt |
-| Đang chạy | 200 | 503 | Một phần còn dùng được | Xem readiness policy có quá nghiêm ngặt? |
-| Đang chạy | Từ LB không đến được | Localhost 200 | Lỗi | LB, Host header, DNS, firewall hoặc TLS |
+| Does not exist | Unreachable | Unreachable | Errors | Process crashed/stopped |
+| Running | Timeout | Timeout | Errors | JVM/Connector/worker hung or wrong probe path |
+| Running | 200 | 503 | Errors per node | App not ready, dependency, or draining |
+| Running | 200 | 200 | High 5xx | Health too shallow or a feature is broken |
+| Running | 200 | 200 | Normal | Node shows good signals |
+| Running | 200 | 503 | Partially usable | Check whether readiness policy is too strict |
+| Running | Unreachable from LB | Localhost 200 | Errors | LB, Host header, DNS, firewall, or TLS |
 
-Từ “timeout” chưa đủ để kết luận JVM chết; cần biết **probe đi từ mạng nào, qua những hop nào và có đúng URL không**.
+“Timeout” alone is not enough to conclude the JVM is dead; you need to know **which network the probe comes from, which hops it traverses, and whether the URL is right**.
 
-## 22. Load balancer phải kiểm tra đúng ứng dụng
+## 22. The load balancer must check the right application
 
-Giả sử có 3 instance:
+Suppose there are 3 instances:
 
 ~~~text
                     Load balancer
@@ -525,36 +525,36 @@ Giả sử có 3 instance:
                     Database
 ~~~
 
-Một request health qua public LB có thể chỉ được điều phối tới a hoặc b, nên trả 200 và **che mất node c bị lỗi**.
+A health request through the public LB may only be routed to a or b, thus returning 200 and **hiding the failing node c**.
 
-Cần kết hợp:
+You must combine:
 
-1. Readiness của từng backend instance.
-2. Health end-to-end qua public domain.
-3. Backend membership và drain state của LB.
-4. Metrics theo instance, Context và release version.
-5. Khả năng xử lý còn lại nếu nhiều node bị rút.
-6. Session affinity và ảnh hưởng khi node bị loại.
+1. Readiness of each individual backend instance.
+2. End-to-end health through the public domain.
+3. LB backend membership and drain state.
+4. Metrics by instance, Context, and release version.
+5. Remaining capacity if multiple nodes are drained.
+6. Session affinity and impact when a node is removed.
 
-Không chỉ đếm số node ready; 1/3 node ready dưới toàn bộ traffic có thể quá tải, dù endpoint liveness của node còn lại luôn trả 200.
+Do not just count ready nodes; 1/3 ready nodes under full traffic can overload, even if the remaining nodes' liveness endpoints still return 200.
 
-## 23. TCP check, HTTP check và synthetic check
+## 23. TCP check, HTTP check, and synthetic check
 
-| Loại | Kiểm tra được | Không kiểm tra được |
+| Type | What it checks | What it does not check |
 |---|---|---|
-| TCP connect | IP:port có bắt tay được | Context/Servlet thực hiện nghiệp vụ |
-| TLS handshake | Certificate/protocol có thể thương lượng | Đường API và database |
-| HTTP /health/live | HTTP stack phản hồi URL đã chọn | Phần lớn dependency/tác vụ nghiệp vụ |
-| HTTP /health/ready | Điều kiện readiness theo thiết kế | Mọi workflow không được đưa vào policy |
-| Synthetic transaction | Một hành trình người dùng cụ thể | Toàn bộ mọi feature và edge case |
+| TCP connect | Whether IP:port can complete handshake | Context/Servlet executing business logic |
+| TLS handshake | Whether certificate/protocol can be negotiated | API paths and database |
+| HTTP /health/live | HTTP stack responds on chosen URL | Most dependencies/business operations |
+| HTTP /health/ready | Readiness conditions by design | All workflows not included in policy |
+| Synthetic transaction | One specific user journey | Every feature and edge case |
 
-HTTP active health check thường có giá trị hơn TCP-only cho việc quyết định gửi traffic tới ứng dụng Java web. Tuy nhiên, phải xác minh Host header, SNI, Context path, port, response status và timeout của đúng topology.
+Active HTTP health checks are usually more valuable than TCP-only checks for deciding whether to route traffic to a Java web application. However, you must verify the Host header, SNI, Context path, port, response status, and timeout of the exact topology.
 
-Không để LB follow redirect tới login rồi coi kết quả cuối 200 là node ready nếu endpoint ban đầu chưa phục vụ được.
+Do not let the LB follow a redirect to login and treat the final 200 result as node ready if the initial endpoint is not yet serving.
 
-## 24. Kubernetes: ví dụ startup, liveness, readiness
+## 24. Kubernetes: startup, liveness, and readiness example
 
-Đây là đoạn manifest minh họa bên trong Pod/container configuration:
+Here is an illustrative manifest snippet inside a Pod/container configuration:
 
 ~~~yaml
 containers:
@@ -588,23 +588,23 @@ containers:
       successThreshold: 1
 ~~~
 
-Các con số chỉ là ví dụ. Startup probe trên dùng endpoint live để xác nhận web stack có thể trả lời; app phức tạp có thể cần endpoint startup riêng để báo “bootstrap đã hoàn tất”.
+The numbers are examples only. The startup probe above uses the live endpoint to confirm the web stack can answer; complex apps may need a dedicated startup endpoint to report “bootstrap has completed”.
 
-Những semantics quan trọng:
+Important semantics:
 
-- Readiness fail: Pod có thể bị loại khỏi Service endpoints, **không tự restart** chỉ vì readiness.
-- Liveness fail theo policy: container có thể được restart.
-- Startup probe cho thời gian khởi động trước khi các probe khác có hiệu lực theo nền tảng.
-- Kubelet thường gọi tới địa chỉ Pod/port theo probe config, không mặc nhiên qua Ingress.
-- Nếu Connector chỉ bind `127.0.0.1` trong container, probe tới Pod IP có thể không kết nối.
-- Nếu Host mapping dựa vào hostname, cần định cấu hình HTTP Host phù hợp khi probe.
-- Graceful termination còn cần drain/preStop/grace period; readiness alone không bảo đảm request hiện hữu kết thúc.
+- Readiness fails: the Pod can be removed from Service endpoints, **not automatically restarted** solely because of readiness.
+- Liveness fails per policy: the container can be restarted.
+- Startup probe provides startup time before other probes take effect per the platform.
+- Kubelet typically calls the Pod IP/port per probe config, not through Ingress by default.
+- If the Connector only binds `127.0.0.1` inside the container, probes to the Pod IP may fail to connect.
+- If Host mapping relies on hostname, configure an appropriate HTTP Host header in the probe.
+- Graceful termination also needs drain/preStop/grace period; readiness alone does not guarantee in-flight requests finish.
 
-**Không dùng một dependency database check làm liveness**, vì DB chung lỗi có thể làm cả cluster restart hàng loạt.
+**Do not use a database dependency check as liveness**, because a shared DB outage can cause the entire cluster to mass-restart.
 
-## 25. systemd: active không có nghĩa ready
+## 25. systemd: active does not mean ready
 
-Một unit minh họa (không phải template production đầy đủ):
+An illustrative unit (not a complete production template):
 
 ~~~ini
 [Unit]
@@ -623,20 +623,20 @@ RestartSec=5
 WantedBy=multi-user.target
 ~~~
 
-Với `Type=simple`, systemd có thể báo service active khi process đã khởi chạy, trước khi `shop.war` được deploy. Không tự suy ra Tomcat phát thông báo `sd_notify READY=1` từ file unit này.
+With `Type=simple`, systemd can report the service active as soon as the process starts, before `shop.war` is deployed. Do not infer from this unit file that Tomcat emits `sd_notify READY=1`.
 
-Hãy tách:
+Separate:
 
-- Process restart policy khi JVM exit.
-- Readiness HTTP của app cho load balancer.
-- Graceful shutdown/drain khi có thay đổi phiên bản.
-- Metrics và alert cho lỗi nghiệp vụ dù process active.
+- Process restart policy when the JVM exits.
+- Application HTTP readiness for the load balancer.
+- Graceful shutdown/drain during version changes.
+- Metrics and alerts for business errors even when the process is active.
 
-Tên service, CATALINA_BASE/JAVA_HOME, stop policy, quyền hệ điều hành và đường cài đặt khác nhau theo triển khai; không ghi đè unit production chỉ từ ví dụ.
+Service names, `CATALINA_BASE`/`JAVA_HOME`, stop policies, OS permissions, and installation paths vary by deployment; do not overwrite production units solely from an example.
 
-## 26. Graceful shutdown phải rút traffic trước
+## 26. Graceful shutdown must drain traffic first
 
-Một quy trình drain an toàn:
+A safe drain workflow:
 
 ~~~mermaid
 sequenceDiagram
@@ -645,176 +645,175 @@ sequenceDiagram
     participant LB as Load balancer
     participant U as Users
 
-    O->>T: Bắt đầu quá trình drain
-    T->>T: Đặt ready=false
-    LB->>T: Health check readiness
+    O->>T: Start drain process
+    T->>T: Set ready=false
+    LB->>T: Readiness health check
     T-->>LB: HTTP 503
-    LB->>LB: Không gửi request mới
-    Note over LB,U: Chờ request hiện hữu theo grace period
-    O->>T: Dừng Tomcat có kiểm soát
-    T->>T: Đóng pool và background jobs
+    LB->>LB: Stop sending new requests
+    Note over LB,U: Wait for in-flight requests within grace period
+    O->>T: Stop Tomcat gracefully
+    T->>T: Close pools and background jobs
     T-->>O: Terminated
 ~~~
 
-Phải đánh dấu NOT_READY **trước** thời điểm Context được destroy nếu cần LB có cơ hội cập nhật route. Các yếu tố cần tính:
+You must mark `NOT_READY` **before** the Context is destroyed if the LB needs a chance to update routes. Factors to account for:
 
-- Health-check interval và propagation delay.
-- Keep-alive, WebSocket, long-polling và request dài.
-- Capacity node còn lại sau drain.
-- Sticky session/replication hoặc chính sách đăng nhập lại.
-- Termination grace period và timeout của proxy.
-- Đảm bảo cleanup JDBC pool/background executors.
+- Health-check interval and propagation delay.
+- Keep-alive, WebSockets, long-polling, and long-running requests.
+- Remaining node capacity after draining.
+- Sticky sessions/replication or re-login policy.
+- Termination grace period and proxy timeouts.
+- Ensuring cleanup of JDBC pools/background executors.
 
-`contextDestroyed` thường được gọi khi ứng dụng đang dừng, quá muộn để là tín hiệu drain duy nhất.
+`contextDestroyed` is usually called while the application is already stopping, too late to serve as the sole drain signal.
 
-## 27. Tomcat vẫn sống nhưng không phục vụ tốt
+## 27. Tomcat is alive but not serving well
 
-**Worker threads cạn:** HTTP Connector nghe cổng nhưng request chờ connection DB; xem busy threads, thread dump, pool borrow wait.
+**Worker threads exhausted:** the HTTP Connector listens on the port, yet requests wait for DB connections; check busy threads, thread dumps, and pool borrow wait.
 
-**GC pause dài:** JVM còn process nhưng không phản hồi trong khoảng ngắn; probe threshold quá chặt có thể gây restart loop.
+**Long GC pauses:** the JVM process still exists yet stops responding briefly; overly tight probe thresholds can cause a restart loop.
 
-**JDBC pool cạn:** liveness có thể trả 200 nhưng readiness/checkout fail; phân biệt leak, slow SQL, long transaction và DB outage.
+**JDBC pool exhausted:** liveness can return 200 while readiness/checkout fail; distinguish leaks, slow SQL, long transactions, and DB outages.
 
-**Deploy sai WAR:** Tomcat và ROOT vẫn 200 nhưng Context thật 404; kiểm tra deployment log, artifact và Host mapping.
+**Wrong WAR deployed:** Tomcat and ROOT still return 200 while the real Context returns 404; check deployment logs, artifacts, and Host mapping.
 
-**TLS ở proxy hết hạn:** backend health nội bộ xanh nhưng client không kết nối HTTPS công khai; cần synthetic TLS check ở edge.
+**Proxy TLS expired:** internal backend health is green yet clients cannot connect over public HTTPS; synthetic TLS checks at the edge are needed.
 
-**Wrong build hoặc schema:** health ready 200 trong khi route nghiệp vụ 500; kiểm tra version digest, DB migration và smoke test.
+**Wrong build or schema:** readiness health returns 200 while business routes return 500; check version digest, DB migrations, and smoke tests.
 
-**Monitoring agent lỗi:** không lấy được JMX metrics nhưng ứng dụng vẫn bình thường; phân biệt mất visibility với mất availability.
+**Monitoring agent failure:** JMX metrics cannot be collected while the application is still normal; distinguish loss of visibility from loss of availability.
 
-## 28. Kết hợp metrics, logs và traces
+## 28. Combining metrics, logs, and traces
 
-Một sự cố điển hình:
+A typical incident:
 
 ~~~text
-ALERT: /shop/checkout p99 > 3s trong 10 phút
+ALERT: /shop/checkout p99 > 3s for 10 minutes
 Process              = active
-JVM heap             = ổn
-Tomcat busy threads  = cao
-JDBC pool active     = sát max
-JDBC borrow wait     = tăng
-Database lock waits  = tăng
-Nhận định            = bottleneck DB/transaction
-Không kết luận       = JVM đã chết
+JVM heap             = stable
+Tomcat busy threads  = high
+JDBC pool active     = near max
+JDBC borrow wait     = rising
+Database lock waits  = rising
+Assessment           = DB/transaction bottleneck
+Do not conclude      = JVM is dead
 ~~~
 
-Cách xử lý là kiểm tra SQL execution, long-running transactions, lock contention, request admission và retry policy; restart JVM chưa chắc giúp.
+The approach is to check SQL execution, long-running transactions, lock contention, request admission, and retry policy; restarting the JVM will not necessarily help.
 
-| Nguồn | Câu hỏi |
+| Source | Question |
 |---|---|
-| Metrics | Hiện tượng có xảy ra diện rộng, đang tăng hay giảm? |
-| Logs | Một request/deploy/driver gặp ngoại lệ gì? |
-| Traces | Request bị chậm ở servlet, borrow connection, SQL hay downstream call? |
-| Synthetic check | User journey thật có còn thành công? |
+| Metrics | Is the phenomenon widespread, increasing, or decreasing? |
+| Logs | What exception did a specific request/deploy/driver encounter? |
+| Traces | Was the request slow in the servlet, connection borrow, SQL, or downstream call? |
+| Synthetic check | Do real user journeys still succeed? |
 
-Không đưa SQL chứa dữ liệu nhạy cảm hoặc stack trace dài vào health response. Health chỉ cần kết quả ngắn; chi tiết điều tra nằm ở hệ thống log/trace có phân quyền.
+Do not include SQL containing sensitive data or long stack traces in health responses. Health only needs a short result; investigation details belong in access-controlled log/trace systems.
 
-## 29. Thiết kế cảnh báo tránh restart storm
+## 29. Designing alerts to avoid restart storms
 
-Một lỗi transient đơn lẻ không nên ngay lập tức thành sự cố P1. Nên phân biệt:
+A single transient error should not immediately become a P1 incident. Distinguish:
 
-- **Process exit:** cho service manager khởi động lại theo policy có giới hạn.
-- **Liveness fail nhiều lần:** xem khả năng restart có hiệu quả không, đồng thời ghi nguyên nhân.
-- **Readiness fail một node:** rút node nếu đủ capacity, cảnh báo nếu kéo dài.
-- **Readiness fail mọi node:** điều tra dependency chung hoặc rollout; tránh tự restart toàn bộ.
-- **SLI degradation dù health xanh:** ưu tiên xử lý ảnh hưởng người dùng.
-- **Metrics/exporter down:** cảnh báo mất khả năng quan sát, không mặc định coi app chết.
+- **Process exit:** let the service manager restart under a bounded policy.
+- **Repeated liveness failures:** evaluate whether restarting helps, while recording the cause.
+- **Single-node readiness failure:** drain the node if capacity is sufficient, alert if prolonged.
+- **All-node readiness failure:** investigate shared dependencies or rollouts; avoid auto-restarting everything.
+- **SLI degradation despite green health:** prioritize addressing user impact.
+- **Metrics/exporter down:** alert on loss of observability, do not assume the app is dead by default.
 
-Đặt threshold theo phân bố latency, startup time, GC pause và SLO thực tế. Cảnh báo có giá trị cần có owner, mức độ nghiêm trọng và runbook hành động.
+Set thresholds based on latency distributions, startup time, GC pauses, and real SLOs. Actionable alerts need an owner, severity level, and action runbook.
 
-## 30. Thực hành staging: tiến trình khỏe, ứng dụng lỗi
+## 30. Staging practice: healthy process, broken application
 
-**Mục tiêu:** chứng minh trực tiếp một Tomcat process có thể đang chạy trong khi Context hoặc chức năng nghiệp vụ không khả dụng.
+**Goal:** directly prove that a Tomcat process can be running while the Context or business functionality is unavailable.
 
-### Bước A — trạng thái chuẩn
+### Step A — baseline state
 
-1. Khởi động Tomcat staging và kiểm tra PID/service state.
-2. Kiểm tra Connector đã listen đúng cổng.
-3. Gọi `/shop/internal/health/live` và `/shop/internal/health/ready`.
-4. Gọi một endpoint nghiệp vụ read-only; ghi status, latency.
-5. Ghi baseline busy threads, heap, JDBC pool và HTTP error rate.
+1. Start staging Tomcat and check PID/service state.
+2. Verify the Connector is listening on the right port.
+3. Call `/shop/internal/health/live` and `/shop/internal/health/ready`.
+4. Call a read-only business endpoint; record status and latency.
+5. Record baseline busy threads, heap, JDBC pool, and HTTP error rate.
 
-### Bước B — Context lỗi deploy
+### Step B — Context deployment failure
 
-Trong môi trường lab được phép, thử một bản WAR có cấu hình startup lỗi:
+In an authorized lab environment, test a WAR with broken startup configuration:
 
-1. Xem Tomcat process vẫn active.
-2. Kiểm tra ROOT hoặc Context khác vẫn phản hồi.
-3. Kiểm tra app `/shop` có thể 404/503 vì chưa deploy.
-4. Đọc log deploy và phân biệt lỗi ứng dụng với lỗi Connector.
-5. Khôi phục artifact hợp lệ và xác minh readiness trở về 200.
+1. Observe that the Tomcat process remains active.
+2. Check that ROOT or another Context still responds.
+3. Check that `/shop` may return 404/503 because it failed to deploy.
+4. Read deployment logs and distinguish application errors from Connector errors.
+5. Restore a valid artifact and verify readiness returns to 200.
 
-Không thử gây lỗi deployment trên production đang phục vụ user.
+Do not intentionally break deployments in production serving users.
 
-### Bước C — DB không sẵn sàng
+### Step C — DB unavailable
 
-Dùng database thử nghiệm hoặc test double có thể bật trạng thái unavailable:
+Use a test database or test double that can be toggled unavailable:
 
-1. Liveness vẫn trả lời nếu HTTP stack còn hoạt động.
-2. Readiness trở 503 nếu DB chính là dependency thiết yếu theo policy.
-3. Request thực sự dùng DB được xử lý thất bại có kiểm soát.
-4. Đọc metrics pool/DB và chứng minh restart JVM không phải giải pháp mặc định.
-5. Phục hồi DB; xác minh readiness và nghiệp vụ trở lại.
+1. Liveness still responds if the HTTP stack is working.
+2. Readiness becomes 503 if the primary DB is an essential dependency per policy.
+3. Actual DB-backed requests fail gracefully in a controlled manner.
+4. Read pool/DB metrics and demonstrate that restarting the JVM is not the default solution.
+5. Restore the DB; verify readiness and business operations recover.
 
-### Bước D — health probe sai đường
+### Step D — health probe on the wrong path
 
-Cấu hình thử LB gọi `/` trong khi app ở `/shop`. So sánh kết quả và sửa thành đúng `/shop/internal/health/ready`. Kiểm tra từng node, không chỉ qua public LB.
+Test configuring the LB to call `/` while the app is at `/shop`. Compare results and fix it to the correct `/shop/internal/health/ready`. Check each individual node, not just through the public LB.
 
-### Bước E — đánh giá
+### Step E — evaluation
 
-Báo cáo lab nên có:
+The lab report should include:
 
 - Timestamp, node ID, build version.
-- Kết quả process check.
+- Process check results.
 - Liveness/readiness status.
-- HTTP status/latency của endpoint nghiệp vụ.
-- Metrics DB/threads khi xảy ra lỗi.
-- Thời gian phát hiện, phục hồi và cảnh báo.
-- Bài học về tác dụng của từng loại probe.
+- HTTP status/latency of business endpoints.
+- DB/thread metrics during the failure.
+- Time to detect, recover, and alert.
+- Lessons learned on the role of each probe type.
 
-## 31. Bảng xử lý sự cố nhanh
+## 31. Quick troubleshooting table
 
-| Triệu chứng | Kiểm tra thêm | Hướng xử lý |
+| Symptom | Check further | Remediation direction |
 |---|---|---|
-| Service active nhưng connection refused | Socket, bind IP, process PID, firewall | Connector chưa start hoặc route mạng sai |
-| Port mở nhưng HTTP timeout | Thread dump, busy threads, GC | Worker/GC/blocking dependency |
-| ROOT 200 nhưng app 404 | Context path, WAR deploy logs | Sai deploy hoặc URL |
-| Live 200, ready 503 | Readiness reasons, DB pool/connection | App chưa sẵn sàng hoặc dependency thiết yếu lỗi |
-| Live/ready 200, user 500 | Error SLI theo route, traces, schema | Health quá nông hoặc nghiệp vụ lỗi |
-| LB 503, gọi localhost 200 | LB membership, Host/SNI, routing | LB/proxy/network |
-| Pod liên tục restart | K8s events, startup duration, thresholds | Probe quá sớm, crash hoặc sai path |
-| DB outage gây restart toàn bộ node | Liveness phụ thuộc DB | Tách probe và khôi phục DB |
-| Một node đã drain vẫn nhận traffic | LB propagation, connection reuse | Điều phối/drain chưa đúng |
-| TLS expired nhưng Tomcat UP | Public TLS certificate và edge metrics | Gia hạn certificate ở đúng termination |
-| Metrics mất nhưng HTTP vẫn 200 | Exporter/JMX auth/network | Sửa observability, không tự restart app |
-| User logout sau rolling deployment | Session Manager, sticky/replication | Đánh giá state continuity và drain |
+| Service active yet connection refused | Socket, bind IP, process PID, firewall | Connector has not started or network route is wrong |
+| Port open yet HTTP timeout | Thread dump, busy threads, GC | Worker/GC/blocking dependency |
+| ROOT 200 yet app 404 | Context path, WAR deploy logs | Wrong deployment or URL |
+| Live 200, ready 503 | Readiness reasons, DB pool/connection | App not ready or essential dependency failed |
+| Live/ready 200, users get 500 | Error SLI by route, traces, schema | Health check too shallow or business logic error |
+| LB 503, localhost returns 200 | LB membership, Host/SNI, routing | LB/proxy/network |
+| Pod restarts continuously | K8s events, startup duration, thresholds | Probe too early, crash, or wrong path |
+| DB outage restarts all nodes | Liveness depends on DB | Separate probes and recover DB |
+| Drained node still receives traffic | LB propagation, connection reuse | Improper orchestration/drain |
+| TLS expired while Tomcat is UP | Public TLS certificate and edge metrics | Renew certificate at the right termination point |
+| Metrics missing while HTTP still 200 | Exporter/JMX auth/network | Fix observability, do not auto-restart app |
+| Users logged out after rolling deployment | Session Manager, sticky/replication | Evaluate state continuity and drain |
 
-Đi từ **process → socket → Host/Context → readiness → dependency → user journey** để tránh kết luận sai.
+Follow **process → socket → Host/Context → readiness → dependency → user journey** to avoid wrong conclusions.
 
-## 32. Checklist cho production monitoring
+## 32. Production monitoring checklist
 
-- [ ] Đã phân biệt process, JVM, Connector, Context và sức khỏe của ứng dụng.
-- [ ] Không dùng riêng trạng thái systemd/Windows Service làm health của WAR.
-- [ ] HTTP probe trỏ đúng Context path và virtual Host, không chỉ ROOT.
-- [ ] Có liveness nhẹ, readiness theo điều kiện phục vụ, startup grace hợp lý.
-- [ ] Probe không tạo HttpSession hoặc giao dịch có side effect.
-- [ ] Health endpoint dùng status 2xx/503 rõ ràng, không bị proxy cache.
-- [ ] Timeout/threshold tránh flapping và restart loop.
-- [ ] Liveness không đánh fail chỉ vì một dependency chung tạm thời down.
-- [ ] Readiness fail loại node khỏi traffic theo chính sách, không tự restart vô cớ.
-- [ ] Có drain/graceful shutdown trước rollout hoặc restart.
-- [ ] Có metrics busy threads, JDBC pool, GC, heap và OS resources.
-- [ ] Có HTTP request rate, error rate, p95/p99 và synthetic journey metrics.
-- [ ] Có kiểm tra riêng từng backend node và public endpoint qua LB.
-- [ ] Health request dùng Host/SNI đúng; backend không bị truy cập vòng qua proxy.
-- [ ] JMX/Manager/status interfaces được bảo vệ và không dùng role quản trị quá rộng.
-- [ ] Log không chứa token, password, session cookie hoặc dữ liệu cá nhân nhạy cảm.
-- [ ] Có alert cho process crash, readiness failure, SLI degradation và missing metrics riêng.
-- [ ] Capacity được tính theo số node ready và tải thực tế.
-- [ ] Có runbook cho DB outage, thread pool saturation, deploy lỗi và proxy lỗi.
-- [ ] Staging đã thử trạng thái PID sống nhưng Context/DB không hoạt động.
-- [ ] Sau phục hồi phải xác minh nghiệp vụ thực tế, không chỉ process RUNNING.
+- [ ] Distinguished process, JVM, Connector, Context, and application health.
+- [ ] Do not rely solely on systemd/Windows Service status as WAR health.
+- [ ] HTTP probes target the exact Context path and virtual Host, not just ROOT.
+- [ ] Lightweight liveness, condition-based readiness, and reasonable startup grace period are configured.
+- [ ] Probes do not create `HttpSession` or side-effecting transactions.
+- [ ] Health endpoints use clear 2xx/503 statuses and are not cached by proxies.
+- [ ] Timeouts/thresholds prevent flapping and restart loops.
+- [ ] Liveness does not fail solely due to a temporary shared dependency outage.
+- [ ] Readiness failure removes the node from traffic per policy without senseless restarts.
+- [ ] Drain/graceful shutdown precedes rollouts or restarts.
+- [ ] Metrics cover busy threads, JDBC pool, GC, heap, and OS resources.
+- [ ] Metrics cover HTTP request rate, error rate, p95/p99, and synthetic journeys.
+- [ ] Separate checks exist for individual backend nodes and the public endpoint via LB.
+- [ ] Health requests use the proper Host/SNI; backends cannot be bypassed around the proxy.
+- [ ] JMX/Manager/status interfaces are protected and do not use overly broad admin roles.
+- [ ] Logs do not contain tokens, passwords, session cookies, or sensitive personal data.
+- [ ] Separate alerts exist for process crashes, readiness failures, SLI degradation, and missing metrics.
+- [ ] Capacity is calculated from ready nodes and real load.
+- [ ] Runbooks exist for DB outages, thread pool saturation, failed deployments, and proxy errors.
+- [ ] Staging has tested the case where PID is alive yet Context/DB fails.
+- [ ] After recovery, real business functionality is verified, not just process `RUNNING`.
 
-**Kết luận:** “Tomcat đang chạy” là tín hiệu cần nhưng không đủ. Một dịch vụ khỏe khi đúng WAR được triển khai, Connector và Context xử lý request, dependency thiết yếu đáp ứng và người dùng hoàn thành được thao tác theo SLO. **Liveness** giúp quyết định có restart instance, **readiness** giúp quyết định nhận traffic, **startup probe** bảo vệ giai đoạn khởi động, còn **metrics và synthetic tests** đo sức khỏe phục vụ thực tế. Tách bạch các tín hiệu và hành động giúp phục hồi nhanh hơn mà không tự tạo sự cố từ restart hoặc route sai.
-
+**Conclusion:** “Tomcat is running” is a necessary but insufficient signal. A service is healthy when the right WAR is deployed, the Connector and Context process requests, essential dependencies respond, and users complete their tasks within SLO. **Liveness** helps decide whether to restart an instance, **readiness** helps decide whether to accept traffic, **startup probes** protect the startup phase, and **metrics and synthetic tests** measure real serving health. Separating signals and actions speeds up recovery without causing self-inflicted incidents from bad restarts or misrouting.

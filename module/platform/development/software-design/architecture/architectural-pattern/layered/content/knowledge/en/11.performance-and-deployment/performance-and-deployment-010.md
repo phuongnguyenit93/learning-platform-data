@@ -1,144 +1,144 @@
-# Đánh giá đường tắt giữa các tầng bằng số đo và ngoại lệ kiến trúc rõ ràng
+# Evaluating Layer Shortcuts Using Metrics and Explicit Architectural Exceptions
 
-Trong chương **Hiệu năng và triển khai**, bài học này hướng dẫn cách đánh giá một đường đi tắt giữa các tầng của ứng dụng bằng dữ liệu thực tế, sau đó quyết định có nên cho phép ngoại lệ kiến trúc hay không. Với module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, mục tiêu là tổ chức phần mềm theo kiến trúc phân tầng: tầng trình bày, ứng dụng, nghiệp vụ và truy cập dữ liệu có trách nhiệm riêng, đồng thời cần cân bằng khả năng thay đổi với hiệu năng khi hệ thống vận hành.
+In the **Performance and Deployment** chapter, this lesson guides you through evaluating shortcuts across application layers using real measurements and deciding whether an architectural exception should be permitted. In the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, the goal is organizing software with layered architecture: presentation, application, domain, and data access each have distinct responsibilities, while maintainability must be balanced with runtime performance.
 
-Khi một endpoint chậm, cách sửa có vẻ nhanh là bỏ qua một tầng: controller gọi thẳng repository, dịch vụ ứng dụng truy cập `JdbcTemplate`, hoặc một module đọc trực tiếp bảng của module khác. Đường đi ngắn hơn có thể giảm một số bước, nhưng cũng có thể bỏ qua kiểm tra quyền, quy tắc nghiệp vụ, transaction, audit, cache hoặc hợp đồng dữ liệu. Hơn nữa, lời gọi giữa các lớp trong cùng tiến trình thường rất nhỏ so với thời gian truy vấn database, gọi mạng, serialize hoặc chờ khóa. Vì vậy, không thể kết luận một tầng là nguyên nhân gây chậm chỉ bằng cách đếm số lớp.
+When an endpoint is slow, a tempting quick fix is bypassing a layer: a controller calling a repository directly, an application service invoking `JdbcTemplate`, or one module reading another module's tables directly. A shorter path may skip a few steps, yet it can also bypass authorization checks, business rules, transactions, auditing, caching, or data contracts. Moreover, in-process method calls between classes are usually tiny compared to database queries, network calls, serialization, or lock waits. Therefore, you cannot blame a layer for slowness merely by counting classes.
 
-Một quyết định tốt cần trả lời ba câu hỏi: **điều gì đang thực sự chậm, giải pháp nào cải thiện số đo, và ngoại lệ nào được phép tồn tại với giới hạn rõ ràng?** Ngoại lệ có thể hợp lý trong một số đường đọc chuyên biệt, nhưng phải có bằng chứng, phạm vi, chủ sở hữu, kiểm thử bảo vệ và thời điểm xem xét lại.
+A sound decision answers three questions: **what is actually slow, which solution improves the metrics, and which exception may exist within explicit boundaries?** An exception can be justified for specialized read paths, provided it has evidence, narrow scope, an owner, protective tests, and a scheduled review date.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt đường đi tắt thực sự với tối ưu hóa bên trong một tầng.
-- Đo bottleneck bằng metric, trace, profiler và benchmark phù hợp.
-- So sánh lợi ích hiệu năng với chi phí về nghiệp vụ, bảo mật, transaction và bảo trì.
-- Ưu tiên tối ưu truy vấn, projection, batching hoặc cache trước khi bỏ qua một ranh giới.
-- Xác định điều kiện cho phép ngoại lệ kiến trúc và ghi lại quyết định có thể kiểm tra.
-- Dùng kiểm thử kiến trúc và số đo sau triển khai để ngăn ngoại lệ lan rộng.
+- Distinguish a genuine layer shortcut from optimizations inside a layer.
+- Measure bottlenecks using appropriate metrics, traces, profilers, and benchmarks.
+- Weigh performance gains against business-rule, security, transaction, and maintenance costs.
+- Prioritize query optimization, projections, batching, or caching before bypassing a boundary.
+- Define criteria for permitting architectural exceptions and document auditable decisions.
+- Use architecture tests and post-deployment measurements to keep exceptions from spreading.
 
-## 1. Đường tắt giữa các tầng là gì?
+## 1. What is a shortcut across layers?
 
-Trong kiến trúc phân tầng, một đường đi thông thường có thể là:
+In a layered architecture, a standard path might look like:
 
 ~~~mermaid
 flowchart TD
     C[Presentation: Controller] --> A[Application: Use case]
-    A --> D[Domain: Quy tắc nghiệp vụ]
+    A --> D[Domain: Business rules]
     A --> P[Data access port]
     P --> R[Persistence adapter]
     R --> DB[(Database)]
 ~~~
 
-Một đường tắt xuất hiện khi thành phần gọi bỏ qua trách nhiệm hoặc hợp đồng của một tầng. Ví dụ, controller gọi trực tiếp JPA repository để đọc entity và tự quyết định cách cập nhật trạng thái đơn hàng. Hoặc dịch vụ ứng dụng tự mở JDBC connection để chạy một câu SQL mà không đi qua adapter dữ liệu được thiết kế.
+A shortcut occurs when a caller bypasses a layer's responsibility or contract. For example, a controller calls a JPA repository directly to fetch an entity and decides on its own how to update order status. Or an application service opens a JDBC connection directly to execute SQL without going through the designed data adapter.
 
-Không phải mọi lời gọi trực tiếp đều là đường tắt xấu. Một service gọi repository là quan hệ bình thường trong nhiều kiến trúc phân tầng. Một query adapter dùng SQL projection thay vì ORM entity cũng có thể là tối ưu hóa hợp lệ bên trong tầng truy cập dữ liệu. Cần phân biệt:
+Not every direct call is a bad shortcut. A service calling a repository is normal in many layered architectures. A query adapter using SQL projections instead of ORM entities is also a valid optimization inside the data access layer. Distinguish between:
 
-- **Tối ưu bên trong ranh giới:** thay câu SQL, thêm chỉ mục, dùng projection, batching hoặc cache mà consumer vẫn dùng cùng hợp đồng.
-- **Thay đổi hợp đồng hoặc luồng tầng:** bỏ qua một tầng, gọi trực tiếp thành phần thuộc tầng khác hoặc làm lộ kiểu dữ liệu nội bộ.
-- **Ngoại lệ có chủ đích:** một luồng cụ thể được phép đi theo đường khác vì có bằng chứng và điều kiện bảo vệ rõ ràng.
+- **Optimization inside a boundary:** changing SQL, adding indexes, using projections, batching, or caching while consumers keep using the same contract.
+- **Changing contracts or layer flow:** skipping a layer, calling components in another layer directly, or exposing internal data types.
+- **Intentional exception:** allowing a specific flow to take an alternate path with clear evidence and guardrails.
 
-Các tầng là ranh giới logic; chúng có thể chạy trong cùng tiến trình. Không nên giả định rằng mỗi lần gọi qua một tầng đều tạo thêm một network hop. Tách tầng thành package, module hay tiến trình là các quyết định khác nhau và cần đo chi phí đúng theo cách triển khai thực tế.
+Layers are logical boundaries; they can run in the same process. Do not assume every layer traversal creates a network hop. Organizing layers into packages, modules, or processes are separate decisions, and costs should be measured according to the real deployment model.
 
-## 2. Vì sao không nên tối ưu bằng cảm giác?
+## 2. Why you should not optimize on gut feeling
 
-Giả sử endpoint `GET /orders/{id}` có độ trễ p95 là 900 ms. Nhóm phát triển nhận thấy request đi qua controller, service, mapper, repository và adapter, rồi đề xuất bỏ service để controller gọi repository trực tiếp. Nhưng 900 ms có thể chủ yếu đến từ:
+Suppose `GET /orders/{id}` has a p95 latency of 900 ms. The team notices the request passes through controller, service, mapper, repository, and adapter, and proposes removing the service so the controller calls the repository directly. Yet the 900 ms may mostly come from:
 
-- Một truy vấn ORM tải nhiều quan hệ lazy và gây N+1 query.
-- Database phải quét toàn bảng vì thiếu chỉ mục phù hợp.
-- Endpoint gọi một dịch vụ bên ngoài tuần tự.
-- Response chứa quá nhiều dữ liệu hoặc serialize một graph entity lớn.
-- Pool connection cạn, thread phải chờ hoặc có transaction giữ khóa lâu.
-- Một cache miss xảy ra thường xuyên hoặc cache key không phù hợp.
+- An ORM query loading lazy relationships and triggering N+1 queries.
+- The database doing a full table scan due to a missing index.
+- The endpoint calling an external service sequentially.
+- The response carrying excessive data or serializing a huge entity graph.
+- Exhausted connection pools, waiting threads, or transactions holding locks too long.
+- Frequent cache misses or a poorly designed cache key.
 
-Nếu thời gian thực thi method service chỉ chiếm 0,2 ms, bỏ nó không thể giải quyết phần lớn độ trễ. Nếu service đang thực hiện kiểm tra quyền hoặc áp dụng transaction, bỏ nó còn có thể tạo lỗi chức năng và bảo mật.
+If executing the service method takes only 0.2 ms, removing it cannot fix most of the latency. Worse, if the service performs authorization checks or manages transactions, bypassing it can introduce functional and security bugs.
 
-Đếm số dòng code, số package hoặc số lần gọi method không thay thế được phép đo. Hãy đo theo luồng người dùng thực tế, xác định phần thời gian tiêu tốn và tìm nguyên nhân có thể kiểm chứng.
+Counting lines of code, packages, or method calls cannot replace measurement. Measure along real user flows, see where time is spent, and find verifiable root causes.
 
-## 3. Thiết lập baseline trước khi thay đổi
+## 3. Establish a baseline before changing anything
 
-Baseline là số đo đại diện cho hành vi hiện tại, được thu thập trước khi tối ưu. Cần xác định rõ:
+A baseline is a representative set of measurements collected before optimizing. Clearly specify:
 
-1. **Kịch bản:** endpoint hoặc ca sử dụng nào, với dữ liệu và thao tác nào?
-2. **Tải:** bao nhiêu request đồng thời, tốc độ đến, kích thước dữ liệu và tỷ lệ đọc/ghi?
-3. **Môi trường:** phiên bản ứng dụng, cấu hình JVM, database, network, cache và phần cứng nào?
-4. **Chỉ số:** độ trễ, throughput, tỷ lệ lỗi, CPU, bộ nhớ, GC, connection pool, số query và thời gian database.
-5. **Phân vị:** p50, p95, p99 và giá trị tối đa khi phù hợp; không chỉ nhìn trung bình.
+1. **Scenario:** which endpoint or use case, with what data and operations?
+2. **Load:** how many concurrent requests, arrival rate, data volume, and read/write ratio?
+3. **Environment:** which app version, JVM flags, database, network, cache, and hardware?
+4. **Metrics:** latency, throughput, error rate, CPU, memory, GC, connection pools, query count, and database time.
+5. **Percentiles:** p50, p95, p99, and max where relevant; never look only at the mean.
 
-Ví dụ bảng baseline:
+Example baseline table:
 
-| Chỉ số | Trước tối ưu | Mục tiêu minh họa |
+| Metric | Before optimization | Illustrative target |
 |---|---:|---:|
-| Throughput | 120 request/giây | Ít nhất 150 request/giây |
-| Latency p50 | 110 ms | Không tăng đáng kể |
-| Latency p95 | 900 ms | Dưới 400 ms |
-| Latency p99 | 1.800 ms | Dưới 800 ms |
-| Tỷ lệ lỗi | 0,3% | Không tăng |
-| Số query trung bình/request | 38 | Dưới 5 với kịch bản này |
+| Throughput | 120 requests/sec | At least 150 requests/sec |
+| Latency p50 | 110 ms | No significant increase |
+| Latency p95 | 900 ms | Under 400 ms |
+| Latency p99 | 1,800 ms | Under 800 ms |
+| Error rate | 0.3% | No increase |
+| Avg queries/request | 38 | Under 5 for this scenario |
 
-Các số liệu trên chỉ là ví dụ để minh họa cách đặt mục tiêu. Mục tiêu thật phải dựa trên SLO, trải nghiệm người dùng và tải của hệ thống. Không nên chọn mục tiêu chỉ để làm cho một thay đổi trông có vẻ thành công.
+These figures are purely illustrative examples of target setting. Real targets must stem from SLOs, user experience, and system load. Do not pick targets merely to make a change look successful.
 
-### Đo phân vị thay vì chỉ đo trung bình
+### Measure percentiles instead of averages alone
 
-Trung bình có thể che khuất một nhóm request rất chậm. Nếu phần lớn request mất 100 ms nhưng một phần nhỏ mất 2 giây, p50 có thể vẫn tốt trong khi p99 làm trải nghiệm không ổn định. Với endpoint quan trọng, hãy theo dõi p95/p99 theo route hoặc loại ca sử dụng và quan sát theo thời gian.
+Averages can conceal a slow subset of requests. If most requests finish in 100 ms while a small fraction take 2 seconds, p50 can look fine while p99 degrades experience. For critical endpoints, monitor p95/p99 by route or use case and track trends over time.
 
-Khi so sánh trước và sau, dùng cùng cách tạo tải, cùng phân phối dữ liệu và môi trường tương đương. Ghi lại cả tỷ lệ lỗi và tài nguyên tiêu thụ; một giải pháp làm p95 tốt hơn nhưng tăng CPU gấp đôi hoặc gây lỗi dưới tải cao chưa chắc là tối ưu.
+When comparing before and after, keep load generation, data distribution, and environment equivalent. Record error rates and resource usage too; a tweak that lowers p95 while doubling CPU or causing errors under high load may not be an improvement.
 
-## 4. Dùng trace và profiler để tìm đúng bottleneck
+## 4. Use traces and profilers to locate the real bottleneck
 
-### Distributed tracing và span theo tầng
+### Distributed tracing and per-layer spans
 
-Trace giúp nhìn thấy thời gian của một request qua các thành phần. Với ứng dụng có instrumentation phù hợp, có thể quan sát span cho controller, use case, repository, truy vấn SQL và lời gọi dịch vụ ngoài.
+Tracing visualizes a request's timeline across components. With proper instrumentation, you can observe spans for controllers, use cases, repositories, SQL queries, and external service calls.
 
 ~~~mermaid
 flowchart LR
-    A[Controller và mapping<br/>8 ms] --> B[Application use case<br/>18 ms]
+    A[Controller and mapping<br/>8 ms] --> B[Application use case<br/>18 ms]
     B --> C[Database query<br/>620 ms]
     C --> D[External service<br/>180 ms]
-    D --> E[Serialization và response<br/>24 ms]
+    D --> E[Serialization and response<br/>24 ms]
 ~~~
 
-Trong ví dụ, phần lớn thời gian nằm ở database và dịch vụ ngoài. Tối ưu vài lời gọi method giữa controller và service không có khả năng tạo khác biệt lớn. Có thể cần kiểm tra kế hoạch thực thi SQL, index, connection pool hoặc cách gọi dịch vụ ngoài.
+In this example, most time sits in the database and external service. Shaving a couple of method calls between controller and service will not make a major difference. Instead, inspect SQL execution plans, indexes, connection pools, or how the external service is called.
 
-Khi trace qua nhiều tiến trình, cần correlation/trace context để nối span. Với tác vụ bất đồng bộ, message hoặc scheduler, phải truyền context qua metadata hoặc cơ chế instrumentation phù hợp; không giả định thread-local của request sẽ tự đi theo sang worker.
+Across processes, propagate correlation/trace context to link spans. For async work, messages, or schedulers, pass context via metadata or appropriate instrumentation; do not assume request thread-locals automatically follow to worker threads.
 
-### Profiling JVM
+### Profiling the JVM
 
-Profiler giúp tìm nơi CPU, bộ nhớ hoặc thời gian chờ được tiêu thụ. Với Java, Java Flight Recorder (JFR) và Java Mission Control có thể giúp quan sát:
+Profilers pinpoint where CPU, memory, or wait time goes. For Java, Java Flight Recorder (JFR) and Java Mission Control help inspect:
 
-- Hot method và mức sử dụng CPU.
-- Allocation rate, object sống lâu và áp lực garbage collection.
-- Thread contention, monitor lock và thời gian chờ.
-- Socket, file I/O và sự kiện liên quan đến runtime.
+- Hot methods and CPU utilization.
+- Allocation rates, long-lived objects, and garbage collection pressure.
+- Thread contention, monitor locks, and wait times.
+- Socket/file I/O and runtime events.
 
-Nếu CPU cao, tìm hot method hoặc thuật toán tốn kém. Nếu CPU thấp nhưng latency cao, kiểm tra I/O, connection pool, khóa và dịch vụ phụ thuộc. Nếu GC thường xuyên, xem allocation, object graph và kích thước heap trước khi đổi cấu trúc tầng.
+If CPU is high, inspect hot methods or costly algorithms. If CPU is low while latency is high, inspect I/O, connection pools, locks, and downstream dependencies. If GC runs frequently, analyze allocations, object graphs, and heap size before changing layer structures.
 
-Profiler có overhead và cách thu thập khác nhau. Nên chọn cấu hình phù hợp, đo trên môi trường gần production và so sánh với baseline. Không suy luận từ một ảnh chụp profiler ngắn hoặc một lần chạy không đại diện.
+Profilers differ in overhead and collection modes. Choose suitable settings, profile in a production-like environment, and compare against baseline. Do not extrapolate from a brief profiler snapshot or an unrepresentative run.
 
-### Đo database riêng
+### Measure the database separately
 
-Kiểm tra số câu SQL, thời gian từng truy vấn, số hàng đọc/ghi, kế hoạch thực thi và mức chờ khóa. Công cụ `EXPLAIN` hoặc `EXPLAIN ANALYZE` tùy database có thể cho biết truy vấn đang dùng index hay quét bảng. Cần thận trọng với lệnh phân tích có thực thi truy vấn thật hoặc tạo tải đáng kể trên production.
+Inspect SQL query counts, per-query durations, rows scanned/written, execution plans, and lock waits. Tools like `EXPLAIN` or `EXPLAIN ANALYZE` (depending on the DBMS) show whether queries use indexes or scan tables. Be cautious with analysis commands that execute real queries or add heavy load in production.
 
-Một truy vấn chậm có thể được cải thiện bằng index, thay join, projection, pagination hoặc giảm số lần gọi. Trước khi bỏ tầng ứng dụng, hãy xác minh rằng bottleneck thực sự nằm ở đường gọi tầng đó.
+A slow query can often be fixed with indexes, adjusted joins, projections, pagination, or fewer calls. Verify that the application layer call path is truly the bottleneck before bypassing a layer.
 
-## 5. So sánh các phương án tối ưu theo chi phí và rủi ro
+## 5. Compare optimization options by cost and risk
 
-Khi đã biết bottleneck, hãy so sánh các phương án từ ít xâm lấn đến nhiều xâm lấn:
+Once the bottleneck is known, compare options from least invasive to most invasive:
 
-| Phương án | Ví dụ | Ảnh hưởng ranh giới | Rủi ro cần kiểm tra |
+| Option | Example | Boundary impact | Risks to verify |
 |---|---|---|---|
-| Tối ưu truy vấn trong adapter | Thêm index, sửa join, tránh N+1 | Giữ nguyên hợp đồng tầng | Index tăng chi phí ghi; query plan khác theo dữ liệu. |
-| Projection/read model | Chỉ lấy cột cần cho màn hình | Giữ port đọc, giảm tải ORM | Phải đồng bộ mapping và quyền truy cập dữ liệu. |
-| Batching | Gom nhiều lần ghi hoặc đọc thành chunk | Giữ ca sử dụng nhưng thay cách thực hiện | Transaction lớn, lỗi một phần, bộ nhớ và retry. |
-| Cache | Cache kết quả đọc theo key | Có thể giữ nguyên API | Stale data, invalidation, quyền truy cập và stampede. |
-| Xử lý bất đồng bộ | Đưa công việc dài vào queue | Thay đổi hợp đồng thời gian phản hồi | Eventual consistency, retry và idempotency. |
-| Thay đổi luồng tầng | Bỏ qua use case hoặc gọi trực tiếp adapter | Tác động kiến trúc rõ rệt | Bỏ sót kiểm tra, transaction, audit, cache hoặc validation. |
+| Query tuning inside adapter | Add index, fix join, eliminate N+1 | Preserves layer contracts | Indexes add write cost; query plans vary by data |
+| Projection/read model | Select only screen-needed columns | Keeps read port, cuts ORM overhead | Keep mappings and data permissions aligned |
+| Batching | Group multiple writes or reads into chunks | Keeps use case while changing execution | Large transactions, partial failures, memory, retries |
+| Caching | Cache read results by key | Can preserve API | Stale data, invalidation, access scope, stampedes |
+| Async processing | Offload long work to a queue | Changes response-time contract | Eventual consistency, retries, idempotency |
+| Changing layer flow | Bypass use case or call adapter directly | Visible architectural impact | Skipping checks, transactions, audit, caching, validation |
 
-Không phải phương án ít xâm lấn luôn tốt hơn; có trường hợp cần thay đổi lớn. Nhưng hãy chọn giải pháp có lợi ích đo được và tổng chi phí phù hợp, bao gồm chi phí vận hành và bảo trì trong tương lai.
+Less invasive options are not always better; some cases warrant larger changes. Pick the solution offering measurable gains at an acceptable total cost, including future operational and maintenance costs.
 
-## 6. Ví dụ: tối ưu truy vấn mà vẫn giữ hợp đồng tầng
+## 6. Example: optimizing queries while preserving layer contracts
 
-Giả sử màn hình danh sách đơn hàng chỉ cần mã đơn, thời gian tạo và tổng tiền. Repository hiện tại tải toàn bộ entity cùng các quan hệ không cần thiết, gây nhiều query và serialize graph lớn.
+Suppose an order list screen needs only order ID, creation timestamp, and total amount. Currently the repository loads full entities with unneeded relationships, causing many queries and serializing a large graph.
 
-Thay vì để controller truy cập thẳng `JpaRepository`, có thể giữ use case đọc và tối ưu adapter bằng projection:
+Instead of letting the controller access `JpaRepository` directly, keep the read use case and optimize the adapter using a projection:
 
 ~~~java
 import java.math.BigDecimal;
@@ -161,7 +161,7 @@ public interface FindRecentOrders {
 }
 ~~~
 
-Use case điều phối có thể kiểm tra giới hạn và gọi port đọc:
+The orchestrating use case validates the limit and invokes the read port:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -177,14 +177,14 @@ class FindRecentOrdersService implements FindRecentOrders {
     @Override
     public List<OrderSummary> execute(int limit) {
         if (limit < 1 || limit > 200) {
-            throw new IllegalArgumentException("Limit không hợp lệ");
+            throw new IllegalArgumentException("Invalid limit");
         }
         return reader.findRecent(limit);
     }
 }
 ~~~
 
-Adapter JDBC chỉ truy vấn những cột cần thiết:
+The JDBC adapter selects only required columns:
 
 ~~~java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -214,7 +214,7 @@ class JdbcOrderSummaryReader implements OrderSummaryReader {
 }
 ~~~
 
-Controller tiếp tục gọi hợp đồng use case:
+The controller continues calling the use-case contract:
 
 ~~~java
 import java.util.List;
@@ -240,27 +240,27 @@ class OrderQueryController {
 }
 ~~~
 
-Ví dụ giả định database hỗ trợ cú pháp `LIMIT ?`; cú pháp phân trang và cách ánh xạ UUID/timestamp cần điều chỉnh theo hệ quản trị. Các import, kiểu dữ liệu và API có thể cần bổ sung theo phiên bản Java/Spring của dự án. Điều quan trọng là consumer vẫn gọi hợp đồng ứng dụng, adapter tối ưu câu truy vấn và không trả JPA entity ra tầng trình bày.
+This example assumes the database supports `LIMIT ?`; pagination syntax and UUID/timestamp mapping must fit your DBMS. Imports, types, and APIs may also need adjustments for your project's Java/Spring versions. What matters is that the consumer still calls the application contract, the adapter optimizes the query, and no JPA entity leaks into presentation.
 
-Sau khi triển khai, đo lại số query, thời gian SQL, p95/p99, allocation và tải database. Nếu projection làm số query giảm từ 38 xuống 2 và p95 giảm rõ rệt mà không đổi hợp đồng, không cần tạo ngoại lệ bỏ qua tầng.
+After implementing, re-measure query count, SQL duration, p95/p99, allocations, and database load. If the projection drops query count from 38 to 2 and sharply lowers p95 without changing contracts, there is no need to create a layer-bypassing exception.
 
-## 7. Khi nào có thể chấp nhận một đường tắt?
+## 7. When can a shortcut be acceptable?
 
-Một ngoại lệ có thể được cân nhắc khi đồng thời đáp ứng các điều kiện:
+An exception may be considered when all of the following conditions hold simultaneously:
 
-1. Có số đo lặp lại cho thấy đường đi hiện tại gây chi phí đáng kể đối với một SLO hoặc yêu cầu hiệu năng cụ thể.
-2. Đã xem xét giải pháp giữ nguyên ranh giới như tối ưu SQL, projection, batching, cache hoặc giảm dữ liệu trả về; nếu không chọn, phải giải thích lý do.
-3. Đường tắt có phạm vi nhỏ, một mục đích rõ và không tạo ra phụ thuộc ngầm cho các luồng khác.
-4. Các quy tắc nghiệp vụ, quyền truy cập, tenant isolation, audit và tính nhất quán vẫn được bảo đảm ở nơi có trách nhiệm.
-5. Có người sở hữu, kiểm thử bảo vệ và điều kiện xem xét lại khi hệ thống hoặc tải thay đổi.
+1. Repeated measurements prove the current path adds significant cost against a concrete SLO or performance requirement.
+2. Boundary-preserving optimizations such as SQL tuning, projections, batching, caching, or smaller payloads were evaluated; if rejected, reasons are documented.
+3. The shortcut is narrowly scoped, serves a single clear purpose, and creates no hidden dependencies for other flows.
+4. Business rules, access control, tenant isolation, auditing, and consistency remain enforced where responsible.
+5. An owner, protective tests, and review triggers exist when the system or load changes.
 
-Ví dụ có thể cân nhắc là endpoint đọc danh sách thẻ sản phẩm công khai với lưu lượng rất lớn. Endpoint chỉ đọc một projection, không thực hiện chuyển trạng thái, không cần điều phối nhiều nguồn và đã có cơ chế xác thực/ủy quyền phù hợp ở ranh giới. Một adapter truy vấn chuyên biệt có thể được phép phục vụ trực tiếp controller thông qua một hợp đồng read-only được công bố. Ngoại lệ này phải được giới hạn cho endpoint và kiểu dữ liệu cụ thể; không mở quyền cho controller truy cập mọi repository hoặc entity.
+An example worth considering is a very high-traffic public product-card listing endpoint. It reads a single projection, performs no state transitions, coordinates no multiple sources, and enforces auth/policy checks cleanly at the boundary. A specialized query adapter might be allowed to serve the controller directly through a published read-only contract. This exception must be restricted to that specific endpoint and data type; never grant controllers open access to all repositories or entities.
 
-Không nên chấp nhận đường tắt nếu nó bỏ qua kiểm tra quyền hoặc quy tắc miền quan trọng, tạo khả năng ghi dữ liệu không nhất quán, lộ entity nội bộ, phá transaction, làm mất audit hoặc khiến nhiều module phụ thuộc vào schema riêng của nhau. Hiệu năng tốt hơn không bù được dữ liệu sai hoặc lỗ hổng bảo mật.
+Do not accept a shortcut if it skips authorization or critical domain rules, enables inconsistent writes, exposes internal entities, breaks transactions, drops auditing, or couples modules to one another's private schemas. Faster execution cannot compensate for corrupt data or security flaws.
 
-## 8. Ví dụ ngoại lệ đọc có kiểm soát
+## 8. Example of a controlled read exception
 
-Giả sử một endpoint catalog công khai chỉ cần danh sách thẻ hiển thị. Một query port chuyên biệt có thể trả projection bất biến:
+Suppose a public catalog endpoint only needs a list of display cards. A dedicated query port can return an immutable projection:
 
 ~~~java
 import java.util.List;
@@ -273,7 +273,7 @@ public interface FeaturedCatalogReader {
 }
 ~~~
 
-Controller sử dụng trực tiếp query port theo ngoại lệ đã được phê duyệt:
+The controller uses the query port directly under an approved exception:
 
 ~~~java
 import java.util.List;
@@ -295,64 +295,64 @@ class FeaturedCatalogController {
     List<CatalogCard> featured(
             @RequestParam(defaultValue = "20") int limit) {
         if (limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("Limit không hợp lệ");
+            throw new IllegalArgumentException("Invalid limit");
         }
         return reader.findVisibleCards(limit);
     }
 }
 ~~~
 
-Đây là đường ngắn từ presentation tới read-only query port, bỏ qua một lớp điều phối ứng dụng tổng quát. Adapter vẫn nằm sau một hợp đồng nhỏ, chỉ trả projection, chỉ đọc và không công bố entity hoặc `JdbcTemplate`. Trước khi dùng mẫu này, nhóm cần xác định rõ ai kiểm tra quyền, quy tắc hiển thị, lọc tenant và giới hạn dữ liệu. Nếu các điều kiện đó có logic ứng dụng đáng kể, nên đặt lại một query use case để điều phối chúng.
+This is a short path from presentation to a read-only query port, skipping a generic application orchestration layer. The adapter still sits behind a small contract, returns only a projection, stays read-only, and never exposes entities or `JdbcTemplate`. Before adopting this pattern, clarify who enforces permissions, visibility rules, tenant filtering, and result limits. If those checks involve nontrivial application logic, put a query use case back in place to coordinate them.
 
-Ngoại lệ này không cho phép dùng cùng đường gọi để cập nhật catalog, thay đổi giá hoặc thực hiện nghiệp vụ. Các thao tác ghi tiếp tục đi qua ca sử dụng có trách nhiệm kiểm tra quyền và invariant. Nếu sau này endpoint cần phối hợp nhiều nguồn, kiểm tra chính sách phức tạp hoặc áp dụng cache theo actor, ngoại lệ cần được xem xét lại.
+This exception does not permit using the same path to update the catalog, change prices, or run business mutations. Writes continue going through use cases responsible for permissions and invariants. If later the endpoint needs multi-source coordination, complex policies, or actor-scoped caching, revisit the exception.
 
-## 9. Ghi lại ngoại lệ kiến trúc
+## 9. Documenting architectural exceptions
 
-Một ngoại lệ không nên chỉ tồn tại trong lời nói hoặc comment rời rạc. Hãy ghi lại bằng một Architecture Decision Record (ADR) hoặc hồ sơ quyết định tương đương. Nội dung tối thiểu:
+An exception should not live merely in verbal agreements or scattered comments. Record it in an Architecture Decision Record (ADR) or equivalent decision log. Minimum fields:
 
-| Trường | Nội dung cần ghi |
+| Field | What to record |
 |---|---|
-| Bối cảnh | Luồng nào chậm, ai bị ảnh hưởng và SLO nào chưa đạt? |
-| Bằng chứng | Baseline, trace, profiler, query plan, tải thử và thời điểm đo. |
-| Phương án đã xét | Các tối ưu giữ nguyên ranh giới và lý do chọn/bỏ. |
-| Quyết định | Đường tắt cụ thể, module/lớp được phép gọi và hợp đồng được dùng. |
-| Bảo vệ | Quyền, validation, transaction, audit, tenant, giới hạn dữ liệu và kiểm thử. |
-| Chủ sở hữu | Nhóm hoặc người chịu trách nhiệm duy trì ngoại lệ. |
-| Điều kiện kết thúc | Chỉ số hoặc thay đổi nào khiến ngoại lệ phải được gỡ bỏ hay thiết kế lại? |
-| Ngày xem xét | Mốc đánh giá lại hoặc sự kiện kích hoạt việc xem xét. |
+| Context | Which flow is slow, who is impacted, and which SLO is missed? |
+| Evidence | Baseline, traces, profiles, query plans, load tests, and measurement timestamps. |
+| Options considered | Boundary-preserving optimizations evaluated and why chosen/rejected. |
+| Decision | Exact shortcut, allowed callers/modules, and contract used. |
+| Guardrails | Permissions, validation, transactions, audit, tenant isolation, data caps, and tests. |
+| Owner | Team or person responsible for maintaining the exception. |
+| Exit criteria | Metrics or changes requiring removal or redesign of the exception. |
+| Review date | Scheduled re-evaluation date or trigger event. |
 
-Ví dụ nội dung quyết định:
+Example decision record:
 
 ~~~text
-ADR: Cho phép FeaturedCatalogController gọi FeaturedCatalogReader trực tiếp
+ADR: Allow FeaturedCatalogController to call FeaturedCatalogReader directly
 
-Bối cảnh:
-- Endpoint /catalog/featured có p95 420 ms ở tải mục tiêu.
-- Trace cho thấy 70% thời gian nằm trong bước điều phối query không cần thiết.
-- Endpoint chỉ đọc một projection công khai.
+Context:
+- /catalog/featured endpoint has p95 of 420 ms at target load.
+- Traces show 70% of overhead sits in unnecessary query orchestration steps.
+- Endpoint reads only a public projection.
 
-Quyết định:
-- Cho phép controller này gọi FeaturedCatalogReader.
-- Chỉ trả CatalogCard; không expose entity hoặc repository tổng quát.
-- Giới hạn limit tối đa 100; giữ lọc trạng thái hiển thị và tenant theo chính sách.
+Decision:
+- Permit this controller to call FeaturedCatalogReader.
+- Return CatalogCard only; do not expose entities or general repositories.
+- Cap limit at 100; keep visibility status and tenant filters per policy.
 
-Bảo vệ:
-- Kiểm thử quyền và lọc dữ liệu.
-- Architecture test chỉ allowlist dependency này.
-- Theo dõi p95, tỷ lệ lỗi và query time sau triển khai.
+Guardrails:
+- Permission and data-filtering tests.
+- Architecture test allowlists only this specific dependency.
+- Monitor p95, error rate, and query duration post-deployment.
 
-Xem xét lại:
-- Đánh giá sau 90 ngày hoặc khi endpoint thêm nghiệp vụ/nguồn dữ liệu mới.
+Review:
+- Re-evaluate in 90 days or when the endpoint adds business logic or new data sources.
 ~~~
 
-Các số liệu và thời hạn trên chỉ là ví dụ. ADR cần trỏ tới dữ liệu đo thực tế và người chịu trách nhiệm cụ thể. Không ghi thông tin nhạy cảm, secret hoặc dữ liệu khách hàng vào tài liệu quyết định.
+Numbers and durations above are examples only. Real ADRs must reference actual measurements and named owners. Never record sensitive information, secrets, or customer data in decision records.
 
-## 10. Dùng kiểm thử kiến trúc để giữ ngoại lệ trong giới hạn
+## 10. Using architecture tests to keep exceptions contained
 
-Kiểm thử kiến trúc giúp phát hiện phụ thuộc không được phép khi code thay đổi. Ví dụ, quy tắc mặc định có thể cấm controller phụ thuộc package persistence, sau đó chỉ cho phép một dependency đã được ghi nhận:
+Architecture tests catch unauthorized dependencies as code evolves. For example, a default rule can forbid controllers from depending on persistence packages, while allowing one documented dependency:
 
 ~~~java
-// Pseudocode minh họa quy tắc; tên package và API phụ thuộc dự án.
+// Illustrative pseudocode for the rule; package names and APIs depend on the project.
 noClasses()
     .that().resideInAPackage("..presentation..")
     .should().dependOnClassesThat()
@@ -362,65 +362,65 @@ noClasses()
         "..persistence.catalog.FeaturedCatalogReader");
 ~~~
 
-Đoạn trên là pseudocode, không phải cú pháp ArchUnit có thể chạy nguyên trạng. Trong dự án Java, có thể dùng ArchUnit hoặc công cụ tương đương để mô tả quy tắc và allowlist cụ thể. Hãy giới hạn ngoại lệ theo lớp và interface cần thiết, tránh whitelist cả package `presentation` hoặc `persistence` vì như vậy ngoại lệ dễ lan rộng.
+The snippet above is pseudocode, not runnable ArchUnit syntax verbatim. In Java projects, use ArchUnit or an equivalent tool to express rules and exact allowlists. Scope exceptions to specific classes and interfaces; never allowlist entire `presentation` or `persistence` packages, or exceptions will spread rapidly.
 
-Ngoài kiểm thử dependency, cần có kiểm thử hành vi để bảo đảm đường tắt không bỏ sót:
+Alongside dependency checks, write behavioral tests confirming the shortcut skips nothing essential:
 
-- Quyền truy cập và tenant isolation.
-- Điều kiện lọc dữ liệu được phép hiển thị.
-- Giới hạn phân trang và kích thước kết quả.
-- Cách xử lý lỗi, timeout và database không sẵn sàng.
-- Tính nhất quán khi dữ liệu thay đổi trong lúc đọc.
+- Access permissions and tenant isolation.
+- Filtering rules for visible records.
+- Pagination bounds and result size caps.
+- Error handling, timeouts, and database unavailability.
+- Consistency when data changes during reads.
 
-Một kiểm thử kiến trúc chỉ xác nhận đường phụ thuộc được cho phép; nó không chứng minh endpoint đúng nghiệp vụ hoặc an toàn. Cần kết hợp unit test, integration test và kiểm tra hiệu năng.
+An architecture test only verifies that the dependency path is permitted; it does not prove the endpoint is functionally right or secure. Combine unit tests, integration tests, and performance checks.
 
-## 11. Đo lại sau tối ưu và theo dõi khi triển khai
+## 11. Re-measuring after optimization and monitoring in production
 
-Sau khi thay đổi, chạy lại đúng kịch bản baseline và so sánh cùng nhóm chỉ số. Không chỉ kiểm tra một request đơn lẻ. Cần có:
+After making the change, rerun the exact baseline scenario and compare the same metrics. Never judge from a single request. Check:
 
-- Tải ổn định và tải đỉnh gần với thực tế.
-- Độ trễ p50/p95/p99, throughput và tỷ lệ lỗi.
-- CPU, memory, allocation/GC, thread và connection pool.
-- Số query, query time, cache hit rate và tài nguyên database.
-- Hành vi khi dependency chậm hoặc mất kết nối.
+- Steady-state and peak load close to production.
+- p50/p95/p99 latency, throughput, and error rate.
+- CPU, memory, allocations/GC, threads, and connection pools.
+- Query count, query time, cache hit rate, and database resources.
+- Behavior when dependencies slow down or disconnect.
 
-Nếu p95 giảm nhưng p99 tăng mạnh, hãy tìm nguyên nhân ở request hiếm hoặc tranh chấp tài nguyên. Nếu throughput tăng nhưng lỗi tăng, thay đổi chưa đáp ứng mục tiêu. Nếu latency giảm nhờ cache nhưng dữ liệu cũ hoặc sai quyền, đó không phải thành công.
+If p95 drops while p99 spikes, investigate rare outliers or resource contention. If throughput increases while errors climb, the change fails the goal. If latency drops via caching yet serves stale data or leaks permissions, it is not a success.
 
-Triển khai có thể dùng canary hoặc rollout từng phần để quan sát hành vi trước khi mở rộng. Đặt ngưỡng rollback hoặc dừng rollout dựa trên SLO và error budget. Nếu ngoại lệ tạo ra lợi ích nhỏ hơn dự kiến hoặc gây chi phí bảo trì lớn, hãy quay lại thiết kế có ranh giới rõ hơn.
+Deployments can use canaries or phased rollouts to observe behavior before full expansion. Set rollback or halt thresholds tied to SLOs and error budgets. If the exception yields less gain than expected or creates heavy maintenance burden, revert to a design with cleaner boundaries.
 
-## 12. Microbenchmark và benchmark hệ thống
+## 12. Microbenchmarks vs. system benchmarks
 
-JMH hữu ích khi cần đo một đoạn code Java nhỏ, ví dụ so sánh hai cách chuyển đổi object hoặc hai thuật toán trong bộ nhớ. Nó cần warmup, nhiều lần đo, fork phù hợp và tránh dead-code elimination. Một microbenchmark không thể đại diện cho latency end-to-end có database, network, thread pool và tải đồng thời.
+JMH is helpful for measuring small Java snippets, such as comparing two object-mapping techniques or in-memory algorithms. It requires warm-up, multiple iterations, proper forks, and dead-code avoidance. A microbenchmark cannot represent end-to-end latency involving databases, networks, thread pools, and concurrent load.
 
-Với endpoint hoặc ca sử dụng, hãy dùng load test và quan sát trên môi trường gần production. Benchmark phải có dữ liệu đủ đại diện, cache state rõ ràng, JVM warmup và cách tạo tải không làm client generator trở thành bottleneck. Ghi lại phiên bản code, cấu hình, dataset và công cụ để có thể lặp lại.
+For endpoints or use cases, run load tests and observe in a production-like environment. Benchmarks need representative datasets, explicit cache states, JVM warm-up, and load generators that do not themselves bottleneck. Record code version, config, dataset, and tooling for repeatability.
 
-Không dùng một lần chạy local làm bằng chứng duy nhất để bỏ qua một tầng. Nếu kết quả biến động lớn, hãy tìm hiểu nguyên nhân biến động trước khi đưa ra quyết định kiến trúc.
+Do not use a single local run as sole justification for bypassing a layer. If results vary wildly, diagnose the source of variance before making architectural changes.
 
-## 13. Khi nào cần gỡ bỏ ngoại lệ?
+## 13. When should an exception be removed?
 
-Ngoại lệ cần được xem xét lại khi:
+Revisit an exception when:
 
-- SLO đã đạt sau khi tối ưu ở tầng khác hoặc tải hệ thống thay đổi.
-- Endpoint phát sinh thêm quy tắc nghiệp vụ, quyền hoặc tác dụng phụ.
-- Nhiều consumer khác bắt đầu dùng đường tắt và tạo phụ thuộc mới.
-- Hợp đồng read-only không còn đủ, phải trả entity hoặc truy cập thêm dữ liệu nội bộ.
-- Chi phí bảo trì, kiểm thử hoặc xử lý sự cố lớn hơn lợi ích hiệu năng.
-- Công nghệ lưu trữ hoặc kiến trúc triển khai thay đổi khiến lý do ban đầu không còn đúng.
+- SLOs are met after optimizing elsewhere or when traffic patterns shift.
+- The endpoint acquires additional business rules, permission checks, or side effects.
+- Other consumers start using the shortcut and creating new dependencies.
+- The read-only contract becomes insufficient, requiring entities or extra internal data.
+- Maintenance, testing, or incident cost outweighs the performance benefit.
+- Storage technology or deployment topology changes, invalidating the original rationale.
 
-Gỡ ngoại lệ cũng là một công việc kỹ thuật: chuyển consumer về hợp đồng chuẩn, xóa allowlist, cập nhật ADR và đo lại để xác nhận hiệu năng vẫn đáp ứng mục tiêu. Không để một ngoại lệ được coi là vĩnh viễn chỉ vì nó từng giúp giải quyết một bottleneck.
+Removing an exception is itself engineering work: migrate consumers back to standard contracts, delete the allowlist entry, update the ADR, and re-measure to confirm targets still hold. Never treat an exception as permanent merely because it once solved a bottleneck.
 
-## 14. Tự rà soát trước khi cho phép đường tắt
+## 14. Self-review before allowing a shortcut
 
-1. Có số đo nào chứng minh tầng hoặc lời gọi đang bị bỏ qua là nguyên nhân đáng kể không?
-2. Đã kiểm tra trace, profiler, query plan và các phụ thuộc bên ngoài chưa?
-3. Có thể đạt mục tiêu bằng cách tối ưu bên trong tầng, projection, batching hoặc cache không?
-4. Đường tắt bỏ qua trách nhiệm nào: quyền, validation, transaction, audit, cache hay invariant?
-5. Ai sở hữu hợp đồng và adapter mới? Phạm vi consumer được phép dùng là gì?
-6. Có ADR ghi bằng chứng, quyết định, bảo vệ và điều kiện xem xét lại không?
-7. Kiểm thử kiến trúc có allowlist hẹp và kiểm thử hành vi có bảo vệ quy tắc không?
-8. Đã đo lại p95/p99, throughput, lỗi và tài nguyên sau thay đổi chưa?
-9. Có điều kiện rollback hoặc gỡ ngoại lệ nếu lợi ích không đạt kỳ vọng không?
+1. Do measurements prove the bypassed layer or call is a significant bottleneck?
+2. Have traces, profiles, query plans, and external dependencies been checked?
+3. Could boundary-preserving optimizations, projections, batching, or caching meet the goal?
+4. Which responsibilities would the shortcut skip: permissions, validation, transactions, audit, cache, or invariants?
+5. Who owns the new contract and adapter? Which consumers are allowed to use it?
+6. Is there an ADR recording evidence, decision, guardrails, and review criteria?
+7. Do architecture tests enforce a narrow allowlist and do behavioral tests protect rules?
+8. Have p95/p99, throughput, errors, and resources been re-measured after the change?
+9. Are rollback or exception-removal criteria defined if gains fall short?
 
-## Kết luận
+## Conclusion
 
-Đường tắt giữa các tầng chỉ nên được cân nhắc sau khi số đo cho thấy một bottleneck thực sự và các tối ưu giữ nguyên hợp đồng không đủ đáp ứng mục tiêu. Hãy dùng trace, profiler, benchmark và tải đại diện để tìm nguyên nhân, rồi chọn giải pháp có lợi ích rõ với rủi ro chấp nhận được. Nếu cần ngoại lệ, giới hạn nó vào một luồng cụ thể, giữ các bảo đảm về nghiệp vụ và bảo mật, ghi quyết định cùng chủ sở hữu và điều kiện xem xét lại, đồng thời bảo vệ bằng kiểm thử kiến trúc và đo lường sau triển khai. Nhờ vậy, hiệu năng được cải thiện mà cấu trúc phân tầng vẫn có thể được hiểu, kiểm tra và duy trì.
+Shortcuts across layers should only be considered after measurements reveal a real bottleneck and contract-preserving optimizations cannot meet targets. Use traces, profiles, benchmarks, and realistic load to diagnose causes, then pick a solution with clear gains and acceptable risk. When an exception is needed, confine it to a specific flow, uphold business and security guarantees, document the decision with an owner and review criteria, and protect it with architecture tests and post-deployment telemetry. In this way, performance improves while layered structure remains understandable, testable, and maintainable.

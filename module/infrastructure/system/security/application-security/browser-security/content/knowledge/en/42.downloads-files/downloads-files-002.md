@@ -1,33 +1,33 @@
-# Content-Disposition: điều khiển cách trình duyệt xử lý file tải về
+# Content-Disposition: controlling how browsers handle downloaded files
 
-`Content-Disposition` là HTTP response header cho biết nội dung được trình duyệt xử lý theo kiểu hiển thị trực tiếp hay tải xuống như một tệp đính kèm. Header này cũng có thể đề xuất tên file cho thao tác lưu.
+`Content-Disposition` is an HTTP response header that indicates whether content should be handled by the browser as inline display or downloaded as an attachment. This header can also suggest a filename for the save operation.
 
-Một response tải file thường kết hợp `Content-Disposition`, `Content-Type` và các header cache/security phù hợp. `Content-Disposition: attachment` không tự xác thực người dùng, không làm sạch file, không bảo đảm nội dung an toàn và không thay thế kiểm soát quyền truy cập ở server.
+A file download response typically combines `Content-Disposition`, `Content-Type`, and appropriate cache/security headers. `Content-Disposition: attachment` does not authenticate users, does not sanitize files, does not guarantee content safety, and does not replace server-side access control.
 
-Bài học tập trung vào cách chọn `inline` hoặc `attachment`, truyền tên file tương thích Unicode bằng `filename` và `filename*`, xử lý tên file không tin cậy, ngăn header injection, xác định MIME type và phục vụ file an toàn qua ứng dụng web.
+This lesson focuses on choosing between `inline` and `attachment`, passing Unicode-compatible filenames with `filename` and `filename*`, handling untrusted filenames, preventing header injection, identifying MIME types, and serving files safely through web applications.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của `Content-Disposition` trong HTTP response.
-- Phân biệt `inline` và `attachment`.
-- Hiểu `filename` và `filename*` theo RFC 6266 và RFC 8187.
-- Tạo tên file Unicode có fallback ASCII tương thích browser cũ.
-- Hiểu vì sao filename chỉ là gợi ý, không phải đường dẫn lưu file đáng tin cậy.
-- Làm sạch tên file, phần mở rộng và dữ liệu do người dùng cung cấp.
-- Ngăn CRLF/header injection và parameter ambiguity.
-- Kết hợp Content-Disposition với Content-Type và X-Content-Type-Options.
-- Bảo vệ file tải về bằng authentication, authorization, cache policy và signed URL.
-- Xử lý Range request, streaming, download lớn và lỗi truyền tải.
-- Phân biệt Content-Disposition của response với multipart/form-data request.
-- Kiểm thử download trên nhiều browser và tình huống bảo mật.
+- Explain the role of `Content-Disposition` in an HTTP response.
+- Distinguish `inline` and `attachment`.
+- Understand `filename` and `filename*` according to RFC 6266 and RFC 8187.
+- Generate Unicode filenames with an ASCII fallback compatible with older browsers.
+- Understand why `filename` is only a hint, not a trusted file storage path.
+- Sanitize filenames, extensions, and user-supplied data.
+- Prevent CRLF/header injection and parameter ambiguity.
+- Combine `Content-Disposition` with `Content-Type` and `X-Content-Type-Options`.
+- Protect downloaded files with authentication, authorization, cache policies, and signed URLs.
+- Handle `Range` requests, streaming, large downloads, and transfer errors.
+- Distinguish response `Content-Disposition` from `multipart/form-data` requests.
+- Test downloads across multiple browsers and security scenarios.
 
-## 1. Content-Disposition nằm ở đâu?
+## 1. Where does Content-Disposition live?
 
-Khi browser gửi request tải file, server trả HTTP response. Header `Content-Disposition` mô tả cách trình duyệt nên trình bày nội dung.
+When a browser sends a file download request, the server returns an HTTP response. The `Content-Disposition` header describes how the browser should present the content.
 
-Ví dụ response:
+Example response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -40,263 +40,263 @@ Cache-Control: private, no-store
 %PDF-1.7...
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `Content-Type` mô tả kiểu media của response.
-- `Content-Disposition: attachment` yêu cầu browser xử lý nội dung như file tải về.
-- `filename="report.pdf"` là tên file được đề xuất.
-- `Content-Length` cho biết kích thước response nếu server biết trước.
-- `X-Content-Type-Options: nosniff` giúp ngăn một số kiểu MIME sniffing.
-- `Cache-Control: private, no-store` hạn chế lưu response nhạy cảm vào cache.
+- `Content-Type` describes the media type of the response.
+- `Content-Disposition: attachment` instructs the browser to treat the content as a downloaded file.
+- `filename="report.pdf"` is the suggested filename.
+- `Content-Length` indicates the response size if known in advance by the server.
+- `X-Content-Type-Options: nosniff` helps prevent certain types of MIME sniffing.
+- `Cache-Control: private, no-store` restricts storing sensitive responses in caches.
 
-Header này thuộc response. Nó không phải một lệnh JavaScript và cũng không cấp quyền tải file. Server vẫn phải xác thực và kiểm tra quyền trước khi trả nội dung.
+This header belongs to the response. It is not a JavaScript command and does not grant permission to download the file. The server must still authenticate and check permissions before returning the content.
 
-### 1.1 Hai disposition type thường gặp
+### 1.1 Two common disposition types
 
-| Giá trị | Hành vi dự kiến | Ví dụ |
+| Value | Expected behavior | Example |
 |---|---|---|
-| `inline` | Browser có thể hiển thị nội dung nếu hỗ trợ MIME type | PDF hoặc ảnh |
-| `attachment` | Browser đề nghị tải nội dung thành file | PDF, CSV, ZIP |
+| `inline` | Browser may display the content if it supports the MIME type | PDF or image |
+| `attachment` | Browser prompts to download the content as a file | PDF, CSV, ZIP |
 
-Ví dụ hiển thị PDF:
+Example displaying a PDF:
 
 ~~~http
 Content-Type: application/pdf
 Content-Disposition: inline
 ~~~
 
-Ví dụ tải PDF:
+Example downloading a PDF:
 
 ~~~http
 Content-Type: application/pdf
 Content-Disposition: attachment
 ~~~
 
-Nếu bỏ `Content-Disposition`, browser quyết định cách xử lý theo MIME type, cấu hình người dùng và chính sách của trình duyệt. Đặt `inline` cũng không buộc browser phải hiển thị nếu browser không hỗ trợ loại nội dung đó hoặc người dùng đã cấu hình tải xuống.
+If `Content-Disposition` is omitted, the browser decides how to handle it based on the MIME type, user configuration, and browser policy. Setting `inline` also does not force the browser to display it if the browser does not support that content type or the user has configured downloads.
 
-### 1.2 attachment không phải một sandbox
+### 1.2 attachment is not a sandbox
 
-`attachment` là hướng dẫn trình bày response. Nó không biến nội dung độc hại thành an toàn.
+`attachment` is a response presentation directive. It does not make malicious content safe.
 
-Một file HTML, SVG hoặc tài liệu có nội dung active vẫn có thể nguy hiểm khi người dùng mở bằng ứng dụng phù hợp. Nếu phục vụ file do người dùng tải lên, hãy cân nhắc lưu trữ và tải xuống từ một origin riêng biệt, không dùng chung cookie xác thực với ứng dụng chính.
+An HTML, SVG, or document with active content can still be dangerous when opened by a user with an appropriate application. If serving user-uploaded files, consider storing and downloading them from a separate origin that does not share authentication cookies with the main application.
 
-## 2. Cấu trúc Content-Disposition
+## 2. Content-Disposition structure
 
-RFC 6266 định nghĩa `Content-Disposition` cho HTTP response. Cấu trúc khái quát:
+RFC 6266 defines `Content-Disposition` for HTTP responses. General structure:
 
 ~~~http
 Content-Disposition: disposition-type; parameter=value
 ~~~
 
-Các phần thường dùng:
+Common parts:
 
-- Disposition type: `inline`, `attachment` hoặc một token mở rộng.
-- `filename`: tên file dạng quoted-string hoặc token theo cú pháp HTTP.
-- `filename*`: tên file mở rộng có charset và percent-encoded octets.
+- Disposition type: `inline`, `attachment`, or an extension token.
+- `filename`: filename as a quoted-string or token per HTTP syntax.
+- `filename*`: extended filename with charset and percent-encoded octets.
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Disposition: attachment; filename="report.pdf"
 ~~~
 
-Có thể có các parameter mở rộng khác theo ứng dụng, nhưng không nên tự tạo parameter trùng tên hoặc dựa vào cách browser xử lý header mơ hồ.
+There may be other extension parameters depending on the application, but you should not invent duplicate parameter names or rely on how browsers handle ambiguous headers.
 
-### 2.1 filename là tên gợi ý
+### 2.1 filename is a hint
 
-`filename` không phải đường dẫn file trên server. Nó chỉ là tên gợi ý để browser hiển thị trong hộp thoại tải xuống hoặc dùng làm tên mặc định.
+`filename` is not a file path on the server. It is only a suggested name for the browser to show in the download dialog or use as the default name.
 
-Không gửi đường dẫn tuyệt đối như:
+Do not send absolute paths like:
 
 ~~~http
 Content-Disposition: attachment; filename="/var/private/reports/secret.pdf"
 ~~~
 
-Không gửi path traversal như:
+Do not send path traversal like:
 
 ~~~http
 Content-Disposition: attachment; filename="../../../../etc/passwd"
 ~~~
 
-Browser hiện đại thường loại bỏ thành phần path khi diễn giải filename, nhưng server vẫn phải tự làm sạch tên. Không dựa vào browser để ngăn path traversal trong ứng dụng hoặc hệ thống lưu trữ.
+Modern browsers generally strip path components when interpreting `filename`, but the server must still sanitize the name itself. Do not rely on the browser to prevent path traversal in the application or storage system.
 
-### 2.2 filename và filename* khác nhau
+### 2.2 Differences between filename and filename*
 
-`filename` là dạng tương thích rộng, thường dùng ASCII để giảm khác biệt giữa các browser cũ.
+`filename` is the widely compatible form, usually using ASCII to reduce differences across older browsers.
 
-`filename*` hỗ trợ encoding theo extended parameter syntax, cho phép tên Unicode. RFC 6266 sử dụng cơ chế được định nghĩa trong RFC 5987; RFC 8187 cập nhật cơ chế extended HTTP parameter encoding.
+`filename*` supports encoding via extended parameter syntax, allowing Unicode names. RFC 6266 uses the mechanism defined in RFC 5987; RFC 8187 updates the extended HTTP parameter encoding mechanism.
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Disposition: attachment; filename="bao-cao.pdf"; filename*=UTF-8''b%C3%A1o-c%C3%A1o.pdf
 ~~~
 
-Browser hiểu `filename*` thường ưu tiên giá trị đó khi cả hai cùng xuất hiện. `filename` là fallback cho client không hiểu extended parameter.
+Browsers that understand `filename*` typically prioritize that value when both appear. `filename` acts as a fallback for clients that do not understand extended parameters.
 
-### 2.3 Quy tắc gửi cả hai
+### 2.3 Rules for sending both
 
-Khi tên file có Unicode, nên gửi:
+When a filename contains Unicode, send:
 
-1. `filename` với fallback ASCII an toàn.
-2. `filename*` với UTF-8 percent-encoded.
+1. `filename` with a safe ASCII fallback.
+2. `filename*` with UTF-8 percent-encoded bytes.
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Disposition: attachment; filename="bao-cao-2026.pdf"; filename*=UTF-8''b%C3%A1o-c%C3%A1o-2026.pdf
 ~~~
 
-Không đặt cùng một parameter nhiều lần:
+Do not specify the same parameter multiple times:
 
 ~~~http
 Content-Disposition: attachment; filename="a.pdf"; filename="b.pdf"
 ~~~
 
-RFC 6266 yêu cầu sender không tạo nhiều instance cùng tên parameter trong một field value. Duplicate parameters làm kết quả parsing không nhất quán và có thể tạo khác biệt giữa proxy, library và browser.
+RFC 6266 requires senders not to create multiple instances of the same parameter name in one field value. Duplicate parameters cause inconsistent parsing results and can create discrepancies between proxies, libraries, and browsers.
 
-## 3. filename* và Unicode
+## 3. filename* and Unicode
 
-Extended parameter có dạng:
+An extended parameter has the form:
 
 ~~~text
 charset'language'percent-encoded-value
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 UTF-8''b%C3%A1o-c%C3%A1o.pdf
 ~~~
 
-- `UTF-8` là charset.
-- Phần giữa hai dấu nháy đơn là language tag; có thể để trống.
-- Phần cuối là octet UTF-8 được percent-encode.
+- `UTF-8` is the charset.
+- The part between the two single quotes is the language tag; it can be left empty.
+- The last part is the UTF-8 octets percent-encoded.
 
-### 3.1 Percent-encode theo byte UTF-8
+### 3.1 Percent-encode UTF-8 bytes
 
-Không encode từng ký tự Unicode theo code point rồi ghép tùy tiện. Hãy chuyển chuỗi thành byte UTF-8, sau đó percent-encode các byte theo extended parameter syntax.
+Do not encode individual Unicode code points arbitrarily and concatenate them. Convert the string to UTF-8 bytes, then percent-encode those bytes according to extended parameter syntax.
 
-Dấu cộng `+` không phải cách biểu diễn space tương đương trong mọi ngữ cảnh. Dùng percent-encoding đúng chuẩn cho `filename*`.
+The plus sign `+` is not an equivalent representation of a space in all contexts. Use standard percent-encoding for `filename*`.
 
-### 3.2 Fallback ASCII
+### 3.2 ASCII fallback
 
-Tên tiếng Việt:
+Vietnamese name:
 
 ~~~text
 báo cáo quý 4.pdf
 ~~~
 
-Có thể gửi fallback:
+You can send fallback:
 
 ~~~http
 filename="bao-cao-quy-4.pdf"
 ~~~
 
-và tên Unicode:
+and Unicode name:
 
 ~~~http
 filename*=UTF-8''b%C3%A1o%20c%C3%A1o%20qu%C3%BD%204.pdf
 ~~~
 
-Fallback không cần giữ nguyên toàn bộ dấu tiếng Việt. Nó cần an toàn, dễ hiểu và có phần mở rộng phù hợp.
+The fallback does not need to preserve all Vietnamese diacritics. It needs to be safe, readable, and carry the appropriate extension.
 
-### 3.3 Không double-encode
+### 3.3 Do not double-encode
 
-Nếu tên Unicode đã được percent-encode, không encode dấu `%` thêm lần nữa. Double encoding có thể khiến browser hiện `%C3%A1` trong tên file thay vì ký tự Unicode mong muốn.
+If the Unicode name is already percent-encoded, do not encode `%` again. Double encoding can cause the browser to display `%C3%A1` in the filename instead of the intended Unicode character.
 
-Dùng thư viện HTTP header đã được kiểm thử thay vì tự xây chuỗi extended parameter.
+Use a battle-tested HTTP header library rather than building extended parameter strings manually.
 
-## 4. Tên file không tin cậy và sanitization
+## 4. Untrusted filenames and sanitization
 
-Tên file có thể đến từ:
+A filename can come from:
 
-- Người dùng upload.
-- Tên object trong storage.
-- Tên báo cáo do người dùng đặt.
-- Metadata từ hệ thống bên ngoài.
-- Tên file trong database cũ.
+- User uploads.
+- Object names in storage.
+- User-defined report names.
+- Metadata from external systems.
+- Filenames in a legacy database.
 
-Không đưa trực tiếp giá trị này vào response header.
+Never pass these values directly into a response header.
 
-### 4.1 Path separator và traversal
+### 4.1 Path separators and traversal
 
-Loại bỏ hoặc thay thế:
+Strip or replace:
 
-- `/` và `\`.
-- Các segment `.` hoặc `..`.
-- Ký tự điều khiển.
-- Null byte và ký tự không hợp lệ theo nền tảng.
-- Tên rỗng hoặc chỉ chứa dấu chấm/khoảng trắng.
+- `/` and `\`.
+- `.` or `..` segments.
+- Control characters.
+- Null bytes and platform-invalid characters.
+- Empty names or names consisting only of dots/whitespace.
 
-Ví dụ tên upload nguy hiểm:
+Examples of dangerous upload names:
 
 ~~~text
 ../../../../startup.sh
 ..\..\private\credentials.txt
 ~~~
 
-Tên tải về nên là basename đã chuẩn hóa, ví dụ:
+The download name should be a normalized basename, for example:
 
 ~~~text
 startup-report.txt
 credentials-export.txt
 ~~~
 
-Không dùng filename hiển thị làm đường dẫn để mở file trên server. Hãy lấy object bằng ID đã xác thực hoặc key storage do server quản lý.
+Never use the display filename as a path to open files on the server. Retrieve the object using a verified ID or server-managed storage key.
 
-### 4.2 CRLF và header injection
+### 4.2 CRLF and header injection
 
-HTTP header được phân tách bằng CRLF. Nếu filename chứa carriage return hoặc line feed và server ghép chuỗi header không an toàn, attacker có thể cố tạo header mới hoặc làm hỏng response.
+HTTP headers are delimited by CRLF. If a filename contains a carriage return or line feed and the server unsafely concatenates header strings, an attacker can attempt to inject new headers or corrupt the response.
 
-Dữ liệu nguy hiểm:
+Dangerous input:
 
 ~~~text
 report.pdf\r\nSet-Cookie: attacker=value
 ~~~
 
-Không tự nối filename vào chuỗi header. Dùng API response header của framework hoặc thư viện Content-Disposition đã xử lý quoting/encoding.
+Do not concatenate filenames into header strings yourself. Use the framework's response header API or a `Content-Disposition` library that handles quoting/encoding.
 
-Server phải từ chối CR (`\r`), LF (`\n`), NUL và control characters trong filename trước khi tạo header. Framework hiện đại thường từ chối CR/LF, nhưng không được dựa hoàn toàn vào hành vi ngầm của framework.
+The server must reject CR (`\r`), LF (`\n`), NUL, and control characters in filenames before building the header. Modern frameworks often reject CR/LF, but do not rely solely on implicit framework behavior.
 
-### 4.3 Unicode bidi và tên gây nhầm lẫn
+### 4.3 Unicode bidi and confusing names
 
-Một số Unicode control characters có thể đảo thứ tự hiển thị, khiến phần mở rộng trông khác với phần mở rộng thực.
+Some Unicode control characters can reverse display order, making an extension look different from the real extension.
 
-Ví dụ, tên file có thể hiển thị giống `invoice.pdf` nhưng phần mở rộng thực bị che bởi bidi control. Hãy cân nhắc loại bỏ control characters không cần thiết, chuẩn hóa Unicode và hiển thị extension rõ ràng.
+For example, a filename may display like `invoice.pdf` while the actual extension is disguised by a bidi control. Consider stripping unnecessary control characters, normalizing Unicode, and displaying the extension clearly.
 
-Không tự động bỏ mọi ký tự Unicode hợp lệ. Hãy có policy cho tên hiển thị và fallback ASCII.
+Do not automatically strip all valid Unicode characters. Define a policy for display names and ASCII fallbacks.
 
-### 4.4 Phần mở rộng phải khớp nội dung
+### 4.4 Extensions must match content
 
-Không tin extension do người dùng cung cấp. Nếu nội dung là PDF, không đặt tên thành `.html` hoặc `.exe` để gây nhầm lẫn.
+Do not trust user-supplied extensions. If the content is PDF, do not name it `.html` or `.exe` to cause confusion.
 
-- Kiểm tra MIME và định dạng bằng server-side validation.
-- Dùng allowlist extension theo loại file.
-- Tạo extension từ loại nội dung đã xác minh.
-- Không cho phép tên kép gây đánh lừa như `report.pdf.exe`.
-- Không dùng extension để thay thế malware scanning hoặc content validation.
+- Validate MIME and format using server-side validation.
+- Use an extension allowlist per file type.
+- Derive the extension from verified content types.
+- Disallow deceptive double extensions such as `report.pdf.exe`.
+- Do not use extensions as a substitute for malware scanning or content validation.
 
-### 4.5 Tên file không phải object identifier
+### 4.5 Filenames are not object identifiers
 
-Một thiết kế an toàn tách:
+A secure design separates:
 
-- Object ID/storage key: do server tạo, dùng để truy xuất file.
-- Display filename: tên đã làm sạch, chỉ dùng hiển thị cho người tải.
+- Object ID/storage key: server-generated, used to retrieve the file.
+- Display filename: sanitized name, used solely for display to the downloader.
 
-Không ghép display filename vào filesystem path hoặc SQL query.
+Never concatenate a display filename into a filesystem path or SQL query.
 
-## 5. Content-Disposition kết hợp Content-Type
+## 5. Content-Disposition combined with Content-Type
 
-Hai header có vai trò khác nhau:
+The two headers serve different roles:
 
-| Header | Câu hỏi được trả lời |
+| Header | Question answered |
 |---|---|
-| `Content-Type` | Nội dung thuộc kiểu media nào? |
-| `Content-Disposition` | Browser nên hiển thị hay tải về, tên file gợi ý là gì? |
-| `X-Content-Type-Options` | Có cho phép một số hành vi MIME sniffing hay không? |
+| `Content-Type` | What media type is the content? |
+| `Content-Disposition` | Should the browser display or download it, and what is the suggested filename? |
+| `X-Content-Type-Options` | Should certain MIME sniffing behaviors be allowed? |
 
-Ví dụ PDF tải xuống:
+Example PDF download:
 
 ~~~http
 Content-Type: application/pdf
@@ -304,7 +304,7 @@ Content-Disposition: attachment; filename="report.pdf"
 X-Content-Type-Options: nosniff
 ~~~
 
-Ví dụ CSV:
+Example CSV:
 
 ~~~http
 Content-Type: text/csv; charset=utf-8
@@ -312,15 +312,15 @@ Content-Disposition: attachment; filename="users.csv"
 X-Content-Type-Options: nosniff
 ~~~
 
-### 5.1 MIME type phải phản ánh nội dung
+### 5.1 MIME type must reflect content
 
-Không tin `Content-Type` do browser upload gửi lên. Client có thể khai báo file bất kỳ là `image/png` hoặc `application/pdf`.
+Do not trust the `Content-Type` sent by the browser during upload. Clients can declare any file as `image/png` or `application/pdf`.
 
-Server nên xác minh loại file bằng signature/magic bytes và parser phù hợp, kết hợp allowlist theo use case. Một số định dạng phức tạp cần scan hoặc chuyển đổi trước khi phục vụ.
+The server should verify the file type using signatures/magic bytes and an appropriate parser, combined with a use-case allowlist. Some complex formats require scanning or conversion before serving.
 
 ### 5.2 application/octet-stream
 
-Với file nhị phân không xác định hoặc nội dung không muốn browser cố hiển thị, server có thể dùng:
+For unknown binary files or content you do not want the browser to attempt rendering, the server can use:
 
 ~~~http
 Content-Type: application/octet-stream
@@ -328,58 +328,58 @@ Content-Disposition: attachment; filename="download.bin"
 X-Content-Type-Options: nosniff
 ~~~
 
-Không dùng `application/octet-stream` cho mọi file nếu sản phẩm cần MIME chính xác, preview hoặc xử lý theo định dạng. Chọn type dựa trên nội dung đã xác minh và chính sách phục vụ.
+Do not use `application/octet-stream` for every file if the product requires accurate MIME types, previews, or format-specific handling. Choose the type based on verified content and serving policy.
 
-### 5.3 nosniff không thay thế kiểm tra file
+### 5.3 nosniff does not replace file inspection
 
-`X-Content-Type-Options: nosniff` giúp browser không tự đoán MIME trong các ngữ cảnh mà chuẩn áp dụng, đặc biệt là script và stylesheet. Nó không phải malware scanner và không bảo đảm mọi loại file đều an toàn khi người dùng mở.
+`X-Content-Type-Options: nosniff` prevents the browser from sniffing MIME types in contexts where the standard applies, especially scripts and stylesheets. It is not a malware scanner and does not guarantee that any file type is safe when opened by the user.
 
-Nếu file HTML/SVG do người dùng upload, hãy phục vụ từ origin tách biệt và cân nhắc CSP sandbox cùng chính sách tải xuống phù hợp.
+If HTML/SVG files are uploaded by users, serve them from a separate origin and consider CSP sandboxing along with an appropriate download policy.
 
-## 6. inline, attachment và nội dung active
+## 6. inline, attachment, and active content
 
-`inline` phù hợp khi ứng dụng chủ động muốn browser render một định dạng hỗ trợ, chẳng hạn PDF hoặc ảnh. Chỉ dùng cho nội dung đã được xác minh và được phép hiển thị trong origin hiện tại.
+`inline` is appropriate when the application intentionally wants the browser to render a supported format, such as a PDF or image. Use it only for verified content allowed to display within the current origin.
 
-`attachment` phù hợp khi người dùng cần lưu file. Nhưng nếu browser hoặc hệ điều hành mở file sau khi tải, nội dung vẫn có thể thực thi theo loại file và ứng dụng liên quan.
+`attachment` is appropriate when the user needs to save the file. However, if the browser or operating system opens the file after download, the content may still execute depending on the file type and associated application.
 
-### 6.1 File do người dùng upload
+### 6.1 User-uploaded files
 
-Các file như HTML, SVG, XML hoặc một số định dạng tài liệu có thể chứa nội dung active hoặc tham chiếu tài nguyên bên ngoài.
+Files such as HTML, SVG, XML, or certain document formats may contain active content or reference external resources.
 
-Với file không tin cậy:
+For untrusted files:
 
-- Không render trực tiếp trong origin ứng dụng có session cookie.
-- Dùng origin riêng cho nội dung upload/download.
-- Không chia sẻ cookie domain với ứng dụng chính.
-- Áp dụng `Content-Disposition: attachment` khi phù hợp.
-- Đặt MIME type chính xác hoặc `application/octet-stream` cho file không xác định.
-- Dùng `X-Content-Type-Options: nosniff`.
-- Cân nhắc CSP sandbox cho nội dung được render trong môi trường cách ly.
-- Scan, validate hoặc chuyển đổi file theo loại nội dung.
+- Do not render them directly on an application origin containing session cookies.
+- Use a separate origin for uploaded/downloaded content.
+- Do not share a cookie domain with the main application.
+- Apply `Content-Disposition: attachment` when appropriate.
+- Set a verified MIME type or `application/octet-stream` for unknown files.
+- Use `X-Content-Type-Options: nosniff`.
+- Consider CSP sandboxing for content rendered in an isolated environment.
+- Scan, validate, or convert files according to content type.
 
-### 6.2 Origin riêng cho file
+### 6.2 Dedicated origin for files
 
-Một subdomain riêng chỉ thực sự cách ly tốt nếu cookie của ứng dụng không được đặt với Domain rộng như `.example.test`. Nếu cookie domain dùng chung, subdomain file có thể nhận cookie đó.
+A separate subdomain provides strong isolation only if the application's cookies are not set with a broad `Domain` such as `.example.test`. If a shared cookie domain is used, the file subdomain may receive that cookie.
 
-Với file không tin cậy, cân nhắc một registrable domain khác, không có credential ứng dụng, không có quyền CORS credential và không tải script từ ứng dụng chính.
+For untrusted files, consider a separate registrable domain without application credentials, without CORS credential permissions, and without loading scripts from the main application.
 
 ### 6.3 CSP sandbox
 
-Nếu phải render nội dung không tin cậy trong browser, một response có thể dùng CSP sandbox theo threat model, ví dụ:
+If untrusted content must be rendered in the browser, a response can use CSP `sandbox` according to the threat model, for example:
 
 ~~~http
 Content-Security-Policy: sandbox; default-src 'none'
 ~~~
 
-CSP sandbox áp dụng hạn chế cho document được trả về. Cần kiểm thử các tính năng sản phẩm cần thiết và tránh thêm ngoại lệ sandbox tùy tiện.
+CSP `sandbox` applies restrictions to the returned document. Test required product features and avoid adding sandbox exceptions arbitrarily.
 
-## 7. Header Content-Disposition trong server
+## 7. Content-Disposition headers on the server
 
-Dùng API của framework hoặc thư viện có hỗ trợ RFC 6266/8187. Không tự nối tên file do người dùng cung cấp vào header.
+Use framework APIs or libraries that support RFC 6266/8187. Do not concatenate user-supplied filenames directly into headers.
 
-### 7.1 Node.js với thư viện content-disposition
+### 7.1 Node.js with the content-disposition library
 
-Ví dụ dùng package `content-disposition` để tạo header:
+Example using the `content-disposition` package to build the header:
 
 ~~~js
 import contentDisposition from "content-disposition";
@@ -406,37 +406,37 @@ async function downloadReport(req, res) {
 }
 ~~~
 
-Ví dụ giả định `loadReportById` trả về file đã được xác định từ storage và `canDownload` kiểm tra quyền ở server. `makeSafeDisplayName` phải chuẩn hóa tên hiển thị và không dùng tên đó để truy cập storage.
+The example assumes `loadReportById` returns a verified file from storage and `canDownload` checks permissions on the server. `makeSafeDisplayName` must normalize the display name and never use that name to access storage.
 
-Package cần được thêm và cập nhật theo dependency policy của dự án. API của thư viện giúp xử lý quoting và extended filename; vẫn phải validate dữ liệu nghiệp vụ và test header được sinh ra.
+Packages must be added and updated per the project's dependency policy. The library API handles quoting and extended filenames; you must still validate business data and test the generated header.
 
-### 7.2 Dùng helper có sẵn của framework
+### 7.2 Using built-in framework helpers
 
-Một số framework có helper như `res.download(path, filename)` hoặc API tương tự. Helper thường xử lý Content-Disposition và stream file.
+Some frameworks provide helpers such as `res.download(path, filename)` or similar APIs. Helpers typically handle `Content-Disposition` and file streaming.
 
-Trước khi dùng, kiểm tra:
+Before using one, verify:
 
-- Helper có hỗ trợ Unicode `filename*` không.
-- Tên file có được quote/escape đúng không.
-- CRLF/control characters có bị từ chối không.
-- Có thể đặt Content-Type và cache/security headers không.
-- Quyền truy cập được kiểm tra trước khi stream không.
-- Lỗi xảy ra sau khi response bắt đầu được xử lý thế nào.
+- Does the helper support Unicode `filename*`?
+- Is the filename properly quoted/escaped?
+- Are CRLF/control characters rejected?
+- Can `Content-Type` and cache/security headers be set?
+- Is access authorization checked before streaming?
+- How are errors occurring after the response starts handled?
 
-Không giả định helper tự xác thực user hoặc tự ngăn path traversal.
+Do not assume a helper automatically authenticates users or prevents path traversal.
 
-### 7.3 Không dùng filename làm filesystem path
+### 7.3 Never use filename as a filesystem path
 
-Mẫu không an toàn:
+Unsafe pattern:
 
 ~~~js
 const path = "/uploads/" + req.query.filename;
 res.download(path);
 ~~~
 
-Attacker có thể thử path traversal hoặc truy cập file không thuộc quyền của họ.
+An attacker can attempt path traversal or access files outside their permissions.
 
-Mẫu an toàn hơn:
+Safer pattern:
 
 ~~~js
 async function openAuthorizedDownload(req, res) {
@@ -451,93 +451,93 @@ async function openAuthorizedDownload(req, res) {
 }
 ~~~
 
-`storageKey` phải do server quản lý, không phải đường dẫn do client gửi.
+`storageKey` must be managed by the server, not a client-sent path.
 
-## 8. Authentication và authorization trước khi tải
+## 8. Authentication and authorization before downloading
 
-Content-Disposition không phải access control. Bất kỳ ai biết URL tải xuống cũng không nên mặc định có quyền lấy file.
+`Content-Disposition` is not access control. Knowing a download URL should never implicitly grant permission to retrieve the file.
 
-Trước khi stream:
+Before streaming:
 
-1. Xác thực session hoặc credential.
-2. Tìm file theo ID/key đã kiểm soát.
-3. Kiểm tra user có quyền đọc file trong tenant/project tương ứng.
-4. Kiểm tra trạng thái file, retention và policy tải.
-5. Ghi audit event tối thiểu nếu nghiệp vụ yêu cầu.
-6. Chỉ sau đó mới mở stream.
+1. Authenticate the session or credentials.
+2. Look up the file by controlled ID/key.
+3. Verify the user has permission to read the file within the corresponding tenant/project.
+4. Check file status, retention, and download policy.
+5. Record a minimal audit event if required by business rules.
+6. Only then open the stream.
 
-### 8.1 Tránh IDOR
+### 8.1 Preventing IDOR
 
-Không cho phép người dùng tải file của người khác chỉ bằng cách đổi `fileId` trong URL.
+Do not let users download someone else's file simply by changing `fileId` in the URL.
 
-Quyền cần được kiểm tra cho từng object, không chỉ kiểm tra user đã đăng nhập.
+Permissions must be checked per object, not just checking whether the user is logged in.
 
-### 8.2 Không để response lỗi tiết lộ file
+### 8.2 Do not let error responses leak files
 
-Khi file không tồn tại hoặc user không có quyền, cân nhắc response thống nhất để tránh enumeration. Không trả storage path, tên nội bộ hoặc metadata nhạy cảm trong error response.
+When a file does not exist or the user lacks permission, consider a uniform response to avoid enumeration. Never return storage paths, internal names, or sensitive metadata in error responses.
 
-### 8.3 Signed download URL
+### 8.3 Signed download URLs
 
-Signed URL có thể hữu ích cho CDN/object storage, nhưng bản thân URL thường là bearer capability: ai có URL đều có thể tải trong thời hạn và phạm vi đã ký.
+Signed URLs can be useful for CDNs/object storage, but the URL itself usually acts as a bearer capability: anyone with the URL can download within the signed lifetime and scope.
 
-Nếu dùng:
+If used:
 
-- Lifetime ngắn và chỉ áp dụng cho một object.
-- Ràng buộc method và response headers nếu provider hỗ trợ.
-- Không ký quyền rộng hơn cần thiết.
-- Không ghi full signed URL vào log hoặc analytics.
-- Dùng Referrer-Policy chặt chẽ cho trang tạo link.
-- Không đặt link trong public page hoặc third-party telemetry.
-- Có cơ chế revoke/rotate nếu provider hỗ trợ.
+- Short lifetime and scoped to a single object.
+- Bind method and response headers if the provider supports it.
+- Do not sign broader permissions than necessary.
+- Do not record full signed URLs in logs or analytics.
+- Use a strict `Referrer-Policy` for pages generating the link.
+- Do not place links on public pages or in third-party telemetry.
+- Have a revoke/rotate mechanism if the provider supports it.
 
-Không xem signed URL là dữ liệu công khai chỉ vì nó không chứa access token theo tên gọi.
+Do not treat a signed URL as public data simply because it is not named an access token.
 
-## 9. Cache và dữ liệu nhạy cảm
+## 9. Caching and sensitive data
 
-File có thể chứa báo cáo tài chính, hồ sơ người dùng hoặc dữ liệu nội bộ. Chọn cache policy theo độ nhạy.
+Files can contain financial reports, user profiles, or internal data. Choose a cache policy based on sensitivity.
 
 ### 9.1 private, no-store
 
-Với file nhạy cảm:
+For sensitive files:
 
 ~~~http
 Cache-Control: private, no-store
 ~~~
 
-- `private` ngăn shared cache lưu response theo ngữ nghĩa cache.
-- `no-store` yêu cầu cache không lưu response.
+- `private` prevents shared caches from storing the response per cache semantics.
+- `no-store` instructs caches not to store the response.
 
-Không ghi credential hoặc nội dung nhạy cảm vào CDN cache chỉ vì URL có vẻ khó đoán.
+Do not store credentials or sensitive content in a CDN cache merely because the URL looks hard to guess.
 
-### 9.2 File công khai có thể cache
+### 9.2 Cacheable public files
 
-Với file public, versioned và không chứa dữ liệu người dùng:
+For public, versioned files containing no user data:
 
 ~~~http
 Cache-Control: public, max-age=31536000, immutable
 ETag: "sha256-content-version"
 ~~~
 
-Chỉ dùng cache dài hạn khi nội dung thực sự public và URL thay đổi khi nội dung thay đổi. Không áp dụng policy này cho file riêng tư hoặc URL có signed token mà chưa đánh giá cache key và CDN behavior.
+Only use long-term caching when the content is genuinely public and the URL changes whenever content changes. Do not apply this policy to private files or URLs with signed tokens without evaluating cache keys and CDN behavior.
 
-### 9.3 Content-Disposition và cache key
+### 9.3 Content-Disposition and cache keys
 
-`Content-Disposition` có thể thay đổi filename mà không thay đổi bytes. Nếu CDN cache response theo URL, cần hiểu cache có lưu header nào và có thể phục vụ filename sai giữa người dùng hay không.
+`Content-Disposition` can change the filename without changing bytes. If a CDN caches responses by URL, understand which headers the cache stores and whether it could serve the wrong filename across users.
 
-Không cache chung response riêng tư chỉ vì nội dung giống nhau. Cấu hình cache key và authorization phải bảo đảm không rò rỉ dữ liệu giữa user/tenant.
+Never share cached private responses simply because the content is identical. Cache key configuration and authorization must ensure no data leaks between users/tenants.
 
-## 10. Range request và file lớn
+## 10. Range requests and large files
 
-Browser hoặc download manager có thể gửi Range request để tiếp tục tải hoặc lấy một phần nội dung.
+Browsers or download managers can send `Range` requests to resume downloads or fetch partial content.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /files/123 HTTP/1.1
 Range: bytes=0-999
 ~~~
 
-Server có thể trả:
+The server may respond with:
 
 ~~~http
 HTTP/1.1 206 Partial Content
@@ -548,46 +548,46 @@ Content-Range: bytes 0-999/48291
 Content-Length: 1000
 ~~~
 
-### 10.1 Range và authorization
+### 10.1 Range and authorization
 
-Mỗi request Range vẫn phải qua authentication/authorization. Không giả định request đầu tiên đã xác thực thì mọi request tiếp theo đều được phép.
+Every `Range` request must still go through authentication/authorization. Do not assume that because the first request was authenticated, all subsequent requests are allowed.
 
-Nếu dùng signed URL, thời hạn phải đủ cho việc tải theo thiết kế nhưng vẫn giới hạn rủi ro. Không tạo signed URL vô thời hạn chỉ để hỗ trợ resume.
+If using signed URLs, the lifetime must be long enough for the download by design while still limiting risk. Do not issue infinite-lifetime signed URLs just to support resuming.
 
-### 10.2 Content-Length và streaming
+### 10.2 Content-Length and streaming
 
-Nếu server biết kích thước, có thể gửi Content-Length chính xác. Với streaming hoặc nội dung được nén/chuyển đổi động, không tự đặt length sai.
+If the server knows the size, it can send an accurate `Content-Length`. For streaming or dynamically compressed/transformed content, do not set an inaccurate length.
 
-Khi stream lỗi sau khi header đã gửi, server không thể đổi response thành JSON 500 một cách đáng tin cậy. Hãy log lỗi an toàn, đóng stream và cho client biết tải chưa hoàn tất qua kết quả kết nối.
+When a stream fails after headers have been sent, the server cannot reliably switch the response to a 500 JSON error. Log the error safely, close the stream, and let the client detect the incomplete download via connection closure.
 
-### 10.3 Range không phải một cách bypass
+### 10.3 Range is not a bypass
 
-Không cho phép Range request bỏ qua quyền hoặc trả byte ngoài phạm vi file. Kiểm tra parser Range, giới hạn số range nếu cần và trả 416 khi range không hợp lệ theo protocol.
+Do not allow `Range` requests to bypass permissions or return bytes outside the file bounds. Validate the Range parser, limit the number of ranges if needed, and return `416` when a range is invalid per protocol.
 
-## 11. Cross-origin download và HTML download attribute
+## 11. Cross-origin downloads and HTML download attribute
 
-HTML có thuộc tính `download`:
+HTML has the `download` attribute:
 
 ~~~html
-<a href="/files/123" download="report.pdf">Tải báo cáo</a>
+<a href="/files/123" download="report.pdf">Download report</a>
 ~~~
 
-Thuộc tính này là gợi ý phía browser. Hành vi phụ thuộc origin, browser và response header. Với cross-origin URL, browser có thể không tôn trọng thuộc tính download như mong đợi; response server với `Content-Disposition: attachment` là cơ chế quan trọng hơn.
+This attribute is a browser-side hint. Behavior depends on origin, browser, and response headers. For cross-origin URLs, the browser may not honor the `download` attribute as expected; a server response with `Content-Disposition: attachment` is the more reliable mechanism.
 
-### 11.1 CORS không phải quyền tải file
+### 11.1 CORS is not permission to download a file
 
-Điều hướng người dùng đến URL tải xuống và JavaScript dùng `fetch()` để đọc response là hai trường hợp khác nhau.
+Navigating a user to a download URL and JavaScript using `fetch()` to read a response are two distinct cases.
 
-- Navigation/download không nhất thiết cần CORS để browser tải file.
-- JavaScript đọc response cross-origin bằng Fetch/XHR cần CORS phù hợp.
-- CORS không thay thế authentication/authorization.
-- `Access-Control-Expose-Headers: Content-Disposition` có thể cần nếu JavaScript cần đọc header này từ response cross-origin đã được CORS cho phép.
+- Navigation/downloads do not necessarily require CORS for the browser to download the file.
+- JavaScript reading a cross-origin response via Fetch/XHR requires appropriate CORS.
+- CORS does not replace authentication/authorization.
+- `Access-Control-Expose-Headers: Content-Disposition` may be needed if JavaScript needs to read this header from a CORS-allowed cross-origin response.
 
-Không mở CORS credentials cho mọi origin chỉ để JavaScript tải file.
+Do not open CORS credentials to all origins just so JavaScript can download files.
 
-### 11.2 Fetch rồi tạo Blob URL
+### 11.2 Fetch then create a Blob URL
 
-Ứng dụng có thể fetch file, đọc blob rồi tạo object URL:
+An application can fetch a file, read the blob, and create an object URL:
 
 ~~~js
 const response = await fetch("/api/files/123", {
@@ -611,280 +611,280 @@ link.remove();
 window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
 ~~~
 
-Ví dụ trì hoãn revoke để browser có thời gian bắt đầu tải; thời gian cụ thể cần được kiểm thử trên browser mục tiêu và có thể được quản lý theo vòng đời UI. `download` ở đây đặt tên phía client, nhưng server vẫn cần gửi Content-Type chính xác và kiểm soát quyền.
+The example delays revoking so the browser has time to start the download; the exact duration should be tested on target browsers and can be managed by UI lifecycle. `download` here sets the client-side name, while the server still needs to send an accurate `Content-Type` and enforce permissions.
 
-Đối với file lớn, `response.blob()` có thể giữ toàn bộ nội dung trong memory. Ưu tiên navigation trực tiếp hoặc streaming phù hợp khi dung lượng lớn.
+For large files, `response.blob()` can hold the entire content in memory. Prefer direct navigation or appropriate streaming when sizes are large.
 
-## 12. Content-Disposition trong multipart/form-data
+## 12. Content-Disposition in multipart/form-data
 
-Không nhầm response header tải file với `Content-Disposition` trong body `multipart/form-data` của upload request.
+Do not confuse the file download response header with `Content-Disposition` inside a `multipart/form-data` upload request body.
 
-Ví dụ multipart:
+Multipart example:
 
 ~~~http
 Content-Disposition: form-data; name="file"; filename="photo.png"
 Content-Type: image/png
 ~~~
 
-Ở đây:
+Here:
 
-- `form-data` xác định một form part.
-- `name` là tên field.
-- `filename` là tên do client khai báo cho file upload.
+- `form-data` identifies a form part.
+- `name` is the field name.
+- `filename` is the client-declared name for the uploaded file.
 
-Filename trong multipart là dữ liệu không tin cậy. Không dùng nó làm storage path và không tin MIME type do client khai báo.
+The filename in multipart is untrusted data. Never use it as a storage path and never trust the client-declared MIME type.
 
-Response tải file thường có dạng:
+A file download response typically looks like:
 
 ~~~http
 Content-Disposition: attachment; filename="photo.png"
 ~~~
 
-Hai trường hợp dùng cùng header name nhưng nằm ở vị trí và mục đích khác nhau.
+Both cases use the same header name, but in different locations and for different purposes.
 
-## 13. Kiểm thử Content-Disposition
+## 13. Testing Content-Disposition
 
-Dùng file lab do bạn kiểm soát. Không thử download file nhạy cảm của người khác.
+Use lab files you control. Never test downloading sensitive files belonging to others.
 
-### 13.1 Kiểm tra response headers
+### 13.1 Inspecting response headers
 
-Dùng curl:
+Using curl:
 
 ~~~bash
 curl -sS -D - -o /dev/null https://app.example.test/files/123
 ~~~
 
-Kiểm tra:
+Check:
 
 - Status code.
-- Content-Type.
-- Content-Disposition.
-- X-Content-Type-Options.
-- Cache-Control.
-- Content-Length hoặc Content-Range.
+- `Content-Type`.
+- `Content-Disposition`.
+- `X-Content-Type-Options`.
+- `Cache-Control`.
+- `Content-Length` or `Content-Range`.
 
-Không đưa bearer token thật vào command line hoặc shell history. Dùng môi trường test và credential tạm thời.
+Never put real bearer tokens on the command line or in shell history. Use test environments and temporary credentials.
 
-### 13.2 Kiểm tra tên Unicode
+### 13.2 Testing Unicode names
 
-Tạo file có tên:
+Create a file named:
 
 ~~~text
 báo cáo quý 4.pdf
 ~~~
 
-Xác nhận response có fallback ASCII và `filename*` UTF-8. Thử Chrome, Firefox, Safari và các browser mục tiêu để kiểm tra tên lưu thực tế.
+Confirm the response includes an ASCII fallback and UTF-8 `filename*`. Test on Chrome, Firefox, Safari, and target browsers to verify the actual saved filename.
 
-### 13.3 Kiểm tra filename độc hại
+### 13.3 Testing malicious filenames
 
-Thử các input lab:
+Test lab inputs:
 
 - `../../secret.txt`
 - `..\..\secret.txt`
-- Tên có CR/LF.
-- Tên có NUL/control character.
-- Tên có dấu nháy và dấu chấm phẩy.
-- Tên có Unicode bidi control.
-- Tên rỗng hoặc chỉ có khoảng trắng.
+- Names with CR/LF.
+- Names with NUL/control characters.
+- Names with quotes and semicolons.
+- Names with Unicode bidi controls.
+- Empty names or whitespace-only names.
 
-Server phải từ chối hoặc chuyển thành display name an toàn; không để input tạo thêm response header hoặc ảnh hưởng storage path.
+The server must reject or convert them into a safe display name; never let input create extra response headers or affect the storage path.
 
-### 13.4 Kiểm tra inline và attachment
+### 13.4 Testing inline and attachment
 
-Với cùng một file PDF lab:
+With the same lab PDF file:
 
-1. Trả `Content-Disposition: inline`.
-2. Trả `Content-Disposition: attachment`.
-3. Quan sát hành vi browser.
-4. Thử browser có PDF viewer bật/tắt.
-5. Xác nhận MIME type không thay đổi ngoài ý muốn.
+1. Return `Content-Disposition: inline`.
+2. Return `Content-Disposition: attachment`.
+3. Observe browser behavior.
+4. Test browsers with PDF viewer enabled/disabled.
+5. Confirm `Content-Type` does not change unexpectedly.
 
-### 13.5 Kiểm tra file active
+### 13.5 Testing active files
 
-Upload một file HTML/SVG vô hại trong lab. Xác nhận file được phục vụ từ origin riêng, không nhận cookie ứng dụng chính, và policy tải xuống phù hợp.
+Upload a harmless HTML/SVG file in the lab. Confirm the file is served from a separate origin, receives no main application cookies, and follows the appropriate download policy.
 
-Không mở payload thực thi trên máy thật. Mục tiêu là kiểm tra origin, header và cách ly.
+Do not open executable payloads on a real machine. The goal is to verify origin, headers, and isolation.
 
-### 13.6 Kiểm tra authorization và Range
+### 13.6 Testing authorization and Range
 
-- Tải file bằng user có quyền.
-- Thử cùng file bằng user không có quyền.
-- Thử đổi file ID.
-- Gửi Range request.
-- Xác nhận mỗi request đều được authorization.
-- Kiểm tra CDN không cache response riêng tư cho user khác.
+- Download the file with an authorized user.
+- Try the same file with an unauthorized user.
+- Try changing the file ID.
+- Send a `Range` request.
+- Confirm each request is authorized.
+- Verify the CDN does not cache private responses for other users.
 
-## 14. Lỗi triển khai thường gặp
+## 14. Common implementation errors
 
-### 14.1 Dùng attachment như biện pháp bảo mật duy nhất
+### 14.1 Using attachment as the sole security measure
 
-Attachment chỉ gợi ý tải xuống. Nó không xác thực, phân quyền hoặc scan nội dung.
+`attachment` only suggests downloading. It does not authenticate, authorize, or scan content.
 
-### 14.2 Nối filename trực tiếp vào header
+### 14.2 Concatenating filenames directly into headers
 
-Input chứa CR/LF hoặc ký tự đặc biệt có thể gây header injection hoặc header không hợp lệ. Dùng thư viện/framework và validate.
+Input containing CR/LF or special characters can cause header injection or malformed headers. Use libraries/frameworks and validate.
 
-### 14.3 Chỉ gửi filename, bỏ filename*
+### 14.3 Sending only filename and omitting filename*
 
-Tên Unicode có thể bị lỗi hoặc biến thành ký tự không mong muốn trên một số client. Gửi ASCII fallback và UTF-8 `filename*`.
+Unicode names may break or turn into unintended characters on some clients. Send an ASCII fallback and UTF-8 `filename*`.
 
-### 14.4 Gửi nhiều filename parameter
+### 14.4 Sending multiple filename parameters
 
-Duplicate parameter gây parsing ambiguity. Chỉ gửi một `filename` và một `filename*` theo pattern chuẩn.
+Duplicate parameters cause parsing ambiguity. Send only one `filename` and one `filename*` following the standard pattern.
 
-### 14.5 Tin extension hoặc Content-Type từ upload
+### 14.5 Trusting uploaded extensions or Content-Type
 
-Attacker có thể đổi tên file hoặc MIME declaration. Xác minh nội dung và dùng policy extension/MIME phía server.
+Attackers can spoof filenames or MIME declarations. Verify content and enforce server-side extension/MIME policies.
 
-### 14.6 Dùng filename làm path
+### 14.6 Using filename as a path
 
-Tên file có thể chứa path traversal. Truy xuất file bằng object ID/storage key do server quản lý.
+Filenames can contain path traversal. Retrieve files using server-managed object IDs/storage keys.
 
-### 14.7 Cho file HTML/SVG chạy trên origin ứng dụng
+### 14.7 Letting HTML/SVG run on the application origin
 
-Nội dung active có thể chạy trong context có cookie/session. Cách ly file trên origin riêng và áp dụng policy phù hợp.
+Active content can execute in a context holding cookies/sessions. Isolate files on a separate origin and apply appropriate policies.
 
-### 14.8 Dùng no-store thay authorization
+### 14.8 Using no-store instead of authorization
 
-Cache-Control không kiểm tra user. Mỗi request tải file vẫn phải xác thực và phân quyền.
+`Cache-Control` does not verify the user. Every file download request must still authenticate and authorize.
 
-### 14.9 CORS wildcard để tải file
+### 14.9 Wildcard CORS for file downloads
 
-CORS không phải access control và không nên mở credentials cho mọi origin. Chỉ expose header cho origin được phép nếu ứng dụng thực sự cần.
+CORS is not access control and should not open credentials to all origins. Only expose headers to allowed origins if the application genuinely requires it.
 
-### 14.10 Không xử lý Range và stream failure
+### 14.10 Not handling Range and stream failures
 
-File lớn có thể bị tải dở hoặc resume sai. Kiểm tra Range, Content-Length và lifecycle stream.
+Large files can download partially or resume incorrectly. Check `Range`, `Content-Length`, and stream lifecycle.
 
-### 14.11 Tin download attribute luôn hoạt động cross-origin
+### 14.11 Assuming the download attribute always works cross-origin
 
-Browser có thể giới hạn download attribute cho URL khác origin. Hãy cấu hình response Content-Disposition ở server.
+Browsers may restrict the `download` attribute for cross-origin URLs. Configure the `Content-Disposition` response on the server.
 
-## 15. Quy trình triển khai Content-Disposition
+## 15. Content-Disposition deployment workflow
 
-Trước khi đưa endpoint tải file vào production:
+Before releasing a file download endpoint to production:
 
-1. Xác thực người dùng và kiểm tra quyền với từng file.
-2. Lấy file qua object ID/storage key do server quản lý.
-3. Xác minh loại nội dung và chọn Content-Type phù hợp.
-4. Chọn `attachment` hoặc `inline` theo use case.
-5. Sinh display filename an toàn; loại path separator và control characters.
-6. Dùng thư viện hỗ trợ RFC 6266/8187 để tạo `filename` và `filename*`.
-7. Đặt X-Content-Type-Options: nosniff.
-8. Chọn Cache-Control theo độ nhạy và phạm vi chia sẻ.
-9. Cách ly file active hoặc file do người dùng upload khỏi origin ứng dụng.
-10. Hỗ trợ Range/streaming nếu cần và authorization cho từng request.
-11. Redact filename/path/secret khỏi log nếu chứa dữ liệu cá nhân.
-12. Kiểm thử browser, Unicode, CRLF, path traversal, MIME, CORS và cache.
+1. Authenticate the user and check permissions per file.
+2. Retrieve the file via a server-managed object ID/storage key.
+3. Verify the content type and choose the appropriate `Content-Type`.
+4. Choose `attachment` or `inline` based on use case.
+5. Generate a safe display filename; strip path separators and control characters.
+6. Use a library supporting RFC 6266/8187 to build `filename` and `filename*`.
+7. Set `X-Content-Type-Options: nosniff`.
+8. Choose `Cache-Control` based on sensitivity and sharing scope.
+9. Isolate active or user-uploaded files from the application origin.
+10. Support `Range`/streaming if needed and authorize every request.
+11. Redact filenames/paths/secrets from logs if they contain personal data.
+12. Test browsers, Unicode, CRLF, path traversal, MIME, CORS, and caching.
 
-## 16. Checklist review Content-Disposition
+## 16. Content-Disposition review checklist
 
-- [ ] Chọn đúng `inline` hoặc `attachment`.
-- [ ] Content-Disposition được đặt trên response cần thiết.
-- [ ] Có `filename` fallback ASCII khi cần tương thích.
-- [ ] Có `filename*` UTF-8 percent-encoded cho Unicode.
-- [ ] Không tạo duplicate parameter.
-- [ ] Không tự nối filename vào header.
-- [ ] CR/LF, NUL và control characters bị từ chối hoặc loại bỏ.
-- [ ] Path separator và `..` không đi vào tên lưu trữ.
-- [ ] Filename không được dùng làm filesystem path/storage key.
-- [ ] Unicode bidi/control characters được xử lý theo policy.
-- [ ] Extension khớp nội dung đã xác minh.
-- [ ] Content-Type được xác định phía server.
-- [ ] Có X-Content-Type-Options: nosniff.
-- [ ] File HTML/SVG không tin cậy được cách ly khỏi origin ứng dụng.
-- [ ] Authentication và object-level authorization chạy trước khi stream.
-- [ ] Signed URL có scope và lifetime giới hạn.
-- [ ] Cache-Control phù hợp với dữ liệu riêng tư/công khai.
-- [ ] Range request vẫn được authorization.
-- [ ] Stream failure được xử lý và log an toàn.
-- [ ] CORS chỉ mở cho origin cần thiết.
-- [ ] Đã kiểm tra cross-origin download và browser behavior.
-- [ ] Đã kiểm thử Unicode, path traversal, CRLF và MIME mismatch.
+- [ ] Correct choice of `inline` or `attachment`.
+- [ ] `Content-Disposition` is set on necessary responses.
+- [ ] `filename` ASCII fallback provided when compatibility is needed.
+- [ ] `filename*` UTF-8 percent-encoded provided for Unicode.
+- [ ] No duplicate parameters generated.
+- [ ] Filenames not concatenated directly into headers.
+- [ ] CR/LF, NUL, and control characters rejected or stripped.
+- [ ] Path separators and `..` never enter the stored name.
+- [ ] Filenames never used as filesystem paths/storage keys.
+- [ ] Unicode bidi/control characters handled per policy.
+- [ ] Extension matches verified content.
+- [ ] `Content-Type` determined server-side.
+- [ ] `X-Content-Type-Options: nosniff` included.
+- [ ] Untrusted HTML/SVG files isolated from application origin.
+- [ ] Authentication and object-level authorization run before streaming.
+- [ ] Signed URLs have limited scope and lifetime.
+- [ ] `Cache-Control` appropriate for private/public data.
+- [ ] `Range` requests remain authorized.
+- [ ] Stream failures handled and logged safely.
+- [ ] CORS opened only for necessary origins.
+- [ ] Cross-origin downloads and browser behavior verified.
+- [ ] Unicode, path traversal, CRLF, and MIME mismatches tested.
 
-## 17. Bài thực hành
+## 17. Hands-on exercises
 
-Thực hiện trên endpoint và file lab do bạn kiểm soát.
+Perform these on endpoints and lab files you control.
 
-### Bài 1: Inline và attachment
+### Exercise 1: Inline and attachment
 
-Tạo endpoint trả cùng một PDF với hai disposition type. Quan sát browser render PDF hay tải file.
+Create an endpoint returning the same PDF with both disposition types. Observe whether the browser renders the PDF or downloads the file.
 
-### Bài 2: Filename Unicode
+### Exercise 2: Unicode filenames
 
-Tạo response có fallback ASCII và `filename*` UTF-8. Kiểm tra tên file tải về trên các browser mục tiêu.
+Build a response with an ASCII fallback and UTF-8 `filename*`. Verify the downloaded filename on target browsers.
 
-### Bài 3: Sanitization
+### Exercise 3: Sanitization
 
-Gửi filename có path traversal, CRLF, quote, semicolon và bidi control. Xác nhận header hợp lệ, tên hiển thị an toàn và storage path không đổi.
+Send filenames containing path traversal, CRLF, quotes, semicolons, and bidi controls. Confirm valid headers, safe display names, and unchanged storage paths.
 
-### Bài 4: MIME và nosniff
+### Exercise 4: MIME and nosniff
 
-Upload file lab có MIME declaration không khớp nội dung. Xác nhận server dùng MIME đã kiểm tra và trả nosniff.
+Upload a lab file whose MIME declaration mismatches its content. Confirm the server uses the verified MIME type and returns `nosniff`.
 
-### Bài 5: File HTML/SVG
+### Exercise 5: HTML/SVG files
 
-Phục vụ file active vô hại từ origin cách ly. Kiểm tra cookie, CSP sandbox, Content-Disposition và khả năng truy cập ứng dụng chính.
+Serve a harmless active file from an isolated origin. Check cookies, CSP `sandbox`, `Content-Disposition`, and access to the main application.
 
-### Bài 6: Authorization và IDOR
+### Exercise 6: Authorization and IDOR
 
-Thử tải file bằng hai user khác nhau và thay file ID. Xác nhận server kiểm tra quyền cho từng object.
+Attempt to download a file with two different users and by changing the file ID. Confirm the server enforces per-object permissions.
 
-### Bài 7: Range và resume
+### Exercise 7: Range and resume
 
-Tạo file lớn, gửi Range request và xác nhận 206/Content-Range đúng. Thử request bằng user không có quyền.
+Create a large file, send a `Range` request, and verify `206`/`Content-Range` are accurate. Try the request with an unauthorized user.
 
-### Bài 8: Cache và CDN
+### Exercise 8: Cache and CDN
 
-Tải file riêng tư qua CDN lab. Xác nhận response không bị cache dùng chung và không phục vụ nhầm giữa hai user.
+Download a private file through a lab CDN. Confirm the response is not shared-cached and never mis-served between two users.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**1. Content-Disposition có vai trò gì?**
+**1. What is the role of Content-Disposition?**
 
-Cho browser biết nội dung nên hiển thị hay tải xuống và cung cấp tên file gợi ý.
+Tells the browser whether content should be displayed or downloaded and provides a suggested filename.
 
-**2. inline và attachment khác nhau thế nào?**
+**2. How do inline and attachment differ?**
 
-Inline cho phép browser hiển thị nếu hỗ trợ; attachment yêu cầu browser xử lý như file tải về.
+`inline` allows the browser to display if supported; `attachment` instructs the browser to handle it as a downloaded file.
 
-**3. filename và filename* khác nhau thế nào?**
+**3. How do filename and filename* differ?**
 
-`filename` là tham số tên file tương thích rộng; `filename*` hỗ trợ extended encoding như UTF-8 theo RFC 8187.
+`filename` is the broadly compatible filename parameter; `filename*` supports extended encodings like UTF-8 per RFC 8187.
 
-**4. Vì sao nên gửi cả filename và filename*?**
+**4. Why should both filename and filename* be sent?**
 
-Để browser hỗ trợ extended parameter dùng tên Unicode, còn client cũ có fallback ASCII.
+So browsers supporting extended parameters use the Unicode name, while older clients have an ASCII fallback.
 
-**5. Filename có phải đường dẫn server không?**
+**5. Is filename a server path?**
 
-Không. Đây chỉ là tên gợi ý cho browser. Storage key và filesystem path phải do server quản lý.
+No. It is only a suggested name for the browser. Storage keys and filesystem paths must be managed by the server.
 
-**6. CRLF trong filename gây rủi ro gì?**
+**6. What risk does CRLF in a filename pose?**
 
-Có thể tạo header injection hoặc response header sai nếu server ghép chuỗi không an toàn.
+It can cause header injection or malformed response headers if the server unsafely concatenates strings.
 
-**7. attachment có làm file an toàn không?**
+**7. Does attachment make a file safe?**
 
-Không. Nội dung vẫn có thể nguy hiểm khi người dùng mở. Cần xác minh, scan và cách ly file không tin cậy.
+No. Content can still be dangerous when opened by a user. Untrusted files must be verified, scanned, and isolated.
 
-**8. Content-Type khác Content-Disposition thế nào?**
+**8. How does Content-Type differ from Content-Disposition?**
 
-Content-Type mô tả định dạng media; Content-Disposition điều khiển cách trình bày và tên file gợi ý.
+`Content-Type` describes the media format; `Content-Disposition` controls presentation and the suggested filename.
 
-**9. CORS có cần cho mọi download không?**
+**9. Is CORS required for all downloads?**
 
-Không. Navigation download khác với JavaScript Fetch đọc response cross-origin. CORS chỉ cần cho trường hợp script đọc response theo policy.
+No. Navigation downloads differ from JavaScript Fetch reading cross-origin responses. CORS is only required when scripts read responses under policy.
 
-**10. Content-Disposition có thay authorization không?**
+**10. Does Content-Disposition replace authorization?**
 
-Không. Server phải xác thực và kiểm tra quyền trên từng file trước khi trả response.
+No. The server must authenticate and check per-file permissions before returning the response.
 
-## Ghi nhớ
+## Key takeaways
 
-Content-Disposition điều khiển cách browser trình bày response và tên file gợi ý. Hãy chọn inline/attachment có chủ đích, gửi filename fallback cùng filename* UTF-8, làm sạch tên và ngăn CRLF injection. Kết hợp header với MIME type chính xác, nosniff, origin cách ly cho file không tin cậy, authorization từng object, cache policy và kiểm thử Range/download trên browser mục tiêu.
+`Content-Disposition` controls how the browser presents a response and suggests a filename. Choose `inline`/`attachment` deliberately, send an ASCII `filename` fallback alongside UTF-8 `filename*`, sanitize names, and prevent CRLF injection. Combine the header with accurate MIME types, `nosniff`, an isolated origin for untrusted files, per-object authorization, cache policies, and `Range`/download testing on target browsers.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 6266: Use of the Content-Disposition Header Field in the Hypertext Transfer Protocol (HTTP)](https://www.rfc-editor.org/rfc/rfc6266.html)
 - [RFC 8187: Indicating Character Encoding and Language for HTTP Header Field Parameters](https://www.rfc-editor.org/rfc/rfc8187.html)

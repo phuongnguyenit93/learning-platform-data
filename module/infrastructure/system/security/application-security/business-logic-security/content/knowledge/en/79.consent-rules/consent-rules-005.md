@@ -1,106 +1,106 @@
-# Consent proof: Bằng chứng cho quyết định đồng ý
+# Consent proof: Evidence for consent decisions
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-**Consent proof** là tập bằng chứng giúp giải thích một quyết định đồng ý đã được ghi nhận như thế nào: ai thực hiện, cho phạm vi nào, dựa trên nội dung nào, bằng hành động nào và tại thời điểm nào trong lịch sử nghiệp vụ.
+**Consent proof** is the set of evidence that explains how a consent decision was recorded: who executed it, for which scope, based on which content, through which action, and at what point in business history.
 
-Trong chương **Consent Rules** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, bằng chứng đồng ý cần được bảo vệ như một phần của logic nghiệp vụ. Các nguy cơ gồm tự khai danh tính người khác, thay phạm vi sau khi xác nhận, bỏ qua bước kiểm chứng, phát lại yêu cầu cũ hoặc làm một consent đã rút lại trở thành có hiệu lực lần nữa.
+In the **Consent Rules** chapter of the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, consent proof must be protected as part of business logic. Threats include self-declaring another person's identity, altering scope after confirmation, skipping verification steps, replaying stale requests, or causing a withdrawn consent to become valid again.
 
-Bài học mô tả cơ chế kỹ thuật để ghi và kiểm chứng bằng chứng theo chính sách của sản phẩm. Những mục đích nào cần consent, điều kiện chấp nhận và thời hạn tương ứng phải được xác lập trong chính sách. Việc có một checkbox hoặc một bản ghi trong cơ sở dữ liệu không tự chứng minh toàn bộ điều kiện của chính sách đã được đáp ứng.
+This lesson describes the technical mechanisms for recording and verifying proof per product policy. Which purposes require consent, acceptance criteria, and corresponding durations must be established in policy. Having a checkbox or a database record does not by itself prove all policy conditions were satisfied.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Xác định những khẳng định mà một consent proof có thể hỗ trợ và giới hạn của chúng.
-- Gắn bằng chứng với chủ thể, mục đích, dữ liệu, kênh, người nhận và phiên bản nội dung.
-- Thiết kế luồng ghi nhận chống thay payload, giả chủ thể và replay.
-- Phân biệt bằng chứng lịch sử với trạng thái consent hiện có hiệu lực.
-- Giữ nhất quán giữa proof, state machine, transaction, idempotency và hệ thống nhận.
-- Kiểm thử việc rút lại, xác nhận muộn, thay đổi nội dung và yêu cầu đồng thời.
+- Identify the claims a consent proof can support and their limitations.
+- Bind proof to subject, purpose, data, channel, recipients, and content version.
+- Design a capture flow resistant to payload tampering, subject spoofing, and replay.
+- Distinguish historical proof from currently effective consent state.
+- Maintain consistency across proof, state machines, transactions, idempotency, and receiving systems.
+- Test withdrawal, late confirmation, content changes, and concurrent requests.
 
-## 2. Consent proof cần chứng minh điều gì?
+## 2. What must consent proof prove?
 
-### 2.1. Những câu hỏi có thể kiểm chứng
+### 2.1. Verifiable questions
 
-| Câu hỏi | Bằng chứng phù hợp | Giới hạn cần hiểu |
+| Question | Appropriate evidence | Limitations to understand |
 | --- | --- | --- |
-| Ai thực hiện? | Danh tính đã xác thực hoặc cơ chế kiểm chứng kênh được sản phẩm chấp nhận | Một phiên hợp lệ không tự chứng minh không có chiếm tài khoản |
-| Người đó đại diện cho ai? | Quan hệ chủ thể và hồ sơ ủy quyền/đại diện nếu áp dụng | Caller tự gửi `subject_id` không tạo ra quan hệ đại diện |
-| Đồng ý điều gì? | Mục đích, loại dữ liệu, hành động, kênh và nhóm nhận được chuẩn hóa | Một cờ `true` không biểu diễn được phạm vi |
-| Dựa trên nội dung nào? | Artifact thông báo, ngôn ngữ, biến thể giao diện và phiên bản bất biến | Lưu URL hiện tại không giữ được nội dung lịch sử |
-| Hành động xác nhận là gì? | Sự kiện xác nhận và control tương ứng được máy chủ kiểm tra | Truy cập trang hoặc tải một ảnh không tự chứng minh lựa chọn |
-| Khi nào được ghi nhận? | Thời gian máy chủ, revision và kết quả commit | Đồng hồ trình duyệt không phải nguồn quyết định thứ tự đáng tin cậy |
-| Đã bị thay đổi hoặc rút lại chưa? | Chuỗi sự kiện và trạng thái hiện tại theo cùng phạm vi | Proof của lần cấp ban đầu không trả lời một mình được câu hỏi này |
+| Who acted? | Authenticated identity or channel-verification mechanism accepted by the product | A valid session does not by itself prove no account takeover occurred |
+| Whom did they represent? | Subject relationship and authorization/delegation records if applicable | A caller self-sending `subject_id` does not establish delegation |
+| What was consented to? | Normalized purpose, data categories, actions, channel, and recipient group | A `true` flag cannot express scope |
+| Based on which content? | Notice artifact, language, UI variant, and immutable version | Storing only the current URL does not preserve historical content |
+| What was the confirming action? | Confirmation event and corresponding control verified by the server | Visiting a page or loading an image does not prove a choice |
+| When was it recorded? | Server time, revision, and commit outcome | Browser clocks are not a reliable source for ordering |
+| Has it been changed or withdrawn? | Event chain and current state within the same scope | Proof of initial grant cannot answer this question alone |
 
-Mức độ tin cậy phải phù hợp với kiểu ràng buộc chủ thể. Với người dùng đã đăng nhập, có thể gắn hành động với tài khoản trong phiên được kiểm chứng. Với đăng ký qua email không đăng nhập, kiểm chứng quyền kiểm soát hộp thư chỉ hỗ trợ khẳng định tương ứng về kênh đó; không tự chứng minh một danh tính ngoài đời hoặc quyền thay mặt một tài khoản khác.
+Assurance levels must match the type of subject binding. For logged-in users, actions can bind to the account in a verified session. For unauthenticated email sign-ups, verifying mailbox control only supports claims about that channel; it does not prove a real-world identity or authority to act for another account.
 
-### 2.2. Phân biệt sự kiện trình bày, xác nhận và hiệu lực
+### 2.2. Distinguish presentation, confirmation, and validity events
 
-- **Nội dung được phát hành:** hệ thống có một artifact thông báo xác định.
-- **Nội dung được cung cấp trong luồng:** máy chủ phục vụ một phiên bản cho lần trình bày cụ thể.
-- **Lựa chọn được gửi:** client gửi hành động xác nhận hoặc từ chối.
-- **Lựa chọn được chấp nhận:** máy chủ kiểm tra điều kiện và commit thay đổi trạng thái.
-- **Consent đang có hiệu lực:** lịch sử và chính sách hiện tại vẫn cho phép sử dụng trong phạm vi đó.
+- **Content published:** the system has an identified notice artifact.
+- **Content delivered in flow:** the server served a version for a specific presentation.
+- **Choice submitted:** the client sent a confirm or decline action.
+- **Choice accepted:** the server verified conditions and committed the state change.
+- **Consent currently effective:** history and current policy still permit use within that scope.
 
-Log “đã gửi HTML” không chứng minh người dùng đã đọc và hiểu nội dung. Consent proof cần ghi đúng điều hệ thống quan sát, không nâng một dấu vết kỹ thuật thành bằng chứng tuyệt đối về ý chí của con người.
+A log stating "HTML sent" does not prove the user read and understood the content. Consent proof must record accurately what the system observed, rather than elevating a technical trace into absolute proof of human intent.
 
-### 2.3. Bằng chứng không thay thế các kiểm soát khác
+### 2.3. Proof does not replace other controls
 
-Consent không tự cấp quyền sửa đơn, đổi giá, bỏ qua phê duyệt hay đọc đối tượng của tenant khác. Một tác vụ dùng dữ liệu vẫn phải có quyền theo đối tượng, đúng mục đích, trạng thái hợp lệ và các invariant liên quan.
+Consent does not automatically grant permission to edit orders, change prices, bypass approvals, or read another tenant's objects. A data-using task still needs object-level authorization, appropriate purpose, valid state, and relevant invariants.
 
-Tương tự, không coi việc thiếu consent cho một mục đích là kết luận cho mọi mục đích khác. Sản phẩm cần đánh giá từng luồng theo chính sách của nó, thay vì dùng một cờ chung để bật hoặc tắt toàn bộ nghiệp vụ.
+Similarly, missing consent for one purpose must not be treated as a conclusion for all other purposes. The product must evaluate each flow under its own policy rather than using a single global flag to enable or disable all business operations.
 
-## 3. Chuẩn hóa phạm vi trước khi thu thập bằng chứng
+## 3. Normalize scope before collecting proof
 
-### 3.1. Một lựa chọn phải có nghĩa xác định
+### 3.1. A choice must have a defined meaning
 
-Ví dụ phạm vi minh họa:
+Illustrative scope example:
 
 ```text
-Tenant/sản phẩm: tenant-demo / customer-portal
-Chủ thể dữ liệu: subject-42
-Mục đích: PROMOTIONAL_OUTREACH
-Dữ liệu: CONTACT_EMAIL
-Kênh: EMAIL
-Nhóm sử dụng/nhận được phép: FIRST_PARTY_MARKETING
-Ngôn ngữ nội dung: vi-VN
-Phiên bản thông báo: promo-email-notice@4
+Tenant/product: tenant-demo / customer-portal
+Data subject: subject-42
+Purpose: PROMOTIONAL_OUTREACH
+Data: CONTACT_EMAIL
+Channel: EMAIL
+Permitted usage/recipient group: FIRST_PARTY_MARKETING
+Content language: vi-VN
+Notice version: promo-email-notice@4
 ```
 
-Sản phẩm có thể cần thêm các chiều khác, nhưng phải định nghĩa rõ cách kết hợp và so khớp. Không suy rằng đồng ý email đồng nghĩa đồng ý SMS, hoặc đồng ý một nhóm nhận đồng nghĩa cho mọi đối tác tương lai.
+Products may need additional dimensions, but must explicitly define how they combine and match. Do not infer that consenting to email means consenting to SMS, or consenting to one recipient group means permitting all future partners.
 
-Chủ thể dữ liệu và người thực hiện có thể khác nhau khi có quy trình đại diện. Khi ấy, proof phải biểu diễn riêng hai bên và tham chiếu bằng chứng quyền đại diện mà chính sách yêu cầu. Không chỉ đổi `actor_id` thành `subject_id` để trông như chủ thể tự xác nhận.
+The data subject and the actor may differ when a delegation flow exists. In that case, proof must represent both parties separately and reference the delegation evidence required by policy. Do not merely replace `actor_id` with `subject_id` to look like self-confirmation.
 
-### 3.2. Gắn phạm vi với danh mục có phiên bản
+### 3.2. Bind scope to versioned catalogs
 
-Mã mục đích, nhóm dữ liệu, nhóm nhận và kênh phải có định nghĩa được quản lý. Nếu nội dung của `FIRST_PARTY_MARKETING` được âm thầm mở rộng mà giữ nguyên mã, bằng chứng cũ có thể bị diễn giải rộng hơn lựa chọn ban đầu.
+Purpose codes, data categories, recipient groups, and channels must have managed definitions. If the meaning of `FIRST_PARTY_MARKETING` is silently broadened while keeping the same code, old evidence can be interpreted more broadly than the original choice.
 
-Cần giữ phiên bản của các định nghĩa ảnh hưởng đến ý nghĩa lựa chọn. Thay đổi nào cần thu thập lại hoặc đánh giá lại phải được chính sách xác định; không tự chuyển consent lịch sử sang một phạm vi mới chỉ vì cấu trúc dữ liệu mới có thêm trường.
+Keep versions of definitions that affect choice meaning. Which changes require re-capture or re-evaluation must be defined by policy; do not migrate historical consent to a new scope merely because a new data structure added fields.
 
-### 3.3. Tách các lựa chọn độc lập
+### 3.3. Separate independent choices
 
-Trong luồng minh họa, lựa chọn quảng bá được trình bày riêng và không được chọn sẵn. Các lựa chọn khác nhau về mục đích hoặc kênh phải có biểu diễn đủ rõ để máy chủ biết chính xác điều được xác nhận.
+In the illustrative flow, promotional choices are presented separately and not pre-selected. Choices differing in purpose or channel must be represented clearly enough for the server to know exactly what was confirmed.
 
-Không gộp việc chấp nhận điều khoản sử dụng, nhận thông báo nghiệp vụ và đăng ký quảng bá vào một trường `accepted_all`. Nếu chính sách có các điều kiện khác nhau, proof phải giữ được sự khác nhau đó.
+Do not bundle accepting terms of use, receiving operational notifications, and subscribing to promotions into one `accepted_all` field. When policy sets different conditions, proof must preserve those differences.
 
-## 4. Cấu trúc một bộ bằng chứng
+## 4. Structure of an evidence bundle
 
-### 4.1. Những thành phần nên có
+### 4.1. Recommended components
 
-| Thành phần | Nội dung |
+| Component | Content |
 | --- | --- |
-| Định danh | Proof ID, event ID, command/operation ID liên kết |
-| Ràng buộc chủ thể | Tenant, product scope, subject, actor, cách xác thực/kiểm chứng phù hợp |
-| Phạm vi lựa chọn | Purpose, data categories, channel, recipient scope và phiên bản định nghĩa |
-| Nội dung trình bày | Artifact ID bất biến, ngôn ngữ, biến thể form/control, tham chiếu digest |
-| Hành động | Grant, decline, confirm hoặc withdraw; control và giá trị được xác nhận |
-| Ngữ cảnh | Presentation/challenge reference, nguồn thu thập, revision kỳ vọng |
-| Thời gian và thứ tự | Server received/recorded time, revision hoặc sequence theo phạm vi |
-| Cơ sở chính sách | Policy version, điều kiện được kiểm tra, reference đại diện nếu có |
-| Kết quả | Trạng thái chuyển thành, kết quả commit, sự kiện phát đi |
+| Identifiers | Proof ID, event ID, linked command/operation ID |
+| Subject binding | Tenant, product scope, subject, actor, appropriate authentication/verification method |
+| Choice scope | Purpose, data categories, channel, recipient scope, and definition version |
+| Presented content | Immutable artifact ID, language, form/control variant, digest reference |
+| Action | Grant, decline, confirm, or withdraw; confirmed control and value |
+| Context | Presentation/challenge reference, capture source, expected revision |
+| Time and order | Server received/recorded time, revision or sequence within scope |
+| Policy basis | Policy version, checked conditions, delegation reference if any |
+| Outcome | Resulting state, commit outcome, emitted event |
 
-Chỉ lưu các yếu tố cần cho mục tiêu bằng chứng. IP, user agent hoặc thiết bị có thể hữu ích trong một số điều tra nhưng không phải bằng chứng định danh chắc chắn, và chính chúng cũng có thể là dữ liệu nhạy cảm cần quản lý.
+Store only the elements needed for the proof's purpose. IP, user agent, or device info may help in some investigations but are not conclusive identity evidence, and they can themselves be sensitive data requiring governance.
 
-### 4.2. Ví dụ sự kiện cấp consent
+### 4.2. Example consent grant event
 
 ```json
 {
@@ -138,442 +138,442 @@ Chỉ lưu các yếu tố cần cho mục tiêu bằng chứng. IP, user agent 
 }
 ```
 
-Đây là sự kiện do máy chủ tạo sau khi kiểm chứng và commit theo luồng được thiết kế. Không phải payload mà client tự gửi lên để được tin là đã có proof. `notice_digest_ref` trỏ đến metadata digest của artifact, không phải giá trị digest minh họa đã được tính cho một nội dung có thật trong ví dụ.
+This event is generated by the server after verification and commit per the designed flow. It is not a payload submitted by the client to be trusted as proof. `notice_digest_ref` points to the artifact's digest metadata, not a real digest computed over real content in the example.
 
-Nếu đang chờ bước xác nhận bổ sung, phải ghi đúng trạng thái chờ. Không phát `CONSENT_GRANTED` rồi mới hy vọng người dùng hoàn tất xác nhận sau.
+If awaiting an additional confirmation step, record the exact pending state. Do not emit `CONSENT_GRANTED` and hope the user completes confirmation later.
 
-### 4.3. Giữ nội dung đã trình bày theo phiên bản bất biến
+### 4.3. Retain presented content in immutable versions
 
-Artifact nên đủ để tái hiện ý nghĩa lựa chọn: nội dung thông báo, tên lựa chọn, cách gắn control với mục đích, ngôn ngữ và các phần ảnh hưởng phạm vi. Với form có nhiều biến thể, chỉ lưu version của một trang chung có thể không đủ.
+Artifacts should suffice to reconstruct choice meaning: notice text, option names, how controls bind to purposes, language, and scope-affecting parts. For forms with multiple variants, storing only a generic page version may be insufficient.
 
-Nếu nội dung có phần động, giữ các tham số cần giải thích mà không sao chép thông tin cá nhân dư thừa. Một URL có nội dung thay đổi hoặc một đường dẫn tới “thông báo hiện tại” không giữ được bằng chứng lịch sử.
+If content has dynamic parts, keep explanatory parameters without copying redundant personal data. A URL with mutable content or a link to "current notice" does not preserve historical evidence.
 
-Digest hỗ trợ kiểm tra artifact có thay đổi so với nội dung được tham chiếu hay không. Nó không chứng minh artifact thật sự được hiển thị trên màn hình, người dùng đã đọc hay hành động không bị ép buộc.
+Digests help verify whether an artifact changed relative to the referenced content. They do not prove the artifact was actually displayed on screen, that the user read it, or that the action was uncoerced.
 
-### 4.4. Receipt dành cho người dùng khác với quyền thực thi
+### 4.4. User receipts differ from execution permission
 
-Một consent receipt có thể cho người dùng xem phạm vi, nội dung tham chiếu, thời điểm và cách quản lý lựa chọn. Nó không nên chứa session token, challenge token hoặc các bí mật của luồng xác nhận.
+A consent receipt can show the user the scope, referenced content, timestamp, and how to manage choices. It should not contain session tokens, challenge tokens, or confirmation flow secrets.
 
-Proof ID và receipt ID chỉ là định danh. Biết ID không tự tạo quyền đọc hồ sơ hoặc quyền sử dụng dữ liệu. API tra receipt cần kiểm tra chủ thể/đại diện, tenant và quyền hiện tại của người yêu cầu.
+Proof IDs and receipt IDs are only identifiers. Knowing an ID does not grant permission to read records or use data. Receipt lookup APIs must check subject/delegate, tenant, and current requester authorization.
 
-## 5. Luồng thu thập bằng chứng đáng tin cậy
+## 5. Reliable evidence collection flow
 
-### 5.1. Gắn lựa chọn với một lần trình bày cụ thể
+### 5.1. Bind choice to a specific presentation
 
-Một luồng minh họa có thể thực hiện:
+An illustrative flow can run as follows:
 
-1. Máy chủ xác định chủ thể, tenant và phạm vi lựa chọn được phép quản lý.
-2. Máy chủ chọn artifact đã phát hành, ngôn ngữ và biến thể form phù hợp.
-3. Tạo presentation/challenge reference gắn với phạm vi, actor binding, artifact và revision hiện tại.
-4. Client trình bày lựa chọn; hành động xác nhận gửi lại reference và lựa chọn cụ thể.
-5. Máy chủ kiểm tra danh tính, phạm vi, thời hạn, revision và tính hợp lệ của challenge.
-6. Chỉ sau khi các điều kiện đạt, máy chủ commit proof và trạng thái mới.
-7. Trả receipt và trạng thái hiện tại; phát sự kiện thay đổi cho các hệ thống liên quan.
+1. The server identifies subject, tenant, and choice scope permitted for management.
+2. The server selects the published artifact, language, and appropriate form variant.
+3. Create a presentation/challenge reference bound to scope, actor binding, artifact, and current revision.
+4. The client presents the choice; the confirmation action sends back the reference and specific choice.
+5. The server checks identity, scope, expiration, revision, and challenge validity.
+6. Only after all conditions pass does the server commit the proof and new state.
+7. Return the receipt and current state; emit change events to relevant systems.
 
-Challenge giúp ràng buộc giao thức với đúng nội dung và ngữ cảnh. Nó không tự chứng minh giao diện đã hiển thị đúng trên một client bị sửa hoặc người dùng đã hiểu mọi câu chữ.
+The challenge binds the protocol to the right content and context. It does not prove the UI rendered properly on a modified client or that the user understood every sentence.
 
-Các trường client gửi như `subject_id`, `notice_version`, `purpose` hoặc `recipient_scope` không được tùy ý thay thế dữ liệu đã gắn trên challenge. Nếu không khớp, từ chối hoặc yêu cầu một lần trình bày mới theo chính sách.
+Client-sent fields such as `subject_id`, `notice_version`, `purpose`, or `recipient_scope` must not arbitrarily override data bound on the challenge. On mismatch, reject or require a new presentation per policy.
 
-### 5.2. Kiểm tra hành động xác nhận thực sự được gửi
+### 5.2. Verify that an actual confirmation action was submitted
 
-Với form yêu cầu xác nhận chủ động, không suy `true` từ việc thiếu trường, gửi một request rỗng, truy cập trang hoặc hoàn tất một tác vụ khác. Máy chủ cần kiểm tra giá trị và control được phép cho phiên bản form tương ứng.
+For forms requiring active confirmation, do not infer `true` from missing fields, sending an empty request, visiting a page, or completing another task. The server must check the permitted values and controls for that form version.
 
-Giá trị không xác định hoặc một mã mục đích lạ phải được xử lý rõ ràng. Không ánh xạ mọi giá trị không rỗng thành đồng ý và không dùng giá trị mặc định để tự mở rộng các lựa chọn chưa được chọn.
+Unknown values or unfamiliar purpose codes must be handled explicitly. Do not map every non-empty value to consent, and do not use defaults to auto-expand unselected choices.
 
-Luồng web cần có các biện pháp phù hợp chống gửi yêu cầu giả qua phiên người dùng, giả nguồn form và nhúng giao diện ngoài phạm vi cho phép. Truyền qua kênh được bảo vệ và kiểm soát phiên là phần cần thiết của ràng buộc actor; chúng vẫn không loại bỏ mọi rủi ro chiếm phiên hoặc thao tác trên thiết bị dùng chung.
+Web flows need appropriate defenses against forged requests via user sessions, form origin spoofing, and unauthorized UI framing. Transport over protected channels and session controls are necessary parts of actor binding; they still do not eliminate all risks of session hijacking or shared-device actions.
 
-### 5.3. Khi có bước xác nhận qua kênh
+### 5.3. When there is a channel confirmation step
 
-Sản phẩm có thể yêu cầu xác nhận bổ sung qua email hoặc một kênh khác. Token xác nhận nên:
+Products may require additional confirmation via email or another channel. Confirmation tokens should:
 
-- Khó đoán, có thời hạn và chỉ dùng theo số lần được thiết kế.
-- Ràng buộc tenant, chủ thể/kênh, phạm vi, artifact và revision kỳ vọng.
-- Được kiểm tra nguồn phát và trạng thái sử dụng trên máy chủ.
-- Không xuất hiện nguyên giá trị trong log, analytics hoặc receipt.
-- Bị vô hiệu hóa hoặc mất hiệu lực khi ngữ cảnh liên quan không còn phù hợp.
+- Be unpredictable, time-limited, and usable only for the designed count.
+- Bind tenant, subject/channel, scope, artifact, and expected revision.
+- Be verified for origin and usage state on the server.
+- Never appear in raw form in logs, analytics, or receipts.
+- Be invalidated or expire when the related context is no longer valid.
 
-Không nên coi một lượt GET vào link là đủ để cấp consent trong luồng yêu cầu lựa chọn chủ động. Công cụ quét email, preview hoặc prefetch có thể tự mở link. Có thể dùng link để mở trang xác nhận, rồi yêu cầu hành động xác nhận rõ và kiểm tra lại ngữ cảnh theo thiết kế.
+A GET hit to a link should not be sufficient to grant consent in flows requiring active choice. Email scanners, previews, or prefetches can auto-open links. The link can open a confirmation page, then require an explicit confirmation action and re-verify context per design.
 
-Việc hoàn tất bước này có thể chứng minh quyền kiểm soát kênh ở mức giao thức đã chọn. Không trình bày nó như bằng chứng tuyệt đối rằng một người có tên cụ thể đã đọc nội dung hoặc rằng mọi điều kiện khác đều tự động hợp lệ.
+Completing this step can prove channel control at the chosen protocol level. Do not present it as absolute proof that a specifically named person read the content or that all other conditions automatically hold.
 
-### 5.4. Đừng tạo bằng chứng giả từ import
+### 5.4. Do not fabricate proof from imports
 
-Một file có cột `consent=true` không đủ để tạo các proof như thể người dùng vừa xác nhận. Khi nhập dữ liệu từ nguồn khác, cần lưu nguồn, cách kiểm chứng, phạm vi và bằng chứng mà nguồn cung cấp.
+A file with a `consent=true` column is insufficient to create proofs as if the user had just confirmed. When importing data from another source, record the source, verification method, scope, and evidence provided by that source.
 
-Nếu chỉ có một khẳng định chưa xác minh, phải biểu diễn đúng mức độ bằng chứng và áp dụng chính sách tương ứng. Không điền thời điểm import thành thời điểm người dùng đồng ý, hoặc gán thông báo mới nhất cho các lựa chọn lịch sử không biết phiên bản.
+If only an unverified assertion exists, represent the evidence level accurately and apply the corresponding policy. Do not fill in import time as the user's consent time, or attach the latest notice to historical choices of unknown version.
 
-## 6. Bằng chứng lịch sử và trạng thái có hiệu lực
+## 6. Historical evidence vs. effective state
 
-### 6.1. Hai loại dữ liệu có vai trò khác nhau
+### 6.1. Two data types with different roles
 
-**Lịch sử proof** mô tả sự kiện đã được ghi nhận. **Trạng thái hiện tại** là kết quả áp dụng lịch sử và chính sách cho một phạm vi cụ thể. Không dùng sự tồn tại của một event `CONSENT_GRANTED` làm phép kiểm tra duy nhất cho lần sử dụng hôm nay.
+**Proof history** describes events that were recorded. **Current state** is the result of applying history and policy for a specific scope. Do not use the existence of a `CONSENT_GRANTED` event as the sole check for today's usage.
 
-| Trạng thái hiện tại minh họa | Ý nghĩa cho tác vụ yêu cầu consent |
+| Illustrative current state | Meaning for a consent-requiring task |
 | --- | --- |
-| `NOT_GRANTED` | Chưa có grant đáp ứng điều kiện cho phạm vi |
-| `GRANTED` | Có grant và chưa bị mất hiệu lực theo các điều kiện áp dụng |
-| `WITHDRAWN` | Đã rút lại trong phạm vi được ghi nhận |
-| `EXPIRED` | Đã hết hiệu lực theo thời hạn/chính sách của grant |
-| `NEEDS_REVIEW` | Không đủ căn cứ để tiếp tục coi là grant hợp lệ theo chính sách hiện tại |
+| `NOT_GRANTED` | No grant satisfying conditions exists for the scope |
+| `GRANTED` | A grant exists and has not lost validity under applicable conditions |
+| `WITHDRAWN` | Withdrawn within the recorded scope |
+| `EXPIRED` | Expired per grant duration/policy |
+| `NEEDS_REVIEW` | Insufficient basis to continue treating as a valid grant under current policy |
 
-Không đọc được trạng thái là lỗi hoặc kết quả chưa xác định của bước kiểm tra, không phải một trạng thái `GRANTED` ngầm định.
+Failing to read state is an error or indeterminate check result, not an implicit `GRANTED` state.
 
-### 6.2. Tách vòng đời challenge khỏi vòng đời consent
+### 6.2. Separate challenge lifecycle from consent lifecycle
 
-Challenge có thể ở các trạng thái đã phát hành, đã dùng, hết hạn hoặc hủy. Trong khi chờ xác nhận, chủ thể chưa tự nhiên có grant mới. Một challenge xác nhận lại đang chờ cũng không đủ để suy ra grant cũ đã hết hoặc vẫn còn hiệu lực; điều đó phụ thuộc chính sách riêng của grant cũ.
+Challenges can be issued, consumed, expired, or canceled. While awaiting confirmation, the subject does not automatically have a new grant. A pending re-confirmation challenge also does not by itself imply whether an old grant expired or remains valid; that depends on the old grant's separate policy.
 
 ```mermaid
 stateDiagram-v2
     [*] --> NOT_GRANTED
-    NOT_GRANTED --> GRANTED: Xác nhận mới hợp lệ và commit proof
-    GRANTED --> WITHDRAWN: Rút lại được chấp nhận
-    GRANTED --> EXPIRED: Hết hiệu lực theo chính sách
-    GRANTED --> NEEDS_REVIEW: Điều kiện cần được đánh giá lại
-    WITHDRAWN --> GRANTED: Lựa chọn mới hợp lệ với proof mới
-    EXPIRED --> GRANTED: Lựa chọn mới hợp lệ với proof mới
-    NEEDS_REVIEW --> GRANTED: Hoàn tất điều kiện do chính sách yêu cầu
+    NOT_GRANTED --> GRANTED: Valid new confirmation and proof commit
+    GRANTED --> WITHDRAWN: Accepted withdrawal
+    GRANTED --> EXPIRED: Expired per policy
+    GRANTED --> NEEDS_REVIEW: Conditions need re-evaluation
+    WITHDRAWN --> GRANTED: Valid new choice with new proof
+    EXPIRED --> GRANTED: Valid new choice with new proof
+    NEEDS_REVIEW --> GRANTED: Policy-required conditions completed
 ```
 
-Sơ đồ mô tả trạng thái sử dụng, không cho phép một worker tự chọn cạnh chuyển trạng thái. Mỗi chuyển cần có điều kiện, quyền và sự kiện tương ứng. Khi cần lựa chọn mới, không dùng lại hành động xác nhận cũ.
+The diagram describes usage states, not allowing a worker to arbitrarily pick transition edges. Each transition needs corresponding preconditions, authorization, and events. When a new choice is required, do not reuse an old confirmation action.
 
-### 6.3. Thứ tự phải được xác định theo phạm vi
+### 6.3. Ordering must be defined per scope
 
-Một khóa phạm vi có thể được tạo từ tenant, product, subject, mục đích, nhóm dữ liệu, kênh, nhóm nhận và định nghĩa phạm vi được chuẩn hóa. Những tập giá trị cần được chuẩn hóa để thứ tự phần tử khác nhau không vô tình tạo hai phạm vi tương đương.
+A scope key can be formed from tenant, product, subject, purpose, data categories, channel, recipient group, and normalized scope definition. Set-valued fields must be canonicalized so different element orders do not accidentally create two equivalent scopes.
 
-Mỗi phạm vi có revision tăng theo thay đổi đã commit. Timestamp hỗ trợ giải thích, nhưng không thay thế cơ chế thứ tự khi hai thiết bị gửi yêu cầu gần nhau hoặc đồng hồ client sai.
+Each scope has a revision incrementing on committed changes. Timestamps aid explanation, but do not replace ordering mechanisms when two devices send requests close together or client clocks are wrong.
 
-Ví dụ:
+Example:
 
 ```text
 Revision 5: GRANTED, proof A
-Revision 6: WITHDRAWN, sự kiện rút lại B
+Revision 6: WITHDRAWN, withdrawal event B
 ```
 
-Một challenge được phát hành dựa trên revision 4 hoặc 5 không được tự đặt lại trạng thái thành `GRANTED` sau revision 6. Cần một lần lựa chọn mới trên ngữ cảnh phù hợp nếu chủ thể muốn đồng ý lại.
+A challenge issued against revision 4 or 5 must not reset state to `GRANTED` after revision 6. A new choice in the appropriate context is required if the subject wants to consent again.
 
-### 6.4. Rút lại không xóa ý nghĩa lịch sử của proof cũ
+### 6.4. Withdrawal does not erase the historical meaning of old proof
 
-Proof A vẫn có thể chứng minh hệ thống đã ghi nhận một grant ở revision 5. Sau B, nó không chứng minh có quyền tiếp tục dùng dữ liệu cho phạm vi đó.
+Proof A can still prove the system recorded a grant at revision 5. After B, it does not prove permission to keep using data for that scope.
 
-Receipt hoặc API nên phân biệt “sự kiện cấp consent lúc đó” với “trạng thái hiện tại”. Nếu trả một bản receipt lịch sử có chữ `GRANTED` mà không có ngữ cảnh, người dùng hoặc hệ thống nhận có thể hiểu nhầm grant vẫn đang hoạt động.
+Receipts or APIs should distinguish "the consent-granting event back then" from "current state". Returning a historical receipt labeled `GRANTED` without context can mislead users or receiving systems into believing the grant is still active.
 
-Một yêu cầu rút lại cũng cần chỉ rõ phạm vi/generation mà nó tác động theo hợp đồng. Các xung đột phiên bản phải có đường xử lý rõ để người dùng cập nhật lựa chọn, đồng thời tránh để một thông điệp cũ làm mất hoặc khôi phục một lựa chọn mới không liên quan.
+A withdrawal request must also specify the scope/generation it affects per contract. Version conflicts need clear handling paths so users can update choices while preventing stale messages from losing or restoring an unrelated new choice.
 
-## 7. Transaction và idempotency của việc ghi proof
+## 7. Transactions and idempotency for proof writes
 
-### 7.1. Invariant cần giữ
+### 7.1. Invariants to uphold
 
-1. Không có trạng thái `GRANTED` mới được commit mà thiếu proof đáp ứng chính sách.
-2. Proof phải ràng buộc đúng actor/subject, phạm vi, artifact và hành động được kiểm chứng.
-3. Cùng một command được retry không tạo thêm chuyển trạng thái nghiệp vụ.
-4. Challenge cũ hoặc đã dùng không tạo grant mới ngoài hợp đồng.
-5. Sự kiện rút lại không bị ghi đè bởi retry của một grant trước đó.
-6. Sự kiện phát cho hệ thống nhận phải liên kết được với thay đổi đã commit.
+1. No new `GRANTED` state is committed without policy-compliant proof.
+2. Proof must bind the exact actor/subject, scope, artifact, and verified action.
+3. Retrying the same command must not create additional business state transitions.
+4. Stale or already-consumed challenges must not create new grants outside the contract.
+5. Withdrawal events must not be overwritten by retrying an earlier grant.
+6. Events emitted to receiving systems must link to committed changes.
 
-Artifact được tham chiếu nên được phát hành bền vững trước khi dùng để thu thập consent. Transaction cập nhật consent không thể tự làm một tài liệu ở kho ngoài trở thành bất biến hoặc bền vững nếu vòng đời artifact chưa được thiết kế.
+Referenced artifacts should be durably published before being used to collect consent. A consent-updating transaction cannot make a document in an external store immutable or durable if the artifact lifecycle was not designed for it.
 
-### 7.2. Luồng ghi grant minh họa
+### 7.2. Illustrative grant write flow
 
 ```text
-Xác thực actor và quyền quản lý lựa chọn cho subject
-Xác định scope chuẩn từ ngữ cảnh máy chủ và challenge
+Authenticate actor and verify choice-management permission for subject
+Determine canonical scope from server context and challenge
 
 BEGIN TRANSACTION
-    Phối hợp trên bản ghi phạm vi theo cơ chế khóa/version đã thiết kế
-    Kiểm tra command idempotency trong đúng tenant, subject và scope
+    Coordinate on scope record using designed locking/version mechanism
+    Check command idempotency within exact tenant, subject, and scope
 
-    Nếu command đã được chấp nhận:
-        Kiểm tra fingerprint
-        Trả proof lịch sử tương ứng cùng trạng thái hiện tại
-        Không áp dụng lại chuyển trạng thái
+    If command already accepted:
+        Verify fingerprint
+        Return corresponding historical proof along with current state
+        Do not re-apply state transition
 
-    Kiểm tra challenge, thời hạn và revision kỳ vọng
-    Kiểm tra lựa chọn, artifact và phạm vi không bị thay đổi
-    Kiểm tra các điều kiện của chính sách thu thập
+    Verify challenge, expiration, and expected revision
+    Verify choice, artifact, and scope have not changed
+    Verify collection policy conditions
 
-    Đánh dấu challenge đã dùng theo quy tắc một lần
-    Ghi proof/event bất biến cho lần xác nhận này
-    Cập nhật trạng thái hiện tại và tăng revision
-    Ghi kết quả command và outbox thay đổi consent
+    Mark challenge consumed per single-use rule
+    Write immutable proof/event for this confirmation
+    Update current state and increment revision
+    Write command result and consent-change outbox
 COMMIT
 ```
 
-Đây là giả mã về trách nhiệm. Triển khai cần ràng buộc duy nhất và xử lý request đồng thời; không chỉ “đọc xem key tồn tại chưa” rồi ghi ngoài cơ chế phối hợp. Mọi đường thay đổi cùng phạm vi, gồm quản trị và import được phép, phải giữ các invariant tương ứng.
+This is responsibility pseudocode. Implementations need unique constraints and concurrent-request handling; do not merely "read whether the key exists" and write without coordination. All paths modifying the same scope, including authorized admin actions and imports, must uphold corresponding invariants.
 
-Nếu transaction rollback, không được công bố consent đã có hiệu lực. Các lần từ chối vẫn có thể cần audit riêng; nếu chỉ ghi trong transaction sau đó rollback thì bằng chứng từ chối sẽ bị mất.
+If the transaction rolls back, consent must not be announced as effective. Declines may still require separate auditing; if logged only inside a transaction that later rolls back, evidence of the decline is lost.
 
-### 7.3. Retry không được biến thành một lần đồng ý mới
+### 7.3. Retries must not become a new consent
 
-Giả sử grant A đã thành công, sau đó chủ thể rút lại. Request grant A được gửi lại vì client mất phản hồi không được tạo revision `GRANTED` mới. Hệ thống có thể trả kết quả command cũ kèm trạng thái hiện tại `WITHDRAWN`.
+Suppose grant A succeeded, and then the subject withdrew. Resending request grant A because the client lost the response must not create a new `GRANTED` revision. The system can return the old command result along with current state `WITHDRAWN`.
 
-Nếu cùng key nhưng đổi mục đích, người nhận hoặc artifact, cần trả xung đột theo hợp đồng idempotency. Dùng key mới cũng không bỏ qua yêu cầu về challenge mới và hành động xác nhận phù hợp.
+If the same key changes purpose, recipient, or artifact, return a conflict per idempotency contract. Using a new key also does not bypass requirements for a new challenge and appropriate confirmation action.
 
-Đối với yêu cầu rút lại, hành vi retry cũng phải rõ ràng: cùng command không tạo nhiều lần chuyển, và không được lẫn với một yêu cầu rút lại mới sau một lần đồng ý lại. Cần dùng định danh command, scope và generation/revision theo thiết kế.
+For withdrawal requests, retry behavior must also be clear: the same command creates no multiple transitions, and must not be confused with a new withdrawal request after re-consenting. Use command identifiers, scopes, and generations/revisions per design.
 
-### 7.4. Outbox hỗ trợ truyền thay đổi, không tạo đồng bộ tức thời
+### 7.4. Outbox supports change propagation, not instant synchronization
 
-Ghi outbox cùng transaction giúp không mất ý định phát sự kiện sau commit. Publisher vẫn có thể giao trùng; consumer cần xử lý bằng event ID và revision theo phạm vi.
+Writing to an outbox in the same transaction prevents losing the intent to emit events after commit. Publishers may still deliver duplicates; consumers must handle them using event IDs and per-scope revisions.
 
-Không gọi mô hình đó là mọi hệ thống chỉ thấy sự kiện đúng một lần hoặc cùng lúc. Bảo đảm của trạng thái dùng để thực thi cần được thiết kế riêng với độ trễ, lỗi consumer và cơ chế đối chiếu.
+Do not claim that this model ensures every system sees events exactly once or simultaneously. Guarantees for execution state must be designed separately considering lag, consumer failures, and reconciliation mechanisms.
 
-## 8. Dùng proof để ra quyết định hiện tại
+## 8. Using proof to make current decisions
 
-### 8.1. Bằng chứng lịch sử là đầu vào, không phải kết quả cuối
+### 8.1. Historical proof is an input, not the final result
 
-Một tác vụ thuộc loại yêu cầu consent cần đánh giá:
+A task of a consent-requiring type must evaluate:
 
 ```text
-Phạm vi tác vụ có khớp scope đã được cấp không?
-Proof có đủ và có nguồn đáng tin cậy theo chính sách không?
-Trạng thái hiện tại của đúng scope có còn là GRANTED không?
-Grant có còn đáp ứng điều kiện thời gian và phiên bản áp dụng không?
-Quyền đối tượng, mục đích và các điều kiện nghiệp vụ khác có hợp lệ không?
+Does the task scope match the granted scope?
+Is the proof sufficient and from a policy-trusted source?
+Is the current state of that exact scope still GRANTED?
+Does the grant still meet applicable time and version conditions?
+Are object authorization, purpose, and other business conditions valid?
 ```
 
-Không kiểm tra bằng cách tìm bất kỳ proof nào của subject hoặc lấy event `GRANTED` mới nhất mà bỏ qua sự kiện rút lại. Một subject có thể đồng ý một kênh và từ chối kênh khác.
+Do not check by searching for any proof of the subject or grabbing the latest `GRANTED` event while ignoring withdrawal events. A subject can agree to one channel and decline another.
 
-Nếu một giao tiếp không thuộc phạm vi yêu cầu consent đang xét, cần dùng chính sách của giao tiếp đó. Không tự chuyển mục đích quảng bá thành “thông báo nghiệp vụ” để lách trạng thái consent.
+If a communication falls outside the consent-requiring scope under review, use that communication's own policy. Do not convert a promotional purpose into an "operational notice" to bypass consent state.
 
-### 8.2. Consumer phải giữ thứ tự theo scope
+### 8.2. Consumers must preserve ordering by scope
 
-Sự kiện revision 5 có thể đến sau revision 6 do retry hoặc đảo thứ tự trên đường truyền. Consumer không được ghi đè trạng thái mới bằng sự kiện cũ chỉ vì nó được nhận sau.
+A revision 5 event may arrive after revision 6 due to retries or out-of-order delivery. Consumers must not overwrite newer state with older events just because they arrived later.
 
-Cần lưu revision hoặc cơ chế thứ tự tương ứng cho từng scope, nhận diện event trùng và có đường đối chiếu với nguồn có thẩm quyền khi thiếu dữ liệu. Nếu nhận revision cao nhưng thiếu các revision trung gian, có thể cập nhật projection theo hợp đồng của nguồn, nhưng không được giả định lịch sử bằng chứng đã đầy đủ.
+Store revisions or equivalent ordering per scope, detect duplicate events, and reconcile against the authoritative source when data is missing. If receiving a higher revision while missing intermediate revisions, projections can update per the source's contract, but must not assume proof history is complete.
 
-Một snapshot hiện tại và một ledger sự kiện có thể phục vụ hai mục tiêu khác nhau: snapshot hỗ trợ kiểm tra hiệu lực, ledger giải thích diễn biến. Cả hai phải có cách xác định nguồn và phiên bản; không trộn thứ tự nhận message với thứ tự quyết định nghiệp vụ.
+A current snapshot and an event ledger can serve two distinct goals: the snapshot supports validity checks, while the ledger explains history. Both must identify source and version; do not confuse message arrival order with business decision order.
 
-### 8.3. Cache và thay đổi đang truyền
+### 8.3. Caches and in-flight changes
 
-Cache `GRANTED` có thể còn tồn tại sau khi nguồn chính đã ghi `WITHDRAWN`. TTL ngắn chỉ giới hạn một phần độ trễ, không tạo ra bảo đảm thu hồi ngay tại mọi nơi.
+A `GRANTED` cache entry can persist after the primary source recorded `WITHDRAWN`. Short TTLs only bound latency partially and do not guarantee instant revocation everywhere.
 
-Với tác vụ cần ranh giới hiệu lực chặt, quyết định cuối cùng phải dựa trên nguồn có thẩm quyền hoặc cơ chế phối hợp/version đáp ứng hợp đồng đó. Nếu dùng đồng bộ cuối cùng, cần công bố phạm vi độ trễ được chấp nhận, đo độ trễ và xử lý consumer mất kết nối.
+For tasks needing tight validity boundaries, final decisions must rely on the authoritative source or coordination/versioning mechanisms meeting that contract. If using eventual consistency, publish acceptable latency bounds, measure lag, and handle disconnected consumers.
 
-Không coi cache miss hoặc lỗi đọc là bằng chứng subject đã đồng ý. Với tác vụ yêu cầu consent mà chưa xác định được điều kiện, phải thực hiện chính sách xử lý không xác định đã được thiết kế.
+Do not treat cache misses or read errors as proof the subject consented. For consent-requiring tasks where conditions cannot be determined, execute the designed indeterminate-handling policy.
 
-### 8.4. Công việc đã xếp hàng và tác động bên ngoài
+### 8.4. Queued work and external effects
 
-Một chiến dịch có thể chụp danh sách đủ điều kiện rồi gửi nhiều phút sau. Nếu chính sách yêu cầu consent còn hiệu lực tại bước gửi, worker phải kiểm tra lại theo giao thức của sản phẩm; danh sách từ lúc enqueue không đủ.
+A campaign may snapshot eligible recipients and send minutes later. If policy requires consent to remain valid at send time, workers must re-check per product protocol; the enqueue-time list is insufficient.
 
-Đọc trạng thái rồi gọi nhà cung cấp vẫn có khoảng hở nếu trạng thái thay đổi giữa hai bước. Cần xác định điểm cam kết gửi và phối hợp bước đó với rút lại consent bằng cơ chế phù hợp. Version hoặc fencing token chỉ có tác dụng nếu điểm thực thi thật sự kiểm tra theo giao thức đã thiết kế.
+Reading state then calling a provider still leaves a gap if state changes between the two steps. Define the send-commitment point and coordinate that step with consent withdrawal using an appropriate mechanism. Versions or fencing tokens only work if the execution point actually checks them per protocol.
 
-Thông điệp đã được nhà cung cấp chấp nhận có thể tới người nhận sau lúc rút lại. Proof và audit cần phân biệt thời điểm ghi nhận rút lại, thời điểm cam kết gửi và thời điểm giao thực tế. Không hứa đã thu hồi mọi thông điệp chỉ vì vừa cập nhật một bản ghi nội bộ.
+A message already accepted by a provider may reach the recipient after withdrawal. Proofs and audits must distinguish withdrawal recording time, send commitment time, and actual delivery time. Do not promise all messages were retracted merely because an internal record updated.
 
-Nếu phản hồi từ nhà cung cấp bị mất, cần đối soát theo operation/reference ngoài để tránh gửi lại. Consent proof không giải quyết thay cho idempotency của tác động gửi.
+If the provider response is lost, reconcile via external operation/reference to avoid resending. Consent proof does not substitute for send-effect idempotency.
 
-## 9. Tính toàn vẹn, quyền truy cập và giới hạn của bằng chứng
+## 9. Integrity, access control, and proof limitations
 
-### 9.1. Bảo vệ chuỗi bằng chứng
+### 9.1. Protect the evidence chain
 
-Các sự kiện proof nên được lưu theo mô hình không sửa lịch sử tùy ý. Quyền phát hành artifact, ghi event, đọc bằng chứng và thực hiện quy trình dọn dữ liệu cần được phân tách phù hợp.
+Proof events should be stored under a model preventing arbitrary history modification. Permissions to publish artifacts, write events, read evidence, and run data cleanup should be appropriately separated.
 
-Có thể dùng checksum, chữ ký hoặc chuỗi băm để hỗ trợ kiểm tra thay đổi. Cần bảo vệ khóa, metadata digest và các điểm neo liên quan theo mô hình tin cậy đã chọn. Nếu cùng một người có thể sửa cả artifact, digest và bản ghi tham chiếu mà không có dấu vết, giá trị kiểm chứng sẽ giảm đáng kể.
+Checksums, signatures, or hash chains can assist tamper detection. Protect keys, digest metadata, and related anchors under the chosen trust model. If the same person can alter artifacts, digests, and reference records without trace, verification value drops significantly.
 
-Chữ ký hoặc digest giúp xác minh nội dung/nguồn theo phạm vi kỹ thuật. Chúng không tự chứng minh actor thực sự là chủ tài khoản, giao diện không gây hiểu nhầm hoặc mọi điều kiện của chính sách đã được đáp ứng.
+Signatures or digests verify content/origin within technical limits. They do not prove the actor was genuinely the account owner, the UI was not misleading, or all policy conditions were satisfied.
 
-### 9.2. Phân biệt tính toàn vẹn với chất lượng thu thập
+### 9.2. Distinguish integrity from collection quality
 
-Một bản ghi sai được ký đúng vẫn là bản ghi sai. Ví dụ, server tin `subject_id` từ payload và tạo proof cho người khác; việc ký proof sau đó không sửa được lỗi ràng buộc chủ thể.
+A properly signed wrong record is still a wrong record. For example, the server trusts `subject_id` from a payload and creates proof for someone else; signing that proof afterward does not fix the subject-binding flaw.
 
-Khi có tranh chấp hoặc nghi ngờ, cần đối chiếu luồng xác thực, challenge, artifact và dữ kiện liên quan trong phạm vi được phép. Giữ nguyên sự kiện lịch sử và thêm kết quả điều tra cùng nội dung đính chính, thay vì sửa dữ liệu để tạo cảm giác lúc đầu hệ thống đã đúng.
+When disputes or suspicions arise, reconcile authentication flows, challenges, artifacts, and related facts within permitted scope. Preserve historical events and append investigation findings and corrections rather than altering data to make the system look initially correct.
 
-Nếu bằng chứng thiếu, hỏng hoặc nguồn không đáng tin cậy, phải phản ánh đúng trạng thái đó. Một trường `proof_exists=true` không đủ nếu artifact không tìm được hoặc không khớp phạm vi đã ghi.
+If evidence is missing, corrupted, or from an untrusted source, reflect that status accurately. A `proof_exists=true` field is insufficient if the artifact cannot be found or does not match the recorded scope.
 
-### 9.3. Tối thiểu hóa dữ liệu trong proof
+### 9.3. Data minimization in proof
 
-Không cần lưu số điện thoại, email nguyên văn, ảnh giấy tờ hoặc nội dung hồ sơ không liên quan chỉ để chứng minh đã thu thập một lựa chọn. Có thể dùng tham chiếu được phân quyền, phương thức ràng buộc và dữ kiện tối thiểu cần thiết.
+Do not store phone numbers, plaintext emails, ID document images, or unrelated profile content just to prove a choice was captured. Use authorized references, binding methods, and minimal required data.
 
-Nếu chính sách yêu cầu bằng chứng chi tiết cho một trường hợp đại diện hoặc xác minh đặc biệt, lưu chúng ở kho có quyền và thời hạn riêng, không rải vào log request và các event chung.
+If policy requires detailed evidence for special delegation or verification cases, store it in a repository with separate access control and retention rather than scattering it across request logs and general events.
 
-Các định danh giả danh vẫn có thể liên kết với một người. Băm một email không mặc nhiên làm nó vô danh; dữ liệu đầu vào dễ đoán có thể bị thử đối chiếu. Token xác nhận và session secret phải được coi là bí mật, không phải metadata audit thông thường.
+Pseudonymous identifiers can still link to a person. Hashing an email does not automatically make it anonymous; predictable inputs can be matched via trial comparison. Confirmation tokens and session secrets must be treated as secrets, not routine audit metadata.
 
-### 9.4. Cấp quyền tra cứu và xuất bộ bằng chứng
+### 9.4. Access control for lookups and exporting evidence bundles
 
-Người dùng chỉ được tra receipt thuộc phạm vi họ có quyền quản lý. Người hỗ trợ hoặc điều tra cần quyền theo nhiệm vụ, tenant và hồ sơ liên quan. Không dùng quyền xem một receipt làm quyền export toàn bộ lịch sử của tổ chức.
+Users may only view receipts within scopes they are authorized to manage. Support or investigative staff need role-, tenant-, and case-scoped permissions. Do not treat permission to view one receipt as permission to export the entire organization's history.
 
-Một bộ bằng chứng xuất ra có thể gồm:
+An exported evidence bundle can include:
 
-- Proof/event và phạm vi lựa chọn đã được chuẩn hóa.
-- Artifact thông báo và biến thể form liên quan.
-- Phương thức ràng buộc actor/subject, không kèm bí mật phiên.
-- Chính sách và revision được dùng khi ghi nhận.
-- Các sự kiện rút lại, hết hiệu lực hoặc đồng ý lại liên quan.
-- Trạng thái hiện tại cùng thời điểm đánh giá.
-- Giới hạn bằng chứng và tham chiếu audit cần thiết.
+- Proof/events and normalized choice scopes.
+- Related notice artifacts and form variants.
+- Actor/subject binding methods, excluding session secrets.
+- Policies and revisions used at capture time.
+- Related withdrawal, expiration, or re-consent events.
+- Current state along with evaluation timestamp.
+- Proof limitations and required audit references.
 
-Bản export cũng là dữ liệu riêng tư cần kiểm soát người nhận, quyền tải và thời hạn. Không đưa raw token hoặc thông tin của subject khác vào file chỉ vì chúng xuất hiện chung một trace.
+Exports are also private data requiring recipient control, download permissions, and expiration. Do not include raw tokens or other subjects' data in the file merely because they shared a trace.
 
-## 10. Thay đổi nội dung, lưu giữ và phục hồi
+## 10. Content changes, retention, and recovery
 
-### 10.1. Thay đổi thông báo hoặc phạm vi
+### 10.1. Notice or scope changes
 
-Một sửa lỗi chính tả và một thay đổi thêm mục đích/người nhận có tác động khác nhau. Chính sách cần xác định cách phân loại thay đổi và điều kiện sử dụng grant cũ.
+A typo fix and a change adding purposes or recipients have different impacts. Policy must define how changes are classified and conditions for using old grants.
 
-Về kỹ thuật, luôn giữ được artifact cũ theo phiên bản nếu nó còn cần cho thời hạn bằng chứng. Không thay nội dung `notice@4` bằng thông báo mới rồi trỏ mọi proof cũ vào đó.
+Technically, always preserve old artifacts by version while needed for proof retention. Do not replace `notice@4`'s content with a new notice and leave all old proofs pointing to it.
 
-Khi cần lựa chọn mới, tạo luồng trình bày và proof mới. Không đổi `notice_version` trên event lịch sử để biến nó thành bằng chứng cho một nội dung chưa được xác nhận.
+When a new choice is required, create a new presentation flow and new proof. Do not change `notice_version` on a historical event to turn it into evidence for unconfirmed content.
 
-### 10.2. Lưu giữ bằng chứng khác với tiếp tục sử dụng dữ liệu
+### 10.2. Retaining proof vs. continuing data usage
 
-Sau khi rút lại, có thể vẫn cần giữ bằng chứng về việc từng cấp và rút lại theo chính sách lưu giữ đã xác lập. Việc còn giữ proof không tự cho phép tiếp tục xử lý dữ liệu cho mục đích đã rút lại.
+After withdrawal, retaining proof that consent was once granted and withdrawn may still be required under established retention policy. Still holding proof does not permit continuing to process data for the withdrawn purpose.
 
-Ngược lại, rút lại một scope không tự đồng nghĩa xóa mọi hồ sơ liên quan hoặc vô hiệu hóa mọi mục đích khác. Hệ thống phải áp dụng đúng phạm vi và chính sách tương ứng, tránh suy từ một thay đổi lựa chọn thành những tác động nghiệp vụ không được yêu cầu.
+Conversely, withdrawing one scope does not mean deleting all related records or invalidating every other purpose. The system must apply exact scopes and corresponding policies, avoiding extrapolating one choice change into unrequested business effects.
 
-Lịch sử proof, artifact, trạng thái hiện tại và các bản export có thể có nhu cầu lưu khác nhau. Cần thiết kế quan hệ thời hạn để không giữ proof nhưng mất hoàn toàn ý nghĩa nội dung, hoặc dọn trạng thái rút lại rồi để hệ thống tái hiểu một grant cũ là còn hiệu lực.
+Proof history, artifacts, current state, and exports may have differing retention needs. Design retention relationships so you do not keep proofs after completely losing content meaning, or purge withdrawal states and cause the system to reinterpret an old grant as still active.
 
-### 10.3. Migration và restore không được tự tạo grant
+### 10.3. Migrations and restores must not fabricate grants
 
-Dữ liệu cũ thiếu artifact, nguồn hoặc phạm vi phải được phân loại đúng. Có thể cần quy trình xác minh hoặc thu thập lại theo chính sách, nhưng không tự điền bằng thông báo hiện tại và thời điểm migration.
+Legacy data lacking artifacts, provenance, or scope must be classified accurately. Verification or re-capture workflows may be needed per policy, rather than filling in current notices and migration timestamps.
 
-Khi phục hồi backup hoặc dựng lại projection, phải áp dụng cả trạng thái rút lại và những thay đổi mới hơn checkpoint. Không dựng trạng thái từ một phần ledger đã hết thời hạn rồi mặc định event grant còn sót lại là toàn bộ lịch sử.
+When restoring backups or rebuilding projections, apply withdrawal states and changes newer than the checkpoint. Do not rebuild state from a partial ledger past retention and treat surviving grant events as complete history.
 
-Nếu chỉ còn một snapshot hiện tại có nguồn được kiểm chứng, hãy ghi rõ giới hạn giải thích lịch sử. Không sinh các event giả cho những bước chưa biết chỉ để bộ bằng chứng trông đầy đủ.
+If only a current snapshot from a verified source remains, document its historical explanation limits. Do not generate fake events for unknown steps just to make the evidence bundle look complete.
 
-### 10.4. Chỉ số giúp phát hiện sai lệch
+### 10.4. Metrics to detect drift
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Số scope `GRANTED` nhưng thiếu proof hoặc thiếu artifact bắt buộc.
-- Số lần challenge hết hạn, đã dùng hoặc sai revision vẫn cố được xác nhận.
-- Số lần retry command cũ và xung đột fingerprint.
-- Độ trễ truyền thay đổi tới các điểm thực thi liên quan.
-- Công việc đang chờ chưa đối chiếu trạng thái sau rút lại.
-- Số proof không đủ điều kiện xác minh và nguyên nhân.
+- Count of `GRANTED` scopes missing proof or required artifacts.
+- Count of expired, consumed, or wrong-revision challenges attempting confirmation.
+- Count of stale command retries and fingerprint conflicts.
+- Change propagation latency to relevant execution points.
+- Pending jobs awaiting state reconciliation after withdrawal.
+- Count of proofs failing verification and their reasons.
 
-Tách request, command, sự kiện và scope khi đếm. Một client retry nhiều lần không có nghĩa chủ thể đã đồng ý nhiều lần. Các chỉ số tổng hợp nên hạn chế chiều có số lượng giá trị quá lớn; giữ định danh chi tiết trong kho tra cứu được phân quyền.
+Separate requests, commands, events, and scopes when counting. A client retrying multiple times does not mean the subject consented multiple times. Aggregate metrics should limit high-cardinality dimensions; keep detailed IDs in access-controlled lookup stores.
 
-## 11. Ca minh họa: rút lại rồi nhận retry của lần đồng ý cũ
+## 11. Case study: withdrawal followed by retry of old consent
 
-### 11.1. Bối cảnh
+### 11.1. Context
 
-Subject `subject-42` quản lý lựa chọn quảng bá email trong `customer-portal` của `tenant-demo`. Phạm vi bao gồm `PROMOTIONAL_OUTREACH`, dữ liệu liên hệ email, kênh email và nhóm nhận đã xác định. Tác vụ quảng bá trong ví dụ yêu cầu scope còn hiệu lực tại điểm cam kết gửi theo chính sách sản phẩm.
+Subject `subject-42` manages promotional email choices in `customer-portal` of `tenant-demo`. Scope covers `PROMOTIONAL_OUTREACH`, email contact data, email channel, and the identified recipient group. Promotional tasks in this example require the scope to remain valid at send commitment time per product policy.
 
-Thông báo `promo-email-notice@4` và form tương ứng đã được phát hành. Trước lần xác nhận đang xét, revision của scope là 4 và chưa có grant hiện hành. Client gửi command A với challenge ràng buộc đúng revision, artifact và actor.
+Notice `promo-email-notice@4` and its corresponding form were published. Before this confirmation, the scope's revision was 4 and there was no active grant. The client sends command A with a challenge bound to the exact revision, artifact, and actor.
 
-### 11.2. Dòng thời gian và bằng chứng
+### 11.2. Timeline and evidence
 
-| Thời điểm | Sự kiện | Kết quả đúng |
+| Timestamp | Event | Correct outcome |
 | --- | --- | --- |
-| 09:00 | Command A xác nhận hợp lệ | Commit proof A và `GRANTED` revision 5 |
-| 09:05 | Một job quảng bá được tạo theo chính sách | Lưu liên kết scope/operation; chưa coi là đã gửi |
-| 09:10 | Command B rút lại được chấp nhận | Ghi sự kiện B, chuyển `WITHDRAWN` revision 6 |
-| 09:11 | Client gửi lại command A vì mất phản hồi | Trả proof A lịch sử và trạng thái hiện tại; không tạo grant mới |
-| 09:12 | Worker chuẩn bị gửi job đang chờ | Kiểm tra nguồn có thẩm quyền, không cam kết gửi khi scope đã rút lại |
-| 09:20 | Subject mở form mới và chủ động xác nhận lại bằng command C hợp lệ | Tạo proof C mới, chuyển `GRANTED` revision 7 |
-| 09:21 | Consumer nhận lại event revision 5 | Không ghi đè projection revision 7; xử lý giao trùng/cũ đúng giao thức |
+| 09:00 | Command A confirms validly | Commits proof A and `GRANTED` revision 5 |
+| 09:05 | A promotional job is created per policy | Stores scope/operation link; not yet treated as sent |
+| 09:10 | Command B withdrawal is accepted | Writes event B, transitions to `WITHDRAWN` revision 6 |
+| 09:11 | Client resends command A after losing response | Returns historical proof A and current state; creates no new grant |
+| 09:12 | Worker prepares to send pending job | Checks authoritative source; does not commit send since scope is withdrawn |
+| 09:20 | Subject opens new form and actively re-confirms via valid command C | Creates new proof C, transitions to `GRANTED` revision 7 |
+| 09:21 | Consumer receives event revision 5 again | Does not overwrite projection revision 7; handles duplicate/old per protocol |
 
-Lần đồng ý lại ở 09:20 cần bằng chứng của chính hành động mới đó. Nó không được tạo bởi retry command A, một lịch tự động hoặc thông điệp cấp consent đến muộn.
+Re-consent at 09:20 requires proof of that exact new action. It is not created by retrying command A, an automated schedule, or a delayed grant message.
 
-Nếu thay vì cấp lại email, subject muốn đồng ý SMS, đó là phạm vi cần được đánh giá riêng. Proof A và C của email không đủ để cho phép gửi SMS.
+If instead of re-granting email, the subject wants to consent to SMS, that is a separate scope to evaluate. Email proofs A and C are insufficient to allow sending SMS.
 
-### 11.3. Cách đọc bộ bằng chứng
+### 11.3. Reading the evidence bundle
 
-- Proof A giải thích grant revision 5, gắn với nội dung đã xác nhận lúc 09:00.
-- Sự kiện B xác định rút lại theo phạm vi tại revision 6.
-- Audit của retry cho thấy command A không được áp dụng lại.
-- Audit worker cho thấy job không tạo tác động mới trong khoảng scope đã rút lại theo hợp đồng.
-- Proof C giải thích lần cấp mới ở revision 7, không sửa nội dung proof A.
-- Metadata nhận event muộn giải thích vì sao một sự kiện cũ xuất hiện sau sự kiện mới trong kho thu thập.
+- Proof A explains the grant at revision 5, bound to content confirmed at 09:00.
+- Event B establishes withdrawal within scope at revision 6.
+- Retry audits show command A was not re-applied.
+- Worker audits show the job created no new effects during the withdrawn scope window per contract.
+- Proof C explains the new grant at revision 7 without modifying proof A.
+- Late event-receipt metadata explains why an older event appeared after a newer event in collection stores.
 
-Không sắp các event theo thời gian nhận rồi kết luận subject đã đồng ý lại lúc 09:21. Cần phân biệt thời điểm quyết định được nguồn commit với thời điểm một bản sao sự kiện được consumer quan sát.
+Do not sort events by receipt time and conclude the subject re-consented at 09:21. Distinguish when the source committed a decision from when a consumer observed a copy of the event.
 
-### 11.4. Những kết quả sai cần phát hiện
+### 11.4. Erroneous outcomes to detect
 
-| Kết quả sai | Lỗi logic có thể liên quan |
+| Erroneous outcome | Likely related logic bug |
 | --- | --- |
-| Retry A chuyển revision 6 thành `GRANTED` | Không phân biệt retry với lựa chọn mới hoặc không kiểm tra generation |
-| Worker gửi dựa trên danh sách chụp lúc 09:05 | Thiếu xét lại hiệu lực tại điểm sử dụng theo chính sách |
-| Event revision 5 ghi đè revision 7 | Dùng thứ tự nhận message thay cho thứ tự phạm vi |
-| Receipt A được dùng làm quyền gửi SMS | Không so khớp scope hoặc coi proof như giấy phép chung |
-| Proof A được cập nhật thành notice mới | Sửa lịch sử thay vì tạo bằng chứng mới |
-| Hệ thống xóa B rồi chỉ thấy A khi restore | Vòng đời lưu giữ/khôi phục làm mất trạng thái rút lại |
+| Retry A flips revision 6 to `GRANTED` | Failure to distinguish retries from new choices or check generation |
+| Worker sends based on snapshot captured at 09:05 | Missing re-evaluation of validity at point of use per policy |
+| Event revision 5 overwrites revision 7 | Using message arrival order instead of scope order |
+| Receipt A used as permission to send SMS | Missing scope matching or treating proof as a blanket license |
+| Proof A updated to reference new notice | Modifying history instead of creating new proof |
+| System deletes B and only sees A on restore | Retention/recovery lifecycle drops withdrawal state |
 
-Mỗi kết luận cần kiểm tra tác động thực tế, chẳng hạn operation gửi, dữ liệu đã commit và xác nhận từ nhà cung cấp. Một phản hồi thành công ở API quản lý lựa chọn không tự chứng minh mọi worker đã áp dụng thay đổi đúng thời điểm.
+Each conclusion must check actual effects, such as send operations, committed data, and provider confirmations. A successful response from a preference management API does not prove every worker applied the change on time.
 
-## 12. Kiểm thử các tình huống lạm dụng
+## 12. Testing abuse scenarios
 
-### 12.1. Ma trận kiểm thử
+### 12.1. Test matrix
 
-| Tình huống | Điều cần kiểm chứng |
+| Scenario | What to verify |
 | --- | --- |
-| Actor xác nhận đúng scope và artifact | Proof, trạng thái, command result và outbox được commit nhất quán |
-| Caller đổi `subject_id` sang người khác | Kiểm tra quyền quản lý/đại diện; không tạo proof giả chủ thể |
-| Trùng subject ID ở tenant khác | Không đọc hoặc cập nhật lựa chọn ngoài tenant được phép |
-| Client thay purpose, data categories hoặc recipient scope | Phát hiện khác với challenge; không mở rộng phạm vi |
-| Thiếu control, giá trị không hợp lệ hoặc request rỗng | Không suy ra hành động đồng ý |
-| Trình quét tự mở link xác nhận | Không tạo grant chỉ từ lượt tải trang trong luồng yêu cầu xác nhận chủ động |
-| Challenge hết hạn hoặc đã dùng | Không tạo grant mới ngoài hợp đồng |
-| Hai request dùng cùng challenge chạy đồng thời | Chỉ có chuyển trạng thái được phép; không tạo hai lần chấp nhận độc lập |
-| Hai request cùng command key và payload | Trả kết quả nhất quán, không tăng revision lần nữa |
-| Cùng command key nhưng đổi payload quan trọng | Từ chối xung đột theo hợp đồng idempotency |
-| Grant cũ được retry sau rút lại | Không khôi phục consent; receipt lịch sử được phân biệt với trạng thái hiện tại |
-| Xác nhận muộn từ form trước revision mới | Không ghi đè lựa chọn mới bằng ngữ cảnh cũ |
-| Đồng ý lại bằng một hành động mới hợp lệ | Tạo proof mới và liên kết đúng lịch sử |
-| Artifact hoặc metadata bắt buộc không xác minh được | Không công bố grant đủ bằng chứng khi điều kiện chưa đạt |
-| Transaction lỗi sau khi ghi proof nhưng trước commit | Không để trạng thái/proof một phần được công bố là thành công |
-| Tiến trình dừng sau commit trước publish | Outbox giữ được thay đổi cần phát theo thiết kế |
-| Consumer nhận event cũ hoặc giao trùng | Không lùi revision; không giả lịch sử đã đầy đủ khi còn khoảng trống |
-| Cache còn `GRANTED` sau rút lại | Điểm thực thi tuân thủ đúng hợp đồng hiệu lực, không dựa vào cache sai phạm vi |
-| Job chờ gửi khi trạng thái thay đổi | Xét lại các điều kiện theo chính sách và ghi kết quả thực tế |
-| Notice hoặc định nghĩa scope có phiên bản mới | Không diễn giải proof cũ thành phạm vi mới ngoài chính sách |
-| Import chỉ có cột boolean | Không tạo bằng chứng giả về nội dung, chủ thể hoặc thời điểm chưa được xác minh |
-| Restore từ checkpoint cũ | Áp dụng thay đổi mới và trạng thái rút lại đúng nguồn có thẩm quyền |
-| Tra proof hoặc export của subject khác | Kiểm tra quyền, không coi proof ID khó đoán là quyền truy cập |
-| Exception, log hoặc dead-letter message | Không lộ raw token xác nhận, session secret hoặc payload riêng tư dư thừa |
+| Actor confirms exact scope and artifact | Proof, state, command result, and outbox commit consistently |
+| Caller changes `subject_id` to someone else | Checks management/delegation authority; creates no spoofed proof |
+| Same subject ID in another tenant | Cannot read or update choices outside permitted tenant |
+| Client changes purpose, data categories, or recipient scope | Detects mismatch with challenge; does not expand scope |
+| Missing control, invalid value, or empty request | Does not infer a consent action |
+| Scanner auto-opens confirmation link | Does not create grant from page load alone in active-choice flows |
+| Expired or already-consumed challenge | Does not create new grants outside contract |
+| Two concurrent requests using same challenge | Only permitted transition occurs; does not create two independent acceptances |
+| Two requests with same command key and payload | Returns consistent result, does not increment revision again |
+| Same command key but modified critical payload | Rejects conflict per idempotency contract |
+| Old grant retried after withdrawal | Does not restore consent; historical receipt distinguished from current state |
+| Late confirmation from form prior to new revision | Does not overwrite newer choice with stale context |
+| Re-consent via a valid new action | Creates new proof and links history accurately |
+| Required artifact or metadata cannot be verified | Does not declare grant sufficiently proven when conditions fail |
+| Transaction fails after writing proof before commit | Does not announce partial state/proof as succeeded |
+| Process crashes after commit before publish | Outbox retains changes needing emission per design |
+| Consumer receives stale or duplicate event | Does not regress revision; does not assume complete history across gaps |
+| Cache still `GRANTED` after withdrawal | Execution point obeys validity contract, does not rely on out-of-scope cache |
+| Job waiting to send when state changes | Re-evaluates conditions per policy and records actual outcome |
+| Notice or scope definition gets new version | Does not interpret old proof as new scope outside policy |
+| Import containing only boolean column | Does not fabricate proof of unverified content, subject, or timestamp |
+| Restore from old checkpoint | Applies new changes and withdrawal state per authoritative source |
+| Lookup proof or export of another subject | Checks authorization; does not treat unpredictable proof IDs as access permission |
+| Exceptions, logs, or dead-letter messages | Do not expose raw confirmation tokens, session secrets, or excessive private payloads |
 
-### 12.2. Kiểm tra dữ liệu sau cùng và tác động ngoài
+### 12.2. Verifying final data and external effects
 
-Với ca cấp mới, kiểm tra cả proof event, revision hiện tại, trạng thái challenge và kết quả command. Với ca từ chối, cần xác minh không tạo grant hoặc outbox kích hoạt sử dụng dữ liệu trái phép; audit lần thử có thể vẫn tồn tại theo chính sách.
+For new grants, verify proof events, current revision, challenge state, and command results. For rejections, verify no grant or unauthorized data-usage trigger outbox was created; attempt audits may still exist per policy.
 
-Với retry, không chỉ so mã HTTP. Kiểm tra số lần chuyển trạng thái, số proof nghiệp vụ được chấp nhận và số tác động gửi ở hệ thống nhận giả lập. Một command có nhiều attempt audit không đồng nghĩa có nhiều grant hợp lệ.
+For retries, do not just compare HTTP status codes. Check transition counts, accepted business proof counts, and send effects on a mock receiving system. One command having multiple attempt audits does not mean multiple valid grants exist.
 
-Với cạnh tranh, dùng điểm đồng bộ để đặt rút lại, xác nhận muộn và commit vào thứ tự cần kiểm chứng. Gửi nhiều request ngẫu nhiên có thể không chạm đúng khoảng hở hoặc tạo kết quả khó giải thích.
+For concurrency, use synchronization points to place withdrawal, late confirmation, and commits in the exact order to verify. Sending random concurrent requests may miss the race window or produce hard-to-explain results.
 
-### 12.3. Kiểm tra khả năng giải thích bằng chứng
+### 12.3. Testing proof explainability
 
-Chọn một subject và scope, rồi thử trả lời chỉ từ dữ liệu đã được lưu:
+Pick a subject and scope, then try answering solely from stored data:
 
 ```text
-Ai xác nhận và theo cơ chế ràng buộc nào?
-Phạm vi chính xác là gì?
-Nội dung và biến thể lựa chọn nào được gắn với lần trình bày?
-Hành động nào được máy chủ kiểm chứng và commit?
-Những revision nào đã thay đổi hiệu lực sau đó?
-Tại thời điểm tác vụ sử dụng dữ liệu, scope có đáp ứng chính sách không?
-Bộ bằng chứng còn thiếu hoặc không thể khẳng định điều gì?
+Who confirmed and under which binding mechanism?
+What is the exact scope?
+Which content and choice variant were bound to the presentation?
+Which action did the server verify and commit?
+Which revisions changed validity afterward?
+At the time a task used data, did the scope satisfy policy?
+What is the evidence bundle missing or unable to assert?
 ```
 
-Nếu câu trả lời phụ thuộc vào bản thông báo hiện tại, trí nhớ của người triển khai hoặc một cờ boolean không có nguồn, cần cải thiện mô hình bằng chứng. Giải pháp nên bổ sung đúng dữ kiện cần thiết thay vì log toàn bộ hồ sơ cá nhân.
+If answers depend on the current notice, developer memory, or an unsourced boolean flag, improve the evidence model. Solutions should add exact necessary facts rather than logging full personal profiles.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-**Một cột `consent=true` có đủ làm consent proof không?**
+**Is a `consent=true` column enough for consent proof?**
 
-Không. Nó không giải thích chủ thể, phạm vi, nội dung, hành động, nguồn và lịch sử thay đổi cần thiết để kiểm chứng quyết định.
+No. It does not explain the subject, scope, content, action, source, and change history needed to verify the decision.
 
-**Có proof cấp consent nghĩa là được sử dụng dữ liệu ngay bây giờ không?**
+**Does having grant proof mean data can be used right now?**
 
-Chưa đủ. Cần so khớp scope, kiểm tra trạng thái hiện tại và các điều kiện áp dụng, đồng thời giữ quyền đối tượng và quy tắc nghiệp vụ khác.
+Not enough. You must match scope, check current state and applicable conditions, and uphold object-level authorization and other business rules.
 
-**Vì sao retry grant cũ sau rút lại không phải một lần đồng ý mới?**
+**Why is retrying an old grant after withdrawal not a new consent?**
 
-Vì đó là phát lại cùng command/hành động lịch sử. Một lần cấp mới cần ngữ cảnh và bằng chứng cho lựa chọn mới phù hợp với revision hiện tại theo chính sách.
+Because it replays the same historical command/action. A new grant requires context and evidence for a new choice matching the current revision per policy.
 
-**Lưu digest của thông báo có chứng minh người dùng đã đọc không?**
+**Does storing a notice digest prove the user read it?**
 
-Không. Digest hỗ trợ kiểm tra tính toàn vẹn nội dung được tham chiếu. Nó không chứng minh việc hiển thị thực tế, đọc hiểu hoặc mọi điều kiện của lựa chọn.
+No. A digest supports verifying the integrity of referenced content. It does not prove actual display, reading comprehension, or all choice conditions.
 
-**Xác nhận hộp thư có chứng minh chủ tài khoản ngoài đời đã đồng ý không?**
+**Does verifying a mailbox prove the real-world account owner consented?**
 
-Chỉ hỗ trợ khẳng định ở mức cơ chế kiểm chứng kênh đã thiết kế. Muốn ràng buộc tới tài khoản hoặc quyền đại diện cần các bước và bằng chứng tương ứng; không được tự suy rộng từ quyền kiểm soát hộp thư.
+It only supports claims at the level of the designed channel-verification mechanism. Binding to an account or delegation authority requires corresponding steps and evidence; it must not be extrapolated from mailbox control.
 
-**Sau rút lại có nên sửa proof cũ thành `DENIED` không?**
+**Should old proof be edited to `DENIED` after withdrawal?**
 
-Không sửa sự kiện lịch sử để thay đổi điều đã xảy ra. Ghi sự kiện rút lại, cập nhật trạng thái hiện tại và giữ quan hệ lịch sử theo chính sách lưu giữ.
+Do not edit historical events to alter what happened. Record a withdrawal event, update current state, and maintain historical lineage per retention policy.
 
-**Bằng chứng nào giúp phân biệt hai lần cấp trước và sau rút lại?**
+**What evidence distinguishes two grants before and after withdrawal?**
 
-Các proof/command riêng, challenge hoặc lần trình bày riêng, revision theo scope và chuỗi sự kiện rút lại ở giữa. Timestamp hỗ trợ giải thích nhưng không thay thế cơ chế thứ tự có thẩm quyền.
+Separate proofs/commands, separate challenges or presentations, per-scope revisions, and the intervening withdrawal event chain. Timestamps assist explanation but do not replace authoritative ordering mechanisms.
 
-**Khi nào consent proof có giá trị đối với bảo mật logic nghiệp vụ?**
+**When does consent proof add value to business logic security?**
 
-Khi nó ràng buộc đúng lựa chọn với actor/subject, scope và artifact, được ghi nhất quán với trạng thái, không bị replay để mở lại quyền, và được kiểm chứng cùng hiệu lực hiện tại tại các điểm sử dụng dữ liệu liên quan.
+When it accurately binds choices to actor/subject, scope, and artifacts, is recorded consistently with state, cannot be replayed to reopen permissions, and is verified alongside current validity at relevant data-usage points.

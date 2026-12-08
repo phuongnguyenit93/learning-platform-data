@@ -1,55 +1,55 @@
-# Luồng tổng thể từ tương tác người dùng đến nghiệp vụ và lưu trữ
+# End-to-End Flow from User Interaction to Business Logic and Storage
 
-Trong kiến trúc phân tầng, một yêu cầu thường đi qua nhiều phần của ứng dụng: giao diện nhận thao tác, tầng trình bày tiếp nhận yêu cầu, tầng ứng dụng điều phối công việc, mô hình nghiệp vụ áp dụng quy tắc, rồi tầng truy cập dữ liệu đọc hoặc ghi thông tin. Khi kết quả được tạo ra, dữ liệu quay trở lại qua các tầng để ứng dụng trả phản hồi cho người dùng.
+In layered architecture, a request typically travels through multiple parts of the application: the UI receives the action, the presentation layer accepts the request, the application layer orchestrates the work, the business model applies rules, and the data access layer reads or writes information. Once the result is produced, data flows back through the layers so the application can return a response to the user.
 
-Hiểu luồng này giúp ta biết mỗi trách nhiệm nên nằm ở đâu, xác định ranh giới giao tiếp giữa các phần và tìm đúng nơi khi cần sửa lỗi hoặc viết kiểm thử. Đây là cách nhìn thực tế để tổ chức phần mềm theo kiến trúc phân tầng; số lượng tầng và cách đặt tên có thể thay đổi theo quy mô, framework và yêu cầu của hệ thống.
+Understanding this flow helps us know where each responsibility should live, identify communication boundaries between parts, and find the right place when fixing bugs or writing tests. This is a practical perspective for organizing software with layered architecture; the number of layers and their naming can vary with scale, framework, and system requirements.
 
-## Một yêu cầu đi qua ứng dụng như thế nào?
+## How Does a Request Move Through the Application?
 
-Xét chức năng đặt hàng trong một ứng dụng Java dùng Spring Boot. Người dùng chọn sản phẩm, nhập số lượng rồi bấm **Đặt hàng**. Trình duyệt gửi một yêu cầu HTTP `POST /api/orders` chứa các dòng hàng. Máy chủ cần xác thực người dùng, kiểm tra dữ liệu đầu vào, xác nhận sản phẩm có thể bán, tính và tạo đơn hàng, lưu đơn hàng, sau đó trả mã đơn hàng cùng trạng thái cho giao diện.
+Consider an ordering feature in a Java application using Spring Boot. A user selects products, enters quantities, and clicks **Place Order**. The browser sends an HTTP `POST /api/orders` request containing the order lines. The server needs to authenticate the user, validate the input data, confirm products are sellable, calculate and create the order, save the order, and then return the order ID and status to the UI.
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant UI as Giao diện
+    actor User as User
+    participant UI as UI
     participant C as Controller
     participant A as Application Service
     participant D as Domain Model
     participant R as Repository Adapter
-    participant DB as Cơ sở dữ liệu
+    participant DB as Database
 
-    User->>UI: Bấm Đặt hàng
+    User->>UI: Click Place Order
     UI->>C: POST /api/orders
-    C->>C: Xác thực đầu vào và tạo command
+    C->>C: Validate input and build command
     C->>A: handle(command)
-    A->>R: Tìm khách hàng và sản phẩm qua repository port
-    R->>DB: Truy vấn dữ liệu
-    DB-->>R: Bản ghi
-    R-->>A: Đối tượng cần cho nghiệp vụ
-    A->>D: Tạo đơn hàng và áp dụng quy tắc
-    D-->>A: Đơn hàng hợp lệ
-    A->>R: Lưu đơn hàng qua repository port
+    A->>R: Look up customer and products via repository port
+    R->>DB: Query data
+    DB-->>R: Records
+    R-->>A: Objects needed for business logic
+    A->>D: Create order and apply rules
+    D-->>A: Valid order
+    A->>R: Save order via repository port
     R->>DB: INSERT / UPDATE
-    DB-->>R: Kết quả lưu
-    R-->>A: Hoàn tất
-    A-->>C: Kết quả use case
+    DB-->>R: Save result
+    R-->>A: Complete
+    A-->>C: Use case result
     C-->>UI: HTTP 201 Created
-    UI-->>User: Hiển thị xác nhận đơn hàng
+    UI-->>User: Display order confirmation
 ```
 
-Sơ đồ mô tả thứ tự gọi lúc chạy. Repository port là giao diện mà tầng cần lưu trữ sử dụng; khi ứng dụng chạy, Spring inject một adapter thực thi giao diện đó. Vì vậy, lời gọi từ tầng ứng dụng có thể đi tới adapter và cơ sở dữ liệu dù mã nguồn của tầng ứng dụng chỉ biết giao diện.
+The diagram shows the runtime call order. The repository port is an interface used by the layer needing persistence; when the application runs, Spring injects an adapter that implements that interface. Therefore, calls from the application layer can reach the adapter and database even though the application layer's source code only knows the interface.
 
-## Trách nhiệm ở từng phần
+## Responsibilities in Each Part
 
-### 1. Giao diện và tầng trình bày
+### 1. UI and Presentation Layer
 
-Giao diện (web, mobile hoặc một client khác) thu thập thao tác và gửi yêu cầu tới máy chủ. Trong ứng dụng Spring MVC, controller là điểm vào của tầng trình bày. Controller nhận HTTP request, đọc thông tin xác thực đã được xử lý bởi Spring Security, chuyển dữ liệu request thành kiểu đầu vào phù hợp và gọi use case tương ứng.
+The UI (web, mobile, or another client) collects user actions and sends requests to the server. In a Spring MVC application, the controller is the entry point of the presentation layer. The controller receives the HTTP request, reads authentication details already processed by Spring Security, converts request data into an appropriate input type, and invokes the corresponding use case.
 
-Controller nên tập trung vào giao thức và cách biểu diễn dữ liệu: đường dẫn, HTTP method, mã trạng thái, request DTO và response DTO. Nó không nên tự tính giá đơn hàng, quyết định một khách hàng có được mua sản phẩm hay ghi trực tiếp nhiều bảng cơ sở dữ liệu. Nếu những quy tắc đó nằm trong controller, cùng một nghiệp vụ sẽ khó tái sử dụng từ tác vụ nền hoặc giao diện khác, đồng thời controller khó kiểm thử độc lập.
+The controller should focus on protocol and data representation: routes, HTTP methods, status codes, request DTOs, and response DTOs. It should not calculate order prices itself, decide whether a customer may buy a product, or write directly to multiple database tables. If those rules live inside the controller, the same business logic becomes hard to reuse from background jobs or other interfaces, and the controller becomes difficult to test independently.
 
-Ví dụ rút gọn:
+Simplified example:
 
 ```java
 @RestController
@@ -77,21 +77,21 @@ class OrderController {
 }
 ```
 
-`CreateOrderRequest` và `OrderResponse` là kiểu dữ liệu phục vụ giao tiếp HTTP. `PlaceOrderCommand` và `PlaceOrderUseCase` biểu diễn lời gọi nghiệp vụ ở mức ứng dụng. Ví dụ lấy mã khách hàng từ principal đã xác thực thay vì tin một `customerId` tùy ý do client gửi lên. Trong hệ thống thực tế, quyền truy cập vào khách hàng và tài nguyên liên quan vẫn phải được kiểm tra ở nơi phù hợp với chính sách bảo mật.
+`CreateOrderRequest` and `OrderResponse` are data types serving HTTP communication. `PlaceOrderCommand` and `PlaceOrderUseCase` represent the business invocation at the application level. Notice the example obtains the customer ID from the authenticated principal rather than trusting an arbitrary `customerId` sent by the client. In a real system, access rights to the customer and related resources must still be checked at a place consistent with security policy.
 
-`@Valid` có thể kiểm tra cấu trúc đầu vào như danh sách dòng hàng không rỗng hoặc số lượng là số dương. Tuy nhiên, kiểm tra ở biên HTTP không thay thế các bất biến nghiệp vụ: một đơn hàng không được chứa sản phẩm ngừng kinh doanh vẫn phải được bảo vệ trong logic nghiệp vụ, kể cả khi use case được gọi từ một nguồn khác.
+`@Valid` can validate input structure such as a non-empty list of order lines or positive quantities. However, checks at the HTTP boundary do not replace business invariants: an order must not contain discontinued products, which still must be protected in business logic even when the use case is invoked from another source.
 
-### 2. Tầng ứng dụng điều phối use case
+### 2. Application Layer Orchestrates the Use Case
 
-Tầng ứng dụng diễn tả hệ thống cần thực hiện công việc gì để hoàn thành một ca sử dụng. Với `PlaceOrderService`, công việc có thể gồm:
+The application layer expresses what the system needs to do to complete a use case. For `PlaceOrderService`, the work might consist of:
 
-1. Lấy thông tin khách hàng và sản phẩm qua các cổng truy cập dữ liệu.
-2. Kiểm tra điều kiện ở cấp use case, chẳng hạn khách hàng có thể đặt hàng hay không.
-3. Gọi mô hình nghiệp vụ để tạo đơn hàng và áp dụng các quy tắc liên quan.
-4. Yêu cầu lưu kết quả.
-5. Trả về một kết quả đủ cho tầng trình bày tạo phản hồi.
+1. Retrieving customer and product information through data access ports.
+2. Checking use-case-level conditions, such as whether the customer is allowed to place an order.
+3. Calling the domain model to create the order and apply relevant rules.
+4. Requesting persistence of the result.
+5. Returning a result sufficient for the presentation layer to build a response.
 
-Tầng này điều phối các bước, nhưng không nên trở thành nơi chứa mọi quy tắc tính toán và bất biến của đơn hàng. Nó thường là nơi đặt ranh giới giao dịch cho một thao tác ghi. Ví dụ:
+This layer orchestrates the steps, but it should not become the place holding all calculation rules and order invariants. It is commonly where transaction boundaries are set for a write operation. For example:
 
 ```java
 @Service
@@ -129,11 +129,11 @@ class PlaceOrderService implements PlaceOrderUseCase {
 }
 ```
 
-Đây là mã minh họa, lược bỏ import và chi tiết triển khai. `@Transactional` yêu cầu các thao tác cơ sở dữ liệu trong phạm vi giao dịch cùng thành công hoặc cùng rollback khi có lỗi phù hợp. Giao dịch không tự động làm cho một lời gọi tới dịch vụ bên ngoài (ví dụ cổng thanh toán) trở thành một phần nguyên tử của giao dịch cơ sở dữ liệu; những quy trình nhiều hệ thống có thể cần cơ chế như outbox, retry hoặc saga tùy yêu cầu.
+This is illustrative code, omitting imports and implementation details. `@Transactional` requires database operations within the transaction scope to either all succeed or all roll back upon eligible errors. A database transaction does not automatically make a call to an external service (such as a payment gateway) an atomic part of the database transaction; multi-system workflows may require mechanisms like outbox, retry, or saga depending on requirements.
 
-### 3. Mô hình nghiệp vụ bảo vệ quy tắc
+### 3. Business Model Protects Rules
 
-Mô hình nghiệp vụ (domain model) biểu diễn khái niệm và quy tắc cốt lõi của bài toán. Trong ví dụ đặt hàng, `Order` có thể đảm bảo đơn hàng phải có ít nhất một dòng hàng; `OrderItem` có thể đảm bảo số lượng dương; chính sách giá có thể quyết định cách tính giá theo quy định của sản phẩm.
+The business model (domain model) represents core concepts and rules of the problem domain. In the ordering example, `Order` can guarantee that an order has at least one order line; `OrderItem` can guarantee positive quantities; a pricing policy can decide how prices are calculated under product rules.
 
 ```java
 public final class Order {
@@ -143,7 +143,7 @@ public final class Order {
 
     private Order(OrderId id, CustomerId customerId, List<OrderItem> items) {
         if (items == null || items.isEmpty()) {
-            throw new IllegalArgumentException("Đơn hàng phải có ít nhất một dòng hàng");
+            throw new IllegalArgumentException("Order must have at least one line");
         }
         this.id = id;
         this.customerId = customerId;
@@ -156,13 +156,13 @@ public final class Order {
 }
 ```
 
-Ví dụ này cho thấy một bất biến được bảo vệ ngay tại mô hình. Ứng dụng không thể tạo `Order` rỗng chỉ vì một controller hoặc một tác vụ nền quên kiểm tra danh sách. Trong ứng dụng nhỏ, quy tắc đơn giản có thể nằm trong service; khi quy tắc và trạng thái trở nên phức tạp, mô hình domain riêng thường giúp chúng rõ ràng và dễ kiểm thử hơn. Không cần áp dụng đầy đủ Domain-Driven Design cho mọi dự án mới có thể tổ chức trách nhiệm hợp lý.
+This example shows an invariant enforced directly in the model. The application cannot create an empty `Order` simply because a controller or background job forgot to validate the list. In small applications, simple rules may live in a service; when rules and states grow complex, a dedicated domain model usually makes them clearer and easier to test. You do not need to apply full Domain-Driven Design to every project in order to organize responsibilities sensibly.
 
-Domain model không nên phụ thuộc vào `HttpServletRequest`, controller, `JpaRepository` hoặc chi tiết bảng dữ liệu. Nhờ vậy, quy tắc nghiệp vụ có thể được kiểm thử bằng Java thuần và không cần khởi động Spring.
+The domain model should not depend on `HttpServletRequest`, controllers, `JpaRepository`, or database table details. As a result, business rules can be tested in plain Java without starting Spring.
 
-### 4. Tầng truy cập dữ liệu chuyển yêu cầu thành thao tác lưu trữ
+### 4. Data Access Layer Translates Requests into Storage Operations
 
-Tầng ứng dụng cần khả năng tìm và lưu đơn hàng, nhưng không cần biết dữ liệu được lưu bằng JPA, JDBC, một dịch vụ từ xa hay một cơ chế khác. Nó gọi qua một giao diện, thường được gọi là repository port hoặc persistence port:
+The application layer needs the ability to find and save orders, without needing to know whether data is stored via JPA, JDBC, a remote service, or another mechanism. It calls through an interface, often called a repository port or persistence port:
 
 ```java
 public interface OrderRepository {
@@ -170,7 +170,7 @@ public interface OrderRepository {
 }
 ```
 
-Một adapter trong tầng hạ tầng có thể triển khai giao diện đó bằng Spring Data JPA:
+An adapter in the infrastructure layer can implement that interface using Spring Data JPA:
 
 ```java
 @Repository
@@ -188,59 +188,59 @@ class JpaOrderRepository implements OrderRepository {
 }
 ```
 
-`SpringDataOrderRepository` là repository Spring Data làm việc với `OrderJpaEntity`; adapter chịu trách nhiệm chuyển đổi giữa mô hình nghiệp vụ và biểu diễn lưu trữ. Ở dự án đơn giản, entity JPA và mô hình nghiệp vụ đôi khi được dùng chung để giảm mã chuyển đổi. Cách đó có thể chấp nhận được nếu ranh giới vẫn rõ và các annotation lưu trữ không làm mô hình phụ thuộc quá mức vào hạ tầng. Khi nghiệp vụ phức tạp hoặc nhiều cách lưu trữ, tách hai mô hình thường đem lại sự độc lập tốt hơn.
+`SpringDataOrderRepository` is a Spring Data repository working with `OrderJpaEntity`; the adapter is responsible for translating between the domain model and the storage representation. In simple projects, the JPA entity and the domain model are sometimes shared to reduce mapping code. That can be acceptable if boundaries remain clear and persistence annotations do not tie the model excessively to infrastructure. When business logic is complex or there are multiple storage mechanisms, separating the two models usually provides better independence.
 
-Giao diện repository nên được đặt ở phía cần sử dụng khả năng đó (thường là application hoặc domain, tùy thiết kế). Adapter thuộc hạ tầng và phụ thuộc vào giao diện để triển khai. Đây là một cách áp dụng nguyên tắc đảo ngược phụ thuộc: mã nghiệp vụ không cần phụ thuộc trực tiếp vào thư viện cơ sở dữ liệu.
+The repository interface should live on the side that needs the capability (typically application or domain, depending on design). The adapter belongs to infrastructure and depends on the interface to implement it. This is one way of applying the Dependency Inversion Principle: business code does not need to depend directly on database libraries.
 
-## Luồng gọi và hướng phụ thuộc trong mã nguồn
+## Call Flow and Source-Code Dependency Direction
 
-Luồng gọi lúc chạy và hướng phụ thuộc lúc biên dịch là hai khái niệm khác nhau. Khi xử lý yêu cầu, lời gọi đi từ controller tới application service, rồi qua repository port tới adapter và cơ sở dữ liệu. Nhưng trong mã nguồn, tầng ứng dụng chỉ phụ thuộc vào giao diện repository; adapter phụ thuộc vào giao diện đó để thực thi.
+Runtime call flow and compile-time dependency direction are two different concepts. When processing a request, calls move from the controller to the application service, then through the repository port to the adapter and database. In source code, however, the application layer only depends on the repository interface; the adapter depends on that interface to implement it.
 
 ```mermaid
 flowchart LR
     P[Presentation<br/>Controller / HTTP] --> A[Application<br/>Use case]
-    A --> D[Domain<br/>Quy tắc nghiệp vụ]
+    A --> D[Domain<br/>Business rules]
     A --> Port[Repository port]
-    Infra[Infrastructure<br/>JPA / JDBC adapter] -. triển khai .-> Port
+    Infra[Infrastructure<br/>JPA / JDBC adapter] -. implements .-> Port
     Infra --> DB[(Database)]
 ```
 
-Sơ đồ trên thể hiện quan hệ mã nguồn ở mức khái quát. Nó không có nghĩa domain bắt buộc phải chứa mọi interface repository; vị trí của port phụ thuộc vào phần nào sở hữu nhu cầu đó. Điều quan trọng là tầng nghiệp vụ không bị buộc phải biết chi tiết triển khai lưu trữ.
+The diagram above shows source-code relationships at a high level. It does not mean domain must own every repository interface; the placement of a port depends on which part owns that need. What matters is that the business layer is not forced to know storage implementation details.
 
-Trong cách tổ chức phân tầng đóng (closed layering), một tầng thường chỉ gọi tầng liền kề bên dưới. Ví dụ controller gọi application service; application điều phối domain và các port cần thiết. Cách này làm luồng dễ lần theo và hạn chế việc tầng trình bày tự ý truy cập sâu vào dữ liệu. Trong phân tầng mở (open layering), một tầng có thể được phép gọi xuyên qua một tầng trung gian khi có lý do rõ ràng, chẳng hạn một truy vấn đọc đơn giản đi tới một query service chuyên biệt. Nếu cho phép bỏ qua tầng tùy tiện, quy tắc nghiệp vụ và truy cập dữ liệu sẽ dần bị phân tán, làm kiến trúc khó hiểu. Hãy chọn chính sách phù hợp và áp dụng nhất quán.
+In closed layering, a layer usually calls only the layer immediately below it. For example, the controller calls the application service; application orchestrates domain and necessary ports. This keeps flows easy to trace and limits the presentation layer from arbitrarily reaching deep into data access. In open layering, a layer may be allowed to call past an intermediate layer when there is a clear reason, such as a simple read query going to a dedicated query service. If skipping layers is allowed arbitrarily, business rules and data access gradually scatter, making the architecture hard to understand. Choose an appropriate policy and apply it consistently.
 
-## Tầng logic không đồng nghĩa với tầng triển khai
+## Logical Layers Are Not Synonymous with Deployment Tiers
 
-Presentation, application, domain và data access là các **tầng logic**: chúng mô tả trách nhiệm và ranh giới trong thiết kế. Chúng không nhất thiết là bốn máy chủ hoặc bốn tiến trình riêng. Một ứng dụng Spring Boot dạng monolith có thể đóng gói controller, service, domain model và adapter JPA trong cùng một file JAR, chạy trên một máy chủ ứng dụng và kết nối tới một máy chủ cơ sở dữ liệu.
+Presentation, application, domain, and data access are **logical layers**: they describe responsibilities and boundaries in design. They do not have to be four separate servers or four separate processes. A monolithic Spring Boot application can package controllers, services, domain models, and JPA adapters inside the same JAR file, run on a single application server, and connect to a single database server.
 
-Ngược lại, **tier triển khai** mô tả nơi phần mềm thực sự chạy và ranh giới giao tiếp khi vận hành. Ví dụ trình duyệt là một tier phía client, Spring Boot là một tier phía server, còn PostgreSQL là một tier lưu trữ. Một tier máy chủ có thể chứa nhiều tầng logic. Việc tách tầng logic thành các dịch vụ triển khai riêng làm tăng độ phức tạp về mạng, vận hành và nhất quán dữ liệu; chỉ nên thực hiện khi có nhu cầu độc lập về mở rộng, triển khai, sở hữu hoặc độ tin cậy.
+Conversely, a **deployment tier** describes where software actually runs and operational communication boundaries. For example, the browser is a client tier, Spring Boot is a server tier, and PostgreSQL is a storage tier. One server tier can contain multiple logical layers. Splitting logical layers into separate deployable services increases network, operational, and data consistency complexity; it should only be done when there is a need for independent scaling, deployment, ownership, or reliability.
 
-## Xử lý kết quả, lỗi và giao dịch
+## Handling Results, Errors, and Transactions
 
-Khi lưu thành công, adapter trả kết quả cho application service. Service tạo `OrderResult`; controller chuyển kết quả đó thành `OrderResponse` và chọn mã HTTP phù hợp, chẳng hạn `201 Created` khi tạo tài nguyên thành công. Giao diện nhận phản hồi rồi hiển thị mã đơn hàng.
+When persistence succeeds, the adapter returns the result to the application service. The service builds an `OrderResult`; the controller converts that result into an `OrderResponse` and selects an appropriate HTTP status code, such as `201 Created` when a resource is successfully created. The UI receives the response and displays the order ID.
 
-Khi xảy ra lỗi, mỗi tầng nên báo lỗi bằng khái niệm phù hợp với trách nhiệm của mình. Domain có thể từ chối một trạng thái không hợp lệ; tầng ứng dụng có thể báo không tìm thấy khách hàng hoặc sản phẩm; tầng dữ liệu có thể gặp lỗi kết nối hoặc ràng buộc. Một cơ chế như `@ControllerAdvice` ở tầng trình bày có thể ánh xạ các lỗi đã biết thành mã HTTP và nội dung phản hồi ổn định. Không nên trả stack trace hoặc chi tiết SQL nội bộ cho client.
+When errors occur, each layer should report errors using concepts appropriate to its responsibility. Domain can reject an invalid state; application can report that a customer or product was not found; data access can encounter connection or constraint errors. A mechanism such as `@ControllerAdvice` in the presentation layer can map known errors to stable HTTP status codes and response bodies. Internal stack traces or SQL details should not be returned to the client.
 
-Ranh giới giao dịch thường đặt quanh use case ghi dữ liệu để việc đọc trạng thái cần thiết, tạo thay đổi và lưu kết quả được phối hợp nhất quán. Cần xem xét kỹ các tình huống đồng thời, ví dụ hai yêu cầu cùng mua sản phẩm cuối cùng trong kho. Một lần kiểm tra tồn kho trước khi ghi không tự bảo đảm không có yêu cầu khác chen vào; hệ thống có thể cần khóa, cập nhật có điều kiện, optimistic locking hoặc cơ chế giữ chỗ tùy nghiệp vụ.
+Transaction boundaries are typically placed around write use cases so that reading required state, making changes, and persisting results are coordinated consistently. Concurrency scenarios must be considered carefully—for example, two requests simultaneously purchasing the last item in stock. Checking stock once before writing does not by itself guarantee another request will not slip in between; the system may need locking, conditional updates, optimistic locking, or reservation mechanisms depending on business rules.
 
-## Kiểm thử theo từng ranh giới
+## Testing at Each Boundary
 
-Luồng tổng thể có thể được kiểm thử ở nhiều mức, mỗi mức trả lời một câu hỏi khác nhau:
+The end-to-end flow can be tested at multiple levels, each answering a different question:
 
-| Mức kiểm thử | Phần được kiểm tra | Ví dụ |
+| Test Level | What Is Tested | Example |
 |---|---|---|
-| Unit test domain | Quy tắc và bất biến nghiệp vụ | Không tạo đơn hàng rỗng; số lượng dòng hàng phải dương |
-| Unit test application | Trình tự điều phối và quyết định của use case | Khi sản phẩm không bán được, use case không lưu đơn hàng |
-| Web/controller test | Hợp đồng HTTP và chuyển đổi request/response | Request hợp lệ trả `201`; dữ liệu sai trả `400` |
-| Integration test adapter | Ánh xạ và truy vấn với công nghệ lưu trữ thật | JPA lưu rồi đọc lại đúng dữ liệu đơn hàng |
-| End-to-end test | Các thành phần phối hợp qua luồng thực | Gửi HTTP request và xác nhận dữ liệu được lưu, phản hồi đúng |
+| Domain unit test | Business rules and invariants | Empty orders are rejected; line quantities must be positive |
+| Application unit test | Orchestration sequence and use-case decisions | When a product is not sellable, the use case does not save the order |
+| Web/controller test | HTTP contract and request/response conversion | Valid request returns `201`; invalid data returns `400` |
+| Adapter integration test | Mapping and queries with real storage technology | JPA saves and accurately reads back order data |
+| End-to-end test | Components collaborating through a real flow | Sends an HTTP request and verifies data is persisted and response is correct |
 
-Có thể dùng JUnit cho unit test, Spring MVC Test hoặc MockMvc cho controller, và Testcontainers để kiểm thử adapter với cơ sở dữ liệu tương thích môi trường thật. Không cần mọi bài kiểm thử đều khởi động toàn bộ ứng dụng: kiểm thử ở đúng ranh giới thường chạy nhanh hơn và chỉ ra nguyên nhân lỗi rõ hơn. Một số end-to-end test vẫn hữu ích để xác nhận cấu hình và tích hợp tổng thể.
+You can use JUnit for unit tests, Spring MVC Test or MockMvc for controllers, and Testcontainers to test adapters against a database compatible with the production environment. Not every test needs to start the entire application: tests at the right boundary typically run faster and pinpoint root causes more clearly. Some end-to-end tests remain useful for verifying overall configuration and integration.
 
-## Khi nào nên điều chỉnh luồng?
+## When Should the Flow Be Adjusted?
 
-Không phải mọi yêu cầu đều cần đi qua tất cả thành phần. Một endpoint đọc đơn giản có thể dùng query service hoặc projection để trả dữ liệu hiệu quả, miễn là quyền truy cập và quy tắc liên quan vẫn được thực thi đúng. Một thao tác cập nhật phức tạp có thể cần domain model giàu hành vi. Tác vụ nền có thể gọi cùng application use case mà không đi qua HTTP controller.
+Not every request needs to go through every component. A simple read endpoint can use a query service or projection to return data efficiently, provided access permissions and relevant rules are still properly enforced. A complex update operation may need a behavior-rich domain model. A background job can invoke the same application use case without going through an HTTP controller.
 
-Kiến trúc phân tầng tạo ra ranh giới để thay đổi một phần ít ảnh hưởng tới phần khác, nhưng mỗi ranh giới cũng có chi phí: thêm interface, lớp chuyển đổi, cấu hình dependency injection và luồng điều hướng. Nếu một service chỉ chuyển tiếp nguyên xi lời gọi mà không bảo vệ trách nhiệm hay tạo điểm thay thế có ích, có thể nó đang làm kiến trúc dài dòng. Ngược lại, nếu controller chứa SQL, domain phụ thuộc vào Spring Data, hoặc nhiều nơi tự thực hiện cùng một quy tắc, các trách nhiệm đang bị trộn lẫn.
+Layered architecture creates boundaries so changing one part affects others less, but every boundary also carries a cost: extra interfaces, mapping classes, dependency injection configuration, and navigation hops. If a service merely forwards calls verbatim without protecting a responsibility or providing a useful substitution point, it may be making the architecture verbose. Conversely, if a controller contains SQL, domain depends on Spring Data, or multiple places duplicate the same rule, responsibilities are being mixed.
 
-Khi thiết kế một chức năng mới, hãy lần theo câu hỏi: ai nhận giao tiếp, ai điều phối use case, quy tắc nào phải luôn đúng, và ai chịu trách nhiệm lưu hoặc truy xuất dữ liệu? Đặt mã vào đúng phần trả lời cho từng câu hỏi, giữ hướng phụ thuộc có chủ đích và kiểm thử tại các ranh giới. Đó là nền tảng để tổ chức phần mềm theo kiến trúc phân tầng mà vẫn có thể điều chỉnh số tầng và mức độ tách biệt theo nhu cầu thực tế.
+When designing a new feature, trace these questions: who receives communication, who orchestrates the use case, which rules must always hold, and who is responsible for saving or retrieving data? Place code in the part answering each question, keep dependency direction intentional, and test at the boundaries. That is the foundation for organizing software with layered architecture while remaining able to adjust the number of layers and degree of separation to real needs.

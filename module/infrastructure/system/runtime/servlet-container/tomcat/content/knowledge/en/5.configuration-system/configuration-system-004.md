@@ -1,21 +1,21 @@
-# catalina.properties và thuộc tính cấp container
+# catalina.properties and Container-Level Properties
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vai trò của file catalina.properties trong quá trình khởi động và vận hành Apache Tomcat.
-- Nhận biết các nhóm thuộc tính quan trọng như common.loader, server.loader, shared.loader và cấu hình quét JAR.
-- Phân biệt thuộc tính của Catalina, Java system property, biến môi trường và thuộc tính của các Container trong server.xml.
-- Hiểu cách Tomcat thay thế placeholder trong cấu hình và cách truyền thuộc tính vào JVM.
-- Chọn đúng phạm vi cấu hình cho Engine, Host, Context và Servlet, đồng thời tránh đặt một giá trị ở sai lớp.
-- Thay đổi cấu hình có kiểm soát, xác minh kết quả sau khi khởi động và xử lý các lỗi thường gặp.
+- Explain the role of the `catalina.properties` file in starting and operating Apache Tomcat.
+- Recognize important property groups such as `common.loader`, `server.loader`, `shared.loader`, and JAR scanning configuration.
+- Distinguish Catalina properties, Java system properties, environment variables, and attributes of Containers in `server.xml`.
+- Understand how Tomcat performs placeholder replacement in configuration and how properties are passed into the JVM.
+- Choose the right configuration scope for Engine, Host, Context, and Servlet, while avoiding placing a value at the wrong layer.
+- Modify configuration in a controlled manner, verify results after startup, and troubleshoot common errors.
 
-## 2. Các lớp cấu hình trong Tomcat
+## 2. Configuration Layers in Tomcat
 
-Tomcat có nhiều lớp cấu hình vì mỗi lớp chịu trách nhiệm cho một phần khác nhau của runtime. catalina.properties chứa các thuộc tính được Catalina và các thành phần Tomcat sử dụng. server.xml mô tả cấu trúc server và cấu hình các thành phần như Service, Connector, Engine, Host. Cấu hình Context và deployment descriptor mô tả từng web application. JVM system properties và biến môi trường cung cấp giá trị cho tiến trình Java hoặc cho các cấu hình có hỗ trợ property replacement.
+Tomcat has multiple configuration layers because each layer is responsible for a different part of the runtime. `catalina.properties` holds properties used by Catalina and Tomcat components. `server.xml` describes the server structure and configures components such as Service, Connector, Engine, and Host. Context configuration and deployment descriptors describe individual web applications. JVM system properties and environment variables supply values to the Java process or to configurations that support property replacement.
 
-Không nên xem mọi giá trị có dạng key=value là cùng một loại cấu hình. Một thuộc tính trong catalina.properties, một đối số -D của JVM, một biến môi trường và một thuộc tính XML có thể có tên gần giống nhau nhưng được đọc bởi thành phần khác nhau và có vòng đời khác nhau.
+Do not treat every `key=value` setting as the same type of configuration. A property in `catalina.properties`, a JVM `-D` argument, an environment variable, and an XML attribute can have similar-looking names yet be read by different components and have different lifecycles.
 
 ~~~mermaid
 flowchart TD
@@ -31,90 +31,90 @@ flowchart TD
     CAT --> LOADER[Class loaders and Tomcat components]
 ~~~
 
-Sơ đồ thể hiện các nguồn cấu hình chính và nơi chúng thường được sử dụng. Chi tiết property source và thứ tự ưu tiên có thể phụ thuộc phiên bản Tomcat hoặc cấu hình mở rộng; khi cùng một tên xuất hiện ở nhiều nguồn, cần xác minh giá trị thực tế mà thành phần nhận được.
+The diagram illustrates the main configuration sources and where they are typically used. Property source details and precedence order may depend on the Tomcat version or extended configurations; when the same name appears in multiple sources, verify the actual value received by the component.
 
-## 3. catalina.properties là gì?
+## 3. What Is catalina.properties?
 
-catalina.properties là file thuộc cấu hình khởi động của Tomcat. File này cung cấp các thuộc tính mà Bootstrap, Catalina và một số thành phần nền tảng sử dụng. Các nhóm quan trọng gồm:
+`catalina.properties` is part of Tomcat's startup configuration. This file provides properties used by Bootstrap, Catalina, and certain foundational components. Important groups include:
 
-- Đường dẫn và repository dùng để tạo classloader.
-- Quy tắc quét JAR trong web application.
-- Một số thuộc tính điều khiển hành vi nội bộ của Tomcat.
-- Các thuộc tính tương thích hoặc bảo vệ package trong những môi trường/phiên bản còn sử dụng cơ chế liên quan.
+- Paths and repositories used to construct classloaders.
+- JAR scanning rules inside web applications.
+- Properties controlling internal Tomcat behavior.
+- Compatibility or package protection properties in environments/versions that still use related mechanisms.
 
-Vị trí thường dùng là:
+Its typical location is:
 
 ~~~text
 CATALINA_BASE/conf/catalina.properties
 ~~~
 
-Khi không tách CATALINA_BASE, CATALINA_BASE thường trùng với CATALINA_HOME. Nếu triển khai nhiều instance từ một bộ cài đặt, mỗi instance có thể có file catalina.properties riêng trong CATALINA_BASE của nó.
+When `CATALINA_BASE` is not separated, `CATALINA_BASE` typically matches `CATALINA_HOME`. If deploying multiple instances from a single installation, each instance can have its own `catalina.properties` file inside its `CATALINA_BASE`.
 
-Tomcat đọc các thuộc tính này trong quá trình khởi động. Vì vậy, thay đổi file thường cần restart instance để có hiệu lực. Không nên giả định rằng sửa file trên đĩa sẽ tự cập nhật classloader hoặc các thành phần đã được tạo trong một tiến trình đang chạy.
+Tomcat reads these properties during startup. Therefore, changes to this file usually require restarting the instance to take effect. Do not assume editing the file on disk automatically updates classloaders or components already created in a running process.
 
-### 3.1. Cú pháp file properties
+### 3.1. Properties File Syntax
 
-File dùng cú pháp Java properties:
+The file uses Java properties syntax:
 
 ~~~properties
-# Dòng bắt đầu bằng dấu thăng là chú thích
+# Lines starting with a hash mark are comments
 property.name=value
 
-# Có thể có khoảng trắng quanh dấu bằng
+# Spaces around the equals sign are allowed
 another.property = another-value
 ~~~
 
-Tên thuộc tính phân biệt chữ hoa/chữ thường. Dấu chấm trong tên thường dùng để phân nhóm theo package hoặc chức năng. Khi giá trị chứa ký tự phân cách, dấu gạch chéo ngược hoặc xuống dòng, cần tuân thủ cú pháp Java properties. Với các thuộc tính nhận danh sách repository hoặc pattern, hãy giữ đúng định dạng mà thuộc tính đó yêu cầu.
+Property names are case-sensitive. Dots in names are typically used to group by package or function. When a value contains delimiters, backslashes, or line breaks, follow Java properties syntax. For properties accepting lists of repositories or patterns, preserve the exact format required by that property.
 
-Không đưa mật khẩu database, token, private key hoặc secret vào catalina.properties. File này là cấu hình runtime, không phải kho bí mật; quyền đọc file và quy trình quản lý cấu hình vẫn cần được kiểm soát.
+Do not place database passwords, tokens, private keys, or secrets in `catalina.properties`. This file is runtime configuration, not a secret vault; file read permissions and configuration management processes still need to be controlled.
 
-## 4. Các thuộc tính classloader
+## 4. Classloader Properties
 
-Một trong những nhiệm vụ quan trọng của catalina.properties là xác định nơi Tomcat tìm class và thư viện. Tomcat có các classloader riêng để phân tách class của JVM, container và web application.
+One of the key tasks of `catalina.properties` is defining where Tomcat searches for classes and libraries. Tomcat has dedicated classloaders to separate JVM, container, and web application classes.
 
 ### 4.1. common.loader
 
-common.loader xác định repository cho Common ClassLoader. Đây là lớp thư viện dùng chung mà các thành phần Tomcat và web application có thể nhìn thấy theo mô hình classloader của Tomcat.
+`common.loader` defines the repositories for the Common ClassLoader. This is the shared library tier visible to both Tomcat components and web applications according to Tomcat's classloader model.
 
-Giá trị mặc định thường bao gồm các thư mục lib trong CATALINA_BASE và CATALINA_HOME cùng các file JAR trực tiếp bên trong chúng:
+The default value typically includes the `lib` directories in `CATALINA_BASE` and `CATALINA_HOME` as well as JAR files directly inside them:
 
 ~~~properties
 common.loader="${catalina.base}/lib","${catalina.base}/lib/*.jar","${catalina.home}/lib","${catalina.home}/lib/*.jar"
 ~~~
 
-Nếu thêm JAR vào CATALINA_BASE/lib, thư viện đó có thể được dùng chung trong instance. Đây là lựa chọn phù hợp cho thư viện mà nhiều ứng dụng và thành phần Tomcat thực sự cần dùng chung. Nó không phải vị trí mặc định để cài mọi dependency của một WAR.
+If you add a JAR to `CATALINA_BASE/lib`, that library can be shared across the instance. This is a suitable choice for libraries genuinely needed by multiple applications and Tomcat components. It is not the default location for installing every dependency of a WAR.
 
-Đặt thư viện riêng của một ứng dụng vào common.loader có thể làm các ứng dụng khác nhìn thấy thư viện đó, tạo xung đột phiên bản hoặc làm một lần cập nhật ảnh hưởng đến nhiều ứng dụng. Với dependency riêng, ưu tiên đóng gói trong WEB-INF/lib của WAR.
+Placing an application-specific library in `common.loader` exposes it to other applications, creates version conflicts, or causes a single update to impact multiple applications. For application-specific dependencies, prefer packaging them in the WAR's `WEB-INF/lib`.
 
 ### 4.2. server.loader
 
-server.loader xác định repository cho Server ClassLoader, nếu cấu hình này được sử dụng. Classloader này dành cho các class phía server của Tomcat và không nhằm cung cấp thư viện dùng chung cho mã web application.
+`server.loader` defines repositories for the Server ClassLoader, if configured. This classloader is intended for Tomcat server-side classes and is not meant to supply shared libraries for web application code.
 
-Trong cấu hình mặc định, server.loader thường để trống. Khi trống, Tomcat không tạo một repository riêng theo thuộc tính này và các class server được xử lý theo cấu trúc loader mặc định. Chỉ cấu hình riêng khi có nhu cầu triển khai cụ thể và đã hiểu tác động đến khả năng nạp class của Tomcat.
+In the default configuration, `server.loader` is usually empty. When empty, Tomcat does not create a separate repository for this property and server classes are handled under the default loader structure. Only configure it separately when there is a specific deployment need and you understand the impact on Tomcat's class loading.
 
 ### 4.3. shared.loader
 
-shared.loader xác định repository cho Shared ClassLoader. Khi được cấu hình, các JAR ở đây có thể được nhìn thấy bởi nhiều web application, nhưng không phải là nơi để thay thế thư viện nội bộ của Tomcat.
+`shared.loader` defines repositories for the Shared ClassLoader. When configured, JARs placed here are visible to multiple web applications, though it is not meant for replacing Tomcat's internal libraries.
 
-Ví dụ:
+Example:
 
 ~~~properties
 shared.loader="${catalina.base}/shared","${catalina.base}/shared/*.jar"
 ~~~
 
-Với cấu hình này, có thể tạo thư mục shared trong CATALINA_BASE và đặt các JAR thật sự dùng chung vào đó. Hãy kiểm soát phiên bản thư viện và kiểm thử tất cả ứng dụng phụ thuộc trước khi cập nhật một JAR dùng chung.
+With this configuration, you can create a `shared` directory in `CATALINA_BASE` and place genuinely shared JARs there. Control library versions and test all dependent applications before updating a shared JAR.
 
-### 4.4. Chọn đúng nơi đặt JAR
+### 4.4. Choosing the Right Place for JARs
 
-| Vị trí | Phạm vi nhìn thấy | Trường hợp phù hợp |
+| Location | Visibility scope | Suitable use cases |
 |---|---|---|
-| JDK/JVM | Các class nền tảng Java | API và runtime do Java cung cấp |
-| CATALINA_HOME/lib hoặc CATALINA_BASE/lib qua common.loader | Tomcat và các web application theo mô hình Common ClassLoader | Thư viện dùng chung ở cấp instance hoặc thành phần Tomcat cần |
-| Repository của shared.loader | Nhiều web application | Thư viện dùng chung giữa các ứng dụng, được quản lý tập trung |
-| WEB-INF/classes | Một web application | Class và resource riêng của ứng dụng |
-| WEB-INF/lib | Một web application | Dependency riêng được đóng gói trong WAR |
+| JDK/JVM | Core Java classes | APIs and runtime provided by Java |
+| CATALINA_HOME/lib or CATALINA_BASE/lib via common.loader | Tomcat and web applications per Common ClassLoader model | Instance-wide shared libraries or libraries needed by Tomcat components |
+| shared.loader repositories | Multiple web applications | Libraries shared across applications, centrally managed |
+| WEB-INF/classes | Single web application | Application-specific classes and resources |
+| WEB-INF/lib | Single web application | Application-specific dependencies packaged in the WAR |
 
-Một class được định danh bởi cả tên đầy đủ và classloader đã nạp nó. Hai bản class cùng tên nhưng do hai classloader khác nhau nạp có thể không tương thích khi ép kiểu hoặc truyền qua ranh giới API. Đây là nguyên nhân thường gặp của ClassCastException khó hiểu, NoSuchMethodError và các lỗi liên kết class.
+A class is identified by both its fully qualified name and the classloader that loaded it. Two copies of a class with the same name loaded by two different classloaders can be incompatible when casting or passing across API boundaries. This is a common cause of baffling `ClassCastException`, `NoSuchMethodError`, and class linkage errors.
 
 ~~~mermaid
 flowchart TD
@@ -131,48 +131,48 @@ flowchart TD
     APP2 --> W2[WEB-INF/classes and WEB-INF/lib]
 ~~~
 
-Đây là sơ đồ khái quát cho trường hợp có Shared ClassLoader; cấu trúc thực tế còn có thể có Server ClassLoader và khác biệt theo cấu hình. Khi shared.loader để trống, không có lớp Shared riêng như trong sơ đồ; các web application sử dụng cấu trúc loader mặc định của Tomcat.
+This is a high-level diagram for the case where a Shared ClassLoader is configured; the actual structure may also include a Server ClassLoader and vary by configuration. When `shared.loader` is empty, there is no separate Shared layer as depicted; web applications use Tomcat's default loader structure.
 
-## 5. Thuộc tính quét JAR
+## 5. JAR Scanning Properties
 
-Trong quá trình triển khai và khởi động web application, Tomcat có thể quét JAR để tìm metadata cần thiết cho Servlet, web fragments, ServletContainerInitializer, annotation hoặc tag library descriptor (TLD) dùng bởi JSP.
+During web application deployment and startup, Tomcat can scan JARs to discover metadata required for Servlets, web fragments, `ServletContainerInitializer`, annotations, or tag library descriptors (TLDs) used by JSPs.
 
-Quét quá nhiều JAR có thể kéo dài thời gian khởi động. Tomcat cung cấp bộ lọc quét JAR để chỉ định các pattern cần bỏ qua hoặc cần quét.
+Scanning too many JARs can prolong startup time. Tomcat provides JAR scan filters to specify patterns to skip or scan.
 
-Hai thuộc tính thường gặp trong catalina.properties là:
+Two common properties in `catalina.properties` are:
 
 ~~~properties
 tomcat.util.scan.StandardJarScanFilter.jarsToSkip=...
 tomcat.util.scan.StandardJarScanFilter.jarsToScan=...
 ~~~
 
-- jarsToSkip chứa các pattern JAR có thể bỏ qua trong nhóm scan tương ứng.
-- jarsToScan chứa các pattern JAR cần được xem xét quét.
+- `jarsToSkip` contains JAR patterns that can be skipped in the corresponding scan group.
+- `jarsToScan` contains JAR patterns that should be considered for scanning.
 
-Giá trị mặc định thường có danh sách pattern khá dài. Nếu ghi đè một thuộc tính danh sách, giá trị mới có thể thay thế danh sách mặc định thay vì tự động nối thêm. Trước khi chỉnh sửa, hãy xem nội dung mặc định của đúng phiên bản Tomcat đang chạy và giữ lại các pattern cần thiết.
+Default values typically have a fairly long pattern list. If you override a list property, the new value may replace the default list rather than automatically appending to it. Before editing, inspect the default contents of the exact Tomcat version running and retain necessary patterns.
 
-Không thêm một thư viện vào danh sách bỏ qua chỉ vì muốn giảm thời gian startup. Nếu JAR chứa ServletContainerInitializer, web fragment hoặc TLD mà ứng dụng cần, bỏ qua nó có thể làm ứng dụng thiếu listener, cấu hình hoặc tag library. Sau khi điều chỉnh, cần kiểm thử cả thời gian khởi động và hành vi thực tế của ứng dụng.
+Do not add a library to the skip list solely to reduce startup time. If the JAR contains a `ServletContainerInitializer`, web fragment, or TLD needed by the application, skipping it can leave the application missing listeners, configuration, or tag libraries. After adjusting, test both startup time and actual application behavior.
 
-## 6. Thuộc tính bảo vệ package và tính tương thích
+## 6. Package Protection and Compatibility Properties
 
-Một số bản catalina.properties có các thuộc tính như package.access và package.definition. Chúng liên quan đến việc giới hạn truy cập hoặc định nghĩa một số package trong mô hình bảo mật Java cũ có Security Manager.
+Some `catalina.properties` files contain properties such as `package.access` and `package.definition`. They relate to restricting access to or definition of certain packages under the legacy Java Security Manager security model.
 
-Security Manager đã bị deprecate và bị vô hiệu hóa trong các phiên bản Java mới. Vì vậy, không nên dựa vào các thuộc tính legacy này như ranh giới bảo mật chính cho hệ thống hiện đại. Hãy bảo vệ Tomcat bằng quyền hệ điều hành tối thiểu, giới hạn cổng quản trị, cấu hình mạng, cập nhật bản vá, quản lý secret và phân quyền database.
+Security Manager has been deprecated and disabled in modern Java versions. Therefore, do not rely on these legacy properties as the primary security boundary for modern systems. Protect Tomcat with least-privilege OS permissions, restricted administrative ports, network configuration, patch updates, secret management, and database authorization.
 
-Nếu vận hành một hệ thống cũ còn phụ thuộc Security Manager, phải kiểm tra chính xác phiên bản Java/Tomcat và chính sách bảo mật tương ứng trước khi thay đổi các thuộc tính package. Không sao chép một danh sách package từ phiên bản khác mà không hiểu tác dụng.
+If operating a legacy system that still depends on Security Manager, check the exact Java/Tomcat version and corresponding security policy before modifying package properties. Do not copy a package list from another version without understanding its effect.
 
-## 7. Java system properties và property replacement
+## 7. Java System Properties and Property Replacement
 
-Java system property là cặp tên/giá trị nằm trong JVM, có thể được truyền khi khởi chạy bằng đối số -D:
+A Java system property is a key/value pair inside the JVM, which can be passed at startup using the `-D` flag:
 
 ~~~text
 -Dtomcat.http.port=8080
 -Dapp.profile=production
 ~~~
 
-Trong mã Java, ứng dụng có thể đọc system property bằng System.getProperty. Biến môi trường là một namespace khác và được đọc bằng System.getenv; hai loại giá trị này không tự động trở thành một.
+In Java code, an application can read a system property via `System.getProperty`. Environment variables belong to a different namespace and are read via `System.getenv`; the two types of values do not automatically become one another.
 
-Tomcat hỗ trợ thay thế placeholder trong những phần cấu hình có bật property replacement. Cú pháp thường dùng là:
+Tomcat supports placeholder replacement in configuration sections where property replacement is enabled. The typical syntax is:
 
 ~~~xml
 <Connector
@@ -180,9 +180,9 @@ Tomcat hỗ trợ thay thế placeholder trong những phần cấu hình có b�
     protocol="org.apache.coyote.http11.Http11NioProtocol" />
 ~~~
 
-Ở ví dụ này, tomcat.http.port phải được cung cấp từ một property source mà Tomcat đang sử dụng, chẳng hạn system property được truyền qua -D. Nếu property không được phân giải, Tomcat có thể không khởi động được hoặc cấu hình không đạt giá trị mong muốn.
+In this example, `tomcat.http.port` must be supplied by a property source used by Tomcat, such as a system property passed via `-D`. If the property is not resolved, Tomcat may fail to start or the configuration may not achieve the desired value.
 
-Để truyền system property từ script khởi động, có thể dùng CATALINA_OPTS trong setenv.sh trên Linux hoặc setenv.bat trên Windows:
+To pass system properties from startup scripts, you can use `CATALINA_OPTS` in `setenv.sh` on Linux or `setenv.bat` on Windows:
 
 ~~~sh
 CATALINA_OPTS="$CATALINA_OPTS -Dtomcat.http.port=8080 -Dapp.profile=production"
@@ -192,69 +192,69 @@ CATALINA_OPTS="$CATALINA_OPTS -Dtomcat.http.port=8080 -Dapp.profile=production"
 set "CATALINA_OPTS=%CATALINA_OPTS% -Dtomcat.http.port=8080 -Dapp.profile=production"
 ~~~
 
-Nếu Tomcat chạy như Windows service hoặc systemd service, các tùy chọn JVM có thể được cấu hình trực tiếp trong service definition/wrapper thay vì script setenv. Cần xác minh tiến trình service thực sự nhận được các đối số -D.
+If Tomcat runs as a Windows service or systemd service, JVM options may be configured directly in the service definition/wrapper instead of the `setenv` script. Verify that the service process actually receives the `-D` arguments.
 
-### 7.1. catalina.properties và system property khác nhau thế nào?
+### 7.1. How Do catalina.properties and System Properties Differ?
 
-| Tiêu chí | catalina.properties | Java system property |
+| Criterion | catalina.properties | Java system property |
 |---|---|---|
-| Nguồn | File cấu hình của Tomcat | JVM command line, API System.setProperty hoặc cơ chế khởi chạy |
-| Cách khai báo | key=value | -Dkey=value |
-| Người sử dụng | Bootstrap, Catalina hoặc thành phần Tomcat có đọc thuộc tính đó | Mã Java và thành phần đọc System.getProperty/property source |
-| Vòng đời | Thường được đọc khi khởi động Tomcat | Có mặt trong JVM từ lúc khởi chạy hoặc được thay đổi trong tiến trình |
-| Phạm vi | Cấu hình Tomcat instance | Toàn bộ tiến trình JVM |
+| Source | Tomcat configuration file | JVM command line, `System.setProperty` API, or launch mechanism |
+| Declaration syntax | `key=value` | `-Dkey=value` |
+| Consumer | Bootstrap, Catalina, or Tomcat components that read that property | Java code and components reading `System.getProperty`/property sources |
+| Lifecycle | Typically read at Tomcat startup | Present in the JVM from launch or modified inside the process |
+| Scope | Tomcat instance configuration | Entire JVM process |
 
-Tên thuộc tính tự nó không làm phát sinh chức năng. Ví dụ, đặt app.profile=production trong catalina.properties hoặc truyền -Dapp.profile=production không khiến Tomcat tự chuyển sang chế độ production. Chỉ thành phần được viết để đọc tên đó mới sử dụng giá trị.
+A property name alone does not create functionality. For example, setting `app.profile=production` in `catalina.properties` or passing `-Dapp.profile=production` does not make Tomcat automatically switch to a production mode. Only a component written to read that name will use the value.
 
-Không nên định nghĩa cùng một khóa ở nhiều nguồn nếu không cần thiết. Khi bắt buộc phải làm vậy, hãy xác minh thứ tự ưu tiên của các property source trong phiên bản Tomcat đang dùng và kiểm tra giá trị thực tế trong tiến trình.
+Do not define the same key in multiple sources unnecessarily. When forced to do so, verify the precedence order of property sources in the running Tomcat version and check the actual value inside the process.
 
-### 7.2. Placeholder không phải biến môi trường tự động
+### 7.2. Placeholders Are Not Automatic Environment Variables
 
-Một placeholder như ${tomcat.http.port} được phân giải qua các property source mà cấu hình Tomcat cho phép. Không nên mặc định rằng mọi tên biến môi trường đều có thể dùng trực tiếp dưới dạng ${TEN_BIEN}. Nếu muốn lấy giá trị từ môi trường, cần dùng cơ chế property source được hỗ trợ và cấu hình rõ ràng, hoặc chuyển giá trị thành system property trong bước khởi chạy.
+A placeholder like `${tomcat.http.port}` is resolved through the property sources permitted by Tomcat configuration. Do not assume any environment variable name can be used directly as `${VAR_NAME}`. If you want to obtain values from the environment, use a supported and explicitly configured property source mechanism, or convert the value into a system property during the launch step.
 
-## 8. Thuộc tính của Catalina Container
+## 8. Catalina Container Attributes
 
-Trong Tomcat, từ Container chỉ các thành phần quản lý request theo cây Catalina. Các cấp thường gặp là Engine, Host, Context và Wrapper. Thuộc tính cấp Container là thuộc tính cấu hình trực tiếp trên một thành phần trong cây đó, thường được khai báo dưới dạng attribute trong server.xml hoặc file Context.
+In Tomcat, the word Container refers to components that manage requests along the Catalina tree. Common levels are Engine, Host, Context, and Wrapper. A Container-level attribute is a setting configured directly on a component in that tree, typically declared as an XML attribute in `server.xml` or a Context file.
 
-Thuộc tính Container điều khiển cách thành phần hoạt động. Nó không đồng nghĩa với một Java system property và cũng không nhất thiết được khai báo trong catalina.properties.
+Container attributes control how the component behaves. They are not synonymous with a Java system property, nor are they necessarily declared in `catalina.properties`.
 
 ### 8.1. Engine
 
-Engine là Container nhận request từ Service và chọn Host phù hợp. Một số thuộc tính quan trọng:
+Engine is the Container that receives requests from a Service and selects the appropriate Host. Important attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| name | Tên Engine trong cấu hình Tomcat |
-| defaultHost | Host mặc định khi request không khớp một Host được khai báo |
-| backgroundProcessorDelay | Điều khiển chu kỳ xử lý tác vụ nền của Container |
+| name | Engine name in Tomcat configuration |
+| defaultHost | Default Host when a request does not match a declared Host |
+| backgroundProcessorDelay | Controls the interval for Container background task processing |
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Engine
     name="Catalina"
     defaultHost="localhost"
     backgroundProcessorDelay="10">
-    <!-- Các Host được khai báo bên trong Engine -->
+    <!-- Hosts are declared inside the Engine -->
 </Engine>
 ~~~
 
-Giá trị backgroundProcessorDelay cần được lựa chọn theo phiên bản và nhu cầu vận hành. Tác vụ nền có thể liên quan đến việc kiểm tra session hết hạn và các công việc định kỳ của Container. Không nên đặt chu kỳ quá ngắn mà chưa đánh giá tải phát sinh.
+The `backgroundProcessorDelay` value should be chosen based on the version and operational needs. Background tasks can involve checking expired sessions and periodic Container tasks. Do not set an overly short interval without evaluating the resulting load.
 
 ### 8.2. Host
 
-Host đại diện cho một virtual host, thường tương ứng với tên miền. Các thuộc tính thường gặp:
+Host represents a virtual host, usually corresponding to a domain name. Common attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| name | Tên Host, thường là DNS name |
-| appBase | Thư mục chứa ứng dụng được Host quản lý |
-| unpackWARs | Có giải nén WAR thành thư mục ứng dụng hay không |
-| autoDeploy | Có theo dõi và triển khai thay đổi ứng dụng khi Tomcat đang chạy hay không |
-| deployOnStartup | Có triển khai ứng dụng trong quá trình khởi động hay không |
-| backgroundProcessorDelay | Chu kỳ tác vụ nền ở cấp Host nếu được cấu hình riêng |
+| name | Host name, usually a DNS name |
+| appBase | Directory containing applications managed by the Host |
+| unpackWARs | Whether to unpack WAR files into application directories |
+| autoDeploy | Whether to watch and deploy application changes while Tomcat is running |
+| deployOnStartup | Whether to deploy applications during startup |
+| backgroundProcessorDelay | Host-level background task interval if configured separately |
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Host
@@ -263,40 +263,40 @@ Ví dụ:
     unpackWARs="true"
     autoDeploy="false"
     deployOnStartup="true">
-    <!-- Context và Valve của Host -->
+    <!-- Contexts and Host Valves -->
 </Host>
 ~~~
 
-Trong ví dụ này, WAR trong appBase được giải nén khi triển khai. Ứng dụng được triển khai lúc Tomcat khởi động, nhưng Host không theo dõi thay đổi để tự triển khai trong lúc đang chạy. Đây là một lựa chọn vận hành có thể giảm nguy cơ file WAR bị thay thế ngoài quy trình phát hành; cần có quy trình deploy/restart phù hợp.
+In this example, WARs in `appBase` are unpacked upon deployment. Applications are deployed when Tomcat starts, but the Host does not watch for changes to deploy automatically while running. This is an operational choice that can reduce the risk of WAR files being replaced outside the release process; an appropriate deploy/restart workflow is needed.
 
 ### 8.3. Context
 
-Context đại diện cho một web application. Thuộc tính Context thường điều khiển cách ứng dụng được nạp và cách container quản lý nó.
+Context represents a web application. Context attributes typically control how the application is loaded and how the container manages it.
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| path | Context path dùng để truy cập ứng dụng; trong nhiều cách deploy, giá trị được suy ra từ tên ứng dụng hoặc file Context |
-| docBase | Vị trí thư mục ứng dụng hoặc WAR |
-| reloadable | Có theo dõi thay đổi class/resource để tự reload ứng dụng hay không |
-| backgroundProcessorDelay | Chu kỳ xử lý tác vụ nền riêng của Context nếu cấu hình |
+| path | Context path used to access the application; in many deployment methods, derived from the application or Context filename |
+| docBase | Location of the application directory or WAR |
+| reloadable | Whether to watch class/resource changes to automatically reload the application |
+| backgroundProcessorDelay | Context-specific background task interval if configured |
 
-Ví dụ cấu hình Context trong file riêng:
+Example Context configuration in a separate file:
 
 ~~~xml
 <Context reloadable="false">
-    <!-- Resource và cấu hình riêng của ứng dụng -->
+    <!-- Application-specific resources and configuration -->
 </Context>
 ~~~
 
-Trong production, reloadable thường được giữ false và ứng dụng được triển khai lại theo quy trình phát hành có kiểm soát. Bật reloadable trong môi trường phát triển có thể thuận tiện, nhưng việc theo dõi file và reload tự động tạo thêm chi phí và có thể làm phát sinh hành vi khó dự đoán nếu file được cập nhật giữa lúc đang phục vụ request.
+In production, `reloadable` is typically kept `false` and applications are redeployed through a controlled release process. Enabling `reloadable` in development can be convenient, but file watching and automatic reloading add overhead and can cause unpredictable behavior if files are updated while serving requests.
 
-Tomcat thường khuyến nghị đặt cấu hình Context trong file riêng dưới conf/Catalina/localhost hoặc trong META-INF/context.xml tùy mô hình triển khai. Việc đặt Context trực tiếp trong server.xml có thể buộc phải restart server khi cần reload cấu hình, vì server.xml được đọc ở cấp khởi động.
+Tomcat generally recommends placing Context configuration in separate files under `conf/Catalina/localhost` or in `META-INF/context.xml` depending on the deployment model. Placing Context directly inside `server.xml` can force a server restart when configuration reloads are needed, since `server.xml` is read at startup.
 
-### 8.4. Wrapper và cấu hình Servlet
+### 8.4. Wrapper and Servlet Configuration
 
-Wrapper là Container đại diện cho một Servlet cụ thể bên trong Context. Thông thường, người vận hành không khai báo Wrapper trực tiếp trong server.xml. Wrapper được tạo từ Servlet mapping và cấu hình Servlet của web application.
+Wrapper is the Container representing a specific Servlet inside a Context. Typically, operators do not declare Wrappers directly in `server.xml`. Wrappers are created from Servlet mappings and the web application's Servlet configuration.
 
-Các thuộc tính của Servlet thường được khai báo qua annotation hoặc web.xml, ví dụ:
+Servlet attributes are usually declared via annotations or `web.xml`, for example:
 
 ~~~xml
 <servlet>
@@ -307,23 +307,23 @@ Các thuộc tính của Servlet thường được khai báo qua annotation ho�
 </servlet>
 ~~~
 
-load-on-startup yêu cầu container khởi tạo Servlet khi ứng dụng khởi động theo thứ tự ưu tiên được khai báo. async-supported cho biết Servlet hỗ trợ xử lý bất đồng bộ theo Servlet API. Đây là cấu hình ở tầng web application/Servlet, dù Catalina quản lý Wrapper tương ứng.
+`load-on-startup` instructs the container to initialize the Servlet when the application starts in the declared priority order. `async-supported` indicates that the Servlet supports asynchronous processing per the Servlet API. This is configuration at the web application/Servlet layer, even though Catalina manages the corresponding Wrapper.
 
-## 9. Phân biệt các loại thuộc tính bằng ví dụ
+## 9. Distinguishing Property Types by Example
 
-| Giá trị | Nơi khai báo | Thành phần đọc hoặc áp dụng |
+| Value | Where declared | Component that reads or applies it |
 |---|---|---|
-| common.loader | catalina.properties | Common ClassLoader của Tomcat |
-| jarsToSkip | catalina.properties | Cơ chế quét JAR của Tomcat |
-| tomcat.http.port qua -D | JVM options | Property source và cấu hình có placeholder tương ứng |
-| CATALINA_BASE | Biến môi trường hoặc cấu hình service | Script/bootstrap xác định instance |
-| defaultHost | Thuộc tính Engine trong server.xml | Catalina Engine |
-| autoDeploy | Thuộc tính Host trong server.xml | Catalina Host/deployer |
-| reloadable | Thuộc tính Context | Context quản lý ứng dụng |
-| load-on-startup | web.xml hoặc annotation | Servlet container khi tạo Wrapper/Servlet |
-| Resource name | Context hoặc GlobalNamingResources | JNDI naming và ứng dụng tra cứu |
+| common.loader | catalina.properties | Tomcat's Common ClassLoader |
+| jarsToSkip | catalina.properties | Tomcat's JAR scanning mechanism |
+| tomcat.http.port via -D | JVM options | Property source and configurations with corresponding placeholders |
+| CATALINA_BASE | Environment variable or service config | Scripts/bootstrap identifying the instance |
+| defaultHost | Engine attribute in server.xml | Catalina Engine |
+| autoDeploy | Host attribute in server.xml | Catalina Host/deployer |
+| reloadable | Context attribute | Context managing the application |
+| load-on-startup | web.xml or annotation | Servlet container when creating Wrapper/Servlet |
+| Resource name | Context or GlobalNamingResources | JNDI naming and application lookups |
 
-Một ví dụ dễ nhầm là JNDI Resource. Khai báo Resource trong Context không tạo ra Java system property. Ứng dụng tra cứu nó qua JNDI, ví dụ java:comp/env/jdbc/OrdersDB. Trong khi đó, mã Java đọc system property qua System.getProperty("app.profile"). Hai cơ chế phục vụ mục đích khác nhau.
+An easily confused example is a JNDI Resource. Declaring a Resource in Context does not create a Java system property. The application looks it up via JNDI, such as `java:comp/env/jdbc/OrdersDB`. Meanwhile, Java code reads a system property via `System.getProperty("app.profile")`. The two mechanisms serve different purposes.
 
 ~~~xml
 <Context>
@@ -340,53 +340,53 @@ Một ví dụ dễ nhầm là JNDI Resource. Khai báo Resource trong Context k
 </Context>
 ~~~
 
-Đây là ví dụ minh họa về Resource; driver và thuộc tính pool phụ thuộc thư viện DataSource được cấu hình. Trong hệ thống thực tế, mật khẩu phải lấy từ secret/configuration management phù hợp, không lưu giá trị mẫu trong repository.
+This is an illustrative Resource example; the driver and pool attributes depend on the configured DataSource library. In real systems, passwords must come from appropriate secret/configuration management, not stored as sample values in the repository.
 
-## 10. Quy trình thay đổi catalina.properties và thuộc tính Container
+## 10. Workflow for Modifying catalina.properties and Container Attributes
 
-Khi thay đổi cấu hình, hãy thực hiện theo trình tự:
+When modifying configuration, follow this sequence:
 
-1. Xác định instance Tomcat và CATALINA_BASE đang chạy. Nhiều instance có thể dùng chung CATALINA_HOME nhưng có cấu hình riêng.
-2. Xác định chính xác thuộc tính thuộc catalina.properties, JVM, server.xml, Host, Context hay web application.
-3. Đọc giá trị hiện tại và hiểu giá trị mặc định trước khi sửa.
-4. Ghi lại thay đổi, lý do, phạm vi ảnh hưởng và cách rollback.
-5. Kiểm tra cú pháp properties/XML và đường dẫn JAR/resource.
-6. Với thuộc tính cần đọc khi khởi động, restart instance theo quy trình triển khai.
-7. Kiểm tra log khởi động, trạng thái ứng dụng, classloader và request thực tế.
-8. So sánh metric trước/sau thay đổi, đặc biệt thời gian startup, lỗi request, heap, thread và connection pool.
+1. Identify the running Tomcat instance and `CATALINA_BASE`. Multiple instances may share `CATALINA_HOME` while having separate configurations.
+2. Identify accurately whether the setting belongs to `catalina.properties`, the JVM, `server.xml`, Host, Context, or the web application.
+3. Read the current value and understand the default value before editing.
+4. Document the change, reason, impact scope, and rollback plan.
+5. Check properties/XML syntax and JAR/resource paths.
+6. For properties read at startup, restart the instance following the deployment procedure.
+7. Check startup logs, application status, classloaders, and actual requests.
+8. Compare metrics before and after the change, especially startup time, request errors, heap, threads, and connection pools.
 
-Không sửa nhiều nhóm thuộc tính cùng lúc nếu chưa có baseline. Khi hệ thống lỗi sau một lần thay đổi, cần biết rõ thay đổi nào có thể gây ra lỗi.
+Do not edit multiple property groups simultaneously without a baseline. When the system fails after a change, you need to know clearly which change could have caused the failure.
 
-## 11. Sự cố thường gặp
+## 11. Common Issues
 
-| Triệu chứng | Nguyên nhân có thể có | Hướng kiểm tra |
+| Symptom | Possible cause | Inspection direction |
 |---|---|---|
-| Tomcat không khởi động sau khi sửa catalina.properties | Sai cú pháp, dấu phân cách hoặc placeholder không phân giải | Đọc log startup, kiểm tra đúng CATALINA_BASE và từng dòng vừa sửa |
-| ClassNotFoundException | JAR không nằm trong repository của classloader dự kiến | Kiểm tra common/shared/webapp loader và vị trí JAR |
-| NoSuchMethodError sau khi thêm JAR dùng chung | Phiên bản thư viện xung đột với WAR hoặc ứng dụng khác | Kiểm tra dependency trùng và classloader đã nạp class nào |
-| Một ứng dụng chạy, ứng dụng khác lỗi sau khi nâng JAR trong lib | Thay đổi thư viện common/shared ảnh hưởng nhiều ứng dụng | Rollback JAR, xác định dependency của từng WAR và quản lý phiên bản chung |
-| Ứng dụng thiếu listener hoặc taglib sau khi tối ưu scan | JAR cần thiết bị đưa vào danh sách bỏ qua | Kiểm tra jarsToSkip/jarsToScan và log quét JAR |
-| Connector không dùng port mong muốn | Placeholder không được phân giải hoặc system property không được truyền vào service | Kiểm tra JVM command line, property source và log cấu hình |
-| Ứng dụng tự reload ngoài dự kiến | reloadable bật hoặc Host autoDeploy theo dõi thay đổi | Kiểm tra thuộc tính Context/Host và quy trình ghi file deploy |
-| Ứng dụng không tự deploy khi cập nhật WAR | autoDeploy/deployOnStartup và quy trình restart không khớp mong đợi | Kiểm tra thuộc tính Host và log deploy |
-| Sửa file nhưng hành vi không đổi | Sửa nhầm CATALINA_HOME thay vì CATALINA_BASE, hoặc chưa restart | Xác minh đường dẫn instance đang chạy và thời điểm khởi động |
+| Tomcat fails to start after editing catalina.properties | Syntax error, delimiter error, or unresolved placeholder | Read startup logs, verify the right `CATALINA_BASE`, and check each edited line |
+| ClassNotFoundException | JAR is not in the expected classloader repository | Check common/shared/webapp loaders and JAR location |
+| NoSuchMethodError after adding shared JAR | Library version conflicts with a WAR or another application | Check duplicate dependencies and which classloader loaded which class |
+| One application works, another fails after upgrading JAR in lib | Changing common/shared libraries affects multiple applications | Roll back the JAR, identify each WAR's dependencies, and manage shared versions |
+| Application missing listener or taglib after optimizing scan | Necessary JAR was added to the skip list | Check `jarsToSkip`/`jarsToScan` and JAR scan logs |
+| Connector does not use expected port | Placeholder unresolved or system property not passed to service | Check JVM command line, property sources, and configuration logs |
+| Application reloads unexpectedly | `reloadable` enabled or Host `autoDeploy` watching changes | Check Context/Host attributes and deploy file-writing workflow |
+| Application does not auto-deploy when updating WAR | `autoDeploy`/`deployOnStartup` and restart process mismatch expectations | Check Host attributes and deployment logs |
+| File edited but behavior unchanged | Edited `CATALINA_HOME` instead of `CATALINA_BASE`, or not restarted yet | Verify the running instance path and startup timestamp |
 
-## 12. Checklist cấu hình production
+## 12. Production Configuration Checklist
 
-- Xác định rõ CATALINA_HOME và CATALINA_BASE cho từng instance.
-- Giữ catalina.properties theo phiên bản Tomcat; khi nâng cấp, đối chiếu file mặc định mới và các tùy chỉnh đang dùng.
-- Chỉ thêm JAR vào common.loader hoặc shared.loader khi có yêu cầu dùng chung đã được đánh giá.
-- Đặt dependency riêng trong WEB-INF/lib để giảm xung đột giữa các ứng dụng.
-- Không bỏ qua JAR khỏi quá trình scan nếu chưa xác định các metadata mà ứng dụng cần.
-- Dùng system properties cho giá trị JVM/application cần truyền khi khởi chạy và kiểm soát nguồn property replacement.
-- Đặt thuộc tính Engine, Host và Context đúng phạm vi; tránh dùng cấu hình toàn cục cho một ứng dụng riêng.
-- Giữ reloadable và autoDeploy phù hợp với quy trình phát hành production.
-- Không lưu secret trong file cấu hình được commit vào repository.
-- Lưu bản sao cấu hình, ghi nhận thay đổi và có phương án rollback.
-- Kiểm tra log startup, ứng dụng, classloader, JNDI và request sau mỗi lần thay đổi.
+- Clearly identify `CATALINA_HOME` and `CATALINA_BASE` for each instance.
+- Keep `catalina.properties` aligned with the Tomcat version; when upgrading, compare the new default file against existing customizations.
+- Only add JARs to `common.loader` or `shared.loader` when there is an evaluated sharing requirement.
+- Place application-specific dependencies in `WEB-INF/lib` to reduce cross-application conflicts.
+- Do not skip JARs from scanning without verifying which metadata the applications require.
+- Use system properties for JVM/application values passed at startup and control property replacement sources.
+- Place Engine, Host, and Context attributes at the right scope; avoid using global settings for a single application.
+- Keep `reloadable` and `autoDeploy` aligned with the production release process.
+- Do not store secrets in configuration files committed to the repository.
+- Save configuration backups, document changes, and maintain a rollback plan.
+- Check startup, application, classloader, JNDI, and request logs after every change.
 
-## 13. Kết luận
+## 13. Conclusion
 
-catalina.properties điều khiển một số thuộc tính nền tảng mà Tomcat sử dụng, đặc biệt là repository classloader và quy tắc quét JAR. Java system properties và biến môi trường cung cấp giá trị cho tiến trình hoặc các property source; server.xml cùng cấu hình Context mô tả các Container và thuộc tính vận hành của chúng. Cấu hình Servlet trong web.xml hoặc annotation lại thuộc phạm vi web application.
+`catalina.properties` controls several foundational properties used by Tomcat, especially classloader repositories and JAR scanning rules. Java system properties and environment variables supply values to the process or property sources; `server.xml` and Context configuration describe Containers and their operational attributes. Servlet configuration in `web.xml` or annotations belongs to the web application scope.
 
-Muốn vận hành Tomcat ổn định, cần xác định đúng nguồn của mỗi thuộc tính và đúng cấp chịu trách nhiệm áp dụng nó. Thay đổi classloader có thể ảnh hưởng nhiều ứng dụng; thay đổi Host có thể ảnh hưởng nhiều Context; thay đổi Context thường chỉ tác động một ứng dụng. Hiểu rõ các ranh giới này giúp giảm xung đột thư viện, tránh cấu hình không có hiệu lực và làm cho việc triển khai, nâng cấp, rollback có thể kiểm soát.
+To operate Tomcat reliably, identify the exact source of each setting and the exact layer responsible for applying it. Classloader changes can affect multiple applications; Host changes can affect multiple Contexts; Context changes usually impact only one application. Understanding these boundaries helps reduce library conflicts, avoid ineffective settings, and keep deployments, upgrades, and rollbacks controllable.

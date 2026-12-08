@@ -1,8 +1,8 @@
-# Continuation frame và thông điệp bị chia nhỏ
+# Continuation Frames and Fragmented Messages
 
-## 1. Bối cảnh: một WebSocket message không nhất thiết nằm trong một frame
+## 1. Context: A WebSocket Message Does Not Necessarily Fit in One Frame
 
-Một ứng dụng chat, truyền sự kiện hoặc cập nhật realtime dùng WebSocket qua Netty. Client gửi một thông điệp văn bản lớn; server có thể nhận nhiều WebSocket data frames liên tiếp trước khi toàn bộ thông điệp hoàn thành:
+A chat, event-streaming, or real-time update application uses WebSocket over Netty. The client sends a large text message; the server may receive multiple consecutive WebSocket data frames before the entire message is complete:
 
 ```text
 Client → Server:
@@ -11,42 +11,42 @@ Client → Server:
   PING          FIN=1  payload="hb"
   CONTINUATION  FIN=1  payload="Netty!"
 
-Thông điệp văn bản cuối cùng:
+Final text message:
   "Xin chào, hệ thống Netty!"
 ```
 
-Một lỗi phổ biến là coi **mỗi frame** là một thông điệp nghiệp vụ hoàn chỉnh. Khi đó server có thể gửi riêng ba đoạn vào business handler, parse JSON chưa hoàn chỉnh hoặc kết luận nhầm rằng dữ liệu của client bị lỗi. Một lỗi khác là chờ tất cả mảnh nhưng **không xử lý PING**, khiến kết nối bị đánh giá là mất phản hồi dù dữ liệu vẫn đang được truyền.
+A common mistake is treating **each frame** as a complete business message. In that case, the server might pass three separate pieces into the business handler, parse incomplete JSON, or mistakenly conclude the client sent malformed data. Another mistake is waiting for all fragments while **ignoring PING**, causing the connection to be judged unresponsive even while data is actively flowing.
 
-Bài **“Continuation frame và thông điệp bị chia nhỏ”** thuộc chương **WebSocket** của mô-đun **RUNTIME_NETWORK_ENGINE_NETTY**, hướng đến client/server mạng bất đồng bộ với Netty, EventLoop, Channel, pipeline handler, codec và transport TCP/UDP; đồng thời rèn quản lý ByteBuf, reference counting, backpressure, TLS, EmbeddedChannel và tránh chặn EventLoop.
+The lesson **"Continuation Frames and Fragmented Messages"** belongs to the **WebSocket** chapter of the **`RUNTIME_NETWORK_ENGINE_NETTY`** module, focusing on asynchronous network clients/servers with Netty, `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP transports, while practicing `ByteBuf` management, reference counting, backpressure, TLS, `EmbeddedChannel`, and avoiding blocking the `EventLoop`.
 
-**Kết quả học tập:** hiểu FIN và opcode=0, phân biệt frame/message/transport segmentation, xử lý control frames xen giữa, giải mã UTF-8 xuyên mảnh, chọn `WebSocketFrameAggregator` hoặc streaming handler, bảo vệ bộ nhớ và kiểm thử đúng lifecycle.
+**Learning Outcomes:** Understand `FIN` and `opcode=0`, distinguish frame/message/transport segmentation, handle interleaved control frames, decode UTF-8 across fragments, choose between `WebSocketFrameAggregator` and a streaming handler, protect memory, and test the lifecycle properly.
 
-## 2. Ba ranh giới phải phân biệt
+## 2. Three Boundaries You Must Distinguish
 
-| Ranh giới | Đơn vị | Ai xác định? | Ý nghĩa |
+| Boundary | Unit | Who defines it? | Meaning |
 | --- | --- | --- | --- |
-| TCP segment / socket read | Một phần byte stream | TCP, OS, network | Không có ranh giới WebSocket message |
-| WebSocket frame | FIN, opcode, payload length, masking... | WebSocket framing codec | Một frame dữ liệu hoặc điều khiển |
-| WebSocket message | Text/binary message, có thể nhiều frames | WebSocket protocol | Đơn vị nội dung mà nghiệp vụ muốn xử lý |
+| TCP segment / socket read | Portion of byte stream | TCP, OS, network | Has no WebSocket message boundaries |
+| WebSocket frame | FIN, opcode, payload length, masking... | WebSocket framing codec | A single data or control frame |
+| WebSocket message | Text/binary message, possibly multiple frames | WebSocket protocol | The unit of content business logic wants to process |
 
-Một WebSocket frame có thể bị chia qua nhiều TCP reads; ngược lại nhiều WebSocket frames có thể đến trong cùng một TCP read. Netty WebSocket frame decoder sẽ xử lý byte framing này trước khi business handler nhận được các `WebSocketFrame` objects.
+A single WebSocket frame can be split across multiple TCP reads; conversely, multiple WebSocket frames can arrive in the same TCP read. Netty's WebSocket frame decoder handles this byte framing before the business handler receives `WebSocketFrame` objects.
 
-**Không suy từ số lần `channelRead` về số frames hoặc số messages.** Ví dụ một message duy nhất có thể trải qua nhiều frames và hàng chục TCP reads.
+**Do not infer the number of frames or messages from the number of `channelRead` calls.** For instance, a single message can span multiple frames and dozens of TCP reads.
 
-### 2.1. WebSocket message có hai kiểu dữ liệu chính
+### 2.1. Two Main WebSocket Message Data Types
 
-- **Text message:** nội dung là UTF-8 hợp lệ theo toàn bộ message.
-- **Binary message:** nội dung là dãy byte bất kỳ do ứng dụng quy định.
+- **Text message:** content is valid UTF-8 across the entire message.
+- **Binary message:** content is an arbitrary byte sequence defined by the application.
 
-WebSocket không tự định nghĩa JSON, Protobuf, text command hay schema nghiệp vụ. Message kiểu text có thể chứa JSON, nhưng parse JSON chỉ nên diễn ra khi message đủ hoặc khi parser incremental thật sự hiểu dữ liệu từng chunk.
+WebSocket itself does not define JSON, Protobuf, text commands, or business schemas. A text message may contain JSON, but JSON parsing should happen only once the message is complete or when a true incremental parser understands chunked input.
 
-### 2.2. Data frame và control frame
+### 2.2. Data Frames and Control Frames
 
-Data frames dùng opcode `0x1` (text) hoặc `0x2` (binary) cho frame đầu tiên, tiếp theo có thể là continuation frames opcode `0x0`. Control frames dùng opcode `0x8` (close), `0x9` (ping) và `0xA` (pong); chúng có quy tắc khác với data fragments.
+Data frames use opcode `0x1` (text) or `0x2` (binary) for the opening frame, optionally followed by continuation frames with opcode `0x0`. Control frames use opcodes `0x8` (close), `0x9` (ping), and `0xA` (pong); they follow different rules from data fragments.
 
-## 3. RFC 6455: FIN, opcode và payload length
+## 3. RFC 6455: FIN, Opcode, and Payload Length
 
-WebSocket frame header chứa các trường quan trọng:
+A WebSocket frame header contains these key fields:
 
 ```text
 Byte 0:
@@ -54,38 +54,38 @@ Byte 0:
 
 Byte 1:
   MASK (1 bit) | payload length (7 bits)
-                  126 → thêm 16-bit length
-                  127 → thêm 64-bit length theo giới hạn RFC
+                  126 → extra 16-bit length
+                  127 → extra 64-bit length per RFC limits
 
 Optional:
-  masking key 4 B (khi MASK=1)
+  4 B masking key (when MASK=1)
   payload bytes
 ```
 
-| Trường | Vai trò | Quy tắc cần nhớ |
+| Field | Role | Rules to remember |
 | --- | --- | --- |
-| `FIN` | Frame này kết thúc message hiện tại hay chưa | `FIN=1` ở frame cuối của một message |
-| `opcode` | Loại frame | Text=1, Binary=2, Continuation=0, Close=8, Ping=9, Pong=10 |
-| `RSV1/2/3` | Extension bits | Bằng 0 nếu không có extension được thương lượng |
-| `MASK` | Client-to-server masking | Client phải mask frames gửi tới server; server không mask frames gửi xuống client |
-| Payload length | Số byte payload trong **frame này** | Không tự biểu diễn tổng message length |
-| Masking key | 4-byte XOR mask | Chống một lớp vấn đề với intermediaries, **không phải encryption** |
+| `FIN` | Whether this frame ends the current message | `FIN=1` on the final frame of a message |
+| `opcode` | Frame type | Text=1, Binary=2, Continuation=0, Close=8, Ping=9, Pong=10 |
+| `RSV1/2/3` | Extension bits | Equal to 0 unless an extension is negotiated |
+| `MASK` | Client-to-server masking | Client must mask frames sent to server; server does not mask frames sent to client |
+| Payload length | Number of payload bytes in **this frame** | Does not represent total message length by itself |
+| Masking key | 4-byte XOR mask | Mitigates a class of intermediary issues, **not encryption** |
 
-### 3.1. FIN không phải TCP FIN
+### 3.1. FIN Is Not TCP FIN
 
-`FIN` của WebSocket **không phải** TCP FIN. WebSocket FIN đánh dấu kết thúc **một message** ở cấp protocol; TCP FIN là tín hiệu kết thúc chiều truyền của TCP connection. Một WebSocket connection có thể gửi hàng nghìn messages với FIN=1 mà không đóng socket.
+WebSocket's `FIN` is **not** TCP FIN. WebSocket `FIN` marks the end of **one message** at the protocol layer; TCP FIN signals the end of a transmission direction on the TCP connection. A WebSocket connection can send thousands of messages with `FIN=1` without closing the socket.
 
-### 3.2. FIN=1 không đồng nghĩa connection close
+### 3.2. FIN=1 Does Not Mean Connection Close
 
-Một unfragmented text frame thường có `opcode=0x1, FIN=1`. Message hoàn thành, nhưng WebSocket connection vẫn tiếp tục dùng cho những messages khác.
+An unfragmented text frame typically has `opcode=0x1, FIN=1`. The message completes, while the WebSocket connection stays open for subsequent messages.
 
-### 3.3. Mã payload length không định nghĩa giới hạn an toàn
+### 3.3. Encoded Payload Length Does Not Define a Safe Limit
 
-RFC cho phép frame payload length lớn, nhưng ứng dụng phải áp đặt giới hạn frame và **giới hạn tổng message** theo tài nguyên. Không dùng lý do wire format có trường length lớn để cấp phát object hàng GB.
+The RFC permits huge frame payload lengths, but applications must enforce per-frame limits and **total message limits** based on available resources. Do not allocate multi-GB objects simply because the wire format has a wide length field.
 
-## 4. Quy tắc tạo fragmented message
+## 4. Rules for Forming a Fragmented Message
 
-Một fragmented message hợp lệ có cấu trúc:
+A valid fragmented message has the structure:
 
 ```text
 TEXT or BINARY frame: FIN=0
@@ -93,13 +93,13 @@ TEXT or BINARY frame: FIN=0
   → final CONTINUATION frame: FIN=1
 ```
 
-Message không chia mảnh:
+Unfragmented message:
 
 ```text
 TEXT or BINARY frame: FIN=1
 ```
 
-Ví dụ binary:
+Binary example:
 
 ```text
 BINARY       opcode=0x2 FIN=0  data: [01 02]
@@ -108,73 +108,73 @@ CONTINUATION opcode=0x0 FIN=1  data: [05]
 => Binary message bytes: 01 02 03 04 05
 ```
 
-Continuation frame **không có message type riêng**. Nó tiếp tục loại message do data frame đầu tiên xác định. Vì vậy cùng opcode=0x0 có thể tiếp tục text message hoặc binary message, nhưng không tạo message mới.
+A continuation frame **has no message type of its own**. It continues the message type established by the first data frame. Thus the same `opcode=0x0` can continue either a text message or a binary message, without starting a new message.
 
-### 4.1. Một mảnh đầu không có quyền kết thúc trước mảnh cuối
+### 4.1. An Opener Cannot Finish Before the Final Fragment
 
-Khi `TEXT FIN=0` hoặc `BINARY FIN=0` đã được nhận, message vẫn còn mở cho đến khi một continuation mang `FIN=1`, hoặc connection/stream bị đóng vì lỗi.
+Once `TEXT FIN=0` or `BINARY FIN=0` has been received, the message remains open until a continuation carrying `FIN=1` arrives, or the connection/stream is closed due to error.
 
-### 4.2. Continuation có payload rỗng
+### 4.2. Continuation with an Empty Payload
 
-Payload của continuation có thể rỗng nếu framing hợp lệ. Một final continuation rỗng vẫn có thể kết thúc message. Không tự giả định `readableBytes()==0` nghĩa là “không phải frame thật” hoặc “bỏ qua FIN”.
+A continuation payload can be empty if framing is valid. An empty final continuation can still terminate the message. Do not assume `readableBytes()==0` means "not a real frame" or "ignore FIN."
 
-### 4.3. Frame segmentation không tạo nhiều messages
+### 4.3. Frame Segmentation Does Not Create Multiple Messages
 
-Message semantics áp dụng trên **tổng** payload các data fragments theo đúng thứ tự; metadata do ứng dụng tự gắn bên trong payload cũng cần được parse theo message, không theo từng frame.
+Message semantics apply to the **combined** payload of the data fragments in order; application-level metadata embedded inside the payload must also be parsed per message, not per frame.
 
-## 5. State machine bên nhận
+## 5. Receiver State Machine
 
-Một parser/handler cần biết đang ở trạng thái nào:
+A parser/handler needs to know which state it is in:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Idle
-    Idle --> Idle: TEXT/BINARY FIN=1 (message hoàn chỉnh)
+    Idle --> Idle: TEXT/BINARY FIN=1 (complete message)
     Idle --> FragmentingText: TEXT FIN=0
     Idle --> FragmentingBinary: BINARY FIN=0
     FragmentingText --> FragmentingText: CONT FIN=0
     FragmentingText --> Idle: CONT FIN=1
     FragmentingBinary --> FragmentingBinary: CONT FIN=0
     FragmentingBinary --> Idle: CONT FIN=1
-    Idle --> ProtocolError: CONT bất ngờ
-    FragmentingText --> ProtocolError: TEXT/BINARY mới
-    FragmentingBinary --> ProtocolError: TEXT/BINARY mới
+    Idle --> ProtocolError: Unexpected CONT
+    FragmentingText --> ProtocolError: New TEXT/BINARY
+    FragmentingBinary --> ProtocolError: New TEXT/BINARY
     ProtocolError --> [*]
 ```
 
-Mô hình trên lược bỏ các control frames để dễ nhìn; PING/PONG/CLOSE có thể xuất hiện trong khi một fragmented message đang mở theo quy tắc RFC.
+The model above omits control frames for clarity; PING/PONG/CLOSE may appear while a fragmented message is open per RFC rules.
 
-**Chủ sở hữu state:** trong Netty, state phân mảnh nên thuộc một WebSocket Channel/connection riêng, không dùng một biến static chung cho nhiều clients. Nếu dùng `WebSocketFrameAggregator`, nó đã giữ state aggregation tương ứng với inbound stream.
+**State ownership:** In Netty, fragmentation state should belong to an individual WebSocket Channel/connection—never use a shared static variable across multiple clients. If using `WebSocketFrameAggregator`, it already maintains the aggregation state for the inbound stream.
 
-### 5.1. Không mở một data message mới trong khi message trước chưa kết thúc
+### 5.1. Do Not Open a New Data Message While the Previous One Is Unfinished
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ```text
 TEXT          FIN=0  "part one"
-BINARY        FIN=1  [01 02]     ← sai khi fragmented text chưa kết thúc
+BINARY        FIN=1  [01 02]     ← invalid while fragmented text is still open
 CONTINUATION  FIN=1  "part two"
 ```
 
-Với WebSocket protocol thông thường, các fragments của hai data messages **không được interleave**, trừ khi một extension cho phép interleaving và được thương lượng rõ. RFC 6455 không mặc định cho phép điều đó.
+Under standard WebSocket protocol, fragments of two data messages **must not interleave**, unless an explicitly negotiated extension permits interleaving. RFC 6455 does not allow it by default.
 
-### 5.2. Continuation đầu tiên không có opener
+### 5.2. Initial Continuation Without an Opener
 
-Ví dụ:
+Example:
 
 ```text
 CONTINUATION FIN=1  "hello"
 ```
 
-Nếu chưa có text/binary frame `FIN=0` trước đó, continuation này không hợp lệ. Handler hoặc WebSocket decoder phải đóng với protocol error phù hợp, không “đoán” thành text message.
+If there was no preceding text/binary frame with `FIN=0`, this continuation is invalid. The handler or WebSocket decoder must close with an appropriate protocol error rather than "guessing" it to be a text message.
 
-### 5.3. Đừng dựa vào số fragment để đo độ hoàn chỉnh
+### 5.3. Do Not Rely on Fragment Count to Measure Completeness
 
-Một message có thể có 2, 3, 100 fragments hoặc các continuation rỗng. Dấu kết thúc chuẩn là FIN trên mảnh cuối, không phải số fragment cố định trừ khi ứng dụng tự định nghĩa envelope khác.
+A message can have 2, 3, 100 fragments, or empty continuations. The standard completion marker is `FIN` on the last fragment, not a fixed fragment count unless the application defines a separate envelope.
 
-## 6. Control frames có thể xen giữa data fragments
+## 6. Control Frames Can Interleave Between Data Fragments
 
-RFC 6455 cho phép các control frames xuất hiện giữa các frames của một fragmented message:
+RFC 6455 allows control frames to appear between frames of a fragmented message:
 
 ```mermaid
 sequenceDiagram
@@ -185,61 +185,61 @@ sequenceDiagram
     C->>S: PING FIN=1 ("heartbeat")
     S-->>C: PONG FIN=1 ("heartbeat")
     C->>S: CONT FIN=1 ("done")
-    Note over S: Text message hoàn chỉnh: long-message-done
+    Note over S: Complete text message: long-message-done
 ```
 
-Control frame có **quy tắc riêng**:
+Control frames have **their own rules**:
 
-- Không được phân mảnh: control frames phải có `FIN=1`.
-- Payload length tối đa **125 byte**.
-- Có thể xen giữa các data fragments.
-- Ping cần được xử lý kịp thời, không phải đợi cả message lớn hoàn chỉnh.
-- Pong là control frame, không phải phần của text/binary message.
-- Close yêu cầu xử lý lifecycle; không chờ continuation kế tiếp để kết thúc nghiệp vụ.
+- Must not be fragmented: control frames must have `FIN=1`.
+- Maximum payload length is **125 bytes**.
+- May interleave between data fragments.
+- Ping should be handled promptly rather than waiting for an entire large message to finish.
+- Pong is a control frame, not part of a text/binary message.
+- Close requires lifecycle handling; do not wait for the next continuation to finish business work.
 
-### 6.1. Vì sao PING xen giữa quan trọng?
+### 6.1. Why Are Interleaved PINGs Important?
 
-Nếu phải chờ download/upload message lớn hoàn tất rồi mới đáp PING, ứng dụng có thể bị coi là “mất kết nối” trong khi byte stream còn truyền. Control frames cho phép duy trì responsiveness ở giữa fragmented messages.
+If the server had to wait until a large upload/download finished before answering PING, the connection might be deemed "dead" while bytes are still flowing. Control frames keep responsiveness intact in the middle of fragmented messages.
 
-### 6.2. Control frame không đóng góp vào body message
+### 6.2. Control Frames Do Not Contribute to the Message Body
 
-Nếu nhận TEXT("A", FIN=0), PING("x"), CONT("B", FIN=1), body text cuối cùng là `"AB"`. Payload `"x"` của PING không được nối vào message.
+If receiving `TEXT("A", FIN=0)`, `PING("x")`, `CONT("B", FIN=1)`, the final text body is `"AB"`. The `"x"` payload of PING is not appended to the message.
 
-### 6.3. Không tự phân mảnh PING hay CLOSE
+### 6.3. Do Not Fragment PING or CLOSE
 
-Sai:
+Wrong:
 
 ```text
 PING FIN=0
 CONT FIN=1
 ```
 
-Control frames không thể là opener cho fragmented message. Nếu cần thông điệp nghiệp vụ heartbeat dài, gửi một text/binary message khác có schema riêng; không thay đổi quy tắc Ping/Pong.
+Control frames cannot act as the opener for a fragmented message. If you need a long business heartbeat message, send a separate text/binary message with its own schema; do not alter Ping/Pong rules.
 
-## 7. Các chuỗi frame hợp lệ và không hợp lệ
+## 7. Valid and Invalid Frame Sequences
 
-| Chuỗi (giản lược) | Hợp lệ? | Giải thích |
+| Sequence (abbreviated) | Valid? | Explanation |
 | --- | --- | --- |
-| TEXT(FIN=1) | Có | Một text message không chia mảnh |
-| BINARY(FIN=1) | Có | Một binary message không chia mảnh |
-| TEXT(FIN=0), CONT(FIN=1) | Có | Text gồm hai frames |
-| BINARY(0), CONT(0), CONT(1) | Có | Binary gồm ba frames |
-| TEXT(0), PING(1), CONT(1) | Có | Ping xen giữa |
-| TEXT(0), PONG(1), CONT(1) | Có | Pong xen giữa |
-| CONT(1) khi đang idle | **Không** | Không có opener |
-| TEXT(0), TEXT(1) | **Không** | Mở data message mới khi message trước còn dở |
-| BINARY(0), TEXT(1) | **Không** | Hai data messages interleave |
-| PING(FIN=0) | **Không** | Control frames không được fragment |
-| PING với 126 B payload | **Không** | Control frame vượt 125 byte |
-| TEXT(0), CLOSE(1) | Có thể nhận CLOSE | Close kết thúc session; không ghép message chưa hoàn chỉnh |
+| TEXT(FIN=1) | Yes | An unfragmented text message |
+| BINARY(FIN=1) | Yes | An unfragmented binary message |
+| TEXT(FIN=0), CONT(FIN=1) | Yes | Text split across two frames |
+| BINARY(0), CONT(0), CONT(1) | Yes | Binary split across three frames |
+| TEXT(0), PING(1), CONT(1) | Yes | Interleaved Ping |
+| TEXT(0), PONG(1), CONT(1) | Yes | Interleaved Pong |
+| CONT(1) while idle | **No** | No opener |
+| TEXT(0), TEXT(1) | **No** | New data message opened while previous is incomplete |
+| BINARY(0), TEXT(1) | **No** | Two data messages interleaved |
+| PING(FIN=0) | **No** | Control frames must not be fragmented |
+| PING with 126 B payload | **No** | Control frame exceeds 125 bytes |
+| TEXT(0), CLOSE(1) | CLOSE can be received | Close ends the session; do not assemble the incomplete message |
 
-Khi gặp protocol error, thường sử dụng WebSocket Close status code **1002 (protocol error)** và đóng kết nối theo quy trình phù hợp. Với text UTF-8 sai, code **1007 (invalid frame payload data)** có thể phù hợp hơn; vượt giới hạn message có thể dùng **1009 (message too big)**. Không ghi một code cho mọi loại lỗi mà không phân loại.
+When encountering a protocol error, WebSocket Close status code **1002 (protocol error)** is typically used and the connection is closed cleanly. For invalid UTF-8 text, code **1007 (invalid frame payload data)** may be more appropriate; for exceeding message limits, **1009 (message too big)** can be used. Do not emit a single code for every failure without categorizing.
 
-## 8. UTF-8 của text message có thể bị cắt giữa hai frames
+## 8. Text Message UTF-8 Can Be Split Across Two Frames
 
-Text message WebSocket phải là UTF-8 hợp lệ **sau khi ghép toàn bộ payload**. Không yêu cầu mỗi fragment chứa một chuỗi UTF-8 hoàn chỉnh độc lập.
+A WebSocket text message must be valid UTF-8 **after reassembling the entire payload**. Each individual fragment is not required to hold an independent complete UTF-8 string.
 
-Ví dụ ký tự `€` có UTF-8 bytes `E2 82 AC`, có thể bị chia:
+For example, the `€` character has UTF-8 bytes `E2 82 AC`, which can be split:
 
 ```text
 TEXT FIN=0:         E2 82
@@ -249,82 +249,82 @@ Combined message bytes: E2 82 AC
 UTF-8 decoded text:  €
 ```
 
-**Sai:** gọi `TextWebSocketFrame.text()` ngay trên frame đầu có hai byte `E2 82` rồi parse text fragment như message hoàn chỉnh. Có thể tạo ký tự thay thế hoặc mất ngữ nghĩa Unicode.
+**Wrong:** calling `TextWebSocketFrame.text()` immediately on the first frame containing the two bytes `E2 82` and parsing that text fragment as a complete message. This can inject replacement characters or corrupt Unicode meaning.
 
-**Đúng:** ghép bytes rồi decode/validate UTF-8, hoặc dùng **incremental UTF-8 decoder** giữ trạng thái qua fragments.
+**Right:** assemble bytes then decode/validate UTF-8, or use an **incremental UTF-8 decoder** that preserves state across fragments.
 
-### 8.1. Không parse JSON theo frame boundary
+### 8.1. Do Not Parse JSON on Frame Boundaries
 
-JSON text `{"name":"An","count":2}` có thể được chia ở bất kỳ byte boundary hợp lệ của WebSocket frame; thậm chí giữa byte UTF-8 đa byte. Parse JSON khi nhận một `TextWebSocketFrame(fin=false)` có thể báo lỗi dù message cuối cùng hoàn toàn hợp lệ.
+JSON text `{"name":"An","count":2}` can be split at any valid WebSocket frame byte boundary, even mid-multi-byte UTF-8 character. Parsing JSON on a `TextWebSocketFrame(fin=false)` can fail even when the complete message is completely valid.
 
-### 8.2. Utf8FrameValidator trong Netty
+### 8.2. Utf8FrameValidator in Netty
 
-Netty có `Utf8FrameValidator` để kiểm tra tính hợp lệ UTF-8 cho WebSocket text frames, kể cả dữ liệu bị chia mảnh theo state của handler. Đặt nó tại vị trí thấy frames theo đúng protocol/extension pipeline. Nếu đã aggregate thành một TextWebSocketFrame hoàn chỉnh, vẫn cần validator phù hợp nếu dữ liệu text đến từ client không tin cậy.
+Netty provides `Utf8FrameValidator` to validate UTF-8 on WebSocket text frames, including fragmented data via handler state. Place it where it sees frames per the protocol/extension pipeline. Even after aggregating into a single complete `TextWebSocketFrame`, proper validation is still required if text data comes from untrusted clients.
 
-Không cho rằng `ByteBuf.toString(StandardCharsets.UTF_8)` tự động **reject** mọi malformed byte sequence; decoding mặc định có thể thay thế byte sai. Với contract đòi strict UTF-8, cần validation rõ ràng trước business parsing.
+Do not assume `ByteBuf.toString(StandardCharsets.UTF_8)` automatically **rejects** all malformed byte sequences; default decoding can replace bad bytes. For contracts requiring strict UTF-8, validate explicitly before business parsing.
 
-### 8.3. Không áp UTF-8 cho binary message
+### 8.3. Do Not Apply UTF-8 to Binary Messages
 
-Binary message là bytes bất kỳ. Không bắt nó thành String UTF-8 trừ khi business protocol xác định payload chính là encoded text.
+Binary messages are arbitrary bytes. Do not force them into UTF-8 Strings unless the business protocol specifies that the payload is encoded text.
 
-## 9. Fragment size khác message size
+## 9. Fragment Size Differs from Message Size
 
-Một frame được phép nhỏ nhưng một message có thể rất lớn vì chứa nhiều fragments.
+Each individual frame may be small, yet a message can be huge because it contains many fragments.
 
-Ví dụ:
+Example:
 
 ```text
 Max frame payload:   64 KiB
-100 fragments × 60 KiB ≈ 6 MiB một message
+100 fragments × 60 KiB ≈ 6 MiB in one message
 ```
 
-Chỉ đặt `maxFramePayloadLength` trên frame decoder **không đủ** bảo vệ hệ thống khỏi một message có hàng nghìn fragments, mỗi fragment hợp lệ.
+Setting `maxFramePayloadLength` on the frame decoder alone is **not enough** to protect the system from a message with thousands of individually valid fragments.
 
-Các giới hạn nên có:
+Limits to enforce:
 
-- Max frame payload bytes: tránh frame đơn quá lớn.
-- Max **total message bytes**: tổng byte của tất cả data fragments.
-- Max fragments per message: hạn chế overhead của tiny fragments.
-- Max thời gian nhận một incomplete message.
+- Max frame payload bytes: prevent oversized single frames.
+- Max **total message bytes**: sum of bytes across all data fragments.
+- Max fragments per message: curb overhead from tiny fragments.
+- Max duration to receive an incomplete message.
 - Max pending application work per connection.
-- Max aggregate memory trên toàn server.
-- Max concurrent connections và worker queue.
-- Max CPU per message khi decode/decompress/parse.
+- Max aggregate memory across the entire server.
+- Max concurrent connections and worker queues.
+- Max CPU per message for decode/decompress/parse.
 
-### 9.1. Kiểm tra trước khi cộng để tránh overflow
+### 9.1. Check Before Adding to Avoid Overflow
 
 ```java
 long chunkBytes = frame.content().readableBytes();
 
 if (chunkBytes > maxMessageBytes - bytesSeen) {
-    // Tổng vượt giới hạn; không cộng rồi mới kiểm tra overflow.
+    // Total exceeds limit; do not add first and check overflow afterward.
     closeForMessageTooBig();
 } else {
     bytesSeen += chunkBytes;
 }
 ```
 
-Kiểm tra `bytesSeen <= maxMessageBytes` như một invariant. Với `long` có miền rất lớn nhưng vẫn nên tránh cộng không kiểm soát; nếu giới hạn được chọn quá lớn, bất kỳ flow nào cũng có thể dẫn tới OOM.
+Maintain `bytesSeen <= maxMessageBytes` as an invariant. Although `long` has a vast range, avoid unchecked addition; if limits are set too high, any flow can still lead to OOM.
 
-### 9.2. Quota không thay thế flow control/backpressure
+### 9.2. Quotas Do Not Replace Flow Control/Backpressure
 
-Sender có thể gửi nhanh hơn consumer, làm ByteBuf và task queue tăng dù từng message dưới max limit. Cần rate limit, outbound writability signals, bounded application queue và streaming/cancel khi cần.
+A sender can transmit faster than the consumer processes, growing `ByteBuf`s and task queues even when every message is under the max limit. Enforce rate limits, outbound writability signals, bounded application queues, and streaming/cancellation when needed.
 
-## 10. Các class WebSocket frame trong Netty
+## 10. WebSocket Frame Classes in Netty
 
-Netty 4.x cung cấp các frame types trong `io.netty.handler.codec.http.websocketx`:
+Netty 4.x provides frame types in `io.netty.handler.codec.http.websocketx`:
 
-| Class | Vai trò | Có thể là phần của data message phân mảnh? |
+| Class | Role | Can be part of a fragmented data message? |
 | --- | --- | --- |
-| `TextWebSocketFrame` | Frame đầu kiểu text | Có, FIN có thể false |
-| `BinaryWebSocketFrame` | Frame đầu kiểu binary | Có, FIN có thể false |
-| `ContinuationWebSocketFrame` | Các frame tiếp theo | Có, cho đến FIN=true |
-| `PingWebSocketFrame` | Control ping | Không nối vào message |
-| `PongWebSocketFrame` | Control pong | Không nối vào message |
-| `CloseWebSocketFrame` | Control close | Dừng/đóng theo handshake |
-| `WebSocketFrame` | Lớp cơ sở | `content()`, `isFinalFragment()`, `rsv()` |
+| `TextWebSocketFrame` | Opening text frame | Yes, FIN can be false |
+| `BinaryWebSocketFrame` | Opening binary frame | Yes, FIN can be false |
+| `ContinuationWebSocketFrame` | Subsequent frames | Yes, until FIN=true |
+| `PingWebSocketFrame` | Control ping | Does not append to message |
+| `PongWebSocketFrame` | Control pong | Does not append to message |
+| `CloseWebSocketFrame` | Control close | Stops/closes per handshake |
+| `WebSocketFrame` | Base class | `content()`, `isFinalFragment()`, `rsv()` |
 
-Các method quan trọng:
+Key methods:
 
 ```java
 boolean finalFrame = frame.isFinalFragment();
@@ -333,9 +333,9 @@ int payloadBytes = frame.content().readableBytes();
 ByteBuf payload = frame.content();
 ```
 
-`WebSocketFrame.content()` sở hữu `ByteBuf` theo reference-counting. Nếu handler nhận frame trong `SimpleChannelInboundHandler<WebSocketFrame>` với autoRelease, buffer có thể không còn hợp lệ sau callback.
+`WebSocketFrame.content()` owns a reference-counted `ByteBuf`. If a handler receives the frame in `SimpleChannelInboundHandler<WebSocketFrame>` with autoRelease, the buffer may no longer be valid after the callback.
 
-### 10.1. Tạo data fragments outbound
+### 10.1. Creating Outbound Data Fragments
 
 ```java
 import io.netty.buffer.Unpooled;
@@ -356,34 +356,34 @@ ContinuationWebSocketFrame closer = new ContinuationWebSocketFrame(
     Unpooled.copiedBuffer("Netty!", StandardCharsets.UTF_8));
 ```
 
-Tổng payload là `"Xin chào Netty!"`; opener quyết định đây là text message, continuation không có text opcode riêng. Ví dụ dùng fragment boundaries trùng với chuỗi hoàn chỉnh cho dễ nhìn; protocol không yêu cầu mỗi fragment là UTF-8 string riêng.
+Total payload is `"Xin chào Netty!"`; the opener determines that this is a text message, while continuations have no separate text opcode. The example aligns fragment boundaries with complete words for readability; the protocol does not require each fragment to be an independent UTF-8 string.
 
-### 10.2. RSV bits và extension negotiation
+### 10.2. RSV Bits and Extension Negotiation
 
-Tham số `rsv=0` là phù hợp khi không sử dụng extension cần RSV. Nếu handshake thương lượng compression/extension, RSV semantics phải theo extension đó; không tự đặt RSV bits hoặc assume tất cả fragments đều dùng cùng giá trị RSV tùy ý.
+`rsv=0` is appropriate when not using an extension that relies on RSV. If the handshake negotiates compression/extensions, RSV semantics must follow that extension; do not set RSV bits manually or assume all fragments carry arbitrary RSV values identically.
 
-## 11. Hai chiến lược xử lý fragmented messages trong Netty
+## 11. Two Strategies for Handling Fragmented Messages in Netty
 
-**Chiến lược A — Aggregate:** dùng `WebSocketFrameAggregator` để biến nhiều data fragments thành một frame hoàn chỉnh, rồi business handler parse một lần. Dễ xây dựng, phù hợp text/JSON hoặc binary message nhỏ, có cap.
+**Strategy A — Aggregate:** use `WebSocketFrameAggregator` to turn multiple data fragments into a single complete frame, then let the business handler parse once. Easy to implement and suitable for small, capped text/JSON or binary messages.
 
-**Chiến lược B — Streaming/incremental:** xử lý mỗi `TextWebSocketFrame`/`BinaryWebSocketFrame`/`ContinuationWebSocketFrame` theo state machine, có message budget và lifecycle riêng. Phù hợp payload lớn, streaming parser hay xử lý binary theo chunk.
+**Strategy B — Streaming/incremental:** process each `TextWebSocketFrame`/`BinaryWebSocketFrame`/`ContinuationWebSocketFrame` with a state machine, enforcing a per-message budget and lifecycle. Suitable for large payloads, streaming parsers, or chunked binary processing.
 
-| Tiêu chí | WebSocketFrameAggregator | Handler streaming tự quản lý |
+| Criterion | WebSocketFrameAggregator | Custom streaming handler |
 | --- | --- | --- |
-| Business handler thấy gì? | Message đã gộp | Từng fragment + events |
-| Độ phức tạp | Thấp | Cao hơn |
-| Memory | Giữ toàn bộ message tới khi xong | Có thể xử lý chunks không giữ cả body |
-| UTF-8 | Validate sau khi gộp hoặc validator trước | Incremental UTF-8 validator cần state |
-| Max message bytes | Max content length của aggregator | Tự kiểm tra tổng |
-| Incomplete message deadline | Cần chính sách timeout riêng | Cần chính sách timeout riêng |
-| PING/PONG/CLOSE | Control path riêng theo pipeline | Phải xử lý/forward đúng |
-| Phù hợp | API/event messages nhỏ | Large binary/upload/streaming |
+| What does the business handler see? | Combined message | Individual fragments + events |
+| Complexity | Low | Higher |
+| Memory | Holds entire message until done | Can consume chunks without buffering whole body |
+| UTF-8 | Validated after combining or by upstream validator | Incremental UTF-8 validator requires state |
+| Max message bytes | Aggregator's max content length | Tracked manually across total |
+| Incomplete message deadline | Needs separate timeout policy | Needs separate timeout policy |
+| PING/PONG/CLOSE | Separate control path per pipeline | Must handle/forward properly |
+| Best suited for | Small API/event messages | Large binary/uploads/streaming |
 
-**Lưu ý:** aggregator giải quyết *reassembly*, không biến WebSocket thành protocol reliable messaging ở cấp ứng dụng, không cung cấp ACK nghiệp vụ và không thay thế auth/quota.
+**Note:** the aggregator solves *reassembly*; it does not turn WebSocket into an application-level reliable messaging protocol, provide business ACKs, or replace auth/quotas.
 
-## 12. Handshake và pipeline server WebSocket
+## 12. Handshake and WebSocket Server Pipeline
 
-WebSocket truyền thông điệp sau khi HTTP handshake thành công. Một pipeline HTTP/1.1 Upgrade phổ biến trong Netty 4.x:
+WebSocket transmits messages only after the HTTP handshake succeeds. A common HTTP/1.1 Upgrade pipeline in Netty 4.x:
 
 ```java
 import io.netty.channel.ChannelInitializer;
@@ -415,32 +415,32 @@ public final class WebSocketServerInitializer
 }
 ```
 
-**Vai trò:**
+**Roles:**
 
-1. `HttpServerCodec` decode HTTP/1.1 Upgrade handshake.
-2. `HttpObjectAggregator` gom HTTP request cho handshake, không gom WebSocket messages.
-3. `WebSocketServerProtocolHandler` thực hiện protocol handshake/chuyển mode và quản lý một số control frames.
-4. `Utf8FrameValidator` kiểm tra text frames hợp lệ.
-5. `WebSocketFrameAggregator` gom fragmented data messages thành frame hoàn chỉnh và giới hạn tổng payload.
-6. `CompleteMessageHandler` nhận message hoàn chỉnh.
+1. `HttpServerCodec` decodes the HTTP/1.1 Upgrade handshake.
+2. `HttpObjectAggregator` assembles the HTTP request for the handshake, not WebSocket messages.
+3. `WebSocketServerProtocolHandler` performs protocol handshake/mode switch and manages certain control frames.
+4. `Utf8FrameValidator` validates text frames.
+5. `WebSocketFrameAggregator` combines fragmented data messages into a complete frame and bounds total payload.
+6. `CompleteMessageHandler` receives complete messages.
 
-Đây là ví dụ cho WebSocket over HTTP/1.1 Upgrade. WebSocket over HTTP/2 (extended CONNECT) là cách thiết lập khác, **không** lấy nguyên HTTP/1.1 Upgrade pipeline này rồi áp cho h2 stream.
+This example is for WebSocket over HTTP/1.1 Upgrade. WebSocket over HTTP/2 (extended CONNECT) uses a different setup—do **not** take this HTTP/1.1 Upgrade pipeline verbatim and apply it to an h2 stream.
 
-### 12.1. Hai giới hạn 64 KiB và 256 KiB không giống nhau
+### 12.1. The Two Limits 64 KiB and 256 KiB Are Not the Same
 
-Tham số frame payload limit của protocol handler áp dụng cho **frame**, còn `WebSocketFrameAggregator(MAX_AGGREGATED_MESSAGE_BYTES)` giới hạn **message sau khi gộp**. Đừng chỉ chỉnh một giá trị rồi tưởng đã bảo vệ cả hai cấp.
+The protocol handler's frame payload limit applies to a **single frame**, whereas `WebSocketFrameAggregator(MAX_AGGREGATED_MESSAGE_BYTES)` limits the **message after aggregation**. Do not tune only one value and assume both layers are protected.
 
-### 12.2. Những control frames được handler nào xử lý?
+### 12.2. Which Handler Processes Control Frames?
 
-Tùy `WebSocketServerProtocolHandler` và cấu hình phiên bản Netty, PING có thể được xử lý/đáp PONG tự động, CLOSE được xử lý theo close handshake trước business handler; PONG có thể bị chuyển tiếp hoặc bị drop theo cấu hình. **Không mặc định mọi control frame đều tới `CompleteMessageHandler`.** Nếu cần metrics riêng cho ping/close, lắp handler quan sát đúng vị trí hoặc bắt lifecycle events được công bố.
+Depending on `WebSocketServerProtocolHandler` and Netty version config, PING may be handled/replied to with PONG automatically, and CLOSE handled per close handshake before reaching the business handler; PONG may be forwarded or dropped depending on config. **Do not assume every control frame reaches `CompleteMessageHandler`.** If separate metrics for ping/close are needed, install an observing handler in the right spot or listen for published lifecycle events.
 
-### 12.3. HttpObjectAggregator khác WebSocketFrameAggregator
+### 12.3. HttpObjectAggregator Differs from WebSocketFrameAggregator
 
-`HttpObjectAggregator` gom các `HttpContent` ở giai đoạn HTTP handshake/HTTP traffic; nó **không** gom `ContinuationWebSocketFrame`. Cần `WebSocketFrameAggregator` hoặc custom state machine nếu muốn xử lý fragmented WebSocket messages.
+`HttpObjectAggregator` combines `HttpContent` chunks during the HTTP handshake/HTTP traffic phase; it **does not** combine `ContinuationWebSocketFrame`. You need `WebSocketFrameAggregator` or a custom state machine to handle fragmented WebSocket messages.
 
-## 13. Handler chỉ nhận message hoàn chỉnh sau aggregation
+## 13. Handler Receiving Only Complete Messages After Aggregation
 
-Một business handler đơn giản phù hợp JSON/text event nhỏ:
+A simple business handler suitable for small JSON/text events:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -464,7 +464,7 @@ public final class CompleteMessageHandler
         if (frame instanceof TextWebSocketFrame) {
             TextWebSocketFrame text = (TextWebSocketFrame) frame;
 
-            // Sau WebSocketFrameAggregator: text là message đã ghép.
+            // After WebSocketFrameAggregator: text is an assembled message.
             if (!text.isFinalFragment()) {
                 throw new IllegalStateException(
                     "Expected aggregated text message");
@@ -483,7 +483,7 @@ public final class CompleteMessageHandler
                     "Expected aggregated binary message");
             }
 
-            // Copy nếu nghiệp vụ xử lý bất đồng bộ.
+            // Copy if business logic processes asynchronously.
             byte[] bytes = new byte[binary.content().readableBytes()];
             binary.content().getBytes(
                 binary.content().readerIndex(), bytes);
@@ -494,19 +494,19 @@ public final class CompleteMessageHandler
         if (frame instanceof PingWebSocketFrame
                 || frame instanceof PongWebSocketFrame
                 || frame instanceof CloseWebSocketFrame) {
-            // Control path thường được protocol handler xử lý.
-            // Tùy pipeline mà chúng có thể tới đây hoặc không.
+            // Control path is usually handled by protocol handler.
+            // Depending on pipeline, they may or may not reach here.
             return;
         }
 
-        // Continuation không nên lọt vào business handler đã aggregate.
+        // Continuation should not leak into an aggregated business handler.
         throw new IllegalStateException(
             "Unexpected frame type: " + frame.getClass());
     }
 
     private void handleTextMessage(
             ChannelHandlerContext ctx, String payload) {
-        // Validate schema và dispatch bất đồng bộ theo ứng dụng.
+        // Validate schema and dispatch asynchronously per application.
         System.out.println("Text message chars=" + payload.length());
     }
 
@@ -517,25 +517,25 @@ public final class CompleteMessageHandler
 }
 ```
 
-Handler này minh họa data ownership và frame types. Production không nên log payload thô hoặc dùng `System.out` trên hot path; cần bounded async processing và validation.
+This handler illustrates data ownership and frame types. Production should not log raw payloads or use `System.out` on hot paths; use bounded async processing and validation.
 
-### 13.1. Tại sao không cần tự release inbound frame trong channelRead0?
+### 13.1. Why Not Manually Release Inbound Frames in channelRead0?
 
-`SimpleChannelInboundHandler<WebSocketFrame>` mặc định auto-release message sau callback; `WebSocketFrame` giữ ByteBuf. Nếu gọi `frame.release()` thủ công, sau callback Netty còn auto-release một lần nữa và có thể gây double release.
+`SimpleChannelInboundHandler<WebSocketFrame>` auto-releases the message after the callback by default; `WebSocketFrame` holds a `ByteBuf`. Calling `frame.release()` manually causes Netty to auto-release again after the callback, risking a double release.
 
-### 13.2. Content có thể ở dạng composite buffer
+### 13.2. Content Can Be a Composite Buffer
 
-Aggregator có thể tạo buffer biểu diễn tổng hợp nhiều fragments. Không giả định `frame.content().array()` luôn hợp lệ hoặc buffer có backing array liên tục; dùng `readableBytes()`, `getBytes()`, `ByteBufInputStream` hoặc API truy cập không phụ thuộc cấu trúc buffer.
+The aggregator can produce a composite buffer representing multiple fragments. Do not assume `frame.content().array()` is always valid or that the buffer has a contiguous backing array; use `readableBytes()`, `getBytes()`, `ByteBufInputStream`, or storage-agnostic access APIs.
 
-### 13.3. Kiểm tra decoderResult và error path
+### 13.3. Checking decoderResult and Error Paths
 
-Một lỗi protocol có thể bị phát hiện trước business handler bởi decoder/validator. Khi handler nhận được message, vẫn cần schema validation (JSON shape, binary envelope, auth rules), giới hạn CPU và xử lý exception theo close-code policy.
+A protocol error may be caught ahead of the business handler by the decoder/validator. When the handler receives a message, schema validation (JSON shape, binary envelope, auth rules), CPU limits, and exception handling per close-code policy are still required.
 
-## 14. Kiểm thử việc ghép message bằng EmbeddedChannel
+## 14. Testing Message Reassembly with EmbeddedChannel
 
-Bản nháp ban đầu có một ví dụ kiểm thử quan trọng cần giữ lại: một message text gồm hai frames phải trở thành **một** TextWebSocketFrame hoàn chỉnh. EmbeddedChannel giúp xác minh hành vi aggregator và reference counting mà không mở TCP socket thật.
+An important test from the initial draft must be retained: a text message split across two frames must become **one** complete `TextWebSocketFrame`. `EmbeddedChannel` lets us verify aggregator behavior and reference counting without opening a real TCP socket.
 
-### 14.1. Hai fragments tạo một message
+### 14.1. Two Fragments Form One Message
 
 ```java
 import io.netty.buffer.Unpooled;
@@ -581,7 +581,7 @@ class WebSocketFragmentAggregationTest {
                 assertEquals("Xin chào", message.text());
                 assertEquals(0, message.rsv());
             } finally {
-                // readInbound chuyển ownership output cho test.
+                // readInbound transfers output ownership to the test.
                 message.release();
             }
 
@@ -593,11 +593,11 @@ class WebSocketFragmentAggregationTest {
 }
 ```
 
-Điểm cần kiểm tra: sau opener `FIN=false` không có message hoàn chỉnh đi xuống business handler; sau continuation `FIN=true` mới có output. Aggregator nhận ownership các inbound frames, còn test phải release frame đã lấy ra bằng `readInbound()`.
+Key checks: after the `FIN=false` opener, no complete message goes downstream to the business handler; only after the `FIN=true` continuation is output produced. The aggregator takes ownership of the inbound frames, and the test must release the frame retrieved via `readInbound()`.
 
-### 14.2. UTF-8 bị chia giữa hai frames
+### 14.2. UTF-8 Split Across Two Frames
 
-Một bài test sâu hơn dùng `Utf8FrameValidator` trước aggregator, và cố tình cắt ký tự euro U+20AC thành hai fragments.
+A deeper test puts `Utf8FrameValidator` ahead of the aggregator and deliberately splits the euro sign `U+20AC` across two fragments.
 
 ```java
 @Test
@@ -633,15 +633,15 @@ void utf8CodePointCanSpanTwoFrames() {
 }
 ```
 
-Hai method test trên thuộc cùng class và chia sẻ imports. Không chuyển từng fragment thành String rồi ghép: nếu decoder thay thế một phần chuỗi byte lỗi, bạn không thể khôi phục nguyên ký tự sau đó.
+Both test methods belong to the same class and share imports. Never convert each fragment to a `String` and concatenate: once a decoder replaces a partial byte sequence, the original character cannot be recovered afterward.
 
-### 14.3. Test nào không thể làm bằng chỉ aggregator?
+### 14.3. What Cannot Be Tested with Only the Aggregator?
 
-`EmbeddedChannel(new WebSocketFrameAggregator(...))` nhận **objects đã được decode**, nên không xác minh được masking key, RSV bits, control opcode length hay malformed raw frame headers. Với các trường hợp wire-level, phải đưa **bytes qua WebSocket frame decoder** phù hợp hoặc kiểm thử client/server loopback sau handshake.
+`EmbeddedChannel(new WebSocketFrameAggregator(...))` receives **already-decoded objects**, so it does not verify masking keys, RSV bits, control opcode length, or malformed raw frame headers. For wire-level cases, pass **bytes through the appropriate WebSocket frame decoder** or test a loopback client/server after handshake.
 
-## 15. Binary echo: giữ ownership bằng retainedDuplicate
+## 15. Binary Echo: Preserving Ownership with retainedDuplicate
 
-Ví dụ độc lập hữu ích từ bản nháp trước là echo binary message mà **không giữ raw inbound ByteBuf sau khi handler tự release**. Đặt handler này **sau WebSocketFrameAggregator** nếu chỉ chấp nhận binary messages đã hoàn chỉnh.
+A useful standalone example from the earlier draft is echoing a binary message **without holding the raw inbound ByteBuf after the handler auto-releases**. Place this handler **after `WebSocketFrameAggregator`** if only complete binary messages are accepted.
 
 ```java
 import io.netty.channel.ChannelFutureListener;
@@ -661,47 +661,47 @@ public final class BinaryEchoHandler
                 "Expected complete binary message");
         }
 
-        // Buffer view giữ một reference riêng cho outbound path.
+        // Buffer view keeps a separate reference for the outbound path.
         BinaryWebSocketFrame reply = new BinaryWebSocketFrame(
             frame.content().retainedDuplicate());
 
         ctx.writeAndFlush(reply)
             .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
 
-        // Không release frame thủ công: autoRelease=true.
+        // Do not release frame manually: autoRelease=true.
     }
 }
 ```
 
-`retainedDuplicate()` tạo view cùng vùng dữ liệu nhưng **tăng refCnt** để outbound frame vẫn sống sau khi inbound frame được auto-release. Điều này không sao chép nội dung; không được sửa bytes gốc trong lúc outbound còn dùng cùng memory.
+`retainedDuplicate()` creates a view over the same data region while **incrementing `refCnt`** so the outbound frame stays alive after the inbound frame is auto-released. This does not copy the content; do not mutate the underlying bytes while outbound still uses the same memory.
 
-Khác biệt giữa các cách làm:
+Differences across approaches:
 
-| Cách làm | Memory/ownership | Hành vi |
+| Approach | Memory/ownership | Behavior |
 | --- | --- | --- |
-| `frame.content()` đưa thẳng outbound | Dễ dùng sau auto-release, không tách ownership | **Sai** nếu không retain |
-| `retainedDuplicate()` | Chia sẻ bytes, tăng reference | Hiệu quả nếu bytes immutable trong thời gian ghi |
-| `copy()` | Cấp buffer mới và sao chép bytes | Độc lập dữ liệu, tốn copy |
-| `frame.retain()` và forward chính frame | Tăng refCnt cả frame | Cần chỉ một owner cho mỗi reference; cân nhắc pipeline |
+| Passing `frame.content()` directly outbound | Risk of use-after-auto-release, unseparated ownership | **Wrong** without retaining |
+| `retainedDuplicate()` | Shares bytes, increments reference | Efficient when bytes are immutable during write |
+| `copy()` | Allocates new buffer and copies bytes | Independent data, copy cost |
+| `frame.retain()` and forwarding frame itself | Increments `refCnt` of whole frame | Needs exactly one owner per reference; consider pipeline |
 
-Nếu outbound write ném exception đồng bộ trước khi nhận ownership, cần xử lý release theo contract cụ thể. Khi message đã được Netty chấp nhận, không tự release thêm trong write listener chỉ vì future fail.
+If an outbound write throws synchronously before accepting ownership, handle release per contract. Once Netty has accepted the message, do not release it again in the write listener simply because the future failed.
 
-## 16. Khi nào nên xử lý fragments theo luồng thay vì aggregate?
+## 16. When Should You Stream Fragments Instead of Aggregating?
 
-Aggregation cần giữ toàn bộ message trong RAM cho tới frame cuối. Điều này tiện cho command/JSON nhỏ nhưng có chi phí nếu:
+Aggregation requires keeping the entire message in RAM until the final frame. That is convenient for small commands/JSON, but costly when:
 
-- Binary upload lớn, audio/video chunks hoặc live data.
-- Có hàng nghìn connections cùng giữ incomplete messages.
-- Muốn streaming hash/checksum hoặc parse incremental.
-- Muốn tiêu thụ chunk sớm rồi trả lại bộ nhớ.
-- Peer có thể truyền message chậm hoặc không bao giờ gửi FIN=true.
-- Phải giới hạn worker queue và byte pressure theo thời gian.
+- Large binary uploads, audio/video chunks, or live data are transferred.
+- Thousands of connections simultaneously hold incomplete messages.
+- Streaming hashing/checksums or incremental parsing is desired.
+- Chunks should be consumed early and memory returned right away.
+- Peers may stream slowly or never send `FIN=true`.
+- Worker queues and byte pressure over time must be bounded.
 
-Ví dụ, 10.000 connections mỗi connection giữ 128 KiB chưa hoàn chỉnh sẽ tiêu thụ xấp xỉ 1,22 GiB payload memory, chưa tính allocator, Java objects và network buffers.
+For instance, 10,000 connections each holding 128 KiB incomplete consumes roughly 1.22 GiB of payload memory alone, before allocator, Java objects, and network buffers.
 
-### 16.1. Contract consumer: mượn bytes, không tự ý giữ
+### 16.1. Consumer Contract: Borrow Bytes, Do Not Hold Them Arbitrarily
 
-Để tránh giữ toàn bộ message, handler có thể đẩy từng chunk cho một consumer **đồng bộ, ngắn gọn, không blocking**:
+To avoid buffering the full message, the handler can push each chunk to a **synchronous, short, non-blocking** consumer:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -714,9 +714,9 @@ public interface BinaryChunkConsumer {
 }
 ```
 
-`borrowedBytes` chỉ hợp lệ trong lời gọi `onChunk`. Consumer không được giữ reference sau callback trừ khi copy hoặc retain có ownership riêng. Nếu cần ghi disk/database, offload sang bounded queue với copy/retain/release rõ ràng; tuyệt đối không gọi blocking I/O trên EventLoop.
+`borrowedBytes` is valid only during the `onChunk` call. The consumer must not keep a reference after the callback unless it copies or retains with its own ownership. If writing to disk/database is needed, offload to a bounded queue with explicit copy/retain/release; never perform blocking I/O on the EventLoop.
 
-### 16.2. State cần quản lý theo từng connection
+### 16.2. Per-Connection State to Manage
 
 ```text
 state:
@@ -726,26 +726,26 @@ state:
   timeoutTask = null
   closing = false
 
-BINARY opener (không có message đang mở):
+BINARY opener (no message open):
   begin message, set deadline, consume payload
   if FIN=1 → complete; else await CONT
 
-CONTINUATION (đang có message mở):
-  consume payload, kiểm tra budget
+CONTINUATION (message open):
+  consume payload, check budget
   if FIN=1 → complete; else await CONT
 
 PING / PONG:
-  xử lý độc lập, không thay đổi bytesSeen
+  process independently, do not modify bytesSeen
 
 CLOSE / timeout / Channel inactive / handler removed:
   abort incomplete message, cancel timer, cleanup
 ```
 
-Không dùng một biến static cho nhiều WebSocket clients. Nếu handler giữ fields như trên, mỗi Channel cần một instance handler mới; không đánh dấu `@Sharable`.
+Never share a static variable across multiple WebSocket clients. When a handler holds fields like these, each Channel needs a fresh handler instance; do not annotate with `@Sharable`.
 
-## 17. Ví dụ Netty: streaming binary với quota và deadline
+## 17. Netty Example: Binary Streaming with Quotas and Deadlines
 
-Đoạn code dưới đây dành cho pipeline **không có WebSocketFrameAggregator**, để handler thấy từng frame. Nó chỉ hỗ trợ **binary message**, từ chối text message và áp dụng giới hạn trên tổng bytes, số fragments và tổng thời gian chờ hoàn tất.
+The code below is for a pipeline **without `WebSocketFrameAggregator`**, so the handler sees every frame. It supports **binary messages only**, rejects text messages, and enforces limits on total bytes, fragment count, and total completion time.
 
 ```java
 import io.netty.channel.ChannelFutureListener;
@@ -790,14 +790,14 @@ public final class FragmentedBinaryStreamHandler
         }
 
         if (frame instanceof PingWebSocketFrame) {
-            // Chỉ dùng nhánh này nếu upstream chưa tự đáp Ping.
+            // Only use this branch if upstream does not auto-reply Ping.
             ctx.writeAndFlush(
                 new PongWebSocketFrame(frame.content().retain()));
             return;
         }
 
         if (frame instanceof PongWebSocketFrame) {
-            return; // Không cộng Pong vào data message.
+            return; // Do not add Pong to data message.
         }
 
         if (frame instanceof CloseWebSocketFrame) {
@@ -863,7 +863,7 @@ public final class FragmentedBinaryStreamHandler
         fragmentsSeen++;
         bytesSeen += size;
 
-        // sink được mượn ByteBuf trong callback, không giữ reference.
+        // sink borrows ByteBuf during callback; must not retain reference.
         sink.onChunk(frame.content());
 
         if (frame.isFinalFragment()) {
@@ -925,27 +925,27 @@ public final class FragmentedBinaryStreamHandler
 }
 ```
 
-### 17.1. Tại sao callback không giữ full message?
+### 17.1. Why Doesn't the Callback Retain the Full Message?
 
-Handler đẩy từng `ByteBuf` cho sink ngay khi frame nhận được rồi auto-release inbound frame sau callback. Sink có thể cập nhật digest hoặc parser incremental nhanh, không cần tích lũy toàn bộ binary content. Đó là lợi thế chính so với aggregator.
+The handler feeds each `ByteBuf` to the sink as soon as the frame arrives, and the inbound frame auto-releases after the callback. The sink can update a digest or fast incremental parser without accumulating the entire binary content. That is the main advantage over the aggregator.
 
-### 17.2. PING và CLOSE trong pipeline thực
+### 17.2. PING and CLOSE in a Real Pipeline
 
-Ví dụ tự trả PONG để test **handler độc lập**. Trong pipeline chứa `WebSocketServerProtocolHandler`, PING/CLOSE thường được xử lý trước khi tới business handler. Không lắp thêm logic trả PONG trùng lặp nếu upstream đã đảm nhiệm.
+The example replies PONG itself to test the **handler in isolation**. In a pipeline containing `WebSocketServerProtocolHandler`, PING/CLOSE are typically handled before reaching the business handler. Do not add duplicate PONG reply logic if upstream already handles it.
 
-### 17.3. Deadline không được gia hạn bởi PING
+### 17.3. The Deadline Must Not Be Extended by PING
 
-Timer bắt đầu khi nhận opener và dừng sau FIN cuối. Client gửi PING liên tục không được dùng để duy trì vĩnh viễn một message dang dở. `IdleStateHandler` cũng chưa đủ vì client có thể gửi tiny continuations để tránh idle.
+The timer starts when receiving the opener and stops after the final `FIN`. A client sending continuous PINGs must not keep an incomplete message alive forever. `IdleStateHandler` is also insufficient because a client can send tiny continuations to reset idle timers.
 
-### 17.4. Giới hạn của code mẫu
+### 17.4. Limitations of the Sample Code
 
-Code này là khung học tập, **không** phải streaming service hoàn chỉnh: consumer callback phải không block và không giữ ByteBuf; production phải xử lý thêm callback ném exception, event-loop shutdown, việc schedule timer bị từ chối, graceful close handshake, quota toàn dịch vụ, error metrics, bounded offload và cancellation của worker tasks.
+This code is a learning skeleton, **not** a complete streaming service: consumer callbacks must be non-blocking and must not retain `ByteBuf`; production must also handle exceptions thrown by callbacks, event-loop shutdown, rejected timer scheduling, graceful close handshakes, service-wide quotas, error metrics, bounded offloads, and worker task cancellation.
 
-Nếu `sink.onBegin` hoặc `sink.onComplete` có side effect và ném exception, cần quy ước rollback/abort phù hợp với nghiệp vụ. WebSocket framing không tự quyết định transaction semantics.
+If `sink.onBegin` or `sink.onComplete` performs side effects and throws an exception, define appropriate rollback/abort semantics for the business logic. WebSocket framing does not decide transaction semantics on its own.
 
-## 18. Gửi một message phân mảnh ở chiều outbound
+## 18. Sending a Fragmented Message Outbound
 
-Một message text có thể được chia thành opener và nhiều continuation frames:
+A text message can be split into an opener and multiple continuation frames:
 
 ```java
 import io.netty.buffer.Unpooled;
@@ -974,54 +974,54 @@ public final class FragmentedTextSender {
 }
 ```
 
-Receiver thấy **một** text message: `hello-large-message`. Mỗi frame có own FIN/RSV/payload; opcode text chỉ xuất hiện ở opener. Không nhầm `writeAndFlush()` thành dấu kết thúc WebSocket message: **FIN** mới xác định ranh giới message.
+The receiver sees **one** text message: `hello-large-message`. Each frame has its own `FIN`/RSV/payload; the text opcode appears only on the opener. Do not mistake `writeAndFlush()` for the end of a WebSocket message: **`FIN`** defines the message boundary.
 
-### 18.1. Nhiều producer không được interleave hai data messages
+### 18.1. Multiple Producers Must Not Interleave Two Data Messages
 
-Một lỗi dễ gặp:
+A common mistake:
 
 ```text
 Task A: TEXT FIN=0 "A-"
-Task B: TEXT FIN=1 "B"  ← opener mới chen vào message A
+Task B: TEXT FIN=1 "B"  ← new opener interleaves into message A
 Task A: CONT FIN=1 "end"
 ```
 
-Đây là frame sequence sai khi không có extension cho phép interleaving. Các producer dùng cùng Channel cần outbound message coordinator/queue để enqueue trọn sequence của từng logical data message theo đúng order; control frames vẫn có thể xen giữa theo RFC.
+This is an invalid frame sequence when no extension permits interleaving. Producers sharing a Channel need an outbound message coordinator/queue to enqueue the complete sequence of each logical data message in order; control frames may still interleave per RFC.
 
-### 18.2. ChannelFuture không xác nhận business ACK
+### 18.2. ChannelFuture Does Not Confirm a Business ACK
 
-Write future success cho biết data đi qua Netty/OS theo contract, không chứng minh remote application đã parse hoặc commit. Nếu ứng dụng cần delivery semantics, thiết kế message ID và acknowledgment nghiệp vụ tách khỏi WebSocket FIN/opcode.
+Write future success indicates the data passed through Netty/OS per contract, not that the remote application parsed or committed it. If the application requires delivery semantics, design message IDs and business acknowledgments separate from WebSocket FIN/opcodes.
 
-### 18.3. Outbound ByteBuf ownership
+### 18.3. Outbound ByteBuf Ownership
 
-Khi write đã được Netty chấp nhận, outbound pipeline sở hữu frame/ByteBuf. Nếu producer giữ các frames trong queue chưa write, producer phải release chúng khi cancel, deadline hoặc Channel đóng. Không tự giải phóng lần hai trong write listener.
+Once Netty accepts a write, the outbound pipeline owns the frame/`ByteBuf`. If a producer holds frames in a queue before writing them, the producer must release them on cancellation, deadline expiry, or Channel close. Never double-release in a write listener.
 
-## 19. Compression extension và fragmented message
+## 19. Compression Extensions and Fragmented Messages
 
-Nếu handshake thương lượng `permessage-deflate` hoặc extension liên quan:
+If the handshake negotiates `permessage-deflate` or a related extension:
 
-- RSV bits mang ý nghĩa theo extension; không tự đặt bừa.
-- Một compressed message có thể trải qua nhiều continuation frames.
-- Compression state của message không nhất thiết reset sau mỗi frame.
-- Không tự decompress từng continuation như một message riêng.
-- Control frames vẫn không được phân mảnh và không là phần của data message.
-- Small compressed payload có thể inflate thành lượng bytes rất lớn.
+- RSV bits carry meaning per extension; do not set them arbitrarily.
+- A compressed message can span multiple continuation frames.
+- Message compression state does not necessarily reset after every frame.
+- Do not decompress individual continuations as separate messages.
+- Control frames remain unfragmented and are not part of a data message.
+- A small compressed payload can inflate to a massive byte count.
 
-### 19.1. Giới hạn cả compressed và decompressed size
+### 19.1. Bound Both Compressed and Decompressed Sizes
 
-Đặt cap trên total bytes sau giải nén, tổng ByteBuf retained, CPU/time và số fragments. Thứ tự WebSocket extension decoder, UTF-8 validator và aggregator **ảnh hưởng** ngưỡng được áp dụng ở tầng nào; không mặc định aggregator luôn chống được decompression bomb trong mọi pipeline.
+Cap total bytes after decompression, total retained `ByteBuf`s, CPU/time, and fragment counts. The order of the WebSocket extension decoder, UTF-8 validator, and aggregator **determines** at which layer limits apply; never assume the aggregator automatically blocks decompression bombs in every pipeline.
 
-### 19.2. allowExtensions không tự hoàn tất extension negotiation
+### 19.2. allowExtensions Does Not Complete Extension Negotiation Automatically
 
-Cấu hình `allowExtensions=true` ở handshaker/decoder không tự đảm bảo đã có `permessage-deflate` negotiation, encoder/decoder phù hợp và security policy. Khi dùng compression, lắp extension handlers được Netty hỗ trợ và test các trường hợp fragmented compressed message.
+Setting `allowExtensions=true` on a handshaker/decoder does not by itself ensure `permessage-deflate` negotiation, proper encoders/decoders, and security policies are present. When using compression, install Netty-supported extension handlers and test compressed fragmented messages.
 
-### 19.3. Compression side channels
+### 19.3. Compression Side Channels
 
-Nén bí mật chung context với input do attacker điều khiển có thể làm lộ thông tin qua kích thước. Đánh giá risk trước khi bật compression/context takeover cho token/secret hoặc data nhạy cảm.
+Compressing secrets in the same context as attacker-controlled input can leak information via length. Assess the risk before enabling compression/context takeover for tokens/secrets or sensitive data.
 
-## 20. Masking áp dụng theo từng frame
+## 20. Masking Applies Per Frame
 
-Theo RFC 6455, mọi frame **client gửi tới server** phải mask riêng, kể cả continuation và control; **server gửi tới client** không mask:
+Per RFC 6455, every frame **sent from client to server** must be masked individually, including continuations and controls; **server-to-client** frames are unmasked:
 
 ```text
 Client → Server:
@@ -1033,67 +1033,67 @@ Server → Client:
   PONG FIN=1 MASK=0
 ```
 
-Masking key là phần của frame encoding, không phải encryption hay authentication. Netty WebSocket encoder/decoder xử lý masking theo vai trò client/server; ứng dụng không XOR lại payload đã decode.
+The masking key is part of frame encoding, not encryption or authentication. Netty's WebSocket encoder/decoder handles masking by client/server role; the application does not XOR decoded payloads again.
 
-### 20.1. Kiểm thử wire-level khác kiểm thử message aggregation
+### 20.1. Wire-Level Testing Differs from Message Aggregation Testing
 
-Một unit test chỉ tạo `new ContinuationWebSocketFrame(...)` bỏ qua MASK bit, raw opcode và extended payload length header. Kiểm thử malformed masking, control frames với `FIN=0`, RSV không hợp lệ, invalid length cần đi qua WebSocket frame decoder hoặc socket integration sau handshake.
+A unit test creating only `new ContinuationWebSocketFrame(...)` skips the `MASK` bit, raw opcode, and extended payload length header. Testing malformed masking, control frames with `FIN=0`, invalid RSV, and invalid lengths must go through the WebSocket frame decoder or post-handshake socket integration.
 
-## 21. CLOSE, incomplete message và Channel lifecycle
+## 21. CLOSE, Incomplete Messages, and Channel Lifecycle
 
-Khi WebSocket connection nhận CLOSE trong lúc một text/binary message đang phân mảnh, logical message chưa đủ **không được dispatch** như message thành công.
+When a WebSocket connection receives `CLOSE` while a text/binary message is mid-fragmentation, the incomplete logical message **must not be dispatched** as a successful message.
 
-Một đường cleanup đúng gồm:
+A proper cleanup path includes:
 
-1. Ngừng tiếp nhận data frames mới theo connection state.
-2. Hủy timeout task dành cho partial message.
-3. Báo consumer rằng operation chưa hoàn tất, nếu có.
-4. Release mọi ByteBuf do application đang giữ (không release những frame đã do Netty quản lý).
-5. Thực hiện close handshake theo protocol handler/policy.
-6. Không tiếp tục gửi continuation của message cũ.
-7. Fail các application promises đang đợi message ACK/response trên connection đó.
+1. Stop accepting new data frames per connection state.
+2. Cancel the timeout task for the partial message.
+3. Notify the consumer that the operation did not complete, if applicable.
+4. Release all `ByteBuf`s held by the application (do not release frames already managed by Netty).
+5. Perform the close handshake per protocol handler/policy.
+6. Stop sending continuations of the old message.
+7. Fail application promises waiting for message ACKs/responses on that connection.
 
-### 21.1. channelInactive khác CloseWebSocketFrame
+### 21.1. channelInactive Differs from CloseWebSocketFrame
 
-CloseWebSocketFrame là tín hiệu protocol, còn `channelInactive` có thể xảy ra do TCP reset, timeout hoặc lỗi transport trước khi nhận CLOSE. Cần cleanup trong cả hai đường. `handlerRemoved` cũng phải cleanup nếu handler có pending state, dù Channel vẫn active.
+`CloseWebSocketFrame` is a protocol signal, whereas `channelInactive` can occur due to TCP reset, timeout, or transport error before receiving `CLOSE`. Cleanup is needed on both paths. `handlerRemoved` must also clean up if the handler holds pending state, even while the Channel remains active.
 
-### 21.2. Close status codes thường gặp
+### 21.2. Common Close Status Codes
 
-| Code | Ý nghĩa | Cách dùng trong bài |
+| Code | Meaning | Usage in this lesson |
 | --- | --- | --- |
-| 1000 | Normal closure | Đóng phiên bình thường |
-| 1002 | Protocol error | CONT cô lập, data frames interleave sai |
-| 1003 | Unsupported data | Binary-only endpoint nhận text |
-| 1007 | Invalid frame payload data | UTF-8 text message không hợp lệ |
-| 1008 | Policy violation | Message timeout, rate/policy constraints theo lựa chọn ứng dụng |
-| 1009 | Message too big | Tổng message vượt max bytes |
-| 1011 | Unexpected condition | Lỗi xử lý phía server phù hợp |
-| 1005/1006 | Reserved semantic values | Không gửi làm Close status trên wire |
+| 1000 | Normal closure | Clean session termination |
+| 1002 | Protocol error | Orphan CONT, improperly interleaved data frames |
+| 1003 | Unsupported data | Binary-only endpoint receives text |
+| 1007 | Invalid frame payload data | Invalid UTF-8 text message |
+| 1008 | Policy violation | Message timeout, rate/policy constraints per app choice |
+| 1009 | Message too big | Total message exceeds max bytes |
+| 1011 | Unexpected condition | Appropriate server-side processing failure |
+| 1005/1006 | Reserved semantic values | Never send as a Close status on the wire |
 
-Các code cần được chọn theo chính sách rõ ràng; không lấy 1002 cho mọi error. Không gửi status 1005/1006 trong Close frame vì chúng được dành riêng cho mô tả tình huống, không phải frame payload code hợp lệ.
+Codes should be chosen by explicit policy; do not use `1002` for every error. Never send status `1005`/`1006` in a Close frame, as they are reserved for reporting conditions rather than valid wire payload codes.
 
-### 21.3. Reconnect không nối tiếp fragmented message cũ
+### 21.3. Reconnecting Does Not Continue an Old Fragmented Message
 
-Nếu TCP/WebSocket connection cũ đã đóng sau TEXT FIN=0, connection mới **không được** bắt đầu bằng CONT của message cũ. Application nếu cần resume phải định nghĩa protocol riêng như uploadId/offset/messageId và gửi message mới hợp lệ trên connection mới.
+If the old TCP/WebSocket connection closed after `TEXT FIN=0`, the new connection **must not** begin with a `CONT` of the old message. If an application needs resumability, it must define its own protocol (e.g., `uploadId`/`offset`/`messageId`) and send a fresh valid message on the new connection.
 
-## 22. Timeout cho incomplete messages và slow-fragment attack
+## 22. Incomplete-Message Timeouts and Slow-Fragment Attacks
 
-Một peer có thể gửi opener rồi vài byte mỗi 20 giây nhưng không bao giờ phát frame cuối:
+A peer may send an opener and then a few bytes every 20 seconds without ever sending the final frame:
 
 ```text
-t=0s    BINARY FIN=0, payload nhỏ
-t=20s   CONT FIN=0, payload 1 byte
-t=40s   CONT FIN=0, payload 1 byte
-t=60s   CONT FIN=0, payload 1 byte
+t=0s    BINARY FIN=0, small payload
+t=20s   CONT FIN=0, 1-byte payload
+t=40s   CONT FIN=0, 1-byte payload
+t=60s   CONT FIN=0, 1-byte payload
 ...
-không có FIN=1
+no FIN=1
 ```
 
-Nếu server chờ vô hạn, từng connection giữ timeout state, parser state và có thể nhiều retained buffers. Hàng nghìn connections cùng làm vậy có thể gây memory/resource exhaustion.
+If the server waits indefinitely, each connection holds timeout state, parser state, and potentially many retained buffers. Thousands of connections doing this can cause memory/resource exhaustion.
 
-### 22.1. Deadline từ opener không giống IdleStateHandler
+### 22.1. Deadline from the Opener Is Not IdleStateHandler
 
-`IdleStateHandler` có thể không phát hiện vì socket vẫn nhận bytes thường xuyên. Một **total incomplete-message deadline** cần được tính từ opener, không reset tự động khi PING hoặc tiny continuation xuất hiện.
+`IdleStateHandler` may not detect this because the socket still receives bytes regularly. A **total incomplete-message deadline** must be measured from the opener and must not reset automatically when PINGs or tiny continuations arrive.
 
 ```java
 ScheduledFuture<?> timer = ctx.executor().schedule(
@@ -1101,28 +1101,28 @@ ScheduledFuture<?> timer = ctx.executor().schedule(
     30, TimeUnit.SECONDS);
 ```
 
-Đây là pseudocode: hàm abort phải xóa state/hủy task và gửi Close frame phù hợp. Trong ví dụ streaming ở mục 17, timer được schedule trên owning EventLoop và hủy sau FIN=true. Không tạo Thread.sleep cho từng connection.
+This is pseudocode: the abort function must clear state/cancel tasks and send an appropriate Close frame. In the streaming example in Section 17, the timer is scheduled on the owning EventLoop and cancelled upon `FIN=true`. Never spawn `Thread.sleep` per connection.
 
-### 22.2. Giới hạn số fragments dù tổng bytes nhỏ
+### 22.2. Limit Fragment Count Even When Total Bytes Are Small
 
-Một peer có thể gửi 100.000 fragments, mỗi fragment 1 byte. Tổng dữ liệu chỉ khoảng 100 KiB nhưng số decode/callback/allocations rất lớn. Vì vậy đặt max fragments per message độc lập với max total bytes.
+A peer can send 100,000 1-byte fragments. Total data is only ~100 KiB, yet the number of decodes/callbacks/allocations is huge. Therefore cap max fragments per message independently of max total bytes.
 
-### 22.3. Control frames phải được xử lý kịp thời
+### 22.3. Control Frames Must Be Processed Promptly
 
-Trong khi message đang mở, PING/PONG/CLOSE không bị chặn bởi việc application đợi FIN. Tuy nhiên nếu application tự tắt autoRead quá lâu, control frames cũng bị trễ vì Netty không đọc bytes mới; cần cân bằng liveness và backpressure.
+While a message is open, PING/PONG/CLOSE are not blocked by the application waiting for `FIN`. However, if the application turns off `autoRead` for too long, control frames are also delayed because Netty stops reading new bytes; balance liveness and backpressure carefully.
 
-## 23. Backpressure khi gửi và nhận fragmented messages
+## 23. Backpressure When Sending and Receiving Fragmented Messages
 
-WebSocket chạy trên TCP nhưng application queues có thể tăng nhanh hơn khả năng xử lý:
+WebSocket runs over TCP, yet application queues can grow faster than processing capacity:
 
 - Channel outbound write buffer.
-- Inbound chunks retain/copy đưa sang worker.
-- Worker queue và database/storage writes.
-- Partial aggregated message ByteBuf.
+- Retained/copied inbound chunks queued for workers.
+- Worker queues and database/storage writes.
+- Partially aggregated message `ByteBuf`s.
 - Compression/decompression buffers.
 - Application-level ACK/retry promises.
 
-### 23.1. Xem Channel writability
+### 23.1. Observing Channel Writability
 
 ```java
 @Override
@@ -1139,23 +1139,23 @@ public void channelWritabilityChanged(
 }
 ```
 
-Hai hàm producer là logic ứng dụng. `isWritable()` là tín hiệu local Netty write buffer, không bảo đảm phía client đã xử lý xong message. Tránh enqueuing hàng nghìn frames trước khi quan sát writability.
+The two producer methods represent application logic. `isWritable()` is a local Netty write-buffer signal and does not guarantee the client has processed messages. Avoid enqueuing thousands of frames before checking writability.
 
-### 23.2. setAutoRead(false) không phải giải pháp duy nhất
+### 23.2. setAutoRead(false) Is Not the Only Solution
 
-Tạm dừng đọc từ socket có thể bảo vệ application queue trong một số kiến trúc, nhưng không loại bỏ bytes đã được giải mã/đã queue; đồng thời có thể trì hoãn PING/CLOSE. Nếu sử dụng, phải có policy rõ để bật lại, bounded worker queue, timeout và cleanup.
+Pausing socket reads can protect application queues in some architectures, but it does not eliminate bytes already decoded/queued; it can also delay PING/CLOSE. If used, have a clear resume policy, bounded worker queues, timeouts, and cleanup.
 
-### 23.3. Không block EventLoop
+### 23.3. Do Not Block the EventLoop
 
-Tránh `Future.get()`, `sync()`, `Thread.sleep()`, file/database synchronous writes và decompress/parse nặng trong `channelRead0`. Dùng bounded executor hoặc asynchronous storage API; copy/retain data theo ownership contract và release trong mọi nhánh kết quả.
+Avoid `Future.get()`, `sync()`, `Thread.sleep()`, synchronous file/database writes, and heavy decompression/parsing inside `channelRead0`. Use a bounded executor or asynchronous storage API; copy/retain data per ownership contracts and release on every outcome branch.
 
-### 23.4. Quota trên toàn service
+### 23.4. Service-Wide Quotas
 
-Ngay cả khi per-message cap=1 MiB, 10.000 connections đồng thời có thể tiêu thụ nhiều GiB memory. Cần max active connections, aggregate retained bytes, per-tenant quotas, rate limit và metrics. Đừng coi frame decoder limit là memory bound cho toàn server.
+Even with a 1 MiB per-message cap, 10,000 concurrent connections can consume many GiBs of memory. Enforce max active connections, aggregate retained bytes, per-tenant quotas, rate limits, and metrics. Never treat the frame decoder limit as a whole-server memory bound.
 
-## 24. Kiểm thử streaming handler bằng EmbeddedChannel
+## 24. Testing the Streaming Handler with EmbeddedChannel
 
-Bài test sau kiểm tra một binary message chia mảnh, xen PING, và consumer nhận đúng bytes trong **một logical message**. Test sử dụng `FragmentedBinaryStreamHandler` từ mục 17, không có protocol handler phía trước để nhánh đáp PONG được quan sát rõ.
+The following test verifies a fragmented binary message with an interleaved PING, ensuring the consumer receives the exact bytes in **one logical message**. The test uses `FragmentedBinaryStreamHandler` from Section 17 without an upstream protocol handler so the PONG reply branch can be observed directly.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -1245,24 +1245,24 @@ class WebSocketStreamingTest {
 }
 ```
 
-Producer/consumer test copy bytes trong `onChunk` vì inbound frame sẽ được auto-release. Ping không làm tăng fragment count hoặc kết thúc message. Outbound Pong giữ một retained reference tới payload của Ping và test phải release sau khi `readOutbound()`.
+The test's producer/consumer copies bytes inside `onChunk` because the inbound frame will auto-release. Ping neither increments fragment count nor terminates the message. The outbound Pong retains a reference to the Ping payload, and the test must release it after `readOutbound()`.
 
-### 24.1. Test orphan continuation và interleaved opener
+### 24.1. Testing Orphan Continuations and Interleaved Openers
 
-Gửi `ContinuationWebSocketFrame(FIN=true)` khi handler không có message đang mở; mong handler phát Close 1002 hoặc biểu hiện protocol failure theo cấu hình. Sau một Binary(FIN=false), gửi Text(FIN=true); phải reject, không coi text là một message độc lập.
+Send `ContinuationWebSocketFrame(FIN=true)` when the handler has no open message; expect Close 1002 or the configured protocol failure behavior. After a `Binary(FIN=false)`, send `Text(FIN=true)`; it must reject rather than treating the text as an independent message.
 
-Nếu test trực tiếp objects qua EmbeddedChannel, đây là **business handler validation**. Muốn xác minh raw wire decoder, cần frame decoder test riêng.
+When injecting objects directly into `EmbeddedChannel`, this tests **business handler validation**. To verify the raw wire decoder, write separate frame decoder tests.
 
-### 24.2. Test max frame, max message và max fragments
+### 24.2. Testing Max Frame, Max Message, and Max Fragments
 
-Để test hiệu quả, inject limits thay vì thật sự tạo message 1 MiB/512 fragments cho mọi unit test. Các boundary cases gồm: đúng giới hạn, vượt 1 byte, vượt 1 fragment, zero-length final continuation, incomplete message timeout và close cleanup.
+To test efficiently, inject limits rather than actually generating 1 MiB / 512-fragment messages for every unit test. Boundary cases include: exact limit, 1 byte over, 1 fragment over, zero-length final continuation, incomplete message timeout, and close cleanup.
 
-### 24.3. Test incomplete-message deadline
+### 24.3. Testing the Incomplete-Message Deadline
 
-Với bản Netty có hỗ trợ `EmbeddedChannel.advanceTimeBy` và `runScheduledPendingTasks()`, có thể tiến virtual time thay vì ngủ thật:
+With Netty versions supporting `EmbeddedChannel.advanceTimeBy` and `runScheduledPendingTasks()`, you can advance virtual time instead of sleeping for real:
 
 ```java
-// Pseudocode test bổ sung:
+// Additional test pseudocode:
 channel.writeInbound(binaryOpenerWithFinFalse());
 channel.advanceTimeBy(31, TimeUnit.SECONDS);
 channel.runScheduledPendingTasks();
@@ -1271,215 +1271,215 @@ assertEquals(1, sink.aborted);
 assertFalse(channel.isActive());
 ```
 
-`binaryOpenerWithFinFalse()` là fixture cần tự định nghĩa. Kiểm tra Netty version cụ thể; nếu không có virtual-time API, inject clock/scheduler giả. Đừng block EventLoop bằng Thread.sleep để giả lập thời gian.
+`binaryOpenerWithFinFalse()` is a fixture you define yourself. Check your specific Netty version; if no virtual-time API is available, inject a fake clock/scheduler. Never block the EventLoop with `Thread.sleep` to simulate time.
 
-## 25. Kiểm thử protocol wire-level và tích hợp socket
+## 25. Wire-Level Protocol and Socket Integration Testing
 
-Unit test aggregator/streaming handler không thay thế kiểm thử WebSocket frame decoder, handshake hoặc TCP/TLS. Kiểm thử integration cần xác minh:
+Unit testing the aggregator/streaming handler does not replace testing the WebSocket frame decoder, handshake, or TCP/TLS. Integration tests should verify:
 
-| Test | Yêu cầu |
+| Test | Requirement |
 | --- | --- |
-| HTTP/1.1 Upgrade handshake | Chỉ gửi WebSocket frames sau 101 Switching Protocols hợp lệ |
-| Text/Binary opener và CONT | Đúng type/message boundary |
-| TEXT FIN=0, PING, CONT FIN=1 | PONG phản hồi, message không bị phá |
-| CONT ở trạng thái idle | Protocol error/close policy |
-| BINARY opener rồi TEXT mới | Không interleave data messages |
-| Invalid control frame FIN=0 | Decoder reject |
-| Control payload dài hơn 125 B | Decoder reject |
-| Client thiếu MASK | Server reject raw frame |
-| Server gửi MASK=1 sai | Client reject raw frame |
-| RSV bits không thương lượng | Decoder/protocol reject |
-| UTF-8 split qua hai frames | Message hợp lệ khi bytes tổng đúng |
-| UTF-8 malformed | Reject theo close 1007 / configured policy |
-| Per-frame cap | Frame quá lớn bị từ chối |
-| Per-message cap | Chuỗi fragments nhỏ không vượt quota |
-| Compression và fragmented message | Decode/limit theo extension đã thương lượng |
-| Slow-fragment / timeout | Partial state và ByteBuf cleanup |
-| TCP reset giữa message | Không dispatch incomplete message |
-| Outbound nhiều producers | Data messages không bị interleave |
-| High-load/backpressure | Không queue buffer vô hạn |
+| HTTP/1.1 Upgrade handshake | Only send WebSocket frames after a valid 101 Switching Protocols |
+| Text/Binary opener and CONT | Proper type/message boundaries |
+| TEXT FIN=0, PING, CONT FIN=1 | PONG reply returned, message intact |
+| CONT in idle state | Protocol error/close policy |
+| BINARY opener followed by new TEXT | No interleaving of data messages |
+| Invalid control frame FIN=0 | Decoder rejects |
+| Control payload longer than 125 B | Decoder rejects |
+| Client missing MASK | Server rejects raw frame |
+| Server sending invalid MASK=1 | Client rejects raw frame |
+| Unnegotiated RSV bits | Decoder/protocol rejects |
+| UTF-8 split across two frames | Valid message when combined bytes are valid |
+| Malformed UTF-8 | Rejected per close 1007 / configured policy |
+| Per-frame cap | Oversized frame rejected |
+| Per-message cap | Series of small fragments cannot exceed quota |
+| Compression and fragmented message | Decoded/capped per negotiated extension |
+| Slow-fragment / timeout | Partial state and `ByteBuf` cleanup |
+| TCP reset mid-message | Incomplete message is not dispatched |
+| Multiple outbound producers | Data messages are not interleaved |
+| High-load/backpressure | No unbounded buffer queuing |
 
-### 25.1. Phân biệt packet capture với frame/message semantics
+### 25.1. Distinguishing Packet Captures from Frame/Message Semantics
 
-Một TCP segment có thể chứa nhiều WebSocket frames hoặc chỉ một phần header/frame; packet capture từ OS có thể bị ảnh hưởng bởi segmentation/offload. Đừng viết parser business dựa trên TCP packet boundaries.
+One TCP segment can hold multiple WebSocket frames or only part of a header/frame; OS packet captures can also be affected by segmentation/offload. Never write business parsers based on TCP packet boundaries.
 
-### 25.2. Text và binary payload validation
+### 25.2. Text and Binary Payload Validation
 
-Text có thể chứa JSON nhưng không có nghĩa mọi UTF-8 text đều là JSON hợp lệ. Binary có thể là Protobuf hoặc custom envelope; validate message length, version, auth và schema sau khi message hoàn chỉnh hoặc incremental parser được thiết kế đúng.
+Text may contain JSON, yet not every UTF-8 text is valid JSON. Binary may be Protobuf or a custom envelope; validate message length, version, auth, and schema once the message completes or in a properly designed incremental parser.
 
-## 26. Protocol error khác business error
+## 26. Protocol Errors Differ from Business Errors
 
-| Tình huống | Phân loại | Hành động gợi ý |
+| Situation | Classification | Suggested action |
 | --- | --- | --- |
-| CONT không có opener | Protocol violation | Close 1002 |
+| CONT without opener | Protocol violation | Close 1002 |
 | PING FIN=0 | Protocol violation | Decoder reject/close 1002 |
-| Text UTF-8 không hợp lệ | Invalid text data | Close 1007 |
-| Message vượt size budget | Message too big | Close 1009 |
-| Binary gửi tới binary-only endpoint đúng format | Hợp lệ | Xử lý |
-| Text gửi tới binary-only endpoint | Unsupported data policy | Close 1003 |
-| JSON text hợp lệ UTF-8 nhưng schema sai | Business validation | Response lỗi nghiệp vụ hoặc close theo contract |
-| Token/permission không hợp lệ | Authorization | Deny request/close theo policy |
-| Backend exception | Application error | Metrics và response/error theo semantics |
-| TCP reset giữa message | Transport interruption | Cleanup incomplete state |
+| Invalid UTF-8 text | Invalid text data | Close 1007 |
+| Message exceeds size budget | Message too big | Close 1009 |
+| Valid binary sent to binary-only endpoint | Valid | Process |
+| Text sent to binary-only endpoint | Unsupported data policy | Close 1003 |
+| Valid UTF-8 JSON with invalid schema | Business validation | Business error response or close per contract |
+| Invalid token/permissions | Authorization | Deny request/close per policy |
+| Backend exception | Application error | Metrics and response/error per semantics |
+| TCP reset mid-message | Transport interruption | Clean up incomplete state |
 
-Cần phân biệt telemetry của từng tầng; không ghi một metric “WebSocket decoder failed” cho mọi lỗi.
+Distinguish telemetry per layer; do not emit a single `"WebSocket decoder failed"` metric for every error.
 
-### 26.1. CLOSE giữa message không phải “mảnh cuối”
+### 26.1. CLOSE Mid-Message Is Not a "Final Fragment"
 
-Nếu nhận TEXT FIN=0 rồi CLOSE, frame CLOSE không có vai trò tổng hợp TEXT thành message hoàn chỉnh. Hủy partial message và cleanup.
+If receiving `TEXT FIN=0` followed by `CLOSE`, the `CLOSE` frame does not finalize the `TEXT` into a complete message. Abort the partial message and clean up.
 
-### 26.2. Masking không thay authentication
+### 26.2. Masking Does Not Replace Authentication
 
-Masking chỉ là biến đổi payload ở wire frame. Nó không mã hóa bí mật, xác minh sender hay ngăn replay. Dùng WSS/TLS cho transport confidentiality/integrity và application authorization theo endpoint/data model.
+Masking is purely a wire-frame payload transformation. It does not encrypt secrets, verify the sender, or prevent replay. Use WSS/TLS for transport confidentiality/integrity and application authorization per endpoint/data model.
 
-## 27. Quan sát production
+## 27. Production Observability
 
-Những metric hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| websocket_frames_received_total | Frames nhận theo opcode |
-| websocket_messages_completed_total | Logical messages hoàn chỉnh theo type |
-| websocket_fragmented_messages_total | Messages gồm nhiều frames |
-| websocket_fragments_per_message | Distribution số fragments |
-| websocket_message_bytes | Tổng bytes mỗi message |
-| websocket_incomplete_message_count | Bao nhiêu connections còn partial message |
-| websocket_incomplete_message_age_seconds | Thời gian partial message sống |
-| websocket_message_timeouts_total | Deadline vượt quá |
-| websocket_close_total | Close code categories |
-| websocket_invalid_utf8_total | Payload text sai |
-| websocket_protocol_errors_total | FIN/opcode/masking/RSV violations |
-| websocket_aggregator_rejects_total | Max message length exceeded |
-| websocket_pending_outbound_bytes | Local buffered bytes |
-| websocket_worker_queue_depth | Backpressure phía application |
-| event_loop_lag_seconds | Handler/timer bị chậm |
+| `websocket_frames_received_total` | Frames received by opcode |
+| `websocket_messages_completed_total` | Completed logical messages by type |
+| `websocket_fragmented_messages_total` | Messages consisting of multiple frames |
+| `websocket_fragments_per_message` | Distribution of fragment counts |
+| `websocket_message_bytes` | Total bytes per message |
+| `websocket_incomplete_message_count` | How many connections still hold partial messages |
+| `websocket_incomplete_message_age_seconds` | Age of live partial messages |
+| `websocket_message_timeouts_total` | Deadlines exceeded |
+| `websocket_close_total` | Close code categories |
+| `websocket_invalid_utf8_total` | Invalid text payloads |
+| `websocket_protocol_errors_total` | FIN/opcode/masking/RSV violations |
+| `websocket_aggregator_rejects_total` | Max message length exceeded |
+| `websocket_pending_outbound_bytes` | Locally buffered bytes |
+| `websocket_worker_queue_depth` | Application-side backpressure |
+| `event_loop_lag_seconds` | Delayed handlers/timers |
 
-### 27.1. Đừng đưa payload hoặc connection ID vào metric labels
+### 27.1. Do Not Put Payloads or Connection IDs in Metric Labels
 
-Raw message payload, user ID, full URL, token và arbitrary connection ID gây cardinality cao và có thể rò dữ liệu. Dùng labels bounded như endpoint name, message type, error category; correlation ID có thể đặt trong trace/log có masking.
+Raw message payloads, user IDs, full URLs, tokens, and arbitrary connection IDs cause high cardinality and risk leaking data. Use bounded labels like endpoint name, message type, and error category; correlation IDs can go into masked traces/logs.
 
-### 27.2. Chẩn đoán đúng tầng
+### 27.2. Diagnosing at the Right Layer
 
-- Nhiều opener nhưng ít final continuation → slow clients, timeout hoặc transport issues.
-- UTF-8 failures tăng → encoding bug hoặc input không tin cậy.
-- Aggregator rejects tăng → message size distribution vượt cap hoặc abuse.
-- ByteBuf direct memory tăng theo partial message → quota/cleanup vấn đề.
-- EventLoop lag tăng → blocking handler hoặc CPU load, gây PING/PONG trễ.
-- Write future success nhưng client không ACK nghiệp vụ → cần application-level confirmation, không thể dựa vào FIN.
+- Many openers but few final continuations → slow clients, timeouts, or transport issues.
+- Rising UTF-8 failures → encoding bug or untrusted input.
+- Rising aggregator rejects → message size distribution exceeding cap or abuse.
+- Growing `ByteBuf` direct memory tied to partial messages → quota/cleanup bug.
+- Rising EventLoop lag → blocking handlers or CPU load, delaying PING/PONG.
+- Write future succeeds yet client sends no business ACK → application-level confirmation is required; do not rely on FIN.
 
-## 28. Lỗi triển khai thường gặp và cách khắc phục
+## 28. Common Implementation Mistakes and Fixes
 
-**Lỗi 1 — Coi mỗi WebSocket frame là một message.** Xử lý theo FIN/continuation hoặc đặt aggregator.
+**Mistake 1 — Treating each WebSocket frame as a message.** Handle per FIN/continuation or insert an aggregator.
 
-**Lỗi 2 — Dựa vào mỗi TCP read để xác định frame.** Dùng WebSocket decoder chuẩn.
+**Mistake 2 — Using each TCP read to determine frame boundaries.** Use a standard WebSocket decoder.
 
-**Lỗi 3 — Nhầm FIN với TCP FIN hoặc Connection close.** FIN của WebSocket chỉ kết thúc message.
+**Mistake 3 — Confusing WebSocket FIN with TCP FIN or Connection close.** WebSocket FIN only ends a message.
 
-**Lỗi 4 — Nhận CONT trong trạng thái idle như text mới.** Đây là protocol error.
+**Mistake 4 — Treating CONT in idle state as new text.** That is a protocol error.
 
-**Lỗi 5 — Gửi TEXT mới khi message cũ chưa FIN=true.** Serialize data message fragments.
+**Mistake 5 — Sending a new TEXT while the previous message is not FIN=true.** Serialize data message fragments.
 
-**Lỗi 6 — Ghép Ping payload vào body.** Control frames riêng và có thể xen giữa.
+**Mistake 6 — Appending Ping payloads to the message body.** Control frames are separate and may interleave.
 
-**Lỗi 7 — Gửi control frame FIN=false hoặc >125 byte.** Không được phân mảnh control frames.
+**Mistake 7 — Sending control frames with FIN=false or >125 bytes.** Control frames must never be fragmented.
 
-**Lỗi 8 — Decode UTF-8 riêng từng fragment.** Dùng incremental validator hoặc aggregate rồi decode.
+**Mistake 8 — Decoding UTF-8 per individual fragment.** Use an incremental validator or aggregate before decoding.
 
-**Lỗi 9 — Chỉ giới hạn từng frame.** Giới hạn tổng message bytes, fragments count và deadline.
+**Mistake 9 — Capping only individual frames.** Cap total message bytes, fragment counts, and deadlines.
 
-**Lỗi 10 — Không giới hạn decompressed payload.** Compression bomb có thể vượt cap trên wire.
+**Mistake 10 — Failing to cap decompressed payloads.** Compression bombs can bypass wire caps.
 
-**Lỗi 11 — Đặt HttpObjectAggregator để ghép WebSocket frames.** Phải dùng WebSocketFrameAggregator hoặc custom state.
+**Mistake 11 — Using HttpObjectAggregator to combine WebSocket frames.** Use `WebSocketFrameAggregator` or custom state.
 
-**Lỗi 12 — Không kiểm tra ByteBuf auto-release.** Có thể use-after-release hoặc double release.
+**Mistake 12 — Ignoring ByteBuf auto-release.** Risk of use-after-release or double release.
 
-**Lỗi 13 — Retain buffer nhưng không release khi timeout/close.** Dễ rò direct memory.
+**Mistake 13 — Retaining buffers without releasing on timeout/close.** Easily leaks direct memory.
 
-**Lỗi 14 — Block EventLoop trong fragment callback.** Gây tăng latency trên toàn Channel group.
+**Mistake 14 — Blocking the EventLoop inside fragment callbacks.** Increases latency across the entire Channel group.
 
-**Lỗi 15 — Không dọn partial message khi Channel inactive.** Hệ thống giữ stale state.
+**Mistake 15 — Failing to clean up partial messages on Channel inactive.** System retains stale state.
 
-**Lỗi 16 — Reset deadline mỗi khi PING.** Cho phép slow-message sống mãi.
+**Mistake 16 — Resetting the deadline on every PING.** Allows slow-message attacks to live forever.
 
-**Lỗi 17 — Dùng một stateful handler @Sharable trên mọi Channel.** Có thể trộn data giữa clients.
+**Mistake 17 — Using a stateful @Sharable handler across all Channels.** Can mix data between clients.
 
-**Lỗi 18 — Tin masking là encryption/authentication.** Cần WSS và authz riêng.
+**Mistake 18 — Treating masking as encryption/authentication.** Separate WSS and authz are required.
 
-**Lỗi 19 — Unit test object-level rồi tin đã kiểm thử raw wire.** Cần decoder/handshake/integration tests.
+**Mistake 19 — Running object-level unit tests and assuming raw wire behavior is tested.** Add decoder/handshake/integration tests.
 
-**Lỗi 20 — Dùng WebSocket FIN như application ACK.** FIN không nói remote business handler đã xử lý thành công.
+**Mistake 20 — Treating WebSocket FIN as an application ACK.** FIN does not mean the remote business handler succeeded.
 
-## 29. Checklist trước khi phát hành
+## 29. Pre-Release Checklist
 
-1. Endpoint xác định được text, binary hay cả hai không?
-2. Pipeline đã có WebSocket frame decoder/handshake đúng chưa?
-3. Đã quyết định dùng aggregator hay streaming state machine chưa?
-4. Có giới hạn riêng từng frame và tổng message không?
-5. Có max fragments/message và total incomplete deadline không?
-6. Có chấp nhận Ping/Pong xen giữa data fragments không?
-7. UTF-8 text được validate across frames không?
-8. Control frames được bảo đảm FIN=1, payload <=125 B không?
-9. Masking client/server và RSV extension validation đúng không?
-10. Với compression, đã giới hạn decompressed bytes/time chưa?
-11. Có cleanup khi CLOSE, channelInactive, handlerRemoved và exception không?
-12. `ByteBuf` retain/copy/release có ownership rõ không?
-13. Có tránh blocking EventLoop và worker queue unbounded không?
-14. Có giới hạn aggregate pending bytes trên toàn server không?
-15. Có outbound coordinator nếu nhiều tasks gửi fragments cùng Channel không?
-16. Có phân biệt protocol errors với business schema/auth errors không?
-17. Có application ACK nếu nghiệp vụ cần delivery confirmation không?
-18. Có test EmbeddedChannel cho fragments, UTF-8, Ping và timeout không?
-19. Có socket integration test cho raw opcode/mask/RSV/close handshake không?
-20. Có quan sát incomplete-message age, reject rate và direct memory pressure không?
+1. Does the endpoint define whether it accepts text, binary, or both?
+2. Does the pipeline include the proper WebSocket frame decoder/handshake?
+3. Have you chosen between the aggregator and a streaming state machine?
+4. Are both per-frame and total-message limits enforced?
+5. Are max fragments/message and a total incomplete deadline enforced?
+6. Are interleaved Ping/Pong frames accepted between data fragments?
+7. Is UTF-8 text validated across frames?
+8. Are control frames guaranteed `FIN=1` and payload `<=125` B?
+9. Are client/server masking and RSV extension validation correct?
+10. When using compression, are decompressed bytes/time bounded?
+11. Is cleanup executed on `CLOSE`, `channelInactive`, `handlerRemoved`, and exceptions?
+12. Does `ByteBuf` retain/copy/release have explicit ownership?
+13. Are blocking the EventLoop and unbounded worker queues avoided?
+14. Is total pending bytes bounded across the entire server?
+15. Is there an outbound coordinator if multiple tasks send fragments on the same Channel?
+16. Are protocol errors distinguished from business schema/auth errors?
+17. Is there an application ACK if business logic requires delivery confirmation?
+18. Are there `EmbeddedChannel` tests for fragments, UTF-8, Ping, and timeouts?
+19. Are there socket integration tests for raw opcode/mask/RSV/close handshake?
+20. Are incomplete-message age, reject rate, and direct memory pressure monitored?
 
-## 30. Câu hỏi tự kiểm tra và bài tập
+## 30. Self-Check Questions and Exercises
 
-**Câu hỏi kiến thức:**
+**Knowledge Questions:**
 
-1. WebSocket frame khác WebSocket message ở điểm nào?
-2. Opcode 0x0 có tự định nghĩa message type không?
-3. Tại sao TEXT FIN=0 phải theo sau bởi continuation frames?
-4. Một PING ở giữa hai data fragments ảnh hưởng body message thế nào?
-5. Vì sao control frames không được fragment?
-6. Ký tự UTF-8 nhiều bytes bị cắt giữa frames cần validate ra sao?
-7. Vì sao per-frame max payload chưa đủ giới hạn tổng message?
-8. Khi nào nên chọn WebSocketFrameAggregator?
-9. Aggregator khác HttpObjectAggregator thế nào?
-10. Vì sao `SimpleChannelInboundHandler` có thể auto-release frame?
-11. `retainedDuplicate()` khác `copy()` thế nào?
-12. Vì sao lưu ByteBuf vào worker queue cần quota/cancel cleanup?
-13. Close frame khi message chưa hoàn tất nên xử lý thế nào?
-14. Slow-fragment attack khác connection idle như thế nào?
-15. Masking có phải encryption không?
-16. permessage-deflate ảnh hưởng fragmentation và size limits ra sao?
-17. EmbeddedChannel business test kiểm tra được gì, không kiểm tra được gì?
-18. Khi một write future thành công, điều đó có chứng minh application ACK không?
+1. How does a WebSocket frame differ from a WebSocket message?
+2. Does opcode `0x0` define a message type by itself?
+3. Why must `TEXT FIN=0` be followed by continuation frames?
+4. How does a PING between two data fragments affect the message body?
+5. Why must control frames not be fragmented?
+6. How must multi-byte UTF-8 characters split across frames be validated?
+7. Why is a per-frame max payload insufficient to bound the total message?
+8. When should you choose `WebSocketFrameAggregator`?
+9. How does it differ from `HttpObjectAggregator`?
+10. Why can `SimpleChannelInboundHandler` auto-release frames?
+11. How does `retainedDuplicate()` differ from `copy()`?
+12. Why does storing `ByteBuf` in a worker queue require quotas and cancellation cleanup?
+13. How should a Close frame arriving mid-message be handled?
+14. How does a slow-fragment attack differ from an idle connection?
+15. Is masking encryption?
+16. How does `permessage-deflate` affect fragmentation and size limits?
+17. What can an `EmbeddedChannel` business test verify, and what can it not verify?
+18. When a write future succeeds, does that prove an application ACK?
 
-**Bài tập A — Aggregation:** gửi TEXT FIN=0 và CONT FIN=1 qua EmbeddedChannel + WebSocketFrameAggregator. Xác minh chỉ một message hoàn chỉnh và release output.
+**Exercise A — Aggregation:** Send `TEXT FIN=0` and `CONT FIN=1` through `EmbeddedChannel` + `WebSocketFrameAggregator`. Verify only one complete message emerges and release the output.
 
-**Bài tập B — UTF-8:** chia ba bytes của ký tự euro thành hai frames rồi validate bằng Utf8FrameValidator; thử thêm malformed byte sequence và quan sát error.
+**Exercise B — UTF-8:** Split the three bytes of the euro sign across two frames and validate with `Utf8FrameValidator`; also test a malformed byte sequence and observe the error.
 
-**Bài tập C — Control frame:** đặt PING giữa binary opener/continuation; xác minh PONG được trả, consumer nhận đúng total bytes, không cộng PING vào body.
+**Exercise C — Control Frame:** Place a `PING` between a binary opener and continuation; verify `PONG` is returned, the consumer receives the exact total bytes, and `PING` is not added to the body.
 
-**Bài tập D — Resource quotas:** thiết lập message cap nhỏ, giới hạn max fragments và timeout. Thử oversized message, tiny fragments, opener không có FIN cuối và cleanup khi Channel đóng.
+**Exercise D — Resource Quotas:** Configure a small message cap, max fragments, and timeout. Test an oversized message, tiny fragments, an opener without a final FIN, and cleanup on Channel close.
 
-**Bài tập E — Outbound messages:** viết per-Channel queue để hai producers không interleave fragments, đồng thời hỗ trợ control PING và writability-driven sending.
+**Exercise E — Outbound Messages:** Write a per-Channel queue so two producers never interleave fragments, while still supporting control PINGs and writability-driven sending.
 
-**Bài tập F — Ownership:** echo binary bằng retainedDuplicate, sau đó viết phiên bản copy; dùng leak detection và test refCnt trong success/failure/close.
+**Exercise F — Ownership:** Echo binary using `retainedDuplicate`, then write a `copy` version; run with leak detection and assert `refCnt` across success, failure, and close.
 
-**Bài tập G — Compression:** dựng test handshake với permessage-deflate, gửi compressed fragmented message rồi xác minh payload sau inflate không vượt quota.
+**Exercise G — Compression:** Set up a handshake test with `permessage-deflate`, send a compressed fragmented message, and verify the inflated payload does not exceed quota.
 
-**Bài tập H — Production scenario:** thiết kế binary upload qua WebSocket với bounded workers, total message deadline, streaming checksum, rate limiting, overall resource budget và application-level ACK.
+**Exercise H — Production Scenario:** Design binary upload over WebSocket with bounded workers, a total message deadline, streaming checksums, rate limiting, an overall resource budget, and application-level ACKs.
 
-## 31. Tài liệu tham khảo
+## 31. References
 
-- **RFC 6455**, đặc biệt mục 5.2–5.5 (data framing, fragmentation và control frames), mục 7 (closing handshake), mục 8.1 (UTF-8), mục 10 (security considerations): https://www.rfc-editor.org/rfc/rfc6455
-- **Netty 4.1 API**, các lớp `WebSocketFrame`, `ContinuationWebSocketFrame`, `WebSocketFrameAggregator`, `WebSocketServerProtocolHandler`, `Utf8FrameValidator`: https://netty.io/4.1/api/io/netty/handler/codec/http/websocketx/package-summary.html
+- **RFC 6455**, especially Sections 5.2–5.5 (data framing, fragmentation, and control frames), Section 7 (closing handshake), Section 8.1 (UTF-8), Section 10 (security considerations): https://www.rfc-editor.org/rfc/rfc6455
+- **Netty 4.1 API**, `WebSocketFrame`, `ContinuationWebSocketFrame`, `WebSocketFrameAggregator`, `WebSocketServerProtocolHandler`, `Utf8FrameValidator`: https://netty.io/4.1/api/io/netty/handler/codec/http/websocketx/package-summary.html
 - **Netty 4.1 API**, `SimpleChannelInboundHandler`: https://netty.io/4.1/api/io/netty/channel/SimpleChannelInboundHandler.html
 - **Netty 4.1 API**, `EmbeddedChannel`: https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html
 
-Phiên bản Netty cần được kiểm tra theo dependencies thực tế. Những đoạn code được viết theo API Netty 4.1/Java 17+ làm tài liệu học; tính chính xác runtime/integration sẽ được kiểm tra trong bước Content QA chuyên môn của dự án.
+Netty versions must be verified against actual project dependencies. Code snippets are written against Netty 4.1/Java 17+ as learning material; runtime/integration accuracy will be verified during the project's specialist Content QA step.
 
-## 32. Ghi nhớ
+## 32. Takeaway
 
-**Một WebSocket message có thể nằm trong một data frame hoặc nhiều frames, bắt đầu bằng Text/Binary và tiếp tục qua opcode=0x0 cho đến FIN=true.** Control frames như PING/PONG/CLOSE có thể xuất hiện giữa fragments nhưng không góp vào payload và không được fragment. UTF-8 text phải hợp lệ trên toàn message, không nhất thiết từng frame. Với Netty, chọn `WebSocketFrameAggregator` khi message nhỏ/có cap hoặc streaming handler khi cần xử lý incremental; ở cả hai cách phải quản lý max frame, max message, số fragments, incomplete-message deadline, extension decompression, ByteBuf ownership và backpressure. Không chặn EventLoop, không quên dọn state khi CLOSE/channelInactive, và dùng EmbeddedChannel cùng socket tests để xác minh cả message assembly lẫn wire protocol. **FIN hoàn tất WebSocket message, không đóng TCP connection và không phải application ACK.**
+**A WebSocket message can span one data frame or multiple frames, starting with Text/Binary and continuing via `opcode=0x0` until `FIN=true`.** Control frames such as PING/PONG/CLOSE may appear between fragments, yet do not contribute to the payload and must not be fragmented. Text UTF-8 must be valid across the whole message, not necessarily per frame. With Netty, choose `WebSocketFrameAggregator` for small/capped messages or a streaming handler for incremental processing; in either approach, enforce max frame, max message, fragment count, incomplete-message deadlines, extension decompression limits, `ByteBuf` ownership, and backpressure. Never block the `EventLoop`, never forget cleanup on `CLOSE`/`channelInactive`, and use both `EmbeddedChannel` and socket tests to verify both message assembly and wire protocol. **FIN finishes a WebSocket message—it does not close the TCP connection and is not an application ACK.**

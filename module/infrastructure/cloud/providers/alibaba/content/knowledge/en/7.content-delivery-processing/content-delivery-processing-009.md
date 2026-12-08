@@ -1,87 +1,87 @@
-# Theo dõi cache hit ratio, origin traffic và chi phí CDN
+# Monitoring Cache Hit Ratio, Origin Traffic, and CDN Costs
 
-Một website thương mại điện tử có thể phân phối hàng triệu ảnh sản phẩm, tệp JavaScript/CSS hoặc bộ cài ứng dụng mỗi ngày. Nếu từng request đều đến máy chủ gốc (**origin**) chạy trên ECS, OSS hoặc một hệ thống khác, máy chủ dễ quá tải, người dùng ở xa gặp độ trễ cao và chi phí truyền dữ liệu tăng. **Alibaba Cloud CDN (Content Delivery Network)** đặt các bản sao nội dung tại những **Point of Presence (POP)** gần người dùng để giảm số lần truy vấn origin. Tuy nhiên, việc bật CDN chỉ tạo ra cơ chế cache; hiệu quả thực tế cần được đo bằng các chỉ số **cache hit ratio**, **origin traffic**, HTTP error, latency và **hóa đơn của cả CDN lẫn origin**.
+An e-commerce website may deliver millions of product images, JavaScript/CSS bundles, or application installers daily. If every request reaches the origin server (**origin**) running on ECS, OSS, or another backend, the origin easily saturates, distant users suffer high latency, and data transfer costs climb. **Alibaba Cloud CDN (Content Delivery Network)** caches content copies at **Points of Presence (POPs)** near users to cut origin queries. However, merely turning on CDN only provides the caching mechanism; real effectiveness must be measured via **cache hit ratio**, **origin traffic**, HTTP errors, latency, and **both CDN and origin billing**.
 
-Bài học thuộc chương **Phân phối và xử lý nội dung** của module **CLOUD_PROVIDERS_ALIBABA**. Trong quá trình xây dựng, bảo mật, mở rộng và vận hành ứng dụng Alibaba Cloud — từ RAM, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless và tích hợp sự kiện — người học cần biết phân biệt hiệu năng phân phối nội dung với chi phí hạ tầng bên dưới. Tình huống xuyên suốt của bài là domain `static.example.com` phân phối ảnh sản phẩm từ một bucket OSS qua Alibaba Cloud CDN.
+This lesson belongs to the **Content Delivery and Processing** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. While building, securing, scaling, and operating Alibaba Cloud applications—spanning RAM, VPC, ECS, OSS, databases, containers, serverless, and event integration—learners must separate delivery performance from underlying infrastructure costs. Throughout this lesson, the running scenario uses domain `static.example.com` serving product images from an OSS bucket via Alibaba Cloud CDN.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích luồng **client → L1 POP → L2 POP → origin** và sự khác nhau giữa cache hit, cache miss, cache refresh và prefetch.
-2. Tính đúng **request hit ratio**, **byte hit ratio**; phân biệt hai tỷ lệ khi kích thước đối tượng khác nhau.
-3. Đọc **Resource Monitoring** và **Real-time Monitoring** để theo dõi client traffic/bandwidth, back-to-origin traffic/bandwidth, QPS và mã HTTP.
-4. Kiểm tra cache của một URL bằng `curl`, `X-Cache` và `Age`; phân biệt MISS tại L1 với truy cập origin thực sự.
-5. Phân tích nguyên nhân origin traffic tăng: TTL ngắn, origin `Cache-Control`, cache key bị phân mảnh, query parameters, URL mới, purge/prefetch hoặc tải file theo `Range`.
-6. Phân biệt **phí CDN outbound** với **phí origin egress**, đặc biệt khi OSS làm origin, đồng thời lập dự toán có tính phí HTTPS requests, logs và các tính năng bổ sung.
-7. Xây dựng dashboard, ngưỡng cảnh báo, quy trình khắc phục và phép thử trước/sau tối ưu mà không làm cache dữ liệu riêng tư.
+1. Explain the **client → L1 POP → L2 POP → origin** flow and distinguish cache hit, cache miss, cache refresh, and prefetch.
+2. Accurately compute **request hit ratio** and **byte hit ratio**, and explain why the two diverge when object sizes vary.
+3. Read **Resource Monitoring** and **Real-time Monitoring** to track client traffic/bandwidth, back-to-origin traffic/bandwidth, QPS, and HTTP status codes.
+4. Inspect caching of a URL with `curl`, `X-Cache`, and `Age`, distinguishing an L1 MISS from an actual origin fetch.
+5. Diagnose rising origin traffic: short TTLs, origin `Cache-Control`, fragmented cache keys, query parameters, new URLs, purge/prefetch, and `Range` downloads.
+6. Separate **CDN outbound fees** from **origin egress fees**—especially with OSS origins—and build cost estimates including HTTPS requests, logs, and add-on features.
+7. Design dashboards, alert thresholds, remediation workflows, and before/after optimization tests without ever caching private data.
 
-## 2. CDN thực sự truyền dữ liệu theo những chặng nào?
+## 2. Which Hops Does a CDN Actually Transfer Data Across?
 
-Alibaba Cloud CDN có hệ thống POP phân tầng:
+Alibaba Cloud CDN operates a tiered POP hierarchy:
 
-- **L1 POP** nằm gần người dùng và phục vụ request trực tiếp.
-- **L2 POP** đóng vai trò lớp cache trung gian; khi L1 không có nội dung, một số đường đi sẽ thử tìm tại L2.
-- **Origin** là nguồn dữ liệu cuối cùng: bucket **OSS**, máy chủ **ECS/Nginx**, dịch vụ tại IDC hoặc một origin type khác được hỗ trợ.
+- **L1 POPs** sit close to users and serve incoming requests directly.
+- **L2 POPs** act as an intermediate cache tier; when L1 lacks an object, certain paths check L2 first.
+- **Origin** is the authoritative source: an **OSS** bucket, **ECS/Nginx** server, IDC host, or other supported origin type.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / Client"] -->|"1. Request HTTPS"| L1["CDN L1 POP"]
-    L1 -->|"Nếu L1 MISS"| L2["CDN L2 POP"]
-    L2 -->|"Nếu L2 MISS"| O["Origin OSS / ECS"]
+    U["User / Client"] -->|"1. HTTPS request"| L1["CDN L1 POP"]
+    L1 -->|"If L1 MISS"| L2["CDN L2 POP"]
+    L2 -->|"If L2 MISS"| O["Origin OSS / ECS"]
     O -->|"Origin response / egress"| L2
-    L2 -->|"Đưa nội dung về L1"| L1
+    L2 -->|"Relay content to L1"| L1
     L1 -->|"2. Client delivery / CDN outbound"| U
-    L1 -. "Cache HIT: trả trực tiếp" .-> U
+    L1 -. "Cache HIT: serve directly" .-> U
     L1 -. "Monitoring / access logs" .-> M["CDN Console / SLS"]
     O -. "Origin metrics / bill" .-> B["OSS/ECS/IDC monitoring & billing"]
 ~~~
 
-Sơ đồ là luồng logic: trong mỗi lượt truy cập cụ thể, POP có thể lấy nội dung trực tiếp từ cache, lớp POP trung gian hoặc origin theo chính sách và tính năng được bật.
+The diagram depicts a logical flow: on any individual request, a POP may retrieve content from its local cache, an intermediate POP tier, or the origin depending on active policies and enabled features.
 
-### Ba trường hợp và ý nghĩa chi phí
+### Three Cases and Their Cost Implications
 
-| Trường hợp | Diễn biến | Dữ liệu tới user | Origin có gửi payload? |
+| Case | What Happens | Data to User | Does Origin Send Payload? |
 |---|---|---|---|
-| **L1 HIT** | L1 có object còn hiệu lực | L1 → client | Thông thường không |
-| **L1 MISS, L2 HIT** | L1 thiếu object, L2 đã cache | L2 → L1 → client | Không cần lấy lại object từ origin |
-| **L1 và L2 đều MISS** | POP phải gọi origin | Origin → POP → client | Có, phát sinh origin traffic |
+| **L1 HIT** | L1 holds a valid object | L1 → client | Normally no |
+| **L1 MISS, L2 HIT** | L1 lacks object, L2 has it cached | L2 → L1 → client | No need to re-fetch object from origin |
+| **Both L1 and L2 MISS** | POP must query the origin | Origin → POP → client | Yes, generates origin traffic |
 
-Điểm cần nhớ: **`X-Cache: MISS` ở client thường mô tả cache L1; không đủ để chứng minh yêu cầu đã về origin**. Alibaba Cloud nêu rằng hit ratio hiển thị trên CDN Console phản ánh lớp L1, trong khi L1 MISS có thể HIT tại L2. Để khẳng định origin tải bao nhiêu, phải dùng **Back-to-origin Data Transfer/Bandwidth** hoặc telemetry của origin.
+Key takeaway: **`X-Cache: MISS` at the client usually reflects L1 cache only; it does not prove the request reached the origin**. Alibaba Cloud notes that the hit ratio shown in the CDN Console reflects the L1 tier, whereas an L1 MISS may still HIT at L2. To verify real origin load, inspect **Back-to-origin Data Transfer/Bandwidth** or origin-side telemetry.
 
-### Client traffic và origin traffic
+### Client Traffic vs. Origin Traffic
 
-**Client outbound traffic** (cũng gọi *CDN outbound*) là lưu lượng POP gửi về người dùng. Đây là cơ sở tính phí chính trong gói CDN kiểu **pay-by-data-transfer**.
+**Client outbound traffic** (also called *CDN outbound*) is the data POPs send to end users. It forms the primary billing basis in **pay-by-data-transfer** CDN plans.
 
-**Back-to-origin traffic** là lượng dữ liệu **origin gửi tới CDN POP** khi POP cần lấy nội dung mới. Nó là chỉ số quan trọng của tải origin và chi phí egress từ origin. Alibaba Cloud CDN **không tính phí riêng cho lưu lượng origin-fetch**; điều đó không có nghĩa nguồn dữ liệu miễn phí. Khi origin là OSS, OSS có thể thu phí **back-to-origin traffic**; nếu origin là ECS/IDC, mạng egress hoặc nhà cung cấp đường truyền có thể tính tiền.
+**Back-to-origin traffic** is the data **the origin sends to CDN POPs** when POPs must fetch fresh content. It is a critical metric for origin load and origin egress cost. Alibaba Cloud CDN **does not charge a separate CDN fee for origin-fetch traffic**; however, that does not make the source free. When OSS is the origin, OSS can bill **back-to-origin traffic**; when ECS/IDC is the origin, network egress or carrier circuits may bill you.
 
-## 3. Cache hit ratio có hai cách đo
+## 3. Two Ways to Measure Cache Hit Ratio
 
-Chỉ nhìn một con số “Hit Rate” là chưa đủ. Alibaba Cloud CDN công bố **byte hit ratio** và **request hit ratio**.
+Looking at a single "Hit Rate" number is insufficient. Alibaba Cloud CDN reports both **byte hit ratio** and **request hit ratio**.
 
-### 3.1. Request hit ratio: tỷ lệ request được cache đáp ứng
+### 3.1. Request Hit Ratio: Share of Requests Served from Cache
 
 \[
 H_{\text{request}} = \frac{R_{\text{hit}}}{R_{\text{total}}}\times 100\%
 \]
 
-Trong đó:
+Where:
 
-- `R_hit` là số request được ghi nhận **HIT** ở tầng cache theo cách đo của dịch vụ.
-- `R_total` là tổng request thuộc phạm vi đo trong cùng khoảng thời gian.
-- Mẫu số phải khác 0; khi không có request, nên hiển thị **N/A**, không tự coi hit ratio là 0%.
+- `R_hit` is the number of requests recorded as **HIT** at the cache tier per the service's measurement definition.
+- `R_total` is total requests within the measured scope over the same window.
+- The denominator must be non-zero; when traffic is zero, display **N/A** instead of treating hit ratio as 0%.
 
-Ví dụ domain nhận **1.000.000 request**, trong đó **880.000 request HIT**:
+Suppose a domain receives **1,000,000 requests**, of which **880,000 are HIT**:
 
 \[
 H_{\text{request}}=\frac{880\,000}{1\,000\,000}\times100\%=88\%
 \]
 
-Đây là chỉ số hữu ích để đánh giá **tần suất phải xử lý cache miss**. Nó không tự cho biết miss xảy ra với các file nhỏ hay lớn, cũng không bằng tỷ lệ request thực sự đến origin nếu L2 và các cơ chế coalescing/range fetch tham gia.
+This metric helps evaluate **how often cache misses must be handled**. It reveals neither whether misses involve tiny or huge files, nor the exact fraction of requests hitting the origin when L2 caching, request coalescing, or Range fetches participate.
 
-### 3.2. Byte hit ratio: tỷ lệ dữ liệu tiết kiệm khỏi origin
+### 3.2. Byte Hit Ratio: Share of Data Saved from Origin
 
-Theo cách tính của Alibaba Cloud CDN:
+Per Alibaba Cloud CDN's formula:
 
 \[
 H_{\text{byte}} =
@@ -89,150 +89,150 @@ H_{\text{byte}} =
 {B_{\text{edge-to-client}}}\times 100\%
 \]
 
-Với:
+Where:
 
-- `B_edge-to-client`: tổng **byte POP gửi tới client** trong phạm vi đo.
-- `B_origin-to-POP`: tổng **byte origin gửi lại POP** để đáp ứng việc lấy nội dung.
-- Cần dùng cùng đơn vị, cùng domain và khoảng thời gian khi so sánh.
+- `B_edge-to-client`: total **bytes POPs sent to clients** in the measured scope.
+- `B_origin-to-POP`: total **bytes the origin returned to POPs** for content fetches.
+- Use identical units, domains, and time windows when comparing.
 
-Ví dụ POP phục vụ **1.200 GB** tới khách truy cập, origin chỉ gửi **300 GB** tới POP:
+Suppose POPs deliver **1,200 GB** to visitors while the origin sends only **300 GB** to POPs:
 
 \[
 H_{\text{byte}} =
 \frac{1\,200-300}{1\,200}\times100\%=75\%
 \]
 
-Alibaba Cloud coi **byte hit ratio là chỉ số quan trọng hàng đầu** khi đánh giá hiệu quả cache vì nó gắn trực tiếp với lượng dữ liệu phải lấy từ origin.
+Alibaba Cloud regards **byte hit ratio as a primary metric** when evaluating cache efficiency because it ties directly to the volume of data pulled from the origin.
 
-> **Cảnh báo về diễn giải:** công thức trên là quy ước thống kê của sản phẩm; không nên mặc định mọi object/byte CDN có quan hệ 1:1 với traffic origin. Tải từng phần bằng Range, refresh/prefetch, cache nhiều tầng, lưu lượng lỗi và các loại request có thể khiến dữ liệu khác trực giác, thậm chí origin bytes cao hơn edge bytes trong một giai đoạn ngắn. Khi đo cần xác định rõ tập dữ liệu và cách dịch vụ gộp số liệu.
+> **Interpretation caveat:** the formula above is a product statistical convention; do not assume a strict 1:1 relationship between CDN object bytes and origin traffic. Partial Range downloads, refresh/prefetch jobs, multi-tier caches, error traffic, and mixed request types can make numbers counterintuitive—even causing origin bytes to exceed edge bytes over short windows. Always verify the dataset boundaries and aggregation rules.
 
-### 3.3. Tại sao request hit cao mà byte hit thấp?
+### 3.3. Why Can Request Hit Ratio Be High While Byte Hit Ratio Is Low?
 
-Hãy xét ví dụ hai nhóm nội dung trong một khoảng thời gian:
+Consider two content groups in one interval:
 
-| Nhóm | Tổng request | HIT request | Dữ liệu POP trả client | Dữ liệu origin trả POP |
+| Group | Total Requests | HIT Requests | POP → Client Data | Origin → POP Data |
 |---|---:|---:|---:|---:|
-| CSS/icon nhỏ | 900.000 | 855.000 | 90 GB | 9 GB |
-| Video/file lớn | 100.000 | 25.000 | 910 GB | 491 GB |
-| **Tổng** | **1.000.000** | **880.000** | **1.000 GB** | **500 GB** |
+| Small CSS/icons | 900,000 | 855,000 | 90 GB | 9 GB |
+| Large videos/files | 100,000 | 25,000 | 910 GB | 491 GB |
+| **Total** | **1,000,000** | **880,000** | **1,000 GB** | **500 GB** |
 
-Tính được:
+Computing both ratios:
 
 \[
 H_{\text{request}}=88\%, \qquad H_{\text{byte}}=50\%
 \]
 
-Ứng dụng có **88% request HIT** nhưng phải tải **một nửa lượng dữ liệu** từ origin. Nguyên nhân là nhóm file lớn nhiều cache miss. Nếu chỉ tối ưu icon nhỏ, số request HIT có thể tăng nhưng chi phí origin egress cải thiện ít.
+The app achieves **88% request HIT** yet still fetches **half of its total data** from the origin because large files suffer high miss rates. Optimizing tiny icons further might raise request HITs while barely improving origin egress costs.
 
-Trường hợp ngược lại cũng có thể xảy ra: một số file cực lớn được cache tốt nên **byte hit cao**, trong khi hàng loạt request nhỏ đến API động không thể cache làm **request hit thấp**. Vì vậy dashboard phải có **cả hai tỷ lệ** và phân tách theo URL/content type khi cần.
+The reverse also occurs: a few huge cached files yield **high byte hit**, while floods of small uncacheable dynamic API calls yield **low request hit**. Dashboards must track **both ratios** and break down by URL/content type when needed.
 
-### 3.4. Back-to-origin rate không nhất thiết là `100% - request hit ratio`
+### 3.4. Back-to-Origin Rate Is Not Necessarily `100% - request hit ratio`
 
-Có hai loại chỉ số *back-to-origin rate*:
+Two *back-to-origin rate* definitions exist:
 
 \[
-R_{\text{origin-request}}=\frac{\text{số request POP gửi về origin}}{\text{số request client gửi tới POP}}
+R_{\text{origin-request}}=\frac{\text{requests POP sends to origin}}{\text{requests clients send to POP}}
 \]
 
 \[
 R_{\text{origin-byte}}=\frac{B_{\text{origin-to-POP}}}{B_{\text{edge-to-client}}}
 \]
 
-Ở một hệ thống cache đơn giản, request origin/miss có thể gần với phần bù của HIT. Trong CDN phân tầng, một lượt client request có thể tạo **nhiều** origin subrequests hoặc không origin-fetch nhờ L2 cache. Do đó không dùng `1-H_request` để suy ra chính xác số origin requests. Hãy đọc riêng metric **origin request**, **origin traffic** và dữ liệu từ origin.
+In a simple single-tier cache, origin misses approximate `1 - HIT`. In a tiered CDN, one client request can trigger **multiple** origin subrequests or **zero** origin fetches thanks to L2 caching. Never use `1 - H_request` as a literal proxy for origin requests. Read **origin request**, **origin traffic**, and origin-side metrics directly.
 
-## 4. Theo dõi gì trong Alibaba Cloud CDN Console?
+## 4. What to Monitor in the Alibaba Cloud CDN Console
 
-Dịch vụ cung cấp **Resource Monitoring** cho xu hướng dài hơn và **Real-time Monitoring** cho biến động gần hiện tại. Ngoài ra có **Resource Usage Query / Usage Overview** dùng để đối chiếu chỉ số tính phí.
+The service provides **Resource Monitoring** for longer-term trends and **Real-time Monitoring** for near-real-time fluctuations, plus **Resource Usage Query / Usage Overview** for reconciling billable usage.
 
-### 4.1. Bộ chỉ số cần theo dõi
+### 4.1. Core Metrics to Watch
 
-| Metric trong Console | Đơn vị | Câu hỏi trả lời được |
+| Console Metric | Unit | Question Answered |
 |---|---|---|
-| **Data Transfer of Requests** | GB, TB trong khoảng | POP đã gửi bao nhiêu dữ liệu tới người dùng? |
-| **Bandwidth of Requests** | Mbps/Gbps theo thời gian | Peak/đột biến băng thông phục vụ user là bao nhiêu? |
-| **Requests và QPS** | Request, request/s | Có tăng trưởng/đột biến request không? |
-| **Byte hit ratio** | % | CDN giảm bao nhiêu dữ liệu phải tải từ origin? |
-| **Request hit ratio** | % | Bao nhiêu request được cache đáp ứng? |
-| **Back-to-origin Data Transfer** | GB/TB | Origin đã phải gửi dữ liệu cho CDN bao nhiêu? |
-| **Back-to-origin Bandwidth** | Mbps/Gbps | Origin có bị đẩy lên gần giới hạn egress không? |
-| **HTTP status code at edge** | Tỷ lệ/số 2xx, 3xx, 4xx, 5xx | Người dùng nhận lỗi ở đâu và lúc nào? |
-| **Origin-fetch HTTP status codes** | 2xx, 3xx, 4xx, 5xx | Origin có trả 403/404/5xx khi POP fetch không? |
+| **Data Transfer of Requests** | GB, TB over window | How much data did POPs deliver to users? |
+| **Bandwidth of Requests** | Mbps/Gbps over time | What are peak/burst user-serving bandwidths? |
+| **Requests and QPS** | Requests, req/s | Are request volumes growing or spiking? |
+| **Byte hit ratio** | % | How much origin data transfer did CDN save? |
+| **Request hit ratio** | % | What share of requests were satisfied from cache? |
+| **Back-to-origin Data Transfer** | GB/TB | How much data did the origin send to CDN? |
+| **Back-to-origin Bandwidth** | Mbps/Gbps | Is origin egress nearing capacity limits? |
+| **HTTP status codes at edge** | Ratio/count of 2xx, 3xx, 4xx, 5xx | Where and when are users seeing errors? |
+| **Origin-fetch HTTP status codes** | 2xx, 3xx, 4xx, 5xx | Is the origin returning 403/404/5xx on POP fetches? |
 
-**Bandwidth** là tốc độ truyền trong một khoảng thời gian; **traffic/data transfer** là tổng dung lượng đã truyền trong khoảng. Không dùng số Mbps của một điểm thời gian thay cho GB trên hóa đơn.
+**Bandwidth** is transfer rate at a point in time; **traffic / data transfer** is cumulative volume transferred over an interval. Never substitute an instantaneous Mbps spike for billed GB totals.
 
-### 4.2. Resource Monitoring: xu hướng và phân tích theo vùng
+### 4.2. Resource Monitoring: Trends and Regional Breakdowns
 
-Quy trình thực hành:
+Hands-on workflow:
 
-1. Đăng nhập **Alibaba Cloud CDN Console** với RAM user/role có quyền xem domain và metric.
-2. Chọn **Resource Monitoring**, chọn accelerated domain `static.example.com`.
-3. Chọn khoảng thời gian **có dữ liệu**, ví dụ 24 giờ hoặc 7 ngày, và granularity phù hợp.
-4. Mở lần lượt **Data Transfer/Bandwidth of Requests**, **Back-to-origin Data Transfer/Bandwidth**, **Requests**, **Hit Rate** và **HTTP Status Codes**.
-5. Ghi giá trị trước/sau thời điểm thay đổi TTL, upload bản build mới, purge hoặc chiến dịch marketing.
-6. Nếu có nhiều domain, so sánh domain tĩnh với domain API, tránh gộp tổng gây hiểu nhầm.
+1. Sign in to the **Alibaba Cloud CDN Console** with a RAM user/role authorized to view domains and metrics.
+2. Open **Resource Monitoring** and select accelerated domain `static.example.com`.
+3. Select a time range **containing traffic** (e.g., 24 hours or 7 days) and an appropriate granularity.
+4. Review **Data Transfer/Bandwidth of Requests**, **Back-to-origin Data Transfer/Bandwidth**, **Requests**, **Hit Rate**, and **HTTP Status Codes** sequentially.
+5. Record baseline values before and after TTL updates, new build deploys, purges, or marketing campaigns.
+6. Across multiple domains, compare static domains separately from API domains rather than aggregating everything together.
 
-Theo tài liệu Resource Monitoring cập nhật tháng 8/2026, tại Console:
+Per Resource Monitoring docs updated August 2026, in the Console:
 
-| Granularity | Khoảng truy vấn tối đa mỗi lần | Dữ liệu lịch sử trên Console | Độ trễ dự kiến |
+| Granularity | Max Query Span per Request | Console Historical Retention | Expected Delay |
 |---|---|---|---|
-| **5 phút** | 3 ngày | 90 ngày | Khoảng 15 phút |
-| **1 giờ** | 31 ngày | 90 ngày | Khoảng 4 giờ |
-| **1 ngày** | 90 ngày | 90 ngày | Khoảng 04:00 ngày hôm sau |
+| **5 minutes** | 3 days | 90 days | ~15 minutes |
+| **1 hour** | 31 days | 90 days | ~4 hours |
+| **1 day** | 90 days | 90 days | ~04:00 the next day |
 
-Dữ liệu API có thể có khoảng lưu lịch sử khác Console; cần đọc giới hạn của **đúng API/granularity**, không suy ra rằng mọi dashboard có dữ liệu vô hạn.
+API retention may differ from Console retention; verify limits for the **exact API and granularity** rather than assuming infinite history on every dashboard.
 
-### 4.3. Real-time Monitoring: phát hiện spike gần hiện tại
+### 4.3. Real-Time Monitoring: Catching Near-Real-Time Spikes
 
-Vào **Real-time Monitoring**, lọc domain và khoảng 1 giờ gần đây để xem xu hướng **bandwidth, traffic, request/QPS, back-to-origin metrics, cache hit** và mã lỗi. Tài liệu tăng cache hit ratio nêu cửa sổ **1 phút** với độ trễ khoảng **3 phút** cho metric real-time, do đó đây là dữ liệu gần hiện tại, **không phải log tức thì từng packet**.
+Open **Real-time Monitoring**, filter by domain and the last 1 hour to view **bandwidth, traffic, requests/QPS, back-to-origin metrics, cache hit**, and error codes. Cache-hit-ratio optimization docs note a **1-minute** sampling window with roughly **3-minute** delay for real-time metrics—so this is near-real-time telemetry, **not packet-by-packet live logs**.
 
-Một thay đổi cache policy có thể mất vài phút để lan truyền tới các POP, rồi còn độ trễ tập hợp số liệu. Khi so sánh trước/sau, phải chọn thời điểm đủ xa lúc thay đổi có hiệu lực.
+A cache policy update also takes several minutes to propagate to POPs, plus metric aggregation lag. When running before/after comparisons, wait until changes have fully propagated.
 
-### 4.4. Monitoring khác Billing
+### 4.4. Monitoring Differs from Billing
 
-Alibaba Cloud ghi nhận một khác biệt quan trọng:
+Alibaba Cloud highlights an important distinction:
 
-- **Resource/Real-time Monitoring** thường phân vùng dựa trên **địa chỉ IP hoặc nhà mạng của client**.
-- **Usage/Billing** được quy đổi theo **vị trí POP và billing region**, cách đo traffic/bandwidth tính phí.
-- **CDN access log** ghi dữ liệu ở lớp ứng dụng; lượng traffic tính phí ở lớp mạng còn bao gồm header TCP/IP, retransmission và các yếu tố mạng khác.
+- **Resource/Real-time Monitoring** typically aggregates geography by **client IP address or ISP**.
+- **Usage/Billing** aggregates by **POP location and billing region** according to billable traffic/bandwidth rules.
+- **CDN access logs** record application-layer payload/response sizes, whereas network-layer billed traffic also includes TCP/IP headers, retransmissions, and network overhead.
 
-Vì vậy **không yêu cầu traffic trên biểu đồ Resource Monitoring, traffic tính từ SLS và số GB trên hóa đơn bằng nhau tuyệt đối**. Muốn đối soát chi phí phải dùng **Usage Overview / Billing Details** theo account, domain, billing region và billable item.
+Therefore, **never expect Resource Monitoring charts, SLS log sums, and billed GB on invoices to match down to the exact byte**. For financial reconciliation, use **Usage Overview / Billing Details** broken down by account, domain, billing region, and billable item.
 
-## 5. Kiểm tra cache hit của một URL bằng HTTP headers
+## 5. Inspecting Cache Hit Behavior on a Single URL via HTTP Headers
 
-Tỷ lệ tổng hợp không cho biết **URL nào MISS**. Bắt đầu bằng một object thực tế, ví dụ:
+Aggregate ratios do not tell you **which URLs are missing**. Start with a real object, such as:
 
 `https://static.example.com/images/products/item-101.v3.webp`
 
-Dùng domain và object test do lab sở hữu. Đảm bảo DNS record của accelerated domain đã trỏ tới CNAME mà CDN cấp; nếu DNS còn trỏ trực tiếp OSS/ECS origin thì toàn bộ phép đo cache sẽ sai.
+Use a domain and test object owned by your lab. Ensure the accelerated domain's DNS record CNAMEs to the CDN target; if DNS still points straight to OSS/ECS origin, all cache measurements are invalid.
 
-### 5.1. Xem DNS và cache headers
+### 5.1. Checking DNS and Cache Headers
 
 ~~~bash
-# Chỉ thực hiện trên accelerated domain được phép kiểm tra
+# Run only on an accelerated domain you are authorized to test
 nslookup static.example.com
 
-# Dùng GET để kiểm tra cache, bỏ nội dung body nhưng giữ response headers
+# Use GET to inspect caching, discarding body while printing response headers
 curl -sS -D - -o /dev/null \
   "https://static.example.com/images/products/item-101.v3.webp"
 
-# Lặp lại GET trên cùng URL sau thời gian phù hợp
+# Repeat GET on the same URL after a suitable pause
 curl -sS -D - -o /dev/null \
   "https://static.example.com/images/products/item-101.v3.webp"
 ~~~
 
-Tài liệu CDN khuyên **GET** khi kiểm tra cache status: request **HEAD** từ `curl -I` có thể không đi qua logic cache body như GET trong một số trường hợp.
+CDN docs recommend **GET** when testing cache status: **HEAD** requests (`curl -I`) may bypass body-caching logic in some setups.
 
-| Header | Cách hiểu |
+| Header | How to Interpret |
 |---|---|
-| `X-Cache: HIT` | Request này HIT ở lớp cache được phản ánh trong header |
-| `X-Cache: MISS` | Request MISS ở L1; chưa đủ kết luận origin đã trả body |
-| `Age` | Tuổi của object cache theo giây, cần diễn giải cùng HIT/MISS |
-| `X-Swift-CacheTime` | TTL tổng dành cho object theo header do CDN trả trong trường hợp hỗ trợ |
-| `Cache-Control` | Chỉ thị cache từ origin/response; kiểm tra `public`, `private`, `no-store`, `max-age` |
-| `ETag`, `Last-Modified` | Cơ chế xác thực phiên bản nếu triển khai phù hợp |
-| `Content-Type`, `Content-Length` | Loại/độ lớn đối tượng, hữu ích khi phân nhóm |
+| `X-Cache: HIT` | This request hit at the cache layer reported by the header |
+| `X-Cache: MISS` | Missed at L1; does not prove the origin returned the body |
+| `Age` | Age of cached object in seconds; interpret alongside HIT/MISS |
+| `X-Swift-CacheTime` | Total object TTL per CDN header where emitted |
+| `Cache-Control` | Origin/response cache directives; inspect `public`, `private`, `no-store`, `max-age` |
+| `ETag`, `Last-Modified` | Version validation metadata when implemented |
+| `Content-Type`, `Content-Length` | Object MIME type and size, useful for grouping |
 
-Ví dụ response giả lập ở lần thứ nhất:
+Simulated first-request response:
 
 ~~~http
 HTTP/2 200
@@ -243,7 +243,7 @@ age: 0
 content-length: 245760
 ~~~
 
-Ví dụ ở lần sau trên một POP đã có object:
+Simulated follow-up response from a POP holding the cached object:
 
 ~~~http
 HTTP/2 200
@@ -254,41 +254,41 @@ x-swift-cachetime: 86400
 content-length: 245760
 ~~~
 
-Đây là **ví dụ minh họa**, không phải output đã lấy từ một tài khoản thực. CDN có nhiều POP và nhiều tầng; hai request từ những nơi khác nhau có thể được xử lý bởi hai POP khác nhau nên không bảo đảm lần thứ hai luôn HIT.
+These are **illustrative outputs**, not captured from a live account. A CDN has many POPs and tiers; consecutive requests from different locations can hit different POPs, so a second request is not guaranteed to HIT everywhere.
 
-### 5.2. Xác định các trường hợp cache không đúng kỳ vọng
+### 5.2. Spotting Unexpected Caching Behavior
 
-Nếu `X-Cache` không xuất hiện, hãy kiểm tra DNS, HTTP redirect và domain đang phục vụ request. Nếu response `Cache-Control: no-store`, content type hoặc cookie mang tính cá nhân, **không nên bật cache cưỡng bức** chỉ để nâng hit ratio. Nếu request URL chứa `?token=...`, `?timestamp=...` hoặc tracking parameters, hãy kiểm tra **cache key** và quyền truy cập trước khi loại tham số.
+If `X-Cache` is missing, verify DNS, HTTP redirects, and which host actually served the request. If responses carry `Cache-Control: no-store`, personal content types, or user cookies, **never force-cache them** just to inflate hit ratios. If URLs contain `?token=...`, `?timestamp=...`, or tracking parameters, inspect **cache keys** and authorization before stripping parameters.
 
-**Không đưa URL có token ký hoặc thông tin cá nhân vào screenshot/log chia sẻ**. Có thể kiểm thử bằng một asset công khai, phiên bản hóa.
+**Never paste URLs containing signed tokens or personal data into shared screenshots or logs.** Test with a public, versioned asset instead.
 
-## 6. Thu thập chi tiết request từ CDN access logs
+## 6. Gathering Request-Level Detail from CDN Access Logs
 
-**Offline logs** hỗ trợ tải log request để điều tra lịch sử; **real-time log delivery** có thể gửi log vào **Simple Log Service (SLS)** để truy vấn gần hiện tại. Dùng tính năng real-time khi cần xây dashboard theo URL/content type và phát hiện miss nhanh, nhưng cần dự toán **phí chuyển log và phí SLS**.
+**Offline logs** let you download raw request logs for historical investigation; **real-time log delivery** streams logs to **Simple Log Service (SLS)** for near-instant querying. Enable real-time delivery when building per-URL/content-type dashboards or debugging misses quickly, while budgeting for **log delivery and SLS fees**.
 
-### 6.1. Thông tin log giúp tìm nguyên nhân MISS
+### 6.1. Log Fields That Pinpoint Causes of MISSes
 
-Theo tài liệu real-time logs 2026, các trường thường gặp gồm:
+Per 2026 real-time log documentation, common fields include:
 
-| Field (real-time log) | Diễn giải |
+| Field (Real-Time Log) | Interpretation |
 |---|---|
-| `domain` | Accelerated domain được truy cập |
-| `hit_info` | `HIT` hoặc `MISS` ở L1, **không bao gồm một số request nội dung động/live** |
-| `response_size` | Kích thước response từ edge |
-| `request_time` | Thời gian đáp ứng tính bằng mili giây |
-| `return_code` | Mã HTTP trả cho client |
-| `content_type` | Loại nội dung |
-| `unixtime` | Mốc Unix time của request |
-| `uuid` | Trace/request ID của request CDN |
-| `user_agent` | Client gửi request |
+| `domain` | Accessed accelerated domain |
+| `hit_info` | `HIT` or `MISS` at L1, **excluding certain dynamic/live requests** |
+| `response_size` | Edge response size |
+| `request_time` | Response duration in milliseconds |
+| `return_code` | HTTP status code returned to client |
+| `content_type` | Content MIME type |
+| `unixtime` | Request Unix timestamp |
+| `uuid` | CDN request trace/request ID |
+| `user_agent` | Client user-agent string |
 
-Các field khác như URI/path, request method, source region và client IP tùy định dạng log và tính năng. **Không đo origin bytes bằng cách cộng `response_size` của các dòng MISS**: đó là byte **edge trả client**, L1 MISS có thể HIT ở L2, request Range và prefetch có thể tạo lượng origin khác.
+Additional fields such as URI/path, HTTP method, source region, and client IP depend on log format and enabled options. **Never estimate origin bytes by summing `response_size` on `MISS` rows**: that measures bytes **edge sent to clients**, whereas L1 MISSes can HIT at L2, and Range requests or prefetching produce different origin volumes.
 
-### 6.2. Truy vấn SLS minh họa
+### 6.2. Illustrative SLS Queries
 
-Giả định Logstore đã bật real-time delivery, có index cho `hit_info`, `response_size`, `domain`, `return_code`. Trước tiên kiểm tra một số record trong **Raw Logs** để chắc tên field đúng; truy vấn theo time range của cửa sổ phân tích.
+Assume your Logstore has real-time delivery active and indexes enabled for `hit_info`, `response_size`, `domain`, and `return_code`. Inspect a few records in **Raw Logs** first to verify exact field names, and filter to your analysis time range.
 
-**Số request HIT và MISS:**
+**Count HIT vs. MISS requests:**
 
 ~~~sql
 *
@@ -298,7 +298,7 @@ Giả định Logstore đã bật real-time delivery, có index cho `hit_info`, 
   ORDER BY requests DESC
 ~~~
 
-**Tỷ lệ HIT request trong số request có `hit_info` là HIT/MISS:**
+**HIT ratio among requests carrying `hit_info` of HIT or MISS:**
 
 ~~~sql
 *
@@ -310,9 +310,9 @@ Giả định Logstore đã bật real-time delivery, có index cho `hit_info`, 
   FROM log
 ~~~
 
-Kết quả này có thể **khác request hit ratio chính thức của toàn domain** vì chỉ tính các dòng đã có `hit_info` trong phạm vi SLS, chịu ảnh hưởng sampling/delivery, cache L1 và phân loại nội dung. Khi vận hành, ưu tiên metric chính thức cho báo cáo tổng và dùng log để biết **nhóm URL nào gây MISS**.
+This figure can **differ from the domain's official request hit ratio** because it includes only rows with `hit_info` in SLS, subject to sampling/delivery, L1 scope, and content classification. Use official Console/API metrics for top-level reporting, and use SLS logs to pinpoint **which URLs cause MISSes**.
 
-**Lọc HTTP 5xx từ edge:**
+**Filter HTTP 5xx errors at the edge:**
 
 ~~~sql
 *
@@ -323,7 +323,7 @@ Kết quả này có thể **khác request hit ratio chính thức của toàn d
   ORDER BY requests DESC
 ~~~
 
-**Tổng byte đã ghi nhận theo cache status (không phải origin byte):**
+**Total recorded edge response bytes by cache status (not origin bytes):**
 
 ~~~sql
 *
@@ -333,81 +333,81 @@ Kết quả này có thể **khác request hit ratio chính thức của toàn d
   GROUP BY hit_info
 ~~~
 
-Khi đưa SQL vào production, kiểm tra hỗ trợ hàm `count_if`, `try_cast`, quyền Logstore/index và phiên bản SLS Query; có thể thay bằng `sum(CASE WHEN ... THEN 1 ELSE 0 END)` nếu cần. Tên cột chính xác phụ thuộc loại log đang dùng.
+Before running SQL in production, verify support for `count_if`, `try_cast`, Logstore/index permissions, and SLS Query version; substitute `sum(CASE WHEN ... THEN 1 ELSE 0 END)` if needed. Exact column names depend on your active log schema.
 
-### 6.3. Chọn Logs, Monitoring hay Origin access log?
+### 6.3. Choosing Logs, Monitoring, or Origin Access Logs
 
-- **Resource Monitoring:** lấy xu hướng thống nhất của sản phẩm CDN, tốt cho dashboard.
-- **Real-time logs/SLS:** tìm URL, content type, query, response code hoặc loại client gây MISS.
-- **OSS request metrics / ECS Nginx access log:** xác minh số request thực sự đến origin, mã trả về và lượng egress của origin.
-- **Billing/Usage:** xác định mức tiền bị tính, các billable items và region.
+- **Resource Monitoring:** unified official CDN trends, ideal for dashboards.
+- **Real-time logs/SLS:** identifies exact URLs, content types, queries, status codes, or clients driving MISSes.
+- **OSS request metrics / ECS Nginx access logs:** verifies requests actually reaching the origin, origin status codes, and real origin egress.
+- **Billing/Usage:** confirms actual billed amounts, billable items, and regions.
 
-Không dùng một nguồn đơn lẻ để giải quyết mọi câu hỏi. Ví dụ một log edge có `MISS`, nhưng log OSS không thấy request cùng thời điểm là khả thi nếu L2 đã cache thành công.
+No single source answers every question. Seeing an edge `MISS` with no matching OSS log entry at the same timestamp is completely normal when L2 served the request.
 
-## 7. Origin traffic: quan sát tải thực của OSS và ECS
+## 7. Origin Traffic: Observing Real OSS and ECS Load
 
-### 7.1. Khi origin là OSS
+### 7.1. When OSS Is the Origin
 
-Với object tại OSS, có ba chặng dữ liệu:
+For OSS objects, three traffic legs exist:
 
 ~~~mermaid
 flowchart LR
     USER["Client"] -->|"GET"| EDGE["CDN L1/L2"]
     EDGE -->|"Miss: origin fetch request"| OSS["OSS bucket origin"]
-    OSS -->|"Origin bytes: có thể bị OSS tính phí"| EDGE
-    EDGE -->|"CDN outbound bytes: CDN tính phí"| USER
+    OSS -->|"Origin bytes: may be billed by OSS"| EDGE
+    EDGE -->|"CDN outbound bytes: billed by CDN"| USER
 ~~~
 
-Cần đọc số liệu **OSS back-to-origin traffic** trong thống kê và hóa đơn OSS, ngoài **CDN origin traffic** trong Console. Alibaba Cloud CDN và OSS tính phí **độc lập**.
+Track **OSS back-to-origin traffic** in OSS telemetry and bills in addition to **CDN origin traffic** in the CDN Console. Alibaba Cloud CDN and OSS bill **independently**.
 
-Tài liệu OSS/CDN cập nhật tháng 10/2026 mô tả: nếu origin được khai báo đúng loại **OSS Domain**, OSS có thể nhận diện traffic về CDN và áp dụng **ưu đãi đơn giá back-to-origin** theo điều kiện vùng/gói cước. Nếu khai báo nhầm origin dưới dạng **Origin Domain Name** thông thường, OSS có thể đo theo internet outbound chuẩn và không áp dụng ưu đãi.
+OSS/CDN docs updated October 2026 explain that when an origin is configured accurately as type **OSS Domain**, OSS identifies CDN back-to-origin traffic and can apply **preferential back-to-origin pricing** subject to regional/plan rules. Misconfiguring the origin as a generic **Origin Domain Name** can cause OSS to bill standard Internet outbound rates without the preference.
 
-Hãy kiểm tra **Origin Server Type**, bucket/region, hostname, quyền truy cập bucket và pricing tương ứng trước khi tối ưu. Với bucket private, cần cấu hình **cơ chế truy cập origin được Alibaba Cloud hỗ trợ**; không public hóa bucket chỉ để CDN đọc được.
+Verify **Origin Server Type**, bucket/region, hostname, bucket permissions, and applicable pricing before optimizing. For private buckets, configure the **Alibaba Cloud-supported private origin access mechanism**—never make a bucket public just so the CDN can read it.
 
-### 7.2. Khi origin là ECS, ALB hoặc IDC
+### 7.2. When ECS, ALB, or IDC Is the Origin
 
-Nếu origin là Nginx trên ECS, CDN MISS có thể tạo:
+If Nginx on ECS serves as origin, CDN MISSes generate:
 
-- **Outbound traffic từ origin** qua EIP/gateway hoặc mạng khác tùy route.
-- Số request và I/O tăng trên ECS/ALB.
-- Tăng CPU, disk throughput, connection pool và lỗi `5xx` khi peak.
-- Phí từ hạ tầng mạng/origin được tính theo cấu hình của dịch vụ.
+- **Origin outbound traffic** through EIP/NAT/gateway depending on routing.
+- Increased request count and I/O on ECS/ALB.
+- Higher CPU, disk throughput, connection pool usage, and `5xx` errors under peaks.
+- Network/origin infrastructure charges per service billing models.
 
-Origin traffic giảm không có nghĩa hóa đơn ECS cố định lập tức giảm: số instance, loại ECS, EBS hoặc ALB vẫn có chi phí duy trì. Tối ưu CDN giúp giảm tải và có thể giảm nhu cầu scale/capacity sau khi đo thực tế.
+Dropping origin traffic does not immediately slash fixed ECS bills: instance sizes, counts, disks, and ALBs still incur baseline charges. CDN optimization lowers load and enables reducing scale/capacity over time based on real measurements.
 
-### 7.3. Tính throughput và capacity
+### 7.3. Calculating Throughput and Capacity
 
-Giả sử CDN báo **450 GB origin traffic** trong 24 giờ. Băng thông trung bình xấp xỉ:
+Suppose CDN reports **450 GB of origin traffic** over 24 hours. Average bandwidth is roughly:
 
 \[
 450 \times 8 \times 10^9 / 86400 \approx 41.7\,\mathrm{Mbps}
 \]
 
-Giả sử GB theo hệ thập phân. Con số này **không đại diện peak bandwidth**; lưu lượng có thể dồn vào 10 phút, vượt khả năng của ECS hoặc mạng origin. Cần xem **Back-to-origin Bandwidth** dạng time series và khả năng scaling.
+Using decimal GB. That average **masks peak bandwidth**: all traffic might burst into a 10-minute window, overwhelming ECS or origin uplinks. Always inspect time-series **Back-to-origin Bandwidth** and origin scaling headroom.
 
-Một nhóm SRE nên theo dõi cùng lúc **origin GB/ngày**, **peak Mbps**, **origin request/s**, **origin 5xx**, **latency** và cache hit ratios. Nếu byte hit giảm mà origin băng thông tăng, cần kiểm tra xem có một số tệp lớn vừa hết TTL hoặc bị purge hàng loạt không.
+An SRE team should monitor **origin GB/day**, **peak Mbps**, **origin req/s**, **origin 5xx**, **latency**, and both cache hit ratios together. If byte hit drops while origin bandwidth jumps, check whether large files recently expired or were purged in bulk.
 
-## 8. Đọc hóa đơn CDN: không nhầm traffic với request hay tính năng
+## 8. Reading a CDN Bill: Never Confuse Traffic, Requests, and Add-On Features
 
-Theo tài liệu Alibaba Cloud CDN Billing Overview (cập nhật tháng 10/2026), các thành phần chính:
+Per Alibaba Cloud CDN Billing Overview (updated October 2026), primary billable items are:
 
-| Thành phần | Đơn vị/định mức cần tra cứu | Phía tính phí |
+| Component | Unit / Basis to Verify | Billing Party |
 |---|---|---|
-| **CDN outbound data transfer** | GB/TB gửi từ POP tới client, theo billing region | CDN basic service theo chế độ traffic |
-| **CDN peak bandwidth** | Bandwidth theo quy tắc chế độ được chọn, thay thế cách tính traffic trong basic service | CDN basic service theo chế độ bandwidth |
-| **HTTPS requests for static content** | Số request HTTPS được tính theo quy tắc sản phẩm | CDN value-added service |
-| **QUIC requests for static content** | Số request QUIC được tính theo quy tắc sản phẩm | CDN value-added service |
-| **Real-time log delivery** | Lượng log được chuyển theo quy tắc sản phẩm | CDN/SLS tùy hạng mục |
-| **Origin fetch từ OSS** | GB origin trả tới POP (cùng các phí OSS request/storage liên quan) | OSS |
-| **Origin egress từ ECS/IDC** | GB/bandwidth theo kênh kết nối và hợp đồng | ECS/EIP/ISP/nhà mạng tùy kiến trúc |
+| **CDN outbound data transfer** | GB/TB sent from POPs to clients, per billing region | CDN basic service (traffic mode) |
+| **CDN peak bandwidth** | Bandwidth per selected billing rule, replacing traffic billing in basic service | CDN basic service (bandwidth mode) |
+| **HTTPS requests for static content** | Static HTTPS request count per product rules | CDN value-added service |
+| **QUIC requests for static content** | QUIC request count per product rules | CDN value-added service |
+| **Real-time log delivery** | Log volume delivered per product rules | CDN/SLS per item |
+| **Origin fetch from OSS** | GB returned from origin to POP (plus OSS request/storage fees) | OSS |
+| **Origin egress from ECS/IDC** | GB/bandwidth per network path and contract | ECS/EIP/ISP/carrier per architecture |
 
-**Cơ chế billing mặc định:** CDN basic service dùng **pay-by-data-transfer** (post-paid), có thể chọn **pay-by-peak-bandwidth** nếu được hỗ trợ. Resource plan trả trước có thể bù các hạng mục phù hợp, nhưng phải xem điều kiện dùng/region/expiry; **gói CDN traffic không tự bù cho phí OSS back-to-origin hoặc HTTPS request**.
+**Default billing:** CDN basic service defaults to **pay-by-data-transfer** (post-paid), with **pay-by-peak-bandwidth** selectable where supported. Prepaid resource plans can offset eligible items, subject to region, applicability, and expiry rules—**a CDN traffic plan does not offset OSS back-to-origin fees or HTTPS request charges**.
 
-**CDN và DCDN/ESA không mặc nhiên cùng bảng giá.** Nếu accelerated domain được cấu hình dưới loại DCDN hoặc dùng Edge Security Acceleration, cần đối chiếu sản phẩm và hóa đơn riêng.
+**CDN and DCDN/ESA do not share identical price books.** If an accelerated domain runs on DCDN or Edge Security Acceleration, review that product's specific pricing and bills separately.
 
-### 8.1. Công thức ngân sách không bịa đơn giá
+### 8.1. Budget Formula Without Fabricating Unit Prices
 
-Với chế độ trả theo traffic, ước tính:
+Under pay-by-data-transfer, estimate:
 
 \[
 \begin{aligned}
@@ -419,55 +419,55 @@ C_{\mathrm{total}} \approx&
 \end{aligned}
 \]
 
-Trong đó `r` là **billing region**, `D_cdn,r` là traffic đến client thuộc region đó, `D_origin` là traffic từ origin về POP, `N_https` là số request HTTPS được tính phí theo quy định. Các biến giá `P` cần lấy từ **bảng giá hiện hành/contract thực tế**, không lấy một đơn giá ở Singapore áp cho mọi người dùng trên thế giới.
+Where `r` is the **billing region**, `D_cdn,r` is client-delivered traffic in that region, `D_origin` is origin-to-POP traffic, and `N_https` is billable HTTPS requests. Look up every unit price `P` from **current published pricing or your contract**—never apply a Singapore unit rate globally to users across other regions.
 
-Nếu account sử dụng **peak-bandwidth billing**, thay hạng mục basic traffic bằng công thức billing tương ứng. Không cộng đồng thời **hai chế độ basic billing** cho cùng một usage như thể bị tính phí cả traffic lẫn peak bandwidth.
+If an account uses **peak-bandwidth billing**, replace the basic traffic term with the matching bandwidth formula. Never add **both basic billing modes** together for the same usage as if billed twice for traffic and peak bandwidth simultaneously.
 
-### 8.2. Ví dụ dự toán kịch bản
+### 8.2. Scenario Budget Example
 
-Giả sử một tháng CDN phục vụ **12 TB** dữ liệu tới client và có **3 TB** origin fetch từ OSS. Đội kinh doanh cần đánh giá tác động nếu cache policy đưa origin fetch xuống **1,8 TB**, trong khi lượng client delivery giữ nguyên.
+Suppose a CDN delivers **12 TB/month** to clients with **3 TB** fetched from an OSS origin. The business evaluates a cache-policy optimization lowering origin fetch to **1.8 TB** while client delivery stays flat.
 
-| Chỉ số | Trước tối ưu | Sau tối ưu (giả định) |
-|---|---:|---:|
-| CDN outbound đến client | 12 TB | 12 TB |
-| Origin traffic OSS → CDN | 3 TB | 1,8 TB |
-| Byte hit ratio theo công thức | 75% | 85% |
-| Mức giảm origin traffic | — | 1,2 TB (40%) |
-| Phí basic CDN do outbound cố định | Phụ thuộc đơn giá/chế độ | **Không tự giảm chỉ vì hit cao hơn** |
-| Phí origin back-to-origin theo GB | Phụ thuộc OSS rate | Có khả năng giảm theo 1,2 TB không còn fetch |
-| Chi phí HTTPS request/log | Phụ thuộc request count/logging | Có thể gần như không đổi |
+| Metric | Before Optimization | After Optimization (Hypothetical) |
+|---|---|---|
+| CDN outbound to clients | 12 TB | 12 TB |
+| OSS → CDN origin traffic | 3 TB | 1.8 TB |
+| Byte hit ratio per formula | 75% | 85% |
+| Origin traffic reduction | — | 1.2 TB (40%) |
+| Basic CDN fee (fixed outbound) | Depends on rate/mode | **Does not drop solely from higher hit ratio** |
+| OSS back-to-origin per-GB fee | Depends on OSS rate | Likely drops with 1.2 TB saved fetches |
+| HTTPS request/log fees | Depends on request/log volume | Roughly unchanged |
 
-Ví dụ này minh họa một sự thật dễ bỏ qua: **CDN outbound tới người dùng là hóa đơn riêng**, nên cache hit tốt thường giảm **chi phí và tải origin**, chứ **không tự làm giảm dung lượng nội dung đã gửi tới người dùng**. Phí CDN có thể giảm thêm nhờ nén, đổi định dạng ảnh, giảm kích thước bundle hoặc giảm request/traffic không cần thiết.
+This example highlights an often-overlooked reality: **CDN outbound to users is billed separately**, so raising cache hit ratios cuts **origin cost and origin load**, rather than **shrinking the volume of content sent to clients**. Cutting CDN outbound requires compression, modern image formats, smaller bundles, or eliminating unnecessary requests.
 
-### 8.3. Vì sao Billing và Logs chênh nhau?
+### 8.3. Why Do Billing and Logs Diverge?
 
-Alibaba Cloud nêu traffic đo theo lớp mạng có thể **lớn hơn** traffic cộng từ access logs do TCP/IP headers, retransmissions và cách đo khác nhau. Khác biệt vùng tính phí cũng làm lệch dashboard theo client IP. Đối chiếu cần:
+Alibaba Cloud notes that network-layer billed traffic can **exceed** access-log byte sums due to TCP/IP headers, retransmissions, and measurement differences. Regional billing attribution also differs from client-IP dashboards. To reconcile:
 
-1. Xác định **account UID**, loại sản phẩm CDN/DCDN và billing cycle.
-2. Chọn **CDN Usage Overview** theo **billable item + billing region + domain + khoảng thời gian**.
-3. Xem **Billing Details** ở cùng account/time window và điều kiện billing.
-4. Đối chiếu **OSS bill** (Origin egress, request, storage) nếu OSS là nguồn.
-5. Giải thích chênh lệch bằng quy tắc đo, làm tròn, vùng, độ trễ billing và các value-added items.
+1. Confirm **account UID**, CDN/DCDN product type, and billing cycle.
+2. Open **CDN Usage Overview** filtered by **billable item + billing region + domain + time range**.
+3. Cross-check **Billing Details** over the exact same account, window, and billing rules.
+4. Inspect the **OSS bill** (origin egress, requests, storage) when OSS is the origin.
+5. Account for measurement rules, rounding, regional mapping, billing lag, and value-added charges.
 
-Theo tài liệu billing tháng 10/2026, hóa đơn CDN thường xuất hiện **sau 3–4 giờ** kể từ khi kỳ tính phí kết thúc. Không kết luận “không có phí” khi bảng billing chưa cập nhật.
+Per October 2026 billing docs, CDN bills typically finalize **3–4 hours** after a billing cycle closes. Never conclude "no charges occurred" before billing settlement finishes.
 
-## 9. Nguyên nhân thường gặp của hit ratio thấp và origin traffic cao
+## 9. Common Causes of Low Hit Ratio and High Origin Traffic
 
-### 9.1. TTL ngắn hoặc cache rule không áp dụng
+### 9.1. Short TTL or Unmatched Cache Rules
 
-Nếu TTL quá ngắn, object vừa được cache đã hết hạn và POP liên tục phải revalidate/fetch. Kiểm tra:
+When TTL is too short, cached objects expire quickly and POPs repeatedly revalidate/re-fetch. Check:
 
-- Rule của accelerated domain cho đúng **directory/file suffix** hay không.
-- **Priority** giữa rule chung `/` và rule cụ thể `/images/`.
-- Origin đang trả `Cache-Control: no-cache`, `no-store`, `max-age=0` hoặc `Pragma: no-cache` hay không.
-- Object có bị **refresh/purge** trước TTL không.
-- CDN config đã deploy thành công đến POP chưa.
+- Whether accelerated domain rules match the exact **directory or file suffix**.
+- **Priority** between broad rules like `/` and specific rules like `/images/`.
+- Whether the origin emits `Cache-Control: no-cache`, `no-store`, `max-age=0`, or `Pragma: no-cache`.
+- Whether objects are being **refreshed/purged** before TTL expiry.
+- Whether CDN config changes finished deploying to POPs.
 
-**Không đặt TTL cao mù quáng.** HTML cá nhân, giỏ hàng, token và API dữ liệu người dùng có thể phải `private`/`no-store`. TTL dài chỉ phù hợp với resource công khai và có chính sách cập nhật rõ.
+**Never set high TTLs blindly.** Personalized HTML, carts, tokens, and user-data APIs may require `private`/`no-store`. Long TTLs belong only on public resources with clear update strategies.
 
-### 9.2. Cache key bị phân mảnh do query string
+### 9.2. Cache Key Fragmented by Query Strings
 
-Các URL sau có thể trỏ tới **cùng một ảnh**:
+The following URLs may point to **the exact same image**:
 
 ~~~text
 /images/a.webp?utm_source=email
@@ -475,153 +475,153 @@ Các URL sau có thể trỏ tới **cùng một ảnh**:
 /images/a.webp?utm_source=ads
 ~~~
 
-Nếu CDN giữ toàn bộ query parameters trong **cache key**, ba URL có thể thành ba object cache khác nhau, làm giảm hit ratio và tăng origin fetch. Có thể cấu hình **Ignore URL Parameters** hoặc **Custom Cache Key** cho các tracking parameters không ảnh hưởng nội dung.
+If the CDN retains all query parameters in the **cache key**, three URLs become three distinct cached objects, dropping hit ratio and raising origin fetches. Configure **Ignore URL Parameters** or **Custom Cache Key** to strip tracking parameters that do not affect content.
 
-**Rủi ro:** nếu `?size=small` và `?size=large` trả nội dung khác, loại `size` khỏi cache key sẽ trả nhầm đối tượng. Nếu `?token=...` điều khiển authorization, cấu hình ignore sai có thể khiến nội dung riêng tư bị chia sẻ giữa người dùng. Phải phân loại tham số trước khi thay rule.
+**Risk:** if `?size=small` and `?size=large` return different bytes, stripping `size` from the cache key serves the wrong object. If `?token=...` enforces authorization, misconfiguring ignore rules can leak private files across users. Classify all parameters before altering rules.
 
-### 9.3. Object thay đổi nhưng không version hóa
+### 9.3. Mutable Objects Without Versioning
 
-Nếu ảnh `/logo.png` đổi nội dung tại origin nhưng cache TTL còn dài, POP có thể tiếp tục trả bản cũ. Giải pháp ưu tiên cho static assets là **version hóa tên object hoặc đường dẫn**, ví dụ `/assets/app.9f31b2.js`. Khi deploy bản mới, URL mới chủ động lấy nội dung mới; bản cũ vẫn cache được và ít cần purge toàn bộ.
+If `/logo.png` changes at the origin while its cache TTL remains long, POPs continue serving the old file. The preferred strategy for static assets is **versioning object names or paths**, e.g., `/assets/app.9f31b2.js`. On deploy, the new URL pulls fresh content cleanly while the old version stays cached without requiring broad purges.
 
-**Purge/refresh** nên dùng cho object cần cập nhật khẩn, nhưng có thể gây spike origin-fetch sau khi cache bị xóa. **Prefetch/preheat** trước chiến dịch hoặc release giúp làm nóng cache, nhưng bản thân prefetch cũng tạo lưu lượng từ origin; cần giới hạn để tránh làm nghẽn origin.
+Use **purge/refresh** for urgent in-place updates, keeping in mind it can spike origin fetches right after invalidation. **Prefetch/preheat** warms caches before campaigns or launches, yet prefetch itself pulls from the origin—throttle batches to avoid overwhelming the origin.
 
-### 9.4. File lớn và Range origin fetch
+### 9.4. Large Files and Range Origin Fetch
 
-Video, bản cài hoặc tệp có kích thước hàng trăm MB có thể được tải theo `Range`. Nếu client chỉ yêu cầu 5 MB đầu của tệp 2 GB nhưng POP tải toàn bộ 2 GB từ origin, lượng origin bytes có thể cao hơn nhiều so với lượng edge phục vụ.
+Videos, installers, or archives spanning hundreds of megabytes are often requested via `Range`. If a client requests only the first 5 MB of a 2 GB file while the POP downloads the entire 2 GB from origin, origin bytes far exceed edge bytes served.
 
-**Range origin fetch** giúp POP lấy chỉ byte ranges cần thiết theo khả năng hỗ trợ của origin/CDN. Trước khi bật, phải kiểm tra:
+**Range origin fetch** lets POPs fetch only required byte ranges where supported by origin and CDN. Before enabling, verify:
 
-- Origin hỗ trợ HTTP `Range` và trả `206 Partial Content` hợp lệ.
-- Cache rule, ETag/If-Range, nội dung nén và logic ứng dụng có tương thích.
-- Tỷ lệ request video seek/small-range và hiệu quả sau thay đổi.
-- Không tự giả định Range luôn giảm số request: có thể tăng lượng **origin subrequests** trong khi giảm bytes.
+- The origin supports HTTP `Range` and returns valid `206 Partial Content`.
+- Cache rules, `ETag`/`If-Range`, compression, and app logic are compatible.
+- Video seek / small-range request rates and net post-change impact.
+- Do not assume Range always cuts request counts: it can increase **origin subrequests** while cutting transferred bytes.
 
-### 9.5. Tài nguyên động hoặc cá nhân hóa
+### 9.5. Dynamic or Personalized Resources
 
-API `/cart`, `/checkout` hoặc `/account` thường trả dữ liệu riêng từng người dùng. Cố tăng hit ratio bằng cách cache chung các response này có thể gây **lộ dữ liệu giữa tài khoản**, ảnh hưởng nghiêm trọng tới bảo mật.
+APIs like `/cart`, `/checkout`, or `/account` return user-specific payloads. Trying to boost hit ratio by share-caching these causes **cross-account data leaks**—a critical security breach.
 
-Với nội dung động, CDN có thể hỗ trợ tăng tốc kết nối theo tính năng khác; không mặc định bật caching. Cần có chiến lược phân chia domain/path, ví dụ:
+For dynamic content, other edge acceleration features may optimize transport; never force caching by default. Partition domains and paths cleanly, for example:
 
-| Đường dẫn | Đặc tính | Gợi ý cache |
+| Path | Trait | Cache Suggestion |
 |---|---|---|
-| `/assets/*.js` với filename hash | Immutable sau build | TTL dài, versioned URL |
-| `/images/products/*.webp` | Ảnh public, thay theo phiên bản | TTL theo thời gian cập nhật |
-| `/catalog/public.json` | Dữ liệu công khai có lịch cập nhật | TTL ngắn-vừa, invalidation có kiểm soát |
-| `/api/cart` | Dữ liệu riêng user | Không cache shared |
-| `/auth/token` | Credentials/token | Không cache shared; log phải lọc secrets |
-| `/video/episode-01.mp4` | File lớn, có Range | TTL phù hợp, xem xét Range fetch |
+| `/assets/*.js` with hashed filenames | Immutable post-build | Long TTL, versioned URLs |
+| `/images/products/*.webp` | Public images updated by version | TTL aligned with update cadence |
+| `/catalog/public.json` | Scheduled public data | Short-medium TTL, controlled invalidation |
+| `/api/cart` | Per-user data | No shared cache |
+| `/auth/token` | Credentials/tokens | No shared cache; redact secrets from logs |
+| `/video/episode-01.mp4` | Large file with Range | Appropriate TTL, evaluate Range fetch |
 
-## 10. Quy trình điều tra: hit ratio giảm sau một release
+## 10. Investigation Playbook: Hit Ratio Drops After a Release
 
-**Tình huống:** domain `static.example.com` có byte hit ratio bình thường 88%, origin traffic 150 GB/ngày. Sau release frontend, byte hit giảm còn khoảng 68,5%, origin traffic tăng lên 410 GB/ngày, trong khi số người dùng chỉ tăng 10%.
+**Scenario:** domain `static.example.com` normally runs at 88% byte hit ratio and 150 GB/day origin traffic. After a frontend release, byte hit drops to ~68.5% and origin traffic jumps to 410 GB/day while user traffic grew only 10%.
 
-### Bước 1 — Chốt phạm vi số liệu
+### Step 1 — Lock Down Metric Scope
 
-Ghi **thời điểm release theo UTC**, domain, account, billing/monitoring region và khoảng granularity. So sánh ít nhất một khoảng **trước release** với khoảng sau release tương đương theo thời gian, tránh đối chiếu giờ thấp điểm với cao điểm.
+Record the **release timestamp in UTC**, domain, account, billing/monitoring region, and granularity. Compare equivalent **pre-release** and post-release time windows rather than comparing off-peak hours to peak hours.
 
-### Bước 2 — Chia nhỏ theo client traffic và origin
+### Step 2 — Break Down Client Traffic vs. Origin
 
-| Chỉ số | Trước | Sau | Câu hỏi |
+| Metric | Before | After | Question |
 |---|---:|---:|---|
-| Byte hit ratio | 88% | 68,5% | Tệp lớn nào mới MISS? |
-| Client traffic | 1.250 GB/ngày | 1.300 GB/ngày | Có tăng thực đáng kể không? |
-| Origin traffic | 150 GB/ngày | 410 GB/ngày | TTL/cache key hoặc purge có đổi không? |
-| Origin HTTP 5xx | 0,2% | 1,5% | Origin có quá tải do MISS không? |
-| Request QPS | 500 avg | 550 avg | Tăng nhẹ hay spike theo giờ? |
+| Byte hit ratio | 88% | 68.5% | Which large files are newly missing? |
+| Client traffic | 1,250 GB/day | 1,300 GB/day | Did real user demand jump significantly? |
+| Origin traffic | 150 GB/day | 410 GB/day | Did TTL, cache key, or purges change? |
+| Origin HTTP 5xx | 0.2% | 1.5% | Are MISSes overloading the origin? |
+| Request QPS | 500 avg | 550 avg | Gradual growth or sharp hourly spikes? |
 
-Các số chỉ là dữ liệu giả định. Byte ratio 88% của dòng trước khớp `(1250-150)/1250`; sau là xấp xỉ 68,5% nếu client 1.300 GB và origin 410 GB. **Nếu một dashboard khác hiển thị 63%** trong cùng tình huống, phải kiểm tra các phạm vi, sampling, cửa sổ thời gian, unit và cách đo thay vì ép số liệu khớp. Không coi ví dụ bảng số là hóa đơn hoặc số liệu đo thật.
+Numbers are hypothetical. Before: `(1250 - 150) / 1250 = 88%`; after: `(1300 - 410) / 1300 ≈ 68.5%`. **If another dashboard reports 63%** for the same period, check scopes, sampling, time windows, units, and calculation formulas rather than forcing numbers to match. Never treat sample tables as real billing or telemetry.
 
-### Bước 3 — Xác minh tên miền và cache headers
+### Step 3 — Verify Domain and Cache Headers
 
-Dùng `nslookup`, GET `curl` vào một asset cũ và mới. Kiểm tra `X-Cache`, `Age`, `Cache-Control` và `Content-Length`. Nếu asset mới có tên hash khác, tỷ lệ MISS tăng ngắn hạn là bình thường vì nhiều object vừa được tạo.
+Run `nslookup` and `curl` GET against both an old and a new asset. Inspect `X-Cache`, `Age`, `Cache-Control`, and `Content-Length`. If the new release emitted new hashed filenames, a temporary MISS increase is normal while caches populate.
 
-### Bước 4 — Phân nhóm MISS
+### Step 4 — Group MISSes by Pattern
 
-Mở CDN access logs/SLS, tìm:
+Open CDN access logs/SLS and identify:
 
-- Các path/suffix trả MISS nhiều nhất.
-- Object lớn và truy cập phổ biến.
-- Query string có `cache_bust` hoặc timestamp mới ở mỗi request.
-- Origin trả `Cache-Control: no-store` ngoài ý muốn.
-- Record `404`/`5xx` được origin trả nhiều.
-- Có lệnh refresh/purge tự động ngay sau deploy hay không.
+- Paths/extensions generating the highest MISS counts.
+- Large, heavily accessed objects.
+- Query strings injecting `cache_bust` or timestamps on every request.
+- Unintended `Cache-Control: no-store` from the origin.
+- Elevated `404`/`5xx` counts returned by the origin.
+- Whether an automated purge/refresh fired across broad paths right after deploy.
 
-### Bước 5 — Tạo giả thuyết và thay đổi tối thiểu
+### Step 5 — Form Hypotheses and Apply Minimal Changes
 
-| Dấu hiệu | Giả thuyết | Cách thử an toàn |
+| Signal | Hypothesis | Safe Validation |
 |---|---|---|
-| JS/CSS hash mới MISS ồ ạt 1–2 giờ | Cache lạnh sau release | Prefetch đối tượng phổ biến và chờ ổn định |
-| Cùng ảnh có hàng nghìn `utm_*` khác nhau | Cache key bị phân mảnh | Loại đúng tracking params, giữ params ảnh hưởng nội dung |
-| Static ảnh trả `no-store` | Origin cấu hình cache header sai | Sửa origin cache header cho **public assets**, thử trên canary |
-| Video có origin GB cao bất thường | POP fetch file quá lớn cho Range nhỏ | Kiểm tra `206` và range-based origin fetch |
-| MISS cao và origin 5xx tăng | Origin quá tải | Đo capacity, request pattern, cân nhắc prefetch/cấu hình cache hợp lệ |
-| `HIT` cao nhưng user vẫn chậm | Không còn chủ yếu là cache | Kiểm tra network, TLS, asset size, DNS, browser waterfall |
+| New hashed JS/CSS MISS heavily for 1–2 hours | Cold cache post-release | Prefetch hot assets and let caches warm |
+| Same image gets thousands of `utm_*` variants | Fragmented cache key | Strip tracking params only, retain content params |
+| Static images emit `no-store` | Misconfigured origin cache header | Fix origin cache headers for **public assets**; canary test |
+| Videos pull excessive origin GB | POP fetches full file for small Range | Check `206` support and Range origin fetch |
+| High MISS plus rising origin 5xx | Overloaded origin | Measure capacity/request patterns; apply prefetch or proper caching |
+| High `HIT` yet users still see slowness | Bottleneck is no longer cache | Check network, TLS, asset sizes, DNS, browser waterfall |
 
-### Bước 6 — Đo lại và đánh giá tác động chi phí
+### Step 6 — Re-Measure and Assess Cost Impact
 
-Sau khi thay đổi rule, đợi hệ thống triển khai tới POP và số liệu đủ thời gian cập nhật. So sánh **byte hit, request hit, origin GB, peak origin Mbps, edge 5xx, latency, CDN usage và OSS egress**. Chọn cùng domain/time window; tránh tuyên bố thành công chỉ dựa vào một URL đã HIT.
+After adjusting rules, wait for POP propagation and monitoring lag. Compare **byte hit, request hit, origin GB, peak origin Mbps, edge 5xx, latency, CDN usage, and OSS egress** over matched domains and windows—never declare victory from one URL hitting cache.
 
-Nếu phải rollback rule, lưu lại cấu hình cũ và ghi rõ ảnh hưởng tới cache freshness. Kiểm tra các nhóm nội dung nhạy cảm không vô tình trở thành `public` hoặc bị trộn cache key.
+If rollback is required, preserve old rule configs and document cache-freshness impacts. Double-check that sensitive paths were never flipped to `public` or mixed into shared keys.
 
-## 11. Thiết kế dashboard, SLO và cảnh báo
+## 11. Designing Dashboards, SLOs, and Alerts
 
-Mỗi loại ứng dụng có kỳ vọng cache khác nhau. Một website nhiều ảnh static có thể đặt mục tiêu byte hit cao; một API động bắt buộc `no-store` thì hit ratio thấp lại là hành vi đúng. Vì vậy **không dùng cùng một ngưỡng 90% cho mọi accelerated domain**.
+Different workloads have different caching targets. Image-heavy static sites target high byte hit ratios; dynamic APIs requiring `no-store` legitimately show low hit ratios. **Never apply a blanket 90% threshold to every accelerated domain.**
 
-### 11.1. Dashboard đề xuất
+### 11.1. Recommended Dashboard Layout
 
-| Hàng dashboard | Metric | Chiều phân tách |
+| Dashboard Row | Metrics | Breakdown Dimensions |
 |---|---|---|
-| **Cache** | Byte hit ratio, request hit ratio | Domain, thời gian, content type |
+| **Cache** | Byte hit ratio, request hit ratio | Domain, time, content type |
 | **Traffic** | CDN outbound GB, edge Mbps/QPS | Domain, client region/carrier |
-| **Origin** | Origin GB, peak Mbps, origin fetch status codes | Origin type/domain, thời gian |
-| **Chất lượng** | Edge 4xx/5xx, origin 4xx/5xx, latency | Domain, URL nhóm |
-| **Cost** | CDN basic usage, HTTPS request, real-time log usage, OSS origin egress | Account, billing region, sản phẩm |
-| **Data quality** | Metric freshness, SLS delivery delay, missing logs | Pipeline nguồn |
+| **Origin** | Origin GB, peak Mbps, origin fetch status codes | Origin type/domain, time |
+| **Quality** | Edge 4xx/5xx, origin 4xx/5xx, latency | Domain, URL groups |
+| **Cost** | CDN basic usage, HTTPS requests, real-time logs, OSS origin egress | Account, billing region, product |
+| **Data quality** | Metric freshness, SLS delivery lag, missing logs | Pipeline source |
 
-### 11.2. Alert theo thay đổi và baseline
+### 11.2. Change- and Baseline-Driven Alerts
 
-Các alert hữu ích có thể là:
+Useful alerts include:
 
-- **Byte hit ratio giảm hơn một mức đáng kể so với baseline trong 15–30 phút**, với điều kiện đủ traffic để số đo có ý nghĩa.
-- **Origin bandwidth vượt 70–80% capacity** đã xác nhận, lặp nhiều cửa sổ.
-- **Origin-fetch 5xx tăng** cùng với QPS/origin bytes; cảnh báo sớm trước khi edge 5xx tăng.
-- **CDN outbound GB hoặc request HTTPS tăng đột biến**, để kiểm tra chiến dịch, bot traffic hoặc bug client.
-- **Chi phí CDN/OSS đạt ngưỡng ngân sách** hoặc resource plan còn ít quota.
-- **Dữ liệu giám sát trễ hoặc trống** dù usage thực tế vẫn có, để biết pipeline metric/log gặp vấn đề.
+- **Byte hit ratio drops significantly below baseline for 15–30 minutes**, provided traffic volume is high enough to be statistically meaningful.
+- **Origin bandwidth exceeds 70–80% of validated capacity** across multiple consecutive windows.
+- **Origin-fetch 5xx rises** alongside QPS/origin bytes—catching upstream failures before edge 5xx surges.
+- **Sudden spikes in CDN outbound GB or HTTPS requests** to spot campaigns, bot traffic, or client bugs.
+- **CDN/OSS costs approaching budget caps** or resource plans nearing exhaustion.
+- **Delayed or empty monitoring data** while traffic remains active, indicating metric/log pipeline issues.
 
-Ngưỡng phần trăm ở đây là ví dụ thiết kế, **không phải default chính thức**. Cần tính đến mùa vụ, traffic theo vùng, độ trễ metric và cửa sổ so sánh. Một phút tỷ lệ HIT giảm khi chỉ có vài request không đủ điều kiện báo động mức critical.
+Percentage thresholds above are design examples, **not official defaults**. Factor in seasonality, regional traffic shifts, metric lag, and comparison windows. A one-minute hit-ratio dip during low traffic does not warrant a critical page.
 
-### 11.3. Usage cap và tác động đến người dùng
+### 11.3. Usage Caps and User Availability Risk
 
-CDN có thể hỗ trợ **traffic cap, bandwidth cap và HTTPS request cap** để hạn chế chi phí vượt ngân sách. Theo hướng dẫn Alibaba Cloud, khi chạm ngưỡng, accelerated domain có thể bị **đưa offline** đến thời điểm mở lại theo cấu hình. Vì vậy đây là **cơ chế bảo vệ chi phí có tác động trực tiếp đến khả dụng**, không nên bật mà thiếu kế hoạch xử lý, người chịu trách nhiệm và đánh giá doanh thu khi domain ngừng phục vụ.
+CDN supports **traffic caps, bandwidth caps, and HTTPS request caps** to prevent runaway bills. Per Alibaba Cloud docs, once a threshold trips, the accelerated domain can be **taken offline** until the configured re-enable time. Because this is a **cost guardrail with direct availability impact**, never enable caps without an escalation plan, clear ownership, and business sign-off on taking the domain offline.
 
-## 12. Vận hành an toàn: cache và dữ liệu riêng tư
+## 12. Safe Operations: Caching vs. Private Data
 
-Tối ưu cache là bài toán hiệu năng **đồng thời** là bài toán dữ liệu. Một rule sai có thể làm lộ response của người dùng A cho người dùng B.
+Cache optimization is simultaneously a performance problem **and** a data-isolation problem. One misconfigured rule can expose User A's response to User B.
 
-**Checklist kiểm soát:**
+**Control checklist:**
 
-1. Phân loại URL thành public static, public dynamic, private dynamic và authenticated content.
-2. Không override `Cache-Control: private` / `no-store` trên dữ liệu user-specific mà chưa có mô hình cache key và authorization đúng.
-3. Kiểm tra cookie, `Authorization` header, query tokens và signed URL; tránh cache response được xác thực theo một key dùng chung.
-4. Dùng RAM/STS theo least privilege cho operator quản lý CDN và origin OSS; bảo vệ bucket private, chỉ cho CDN origin fetch theo cơ chế được hỗ trợ.
-5. Hạn chế xuất log có client IP, token/query, user-agent và dữ liệu nhạy cảm; đặt retention/access control cho SLS.
-6. Ghi lại thay đổi cache rule, TTL, refresh/prefetch, origin settings và người phê duyệt qua ActionTrail hoặc hệ thống change management.
-7. Cân nhắc chống hotlink, URL signing, DDoS/WAF hoặc các dịch vụ edge bảo mật phù hợp theo kiến trúc và yêu cầu sử dụng.
+1. Classify URLs into public static, public dynamic, private dynamic, and authenticated content.
+2. Never override `Cache-Control: private` / `no-store` on user-specific data without a verified cache-key and authorization architecture.
+3. Audit cookies, `Authorization` headers, query tokens, and signed URLs so authenticated responses never enter a shared cache key.
+4. Enforce least-privilege RAM/STS for operators managing CDN and OSS origins; keep buckets private using supported CDN origin-fetch authorization.
+5. Minimize logging client IPs, query tokens, user agents, and sensitive payloads; enforce retention and access controls on SLS.
+6. Audit all changes to cache rules, TTLs, refresh/prefetch, and origins via ActionTrail or change management.
+7. Evaluate hotlink protection, URL signing, DDoS/WAF, or edge security services aligned with architecture and threat requirements.
 
-**Đừng bật “Ignore no-cache headers from origin” trên toàn domain** để ép hit ratio tăng. Tùy chọn này có thể hữu ích cho static assets public bị cấu hình header sai, nhưng rất nguy hiểm nếu domain chứa response riêng tư.
+**Never turn on "Ignore no-cache headers from origin" domain-wide** to chase higher hit ratios. While helpful for misconfigured public static assets, it is dangerous if the domain ever serves private responses.
 
-## 13. Thực hành tổng hợp: đo trước và sau khi chỉnh cache TTL
+## 13. Comprehensive Lab: Before-and-After Cache TTL Measurement
 
-**Bối cảnh lab:** hệ thống ảnh sản phẩm đang lưu trong một OSS bucket và được phân phối bằng Alibaba Cloud CDN qua `static.example.com`. Đội vận hành muốn giảm origin traffic mà vẫn đảm bảo ảnh mới được cập nhật đúng thời điểm.
+**Lab context:** product images reside in an OSS bucket delivered by Alibaba Cloud CDN via `static.example.com`. Operations wants to lower origin traffic while ensuring image updates appear on schedule.
 
-**Điều kiện:** accelerated domain đã tồn tại, có quyền xem CDN monitoring và OSS usage. Quyền sửa CDN cache rule chỉ cần khi phần thực hành thay đổi cấu hình đã được phép; việc tạo domain/CDN/OSS/SLS mới có thể phát sinh chi phí, nên có thể làm phần phân tích trên dữ liệu giả lập.
+**Prerequisites:** an existing accelerated domain with permissions to view CDN monitoring and OSS usage. Rule-editing permissions are needed only if configuration changes are authorized; creating new domains/CDN/OSS/SLS resources can incur charges, so analysis may also use simulated datasets.
 
-### Phần A — Thu thập baseline
+### Part A — Capture Baseline
 
-Trên **Resource Monitoring**, ghi các metric của cùng domain và cùng cửa sổ 24 giờ:
+In **Resource Monitoring**, record metrics for the same domain and 24-hour window:
 
-| Metric | Trước | Sau tối ưu |
+| Metric | Before | After Optimization |
 |---|---|---|
 | Total CDN requests | … | … |
 | Request hit ratio | … | … |
@@ -631,33 +631,33 @@ Trên **Resource Monitoring**, ghi các metric của cùng domain và cùng cử
 | Peak origin bandwidth (Mbps) | … | … |
 | Edge HTTP 5xx (%) | … | … |
 | Origin HTTP 5xx (%) | … | … |
-| CDN usage/billable region | … | … |
+| CDN usage / billable region | … | … |
 | OSS origin egress (GB) | … | … |
 
-Xem thêm **Real-time Monitoring** quanh giờ thử nghiệm và kiểm tra điều kiện lưu số liệu. Nếu chỉ có dữ liệu giả lập, tính các ratio theo công thức ở mục 3.
+Inspect **Real-time Monitoring** around the test hour and verify data retention. If working with simulated numbers, compute ratios using Section 3 formulas.
 
-### Phần B — Kiểm tra URL đại diện
+### Part B — Inspect Representative URLs
 
-Chọn **hai đối tượng public**: một ảnh phổ biến và một ảnh ít được truy cập. Dùng GET qua CDN để ghi `X-Cache`, `Age`, cache header và response size. Kiểm tra DNS CNAME đã tới CDN và xác định rule TTL nào đang áp dụng.
+Pick **two public objects**: one hot image and one rarely accessed image. Run GET via CDN to record `X-Cache`, `Age`, cache headers, and response sizes. Confirm the DNS CNAME resolves to CDN and verify which TTL rule matches.
 
-### Phần C — Đề xuất hoặc triển khai tối ưu
+### Part C — Propose or Apply Optimization
 
-Giả định ảnh hiện đặt TTL **60 giây** nhưng trên thực tế được version hóa và chỉ đổi khi deploy. Đề xuất TTL **24 giờ** hoặc dài hơn theo chính sách cập nhật của doanh nghiệp; chỉ áp dụng cho một prefix ảnh test, giữ cache rule của API động.
+Assume images currently use a **60-second** TTL despite actually being versioned and changing only on deploys. Propose **24 hours** or longer per company freshness policy, scoped strictly to a test image prefix while leaving dynamic API rules untouched.
 
-Nếu được phép chỉnh rule trong lab, thay TTL cho path `/images/products/`, kiểm tra **config status Success**, không purge cả domain. Với ảnh version hóa, tạo URL mới theo version để cập nhật thay vì phá cache đại trà.
+If authorized to edit lab rules, update the TTL for `/images/products/`, verify **config status Success**, and avoid domain-wide purges. For versioned images, publish new versioned URLs instead of flushing caches globally.
 
-### Phần D — Đo lại
+### Part D — Re-Measure
 
-Đợi cache nóng lên và dữ liệu Monitoring cập nhật; so sánh ít nhất một khung thời gian cùng đặc tính traffic. Giải thích:
+Wait for caches to warm and Monitoring metrics to settle; compare against a time window with matching traffic patterns. Interpret results:
 
-- Nếu **byte hit tăng, origin GB giảm, client GB gần như giữ nguyên**: khả năng tiết kiệm egress origin.
-- Nếu **request hit tăng mà byte hit không tăng**: cần điều tra tệp lớn.
-- Nếu **origin 5xx giảm nhưng edge 5xx vẫn tăng**: có thể có lỗi POP/routing/WAF/app khác.
-- Nếu **hóa đơn chưa đổi**: có thể do độ trễ billing, kỳ tính phí, loại billing, resource plan, CDN outbound không đổi hoặc phí origin chưa cập nhật.
+- **Byte hit rises, origin GB drops, client GB stays flat:** origin egress savings achieved.
+- **Request hit rises while byte hit stays flat:** investigate large files.
+- **Origin 5xx drops while edge 5xx rises:** investigate POP/routing/WAF/other app errors.
+- **Bill hasn't changed yet:** check billing lag, cycle boundaries, billing mode, resource plans, unchanged CDN outbound, or pending OSS updates.
 
-### Phần E — Lập kết luận có căn cứ
+### Part E — Write an Evidence-Backed Conclusion
 
-Mẫu báo cáo:
+Report template:
 
 ~~~text
 Domain: static.example.com
@@ -676,39 +676,39 @@ Rollback: restore old rule and verify after propagation
 Owner and change ticket: ...
 ~~~
 
-**Tiêu chí hoàn thành:** người học tính được cả hai hit ratio, nêu rõ **origin traffic khác CDN outbound**, chứng minh cache behavior bằng GET và log phù hợp, không cache thông tin riêng tư, dự toán được phí hai phía và giải thích khoảng chênh giữa Monitoring/Logs/Billing.
+**Completion criteria:** learners calculate both hit ratios, explain why **origin traffic differs from CDN outbound**, prove cache behavior with GET requests and logs, never cache private data, estimate two-sided costs, and explain gaps among Monitoring, Logs, and Billing.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. Vì sao `X-Cache: MISS` không bảo đảm object vừa được tải từ OSS?
-2. Một domain có 90% request HIT nhưng chỉ 40% byte hit. Cần ưu tiên điều tra nhóm object nào?
-3. Vì sao origin traffic giảm 50% có thể **không** làm phí CDN outbound giảm tương ứng?
-4. Khi Resource Monitoring hiển thị GB khác Billing Details, cần kiểm tra các phạm vi và tầng đo nào?
-5. Nếu ảnh public bị cache theo `?utm_source`, nên điều chỉnh cache key thế nào mà không gây lẫn với query parameters có ý nghĩa?
-6. CDN đang cache `/api/cart` chứa thông tin từng tài khoản. Cần dừng/điều chỉnh gì trước khi tiếp tục tối ưu HIT?
-7. Vì sao tăng TTL có thể cải thiện byte hit nhưng tạo rủi ro nội dung cũ? Versioned asset URL giải quyết thế nào?
-8. Khi chỉ tải 5 MB từ file video 2 GB, tại sao Range origin fetch có thể giảm lượng dữ liệu về origin?
-9. Origin HTTP 503 tăng cùng origin bandwidth, trong khi L1 HIT giảm. Phân biệt vấn đề cache policy và origin capacity như thế nào?
-10. Khi dùng OSS làm origin, vì sao phải xem đúng `Origin Server Type = OSS Domain` và hóa đơn OSS?
-11. Nếu bạn bật real-time logs để phân tích một tuần, các loại phí mới nào có thể xuất hiện?
-12. Nếu cấu hình traffic cap làm domain offline, rủi ro kinh doanh nào cần được đánh giá?
+1. Why does `X-Cache: MISS` not guarantee the object was just fetched from OSS?
+2. A domain shows 90% request HIT yet only 40% byte hit. Which group of objects should you inspect first?
+3. Why might a 50% drop in origin traffic **not** cut CDN outbound fees by 50%?
+4. When Resource Monitoring GB differs from Billing Details, which scopes and measurement layers explain the gap?
+5. If public images are fragmenting cache under `?utm_source`, how should you adjust the cache key without breaking meaningful query parameters?
+6. The CDN is caching `/api/cart` containing per-account data. What must you stop or fix before optimizing HITs further?
+7. Why can raising TTL improve byte hit while risking stale content? How do versioned asset URLs solve this?
+8. When downloading only 5 MB from a 2 GB video, why can Range origin fetch cut origin traffic?
+9. Origin HTTP 503 rises alongside origin bandwidth while L1 HIT drops. How do you distinguish a cache-policy issue from an origin-capacity issue?
+10. When using OSS as origin, why verify `Origin Server Type = OSS Domain` and check OSS bills too?
+11. If you enable real-time logs for a week of analysis, which new cost items can appear?
+12. If a traffic cap takes a domain offline, what business risks must be evaluated beforehand?
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official Reference Documentation
 
-Các tài liệu dưới đây phản ánh hướng dẫn của Alibaba Cloud CDN công bố hoặc cập nhật trong năm 2026. Tên menu, quota, retention, vùng tính phí và đơn giá có thể thay đổi; khi triển khai thực tế cần đối chiếu đúng account, sản phẩm, region và hợp đồng.
+The resources below reflect Alibaba Cloud CDN guidance published or updated in 2026. Menu names, quotas, retention, billing regions, and unit rates are subject to change; verify against your specific account, product, region, and contract before production rollout.
 
-- [CDN – Increase the cache hit ratio](https://www.alibabacloud.com/help/en/cdn/use-cases/increase-the-cache-hit-ratios-of-alibaba-cloud-cdn): định nghĩa request/byte ratio, theo dõi real-time, nguyên nhân MISS, cache TTL, query params, Range và prefetch.
-- [CDN – Resource Monitoring](https://www.alibabacloud.com/help/en/cdn/user-guide/resource-monitoring): traffic, bandwidth, requests, cache hit, origin fetch, response code, granularity và độ trễ.
-- [CDN – Real-time Monitoring](https://www.alibabacloud.com/help/en/cdn/user-guide/real-time-monitoring): biểu đồ gần hiện tại, QPS và origin traffic.
-- [CDN – Cache overview](https://www.alibabacloud.com/help/en/cdn/user-guide/what-is-caching): cơ chế L1/L2/Origin, TTL và cache key.
-- [CDN – Cache troubleshooting](https://www.alibabacloud.com/help/en/cdn/user-guide/cache-troubleshooting): xác minh CNAME, GET `curl`, `X-Cache`, `Age`, dấu hiệu cache không hoạt động.
-- [CDN – Real-time log fields](https://www.alibabacloud.com/help/en/cdn/user-guide/fields-in-real-time-logs): `hit_info`, `response_size`, `return_code` và các field SLS.
-- [CDN – Offline logs](https://www.alibabacloud.com/help/en/cdn/user-guide/offline-logs-quick-start): tải log và giải thích HIT/MISS ở L1.
-- [CDN – Billing overview](https://www.alibabacloud.com/help/en/cdn/product-overview/billing-overview): billable items, billing methods, CDN outbound vs origin traffic, billing regions.
-- [CDN – Billing of basic services](https://www.alibabacloud.com/help/en/cdn/product-overview/billing-rules-of-basic-services): pay-by-data-transfer, pay-by-peak-bandwidth và các chênh lệch usage/log.
-- [CDN – Billing of OSS content acceleration](https://www.alibabacloud.com/help/en/cdn/product-overview/billing-of-oss-content-acceleration): ba chặng traffic, OSS back-to-origin charge và resource plans.
-- [CDN – Accelerate OSS resources](https://www.alibabacloud.com/help/en/cdn/use-cases/accelerate-the-retrieval-of-resources-from-an-oss-bucket-in-the-alibaba-cloud-cdn-console): cấu hình origin, cache, cap, cảnh báo và chi phí.
-- [OSS – Traffic fees](https://www.alibabacloud.com/help/en/oss/traffic-fees): phân loại phí OSS traffic, mã `CdnOut` và lưu lượng Internet.
-- [CDN – Real-time log delivery to SLS](https://www.alibabacloud.com/help/en/cdn/user-guide/overview-1): thu thập request logs và phí giao nhận.
+- [CDN – Increase the cache hit ratio](https://www.alibabacloud.com/help/en/cdn/use-cases/increase-the-cache-hit-ratios-of-alibaba-cloud-cdn): request/byte ratios, real-time monitoring, causes of MISSes, cache TTL, query params, Range, and prefetch.
+- [CDN – Resource Monitoring](https://www.alibabacloud.com/help/en/cdn/user-guide/resource-monitoring): traffic, bandwidth, requests, cache hit, origin fetch, status codes, granularity, and delay.
+- [CDN – Real-time Monitoring](https://www.alibabacloud.com/help/en/cdn/user-guide/real-time-monitoring): near-real-time charts, QPS, and origin traffic.
+- [CDN – Cache overview](https://www.alibabacloud.com/help/en/cdn/user-guide/what-is-caching): L1/L2/origin hierarchy, TTL, and cache keys.
+- [CDN – Cache troubleshooting](https://www.alibabacloud.com/help/en/cdn/user-guide/cache-troubleshooting): CNAME checks, GET `curl`, `X-Cache`, `Age`, diagnosing broken caching.
+- [CDN – Real-time log fields](https://www.alibabacloud.com/help/en/cdn/user-guide/fields-in-real-time-logs): `hit_info`, `response_size`, `return_code`, and SLS fields.
+- [CDN – Offline logs](https://www.alibabacloud.com/help/en/cdn/user-guide/offline-logs-quick-start): downloading logs and interpreting L1 HIT/MISS.
+- [CDN – Billing overview](https://www.alibabacloud.com/help/en/cdn/product-overview/billing-overview): billable items, billing methods, CDN outbound vs. origin traffic, billing regions.
+- [CDN – Billing of basic services](https://www.alibabacloud.com/help/en/cdn/product-overview/billing-rules-of-basic-services): pay-by-data-transfer, pay-by-peak-bandwidth, and usage/log discrepancies.
+- [CDN – Billing of OSS content acceleration](https://www.alibabacloud.com/help/en/cdn/product-overview/billing-of-oss-content-acceleration): three traffic legs, OSS back-to-origin charges, and resource plans.
+- [CDN – Accelerate OSS resources](https://www.alibabacloud.com/help/en/cdn/use-cases/accelerate-the-retrieval-of-resources-from-an-oss-bucket-in-the-alibaba-cloud-cdn-console): origin config, caching, caps, alerts, and costs.
+- [OSS – Traffic fees](https://www.alibabacloud.com/help/en/oss/traffic-fees): OSS traffic fee classification, `CdnOut` code, and Internet traffic.
+- [CDN – Real-time log delivery to SLS](https://www.alibabacloud.com/help/en/cdn/user-guide/overview-1): collecting request logs and delivery fees.
 
-**Nguyên tắc vận hành:** đo **request hit và byte hit**, phân tích **origin bytes và origin errors**, xác minh **cache key/TTL/headers** của từng nhóm nội dung, sau đó đối chiếu **CDN Usage/Billing và phí origin**. Mọi tối ưu phải duy trì tính đúng đắn của nội dung, quyền riêng tư, khả năng quan sát và giới hạn ngân sách.
+**Operational principle:** measure both **request hit and byte hit**, analyze **origin bytes and origin errors**, verify **cache keys/TTLs/headers** per content group, and reconcile **CDN Usage/Billing alongside origin fees**. Every optimization must preserve content correctness, data privacy, observability, and budget guardrails.

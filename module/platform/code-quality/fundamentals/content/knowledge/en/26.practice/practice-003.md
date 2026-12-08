@@ -1,48 +1,48 @@
-# Đổi tên và tổ chức lại mã để làm rõ ý định
+# Renaming and Reorganizing Code to Reveal Intent
 
-Bạn được giao sửa một chức năng gửi nhắc nhở hóa đơn. Phương thức hiện tại chỉ có vài dòng, nhưng tên tham số là `s`, `d` và `n`; trạng thái hóa đơn được biểu diễn bằng số `1`; còn điều kiện ngày đến hạn dùng hai phép so sánh phủ định. Người viết ban đầu hiểu đoạn mã, nhưng người bảo trì phải mở comment và tự tính xem hóa đơn nào sẽ được nhắc.
+You are assigned to fix an invoice reminder feature. The current method is only a few lines long, yet its parameters are named `s`, `d`, and `n`; the invoice status is represented by the number `1`; and the due-date condition uses two negated comparisons. The original author understood the snippet, but any maintainer has to read the comments and mentally compute which invoices will receive reminders.
 
-Yêu cầu lần này rất nhỏ: **làm cho mã thể hiện rõ ý định mà vẫn giữ nguyên hành vi đã được xác nhận**. Bạn sẽ thực hành đọc hợp đồng, ghi nhận hành vi, đổi tên theo ngôn ngữ nghiệp vụ, thay mã số bằng kiểu có tên, tách quy tắc thành thành phần phù hợp và viết test cho các giá trị biên.
+This time the requirement is small: **make the code express its intent clearly while preserving its confirmed behavior**. You will practice reading a contract, recording current behavior, renaming using domain language, replacing magic numbers with named types, extracting rules into a component with clear responsibility, and writing boundary tests.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta học những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Ở chương **Thực hành**, bài này là một bài tập có hướng dẫn về **đổi tên và tổ chức lại mã để làm rõ ý định**. Trọng tâm là làm cho người đọc hiểu được mục đích từ tên, kiểu và cấu trúc, đồng thời dùng kiểm thử để phát hiện thay đổi hành vi ngoài dự kiến.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we study the attributes that determine whether source code is **reliable, understandable, and changeable**. In the **Practice** chapter, this lesson is a guided exercise in **renaming and reorganizing code to reveal intent**. The focus is helping readers understand purpose directly from names, types, and structure while using tests to catch unintended behavioral changes.
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau bài tập, bạn có thể:
+After completing this exercise, you can:
 
-- Đọc mã hiện hữu và diễn đạt quy tắc của nó bằng ngôn ngữ nghiệp vụ.
-- Phân biệt **ghi nhận hành vi hiện tại** với **xác nhận hành vi đúng theo yêu cầu**.
-- Đổi tên lớp, phương thức, tham số và hằng số để giảm nhu cầu dựa vào comment.
-- Thay mã trạng thái khó hiểu bằng `enum` và đóng gói dữ liệu liên quan bằng `record`.
-- Tách một quy tắc nghiệp vụ vào thành phần có trách nhiệm rõ ràng mà không tạo thêm abstraction vô ích.
-- Viết JUnit 5 tests cho đường bình thường, trạng thái từ chối, giá trị biên và đầu vào không hợp lệ.
-- Review diff để xác nhận refactor giữ đúng hợp đồng và cải thiện khả năng bảo trì.
+- Read existing code and state its rules in domain language.
+- Distinguish **capturing current behavior** from **verifying confirmed required behavior**.
+- Rename classes, methods, parameters, and constants to reduce reliance on explanatory comments.
+- Replace cryptic status codes with an `enum` and group related data using a `record`.
+- Extract a business rule into a component with clear responsibility without introducing pointless abstractions.
+- Write JUnit 5 tests covering normal paths, rejection states, boundary values, and invalid inputs.
+- Review a diff to verify that refactoring preserves the contract and improves maintainability.
 
-## 1. Bối cảnh và hợp đồng của bài tập
+## 1. Context and Exercise Contract
 
-Ứng dụng có chức năng gửi nhắc nhở cho hóa đơn sắp đến hạn. Chính sách nghiệp vụ **đã được xác nhận cho bài tập này**:
+The application sends reminders for invoices that are due soon. The business policy **confirmed for this exercise** is:
 
-1. Chỉ hóa đơn ở trạng thái **ISSUED** mới được xét gửi nhắc nhở.
-2. Hóa đơn được nhắc nếu ngày đến hạn nằm trong khoảng **từ hôm nay đến hết ba ngày tiếp theo**, tính cả hai đầu mút.
-3. Hóa đơn có ngày đến hạn trước hôm nay không thuộc chính sách nhắc sắp đến hạn này.
-4. Hóa đơn ở trạng thái DRAFT, PAID hoặc CANCELLED không được nhắc.
-5. Trạng thái và ngày đến hạn bắt buộc phải có; nếu thiếu thì từ chối ngay tại ranh giới bằng `NullPointerException`.
-6. Phương thức chỉ **quyết định có cần nhắc hay không**. Nó không gửi email, không cập nhật hóa đơn và không ghi log.
+1. Only invoices in the **ISSUED** status are eligible for reminders.
+2. An invoice is reminded if its due date falls **from today through the next three days**, inclusive of both endpoints.
+3. Invoices with a due date before today do not fall under this upcoming-due reminder policy.
+4. Invoices in DRAFT, PAID, or CANCELLED status are not reminded.
+5. Status and due date are mandatory; if missing, fail immediately at the boundary with `NullPointerException`.
+6. The method only **decides whether a reminder should be sent**. It does not send emails, update invoices, or write logs.
 
-Các mã trạng thái cũ được quy ước như sau:
+The legacy status codes are defined as follows:
 
-| Mã cũ | Ý nghĩa |
+| Legacy Code | Meaning |
 | ---: | --- |
-| 0 | DRAFT — bản nháp |
-| 1 | ISSUED — đã phát hành |
-| 2 | PAID — đã thanh toán |
-| 3 | CANCELLED — đã hủy |
+| 0 | DRAFT — draft invoice |
+| 1 | ISSUED — issued invoice |
+| 2 | PAID — paid invoice |
+| 3 | CANCELLED — cancelled invoice |
 
-Ngày hiện tại được truyền vào phương thức thay vì đọc trực tiếp từ đồng hồ hệ thống. Cách này giúp quy tắc có thể kiểm thử với ngày cố định và không phụ thuộc thời điểm máy chạy.
+The current date is passed into the method instead of reading the system clock directly. That keeps the rule testable with a fixed date and independent of when a machine runs it.
 
-## 2. Mã ban đầu: chạy được nhưng khó hiểu
+## 2. Initial Code: Works but Hard to Understand
 
-Đây là phiên bản hiện tại của chức năng:
+Here is the current version of the feature:
 
 ~~~java
 import java.time.LocalDate;
@@ -54,7 +54,7 @@ public final class ReminderService {
         Objects.requireNonNull(n, "n");
 
         // 0 = draft, 1 = issued, 2 = paid, 3 = cancelled.
-        // Chỉ nhắc hóa đơn đã phát hành trong ba ngày tới.
+        // Only remind issued invoices due within the next three days.
         if (s != 1) {
             return false;
         }
@@ -63,50 +63,50 @@ public final class ReminderService {
 }
 ~~~
 
-Đoạn mã này không nhất thiết có lỗi với hợp đồng đã nêu, nhưng người đọc phải nhớ:
+This snippet does not necessarily violate the stated contract, but the reader has to keep track of:
 
-- `ReminderService` đang chịu trách nhiệm gì ngoài việc quyết định có nhắc?
-- `check` kiểm tra điều kiện nào?
-- `s` là trạng thái nào và mã `1` có nghĩa gì?
-- `d` là ngày nào: ngày phát hành, ngày đến hạn hay ngày thanh toán?
-- `n` là ngày hiện tại hay ngày kế tiếp?
-- Vì sao dùng hai phép phủ định `isBefore` và `isAfter`?
-- Ba ngày có tính cả ngày thứ ba hay không?
+- What else `ReminderService` is responsible for besides deciding whether to remind.
+- Which condition `check` is testing.
+- What status `s` represents and what code `1` means.
+- Which date `d` is: issue date, due date, or payment date.
+- Whether `n` is today or the next day.
+- Why two negated calls, `isBefore` and `isAfter`, are used.
+- Whether "three days" includes the third day itself.
 
-Comment đang làm nhiệm vụ giải mã một phần tên và giá trị. Người gọi cũng khó hiểu ý nghĩa:
+The comment is doing part of the work of decoding names and values. Call sites are equally opaque:
 
 ~~~java
 boolean result = reminderService.check(1, dueDate, today);
 ~~~
 
-Một lời gọi rõ hơn nên cho người đọc thấy ngay **đang kiểm tra điều kiện gửi nhắc hóa đơn**.
+A clearer call should let the reader see immediately that **invoice reminder eligibility is being evaluated**.
 
-## 3. Bước 1 — Viết lại hợp đồng trước khi sửa mã
+## 3. Step 1 — Write Down the Contract Before Touching Code
 
-Trước khi đổi tên hoặc tách hàm, hãy chuyển chính sách thành bảng quyết định. Đây là cơ sở để xác định hành vi nào cần được giữ.
+Before renaming or extracting anything, translate the policy into a decision table. This establishes which behavior must be preserved.
 
-| Trạng thái | Ngày đến hạn | Ngày hiện tại | Kỳ vọng |
+| Status | Due Date | Today's Date | Expected |
 | --- | --- | --- | --- |
-| ISSUED | Trước hôm nay 1 ngày | 10/05/2026 | Không nhắc |
-| ISSUED | Đúng hôm nay | 10/05/2026 | Nhắc |
-| ISSUED | Hôm nay + 3 ngày | 10/05/2026 | Nhắc |
-| ISSUED | Hôm nay + 4 ngày | 10/05/2026 | Không nhắc |
-| DRAFT | Hôm nay + 1 ngày | 10/05/2026 | Không nhắc |
-| PAID | Hôm nay + 1 ngày | 10/05/2026 | Không nhắc |
-| CANCELLED | Hôm nay + 1 ngày | 10/05/2026 | Không nhắc |
+| ISSUED | 1 day before today | 2026-05-10 | Do not remind |
+| ISSUED | Today | 2026-05-10 | Remind |
+| ISSUED | Today + 3 days | 2026-05-10 | Remind |
+| ISSUED | Today + 4 days | 2026-05-10 | Do not remind |
+| DRAFT | Today + 1 day | 2026-05-10 | Do not remind |
+| PAID | Today + 1 day | 2026-05-10 | Do not remind |
+| CANCELLED | Today + 1 day | 2026-05-10 | Do not remind |
 
-Hai ranh giới quan trọng là **hôm nay** và **hôm nay cộng ba ngày**. Nếu chỉ kiểm tra một hóa đơn có hạn sau một ngày, ta chưa biết phương thức có vô tình bao gồm ngày quá hạn hoặc loại trừ ngày cuối của cửa sổ nhắc hay không.
+The two key boundaries are **today** and **today plus three days**. Testing only an invoice due in one day would not reveal whether overdue dates are accidentally included or the final day of the reminder window is excluded.
 
-### Phân biệt hai loại test
+### Distinguishing Two Kinds of Tests
 
-- **Characterization test** ghi lại kết quả mà mã hiện tại tạo ra với những đầu vào đã chọn. Nó giúp phát hiện thay đổi ngoài ý muốn khi refactor.
-- **Acceptance test** xác minh kết quả theo chính sách nghiệp vụ đã được xác nhận. Nếu mã cũ có bug, acceptance test có thể cố ý yêu cầu kết quả khác.
+- A **characterization test** records the output produced by the current code for chosen inputs. It detects unintended changes during refactoring.
+- An **acceptance test** verifies outputs against the confirmed business policy. If the legacy code has a bug, an acceptance test can deliberately expect a different result.
 
-Trong bài này, bảng quyết định ở trên là hợp đồng nghiệp vụ. Không lấy biểu thức hiện tại làm nguồn duy nhất để tạo expected value.
+In this exercise, the decision table above is the business contract. Do not treat the existing expression as the sole source for generating expected values.
 
-## 4. Bước 2 — Viết test cho hành vi trước khi refactor
+## 4. Step 2 — Write Behavior Tests Before Refactoring
 
-Dùng JUnit 5 để ghi nhận các trường hợp của phiên bản cũ:
+Use JUnit 5 to record the cases for the legacy version:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -157,24 +157,24 @@ class ReminderServiceCharacterizationTest {
 }
 ~~~
 
-Test dùng ngày cố định, không đọc `LocalDate.now()`. Vì thế kết quả không thay đổi theo ngày chạy CI. Các expected value được lấy từ bảng chính sách.
+The tests use a fixed date rather than reading `LocalDate.now()`. That way results never depend on the date CI runs. Expected values come from the policy table.
 
-**Việc cần làm:** chạy test trên phiên bản ban đầu và xác nhận chúng đạt. Nếu có test thất bại, dừng refactor để tìm hiểu sự khác biệt giữa code và hợp đồng. Đừng sửa expected cho xanh chỉ vì implementation hiện tại cho kết quả khác.
+**Action item:** run the tests on the initial version and confirm they pass. If any test fails, pause refactoring to investigate the discrepancy between the code and the contract. Do not alter expected values to force a pass just because the current implementation behaves differently.
 
-## 5. Bước 3 — Đổi tên để nói đúng ý định
+## 5. Step 3 — Rename to State Intent Clearly
 
-Hãy thay tên theo khái niệm nghiệp vụ:
+Replace names using domain concepts:
 
-| Tên cũ | Tên rõ hơn | Lý do |
+| Old Name | Clearer Name | Reason |
 | --- | --- | --- |
-| `ReminderService` | `InvoiceReminderPolicy` | Thành phần chỉ quyết định chính sách nhắc |
-| `check` | `shouldSendReminder` | Nói rõ câu hỏi mà phương thức trả lời |
-| `s` | `statusCode` | Cho biết đây là mã trạng thái |
-| `d` | `dueDate` | Nêu rõ ý nghĩa ngày |
-| `n` | `today` | Nêu rõ ngày dùng để tính cửa sổ |
-| `3` | `REMINDER_WINDOW_DAYS` | Đặt tên cho giới hạn ba ngày |
+| `ReminderService` | `InvoiceReminderPolicy` | Component only decides reminder policy |
+| `check` | `shouldSendReminder` | States the exact question the method answers |
+| `s` | `statusCode` | Indicates this is a status code |
+| `d` | `dueDate` | Clarifies which date is represented |
+| `n` | `today` | Clarifies the reference date for the window |
+| `3` | `REMINDER_WINDOW_DAYS` | Names the three-day limit |
 
-Sau bước đổi tên, chữ ký tạm thời có thể là:
+After renaming, an intermediate signature could look like:
 
 ~~~java
 public boolean shouldSendReminder(
@@ -194,28 +194,28 @@ public boolean shouldSendReminder(
 }
 ~~~
 
-Tên tham số và phương thức đã rõ hơn, nhưng mã vẫn còn hai vấn đề:
+Parameter and method names are clearer now, yet two issues remain:
 
-- `statusCode != 1` vẫn buộc người đọc nhớ mã số.
-- Giá trị `3` vẫn chưa có tên và ý nghĩa ổn định.
+- `statusCode != 1` still forces readers to memorize magic numbers.
+- The literal `3` still lacks a stable name and meaning.
 
-Đổi tên là bước cải thiện hữu ích, nhưng **không nhất thiết là bước cuối cùng**.
+Renaming is a helpful improvement, but **not necessarily the final step**.
 
-### Khi nào cần giữ API cũ?
+### When Should the Old API Be Kept?
 
-Nếu `ReminderService.check(...)` là API công khai đã được module khác sử dụng, đổi tên hoặc đổi kiểu tham số có thể phá vỡ tương thích. Khi đó:
+If `ReminderService.check(...)` is a public API already consumed by other modules, renaming or changing parameter types can break compatibility. In that case:
 
-1. Tìm caller và xác định phạm vi sử dụng.
-2. Tạo API mới có tên rõ.
-3. Chuyển caller theo từng bước.
-4. Có thể giữ adapter/deprecated method trong giai đoạn chuyển đổi nếu chính sách dự án yêu cầu.
-5. Chỉ xóa API cũ sau khi xác minh không còn consumer.
+1. Find all callers and determine usage scope.
+2. Introduce the new clearly named API.
+3. Migrate callers incrementally.
+4. Keep an adapter or deprecated method during the transition if project policy requires it.
+5. Delete the old API only after verifying no consumers remain.
 
-Không được coi việc rename là thay đổi nội bộ nếu chữ ký đó đã là hợp đồng với thành phần khác.
+Never treat a rename as purely internal if the signature is already a contract with other components.
 
-## 6. Bước 4 — Thay mã trạng thái bằng enum
+## 6. Step 4 — Replace Status Codes with an Enum
 
-Mã số `1` không diễn đạt ý nghĩa nghiệp vụ. Hãy tạo kiểu trạng thái:
+The numeric code `1` does not convey business meaning. Create a status type:
 
 ~~~java
 public enum InvoiceStatus {
@@ -226,7 +226,7 @@ public enum InvoiceStatus {
 }
 ~~~
 
-Điều kiện trở nên rõ hơn:
+The condition becomes far clearer:
 
 ~~~java
 if (status != InvoiceStatus.ISSUED) {
@@ -234,7 +234,7 @@ if (status != InvoiceStatus.ISSUED) {
 }
 ~~~
 
-Nếu trạng thái được lưu trong database dưới dạng số, chuyển đổi mã cũ ở **ranh giới persistence** bằng mapper tường minh:
+If statuses are stored as numbers in the database, convert legacy codes at the **persistence boundary** using an explicit mapper:
 
 ~~~java
 public final class InvoiceStatusMapper {
@@ -252,13 +252,13 @@ public final class InvoiceStatusMapper {
 }
 ~~~
 
-Mapper làm rõ cách dữ liệu cũ đi vào domain. Nếu gặp mã lạ, hệ thống báo lỗi rõ ràng thay vì mặc định coi đó là trạng thái không được nhắc. Việc ánh xạ cần được kiểm thử, đặc biệt nếu dữ liệu lịch sử có mã khác hoặc null.
+The mapper makes clear how legacy data enters the domain. If an unexpected code arrives, the system fails loudly instead of silently treating it as non-remindable. Mapping should be tested, especially if historical data may contain other codes or null.
 
-**Không dùng `ordinal()` của enum làm mã lưu trữ bền vững.** Thứ tự enum có thể thay đổi khi thêm trạng thái. Dùng mapper hoặc mã ổn định được định nghĩa riêng.
+**Never use an enum's `ordinal()` as a persistent storage code.** Enum declaration order can change when new statuses are added. Use a mapper or explicitly defined stable codes.
 
-## 7. Bước 5 — Đóng gói dữ liệu liên quan
+## 7. Step 5 — Group Related Data
 
-Ba tham số rời rạc khiến caller có thể đảo thứ tự hoặc truyền dữ liệu không nhất quán. Có thể đóng gói trạng thái và ngày đến hạn vào một `record`:
+Passing three separate parameters lets callers swap arguments or pass inconsistent data. Status and due date can be grouped into a `record`:
 
 ~~~java
 import java.time.LocalDate;
@@ -275,7 +275,7 @@ public record Invoice(
 }
 ~~~
 
-Lời gọi giờ thể hiện rõ đối tượng nghiệp vụ:
+Call sites now express the domain concept directly:
 
 ~~~java
 Invoice invoice = new Invoice(
@@ -287,11 +287,11 @@ boolean shouldRemind =
     policy.shouldSendReminder(invoice, LocalDate.of(2026, 5, 10));
 ~~~
 
-`record` phù hợp vì ví dụ cần một đối tượng dữ liệu nhỏ, bất biến theo tham chiếu và có accessor rõ. Nếu hóa đơn thật có vòng đời, hành vi và nhiều bất biến cần bảo vệ, có thể dùng một class domain đầy đủ thay vì nhồi mọi quy tắc vào record.
+A `record` fits because the example needs a small, shallowly immutable data carrier with clear accessors. If a real invoice has lifecycle behavior and multiple invariants to enforce, use a full domain class rather than stuffing every rule into a record.
 
-## 8. Bước 6 — Tổ chức quy tắc vào thành phần có trách nhiệm rõ
+## 8. Step 6 — Organize Rules into a Component With Clear Responsibility
 
-Tạo `InvoiceReminderPolicy` để sở hữu quy tắc quyết định có gửi nhắc:
+Create `InvoiceReminderPolicy` to own the reminder decision rule:
 
 ~~~java
 import java.time.LocalDate;
@@ -319,18 +319,18 @@ public final class InvoiceReminderPolicy {
 }
 ~~~
 
-Đọc phương thức theo thứ tự:
+Read the method sequentially:
 
-1. Kiểm tra đối tượng và ngày hiện tại bắt buộc.
-2. Từ chối ngay những trạng thái không phải ISSUED.
-3. Tính ngày cuối cửa sổ nhắc.
-4. Kiểm tra ngày đến hạn nằm trong khoảng bao gồm cả hôm nay và ngày cuối.
+1. Validate mandatory invoice and current date.
+2. Immediately reject statuses other than ISSUED.
+3. Calculate the final date of the reminder window.
+4. Check whether the due date falls within today through the final date inclusive.
 
-Tên `REMINDER_WINDOW_DAYS` làm rõ ý nghĩa của hằng số. Tên `lastReminderDate` cho biết ngày cuối là một mốc **được tính bao gồm**. Guard clause giúp người đọc nhìn thấy đường từ chối trước khi xem điều kiện ngày.
+The name `REMINDER_WINDOW_DAYS` clarifies the meaning of the constant. The name `lastReminderDate` signals that the last day is **inclusive**. The guard clause exposes the rejection path before the date check.
 
-### Tại sao không tách mọi biểu thức thành helper?
+### Why Not Extract Every Expression Into a Helper?
 
-Không nhất thiết tạo các phương thức như:
+There is no need to create methods such as:
 
 ~~~java
 private static boolean isIssued(Invoice invoice) {
@@ -342,13 +342,13 @@ private static boolean isDueDateAfterToday(Invoice invoice, LocalDate today) {
 }
 ~~~
 
-Những helper này chỉ có ích nếu chúng đại diện cho khái niệm được dùng lại hoặc giúp che giấu một chi tiết phức tạp. Nếu mỗi phép so sánh đơn giản đều được bọc riêng, người đọc phải nhảy qua nhiều nơi để hiểu một quy tắc ngắn.
+Such helpers are only useful when they represent a reused concept or hide genuine complexity. Wrapping every simple comparison forces readers to jump across multiple places just to understand a short rule.
 
-**Tách theo ý nghĩa và trách nhiệm**, không tách chỉ để giảm số dòng hoặc tạo thêm tên.
+**Extract by meaning and responsibility**, not merely to shrink line counts or proliferate names.
 
-## 9. Bước 7 — Kiểm thử phiên bản đã refactor
+## 9. Step 7 — Test the Refactored Version
 
-Acceptance test cho chính sách mới:
+Acceptance tests for the new policy:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -430,16 +430,16 @@ class InvoiceReminderPolicyTest {
 }
 ~~~
 
-Test kiểm tra:
+The tests verify:
 
-- Ngày quá khứ bị loại.
-- Hôm nay được tính.
-- Ngày cuối cửa sổ `today + 3` được tính.
-- Ngày `today + 4` bị loại.
-- Ba trạng thái không được nhắc đều bị loại.
-- Giá trị bắt buộc bị thiếu được từ chối.
+- Past dates are excluded.
+- Today is included.
+- The final window day `today + 3` is included.
+- `today + 4` is excluded.
+- All three non-remindable statuses are excluded.
+- Missing required values are rejected.
 
-Kiểm thử mapper:
+Testing the mapper:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -468,44 +468,44 @@ class InvoiceStatusMapperTest {
 }
 ~~~
 
-Expected value trong test được lấy từ **hợp đồng ở đầu bài**, không gọi lại cùng biểu thức production để tính kết quả. Điều đó giúp test có khả năng phát hiện implementation sai.
+Expected values in these tests come from the **contract at the top of the lesson**, without calling the production expression itself to calculate answers. That ensures the tests can catch a broken implementation.
 
-## 10. Bài tập dành cho bạn
+## 10. Exercises for You
 
-Hãy thực hiện refactor trên một nhánh riêng hoặc trong bài thực hành:
+Perform the refactoring on a separate branch or in your practice workspace:
 
-### Phần A — Đọc và ghi nhận
+### Part A — Read and Document
 
-1. Chép lại hợp đồng nghiệp vụ bằng lời của bạn.
-2. Đánh dấu tên nào không diễn đạt ý nghĩa: lớp, phương thức, tham số, hằng số.
-3. Xác định những comment nào chỉ giải thích cú pháp hoặc mã số.
-4. Liệt kê các trường hợp biên và trạng thái từ chối.
-5. Viết characterization tests cho mã hiện tại.
+1. Restate the business contract in your own words.
+2. Mark names that fail to express meaning: class, method, parameters, constants.
+3. Identify comments that merely explain syntax or magic numbers.
+4. List boundary cases and rejection statuses.
+5. Write characterization tests for the existing code.
 
-### Phần B — Refactor
+### Part B — Refactor
 
-1. Đổi `ReminderService` và `check` sang tên có ý nghĩa.
-2. Đổi tên tham số theo ngôn ngữ nghiệp vụ.
-3. Thay status code bằng `InvoiceStatus`.
-4. Đưa mapping mã cũ vào một mapper ở ranh giới persistence.
-5. Tạo `Invoice` để gom status và due date.
-6. Tách quy tắc vào `InvoiceReminderPolicy`.
-7. Đặt tên cho cửa sổ ba ngày và dùng guard clause cho trạng thái không phù hợp.
-8. Xóa comment lặp lại điều kiện đã rõ; giữ lại comment giải thích lý do nếu có quyết định không thể suy ra từ mã.
+1. Rename `ReminderService` and `check` to meaningful names.
+2. Rename parameters using domain language.
+3. Replace status codes with `InvoiceStatus`.
+4. Move legacy code mapping into a mapper at the persistence boundary.
+5. Create `Invoice` to group status and due date.
+6. Extract the rule into `InvoiceReminderPolicy`.
+7. Name the three-day window and use a guard clause for non-eligible statuses.
+8. Remove comments that restate obvious conditions; keep comments explaining "why" if a decision cannot be inferred from code.
 
-### Phần C — Xác minh
+### Part C — Verify
 
-1. Chạy toàn bộ test trước và sau refactor.
-2. So sánh kết quả cho cùng các đầu vào đã đặc tả.
-3. Kiểm tra ngày hôm qua, hôm nay, ngày thứ ba và ngày thứ tư.
-4. Kiểm tra tất cả trạng thái hóa đơn.
-5. Kiểm tra null và mã trạng thái không hợp lệ ở đúng ranh giới.
-6. Đọc diff để bảo đảm không vô tình thay đổi logic, API hoặc side effect.
-7. Ghi lại điều đã xác minh và giới hạn còn lại.
+1. Run all tests before and after refactoring.
+2. Compare results for the exact specified inputs.
+3. Check yesterday, today, day 3, and day 4.
+4. Check all invoice statuses.
+5. Check null and invalid status codes at the right boundaries.
+6. Inspect the diff to verify no unintended changes to logic, API, or side effects occurred.
+7. Record what was verified and any remaining limitations.
 
-## 11. Gợi ý đáp án và cách review kết quả
+## 11. Reference Solution and How to Review Results
 
-Một kết quả refactor hợp lý có thể có cấu trúc:
+A reasonable refactored result may have this structure:
 
 ~~~text
 Persistence / API boundary
@@ -523,40 +523,40 @@ InvoiceReminderPolicy
 shouldSendReminder(invoice, today)
 ~~~
 
-### Tiêu chí đạt
+### Passing Criteria
 
-| Tiêu chí | Dấu hiệu đạt |
+| Criterion | Sign of Passing |
 | --- | --- |
-| **Tên rõ nghĩa** | Người đọc biết lớp và phương thức chịu trách nhiệm gì mà không cần comment giải mã |
-| **Kiểu dữ liệu phù hợp** | Trạng thái dùng enum; ngày đến hạn và ngày hiện tại dùng LocalDate |
-| **Trách nhiệm rõ** | Mapping dữ liệu cũ tách khỏi chính sách nghiệp vụ |
-| **Hợp đồng đầu vào** | Giá trị bắt buộc được kiểm tra tại ranh giới phù hợp |
-| **Hành vi được giữ** | Các ca đã xác nhận cho kết quả đúng trước và sau refactor |
-| **Giá trị biên** | Hôm nay và ngày cuối cửa sổ được kiểm thử |
-| **Không trừu tượng hóa quá mức** | Helper chỉ được tạo khi làm rõ khái niệm hoặc giảm lặp có ý nghĩa |
-| **Tương thích** | Caller và dữ liệu cũ được chuyển đổi có kiểm soát |
-| **Comment có chất lượng** | Comment lặp cú pháp được bỏ; lý do thiết kế quan trọng được giữ |
+| **Clear names** | Readers know what the class and method own without decoding comments |
+| **Proper data types** | Status uses an enum; due date and today use `LocalDate` |
+| **Clear responsibility** | Legacy data mapping is separated from business policy |
+| **Input contract** | Mandatory values are validated at appropriate boundaries |
+| **Preserved behavior** | Confirmed cases return identical results before and after refactoring |
+| **Boundary values** | Today and the last day of the window are tested |
+| **No over-abstraction** | Helpers exist only when clarifying concepts or removing meaningful duplication |
+| **Compatibility** | Callers and legacy data are migrated cleanly |
+| **Quality comments** | Syntax-repeating comments removed; important design rationale kept |
 
-### Những kết quả chưa đạt
+### Unsatisfactory Outcomes
 
-- Chỉ đổi tên `s` thành `status` nhưng vẫn giữ mã số `1` rải rác ở nhiều nơi.
-- Xóa comment nhưng không thay bằng tên hoặc kiểu dữ liệu rõ nghĩa.
-- Tách mọi phép so sánh thành helper khiến luồng chính khó theo dõi.
-- Thay `isAfter`/`isBefore` mà không có test biên.
-- Đọc ngày hiện tại bằng `LocalDate.now()` bên trong policy khiến test phụ thuộc đồng hồ thật.
-- Dùng `enum.ordinal()` để đọc/ghi mã trạng thái bền vững.
-- Đưa việc gửi email vào `shouldSendReminder`, làm lẫn quyết định với side effect.
-- Viết test chỉ gọi phương thức mà không assert kết quả.
+- Only renaming `s` to `status` while leaving magic number `1` scattered around.
+- Deleting comments without replacing them with clear names or types.
+- Extracting every comparison into a helper, making the main flow hard to trace.
+- Changing `isAfter`/`isBefore` without boundary tests.
+- Reading `LocalDate.now()` inside the policy, making tests depend on the real clock.
+- Using `enum.ordinal()` to persist/read status codes.
+- Putting email sending inside `shouldSendReminder`, mixing decisions with side effects.
+- Writing tests that only invoke the method without asserting results.
 
-## 12. Mở rộng: điều gì thay đổi khi quy tắc nghiệp vụ thay đổi?
+## 12. Extension: What Changes When Business Rules Change?
 
-Giả sử nghiệp vụ quyết định cửa sổ nhắc đổi từ **ba ngày** thành **năm ngày**.
+Suppose the business changes the reminder window from **three days** to **five days**.
 
-Với thiết kế cũ, người sửa phải tìm xem số `3` xuất hiện ở những đâu và comment có còn đúng không. Với thiết kế mới, hằng số có tên `REMINDER_WINDOW_DAYS` cung cấp một điểm sửa rõ ràng.
+With the old design, the maintainer had to hunt down every `3` and check whether comments were still accurate. With the new design, the named constant `REMINDER_WINDOW_DAYS` provides a single, clear point of change.
 
-Nhưng nếu cửa sổ nhắc khác nhau theo loại hóa đơn hoặc nhóm khách hàng, một hằng số toàn cục có thể không còn phù hợp. Khi đó cần xác định **ai sở hữu chính sách** và dữ liệu nào quyết định cửa sổ. Có thể cần một `ReminderPolicyConfiguration` hoặc một chiến lược riêng theo loại hóa đơn. Chỉ thêm abstraction khi yêu cầu thực sự xuất hiện, không xây trước một framework cấu hình phức tạp cho một quy tắc đơn giản.
+However, if the reminder window varies by invoice type or customer tier, a global constant will no longer fit. At that point, determine **who owns the policy** and which data drives the window. A `ReminderPolicyConfiguration` or per-invoice-type strategy may be needed. Introduce that abstraction only when the requirement actually arrives—do not build a complex configuration framework upfront for a simple rule.
 
-Ví dụ về thay đổi có chủ đích:
+Example of a purposeful change:
 
 ~~~java
 public record ReminderWindow(int days) {
@@ -568,24 +568,24 @@ public record ReminderWindow(int days) {
 }
 ~~~
 
-Nếu cửa sổ trở thành cấu hình, test cần xác minh cấu hình bằng 0, cấu hình hợp lệ và cấu hình không hợp lệ. Hành vi cũ chỉ được thay đổi khi chủ sở hữu nghiệp vụ xác nhận yêu cầu mới.
+If the window becomes configurable, tests must cover a zero-day window, valid values, and invalid negative values. Legacy behavior should only change once the business owner confirms the new requirement.
 
-## 13. Checklist cuối trước khi hoàn thành refactor
+## 13. Final Checklist Before Finishing a Refactor
 
-- [ ] Tôi có thể giải thích quy tắc mà không dựa vào comment giải mã tên biến.
-- [ ] Tên lớp, phương thức và tham số thể hiện ngôn ngữ nghiệp vụ.
-- [ ] Các mã số hoặc chuỗi trạng thái đã được chuyển thành kiểu/hằng có tên phù hợp.
-- [ ] Dữ liệu liên quan được gom thành abstraction có ý nghĩa, không chỉ để giảm số tham số.
-- [ ] Mỗi thành phần có một trách nhiệm rõ và side effect được thể hiện đúng.
-- [ ] Test có expected độc lập và bao phủ các giá trị biên quan trọng.
-- [ ] Test trước và sau cho thấy hành vi đã xác nhận được giữ nguyên.
-- [ ] Mapping từ dữ liệu cũ có kiểm tra mã không hợp lệ.
-- [ ] API/caller được chuyển đổi có kiểm soát nếu chữ ký thay đổi.
-- [ ] Comment lặp lại cú pháp được bỏ; lý do nghiệp vụ và ràng buộc khó suy ra được giữ.
-- [ ] Diff không chứa thay đổi ngoài phạm vi refactor.
+- [ ] I can explain the rule without relying on comments to decode variable names.
+- [ ] Class, method, and parameter names reflect domain language.
+- [ ] Numeric codes or status strings have been replaced with appropriate named types/constants.
+- [ ] Related data is grouped into a meaningful abstraction, not just to shrink parameter lists.
+- [ ] Each component has one clear responsibility and side effects are accurately represented.
+- [ ] Tests have independent expected values and cover important boundaries.
+- [ ] Before-and-after tests show confirmed behavior is preserved.
+- [ ] Mapping from legacy data checks for invalid codes.
+- [ ] API/callers are migrated cleanly if signatures changed.
+- [ ] Syntax-repeating comments are removed; business rationale and non-obvious constraints remain.
+- [ ] The diff contains no changes outside the refactoring scope.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Đổi tên và tổ chức lại mã để làm rõ ý định** bắt đầu bằng việc hiểu hợp đồng, sau đó đưa ý nghĩa vào tên, kiểu dữ liệu và cấu trúc trách nhiệm. Test giúp bảo vệ hành vi đã xác nhận trong khi thay đổi cách biểu đạt.
+**Renaming and reorganizing code to reveal intent** begins with understanding the contract, then encoding meaning into names, data types, and responsibility boundaries. Tests protect confirmed behavior while you reshape how it is expressed.
 
-Một refactor tốt không được đánh giá bằng số dòng giảm hay số helper tăng. Hãy đánh giá bằng việc người đọc có hiểu nhanh hơn, người gọi có khó sử dụng sai hơn, quy tắc có một nơi chịu trách nhiệm rõ hơn và các hành vi quan trọng có được kiểm chứng hay không. **Mã tự diễn đạt tốt giảm nhu cầu giải mã bằng comment, còn kiểm thử giữ cho sự rõ ràng đó không phải đánh đổi bằng hành vi sai.**
+A good refactor is not judged by fewer lines or more helpers. Judge it by whether readers understand it faster, callers find it harder to misuse, rules have a clearer single owner, and critical behaviors are verified. **Self-explanatory code reduces the need to decode via comments, while tests ensure clarity never comes at the cost of broken behavior.**

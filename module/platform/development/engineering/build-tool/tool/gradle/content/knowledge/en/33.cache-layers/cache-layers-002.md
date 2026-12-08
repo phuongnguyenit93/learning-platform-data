@@ -1,15 +1,15 @@
-# Cấu hình Gradle Build Cache cục bộ và từ xa: nguyên lý, ví dụ Java 17 và vận hành CI
+# Configuring Local and Remote Gradle Build Cache: Principles, Java 17 Example, and CI Operations
 
-## 1. Mục tiêu và phạm vi
+## 1. Goal and scope
 
-Một build Java có thể mất thời gian biên dịch, kiểm thử và tạo những artifacts đã được tạo **đúng y hệt** ở lần chạy trước, trên một nhánh Git khác hoặc thậm chí trên máy CI khác. **Gradle Build Cache** giải quyết bài toán này bằng cách lưu **đầu ra của các task có thể cache** theo **cache key tính từ đầu vào**, rồi tái sử dụng đầu ra khi một build tiếp theo có đầu vào tương đương.
+A Java build can spend time compiling, testing, and generating artifacts that were already built **identically** in a previous run, on another Git branch, or even on another CI machine. **Gradle Build Cache** solves this problem by storing **the outputs of cacheable tasks** under a **cache key computed from inputs**, and then reusing those outputs when a subsequent build has equivalent inputs.
 
-Chủ đề của bài là **cấu hình Build Cache tại máy local và máy chủ remote**, không phải tải dependency từ Maven Central. Hai mục tiêu thực tế:
+The topic of this lesson is **configuring the Build Cache locally and on a remote server**, not downloading dependencies from Maven Central. Two practical goals:
 
-1. Developer chạy lại build hoặc `clean` vẫn có thể lấy task outputs từ **local cache** khi input fingerprint khớp.
-2. CI build đáng tin có thể **đẩy outputs** lên remote cache; developer và CI jobs khác **đọc lại** để giảm thời gian, không cần chạy task action.
+1. A developer re-running a build or `clean` can still retrieve task outputs from the **local cache** when input fingerprints match.
+2. A trusted CI build can **push outputs** to a remote cache; developers and other CI jobs **read them back** to save time without running the task action.
 
-Một sơ đồ:
+A diagram:
 
 ```text
        Gradle task: inputs + implementation + output property names
@@ -36,59 +36,59 @@ Một sơ đồ:
                               output verified by build
 ```
 
-Đây là mô hình khái niệm. Trước cache lookup, Gradle có thể xác định task đang **UP-TO-DATE** và không cần khôi phục gì. Chỉ các task đủ điều kiện caching mới được dùng cache, không phải mọi task có tên trong task graph.
+This is a conceptual model. Before cache lookup, Gradle may determine that a task is **UP-TO-DATE** and needs no restoration. Only tasks eligible for caching use the cache, not every task named in the task graph.
 
-### Bạn sẽ học được
+### What you will learn
 
-- Phân biệt **UP-TO-DATE**, **FROM-CACHE**, `SUCCESS` và các loại cache khác.
-- Bật hoặc tắt Build Cache bằng `--build-cache`, `--no-build-cache` và `org.gradle.caching=true`.
-- Cấu hình `local { ... }` trong `settings.gradle.kts` và `settings.gradle`.
-- Cấu hình `remote<HttpBuildCache> { ... }` và `remote(HttpBuildCache) { ... }`, HTTPS/credentials/read vs push.
-- Viết **Java 17 custom task** sử dụng `@CacheableTask`, `@Input Property<String>` và `@OutputFile RegularFileProperty` để kiểm tra thực tế.
-- Tái hiện local hit sau `clean` và thiết kế kiểm thử remote cache giữa hai build environments.
-- Quản trị remote cache an toàn: trusted CI push, pull-only PR/developer, cache namespaces, ACL/TLS.
-- Chẩn đoán misses, task không cacheable, lỗi HTTP, cache poisoning, dependency/toolchain drift và các bẫy vận hành.
+- Distinguish **UP-TO-DATE**, **FROM-CACHE**, `SUCCESS`, and other cache types.
+- Enable or disable Build Cache with `--build-cache`, `--no-build-cache`, and `org.gradle.caching=true`.
+- Configure `local { ... }` in `settings.gradle.kts` and `settings.gradle`.
+- Configure `remote<HttpBuildCache> { ... }` and `remote(HttpBuildCache) { ... }`, HTTPS/credentials/read vs. push.
+- Write a **Java 17 custom task** using `@CacheableTask`, `@Input Property<String>`, and `@OutputFile RegularFileProperty` for hands-on testing.
+- Reproduce a local hit after `clean` and design a remote cache test across two build environments.
+- Manage the remote cache securely: trusted CI push, pull-only PR/developer, cache namespaces, ACL/TLS.
+- Diagnose misses, non-cacheable tasks, HTTP errors, cache poisoning, dependency/toolchain drift, and operational pitfalls.
 
-## 2. Phân biệt Build Cache với những cơ chế dễ nhầm
+## 2. Distinguishing Build Cache from easily confused mechanisms
 
-| Cơ chế | Lưu/tái sử dụng gì? | Dấu hiệu quan sát |
+| Mechanism | What does it store/reuse? | Observable sign |
 | --- | --- | --- |
-| **Task UP-TO-DATE** | Dùng chính outputs còn nằm trong project hiện tại khi inputs/outputs không đổi. | `UP-TO-DATE`; không cần tải cache entry. |
-| **Local Build Cache** | Lưu task outputs cacheable trong directory cache trên **máy hiện tại**. | `FROM-CACHE` nếu outputs đã mất nhưng cache key hit. |
-| **Remote Build Cache** | Lưu task outputs cacheable trên server dùng chung, thường qua HTTPS. | `FROM-CACHE` nếu entry đến từ remote; cần logs/metrics để biết nguồn. |
-| **Configuration Cache** | Lưu cấu hình build/task graph để bỏ qua pha configuration khi inputs của configuration không đổi. | `Configuration cache entry reused` hoặc tương đương. |
-| **Dependency Cache** | Lưu JAR/POM/module metadata tải từ repositories. | Dependency resolution có thể dùng artifacts đã tải. |
-| **Incremental Compilation** | Compile phần source bị ảnh hưởng thay vì biên dịch tất cả. | Compiler/task logs và incremental analysis. |
-| **Gradle Daemon** | Giữ một JVM Gradle để tránh startup overhead. | Daemon reused trong logs. |
+| **Task UP-TO-DATE** | Reuses the outputs still residing in the current project when inputs/outputs are unchanged. | `UP-TO-DATE`; no need to load a cache entry. |
+| **Local Build Cache** | Stores cacheable task outputs in a cache directory on the **current machine**. | `FROM-CACHE` if outputs are missing but the cache key hits. |
+| **Remote Build Cache** | Stores cacheable task outputs on a shared server, usually over HTTPS. | `FROM-CACHE` if the entry came from remote; check logs/metrics to identify the source. |
+| **Configuration Cache** | Stores build configuration/task graph to skip the configuration phase when configuration inputs are unchanged. | `Configuration cache entry reused` or equivalent. |
+| **Dependency Cache** | Stores JAR/POM/module metadata downloaded from repositories. | Dependency resolution can use previously downloaded artifacts. |
+| **Incremental Compilation** | Compiles affected sources instead of compiling everything. | Compiler/task logs and incremental analysis. |
+| **Gradle Daemon** | Keeps a Gradle JVM alive to avoid startup overhead. | Daemon reused in logs. |
 
-**Build Cache không phải Configuration Cache.** Build Cache tối ưu **execution** bằng cách tái sử dụng task outputs. Configuration Cache tối ưu **configuration** bằng cách tái sử dụng task graph/configured state. Hai cơ chế có thể cùng bật nhưng cache key, dữ liệu và nguyên nhân cache miss khác nhau.
+**Build Cache is not Configuration Cache.** Build Cache optimizes **execution** by reusing task outputs. Configuration Cache optimizes **configuration** by reusing the task graph/configured state. Both mechanisms can be enabled together, but their cache keys, stored data, and miss causes differ.
 
-**Build Cache không phải dependency cache.** Local Build Cache không phải một Maven repository. Lệnh `--offline` chỉ bảo Gradle không tìm dependencies/distributions chưa sẵn qua mạng theo những cơ chế liên quan; nó không “tạo ra” cached task output cho input key chưa từng được build. Remote Build Cache cũng không thay thế Maven Central/Artifactory.
+**Build Cache is not the dependency cache.** Local Build Cache is not a Maven repository. `--offline` only tells Gradle not to look up missing dependencies/distributions over the network via their respective mechanisms; it does not "create" cached task outputs for an input key that has never been built. Remote Build Cache does not replace Maven Central/Artifactory either.
 
-### 2.1. Đọc task outcome đúng
+### 2.1. Reading task outcomes correctly
 
-| Outcome của Gradle task | Diễn giải |
+| Gradle task outcome | Interpretation |
 | --- | --- |
-| `SUCCESS` | Task thực thi thành công, có thể sau cache miss. |
-| `UP-TO-DATE` | Gradle thấy outputs hiện có phù hợp inputs nên không chạy task. |
-| `FROM-CACHE` | Gradle phục hồi outputs từ một build cache entry; task action không chạy. |
-| `NO-SOURCE` | Task cần source nhưng không có source phù hợp. |
-| `SKIPPED` | Task được bỏ qua theo rule, ví dụ `onlyIf { false }`. |
-| `FAILED` | Task thực thi nhưng lỗi. |
+| `SUCCESS` | Task executed successfully, possibly after a cache miss. |
+| `UP-TO-DATE` | Gradle sees existing outputs match inputs, so it does not run the task. |
+| `FROM-CACHE` | Gradle restores outputs from a build cache entry; the task action does not run. |
+| `NO-SOURCE` | Task requires sources but has no matching sources. |
+| `SKIPPED` | Task skipped by rule, e.g., `onlyIf { false }`. |
+| `FAILED` | Task executed but failed. |
 
-Task `clean` thường là task khác biệt và không đại diện cho cached compilation. Khi một command có nhiều tasks, hãy kiểm tra outcome của **task bạn muốn đo**, ví dụ `:writeGreeting` hoặc `:compileJava`, thay vì chỉ đọc `BUILD SUCCESSFUL`.
+The `clean` task is a distinct task and does not represent cached compilation. When a command runs multiple tasks, inspect the outcome of the **task you intend to measure**, such as `:writeGreeting` or `:compileJava`, rather than reading only `BUILD SUCCESSFUL`.
 
-## 3. Build cache key được hình thành như thế nào?
+## 3. How is a build cache key formed?
 
-Gradle không lưu entry theo mỗi `task.name`. Một cacheable task được định danh bằng **cache key** dựa trên những thành phần như:
+Gradle does not store entries solely by `task.name`. A cacheable task is identified by a **cache key** derived from components such as:
 
-- **Task implementation** và các task action implementations, gồm classpath của chúng.
-- **Tên các output properties** được khai báo.
-- **Tên và giá trị của input properties**.
-- **Input files/content fingerprints**, cùng path sensitivity/classpath normalization khi được khai báo.
-- Những yếu tố build logic/plugin/Gradle version có ảnh hưởng đến cách task thực thi.
+- **Task implementation** and task action implementations, including their classpath.
+- **Names of declared output properties**.
+- **Names and values of input properties**.
+- **Input files/content fingerprints**, together with path sensitivity/classpath normalization when declared.
+- Factors in build logic/plugins/Gradle version that affect how the task executes.
 
-Hai task có cùng tên nhưng khác source files, Java compiler version hoặc plugin implementation **không mặc nhiên chia sẻ key**. Ngược lại, cùng task input/implementation fingerprint có thể tái dùng outputs giữa những project directories khác nhau nếu task được mô hình hóa **relocatable**.
+Two tasks with the same name but different source files, Java compiler versions, or plugin implementations **do not share a key by default**. Conversely, identical task input/implementation fingerprints can reuse outputs across different project directories if the task is modeled as **relocatable**.
 
 ```text
 key = HASH(taskImplementation,
@@ -99,47 +99,47 @@ key = HASH(taskImplementation,
            relevantClasspathAndTooling)
 ```
 
-Công thức chỉ để hiểu, **không phải thuật toán SHA/key serialization nội bộ chính xác** của Gradle. Đừng tự viết SHA của source file rồi cho rằng đã tái tạo được Gradle build cache key.
+This formula is for understanding only, **not Gradle's exact internal SHA/key serialization algorithm**. Do not compute a SHA of a source file yourself and assume you have reproduced the Gradle build cache key.
 
-### 3.1. Cache hit có nghĩa là task action có chạy không?
+### 3.1. Does a cache hit mean the task action runs?
 
-Không. Khi `FROM-CACHE`, Gradle khôi phục outputs mà không chạy lại task action. Điều này chính là lợi ích, nhưng nó đòi hỏi task **deterministic**, khai báo **đủ inputs/outputs** và không dựa vào side effects không được cache, ví dụ gửi email, gọi API thay đổi dữ liệu hoặc cập nhật database.
+No. On `FROM-CACHE`, Gradle restores outputs without re-running the task action. That is the core benefit, but it requires the task to be **deterministic**, declare **all inputs/outputs**, and not rely on uncached side effects such as sending email, calling a mutating API, or updating a database.
 
-Một task ghi file và đồng thời gọi external API **không nên chỉ gắn `@CacheableTask`** nếu external side effect cần diễn ra mỗi lần. Khi task được phục hồi từ cache, external call sẽ không xảy ra.
+A task that writes a file while also calling an external API **should not simply be annotated with `@CacheableTask`** if the external side effect must happen every time. When the task is restored from cache, the external call will not occur.
 
-## 4. Bật Gradle Build Cache
+## 4. Enabling Gradle Build Cache
 
-**Theo tài liệu Gradle, Build Cache không được bật mặc định cho các build invocations thông thường.** Có ba thao tác chủ yếu:
+**According to Gradle documentation, Build Cache is not enabled by default for ordinary build invocations.** There are three main controls:
 
-Chỉ bật trong một lần chạy:
+Enable for a single run only:
 
 ```bash
 ./gradlew --build-cache :compileJava
 ```
 
-Bật mặc định theo repository bằng **`gradle.properties`**:
+Enable by default per repository via **`gradle.properties`**:
 
 ```properties
 org.gradle.caching=true
 ```
 
-Chủ động tắt dù property đang bật:
+Explicitly disable even when the property is enabled:
 
 ```bash
 ./gradlew --no-build-cache :compileJava
 ```
 
-Lệnh CLI có tác dụng cho invocation cụ thể; `gradle.properties` là policy mặc định để developer và CI không phải gõ `--build-cache` mỗi lần. Cấu hình `buildCache { ... }` trong **Settings** quyết định **cache backend** local/remote, nhưng bản thân việc khai báo backend **không thay thế thao tác bật Build Cache**.
+The CLI flag applies to that specific invocation; `gradle.properties` sets the default policy so developers and CI do not have to pass `--build-cache` every time. Configuring `buildCache { ... }` in **Settings** determines the local/remote **cache backends**, but declaring a backend by itself **does not replace enabling Build Cache**.
 
-### 4.1. Bật cache không ép tất cả tasks cacheable
+### 4.1. Enabling cache does not force all tasks to be cacheable
 
-Một custom `DefaultTask` thiếu `@CacheableTask` hoặc `outputs.cacheIf(...)` phù hợp sẽ không tự cache vì bạn bật flag. Gradle đã có những built-in cacheable task types như `JavaCompile`, `Test`, `Javadoc` và một số tasks khác; nhiều tác vụ `Copy`/`Exec`/`JavaExec`/`Jar` thường không được Gradle định nghĩa cacheable mặc định do chi phí/lợi ích hoặc semantics của chúng.
+A custom `DefaultTask` lacking `@CacheableTask` or an appropriate `outputs.cacheIf(...)` will not become cacheable just because you enabled the flag. Gradle has built-in cacheable task types such as `JavaCompile`, `Test`, `Javadoc`, and several others; many tasks like `Copy`/`Exec`/`JavaExec`/`Jar` are generally not defined as cacheable by default due to their cost/benefit or semantics.
 
-Hãy kiểm tra task thật. Không suy luận “toàn bộ build được cache” chỉ vì `--build-cache` đã xuất hiện trên command line.
+Check the actual task. Do not conclude "the entire build is cached" merely because `--build-cache` appeared on the command line.
 
-## 5. Local Build Cache: cấu hình tối thiểu
+## 5. Local Build Cache: minimal configuration
 
-Mặc định, Gradle có **`DirectoryBuildCache`** là local cache backend, nằm dưới **Gradle User Home** (thường `~/.gradle/caches/`, không nên hard-code tên subdirectory nội bộ). Khi Build Cache được bật, local backend mặc định đã được cấu hình; bạn **không cần** viết `buildCache.local` trừ khi muốn thay directory hoặc chính sách read/write.
+By default, Gradle has **`DirectoryBuildCache`** as its local cache backend, located under **Gradle User Home** (usually `~/.gradle/caches/`, though internal subdirectory names should not be hardcoded). When Build Cache is enabled, the default local backend is already configured; you **do not need** to write `buildCache.local` unless you want to change the directory or read/write policy.
 
 ### 5.1. Kotlin DSL: settings.gradle.kts
 
@@ -153,7 +153,7 @@ buildCache {
 }
 ```
 
-Đặt cache directory **ngoài `build/`** để `clean` không xóa nó; `.local-build-cache` ở repository root phù hợp để quan sát trong lab. Thêm vào **`.gitignore`**:
+Place the cache directory **outside `build/`** so `clean` does not delete it; `.local-build-cache` at the repository root is convenient to observe in the lab. Add to **`.gitignore`**:
 
 ```gitignore
 .gradle/
@@ -162,7 +162,7 @@ build/
 **/build/
 ```
 
-**Caution:** Trong repository sản xuất, dùng mặc định Gradle User Home hoặc cache directory được team chuẩn hóa sẽ tránh mỗi checkout tạo một cache lớn; thư mục local tại root chủ yếu phục vụ thí nghiệm và được ignore khỏi Git.
+**Caution:** In production repositories, using the default Gradle User Home or a team-standardized cache directory avoids creating a large cache per checkout; a local folder at the root is mainly for experimentation and must be ignored from Git.
 
 ### 5.2. Groovy DSL: settings.gradle
 
@@ -176,18 +176,18 @@ buildCache {
 }
 ```
 
-Kotlin và Groovy thể hiện cùng một backend. **Chỉ chọn một Settings DSL cho project**, không đặt cả `settings.gradle` và `settings.gradle.kts` như hai bản cùng lúc rồi giả định Gradle sẽ kết hợp chúng.
+Kotlin and Groovy configure the same backend. **Choose only one Settings DSL for a project**; do not place both `settings.gradle` and `settings.gradle.kts` side by side assuming Gradle will merge them.
 
-### 5.3. Local enabled và push nghĩa là gì?
+### 5.3. What do local enabled and push mean?
 
-Theo API `DirectoryBuildCache`:
+Per the `DirectoryBuildCache` API:
 
-- `enabled`: cho phép **đọc/tái dùng** cache backend.
-- `push`: cho phép **ghi/store** cache entries mới vào backend khi nó enabled.
+- `enabled`: allows **reading/reusing** from the cache backend.
+- `push`: allows **writing/storing** new cache entries into the backend when it is enabled.
 
-Theo mặc định, **local cache enabled và push enabled**; remote thường **push disabled**. Muốn cache local **read-only** có thể đặt `push=false` theo DSL/Gradle version được hỗ trợ. Nếu `enabled=false`, không thể dùng nó để read/hit; việc ghi cũng không có ý nghĩa.
+By default, **local cache enabled and push are enabled**; remote usually has **push disabled**. To make the local cache **read-only**, you can set `push=false` per the supported DSL/Gradle version. If `enabled=false`, it cannot be used for reads/hits; writing also makes no sense.
 
-Cấu hình cụ thể cho local read-only (Groovy, phần cấu hình thay thế):
+Concrete configuration for a read-only local cache (Groovy, alternative configuration fragment):
 
 ```groovy
 buildCache {
@@ -199,19 +199,19 @@ buildCache {
 }
 ```
 
-Đây là chính sách riêng, **không phải cấu hình khuyến nghị mặc định cho mọi developer**. Nếu đang học cache hit, giữ local push mặc định để lần đầu có thể lưu entry.
+This is a specialized policy, **not the recommended default configuration for all developers**. If you are learning cache hits, keep local push at its default so the first run can store an entry.
 
-### 5.4. Directory và cleanup
+### 5.4. Directory and cleanup
 
-Local cache có thể tăng kích thước theo số cacheable task fingerprints. Gradle định kỳ dọn entries không được dùng trong một thời gian để tiết kiệm ổ đĩa. Trong Gradle hiện hành, **Gradle User Home cleanup** có cơ chế cấu hình thời gian giữ entries qua init script/`caches` settings; không nên chèn các dòng cleanup không có trong API phiên bản đang dùng vào `build.gradle.kts`.
+The local cache can grow with the number of cacheable task fingerprints. Gradle periodically cleans up entries unused for a period of time to save disk space. In current Gradle releases, **Gradle User Home cleanup** provides a mechanism to configure retention duration via init scripts/`caches` settings; do not insert cleanup lines that do not exist in your version's API into `build.gradle.kts`.
 
-Với cache directory tùy chỉnh, không xóa bừa đang lúc Gradle chạy. Kiểm soát dung lượng, retention, backup policy và workspace cleanup của CI. Remote cache có lifecycle/eviction do backend/server quản lý, không tự theo policy dọn local.
+With a custom cache directory, do not delete it arbitrarily while Gradle is running. Manage disk space, retention, backup policies, and CI workspace cleanup. Remote caches have lifecycle/eviction managed by the backend/server, not by local cleanup policies.
 
-## 6. Demo có thể chạy: cacheable Java 17 task + ứng dụng Java
+## 6. Runnable demo: cacheable Java 17 task + Java application
 
-Bài lab dùng một Gradle project và **`buildSrc`** nhỏ để chứa Java task type. `buildSrc` cung cấp build logic classpath, **không phải runtime dependency của app**. Custom task dùng Gradle API nên compile thông qua Gradle; ứng dụng Java 17 bên dưới có thể compile bằng `javac` độc lập.
+This lab uses a Gradle project and a small **`buildSrc`** to hold the Java task type. `buildSrc` supplies the build logic classpath and is **not a runtime dependency of the app**. The custom task uses the Gradle API, so it compiles via Gradle; the Java 17 application below can be compiled independently with `javac`.
 
-### 6.1. Cấu trúc dự án
+### 6.1. Project structure
 
 ```text
 gradle-cache-lab/
@@ -226,7 +226,7 @@ gradle-cache-lab/
     └── main/java/demo/cache/App.java
 ```
 
-Chạy ví dụ với **Gradle Wrapper tương thích JDK 17**, có `gradlew`/`gradlew.bat` và wrapper files đã được tạo/commit. Nếu dùng Java toolchain 17, JDK 17 phải có sẵn hoặc được Gradle toolchain provisioning cấu hình. Việc ví dụ dùng toolchain không có nghĩa Gradle Wrapper tự động cài JDK trong mọi môi trường.
+Run the example with a **JDK 17-compatible Gradle Wrapper**, with `gradlew`/`gradlew.bat` and wrapper files generated/committed. If using Java toolchain 17, JDK 17 must be available or configured via Gradle toolchain provisioning. Using a toolchain in the example does not mean the Gradle Wrapper automatically installs a JDK in every environment.
 
 **`gradle.properties`:**
 
@@ -234,7 +234,7 @@ Chạy ví dụ với **Gradle Wrapper tương thích JDK 17**, có `gradlew`/`g
 org.gradle.caching=true
 ```
 
-**`settings.gradle.kts`:** dùng bản local ở mục 5.1.
+**`settings.gradle.kts`:** use the local configuration from section 5.1.
 
 ### 6.2. buildSrc/build.gradle.kts
 
@@ -254,7 +254,7 @@ dependencies {
 }
 ```
 
-`gradleApi()` cung cấp những classes như `DefaultTask`, `Property`, `RegularFileProperty` và task annotations. Không cần Maven Central để resolve một library bên ngoài cho task trong bài lab này. Gradle quản lý việc compile `buildSrc` trước khi main build script import type.
+`gradleApi()` provides classes such as `DefaultTask`, `Property`, `RegularFileProperty`, and task annotations. Maven Central is not needed to resolve an external library for the task in this lab. Gradle manages compiling `buildSrc` before the main build script imports the type.
 
 ### 6.3. buildSrc/src/main/java/demo/cache/WriteGreetingTask.java
 
@@ -303,16 +303,16 @@ public abstract class WriteGreetingTask extends DefaultTask {
 }
 ```
 
-**Vì sao nó có khả năng cache?**
+**Why is it cacheable?**
 
-1. `@CacheableTask` **opt in** cho task output caching; annotation chỉ có giá trị khi outputs thực sự tái sử dụng được và inputs được khai báo đầy đủ.
-2. `@Input Property<String>` khiến giá trị `recipient` tham gia input fingerprint.
-3. `@OutputFile RegularFileProperty` khai báo đầu ra do task tạo để Gradle kiểm tra, lưu và phục hồi.
-4. Task viết UTF-8 với newline `\n` cố định; output deterministic theo `recipient`.
-5. Task action không đọc clock/network/random/hostname, không ghi file khác và không cần `Project` ở execution time.
-6. `getLogger().lifecycle("ACTION_EXECUTED=...")` là **dấu hiệu quan sát**: xuất hiện khi action chạy; thường không xuất hiện nếu `UP-TO-DATE` hay `FROM-CACHE`.
+1. `@CacheableTask` **opts in** to task output caching; the annotation is only valid when outputs are genuinely reusable and inputs are completely declared.
+2. `@Input Property<String>` includes the `recipient` value in the input fingerprint.
+3. `@OutputFile RegularFileProperty` declares the output produced by the task so Gradle can check, store, and restore it.
+4. The task writes UTF-8 with a fixed `\n` newline; the output is deterministic given `recipient`.
+5. The task action does not read the clock/network/random/hostname, write other files, or need `Project` at execution time.
+6. `getLogger().lifecycle("ACTION_EXECUTED=...")` is an **observable marker**: it appears when the action runs and normally does not appear on `UP-TO-DATE` or `FROM-CACHE`.
 
-Đây là **Gradle task class**, không phải Java standard-library chương trình độc lập. Bạn **không thể chỉ** `javac WriteGreetingTask.java` khi classpath không có Gradle API. Phần `App.java` ở dưới là ví dụ Java 17 có `main` chạy độc lập.
+This is a **Gradle task class**, not a standalone Java standard-library program. You **cannot simply run** `javac WriteGreetingTask.java` without the Gradle API on the classpath. `App.java` below is the standalone Java 17 example with `main`.
 
 ### 6.4. Root build.gradle.kts
 
@@ -347,7 +347,7 @@ tasks.register<WriteGreetingTask>("writeGreeting") {
 }
 ```
 
-Task `writeGreeting` là task riêng, output nằm dưới `build/generated/` nên Gradle `clean` có thể xóa output **nhưng không xóa `.local-build-cache/`**. Provider `gradleProperty("who")` cho phép đổi input qua `-Pwho=...`, giúp kiểm tra cache key đổi khi đầu vào đổi.
+The `writeGreeting` task is a separate task whose output sits under `build/generated/`, so Gradle `clean` can delete the output **without deleting `.local-build-cache/`**. The `gradleProperty("who")` provider lets you change the input via `-Pwho=...`, making it easy to verify that the cache key changes when the input changes.
 
 ### 6.5. src/main/java/demo/cache/App.java
 
@@ -364,7 +364,7 @@ public final class App {
 }
 ```
 
-Đây là Java 17-compatible standard-library source, có thể kiểm tra bằng `javac/java` mà không cần Gradle:
+This is Java 17-compatible standard-library source, verifiable with `javac/java` without Gradle:
 
 ```bash
 mkdir -p manual-out
@@ -372,139 +372,139 @@ javac --release 17 -d manual-out src/main/java/demo/cache/App.java
 java -cp manual-out demo.cache.App
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Hello, Cache!
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew -q run
 ```
 
-Output ứng dụng vẫn là:
+The application output is still:
 
 ```text
 Hello, Cache!
 ```
 
-`run` là `JavaExec` task và không nên mặc định kết luận nó sẽ `FROM-CACHE`. Để thực hành local cache, hãy quan sát **`writeGreeting`** (đã đánh dấu `@CacheableTask`) hoặc task built-in `compileJava`.
+`run` is a `JavaExec` task and should not be assumed by default to report `FROM-CACHE`. To practice local caching, observe **`writeGreeting`** (annotated with `@CacheableTask`) or the built-in `compileJava` task.
 
-## 7. Kiểm chứng local Build Cache qua ba lượt chạy
+## 7. Verifying the local Build Cache across three runs
 
-Từ project mới, nơi chưa có cache entry cho task:
+From a fresh project where no cache entry exists yet for the task:
 
-### Lượt A — task action được thực thi
+### Run A — task action executes
 
 ```bash
 ./gradlew --build-cache writeGreeting --info
 ```
 
-Trong một môi trường sạch, task `:writeGreeting` có outcome `SUCCESS` và log marker:
+In a clean environment, task `:writeGreeting` has outcome `SUCCESS` and logs the marker:
 
 ```text
 ACTION_EXECUTED=Gradle
 ```
 
-Đọc file (Linux/macOS):
+Read the file (Linux/macOS):
 
 ```bash
 cat build/generated/greeting.txt
 ```
 
-Stdout file chính xác:
+Exact file stdout:
 
 ```text
 Hello, Gradle!
 ```
 
-PowerShell tương đương:
+PowerShell equivalent:
 
 ```powershell
 Get-Content -LiteralPath build/generated/greeting.txt
 ```
 
-Nếu trước đó cùng task key đã được cache, lượt A có thể là `FROM-CACHE` ngay; muốn kiểm thử cold start, dùng một **cache directory mới** hoặc môi trường cô lập theo policy, không xóa global cache của developer.
+If the same task key was previously cached, Run A may already be `FROM-CACHE`; to test a cold start, use a **new cache directory** or an isolated environment per policy rather than deleting a developer's global cache.
 
-### Lượt B — output vẫn còn nên UP-TO-DATE
+### Run B — outputs still present, so UP-TO-DATE
 
 ```bash
 ./gradlew --build-cache writeGreeting --info
 ```
 
-Khi không đổi task inputs/implementation/output file, outcome kỳ vọng:
+When task inputs/implementation/output file are unchanged, the expected outcome is:
 
 ```text
 > Task :writeGreeting UP-TO-DATE
 ```
 
-Task action không cần chạy, nhưng **chưa chứng minh cache entry được restore**. Đây là Gradle up-to-date check đối với outputs **đang còn** trên filesystem.
+The task action does not need to run, but this **does not yet prove a cache entry was restored**. This is Gradle's up-to-date check against outputs **still present** on the filesystem.
 
-### Lượt C — xóa outputs bằng clean, lấy từ local cache
+### Run C — delete outputs with clean, restore from local cache
 
 ```bash
 ./gradlew --build-cache clean writeGreeting --info
 ```
 
-Nếu trước đó entry đã được ghi vào `.local-build-cache` và không thay inputs, outcome kỳ vọng:
+If an entry was previously written to `.local-build-cache` and inputs have not changed, the expected outcome is:
 
 ```text
 > Task :writeGreeting FROM-CACHE
 ```
 
-`clean` xóa directory `build/`; nó không xóa cache local ở `.local-build-cache/` trong root của lab. Gradle tra cache key, phục hồi `build/generated/greeting.txt` mà không gọi `WriteGreetingTask.writeGreeting()`.
+`clean` deletes the `build/` directory; it does not delete the local cache at `.local-build-cache/` in the lab root. Gradle looks up the cache key and restores `build/generated/greeting.txt` without calling `WriteGreetingTask.writeGreeting()`.
 
-Kiểm tra lại:
+Verify again:
 
 ```bash
 cat build/generated/greeting.txt
 ```
 
-Stdout file:
+File stdout:
 
 ```text
 Hello, Gradle!
 ```
 
-**Đây là một kết quả có điều kiện**, không phải cam kết mọi máy luôn in đúng Gradle task log. Nếu task implementation hoặc Gradle version/inputs thay đổi, entry bị eviction, backend bị disable hoặc `--no-build-cache` đang có hiệu lực, task có thể `SUCCESS` thay vì `FROM-CACHE`. File content do Java task viết thì vẫn phải đúng khi build thành công.
+**This is a conditional result**, not a guarantee that every machine prints the exact same Gradle task log. If task implementation or Gradle version/inputs change, the entry is evicted, the backend is disabled, or `--no-build-cache` is active, the task can report `SUCCESS` instead of `FROM-CACHE`. The file content written by the Java task must still be right when the build succeeds.
 
-### 7.1. Lượt D — đổi input buộc tạo key mới
+### 7.1. Run D — changing an input forces a new key
 
 ```bash
 ./gradlew --build-cache writeGreeting -Pwho=Team --info
 ```
 
-Lần đầu với `who=Team`, task thường chạy `SUCCESS` vì `@Input` đổi. File sẽ chứa:
+On the first run with `who=Team`, the task usually runs with `SUCCESS` because `@Input` changed. The file will contain:
 
 ```text
 Hello, Team!
 ```
 
-Sau đó:
+Then:
 
 ```bash
 ./gradlew --build-cache writeGreeting -Pwho=Team --info
 ```
 
-Nếu output vẫn còn, outcome `UP-TO-DATE`. Nếu chạy `clean` rồi `writeGreeting -Pwho=Team`, có thể `FROM-CACHE` từ entry của input Team. Đây là cách kiểm tra **cache key phụ thuộc input**, không chỉ cache tồn tại hay không.
+If the output still exists, the outcome is `UP-TO-DATE`. If you run `clean` and then `writeGreeting -Pwho=Team`, it can hit `FROM-CACHE` from the entry for the Team input. This is how you test that the **cache key depends on the input**, not merely whether caching exists.
 
-### 7.2. Tắt Build Cache để phân biệt behavior
+### 7.2. Disabling Build Cache to distinguish behavior
 
 ```bash
 ./gradlew --no-build-cache clean writeGreeting --info
 ```
 
-Vì outputs đã bị xóa và cache tắt, action phải chạy lại (`SUCCESS`) trong lab, thay vì phục hồi cached output. `--no-build-cache` không tắt up-to-date checks, nên nếu không `clean` và outputs vẫn còn, task vẫn có thể `UP-TO-DATE`.
+Because outputs were deleted and caching is disabled, the action must run again (`SUCCESS`) in the lab instead of restoring a cached output. `--no-build-cache` does not disable up-to-date checks, so if you omit `clean` and outputs still exist, the task can still be `UP-TO-DATE`.
 
-### 7.3. Vì sao không dùng --rerun-tasks để đo cache hit?
+### 7.3. Why not use --rerun-tasks to measure cache hits?
 
-`--rerun-tasks` buộc task thực thi lại thay vì dựa vào những work avoidance checks thông thường. Nó phù hợp để debug hoặc xác minh task có thể chạy lại, **không thích hợp để đo cache hit**. Để kiểm tra `FROM-CACHE`, giữ cache backend và dùng `clean` hoặc xóa output được kiểm soát, không kết hợp `--rerun-tasks`.
+`--rerun-tasks` forces tasks to re-execute instead of relying on normal work avoidance checks. It is suitable for debugging or verifying that a task can run again, **not for measuring cache hits**. To test `FROM-CACHE`, keep the cache backend active and use `clean` or controlled output deletion without combining `--rerun-tasks`.
 
-## 8. Groovy DSL đầy đủ cho cùng demo
+## 8. Complete Groovy DSL for the same demo
 
-Giữ nguyên hai Java sources (`WriteGreetingTask.java`, `App.java`). Chọn **`settings.gradle`** thay `settings.gradle.kts`:
+Keep the two Java sources (`WriteGreetingTask.java`, `App.java`) unchanged. Use **`settings.gradle`** instead of `settings.gradle.kts`:
 
 ```groovy
 rootProject.name = 'gradle-cache-lab'
@@ -562,13 +562,13 @@ tasks.register('writeGreeting', WriteGreetingTask) {
 }
 ```
 
-**`gradle.properties`** và `.gitignore` giữ nguyên. Các commands `./gradlew --build-cache writeGreeting`, `./gradlew --build-cache clean writeGreeting`, `./gradlew -q run` có cùng semantics. Không đặt cả hai bản Kotlin/Groovy build script trong cùng một Gradle root rồi giả định Gradle sẽ chọn bản “đúng”.
+**`gradle.properties`** and `.gitignore` remain unchanged. The commands `./gradlew --build-cache writeGreeting`, `./gradlew --build-cache clean writeGreeting`, and `./gradlew -q run` have the same semantics. Do not keep both Kotlin and Groovy build scripts in the same Gradle root expecting Gradle to pick the "right" one.
 
-## 9. Remote Build Cache khác local ở đâu?
+## 9. How does Remote Build Cache differ from local?
 
-**Local cache** phù hợp tái sử dụng trên một developer machine hoặc một CI runner giữ lại Gradle User Home. **Remote cache** cho phép **nhiều máy/runner** tìm cùng task outputs, nên lợi ích lớn khi CI workers là ephemeral hoặc team có nhiều developer.
+**Local cache** works well for reuse on a single developer machine or a CI runner that preserves Gradle User Home. **Remote cache** allows **multiple machines/runners** to look up the same task outputs, yielding major benefits when CI workers are ephemeral or teams have multiple developers.
 
-Mô hình:
+Model:
 
 ```text
             Trusted CI (write/read)
@@ -583,29 +583,29 @@ Mô hình:
   local L1 cache                local L1 cache
 ```
 
-Gradle gọi local cache trước; nếu local miss và remote được enable, nó gọi remote. Khi remote hit, Gradle lưu output đã lấy về vào local cache; build sau có thể hit local mà không gọi remote nữa. Kết quả task trên console đều có thể là `FROM-CACHE`, nên cần `--info`/Build Scan/server metrics để xác định cache source.
+Gradle checks the local cache first; if local misses and remote is enabled, it calls remote. On a remote hit, Gradle stores the retrieved output in the local cache; subsequent builds can hit local without calling remote again. The console task outcome can be `FROM-CACHE` in both cases, so `--info`/Build Scan/server metrics are needed to identify the cache source.
 
-### 9.1. Thứ tự đọc local/remote
+### 9.1. Local/remote lookup order
 
-Khi Build Cache được bật và cả hai backends được enable:
+When Build Cache is enabled and both backends are enabled:
 
-1. Gradle tính key cho cacheable task.
-2. Task có outputs UP-TO-DATE thì có thể bỏ qua cache lookup.
-3. Nếu cần reuse outputs, Gradle kiểm tra **local cache** trước.
-4. Khi local miss, nó kiểm tra **remote cache**.
-5. Nếu remote có entry, Gradle phục hồi output và **đưa entry vào local cache**.
-6. Nếu không có entry, task thực thi, rồi outputs đủ điều kiện được store vào caches có `push=true`.
+1. Gradle computes the key for a cacheable task.
+2. If task outputs are `UP-TO-DATE`, cache lookup can be skipped.
+3. If outputs need to be reused, Gradle checks the **local cache** first.
+4. On a local miss, it checks the **remote cache**.
+5. If remote has an entry, Gradle restores the output and **populates the entry into the local cache**.
+6. If no entry exists, the task executes, and eligible outputs are stored in caches with `push=true`.
 
-**Local default push=true, remote default push=false.** Đây là một mặc định tốt: developer không vô tình đẩy outputs từ máy cá nhân vào kho chung chỉ vì có URL cache.
+**Local defaults to push=true; remote defaults to push=false.** This is a sound default: developers do not accidentally push outputs from personal machines to the shared store simply because a cache URL is present.
 
-## 10. Cấu hình remote HttpBuildCache bằng Kotlin DSL
+## 10. Configuring remote HttpBuildCache in Kotlin DSL
 
-Đây là cấu hình **thay thế `settings.gradle.kts` local-only** của mục 5, không phải file thứ hai. Nó dùng:
-- Local cache directory trong project cho lab.
-- URL remote tùy chọn từ Gradle property `remoteCacheUrl`.
-- Username/password từ **environment secrets**.
-- Remote push chỉ khi environment `CACHE_PUSH_ALLOWED` có giá trị chính xác `true`.
-- HTTPS và Gradle trust store mặc định; không disable TLS verification.
+This configuration **replaces the local-only `settings.gradle.kts`** from section 5, rather than being a second file. It uses:
+- A project-local cache directory for the lab.
+- An optional remote URL from the `remoteCacheUrl` Gradle property.
+- Username/password from **environment secrets**.
+- Remote push only when the `CACHE_PUSH_ALLOWED` environment variable has the exact value `true`.
+- HTTPS and the default Gradle trust store; no disabling TLS verification.
 
 **`settings.gradle.kts`:**
 
@@ -619,7 +619,7 @@ val remoteUser = providers.environmentVariable("REMOTE_CACHE_USER").orNull
 val remotePassword =
     providers.environmentVariable("REMOTE_CACHE_PASSWORD").orNull
 
-// Biến này chỉ được cấp trong trusted CI job.
+// This variable is only provided in a trusted CI job.
 val allowRemotePush =
     providers.environmentVariable("CACHE_PUSH_ALLOWED").orNull == "true"
 
@@ -645,36 +645,36 @@ buildCache {
 }
 ```
 
-**Tính runnable của ví dụ:** Khi không khai báo `remoteCacheUrl`, chỉ local cache được dùng và không có network call tới remote. Khi có URL, nó phải trỏ tới **một remote Gradle Build Cache HTTP backend thực sự**, chứ không phải một directory web trống. Nếu server yêu cầu Basic Auth, phải cung cấp cả hai environment credentials.
+**Runnability of the example:** When `remoteCacheUrl` is not set, only the local cache is used and no network calls are made to remote. When a URL is provided, it must point to **a real remote Gradle Build Cache HTTP backend**, not a blank web directory. If the server requires Basic Auth, both environment credentials must be supplied.
 
-**Không coi `CACHE_PUSH_ALLOWED=true` là bằng chứng job đáng tin.** Đó chỉ là **tín hiệu** mà Settings script đọc. Trên CI thật phải dùng protected branch/tag, job permissions, approval và **server-side write ACL**, không cho một untrusted PR tự đặt env var rồi được server chấp nhận PUT.
+**Do not treat `CACHE_PUSH_ALLOWED=true` as proof of a trusted job.** It is merely a **signal** read by the Settings script. In real CI, you must use protected branches/tags, job permissions, approvals, and **server-side write ACLs**, rather than letting an untrusted PR set an env var and have the server accept PUTs.
 
-### 10.1. Ví dụ invocation pull-only của developer
+### 10.1. Developer pull-only invocation example
 
-Khi đã có URL backend và access được cấp:
+Once a backend URL is available and access is granted:
 
 ```bash
 ./gradlew -PremoteCacheUrl=https://cache.example.org/cache/ \
   --build-cache clean writeGreeting
 ```
 
-Địa chỉ `cache.example.org` chỉ là **placeholder minh họa địa chỉ HTTPS**, không phải một server có sẵn. Nếu muốn chạy lab offline/local, **bỏ `-PremoteCacheUrl=...`**; không có URL sẽ không cấu hình remote.
+`cache.example.org` is only an **illustrative HTTPS address placeholder**, not a pre-existing server. To run the lab offline/locally, **omit `-PremoteCacheUrl=...`**; without the URL, remote is not configured.
 
-Credentials nên truyền qua environment/secret manager, ví dụ CI variables có tên `REMOTE_CACHE_USER` và `REMOTE_CACHE_PASSWORD`. **Không ghi password trực tiếp vào repository `settings.gradle.kts`, `gradle.properties` được commit hoặc command-line output.**
+Credentials should be passed via environment/secret manager, such as CI variables named `REMOTE_CACHE_USER` and `REMOTE_CACHE_PASSWORD`. **Do not write passwords directly into committed `settings.gradle.kts`, `gradle.properties`, or command-line output.**
 
-### 10.2. Remote push của trusted CI
+### 10.2. Trusted CI remote push
 
-Trong trusted CI có quyền upload, môi trường được cấp **`CACHE_PUSH_ALLOWED=true`** và write credentials; chạy cùng `./gradlew --build-cache ...`. Nếu chỉ cần đọc, để biến này absent hoặc khác `true`.
+In trusted CI with upload privileges, the environment is granted **`CACHE_PUSH_ALLOWED=true`** and write credentials; run the same `./gradlew --build-cache ...`. If only reads are needed, leave this variable unset or different from `true`.
 
-Với server đã có ACL:
-- **Trusted main/release CI**: được GET + PUT.
-- **Developer và untrusted PR CI**: chỉ GET, không PUT.
-- **Unknown external jobs**: không có credentials hoặc bị giới hạn namespace.
-- **Secrets**: được cấp bởi CI secret manager, không đi vào pull request code/logs.
+With server-side ACLs in place:
+- **Trusted main/release CI**: allowed GET + PUT.
+- **Developers and untrusted PR CI**: GET only, no PUT.
+- **Unknown external jobs**: no credentials or restricted namespace.
+- **Secrets**: supplied by CI secret manager, never entering pull request code/logs.
 
-### 10.3. Cấu hình Kotlin rút gọn cho backend public nội bộ không yêu cầu Basic Auth
+### 10.3. Concise Kotlin configuration for an internal backend without Basic Auth
 
-Nếu môi trường test có một backend đã được bảo vệ ở network layer và không dùng Basic Auth, cấu hình tối thiểu chỉ cần:
+If a test environment has a backend already protected at the network layer and does not use Basic Auth, the minimal configuration only needs:
 
 ```kotlin
 import org.gradle.caching.http.HttpBuildCache
@@ -687,11 +687,11 @@ buildCache {
 }
 ```
 
-Đoạn này là **snippet thêm vào Settings thích hợp**, không phải lời khuyên cho phép public anonymous GET/PUT. Trong sản xuất, authentication + authorization ở server vẫn được khuyến nghị. Có thể bảo vệ bằng mTLS/reverse proxy/ACL tương thích nếu cơ sở hạ tầng dùng giải pháp khác.
+This is a **snippet to add to an appropriate Settings file**, not advice to allow public anonymous GET/PUT. In production, server-side authentication + authorization are still recommended. It can be protected with mTLS/reverse proxy/compatible ACLs if infrastructure uses another mechanism.
 
-## 11. Cấu hình remote bằng Groovy DSL
+## 11. Configuring remote cache in Groovy DSL
 
-Dùng nội dung sau thay `settings.gradle` local-only:
+Use the following content instead of the local-only `settings.gradle`:
 
 ```groovy
 import org.gradle.caching.http.HttpBuildCache
@@ -727,54 +727,54 @@ buildCache {
 }
 ```
 
-So sánh:
-- Kotlin: `remote<HttpBuildCache> { ... }` và `isPush = allowRemotePush`.
-- Groovy: `remote(HttpBuildCache) { ... }` và `push = allowRemotePush`.
-- Cả hai: `url` là remote cache URL; `credentials` dùng username/password khi backend cần authentication.
-- Hai bản giữ default local cache push; remote push bị quyết định bằng biến môi trường trusted.
+Comparison:
+- Kotlin: `remote<HttpBuildCache> { ... }` and `isPush = allowRemotePush`.
+- Groovy: `remote(HttpBuildCache) { ... }` and `push = allowRemotePush`.
+- Both: `url` is the remote cache URL; `credentials` uses username/password when the backend requires authentication.
+- Both preserve default local cache push; remote push is controlled by a trusted environment variable.
 
-### 11.1. Đặt cấu hình ở đâu?
+### 11.1. Where does configuration belong?
 
-**Build Cache backend configuration nằm trong Settings**, không phải `repositories { ... }` của `build.gradle.kts`. Những DSL blocks khác nhau có chức năng riêng:
+**Build Cache backend configuration belongs in Settings**, not `repositories { ... }` of `build.gradle.kts`. Different DSL blocks serve distinct purposes:
 
 ```kotlin
 repositories {
-    mavenCentral() // Nơi resolve dependencies.
+    mavenCentral() // Where dependencies are resolved.
 }
 ```
 
 ```kotlin
 buildCache {
-    local { ... }           // Nơi Gradle lấy/lưu task outputs.
+    local { ... }           // Where Gradle reads/stores task outputs.
     remote<HttpBuildCache> { ... }
 }
 ```
 
-Đừng để `remoteCacheUrl` thành URL một Maven repository hay thêm Maven `credentials` vào block build cache một cách ngẫu nhiên. HTTP Build Cache API mong đợi **GET/PUT entries theo cache keys** chứ không phải Maven GAV/POM layout.
+Do not set `remoteCacheUrl` to a Maven repository URL or randomly add Maven `credentials` to the build cache block. The HTTP Build Cache API expects **GET/PUT entries by cache keys**, not a Maven GAV/POM layout.
 
-## 12. Remote HTTP backend phải hỗ trợ gì?
+## 12. What must the remote HTTP backend support?
 
-Gradle `HttpBuildCache` thao tác theo giao thức:
-- **GET `<base-url>/<cache-key>`**: khi có entry, trả HTTP `2xx` với cache entry body.
-- **GET 404**: nghĩa là cache miss, không phải task bị lỗi.
-- **PUT `<base-url>/<cache-key>`**: gửi entry khi push được bật và backend cho phép; HTTP `2xx` biểu diễn store thành công.
-- **PUT 413 Payload Too Large**: server có thể từ chối entry quá lớn; Gradle không nhất thiết coi đây là một lỗi build, nhưng entry đó sẽ **không hữu ích cho các consumer sau**.
-- **401/403**: thường có vấn đề authentication/authorization hoặc job không có quyền.
-- **5xx, timeout, reset**: backend/network failure, Gradle có logic retry/disable remote trong invocation theo loại lỗi.
+Gradle `HttpBuildCache` operates via this protocol:
+- **GET `<base-url>/<cache-key>`**: when an entry exists, returns HTTP `2xx` with the cache entry body.
+- **GET 404**: means cache miss, not a task failure.
+- **PUT `<base-url>/<cache-key>`**: sends the entry when push is enabled and the backend permits it; HTTP `2xx` indicates successful store.
+- **PUT 413 Payload Too Large**: the server may reject entries that are too large; Gradle does not necessarily treat this as a build failure, but the entry will **not be available to subsequent consumers**.
+- **401/403**: usually indicates authentication/authorization issues or lack of job permissions.
+- **5xx, timeout, reset**: backend/network failure; Gradle has retry/disable-remote-for-invocation logic depending on the error type.
 
-Không thể lấy một Nginx static file server chỉ hỗ trợ GET làm remote Build Cache nếu không có cơ chế PUT/storage semantics tương thích. Cần một cache node/backend đúng API (ví dụ Gradle Build Cache Node/Develocity hoặc giải pháp tương thích).
+You cannot use a static Nginx file server supporting only GET as a remote Build Cache without a compatible PUT/storage mechanism. You need a proper cache node/backend implementing the API (such as Gradle Build Cache Node/Develocity or a compatible solution).
 
-### 12.1. Redirects và proxy
+### 12.1. Redirects and proxies
 
-Gradle docs mô tả redirects `3xx`, nhưng khi PUT, **307/308** là những codes cho phép giữ method PUT và body trong quá trình follow. Các redirect types khác có thể khiến request thành GET, nên reverse proxy của cache nên tránh redirect PUT bằng các mã không phù hợp.
+Gradle docs note `3xx` redirects, but for PUT, **307/308** are the status codes that preserve the PUT method and body while following redirects. Other redirect types can turn the request into GET, so a cache reverse proxy should avoid redirecting PUT with unsuitable codes.
 
-Proxy có thể cache GET, chặn PUT, giới hạn body size, cắt timeout hoặc biến URL có slash cuối thành redirect. Khi test một endpoint, kiểm tra **cả GET và PUT** với credentials/role tương ứng, không chỉ xem trang chủ trên browser.
+Proxies may cache GETs, block PUTs, limit body sizes, cut off timeouts, or turn trailing-slash URLs into redirects. When testing an endpoint, test **both GET and PUT** with the corresponding credentials/roles, rather than just opening the homepage in a browser.
 
 ### 12.2. HTTP expect-continue
 
-Backend có thể hỗ trợ `Expect: 100-continue` giúp biết trước có nên gửi payload lớn. Gradle `HttpBuildCache` có property `isUseExpectContinue` (Kotlin) hoặc `useExpectContinue` (Groovy). Nó hữu ích nếu server thường reject lớn hoặc redirects, nhưng một số proxies không hỗ trợ ổn định.
+A backend can support `Expect: 100-continue` to indicate in advance whether a large payload should be sent. Gradle `HttpBuildCache` provides `isUseExpectContinue` (Kotlin) or `useExpectContinue` (Groovy). It helps when servers frequently reject large entries or redirects, though some proxies do not handle it reliably.
 
-Tùy chọn **bổ sung** khi đã kiểm tra server:
+**Optional** setting once the server has been verified:
 
 ```kotlin
 remote<HttpBuildCache> {
@@ -784,56 +784,56 @@ remote<HttpBuildCache> {
 }
 ```
 
-Không tự bật vì cho rằng luôn cải thiện performance; thử với backend thật và đo latency.
+Do not enable it blindly assuming it always improves performance; test against the real backend and measure latency.
 
-### 12.3. TLS: không bật allowUntrustedServer để chữa certificate error
+### 12.3. TLS: do not enable allowUntrustedServer to fix certificate errors
 
-Nếu `https://` endpoint dùng certificate chưa được JVM trust store tin cậy, giải pháp chuẩn là:
-1. Sử dụng certificate có chain hợp lệ và hostname đúng.
-2. Cập nhật Java trust store hoặc cấu hình trust store được quản lý.
-3. Kiểm tra reverse proxy/TLS termination.
+If an `https://` endpoint uses a certificate not yet trusted by the JVM trust store, standard solutions are:
+1. Use a certificate with a valid chain and matching hostname.
+2. Update the Java trust store or configure a managed trust store.
+3. Check reverse proxy/TLS termination.
 
-Gradle có flag `isAllowUntrustedServer` và `isAllowInsecureProtocol` nhưng bật chúng có thể cho phép man-in-the-middle hoặc giả danh cache server. **Không đưa những flags đó vào ví dụ production.** Cần xác thực server thật vì cache entry có thể chứa code/artifacts thực thi được.
+Gradle provides `isAllowUntrustedServer` and `isAllowInsecureProtocol`, but enabling them can allow man-in-the-middle attacks or cache server impersonation. **Do not include those flags in production examples.** Authenticating the real server is essential because cache entries can contain executable code/artifacts.
 
-## 13. Tại sao remote cache là một ranh giới bảo mật?
+## 13. Why is the remote cache a security boundary?
 
-Gradle security guidance nhấn mạnh **Build Cache entries không được Gradle tự ký hoặc xác minh chữ ký**. Khi một job đọc output từ remote cache, nó **tin vào ACL và tính toàn vẹn của chính backend**. Nếu untrusted PR có quyền PUT vào cache chung, kẻ tấn công có thể tạo entry chứa compiled class/artifact độc hại mà job đáng tin dùng lại.
+Gradle security guidance emphasizes that **Build Cache entries are not automatically signed or signature-verified by Gradle**. When a job reads outputs from a remote cache, it **trusts the ACL and integrity of the backend itself**. If an untrusted PR has PUT access to the shared cache, an attacker could craft an entry containing malicious compiled classes/artifacts that a trusted job reuses.
 
-**Chính sách nên áp dụng:**
+**Policies to enforce:**
 
-- Remote backend dùng **HTTPS** với certificate đáng tin.
-- GET/PUT có authentication/authorization, tối thiểu theo vai trò.
-- Chỉ trusted CI jobs được **push** (theo protected branch/tag, approval, server-side ACL).
-- Developer/untrusted PR CI **pull-only**, hoặc dùng cache namespace tách biệt nếu threat model đòi hỏi.
-- Không chia sẻ write namespace từ fork/untrusted branch với release CI.
-- Không cache tasks có secret-dependent outputs hoặc không khai báo đúng inputs.
-- Giữ audit/access logs, metrics và retention controls trên backend.
-- Không cho remote cache endpoint công khai trên Internet mà không được bảo vệ.
+- Remote backend uses **HTTPS** with a trusted certificate.
+- GET/PUT have authentication/authorization, at minimum role-based.
+- Only trusted CI jobs may **push** (via protected branches/tags, approvals, server-side ACLs).
+- Developers/untrusted PR CI are **pull-only**, or use an isolated cache namespace if the threat model requires it.
+- Do not share a write namespace from forks/untrusted branches with release CI.
+- Do not cache tasks with secret-dependent outputs or incomplete input declarations.
+- Maintain audit/access logs, metrics, and retention controls on the backend.
+- Never expose an unprotected remote cache endpoint on the public Internet.
 
-**Tối ưu tốc độ không quan trọng hơn độ tin cậy.** Một cache hit trên outputs bị nhiễm độc có thể nghiêm trọng hơn một build chậm.
+**Speed optimization is not more important than trustworthiness.** A cache hit on poisoned outputs can be far worse than a slow build.
 
-### 13.1. Cờ isPush không thay thế server-side quyền
+### 13.1. The isPush flag does not replace server-side permissions
 
-Ví dụ Settings script đặt `isPush = false` khi chạy trên máy developer là một lớp phòng ngừa, nhưng nếu credentials có quyền ghi bị lộ, một process khác vẫn có thể gọi HTTP PUT. Vì vậy **backend phải từ chối PUT từ read-only identities**. Ngay cả CI job mang biến `CACHE_PUSH_ALLOWED=true` cũng không nên có quyền write tới mọi namespace/repository.
+Setting `isPush = false` in Settings on developer machines is one layer of defense, but if write credentials are exposed, another process can still issue an HTTP PUT. Therefore, **the backend must reject PUTs from read-only identities**. Even a CI job carrying `CACHE_PUSH_ALLOWED=true` should not have write permissions to every namespace/repository.
 
-### 13.2. Credentials và log hygiene
+### 13.2. Credentials and log hygiene
 
-- Không hard-code `REMOTE_CACHE_PASSWORD` vào Git.
-- Không in secrets ra `--info` logs/script println hoặc debug output.
-- Không đặt tokens vào URL query parameters vì proxy/server logs có thể lưu URL.
-- Không dùng project property `-PremoteCachePassword=...` với giá trị thật trong CLI nếu process list/CI logs ghi lại nó.
-- Dùng secret manager/environment with masking, short-lived credentials khi backend hỗ trợ.
-- Không đưa private tokens vào source files hoặc output của cacheable tasks; cache outputs có thể được phân phối tới machines khác.
+- Do not hardcode `REMOTE_CACHE_PASSWORD` into Git.
+- Do not print secrets to `--info` logs, script `println`, or debug output.
+- Do not put tokens in URL query parameters because proxy/server logs can record URLs.
+- Do not pass real values via `-PremoteCachePassword=...` on the CLI if process lists or CI logs record command arguments.
+- Use a secret manager/masked environment variables, and short-lived credentials if supported by the backend.
+- Do not put private tokens into source files or outputs of cacheable tasks; cached outputs can be distributed to other machines.
 
-## 14. Chiến lược CI phổ biến: CI ghi, developer đọc
+## 14. Common CI strategy: CI writes, developers read
 
-Một pipeline thực tế có thể được chia thành:
-- **PR CI:** `./gradlew --build-cache check`, remote pull-only, không nhận write secrets.
-- **Main/Release CI:** `./gradlew --build-cache clean check`, được cấp remote push khi đã trusted.
-- **Developer:** remote pull-only, local push mặc định; tránh upload outputs từ trạng thái working tree không được review.
-- **Nightly:** đo cache hit/miss, refresh verified inputs, kiểm tra plugin/toolchain compatibility.
+A practical pipeline can be split into:
+- **PR CI:** `./gradlew --build-cache check`, remote pull-only, no write secrets injected.
+- **Main/Release CI:** `./gradlew --build-cache clean check`, granted remote push when trusted.
+- **Developer:** remote pull-only, local push by default; avoid uploading outputs from unreviewed working trees.
+- **Nightly:** measure cache hit/miss rates, refresh verified inputs, check plugin/toolchain compatibility.
 
-Mô hình cache 2 tầng:
+Two-tier cache model:
 
 ```text
 Trusted CI runner #1
@@ -853,38 +853,38 @@ Trusted CI runner #1
                    store entry into L1
 ```
 
-Để cache **có giá trị giữa máy**, task inputs cần được cấu hình đúng và thường **relocatable**. Không phụ thuộc ngầm absolute paths, timestamps, hostnames, timezone, random seeds hoặc environment variables không khai báo.
+For the cache to be **valuable across machines**, task inputs must be properly configured and normally **relocatable**. Do not implicitly depend on absolute paths, timestamps, hostnames, timezones, random seeds, or undeclared environment variables.
 
-### 14.1. Trình tự kiểm chứng remote giữa hai workspaces
+### 14.1. Sequence to verify remote caching across two workspaces
 
-Giả sử đã có backend thật `https://cache.example.org/cache/` và two allowed identities:
+Assuming a real backend `https://cache.example.org/cache/` and two allowed identities:
 
-1. **Trusted CI A:** checkout commit X, dùng Gradle/JDK/plugin versions đã chốt, bật remote push, chạy `clean writeGreeting`. Kiểm tra logs/server metrics cho cache PUT và entry được store.
-2. **Developer/CI B:** checkout **cùng source commit X** vào workspace mới, local cache trống, cấu hình remote GET và `isPush=false`, chạy cùng task cùng `-Pwho=Gradle`.
-3. Trên B, nếu cache key khớp và remote có entry, `:writeGreeting FROM-CACHE`; output file có `Hello, Gradle!`.
-4. Chạy lại trên B khi output còn sẽ `UP-TO-DATE`.
-5. Nếu xóa output bằng `clean`, B có thể lấy từ **local** vì entry remote đã được copy về local ở bước 2.
+1. **Trusted CI A:** check out commit X, use pinned Gradle/JDK/plugin versions, enable remote push, run `clean writeGreeting`. Inspect logs/server metrics for the cache PUT and stored entry.
+2. **Developer/CI B:** check out the **same source commit X** into a new workspace with an empty local cache, configure remote GET and `isPush=false`, and run the same task with the same `-Pwho=Gradle`.
+3. On B, if cache keys match and remote has the entry, `:writeGreeting FROM-CACHE` appears; the output file contains `Hello, Gradle!`.
+4. Re-running on B while the output remains yields `UP-TO-DATE`.
+5. If outputs are removed with `clean`, B can restore from **local** because the remote entry was copied to local in step 2.
 
-**Điểm rất dễ đo sai:** Nếu B đã có local cache entry thì `FROM-CACHE` **không chứng minh remote GET đã xảy ra**. Muốn thử remote hit phải dùng một local cache directory **mới/được cô lập**, kiểm tra server logs hoặc Build Scan. Đừng xóa global Gradle User Home của developer để tạo tình huống này.
+**A very easy measurement mistake:** If B already has a local cache entry, `FROM-CACHE` **does not prove a remote GET occurred**. To test a remote hit, use a **fresh/isolated local cache directory** and check server logs or a Build Scan. Do not wipe a developer's global Gradle User Home to create this test condition.
 
-### 14.2. Tách cache identities theo trust level
+### 14.2. Separating cache identities by trust level
 
-Một remote cache backend có thể có:
-- Namespace trusted `main` hoặc `release`: CI được PUT, consumers trusted/untrusted được GET theo chính sách.
-- Namespace thử nghiệm PR: write policy riêng, không dùng làm nguồn của release.
-- Project/repository-specific namespaces nếu hệ thống có nhiều tổ chức/nhóm với ACL khác nhau.
+A remote cache backend can provide:
+- Trusted `main` or `release` namespace: CI can PUT; trusted/untrusted consumers can GET according to policy.
+- PR experimental namespace: separate write policy, never used as a source for releases.
+- Project/repository-specific namespaces if the organization has multiple teams with different ACLs.
 
-Gradle DSL chỉ biết URL/cache server/credentials; **namespace isolation thực tế do backend/path/account/ACL quản trị**. Đừng coi việc đặt tên cache URL là một bảo đảm bảo mật nếu cả hai URLs lại trỏ cùng quyền write bên dưới.
+The Gradle DSL only knows URLs/cache servers/credentials; **actual namespace isolation is governed by backend/path/account/ACL**. Do not treat distinct cache URL paths as a security guarantee if both URLs map to the same underlying write permissions.
 
-## 15. Custom task cần đúng annotations để thực sự cacheable
+## 15. Custom tasks need proper annotations to be genuinely cacheable
 
-Trong bài lab:
-- `@CacheableTask`: cho phép task output caching.
-- `@Input`: scalar/provider input tham gia key.
-- `@OutputFile`: file mà task tạo và Gradle cần lưu/khôi phục.
-- `RegularFileProperty` và `Property<String>`: lazy configuration, input tracking, hỗ trợ Configuration Cache tốt hơn truy cập trực tiếp Project trong action.
+In the lab:
+- `@CacheableTask`: allows task output caching.
+- `@Input`: scalar/provider input contributing to the key.
+- `@OutputFile`: file produced by the task that Gradle must store/restore.
+- `RegularFileProperty` and `Property<String>`: lazy configuration, input tracking, and better Configuration Cache compatibility than accessing `Project` directly in the action.
 
-Nếu custom task có file input, dùng property đúng loại và **path sensitivity**:
+If a custom task has file inputs, use the appropriate property type and **path sensitivity**:
 
 ```java
 import org.gradle.api.file.ConfigurableFileCollection;
@@ -897,182 +897,182 @@ import org.gradle.api.tasks.PathSensitivity;
 public abstract ConfigurableFileCollection getSources();
 ```
 
-Đây chỉ là **snippet minh họa thêm getter vào một task type có xử lý file inputs**, không phải code độc lập chạy với `javac` mà không có Gradle API. `PathSensitivity.RELATIVE` dùng khi task output không phụ thuộc absolute checkout path mà chỉ phụ thuộc relative file paths/content. Nếu output thật sự phụ thuộc tuyệt đối vào file path, khai báo RELATIVE sẽ gây **cache hit sai**; chọn normalization theo semantics thật.
+This is only an **illustrative snippet adding a getter to a file-processing task type**, not standalone code runnable with `javac` without the Gradle API. `PathSensitivity.RELATIVE` is used when task outputs do not depend on the absolute checkout path, only on relative file paths/contents. If outputs actually depend on absolute file paths, declaring `RELATIVE` causes **false cache hits**; choose normalization matching real semantics.
 
-### 15.1. Những task không nên được cache
+### 15.1. Tasks that should not be cached
 
-- Task gửi email hoặc gọi service có side effects quan trọng.
-- Task upload artifact/deploy release mà mỗi lần chạy cần thực sự ghi remote state.
-- Task generate dữ liệu phụ thuộc thời gian/random nhưng không kiểm soát seed/clock.
-- Task lấy secrets/network state không được khai báo/không nên cache.
-- Task tạo output chứa absolute machine paths rồi dùng output ở máy khác.
+- Tasks that send emails or call services with significant side effects.
+- Tasks that upload artifacts/deploy releases where each run must genuinely update remote state.
+- Tasks that generate data depending on time/randomness without controlled seeds/clocks.
+- Tasks fetching undeclared/non-cacheable secrets or network state.
+- Tasks generating outputs containing absolute machine paths to be consumed on other machines.
 
-`@CacheableTask` không làm task deterministic. Nếu một output phụ thuộc hidden inputs, cache entry có thể bị tái sử dụng sai, nghiêm trọng hơn cache miss.
+`@CacheableTask` does not make a task deterministic. If an output depends on hidden inputs, a cache entry can be reused incorrectly, which is more serious than a cache miss.
 
-### 15.2. Output overlap và đường dẫn
+### 15.2. Output overlap and paths
 
-Không để hai independent cacheable tasks cùng ghi vào một output file hoặc cùng untracked directory. Output ownership mơ hồ làm Gradle khó kiểm soát up-to-date checks, caching và restoration. Mỗi task nên khai báo output file/directory riêng, ví dụ `build/generated/<taskName>/`.
+Do not let two independent cacheable tasks write to the same output file or the same untracked directory. Ambiguous output ownership makes it hard for Gradle to manage up-to-date checks, caching, and restoration. Each task should declare its own output file/directory, e.g., `build/generated/<taskName>/`.
 
-### 15.3. Thêm doLast/doFirst vào task có thể ảnh hưởng cache key
+### 15.3. Adding doLast/doFirst to a task can affect the cache key
 
-Gradle tính task action implementations vào cache key. Nếu thêm `doLast { println(...) }` vào `JavaCompile` hoặc task cacheable khác, task implementation fingerprint có thể thay đổi, làm tăng misses. Với build logic lớn, nên dùng task types hoặc convention plugins có hành vi ổn định thay vì mỗi module chèn closures vào cacheable tasks.
+Gradle includes task action implementations in the cache key. Adding `doLast { println(...) }` to `JavaCompile` or another cacheable task can change the task implementation fingerprint and increase misses. In large build logic, use task types or convention plugins with stable behavior rather than injecting ad-hoc closures into cacheable tasks per module.
 
-## 16. Dependency versions, Gradle version, JDK và environment
+## 16. Dependency versions, Gradle version, JDK, and environment
 
-Một remote hit chỉ xảy ra khi các fingerprints quan trọng tương đương. Những nguyên nhân thường làm key khác:
+A remote hit only occurs when critical fingerprints match. Common reasons keys differ:
 
-- JDK/compiler/toolchain vendor/version hoặc plugin version đổi.
-- `buildSrc` hoặc included build logic thay implementation classpath.
-- Gradle Wrapper version thay, làm task API/implementation khác.
-- Java source changes hoặc generated sources thay.
-- Annotation processor dependencies/options đổi.
-- Một input environment/file property bị cấu hình khác.
-- Absolute paths được đưa vào task inputs thay vì normalized paths.
-- Build script thêm task actions khác.
-- Một dependency dynamic version như `1.+` resolve khác.
+- JDK/compiler/toolchain vendor/version or plugin version changed.
+- `buildSrc` or included build logic changed the implementation classpath.
+- Gradle Wrapper version changed, altering task API/implementation.
+- Java source changes or generated sources changed.
+- Annotation processor dependencies/options changed.
+- An environment/file input property was configured differently.
+- Absolute paths were passed into task inputs instead of normalized paths.
+- Build script added different task actions.
+- A dynamic dependency version such as `1.+` resolved differently.
 
-**Version catalog không tự bảo đảm resolved dependencies giống nhau**; dependency locking/verification và repository controls là những lớp hữu ích khác khi cần reproducible builds.
+**Version catalogs alone do not guarantee identical resolved dependencies**; dependency locking/verification and repository controls are additional layers useful when reproducible builds are required.
 
-### 16.1. Java toolchain của demo
+### 16.1. Java toolchain in the demo
 
-Root `build.gradle.kts` đặt Java 17 toolchain; buildSrc cũng đặt 17. Nếu buildSrc compiled classes target Java 17 nhưng Gradle Daemon chạy trên JVM cũ hơn, plugin/task class không load được. Gradle 9.x yêu cầu Java runtime tối thiểu theo compatibility matrix; luôn kiểm tra `./gradlew --version` và `javaToolchains`.
+Root `build.gradle.kts` sets a Java 17 toolchain; `buildSrc` also sets 17. If `buildSrc` compiled classes target Java 17 while the Gradle Daemon runs on an older JVM, plugin/task classes fail to load. Gradle 9.x requires a minimum Java runtime per its compatibility matrix; always check `./gradlew --version` and `javaToolchains`.
 
-Đổi compiler JDK có thể làm JavaCompile task cache key đổi, vì compiler toolchain tham gia inputs/task behavior. Không nên “ép cache hit” bằng cách bỏ qua compiler version khi output thực tế có thể khác.
+Changing the compiler JDK can change the `JavaCompile` task cache key because the compiler toolchain participates in inputs/task behavior. Do not "force a cache hit" by ignoring the compiler version when actual outputs may differ.
 
 ### 16.2. Cross-platform cache relocatability
 
-Cache entry từ Linux có thể không tái dùng được trên Windows nếu:
-- Input file paths được normalized sai (dấu slash, case-sensitivity).
-- Task output chứa absolute Unix paths.
-- Compiler/toolchain, OS-specific resources hoặc line endings khác.
-- Task chạy native binaries hay dùng platform-dependent flags.
+A cache entry from Linux may not be reusable on Windows if:
+- Input file paths are normalized inconsistently (slashes, case-sensitivity).
+- Task outputs contain absolute Unix paths.
+- Compiler/toolchain, OS-specific resources, or line endings differ.
+- Tasks invoke native binaries or use platform-dependent flags.
 
-**Không đòi mọi task phải cross-OS cacheable.** Trước tiên bảo đảm correctness; chỉ chia sẻ cache giữa OS/architectures nếu task có inputs/outputs rõ và test relocatability thực tế.
+**Do not demand that every task be cross-OS cacheable.** Ensure correctness first; share caches across OSes/architectures only if tasks have well-defined inputs/outputs and relocatability has been tested in practice.
 
-## 17. Build Cache, buildSrc và composite builds
+## 17. Build Cache, buildSrc, and composite builds
 
-Gradle docs có quy tắc đặc biệt: **included builds** trong composite build thường nhận cấu hình build cache từ top-level build, và `buildSrc` được xử lý tương tự một included build. Nhưng **plugin builds** include qua `pluginManagement` có lifecycle sớm hơn, nên precedence của build cache configuration có ngoại lệ.
+Gradle docs have a special rule: **included builds** in a composite build normally inherit build cache configuration from the top-level build, and `buildSrc` is treated similarly to an included build. However, **plugin builds** included via `pluginManagement` have an earlier lifecycle, so build cache configuration precedence has exceptions.
 
-Do đó:
-- Không tự giả định `buildSrc/settings.gradle.kts` có thể override hiệu quả cache policy top-level ở mọi composite invocation.
-- Nếu build logic nằm trong `build-logic` được include ở `pluginManagement`, kiểm tra behavior của Gradle version chính xác.
-- Đừng sửa `buildSrc`/`build-logic` chỉ để đạt remote cache hit khi nguyên nhân là khác implementation fingerprint.
-- Khi đo cache hit giữa projects, log build logic version, included build code và Gradle Wrapper.
+Therefore:
+- Do not assume `buildSrc/settings.gradle.kts` can effectively override top-level cache policy across every composite invocation.
+- If build logic lives in `build-logic` included under `pluginManagement`, verify the behavior of your exact Gradle version.
+- Do not modify `buildSrc`/`build-logic` solely to force a remote cache hit when the cause is a differing implementation fingerprint.
+- When measuring cache hits across projects, log build logic versions, included build code, and Gradle Wrapper versions.
 
-Tài liệu chính thức [Gradle Build Cache](https://docs.gradle.org/current/userguide/build_cache.html) có phần **Build cache, composite builds and buildSrc** để tra đúng precedence.
+The official [Gradle Build Cache](https://docs.gradle.org/current/userguide/build_cache.html) documentation has a **Build cache, composite builds and buildSrc** section to check exact precedence.
 
-## 18. Phân biệt build cache miss và configuration cache miss
+## 18. Distinguishing build cache misses from configuration cache misses
 
-Ví dụ:
+Example:
 
 ```bash
 ./gradlew --configuration-cache --build-cache clean writeGreeting
 ./gradlew --configuration-cache --build-cache clean writeGreeting
 ```
 
-Có thể đồng thời thấy:
-- **Configuration Cache reused**: Gradle không cấu hình lại toàn bộ task graph.
-- **`:writeGreeting FROM-CACHE`**: task output được phục hồi từ Build Cache sau `clean`.
+You can observe both at once:
+- **Configuration Cache reused**: Gradle does not reconfigure the entire task graph.
+- **`:writeGreeting FROM-CACHE`**: the task output is restored from the Build Cache after `clean`.
 
-Nhưng một cache hit không bắt buộc kéo theo cache hit còn lại:
-- Build script đổi, configuration cache invalidated, nhưng task outputs vẫn có thể hit Build Cache nếu implementation/inputs không đổi.
-- Configuration cache reused, nhưng Java source thay, `compileJava` cần chạy lại và có thể không tìm thấy Build Cache entry.
+However, one cache hit does not guarantee the other:
+- If the build script changes, the configuration cache is invalidated, yet task outputs can still hit the Build Cache if implementation/inputs have not changed.
+- If the configuration cache is reused, yet Java sources change, `compileJava` must re-run and may not find a Build Cache entry.
 
-**Hai caching layers độc lập về mục đích**; không gọi chung là “Gradle cache” khi debug vì sẽ không biết lớp nào gây chậm.
+**The two caching layers are independent in purpose**; do not lump them together as "Gradle cache" when debugging, or you will not know which layer is causing slowness.
 
-## 19. HTTP error handling và chiến lược fail-open/fail-closed
+## 19. HTTP error handling and fail-open/fail-closed strategies
 
-Remote cache là tối ưu hóa hiệu năng, không nên là dependency bắt buộc cho correctness của một build thường ngày nếu source/dependency inputs vẫn có thể giải quyết. Gradle có logic retry các network failures và có thể disable remote backend trong phần còn lại của invocation khi backend lỗi.
+A remote cache is a performance optimization and should not be a mandatory dependency for correctness of an ordinary build when source/dependency inputs can still be resolved. Gradle includes retry logic for network failures and can disable the remote backend for the remainder of an invocation when the backend fails.
 
-Các HTTP tình huống:
+HTTP situations:
 
-| HTTP/hiện tượng | Ý nghĩa thường gặp | Cách xử lý |
+| HTTP/phenomenon | Common meaning | How to handle |
 | --- | --- | --- |
-| GET `200` | Entry tồn tại. | Xác nhận restored outputs/task outcome và trust backend. |
-| GET `404` | Cache miss bình thường. | Task tự execute; nếu miss bất ngờ, so cache keys. |
-| PUT `2xx` | Store được backend chấp nhận. | Xem logs/metrics/retention để chắc entry còn dùng được. |
-| PUT `413` | Entry quá lớn. | Backend limits/entry size, không coi là một cache hit về sau. |
-| `401` | Credentials không hợp lệ/chưa cung cấp. | Kiểm tra secret injection và authentication scheme. |
-| `403` | Role không được PUT/GET. | Điều chỉnh ACL đúng trust policy; không cấp write tùy tiện. |
-| `5xx`/timeout | Server/proxy/network lỗi. | Kiểm tra backend health, retry policy, fallback local. |
-| TLS trust error | Certificate/hostname/CA chain không đáng tin. | Sửa certificate/trust store, không disable TLS validation. |
-| GET trả bytes sai/corrupt | Cache storage/proxy bị hỏng hoặc bị tấn công. | Không chấp nhận như output hợp lệ, điều tra cache namespace/ACL. |
+| GET `200` | Entry exists. | Verify restored outputs/task outcome and backend trust. |
+| GET `404` | Normal cache miss. | Task executes itself; if miss is unexpected, compare cache keys. |
+| PUT `2xx` | Store accepted by backend. | Check logs/metrics/retention to ensure entries remain usable. |
+| PUT `413` | Entry too large. | Backend limits/entry size; do not treat as a future cache hit. |
+| `401` | Invalid/missing credentials. | Check secret injection and authentication scheme. |
+| `403` | Role lacks PUT/GET permission. | Adjust ACL per trust policy; do not grant write broadly. |
+| `5xx`/timeout | Server/proxy/network error. | Check backend health, retry policy, local fallback. |
+| TLS trust error | Untrusted certificate/hostname/CA chain. | Fix certificate/trust store; do not disable TLS validation. |
+| GET returns wrong/corrupt bytes | Cache storage/proxy corrupted or compromised. | Reject as valid output; investigate cache namespace/ACL. |
 
-Tùy loại lỗi và Gradle version, build có thể tiếp tục bằng task execution hay báo lỗi. **Không hứa mọi HTTP failure luôn fail-open.** Với release/security-sensitive pipelines, có thể đặt yêu cầu riêng cho verified cache backend, thậm chí không dùng remote cache trong những bước cần thực thi bắt buộc như signing/publishing.
+Depending on error type and Gradle version, a build may proceed with task execution or fail. **Do not assume every HTTP failure always fails open.** For release/security-sensitive pipelines, you can set specific requirements for a verified cache backend or even avoid remote caching for mandatory execution steps such as signing/publishing.
 
-## 20. Debug cache miss bằng --info và caching.debug
+## 20. Debugging cache misses with --info and caching.debug
 
-### 20.1. Bước 1 — kiểm tra task có UP-TO-DATE trước
+### 20.1. Step 1 — verify the task is UP-TO-DATE first
 
-Theo Gradle debugging guide:
-1. Chạy `clean` rồi task để tạo outputs.
-2. Chạy lại không `clean`, không đổi source.
-3. Kiểm tra task output có `UP-TO-DATE` không.
+Per the Gradle debugging guide:
+1. Run `clean` and the task to generate outputs.
+2. Run again without `clean` and without changing sources.
+3. Check whether the task output is `UP-TO-DATE`.
 
-Nếu không UP-TO-DATE, rất có thể inputs/outputs thiếu hoặc có hidden variable. Cache remote sẽ không giải quyết nguyên nhân này.
+If it is not `UP-TO-DATE`, inputs/outputs are likely missing or there is a hidden variable. Remote caching will not solve this root cause.
 
 ```bash
 ./gradlew clean writeGreeting --info
 ./gradlew writeGreeting --info
 ```
 
-### 20.2. Bước 2 — kiểm tra local cache độc lập
+### 20.2. Step 2 — verify local cache independently
 
 ```bash
 ./gradlew --build-cache clean writeGreeting --info
 ./gradlew --build-cache clean writeGreeting --info
 ```
 
-Trong môi trường ổn định, lần đầu tạo cache entry, lần sau có thể `FROM-CACHE`. Nếu không, kiểm tra `@CacheableTask`, build cache enabled state, task outputs và log reasons như “Caching disabled for task ...”.
+In a stable environment, the first run stores the cache entry and the next can report `FROM-CACHE`. If not, inspect `@CacheableTask`, build cache enabled state, task outputs, and log reasons such as "Caching disabled for task ...".
 
-### 20.3. Bước 3 — xem cache key/fingerprints
+### 20.3. Step 3 — inspect cache keys and fingerprints
 
-Gradle có cờ debug chi tiết:
+Gradle provides a detailed debug flag:
 
 ```bash
 ./gradlew --build-cache writeGreeting \
   -Dorg.gradle.caching.debug=true --info
 ```
 
-Output có thể chứa “Build cache key for task ...”, input file fingerprints và names/values của input properties tùy task/Gradle version. Dùng log này để so giữa hai builds, tìm input hash thay đổi đầu tiên. **Không in hoặc gửi debug log có paths/secrets nhạy cảm lên chỗ công khai**; chỉ dùng trong môi trường đã kiểm soát.
+Output may include "Build cache key for task ...", input file fingerprints, and input property names/values depending on task/Gradle version. Use this log to compare two builds and locate the first differing input hash. **Do not print or send debug logs containing sensitive paths/secrets to public places**; use only in controlled environments.
 
-### 20.4. Bước 4 — so sánh local và remote
+### 20.4. Step 4 — compare local and remote
 
-Nếu local cache hit nhưng remote không:
-- Remote backend URL có đúng format `https://host/cache/` không?
-- Remote có enabled? Build Cache đã bật?
-- Trusted producer job có `push=true` và write credentials không?
-- PUT có `2xx` hay bị `401/403/413`?
-- Entry đã bị eviction trên remote chưa?
-- Local cache hit khiến Gradle **không cần gọi remote**, nên server không thấy GET?
-- Task implementation/Gradle/JDK/input fingerprint của B có khác A?
+If local cache hits but remote does not:
+- Is the remote backend URL formatted properly as `https://host/cache/`?
+- Is remote enabled? Is Build Cache enabled?
+- Does the trusted producer job have `push=true` and write credentials?
+- Did PUT return `2xx`, or `401/403/413`?
+- Was the entry evicted on the remote?
+- Did a local cache hit prevent Gradle from **needing to call remote**, so the server saw no GET?
+- Do task implementation/Gradle/JDK/input fingerprints on B differ from A?
 
-Để chứng minh remote hit, dùng local cache mới/empty và logs/metrics server. Không xóa toàn bộ `~/.gradle` của người dùng như một thủ thuật debug.
+To prove a remote hit, use a new/empty local cache and server logs/metrics. Do not delete a user's entire `~/.gradle` as a debugging trick.
 
 ### 20.5. Develocity/Build Scan metrics
 
-Build Scan/Develocity có thể cung cấp:
+Build Scan/Develocity can provide:
 - Task execution timeline.
-- Cache hits/misses, origins, task avoidance.
-- Input fingerprints/task classloader hashes, so sánh builds.
-- Build time/caching statistics và cache server performance.
+- Cache hits/misses, origins, and task avoidance.
+- Input fingerprints/task classloader hashes for build comparisons.
+- Build time/caching statistics and cache server performance.
 
-Đây là công cụ bổ sung; **Build Cache không bắt buộc phải mua Develocity**. Có thể dùng local/remote Gradle cache backend chuẩn và `--info`/diagnostic flags để học hoặc vận hành quy mô nhỏ.
+This is a supplementary tool; **Build Cache does not require purchasing Develocity**. You can use the standard local/remote Gradle cache backend and `--info`/diagnostic flags to learn or operate at small scale.
 
-## 21. Cache eviction, lưu trữ và chi phí vận hành
+## 21. Cache eviction, storage, and operational cost
 
-Một cache không có retention/quota sẽ tăng theo thời gian. Thiết kế phù hợp:
-- Local cache: giới hạn khoảng thời gian giữ entries và dung lượng/đường dẫn theo Gradle User Home cleanup policy.
-- Remote cache: size limits, object retention/eviction, backup strategy, storage latency và billing.
-- CI ephemeral runners: local cache có thể mất sau mỗi job; remote cache đem lại nhiều giá trị.
-- Developer machines: local cache có thể đủ nhanh, remote tăng network overhead nếu hit rate thấp.
-- Artifact size: không phải task output nào cũng đáng cache; lưu một output khổng lồ đôi khi tốn thời gian upload/download hơn recompute.
+A cache without retention/quotas grows over time. Appropriate design:
+- Local cache: bound entry retention time and disk size/path via Gradle User Home cleanup policy.
+- Remote cache: size limits, object retention/eviction, backup strategy, storage latency, and billing.
+- Ephemeral CI runners: local caches may be lost after each job; remote cache delivers high value.
+- Developer machines: local cache may already be fast enough; remote adds network overhead if hit rate is low.
+- Artifact size: not every task output is worth caching; storing a huge output can cost more time in upload/download than recomputing.
 
-**Không nhầm local Build Cache với các thư mục khác trong `~/.gradle`.** Xóa cả Gradle User Home có thể xóa dependency artifacts, downloaded Gradle distributions, caches và daemon state ngoài ý định; chỉ quản trị đúng cache backend dưới sự kiểm soát.
+**Do not confuse local Build Cache with other directories in `~/.gradle`.** Deleting the entire Gradle User Home can accidentally remove dependency artifacts, downloaded Gradle distributions, caches, and daemon state; manage only the proper cache backend under control.
 
-### 21.1. Chi phí mạng và khả năng hồi phục
+### 21.1. Network cost and recovery payoff
 
-Remote cache hiệu quả nếu:
+Remote cache is effective when:
 
 ```text
 expected saved time from avoided task execution
@@ -1080,148 +1080,148 @@ expected saved time from avoided task execution
     + infrastructure/maintenance cost
 ```
 
-Một remote entry 500 MB tải chậm hơn biên dịch tác vụ 2 giây sẽ không có lợi. Ngược lại, một bộ compiled outputs/test outputs tốn vài phút nhưng nhỏ và dùng chung nhiều lần có thể tiết kiệm lớn.
+A 500 MB remote entry that takes longer to download than a 2-second compilation task brings negative value. Conversely, compiled/test outputs taking several minutes yet compact and widely shared can yield major savings.
 
-Đánh giá bằng dữ liệu: cache hit rate **không phải KPI duy nhất**; cần đo tổng wall-clock build time, CPU time avoided, network bytes, cache server latency và reliability.
+Evaluate with data: cache hit rate is **not the sole KPI**; measure total wall-clock build time, CPU time avoided, network bytes, cache server latency, and reliability.
 
-## 22. Câu hỏi thường gặp
+## 22. Frequently asked questions
 
-### 22.1. Có cần tự cấu hình local {} để bắt đầu dùng cache không?
+### 22.1. Do I need to configure local {} manually to start using the cache?
 
-Không. Gradle có local `DirectoryBuildCache` được chuẩn bị sẵn, nhưng **Build Cache phải được bật** bằng `--build-cache` hoặc `org.gradle.caching=true`. Viết `local { directory = ... }` chỉ để đổi location/chính sách và dễ quan sát trong lab.
+No. Gradle has a built-in local `DirectoryBuildCache` ready to use, though **Build Cache must be enabled** with `--build-cache` or `org.gradle.caching=true`. Writing `local { directory = ... }` is only for changing the location/policy and making it easy to observe in the lab.
 
-### 22.2. Tại sao chạy lại task báo UP-TO-DATE, không FROM-CACHE?
+### 22.2. Why does re-running a task report UP-TO-DATE instead of FROM-CACHE?
 
-Vì outputs của task vẫn còn và Gradle xác minh inputs/outputs không đổi. Nếu muốn chứng minh cached output restoration, dùng `clean` trong môi trường local cache vẫn còn, không dùng `--rerun-tasks`.
+Because the task's outputs are still present and Gradle verified inputs/outputs have not changed. To demonstrate cached output restoration, run `clean` while keeping the local cache intact, rather than `--rerun-tasks`.
 
-### 22.3. Tại sao sau clean vẫn SUCCESS?
+### 22.3. Why does it still report SUCCESS after clean?
 
-Có thể chưa có cache entry, task không cacheable, key thay đổi, backend disabled, local cache đã bị eviction hoặc remote không có entry. Xem `--info` và `-Dorg.gradle.caching.debug=true`; đừng chẩn đoán chỉ từ stdout “BUILD SUCCESSFUL”.
+Possible reasons include no cache entry yet, task not cacheable, changed key, disabled backend, local cache eviction, or missing remote entry. Check `--info` and `-Dorg.gradle.caching.debug=true`; do not diagnose solely from "BUILD SUCCESSFUL" stdout.
 
-### 22.4. Remote cache tự động đẩy outputs từ developer không?
+### 22.4. Does remote cache automatically push outputs from developers?
 
-Không theo mặc định: **remote push bị tắt**, local push bật. Remote `isPush/push` phải được cấu hình đúng và server phải cấp quyền write. Nên chỉ trusted CI được PUT.
+Not by default: **remote push is disabled**, while local push is enabled. Remote `isPush/push` must be explicitly configured and the server must grant write access. Only trusted CI should be allowed to PUT.
 
-### 22.5. Thêm remote URL có làm mọi build nhanh hơn không?
+### 22.5. Does adding a remote URL make every build faster?
 
-Không chắc. Cần cacheable tasks, tương thích inputs/implementation, đủ cache hits và network latency phù hợp. Cache server lỗi có thể thêm overhead. Dùng metric trước/sau khi triển khai.
+Not necessarily. You need cacheable tasks, compatible inputs/implementations, sufficient cache hits, and low network latency. A failing cache server can add overhead. Measure metrics before and after rollout.
 
-### 22.6. Có thể dùng S3/GCS trực tiếp thay HttpBuildCache không?
+### 22.6. Can S3/GCS be used directly instead of HttpBuildCache?
 
-Core Gradle hỗ trợ local directory và remote `HttpBuildCache`. Với backend khác, cần plugin/custom Build Cache implementation hoặc một HTTP cache service đặt trước object storage; không tự biến `s3://...` thành URL hợp lệ cho `HttpBuildCache`.
+Core Gradle supports a local directory and remote `HttpBuildCache`. For other backends, you need a plugin/custom Build Cache implementation or an HTTP cache service sitting in front of object storage; do not turn `s3://...` into a URL for `HttpBuildCache`.
 
-### 22.7. Có cần bảo vệ remote cache dù chỉ là artifacts trung gian không?
+### 22.7. Should the remote cache be protected even if it only holds intermediate artifacts?
 
-Có. Cache output có thể được Gradle dùng thay task execution, nên độc hại/corrupted entries ảnh hưởng downstream build. Bảo vệ URL, credentials, writable identities, namespaces và TLS như một thành phần supply chain.
+Yes. Cache outputs can be used by Gradle in place of task execution, so malicious/corrupted entries affect downstream builds. Protect URLs, credentials, writable identities, namespaces, and TLS as part of the supply chain.
 
-### 22.8. Task không có declared output có cache được không?
+### 22.8. Can a task without declared outputs be cached?
 
-Task output caching dựa vào outputs có thể lưu/khôi phục. Task không khai báo outputs thường không có gì để cache. Một task có side effects nhưng không có output file không nên được “cứu” bằng `@CacheableTask`.
+Task output caching relies on storable/restorable outputs. A task with no declared outputs generally has nothing to cache. A task with side effects and no output files should not be "rescued" with `@CacheableTask`.
 
-### 22.9. Build Cache có ảnh hưởng kết quả của Java unit tests không?
+### 22.9. Does Build Cache affect Java unit test results?
 
-Task `Test` có thể là cacheable theo Gradle task metadata, nhưng một test suite phụ thuộc network/time/random/external DB mà chưa khai báo inputs có thể khiến cache reuse không an toàn. Với integration tests có side effects, hãy định nghĩa cách vô hiệu caching hoặc task inputs phù hợp, không đánh dấu tùy tiện mọi test task là cacheable.
+The `Test` task is cacheable per Gradle task metadata, but a test suite depending on network/time/random/external DB without declared inputs can make cache reuse unsafe. For integration tests with side effects, define appropriate cache invalidation or task inputs rather than indiscriminately treating every test task as cacheable.
 
-### 22.10. Can thiệp cache directory có an toàn không?
+### 22.10. Is manually modifying the cache directory safe?
 
-Không nên sửa trực tiếp files trong Gradle cache. Chúng được quản lý theo key/metadata và cleanup; sửa một entry có thể làm cache corruption, giảm integrity. Dùng Gradle APIs/cấu hình và backend admin tools. Nếu cần reset, làm trên cache directory riêng của lab sau khi chắc không có Gradle process đang dùng.
+Do not directly edit files inside a Gradle cache. They are managed by key/metadata and cleanup; modifying an entry can cause cache corruption and compromise integrity. Use Gradle APIs/configuration and backend admin tools. To reset, operate on a separate lab cache directory after ensuring no Gradle process is using it.
 
-## 23. Các lỗi điển hình và hướng xử lý
+## 23. Typical errors and troubleshooting
 
-| Triệu chứng | Khả năng cao | Khắc phục |
+| Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| `--build-cache` mà task vẫn `SUCCESS` | Chưa có entry/key khác/task không cacheable. | Xem `--info`, task annotations và cache key. |
-| Lần 2 `UP-TO-DATE` chứ không `FROM-CACHE` | Output còn nguyên. | Dùng `clean` với cache directory ngoài `build/`. |
-| `clean` xóa luôn cache thử nghiệm | Đặt local cache bên trong `build/`. | Dời directory ra ngoài `build/` hoặc về Gradle User Home. |
-| Local hit, remote không GET | Local được ưu tiên. | Dùng local cache trống và server metrics. |
-| Remote chỉ GET được, PUT 403 | User role read-only hoặc `push` chưa cho phép. | Trusted CI có server ACL write, không cấp cho PR. |
-| PUT trả 413 | Server giới hạn payload. | Điều chỉnh policy/object size, cân nhắc task caching value. |
-| HTTPS certificate error | CA/trust store/hostname sai. | Sửa certificate/trust store, không bật allowUntrustedServer. |
-| Remote backend có URL nhưng Gradle không gọi | Build Cache chưa bật, local hit hoặc remote config bị bỏ qua. | Kiểm tra Settings và `--build-cache`/logs. |
-| Cùng Git SHA mà remote miss | Gradle/JDK/plugin/input fingerprint khác. | So build cache keys và toolchain/dependency graph. |
-| Windows/Linux không share được cache | Absolute path hoặc OS-specific outputs. | @PathSensitive RELATIVE khi thực sự đúng, test relocatability. |
-| Output sai dù FROM-CACHE | Hidden input/poisoned entry/task không deterministic. | Dừng dùng entry, sửa task inputs và kiểm tra remote trust. |
-| CI build kéo output từ untrusted branch | Chung write namespace và ACL sai. | Tách trust levels, chỉ trusted jobs được PUT. |
-| Cache server timeout khiến build chậm | Network/proxy/backend health. | Metrics/retry/fallback; giảm overhead hoặc tạm disable remote. |
-| Cache quá lớn | Retention/quota không phù hợp. | Gradle cleanup policy cho local, server eviction cho remote. |
-| `NoSuchMethodError` khi đổi Gradle | Plugin/buildSrc implementation khác, không phải cache corruption mặc định. | Kiểm tra Gradle/Plugin version, stacktrace trước khi xóa cache. |
-| `Configuration cache reused` nhưng task `SUCCESS` | Hai caches khác mục đích. | Kiểm tra Build Cache key độc lập. |
-| Cacheable task tạo file ngoài @OutputFile | Output side effect chưa khai báo. | Khai báo đúng outputs hoặc không cache task. |
-| `run` không FROM-CACHE | JavaExec thường không được cache mặc định. | Quan sát JavaCompile/custom cacheable task. |
-| Build cache hit quá ít | Task work rẻ, input/implementation liên tục đổi. | Đo miss reasons, tránh random/timestamp/unstable code. |
+| `--build-cache` enabled but task still `SUCCESS` | No entry yet / key differs / task not cacheable. | Check `--info`, task annotations, and cache key. |
+| Second run is `UP-TO-DATE` instead of `FROM-CACHE` | Output still intact. | Use `clean` with a cache directory outside `build/`. |
+| `clean` deletes the test cache too | Placed local cache inside `build/`. | Move directory outside `build/` or back to Gradle User Home. |
+| Local hit, remote shows no GET | Local takes precedence. | Test with an empty local cache and server metrics. |
+| Remote GET works, PUT returns 403 | User role is read-only or `push` disallowed. | Trusted CI gets server write ACL; do not grant to PRs. |
+| PUT returns 413 | Server payload size limit. | Adjust policy/object size, reconsider task caching value. |
+| HTTPS certificate error | Wrong CA/trust store/hostname. | Fix certificate/trust store; do not enable `allowUntrustedServer`. |
+| Remote backend URL set but Gradle does not call it | Build Cache not enabled, local hit, or remote config skipped. | Check Settings, `--build-cache`, and logs. |
+| Same Git SHA yet remote miss | Gradle/JDK/plugin/input fingerprint differs. | Compare build cache keys and toolchain/dependency graphs. |
+| Windows/Linux cannot share cache | Absolute paths or OS-specific outputs. | `@PathSensitive(RELATIVE)` when semantically valid; test relocatability. |
+| Wrong output despite `FROM-CACHE` | Hidden input / poisoned entry / non-deterministic task. | Stop using entry, fix task inputs, and audit remote trust. |
+| CI build pulls output from untrusted branch | Shared write namespace and misconfigured ACL. | Separate trust levels; only trusted jobs can PUT. |
+| Cache server timeout slows down builds | Network/proxy/backend health. | Metrics/retry/fallback; reduce overhead or temporarily disable remote. |
+| Cache grows too large | Improper retention/quota. | Gradle cleanup policy for local; server eviction for remote. |
+| `NoSuchMethodError` after changing Gradle | Plugin/buildSrc implementation mismatch, not default cache corruption. | Check Gradle/Plugin versions and stacktrace before deleting caches. |
+| `Configuration cache reused` while task is `SUCCESS` | Two caches serve different purposes. | Inspect the Build Cache key independently. |
+| Cacheable task writes files outside `@OutputFile` | Undeclared output side effect. | Declare proper outputs or do not cache the task. |
+| `run` does not show `FROM-CACHE` | `JavaExec` is generally not cached by default. | Observe `JavaCompile`/custom cacheable task. |
+| Build cache hit rate too low | Trivial task work, or inputs/implementation change constantly. | Measure miss reasons; avoid random/timestamp/unstable code. |
 
-## 24. Checklist cấu hình production
+## 24. Production configuration checklist
 
-### Thiết kế tasks
+### Task design
 
-- [ ] Task nào cacheable? Có `@CacheableTask` hoặc policy cache phù hợp?
-- [ ] Inputs/outputs được khai báo đầy đủ, không có hidden state?
-- [ ] Task outputs deterministic, không có external side effects quan trọng?
-- [ ] File path sensitivity đúng semantics, hỗ trợ relocatability khi cần?
-- [ ] Test `UP-TO-DATE`, `FROM-CACHE` và input-change misses?
-- [ ] Java/JDK/Gradle/plugin/dependency versions được chốt?
+- [ ] Which tasks are cacheable? Do they have `@CacheableTask` or an appropriate cache policy?
+- [ ] Are inputs/outputs fully declared with no hidden state?
+- [ ] Are task outputs deterministic with no significant external side effects?
+- [ ] Is file path sensitivity semantically accurate, supporting relocatability where needed?
+- [ ] Have `UP-TO-DATE`, `FROM-CACHE`, and input-change misses been tested?
+- [ ] Are Java/JDK/Gradle/plugin/dependency versions pinned?
 
 ### Local cache
 
-- [ ] Bật `org.gradle.caching=true` hoặc `--build-cache` theo policy?
-- [ ] Local cache directory tồn tại/được Gradle quản lý, nằm ngoài `build/` nếu dùng custom location?
-- [ ] Không commit cache entries vào Git?
-- [ ] Có cleanup/retention phù hợp và không xóa nhầm cả Gradle User Home?
-- [ ] Có chứng minh `FROM-CACHE` sau `clean` trong lab?
+- [ ] Is `org.gradle.caching=true` or `--build-cache` enabled per policy?
+- [ ] Does the local cache directory exist/get managed by Gradle, outside `build/` if using a custom location?
+- [ ] Are cache entries excluded from Git?
+- [ ] Are cleanup/retention configured properly without accidentally deleting the whole Gradle User Home?
+- [ ] Was `FROM-CACHE` after `clean` demonstrated in a lab?
 
 ### Remote cache
 
-- [ ] Có remote Build Cache backend tương thích GET/PUT theo key?
-- [ ] URL dùng HTTPS, certificate được trust, không bật insecure/untrusted flags?
-- [ ] Authentication/read/write ACL phân quyền tại server?
-- [ ] Chỉ trusted CI được push; developer/PR pull-only?
-- [ ] Tách namespace theo trust boundary/project khi cần?
-- [ ] Server metrics/audit/retention/quota, proxy/redirect/body-size/timeouts được kiểm tra?
-- [ ] Khi remote unavailable, workflow xử lý có chủ đích và không sai artifact?
+- [ ] Is there a remote Build Cache backend supporting key-based GET/PUT?
+- [ ] Does the URL use HTTPS with a trusted certificate and no insecure/untrusted flags enabled?
+- [ ] Are authentication and read/write ACLs enforced server-side?
+- [ ] Can only trusted CI push, with developers/PRs pull-only?
+- [ ] Are namespaces separated by trust boundary/project as needed?
+- [ ] Have server metrics/audit/retention/quotas and proxy/redirect/body-size/timeouts been checked?
+- [ ] When remote is unavailable, does the workflow degrade intentionally without producing wrong artifacts?
 
-### Quan sát và bảo trì
+### Observability and maintenance
 
-- [ ] Có baseline không cache, local hit và remote hit thực sự?
-- [ ] Có log Gradle/JDK/cache key/task outcome để debug?
-- [ ] Không đưa secrets lên debug logs hoặc cached task outputs?
-- [ ] Cache hit rate được đo cùng wall-clock/network cost, không tối ưu mù?
-- [ ] Configuration Cache, dependency cache và Build Cache được theo dõi phân biệt?
+- [ ] Do you have baselines for no-cache, local hit, and real remote hit?
+- [ ] Are Gradle/JDK/cache key/task outcome logs available for debugging?
+- [ ] Are secrets kept out of debug logs and cached task outputs?
+- [ ] Is cache hit rate measured alongside wall-clock/network costs rather than optimized blindly?
+- [ ] Are Configuration Cache, dependency cache, and Build Cache tracked separately?
 
-## 25. Bảng ghi nhớ ngắn
+## 25. Quick reference cheat sheet
 
-| Vấn đề | Cách giải quyết |
+| Problem | Solution |
 | --- | --- |
-| Bật Build Cache một lần | `./gradlew --build-cache ...` |
-| Bật trong project | `org.gradle.caching=true` |
-| Tắt tạm thời | `--no-build-cache` |
-| Cấu hình backend | `buildCache { ... }` trong `settings.gradle(.kts)` |
-| Local cache mặc định | DirectoryBuildCache trong Gradle User Home |
-| Local cache custom directory | `local { directory = File(rootDir, ".local-build-cache") }` |
+| Enable Build Cache once | `./gradlew --build-cache ...` |
+| Enable in project | `org.gradle.caching=true` |
+| Disable temporarily | `--no-build-cache` |
+| Configure backend | `buildCache { ... }` in `settings.gradle(.kts)` |
+| Default local cache | `DirectoryBuildCache` in Gradle User Home |
+| Custom local cache directory | `local { directory = File(rootDir, ".local-build-cache") }` |
 | Remote cache backend | `remote<HttpBuildCache>` (Kotlin) / `remote(HttpBuildCache)` (Groovy) |
-| URL remote | HTTPS endpoint tương thích GET/PUT cache-key |
+| Remote URL | HTTPS endpoint supporting cache-key GET/PUT |
 | Remote push Kotlin | `isPush = allowRemotePush` |
 | Remote push Groovy | `push = allowRemotePush` |
-| Remote credentials | `credentials { username = ...; password = ... }`, lấy từ secrets |
-| Local hit vs remote hit | Local được lookup trước, remote chỉ khi local miss |
+| Remote credentials | `credentials { username = ...; password = ... }`, sourced from secrets |
+| Local hit vs. remote hit | Local is checked first; remote only on local miss |
 | Cacheable custom task | `@CacheableTask`, `@Input`, `@OutputFile` |
-| UP-TO-DATE | Output vẫn còn, inputs/outputs không đổi |
-| FROM-CACHE | Cache entry hit, output được restore, action không chạy |
-| Cache key debug | `-Dorg.gradle.caching.debug=true` và `--info` |
-| Cross-machine reuse | Input fingerprints/classpath tương đương, task relocatable |
+| `UP-TO-DATE` | Output still present, inputs/outputs unchanged |
+| `FROM-CACHE` | Cache entry hit, output restored, action not executed |
+| Cache key debug | `-Dorg.gradle.caching.debug=true` and `--info` |
+| Cross-machine reuse | Equivalent input fingerprints/classpath, relocatable task |
 | Security policy | Trusted CI push, PR/developer pull-only, server ACL/TLS |
-| Không nhầm | Build Cache != Configuration Cache != Dependency Cache |
+| Do not confuse | Build Cache != Configuration Cache != Dependency Cache |
 
-**Kết luận:** Local Build Cache là cách đơn giản nhất để tránh lặp lại task execution khi output đã bị xóa nhưng inputs vẫn giống nhau; remote Build Cache mở rộng lợi ích đó ra nhiều machines, teams và CI runners. Bật cache **không biến mọi task thành cacheable**: correctness đến từ việc khai báo đủ task inputs/outputs và deterministic behavior. Cấu hình local/remote thuộc **Settings**; remote cần một HTTP cache backend, credentials và write permissions được kiểm soát. Hãy bắt đầu bằng ví dụ local `SUCCESS -> UP-TO-DATE -> FROM-CACHE`, sau đó cho **trusted CI** push và các jobs khác pull-only, quan sát cache key/misses bằng diagnostics và bảo vệ cache như một phần supply-chain infrastructure.
+**Conclusion:** Local Build Cache is the simplest way to avoid repeating task execution when outputs have been deleted yet inputs remain identical; remote Build Cache extends that benefit across multiple machines, teams, and CI runners. Enabling caching **does not turn every task into a cacheable task**: correctness comes from declaring complete task inputs/outputs and deterministic behavior. Local/remote configuration belongs in **Settings**; remote caching requires an HTTP cache backend, credentials, and controlled write permissions. Start with a local `SUCCESS -> UP-TO-DATE -> FROM-CACHE` example, then allow **trusted CI** to push while keeping others pull-only, inspect cache keys/misses with diagnostics, and protect the cache as part of your supply-chain infrastructure.
 
-### Tài liệu chính thức
+### Official documentation
 
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): enable, local DirectoryBuildCache, remote HttpBuildCache, load/store ordering, credentials, composite builds.
-- [Gradle — Build Cache Concepts](https://docs.gradle.org/current/userguide/build_cache_concepts.html): cache key và reproducible/relocatable task outputs.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): enabling, local `DirectoryBuildCache`, remote `HttpBuildCache`, load/store ordering, credentials, composite builds.
+- [Gradle — Build Cache Concepts](https://docs.gradle.org/current/userguide/build_cache_concepts.html): cache keys and reproducible/relocatable task outputs.
 - [Gradle — Debugging Build Cache Misses](https://docs.gradle.org/current/userguide/build_cache_debugging.html): incremental/up-to-date, caching debug fingerprints, task implementation.
-- [Gradle — Task Output Caching](https://docs.gradle.org/current/userguide/build_cache.html#sec:task_output_caching): @CacheableTask và task inputs/outputs.
-- [Gradle — Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html): remote cache ACL, TLS, untrusted PR risks và cache poisoning.
-- [Gradle — HttpBuildCache API](https://docs.gradle.org/current/javadoc/org/gradle/caching/http/HttpBuildCache.html): URI, credentials, push, TLS và expect-continue.
-- [Gradle — Gradle-managed Directories and Caches](https://docs.gradle.org/current/userguide/directory_layout.html): Gradle User Home và cleanup/retention.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): phân biệt caching task outputs với configuration graph.
-- [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): UP-TO-DATE, task input/output tracking.
-- [Gradle — Build Cache Performance](https://docs.gradle.org/current/userguide/build_cache_performance.html): đánh giá tác động và cache misses.
+- [Gradle — Task Output Caching](https://docs.gradle.org/current/userguide/build_cache.html#sec:task_output_caching): `@CacheableTask` and task inputs/outputs.
+- [Gradle — Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html): remote cache ACLs, TLS, untrusted PR risks, and cache poisoning.
+- [Gradle — HttpBuildCache API](https://docs.gradle.org/current/javadoc/org/gradle/caching/http/HttpBuildCache.html): URI, credentials, push, TLS, and expect-continue.
+- [Gradle — Gradle-managed Directories and Caches](https://docs.gradle.org/current/userguide/directory_layout.html): Gradle User Home and cleanup/retention.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): distinguishing task output caching from the configuration graph.
+- [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): `UP-TO-DATE`, task input/output tracking.
+- [Gradle — Build Cache Performance](https://docs.gradle.org/current/userguide/build_cache_performance.html): evaluating impact and cache misses.

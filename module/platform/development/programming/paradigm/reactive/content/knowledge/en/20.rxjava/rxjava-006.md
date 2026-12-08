@@ -1,31 +1,31 @@
-# Lựa chọn toán tử tương đương và khác biệt về ngữ nghĩa
+# Choosing Equivalent Operators and Semantic Differences
 
-Khi chuyển một pipeline giữa Reactor và RxJava, tên toán tử giống nhau không bảo đảm hành vi giống nhau trong mọi trường hợp. Hai thư viện cùng dựa trên mô hình reactive và có nhiều phép biến đổi tương tự, nhưng hệ kiểu, backpressure, cách biểu diễn nguồn rỗng và một số chi tiết về scheduler hoặc lỗi khác nhau. Chọn toán tử tương đương cần bắt đầu từ hợp đồng dữ liệu và tín hiệu mà ứng dụng mong muốn, sau đó mới ánh xạ sang API của thư viện đích.
+When migrating a pipeline between Reactor and RxJava, identical operator names do not guarantee identical behavior in every case. Both libraries are built on the reactive model and share many similar transformations, yet their type systems, backpressure, ways of representing empty sources, and certain scheduler or error details differ. Choosing an equivalent operator should start from the data and signal contract the application intends, and only then map to the target library's API.
 
-Bài học thuộc chương **RxJava** của module `REACTIVE_PROGRAMMING`. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; người học thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Trọng tâm ở đây là đối chiếu Reactor với RxJava 3, nhận diện các toán tử tương đương và kiểm tra những khác biệt có thể làm thay đổi kết quả khi chuyển đổi pipeline.
+This lesson belongs to the **RxJava** chapter of the `REACTIVE_PROGRAMMING` module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure mechanisms; learners practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. The focus here is comparing Reactor with RxJava 3, identifying equivalent operators, and checking differences that can alter outcomes when migrating pipelines.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Ánh xạ các kiểu nguồn Reactor sang kiểu nguồn RxJava phù hợp.
-- Chọn đúng toán tử cho map, flatMap, zip, fallback và xử lý lỗi.
-- Phân biệt `subscribeOn`/`publishOn` của Reactor với `subscribeOn`/`observeOn` của RxJava.
-- Nhận diện khác biệt giữa `Flowable` và `Observable` về backpressure.
-- Giữ đúng semantics khi một nguồn empty, error, phát nhiều phần tử hoặc bị hủy.
-- Thiết kế kiểm thử tương đương bằng `StepVerifier`, `TestObserver` và `TestSubscriber`.
+- Map Reactor source types to the appropriate RxJava source types.
+- Choose the right operators for map, flatMap, zip, fallback, and error handling.
+- Distinguish Reactor's `subscribeOn`/`publishOn` from RxJava's `subscribeOn`/`observeOn`.
+- Identify differences between `Flowable` and `Observable` regarding backpressure.
+- Preserve semantics when a source is empty, errors, emits multiple elements, or is canceled.
+- Design equivalent tests using `StepVerifier`, `TestObserver`, and `TestSubscriber`.
 
-## 1. Bắt đầu từ kiểu nguồn, không bắt đầu từ tên toán tử
+## 1. Start With the Source Type, Not the Operator Name
 
-Reactor và RxJava có các kiểu Publisher khác nhau. Trước khi thay một operator, hãy xác định nguồn có thể phát bao nhiêu phần tử và có hỗ trợ backpressure hay không.
+Reactor and RxJava have different Publisher types. Before replacing an operator, determine how many elements the source can emit and whether it supports backpressure.
 
-| Nhu cầu | Reactor | RxJava 3 | Ngữ nghĩa cần giữ |
+| Need | Reactor | RxJava 3 | Semantics to preserve |
 |---|---|---|---|
-| Không hoặc một phần tử | `Mono<T>` | `Maybe<T>` | Có thể hoàn tất empty hoặc phát một giá trị. |
-| Chính xác một phần tử hoặc lỗi | Không có kiểu riêng tương ứng trực tiếp; `Mono<T>` vẫn có thể empty | `Single<T>` | `Single` phải phát đúng một giá trị hoặc lỗi. |
-| Luồng nhiều phần tử có backpressure | `Flux<T>` | `Flowable<T>` | Consumer điều tiết nhu cầu qua Reactive Streams. |
-| Luồng nhiều phần tử không có backpressure | Không có kiểu tương đương trực tiếp trong Reactor Core | `Observable<T>` | Nguồn không tham gia giao thức `request(n)` của Reactive Streams. |
-| Chỉ biểu diễn hoàn tất hoặc lỗi | `Mono<Void>` | `Completable` | Không phát giá trị `onNext`. |
+| Zero or one element | `Mono<T>` | `Maybe<T>` | Can complete empty or emit one value. |
+| Exactly one element or error | No direct dedicated type; `Mono<T>` can still be empty | `Single<T>` | `Single` must emit exactly one value or an error. |
+| Multi-element stream with backpressure | `Flux<T>` | `Flowable<T>` | Consumer throttles demand via Reactive Streams. |
+| Multi-element stream without backpressure | No direct equivalent in Reactor Core | `Observable<T>` | Source does not participate in Reactive Streams' `request(n)` protocol. |
+| Representing completion or error only | `Mono<Void>` | `Completable` | Emits no `onNext` values. |
 
-Một số ánh xạ thường gặp:
+Some common mappings:
 
 ```java
 // Reactor
@@ -39,51 +39,51 @@ Flowable<Order> ordersFlowable = orderRepository.findAll();
 Completable savedCompletable = auditRepository.save(event).ignoreElements();
 ```
 
-Các đoạn mã minh họa kiểu trả về; API repository cụ thể phụ thuộc ứng dụng. Không nên chuyển `Mono<T>` sang `Single<T>` một cách máy móc nếu nguồn Reactor có thể empty. Khi đó cần định nghĩa rõ cách xử lý empty, ví dụ chuyển sang `Maybe<T>` hoặc dùng `switchIfEmpty` trước khi tạo `Single`.
+The snippets illustrate return types; exact repository APIs depend on the application. Do not mechanically convert `Mono<T>` to `Single<T>` if the Reactor source can be empty. In that case, explicitly define how to handle empty—such as converting to `Maybe<T>` or using `switchIfEmpty` before creating a `Single`.
 
-### `Flux` và `Flowable` có backpressure; `Observable` thì không
+### `Flux` and `Flowable` have backpressure; `Observable` does not
 
-`Flux` và `Flowable` đều triển khai Reactive Streams Publisher và hỗ trợ demand qua `Subscription.request(n)`. `Observable` của RxJava không triển khai giao thức Reactive Streams và không có backpressure theo hợp đồng `request(n)`.
+`Flux` and `Flowable` both implement Reactive Streams Publisher and support demand via `Subscription.request(n)`. RxJava's `Observable` does not implement the Reactive Streams protocol and has no backpressure under the `request(n)` contract.
 
-Vì vậy:
+Therefore:
 
-- Khi chuyển `Flux` sang RxJava, `Flowable` thường là lựa chọn gần nhất.
-- Khi dùng `Observable`, phải xác định chính sách nếu producer nhanh hơn consumer: buffer, sample, throttle, drop hoặc giới hạn tốc độ ở tầng ứng dụng.
-- Khi chuyển `Observable` sang Reactor, cần chọn cách chuyển đổi có chính sách backpressure rõ ràng; không nên giả định nguồn sẽ tự tôn trọng demand.
+- When migrating `Flux` to RxJava, `Flowable` is usually the closest choice.
+- When using `Observable`, you must define a policy if the producer outpaces the consumer: buffer, sample, throttle, drop, or rate-limit at the application layer.
+- When migrating `Observable` to Reactor, choose a conversion with an explicit backpressure policy; do not assume the source will automatically honor demand.
 
-Đây là khác biệt về hợp đồng, không chỉ là khác tên class. Một pipeline có thể biên dịch sau khi thay `Flowable` bằng `Observable`, nhưng hành vi khi tải tăng cao có thể thay đổi đáng kể.
+This is a contract difference, not merely a class name difference. A pipeline may compile after replacing `Flowable` with `Observable`, yet its behavior under high load can change significantly.
 
-## 2. Nguồn dữ liệu và cách biểu diễn empty
+## 2. Data Sources and Representing Empty
 
-Các nguồn tạo giá trị cơ bản khá tương đồng:
+Basic value-creating sources are quite similar:
 
-| Ý định | Reactor | RxJava 3 |
+| Intent | Reactor | RxJava 3 |
 |---|---|---|
-| Phát một giá trị | `Mono.just(value)` | `Maybe.just(value)`, `Single.just(value)` hoặc `Flowable.just(value)` |
-| Không phát giá trị rồi hoàn tất | `Mono.empty()` / `Flux.empty()` | `Maybe.empty()`, `Flowable.empty()` hoặc `Observable.empty()` |
-| Phát lỗi | `Mono.error(error)` / `Flux.error(error)` | `Maybe.error(error)`, `Single.error(error)`, `Flowable.error(error)` |
-| Tạo nguồn theo subscription | `Mono.defer(...)` / `Flux.defer(...)` | `Maybe.defer(...)`, `Single.defer(...)`, `Flowable.defer(...)` |
-| Giá trị đồng bộ có thể ném lỗi | `Mono.fromCallable(...)` | `Maybe.fromCallable(...)`, `Single.fromCallable(...)` hoặc `Flowable.fromCallable(...)` |
+| Emit a single value | `Mono.just(value)` | `Maybe.just(value)`, `Single.just(value)`, or `Flowable.just(value)` |
+| Emit no values and complete | `Mono.empty()` / `Flux.empty()` | `Maybe.empty()`, `Flowable.empty()`, or `Observable.empty()` |
+| Emit an error | `Mono.error(error)` / `Flux.error(error)` | `Maybe.error(error)`, `Single.error(error)`, `Flowable.error(error)` |
+| Create source per subscription | `Mono.defer(...)` / `Flux.defer(...)` | `Maybe.defer(...)`, `Single.defer(...)`, `Flowable.defer(...)` |
+| Synchronous value that may throw | `Mono.fromCallable(...)` | `Maybe.fromCallable(...)`, `Single.fromCallable(...)`, or `Flowable.fromCallable(...)` |
 
-Ví dụ, truy vấn hồ sơ có thể không tìm thấy:
+For example, a profile lookup that may find nothing:
 
 ```java
-// Reactor: 0..1 kết quả
+// Reactor: 0..1 result
 Mono<User> user = repository.findById(id);
 
-// RxJava: 0..1 kết quả
+// RxJava: 0..1 result
 Maybe<User> user = repository.findById(id);
 ```
 
-Nếu chuyển sang `Single<User>`, cần quyết định empty sẽ trở thành lỗi, giá trị mặc định hay một nhánh khác. `Single` không có trạng thái hoàn tất empty: nó phải phát đúng một giá trị hoặc `onError`.
+If converting to `Single<User>`, decide whether empty becomes an error, a default value, or another branch. `Single` has no empty completion state: it must emit exactly one value or `onError`.
 
-### Empty không giống null
+### Empty is not the same as null
 
-Reactor và RxJava đều không cho phép phát `null` như một phần tử reactive. Hãy biểu diễn không có kết quả bằng empty source hoặc một kiểu dữ liệu mô tả trạng thái. Không chuyển `Mono.empty()` thành `Maybe.just(null)` hay cố phát null qua `Flowable`/`Observable`.
+Neither Reactor nor RxJava allows emitting `null` as a reactive element. Represent the absence of a result using an empty source or a data type describing state. Never turn `Mono.empty()` into `Maybe.just(null)` or try to emit null through `Flowable`/`Observable`.
 
-### Nguồn hoàn tất-only
+### Completion-only sources
 
-`Mono<Void>` thường tương đương về ý định với `Completable`: caller chỉ cần biết thao tác hoàn tất hay lỗi.
+`Mono<Void>` is usually equivalent in intent to `Completable`: the caller only needs to know whether the operation completed or errored.
 
 ```java
 // Reactor
@@ -93,24 +93,24 @@ Mono<Void> writeAudit = auditRepository.save(event).then();
 Completable writeAudit = auditRepository.save(event).ignoreElement();
 ```
 
-Khi ghép nhiều thao tác completion-only, Reactor thường dùng `Mono.when(...)`; RxJava dùng `Completable.merge(...)` hoặc các operator kết hợp Completable phù hợp. Hãy kiểm tra chính sách lỗi và cancellation của operator được chọn thay vì chỉ đổi tên.
+When combining multiple completion-only operations, Reactor typically uses `Mono.when(...)`; RxJava uses `Completable.merge(...)` or suitable Completable combining operators. Check the error and cancellation policies of the chosen operator rather than merely renaming it.
 
-## 3. Ánh xạ các toán tử biến đổi cơ bản
+## 3. Mapping Basic Transformation Operators
 
-Các phép biến đổi một-một có cách dùng tương tự:
+One-to-one transformations have similar usage:
 
-| Ý định | Reactor | RxJava 3 |
+| Intent | Reactor | RxJava 3 |
 |---|---|---|
-| Biến đổi giá trị | `map` | `map` |
-| Biến đổi thành Publisher rồi flatten | `flatMap` | `flatMap` |
-| Ghép tuần tự, giữ thứ tự | `concatMap` | `concatMap` |
-| Ghép các nguồn theo thứ tự đến | `flatMap` | `flatMap` |
-| Lọc phần tử | `filter` | `filter` |
-| Bỏ một số phần tử đầu | `skip` | `skip` |
-| Giới hạn số phần tử | `take` | `take` |
-| Chỉ phát phần tử đầu tiên phù hợp | `next`, `filter(...).next()` | `firstElement`, `first` hoặc `take(1)` tùy kiểu nguồn |
+| Transform value | `map` | `map` |
+| Transform into Publisher and flatten | `flatMap` | `flatMap` |
+| Chain sequentially, preserving order | `concatMap` | `concatMap` |
+| Merge sources in arrival order | `flatMap` | `flatMap` |
+| Filter elements | `filter` | `filter` |
+| Skip initial elements | `skip` | `skip` |
+| Limit element count | `take` | `take` |
+| Emit only the first matching element | `next`, `filter(...).next()` | `firstElement`, `first`, or `take(1)` depending on source type |
 
-Ví dụ chuyển một bước tra cứu bất đồng bộ:
+Example of migrating an asynchronous lookup step:
 
 ```java
 // Reactor
@@ -122,21 +122,21 @@ Flowable<Profile> profiles = userIds
     .flatMap(userId -> profileClient.find(userId));
 ```
 
-Trong cả hai thư viện, `flatMap` có thể cho phép các Publisher con chạy đồng thời và kết quả được phát theo thời điểm hoàn tất. Nếu thứ tự nguồn cần được giữ, dùng `concatMap`. Trong RxJava, `concatMapEager` có thể subscribe các inner Publisher sớm nhưng vẫn phát theo thứ tự nguồn; trong Reactor, `flatMapSequential` cung cấp mô hình tương tự về việc subscribe inner có concurrency nhưng giữ thứ tự đầu ra.
+In both libraries, `flatMap` can let inner Publishers run concurrently and emit results as they complete. If source order must be preserved, use `concatMap`. In RxJava, `concatMapEager` can subscribe to inner Publishers eagerly while emitting in source order; in Reactor, `flatMapSequential` provides a similar model of subscribing inner sources concurrently while preserving output order.
 
-Đừng thay `flatMap` bằng `concatMap` chỉ để “an toàn”. Điều đó thay đổi concurrency và có thể giảm throughput. Ngược lại, không dùng `flatMap` nếu nghiệp vụ đòi hỏi kết quả theo thứ tự đầu vào.
+Do not replace `flatMap` with `concatMap` just to be “safe”. That changes concurrency and can reduce throughput. Conversely, do not use `flatMap` if the business requires results in input order.
 
-## 4. `zip`, `combineLatest` và `merge` không thể thay thế tùy ý
+## 4. `zip`, `combineLatest`, and `merge` Are Not Interchangeable
 
-Ba cách kết hợp nguồn có semantics khác nhau trong cả Reactor lẫn RxJava.
+These three ways of combining sources have different semantics in both Reactor and RxJava.
 
-| Toán tử | Cách kết hợp | Khi nào dùng |
+| Operator | Combination behavior | When to use |
 |---|---|---|
-| `zip` | Ghép phần tử thứ n của mỗi nguồn thành một tuple/kết quả | Cần một bộ giá trị tương ứng theo vị trí. |
-| `combineLatest` | Sau khi mỗi nguồn có ít nhất một giá trị, kết hợp giá trị mới nhất của tất cả nguồn mỗi khi một nguồn cập nhật | Cần trạng thái tổng hợp luôn phản ánh dữ liệu mới nhất. |
-| `merge` | Chuyển tiếp phần tử từ nhiều nguồn theo thời điểm chúng đến | Nguồn độc lập, không cần ghép cặp. |
+| `zip` | Pairs the n-th element of each source into a tuple/result | Need a tuple of values matched by position. |
+| `combineLatest` | Once each source has emitted at least one value, combines the latest value of all sources whenever any source updates | Need an aggregated state always reflecting the newest data. |
+| `merge` | Forwards elements from multiple sources as they arrive | Independent sources with no pairing required. |
 
-Ví dụ `zip`:
+`zip` example:
 
 ```java
 // Reactor
@@ -154,9 +154,9 @@ Maybe<Summary> summary = Maybe.zip(
 );
 ```
 
-Nếu một nguồn `Mono` hoàn tất empty, `Mono.zip` không thể tạo đủ tuple và kết quả hoàn tất empty. Với `Maybe.zip`, nếu một nguồn empty thì Maybe tổng hợp cũng empty. Khi chuyển sang `Single.zip`, mỗi nguồn phải phát đúng một giá trị hoặc lỗi, vì `Single` không thể empty.
+If one `Mono` source completes empty, `Mono.zip` cannot form a complete tuple and the result completes empty. With `Maybe.zip`, if one source is empty then the combined Maybe is also empty. When switching to `Single.zip`, each source must emit exactly one value or an error, because `Single` cannot be empty.
 
-Ví dụ `combineLatest` phù hợp cho giao diện theo dõi trạng thái:
+`combineLatest` example suitable for a status-monitoring UI:
 
 ```java
 // Reactor
@@ -174,21 +174,21 @@ Flowable<DashboardState> state = Flowable.combineLatest(
 );
 ```
 
-Không thay `zip` bằng `combineLatest` nếu mỗi bản ghi phải ghép đúng theo vị trí. `combineLatest` có thể tạo nhiều trạng thái lặp lại với cùng giá trị mới nhất của một nguồn khi nguồn khác tiếp tục phát.
+Do not replace `zip` with `combineLatest` if each record must pair strictly by position. `combineLatest` can produce multiple states repeating the same latest value from one source as another source continues emitting.
 
-## 5. Fallback: `switchIfEmpty`, `defaultIfEmpty` và xử lý lỗi
+## 5. Fallbacks: `switchIfEmpty`, `defaultIfEmpty`, and Error Handling
 
-Reactor và RxJava có các toán tử cùng tên hoặc gần nghĩa, nhưng kiểu nguồn quyết định overload có sẵn và kết quả cuối cùng.
+Reactor and RxJava have operators with identical or similar names, but the source type determines available overloads and final results.
 
-| Ý định | Reactor | RxJava 3 |
+| Intent | Reactor | RxJava 3 |
 |---|---|---|
-| Thay nguồn empty bằng Publisher khác | `switchIfEmpty` | `switchIfEmpty` trên các kiểu hỗ trợ |
-| Phát giá trị mặc định nếu empty | `defaultIfEmpty` | `defaultIfEmpty` |
-| Thay lỗi bằng giá trị cố định | `onErrorReturn` | `onErrorReturnItem` hoặc `onErrorReturn` |
-| Thay lỗi bằng Publisher khác | `onErrorResume` | `onErrorResumeNext` |
-| Chuyển lỗi sang exception khác | `onErrorMap` | `onErrorResumeNext` tạo nguồn lỗi mới hoặc `map` lỗi theo kiểu nguồn |
+| Replace empty source with another Publisher | `switchIfEmpty` | `switchIfEmpty` on supported types |
+| Emit a default value if empty | `defaultIfEmpty` | `defaultIfEmpty` |
+| Replace error with a fixed value | `onErrorReturn` | `onErrorReturnItem` or `onErrorReturn` |
+| Replace error with another Publisher | `onErrorResume` | `onErrorResumeNext` |
+| Map error to another exception | `onErrorMap` | `onErrorResumeNext` returning a new error source or error mapping depending on source type |
 
-Ví dụ fallback khi cache empty:
+Example fallback when cache is empty:
 
 ```java
 // Reactor
@@ -200,7 +200,7 @@ Maybe<User> user = cache.find(id)
     .switchIfEmpty(remote.find(id));
 ```
 
-Ví dụ fallback khi nguồn lỗi:
+Example fallback when source errors:
 
 ```java
 // Reactor
@@ -218,26 +218,26 @@ Maybe<User> user = remote.find(id)
     });
 ```
 
-Hai đoạn code đều phục hồi timeout bằng cache. RxJava `onErrorResumeNext` nhận function trả về nguồn thay thế; nếu chỉ muốn phát một giá trị mặc định, `onErrorReturnItem` có thể rõ ràng hơn. Hãy kiểm tra overload theo loại nguồn (`Maybe`, `Single`, `Flowable`, `Observable`) vì API không hoàn toàn giống nhau giữa các kiểu.
+Both snippets recover from a timeout using the cache. RxJava's `onErrorResumeNext` takes a function returning a fallback source; if you only want to emit a default value, `onErrorReturnItem` may be clearer. Check overloads per source type (`Maybe`, `Single`, `Flowable`, `Observable`) because the API is not completely uniform across types.
 
-### Error và empty phải có chính sách riêng
+### Error and empty must have separate policies
 
-`switchIfEmpty` xử lý `onComplete` không có phần tử. `onErrorResume`/`onErrorResumeNext` xử lý `onError`. Không có toán tử fallback nào tự động coi cancellation là lỗi. Khi chuyển pipeline, hãy giữ riêng ba trường hợp:
+`switchIfEmpty` handles `onComplete` with no elements. `onErrorResume`/`onErrorResumeNext` handles `onError`. No fallback operator automatically treats cancellation as an error. When migrating pipelines, keep three cases distinct:
 
-- Không tìm thấy dữ liệu: empty hoặc giá trị mặc định theo nghiệp vụ.
-- Dịch vụ thất bại: lỗi, có thể retry hoặc chuyển nguồn dự phòng.
-- Caller hủy: dừng công việc và giải phóng tài nguyên.
+- Data not found: empty or a business-defined default value.
+- Service failure: error, potentially retried or routed to a fallback source.
+- Caller canceled: stop work and release resources.
 
-## 6. `subscribeOn` và `publishOn` so với `subscribeOn` và `observeOn`
+## 6. `subscribeOn` and `publishOn` vs `subscribeOn` and `observeOn`
 
-Đây là một khác biệt quan trọng khi chuyển code có scheduler.
+This is a key difference when migrating code with schedulers.
 
-| Mục đích | Reactor | RxJava 3 |
+| Purpose | Reactor | RxJava 3 |
 |---|---|---|
-| Điều phối subscription của nguồn | `subscribeOn(scheduler)` | `subscribeOn(scheduler)` |
-| Chuyển nơi xử lý tín hiệu downstream tại một vị trí | `publishOn(scheduler)` | `observeOn(scheduler)` |
+| Schedule source subscription | `subscribeOn(scheduler)` | `subscribeOn(scheduler)` |
+| Shift downstream signal processing at a given point | `publishOn(scheduler)` | `observeOn(scheduler)` |
 
-Ví dụ:
+Example:
 
 ```java
 // Reactor
@@ -253,24 +253,24 @@ Single<Result> result = Single.fromCallable(this::blockingCall)
     .map(this::calculate);
 ```
 
-Ý định tương đương: thực hiện lời gọi blocking trên scheduler dành cho I/O, sau đó chuyển kết quả sang scheduler tính toán. Nhưng scheduler cụ thể và chính sách pool khác nhau. Reactor `boundedElastic` có giới hạn tài nguyên theo cấu hình; RxJava `Schedulers.io()` có semantics pool I/O riêng. Không thay scheduler chỉ dựa trên tên gần giống; hãy xem cấu hình, giới hạn thread, queue và vòng đời của từng thư viện.
+The intent is equivalent: run the blocking call on a scheduler meant for I/O, then shift the result to a computation scheduler. However, the specific schedulers and pool policies differ. Reactor's `boundedElastic` has configurable resource bounds; RxJava's `Schedulers.io()` has its own I/O pool semantics. Do not swap schedulers based solely on similar names; inspect thread limits, queues, configuration, and lifecycles in each library.
 
-`publishOn` và `observeOn` đều tạo ranh giới xử lý tín hiệu downstream, nhưng chi tiết prefetch, queue, fusion và overload khác nhau. Một pipeline có thể giữ đúng kết quả mà vẫn có latency hoặc mức sử dụng bộ nhớ khác sau khi chuyển đổi. Đo tải thực tế nếu hiệu năng quan trọng.
+Both `publishOn` and `observeOn` create a boundary for downstream signal processing, but prefetch, queue, fusion, and overload details differ. A pipeline can preserve the exact same output while exhibiting different latency or memory usage after migration. Measure under real load if performance matters.
 
-## 7. Side effect và thứ tự callback
+## 7. Side Effects and Callback Order
 
-Các operator quan sát side effect có tên khá giống:
+Side-effect observation operators have very similar names:
 
-| Mục đích | Reactor | RxJava 3 |
+| Purpose | Reactor | RxJava 3 |
 |---|---|---|
-| Quan sát phần tử trước khi chuyển downstream | `doOnNext` | `doOnNext` |
-| Quan sát sau khi downstream xử lý phần tử | `doAfterNext` | `doAfterNext` |
-| Quan sát lỗi | `doOnError` | `doOnError` |
-| Quan sát subscription | `doOnSubscribe` | `doOnSubscribe` |
-| Quan sát cancellation | `doOnCancel` | `doOnCancel` |
-| Hook khi kết thúc bằng complete/error/cancel | `doFinally` | `doFinally` |
+| Observe element before forwarding downstream | `doOnNext` | `doOnNext` |
+| Observe after downstream processes element | `doAfterNext` | `doAfterNext` |
+| Observe error | `doOnError` | `doOnError` |
+| Observe subscription | `doOnSubscribe` | `doOnSubscribe` |
+| Observe cancellation | `doOnCancel` | `doOnCancel` |
+| Hook on completion/error/cancel termination | `doFinally` | `doFinally` |
 
-Ví dụ:
+Example:
 
 ```java
 // Reactor
@@ -284,13 +284,13 @@ Flowable<Event> observed = events
     .doAfterNext(event -> metrics.afterDownstream(event));
 ```
 
-Tên operator tương đương không làm cho side effect trở nên an toàn khi chạy đồng thời. Nếu downstream xử lý trên nhiều thread hoặc nhiều subscription, bộ đếm và cấu trúc dùng chung vẫn cần atomic, khóa hoặc một chiến lược sở hữu trạng thái phù hợp.
+Equivalent operator names do not make side effects safe under concurrent execution. If downstream runs across multiple threads or multiple subscriptions, shared counters and structures still need atomics, locks, or an appropriate state-ownership strategy.
 
-Tránh đặt nghiệp vụ quan trọng chỉ trong `doOnNext` nếu cần retry, transaction hoặc bảo đảm thực thi. Các operator `doOn...` chủ yếu để quan sát; việc biến đổi kết quả hoặc điều khiển luồng nên được thể hiện bằng operator chức năng tương ứng.
+Avoid placing critical business logic solely inside `doOnNext` if retries, transactions, or execution guarantees are needed. `doOn...` operators are primarily for observation; transforming results or controlling flow should be expressed with functional operators.
 
-## 8. Timeout, retry và cancellation
+## 8. Timeout, Retry, and Cancellation
 
-Reactor và RxJava đều có toán tử timeout và retry, nhưng cách cấu hình backoff, filter lỗi, scheduler và overload có thể khác nhau.
+Reactor and RxJava both have timeout and retry operators, yet backoff configuration, error filtering, schedulers, and overload behavior can differ.
 
 ```java
 // Reactor
@@ -299,25 +299,25 @@ Mono<Response> response = client.call()
     .retryWhen(Retry.max(2)
         .filter(TransientException.class::isInstance));
 
-// RxJava 3 (minh họa)
+// RxJava 3 (illustrative)
 Single<Response> response = client.call()
     .timeout(2, TimeUnit.SECONDS)
     .retry(2, error -> error instanceof TransientException);
 ```
 
-Hai đoạn minh họa cùng mục tiêu giới hạn thời gian và thử lại lỗi tạm thời, nhưng không nên coi cấu hình là tương đương tuyệt đối: Reactor `Retry` và RxJava `retry` có API, backoff và cách đếm lần thử riêng. Nếu cần delay, jitter hoặc giới hạn tổng thời gian, hãy cấu hình chính sách cụ thể trong thư viện đích.
+Both snippets share the goal of bounding duration and retrying transient errors, but do not treat the configurations as strictly equivalent: Reactor's `Retry` and RxJava's `retry` have distinct APIs, backoff handling, and attempt counting. If delay, jitter, or total duration bounds are needed, configure the specific policy in the target library.
 
-Cancellation cũng cần được giữ đúng. Reactor subscription và RxJava `Disposable`/`Subscription` có API khác nhau tùy kiểu nguồn. `Flowable` sử dụng Reactive Streams Subscription; `Observable`, `Single`, `Maybe` và `Completable` thường trả về `Disposable` khi subscribe bằng consumer API. Khi chuyển code, cần bảo đảm dispose/cancel được nối với vòng đời request và tài nguyên.
+Cancellation must also be preserved properly. Reactor subscriptions and RxJava `Disposable`/`Subscription` have different APIs depending on source type. `Flowable` uses Reactive Streams Subscription; `Observable`, `Single`, `Maybe`, and `Completable` usually return `Disposable` when subscribed via consumer APIs. When migrating code, ensure dispose/cancel is wired to request and resource lifecycles.
 
-Không được biến cancellation thành retry hoặc fallback. Nếu caller đã hủy, việc tự khởi động lại nguồn có thể tiếp tục công việc mà không còn ai nhận kết quả.
+Never turn cancellation into a retry or fallback. If the caller has already canceled, restarting the source can continue doing work when no one is left to receive the result.
 
-## 9. Chuyển đổi giữa Reactor và RxJava
+## 9. Converting Between Reactor and RxJava
 
-Khi hai thư viện cùng tham gia một ứng dụng, có thể cần chuyển Publisher qua ranh giới API.
+When both libraries coexist in one application, you may need to pass Publishers across API boundaries.
 
-### Từ Reactor sang RxJava
+### From Reactor to RxJava
 
-`Flux` và `Mono` triển khai Reactive Streams Publisher, vì vậy có thể chuyển sang `Flowable` bằng `Flowable.fromPublisher`:
+`Flux` and `Mono` implement Reactive Streams Publisher, so they can be converted to `Flowable` with `Flowable.fromPublisher`:
 
 ```java
 Flux<Order> reactorOrders = orderService.findAll();
@@ -325,7 +325,7 @@ Flux<Order> reactorOrders = orderService.findAll();
 Flowable<Order> rxOrders = Flowable.fromPublisher(reactorOrders);
 ```
 
-Với `Mono<T>`, hãy quyết định cách biểu diễn empty:
+For `Mono<T>`, decide how empty should be represented:
 
 ```java
 Mono<User> reactorUser = userService.find(id);
@@ -333,11 +333,11 @@ Mono<User> reactorUser = userService.find(id);
 Maybe<User> rxUser = Maybe.fromPublisher(reactorUser);
 ```
 
-`Maybe` phù hợp với 0..1 phần tử. Nếu cần `Single`, phải bảo đảm nguồn có đúng một phần tử hoặc chuyển empty thành lỗi/giá trị mặc định trước khi chuyển.
+`Maybe` fits 0..1 elements. If `Single` is required, ensure the source emits exactly one element or convert empty to an error/default value before converting.
 
-### Từ RxJava sang Reactor
+### From RxJava to Reactor
 
-`Flowable` triển khai Reactive Streams Publisher nên có thể dùng `Flux.from`:
+`Flowable` implements Reactive Streams Publisher, so `Flux.from` can be used:
 
 ```java
 Flowable<Order> rxOrders = orderService.findAll();
@@ -345,7 +345,7 @@ Flowable<Order> rxOrders = orderService.findAll();
 Flux<Order> reactorOrders = Flux.from(rxOrders);
 ```
 
-`Maybe<T>` cũng là Publisher và có thể chuyển thành `Mono<T>`:
+`Maybe<T>` is also a Publisher and can be converted to `Mono<T>`:
 
 ```java
 Maybe<User> rxUser = userService.find(id);
@@ -353,17 +353,17 @@ Maybe<User> rxUser = userService.find(id);
 Mono<User> reactorUser = Mono.from(rxUser);
 ```
 
-`Observable<T>` không triển khai Reactive Streams Publisher vì không có giao thức demand. Muốn chuyển sang Reactor, cần chọn cầu nối hoặc chính sách chuyển đổi cụ thể để xử lý tốc độ nguồn và overflow. Không ép kiểu trực tiếp `Observable` thành `Publisher`.
+`Observable<T>` does not implement Reactive Streams Publisher because it has no demand protocol. To convert to Reactor, choose an explicit bridge or conversion policy to handle source rate and overflow. Never cast `Observable` directly to `Publisher`.
 
-### Ranh giới chuyển đổi không tự đồng bộ Context
+### Conversion boundaries do not automatically sync Context
 
-Reactor Context và các cơ chế context của RxJava không phải cùng một kho metadata. Khi chuyển qua Publisher boundary, request ID, tracing hoặc security metadata không tự động được sao chép giữa hai thư viện. Hãy truyền metadata tường minh, dùng bridge tương thích hoặc cấu hình context propagation tại ranh giới tích hợp.
+Reactor Context and RxJava context mechanisms are not the same metadata store. When crossing a Publisher boundary, request ID, tracing, or security metadata are not automatically copied between the two libraries. Pass metadata explicitly, use a compatible bridge, or configure context propagation at the integration boundary.
 
-## 10. Kiểm thử tương đương trong hai thư viện
+## 10. Equivalent Testing in Both Libraries
 
-Reactor thường dùng `StepVerifier`; RxJava cung cấp `TestObserver` cho kiểu nguồn không backpressure và `TestSubscriber` cho `Flowable`.
+Reactor typically uses `StepVerifier`; RxJava provides `TestObserver` for non-backpressured source types and `TestSubscriber` for `Flowable`.
 
-### Kiểm thử giá trị và completion
+### Testing values and completion
 
 ```java
 // Reactor
@@ -378,7 +378,7 @@ Flowable.just(1, 2, 3)
     .assertResult(2, 4, 6);
 ```
 
-### Kiểm thử nguồn empty
+### Testing empty sources
 
 ```java
 // Reactor
@@ -391,7 +391,7 @@ Maybe.<String>empty()
     .assertResult();
 ```
 
-### Kiểm thử fallback khi lỗi
+### Testing error fallback
 
 ```java
 // Reactor
@@ -409,9 +409,9 @@ Maybe.<String>error(new TimeoutException())
     .assertResult("backup");
 ```
 
-### Kiểm thử demand
+### Testing demand
 
-Với Reactor, `StepVerifier` có thể khởi tạo demand bằng `0` rồi yêu cầu từng lô bằng `thenRequest`. Với RxJava `Flowable`, `TestSubscriber` cho phép điều khiển request:
+With Reactor, `StepVerifier` can start with demand `0` and request batches via `thenRequest`. With RxJava `Flowable`, `TestSubscriber` lets you control requests:
 
 ```java
 TestSubscriber<Integer> subscriber = new TestSubscriber<>(0L);
@@ -426,48 +426,48 @@ subscriber.assertValues(1, 2, 3);
 subscriber.assertComplete();
 ```
 
-Đây là kiểm thử quan trọng khi chuyển từ `Flux` sang `Flowable`: cần xác nhận demand và không phát vượt quá số phần tử được yêu cầu. `Observable` không thể được kiểm thử bằng cùng hợp đồng request vì nó không có backpressure.
+This is an important test when migrating from `Flux` to `Flowable`: verify demand and ensure no more elements than requested are emitted. `Observable` cannot be tested with the same request contract because it has no backpressure.
 
-Khi chuyển pipeline thực tế, hãy tạo bộ kiểm thử dùng chung cho các trường hợp: nguồn empty, lỗi, fallback, nguồn ngắn hơn khi zip, thứ tự `flatMap`/`concatMap`, timeout, cancellation và demand. Kiểm thử cùng dữ liệu đầu vào trên hai triển khai giúp phát hiện khác biệt ngữ nghĩa sớm.
+When migrating a real pipeline, build a shared test suite covering: empty sources, errors, fallbacks, shorter sources in zip, `flatMap`/`concatMap` ordering, timeouts, cancellation, and demand. Testing the same inputs across both implementations surfaces semantic differences early.
 
-## 11. Bảng chọn nhanh khi chuyển toán tử
+## 11. Quick Selection Table When Migrating Operators
 
-| Ý định nghiệp vụ | Chọn trong Reactor | Chọn trong RxJava 3 | Điểm cần xác minh |
+| Business intent | Choose in Reactor | Choose in RxJava 3 | What to verify |
 |---|---|---|---|
-| Nguồn có 0..1 giá trị | `Mono<T>` | `Maybe<T>` | Empty phải được giữ hay chuyển thành default/error? |
-| Nguồn có đúng 1 giá trị | `Mono<T>` với invariant rõ ràng | `Single<T>` | Nguồn Reactor có thể empty không? |
-| Nguồn nhiều phần tử có demand | `Flux<T>` | `Flowable<T>` | Prefetch, buffer và request semantics. |
-| Nguồn completion-only | `Mono<Void>` | `Completable` | Chỉ cần completion hay cần payload? |
-| Ghép từng cặp theo vị trí | `zip` | `zip` | Một nguồn empty hoặc ngắn hơn sẽ làm kết quả kết thúc thế nào? |
-| Ghép trạng thái mới nhất | `combineLatest` | `combineLatest` | Khi nào mọi nguồn đã phát giá trị đầu tiên? |
-| Thay nguồn empty | `switchIfEmpty` | `switchIfEmpty` | Empty khác error. |
-| Thay lỗi bằng nguồn khác | `onErrorResume` | `onErrorResumeNext` | Chỉ phục hồi loại lỗi nào? |
-| Chuyển execution context downstream | `publishOn` | `observeOn` | Prefetch, queue và scheduler khác nhau. |
-| Điều phối subscribe nguồn | `subscribeOn` | `subscribeOn` | Nguồn thực sự được subscribe trên scheduler nào? |
+| Source with 0..1 values | `Mono<T>` | `Maybe<T>` | Should empty be preserved or converted to default/error? |
+| Source with exactly 1 value | `Mono<T>` with explicit invariant | `Single<T>` | Can the Reactor source ever be empty? |
+| Multi-element source with demand | `Flux<T>` | `Flowable<T>` | Prefetch, buffer, and request semantics. |
+| Completion-only source | `Mono<Void>` | `Completable` | Is only completion needed, or is a payload required? |
+| Pair items by position | `zip` | `zip` | How should an empty or shorter source terminate the result? |
+| Combine latest state | `combineLatest` | `combineLatest` | When have all sources emitted their first value? |
+| Replace empty source | `switchIfEmpty` | `switchIfEmpty` | Empty is distinct from error. |
+| Replace error with another source | `onErrorResume` | `onErrorResumeNext` | Which error types should be recovered? |
+| Shift downstream execution context | `publishOn` | `observeOn` | Prefetch, queues, and schedulers differ. |
+| Schedule source subscription | `subscribeOn` | `subscribeOn` | On which scheduler is the source actually subscribed? |
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Cách làm sai | Hậu quả | Cách xử lý |
+| Incorrect practice | Consequence | Fix |
 |---|---|---|
-| Chuyển `Mono<T>` có thể empty thành `Single<T>` mà không xử lý empty | Hợp đồng 0..1 bị đổi thành đúng 1 hoặc lỗi. | Dùng `Maybe<T>` hoặc định nghĩa fallback trước khi chuyển. |
-| Thay `Flowable` bằng `Observable` | Mất giao thức backpressure và khả năng điều tiết demand. | Giữ `Flowable` khi cần Reactive Streams hoặc đặt chính sách overflow rõ ràng. |
-| Xem `zip` và `combineLatest` là tương đương | Dữ liệu có thể ghép sai cặp hoặc phát nhiều trạng thái ngoài ý muốn. | Chọn theo ghép vị trí hay kết hợp giá trị mới nhất. |
-| Đổi `flatMap` thành `concatMap` mà không xét concurrency | Thay đổi thứ tự và throughput. | Chỉ tuần tự hóa khi nghiệp vụ yêu cầu. |
-| Đổi `publishOn` thành `observeOn` mà không đo lại | Queue, prefetch và scheduler có thể khác. | Kiểm thử demand, latency và bộ nhớ trên thư viện đích. |
-| Phục hồi mọi lỗi bằng fallback | Lỗi không thể phục hồi bị che giấu. | Lọc loại lỗi và ghi nhận sự cố nguồn chính. |
-| Giả định Context tự đi qua ranh giới hai thư viện | Metadata request hoặc tracing có thể bị mất. | Bridge hoặc truyền metadata tường minh. |
-| Chỉ kiểm thử giá trị đầu ra | Bỏ sót khác biệt về demand, cancellation và terminal signal. | Bổ sung kiểm thử protocol bằng StepVerifier/TestSubscriber. |
+| Converting a potentially empty `Mono<T>` to `Single<T>` without handling empty | The 0..1 contract is changed to strictly 1 or error. | Use `Maybe<T>` or define a fallback before converting. |
+| Replacing `Flowable` with `Observable` | Loses backpressure protocol and demand throttling. | Keep `Flowable` when Reactive Streams is needed, or define an explicit overflow policy. |
+| Treating `zip` and `combineLatest` as equivalent | Data can be mis-paired or emit unwanted repeated states. | Choose by positional pairing vs combining latest values. |
+| Changing `flatMap` to `concatMap` without checking concurrency | Changes ordering and throughput. | Serialize only when business logic requires it. |
+| Changing `publishOn` to `observeOn` without re-measuring | Queues, prefetch, and schedulers may differ. | Test demand, latency, and memory on the target library. |
+| Recovering from all errors with a fallback | Unrecoverable errors get hidden. | Filter error types and record primary source failures. |
+| Assuming Context crosses the boundary between both libraries automatically | Request metadata or tracing can be lost. | Bridge or pass metadata explicitly. |
+| Testing only output values | Misses differences in demand, cancellation, and terminal signals. | Add protocol tests with StepVerifier/TestSubscriber. |
 
-## 13. Checklist trước khi chuyển pipeline
+## 13. Pre-Migration Pipeline Checklist
 
-- Đã xác định nguồn là 0..1, đúng 1, 0..N có backpressure hay 0..N không backpressure chưa?
-- Empty có giữ nguyên hay cần chuyển thành giá trị mặc định/lỗi?
-- `zip`, `combineLatest` và `merge` đang được dùng theo đúng semantics chưa?
-- Concurrency và thứ tự của `flatMap`, `concatMap` hoặc biến thể eager có được giữ không?
-- Fallback chỉ xử lý lỗi được phép và không bị nhầm với empty/cancellation chưa?
-- Scheduler, prefetch và queue có được đánh giá lại trong thư viện đích chưa?
-- Tài nguyên có được giải phóng khi complete, error và cancel không?
-- Context, tracing và security metadata có được truyền qua ranh giới thư viện không?
-- Kiểm thử đã xác nhận giá trị, terminal signal, demand, thứ tự và cancellation chưa?
+- Have you determined whether the source is 0..1, exactly 1, 0..N with backpressure, or 0..N without backpressure?
+- Should empty be preserved or converted into a default value/error?
+- Are `zip`, `combineLatest`, and `merge` used according to their exact semantics?
+- Are concurrency and ordering of `flatMap`, `concatMap`, or eager variants preserved?
+- Do fallbacks handle only permitted errors and avoid confusing them with empty or cancellation?
+- Have scheduler, prefetch, and queue settings been re-evaluated in the target library?
+- Are resources released on complete, error, and cancel?
+- Are Context, tracing, and security metadata propagated across library boundaries?
+- Do tests verify values, terminal signals, demand, ordering, and cancellation?
 
-Khi chuyển giữa Reactor và RxJava, hãy giữ hợp đồng nguồn, tín hiệu và backpressure trước khi thay tên operator. `Mono` gần với `Maybe` trong trường hợp 0..1, `Flux` gần với `Flowable` khi cần demand, còn các phép kết hợp và xử lý lỗi cần được chọn theo semantics cụ thể. Kiểm thử cùng tình huống trên cả hai thư viện giúp bảo đảm pipeline mới giữ đúng hành vi, kể cả ở các trường hợp empty, lỗi, tải cao và cancellation.
+When migrating between Reactor and RxJava, preserve source contracts, signals, and backpressure before renaming operators. `Mono` is close to `Maybe` in the 0..1 case, `Flux` is close to `Flowable` when demand is needed, and composition and error-handling operators must be chosen by concrete semantics. Testing identical scenarios on both libraries ensures the migrated pipeline preserves behavior, including empty cases, errors, high load, and cancellation.

@@ -1,43 +1,43 @@
-# Quyền sở hữu payment intent (Payment intent ownership)
+# Payment intent ownership
 
-Trong chương **Payment Rules**, quyền sở hữu payment intent là ràng buộc xác định một ý định thanh toán được tạo cho nghĩa vụ nào, thuộc tenant nào, nhận tiền vào tài khoản nào và những chủ thể nào được phép thao tác với nó. Nếu ràng buộc này không được bảo vệ, một người dùng có thể gắn giao dịch của người khác vào đơn của mình, dùng khoản thanh toán giá trị thấp để mở khóa đơn giá trị cao hoặc phát lại cùng kết quả thanh toán cho nhiều đơn.
+In the **Payment Rules** chapter, payment intent ownership is the constraint that defines which obligation a payment intent is created for, which tenant it belongs to, which account receives the funds, and which principals are allowed to operate on it. If this constraint is not protected, a user can attach someone else's transaction to their own order, use a low-value payment to unlock a high-value order, or replay the same payment result across multiple orders.
 
-Bài học sử dụng một hệ thống bán hàng giả định. Thuật ngữ **payment intent** ở đây chỉ đối tượng biểu diễn ý định và vòng đời thanh toán; không giả định API hay trạng thái của một nhà cung cấp cụ thể. Khi hiện thực, cần ánh xạ mô hình vào đúng hợp đồng tích hợp. Trọng tâm là business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử lạm dụng logic trong ứng dụng.
+This lesson uses a hypothetical sales system. Here, the term **payment intent** refers to the object representing a payment's intent and lifecycle; it does not assume any specific provider's API or statuses. When implementing, the model must be mapped to the actual integration contract. The focus is on business invariants, state machines, object-level authorization, transactions, idempotency, and testing for business logic abuse.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt người mua, người trả tiền, chủ đơn, tenant và tài khoản nhận tiền.
-- Thiết kế binding giữa order, nghĩa vụ thanh toán, payment attempt và đối tượng ở provider.
-- Kiểm tra quyền ở các thao tác tạo, đọc, lấy thông tin phía client, xác nhận, capture, hủy và hoàn tiền.
-- Ngăn tái sử dụng payment intent hoặc kết quả thanh toán ngoài phạm vi đã được chấp nhận.
-- Xử lý retry, webhook, timeout và thanh toán đến muộn mà không ghi nhận tiền hoặc fulfillment trùng.
-- Xây dựng kiểm thử chứng minh rằng khoản tiền đúng được ghi cho đúng nghĩa vụ của đúng đơn.
+- Distinguish between the buyer, payer, order owner, tenant, and receiving merchant account.
+- Design bindings between orders, payment obligations, payment attempts, and provider objects.
+- Enforce authorization on create, read, client-side data retrieval, confirm, capture, cancel, and refund operations.
+- Prevent reuse of a payment intent or payment result outside its accepted scope.
+- Handle retries, webhooks, timeouts, and late-arriving payments without double-recording funds or duplicate fulfillment.
+- Build tests that prove the right amount is recorded for the right obligation of the right order.
 
-## 2. Một payment intent có nhiều quan hệ sở hữu
+## 2. A payment intent has multiple ownership relationships
 
-### 2.1. Không có một trường customerId giải quyết mọi quyền
+### 2.1. No single customerId field solves all authorization
 
-Xét các chủ thể và đối tượng sau:
+Consider the following principals and objects:
 
-| Thành phần | Câu hỏi nó giải quyết | Ví dụ trong hệ thống giả định |
+| Component | Question it answers | Example in the hypothetical system |
 |---|---|---|
-| Actor | Ai đang gọi ứng dụng? | Khách hàng đã đăng nhập, người được mời trả tiền, nhân viên |
-| Tenant | Dữ liệu thuộc phạm vi tổ chức nào? | Cửa hàng hoặc tổ chức đang phục vụ request |
-| Order owner | Ai có quyền với đơn? | Khách tạo đơn hoặc tổ chức mua hàng |
-| Payer | Ai được phép cung cấp hoặc sử dụng phương tiện thanh toán? | Chủ phương tiện hoặc người có quyền sử dụng hợp lệ |
-| Payment obligation | Khoản phải thu cụ thể nào đang được thanh toán? | Thanh toán cho phiên bản giá đã chốt của một đơn |
-| Merchant account | Khoản tiền phải được nhận ở đâu? | Tài khoản provider do backend chọn theo tenant và cấu hình kinh doanh |
-| Provider object | Đối tượng bên ngoài nào thực hiện ý định này? | Payment intent, authorization hoặc giao dịch tương ứng |
+| Actor | Who is calling the application? | Logged-in customer, invited payer, staff member |
+| Tenant | Which organization's scope does the data belong to? | Store or organization serving the request |
+| Order owner | Who has rights over the order? | Customer who created the order or purchasing organization |
+| Payer | Who is allowed to provide or use the payment instrument? | Instrument owner or an authorized user |
+| Payment obligation | Which specific receivable is being paid? | Payment for the finalized pricing version of an order |
+| Merchant account | Where must the funds be received? | Provider account chosen by the backend per tenant and business configuration |
+| Provider object | Which external object executes this intent? | Corresponding payment intent, authorization, or transaction |
 
-Trong một đơn cá nhân thông thường, chủ đơn và người trả tiền có thể là cùng người. Hệ thống có gửi quà, mua hộ hoặc tài khoản doanh nghiệp có thể cho phép họ khác nhau. Chính sách phải định nghĩa rõ sự khác biệt đó, thay vì luôn so sánh một `customerId` hoặc luôn bỏ qua kiểm tra payer.
+In a typical individual order, the order owner and the payer may be the same person. Systems supporting gifting, paying on behalf of someone else, or corporate accounts may allow them to differ. Policy must explicitly define that distinction, rather than always comparing a single `customerId` or always skipping payer checks.
 
-Một ID khách hàng ở provider cũng không tự trở thành danh tính trong ứng dụng. Cần ánh xạ do server quản lý, trong đúng phạm vi provider và tài khoản nhận tiền.
+A provider customer ID also does not automatically become an application identity. A server-managed mapping is required within the proper provider and merchant account scope.
 
-### 2.2. Binding cần được tạo và giữ ở server
+### 2.2. Bindings must be created and held on the server
 
-Một cấu trúc khái niệm có thể là:
+A conceptual structure might look like:
 
 ```text
 Tenant
@@ -47,7 +47,7 @@ Tenant
               -> ProviderPaymentIntent
 ```
 
-Ví dụ:
+Example:
 
 ```text
 tenantId                  tenant_1
@@ -63,19 +63,19 @@ merchantAccountId         merchant_12
 providerIntentId          intent_ext_910
 ```
 
-Binding này do backend tạo từ dữ liệu đáng tin cậy. Client có thể gửi ý định “thanh toán đơn này”, nhưng không tự quyết rằng `intent_ext_910` thuộc `ord_3001`.
+This binding is created by the backend from trusted data. The client can express the intent to "pay for this order," but cannot unilaterally decide that `intent_ext_910` belongs to `ord_3001`.
 
-### 2.3. Quyền sở hữu không phải quyền sửa mọi trường
+### 2.3. Ownership is not permission to modify every field
 
-Khách hàng có quyền thanh toán đơn của mình không đồng nghĩa với quyền sửa số tiền, currency, tài khoản nhận tiền, version giá hoặc trạng thái `PAID`.
+A customer having permission to pay for their order does not mean they have permission to modify the amount, currency, receiving account, pricing version, or `PAID` status.
 
-Tương tự, nhân viên có quyền xem payment attempt không tự có quyền capture, hoàn tiền hoặc chuyển payment sang đơn khác. Mỗi hành động cần quyền tương ứng và điều kiện nghiệp vụ riêng.
+Similarly, a staff member having permission to view a payment attempt does not automatically have permission to capture, refund, or move a payment to another order. Each action requires its own permission and business conditions.
 
-## 3. Những chuỗi lạm dụng cần chặn
+## 3. Abuse chains to block
 
-### 3.1. Gắn intent của người khác vào đơn của mình
+### 3.1. Attaching someone else's intent to your own order
 
-API không an toàn có thể nhận:
+An insecure API might accept:
 
 ```http
 POST /orders/ord_attacker/mark-paid
@@ -86,51 +86,51 @@ Content-Type: application/json
 }
 ```
 
-Sau đó backend chỉ hỏi provider xem intent có thành công hay chưa. Nếu thấy thành công thì đánh dấu đơn hiện tại đã trả tiền.
+Then the backend merely asks the provider whether the intent succeeded. If it succeeded, it marks the current order as paid.
 
-Việc hỏi provider không sửa được lỗi nếu ứng dụng chưa kiểm tra intent đó vốn được tạo cho nghĩa vụ nào. Một giao dịch thật, có tiền thật, vẫn có thể bị gán sai đối tượng.
+Querying the provider does not fix the flaw if the application never checked which obligation that intent was originally created for. A real transaction with real money can still be assigned to the wrong target object.
 
-### 3.2. Dùng payment nhỏ cho đơn lớn
+### 3.2. Using a small payment for a large order
 
-Kẻ lạm dụng trả `48.000 VND` cho đơn A rồi gửi ID giao dịch vào đơn B trị giá `480.000 VND`. Nếu backend chỉ kiểm tra `status = succeeded`, đơn B có thể được mở khóa dù chưa nhận đủ tiền.
+An abuser pays `48.000 VND` for order A and then submits that transaction ID to order B worth `480.000 VND`. If the backend only checks `status = succeeded`, order B may be unlocked even though sufficient funds were never received.
 
-Ngay cả khi hai đơn có cùng giá, vẫn phải kiểm tra binding. Bằng nhau về số tiền không có nghĩa cùng một nghĩa vụ thanh toán.
+Even when two orders have the same price, the binding must still be verified. Matching amounts do not mean the same payment obligation.
 
-### 3.3. Phát lại một thành công cho nhiều đơn
+### 3.3. Replaying one success across multiple orders
 
-Nếu mọi đơn đều được phép nhận cùng một provider transaction, kẻ lạm dụng có thể lặp lại ID đã thanh toán. Dedup theo HTTP request hoặc webhook event không đủ: những request khác nhau vẫn có thể nói về cùng khoản tiền.
+If every order is allowed to accept the same provider transaction, an abuser can repeat a paid ID. Deduplicating by HTTP request or webhook event is not enough: different requests can still refer to the same funds.
 
-### 3.4. Thanh toán đúng số tiền nhưng sai tài khoản nhận
+### 3.4. Paying the right amount to the wrong receiving account
 
-Trong hệ thống nhiều tenant hoặc nhiều merchant account, một intent thành công tại tài khoản A không chứng minh tài khoản B đã thu tiền. Trộn môi trường thử nghiệm với môi trường thật cũng có thể tạo kết quả “thành công” không có ý nghĩa cho đơn đang xử lý.
+In a multi-tenant or multi-merchant-account system, a succeeded intent in account A does not prove account B collected the funds. Mixing test and live environments can also produce a "succeeded" result that is meaningless for the order being processed.
 
-Vì vậy, điều kiện không chỉ là `amount` và `currency`. Phải có provider, môi trường, merchant account, binding và ngữ nghĩa trạng thái tương ứng.
+Therefore, the conditions are not just `amount` and `currency`. They must include the provider, environment, merchant account, binding, and corresponding state semantics.
 
-### 3.5. Giữ intent cũ sau khi đơn thay đổi
+### 3.5. Keeping an old intent after the order changes
 
-Khách nhận được dữ liệu phía client để thanh toán phiên bản giá 6, rồi đổi giỏ hàng, số lượng hoặc phí giao. Nếu phiên bản giá 7 vẫn chấp nhận khoản thanh toán của phiên bản 6 như đủ tiền, hệ thống đã làm mất liên hệ giữa giá được duyệt và tiền thực thu.
+A customer receives client-side data to pay for pricing version 6, then changes the cart, quantities, or shipping fee. If pricing version 7 still accepts the payment from version 6 as payment in full, the system has broken the link between the approved price and the funds actually collected.
 
-Không thể giải quyết bằng cách chỉ ẩn nút thanh toán cũ. Một client đã giữ thông tin có thể tiếp tục gửi yêu cầu trực tiếp trong giới hạn mà provider cho phép.
+This cannot be solved merely by hiding the old payment button. A client that already holds the data can continue submitting requests directly within whatever limits the provider allows.
 
-## 4. Viết business invariants trước khi thiết kế API
+## 4. Write business invariants before designing the API
 
-| Invariant | Điều cần bảo vệ |
+| Invariant | What it protects |
 |---|---|
-| Mọi hành động payment đều ở đúng tenant và đối tượng được phép | Không truy cập hoặc thay đổi bằng việc đoán ID |
-| Một provider intent chỉ gắn với phạm vi nghĩa vụ đã định nghĩa | Không chuyển một intent đã sử dụng sang đơn khác |
-| Số tiền, currency và tài khoản nhận do server xác định | Không tin dữ liệu tài chính do client khai |
-| Kết quả thanh toán được ghi cho đúng pricing snapshot hoặc quy trình điều chỉnh | Không trả giá cũ để nhận hàng theo giá mới |
-| Một giao dịch capture thực tế chỉ được ghi nhận một lần | Không cộng tiền nhiều lần từ event hoặc request lặp |
-| Chỉ bằng chứng thu tiền phù hợp mới đáp ứng nghĩa vụ | Không dùng redirect, client flag hoặc authorization như capture |
-| Các attempt đang có thể thu tiền được điều phối theo cùng ngân sách | Không mở attempt mới tùy tiện khi attempt cũ chưa rõ kết quả |
-| Fulfillment chỉ được mở khóa theo quy tắc thanh toán đã chốt | Không phát hàng hai lần hoặc phát khi chưa đủ điều kiện |
-| Quyết định có thể truy vết và đối soát | Có mapping, ledger, audit và định danh tác động |
+| Every payment action targets the right tenant and authorized object | No access or modification by guessing IDs |
+| A provider intent binds only to its defined obligation scope | No transferring a used intent to another order |
+| Amount, currency, and receiving account are determined by the server | No trusting client-declared financial data |
+| Payment results are recorded against the right pricing snapshot or adjustment workflow | No paying an old price to receive goods at a new price |
+| An actual capture transaction is recorded at most once | No double-crediting funds from repeated events or requests |
+| Only appropriate collection evidence satisfies the obligation | No treating redirects, client flags, or authorizations as captures |
+| Attempts that may still collect funds are coordinated against the same budget | No arbitrarily opening a new attempt while an old attempt's outcome is unclear |
+| Fulfillment is unlocked only according to finalized payment rules | No double shipping or shipping before conditions are met |
+| Decisions are traceable and reconcilable | Mapping, ledger, audit, and effect identifiers exist |
 
-Các invariant phải đúng trên endpoint công khai, endpoint quản trị, worker, webhook và công cụ vận hành. Một luồng an toàn không bù được một endpoint khác cho sửa trực tiếp `order.paid = true`.
+Invariants must hold across public endpoints, admin endpoints, workers, webhooks, and operational tools. One secure flow does not compensate for another endpoint allowing direct edits to `order.paid = true`.
 
-### 4.1. Ràng buộc dữ liệu bổ sung cho authorization
+### 4.1. Data constraints complementing authorization
 
-Một số ràng buộc điển hình:
+Typical constraints include:
 
 ```text
 UNIQUE(provider, environment, merchantAccountId, providerIntentId)
@@ -140,15 +140,15 @@ UNIQUE(provider, environment, merchantAccountId, providerCaptureId)
 UNIQUE(tenantId, actorId, operation, idempotencyKey)
 ```
 
-Khóa định danh bên ngoài cần được thiết kế theo hợp đồng thực tế; nếu ID chỉ duy nhất trong một phạm vi, phải lưu đủ phạm vi đó. Một hệ thống có nhiều loại đối tượng dùng chung bảng có thể cần thêm loại đối tượng vào khóa.
+External identifier keys must be designed according to the actual contract; if an ID is only unique within a given scope, that full scope must be stored. A system storing multiple object types in a shared table may need to include the object type in the key.
 
-Ràng buộc duy nhất của intent ngăn nhiều binding cho cùng đối tượng bên ngoài. Ràng buộc capture ngăn ghi một khoản thu hai lần. Ràng buộc idempotency giải quyết request lặp. Ba việc này không thay thế nhau.
+The intent uniqueness constraint prevents multiple bindings to the same external object. The capture constraint prevents recording a single collection twice. The idempotency constraint handles repeated requests. These three do not replace one another.
 
-## 5. Authorization theo từng hành động
+## 5. Per-action authorization
 
-### 5.1. Kiểm tra quyền với đối tượng nội bộ trước
+### 5.1. Check permissions on internal objects first
 
-Request nên bắt đầu bằng định danh nghiệp vụ của ứng dụng:
+Requests should start with the application's business identifier:
 
 ```http
 POST /orders/ord_3001/payment-attempts
@@ -162,45 +162,45 @@ Content-Type: application/json
 }
 ```
 
-Backend thực hiện:
+The backend performs:
 
 ```text
 authenticate(actor)
-load order trong actor.tenantId
+load order within actor.tenantId
 authorize(actor, PAY_ORDER, order)
-evaluate payment policy và trạng thái order
-derive nghĩa vụ, amount, currency, merchant account
+evaluate payment policy and order state
+derive obligation, amount, currency, merchant account
 ```
 
-Không dùng `customerId` hoặc `tenantId` trong request để thay actor hiện tại. Truy vấn đã giới hạn tenant vẫn cần kiểm tra quyền đối với order trong tenant đó.
+Do not use `customerId` or `tenantId` from the request to replace the current actor. Even tenant-scoped queries still require checking permission on the specific order within that tenant.
 
-### 5.2. Ma trận quyền minh họa
+### 5.2. Illustrative authorization matrix
 
-| Hành động | Chủ thể có thể được cho phép | Điều kiện bổ sung |
+| Action | Potentially authorized principal | Additional conditions |
 |---|---|---|
-| Tạo attempt | Chủ đơn hoặc người được cấp quyền trả tiền | Đơn và nghĩa vụ còn cho phép thanh toán |
-| Xem trạng thái attempt | Người có quyền xem payment của đơn | Không phát tán dữ liệu nhạy cảm hoặc thông tin payer ngoài nhu cầu |
-| Lấy thông tin xác nhận phía client | Payer được cấp quyền cho attempt hiện hành | Đúng scope, chưa bị thu hồi, đúng trạng thái |
-| Xác nhận thanh toán | Payer hoặc luồng server được ủy quyền | Không đổi binding, amount hay merchant |
-| Capture | Tiến trình server hoặc nhân viên có quyền riêng | Đúng authorization, số tiền và policy fulfillment |
-| Hủy intent | Chủ thể được phép theo chính sách | Kiểm tra trạng thái và kết quả provider thực tế |
-| Hoàn tiền | Dịch vụ hoặc nhân viên được phân quyền | Ledger hoàn tiền và ngân sách hợp lệ |
+| Create attempt | Order owner or user granted permission to pay | Order and obligation still permit payment |
+| View attempt status | Principal authorized to view the order's payments | Do not expose sensitive data or payer details beyond need |
+| Retrieve client-side confirmation data | Payer authorized for the current attempt | Valid scope, not revoked, valid state |
+| Confirm payment | Payer or delegated server flow | No change to binding, amount, or merchant |
+| Capture | Server process or staff with dedicated permission | Valid authorization, amount, and fulfillment policy |
+| Cancel intent | Principal allowed by policy | Verify actual provider state and outcome |
+| Refund | Authorized service or staff member | Valid refund ledger and budget |
 
-Một endpoint nhận `paymentAttemptId` vẫn phải đi từ attempt tới obligation/order và kiểm tra quyền hiện tại. Không chỉ kiểm tra rằng attempt tồn tại.
+An endpoint accepting `paymentAttemptId` must still traverse from the attempt to the obligation/order and verify current permissions. Do not merely check that the attempt exists.
 
-### 5.3. Phương tiện thanh toán cũng có quyền riêng
+### 5.3. Payment instruments also have their own permissions
 
-Nếu dùng phương tiện đã lưu, một `paymentMethodRef` chỉ là định danh. Server phải chứng minh actor có quyền sử dụng phương tiện đó trong đúng phạm vi vault, provider customer và merchant account mà tích hợp yêu cầu.
+If using a saved instrument, a `paymentMethodRef` is only an identifier. The server must prove the actor is allowed to use that instrument within the exact vault, provider customer, and merchant account scope required by the integration.
 
-Quyền thanh toán order không tự cho phép dùng mọi phương tiện của khách hàng khác. Ngược lại, quyền sử dụng một phương tiện không tự cho phép sửa hoặc xem mọi order.
+Permission to pay an order does not automatically grant permission to use any other customer's payment instrument. Conversely, permission to use an instrument does not automatically grant permission to edit or view any order.
 
-Không lưu hoặc đưa dữ liệu thẻ đầy đủ vào ví dụ request, log hoặc audit để thay thế mapping an toàn.
+Do not store or include full card data in request examples, logs, or audits as a substitute for secure mapping.
 
-## 6. Guest checkout và thanh toán được ủy quyền
+## 6. Guest checkout and delegated payments
 
-### 6.1. Cho phép người khác trả tiền bằng quyền rõ ràng
+### 6.1. Allow someone else to pay via an explicit grant
 
-Nếu sản phẩm cho người khác trả hộ, hãy mô hình hóa một quyền hẹp như `PayOrderGrant`:
+If the product allows another person to pay on someone's behalf, model a narrow grant such as `PayOrderGrant`:
 
 ```text
 grantId
@@ -212,135 +212,135 @@ expiresAt
 revokedAt
 ```
 
-Quyền này có thể cho xem thông tin tối thiểu để đồng ý thanh toán, nhưng không mặc nhiên cho xem địa chỉ đầy đủ, lịch sử mua hàng hoặc đổi người nhận.
+This grant can allow viewing minimal details needed to approve payment, without implicitly granting access to full addresses, purchase history, or changing the recipient.
 
-Khi nghĩa vụ hoặc điều kiện quan trọng thay đổi, grant cần được kiểm tra lại hoặc thay thế theo policy. Không dùng một đường link cũ như giấy phép thanh toán mọi phiên bản tương lai của đơn.
+When the obligation or material terms change, the grant must be re-evaluated or replaced according to policy. Do not treat an old link as a blanket license to pay every future version of the order.
 
-### 6.2. Guest token là một dạng quyền có phạm vi
+### 6.2. A guest token is a scoped capability
 
-Với khách chưa đăng nhập, có thể dùng token khó đoán, được quản lý an toàn, có thời hạn và scope cụ thể. Backend ánh xạ token vào đúng tenant, order và hành động, thay vì tin `guestCustomerId` client tự khai.
+For unauthenticated guests, an unpredictable, securely managed token with an explicit expiration and scope can be used. The backend maps the token to the exact tenant, order, and allowed actions, instead of trusting a client-supplied `guestCustomerId`.
 
-Token bị lộ có thể làm lộ quyền mà nó mang. Không đặt nó vào log hoặc chia sẻ cùng URL có thể bị thu thập ngoài nhu cầu. Việc thu hồi và luân chuyển phải theo mô hình phiên của ứng dụng.
+A leaked token exposes the permissions it carries. Do not put it in logs or share it in URLs that may be collected unnecessarily. Revocation and rotation must follow the application's session model.
 
-Không tự gán một order cho tài khoản vừa đăng nhập chỉ vì email người dùng nhập trùng email trên order. Việc liên kết cần cơ chế chứng minh quyền phù hợp.
+Do not automatically attach an order to a newly signed-in account just because the user's email matches the email on the order. Linking requires an appropriate proof-of-ownership mechanism.
 
-### 6.3. Thông tin phía client không phải quyền sở hữu đơn
+### 6.3. Client-side credentials are not order ownership
 
-Một số tích hợp cung cấp token hoặc secret để client thực hiện một tập thao tác với provider intent. Hãy coi đó là dữ liệu nhạy cảm có khả năng cấp quyền trong phạm vi tích hợp.
+Some integrations issue a token or secret for the client to perform a set of operations on a provider intent. Treat it as sensitive data carrying capability within the integration's scope.
 
-Biết secret không làm người gọi trở thành chủ order trong ứng dụng. Ngược lại, biết `providerIntentId` cũng không có nghĩa được lấy secret. Endpoint cấp dữ liệu phía client cần kiểm tra quyền với attempt, trạng thái hiện hành và binding trước mỗi lần trả dữ liệu.
+Knowing the secret does not make the caller the order owner in the application. Conversely, knowing `providerIntentId` does not mean one is entitled to fetch the secret. The endpoint issuing client-side data must check permissions on the attempt, current state, and binding before every response.
 
-Không nhúng secret vào event nội bộ hoặc audit. Chỉ trả nó tới đúng luồng client được phép khi tích hợp cần và không trả lại toàn bộ đối tượng provider như một shortcut.
+Do not embed secrets in internal events or audits. Return them only to the authorized client flow when required by the integration, and do not return the entire provider object as a shortcut.
 
-## 7. Tính amount và currency từ dữ liệu server
+## 7. Compute amount and currency from server data
 
-Một pricing snapshot giả định:
+A hypothetical pricing snapshot:
 
 ```text
-Tổng tiền hàng:            500.000 VND
-Giảm giá đã chấp nhận:      50.000 VND
-Phí giao đã chấp nhận:      30.000 VND
-Nghĩa vụ thanh toán:       480.000 VND
+Item subtotal:             500.000 VND
+Accepted discount:          50.000 VND
+Accepted shipping fee:      30.000 VND
+Payment obligation:        480.000 VND
 ```
 
-Backend tạo intent cho `480000 VND` theo biểu diễn tiền đã được tích hợp quy định. Client không gửi `amount = 1`, `currency` khác hoặc `merchantAccountId` khác để ảnh hưởng số tiền thực tế.
+The backend creates the intent for `480000 VND` in the monetary representation specified by the integration. The client cannot send `amount = 1`, a different `currency`, or a different `merchantAccountId` to affect the actual charge amount.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng số nguyên theo đơn vị tiền được quy định hoặc kiểu thập phân phù hợp; không dùng số thực nhị phân để tính tiền.
-- Xác định currency và quy tắc làm tròn trong pricing snapshot.
-- Không giả định mọi currency có cùng số chữ số thập phân hoặc cùng biểu diễn ở mọi API.
-- Không lấy tổng từ giao diện hoặc giá catalog hiện tại thay cho giá đã chốt của order.
-- Ràng buộc phương thức thanh toán, ưu đãi và phí phụ thuộc phương thức vào đúng phiên bản.
-- Từ chối giá trị không hợp lệ, vượt giới hạn hoặc biểu diễn gây tràn trước khi gửi provider.
+- Use integers in the specified currency unit or an appropriate decimal type; never use binary floating-point numbers for money calculations.
+- Define currency and rounding rules in the pricing snapshot.
+- Do not assume all currencies have the same number of decimal places or the same representation across all APIs.
+- Do not take totals from the UI or current catalog prices instead of the order's finalized price.
+- Bind payment method, promotions, and method-dependent fees to the exact pricing version.
+- Reject invalid values, out-of-bounds values, or overflowing representations before sending to the provider.
 
-Với đơn có giá trị bằng không theo chính sách, dùng quy trình hoàn tất nghĩa vụ không thu tiền được định nghĩa riêng. Không tạo một “payment thành công” giả để trộn với capture có tiền thật.
+For zero-value orders under policy, use a dedicated workflow for fulfilling a no-charge obligation. Do not fabricate a fake "succeeded payment" mixed with real-money captures.
 
-### 7.1. Khi đơn thay đổi, không đổi chủ hoặc đổi nghĩa vụ âm thầm
+### 7.1. When an order changes, do not silently change owner or obligation
 
-Ví dụ đơn chuyển từ `480000 VND` sang `580000 VND`. Có thể chọn một trong các thiết kế đã định nghĩa rõ:
+For example, the order changes from `480000 VND` to `580000 VND`. Choose one of the explicitly defined designs:
 
-- Chưa có tác động tài chính: vô hiệu luồng cũ, xác nhận provider không còn khả năng thu theo intent cũ rồi tạo intent mới cho nghĩa vụ mới.
-- Đã có khoản thu: giữ ledger và binding cũ; tạo nghĩa vụ điều chỉnh riêng cho phần chênh lệch hoặc xử lý hoàn theo chính sách.
-- Đang có tác động chưa rõ kết quả: tạm giữ thay đổi hoặc attempt mới để đối soát trước.
+- No financial impact yet: invalidate the old flow, confirm the provider can no longer collect on the old intent, and create a new intent for the new obligation.
+- Funds already collected: keep the old ledger and binding; create a separate adjustment obligation for the difference or process a refund per policy.
+- Pending impact with unknown outcome: hold the modification or new attempt to reconcile first.
 
-Không sửa `orderId`, merchant hoặc pricing version của một intent đã sử dụng để làm như nó vốn được tạo cho dữ liệu mới. Lịch sử tiền cần giữ nguyên nghĩa gốc.
+Do not mutate `orderId`, merchant, or pricing version on an already used intent to make it look as if it had been created for the new data. Financial history must preserve its original meaning.
 
-Nếu provider cho phép cập nhật một số trường ở một số trạng thái, quyền kỹ thuật đó vẫn phải được bao bởi policy của ứng dụng. Không suy ra mọi trạng thái đều được cập nhật an toàn.
+Even if the provider allows updating certain fields in certain states, that technical capability must still be wrapped by application policy. Do not infer that every state can be updated safely.
 
-## 8. Tách nghĩa vụ, attempt và trạng thái thu tiền
+## 8. Separate obligation, attempt, and collection state
 
-### 8.1. Một order có thể có nhiều attempt nhưng không phải nhiều lần thu tùy ý
+### 8.1. An order can have multiple attempts, but not arbitrary multiple collections
 
-Khách có thể thử lại sau từ chối, đổi phương thức hoặc quay lại phiên thanh toán. Vì vậy, thường cần quan hệ một nghĩa vụ có nhiều attempt theo thời gian.
+Customers may retry after a decline, switch payment methods, or return to a payment session. Therefore, a one-obligation-to-many-attempts relationship over time is typically needed.
 
-Tuy nhiên, attempt cũ còn đang có thể thu tiền phải được tính vào điều phối. Chọn “attempt hiện hành” trong database không tự làm secret cũ hết hiệu lực ở provider.
+However, old attempts that may still collect funds must be accounted for in coordination. Selecting a "current attempt" in the database does not automatically invalidate old secrets at the provider.
 
-Một chính sách an toàn cho ví dụ là không mở attempt thay thế khi attempt trước đang xử lý hoặc chưa rõ kết quả, trừ khi có giao thức phối hợp chứng minh được giới hạn thu tiền. Trước khi cho thay thế, cần xác nhận trạng thái cũ không còn có thể tạo khoản thu theo hợp đồng provider.
+For example, a safe policy is not to open a replacement attempt while a prior attempt is processing or has an unknown outcome, unless a coordination protocol exists that proves collection bounds. Before allowing replacement, confirm the old state can no longer produce a charge under the provider contract.
 
-### 8.2. State machine minh họa
+### 8.2. Illustrative state machine
 
 ```mermaid
 stateDiagram-v2
     [*] --> INTENT_CREATING
-    INTENT_CREATING --> READY: Đã lưu binding provider đáng tin cậy
-    READY --> PROCESSING: Bắt đầu xác nhận
-    PROCESSING --> AUTHORIZED: Được ủy quyền, chưa capture
-    AUTHORIZED --> CAPTURE_PENDING: Chấp nhận ý định capture
-    CAPTURE_PENDING --> CAPTURED: Xác nhận capture thực tế
-    PROCESSING --> CAPTURED: Luồng thu tiền trực tiếp được hỗ trợ
-    READY --> CANCEL_PENDING: Yêu cầu hủy
-    CANCEL_PENDING --> CANCELED: Provider xác nhận kết quả phù hợp
-    INTENT_CREATING --> RECONCILIATION_REQUIRED: Chưa rõ kết quả tạo
-    PROCESSING --> RECONCILIATION_REQUIRED: Chưa rõ kết quả thanh toán
-    CAPTURE_PENDING --> RECONCILIATION_REQUIRED: Chưa rõ kết quả capture
+    INTENT_CREATING --> READY: Trusted provider binding saved
+    READY --> PROCESSING: Confirmation started
+    PROCESSING --> AUTHORIZED: Authorized, not yet captured
+    AUTHORIZED --> CAPTURE_PENDING: Capture intent accepted
+    CAPTURE_PENDING --> CAPTURED: Actual capture confirmed
+    PROCESSING --> CAPTURED: Supported direct-collection flow
+    READY --> CANCEL_PENDING: Cancellation requested
+    CANCEL_PENDING --> CANCELED: Provider confirmed appropriate outcome
+    INTENT_CREATING --> RECONCILIATION_REQUIRED: Creation outcome unknown
+    PROCESSING --> RECONCILIATION_REQUIRED: Payment outcome unknown
+    CAPTURE_PENDING --> RECONCILIATION_REQUIRED: Capture outcome unknown
 ```
 
-Sơ đồ chỉ thể hiện một số luồng chính. `RECONCILIATION_REQUIRED` cần được giải quyết bằng bằng chứng để đi tới trạng thái thực tế tương ứng; không phải thất bại chắc chắn và không phải giấy phép tạo giao dịch mới.
+This diagram shows only a subset of primary flows. `RECONCILIATION_REQUIRED` must be resolved using evidence to reach the corresponding actual state; it is neither a guaranteed failure nor a license to create a new transaction.
 
-Các tên trạng thái là nội bộ. Tích hợp thực tế có thể có luồng xác thực bổ sung, chuyển hướng hoặc thời gian xử lý dài. Mọi ánh xạ phải giữ được các khác biệt sau:
+State names are internal. Real integrations may have additional authentication steps, redirects, or long processing times. Any mapping must preserve the following distinctions:
 
-- **Đã tạo intent** chưa phải đã có tiền.
-- **Client xác nhận thành công** chưa tự trở thành bằng chứng server được phép ghi tiền.
-- **AUTHORIZED** thường biểu diễn một trạng thái khác với **CAPTURED**; chỉ dùng nó theo ngữ nghĩa mà tích hợp đã quy định.
-- **CAPTURED** là bằng chứng khoản thu phù hợp, không phải bảo đảm không bao giờ có hoàn tiền hoặc tranh chấp sau này.
+- **Intent created** does not mean funds have been collected.
+- **Client-side confirmation succeeded** does not by itself become server evidence to record funds.
+- **AUTHORIZED** usually represents a different state from **CAPTURED**; use it strictly according to the semantics defined by the integration.
+- **CAPTURED** is evidence of an appropriate collection, not a guarantee that refunds or disputes will never occur later.
 
-Nếu sản phẩm cho phép fulfillment dựa trên authorization hoặc một phương thức trả sau, điều kiện mở khóa đó phải là chính sách riêng. Không gắn nhãn “đã thu tiền” cho một điều kiện kinh doanh khác.
+If a product allows fulfillment based on authorization or a pay-later method, that unlock condition must be an explicit separate policy. Do not label a different business condition as "funds collected."
 
-### 8.3. Ngân sách và khoản thu thực tế
+### 8.3. Budget and actual collection
 
-Với một nghĩa vụ trong ví dụ thanh toán đầy đủ, đặt:
+For an obligation in the full-payment example, let:
 
 ```text
-D = số tiền phải thu của nghĩa vụ
-P = số tiền capture đã được phân bổ hợp lệ cho nghĩa vụ
-R = ngân sách đang giữ cho các thao tác có thể tiếp tục thu, kể cả UNKNOWN
+D = amount due for the obligation
+P = captured amount validly allocated to the obligation
+R = budget currently reserved for operations that may still collect, including UNKNOWN
 
 P + R <= D
 ```
 
-Đây là invariant khi **chấp nhận ý định thu tiền** trong ledger của ứng dụng. Các luồng cùng thu cho nghĩa vụ phải dùng chung ngân sách và giao thức cập nhật nguyên tử.
+This is an invariant when **accepting a collection intent** in the application's ledger. All flows collecting for the obligation must share the same budget and atomic update protocol.
 
-Không được che giấu sự thật bên ngoài để làm công thức luôn đẹp. Nếu vì sự cố tích hợp hoặc đường thực thi ngoài kiểm soát mà provider đã thu vượt, vẫn ghi nhận toàn bộ giao dịch thực tế, phân loại khoản dư và đưa vào đối soát hoặc quy trình hoàn phù hợp. Không bỏ giao dịch thứ hai chỉ vì order đã là `PAID`.
+Never conceal external reality to make the formula look clean. If due to an integration incident or out-of-band execution the provider over-collected, still record every actual transaction, classify the excess, and route it to reconciliation or an appropriate refund workflow. Do not drop the second transaction just because the order is already `PAID`.
 
-## 9. Transaction và idempotency khi tạo attempt
+## 9. Transactions and idempotency when creating attempts
 
-### 9.1. Ghi ý định bền vững trước cuộc gọi provider
+### 9.1. Persist the intent durably before calling the provider
 
-Một luồng tạo intent có thể gồm:
+An intent creation flow might consist of:
 
-1. Xác thực, giới hạn schema và kiểm tra quyền với order.
-2. Trong transaction, khóa nghĩa vụ, kiểm tra version và eligibility.
-3. Claim idempotency key, tạo local attempt và một thao tác tạo provider intent có định danh ổn định.
-4. Ghi outbox cùng audit, rồi commit.
-5. Worker gọi provider sau commit, dùng amount, currency và merchant từ local attempt.
-6. Lưu binding provider đã xác minh vào attempt, rồi cho client lấy dữ liệu cần thiết qua endpoint có quyền.
+1. Authenticate, validate schema limits, and check authorization on the order.
+2. Inside a transaction, lock the obligation, and check version and eligibility.
+3. Claim the idempotency key, create the local attempt, and record a provider-intent creation operation with a stable identifier.
+4. Write the outbox and audit records, then commit.
+5. Worker calls the provider after commit using the amount, currency, and merchant from the local attempt.
+6. Save the verified provider binding on the attempt, then allow the client to retrieve necessary data via an authorized endpoint.
 
-Không giữ transaction database trong suốt cuộc gọi mạng dài. Rollback database không thu hồi được một intent mà provider đã tạo.
+Do not hold a database transaction open across a long network call. A database rollback cannot revoke an intent the provider has already created.
 
-### 9.2. Scope của idempotency
+### 9.2. Idempotency scope
 
-Ví dụ:
+Example:
 
 ```text
 scope = (tenantId, actorId, CREATE_PAYMENT_ATTEMPT, idempotencyKey)
@@ -349,35 +349,35 @@ fingerprint = hash(
   orderId,
   expectedOrderVersion,
   paymentMethodType,
-  các trường được phép khác làm thay đổi ý nghĩa request
+  other allowed fields that change request meaning
 )
 ```
 
-Không đưa access token hoặc thông tin thẻ vào fingerprint. Mọi chuẩn hóa payload cần có quy tắc nhất quán.
+Do not include access tokens or card details in the fingerprint. Payload normalization must follow consistent rules.
 
-| Tình huống | Hành vi |
+| Scenario | Behavior |
 |---|---|
-| Cùng key, cùng fingerprint | Kiểm tra quyền hiện tại rồi trả kết quả cũ hoặc trạng thái đang xử lý |
-| Cùng key, khác order/phương thức/version | Trả xung đột, không tái diễn giải ý định |
-| Request đồng thời cùng key | Unique constraint và transaction giữ một kết quả |
-| Key khác nhưng đã có attempt chưa kết thúc | Áp dụng quy tắc attempt hiện hành, không tự mở thêm khả năng thu |
-| Mất phản hồi sau commit | Trả lại local attempt đã tạo |
+| Same key, same fingerprint | Check current permissions, then return the prior result or in-progress status |
+| Same key, different order/method/version | Return conflict; do not reinterpret the intent |
+| Concurrent requests with same key | Unique constraint and transaction preserve one outcome |
+| Different key while an unfinished attempt exists | Apply active-attempt rules; do not automatically open extra collection capacity |
+| Lost response after commit | Return the already-created local attempt |
 
-Không chỉ lưu key trong bộ nhớ của một instance. Các binding và quyết định chống trùng phải tồn tại qua restart.
+Do not store keys only in the memory of a single instance. Bindings and deduplication decisions must survive restarts.
 
-### 9.3. Idempotency bên provider là lớp riêng
+### 9.3. Provider-side idempotency is a separate layer
 
-Thao tác tạo intent hoặc capture cần một định danh nghiệp vụ ổn định, chẳng hạn `providerCreateOperationId` hoặc `captureOperationId`. Retry cùng thao tác giữ nguyên định danh và payload.
+Creating an intent or capturing requires a stable business identifier, such as `providerCreateOperationId` or `captureOperationId`. Retries of the same operation keep the same identifier and payload.
 
-Nếu provider hỗ trợ idempotency, dùng lại key theo hợp đồng tích hợp. Nếu timeout sau khi provider có thể đã thực hiện, không sinh key mới rồi gửi lại như một ý định khác.
+If the provider supports idempotency, reuse the key according to the integration contract. If a timeout occurs after the provider may have executed the request, do not generate a new key and resend it as a different intent.
 
-Nếu không có khả năng chống trùng hoặc tra cứu đủ tin cậy, cần giữ trạng thái chờ và quy trình đối soát. Việc HTTP request lần trước thất bại không chứng minh tác động tài chính chưa xảy ra.
+If reliable deduplication or lookup is unavailable, maintain a pending state and a reconciliation workflow. The fact that the previous HTTP request failed does not prove financial impact did not occur.
 
-Khi key HTTP hết thời gian lưu, ràng buộc nghiệp vụ và ledger vẫn phải ngăn sử dụng lại tiền hoặc capture cùng nghĩa vụ ngoài giới hạn.
+When HTTP idempotency keys expire, business constraints and the ledger must still prevent reusing funds or capturing the same obligation beyond its limit.
 
-## 10. Mã giả tạo payment attempt
+## 10. Pseudocode for creating a payment attempt
 
-Đoạn mã sau diễn tả thứ tự xử lý, không phải mã Java có thể biên dịch trực tiếp. Nó giả định giá đã được chốt ở server và các writer liên quan cùng tham gia giao thức khóa/version của order và nghĩa vụ.
+The following code illustrates the processing order, not directly compilable Java. It assumes pricing is finalized on the server and all related writers participate in the order and obligation locking/versioning protocol.
 
 ```java
 CreateAttemptReply createPaymentAttempt(
@@ -431,64 +431,64 @@ CreateAttemptReply createPaymentAttempt(
 }
 ```
 
-Các điểm cần chú ý:
+Key points to note:
 
-- Amount và merchant route không lấy từ body request.
-- Nhánh trả attempt đang xử lý không thay đổi phương thức hoặc payload của attempt đó. Nếu request mới yêu cầu phương thức khác, phản hồi phải thể hiện đang bị chặn hoặc xung đột theo hợp đồng, không giả vờ đã thực hiện thay đổi.
-- Quyền được kiểm tra trước khi replay. Deadline hoặc trạng thái nghiệp vụ của một ý định mới không được áp đặt lại để biến replay đã commit thành một khoản thu mới.
-- `claimWithUniqueConstraint` cần xử lý tranh chấp đúng với database. Nếu transaction đã lỗi và buộc rollback, phải đọc kết quả trong transaction mới.
-- Attempt, ngân sách, idempotency, audit và outbox cùng commit hoặc rollback.
-- Không trả secret trong phản hồi đã lưu cho idempotency nếu không cần. Endpoint cấp thông tin phía client có authorization hiện tại riêng.
-- Nếu số tiền còn phải thu bằng không, luồng phải nhận diện nghĩa vụ đã được đáp ứng hoặc đơn không cần thu; không tạo attempt dương giả.
+- Amount and merchant route are not taken from the request body.
+- The branch returning an in-progress attempt does not alter that attempt's payment method or payload. If the new request asks for a different method, the response must indicate it is blocked or conflicted per contract, rather than pretending a change occurred.
+- Permissions are checked before replay. Deadlines or business states for a new intent must not be re-applied to turn a committed replay into a new charge.
+- `claimWithUniqueConstraint` must handle database contention properly. If a transaction fails and forces a rollback, the result must be read in a new transaction.
+- Attempt, budget, idempotency, audit, and outbox commit or roll back together.
+- Do not store secrets in cached idempotency responses unless necessary. The endpoint issuing client-side credentials has its own current authorization checks.
+- If the remaining amount due is zero, the flow must recognize the obligation as already satisfied or not requiring collection; do not create a fake positive attempt.
 
-Worker sau đó cần kiểm tra object provider vừa nhận thực sự ở đúng tài khoản, môi trường, amount và currency trước khi lưu binding. Nếu provider tạo xong nhưng local chưa lưu vì tiến trình chết, việc khôi phục phải dùng định danh thao tác ổn định hoặc tra cứu đáng tin cậy, không tạo object mới vô điều kiện.
+The worker must then verify that the received provider object is actually in the right account, environment, amount, and currency before saving the binding. If the provider finished creating it but local storage failed because the process crashed, recovery must use the stable operation identifier or a trusted lookup, rather than unconditionally creating a new object.
 
-## 11. Chỉ bằng chứng server đáng tin cậy mới ghi nhận thanh toán
+## 11. Only trusted server evidence records a payment
 
-### 11.1. Redirect và thông báo client không phải bằng chứng thu tiền
+### 11.1. Redirects and client notifications are not collection evidence
 
-Không triển khai:
+Do not implement:
 
 ```java
-// Ví dụ lỗi: người dùng có thể tự gọi URL này.
+// Buggy example: the user can call this URL directly.
 if (request.queryParam("payment_status").equals("success")) {
     orders.markPaid(request.queryParam("orderId"));
 }
 ```
 
-Trang quay về sau thanh toán có thể phục vụ hiển thị hoặc yêu cầu server kiểm tra trạng thái. Nó không được tự đặt trạng thái tài chính từ query string.
+The post-payment return page can serve display purposes or ask the server to check status. It must never set financial status from the query string.
 
-Tương tự, `paymentSucceeded: true` từ JavaScript không chứng minh server đã nhận tiền. Kết quả phía client cần được đối chiếu bằng webhook đã xác thực hoặc bằng truy vấn server-to-server theo hợp đồng tích hợp.
+Similarly, `paymentSucceeded: true` from JavaScript does not prove the server received funds. Client-side results must be reconciled via verified webhooks or server-to-server queries per the integration contract.
 
-### 11.2. Webhook có chữ ký vẫn cần kiểm tra binding
+### 11.2. Signed webhooks still require binding verification
 
-Chữ ký hợp lệ giúp xác nhận thông điệp theo cơ chế của provider. Nó không tự chứng minh mọi order mà payload nhắc tới đều được phép nhận tiền đó.
+A valid signature helps verify the message per the provider's mechanism. It does not automatically prove every order mentioned in the payload is authorized to receive those funds.
 
-Luồng xử lý cần kiểm tra:
+The processing flow must check:
 
-1. Xác thực webhook bằng cơ chế tích hợp, với đúng khóa và phạm vi môi trường/tài khoản.
-2. Giữ đúng dữ liệu cần cho bước xác thực, chẳng hạn raw body nếu cơ chế chữ ký yêu cầu; không tự thay bằng JSON đã serialize lại.
-3. Tra mapping nội bộ bằng định danh provider có đầy đủ phạm vi.
-4. Đối chiếu amount, currency, merchant và quan hệ với obligation.
-5. Phân biệt authorization, capture, hoàn tiền và các sự kiện không tạo khoản thu.
-6. Ghi giao dịch thực tế bằng định danh tài chính duy nhất.
-7. Đánh giá lại nghĩa vụ và trạng thái đơn bằng transition hợp lệ.
+1. Verify the webhook using the integration mechanism, with the right key and environment/account scope.
+2. Preserve the exact data needed for verification, such as the raw body if the signature scheme requires it; do not substitute re-serialized JSON.
+3. Look up the internal mapping using the fully scoped provider identifier.
+4. Cross-check amount, currency, merchant, and relationship to the obligation.
+5. Distinguish authorization, capture, refund, and non-collection events.
+6. Record the actual transaction using a unique financial identifier.
+7. Re-evaluate the obligation and order status via valid transitions.
 
-Không tìm thấy binding thì ghi nhận sự kiện chưa ánh xạ để đối soát. Không tự tạo binding dựa trên `metadata.orderId` hoặc `customerId` có trong payload.
+If no binding is found, record the unmapped event for reconciliation. Do not auto-create a binding based on `metadata.orderId` or `customerId` present in the payload.
 
-### 11.3. Metadata chỉ là dữ liệu hỗ trợ liên kết
+### 11.3. Metadata is only supporting correlation data
 
-Backend có thể ghi `localAttemptId` vào metadata để tìm kiếm hoặc khôi phục sau sự cố. Giá trị đó không phải quyền sở hữu độc lập.
+The backend may record `localAttemptId` in metadata for lookup or post-incident recovery. That value is not independent ownership.
 
-Ngay cả khi metadata ban đầu do server tạo, cần đối chiếu với định danh thao tác đã lưu, tài khoản provider, amount, currency và những thuộc tính bất biến khác. Không cho một webhook tùy ý chọn tenant hoặc order chỉ bằng metadata.
+Even when metadata was originally created by the server, it must be verified against the stored operation identifier, provider account, amount, currency, and other immutable attributes. Do not let a webhook arbitrarily select a tenant or order based solely on metadata.
 
-Với object chưa ánh xạ do sự cố giữa provider success và local commit, chỉ một luồng khôi phục có kiểm tra đầy đủ mới được gắn nó vào local attempt.
+For unmapped objects caused by a crash between provider success and local commit, only a fully verified recovery flow may attach them to a local attempt.
 
-## 12. Inbox, ledger và transaction xử lý kết quả
+## 12. Inbox, ledger, and transactions for processing results
 
-### 12.1. Dedup event và dedup khoản thu là hai việc
+### 12.1. Event deduplication and collection deduplication are two different things
 
-Một provider có thể gửi lại cùng event. Một giao dịch capture cũng có thể được mô tả bởi nhiều event khác nhau. Vì vậy:
+A provider may redeliver the same event. A single capture transaction may also be described by multiple distinct events. Therefore:
 
 ```text
 Inbox dedup:
@@ -498,27 +498,27 @@ Financial dedup:
   (provider, environment, merchantAccountId, providerCaptureId)
 ```
 
-`providerCaptureId` ở đây đại diện định danh khoản thu thực tế theo tích hợp. Nếu provider không cung cấp trường tên đó, cần xác định tham chiếu tài chính ổn định tương đương; không suy ra chỉ từ event ID hoặc `orderId`.
+Here, `providerCaptureId` represents the actual collection identifier under the integration. If the provider does not supply a field with that name, identify an equivalent stable financial reference; do not derive it solely from the event ID or `orderId`.
 
-Nếu một intent hỗ trợ nhiều capture, unique theo intent ID cho toàn bộ ledger có thể làm mất các khoản thu hợp lệ tiếp theo. Ngược lại, nếu mỗi event được coi như một khoản thu mới, hệ thống có thể cộng trùng.
+If an intent supports multiple captures, a unique constraint on intent ID across the entire ledger could drop subsequent valid collections. Conversely, if every event is treated as a new collection, the system may double-credit funds.
 
-### 12.2. Không đánh dấu processed trước khi ghi tiền
+### 12.2. Do not mark processed before recording funds
 
-Một luồng inbox bền vững có thể:
+A durable inbox flow might:
 
-1. Sau xác thực, lưu event ở trạng thái `RECEIVED` với unique constraint.
-2. Worker chuẩn bị bằng chứng cần thiết; nếu phải gọi provider thì thực hiện ngoài transaction dài.
-3. Trong transaction xử lý, khóa inbox record, attempt và obligation theo thứ tự nhất quán.
-4. Xác minh lại binding và bằng chứng còn phù hợp.
-5. Ghi ledger, chuyển ngân sách từ đang giữ sang đã thu tương ứng và cập nhật trạng thái.
-6. Nếu nghĩa vụ được đáp ứng theo policy, ghi chuyển trạng thái order và outbox fulfillment duy nhất theo phạm vi nghiệp vụ.
-7. Ghi audit và đánh dấu event đã xử lý trong cùng transaction.
+1. After verification, save the event in state `RECEIVED` with a unique constraint.
+2. Worker prepares necessary evidence; if calling the provider is needed, do so outside long transactions.
+3. Inside the processing transaction, lock the inbox record, attempt, and obligation in a consistent order.
+4. Re-verify the binding and confirm the evidence still matches.
+5. Write to the ledger, move budget from reserved to collected accordingly, and update state.
+6. If the obligation is satisfied under policy, record the order state transition and a single fulfillment outbox entry scoped by business rules.
+7. Write the audit record and mark the event processed in the same transaction.
 
-Nếu tiến trình chết trước commit, worker có thể xử lý lại. Nếu chết sau commit nhưng trước phản hồi, dedup và ledger bảo vệ khi event được gửi lại.
+If the process crashes before commit, the worker can reprocess. If it crashes after commit but before acknowledging, deduplication and the ledger protect against redelivery.
 
-Một lỗi nguy hiểm là ghi `processed = true`, commit, rồi mới cập nhật ledger. Tiến trình chết giữa hai bước khiến event không được xử lý lại nhưng tiền chưa được ghi.
+A dangerous bug is setting `processed = true`, committing, and only then updating the ledger. Crashing between the two steps leaves the event skipped while funds remain unrecorded.
 
-### 12.3. Mã giả áp dụng capture
+### 12.3. Pseudocode for applying a capture
 
 ```java
 void applyVerifiedCapture(VerifiedProviderEvidence evidence) {
@@ -550,153 +550,153 @@ void applyVerifiedCapture(VerifiedProviderEvidence evidence) {
 }
 ```
 
-Mã giả không thay thế luồng xử lý object chưa ánh xạ, khoản tiền sai số hoặc khoản thu đến khi đơn đã hủy. Những trường hợp đó cần được ghi nhận và điều tra bằng trạng thái riêng; không ép chúng qua `requireMatches` rồi mất dấu giao dịch thực tế.
+This pseudocode does not replace flows for unmapped objects, mismatched amounts, or collections arriving after order cancellation. Those cases must be recorded and investigated via dedicated states; do not force them through `requireMatches` and lose track of actual transactions.
 
-`recordCaptureIfAbsent` phải nguyên tử bằng cơ chế database, không phải `SELECT` kiểm tra rồi `INSERT` ngoài bảo vệ. Khi unique conflict làm transaction lỗi, phải tuân theo giao thức rollback/retry của database.
+`recordCaptureIfAbsent` must be atomic at the database level, not a `SELECT` check followed by an unprotected `INSERT`. When a unique conflict fails the transaction, follow the database's rollback/retry protocol.
 
-Outbox fulfillment và trạng thái đáp ứng nghĩa vụ cần có ràng buộc theo nghiệp vụ. Dedup một inbox event không đủ nếu hai event khác nhau cùng khiến code phát lệnh giao.
+Fulfillment outbox entries and obligation satisfaction state need business-scoped constraints. Deduplicating a single inbox event is not enough if two different events both cause code to emit a shipping command.
 
-## 13. Callback đến muộn, sai thứ tự và đơn đã thay đổi
+## 13. Late, out-of-order callbacks and modified orders
 
-### 13.1. Không dùng quy tắc sự kiện đến sau luôn thắng
+### 13.1. Do not use a last-event-wins rule
 
-Một event cũ báo đang xử lý có thể tới sau event xác nhận capture. Không được ghi lùi attempt từ `CAPTURED` về `PROCESSING` chỉ vì event cũ được nhận sau.
+An old event reporting processing may arrive after a capture confirmation event. Never regress an attempt from `CAPTURED` back to `PROCESSING` just because the older event arrived later.
 
-Các giao dịch bất biến, như capture đã xác nhận, được giữ trong ledger. Hoàn tiền hoặc tranh chấp là sự kiện nghiệp vụ khác, không xóa lịch sử khoản thu.
+Immutable transactions, such as confirmed captures, are preserved in the ledger. Refunds or disputes are separate business events, not deletions of collection history.
 
-Nếu payload mâu thuẫn hoặc chưa đủ ngữ nghĩa, tra cứu và đối soát theo tích hợp. Không tự suy ra thứ tự tài chính từ thời điểm HTTP request tới ứng dụng.
+If payloads conflict or lack sufficient semantics, query and reconcile per the integration. Do not infer financial ordering from the arrival time of HTTP requests at the application.
 
-### 13.2. Thanh toán tới sau khi đơn hủy
+### 13.2. Payment arriving after order cancellation
 
-Đơn đã hủy không có nghĩa provider không thể báo capture đến muộn từ một thao tác đã gửi trước đó. Khi khoản thu là thật:
+A canceled order does not mean the provider cannot report a late capture from an operation sent earlier. When the collection is real:
 
-- Ghi nhận khoản tiền vào đúng attempt và ledger.
-- Không tự mở lại đơn hoặc phát hàng chỉ vì nhận tiền.
-- Tạo nghĩa vụ hoàn hoặc chuyển xử lý theo policy phù hợp, với định danh chống trùng.
-- Đối soát trạng thái provider và luồng hủy đang thực hiện.
+- Record the funds against the right attempt and ledger.
+- Do not automatically reopen the order or ship goods merely because funds arrived.
+- Create a refund obligation or route for handling per policy, with deduplication identifiers.
+- Reconcile provider state with the ongoing cancellation flow.
 
-Không bỏ qua mọi callback cho order đã đóng; cách đó có thể làm tiền thực thu không được phản ánh.
+Do not ignore all callbacks for closed orders; doing so can prevent actually collected funds from being reflected.
 
-### 13.3. Attempt cũ vẫn có thể có kết quả thực tế
+### 13.3. Old attempts can still produce real outcomes
 
-Một attempt không còn là lựa chọn hiện hành vẫn phải được theo dõi. Nếu có khoản thu bất ngờ, ghi nhận vào binding gốc và phân loại đúng; không chuyển khoản thu sang attempt mới hoặc order khác cho tiện.
+An attempt that is no longer the active choice must still be tracked. If an unexpected collection arrives, record it against the original binding and classify it properly; do not move the collection to a new attempt or another order for convenience.
 
-Việc cho mở attempt mới khi cũ còn có thể thu phải là quyết định có giao thức kiểm soát rõ ràng. Chỉ tăng một `attemptVersion` local không làm request cũ ở provider biến mất.
+Allowing a new attempt while an old one can still collect must be governed by an explicit control protocol. Merely incrementing a local `attemptVersion` does not make an old provider request disappear.
 
-## 14. Capture và fulfillment cũng cần quyền và hàng rào riêng
+## 14. Capture and fulfillment also need separate permissions and guardrails
 
-Authorization thành công không có nghĩa mọi tiến trình đều được capture bất kỳ số tiền nào. Lệnh capture cần:
+A successful authorization does not mean any process may capture any amount. A capture command requires:
 
-- Đúng local attempt và provider binding.
-- Đúng trạng thái authorization và điều kiện tích hợp.
-- Số tiền trong phần được phép, có tính đến capture đang thực hiện và đã hoàn tất.
-- Quyền nghiệp vụ của caller hoặc service identity.
-- Điều kiện order chưa bị hủy hoặc tạm giữ theo policy liên quan.
-- Định danh thao tác ổn định để retry và đối soát.
+- The right local attempt and provider binding.
+- Valid authorization state and integration conditions.
+- An amount within the allowed remaining portion, accounting for in-flight and completed captures.
+- Business authorization of the caller or service identity.
+- Order not canceled or held under relevant policy.
+- A stable operation identifier for retries and reconciliation.
 
-Capture và hủy đơn cần phối hợp trên cùng obligation hoặc aggregate liên quan. Nếu capture thắng trước hàng rào hủy, luồng hủy phải biết nghĩa vụ tiền phát sinh. Nếu hủy thắng, không được khởi tạo capture mới từ dữ liệu cũ.
+Capture and order cancellation must coordinate on the same obligation or relevant aggregate. If capture wins before the cancellation barrier, the cancellation flow must know a financial obligation has arisen. If cancellation wins, no new capture may be initiated from stale data.
 
-Sau khi ghi nhận tiền, fulfillment cũng cần kiểm tra trạng thái order và chính sách riêng. `payment_received` không phải mệnh lệnh bỏ qua mọi bước duyệt hàng, kho, đích giao hoặc điều kiện chống gian lận.
+After recording funds, fulfillment must also check order state and its own policies. `payment_received` is not a command to bypass item verification, inventory, shipping destination, or anti-fraud checks.
 
-Nếu cơ chế mở khóa fulfillment là bất đồng bộ, event phải chỉ tới đúng order/obligation và phiên bản cần thiết. Consumer cần chống trùng để nhiều event thanh toán không tạo nhiều lệnh giao cho cùng phạm vi.
+If the fulfillment unlock mechanism is asynchronous, the event must target the exact order/obligation and required version. The consumer must deduplicate so multiple payment events do not create multiple shipments for the same scope.
 
-## 15. Những đường tắt cần loại bỏ
+## 15. Shortcuts to eliminate
 
-| Đường tắt | Vì sao nguy hiểm | Thay thế |
+| Shortcut | Why it is dangerous | Alternative |
 |---|---|---|
-| Nhận `providerIntentId` rồi gắn vào order bất kỳ | Tạo điều kiện nhận vơ tiền của đối tượng khác | Tra binding do server tạo trước |
-| Chỉ so sánh amount | Hai đơn cùng tiền vẫn là hai nghĩa vụ | So sánh toàn bộ binding và quyền |
-| Đánh dấu paid từ redirect | Người dùng có thể tự gửi request | Bằng chứng server đã xác thực và đối chiếu |
-| Dùng `metadata.orderId` làm authority | Metadata không thay thế mapping và phạm vi provider | Mapping nội bộ bất biến, khôi phục có kiểm tra |
-| Cho client chọn merchant account | Có thể chuyển hướng nơi nhận tiền | Routing từ cấu hình server đáng tin cậy |
-| Tạo attempt mới sau mọi timeout | Attempt cũ có thể đã hoặc sẽ thu tiền | Giữ định danh, ngân sách và đối soát |
-| Đặt processed trước khi cập nhật tiền | Có thể mất kết quả giữa các commit | Inbox, ledger, trạng thái và outbox cùng transaction phù hợp |
-| Chỉ chống trùng theo event ID | Một capture có thể có nhiều event | Dedup theo giao dịch tài chính thực tế |
-| Sửa foreign key khi tiền gán nhầm | Làm mất lịch sử và có thể ghi nhận hai lần | Quy trình điều chỉnh có ledger, quyền và audit |
+| Accepting `providerIntentId` and attaching it to any order | Enables claiming another object's funds | Look up server-created binding first |
+| Comparing only the amount | Two orders with the same amount are still two obligations | Compare full binding and authorization |
+| Marking paid from a redirect | Users can send the request themselves | Verified and reconciled server evidence |
+| Using `metadata.orderId` as authority | Metadata does not replace mapping and provider scope | Immutable internal mapping, verified recovery |
+| Letting the client choose the merchant account | Can redirect where funds are received | Routing from trusted server configuration |
+| Creating a new attempt after every timeout | The old attempt may have collected or may still collect | Keep identifier, budget, and reconcile |
+| Marking processed before updating funds | Outcomes can be lost between commits | Inbox, ledger, state, and outbox in proper transactions |
+| Deduplicating only by event ID | One capture can produce multiple events | Deduplicate by actual financial transaction |
+| Editing foreign keys when funds are misassigned | Destroys history and risks double counting | Adjustment workflow with ledger, permissions, and audit |
 
-Nếu thực sự có nghiệp vụ phân bổ một khoản thanh toán cho nhiều nghĩa vụ, cần mô hình allocation riêng với tổng phân bổ không vượt khoản thu và quyền rõ ràng. Không mở rộng ngầm bằng cách bỏ unique binding của ví dụ một intent cho một phạm vi nghĩa vụ.
+If there is a genuine business need to allocate one payment across multiple obligations, build a dedicated allocation model ensuring total allocations never exceed collected funds and enforcing explicit permissions. Do not broaden things implicitly by dropping the unique binding in the one-intent-per-obligation-scope example.
 
-## 16. Kiểm thử tấn công logic
+## 16. Testing business logic attacks
 
-### 16.1. Ma trận tình huống
+### 16.1. Scenario matrix
 
-| Tình huống | Cách thử | Kết quả cần chứng minh |
+| Scenario | Test method | Outcome to prove |
 |---|---|---|
-| Attempt của người khác | Đổi `paymentAttemptId` khi xem hoặc lấy secret | Không đọc được thông tin hoặc thao tác ngoài quyền |
-| Order của người khác | Tạo attempt với `orderId` khác chủ | Không tạo đối tượng provider hoặc nghĩa vụ mới |
-| Chéo tenant | Ghép order, attempt hoặc obligation của tenant khác | Không truy cập và không tạo binding chéo |
-| Giả mạo danh tính | Gửi `customerId`, `tenantId`, `isAdmin` trong body | Không thay actor hoặc phạm vi authorization |
-| Phương tiện ngoài quyền | Dùng payment method đã lưu của người khác | Không sử dụng chỉ vì biết ID |
-| Nhận vơ intent | Gắn intent thành công của order A vào B | Không ghi paid cho B, kể cả khi cùng amount |
-| Thanh toán thiếu | Dùng giao dịch nhỏ cho nghĩa vụ lớn | Không coi nghĩa vụ đã được đáp ứng |
-| Currency sai | Cùng số nhưng khác currency | Không cộng như cùng tiền tệ |
-| Sai merchant | Intent thành công ở tài khoản nhận khác | Không ghi nhận là khoản thu của nghĩa vụ hiện tại |
-| Trộn môi trường | Dùng object thử nghiệm cho đơn thật | Không mở khóa đơn môi trường thật |
-| Sửa giá | Gửi amount, currency hoặc fee tự chọn | Provider được gọi bằng giá trị server đã chốt |
-| Phiên bản giá cũ | Đổi giỏ hoặc phí sau khi tạo intent | Khoản thu cũ không tự đáp ứng nghĩa vụ mới |
-| Redirect giả | Tự gọi URL `success` | Không cập nhật trạng thái tài chính từ query |
-| Metadata giả hoặc sai | Event chứa orderId khác mapping | Không gắn tiền theo metadata tùy ý |
-| Webhook chưa xác thực | Gửi payload có status thành công | Không tạo ledger hoặc fulfillment |
-| Event lặp | Gửi lại cùng event nhiều lần | Một kết quả xử lý nghiệp vụ |
-| Event khác, cùng capture | Hai event ID mô tả cùng khoản thu | Ledger chỉ có một khoản capture tương ứng |
-| Capture từng phần | Nhiều capture hợp lệ của cùng intent | Không bỏ capture sau; không đánh dấu đủ tiền quá sớm |
-| Cùng key, khác request | Đổi order hoặc phương thức | Xung đột idempotency, không tạo ý định khác |
-| Khác key, cùng nghĩa vụ | Tạo đồng thời nhiều attempt | Không mở nhiều khả năng thu ngoài policy/ngân sách |
-| Provider timeout | Provider đã làm nhưng local chưa biết | Giữ attempt chưa rõ, không tạo tác động mới bằng key mới |
-| Tiến trình chết | Dừng sau provider success, trước lưu binding | Khôi phục đúng object thay vì tạo mới vô điều kiện |
-| Callback sai thứ tự | Processing tới sau captured | Không ghi lùi trạng thái hoặc xóa khoản thu |
-| Capture sau hủy | Gửi bằng chứng thu tiền đến muộn | Ghi nhận tiền, không tự phát hàng; xử lý nghĩa vụ tiếp theo |
-| Thu hồi quyền | Retry key cũ sau khi mất quyền order | Không phát lại dữ liệu ngoài quyền hiện tại |
-| Grant hết hạn | Dùng link trả hộ đã hết hiệu lực | Không lấy secret hoặc thực hiện hành động mới |
-| Phát event fulfillment lặp | Nhiều thông báo cùng đáp ứng nghĩa vụ | Không phát hàng nhiều lần |
+| Someone else's attempt | Change `paymentAttemptId` when viewing or fetching secret | Cannot read details or act outside authorization |
+| Someone else's order | Create attempt with another owner's `orderId` | Does not create provider object or new obligation |
+| Cross-tenant | Mix order, attempt, or obligation from another tenant | No access and no cross-tenant binding created |
+| Identity spoofing | Send `customerId`, `tenantId`, `isAdmin` in body | Does not alter actor or authorization scope |
+| Unauthorized instrument | Use another user's saved payment method | Cannot use merely by knowing the ID |
+| Intent hijacking | Attach succeeded intent from order A to order B | Does not mark B paid, even with identical amount |
+| Underpayment | Use a small transaction for a large obligation | Obligation is not considered satisfied |
+| Wrong currency | Same number but different currency | Not added as the same currency |
+| Wrong merchant | Intent succeeded on a different receiving account | Not recorded as collection for current obligation |
+| Environment mixing | Use a test object for a live order | Does not unlock a live-environment order |
+| Price tampering | Send chosen amount, currency, or fee | Provider is called with server-finalized values |
+| Stale pricing version | Change cart or fee after creating intent | Old collection does not automatically satisfy new obligation |
+| Fake redirect | Call the `success` URL directly | Does not update financial state from query params |
+| Fake or wrong metadata | Event contains an orderId different from mapping | Does not assign funds by arbitrary metadata |
+| Unverified webhook | Send payload with status succeeded | Does not create ledger entry or fulfillment |
+| Repeated event | Resend the same event multiple times | One business processing outcome |
+| Different events, same capture | Two event IDs describing the same collection | Ledger has only one corresponding capture entry |
+| Partial captures | Multiple valid captures for the same intent | Does not drop later captures; does not mark paid too early |
+| Same key, different request | Change order or method | Idempotency conflict; does not create another intent |
+| Different key, same obligation | Concurrently create multiple attempts | Does not open excess collection capacity beyond policy/budget |
+| Provider timeout | Provider acted, local outcome unknown | Keeps attempt unknown; does not create new effect with new key |
+| Process crash | Crash after provider success, before saving binding | Recovers the right object instead of unconditionally creating a new one |
+| Out-of-order callback | Processing arrives after captured | Does not regress state or erase collection |
+| Capture after cancellation | Late collection evidence arrives | Records funds, does not auto-ship; handles follow-up obligation |
+| Revoked permission | Retry old key after losing order access | Does not replay data beyond current permissions |
+| Expired grant | Use an expired pay-on-behalf link | Cannot retrieve secret or perform new actions |
+| Duplicate fulfillment event | Multiple notifications satisfy the obligation | Does not ship multiple times |
 
-### 16.2. Kiểm thử concurrency có lịch chạy được kiểm soát
+### 16.2. Concurrency testing with controlled schedules
 
-Không chỉ dùng `sleep` để hy vọng tạo race. Dùng barrier/latch và provider giả lập với các điểm dừng rõ ràng.
+Do not rely solely on `sleep` hoping to trigger a race. Use barriers/latches and a mock provider with deterministic pause points.
 
-Ví dụ hai request tạo attempt:
+Example with two attempt-creation requests:
 
 ```text
-1. Request A khóa nghĩa vụ, chuẩn bị tạo attempt.
-2. Request B tới cùng điểm và phải chờ theo giao thức.
-3. A ghi attempt + ngân sách + outbox rồi commit.
-4. B đọc lại thấy attempt chưa kết thúc.
-5. B trả attempt hiện có hoặc xung đột theo hợp đồng, không tạo intent mới.
+1. Request A locks the obligation, prepares to create an attempt.
+2. Request B reaches the same point and must wait per protocol.
+3. A writes attempt + budget + outbox and commits.
+4. B re-reads and sees an unfinished attempt.
+5. B returns the existing attempt or conflicts per contract, without creating a new intent.
 ```
 
-Ví dụ worker xử lý event và retry:
+Example with workers processing events and retries:
 
 ```text
-1. Provider xác nhận capture C1.
-2. Hai event E1 và E2 đều mô tả C1, được xử lý đồng thời.
-3. Các transaction tranh chấp trên binding/obligation và khóa unique của C1.
-4. Chỉ một lần ghi khoản capture C1 và thay đổi ngân sách tương ứng.
-5. Nghĩa vụ được đáp ứng tối đa một lần cho mục đích phát lệnh fulfillment.
+1. Provider confirms capture C1.
+2. Two events E1 and E2 both describe C1 and are processed concurrently.
+3. Transactions contend on binding/obligation and the unique key of C1.
+4. Only one write records capture C1 and adjusts the budget accordingly.
+5. The obligation is satisfied at most once for emitting fulfillment commands.
 ```
 
-Đảo thêm lịch hủy đơn với capture và lịch thay đổi giá với tạo intent. Mỗi lịch phải chỉ ra bên nào giữ khóa hoặc thắng cập nhật có điều kiện, và bên thua đọc lại trạng thái nào.
+Also interleave order cancellation against capture, and price modification against intent creation. Each schedule must show which side holds the lock or wins the conditional update, and what state the losing side reads afterward.
 
-### 16.3. Assertion dựa trên invariant
+### 16.3. Invariant-based assertions
 
-Ngoài HTTP status, cần kiểm tra:
+Beyond HTTP status codes, verify:
 
-- Quan hệ tenant/order/obligation/attempt/provider object không bị thay đổi sai.
-- Amount, currency, merchant và pricing snapshot được dùng thật khi gọi provider.
-- Tổng ngân sách đang giữ và khoản thu được phân bổ theo policy.
-- Số giao dịch tài chính thực tế, không chỉ số lần gọi SDK.
-- Ledger có đúng một bản ghi cho mỗi capture thực tế, kể cả khi có nhiều event.
-- Không có đơn khác được mở khóa từ cùng khoản thu.
-- Outbox fulfillment không tạo tác động giao trùng.
-- Sự kiện chưa ánh xạ và khoản tiền bất thường vẫn được lưu để đối soát.
-- Phản hồi, event và log không chứa secret hoặc dữ liệu payer ngoài quyền.
+- Tenant/order/obligation/attempt/provider object relationships have not been improperly altered.
+- Amount, currency, merchant, and pricing snapshot were actually used when calling the provider.
+- Total reserved budget and collected amounts are allocated per policy.
+- Actual financial transaction count, not just SDK call count.
+- Ledger has exactly one record per actual capture, even across multiple events.
+- No other order is unlocked by the same collection.
+- Fulfillment outbox does not emit duplicate shipping effects.
+- Unmapped events and anomalous funds are still stored for reconciliation.
+- Responses, events, and logs contain no secrets or unauthorized payer data.
 
-Một retry an toàn có thể gọi provider nhiều lần với cùng operation ID nhưng chỉ tạo một tác động. Đếm số HTTP call không đủ để kết luận có thu tiền trùng hay không.
+A safe retry may call the provider multiple times with the same operation ID while creating only one effect. Counting HTTP calls is insufficient to determine whether duplicate charging occurred.
 
-## 17. Audit và đối soát quyền sở hữu
+## 17. Audit and ownership reconciliation
 
-Audit nên giúp trả lời: ai khởi tạo, cho đơn nào, giá nào được chấp nhận, tiền về tài khoản nào, object provider nào thực hiện và bằng chứng nào làm thay đổi trạng thái.
+Audit logs should answer: who initiated, for which order, which price was accepted, which account received funds, which provider object executed it, and which evidence changed the state.
 
-Các trường hữu ích:
+Useful fields:
 
 ```text
 tenantId, orderId, paymentObligationId, paymentAttemptId
@@ -708,70 +708,70 @@ operationId, providerEventId, correlationId
 action, decision, reasonCode, decisionTime
 ```
 
-Không ghi access token, secret phía client, khóa provider hoặc dữ liệu thẻ đầy đủ. Quyền xem audit và quyền xem thông tin thanh toán nhạy cảm cần được phân định theo nhu cầu công việc.
+Do not log access tokens, client secrets, provider keys, or full card details. Permission to view audits and permission to view sensitive payment data must be separated on a need-to-know basis.
 
-Theo dõi:
+Monitor for:
 
-- Thử truy cập nhiều attempt không thuộc actor hoặc tenant.
-- Nhiều lần dùng key cũ với payload khác.
-- Intent hoặc event chưa ánh xạ tồn lâu.
-- Khoản capture sai amount/currency/merchant so với binding.
-- Nhiều attempt chưa rõ kết quả cho cùng nghĩa vụ.
-- Khoản thu sau hủy, khoản dư và chênh lệch giữa ledger với dữ liệu provider.
+- Repeated attempts to access attempts not belonging to the actor or tenant.
+- Repeated reuse of old keys with different payloads.
+- Long-lived unmapped intents or events.
+- Captures with amount/currency/merchant mismatched against their binding.
+- Multiple attempts with unknown outcomes for the same obligation.
+- Post-cancellation collections, over-collections, and discrepancies between the ledger and provider data.
 
-Quy trình vận hành cần lệnh có quyền và audit để khôi phục mapping hoặc xử lý sai lệch. Không cho nhân viên chỉ nhập một intent ID vào order rồi bấm “đã trả tiền” mà thiếu kiểm tra binding và giao dịch thực tế.
+Operational workflows require authorized commands and audits to repair mappings or handle discrepancies. Do not let staff simply type an intent ID into an order and click "paid" without verifying the binding and actual transaction.
 
-## 18. Bài tập vận dụng
+## 18. Practice exercises
 
-### Bài tập 1: Thiết kế binding
+### Exercise 1: Designing bindings
 
-Một ứng dụng có hai tenant, mỗi tenant dùng một merchant account và có cả môi trường thử nghiệm lẫn môi trường thật. Mỗi order có thể có nhiều lần thử thanh toán nhưng chỉ một nghĩa vụ toàn bộ đang mở.
+An application has two tenants; each tenant uses one merchant account and has both test and live environments. Each order can have multiple payment attempts, but only one open full-payment obligation.
 
-Hãy xác định:
+Identify:
 
-1. Những trường bất biến của local payment attempt.
-2. Khóa duy nhất cho intent, capture và idempotency request.
-3. Quyền cần kiểm tra trước khi trả thông tin phía client.
-4. Điều kiện cho phép tạo attempt thay thế.
+1. The immutable fields of a local payment attempt.
+2. The unique keys for intents, captures, and idempotency requests.
+3. The permissions to check before returning client-side credentials.
+4. The conditions allowing a replacement attempt to be created.
 
-Gợi ý: object thành công ở tài khoản khác hoặc môi trường khác không đáp ứng nghĩa vụ hiện tại.
+Hint: a succeeded object in another account or another environment does not satisfy the current obligation.
 
-### Bài tập 2: Chặn nhận vơ tiền
+### Exercise 2: Blocking payment hijacking
 
-Order A và B cùng giá `480.000 VND`. A đã được thanh toán; người sở hữu B biết ID intent của A và gửi vào API của B.
+Orders A and B both cost `480.000 VND`. A has been paid; B's owner learns A's intent ID and sends it to B's API.
 
-Hãy mô tả vì sao so sánh amount là chưa đủ, server phải tra mapping nào và unique constraint nào giúp ngăn tái sử dụng khoản thu. Nêu cách phản hồi mà không lộ thông tin payment của A.
+Explain why comparing amounts is not enough, which mapping the server must look up, and which unique constraint helps prevent reusing the collection. Describe how to respond without leaking details of A's payment.
 
-Gợi ý: payment là thật nhưng quyền phân bổ của người gọi là sai.
+Hint: the payment is real, but the caller's allocation permission is invalid.
 
-### Bài tập 3: Tiền đến sau hủy
+### Exercise 3: Funds arriving after cancellation
 
-Một capture đã được gửi tới provider. Khách yêu cầu hủy đơn; sau đó provider báo đã thu tiền nhưng worker nhận callback hai lần với hai event ID khác nhau.
+A capture has been sent to the provider. The customer requests order cancellation; afterward, the provider reports funds were collected, and the worker receives the callback twice with two different event IDs.
 
-Hãy mô tả:
+Describe:
 
-- Cách ghi nhận một khoản capture duy nhất.
-- Vì sao không tự mở lại đơn để phát hàng.
-- Cách tạo nghĩa vụ hoàn theo policy mà không tạo hai refund.
-- Dữ liệu cần có để đối soát khi local và provider tạm thời khác trạng thái.
+- How to record exactly one capture.
+- Why the order must not be reopened automatically for shipping.
+- How to create a refund obligation per policy without creating two refunds.
+- What data is needed to reconcile while local and provider states temporarily differ.
 
-Gợi ý: dedup event, dedup capture và dedup nghĩa vụ hoàn là ba phạm vi riêng.
+Hint: event dedup, capture dedup, and refund-obligation dedup are three separate scopes.
 
-## 19. Checklist triển khai
+## 19. Implementation checklist
 
-- [ ] Actor, tenant, order owner, payer và merchant account có quan hệ được mô hình hóa rõ.
-- [ ] Mọi thao tác với attempt kiểm tra quyền theo đối tượng và hành động hiện tại.
-- [ ] Guest/delegated payment có grant hoặc token giới hạn scope, thời hạn và cơ chế thu hồi.
-- [ ] Amount, currency, pricing snapshot và merchant route xuất phát từ server.
-- [ ] Binding tới provider object được lưu nội bộ, không được gắn lại tùy ý từ ID client gửi.
-- [ ] Provider, môi trường và phạm vi tài khoản được đưa vào định danh khi cần.
-- [ ] Authorization, capture và điều kiện mở khóa fulfillment được phân biệt.
-- [ ] Attempt cũ còn có thể thu hoặc chưa rõ kết quả được tính trong điều phối ngân sách.
-- [ ] Retry API và retry provider dùng đúng định danh ổn định ở từng lớp.
-- [ ] Webhook được xác thực, đối chiếu binding và dedup cả event lẫn giao dịch tài chính.
-- [ ] Ledger, chuyển trạng thái, audit và outbox có ranh giới transaction phù hợp.
-- [ ] Khoản thu đến muộn, sai lệch và chưa ánh xạ vẫn được lưu để đối soát.
-- [ ] Kiểm thử có nhận vơ intent, chéo tenant, sai merchant, giá cũ, race, timeout và event lặp.
-- [ ] Secret, token và dữ liệu nhạy cảm không bị phát tán qua response, event hoặc log.
+- [ ] Relationships among actor, tenant, order owner, payer, and merchant account are clearly modeled.
+- [ ] Every operation on an attempt checks object-level permissions and current allowed actions.
+- [ ] Guest/delegated payments use grants or tokens with scoped permissions, expiration, and revocation mechanisms.
+- [ ] Amount, currency, pricing snapshot, and merchant route originate from the server.
+- [ ] Bindings to provider objects are stored internally and never arbitrarily reassigned from client-supplied IDs.
+- [ ] Provider, environment, and account scope are included in identifiers where required.
+- [ ] Authorization, capture, and fulfillment unlock conditions are kept distinct.
+- [ ] Old attempts that can still collect or have unknown outcomes are accounted for in budget coordination.
+- [ ] API retries and provider retries use stable identifiers at each respective layer.
+- [ ] Webhooks are verified, matched against bindings, and deduplicated at both the event and financial-transaction levels.
+- [ ] Ledger, state transitions, audit, and outbox share appropriate transaction boundaries.
+- [ ] Late, mismatched, and unmapped collections are still stored for reconciliation.
+- [ ] Tests cover intent hijacking, cross-tenant, wrong merchant, stale pricing, race conditions, timeouts, and repeated events.
+- [ ] Secrets, tokens, and sensitive data are not leaked via responses, events, or logs.
 
-Payment intent ownership được bảo vệ khi mỗi ý định và khoản thu giữ nguyên mối liên hệ với đúng nghĩa vụ, đúng người được phép và đúng nơi nhận tiền. Mọi chuyển trạng thái phải dựa trên bằng chứng phù hợp với binding đó; một ID hợp lệ hoặc một trạng thái thành công riêng lẻ không đủ để cho phép ứng dụng ghi nhận thanh toán.
+Payment intent ownership is protected when every intent and collection maintains its tie to the right obligation, the right authorized principal, and the right receiving account. Every state transition must rely on evidence matching that binding; an isolated valid ID or success status is never enough for the application to record a payment.

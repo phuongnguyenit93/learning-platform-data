@@ -1,73 +1,73 @@
-﻿# Tránh mơ hồ cú pháp
+﻿# Avoiding Syntactic Ambiguity
 
-Khi thiết kế ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL), cú pháp cần giúp người viết diễn đạt ý định rõ ràng và giúp công cụ xác định được cấu trúc chương trình một cách nhất quán. **Mơ hồ cú pháp (syntactic ambiguity)** xảy ra khi một chuỗi đầu vào có thể được phân tích theo nhiều cấu trúc cú pháp khác nhau theo cùng một ngữ pháp. Nếu DSL không quy định cách hiểu duy nhất, người đọc, parser, công cụ định dạng và runtime có thể hiểu cùng một đoạn mã theo những cách khác nhau.
+When designing a Domain-Specific Language (DSL), syntax should let writers express intent clearly and allow tools to determine program structure consistently. **Syntactic ambiguity** occurs when a single input string can be parsed into multiple distinct syntactic structures under the same grammar. If the DSL fails to specify a unique interpretation, readers, parsers, formatters, and runtimes may interpret the same snippet differently.
 
-Tránh mơ hồ không chỉ là việc viết một parser không báo lỗi. Một DSL cần có quy tắc rõ về từ vựng, cấu trúc câu lệnh, độ ưu tiên và tính kết hợp của toán tử, phạm vi khối, từ khóa và các trường hợp đặc biệt. Khi những quy tắc đó được xác định tốt, chương trình dễ đọc, dễ phân tích, dễ sửa lỗi và có thể được xử lý nhất quán qua các công cụ.
+Avoiding ambiguity is more than writing a parser that does not throw errors. A DSL needs clear rules for lexicon, statement structure, operator precedence and associativity, block scope, keywords, and edge cases. When those rules are well-defined, programs are easy to read, parse, debug, and process consistently across tools.
 
-## 1. Mơ hồ cú pháp là gì?
+## 1. What Is Syntactic Ambiguity?
 
-Một ngữ pháp được xem là mơ hồ nếu tồn tại ít nhất một chuỗi hợp lệ có nhiều hơn một cây phân tích (parse tree) khác nhau. Nói cách khác, cùng một chuỗi token có thể được cấu trúc thành nhiều cách hiểu mà ngữ pháp không phân biệt được.
+A grammar is considered ambiguous if there exists at least one valid string that has more than one distinct parse tree. In other words, the same sequence of tokens can be structured into multiple interpretations that the grammar fails to distinguish.
 
-Ví dụ, xét biểu thức:
+For example, consider the expression:
 
 ```text
 2 + 3 * 4
 ```
 
-Nếu ngữ pháp không quy định độ ưu tiên, biểu thức có thể được nhóm theo hai cách:
+If the grammar does not specify precedence, the expression can be grouped in two ways:
 
 ```text
 (2 + 3) * 4
 2 + (3 * 4)
 ```
 
-Hai cách nhóm tạo kết quả khác nhau. Quy ước toán học thông thường cho phép phép nhân có độ ưu tiên cao hơn phép cộng, nên cách hiểu mong muốn là `2 + (3 * 4)`. DSL phải đưa quy tắc này vào ngữ pháp hoặc quy tắc phân tích một cách tường minh.
+The two groupings yield different results. Standard mathematical convention gives multiplication higher precedence than addition, so the intended interpretation is `2 + (3 * 4)`. The DSL must encode this rule explicitly in its grammar or parsing rules.
 
-Mơ hồ có thể xuất hiện ở nhiều cấp độ:
+Ambiguity can arise at multiple levels:
 
-- **Từ vựng:** một chuỗi ký tự có thể được chia thành các token khác nhau.
-- **Cú pháp:** một chuỗi token có thể tạo thành nhiều cây phân tích.
-- **Ngữ nghĩa:** cấu trúc cú pháp đã rõ nhưng ý nghĩa nghiệp vụ vẫn có thể không xác định hoặc phụ thuộc ngữ cảnh chưa được mô tả.
+- **Lexical:** a character string can be split into tokens in different ways.
+- **Syntactic:** a token sequence can produce multiple parse trees.
+- **Semantic:** syntactic structure is clear, yet business meaning remains underspecified or depends on undescribed context.
 
-Ba vấn đề này liên quan nhưng không giống nhau. Lexer xử lý ranh giới token; parser xử lý cấu trúc; phân tích ngữ nghĩa xử lý ý nghĩa và quy tắc miền.
+These three issues are related but distinct. The lexer handles token boundaries; the parser handles structure; semantic analysis handles meaning and domain rules.
 
-## 2. Phân biệt mơ hồ từ vựng, cú pháp và ngữ nghĩa
+## 2. Distinguishing Lexical, Syntactic, and Semantic Ambiguity
 
-### 2.1. Mơ hồ từ vựng
+### 2.1. Lexical Ambiguity
 
-Mơ hồ từ vựng xảy ra khi cách chia chuỗi ký tự thành token không rõ ràng. Ví dụ, DSL có toán tử `>` và `>=`. Khi lexer đọc `>=`, nó cần nhận ra đây là một token duy nhất thay vì hai token `>` và `=`.
+Lexical ambiguity occurs when splitting a character stream into tokens is unclear. For example, a DSL has operators `>` and `>=`. When the lexer reads `>=`, it must recognize it as one token rather than two tokens `>` and `=`.
 
-Một quy tắc phổ biến là *longest match* (chọn chuỗi khớp dài nhất): lexer ưu tiên token dài nhất hợp lệ tại vị trí hiện tại. Với các toán tử như `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, quy tắc này giúp kết quả token hóa nhất quán.
+A common rule is *longest match* (maximal munch): the lexer prioritizes the longest valid token at the current position. For operators such as `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, this rule keeps tokenization consistent.
 
-Tên định danh và từ khóa cũng có thể gây nhầm lẫn. Nếu `order` là từ khóa, DSL cần quyết định liệu người dùng có thể đặt tên biến hoặc trường là `order` hay không. Một số ngôn ngữ dành riêng từ khóa hoàn toàn; một số dùng từ khóa ngữ cảnh, chỉ có ý nghĩa đặc biệt ở một vị trí nhất định.
+Identifiers and keywords can also cause confusion. If `order` is a keyword, the DSL must decide whether users may name a variable or field `order`. Some languages reserve keywords globally; others use contextual keywords that carry special meaning only in specific positions.
 
-### 2.2. Mơ hồ cú pháp
+### 2.2. Syntactic Ambiguity
 
-Mơ hồ cú pháp xuất hiện sau khi token đã được nhận diện. Ví dụ, chuỗi:
+Syntactic ambiguity arises after tokens are recognized. For example, the string:
 
 ```text
 if ready then if paid then ship else wait
 ```
 
-Từ khóa `else` có thể gắn với câu lệnh `if` bên trong hoặc `if` bên ngoài nếu ngữ pháp không xác định cách ghép. Đây là trường hợp kinh điển gọi là *dangling else*.
+The `else` keyword could attach to the inner `if` or the outer `if` if the grammar leaves pairing unspecified. This classic problem is known as *dangling else*.
 
-### 2.3. Mơ hồ ngữ nghĩa
+### 2.3. Semantic Ambiguity
 
-Một chương trình có thể có một cây phân tích duy nhất nhưng ý nghĩa vẫn chưa đủ rõ. Ví dụ:
+A program can have a single parse tree while its meaning remains insufficiently clear. For example:
 
 ```text
 apply discount 10
 ```
 
-Cú pháp có thể rõ, nhưng `10` là 10 phần trăm, 10 đồng hay 10 đơn vị tiền tệ? Chính sách áp dụng trước hay sau thuế? Những câu hỏi đó thuộc ngữ nghĩa miền và kiểu dữ liệu, không phải mơ hồ cú pháp thuần túy.
+Syntax may be unambiguous, yet does `10` mean 10 percent, 10 VND, or 10 currency units? Does the policy apply before or after tax? These questions belong to domain semantics and data types, not pure syntactic ambiguity.
 
-Một DSL tốt xử lý cả ba lớp: quy định token, quy định cấu trúc và định nghĩa ý nghĩa của mỗi cấu trúc.
+A well-designed DSL addresses all three layers: specifying tokens, specifying structure, and defining the meaning of every construct.
 
-## 3. Ngữ pháp và cây phân tích
+## 3. Grammars and Parse Trees
 
-Ngữ pháp mô tả những chuỗi token nào được phép và cách chúng được kết hợp. Có thể viết ngữ pháp bằng EBNF (Extended Backus–Naur Form), một ký pháp thường dùng để mô tả cú pháp.
+A grammar specifies which token sequences are permitted and how they combine. Grammars can be written in EBNF (Extended Backus–Naur Form), a standard notation for describing syntax.
 
-Ví dụ ngữ pháp biểu thức đơn giản:
+Example grammar for a simple expression language:
 
 ```ebnf
 expression  = term, { ("+" | "-"), term } ;
@@ -78,9 +78,9 @@ digit       = "0" | "1" | "2" | "3" | "4"
             | "5" | "6" | "7" | "8" | "9" ;
 ```
 
-Trong ngữ pháp này, `expression` kết hợp các `term`, còn `term` kết hợp các `factor`. Vì phép nhân và chia nằm ở lớp `term`, chúng được phân tích trước phép cộng và trừ. Dạng lặp `{ ... }` thể hiện có thể có không hoặc nhiều phần tiếp theo.
+In this grammar, `expression` combines `term`s, and `term` combines `factor`s. Because multiplication and division reside in `term`, they parse before addition and subtraction. Repetition `{ ... }` indicates zero or more following elements.
 
-Với `2 + 3 * 4`, cấu trúc được tạo ra có thể hình dung như sau:
+For `2 + 3 * 4`, the generated structure can be visualized as:
 
 ```mermaid
 flowchart TD
@@ -92,108 +92,108 @@ flowchart TD
     D --> G[factor: 4]
 ```
 
-Cây phân tích phản ánh cấu trúc cú pháp; các bước sau có thể chuyển nó thành AST gọn hơn, bỏ đi một số nút chỉ phục vụ ngữ pháp.
+The parse tree reflects syntactic structure; later stages can simplify it into a leaner AST, discarding nodes that serve only grammar bookkeeping.
 
-### 3.1. Ngữ pháp mơ hồ và ngữ pháp không mơ hồ
+### 3.1. Ambiguous vs. Unambiguous Grammars
 
-Một ngữ pháp mơ hồ cho phép ít nhất một chuỗi có nhiều cây phân tích. Một ngữ pháp không mơ hồ bảo đảm mỗi chuỗi hợp lệ có một cách cấu trúc duy nhất theo ngữ pháp đó.
+An ambiguous grammar allows at least one string to have multiple parse trees. An unambiguous grammar guarantees every valid string has a unique structure under that grammar.
 
-Không phải mọi xung đột của parser đều chứng minh ngữ pháp mơ hồ. Một thuật toán phân tích cụ thể có thể không xử lý được một ngữ pháp vốn không mơ hồ, hoặc cần thêm thông tin về lookahead. Ngược lại, parser có thể áp dụng một quy tắc ưu tiên mặc định để chọn một cách phân tích từ ngữ pháp mơ hồ. Điều đó khiến chương trình chạy được nhưng không làm cho ngữ pháp ban đầu trở nên rõ ràng.
+Not every parser conflict proves a grammar is ambiguous. A specific parsing algorithm may fail to handle an otherwise unambiguous grammar, or require additional lookahead. Conversely, a parser might apply a default priority rule to pick one parse from an ambiguous grammar. That makes the program run, yet does not make the underlying grammar clear.
 
-Vì vậy, khi thiết kế DSL, cần phân biệt việc làm cho ngữ pháp không mơ hồ với việc cấu hình parser để giải quyết xung đột. Cả hai đều có thể cần, nhưng tài liệu ngôn ngữ phải công bố cách hiểu mà người dùng được quyền dựa vào.
+Therefore, when designing a DSL, distinguish making the grammar unambiguous from configuring a parser to resolve conflicts. Both may be useful, but language documentation must publish the exact interpretation users can rely on.
 
-## 4. Quy định độ ưu tiên của toán tử
+## 4. Specifying Operator Precedence
 
-Độ ưu tiên (precedence) xác định toán tử nào được nhóm trước khi không có dấu ngoặc. Nếu DSL hỗ trợ nhiều toán tử, cần công bố thứ tự rõ ràng.
+Precedence determines which operator groups first when parentheses are absent. If a DSL supports multiple operators, publish a clear ordering.
 
-Một bảng minh họa:
+An illustrative table:
 
-| Mức ưu tiên | Nhóm toán tử | Ví dụ |
+| Precedence Level | Operator Group | Example |
 |---|---|---|
-| Cao nhất | Dấu ngoặc và truy cập thành viên | `(a + b)`, `order.total` |
-| Cao | Một ngôi | `!active`, `-amount` |
-| Trung bình cao | Nhân, chia, chia lấy dư | `a * b`, `a / b` |
-| Trung bình | Cộng, trừ | `a + b`, `a - b` |
-| Thấp | So sánh | `a > b`, `a == b` |
-| Thấp hơn | AND | `a and b` |
-| Thấp hơn nữa | OR | `a or b` |
-| Thấp nhất | Gán hoặc biểu thức điều kiện nếu có | `x = value` |
+| Highest | Parentheses and member access | `(a + b)`, `order.total` |
+| High | Unary | `!active`, `-amount` |
+| Medium-high | Multiplication, division, modulo | `a * b`, `a / b` |
+| Medium | Addition, subtraction | `a + b`, `a - b` |
+| Low | Comparison | `a > b`, `a == b` |
+| Lower | AND | `a and b` |
+| Even lower | OR | `a or b` |
+| Lowest | Assignment or conditional expression if present | `x = value` |
 
-Bảng thực tế phải được điều chỉnh theo các toán tử DSL hỗ trợ. Không nên thêm toán tử chỉ vì ngôn ngữ lập trình khác có nó; mỗi toán tử cần ý nghĩa rõ trong miền.
+Actual tables should match the operators the DSL supports. Never add operators merely because another programming language has them; every operator needs a clear domain meaning.
 
-Ví dụ, nếu `and` có độ ưu tiên cao hơn `or`, biểu thức:
+For example, if `and` has higher precedence than `or`, the expression:
 
 ```text
 isMember and total >= 1000 or isAdmin
 ```
 
-được hiểu như:
+is interpreted as:
 
 ```text
 (isMember and (total >= 1000)) or isAdmin
 ```
 
-Nếu ý định là mọi người phải là thành viên và một trong hai điều kiện còn lại đúng, người viết cần đặt ngoặc:
+If the intent is that everyone must be a member and at least one of the other two conditions holds, the writer must add parentheses:
 
 ```text
 isMember and ((total >= 1000) or isAdmin)
 ```
 
-Ngoặc giúp người đọc thể hiện rõ nhóm logic, ngay cả khi bảng ưu tiên đã xác định.
+Parentheses help readers state logical grouping explicitly, even when precedence tables are already defined.
 
-## 5. Quy định tính kết hợp của toán tử
+## 5. Specifying Operator Associativity
 
-Tính kết hợp (associativity) xác định cách nhóm các toán tử có cùng độ ưu tiên.
+Associativity determines how operators of equal precedence are grouped.
 
-### 5.1. Kết hợp trái
+### 5.1. Left-Associative
 
-Toán tử kết hợp trái được nhóm từ trái sang phải. Phép trừ thường có tính kết hợp trái trong biểu thức số học:
+Left-associative operators group from left to right. Subtraction is typically left-associative in arithmetic expressions:
 
 ```text
 10 - 3 - 2
 ```
 
-được hiểu là:
+is interpreted as:
 
 ```text
 (10 - 3) - 2
 ```
 
-Kết quả là 5. Nếu nhóm thành `10 - (3 - 2)`, kết quả sẽ là 9.
+The result is 5. Grouping as `10 - (3 - 2)` would yield 9.
 
-### 5.2. Kết hợp phải
+### 5.2. Right-Associative
 
-Toán tử kết hợp phải được nhóm từ phải sang trái. Phép gán trong nhiều ngôn ngữ thường kết hợp phải:
+Right-associative operators group from right to left. Assignment in many languages is right-associative:
 
 ```text
 x = y = 10
 ```
 
-được hiểu là `x = (y = 10)`, nếu ngữ nghĩa cho phép phép gán trả về giá trị.
+is interpreted as `x = (y = 10)`, provided semantics allow assignment to yield a value.
 
-### 5.3. Không kết hợp
+### 5.3. Non-Associative
 
-Một số toán tử không nên được phép nối liên tiếp nếu cách nhóm không có ý nghĩa rõ. Ví dụ, DSL có thể yêu cầu người viết đặt ngoặc cho:
+Some operators should not be chained consecutively if grouping lacks clear meaning. For example, a DSL may require parentheses for:
 
 ```text
 a < b < c
 ```
 
-Thay vì tự suy đoán, ngôn ngữ có thể từ chối chuỗi này và yêu cầu viết:
+Instead of guessing, the language can reject that string and require writing:
 
 ```text
 a < b and b < c
 ```
 
-Điều này tránh nhầm lẫn giữa phép so sánh chuỗi và cách hiểu toán học về so sánh liên tiếp.
+This prevents confusion between chained comparison syntax and mathematical notation for chained inequalities.
 
-### 5.4. Ưu tiên và kết hợp phải được công bố cùng nhau
+### 5.4. Precedence and Associativity Must Be Published Together
 
-Chỉ công bố độ ưu tiên là chưa đủ. Với các toán tử cùng mức, người dùng vẫn cần biết chúng nhóm trái, nhóm phải hay không được kết hợp. Parser, formatter và tài liệu phải dùng cùng một bảng quy tắc.
+Publishing precedence alone is insufficient. For operators at the same level, users still need to know whether they group left, group right, or are non-associative. The parser, formatter, and documentation must share the exact same rules table.
 
-## 6. Giải quyết trường hợp dangling else
+## 6. Resolving the Dangling Else Case
 
-Xét cú pháp:
+Consider the syntax:
 
 ```text
 if conditionA then
@@ -201,16 +201,16 @@ if conditionA then
 else reject
 ```
 
-Nếu không có quy tắc ghép `else`, người đọc có thể không biết `reject` thuộc nhánh `if conditionA` hay `if conditionB`.
+Without an `else`-pairing rule, readers cannot tell whether `reject` belongs to `if conditionA` or `if conditionB`.
 
-Một quy ước phổ biến là ghép `else` với `if` gần nhất chưa có `else`. Theo quy ước đó, đoạn trên được hiểu là:
+A common convention pairs `else` with the nearest unmatched `if`. Under that convention, the snippet parses as:
 
 ```text
 if conditionA then
     (if conditionB then approve else reject)
 ```
 
-Tuy nhiên, DSL có thể chọn một cách khác hoặc yêu cầu dấu phân cách khối để loại bỏ sự mơ hồ. Ví dụ dùng `end`:
+However, a DSL can pick an alternative or require block delimiters to eliminate ambiguity altogether. For example, using `end`:
 
 ```text
 if conditionA then
@@ -222,7 +222,7 @@ if conditionA then
 end
 ```
 
-Hoặc dùng ngoặc nhọn:
+Or using curly braces:
 
 ```text
 if conditionA {
@@ -234,34 +234,34 @@ if conditionA {
 }
 ```
 
-Dấu đóng khối làm ranh giới rõ ràng, đặc biệt khi câu lệnh có thể lồng nhiều cấp. Nếu DSL dùng thụt lề để xác định khối, cần quy định cách tab, dấu cách và dòng trống được xử lý.
+Closing block markers clarify boundaries, especially when statements nest multiple levels deep. If the DSL uses indentation to define blocks, specify how tabs, spaces, and blank lines are handled.
 
-## 7. Thiết kế từ khóa và tên định danh
+## 7. Designing Keywords and Identifiers
 
-Tên định danh là tên của biến, đối tượng, trường, hàm hoặc tài nguyên. Từ khóa là token có ý nghĩa cú pháp đặc biệt, như `service`, `rule`, `when`, `then` hoặc `end`.
+Identifiers name variables, entities, fields, functions, or resources. Keywords are tokens with special syntactic roles, such as `service`, `rule`, `when`, `then`, or `end`.
 
-Một số lựa chọn thiết kế:
+Several design options include:
 
-- **Từ khóa dành riêng:** từ khóa không thể được dùng làm tên định danh. Cách này dễ phân tích và dễ giải thích.
-- **Từ khóa ngữ cảnh:** một từ chỉ có ý nghĩa đặc biệt ở một vị trí hoặc cấu trúc nhất định. Cách này giảm số tên bị dành riêng nhưng có thể làm parser và người đọc khó đoán hơn.
-- **Tên định danh có escape:** cho phép dùng từ khóa làm tên khi đặt trong dấu nháy hoặc dùng ký hiệu escape.
-- **Namespace rõ ràng:** phân biệt từ khóa, tên miền và tên do người dùng khai báo bằng cấu trúc hoặc tiền tố.
+- **Reserved keywords:** keywords cannot be used as identifiers. This is easy to parse and explain.
+- **Contextual keywords:** a word has special meaning only at a specific position or construct. This reduces reserved words, though it can make parsers and readers work harder to predict behavior.
+- **Escaped identifiers:** allows keywords as names when quoted or marked with an escape symbol.
+- **Clear namespaces:** distinguishes keywords, domain names, and user-declared names through structure or prefixes.
 
-Ví dụ, nếu `order` vừa là từ khóa mở đầu một cấu trúc vừa có thể là tên biến, DSL cần quy định cách phân biệt. Có thể dành riêng từ khóa, hoặc yêu cầu viết tên biến trong dấu nháy:
+For example, if `order` can both open a construct and serve as a variable name, the DSL must define how to distinguish them. You can reserve keywords outright, or require quoting variable names:
 
 ```text
 let "order" = currentOrder
 ```
 
-Không nên để parser tự đoán dựa trên tên có vẻ quen thuộc. Quy tắc tên phải ổn định để công cụ hoàn thành mã, tô màu cú pháp và định dạng có thể hoạt động nhất quán.
+Never let the parser guess based on whether a name looks familiar. Naming rules must be stable so autocompletion, syntax highlighting, and formatting operate consistently.
 
-## 8. Làm rõ cấu trúc câu lệnh và biểu thức
+## 8. Clarifying Statement and Expression Structure
 
-Một nguồn mơ hồ phổ biến là dùng cùng một dạng cú pháp cho nhiều mục đích. Ví dụ, dấu ngoặc nhọn có thể mở khối câu lệnh, khởi tạo đối tượng hoặc tạo tập hợp. Nếu ngữ pháp không phân biệt vị trí, parser có thể có nhiều cách hiểu.
+A common source of ambiguity is reusing the same syntactic form for multiple purposes. For example, curly braces might open statement blocks, construct objects, or build sets. If the grammar fails to distinguish positions, the parser can face multiple interpretations.
 
-### 8.1. Phân biệt câu lệnh và biểu thức
+### 8.1. Distinguishing Statements from Expressions
 
-Câu lệnh (statement) thường thực hiện hành động; biểu thức (expression) tạo ra một giá trị. DSL có thể quy định rõ vị trí nào chấp nhận mỗi loại:
+Statements typically perform actions; expressions produce values. A DSL can specify cleanly which positions accept each:
 
 ```text
 let total = order.items.sum(item -> item.price)
@@ -271,53 +271,53 @@ if total > 1000 then
 end
 ```
 
-Trong ví dụ, phần sau dấu `=` cần một biểu thức tạo giá trị; phần thân của `if` chứa câu lệnh. Nếu DSL cho phép câu lệnh xuất hiện ở vị trí biểu thức, cần quy định cách nó trả về giá trị và cách điều khiển luồng.
+In this example, the right-hand side of `=` expects a value-producing expression; the body of `if` contains statements. If the DSL permits statements in expression positions, specify how values are returned and how control flows.
 
-### 8.2. Dấu phân cách và kết thúc câu lệnh
+### 8.2. Delimiters and Statement Termination
 
-DSL cần quyết định câu lệnh kết thúc bằng dấu chấm phẩy, xuống dòng, dấu đóng khối hay quy tắc tự động chèn dấu phân cách. Quy tắc tự động kết thúc dòng có thể gây khó hiểu khi một biểu thức được viết trên nhiều dòng.
+The DSL must decide whether statements end with semicolons, newlines, block closers, or automatic insertion rules. Automatic line-termination rules can cause surprises when an expression spans multiple lines.
 
-Ví dụ:
+For example:
 
 ```text
 let result = firstCondition
     and secondCondition
 ```
 
-Nếu xuống dòng luôn kết thúc câu lệnh, dòng thứ hai có thể bị phân tích thành một câu lệnh riêng. DSL cần quy định việc xuống dòng có tiếp tục biểu thức hay không, chẳng hạn dựa vào toán tử ở cuối dòng hoặc dấu ngoặc chưa đóng.
+If newlines always end statements, the second line would parse as a separate statement. The DSL must specify whether newlines continue expressions—for instance, based on trailing operators or unclosed parentheses.
 
-### 8.3. Danh sách và dấu phẩy cuối
+### 8.3. Lists and Trailing Commas
 
-Một DSL có thể cho phép hoặc không cho phép dấu phẩy cuối trong danh sách:
+A DSL may allow or disallow trailing commas in lists:
 
 ```text
 fields = ["id", "name", "status"]
 ```
 
-Nếu cho phép viết nhiều dòng, cần thống nhất liệu dấu phẩy cuối có hợp lệ không. Một quy tắc nhất quán giúp formatter tạo mã tự động và giảm khác biệt giữa các tệp.
+If multi-line lists are permitted, standardize whether trailing commas are valid. A consistent rule helps formatters emit uniform code and cuts down diff noise across files.
 
-## 9. Xử lý cú pháp phụ thuộc ngữ cảnh
+## 9. Handling Context-Sensitive Syntax
 
-Một số cấu trúc chỉ có thể được xác định rõ khi biết thông tin xung quanh. Ví dụ, tên trường có thể hợp lệ trong một loại đối tượng nhưng không tồn tại trong loại khác; từ `timeout` có thể là một trường cấu hình trong một khối nhưng không phải từ khóa toàn cục.
+Some constructs can only be disambiguated using surrounding information. For instance, a field name may be valid on one object type and nonexistent on another; `timeout` may act as a configuration field inside one block without being a global keyword.
 
-Cần phân biệt hai việc:
+Distinguish two tasks:
 
-- **Cú pháp phụ thuộc ngữ cảnh:** parser cần thông tin về khai báo hoặc phạm vi để quyết định cấu trúc nào hợp lệ.
-- **Kiểm tra ngữ nghĩa:** parser đã tạo được cấu trúc, sau đó bộ phân tích ngữ nghĩa xác nhận tên và kiểu có tồn tại trong mô hình miền.
+- **Context-sensitive syntax:** the parser needs declaration or scope information to decide which structure is valid.
+- **Semantic checking:** the parser builds the structure, and semantic analysis verifies names and types against the domain model.
 
-Khi có thể, nên giữ ngữ pháp tương đối độc lập với dữ liệu miền và chuyển việc xác thực tên, kiểu hoặc tham chiếu sang semantic analysis. Cách này giúp parser đơn giản hơn và thông báo lỗi có thể phân biệt “cấu trúc không hợp lệ” với “trường không tồn tại”.
+When possible, keep the grammar relatively independent of domain data and delegate name, type, and reference validation to semantic analysis. This keeps the parser simpler and lets diagnostics distinguish "invalid syntax" from "nonexistent field."
 
-Tuy nhiên, một số DSL có thể cần ngữ cảnh để phân biệt cú pháp thật sự. Khi đó, cần xác định rõ thông tin nào parser được phép truy cập và tránh để kết quả phân tích phụ thuộc vào trạng thái runtime không ổn định.
+Still, some DSLs genuinely need context to disambiguate syntax. In those cases, specify clearly which information the parser may access and avoid letting parse outcomes depend on unstable runtime state.
 
-## 10. Chọn chiến lược parser phù hợp
+## 10. Choosing an Appropriate Parser Strategy
 
-Các thuật toán phân tích cú pháp có khả năng xử lý những lớp ngữ pháp khác nhau. Việc chọn parser nên dựa trên ngữ pháp, khả năng bảo trì và nhu cầu báo lỗi.
+Different parsing algorithms handle different grammar classes. Choose a parser based on grammar needs, maintainability, and error-reporting requirements.
 
-### 10.1. Recursive descent và LL
+### 10.1. Recursive Descent and LL
 
-Parser recursive descent thường gồm các hàm tương ứng với quy tắc ngữ pháp. Nó dễ viết và dễ tùy chỉnh thông báo lỗi. Tuy nhiên, ngữ pháp cần phù hợp với cách parser dự đoán cấu trúc; đệ quy trái trực tiếp có thể gây lặp vô hạn nếu không được chuyển đổi.
+Recursive descent parsers usually consist of functions corresponding to grammar rules. They are straightforward to write and customize for error messages. However, the grammar must suit predictive parsing; direct left recursion causes infinite loops unless rewritten.
 
-Ví dụ, ngữ pháp biểu thức:
+For example, the expression grammar:
 
 ```ebnf
 expression = term, { ("+" | "-"), term } ;
@@ -325,58 +325,58 @@ term       = factor, { ("*" | "/"), factor } ;
 factor     = number | "(", expression, ")" ;
 ```
 
-phù hợp với parser recursive descent vì mỗi mức gọi quy tắc con và vòng lặp xử lý các toán tử cùng mức.
+fits recursive descent cleanly because each level calls the child rule and loops over operators at the same precedence level.
 
-### 10.2. LR và parser sinh tự động
+### 10.2. LR and Parser Generators
 
-Parser LR xử lý một lớp ngữ pháp rộng và thường được dùng với công cụ sinh parser. Công cụ có thể báo xung đột shift/reduce hoặc reduce/reduce khi ngữ pháp chưa xác định đủ cách phân tích.
+LR parsers handle a broad class of grammars and are commonly paired with parser generators. Generators can report shift/reduce or reduce/reduce conflicts when a grammar leaves parsing underspecified.
 
-Xung đột shift/reduce có thể xuất hiện trong trường hợp dangling else hoặc biểu thức toán tử. Một số công cụ cho phép khai báo precedence và associativity để giải quyết. Cần hiểu quy tắc mà công cụ áp dụng và ghi chúng trong đặc tả DSL.
+Shift/reduce conflicts arise in cases like dangling else or operator expressions. Some tools let you declare precedence and associativity to resolve them. Understand the rules your tool applies and document them in the DSL specification.
 
-### 10.3. PEG và ordered choice
+### 10.3. PEG and Ordered Choice
 
-Parsing Expression Grammar (PEG) sử dụng lựa chọn có thứ tự (ordered choice). Nếu có hai nhánh, parser thử nhánh trước; khi nhánh đó thành công, nhánh sau không được xét theo cách lựa chọn thông thường. Vì vậy, thứ tự khai báo nhánh có thể ảnh hưởng kết quả.
+Parsing Expression Grammars (PEG) use ordered choice. Given two alternatives, the parser tries the first branch; once it succeeds, subsequent branches are not tried in the traditional non-deterministic sense. Therefore, alternative ordering affects outcomes.
 
-PEG tránh kiểu mơ hồ nhiều cây phân tích như CFG truyền thống bằng ngữ nghĩa lựa chọn có thứ tự, nhưng không tự động làm mọi ngữ pháp dễ hiểu. Người thiết kế vẫn phải đảm bảo thứ tự nhánh phản ánh ý định và tránh nhánh rộng che mất nhánh cụ thể.
+PEG avoids the multi-parse-tree ambiguity of traditional CFGs through ordered choice, yet does not automatically make every grammar intuitive. Designers must still ensure branch order reflects intent and prevent broad branches from shadowing narrower ones.
 
-### 10.4. Parser thủ công hay công cụ sinh parser?
+### 10.4. Handwritten Parser vs. Parser Generator
 
-| Tiêu chí | Parser thủ công | Công cụ sinh parser |
+| Criterion | Handwritten Parser | Parser Generator |
 |---|---|---|
-| Kiểm soát | Linh hoạt trong cách xử lý và báo lỗi | Theo mô hình và khả năng của công cụ |
-| Bảo trì ngữ pháp | Có thể khó khi ngữ pháp lớn | Có thể tập trung trong tệp ngữ pháp |
-| Hỗ trợ cú pháp phức tạp | Cần nhiều mã và kinh nghiệm | Có thể hỗ trợ lớp ngữ pháp rộng hơn |
-| Tích hợp | Dễ tùy biến với DSL nhỏ | Cần học công cụ và quy trình sinh mã |
-| Chẩn đoán | Do nhóm tự thiết kế | Phụ thuộc công cụ và phần tùy chỉnh |
+| Control | Flexible handling and error messages | Follows the tool's model and capabilities |
+| Grammar maintenance | Can get harder as grammar grows | Centralized inside a grammar file |
+| Complex syntax support | Requires more code and expertise | Often supports broader grammar classes |
+| Integration | Easy to customize for small DSLs | Requires learning the tool and build pipeline |
+| Diagnostics | Designed by the team | Depends on tool defaults and custom hooks |
 
-Không có một lựa chọn đúng cho mọi DSL. DSL cấu hình nhỏ có thể dùng parser thủ công; ngôn ngữ có biểu thức lồng nhau và nhiều cấu trúc có thể hưởng lợi từ parser generator.
+No single choice fits every DSL. Small configuration DSLs often suit handwritten parsers; languages with nested expressions and rich constructs may benefit from parser generators.
 
-## 11. Quy tắc khôi phục sau lỗi cú pháp
+## 11. Syntax Error Recovery Rules
 
-Khi gặp lỗi, parser có thể dừng ngay hoặc cố gắng tiếp tục để báo nhiều lỗi trong một lần. Cơ chế khôi phục (error recovery) thường bỏ qua token đến một điểm đồng bộ như dấu chấm phẩy, dấu đóng khối hoặc từ khóa bắt đầu câu lệnh tiếp theo.
+When hitting an error, a parser can abort immediately or attempt recovery to report multiple errors in one pass. Error recovery typically skips tokens up to a synchronization point such as a semicolon, block closer, or keyword starting the next statement.
 
-Ví dụ, nếu một khối `service` thiếu dấu đóng `}`, parser có thể báo lỗi tại cuối khối và tìm dấu bắt đầu `service` kế tiếp để tiếp tục phân tích. Cách này giúp người viết sửa nhiều lỗi trong một lượt.
+For instance, if a `service` block lacks a closing `}`, the parser can report an error at the block end and scan forward to the next `service` keyword to resume parsing. This lets users fix multiple mistakes in one cycle.
 
-Khôi phục lỗi cần thận trọng. Nếu parser đoán sai điểm đồng bộ, các lỗi phía sau có thể chỉ là hệ quả của lỗi đầu tiên. Thông báo nên phân biệt lỗi gốc với lỗi có thể phát sinh do quá trình phục hồi. Với công cụ soạn thảo, parser có thể tạo AST chưa hoàn chỉnh hoặc nút lỗi để vẫn cung cấp gợi ý cho phần văn bản còn lại.
+Recovery requires care. If the parser picks the wrong sync point, subsequent errors may merely be side effects of the first failure. Diagnostics should distinguish root errors from recovery-induced cascades. In editors, parsers can produce partial ASTs or error nodes so autocomplete still works across the rest of the file.
 
-## 12. Giảm mơ hồ bằng thiết kế cú pháp rõ ràng
+## 12. Reducing Ambiguity Through Clear Syntax Design
 
-Có một số kỹ thuật thực tế giúp làm ngữ pháp dễ hiểu hơn:
+Several practical techniques make grammars easier to follow:
 
-1. **Tách mức ưu tiên:** tạo quy tắc riêng cho biểu thức OR, AND, so sánh, cộng, nhân và một ngôi.
-2. **Quy định tính kết hợp:** công bố toán tử kết hợp trái, phải hay không kết hợp.
-3. **Dùng dấu phân cách khối:** chọn `end`, `{}` hoặc thụt lề có quy tắc rõ để tránh nhầm lẫn khi lồng nhau.
-4. **Phân biệt câu lệnh và biểu thức:** chỉ cho phép từng loại ở vị trí phù hợp.
-5. **Định nghĩa từ khóa và tên định danh:** quyết định từ khóa dành riêng, từ khóa ngữ cảnh và cách escape.
-6. **Giữ cú pháp nhất quán:** cùng một cấu trúc nên có cách viết giống nhau ở các phần của DSL.
-7. **Tránh cấu trúc quá ngắn nhưng đa nghĩa:** không hy sinh khả năng đọc chỉ để giảm số ký tự.
-8. **Dùng ngoặc khi cần:** cho phép người dùng làm rõ ý định ngay cả khi ngữ pháp đã có precedence.
-9. **Tách cú pháp khỏi xác thực miền:** dùng semantic analysis cho các kiểm tra phụ thuộc kiểu, khai báo và mô hình miền.
-10. **Công bố quy tắc:** bảng toán tử, EBNF, ví dụ hợp lệ và không hợp lệ nên có trong tài liệu.
+1. **Stratify precedence:** create dedicated rules for OR, AND, comparison, addition, multiplication, and unary expressions.
+2. **Specify associativity:** publish whether operators associate left, right, or are non-associative.
+3. **Use block delimiters:** pick `end`, `{}`, or well-specified indentation to prevent confusion when nesting.
+4. **Separate statements and expressions:** permit each only in appropriate positions.
+5. **Define keywords and identifiers:** decide on reserved keywords, contextual keywords, and escaping rules.
+6. **Keep syntax consistent:** similar constructs should share the same written form across the DSL.
+7. **Avoid overly terse, overloaded constructs:** never sacrifice readability just to shave characters.
+8. **Support parentheses when needed:** let users clarify intent explicitly even when precedence is defined.
+9. **Separate syntax from domain validation:** leave type, declaration, and domain-model checks to semantic analysis.
+10. **Publish the rules:** include operator tables, EBNF, valid examples, and invalid examples in documentation.
 
-## 13. Ví dụ tổng hợp: DSL quy tắc nghiệp vụ
+## 13. Combined Example: Business Rule DSL
 
-Giả sử DSL bán hàng cho phép viết điều kiện và hành động:
+Suppose a sales DSL lets authors write conditions and actions:
 
 ```text
 rule "priority-shipping" {
@@ -386,33 +386,33 @@ rule "priority-shipping" {
 }
 ```
 
-Để phân tích đoạn mã này nhất quán, DSL cần xác định:
+To parse this snippet consistently, the DSL must define:
 
-- `rule`, `when`, `and`, `or`, `then` và `set` là từ khóa hay cấu trúc đặc biệt.
-- `customer.isGold`, `order.total` và `order.isUrgent` là biểu thức truy cập trường.
-- `>=` là một token duy nhất và có độ ưu tiên cao hơn `and`/`or`.
-- `and` có độ ưu tiên cao hơn `or`, hoặc người viết phải đặt ngoặc để thể hiện nhóm.
-- `2000000 VND` là literal tiền tệ có kiểu `Money` và đơn vị rõ ràng.
-- `HIGH` là giá trị enum hoặc tên định danh được phân giải trong phạm vi phù hợp.
-- Khối `rule` kết thúc ở dấu `}`, không phụ thuộc vào dòng trống hoặc cách thụt lề.
+- Whether `rule`, `when`, `and`, `or`, `then`, and `set` are reserved keywords or special constructs.
+- `customer.isGold`, `order.total`, and `order.isUrgent` as field-access expressions.
+- `>=` as a single token with higher precedence than `and`/`or`.
+- `and` having higher precedence than `or`, or requiring parentheses for grouping.
+- `2000000 VND` as a currency literal of type `Money` with an explicit unit.
+- `HIGH` as an enum value or identifier resolved in the appropriate scope.
+- That the `rule` block ends at `}`, independent of blank lines or indentation.
 
-Nếu DSL không quy định precedence, người đọc có thể hiểu điều kiện theo nhiều cách. Dấu ngoặc trong ví dụ làm rõ rằng khách hàng Gold phải đồng thời thỏa mãn một trong hai điều kiện về giá trị đơn hàng hoặc tính khẩn cấp. Semantic analysis tiếp tục kiểm tra trường có tồn tại, kiểu tiền tệ có phù hợp và hành động có được phép cập nhật trường đó hay không.
+If the DSL failed to define precedence, readers could interpret the condition multiple ways. Parentheses in this example make clear that Gold customers must satisfy either the order-value condition or the urgency condition. Semantic analysis proceeds to verify that fields exist, currency types match, and the action is permitted to update that field.
 
-## 14. Kiểm thử tính rõ ràng của ngữ pháp
+## 14. Testing Grammar Clarity
 
-Ngữ pháp cần được kiểm thử như một phần của DSL. Không chỉ kiểm tra chương trình hợp lệ, mà còn cần xác nhận những chuỗi có khả năng gây nhầm lẫn được xử lý đúng.
+Grammars must be tested as an integral part of the DSL. Verify not only valid programs, but also potentially confusing inputs to ensure they behave as specified.
 
-### 14.1. Bộ ví dụ dương và âm
+### 14.1. Positive and Negative Test Suites
 
-- **Ví dụ dương:** chương trình hợp lệ cần được parser chấp nhận và tạo AST mong đợi.
-- **Ví dụ âm:** chương trình không hợp lệ cần bị từ chối với thông báo có ích.
-- **Ví dụ biên:** tên gần giống từ khóa, biểu thức nhiều toán tử, khối lồng nhau, danh sách nhiều dòng và chú thích ở vị trí đặc biệt.
+- **Positive cases:** valid programs must be accepted by the parser and yield the expected AST.
+- **Negative cases:** invalid programs must be rejected with helpful messages.
+- **Boundary cases:** identifier names near keywords, multi-operator expressions, nested blocks, multi-line lists, and comments in unusual positions.
 
-### 14.2. Kiểm thử precedence và associativity
+### 14.2. Precedence and Associativity Tests
 
-Với mỗi toán tử, tạo biểu thức thể hiện các cách nhóm khác nhau. Kiểm tra AST hoặc kết quả đánh giá để bảo đảm quy tắc công bố được áp dụng.
+For every operator, construct expressions exercising different groupings. Inspect the AST or evaluation results to confirm published rules hold.
 
-Ví dụ:
+For example:
 
 ```text
 10 - 3 - 2
@@ -420,29 +420,29 @@ Ví dụ:
 true or false and false
 ```
 
-Kiểm thử không nên chỉ xác nhận kết quả số cuối cùng; kiểm tra cấu trúc AST giúp phát hiện lỗi parser ngay cả khi hai cách nhóm tình cờ cho cùng kết quả ở một bộ dữ liệu.
+Do not test only final numeric outputs; inspecting AST structure catches parser bugs even when two different groupings happen to evaluate to the same value on a given test input.
 
-### 14.3. Kiểm thử tính chất
+### 14.3. Property-Based Testing
 
-Có thể tạo nhiều biểu thức ngẫu nhiên theo ngữ pháp và xác nhận parser không bị treo, không làm mất token hoặc tạo cấu trúc không hợp lệ. Với parser có formatter, có thể kiểm tra tính chất round-trip: phân tích chương trình, định dạng lại, rồi phân tích lần nữa phải giữ nguyên cấu trúc ngữ nghĩa.
+Generate random valid expressions from the grammar and verify the parser never hangs, drops tokens, or produces invalid structures. If a formatter exists, test round-trip properties: parsing a program, formatting it, and re-parsing it must yield the exact same semantic structure.
 
-### 14.4. Kiểm thử tương thích công cụ
+### 14.4. Cross-Tool Compatibility Tests
 
-Parser, formatter, syntax highlighter, IDE và runtime cần dùng cùng một đặc tả. Một chương trình được IDE tô màu như hợp lệ nhưng runtime từ chối vì cách hiểu khác nhau sẽ làm người dùng mất niềm tin. Bộ ví dụ chuẩn dùng chung cho tất cả công cụ giúp giảm sai lệch.
+The parser, formatter, syntax highlighter, IDE, and runtime must share one specification. A program highlighted as valid by an IDE yet rejected by the runtime due to divergent parsing erodes user trust. Sharing a canonical test corpus across all tools prevents drift.
 
-## 15. Tài liệu hóa quy tắc cú pháp
+## 15. Documenting Syntax Rules
 
-Đặc tả cú pháp nên có các nội dung sau:
+A syntax specification should cover:
 
-- Danh sách token, từ khóa và quy tắc tên định danh.
-- Ngữ pháp chính thức hoặc ký pháp mô tả cú pháp.
-- Bảng độ ưu tiên và tính kết hợp của toán tử.
-- Quy tắc dấu phân cách, xuống dòng, chú thích và khối lồng nhau.
-- Ví dụ hợp lệ và ví dụ bị từ chối.
-- Quy tắc xử lý cú pháp phụ thuộc ngữ cảnh.
-- Cách parser báo lỗi và khôi phục sau lỗi.
-- Phiên bản cú pháp và chính sách tương thích khi thay đổi.
+- Token list, reserved keywords, and identifier rules.
+- Formal grammar or syntax notation.
+- Operator precedence and associativity table.
+- Rules for delimiters, newlines, comments, and nested blocks.
+- Valid examples and rejected examples.
+- Rules for handling context-sensitive syntax.
+- Parser error-reporting and recovery behavior.
+- Syntax versioning and compatibility policy across changes.
 
-Khi ngữ pháp thay đổi, cần xem xét liệu một chương trình trước đây có thể được hiểu theo cách khác hay không. Thêm một từ khóa dành riêng, đổi precedence hoặc thay đổi quy tắc xuống dòng đều có thể làm chương trình cũ mất tính hợp lệ hoặc thay đổi cấu trúc. Những thay đổi như vậy cần được ghi nhận trong phiên bản DSL và có hướng dẫn chuyển đổi.
+Whenever the grammar changes, check whether a previously valid program could now be interpreted differently. Adding a reserved keyword, shifting precedence, or altering newline rules can break legacy programs or silently change their structure. Document such changes in the DSL version history and provide migration guides.
 
-Tránh mơ hồ cú pháp là quá trình kết hợp giữa thiết kế ngữ pháp, quy ước đọc hiểu và kiểm thử công cụ. Một DSL tốt giúp mỗi chuỗi hợp lệ có cấu trúc rõ ràng, công bố cách nhóm biểu thức, xác định ranh giới câu lệnh và từ khóa, đồng thời tách việc phân tích cú pháp khỏi xác thực ngữ nghĩa. Khi các quy tắc được viết thành đặc tả và kiểm thử bằng ví dụ cụ thể, người dùng có thể dự đoán chương trình sẽ được hiểu như thế nào và nhóm phát triển có thể duy trì ngôn ngữ ổn định khi mở rộng.
+Avoiding syntactic ambiguity combines careful grammar design, readable conventions, and thorough tool testing. A well-crafted DSL gives every valid input a single unambiguous structure, publishes expression grouping rules, clarifies statement boundaries and keywords, and separates parsing from semantic validation. When rules are written into a clear specification and backed by concrete tests, users can reliably predict how their programs will be interpreted and teams can maintain the language steadily as it grows.

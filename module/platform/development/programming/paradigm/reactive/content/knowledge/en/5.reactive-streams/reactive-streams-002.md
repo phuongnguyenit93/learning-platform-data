@@ -1,32 +1,32 @@
 # Reactive Streams
 
-## Publisher: vai trò phát dữ liệu và tiếp nhận đăng ký
+## Publisher: Role of Emitting Data and Accepting Subscriptions
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta học cách tổ chức ứng dụng quanh các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Ta sẽ thực hành với `Mono`, `Flux`, các toán tử kết hợp, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Để hiểu cách một luồng bắt đầu hoạt động, trước tiên cần nắm vai trò của **Publisher**: thành phần cung cấp tín hiệu dữ liệu và tiếp nhận yêu cầu đăng ký từ Subscriber.
+In the **REACTIVE_PROGRAMMING** module, we learn how to structure applications around asynchronous event streams, the Publisher–Subscriber contract, and the backpressure mechanism of Reactive Streams. We will practice with `Mono`, `Flux`, combining operators, schedulers, error handling, and pipeline testing in the Java ecosystem. To understand how a stream starts operating, you first need to grasp the role of the **Publisher**: the component that supplies data signals and accepts subscription requests from a Subscriber.
 
-Publisher định nghĩa một điểm đăng ký cho bên tiêu thụ. Khi Subscriber gọi `subscribe`, Publisher thiết lập một phiên trao đổi thông qua `Subscription`. Phiên này cho phép Subscriber thể hiện nhu cầu bằng `request(n)` và hủy việc nhận dữ liệu bằng `cancel()`. Publisher chịu trách nhiệm phát các tín hiệu theo hợp đồng, tôn trọng nhu cầu đã nhận và kết thúc bằng tín hiệu hoàn tất hoặc lỗi.
+A Publisher defines a subscription entry point for consumers. When a Subscriber calls `subscribe`, the Publisher establishes an exchange session via a `Subscription`. This session lets the Subscriber express demand with `request(n)` and cancel data reception with `cancel()`. The Publisher is responsible for emitting signals according to the contract, respecting received demand, and terminating with a completion or error signal.
 
-Publisher không đồng nghĩa với một luồng dữ liệu đã chạy ngay khi đối tượng được tạo. Trong Reactor, một `Flux<T>` hoặc `Mono<T>` có thể mô tả nguồn dữ liệu và các bước xử lý; việc đăng ký mới khởi động quá trình tương ứng với loại nguồn đó. Hiểu ranh giới này giúp ta dự đoán đúng thời điểm truy vấn, phát sự kiện và thực hiện tác dụng phụ.
+A Publisher is not synonymous with a data stream that is already running the moment the object is created. In Reactor, a `Flux<T>` or `Mono<T>` can describe a data source and processing steps; subscribing is what starts the process corresponding to that source type. Understanding this boundary helps you accurately predict when queries run, events fire, and side effects occur.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò và hợp đồng chính của `Publisher<T>` trong Reactive Streams.
-- Đọc chữ ký `subscribe(Subscriber<? super T>)` và hiểu quan hệ generic giữa Publisher với Subscriber.
-- Mô tả chuỗi đăng ký từ lời gọi `subscribe` đến `onSubscribe`, demand và các tín hiệu dữ liệu.
-- Phân biệt Publisher, Subscription và Subscriber theo trách nhiệm của từng thành phần.
-- Nhận biết Publisher cold, hot, hữu hạn và vô hạn trong những tình huống sử dụng khác nhau.
-- Hiểu cách `Mono` và `Flux` của Reactor thể hiện hợp đồng Publisher.
-- Viết Subscriber đơn giản để quan sát quá trình đăng ký và yêu cầu dữ liệu.
+- Explain the role and primary contract of `Publisher<T>` in Reactive Streams.
+- Read the `subscribe(Subscriber<? super T>)` signature and understand the generic relationship between Publisher and Subscriber.
+- Describe the subscription sequence from calling `subscribe` to `onSubscribe`, demand, and data signals.
+- Distinguish Publisher, Subscription, and Subscriber by each component's responsibilities.
+- Recognize cold, hot, finite, and infinite Publishers across different usage scenarios.
+- Understand how Reactor's `Mono` and `Flux` embody the Publisher contract.
+- Write a simple Subscriber to observe the subscription and data-requesting process.
 
-## 1. Publisher là điểm cung cấp dữ liệu trong giao thức
+## 1. Publisher as the Data Supply Point in the Protocol
 
-Reactive Streams là một đặc tả giao tiếp bất đồng bộ giữa bên phát dữ liệu và bên tiêu thụ dữ liệu. Đặc tả chuẩn hóa các vai trò và cách chúng trao đổi tín hiệu để những thư viện khác nhau có thể kết nối với nhau.
+Reactive Streams is a specification for asynchronous communication between a data emitter and a data consumer. The specification standardizes the roles and how they exchange signals so that different libraries can interoperate.
 
-Publisher là phía cung cấp dữ liệu. Nó có thể lấy phần tử từ collection, đọc từ cơ sở dữ liệu, nhận sự kiện từ message broker, tạo giá trị theo thời gian hoặc kết hợp kết quả từ những Publisher khác. Publisher cung cấp phương thức để Subscriber đăng ký nhận tín hiệu.
+The Publisher is the data-providing side. It may pull elements from a collection, read from a database, receive events from a message broker, generate values over time, or combine results from other Publishers. A Publisher exposes a method for a Subscriber to subscribe to signals.
 
-API cốt lõi trong `org.reactivestreams` có dạng:
+The core API in `org.reactivestreams` looks like this:
 
 ~~~java
 public interface Publisher<T> {
@@ -34,84 +34,84 @@ public interface Publisher<T> {
 }
 ~~~
 
-Ý nghĩa của chữ ký:
+Meaning of the signature:
 
-- `T` là kiểu phần tử mà Publisher có thể phát.
-- `Subscriber<? super T>` cho phép đăng ký một Subscriber có thể tiêu thụ kiểu `T` hoặc một kiểu cha của `T`.
-- `subscribe` tiếp nhận một Subscriber để thiết lập phiên giao tiếp. Publisher sẽ thông báo Subscription thông qua `onSubscribe` trước khi phát các tín hiệu khác.
+- `T` is the element type that the Publisher can emit.
+- `Subscriber<? super T>` allows registering a Subscriber that can consume type `T` or a supertype of `T`.
+- `subscribe` accepts a Subscriber to establish a communication session. The Publisher will deliver a Subscription via `onSubscribe` before emitting other signals.
 
-Ví dụ, một Publisher phát `OrderEvent` có thể chấp nhận Subscriber xử lý `OrderEvent`, hoặc một Subscriber nhận kiểu cha chung như `DomainEvent` nếu quan hệ kiểu phù hợp. Quy tắc generic này giúp API linh hoạt mà vẫn giữ an toàn kiểu tại thời điểm biên dịch.
+For example, a Publisher emitting `OrderEvent` can accept a Subscriber handling `OrderEvent`, or a Subscriber accepting a common supertype like `DomainEvent` if the type relationship matches. This generic rule keeps the API flexible while preserving compile-time type safety.
 
-Trong Reactor, `Flux<T>` và `Mono<T>` đều triển khai hợp đồng Publisher. `Flux<T>` biểu diễn từ 0 đến nhiều phần tử, còn `Mono<T>` biểu diễn tối đa một phần tử hoặc kết thúc rỗng. Cả hai đều có thể được dùng ở nơi cần một Publisher tương ứng với kiểu phần tử.
+In Reactor, both `Flux<T>` and `Mono<T>` implement the Publisher contract. `Flux<T>` represents 0 to many elements, while `Mono<T>` represents at most one element or an empty completion. Both can be used anywhere a Publisher matching the element type is required.
 
-## 2. Publisher chịu trách nhiệm gì?
+## 2. What Is a Publisher Responsible For?
 
-Publisher không chỉ là nơi giữ một danh sách giá trị. Nó có trách nhiệm thiết lập và duy trì giao thức với từng Subscriber.
+A Publisher is not merely a holder of a list of values. It is responsible for establishing and maintaining the protocol with each Subscriber.
 
-### Tiếp nhận đăng ký
+### Accepting Subscriptions
 
-Khi nhận lời gọi `subscribe(subscriber)`, Publisher tạo hoặc kết nối một phiên đăng ký thích hợp. Publisher phải gọi `onSubscribe(subscription)` trên Subscriber trước khi gửi `onNext`, `onError` hoặc `onComplete`.
+Upon receiving a `subscribe(subscriber)` call, the Publisher creates or connects an appropriate subscription session. The Publisher must call `onSubscribe(subscription)` on the Subscriber before sending `onNext`, `onError`, or `onComplete`.
 
-Lời gọi `onSubscribe` cung cấp cho Subscriber một đối tượng `Subscription`. Đó là kênh điều khiển riêng cho phiên đăng ký này. Subscriber dùng nó để yêu cầu thêm phần tử hoặc hủy phiên.
+The `onSubscribe` call provides the Subscriber with a `Subscription` object. That is the dedicated control channel for this subscription session. The Subscriber uses it to request more elements or cancel the session.
 
-Việc tiếp nhận đăng ký không nhất thiết có nghĩa Publisher đã đọc toàn bộ dữ liệu hoặc đã hoàn thành công việc. Nó chỉ thiết lập quan hệ để hai phía bắt đầu trao đổi theo giao thức.
+Accepting a subscription does not necessarily mean the Publisher has read all the data or finished its work. It simply establishes the relationship so both sides can begin exchanging signals under the protocol.
 
-### Phát tín hiệu dữ liệu theo nhu cầu
+### Emitting Data Signals According to Demand
 
-Sau khi đăng ký, Publisher không được tùy ý phát số phần tử vượt quá nhu cầu đã được Subscriber yêu cầu. Nếu Subscriber gọi `request(5)`, Publisher có thể phát tối đa năm phần tử qua `onNext` cho Subscription đó, trừ khi luồng kết thúc sớm bằng `onComplete` hoặc `onError`.
+After subscription, a Publisher must not arbitrarily emit more elements than the demand requested by the Subscriber. If a Subscriber calls `request(5)`, the Publisher may emit at most five elements via `onNext` for that Subscription, unless the stream terminates early with `onComplete` or `onError`.
 
-Quy tắc này là nền tảng của backpressure. Bên tiêu thụ báo khả năng tiếp nhận; bên phát điều chỉnh lượng dữ liệu theo demand. Publisher phải theo dõi demand và bảo đảm không phát vượt số phần tử đã được yêu cầu.
+This rule is the foundation of backpressure. The consumer reports its capacity to receive; the emitter adjusts data volume according to demand. The Publisher must track demand and ensure it does not emit beyond the requested number of elements.
 
-### Kết thúc hoặc báo lỗi
+### Completing or Signaling Errors
 
-Một luồng có thể kết thúc bình thường bằng `onComplete()`, hoặc kết thúc do lỗi bằng `onError(Throwable)`. Khi đã phát tín hiệu kết thúc, Publisher không được phát thêm phần tử hay một tín hiệu kết thúc khác trên cùng Subscription.
+A stream can end normally with `onComplete()`, or end due to an error with `onError(Throwable)`. Once a terminal signal has been emitted, the Publisher must not emit any further elements or another terminal signal on the same Subscription.
 
-Một Publisher hữu hạn có thể phát một số phần tử rồi hoàn tất. Một Publisher vô hạn có thể tiếp tục phát cho tới khi Subscriber hủy hoặc xảy ra lỗi. Một Publisher có thể hoàn tất ngay mà không phát phần tử nào; đây là trường hợp luồng rỗng.
+A finite Publisher can emit some number of elements and then complete. An infinite Publisher can keep emitting until the Subscriber cancels or an error occurs. A Publisher can also complete immediately without emitting any elements; this is the empty stream case.
 
-### Tôn trọng cancellation
+### Respecting Cancellation
 
-Subscriber có thể gọi `cancel()` để thông báo rằng nó không còn muốn nhận dữ liệu. Publisher cần dừng hoặc thu hẹp công việc có thể dừng, giải phóng tài nguyên gắn với Subscription và không tiếp tục gửi tín hiệu tới Subscriber đã hủy.
+A Subscriber may call `cancel()` to signal that it no longer wants to receive data. The Publisher needs to stop or scale back stoppable work, release resources bound to the Subscription, and stop sending signals to the canceled Subscriber.
 
-Cancellation là tín hiệu điều khiển bất đồng bộ. Nó không bảo đảm hoàn tác một tác dụng phụ đã xảy ra, chẳng hạn một lệnh ghi đã được cơ sở dữ liệu xác nhận hoặc một HTTP request đã được dịch vụ từ xa xử lý.
+Cancellation is an asynchronous control signal. It does not guarantee undoing a side effect that has already occurred, such as a write already committed by a database or an HTTP request already processed by a remote service.
 
-## 3. Trình tự đăng ký và phát tín hiệu
+## 3. Sequence of Subscription and Signal Emission
 
-Một phiên trao đổi cơ bản diễn ra theo trình tự:
+A basic exchange session follows this sequence:
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Mã ứng dụng
+    participant C as Application Code
     participant P as Publisher
     participant S as Subscriber
     participant U as Subscription
     C->>P: subscribe(S)
     P->>S: onSubscribe(U)
     S->>U: request(2)
-    U->>P: cập nhật demand
+    U->>P: update demand
     P-->>S: onNext(item 1)
     P-->>S: onNext(item 2)
     S->>U: request(3)
-    U->>P: cập nhật demand
+    U->>P: update demand
     P-->>S: onNext(item 3)
     P-->>S: onNext(item 4)
     P-->>S: onNext(item 5)
     P-->>S: onComplete()
 ~~~
 
-Các bước có thể được diễn giải như sau:
+The steps can be explained as follows:
 
-1. Mã ứng dụng gọi `publisher.subscribe(subscriber)`.
-2. Publisher thiết lập Subscription và gọi `subscriber.onSubscribe(subscription)`.
-3. Subscriber quyết định lượng dữ liệu nó sẵn sàng nhận bằng `subscription.request(n)`.
-4. Publisher phát tối đa số phần tử tương ứng với demand đã nhận.
-5. Subscriber có thể yêu cầu thêm, hoặc hủy Subscription khi không cần nhận tiếp.
-6. Publisher kết thúc luồng bằng `onComplete` hoặc `onError` khi điều kiện kết thúc xảy ra.
+1. Application code calls `publisher.subscribe(subscriber)`.
+2. The Publisher sets up a Subscription and calls `subscriber.onSubscribe(subscription)`.
+3. The Subscriber decides how much data it is ready to receive via `subscription.request(n)`.
+4. The Publisher emits at most the number of elements corresponding to the received demand.
+5. The Subscriber can request more, or cancel the Subscription when it no longer needs to receive further data.
+6. The Publisher terminates the stream with `onComplete` or `onError` when the termination condition occurs.
 
-Trong thực tế, các bước có thể diễn ra đồng bộ trên cùng thread hoặc bất đồng bộ qua scheduler, executor hay event loop. Không nên giả định rằng lời gọi `subscribe` luôn trả về trước khi Subscriber nhận phần tử đầu tiên. Điều cần dựa vào là hợp đồng tín hiệu và demand, không phải một lịch thực thi thread cố định.
+In practice, these steps may occur synchronously on the same thread or asynchronously via a scheduler, executor, or event loop. You should not assume that the `subscribe` call always returns before the Subscriber receives the first element. What you must rely on is the signal and demand contract, not a fixed thread execution schedule.
 
-## 4. Một Publisher có thể nhận nhiều Subscriber
+## 4. A Publisher Can Accept Multiple Subscribers
 
-Một Publisher có thể được nhiều Subscriber đăng ký. Mỗi lần đăng ký tạo một quan hệ Subscription riêng, với demand và cancellation độc lập.
+One Publisher can be subscribed to by multiple Subscribers. Each subscription creates a separate Subscription relationship, with independent demand and cancellation.
 
 ~~~mermaid
 flowchart TD
@@ -124,7 +124,7 @@ flowchart TD
     U3 --> S3[Subscriber C]
 ~~~
 
-Ví dụ, cùng một Publisher được hai Subscriber đăng ký:
+For example, the same Publisher subscribed to by two Subscribers:
 
 ~~~java
 Flux<String> messages = Flux.just("created", "paid", "shipped");
@@ -133,25 +133,25 @@ messages.subscribe(value -> log.info("Audit: {}", value));
 messages.subscribe(value -> log.info("Metrics: {}", value));
 ~~~
 
-Với nguồn cold như `Flux.just`, mỗi subscription thông thường nhận một lần thực thi độc lập của nguồn và thấy các phần tử từ đầu. Subscriber đầu tiên không tiêu thụ mất dữ liệu của Subscriber thứ hai.
+With a cold source like `Flux.just`, each subscription typically receives an independent execution of the source and sees elements from the beginning. The first Subscriber does not consume away the data for the second Subscriber.
 
-Tuy nhiên, hành vi này phụ thuộc loại Publisher. Một nguồn hot có thể phát sự kiện độc lập với thời điểm Subscriber đăng ký. Subscriber đến muộn chỉ nhận các sự kiện từ thời điểm nó tham gia, trừ khi nguồn hỗ trợ replay hoặc lưu trữ. Vì vậy, khi thiết kế nguồn, cần xác định rõ liệu mỗi Subscriber có nhận một luồng độc lập hay cùng quan sát một luồng sự kiện đang diễn ra.
+However, this behavior depends on the Publisher type. A hot source may emit events independently of when a Subscriber subscribes. A late Subscriber only receives events from the moment it joins, unless the source supports replay or buffering. Therefore, when designing a source, you must clearly define whether each Subscriber receives an independent stream or observes the same ongoing event stream.
 
-Cũng cần lưu ý rằng nhiều Subscription có thể đồng nghĩa với nhiều lần thực hiện tác dụng phụ. Nếu Publisher cold bọc một truy vấn cơ sở dữ liệu, hai subscription có thể tạo hai truy vấn. Nếu Publisher phát lệnh thanh toán, việc đăng ký hai lần có thể kích hoạt hai lần thanh toán. Muốn chia sẻ một lần thực thi hoặc một kết quả, cần dùng cơ chế chia sẻ phù hợp và hiểu vòng đời của nó.
+Also note that multiple Subscriptions can mean multiple executions of side effects. If a cold Publisher wraps a database query, two subscriptions may execute two queries. If a Publisher issues a payment command, subscribing twice may trigger two payments. To share a single execution or result, use an appropriate sharing mechanism and understand its lifecycle.
 
-## 5. Publisher cold và hot
+## 5. Cold and Hot Publishers
 
-Hai cách tổ chức nguồn thường gặp là cold Publisher và hot Publisher.
+Two common ways of organizing sources are cold Publishers and hot Publishers.
 
-| Đặc điểm | Cold Publisher | Hot Publisher |
+| Characteristic | Cold Publisher | Hot Publisher |
 |---|---|---|
-| Thời điểm nguồn phát | Thường bắt đầu theo từng subscription | Có thể phát độc lập với subscription cụ thể |
-| Dữ liệu Subscriber mới nhận | Thường bắt đầu từ đầu nguồn | Thường chỉ nhận sự kiện từ khi đăng ký |
-| Ví dụ | `Flux.fromIterable(list)`, `Mono.fromCallable(...)` | Sự kiện từ UI, cảm biến hoặc luồng broker đang chạy |
-| Số lần thực thi | Thường một lần cho mỗi subscription | Phụ thuộc nguồn và chính sách chia sẻ |
-| Vấn đề cần quan tâm | Tránh lặp tác dụng phụ ngoài ý muốn | Xử lý Subscriber đến muộn và chính sách replay/buffer |
+| When emission starts | Typically starts per subscription | Can emit independently of any specific subscription |
+| Data received by new Subscriber | Typically starts from the beginning of the source | Typically only receives events from the time of subscription |
+| Examples | `Flux.fromIterable(list)`, `Mono.fromCallable(...)` | Events from UI, sensors, or a running broker stream |
+| Number of executions | Usually once per subscription | Depends on the source and sharing policy |
+| Key concern | Avoiding unintended repeated side effects | Handling late Subscribers and replay/buffer policies |
 
-Ví dụ nguồn cold:
+Example of a cold source:
 
 ~~~java
 Flux<Integer> cold = Flux.defer(() -> {
@@ -163,9 +163,9 @@ cold.subscribe(value -> log.info("A: {}", value));
 cold.subscribe(value -> log.info("B: {}", value));
 ~~~
 
-Mỗi subscription gọi supplier trong `defer` và tạo một luồng mới. Cả A và B đều nhận các giá trị từ 1 đến 3.
+Each subscription invokes the supplier inside `defer` and creates a new stream. Both A and B receive the values 1 through 3.
 
-Với nguồn hot, sự kiện có thể đã bắt đầu trước khi một Subscriber đăng ký. Trong Reactor, `Sinks.Many` có thể dùng để minh họa nguồn sự kiện được phát bởi một thành phần khác:
+With a hot source, events may have already started before a Subscriber subscribes. In Reactor, `Sinks.Many` can be used to illustrate an event source emitted by another component:
 
 ~~~java
 Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer();
@@ -180,23 +180,23 @@ hot.subscribe(value -> log.info("Listener B: {}", value));
 sink.tryEmitNext("event-2");
 ~~~
 
-Với cấu hình multicast này, Listener A nhận `event-1` và `event-2`; Listener B đăng ký sau khi `event-1` đã phát nên chỉ nhận `event-2`. Chính sách cụ thể phụ thuộc loại Sink và cấu hình buffer/replay được chọn.
+With this multicast configuration, Listener A receives `event-1` and `event-2`; Listener B subscribes after `event-1` was emitted so it only receives `event-2`. The exact policy depends on the chosen Sink type and buffer/replay configuration.
 
-Không nên xem cold luôn tốt hơn hot. Cold phù hợp khi mỗi Subscriber cần một lần tính toán hoặc đọc nguồn riêng. Hot phù hợp khi nhiều thành phần cần quan sát một luồng sự kiện đang diễn ra. Quyết định cần dựa trên ý nghĩa dữ liệu, chi phí tạo nguồn và yêu cầu về sự kiện bị bỏ lỡ.
+You should not assume cold is always better than hot. Cold is suitable when each Subscriber needs its own computation or source read. Hot is suitable when multiple components need to observe an ongoing event stream. The decision should be based on data semantics, source creation cost, and requirements around missed events.
 
-## 6. Quan hệ giữa Publisher, Subscriber và Subscription
+## 6. Relationship Between Publisher, Subscriber, and Subscription
 
-Ba thành phần tạo thành giao thức nhưng có trách nhiệm khác nhau:
+The three components form the protocol yet carry distinct responsibilities:
 
-| Thành phần | Vai trò | Phương thức / hành động chính |
+| Component | Role | Primary Methods / Actions |
 |---|---|---|
-| Publisher | Cung cấp luồng và tiếp nhận đăng ký | `subscribe(Subscriber)` |
-| Subscriber | Nhận tín hiệu và quyết định nhu cầu | `onSubscribe`, `onNext`, `onError`, `onComplete` |
-| Subscription | Điều khiển một phiên đăng ký | `request(n)`, `cancel()` |
+| Publisher | Provides the stream and accepts subscriptions | `subscribe(Subscriber)` |
+| Subscriber | Receives signals and decides demand | `onSubscribe`, `onNext`, `onError`, `onComplete` |
+| Subscription | Controls a single subscription session | `request(n)`, `cancel()` |
 
-Publisher không nhận `request(n)` trực tiếp từ Subscriber qua API `Publisher`. Subscriber nhận Subscription trong `onSubscribe`, sau đó điều khiển nhu cầu thông qua đối tượng này. Cách phân chia này cho phép mỗi Subscriber có một lượng demand và trạng thái hủy độc lập ngay cả khi nhiều Subscriber dùng chung một Publisher.
+The Publisher does not receive `request(n)` directly from the Subscriber via the `Publisher` API. The Subscriber receives a Subscription in `onSubscribe`, then controls demand through that object. This separation allows each Subscriber to have independent demand and cancellation state even when multiple Subscribers share one Publisher.
 
-API Subscription:
+Subscription API:
 
 ~~~java
 public interface Subscription {
@@ -205,13 +205,13 @@ public interface Subscription {
 }
 ~~~
 
-`request(n)` yêu cầu Publisher phát thêm tối đa `n` phần tử cho Subscription. Giá trị `n` phải dương; yêu cầu không hợp lệ phải được xử lý theo hợp đồng Reactive Streams. Các yêu cầu tích lũy được quản lý như demand còn lại, có thể tăng qua nhiều lần gọi `request`.
+`request(n)` asks the Publisher to emit at most `n` additional elements for the Subscription. The value `n` must be positive; invalid requests must be handled according to the Reactive Streams contract. Accumulated requests are tracked as remaining demand, which can increase across multiple `request` calls.
 
-`cancel()` thông báo Subscriber dừng nhận tín hiệu. Việc hủy không trả về kết quả và không phải một lệnh đồng bộ bảo đảm mọi hoạt động nền đã dừng ngay tại thời điểm gọi.
+`cancel()` tells the Subscriber to stop receiving signals (notifies the Publisher that the Subscriber is stopping reception). Cancellation returns no result and is not a synchronous command guaranteeing that all background activity has stopped at the moment of the call.
 
-## 7. Ví dụ Subscriber tự điều khiển demand
+## 7. Example of a Subscriber Managing Demand Itself
 
-Trong Reactor, các overload `subscribe` tiện lợi thường tự yêu cầu dữ liệu để người dùng tập trung vào callback xử lý. Để nhìn rõ giao thức, ta có thể cài đặt một Subscriber từ API Reactive Streams:
+In Reactor, convenience `subscribe` overloads typically request data automatically so users can focus on processing callbacks. To see the protocol clearly, we can implement a Subscriber using the Reactive Streams API:
 
 ~~~java
 import org.reactivestreams.Subscriber;
@@ -253,16 +253,16 @@ Flux.range(1, 5)
     .subscribe(new TwoAtATimeSubscriber<>());
 ~~~
 
-Subscriber yêu cầu hai phần tử đầu tiên trong `onSubscribe`. Sau mỗi hai phần tử nhận được, nó yêu cầu thêm hai phần tử. Publisher có thể phát phần tử theo demand và kết thúc khi nguồn hữu hạn đã phát đủ năm phần tử.
+The Subscriber requests the first two elements in `onSubscribe`. After every two elements received, it requests two more elements. The Publisher can emit elements according to demand and terminates once the finite source has emitted all five elements.
 
-Ví dụ trên tập trung vào minh họa giao thức. Trong ứng dụng thực tế, cần xử lý trường hợp Subscriber hủy, tránh gọi `request` sau khi đã kết thúc và bảo đảm các callback an toàn khi có tín hiệu bất đồng bộ. Không nên dùng `subscribe()` tùy tiện ở giữa một pipeline đang xây dựng vì nó tạo một subscription độc lập, tách luồng công việc khỏi chuỗi lỗi và cancellation của pipeline bên ngoài.
+The example above focuses on demonstrating the protocol. In real applications, you need to handle Subscriber cancellation, avoid calling `request` after termination, and ensure callbacks are safe under asynchronous signals. You should not arbitrarily call `subscribe()` in the middle of a pipeline being constructed because it creates an independent subscription, detaching that workflow from the outer pipeline's error and cancellation chain.
 
-## 8. Publisher trong Reactor: Mono và Flux
+## 8. Publishers in Reactor: Mono and Flux
 
-Reactor cung cấp hai kiểu Publisher phổ biến:
+Reactor provides two common Publisher types:
 
-- `Mono<T>`: phát tối đa một phần tử, sau đó hoàn tất; hoặc hoàn tất rỗng; hoặc kết thúc bằng lỗi.
-- `Flux<T>`: phát từ không đến nhiều phần tử, sau đó hoàn tất; hoặc kết thúc bằng lỗi.
+- `Mono<T>`: emits at most one element, then completes; or completes empty; or terminates with an error.
+- `Flux<T>`: emits zero to many elements, then completes; or terminates with an error.
 
 ~~~java
 Mono<String> one = Mono.just("hello");
@@ -270,9 +270,9 @@ Mono<String> one = Mono.just("hello");
 Flux<String> many = Flux.just("alpha", "beta", "gamma");
 ~~~
 
-Cả hai đều là Publisher, do đó có thể được truyền cho toán tử nhận Publisher, được subscribe bởi Subscriber hoặc ghép vào pipeline khác.
+Both are Publishers, so they can be passed to operators accepting a Publisher, subscribed to by a Subscriber, or composed into another pipeline.
 
-Một Publisher có thể được tạo từ nhiều nguồn:
+A Publisher can be created from many sources:
 
 ~~~java
 Mono<User> fromDatabase = userRepository.findById(userId);
@@ -282,13 +282,13 @@ Flux<Event> fromCollection = Flux.fromIterable(events);
 Flux<Long> ticks = Flux.interval(Duration.ofSeconds(1));
 ~~~
 
-Các ví dụ có đặc tính khác nhau:
+The examples have different characteristics:
 
-- `fromDatabase` thường chỉ bắt đầu truy vấn khi có subscription theo cách triển khai repository reactive.
-- `fromCollection` có thể phát lần lượt phần tử từ collection cho từng subscription.
-- `ticks` là nguồn phát theo thời gian và có thể tiếp tục cho đến khi bị hủy.
+- `fromDatabase` typically starts the query only upon subscription according to how reactive repositories are implemented.
+- `fromCollection` can emit elements sequentially from the collection for each subscription.
+- `ticks` is a time-based source and can continue until canceled.
 
-Publisher cũng có thể được tạo bằng cách kết hợp nguồn khác:
+A Publisher can also be created by combining other sources:
 
 ~~~java
 Flux<Receipt> receipts =
@@ -296,71 +296,71 @@ Flux<Receipt> receipts =
         .flatMap(orderId -> paymentClient.findReceipt(orderId), 16);
 ~~~
 
-Ở đây, kết quả là một Publisher mới. Toán tử `flatMap` nhận Publisher nguồn, đăng ký với Publisher con khi có phần tử đầu vào và ghép các tín hiệu kết quả thành luồng đầu ra. Giới hạn concurrency là 16 Publisher con hoạt động đồng thời trong ví dụ.
+Here, the result is a new Publisher. The `flatMap` operator takes the source Publisher, subscribes to inner Publishers as input elements arrive, and merges the resulting signals into the output stream. The concurrency limit is 16 active inner Publishers at a time in this example.
 
-### `subscribe` tiện lợi trong Reactor
+### Convenience `subscribe` in Reactor
 
-Reactor cung cấp các overload tiện lợi:
+Reactor provides convenient overloads:
 
 ~~~java
 Flux.range(1, 3)
     .subscribe(value -> log.info("Value: {}", value));
 ~~~
 
-Lời gọi trên đăng ký một Subscriber và dùng hành vi yêu cầu dữ liệu tự động của overload tiện lợi. Nó hữu ích ở điểm bắt đầu một luồng độc lập, nhưng trong chuỗi xử lý nghiệp vụ, thường nên trả về `Mono` hoặc `Flux` để caller ghép tiếp các toán tử, quản lý lỗi và quyết định subscription ở biên thích hợp.
+The call above registers a Subscriber and uses the convenience overload's automatic data-requesting behavior. It is useful at the entry point of an independent flow, but within business processing chains, you should usually return `Mono` or `Flux` so the caller can compose further operators, manage errors, and decide subscription at the appropriate boundary.
 
-Có hai cách dùng `subscribe` cần phân biệt:
+Two ways of using `subscribe` must be distinguished:
 
 ~~~java
-// Đăng ký bằng Subscriber theo hợp đồng Reactive Streams.
+// Subscribing with a Subscriber per the Reactive Streams contract.
 publisher.subscribe(customSubscriber);
 
-// Overload tiện lợi của Reactor, trả về Disposable.
+// Reactor convenience overload, returning a Disposable.
 Disposable disposable = flux.subscribe(value -> process(value));
 ~~~
 
-`Disposable` trong Reactor là handle tiện lợi để hủy subscription. Nó không thay thế kiểu `Subscription` trong giao thức Reactive Streams khi làm việc trực tiếp với `Subscriber`.
+`Disposable` in Reactor is a convenience handle for canceling a subscription. It does not replace the `Subscription` type in the Reactive Streams protocol when working directly with a `Subscriber`.
 
-## 9. Các quy tắc giao thức Publisher cần giữ
+## 9. Publisher Protocol Rules to Uphold
 
-Khi tự triển khai Publisher hoặc tích hợp một nguồn dữ liệu bên ngoài, cần bảo đảm những quy tắc cơ bản sau:
+When implementing a Publisher yourself or integrating an external data source, ensure these fundamental rules:
 
-1. Gọi `onSubscribe` trước bất kỳ tín hiệu nào khác tới Subscriber.
-2. Không phát nhiều phần tử hơn lượng demand còn lại của Subscription.
-3. Các tín hiệu `onNext` của một Subscription phải được tuần tự hóa, không gọi chồng lấn đồng thời.
-4. Luồng kết thúc bằng tối đa một tín hiệu `onComplete` hoặc `onError`.
-5. Không phát thêm tín hiệu sau tín hiệu kết thúc hoặc sau khi Subscriber đã hủy.
-6. Tôn trọng yêu cầu cancellation và giải phóng tài nguyên có thể giải phóng.
-7. Không dùng `request(n)` như một cơ chế giới hạn tốc độ theo thời gian; nó biểu thị số phần tử mà Subscriber sẵn sàng nhận.
+1. Call `onSubscribe` before any other signal to the Subscriber.
+2. Do not emit more elements than the remaining demand of the Subscription.
+3. `onNext` signals for a Subscription must be serialized, never invoked concurrently in an overlapping manner.
+4. A stream ends with at most one `onComplete` or `onError` signal.
+5. Do not emit further signals after a terminal signal or after the Subscriber has canceled.
+6. Respect cancellation requests and release releasable resources.
+7. Do not treat `request(n)` as a time-based rate-limiting mechanism; it represents the number of elements the Subscriber is ready to receive.
 
-Một Publisher tự viết phải xử lý đồng bộ hóa demand và phát tín hiệu cẩn thận. Các race condition giữa `request`, `cancel` và việc nguồn phát dữ liệu có thể dẫn tới phát vượt demand, phát sau khi hủy hoặc phát tín hiệu đồng thời. Trong hầu hết ứng dụng, nên dùng các Publisher và operator đã được thư viện kiểm chứng thay vì tự xây dựng giao thức từ đầu.
+A custom Publisher must handle demand synchronization and signal emission carefully. Race conditions between `request`, `cancel`, and source emission can lead to emitting beyond demand, emitting after cancellation, or concurrent signal emission. In most applications, prefer library-tested Publishers and operators rather than building the protocol from scratch.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-- **Publisher là một collection:** collection lưu các phần tử có sẵn; Publisher mô tả hoặc cung cấp một giao thức phát tín hiệu có thể bất đồng bộ và chịu backpressure.
-- **Gọi `subscribe` nghĩa là toàn bộ dữ liệu được tải ngay:** subscription thiết lập phiên trao đổi. Lượng dữ liệu được phát phụ thuộc demand và đặc tính nguồn.
-- **Publisher chỉ nhận được một Subscriber:** nhiều Publisher hỗ trợ nhiều subscription độc lập; hành vi dữ liệu mỗi Subscriber nhận phụ thuộc nguồn cold hay hot.
-- **Publisher tự nhận demand:** Subscriber nhận `Subscription` trong `onSubscribe` và gọi `request(n)` trên Subscription đó.
-- **`request(10)` nghĩa là 10 phần tử mỗi giây:** demand là số phần tử, không phải tốc độ theo thời gian.
-- **Hủy subscription sẽ hoàn tác tác vụ đã thực hiện:** cancellation yêu cầu dừng công việc còn có thể dừng; nó không đảo ngược side effect đã được xác nhận.
-- **Mọi Publisher đều bắt đầu phát từ đầu cho Subscriber mới:** nguồn hot có thể đã phát sự kiện trước khi Subscriber đăng ký.
-- **Gọi `subscribe` trong mọi hàm xử lý là cách ghép pipeline:** subscribe lồng nhau tạo luồng độc lập, có thể làm mất khả năng truyền lỗi, backpressure và cancellation từ pipeline ngoài.
+- **A Publisher is a collection:** a collection stores pre-existing elements; a Publisher describes or provides a signaling protocol that can be asynchronous and subject to backpressure.
+- **Calling `subscribe` means all data is loaded immediately:** subscription establishes an exchange session. The amount of data emitted depends on demand and source characteristics.
+- **A Publisher can only accept one Subscriber:** many Publishers support multiple independent subscriptions; what data each Subscriber receives depends on whether the source is cold or hot.
+- **A Publisher receives demand by itself:** the Subscriber receives a `Subscription` in `onSubscribe` and calls `request(n)` on that Subscription.
+- **`request(10)` means 10 elements per second:** demand is an element count, not a time-based rate.
+- **Canceling a subscription undoes executed operations:** cancellation requests stopping stoppable work; it does not reverse already committed side effects.
+- **Every Publisher starts emitting from the beginning for a new Subscriber:** a hot source may have already emitted events before the Subscriber subscribed.
+- **Calling `subscribe` in every processing function is how you compose a pipeline:** nested subscribes create independent flows, which can break error propagation, backpressure, and cancellation from the outer pipeline.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercise
 
-Một ứng dụng có Publisher phát sự kiện trạng thái đơn hàng. Hai thành phần cần đăng ký: một thành phần ghi audit và một thành phần cập nhật màn hình quản trị. Thành phần audit xử lý chậm hơn thành phần giao diện.
+An application has a Publisher emitting order status events. Two components need to subscribe: one component writes audit logs and one component updates an admin dashboard. The audit component processes slower than the UI component.
 
-Hãy trả lời:
+Answer the following:
 
-1. Publisher cần làm gì khi hai Subscriber cùng gọi `subscribe`?
-2. Vì sao mỗi Subscriber cần một Subscription riêng?
-3. Nếu Publisher là cold, hai Subscriber có thể nhận cùng toàn bộ sự kiện theo cách nào? Nếu Publisher là hot và đã phát một sự kiện trước khi Subscriber thứ hai đăng ký, điều gì có thể xảy ra?
-4. Nếu audit chỉ yêu cầu `request(1)` còn giao diện yêu cầu `request(20)`, Publisher phải tôn trọng demand của từng Subscription ra sao?
-5. Khi giao diện đóng và gọi `cancel()`, audit có cần bị hủy theo không? Vì sao?
-6. Nếu audit không thể xử lý kịp tốc độ sự kiện, cần xem xét backpressure, buffer hoặc chính sách lưu bền vững nào?
+1. What does the Publisher need to do when both Subscribers call `subscribe`?
+2. Why does each Subscriber need its own Subscription?
+3. If the Publisher is cold, how can both Subscribers receive the same full set of events? If the Publisher is hot and already emitted an event before the second Subscriber subscribed, what can happen?
+4. If the audit component only requests `request(1)` while the UI requests `request(20)`, how must the Publisher respect each Subscription's demand?
+5. When the UI closes and calls `cancel()`, does the audit component need to be canceled as well? Why?
+6. If the audit component cannot keep up with the event rate, what backpressure, buffering, or durable storage policies need to be considered?
 
-**Gợi ý:** hai Subscriber có trạng thái demand và cancellation độc lập. Với nguồn cold, mỗi subscription thường có một lần thực thi riêng. Với nguồn hot multicast, cần quyết định rõ hành vi khi Subscriber chậm và Subscriber đến muộn; không giả định rằng mọi Subscriber tự động nhận lại lịch sử sự kiện.
+**Hint:** two Subscribers have independent demand and cancellation states. For a cold source, each subscription usually gets its own execution. For a hot multicast source, you must explicitly decide the behavior for slow Subscribers and late Subscribers; do not assume every Subscriber automatically receives event history.
 
-## Kết luận
+## Conclusion
 
-Publisher là điểm cung cấp tín hiệu và tiếp nhận đăng ký trong Reactive Streams. Khi Subscriber đăng ký, Publisher thiết lập Subscription, phát tín hiệu `onSubscribe`, rồi điều phối dữ liệu theo demand cho tới khi hoàn tất, gặp lỗi hoặc bị hủy. `Mono` và `Flux` đưa hợp đồng này vào hệ sinh thái Reactor, cho phép xây dựng nguồn cold hoặc hot và kết hợp nhiều luồng bằng toán tử. Khi hiểu Publisher, Subscription và Subscriber như ba trách nhiệm riêng, ta có thể thiết kế điểm phát dữ liệu rõ ràng, kiểm soát backpressure và dự đoán được hành vi khi có nhiều thành phần cùng đăng ký.
+The Publisher is the signal-providing and subscription-accepting point in Reactive Streams. When a Subscriber subscribes, the Publisher establishes a Subscription, emits `onSubscribe`, and coordinates data according to demand until completion, error, or cancellation. `Mono` and `Flux` bring this contract into the Reactor ecosystem, enabling you to build cold or hot sources and combine multiple streams using operators. By understanding Publisher, Subscription, and Subscriber as three distinct responsibilities, you can design clear emission points, control backpressure, and predict behavior when multiple components subscribe simultaneously.

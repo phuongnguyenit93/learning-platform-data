@@ -1,54 +1,54 @@
-# Artifact là gì: thư viện, ứng dụng và các tệp đi kèm
+# What Is an Artifact: Libraries, Applications, and Accompanying Files
 
-Trong quy trình build Java, **artifact** là sản phẩm được tạo ra và đóng gói để một bên khác có thể sử dụng, phân phối, triển khai hoặc lưu trữ. Artifact có thể là một thư viện JAR để project khác thêm vào dependency, một executable JAR để chạy ứng dụng, một WAR để triển khai lên application server, một distribution ZIP/TAR chứa chương trình và các file cần thiết, hoặc một container image.
+In a Java build process, an **artifact** is a product created and packaged so that another party can use, distribute, deploy, or store it. An artifact can be a library JAR for another project to add as a dependency, an executable JAR to run an application, a WAR to deploy to an application server, a distribution ZIP/TAR containing a program and required files, or a container image.
 
-Vì vậy, artifact không chỉ có nghĩa là “một file JAR”. Điều quan trọng là artifact được tạo ra để phục vụ ai, được tiêu thụ theo cách nào, cần những thành phần nào đi kèm và được nhận diện bằng thông tin phiên bản nào.
+Therefore, an artifact does not simply mean "a JAR file." What matters is who the artifact is built for, how it is consumed, what accompanying components it requires, and what version information identifies it.
 
-Một thư viện và một ứng dụng có thể cùng được build từ Java source và cùng tạo file JAR, nhưng hợp đồng sử dụng của chúng khác nhau. Thư viện được project khác đưa vào classpath để sử dụng API. Ứng dụng được khởi chạy hoặc triển khai như một sản phẩm hoàn chỉnh. Các file đi kèm như POM, Gradle module metadata, checksum, chữ ký, source JAR, Javadoc, license, SBOM hoặc file cấu hình giúp người dùng và hệ thống phân phối hiểu, xác minh và sử dụng artifact đúng cách.
+A library and an application may both be built from Java source and both produce a JAR file, yet their usage contracts differ. A library is placed on the classpath by another project to consume its API. An application is launched or deployed as a complete product. Accompanying files such as POMs, Gradle Module Metadata, checksums, signatures, source JARs, Javadoc, licenses, SBOMs, or configuration files help users and distribution systems understand, verify, and use the artifact properly.
 
-## 1. Hiểu artifact qua mục đích sử dụng
+## 1. Understanding Artifacts Through Intended Use
 
-Có thể định nghĩa artifact theo ba yếu tố:
+An artifact can be defined by three elements:
 
-- **Nội dung:** file hoặc gói chứa code, resource, dependency, metadata hay tài liệu.
-- **Danh tính:** tên, phiên bản, loại file, classifier và thông tin nguồn gốc.
-- **Hợp đồng tiêu thụ:** cách người dùng hoặc hệ thống khác lấy và sử dụng sản phẩm đó.
+- **Content:** the file or package containing code, resources, dependencies, metadata, or documentation.
+- **Identity:** name, version, file type, classifier, and origin information.
+- **Consumption contract:** how users or other systems retrieve and use that product.
 
-Ví dụ:
+For example:
 
-| Artifact | Ai sử dụng? | Cách sử dụng |
+| Artifact | Who Uses It? | How It Is Used |
 |---|---|---|
-| `orders-domain-1.4.0.jar` | Một Java service khác | Khai báo dependency và gọi API |
-| `orders-service-1.4.0.jar` dạng executable | Runtime hoặc người vận hành | Chạy bằng `java -jar` nếu được đóng gói phù hợp |
-| `orders-service-1.4.0.war` | Application server hoặc container servlet | Triển khai theo mô hình WAR |
-| `orders-service-1.4.0-dist.zip` | Người cài đặt hoặc hệ thống triển khai | Giải nén và chạy script đi kèm |
-| Container image | Container runtime hoặc nền tảng orchestration | Pull image rồi tạo container |
-| POM hoặc Gradle module metadata | Build tool của consumer | Đọc dependency và thông tin publication |
+| `orders-domain-1.4.0.jar` | Another Java service | Declare as a dependency and call its API |
+| Executable `orders-service-1.4.0.jar` | Runtime or operator | Run with `java -jar` if packaged appropriately |
+| `orders-service-1.4.0.war` | Application server or servlet container | Deploy using the WAR model |
+| `orders-service-1.4.0-dist.zip` | Installer or deployment system | Extract and run included scripts |
+| Container image | Container runtime or orchestration platform | Pull the image and create containers |
+| POM or Gradle module metadata | Consumer's build tool | Read dependency and publication information |
 
-Một artifact có thể được tạo bởi Gradle task, Maven plugin, công cụ đóng gói container hoặc một pipeline kết hợp nhiều công cụ. Artifact cuối cùng thường được đưa vào repository, registry hoặc hệ thống lưu trữ để consumer lấy về.
+An artifact can be produced by a Gradle task, a Maven plugin, a container packaging tool, or a pipeline combining multiple tools. The final artifact is typically pushed to a repository, registry, or storage system for consumers to retrieve.
 
-### 1.1. Artifact không đồng nghĩa với mọi file trong thư mục build
+### 1.1. Not Every File in the Build Directory Is an Artifact
 
-Thư mục `build/` có thể chứa rất nhiều file:
+The `build/` directory can contain many files:
 
-- Class files đã biên dịch.
-- Source được sinh tự động.
-- Resource đã xử lý.
-- Test results và reports.
-- File tạm.
-- JAR hoặc WAR.
-- ZIP distribution.
-- Metadata phục vụ publication.
+- Compiled class files.
+- Generated sources.
+- Processed resources.
+- Test results and reports.
+- Temporary files.
+- JARs or WARs.
+- Distribution ZIPs.
+- Metadata for publication.
 
-Một số file là intermediate output chỉ phục vụ task tiếp theo. Một số file là artifact cần phân phối. Một số file là báo cáo kiểm chứng. Chỉ vì một file nằm trong `build/` không có nghĩa file đó là sản phẩm được phát hành.
+Some files are intermediate outputs that only feed subsequent tasks. Some files are artifacts meant for distribution. Some files are verification reports. Just because a file resides in `build/` does not mean it is a published product.
 
-Cũng có artifact được tạo bên ngoài thư mục `build/`, ví dụ container image được đẩy lên registry hoặc gói được xuất bản bởi một hệ thống release. Hãy xác định artifact dựa trên task tạo ra nó và mục đích tiêu thụ, không chỉ dựa vào vị trí file.
+There are also artifacts created outside the `build/` directory, such as a container image pushed to a registry or a package published by a release system. Identify an artifact based on the task that creates it and its consumption purpose, not merely on the file's location.
 
-## 2. Thư viện Java: artifact để project khác sử dụng
+## 2. Java Libraries: Artifacts for Other Projects to Use
 
-Một Java library cung cấp code và resource để project khác sử dụng. Consumer thường không chạy thư viện như một chương trình độc lập. Họ khai báo thư viện trong dependency configuration, build tool tải artifact và đưa nó vào compile classpath hoặc runtime classpath tùy mục đích.
+A Java library provides code and resources for other projects to use. Consumers usually do not run a library as a standalone program. They declare the library in a dependency configuration, and the build tool downloads the artifact and places it on the compile classpath or runtime classpath depending on the purpose.
 
-Ví dụ, một project có thể khai báo:
+For example, a project might declare:
 
 ~~~groovy
 dependencies {
@@ -56,17 +56,17 @@ dependencies {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `com.example` là group.
-- `orders-domain` là artifact name.
-- `1.4.0` là version.
+- `com.example` is the group.
+- `orders-domain` is the artifact name.
+- `1.4.0` is the version.
 
-Build tool tìm publication có tọa độ tương ứng trong repository được cấu hình, đọc metadata và resolve các dependency cần thiết.
+The build tool locates the publication with matching coordinates in the configured repositories, reads its metadata, and resolves the required dependencies.
 
-### 2.1. Nội dung thường có trong library JAR
+### 2.1. Typical Contents of a Library JAR
 
-Một JAR thư viện thông thường có thể chứa:
+A typical library JAR may contain:
 
 ~~~text
 orders-domain-1.4.0.jar
@@ -80,19 +80,19 @@ orders-domain-1.4.0.jar
             └── OrderStatus.class
 ~~~
 
-Ngoài class files, JAR có thể chứa:
+In addition to class files, a JAR may contain:
 
-- Resource mà thư viện cần khi chạy.
-- File cấu hình mặc định hoặc schema.
-- Service provider configuration trong `META-INF/services/`.
-- Metadata do annotation processor hoặc framework sử dụng.
-- Package metadata hoặc thông tin module Java khi dự án có cấu hình tương ứng.
+- Resources the library needs at runtime.
+- Default configuration files or schemas.
+- Service provider configurations in `META-INF/services/`.
+- Metadata used by annotation processors or frameworks.
+- Package metadata or Java module information when the project is configured accordingly.
 
-Một library JAR thường không chứa tất cả dependency của nó. Dependency được mô tả qua publication metadata để consumer build tool resolve riêng. Đây là khác biệt quan trọng giữa một thư viện thông thường và một fat JAR hoặc shaded JAR.
+A library JAR typically does not bundle all of its dependencies. Dependencies are described through publication metadata so the consumer's build tool can resolve them separately. This is an important distinction between a regular library and a fat JAR or shaded JAR.
 
-### 2.2. API và implementation dependencies
+### 2.2. API and Implementation Dependencies
 
-Với Gradle Java Library plugin, có thể phân biệt dependency công khai và dependency nội bộ:
+With the Gradle Java Library plugin, you can distinguish between public and internal dependencies:
 
 ~~~groovy
 plugins {
@@ -105,55 +105,55 @@ dependencies {
 }
 ~~~
 
-`api` dùng cho dependency có kiểu hoặc API xuất hiện trong public API của thư viện và cần được consumer nhìn thấy trên compile classpath theo mô hình Java Library plugin. `implementation` dành cho dependency cần để triển khai thư viện nhưng không được phơi ra như compile dependency của consumer.
+`api` is used for dependencies whose types or APIs appear in the library's public API and must be visible to consumers on the compile classpath under the Java Library plugin model. `implementation` is for dependencies needed to implement the library but not exposed as compile dependencies to consumers.
 
-Ví dụ, nếu một public method nhận kiểu `PublicType` từ dependency khác, dependency đó có thể cần khai báo bằng `api`. Nếu dependency chỉ được dùng bên trong implementation, `implementation` thường phù hợp hơn.
+For example, if a public method accepts a `PublicType` from another dependency, that dependency may need to be declared with `api`. If the dependency is only used internally in the implementation, `implementation` is usually more appropriate.
 
-Khai báo đúng giúp consumer không phải nhận quá nhiều dependency compile không cần thiết, đồng thời tránh lỗi thiếu kiểu khi biên dịch code sử dụng thư viện.
+Declaring these properly prevents consumers from receiving unnecessary compile dependencies while avoiding missing-type errors when compiling code that uses the library.
 
-### 2.3. Library cần metadata publication
+### 2.3. Libraries Need Publication Metadata
 
-Khi phát hành thư viện lên Maven-compatible repository, file JAR thường đi kèm POM. POM mô tả tọa độ và dependency để Maven hoặc các build tool khác có thể tiêu thụ publication.
+When publishing a library to a Maven-compatible repository, the JAR file is usually accompanied by a POM. The POM describes the coordinates and dependencies so Maven or other build tools can consume the publication.
 
-Với Gradle, publication cũng có thể cung cấp Gradle Module Metadata, thường có phần mở rộng `.module`. Metadata này biểu diễn các variant và dependency theo mô hình Gradle phong phú hơn POM trong nhiều trường hợp.
+With Gradle, a publication can also provide Gradle Module Metadata, typically with the `.module` extension. This metadata represents variants and dependencies under Gradle's model, which is richer than a POM in many cases.
 
-Consumer không nên phải tự đoán thư viện cần dependency nào. Metadata là một phần quan trọng của hợp đồng tiêu thụ artifact.
+Consumers should not have to guess which dependencies a library requires. Metadata is an essential part of the artifact's consumption contract.
 
-## 3. Ứng dụng Java: artifact để chạy hoặc triển khai
+## 3. Java Applications: Artifacts to Run or Deploy
 
-Một ứng dụng Java thường được build để chạy như một chương trình hoặc triển khai vào môi trường runtime. Khác với library, consumer chính của application artifact thường là Java runtime, application server, container platform hoặc hệ thống triển khai.
+A Java application is typically built to run as a program or deploy into a runtime environment. Unlike a library, the primary consumer of an application artifact is usually a Java runtime, application server, container platform, or deployment system.
 
-Các dạng phổ biến:
+Common forms include:
 
-- Executable JAR chứa ứng dụng và cách khởi chạy phù hợp.
-- WAR triển khai lên application server hoặc servlet container.
-- Distribution ZIP/TAR chứa binary, script, thư viện và file cấu hình.
-- Container image chứa runtime, ứng dụng và các thành phần cần thiết theo cách đóng gói đã chọn.
+- An executable JAR containing the application and an appropriate launch mechanism.
+- A WAR deployed to an application server or servlet container.
+- A distribution ZIP/TAR containing binaries, scripts, libraries, and configuration files.
+- A container image containing the runtime, application, and required components according to the chosen packaging approach.
 
-### 3.1. JAR thông thường chưa chắc chạy độc lập được
+### 3.1. A Regular JAR Is Not Necessarily Standalone-Runnable
 
-Java plugin cung cấp task `jar` để đóng gói output của source set chính thành JAR. JAR này thường chứa class và resource của project, nhưng không tự động chứa toàn bộ dependency runtime.
+The Java plugin provides the `jar` task to package the main source set's outputs into a JAR. This JAR typically contains the project's classes and resources, but does not automatically include all runtime dependencies.
 
-Vì vậy, lệnh:
+Therefore, the command:
 
 ~~~bash
 java -jar orders-service.jar
 ~~~
 
-chỉ chạy được nếu JAR có cấu trúc và manifest phù hợp, đồng thời các dependency cần thiết có sẵn theo cách runtime mong đợi. Một library JAR hoặc JAR thông thường không nhất thiết có main class hay dependency bundle để chạy độc lập.
+only works if the JAR has the appropriate structure and manifest, and the required dependencies are available in the way the runtime expects. A library JAR or regular JAR does not necessarily have a main class or bundled dependencies to run standalone.
 
-Để chạy ứng dụng, có thể dùng một trong các cách:
+To run an application, you can use one of these approaches:
 
-- Cung cấp classpath cùng dependency runtime.
-- Đóng gói executable/fat JAR bằng plugin phù hợp.
-- Tạo application distribution có script khởi động.
-- Đóng gói ứng dụng vào container image.
+- Provide a classpath along with runtime dependencies.
+- Package an executable/fat JAR using an appropriate plugin.
+- Create an application distribution with launch scripts.
+- Package the application into a container image.
 
-### 3.2. Executable JAR và fat JAR
+### 3.2. Executable JARs and Fat JARs
 
-Executable JAR thường có thông tin entry point trong manifest, chẳng hạn `Main-Class`, hoặc một cơ chế loader do framework cung cấp. Fat JAR/uber JAR thường gộp dependency vào cùng một archive hoặc tổ chức chúng theo cấu trúc đặc biệt.
+An executable JAR usually specifies an entry point in its manifest, such as `Main-Class`, or uses a loader mechanism provided by a framework. A fat JAR / uber JAR typically merges dependencies into a single archive or organizes them in a special layout.
 
-Với Spring Boot Gradle plugin, task `bootJar` tạo executable JAR theo cấu trúc loader của Spring Boot. Một cấu trúc điển hình:
+With the Spring Boot Gradle plugin, the `bootJar` task creates an executable JAR following Spring Boot's loader structure. A typical layout is:
 
 ~~~text
 orders-service-1.4.0.jar
@@ -167,31 +167,31 @@ orders-service-1.4.0.jar
         └── ...
 ~~~
 
-Các class của ứng dụng nằm trong `BOOT-INF/classes/`, còn dependency runtime thường nằm trong `BOOT-INF/lib/`. Đây là cấu trúc đặc thù của executable Spring Boot JAR; không nên giả định mọi JAR đều có cấu trúc này.
+Application classes reside in `BOOT-INF/classes/`, while runtime dependencies usually reside in `BOOT-INF/lib/`. This structure is specific to executable Spring Boot JARs; do not assume every JAR shares this layout.
 
-Có thể kiểm tra cấu trúc bằng:
+You can inspect the structure with:
 
 ~~~bash
 jar tf build/libs/orders-service-1.4.0.jar
 ~~~
 
-Và chạy ứng dụng nếu artifact thực sự là executable JAR:
+And run the application if the artifact is actually an executable JAR:
 
 ~~~bash
 java -jar build/libs/orders-service-1.4.0.jar
 ~~~
 
-### 3.3. WAR và application server
+### 3.3. WARs and Application Servers
 
-WAR (Web Application Archive) là định dạng đóng gói web application thường dùng với servlet container hoặc application server. WAR có thể chứa:
+A WAR (Web Application Archive) is a web application packaging format commonly used with servlet containers or application servers. A WAR can contain:
 
 - Web application classes.
 - Web resources.
-- Dependency library trong `WEB-INF/lib/`.
-- Deployment descriptor hoặc metadata cần thiết.
+- Dependency libraries in `WEB-INF/lib/`.
+- Required deployment descriptors or metadata.
 - Static assets.
 
-Ví dụ:
+For example:
 
 ~~~text
 orders-web.war
@@ -203,21 +203,21 @@ orders-web.war
 └── ...
 ~~~
 
-Cấu trúc cụ thể phụ thuộc framework và cách đóng gói. Với Gradle War plugin, task `war` tạo WAR từ source set và web application resources theo cấu hình. Cách triển khai phụ thuộc server đích và phiên bản Jakarta/Servlet API tương ứng.
+The exact layout depends on the framework and packaging configuration. With the Gradle War plugin, the `war` task creates a WAR from the source sets and configured web application resources. Deployment depends on the target server and the corresponding Jakarta/Servlet API version.
 
-WAR không giống executable JAR. Chúng có hợp đồng triển khai khác nhau, vì vậy không thể thay thế lẫn nhau chỉ bằng cách đổi phần mở rộng file.
+A WAR is not the same as an executable JAR. They have different deployment contracts, so they cannot be substituted for one another simply by renaming the file extension.
 
-### 3.4. Application distribution
+### 3.4. Application Distributions
 
-Khi ứng dụng cần đi kèm script khởi động, thư viện, file cấu hình mẫu hoặc tài liệu cài đặt, một distribution có thể phù hợp hơn một JAR đơn lẻ.
+When an application needs to ship with startup scripts, libraries, sample configuration files, or installation documentation, a distribution may be more suitable than a single JAR.
 
-Gradle Application plugin hỗ trợ tạo application distribution. Các task thường gặp gồm:
+The Gradle Application plugin supports creating application distributions. Common tasks include:
 
-- `installDist`: tạo cấu trúc distribution đã cài đặt trong build output.
-- `distZip`: tạo ZIP distribution.
-- `distTar`: tạo TAR distribution.
+- `installDist`: creates an installed distribution layout in the build output.
+- `distZip`: creates a ZIP distribution.
+- `distTar`: creates a TAR distribution.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 orders-service/
@@ -230,73 +230,73 @@ orders-service/
     └── dependency-b.jar
 ~~~
 
-Distribution có thể bao gồm application JAR, dependency và script khởi chạy được tạo theo cấu hình plugin. Nó hữu ích khi người dùng cần cài đặt và chạy ứng dụng mà không phải tự dựng classpath.
+A distribution can include the application JAR, dependencies, and launch scripts generated according to the plugin configuration. It is useful when users need to install and run the application without assembling the classpath manually.
 
-### 3.5. Container image
+### 3.5. Container Images
 
-Một ứng dụng Java cũng có thể được phát hành dưới dạng container image. Image có thể chứa:
+A Java application can also be released as a container image. An image can contain:
 
-- Base operating system hoặc runtime image.
-- JRE/JDK phù hợp.
-- Application artifact.
-- Dependency đã được đóng gói hoặc đặt trong filesystem.
-- Entry point và cấu hình mặc định.
+- A base operating system or runtime image.
+- An appropriate JRE/JDK.
+- The application artifact.
+- Dependencies packaged or placed in the filesystem.
+- An entry point and default configuration.
 
-Image thường được định danh bằng tên repository và tag, hoặc digest bất biến. Ví dụ:
+An image is typically identified by repository name and tag, or by an immutable digest. For example:
 
 ~~~text
 registry.example.com/platform/orders-service:1.4.0
 registry.example.com/platform/orders-service@sha256:...
 ~~~
 
-Tag giúp con người nhận diện phiên bản nhưng có thể được di chuyển hoặc ghi đè tùy registry policy. Digest nhận diện nội dung image cụ thể. Một release nghiêm túc nên ghi lại image digest khi cần truy nguyên chính xác.
+Tags help humans identify versions, but they can be moved or overwritten depending on registry policy. A digest identifies specific image contents. A serious release should record the image digest when exact traceability is required.
 
-Container image là artifact ở cấp triển khai. JAR bên trong image vẫn có thể là artifact ứng dụng ở cấp Java. Một pipeline có thể quản lý cả hai lớp sản phẩm.
+A container image is a deployment-level artifact. The JAR inside the image can still be a Java-level application artifact. A pipeline can manage both layers of products.
 
-## 4. Các tệp đi kèm artifact
+## 4. Accompanying Artifact Files
 
-Artifact chính không phải lúc nào cũng đủ để consumer sử dụng hoặc để tổ chức phát hành sản phẩm an toàn. Nhiều file đi kèm cung cấp metadata, dependency, tài liệu, khả năng xác minh hoặc hướng dẫn vận hành.
+The primary artifact alone is not always sufficient for consumers to use or for an organization to release a product safely. Many accompanying files provide metadata, dependencies, documentation, verification capabilities, or operational guidance.
 
-Có thể chia file đi kèm thành các nhóm:
+Accompanying files can be grouped as follows:
 
-| Nhóm | Ví dụ | Mục đích |
+| Group | Examples | Purpose |
 |---|---|---|
-| Publication metadata | POM, Gradle Module Metadata | Cho build tool biết tọa độ, variant và dependency |
-| Documentation | README, Javadoc, changelog | Giúp consumer hiểu cách dùng và thay đổi |
-| Source package | Sources JAR | Cho phép xem source tương ứng với library |
-| License and notices | LICENSE, NOTICE | Thông tin điều khoản và attribution |
-| Integrity and authenticity | SHA-256 checksum, signature | Kiểm tra tính toàn vẹn và xác thực nguồn |
-| Software inventory | SBOM | Mô tả thành phần và dependency trong sản phẩm |
-| Provenance | Build metadata, attestation | Ghi lại nguồn và quy trình tạo artifact |
-| Runtime support files | Config mẫu, script, certificate bundle theo thiết kế | Hỗ trợ cài đặt và vận hành |
+| Publication metadata | POM, Gradle Module Metadata | Tell build tools the coordinates, variants, and dependencies |
+| Documentation | README, Javadoc, changelog | Help consumers understand usage and changes |
+| Source package | Sources JAR | Allow viewing source code corresponding to a library |
+| License and notices | LICENSE, NOTICE | Licensing terms and attribution information |
+| Integrity and authenticity | SHA-256 checksum, signature | Verify integrity and authenticate origin |
+| Software inventory | SBOM | Describe components and dependencies in the product |
+| Provenance | Build metadata, attestation | Record the source and process that produced the artifact |
+| Runtime support files | Sample configs, scripts, certificate bundles by design | Support installation and operations |
 
-Không phải tất cả các file này đều phải nằm bên trong JAR. Một số file được đặt cạnh artifact trong repository; một số file được lưu trong release page; một số được cung cấp bởi registry hoặc pipeline. Cần xác định rõ file nào là một phần của publication, file nào là tài liệu hỗ trợ và file nào chỉ phục vụ kiểm chứng nội bộ.
+Not all of these files belong inside the JAR. Some are placed alongside the artifact in a repository; some are stored on a release page; some are provided by a registry or pipeline. You should clearly define which files are part of the publication, which are supporting documentation, and which are solely for internal verification.
 
-### 4.1. POM và Gradle Module Metadata
+### 4.1. POM and Gradle Module Metadata
 
-POM XML là metadata phổ biến của Maven repository. Một POM có thể mô tả:
+POM XML is the standard metadata format for Maven repositories. A POM can describe:
 
-- Group ID, artifact ID và version.
+- Group ID, artifact ID, and version.
 - Packaging.
-- Dependency.
-- Scope của dependency.
-- Thông tin project, license và developer nếu được khai báo.
-- Các thông tin publication khác.
+- Dependencies.
+- Dependency scopes.
+- Project, license, and developer information if declared.
+- Other publication information.
 
-Gradle Module Metadata cung cấp mô hình variant và dependency chi tiết hơn. Ví dụ, một library có thể xuất bản các variant khác nhau cho compile và runtime, hoặc mang thuộc tính target JVM. Gradle consumer có thể dùng metadata này để chọn variant phù hợp.
+Gradle Module Metadata provides a more detailed model of variants and dependencies. For example, a library can publish distinct variants for compile and runtime, or carry target JVM attributes. A Gradle consumer can use this metadata to select the appropriate variant.
 
-Nếu một library được publish mà thiếu hoặc sai metadata, consumer có thể gặp lỗi resolve dependency, thiếu dependency bắc cầu hoặc nhận variant không phù hợp.
+If a library is published with missing or incorrect metadata, consumers may encounter dependency resolution errors, missing transitive dependencies, or mismatched variants.
 
-### 4.2. Sources JAR và Javadoc JAR
+### 4.2. Sources JAR and Javadoc JAR
 
-Một library có thể cung cấp thêm:
+A library can additionally provide:
 
-- Sources JAR chứa source code tương ứng với binary.
-- Javadoc JAR chứa tài liệu API được sinh ra.
+- A Sources JAR containing the source code corresponding to the binary.
+- A Javadoc JAR containing generated API documentation.
 
-Những file này giúp IDE hiển thị source khi người dùng điều hướng vào dependency, hoặc cho phép developer đọc API documentation. Chúng không thay thế binary JAR và thường không được đưa vào runtime classpath.
+These files enable IDEs to display source code when users navigate into a dependency, or allow developers to read API documentation. They do not replace the binary JAR and are usually not placed on the runtime classpath.
 
-Với Gradle Java plugin, có thể bật hai artifact này như sau:
+With the Gradle Java plugin, you can enable both artifacts as follows:
 
 ~~~groovy
 java {
@@ -305,68 +305,68 @@ java {
 }
 ~~~
 
-Khi publication được cấu hình từ Java component, các artifact này có thể được đưa vào publication theo cấu hình plugin và component.
+When a publication is configured from the Java component, these artifacts can be included in the publication according to the plugin and component configuration.
 
-### 4.3. README, changelog, license và NOTICE
+### 4.3. README, Changelog, License, and NOTICE
 
-Tài liệu đi kèm giúp người sử dụng biết:
+Accompanying documentation helps users know:
 
-- Thư viện giải quyết vấn đề gì.
-- Cách khai báo dependency.
-- API chính và ví dụ sử dụng.
-- Phiên bản Java tối thiểu.
-- Các thay đổi đáng chú ý giữa các version.
-- Điều khoản license và attribution cần thiết.
+- What problem the library solves.
+- How to declare the dependency.
+- Main APIs and usage examples.
+- Minimum Java version.
+- Notable changes across versions.
+- Required license terms and attributions.
 
-Với application distribution, README hoặc file hướng dẫn vận hành có thể mô tả cách cấu hình môi trường, cổng mạng, biến môi trường và cách khởi động/dừng chương trình.
+For an application distribution, a README or operations guide can describe environment configuration, network ports, environment variables, and how to start/stop the program.
 
-License và NOTICE cần được xử lý theo nghĩa vụ của các dependency và chính sách phát hành. Không nên mặc định rằng chỉ cần đặt một file LICENSE chung là đã đáp ứng mọi yêu cầu của toàn bộ thành phần được phân phối.
+License and NOTICE files must be handled according to the obligations of dependencies and release policies. Do not assume that simply placing a generic LICENSE file satisfies all requirements for every distributed component.
 
-### 4.4. Checksum, chữ ký và provenance
+### 4.4. Checksums, Signatures, and Provenance
 
-Checksum, ví dụ SHA-256, giúp phát hiện file thay đổi khi so sánh với giá trị tham chiếu đáng tin cậy:
+Checksums, such as SHA-256, help detect file changes when compared against a trusted reference value:
 
 ~~~bash
 sha256sum orders-service-1.4.0.jar
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 Get-FileHash .\orders-service-1.4.0.jar -Algorithm SHA256
 ~~~
 
-Checksum không tự xác nhận ai đã tạo artifact. Nếu artifact và checksum cùng bị thay thế, chúng vẫn có thể khớp. Chữ ký số giúp xác minh artifact hoặc metadata được ký bởi một khóa tương ứng. Provenance/attestation ghi lại nguồn, quy trình hoặc môi trường đã tạo artifact theo định dạng và hệ thống được tổ chức sử dụng.
+A checksum does not by itself confirm who created the artifact. If both the artifact and checksum are replaced together, they can still match. Digital signatures help verify that an artifact or metadata was signed by a corresponding key. Provenance/attestations record the source, process, or environment that produced the artifact in a format and system used by the organization.
 
-Khi phát hành phần mềm, những bằng chứng này giúp người nhận xác minh file tải về và truy nguyên build tạo ra nó.
+When releasing software, this evidence helps recipients verify downloaded files and trace the build that produced them.
 
 ### 4.5. SBOM
 
-SBOM (Software Bill of Materials) là danh sách thành phần phần mềm trong một sản phẩm, thường bao gồm dependency, phiên bản và thông tin định danh liên quan. SBOM giúp tổ chức hiểu sản phẩm đang chứa những thư viện nào để phục vụ kiểm kê, đánh giá lỗ hổng và quản lý rủi ro dependency.
+An SBOM (Software Bill of Materials) is an inventory of software components in a product, typically including dependencies, versions, and related identifying information. An SBOM helps organizations understand which libraries a product contains for inventory, vulnerability assessment, and dependency risk management.
 
-SBOM có thể được xuất bản kèm artifact hoặc lưu trong hệ thống release. Nó không thay thế dependency metadata dùng để resolve build; mục đích chính là mô tả thành phần của sản phẩm đã tạo ra.
+An SBOM can be published alongside the artifact or stored in the release system. It does not replace the dependency metadata used for build resolution; its primary purpose is to describe the composition of the produced product.
 
-## 5. Định danh artifact: tên, version, classifier và extension
+## 5. Artifact Identification: Name, Version, Classifier, and Extension
 
-Artifact cần có danh tính ổn định để consumer lấy đúng sản phẩm. Trong Maven-compatible repository, tọa độ cơ bản thường gồm:
+An artifact needs a stable identity so consumers can retrieve the right product. In a Maven-compatible repository, basic coordinates typically consist of:
 
-- **groupId:** nhóm hoặc namespace của nhà phát hành.
-- **artifactId:** tên module/sản phẩm.
-- **version:** phiên bản phát hành.
+- **groupId:** the publisher's group or namespace.
+- **artifactId:** the module/product name.
+- **version:** the release version.
 
-Ví dụ:
+For example:
 
 ~~~text
 com.example:orders-domain:1.4.0
 ~~~
 
-Một file artifact trong Maven repository thường có dạng tên:
+An artifact file in a Maven repository typically follows the naming pattern:
 
 ~~~text
 artifactId-version[-classifier].extension
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~text
 orders-domain-1.4.0.jar
@@ -376,32 +376,32 @@ orders-domain-1.4.0.pom
 orders-domain-1.4.0.module
 ~~~
 
-Classifier phân biệt các biến thể hoặc file phụ trợ có cùng group, artifact và version. Extension cho biết loại file, chẳng hạn `jar`, `pom`, `zip` hoặc `war`.
+A classifier distinguishes variants or auxiliary files sharing the same group, artifact, and version. An extension indicates the file type, such as `jar`, `pom`, `zip`, or `war`.
 
-Không nên dùng classifier để thay thế version. `sources` và `javadoc` là những classifier phổ biến để nhận diện tài liệu/source đi kèm binary.
+Do not use classifiers as a substitute for versions. `sources` and `javadoc` are common classifiers used to identify documentation/source files accompanying a binary.
 
-### 5.1. Version là một phần của danh tính sản phẩm
+### 5.1. Version Is Part of Product Identity
 
-Version giúp consumer chọn đúng release và giúp tổ chức phân biệt các lần phát hành. Ví dụ:
+Versions help consumers choose the right release and help organizations distinguish releases. For example:
 
-- `1.4.0`: một release cụ thể.
-- `1.4.1`: bản cập nhật tiếp theo.
-- `2.0.0`: phiên bản có thể chứa thay đổi tương thích lớn theo chính sách versioning của dự án.
-- `1.5.0-SNAPSHOT`: phiên bản phát triển chưa phải release ổn định theo quy ước Maven snapshot.
+- `1.4.0`: a specific release.
+- `1.4.1`: a subsequent update.
+- `2.0.0`: a version that may contain major breaking changes according to the project's versioning policy.
+- `1.5.0-SNAPSHOT`: a development version not yet a stable release under Maven snapshot conventions.
 
-Quy tắc tăng version cần nhất quán với chính sách tương thích API và quy trình phát hành của tổ chức. Không nên chỉ thay version trong tên file mà quên metadata publication hoặc thông tin phiên bản được nhúng trong artifact.
+Version increment rules should align with the organization's API compatibility policy and release process. Do not change only the version in the filename while forgetting publication metadata or version information embedded inside the artifact.
 
-### 5.2. Tên file không phải nguồn định danh duy nhất
+### 5.2. Filenames Are Not the Sole Source of Identity
 
-Artifact có thể được đổi tên khi upload, lưu vào object storage hoặc gắn tag trong container registry. Vì vậy, cần lưu tọa độ publication hoặc digest cùng với file. Đừng chỉ dựa vào tên file để nhận diện một release.
+An artifact can be renamed during upload, stored in object storage, or tagged in a container registry. Therefore, store publication coordinates or digests alongside the file. Do not rely solely on the filename to identify a release.
 
-Với Maven repository, group/artifact/version và metadata repository giúp xác định artifact. Với container registry, repository name và digest là định danh quan trọng. Với ZIP distribution, tên file thường cần chứa tên sản phẩm và version rõ ràng.
+With Maven repositories, group/artifact/version and repository metadata identify the artifact. With container registries, repository name and digest are key identifiers. With distribution ZIPs, filenames usually need to state the product name and version clearly.
 
-## 6. Publication của library bằng Gradle
+## 6. Library Publication with Gradle
 
-Một library không chỉ cần tạo JAR; nó còn cần xuất bản binary và metadata để consumer resolve dependency.
+A library does not just need to produce a JAR; it also needs to publish its binary and metadata so consumers can resolve dependencies.
 
-Ví dụ Groovy DSL dùng Java Library và Maven Publish:
+Groovy DSL example using Java Library and Maven Publish:
 
 ~~~groovy
 plugins {
@@ -433,28 +433,28 @@ publishing {
 }
 ~~~
 
-Cấu hình trên:
+The configuration above:
 
-- Áp dụng Java Library plugin để tạo library component.
-- Áp dụng Maven Publish plugin để tạo publication.
-- Đặt group và version.
-- Bật source và Javadoc artifacts.
-- Tạo publication từ `components.java`.
-- Cấu hình repository đầu ra trong build directory để minh họa.
+- Applies the Java Library plugin to create the library component.
+- Applies the Maven Publish plugin to configure publications.
+- Sets the group and version.
+- Enables source and Javadoc artifacts.
+- Creates a publication from `components.java`.
+- Configures an output repository in the build directory for demonstration.
 
-Có thể chạy:
+You can run:
 
 ~~~bash
 ./gradlew publish
 ~~~
 
-Gradle sẽ tạo và publish các thành phần theo cấu hình publication. Trong ví dụ, repository nằm trong build directory của project; đây là repository minh họa cho local, không phải cấu hình phát hành production.
+Gradle will generate and publish the components according to the publication configuration. In the example, the repository is located in the project's build directory; this is a local demonstration repository, not a production release configuration.
 
-Trong môi trường thật, repository thường là Maven repository nội bộ hoặc dịch vụ artifact repository của tổ chức. Thông tin xác thực nên được lấy từ cơ chế secret phù hợp, không hard-code trong build script hoặc commit vào Git.
+In real environments, the repository is typically an internal Maven repository or an organizational artifact repository service. Authentication credentials should be obtained from an appropriate secret mechanism, not hard-coded in build scripts or committed to Git.
 
-### 6.1. Consumer sử dụng publication
+### 6.1. Consumers Using the Publication
 
-Consumer có thể cấu hình repository và dependency:
+A consumer can configure the repository and dependency:
 
 ~~~groovy
 repositories {
@@ -468,11 +468,11 @@ dependencies {
 }
 ~~~
 
-Build tool đọc metadata để resolve binary và dependency liên quan. Nếu publication có POM hoặc Gradle Module Metadata chính xác, consumer không cần tự tải từng JAR bắc cầu và ghép classpath bằng tay.
+The build tool reads metadata to resolve the binary and related dependencies. If the publication has accurate POM or Gradle Module Metadata, consumers do not need to manually download transitive JARs and assemble the classpath by hand.
 
-## 7. Đóng gói application bằng Gradle
+## 7. Packaging an Application with Gradle
 
-Application có thể dùng Java Application plugin để tạo distribution:
+An application can use the Java Application plugin to create a distribution:
 
 ~~~groovy
 plugins {
@@ -487,7 +487,7 @@ application {
 }
 ~~~
 
-Các task thường dùng:
+Common tasks:
 
 ~~~bash
 ./gradlew installDist
@@ -495,107 +495,107 @@ Các task thường dùng:
 ./gradlew distTar
 ~~~
 
-`installDist` tạo distribution trong build output để kiểm tra cấu trúc. `distZip` và `distTar` tạo archive để lưu trữ hoặc phân phối.
+`installDist` creates the distribution in the build output for inspecting the layout. `distZip` and `distTar` create archives for storage or distribution.
 
-Với Spring Boot application, có thể áp dụng Spring Boot Gradle plugin và dùng task `bootJar` để tạo executable JAR. Với web application cần WAR, dùng War plugin và cấu hình theo môi trường triển khai.
+For a Spring Boot application, you can apply the Spring Boot Gradle plugin and use the `bootJar` task to build an executable JAR. For a web application requiring a WAR, use the War plugin and configure it for the deployment environment.
 
-Điểm chính là chọn dạng artifact theo cách ứng dụng sẽ được vận hành. Đừng chọn JAR chỉ vì đó là output quen thuộc nếu runtime thực tế cần distribution hoặc container image.
+The key point is to choose the artifact format based on how the application will be operated. Do not choose a JAR simply because it is a familiar output if the actual runtime requires a distribution or container image.
 
-## 8. Variant và platform-specific artifacts
+## 8. Variants and Platform-Specific Artifacts
 
-Một publication đôi khi có nhiều biến thể. Ví dụ:
+A publication sometimes has multiple variants. For example:
 
-- Variant compile và runtime của một library.
-- Variant dành cho một Java version cụ thể.
-- Artifact native cho Windows, Linux hoặc macOS.
-- Artifact cho kiến trúc x86_64 hoặc ARM64.
-- Variant dành cho Android hoặc một target platform khác.
+- Compile and runtime variants of a library.
+- Variants targeting a specific Java version.
+- Native artifacts for Windows, Linux, or macOS.
+- Artifacts for x86_64 or ARM64 architectures.
+- Variants for Android or another target platform.
 
-Gradle có thể biểu diễn variant thông qua attributes và outgoing configurations. Consumer chọn variant phù hợp dựa trên thuộc tính của dependency và môi trường tiêu thụ.
+Gradle can model variants through attributes and outgoing configurations. Consumers select the matching variant based on dependency attributes and the consumption environment.
 
-Điều này khác với việc chỉ tạo nhiều file có tên khác nhau. Nếu publication cần hỗ trợ consumer chọn đúng variant tự động, metadata variant phải được khai báo chính xác. Classifier có thể phân biệt file, nhưng không thay thế toàn bộ mô hình variant selection.
+This differs from simply creating multiple files with different names. If a publication needs to support automatic variant selection by consumers, variant metadata must be declared accurately. Classifiers can distinguish files, but they do not replace the entire variant selection model.
 
-Với native artifact, cần đặc biệt rõ hệ điều hành, kiến trúc, ABI và runtime dependency. Một binary build trên Linux không mặc nhiên chạy trên Windows chỉ vì cả hai file cùng thuộc một version.
+For native artifacts, operating system, architecture, ABI, and runtime dependencies must be especially clear. A binary built on Linux does not automatically run on Windows just because both files share the same version.
 
-## 9. Artifact chính và các file đi kèm cần được phát hành như thế nào?
+## 9. How Should Primary Artifacts and Accompanying Files Be Released?
 
-Không có một quy tắc duy nhất cho mọi sản phẩm. Hãy phân loại theo người tiêu thụ:
+There is no single rule for every product. Classify them by consumer:
 
-| File | Library publication | Application release |
+| File | Library Publication | Application Release |
 |---|---|---|
-| Binary JAR/WAR | Bắt buộc theo publication | Thường là sản phẩm chính hoặc thành phần distribution |
-| POM / `.module` | Cần cho dependency resolution theo repository | Thường không cần cho người chạy ứng dụng, trừ khi publish application component như dependency |
-| Sources JAR | Hữu ích cho developer | Thường không cần |
-| Javadoc JAR | Hữu ích cho consumer API | Thường không cần |
-| Runtime dependencies | Metadata mô tả dependency; thường resolve riêng | Có thể đóng gói trong executable JAR, distribution hoặc image |
-| README/changelog | Hữu ích cho consumer | Hữu ích cho cài đặt, nâng cấp và vận hành |
-| LICENSE/NOTICE | Cần xem xét theo nghĩa vụ phát hành | Cần xem xét theo nghĩa vụ phát hành |
-| Checksum/signature | Hỗ trợ xác minh file tải về | Hỗ trợ xác minh release artifact |
-| SBOM/provenance | Hữu ích cho supply chain | Hữu ích cho supply chain và vận hành |
+| Binary JAR/WAR | Required by the publication | Usually the primary product or a distribution component |
+| POM / `.module` | Needed for repository-based dependency resolution | Usually not needed to run the app, unless publishing an app component as a dependency |
+| Sources JAR | Useful for developers | Usually not needed |
+| Javadoc JAR | Useful for API consumers | Usually not needed |
+| Runtime dependencies | Metadata describes dependencies; usually resolved separately | Can be packaged inside an executable JAR, distribution, or image |
+| README/changelog | Useful for consumers | Useful for installation, upgrades, and operations |
+| LICENSE/NOTICE | Must be reviewed per release obligations | Must be reviewed per release obligations |
+| Checksum/signature | Supports verifying downloaded files | Supports verifying release artifacts |
+| SBOM/provenance | Useful for supply chain | Useful for supply chain and operations |
 
-Với library, POM và Gradle Module Metadata thường rất quan trọng vì build tool của consumer cần đọc chúng. Với application, người vận hành thường cần binary/distribution, cấu hình, script, hướng dẫn triển khai và thông tin release. Không nên phát hành một tập file giống nhau cho mọi loại sản phẩm mà không xem xét cách tiêu thụ.
+For libraries, POMs and Gradle Module Metadata are usually critical because consumers' build tools need to read them. For applications, operators typically need the binary/distribution, configuration, scripts, deployment instructions, and release notes. Do not release the exact same set of files for every product type without considering how it is consumed.
 
-## 10. Artifact được tạo ra không đồng nghĩa đã sẵn sàng phát hành
+## 10. Being Created Does Not Mean Ready for Release
 
-Một task tạo file thành công chỉ cho biết task đó hoàn thành theo cấu hình. Trước khi phát hành, cần xác định điều kiện chấp nhận của sản phẩm:
+A task succeeding in producing a file only indicates that the task completed according to its configuration. Before releasing, define the product's acceptance criteria:
 
-- Artifact được tạo từ đúng source revision.
-- Version và tọa độ đúng.
-- Đúng loại package và target platform.
-- Các test và verification cần thiết đã pass.
-- Dependency metadata phù hợp.
-- Các file đi kèm cần thiết đã được tạo.
-- Không đưa nhầm file tạm hoặc dữ liệu nhạy cảm vào package.
-- Checksum/signature/provenance được tạo nếu release policy yêu cầu.
-- Artifact có thể được consumer hoặc runtime sử dụng theo hợp đồng đã công bố.
+- The artifact was built from the right source revision.
+- Version and coordinates are correct.
+- Package type and target platform are correct.
+- Required tests and verifications have passed.
+- Dependency metadata is appropriate.
+- Required accompanying files have been generated.
+- No temporary files or sensitive data were accidentally packaged.
+- Checksums/signatures/provenance were generated if required by release policy.
+- The artifact can be used by consumers or runtimes according to the published contract.
 
-Ví dụ, một library JAR có thể tồn tại nhưng thiếu public API class cần thiết. Một executable JAR có thể được tạo nhưng thiếu cấu hình runtime bắt buộc. Một distribution ZIP có thể chứa script khởi động nhưng thiếu quyền thực thi hoặc tham chiếu đường dẫn sai. Việc kiểm tra phải phù hợp với loại artifact.
+For example, a library JAR might exist yet lack a required public API class. An executable JAR might be built yet lack a mandatory runtime configuration. A distribution ZIP might contain a startup script yet lack executable permissions or reference incorrect paths. Checks must match the artifact type.
 
-### 10.1. Kiểm tra nội dung JAR
+### 10.1. Inspecting JAR Contents
 
-Có thể liệt kê nội dung:
+You can list the contents:
 
 ~~~bash
 jar tf build/libs/orders-domain-1.4.0.jar
 ~~~
 
-Kiểm tra manifest:
+Check the manifest:
 
 ~~~bash
 unzip -p build/libs/orders-domain-1.4.0.jar META-INF/MANIFEST.MF
 ~~~
 
-Đối với library, kiểm tra package/class/resource mà consumer cần. Đối với executable Spring Boot JAR, kiểm tra cấu trúc loader và dependency. Đối với WAR, kiểm tra nội dung `WEB-INF/`. Đối với distribution ZIP, liệt kê archive và xác minh thư mục `bin/`, `lib/`, config hoặc tài liệu cần thiết.
+For a library, verify the packages, classes, and resources that consumers require. For an executable Spring Boot JAR, verify the loader layout and dependencies. For a WAR, verify `WEB-INF/` contents. For a distribution ZIP, list the archive and verify `bin/`, `lib/`, configs, or required documentation.
 
-### 10.2. Smoke test theo cách tiêu thụ thật
+### 10.2. Smoke Testing Like Real Consumption
 
-Một cách xác minh có giá trị là thử tiêu thụ artifact theo đúng cách người dùng cuối sẽ làm:
+A valuable verification method is testing consumption of the artifact in the exact way end users will:
 
-- Library: tạo một consumer sample hoặc test fixture, khai báo dependency từ repository và biên dịch code sử dụng API.
-- Executable JAR: chạy bằng lệnh khởi động dự kiến trong môi trường thử nghiệm.
-- WAR: triển khai vào application server/container tương thích.
-- Distribution: giải nén vào thư mục mới và chạy script trong môi trường sạch.
-- Container image: pull image theo digest và chạy với cấu hình môi trường dự kiến.
+- Library: create a sample consumer or test fixture, declare the dependency from the repository, and compile code using the API.
+- Executable JAR: run using the expected launch command in a test environment.
+- WAR: deploy to a compatible application server/container.
+- Distribution: extract into a fresh directory and run the script in a clean environment.
+- Container image: pull the image by digest and run with the expected environment configuration.
 
-Smoke test không thay thế test suite, nhưng giúp phát hiện lỗi đóng gói hoặc thiếu file mà unit test nội bộ không nhìn thấy.
+Smoke tests do not replace the test suite, but they catch packaging errors or missing files that internal unit tests cannot see.
 
-## 11. Những lỗi thường gặp khi định nghĩa artifact
+## 11. Common Mistakes When Defining Artifacts
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | How to Prevent |
 |---|---|---|
-| Nhầm library JAR với executable JAR | Consumer không chạy được file hoặc thiếu dependency | Xác định rõ loại sản phẩm và task packaging |
-| Thiếu POM hoặc module metadata | Consumer không resolve dependency đúng | Publish component và metadata theo cấu hình chuẩn |
-| Dùng sai group/artifact/version | Consumer tải nhầm sản phẩm hoặc version | Quản lý tọa độ thống nhất |
-| Chỉ đổi tên file để biểu diễn version mới | Metadata bên trong hoặc repository không khớp | Cập nhật project version và publication metadata |
-| Thiếu dependency runtime trong distribution | Ứng dụng lỗi khi khởi chạy | Kiểm tra classpath hoặc cấu trúc distribution |
-| Đưa nhầm test report vào package runtime | Package phình to hoặc lộ thông tin không cần thiết | Phân biệt output và release artifact |
-| Bỏ quên license/NOTICE | Thiếu thông tin tuân thủ khi phân phối | Quản lý file pháp lý theo dependency và policy |
-| Chỉ phát hành checksum mà không có nguồn tin cậy | Không xác minh được tính xác thực | Kết hợp chữ ký hoặc provenance phù hợp |
-| Dùng tag container có thể ghi đè mà không lưu digest | Khó xác định chính xác image đã triển khai | Lưu digest trong release metadata |
+| Confusing a library JAR with an executable JAR | Consumers cannot run the file or miss dependencies | Clearly define the product type and packaging task |
+| Missing POM or module metadata | Consumers cannot resolve dependencies properly | Publish components and metadata using standard configurations |
+| Using wrong group/artifact/version | Consumers download the wrong product or version | Manage coordinates consistently |
+| Only renaming the file to represent a new version | Internal or repository metadata mismatches | Update the project version and publication metadata |
+| Missing runtime dependencies in a distribution | Application fails at startup | Inspect the classpath or distribution structure |
+| Accidentally including test reports in a runtime package | Bloated package or leaked unnecessary info | Separate intermediate outputs from release artifacts |
+| Forgetting license/NOTICE | Missing compliance information when distributing | Manage legal files based on dependencies and policy |
+| Publishing only a checksum without a trusted source | Cannot verify authenticity | Combine with appropriate signatures or provenance |
+| Using mutable container tags without recording digest | Hard to identify the exact deployed image | Record the digest in release metadata |
 
-## 12. Ví dụ tổng hợp: cùng một mã nguồn, hai loại artifact
+## 12. Comprehensive Example: Same Source Code, Two Artifact Types
 
-Giả sử repository có hai project:
+Suppose a repository has two projects:
 
 ~~~text
 commerce-platform/
@@ -605,9 +605,9 @@ commerce-platform/
     └── src/main/java/
 ~~~
 
-`orders-domain` là library chứa model và nghiệp vụ dùng chung. `orders-service` là application sử dụng library đó.
+`orders-domain` is a library containing shared models and business logic. `orders-service` is an application using that library.
 
-Library có thể tạo publication:
+The library can produce a publication:
 
 ~~~text
 com.example:orders-domain:1.4.0
@@ -618,7 +618,7 @@ com.example:orders-domain:1.4.0
 └── orders-domain-1.4.0-javadoc.jar
 ~~~
 
-Application có thể tạo executable artifact:
+The application can produce an executable artifact:
 
 ~~~text
 orders-service-1.4.0.jar
@@ -627,7 +627,7 @@ orders-service-1.4.0-sbom.json
 orders-service-1.4.0-provenance.json
 ~~~
 
-Nếu ứng dụng được phát hành dưới dạng distribution, tập file có thể là:
+If the application is released as a distribution, the file set might be:
 
 ~~~text
 orders-service-1.4.0-dist.zip
@@ -638,45 +638,45 @@ orders-service-1.4.0-dist.zip
 └── LICENSE
 ~~~
 
-Library publication được consumer build tool resolve như dependency. Application artifact được runtime hoặc nền tảng triển khai sử dụng. Các file đi kèm hỗ trợ dependency resolution, tài liệu, xác minh và vận hành.
+The library publication is resolved as a dependency by the consumer's build tool. The application artifact is used by a runtime or deployment platform. Accompanying files support dependency resolution, documentation, verification, and operations.
 
-Dù hai project dùng chung một version, mỗi artifact vẫn cần danh tính riêng. Việc version đồng bộ hay độc lập phụ thuộc chính sách release của repository.
+Even when the two projects share the same version, each artifact still needs its own identity. Whether versions are synchronized or independent depends on the repository's release policy.
 
-## 13. Quy tắc đặt tên và tổ chức release
+## 13. Naming Rules and Release Organization
 
-Tên artifact nên giúp người nhận hiểu ngay sản phẩm, version và biến thể. Một số nguyên tắc:
+Artifact names should immediately tell recipients the product, version, and variant. Some principles:
 
-- Dùng tên artifact ổn định, nhất quán với module hoặc sản phẩm.
-- Dùng version theo chính sách của dự án.
-- Dùng classifier cho source, Javadoc hoặc biến thể file khi phù hợp.
-- Dùng extension đúng với loại package.
-- Tránh tên chung như `final.jar`, `latest.jar` hoặc `output.zip` trong kho release dài hạn.
-- Ghi lại tọa độ repository hoặc digest bên cạnh file.
-- Không ghi đè release bất biến nếu repository policy yêu cầu version duy nhất.
-- Tách snapshot/development publication khỏi release repository.
+- Use a stable artifact name consistent with the module or product.
+- Use versions according to the project's policy.
+- Use classifiers for sources, Javadoc, or file variants when appropriate.
+- Use the extension matching the package type.
+- Avoid generic names like `final.jar`, `latest.jar`, or `output.zip` in long-term release storage.
+- Record repository coordinates or digests alongside the file.
+- Do not overwrite immutable releases if repository policy requires unique versions.
+- Separate snapshot/development publications from release repositories.
 
-Với container image, tag có thể thân thiện với con người, nhưng digest giúp nhận diện nội dung cụ thể. Với Maven publication, tọa độ GAV là định danh chính. Với distribution ZIP, tên file thường cần có tên sản phẩm và version rõ ràng.
+For container images, tags can be human-friendly, while digests identify exact contents. For Maven publications, GAV coordinates are the primary identifier. For distribution ZIPs, filenames usually need clear product names and versions.
 
-## 14. Checklist xác định artifact trước khi phát hành
+## 14. Pre-Release Artifact Definition Checklist
 
-Trước khi chuyển sản phẩm sang consumer hoặc môi trường triển khai, hãy xác nhận:
+Before handing a product over to consumers or a deployment environment, confirm:
 
-- [ ] Đã xác định đây là library, application hay distribution.
-- [ ] Đã chọn đúng task tạo artifact.
-- [ ] Binary chứa đúng class và resource cần thiết.
-- [ ] Dependency được đóng gói hoặc mô tả đúng theo mô hình tiêu thụ.
-- [ ] Tọa độ group, artifact và version chính xác.
-- [ ] Classifier và extension phản ánh đúng biến thể.
-- [ ] POM/Gradle Module Metadata có mặt khi publication cần chúng.
-- [ ] Sources, Javadoc, README, changelog, LICENSE hoặc NOTICE đã được cung cấp khi cần.
-- [ ] Runtime config và script đi kèm đúng với cách triển khai.
-- [ ] Test và verification cần thiết đã hoàn tất.
-- [ ] Checksum, signature, SBOM hoặc provenance được tạo theo release policy.
-- [ ] Artifact đã được thử tiêu thụ hoặc khởi chạy theo cách người dùng cuối sẽ sử dụng.
-- [ ] Release metadata lưu lại source revision và định danh artifact.
+- [ ] Identified whether this is a library, application, or distribution.
+- [ ] Selected the right artifact-producing task.
+- [ ] The binary contains the right classes and resources.
+- [ ] Dependencies are packaged or described properly for the consumption model.
+- [ ] Group, artifact, and version coordinates are accurate.
+- [ ] Classifier and extension accurately reflect the variant.
+- [ ] POM/Gradle Module Metadata is present when the publication requires it.
+- [ ] Sources, Javadoc, README, changelog, LICENSE, or NOTICE are provided when needed.
+- [ ] Accompanying runtime configs and scripts match the deployment method.
+- [ ] Required tests and verifications are complete.
+- [ ] Checksums, signatures, SBOM, or provenance are generated per release policy.
+- [ ] The artifact has been tested by consuming or launching it the way end users will.
+- [ ] Release metadata records the source revision and artifact identity.
 
-## Kết luận
+## Conclusion
 
-Artifact là sản phẩm build được đóng gói để một consumer cụ thể sử dụng. Với Java library, artifact thường là JAR cùng metadata dependency và các file hỗ trợ developer. Với application, artifact có thể là executable JAR, WAR, distribution hoặc container image cùng cấu hình và tài liệu vận hành. Các file đi kèm như POM, Gradle Module Metadata, Sources/Javadoc, license, checksum, signature, SBOM và provenance bổ sung thông tin cần thiết cho việc tiêu thụ, phân phối và xác minh.
+An artifact is a build product packaged for use by a specific consumer. For a Java library, the artifact is typically a JAR alongside dependency metadata and developer-supporting files. For an application, the artifact can be an executable JAR, WAR, distribution, or container image accompanied by configurations and operational documentation. Accompanying files such as POMs, Gradle Module Metadata, Sources/Javadoc, licenses, checksums, signatures, SBOMs, and provenance provide information necessary for consumption, distribution, and verification.
 
-Khi xác định artifact, hãy bắt đầu từ mục đích sử dụng và hợp đồng với consumer. Từ đó chọn định dạng, task đóng gói, version, metadata và các file đi kèm phù hợp. Một file được tạo thành công mới chỉ là đầu ra của build; một artifact có thể phát hành cần có danh tính rõ ràng, nội dung đúng và đủ thông tin để người nhận sử dụng cũng như xác minh nó.
+When defining an artifact, start from its intended use and consumer contract. From there, choose the appropriate format, packaging task, version, metadata, and accompanying files. A successfully generated file is only a build output; a releasable artifact requires a clear identity, accurate content, and sufficient information for recipients to both use and verify it.

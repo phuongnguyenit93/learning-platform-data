@@ -1,48 +1,48 @@
-# Chia lô theo số lệnh, kích thước và bộ nhớ máy khách
+# Batching by Command Count, Size, and Client Memory
 
-## 1. Bài toán: pipeline giúp nhanh hơn nhưng batch quá lớn gây quá tải
+## 1. The Problem: Pipelining Speeds Things Up, but Overly Large Batches Cause Overload
 
-Trong Redis, nhiều thao tác như `GET`, `SET`, `HGET`, `HSET`, `INCR` và `EXPIRE` có thời gian thực thi rất ngắn. Tuy nhiên, ứng dụng Java kết nối tới Redis qua TCP vẫn phải trả chi phí gửi yêu cầu, nhận phản hồi, lịch trình thread và độ trễ mạng. Nếu mỗi request HTTP phải lần lượt gửi hàng trăm lệnh Redis rồi đợi từng phản hồi, tổng thời gian có thể bị chi phối bởi **round-trip time (RTT)**, ngay cả khi Redis xử lý từng lệnh rất nhanh.
+In Redis, many operations such as `GET`, `SET`, `HGET`, `HSET`, `INCR`, and `EXPIRE` have very short execution times. However, a Java application connecting to Redis over TCP still pays the cost of sending requests, receiving replies, thread scheduling, and network latency. If every HTTP request has to send hundreds of Redis commands sequentially and wait for each reply, total duration can be dominated by **round-trip time (RTT)**, even when Redis executes each command rapidly.
 
-**Pipelining** cho phép ứng dụng phát nhiều lệnh liên tục trên một kết nối mà **không cần chờ phản hồi của từng lệnh trước khi gửi lệnh tiếp theo**. Redis đọc, thực thi và trả phản hồi theo giao thức, còn client ghép phản hồi với lời gọi tương ứng.
+**Pipelining** lets the application emit multiple commands consecutively on a connection **without waiting for the reply to each command before sending the next**. Redis reads, executes, and returns replies per protocol, while the client pairs each reply with its corresponding call.
 
-Tưởng tượng dịch vụ cần đọc trạng thái của 200 khóa cache:
+Imagine a service needing to read the status of 200 cache keys:
 
 ~~~text
-Không pipeline:
-    GET k1 -> đợi -> GET k2 -> đợi -> ... -> GET k200 -> đợi
+Without pipeline:
+    GET k1 -> wait -> GET k2 -> wait -> ... -> GET k200 -> wait
 
-Có pipeline:
-    gửi GET k1, GET k2, ..., GET k200
-    nhận và xử lý 200 kết quả
+With pipeline:
+    send GET k1, GET k2, ..., GET k200
+    receive and process 200 results
 ~~~
 
-Batch quá nhỏ không tận dụng được lợi ích giảm round trip. Batch quá lớn lại có thể làm:
+A batch that is too small fails to capture the benefit of fewer round trips. An overly large batch can:
 
-- Tăng bộ nhớ request/response mà **client Java** đang giữ.
-- Tăng bộ nhớ **output buffer** của kết nối phía Redis, đặc biệt khi client đọc phản hồi chậm.
-- Tạo đỉnh lưu lượng mạng, độ trễ p95/p99 và áp lực garbage collector.
-- Kéo dài thời gian từ lúc một lệnh được enqueue đến khi ứng dụng xử lý kết quả.
-- Tạo hàng đợi không có giới hạn khi producer nhanh hơn Redis hoặc nhanh hơn bên đọc phản hồi.
-- Khi gặp timeout, khiến trạng thái hoàn tất của nhiều lệnh khó xác định.
+- Increase the request/response memory held by the **Java client**.
+- Increase connection **output buffer** memory on the Redis side, especially when the client reads replies slowly.
+- Create network traffic spikes, p95/p99 latency spikes, and garbage collector pressure.
+- Lengthen the time from when a command is enqueued until the application processes the result.
+- Build an unbounded queue when the producer is faster than Redis or faster than the reply consumer.
+- On timeout, leave the completion status of many commands uncertain.
 
-Vì vậy, bài học thuộc chương *Pipeline và cache máy khách* tập trung vào **cách chia batch bằng ngân sách số lệnh, tổng byte và bộ nhớ đang sử dụng**, thay vì áp dụng một con số kiểu “luôn pipeline 1.000 lệnh”.
+Therefore, this lesson in the *Pipelining and Client-Side Caching* chapter focuses on **how to size batches using budgets for command count, total bytes, and active memory**, rather than applying a fixed rule like "always pipeline 1,000 commands".
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Giải thích pipelining và phân biệt nó với `MULTI/EXEC`, `MGET` và Lua.
-2. Ước tính kích thước request/response Redis, kể cả chi phí giao thức.
-3. Đặt ba ngưỡng độc lập: **số lệnh**, **số byte dự kiến** và **số batch đang in-flight**.
-4. Lập ngân sách heap/direct memory của Java và output buffer phía Redis.
-5. Thiết kế producer–consumer có **backpressure** và bounded concurrency.
-6. Sử dụng Lettuce để gửi batch an toàn, xử lý từng kết quả và lỗi.
-7. Đo benchmark, xác định điểm tối ưu throughput–latency–memory và xử lý Redis Cluster.
+1. Explain pipelining and distinguish it from `MULTI/EXEC`, `MGET`, and Lua.
+2. Estimate Redis request/response sizes, including protocol overhead.
+3. Enforce three independent thresholds: **command count**, **estimated bytes**, and **in-flight batches**.
+4. Budget Java heap/direct memory and Redis-side output buffers.
+5. Design a producer–consumer pipeline with **backpressure** and bounded concurrency.
+6. Use Lettuce to send batches safely and handle individual results and errors.
+7. Benchmark, locate the throughput–latency–memory sweet spot, and handle Redis Cluster.
 
-## 2. Pipelining là phương thức gửi lệnh, không phải kiểu dữ liệu Redis
+## 2. Pipelining Is a Way of Sending Commands, Not a Redis Data Type
 
-Không có một lệnh Redis đặc biệt tên `PIPELINE`. Client thực hiện pipelining bằng cách **không đợi response của lệnh trước mới gửi lệnh sau** trên kết nối hỗ trợ.
+There is no special Redis command named `PIPELINE`. A client performs pipelining simply by **not waiting for the previous command's response before sending the next command** on a supporting connection.
 
 ~~~mermaid
 sequenceDiagram
@@ -52,58 +52,58 @@ sequenceDiagram
     J->>R: GET key:B
     J->>R: HGET user:7 name
     J->>R: INCR counter:reads
-    Note over R: Xử lý lần lượt những lệnh nhận được
-    R-->>J: reply của GET A
-    R-->>J: reply của GET B
-    R-->>J: reply của HGET
-    R-->>J: reply của INCR
+    Note over R: Processes received commands in order
+    R-->>J: reply for GET A
+    R-->>J: reply for GET B
+    R-->>J: reply for HGET
+    R-->>J: reply for INCR
 ~~~
 
-### Những điều được bảo đảm và không được bảo đảm
+### What Is Guaranteed and What Is Not
 
-- Trên **một kết nối Redis đến cùng server**, phản hồi tuân theo thứ tự lệnh trên kết nối; client tương quan kết quả theo thứ tự hoặc future tương ứng.
-- Redis vẫn thực thi các lệnh theo ngữ nghĩa bình thường của từng lệnh.
-- Pipeline **không tự tạo transaction** và không bảo đảm một nhóm lệnh không bị lệnh từ client khác xen vào.
-- Pipeline **không tự retry an toàn** nếu kết nối đứt giữa chừng.
-- Pipeline không tự làm giảm số byte kết quả của `GET`, không tự nén JSON và không tự thêm TTL.
-- Một số client đã hỗ trợ gửi bất đồng bộ và ghi chung vào socket, nên cần phân biệt **lập lịch async** với **cố ý điều khiển kích thước batch/flush**.
+- On **a single Redis connection to the same server**, replies follow command order on that connection; the client correlates results by order or corresponding future.
+- Redis still executes commands with the normal semantics of each command.
+- Pipelining **does not create a transaction** and does not guarantee a group of commands won't be interleaved by commands from other clients.
+- Pipelining **does not safely auto-retry** if the connection drops midway.
+- Pipelining does not shrink `GET` result byte counts, compress JSON, or add TTLs.
+- Some clients already support async sending and coalescing writes to the socket, so distinguish **async scheduling** from **explicit batch/flush size control**.
 
-Pipelining thích hợp khi các lệnh **độc lập** hoặc khi ứng dụng đã xác định cách xử lý các phụ thuộc. Nếu lệnh thứ hai phải nhận giá trị trả từ lệnh thứ nhất để quyết định tham số, bạn không thể gửi đồng thời cả hai mà không thay đổi cách tổ chức logic.
+Pipelining fits when commands are **independent** or when the application already knows how to handle dependencies. If the second command needs the value returned by the first command to determine its arguments, you cannot send both concurrently without restructuring the logic.
 
-## 3. Vì sao giảm RTT giúp throughput tăng?
+## 3. Why Does Reducing RTT Increase Throughput?
 
-Giả sử một kết nối tới Redis có RTT khoảng `2 ms`. Nếu ứng dụng làm tuần tự 100 lệnh và đợi mỗi lần:
+Suppose a connection to Redis has an RTT of about `2 ms`. If the application runs 100 commands sequentially and waits each time:
 
 \[
 T_{\mathrm{sequential}} \gtrsim 100\times 2\text{ ms}=200\text{ ms}.
 \]
 
-Đây chỉ là **cận minh họa** bỏ qua thời gian xử lý, encoding, hàng đợi và truyền payload. Nếu gửi 100 lệnh vào một pipeline, nhiều vòng chờ phản hồi có thể được gộp, nên tổng thời gian thực tế **có thể thấp hơn đáng kể**.
+This is only an **illustrative lower bound** ignoring processing, encoding, queueing, and payload transfer times. Sending 100 commands in a pipeline merges many reply waits, so total wall-clock time **can be substantially lower**.
 
-Tuy nhiên, không đúng nếu khẳng định:
+However, it is false to claim:
 
 \[
 T_{\mathrm{pipeline}}=RTT
 \]
 
-cho mọi workload. Redis vẫn phải thực thi các lệnh, serialize kết quả, gửi byte qua mạng và Java phải tiêu thụ chúng. Với 100 lệnh đọc mỗi lệnh trả vài MiB, băng thông và bộ nhớ có thể là nút thắt lớn hơn RTT.
+for every workload. Redis still has to execute the commands, serialize results, send bytes over the network, and Java must consume them. With 100 reads each returning several MiB, bandwidth and memory can be a bigger bottleneck than RTT.
 
-### Ba giai đoạn trong một batch
+### Three Stages in a Batch
 
 ~~~text
-Tổng thời gian batch =
-    thời gian xếp/gửi request
-  + thời gian Redis nhận/xử lý/ghi response
-  + thời gian client nhận/giải mã/tiêu thụ response
+Total batch time =
+    time to queue/send requests
+  + time for Redis to receive/process/write responses
+  + time for client to receive/decode/consume responses
 ~~~
 
-Các giai đoạn có thể chồng lấn nhau nhờ TCP và event loop; đừng cộng máy móc ba đại lượng rồi coi đó là công thức benchmark chính xác.
+Stages can overlap thanks to TCP and event loops; do not mechanically sum three numbers and treat them as an exact benchmark formula.
 
-Mục tiêu tối ưu là **giảm overhead chờ không cần thiết** nhưng vẫn giữ đủ không gian cho Redis, network và JVM phục vụ những yêu cầu khác.
+The optimization goal is to **cut unnecessary wait overhead** while leaving enough headroom for Redis, the network, and the JVM to serve other requests.
 
-## 4. Ba chiều ngân sách của một batch
+## 4. Three Budget Dimensions of a Batch
 
-Một cách thiết kế đáng tin cậy là dùng đồng thời ba ràng buộc:
+A reliable design enforces three constraints simultaneously:
 
 \[
 B_{\mathrm{commands}}\le C_{\max},
@@ -118,67 +118,67 @@ B_{\mathrm{requestBytes}}+B_{\mathrm{replyBytes,estimated}}
 M_{\mathrm{inflight}}\le M_{\mathrm{budget}}.
 \]
 
-Trong đó:
+Where:
 
-- `Cmax`: số lệnh tối đa trong một batch.
-- `Smax`: ngân sách byte của batch hoặc ngân sách riêng cho request/reply.
-- `Mbudget`: phần RAM tối đa mà ứng dụng cho phép pipeline/response đang in-flight giữ.
+- `Cmax`: maximum commands in one batch.
+- `Smax`: batch byte budget, or separate budgets for requests and replies.
+- `Mbudget`: maximum RAM the application allows in-flight pipelines and responses to hold.
 
-**Không có một giá trị cố định đúng cho mọi ứng dụng.** 50 `GET` trả 1 byte, 50 `GET` trả 2 MiB, và 50 `SET` với payload 1 KiB là ba workload rất khác nhau, dù đều là “batch 50 lệnh”.
+**No single fixed number fits every application.** Fifty `GET`s returning 1 byte, fifty `GET`s returning 2 MiB, and fifty `SET`s with 1 KiB payloads are three very different workloads, even though all three are a "50-command batch".
 
-### So sánh ba kiểu workload
+### Comparing Different Workload Shapes
 
-| Batch | Request phía client | Reply Redis | Rủi ro chính |
+| Batch | Client Request | Redis Reply | Main Risk |
 |---|---|---|---|
-| 100 `INCR` key ngắn | Nhỏ | 100 integer reply nhỏ | RTT, tần suất và ordering |
-| 100 `SET` mỗi value 8 KiB | Khoảng 800 KiB payload ghi | 100 status reply nhỏ | Request buffer, network uplink |
-| 100 `GET` mỗi value 8 KiB | Khá nhỏ | Khoảng 800 KiB payload đọc | Server output buffer, heap/client inbound |
-| 100 `GET` mỗi value 2 MiB | Khá nhỏ | Khoảng 200 MiB payload đọc | OOM, GC, network, client timeout |
-| 100 `HGETALL` Hash không giới hạn field | Nhỏ | Có thể rất lớn và khó đo trước | Response phình lớn khó dự đoán |
+| 100 `INCR` on short keys | Small | 100 small integer replies | RTT, frequency, and ordering |
+| 100 `SET` with 8 KiB values | ~800 KiB write payload | 100 small status replies | Request buffer, network uplink |
+| 100 `GET` with 8 KiB values | Fairly small | ~800 KiB read payload | Server output buffer, client heap/inbound |
+| 100 `GET` with 2 MiB values | Fairly small | ~200 MiB read payload | OOM, GC, network, client timeout |
+| 100 `HGETALL` on unbounded Hashes | Small | Potentially huge and hard to predict | Unpredictable response bloat |
 
-Ngân sách số lệnh là **cần**, nhưng thường **không đủ** nếu giá trị có kích thước rất khác nhau.
+A command-count budget is **necessary**, yet usually **insufficient** when value sizes vary widely.
 
-## 5. Giới hạn theo số lệnh: dễ làm nhưng dễ hiểu nhầm
+## 5. Limiting by Command Count: Easy to Implement, Easy to Misunderstand
 
-Một batch theo số lệnh đơn giản:
+A simple count-based batch:
 
 ~~~text
-for mỗi key:
+for each key:
     enqueue GET key
-    nếu đã đủ 64 lệnh:
+    if 64 commands reached:
         flush
-        nhận kết quả, giải phóng bộ nhớ
+        receive results, release memory
 ~~~
 
-Ưu điểm:
+Pros:
 
-- Dễ triển khai, dễ quan sát số lệnh mỗi batch.
-- Phù hợp với nhiều thao tác có request/reply kích thước tương đối đồng đều.
-- Dễ tạo mốc thử nghiệm như 1, 8, 32, 64, 128, 256.
+- Easy to implement and easy to observe commands per batch.
+- Works well for operations with relatively uniform request/reply sizes.
+- Easy to create test milestones like 1, 8, 32, 64, 128, 256.
 
-Hạn chế:
+Cons:
 
-- Một lệnh `GET` có thể trả String rất lớn.
-- Một `MGET` có thể đọc nhiều key trong **một lệnh**.
-- Một `HGETALL` hoặc `LRANGE 0 -1` có thể trả hàng nghìn field/member.
-- Nếu người dùng được điều khiển payload, số lệnh cố định không kiểm soát byte phản hồi.
-- Nhiều batch song song vẫn có thể vượt ngân sách RAM dù mỗi batch nhỏ.
+- A single `GET` can return a massive String.
+- A single `MGET` can read many keys in **one command**.
+- A single `HGETALL` or `LRANGE 0 -1` can return thousands of fields/members.
+- If payloads are user-controlled, fixed command counts do not bound reply bytes.
+- Multiple concurrent batches can still blow the RAM budget even when each batch is small.
 
-Tài liệu Redis thường nêu mức batch hàng nghìn lệnh khi **phản hồi nhỏ và workload đã đo kiểm** là ví dụ hiệu quả; đó không phải một ngưỡng RAM an toàn phổ quát để dùng mặc định với mọi GET.
+Redis documentation often cites batches of thousands of commands when **replies are small and the workload is measured** as effective examples; that is not a universal safe RAM threshold to apply by default to every `GET`.
 
-### Nguyên tắc thiết kế
+### Design Principle
 
-Giới hạn theo **commands count** nên là một hàng rào cứng, nhưng cần ghép thêm **estimated bytes** và **in-flight batches**.
+A **commands count** cap should serve as a hard guardrail, paired with **estimated bytes** and **in-flight batches**.
 
-## 6. Giới hạn theo byte: cần tính cả request lẫn reply
+## 6. Limiting by Bytes: Account for Both Requests and Replies
 
-Redis dùng giao thức RESP. Với RESP2, một lệnh ví dụ:
+Redis uses the RESP protocol. In RESP2, an example command:
 
 ~~~redis
 GET lab:cache:item:42
 ~~~
 
-được biểu diễn về bản chất như một mảng các bulk string, với header độ dài và các ký tự CRLF:
+is essentially represented as an array of bulk strings, with length headers and CRLF characters:
 
 ~~~text
 *2\r\n
@@ -188,26 +188,26 @@ $17\r\n
 lab:cache:item:42\r\n
 ~~~
 
-Số `17` ở đây chỉ là ví dụ theo byte UTF-8 của tên key được sử dụng; khi tự kiểm tra request phải **tính đúng độ dài thực**. Ký hiệu `\r\n` minh họa hai byte CR và LF, không phải bốn ký tự literal trong luồng TCP.
+The number `17` here is just an example matching the UTF-8 byte length of the key used; when inspecting requests yourself, **compute the actual byte length**. The `\r\n` notation illustrates two CR and LF bytes, not four literal characters on the TCP stream.
 
-### Vì sao phải tính byte UTF-8?
+### Why Must You Count UTF-8 Bytes?
 
 ~~~text
-key="user:1"                  -> ký tự ASCII, một ký tự thường một byte
-key="sản-phẩm:điện-thoại"     -> nhiều ký tự Unicode chiếm nhiều byte UTF-8
+key="user:1"                  -> ASCII characters, one char is typically one byte
+key="sản-phẩm:điện-thoại"     -> Unicode characters take multiple UTF-8 bytes
 ~~~
 
-Độ dài String trong Java (`String.length()`) không nhất thiết là số byte truyền qua socket. Nếu dùng tên key và giá trị Unicode, phải tính byte bằng `getBytes(StandardCharsets.UTF_8).length` hoặc qua serializer/codec thực tế.
+Java String length (`String.length()`) is not necessarily the number of bytes sent over the socket. If using Unicode keys and values, measure bytes with `getBytes(StandardCharsets.UTF_8).length` or via the actual serializer/codec.
 
-### Request và response có kích thước độc lập
+### Request and Response Have Independent Sizes
 
-`SET key <value-large>`: request lớn, reply thường nhỏ.
+`SET key <value-large>`: large request, typically small reply.
 
-`GET key`: request nhỏ, reply có thể rất lớn.
+`GET key`: small request, potentially very large reply.
 
-`HGETALL key`: request rất nhỏ nhưng số lượng field/value trả có thể tăng mạnh.
+`HGETALL key`: tiny request, while returned fields/values can grow dramatically.
 
-Vì vậy cần hai ngân sách:
+Hence two budgets are needed:
 
 \[
 S_{\mathrm{req}}\le S_{\mathrm{req,max}},
@@ -215,70 +215,70 @@ S_{\mathrm{req}}\le S_{\mathrm{req,max}},
 S_{\mathrm{reply,est}}\le S_{\mathrm{reply,max}}.
 \]
 
-Không nên chỉ giới hạn số byte **yêu cầu outbound** rồi coi chiều inbound an toàn.
+Do not cap only **outbound request bytes** and assume the inbound direction is safe.
 
-## 7. Tính gần đúng kích thước RESP để dự toán
+## 7. Approximating RESP Size for Budgeting
 
-Với một bulk string `v` có `L` byte trong RESP2, phần giao thức có dạng:
+For a bulk string `v` of `L` bytes in RESP2, the protocol framing has the form:
 
 ~~~text
 $<L>\r\n
-<L byte payload>\r\n
+<L bytes of payload>\r\n
 ~~~
 
-Tổng byte gần bằng:
+Total bytes are approximately:
 
 \[
 L+\operatorname{digits}(L)+5.
 \]
 
-Với array response, còn cần phần header array; với số nguyên, status hoặc error, kích thước khác bulk string.
+For array responses, an array header is also needed; for integers, statuses, or errors, sizes differ from bulk strings.
 
-Ví dụ:
+Example:
 
 ~~~text
-GET k -> value 4096 byte
-Reply bulk string xấp xỉ:
-  4096 byte payload
- +   4 chữ số của 4096
- +   5 byte gồm "$", CRLF và CRLF
- = 4105 byte
+GET k -> 4096-byte value
+Approximate bulk string reply:
+  4096 bytes payload
+ +   4 digits of 4096
+ +   5 bytes for "$", CRLF, and CRLF
+ = 4105 bytes
 ~~~
 
-Nếu batch có 100 giá trị đều 4 KiB, payload reply và framing đã trên **400 KiB**; chưa tính Netty/Java object hoặc String được decode.
+If a batch has 100 values each 4 KiB, reply payload and framing already exceed **400 KiB**—before counting Netty/Java objects or decoded Strings.
 
-### RESP2 và RESP3
+### RESP2 and RESP3
 
-Redis có RESP2 và RESP3 với các loại phản hồi/phần framing khác nhau. Một số giá trị có thể dùng Null, Array, Map, Set hoặc dạng phù hợp, và client giải mã chúng thành Java objects. **Công thức trên chỉ để ước lượng một bulk string RESP2**, không phải chuẩn đo đủ mọi kết quả của RESP3.
+Redis has RESP2 and RESP3 with different reply types and framing. Values may use Null, Array, Map, Set, or other forms, and clients decode them into Java objects. **The formula above only approximates a single RESP2 bulk string**, not every RESP3 response type.
 
-Hệ thống có thể chọn RESP2/RESP3 theo client và yêu cầu như client-side caching/tracking. Cần đo **byte wire thực tế** hoặc response size trong benchmark để hiệu chỉnh ước lượng.
+Systems may choose RESP2/RESP3 depending on client and features such as client-side caching/tracking. Measure **actual wire bytes** or response sizes in benchmarks to calibrate estimates.
 
-## 8. Response có thể lớn hơn dữ liệu trong Redis như thế nào?
+## 8. How Responses Can Grow Larger Than Data Inside Redis
 
-Một value 1 KiB trên Redis không có nghĩa Java giữ đúng 1 KiB:
+A 1 KiB value in Redis does not mean Java holds exactly 1 KiB:
 
-- RESP có header/framing.
-- Network library có thể giữ ByteBuf hoặc vùng nhận tạm thời.
-- Decoder có thể tạo `String` và Java object.
-- Response future/promise giữ tham chiếu tới kết quả cho đến khi được tiêu thụ và giải phóng.
-- Ứng dụng có thể tạo thêm bản sao khi parse JSON, log hoặc đưa vào DTO.
-- GC không nhất thiết thu hồi ngay byte[]/String sau khi logic nghiệp vụ đã xong.
+- RESP adds headers/framing.
+- The networking library may hold `ByteBuf` instances or temporary receive buffers.
+- Decoders may allocate `String` and Java objects.
+- Response futures/promises hold references to results until consumed and released.
+- The application may allocate extra copies during JSON parsing, logging, or DTO mapping.
+- GC does not necessarily reclaim `byte[]`/`String` immediately after business logic finishes.
 
-Ví dụ `GET` 100 giá trị 1 MiB có thể đồng thời tạo:
+For example, `GET` on 100 values of 1 MiB each can simultaneously allocate:
 
 ~~~text
-100 MiB dữ liệu phản hồi trên wire
+100 MiB response data on the wire
 + socket / Netty buffers
-+ Java Strings hoặc byte arrays
-+ JSON parse objects
-+ references từ futures / collections
++ Java Strings or byte arrays
++ parsed JSON objects
++ references from futures / collections
 ~~~
 
-**Không dùng phép nhân payload với một hằng số “overhead 2x” như định luật.** Overhead phụ thuộc codec, JDK, thư viện, workload và cách giữ object. Hãy lấy con số từ profiling thực.
+**Do not treat multiplying payload by a constant "2x overhead" as a law.** Overhead depends on codec, JDK, library, workload, and object retention. Get numbers from real profiling.
 
-### Hạn chế giữ toàn bộ kết quả trong List
+### Avoid Holding All Results in a List
 
-Nếu code Java:
+If Java code does:
 
 ~~~text
 List<Future<String>> all = enqueue 1_000_000 GET
@@ -286,11 +286,11 @@ await all
 process all result Strings
 ~~~
 
-thì dù network có thể gửi lệnh nhanh, JVM phải giữ rất nhiều future, metadata, và có thể giữ kết quả cho tới khi xử lý. Đó là **unbounded fan-out**, không phải batching được kiểm soát.
+then even if the network sends commands fast, the JVM must retain huge numbers of futures, metadata, and potentially all results until processing runs. That is **unbounded fan-out**, not controlled batching.
 
-## 9. Hai phía đều có bộ đệm: client Java và Redis server
+## 9. Both Sides Have Buffers: Java Client and Redis Server
 
-Pipelining là dòng dữ liệu **hai chiều**:
+Pipelining is a **two-way** data flow:
 
 ~~~mermaid
 flowchart LR
@@ -304,34 +304,34 @@ flowchart LR
     H --> I["Business processing"]
 ~~~
 
-Nếu producer nhanh hơn công việc thực thi của Redis, lệnh có thể chờ tại client hoặc input buffer. Nếu Redis trả dữ liệu nhanh hơn Java tiêu thụ, dữ liệu có thể bị giữ ở output buffer, socket và client.
+If the producer outpaces Redis execution, commands pile up at the client or input buffer. If Redis returns data faster than Java consumes it, data accumulates in the output buffer, sockets, and client.
 
-### Những hàng đợi cần giới hạn
+### Queues That Must Be Bounded
 
-1. Số yêu cầu chưa được flush hoặc chưa hoàn thành.
-2. Tổng byte request chưa gửi xong.
-3. Tổng byte response dự kiến chưa được tiêu thụ.
-4. Số batch song song, kể cả batch gửi trên các connection khác nhau.
-5. Số object kết quả đang giữ để parse, log hoặc forward.
+1. Number of unflushed or incomplete requests.
+2. Total outbound request bytes not yet sent.
+3. Total estimated inbound response bytes not yet consumed.
+4. Number of concurrent batches, including across different connections.
+5. Number of result objects retained for parsing, logging, or forwarding.
 
-Chỉ đặt `MAX_COMMANDS_PER_BATCH = 100` nhưng cho phép 10.000 batch chạy đồng thời thì ứng dụng vẫn có thể có **một triệu lệnh đang in-flight**.
+Setting `MAX_COMMANDS_PER_BATCH = 100` while allowing 10,000 concurrent batches still leaves the application with **one million in-flight commands**.
 
-## 10. Redis output buffer: mối nguy của client đọc chậm
+## 10. Redis Output Buffer: The Hazard of Slow-Reading Clients
 
-Khi Redis xử lý một batch GET và tạo phản hồi, server có thể phải **xếp các reply trong bộ nhớ** nếu client chưa đọc kịp. Redis có bộ đệm đầu ra theo từng kết nối và cơ chế quản lý giới hạn client output buffers.
+When Redis processes a GET batch and builds replies, the server may have to **queue replies in memory** if the client isn't reading fast enough. Redis maintains per-connection output buffers and client output buffer limit policies.
 
-Tình huống:
+Scenario:
 
 ~~~text
-Java gửi pipeline 1000 GET (mỗi value 100 KiB).
-Redis xử lý và chuẩn bị tổng khoảng 100 MiB reply.
-Java bận GC hoặc parse JSON, đọc chậm.
-=> một phần reply có thể tích lại phía Redis/output và network.
+Java sends a pipeline of 1000 GETs (100 KiB value each).
+Redis processes and prepares ~100 MiB total reply.
+Java is busy with GC or JSON parsing and reads slowly.
+=> part of the replies can accumulate on the Redis/output and network sides.
 ~~~
 
-Không phải cứ Redis có đủ `maxmemory` là mọi buffer đều an toàn; output buffers, fork/copy-on-write và các loại bộ nhớ hệ thống có thể gây áp lực ngoài phép cộng kích thước value cache đơn giản. Trên một số cấu hình Redis, dữ liệu buffer replication/AOF/client có chính sách hạch toán và giới hạn riêng.
+Having enough `maxmemory` on Redis does not automatically make all buffers safe; output buffers, fork/copy-on-write, and system memory categories can create pressure beyond summing cache value sizes. On some Redis configurations, replication/AOF/client buffers have separate accounting and limits.
 
-### Quan sát trên môi trường được cấp quyền
+### Observing in Authorized Environments
 
 ~~~redis
 CLIENT LIST
@@ -340,96 +340,96 @@ INFO memory
 CONFIG GET client-output-buffer-limit
 ~~~
 
-Trường trong `CLIENT LIST` có thể gồm:
+Fields in `CLIENT LIST` may include:
 
-- `omem`: lượng bộ nhớ output buffer của client.
-- `obl` và `oll`: các chỉ số output buffer/list tương ứng.
-- `qbuf`: bộ nhớ query/input buffer.
-- `cmd`: lệnh gần nhất; `age` và `idle` cung cấp ngữ cảnh kết nối.
+- `omem`: client output buffer memory usage.
+- `obl` and `oll`: output buffer length / output list length indicators.
+- `qbuf`: query/input buffer memory.
+- `cmd`: last command; `age` and `idle` give connection context.
 
-Các trường có thể khác theo Redis version. `INFO clients` và `INFO memory` giúp xem tổng quan tải client, buffer và RAM. `CONFIG GET` hoặc `CLIENT LIST` có thể bị ACL/managed service giới hạn; không tự đổi cấu hình production để thử nghiệm.
+Fields can vary by Redis version. `INFO clients` and `INFO memory` give an overview of client load, buffers, and RAM. `CONFIG GET` or `CLIENT LIST` may be restricted by ACLs or managed services; never alter production settings just to experiment.
 
-### Một client có thể bị đóng kết nối
+### A Client Connection Can Be Closed
 
-Redis có thể cấu hình hard/soft output buffer limits theo nhóm client; khi vượt ngưỡng liên quan, server có thể **đóng kết nối chậm** để bảo vệ bộ nhớ. Không dựa vào việc server sẽ luôn giữ vô hạn phản hồi cho một client không đọc; cũng không dùng output buffer limit như công cụ thay thế backpressure ở Java.
+Redis can configure hard/soft output buffer limits per client class; when corresponding thresholds are exceeded, the server can **disconnect slow clients** to protect memory. Do not rely on the server holding unlimited replies for a non-reading client; nor use output buffer limits as a substitute for backpressure in Java.
 
-## 11. Bộ nhớ Java: heap, direct memory và tác động GC
+## 11. Java Memory: Heap, Direct Memory, and GC Impact
 
-Ứng dụng Java thường chịu ít nhất ba lớp chi phí:
+A Java application typically incurs at least three layers of memory cost:
 
-**Heap:** futures, Strings, Maps, DTOs và đối tượng ứng dụng giữ kết quả.
+**Heap:** futures, Strings, Maps, DTOs, and application objects holding results.
 
-**Direct/off-heap buffers:** vùng được thư viện network như Netty sử dụng để gửi/nhận byte.
+**Direct/off-heap buffers:** regions used by networking libraries like Netty to send/receive bytes.
 
-**Application queues:** hàng đợi các batch chờ gửi, chờ parse hoặc chờ ghi vào hệ thống tiếp theo.
+**Application queues:** queues of batches waiting to be sent, parsed, or written downstream.
 
-Đo memory chỉ qua `Runtime.totalMemory() - freeMemory()` có thể không phản ánh đủ direct memory, TCP buffers hoặc RSS của tiến trình.
+Measuring memory via `Runtime.totalMemory() - freeMemory()` alone can miss direct memory, TCP buffers, or process RSS.
 
-### Dấu hiệu batch vượt sức chịu đựng của client
+### Signs a Batch Exceeds Client Capacity
 
-- JVM old-gen tăng nhanh, GC pause tăng.
-- Direct memory tăng hoặc có lỗi cấp phát buffer.
-- Future pending tăng không giảm dù Redis CPU chưa cao.
-- HTTP request timeout khi chờ kết quả của batch quá lớn.
-- RSS vượt giới hạn container trước khi báo heap OOM.
-- Một số result được giữ lâu trong List/Map sau khi đã xử lý xong.
+- JVM old-gen climbs rapidly, GC pauses lengthen.
+- Direct memory climbs or buffer allocation errors occur.
+- Pending futures keep growing even when Redis CPU is low.
+- HTTP requests time out waiting on an oversized batch.
+- Process RSS exceeds container limits before heap OOM triggers.
+- Results stay retained in Lists/Maps long after processing.
 
-Nếu lỗi xuất phát từ Java, tăng `maxmemory` của Redis chưa chắc có tác dụng. Cần giảm in-flight replies, dùng streaming/consumption theo batch và kiểm tra serializer/codec.
+If the failure originates in Java, raising Redis `maxmemory` will not help. Reduce in-flight replies, consume batch-by-batch in a streaming fashion, and inspect serializers/codecs.
 
-## 12. Công thức ngân sách bộ nhớ in-flight
+## 12. In-Flight Memory Budget Formula
 
-Đặt:
+Let:
 
-- `B`: số command/batch.
-- `R`: kích thước response **dự kiến trung bình hoặc bound** trên một command.
-- `Q`: byte request dự kiến trên một command.
-- `W`: số batch tối đa chạy đồng thời.
-- `O`: overhead các future, decode, object, socket và buffer theo đo đạc.
+- `B`: commands per batch.
+- `R`: **expected average or bounded** response size per command.
+- `Q`: expected request bytes per command.
+- `W`: max concurrent batches.
+- `O`: measured overhead for futures, decoding, objects, sockets, and buffers.
 
-Một xấp xỉ sơ bộ:
+A rough approximation:
 
 \[
 M_{\mathrm{inflight}}\approx W\times B\times (Q+R)+O.
 \]
 
-Nếu `R` chỉ là **giá trị trung bình**, công thức không có tác dụng đảm bảo memory cap với các reply bất thường. Để đặt **hard budget**, nên dùng giới hạn value/response theo schema hoặc ước lượng biên trên đủ bảo thủ.
+If `R` is only an **average value**, the formula cannot enforce a memory cap against unusually large replies. To set a **hard budget**, use schema-enforced value/response limits or sufficiently conservative upper bounds.
 
-### Ví dụ định lượng
+### Quantitative Example
 
-Giả sử workload:
+Suppose a workload:
 
 ~~~text
-64 GET/batch
-Mỗi GET trả tối đa 8 KiB value theo schema
-4 batch in-flight
-Metadata/overhead chưa tính
+64 GETs/batch
+Each GET returns at most 8 KiB value per schema
+4 batches in-flight
+Metadata/overhead not yet included
 ~~~
 
-Payload reply cực đại theo giả định:
+Worst-case reply payload under the assumption:
 
 \[
 64\times8\text{ KiB}\times4=2048\text{ KiB}=2\text{ MiB}.
 \]
 
-Đây mới là **payload ước tính phía phản hồi**, không phải tổng memory footprint của ứng dụng. Cần chừa RAM cho protocol framing, key, futures, decoder, trực tiếp/heap, response copy, retries và hoạt động khác.
+This is only **estimated reply payload**, not total application memory footprint. Reserve RAM for protocol framing, keys, futures, decoders, direct/heap buffers, response copies, retries, and other work.
 
-Nếu giới hạn value tăng từ 8 KiB lên 2 MiB mà giữ nguyên batch/concurrency:
+If the value limit jumps from 8 KiB to 2 MiB with the same batch size and concurrency:
 
 \[
 64\times2\text{ MiB}\times4=512\text{ MiB}.
 \]
 
-Mức tăng gấp **256 lần** về payload reply dù số lệnh và số batch không thay đổi. Đây là lý do quan trọng nhất để thêm giới hạn byte.
+A **256x** jump in reply payload even though command count and batch count never changed. This is the single strongest reason to add byte limits.
 
-## 13. Chọn batch động theo nhiều điều kiện
+## 13. Dynamic Batch Sizing Across Multiple Conditions
 
-Thay vì chỉ:
+Instead of only:
 
 ~~~text
-flush khi commandCount == 100
+flush when commandCount == 100
 ~~~
 
-hãy quản lý:
+track:
 
 ~~~text
 batchCommands
@@ -439,14 +439,14 @@ batchAge
 inFlightBudget
 ~~~
 
-Một chính sách:
+One policy:
 
 ~~~text
 enqueue(command):
-    if command quá lớn so với giới hạn một request:
-        reject hoặc xử lý bằng đường riêng
+    if command is too large for single-request limit:
+        reject or route to dedicated path
 
-    if thêm command sẽ vượt:
+    if adding command would exceed:
          MAX_COMMANDS
       or MAX_REQUEST_BYTES
       or MAX_ESTIMATED_REPLY_BYTES:
@@ -454,13 +454,13 @@ enqueue(command):
 
     add(command)
 
-    if batch đầy hoặc đã tới thời hạn flush:
+    if batch is full or flush deadline reached:
         flushBatch()
 ~~~
 
-Sau khi flush, không vô hạn gửi tiếp: nếu đã đạt `MAX_INFLIGHT_BATCHES` hoặc `MAX_INFLIGHT_REPLY_BYTES`, producer phải **chờ, xếp hàng có giới hạn, trả lỗi, hoặc giảm tải**.
+After flushing, do not send onward indefinitely: if `MAX_INFLIGHT_BATCHES` or `MAX_INFLIGHT_REPLY_BYTES` is reached, the producer must **wait, enqueue in a bounded queue, return an error, or shed load**.
 
-### Một bộ khởi đầu minh họa (không phải chuẩn Redis)
+### An Illustrative Starter Set (Not a Redis Standard)
 
 ~~~text
 MAX_COMMANDS_PER_BATCH         = 64
@@ -470,49 +470,49 @@ MAX_INFLIGHT_BATCHES          = 4
 MAX_BATCH_AGE                 = 5 ms
 ~~~
 
-Các giá trị này chỉ là **điểm bắt đầu để benchmark trên workload cụ thể**, không phải khuyến nghị áp trực tiếp lên mọi production. Với `SET` payload lớn, ngân sách request bytes có thể chạm trước count. Với `GET` lớn, ngân sách reply bytes có thể chạm trước count.
+These values are only **a starting point for benchmarking on a specific workload**, not recommendations to apply verbatim in every production system. For large-payload `SET`s, the request-byte budget may trip before command count. For large `GET`s, the reply-byte budget may trip before count.
 
-## 14. Flush theo thời gian: tránh batch nhỏ chờ vô hạn
+## 14. Time-Based Flushing: Preventing Small Batches from Waiting Forever
 
-Một workload 5.000 lệnh/giây có thể nhanh chóng đủ batch 64. Nhưng một workload chỉ 3 lệnh/giây sẽ phải chờ rất lâu nếu chỉ flush khi đủ 64 lệnh.
+A 5,000 commands/second workload quickly fills a 64-command batch. A 3 commands/second workload would wait ages if it only flushed at 64 commands.
 
-Do đó cần điều kiện:
-
-~~~text
-Flush khi:
-    đạt MAX_COMMANDS
-  hoặc đạt MAX_BYTES
-  hoặc batch đã chờ quá MAX_AGE
-  hoặc request cần phản hồi sớm
-  hoặc đang shutdown (đã quyết định cách drain)
-~~~
-
-### Đánh đổi latency
-
-- Flush quá thường xuyên: nhiều batch nhỏ, RTT overhead tăng.
-- Flush quá muộn: lệnh đầu batch chờ lâu trước khi được gửi.
-- Flush theo timer nhưng không giới hạn tổng pending: có thể tạo nhiều batch in-flight và tăng RAM.
-- Flush với thread/event-loop bị block: timer và response processing có thể chậm chính vì hàng đợi quá tải.
-
-Khi tối ưu API có SLA thấp, `MAX_BATCH_AGE` thường quan trọng không kém `MAX_COMMANDS`.
-
-## 15. Chỉ số in-flight quan trọng hơn batch count riêng lẻ
-
-Giả sử mỗi batch có 64 command. Nếu Java gửi 200 batch vào network mà không chờ phản hồi hoặc giải phóng future:
+Hence add conditions:
 
 ~~~text
-64 × 200 = 12.800 command in-flight
+Flush when:
+    MAX_COMMANDS reached
+  or MAX_BYTES reached
+  or batch age exceeds MAX_AGE
+  or request needs an early response
+  or shutting down (with defined drain behavior)
 ~~~
 
-Với mỗi reply 32 KiB, riêng payload phản hồi xấp xỉ:
+### Latency Trade-Offs
+
+- Flushing too often: many small batches, higher RTT overhead.
+- Flushing too late: the first command in the batch waits too long before being sent.
+- Timer-based flushing without bounding total pending work: can spawn many in-flight batches and spike RAM.
+- Flushing on a blocked thread/event loop: timers and response processing slow down precisely because the queue is overloaded.
+
+When optimizing low-SLA APIs, `MAX_BATCH_AGE` is often just as important as `MAX_COMMANDS`.
+
+## 15. In-Flight Limits Matter More Than Per-Batch Count Alone
+
+Suppose each batch has 64 commands. If Java pushes 200 batches onto the network without awaiting replies or releasing futures:
+
+~~~text
+64 × 200 = 12,800 in-flight commands
+~~~
+
+With 32 KiB per reply, reply payload alone is roughly:
 
 \[
 12\,800\times32\text{ KiB}=400\text{ MiB}.
 \]
 
-Chưa tính Java objects, Redis output buffer và việc nhiều batch khác đang dùng cùng process.
+Before counting Java objects, Redis output buffers, and other concurrent batches in the same process.
 
-Đặt một semaphore hoặc limiter cho:
+Place a semaphore or limiter on:
 
 ~~~text
 maximum in-flight batch count
@@ -520,57 +520,57 @@ maximum in-flight commands
 maximum estimated in-flight bytes
 ~~~
 
-Có thể giới hạn bằng semaphore cấp **permit theo byte dự kiến**, hoặc bằng bộ đếm/queue có điều kiện; một số framework reactive có toán tử giới hạn concurrency phù hợp.
+You can bound via a semaphore issuing **permits by estimated bytes**, or via bounded counters/queues; some reactive frameworks offer suitable concurrency-limiting operators.
 
-### Bảo đảm release permit
+### Guaranteeing Permit Release
 
-Permit phải được trả khi response được **xử lý/giải phóng theo hợp đồng**, kể cả kết quả lỗi hoặc timeout. Nhưng khi timeout không rõ server đã thực thi chưa, trả permit và retry **không đồng nghĩa** Redis đã hủy lệnh cũ. Cần một chính sách riêng cho request outcome không xác định.
+Permits must be returned when responses are **processed/released per contract**, including errors and timeouts. However, on an uncertain timeout where it is unknown whether the server executed the command, returning the permit and retrying **does not mean** Redis cancelled the old command. A separate policy is needed for unknown-outcome requests.
 
-## 16. Backpressure: hệ thống phải biết nói “đủ rồi”
+## 16. Backpressure: The System Must Know When to Say "Enough"
 
-Backpressure nghĩa là nguồn tạo công việc giảm tốc/đợi khi tầng dưới chưa xử lý kịp. Luồng pipeline không giới hạn thường nhìn nhanh trong vài giây đầu nhưng tích lũy nợ bộ nhớ:
+Backpressure means the work producer slows down or waits when downstream layers cannot keep up. An unbounded pipeline often looks fast in the first few seconds while quietly accumulating memory debt:
 
 ~~~text
-HTTP producer tốc độ 30k req/s
+HTTP producer at 30k req/s
           |
-       unbounded queue
+   unbounded queue
           |
-      Redis/Java xử lý 20k req/s
+Redis/Java processes 20k req/s
 
-=> hàng đợi tăng khoảng 10k req/s
+=> queue grows by ~10k req/s
 ~~~
 
-Sau một phút, hàng đợi có thể tích thêm hàng trăm nghìn command. Vì vậy:
+After one minute, the queue can accumulate hundreds of thousands of commands. Therefore:
 
-1. Định nghĩa **năng lực tối đa** ở từng tầng: queue, in-flight, memory.
-2. Khi đầy, có chính sách rõ: **chờ có timeout**, trả 429/503, loại việc best-effort hoặc ghi vào hệ thống hàng đợi bền vững.
-3. Không đẩy tất cả xuống Redis với hy vọng server tự cân bằng.
-4. Không block event loop Netty bằng `Future.get` trong callback của chính event loop.
-5. Nếu cần xử lý chắc chắn mọi sự kiện, không dùng một queue trong RAM không giới hạn làm kho lưu bền.
+1. Define **maximum capacity** at every tier: queue, in-flight, memory.
+2. When full, enforce a clear policy: **bounded wait with timeout**, return 429/503, drop best-effort work, or write to a durable queue.
+3. Do not push everything down to Redis hoping the server will balance itself.
+4. Do not block the Netty event loop by calling `Future.get` inside an event-loop callback.
+5. If every event must be processed reliably, do not rely on an unbounded in-memory RAM queue as durable storage.
 
-### Backpressure không phải chỉ một hàng đợi lớn
+### Backpressure Is Not Just a Bigger Queue
 
-Hàng đợi 1 triệu phần tử chỉ làm **dời thời điểm hết RAM**. Giải pháp đúng cần rate limit, bounded processing và chính sách khi vượt khả năng phục vụ.
+A 1-million-element queue only **postpones running out of RAM**. A proper solution requires rate limits, bounded processing, and an overload policy.
 
-## 17. Pipelining, MGET và MULTI/EXEC không tương đương
+## 17. Pipelining, MGET, and MULTI/EXEC Are Not Equivalent
 
-| Cơ chế | Mục tiêu | Nguyên tử cả nhóm? | Đặc điểm |
+| Mechanism | Goal | Whole-Group Atomicity? | Characteristics |
 |---|---|---|---|
-| 100 `GET` tuần tự | Đọc từng key | Không | 100 lần chờ round trip nếu sync |
-| Pipeline 100 `GET` | Giảm số lần chờ phản hồi | **Không** | 100 lệnh, 100 response |
-| `MGET key1 ... key100` | Đọc nhiều String key trong một lệnh | Một lệnh Redis | Một response chứa nhiều phần tử |
-| `MULTI` + nhiều lệnh + `EXEC` | Nhóm thực thi transaction Redis | Không bị lệnh khác xen trong EXEC; không rollback lỗi runtime | Có ngữ nghĩa transaction |
-| Lua/Redis Function | Logic kiểm tra rồi cập nhật gần dữ liệu | Một lần thực thi không bị lệnh khác xen | Có thể chạy if/else trên server |
+| 100 sequential `GET`s | Read each key | No | 100 round-trip waits if sync |
+| Pipeline 100 `GET`s | Reduce number of response waits | **No** | 100 commands, 100 responses |
+| `MGET key1 ... key100` | Read multiple String keys in one command | One Redis command | One response containing multiple elements |
+| `MULTI` + commands + `EXEC` | Group Redis transaction execution | No interleaving during EXEC; no runtime error rollback | Has transaction semantics |
+| Lua/Redis Function | Check-then-update logic close to data | Single execution without command interleaving | Can run if/else on the server |
 
-Ví dụ:
+Example:
 
 ~~~redis
 MGET lab:cache:item:1 lab:cache:item:2 lab:cache:item:3
 ~~~
 
-`MGET` có thể phù hợp khi tất cả key là String và server/client hỗ trợ thao tác multi-key trong topology đang dùng. Nhưng nó vẫn có thể trả payload tổng rất lớn. **Một MGET không phải “một đơn vị reply nhỏ” chỉ vì nó đếm là một command.**
+`MGET` fits well when all keys are Strings and the server/client supports multi-key operations in the active topology. Yet it can still return a huge total payload. **A single MGET is not "a small reply unit" just because it counts as one command.**
 
-### Pipelining không đảm bảo read-modify-write
+### Pipelining Does Not Guarantee Read-Modify-Write
 
 ~~~text
 Pipeline:
@@ -578,53 +578,53 @@ Pipeline:
    DECR stock
 ~~~
 
-Không thể bảo đảm `DECR` chỉ được gọi khi `GET` trả dương nếu đã gửi cả hai trước khi nhận kết quả. Nếu bài toán là **check-then-act**, dùng lệnh nguyên tử phù hợp, `WATCH/MULTI` hoặc Lua/Functions thay vì nghĩ pipeline sẽ tự giải quyết race.
+You cannot guarantee `DECR` runs only when `GET` returns positive if both were sent before receiving the reply. If the problem is **check-then-act**, use an appropriate atomic command, `WATCH/MULTI`, or Lua/Functions instead of expecting pipelining to solve the race.
 
-## 18. MGET một lần và nhiều GET trong pipeline: chọn thế nào?
+## 18. Single MGET vs. Pipelined GETs: How to Choose?
 
 **MGET**:
 
-- Ít command, một phản hồi mảng với từng vị trí ứng với key.
-- Phù hợp đọc nhiều String trong **cùng một lệnh**.
-- Không phù hợp trực tiếp khi cần pha nhiều loại lệnh khác nhau.
-- Trên Redis Cluster, multi-key command có ràng buộc cùng hash slot hoặc cần client hỗ trợ chiến lược phân tán cụ thể.
-- Dù ít command vẫn phải giới hạn **số key và tổng byte reply**.
+- Fewer commands, one array reply with each slot matching a key.
+- Suits reading multiple Strings in **a single command**.
+- Does not directly suit mixing different command types.
+- On Redis Cluster, multi-key commands require the same hash slot or a client supporting a specific distribution strategy.
+- Even with one command, you must still bound **key count and total reply bytes**.
 
-**Pipeline GET**:
+**Pipelined GETs**:
 
-- Trộn được `GET`, `HGET`, `TTL` và những loại lệnh độc lập.
-- Có thể chia nhỏ/route lệnh theo key với client cluster-aware.
-- Cho phép kiểm soát batch count, byte và in-flight chi tiết.
-- Mỗi lệnh vẫn có reply riêng; phải correlate và xử lý từng lỗi.
+- Can mix `GET`, `HGET`, `TTL`, and independent command types.
+- Commands can be split/routed per key by a cluster-aware client.
+- Allows fine-grained control over batch count, bytes, and in-flight limits.
+- Each command still produces its own reply; you must correlate and handle per-command errors.
 
-**Lựa chọn:** dùng cơ chế đơn giản nhất đáp ứng đúng semantics và topology. Benchmark hai cách trên dữ liệu thật; không lấy nhận định “MGET luôn nhanh hơn pipeline” hoặc “pipeline luôn tiết kiệm RAM hơn MGET” làm quy luật.
+**Choice:** use the simplest mechanism satisfying the right semantics and topology. Benchmark both on real data; do not treat "MGET is always faster than pipelining" or "pipelining always saves more RAM than MGET" as universal laws.
 
-## 19. Redis Cluster: chia theo node/slot và giữ đúng semantics
+## 19. Redis Cluster: Splitting by Node/Slot and Keeping Semantics Right
 
-Redis Cluster phân bố khóa trên hash slot và các shard. Khi pipeline:
+Redis Cluster distributes keys across hash slots and shards. When pipelining:
 
-- Một client **cluster-aware** có thể định tuyến các lệnh một-key độc lập tới đúng node.
-- Batch tới các node có thể được gửi qua **nhiều kết nối**, không còn là một dòng lệnh duy nhất được server trung tâm xử lý.
-- Thứ tự thực thi toàn cục giữa các node **không được bảo đảm**.
-- Các lệnh multi-key như `MGET`, `MSET` hoặc transaction còn có điều kiện cùng slot; dùng hash tag khi thiết kế cần.
-- Trong reshard/failover, có thể xuất hiện `MOVED`, `ASK`, timeout và thay đổi topology; client cần cơ chế xử lý phù hợp.
+- A **cluster-aware** client can route independent single-key commands to the right node.
+- Batches targeting nodes may travel over **multiple connections**, no longer forming a single command stream processed by one central server.
+- Global execution order across nodes **is not guaranteed**.
+- Multi-key commands such as `MGET`, `MSET`, or transactions still carry same-slot constraints; use hash tags when design requires them.
+- During resharding/failover, `MOVED`, `ASK`, timeouts, and topology changes can occur; the client needs appropriate handling.
 
-### Ví dụ schema
+### Schema Example
 
 ~~~text
 order:{tenant42}:101
 order:{tenant42}:102
 ~~~
 
-Các key có chung hash tag `{tenant42}` thường cùng slot; hữu ích nếu bắt buộc dùng thao tác multi-key. Nhưng gom tất cả dữ liệu tenant lớn vào cùng slot có thể tạo **hot shard**. Nếu chỉ cần `GET` độc lập, không nhất thiết phải ép mọi key cùng slot.
+Keys sharing hash tag `{tenant42}` land in the same slot; useful if multi-key operations are mandatory. However, packing all data of a large tenant into one slot can create a **hot shard**. If you only need independent `GET`s, there is no reason to force every key into the same slot.
 
-### Ngân sách phải theo node và theo toàn ứng dụng
+### Budgets Must Be Both Per-Node and Application-Wide
 
-Giả sử Java mở bốn connection tới bốn shard, mỗi connection gửi batch 64 lệnh. Tổng đang in-flight là **256 lệnh**, không phải 64. Cần giới hạn tổng bộ nhớ theo **JVM/process**, đồng thời quan sát output buffer trên từng node.
+Suppose Java opens four connections to four shards, each sending a 64-command batch. Total in-flight is **256 commands**, not 64. Bound total memory across the **JVM/process**, while monitoring output buffers on each individual node.
 
-## 20. Ngữ nghĩa lỗi khi một batch có nhiều lệnh
+## 20. Error Semantics When a Batch Has Multiple Commands
 
-Pipeline không phải transaction toàn nhóm. Ví dụ:
+Pipelining is not a group-wide transaction. For example:
 
 ~~~text
 SET key:A value
@@ -632,79 +632,79 @@ INCR key:B
 HSET key:C f value
 ~~~
 
-Nếu `key:B` đang chứa String không phải số, `INCR` có thể trả lỗi, trong khi `SET key:A` đã thành công và `HSET key:C` vẫn có thể được thực thi. Client phải xử lý **kết quả từng lệnh**, không coi một batch chỉ có trạng thái thành công/thất bại chung.
+If `key:B` holds a non-numeric String, `INCR` can return an error while `SET key:A` succeeded and `HSET key:C` still executes. The client must inspect **each command's result**, never treating a batch as having a single collective pass/fail status.
 
-### Timeout còn khó hơn
+### Timeouts Are Even Harder
 
 ~~~text
-Client gửi 100 SET.
-Redis xử lý 70 SET đầu.
-Kết nối lỗi trước khi Java nhận đủ reply.
+Client sends 100 SETs.
+Redis processes the first 70 SETs.
+Connection fails before Java receives all replies.
 ~~~
 
-Từ phía Java, có thể **không biết chính xác** lệnh nào đã thực hiện. Nếu retry toàn bộ batch, những lệnh không idempotent như `INCR`, `LPUSH`, `ZINCRBY` có thể bị áp dụng hai lần.
+From Java's perspective, it may be **impossible to know exactly** which commands executed. If the whole batch is retried, non-idempotent commands like `INCR`, `LPUSH`, `ZINCRBY` can be applied twice.
 
-**Thiết kế retry**:
+**Retry design**:
 
-- Với `SET key fixedValue`, retry thường idempotent theo value nhưng có thể vẫn làm thay đổi thời điểm ghi, TTL hoặc ordering.
-- Với `INCR`/append, cần idempotency key hoặc cơ chế đối soát; không retry mù quáng.
-- Với thao tác nhiều bước phụ thuộc nhau, dùng transaction/script hoặc nguồn có transaction có thẩm quyền.
-- Log correlation ID theo batch và theo lệnh mà không làm lộ dữ liệu nhạy cảm.
-- Khi xảy ra timeout, đánh dấu trạng thái **không xác định** nếu không đủ bằng chứng hoàn tất/thất bại.
+- For `SET key fixedValue`, retry is usually value-idempotent, though it can still alter write timestamps, TTLs, or ordering.
+- For `INCR`/append operations, require an idempotency key or reconciliation; never retry blindly.
+- For interdependent multi-step operations, use a transaction/script or an authoritative transactional store.
+- Log correlation IDs per batch and per command without leaking sensitive data.
+- On timeout, mark status as **unknown** when there is insufficient evidence of completion or failure.
 
-## 21. Khi client cache bật, batch có thể làm áp lực invalidation tăng
+## 21. When Client Caching Is On, Batching Can Increase Invalidation Pressure
 
-Redis hỗ trợ **client-side caching** và cơ chế **client tracking** ở các phiên bản phù hợp. Khi ứng dụng giữ kết quả đọc trong cache cục bộ, Redis có thể gửi thông báo invalidation để client biết key thay đổi.
+Redis supports **client-side caching** and **client tracking** on supported versions. When the application keeps read results in a local cache, Redis can send invalidation messages so the client knows keys changed.
 
-Mối liên hệ với pipelining:
+Relationship to pipelining:
 
-- Batch đọc nhiều key khác nhau có thể tăng tập key mà client theo dõi, tùy chế độ tracking.
-- Batch ghi thay đổi nhiều key có thể tạo nhiều invalidation cho các client đang cache.
-- Nếu client nhận/trì hoãn xử lý invalidation do overload, dữ liệu cache local có nguy cơ không còn phù hợp với kỳ vọng nhất quán.
-- Nếu Redis connection/protocol dùng cho tracking bị ngắt, client phải có chiến lược xử lý **cache invalidation bị mất**, thường là xóa/đánh dấu stale cache cục bộ theo chính sách.
+- Batching reads across many distinct keys can expand the set of keys a client tracks, depending on tracking mode.
+- Batching writes updating many keys can generate bursts of invalidations for caching clients.
+- If the client delays or drops invalidation processing due to overload, local cache data risks falling out of its consistency expectations.
+- If the Redis connection/protocol used for tracking drops, the client must handle **missed cache invalidations**, typically by clearing/marking the local cache stale per policy.
 
-Không nên gộp tất cả concern cache tracking, invalidation và pipeline vào một queue vô hạn. Cần đo riêng **reply bytes của pipeline**, **invalidation throughput** và **memory của local cache**.
+Do not merge all cache tracking, invalidation, and pipeline concerns into one unbounded queue. Measure **pipeline reply bytes**, **invalidation throughput**, and **local cache memory** separately.
 
-### Không coi TTL local cache là thay thế tracking
+### Do Not Treat Local Cache TTL as a Replacement for Tracking
 
-TTL ngắn có thể giảm thời gian tồn tại của dữ liệu stale, nhưng không đảm bảo mọi lệnh ghi vừa thực hiện đã hiện ngay ở mọi client. Redis tracking cần cấu hình client và connection đúng loại, có test sau reconnect/failover. Đây là chủ đề có liên quan, nhưng trọng tâm bài này vẫn là **ngân sách batch và bộ nhớ client**.
+A short TTL can shrink the window of stale data, but does not guarantee every just-committed write is immediately visible on all clients. Redis tracking requires the proper client and connection type, tested across reconnect/failover. This is a related topic, while the focus of this lesson remains **batch budgeting and client memory**.
 
-## 22. Tư duy triển khai với Lettuce: async, flush và future
+## 22. Implementation Mindset with Lettuce: Async, Flush, and Futures
 
-Lettuce là Redis client cho Java hỗ trợ API đồng bộ, bất đồng bộ và reactive. Khi dùng các lệnh bất đồng bộ trên cùng connection, client có thể gửi nhiều yêu cầu chưa đợi kết quả, từ đó tận dụng pipelining.
+Lettuce is a Java Redis client supporting sync, async, and reactive APIs. When issuing async commands on the same connection, the client can send multiple unawaited requests, leveraging pipelining.
 
-Các khái niệm:
+Key concepts:
 
-- `StatefulRedisConnection`: connection có trạng thái, quản lý codec và đường kết nối tới Redis.
-- `RedisAsyncCommands`: gọi lệnh bất đồng bộ, thường trả `RedisFuture<T>`.
-- `setAutoFlushCommands(false)`: tắt cơ chế tự flush của **connection** để tự điều khiển thời điểm gửi batch.
-- `flushCommands()`: yêu cầu flush những lệnh đã xếp vào connection.
-- `RedisFuture.get(...)` hoặc callback: đọc kết quả đã trả; phải xử lý success, error và timeout.
+- `StatefulRedisConnection`: stateful connection managing codecs and the link to Redis.
+- `RedisAsyncCommands`: executes commands asynchronously, returning `RedisFuture<T>`.
+- `setAutoFlushCommands(false)`: disables automatic flushing on the **connection** to manually control when a batch is sent.
+- `flushCommands()`: flushes commands queued on the connection.
+- `RedisFuture.get(...)` or callbacks: consume returned results; must handle success, error, and timeout.
 
-### Auto-flush không phải giới hạn bộ nhớ
+### Auto-Flush Off Is Not a Memory Bound
 
-Tắt auto-flush **không** làm pending queue tự có giới hạn. Nếu code enqueue hàng triệu lệnh mà không flush, bộ nhớ client vẫn tăng. Ngược lại, để auto-flush bật và gọi 100.000 lệnh async liên tục cũng có thể tạo rất nhiều **future in-flight**.
+Disabling auto-flush **does not** make the pending queue bounded. Enqueuing millions of commands without flushing still grows client memory. Conversely, leaving auto-flush on while firing 100,000 async commands in a tight loop also builds a huge pile of **in-flight futures**.
 
-Do đó phải có **batch boundary** và giới hạn tổng pending, bất kể chọn cơ chế flush tự động hay flush thủ công.
+Therefore, you must enforce a **batch boundary** and a total pending limit regardless of whether flushing is automatic or manual.
 
-### Vì sao cần connection chuyên dụng khi tự điều khiển flush?
+### Why Use a Dedicated Connection When Manually Controlling Flush?
 
-Thay đổi `setAutoFlushCommands(false)` trên một connection **đang chia sẻ** với request HTTP khác có thể khiến lệnh của request kia cũng bị giữ chờ, hoặc bị flush vào thời điểm không mong muốn. Vì vậy:
+Calling `setAutoFlushCommands(false)` on a connection **shared** with other HTTP requests can trap those other requests' commands waiting, or flush them at unexpected moments. Therefore:
 
-1. Sử dụng connection riêng cho pipeline batch do một worker quản lý.
-2. Đừng dùng đồng thời cùng connection để phục vụ các lệnh đồng bộ nhạy latency.
-3. Giữ lifecycle rõ ràng: enqueue → flush → consume responses → phục hồi auto-flush/đóng kết nối.
-4. Không gọi `get()` trên future **trước khi batch được flush** nếu đang tắt auto-flush.
-5. Không block Netty I/O/event-loop để đợi future.
+1. Use a dedicated connection for pipeline batches managed by a single worker.
+2. Do not share the same connection concurrently for latency-sensitive synchronous commands.
+3. Maintain a clean lifecycle: enqueue → flush → consume responses → restore auto-flush/close connection.
+4. Do not call `get()` on a future **before the batch is flushed** when auto-flush is disabled.
+5. Never block the Netty I/O/event-loop waiting on a future.
 
-## 23. Java Lettuce: pipeline GET có giới hạn số lệnh và byte
+## 23. Java Lettuce: Pipelined GET Bounded by Command Count and Bytes
 
-Ví dụ dùng Java 17+ và Lettuce, kết nối đến Redis lab cục bộ. Mỗi key giả định trả String tối đa **4 KiB** theo **hợp đồng dữ liệu của ứng dụng**. Code giới hạn:
+Example using Java 17+ and Lettuce connecting to a local lab Redis. Each key is assumed to return a String of at most **4 KiB** under the **application's data contract**. Code limits:
 
-- Tối đa 64 `GET`/batch.
-- Ngân sách request dự kiến 64 KiB/batch.
-- Ngân sách response dự kiến 512 KiB/batch.
-- **Chỉ một batch active** tại một thời điểm trên connection riêng.
+- Max 64 `GET`s/batch.
+- 64 KiB expected request budget/batch.
+- 512 KiB expected response budget/batch.
+- **Only one active batch** at a time on a dedicated connection.
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -722,9 +722,9 @@ public class BoundedLettucePipelineDemo {
     private static final int MAX_COMMANDS = 64;
     private static final long MAX_REQUEST_BYTES = 64L * 1024;
     private static final long MAX_REPLY_BYTES = 512L * 1024;
-    private static final long MAX_VALUE_BYTES = 4L * 1024; // Hợp đồng schema
+    private static final long MAX_VALUE_BYTES = 4L * 1024; // Schema contract
 
-    // Chi phí RESP chỉ là ước tính bảo thủ cho bài lab.
+    // RESP cost is only a conservative estimate for the lab.
     private static long requestEstimate(String key) {
         return 64L + key.getBytes(StandardCharsets.UTF_8).length;
     }
@@ -743,11 +743,11 @@ public class BoundedLettucePipelineDemo {
         connection.flushCommands();
         int found = 0;
         for (RedisFuture<String> future : futures) {
-            // Chỉ chờ ở worker thread, tuyệt đối không ở Netty event-loop.
+            // Wait only on a worker thread, never on the Netty event-loop.
             String value = future.get(10, TimeUnit.SECONDS);
             if (value != null) {
                 found++;
-                // Xử lý và không giữ value vào một List kết quả khổng lồ.
+                // Process without retaining values in a giant result List.
             }
         }
         System.out.println("batch completed; found=" + found);
@@ -766,7 +766,7 @@ public class BoundedLettucePipelineDemo {
             long pendingRequestBytes = 0;
             long pendingReplyBytes = 0;
 
-            // Chỉ bật chế độ flush thủ công trên connection chuyên dụng.
+            // Enable manual flush mode only on a dedicated connection.
             connection.setAutoFlushCommands(false);
             try {
                 for (String key : keys) {
@@ -793,9 +793,9 @@ public class BoundedLettucePipelineDemo {
                     pendingReplyBytes += reply;
                 }
 
-                flushAndConsume(connection, pending); // Batch cuối
+                flushAndConsume(connection, pending); // Final batch
             } finally {
-                // Khôi phục trạng thái connection trước khi đóng/trả về pool.
+                // Restore connection state before closing or returning to pool.
                 connection.setAutoFlushCommands(true);
             }
         } finally {
@@ -805,52 +805,52 @@ public class BoundedLettucePipelineDemo {
 }
 ~~~
 
-### Điều ví dụ thực sự chứng minh
+### What the Example Actually Proves
 
-Code có **ranh giới lô** rõ ràng và không tạo 250 future cùng lúc: khi một lô hoàn tất, phần tử trong list được giải phóng rồi mới enqueue lô tiếp. Với schema giả định value tối đa 4 KiB, một batch 64 GET có reply payload tối đa khoảng 256 KiB, nằm trong ngân sách 512 KiB.
+The code enforces clear **batch boundaries** and does not create 250 futures simultaneously: once a batch finishes, list entries are cleared before enqueuing the next batch. Under the schema assumption of max 4 KiB per value, a 64-GET batch has a max reply payload around 256 KiB, within the 512 KiB budget.
 
-Tuy nhiên, đây là **bài thực hành**:
+However, this is a **lab exercise**:
 
-- `MAX_VALUE_BYTES` phải do schema hoặc tầng ghi thực sự bảo đảm; nếu một key bất ngờ chứa 50 MiB, dự toán response sẽ sai.
-- `64L` là overhead ước tính, không phải phép tính chính xác cho mọi RESP/codec.
-- Chưa xử lý retry, reconnect, dynamic batch-age timer hoặc kết quả có dạng khác String.
-- Một timeout có thể để lại kết quả thực thi chưa rõ; vì ví dụ chỉ có `GET`, nó không trực tiếp tạo vấn đề ghi trùng, nhưng vẫn phải đóng/reset connection một cách có kiểm soát.
-- Với Redis Cluster cần client cluster-aware và chiến lược chia connection/node phù hợp; code này dành cho standalone.
-- Cần kiểm tra chữ ký API Lettuce theo phiên bản dependency sử dụng.
+- `MAX_VALUE_BYTES` must actually be enforced by the schema or write path; if a key unexpectedly holds 50 MiB, the response estimate will be wrong.
+- `64L` is an estimated overhead, not an exact calculation for every RESP/codec.
+- Retries, reconnects, dynamic batch-age timers, or non-String results are not handled yet.
+- A timeout can leave execution outcome uncertain; because the example only issues `GET`, it doesn't directly cause duplicate writes, yet the connection still must be closed/reset in a controlled way.
+- Redis Cluster requires a cluster-aware client and an appropriate per-node connection strategy; this code targets standalone.
+- Verify Lettuce API signatures against your dependency version.
 
-**Không dùng code này làm giới hạn memory cứng** khi bạn chưa áp hạn mức value thực tế; nó là mô hình budget dựa trên giả định.
+**Do not use this code as a hard memory limit** until you enforce real value caps; it is a budget model built on assumptions.
 
-## 24. Với SET lớn, phải đặt ngân sách request khác với GET
+## 24. For Large SETs, Request Budgets Must Differ from GETs
 
-Ví dụ ghi 10.000 giá trị, mỗi giá trị 16 KiB:
+Example writing 10,000 values, each 16 KiB:
 
 ~~~text
-10,000 SET × 16 KiB ≈ 156,25 MiB request payload
+10,000 SET × 16 KiB ≈ 156.25 MiB request payload
 ~~~
 
-Một batch 10.000 lệnh rất dễ dồn bộ nhớ ở phía **producer**, socket và Redis input buffer. Nếu đặt:
+A 10,000-command batch easily piles up memory at the **producer**, socket, and Redis input buffer. If you set:
 
 ~~~text
 MAX_REQUEST_BYTES = 256 KiB
 MAX_COMMANDS = 100
 ~~~
 
-thì mỗi batch có thể chỉ chứa khoảng **15 lệnh SET 16 KiB** (trừ thêm overhead của key/giao thức). Giới hạn **byte sẽ kích hoạt trước** giới hạn command count.
+then each batch can fit only about **15 16-KiB SET commands** (after subtracting key/protocol overhead). The **byte limit triggers before** the command-count limit.
 
-### PUT lớn nên có đường xử lý riêng
+### Large PUTs Should Have a Dedicated Path
 
-Nếu một lệnh chứa payload 20 MiB nhưng ngân sách batch chỉ 1 MiB, không nên “chia value thành 20 mảnh rồi SET từng mảnh” nếu nghiệp vụ đang cần đúng **một value nguyên tử**. Có thể:
+If a single command carries a 20 MiB payload while the batch budget is 1 MiB, do not "split the value into 20 chunks and SET each chunk" if the business logic requires **one atomic value**. Instead:
 
-- Dùng một đường ghi riêng, có quota và concurrency thấp.
-- Lưu blob lớn ngoài Redis khi phù hợp.
-- Thay schema để tránh đọc/ghi toàn bộ object cho cập nhật nhỏ.
-- Từ chối dữ liệu vượt hạn mức nghiệp vụ.
+- Use a separate write path with its own quota and low concurrency.
+- Store large blobs outside Redis when appropriate.
+- Change the schema to avoid reading/writing the entire object for small updates.
+- Reject payloads exceeding business limits.
 
-Một request đơn lẻ vượt budget cần **quy tắc rõ ràng**, không tự phá thành nhiều lệnh có semantics khác.
+A single request exceeding the budget needs **explicit rules**, not silent splitting into multiple commands with different semantics.
 
-## 25. Với GET/HGETALL lớn, phải có giới hạn kết quả
+## 25. For Large GET/HGETALL, Enforce Result Limits
 
-Nguy cơ ngược lại:
+The opposite risk:
 
 ~~~redis
 GET lab:large:value
@@ -859,23 +859,23 @@ LRANGE lab:large:list 0 -1
 SMEMBERS lab:large:set
 ~~~
 
-Tất cả đều có thể tạo kết quả lớn nếu key lớn. Khi pipeline các lệnh đọc:
+All can produce massive results if the key is large. When pipelining read commands:
 
-1. Xác định kích thước dữ liệu tối đa theo schema hoặc thống kê thực.
-2. Chọn phép đọc cụ thể thay cho đọc toàn bộ khi nghiệp vụ không cần tất cả.
-3. Với List, cân nhắc `LRANGE start stop` theo trang; với Hash, có thể dùng `HSCAN` để duyệt theo đợt (không tạo snapshot).
-4. Với Set/Sorted Set lớn, sử dụng API phân trang/scan thích hợp và chấp nhận caveat khi key đang thay đổi.
-5. Không ghép 100 lần đọc toàn bộ key lớn vào một batch chỉ vì số lệnh còn dưới hạn mức.
+1. Determine maximum data sizes from schema or actual statistics.
+2. Choose targeted reads instead of full-key reads when business logic does not need everything.
+3. For Lists, consider paged `LRANGE start stop`; for Hashes, `HSCAN` can iterate in chunks (non-snapshot).
+4. For large Sets/Sorted Sets, use appropriate paging/scanning APIs while accounting for caveats when keys mutate.
+5. Never bundle 100 full reads of large keys into a batch merely because command count is under the cap.
 
-### Một response lớn không thể được “giới hạn” bằng pipeline
+### A Single Huge Response Cannot Be "Capped" by Pipelining
 
-Nếu `GET key` trả 10 MiB, client không thể khiến Redis tự trả 1 MiB chỉ bằng `COUNT=10` ở pipeline. Pipeline chỉ thay đổi cách **gửi nhiều lệnh**, không thay schema/phép truy vấn của lệnh đơn.
+If `GET key` returns 10 MiB, the client cannot make Redis return 1 MiB via a `COUNT=10` pipeline setting. Pipelining only changes how **multiple commands are sent**, not the schema or query behavior of a single command.
 
-Nếu cần đọc từng đoạn của Redis String, có `GETRANGE` cho byte range trong phạm vi phù hợp; với object dữ liệu phức tạp, cân nhắc API đọc field/thành phần và giới hạn schema.
+If you need slices of a Redis String, `GETRANGE` supports byte ranges where appropriate; for complex data objects, consider field/member read APIs and schema limits.
 
-## 26. Backpressure trên Java: pseudo-code có permit theo số byte
+## 26. Backpressure in Java: Byte-Weighted Permit Pseudocode
 
-Khi nhiều worker cùng xây batch, giới hạn mỗi batch vẫn chưa đủ. Cần **toàn cục theo một instance JVM**:
+When multiple workers build batches concurrently, per-batch limits are not enough. You need a **JVM-instance-wide global budget**:
 
 ~~~text
 globalInflightEstimatedBytes = 0
@@ -897,23 +897,23 @@ submit(batch):
         releasePermits(cost)
 ~~~
 
-Đây là pseudocode. Một implementation có thể dùng weighted semaphore hoặc limiter tự xây, với số byte lượng tử hóa thành permit. Nếu chỉ dùng `Semaphore(4)` cho bốn batch cùng lúc, **chưa đủ** khi kích thước mỗi batch biến động từ 100 KiB đến 100 MiB.
+This is pseudocode. An implementation can use a weighted semaphore or custom limiter with byte counts quantized into permits. Simply using `Semaphore(4)` for four concurrent batches is **not enough** when batch sizes swing from 100 KiB to 100 MiB.
 
-### Ba cấp giới hạn
+### Three Tiers of Limits
 
-| Cấp | Ví dụ | Mục tiêu |
+| Tier | Example | Goal |
 |---|---|---|
-| Mỗi command | Reject nếu expected value lớn hơn 4 MiB | Không để một lệnh vượt ngân sách |
-| Mỗi batch | Tối đa 64 command hoặc 1 MiB expected reply | Giới hạn đỉnh trong một lần flush |
-| Toàn JVM | Tối đa 32 MiB estimated in-flight | Không tích lũy hàng trăm batch cùng lúc |
+| Per command | Reject if expected value exceeds 4 MiB | Prevent a single command from blowing the budget |
+| Per batch | Max 64 commands or 1 MiB expected reply | Cap spikes in a single flush |
+| JVM-wide | Max 32 MiB estimated in-flight | Prevent accumulating hundreds of concurrent batches |
 
-Trong môi trường multi-tenant, có thể thêm **quota theo tenant** để một tenant phát sinh nhiều request lớn không chiếm hết budget của những tenant khác.
+In multi-tenant environments, you can add **per-tenant quotas** so one tenant issuing large requests cannot starve other tenants' budgets.
 
-## 27. Jedis Pipeline: cách đọc kết quả và giới hạn lô
+## 27. Jedis Pipeline: Reading Results and Bounding Batches
 
-Nếu ứng dụng dùng Jedis, có API `Pipeline`. Đoạn minh họa:
+If the application uses Jedis, it has a `Pipeline` API. Illustrative snippet:
 
-~~~java
+```java
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.Pipeline;
 import redis.clients.jedis.Response;
@@ -933,7 +933,7 @@ public class JedisSmallPipelineDemo {
                     );
                 }
 
-                pipeline.sync(); // Flush và đọc kết quả của batch
+                pipeline.sync(); // Flush and read batch results
 
                 for (Response<String> response : pending) {
                     String value = response.get();
@@ -947,26 +947,26 @@ public class JedisSmallPipelineDemo {
         }
     }
 }
-~~~
+```
 
-API Jedis và vòng đời `Pipeline` có khác biệt giữa các phiên bản; xác minh với dependency cụ thể. Ví dụ chỉ dùng **32 GET** và không cho phép vô hạn future/Response trong bộ nhớ.
+Jedis APIs and `Pipeline` lifecycle differ across versions; verify against your specific dependency. The example uses only **32 GETs** and does not allow unbounded futures/Responses in memory.
 
-### Không gọi response.get trước sync khi client yêu cầu flush
+### Do Not Call response.get Before sync When the Client Requires Flushing
 
-Với pipeline đồng bộ kiểu Jedis, những `Response<T>` thường chưa có dữ liệu cho đến khi đã `sync()` hoặc client hoàn tất đọc batch. Tránh truy cập kết quả quá sớm. Nếu chỉ xử lý một lô nhỏ, `syncAndReturnAll()` có thể tiện, nhưng nó tạo collection chứa tất cả kết quả của batch; không dùng trên một pipeline khổng lồ.
+In synchronous pipelines like Jedis, `Response<T>` handles usually do not hold data until `sync()` completes or the client finishes reading the batch. Avoid accessing results prematurely. For small batches, `syncAndReturnAll()` can be convenient, but it allocates a collection containing every result in the batch; avoid it on huge pipelines.
 
-## 28. Một quy trình benchmark có kiểm soát
+## 28. A Controlled Benchmarking Process
 
-Không chọn kích thước batch từ một lần thử đơn lẻ. Với lab riêng, dùng cùng workload và lần lượt thử:
+Do not choose a batch size from a single trial. On a dedicated lab, use the same workload and sweep:
 
 ~~~text
 Batch count:   1, 4, 16, 32, 64, 128, 256
 Value bytes:   64, 512, 4096, 16384
-Connections:   1, 4, 16 (trong khả năng lab)
+Connections:   1, 4, 16 (within lab capacity)
 In-flight cap: 1, 2, 4, 8
 ~~~
 
-Ví dụ `redis-benchmark` có tùy chọn `-P` để tạo mức pipelining. Các lệnh sau **chỉ dành cho instance lab**:
+For example, `redis-benchmark` has `-P` to control pipelining depth. These commands are **for lab instances only**:
 
 ~~~bash
 redis-benchmark -h 127.0.0.1 -p 6379 -t set,get -n 100000 -c 20 -P 1 -d 256
@@ -974,82 +974,82 @@ redis-benchmark -h 127.0.0.1 -p 6379 -t set,get -n 100000 -c 20 -P 16 -d 256
 redis-benchmark -h 127.0.0.1 -p 6379 -t set,get -n 100000 -c 20 -P 64 -d 256
 ~~~
 
-**Chú ý:** `redis-benchmark` có thể ghi key lên Redis; không chạy trên production. Số đo từ công cụ benchmark cũng không mô phỏng đầy đủ Java heap, future/DTO allocation hay cache hit rate của ứng dụng. Nó là bước đầu để thấy ảnh hưởng của RTT/pipelining, không phải câu trả lời cuối cho production.
+**Caution:** `redis-benchmark` writes keys to Redis; never run against production. Numbers from the benchmark tool also do not fully simulate Java heap, future/DTO allocation, or application cache hit rates. It is an initial step to observe RTT/pipelining effects, not the final word for production.
 
-### Quy trình đo đáng tin
+### Reliable Measurement Procedure
 
-1. Xác định keyspace riêng của lab và dữ liệu có kích thước phân phối giống thật.
-2. Làm warm-up phù hợp và chạy lặp mỗi cấu hình nhiều lần.
-3. Giữ các biến khác ổn định khi đổi batch size.
-4. Đo **throughput**, p50/p95/p99 end-to-end latency, CPU Redis/Java, RSS/heap/direct memory.
-5. Đo bytes network, client queue length và Redis output buffer.
-6. Thử cả workload **đọc**, **ghi** và **hỗn hợp**; thử cả trường hợp reply lớn bất thường.
-7. Thử Redis chậm hoặc network jitter để kiểm tra backpressure và timeout.
-8. Chọn mức batch có headroom; không chỉ chọn cấu hình QPS cao nhất.
+1. Define a dedicated lab keyspace and data with a realistic size distribution.
+2. Warm up properly and run multiple iterations per configuration.
+3. Hold other variables constant when changing batch size.
+4. Measure **throughput**, p50/p95/p99 end-to-end latency, Redis/Java CPU, and RSS/heap/direct memory.
+5. Measure network bytes, client queue depth, and Redis output buffers.
+6. Test **read**, **write**, and **mixed** workloads; also test unusually large replies.
+7. Test slow Redis or network jitter to verify backpressure and timeouts.
+8. Pick a batch level with headroom; do not simply pick the highest-QPS configuration.
 
-### Không nhầm latency của lệnh với latency của cả batch
+### Do Not Confuse Command Latency with Batch Latency
 
-Một benchmark có thể báo throughput tăng trong khi người dùng lại đợi lâu hơn, vì lệnh đầu batch phải chờ đủ ngưỡng flush. Cần đo từ thời điểm business request tạo công việc đến khi nó nhận kết quả, không chỉ đo thời gian network gửi batch.
+A benchmark might report higher throughput while users wait longer because the first command in a batch must wait for the flush threshold. Measure from the moment the business request creates work until it receives its result, not just network batch-send time.
 
-## 29. Bảng chọn batch theo loại workload
+## 29. Batch Selection Guide by Workload Type
 
-| Workload | Giới hạn ưu tiên | Mối lo nổi bật |
+| Workload | Priority Limit | Primary Concern |
 |---|---|---|
-| `INCR` nhiều key độc lập | Count + in-flight | Ordering, retry làm tăng trùng |
-| `SET` value nhỏ | Count + request bytes | Payload outbound và consistency |
-| `SET` JSON lớn | Request bytes + max item bytes | Java encode, network, Redis write amplification |
-| `GET` value nhỏ | Count + estimated reply bytes | RTT và per-future overhead |
-| `GET` value lớn | Reply bytes + in-flight memory | Java heap/direct memory, Redis omem |
-| `HGETALL`/`SMEMBERS` | Max reply size + schema/API | Khó biết bound của một lệnh |
-| `MGET` nhiều key | Total reply bytes + key count | Một lệnh có thể trả array lớn |
-| Bất đồng bộ nhiều shard | Per-node + JVM global budget | Nhiều connection cùng tạo tải |
-| Bật client-side caching | Reply bytes + local cache + invalidations | Bộ nhớ cache và xử lý stale data |
+| `INCR` on many independent keys | Count + in-flight | Ordering, retries causing duplicate increments |
+| `SET` with small values | Count + request bytes | Outbound payload and consistency |
+| `SET` with large JSON | Request bytes + max item bytes | Java encoding, network, Redis write amplification |
+| `GET` with small values | Count + estimated reply bytes | RTT and per-future overhead |
+| `GET` with large values | Reply bytes + in-flight memory | Java heap/direct memory, Redis `omem` |
+| `HGETALL`/`SMEMBERS` | Max reply size + schema/API | Hard to bound a single command |
+| `MGET` on many keys | Total reply bytes + key count | One command can return a huge array |
+| Async across multiple shards | Per-node + JVM global budget | Multiple connections generating load simultaneously |
+| With client-side caching enabled | Reply bytes + local cache + invalidations | Cache memory and stale data handling |
 
-Với workload thay đổi theo thời điểm, một batch size tĩnh có thể vẫn cần **các ngưỡng bảo vệ động**. Nếu hệ thống chịu traffic spike, ưu tiên giữ độ ổn định và khả năng từ chối có kiểm soát hơn là đẩy queue vô hạn.
+With workloads that shift over time, a static batch size may still need **dynamic guardrails**. Under traffic spikes, prioritize stability and controlled rejection over unbounded queueing.
 
-## 30. Phân tích capacity: batch size và số connection
+## 30. Capacity Analysis: Batch Size and Connection Count
 
-Giả sử mỗi client connection giữ tối đa hai batch in-flight, mỗi batch có 64 GET và kết quả dự kiến tối đa 8 KiB/key:
+Suppose each client connection keeps at most two batches in-flight, each batch has 64 GETs, and each result is estimated at up to 8 KiB/key:
 
 ~~~text
 1 connection:
-    2 × 64 × 8 KiB = 1 MiB payload reply
+    2 × 64 × 8 KiB = 1 MiB reply payload
 
 20 connections:
-    20 × 1 MiB = 20 MiB payload reply
+    20 × 1 MiB = 20 MiB reply payload
 
 100 connections:
-    100 × 1 MiB = 100 MiB payload reply
+    100 × 1 MiB = 100 MiB reply payload
 ~~~
 
-Đây chưa phải RAM tổng, vì mỗi connection còn có send/receive buffers, pending promises, Netty objects và dữ liệu ứng dụng. Server cũng có output buffers trên **nhiều client**, không chỉ một.
+This is not total RAM yet, since each connection also has send/receive buffers, pending promises, Netty objects, and application data. The server also maintains output buffers across **many clients**, not just one.
 
-Nếu Redis có 100.000 giá trị cache nhưng ứng dụng chỉ mở một vài connection, việc tăng số **connection đồng thời** thường không làm Redis tăng nhanh vô hạn; tới một mức nào đó, CPU/network/serializer trở thành nút thắt. Nên benchmark cả số connection và batch depth, không chỉ riêng batch size.
+If Redis holds 100,000 cached values while the application opens only a few connections, increasing **concurrent connections** usually does not scale Redis indefinitely; beyond a point, CPU/network/serialization become the bottleneck. Benchmark both connection count and batch depth, not batch size alone.
 
-### Capacity theo băng thông
+### Capacity by Bandwidth
 
-Giả sử batch GET cần trả 10 MiB qua đường mạng thực tế đạt 100 MiB/s, thì **chỉ thời gian truyền payload lý tưởng** đã khoảng 100 ms, chưa gồm RTT, server execution và client decode. Không thể kỳ vọng batch đó hoàn tất trong 1 ms chỉ vì có pipelining.
+Suppose a GET batch must return 10 MiB over a network achieving 100 MiB/s; then **ideal payload transmission time alone** is already ~100 ms, before RTT, server execution, and client decoding. You cannot expect that batch to finish in 1 ms just because pipelining is used.
 
-Đối với workload nhiều reply lớn, có thể hiệu quả hơn khi **giảm byte cần đọc** bằng schema/API phù hợp thay vì tiếp tục tăng độ sâu pipeline.
+For workloads with many large replies, it can be far more effective to **reduce bytes read** via better schema/APIs than to keep deepening the pipeline.
 
-## 31. Tình huống: một vài big key làm batch mất cân bằng
+## 31. Scenario: A Few Big Keys Unbalance the Batch
 
-Giả sử các GET thông thường trả 1 KiB nhưng một key riêng trả 30 MiB. Nếu batch chỉ biết “100 GET”, một request bất thường có thể làm JVM tăng RAM đáng kể.
+Suppose typical GETs return 1 KiB, yet one particular key returns 30 MiB. If the batch only knows "100 GETs", an anomalous request can spike JVM RAM dramatically.
 
-Giải pháp:
+Solutions:
 
-- Đặt giới hạn kích thước value ở **tầng ghi** và schema.
-- Phân loại key theo nhóm kích thước hoặc loại dữ liệu.
-- Chuyển big key sang đường xử lý riêng với concurrency thấp.
-- Khi không thể biết kích thước từ trước, dùng upper bound bảo thủ hoặc API đọc từng phần.
-- Theo dõi `MEMORY USAGE key` và các công cụ chẩn đoán big key trong lab/maintenance theo quyền được cấp.
-- Không gọi `MEMORY USAGE` cho mọi GET chỉ để đo byte: việc thêm một lệnh đọc phụ và network round trip có thể làm mất lợi ích, đồng thời kích thước RAM của key **không giống chính xác** byte reply.
+- Enforce value size limits at the **write layer** and schema.
+- Classify keys by size tier or data type.
+- Route big keys to a dedicated path with low concurrency.
+- When size cannot be known beforehand, use conservative upper bounds or partial-read APIs.
+- Monitor `MEMORY USAGE key` and big-key diagnostic tools in lab/maintenance within granted permissions.
+- Do not call `MEMORY USAGE` before every GET just to measure bytes: adding an extra read and network round trip defeats the benefit, and a key's RAM footprint **is not identical to** its wire reply bytes.
 
-**Một batch tốt không chỉ tránh trung bình vượt mức; nó còn chịu được giá trị ngoại lệ có thể xảy ra theo hợp đồng dữ liệu.**
+**A good batch does not merely stay within the average; it withstands outlier values allowed by the data contract.**
 
-## 32. Các thước đo cần gắn với từng batch
+## 32. Metrics to Attach to Every Batch
 
-Một worker pipeline nên xuất metrics ít nhất:
+A pipeline worker should export at least:
 
 ~~~text
 pipeline_batches_total
@@ -1066,9 +1066,9 @@ pipeline_failed_commands_total
 pipeline_retries_total
 ~~~
 
-Tên metric chỉ là gợi ý. Cần tránh label có cardinality vô hạn như raw key, user ID hoặc request ID cho mỗi giá trị time series.
+Metric names are suggestions only. Avoid unbounded-cardinality labels like raw keys, user IDs, or request IDs on time series.
 
-### Quan sát server
+### Server Observation
 
 ~~~redis
 INFO stats
@@ -1079,70 +1079,70 @@ CLIENT LIST
 SLOWLOG GET 10
 ~~~
 
-Redis `SLOWLOG` tập trung thời gian thực thi lệnh trên server, **không đo toàn bộ RTT hoặc thời gian chờ batch đủ lệnh trong Java**. Nếu p99 từ application tăng nhưng Redis SLOWLOG không có lệnh chậm, hãy kiểm tra queue, JVM GC, network, decoder và thời gian flush.
+Redis `SLOWLOG` focuses on server command execution time, **not total RTT or time waiting to fill a batch in Java**. If application p99 rises while Redis SLOWLOG shows no slow commands, inspect queues, JVM GC, network, decoders, and flush times.
 
-## 33. Bài thực hành A — số lệnh không đồng nghĩa kích thước
+## 33. Exercise A — Command Count Does Not Mean Size
 
-Cho ba batch:
+Given three batches:
 
 ~~~text
-Batch A: 100 GET, mỗi reply 128 byte
-Batch B: 100 GET, mỗi reply 16 KiB
-Batch C: 100 SET, mỗi request 16 KiB, reply nhỏ
+Batch A: 100 GETs, each reply 128 bytes
+Batch B: 100 GETs, each reply 16 KiB
+Batch C: 100 SETs, each request 16 KiB, small reply
 ~~~
 
-**Câu hỏi:** batch nào có nguy cơ cao nhất về memory inbound? Batch nào về memory outbound?
+**Question:** Which batch poses the highest inbound memory risk? Which poses the highest outbound memory risk?
 
-**Đáp án:** B có reply payload khoảng 1,5625 MiB, A chỉ khoảng 12,5 KiB. C có request payload khoảng 1,5625 MiB, lớn hơn nhiều so với response. Cùng 100 lệnh nhưng ngân sách bộ nhớ khác xa.
+**Answer:** B has a reply payload of about 1.5625 MiB, while A is only about 12.5 KiB. C has a request payload of about 1.5625 MiB, much larger than its response. All have 100 commands, yet their memory budgets differ sharply.
 
-## 34. Bài thực hành B — tính batch bằng byte reply
+## 34. Exercise B — Computing Batch Size by Reply Bytes
 
-Ứng dụng đặt:
+An application configures:
 
 ~~~text
 MAX_COMMANDS = 128
 MAX_ESTIMATED_REPLY_BYTES = 512 KiB
-Một GET trả tối đa 16 KiB theo schema
+One GET returns up to 16 KiB per schema
 ~~~
 
-Hỏi batch có thể chứa tối đa bao nhiêu GET nếu chỉ tính **payload reply**?
+How many GETs at most can fit in a batch counting **reply payload** alone?
 
 \[
 \left\lfloor\frac{512\text{ KiB}}{16\text{ KiB}}\right\rfloor=32.
 \]
 
-**Đáp án:** 32 lệnh trước khi tính RESP và overhead; trong ứng dụng thật cần chừa margin nên có thể chọn ít hơn 32.
+**Answer:** 32 commands before counting RESP and overhead; in real applications reserve headroom, so pick fewer than 32.
 
-Nếu mỗi GET trả tối đa 1 KiB, ngưỡng 128 lệnh có thể kích hoạt trước giới hạn 512 KiB.
+If each GET returns at most 1 KiB, the 128-command cap triggers before the 512 KiB limit.
 
-## 35. Bài thực hành C — tổng in-flight của nhiều connection
+## 35. Exercise C — Total In-Flight Across Multiple Connections
 
-Cho:
+Given:
 
 ~~~text
 8 connections
 3 batches/connection
-50 GET/batch
-reply payload 4 KiB/GET
+50 GETs/batch
+4 KiB reply payload/GET
 ~~~
 
-Tính tổng số lệnh:
+Compute total command count:
 
 \[
-8\times3\times50=1200\text{ GET}.
+8\times3\times50=1200\text{ GETs}.
 \]
 
-Payload reply tối đa:
+Max reply payload:
 
 \[
 1200\times4\text{ KiB}=4800\text{ KiB}\approx4.69\text{ MiB}.
 \]
 
-**Câu hỏi:** 4,69 MiB đã là RAM thực tế của JVM chưa? **Chưa**: cần tính decoder, futures, heap objects, direct memory, buffers và phần ứng dụng giữ kết quả.
+**Question:** Is 4.69 MiB the JVM's actual RAM usage? **No**: you must include decoders, futures, heap objects, direct memory, buffers, and whatever the application retains.
 
-## 36. Bài thực hành D — thiết kế điều kiện flush
+## 36. Exercise D — Designing Flush Conditions
 
-Hãy xây một batcher xử lý:
+Build a batcher enforcing:
 
 ~~~text
 MAX_COMMANDS=64
@@ -1151,33 +1151,33 @@ MAX_REPLY_BYTES=1 MiB
 MAX_BATCH_AGE=5 ms
 ~~~
 
-Yêu cầu:
+Requirements:
 
-1. Kiểm tra một command có vượt budget riêng hay không.
-2. Flush batch trước khi thêm command làm vượt một trong ba ngưỡng.
-3. Flush khi thời gian chờ vượt 5 ms dù chưa đủ 64 command.
-4. Sau flush, không nhận thêm in-flight nếu tổng budget toàn JVM đã hết.
+1. Check whether a single command exceeds its individual budget.
+2. Flush the batch before adding a command that would breach any of the three thresholds.
+3. Flush when wait time exceeds 5 ms even if fewer than 64 commands have arrived.
+4. After flushing, accept no more in-flight batches if the JVM-wide budget is exhausted.
 
-**Đáp án gợi ý:** dùng bộ đếm count/requestBytes/replyBytes và timer; áp bounded permits cho tất cả batch chưa hoàn tất. Không sử dụng một List vô hạn chỉ vì mỗi batch mới đều có 64 phần tử.
+**Suggested answer:** track count/requestBytes/replyBytes counters and a timer; enforce bounded permits across all incomplete batches. Do not use an unbounded List just because each new batch holds 64 items.
 
-## 37. Bài thực hành E — pipeline khác transaction
+## 37. Exercise E — Pipeline Is Not a Transaction
 
-Giả sử:
+Suppose:
 
 ~~~text
 GET stock
 DECR stock
 ~~~
 
-Được gửi cùng pipeline khi stock ban đầu là 0.
+are sent in the same pipeline when `stock` starts at 0.
 
-**Câu hỏi:** việc dùng pipeline có đảm bảo stock không thành -1 không?
+**Question:** Does using a pipeline ensure `stock` never becomes -1?
 
-**Đáp án:** không. Hai lệnh là hai thao tác Redis bình thường; pipeline không kiểm tra điều kiện. Dùng Lua/Function check-and-decrement, `WATCH/MULTI` hoặc thiết kế nghiệp vụ khác.
+**Answer:** No. The two commands are two normal Redis operations; pipelining does not check conditions. Use a check-and-decrement Lua/Function, `WATCH/MULTI`, or a different business design.
 
-## 38. Bài thực hành F — mô phỏng timeout sau một phần batch
+## 38. Exercise F — Simulating a Timeout After Part of a Batch
 
-Batch gồm:
+A batch contains:
 
 ~~~text
 INCR order:count
@@ -1185,15 +1185,15 @@ SET order:last 42
 INCR order:count
 ~~~
 
-Client timeout sau khi đã gửi cả batch.
+The client times out after sending the entire batch.
 
-**Câu hỏi:** retry toàn bộ có an toàn không?
+**Question:** Is retrying the whole batch safe?
 
-**Đáp án:** không; có thể hai lệnh `INCR` đã chạy, nên retry sẽ tăng lặp. `SET order:last 42` riêng lẻ có thể idempotent theo value nhưng cả batch chưa chắc. Cần biết outcome hoặc dùng idempotency/reconciliation.
+**Answer:** No; both `INCR` commands may have already executed, so retrying would double-increment. `SET order:last 42` alone might be value-idempotent, but the whole batch is not. You need the outcome or idempotency/reconciliation.
 
-## 39. Bài thực hành G — so sánh pipeline với MGET trên Cluster
+## 39. Exercise G — Comparing Pipelining with MGET on Cluster
 
-Có bốn key:
+There are four keys:
 
 ~~~text
 cache:product:1
@@ -1202,115 +1202,115 @@ cache:product:3
 cache:product:4
 ~~~
 
-**Yêu cầu:** đọc chúng ở Redis Cluster.
+**Task:** Read them in Redis Cluster.
 
-**Câu hỏi:** `MGET` trực tiếp trên bốn key có luôn hoạt động không? Pipeline bốn `GET` có phải một transaction xuyên shard?
+**Question:** Will a direct `MGET` on the four keys always work? Is a pipeline of four `GET`s a cross-shard transaction?
 
-**Đáp án:** `MGET` có ràng buộc cùng hash slot (tùy cơ chế của client có thể có cách tách lệnh riêng); không mặc định chạy trên bất kỳ bốn slot. Pipeline các `GET` độc lập có thể được client cluster-aware định tuyến theo node, nhưng không tạo transaction hay ordering toàn cục.
+**Answer:** `MGET` requires the same hash slot (depending on client mechanics, some clients split commands separately); it does not work out-of-the-box across arbitrary four slots. A pipeline of independent `GET`s can be routed per node by a cluster-aware client, but it creates neither a transaction nor global ordering.
 
-## 40. Bài thực hành H — benchmark P1 và P64
+## 40. Exercise H — Benchmarking P1 and P64
 
-Trên instance Redis thử nghiệm độc lập:
+On an isolated test Redis instance:
 
 ~~~bash
 redis-benchmark -t set,get -n 50000 -c 20 -P 1 -d 256
 redis-benchmark -t set,get -n 50000 -c 20 -P 64 -d 256
 ~~~
 
-Ghi lại throughput, latency percentiles, RSS/heap/direct memory và Redis `CLIENT LIST`/`INFO memory` trong một lần chạy benchmark ứng dụng riêng nếu có.
+Record throughput, latency percentiles, RSS/heap/direct memory, and Redis `CLIENT LIST`/`INFO memory` during an application benchmark run if available.
 
-**Câu hỏi:** nếu QPS tăng nhưng p99 HTTP request và GC pause cũng tăng, có nên tăng tiếp lên 256 không?
+**Question:** If QPS rises while HTTP request p99 and GC pauses also rise, should you keep raising `-P` to 256?
 
-**Gợi ý:** chưa. Cần đo queue, in-flight, CPU và memory headroom. Một cấu hình có QPS trung bình cao nhất có thể gây SLA tail latency xấu hơn.
+**Hint:** Not yet. Measure queues, in-flight counts, CPU, and memory headroom. A configuration with the highest average QPS can produce worse tail-latency SLAs.
 
-## 41. Bài thực hành I — GET lớn đi chung một batch
+## 41. Exercise I — Large GET Mixed Into a Batch
 
-Cho 63 GET nhỏ trả tối đa 1 KiB và một GET lớn trả 32 MiB.
+Given 63 small GETs returning at most 1 KiB and one large GET returning 32 MiB:
 
 ~~~text
-Tổng commands: 64
-Payload reply xấp xỉ: 63 KiB + 32 MiB
+Total commands: 64
+Approximate reply payload: 63 KiB + 32 MiB
 ~~~
 
-**Câu hỏi:** nếu chỉ đặt `MAX_COMMANDS=64`, batch này có được ngăn không?
+**Question:** If only `MAX_COMMANDS=64` is set, is this batch prevented?
 
-**Đáp án:** không. Cần hạn mức value/response, phân tuyến big key hoặc giảm số lệnh khi tổng bytes dự kiến vượt budget. Không dùng `MEMORY USAGE` cho mỗi key như lời giải mặc định; hãy thiết kế hợp đồng dữ liệu.
+**Answer:** No. You need value/response caps, big-key isolation, or command reduction whenever estimated total bytes exceed the budget. Do not call `MEMORY USAGE` for every key as the default fix; design a proper data contract.
 
-## 42. Bài thực hành J — client-side caching và phản hồi invalidation
+## 42. Exercise J — Client-Side Caching and Invalidation Replies
 
-Một Java service bật local cache và Redis client tracking. Service chạy pipeline đọc 1.000 key, sau đó dịch vụ khác cập nhật nhiều key.
+A Java service enables local caching and Redis client tracking. The service runs a pipeline reading 1,000 keys, after which another service updates many keys.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Pipeline có tự khiến local cache nhất quán tuyệt đối không?
-2. Nếu connection tracking ngắt trong lúc update, cần làm gì?
-3. Một queue invalidation không giới hạn có nguy cơ gì?
+1. Does pipelining automatically make the local cache strictly consistent?
+2. If the tracking connection drops during updates, what must be done?
+3. What risk does an unbounded invalidation queue carry?
 
-**Đáp án gợi ý:** không; cần cơ chế tracking/invalidation và xử lý reconnect. Khi mất thông tin invalidation, có thể phải loại cache hoặc đánh dấu stale theo chính sách. Queue vô hạn khiến memory tăng và làm invalidation xử lý muộn.
+**Suggested answers:** No; tracking/invalidation and reconnect handling are required. When invalidation signals may have been missed, the cache may need to be cleared or marked stale per policy. An unbounded queue increases memory usage and delays invalidation processing.
 
-## 43. Những hiểu lầm thường gặp
+## 43. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “PIPELINE là một lệnh Redis.” | Pipelining là cách client gửi nhiều lệnh chưa chờ từng response. |
-| “Pipeline 100 lệnh sẽ xong đúng trong một RTT.” | Redis vẫn xử lý, truyền response và Java còn phải decode. |
-| “Pipeline tương đương MULTI/EXEC.” | Pipeline không tạo transaction hoặc tính nguyên tử cả nhóm. |
-| “Batch 100 lệnh luôn an toàn.” | Cần xem byte request/reply, memory và concurrency. |
-| “100 GET và 100 SET cùng tốn RAM như nhau.” | GET có thể trả dữ liệu lớn, SET có payload gửi lớn. |
-| “Chỉ cần đo số byte outbound.” | Cần đo cả inbound response. |
-| “Một MGET chỉ tính một lệnh nên chắc chắn nhẹ.” | MGET có thể trả array tổng rất lớn. |
-| “Redis maxmemory đủ thì output buffer không sao.” | Client buffers và memory overhead còn có chính sách/rủi ro riêng. |
-| “64 commands/batch đồng nghĩa JVM giữ tối đa 64 commands.” | Nhiều batch in-flight nhân tổng lượng pending lên. |
-| “Tắt auto-flush khiến Lettuce tự backpressure.” | Pending commands vẫn có thể tăng không giới hạn. |
-| “Cứ đợi Future.get trước khi flush cũng được.” | Future có thể không hoàn thành vì lệnh chưa được gửi. |
-| “Lettuce async không cần giới hạn futures.” | Async queue và kết quả cũng giữ bộ nhớ. |
-| “Timeout nghĩa là Redis chưa thực thi.” | Một số hoặc toàn bộ lệnh có thể đã được xử lý. |
-| “Retry INCR sau timeout luôn an toàn.” | Có thể tăng trùng nếu lần đầu đã chạy. |
-| “MGET trên mọi key Cluster không có giới hạn slot.” | Multi-key phải tuân theo topology và ràng buộc slot. |
-| “Pipeline nhiều shard có thứ tự tổng toàn cục.” | Không bảo đảm ordering giữa những server khác nhau. |
-| “LIMIT của batch giải quyết GET một value cực lớn.” | Phải có giới hạn item/response hoặc schema khác. |
-| “Tăng batch luôn giảm p99.” | Batch quá lớn có thể tăng thời gian chờ, GC và tail latency. |
-| “Batch đủ 64 mới flush sẽ phù hợp traffic thấp.” | Cần flush theo thời gian hoặc nhu cầu latency. |
-| “Tracking invalidation có thể nằm trong queue RAM vô hạn.” | Queue phải có backpressure và chiến lược khi mất connection. |
+| "PIPELINE is a Redis command." | Pipelining is a client technique of sending multiple commands without awaiting each response. |
+| "Pipelining 100 commands finishes in exactly one RTT." | Redis still executes them, transmits responses, and Java must decode them. |
+| "A pipeline equals MULTI/EXEC." | Pipelining creates no transaction or group atomicity. |
+| "A 100-command batch is always safe." | You must inspect request/reply bytes, memory, and concurrency. |
+| "100 GETs and 100 SETs use the same RAM." | GETs can return large payloads; SETs send large payloads. |
+| "Only outbound bytes need measuring." | Inbound response bytes must also be measured. |
+| "One MGET counts as one command so it must be lightweight." | MGET can return a massive combined array. |
+| "If Redis maxmemory is large enough, output buffers are fine." | Client buffers and memory overhead have separate limits and risks. |
+| "64 commands/batch means the JVM holds at most 64 commands." | Multiple in-flight batches multiply total pending work. |
+| "Disabling auto-flush gives Lettuce automatic backpressure." | Pending commands can still grow without bound. |
+| "Waiting on Future.get before flushing is fine." | The Future may never complete because the command hasn't been sent. |
+| "Lettuce async doesn't need future limits." | Async queues and results still consume memory. |
+| "Timeout means Redis didn't execute." | Some or all commands may have already been processed. |
+| "Retrying INCR after a timeout is always safe." | Can double-increment if the first attempt ran. |
+| "MGET across any Cluster keys has no slot constraint." | Multi-key commands must obey topology and slot rules. |
+| "Multi-shard pipelines have a global total order." | Ordering across different servers is not guaranteed. |
+| "Batch LIMIT solves a huge GET value." | You need item/response caps or a different schema. |
+| "Increasing batch size always lowers p99." | Overly large batches can increase queueing wait, GC, and tail latency. |
+| "Flushing only at 64 items fits low traffic." | You need time-based flushing or latency-driven flushing. |
+| "Tracking invalidations can sit in an unbounded RAM queue." | Queues need backpressure and a disconnect-handling strategy. |
 
-## 44. Checklist triển khai pipeline an toàn
+## 44. Safe Pipeline Deployment Checklist
 
-- [ ] Đã chứng minh workload có lợi từ pipelining qua đo RTT/throughput?
-- [ ] Các lệnh có độc lập, không có check-then-act cần nguyên tử?
-- [ ] Đã so sánh built-in `MGET`/`MSET` với pipeline khi thích hợp?
-- [ ] Có `MAX_COMMANDS_PER_BATCH` và giới hạn `MAX_REQUEST_BYTES`?
-- [ ] Có `MAX_EXPECTED_REPLY_BYTES` và giới hạn size/value theo schema?
-- [ ] Có xử lý **một command đơn lẻ** vượt budget?
-- [ ] Có `MAX_BATCH_AGE` hoặc chính sách flush cho traffic thấp?
-- [ ] Có **global in-flight budget** theo batch count/bytes ở JVM?
-- [ ] Nếu nhiều connection/Cluster node, tổng budget đã cộng đúng chưa?
-- [ ] Có backpressure, bounded queues, timeout và overload policy?
-- [ ] Đã tính heap, direct memory, future count và GC khi đọc GET lớn?
-- [ ] Có quan sát Redis output buffer với `CLIENT LIST`/`INFO clients`?
-- [ ] Có connection Lettuce riêng nếu dùng `setAutoFlushCommands(false)`?
-- [ ] Có đọc/xử lý từng kết quả, không giữ response list quá lâu?
-- [ ] Có phân biệt timeout không rõ kết quả với lỗi trả về của một command?
-- [ ] Có idempotency/reconciliation cho các phép tăng/append hoặc side effect?
-- [ ] Redis Cluster có định tuyến và hash slot phù hợp?
-- [ ] Có đo application p95/p99 chứ không chỉ QPS hoặc SLOWLOG?
-- [ ] Có thử value size phân phối thực, big keys và network jitter?
-- [ ] Nếu dùng client-side cache, tracking/invalidation/reconnect có được giám sát?
-- [ ] Có kế hoạch shutdown, drain và release permit an toàn?
-- [ ] Có tách rõ benchmark lab khỏi Redis phục vụ production?
+- [ ] Proven the workload benefits from pipelining via RTT/throughput measurements?
+- [ ] Commands are independent, with no check-then-act requiring atomicity?
+- [ ] Compared built-in `MGET`/`MSET` against pipelining where appropriate?
+- [ ] Configured `MAX_COMMANDS_PER_BATCH` and `MAX_REQUEST_BYTES` caps?
+- [ ] Configured `MAX_EXPECTED_REPLY_BYTES` and schema value/size limits?
+- [ ] Handled **a single command** exceeding the budget?
+- [ ] Configured `MAX_BATCH_AGE` or low-traffic flush policy?
+- [ ] Enforced a **global in-flight budget** by batch count/bytes in the JVM?
+- [ ] Summed budgets accurately across multiple connections/Cluster nodes?
+- [ ] Implemented backpressure, bounded queues, timeouts, and an overload policy?
+- [ ] Accounted for heap, direct memory, future count, and GC on large GETs?
+- [ ] Monitored Redis output buffers with `CLIENT LIST`/`INFO clients`?
+- [ ] Used a dedicated Lettuce connection if calling `setAutoFlushCommands(false)`?
+- [ ] Consumed each result incrementally without retaining giant response lists?
+- [ ] Distinguished uncertain-outcome timeouts from per-command Redis error replies?
+- [ ] Built idempotency/reconciliation for increments, appends, or side effects?
+- [ ] Verified Redis Cluster routing and hash slots?
+- [ ] Measured application p95/p99 rather than QPS or SLOWLOG alone?
+- [ ] Tested realistic value size distributions, big keys, and network jitter?
+- [ ] Monitored tracking/invalidation/reconnect if using client-side caching?
+- [ ] Planned clean shutdown, draining, and safe permit release?
+- [ ] Kept lab benchmarks strictly separated from production Redis?
 
-## 45. Tổng kết
+## 45. Summary
 
-**Pipelining** cải thiện hiệu suất Redis khi nhiều lệnh phải đi qua mạng bằng cách giảm số lần ứng dụng chờ từng phản hồi. Tuy nhiên, chọn kích thước batch chỉ dựa vào **số command** có thể gây sai lầm nghiêm trọng: một batch 64 GET trả vài byte rất khác một batch 64 GET trả hàng chục MiB mỗi lệnh.
+**Pipelining** boosts Redis efficiency when many commands traverse the network by reducing how often the application waits for individual replies. However, sizing batches solely by **command count** can backfire severely: a 64-GET batch returning a few bytes is worlds apart from a 64-GET batch returning tens of MiB per command.
 
-Một batcher vững chắc cần đồng thời giới hạn **số lệnh**, **byte request**, **byte reply dự kiến**, **thời gian chờ flush** và **số batch/byte đang in-flight**. Bộ đệm ở Java và Redis đều cần được quan sát; nếu producer nhanh hơn Redis hoặc chậm hơn khâu tiêu thụ phản hồi, backpressure và giới hạn queue là bắt buộc.
+A solid batcher simultaneously bounds **command count**, **request bytes**, **estimated reply bytes**, **flush wait age**, and **in-flight batches/bytes**. Buffers on both Java and Redis must be observed; if the producer outpaces Redis or outpaces reply consumption, backpressure and bounded queues are mandatory.
 
-Trong ứng dụng Java, Lettuce và Jedis cung cấp các API bất đồng bộ/pipeline nhưng **không tự tạo atomicity hay exactly-once**. Redis Cluster còn có giới hạn hash slot và ordering giữa shard; timeout có thể để lại trạng thái không rõ khiến retry lệnh không idempotent nguy hiểm. Cách chọn batch đúng là **bắt đầu nhỏ, đo theo dữ liệu và lưu lượng thật, tăng có kiểm soát, đặt ngân sách memory có headroom và bảo vệ tail latency**, thay vì chạy theo một con số batch lớn nhất.
+In Java applications, Lettuce and Jedis expose async/pipeline APIs, yet **do not provide atomicity or exactly-once semantics**. Redis Cluster adds hash-slot constraints and cross-shard ordering limits; timeouts can leave states unknown, making retries of non-idempotent commands dangerous. The right way to size batches is to **start small, measure against real data and traffic, scale up under control, budget memory with headroom, and guard tail latency**, instead of chasing the largest batch number.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis — Pipelining](https://redis.io/docs/latest/develop/using-commands/pipelining/) — cơ chế gửi nhiều lệnh, round-trip và bộ đệm phản hồi.
-- [Redis — Client handling](https://redis.io/docs/latest/develop/reference/clients/) — hành vi client connections, buffer và giới hạn bộ nhớ.
-- [Redis — CLIENT LIST](https://redis.io/docs/latest/commands/client-list/) — thông tin client, query/output buffers.
-- [Redis — INFO](https://redis.io/docs/latest/commands/info/) — thống kê memory, clients, commandstats.
-- [Redis — Redis benchmark](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/benchmarks/) — cách đo Redis, giao thức và tùy chọn pipelining.
-- [Redis — Transactions](https://redis.io/docs/latest/develop/using-commands/transactions/) — phân biệt transaction với pipelining.
+- [Redis — Pipelining](https://redis.io/docs/latest/develop/using-commands/pipelining/) — sending multiple commands, round trips, and reply buffers.
+- [Redis — Client handling](https://redis.io/docs/latest/develop/reference/clients/) — client connection behavior, buffers, and memory limits.
+- [Redis — CLIENT LIST](https://redis.io/docs/latest/commands/client-list/) — client metadata, query/output buffers.
+- [Redis — INFO](https://redis.io/docs/latest/commands/info/) — memory, clients, and commandstats metrics.
+- [Redis — Redis benchmark](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/benchmarks/) — Redis benchmarking, protocol, and pipelining options.
+- [Redis — Transactions](https://redis.io/docs/latest/develop/using-commands/transactions/) — distinguishing transactions from pipelining.

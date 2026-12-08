@@ -1,16 +1,16 @@
-# Chuyển đổi CompletableFuture mà không chặn để lấy kết quả
+# Converting CompletableFuture Without Blocking for Results
 
-Java có nhiều API bất đồng bộ dựa trên `CompletableFuture`. Một thư viện cũ có thể trả về future cho thao tác HTTP, truy vấn dữ liệu hoặc tính toán nền, trong khi phần còn lại của ứng dụng đang dùng Project Reactor với `Mono` và `Flux`. Khi kết hợp hai mô hình, ta cần chuyển đổi kết quả mà không gọi `get()` hoặc `join()` để chờ thread hiện tại.
+Java has many asynchronous APIs built around `CompletableFuture`. A legacy library may return a future for an HTTP call, data query, or background computation, while the rest of the application uses Project Reactor with `Mono` and `Flux`. When combining both models, you need to convert results without calling `get()` or `join()` to block the current thread.
 
-Reactor cung cấp `Mono.fromFuture` để đưa `CompletableFuture` vào pipeline reactive và `Mono.toFuture` để chuyển một `Mono` thành future khi phải giao tiếp với API imperative. Việc chuyển đổi cần làm rõ thời điểm thao tác bắt đầu, cách chia sẻ kết quả, xử lý giá trị rỗng, lỗi, cancellation và thread thực thi.
+Reactor provides `Mono.fromFuture` to bring a `CompletableFuture` into a reactive pipeline and `Mono.toFuture` to convert a `Mono` into a future when interfacing with imperative APIs. Conversion requires clarifying when execution begins, how results are shared, null handling, errors, cancellation, and execution threads.
 
-Các kiểu `User`, `Order`, `Dashboard` và client trong ví dụ là kiểu miền minh họa do ứng dụng định nghĩa.
+Types such as `User`, `Order`, `Dashboard`, and clients in the examples are illustrative domain types defined by the application.
 
-## 1. Vì sao không dùng get() hoặc join() trong pipeline?
+## 1. Why avoid get() or join() in the pipeline?
 
-`CompletableFuture.get()` và `join()` chờ kết quả. Nếu gọi chúng trên event loop hoặc thread đang xử lý một pipeline reactive, thread đó bị giữ lại cho đến khi future hoàn tất. Khi nhiều request cùng chờ, số thread bị chiếm có thể tăng và làm giảm khả năng phục vụ của ứng dụng.
+`CompletableFuture.get()` and `join()` block waiting for completion. Calling them on an event loop or a thread processing a reactive pipeline holds that thread until the future finishes. When many requests wait concurrently, occupied threads accumulate and reduce application capacity.
 
-Ví dụ sau chặn thread gọi:
+The following example blocks the calling thread:
 
 ~~~java
 CompletableFuture<User> future = legacyClient.findUserAsync(userId);
@@ -19,9 +19,9 @@ User user = future.join();
 return Mono.just(user);
 ~~~
 
-Mặc dù nguồn dữ liệu là bất đồng bộ, lời gọi `join()` đã biến đoạn mã thành thao tác chờ đồng bộ. Cách làm này có thể gây nghẽn event loop trong Spring WebFlux hoặc chiếm worker thread không cần thiết.
+Even though the underlying data source is asynchronous, `join()` turns the snippet into a synchronous wait. This can stall the event loop in Spring WebFlux or tie up worker threads unnecessarily.
 
-Hãy chuyển future thành Mono để pipeline đăng ký nhận kết quả khi future hoàn tất:
+Convert the future into a Mono so the pipeline registers to receive the result when the future completes:
 
 ~~~java
 Mono<User> user = Mono.fromFuture(
@@ -29,11 +29,11 @@ Mono<User> user = Mono.fromFuture(
 );
 ~~~
 
-`Mono.fromFuture` không chờ future bằng cách giữ thread gọi. Nó đăng ký callback để nhận kết quả khi future hoàn tất và phát giá trị hoặc lỗi qua giao thức Reactive Streams.
+`Mono.fromFuture` does not block the calling thread waiting for the future. It attaches a callback to receive completion and emits the value or error through the Reactive Streams protocol.
 
-## 2. Chuyển CompletableFuture thành Mono bằng fromFuture
+## 2. Converting CompletableFuture to Mono with fromFuture
 
-Một `CompletableFuture<T>` đại diện cho tối đa một kết quả trong tương lai. Vì vậy, kiểu tương ứng trong Reactor thường là `Mono<T>`.
+A `CompletableFuture<T>` represents at most one future result. Therefore, its Reactor counterpart is typically `Mono<T>`.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -45,14 +45,14 @@ CompletableFuture<User> future =
 Mono<User> user = Mono.fromFuture(future);
 ~~~
 
-Khi future hoàn tất thành công với một giá trị, Mono phát giá trị đó rồi hoàn tất. Khi future hoàn tất ngoại lệ, Mono phát `onError`. Nếu future hoàn tất thành công với `null`, Mono không phát `onNext(null)`; nó hoàn tất rỗng vì Reactive Streams không cho phép phát null.
+When the future completes successfully with a value, Mono emits that value and completes. When the future completes exceptionally, Mono emits `onError`. If the future completes successfully with `null`, Mono does not emit `onNext(null)`; it completes empty because Reactive Streams forbids emitting null.
 
-Cần phân biệt việc bọc future đã tồn tại với việc tạo future khi có subscription:
+Distinguish wrapping an already-created future from creating the future at subscription time:
 
-- `Mono.fromFuture(future)` nhận một future đã được tạo. Nếu lời gọi tạo future khởi động I/O ngay lập tức, công việc có thể đã bắt đầu trước khi Mono được subscribe.
-- `Mono.fromFuture(() -> createFuture())` nhận một supplier. Supplier được gọi khi có subscription, giúp trì hoãn việc tạo future đến đúng thời điểm tiêu thụ.
+- `Mono.fromFuture(future)` accepts an existing future. If the call creating the future triggers I/O immediately, work has already started before the Mono is subscribed to.
+- `Mono.fromFuture(() -> createFuture())` accepts a supplier. The supplier runs upon subscription, deferring future creation until consumption time.
 
-Ví dụ dùng supplier:
+Example using a supplier:
 
 ~~~java
 Mono<User> user = Mono.fromFuture(
@@ -60,22 +60,22 @@ Mono<User> user = Mono.fromFuture(
 );
 ~~~
 
-Cách này phù hợp khi muốn giữ tính lazy của pipeline. Mỗi subscription có thể tạo một future riêng và thực hiện một lần gọi độc lập, tùy theo hành vi của client.
+This fits when you want to keep the pipeline lazy. Each subscription can create its own future and perform an independent call, depending on client behavior.
 
-## 3. Lazy và eager: thời điểm thao tác bắt đầu
+## 3. Lazy vs. eager: when work begins
 
-Trong Reactor, việc xây dựng pipeline thường chưa bắt đầu I/O cho đến khi có subscription. Nhưng nhiều API CompletableFuture khởi động công việc ngay khi gọi phương thức trả về future.
+In Reactor, building a pipeline normally does not start I/O until subscription. Many CompletableFuture APIs, however, start work immediately when the future-returning method is invoked.
 
-Ví dụ:
+Example:
 
 ~~~java
 CompletableFuture<User> future =
-    legacyClient.findUserAsync(userId); // Công việc có thể bắt đầu tại đây.
+    legacyClient.findUserAsync(userId); // Work may start right here.
 
-Mono<User> user = Mono.fromFuture(future); // Chỉ bọc future đã chạy.
+Mono<User> user = Mono.fromFuture(future); // Only wraps the already-running future.
 ~~~
 
-Nếu muốn thao tác chỉ bắt đầu khi có subscriber:
+If work should begin only when a subscriber subscribes:
 
 ~~~java
 Mono<User> user = Mono.fromFuture(
@@ -83,9 +83,9 @@ Mono<User> user = Mono.fromFuture(
 );
 ~~~
 
-Điều này có ý nghĩa khi pipeline được tạo trước, lưu vào biến hoặc chỉ chạy khi một request thực sự được xử lý.
+This matters when a pipeline is constructed ahead of time, stored in a variable, or executed only if a request actually reaches consumption.
 
-Supplier cũng ảnh hưởng đến số lần gọi:
+The supplier also affects invocation count:
 
 ~~~java
 Mono<User> lazyUser = Mono.fromFuture(
@@ -93,7 +93,7 @@ Mono<User> lazyUser = Mono.fromFuture(
 );
 ~~~
 
-Nếu hai Subscriber đăng ký độc lập vào `lazyUser`, supplier có thể được gọi hai lần và tạo hai future. Nếu muốn nhiều Subscriber dùng chung một kết quả, có thể chia sẻ Mono:
+If two Subscribers subscribe independently to `lazyUser`, the supplier runs twice and creates two futures. If multiple Subscribers should share one result, you can share the Mono:
 
 ~~~java
 Mono<User> sharedUser = Mono.fromFuture(
@@ -102,21 +102,21 @@ Mono<User> sharedUser = Mono.fromFuture(
     .cache();
 ~~~
 
-`cache()` chia sẻ kết quả và giữ tín hiệu để phát lại theo semantics của cache. Hãy dùng khi việc dùng chung kết quả là chủ ý và có chính sách vòng đời phù hợp. Với dữ liệu cần cập nhật theo request hoặc theo thời gian, không nên cache vô hạn chỉ để tránh gọi API nhiều lần.
+`cache()` shares the result and retains signals for replay per cache semantics. Use it when sharing results is intentional and paired with an appropriate lifecycle policy. For data that must stay fresh per request or over time, do not cache indefinitely just to avoid calling the API multiple times.
 
-Ngược lại, nếu dùng `Mono.fromFuture(future)` với cùng một future rồi subscribe nhiều lần, các subscriber cùng quan sát một công việc future đã được tạo. Cần cân nhắc cancellation: một subscriber hủy có thể làm future dùng chung bị cancel theo mặc định, ảnh hưởng subscriber khác.
+Conversely, if you pass the same `future` instance to `Mono.fromFuture(future)` and subscribe multiple times, subscribers observe the same already-created future. Watch out for cancellation: one subscriber canceling can cancel the shared future by default, affecting other subscribers.
 
-Nếu chủ ý chia sẻ một future giữa nhiều subscriber và không muốn cancellation từ một subscriber hủy future chung, Reactor có overload nhận cờ `suppressCancel`:
+If you intentionally share a single future across subscribers and do not want one subscriber's cancellation to cancel the shared future, Reactor provides an overload accepting a `suppressCancel` flag:
 
 ~~~java
 Mono<User> shared = Mono.fromFuture(sharedFuture, true);
 ~~~
 
-Khi đó, việc hủy một subscription không truyền lệnh cancel xuống future. Ứng dụng vẫn cần một thành phần sở hữu vòng đời và quyết định khi nào công việc dùng chung được kết thúc.
+With that flag, canceling one subscription does not propagate cancel to the underlying future. The application still needs an owner responsible for lifecycle and deciding when shared work terminates.
 
-## 4. Kết hợp nhiều CompletableFuture độc lập
+## 4. Combining multiple independent CompletableFutures
 
-Nếu nhiều API trả về future độc lập, có thể chuyển từng future thành Mono rồi dùng `Mono.zip`. Cách này giữ pipeline ở dạng reactive và không cần gọi `join()` để lấy từng kết quả.
+When several APIs return independent futures, convert each into a Mono and compose them with `Mono.zip`. This keeps the pipeline reactive without calling `join()` to fetch each result.
 
 ~~~java
 import java.util.List;
@@ -131,9 +131,9 @@ Mono<Dashboard> dashboard = Mono.zip(
 );
 ~~~
 
-Hai supplier được gọi khi có subscription. Các future có thể chạy đồng thời tùy theo client và executor mà chúng sử dụng. Khi cả hai Mono đều có giá trị, hàm kết hợp tạo Dashboard.
+Both suppliers are invoked upon subscription. The futures can progress concurrently depending on the clients and executors they use. Once both Monos produce values, the combinator builds the Dashboard.
 
-Nếu muốn giữ toàn bộ logic trong CompletableFuture trước khi chuyển sang Reactor, có thể dùng `thenCombine`:
+If you prefer keeping composition inside CompletableFuture before bridging to Reactor, use `thenCombine`:
 
 ~~~java
 CompletableFuture<Dashboard> dashboardFuture =
@@ -146,13 +146,13 @@ CompletableFuture<Dashboard> dashboardFuture =
 Mono<Dashboard> dashboard = Mono.fromFuture(dashboardFuture);
 ~~~
 
-`thenCombine` kết hợp kết quả của hai future khi cả hai hoàn tất thành công. Cả hai cách đều không cần chặn thread. Chọn cách đầu nếu phần tiếp theo của ứng dụng dùng Reactor; chọn cách sau nếu đang tích hợp một API vốn đã điều phối bằng CompletableFuture.
+`thenCombine` merges the results of two futures once both complete normally. Neither approach blocks threads. Choose the first when subsequent logic lives in Reactor; choose the second when integrating an API already orchestrated with CompletableFuture.
 
-Không dùng `allOf(...).join()` trong một pipeline reactive để chờ nhiều future. Nếu đã ở Reactor, `Mono.zip` thường thể hiện trực tiếp ý định kết hợp các kết quả đơn.
+Do not use `allOf(...).join()` inside a reactive pipeline to wait for multiple futures. Once in Reactor, `Mono.zip` usually expresses the intent of combining single results directly.
 
-## 5. Kết hợp các thao tác phụ thuộc
+## 5. Chaining dependent operations
 
-Nếu future thứ hai cần dữ liệu do future thứ nhất trả về, hãy dùng `flatMap` sau khi chuyển future đầu tiên thành Mono:
+If the second future needs data returned by the first, use `flatMap` after converting the first future to a Mono:
 
 ~~~java
 Mono<OrderDetails> details =
@@ -166,9 +166,9 @@ Mono<OrderDetails> details =
         );
 ~~~
 
-Thao tác tải khách hàng chỉ được tạo sau khi đã nhận được đơn hàng và biết `customerId`. `flatMap` giữ quan hệ phụ thuộc trong pipeline mà không cần chờ bằng `get()`.
+Loading the customer is initiated only after receiving the order and extracting `customerId`. `flatMap` maintains the dependency inside the pipeline without blocking via `get()`.
 
-Nếu vẫn ở trong API CompletableFuture, toán tử tương ứng thường là `thenCompose`:
+If staying within the CompletableFuture API, the corresponding method is usually `thenCompose`:
 
 ~~~java
 CompletableFuture<OrderDetails> detailsFuture =
@@ -183,11 +183,11 @@ CompletableFuture<OrderDetails> detailsFuture =
 Mono<OrderDetails> details = Mono.fromFuture(detailsFuture);
 ~~~
 
-`thenApply` biến đổi một kết quả đồng bộ; `thenCompose` nối một thao tác trả về future khác. Trong Reactor, `map` và `flatMap` biểu đạt hai ý định tương ứng.
+`thenApply` transforms a result synchronously; `thenCompose` chains another future-returning operation. In Reactor, `map` and `flatMap` express those respective intents.
 
-## 6. Chuyển Mono thành CompletableFuture bằng toFuture
+## 6. Converting Mono to CompletableFuture with toFuture
 
-Khi một thư viện hoặc tầng tích hợp chỉ chấp nhận CompletableFuture, có thể chuyển Mono bằng `toFuture()`:
+When a library or integration layer accepts only CompletableFuture, convert a Mono using `toFuture()`:
 
 ~~~java
 Mono<User> user = userRepository.findById(userId);
@@ -195,18 +195,18 @@ Mono<User> user = userRepository.findById(userId);
 CompletableFuture<User> userFuture = user.toFuture();
 ~~~
 
-Lời gọi `toFuture()` đăng ký vào Mono và trả về một future đại diện cho kết quả. Vì vậy, đây là ranh giới kích hoạt pipeline: khi gọi `toFuture()`, quá trình tiêu thụ bắt đầu.
+Calling `toFuture()` subscribes to the Mono and returns a future representing the result. Thus, it acts as a pipeline trigger boundary: calling `toFuture()` starts consumption.
 
-Các trường hợp kết thúc được ánh xạ như sau:
+Termination cases map as follows:
 
-| Kết quả Mono | Kết quả CompletableFuture |
+| Mono outcome | CompletableFuture outcome |
 |---|---|
-| Phát một giá trị rồi hoàn tất | Future hoàn tất thành công với giá trị đó. |
-| Hoàn tất rỗng | Future hoàn tất thành công với `null`. |
-| Phát lỗi | Future hoàn tất ngoại lệ với lỗi tương ứng. |
-| Future bị cancel | Subscription Reactor được yêu cầu hủy. |
+| Emits one value then completes | Future completes normally with that value. |
+| Completes empty | Future completes normally with `null`. |
+| Emits an error | Future completes exceptionally with the corresponding error. |
+| Future is canceled | The Reactor subscription is requested to cancel. |
 
-CompletableFuture không có biểu diễn riêng cho trạng thái “hoàn tất nhưng không có giá trị”. Nếu cần giữ khác biệt giữa có và không có dữ liệu, hãy chuyển sang Optional:
+CompletableFuture has no separate representation for “completed with no value”. If you need to distinguish presence from absence, wrap in Optional:
 
 ~~~java
 CompletableFuture<Optional<User>> userFuture =
@@ -216,17 +216,17 @@ CompletableFuture<Optional<User>> userFuture =
         .toFuture();
 ~~~
 
-Cách này giúp caller phân biệt `Optional.empty()` với một lỗi. Tránh dùng null như một quy ước nghiệp vụ nếu có thể biểu diễn trạng thái rõ ràng hơn.
+This lets callers distinguish `Optional.empty()` from an error. Avoid relying on null as a business convention when a clearer state representation is possible.
 
-## 7. Cancellation và quyền sở hữu công việc
+## 7. Cancellation and work ownership
 
-Cancellation cần được xem xét ở cả hai chiều chuyển đổi.
+Cancellation must be considered in both conversion directions.
 
-Khi dùng `Mono.fromFuture`, nếu subscriber hủy, Reactor mặc định truyền yêu cầu cancel đến CompletableFuture. Tuy nhiên, `CompletableFuture.cancel(true)` không bảo đảm thread đang chạy bị interrupt hoặc thao tác I/O bên dưới dừng ngay lập tức. Khả năng dừng thực tế phụ thuộc vào cách client triển khai future và liệu nó có hỗ trợ hủy request hay không.
+When using `Mono.fromFuture`, if the subscriber cancels, Reactor by default propagates cancel to the CompletableFuture. However, `CompletableFuture.cancel(true)` does not guarantee that the running thread is interrupted or that underlying I/O stops immediately. Actual termination depends on how the client implements the future and whether it supports request cancellation.
 
-Khi dùng `Mono.toFuture()`, nếu caller hủy future được trả về, Reactor yêu cầu hủy subscription tương ứng. Điều này giúp truyền cancellation ngược vào pipeline, nhưng cũng cần nguồn hỗ trợ cancellation để dừng công việc thực tế.
+When using `Mono.toFuture()`, if the caller cancels the returned future, Reactor requests cancellation of the underlying subscription. This propagates cancellation back into the pipeline, though the source still needs cancellation support to halt real work.
 
-Ví dụ với một request có thể bị hủy khi client ngắt kết nối:
+Example with a request that may be canceled when a client disconnects:
 
 ~~~java
 import java.time.Duration;
@@ -243,44 +243,44 @@ return response
         error -> new UpstreamTimeoutException(error));
 ~~~
 
-Khi timeout, Reactor kết thúc nhánh bằng lỗi timeout và yêu cầu hủy upstream. Nếu future/client hỗ trợ cancellation, request ngoài có thể được dừng. Nếu client chỉ đánh dấu future là cancelled mà vẫn tiếp tục I/O, tài nguyên bên dưới có thể vẫn được sử dụng cho đến khi thao tác tự kết thúc.
+On timeout, Reactor terminates the branch with a timeout error and requests upstream cancellation. If the future/client supports cancellation, the external request may be aborted. If the client merely marks the future canceled while continuing I/O, underlying resources may stay in use until the operation finishes on its own.
 
-Đừng xem cancellation của future là bằng chứng chắc chắn rằng server đích đã dừng xử lý. Với thao tác có side effect, hãy thiết kế idempotency key hoặc cơ chế kiểm tra trạng thái nếu cần xử lý trường hợp caller timeout nhưng hệ thống đích vẫn hoàn tất.
+Do not treat future cancellation as certainty that the target server halted processing. For side-effecting operations, design idempotency keys or status-check mechanisms if you must handle cases where the caller times out while the target system completes.
 
-## 8. Lỗi từ CompletableFuture trong pipeline Reactor
+## 8. Errors from CompletableFuture in a Reactor pipeline
 
-Một future có thể hoàn tất bằng exception. Khi chuyển sang Mono, lỗi trở thành `onError`, vì vậy có thể dùng các toán tử Reactor quen thuộc:
+A future can complete exceptionally. When bridged into a Mono, the failure becomes `onError`, so standard Reactor operators apply:
 
 ~~~java
 Mono<User> user = Mono.fromFuture(
         () -> userClient.findUserAsync(userId)
     )
     .onErrorMap(error ->
-        new UserLookupException("Không thể tải người dùng", error)
+        new UserLookupException("Failed to load user", error)
     );
 ~~~
 
-Nếu có giá trị dự phòng hợp lệ, dùng `onErrorResume`:
+If a valid fallback value exists, use `onErrorResume`:
 
 ~~~java
 Mono<User> user = Mono.fromFuture(
         () -> userClient.findUserAsync(userId)
     )
     .onErrorResume(error -> {
-        log.warn("Không tải được người dùng {}", userId, error);
+        log.warn("Failed to load user {}", userId, error);
         return Mono.just(User.anonymous());
     });
 ~~~
 
-Chỉ dùng giá trị dự phòng khi nghiệp vụ cho phép. Nếu lỗi là lỗi xác thực hoặc dữ liệu bắt buộc, chuyển thành người dùng mặc định có thể che giấu vấn đề.
+Use fallback values only when business rules allow. If the error is an authentication failure or missing mandatory data, substituting a default user can mask real issues.
 
-Một số API future bọc nguyên nhân trong `CompletionException` hoặc `ExecutionException`. Hãy xem cause chain khi ghi log và chuẩn hóa lỗi ở một nơi nếu ứng dụng cần phân loại thống nhất. Không nên giả định mọi thư viện đều bọc lỗi theo cùng một cách.
+Some future APIs wrap root causes inside `CompletionException` or `ExecutionException`. Inspect the cause chain when logging and normalize errors in one place if the application requires consistent classification. Do not assume every library wraps exceptions identically.
 
-Nếu thao tác có timeout ở tầng future, có thể chuyển lỗi đó thành lỗi miền ở Reactor. Tránh đặt timeout ở nhiều tầng mà không có chính sách rõ ràng, vì mỗi tầng có thể hủy hoặc kết thúc ở thời điểm khác nhau.
+If the operation has a timeout at the future layer, you can map it into a domain error in Reactor. Avoid configuring timeouts at multiple layers without a clear policy, as each layer may cancel or terminate at a different point.
 
-## 9. Giá trị null và Mono rỗng
+## 9. Null values and empty Monos
 
-Reactive Streams không cho phép `onNext(null)`. Vì vậy, nếu CompletableFuture hoàn tất thành công với `null`, `Mono.fromFuture` biểu diễn kết quả đó bằng `Mono.empty()`.
+Reactive Streams forbids `onNext(null)`. Therefore, if a CompletableFuture completes normally with `null`, `Mono.fromFuture` represents that result as `Mono.empty()`.
 
 ~~~java
 CompletableFuture<User> future =
@@ -289,7 +289,7 @@ CompletableFuture<User> future =
 Mono<User> user = Mono.fromFuture(future);
 ~~~
 
-Có thể xử lý kết quả rỗng bằng `switchIfEmpty`:
+You can handle empty results with `switchIfEmpty`:
 
 ~~~java
 Mono<User> user = Mono.fromFuture(
@@ -300,15 +300,15 @@ Mono<User> user = Mono.fromFuture(
     ));
 ~~~
 
-Hãy xác định ý nghĩa của null trong API cũ. Nó có thể có nghĩa không tìm thấy dữ liệu, không có nội dung hoặc là lỗi thiết kế của API. Chuyển nó thành `Mono.empty()` là hành vi kỹ thuật; quyết định nghiệp vụ nên được thể hiện rõ ở tầng gọi.
+Clarify what null means in the legacy API. It might signify record not found, no content, or an API design flaw. Turning it into `Mono.empty()` is technical behavior; business decisions belong explicitly at the calling layer.
 
-Ở chiều ngược lại, `Mono.empty().toFuture()` hoàn tất future thành công với null. Nếu caller cần biết trạng thái rỗng, dùng Optional như phần trước.
+In the reverse direction, `Mono.empty().toFuture()` completes the future normally with null. If the caller needs to detect emptiness explicitly, convert to Optional as shown earlier.
 
-## 10. Thread và Executor khi chuyển đổi
+## 10. Threads and Executors during conversion
 
-CompletableFuture thường dùng executor do thư viện tạo future chỉ định. Các phương thức `thenApply` không có hậu tố Async có thể chạy trên thread hoàn tất future hoặc thread đăng ký continuation, tùy trạng thái và cách hoàn tất. `thenApplyAsync` cho phép chọn executor cho continuation.
+CompletableFuture typically uses an executor chosen by the library creating the future. Non-Async methods like `thenApply` may execute on the thread that completed the future or the thread registering the continuation, depending on completion state and timing. `thenApplyAsync` lets you select an executor for the continuation.
 
-Khi chuyển future thành Mono, callback nhận kết quả có thể chạy trên thread hoàn tất future. Các toán tử đồng bộ phía sau có thể chạy trên thread đó cho đến khi có ranh giới scheduler.
+When converting a future to Mono, the callback receiving the result may run on the thread completing the future. Subsequent synchronous operators may run on that thread until a scheduler boundary is reached.
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -321,9 +321,9 @@ Mono<String> result = Mono.fromFuture(
     .map(this::cpuIntensiveTransform);
 ~~~
 
-`publishOn` chuyển các toán tử phía sau sang scheduler được chỉ định. Đây là cách tách bước xử lý CPU khỏi thread hoàn tất future.
+`publishOn` switches subsequent operators onto the designated scheduler. This is how you separate CPU processing from the future-completion thread.
 
-Nếu supplier tạo một future từ API chặn, có thể chuyển thời điểm gọi supplier sang `boundedElastic`:
+If the supplier constructs a future from a blocking API, you can shift when the supplier executes onto `boundedElastic`:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -338,7 +338,7 @@ Mono<User> user = Mono.fromFuture(
     .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Ví dụ trên minh họa vị trí thực thi supplier, nhưng nếu API chặn thì cách rõ ràng hơn thường là dùng `Mono.fromCallable` với `subscribeOn(boundedElastic())`, vì không cần tạo CompletableFuture chỉ để bọc một lời gọi đồng bộ:
+The snippet above illustrates where the supplier runs, yet if the API is blocking, it is usually clearer to use `Mono.fromCallable` with `subscribeOn(boundedElastic())`, since there is no need to allocate a CompletableFuture just to wrap a synchronous call:
 
 ~~~java
 Mono<User> user = Mono.fromCallable(
@@ -347,11 +347,11 @@ Mono<User> user = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-`subscribeOn` có thể ảnh hưởng nơi supplier của `fromFuture` được gọi; nó không thay đổi executor mà thư viện future dùng cho công việc đã khởi chạy. `publishOn` điều khiển nơi các toán tử phía sau xử lý tín hiệu. Hãy chọn đúng ranh giới thay vì thêm scheduler tùy tiện.
+`subscribeOn` can control where the `fromFuture` supplier is invoked; it does not change the executor the future library uses for work it already launched. `publishOn` controls where downstream operators process signals. Pick the right boundary rather than scattering schedulers arbitrarily.
 
-## 11. Không tạo subscription phụ bằng subscribe
+## 11. Do not create detached subscriptions with subscribe
 
-Khi đã có Mono từ future, hãy tiếp tục kết hợp pipeline và để ranh giới ứng dụng quyết định cách tiêu thụ:
+Once you have a Mono from a future, keep composing the pipeline and let the application boundary decide consumption:
 
 ~~~java
 Mono<OrderView> view = Mono.fromFuture(
@@ -364,7 +364,7 @@ Mono<OrderView> view = Mono.fromFuture(
     );
 ~~~
 
-Không nên gọi `subscribe()` bên trong một phương thức nghiệp vụ chỉ để lấy kết quả rồi trả về `void` hoặc một biến đã thay đổi:
+Do not call `subscribe()` inside a business method just to extract a value and return `void` or mutate a field:
 
 ~~~java
 void loadOrder(String orderId) {
@@ -373,13 +373,13 @@ void loadOrder(String orderId) {
 }
 ~~~
 
-Cách này tạo subscription tách rời, caller không thể kết hợp lỗi, cancellation hoặc vòng đời của nó. Hãy trả `Mono<Order>` hoặc `CompletableFuture<Order>` theo hợp đồng của tầng gọi. Chỉ chuyển sang future ở ranh giới thực sự cần API đó.
+This creates a detached subscription; the caller cannot compose its errors, cancellation, or lifecycle. Return `Mono<Order>` or `CompletableFuture<Order>` according to the caller's contract. Only convert to a future at the boundary where that API is genuinely required.
 
-## 12. Kiểm thử chuyển đổi bằng StepVerifier
+## 12. Testing conversions with StepVerifier
 
-`StepVerifier` kiểm tra hành vi của Mono tạo từ future mà không cần chờ bằng `get()` hoặc `join()`.
+`StepVerifier` tests the behavior of a Mono created from a future without blocking via `get()` or `join()`.
 
-Các phương thức kiểm thử dưới đây thuộc cùng một test class và dùng chung các import sau:
+The test methods below belong to the same test class and share these imports:
 
 ~~~java
 import java.util.Optional;
@@ -394,7 +394,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 ~~~
 
-Kiểm thử future hoàn tất thành công:
+Testing a future completing normally:
 
 ~~~java
 @Test
@@ -408,7 +408,7 @@ void fromFuturePhatGiaTriKhiFutureHoanTat() {
 }
 ~~~
 
-Kiểm thử supplier được gọi khi subscribe:
+Testing that the supplier runs only on subscription:
 
 ~~~java
 @Test
@@ -430,7 +430,7 @@ void fromFutureSupplierChiChayKhiSubscribe() {
 }
 ~~~
 
-Kiểm thử lỗi:
+Testing errors:
 
 ~~~java
 @Test
@@ -449,7 +449,7 @@ void fromFutureChuyenLoiThanhOnError() {
 }
 ~~~
 
-Kiểm thử Mono rỗng khi future trả null:
+Testing empty Mono when a future returns null:
 
 ~~~java
 @Test
@@ -462,11 +462,11 @@ void fromFutureNullHoanTatRong() {
 }
 ~~~
 
-Với cancellation, có thể tạo một future kiểm thử có ghi nhận lời gọi `cancel` hoặc dùng client giả có thể quan sát request bị hủy. Không nên dùng thời gian chờ dài hoặc `Thread.sleep` để kiểm tra race condition; hãy điều khiển việc hoàn tất future từ test và xác minh hành vi bằng tín hiệu.
+For cancellation, create a test future that records `cancel` calls or use a fake client that observes canceled requests. Avoid long waits or `Thread.sleep` to test race conditions; drive future completion from the test and assert behavior through signals.
 
-## 13. Kiểm thử chiều chuyển từ Mono sang CompletableFuture
+## 13. Testing conversion from Mono to CompletableFuture
 
-`toFuture()` subscribe vào Mono, vì vậy có thể xác minh future được hoàn tất mà không chặn thread:
+`toFuture()` subscribes to the Mono, so you can assert the completed future without blocking threads:
 
 ~~~java
 @Test
@@ -478,7 +478,7 @@ void toFutureChuyenGiaTriMonoSangCompletableFuture() {
 }
 ~~~
 
-Với Mono rỗng, future hoàn tất thành công với null. Nếu muốn biểu diễn empty rõ ràng:
+For an empty Mono, the future completes normally with null. To express emptiness explicitly:
 
 ~~~java
 CompletableFuture<Optional<String>> future =
@@ -488,7 +488,7 @@ CompletableFuture<Optional<String>> future =
         .toFuture();
 ~~~
 
-Ở ranh giới imperative, caller có thể tiếp tục xử lý bằng các continuation không chặn:
+At the imperative boundary, callers can continue processing with non-blocking continuations:
 
 ~~~java
 CompletableFuture<String> response =
@@ -497,21 +497,20 @@ CompletableFuture<String> response =
         .thenApply(this::formatResponse);
 ~~~
 
-Không cần gọi `get()` để nối hai bước. `thenApply` đăng ký continuation và thực thi khi future hoàn tất.
+There is no need to call `get()` to chain the two steps. `thenApply` attaches a continuation that executes when the future completes.
 
-## 14. Quy tắc chọn cách chuyển đổi
+## 14. Rules for choosing a conversion approach
 
-| Tình huống | Cách làm |
+| Scenario | Approach |
 |---|---|
-| API cũ trả về một CompletableFuture | `Mono.fromFuture(future)` |
-| Muốn tạo future khi có subscription | `Mono.fromFuture(() -> createFuture())` |
-| Nhiều future độc lập cần kết hợp trong Reactor | Chuyển từng future thành Mono rồi dùng `Mono.zip` |
-| Kết quả future thứ hai phụ thuộc kết quả thứ nhất | `flatMap` với `Mono.fromFuture` |
-| API imperative yêu cầu CompletableFuture | `mono.toFuture()` |
-| Mono có thể rỗng nhưng future caller cần phân biệt empty | Chuyển thành `Optional` trước `toFuture()` |
-| Cần chuyển thread xử lý downstream | `publishOn` sau điểm chuyển đổi |
-| Future được tạo từ API chặn | Ưu tiên `fromCallable(...).subscribeOn(boundedElastic())` |
-| Cần dừng công việc khi downstream hủy | Kiểm tra cancellation support của future và client |
+| Legacy API returns a CompletableFuture | `Mono.fromFuture(future)` |
+| Need to create the future only on subscription | `Mono.fromFuture(() -> createFuture())` |
+| Multiple independent futures to combine in Reactor | Convert each to Mono and use `Mono.zip` |
+| Second future depends on the first future's result | `flatMap` with `Mono.fromFuture` |
+| Imperative API requires CompletableFuture | `mono.toFuture()` |
+| Mono may be empty and future caller needs to detect empty | Map to `Optional` before `toFuture()` |
+| Need to shift downstream processing thread | `publishOn` after the conversion point |
+| Future wraps a blocking API | Prefer `fromCallable(...).subscribeOn(boundedElastic())` |
+| Need to halt work when downstream cancels | Check cancellation support of the future and client |
 
-Chuyển đổi giữa CompletableFuture và Reactor giúp tích hợp thư viện bất đồng bộ cũ với pipeline reactive mà không chiếm thread để chờ kết quả. Dùng `Mono.fromFuture` để đưa một kết quả tương lai vào pipeline; dùng supplier khi cần trì hoãn việc tạo future đến lúc subscribe; dùng `Mono.toFuture` tại ranh giới API imperative. Khi hiểu rõ empty/null, lỗi, cancellation và executor, ứng dụng có thể kết hợp hai mô hình bất đồng bộ mà vẫn giữ được khả năng điều phối, kiểm thử và quản lý vòng đời.
-
+Converting between CompletableFuture and Reactor lets you integrate legacy asynchronous libraries into reactive pipelines without occupying threads waiting for results. Use `Mono.fromFuture` to bring a future result into a pipeline; use a supplier when future creation must wait for subscription; use `Mono.toFuture` at imperative API boundaries. Understanding empty/null behavior, errors, cancellation, and executors lets an application bridge both asynchronous models while preserving composability, testability, and lifecycle control.

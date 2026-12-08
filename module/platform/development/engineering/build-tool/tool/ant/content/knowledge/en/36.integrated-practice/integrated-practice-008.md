@@ -1,64 +1,64 @@
-# Viết và kiểm thử một custom task Java có đóng gói antlib
+# Writing and Testing a Custom Java Task Packaged as an Antlib
 
-Apache Ant cung cấp nhiều task sẵn có như `<javac>`, `<copy>`, `<jar>`, `<exec>` và `<condition>`. Tuy nhiên, trong dự án thực tế có lúc bạn cần một thao tác riêng: kiểm tra quy ước đặt tên, tạo metadata, chuẩn hóa đầu vào hoặc kết nối với một công cụ nội bộ. Khi logic đủ phức tạp để khó diễn đạt bằng các task có sẵn, bạn có thể viết **custom task bằng Java** và dùng trong `build.xml` như một thẻ XML thông thường.
+Apache Ant provides many built-in tasks such as `<javac>`, `<copy>`, `<jar>`, `<exec>`, and `<condition>`. However, real-world projects sometimes need custom operations: enforcing naming conventions, generating metadata, normalizing inputs, or integrating with an internal tool. When logic becomes too complex to express cleanly with built-in tasks, you can write a **custom task in Java** and use it in `build.xml` just like any standard XML element.
 
-Bài thực hành này hướng dẫn tạo task `<demo:greet>` nhận tên người dùng, có tùy chọn chuyển tên thành chữ hoa, ghi thông báo vào hệ thống log của Ant và từ chối dữ liệu không hợp lệ. Sau đó, chúng ta **biên dịch, đóng gói task cùng `antlib.xml` trong một JAR, khai báo namespace, sử dụng từ project khác và kiểm thử cả logic Java lẫn việc nạp antlib thực tế**.
+This exercise walks through creating a `<demo:greet>` task that accepts a user's name, optionally converts it to uppercase, writes messages to Ant's logging system, and rejects invalid inputs. Afterward, we **compile and package the task together with `antlib.xml` into a JAR, declare a namespace, consume it from another project, and test both the Java logic and actual antlib loading**.
 
-Chủ đề chính là *Build Tool Ant → Thực hành*. Mục đích cuối cùng là hiểu một quy trình có thể áp dụng cho các custom task có ích hơn, chẳng hạn task kiểm tra cấu hình hoặc sinh metadata trước khi phát hành.
+The main topic is *Build Tool Ant → Practice*. The ultimate goal is mastering a workflow applicable to more practical custom tasks, such as validating configuration or generating metadata prior to release.
 
-## 1. Custom task và antlib là gì?
+## 1. What Are Custom Tasks and Antlibs?
 
-Một **custom task** là lớp Java được Ant biết cách khởi tạo và cấu hình từ thuộc tính XML. Cách phổ biến nhất là kế thừa `org.apache.tools.ant.Task`, cung cấp các setter cho thuộc tính và ghi đè phương thức `execute()`:
+A **custom task** is a Java class that Ant knows how to instantiate and configure from XML attributes. The most common approach is extending `org.apache.tools.ant.Task`, exposing setters for attributes, and overriding `execute()`:
 
 ~~~java
 public class ExampleTask extends Task {
     public void setValue(String value) {
-        // Ant goi setter khi gap thuoc tinh value.
+        // Ant invokes this setter when encountering the value attribute.
     }
 
     @Override
     public void execute() throws BuildException {
-        // Logic cua task.
+        // Task logic.
     }
 }
 ~~~
 
-Một **antlib** (*Ant Library*) là cách đóng gói và đăng ký các custom task/type dưới một namespace. File `antlib.xml` chứa các khai báo như `<taskdef>`, thường được đặt trong JAR tại đường dẫn gắn với package:
+An **antlib** (*Ant Library*) is a mechanism for packaging and registering custom tasks/types under a namespace. An `antlib.xml` file holds declarations such as `<taskdef>`, typically placed inside the JAR at a path matching the package:
 
 ~~~text
 com/example/ant/antlib.xml
 ~~~
 
-Khi JAR có resource này trên classpath của khai báo antlib, project dùng task với tiền tố namespace, ví dụ `<demo:greet name="An"/>`.
+When a JAR containing this resource is on the antlib declaration's classpath, projects invoke the task with a namespace prefix, such as `<demo:greet name="An"/>`.
 
-Phân biệt các thành phần:
+Distinguishing the components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Lớp `GreetTask extends Task` | Thực hiện hành vi Java, định nghĩa thuộc tính và kiểm tra đầu vào |
-| `setName(String)`, `setUppercase(boolean)` | Chỗ Ant truyền thuộc tính trong XML vào object Java |
-| `execute()` | Điểm thực thi chính khi Ant chạy task |
-| `BuildException` | Báo lỗi phù hợp với cơ chế fail của Ant |
-| `antlib.xml` | Ánh xạ tên tag trong antlib tới lớp Java |
-| JAR antlib | Phân phối class và resource XML cho project khác |
-| `<taskdef>` | Cho project biết nơi nạp antlib và các task của nó |
-| `xmlns:demo="antlib:com.example.ant"` | Định danh namespace để dùng thẻ `<demo:greet>` |
+| `GreetTask extends Task` class | Implements Java behavior, defines attributes, validates inputs |
+| `setName(String)`, `setUppercase(boolean)` | Entry points where Ant injects XML attribute values into the Java object |
+| `execute()` | Main execution hook invoked when Ant runs the task |
+| `BuildException` | Reports errors cleanly through Ant's failure mechanism |
+| `antlib.xml` | Maps XML tag names in the antlib to Java classes |
+| Antlib JAR | Distributes compiled classes and XML descriptors to other projects |
+| `<taskdef>` | Tells a project where to load the antlib and its tasks |
+| `xmlns:demo="antlib:com.example.ant"` | Declares the XML namespace for using `<demo:greet>` |
 
-Antlib là **cơ chế đăng ký task/type và namespace**, không phải một ứng dụng Java độc lập có hàm `main`. JAR antlib thường không cần `Main-Class` trong manifest.
+An antlib is **a task/type registration and namespace mechanism**, not a standalone Java application with a `main` method. An antlib JAR normally does not need `Main-Class` in its manifest.
 
-### Khi nào nên viết custom task?
+### When Should You Write a Custom Task?
 
-Custom task thích hợp khi công việc cần tích hợp chặt với Ant: đọc thuộc tính XML, sử dụng `Project` và `Location`, phát log theo mức của Ant, ném `BuildException`, thao tác file trong `basedir` hoặc cung cấp một API tái sử dụng giữa các build.
+Custom tasks fit when work needs tight Ant integration: reading XML attributes, interacting with `Project` and `Location`, emitting Ant-level logs, throwing `BuildException`, resolving files relative to `basedir`, or providing a reusable API across builds.
 
-Nếu chỉ cần sao chép file hoặc thực thi một chương trình ngoài, ưu tiên các task sẵn có trước. Custom task mang thêm trách nhiệm biên dịch, test, tương thích API Ant, đóng gói và quản lý version.
+If you merely need to copy files or invoke an external CLI tool, prefer built-in tasks first. Custom tasks introduce ongoing responsibilities for compilation, testing, Ant API compatibility, packaging, and versioning.
 
-## 2. Yêu cầu và cấu trúc project
+## 2. Requirements and Project Structure
 
-Ví dụ dùng **JDK có hỗ trợ biên dịch với `--release 11`**, **Apache Ant 1.10.x** và các công cụ dòng lệnh `java`, `javac`, `ant`. Mã minh họa chọn Java release 11 để dùng được các API như `String.isBlank()` nếu cần; bản JDK thực tế chạy Ant có thể mới hơn, miễn compiler hỗ trợ release 11.
+This example uses **a JDK supporting `--release 11`**, **Apache Ant 1.10.x**, and the `java`, `javac`, and `ant` CLI tools. The sample code targets Java release 11 so modern methods like `String.isBlank()` are available if needed; the actual JDK running Ant may be newer as long as the compiler supports release 11.
 
-Ví dụ không phụ thuộc JUnit, Maven hay thư viện ngoài. Bài kiểm tra logic được viết dưới dạng một chương trình Java nhỏ để có thể chạy bằng Ant ngay cả trên môi trường đơn giản. Trong dự án có framework test, bạn có thể chuyển các assertion sang JUnit tương ứng.
+The example has no dependencies on JUnit, Maven, or external libraries. Logic tests are written as a small standalone Java program runnable by Ant even in minimal environments. In projects using a testing framework, migrate these assertions to JUnit accordingly.
 
-Cấu trúc thư mục sẽ tạo:
+Directory structure to create:
 
 ~~~text
 custom-antlib-demo/
@@ -74,7 +74,7 @@ custom-antlib-demo/
 │           └── com/example/ant/GreetTaskSelfTest.java
 ├── consumer/
 │   └── build.xml
-└── build/                                # Ant tao, khong commit
+└── build/                                # Generated by Ant, do not commit
     ├── classes/
     │   └── com/example/ant/
     │       ├── GreetTask.class
@@ -86,13 +86,13 @@ custom-antlib-demo/
         └── integration.log
 ~~~
 
-Thư mục `src/main/java` chứa class; `src/main/resources` chứa resource đóng gói vào JAR. Sau khi biên dịch, Ant copy `antlib.xml` vào cùng cây thư mục dưới `build/classes` và tạo JAR từ nội dung `build/classes`.
+`src/main/java` holds Java classes; `src/main/resources` holds resources packaged into the JAR. After compiling, Ant copies `antlib.xml` into the same directory tree under `build/classes` and creates the JAR from `build/classes`.
 
-Nguyên tắc đóng gói quan trọng: **đường dẫn resource được khai báo trong `<taskdef resource="...">` phải khớp chính xác với đường dẫn của `antlib.xml` bên trong JAR**. Đặt file XML cạnh `build.xml` nhưng quên đưa vào JAR là lỗi rất thường gặp.
+Critical packaging rule: **the resource path declared in `<taskdef resource="...">` must exactly match the path of `antlib.xml` inside the JAR**. Leaving the XML file next to `build.xml` while forgetting to package it inside the JAR is a very common error.
 
-## 3. Viết lớp custom task Java
+## 3. Writing the Java Custom Task Class
 
-Tạo file `src/main/java/com/example/ant/GreetTask.java`:
+Create `src/main/java/com/example/ant/GreetTask.java`:
 
 ~~~java
 package com.example.ant;
@@ -106,7 +106,7 @@ import org.apache.tools.ant.Task;
  * Ant task:
  *   <demo:greet name="An" uppercase="true"/>
  *
- * Ghi loi chao thong qua logger cua Ant.
+ * Logs a greeting through Ant's logger.
  */
 public final class GreetTask extends Task {
 
@@ -114,14 +114,14 @@ public final class GreetTask extends Task {
     private boolean uppercase;
 
     /**
-     * Setter duoc Ant goi khi gap thuoc tinh name="...".
+     * Setter invoked by Ant for the name="..." attribute.
      */
     public void setName(String name) {
         this.name = name;
     }
 
     /**
-     * Setter cho thuoc tinh uppercase="true|false".
+     * Setter for the uppercase="true|false" attribute.
      */
     public void setUppercase(boolean uppercase) {
         this.uppercase = uppercase;
@@ -146,15 +146,15 @@ public final class GreetTask extends Task {
 }
 ~~~
 
-### Ant biến thuộc tính XML thành giá trị Java như thế nào?
+### How Does Ant Turn XML Attributes into Java Values?
 
-Khi Ant gặp:
+When Ant encounters:
 
 ~~~xml
 <demo:greet name="  An  " uppercase="true"/>
 ~~~
 
-Ant tìm task tương ứng với tag `greet` trong antlib, tạo object `GreetTask` rồi thiết lập thuộc tính:
+Ant looks up the task mapped to `greet` in the antlib, instantiates `GreetTask`, and sets its attributes:
 
 ~~~java
 task.setName("  An  ");
@@ -162,55 +162,55 @@ task.setUppercase(true);
 task.execute();
 ~~~
 
-Đây là mô tả khái niệm; Ant thực tế dùng cơ chế cấu hình task và kiểm soát vòng đời riêng. Các setter phải có tên phù hợp và kiểu tham số mà Ant biết chuyển đổi. Với boolean, Ant chuyển giá trị thuộc tính XML sang kiểu `boolean` qua cơ chế introspection của Ant.
+This is a conceptual description; internally Ant uses its own task configuration and lifecycle handling. Setters must follow naming conventions and accept parameter types Ant knows how to convert. For booleans, Ant converts XML attribute strings to primitive `boolean` via Ant introspection.
 
-Trường `uppercase` mặc định là `false` vì kiểu primitive `boolean` có giá trị mặc định đó trong Java. Do vậy có thể viết:
+The `uppercase` field defaults to `false` because Java's primitive `boolean` defaults to `false`. Therefore, you can write:
 
 ~~~xml
 <demo:greet name="Bình"/>
 ~~~
 
-để giữ nguyên tên.
+to keep the name's original casing.
 
-### Tại sao validate trong `execute()`?
+### Why Validate Inside `execute()`?
 
-Khi Ant nạp task, không có bảo đảm người dùng truyền đủ tất cả thuộc tính. Setter `setName` có thể không được gọi, để `name == null`. Thuộc tính cũng có thể là chuỗi trắng:
+When Ant loads a task, there is no guarantee the caller supplied every attribute. `setName` may never be called, leaving `name == null`. Or the attribute might be whitespace only:
 
 ~~~xml
 <demo:greet name="   "/>
 ~~~
 
-Với cả hai trường hợp, task phải báo lỗi rõ ràng trước khi làm việc. Một `BuildException` sẽ làm build thất bại theo cơ chế lỗi của Ant, cho phép CI thấy task đã thất bại. Truyền `getLocation()` giúp Ant báo vị trí khai báo task trong XML khi có thể, thuận tiện để chẩn đoán.
+In both cases, the task must report a clear error before doing work. Throwing a `BuildException` fails the build via Ant's standard error handling, letting CI detect failure. Passing `getLocation()` helps Ant report the XML line where the task was invoked when available, aiding diagnostics.
 
-Không nên âm thầm bỏ qua đầu vào sai hoặc chỉ gọi `System.out.println("error")` rồi trở về bình thường: pipeline có thể tiếp tục và báo thành công giả.
+Never silently ignore invalid inputs or merely call `System.out.println("error")` and return normally: pipelines could keep running and report false success.
 
-### Tại sao dùng `log(...)` thay cho `System.out.println(...)`?
+### Why Use `log(...)` Instead of `System.out.println(...)`?
 
-`Task.log(message, Project.MSG_INFO)` đưa thông báo vào logging system của Ant. Nhờ đó:
+`Task.log(message, Project.MSG_INFO)` sends messages through Ant's logging system. As a result:
 
-- Output đi cùng cơ chế phân cấp mức log và định dạng của Ant.
-- Build listener, logger hoặc CI có thể thu thập thông điệp.
-- Test có thể lắng nghe `BuildEvent` thay vì phải thay thế `System.out`.
-- Task có thể dùng mức `MSG_WARN`, `MSG_VERBOSE` hay `MSG_DEBUG` tùy ý nghĩa.
+- Output respects Ant's log-level hierarchy and formatting.
+- Build listeners, loggers, and CI tools can capture messages cleanly.
+- Tests can attach a `BuildEvent` listener instead of replacing `System.out`.
+- Tasks can use `MSG_WARN`, `MSG_VERBOSE`, or `MSG_DEBUG` as appropriate.
 
-Ví dụ thông báo cần chẩn đoán sâu có thể dùng `log("...", Project.MSG_VERBOSE)` thay vì in quá nhiều ở chế độ mặc định.
+For instance, deep diagnostic details can use `log("...", Project.MSG_VERBOSE)` instead of cluttering default output.
 
-### Những nguyên tắc thiết kế nên giữ
+### Design Principles to Maintain
 
-Task trong ví dụ cố tình nhỏ, nhưng các custom task thật cũng nên:
+The sample task is intentionally small, yet real custom tasks should likewise:
 
-- Chỉ nhận những thuộc tính cần thiết, công khai rõ giá trị mặc định.
-- Validate giá trị bắt buộc tại thời điểm chạy.
-- Giữ trạng thái thuộc về **mỗi instance**, không dùng static mutable fields tùy tiện.
-- Không gọi `System.exit(...)` để báo lỗi.
-- Ném `BuildException` với thông điệp có hành động khắc phục.
-- Đóng resource như stream hoặc file handle bằng `try-with-resources` nếu có.
-- Hạn chế phụ thuộc vào `user.dir` của tiến trình; khi xử lý file, dùng `getProject().resolveFile(path)` để hiểu đường dẫn tương đối theo project.
-- Tránh in secret, token hoặc dữ liệu nhạy cảm vào log.
+- Accept only necessary attributes and document defaults clearly.
+- Validate required values at execution time.
+- Keep state scoped **per instance**, avoiding mutable static fields.
+- Never call `System.exit(...)` to report errors.
+- Throw `BuildException` with actionable error messages.
+- Close streams or file handles with `try-with-resources` if opened.
+- Avoid relying on process `user.dir`; use `getProject().resolveFile(path)` when resolving project-relative paths.
+- Never log secrets, tokens, or sensitive data.
 
-## 4. Khai báo antlib.xml
+## 4. Declaring `antlib.xml`
 
-Tạo `src/main/resources/com/example/ant/antlib.xml`:
+Create `src/main/resources/com/example/ant/antlib.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -220,14 +220,14 @@ Tạo `src/main/resources/com/example/ant/antlib.xml`:
 </antlib>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Thẻ `<antlib>` là gốc resource định nghĩa thư viện.
-- `<taskdef name="greet">` công bố tên task sẽ dùng trong XML.
-- `classname="com.example.ant.GreetTask"` phải trùng với package và tên class đã biên dịch.
-- Nếu thư viện có nhiều task, có thể đăng ký thêm nhiều `<taskdef>` hoặc type bằng `<typedef>` trong cùng antlib.
+- `<antlib>` is the root element of the library descriptor.
+- `<taskdef name="greet">` publishes the task name exposed in XML.
+- `classname="com.example.ant.GreetTask"` must match the compiled class's package and name.
+- If a library defines multiple tasks or types, register additional `<taskdef>` or `<typedef>` entries in the same antlib.
 
-Một JAR có thể chứa:
+The resulting JAR contains:
 
 ~~~text
 greet-antlib.jar
@@ -238,13 +238,13 @@ greet-antlib.jar
             └── antlib.xml
 ~~~
 
-Trong ví dụ này, tên namespace được chọn là `antlib:com.example.ant`, tương ứng với package chứa resource. Đây là quy ước dễ hiểu: người tiêu dùng nhìn namespace biết nhóm thư viện nào đang được dùng.
+In this example, the chosen namespace URI is `antlib:com.example.ant`, matching the package holding the resource. This is an intuitive convention: consumers immediately recognize which library package they are invoking.
 
-**Phân biệt:** tên URI `antlib:com.example.ant` là định danh namespace, không phải đường dẫn file trên đĩa. Resource path `com/example/ant/antlib.xml` mới là đường dẫn cần được classloader tìm thấy bên trong JAR.
+**Distinction:** `antlib:com.example.ant` is a namespace identifier, not a filesystem path. `com/example/ant/antlib.xml` is the actual resource path the classloader must locate inside the JAR.
 
-## 5. Biên dịch Java và đóng gói antlib bằng Ant
+## 5. Compiling Java and Packaging the Antlib with Ant
 
-Tạo `build.xml` tại project root với các target công khai để compile, đóng gói, test và dọn dẹp:
+Create `build.xml` at the project root with public targets to compile, package, test, and clean:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -254,7 +254,7 @@ Tạo `build.xml` tại project root với các target công khai để compile,
          xmlns:demo="antlib:com.example.ant">
 
     <description>
-        Bien dich, dong goi va kiem thu custom Ant task GreetTask.
+        Compile, package and test custom Ant task GreetTask.
     </description>
 
     <property name="src.dir" location="src/main/java"/>
@@ -270,13 +270,13 @@ Tạo `build.xml` tại project root với các target công khai để compile,
     <property name="antlib.jar"
               location="${dist.dir}/greet-antlib.jar"/>
 
-    <!-- ant.core.lib la duong dan toi ant.jar cua Ant dang chay. -->
+    <!-- ant.core.lib points to the running Ant's ant.jar. -->
     <path id="ant.api.classpath">
         <pathelement location="${ant.core.lib}"/>
     </path>
 
     <target name="compile"
-            description="Bien dich custom task va copy antlib.xml">
+            description="Compile custom task and copy antlib.xml">
         <mkdir dir="${classes.dir}"/>
 
         <javac srcdir="${src.dir}"
@@ -294,59 +294,59 @@ Tạo `build.xml` tại project root với các target công khai để compile,
 
     <target name="jar"
             depends="compile"
-            description="Dong goi greet-antlib.jar">
+            description="Package greet-antlib.jar">
         <mkdir dir="${dist.dir}"/>
         <jar destfile="${antlib.jar}" basedir="${classes.dir}"/>
     </target>
 
-    <!-- Cac target test se duoc bo sung o phan tiep theo. -->
+    <!-- Test targets will be added in the following sections. -->
 
     <target name="clean"
-            description="Xoa output sinh ra trong build/">
+            description="Remove generated outputs in build/">
         <delete dir="${build.dir}" quiet="true"/>
     </target>
 </project>
 ~~~
 
-Ở phần sau, chúng ta sẽ **bổ sung target kiểm thử vào cùng project này**, không tạo một `build.xml` thứ hai trùng target. Lúc này `default="verify"` sẽ hợp lệ khi target `verify` ở phần kiểm thử được thêm vào. Để thử riêng hai bước đầu trước khi viết test, có thể gọi trực tiếp:
+In subsequent sections, we will **add test targets into this same project** rather than creating a duplicate `build.xml`. `default="verify"` becomes valid once the `verify` target from the testing section is added. To try the first two steps before writing tests, invoke directly:
 
 ~~~bash
 ant compile
 ant jar
 ~~~
 
-Nếu đang dùng Ant trên Windows, các lệnh tương tự chạy trong terminal có Ant được cài và JDK đã cấu hình. Trong dự án CI nghiêm ngặt, nên dùng script wrapper chọn đúng phiên bản Ant và JDK.
+On Windows, the same commands run in a terminal with Ant installed and a configured JDK. In strict CI environments, use a wrapper script to pin exact Ant and JDK versions.
 
-### Vai trò của `ant.core.lib`
+### Role of `ant.core.lib`
 
-Lớp `Task`, `Project` và `BuildException` nằm trong Ant API. Task của chúng ta cần tham chiếu Ant API **khi biên dịch**, nhưng JAR antlib không nên đóng gói lại toàn bộ `ant.jar` bên trong. Ant đã cung cấp API này khi thực thi.
+`Task`, `Project`, and `BuildException` belong to the Ant API. Our task requires the Ant API **at compile time**, yet the antlib JAR should not bundle all of `ant.jar` inside itself. Ant supplies this API at runtime.
 
-Thuộc tính được Ant thiết lập `ant.core.lib` trỏ tới JAR cốt lõi Ant của runtime hiện tại. Vì `<javac>` có `includeantruntime="false"`, classpath compile được khai báo tường minh bằng `<pathelement location="${ant.core.lib}"/>`; điều này tránh việc compiler vô tình phụ thuộc vào classpath bổ sung trên máy người viết.
+Ant sets `ant.core.lib` to point to the core Ant JAR of the current runtime. Because `<javac>` uses `includeantruntime="false"`, the compile classpath is explicitly declared via `<pathelement location="${ant.core.lib}"/>`; this keeps compilation from accidentally relying on extra libraries on the author's machine.
 
-Trong dự án thật, muốn khống chế tính tương thích cần xác định **phiên bản Ant API tối thiểu được hỗ trợ** và kiểm thử với bản đó. Không nên biên dịch dựa vào một Ant rất mới rồi giả định task sẽ chạy trên mọi bản Ant cũ.
+In real projects, enforce compatibility by identifying the **minimum supported Ant API version** and testing against it. Never compile against a brand-new Ant version and assume the task works on older Ant releases.
 
-### Vì sao phải copy resource trước khi tạo JAR?
+### Why Copy Resources Before Creating the JAR?
 
-Đường dẫn `src/main/resources/com/example/ant/antlib.xml` là input source, còn `<jar basedir="build/classes">` chỉ đóng gói nội dung bên trong `build/classes`. Nếu thiếu bước `<copy>`, JAR có class nhưng **không có antlib.xml**, khiến `<taskdef resource="com/example/ant/antlib.xml">` không tìm được resource.
+`src/main/resources/com/example/ant/antlib.xml` is a source input, while `<jar basedir="build/classes">` packages only contents inside `build/classes`. Without `<copy>`, the JAR contains the class yet **lacks `antlib.xml`**, causing `<taskdef resource="com/example/ant/antlib.xml">` to fail to find the resource.
 
-Sau khi tạo JAR, có thể xem nội dung bằng:
+After building the JAR, inspect its contents:
 
 ~~~bash
 jar tf build/dist/greet-antlib.jar
 ~~~
 
-Bạn cần thấy ít nhất:
+You should see at least:
 
 ~~~text
 com/example/ant/GreetTask.class
 com/example/ant/antlib.xml
 ~~~
 
-Tệp `META-INF/MANIFEST.MF` thường cũng tồn tại trong JAR được tạo bởi Ant. Task trong ví dụ không cần đăng ký class trong manifest vì `antlib.xml` đã thực hiện việc ánh xạ.
+`META-INF/MANIFEST.MF` is also normally added by Ant. This task needs no class registration in the manifest because `antlib.xml` handles task mapping.
 
-## 6. Nạp antlib và sử dụng task từ project khác
+## 6. Loading the Antlib and Using the Task from Another Project
 
-Tạo `consumer/build.xml`:
+Create `consumer/build.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -361,7 +361,7 @@ Tạo `consumer/build.xml`:
     <target name="load-antlib">
         <available file="${task.jar}" property="task.jar.exists"/>
         <fail unless="task.jar.exists"
-              message="Chua co JAR; chay ant jar tu project root."/>
+              message="JAR missing; run ant jar from project root."/>
 
         <taskdef uri="antlib:com.example.ant"
                  resource="com/example/ant/antlib.xml"
@@ -370,30 +370,30 @@ Tạo `consumer/build.xml`:
 
     <target name="demo"
             depends="load-antlib"
-            description="Goi GreetTask qua antlib namespace">
+            description="Invoke GreetTask via antlib namespace">
         <demo:greet name="An" uppercase="true"/>
         <demo:greet name="Bình"/>
     </target>
 
     <target name="invalid"
             depends="load-antlib"
-            description="Thu dau vao rong de kiem tra BuildException">
+            description="Pass blank input to verify BuildException">
         <demo:greet name="   "/>
     </target>
 </project>
 ~~~
 
-Chạy theo thứ tự:
+Run in order:
 
 ~~~bash
-# Trong thu muc custom-antlib-demo/
+# From custom-antlib-demo/
 ant jar
 
-# Consumer doc JAR da dong goi
+# Consumer loads the packaged JAR
 ant -f consumer/build.xml demo
 ~~~
 
-Thông điệp ý nghĩa mong đợi:
+Expected meaningful messages:
 
 ~~~text
 [greet] Xin chào, AN!
@@ -401,11 +401,11 @@ Thông điệp ý nghĩa mong đợi:
 BUILD SUCCESSFUL
 ~~~
 
-Tiền tố log thực tế tùy phiên bản Ant và cấu hình logger. Phần quan trọng là task có thể được đăng ký bằng resource bên trong **JAR đã build**, sau đó chạy qua namespace `demo`. Project consumer không tham chiếu trực tiếp source Java của task.
+Exact log prefixes depend on the Ant version and logger setup. The key point is that the task is registered via the resource inside the **built JAR** and invoked via the `demo` namespace. The consumer project never references the task's Java sources directly.
 
-### Nạp bằng `taskdef` khác gì với namespace?
+### How Does `<taskdef>` Differ from Namespace Declaration?
 
-Khai báo:
+The declaration:
 
 ~~~xml
 <taskdef uri="antlib:com.example.ant"
@@ -413,31 +413,32 @@ Khai báo:
          classpath="${task.jar}"/>
 ~~~
 
-nói cho Ant resource nào chứa các định nghĩa và classpath nào để tìm lớp. Còn `xmlns:demo="antlib:com.example.ant"` khai báo tiền tố để bạn viết `<demo:greet>` trong XML. **Hai URI phải khớp**.
+tells Ant which resource holds definitions and which classpath to search for classes. Meanwhile, `xmlns:demo="antlib:com.example.ant"` binds a prefix so you can write `<demo:greet>` in XML. **Both URIs must match.**
 
-Có thể dùng tiền tố khác `demo`, ví dụ `xmlns:custom="antlib:com.example.ant"` và `<custom:greet>`; identity nằm ở URI, không nằm ở tên tiền tố.
+You can pick any prefix other than `demo`, such as `xmlns:custom="antlib:com.example.ant"` and `<custom:greet>`; identity lies in the URI, not the prefix name.
 
-Khi phát hành JAR vào kho artifact, người sử dụng có thể lấy nó qua pipeline phụ thuộc hoặc lưu trong thư mục `tools/antlib/` và cập nhật đường dẫn `classpath`. Không nên yêu cầu người dùng copy JAR vào `ANT_HOME/lib` toàn hệ thống, vì điều đó làm cấu hình build phụ thuộc vào máy cá nhân.
+When publishing the JAR to an artifact repository, consumers can fetch it via dependency pipelines or store it in `tools/antlib/` and adjust `classpath`. Never tell users to copy the JAR into a global `ANT_HOME/lib`, as that ties build configurations to personal machines.
 
-## 7. Kiểm thử hành vi Java của custom task
+## 7. Testing the Custom Task's Java Behavior
 
-Cần test các trường hợp:
+Test cases to cover:
 
-| Ca | Input | Kết quả |
+| Case | Input | Expected Outcome |
 |---|---|---|
-| Tên hợp lệ | `name="An"` | Ghi `Xin chào, An!` |
-| Chuyển chữ hoa | `name="  An  " uppercase="true"` | Ghi `Xin chào, AN!` |
-| Không có `name` | Không gọi setter | Ném `BuildException` |
-| Tên toàn khoảng trắng | `name="   "` | Ném `BuildException` |
-| Tên có Unicode | `name="Bình"` | Hiển thị Unicode, không lỗi encoding |
-| Antlib packaging | Nạp bằng resource trong JAR | Tag `<demo:greet>` được nhận diện |
+| Valid name | `name="An"` | Logs `Xin chào, An!` |
+| Uppercase conversion | `name="  An  " uppercase="true"` | Logs `Xin chào, AN!` |
+| Missing `name` | Setter not called | Throws `BuildException` |
+| Whitespace-only name | `name="   "` | Throws `BuildException` |
+| Name with Unicode | `name="Bình"` | Preserves Unicode without encoding corruption |
+| Antlib packaging | Loaded via resource inside JAR | `<demo:greet>` tag is recognized |
 
-Hai phần kiểm thử phục vụ mục tiêu khác nhau: **unit test Java** tập trung vào logic setter/`execute()`; **integration test Ant** xác minh việc đóng gói, đăng ký task qua antlib, ánh xạ thuộc tính và log thực tế.
+Both test layers serve distinct aims: **Java unit tests** focus on setter/`execute()` logic; **Ant integration tests** verify packaging, antlib registration, XML attribute mapping, and live logging.
 
-Để giữ ví dụ chạy được với JDK + Ant mà không cần tải thêm framework, ta dùng class Java self-test nhỏ có `main` và ném `AssertionError` khi sai. Đây là giải pháp minh họa; dự án có hệ thống test hiện hữu nên dùng JUnit hoặc framework phù hợp.
-## 8. Viết self-test Java không cần thư viện test bên ngoài
+To keep the example runnable with only JDK + Ant without downloading extra frameworks, we write a small Java self-test class with `main` throwing `AssertionError` on failure. This is illustrative; projects with an existing test suite should use JUnit or an appropriate framework.
 
-Tạo `src/test/java/com/example/ant/GreetTaskSelfTest.java`:
+## 8. Writing a Java Self-Test Without External Test Libraries
+
+Create `src/test/java/com/example/ant/GreetTaskSelfTest.java`:
 
 ~~~java
 package com.example.ant;
@@ -448,8 +449,8 @@ import org.apache.tools.ant.BuildListener;
 import org.apache.tools.ant.Project;
 
 /**
- * Self-test nho cho GreetTask.
- * Chay bang Java main; loi assertion tao exit code khac 0.
+ * Small self-test for GreetTask.
+ * Run via Java main; assertion failures produce non-zero exit codes.
  */
 public final class GreetTaskSelfTest {
 
@@ -463,21 +464,21 @@ public final class GreetTaskSelfTest {
         RecordingListener listener = new RecordingListener();
         project.addBuildListener(listener);
 
-        // Case 1: trim ten va chuyen thanh chu hoa.
+        // Case 1: trim name and convert to uppercase.
         GreetTask uppercaseTask = createTask(project, "  An  ", true);
         uppercaseTask.execute();
         assertContains(listener.messages(), "Xin chào, AN!");
 
-        // Case 2: mac dinh khong chuyen thanh chu hoa.
+        // Case 2: default does not convert to uppercase.
         listener.clear();
         GreetTask normalTask = createTask(project, "Bình", false);
         normalTask.execute();
         assertContains(listener.messages(), "Xin chào, Bình!");
 
-        // Case 3: thieu thuoc tinh bat buoc.
+        // Case 3: missing required attribute.
         expectInvalidName(project, null);
 
-        // Case 4: chuoi chi co khoang trang.
+        // Case 4: whitespace-only string.
         expectInvalidName(project, "   ");
 
         System.out.println("GreetTaskSelfTest PASSED");
@@ -566,26 +567,26 @@ public final class GreetTaskSelfTest {
 }
 ~~~
 
-### Self-test kiểm tra điều gì?
+### What Does the Self-Test Verify?
 
-- `createTask(...)` gán `Project` để `Task.log(...)` có môi trường phát sinh `BuildEvent`.
-- `RecordingListener` ghi lại thông báo của Ant ở mức thông tin để so sánh kết quả mà không phải thay `System.out`.
-- Hai ca hợp lệ kiểm tra trimming, chuyển chữ hoa và giữ Unicode.
-- Hai ca không hợp lệ xác nhận `BuildException`, bao gồm nội dung thông báo lỗi dự kiến.
-- Mọi assertion thất bại sẽ ném `AssertionError`. Khi chạy trong JVM con với `failonerror="true"`, Ant nhận mã lỗi và làm target test thất bại.
+- `createTask(...)` attaches a `Project` so `Task.log(...)` has a context to emit `BuildEvent`s.
+- `RecordingListener` captures Ant messages at info level or higher so output can be asserted without overriding `System.out`.
+- Two valid cases check trimming, uppercasing, and Unicode preservation.
+- Two invalid cases verify `BuildException` is thrown with the expected error text.
+- Any failing assertion throws `AssertionError`. Running inside a forked JVM with `failonerror="true"` causes Ant to receive a non-zero exit code and fail the test target.
 
-Đây là **self-test của logic Java**, vì mã test tạo task bằng `new GreetTask()` chứ không đăng ký qua antlib resource. Do đó nó chưa thể phát hiện trường hợp JAR thiếu `antlib.xml`, tên task khai báo sai hoặc classpath của consumer lỗi. Ta cần thêm kiểm thử tích hợp ở phần sau.
+This is a **self-test of Java logic**, because the test instantiates the task via `new GreetTask()` rather than loading through the antlib resource. Hence, it cannot detect a JAR missing `antlib.xml`, a misspelled task name in XML, or a broken consumer classpath. We must add integration tests in the next section.
 
-Nếu dùng JUnit thay vì chương trình `main`, có thể tách thành nhiều `@Test`, dùng cơ chế assert/exception của framework và tạo báo cáo XML. Tài liệu này chọn self-test để bài thực hành không cần tải thêm JUnit hoặc AntUnit.
+If using JUnit instead of a `main` program, tests can be split into separate `@Test` methods, use framework assertions/exception checks, and produce XML reports. This document chooses a self-test so the exercise requires neither JUnit nor AntUnit downloads.
 
-## 9. Bổ sung target compile và chạy self-test vào build.xml
+## 9. Adding Targets to Compile and Run the Self-Test in `build.xml`
 
-Đặt các target sau **bên trong `<project>` của `build.xml` ở phần 5**, trước thẻ đóng `</project>`. Không viết thêm một khối `<project>` thứ hai:
+Place the following targets **inside `<project>` in `build.xml` from Section 5**, before the closing `</project>` tag. Do not add a second `<project>` block:
 
 ~~~xml
 <target name="compile-tests"
         depends="compile"
-        description="Bien dich chuong trinh tu kiem thu GreetTask">
+        description="Compile GreetTask self-test program">
     <mkdir dir="${test.classes.dir}"/>
 
     <javac srcdir="${test.src.dir}"
@@ -602,7 +603,7 @@ Nếu dùng JUnit thay vì chương trình `main`, có thể tách thành nhiề
 
 <target name="unit-test"
         depends="compile-tests"
-        description="Chay self-test logic GreetTask">
+        description="Run GreetTask logic self-test">
     <java classname="com.example.ant.GreetTaskSelfTest"
           fork="true"
           failonerror="true">
@@ -615,42 +616,42 @@ Nếu dùng JUnit thay vì chương trình `main`, có thể tách thành nhiề
 </target>
 ~~~
 
-Ở đây:
+Here:
 
-- `compile-tests` cần class của task đã biên dịch và Ant API để biên dịch lớp self-test.
-- `unit-test` dùng `<java fork="true">` chạy một chương trình `main` trong JVM con.
-- `failonerror="true"` làm build dừng khi self-test kết thúc mã lỗi khác 0.
-- Classpath runtime gồm test classes, task classes và `ant.jar`. Không phải thêm `greet-antlib.jar` riêng vào classpath của self-test vì nó kiểm thử trực tiếp class dưới `build/classes`.
+- `compile-tests` needs compiled task classes and the Ant API to compile the self-test class.
+- `unit-test` uses `<java fork="true">` to run the `main` program in a child JVM.
+- `failonerror="true"` halts the build if the self-test exits non-zero.
+- The runtime classpath includes test classes, task classes, and `ant.jar`. There is no need to put `greet-antlib.jar` separately on the self-test classpath because it tests classes directly under `build/classes`.
 
-Có thể gọi:
+You can run:
 
 ~~~bash
 ant unit-test
 ~~~
 
-Nếu đúng, thông báo cuối từ chương trình test sẽ có dạng:
+If passing, the final output from the test program looks like:
 
 ~~~text
 GreetTaskSelfTest PASSED
 BUILD SUCCESSFUL
 ~~~
 
-Nếu một assertion thất bại, Ant sẽ báo lỗi thay vì đánh dấu test thành công. Không cần xử lý riêng chuỗi stdout để xác định trạng thái: **exit code** của tiến trình Java là tín hiệu chính.
+If an assertion fails, Ant fails instead of marking the test successful. There is no need to parse stdout manually to determine status: the Java process **exit code** is the primary signal.
 
-### Vì sao tự kiểm thử trong JVM con?
+### Why Run the Self-Test in a Forked JVM?
 
-Bài test tạo một `Project` và đăng ký `BuildListener`; việc chạy trong JVM con giúp tách trạng thái kiểm thử khỏi JVM điều phối Ant. Chi phí khởi động JVM con là hợp lý trong một bộ self-test nhỏ. Với hàng nghìn test, có thể lựa chọn framework và chiến lược fork phù hợp để không tạo một JVM riêng cho mỗi assertion.
+The test instantiates a `Project` and attaches a `BuildListener`; running in a forked JVM isolates test state from the JVM orchestrating Ant. Fork startup overhead is reasonable for a small self-test. For thousands of tests, choose a framework and fork strategy that avoids launching a separate JVM per assertion.
 
-## 10. Kiểm thử tích hợp: Ant có nạp và chạy đúng antlib trong JAR không?
+## 10. Integration Testing: Does Ant Load and Run the Packaged Antlib Properly?
 
-Self-test Java không chứng minh antlib đã được đóng gói. Ta bổ sung target `integration-test` thực thi **chính task được đăng ký qua JAR**, sau đó đối chiếu log đã ghi.
+The Java self-test does not prove the antlib was packaged properly. We add an `integration-test` target that executes **the actual task registered from the JAR**, then inspects the recorded log.
 
-Thêm vào `build.xml`:
+Add to `build.xml`:
 
 ~~~xml
 <target name="integration-test"
         depends="jar"
-        description="Nap antlib JAR, chay greet va kiem tra log">
+        description="Load antlib JAR, run greet and check log">
     <mkdir dir="${reports.dir}"/>
 
     <taskdef uri="antlib:com.example.ant"
@@ -676,32 +677,32 @@ Thêm vào `build.xml`:
     </condition>
 
     <fail unless="integration.log.ok"
-          message="GreetTask khong ghi thong diep du kien."/>
+          message="GreetTask did not log expected message."/>
 </target>
 
 <target name="verify"
         depends="unit-test,integration-test"
-        description="Chay self-test va integration-test antlib"/>
+        description="Run self-test and antlib integration test"/>
 ~~~
 
-**Lưu ý:** Target này dùng tiền tố `demo:`, nên thẻ gốc `<project>` đã khai báo `xmlns:demo="antlib:com.example.ant"` như ở phần 5. Với `<taskdef>`, phải dùng đúng resource path và URI trong project.
+**Note:** This target uses the `demo:` prefix, so the root `<project>` tag already declares `xmlns:demo="antlib:com.example.ant"` as shown in Section 5. With `<taskdef>`, ensure the resource path and URI match across the project.
 
-Ý nghĩa thứ tự:
+Order of execution:
 
-1. Dependency `jar` bảo đảm class và `antlib.xml` được copy vào JAR.
-2. `<taskdef>` nạp resource `com/example/ant/antlib.xml` từ classpath JAR.
-3. `<record>` bắt thông báo được gửi tới logging system của Ant vào file.
-4. `<demo:greet>` chạy task như người dùng thật sẽ gọi.
-5. Sau khi dừng ghi log, `<loadfile>` đọc file và `<contains>` kiểm tra thông điệp.
-6. `<fail>` làm target lỗi nếu nội dung đầu ra không đúng.
+1. The `jar` dependency ensures classes and `antlib.xml` are copied and packaged into the JAR.
+2. `<taskdef>` loads `com/example/ant/antlib.xml` from the JAR classpath.
+3. `<record>` captures messages sent to Ant's logging system into a file.
+4. `<demo:greet>` invokes the task just as real users do.
+5. After stopping recording, `<loadfile>` reads the log file and `<contains>` checks for the expected message.
+6. `<fail>` fails the target if output content is incorrect.
 
-Cách này kiểm chứng cả **resource packaging, registration, class loading, XML attribute mapping và hành vi task**. Chạy:
+This verifies **resource packaging, registration, class loading, XML attribute mapping, and task behavior** together. Run:
 
 ~~~bash
 ant clean verify
 ~~~
 
-Cấu trúc phụ thuộc sau khi bổ sung:
+Dependency graph after adding tests:
 
 ~~~mermaid
 flowchart TD
@@ -712,27 +713,27 @@ flowchart TD
     I --> J["jar"]
     J --> C
     C --> SRC["GreetTask.class + antlib.xml"]
-    U --> UT["Self-test: log và BuildException"]
-    I --> SM["Smoke test: nạp JAR, gọi demo:greet"]
+    U --> UT["Self-test: logs and BuildException"]
+    I --> SM["Smoke test: load JAR, invoke demo:greet"]
 ~~~
 
-Trong cùng invocation `ant clean verify`, Ant giải quyết các dependency và không cần thực thi `compile` lại mỗi lần một nhánh nhắc đến target đó. Nếu chỉ muốn thử antlib, chạy `ant integration-test`; nếu chỉ muốn thử logic Java, chạy `ant unit-test`.
+Within a single `ant clean verify` invocation, Ant resolves dependencies so `compile` runs only once even though both branches depend on it. To run only the antlib check, run `ant integration-test`; to check only Java logic, run `ant unit-test`.
 
-### Kiểm tra đầu ra của JAR riêng
+### Inspecting the JAR Output Separately
 
-Có thể mở JAR bằng lệnh của JDK:
+Inspect the JAR with the JDK tool:
 
 ~~~bash
 jar tf build/dist/greet-antlib.jar
 ~~~
 
-Nếu thấy `GreetTask.class` nhưng không thấy `antlib.xml`, kiểm tra đường dẫn `src/main/resources`, thao tác `<copy>` và `<jar basedir>`. Nếu resource có nhưng tag không được nhận diện, kiểm tra `uri`, `xmlns:demo`, `resource`, `classname` và classpath.
+If `GreetTask.class` is present yet `antlib.xml` is missing, check `src/main/resources`, `<copy>`, and `<jar basedir>`. If the resource is present yet the tag is unrecognized, inspect `uri`, `xmlns:demo`, `resource`, `classname`, and `classpath`.
 
-## 11. Kiểm thử trường hợp sai bằng một tiến trình Ant thực
+## 11. Testing Failure Cases with a Real Ant Process
 
-Một custom task dùng trong CI không chỉ cần chạy đúng khi input hợp lệ. Nó còn phải **làm Ant thất bại** khi người dùng quên hoặc nhập sai thuộc tính bắt buộc.
+A custom task used in CI must not only succeed on valid inputs. It must also **fail Ant** when a user omits or passes an invalid required attribute.
 
-Project consumer ở phần 6 có target:
+The consumer project in Section 6 includes the target:
 
 ~~~xml
 <target name="invalid" depends="load-antlib">
@@ -740,31 +741,31 @@ Project consumer ở phần 6 có target:
 </target>
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ant jar
 ant -f consumer/build.xml invalid
 ~~~
 
-Kỳ vọng: lệnh thứ hai **không** trả về exit code 0. Trong log phải có thông báo tương tự:
+Expected: the second command **does not** return exit code 0. The log must contain a message similar to:
 
 ~~~text
 Attribute 'name' must not be blank
 BUILD FAILED
 ~~~
 
-Thông báo vị trí XML có thể khác theo Ant/terminal. Điều quan trọng là build đã fail vì `BuildException`, chứ không phải do task bị thiếu hoặc file JAR không nạp được.
+Exact XML location formatting may vary by Ant version and terminal. What matters is that the build failed due to `BuildException`, not because the task was missing or the JAR failed to load.
 
-### Tự động hóa ca âm tính trên Linux/macOS
+### Automating Negative Testing on Linux/macOS
 
-Có thể tạo script `ci/test-invalid-name.sh` nếu dự án cần tích hợp thêm ca này vào CI:
+You can create `ci/test-invalid-name.sh` if the project integrates this case into CI:
 
 ~~~bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Chay script tu project root, sau khi ant jar da thanh cong.
+# Run script from project root after ant jar succeeds.
 mkdir -p build/reports
 
 set +e
@@ -787,158 +788,155 @@ fi
 echo "Negative integration test PASSED"
 ~~~
 
-Script sử dụng `set +e` tạm thời vì **thất bại của Ant là kết quả được mong đợi ở ca âm tính**, sau đó kiểm tra cả exit code và thông báo. Nếu chỉ chấp nhận mã lỗi khác 0, bài test có thể báo pass vì lỗi “file JAR không tồn tại” hoặc “task không được định nghĩa”. Việc kiểm tra thông báo giúp tránh thành công giả.
+The script temporarily sets `set +e` because **Ant failing is the expected result for the negative case**, then checks both exit code and error message. Simply accepting any non-zero exit code could let a test falsely pass on "JAR not found" or "task undefined." Checking the message avoids false positives.
 
-Trong code trên `$actual_exit` là biến shell bình thường (sau khi thay ký hiệu hiển thị), và file log được đặt trong `build/reports` để kiểm tra sau khi chạy. Với CI thực tế, nên gọi đúng wrapper Ant của dự án để cố định toolchain thay vì phụ thuộc vào `ant` trên `PATH`.
+In the code above, `$actual_exit` is a normal shell variable, and logs are saved in `build/reports` for post-run inspection. In real CI, invoke your project's Ant wrapper to pin the toolchain rather than relying on `ant` from `PATH`.
 
-Một đường kiểm thử đầy đủ có thể là:
+A complete verification sequence could be:
 
 ~~~bash
 ant clean verify
 bash ci/test-invalid-name.sh
 ~~~
 
-Vì target `verify` đã phụ thuộc `jar` qua `integration-test`, script âm tính có thể chạy sau `verify` mà không phải build JAR thêm lần nữa.
+Because `verify` already depends on `jar` via `integration-test`, the negative script can run right after `verify` without rebuilding the JAR again.
 
-### Tại sao vẫn giữ cả unit và integration test?
+### Why Keep Both Unit and Integration Tests?
 
-Nếu sửa logic `setUppercase` làm tên không được chuyển sang chữ hoa, self-test và integration test đều có thể phát hiện. Nếu xóa `antlib.xml` khỏi JAR, self-test vẫn có thể pass vì class Java vẫn tồn tại, nhưng integration test sẽ fail khi `taskdef` cố nạp resource. Nếu đổi namespace sai, integration test sẽ fail dù logic Java đúng.
+If someone breaks `setUppercase` so names stay lowercase, both self-tests and integration tests can catch it. If someone removes `antlib.xml` from the JAR, self-tests still pass because the Java class exists, whereas integration tests fail when `taskdef` attempts to load the resource. If someone alters the namespace incorrectly, integration tests fail even when Java logic is intact.
 
-Hai tầng test này kiểm tra những rủi ro khác nhau và giúp xác định lỗi nằm ở **hành vi của class** hay **cơ chế phân phối/đăng ký antlib**.
+These two test layers guard against distinct risks and pinpoint whether a bug lies in **class behavior** or **antlib packaging/registration**.
 
-## 12. Quy trình chạy từ đầu đến cuối
+## 12. End-to-End Execution Workflow
 
-Sau khi tạo đầy đủ các file và bổ sung hai nhóm target test vào `build.xml`, thứ tự thao tác thông thường:
+After creating all files and adding both test target groups to `build.xml`, the standard command sequence is:
 
 ~~~bash
-# 1. Kiem tra Ant va JDK dang su dung.
+# 1. Check Ant and JDK versions in use.
 ant -version
 java -version
 javac -version
 
-# 2. Xoa output cu, bien dich, dong goi va chay cac test.
+# 2. Clean old outputs, compile, package, and run tests.
 ant clean verify
 
-# 3. Kiem tra JAR.
+# 3. Inspect the JAR.
 jar tf build/dist/greet-antlib.jar
 
-# 4. Dung antlib tu project consumer.
+# 4. Use the antlib from the consumer project.
 ant -f consumer/build.xml demo
 
-# 5. Thu loi dau vao khong hop le (phai BUILD FAILED).
+# 5. Test invalid input failure (must report BUILD FAILED).
 ant -f consumer/build.xml invalid
 ~~~
 
-Các lệnh trên có thể dùng từ thư mục gốc `custom-antlib-demo/`. Lệnh cuối được thiết kế để fail; khi viết pipeline kiểm thử, phải bắt và kiểm tra expected failure như phần trước, tránh để một ca âm tính dự kiến làm đỏ toàn bộ CI một cách khó hiểu.
+Run these commands from `custom-antlib-demo/`. The last command is designed to fail; in automated test pipelines, capture and assert the expected failure as shown earlier rather than letting an expected negative case turn CI red unpredictably.
 
-Kết quả mong đợi:
+Expected results:
 
-| Bước | Bằng chứng quan sát |
+| Step | Observable Evidence |
 |---|---|
-| `ant clean verify` | Biên dịch, self-test và integration-test thành công |
-| `jar tf ...` | Có `GreetTask.class` và `antlib.xml` trong đúng path |
-| `ant -f consumer/build.xml demo` | In lời chào từ JAR antlib |
-| `ant -f consumer/build.xml invalid` | Trả exit code lỗi với thông báo thuộc tính `name` không hợp lệ |
+| `ant clean verify` | Compilation, self-test, and integration test succeed |
+| `jar tf ...` | Contains `GreetTask.class` and `antlib.xml` at exact paths |
+| `ant -f consumer/build.xml demo` | Prints greeting from the antlib JAR |
+| `ant -f consumer/build.xml invalid` | Exits non-zero with invalid `name` attribute message |
 
-## 13. Tích hợp vào CI/CD với version và classpath xác định
+## 13. Integrating into CI/CD with Pinned Versions and Classpaths
 
-Ở môi trường CI, một antlib dùng lại giữa các project cũng cần hợp đồng phiên bản. Không nên chỉ lưu JAR trong thư mục tạm của máy lập trình viên hoặc dựa vào thư viện ngầm trong `ANT_HOME/lib`.
+In CI environments, a reusable antlib also requires a versioning contract. Never store the JAR only in a developer's temporary folder or rely on implicit files in `ANT_HOME/lib`.
 
-Một trình tự CI đơn giản:
+A simple CI sequence:
 
 ~~~text
 Checkout commit
      |
      v
-Bootstrap Ant + JDK đúng version
+Bootstrap pinned Ant + JDK versions
      |
      v
 ant clean verify
      |
      v
-Đối chiếu file trong JAR / kiểm tra checksum
+Verify JAR entries / compute checksum
      |
      v
-Lưu greet-antlib.jar + báo cáo test
+Archive greet-antlib.jar + test reports
      |
      v
-Phát hành vào artifact repository (nếu được phép)
+Publish to artifact repository (if authorized)
 ~~~
 
-Với dự án dùng antlib ở nhiều nơi, nên:
+For projects sharing an antlib across multiple builds:
 
-- Chọn version rõ ràng cho JAR, ví dụ `greet-antlib-1.0.0.jar` khi phát hành.
-- Lưu SHA-256 của artifact đã kiểm thử; consumer phải lấy đúng binary đã được duyệt.
-- Ghi phiên bản Ant và JDK tương thích, Java bytecode target (ở ví dụ là release 11).
-- Cung cấp hướng dẫn tải JAR và cách cấu hình `taskdef`/namespace.
-- Không đóng gói `ant.jar` của Ant vào bên trong JAR antlib thông thường; đây là API do môi trường Ant cung cấp.
-- Khóa version và checksum của mọi thư viện ngoài mà custom task cần, kể cả dependency không có trong Ant core.
-- Xác nhận target unit và integration test chạy trên runner sạch, không phụ thuộc JAR từ thư mục người dùng.
+- Assign an explicit JAR version, e.g., `greet-antlib-1.0.0.jar` on release.
+- Publish the SHA-256 of the verified artifact; consumers should fetch the exact approved binary.
+- Document compatible Ant/JDK versions and Java bytecode target (release 11 here).
+- Provide download instructions and `taskdef`/namespace snippets.
+- Never bundle Ant's `ant.jar` inside a regular antlib JAR; that API is supplied by the Ant runtime.
+- Pin versions and checksums of any external libraries required by your custom task beyond Ant core.
+- Confirm unit and integration targets run on a clean runner without relying on user-directory JARs.
 
-Trong pipeline phát hành, bước **publish** phải dùng chính JAR vừa được build và kiểm thử. Nếu CI rebuild JAR trên một runner khác mà không kiểm soát toolchain, artifact đăng lên kho có thể khác binary đã kiểm chứng.
+In release pipelines, **publish** must promote the exact JAR built and verified in the same run. Rebuilding the JAR on another runner without identical toolchain controls can publish a binary different from the one tested.
 
-## 14. Những lỗi thường gặp khi viết antlib
+## 14. Common Antlib Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `taskdef class ... cannot be found` | Sai `classname`, thiếu class trong JAR hoặc thiếu dependency | Kiểm tra `jar tf`, package/classname và classpath |
-| `Resource ... antlib.xml could not be found` | File XML chưa được copy vào JAR hoặc sai `resource` | Đối chiếu đường dẫn resource trong archive |
-| `Problem: failed to create task or type demo:greet` | Antlib chưa được đăng ký, sai namespace hoặc URI | Kiểm tra `xmlns:demo`, `taskdef uri` và target load |
-| `doesn't support the "name" attribute` | Setter thiếu, không public, tên setter sai hoặc task class không đúng | Kiểm tra `public void setName(String)` và class được nạp |
-| `Attribute 'name' must not be blank` | Không truyền `name` hoặc toàn khoảng trắng | Sửa input tại lời gọi task |
-| `NoClassDefFoundError` khi task chạy | Có class phụ thuộc lúc runtime nhưng JAR/classpath không có | Khóa và khai báo đầy đủ dependency runtime của task |
-| `UnsupportedClassVersionError` | Class được biên dịch cho Java mới hơn JVM chạy Ant | Dùng `release` phù hợp và kiểm tra JDK thực tế |
-| Unit test pass, consumer fail | Logic đúng nhưng antlib packaging, resource hoặc namespace sai | Chạy integration-test qua JAR và consumer smoke test |
-| Log không xuất hiện | Dùng sai mức log hoặc task không chạy | Kiểm tra `log(..., Project.MSG_INFO)`, target dependency và logger |
-| Hành vi khác trên máy khác | Khác phiên bản Ant/JDK, charset, locale, dependency | Pin toolchain và cấu hình encoding nhất quán |
+| `taskdef class ... cannot be found` | Wrong `classname`, missing class in JAR, or missing dependency | Check `jar tf`, package/class name, and classpath |
+| `Resource ... antlib.xml could not be found` | XML file not copied into JAR or wrong `resource` | Verify resource path inside the archive |
+| `Problem: failed to create task or type demo:greet` | Antlib not registered, wrong namespace or URI | Check `xmlns:demo`, `taskdef uri`, and loading target |
+| `doesn't support the "name" attribute` | Missing setter, non-public setter, wrong name, or wrong class | Verify `public void setName(String)` and loaded class |
+| `Attribute 'name' must not be blank` | `name` omitted or whitespace only | Fix input at task invocation |
+| `NoClassDefFoundError` when task runs | Runtime dependency class missing from classpath | Pin and declare all runtime dependencies of the task |
+| `UnsupportedClassVersionError` | Class compiled for newer Java than Ant's JVM | Set appropriate `release` and verify actual JDK |
+| Unit test passes, consumer fails | Logic works, yet antlib packaging, resource, or namespace fails | Run JAR integration test and consumer smoke test |
+| Log output missing | Wrong log level or task did not run | Check `log(..., Project.MSG_INFO)`, dependencies, and logger |
+| Different behavior on another machine | Differing Ant/JDK versions, charset, locale, dependencies | Pin toolchain and enforce consistent encoding |
 
-### Một vài lỗi thiết kế cần tránh
+### Design Mistakes to Avoid
 
-**Sai 1 — Dùng console output làm giao diện lỗi.**
+**Mistake 1 — Using console output as an error interface.**
 
 ~~~java
 System.out.println("error: missing name");
 return;
 ~~~
 
-Cách này có thể khiến Ant báo thành công. Thay bằng `throw new BuildException(...)` và dùng `log(...)` cho thông tin bình thường.
+This lets Ant report success. Throw `new BuildException(...)` instead, and use `log(...)` for normal messages.
 
-**Sai 2 — Nhúng lớp Ant cốt lõi vào JAR của thư viện custom task.** Điều đó dễ tạo classloading conflict hoặc phụ thuộc vào API khác với runtime. Ant API nên là compile dependency phù hợp; runtime do Ant host cung cấp.
+**Mistake 2 — Bundling Ant core classes inside the custom task library JAR.** This risks classloading conflicts or API mismatches against the host runtime. Keep the Ant API as a compile-time dependency; let the host Ant runtime provide it.
 
-**Sai 3 — Giữ trạng thái toàn cục trong static field.** Ant có thể tạo nhiều instance task trong cùng JVM. Static mutable state khiến một lần gọi ảnh hưởng lần khác và làm test khó cô lập.
+**Mistake 3 — Storing global state in static fields.** Ant may instantiate multiple task objects inside the same JVM. Mutable static state causes calls to bleed into one another and makes tests hard to isolate.
 
-**Sai 4 — Bỏ qua lỗi kiểm tra đầu vào.** Nếu một task sinh file quan trọng mà âm thầm bỏ qua property thiếu, target sau có thể sử dụng dữ liệu cũ và cho kết quả sai.
+**Mistake 4 — Ignoring input validation errors.** If a task generating a critical file silently skips a missing property, downstream targets may read stale data and produce wrong outputs.
 
-**Sai 5 — Chỉ kiểm tra class Java, không test JAR.** Một antlib hoạt động với source trực tiếp vẫn có thể bị đóng gói thiếu `antlib.xml`; cần một bước test nạp **artifact đã đóng gói**.
+**Mistake 5 — Testing only Java classes without testing the JAR.** An antlib passing direct class tests can still be packaged without `antlib.xml`; always test loading the **packaged artifact**.
 
-## 15. Mở rộng custom task sau bài thực hành
+## 15. Extending Custom Tasks Beyond This Practice
 
-Khi đã hiểu mô hình setter + `execute()` + `antlib.xml`, bạn có thể triển khai task thực tế hơn, ví dụ:
+Once you understand the setter + `execute()` + `antlib.xml` model, you can implement more practical tasks, such as:
 
-- **Validate manifest:** nhận đường dẫn file và quy tắc, xác minh dữ liệu trước khi build.
-- **Generate build metadata:** lấy version/commit đã được cung cấp, sinh một file metadata trong thư mục output.
-- **Check artifact:** nhận file JAR, kiểm tra tên/size/checksum trước khi publish.
-- **Verify structure:** kiểm tra những thư mục hoặc resource bắt buộc có tồn tại.
+- **Validate manifest:** accept file paths and rules, validating metadata prior to packaging.
+- **Generate build metadata:** take supplied version/commit values and generate a metadata file in the output directory.
+- **Check artifact:** inspect a JAR's naming, size, or checksum prior to publishing.
+- **Verify structure:** confirm required directories or resources exist.
 
-Với task có đường dẫn input/output, nên sử dụng `getProject().resolveFile(...)` để xử lý path tương đối theo `basedir` của project Ant, validate xem input có tồn tại và output được phép ghi hay không. Có thể thêm property hoặc setter kiểu `File` thay cho `String` khi API Ant hỗ trợ kiểu đó, nhưng phải cập nhật contract và test.
+For tasks accepting input/output paths, use `getProject().resolveFile(...)` to resolve relative paths against the Ant project's `basedir`, validate input existence, and check output writability. You can also expose `File` setters instead of `String` when supported by Ant's introspection API, updating contracts and tests accordingly.
 
-Nếu task cần nhận danh sách hoặc cấu trúc lồng nhau, Ant cũng hỗ trợ cơ chế nested elements thông qua phương thức `create...`, `add...` hoặc `addConfigured...`. Đây là bước mở rộng phù hợp khi cấu hình đã vượt khả năng của vài thuộc tính phẳng. Không nên thêm nested API chỉ để làm ví dụ đơn giản trở nên phức tạp.
+If a task needs lists or nested configuration blocks, Ant supports nested elements via `create...`, `add...`, or `addConfigured...` methods. That is appropriate when configuration outgrows flat attributes; avoid adding nested APIs solely to overcomplicate simple tasks.
 
-Khi antlib được nhiều project sử dụng, xem các setter công khai, tên task và namespace là **API cần tương thích**. Thay đổi tên attribute, kiểu dữ liệu hoặc ngữ nghĩa lỗi có thể làm những build consumer đang chạy thành công bắt đầu thất bại; nên có versioning và test tương thích theo nhu cầu của nhóm.
+When an antlib is shared across multiple projects, treat public setters, task names, and namespaces as a **compatibility-bound API**. Changing attribute names, types, or failure semantics can break existing consumer builds; apply versioning and compatibility tests as needed.
 
-## 16. Những gì bài thực hành đã xây dựng
+## 16. What This Exercise Built
 
-Qua ví dụ `GreetTask`, quy trình hoàn chỉnh gồm:
+Through `GreetTask`, the complete workflow covers:
 
-1. **Viết custom task Java:** kế thừa `Task`, expose setter, implement `execute()`, log và ném `BuildException` khi dữ liệu không hợp lệ.
-2. **Khai báo antlib:** ánh xạ tag `greet` với `com.example.ant.GreetTask` trong `antlib.xml`.
-3. **Đóng gói:** compile class với Ant API, copy resource và tạo JAR chứa cả class lẫn `antlib.xml`.
-4. **Tiêu thụ từ project khác:** dùng `<taskdef resource="..." uri="..." classpath="..."/>` và namespace `demo`.
-5. **Kiểm thử hai tầng:** self-test Java cho hành vi/ngoại lệ và integration test cho resource, JAR, classloader, XML mapping, log.
-6. **Kiểm thử lỗi:** xác nhận input sai khiến Ant trả exit code thất bại với thông báo phù hợp.
-7. **Chuẩn bị phân phối:** lưu artifact đã kiểm thử cùng version, checksum, hướng dẫn classpath và phạm vi tương thích.
+1. **Writing a Java custom task:** extending `Task`, exposing setters, implementing `execute()`, logging, and throwing `BuildException` on invalid data.
+2. **Declaring an antlib:** mapping `greet` to `com.example.ant.GreetTask` inside `antlib.xml`.
+3. **Packaging:** compiling against the Ant API, copying resources, and building a JAR containing both classes and `antlib.xml`.
+4. **Consuming from another project:** using `<taskdef resource="..." uri="..." classpath="..."/>` with the `demo` namespace.
+5. **Two-layer testing:** Java self-tests for logic/exceptions and integration tests for resources, JAR, classloading, XML mapping, and logging.
+6. **Negative testing:** verifying invalid inputs cause Ant to exit non-zero with the expected message.
+7. **Distribution readiness:** storing the verified artifact alongside its version, checksum, classpath instructions, and compatibility scope.
 
-**Điều cần ghi nhớ:** một custom task chỉ thật sự sẵn sàng dùng lại khi **hành vi Java đúng, Ant đăng ký được task từ antlib resource trong JAR và consumer có thể chạy nó bằng classpath/namespace được tài liệu hóa**. Kiểm thử cả code lẫn artifact đóng gói giúp các dự án Ant có thể tái sử dụng công cụ build Java mà vẫn dễ bảo trì và phát hiện lỗi sớm.
-
-
-
+**Key takeaway:** a custom task is truly ready for reuse only when **its Java behavior is correct, Ant registers the task from the antlib resource inside the JAR, and consumers can run it using documented classpaths and namespaces**. Testing both code and packaged artifacts keeps Java build utilities across Ant projects maintainable and quick to catch regressions.

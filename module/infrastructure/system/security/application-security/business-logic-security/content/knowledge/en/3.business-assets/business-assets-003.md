@@ -1,165 +1,165 @@
-# Orders and fulfillment rights — Đơn hàng và quyền được thực hiện đơn hàng
+# Orders and Fulfillment Rights
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and Scope
 
-Trong chương **Business Assets**, đơn hàng cần được nhìn như tập hợp các cam kết và quyền có giá trị. Một thay đổi sai không chỉ làm lệch một bản ghi: nó có thể khiến kho xuất thêm hàng, hệ thống cấp thêm giấy phép, khách khác nhận được sản phẩm hoặc một quyền đã bị thu hồi vẫn tiếp tục được sử dụng.
+In the **Business Assets** chapter, an order must be viewed as a collection of valuable commitments and entitlements. An erroneous mutation does not merely skew one record: it can cause a warehouse to ship extra goods, the system to grant extra licenses, another customer to receive the product, or a revoked entitlement to remain usable.
 
-Trong bài này, **fulfillment** là việc thực hiện nghĩa vụ của đơn hàng, chẳng hạn giao hàng vật lý, cấp giấy phép phần mềm hoặc kích hoạt quyền sử dụng dịch vụ. **Fulfillment right** là quyền được hưởng lợi ích đó theo mô hình ứng dụng và chính sách sản phẩm; đây không phải phân tích quyền sở hữu theo pháp luật.
+In this lesson, **fulfillment** is the execution of an order's obligations, such as shipping physical goods, issuing software licenses, or activating service access. A **fulfillment right** is the entitlement to receive that benefit under the application model and product policy; this is not a legal analysis of property ownership.
 
-Bài học thuộc phạm vi Business Logic Security: bảo vệ bất biến nghiệp vụ, thứ tự xử lý, quyền theo đối tượng, transaction, idempotency và kiểm thử các cách lạm dụng luồng thực hiện đơn hàng.
+This lesson falls within Business Logic Security: protecting business invariants, processing order, object-level authorization, transactions, idempotency, and testing ways fulfillment flows can be abused.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt bản ghi đơn hàng, bằng chứng thanh toán, tồn kho và quyền fulfillment.
-- Xác định người thụ hưởng, số lượng, nội dung, điều kiện cấp và điều kiện thu hồi quyền.
-- Mô hình hóa giao từng phần, gửi lại yêu cầu, hủy và xử lý kết quả bên ngoài chưa rõ.
-- Bảo vệ ngân sách quyền khi nhiều worker hoặc nhiều kho cùng xử lý.
-- Thiết kế kiểm thử chứng minh không giao quá quyền, không cấp quyền sai người và không tái sinh quyền qua sự kiện cũ.
+- Distinguish between order records, payment evidence, inventory, and fulfillment rights.
+- Identify beneficiaries, quantities, contents, grant conditions, and revocation conditions.
+- Model partial deliveries, request retries, cancellations, and unknown external outcomes.
+- Protect entitlement budgets when multiple workers or multiple warehouses process orders concurrently.
+- Design tests proving no over-delivery, no misdirected entitlements, and no entitlement resurrection via stale events.
 
-Ví dụ chính dùng hàng trả trước và cho phép chia nhiều lần giao. Các luồng trả sau, thanh toán khi nhận hàng, đổi hàng và cấp bù cần chính sách riêng. Mã Java và SQL minh họa từng phần của thiết kế, không phải một dịch vụ hoàn chỉnh có thể triển khai ngay.
+The main example uses prepaid orders and allows splitting into multiple shipments. Postpaid, cash-on-delivery, exchanges, and replacement grants require separate policies. The Java and SQL snippets illustrate parts of the design, not a complete ready-to-deploy service.
 
-## 2. Tài sản thật sự nằm ở đâu trong một đơn hàng?
+## 2. Where Does the Real Asset Reside in an Order?
 
-Đơn hàng có thể chứa những dữ liệu sau:
+An order may contain the following data:
 
-- Sản phẩm, biến thể, số lượng và các điều kiện đã chấp nhận.
-- Tổng tiền, loại tiền, giảm giá và phiên bản báo giá.
-- Người mua, tổ chức sở hữu đơn và người thụ hưởng.
-- Địa chỉ nhận, tài khoản nhận giấy phép hoặc phạm vi dịch vụ.
-- Bằng chứng phê duyệt, bằng chứng thanh toán và lịch sử điều chỉnh.
-- Số lượng được phép thực hiện, đang được phân bổ, đã thực hiện và đã thu hồi.
+- Products, variants, quantities, and accepted terms.
+- Total amount, currency, discounts, and quote version.
+- Buyer, owning organization, and beneficiary.
+- Shipping address, license-receiving account, or service scope.
+- Approval evidence, payment evidence, and adjustment history.
+- Quantities eligible for fulfillment, currently allocated, fulfilled, and revoked.
 
-Các trường này liên kết với nhau. Trả đủ tiền cho một sản phẩm không tạo quyền nhận một sản phẩm khác. Có quyền xem đơn không mặc nhiên có quyền đổi người nhận. Một đơn đã được thanh toán không có nghĩa mọi tác vụ giao hàng gắn với nó đều hợp lệ.
+These fields are interdependent. Paying in full for one product does not create a right to receive a different product. Having permission to view an order does not implicitly grant permission to change the recipient. A paid order does not mean every delivery task attached to it is valid.
 
-### 2.1. Bốn khái niệm dễ bị gộp nhầm
+### 2.1. Four Concepts Easily Conflated
 
-| Khái niệm | Câu hỏi nó trả lời | Điều nó không tự chứng minh |
+| Concept | Question It Answers | What It Does Not Automatically Prove |
 | --- | --- | --- |
-| Đơn hàng | Những bên nào đã đặt nội dung gì, theo điều kiện nào? | Điều kiện cấp hàng đã đạt hay chưa |
-| Bằng chứng thanh toán | Khoản thanh toán nào đã được xác minh, cho nội dung nào? | Người gọi hiện tại được đổi địa chỉ hoặc giao thêm hàng |
-| Tồn kho hoặc tài nguyên cung ứng | Hệ thống có hàng, giấy phép hoặc năng lực để cung cấp không? | Khách hàng này có quyền nhận phần tài nguyên đó |
-| Quyền fulfillment | Ai được nhận lợi ích nào, với phạm vi và số lượng bao nhiêu? | Một tác vụ cụ thể đã thực hiện thành công bên ngoài |
+| Order | Which parties ordered what contents, under what terms? | Whether delivery conditions have been met |
+| Payment evidence | Which payment was verified, and for what contents? | That the current caller may change the address or ship extra items |
+| Inventory or supply resources | Does the system have goods, licenses, or capacity to supply? | That this customer has the right to receive that resource |
+| Fulfillment right | Who gets which benefit, with what scope and quantity? | That a specific task succeeded externally |
 
-Việc giữ tồn kho bảo vệ nguồn cung. Việc phân bổ quyền fulfillment bảo vệ số lợi ích được phép trao. Hai bước có thể được phối hợp nhưng không nên dùng thay nhau.
+Reserving inventory protects supply. Allocating fulfillment rights protects the quantity of benefits permitted to be granted. Both steps can be coordinated, but should not be used interchangeably.
 
-### 2.2. Có hai phía quyền cần kiểm tra
+### 2.2. Two Sides of Authorization That Must Be Checked
 
-**Quyền thụ hưởng:** khách hàng hoặc tài khoản nào được nhận hàng, giấy phép hay dịch vụ.
+**Beneficiary entitlement:** which customer or account is entitled to receive the goods, licenses, or services.
 
-**Thẩm quyền thực hiện:** chủ thể nào được ra lệnh hoặc xác nhận việc cung cấp lợi ích đó. Ví dụ, dịch vụ kho được giao hàng cho những đơn thuộc cửa hàng và kho mà nó phụ trách.
+**Execution authority:** which subject is permitted to command or confirm the delivery of that benefit. For example, a warehouse service may ship orders belonging to the stores and warehouses it manages.
 
-Khách sở hữu đơn không vì thế được gọi API nội bộ để đánh dấu đã thanh toán. Dịch vụ kho có quyền xuất hàng cũng không được tự tăng số lượng đã mua. Cả hai phía đều cần gắn với đối tượng và chính sách cụ thể.
+A customer owning an order does not thereby gain permission to call an internal API to mark it paid. A warehouse service authorized to ship goods must not arbitrarily increase purchased quantities. Both sides must be bound to specific objects and policies.
 
-## 3. Ví dụ xuyên suốt: một đơn có hàng vật lý và sản phẩm số
+## 3. Running Example: An Order with Physical Goods and a Digital Product
 
-Giả sử đơn `O-503` thuộc cửa hàng `T-01`, do khách hàng `B-09` tạo, có hai dòng:
+Suppose order `O-503` belongs to store `T-01`, created by customer `B-09`, with two lines:
 
-| Dòng | Nội dung | Số lượng | Người thụ hưởng | Cách fulfillment |
+| Line | Item | Quantity | Beneficiary | Fulfillment Mode |
 | --- | --- | --- | --- | --- |
-| `L-1` | Thiết bị `DEVICE-A` | 4 | Người nhận theo địa chỉ đã xác nhận | Có thể chia thành nhiều kiện |
-| `L-2` | Giấy phép `LICENSE-B` | 1 | Tài khoản `B-09` | Cấp quyền vào đúng tài khoản |
+| `L-1` | Device `DEVICE-A` | 4 | Recipient at confirmed address | May be split across multiple shipments |
+| `L-2` | License `LICENSE-B` | 1 | Account `B-09` | Grant entitlement to the exact account |
 
-Trong mô hình giả định:
+In the assumed model:
 
-1. Máy chủ xác định giá, tổng tiền và loại tiền từ dữ liệu đáng tin.
-2. Đơn được chốt ở một phiên bản nội dung trước khi liên kết thanh toán.
-3. Sau khi đủ điều kiện trả trước và các phê duyệt bắt buộc, hệ thống cấp quyền gốc cho từng dòng đúng một lần.
-4. Dòng `L-1` có thể được giao thành hai lần, mỗi lần 2 thiết bị, nhưng tổng quyền sử dụng không vượt 4.
-5. Giấy phép chỉ được cấp cho tài khoản thụ hưởng đã xác định; người gọi không tự thay bằng tài khoản khác.
-6. Phần quyền chưa phân bổ có thể bị thu hồi theo quy trình hủy được phép.
-7. Phần đang thực hiện hoặc chưa rõ kết quả không được tự chuyển thành quyền rảnh để giao lại.
-8. Hoàn tiền, trả hàng và cấp bù là các quyết định cần mô hình riêng; chúng không tự đặt lại ngân sách giao ban đầu.
+1. The server determines price, total amount, and currency from trusted data.
+2. The order is finalized at a content revision before linking payment.
+3. Once prepaid conditions and mandatory approvals are met, the system issues the original entitlement for each line exactly once.
+4. Line `L-1` may be delivered in two shipments of 2 devices each, but total consumed entitlement cannot exceed 4.
+5. The license is granted only to the identified beneficiary account; the caller cannot substitute another account.
+6. Unallocated entitlement portions may be revoked via an authorized cancellation workflow.
+7. Portions currently in progress or with unknown outcomes must not automatically become free entitlement for re-delivery.
+8. Refunds, returns, and replacements are decisions requiring separate models; they do not automatically reset the original delivery budget.
 
-Các chính sách này là giả định học tập. Một sản phẩm miễn phí hợp lệ, một đơn bán chịu được duyệt hoặc một đơn thanh toán khi nhận hàng có thể có căn cứ cấp quyền khác. Điều quan trọng là căn cứ đó được biểu diễn và kiểm soát rõ ràng, thay vì để một cờ tùy ý mở khóa giao hàng.
+These policies are learning assumptions. A valid free item, an approved credit-terms order, or a cash-on-delivery order may have different grant bases. What matters is that the basis is explicitly represented and controlled rather than letting an arbitrary flag unlock delivery.
 
-### 3.1. Đặc tả một quyền ở mức có thể kiểm tra
-
-```text
-Quyền gốc cho dòng L-1:
-  tổ chức/cửa hàng: T-01
-  đơn và dòng: O-503 / L-1
-  phiên bản nội dung nguồn: 7
-  sản phẩm: DEVICE-A
-  người thụ hưởng và nơi nhận: theo snapshot được xác nhận
-  số lượng được cấp: 4
-  căn cứ: quyết định chấp nhận thanh toán và phê duyệt tương ứng
-  điều kiện sử dụng: không bị chặn, còn lượng chưa dùng,
-                     đúng người thực hiện và đúng nội dung
-```
-
-Quyền phải bao gồm ngữ cảnh, không chỉ là `canShip = true`. Với sản phẩm số, cần thay nơi nhận bằng tài khoản, tổ chức, phạm vi dịch vụ hoặc thời hạn sử dụng theo chính sách thực tế.
-
-## 4. Cấp quyền từ bằng chứng đáng tin
-
-### 4.1. Tạo đơn chưa phải là cấp quyền nhận hàng
-
-Một endpoint tạo đơn thường tiếp nhận ý định mua. Trong luồng trả trước, nó không được tạo ngay quyền xuất hàng chỉ vì client gửi `paid: true` hoặc `status: READY_TO_SHIP`.
-
-Những dữ liệu sau không đủ làm bằng chứng thanh toán:
-
-- Tham số `success=true` trên URL quay về từ trang thanh toán.
-- Ảnh chụp màn hình hoặc mã giao dịch do khách tự nhập chưa được xác minh.
-- Tên sự kiện có chữ “completed” nhưng chưa xét ý nghĩa thanh toán của phương thức đang dùng.
-- Một callback chưa xác minh nguồn, chưa đối chiếu tài khoản nhà cung cấp và môi trường.
-
-OWASP khuyến nghị xác minh thanh toán phía máy chủ, kiểm tra nguồn callback và đối chiếu số tiền, loại tiền, mã đơn trước khi thực hiện đơn hàng. Không lấy tham số từ trang quay về làm căn cứ cấp hàng. [Nguồn: OWASP Third Party Payment Gateway Integration](https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Payment_Gateway_Integration_Cheat_Sheet.html).
-
-### 4.2. Bằng chứng phải gắn với đúng nội dung
-
-Đối với ví dụ trả trước, cần kiểm tra tối thiểu:
+### 3.1. Specifying a Right at a Verifiable Level
 
 ```text
-đúng nhà cung cấp, tài khoản nhận tiền và môi trường
-AND đúng ý định thanh toán đã liên kết với đơn
-AND trạng thái đã đủ điều kiện theo chính sách
-AND đúng số tiền và loại tiền dự kiến
-AND đúng phiên bản nội dung được chấp nhận
-AND các phê duyệt hoặc điều kiện chặn bắt buộc đã được giải quyết
+Original right for line L-1:
+  organization/store: T-01
+  order and line: O-503 / L-1
+  source content revision: 7
+  product: DEVICE-A
+  beneficiary and destination: per confirmed snapshot
+  granted quantity: 4
+  basis: payment acceptance decision and corresponding approvals
+  usage conditions: not blocked, remaining unused quantity,
+                    authorized executor, and matching contents
 ```
 
-Thành công ở bước ủy quyền thanh toán không tự có cùng ý nghĩa với việc đã thu tiền. Cần định nghĩa chính xác trạng thái nào tạo căn cứ cấp quyền cho từng phương thức; không áp dụng một chuỗi trạng thái chung cho mọi nhà cung cấp.
+An entitlement must carry context, not merely `canShip = true`. For digital products, replace destination with account, organization, service scope, or usage duration per actual policy.
 
-Nếu số lượng, sản phẩm, giá hoặc người thụ hưởng thay đổi, hệ thống phải xử lý như thay đổi có ý nghĩa nghiệp vụ. Không gắn bằng chứng thanh toán cũ cho nội dung mới chỉ vì mã đơn vẫn giống nhau.
+## 4. Granting Entitlements from Trusted Evidence
 
-### 4.3. Giao diện quay về và webhook có vai trò khác nhau
+### 4.1. Creating an Order Is Not Granting Delivery Rights
 
-Trang quay về có thể yêu cầu máy chủ kiểm tra hoặc tra cứu kết quả, nhưng không tự quyết định quyền. Đồng thời, không nên phụ thuộc việc khách quay lại trang để hoàn tất xử lý: khách có thể thanh toán xong rồi mất kết nối.
+An order creation endpoint typically accepts purchase intent. In a prepaid flow, it must not immediately create shipping rights just because the client sends `paid: true` or `status: READY_TO_SHIP`.
 
-Tài liệu fulfillment của Stripe mô tả việc dùng xử lý phía máy chủ và chuẩn bị cho cùng một phiên Checkout kích hoạt nhiều lần, kể cả đồng thời. Đây là ví dụ của một tích hợp cụ thể; các điều kiện sự kiện và trạng thái cần được áp dụng theo tài liệu của nhà cung cấp đang dùng. [Nguồn: Stripe Fulfill orders](https://docs.stripe.com/checkout/fulfillment?ui=full-page).
+The following data are insufficient as payment evidence:
 
-### 4.4. Một sự kiện không đồng nghĩa một quyền mới
+- A `success=true` parameter on the return URL from a payment page.
+- A screenshot or user-entered transaction ID that has not been verified.
+- An event name containing “completed” without checking the payment semantics of the method used.
+- A callback whose origin has not been verified or matched against the provider account and environment.
 
-Một thanh toán có thể tạo nhiều loại sự kiện. Hai thanh toán nhầm cùng trỏ vào một đơn cũng không mặc nhiên cho phép nhân đôi hàng của đơn đó.
+OWASP recommends server-side payment verification, verifying callback sources, and matching amount, currency, and order ID before fulfilling orders. Do not rely on return-page parameters as the basis for delivering goods. [Source: OWASP Third Party Payment Gateway Integration](https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Payment_Gateway_Integration_Cheat_Sheet.html).
 
-Cần có khóa cấp quyền theo nghiệp vụ. Chẳng hạn, trong mô hình mỗi dòng có một quyền mua gốc:
+### 4.2. Evidence Must Bind to the Exact Contents
+
+For the prepaid example, check at minimum:
+
+```text
+correct provider, receiving account, and environment
+AND correct payment intent linked to the order
+AND status eligible under policy
+AND expected amount and currency
+AND matching accepted content revision
+AND mandatory approvals or blocking conditions resolved
+```
+
+Success at payment authorization does not automatically carry the same meaning as payment capture. You must define precisely which status establishes the grant basis for each payment method; do not apply one generic status sequence across all providers.
+
+If quantity, product, price, or beneficiary changes, the system must treat it as a business-significant change. Do not attach old payment evidence to new contents merely because the order ID stays the same.
+
+### 4.3. Return UI and Webhooks Serve Different Roles
+
+The return page can prompt the server to check or query the outcome, but must not decide entitlement itself. At the same time, completion must not depend on the customer returning to the page: the customer might pay and then lose connectivity.
+
+Stripe's fulfillment documentation describes using server-side handling and preparing for the same Checkout session to trigger multiple times, even concurrently. This is one integration example; event and status conditions must be applied according to the documentation of the provider in use. [Source: Stripe Fulfill orders](https://docs.stripe.com/checkout/fulfillment?ui=full-page).
+
+### 4.4. One Event Does Not Equal One New Entitlement
+
+One payment can generate multiple event types. Two payments mistakenly pointing to the same order also must not implicitly double the items of that order.
+
+A business-level grant key is required. For example, in a model where each line has one original purchase right:
 
 ```text
 UNIQUE (tenant_id, order_line_id, grant_kind, grant_sequence)
 
-Quyền mua gốc:
+Original purchase right:
   grant_kind = ORIGINAL_PURCHASE
   grant_sequence = 0
 ```
 
-`order_line_id` ở đây phải xác định duy nhất một dòng trong tenant. Nếu hệ thống chỉ đảm bảo mã dòng duy nhất trong từng đơn, khóa phải chứa thêm `order_id`.
+Here `order_line_id` must uniquely identify a line within the tenant. If the system only guarantees line ID uniqueness per order, the key must also include `order_id`.
 
-Phiên bản nội dung và bằng chứng thanh toán được lưu trong quyền, nhưng không thêm một cách tùy tiện vào khóa duy nhất để tạo lại quyền gốc mỗi khi phiên bản thay đổi. Dòng đã cấp quyền cần được điều chỉnh bằng nghiệp vụ rõ ràng, không được reset như dòng mới.
+The content revision and payment evidence are stored in the right, but must not be arbitrarily added to the unique key so as to recreate the original right whenever the revision changes. An already-granted line must be adjusted through explicit business operations, not reset like a new line.
 
-Một quyền cấp bù hợp lệ, nếu được hỗ trợ, phải có loại và quyết định nguồn riêng để không bị lẫn với việc phát lại quyền mua gốc.
+A valid replacement grant, if supported, must carry its own distinct kind and source decision so it cannot be confused with replaying the original purchase right.
 
-## 5. Những bất biến cần bảo vệ ở mức dòng hàng
+## 5. Invariants to Protect at the Order-Line Level
 
-### 5.1. Ngân sách quyền có thể được phân chia
+### 5.1. An Entitlement Budget Can Be Partitioned
 
-Với quyền vật lý `L-1`, đặt:
+For physical entitlement `L-1`, let:
 
-- `granted`: tổng quyền đã cấp, bằng 4 trong ví dụ.
-- `available`: phần chưa phân bổ, còn có thể nhận xử lý.
-- `claimed`: phần đã dành cho một ý định fulfillment chưa kết thúc rõ ràng.
-- `consumed`: phần đã dùng tại điểm cam kết fulfillment mà hệ thống định nghĩa.
-- `revoked`: phần đã thu hồi, không được dùng tiếp.
+- `granted`: total granted entitlement, equal to 4 in the example.
+- `available`: unallocated portion, still eligible to be claimed for processing.
+- `claimed`: portion assigned to a fulfillment intent not yet clearly terminated.
+- `consumed`: portion used at the system-defined fulfillment commit point.
+- `revoked`: portion revoked, no longer usable.
 
-Bất biến của mô hình đơn giản:
+Invariants of the simple model:
 
 ```text
 granted = available + claimed + consumed + revoked
@@ -170,111 +170,111 @@ consumed >= 0
 revoked >= 0
 ```
 
-`claimed` là phân bổ quyền fulfillment, không phải tên khác của tồn kho đang giữ. Nó trả lời “phần quyền nào đã được giao cho ý định xử lý này”, dù hệ thống kho có mô hình giữ hàng riêng.
+`claimed` is an allocation of fulfillment entitlement, not another name for reserved inventory. It answers “which portion of the entitlement has been assigned to this execution intent”, even if the warehouse system maintains its own stock reservation model.
 
-### 5.2. “Đã dùng quyền” cần một điểm cam kết cụ thể
+### 5.2. “Entitlement Consumed” Needs a Concrete Commit Point
 
-Với hàng vật lý, việc tạo nhãn vận chuyển chưa chắc có nghĩa hàng đã được bàn giao. Với sản phẩm số, tạo bản ghi tác vụ chưa chắc có nghĩa tài khoản đã được cấp quyền.
+For physical goods, generating a shipping label does not necessarily mean the goods were handed over. For digital products, creating a task record does not necessarily mean the account received access.
 
-Hệ thống cần chỉ rõ điểm nào chuyển quyền từ `claimed` sang `consumed`, ví dụ một xác nhận bàn giao đáng tin hoặc việc cấp giấy phép đã commit. Dữ liệu vận chuyển tiếp tục theo dõi được tiến trình sau đó; `consumed` không nhất thiết có nghĩa khách đã nhận hàng tận tay.
+The system must specify which point transitions entitlement from `claimed` to `consumed`, such as a trusted handover confirmation or committed license issuance. Shipping tracking data continues to follow progress afterward; `consumed` does not necessarily mean the customer has physically received the package in hand.
 
-Một tác vụ chưa biết kết quả vẫn giữ phần quyền trong `claimed`. Nếu giải phóng quá sớm, một worker khác có thể dùng lại phần quyền mà tác vụ trước đã thực hiện bên ngoài.
+A task with an unknown outcome still keeps its portion in `claimed`. Releasing it too early lets another worker reuse entitlement that the prior task already executed externally.
 
-### 5.3. Minh họa phân bổ và thu hồi
+### 5.3. Illustration of Allocation and Revocation
 
-| Thời điểm | Available | Claimed | Consumed | Revoked | Tổng |
+| Point in Time | Available | Claimed | Consumed | Revoked | Total |
 | --- | --- | --- | --- | --- | --- |
-| Cấp quyền ban đầu | 4 | 0 | 0 | 0 | 4 |
-| Ý định A nhận xử lý 2 | 2 | 2 | 0 | 0 | 4 |
-| A thực hiện thành công tại điểm cam kết | 2 | 0 | 2 | 0 | 4 |
-| Hủy 2 đơn vị chưa phân bổ | 0 | 0 | 2 | 2 | 4 |
+| Initial grant | 4 | 0 | 0 | 0 | 4 |
+| Intent A claims 2 for processing | 2 | 2 | 0 | 0 | 4 |
+| A succeeds at commit point | 2 | 0 | 2 | 0 | 4 |
+| Cancel 2 unallocated units | 0 | 0 | 2 | 2 | 4 |
 
-Sau dòng cuối, một sự kiện thanh toán cũ không được đặt `available` trở lại 4. Hai đơn vị đã thực hiện không biến mất khỏi lịch sử chỉ vì có yêu cầu hoàn tiền.
+After the last row, a stale payment event must not reset `available` back to 4. The two consumed units do not vanish from history merely because a refund request arrives.
 
-## 6. Quyền theo đối tượng và nội dung đã chốt
+## 6. Object-Level Authorization and Finalized Contents
 
-### 6.1. Quyền xem đơn không phải quyền fulfillment
+### 6.1. Viewing an Order Is Not Fulfillment Authority
 
-Một mô hình kiểm soát có thể phân biệt:
+A control model can distinguish:
 
-| Chủ thể | Hành động được xem xét | Điều kiện theo đối tượng |
+| Subject | Considered Action | Object-Level Condition |
 | --- | --- | --- |
-| Khách hàng | Xem đơn và tiến trình | Là chủ thể được phép xem trong đúng tenant |
-| Khách hàng | Đề nghị thay địa chỉ | Còn trong giai đoạn cho phép; xác nhận lại dữ liệu ảnh hưởng |
-| Nhân viên kho | Nhận một phần quyền để xử lý | Được phân công đúng cửa hàng, kho và loại hàng |
-| Dịch vụ fulfillment | Thực hiện một ý định đã phân bổ | Ý định còn hợp lệ, đúng snapshot và chưa bị xử lý kết thúc |
-| Dịch vụ cấp giấy phép | Ghi nhận quyền sử dụng | Đúng người thụ hưởng, sản phẩm, phạm vi và lượng được cấp |
-| Nhân viên hỗ trợ | Yêu cầu hủy hoặc cấp bù | Có quyền riêng và đi qua quy trình nghiệp vụ tương ứng |
+| Customer | View order and progress | Authorized viewer within the exact tenant |
+| Customer | Request address change | Still within permitted window; re-validate affected data |
+| Warehouse staff | Claim a portion of entitlement to process | Assigned to the right store, warehouse, and item type |
+| Fulfillment service | Execute an allocated intent | Intent still valid, matches snapshot, not terminally processed |
+| License service | Record usage entitlement | Matches beneficiary, product, scope, and granted quantity |
+| Support staff | Request cancellation or replacement | Holds dedicated permission and follows corresponding workflow |
 
-API phải tự tải đơn, dòng hàng, quyền và ý định trong phạm vi được phép. Không tin `ownerId`, `tenantId`, `warehouseId` hay `isPaid` chỉ vì chúng xuất hiện trong body hoặc header.
+APIs must load orders, lines, rights, and intents within permitted scope themselves. Never trust `ownerId`, `tenantId`, `warehouseId`, or `isPaid` simply because they appear in the body or headers.
 
-Một mã đơn khó đoán không ngăn người có mã đó sửa quyền. Webhook được xác thực cũng không trở thành lời cho phép ghi bất kỳ đơn nào; cần liên kết thanh toán–đơn và tenant do máy chủ quản lý.
+An unguessable order ID does not stop someone holding that ID from altering entitlements. An authenticated webhook also does not become blanket permission to write to any order; server-managed payment-to-order and tenant bindings are required.
 
-### 6.2. Chống thay người nhận sau khi quyền đã được phân bổ
+### 6.2. Preventing Recipient Swapping After Entitlement Allocation
 
-Giả sử ý định A đã được tạo cho 2 thiết bị đến địa chỉ X. Nếu worker lúc chạy lại lấy địa chỉ hiện tại từ bảng đơn, một thay đổi sau đó có thể khiến quyền đã duyệt được dùng để giao đến Y.
+Suppose intent A was created for 2 devices going to address X. If the worker reads the current address from the order table at execution time, a later edit could cause an approved entitlement to ship to Y.
 
-Hai hướng thiết kế cần được cân nhắc rõ:
+Two design directions must be weighed carefully:
 
-- Khóa nội dung nhận hàng có ý nghĩa sau một điểm trong quy trình.
-- Cho phép thay đổi bằng một thao tác riêng: kiểm tra quyền, đánh giá ảnh hưởng đến phí và điều kiện, cập nhật phiên bản, hủy hoặc thay thế các kế hoạch chưa bắt đầu và phát lại kế hoạch hợp lệ.
+- Lock significant delivery details after a point in the workflow.
+- Permit changes via a dedicated operation: check authorization, evaluate fee and eligibility impacts, increment revision, cancel or replace unstarted plans, and re-issue valid plans.
 
-Ý định fulfillment nên tham chiếu snapshot bất biến hoặc phiên bản dữ liệu nhận đã được chấp nhận. Một outbox cũ không được tự ghép với địa chỉ mới mà thiếu bước kiểm tra.
+Fulfillment intents should reference an immutable snapshot or accepted revision of recipient data. An old outbox message must not silently pair with a new address while bypassing validation.
 
-Đối với giấy phép, cùng vấn đề xuất hiện khi đổi `beneficiaryAccountId`, tổ chức nhận hoặc gói dịch vụ. Việc dùng đúng giá tiền nhưng cấp cho sai tài khoản vẫn là thất thoát quyền.
+For licenses, the same issue occurs when changing `beneficiaryAccountId`, receiving organization, or service tier. Charging the right price while issuing to the wrong account is still entitlement leakage.
 
-### 6.3. Không gán request trực tiếp vào entity
+### 6.3. Do Not Bind Requests Directly to Entities
 
-Một lệnh yêu cầu xử lý có thể nhận mã phần kế hoạch và phiên bản mà người thao tác đã xem. Các trường như lượng quyền đã cấp, số lượng đã thực hiện, bằng chứng thanh toán, người thụ hưởng chính thức và trạng thái hệ thống không được ghi trực tiếp từ JSON.
+A command requesting execution may take a plan-item ID and the revision the operator viewed. Fields such as granted quantity, fulfilled quantity, payment evidence, authoritative beneficiary, and system status must not be written directly from JSON.
 
-Nếu API hỗ trợ chỉ định số lượng, số lượng đó là một đề nghị phải được kiểm tra với quyền còn lại. Nếu API hỗ trợ thay người nhận, đó phải là nghiệp vụ được phân quyền riêng; không để một hàm cập nhật đơn chung âm thầm làm cả hai việc.
+If the API accepts a quantity, that quantity is a proposal to validate against remaining entitlement. If the API supports changing recipients, that must be a separately authorized operation; do not let a generic order-update handler silently do both.
 
-## 7. Tách trạng thái đơn, thanh toán và từng lần fulfillment
+## 7. Separating Order, Payment, and Individual Fulfillment States
 
-### 7.1. Một trường `status` thường không đủ diễn đạt
+### 7.1. A Single `status` Field Is Usually Insufficient
 
-Trong `O-503`, giấy phép có thể đã cấp nhưng hàng vật lý chưa giao đủ. Đơn cũng có thể có một khoản hoàn một phần trong khi một kiện đã được bàn giao.
+In `O-503`, the license may already be issued while physical goods are not fully shipped. An order might also have a partial refund while one package has already been handed over.
 
-Cần phân biệt ít nhất:
+Distinguish at least:
 
-- Tiến trình thương mại của đơn: còn mở, có chặn, đang hủy hoặc đã kết thúc theo chính sách.
-- Tiến trình thanh toán: chưa đạt điều kiện, đã xác minh, đang hoàn hoặc các trạng thái tích hợp cần thiết.
-- Ngân sách quyền của từng dòng.
-- Trạng thái từng ý định fulfillment và bằng chứng thực hiện bên ngoài.
+- Order commercial progress: open, blocked, canceling, or closed per policy.
+- Payment progress: ineligible, verified, refunding, or required integration states.
+- Per-line entitlement budget.
+- State of each fulfillment intent and external execution evidence.
 
-Trạng thái tổng hợp như `PARTIALLY_FULFILLED` nên được tính hoặc cập nhật nhất quán từ các thành phần liên quan. Một sự kiện của kiện A không được đánh dấu toàn bộ đơn đã giao nếu kiện B hoặc giấy phép vẫn chưa được thực hiện.
+Aggregate statuses like `PARTIALLY_FULFILLED` should be computed or updated consistently from underlying components. An event for package A must not mark the entire order shipped if package B or the license remains unfulfilled.
 
-### 7.2. Máy trạng thái của một ý định fulfillment
+### 7.2. State Machine of a Fulfillment Intent
 
 ```mermaid
 stateDiagram-v2
     [*] --> PREPARED
-    PREPARED --> DISPATCHING: Nhận xử lý nguyên tử
-    PREPARED --> CANCELLED: Hủy khi chưa phát tác dụng ngoài
-    DISPATCHING --> CONFIRMED: Có bằng chứng đạt điểm cam kết
-    DISPATCHING --> UNKNOWN: Chưa xác định được kết quả
-    DISPATCHING --> CANCELLED: Xác minh thất bại cuối cùng an toàn
-    UNKNOWN --> CONFIRMED: Đối soát xác nhận thành công
-    UNKNOWN --> CANCELLED: Xác minh không còn khả năng thực hiện muộn
+    PREPARED --> DISPATCHING: Atomic processing claim
+    PREPARED --> CANCELLED: Cancel before external side effects
+    DISPATCHING --> CONFIRMED: Evidence reaches commit point
+    DISPATCHING --> UNKNOWN: Outcome undetermined
+    DISPATCHING --> CANCELLED: Safe final failure verified
+    UNKNOWN --> CONFIRMED: Reconciliation confirms success
+    UNKNOWN --> CANCELLED: Verified no late execution possible
     CONFIRMED --> [*]
     CANCELLED --> [*]
 ```
 
-Khi tạo `PREPARED`, phần quyền tương ứng đi từ `available` sang `claimed`. Khi `CONFIRMED`, phần đó đi từ `claimed` sang `consumed`. Khi hủy an toàn, phần đang phân bổ được trả về `available` hoặc chuyển sang `revoked`, tùy quyền gốc còn hợp lệ hay đã bị thu hồi.
+When creating `PREPARED`, the corresponding entitlement moves from `available` to `claimed`. Upon `CONFIRMED`, that portion moves from `claimed` to `consumed`. Upon safe cancellation, the allocated portion returns to `available` or transitions to `revoked`, depending on whether the original right remains valid or was revoked.
 
-Các thay đổi ngân sách và chuyển trạng thái phải nhất quán. Mỗi lần hủy hoặc xác nhận chỉ được cập nhật bộ đếm một lần, gắn với đúng ý định và đúng claim.
+Budget changes and state transitions must stay consistent. Each cancellation or confirmation may update counters only once, bound to the exact intent and claim.
 
-### 7.3. Cạnh tranh giữa hủy và bắt đầu thực hiện
+### 7.3. Contention Between Cancellation and Execution Start
 
-Worker chỉ chuyển `PREPARED` sang `DISPATCHING` bằng một thao tác có điều kiện. Luồng hủy cũng chỉ thắng khi ý định còn ở giai đoạn có thể hủy an toàn.
+Workers transition `PREPARED` to `DISPATCHING` only via a conditional operation. Cancellation flows also win only while the intent remains in a safely cancelable phase.
 
-Nếu luồng hủy thắng, sự kiện outbox đã tồn tại không đủ để worker tiếp tục gọi kho: worker phải kiểm tra hoặc giành trạng thái thực thi đúng cách. Nếu worker đã bắt đầu, yêu cầu hủy không được tự giải phóng quyền chỉ vì chưa thấy xác nhận thành công.
+If cancellation wins, an existing outbox event is not enough for a worker to still call the warehouse: the worker must check or claim execution status properly. If the worker has already started, a cancellation request must not unilaterally release entitlement merely because confirmation has not arrived yet.
 
-Khi có hệ thống ngoài, trạng thái nội bộ phải đi cùng giao thức bên nhận để ngăn xử lý trùng hoặc xử lý muộn sau khi đã xác nhận hủy.
+When external systems are involved, internal states must pair with receiver protocols to prevent duplicate processing or late execution after cancellation confirmation.
 
-## 8. Ví dụ Java: biểu diễn ngân sách quyền bằng giá trị bất biến
+## 8. Java Example: Representing Entitlement Budgets as Immutable Values
 
-Đoạn mã dưới đây chỉ kiểm soát số lượng. Nó không thay cho xác thực, quyền đối tượng, kiểm tra điều kiện thanh toán hoặc đồng bộ cơ sở dữ liệu. Không bind trực tiếp JSON của client vào kiểu dữ liệu miền này.
+The snippet below controls quantities only. It does not replace authentication, object authorization, payment condition checks, or database synchronization. Never bind client JSON directly into this domain type.
 
 ```java
 public record FulfillmentBalance(
@@ -327,43 +327,43 @@ public record FulfillmentBalance(
 }
 ```
 
-Ví dụ `new FulfillmentBalance(4, 4, 0, 0, 0).claim(2)` tạo trạng thái có 2 quyền rảnh và 2 quyền đang phân bổ. Gọi `claim(3)` trên kết quả đó bị từ chối. Giá trị cũ không bị sửa dở nếu một kiểm tra thất bại.
+For example, `new FulfillmentBalance(4, 4, 0, 0, 0).claim(2)` produces a state with 2 available and 2 claimed. Calling `claim(3)` on that result is rejected. The old value is never partially mutated if a check fails.
 
-`Math.addExact` phát hiện tràn số; lớp ứng dụng cần ánh xạ lỗi phù hợp và không lưu thay đổi một phần. Số lượng cũng cần giới hạn chính sách trước đó, thay vì chỉ dựa vào miền của `long`.
+`Math.addExact` detects numeric overflow; the application layer must map errors appropriately and avoid saving partial changes. Quantities also need prior policy limits rather than relying solely on `long` bounds.
 
-Không cung cấp hàm xác nhận chỉ nhận một số lượng bất kỳ rồi giảm `claimed` mà không định danh ý định. Khi hoàn tất, phải tải đúng claim, kiểm tra trạng thái và số lượng của nó để không dùng nhầm phần đã dành cho tác vụ khác.
+Do not expose a confirmation method taking an arbitrary quantity and decrementing `claimed` without identifying the intent. Upon completion, load the exact claim and verify its status and quantity so you do not accidentally consume entitlement reserved for another task.
 
-### 8.1. Bản sao trong bộ nhớ không bảo vệ cạnh tranh
+### 8.1. In-Memory Copies Do Not Protect Against Concurrency
 
-Hai worker có thể cùng đọc `available = 4`, mỗi worker gọi `claim(3)` thành công trên bản sao riêng. Nếu ghi không điều kiện, hệ thống có thể tạo hai tác vụ cùng mang quyền nhận 3 dù chỉ mua 4.
+Two workers can both read `available = 4`, and each call `claim(3)` successfully on its own copy. With unconditional writes, the system could create two tasks each carrying the right to 3 items even though only 4 were purchased.
 
-Ngân sách chỉ được bảo vệ khi quyết định phân bổ và việc ghi được thực thi nguyên tử với điều kiện còn quyền. Ràng buộc số học trên một bản ghi giúp phát hiện dữ liệu sai nhưng không tự ràng buộc tổng của tất cả claim nếu các đường ghi không phối hợp.
+Budgets are protected only when the allocation decision and write are enforced atomically against remaining entitlement. Arithmetic checks on one record help spot corrupt data, but do not automatically constrain the sum of all claims if write paths do not coordinate.
 
-## 9. Transaction cho việc phân bổ quyền
+## 9. Transactions for Entitlement Allocation
 
-### 9.1. Luồng điều phối
+### 9.1. Orchestration Flow
 
-Với một ý định chứa một dòng, có thể thiết kế:
+For a single-line intent, a design can be:
 
 ```text
 BEGIN TRANSACTION
-  1. Tải và khóa đơn trong đúng tenant.
-  2. Kiểm tra quyền người thao tác, phiên bản nội dung,
-     snapshot người nhận và các điều kiện chặn.
-  3. Xử lý idempotency hoặc nhận diện lại phần kế hoạch đã có ý định.
-  4. Phân bổ lượng quyền còn rảnh bằng cập nhật có điều kiện.
-  5. Tạo ý định PREPARED cùng claim chỉ rõ quyền và số lượng.
-  6. Lưu outbox chứa định danh ý định.
+  1. Load and lock the order within the right tenant.
+  2. Verify operator permissions, content revision,
+     recipient snapshot, and blocking conditions.
+  3. Handle idempotency or re-identify a plan item that already has an intent.
+  4. Allocate remaining available entitlement via conditional update.
+  5. Create PREPARED intent and claim specifying exact right and quantity.
+  6. Save outbox record containing the intent identifier.
 COMMIT
 ```
 
-Các luồng hủy, thu hồi, thay đổi điều kiện chặn và phân bổ phải tôn trọng cùng giao ước khóa hoặc phiên bản. Khóa bản ghi đơn không tự ngăn một câu SQL khác sửa dòng quyền nếu câu đó không tham gia giao ước.
+Cancellation, revocation, block-condition changes, and allocation flows must honor the same locking or versioning protocol. Locking the order row does not automatically stop another SQL statement from editing the right row if that statement ignores the protocol.
 
-Nếu dữ liệu quyền thực thi hoặc chính sách nằm ngoài cơ sở dữ liệu này, cần quy định tính mới và hiệu lực thu hồi của chúng. Chỉ bắt đầu transaction không tự làm các nguồn bên ngoài trở thành một ảnh chụp nhất quán.
+If authorization or policy data lives outside this database, define freshness and revocation validity rules. Starting a transaction alone does not turn external sources into a consistent snapshot.
 
-### 9.2. Cập nhật ngân sách có điều kiện
+### 9.2. Conditional Budget Update
 
-Mảnh SQL sau giả định bước tải/khóa đơn và các kiểm tra quyền, nội dung, người nhận đã đạt trong transaction. Các tham số tin cậy được lấy từ ngữ cảnh và bản ghi phía máy chủ; không truyền thẳng từ yêu cầu của client.
+The SQL snippet below assumes loading/locking the order and checking authorization, contents, and recipient already passed within the transaction. Trusted parameters come from server-side context and records; never pass them straight from client requests.
 
 ```sql
 UPDATE fulfillment_right
@@ -380,18 +380,18 @@ WHERE tenant_id = :trusted_tenant_id
   AND available_quantity >= :quantity;
 ```
 
-`quantity` phải là số nguyên dương trong giới hạn nghiệp vụ. Nếu `affectedRows != 1`, không tạo claim thành công. Một kết quả bằng 0 có thể do thiếu quyền còn lại, sai phiên bản, quyền không còn hiệu lực hoặc không có bản ghi phù hợp; không được tiếp tục bằng một câu `UPDATE` bỏ điều kiện.
+`quantity` must be a positive integer within business limits. If `affectedRows != 1`, do not create a successful claim. A zero result may mean insufficient remaining entitlement, version mismatch, inactive right, or no matching record; never follow up with an unconditional `UPDATE`.
 
-Sau cập nhật thành công, việc chèn ý định, claim và outbox vẫn phải nằm trong cùng transaction. Nếu bất kỳ bước nào thất bại, rollback cả lượng quyền vừa phân bổ.
+After a successful update, inserting the intent, claim, and outbox must remain in the same transaction. If any step fails, roll back the allocated entitlement quantity too.
 
-Với ý định nhiều dòng, chuẩn hóa và cộng gộp các dòng trùng, kiểm tra tràn số, xử lý theo thứ tự ổn định và chỉ commit khi toàn bộ phần bắt buộc đều đạt. Không để một client lặp cùng `right_id` nhiều lần rồi vượt kiểm tra chỉ xét từng phần riêng.
+For multi-line intents, normalize and merge duplicate lines, check for overflow, process in a deterministic order, and commit only when all mandatory parts succeed. Never let a client repeat the same `right_id` multiple times to bypass per-item checks.
 
-### 9.3. Ràng buộc dữ liệu hỗ trợ
+### 9.3. Supporting Data Constraints
 
-Một số ràng buộc phù hợp với mô hình:
+Constraints suitable for the model:
 
 ```sql
--- Các cột số lượng đều phải NOT NULL.
+-- All quantity columns must be NOT NULL.
 ALTER TABLE fulfillment_right
 ADD CONSTRAINT ck_right_quantities CHECK (
     granted_quantity > 0
@@ -403,274 +403,274 @@ ADD CONSTRAINT ck_right_quantities CHECK (
                          + consumed_quantity + revoked_quantity
 );
 
--- Các cột trong khóa đều phải NOT NULL.
+-- All key columns must be NOT NULL.
 ALTER TABLE fulfillment_claim
 ADD CONSTRAINT uq_intent_right
 UNIQUE (tenant_id, fulfillment_intent_id, right_id);
 ```
 
-Quan hệ giữa đơn, quyền và claim cần được ràng buộc đúng tenant; có thể dùng khóa ngoại tổng hợp phù hợp với schema. `UNIQUE (tenant_id, fulfillment_intent_id, right_id)` không tự chứng minh quyền đó thuộc đúng đơn, đúng người thụ hưởng hoặc tổng các claim khớp bộ đếm.
+Relationships between orders, rights, and claims must be constrained within the exact tenant; composite foreign keys matching the schema can be used. `UNIQUE (tenant_id, fulfillment_intent_id, right_id)` alone does not prove the right belongs to the right order, the right beneficiary, or that total claims match counters.
 
-Không dùng `UNIQUE(order_id)` để ngăn mọi lần fulfillment nếu nghiệp vụ cho phép nhiều kiện hoặc nhiều sản phẩm số trong cùng đơn. Tính duy nhất phải đặt đúng đơn vị quyền gốc, ý định, claim hoặc tác dụng ngoài cần bảo vệ.
+Do not use `UNIQUE(order_id)` to block all additional fulfillment if business logic permits multiple shipments or multiple digital items in one order. Uniqueness must be placed on the exact original right, intent, claim, or external effect being protected.
 
-## 10. Ba lớp chống trùng cần được phân biệt
+## 10. Three Layers of Deduplication to Distinguish
 
-| Lớp | Định danh điển hình | Điều nó ngăn |
+| Layer | Typical Identifier | What It Prevents |
 | --- | --- | --- |
-| Nhận sự kiện | Nhà cung cấp, tài khoản/môi trường, mã sự kiện | Xử lý lại cùng một lần thông báo đã nhận |
-| Ý định và nghiệp vụ | Quyền gốc, phần kế hoạch fulfillment, claim và ngân sách lượng | Cấp lại quyền hoặc phân bổ vượt quyền dù yêu cầu có mã mới |
-| Tác dụng bên ngoài | Định danh ổn định của ý định tại kho hoặc hệ thống cấp quyền | Gửi lại tạo thêm kiện hoặc thêm lợi ích ở bên nhận |
+| Event ingestion | Provider, account/environment, event ID | Re-processing the exact same received notification |
+| Intent and business | Original right, fulfillment plan item, claim, and quantity budget | Re-issuing rights or over-allocating despite new request IDs |
+| External effect | Stable intent identifier at warehouse or licensing system | Resends creating extra shipments or extra benefits at receiver |
 
-### 10.1. Event deduplication không đủ để bảo vệ giao hàng
+### 10.1. Event Deduplication Is Insufficient to Protect Delivery
 
-Hai sự kiện khác mã có thể cùng dẫn đến quyết định “đơn đã thanh toán”. Chỉ lưu `event_id` đã xử lý không ngăn cả hai đường cấp thêm quyền nếu thiếu khóa cấp quyền gốc và điều kiện nghiệp vụ.
+Two events with different IDs can both lead to the conclusion “order paid”. Storing only processed `event_id` values does not stop both paths from granting extra rights without an original-grant key and business guards.
 
-Stripe nêu rằng webhook có thể bị gửi lặp và không bảo đảm thứ tự đến. Vì vậy, mã tiếp nhận cần nhận diện sự kiện và logic phía sau phải giải quyết trạng thái nghiệp vụ hiện hành. Không dùng thứ tự nhận hoặc timestamp đơn thuần làm căn cứ cấp lại quyền. [Nguồn: Stripe Webhooks](https://docs.stripe.com/webhooks#event-delivery-behaviors).
+Stripe notes that webhooks can be delivered repeatedly and do not guarantee arrival order. Therefore, ingestion code must identify events and downstream logic must resolve current business state. Never use arrival order or simple timestamps alone as the basis to re-grant rights. [Source: Stripe Webhooks](https://docs.stripe.com/webhooks#event-delivery-behaviors).
 
-### 10.2. API idempotency và khóa phần kế hoạch
+### 10.2. API Idempotency and Plan-Item Keys
 
-Một khóa API có thể được lưu theo `(tenant, actor, operation, key)`, gắn với dấu vân tay chứa phần kế hoạch, quyền, số lượng và phiên bản người nhận. Cùng khóa nhưng đổi nội dung phải bị từ chối; đọc lại kết quả vẫn cần kiểm tra quyền.
+An API key can be stored by `(tenant, actor, operation, key)`, bound to a fingerprint containing plan item, right, quantity, and recipient revision. Same key with modified payload must be rejected; reading back stored results still requires authorization checks.
 
-Để cùng một phần kế hoạch không bị tạo hai ý định qua hai người thao tác hoặc hai khóa API khác nhau, cần thêm khóa nghiệp vụ ổn định. Chẳng hạn, mỗi bước của kế hoạch đã được máy chủ chấp nhận chỉ có một ý định tương ứng. Các phần chia kiện hợp lệ có định danh khác nhau và cùng tiêu ngân sách quyền.
+To prevent the same plan item from getting two intents via two operators or two API keys, an additional stable business key is needed. For example, each server-accepted plan step corresponds to at most one intent. Valid split-shipment parts carry distinct identifiers and draw from the same entitlement budget.
 
-Nếu chèn ý định gặp xung đột khóa duy nhất sau khi đã cập nhật số lượng, phải rollback hoặc xử lý nhất quán trong transaction. Không dùng `ON CONFLICT DO NOTHING` rồi commit phần quyền đã trừ mà không có claim tương ứng.
+If inserting an intent hits a unique-key conflict after quantities were updated, roll back or handle consistently inside the transaction. Never use `ON CONFLICT DO NOTHING` and commit the deducted entitlement without a corresponding claim.
 
-### 10.3. Khóa đã hết hạn không làm quyền được cấp lại
+### 10.3. Expired Keys Do Not Cause Entitlements to Be Re-Granted
 
-Thời gian lưu idempotency API phục vụ cửa sổ retry. Lịch sử quyền, claim, các quyết định thu hồi và tác dụng đã xác nhận có vòng đời riêng. Dọn khóa tạm không được làm hệ thống quên rằng quyền đã được dùng hoặc đơn đã bị hủy.
+API idempotency retention serves the retry window. Entitlement history, claims, revocation decisions, and confirmed effects have their own lifecycles. Cleaning up temporary keys must never make the system forget that a right was already consumed or an order canceled.
 
-## 11. Tác dụng bên ngoài và kết quả chưa rõ
+## 11. External Side Effects and Unknown Outcomes
 
-### 11.1. Transaction nội bộ không bao trùm kho hoặc nhà cung cấp
+### 11.1. Internal Transactions Do Not Cover Warehouses or Providers
 
-Một worker có thể gửi lệnh cho kho, kho đã xử lý, nhưng phản hồi bị mất trước khi ứng dụng lưu kết quả. Rollback cơ sở dữ liệu ứng dụng không lấy lại được kiện hàng đã bàn giao hoặc giấy phép đã cấp ở hệ thống khác.
+A worker may send a command to the warehouse, the warehouse processes it, and the response is lost before the app saves the result. Rolling back the application database cannot retrieve a handed-over parcel or a license issued on another system.
 
-Luồng triển khai cần có:
+The implementation flow needs:
 
-1. Ý định, claim và outbox được lưu bền vững trước khi gọi bên ngoài.
-2. Worker giành quyền xử lý bằng điều kiện trạng thái; trước điểm bắt đầu, vẫn kiểm tra điều kiện chặn theo chính sách.
-3. Cùng định danh ổn định cho các lần gửi lại cùng ý định.
-4. Bên nhận có cơ chế idempotency hoặc khả năng tra cứu phù hợp; phạm vi và thời hạn của cơ chế đó phải được hiểu rõ.
-5. Bằng chứng kết quả gắn đúng ý định, sản phẩm, số lượng và người nhận.
-6. Thao tác xác nhận cập nhật trạng thái và ngân sách đúng một lần.
+1. Intent, claim, and outbox durably persisted before calling externally.
+2. Worker claims execution rights via state condition; before starting, still check policy blocking conditions.
+3. Same stable identifier across retries of the same intent.
+4. Receiver has appropriate idempotency or lookup capability; its scope and retention must be understood.
+5. Outcome evidence matches exact intent, product, quantity, and recipient.
+6. Confirmation updates state and budget exactly once.
 
-Outbox giúp không mất ý định phát lệnh sau commit. Nó không tự ngăn bên nhận thực hiện hai lần. Worker có thể gửi lại khi dừng giữa chừng; giao thức tích hợp phải chịu được việc đó.
+An outbox prevents losing dispatch intent after commit. It does not stop the receiver from executing twice. A worker may retry after crashing mid-flight; the integration protocol must tolerate that.
 
-### 11.2. Timeout không giải phóng quyền đang phân bổ
+### 11.2. Timeouts Do Not Release Allocated Entitlements
 
-Khi chưa biết kết quả, ý định đi vào `UNKNOWN` hoặc trạng thái phục hồi tương đương. Phần quyền vẫn trong `claimed`, chờ tra cứu, đối soát hoặc quyết định xử lý có kiểm soát.
+When the outcome is unknown, the intent enters `UNKNOWN` or an equivalent recovery state. The entitlement stays in `claimed`, awaiting lookup, reconciliation, or controlled resolution.
 
-Không chuyển `UNKNOWN` thành `CANCELLED` chỉ vì một khoảng thời gian đã qua. Nếu cần hủy ở bên ngoài, phải xác minh yêu cầu không còn có thể thực hiện muộn trước khi tái sử dụng phần quyền đó.
+Never transition `UNKNOWN` to `CANCELLED` merely because some time has elapsed. If cancellation is needed externally, verify the request can no longer execute late before reusing that portion of the entitlement.
 
-Một lease xử lý hết hạn chỉ cho phép phối hợp lại worker theo giao thức được thiết kế; nó không chứng minh tác dụng bên ngoài chưa xảy ra. Nếu hai worker có thể gửi lệnh sau chuyển giao, cùng định danh bên nhận hoặc cơ chế ngăn worker cũ phải bảo vệ hiệu ứng trùng.
+An expired processing lease only permits reassigning a worker per the designed protocol; it does not prove external effects never happened. If two workers might send commands across a handoff, the same receiver-side identifier or fencing mechanism against the stale worker must prevent duplicate effects.
 
-Nếu bên ngoài không hỗ trợ nhận diện lại, chống trùng hay tra cứu đủ tin cậy, ứng dụng không thể tự suy ra bảo đảm chỉ một tác dụng chỉ từ transaction cục bộ. Phải thiết kế điểm dừng, đối soát hoặc xử lý thủ công có bằng chứng phù hợp với giới hạn đó.
+If the external party lacks reliable re-identification, deduplication, or lookup, the application cannot infer exactly-once guarantees solely from local transactions. You must design pause points, reconciliation, or manual handling with evidence appropriate to that limitation.
 
-### 11.3. Xác nhận phải khớp nội dung, không chỉ khớp mã đơn
+### 11.3. Confirmation Must Match Contents, Not Just Order ID
 
-Một phản hồi thành công cho `O-503` chưa đủ để xác nhận mọi claim. Cần liên kết với ý định cụ thể và đối chiếu dữ liệu liên quan, ví dụ:
+A success response for `O-503` is not enough to confirm every claim. Link it to the specific intent and verify relevant data, for example:
 
 ```text
-tenant / tài khoản tích hợp
+tenant / integration account
 fulfillment_intent_id
-tham chiếu bên ngoài
-loại tác dụng
-sản phẩm và số lượng
-snapshot người nhận hoặc tài khoản thụ hưởng
-trạng thái đạt điểm cam kết theo hợp đồng
+external reference
+effect type
+product and quantity
+recipient snapshot or beneficiary account
+status reaching commit point per contract
 ```
 
-Không dùng một mã vận đơn hoặc giấy phép đã gắn với ý định A để xác nhận thêm ý định B, trừ khi nghiệp vụ có mô hình gom nhiều phần vào cùng một tác dụng và có liên kết phân bổ rõ ràng.
+Do not reuse a tracking number or license key already linked to intent A to also confirm intent B, unless the business explicitly models consolidating multiple items into one effect with clear allocation links.
 
-## 12. Hủy, thu hồi, hoàn tiền và trả hàng là những việc khác nhau
+## 12. Cancellation, Revocation, Refunds, and Returns Are Distinct Operations
 
-| Thao tác | Tác động trực tiếp | Điều không được suy ra tự động |
+| Operation | Direct Effect | What Must Not Be Automatically Inferred |
 | --- | --- | --- |
-| Hủy phần quyền chưa phân bổ | Chuyển `available` sang `revoked` | Phần đã giao cũng biến mất |
-| Hủy ý định chưa thực hiện | Kết thúc claim theo trạng thái an toàn | Luôn có thể trả quyền về rảnh dù đơn đã bị thu hồi |
-| Hoàn tiền | Tạo hoặc xác nhận việc trả tiền theo chính sách | Đã lấy lại hàng hoặc giấy phép không còn sử dụng được |
-| Trả hàng | Ghi nhận hàng quay lại và kiểm tra điều kiện | Tự phát sinh quyền được giao lại từ đơn cũ |
-| Cấp bù/đổi hàng | Tạo quyền mới có căn cứ riêng | Có thể reset mọi bộ đếm của quyền gốc |
+| Cancel unallocated entitlement | Moves `available` to `revoked` | That shipped portions also vanished |
+| Cancel unexecuted intent | Terminates claim in a safe state | That entitlement can always return to free even if order was revoked |
+| Refund | Creates or confirms monetary return per policy | That goods were recovered or licenses are no longer usable |
+| Return | Records returned goods and inspects condition | Automatically generating rights to re-ship from the old order |
+| Replacement/exchange | Creates a new right with dedicated basis | That all counters on the original right can be reset |
 
-### 12.1. Cạnh tranh giữa giao và hủy
+### 12.1. Contention Between Shipping and Cancellation
 
-Giả sử dòng hàng còn `available = 2`. Một nhân viên tạo ý định giao 2, trong khi khách yêu cầu hủy 2.
+Suppose an order line still has `available = 2`. An operator creates an intent to ship 2, while the customer requests canceling 2.
 
-Hai thao tác phải cùng cạnh tranh trên ngân sách và điều kiện nghiệp vụ. Nếu hủy thắng, phần quyền chuyển sang `revoked`, phân bổ giao thất bại. Nếu phân bổ giao thắng, yêu cầu hủy không được tiếp tục giả định cả 2 vẫn còn rảnh; cần xử lý theo tiến trình của ý định đã được tạo.
+Both operations must contend on the budget and business conditions. If cancellation wins, the entitlement transitions to `revoked` and shipping allocation fails. If shipping allocation wins, the cancellation request must not assume both units remain free; it must act on the progress of the created intent.
 
-Từ góc nhìn triển khai, thao tác hủy có thể đặt điều kiện chặn fulfillment mới và điều chỉnh phần chưa phân bổ trong một transaction. Các claim đã bắt đầu được xử lý riêng, theo giao thức hủy/đối soát phù hợp.
+From an implementation standpoint, cancellation can set blocking conditions against new fulfillment and adjust unallocated portions in one transaction. Already-started claims are handled separately via the appropriate cancel/reconcile protocol.
 
-### 12.2. Đừng mở lại quyền chỉ vì một cờ tài chính thay đổi
+### 12.2. Do Not Re-Open Entitlements Just Because a Financial Flag Changed
 
-Hoàn tiền có thể liên quan toàn bộ đơn, một dòng, phí vận chuyển hoặc một khoản điều chỉnh khác. Không suy ra số lượng hàng được giao lại bằng cách chia tiền hoàn cho đơn giá hiện tại; giảm giá, thuế và phân bổ phí có thể làm phép tính đó không đúng nghĩa.
+A refund may cover the entire order, one line, shipping fees, or another adjustment. Do not derive re-deliverable item count by dividing refund money by current unit price; discounts, taxes, and fee allocations can invalidate that calculation.
 
-Trong mô hình đang xét, `consumed` là lịch sử đã dùng quyền. Sau khi nhận lại hàng, giữ lịch sử đó và ghi nhận quy trình trả hàng riêng. Nếu doanh nghiệp chấp nhận đổi hoặc cấp bù, tạo quyền mới có quyết định nguồn và giới hạn riêng; không làm quyền gốc như chưa từng được dùng.
+In the model under consideration, `consumed` is historical entitlement usage. After receiving returned goods, preserve that history and record a separate return workflow. If the business approves an exchange or replacement, create a new right with its own source decision and limits; do not make the original right appear never used.
 
-### 12.3. Sự kiện cũ không được hồi sinh đơn đã thu hồi
+### 12.3. Stale Events Must Not Resurrect Revoked Orders
 
-Một thông báo thanh toán đến muộn có thể phản ánh khoản tiền thực sự đã được xử lý. Cần xác minh và đối soát, không bỏ qua chỉ vì phiên checkout đã hết hạn.
+A late payment notification may reflect funds that were actually processed. It must be verified and reconciled, not ignored just because the checkout session expired.
 
-Tuy nhiên, nó cũng không được tự mở lại phần quyền đã bị thu hồi hoặc bỏ qua quyết định hủy hiện hành. Hệ thống phải chọn một đường nghiệp vụ rõ ràng như hoàn tiền, yêu cầu xem xét hoặc tiếp tục sau một quyết định mới hợp lệ.
+However, it must also not automatically re-open revoked entitlements or override an active cancellation decision. The system must take an explicit business path such as refunding, flagging for review, or continuing only after a valid new decision.
 
-Việc bảo toàn bằng chứng tài chính và việc cho phép giao hàng là hai quyết định có liên quan nhưng không đồng nhất.
+Preserving financial evidence and permitting delivery are related but distinct decisions.
 
-## 13. Những điểm riêng của sản phẩm số
+## 13. Specifics of Digital Products
 
-### 13.1. Cấp quyền một lần không đồng nghĩa chỉ được dùng một lần
+### 13.1. One-Time Grant Does Not Mean One-Time Use
 
-Với `L-2`, một giấy phép có thể cho phép nhiều lần đăng nhập hoặc tải lại. Bất biến là không cấp thêm giấy phép hoặc phạm vi vượt giao dịch đã chấp nhận, không nhất thiết là mỗi lần tải tiêu thêm một quyền mua.
+For `L-2`, a license may allow multiple logins or downloads. The invariant is not issuing extra licenses or scope beyond the accepted transaction—not necessarily that every download consumes another purchase right.
 
-Cần định nghĩa đúng đơn vị giá trị: số ghế, số thiết bị, tài khoản thụ hưởng, thời gian dịch vụ, số lượt sử dụng hay quyền truy cập một nội dung. Một cờ `isPremium` không đủ biểu diễn mọi nguồn cấp quyền và điều kiện thu hồi.
+Define the proper unit of value: seats, devices, beneficiary account, service duration, usage count, or content access right. A boolean `isPremium` flag cannot express all grant sources and revocation conditions.
 
-### 13.2. Đường dẫn nhận hàng là một tài sản nhạy cảm
+### 13.2. Delivery Paths Are Sensitive Assets
 
-Đường dẫn tải, mã kích hoạt hoặc token nhận quà có thể mang khả năng nhận lợi ích. Không coi việc biết mã đơn là đủ để lấy chúng.
+Download links, activation codes, or gift-claim tokens can carry the capability to claim benefits. Do not treat knowing the order ID as sufficient to retrieve them.
 
-Nếu dùng token, cần giới hạn phạm vi, đối tượng nhận, thời hạn và khả năng sử dụng lại theo chính sách; tránh đưa token vào log hoặc nơi không cần thiết. Một URL đã ký giúp bảo vệ nội dung hoặc thời hạn theo cơ chế của nó, nhưng không mặc nhiên hỗ trợ thu hồi tức thì sau khi đã phát.
+When using tokens, restrict scope, recipient, lifetime, and reusability per policy; avoid logging tokens or placing them in unnecessary places. A signed URL protects content or lifetime per its mechanism, yet does not inherently support instant revocation once issued.
 
-Quyền đã thay đổi cần được phản ánh ở những điểm truy cập có liên quan, như dịch vụ cấp giấy phép, cache quyền hoặc endpoint tải. Xóa một nút trên giao diện không ngăn token còn hiệu lực tiếp tục được dùng.
+Changed rights must be reflected at relevant access points, such as license servers, entitlement caches, or download endpoints. Hiding a UI button does not stop an active token from still working.
 
-### 13.3. Thu hồi phải giữ đúng nguồn quyền
+### 13.3. Revocation Must Preserve Grant Source Identity
 
-Một khách có thể mua cùng sản phẩm từ hai đơn hoặc được cấp thêm quyền từ một hợp đồng khác. Thu hồi quyền phát sinh từ đơn A không được xóa nhầm quyền độc lập hợp lệ từ đơn B.
+A customer might purchase the same product across two orders or receive additional entitlement from another contract. Revoking rights originating from order A must not accidentally wipe out valid independent rights from order B.
 
-Nên lưu liên kết nguồn cấp và nguồn thu hồi để tính quyền hiệu lực theo chính sách. Ví dụ, thu hồi một nguồn giấy phép không đồng nghĩa đặt cả tài khoản thành “không có giấy phép” nếu một nguồn khác vẫn còn hiệu lực.
+Store links between grant sources and revocation sources to compute effective rights per policy. For instance, revoking one license source does not mean setting the whole account to “unlicensed” if another source remains active.
 
-Tương tự, nếu một quyền đã hết hạn hoặc bị thu hồi, phát lại sự kiện cấp cũ không được tái kích hoạt ngoài chính sách. Cần kiểm tra danh tính nghiệp vụ của quyết định cấp và lịch sử điều chỉnh, không chỉ xem cache hiện tại có trống hay không.
+Similarly, if a right expired or was revoked, replaying an old grant event must not reactivate it outside policy. Check the business identity of the grant decision and adjustment history, not merely whether a current cache is empty.
 
-## 14. Bằng chứng kiểm toán và đối soát tài sản
+## 14. Audit Evidence and Asset Reconciliation
 
-### 14.1. Cần giải thích được vì sao một lợi ích đã được trao
+### 14.1. Being Able to Explain Why a Benefit Was Granted
 
-Với mỗi quyền và ý định fulfillment, nên truy vết được:
+For each right and fulfillment intent, trace:
 
 ```text
 tenant_id, order_id, order_line_id
 authorized_order_revision
-right_id, grant_kind, quyết định nguồn
-beneficiary_id hoặc snapshot người nhận
-actor_id / danh tính dịch vụ
+right_id, grant_kind, source decision
+beneficiary_id or recipient snapshot
+actor_id / service identity
 fulfillment_intent_id, claim_id, quantity
 state_before, state_after
-tham chiếu thanh toán, phê duyệt và tác dụng bên ngoài cần thiết
-correlation_id, thời điểm và mã lý do
+payment, approval, and external effect references as needed
+correlation_id, timestamp, and reason code
 ```
 
-Giới hạn dữ liệu nhạy cảm theo nhu cầu. Không ghi token nhận hàng, bí mật webhook, thông tin xác thực hoặc toàn bộ thông tin thanh toán vào log. Với địa chỉ và dữ liệu người nhận, cân nhắc dùng tham chiếu snapshot được bảo vệ thay vì nhân bản ở nhiều nơi.
+Minimize sensitive data as needed. Do not log claim tokens, webhook secrets, credentials, or full payment details. For addresses and recipient details, consider referencing a protected snapshot instead of duplicating everywhere.
 
-Bằng chứng thay đổi thành công cần nhất quán với transaction nghiệp vụ, chẳng hạn qua bản ghi lịch sử hoặc outbox. Dấu vết lần thử bị từ chối cần tồn tại theo cơ chế phù hợp mà không biến thành thông báo giao thành công giả.
+Evidence of successful mutations must stay consistent with business transactions, such as via history tables or outboxes. Audit trails of rejected attempts should exist appropriately without turning into fake delivery success logs.
 
-### 14.2. Đối soát từ nhiều phía
+### 14.2. Multi-Side Reconciliation
 
-Định kỳ hoặc khi có cảnh báo, kiểm tra:
+Periodically or on alert, verify:
 
-- Mỗi quyền gốc có căn cứ cấp hợp lệ và không bị nhân đôi theo khóa nghiệp vụ.
-- Tổng các bucket quyền cân bằng với lượng đã cấp.
-- Tổng claim đang mở khớp phần `claimed`; tổng xác nhận khớp phần đã dùng theo mô hình.
-- Ý định đã xác nhận có tham chiếu tác dụng đúng đối tượng, lượng và người nhận.
-- Phần đã thu hồi không tiếp tục được phân bổ.
-- Không có sự kiện outbox, ý định hoặc kết quả ngoài bị mồ côi.
-- Không có quyền số bị cấp sai tài khoản hoặc tiếp tục hiệu lực trái quyết định thu hồi.
+- Every original right has a valid grant basis and is not duplicated under business keys.
+- The sum of right buckets balances against granted quantity.
+- Total open claims match `claimed`; total confirmations match consumed quantities per the model.
+- Confirmed intents reference effects matching exact object, quantity, and recipient.
+- Revoked portions are never further allocated.
+- No orphaned outbox events, intents, or external results exist.
+- No digital entitlement is issued to the wrong account or remains active against a revocation decision.
 
-Nếu tổng lệch, không sửa bộ đếm chỉ để thỏa công thức mà chưa biết nguyên nhân. Một tổng cân bằng vẫn có thể che việc giao sai người hoặc dùng nhầm bằng chứng thanh toán.
+If totals diverge, do not adjust counters just to satisfy the formula without knowing the root cause. A balanced sum can still hide shipping to the wrong person or misapplying payment evidence.
 
-### 14.3. Tín hiệu cần điều tra
+### 14.3. Signals Requiring Investigation
 
-Các dấu hiệu gồm nhiều lần phân bổ thất bại sát giới hạn, cùng ý định có nhiều tham chiếu giao hàng, thay địa chỉ ngay trước fulfillment, xác nhận sau hủy, nhiều lần cấp quyền từ một dòng và trạng thái `UNKNOWN` tồn tại quá thời gian mục tiêu.
+Indicators include repeated allocation failures near limits, multiple shipping references for the same intent, address changes right before fulfillment, confirmations after cancellation, multiple grants from one line, and `UNKNOWN` states persisting beyond target durations.
 
-Cảnh báo hỗ trợ phát hiện; kiểm soát phòng ngừa vẫn phải chặn thay đổi sai tại điểm thực thi. Quyền quản trị sửa lịch sử hoặc cấp bù cần được tách và kiểm soát, không trở thành đường bỏ qua mọi điều kiện.
+Alerts aid detection; preventive controls must still block invalid mutations at execution points. Administrative authority to edit history or issue replacements must be segregated and controlled, never becoming a bypass around every guard.
 
-## 15. Kiểm thử theo các cách làm thất thoát quyền
+## 15. Testing Based on Entitlement Leakage Paths
 
-Mỗi tình huống cần kiểm tra kết quả nghiệp vụ, bộ đếm, ý định, sự kiện và tác dụng ngoài, thay vì chỉ kiểm tra mã phản hồi.
+Every scenario must verify business outcomes, counters, intents, events, and external effects rather than checking response codes alone.
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | What Must Be Proven |
 | --- | --- |
-| Gửi `paid=true` hoặc `READY_TO_SHIP` từ client | Không phát sinh quyền gốc hoặc lệnh giao trái phép |
-| Thay mã đơn, dòng hoặc tenant bằng đối tượng của người khác | Không xem, phân bổ, sửa người nhận hoặc hủy ngoài quyền |
-| Dùng thanh toán sai số tiền, loại tiền, môi trường hoặc tài khoản nhận | Không cấp quyền theo bằng chứng không khớp |
-| Sửa SKU, số lượng hoặc người thụ hưởng sau khi chốt thanh toán | Bị chặn hoặc phải đi qua luồng thay đổi có kiểm soát |
-| Phát lại cùng webhook | Không cấp lại quyền và không tạo thêm tác dụng |
-| Hai sự kiện khác mã cho cùng thanh toán/đơn | Khóa cấp quyền gốc vẫn ngăn nhân đôi lợi ích |
-| Hai thanh toán cùng trỏ một đơn | Không tự nhân đôi số lượng; phát sinh đường đối soát tài chính phù hợp |
-| Hai worker cùng phân bổ 3 khi chỉ còn 4 | Không có tổng 6 quyền được phân bổ thành công |
-| Hai phần giao hợp lệ, mỗi phần 2 trong ngân sách 4 | Được phép hoàn tất cả hai mà không nhầm là trùng toàn đơn |
-| Request lặp cùng quyền thành nhiều dòng | Tổng lượng được chuẩn hóa và không vượt ngân sách |
-| Hủy cạnh tranh với phân bổ hoặc bắt đầu thực hiện | Không vừa thu hồi vừa sử dụng cùng phần quyền |
-| Kho đã nhận lệnh nhưng phản hồi bị mất | Giữ trạng thái chưa rõ; đối soát cùng ý định, không tạo kiện mới tùy tiện |
-| Worker dừng sau trừ quyền nhưng trước ghi claim/outbox | Transaction rollback hoặc phục hồi nhất quán; không rò quyền |
-| Lỗi khóa duy nhất khi tạo ý định sau cập nhật lượng | Không commit phần lượng đã trừ mà thiếu ý định tương ứng |
-| Xác nhận hoặc webhook cũ đến sau hủy/hoàn | Không hồi sinh quyền đã thu hồi; xử lý theo trạng thái hiện hành |
-| Một kiện hoàn tất khi đơn còn các phần khác | Không đánh dấu toàn bộ quyền đã thực hiện sai |
-| Thu hồi giấy phép từ đơn A khi đơn B vẫn cấp quyền | Chỉ tác động đúng nguồn và giữ các quyền độc lập hợp lệ |
-| Khóa idempotency tạm đã bị dọn rồi lệnh cũ xuất hiện | Lịch sử và ràng buộc nghiệp vụ vẫn ngăn hiệu ứng trùng |
+| Client sends `paid=true` or `READY_TO_SHIP` | No unauthorized original right or shipping command created |
+| Swap order, line, or tenant ID to someone else's object | No unauthorized viewing, allocation, recipient edit, or cancellation |
+| Use payment with wrong amount, currency, environment, or receiving account | No right granted from mismatched evidence |
+| Modify SKU, quantity, or beneficiary after payment finalization | Blocked or routed through controlled change workflow |
+| Replay the same webhook | No re-granted entitlement and no extra side effects |
+| Two events with different IDs for the same payment/order | Original grant key still prevents doubling benefits |
+| Two payments pointing to the same order | Does not automatically double quantity; enters proper financial reconciliation |
+| Two workers both allocate 3 when only 4 remain | Total successful allocations do not reach 6 |
+| Two valid shipments of 2 each within budget of 4 | Both allowed to complete without being misclassified as whole-order duplicates |
+| Request repeating the same right across multiple lines | Quantities are normalized and do not exceed budget |
+| Cancellation contends with allocation or execution start | Never both revoke and consume the same entitlement portion |
+| Warehouse received command but response was lost | Remains in unknown state; reconciles with same intent without arbitrarily creating a new shipment |
+| Worker crashes after deducting right before writing claim/outbox | Transaction rolls back or recovers consistently; no leaked entitlement |
+| Unique-key error creating intent after updating quantities | Does not commit deducted quantity without corresponding claim |
+| Confirmation or stale webhook arrives after cancel/refund | Does not revive revoked right; handled per current state |
+| One shipment completes while other parts remain | Does not falsely mark the entire entitlement fulfilled |
+| Revoke license from order A while order B still grants access | Affects only the target source and preserves independent valid rights |
+| Temporary idempotency keys purged then old command reappears | History and business constraints still prevent duplicate effects |
 
-### 15.1. Chọn đúng tầng kiểm thử
+### 15.1. Choosing the Right Test Layers
 
-**Kiểm thử đơn vị** xác minh phép chuyển ngân sách, giới hạn số lượng, chính sách cấp/thu hồi và ma trận trạng thái. Với mọi phép chuyển hợp lệ, kiểm tra các bucket không âm và tổng không đổi theo mô hình.
+**Unit tests** verify budget transitions, quantity limits, grant/revocation policies, and state matrices. For all valid transitions, assert non-negative buckets and constant totals per the model.
 
-**Kiểm thử tích hợp cơ sở dữ liệu** xác minh transaction, ràng buộc, khóa và cập nhật có điều kiện. Dùng các transaction độc lập và điểm đồng bộ để tạo cạnh tranh. Mock repository không chứng minh được tổng claim thật sẽ không vượt quyền.
+**Database integration tests** verify transactions, constraints, locks, and conditional updates. Use independent transactions and synchronization barriers to trigger contention. Mock repositories do not prove real total claims will stay within entitlement.
 
-**Kiểm thử API và worker** xác minh ngữ cảnh danh tính, phạm vi tenant, trường không được gán từ client, snapshot người nhận và việc mọi đường gọi áp dụng cùng quy tắc.
+**API and worker tests** verify identity context, tenant scope, non-bindable client fields, recipient snapshots, and consistent rule enforcement across all entry points.
 
-**Kiểm thử tích hợp ngoài và phục hồi** mô phỏng gửi lặp, mất phản hồi, sự kiện sai thứ tự, restart tiến trình và trạng thái chưa rõ. Đối chiếu số tác dụng tại bên nhận với claim và ngân sách trong ứng dụng.
+**External integration and recovery tests** simulate retries, lost responses, out-of-order events, process restarts, and unknown states. Reconcile effect counts at the receiver against claims and budgets in the application.
 
-### 15.2. Kiểm tra chuỗi hành động thay vì từng API riêng lẻ
+### 15.2. Test Action Sequences Instead of Isolated APIs
 
-Các chuỗi như thanh toán, phân bổ một phần, hủy phần còn lại rồi phát lại webhook thường bộc lộ lỗi mà từng API độc lập không cho thấy.
+Sequences like payment, partial allocation, canceling the remainder, and replaying webhooks often reveal flaws that single-API tests miss.
 
-Có thể kiểm tra các thuộc tính:
-
-```text
-Với mọi quyền:
-  các bucket không âm và tổng bằng granted
-
-Với mọi ý định đã xác nhận:
-  có claim hợp lệ và bằng chứng đúng nội dung, người nhận, số lượng
-
-Với mọi phần quyền đã thu hồi:
-  không phát sinh claim mới từ phần đó
-
-Với mọi quyền mua gốc của một dòng:
-  phát lại sự kiện không tạo thêm grant cùng danh tính nghiệp vụ
-```
-
-Những thuộc tính này cần được bổ sung khi sản phẩm có cấp bù, đổi hàng, chuyển nhượng hoặc nhiều loại đơn vị quyền. Không mở rộng khả năng của sản phẩm bằng cách nới một bất biến mà chưa biểu diễn quyết định nghiệp vụ mới.
-
-## 16. Mẫu mô tả tài sản trước khi triển khai
-
-Với mỗi loại đơn và mỗi loại fulfillment, có thể ghi:
+Properties you can assert:
 
 ```text
-Tài sản:
-  Hàng, giấy phép, số ghế, thời gian dịch vụ hoặc lợi ích nào?
+For every right:
+  buckets are non-negative and sum to granted
 
-Nguồn cấp quyền:
-  Quyết định thanh toán, phê duyệt, hợp đồng hoặc chính sách nào?
-  Danh tính nghiệp vụ nào ngăn quyết định đó bị áp dụng hai lần?
+For every confirmed intent:
+  a valid claim and evidence match exact contents, recipient, and quantity
 
-Chủ thể:
-  Ai được hưởng? Ai được phân bổ, thực hiện, xác nhận và thu hồi?
-  Phạm vi tenant, kho, tài khoản và đối tượng là gì?
+For every revoked entitlement portion:
+  no new claims originate from that portion
 
-Nội dung được chấp nhận:
-  Dòng hàng, phiên bản, số lượng, điều kiện và người nhận nào?
-
-Ngân sách:
-  Bao nhiêu còn rảnh, đang phân bổ, đã dùng và đã thu hồi?
-  Các phần giao hợp lệ được nhận diện và giới hạn thế nào?
-
-Điểm cam kết và tính nhất quán:
-  Khi nào quyền được coi là đã dùng?
-  Transaction và cơ chế cạnh tranh bảo vệ những thay đổi nào?
-
-Gửi lại và phục hồi:
-  Khóa sự kiện, khóa ý định và định danh tác dụng ngoài là gì?
-  Xử lý kết quả chưa rõ, hủy và tác dụng đến muộn như thế nào?
-
-Kiểm chứng:
-  Bằng chứng nào giải thích được lợi ích đã trao?
-  Các tình huống nào chứng minh không cấp sai, cấp vượt hoặc cấp lại?
+For every line's original purchase right:
+  replaying events creates no additional grant with the same business identity
 ```
 
-Đơn hàng an toàn cần bảo vệ mối liên kết giữa **nội dung đã được chấp nhận, người được hưởng, lượng quyền có hạn và bằng chứng thực hiện**. Mọi luồng giao hàng, cấp quyền, hủy, hoàn và retry đều cần tôn trọng mối liên kết đó để một thay đổi dữ liệu không trở thành một lần trao lợi ích ngoài chính sách.
+These properties must be extended when products support replacements, exchanges, transfers, or multiple entitlement unit types. Never expand product capabilities by relaxing an invariant without explicitly modeling the new business decision.
+
+## 16. Pre-Implementation Asset Specification Template
+
+For each order type and fulfillment type, you can document:
+
+```text
+Asset:
+  Which goods, licenses, seats, service duration, or benefits?
+
+Grant source:
+  Which payment decision, approval, contract, or policy?
+  Which business identity prevents applying that decision twice?
+
+Subjects:
+  Who benefits? Who may allocate, execute, confirm, and revoke?
+  What are the tenant, warehouse, account, and object scopes?
+
+Accepted contents:
+  Which order lines, revision, quantities, conditions, and recipient?
+
+Budget:
+  How much is available, claimed, consumed, and revoked?
+  How are valid partial shipments identified and bounded?
+
+Commit point and consistency:
+  When is an entitlement considered consumed?
+  Which transactions and concurrency mechanisms protect those mutations?
+
+Retries and recovery:
+  What are the event key, intent key, and external effect identifier?
+  How are unknown outcomes, cancellations, and late effects handled?
+
+Verification:
+  What evidence explains granted benefits?
+  Which scenarios prove no misdirected, excessive, or duplicate grants?
+```
+
+Secure orders must protect the link between **accepted contents, beneficiary, finite entitlement quantity, and execution evidence**. Every delivery, grant, cancellation, refund, and retry flow must preserve that link so a data mutation never becomes an off-policy benefit payout.

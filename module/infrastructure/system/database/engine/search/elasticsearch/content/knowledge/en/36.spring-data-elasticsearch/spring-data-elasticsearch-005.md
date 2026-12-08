@@ -1,66 +1,66 @@
-# ElasticsearchOperations và NativeQuery cho truy vấn chuyên biệt
+# ElasticsearchOperations and NativeQuery for Specialized Queries
 
-Bài học thuộc chương **Spring Data Elasticsearch** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn dùng Elasticsearch để lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search. Nội dung cũng thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch.
+This lesson belongs to the **Spring Data Elasticsearch** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module guides using Elasticsearch for indexing, full-text search, and document data analysis, from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search. It also covers practicing shard administration, query optimization, security, backups, and connecting via Java or Spring Data Elasticsearch.
 
-Spring Data Elasticsearch cung cấp một lớp thao tác theo mô hình domain để ứng dụng làm việc với document, index và truy vấn mà không phải tự quản lý từng HTTP request. Khi truy vấn chỉ gồm điều kiện đơn giản, repository hoặc CriteriaQuery có thể đủ. Khi cần Query DSL chuyên biệt như nested query, function score, aggregation, geo query, field collapse hoặc kNN, **ElasticsearchOperations kết hợp NativeQuery** cho phép tận dụng đầy đủ các builder có kiểu dữ liệu của Elasticsearch Java API Client.
+Spring Data Elasticsearch provides a domain-model operations layer so applications can work with documents, indices, and queries without manually managing every HTTP request. When queries involve only simple conditions, repositories or `CriteriaQuery` may suffice. When specialized Query DSL features such as nested queries, function scores, aggregations, geo queries, field collapse, or kNN are needed, **ElasticsearchOperations combined with NativeQuery** lets you leverage the full typed builders of the Elasticsearch Java API Client.
 
-Bài học tập trung vào cách chọn đúng abstraction, xây dựng NativeQuery, thực thi qua ElasticsearchOperations, đọc SearchHits và kết quả aggregation, xử lý phân trang/streaming và vận hành truy vấn phức tạp an toàn.
+This lesson focuses on choosing the right abstraction, building `NativeQuery`, executing via `ElasticsearchOperations`, reading `SearchHits` and aggregation results, handling pagination/streaming, and safely operating complex queries.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt ElasticsearchOperations, DocumentOperations, SearchOperations và IndexOperations.
-- Dùng ElasticsearchOperations để lưu, lấy, đếm và tìm kiếm document.
-- Chọn giữa CriteriaQuery, StringQuery và NativeQuery.
-- Xây dựng bool query với must, should, must_not và filter.
-- Viết nested query, range query, aggregation và truy vấn vector bằng NativeQuery.
-- Đọc SearchHits, SearchHit, score, sort values, highlight và aggregations.
-- Phân trang dữ liệu và xử lý tập kết quả lớn bằng streaming.
-- Kiểm soát mapping field, alias, quyền truy cập và hiệu năng.
-- Kiểm thử truy vấn chuyên biệt bằng dữ liệu đại diện và đối chiếu REST DSL.
+- Distinguish `ElasticsearchOperations`, `DocumentOperations`, `SearchOperations`, and `IndexOperations`.
+- Use `ElasticsearchOperations` to save, retrieve, count, and search documents.
+- Choose between `CriteriaQuery`, `StringQuery`, and `NativeQuery`.
+- Build `bool` queries with `must`, `should`, `must_not`, and `filter`.
+- Write nested queries, range queries, aggregations, and vector queries using `NativeQuery`.
+- Read `SearchHits`, `SearchHit`, scores, sort values, highlights, and aggregations.
+- Paginate data and process large result sets via streaming.
+- Control field mappings, aliases, access permissions, and performance.
+- Test specialized queries with representative data and cross-check REST DSL.
 
-## 1. ElasticsearchOperations trong Spring Data Elasticsearch
+## 1. ElasticsearchOperations in Spring Data Elasticsearch
 
-### 1.1. Các abstraction chính
+### 1.1. Core abstractions
 
-Spring Data Elasticsearch chia các thao tác theo phạm vi của Elasticsearch API:
+Spring Data Elasticsearch divides operations by Elasticsearch API scope:
 
-| Abstraction | Trách nhiệm | Ví dụ |
+| Abstraction | Responsibility | Example |
 |---|---|---|
-| ElasticsearchOperations | Điểm truy cập tổng hợp cho thao tác document và search | Inject vào service để xử lý nghiệp vụ |
-| DocumentOperations | Lưu, cập nhật, lấy và xóa document | save, get, delete |
-| SearchOperations | Thực thi query và trả về search result | search, count, searchForStream, multiSearch |
-| IndexOperations | Quản lý index-level metadata | create index, mapping, settings, alias |
+| `ElasticsearchOperations` | Unified entry point for document and search operations | Inject into services for business logic |
+| `DocumentOperations` | Save, update, retrieve, and delete documents | `save`, `get`, `delete` |
+| `SearchOperations` | Execute queries and return search results | `search`, `count`, `searchForStream`, `multiSearch` |
+| `IndexOperations` | Manage index-level metadata | create index, mapping, settings, alias |
 
-ElasticsearchOperations là abstraction thường được inject vào service. Khi cần quản lý index cụ thể, lấy IndexOperations từ operations bằng entity class hoặc IndexCoordinates.
+`ElasticsearchOperations` is the abstraction typically injected into services. When index-specific management is needed, obtain `IndexOperations` from `operations` using an entity class or `IndexCoordinates`.
 
-### 1.2. Vì sao dùng Operations thay cho gọi client trực tiếp?
+### 1.2. Why use Operations instead of calling the client directly?
 
-ElasticsearchOperations giúp ứng dụng làm việc với domain object và các kiểu kết quả của Spring Data. Lớp này phối hợp mapping converter, entity metadata, callback và exception translation của Spring.
+`ElasticsearchOperations` lets the application work with domain objects and Spring Data result types. This layer coordinates mapping converters, entity metadata, callbacks, and Spring exception translation.
 
-Một service có thể gọi:
+A service can call:
 
-- save(entity) để ghi document.
-- get(id, Entity.class) để lấy document theo ID.
-- delete(id, Entity.class) để xóa document.
-- search(query, Entity.class, index) để chạy truy vấn.
-- count(query, Entity.class, index) để đếm document phù hợp.
-- indexOps(Entity.class) để lấy thao tác quản lý index.
+- `save(entity)` to write a document.
+- `get(id, Entity.class)` to retrieve a document by ID.
+- `delete(id, Entity.class)` to delete a document.
+- `search(query, Entity.class, index)` to run a query.
+- `count(query, Entity.class, index)` to count matching documents.
+- `indexOps(Entity.class)` to obtain index management operations.
 
-Khi truy vấn cần API Elasticsearch chuyên sâu, NativeQuery đưa Query DSL của Java API Client vào cùng abstraction này.
+When a query requires advanced Elasticsearch APIs, `NativeQuery` brings the Java API Client's Query DSL into this same abstraction.
 
-### 1.3. Operations không tự động tạo mọi index
+### 1.3. Operations does not automatically create every index
 
-Việc có bean ElasticsearchOperations không có nghĩa index và mapping đã được tạo. Với cách dùng Operations trực tiếp, ứng dụng cần chủ động tạo index/mapping nếu quy trình triển khai yêu cầu.
+Having an `ElasticsearchOperations` bean does not mean indices and mappings have already been created. When using Operations directly, the application must proactively create indices/mappings if the deployment workflow requires it.
 
-Có thể dùng IndexOperations để kiểm tra và quản lý index. Spring Data Elasticsearch cũng có cơ chế tạo index/mapping khi khởi tạo repository nếu được cấu hình. Hãy chọn một nơi chịu trách nhiệm schema migration để tránh nhiều instance cùng thay đổi mapping trong lúc khởi động.
+`IndexOperations` can be used to check and manage indices. Spring Data Elasticsearch also has a mechanism to create indices/mappings on repository initialization if configured. Choose a single place responsible for schema migration to avoid multiple instances altering mappings concurrently at startup.
 
-## 2. Chuẩn bị entity và mapping
+## 2. Preparing entities and mappings
 
-Ví dụ xuyên suốt bài học là catalog sản phẩm. Ứng dụng cần tìm kiếm theo tên, lọc theo category/status, lọc giá và thời gian, đồng thời truy vấn các biến thể sản phẩm.
+The running example throughout this lesson is a product catalog. The application needs to search by name, filter by category/status, filter by price and time, and query product variants.
 
-### 2.1. Entity Product
+### 2.1. Product entity
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -106,7 +106,7 @@ public class Product {
 }
 ```
 
-Biến thể có thể được ánh xạ thành nested document:
+Variants can be mapped as nested documents:
 
 ```java
 import org.springframework.data.elasticsearch.annotations.Field;
@@ -127,13 +127,13 @@ public class ProductVariant {
 }
 ```
 
-`@Document` khai báo index mặc định của entity. `@Id` xác định document ID. `@Field` mô tả kiểu field trong Elasticsearch. `@MultiField` tạo field text và subfield keyword để cùng một giá trị có thể phục vụ full-text search và sort/aggregation.
+`@Document` declares the entity's default index. `@Id` identifies the document ID. `@Field` describes the field type in Elasticsearch. `@MultiField` creates a `text` field and a `keyword` subfield so a single value can serve both full-text search and sorting/aggregations.
 
-Nếu ứng dụng dùng tên field khác tên property Java, hãy kiểm tra mapping được tạo và tên field mà Query DSL cần tham chiếu. Với NativeQuery, nên viết rõ tên field theo mapping thực tế của Elasticsearch.
+If the application uses a field name different from the Java property name, verify the generated mapping and the field name Query DSL must reference. With `NativeQuery`, explicitly write field names according to the actual Elasticsearch mapping.
 
 ### 2.2. IndexCoordinates
 
-Có thể dùng index mặc định từ `@Document`, hoặc truyền IndexCoordinates để chỉ rõ index/alias cần truy vấn:
+You can use the default index from `@Document`, or pass `IndexCoordinates` to specify the target index/alias to query:
 
 ```java
 import org.springframework.data.elasticsearch.core.mapping.IndexCoordinates;
@@ -141,11 +141,11 @@ import org.springframework.data.elasticsearch.core.mapping.IndexCoordinates;
 IndexCoordinates products = IndexCoordinates.of("products");
 ```
 
-Dùng alias giúp service không phụ thuộc tên index vật lý. Cần bảo đảm mapping của các index mà alias trỏ tới tương thích với entity được dùng để deserialize kết quả.
+Using an alias decouples the service from physical index names. Ensure the mappings of the indices the alias points to are compatible with the entity used to deserialize results.
 
-## 3. Inject ElasticsearchOperations vào service
+## 3. Injecting ElasticsearchOperations into a service
 
-Thông thường Spring Boot hoặc cấu hình Spring Data Elasticsearch đã tạo bean ElasticsearchOperations. Service chỉ cần constructor injection:
+Typically Spring Boot or Spring Data Elasticsearch configuration already creates the `ElasticsearchOperations` bean. The service only needs constructor injection:
 
 ```java
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
@@ -165,23 +165,23 @@ public class ProductSearchService {
 }
 ```
 
-Dùng cùng một bean trong suốt vòng đời ứng dụng. Không tạo template hoặc client mới cho mỗi lần gọi service. Nếu ứng dụng cần nhiều cluster hoặc nhiều cấu hình client, hãy khai báo bean có qualifier rõ ràng và inject đúng instance.
+Use the same bean throughout the application lifecycle. Do not create a new template or client per service invocation. If the application needs multiple clusters or multiple client configurations, declare beans with explicit qualifiers and inject the right instance.
 
-## 4. Chọn kiểu Query phù hợp
+## 4. Choosing the right Query type
 
-Spring Data Elasticsearch có ba kiểu Query thường dùng:
+Spring Data Elasticsearch has three commonly used Query types:
 
-| Kiểu Query | Cách xây dựng | Khi phù hợp |
+| Query Type | How it is built | When suitable |
 |---|---|---|
-| CriteriaQuery | Ghép Criteria bằng Java API của Spring Data | Điều kiện đơn giản, ít phụ thuộc cú pháp Elasticsearch |
-| StringQuery | Truyền JSON Query DSL dạng chuỗi | Đã có JSON query cố định hoặc cần chuyển tiếp query được quản lý bên ngoài |
-| NativeQuery | Dùng builder của Elasticsearch Java API Client | Truy vấn chuyên biệt, aggregation, nested, vector, collapse, suggest và các tính năng Query DSL |
+| `CriteriaQuery` | Chain `Criteria` using Spring Data's Java API | Simple conditions with minimal coupling to Elasticsearch syntax |
+| `StringQuery` | Pass a JSON Query DSL string | Fixed JSON queries already exist or externally managed queries need forwarding |
+| `NativeQuery` | Use builders from the Elasticsearch Java API Client | Specialized queries, aggregations, nested, vector, collapse, suggest, and Query DSL features |
 
-CriteriaQuery thuận tiện cho điều kiện đơn giản. StringQuery cho phép giữ nguyên JSON nhưng dễ phát sinh lỗi cú pháp, khó refactor và thiếu kiểm tra kiểu khi query thay đổi. NativeQuery phù hợp khi cần kiểm soát chi tiết Query DSL mà vẫn sử dụng builder có kiểu dữ liệu.
+`CriteriaQuery` is convenient for simple conditions. `StringQuery` preserves raw JSON but is prone to syntax errors, hard to refactor, and lacks type checking when queries evolve. `NativeQuery` fits when fine-grained Query DSL control is needed while still using strongly typed builders.
 
-### 4.1. CriteriaQuery cho truy vấn đơn giản
+### 4.1. CriteriaQuery for simple queries
 
-Ví dụ tìm sản phẩm theo category và giá:
+Example finding products by category and price:
 
 ```java
 import org.springframework.data.elasticsearch.core.query.Criteria;
@@ -200,38 +200,38 @@ var results = operations.search(
 );
 ```
 
-CriteriaQuery giúp diễn đạt điều kiện theo property mà không cần tự xây dựng toàn bộ cấu trúc Query DSL. Với truy vấn lồng nhau hoặc cần nhiều tính năng Elasticsearch chuyên biệt, chuyển sang NativeQuery sẽ rõ ràng hơn.
+`CriteriaQuery` expresses conditions by property without manually building the entire Query DSL structure. For nested queries or specialized Elasticsearch features, switching to `NativeQuery` is clearer.
 
-### 4.2. NativeQuery dùng Query DSL của Elasticsearch Java API Client
+### 4.2. NativeQuery uses Elasticsearch Java API Client Query DSL
 
-NativeQuery nằm trong package `org.springframework.data.elasticsearch.client.elc`. Nó sử dụng các builder từ Elasticsearch Java API Client, vì vậy có thể biểu diễn các query variant mà Criteria API không hỗ trợ đầy đủ.
+`NativeQuery` resides in the `org.springframework.data.elasticsearch.client.elc` package. It uses builders from the Elasticsearch Java API Client, allowing it to express query variants that the Criteria API does not fully support.
 
-NativeQuery dùng integration với Elasticsearch Java API Client mới và có từ Spring Data Elasticsearch 4.4. Các ví dụ theo kiểu builder ELC hiện đại; khi áp dụng, hãy để Spring Boot/Spring Data BOM quản lý các phiên bản tương thích và kiểm tra API của đúng release dự án. Không trộn kiểu query hoặc import từ các ví dụ cũ dùng High Level REST Client.
+`NativeQuery` integrates with the new Elasticsearch Java API Client and has been available since Spring Data Elasticsearch 4.4. The examples follow the modern ELC builder style; when applying them, let the Spring Boot/Spring Data BOM manage compatible versions and check the API for your exact project release. Do not mix query types or imports from legacy examples using the High Level REST Client.
 
-Ví dụ import:
+Example imports:
 
 ```java
 import org.springframework.data.elasticsearch.client.elc.NativeQuery;
 import org.springframework.data.elasticsearch.core.SearchHits;
 ```
 
-Trong các ví dụ dưới đây, lambda `withQuery` nhận builder của Elasticsearch Java API Client. Bạn không cần import riêng kiểu Query DSL nếu chỉ dùng builder lambda.
+In the examples below, the `withQuery` lambda receives an Elasticsearch Java API Client builder. You do not need to import Query DSL types separately if you only use builder lambdas.
 
-## 5. Bool query: kết hợp điều kiện tìm kiếm và lọc
+## 5. Bool queries: combining search and filter conditions
 
-Một truy vấn sản phẩm thường có hai nhóm điều kiện:
+A product query typically has two groups of conditions:
 
-- Điều kiện ảnh hưởng relevance score, ví dụ match tên sản phẩm.
-- Điều kiện lọc bắt buộc, ví dụ status, category, giá và thời gian.
+- Conditions that affect relevance score, such as matching the product name.
+- Mandatory filter conditions, such as status, category, price, and time.
 
-Dùng bool query để ghép các nhánh:
+Use a `bool` query to combine clauses:
 
-- `must`: điều kiện phải khớp và có thể ảnh hưởng score.
-- `should`: điều kiện tăng điểm hoặc điều kiện tùy chọn tùy `minimum_should_match`.
-- `must_not`: loại document khớp điều kiện.
-- `filter`: điều kiện bắt buộc nhưng không tính relevance score.
+- `must`: conditions that must match and can contribute to score.
+- `should`: score-boosting conditions or optional conditions depending on `minimum_should_match`.
+- `must_not`: excludes documents matching the condition.
+- `filter`: mandatory conditions that do not compute relevance score.
 
-### 5.1. Ví dụ tìm kiếm sản phẩm đang bán
+### 5.1. Example searching active products
 
 ```java
 import co.elastic.clients.elasticsearch._types.FieldValue;
@@ -267,11 +267,11 @@ SearchHits<Product> hits = operations.search(
 );
 ```
 
-Query tìm sản phẩm có nội dung phù hợp với cụm từ, đồng thời chỉ giữ sản phẩm đang active thuộc category keyboard và loại bỏ brand nằm trong danh sách bị chặn.
+The query finds products matching the phrase in their content while keeping only active products in category `keyboard` and excluding brands on the blocked list.
 
-### 5.2. Tách filter ra khỏi query
+### 5.2. Separating filters from the query
 
-NativeQuery còn có `withFilter`. Có thể dùng nó khi toàn bộ query chính phục vụ relevance, còn một nhóm điều kiện chỉ giới hạn tập document:
+`NativeQuery` also offers `withFilter`. You can use it when the entire main query serves relevance while a group of conditions strictly restricts the document set:
 
 ```java
 NativeQuery query = NativeQuery.builder()
@@ -293,11 +293,11 @@ NativeQuery query = NativeQuery.builder()
     .build();
 ```
 
-Filter không đóng góp vào score. Các filter dạng term/range thường có thể được Elasticsearch xử lý hiệu quả và có cơ hội dùng filter cache khi phù hợp. Không nên đưa điều kiện phân loại chính xác vào match query nếu nghiệp vụ yêu cầu so khớp keyword.
+Filters do not contribute to score. `term`/`range` filters can generally be processed efficiently by Elasticsearch and have opportunities to leverage the filter cache when appropriate. Do not place exact classification conditions inside a `match` query when business logic requires keyword matching.
 
-### 5.3. Khi nào dùng should?
+### 5.3. When to use should?
 
-Dùng `should` để tăng score cho kết quả thỏa thêm tiêu chí:
+Use `should` to boost scores for results satisfying additional criteria:
 
 ```java
 NativeQuery query = NativeQuery.builder()
@@ -321,11 +321,11 @@ NativeQuery query = NativeQuery.builder()
     .build();
 ```
 
-Trong ví dụ có `must`, các nhánh `should` chỉ đóng vai trò tăng điểm vì `minimumShouldMatch` bằng 0. Nếu muốn ít nhất một nhánh should phải khớp, đặt `minimumShouldMatch("1")` hoặc cấu hình phù hợp với logic truy vấn.
+In this example with `must`, the `should` clauses only act as score boosters because `minimumShouldMatch` equals 0. If at least one `should` clause must match, set `minimumShouldMatch("1")` or configure it to fit the query logic.
 
-## 6. Range query và sort
+## 6. Range queries and sorting
 
-Range query dùng để lọc theo khoảng số hoặc thời gian. Với date field, dùng date range builder:
+Range queries filter over numeric or time intervals. For date fields, use the date range builder:
 
 ```java
 NativeQuery query = NativeQuery.builder()
@@ -349,15 +349,15 @@ NativeQuery query = NativeQuery.builder()
     .build();
 ```
 
-Dùng cận `gte` và `lt` cho khoảng thời gian thường giúp biểu diễn các khoảng liền nhau không bị chồng lấn. Ví dụ khoảng tháng 11 bắt đầu từ ngày 1 và kết thúc trước ngày 1 tháng 12 theo UTC.
+Using `gte` and `lt` bounds for time ranges usually helps express contiguous intervals without overlap. For example, November starts on day 1 and ends before December 1 in UTC.
 
-Sort phải dùng field có mapping hỗ trợ sort, thường là keyword, numeric hoặc date. Không sort trực tiếp trên text field nếu không có field phù hợp như subfield keyword.
+Sorting must use a field with a mapping that supports sorting, typically `keyword`, numeric, or `date`. Do not sort directly on a `text` field without an appropriate field such as a `keyword` subfield.
 
-## 7. Nested query cho mảng object có quan hệ
+## 7. Nested queries for correlated object arrays
 
-Nếu variants được mapping là nested, mỗi phần tử được truy vấn trong phạm vi object riêng. Điều này quan trọng khi cần bảo đảm các điều kiện cùng khớp trên một variant.
+If `variants` is mapped as `nested`, each element is queried within its own object scope. This matters when ensuring conditions match together on the same variant.
 
-Ví dụ tìm sản phẩm có một variant vừa màu đen vừa còn hàng:
+Example finding products having a single variant that is both black and in stock:
 
 ```java
 NativeQuery query = NativeQuery.builder()
@@ -383,13 +383,13 @@ SearchHits<Product> hits = operations.search(
 );
 ```
 
-Nếu variants được mapping là object thông thường thay vì nested, Elasticsearch có thể ghép điều kiện giữa các phần tử khác nhau của cùng một mảng object. Vì vậy, mapping và query phải được thiết kế cùng nhau.
+If `variants` is mapped as a regular `object` instead of `nested`, Elasticsearch can match conditions across different elements of the same object array. Therefore, mappings and queries must be designed together.
 
-## 8. Aggregation với NativeQuery
+## 8. Aggregations with NativeQuery
 
-NativeQuery có thể thêm một hoặc nhiều aggregation bằng `withAggregation`. Điều này hữu ích khi cần trả về danh sách kết quả và thống kê trong cùng một request.
+`NativeQuery` can add one or more aggregations via `withAggregation`. This is useful when returning a result list and statistics in a single request.
 
-Ví dụ lấy sản phẩm phù hợp với query và thống kê số lượng theo category cùng giá trung bình:
+Example retrieving matching products alongside counts by category and average price:
 
 ```java
 import co.elastic.clients.elasticsearch._types.aggregations.Aggregation;
@@ -418,11 +418,11 @@ SearchHits<Product> hits = operations.search(
 );
 ```
 
-Query áp dụng cho cả hit và aggregation: aggregation chỉ thống kê tập document đã thỏa query. Nếu cần một aggregation dùng filter riêng, hãy thiết kế filter aggregation trong Query DSL thay vì giả định `withFilter` là phạm vi riêng cho aggregation.
+The query applies to both hits and aggregations: aggregations only compute statistics over the document set satisfying the query. If an aggregation needs a separate filter, design a `filter` aggregation inside Query DSL instead of assuming `withFilter` scopes aggregations separately.
 
-### 8.1. Đọc metadata aggregation
+### 8.1. Reading aggregation metadata
 
-`SearchHits.getAggregations()` trả về `AggregationsContainer<?>`. Với client Elasticsearch hiện đại, implementation thường là `ElasticsearchAggregations`, cung cấp map aggregation theo tên.
+`SearchHits.getAggregations()` returns `AggregationsContainer<?>`. With modern Elasticsearch clients, the implementation is typically `ElasticsearchAggregations`, providing a map of aggregations by name.
 
 ```java
 import org.springframework.data.elasticsearch.client.elc.ElasticsearchAggregation;
@@ -438,19 +438,19 @@ if (hits.hasAggregations()) {
     var categoryAggregate =
         byCategory.aggregation().getAggregate();
 
-    // categoryAggregate là typed Aggregate của Elasticsearch Java API Client.
-    // Với terms trên keyword, đọc variant sterms();
-    // với terms trên field số, đọc variant lterms() hoặc variant tương ứng.
+    // categoryAggregate is a typed Aggregate from the Elasticsearch Java API Client.
+    // For terms on keyword, read the sterms() variant;
+    // for terms on numeric fields, read the lterms() or corresponding variant.
 }
 ```
 
-`Aggregate` là một kiểu union; variant cần đọc phụ thuộc loại aggregation và mapping của field. Với terms aggregation trên keyword, kết quả thường là string terms. Với numeric terms, kiểu bucket khác. Không ép tất cả kết quả aggregation thành cùng một kiểu bucket.
+`Aggregate` is a union type; which variant to read depends on the aggregation type and field mapping. For `terms` aggregations on `keyword`, results are typically string terms. For numeric terms, the bucket type differs. Do not cast all aggregation results into the same bucket type.
 
-Nếu ứng dụng hỗ trợ nhiều kiểu index hoặc nhiều phiên bản schema, kiểm tra tên aggregation và variant trước khi đọc. Nên chuyển kết quả thành DTO báo cáo của ứng dụng thay vì để tầng controller phụ thuộc trực tiếp vào model Elasticsearch.
+If the application supports multiple index types or schema versions, check the aggregation name and variant before reading. Convert results into application report DTOs instead of letting the controller layer depend directly on Elasticsearch models.
 
-### 8.2. Aggregation-only query
+### 8.2. Aggregation-only queries
 
-Nếu chỉ cần số liệu, không cần trả về danh sách document, có thể giới hạn số hit bằng `withMaxResults(0)` và chỉ đọc aggregations:
+If only metrics are needed without returning a document list, limit hit count using `withMaxResults(0)` and read only aggregations:
 
 ```java
 NativeQuery query = NativeQuery.builder()
@@ -462,39 +462,39 @@ NativeQuery query = NativeQuery.builder()
     .build();
 ```
 
-Aggregation có thể tốn tài nguyên khi cardinality cao hoặc có nhiều bucket lồng nhau. Hãy đặt size, giới hạn bucket và filter đúng phạm vi nghiệp vụ.
+Aggregations can consume significant resources when cardinality is high or buckets are deeply nested. Set `size`, bucket limits, and filters appropriate to the business scope.
 
-## 9. Truy vấn chuyên biệt khác
+## 9. Other specialized queries
 
-### 9.1. Geo query
+### 9.1. Geo queries
 
-NativeQuery có thể dùng các query builder địa lý của Elasticsearch Java API Client, chẳng hạn geo distance, geo bounding box hoặc geo shape. Trường nguồn phải có mapping phù hợp như `geo_point` hoặc `geo_shape`.
+`NativeQuery` can use geographical query builders from the Elasticsearch Java API Client, such as geo distance, geo bounding box, or geo shape. The source field must have a suitable mapping such as `geo_point` or `geo_shape`.
 
-Một truy vấn tìm cửa hàng trong bán kính quanh vị trí người dùng cần xác định:
+A query finding stores within a radius around a user's location needs to specify:
 
-- Field địa lý và kiểu mapping.
-- Tọa độ tâm.
-- Bán kính và đơn vị.
-- Sort theo khoảng cách nếu cần xếp hạng gần nhất.
-- Điều kiện nghiệp vụ bổ sung như trạng thái mở cửa hoặc category.
+- Geographic field and mapping type.
+- Center coordinates.
+- Radius and unit.
+- Distance sorting if ranking nearest results is required.
+- Additional business conditions such as open status or category.
 
-Không dùng tọa độ đầu vào trực tiếp mà không kiểm tra phạm vi latitude/longitude và quyền truy cập dữ liệu theo tenant.
+Do not use input coordinates directly without validating latitude/longitude ranges and tenant data access permissions.
 
-### 9.2. Highlight
+### 9.2. Highlighting
 
-Khi tìm kiếm full-text, highlight giúp giao diện hiển thị đoạn văn bản chứa từ khớp. NativeQuery kế thừa khả năng cấu hình highlight từ query builder của Spring Data.
+For full-text search, highlighting helps the UI display snippets containing matched terms. `NativeQuery` inherits highlight configuration capabilities from Spring Data's query builder.
 
-Highlight là metadata của kết quả search, không phải một phần dữ liệu gốc trong entity. Đọc highlight từ SearchHit và render an toàn ở giao diện; không coi fragment HTML do search trả về là nội dung đã được tin cậy để chèn thẳng vào trang.
+Highlights are search result metadata, not part of the original entity data. Read highlights from `SearchHit` and render them safely in the UI; do not treat HTML fragments returned by search as trusted content to inject directly into the page.
 
 ### 9.3. Field collapse
 
-Field collapse giúp trả về một kết quả đại diện cho mỗi giá trị của một field, ví dụ một sản phẩm cho mỗi brand hoặc một bài viết cho mỗi nhóm. Trường collapse phải phù hợp với yêu cầu sort và mapping. Nếu cần nhiều kết quả cho mỗi nhóm hoặc phân trang bucket sâu, cân nhắc composite aggregation hoặc một thiết kế dữ liệu khác.
+Field collapse returns a representative result per value of a field, such as one product per brand or one article per group. The collapse field must meet sorting and mapping requirements. If multiple results per group or deep bucket pagination are required, consider `composite` aggregations or an alternative data design.
 
 ### 9.4. kNN vector search
 
-Các phiên bản Spring Data Elasticsearch hỗ trợ `NativeQuery.withKnnSearches` từ 5.4. Cấu hình cụ thể phụ thuộc phiên bản client và kiểu vector mapping.
+Spring Data Elasticsearch versions support `NativeQuery.withKnnSearches` starting in 5.4. Exact configuration depends on the client version and vector mapping type.
 
-Ví dụ truy vấn gần đúng theo vector:
+Approximate vector search example:
 
 ```java
 import java.util.List;
@@ -519,33 +519,33 @@ SearchHits<Product> hits = operations.search(
 );
 ```
 
-Field `embedding` phải được mapping phù hợp và document phải có vector đã được tạo bằng cùng quy trình embedding. `numCandidates` lớn hơn có thể cải thiện chất lượng tìm kiếm nhưng tăng chi phí. Hãy đánh giá recall, latency và tài nguyên bằng dữ liệu thực tế.
+The `embedding` field must be appropriately mapped and documents must hold vectors generated by the same embedding pipeline. A larger `numCandidates` can improve search quality at higher cost. Evaluate recall, latency, and resource usage with real data.
 
-Có thể kết hợp vector search với filter theo category, tenant hoặc trạng thái. Kiểm tra khả năng hỗ trợ filter của kNN theo phiên bản Elasticsearch và loại truy vấn đang dùng.
+Vector search can be combined with filters on category, tenant, or status. Verify kNN filter support for your Elasticsearch version and query type.
 
-## 10. Thực thi query và đọc SearchHits
+## 10. Executing queries and reading SearchHits
 
-### 10.1. SearchHits và SearchHit
+### 10.1. SearchHits and SearchHit
 
-`operations.search(...)` trả về SearchHits, không chỉ là danh sách entity. Mỗi SearchHit chứa metadata của một kết quả:
+`operations.search(...)` returns `SearchHits`, not just a list of entities. Each `SearchHit` contains metadata for a single result:
 
 - Document ID.
 - Score.
 - Sort values.
 - Highlight fields.
-- Inner hits nếu query có sử dụng.
-- Entity đã được map về kiểu Java.
+- Inner hits if used by the query.
+- Entity mapped to the Java type.
 
-SearchHits cung cấp metadata toàn request:
+`SearchHits` provides request-wide metadata:
 
-- Total hits và quan hệ total hits.
+- Total hits and total hits relation.
 - Max score.
-- Danh sách SearchHit.
-- Aggregations và suggest result.
+- List of `SearchHit` objects.
+- Aggregations and suggest results.
 - Execution duration.
-- Search shard statistics nếu có.
+- Search shard statistics if present.
 
-Ví dụ duyệt kết quả:
+Example iterating over results:
 
 ```java
 SearchHits<Product> hits = operations.search(
@@ -569,11 +569,11 @@ for (var hit : hits.getSearchHits()) {
 }
 ```
 
-Total hits relation có thể cho biết số lượng chính xác hoặc chỉ là cận dưới tùy cách Elasticsearch được yêu cầu đếm. Nếu API nghiệp vụ cần số lượng chính xác, cấu hình track total hits phù hợp và cân nhắc chi phí.
+The total hits relation may indicate an exact count or only a lower bound depending on how Elasticsearch was asked to count. If a business API requires exact counts, configure `track_total_hits` appropriately and weigh the cost.
 
-### 10.2. Khi chỉ cần entity
+### 10.2. When only entities are needed
 
-Nếu không cần score, highlight hoặc aggregation, có thể chuyển SearchHits thành danh sách content:
+If scores, highlights, or aggregations are not needed, `SearchHits` can be converted to a content list:
 
 ```java
 List<Product> products = hits.getSearchHits()
@@ -582,13 +582,13 @@ List<Product> products = hits.getSearchHits()
     .toList();
 ```
 
-Giữ SearchHits ở tầng service khi controller hoặc business logic cần score, total hits, execution duration hoặc metadata khác.
+Keep `SearchHits` in the service layer when controllers or business logic need scores, total hits, execution duration, or other metadata.
 
-## 11. Phân trang và tập kết quả lớn
+## 11. Pagination and large result sets
 
-### 11.1. Phân trang thông thường
+### 11.1. Standard pagination
 
-NativeQuery hỗ trợ Pageable:
+`NativeQuery` supports `Pageable`:
 
 ```java
 NativeQuery query = NativeQuery.builder()
@@ -603,26 +603,26 @@ SearchHits<Product> firstPage = operations.search(
 );
 ```
 
-Phân trang offset phù hợp cho các trang đầu với kích thước vừa phải. Elasticsearch giới hạn tổng số kết quả có thể lấy qua from/size bằng `index.max_result_window` mặc định thường là 10.000. Tăng giới hạn không phải cách tối ưu cho phân trang sâu.
+Offset pagination suits early pages with moderate page sizes. Elasticsearch caps total retrievable results via `from`/`size` with `index.max_result_window`, typically defaulting to 10,000. Raising the limit is not an optimal solution for deep pagination.
 
-### 11.2. Search after và Point in Time
+### 11.2. Search after and Point in Time
 
-Với tập dữ liệu lớn cần duyệt tuần tự, dùng search_after kết hợp Point in Time (PIT) thường phù hợp hơn offset pagination. NativeQuery kế thừa các thuộc tính như sort, searchAfter và pointInTime từ BaseQuery.
+For large datasets requiring sequential traversal, `search_after` combined with Point in Time (PIT) is usually a better fit than offset pagination. `NativeQuery` inherits properties such as `sort`, `searchAfter`, and `pointInTime` from `BaseQuery`.
 
-Quy trình tổng quát:
+General workflow:
 
-1. Mở PIT cho index cần duyệt.
-2. Tạo query có sort ổn định, bao gồm tie-breaker duy nhất.
-3. Lấy sort values của hit cuối trang.
-4. Dùng các sort values đó làm search_after cho trang tiếp theo.
-5. Tiếp tục cho đến khi hết kết quả.
-6. Đóng PIT trong finally hoặc try/finally để giải phóng tài nguyên.
+1. Open a PIT for the target index.
+2. Build a query with a deterministic sort, including a unique tie-breaker.
+3. Extract the sort values from the last hit of the page.
+4. Pass those sort values as `search_after` for the next page.
+5. Continue until no more results remain.
+6. Close the PIT in a `finally` or `try/finally` block to release resources.
 
-PIT giữ một góc nhìn dữ liệu ổn định trong thời gian duyệt. Nó tiêu thụ tài nguyên và cần được đóng khi hoàn tất. Không giữ PIT quá lâu hoặc tạo quá nhiều PIT đồng thời.
+PIT preserves a consistent view of data during traversal. It consumes resources and must be closed upon completion. Do not keep PITs open too long or create too many PITs concurrently.
 
-### 11.3. Streaming bằng SearchHitsIterator
+### 11.3. Streaming with SearchHitsIterator
 
-SearchOperations cung cấp `searchForStream` để đọc kết quả theo từng batch. Iterator này sử dụng scroll context và phải được đóng.
+`SearchOperations` provides `searchForStream` to read results in batches. This iterator uses a scroll context and must be closed.
 
 ```java
 import org.springframework.data.elasticsearch.core.SearchHitsIterator;
@@ -641,172 +641,172 @@ try (SearchHitsIterator<Product> iterator =
 }
 ```
 
-Không gom toàn bộ dữ liệu lớn vào ArrayList nếu mục tiêu là giảm bộ nhớ. Xử lý từng hit và bảo đảm iterator được đóng kể cả khi xử lý gặp exception.
+Do not collect an entire large dataset into an `ArrayList` if the goal is reducing memory usage. Process each hit and ensure the iterator is closed even if processing throws an exception.
 
-Scroll phù hợp cho một số tác vụ batch/export. Với phân trang tương tác sâu hoặc workload cần snapshot nhất quán, xem xét search_after + PIT.
+Scroll fits certain batch/export tasks. For interactive deep pagination or workloads needing a consistent snapshot, consider `search_after` + PIT.
 
-## 12. Multi-search và tách truy vấn
+## 12. Multi-search and splitting queries
 
-Khi dashboard cần nhiều widget độc lập, có thể gửi nhiều query trong một multi-search thay vì tuần tự gọi nhiều request search riêng biệt.
+When a dashboard needs multiple independent widgets, multiple queries can be sent in a single `multi-search` instead of sequentially issuing separate search requests.
 
-Ví dụ các query có thể gồm:
+Example queries might include:
 
-- Danh sách sản phẩm phù hợp.
-- Số lượng theo category.
-- Giá trung bình theo brand.
-- Số sản phẩm đang active.
+- List of matching products.
+- Counts by category.
+- Average price by brand.
+- Count of active products.
 
-SearchOperations cung cấp `multiSearch` với danh sách query và entity class. Hãy dùng cùng một IndexCoordinates khi các truy vấn nhắm đến cùng index, hoặc overload nhận danh sách index nếu từng query cần nguồn riêng.
+`SearchOperations` provides `multiSearch` taking a list of queries and entity classes. Use the same `IndexCoordinates` when queries target the same index, or the overload taking a list of indices if each query needs a separate source.
 
-Multi-search giảm số lần round-trip ở tầng ứng dụng nhưng không làm cho mỗi truy vấn miễn phí. Mỗi sub-search vẫn tiêu thụ tài nguyên shard. Giới hạn số query mỗi batch và đo thời gian tổng.
+Multi-search reduces round-trips at the application layer but does not make each query free. Every sub-search still consumes shard resources. Limit the number of queries per batch and measure total duration.
 
-## 13. Tối ưu NativeQuery
+## 13. Optimizing NativeQuery
 
-### 13.1. Chỉ lấy field cần thiết
+### 13.1. Fetch only required fields
 
-Nếu entity lớn nhưng màn hình chỉ cần vài field, dùng source filtering hoặc fields/doc values phù hợp. Điều này giảm dữ liệu truyền qua mạng và chi phí deserialize.
+If an entity is large while the screen only needs a few fields, use source filtering or appropriate fields/doc values. This reduces network transfer and deserialization overhead.
 
-Không tắt `_source` một cách tùy tiện nếu ứng dụng cần map document về domain entity hoặc dùng update/reindex sau này.
+Do not disable `_source` arbitrarily if the application needs to map documents back to domain entities or use update/reindex later.
 
-### 13.2. Đưa điều kiện lọc vào filter context
+### 13.2. Put filter conditions in filter context
 
-Điều kiện như tenant, status, category và khoảng thời gian thường không cần score. Dùng filter giúp tách relevance khỏi logic lọc và có thể cải thiện hiệu quả thực thi.
+Conditions like tenant, status, category, and time ranges usually do not need scoring. Using `filter` separates relevance from filtering logic and can improve execution efficiency.
 
-Luôn áp dụng tenant filter ở server-side service layer hoặc cơ chế bảo mật Elasticsearch. Không tin tenantId do client gửi nếu chưa được xác thực với principal.
+Always enforce tenant filters in the server-side service layer or via Elasticsearch security mechanisms. Do not trust a `tenantId` sent by the client without verifying it against the authenticated principal.
 
-### 13.3. Kiểm soát aggregation
+### 13.3. Controlling aggregations
 
-- Chỉ nhóm theo field keyword/numeric/date phù hợp.
-- Đặt size cho terms aggregation.
-- Dùng composite aggregation khi cần duyệt bucket lớn theo trang.
-- Tránh nhiều tầng cardinality cao nếu không cần.
-- Tách aggregation-only query khỏi truy vấn trả về nhiều document.
-- Xác minh kết quả cardinality nếu nghiệp vụ cần số đếm chính xác.
+- Group only on suitable `keyword`/numeric/date fields.
+- Set `size` on `terms` aggregations.
+- Use `composite` aggregations when paginating large bucket sets.
+- Avoid multiple high-cardinality nested levels unless necessary.
+- Separate aggregation-only queries from queries returning many documents.
+- Verify cardinality results if business logic requires exact counts.
 
-### 13.4. Giới hạn phân trang và timeout
+### 13.4. Bounding pagination and timeouts
 
-Đặt page size theo kích thước payload và UX. Không cho client tùy ý yêu cầu hàng chục nghìn kết quả. Đặt timeout ở query và ở tầng HTTP/service để tránh request treo vô hạn.
+Set page sizes according to payload size and UX. Do not let clients arbitrarily request tens of thousands of results. Set timeouts at both the query level and HTTP/service layers to prevent requests from hanging indefinitely.
 
-Timeout của search không đồng nghĩa mọi shard đều đã dừng ngay lập tức. Theo dõi partial result và shard failure nếu ứng dụng cần kết quả nghiêm ngặt.
+A search timeout does not mean every shard stopped immediately. Monitor partial results and shard failures if the application requires strict completeness.
 
-### 13.5. Theo dõi query thực tế
+### 13.5. Monitoring actual queries
 
-Dùng slow log, search stats, application tracing và metrics để xác định truy vấn chậm. Ghi log query name, index alias, thời gian thực thi, page size và trạng thái lỗi; tránh ghi dữ liệu nhạy cảm hoặc toàn bộ query chứa thông tin cá nhân.
+Use slow logs, search stats, application tracing, and metrics to identify slow queries. Log query names, index aliases, execution durations, page sizes, and error statuses; avoid logging sensitive data or full queries containing personal information.
 
-Có thể dùng profile API trong môi trường kiểm tra để phân tích query plan, nhưng không bật profile cho mọi request production vì chi phí bổ sung.
+The profile API can be used in test environments to analyze query plans, but do not enable profiling for every production request due to its overhead.
 
-## 14. Bảo mật và kiểm soát truy vấn
+## 14. Security and query control
 
-NativeQuery có sức biểu đạt lớn nên tầng service cần kiểm soát những gì người dùng cuối được phép yêu cầu.
+`NativeQuery` has high expressive power, so the service layer must restrict what end users are permitted to request.
 
-- Không nhận một object Query DSL tùy ý từ request HTTP rồi chuyển thẳng xuống Elasticsearch.
-- Allowlist field được phép sort, filter, aggregate và highlight.
-- Validate kiểu dữ liệu, khoảng thời gian, page size và danh sách ID.
-- Thêm tenant filter từ thông tin đã xác thực ở server.
-- Dùng index privileges và DLS/FLS nếu cần ranh giới bảo mật ở cluster.
-- Không để API truy vấn chuyên biệt trở thành đường vòng bỏ qua authorization của repository hoặc service.
-- Giới hạn quyền của service account theo index và thao tác thực tế.
+- Never accept an arbitrary Query DSL object from an HTTP request and forward it straight to Elasticsearch.
+- Allowlist fields permitted for sorting, filtering, aggregating, and highlighting.
+- Validate data types, time ranges, page sizes, and ID lists.
+- Inject tenant filters from server-side authenticated context.
+- Use index privileges and DLS/FLS when cluster-level security boundaries are required.
+- Do not let specialized query APIs become a bypass around repository or service authorization.
+- Restrict service account permissions to actual required indices and operations.
 
-Alias filter không thay thế security policy. Query filter do ứng dụng tự xây dựng cũng không thay thế DLS khi cần bảo vệ dữ liệu trước nhiều loại client truy cập trực tiếp.
+Alias filters do not replace security policies. Application-built query filters also do not replace DLS when data must be protected across multiple direct client types.
 
-## 15. Xử lý lỗi khi chạy Operations
+## 15. Error handling when running Operations
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Field not found hoặc query lỗi | Mapping không có field hoặc sai tên | Đọc mapping và kiểm tra tên field thực tế |
-| Query trả về rỗng | Filter quá chặt, sai keyword/text hoặc sai timezone | Đối chiếu request DSL và document mẫu |
-| Nested query không có kết quả | Field được map là object thay vì nested | Kiểm tra mapping và thiết kế lại index nếu cần |
-| Aggregation không có bucket | Field thiếu doc values hoặc query lọc hết dữ liệu | Kiểm tra mapping, filter và sample document |
-| Sort lỗi | Sort trên text field không có keyword subfield | Dùng field keyword hoặc mapping phù hợp |
-| Too many buckets | Aggregation cardinality cao hoặc size quá lớn | Giảm bucket, filter, dùng composite |
-| Circuit breaker | Query/aggregation vượt giới hạn tài nguyên | Giảm cardinality, concurrency, page size |
-| Connection/timeout | Cluster hoặc network chậm | Kiểm tra health, timeout, connection pool và retry |
-| Mapping exception | Entity mapping không khớp index hiện có | Kiểm tra @Field, converter và schema migration |
+| Field not found or query error | Mapping lacks field or wrong name | Read mapping and verify actual field names |
+| Query returns empty | Overly strict filter, keyword/text mismatch, or wrong timezone | Cross-check request DSL and sample documents |
+| Nested query returns no results | Field mapped as `object` instead of `nested` | Check mapping and redesign index if needed |
+| Aggregation has no buckets | Field lacks doc values or query filters out all data | Check mapping, filters, and sample documents |
+| Sort error | Sorting on `text` field without `keyword` subfield | Use a `keyword` field or suitable mapping |
+| Too many buckets | High-cardinality aggregation or excessive `size` | Reduce buckets, filter, or use `composite` |
+| Circuit breaker | Query/aggregation exceeds resource limits | Reduce cardinality, concurrency, and page size |
+| Connection/timeout | Slow cluster or network | Check health, timeouts, connection pool, and retries |
+| Mapping exception | Entity mapping does not match existing index | Check `@Field`, converters, and schema migration |
 
-Spring Data dịch nhiều lỗi client thành DataAccessException tương ứng. Nên phân loại lỗi theo nguyên nhân: validation/mapping, authorization, conflict, timeout hoặc cluster overload. Chỉ retry lỗi tạm thời; không retry vô hạn query sai field hoặc thiếu quyền.
+Spring Data translates many client errors into corresponding `DataAccessException` types. Categorize errors by root cause: validation/mapping, authorization, conflict, timeout, or cluster overload. Only retry transient errors; do not endlessly retry queries with invalid fields or missing permissions.
 
-## 16. Kiểm thử truy vấn chuyên biệt
+## 16. Testing specialized queries
 
-### 16.1. Kiểm thử logic
+### 16.1. Testing logic
 
-Với mỗi NativeQuery, chuẩn bị document đại diện cho:
+For each `NativeQuery`, prepare representative documents covering:
 
-- Một document khớp toàn bộ điều kiện.
-- Document chỉ khớp match nhưng sai filter.
-- Document có field thiếu hoặc null.
-- Document có nhiều phần tử nested.
-- Document nằm ở ranh giới range.
-- Document có giá trị keyword khác nhau về chữ hoa/thường nếu normalizer được dùng.
+- A document matching all conditions.
+- A document matching the `match` clause but failing a `filter`.
+- A document with missing or null fields.
+- A document with multiple nested elements.
+- Documents sitting right on range boundaries.
+- Documents with varying keyword casing if a normalizer is used.
 
-Kiểm tra kết quả SearchHits, score, sort values và aggregations riêng biệt. Không chỉ assert danh sách ID nếu query có relevance hoặc aggregation.
+Verify `SearchHits`, scores, sort values, and aggregations separately. Do not assert only ID lists when queries involve relevance or aggregations.
 
-### 16.2. Kiểm thử mapping và integration
+### 16.2. Mapping and integration testing
 
-Test nên chạy với Elasticsearch version phù hợp với môi trường triển khai. Dùng index riêng cho test, tạo mapping trước khi nạp fixture và xóa index test sau khi hoàn tất.
+Tests should run against an Elasticsearch version matching the deployment environment. Use dedicated indices for tests, create mappings before loading fixtures, and clean up test indices afterward.
 
-Kiểm tra:
+Verify:
 
-- Query builder tạo ra kết quả đúng.
-- Mapping converter map entity và field đúng.
-- Alias hoặc IndexCoordinates trỏ đúng index.
-- Nested query giữ quan hệ object.
-- Aggregation trả đúng bucket/metric.
-- PIT/streaming được đóng khi test kết thúc.
-- Lỗi mapping và permission được xử lý đúng.
+- Query builders produce expected results.
+- Mapping converters map entities and fields accurately.
+- Aliases or `IndexCoordinates` target the intended index.
+- Nested queries preserve object relationships.
+- Aggregations return expected buckets/metrics.
+- PIT/streaming resources are closed when tests finish.
+- Mapping and permission errors are handled appropriately.
 
-Mock ElasticsearchOperations phù hợp để test service logic và cách service xây dựng/dispatch query. Mock không chứng minh Elasticsearch thực thi Query DSL đúng; cần integration test cho các query chuyên biệt.
+Mocking `ElasticsearchOperations` fits testing service logic and how services construct/dispatch queries. Mocking does not prove Elasticsearch executes the Query DSL properly; integration tests are required for specialized queries.
 
-## 17. Bài thực hành
+## 17. Hands-on exercise
 
-Xây dựng service tìm kiếm catalog với các chức năng:
+Build a catalog search service with the following features:
 
-1. Tạo Product entity có name, category, status, price, createdAt và variants nested.
-2. Inject ElasticsearchOperations vào ProductSearchService.
-3. Viết CriteriaQuery cho truy vấn category và khoảng giá.
-4. Viết NativeQuery bool để tìm sản phẩm theo tên và lọc status/category.
-5. Viết nested query để tìm variant màu đen còn hàng.
-6. Thêm range query theo thời gian và sort theo createdAt.
-7. Thêm terms aggregation theo category và average price.
-8. Đọc SearchHits và trả score, total hits, duration về DTO.
-9. Dùng SearchHitsIterator để xuất một tập dữ liệu lớn theo batch.
-10. Thêm kNN query nếu phiên bản Spring Data Elasticsearch và mapping vector hỗ trợ.
-11. Viết integration test cho từng trường hợp đúng/sai.
-12. Đo thời gian query và điều chỉnh filter, page size, aggregation size.
+1. Create a `Product` entity with `name`, `category`, `status`, `price`, `createdAt`, and nested `variants`.
+2. Inject `ElasticsearchOperations` into `ProductSearchService`.
+3. Write a `CriteriaQuery` for category and price range filtering.
+4. Write a `NativeQuery` `bool` query to search products by name and filter status/category.
+5. Write a `nested` query to find an in-stock black variant.
+6. Add a date range query and sort by `createdAt`.
+7. Add a `terms` aggregation by `category` and an average `price` aggregation.
+8. Read `SearchHits` and map scores, total hits, and duration into a DTO.
+9. Use `SearchHitsIterator` to export a large dataset in batches.
+10. Add a kNN query if your Spring Data Elasticsearch version and vector mapping support it.
+11. Write integration tests for each positive and negative case.
+12. Measure query duration and tune filters, page sizes, and aggregation sizes.
 
-### Câu hỏi thảo luận
+### Discussion questions
 
-- Khi nào ElasticsearchOperations phù hợp hơn repository?
-- CriteriaQuery và NativeQuery khác nhau ở mức biểu đạt nào?
-- Vì sao NativeQuery dùng builder từ Elasticsearch Java API Client?
-- Khi nào nên dùng `withFilter` thay cho `must`?
-- Vì sao nested query cần mapping nested?
-- `SearchHits` khác danh sách entity ở những thông tin nào?
-- Khi nào total hits chỉ là lower bound?
-- Vì sao aggregation có thể trả kết quả dù danh sách hit rỗng?
-- Khi nào dùng search_after + PIT thay cho PageRequest?
-- Vì sao SearchHitsIterator phải được đóng?
-- Multi-search giảm round-trip nhưng vẫn có chi phí shard như thế nào?
-- Làm sao bảo đảm NativeQuery không bỏ qua tenant authorization?
+- When is `ElasticsearchOperations` a better fit than a repository?
+- How do `CriteriaQuery` and `NativeQuery` differ in expressive power?
+- Why does `NativeQuery` use builders from the Elasticsearch Java API Client?
+- When should `withFilter` be used instead of `must`?
+- Why does a nested query require a `nested` mapping?
+- What information does `SearchHits` hold beyond a list of entities?
+- When is total hits only a lower bound?
+- Why can aggregations return results even when the hit list is empty?
+- When should `search_after` + PIT be used instead of `PageRequest`?
+- Why must `SearchHitsIterator` be closed?
+- How does multi-search reduce round-trips while still incurring shard costs?
+- How do you ensure `NativeQuery` never bypasses tenant authorization?
 
-## 18. Checklist production
+## 18. Production checklist
 
-- [ ] Đã inject ElasticsearchOperations như bean dùng chung.
-- [ ] Đã xác định entity mapping và index/alias đích.
-- [ ] Đã chọn CriteriaQuery hoặc NativeQuery theo độ phức tạp.
-- [ ] Đã dùng đúng package NativeQuery của Elasticsearch Java Client integration.
-- [ ] Đã phân biệt must/should/must_not/filter.
-- [ ] Đã xác minh nested query khớp mapping nested.
-- [ ] Đã giới hạn page size, sort field và aggregation size.
-- [ ] Đã kiểm soát total hits và timeout theo yêu cầu API.
-- [ ] Đã xử lý SearchHits metadata và aggregation result theo kiểu dữ liệu.
-- [ ] Đã đóng SearchHitsIterator và PIT sau khi dùng.
-- [ ] Đã kiểm tra late/partial results và shard failures khi cần.
-- [ ] Đã áp dụng tenant filter và authorization phía server.
-- [ ] Đã giới hạn quyền service account và không nhận raw Query DSL từ client.
-- [ ] Đã có integration test trên Elasticsearch version tương thích.
-- [ ] Đã theo dõi query latency, slow log, failures và circuit breaker.
+- [ ] `ElasticsearchOperations` is injected as a shared bean.
+- [ ] Entity mapping and target index/alias are clearly defined.
+- [ ] `CriteriaQuery` or `NativeQuery` is chosen according to complexity.
+- [ ] Correct `NativeQuery` package for the Elasticsearch Java Client integration is used.
+- [ ] `must`/`should`/`must_not`/`filter` are properly distinguished.
+- [ ] Nested queries are verified to match `nested` mappings.
+- [ ] Page size, sort fields, and aggregation size are bounded.
+- [ ] Total hits tracking and timeouts are controlled per API requirements.
+- [ ] `SearchHits` metadata and aggregation results are handled with proper types.
+- [ ] `SearchHitsIterator` and PITs are closed after use.
+- [ ] Late/partial results and shard failures are checked when needed.
+- [ ] Tenant filters and authorization are enforced server-side.
+- [ ] Service account permissions are restricted and raw Query DSL is never accepted from clients.
+- [ ] Integration tests exist on a compatible Elasticsearch version.
+- [ ] Query latency, slow logs, failures, and circuit breakers are monitored.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
 - [Spring Data Elasticsearch — Elasticsearch Operations](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/template.html)
 - [Spring Data Elasticsearch — Object Mapping](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/object-mapping.html)
@@ -817,5 +817,4 @@ Xây dựng service tìm kiếm catalog với các chức năng:
 - [SearchOperations API](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/core/SearchOperations.html)
 - [SearchHits API](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/core/SearchHits.html)
 
-ElasticsearchOperations cung cấp lớp thao tác domain thống nhất cho ứng dụng Spring. NativeQuery mở rộng khả năng đó bằng toàn bộ Query DSL có kiểu dữ liệu của Elasticsearch Java API Client. Khi chọn đúng query abstraction, đọc SearchHits đầy đủ, kiểm soát filter/aggregation và quản lý phân trang/streaming đúng cách, ứng dụng có thể triển khai truy vấn chuyên biệt mà vẫn giữ được cấu trúc service, mapping và kiểm soát bảo mật của Spring Data Elasticsearch.
-
+`ElasticsearchOperations` provides a unified domain operations layer for Spring applications. `NativeQuery` extends that capability with the full typed Query DSL of the Elasticsearch Java API Client. By choosing the right query abstraction, reading `SearchHits` completely, controlling filters/aggregations, and properly managing pagination/streaming, applications can implement specialized queries while preserving Spring Data Elasticsearch's service structure, mappings, and security controls.

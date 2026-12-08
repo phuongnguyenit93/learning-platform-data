@@ -1,34 +1,34 @@
-# Lọc nội dung kho bằng `content filter` và `exclusiveContent` trong Gradle
+# Filtering Repository Content with `content` Filters and `exclusiveContent` in Gradle
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to Solve
 
-Một ứng dụng JVM có thể dùng thư viện công khai từ Maven Central, thư viện nội bộ từ Maven repository của công ty, snapshot từ một kho thử nghiệm và plugin Gradle từ plugin portal. Nếu chỉ viết nhiều dòng `maven { url = ... }`, bạn đang giao cho Gradle quyền tìm **nhiều tọa độ dependency ở nhiều kho** theo quy tắc resolution. Điều này dẫn đến ba vấn đề:
+A JVM application may use public libraries from Maven Central, internal libraries from a corporate Maven repository, snapshots from a staging repository, and Gradle plugins from the Plugin Portal. Simply writing multiple `maven { url = ... }` lines grants Gradle permission to look up **many dependency coordinates across many repositories** according to resolution rules. This leads to three problems:
 
-- **Hiệu năng:** truy vấn những kho mà chắc chắn không chứa module cần tìm.
-- **Độ tin cậy:** repository A và B chứa cùng `group:name:version` nhưng metadata/artifact khác nhau, hoặc repository đáng tin tạm thời không đáp ứng.
-- **An toàn chuỗi cung ứng:** tên thư viện nội bộ bị gửi đến kho công khai; nếu một package cùng tên được xuất bản ở nơi không đáng tin, việc chọn nguồn sai có thể trở thành dependency confusion.
+- **Performance:** querying repositories that definitely do not contain the target module.
+- **Reliability:** repositories A and B hold the same `group:name:version` with differing metadata/artifacts, or a trusted repository is temporarily unavailable.
+- **Supply-chain security:** internal library names get sent to public repositories; if a package with the same name is published in an untrusted place, selecting the wrong source becomes dependency confusion.
 
-Gradle có hai cơ chế quan trọng:
+Gradle provides two key mechanisms:
 
-1. `content { ... }`: lọc **những tọa độ một repository riêng lẻ được phép cung cấp**. Bạn phải tự đặt filter ở các repository có liên quan.
-2. `exclusiveContent { forRepository { ... }; filter { ... } }`: khẳng định **các tọa độ khớp filter chỉ được tìm trong repository được chỉ định**, và những repository khác tự bị loại khỏi khả năng cung cấp chúng.
+1. `content { ... }`: filters **which coordinates an individual repository is allowed to supply**. You must configure filters on all relevant repositories yourself.
+2. `exclusiveContent { forRepository { ... }; filter { ... } }`: asserts that **coordinates matching the filter may only be searched in the designated repository**, and other repositories are automatically excluded from supplying them.
 
-**Thông điệp cốt lõi:** `content` là ràng buộc cục bộ trên từng kho; `exclusiveContent` là quan hệ độc quyền giữa **tọa độ module** và **một hoặc một nhóm kho**. Hai cơ chế ảnh hưởng **nơi Gradle được tìm dependency**, không tự xác thực chữ ký artifact, không thay thế HTTPS/credentials và không quyết định nơi publish.
+**Core message:** `content` is a local constraint on each individual repository; `exclusiveContent` is an exclusive binding between **module coordinates** and **one or a group of repositories**. Both mechanisms affect **where Gradle is allowed to search for dependencies**; they do not verify artifact signatures, replace HTTPS/credentials, or dictate where to publish.
 
-Sau bài này bạn sẽ:
-- Viết được `includeGroup`, `excludeGroup`, `includeModule`, `includeGroupByRegex` cùng các biến thể liên quan.
-- Phân biệt group chính xác với group kèm subgroups.
-- Dự đoán repo nào được tìm khi có nhiều filter và repository order.
-- Viết cấu hình `exclusiveContent` đúng Groovy DSL.
-- Chọn nơi khai báo ở `build.gradle` hay `settings.gradle`, tách project dependencies khỏi plugin resolution.
-- Hiểu repository stickiness, transitive dependencies, snapshot/release repository filtering.
-- Thiết kế ví dụ offline/online kiểm chứng, chẩn đoán lỗi thiếu module và giới hạn bảo mật.
+After this lesson, you will:
+- Write `includeGroup`, `excludeGroup`, `includeModule`, `includeGroupByRegex`, and related variants.
+- Distinguish exact groups from groups with subgroups.
+- Predict which repository gets queried when multiple filters and repository orders interact.
+- Write `exclusiveContent` configurations in proper Groovy DSL.
+- Choose between declaring in `build.gradle` versus `settings.gradle`, keeping project dependencies separate from plugin resolution.
+- Understand repository stickiness, transitive dependencies, and snapshot/release repository filtering.
+- Design verifiable offline/online examples, diagnose missing-module errors, and understand security boundaries.
 
-**Môi trường:** Gradle **Groovy DSL** (`build.gradle` và `settings.gradle`). Ví dụ Java minh họa dùng Java 17+. Trên Linux/macOS chạy `./gradlew`; Windows PowerShell dùng `.\gradlew.bat`. Phần API `includeGroupAndSubgroups` đòi hỏi Gradle hỗ trợ tính năng này (được giới thiệu từ Gradle 8.1); trên bản cũ phải dùng include chính xác hoặc regex phù hợp.
+**Environment:** Gradle **Groovy DSL** (`build.gradle` and `settings.gradle`). Illustrative Java examples use Java 17+. On Linux/macOS run `./gradlew`; on Windows PowerShell use `.\gradlew.bat`. The `includeGroupAndSubgroups` API requires a Gradle version supporting this feature (introduced in Gradle 8.1); on older versions use exact includes or appropriate regexes.
 
-## 2. Repository resolution khác dependency declaration
+## 2. Repository Resolution Differs from Dependency Declaration
 
-Một dependency Maven thông thường có dạng:
+A typical Maven dependency has the form:
 
 ~~~text
 group : name : version
@@ -36,7 +36,7 @@ org.apache.commons : commons-lang3 : 3.17.0
 com.acme.platform : auth-client : 1.4.0
 ~~~
 
-Khi bạn khai:
+When you declare:
 
 ~~~groovy
 dependencies {
@@ -44,7 +44,7 @@ dependencies {
 }
 ~~~
 
-bạn chỉ nói **cần module nào**. Repository quyết định Gradle **được tìm module đó ở đâu**. Chẳng hạn:
+you only state **which module is needed**. Repositories determine **where Gradle can search for that module**. For example:
 
 ~~~groovy
 repositories {
@@ -55,25 +55,25 @@ repositories {
 }
 ~~~
 
-Với cấu hình có nhiều repository, thứ tự khai báo có ý nghĩa: Gradle tìm metadata/module theo các repository được phép và khi đã xác định nguồn cho một module, nó thường cố tải các artifact của module từ **cùng nguồn đã chọn** (repository stickiness). Không nên suy diễn rằng Gradle sẽ vô điều kiện tải JAR từ kho B chỉ vì kho A có metadata nhưng thiếu artifact.
+With multiple repositories configured, declaration order matters: Gradle looks up metadata/modules across permitted repositories and, once a source is determined for a module, typically tries to download that module's artifacts from **the same chosen source** (repository stickiness). Do not assume Gradle will unconditionally fetch a JAR from repo B just because repo A has metadata without the artifact.
 
-**URL `repo.company.example` trên đây là ví dụ hình thức**; nếu chưa thay bằng repository có thật, build sẽ không tải được dependency nội bộ. Những bài thực hành chạy thật ở phần 7 dùng Maven Central và một module công khai.
+**The `repo.company.example` URL above is a formal placeholder**; without replacing it with a real repository, the build cannot download internal dependencies. The runnable lab in Section 7 uses Maven Central and a public module.
 
-### 2.1. Filter tác động lên *tọa độ*, không lên file đang tải
+### 2.1. Filters Act on *Coordinates*, Not on Files Being Downloaded
 
-| Câu hỏi | Thành phần chịu trách nhiệm |
+| Question | Responsible Component |
 | --- | --- |
-| Module nào được yêu cầu? | `dependencies { ... }`, constraints, platform, plugins |
-| Repo nào được phép chứa module? | `repositories { ... content { ... } }` và `exclusiveContent` |
-| Version nào được chọn? | Dependency resolution, constraints, conflict resolution, locking... |
-| Artifact có đúng nguồn/nội dung đáng tin? | Repository trust, HTTPS, dependency verification, checksums/signatures khi cấu hình |
-| Nơi publish artifact lên? | `publishing { repositories { ... } }`, tách khỏi filter của dependency resolution |
+| Which module is requested? | `dependencies { ... }`, constraints, platforms, plugins |
+| Which repo is allowed to hold the module? | `repositories { ... content { ... } }` and `exclusiveContent` |
+| Which version is selected? | Dependency resolution, constraints, conflict resolution, locking, etc. |
+| Is the artifact from a trusted source/clean content? | Repository trust, HTTPS, dependency verification, checksums/signatures when configured |
+| Where are artifacts published to? | `publishing { repositories { ... } }`, separate from dependency resolution filters |
 
-Đừng hiểu `includeGroup` là cơ chế **copy/upload** artifact đến repository. Nó chỉ hướng dẫn quá trình **đọc/tìm dependency**.
+Do not think of `includeGroup` as a mechanism to **copy/upload** artifacts to a repository. It only guides **dependency reading/lookup**.
 
-## 3. `content { }`: cho phép và từ chối trên từng repository
+## 3. `content { }`: Allowing and Denying on Each Repository
 
-Repository content filtering dùng block `content` bên trong repository definition:
+Repository content filtering uses a `content` block inside a repository definition:
 
 ~~~groovy
 repositories {
@@ -91,21 +91,21 @@ repositories {
 }
 ~~~
 
-Diễn giải:
-- Kho nội bộ **chỉ** được tìm cho group `com.acme.platform`.
-- Maven Central được tìm cho mọi group **trừ** `com.acme.platform`.
-- Quy tắc exclude ở Maven Central là quyết định bạn khai báo **riêng**; nó không tự phát sinh từ `includeGroup` của kho nội bộ.
-- Vì thế có thể bảo vệ nhóm nội bộ khỏi bị gửi tới Maven Central **nếu bạn khai đầy đủ các filter ở tất cả kho khác**. Nhưng việc bảo trì thủ công sẽ khó khi số repository tăng.
+Interpretation:
+- The internal repository is **only** queried for the `com.acme.platform` group.
+- Maven Central is queried for all groups **except** `com.acme.platform`.
+- The exclude rule on Maven Central is a **separate** decision you declare; it does not arise automatically from `includeGroup` on the internal repository.
+- Thus, you can protect internal groups from being sent to Maven Central **if you declare complete filters across all other repositories**. However, manual maintenance becomes error-prone as the number of repositories grows.
 
-### 3.1. Ngữ nghĩa include/exclude
+### 3.1. Include/Exclude Semantics
 
-Mặc định một repository không có content filter sẽ nhận mọi tọa độ có thể hỗ trợ:
+By default, a repository without a content filter accepts any coordinates it can support:
 
-1. Nếu **chỉ include**, repo chỉ được phép cung cấp những gì khớp include; các module còn lại bị loại ngầm.
-2. Nếu **chỉ exclude**, repo có thể cung cấp mọi thứ trừ những gì bị exclude.
-3. Nếu có **cả include và exclude**, module phải **khớp ít nhất một include** và **không khớp exclude**.
+1. If **only includes** are present, the repo is allowed to provide only what matches an include; everything else is implicitly excluded.
+2. If **only excludes** are present, the repo can provide anything except what is excluded.
+3. If **both includes and excludes** are present, a module must **match at least one include** and **not match any exclude**.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 repositories {
@@ -119,30 +119,30 @@ repositories {
 }
 ~~~
 
-Repo được phép chứa các group khớp pattern `com\.acme\..*`, nhưng module `com.acme.legacy:old-api` bị loại. Đây là phép lọc trên **group/module của dependency**, không lọc tên file JAR. Lưu ý Groovy string chứa regex phải được escape đúng: trong single-quoted Groovy source `'com\\.acme\\..*'` truyền các dấu `\` cần thiết cho regex.
+The repo is allowed to serve groups matching `com\.acme\..*`, except module `com.acme.legacy:old-api` is excluded. Filtering operates on **dependency group/module**, not JAR filenames. Note that Groovy regex strings must be escaped properly: in single-quoted Groovy source, `'com\\.acme\\..*'` passes the required backslashes to the regex engine.
 
-**Không suy ra** rằng một repository có `includeGroup 'com.acme.platform'` sẽ tự được hỏi khi Gradle resolve `com.acme.platform.auth:client`. `includeGroup` khớp **chính xác** tên group; hãy dùng `includeGroupAndSubgroups` (trên Gradle hỗ trợ) hoặc regex được kiểm chứng nếu muốn nhiều subgroup.
+**Do not infer** that a repository with `includeGroup 'com.acme.platform'` will automatically be queried when Gradle resolves `com.acme.platform.auth:client`. `includeGroup` matches the **exact** group name; use `includeGroupAndSubgroups` (on supported Gradle versions) or a tested regex if multiple subgroups are needed.
 
-### 3.2. Các API lọc thường gặp
+### 3.2. Common Filtering APIs
 
-| API Groovy DSL | Ý nghĩa | Ví dụ |
+| Groovy DSL API | Meaning | Example |
 | --- | --- | --- |
-| `includeGroup 'g'` | Chỉ định **một group** chính xác | `includeGroup 'org.apache.commons'` |
-| `excludeGroup 'g'` | Loại một group chính xác | `excludeGroup 'com.acme.internal'` |
-| `includeGroupByRegex 'regex'` | Bao gồm group khớp biểu thức chính quy | `includeGroupByRegex 'com\\.acme\\..*'` |
-| `excludeGroupByRegex 'regex'` | Loại group theo regex | `excludeGroupByRegex 'com\\.acme.*'` |
-| `includeGroupAndSubgroups 'g'` | Bao gồm group và những group có tiền tố `g.` | `includeGroupAndSubgroups 'com.acme'` |
-| `excludeGroupAndSubgroups 'g'` | Loại group và những group con tương ứng | `excludeGroupAndSubgroups 'com.acme'` |
-| `includeModule 'g', 'name'` | Chỉ định một module `group:name` | `includeModule 'org.slf4j', 'slf4j-api'` |
-| `excludeModule 'g', 'name'` | Loại module `group:name` cụ thể | `excludeModule 'com.acme', 'legacy'` |
+| `includeGroup 'g'` | Specifies **one exact group** | `includeGroup 'org.apache.commons'` |
+| `excludeGroup 'g'` | Excludes one exact group | `excludeGroup 'com.acme.internal'` |
+| `includeGroupByRegex 'regex'` | Includes groups matching a regular expression | `includeGroupByRegex 'com\\.acme\\..*'` |
+| `excludeGroupByRegex 'regex'` | Excludes groups by regex | `excludeGroupByRegex 'com\\.acme.*'` |
+| `includeGroupAndSubgroups 'g'` | Includes the group and groups prefixed by `g.` | `includeGroupAndSubgroups 'com.acme'` |
+| `excludeGroupAndSubgroups 'g'` | Excludes the group and its subgroups | `excludeGroupAndSubgroups 'com.acme'` |
+| `includeModule 'g', 'name'` | Specifies a `group:name` module | `includeModule 'org.slf4j', 'slf4j-api'` |
+| `excludeModule 'g', 'name'` | Excludes a specific `group:name` module | `excludeModule 'com.acme', 'legacy'` |
 
-Gradle còn hỗ trợ các filter chi tiết khác (version, configuration, attributes) ở API `RepositoryContentDescriptor`. Không nên tự chế điều kiện lọc metadata bên ngoài hợp đồng API hoặc dùng regex quá rộng khi tọa độ có thể liệt kê cụ thể.
+Gradle also supports finer-grained filters (version, configuration, attributes) on the `RepositoryContentDescriptor` API. Avoid inventing custom metadata filtering outside the API contract or writing overly broad regexes when coordinates can be listed explicitly.
 
-**Về group con:** `includeGroupAndSubgroups 'com.acme'` khớp `com.acme` và `com.acme.foo`, nhưng không nên khớp `com.acmefoo`. Khi hỗ trợ Gradle cũ không có method này, regex tương đương về ý nghĩa thường là `com\\.acme(\\..*)?`; kiểm tra riêng cú pháp regex/Groovy escaping và phiên bản đang chạy.
+**Regarding subgroups:** `includeGroupAndSubgroups 'com.acme'` matches `com.acme` and `com.acme.foo`, while not matching `com.acmefoo`. When supporting older Gradle versions lacking this method, a semantically equivalent regex is typically `com\\.acme(\\..*)?`; verify regex/Groovy escaping and your running Gradle version separately.
 
-### 3.3. Lọc theo module thay vì toàn group
+### 3.3. Filtering by Module Instead of Whole Group
 
-Giả sử một nhóm `org.acme` có hầu hết thư viện công khai nhưng duy nhất `org.acme:billing-core` phải lấy từ kho nội bộ:
+Suppose group `org.acme` hosts mostly public libraries, except `org.acme:billing-core` must come from an internal repository:
 
 ~~~groovy
 repositories {
@@ -156,19 +156,19 @@ repositories {
 }
 ~~~
 
-Đoạn này **không đủ để đảm bảo độc quyền** vì Maven Central chưa bị exclude module đó. Muốn giới hạn chắc chắn nguồn cung cấp cho một module, nên dùng `exclusiveContent` như phần 4.
+This snippet is **not sufficient to guarantee exclusivity** because Maven Central has not excluded that module. To strictly restrict the source for one module, use `exclusiveContent` as shown in Section 4.
 
-### 3.4. Lọc version có thể cần thiết nhưng phải hiểu ngữ nghĩa
+### 3.4. Version Filtering Can Be Useful, but Understand Its Semantics
 
-Gradle có các thao tác lọc chi tiết theo version trong repository content descriptor, gồm cơ chế version hoặc version pattern theo API và phiên bản hỗ trợ. Đừng nhầm **lọc repository theo version** với **version selection** hoặc dependency constraints. Nếu tổ chức muốn release và snapshot đi hai kho Maven riêng, thường nên dùng API `mavenContent` chuyên biệt (`releasesOnly`, `snapshotsOnly`) thay vì tự regex mọi chuỗi `-SNAPSHOT`.
+Gradle supports granular version filtering on repository content descriptors, including version or version pattern methods depending on API and version support. Do not confuse **repository filtering by version** with **version selection** or dependency constraints. If an organization separates releases and snapshots into two Maven repositories, prefer the dedicated `mavenContent` API (`releasesOnly`, `snapshotsOnly`) rather than writing regexes for every `-SNAPSHOT` string.
 
-## 4. `exclusiveContent { }`: ràng buộc nguồn độc quyền
+## 4. `exclusiveContent { }`: Binding an Exclusive Source
 
-Đây là điểm khác biệt chính giữa hai công cụ.
+This is the key difference between the two tools.
 
-### 4.1. Tại sao content filter thông thường chưa đủ?
+### 4.1. Why Are Ordinary Content Filters Not Enough?
 
-Ví dụ:
+Example:
 
 ~~~groovy
 repositories {
@@ -182,11 +182,11 @@ repositories {
 }
 ~~~
 
-Repo nội bộ được phép chứa `com.acme.internal`, **nhưng Maven Central không bị cấm** tìm group này. Nếu cần bảo đảm `com.acme.internal:secret-api` chỉ được tìm từ nguồn nội bộ, phải exclude group ở tất cả repo khác; thêm repo mới sau này có thể phá quy tắc.
+The internal repo is permitted to serve `com.acme.internal`, **but Maven Central is not forbidden** from searching that group. If you must guarantee `com.acme.internal:secret-api` is looked up only from the internal source, you must exclude the group on every other repository; adding a new repository later could break the rule.
 
-`exclusiveContent` biểu diễn chính sách ở **một chỗ**: group đó chỉ được tìm trong kho được chỉ định; Gradle tự thiết lập loại trừ tương ứng trên các kho khác.
+`exclusiveContent` expresses the policy in **one place**: that group may only be searched in the designated repository; Gradle automatically sets up corresponding exclusions on all other repositories.
 
-### 4.2. Cú pháp Groovy DSL được khuyên dùng
+### 4.2. Recommended Groovy DSL Syntax
 
 ~~~groovy
 repositories {
@@ -206,25 +206,25 @@ repositories {
 }
 ~~~
 
-Giải thích chính xác:
-- `forRepository { maven { ... } }` khai báo kho (hoặc nhà máy tạo kho) độc quyền cho nhóm tọa độ xác định.
-- `filter { includeGroupAndSubgroups 'com.acme' }` nói `com.acme` và mọi subgroup `com.acme.*` **chỉ** được tìm trong kho đó.
-- Maven Central được đặt trước trong đoạn trên **vẫn sẽ không được truy vấn** cho các tọa độ khớp `com.acme`, vì exclusiveContent mạnh hơn thứ tự repository.
-- Kho nội bộ **không** được tìm các module bên ngoài tập exclusive đó, trừ khi bạn cấu hình cấu trúc khác phù hợp.
-- Nếu một module `com.acme.foo:bar:1.0` **không tồn tại** trong kho được cho phép, Gradle **không fallback** sang Maven Central để tìm module đó. Đây là hành vi mong muốn của chính sách độc quyền, không phải lỗi để “sửa” bằng cách bỏ filter.
+Exact explanation:
+- `forRepository { maven { ... } }` declares the exclusive repository (or repository factory) for the specified coordinates.
+- `filter { includeGroupAndSubgroups 'com.acme' }` states that `com.acme` and all `com.acme.*` subgroups are searched **only** in that repository.
+- Maven Central placed first above **will still not be queried** for coordinates matching `com.acme`, because `exclusiveContent` overrides repository order.
+- The internal repository **is not** queried for modules outside that exclusive set, unless you configure another appropriate structure.
+- If a module `com.acme.foo:bar:1.0` **does not exist** in the permitted repository, Gradle **does not fall back** to Maven Central to search for it. That is the intended behavior of an exclusive policy, not a bug to "fix" by removing the filter.
 
-Ví dụ URL trên là giả định, dùng cho **hệ thống có kho thật**. Không chạy nguyên đoạn rồi kỳ vọng truy cập thành công vào `repo.company.example`.
+The URL above is hypothetical, meant for **systems with a real repository**. Do not run this snippet verbatim expecting successful access to `repo.company.example`.
 
-### 4.3. Quy tắc API trong `exclusiveContent`
+### 4.3. API Rules Inside `exclusiveContent`
 
-- `filter` của exclusive content chỉ nhận **inclusive filters** như `includeGroup`, `includeGroupAndSubgroups`, `includeModule`, regex tương ứng. Không đặt `excludeGroup` trong `filter` của exclusive content.
-- `forRepository` dành cho một kho; API cũng có `forRepositories` nếu nhiều kho đáng tin cùng được phép chứa tập tọa độ.
-- **Exclusive không có nghĩa chỉ một repository duy nhất cho toàn bộ build.** Một tập module được đánh dấu exclusive có thể có một hoặc nhiều kho được chỉ định; các module ngoài tập đó vẫn do những repo phù hợp khác cung cấp.
-- **Không coi exclusion là metadata của artifact.** Nó là chính sách resolution của build đang chạy.
+- `exclusiveContent`'s `filter` accepts only **inclusive filters** such as `includeGroup`, `includeGroupAndSubgroups`, `includeModule`, and their regex counterparts. Do not put `excludeGroup` inside `exclusiveContent`'s `filter`.
+- `forRepository` is for a single repository; the API also provides `forRepositories` when multiple trusted repositories are permitted to hold the coordinate set.
+- **Exclusive does not mean only one repository for the entire build.** A set of modules marked exclusive can have one or more designated repositories; modules outside that set are still served by other eligible repositories.
+- **Do not treat exclusion as artifact metadata.** It is a resolution policy of the running build.
 
-### 4.4. Độc quyền theo một module
+### 4.4. Exclusivity for a Single Module
 
-Nếu chỉ riêng module `com.acme:license-client` buộc đi qua kho nội bộ:
+If only `com.acme:license-client` must route through an internal repository:
 
 ~~~groovy
 repositories {
@@ -242,11 +242,11 @@ repositories {
 }
 ~~~
 
-Khi đó các module khác trong group `com.acme` **không tự bị độc quyền**. Nếu ý định là bảo vệ toàn bộ package family nội bộ, dùng group/subgroup thay vì filter một module.
+In that case, other modules in `com.acme` **do not automatically become exclusive**. If the goal is to protect an entire internal package family, filter by group/subgroups instead of a single module.
 
-### 4.5. Một tập module có nhiều kho được phép
+### 4.5. Multiple Permitted Repositories for One Module Set
 
-Trong trường hợp tổ chức **thật sự có hai kho** cùng được coi là nguồn độc quyền, bạn có thể khai đối tượng repository rồi đưa vào `forRepositories`:
+When an organization **genuinely has two repositories** treated together as the exclusive source, you can assign repository objects and pass them to `forRepositories`:
 
 ~~~groovy
 repositories {
@@ -270,27 +270,27 @@ repositories {
 }
 ~~~
 
-Ý nghĩa: các module group nội bộ chỉ được tìm trong **hai** kho chỉ định, không tìm ở Maven Central. Bên trong tập hai kho, thứ tự và khả năng cung cấp của từng kho vẫn quan trọng. **Đây là ví dụ cấu hình tham khảo**, yêu cầu URL/thông tin xác thực có thật; nếu muốn release/snapshot tách rõ, bổ sung `mavenContent` tương ứng như phần 6.
+Meaning: modules in the internal group are searched only in those **two** designated repositories, never on Maven Central. Within the two-repository set, order and per-repo availability still matter. **This is a reference configuration example** requiring real URLs/credentials; if release/snapshot separation is desired, add `mavenContent` as shown in Section 6.
 
-## 5. So sánh `content` và `exclusiveContent`
+## 5. Comparing `content` and `exclusiveContent`
 
-| Tình huống | `content {}` | `exclusiveContent {}` |
+| Scenario | `content {}` | `exclusiveContent {}` |
 | --- | --- | --- |
-| Giới hạn kho A chỉ được hỏi về group nội bộ | Có | Có |
-| Tự động loại cùng group khỏi mọi repository khác | **Không** | **Có** |
-| Cho phép fallback sang kho B nếu B cũng nhận group | Có thể, theo bộ lọc và resolution | **Không**, nếu B không thuộc các kho được chỉ định là exclusive |
-| Quản lý tập include/exclude riêng cho từng kho | Có | `filter` chỉ chứa include, exclusion sang kho khác là ngầm định |
-| Giảm truy vấn thừa | Có | Có |
-| Hạn chế lộ tọa độ nội bộ ra kho công khai | Chỉ khi cấu hình đủ exclusions ở mọi kho | Thể hiện chính sách này trực tiếp |
-| Tốt cho kho chỉ có artifact của một nhóm nhỏ | Có | Có, nhất là nếu artifact phải xuất phát duy nhất từ kho đó |
-| Phù hợp khi dependency được phép xuất hiện ở nhiều nguồn tùy availability | Có thể | Không, trừ khi mọi nguồn cho phép đều được khai trong exclusive set |
-| Hành vi khi kho độc quyền thiếu module | Repo khác không bị cấm nếu filter cho phép | Không tìm ở repo không thuộc exclusive set; resolution thất bại nếu tập exclusive không có |
+| Restrict repo A to only be queried for an internal group | Yes | Yes |
+| Automatically exclude that group from all other repositories | **No** | **Yes** |
+| Allow fallback to repo B if B also accepts the group | Possible, per filters and resolution | **No**, if B is not among the designated exclusive repositories |
+| Manage separate include/exclude sets per repository | Yes | `filter` holds only includes; exclusion from other repos is implicit |
+| Reduce unnecessary queries | Yes | Yes |
+| Reduce internal coordinate leakage to public repos | Only if exclusions are configured on every repo | Expresses this policy directly |
+| Good for a repo holding only artifacts of a small group | Yes | Yes, especially if those artifacts must come solely from that repo |
+| Suitable when a dependency may live in multiple sources depending on availability | Possible | No, unless every allowed source is listed in the exclusive set |
+| Behavior when exclusive repo lacks the module | Other repos are not barred if filters allow | Not searched in repos outside exclusive set; resolution fails if absent from exclusive set |
 
-**Gợi ý quyết định:** Dùng `content` để mô tả phạm vi của từng kho. Dùng `exclusiveContent` khi yêu cầu thực sự là “tọa độ X tuyệt đối chỉ được resolve từ tập kho Y”. Với thư viện nội bộ có nguy cơ dependency confusion, ưu tiên chính sách exclusive trên nguồn tin cậy.
+**Decision guide:** Use `content` to describe the scope of an individual repository. Use `exclusiveContent` when the real requirement is "coordinates X must strictly resolve only from repository set Y". For internal libraries facing dependency confusion risks, prefer an exclusive policy on trusted sources.
 
-## 6. Dependency bắc cầu: filter không được áp theo kiểu “cha kéo theo con”
+## 6. Transitive Dependencies: Filters Do Not Propagate "Parent Drags Child"
 
-Một module có thể phụ thuộc vào nhiều module khác:
+A module can depend on several other modules:
 
 ~~~text
 com.acme:internal-service:1.0
@@ -299,14 +299,14 @@ com.acme:internal-service:1.0
   └── org.apache.commons:commons-lang3:3.x
 ~~~
 
-Giả sử `com.acme` chỉ được tìm ở kho nội bộ qua `exclusiveContent`:
+Suppose `com.acme` is restricted to the internal repository via `exclusiveContent`:
 
-- Module `com.acme:internal-service` và `com.acme:internal-model` được tìm **trong kho nội bộ**, không ở Maven Central.
-- `org.slf4j:slf4j-api` và `org.apache.commons:commons-lang3` là **các tọa độ khác**, nên được tìm ở repository cho phép chúng, ví dụ Maven Central.
-- **Không có quy tắc** “dependency bắc cầu của module nội bộ phải nằm trong cùng kho nội bộ”.
-- Nếu kho nội bộ chứa một dependency bắc cầu thuộc group khác nhưng kho chỉ cho phép `com.acme`, Gradle sẽ **không tìm** dependency ấy tại đó. Bạn phải khai source phù hợp cho từng group hoặc xác định rõ tập exclusive khác.
+- `com.acme:internal-service` and `com.acme:internal-model` are searched **in the internal repository**, not Maven Central.
+- `org.slf4j:slf4j-api` and `org.apache.commons:commons-lang3` have **different coordinates**, so they are looked up in repositories permitting them, such as Maven Central.
+- **There is no rule** stating "transitive dependencies of an internal module must reside in the same internal repository".
+- If the internal repository happens to hold a transitive dependency in another group while the repo only permits `com.acme`, Gradle will **not look up** that dependency there. You must declare appropriate sources for each group or define the exclusive set explicitly.
 
-Ví dụ không an toàn về mặt mô hình:
+Model-unsafe example:
 
 ~~~groovy
 repositories {
@@ -320,11 +320,11 @@ repositories {
             includeGroupAndSubgroups 'com.acme'
         }
     }
-    // Không có Maven Central hoặc kho nào cho SLF4J/Commons!
+    // Missing Maven Central or any repository for SLF4J/Commons!
 }
 ~~~
 
-Nếu POM của module nội bộ cần `org.slf4j`, dependency resolution có thể thất bại dù module chính có sẵn. Đừng “sửa” bằng cách bỏ độc quyền nhóm nội bộ; **bổ sung kho phù hợp** cho các module khác:
+If the internal module's POM requires `org.slf4j`, dependency resolution can fail even though the main module exists. Do not "fix" this by removing exclusivity for the internal group; **add an appropriate repository** for the other modules:
 
 ~~~groovy
 repositories {
@@ -342,18 +342,18 @@ repositories {
 }
 ~~~
 
-Tùy chính sách công ty, tổ chức có thể dùng **mirror nội bộ** cho cả dependencies công khai thay vì hỏi Maven Central trực tiếp. Hãy xác định mô hình trust và routing trước khi viết script.
+Depending on corporate policy, an organization may use an **internal mirror** for public dependencies too instead of hitting Maven Central directly. Determine your trust and routing model before writing scripts.
 
-## 7. Phòng thực hành chạy được: `exclusiveContent` với Maven Central
+## 7. Runnable Lab: `exclusiveContent` with Maven Central
 
-Để kiểm chứng mà **không cần một kho riêng giả định**, bài này dùng một dependency công khai thật từ Maven Central. Chúng ta đặt `mavenLocal()` trước trong danh sách, sau đó chỉ định group `org.apache.commons` **độc quyền cho Maven Central**. Mục tiêu: quan sát nguyên tắc “exclusive thắng repository order”.
+To verify behavior **without needing a hypothetical private repository**, this exercise uses a real public dependency from Maven Central. We place `mavenLocal()` first in the list, then assign the `org.apache.commons` group **exclusively to Maven Central**. Goal: observe the principle that "exclusive overrides repository order".
 
-### 7.1. Điều kiện và cấu trúc
+### 7.1. Prerequisites and Structure
 
-- Có Gradle Wrapper của bản Gradle hỗ trợ `exclusiveContent` (API xuất hiện từ Gradle 6.2; nên dùng Wrapper phiên bản hiện đại tương thích Java 17).
-- Có JDK 17 cho Java toolchain (hoặc toolchain provisioning đã cấu hình).
-- Có mạng để tải dependency từ Maven Central nếu chưa có trong cache.
-- Bài học không cần kho công ty, token hoặc private artifact.
+- A Gradle Wrapper for a Gradle version supporting `exclusiveContent` (the API was introduced in Gradle 6.2; use a modern Wrapper compatible with Java 17).
+- JDK 17 for the Java toolchain (or configured toolchain provisioning).
+- Network access to download the dependency from Maven Central if not already cached.
+- The lesson requires no corporate repository, tokens, or private artifacts.
 
 ~~~text
 repository-filter-lab/
@@ -367,7 +367,7 @@ repository-filter-lab/
 └── src/main/java/demo/Main.java
 ~~~
 
-Nếu chưa có Wrapper, dùng Gradle đã cài để chạy `gradle wrapper` một lần, sau đó đưa bộ Wrapper vào VCS.
+If there is no Wrapper yet, use an installed Gradle to run `gradle wrapper` once, then commit the Wrapper files to VCS.
 
 **`settings.gradle`:**
 
@@ -375,7 +375,7 @@ Nếu chưa có Wrapper, dùng Gradle đã cài để chạy `gradle wrapper` m�
 rootProject.name = 'repository-filter-lab'
 ~~~
 
-**`build.gradle` — nguyên file:**
+**`build.gradle` — full file:**
 
 ~~~groovy
 plugins {
@@ -389,8 +389,8 @@ java {
 }
 
 repositories {
-    // Khai trước để làm rõ rằng thứ tự không thắng exclusive rule.
-    // Trong production, thường tránh mavenLocal để tăng tính tái lập.
+    // Declared first to highlight that order does not override an exclusive rule.
+    // In production, mavenLocal is usually avoided to improve reproducibility.
     mavenLocal()
 
     exclusiveContent {
@@ -430,9 +430,9 @@ public final class Main {
 }
 ~~~
 
-Đoạn Java là chương trình Java 17 đầy đủ: package trùng thư mục, class public trùng tên file, import library được khai ở `implementation`. Phiên bản `commons-lang3:3.17.0` ở đây là phiên bản ví dụ cố định, **không phải lời khẳng định phiên bản mới nhất**.
+The Java snippet is a complete Java 17 program: package matches directory, public class matches filename, importing the library declared in `implementation`. The `commons-lang3:3.17.0` version here is a fixed example version, **not a claim of the latest release**.
 
-### 7.2. Chạy và xem kết quả
+### 7.2. Running and Viewing Results
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -440,24 +440,24 @@ public final class Main {
 ./gradlew run --quiet
 ~~~
 
-**Stdout chính xác của chương trình Java (ngoài log Gradle):**
+**Exact stdout of the Java program (excluding Gradle logs):**
 
 ~~~text
 Xin chào Gradle
 ~~~
 
-Tại sao bài thực hành có ý nghĩa?
-1. `mavenLocal()` được khai trước `mavenCentral()`.
-2. Nhưng `exclusiveContent` nói group `org.apache.commons` chỉ được phép tìm từ repository được tạo bởi `mavenCentral()` trong `forRepository`.
-3. Vì vậy, với dependency `org.apache.commons:commons-lang3:3.17.0`, Gradle không được hỏi `mavenLocal` cho module group này.
-4. Những module không thuộc group đó vẫn có thể được xử lý bởi các repository khác phù hợp trong cấu hình. Ví dụ ngắn này không thêm chúng để giữ quy tắc dễ quan sát.
-5. `dependencyInsight` giúp xem version và lý do được chọn; nó **không phải** một báo cáo nguồn download chi tiết trong mọi phiên bản Gradle. Nếu cần kiểm chứng request, dùng log `--info`/`--debug` trong môi trường thử nghiệm không chứa credentials.
+Why is this exercise meaningful?
+1. `mavenLocal()` is declared before `mavenCentral()`.
+2. Yet `exclusiveContent` states that the `org.apache.commons` group may only be searched in the repository created by `mavenCentral()` inside `forRepository`.
+3. Thus, for `org.apache.commons:commons-lang3:3.17.0`, Gradle is not allowed to query `mavenLocal` for this module group.
+4. Modules outside that group can still be handled by other eligible repositories in the configuration. This short example omits them to keep the rule easy to observe.
+5. `dependencyInsight` shows the selected version and reason; it **is not** a detailed download source report in all Gradle versions. To verify requests, inspect `--info`/`--debug` logs in a test environment free of credentials.
 
-**Không dùng `mavenLocal()` như khuyến nghị production**: local repository thay đổi theo máy, có thể gây mất tính tái lập. Nó chỉ là **đối chứng** cho quy tắc độc quyền trong bài học.
+**Do not use `mavenLocal()` as a production recommendation**: the local repository varies by machine and can break reproducibility. It serves solely as a **control** for the exclusive rule in this lesson.
 
-### 7.3. Chuyển sang `content` thông thường để so sánh
+### 7.3. Switching to Ordinary `content` for Comparison
 
-Trong **bản sao dự án thực hành**, thay riêng block `repositories` bằng:
+In a **copy of the lab project**, replace only the `repositories` block with:
 
 ~~~groovy
 repositories {
@@ -471,9 +471,9 @@ repositories {
 }
 ~~~
 
-Trong trường hợp này, Maven Central chỉ cung cấp `org.apache.commons`; **mavenLocal không hề bị exclude** group đó. Vì `mavenLocal` được khai trước, một bản sao `commons-lang3` có metadata phù hợp trong local repo có thể được xem xét theo quy tắc repository order, và bạn không còn chính sách “Maven Central là nguồn duy nhất” nữa. Đoạn này **không tương đương** block `exclusiveContent` ban đầu.
+In this case, Maven Central serves only `org.apache.commons`; **`mavenLocal` has not excluded** that group at all. Because `mavenLocal` is declared first, a local copy of `commons-lang3` with valid metadata can be considered under repository order rules, and you no longer have the "Maven Central is the sole source" policy. This snippet is **not equivalent** to the original `exclusiveContent` block.
 
-Để content filters bình thường mô tả ranh giới tương tự, phải thêm exclusion **ở kho local**:
+For ordinary content filters to express a similar boundary, you must add an exclusion **on the local repository**:
 
 ~~~groovy
 repositories {
@@ -490,19 +490,19 @@ repositories {
 }
 ~~~
 
-Lúc này hai repo được lọc thủ công. Nhưng nếu sau đó thêm một repository thứ ba không có exclusion, chính sách có thể lại bị phá. `exclusiveContent` thể hiện ràng buộc khó quên hơn.
+Now both repos are filtered manually. However, if a third repository is later added without that exclusion, the policy can break again. `exclusiveContent` expresses the constraint in a way that is harder to overlook.
 
-### 7.4. Một bài kiểm chứng bổ sung
+### 7.4. An Additional Verification Check
 
-Thay dependency trong dự án thành một group **không** được `mavenCentral` cho phép trong cấu hình content-filter thứ hai, ví dụ một module trong group `com.google.guava`. Lúc đó, Gradle chỉ có thể tìm nó tại các repository khác được phép, hoặc thất bại nếu không có repository phù hợp. Đây không phải lỗi của tên module: chính **repository filter** đã quyết định tập nguồn được hỏi.
+Change the project's dependency to a group **not** permitted by `mavenCentral` in the second content-filter setup, such as a module in `com.google.guava`. Gradle will then be able to look it up only in other permitted repositories, or fail if none exist. This is not a module name bug: the **repository filter** determined which sources were queried.
 
-Với `exclusiveContent`, nếu bạn thêm một module nằm ngoài group exclusive, nó không tự được tìm ở Maven Central vì Maven Central trong block exclusive đang là repository dành riêng cho group đó; muốn module công khai khác, hãy bổ sung **repository phù hợp** vào thiết kế (ví dụ một public repository khác hoặc mirror nội bộ), không xóa bỏ filter vì “build lỗi”.
+With `exclusiveContent`, if you add a module outside the exclusive group, it is not automatically searched on Maven Central because Maven Central inside the `exclusiveContent` block is dedicated exclusively to that group; to allow other public modules, add an **appropriate repository** to the design (such as another public repository block or internal mirror), rather than deleting the filter just because "the build failed".
 
-## 8. Đặt filter ở `settings.gradle`: quản lý tập trung cho multi-project
+## 8. Placing Filters in `settings.gradle`: Centralized Management for Multi-Project Builds
 
-Đối với build nhiều project, nếu mỗi `app/build.gradle`, `core/build.gradle` tự khai repository, dễ xảy ra tình huống project A có chính sách đúng còn project B quên exclude group nội bộ.
+In multi-project builds, if each `app/build.gradle` and `core/build.gradle` declares repositories independently, project A might have the right policy while project B forgets to exclude an internal group.
 
-Gradle cho phép quản lý repository resolution tập trung trong **`settings.gradle`**:
+Gradle allows centralizing repository resolution in **`settings.gradle`**:
 
 ~~~groovy
 import org.gradle.api.initialization.resolve.RepositoriesMode
@@ -531,30 +531,30 @@ rootProject.name = 'enterprise-build'
 include 'core', 'app'
 ~~~
 
-**Đây là cấu hình mẫu cần thay bằng kho nội bộ thực và policy credentials phù hợp**, không phải project có thể tải private artifact từ URL giả định.
+**This is a template configuration that must be updated with a real internal repository and proper credentials policy**, not a project that can download private artifacts from a hypothetical URL.
 
-Giải thích:
-- `dependencyResolutionManagement` quản lý **project dependency repositories** cho các subprojects.
-- `repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)` từ chối khi project cố thêm repository riêng trong `build.gradle`; nhờ đó chính sách tập trung không bị tùy ý thay đổi.
-- Maven Central chỉ cung cấp modules không thuộc tập `com.acme` exclusive; nhóm nội bộ chỉ được tìm ở kho nội bộ chỉ định.
-- Nếu project ở một subproject vẫn khai `repositories { mavenCentral() }`, build có thể báo lỗi vì repositories mode chứ không phải vì thiếu Maven Central.
-- Centralizing repositories giúp review/audit thuận tiện, nhưng không tự đảm bảo artifact trusted. Kết hợp với dependency verification, locking và kiểm soát credentials theo chính sách bảo mật.
+Explanation:
+- `dependencyResolutionManagement` governs **project dependency repositories** for subprojects.
+- `repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)` rejects attempts by projects to add their own repositories in `build.gradle`; thus centralized policy cannot be arbitrarily overridden.
+- Maven Central supplies only modules outside the `com.acme` exclusive set; the internal group is looked up solely in the designated internal repository.
+- If a subproject still declares `repositories { mavenCentral() }`, the build can fail because of `repositoriesMode`, not because Maven Central is missing.
+- Centralizing repositories facilitates review/auditing, though it does not by itself guarantee artifacts are trusted. Combine with dependency verification, locking, and credential controls per security policy.
 
-### 8.1. Phân biệt scopes: `repositories` ở đâu?
+### 8.1. Distinguishing Scopes: Where Does `repositories` Live?
 
-| Vị trí | Mục đích | Filter tác động vào |
+| Location | Purpose | Filter Affects |
 | --- | --- | --- |
-| `build.gradle -> repositories` | Tìm dependencies của project này | Module được resolve qua configurations của project |
-| `settings.gradle -> dependencyResolutionManagement.repositories` | Chính sách repository project deps của toàn build | Dependency resolution của project theo repositories mode |
-| `settings.gradle -> pluginManagement.repositories` | Tìm Gradle plugins | Plugin marker/implementation modules trong cơ chế plugin resolution |
-| `build.gradle -> buildscript.repositories` | Tìm dependencies cho **buildscript classpath** theo đường truyền thống | Buildscript dependencies, không phải `implementation`/`testImplementation` |
-| `publishing.repositories` | Nơi upload artifact do dự án tạo | **Publishing destination**, không phải các filter tải dependency ở trên |
+| `build.gradle -> repositories` | Find dependencies of this project | Modules resolved via project configurations |
+| `settings.gradle -> dependencyResolutionManagement.repositories` | Project dependency repository policy for the whole build | Project dependency resolution per repositories mode |
+| `settings.gradle -> pluginManagement.repositories` | Find Gradle plugins | Plugin marker/implementation modules in plugin resolution |
+| `build.gradle -> buildscript.repositories` | Find dependencies for the **buildscript classpath** (legacy style) | Buildscript dependencies, not `implementation`/`testImplementation` |
+| `publishing.repositories` | Upload destination for project-produced artifacts | **Publishing destination**, not the dependency download filters above |
 
-Bạn có thể cấu hình hai tập repository khác nhau đều có tên `repositories` nhưng không thể mặc định coi một filter tại `dependencyResolutionManagement` là filter của `pluginManagement` hoặc ngược lại.
+You can configure two different repository sets both named `repositories`, but you cannot assume a filter in `dependencyResolutionManagement` filters `pluginManagement` or vice versa.
 
-## 9. `pluginManagement` và trường hợp khó với `exclusiveContent`
+## 9. `pluginManagement` and Edge Cases with `exclusiveContent`
 
-Plugin resolution là một bài toán riêng vì Gradle dùng plugin IDs và plugin marker artifacts. Một plugin:
+Plugin resolution is a separate problem because Gradle uses plugin IDs and plugin marker artifacts. A plugin:
 
 ~~~groovy
 plugins {
@@ -562,9 +562,9 @@ plugins {
 }
 ~~~
 
-có thể cần plugin marker module và implementation module từ những group khác nhau. Nếu dùng `exclusiveContent` trong plugin repositories mà chỉ include group của implementation, plugin marker có thể không được tìm ở nguồn mong muốn.
+may require a plugin marker module and an implementation module from different groups. If `exclusiveContent` is used in plugin repositories and includes only the implementation group, the plugin marker might not be looked up in the intended source.
 
-Ví dụ cấu hình **mang tính minh họa** ở `settings.gradle`:
+**Illustrative** configuration example in `settings.gradle`:
 
 ~~~groovy
 pluginManagement {
@@ -584,17 +584,17 @@ pluginManagement {
 }
 ~~~
 
-Hai điều cần kiểm tra:
-1. Plugin ID, marker coordinates và implementation artifact group có thực sự nằm trong tập included hay không.
-2. Plugin implementation có dependency bắc cầu ở group khác và cần một repository phù hợp không.
+Two things to check:
+1. Whether the plugin ID, marker coordinates, and implementation artifact group actually fall inside the included set.
+2. Whether the plugin implementation has transitive dependencies in other groups that need an eligible repository.
 
-**Cảnh báo chính thức quan trọng:** Nếu cấu hình `exclusiveContent` trong `pluginManagement` của `settings.gradle`, Gradle có ràng buộc khiến việc thêm repository ở `buildscript.repositories` của project trở thành **không hợp lệ**, build có thể thất bại trong configuration. Các hướng xử lý là quản lý mọi repository phù hợp trong settings, hoặc dùng bộ lọc `content` **không exclusive** ở pluginManagement khi kiến trúc buildscript cũ buộc phải thêm repository.
+**Important official warning:** If `exclusiveContent` is configured inside `pluginManagement` in `settings.gradle`, Gradle enforces a restriction making adding repositories in a project's `buildscript.repositories` **invalid**, which can fail the build during configuration. Workarounds are managing all relevant repositories in settings, or using **non-exclusive** `content` filtering in `pluginManagement` when legacy buildscript architecture forces adding repositories.
 
-Đừng tự động áp dụng `exclusiveContent` vào pluginManagement của một dự án dùng nhiều buildscript repositories cũ mà không kiểm tra tác động. Với project dependencies, chính sách tập trung qua `dependencyResolutionManagement` thường rõ ràng hơn.
+Do not blindly apply `exclusiveContent` in `pluginManagement` on a project using legacy `buildscript` repositories without checking the impact. For project dependencies, centralizing policy via `dependencyResolutionManagement` is generally more straightforward.
 
-## 10. Maven release/snapshot: `mavenContent` khác `content`
+## 10. Maven Releases/Snapshots: `mavenContent` Differs from `content`
 
-Maven repository thường tách artifacts đã release và snapshot.
+Maven repositories often separate released and snapshot artifacts.
 
 ~~~groovy
 repositories {
@@ -616,24 +616,24 @@ repositories {
 }
 ~~~
 
-- `releasesOnly()` chỉ cho Gradle tìm Maven releases ở repo đó.
-- `snapshotsOnly()` chỉ cho Maven snapshots.
-- `mavenContent` dựa vào tính chất Maven snapshot/release; **`content`** lọc tọa độ group/module/version và context theo API.
-- Một repo có thể dùng các cơ chế lọc phù hợp cùng nhau khi cần. Không trông đợi Maven snapshot filter tự hiểu “group nội bộ phải độc quyền”.
-- `mavenContent` không thay thế `exclusiveContent` nếu cùng một tọa độ nội bộ có thể xuất hiện trong repo không đáng tin.
+- `releasesOnly()` restricts Gradle to looking only for Maven releases in that repo.
+- `snapshotsOnly()` restricts to Maven snapshots.
+- `mavenContent` relies on Maven snapshot/release semantics; **`content`** filters group/module/version coordinates and contexts via the API.
+- A repository can combine appropriate filtering mechanisms when needed. Do not expect a Maven snapshot filter to automatically enforce "internal groups are exclusive".
+- `mavenContent` does not replace `exclusiveContent` if the same internal coordinates could appear in an untrusted repository.
 
-**Bẫy:** Một snapshot có thể có metadata/unique timestamp build riêng. Khi một module cần reproducibility cao, cân nhắc version cố định, dependency locking và chính sách artifacts immutable; chỉ chia release/snapshot bằng repo không làm nội dung snapshot cố định.
+**Pitfall:** A snapshot can have unique timestamped metadata builds. When a module requires high reproducibility, consider fixed versions, dependency locking, and immutable artifact policies; merely separating release/snapshot by repository does not make snapshot contents immutable.
 
-## 11. Bảo mật: giảm dependency confusion nhưng không “chứng minh artifact an toàn”
+## 11. Security: Mitigates Dependency Confusion, Does Not "Prove Artifacts Safe"
 
-### 11.1. Những gì filters thực sự giúp
+### 11.1. What Filters Actually Help With
 
-Ví dụ tổ chức sở hữu các nhóm:
-- `com.acme` — modules chính;
-- `com.acme.security` — libraries nội bộ nhạy cảm;
-- `org.example.public` — library public.
+Suppose an organization owns the groups:
+- `com.acme` — core modules;
+- `com.acme.security` — sensitive internal libraries;
+- `org.example.public` — public libraries.
 
-Chính sách:
+Policy:
 
 ~~~groovy
 repositories {
@@ -652,22 +652,22 @@ repositories {
 }
 ~~~
 
-Nhờ đó tọa độ `com.acme.*` không được gửi sang Maven Central trong quá trình resolution thuộc scope này. Đây là cách hạn chế **name leakage** và **dependency confusion qua chọn repository sai**.
+As a result, `com.acme.*` coordinates are never sent to Maven Central during resolution in this scope. This helps mitigate **name leakage** and **dependency confusion via wrong repository selection**.
 
-### 11.2. Những gì filter không bảo đảm
+### 11.2. What Filters Do Not Guarantee
 
-- Một repository nội bộ bị xâm nhập vẫn có thể cung cấp artifact độc hại; exclusive chỉ giới hạn nơi tìm, không kiểm tra artifact có sạch.
-- HTTPS giúp bảo vệ kết nối, nhưng chưa chứng minh mọi package từ repo đó là an toàn.
-- Nếu bạn dùng `mavenLocal()`, `flatDir` hoặc các repository khác ở scope chưa lọc, chúng vẫn có thể ảnh hưởng đến những dependencies ngoài tập exclusive.
-- Mẫu cấu hình chỉ có tác dụng **trong scope đã khai**. Plugin dependencies, buildscript dependencies, build-logic included builds và publishing có thể có cấu hình repository riêng.
-- Repository order, version ranges, dynamic versions, changing modules, metadata sources và cache vẫn ảnh hưởng tính tái lập.
-- Nếu credentials nằm trong script và được commit hoặc log, việc dùng exclusive không giải quyết rò rỉ secrets.
+- A compromised internal repository can still serve malicious artifacts; `exclusiveContent` only restricts where to search, without inspecting artifact cleanliness.
+- HTTPS protects transport, not whether every package from that repo is safe.
+- If you use `mavenLocal()`, `flatDir`, or other unfiltered repositories in the scope, they can still affect dependencies outside the exclusive set.
+- Configuration patterns apply **only within the declared scope**. Plugin dependencies, buildscript dependencies, build-logic included builds, and publishing can have separate repository configs.
+- Repository order, version ranges, dynamic versions, changing modules, metadata sources, and caches still affect reproducibility.
+- If credentials sit in scripts and get committed or logged, using `exclusiveContent` does not prevent secret leaks.
 
-**Hành động bổ sung nên có:** dùng kho đã thẩm định/HTTPS; quản lý xác thực bằng Provider/Gradle credentials và CI secret store; áp dụng dependency verification/checksums hoặc signatures khi phù hợp, dependency locking và constraints cho version; tránh dynamic/SNAPSHOT trong release ổn định; pin Gradle Wrapper và review thay đổi repository policy.
+**Additional actions to take:** use vetted repositories/HTTPS; manage authentication with Providers/Gradle credentials and CI secret stores; apply dependency verification/checksums or signatures where appropriate, plus dependency locking and version constraints; avoid dynamic/SNAPSHOT versions in stable releases; pin the Gradle Wrapper and review repository policy changes.
 
-### 11.3. Không nhúng mật khẩu trong repository DSL
+### 11.3. Never Embed Passwords in Repository DSL
 
-**Không nên:**
+**Do not do:**
 
 ~~~groovy
 repositories {
@@ -681,30 +681,30 @@ repositories {
 }
 ~~~
 
-Đoạn đó **chỉ minh họa cấu hình sai**; không bao giờ dùng secret thật trong repository, VCS, email hoặc tài liệu.
+This snippet **only illustrates an incorrect configuration**; never put real secrets in repositories, VCS, email, or documentation.
 
-Hướng an toàn hơn là đọc giá trị từ `providers.gradleProperty(...)`/`providers.environmentVariable(...)` hoặc Gradle credentials API; tránh `println`/`--debug` với secrets. Ví dụ cấu hình có tên `internalRepo` và `PasswordCredentials` của Gradle có thể nhận properties do người dùng/CI cấp theo convention của credentials API. Tùy hạ tầng, còn có header-based credentials, token hoặc mirror proxy; chọn API chính thức thay vì lưu thông tin xác thực trực tiếp.
+A safer approach is reading values from `providers.gradleProperty(...)`/`providers.environmentVariable(...)` or Gradle's credentials API; avoid `println`/`--debug` with secrets. For instance, a configuration named `internalRepo` with Gradle's `PasswordCredentials` can receive properties supplied by users/CI following the credentials API convention. Depending on infrastructure, header-based credentials, tokens, or mirror proxies may also exist; choose official APIs instead of storing credentials directly.
 
-## 12. Các lỗi phổ biến và cách chẩn đoán
+## 12. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách giải quyết |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `Could not find com.acme:client:1.0` sau khi thêm `exclusiveContent` | Module không tồn tại ở kho exclusive, dù có ở kho khác | Xác nhận đúng coordinates/credentials/URL; sửa dữ liệu kho hoặc policy, **không** tự fallback sang kho ngoài |
-| Một dependency công khai không resolve sau khi siết filter | Tất cả repo phù hợp đều exclude group đó | Thêm repository được phép cho group public; xem transitives |
-| `includeGroup 'com.acme'` không match `com.acme.feature` | `includeGroup` match chính xác | Dùng `includeGroupAndSubgroups` hoặc regex đúng |
-| Maven Central vẫn nhận truy vấn nhóm nội bộ với `content` | Chỉ include ở internal repo, chưa exclude ở Central | Exclude trong **mọi** repo khác, hoặc chuyển sang `exclusiveContent` |
-| Regex filter quá rộng | Dùng pattern `com.acme.*` có thể match ngoài ý định | Dùng `includeGroupAndSubgroups` hoặc regex có biên subgroup đúng |
-| Cấu hình plugin tìm không ra marker | `pluginManagement` filter không bao gồm plugin marker/implementation groups | Xác định marker coordinates và dependency bắc cầu |
-| Cấu hình fail khi thêm `buildscript.repositories` | `pluginManagement` đã dùng exclusive content | Tập trung repo vào settings hoặc dùng non-exclusive plugin content filtering |
-| `repositoriesMode FAIL_ON_PROJECT_REPOS` báo lỗi | `build.gradle` vẫn thêm repositories | Chuyển khai repo tập trung vào settings, bỏ repo cục bộ không được phép |
-| Release dependency bị đi tìm ở snapshot repo | Chưa khai `mavenContent.releasesOnly`/`snapshotsOnly` thích hợp | Bổ sung đúng bộ lọc cho từng Maven repo |
-| Đã khai exclusive nhưng tải artifact không thành công | Module metadata ở repo phù hợp nhưng artifact thiếu; credential/HTTP lỗi | Kiểm tra kho được chọn, POM/artifact integrity, authentication |
-| Cùng version lấy được nội dung khác giữa máy | Repo order khác, changing metadata, mavenLocal hoặc mutable artifacts | Centralize repositories, khóa version, verification và repo trust |
-| Dependency resolution dùng repo không mong đợi | Filter đặt sai scope (plugins vs project deps) | Xác định `pluginManagement`, `dependencyResolutionManagement`, `buildscript` và các included builds |
+| `Could not find com.acme:client:1.0` after adding `exclusiveContent` | Module does not exist in the exclusive repo, even if present elsewhere | Verify coordinates/credentials/URL; fix repo data or policy, **do not** fall back to external repos |
+| A public dependency fails to resolve after tightening filters | All eligible repos exclude that group | Add a permitted repository for public groups; check transitives |
+| `includeGroup 'com.acme'` fails to match `com.acme.feature` | `includeGroup` matches exact groups | Use `includeGroupAndSubgroups` or an accurate regex |
+| Maven Central still receives queries for internal group with `content` | Only included in internal repo, not excluded from Central | Exclude in **all** other repos, or switch to `exclusiveContent` |
+| Regex filter too broad | Pattern `com.acme.*` can match unintended groups | Use `includeGroupAndSubgroups` or a regex with proper subgroup boundaries |
+| Plugin config cannot find marker | `pluginManagement` filter omits plugin marker/implementation groups | Check marker coordinates and transitive dependencies |
+| Config fails when adding `buildscript.repositories` | `pluginManagement` uses exclusive content | Centralize repos in settings or use non-exclusive plugin content filtering |
+| `repositoriesMode FAIL_ON_PROJECT_REPOS` errors | `build.gradle` still adds repositories | Move repo declarations to settings, remove disallowed local repos |
+| Release dependency searched in snapshot repo | Missing appropriate `mavenContent.releasesOnly`/`snapshotsOnly` | Add the proper filter to each Maven repo |
+| Exclusive declared, yet artifact download fails | Module metadata exists in chosen repo, but artifact is missing; credential/HTTP error | Check chosen repo, POM/artifact integrity, authentication |
+| Same version yields different contents across machines | Different repo order, changing metadata, `mavenLocal`, or mutable artifacts | Centralize repositories, lock versions, use verification and repo trust |
+| Dependency resolution uses unexpected repo | Filter placed in wrong scope (plugins vs project deps) | Check `pluginManagement`, `dependencyResolutionManagement`, `buildscript`, and included builds |
 
-### 12.1. Các lệnh kiểm chứng
+### 12.1. Verification Commands
 
-Trong dự án có Java plugin/application plugin:
+In a project with the Java plugin/application plugin:
 
 ~~~bash
 ./gradlew repositories --help
@@ -714,22 +714,22 @@ Trong dự án có Java plugin/application plugin:
 ./gradlew compileJava --refresh-dependencies --info
 ~~~
 
-**Lưu ý quan trọng về lệnh đầu:** `repositories` không phải task chuẩn có sẵn trong mọi Gradle project. `./gradlew repositories --help` được trình bày ở đây **không phải bước bắt buộc**; nếu build của bạn không có task `repositories` thì lệnh sẽ thất bại. Để xem repo được khai ở đâu, đọc `settings.gradle`/`build.gradle` và task/plugin model của build. Trong script thực tế, nên dựa vào `dependencies`, `dependencyInsight`, `--info` và logs mạng không chứa secrets để kiểm chứng resolution.
+**Important note on the first command:** `repositories` is not a standard built-in task in every Gradle project. `./gradlew repositories --help` shown here is **not a required step**; if your build has no `repositories` task, that command will fail. To see where repositories are declared, read `settings.gradle`/`build.gradle` and the build's task/plugin model. In real scripts, rely on `dependencies`, `dependencyInsight`, `--info`, and network logs free of secrets to verify resolution.
 
-Để chẩn đoán theo từng bước:
-1. Xác định **dependency group:name:version** chính xác (và plugin marker nếu đó là plugin).
-2. Xác định **scope repository**: project dependencies, buildscript, plugin management hay included build.
-3. Liệt kê các repository hợp lệ theo **content/exclusive** và **Maven release/snapshot** filters.
-4. Kiểm tra URL, authentication và có đúng artifact/metadata trong kho đã chọn không.
-5. Kiểm tra **transitive dependencies**: từng module có group riêng; không tự kế thừa repo của cha.
-6. Dùng `dependencyInsight` để kiểm tra version selection; xem `--info` khi cần thông tin resolution. Không đăng public logs có token, URL riêng nhạy cảm hoặc headers.
-7. Chỉ dùng `--refresh-dependencies` khi cần làm mới cached resolution metadata; **nó không bỏ qua** repository filters và không giúp module ngoài exclusive set được tìm ở kho khác.
+Step-by-step diagnosis:
+1. Identify the exact **dependency `group:name:version`** (and plugin marker if it is a plugin).
+2. Identify the **repository scope**: project dependencies, buildscript, plugin management, or included build.
+3. List eligible repositories after **content/exclusive** and **Maven release/snapshot** filters.
+4. Verify URL, authentication, and whether the artifact/metadata actually exists in the chosen repository.
+5. Check **transitive dependencies**: each module has its own group; it does not inherit the parent's repository automatically.
+6. Use `dependencyInsight` to inspect version selection; check `--info` when resolution details are needed. Never post public logs containing tokens, sensitive private URLs, or headers.
+7. Use `--refresh-dependencies` only when cached resolution metadata needs refreshing; **it does not bypass** repository filters and will not allow modules outside an exclusive set to be searched elsewhere.
 
-**Không đề xuất `mavenLocal()` hoặc thêm Maven Central “cho hết lỗi” nếu lỗi là một module nội bộ bị thiếu ở kho exclusive.** Đó là hành động phá bảo đảm mà filter được tạo ra để giữ.
+**Never suggest `mavenLocal()` or adding Maven Central "to make the error go away" when the error is a missing internal module in an exclusive repository.** That defeats the protection the filter was built to enforce.
 
-## 13. Các bài tập có đáp án
+## 13. Exercises with Answers
 
-### Bài 1 — include không tự exclude
+### Exercise 1 — `include` Does Not Implicitly Exclude
 
 ~~~groovy
 repositories {
@@ -743,90 +743,90 @@ repositories {
 }
 ~~~
 
-Hỏi: `com.acme:auth:1.0` có thể được tìm ở Maven Central không?
+Question: Can `com.acme:auth:1.0` still be searched on Maven Central?
 
-**Đáp án:** Có; không có exclusion tương ứng ở Maven Central. Kho nội bộ include group chỉ giới hạn **chính kho nội bộ**. Nếu group này phải độc quyền, dùng `exclusiveContent`.
+**Answer:** Yes; there is no matching exclusion on Maven Central. Putting `includeGroup` on the internal repo restricts **only the internal repo**. If this group must be exclusive, use `exclusiveContent`.
 
-### Bài 2 — Group con có được match?
+### Exercise 2 — Are Subgroups Matched?
 
-`includeGroup 'com.acme'` có bao gồm `com.acme.web` không?
+Does `includeGroup 'com.acme'` include `com.acme.web`?
 
-**Đáp án:** Không. `includeGroup` match exact group. Với Gradle hỗ trợ, dùng `includeGroupAndSubgroups 'com.acme'`.
+**Answer:** No. `includeGroup` matches the exact group. On supported Gradle versions, use `includeGroupAndSubgroups 'com.acme'`.
 
-### Bài 3 — Nhận biết fallback
+### Exercise 3 — Identifying Fallback
 
-Có `exclusiveContent` cho `com.acme` trên kho A. Module `com.acme:billing:2.0` bị thiếu tại kho A nhưng có trên Maven Central. Gradle có fallback không?
+`exclusiveContent` is set for `com.acme` on repo A. Module `com.acme:billing:2.0` is missing from repo A but exists on Maven Central. Does Gradle fall back?
 
-**Đáp án:** **Không.** Repository khác không thuộc tập exclusive bị loại khỏi nguồn được phép.
+**Answer:** **No.** Other repositories outside the exclusive set are excluded from permitted sources.
 
-### Bài 4 — Transitive dependencies
+### Exercise 4 — Transitive Dependencies
 
-Module `com.acme:client:1.0` độc quyền ở kho nội bộ và khai dependency bắc cầu `org.slf4j:slf4j-api:2.x`. Module SLF4J có bắt buộc nằm cùng kho nội bộ không?
+Module `com.acme:client:1.0` is exclusive to the internal repo and declares a transitive dependency `org.slf4j:slf4j-api:2.x`. Must the SLF4J module reside in the same internal repository?
 
-**Đáp án:** Không. Module bắc cầu được resolve theo **tọa độ riêng**, cần một kho phù hợp cho `org.slf4j`.
+**Answer:** No. Transitive modules are resolved by their **own coordinates**, requiring a suitable repository for `org.slf4j`.
 
-### Bài 5 — Plugin marker
+### Exercise 5 — Plugin Markers
 
-Bạn đặt một filter vào `dependencyResolutionManagement.repositories` nhưng Gradle không tìm được plugin id từ `plugins {}`. Vì sao?
+You place a filter inside `dependencyResolutionManagement.repositories`, yet Gradle cannot find a plugin ID from `plugins {}`. Why?
 
-**Đáp án:** Plugin resolution dùng scope `pluginManagement.repositories`/cơ chế plugin riêng; filter cho project dependencies không tự chuyển sang scope plugin.
+**Answer:** Plugin resolution uses the `pluginManagement.repositories`/plugin mechanism scope; filters for project dependencies do not transfer to the plugin scope.
 
-### Bài 6 — Quan hệ include/exclude
+### Exercise 6 — Include/Exclude Interaction
 
-Repo A có `includeGroupByRegex 'com\\.acme\\..*'` và `excludeModule 'com.acme.legacy', 'old-api'`. Hỏi có tìm `com.acme.payments:client` và `com.acme.legacy:old-api` trong A không?
+Repo A has `includeGroupByRegex 'com\\.acme\\..*'` and `excludeModule 'com.acme.legacy', 'old-api'`. Will `com.acme.payments:client` and `com.acme.legacy:old-api` be searched in A?
 
-**Đáp án:** Module đầu được phép; module sau bị loại vì match exclusion dù group được include.
+**Answer:** The first module is permitted; the second is excluded because it matches the exclusion even though its group was included.
 
-### Bài 7 — Vì sao policy fail?
+### Exercise 7 — Why Does the Policy Fail?
 
-`settings.gradle` có `repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)`, nhưng `app/build.gradle` vẫn khai `repositories { mavenCentral() }`. Kết quả?
+`settings.gradle` has `repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)`, while `app/build.gradle` still declares `repositories { mavenCentral() }`. What happens?
 
-**Đáp án:** Gradle từ chối thêm repository tại project level theo policy. Xóa/migrate khai báo repo vào settings (hoặc sửa policy có chủ đích).
+**Answer:** Gradle rejects adding repositories at the project level per policy. Remove/migrate the repository declaration into settings (or intentionally revise the policy).
 
-### Bài 8 — Release/snapshot
+### Exercise 8 — Release/Snapshot
 
-Có hai Maven repositories cùng host group nội bộ: một chứa release, một chứa snapshot. Chỉ dùng `includeGroupAndSubgroups` có đủ để Gradle phân biệt snapshot/release không?
+Two Maven repositories both host the internal group: one holds releases, one holds snapshots. Is using `includeGroupAndSubgroups` alone enough for Gradle to distinguish snapshots/releases?
 
-**Đáp án:** Không. Dùng thêm `mavenContent { releasesOnly() }` và `mavenContent { snapshotsOnly() }` cho từng kho, đồng thời quyết định group nào có quyền xuất hiện trong hai kho đó.
+**Answer:** No. Also use `mavenContent { releasesOnly() }` and `mavenContent { snapshotsOnly() }` on the respective repositories, and decide which groups belong in each.
 
-### Bài 9 — Bẫy “lọc theo domain là đủ”
+### Exercise 9 — The "Domain Filtering Is Enough" Trap
 
-Repo nội bộ dùng HTTPS và tên miền công ty. `exclusiveContent` có đảm bảo nội dung JAR an toàn không?
+The internal repository uses HTTPS and a company domain. Does `exclusiveContent` guarantee the JAR contents are safe?
 
-**Đáp án:** Không. Exclusive chỉ ràng buộc **nguồn tìm dependency**. Cần trust policy, credentials, artifact verification và quản lý version/metadata.
+**Answer:** No. `exclusiveContent` only restricts **where dependencies are looked up**. You still need trust policies, credentials, artifact verification, and version/metadata management.
 
-### Bài 10 — Thiết kế cấu hình mới
+### Exercise 10 — Designing a New Configuration
 
-Dự án có thư viện công khai `org.apache.commons`, thư viện nội bộ `com.acme.*`, và plugin Gradle nội bộ. Yêu cầu: project deps nội bộ không được leak ra kho công khai, project repos phải tập trung, plugin marker phải được resolve đúng.
+A project has public library `org.apache.commons`, internal library `com.acme.*`, and an internal Gradle plugin. Requirements: internal project deps must never leak to public repos, project repos must be centralized, and plugin markers must resolve properly.
 
-**Đáp án hướng dẫn:** đặt `dependencyResolutionManagement.repositories` ở settings, dùng `FAIL_ON_PROJECT_REPOS`, `exclusiveContent` cho group nội bộ và repo công khai cho modules còn lại; cấu hình `pluginManagement.repositories` riêng có xét marker/implementation groups; kiểm tra sự tương thích với buildscript repositories cũ; thêm verification/locking cho các artifact quan trọng. Không sao chép nguyên một filter sang mọi scope rồi cho rằng chắc chắn đúng.
+**Guided Answer:** configure `dependencyResolutionManagement.repositories` in settings, use `FAIL_ON_PROJECT_REPOS`, `exclusiveContent` for internal groups and a public repository for remaining modules; configure `pluginManagement.repositories` separately accounting for marker/implementation groups; check compatibility with any legacy buildscript repositories; add verification/locking for critical artifacts. Do not copy one filter verbatim into every scope assuming it will work.
 
-**Tiêu chí hoàn thành:** Bạn diễn đạt được “repository nào được phép chứa group/module này” bằng cả filter và exclusive, hiểu `include` không có tác dụng ngầm trên repo khác, dự đoán được hành vi thiếu module và transitive, có thể chứng minh bằng một project Java 17 chạy thật, đồng thời không hạ cấp chính sách an toàn chỉ để build xanh.
+**Completion criteria:** You can express "which repository is allowed to hold this group/module" using both filters and `exclusiveContent`, understand that `include` has no implicit effect on other repositories, predict missing-module and transitive behavior, prove it with a runnable Java 17 project, and never weaken security policies merely to make a build pass.
 
-## 14. Checklist áp dụng cho dự án thật
+## 14. Checklist for Real Projects
 
-- [ ] Đã phân loại đầy đủ private groups, public groups, plugin marker coordinates và transitive groups cần thiết.
-- [ ] Đã chọn `content` khi chỉ giới hạn từng kho, `exclusiveContent` khi cần nguồn duy nhất.
-- [ ] Mọi group con quan trọng đều được match (không nhầm `includeGroup` với subgroup).
-- [ ] Không có repository công khai ngoài exclusive set được phép phục vụ private coordinates.
-- [ ] Các module bắc cầu public có nơi hợp lệ để resolve.
-- [ ] `pluginManagement`, project repositories và `buildscript.repositories` được phân biệt rõ.
-- [ ] Nếu dùng `exclusiveContent` trong pluginManagement, đã kiểm tra hạn chế thêm buildscript repos.
-- [ ] Maven release/snapshot có `mavenContent` đúng và không bị xem như bảo đảm độc quyền.
-- [ ] Không hard-code credentials và không bật verbose logs có secrets.
-- [ ] Chính sách repository được centralize khi có nhiều subprojects và test bằng dependency graph.
-- [ ] Không “giải quyết lỗi” bằng cách thêm repo không tin cậy, sửa filter lỏng hơn hay dùng dynamic versions thiếu kiểm soát.
-- [ ] Build local, CI và included builds được kiểm tra theo từng scope/nguồn riêng.
+- [ ] Inventoried all private groups, public groups, plugin marker coordinates, and required transitive groups.
+- [ ] Chose `content` when restricting only a single repo, and `exclusiveContent` when a sole source is required.
+- [ ] All relevant subgroups are matched (without confusing `includeGroup` with subgroups).
+- [ ] No public repository outside the exclusive set is allowed to serve private coordinates.
+- [ ] Public transitive modules have a valid repository to resolve from.
+- [ ] `pluginManagement`, project repositories, and `buildscript.repositories` are clearly separated.
+- [ ] If using `exclusiveContent` in `pluginManagement`, checked restrictions on adding `buildscript` repos.
+- [ ] Maven releases/snapshots have proper `mavenContent` filters and are not mistaken for exclusivity guarantees.
+- [ ] No hardcoded credentials and no verbose logs exposing secrets.
+- [ ] Repository policies are centralized in multi-subproject builds and tested via the dependency graph.
+- [ ] Never "fix errors" by adding untrusted repos, loosening filters, or using uncontrolled dynamic versions.
+- [ ] Local builds, CI, and included builds are verified per their own scopes/sources.
 
-## 15. Tài liệu chính thức
+## 15. Official References
 
-- [Gradle — Filtering Repository Content](https://docs.gradle.org/current/userguide/filtering_repository_content.html): `content`, `exclusiveContent`, `mavenContent` và những cảnh báo của Gradle.
-- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): trust, tránh dependency confusion, include group/subgroups.
-- [Gradle — Declaring Repositories Basics](https://docs.gradle.org/current/userguide/declaring_repositories_basics.html): repository order và project vs plugin repositories.
-- [Gradle — Centralizing Repository Declarations](https://docs.gradle.org/current/userguide/centralizing_repositories.html): `dependencyResolutionManagement` và `RepositoriesMode`.
-- [Gradle — Best Practices for Dependencies](https://docs.gradle.org/current/userguide/best_practices_dependencies.html): khuyến nghị content/exclusive filtering.
-- [Gradle — RepositoryContentDescriptor](https://docs.gradle.org/current/javadoc/org/gradle/api/artifacts/repositories/RepositoryContentDescriptor.html): API include/exclude và điều kiện lọc.
+- [Gradle — Filtering Repository Content](https://docs.gradle.org/current/userguide/filtering_repository_content.html): `content`, `exclusiveContent`, `mavenContent`, and Gradle's warnings.
+- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): trust, preventing dependency confusion, including groups/subgroups.
+- [Gradle — Declaring Repositories Basics](https://docs.gradle.org/current/userguide/declaring_repositories_basics.html): repository order and project vs. plugin repositories.
+- [Gradle — Centralizing Repository Declarations](https://docs.gradle.org/current/userguide/centralizing_repositories.html): `dependencyResolutionManagement` and `RepositoriesMode`.
+- [Gradle — Best Practices for Dependencies](https://docs.gradle.org/current/userguide/best_practices_dependencies.html): recommendations for content/exclusive filtering.
+- [Gradle — RepositoryContentDescriptor](https://docs.gradle.org/current/javadoc/org/gradle/api/artifacts/repositories/RepositoryContentDescriptor.html): include/exclude API and filter conditions.
 - [Gradle — ExclusiveContentRepository](https://docs.gradle.org/current/javadoc/org/gradle/api/artifacts/repositories/ExclusiveContentRepository.html): `forRepository`, `forRepositories`, `filter`.
 - [Gradle — Declaring Dependency Versions](https://docs.gradle.org/current/userguide/declaring_dependency_versions.html): version selection, constraints.
-- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): kiểm tra checksum/signature của dependency.
-- [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): plugin repositories và marker/implementation modules.
+- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): verifying dependency checksums/signatures.
+- [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): plugin repositories and marker/implementation modules.

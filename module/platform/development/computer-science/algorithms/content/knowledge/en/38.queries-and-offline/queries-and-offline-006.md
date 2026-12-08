@@ -1,66 +1,66 @@
-# Lan truyền trì hoãn khi cập nhật theo đoạn
+# Lazy Propagation for Range Updates
 
-**Lan truyền trì hoãn** (*lazy propagation*) là kỹ thuật mở rộng **segment tree (cây đoạn)** để xử lý hiệu quả các phép **cập nhật hàng loạt trên một đoạn liên tiếp**. Thay vì đi xuống mọi phần tử khi nhận lệnh “cộng 5 vào các chỉ số từ l đến r”, cây cập nhật ngay thông tin tổng hợp của nút đang bao phủ trọn đoạn và ghi lại một **thẻ cập nhật đang chờ** (*lazy tag*). Chỉ khi cần xử lý sâu hơn bên trong đoạn đó, thẻ mới được **đẩy xuống nút con** (*push*).
+**Lazy propagation** is a technique that extends a **segment tree** to efficiently handle **batch updates over a contiguous range**. Instead of descending to every element upon receiving "add 5 to indices l through r," the tree immediately updates the aggregate information of nodes that completely cover the range and records a **pending update tag** (*lazy tag*). Only when deeper processing inside that range is needed is the tag **pushed down to the children** (*push*).
 
-Nhờ kỹ thuật này, một dãy n phần tử có thể hỗ trợ nhiều thao tác đan xen như:
+Thanks to this technique, an n-element array can support interleaved operations such as:
 
-- **Cộng một giá trị vào mọi phần tử của đoạn \([l,r]\)** (*range add*).
-- **Gán mọi phần tử của đoạn \([l,r]\) bằng một giá trị** (*range assign / range set*).
-- **Truy vấn tổng, giá trị nhỏ nhất và giá trị lớn nhất của đoạn** (*range sum/min/max*).
+- **Adding a value to every element of range \([l,r]\)** (*range add*).
+- **Assigning a value to every element of range \([l,r]\)** (*range assign / range set*).
+- **Querying the sum, minimum, and maximum of a range** (*range sum/min/max*).
 
-Với một segment tree được xây đúng và thẻ cập nhật được **kết hợp theo đúng thứ tự**, mỗi thao tác trên đoạn liên tiếp mất **O(log n)** thời gian trong trường hợp xấu, sau O(n) thời gian xây và O(n) bộ nhớ.
+With a properly built segment tree and update tags **composed in the right order**, each contiguous range operation takes **O(log n)** worst-case time, after O(n) build time and O(n) memory.
 
-Chủ đề nằm trong nhóm **Truy vấn và ngoại tuyến**, nhưng một cây đoạn có lazy propagation hoạt động **trực tuyến**: sau mỗi lệnh cập nhật, có thể trả lời ngay truy vấn tiếp theo mà không cần biết trước toàn bộ danh sách lệnh. Điều quan trọng là phân biệt kỹ thuật này với *difference array* phù hợp cho việc gom cập nhật rồi tổng kết ngoại tuyến.
+This topic sits in **Queries and Offline**, yet a segment tree with lazy propagation operates **online**: after each update command, it can immediately answer the next query without knowing the full list of commands in advance. It is important to distinguish this technique from a *difference array*, which suits batching updates and summarizing offline.
 
-Bài học này đi từ cây đoạn cơ bản, bất biến nút, cơ chế `apply / push / pull`, phép hợp thành hai loại thẻ **SET và ADD không giao hoán**, đến chương trình **Java 17+ chạy độc lập** có truy vấn tổng/nhỏ nhất/lớn nhất, kiểm tra chỉ số, phát hiện tràn số và **oracle đối chiếu bằng mảng thường**. Các trường hợp gán 0, cộng số âm, cập nhật chồng lấn, đoạn chỉ có một phần tử và nhiều thứ tự cập nhật đều được trình bày chi tiết.
+This lesson moves from the basic segment tree, node invariants, `apply / push / pull` mechanics, and **noncommutative SET and ADD** tag composition, to a **standalone Java 17+ program** featuring sum/min/max queries, bounds checking, overflow detection, and a **plain-array reference oracle**. Assigning 0, adding negative numbers, overlapping updates, single-element ranges, and differing update orders are all covered in detail.
 
-## 1. Phát biểu bài toán
+## 1. Problem statement
 
-Cho mảng có n phần tử nguyên:
+Given an array of n integer elements:
 
 \[
 a[0],a[1],\ldots,a[n-1].
 \]
 
-Bài học sử dụng **chỉ số 0-based**, đoạn **đóng hai đầu** \([l,r]\), nghĩa là bao gồm cả a[l] và a[r]. Một thao tác hợp lệ cần:
+This lesson uses **0-based indexing** and **closed** ranges \([l,r]\), meaning both `a[l]` and `a[r]` are included. A valid operation requires:
 
 \[
 \boxed{0\le l\le r<n.}
 \]
 
-Ta cần xử lý nhiều lệnh theo đúng thứ tự xuất hiện:
+We need to process many commands in their exact order of arrival:
 
-**Cập nhật cộng:**
+**Range add update:**
 
 \[
 \forall i\in[l,r],\quad a[i]\leftarrow a[i]+d.
 \]
 
-**Cập nhật gán:**
+**Range assign update:**
 
 \[
 \forall i\in[l,r],\quad a[i]\leftarrow v.
 \]
 
-**Truy vấn tổng:**
+**Range sum query:**
 
 \[
 \operatorname{sum}(l,r)=\sum_{i=l}^{r}a[i].
 \]
 
-**Truy vấn nhỏ nhất:**
+**Range minimum query:**
 
 \[
 \operatorname{min}(l,r)=\min_{l\le i\le r}a[i].
 \]
 
-**Truy vấn lớn nhất:**
+**Range maximum query:**
 
 \[
 \operatorname{max}(l,r)=\max_{l\le i\le r}a[i].
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 a = [5, -2, 7, 1, 4, 0]
@@ -69,11 +69,11 @@ assign(2, 5, -1)    -> [5,  1, -1, -1,-1,-1]
 add(3, 5, +4)       -> [5,  1, -1,  3, 3, 3]
 ~~~
 
-Thao tác phải được **áp dụng theo thứ tự**. Không thể gom mọi phép gán và cộng một cách tùy ý, vì “gán rồi cộng” khác với “cộng rồi gán”.
+Operations must be **applied in order**. You cannot group all assigns and adds arbitrarily, because "assign then add" differs from "add then assign."
 
-## 2. Vì sao cập nhật từng phần tử có thể quá chậm?
+## 2. Why can element-by-element updates be too slow?
 
-Một lời giải trực tiếp lưu mảng a và thực hiện:
+A direct solution stores array `a` and performs:
 
 ~~~text
 rangeAdd(l,r,d):
@@ -85,37 +85,37 @@ rangeAssign(l,r,v):
         a[i] = v
 ~~~
 
-Mỗi cập nhật tốn:
+Each update takes:
 
 \[
 \Theta(r-l+1)
 \]
 
-thời gian, lên tới Θ(n) nếu cập nhật gần như toàn bộ mảng. Với q lệnh cùng có đoạn dài n, thời gian có thể Θ(qn).
+time, up to Θ(n) when updating nearly the whole array. With q commands of length n, total time can be Θ(qn).
 
-Ngược lại, tiền tố cộng dồn (*prefix sums*) giúp truy vấn tổng nhanh, nhưng **một cập nhật đoạn** có thể làm nhiều tổng tiền tố thay đổi. Vì vậy một mảng prefix sum tĩnh không giải quyết tốt việc **cập nhật và truy vấn xen kẽ**.
+Conversely, *prefix sums* answer sum queries fast, yet a single **range update** can alter many prefix sums. Thus a static prefix sum array does not handle **interleaved updates and queries** well.
 
-Khi có rất nhiều cập nhật đoạn rồi **chỉ cần tính mảng kết quả cuối**, *difference array* là lựa chọn tốt:
+When there are many range updates and **only the final array is needed**, a *difference array* is a good choice:
 
 ~~~text
 diff[l] += d
-diff[r+1] -= d      // nếu r+1 < n
-cuối cùng quét prefix sum của diff
+diff[r+1] -= d      // if r+1 < n
+finally scan prefix sum of diff
 ~~~
 
-Nhưng nếu truy vấn tổng/min/max liên tục xuất hiện **giữa các cập nhật**, ta cần một cấu trúc duy trì trạng thái có tổ chức hơn, chẳng hạn segment tree với lazy propagation.
+However, if sum/min/max queries repeatedly appear **between updates**, we need a more structured state representation, such as a segment tree with lazy propagation.
 
-## 3. Cây đoạn cơ bản lưu những gì?
+## 3. What does a basic segment tree store?
 
-Mỗi nút p của segment tree đại diện một đoạn \([L,R]\) trong mảng gốc.
+Each node p of a segment tree represents a range \([L,R]\) in the original array.
 
-- Nút gốc đại diện [0,n−1].
-- Nếu L<R, chia tại \(M=\lfloor(L+R)/2\rfloor\).
-- Con trái đại diện [L,M].
-- Con phải đại diện [M+1,R].
-- Lá đại diện một phần tử duy nhất.
+- The root represents `[0,n−1]`.
+- If `L<R`, split at \(M=\lfloor(L+R)/2\rfloor\).
+- The left child represents `[L,M]`.
+- The right child represents `[M+1,R]`.
+- Leaves represent a single element.
 
-Ví dụ mảng 8 phần tử:
+Example 8-element array:
 
 ~~~text
                        [0,7]
@@ -127,7 +127,7 @@ Ví dụ mảng 8 phần tử:
           0    1  2    3   4    5   6    7
 ~~~
 
-Nút p giữ ba tổng hợp cho **toàn bộ đoạn mà nó đại diện**:
+Node p holds three aggregates for the **entire range it represents**:
 
 \[
 \begin{aligned}
@@ -137,7 +137,7 @@ max[p]&=\max_{i=L}^{R}a[i].
 \end{aligned}
 \]
 
-Nếu không có thẻ đang chờ, thông tin nút cha có thể **gộp** từ hai con:
+When no pending tags exist, a parent node's information is **merged** from its two children:
 
 \[
 \boxed{sum[p]=sum[2p]+sum[2p+1]}
@@ -151,44 +151,44 @@ Nếu không có thẻ đang chờ, thông tin nút cha có thể **gộp** từ
 \boxed{max[p]=\max(max[2p],max[2p+1]).}
 \]
 
-Trong mảng lưu cây kiểu 1-based, nút con trái là `2*p`, con phải là `2*p+1`. Số nút thực sự của cây nhị phân đoạn là O(n); một cách cấp phát phổ biến sử dụng mảng `4*n` phần tử để tránh tính kích thước cây làm tròn lên lũy thừa 2.
+In a 1-based tree array, the left child is `2*p` and the right child is `2*p+1`. The true number of nodes in the binary segment tree is O(n); a common allocation uses `4*n` elements to avoid rounding up tree size to a power of 2.
 
-## 4. Tại sao cây đoạn thường chưa đủ?
+## 4. Why isn't an ordinary segment tree enough?
 
-Với truy vấn tổng, ta có thể đi xuống những nút có đoạn giao với [l,r] và gộp tổng hợp, không cần duyệt từng phần tử.
+For sum queries, we can descend only to nodes overlapping `[l,r]` and merge aggregates without visiting every element.
 
-Nhưng với lệnh cập nhật đoạn **không có lazy tag**, nếu muốn thay đổi mọi phần tử dưới một nút bao phủ trọn đoạn, ta vẫn có thể phải đi xuống tất cả các lá của nút ấy.
+Yet for a range update **without lazy tags**, changing every element under a fully covered node would still require descending to all leaves under that node.
 
-Ví dụ:
+Example:
 
 ~~~text
 a = [1,2,3,4,5,6,7,8]
 add(0,7,+10)
 ~~~
 
-Nếu thay đổi từng lá, cập nhật đầy mảng phải đụng tới 8 vị trí; với n lớn là O(n).
+Updating each leaf individually touches 8 positions; for large n, that is O(n).
 
-Thực ra tổng mới của toàn bộ đoạn được tính ngay:
-
-\[
-sum[0..7]_{\text{mới}}
-=sum[0..7]_{\text{cũ}}+10\cdot8.
-\]
-
-Giá trị nhỏ nhất/lớn nhất cũng tăng đúng 10:
+In fact, the new total of the entire range is computed immediately:
 
 \[
-min_{\text{mới}}=min_{\text{cũ}}+10,\quad
-max_{\text{mới}}=max_{\text{cũ}}+10.
+sum[0..7]_{\text{new}}
+=sum[0..7]_{\text{old}}+10\cdot8.
 \]
 
-Ta có thể **cập nhật thẳng nút gốc** và ghi nhớ rằng các con **chưa được cập nhật tương ứng**. Đó chính là ý tưởng của lazy propagation.
+Minimum and maximum also increase by exactly 10:
 
-## 5. Ý nghĩa của thẻ trì hoãn
+\[
+min_{\text{new}}=min_{\text{old}}+10,\quad
+max_{\text{new}}=max_{\text{old}}+10.
+\]
 
-Một **lazy tag** biểu diễn phép biến đổi cần áp dụng lên **toàn bộ phần tử** trong đoạn của nút.
+We can **update the root node directly** and remember that its children **have not yet received that update**. That is the idea behind lazy propagation.
 
-Đối với bài hỗ trợ cả cộng và gán, ta xét hai loại phép biến đổi:
+## 5. Meaning of a lazy tag
+
+A **lazy tag** represents a transformation to be applied to **every element** in a node's range.
+
+For a problem supporting both add and assign, consider two transformations:
 
 \[
 ADD(d):\quad x\mapsto x+d
@@ -198,35 +198,35 @@ ADD(d):\quad x\mapsto x+d
 SET(v):\quad x\mapsto v.
 \]
 
-Khi một lệnh cập nhật **bao trọn** đoạn [L,R] của nút p:
+When an update **completely covers** node p's segment `[L,R]`:
 
-1. **Cập nhật ngay** `sum[p]`, `min[p]`, `max[p]` để tổng hợp của nút p phản ánh trạng thái mới.
-2. Ghi lại **tag** để khi truy vấn/cập nhật cần đi sâu, có thể áp dụng cùng biến đổi cho hai con.
-3. **Không** đi xuống các con ngay lúc đó.
+1. **Immediately update** `sum[p]`, `min[p]`, `max[p]` so node p's aggregates reflect the new state.
+2. Record a **tag** so that if a later query/update must descend deeper, the same transformation can be applied to both children.
+3. **Do not** descend into the children right now.
 
-Do các tổng hợp của nút p đã đúng, nếu truy vấn cũng **bao trọn** nút p, trả kết quả ngay mà không cần đẩy tag.
+Because node p's aggregates are already accurate, if a query also **completely covers** node p, it returns immediately without pushing tags.
 
-### Bất biến cốt lõi
+### Core invariant
 
-Đối với mỗi nút p đại diện đoạn [L,R]:
+For every node p representing `[L,R]`:
 
-> **Các tổng hợp sum/min/max tại p luôn phản ánh mọi lệnh cập nhật đã nhận đối với đoạn [L,R]. Nếu p mang tag chưa đẩy, các con của p có thể chưa phản ánh cập nhật ấy; tag là lời hứa để đồng bộ các con trước khi truy cập sâu.**
+> **The aggregates sum/min/max at p always reflect every update received so far for `[L,R]`. If p holds an unpushed tag, p's children may not yet reflect that update; the tag is a promise to synchronize children before deeper traversal.**
 
-Nhờ vậy cây có thể đúng ngay cả khi một phần các nút con còn chứa giá trị “cũ”.
+Thus the tree remains correct even while some child nodes still hold "old" values.
 
-Không nên hiểu `lazy[p]` là “tổng hợp sum[p] chưa được tính”. Thực tế **sum[p] đã đúng**; chính các con của p mới đang chờ nhận cập nhật.
+Do not misinterpret `lazy[p]` as "`sum[p]` hasn't been computed yet." In truth, **`sum[p]` is already accurate**; it is p's children that are waiting for the update.
 
-## 6. Hàm apply: cập nhật tổng hợp của một nút
+## 6. The `apply` function: updating a node's aggregates
 
-Gọi độ dài đoạn p là:
+Let the length of node p's segment be:
 
 \[
 len=R-L+1.
 \]
 
-### A. Áp dụng lệnh gán SET(v)
+### A. Applying `SET(v)`
 
-Khi mọi phần tử trong đoạn trở thành v:
+When every element in the segment becomes v:
 
 \[
 \boxed{sum[p]=v\cdot len}
@@ -236,7 +236,7 @@ Khi mọi phần tử trong đoạn trở thành v:
 \boxed{min[p]=max[p]=v.}
 \]
 
-Đồng thời mọi cập nhật đang chờ **trước đó** trên cùng nút phải bị phép gán mới **ghi đè**. Vì thế ta đặt:
+At the same time, any **earlier** pending updates on that same node must be **overwritten** by the new assignment. Therefore we set:
 
 ~~~text
 hasSet[p] = true
@@ -244,9 +244,9 @@ setValue[p] = v
 addValue[p] = 0
 ~~~
 
-### B. Áp dụng lệnh cộng ADD(d)
+### B. Applying `ADD(d)`
 
-Khi mọi phần tử trong đoạn tăng d:
+When every element in the segment increases by d:
 
 \[
 \boxed{sum[p]\leftarrow sum[p]+d\cdot len}
@@ -260,13 +260,13 @@ Khi mọi phần tử trong đoạn tăng d:
 \boxed{max[p]\leftarrow max[p]+d.}
 \]
 
-Thẻ cần hợp thành với tag đang có:
+The tag must compose with any existing tag:
 
-- Nếu nút đã chờ `SET(v)`, cộng mới biến nó thành **SET(v+d)**.
-- Nếu nút chỉ chờ `ADD(a)`, cộng mới biến nó thành **ADD(a+d)**.
-- Nếu chưa có tag, coi như `ADD(0)`.
+- If the node already has a pending `SET(v)`, the new addition turns it into **`SET(v+d)`**.
+- If the node only has a pending `ADD(a)`, the new addition turns it into **`ADD(a+d)`**.
+- If there is no tag, treat it as `ADD(0)`.
 
-Do đó:
+Hence:
 
 ~~~text
 if hasSet[p]:
@@ -275,88 +275,88 @@ else:
     addValue[p] += d
 ~~~
 
-Quan trọng: lệnh ADD sau một SET có thể được hấp thụ ngay vào **giá trị SET**. Vì vậy thiết kế này duy trì quy ước: **nếu hasSet=true thì addValue=0**.
+Crucial point: an `ADD` after a `SET` can be absorbed directly into **`setValue`**. Hence this design maintains the convention: **whenever `hasSet=true`, `addValue=0`**.
 
-## 7. Hợp thành tag và thứ tự thời gian
+## 7. Tag composition and chronological order
 
-Tại một phần tử x, đặt:
+At a single element x, define:
 
 \[
 A_v(x)=v,\qquad D_d(x)=x+d.
 \]
 
-Dùng ký hiệu \(f\circ g\) nghĩa là **áp dụng g trước, f sau**.
+Using \(f\circ g\) to mean **apply g first, then f**.
 
-Ta có:
+We have:
 
 \[
 \boxed{D_d\circ A_v=A_{v+d}.}
 \]
 
-Nghĩa là **gán v rồi cộng d** tương đương **gán v+d**.
+Meaning **assign v then add d** equals **assign v+d**.
 
-Nhưng:
+However:
 
 \[
 \boxed{A_v\circ D_d=A_v.}
 \]
 
-Nghĩa là **cộng d rồi gán v** chỉ còn **gán v**: phép gán mới xóa bỏ tác dụng của phép cộng trước.
+Meaning **add d then assign v** leaves only **assign v**: the new assignment wipes out the effect of the prior addition.
 
-Hai phép cộng hợp lại:
+Two additions compose as:
 
 \[
 \boxed{D_b\circ D_a=D_{a+b}.}
 \]
 
-Hai phép gán hợp lại:
+Two assignments compose as:
 
 \[
 \boxed{A_v\circ A_u=A_v.}
 \]
 
-Phép gán mới nhất thắng.
+The latest assignment wins.
 
-Bảng hợp thành:
+Composition table:
 
-| Thẻ cũ tại nút | Lệnh mới | Thẻ hợp thành |
+| Existing tag at node | New command | Composed tag |
 |---|---|---|
-| Không có | ADD(d) | ADD(d) |
-| ADD(a) | ADD(d) | ADD(a+d) |
-| SET(v) | ADD(d) | SET(v+d) |
-| Không có | SET(v) | SET(v) |
-| ADD(a) | SET(v) | SET(v) |
-| SET(u) | SET(v) | SET(v) |
+| None | `ADD(d)` | `ADD(d)` |
+| `ADD(a)` | `ADD(d)` | `ADD(a+d)` |
+| `SET(v)` | `ADD(d)` | `SET(v+d)` |
+| None | `SET(v)` | `SET(v)` |
+| `ADD(a)` | `SET(v)` | `SET(v)` |
+| `SET(u)` | `SET(v)` | `SET(v)` |
 
-Đây là **bảng quan trọng nhất** khi cài segment tree hỗ trợ vừa range add vừa range assign.
+This is **the most important table** when implementing a segment tree supporting both range add and range assign.
 
-### Ví dụ không giao hoán
+### Noncommutative example
 
 ~~~text
-Ban đầu một phần tử x = 10
+Initially an element x = 10
 
-SET(3) rồi ADD(4):
-    x = 3 rồi x = 7         -> kết quả 7
+SET(3) then ADD(4):
+    x = 3 then x = 7         -> result 7
 
-ADD(4) rồi SET(3):
-    x = 14 rồi x = 3        -> kết quả 3
+ADD(4) then SET(3):
+    x = 14 then x = 3        -> result 3
 ~~~
 
-Nếu xử lý cả hai như những con số có thể cộng chung tùy ý, ta sẽ cho ra kết quả sai.
+If both are treated as plain numbers that can be summed arbitrarily, wrong answers result.
 
-## 8. Vì sao phải có cờ hasSet?
+## 8. Why is the `hasSet` flag necessary?
 
-Một lỗi phổ biến là dùng `setValue[p]=0` làm dấu hiệu “không có phép gán đang chờ”.
+A common bug is using `setValue[p]=0` as a marker meaning "no pending assignment."
 
-Điều này **sai** vì:
+This is **wrong** because:
 
 \[
 SET(0)
 \]
 
-là một lệnh cập nhật hoàn toàn hợp lệ.
+is a completely valid update command.
 
-Ví dụ:
+Example:
 
 ~~~text
 a = [5, 7, 9]
@@ -364,9 +364,9 @@ assign(0,2,0)
 query(0,2) -> 0
 ~~~
 
-Nếu hiểu tag `setValue=0` là “không có gán”, các nút con sẽ không nhận việc gán về 0 khi cần push, và truy vấn từng phần tử có thể trả lại giá trị cũ.
+If `setValue=0` is treated as "no assign," children will not receive the reset to 0 when pushed, and element queries can return stale values.
 
-Cách an toàn là lưu riêng:
+The safe approach stores separately:
 
 ~~~text
 boolean hasSet[p]
@@ -374,20 +374,20 @@ long    setValue[p]
 long    addValue[p]
 ~~~
 
-Khi hasSet=false, setValue có thể là bất kỳ giá trị còn lưu trong ô nhớ, nhưng **không được dùng**. Khi hasSet=true, setValue là giá trị gán còn chờ; theo quy ước của bài, addValue=0.
+When `hasSet=false`, `setValue` may hold whatever leftover value is in memory, yet **must not be used**. When `hasSet=true`, `setValue` is the pending assignment value; by our convention, `addValue=0`.
 
-Một `boolean` riêng cũng giúp phân biệt `ADD(0)` — có thể coi là không có thay đổi — với `SET(0)`, vốn **không thể bỏ qua**.
+A separate `boolean` also distinguishes `ADD(0)`—which can be treated as a no-op—from `SET(0)`, which **cannot be skipped**.
 
-## 9. Hàm push: chuyển thẻ của cha xuống hai con
+## 9. The `push` function: moving a parent's tags to its children
 
-Khi nút p đại diện [L,R] chưa phải lá, chia tại M.
+When node p representing `[L,R]` is not a leaf, split at M.
 
-Trước khi duyệt một phần bên trong nó, phải đồng bộ hai con bằng cách:
+Before visiting part of its interior, synchronize both children by:
 
-1. Nếu cha có `SET(v)` đang chờ: **apply SET(v)** lên cả con trái và con phải, sau đó xóa cờ gán ở cha.
-2. Nếu cha có `ADD(d)` đang chờ: **apply ADD(d)** lên cả hai con, sau đó xóa thẻ cộng ở cha.
+1. If the parent has a pending `SET(v)`: **apply `SET(v)`** to both left and right children, then clear the parent's assign flag.
+2. If the parent has a pending `ADD(d)`: **apply `ADD(d)`** to both children, then clear the parent's add tag.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 push(p, L, R):
@@ -407,21 +407,21 @@ push(p, L, R):
         addValue[p] = 0
 ~~~
 
-**Thứ tự SET trước ADD** trong dạng tag tổng quát là thiết yếu khi một cấu trúc lưu đồng thời hai tác động. Với thiết kế ở bài, các hàm apply luôn hấp thụ ADD vào SET nên thường **không có cả hai tag khác 0 đồng thời**; tuy vậy thứ tự push vẫn phản ánh phép hợp thành đúng.
+**The `SET` before `ADD` order** in general tag storage is essential when a structure stores both effects simultaneously. In our design, `apply` always absorbs `ADD` into `SET`, so **both tags are usually not active together**; nevertheless, the push order reflects the proper composition order.
 
-### Vì sao không tự thay đổi sum[p] lần nữa khi push?
+### Why not modify `sum[p]` again during `push`?
 
-Trước khi push, `sum[p]` đã phản ánh cập nhật. Khi chuyển tag cho con, ta chỉ làm **con bắt kịp trạng thái của cha**, không tạo một cập nhật mới cho toàn đoạn.
+Before `push`, `sum[p]` already reflects the update. When forwarding tags to children, we only bring **the children up to date with the parent**, not creating a new update for the whole range.
 
-Nếu push lại tự cộng d·len vào sum[p], tổng của cha sẽ bị **cập nhật hai lần**.
+If `push` added `d·len` to `sum[p]` again, the parent's sum would be **updated twice**.
 
-### Đẩy tag có làm mất dữ liệu không?
+### Does pushing tags lose data?
 
-Không: các phép biến đổi đã được áp dụng lên hai con trước khi xóa tag của cha. Sau push, con có thông tin đúng, cha vẫn có tổng hợp đúng và có thể được tính lại bằng `pull` nếu cần.
+No: the transformations are applied to both children before clearing the parent's tag. After `push`, children hold accurate information, and the parent still holds accurate aggregates that can be recomputed via `pull` if needed.
 
-## 10. Hàm pull: ghép tổng hợp từ hai con
+## 10. The `pull` function: merging aggregates from both children
 
-Sau khi cập nhật **một phần** đoạn của nút p, hai nút con đã được sửa tương ứng. Cần tính lại nút cha bằng:
+After updating **part** of node p's segment, both children have been updated accordingly. Recompute the parent via:
 
 ~~~text
 sum[p] = sum[left] + sum[right]
@@ -429,15 +429,15 @@ min[p] = min(min[left], min[right])
 max[p] = max(max[left], max[right])
 ~~~
 
-Đây là `pull(p)`.
+This is `pull(p)`.
 
-Điểm cần nhớ:
+Key points:
 
-- **Apply:** biến đổi ngay tổng hợp của nút khi đoạn nó bao trùm được cập nhật toàn bộ.
-- **Push:** chuyển cập nhật chưa đẩy từ cha xuống con khi phải đi sâu.
-- **Pull:** tổng hợp thông tin từ hai con sau khi cập nhật một phần.
+- **Apply:** immediately transforms a node's aggregates when its entire covered segment is updated.
+- **Push:** forwards unpushed updates from parent to children when descending deeper.
+- **Pull:** recomputes parent aggregates from both children after a partial update.
 
-Mọi thao tác cập nhật đoạn có cấu trúc:
+Every range update operation follows this structure:
 
 ~~~text
 update(p, nodeSegment, querySegment, operation):
@@ -450,55 +450,55 @@ update(p, nodeSegment, querySegment, operation):
     pull(p)
 ~~~
 
-Nếu quên `pull`, truy vấn trọn đoạn của cha sau một cập nhật một phần có thể đọc **tổng/min/max cũ**.
+Forgetting `pull` causes full-segment queries on the parent after a partial update to read **stale sum/min/max**.
 
-## 11. Cập nhật đoạn với lazy propagation
+## 11. Range updates with lazy propagation
 
-Giả sử cần cộng d trên đoạn [ql,qr], đang đứng ở nút p bao phủ [L,R].
+Suppose we need to add d on `[ql,qr]`, currently at node p covering `[L,R]`.
 
-**Trường hợp 1 — bao trọn:**
+**Case 1 — complete cover:**
 
 \[
-ql\le L\quad\text{và}\quad R\le qr.
+ql\le L\quad\text{and}\quad R\le qr.
 \]
 
-Áp dụng `applyAdd(p,L,R,d)` và dừng, không đi sâu.
+Call `applyAdd(p,L,R,d)` and stop without descending.
 
-**Trường hợp 2 — chỉ giao một phần:**
+**Case 2 — partial overlap:**
 
-1. Gọi `push(p,L,R)`.
-2. Tính \(M=\lfloor(L+R)/2\rfloor\).
-3. Nếu ql≤M, cập nhật con trái.
-4. Nếu qr>M, cập nhật con phải.
-5. Gọi `pull(p)`.
+1. Call `push(p,L,R)`.
+2. Compute \(M=\lfloor(L+R)/2\rfloor\).
+3. If `ql≤M`, update the left child.
+4. If `qr>M`, update the right child.
+5. Call `pull(p)`.
 
-Lệnh **range assign** có cấu trúc đệ quy hoàn toàn tương tự, chỉ thay `applyAdd` bằng `applySet` ở nút bao trọn.
+**Range assign** has the exact same recursive structure, replacing `applyAdd` with `applySet` at fully covered nodes.
 
-### Giải thích cận O(log n)
+### Explaining the O(log n) bound
 
-Mỗi nút được đi xuống chỉ khi đoạn cập nhật cần xử lý một phần con; các nút bao trọn được xử lý **ngay tại đó**.
+We descend only when an update must process part of a node's children; fully covered nodes are handled **right there**.
 
-Một đoạn liên tiếp [ql,qr] phân rã thành O(log n) nút bao trọn chuẩn và O(log n) nút biên trên các đường từ gốc xuống hai đầu ql,qr. Do đó số nút thăm trong một cập nhật là O(log n), không phải O(r−l+1).
+A contiguous interval `[ql,qr]` decomposes into O(log n) canonical covered nodes and O(log n) boundary nodes along the paths from the root to `ql` and `qr`. Hence the number of nodes visited in one update is O(log n), not O(r−l+1).
 
-Mỗi nút dùng O(1) thao tác tổng hợp/tag, nên:
+Each node performs O(1) aggregate/tag work, so:
 
 \[
 \boxed{T_{\text{range update}}=O(\log n).}
 \]
 
-Cận này **giả sử tag có thể hợp thành trong O(1)** và các giá trị số học nằm trong một số word máy. Nếu mỗi tag chứa một cấu trúc phức tạp hoặc phép toán BigInteger nhiều bit, cần tính thêm chi phí tương ứng.
+This bound **assumes tags compose in O(1)** and numbers fit in a constant number of machine words. If a tag holds a complex structure or multi-bit `BigInteger` arithmetic, account for that extra cost accordingly.
 
-## 12. Truy vấn tổng/min/max theo đoạn
+## 12. Range sum/min/max queries
 
-Truy vấn \([ql,qr]\) cũng đi qua segment tree:
+A query \([ql,qr]\) also traverses the segment tree:
 
-- Nếu nút p nằm **trọn** trong đoạn truy vấn, trả ngay bộ tổng hợp \((sum[p],min[p],max[p])\).
-- Nếu chỉ giao một phần, **push** để con được cập nhật đúng rồi lấy kết quả của những con giao với truy vấn.
-- Gộp hai kết quả bằng \((sum_A+sum_B,\min(min_A,min_B),\max(max_A,max_B))\).
+- If node p lies **completely** inside the query range, return the tuple \((sum[p],min[p],max[p])\) immediately.
+- If it overlaps only partially, **push** so children are accurate, then collect results from overlapping children.
+- Merge two results via \((sum_A+sum_B,\min(min_A,min_B),\max(max_A,max_B))\).
 
-Khi một truy vấn hoàn toàn nằm trong con trái, chỉ cần hỏi con trái. Tương tự cho con phải. Nếu truy vấn cắt qua M thì hỏi cả hai rồi ghép.
+When a query lies entirely in the left child, query only the left child. Similarly for the right child. If the query crosses M, query both and merge.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 query(p, L, R, ql, qr):
@@ -519,78 +519,78 @@ query(p, L, R, ql, qr):
     return merge(leftStats,rightStats)
 ~~~
 
-**Độ phức tạp:** O(log n) trong trường hợp xấu.
+**Complexity:** O(log n) worst case.
 
-### Vì sao truy vấn cũng có thể thay đổi cấu trúc lưu?
+### Why can a query also modify internal storage?
 
-Một lời gọi `query` có thể **push thẻ từ cha xuống con**. Do đó mảng `lazy` và tổng hợp nội bộ có thể thay đổi, nhưng **mảng logic mà cây biểu diễn không thay đổi**.
+A `query` call can **push tags from parent to children**. Therefore `lazy` arrays and internal aggregates can change, even though the **logical array represented by the tree does not change**.
 
-Chính vì vậy lời gọi query không nhất thiết là thao tác “read-only” với cấu trúc nội bộ. Nếu triển khai đa luồng, không thể coi `query` dạng có push là tự động an toàn để chạy đồng thời với các thao tác khác. Cần khóa, snapshot, phiên bản bất biến hoặc thiết kế đồng bộ phù hợp.
+For this reason, a `query` call with push is not strictly "read-only" on internal arrays. In multithreaded environments, do not assume concurrent `query` calls are automatically thread-safe. Appropriate locking, snapshots, immutable versions, or synchronization design are required.
 
-## 13. Ví dụ hỗ trợ cả ADD và SET qua nhiều bước
+## 13. Multi-step example supporting both ADD and SET
 
-Mảng đầu:
+Initial array:
 
 ~~~text
 index:  0   1   2   3   4   5
 value:  5  -2   7   1   4   0
 ~~~
 
-Thực hiện lần lượt:
+Execute sequentially:
 
-| Bước | Lệnh | Mảng logic sau lệnh | sum cả mảng | min | max |
+| Step | Command | Logical array after command | full sum | min | max |
 |---:|---|---|---:|---:|---:|
-| 0 | Ban đầu | [5,-2,7,1,4,0] | 15 | -2 | 7 |
-| 1 | add(1,4,+3) | [5,1,10,4,7,0] | 27 | 0 | 10 |
-| 2 | assign(2,5,-1) | [5,1,-1,-1,-1,-1] | 2 | -1 | 5 |
-| 3 | add(3,5,+4) | [5,1,-1,3,3,3] | 14 | -1 | 5 |
-| 4 | assign(0,3,2) | [2,2,2,2,3,3] | 14 | 2 | 3 |
-| 5 | add(1,2,-5) | [2,-3,-3,2,3,3] | 4 | -3 | 3 |
+| 0 | Initial | [5,-2,7,1,4,0] | 15 | -2 | 7 |
+| 1 | `add(1,4,+3)` | [5,1,10,4,7,0] | 27 | 0 | 10 |
+| 2 | `assign(2,5,-1)` | [5,1,-1,-1,-1,-1] | 2 | -1 | 5 |
+| 3 | `add(3,5,+4)` | [5,1,-1,3,3,3] | 14 | -1 | 5 |
+| 4 | `assign(0,3,2)` | [2,2,2,2,3,3] | 14 | 2 | 3 |
+| 5 | `add(1,2,-5)` | [2,-3,-3,2,3,3] | 4 | -3 | 3 |
 
-Sau toàn bộ cập nhật:
+After all updates:
 
 \[
 a=[2,-3,-3,2,3,3].
 \]
 
-Truy vấn đoạn \([1,4]\) gồm \([-3,-3,2,3]\):
+Query range \([1,4]\), containing \([-3,-3,2,3]\):
 
 \[
 sum=-1,\quad min=-3,\quad max=3.
 \]
 
-Truy vấn \([5,5]\) gồm duy nhất giá trị 3:
+Query \([5,5]\), containing only 3:
 
 \[
 sum=min=max=3.
 \]
 
-### Đoạn có độ dài 1
+### Length-1 ranges
 
-Với \([i,i]\), độ dài là 1. Cập nhật cộng thay tổng/min/max của lá thêm d; cập nhật gán đặt cả ba trường bằng v. Không được push từ lá xuống những “con” không tồn tại.
+For \([i,i]\), length is 1. Range add increments the leaf's sum/min/max by d; range assign sets all three fields to v. Never push from a leaf to nonexistent "children."
 
-### Cập nhật toàn mảng
+### Full-array updates
 
-Với \([0,n-1]\), đoạn cập nhật bao trọn nút gốc. Một phép gán hoặc cộng có thể cập nhật tổng hợp ở **nút gốc ngay lập tức**, chưa cần đụng tới các lá. Khi hỏi một đoạn con về sau, tag mới được đẩy xuống đường đi cần thiết.
+For \([0,n-1]\), the update covers the root node. An assign or add updates aggregates at the **root immediately**, without touching leaves yet. When a subrange is later queried, the tag pushes down the required path.
 
-## 14. Sơ đồ trạng thái tag trong một nút
+## 14. Tag state diagram inside one node
 
-Có thể nhìn tag như một **hàm biến đổi đang chờ**.
+You can view a tag as a **pending transformation function**.
 
-Giả sử nút p trước đó đại diện các phần tử:
+Suppose node p previously represents elements:
 
 ~~~text
 [2, 5, 8, 11]
 ~~~
 
-Thực hiện:
+Execute:
 
 ~~~text
 assign(all, 7)
 add(all, 3)
 ~~~
 
-Sau lệnh assign:
+After `assign`:
 
 ~~~text
 sum[p] = 28
@@ -601,7 +601,7 @@ setValue[p] = 7
 addValue[p] = 0
 ~~~
 
-Sau lệnh add:
+After `add`:
 
 ~~~text
 sum[p] = 40
@@ -612,80 +612,80 @@ setValue[p] = 10
 addValue[p] = 0
 ~~~
 
-Nếu một truy vấn hỏi **toàn đoạn**, có thể trả sum=40 ngay.
+If a query asks for the **whole range**, `sum=40` can be returned immediately.
 
-Nếu truy vấn hỏi **phần tử thứ hai**, cần push `SET(10)` xuống hai con, sau đó đi tiếp tới lá. Cả cây khi được đồng bộ đầy đủ sẽ đại diện:
+If a query asks for the **second element**, `SET(10)` must be pushed to both children, descending to the leaf. The fully synchronized tree represents:
 
 ~~~text
 [10, 10, 10, 10]
 ~~~
 
-### Thứ tự ngược lại
+### Reverse order
 
 ~~~text
 add(all, 3)
 assign(all, 7)
 ~~~
 
-Trạng thái cuối phải là:
+Final state must be:
 
 ~~~text
 [7, 7, 7, 7]
 ~~~
 
-Tag cuối là SET(7), **không** phải SET(10). Nếu chương trình lưu riêng `lazyAdd=3` rồi push sau `SET(7)` một cách không đúng thời gian, kết quả sai.
+Final tag is `SET(7)`, **not** `SET(10)`. If a program keeps `lazyAdd=3` separately and pushes it after `SET(7)` out of chronological order, the answer is wrong.
 
-## 15. Cây đoạn với tag là một kiểu “đại số phép cập nhật”
+## 15. Segment trees with tags as an "update algebra"
 
-Để tổng quát hóa, có thể coi:
+To generalize, view:
 
-- **Tổng hợp nút** là một đối tượng có phép gộp kết hợp (*associative merge*) — ví dụ tổng, min, max.
-- **Thẻ cập nhật** là một phép biến đổi tác động đồng đều lên mọi phần tử của đoạn.
-- Có một hàm **applyTagToAggregate(tag, aggregate, len)**.
-- Có một hàm **compose(newTag, oldTag)** bảo đảm thứ tự thời gian.
+- **Node aggregate** as an object with an *associative merge* — e.g., sum, min, max.
+- **Update tag** as a transformation acting uniformly on every element of a segment.
+- A function **`applyTagToAggregate(tag, aggregate, len)`**.
+- A function **`compose(newTag, oldTag)`** preserving chronological order.
 
-Khi hai thẻ khác nhau không giao hoán, `compose` phải được định nghĩa cẩn thận: **thẻ mới được áp dụng sau thẻ cũ**.
+When two distinct tags do not commute, `compose` must be defined carefully: **the new tag applies after the old tag**.
 
-Ví dụ, với phép biến đổi affine:
+For example, with affine transformations:
 
 \[
 x\longmapsto ax+b,
 \]
 
-hợp thành \((a_2,b_2)\) sau \((a_1,b_1)\) cho:
+composing \((a_2,b_2)\) after \((a_1,b_1)\) yields:
 
 \[
 \boxed{(a_2a_1,\ a_2b_1+b_2).}
 \]
 
-Tổng đoạn dài len biến đổi:
+A segment sum of length `len` transforms as:
 
 \[
 sum'=a\cdot sum+b\cdot len.
 \]
 
-Trường hợp:
+Special cases:
 
-- ADD(d) tương ứng \(a=1,b=d\).
-- SET(v) tương ứng \(a=0,b=v\).
+- `ADD(d)` corresponds to \(a=1,b=d\).
+- `SET(v)` corresponds to \(a=0,b=v\).
 
-Do đó hỗ trợ đồng thời ADD và SET là một **trường hợp riêng của lazy affine transformations**.
+Thus supporting both `ADD` and `SET` is a **special case of lazy affine transformations**.
 
-Tuy nhiên, để cập nhật min/max dưới phép affine bất kỳ, nếu a âm thì thứ tự lớn/nhỏ đảo ngược; phải hoán đổi vai trò của min và max trong công thức. Bài chỉ cài **ADD và SET**, không khẳng định hỗ trợ phép nhân hay affine tổng quát.
+However, to update min/max under an arbitrary affine map, negative `a` reverses ordering; the roles of min and max must swap in the formula. This lesson implements only **`ADD` and `SET`**, and does not claim general multiplication or affine support.
 
-## 16. Java 17+: cây đoạn cộng/gán, truy vấn sum/min/max
+## 16. Java 17+: segment tree with add/assign and sum/min/max queries
 
-Chương trình **LazyPropagationRangeUpdatesDemo.java** dưới đây là một tệp Java độc lập. Nó có:
+The program **`LazyPropagationRangeUpdatesDemo.java`** below is a standalone Java file. It includes:
 
-- `SegmentTree` xây từ `long[]` nguồn và không sửa mảng nguồn.
-- `rangeAdd(l,r,delta)` và `rangeAssign(l,r,value)` với đoạn **đóng, 0-based**.
-- `rangeQuery(l,r)` trả bản ghi `Stats(sum,min,max)`.
-- Ba thẻ `hasSet`, `setTag`, `addTag`, có quy tắc hợp thành **gán ghi đè** và **cộng sau gán**.
-- `Math.addExact` và `Math.multiplyExact` để **báo lỗi tràn long** thay vì im lặng wrap-around.
-- Kiểm tra mảng rỗng, chỉ số ngoài biên và đoạn đảo chiều.
-- So sánh thuật toán với **mảng thường**: 4.980 cập nhật liệt kê đầy đủ, 28.380 truy vấn nhỏ và 97.500 thao tác ngẫu nhiên từ seed cố định.
+- `SegmentTree` built from a source `long[]` without mutating the source array.
+- `rangeAdd(l,r,delta)` and `rangeAssign(l,r,value)` with **closed, 0-based** ranges.
+- `rangeQuery(l,r)` returning a `Stats(sum,min,max)` record.
+- Three tags `hasSet`, `setTag`, `addTag` with **assign overwrites** and **add after assign** composition rules.
+- `Math.addExact` and `Math.multiplyExact` to **detect `long` overflow** rather than silently wrapping around.
+- Checks for empty arrays, out-of-bounds indices, and inverted ranges.
+- Comparison against a **plain array**: 4,980 exhaustively enumerated updates, 28,380 small queries, and 97,500 random operations from a fixed seed.
 
-Lưu ý: thao tác cập nhật có thể **không có tính nguyên tử** khi gặp lỗi tràn số giữa một đệ quy. Nếu có `ArithmeticException`, bản demo chỉ dùng để báo lỗi và không bảo đảm cây còn hợp lệ để tiếp tục; một thư viện production cần thiết kế kiểm tra trước, rollback hoặc số học độ rộng lớn hơn theo yêu cầu.
+Note: update operations may **not be atomic** if overflow throws mid-recursion. On `ArithmeticException`, the demo only reports the error and does not guarantee the tree remains valid for continued use; a production library needs pre-validation, rollback, or wider arithmetic as required.
 
 ~~~java
 import java.util.Arrays;
@@ -1132,14 +1132,14 @@ public class LazyPropagationRangeUpdatesDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or newer**:
 
 ~~~bash
 javac -encoding UTF-8 LazyPropagationRangeUpdatesDemo.java
 java LazyPropagationRangeUpdatesDemo
 ~~~
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ~~~text
 Initial [0,5]: sum=15, min=-2, max=7
@@ -1157,14 +1157,14 @@ Exhaustive one-update checks: PASS (4980 updates, 28380 queries)
 Random operation sequences: PASS (650 cases x 150 operations)
 ~~~
 
-### Nội dung của hai bài kiểm thử
+### Contents of the two test suites
 
-**Exhaustive:** xây mọi mảng độ dài n=1..3 có giá trị trong \{-2,-1,0,1,2\}. Với mỗi mảng, xét mọi đoạn cập nhật và thử sáu hành động:
+**Exhaustive:** builds every array of length `n=1..3` with values in `{-2,-1,0,1,2}`. For each array, considers every update interval and tests six actions:
 
-- Cộng d bằng −3, 0, hoặc 3.
-- Gán v bằng −3, 0, hoặc 3.
+- Add d equal to −3, 0, or 3.
+- Assign v equal to −3, 0, or 3.
 
-Sau **mỗi cập nhật độc lập trên một cây mới**, so sánh sum/min/max của **mọi đoạn truy vấn có thể có** với oracle mảng thường. Số trường hợp cập nhật là:
+After **each independent update on a fresh tree**, compares sum/min/max of **every possible query range** against a plain-array oracle. The number of update cases is:
 
 \[
 \begin{aligned}
@@ -1175,48 +1175,48 @@ Sau **mỗi cập nhật độc lập trên một cây mới**, so sánh sum/min
 \end{aligned}
 \]
 
-Số truy vấn đã so:
+Number of compared queries:
 
 \[
 30\cdot1+450\cdot3+4500\cdot6
 =\boxed{28380}.
 \]
 
-**Random sequences:** với seed `502L`, sinh 650 mảng độ dài 1..24. Mỗi mảng nhận 150 thao tác xen kẽ cập nhật và truy vấn, tổng cộng:
+**Random sequences:** with seed `502L`, generates 650 arrays of length `1..24`. Each array receives 150 interleaved updates and queries, totaling:
 
 \[
-\boxed{650\cdot150=97500\text{ thao tác}.}
+\boxed{650\cdot150=97500\text{ operations}.}
 \]
 
-Sau những mốc định kỳ, kiểm cả toàn đoạn và từng điểm; sau mỗi bộ thử xác nhận mảng đầu vào **không bị thay đổi**. Các phép tính giới hạn trong những số nhỏ để tập trung tìm lỗi logic thẻ và cấu trúc cây, không cố tạo overflow.
+At periodic checkpoints, both the whole range and every single point are checked; after each suite, it verifies the input array was **not mutated**. Calculations stay within small integers to focus on catching tag logic and tree bugs rather than intentionally triggering overflow.
 
-### Giá trị của hai loại kiểm thử
+### Value of both test types
 
-Bộ exhaustive chứng minh đúng trên **toàn bộ không gian nhỏ đã liệt kê** cho một lần cập nhật. Bộ ngẫu nhiên bổ sung các **chuỗi cập nhật chồng lấn nhiều bước**, nơi phép hợp thành SET/ADD phức tạp và lỗi chỉ lộ sau vài truy vấn đẩy thẻ xuống.
+The exhaustive suite verifies correctness over the **entire enumerated small space** for single updates. The random suite adds **multi-step overlapping update sequences**, where SET/ADD tag composition is exercised and bugs surface only after several tag pushes.
 
-Tuy vậy, kiểm thử hữu hạn **không thay thế chứng minh đúng tổng quát** dựa trên bất biến của node, phép hợp thành tag và quy nạp theo cây.
+Still, finite testing **does not replace a general correctness proof** based on node invariants, tag composition, and tree induction.
 
-## 17. Phân tích từng đoạn quan trọng của mã Java
+## 17. Walkthrough of key parts of the Java code
 
-### A. Stats là một record bất biến
+### A. `Stats` is an immutable record
 
-`Stats(sum,min,max)` gói ba kết quả của đoạn. Hàm `merge` gộp hai đoạn kề nhau:
+`Stats(sum,min,max)` bundles a range's three results. `merge` combines two adjacent segments:
 
 \[
 (sum_A+sum_B,\ \min(min_A,min_B),\ \max(max_A,max_B)).
 \]
 
-Hàm `toString()` chỉ phục vụ in ví dụ dễ đọc. Record giúp các kiểm thử dùng `equals` để so cả ba giá trị, tránh bỏ quên một trường.
+`toString()` simply formats readable sample output. Using a record lets tests call `equals` to compare all three fields, avoiding missing any field.
 
-### B. Không sửa mảng nguồn
+### B. Does not mutate the source array
 
-Constructor đọc các giá trị từ `input` để xây nút lá, không ghi lại `input[i]`. Các phép cập nhật chỉ sửa những mảng lưu cây.
+The constructor reads values from `input` to build leaves without writing back to `input[i]`. Updates only mutate the tree's internal arrays.
 
-Do đó nếu caller giữ lại `long[] source` rồi gọi `rangeAdd`, giá trị trong `source` **vẫn như cũ**. Muốn lấy ảnh chụp trạng thái logic mới, có thể gọi truy vấn từng điểm, hoặc bổ sung một hàm xuất mảng O(n).
+Hence if a caller keeps `long[] source` and calls `rangeAdd`, values in `source` **remain unchanged**. To retrieve a snapshot of the new logical state, query point-by-point or add an O(n) array export method.
 
-### C. applyAssign luôn xóa lazyAdd
+### C. `applyAssign` always clears `lazyAdd`
 
-Một lệnh gán mới sẽ ghi đè mọi phép cộng cũ đối với đoạn. `applyAssign` phải:
+A new assign overwrites all older additions on that segment. `applyAssign` must set:
 
 ~~~text
 hasSet[node] = true
@@ -1224,139 +1224,139 @@ setTag[node] = value
 addTag[node] = 0
 ~~~
 
-Nếu quên `addTag=0`, sau này push có thể áp lại phép cộng **trước phép gán**, khiến thứ tự thời gian bị đảo và kết quả sai.
+If `addTag=0` is omitted, a later `push` could apply the old addition **after the assignment**, inverting chronological order and giving wrong answers.
 
-### D. applyAdd cập nhật tag phù hợp
+### D. `applyAdd` updates the right tag
 
-Nếu `hasSet[node]=true`, cộng mới phải được cộng vào **setTag**, không cộng vào `addTag` độc lập nếu thiết kế chỉ cho một dạng tag đã chuẩn hóa.
+If `hasSet[node]=true`, the new addition must be added into **`setTag`**, not separately into `addTag` when the design enforces a single normalized tag form.
 
-Nếu `hasSet=false`, cộng vào `addTag`. Hai trường hợp vẫn cập nhật ngay sum/min/max của nút.
+If `hasSet=false`, add to `addTag`. In both cases, update the node's sum/min/max immediately.
 
-### E. push trước khi đi xuống
+### E. `push` before descending
 
-Nếu nút p bao phủ trọn một cập nhật cũ, tổng hợp p đã được sửa nhưng hai con có thể còn cũ. Khi truy vấn hay cập nhật **một phần**, phải `push` trước khi đọc/sửa con.
+If node p completely covered an earlier update, p's aggregates were updated while its children may remain stale. Before querying or updating **partially**, `push` must run before reading/editing children.
 
-Nếu quên, các phép biến đổi cũ có thể bị mất, hoặc khi pull lại sẽ lấy tổng hợp từ những con cũ và ghi sai lên cha.
+Forgetting this causes old transformations to be lost, or a subsequent `pull` to merge stale children and overwrite the parent with wrong values.
 
-### F. pull sau cập nhật một phần
+### F. `pull` after partial update
 
-`pull` bảo đảm tổng hợp của cha bằng gộp hai con sau khi các thay đổi liên quan đã được xử lý. Không cần pull khi toàn đoạn được cập nhật bằng `apply` và trả ngay.
+`pull` guarantees the parent's aggregates equal the merge of both children after relevant updates finish. No `pull` is needed when the whole segment is updated via `apply` and returns immediately.
 
-### G. query có thể push nhưng không đổi mảng logic
+### G. `query` can push without mutating the logical array
 
-Do một truy vấn bộ phận có thể đẩy thẻ, trạng thái các mảng lưu cây có thể thay đổi ngay cả khi không gọi rangeAdd hay rangeAssign. Đó là hành vi bình thường của lazy propagation.
+Because a partial query can push tags, the tree's internal arrays may change even without calling `rangeAdd` or `rangeAssign`. That is normal lazy propagation behavior.
 
-### H. Kiểm tràn số
+### H. Overflow checking
 
-Java `long` có giới hạn; tính `delta*length` có thể tràn trước khi cộng vào sum. Mã dùng `Math.multiplyExact` rồi `Math.addExact` để phát hiện.
+Java `long` has finite bounds; computing `delta*length` can overflow before adding to `sum`. The code uses `Math.multiplyExact` then `Math.addExact` to detect this.
 
-Đây là ví dụ giáo dục **không bảo đảm rollback** nếu lỗi xảy ra giữa cập nhật một phần. Nếu áp dụng trong hệ thống giao dịch, cần bảo đảm tính nguyên tử hoặc precheck theo thiết kế riêng.
+This is an educational example that **does not guarantee rollback** if an exception occurs mid-way through a partial update. In transactional systems, ensure atomicity or prechecks by design.
 
-## 18. Chứng minh tính đúng bằng quy nạp
+## 18. Correctness proof by induction
 
-Ta chứng minh đồng thời cho các tổng hợp tại nút và tag.
+We prove simultaneously for node aggregates and tags.
 
-**Bất biến I — tổng hợp đúng:** Với mọi nút p đại diện [L,R], `sum[p]`, `min[p]`, `max[p]` là tổng/nhỏ nhất/lớn nhất của **mảng logic sau tất cả cập nhật đã nhận** trên đoạn [L,R].
+**Invariant I — accurate aggregates:** For every node p representing `[L,R]`, `sum[p]`, `min[p]`, `max[p]` equal the sum/min/max of the **logical array after all received updates** over `[L,R]`.
 
-**Bất biến II — thẻ biểu diễn phần chưa đồng bộ:** Nếu p còn tag, con của p chưa chắc đã nhận phép biến đổi ấy. Áp dụng `push` sẽ làm con đúng mà không làm thay đổi trạng thái logic.
+**Invariant II — tags represent unsynchronized updates:** If p holds tags, p's children may not yet have received those transformations. Running `push` brings children up to date without changing the logical state.
 
-### Cơ sở: build
+### Base case: `build`
 
-Ở lá L=R, ba tổng hợp đều bằng a[L]. Ở nút trong, nếu hai con đúng thì `pull` cho tổng/min/max đúng trên hợp hai đoạn. Ban đầu mọi tag đều rỗng, nên I và II đúng.
+At leaves `L=R`, all three aggregates equal `a[L]`. At internal nodes, if both children are accurate, `pull` computes exact sum/min/max on the union of both segments. Initially all tags are empty, so I and II hold.
 
-### Bước quy nạp: cập nhật bao trọn
+### Inductive step: full-cover update
 
-Nếu cập nhật \([ql,qr]\) bao trọn [L,R]:
+If update \([ql,qr]\) covers `[L,R]`:
 
-- Với ADD(d), công thức `sum+d·len`, `min+d`, `max+d` đúng vì tất cả phần tử đều tăng d.
-- Với SET(v), công thức `sum=v·len`, `min=max=v` đúng vì mọi phần tử đều bằng v.
+- For `ADD(d)`, formulas `sum+d·len`, `min+d`, `max+d` hold because every element increases by d.
+- For `SET(v)`, formulas `sum=v·len`, `min=max=v` hold because every element equals v.
 
-Hàm hợp thành tag tương ứng đúng theo **thứ tự thời gian** nên phần cập nhật chưa đẩy cũng được biểu diễn đúng. Hai bất biến giữ nguyên.
+Tag composition respects **chronological order**, so unpushed updates are accurately represented. Both invariants hold.
 
-### Bước quy nạp: cập nhật một phần
+### Inductive step: partial update
 
-Nếu cập nhật chỉ tác động một phần nút:
+If an update affects only part of a node:
 
-1. `push` đồng bộ các con, giữ nguyên mảng logic.
-2. Đệ quy xử lý những con giao với đoạn, theo giả thiết quy nạp chúng có tổng hợp đúng.
-3. `pull` gộp hai con, cho tổng hợp của cha đúng.
+1. `push` synchronizes children, preserving the logical array.
+2. Recursion updates overlapping children, which by induction hypothesis end with accurate aggregates.
+3. `pull` merges both children, giving the parent accurate aggregates.
 
-Vậy hai bất biến còn đúng sau cập nhật.
+Thus both invariants remain true after the update.
 
-### Bước quy nạp: truy vấn
+### Inductive step: query
 
-Nếu nút được bao trọn, trả tổng hợp đúng theo I.
+If a node is completely covered, return accurate aggregates by I.
 
-Nếu chỉ giao một phần, `push` bảo đảm các con chính xác rồi đệ quy. Kết quả từ một hoặc hai con được gộp đúng do tổng là phép cộng kết hợp, min/max là phép min/max kết hợp trên các đoạn rời nhau.
+If it only overlaps partially, `push` ensures children are accurate before recursing. Results from one or both children merge accurately because addition and min/max are associative over disjoint ranges.
 
-Do đó mọi truy vấn trả **đúng sum/min/max của đoạn** sau toàn bộ cập nhật trước đó.
+Hence every query returns the **exact sum/min/max of the range** after all preceding updates.
 
-### Mấu chốt không được bỏ qua
+### Critical points not to skip
 
-Bằng chứng phụ thuộc việc:
+The proof relies on:
 
-- Tag ADD và SET được **hợp thành đúng thứ tự**.
-- Tổng hợp được **apply ngay** tại nút bao trọn.
-- **Push trước** truy cập sâu.
-- **Pull sau** cập nhật một phần.
-- Thao tác trên đoạn liên tiếp và có cấu trúc gộp phù hợp.
+- `ADD` and `SET` tags being **composed in the right order**.
+- Aggregates being **applied immediately** at fully covered nodes.
+- **Pushing before** descending deeper.
+- **Pulling after** partial updates.
+- Contiguous ranges with a compatible merge structure.
 
-Nếu thiếu một trong các điều kiện này, cận thời gian O(log n) vẫn có thể đúng nhưng **kết quả không còn đúng**.
+If any one of these is missing, the O(log n) time bound may still hold while **answers become wrong**.
 
-## 19. Phân tích độ phức tạp
+## 19. Complexity analysis
 
-Giả sử n≥1 và có q lệnh cập nhật/truy vấn.
+Suppose `n≥1` and there are q update/query commands.
 
-| Công đoạn | Thời gian | Bộ nhớ phụ |
-|---|---:|---:|
-| Xây cây từ mảng | O(n) | O(n) |
-| Range add | O(log n) | O(log n) stack đệ quy |
-| Range assign | O(log n) | O(log n) stack đệ quy |
-| Range sum/min/max | O(log n) | O(log n) stack đệ quy |
-| Truy vấn một điểm | O(log n) | O(log n) stack |
-| Xuất toàn bộ n điểm bằng n truy vấn | O(n log n) | O(n) cho kết quả |
-| Xử lý q lệnh bất kỳ | O(n+q log n) tổng | O(n) lưu cây |
+| Step | Time | Extra memory |
+|---|---|---|
+| Build tree from array | O(n) | O(n) |
+| Range add | O(log n) | O(log n) recursion stack |
+| Range assign | O(log n) | O(log n) recursion stack |
+| Range sum/min/max | O(log n) | O(log n) recursion stack |
+| Point query | O(log n) | O(log n) stack |
+| Export all n points via n queries | O(n log n) | O(n) for output |
+| Process q arbitrary commands | O(n+q log n) total | O(n) for tree |
 
-Cây dùng năm mảng `long[]`: sum, min, max, addTag, setTag; và một mảng boolean hasSet, mỗi mảng kích thước O(n). Vì vậy:
+The tree uses five `long[]` arrays: `sum`, `min`, `max`, `addTag`, `setTag`; and one `boolean[] hasSet`, each of size O(n). Hence:
 
 \[
-\boxed{\text{Bộ nhớ cây}=O(n).}
+\boxed{\text{Tree memory}=O(n).}
 \]
 
-Nếu cần xuất cả mảng logic, có thể duyệt toàn bộ cây và đẩy tag xuống các lá trong O(n) thời gian, nhưng ví dụ chọn cách truy vấn từng điểm vì đơn giản; đó là O(n log n).
+If exporting the entire logical array, you can traverse the whole tree pushing tags down to leaves in O(n) time, though the example queries point-by-point for simplicity, taking O(n log n).
 
-### Tại sao không là O(log² n)?
+### Why isn't it O(log² n)?
 
-Một truy vấn đoạn **không** thực hiện một tìm kiếm log n riêng cho từng nút của O(log n) đường đi; nó duyệt trực tiếp các nút có liên quan trong một lần đệ quy. Tổng số nút gặp là O(log n) đối với một đoạn liên tiếp, nên thời gian O(log n).
+A range query does **not** run a separate O(log n) search for each node on O(log n) paths; it visits relevant nodes directly in one recursion. The total number of visited nodes for a contiguous interval is O(log n), giving O(log n) time.
 
-Một số bài toán phức tạp hơn khi mỗi nút còn chứa cấu trúc cần truy vấn O(log n) có thể có O(log² n), nhưng đó **không** phải chi phí của cây đoạn tổng/min/max với tag ADD/SET này.
+More complex problems where each node holds an inner structure queried in O(log n) can take O(log² n), but that is **not** the cost of this sum/min/max tree with `ADD`/`SET` tags.
 
-## 20. Trường hợp biên cần xử lý
+## 20. Edge cases to handle
 
-| Trường hợp | Hành vi đúng |
+| Case | Correct behavior |
 |---|---|
-| n=1 | Cây chỉ có một lá; query/update vẫn đúng |
-| n=0 | Mã Java từ chối vì min/max trên đoạn không tồn tại |
-| \([l,r]=[0,n-1]\) | Cập nhật bao trọn gốc, không cần xuống lá ngay |
-| \([l,r]=[i,i]\) | Chỉ một phần tử |
-| ADD(0) | Không đổi giá trị; có thể giữ hoặc tối ưu bỏ thẻ |
-| SET(0) | Phải thực hiện thật; không được coi là không có tag |
-| ADD số âm | sum/min/max cùng giảm tương ứng |
-| SET số âm | sum=value·len, min=max=value |
-| Nhiều ADD chồng nhau | Cộng tổng các delta đúng thứ tự |
-| SET rồi ADD | Gộp thành SET(v+d) |
-| ADD rồi SET | Chỉ giữ SET mới |
-| SET rồi SET | SET mới nhất thắng |
-| Đoạn rời nhau | Các phần không giao phải giữ nguyên |
-| Chỉ số âm, lớn hơn n−1 | Ném lỗi phạm vi |
-| l>r | Ném lỗi, không tự swap trong API |
-| Tổng phép cộng vượt long | Phải phát hiện hoặc dùng kiểu rộng hơn |
-| Query sau nhiều cập nhật chưa push | Phải trả đúng nhờ apply tổng hợp và push khi cần |
-| Phạm vi toàn đoạn có nhiều phép gán/cộng | Tag hợp thành tương đương thứ tự lệnh thật |
+| `n=1` | Tree has one leaf; queries/updates still work |
+| `n=0` | Java code rejects since min/max on an empty array is undefined |
+| \([l,r]=[0,n-1]\) | Update covers root, no immediate descent to leaves needed |
+| \([l,r]=[i,i]\) | Single element only |
+| `ADD(0)` | Leaves values unchanged; can keep or skip tag as optimization |
+| `SET(0)` | Must truly execute; never treat as "no tag" |
+| Negative `ADD` | `sum`/`min`/`max` decrease accordingly |
+| Negative `SET` | `sum=value·len`, `min=max=value` |
+| Multiple overlapping `ADD`s | Sum deltas properly |
+| `SET` then `ADD` | Compose into `SET(v+d)` |
+| `ADD` then `SET` | Keep only the new `SET` |
+| `SET` then `SET` | Latest `SET` wins |
+| Disjoint ranges | Non-overlapping regions remain untouched |
+| Negative index, index `>n−1` | Throw range error |
+| `l>r` | Throw error; do not auto-swap in API |
+| Addition sum exceeding `long` | Detect or use wider type |
+| Query after many unpushed updates | Must return right answer via applied aggregates and push when needed |
+| Full-range mix of assigns/adds | Composed tag matches true command order |
 
-### Lưu ý về cập nhật chồng lấn
+### Note on overlapping updates
 
-Ví dụ:
+Example:
 
 ~~~text
 a = [0,0,0,0]
@@ -1365,225 +1365,225 @@ assign(1,2,1)    -> [5,1,1,5]
 add(2,3,-2)      -> [5,1,-1,3]
 ~~~
 
-Nếu bỏ push trước khi gán [1,2], các con có thể chưa biết phép cộng +5 của gốc, và tổng hợp sau pull sẽ sai.
+Omitting `push` before assigning `[1,2]` leaves children unaware of the root's +5 addition, corrupting aggregates on `pull`.
 
-### Không có “trạng thái rỗng” cho truy vấn hợp lệ
+### No "empty state" for valid queries
 
-Mã chỉ nhận \([l,r]\) với l≤r. Do vậy một `Stats` luôn đại diện **ít nhất một phần tử**, không cần tạo identity với `min=+\infty` và `max=-\infty` ở API công khai.
+The code only accepts \([l,r]\) with `l≤r`. Hence a `Stats` instance always represents **at least one element**, avoiding an artificial identity with `min=+∞` and `max=−∞` in the public API.
 
-Nếu muốn hỗ trợ đoạn rỗng, phải định nghĩa rõ sum/min/max của đoạn rỗng theo yêu cầu nghiệp vụ và sửa hàm truy vấn cho nhất quán.
+If empty ranges must be supported, explicitly define empty-range sum/min/max per application requirements and update the query method consistently.
 
-## 21. So sánh với Fenwick Tree và Difference Array
+## 21. Comparison with Fenwick Tree and Difference Array
 
-| Nhu cầu | Lựa chọn thường phù hợp | Ghi chú |
+| Requirement | Typical suitable choice | Notes |
 |---|---|---|
-| Cộng nhiều đoạn rồi lấy mảng cuối | Difference array | O(1) mỗi cập nhật, O(n) quét cuối; ngoại tuyến |
-| Truy vấn tổng tiền tố, cập nhật một điểm | Fenwick Tree | O(log n), cấu trúc gọn |
-| Cộng trên đoạn và truy vấn tổng đoạn | Hai Fenwick Tree hoặc lazy segment tree | Cả hai có thể O(log n) |
-| Gán trên đoạn và cộng trên đoạn xen kẽ | Lazy segment tree | Tag composition SET/ADD thuận tiện |
-| Cộng trên đoạn và truy vấn min/max | Lazy segment tree | Aggregate min/max phản ứng O(1) với ADD |
-| Gán trên đoạn và truy vấn tổng/min/max | Lazy segment tree | APPLY SET thay nguyên tổng hợp |
-| Chỉ truy vấn trên mảng không đổi | Prefix sum, sparse table, segment tree tùy phép toán | Không nhất thiết cần lazy |
-| Điểm cập nhật và đoạn truy vấn | Segment tree thông thường | Lazy không bắt buộc |
-| Miền tọa độ rất lớn nhưng điểm thưa | Dynamic/sparse segment tree | Cấp phát nút khi cần, vẫn phải phân tích giới hạn |
-| Yêu cầu nhiều phiên bản lịch sử | Persistent segment tree với tag thích hợp | Thiết kế phức tạp hơn, không tự có từ bản hiện tại |
+| Many range adds, then read final array | Difference array | O(1) per update, O(n) final scan; offline |
+| Prefix sum queries, point updates | Fenwick Tree | O(log n), compact structure |
+| Range add and range sum | Two Fenwick Trees or lazy segment tree | Both can achieve O(log n) |
+| Interleaved range assign and range add | Lazy segment tree | Clean `SET`/`ADD` tag composition |
+| Range add and min/max queries | Lazy segment tree | Min/max aggregates respond in O(1) to `ADD` |
+| Range assign and sum/min/max queries | Lazy segment tree | `APPLY SET` replaces aggregates directly |
+| Queries only on unchanging array | Prefix sum, sparse table, segment tree by op | Lazy not necessarily needed |
+| Point updates and range queries | Regular segment tree | Lazy not required |
+| Huge coordinate domain, sparse points | Dynamic/sparse segment tree | Allocate nodes on demand; still analyze bounds |
+| Multiple historical versions required | Persistent segment tree with proper tags | More complex design; not automatic from current code |
 
-**Difference array** có lợi thế lớn nếu mọi cập nhật được gom trước và không cần trả lời truy vấn giữa chừng. **Fenwick Tree** gọn khi chỉ cần cộng và tổng. Cây đoạn lazy trở nên đặc biệt hữu ích khi cần **nhiều loại tổng hợp và nhiều kiểu cập nhật đoạn**.
+**Difference arrays** excel when all updates can be batched and no intermediate queries are needed. **Fenwick Trees** are compact when only addition and sums are needed. Lazy segment trees shine when **multiple aggregate types and multiple range update types** are required.
 
-### Không phải thao tác nào cũng có tag O(1)
+### Not every operation has an O(1) tag
 
-Một tag ADD áp dụng cho sum/min/max rất gọn. Nhưng nếu muốn vừa **lấy min với một ngưỡng** (range chmin), vừa hỏi tổng đoạn, cập nhật \(\min(a_i,x)\) không thể suy ra tổng mới chỉ từ \((sum,min,max)\) trong mọi trường hợp.
+An `ADD` tag works cleanly for sum/min/max. Yet if you want both **range chmin** (\(\min(a_i,x)\)) and range sum queries, the new sum cannot be deduced solely from `(sum,min,max)` in general.
 
-Những bài phức tạp có thể cần **segment tree beats**, thêm thông tin như max thứ hai và số lần max, hoặc cấu trúc khác. Không nên dùng công thức ADD/SET như một “mẫu thần kỳ” cho mọi phép cập nhật.
+Harder problems may require **Segment Tree Beats**, tracking metadata like second-max and max-frequency, or a different structure. Do not treat `ADD`/`SET` as a "magic template" for every range update.
 
-## 22. Những lỗi thường gặp
+## 22. Common mistakes
 
-1. **Quên cập nhật sum/min/max ngay trong apply**, khiến truy vấn bao trọn đoạn trả số cũ.
-2. **Push mà cộng thêm một lần nữa vào tổng hợp cha**, cập nhật lặp.
-3. **Quên push trước khi truy cập một phần nút**, đọc trạng thái con còn cũ.
-4. **Quên pull sau cập nhật một phần**, tổng hợp cha không phản ánh con.
-5. **Dùng `setTag=0` làm dấu hiệu không có SET**, khiến SET(0) bị bỏ.
-6. **Giữ addTag cũ khi nhận SET mới**, khiến phép cộng cũ chạy sau phép gán.
-7. **Cộng ADD sau SET vào addTag không đúng quy ước hợp thành**, có thể đẩy sai thứ tự.
-8. **Gộp ADD rồi SET như SET(v+d)**, trong khi SET mới phải ghi đè.
-9. **Gộp SET rồi ADD như SET(v)**, quên cộng d.
-10. **Đẩy tag xuống con theo thứ tự sai**, làm lệnh đến sau được áp trước.
-11. **Quên xóa thẻ cha sau push**, khiến lần push sau lặp cập nhật.
-12. **Gọi push trên lá rồi truy cập con không tồn tại**, lỗi chỉ số/đệ quy.
-13. **Tính len bằng R−L thay vì R−L+1**, làm sai tổng sau range update.
-14. **Nhầm đoạn đóng [l,r] với đoạn nửa mở [l,r)**, dẫn đến lệch một.
-15. **Nhầm chỉ số 0-based với 1-based**, truy vấn/cập nhật sai vị trí.
-16. **Không chặn l>r**, dẫn tới cây trả kết quả tùy ý.
-17. **Chỉ kiểm sum mà không kiểm min/max**, lỗi apply aggregate bị bỏ sót.
-18. **Dùng sentinel Long.MAX_VALUE cho trạng thái rỗng mà không phân biệt giá trị thật**, hỏng nếu dữ liệu có cùng giá trị.
-19. **Quên min/max khi SET(v)**, giữ min/max của đoạn trước gán.
-20. **Cho rằng ADD âm sẽ đổi min thành max**, trong khi cộng cùng một số giữ thứ tự nên cả min và max đều cộng delta.
-21. **Thử update đoạn không giao mà vẫn đi xuống cả hai con**, tăng chi phí/lỗi.
-22. **Không tính lại cha sau khi update chỉ một con**, tổng hợp sai.
-23. **Coi query có push là read-only về mảng nội bộ**, gặp race condition khi chạy đa luồng.
-24. **Sử dụng `long` mà không kiểm overflow của delta·len**, có thể wrap-around.
-25. **Chỉ kiểm overflow ở tổng cuối thay vì trước phép nhân**, tràn đã xảy ra trước.
-26. **Tiếp tục sử dụng cây sau ngoại lệ giữa update mà không rollback**, có thể dùng trạng thái đã sửa một phần.
-27. **Cấp phát `new long[4*n]` khi 4*n tràn int**, tạo kích thước âm.
-28. **Nhầm O(log n) mỗi thao tác với O(n) cho toàn bộ q lệnh**, quên q log n.
-29. **Khẳng định cả cập nhật đoạn và truy vấn đoạn với prefix sum tĩnh đều O(1)**, quên chi phí cập nhật prefix.
-30. **Dùng difference array rồi đòi trả lời ngay truy vấn giữa các lần cập nhật**, sai mô hình ngoại tuyến.
-31. **Dùng Fenwick một cây cho range assign+sum mà không chứng minh cách triển khai**, bỏ sót phép gán.
-32. **Gọi SET và ADD giao hoán**, làm kết quả phụ thuộc thứ tự thực thi sai.
-33. **Chỉ test một cập nhật mỗi lần**, bỏ sót lỗi hợp thành khi lệnh chồng lấn.
-34. **Chỉ test mảng dương**, bỏ sót ADD âm và SET âm.
-35. **Không test SET(0), ADD(0)**, bỏ qua tình huống tag đặc biệt.
-36. **Không kiểm nguyên mảng nguồn còn nguyên**, vi phạm hợp đồng của wrapper.
-37. **Không phân biệt tổng hợp node đã đúng với con chưa đồng bộ**, hiểu sai bản chất lazy.
-38. **Cho rằng mọi phép cập nhật đều có thể áp lên aggregate O(1)**, áp dụng bừa cho range chmin, gcd hay histogram.
-39. **Gán max/min bằng giá trị đầu tiên của đoạn mà chưa tính đúng đoạn**, biến truy vấn sai.
-40. **Đổi hàm merge từ sum sang min mà quên đổi apply và tag**, phá tính đúng.
-41. **Viết công thức cộng delta vào sum mà không nhân len**, sai khi đoạn dài hơn 1.
-42. **Quên rằng khi query chỉ cắt qua một con không cần hỏi con còn lại**, gây tính toán thừa hoặc tạo Stats rỗng.
-43. **Gộp các thống kê từ hai đoạn giao nhau**, đếm trùng phần tử.
-44. **Không giới hạn quyền cập nhật với vùng chỉ số hợp lệ**, có thể đọc ngoài mảng.
-45. **Đánh giá chỉ tốc độ bằng input nhỏ rồi khẳng định không có lỗi**, thiếu chứng minh bất biến và kiểm thử chuỗi nhiều bước.
+1. **Forgetting to update `sum`/`min`/`max` immediately in `apply`**, causing full-cover queries to return stale numbers.
+2. **Adding again to parent aggregates during `push`**, double-applying updates.
+3. **Forgetting `push` before partially visiting a node**, reading stale children.
+4. **Forgetting `pull` after a partial update**, leaving parent aggregates stale.
+5. **Using `setTag=0` to signify no `SET`**, dropping `SET(0)`.
+6. **Keeping old `addTag` when a new `SET` arrives**, causing old additions to run after the assignment.
+7. **Adding `ADD` after `SET` into `addTag` inconsistently**, pushing in the wrong order.
+8. **Composing `ADD` then `SET` as `SET(v+d)`**, when the new `SET` must overwrite.
+9. **Composing `SET` then `ADD` as `SET(v)`**, dropping `d`.
+10. **Pushing tags to children in the wrong order**, applying later commands before earlier ones.
+11. **Forgetting to clear parent tags after `push`**, re-applying updates on future pushes.
+12. **Calling `push` on a leaf and accessing nonexistent children**, causing index/recursion bugs.
+13. **Computing `len` as `R−L` instead of `R−L+1`**, corrupting sums after range updates.
+14. **Confusing closed `[l,r]` with half-open `[l,r)`**, causing off-by-one bugs.
+15. **Confusing 0-based with 1-based indices**, querying/updating wrong positions.
+16. **Not rejecting `l>r`**, letting the tree return arbitrary garbage.
+17. **Testing only `sum` and skipping `min`/`max`**, missing aggregate apply bugs.
+18. **Using `Long.MAX_VALUE` sentinel for empty state without distinguishing real extreme values**, breaking when real data holds that value.
+19. **Forgetting `min`/`max` on `SET(v)`**, leaving pre-assign extrema.
+20. **Assuming negative `ADD` swaps min and max**, when shifting every element by the same constant preserves order so both add `delta`.
+21. **Updating non-overlapping ranges by descending into both children anyway**, adding cost/bugs.
+22. **Forgetting to recompute parent when only one child updates**, leaving parent stale.
+23. **Treating `query` with `push` as internally read-only**, causing race conditions under multithreading.
+24. **Using `long` without checking `delta·len` overflow**, risking silent wrap-around.
+25. **Checking overflow only on the final sum rather than before multiplying**, after overflow already happened.
+26. **Continuing to use the tree after an exception mid-update without rollback**, reading partially mutated state.
+27. **Allocating `new long[4*n]` when `4*n` overflows `int`**, yielding a negative array size.
+28. **Confusing O(log n) per operation with O(n) for all q commands**, forgetting `q log n`.
+29. **Claiming both range updates and range queries on static prefix sums are O(1)**, ignoring prefix rebuild cost.
+30. **Using a difference array and expecting immediate O(1) queries between updates**, violating the offline model.
+31. **Using a single Fenwick tree for range assign + sum without proving how**, dropping assignment semantics.
+32. **Calling `SET` and `ADD` commutative**, making results depend on wrong execution order.
+33. **Testing only one update at a time**, missing composition bugs across overlapping commands.
+34. **Testing only positive arrays**, missing negative `ADD` and negative `SET`.
+35. **Not testing `SET(0)` and `ADD(0)`**, missing special tag cases.
+36. **Not checking that the source array stays intact**, violating the wrapper contract.
+37. **Failing to distinguish accurate node aggregates from unsynchronized children**, misunderstanding lazy propagation.
+38. **Assuming every update can apply to aggregates in O(1)**, misapplying to range chmin, gcd, or histograms.
+39. **Initializing max/min to the first element before computing the right segment**, corrupting queries.
+40. **Changing merge from sum to min while forgetting to update `apply` and tags**, breaking correctness.
+41. **Adding `delta` to `sum` without multiplying by `len`**, failing on ranges longer than 1.
+42. **Querying both children even when the query intersects only one**, wasting work or creating empty `Stats`.
+43. **Merging statistics from two overlapping segments**, double-counting elements.
+44. **Failing to restrict updates to valid index bounds**, reading out of array bounds.
+45. **Evaluating only speed on small inputs and claiming bug-freedom**, lacking invariant proofs and multi-step tests.
 
-## 23. Bài tập và câu hỏi tự luyện
+## 23. Exercises and self-check questions
 
-**Bài 1.** Cây đoạn với lazy propagation dùng để giải quyết khó khăn nào?
+**Exercise 1.** What problem does a segment tree with lazy propagation solve?
 
-*Đáp án:* Cập nhật cả đoạn liên tiếp mà không cần sửa từng phần tử ngay, trong khi vẫn trả lời được truy vấn đoạn xen kẽ.
+*Answer:* Updating an entire contiguous range without touching every individual element immediately, while still answering interleaved range queries.
 
-**Bài 2.** Nút p đại diện đoạn [L,R] cần lưu gì khi hỗ trợ sum/min/max?
+**Exercise 2.** What must node p representing `[L,R]` store to support sum/min/max?
 
-*Đáp án:* Tổng, giá trị nhỏ nhất và giá trị lớn nhất của đoạn đó.
+*Answer:* The sum, minimum, and maximum of that range.
 
-**Bài 3.** Nếu cộng d vào mọi phần tử của đoạn dài len, sum thay đổi bao nhiêu?
+**Exercise 3.** If d is added to every element of a segment of length `len`, by how much does `sum` change?
 
-*Đáp án:* **d·len**.
+*Answer:* **`d·len`**.
 
-**Bài 4.** Cùng phép cộng trên, min và max thay đổi thế nào?
+**Exercise 4.** Under the same addition, how do `min` and `max` change?
 
-*Đáp án:* Cùng cộng **d**.
+*Answer:* Both increase by **`d`**.
 
-**Bài 5.** Nếu gán cả đoạn bằng v, sum/min/max trở thành gì?
+**Exercise 5.** If the whole segment is assigned v, what do `sum`/`min`/`max` become?
 
-*Đáp án:* \(\boxed{sum=v\cdot len,\ min=max=v}\).
+*Answer:* \(\boxed{sum=v\cdot len,\ min=max=v}\).
 
-**Bài 6.** Tại sao phải lưu cờ hasSet riêng?
+**Exercise 6.** Why must a separate `hasSet` flag be stored?
 
-*Đáp án:* Vì SET(0) là phép gán hợp lệ; không thể dùng 0 làm dấu hiệu không có tag.
+*Answer:* Because `SET(0)` is a valid assignment; 0 cannot serve as a "no tag" sentinel.
 
-**Bài 7.** SET(3) rồi ADD(4) có thể hợp thành gì?
+**Exercise 7.** What do `SET(3)` followed by `ADD(4)` compose into?
 
-*Đáp án:* **SET(7)**.
+*Answer:* **`SET(7)`**.
 
-**Bài 8.** ADD(4) rồi SET(3) có thể hợp thành gì?
+**Exercise 8.** What do `ADD(4)` followed by `SET(3)` compose into?
 
-*Đáp án:* **SET(3)**.
+*Answer:* **`SET(3)`**.
 
-**Bài 9.** ADD(2) rồi ADD(−5) có thể hợp thành gì?
+**Exercise 9.** What do `ADD(2)` followed by `ADD(−5)` compose into?
 
-*Đáp án:* **ADD(−3)**.
+*Answer:* **`ADD(−3)`**.
 
-**Bài 10.** SET(9) rồi SET(−1) có thể hợp thành gì?
+**Exercise 10.** What do `SET(9)` followed by `SET(−1)` compose into?
 
-*Đáp án:* **SET(−1)**.
+*Answer:* **`SET(−1)`**.
 
-**Bài 11.** Hàm apply làm việc gì?
+**Exercise 11.** What does `apply` do?
 
-*Đáp án:* Cập nhật tổng hợp nút ngay và hợp thành tag còn chờ cho các con.
+*Answer:* Immediately updates the node's aggregates and composes the pending tag for children.
 
-**Bài 12.** Hàm push làm việc gì?
+**Exercise 12.** What does `push` do?
 
-*Đáp án:* Chuyển thẻ đang chờ từ cha xuống hai con đúng thứ tự, rồi xóa thẻ ở cha.
+*Answer:* Forwards pending tags from parent to both children in chronological order, then clears the parent's tags.
 
-**Bài 13.** Hàm pull làm việc gì?
+**Exercise 13.** What does `pull` do?
 
-*Đáp án:* Gộp sum/min/max của hai con để tính lại nút cha sau cập nhật một phần.
+*Answer:* Merges `sum`/`min`/`max` from both children to recompute the parent after a partial update.
 
-**Bài 14.** Nếu cập nhật bao trọn [L,R] của nút, có phải đi tới tất cả lá không?
+**Exercise 14.** If an update completely covers node `[L,R]`, must it visit all leaves?
 
-*Đáp án:* Không; apply vào nút và ghi tag, kết thúc nhánh đệ quy.
+*Answer:* No; apply to the node, record the tag, and return from that recursion branch.
 
-**Bài 15.** Khi truy vấn bao trọn đoạn của nút có tag chưa push, có thể trả ngay tổng hợp nút không?
+**Exercise 15.** When a query completely covers a node holding an unpushed tag, can the node's aggregates be returned immediately?
 
-*Đáp án:* **Có**, vì tổng hợp nút đã được apply chính xác.
+*Answer:* **Yes**, because the node's aggregates were already updated by `apply`.
 
-**Bài 16.** Khi truy vấn chỉ một phần nút có tag, phải làm gì trước khi đi xuống con?
+**Exercise 16.** When a query covers only part of a node with a pending tag, what must happen before descending to children?
 
-*Đáp án:* **Push** tag để đồng bộ hai con.
+*Answer:* **Push** the tag to synchronize both children.
 
-**Bài 17.** Build segment tree mất bao nhiêu thời gian?
+**Exercise 17.** How much time does building the segment tree take?
 
-*Đáp án:* **O(n)**.
+*Answer:* **O(n)**.
 
-**Bài 18.** Range add và range assign có độ phức tạp bao nhiêu trong thiết kế này?
+**Exercise 18.** What is the complexity of `rangeAdd` and `rangeAssign` in this design?
 
-*Đáp án:* **O(log n)** mỗi thao tác.
+*Answer:* **O(log n)** per operation.
 
-**Bài 19.** Range sum/min/max có chi phí bao nhiêu?
+**Exercise 19.** What is the cost of `rangeSum`/`min`/`max`?
 
-*Đáp án:* **O(log n)** cho một đoạn.
+*Answer:* **O(log n)** per range query.
 
-**Bài 20.** Với n phần tử và q thao tác, tổng thời gian là gì?
+**Exercise 20.** For n elements and q operations, what is the total time?
 
-*Đáp án:* \(O(n+q\log n)\).
+*Answer:* \(O(n+q\log n)\).
 
-**Bài 21.** Bộ nhớ cây với các mảng O(4n) là bao nhiêu theo bậc?
+**Exercise 21.** What is the asymptotic memory of a tree with `O(4n)` arrays?
 
-*Đáp án:* **O(n)**.
+*Answer:* **O(n)**.
 
-**Bài 22.** Cho [1,2,3,4], add(1,3,+2), mảng thành gì?
+**Exercise 22.** Given `[1,2,3,4]`, `add(1,3,+2)`, what does the array become?
 
-*Đáp án:* **[1,4,5,6]**.
+*Answer:* **`[1,4,5,6]`**.
 
-**Bài 23.** Tiếp tục assign(0,2,0), mảng thành gì?
+**Exercise 23.** Next, `assign(0,2,0)`, what does the array become?
 
-*Đáp án:* **[0,0,0,6]**.
+*Answer:* **`[0,0,0,6]`**.
 
-**Bài 24.** Tiếp tục query(0,3), sum/min/max là gì?
+**Exercise 24.** Next, `query(0,3)`, what are `sum`/`min`/`max`?
 
-*Đáp án:* **6, 0, 6**.
+*Answer:* **`6, 0, 6`**.
 
-**Bài 25.** Nếu muốn cộng vào nhiều đoạn rồi chỉ in mảng sau tất cả cập nhật, có cần segment tree không?
+**Exercise 25.** If we want to add to many ranges and only print the array after all updates, do we need a segment tree?
 
-*Đáp án:* Không nhất thiết; **difference array + prefix sum** có thể đơn giản và nhanh hơn.
+*Answer:* Not necessarily; **difference array + prefix sum** can be simpler and faster.
 
-**Bài 26.** Nếu muốn trả lời truy vấn giữa các lần cập nhật, prefix sum tĩnh có đủ không?
+**Exercise 26.** If we need to answer queries between updates, is a static prefix sum enough?
 
-*Đáp án:* Không; phải cập nhật cấu trúc hoặc dùng phương án động như segment tree.
+*Answer:* No; we must update the structure or use a dynamic solution like a segment tree.
 
-**Bài 27.** Với một đoạn có min=-2,max=8, sau ADD(-5) kết quả min/max?
+**Exercise 27.** Given a range with `min=-2, max=8`, after `ADD(-5)` what are `min`/`max`?
 
-*Đáp án:* **−7 và 3**.
+*Answer:* **`−7` and `3`**.
 
-**Bài 28.** Với đoạn dài 4, sau SET(-3), tổng là gì?
+**Exercise 28.** Given a range of length 4, after `SET(-3)`, what is the sum?
 
-*Đáp án:* **−12**.
+*Answer:* **`−12`**.
 
-**Bài 29.** Vì sao SET và ADD không giao hoán?
+**Exercise 29.** Why do `SET` and `ADD` not commute?
 
-*Đáp án:* Vì SET mới xóa giá trị trước đó, còn ADD mới tăng giá trị đã gán.
+*Answer:* Because a newer `SET` wipes out prior values, whereas a newer `ADD` shifts an already-assigned value.
 
-**Bài 30.** Nếu `Math.multiplyExact` ném lỗi trong range update, mã demo có được coi là đã rollback về trạng thái ban đầu không?
+**Exercise 30.** If `Math.multiplyExact` throws during a range update, is the demo code considered rolled back to its initial state?
 
-*Đáp án:* **Không**. Ngoại lệ số học không tạo tính nguyên tử cho cả cập nhật; cần thiết kế rollback/validation khác.
+*Answer:* **No**. Arithmetic exceptions do not provide atomicity for the whole update; separate rollback/validation design is required.
 
-**Bài 31.** Tại sao bản test random phải có nhiều lệnh SET và ADD chồng lấn?
+**Exercise 31.** Why must random tests include many overlapping `SET` and `ADD` commands?
 
-*Đáp án:* Để phát hiện lỗi hợp thành thẻ theo thứ tự thời gian mà test một lệnh khó phát hiện.
+*Answer:* To expose chronological tag composition bugs that single-command tests miss.
 
-**Bài 32.** Truy vấn một điểm \([i,i]\) có trả được giá trị hiện tại của a[i] không?
+**Exercise 32.** Does a point query \([i,i]\) return the current value of `a[i]`?
 
-*Đáp án:* Có; cả sum/min/max của đoạn một phần tử đều bằng a[i].
+*Answer:* Yes; sum, min, and max of a single-element range all equal `a[i]`.
 
-**Bài 33.** Segment tree lazy hiện tại có tự hỗ trợ range chmin+range sum đúng không?
+**Exercise 33.** Does this lazy segment tree automatically support range chmin + range sum?
 
-*Đáp án:* Không. Cần tổng hợp/tag khác và có thể cần segment tree beats.
+*Answer:* No. Different aggregates/tags and potentially Segment Tree Beats are needed.
 
-**Bài 34.** Nếu query có push, có thể chạy đồng thời nhiều query mà không đồng bộ trên cùng cây không?
+**Exercise 34.** If `query` performs `push`, can multiple queries run concurrently without synchronization on the same tree?
 
-*Đáp án:* Không nên giả định an toàn; query có thể ghi vào cấu trúc nội bộ, nên cần chiến lược đồng bộ phù hợp.
+*Answer:* Do not assume thread safety; `query` can mutate internal arrays, so proper synchronization is needed.
 
-**Bài 35.** Nếu dùng chỉ số 1-based thay cho 0-based, phải thay đổi gì?
+**Exercise 35.** If 1-based indexing is used instead of 0-based, what must change?
 
-*Đáp án:* Phải biến đổi nhất quán các biên và quy tắc chia đoạn, hoặc chuyển input về 0-based trước khi gọi API.
+*Answer:* Consistently adjust bounds and segment-splitting rules, or convert inputs to 0-based before calling the API.
 
-**Tổng kết:** Lazy propagation giúp segment tree thực hiện **cập nhật trên đoạn và truy vấn đoạn trong O(log n)** bằng cách **apply trực tiếp lên tổng hợp của nút bao trọn**, **lưu tag để hoãn việc sửa con**, **push khi cần đi sâu** và **pull khi cập nhật một phần**. Khi hỗ trợ cùng lúc **range assign** và **range add**, phép hợp thành không giao hoán: **SET mới ghi đè thẻ cũ; ADD sau SET trở thành SET(v+d); ADD sau ADD cộng dồn**. Mỗi nút lưu sum/min/max và các tag `hasSet/setTag/addTag`, trong đó cờ riêng cho SET là cần thiết để xử lý **SET(0)**. Chương trình Java 17 minh họa các thao tác trên đoạn đóng 0-based, phép kiểm tràn số, so với mảng chậm qua 4.980 trường hợp cập nhật exhaustive, 28.380 truy vấn và 97.500 thao tác nhiều bước. Phải phân biệt **trạng thái logic đã cập nhật** với **con chưa nhận tag**, và chọn lazy tree khi thực sự cần **truy vấn xen giữa cập nhật**; nếu chỉ cần gom cập nhật ngoại tuyến, các kỹ thuật đơn giản hơn như difference array có thể thích hợp hơn.
+**Summary:** Lazy propagation lets segment trees perform **range updates and range queries in O(log n)** by **applying directly to aggregates of fully covered nodes**, **storing tags to defer child updates**, **pushing when descending**, and **pulling on partial updates**. When supporting both **range assign** and **range add**, tag composition is noncommutative: **a new `SET` overwrites older tags; `ADD` after `SET` becomes `SET(v+d)`; `ADD` after `ADD` accumulates**. Each node stores `sum`/`min`/`max` and `hasSet`/`setTag`/`addTag`, where a separate flag for `SET` is vital for handling **`SET(0)`**. The Java 17 program demonstrates closed 0-based range operations, overflow detection, and slow-array comparison across 4,980 exhaustive updates, 28,380 queries, and 97,500 multi-step operations. Distinguish **updated logical state** from **unsynchronized children**, and choose a lazy tree when **interleaved updates and queries** are truly needed; if updates can simply be batched offline, simpler tools like difference arrays may be more appropriate.

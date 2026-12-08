@@ -1,8 +1,8 @@
-# Groovy DSL trong Gradle: Extra properties, script plugin và giới hạn của cấu hình động
+# Groovy DSL in Gradle: Extra Properties, Script Plugins, and Limits of Dynamic Configuration
 
-## 1. Mục tiêu và bức tranh tổng quan
+## 1. Objectives and High-Level Overview
 
-Trong file `build.gradle` dùng **Groovy DSL**, có thể gặp các đoạn như:
+In `build.gradle` files written with **Groovy DSL**, you may encounter snippets like:
 
 ~~~groovy
 ext {
@@ -11,17 +11,17 @@ ext {
 apply from: "$rootDir/gradle/common.gradle"
 ~~~
 
-Hai cơ chế này xuất hiện nhiều ở các dự án Gradle lâu năm:
+Both mechanisms appear frequently in long-lived Gradle projects:
 
-- **Extra properties** (`ext`) gắn những giá trị tự định nghĩa vào một đối tượng Gradle, ví dụ `Project` hoặc `Task`. Nhờ tính động của Groovy, một property đã khai báo qua `ext` còn có thể được đọc trực tiếp trên đối tượng sở hữu.
-- **Script plugin** là script Gradle riêng (`.gradle` với Groovy DSL), được nạp bằng `apply from:` để dùng lại một phần cấu hình hoặc đăng ký task.
-- **Cấu hình động** cho phép tìm property theo tên khi chạy, thay đổi đối tượng sau khi plugin được áp dụng, và điều khiển cấu hình bằng closure. Nó linh hoạt nhưng có thể gây lỗi khó phát hiện, phụ thuộc thứ tự đánh giá, khó kiểm tra kiểu và ảnh hưởng đến Configuration Cache hoặc Isolated Projects.
+- **Extra properties** (`ext`) attach user-defined values to a Gradle object such as `Project` or `Task`. Thanks to Groovy's dynamism, a property declared via `ext` can also be read directly on the owning object.
+- **Script plugins** are separate Gradle scripts (`.gradle` with Groovy DSL) loaded via `apply from:` to reuse a chunk of configuration or register tasks.
+- **Dynamic configuration** enables looking up properties by name at runtime, mutating objects after plugins are applied, and driving configuration with closures. It is flexible, yet can introduce hard-to-detect bugs, evaluation-order dependencies, weak type checking, and issues with the Configuration Cache or Isolated Projects.
 
-Bài này tập trung vào cách **đọc hiểu, viết đúng và bảo trì** Groovy DSL. Ví dụ dùng các task Gradle và Groovy; không yêu cầu một chương trình Java riêng. Để thực hành, sử dụng Gradle Wrapper của dự án với JDK tương thích bản Gradle đang chạy.
+This lesson focuses on how to **read, write correctly, and maintain** Groovy DSL. Examples use Gradle tasks and Groovy; no separate Java program is required. For practice, use your project's Gradle Wrapper with a JDK compatible with your Gradle version.
 
-## 2. Vì sao Groovy DSL được gọi là động?
+## 2. Why Is Groovy DSL Called Dynamic?
 
-Groovy hỗ trợ truy cập property bằng dấu chấm (`object.name`), chuyển lời gọi sang một đối tượng nhận (delegate) của closure và phân giải phương thức/property vào thời điểm cấu hình. Gradle tận dụng các đặc tính đó để tạo DSL dễ đọc:
+Groovy supports dot property access (`object.name`), forwarding calls to a closure's delegate object, and resolving methods/properties at configuration time. Gradle leverages those features to create a readable DSL:
 
 ~~~groovy
 plugins {
@@ -30,29 +30,29 @@ plugins {
 
 tasks.register('sayHello') {
     doLast {
-        println('Xin chào từ Gradle')
+        println('Hello from Gradle')
     }
 }
 ~~~
 
-Các khối `plugins { ... }`, `tasks.register(...)` và `doLast { ... }` không phải là cú pháp tự có của Gradle trong ngôn ngữ Java. Chúng là API Gradle kết hợp cú pháp Groovy. Khi đọc một đoạn script, cần phân biệt:
+The `plugins { ... }`, `tasks.register(...)`, and `doLast { ... }` blocks are not native Java syntax built into Gradle. They are Gradle APIs combined with Groovy syntax. When reading a script, distinguish:
 
-| Thành phần | Bản chất | Ví dụ |
+| Component | Nature | Example |
 | --- | --- | --- |
-| Biến Groovy cục bộ | Biến trong phạm vi script/closure; không tự thành property của `Project` | `def message = 'hello'` |
-| Property có sẵn của Gradle | Tên do đối tượng Gradle cung cấp | `project.name`, `project.version` |
-| Extra property | Key/value được thêm vào `ExtensionAware` qua `ext` | `project.ext.apiLevel = 2` |
-| Project property từ môi trường build | Cấu hình từ `-P`, `gradle.properties`, v.v. | `-PdeployEnv=staging` |
-| Extension do plugin đăng ký | Đối tượng cấu hình có API riêng | `java { ... }` sau khi áp dụng Java plugin |
-| Task do plugin hoặc script đăng ký | Đối tượng task có tên trong project | `tasks.named('help')` |
+| Local Groovy variable | Scoped to script/closure; does not automatically become a `Project` property | `def message = 'hello'` |
+| Built-in Gradle property | Name provided by a Gradle object | `project.name`, `project.version` |
+| Extra property | Key/value added to an `ExtensionAware` object via `ext` | `project.ext.apiLevel = 2` |
+| Build-environment project property | Configuration from `-P`, `gradle.properties`, etc. | `-PdeployEnv=staging` |
+| Plugin-registered extension | Configuration object with its own API | `java { ... }` after applying the Java plugin |
+| Plugin- or script-registered task | Named task object in the project | `tasks.named('help')` |
 
-Một tên ngắn như `version` hoặc `release` có thể trùng với property có sẵn, extension hay task. Vì vậy, khi cần đọc một giá trị quan trọng, cách viết rõ đối tượng sở hữu như `project.ext.apiLevel` thường dễ duy trì hơn một tên trần `apiLevel`.
+A short name like `version` or `release` can collide with built-in properties, extensions, or tasks. Therefore, when reading an important value, qualifying the owner explicitly—such as `project.ext.apiLevel`—is far more maintainable than a bare `apiLevel`.
 
-## 3. Extra properties: khai báo, đọc và cập nhật
+## 3. Extra Properties: Declaring, Reading, and Updating
 
-`ExtraPropertiesExtension` là đối tượng gắn với các đối tượng Gradle triển khai `ExtensionAware`. Nó đóng vai trò kho key/value linh hoạt; ở Groovy, Gradle đặt tên truy cập ngắn là `ext`.
+`ExtraPropertiesExtension` is an object attached to Gradle objects implementing `ExtensionAware`. It acts as a flexible key/value store; in Groovy, Gradle exposes the shorthand accessor `ext`.
 
-Ví dụ **độc lập** trong `build.gradle`:
+**Standalone** example in `build.gradle`:
 
 ~~~groovy
 plugins {
@@ -75,9 +75,9 @@ assert project.ext.retryLimit == 4
 assert project.retryLimit == 4
 ~~~
 
-Tất cả assert phải đúng; chúng được đánh giá trong pha **configuration** khi Gradle đọc script. Đây là ví dụ để học cú pháp, không phải lý do để đưa các assert khó hiểu vào build script sản xuất.
+All assertions must pass; they are evaluated during the **configuration** phase when Gradle reads the script. This is an example for learning syntax, not a reason to put confusing assertions into production build scripts.
 
-Có ba cách khai báo tương đương:
+There are three equivalent ways to declare an extra property:
 
 ~~~groovy
 project.ext.color = 'blue'
@@ -85,31 +85,31 @@ project.ext['color'] = 'blue'
 project.extensions.extraProperties.set('color', 'blue')
 ~~~
 
-Các phép gán này **tạo hoặc cập nhật** một extra property tên `color` trên `project`. Sau khi tên đã được khai báo qua `ext`, Groovy cũng cho phép gán `project.color = 'green'`. Tuy nhiên, phép gán tùy ý `project.unknownName = 'value'` khi chưa có property tương ứng có thể báo lỗi; cách tạo rõ ràng là `project.ext.unknownName = 'value'`.
+These assignments **create or update** an extra property named `color` on `project`. Once declared via `ext`, Groovy also allows assigning `project.color = 'green'`. However, arbitrarily assigning `project.unknownName = 'value'` before any such property exists can fail; the explicit way to create it is `project.ext.unknownName = 'value'`.
 
-Giá trị `ext` có thể là String, Integer, Boolean, List, Map hay đối tượng bất kỳ. Điểm thuận tiện này cũng là nhược điểm: **Gradle không tự tạo hợp đồng kiểu cho từng key** và không bảo đảm kiểu ở mọi nơi sử dụng.
+An `ext` value can be a String, Integer, Boolean, List, Map, or any object. That convenience is also its weakness: **Gradle does not enforce a type contract per key** and cannot guarantee types everywhere a key is consumed.
 
-### 3.1. Kiểm tra sự tồn tại trước khi đọc
+### 3.1. Checking Existence Before Reading
 
 ~~~groovy
 ext.optionalLabel = null
 
-assert ext.has('optionalLabel')          // property tồn tại
-assert ext.get('optionalLabel') == null   // giá trị của nó là null
-assert !ext.has('notDefined')             // property không tồn tại
+assert ext.has('optionalLabel')          // property exists
+assert ext.get('optionalLabel') == null   // its value is null
+assert !ext.has('notDefined')             // property does not exist
 ~~~
 
-Với `ext`, `has('name')` là cách rõ ràng để xác nhận *key có được khai báo hay chưa*. Không dùng `get('name') == null` hoặc `if (ext.name)` để phân biệt thiếu key, giá trị `null` và giá trị `false`: chúng là các tình huống khác nhau.
+With `ext`, `has('name')` is the explicit way to verify *whether a key has been declared*. Do not use `get('name') == null` or `if (ext.name)` to distinguish a missing key, a `null` value, and a `false` value: they are distinct cases.
 
-Khi truy cập key không tồn tại:
+When accessing a nonexistent key:
 
-- `ext.get('missing')` ném `ExtraPropertiesExtension.UnknownPropertyException`.
-- `ext.missing` dùng cú pháp Groovy, có thể ném `groovy.lang.MissingPropertyException`.
-- `project.findProperty('missing')` trả về `null` nếu không tìm thấy sau khi xét các phạm vi property của Project; nó không chỉ tìm trong `ext`.
+- `ext.get('missing')` throws `ExtraPropertiesExtension.UnknownPropertyException`.
+- `ext.missing` uses Groovy syntax and can throw `groovy.lang.MissingPropertyException`.
+- `project.findProperty('missing')` returns `null` if not found after checking Project property scopes; it does not search `ext` alone.
 
-Nếu chỉ muốn kiểm tra **extra property trên đối tượng hiện tại**, dùng `project.extensions.extraProperties.has('name')`. `project.hasProperty('name')` có phạm vi tìm kiếm rộng hơn và có thể báo `true` cho property có sẵn, extension hoặc task.
+If you only want to check an **extra property on the current object**, use `project.extensions.extraProperties.has('name')`. `project.hasProperty('name')` searches a broader scope and can return `true` for built-in properties, extensions, or tasks.
 
-### 3.2. `ext.properties` không phải Map để ghi ngược
+### 3.2. `ext.properties` Is Not a Writable Map
 
 ~~~groovy
 project.ext.featureFlag = true
@@ -120,65 +120,65 @@ snapshot.featureFlag = false
 assert project.ext.featureFlag == true
 ~~~
 
-`ext.properties` trả một **bản Map tách rời**. Chỉnh Map đó không cập nhật `ExtraPropertiesExtension`. Muốn đổi giá trị thật, gán qua `project.ext.featureFlag = false` hoặc gọi `set('featureFlag', false)`.
+`ext.properties` returns a **detached Map copy**. Mutating that Map does not update `ExtraPropertiesExtension`. To change the real value, assign via `project.ext.featureFlag = false` or call `set('featureFlag', false)`.
 
-## 4. Phạm vi: biến cục bộ, Project, Task và rootProject
+## 4. Scope: Local Variables, `Project`, `Task`, and `rootProject`
 
-`def localFlag = true` chỉ định một biến Groovy trong vùng mã tương ứng. Nó không tự xuất hiện ở `project.ext`, không bảo đảm script khác nhìn thấy và không tự truyền xuống subproject.
+`def localFlag = true` defines a Groovy variable in its enclosing code region. It does not automatically appear in `project.ext`, is not guaranteed visible to other scripts, and is not propagated down to subprojects.
 
-Ngược lại, `project.ext.flag = true` lưu trên đối tượng `Project`. Nếu đang cấu hình task hoặc extension khác, `ext` không nhất thiết là `project.ext`: delegate của closure có thể là chính đối tượng đang được cấu hình.
+By contrast, `project.ext.flag = true` stores the entry on the `Project` object. Inside a task or extension configuration block, `ext` is not necessarily `project.ext`: the closure's delegate may be the object currently being configured.
 
-Ví dụ phân biệt tên sở hữu:
+Example distinguishing the owner:
 
 ~~~groovy
-// build.gradle của root
+// root build.gradle
 project.ext.teamName = 'backend'
 
 tasks.register('checkScope') {
-    ext.taskNote = 'Chỉ gắn trên task checkScope'
+    ext.taskNote = 'Attached only to task checkScope'
 
-    // Tại configuration: đọc rõ Project và Task
+    // At configuration: explicitly read Project and Task
     assert project.ext.teamName == 'backend'
-    assert ext.taskNote == 'Chỉ gắn trên task checkScope'
+    assert ext.taskNote == 'Attached only to task checkScope'
 }
 ~~~
 
-Ở trong closure cấu hình task, `ext.taskNote` gắn vào **Task**, còn `project.ext.teamName` thuộc **Project**. Tránh viết tên trần `teamName` khi có nhiều scope dễ gây nhầm. Cũng không nên đọc `task.ext` trong `doLast` chỉ để chuyển một tham số vào task: cách truy cập extra properties lúc thực thi có rủi ro tương thích với các phiên bản Gradle mới.
+Inside the task configuration closure, `ext.taskNote` attaches to the **Task**, while `project.ext.teamName` belongs to **Project**. Avoid writing bare `teamName` when multiple scopes can cause confusion. Also do not read `task.ext` inside `doLast` merely to pass a parameter into a task: accessing extra properties at execution time carries compatibility risks with newer Gradle versions.
 
-### 4.1. Đọc property root từ subproject
+### 4.1. Reading Root Properties from a Subproject
 
-Trong dự án nhiều module, mã cũ có thể dựa vào cơ chế tìm property của project cha:
+In multi-module projects, legacy code may rely on looking up properties on parent projects:
 
 ~~~groovy
 // Root build.gradle
 rootProject.ext.sharedLabel = 'common'
 
-// app/build.gradle — cách đọc rõ nơi sở hữu
+// app/build.gradle — explicit lookup of owner
 def label = rootProject.extensions.extraProperties.get('sharedLabel')
 ~~~
 
-Lịch sử Groovy DSL cho phép một số tên property của parent/root được tra cứu ngầm từ project con. **Gradle 9.6 đã deprecate việc tìm property/method ngầm trong parent project**, hướng tới loại bỏ trong Gradle 10 và không hỗ trợ ở Isolated Projects. Khi duy trì mã cũ, không nên đặt niềm tin vào `sharedLabel` không có tiền tố; xác định nguồn rõ ràng.
+Historically, Groovy DSL allowed certain parent/root properties to be looked up implicitly from child projects. **Gradle 9.6 deprecated implicit property/method lookups on parent projects**, targeting removal in Gradle 10 and unsupported under Isolated Projects. When maintaining legacy code, do not rely on an unqualified `sharedLabel`; identify the source explicitly.
 
-Cách `rootProject.ext.sharedLabel` làm ý định rõ hơn, nhưng **đọc/chỉnh đối tượng Project khác vẫn có thể không tương thích Isolated Projects**. Với cấu hình dùng chung nhiều module về lâu dài, nên chuyển sang convention plugin, extension hoặc property/provider được khai báo ở từng project theo cơ chế Gradle hỗ trợ, tránh logic `allprojects`/`subprojects` truy cập chéo tùy tiện.
+`rootProject.ext.sharedLabel` makes intent clearer, yet **reading/mutating another `Project` object can still be incompatible with Isolated Projects**. For configuration shared across modules long-term, migrate to convention plugins, extensions, or properties/providers declared per project via Gradle-supported mechanisms, avoiding arbitrary cross-project access in `allprojects`/`subprojects`.
 
-## 5. Extra property và `-P`/`gradle.properties` khác nhau thế nào?
+## 5. How Do Extra Properties Differ from `-P`/`gradle.properties`?
 
-Đây là một trong những nguồn lỗi khó thấy nhất.
+This is one of the subtlest sources of bugs.
 
-| Cơ chế | Nơi giá trị xuất phát | Cách truy cập phù hợp |
+| Mechanism | Where the value comes from | Appropriate access |
 | --- | --- | --- |
-| Extra property gắn vào Project | `project.ext.key = value` trong build logic | `project.extensions.extraProperties.get('key')`, `ext.key` |
-| Gradle project property từ môi trường | `-Pkey=value`, `gradle.properties` hoặc nguồn `ORG_GRADLE_PROJECT_*` / system property tương ứng | `providers.gradleProperty('key')` |
-| `Project.findProperty('key')` | Tra cứu **mô hình Project động**: property gốc, extra properties, extension, task, và có thể parent theo version | `project.findProperty('key')` trả Object hoặc null |
-| Biến Groovy thông thường | `def key = ...` trong một script/closure | Dùng trực tiếp theo phạm vi lexical |
+| Extra property on Project | `project.ext.key = value` in build logic | `project.extensions.extraProperties.get('key')`, `ext.key` |
+| Gradle project property from environment | `-Pkey=value`, `gradle.properties`, or `ORG_GRADLE_PROJECT_*` / corresponding system properties | `providers.gradleProperty('key')` |
+| `Project.findProperty('key')` | Searches **dynamic Project model**: built-in properties, extra properties, extensions, tasks, and possibly parents depending on version | `project.findProperty('key')` returns Object or null |
+| Plain Groovy variable | `def key = ...` inside a script/closure | Used directly per lexical scope |
 
-Ví dụ file `gradle.properties` ở root:
+Example `gradle.properties` at root:
 
 ~~~properties
 buildMode=local
 ~~~
 
-Trong `build.gradle`, giá trị từ **nguồn Gradle property** nên được đọc theo cách lazy:
+In `build.gradle`, values from **Gradle property sources** should be read lazily:
 
 ~~~groovy
 def buildModeProvider = providers.gradleProperty('buildMode').orElse('dev')
@@ -191,42 +191,42 @@ tasks.register('printMode') {
 }
 ~~~
 
-Tại root project, với lệnh:
+At the root project, running:
 
 ~~~bash
 ./gradlew -q printMode
 ./gradlew -q printMode -PbuildMode=ci
 ~~~
 
-Các dòng do task in ra tương ứng là `mode=local` và `mode=ci`. Kết quả có thể có thêm thông điệp môi trường/Gradle nếu runner phát cảnh báo; hai giá trị trên là phần output của task. Cờ `-P` là **project property**, không đồng nghĩa việc tạo một `ext` trong mã script.
+prints `mode=local` and `mode=ci` respectively from the task. Output may include additional environment/Gradle warnings if the runner emits any; these two lines are the task's output. The `-P` flag supplies a **project property**, which is not the same as creating an `ext` entry in script code.
 
-**Quan trọng:** `providers.gradleProperty('key')` tìm trong các **nguồn Gradle property của môi trường build**; nó **không tìm các extra properties được tạo động** qua `project.ext.key`, cũng không tìm extension/task của Project. Vì vậy, với `ext.buildMode = 'custom'`, không được giả định `providers.gradleProperty('buildMode')` sẽ trả về `custom`. Ngược lại, `findProperty('buildMode')` có thể đọc extra property đó.
+**Important:** `providers.gradleProperty('key')` searches **build-environment Gradle property sources**; it **does not search dynamic extra properties** created via `project.ext.key`, nor does it search Project extensions or tasks. Therefore, with `ext.buildMode = 'custom'`, do not assume `providers.gradleProperty('buildMode')` will return `custom`. Conversely, `findProperty('buildMode')` can read that extra property.
 
-Nếu chủ động đặt một extra property **trùng tên** với `-PbuildMode=ci`, các kết quả lookup động và provider có thể khác nhau vì extra property được gán tường minh có ưu tiên trong mô hình Project, còn Provider API đọc nguồn build-level. Tránh tái sử dụng cùng một tên cho hai cơ chế khác ý nghĩa. Dùng tên rõ, thống nhất nguồn dữ liệu và xác định chủ đích người dùng có được override bằng `-P` hay không.
+If you intentionally set an extra property **with the same name** as `-PbuildMode=ci`, dynamic lookup and the provider can yield different results because an explicitly assigned extra property takes precedence in the Project model, whereas the Provider API reads build-level sources. Avoid reusing the same name for two mechanisms with different meanings. Use clear names, keep a consistent data source, and decide intentionally whether `-P` should be able to override it.
 
-## 6. Script plugin là gì và khi nào được chạy?
+## 6. What Is a Script Plugin and When Does It Run?
 
-Một **script plugin** dùng Groovy DSL là file có đuôi `.gradle` chứa mã build logic; một build script có thể áp dụng nó bằng:
+A Groovy DSL **script plugin** is a `.gradle` file containing build logic; a build script can apply it with:
 
 ~~~groovy
 apply from: "$rootDir/gradle/reports.gradle"
 ~~~
 
-Khi `apply from:` được thực thi trong **pha configuration**, Gradle đánh giá script được tham chiếu **trong ngữ cảnh đối tượng được áp dụng**, thông thường là `Project` của build script gọi nó. Vì vậy script có thể truy cập `project`, `tasks`, `repositories` hoặc cấu hình extension sẵn có của project đó.
+When `apply from:` executes during the **configuration phase**, Gradle evaluates the referenced script **in the context of the target object it is applied to**, typically the calling build script's `Project`. Hence the script can access `project`, `tasks`, `repositories`, or configure existing extensions of that project.
 
-Script plugin khác các khái niệm sau:
+Script plugins differ from these concepts:
 
-- **Binary plugin** (`Plugin<Project>`) là một thành phần có kiểu, class và API rõ ràng; có thể đóng gói, test và phân phối.
-- **Precompiled script plugin** là script DSL được biên dịch thành plugin, thường đặt trong `buildSrc` hoặc included build `build-logic`; áp dụng bằng plugin ID.
-- **`plugins { id 'java' }`** trong build script là DSL khai báo plugin; nó **không tương đương** `apply from:` và không phải nơi nạp script Gradle tùy ý.
+- **Binary plugin** (`Plugin<Project>`): a typed component with a class and clear API; can be packaged, tested, and distributed.
+- **Precompiled script plugin**: a DSL script compiled into a plugin, typically located in `buildSrc` or an included build `build-logic`; applied by plugin ID.
+- **`plugins { id 'java' }`** in a build script is the declarative plugin DSL; it is **not equivalent** to `apply from:` and is not a place to load arbitrary Gradle scripts.
 
-Theo Gradle hiện đại, `plugins { ... }` được giới hạn cho project build script, settings script và ngữ cảnh precompiled script plugin được hỗ trợ; **không đặt khối `plugins { }` trong script plugin thông thường nạp bằng `apply from:`**. Nếu script plugin cần bảo đảm một plugin đã có, hãy khai báo plugin đó trong build script chính hoặc chuyển logic sang convention plugin. Lệnh imperative `apply plugin: 'java'` vẫn tồn tại cho mã cũ, nhưng `plugins { id 'java' }` ở build script chính thường rõ ràng hơn.
+In modern Gradle, `plugins { ... }` is restricted to project build scripts, settings scripts, and supported precompiled script plugin contexts; **do not put a `plugins { }` block inside a regular script plugin loaded with `apply from:`**. If a script plugin needs a plugin to be present, declare that plugin in the main build script or migrate the logic to a convention plugin. The imperative `apply plugin: 'java'` call still exists for legacy code, though `plugins { id 'java' }` in the main build script is generally clearer.
 
-Gradle hiện **không khuyến nghị mở rộng lâu dài cách tổ chức build logic bằng `apply from:`**. Nó vẫn hữu ích để đọc hiểu dự án hiện hữu hoặc thực nghiệm nhỏ; khi logic thành quy ước chung, ưu tiên precompiled script plugin hay binary plugin.
+Gradle **does not recommend scaling long-term build logic organization with `apply from:`**. It remains useful for understanding existing projects or small experiments; once logic becomes shared conventions, prefer precompiled script plugins or binary plugins.
 
-## 7. Ví dụ đầy đủ: truyền extra property vào script plugin
+## 7. Complete Example: Passing Extra Properties to a Script Plugin
 
-Ví dụ này chỉ cần một Gradle project **đã có Wrapper**, không cần thư viện ngoài hay source Java. Tạo đúng các file dưới đây:
+This example only needs a Gradle project **with the Wrapper**—no external libraries or Java sources. Create these exact files:
 
 ~~~text
 groovy-dsl-demo/
@@ -241,13 +241,13 @@ groovy-dsl-demo/
     └── report.gradle
 ~~~
 
-### Bước 1 — `settings.gradle`
+### Step 1 — `settings.gradle`
 
 ~~~groovy
 rootProject.name = 'groovy-dsl-demo'
 ~~~
 
-### Bước 2 — `build.gradle`
+### Step 2 — `build.gradle`
 
 ~~~groovy
 plugins {
@@ -262,9 +262,9 @@ ext {
 apply from: "$rootDir/gradle/report.gradle"
 ~~~
 
-`ext { ... }` khai báo hai extra properties của root Project **trước khi** nạp `report.gradle`. Việc dùng `$rootDir` khiến đường dẫn script rõ ràng ngay cả khi file được tham chiếu từ một thư mục khác; với các dự án nhiều module, vẫn phải chọn đúng project nhận script.
+`ext { ... }` declares two extra properties on the root Project **before** loading `report.gradle`. Using `$rootDir` keeps the script path explicit even when referenced from another directory; in multi-module projects, still ensure the right project receives the script.
 
-### Bước 3 — `gradle/report.gradle`
+### Step 3 — `gradle/report.gradle`
 
 ~~~groovy
 import org.gradle.api.GradleException
@@ -281,11 +281,11 @@ def code = values.get('appCode').toString()
 def retries = values.get('retryLimit') as Integer
 
 tasks.register('showBuildConfig') {
-    // Lấy các giá trị tại thời điểm cấu hình task.
+    // Capture values at task configuration time.
     def codeForTask = code
     def retriesForTask = retries
 
-    // buildMode là Gradle property của môi trường, không phải ext.
+    // buildMode is an environment Gradle property, not ext.
     def modeForTask = project.providers
         .gradleProperty('buildMode')
         .orElse('local')
@@ -298,18 +298,18 @@ tasks.register('showBuildConfig') {
 }
 ~~~
 
-Đoạn mã có thể chạy trên Gradle tương thích với JDK của máy. Nó cố ý đọc `ext` và tạo Provider **trong pha configuration của task**, rồi `doLast` chỉ dùng các scalar và Provider đã nắm giữ. Điều này tránh một anti-pattern thường gặp: truy cập `project.ext` trực tiếp trong task action. Ví dụ phục vụ học tập; cấu hình cache/input/output và khả năng tái sử dụng dài hạn của mọi script plugin vẫn phải kiểm tra theo Gradle version của dự án.
+This code runs on a Gradle version compatible with your machine's JDK. It intentionally reads `ext` and creates the `Provider` **during the task's configuration phase**, so `doLast` only uses the captured scalars and `Provider`. This avoids a common anti-pattern: accessing `project.ext` directly inside a task action. The example is for learning; caching, input/output configuration, and long-term reusability of any script plugin must still be checked against your project's Gradle version.
 
-### Bước 4 — chạy và kiểm chứng
+### Step 4 — Run and Verify
 
-Trên Linux/macOS, ở thư mục gốc:
+On Linux/macOS, in the root directory:
 
 ~~~bash
 ./gradlew -q showBuildConfig
 ./gradlew -q showBuildConfig -PbuildMode=ci
 ~~~
 
-Phần output **do task này in ra** ở lệnh thứ nhất:
+Output **printed by this task** on the first command:
 
 ~~~text
 appCode=inventory
@@ -317,7 +317,7 @@ retryLimit=3
 buildMode=local
 ~~~
 
-Lệnh thứ hai in:
+The second command prints:
 
 ~~~text
 appCode=inventory
@@ -325,55 +325,55 @@ retryLimit=3
 buildMode=ci
 ~~~
 
-`appCode` và `retryLimit` là extra properties trong script chính; `buildMode` đến từ Gradle Provider API và có thể được ghi đè bằng `-P`. Không có `gradle.properties` trong ví dụ nên `orElse('local')` cung cấp mặc định. Trên Windows dùng `gradlew.bat -q showBuildConfig` (Command Prompt) hoặc `.\gradlew.bat -q showBuildConfig` (PowerShell).
+`appCode` and `retryLimit` are extra properties from the main script; `buildMode` comes from the Gradle Provider API and can be overridden with `-P`. There is no `gradle.properties` in the example, so `orElse('local')` supplies the default. On Windows, run `gradlew.bat -q showBuildConfig` (Command Prompt) or `.\gradlew.bat -q showBuildConfig` (PowerShell).
 
-Thử chuyển dòng `apply from:` **lên trước** khối `ext { ... }`: script plugin kiểm tra `has` khi được áp dụng và sẽ báo thiếu hai key. Đây là bằng chứng đơn giản rằng **thứ tự đánh giá** có ảnh hưởng đến script plugin và cấu hình động.
+Try moving the `apply from:` line **above** the `ext { ... }` block: the script plugin checks `has` when applied and will fail reporting both keys missing. This is simple proof that **evaluation order** affects script plugins and dynamic configuration.
 
-Không cần thực hiện phép đổi thứ tự trên dự án thật để học; có thể tái hiện trong một project demo riêng.
+You do not need to reorder lines in a real production project to test this; reproduce it in a separate demo project.
 
-## 8. Script plugin nhận giá trị ra sao? Hiểu đúng thứ tự cấu hình
+## 8. How Do Script Plugins Receive Values? Understanding Configuration Order
 
-Với ví dụ trên, Gradle đi qua các bước logic:
+In the example above, Gradle steps through these logical stages:
 
 ~~~text
-Đọc settings.gradle
+Read settings.gradle
          │
          ▼
-Đánh giá build.gradle
+Evaluate build.gradle
          │
-         ├── áp dụng plugin base
-         ├── khai báo project.ext.appCode / retryLimit
+         ├── apply base plugin
+         ├── declare project.ext.appCode / retryLimit
          └── apply from: gradle/report.gradle
                      │
-                     ├── đọc project.ext
-                     ├── kiểm tra các key bắt buộc
-                     └── đăng ký task showBuildConfig
+                     ├── read project.ext
+                     ├── validate required keys
+                     └── register task showBuildConfig
                                │
                                ▼
-                      chọn task cần chạy
+                      select tasks to run
                                │
                                ▼
-                  cấu hình task được yêu cầu
+                   configure requested task
                                │
                                ▼
-                   thực thi doLast của task
+                    execute task's doLast
 ~~~
 
-`tasks.register` đăng ký task theo mô hình configuration avoidance; closure cấu hình task có thể chỉ chạy khi task được yêu cầu hoặc cần được cấu hình. Đừng nhầm thời điểm **áp dụng script plugin** với thời điểm **doLast chạy**.
+`tasks.register` registers the task under configuration avoidance; the task configuration closure may only execute when the task is requested or needs configuration. Do not confuse **applying the script plugin** with **running `doLast`**.
 
-Nếu đổi thứ tự hoặc bổ sung logic thay đổi giá trị `ext`, hãy tự hỏi:
+Whenever changing ordering or adding logic that mutates `ext` values, ask yourself:
 
-1. **Ai sở hữu key?** `project.ext` của root, `project.ext` của module, hay `task.ext`?
-2. **Ai khai báo trước?** Script chính đã có `ext.foo` khi plugin bắt đầu đọc hay chưa?
-3. **Ai thay đổi sau?** Một plugin hoặc script khác có ghi đè key?
-4. **Task chụp giá trị khi nào?** Ở configuration hay đọc Project tại execution?
-5. **Key đến từ nguồn nào?** `-P`/`gradle.properties` hay extra property động?
+1. **Who owns the key?** Root's `project.ext`, module's `project.ext`, or `task.ext`?
+2. **Who declares it first?** Has the main script already set `ext.foo` when the plugin begins reading?
+3. **Who modifies it later?** Does another plugin or script overwrite the key?
+4. **When does the task capture the value?** During configuration or by reading `Project` at execution?
+5. **Which source does the key come from?** `-P`/`gradle.properties` or a dynamic extra property?
 
-Để bảo trì, đặt khai báo ở vị trí rõ ràng và tránh cơ chế một script “bí mật” sửa hàng loạt property mà người dùng không thể truy vết.
+For maintainability, put declarations in obvious places and avoid mechanisms where one script "secretly" mutates dozens of properties that readers cannot trace.
 
-## 9. Nhiều module: tránh phụ thuộc ngầm và tên va chạm
+## 9. Multiple Modules: Avoiding Implicit Dependencies and Name Collisions
 
-Giả sử có `:app` và `:library`:
+Suppose there are `:app` and `:library`:
 
 ~~~groovy
 // settings.gradle
@@ -381,10 +381,10 @@ rootProject.name = 'example'
 include 'app', 'library'
 ~~~
 
-Mỗi project có các extension, task và extra properties của riêng nó. Nếu cần áp dụng cùng script vào hai module:
+Each project has its own extensions, tasks, and extra properties. To apply the same script to both modules:
 
 ~~~groovy
-// app/build.gradle (chỉ ví dụ cho module app)
+// app/build.gradle (example for app module only)
 plugins {
     id 'base'
 }
@@ -395,7 +395,7 @@ apply from: "$rootDir/gradle/report.gradle"
 ~~~
 
 ~~~groovy
-// library/build.gradle (chỉ ví dụ cho module library)
+// library/build.gradle (example for library module only)
 plugins {
     id 'base'
 }
@@ -405,49 +405,49 @@ ext.retryLimit = 4
 apply from: "$rootDir/gradle/report.gradle"
 ~~~
 
-Tại mỗi module, script được áp dụng với **project hiện hành** làm target và đăng ký `showBuildConfig` trong project đó. Có thể chạy `./gradlew -q :app:showBuildConfig` và `./gradlew -q :library:showBuildConfig` để nhắm đúng task path.
+In each module, the script is applied with **the current project** as its target and registers `showBuildConfig` in that project. You can run `./gradlew -q :app:showBuildConfig` and `./gradlew -q :library:showBuildConfig` to target the exact task paths.
 
-Đây là ví dụ minh họa việc **lặp logic script plugin**, không phải kiến trúc khuyến nghị cho số lượng lớn module. Khi các module phải tuân theo cùng một bộ quy ước, tạo convention plugin để mỗi module áp dụng một plugin ID sẽ rõ ràng hơn và hỗ trợ tiến tới Isolated Projects.
+This example illustrates **repeating script plugin logic**, not a recommended architecture for a large number of modules. When modules share a set of conventions, creating a convention plugin so each module applies a plugin ID is clearer and supports moving toward Isolated Projects.
 
-Tránh đặt key quá chung như `version`, `name`, `java`, `test`, `build` trong `ext` vì chúng có thể trùng với property Project, extension hoặc task. Nên dùng tên đặc thù (`releaseChannel`, `serviceCode`) và định nghĩa tập key bắt buộc một cách minh bạch.
+Avoid overly generic `ext` key names like `version`, `name`, `java`, `test`, or `build`, as they can collide with Project properties, extensions, or tasks. Use specific names (`releaseChannel`, `serviceCode`) and define required keys transparently.
 
-## 10. Giới hạn lớn nhất của cấu hình động
+## 10. Major Limitations of Dynamic Configuration
 
-### 10.1. Khó kiểm tra kiểu và phát hiện lỗi muộn
+### 10.1. Weak Type Checking and Late Error Detection
 
-Groovy cho phép giá trị tùy ý:
+Groovy allows arbitrary values:
 
 ~~~groovy
 ext.timeoutSeconds = '30'
 ~~~
 
-Một đoạn khác giả sử nó là Integer:
+Another snippet assumes it is an Integer:
 
 ~~~groovy
 def timeout = project.ext.timeoutSeconds as Integer
 ~~~
 
-Việc ép kiểu phụ thuộc dữ liệu thực khi script được đánh giá; gõ nhầm key hoặc đưa vào giá trị không ép kiểu được mới gây lỗi lúc cấu hình. Với số lượng module lớn, lỗi có thể nằm cách xa nơi khai báo key. Một **typed extension** với `Property<Integer>` hoặc `Property<String>` giúp Gradle nhận biết kiểu, convention và validation rõ hơn.
+Type casting depends on actual runtime data when the script is evaluated; a typo in a key name or a non-numeric value only fails during configuration. Across many modules, the error site can be far from where the key was declared. A **typed extension** with `Property<Integer>` or `Property<String>` gives Gradle clear types, conventions, and validation.
 
-### 10.2. Closure có delegate, owner và quy tắc tìm tên động
+### 10.2. Closures Have `delegate`, `owner`, and Dynamic Name Lookup Rules
 
-Trong `build.gradle`:
+In `build.gradle`:
 
 ~~~groovy
-ext.descriptionText = 'Mô tả của dự án'
+ext.descriptionText = 'Project description'
 
 tasks.register('example') {
-    ext.descriptionText = 'Mô tả của task'
+    ext.descriptionText = 'Task description'
 }
 ~~~
 
-Hai giá trị này không giống nhau: một thuộc Project, một thuộc Task. Khi không viết tiền tố `project` hoặc `ext` rõ ràng, Groovy có thể tra tên ở delegate/owner khác với suy đoán của người đọc. Hãy dùng `project.extensions.extraProperties`, `tasks.named(...)` và API cấu hình rõ ràng để giảm nhập nhằng.
+These two values are not the same: one belongs to Project, the other to Task. Without an explicit `project` or `ext` qualifier, Groovy may resolve names against a different `delegate`/`owner` than the reader expects. Use `project.extensions.extraProperties`, `tasks.named(...)`, and explicit configuration APIs to reduce ambiguity.
 
-### 10.3. Phụ thuộc thứ tự và `afterEvaluate`
+### 10.3. Order Dependencies and `afterEvaluate`
 
-Cách khắc phục lỗi “property chưa có” bằng `afterEvaluate { ... }` thường chỉ **dời thời điểm chạy** mà không làm quan hệ cấu hình trở nên rõ ràng. Nó có thể tạo chuỗi callback khó dự đoán, phụ thuộc thứ tự plugin và làm build kém tương thích các cơ chế cấu hình mới.
+Working around "missing property" errors with `afterEvaluate { ... }` usually just **shifts execution timing** without clarifying configuration relationships. It can create unpredictable callback chains, plugin order sensitivity, and poor compatibility with modern configuration mechanisms.
 
-Nếu cần đợi một plugin cụ thể xuất hiện, dùng callback nhắm vào plugin:
+If you need to wait for a specific plugin to appear, use a plugin-targeted callback:
 
 ~~~groovy
 plugins.withId('java') {
@@ -457,43 +457,43 @@ plugins.withId('java') {
 }
 ~~~
 
-Khối này được chạy khi plugin `java` đã được áp dụng; task `jar` được cấu hình qua API lazy. Nó là **trích đoạn** thích hợp trong build script hoặc plugin cấu hình Project; task `jar` tồn tại khi Java plugin được áp dụng, và những logic dành cho `jar` nên nằm trong callback này. Không cần `afterEvaluate` chỉ để chờ tên plugin.
+This block runs once the `java` plugin has been applied; the `jar` task is configured lazily. It is an appropriate **snippet** inside a build script or Project-configuring plugin; the `jar` task exists when the Java plugin is applied, and logic targeting `jar` belongs inside this callback. You do not need `afterEvaluate` just to wait for a plugin ID.
 
-### 10.4. Chi phí cấu hình và configuration avoidance
+### 10.4. Configuration Cost and Configuration Avoidance
 
-Thực thi tính toán tốn kém, truy cập filesystem/network, tạo task hàng loạt hoặc phân giải dependency một cách eager trong script plugin khiến mọi lệnh Gradle phải gánh chi phí cấu hình khi cache chưa được dùng. Những cách viết sau đáng xem lại:
+Running expensive computations, accessing the filesystem/network, eagerly creating tasks, or eagerly resolving dependencies inside script plugins forces every Gradle invocation to pay configuration costs when the cache is cold. Review patterns like these:
 
-- `tasks.create('x')` tạo/cấu hình task tức thì khi chưa cần; `tasks.register('x')` thường phù hợp hơn.
-- `tasks.getByName('x')` kích hoạt cấu hình task; `tasks.named('x')` trả `TaskProvider` để tiếp tục cấu hình lazy.
-- `allprojects { ... }`, `subprojects { ... }` với truy cập qua lại giữa các Project cản trở mô hình project isolation.
-- `afterEvaluate` và callback phụ thuộc trạng thái thay đổi muộn khiến khó biết thời điểm tính giá trị.
+- `tasks.create('x')` creates/configures a task immediately when not yet needed; `tasks.register('x')` is usually better.
+- `tasks.getByName('x')` triggers task configuration; `tasks.named('x')` returns a `TaskProvider` for continued lazy configuration.
+- `allprojects { ... }` and `subprojects { ... }` with cross-project access hinder the project isolation model.
+- `afterEvaluate` and callbacks relying on late-mutated state obscure when values are computed.
 
-Lazy configuration giúp Gradle chỉ cấu hình phần cần dùng; nhưng chỉ bọc mã trong `tasks.register` không tự giải quyết tác dụng phụ của script plugin hoặc truy cập Project sai thời điểm.
+Lazy configuration helps Gradle configure only what is needed; however, merely wrapping code in `tasks.register` does not by itself eliminate script plugin side effects or mistimed `Project` access.
 
-### 10.5. Configuration Cache không lưu/đọc lại mọi đối tượng động một cách tùy ý
+### 10.5. Configuration Cache Cannot Arbitrarily Store/Restore Dynamic Objects
 
-Configuration Cache lưu trạng thái cấu hình của task graph để tránh đánh giá lại build script khi đầu vào không đổi. Để hoạt động ổn định, task action không được tham chiếu trực tiếp tới `Project`/`Gradle`/`Settings` hoặc thao tác với extension, convention và extra properties lúc execution.
+The Configuration Cache stores the configured task graph state to skip re-evaluating build scripts when inputs have not changed. To work reliably, task actions must not directly reference `Project`/`Gradle`/`Settings` or interact with extensions, conventions, and extra properties at execution time.
 
-**Cách cũ có vấn đề** trong `build.gradle`:
+**Problematic legacy style** in `build.gradle`:
 
 ~~~groovy
 ext.serviceCode = 'billing'
 
 tasks.register('badReport') {
     doLast {
-        // Không nên: lấy Project + extra property tại task execution
+        // Avoid: accessing Project + extra property at task execution
         println(project.ext.serviceCode)
     }
 }
 ~~~
 
-**Cách cải thiện cho ví dụ nhỏ**:
+**Improved version for a small example**:
 
 ~~~groovy
 ext.serviceCode = 'billing'
 
 tasks.register('betterReport') {
-    // Chụp dữ liệu thuần trong pha cấu hình task
+    // Capture plain data during task configuration phase
     def codeForTask = project.ext.serviceCode.toString()
 
     doLast {
@@ -502,9 +502,9 @@ tasks.register('betterReport') {
 }
 ~~~
 
-Dòng của task `betterReport` in `billing`. Tuy nhiên, với **task sản xuất có output cần kiểm soát và cache**, nên mô hình hóa `@Input`, `@OutputFile` và các `Property<T>` trên **typed task class**; chuyển giá trị qua convention/Provider rồi để task dùng property riêng. Trường hợp chỉ in ra stdout không có output file nên cách minh họa trên không biến task thành một task “có thể cache output”.
+`betterReport` prints `billing`. However, for **production tasks with controlled, cacheable outputs**, model `@Input`, `@OutputFile`, and `Property<T>` on a **typed task class**; pass values through conventions/Providers and let the task use its own properties. Because printing to stdout produces no output files, the illustration above does not turn the task into one with "cacheable outputs."
 
-Với dữ liệu đến từ build environment, dùng trực tiếp:
+For data coming from the build environment, use directly:
 
 ~~~groovy
 tasks.register('printRegion') {
@@ -516,85 +516,85 @@ tasks.register('printRegion') {
 }
 ~~~
 
-Provider được tạo trong configuration và đọc tại execution; nó đọc `-Pregion`/`gradle.properties`, **không đọc `ext.region`**. Hãy chạy thử `--configuration-cache` ít nhất hai lần và xem báo cáo Gradle khi điều chỉnh logic build; đừng chỉ kiểm tra một lần không có lỗi.
+The `Provider` is created during configuration and read at execution; it reads `-Pregion`/`gradle.properties`, **not `ext.region`**. Test with `--configuration-cache` at least twice and inspect Gradle's report whenever adjusting build logic; do not rely on a single error-free run.
 
-### 10.6. Độ tin cậy, kiểm soát nguồn và bảo mật
+### 10.6. Trust, Source Control, and Security
 
-Một script plugin thực thi mã Groovy với quyền của tiến trình Gradle. Nếu nạp script từ đường dẫn không kiểm soát hoặc sửa file script mà không review, người thay đổi có thể tác động cấu hình, dependency và tác vụ toàn build. Nên đặt script thuộc repository được quản lý, review thay đổi và tránh tải thực thi mã từ URL không tin cậy.
+A script plugin executes Groovy code with the privileges of the Gradle process. Loading scripts from uncontrolled paths or editing script files without review lets changes affect the entire build's configuration, dependencies, and tasks. Keep scripts in version-controlled repositories, review changes, and avoid downloading and executing code from untrusted URLs.
 
-Extra properties dùng chung cũng dễ bị lạm dụng làm nơi lưu secret. Không commit password/token vào `ext` hay `gradle.properties` của dự án; đối với credential dùng thiết lập người dùng/CI và API credential Provider của Gradle theo thực tế plugin. Không in giá trị nhạy cảm ra console hoặc đưa vào task input/output không cần thiết.
+Shared extra properties are also easily misused to store secrets. Never commit passwords/tokens into `ext` or project `gradle.properties`; for credentials, use user/CI setup and Gradle's credential Provider APIs per plugin practices. Never print sensitive values to the console or feed them unnecessarily into task inputs/outputs.
 
-## 11. Khi nào chọn `ext`, script plugin, convention plugin hay typed extension?
+## 11. When to Choose `ext`, Script Plugins, Convention Plugins, or Typed Extensions?
 
-| Nhu cầu | Cách tiếp cận | Lý do |
+| Need | Approach | Reason |
 | --- | --- | --- |
-| Một giá trị tạm thời, cục bộ trong script | `def localName = ...` | Rõ phạm vi, không làm phình model Project |
-| Giá trị cấu hình từ CLI hoặc CI | `providers.gradleProperty('name')`, `providers.environmentVariable('NAME')` | Lazy, có cơ chế theo dõi input phù hợp |
-| Cần đọc extra property trong dự án cũ | `project.extensions.extraProperties.has/get` | Chính xác tên, phạm vi và xử lý khi thiếu |
-| Cấu hình dùng chung cực nhỏ trong một build cũ | `apply from:` với đường dẫn được quản lý | Dễ tiếp nhận mã hiện hữu; giới hạn việc mở rộng |
-| Một bộ quy ước cho nhiều module | Precompiled script plugin trong `build-logic`/`buildSrc` | Có plugin ID, áp dụng rõ và kiểm tra dễ hơn |
-| Logic build có yêu cầu kiểu và test cao | Binary plugin + typed extension/task | API rõ ràng, kiểm tra/phiên bản hóa/tái sử dụng tốt hơn |
-| Giá trị tùy chọn được các task sử dụng | `Property<T>` hoặc `Provider<T>`, khai báo task inputs | Kiểu, lifecycle và cache rõ hơn |
+| A temporary, local value inside a script | `def localName = ...` | Clear scope, avoids bloating the Project model |
+| Configuration value from CLI or CI | `providers.gradleProperty('name')`, `providers.environmentVariable('NAME')` | Lazy, with proper input tracking |
+| Reading an extra property in a legacy project | `project.extensions.extraProperties.has/get` | Explicit name, scope, and missing-key handling |
+| Tiny shared config in a legacy build | `apply from:` with a controlled path | Easy entry for existing code; limit expansion |
+| A set of conventions across modules | Precompiled script plugin in `build-logic`/`buildSrc` | Has a plugin ID, clearer application and testing |
+| Build logic needing strong types and tests | Binary plugin + typed extension/task | Clear API, better validation, versioning, and reuse |
+| Optional value consumed by tasks | `Property<T>` or `Provider<T>`, declared as task inputs | Clearer types, lifecycle, and caching |
 
-`ext` không phải tính năng “sai”; nó phục vụ mục đích mở rộng linh hoạt. Vấn đề phát sinh khi sử dụng nó như cơ chế cấu hình chính cho cả hệ thống mà không có hợp đồng về kiểu, vòng đời và nguồn giá trị.
+`ext` is not a "wrong" feature; it serves flexible extensibility. Problems arise when it is used as the primary configuration mechanism for an entire system without contracts on types, lifecycle, and value sources.
 
-### 11.1. Lộ trình nâng cấp từ script plugin
+### 11.1. Upgrade Path from Script Plugins
 
-Nếu repository có nhiều dòng `apply from: "$rootDir/gradle/quality.gradle"`:
+If a repository has many `apply from: "$rootDir/gradle/quality.gradle"` lines:
 
-1. Kiểm kê task, plugin, extension và extra key do script cấu hình; ghi lại module cần dùng từng phần.
-2. Phân biệt logic **đăng ký cấu hình** với logic **thực thi task**; bỏ truy cập Project/`ext` trong task action.
-3. Đưa phần cấu hình chung vào convention plugin (`build-logic` hoặc `buildSrc`), giữ API typed cho giá trị cấu hình cần chia sẻ.
-4. Áp dụng plugin ID ở `plugins { ... }` của từng project; tránh chia sẻ trạng thái động bằng callback xuyên project.
-5. Thay `-P`/`gradle.properties` được dùng động bằng Provider API phù hợp; tách secret khỏi mã nguồn.
-6. Kiểm tra task path, output, test của build và `--configuration-cache` trước và sau chuyển đổi.
+1. Inventory the tasks, plugins, extensions, and `ext` keys configured by the script; record which modules need each part.
+2. Separate **configuration registration** logic from **task execution** logic; remove `Project`/`ext` access from task actions.
+3. Move shared configuration into convention plugins (`build-logic` or `buildSrc`), keeping typed APIs for shared configuration values.
+4. Apply the plugin ID in each project's `plugins { ... }` block; avoid sharing dynamic state through cross-project callbacks.
+5. Replace dynamically read `-P`/`gradle.properties` with appropriate Provider APIs; keep secrets out of source code.
+6. Verify task paths, outputs, build tests, and `--configuration-cache` before and after migration.
 
-Không bắt buộc chuyển toàn bộ build logic trong một commit; chọn một nhóm quy ước có ranh giới rõ và bảo toàn hành vi.
+You do not need to migrate all build logic in one commit; pick one well-bounded set of conventions and preserve behavior.
 
-## 12. Chẩn đoán lỗi thường gặp
+## 12. Diagnosing Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra / hướng sửa |
+| Symptom | Possible cause | Check / fix |
 | --- | --- | --- |
-| `Could not get unknown property 'x'` hoặc `MissingPropertyException` | Key không có, sai chữ hoa/thường hoặc tra nhầm owner | Dùng `ext.has('x')` trên đúng đối tượng; kiểm tra điểm khai báo và thứ tự áp dụng |
-| `project.findProperty('x') == null` dù trông như có giá trị | Key chưa khai báo, hoặc có giá trị `null`; tra sai phạm vi | Dùng `project.ext.has('x')` để phân biệt tồn tại với giá trị |
-| `-PbuildMode=ci` không thay giá trị đang dùng | Script đọc key `ext` độc lập hoặc chủ động ghi đè key động | Dùng `providers.gradleProperty('buildMode')` nếu muốn CLI override, tránh trùng tên |
-| `providers.gradleProperty('x')` trả empty dù `ext.x` có giá trị | Provider API không tìm Project extra property | Đọc `ext` rõ ràng hoặc chuyển nguồn cấu hình sang `gradle.properties`/`-P` |
-| `Could not read script ...` | Sai đường dẫn `apply from:` | Thử đường dẫn rõ như `"$rootDir/gradle/report.gradle"` và xác nhận file tồn tại |
-| `Only Project and Settings build scripts can contain plugins {} blocks` | Đặt `plugins { }` trong script plugin thường | Chuyển khai báo plugin vào `build.gradle` hoặc convention plugin |
-| `Task with name 'x' already exists` | Script nạp lại hoặc nhiều plugin cùng đăng ký task tên `x` | Tìm nguồn đăng ký, gom quy ước vào một plugin và tránh apply lặp |
-| Giá trị thay đổi theo module hoặc theo lần chạy | Dùng lookup ngầm parent/project/task; thứ tự script khác nhau | Viết rõ owner, task path và thời điểm tạo; bỏ phụ thuộc parent lookup ngầm |
-| Configuration Cache báo `Project` được dùng ở execution time | `doLast` hoặc `@TaskAction` truy cập `project`, `ext`/extension | Chuyển cấu hình sang Provider/typed task input và sử dụng task-owned state |
-| Build cấu hình chậm dù chỉ chạy một task nhỏ | Script plugin tạo task/eager resolve hoặc chạy IO khi configuration | Dùng `tasks.register`, `tasks.named`/`configureEach`, bỏ IO không cần, kiểm tra build profile |
-| `ClassCastException` hoặc ép kiểu không thành công | Giá trị `ext` có kiểu khác dự kiến | Kiểm tra dữ liệu đầu vào, thêm validation và typed extension |
-| Build cũ cảnh báo về parent project lookup | Dùng tên property/method trên parent ngầm; hành vi bị deprecate từ Gradle 9.6 | Viết rõ nơi tham chiếu khi cần và thiết kế convention plugin tránh cross-project access |
+| `Could not get unknown property 'x'` or `MissingPropertyException` | Key missing, case mismatch, or wrong owner looked up | Use `ext.has('x')` on the right object; check declaration site and apply order |
+| `project.findProperty('x') == null` even though a value seems set | Key undeclared, set to `null`, or wrong scope checked | Use `project.ext.has('x')` to distinguish existence from value |
+| `-PbuildMode=ci` does not change the active value | Script reads an independent `ext` key or actively overwrites dynamic key | Use `providers.gradleProperty('buildMode')` for CLI overrides; avoid name collisions |
+| `providers.gradleProperty('x')` is empty despite `ext.x` being set | Provider API does not search Project extra properties | Read `ext` explicitly or move config source to `gradle.properties`/`-P` |
+| `Could not read script ...` | Wrong path in `apply from:` | Use an explicit path like `"$rootDir/gradle/report.gradle"` and verify the file exists |
+| `Only Project and Settings build scripts can contain plugins {} blocks` | Put `plugins { }` inside a regular script plugin | Move plugin declarations into `build.gradle` or a convention plugin |
+| `Task with name 'x' already exists` | Script applied multiple times or two plugins register task `x` | Find registration sources, consolidate conventions into one plugin, avoid duplicate application |
+| Values change by module or by run | Implicit parent/project/task lookup; differing script order | Qualify owner, task path, and creation timing explicitly; remove implicit parent lookup |
+| Configuration Cache reports `Project` used at execution time | `doLast` or `@TaskAction` accesses `project`, `ext`/extension | Switch to Providers/typed task inputs and task-owned state |
+| Build configuration is slow even for a small task | Script plugin creates tasks/resolves eagerly or runs I/O at configuration | Use `tasks.register`, `tasks.named`/`configureEach`, remove unnecessary I/O, profile build |
+| `ClassCastException` or failed type cast | `ext` value has unexpected type | Validate input data, add checks and typed extensions |
+| Legacy build warns about parent project lookup | Implicitly using property/method on parent; deprecated in Gradle 9.6 | Qualify target explicitly where needed and design convention plugins avoiding cross-project access |
 
-## 13. Bài luyện tập có tiêu chí đánh giá
+## 13. Practice Exercises with Evaluation Criteria
 
-**Bài A — phân biệt local/extra/project property.** Trong project demo, thêm `def message = 'local'` và `ext.message = 'extra'`. Quan sát `message` và `project.ext.message` trong phần cấu hình. Giải thích vì sao hai giá trị là hai biến khác phạm vi, và khi nào lookup tên trần có thể gây hiểu nhầm.
+**Exercise A — distinguish local/extra/project properties.** In the demo project, add `def message = 'local'` and `ext.message = 'extra'`. Inspect `message` and `project.ext.message` during configuration. Explain why they are two differently scoped variables, and when bare-name lookup can mislead readers.
 
-**Bài B — tính năng tùy chọn.** Thay `buildMode` bằng `-PfeatureLevel=2`; đọc bằng `providers.gradleProperty('featureLevel').map { it.toInteger() }.orElse(1)`, truyền vào task configuration và in giá trị. Chạy có/không có `-P`. Nếu đưa `-PfeatureLevel=abc` thì cần quyết định rõ cách báo lỗi dữ liệu không hợp lệ.
+**Exercise B — optional feature level.** Replace `buildMode` with `-PfeatureLevel=2`; read via `providers.gradleProperty('featureLevel').map { it.toInteger() }.orElse(1)`, pass into task configuration, and print the value. Run with and without `-P`. If `-PfeatureLevel=abc` is passed, explicitly decide how invalid input should fail.
 
-**Bài C — tránh cấu hình muộn.** Với một đoạn `afterEvaluate { tasks.getByName('jar') ... }` trong build cũ, viết lại bằng `plugins.withId('java') { tasks.named('jar') { ... } }` và kiểm tra task `jar` vẫn được cấu hình khi plugin Java áp dụng.
+**Exercise C — avoid late configuration.** Take a snippet like `afterEvaluate { tasks.getByName('jar') ... }` from a legacy build, rewrite it using `plugins.withId('java') { tasks.named('jar') { ... } }`, and verify `jar` is still configured when the Java plugin is applied.
 
-**Bài D — kiểm tra Configuration Cache.** Chạy hai lần với cùng task và cờ `--configuration-cache`. Tìm báo cáo nếu Gradle phản ánh vấn đề, truy nguyên closure có truy cập `Project` khi execution không, và sửa bằng Provider/typed task. Không đánh giá “đã tương thích” chỉ từ việc task in đúng chữ.
+**Exercise D — verify Configuration Cache.** Run the same task twice with `--configuration-cache`. Inspect reports if Gradle flags problems, trace closures to see if any access `Project` at execution time, and fix with Providers/typed tasks. Do not judge "compatibility" solely from the task printing the expected text.
 
-Các bài tập thay đổi cấu hình trong **project demo** và nên được hoàn tác sau khi học; không áp dụng thử trực tiếp lên build production mà chưa review.
+These exercises alter configuration inside **the demo project** and should be reverted afterward; do not experiment directly on production builds without review.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- `ext` gắn **key/value động vào đối tượng sở hữu**. Khai báo và đọc nên ghi rõ `project.ext`, `task.ext` hoặc `extensions.extraProperties`.
-- `has` kiểm tra key tồn tại; `get` lấy giá trị hoặc ném lỗi nếu thiếu; `ext.properties` là Map tách rời.
-- `project.findProperty/hasProperty` tìm trong **mô hình Project động**; `providers.gradleProperty` chỉ tìm trong **nguồn Gradle property của môi trường build**. Chúng có phạm vi khác nhau.
-- Script plugin `.gradle` được nạp bằng `apply from:`; **thứ tự áp dụng** và Project target quyết định key/task nào sẵn có.
-- Giới hạn của cấu hình động là **thiếu hợp đồng kiểu, dễ trùng tên, phụ thuộc thứ tự, cấu hình eager và rủi ro khi task truy cập Project ở execution**.
-- Khi logic trở nên dùng chung/lâu dài, ưu tiên **convention plugin + typed extension/task + Provider API**, kiểm tra Configuration Cache và tránh lookup xuyên project ngầm.
+- `ext` attaches **dynamic key/values to an owning object**. Both declaration and reads should explicitly use `project.ext`, `task.ext`, or `extensions.extraProperties`.
+- `has` checks key existence; `get` reads the value or throws if missing; `ext.properties` returns a detached Map.
+- `project.findProperty/hasProperty` searches **the dynamic Project model**; `providers.gradleProperty` only searches **build-environment Gradle property sources**. They have different scopes.
+- A `.gradle` script plugin is loaded via `apply from:`; **application order** and the target `Project` determine which keys/tasks are available.
+- Limits of dynamic configuration include **missing type contracts, name collisions, order sensitivity, eager configuration, and risks when tasks access `Project` at execution time**.
+- When logic becomes shared or long-lived, prefer **convention plugins + typed extensions/tasks + Provider API**, verify with Configuration Cache, and avoid implicit cross-project lookups.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [ExtraPropertiesExtension — Gradle API](https://docs.gradle.org/current/dsl/org.gradle.api.plugins.ExtraPropertiesExtension.html): `ext`, `get`, `set`, `has`, Map properties và ngoại lệ khi thiếu key.
-- [Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): `-P`, `gradle.properties`, `providers.gradleProperty` và phân biệt lookup động.
-- [Working with Plugins](https://docs.gradle.org/current/userguide/plugins.html): script plugin, `apply from:`, precompiled script plugin, plugin DSL.
-- [Implementation Options for Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins.html): lựa chọn script, precompiled hay binary plugin.
-- [Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): vòng đời cấu hình và điều kiện cache.
-- [Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): tránh dùng Project/extra properties ở task execution.
-- [Isolated Projects](https://docs.gradle.org/current/userguide/isolated_projects.html): deprecation lookup parent ngầm, giới hạn cross-project access.
+- [ExtraPropertiesExtension — Gradle API](https://docs.gradle.org/current/dsl/org.gradle.api.plugins.ExtraPropertiesExtension.html): `ext`, `get`, `set`, `has`, `properties` Map, and missing-key exceptions.
+- [Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): `-P`, `gradle.properties`, `providers.gradleProperty`, and differences from dynamic lookup.
+- [Working with Plugins](https://docs.gradle.org/current/userguide/plugins.html): script plugins, `apply from:`, precompiled script plugins, plugin DSL.
+- [Implementation Options for Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins.html): choosing script, precompiled, or binary plugins.
+- [Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration lifecycle and caching requirements.
+- [Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): avoiding `Project`/extra properties at task execution.
+- [Isolated Projects](https://docs.gradle.org/current/userguide/isolated_projects.html): deprecation of implicit parent lookup and limits on cross-project access.

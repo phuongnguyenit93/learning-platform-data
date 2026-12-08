@@ -1,46 +1,46 @@
-# Khác biệt giữa tập tài nguyên tổng quát và task chỉ nhận tệp hệ thống
+# Differences Between General Resource Collections and Filesystem-Only Tasks
 
-## 1. Resource trong Apache Ant là gì?
+## 1. What Is a Resource in Apache Ant?
 
-Khi một task Ant cần đọc, sao chép, đóng gói hoặc xử lý đầu vào, đầu vào đó không nhất thiết phải là một tệp thông thường nằm trực tiếp trên filesystem. Nó có thể đến từ thư mục dự án, một mục bên trong ZIP, URL, classpath hoặc một nguồn dữ liệu khác.
+When an Ant task needs to read, copy, package, or process an input, that input does not necessarily have to be a regular file residing directly on the filesystem. It can come from a project directory, an entry inside a ZIP archive, a URL, the classpath, or another data source.
 
-Ant mô hình hóa một đầu vào đơn lẻ bằng khái niệm **Resource**. Resource mô tả một tài nguyên có tên và có thể cung cấp thông tin như:
+Ant models a single input using the **Resource** concept. A Resource describes a named resource and can provide information such as:
 
-- Tên tài nguyên.
-- Tài nguyên có tồn tại hay không.
-- Kích thước và thời điểm sửa đổi, nếu nguồn có cung cấp.
-- Nội dung thông qua input stream.
-- Khả năng ánh xạ tới một đối tượng tệp hệ thống, nếu loại resource hỗ trợ.
+- Resource name.
+- Whether the resource exists.
+- Size and modification time, if provided by the source.
+- Content via an input stream.
+- Ability to map to a filesystem file object, if supported by the resource type.
 
-Một Resource không nhất thiết là `java.io.File`. Ví dụ, nội dung của một URL có thể đọc được qua stream mà không tồn tại dưới dạng tệp cục bộ.
+A Resource is not necessarily a `java.io.File`. For example, the content of a URL can be read through a stream without existing as a local file.
 
-**ResourceCollection** là abstraction biểu diễn một tập Resource. Một collection có thể chứa một hoặc nhiều tài nguyên. Tùy loại collection, nó có thể quét thư mục, liệt kê danh sách, kết hợp nhiều nguồn hoặc lọc một tập đầu vào khác.
+**ResourceCollection** is the abstraction representing a set of Resources. A collection can contain one or more resources. Depending on the collection type, it may scan directories, enumerate a list, combine multiple sources, or filter another input set.
 
-Vì vậy, cần phân biệt hai câu hỏi:
+Therefore, two questions must be distinguished:
 
-1. Task có nhận được một tập tài nguyên hay không?
-2. Task có yêu cầu mỗi tài nguyên phải là một tệp thực sự trên filesystem hay không?
+1. Can the task accept a resource collection?
+2. Does the task require every resource to be an actual file on the filesystem?
 
-Hai yêu cầu này không tương đương.
+These two requirements are not equivalent.
 
-## 2. ResourceCollection và các nguồn tài nguyên
+## 2. ResourceCollection and Resource Sources
 
-Một số loại Resource và ResourceCollection thường gặp trong Ant:
+Several common Resource and ResourceCollection types in Ant:
 
-| Loại | Mục đích | Đặc điểm |
+| Type | Purpose | Characteristics |
 |---|---|---|
-| `FileResource` | Đại diện cho một tệp hệ thống | Có thể ánh xạ tới `java.io.File` |
-| `FileSet` | Quét thư mục và chọn tệp theo pattern | Các phần tử được chọn là tài nguyên dựa trên tệp hệ thống |
-| `FileList` | Khai báo danh sách đường dẫn tệp tường minh | Không quét pattern như FileSet; có thể khai báo tệp chưa tồn tại |
-| `Path` | Tập hợp các phần tử đường dẫn | Thường dùng cho classpath hoặc đường dẫn công cụ |
-| `ZipFileSet` | Chọn các entry trong một tệp ZIP | Entry là tài nguyên trong archive, không phải tệp độc lập đã được giải nén |
-| `URLResource` | Đại diện cho tài nguyên được truy cập qua URL | Nội dung được đọc từ nguồn URL |
-| `JavaResource` | Tìm tài nguyên qua classloader/classpath | Có thể nằm trong thư mục classpath hoặc JAR |
-| `StringResource` | Đại diện cho nội dung chuỗi | Không cần tệp vật lý để chứa nội dung |
+| `FileResource` | Represents a filesystem file | Can map to `java.io.File` |
+| `FileSet` | Scans directories and selects files by pattern | Selected elements are filesystem-backed resources |
+| `FileList` | Declares an explicit list of file paths | Does not scan patterns like FileSet; can list files that do not yet exist |
+| `Path` | A set of path elements | Commonly used for classpaths or tool paths |
+| `ZipFileSet` | Selects entries inside a ZIP file | Entries are resources inside an archive, not standalone extracted files |
+| `URLResource` | Represents a resource accessed via a URL | Content is read from a URL source |
+| `JavaResource` | Locates resources via a classloader/classpath | May reside in a classpath directory or JAR |
+| `StringResource` | Represents string content | Does not require a physical file to hold content |
 
-Ant còn cung cấp các collection dùng để kết hợp hoặc lọc tài nguyên, ví dụ `Union`, `Restrict`, `Difference`, `Intersect` và `Sort`. Chúng cho phép xây dựng một tập đầu vào từ những nguồn khác nhau mà không cần tạo bản sao của từng tệp.
+Ant also provides collections to combine or filter resources, such as `Union`, `Restrict`, `Difference`, `Intersect`, and `Sort`. They allow constructing an input set from different sources without creating copies of every file.
 
-Ví dụ, một `FileSet` là một ResourceCollection phù hợp với tệp hệ thống:
+For example, a `FileSet` is a ResourceCollection suitable for filesystem files:
 
 ```xml
 <copy todir="${basedir}/build/classes">
@@ -51,7 +51,7 @@ Ví dụ, một `FileSet` là một ResourceCollection phù hợp với tệp h�
 </copy>
 ```
 
-Một collection tổng quát có thể kết hợp một tệp cục bộ và một URL:
+A general collection can combine a local file and a URL:
 
 ```xml
 <concat destfile="${basedir}/build/release-bundle.txt">
@@ -62,47 +62,47 @@ Một collection tổng quát có thể kết hợp một tệp cục bộ và m
 </concat>
 ```
 
-Collection thứ hai có hai Resource với nguồn khác nhau. Tệp README có thể ánh xạ tới một `File`, còn nội dung URL được truy cập qua kết nối mạng. Không thể coi cả hai phần tử như hai đường dẫn tệp cục bộ.
+The second collection contains two Resources from different sources. The README file can map to a `File`, while the URL content is accessed over a network connection. Both elements cannot be treated as two local file paths.
 
-## 3. Resource có thể đọc được không đồng nghĩa với có File
+## 3. Being Readable Does Not Mean Having a File
 
-Một Resource tổng quát thường cho phép task đọc nội dung bằng stream. Task không cần biết dữ liệu nằm trong file, archive hay một nguồn từ xa; nó chỉ cần biết cách lấy nội dung.
+A general Resource typically allows a task to read its content via a stream. The task does not need to know whether the data resides in a file, an archive, or a remote source; it only needs to know how to obtain the content.
 
-Ngược lại, một task thao tác trực tiếp với filesystem có thể cần một đường dẫn tệp thật để gọi API của hệ điều hành hoặc Java. Ví dụ:
+Conversely, a task operating directly on the filesystem may need a real file path to invoke OS or Java APIs. For example:
 
-- Đổi quyền truy cập của một tệp.
-- Đổi thời điểm sửa đổi của tệp.
-- Xóa hoặc đổi tên một tệp.
-- Tạo khóa hoặc thao tác trên một đường dẫn vật lý.
-- Gọi một chương trình native yêu cầu đối số là đường dẫn tệp cục bộ.
+- Changing access permissions of a file.
+- Updating the modification timestamp of a file.
+- Deleting or renaming a file.
+- Creating locks or operating on a physical path.
+- Invoking a native program that requires a local file path as an argument.
 
-Một URL có thể cung cấp nội dung đọc được, nhưng không có quyền truy cập filesystem để Ant đổi permission của URL. Một entry trong ZIP cũng có tên và nội dung, nhưng bản thân entry không phải một tệp riêng trên đĩa.
+A URL can provide readable content, but it has no filesystem permissions for Ant to modify. An entry in a ZIP also has a name and content, yet the entry itself is not a separate file on disk.
 
-Một số Resource có thể cung cấp khả năng ánh xạ thông qua interface `FileProvider`. Task hoặc đoạn code cần `File` có thể kiểm tra khả năng này. Không nên mặc định mọi Resource đều triển khai `FileProvider`, cũng không nên tự biến tên resource thành đường dẫn filesystem.
+Some Resources can provide mapping capability via the `FileProvider` interface. A task or code snippet needing a `File` can check for this capability. You should not assume every Resource implements `FileProvider`, nor manually turn a resource name into a filesystem path.
 
-Có thể hình dung hai nhóm như sau:
+You can picture the two groups as follows:
 
 ```text
 Resource
   |
-  +-- Resource đọc được qua stream
+  +-- Stream-readable Resource
   |      +-- URLResource
   |      +-- JavaResource
   |      +-- StringResource
-  |      +-- tài nguyên trong archive
+  |      +-- archive resources
   |
-  +-- Resource có thể ánh xạ tới File
+  +-- Resource mappable to File
          +-- FileResource
-         +-- các phần tử tệp trong FileSet
+         +-- file elements in FileSet
 ```
 
-Sơ đồ chỉ mô tả khả năng thường gặp. Một task cụ thể vẫn phải kiểm tra contract của loại Resource mà nó nhận.
+This diagram illustrates common capabilities. A specific task must still check the contract of the Resource type it receives.
 
-## 4. Task nhận ResourceCollection tổng quát
+## 4. Tasks Accepting General ResourceCollections
 
-Một task được thiết kế theo ResourceCollection có thể duyệt qua các Resource và xử lý nội dung theo cách phù hợp với từng nguồn. Task có thể đọc stream, dùng metadata của resource hoặc chuyển nội dung sang đầu ra khác.
+A task designed around ResourceCollection can iterate over Resources and handle content in a way suited to each source. The task can read streams, use resource metadata, or transfer content to another output.
 
-Ví dụ, `concat` có thể ghép nội dung của một collection vào một tệp kết quả:
+For example, `concat` can merge the contents of a collection into a single output file:
 
 ```xml
 <concat destfile="${basedir}/build/release-bundle.txt">
@@ -113,9 +113,9 @@ Ví dụ, `concat` có thể ghép nội dung của một collection vào một 
 </concat>
 ```
 
-Trong ví dụ này, task xử lý nội dung của collection. Tệp đầu vào thứ nhất được đọc từ filesystem; tài nguyên thứ hai được đọc từ URL. Kết quả ghép được ghi vào tệp đích.
+In this example, the task processes the collection's contents. The first input file is read from the filesystem; the second resource is read from a URL. The concatenated result is written to the destination file.
 
-Một ví dụ khác là `loadresource`, dùng để nạp nội dung một Resource vào property:
+Another example is `loadresource`, used to load a Resource's content into a property:
 
 ```xml
 <loadresource property="remote.release.notes">
@@ -125,13 +125,13 @@ Một ví dụ khác là `loadresource`, dùng để nạp nội dung một Reso
 <echo message="${remote.release.notes}"/>
 ```
 
-Task này đọc nội dung resource và đưa nội dung đó vào property. Nó không yêu cầu URL phải được tải thành một tệp cục bộ trước.
+This task reads the resource content and places it into the property. It does not require the URL to be downloaded into a local file first.
 
-Khi dùng resource từ xa, build phụ thuộc vào kết nối mạng, quyền truy cập, trạng thái máy chủ và nội dung trả về. Với build cần tính tái lập cao, nên cân nhắc tải và kiểm soát phiên bản nội dung trước khi dùng, hoặc lưu bản đầu vào đã xác minh trong hệ thống artifact của dự án.
+When using remote resources, the build depends on network connectivity, access permissions, server availability, and returned content. For builds requiring high reproducibility, consider downloading and version-controlling content before use, or storing verified inputs in the project's artifact system.
 
-## 5. Task chỉ nhận tệp hệ thống
+## 5. Filesystem-Only Tasks
 
-Một task file-oriented làm việc với đường dẫn filesystem cụ thể. Ví dụ `touch` cập nhật thời điểm sửa đổi của tệp:
+A file-oriented task operates on specific filesystem paths. For example, `touch` updates the modification time of a file:
 
 ```xml
 <target name="mark-release">
@@ -139,17 +139,17 @@ Một task file-oriented làm việc với đường dẫn filesystem cụ thể
 </target>
 ```
 
-Thuộc tính `file` cần một đường dẫn tệp mà filesystem có thể thao tác. Không thể thay đường dẫn này bằng một URLResource hoặc một ZipResource rồi mong Ant tự đổi timestamp của tài nguyên ở nguồn đó.
+The `file` attribute requires a file path that the filesystem can manipulate. You cannot replace this path with a URLResource or a ZipResource and expect Ant to update the timestamp of the resource at that source.
 
-Tương tự, task `chmod` thay đổi quyền truy cập trên filesystem:
+Similarly, the `chmod` task modifies filesystem permissions:
 
 ```xml
 <chmod file="${basedir}/scripts/deploy.sh" perm="755"/>
 ```
 
-`chmod` cần một tệp hệ thống mà hệ điều hành cho phép thay đổi permission. Một resource chỉ đọc được qua stream không cung cấp đối tượng tệp để thao tác permission.
+`chmod` requires a filesystem file whose permissions the operating system allows modifying. A stream-only resource does not provide a file object on which to set permissions.
 
-Với nhiều tệp, task file-oriented có thể cung cấp giao diện nhận `FileSet` hoặc một collection được giới hạn ở các resource hệ thống. Ví dụ minh họa chọn các script từ thư mục:
+For multiple files, a file-oriented task may offer an interface accepting a `FileSet` or a collection restricted to filesystem resources. Example selecting scripts from a directory:
 
 ```xml
 <chmod perm="755">
@@ -159,33 +159,33 @@ Với nhiều tệp, task file-oriented có thể cung cấp giao diện nhận 
 </chmod>
 ```
 
-Khả năng nhận phần tử lồng nhau cụ thể phụ thuộc vào task và phiên bản Ant. Hãy đọc tài liệu task để biết nó chấp nhận `FileSet`, `FileList`, `Path` hay một ResourceCollection rộng hơn. Không được suy luận rằng một task nhận `FileSet` thì cũng nhận mọi loại ResourceCollection.
+Support for specific nested elements depends on the task and Ant version. Read the task documentation to know whether it accepts `FileSet`, `FileList`, `Path`, or a broader ResourceCollection. Do not infer that a task accepting `FileSet` automatically accepts every type of ResourceCollection.
 
-## 6. So sánh contract của hai nhóm task
+## 6. Comparing the Contracts of the Two Task Groups
 
-| Tiêu chí | Task nhận ResourceCollection tổng quát | Task chỉ nhận tệp hệ thống |
+| Criterion | Tasks Accepting General ResourceCollections | Filesystem-Only Tasks |
 |---|---|---|
-| Đầu vào | Một tập Resource có thể đến từ nhiều nguồn | File hoặc collection mà các phần tử ánh xạ tới filesystem |
-| Cách đọc dữ liệu | Thường qua stream và metadata | Có thể dùng đường dẫn, File API hoặc API của hệ điều hành |
-| URLResource | Có thể nhận nếu task hỗ trợ ResourceCollection | Không thể thao tác trực tiếp như một file cục bộ |
-| Zip entry | Có thể đọc nếu task hỗ trợ resource từ archive | Cần giải nén/materialize nếu task cần file độc lập |
-| FileSet | Thường có thể dùng vì đây là collection của file resource | Thường phù hợp nếu task hỗ trợ FileSet |
-| Ví dụ thao tác | Ghép nội dung, nạp nội dung vào property, xử lý stream | Đổi quyền, đổi timestamp, xóa hoặc đổi tên tệp |
+| Input | A set of Resources that may come from multiple sources | A file or collection whose elements map to the filesystem |
+| Data reading approach | Typically via streams and metadata | Can use paths, File API, or OS APIs |
+| URLResource | Accepted if the task supports ResourceCollection | Cannot be manipulated directly like a local file |
+| Zip entry | Readable if the task supports archive resources | Must be extracted/materialized if the task needs a standalone file |
+| FileSet | Usually usable since it is a collection of file resources | Usually suitable if the task supports FileSet |
+| Operation examples | Content concatenation, loading content into properties, stream processing | Changing permissions, changing timestamps, deleting or renaming files |
 
-Điểm phân biệt không nằm ở việc một collection có nhiều hay ít phần tử. Nó nằm ở loại phần tử và hợp đồng đầu vào mà task yêu cầu.
+The distinction does not lie in whether a collection has many or few elements. It lies in the element types and the input contract required by the task.
 
-Một ResourceCollection có thể chứa hoàn toàn FileResource, nhưng không phải mọi ResourceCollection đều là filesystem-only. Ngược lại, FileSet là một loại collection được xây dựng để quét và chọn tệp trong một cây thư mục.
+A ResourceCollection may contain exclusively FileResources, yet not every ResourceCollection is filesystem-only. Conversely, FileSet is a collection type built specifically to scan and select files within a directory tree.
 
-## 7. Chuyển tài nguyên tổng quát thành tệp hệ thống
+## 7. Materializing General Resources to Filesystem Files
 
-Khi cần đưa một resource không nằm trên filesystem vào task chỉ nhận tệp, phải tạo một tệp vật lý trước. Quy trình tổng quát:
+When you need to pass a non-filesystem resource into a file-only task, you must create a physical file first. General workflow:
 
-1. Đọc hoặc tải Resource từ nguồn.
-2. Ghi nội dung vào một đường dẫn đích trên filesystem.
-3. Xác nhận tệp đích đã được tạo thành công.
-4. Truyền đường dẫn đó cho task file-oriented.
+1. Read or download the Resource from the source.
+2. Write the content to a destination path on the filesystem.
+3. Verify the destination file was created successfully.
+4. Pass that path to the file-oriented task.
 
-Ví dụ, tải một tệp từ URL về thư mục build rồi thay đổi quyền:
+For example, downloading a file from a URL to the build directory and then changing permissions:
 
 ```xml
 <target name="prepare-script">
@@ -200,9 +200,9 @@ Ví dụ, tải một tệp từ URL về thư mục build rồi thay đổi quy
 </target>
 ```
 
-`get` ghi nội dung URL thành tệp trên filesystem. Sau khi có tệp cục bộ, `chmod` mới có thể thao tác quyền của tệp đó.
+`get` writes the URL content to a file on the filesystem. Once a local file exists, `chmod` can modify its permissions.
 
-Với tài nguyên nằm trong ZIP, giải nén entry cần dùng trước khi gọi task file-oriented:
+For resources inside a ZIP archive, extract the required entry before calling a file-oriented task:
 
 ```xml
 <target name="prepare-config">
@@ -219,15 +219,15 @@ Với tài nguyên nằm trong ZIP, giải nén entry cần dùng trước khi g
 </target>
 ```
 
-Entry trong ZIP được trích xuất thành tệp thật ở thư mục đích. Task `touch` sau đó thao tác trên tệp đã giải nén.
+The entry in the ZIP is extracted as a real file in the destination directory. The `touch` task then operates on the extracted file.
 
-Khi materialize tài nguyên, cần quyết định nơi lưu, thời điểm dọn dẹp và cách xác minh nội dung. Nếu tài nguyên từ xa thay đổi theo thời gian, nên kiểm soát phiên bản hoặc checksum để build không vô tình sử dụng đầu vào khác nhau giữa các lần chạy.
+When materializing resources, decide where to store them, when to clean them up, and how to verify their contents. If remote resources change over time, enforce versioning or checksums so builds do not accidentally use different inputs across runs.
 
-## 8. Kiểm tra một ResourceCollection có chỉ chứa file hay không
+## 8. Checking Whether a ResourceCollection Contains Only Files
 
-Trong API của Ant, `ResourceCollection` cung cấp thông tin về collection, bao gồm khả năng kiểm tra nó có chỉ chứa resource thuộc filesystem hay không thông qua `isFilesystemOnly()`.
+In Ant's API, `ResourceCollection` provides information about the collection, including the ability to check whether it contains only filesystem-backed resources via `isFilesystemOnly()`.
 
-Ví dụ ý tưởng trong Java:
+Conceptual example in Java:
 
 ```java
 import org.apache.tools.ant.types.ResourceCollection;
@@ -243,9 +243,9 @@ public class ResourceInspector {
 }
 ```
 
-Giá trị `true` cho biết collection được báo cáo là chỉ gồm các resource filesystem theo contract của Ant. Giá trị `false` có nghĩa consumer không được giả định tất cả phần tử đều có thể chuyển thành File.
+A value of `true` indicates the collection reports containing only filesystem resources according to Ant's contract. A value of `false` means the consumer must not assume all elements can be converted into a `File`.
 
-Đối với một Resource riêng lẻ, API `FileProvider` là cách kiểm tra khả năng cung cấp `File`:
+For an individual Resource, the `FileProvider` API is the way to check whether it can supply a `File`:
 
 ```java
 import java.io.File;
@@ -260,46 +260,45 @@ public class ResourceFileAccess {
 }
 ```
 
-Nếu `as(FileProvider.class)` không trả về provider, resource không cung cấp khả năng ánh xạ tới một File theo interface đó. Code gọi không nên tự dựng đường dẫn từ `resource.getName()` để thay thế, vì tên có thể chỉ là tên logic hoặc tên entry trong archive.
+If `as(FileProvider.class)` does not return a provider, the resource does not support mapping to a `File` via that interface. Calling code should not manually construct a path from `resource.getName()` as a substitute, since the name may be merely a logical name or an archive entry name.
 
-Trong code task tùy biến, nên khai báo rõ task nhận `ResourceCollection` hay yêu cầu filesystem-only. Nếu task cần `File`, kiểm tra collection trước và báo lỗi có ngữ cảnh khi gặp resource không tương thích.
+In custom task code, explicitly declare whether the task accepts a `ResourceCollection` or requires filesystem-only inputs. If the task needs a `File`, inspect the collection first and report a contextual error when encountering an incompatible resource.
 
-## 9. Lỗi thường gặp khi trộn hai loại đầu vào
+## 9. Common Errors When Mixing Both Input Types
 
-### Đưa URL hoặc archive entry vào task cần File
+### Passing a URL or Archive Entry to a Task Requiring a File
 
-Task có thể từ chối collection hoặc không thể lấy đường dẫn vật lý. Hãy dùng task hỗ trợ ResourceCollection để đọc nội dung, hoặc materialize resource thành tệp trước.
+The task may reject the collection or fail to obtain a physical path. Use a task supporting ResourceCollection to read the content, or materialize the resource into a file first.
 
-### Nhầm tên Resource với đường dẫn trên đĩa
+### Confusing Resource Name with Disk Path
 
-`getName()` trả về tên tài nguyên theo abstraction của resource. Tên này không bảo đảm là đường dẫn tuyệt đối hay tương đối hợp lệ trên filesystem. Hãy dùng `FileProvider` khi cần File.
+`getName()` returns the resource name according to the resource abstraction. This name is not guaranteed to be a valid absolute or relative filesystem path. Use `FileProvider` when a `File` is needed.
 
-### Cho rằng FileSet và mọi ResourceCollection là tương đương
+### Assuming `FileSet` and Any `ResourceCollection` Are Equivalent
 
-`FileSet` là một loại ResourceCollection chuyên quét tệp hệ thống. Một collection có URL, string hoặc archive entry vẫn là ResourceCollection nhưng không phải filesystem-only.
+`FileSet` is a ResourceCollection type specialized for scanning filesystem files. A collection containing URLs, strings, or archive entries is still a ResourceCollection, but it is not filesystem-only.
 
-### Dùng task có API hẹp nhưng truyền collection rộng
+### Passing a Broad Collection to a Task with a Narrow API
 
-Một task chỉ khai báo thuộc tính `file`, hoặc chỉ nhận FileSet, không tự động hiểu `<resources>` hay URLResource. Cần xem tài liệu task và kiểu dữ liệu của phần tử lồng nhau mà task hỗ trợ.
+A task that only declares a `file` attribute, or only accepts FileSet, does not automatically understand `<resources>` or URLResource. Consult the task documentation and the data types of nested elements the task supports.
 
-### Tải tài nguyên từ xa nhưng không kiểm soát nội dung
+### Fetching Remote Resources Without Verifying Content
 
-URL có thể trả nội dung khác giữa các lần build, bị gián đoạn hoặc không truy cập được. Với đầu vào quan trọng, hãy pin phiên bản, xác minh checksum hoặc đưa artifact vào repository được kiểm soát.
+A URL may return different content across build runs, experience interruptions, or become unreachable. For critical inputs, pin versions, verify checksums, or place artifacts in a controlled repository.
 
-### Xóa hoặc thay đổi tệp trước khi xác nhận nguồn
+### Deleting or Modifying Files Before Verifying the Source
 
-Khi task có tác động phá hủy hoặc sửa metadata, hãy xác định rõ FileSet nào được chọn và đường dẫn đích thực tế. Không truyền một collection chưa được hiểu rõ vào task xóa hoặc thay đổi quyền.
+When a task performs destructive actions or modifies metadata, explicitly verify which FileSet is selected and the actual destination paths. Do not pass an insufficiently understood collection into a deletion or permission-changing task.
 
-## 10. Nguyên tắc thiết kế build
+## 10. Build Design Principles
 
-- Chọn ResourceCollection khi task thực sự xử lý được nội dung từ nhiều loại nguồn.
-- Chọn FileSet hoặc một đầu vào filesystem-only khi task cần các đường dẫn tệp hệ thống.
-- Đọc contract của từng task thay vì suy luận từ tên phần tử XML hoặc từ việc một collection có thể lặp qua các Resource.
-- Khi viết custom task, khai báo rõ yêu cầu đầu vào: resource tổng quát hay filesystem-only.
-- Dùng `isFilesystemOnly()` hoặc `FileProvider` để kiểm tra khả năng tương thích trước khi thao tác bằng File API.
-- Materialize resource vào thư mục build khi cần chuyển từ stream/entry/URL thành một tệp vật lý.
-- Xác minh nguồn, nội dung và đường dẫn đích trước các thao tác thay đổi permission, timestamp hoặc xóa tệp.
-- Với tài nguyên từ xa, kiểm soát phiên bản và checksum để tăng tính tái lập của build.
+- Choose ResourceCollection when the task genuinely handles content from multiple source types.
+- Choose FileSet or a filesystem-only input when the task requires filesystem file paths.
+- Read each task's contract instead of inferring from XML element names or from the fact that a collection can iterate over Resources.
+- When writing custom tasks, clearly declare input requirements: general resources or filesystem-only.
+- Use `isFilesystemOnly()` or `FileProvider` to check compatibility before operating with the File API.
+- Materialize resources into a build directory when converting from a stream/entry/URL into a physical file.
+- Verify sources, contents, and destination paths before operations that change permissions, timestamps, or delete files.
+- For remote resources, enforce versioning and checksums to increase build reproducibility.
 
-ResourceCollection giúp Ant xử lý đầu vào theo một abstraction chung, còn FileSet và FileResource thể hiện những tài nguyên gắn với filesystem. Một task có thể làm việc với tập tài nguyên tổng quát nếu nó đọc được resource theo contract của Ant; task thao tác trực tiếp trên tệp hệ thống cần đầu vào có thể ánh xạ tới File. Hiểu rõ sự khác nhau này giúp chọn đúng kiểu collection, tránh lỗi kiểu dữ liệu và biết khi nào cần materialize tài nguyên trước khi xử lý.
-
+ResourceCollection lets Ant process inputs under a common abstraction, while FileSet and FileResource represent resources tied to the filesystem. A task can work with a general resource collection if it can read resources according to Ant's contract; a task operating directly on filesystem files requires inputs that can map to a `File`. Understanding this difference helps choose the right collection type, avoid data type errors, and know when resources must be materialized before processing.

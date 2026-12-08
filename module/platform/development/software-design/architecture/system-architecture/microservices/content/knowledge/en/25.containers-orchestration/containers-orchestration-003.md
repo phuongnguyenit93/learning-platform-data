@@ -1,32 +1,32 @@
-# Pod, workload, Service và định tuyến trong Kubernetes
+# Pods, Workloads, Services, and Routing in Kubernetes
 
-> **Chủ đề:** Software Design · System Architecture · Microservices  
-> **Nhóm kiến thức:** Container và điều phối  
-> **Mục tiêu:** Hiểu cách Kubernetes đưa container thành ứng dụng có khả năng tự phục hồi, duy trì nhiều replica, cấp địa chỉ ổn định và định tuyến lưu lượng từ bên trong lẫn bên ngoài cluster. Biết đọc manifest, mô tả đường đi request, lựa chọn đúng workload và chẩn đoán khi Service không tới được Pod.
+> **Topic:** Software Design · System Architecture · Microservices  
+> **Knowledge Area:** Containers and Orchestration  
+> **Objective:** Understand how Kubernetes turns containers into self-healing applications, maintains multiple replicas, provides stable network identities, and routes internal and external cluster traffic. Learn how to read manifests, trace request paths, choose the right workload type, and diagnose why a Service cannot reach its Pods.
 
-## 1. Bài toán mà Kubernetes giải quyết
+## 1. The Problem Kubernetes Solves
 
-Giả sử có một ứng dụng Java/Spring gồm **Order API**, **Payment API**, **Inventory API** và một **notification worker**. Mỗi thành phần được đóng gói thành container image. Chạy một container trên một máy đơn lẻ khá đơn giản, nhưng hệ thống production cần trả lời những câu hỏi khác:
+Suppose a Java/Spring application consists of **Order API**, **Payment API**, **Inventory API**, and a **notification worker**. Each component is packaged as a container image. Running one container on a single machine is straightforward, yet production systems raise harder questions:
 
-- Nếu container chết, thành phần nào tạo lại?
-- Nếu node hỏng, ứng dụng có được chạy trên node khác không?
-- Nếu tăng từ 2 lên 8 replica, client tìm địa chỉ nào để gọi?
-- Khi Pod bị xóa và được thay bằng Pod mới có IP khác, điều gì cập nhật nơi nhận traffic?
-- Khi một Pod chạy process nhưng chưa kết nối được database, có nên chuyển request vào đó?
-- API nội bộ, giao diện từ Internet và worker chạy nền có nên dùng cùng một loại tài nguyên?
-- Muốn cập nhật image mà không dừng toàn bộ hệ thống thì dùng cơ chế nào?
+- If a container crashes, what recreates it?
+- If a node fails, can the application be rescheduled onto another node?
+- When scaling from 2 to 8 replicas, what address do clients call?
+- When a Pod is deleted and replaced by a new Pod with a different IP, what updates the traffic destination?
+- If a Pod's process is running but has not connected to its database yet, should requests be routed to it?
+- Should internal APIs, public Internet endpoints, and background workers all use the same workload abstraction?
+- How do you update an image without bringing down the entire system?
 
-Kubernetes cung cấp các abstraction và controller cho những vấn đề đó:
+Kubernetes provides abstractions and controllers for these problems:
 
-- **Pod:** đơn vị triển khai và lập lịch nhỏ nhất; chứa một hoặc nhiều container có chung một số tài nguyên.
-- **Workload controller:** duy trì trạng thái mong muốn, tạo/thay Pod, rollout hoặc quản lý vòng đời công việc.
-- **Service:** danh tính mạng ổn định và cách tiếp cận một tập backend, thường là các Pod được chọn theo labels.
-- **EndpointSlice:** mô tả các endpoint thực tế của một Service.
-- **DNS, data plane, Ingress/Gateway:** giúp ứng dụng tìm nhau và đưa traffic tới đúng backend theo nhu cầu.
+- **Pod:** The smallest deployable and schedulable unit, housing one or more containers that share certain resources.
+- **Workload controller:** Maintains desired state, creates or replaces Pods, manages rollouts, or runs jobs to completion.
+- **Service:** Provides a stable network identity and access mechanism for a set of backends, typically Pods matched by labels.
+- **EndpointSlice:** Describes the actual network endpoints backing a Service.
+- **DNS, data plane, Ingress/Gateway:** Enable service discovery and route traffic to the right backends as needed.
 
-**Điểm mấu chốt:** Không dùng địa chỉ IP của Pod làm hợp đồng giữa các microservice. **Workload controller giữ số lượng và vòng đời Pod; Service cung cấp điểm truy cập ổn định trước tập Pod có thể thay đổi.**
+**Core Principle:** Never treat a Pod IP address as a contract between microservices. **Workload controllers maintain Pod count and lifecycle; Services provide a stable entry point in front of changing Pods.**
 
-## 2. Bức tranh tổng quan của một Kubernetes cluster
+## 2. Overview of a Kubernetes Cluster
 
 ~~~text
                            +----------------------------+
@@ -61,30 +61,30 @@ Kubernetes cung cấp các abstraction và controller cho những vấn đề đ
                                 Other clients/Services
 ~~~
 
-**Control plane** giữ và điều phối trạng thái mong muốn: API Server tiếp nhận tài nguyên; controllers so sánh trạng thái thực tế với trạng thái mong muốn; scheduler quyết định nơi đặt những Pod chưa được gán node; etcd lưu dữ liệu trạng thái của cluster.
+The **Control Plane** stores and reconciles desired state: the API Server accepts resource definitions, controllers continuously compare actual state against desired state, the scheduler assigns unscheduled Pods to nodes, and etcd persists cluster state.
 
-**Worker node** thực thi các Pod nhờ kubelet và container runtime, đồng thời có hệ thống mạng tương ứng với cách cluster được cấu hình. Các thành phần mạng có thể bao gồm kube-proxy, CNI plugin và/hoặc eBPF data plane tùy triển khai.
+**Worker nodes** run Pods using kubelet and a container runtime, paired with cluster-configured networking. Networking components may include `kube-proxy`, a CNI plugin, and/or an eBPF data plane depending on cluster setup.
 
-Kubernetes vận hành chủ yếu theo **reconciliation loop**: khai báo muốn có ba replica, controller liên tục tìm cách đưa cluster đến trạng thái đó. Không phải cứ gọi **kubectl apply** là container lập tức sẵn sàng nhận traffic.
+Kubernetes operates primarily via **reconciliation loops**: declare a desire for three replicas, and controllers continuously drive the cluster toward that state. Running `kubectl apply` does not mean containers are immediately ready to serve traffic.
 
-Khi phân tích sự cố, tách ba lớp:
+When troubleshooting incidents, separate three layers:
 
-1. **Desired state:** manifest và tài nguyên trong Kubernetes API nói muốn gì?
-2. **Actual state:** Pod/containers/nodes thực sự đang ở trạng thái nào?
-3. **Traffic state:** endpoint nào đã ready, DNS và routing có đưa request tới backend đó không?
+1. **Desired state:** What do the manifests and resources in the Kubernetes API specify?
+2. **Actual state:** What state are the Pods, containers, and nodes actually in?
+3. **Traffic state:** Which endpoints are ready, and do DNS and routing deliver requests to those backends?
 
-## 3. Pod là gì?
+## 3. What Is a Pod?
 
-**Pod** là đơn vị nhỏ nhất được Kubernetes scheduler lên lịch như một khối. Pod có thể chứa một container ứng dụng hoặc nhiều container phối hợp chặt chẽ.
+A **Pod** is the smallest unit scheduled onto a node as a single group by the Kubernetes scheduler. A Pod can contain one application container or multiple tightly coupled containers.
 
-Trong cùng một Pod, các container:
+Inside the same Pod, containers:
 
-- Chia sẻ **network namespace**: cùng Pod IP, dùng **localhost** để liên lạc, không thể cùng bind một port/protocol trên cùng địa chỉ nếu xung đột.
-- Có thể chia sẻ **volumes** được khai báo và mount vào từng container.
-- Có lifecycle gắn với Pod, nhưng từng container có thể được restart độc lập theo policy.
-- Không tự động chia sẻ mọi namespace hay filesystem; phải hiểu resource isolation và cấu hình security context.
+- Share a **network namespace**: they share a single Pod IP, communicate via `localhost`, and cannot bind conflicting ports/protocols on the same address.
+- Can share declared **volumes** mounted into each container.
+- Share a Pod-level lifecycle, though individual containers can be restarted independently per restart policy.
+- Do not automatically share every namespace or filesystem; understand resource isolation and `securityContext` settings.
 
-Ví dụ Pod chứa app Java và một sidecar thu thập dữ liệu:
+Example Pod containing a Java app and a telemetry sidecar:
 
 ~~~text
 Pod: order-api-78d4d9c6cb-abc12
@@ -99,27 +99,27 @@ Pod: order-api-78d4d9c6cb-abc12
   +-- Volume: shared-config
 ~~~
 
-**Pod không đồng nghĩa với một container.** Một Pod có thể gồm init containers, app containers và các dạng sidecar được hỗ trợ tùy phiên bản/cấu hình Kubernetes. Không nhồi các microservice độc lập vào cùng một Pod chỉ để chúng gọi nhau qua localhost: chúng sẽ bị ghép chặt về placement, scale, deploy và failure domain.
+**A Pod is not synonymous with a single container.** A Pod can include init containers, application containers, and supported sidecars depending on Kubernetes version and configuration. Do not cram independent microservices into a single Pod just to call each other over `localhost`: doing so tightly couples their placement, scaling, deployments, and failure domains.
 
-### 3.1. Pod IP không phải danh tính vĩnh viễn
+### 3.1. A Pod IP Is Not a Permanent Identity
 
-Một Pod mới thay thế Pod cũ thường nhận **IP mới**. Container restart trong cùng Pod có thể giữ Pod IP, nhưng **Pod recreation** là một đối tượng mới. IP cũng có thể thay đổi khi Pod bị evict, controller tạo lại hoặc node gặp sự cố.
+A replacement Pod normally receives a **new IP**. Container restarts within the same Pod can preserve the Pod IP, whereas **Pod recreation** creates a brand-new object. IPs also change when Pods are evicted, recreated by controllers, or moved after node failures.
 
-Vì vậy:
+Therefore:
 
-- Không lưu Pod IP trong cấu hình client như một endpoint lâu dài.
-- Không mặc định một Pod khi tự khởi động lại vẫn có địa chỉ cũ.
-- Không dùng Pod name/IP thay thế business identity hoặc dữ liệu transaction.
-- Dùng Service hoặc cơ chế discovery được thiết kế để tìm backend.
-- Nếu cần network identity ổn định cho mỗi replica có state, cân nhắc **StatefulSet + headless Service** và hiểu rõ persistence.
+- Never hardcode Pod IPs in client configs as durable endpoints.
+- Never assume a restarted Pod keeps its old IP address.
+- Never use Pod names or IPs in place of business identities or transaction data.
+- Use Services or designed discovery mechanisms to locate backends.
+- If stable per-replica network identities are needed for stateful replicas, consider **StatefulSet + headless Service** and understand persistence implications.
 
-### 3.2. Pod là ephemeral, dữ liệu phải được thiết kế riêng
+### 3.2. Pods Are Ephemeral; Design Data Persistence Separately
 
-Writable layer của container hoặc một số volume theo Pod lifecycle có thể mất khi Pod bị thay. **emptyDir** tồn tại theo Pod, không tồn tại sau khi Pod bị xóa, dù container trong cùng Pod có thể restart.
+Container writable layers and Pod-scoped volumes can be lost when a Pod is replaced. `emptyDir` lives as long as the Pod and vanishes once the Pod is deleted, even though it survives individual container restarts within that Pod.
 
-Nếu Order API lưu đơn hàng chỉ trên filesystem local của Pod, khi Pod bị thay có thể mất dữ liệu. Dùng database hoặc persistent storage phù hợp; không coi Kubernetes workload replication là replication dữ liệu nghiệp vụ.
+If Order API stores orders solely on a Pod's local filesystem, replacing the Pod loses data. Use an external database or suitable persistent storage; never equate Kubernetes workload replication with business data replication.
 
-## 4. Một Pod manifest cơ bản
+## 4. A Basic Pod Manifest
 
 ~~~yaml
 apiVersion: v1
@@ -145,19 +145,19 @@ spec:
           memory: "512Mi"
 ~~~
 
-Đây là manifest minh họa; namespace **shop** phải tồn tại, registry/image phải hợp lệ. **containerPort** cung cấp thông tin mô tả cổng mà ứng dụng dự định lắng nghe; nó **không tự tạo Service** và không làm cổng được mở ra Internet.
+This manifest is illustrative; the `shop` namespace must exist, and the registry/image must be accessible. `containerPort` documents the port the application intends to listen on; **it does not create a Service** or expose the port to the Internet.
 
-Không nên trực tiếp tạo **bare Pod** cho một API production có yêu cầu tự phục hồi. Khi Pod bị xóa hoặc node bị mất, thiếu workload controller nghĩa là không có cùng cơ chế bảo đảm replica như Deployment.
+Avoid creating **bare Pods** directly for production APIs that require self-healing. If a bare Pod is deleted or its node fails, there is no workload controller maintaining replicas like a Deployment does.
 
-**Quy tắc sử dụng:** Học Pod để hiểu đơn vị chạy; sử dụng controller thích hợp để quản lý Pod trong ứng dụng thật.
+**Rule of thumb:** Learn Pods to understand the execution unit; use appropriate controllers to manage Pods in real applications.
 
-## 5. Labels, selectors và annotations
+## 5. Labels, Selectors, and Annotations
 
-Kubernetes cần cách tìm những Pod thuộc một nhóm.
+Kubernetes needs a way to group and locate Pods belonging to a workload.
 
-**Labels** là các cặp key/value phục vụ phân loại và lựa chọn đối tượng. **Selectors** tìm đối tượng theo labels.
+**Labels** are key/value pairs for categorizing and selecting objects. **Selectors** match objects based on labels.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -168,49 +168,49 @@ metadata:
     environment: production
 ~~~
 
-Một Service có selector:
+A Service with selector:
 
 ~~~yaml
 selector:
   app.kubernetes.io/name: order-api
 ~~~
 
-sẽ chọn Pod có label khớp **trong cùng namespace**, chứ không dựa vào tên Pod có chứa chuỗi "order-api". Nếu selector sai, Service có thể tồn tại nhưng không có backend.
+matches Pods carrying that label **within the same namespace**, not by checking whether the Pod name contains `"order-api"`. If the selector mismatches, the Service exists without any backends.
 
-**Annotations** dùng lưu metadata không nhằm mục đích chọn tập đối tượng, ví dụ checksum cấu hình, liên kết với observability, build SHA hay thông tin do controller tiêu thụ.
+**Annotations** store non-identifying metadata—such as config checksums, observability links, build SHAs, or controller hints—not meant for label selection.
 
-Vài lưu ý:
+Key notes:
 
-- Đặt nhãn ổn định cho **app/component**, không dùng request ID hoặc ID nghiệp vụ làm label chọn workload.
-- Cân nhắc scope/version labels nếu triển khai canary với nhiều revision.
-- Thay đổi label trên Pod hoặc selector có thể làm Pod đi vào/ra khỏi Service ngay cả khi code không đổi.
-- Một Service không có selector có thể sử dụng endpoint được quản lý ngoài cơ chế chọn Pod tự động; cần hiểu rõ trust boundary khi dùng.
+- Use stable labels for **app/component**; never use request IDs or business IDs as workload selection labels.
+- Consider scope/version labels when running multi-revision canary deployments.
+- Modifying labels on a Pod or selector can immediately pull Pods into or out of a Service without code changes.
+- A selectorless Service can point to externally managed endpoints; understand the trust boundaries before using one.
 
-## 6. Workload là gì?
+## 6. What Is a Workload?
 
-**Workload** là ứng dụng/công việc chạy trên Kubernetes; nhóm tài nguyên điều khiển vòng đời workload gồm **Deployment**, **StatefulSet**, **DaemonSet**, **Job** và **CronJob**. Chúng không thay thế Pod mà **tạo, quản lý hoặc tổ chức Pod** theo những cách khác nhau.
+A **workload** is an application or task running on Kubernetes; lifecycle controllers include **Deployment**, **StatefulSet**, **DaemonSet**, **Job**, and **CronJob**. They do not replace Pods—they **create, manage, or organize Pods** in distinct ways.
 
-| Workload | Dùng khi | Đặc điểm chính |
+| Workload | When to Use | Key Characteristics |
 |---|---|---|
-| **Deployment** | API web, backend stateless, service có nhiều replica thay thế được | Quản lý ReplicaSets, rolling update, rollback, scale |
-| **ReplicaSet** | Duy trì một số Pod replicas được chọn | Thường do Deployment quản lý, hiếm khi tạo trực tiếp |
-| **StatefulSet** | Database/broker/member có danh tính ổn định theo replica | Pod identity có thứ tự, stable network identity với headless Service, PVC templates |
-| **DaemonSet** | Agent cần chạy trên các node được chọn | Thường một Pod trên mỗi node đủ điều kiện: log/metrics/network agents |
-| **Job** | Tác vụ hữu hạn, chạy đến completion | Theo dõi success/failure, retries và parallelism |
-| **CronJob** | Tác vụ hữu hạn theo lịch | Tạo Job theo schedule; cần kiểm soát concurrency và missed schedules |
-| **Bare Pod** | Demo, debug đặc biệt, trường hợp hiếm | Không có controller cấp cao bảo đảm rollout/desired replicas |
+| **Deployment** | Web APIs, stateless backends, interchangeable replicas | Manages ReplicaSets, rolling updates, rollbacks, scaling |
+| **ReplicaSet** | Maintains a fixed count of matching Pod replicas | Typically managed by Deployment; rarely created directly |
+| **StatefulSet** | Databases, brokers, or members needing per-replica identity | Ordered Pod identities, stable DNS with headless Service, PVC templates |
+| **DaemonSet** | Agents required on eligible nodes | Typically one Pod per qualifying node: log, metrics, or network agents |
+| **Job** | Finite tasks running to completion | Tracks success/failure, retries, and parallelism |
+| **CronJob** | Scheduled finite tasks | Creates Jobs on a schedule; requires concurrency and missed-schedule controls |
+| **Bare Pod** | Demos, ad-hoc debugging, rare cases | No higher-level controller guaranteeing rollouts or desired replicas |
 
-Chọn workload theo **đặc tính vòng đời**, không theo ngôn ngữ lập trình. Một ứng dụng Java có thể là Deployment nếu phục vụ HTTP liên tục, hoặc Job nếu chỉ chạy migration định kỳ rồi kết thúc.
+Choose a workload based on **lifecycle semantics**, not programming language. A Java app uses a Deployment if serving continuous HTTP traffic, or a Job if running a periodic migration and exiting.
 
-### 6.1. Workload controller không đồng nghĩa với scheduler
+### 6.1. Workload Controllers Are Not the Scheduler
 
-Deployment controller tạo Pod template và giữ replica count. **Scheduler** chọn node phù hợp cho Pod chưa được gán dựa trên requests, node constraints, taints/tolerations, affinity và chính sách khác.
+The Deployment controller manages Pod templates and replica counts. The **Scheduler** assigns unscheduled Pods to eligible nodes based on requests, node constraints, taints/tolerations, affinity, and policies.
 
-Nếu Pod ở trạng thái **Pending**, tăng replicas hoặc tạo lại Deployment không giải quyết được nếu cluster thiếu CPU, storage hoặc Pod không có node nào thỏa điều kiện.
+If Pods sit in **Pending**, scaling replicas up or recreating the Deployment will not help if the cluster lacks CPU/storage or no node satisfies scheduling constraints.
 
-## 7. Deployment, ReplicaSet và rolling update
+## 7. Deployment, ReplicaSet, and Rolling Updates
 
-Deployment dùng phổ biến cho microservice stateless như Order API:
+Deployments are standard for stateless microservices such as Order API:
 
 ~~~text
 Deployment order-api
@@ -224,9 +224,9 @@ Deployment order-api
              +-- Pod B2
 ~~~
 
-Khi thay image hoặc Pod template, Deployment điều phối replica mới và thu hồi cũ theo strategy. **ReplicaSet** là controller trung gian giúp giữ số Pod theo template.
+When the image or Pod template changes, the Deployment coordinates creating new replicas and scaling down old ones per its strategy. **ReplicaSet** is the intermediate controller maintaining Pod counts for each template revision.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -274,53 +274,53 @@ spec:
               memory: 512Mi
 ~~~
 
-**Lưu ý với ví dụ:** Các đường dẫn Actuator cần được kích hoạt/cấu hình trong Spring Boot tương ứng. **replicas: 3** là mong muốn, không bảo đảm ba Pod sẽ ready nếu node thiếu tài nguyên, image kéo không được hoặc app lỗi. Chiến lược **maxUnavailable: 0** có thể khiến rollout chờ vô hạn nếu Pod mới không ready, là hành vi an toàn hơn việc làm mất capacity trong nhiều trường hợp nhưng cần timeout/cảnh báo và đủ cluster capacity.
+**Note on example:** Actuator paths must be enabled and configured in Spring Boot. `replicas: 3` expresses desired count, not a guarantee that three Pods become ready if nodes lack capacity, image pulls fail, or the app crashes. `maxUnavailable: 0` can stall a rollout indefinitely if new Pods fail readiness—usually safer than losing capacity, provided you have rollout timeouts, alerts, and cluster headroom.
 
-### 7.1. Thế nào là rolling update an toàn?
+### 7.1. What Makes a Rolling Update Safe?
 
-- Pod mới được tạo theo Pod template mới.
-- Scheduler đặt Pod lên node phù hợp.
-- Kubelet kéo image, thiết lập volume/network và chạy containers.
-- Application khởi động, sau đó readiness probe cho biết có thể nhận traffic.
-- Endpoint liên quan được phản ánh trong EndpointSlice và routing.
-- Pod cũ được thu hồi theo chiến lược khi điều kiện rollout cho phép.
+- New Pods are created from the updated Pod template.
+- The scheduler places Pods onto suitable nodes.
+- Kubelet pulls images, mounts volumes, configures networking, and starts containers.
+- The application boots, and the readiness probe signals traffic readiness.
+- Endpoints update in EndpointSlices and data-plane routing.
+- Old Pods terminate according to rollout strategy constraints.
 
-Không thể khẳng định **zero downtime** chỉ từ **strategy: RollingUpdate**. Còn phải có readiness đúng, graceful shutdown, đủ replicas/capacity, xử lý connections in flight và client retries có kiểm soát.
+You cannot claim **zero downtime** solely from `strategy: RollingUpdate`. You also need accurate readiness probes, graceful shutdown, sufficient capacity/replicas, in-flight connection draining, and bounded client retries.
 
-### 7.2. Rollback trong Deployment
+### 7.2. Rollbacks in Deployment
 
-Có thể quay về Pod template của revision trước trong phạm vi lịch sử có sẵn. **Rollback image không tự rollback database migration hoặc dữ liệu mới**. Với thay đổi schema, cần chiến lược **expand–migrate–contract** để hai version cùng chạy trong giai đoạn chuyển tiếp.
+You can revert to a previous revision's Pod template within `revisionHistoryLimit`. **Rolling back an image does not automatically undo database migrations or newly written data.** For schema evolution, use an **expand–migrate–contract** strategy so both versions coexist safely during transitions.
 
-## 8. StatefulSet: Khi replica cần identity ổn định
+## 8. StatefulSet: When Replicas Need Stable Identity
 
-Deployment thường phù hợp cho các Pod tương đương và có thể thay thế lẫn nhau. **StatefulSet** phù hợp hơn khi mỗi Pod cần định danh ổn định và storage riêng.
+Deployments suit interchangeable, equivalent Pods. **StatefulSet** fits workloads where each Pod requires a stable identity and dedicated storage.
 
-Ví dụ cluster database/broker:
+Example database/broker cluster:
 
 ~~~text
 StatefulSet: catalog-db
    |
-   +-- catalog-db-0 → PVC data-catalog-db-0
-   +-- catalog-db-1 → PVC data-catalog-db-1
-   +-- catalog-db-2 → PVC data-catalog-db-2
+   +-- catalog-db-0 -> PVC data-catalog-db-0
+   +-- catalog-db-1 -> PVC data-catalog-db-1
+   +-- catalog-db-2 -> PVC data-catalog-db-2
 ~~~
 
-Đặc điểm:
+Characteristics:
 
-- Pod names có ordinal ổn định.
-- Thường kết hợp **headless Service** và trường **spec.serviceName** để cung cấp hostname riêng cho từng replica.
-- Có thể dùng **volumeClaimTemplates** để mỗi replica có PersistentVolumeClaim riêng.
-- Có cơ chế cập nhật/thứ tự theo chính sách của StatefulSet.
+- Ordered, predictable Pod names (`-0`, `-1`, `-2`).
+- Typically paired with a **headless Service** and `spec.serviceName` to give each replica a stable DNS hostname.
+- Supports `volumeClaimTemplates` so each replica gets its own PersistentVolumeClaim.
+- Ordered creation, deletion, and update semantics per StatefulSet policy.
 
-**StatefulSet không tự giải quyết replication dữ liệu, leader election, quorum, backup hoặc consistency**. Những phần này là trách nhiệm của chính database/broker hoặc operator chuyên biệt. StatefulSet cũng không bảo đảm mọi Pod luôn có IP cũ; nó cung cấp **identity DNS/ordinal** có thể ổn định.
+**StatefulSet does not automatically provide data replication, leader election, quorum, backups, or consistency.** Those remain the responsibility of the database/broker itself or a dedicated operator. StatefulSet also does not preserve Pod IPs across recreations; it provides stable **DNS/ordinal identities**.
 
-Không cần StatefulSet chỉ vì một API truy cập PostgreSQL: API stateless vẫn dùng Deployment, còn PostgreSQL cần được vận hành qua giải pháp storage/operator thích hợp.
+Do not put an API in a StatefulSet just because it talks to PostgreSQL: stateless APIs still belong in Deployments, while PostgreSQL should be managed via an appropriate storage setup or operator.
 
-## 9. DaemonSet, Job và CronJob
+## 9. DaemonSet, Job, and CronJob
 
 ### 9.1. DaemonSet
 
-Dùng khi một agent cần chạy trên mỗi node đủ điều kiện, ví dụ log collector, metrics agent hoặc network agent.
+Used when an agent must run on each eligible node—such as log collectors, metrics agents, or CNI network agents.
 
 ~~~text
 Node A -> telemetry-agent Pod
@@ -328,23 +328,23 @@ Node B -> telemetry-agent Pod
 Node C -> telemetry-agent Pod
 ~~~
 
-DaemonSet không phải cách thông thường để scale Order API theo traffic. Quy tắc scheduling, tolerations và node selectors quyết định agent thực tế chạy ở node nào.
+DaemonSet is not how you scale Order API for traffic. Scheduling rules, tolerations, and node selectors determine which nodes run the agent.
 
 ### 9.2. Job
 
-Dùng cho công việc hữu hạn: migration, import batch, tính báo cáo hoặc xử lý một lô dữ liệu. Job theo dõi Pod hoàn tất thành công hoặc thất bại, có **backoffLimit**, parallelism/completions và các tùy chọn khác.
+Used for finite work: schema migrations, batch imports, report generation, or bounded data processing. Jobs track Pod completion/failure and support `backoffLimit`, `parallelism`, and `completions`.
 
-Cần thiết kế **idempotency**: một Job/Pod có thể được chạy lại hoặc có nhiều execution trong trường hợp retry/failure. Nếu chuyển tiền hoặc gửi email, phải có business key và chính sách chống tác dụng phụ trùng, không dựa vào giả định "Kubernetes chỉ chạy đúng một lần".
+Design for **idempotency**: a Job or Pod may execute more than once due to retries or node failures. Operations like transfers or emails require business keys and deduplication rather than assuming "Kubernetes runs it strictly once."
 
 ### 9.3. CronJob
 
-CronJob tạo Job theo lịch. Ví dụ đối soát mỗi ngày. Cần chú ý **concurrencyPolicy** (Allow, Forbid, Replace) và logic missed starts/timezone theo phiên bản/thiết kế cluster.
+CronJob creates Jobs on a schedule, such as daily reconciliation. Pay attention to `concurrencyPolicy` (`Allow`, `Forbid`, `Replace`), missed-start handling, and timezone behavior for your cluster version.
 
-**CronJob không phải transaction scheduler exactly-once.** Với công việc nhạy cảm, dùng khóa nghiệp vụ, deduplication và checkpoint để chấp nhận chạy trễ, chạy lại hoặc job trước chưa kết thúc.
+**CronJob is not an exactly-once transaction scheduler.** Sensitive jobs need business keys, deduplication, and checkpoints to handle delays, retries, or overlapping runs safely.
 
-## 10. Service: Điểm truy cập ổn định trước các Pod biến động
+## 10. Service: A Stable Entry Point Before Ephemeral Pods
 
-Một Service thường cung cấp **tên DNS**, **ClusterIP** hoặc cách phơi bày endpoint ổn định hơn Pod, rồi liên kết đến các backend thích hợp.
+A Service typically provides a **DNS name**, a **ClusterIP**, or an exposed stable endpoint and maps it to matching backends.
 
 ~~~text
 Order Client
@@ -359,35 +359,35 @@ Service: order-api
     +----> Pod order-api-ghi (10.42.3.5:8080)
 ~~~
 
-Khi một Pod được thay, service name vẫn có thể giữ nguyên. Hệ thống endpoint discovery cập nhật backend Pod mới và loại backend không còn phù hợp. Service tránh việc từng client phải biết mọi Pod IP.
+When a Pod is replaced, the Service name remains unchanged. Endpoint discovery adds the new backend Pod and removes the old one, sparing clients from tracking individual Pod IPs.
 
-Một Service **không tạo Pod**, **không tự scale Deployment**, **không tự kiểm tra logic nghiệp vụ của ứng dụng**, và cũng không bảo đảm tải được phân phối theo round-robin đúng nghĩa cho từng HTTP request. Cách phân phối có thể diễn ra ở mức connection/flow tùy networking implementation.
+A Service **does not create Pods**, **does not scale Deployments**, **does not validate application business logic**, and does not guarantee strict per-HTTP-request round-robin distribution—balancing often operates at the connection/flow level depending on the networking implementation.
 
-### 10.1. Service selector và EndpointSlice
+### 10.1. Service Selectors and EndpointSlices
 
-Với Service có selector, control plane thường tạo/quản lý **EndpointSlice** mô tả các endpoint. EndpointSlice giúp biểu diễn tập backend và thông tin như address, port, readiness/serving/terminating conditions theo khả năng/phiên bản API.
+For selector-based Services, the control plane creates and maintains **EndpointSlice** objects listing backend endpoints, including addresses, ports, and `ready`/`serving`/`terminating` conditions depending on API version.
 
-Ví dụ Service có:
+If a Service specifies:
 
 ~~~yaml
 selector:
   app: order-api
 ~~~
 
-nhưng Pod đang mang label:
+while Pods carry:
 
 ~~~yaml
 labels:
   app: orders-api
 ~~~
 
-thì **không có Pod khớp selector**, dẫn đến tình trạng Service/DNS tồn tại nhưng request không đến được backend.
+then **zero Pods match the selector**: the Service and DNS name exist, yet traffic has nowhere to go.
 
-Khi debug cần kiểm tra cả **Service selector → Pod labels → EndpointSlice → Pod readiness**; chỉ nhìn **kubectl get svc** là chưa đủ.
+When debugging, trace **Service selector -> Pod labels -> EndpointSlice -> Pod readiness**; checking `kubectl get svc` alone is insufficient.
 
-## 11. Cổng Service: port, targetPort và nodePort
+## 11. Service Ports: `port`, `targetPort`, and `nodePort`
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: v1
@@ -406,36 +406,36 @@ spec:
       targetPort: 8080
 ~~~
 
-- **port: 80:** cổng mà client dùng khi kết nối tới Service.
-- **targetPort: 8080:** cổng ở backend Pod, nơi ứng dụng thực sự lắng nghe. Có thể là số hoặc tên port được định nghĩa trong Pod.
-- **nodePort:** khi Service loại NodePort/LoadBalancer cần node port theo chính sách, traffic có thể vào qua cổng được ánh xạ trên node.
-- **containerPort:** trường trên Pod khai báo cổng container dự định lắng nghe; bản thân nó không khởi chạy server, không phải quy tắc NAT.
+- **`port: 80`:** The port clients connect to on the Service.
+- **`targetPort: 8080`:** The port on backend Pods where the application listens; can be a port number or a named port from the Pod spec.
+- **`nodePort`:** On `NodePort`/`LoadBalancer` Services, the mapped port exposed on cluster nodes.
+- **`containerPort`:** Informational field on the Pod declaring the port the container intends to listen on; it does not start a server or configure NAT rules.
 
-Ví dụ client gọi **order-api:80**, Service chuyển tới **PodIP:8080**. Nếu app thực sự listen 9090 nhưng targetPort=8080, Service có endpoint hợp lệ nhưng kết nối có thể bị từ chối hoặc timeout.
+When a client calls `order-api:80`, the Service forwards to `PodIP:8080`. If the app actually listens on 9090 while `targetPort` is 8080, endpoints exist yet connections fail with connection refused or timeout.
 
-**Một sai lầm phổ biến:** Thấy cổng 8080 trong Dockerfile hoặc containerPort và cho rằng Service tự tìm đúng port. Phải xác nhận server bind đúng interface/cổng và mapping đã khai báo.
+**Common misconception:** Seeing port 8080 in a Dockerfile or `containerPort` and assuming the Service automatically discovers the right port. Verify the server binds the intended interface/port and matches the Service mapping.
 
-## 12. Các loại Service và trường hợp sử dụng
+## 12. Service Types and Use Cases
 
-| Service type | Mục đích | Đặc điểm |
+| Service Type | Purpose | Characteristics |
 |---|---|---|
-| **ClusterIP** | API nội bộ trong cluster | IP ảo nội bộ; là loại mặc định |
-| **NodePort** | Mở cổng ở các node theo cơ chế Service | Cho phép truy cập qua NodeIP:nodePort nếu network/firewall cho phép |
-| **LoadBalancer** | Yêu cầu hạ tầng tích hợp cấp LB ngoài/ở cấp mạng | Thường xây trên cơ chế Service/NodePort hoặc LB trực tiếp tùy provider |
-| **ExternalName** | Ánh xạ tên Service đến DNS name bên ngoài | Chủ yếu là CNAME/DNS; không tạo proxy hoặc backend Pod như Service thông thường |
-| **Headless Service** | Discovery trực tiếp endpoint hoặc identity từng replica | **clusterIP: None**; DNS trả endpoint phù hợp thay vì một ClusterIP ảo |
+| **ClusterIP** | Internal cluster communication | Virtual internal IP; default Service type |
+| **NodePort** | Exposes a port across cluster nodes | Accessible via `NodeIP:nodePort` if network/firewalls permit |
+| **LoadBalancer** | Provisions an external/network load balancer via cloud integration | Often builds atop `NodePort` or direct LB routing depending on provider |
+| **ExternalName** | Maps a Service name to an external DNS name | Primarily DNS CNAME mapping; no proxying or backend Pods like standard Services |
+| **Headless Service** | Direct endpoint discovery or per-replica identity | `clusterIP: None`; DNS returns backend addresses rather than a single virtual ClusterIP |
 
 ### 12.1. ClusterIP
 
-Phù hợp cho Order API được Payment API hoặc Gateway gọi **nội bộ**. Không trực tiếp phơi một IP public chỉ vì đặt type ClusterIP.
+Ideal for Order API when called **internally** by Payment API or an internal Gateway. Using `ClusterIP` does not expose a public IP.
 
 ### 12.2. NodePort
 
-Ví dụ expose port 30080 trên node. NodePort phụ thuộc firewall, route và node network. Nó không tự mang TLS, WAF, authentication hay DNS hostname thân thiện. Thường dùng làm thành phần hạ tầng, lab, hoặc khi có thiết kế truy cập rõ, không mặc định dùng làm Internet edge cho mọi microservice.
+Exposes e.g. port 30080 on nodes. Availability depends on firewalls, routes, and node networking. It provides no built-in TLS, WAF, authentication, or friendly DNS hostnames. Typically used as infrastructure plumbing, in labs, or under explicit access designs—not as a default public edge for every microservice.
 
 ### 12.3. LoadBalancer
 
-Trên cloud tích hợp, service loại LoadBalancer thường kích hoạt việc tạo LB để người dùng có địa chỉ ngoài cluster. **Service manifest không bảo đảm LB được cấp thành công** nếu cluster không có cloud controller hoặc implementation tương ứng. Có thể thấy external IP ở trạng thái pending.
+On integrated cloud environments, `LoadBalancer` Services trigger external LB provisioning. **A manifest does not guarantee an LB is provisioned** if the cluster lacks a cloud controller or LB implementation—the external IP may stay pending.
 
 ### 12.4. ExternalName
 
@@ -450,7 +450,7 @@ spec:
   externalName: payments.legacy.example.com
 ~~~
 
-DNS cho service name có thể ánh xạ đến DNS name bên ngoài. **ExternalName không tự làm HTTP reverse proxy**, không tự sửa Host header, không bảo đảm TLS certificate của đích khớp với hostname Kubernetes mà client sử dụng. Cần hiểu behavior của client, SNI và certificate validation.
+Cluster DNS resolves the Service name to the external DNS name. **`ExternalName` is not an HTTP reverse proxy**: it does not rewrite `Host` headers or ensure the target's TLS certificate matches the Kubernetes Service name. Account for client behavior, SNI, and certificate validation.
 
 ### 12.5. Headless
 
@@ -469,11 +469,11 @@ spec:
       port: 5432
 ~~~
 
-Dùng cho discovery trực tiếp các endpoint hoặc danh tính StatefulSet. Không kỳ vọng kube-proxy tạo VIP cân bằng tải như ClusterIP thông thường. Client/library có thể phải tự xử lý lựa chọn và kết nối tới endpoint cụ thể.
+Used for direct endpoint discovery or StatefulSet identities. Do not expect `kube-proxy` to maintain a load-balanced VIP like standard `ClusterIP`. Clients or libraries must handle endpoint selection and connections themselves.
 
-## 13. DNS nội bộ và cách gọi Service giữa các namespace
+## 13. Internal DNS and Cross-Namespace Service Calls
 
-DNS của cluster thường cung cấp tên như:
+Cluster DNS typically provides records such as:
 
 ~~~text
 order-api
@@ -482,61 +482,61 @@ order-api.shop.svc
 order-api.shop.svc.cluster.local
 ~~~
 
-**cluster.local** là ví dụ domain thường gặp, nhưng domain thực tế có thể được cấu hình khác. Trong cùng namespace, **http://order-api** có thể hoạt động nhờ DNS search suffix; từ namespace khác nên dùng **order-api.shop** hoặc FQDN để tránh nhầm tên.
+`cluster.local` is a common default cluster domain, though clusters can configure custom domains. Within the same namespace, `http://order-api` works via DNS search suffixes; across namespaces, use `order-api.shop` or the FQDN to avoid name collisions.
 
-Ví dụ từ Payment Service ở namespace **billing**:
+Example call from Payment Service in namespace `billing`:
 
 ~~~text
 http://order-api.shop.svc.cluster.local:80/orders/ORD-1001
 ~~~
 
-Lưu ý:
+Notes:
 
-- DNS giải tên Service thành địa chỉ, **không có nghĩa mọi Pod backend đều ready**.
-- Với headless Service, DNS có thể trả nhiều endpoint addresses tùy điều kiện; ứng dụng cần hành vi client phù hợp.
-- DNS cache trong JVM/client có TTL riêng. Đặc biệt khi kết nối trực tiếp Pod IP qua headless Service, cần hiểu cache và connection lifetimes.
-- Nếu tên Service trùng trong namespace khác, tên ngắn có thể dẫn tới nhầm đích.
-- **ServiceAccount không phải Service**: ServiceAccount là identity của workload khi tương tác với Kubernetes API hoặc cơ chế xác thực liên quan, không tạo tên DNS để client gọi API.
+- DNS resolution of a Service **does not imply all backend Pods are ready**.
+- For headless Services, DNS may return multiple endpoint IPs; client connection logic must handle this appropriately.
+- JVM and client DNS caches have their own TTLs—pay close attention to cache lifetimes and long-lived connections when connecting directly to Pod IPs via headless Services.
+- If another namespace has a Service with the same short name, unqualified calls can hit the wrong destination.
+- **`ServiceAccount` is not `Service`:** A `ServiceAccount` provides workload identity for Kubernetes API or auth integrations; it does not create a DNS endpoint for calling APIs.
 
-## 14. Luồng định tuyến nội bộ khi client gọi ClusterIP
+## 14. Internal Routing Flow When Calling a ClusterIP
 
-Một luồng điển hình:
+A typical flow:
 
 ~~~text
 Payment Pod
     |
     | DNS lookup: order-api.shop.svc.cluster.local
     v
-Cluster DNS (ví dụ CoreDNS)
+Cluster DNS (e.g., CoreDNS)
     |
-    | trả ClusterIP của order-api
+    | returns ClusterIP of order-api
     v
-Payment Pod kết nối tới Service IP:80
-    |
-    v
-Service data plane ở node/network
-    | sử dụng thông tin EndpointSlice/backend
-    v
-Một Order Pod phù hợp tại PodIP:8080
+Payment Pod connects to Service IP:80
     |
     v
-Order API trả response theo connection hiện tại
+Service data plane on node/network
+    | reads EndpointSlice/backend info
+    v
+Selected healthy Order Pod at PodIP:8080
+    |
+    v
+Order API returns response on active connection
 ~~~
 
-Về implementation:
+Implementation notes:
 
-- Một số cluster dùng **kube-proxy** và luật forwarding ở node; những cluster khác dùng **CNI/eBPF-based service routing** hoặc implementation tương đương.
-- Service/EndpointSlice là API abstraction; đường đi gói tin thực tế khác nhau theo cluster.
-- **Load balancing thường ở L4/flow**, không có bảo đảm phân phối đều theo từng HTTP request. HTTP keep-alive có thể khiến nhiều request dùng cùng một kết nối tới một Pod.
-- Không giả định Service định tuyến theo **HTTP path**, JWT claim hoặc gRPC method; đó là nhu cầu của proxy/Ingress/Gateway/service mesh ở lớp phù hợp.
+- Some clusters use `kube-proxy` with node-level forwarding rules; others use **CNI/eBPF-based service routing** or equivalent data planes.
+- `Service`/`EndpointSlice` are API abstractions; actual packet paths vary by cluster implementation.
+- **Load balancing is generally L4/flow-based**, offering no guarantee of uniform per-HTTP-request distribution. HTTP keep-alive can pin many consecutive requests to a single Pod over one connection.
+- Do not assume Services route by **HTTP path**, JWT claims, or gRPC method; those belong to L7 proxies, Ingress, Gateway API, or service meshes.
 
-**Câu hỏi để phân biệt:** "Gọi Pod nào?" thường do Service/data plane giải quyết; "Request tới path /payments hay /orders?" thường cần một lớp HTTP routing.
+**Rule of thumb:** "Which Pod gets this connection?" is handled by Service/data-plane routing; "Should `/payments` and `/orders` go to different services?" requires an HTTP routing layer.
 
-## 15. Readiness quyết định backend có nhận traffic không
+## 15. Readiness Determines Whether a Backend Receives Traffic
 
-Một Pod có process chạy chưa chắc đã đủ khả năng phục vụ. **Readiness probe** giúp Kubernetes biết khi nào đưa Pod vào danh sách endpoint sẵn sàng của Service theo hành vi của controller/network.
+A Pod with a running process is not necessarily ready to serve. **Readiness probes** tell Kubernetes when to include a Pod in a Service's ready endpoints per controller/network behavior.
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ~~~yaml
 readinessProbe:
@@ -549,21 +549,21 @@ readinessProbe:
   failureThreshold: 3
 ~~~
 
-Khi readiness thất bại, Pod vẫn có thể đang chạy nhưng thông thường **không được lựa chọn làm endpoint ready để nhận traffic mới**. Quá trình cập nhật endpoint/forwarding không phải chuyển trạng thái tức thì trên mọi thành phần; ứng dụng vẫn cần xử lý graceful shutdown và in-flight requests.
+When readiness fails, the Pod keeps running yet is generally **excluded as a ready endpoint for new Service connections**. Endpoint and data-plane propagation is not instantaneous across all components; applications must still implement graceful shutdown and in-flight handling.
 
-**Readiness tốt:** phản ánh application có khả năng phục vụ request theo hợp đồng hiện tại. **Readiness kém:** trả true ngay khi JVM chạy nhưng chưa load config, chưa init dependency bắt buộc hoặc chưa apply migration cần thiết.
+**Good readiness:** Accurately reflects whether the application can fulfill its current serving contract. **Poor readiness:** Returns `true` as soon as the JVM boots before config loads, required dependencies initialize, or migrations finish.
 
-Không nên biến readiness thành chuỗi gọi remote của **mọi** service phụ nếu việc đó khiến một outage nhỏ loại bỏ toàn bộ replicas đồng thời. Chọn dependency kiểm tra theo đường phục vụ thực tế.
+Avoid turning readiness into synchronous remote pings to **every** auxiliary service if a minor outage would pull all replicas out of rotation simultaneously. Test dependencies actually required on the serving path.
 
-## 16. Phân biệt startup, liveness và readiness probes
+## 16. Distinguishing Startup, Liveness, and Readiness Probes
 
-| Probe | Câu hỏi | Khi thất bại |
+| Probe | Question | On Failure |
 |---|---|---|
-| **startupProbe** | Ứng dụng đã hoàn tất giai đoạn khởi động ban đầu chưa? | Có thể restart container nếu vượt ngưỡng; liveness/readiness được trì hoãn trong giai đoạn startup |
-| **livenessProbe** | Process có bị kẹt/hỏng đến mức cần restart không? | Kubelet có thể restart container theo policy |
-| **readinessProbe** | Có thể nhận traffic lúc này không? | Pod bị đánh dấu not-ready, ảnh hưởng routing tới Service |
+| **startupProbe** | Has the app completed initial startup? | May restart container past threshold; delays liveness and readiness during startup |
+| **livenessProbe** | Is the process stuck/broken and needing a restart? | Kubelet may restart container per restart policy |
+| **readinessProbe** | Can it receive traffic right now? | Pod is marked not-ready, affecting Service routing |
 
-Ví dụ:
+Example:
 
 ~~~yaml
 startupProbe:
@@ -588,15 +588,15 @@ readinessProbe:
   timeoutSeconds: 2
 ~~~
 
-Trong ví dụ, **http** là tên container port đã khai báo. Đường dẫn phụ thuộc cấu hình Spring Boot Actuator, không tự xuất hiện ở mọi ứng dụng. Chọn thời gian probe theo thời gian startup bình thường, GC pauses, khả năng hồi phục và SLO.
+Here, `http` references the named container port. Paths depend on Spring Boot Actuator configuration and do not exist automatically on arbitrary apps. Tune timings around normal startup duration, GC pauses, recoverability, and SLOs.
 
-Một anti-pattern là **liveness gọi đồng bộ database, Config Server và ba service khác**. Khi downstream lỗi tạm thời, Kubernetes restart hàng loạt container và tạo thêm tải. Một dependency outage nên thường ảnh hưởng readiness/degraded behavior của chức năng phù hợp hơn là làm process restart loop.
+An anti-pattern is **liveness synchronously calling the database, Config Server, and three upstream services**. During transient downstream failures, Kubernetes restarts all containers simultaneously and compounds load. Downstream outages should normally affect readiness or graceful degradation rather than triggering restart loops.
 
-## 17. Định tuyến từ Internet: Ingress và Gateway API
+## 17. Routing from the Internet: Ingress and Gateway API
 
-**Service** cung cấp abstraction endpoint/L4. Để route theo **hostname**, **HTTP path**, TLS termination và policy ở biên, thường dùng **Ingress controller** hoặc một implementation **Gateway API**.
+**Services** provide endpoint/L4 abstractions. Routing by **hostname**, **HTTP path**, TLS termination, and edge policies typically uses an **Ingress controller** or a **Gateway API** implementation.
 
-Ví dụ người dùng gọi:
+Example user request:
 
 ~~~text
 https://shop.example.com/orders/1001
@@ -609,19 +609,19 @@ https://shop.example.com/orders/1001
              |
      host + path routing, TLS
              |
-             +---- /orders   → order-api Service/Endpoints
+             +---- /orders   -> order-api Service/Endpoints
              |
-             +---- /payments → payment-api Service/Endpoints
+             +---- /payments -> payment-api Service/Endpoints
                              |
                              v
                             Pods
 ~~~
 
-**Ingress resource chỉ là khai báo quy tắc**. Phải có **Ingress controller** phù hợp mới thực thi routing. **Gateway API** cung cấp tập tài nguyên như GatewayClass, Gateway, HTTPRoute, ReferenceGrant, ... để mô tả vai trò hạ tầng, listener và route linh hoạt hơn; cũng cần controller triển khai.
+**An Ingress resource is only a rule declaration.** A matching **Ingress controller** must be running to enforce routing. **Gateway API** introduces resources like `GatewayClass`, `Gateway`, `HTTPRoute`, and `ReferenceGrant` for cleaner separation of infrastructure roles, listeners, and routes; it likewise requires a controller implementation.
 
-Không nên phát biểu mọi traffic bắt buộc đi qua đúng chuỗi **LB → Ingress → Service VIP → Pod**. Một số controller đọc endpoint rồi gửi trực tiếp tới Pod IP; những implementation khác đưa traffic qua ClusterIP. **Hợp đồng cấu hình Kubernetes** không quy định một packet path duy nhất cho mọi controller.
+Do not assert that all traffic strictly traverses **LB -> Ingress -> Service VIP -> Pod**. Some controllers read endpoints and forward directly to Pod IPs, while others route via ClusterIP. **Kubernetes configuration contracts** do not mandate one universal packet path across all controllers.
 
-### 17.1. Ví dụ Ingress
+### 17.1. Ingress Example
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -648,24 +648,24 @@ spec:
                   number: 80
 ~~~
 
-Manifest chỉ hoạt động nếu cluster có controller cho **ingressClassName: nginx** hoặc cấu hình tương đương, chứng chỉ TLS hợp lệ được đặt ở **shop-tls**, DNS public trỏ tới edge và networking cho phép. **Ingress không mặc định rewrite /orders**; backend cần hiểu path hoặc controller phải được cấu hình rewrite đúng hợp đồng.
+This manifest only works if the cluster has a controller for `ingressClassName: nginx` (or equivalent), a valid TLS cert in `shop-tls`, public DNS pointing to the edge, and open networking. **Ingress does not strip/rewrite `/orders` by default**; either the backend handles `/orders` or the controller must be explicitly configured to rewrite paths.
 
-Cần thêm authentication, authorization, rate limit, WAF hoặc mTLS theo yêu cầu hệ thống. **Ingress resource không tự động cung cấp đủ các năng lực bảo mật đó**.
+Add authentication, authorization, rate limiting, WAF, or mTLS per system requirements. **An Ingress resource does not automatically supply all edge security controls.**
 
 ### 17.2. Gateway API
 
-Ở hệ thống nhiều team, **Gateway API** có thể phân tách rõ hơn:
+In multi-team setups, **Gateway API** separates ownership cleanly:
 
-- **GatewayClass:** loại gateway/controller chịu trách nhiệm.
-- **Gateway:** listener/entry point do nhóm hạ tầng quản lý.
-- **HTTPRoute:** điều kiện match hostname/path/header và backend references do team ứng dụng quản lý theo quyền.
-- **ReferenceGrant:** cho phép một số tham chiếu xuyên namespace khi API yêu cầu và đã cấp quyền.
+- **`GatewayClass`:** Defines the gateway controller type.
+- **`Gateway`:** Listeners and entry points managed by the infrastructure team.
+- **`HTTPRoute`:** Hostname/path/header match rules and backend references managed by application teams within permissions.
+- **`ReferenceGrant`:** Explicitly authorizes cross-namespace references where required by the API.
 
-Cần kiểm tra implementation/controller và API versions phù hợp; không mặc định mọi tính năng/filters đều được mọi gateway hỗ trợ.
+Check supported features and API versions for your chosen controller; do not assume every filter or capability is universally implemented.
 
-## 18. Một manifest tổng hợp: Namespace, Deployment, Service, Ingress
+## 18. Combined Manifest: Namespace, Deployment, Service, Ingress
 
-Ví dụ dưới đây gắn kết ba khái niệm cốt lõi:
+The example below ties together core concepts:
 
 ~~~yaml
 apiVersion: v1
@@ -757,20 +757,20 @@ spec:
                   name: http
 ~~~
 
-**Đọc luồng:**
+**Reading the flow:**
 
-1. Deployment mong muốn ba Pod mang label **app=order-api**.
-2. Service trong **shop** chọn Pod theo label đó; client nội bộ gọi **order-api.shop.svc** ở port **80**.
-3. **targetPort: http** trỏ tới container port mang tên **http**, ở đây là **8080**.
-4. Ingress quy định hostname **shop.example.com** và path prefix **/orders** chuyển tới Service.
-5. Readiness probe quyết định thời điểm Pod được xem là sẵn sàng để định tuyến.
-6. Khi Deployment thay Pod, Service identity giữ nguyên và endpoint list cập nhật.
+1. Deployment targets three Pods labeled `app=order-api`.
+2. Service in `shop` selects those Pods; internal clients call `order-api.shop.svc` on port `80`.
+3. `targetPort: http` resolves to the container port named `http` (`8080`).
+4. Ingress routes host `shop.example.com` and path prefix `/orders` to the Service.
+5. The readiness probe governs when Pods become eligible to receive traffic.
+6. When Deployment replaces Pods, the Service identity stays constant while endpoint lists update.
 
-Điều kiện hoạt động thực tế: image có tồn tại/được pull, namespace và controller được setup, Spring app nghe trên cổng 8080, health endpoints hợp lệ, TLS/DNS/Ingress controller đã được cấu hình. Những object này không tự tạo một hạ tầng cluster hoàn chỉnh.
+Operational prerequisites: the image exists and can be pulled, namespace/controllers are configured, the Spring app listens on 8080 with valid health endpoints, and TLS/DNS/Ingress controller are provisioned. Manifests alone do not conjure cluster infrastructure.
 
-## 19. Áp dụng và kiểm tra manifest bằng kubectl
+## 19. Applying and Inspecting Manifests with `kubectl`
 
-Giả sử đã có kubeconfig đúng cluster và file **shop.yaml** chứa manifest ở trên:
+Assuming `kubeconfig` points to the target cluster and `shop.yaml` holds the manifest above:
 
 ~~~bash
 kubectl apply -f shop.yaml
@@ -784,7 +784,7 @@ kubectl get ingress -n shop
 kubectl rollout status deployment/order-api -n shop
 ~~~
 
-Để kiểm tra quan hệ Service/Endpoints:
+To inspect Service/Endpoint relationships:
 
 ~~~bash
 kubectl describe service order-api -n shop
@@ -794,9 +794,9 @@ kubectl describe endpointslices -n shop \
   -l kubernetes.io/service-name=order-api
 ~~~
 
-**Lệnh là ví dụ học tập**: cần xác nhận cluster context và quyền trước khi apply vào môi trường thực. Lệnh **describe endpointslices** với label selector cho phiên bản kubectl tương thích sẽ trả thông tin slice liên quan; nếu không hỗ trợ cú pháp cụ thể, dùng **kubectl get endpointslices -o yaml** trong namespace và lọc đúng tên Service.
+**Commands are learning examples:** verify cluster context and permissions before applying to real environments. `describe endpointslices` with a label selector works on compatible `kubectl` versions; if unsupported, run `kubectl get endpointslices -o yaml` in the namespace and filter by Service name.
 
-Xem tình trạng Pod và sự kiện:
+Inspect Pod status and events:
 
 ~~~bash
 kubectl describe pod <pod-name> -n shop
@@ -804,59 +804,59 @@ kubectl logs deployment/order-api -n shop --tail=100
 kubectl get events -n shop --sort-by=.metadata.creationTimestamp
 ~~~
 
-Để thử từ máy local trong môi trường có quyền:
+To test locally in an authorized environment:
 
 ~~~bash
 kubectl port-forward service/order-api 8080:80 -n shop
-# Terminal khác:
+# In another terminal:
 curl -i http://localhost:8080/orders/1001
 ~~~
 
-**port-forward** là đường truy cập tạm thời để debug, không phải một chiến lược phơi bày production hoặc bằng chứng Ingress/LB hoạt động.
+**`port-forward` is a temporary debugging tunnel**, not a production exposure strategy or proof that Ingress/LB routing works.
 
-## 20. Lệnh chẩn đoán DNS và lưu lượng từ bên trong cluster
+## 20. In-Cluster DNS and Traffic Diagnostics
 
-Một Pod debug có công cụ DNS/HTTP, được triển khai với image tin cậy và chính sách RBAC phù hợp, có thể kiểm tra:
+A debug Pod equipped with DNS/HTTP tools, deployed with a trusted image under proper RBAC policies, can test:
 
 ~~~bash
-# Chạy các lệnh dưới đây bên trong Pod debug:
+# Run these commands inside the debug Pod:
 nslookup order-api.shop.svc.cluster.local
 curl -v --max-time 5 http://order-api.shop.svc.cluster.local:80/actuator/health
 ~~~
 
-Nếu DNS không trả tên, kiểm tra:
+If DNS fails to resolve:
 
-- Namespace và Service name đã đúng chưa?
-- DNS pods và Service của cluster có đang hoạt động?
-- Pod debug có cấu hình dnsPolicy hoặc resolv.conf khác thường không?
-- NetworkPolicy egress có chặn DNS UDP/TCP tới DNS service không?
+- Are the namespace and Service name spelled correctly?
+- Are cluster DNS Pods and Services healthy?
+- Does the debug Pod have unusual `dnsPolicy` or `resolv.conf` settings?
+- Is an egress `NetworkPolicy` blocking UDP/TCP traffic to the DNS service?
 
-Nếu DNS trả ClusterIP nhưng curl timeout:
+If DNS returns a ClusterIP yet `curl` times out:
 
-- Service selector có endpoints ready không?
-- Container có thực sự listen đúng targetPort trên interface phù hợp không?
-- Pod có đang CrashLoopBackOff hoặc readiness fail?
-- NetworkPolicy có chặn traffic giữa namespaces không?
-- Pod-to-Pod networking và CNI plugin có lỗi không?
-- Application có đòi TLS/authentication hoặc protocol khác không?
+- Does the Service selector have ready endpoints?
+- Is the container actually listening on `targetPort` on the right interface?
+- Is the Pod in `CrashLoopBackOff` or failing readiness?
+- Is a `NetworkPolicy` blocking cross-namespace traffic?
+- Are Pod-to-Pod networking and the CNI plugin healthy?
+- Does the application require TLS, authentication, or another protocol?
 
-**Chẩn đoán theo lớp** giúp tránh sửa sai thứ không liên quan. Một lỗi HTTP 403 nghĩa là đã đến được thành phần trả response và cần xem authorization/policy, không phải mặc định do DNS. Một lỗi 503 từ Gateway có thể liên quan zero healthy upstream, routing config hoặc backend timeout; cần xem logs/metrics của chính Gateway và Service endpoints.
+**Layer-by-layer diagnosis** avoids fixing the wrong layer. An HTTP 403 means traffic reached the responder and points to authorization/policy—not DNS. A Gateway 503 can stem from zero healthy upstreams, routing rules, or backend timeouts; inspect Gateway logs/metrics and Service endpoints directly.
 
-## 21. NetworkPolicy không giống Service routing
+## 21. `NetworkPolicy` Is Not Service Routing
 
-Service cung cấp **đích đến ổn định**, còn **NetworkPolicy** thể hiện quy tắc traffic **được phép** giữa các Pod/IP theo hỗ trợ của CNI.
+Services provide **stable destinations**, whereas **`NetworkPolicy`** specifies **permitted** Pod/IP traffic flows when enforced by the CNI.
 
-Ví dụ mô hình:
+Conceptual model:
 
 ~~~text
-Gateway Pod ───── allowed ─────> Order API Pods
-Billing Pod ───── allowed ─────> Order API Pods
-Unknown Pod ───── denied ──────> Order API Pods
+Gateway Pod ----- allowed -----> Order API Pods
+Billing Pod ----- allowed -----> Order API Pods
+Unknown Pod ----- denied ------> Order API Pods
 ~~~
 
-Một NetworkPolicy chọn Pod đích bằng **podSelector** và quy định ingress/egress theo labels, namespaces, IP blocks hoặc ports. Chính sách thực thi phụ thuộc **network plugin có hỗ trợ NetworkPolicy**; tạo object nhưng plugin không thực thi sẽ không tạo bảo vệ mong muốn.
+A `NetworkPolicy` selects target Pods via `podSelector` and restricts ingress/egress by labels, namespaces, IP blocks, or ports. Enforcement requires a **network plugin supporting `NetworkPolicy`**; creating the API resource on an unsupported CNI provides no actual isolation.
 
-### 21.1. Ví dụ chỉ cho phép một nhóm client gọi API
+### 21.1. Example: Restricting API Access to Allowed Clients
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -880,65 +880,65 @@ spec:
           port: 8080
 ~~~
 
-Manifest này chọn traffic đến Order Pod từ Pod có **role=trusted-client trong cùng namespace shop**. Nó **không tự cho phép Ingress controller ở namespace khác**, không bảo đảm đáp ứng mọi đường health/monitoring, và không kiểm soát egress nếu chưa khai báo egress policy. Không copy chính sách này vào production khi chưa lập bản đồ nguồn traffic hợp lệ.
+This policy allows traffic to Order Pods only from Pods labeled `role=trusted-client` **in the same `shop` namespace**. It **does not automatically allow an Ingress controller in another namespace**, may block health/monitoring scrapers, and does not restrict egress unless egress rules are declared. Do not copy it to production without mapping all legitimate traffic sources.
 
-**NetworkPolicy không làm authentication/authorization ở lớp HTTP.** Một Pod có thể được phép kết nối TCP tới Order API nhưng vẫn phải trình access token, được kiểm tra scope và ownership theo chính sách ứng dụng.
+**`NetworkPolicy` does not perform HTTP-layer authentication or authorization.** A Pod permitted to open a TCP socket to Order API must still present valid tokens and pass scope/ownership checks inside the app.
 
-### 21.2. Default deny và chiều egress
+### 21.2. Default Deny and Egress
 
-Nếu thiết kế **default deny ingress/egress**, phải có allow rules cho DNS, API/DB, monitoring, và egress thiết yếu. Chính sách sai có thể khiến Pod ready nhưng không kết nối được downstream, hoặc làm readiness fail. Các network policy cho traffic đến ingress controller và từ ingress controller tới backend cần được xét theo vị trí Pod/namespace thực tế.
+When applying **default-deny ingress/egress**, explicitly allow DNS, API/DB endpoints, monitoring, and necessary egress. Misconfigured rules can leave Pods Ready while unable to reach downstreams, or cause readiness failures. Account for actual Ingress controller Pods/namespaces when writing rules for edge-to-backend traffic.
 
-Không mặc định Kubernetes có network isolation hoàn chỉnh khi chưa triển khai policy và CNI phù hợp. Trong nhiều cluster, **không có NetworkPolicy** nghĩa là Pod thường có thể giao tiếp khá tự do trong phạm vi network được cấp.
+Never assume Kubernetes provides full network isolation out of the box without policies and a supporting CNI. In many clusters, **having no NetworkPolicy** permits relatively open Pod-to-Pod communication across the cluster network.
 
-## 22. Routing L4 và L7: Đặt đúng trách nhiệm
+## 22. L4 vs. L7 Routing: Placing Responsibilities Correctly
 
-| Lớp / Thành phần | Nhận biết chính | Ví dụ việc nên làm |
+| Layer / Component | Primary Inspection | Appropriate Responsibilities |
 |---|---|---|
-| **Cluster DNS** | Tên Service | Tra **order-api.shop.svc** thành endpoint Service |
-| **Service + data plane** | IP, port, protocol và tập backend | Chuyển kết nối tới Pod endpoint phù hợp |
-| **Ingress/Gateway HTTPRoute** | Host, path, header và các thuộc tính HTTP được hỗ trợ | **shop.example.com/orders** đến Order API |
-| **Service mesh** | Workload identity, proxy, policy traffic | mTLS, timeouts, routing theo version khi triển khai |
-| **Application** | JWT claims, user, tenant, order ownership, business rules | Xác thực và quyết định user có quyền xem đơn hay không |
+| **Cluster DNS** | Service name | Resolve `order-api.shop.svc` to Service address |
+| **Service + data plane** | IP, port, protocol, backend set | Forward connections to ready Pod endpoints |
+| **Ingress / Gateway `HTTPRoute`** | Host, path, headers, supported HTTP attributes | Route `shop.example.com/orders` to Order API |
+| **Service mesh** | Workload identity, proxy, traffic policy | mTLS, timeouts, version-based traffic splitting |
+| **Application** | JWT claims, user, tenant, order ownership, business rules | Authenticate and decide whether a user can view an order |
 
-Không giao responsibility authorization của Order API cho ClusterIP Service. Service không hiểu “người dùng Alice chỉ đọc đơn của Alice”.
+Do not delegate Order API authorization to a ClusterIP Service. A Service cannot enforce "Alice may only view Alice's orders."
 
-Nếu cần **canary traffic 5% sang version B**, một Service thường không biểu diễn routing HTTP weighted một cách tiện dụng. Dùng Gateway API, service mesh hoặc progressive delivery controller có hỗ trợ thật; hoặc thiết kế canary ở tầng khác có observability và rollback.
+To send a **5% canary split to version B**, a standard Service cannot conveniently perform weighted HTTP routing. Use Gateway API, a service mesh, or a progressive delivery controller with proper observability and rollback.
 
-**Không nên khẳng định Kubernetes Service luôn round-robin.** Khi có HTTP keep-alive, traffic có thể dồn vào một Pod dù số request nhiều, bởi lựa chọn backend thường gắn với connection hoặc implementation chi tiết.
+**Do not assume Kubernetes Services always round-robin.** Under HTTP keep-alive, requests can pile onto one Pod because backend selection typically binds at connection setup or depends on data-plane specifics.
 
-## 23. Request path thực tế: Gateway → Order → Payment
+## 23. End-to-End Request Path: Gateway -> Order -> Payment
 
-Ví dụ trình duyệt tạo đơn:
+Order creation from a browser:
 
 ~~~text
-1. Browser → https://shop.example.com/orders
-2. External DNS/LB đưa traffic tới Ingress/Gateway controller
-3. Controller match hostname/path theo rule
-4. Controller chọn backend thuộc Order Service/Endpoints
-5. Order Pod nhận HTTP request tại port 8080
-6. Order Pod gọi Payment Service tại payment-api.billing.svc:80
-7. Payment Service routing tới một Payment Pod ready
-8. Payment Pod xử lý quyền và giao dịch, trả kết quả
-9. Order trả response về browser
+1. Browser -> https://shop.example.com/orders
+2. External DNS/LB routes traffic to Ingress/Gateway controller
+3. Controller matches hostname/path rule
+4. Controller picks backend from Order Service/Endpoints
+5. Order Pod receives HTTP request on port 8080
+6. Order Pod calls Payment Service at payment-api.billing.svc:80
+7. Payment Service routes to a ready Payment Pod
+8. Payment Pod authorizes/processes transaction and replies
+9. Order returns response to browser
 ~~~
 
-Mỗi lớp có một kiểu failure khác nhau:
+Each layer has distinct failure modes:
 
-- **DNS bên ngoài:** hostname không trỏ đúng edge.
-- **Ingress/Gateway:** không có controller, không match rule, TLS lỗi hoặc controller không có backend.
-- **Service:** selector sai, endpoint list trống, targetPort sai.
-- **Pod:** crash, chưa ready, không bind port, bị OOM, config thiếu.
-- **Network:** CNI/NetworkPolicy/mTLS/firewall gây timeout.
-- **Application:** HTTP 401/403/5xx do policy hoặc nghiệp vụ.
-- **Downstream:** Payment không sẵn sàng, timeout, retry storm.
+- **External DNS:** Hostname does not resolve to the edge.
+- **Ingress/Gateway:** Missing controller, unmatched rules, TLS failure, or no backends.
+- **Service:** Mismatched selector, empty endpoints, wrong `targetPort`.
+- **Pod:** Crash, not ready, wrong bind port/interface, OOM, missing config.
+- **Network:** CNI, `NetworkPolicy`, mTLS, or firewall timeouts.
+- **Application:** HTTP 401/403/5xx from authorization or business errors.
+- **Downstream:** Payment unavailable, timeouts, retry storms.
 
-Dùng **traceId/correlation ID** xuyên Gateway/Order/Payment để liên kết request; metrics theo service/route/status cho biết lỗi lan ở đâu. Không đưa traceId hoặc orderId thành metric label có cardinality vô hạn.
+Propagate `traceId`/correlation IDs across Gateway, Order, and Payment to trace requests, and emit service/route/status metrics to localize errors—without putting unbounded values like `traceId` or `orderId` into metric labels.
 
-## 24. Scaling: Replica count không giống số request được xử lý
+## 24. Scaling: Replica Count Is Not Request Throughput
 
-Deployment có thể scale bằng cách đổi **spec.replicas** hoặc dùng **HorizontalPodAutoscaler (HPA)** dựa trên metrics được hỗ trợ.
+Deployments scale via `spec.replicas` or a **HorizontalPodAutoscaler (HPA)** driven by supported metrics.
 
-Ví dụ HPA CPU:
+CPU-based HPA example:
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -962,85 +962,85 @@ spec:
           averageUtilization: 70
 ~~~
 
-HPA CPU utilization dựa trên **CPU requests** và hệ thống cung cấp metrics phù hợp (ví dụ metrics-server). Nếu không có requests hoặc không có metrics, HPA có thể không tính scale theo mong muốn. HPA phản ứng có độ trễ, không thay queueing/backpressure và thiết kế capacity.
+HPA CPU utilization relies on **CPU requests** and an active metrics pipeline (such as `metrics-server`). Missing requests or metrics prevent expected scaling. HPA reacts with inherent lag and does not replace queueing, backpressure, or capacity planning.
 
-Khi tăng replicas:
+When scaling out:
 
-1. HPA/controller thay desired replica count.
-2. Deployment/ReplicaSet tạo thêm Pods.
-3. Scheduler cần đủ node resources.
-4. Pod mới kéo image, khởi động, đạt readiness.
-5. Endpoint list cập nhật; traffic mới có thể đi tới backend mới.
+1. HPA/controller updates desired replicas.
+2. Deployment/ReplicaSet creates new Pods.
+3. Scheduler requires sufficient node resources.
+4. New Pods pull images, start up, and pass readiness.
+5. Endpoint lists update; new traffic flows to new backends.
 
-**Scale-out không tức thì.** Nếu startup mất 90 giây và traffic tăng đột ngột, cần cân nhắc min replicas, resource requests, cluster autoscaler và giới hạn downstream. Scale Order API gấp 10 lần mà database pool hoặc Payment API không tăng tương ứng có thể gây overload.
+**Scale-out is not instantaneous.** If startup takes 90 seconds during a sudden spike, evaluate minimum replicas, resource requests, cluster autoscaling, and downstream capacity. Scaling Order API 10x without scaling DB pools or Payment API can overload downstreams.
 
-### 24.1. HPA và lệnh scale thủ công
+### 24.1. HPA vs. Manual Scaling
 
-Khi HPA quản lý replicas, việc chỉnh **Deployment.spec.replicas** thủ công có thể bị HPA ghi lại theo điều kiện điều khiển. Cần phân định ownership của replicas và deployment configuration để tránh controllers “giằng co”.
+When HPA manages replicas, manually editing `Deployment.spec.replicas` causes HPA to overwrite it on the next reconciliation. Establish clear ownership of replica counts in GitOps/CI pipelines to avoid controllers fighting each other.
 
 ### 24.2. PodDisruptionBudget
 
-**PodDisruptionBudget (PDB)** giới hạn số Pod có thể bị gián đoạn bởi một số hành động **voluntary eviction** trong các điều kiện áp dụng. Nó không bảo vệ tuyệt đối khỏi node crash, application bug hoặc mọi hình thức Pod deletion. Kết hợp replicas, readiness, topology spread và rolling updates để giảm ảnh hưởng downtime.
+**PodDisruptionBudget (PDB)** caps how many Pods can be taken down simultaneously by certain **voluntary evictions**. It does not protect against node crashes, application bugs, or every deletion path. Combine replicas, readiness, topology spread, and rolling updates to minimize downtime.
 
-## 25. Scheduling và resource management ảnh hưởng tới định tuyến
+## 25. Scheduling and Resource Management Affect Routing
 
-Nếu Pod nằm ở trạng thái **Pending**, Service không thể gửi traffic tới backend chưa chạy/ready. Những nguyên nhân:
+When Pods stay **Pending**, Services cannot route traffic to them. Common causes:
 
-- Requests CPU/RAM vượt capacity node khả dụng.
-- Node selector/affinity quá chặt.
-- Taints chưa có tolerations phù hợp.
-- PVC chưa bind/mount được.
-- Không phù hợp topology/zone hoặc constraint khác.
+- CPU/RAM requests exceed available node capacity.
+- Overly restrictive node selectors or affinity rules.
+- Node taints lacking matching tolerations.
+- Unbound or unmountable PVCs.
+- Unsatisfiable topology/zone spread constraints.
 
-**Resources.requests** dùng để scheduler ước lượng tài nguyên đặt Pod. **Limits** giới hạn tài nguyên theo cơ chế thực thi tương ứng; với memory limit, ứng dụng vượt giới hạn có thể bị OOMKilled. CPU throttling hoặc memory pressure làm tăng latency, dẫn đến readiness/liveness không ổn định.
+`resources.requests` guide scheduler placement; `limits` enforce runtime caps (exceeding memory limits can trigger `OOMKilled`). CPU throttling or memory pressure spikes latency, destabilizing readiness and liveness probes.
 
-Không chạy mọi replica của Payment API trên một node nếu yêu cầu chịu lỗi node. Có thể dùng **topologySpreadConstraints** hoặc pod anti-affinity được thiết kế hợp lý, đồng thời cân bằng với khả năng schedule khi cluster ít node.
+Do not place all Payment API replicas on a single node if node-failure resilience is required. Use well-designed `topologySpreadConstraints` or Pod anti-affinity balanced against scheduling feasibility in small clusters.
 
-Kubernetes controller bảo đảm desired state theo khả năng cluster; nó **không thể tự tạo năng lực tính toán vô hạn**.
+Kubernetes controllers drive cluster state within available capacity; they **cannot manufacture infinite compute**.
 
-## 26. Graceful shutdown và traffic draining
+## 26. Graceful Shutdown and Traffic Draining
 
-Khi Deployment rollout, Pod cũ có thể nhận tín hiệu termination. Nếu Java process đóng ngay trong khi có request thanh toán đang xử lý, client sẽ gặp lỗi hoặc retry không kiểm soát.
+During Deployment rollouts, old Pods receive termination signals. If a Java process exits abruptly while processing a payment, clients see errors or trigger unsafe retries.
 
-Một lộ trình an toàn thường gồm:
+A typical safe shutdown sequence:
 
-1. Pod bắt đầu termination; Kubernetes cập nhật điều kiện endpoint theo cơ chế tương ứng.
-2. Ứng dụng hoặc lifecycle hook ngăn nhận công việc mới trong phạm vi có thể kiểm soát.
-3. Các kết nối/in-flight requests được xử lý hoặc đóng có kiểm soát.
-4. Consumer/worker hoàn tất checkpoint hoặc chuyển việc lại một cách an toàn.
-5. Container kết thúc trước khi hết **terminationGracePeriodSeconds**; nếu không, kubelet có thể buộc dừng.
+1. Pod enters termination; Kubernetes updates endpoint conditions accordingly.
+2. Application or lifecycle hook stops accepting new work as far as controllable.
+3. In-flight requests/connections complete or close cleanly within budget.
+4. Consumers/workers finish checkpoints or release work safely.
+5. Container exits before `terminationGracePeriodSeconds` expires; otherwise kubelet force-kills it.
 
-Một số hệ thống cần **preStop hook** hoặc graceful shutdown configuration của Spring Boot, nhưng không nên chỉ thêm **sleep 30** rồi coi đã bảo đảm zero downtime. Phải xét độ trễ propagation endpoint, keep-alive, LB target drain, readiness, request budget và tính idempotent ở client.
+Some apps use `preStop` hooks or Spring Boot graceful shutdown, yet adding `sleep 30` alone does not guarantee zero downtime. Account for endpoint propagation delay, keep-alive connections, LB target draining, readiness, request budgets, and client idempotency.
 
-**Không có bảo đảm mọi connection cũ sẽ lập tức chuyển sang Pod khác** khi endpoint bị remove. Client retry cho request không idempotent phải có idempotency key/operation state để tránh tạo đơn hoặc thanh toán hai lần.
+**Existing connections do not automatically migrate to another Pod** when an endpoint is removed. Retries on non-idempotent requests must carry idempotency keys or operation state to prevent duplicate orders or charges.
 
-## 27. Tính sẵn sàng cao: Replica không bảo đảm HA hoàn chỉnh
+## 27. High Availability: Replicas Alone Do Not Guarantee HA
 
-Một Deployment có 3 replicas chỉ có HA thực chất nếu:
+A 3-replica Deployment achieves real HA only if:
 
-- Replica được schedule phân tán trên failure domains đủ độc lập.
-- Service có các endpoints ready, network route hoạt động.
-- Dependency bắt buộc như DB/secret provider/config không là single point of failure ngoài chính sách.
-- Database/state có cơ chế backup, replication hoặc recovery thích hợp.
-- Rollout không làm cả 3 replicas not-ready cùng lúc.
-- Autoscale và resource quotas đủ khả năng xử lý peak traffic.
+- Replicas spread across independent failure domains.
+- Services have ready endpoints and working network paths.
+- Critical dependencies (DBs, secret providers, configs) are not policy-violating single points of failure.
+- Databases/stateful layers have appropriate backups, replication, and recovery.
+- Rollouts never mark all 3 replicas unready simultaneously.
+- Autoscaling and resource quotas cover peak demand.
 
-Nếu cả ba Pod chạy trên một node, node chết sẽ khiến cả ba mất cùng lúc. Nếu mỗi Pod gọi một database đơn lẻ đang down, có 100 Pod cũng không giúp giao dịch database thành công.
+If all three Pods land on one node, losing that node kills all three. If every Pod hits a single down database, 100 replicas cannot complete database transactions.
 
-**Kubernetes cấp primitive về orchestration; application architecture vẫn chịu trách nhiệm availability, data consistency và failure semantics.**
+**Kubernetes provides orchestration primitives; application architecture remains responsible for availability, data consistency, and failure semantics.**
 
-## 28. Security boundaries: Namespace, RBAC, ServiceAccount, NetworkPolicy
+## 28. Security Boundaries: Namespace, RBAC, ServiceAccount, NetworkPolicy
 
-Các khái niệm dễ nhầm:
+Commonly confused concepts:
 
-- **Namespace:** phạm vi logic để đặt tên, áp chính sách/quota và tổ chức tài nguyên. Không tự bảo đảm cách ly mạng/tenant toàn diện.
-- **RBAC:** ai được gọi Kubernetes API để xem/sửa Deployment, Secrets, Pods... Không trực tiếp quyết định user cuối có quyền gọi Order API.
-- **ServiceAccount:** danh tính mà workload có thể sử dụng khi tương tác Kubernetes API hoặc cơ chế workload identity liên quan.
-- **NetworkPolicy:** cho phép/chặn traffic giữa các Pod/IP theo network plugin.
-- **Pod Security:** các chuẩn/điều kiện liên quan quyền container, privilege, host namespaces, seccomp, capabilities, tùy cơ chế admission.
-- **Application authorization:** JWT/session/mTLS identity và business policy ở Order/Payment API.
+- **Namespace:** Logical scope for naming, quotas, policies, and organization. Does not provide complete network or tenant isolation on its own.
+- **RBAC:** Controls who can call the Kubernetes API to read/modify Deployments, Secrets, Pods, etc. Does not control end-user access to Order API.
+- **ServiceAccount:** Identity used by a workload when talking to the Kubernetes API or workload identity systems.
+- **NetworkPolicy:** Permits/blocks Pod/IP network flows when enforced by the CNI.
+- **Pod Security:** Standards/admission checks governing container privileges, host namespaces, seccomp, and capabilities.
+- **Application authorization:** JWT/session/mTLS identities and business rules inside Order/Payment APIs.
 
-Một Pod không cần dùng Kubernetes API thường có thể đặt **automountServiceAccountToken: false** để giảm tiếp xúc token, nếu không có integration khác yêu cầu. Ví dụ bảo mật container:
+Pods that do not call the Kubernetes API should typically set `automountServiceAccountToken: false` to limit token exposure unless another integration needs it. Example container hardening:
 
 ~~~yaml
 spec:
@@ -1058,32 +1058,32 @@ spec:
           drop: ["ALL"]
 ~~~
 
-Đây là **trích đoạn minh họa** cần đặt vào Pod spec hợp lệ; image phải hỗ trợ non-root và quyền filesystem tương ứng. Không copy vào Pod cần Kubernetes API token mà không hiểu nhu cầu. Cần kết hợp RBAC tối thiểu, NetworkPolicy, Secret management, image provenance, admission policy, TLS và application authorization.
+This is an **illustrative snippet** for a valid Pod spec; the image must support non-root execution and appropriate filesystem permissions. Do not copy blindly into Pods that need Kubernetes API tokens. Pair with least-privilege RBAC, `NetworkPolicy`, Secret management, image provenance, admission controls, TLS, and application authorization.
 
-**Service port mở được không có nghĩa được phép truy cập business data.** Đừng tin user identity từ HTTP header do client tùy ý đặt nếu chưa có trust boundary bảo vệ.
+**An open Service port does not grant business-data authorization.** Never trust arbitrary client-supplied user identity headers without an authenticated trust boundary.
 
-## 29. Những trạng thái Pod thường gặp và ý nghĩa
+## 29. Common Pod States and Diagnostic Clues
 
-| Trạng thái/tín hiệu | Gợi ý điều tra |
+| State / Signal | Investigation Hints |
 |---|---|
-| **Pending** | Chưa được schedule/mount; kiểm tra events, node resources, PVC, affinity |
-| **ContainerCreating** | Kubelet đang chuẩn bị sandbox/volume/image; kiểm tra node/runtime/network |
-| **ImagePullBackOff** | Không kéo được image hoặc credential/registry lỗi |
-| **CrashLoopBackOff** | Process exit lặp, restart backoff; xem logs trước đó và exit code |
-| **OOMKilled** | Vượt memory limit hoặc bị memory pressure; xem limits/heap/metaspace |
-| **Running nhưng not Ready** | Process chạy nhưng readiness fail hoặc app chưa đáp ứng |
-| **Terminating kéo dài** | PreStop, finalizers, graceful shutdown, volume/network detach |
-| **Succeeded/Completed** | Thường đúng với Job, không phải trạng thái cần duy trì cho API dài hạn |
-| **Service không có endpoints** | Selector không khớp, Pod chưa ready hoặc controller/EndpointSlice issue |
-| **Ingress 404/503** | Kiểm tra host/path rule, controller, Service endpoints, backend health |
+| **Pending** | Unscheduled or awaiting mounts; check events, node capacity, PVCs, affinity |
+| **ContainerCreating** | Kubelet setting up sandbox/volumes/images; check node, runtime, networking |
+| **ImagePullBackOff** | Image pull failed or registry credentials invalid |
+| **CrashLoopBackOff** | Repeated process exits; check previous logs and exit codes |
+| **OOMKilled** | Exceeded memory limit or hit memory pressure; inspect limits, heap, metaspace |
+| **Running but Not Ready** | Process runs yet readiness fails or app is not serving |
+| **Stuck Terminating** | Check `preStop`, finalizers, graceful shutdown, volume/network detach |
+| **Succeeded / Completed** | Normal for Jobs, unexpected for long-running APIs |
+| **Service has no endpoints** | Mismatched selector, unready Pods, or controller/EndpointSlice issue |
+| **Ingress 404 / 503** | Check host/path rules, controller logs, Service endpoints, backend health |
 
-Một Pod có phase **Running** nhưng **READY 0/1** là dấu hiệu quan trọng: không nên suy ra Service sẽ route traffic đúng chỉ từ Running.
+A Pod in phase **Running** with **READY 0/1** is a critical signal: never infer healthy Service routing from `Running` alone.
 
-## 30. Quy trình debug khi Service không gọi được Pod
+## 30. Step-by-Step Debugging When a Service Cannot Reach Pods
 
-Thay vì sửa ngẫu nhiên, đi theo checklist có thứ tự.
+Instead of guessing randomly, work through this ordered checklist.
 
-### Bước 1: Xác nhận namespace và tên
+### Step 1: Verify Namespace and Names
 
 ~~~bash
 kubectl get namespaces
@@ -1091,27 +1091,27 @@ kubectl get svc order-api -n shop -o wide
 kubectl get deployment order-api -n shop
 ~~~
 
-Lỗi phổ biến: client ở namespace **billing** gọi **order-api** rồi DNS search tới Service cùng tên ở **billing**, trong khi đích nằm ở **shop**.
+Common mistake: a client in namespace `billing` calls `order-api` and resolves a Service of the same name in `billing`, while the target lives in `shop`.
 
-### Bước 2: Xác nhận labels/selectors
+### Step 2: Verify Labels and Selectors
 
 ~~~bash
 kubectl get svc order-api -n shop -o yaml
 kubectl get pods -n shop -l app=order-api --show-labels
 ~~~
 
-Nếu Service selector **app=order-api** nhưng pods có **app=orders-api**, sẽ không có endpoints phù hợp. Sửa nơi quản lý manifest theo đúng release, không vá trực tiếp một Pod do Deployment tạo rồi quên cập nhật template.
+If the Service selects `app=order-api` while Pods carry `app=orders-api`, no endpoints match. Fix the source manifest so rollouts stay consistent rather than patching a Deployment-owned Pod by hand.
 
-### Bước 3: Xem EndpointSlices
+### Step 3: Inspect EndpointSlices
 
 ~~~bash
 kubectl get endpointslices -n shop \
   -l kubernetes.io/service-name=order-api -o wide
 ~~~
 
-Nếu không có địa chỉ backend ready, kiểm tra Pod readiness và selector. Nếu có nhưng port sai, kiểm tra targetPort và tên container port.
+If no ready backend addresses appear, inspect Pod readiness and selectors. If endpoints exist with the wrong port, verify `targetPort` and container port names.
 
-### Bước 4: Xem Pod readiness, events và logs
+### Step 4: Check Pod Readiness, Events, and Logs
 
 ~~~bash
 kubectl get pods -n shop -l app=order-api
@@ -1120,166 +1120,166 @@ kubectl describe pod <pod-name> -n shop
 kubectl logs <pod-name> -n shop --previous
 ~~~
 
-**--previous** hữu ích khi container đã restart và vẫn có log của lần chạy trước; không phải Pod nào cũng có previous logs.
+`--previous` retrieves logs from an earlier container crash when available; not every Pod retains previous logs.
 
-### Bước 5: Kiểm tra DNS, network và ứng dụng
+### Step 5: Check DNS, Network, and Application
 
-Từ debug Pod có quyền, kiểm tra nslookup và curl tới Service DNS. Nếu đã tới ứng dụng nhưng trả 401/403/5xx, phân tích app security/dependency logs thay vì thay cấu hình kube-proxy.
+From an authorized debug Pod, test `nslookup` and `curl` against the Service DNS name. If requests reach the app and return 401/403/5xx, inspect app security and dependency logs rather than tweaking `kube-proxy`.
 
-### Bước 6: Kiểm tra ingress/controller nếu lỗi chỉ xuất hiện từ ngoài
+### Step 6: Inspect Ingress/Controller for External-Only Failures
 
 ~~~bash
 kubectl get ingress -n shop
 kubectl describe ingress shop-public -n shop
 ~~~
 
-Xác nhận IngressClass/controller, DNS public, TLS secret, host/path matching, ingress controller logs và tuyến backend. Có thể Gateway controller thực hiện route theo endpoint trực tiếp nên cần xem cấu hình controller thực tế.
+Verify `IngressClass`/controller, public DNS, TLS secret, host/path rules, controller logs, and backend paths. Gateway controllers may route directly to endpoints, so check actual controller behavior.
 
-### Bước 7: Ghi lại bằng chứng
+### Step 7: Record Evidence
 
-Lưu tên Deployment/Pod, namespace, Service selector, EndpointSlice, readiness failures, version image, events, request path và traceId. Không paste token/Secrets vào ticket.
+Capture Deployment/Pod names, namespace, Service selector, EndpointSlice state, readiness failures, image version, events, request paths, and `traceId`. Never paste tokens or Secrets into tickets.
 
-## 31. Các anti-pattern thường gặp
+## 31. Common Anti-Patterns
 
-**1. Gọi thẳng Pod IP.** Khi Pod bị thay, client mất endpoint. Dùng Service/discovery phù hợp.
+**1. Calling Pod IPs directly.** When Pods are replaced, clients break. Use Services or proper discovery.
 
-**2. Tạo bare Pod cho production API.** Không có Deployment/StatefulSet/Job quản lý lifecycle theo yêu cầu.
+**2. Creating bare Pods for production APIs.** No Deployment/StatefulSet/Job lifecycle management or self-healing.
 
-**3. Dùng StatefulSet cho mọi service vì muốn tên Pod ổn định.** Tăng coupling không cần thiết; API stateless nên thường dùng Deployment.
+**3. Using StatefulSet for every service just to get stable Pod names.** Adds unnecessary coupling; stateless APIs normally use Deployments.
 
-**4. Coi Service tự scale Pod.** Service chọn endpoint, Deployment/HPA điều khiển replica count.
+**4. Assuming Services autoscale Pods.** Services select endpoints; Deployments and HPA control replica counts.
 
-**5. Selector không khớp labels.** Service tồn tại nhưng không có backend; kiểm tra EndpointSlices.
+**5. Mismatched selectors and labels.** Service exists with zero backends; verify EndpointSlices.
 
-**6. Nhầm port và targetPort.** Service trả DNS/IP nhưng kết nối bị từ chối do cổng sai.
+**6. Confusing `port` and `targetPort`.** Service DNS/IP resolves, yet connections fail on the wrong backend port.
 
-**7. Chỉ kiểm tra Pod Running.** Pod có thể chưa ready. Phân biệt startup, liveness, readiness.
+**7. Checking only `Pod Running`.** Pods can be Running yet unready. Distinguish startup, liveness, and readiness.
 
-**8. Dùng liveness kiểm tra tất cả downstream.** Một outage nhỏ gây restart storm và làm sự cố lan rộng.
+**8. Putting all downstream checks into liveness.** A brief downstream outage triggers a restart storm across the fleet.
 
-**9. Cho rằng ClusterIP route theo HTTP path.** Service chủ yếu ở lớp mạng/transport; dùng Ingress/Gateway/L7 proxy cho host/path routing.
+**9. Expecting ClusterIP to route by HTTP path.** Services operate primarily at network/transport layers; use Ingress, Gateway API, or L7 proxies for host/path routing.
 
-**10. Cho rằng NetworkPolicy tự tồn tại và tự thực thi.** Cần manifest, CNI hỗ trợ và chính sách đúng nguồn/đích.
+**10. Assuming `NetworkPolicy` exists and enforces automatically.** Requires manifests, a supporting CNI, and correct source/destination rules.
 
-**11. Dùng NodePort như public API gateway mặc định.** Không tự có TLS, rate limit, auth, WAF và operational policy.
+**11. Using `NodePort` as a default public API gateway.** Lacks TLS, rate limiting, auth, WAF, and edge policies.
 
-**12. Đặt mọi replicas trên một node.** Mất node đồng nghĩa mất mọi replica; xét topology/failure domains.
+**12. Placing all replicas on one node.** Losing that node takes down every replica; design topology spread and failure domains.
 
-**13. Update image mà không readiness/graceful shutdown.** Có thể gửi traffic vào Pod chưa khởi tạo xong hoặc cắt request của Pod cũ.
+**13. Updating images without readiness or graceful shutdown.** Routes traffic to uninitialized Pods or cuts active requests on old Pods.
 
-**14. Giả định Pod volume là database bền vững.** Dữ liệu có thể mất khi Pod được thay; thiết kế persistence riêng.
+**14. Treating Pod volumes like durable databases.** Data can vanish on Pod replacement; use external persistence.
 
-**15. Scale API nhưng bỏ qua DB/queue và connection budgets.** Downstream bị quá tải; triển khai backpressure và capacity planning.
+**15. Scaling APIs without checking DB/queue/connection budgets.** Overloads downstreams; implement backpressure and capacity planning.
 
-**16. Dùng một HTTP retry chung cho mọi POST.** Có thể gây side effect trùng; cần idempotency key khi phù hợp.
+**16. Applying blind HTTP retries to all `POST` requests.** Causes duplicate side effects; use idempotency keys where appropriate.
 
-## 32. Bộ tình huống luyện tập
+## 32. Practice Scenarios
 
-### Tình huống A: Hai Pod đều Running nhưng client nhận 503
+### Scenario A: Two Pods Running Yet Clients Receive 503
 
-Đã có Deployment replicas=2 và Service **order-api**, nhưng EndpointSlice không có backend ready.
+A Deployment has `replicas: 2` and Service `order-api`, yet EndpointSlices show no ready backends.
 
-Điều tra nên bắt đầu từ **readiness probe**, **selector** và **targetPort**. Nếu readiness fail vì database chưa sẵn sàng thì tăng replicas không giúp. Nếu selector sai, sửa manifest Service hoặc Deployment labels đúng nguồn quản lý.
+Start by checking **readiness probes**, **selectors**, and **`targetPort`**. If readiness fails because the database is down, adding replicas will not help. If selectors mismatch, fix the Service or Deployment template at the source manifest.
 
-### Tình huống B: Pod mới rollout xong nhưng timeout tăng mạnh
+### Scenario B: Timeouts Spike After Scaling Out
 
-Deployment đã scale từ 2 lên 10 Pod. Lượng connection tới PostgreSQL tăng vì mỗi Pod có pool size=30: tổng khả năng connection từ ứng dụng có thể tăng từ khoảng 60 lên 300 trước khi tính process khác.
+A Deployment scales from 2 to 10 Pods. Connections to PostgreSQL jump because each Pod has pool size 30: potential app connections rise from ~60 to ~300 before counting other processes.
 
-**Kubernetes scale thêm Pod không tự scale database.** Cần tính connection pool budget, saturation, request queue và SLO. Có thể đặt giới hạn pool, dùng proxy/pooling phù hợp hoặc thay chiến lược autoscale.
+**Scaling Kubernetes Pods does not scale the database.** Size connection pool budgets, watch saturation and request queues, and consider poolers/proxies or adjusted autoscale bounds.
 
-### Tình huống C: API chỉ lỗi qua public hostname
+### Scenario C: API Fails Only via Public Hostname
 
-**kubectl port-forward svc/order-api** hoạt động, nhưng **https://shop.example.com/orders** trả 404.
+`kubectl port-forward svc/order-api` works, yet `https://shop.example.com/orders` returns 404.
 
-Điều đó gợi ý ứng dụng/Service có thể hoạt động qua đường debug; cần xem **Ingress host/path rules**, HTTP method, TLS, rewrite, controller logs và DNS. Port-forward không xác nhận public ingress route.
+This suggests the app and Service work along the debug path; inspect **Ingress host/path rules**, HTTP methods, TLS, path rewrites, controller logs, and DNS. `port-forward` does not test the public ingress path.
 
-### Tình huống D: Tất cả Pod bị restart khi Payment Service down
+### Scenario D: All Pods Restart When Payment Service Goes Down
 
-Liveness probe Order API gọi Payment API, nên khi Payment down, kubelet kết luận Order unhealthy và restart toàn bộ Order Pod.
+Order API's liveness probe calls Payment API, so when Payment fails, kubelet treats Order as unhealthy and restarts every Order Pod.
 
-Cần **tách liveness của process khỏi availability của downstream**. Readiness/degraded mode và circuit breaker nên phản ánh những dependency thực sự quyết định khả năng phục vụ; không dùng restart như giải pháp cho outage của hệ thống khác.
+**Decouple process liveness from downstream availability.** Use readiness, degraded modes, and circuit breakers for serving dependencies; never restart local processes to fix an external outage.
 
-### Tình huống E: StatefulSet có ba Pod nhưng dữ liệu không replicate
+### Scenario E: StatefulSet Has Three Pods Without Data Replication
 
-Ba Pod **db-0**, **db-1**, **db-2** tồn tại với ba PVC riêng. Tuy nhiên database process chưa cấu hình replication/quorum.
+Pods `db-0`, `db-1`, and `db-2` each have their own PVC, yet the database engine was never configured for replication or quorum.
 
-StatefulSet bảo đảm một số thuộc tính về **identity và lifecycle**, không tự thiết lập replication. Cần operator hoặc cấu hình database phù hợp, backup/recovery và quy trình failover.
+StatefulSets provide **identity and lifecycle primitives**, not database replication. Deploy a proper operator or replication config, backups, and failover procedures.
 
-### Tình huống F: Worker gửi cùng email hai lần
+### Scenario F: Worker Sends the Same Email Twice
 
-CronJob chạy lại sau sự cố node; handler xử lý lại cùng một business event. Đó không nhất thiết là bug Kubernetes: scheduling/retry là at-least-once ở nhiều tình huống thực tế. Thiết kế **deduplication/idempotency bằng business key**, giao dịch và audit để không gửi tác dụng phụ trùng.
+A CronJob re-runs after a node failure and processes the same business event again. This is rarely a Kubernetes bug: scheduling and retries are effectively at-least-once in many scenarios. Implement **business-key deduplication/idempotency**, transactional records, and audits to prevent duplicate side effects.
 
-## 33. Kiểm tra bằng CI/CD và thử nghiệm rollout
+## 33. CI/CD Verification and Rollout Testing
 
-Trước khi triển khai, pipeline nên:
+Before deploying, pipelines should:
 
-1. Validate schema Kubernetes API của Deployment/Service/Ingress/Gateway/NetworkPolicy.
-2. Kiểm tra Service selector khớp labels trong Pod template do team sở hữu.
-3. Kiểm tra targetPort, container port names và application port configuration.
-4. Xác nhận health endpoints có tồn tại và phản ánh đúng readiness/liveness.
-5. Scan container image, IaC policy, Secret reference và quyền ServiceAccount.
-6. Kiểm tra resource requests/limits theo budget, không mở privileged mode không cần.
-7. Chạy integration tests với dependency chính và smoke tests qua Service.
-8. Triển khai ở staging, kiểm tra rollout status, EndpointSlice và access nội bộ.
-9. Kiểm tra public hostname/path/TLS thông qua đúng Ingress/Gateway implementation.
-10. Mô phỏng Pod termination/rollout khi có request in flight.
-11. Đo latency/error rate trước/sau khi tăng giảm replica.
-12. Kiểm tra NetworkPolicy deny/allow theo nguồn hợp lệ.
-13. Đảm bảo có rollback/roll-forward strategy và cấu hình migration tương thích.
+1. Validate Kubernetes API schemas for Deployments, Services, Ingresses, Gateways, and NetworkPolicies.
+2. Verify Service selectors match team-owned Pod template labels.
+3. Verify `targetPort`, container port names, and application listening port configs.
+4. Confirm health endpoints exist and accurately reflect readiness/liveness.
+5. Scan container images, IaC policies, Secret references, and ServiceAccount permissions.
+6. Verify resource requests/limits fit budgets and avoid unnecessary privileged modes.
+7. Run integration tests against core dependencies and smoke tests through Services.
+8. Deploy to staging and verify rollout status, EndpointSlices, and internal connectivity.
+9. Test public hostnames, paths, and TLS through the real Ingress/Gateway implementation.
+10. Simulate Pod termination/rollouts while in-flight requests are active.
+11. Measure latency and error rates while scaling replicas up and down.
+12. Test `NetworkPolicy` allow and deny rules for valid and unauthorized sources.
+13. Verify rollback/roll-forward plans and backward-compatible migrations.
 
-**Sau deploy**, quan sát số desired/available replicas, Pod restart, OOM, HPA decisions, ingress 4xx/5xx, service latency p95/p99, network drops và downstream saturation. Tự động rollback chỉ nên dựa trên tín hiệu đủ tin cậy, tránh loop rollout không kết thúc.
+**Post-deploy**, monitor desired vs. available replicas, Pod restarts, OOMs, HPA decisions, ingress 4xx/5xx, service p95/p99 latency, network drops, and downstream saturation. Only trigger automated rollbacks on reliable signals to avoid endless rollout loops.
 
-## 34. Bảng đối chiếu nhanh
+## 34. Quick Reference Table
 
-| Câu hỏi | Thành phần cần nhìn đầu tiên |
+| Question | First Place to Check |
 |---|---|
-| Một Pod có những container nào và chia sẻ network ra sao? | **Pod spec** |
-| Ai duy trì ba replica Order API? | **Deployment → ReplicaSet** |
-| Ai quyết định Pod chạy trên node nào? | **Scheduler**, node constraints |
-| API cần stable hostname nội bộ? | **Service + DNS** |
-| Service thực sự có backend nào? | **EndpointSlice**, selector, Pod readiness |
-| Cần truy cập từ Internet theo hostname/path? | **Ingress/Gateway + controller + edge LB** |
-| Cần một agent mỗi node? | **DaemonSet** |
-| Cần chạy tác vụ hữu hạn? | **Job** |
-| Cần chạy tác vụ theo lịch? | **CronJob** |
-| Cần identity và storage riêng từng replica? | **StatefulSet + headless Service/PVC** |
-| Muốn tự scale theo tải? | **HPA** và metrics/capacity |
-| Muốn chặn Pod-to-Pod traffic không hợp lệ? | **NetworkPolicy + CNI hỗ trợ** |
-| Muốn kiểm soát ai sửa Kubernetes API? | **RBAC / ServiceAccount / admission** |
-| Muốn kiểm soát user được xem đơn nào? | **Authorization trong ứng dụng** |
-| Muốn biết vì sao request chậm? | **Metrics + logs + distributed traces** |
+| Which containers share a Pod and its network? | **Pod spec** |
+| What maintains three Order API replicas? | **Deployment -> ReplicaSet** |
+| What decides which node hosts a Pod? | **Scheduler**, node constraints |
+| Need a stable internal hostname for an API? | **Service + DNS** |
+| Which backends does a Service actually target? | **EndpointSlice**, selector, Pod readiness |
+| Need Internet access by hostname/path? | **Ingress/Gateway + controller + edge LB** |
+| Need one agent per node? | **DaemonSet** |
+| Need to run a finite task? | **Job** |
+| Need to run a scheduled task? | **CronJob** |
+| Need per-replica stable identity and storage? | **StatefulSet + headless Service/PVC** |
+| Need automatic scaling under load? | **HPA** + metrics and cluster capacity |
+| Need to block unauthorized Pod-to-Pod traffic? | **NetworkPolicy + supporting CNI** |
+| Need to control who modifies Kubernetes API objects? | **RBAC / ServiceAccount / admission** |
+| Need to enforce which user can view an order? | **Application-level authorization** |
+| Need to diagnose slow requests? | **Metrics + logs + distributed traces** |
 
-## 35. Checklist quyết định khi thiết kế một microservice
+## 35. Microservice Design Checklist
 
-Trước khi tạo manifest production, trả lời:
+Before writing production manifests, answer:
 
-1. Service là **HTTP API lâu dài**, background worker, Job, CronJob hay ứng dụng có state?
-2. Có cần tự động giữ **replicas** và rolling update không? Nếu có, controller nào?
-3. Pod lưu trạng thái gì? Những dữ liệu nào cần persistence ở ngoài Pod?
-4. Labels của Pod và selector của Service có được version/review nhất quán?
-5. Client cần stable hostname nội bộ hay public host/path route?
-6. Cần **ClusterIP**, LoadBalancer, Ingress/Gateway hay headless discovery?
-7. App nghe port nào? **Service port/targetPort/containerPort** có khớp?
-8. Readiness có phản ánh chính xác khả năng nhận traffic?
-9. Liveness có tránh phụ thuộc quá mức vào downstream?
-10. Startup time và graceful termination có phù hợp traffic/SLO?
-11. Resource requests/limits và failure domains có đủ cho HA?
-12. HPA có đúng metrics và requests cần thiết không?
-13. NetworkPolicy, mTLS, RBAC, Secrets và application authorization có ranh giới rõ không?
-14. Nếu một Pod/node/zone chết, request và dữ liệu được xử lý thế nào?
-15. Nếu rollout phải rollback, schema và config cũ/mới có tương thích không?
-16. Có thể từ **DNS → Service → EndpointSlice → Pod → app** xác định nơi traffic bị chặn bằng lệnh/telemetry thực tế không?
+1. Is the service a **long-lived HTTP API**, background worker, Job, CronJob, or stateful component?
+2. Does it need maintained **replicas** and rolling updates—and which controller fits?
+3. What state lives in the Pod, and what must persist externally?
+4. Are Pod labels and Service selectors consistently versioned and reviewed?
+5. Do clients need internal hostnames or public host/path routing?
+6. Should it use `ClusterIP`, `LoadBalancer`, Ingress/Gateway, or headless discovery?
+7. What port does the app listen on, and do **Service `port`/`targetPort`/`containerPort`** align?
+8. Does readiness accurately reflect traffic-serving capability?
+9. Does liveness avoid tight coupling to downstream services?
+10. Are startup budgets and graceful termination suited to traffic and SLOs?
+11. Are resource requests/limits and failure domains sufficient for HA?
+12. Does HPA have the required metrics and CPU requests?
+13. Are `NetworkPolicy`, mTLS, RBAC, Secrets, and application authorization boundaries clear?
+14. If a Pod, node, or zone fails, how are requests and data handled?
+15. If a rollout rolls back, are schemas and configs backward/forward compatible?
+16. Can you trace **DNS -> Service -> EndpointSlice -> Pod -> app** with real commands and telemetry to pinpoint blocks?
 
-## 36. Kết luận
+## 36. Conclusion
 
-Kubernetes tổ chức microservices bằng những abstraction có trách nhiệm tách biệt:
+Kubernetes structures microservices using abstractions with clear separation of concerns:
 
-- **Pod** là nơi container được chạy cùng nhau và chia sẻ network identity ở mức Pod; Pod thường có vòng đời ngắn.
-- **Workload controller** biến yêu cầu về replicas, lifecycle, stateful identity hoặc lịch tác vụ thành các Pod đang chạy.
-- **Service** tạo điểm truy cập ổn định và liên kết tới tập endpoints thay đổi; **EndpointSlice** phản ánh các backend thực tế.
-- **DNS, CNI/service routing, Ingress/Gateway** đưa kết nối và request vào đúng đường đi theo lớp phù hợp.
-- **Readiness, probes, resource scheduling, NetworkPolicy và observability** quyết định ứng dụng có thể phục vụ an toàn khi deploy, scale và gặp lỗi hay không.
+- **Pods** group co-located containers under a shared, typically ephemeral Pod network identity.
+- **Workload controllers** turn replica counts, lifecycles, stateful identities, or schedules into running Pods.
+- **Services** provide stable entry points across changing endpoints, while **EndpointSlices** track actual backends.
+- **DNS, CNI/service routing, and Ingress/Gateway** steer connections and HTTP requests at the appropriate layers.
+- **Readiness, probes, resource scheduling, NetworkPolicy, and observability** determine whether services operate safely through deploys, scaling, and failures.
 
-**Câu hỏi kiểm tra cuối:** *Khi Order API đang có ba Pod, một node mất điện và Deployment tạo lại Pod với IP mới, vì sao Payment Service vẫn có thể gọi tên order-api.shop.svc mà không cần cập nhật danh sách Pod IP thủ công?*
+**Final check question:** *When Order API has three Pods, one node loses power, and the Deployment recreates the lost Pod with a new IP, why can Payment Service continue calling `order-api.shop.svc` without manually updating a list of Pod IPs?*
 
-Câu trả lời nằm ở sự phối hợp của **controller duy trì Pod**, **Service giữ identity mạng**, **EndpointSlice cập nhật backend** và **data plane định tuyến tới các endpoint phù hợp, thường dựa trên readiness**. Hiểu được chuỗi này là nền tảng để thiết kế, triển khai và gỡ lỗi Kubernetes microservices.
+The answer lies in the coordination between the **workload controller maintaining Pods**, the **Service holding a stable network identity**, **EndpointSlices updating backends**, and the **data plane routing to ready endpoints**. Understanding this chain is foundational to designing, deploying, and debugging Kubernetes microservices.

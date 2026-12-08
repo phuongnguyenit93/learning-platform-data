@@ -1,11 +1,10 @@
+# Maven install, deploy, and the Difference Between Local and Remote Repositories
 
-# Maven install, deploy và sự khác nhau giữa kho cục bộ với kho từ xa
+## 1. Why Do install and deploy Exist?
 
-## 1. Vì sao install và deploy tồn tại?
+Once a Java project compiles and passes tests, Maven can produce an **artifact** (a build product, such as a JAR, WAR, or POM). However, simply having a JAR file in the `target/` directory is not enough for other projects to automatically pull it in as a library. Maven needs a mechanism to store artifacts by coordinates and a mechanism to share them.
 
-Khi một dự án Java được biên dịch và kiểm thử thành công, Maven có thể tạo ra một **artifact** (sản phẩm xây dựng, ví dụ JAR, WAR hoặc POM). Tuy nhiên, việc có một tệp JAR trong thư mục `target/` chưa đủ để dự án khác tự lấy nó làm thư viện. Maven cần một cơ chế lưu trữ artifact bằng tọa độ và một cơ chế chia sẻ chúng.
-
-**`install` đưa artifact vào kho Maven cục bộ (local repository) trên máy đang chạy. `deploy` xuất bản artifact tới kho Maven từ xa (remote repository) để các hệ thống khác có thể sử dụng theo quyền truy cập.** Đây là hai phase liên tiếp của vòng đời build mặc định, phục vụ hai phạm vi khác nhau.
+**`install` puts the artifact into the local Maven repository on the running machine. `deploy` publishes the artifact to a remote Maven repository so other systems can consume it according to access permissions.** These are two consecutive phases of the default build lifecycle, serving two different scopes.
 
 ```text
                  pom.xml + src/
@@ -23,60 +22,60 @@ Khi một dự án Java được biên dịch và kiểm thử thành công, Mav
                      deploy
                              -> remote repository (Nexus, Artifactory, ...)
                                          |
-                                   máy khác / CI
+                                   other machines / CI
 ```
 
-Sơ đồ biểu thị đường đi của sản phẩm và thứ tự phase. Deploy Plugin nhận artifact của bản build và thông tin dự án để xuất bản; không nên hiểu nó đơn giản là sao chép thủ công một tệp từ `~/.m2/repository` lên máy chủ.
+The diagram illustrates the path of the build output and phase order. Deploy Plugin receives the build's artifact and project info to publish; do not think of it simply as manually copying a file from `~/.m2/repository` onto a server.
 
-Cần phân biệt ngay: **Maven `deploy` mặc định công bố artifact vào kho Maven, không phải đưa một ứng dụng đang chạy lên production.** Quy trình triển khai runtime lên VM, Kubernetes hay hệ thống máy chủ thường sử dụng công cụ riêng sau khi đã có artifact.
+Distinguish right away: **Maven `deploy` by default publishes an artifact to a Maven repository, not deploying a running application to production.** Runtime deployment workflows to VMs, Kubernetes, or server fleets typically use separate tools once the artifact exists.
 
-## 2. Mối liên hệ của install, deploy với lifecycle
+## 2. How install and deploy Relate to the Lifecycle
 
-Default lifecycle của Maven có nhiều phase. Những mốc chính là:
+Maven's default lifecycle has many phases. The primary milestones are:
 
 ```text
 validate -> compile -> test -> package -> verify -> install -> deploy
 ```
 
-Maven còn các phase trung gian, ví dụ `process-resources`, `test-compile`, `integration-test` và `post-integration-test`. Chúng vẫn được xét theo đúng thứ tự, dù sơ đồ trên lược bỏ để dễ nhớ.
+Maven also has intermediate phases, such as `process-resources`, `test-compile`, `integration-test`, and `post-integration-test`. They are still traversed in exact order, even though the diagram above omits them for memorability.
 
-| Lệnh | Hoạt động chính sau các phase phía trước | Đích kết quả |
+| Command | Main Activity After Preceding Phases | Output Target |
 | --- | --- | --- |
-| `mvn compile` | Biên dịch mã Java chính | `target/classes` |
-| `mvn test` | Biên dịch và chạy unit test theo cấu hình | `target/test-classes`, báo cáo test |
-| `mvn package` | Đóng gói các lớp và tài nguyên | JAR/WAR trong `target/` |
-| `mvn verify` | Kiểm tra các kết quả bằng những plugin goal đã cấu hình | Mốc kiểm tra chất lượng |
-| `mvn install` | Cài artifact cùng POM và attached artifacts nếu có | Local Maven repository |
-| `mvn deploy` | Xuất bản artifact/POM và metadata liên quan | Remote Maven repository |
+| `mvn compile` | Compile main Java code | `target/classes` |
+| `mvn test` | Compile and run unit tests per config | `target/test-classes`, test reports |
+| `mvn package` | Package classes and resources | JAR/WAR in `target/` |
+| `mvn verify` | Check results using configured plugin goals | Quality check milestone |
+| `mvn install` | Install artifact along with POM and attached artifacts if any | Local Maven repository |
+| `mvn deploy` | Publish artifact/POM and related metadata | Remote Maven repository |
 
-Với kiểu đóng gói `jar` thông thường, Maven gắn `install:install` vào phase `install` và `deploy:deploy` vào phase `deploy`. Maven thực thi các phase cho đến **phase cuối mà người dùng yêu cầu**. Vì vậy:
+With standard `jar` packaging, Maven binds `install:install` to the `install` phase and `deploy:deploy` to the `deploy` phase. Maven executes phases up to the **final phase requested by the user**. Therefore:
 
-- `mvn install` đã chạy những bước trước nó, bao gồm `package` và `verify`.
-- `mvn deploy` đã chạy cả `install` trong cùng lần thực thi lifecycle.
-- Không cần chạy liên tiếp `mvn compile`, `mvn test`, `mvn package`, `mvn install` rồi `mvn deploy` để có một lần phát hành: một lệnh `mvn deploy` là đủ khi cấu hình sẵn sàng.
-- `mvn clean deploy` chạy `clean` thuộc lifecycle riêng trước khi chạy đến `deploy`. `clean` xóa đầu ra dự án như `target/`; nó không có nghĩa xóa local repository.
-- Nếu test hoặc một kiểm tra gắn vào `verify` thất bại, quá trình build bình thường dừng, nên chưa đến `install` hoặc `deploy`.
+- `mvn install` already runs the steps preceding it, including `package` and `verify`.
+- `mvn deploy` already runs `install` within the same lifecycle execution.
+- There is no need to run `mvn compile`, `mvn test`, `mvn package`, `mvn install`, and then `mvn deploy` sequentially for a single release: a single `mvn deploy` command suffices when configuration is ready.
+- `mvn clean deploy` runs `clean` from its separate lifecycle before running up to `deploy`. `clean` deletes project outputs like `target/`; it does not delete the local repository.
+- If tests or a check bound to `verify` fail, normal build execution halts and does not reach `install` or `deploy`.
 
-**Phase khác với plugin goal.** `mvn install` chạy lifecycle đến phase đó; `mvn install:install` gọi trực tiếp một goal và không bảo đảm rằng mã đã được biên dịch/đóng gói trong chính lệnh ấy. Khi thực hành, hãy gọi phase phù hợp.
+**Phases differ from plugin goals.** `mvn install` runs the lifecycle up to that phase; `mvn install:install` invokes a goal directly and does not guarantee code was compiled/packaged within that same command. In practice, invoke the appropriate phase.
 
-## 3. Kho cục bộ là gì?
+## 3. What Is the Local Repository?
 
-**Local Maven repository** là nơi Maven giữ các artifact đã tải để phân giải dependency/plugin và những artifact do dự án cài bằng `mvn install`. Trên cấu hình Maven 3.x thông dụng, nó nằm tại:
+The **local Maven repository** is where Maven stores downloaded artifacts to resolve dependencies/plugins and artifacts installed by projects via `mvn install`. In standard Maven 3.x setups, it resides at:
 
 ```text
 Linux/macOS: ~/.m2/repository/
 Windows: C:\Users\<tai-khoan>\.m2\repository\
 ```
 
-Đường dẫn thực tế có thể thay đổi bởi cấu hình `<localRepository>` trong `settings.xml` hoặc đối số dòng lệnh `-Dmaven.repo.local=...`. Nếu cần kiểm chứng, hãy đọc effective settings và log Maven thay vì mặc định kho luôn nằm trong home.
+The actual path can be changed by `<localRepository>` in `settings.xml` or the command-line argument `-Dmaven.repo.local=...`. To verify, inspect effective settings and Maven logs rather than assuming the repository always lives in the home directory.
 
-Artifact có **tọa độ Maven** gồm `groupId:artifactId:version`. Ví dụ:
+Artifacts have **Maven coordinates** consisting of `groupId:artifactId:version`. For example:
 
 ```text
 dev.example:math-kit:1.0.0-SNAPSHOT
 ```
 
-Đường dẫn trong local repository theo cấu trúc này có dạng:
+The path in the local repository following this structure looks like:
 
 ```text
 ~/.m2/repository/
@@ -86,44 +85,44 @@ dev.example:math-kit:1.0.0-SNAPSHOT
             └── 1.0.0-SNAPSHOT/
                 ├── math-kit-1.0.0-SNAPSHOT.jar
                 ├── math-kit-1.0.0-SNAPSHOT.pom
-                └── các tệp metadata/phụ trợ nếu có
+                └── metadata/auxiliary files if present
 ```
 
-Ở đó, dấu chấm trong `groupId` tương ứng các cấp thư mục. Maven lưu cả POM vì bên tiêu thụ cần metadata để hiểu dependency, phiên bản và cấu hình liên quan. Với dự án có `<packaging>pom</packaging>`, không có JAR chính; artifact là POM.
+There, dots in `groupId` correspond to directory levels. Maven stores the POM too because consumers need metadata to understand dependencies, versions, and related configuration. For a project with `<packaging>pom</packaging>`, there is no main JAR; the artifact is the POM.
 
-Kho cục bộ có **hai vai trò riêng**:
+The local repository serves **two distinct roles**:
 
-1. Cache các dependency và plugin Maven đã tải từ repository từ xa, giúp hạn chế truy cập mạng ở lần build sau.
-2. Nhận artifact tự build qua `install`, để những dự án độc lập khác **trên cùng máy và cùng cấu hình kho** có thể dùng.
+1. Caching Maven dependencies and plugins downloaded from remote repositories, reducing network access in later builds.
+2. Receiving self-built artifacts via `install`, so other independent projects **on the same machine with the same repository configuration** can consume them.
 
-Đây là kho riêng của máy hoặc môi trường chạy Maven. Một dự án trên máy đồng nghiệp **không tự thấy artifact bạn vừa install**. Và thư mục `target/` không phải là local repository: `target/` chứa lớp biên dịch, báo cáo test và sản phẩm tạm của một lần build dự án.
+This is a repository private to the machine or Maven execution environment. A project on a teammate's machine **does not automatically see an artifact you just installed**. And the `target/` directory is not the local repository: `target/` holds compiled classes, test reports, and temporary build products of a single project build.
 
-## 4. Kho từ xa là gì?
+## 4. What Is a Remote Repository?
 
-**Remote Maven repository** là kho truy cập qua mạng, thường bằng HTTPS và có thể được quản lý bằng Maven Central, Nexus Repository, Artifactory hoặc một hệ thống hỗ trợ định dạng kho Maven. Một kho từ xa có thể cho phép tải artifact, nhận artifact được xuất bản hoặc cả hai tùy chính sách.
+A **remote Maven repository** is a repository accessed over the network, typically via HTTPS and managed by Maven Central, Nexus Repository, Artifactory, or a system supporting the Maven repository layout. A remote repository may permit downloading artifacts, receiving published artifacts, or both depending on policy.
 
-| Tiêu chí | Local repository | Remote repository |
+| Criterion | Local Repository | Remote Repository |
 | --- | --- | --- |
-| Vị trí | Máy đang chạy Maven | Máy chủ có thể truy cập qua mạng |
-| Mục đích | Cache và cài artifact phục vụ build cục bộ | Chia sẻ artifact cho nhiều máy/nhóm |
-| Artifact được ghi bằng | `mvn install` | `mvn deploy` |
-| Cần kết nối mạng khi ghi | Không cần để ghi artifact đã build; build vẫn có thể tải dependency | Thường cần mạng và quyền ghi |
-| Người có thể sử dụng | Các lần build dùng chung local repository | Những client có cấu hình và quyền truy cập |
-| Liên quan đến phát hành | Dùng thử và build dự án cục bộ | Công bố artifact cho CI, các nhóm và hệ thống khác |
+| Location | Machine running Maven | Network-accessible server |
+| Purpose | Cache and install artifacts for local builds | Share artifacts across multiple machines/teams |
+| Artifact written via | `mvn install` | `mvn deploy` |
+| Network needed when writing | Not needed to write built artifact; build may still download dependencies | Typically needs network and write permissions |
+| Who can use it | Builds sharing that local repository | Clients with configuration and access permissions |
+| Role in releasing | Local testing and project builds | Publishing artifacts for CI, teams, and other systems |
 
-Một remote repository dùng để tải phụ thuộc không nhất thiết cho phép publish. Cấu hình **đọc** và **ghi** cần được phân biệt rõ:
+A remote repository used to download dependencies does not necessarily allow publishing. **Read** and **write** configurations must be clearly distinguished:
 
-- `<repositories>` trong POM: các nguồn có thể tải dependency.
-- `<pluginRepositories>`: nguồn có thể tải plugin Maven.
-- `<mirrors>` trong `settings.xml`: chuyển hướng các repository được chỉ định khi tải.
-- `<distributionManagement>` trong POM: khai báo **đích xuất bản** dự án cho Deploy Plugin.
-- `<servers>` trong settings: khai báo thông tin xác thực liên kết với ID của máy chủ/kho.
+- `<repositories>` in the POM: sources from which dependencies can be downloaded.
+- `<pluginRepositories>`: sources from which Maven plugins can be downloaded.
+- `<mirrors>` in `settings.xml`: redirects specified repositories when downloading.
+- `<distributionManagement>` in the POM: declares the project's **publishing destination** for Deploy Plugin.
+- `<servers>` in settings: declares authentication credentials linked to server/repository IDs.
 
-Đổi đường dẫn local repository hoặc cấu hình mirror không tự biến kho đó thành nơi nhận `deploy`. Muốn xuất bản phải có đích upload rõ ràng và quyền phù hợp.
+Changing the local repository path or configuring a mirror does not automatically turn that repository into a `deploy` target. Publishing requires an explicit upload destination and appropriate permissions.
 
-## 5. Dự án Java 17 thực hành install
+## 5. Java 17 Project Practicing install
 
-Tạo thư mục với những tệp sau:
+Create a directory with the following files:
 
 ```text
 math-kit/
@@ -133,7 +132,7 @@ math-kit/
     └── test/java/dev/example/MathKitTest.java
 ```
 
-Tạo `pom.xml` hoàn chỉnh cho Maven 3.9.x và JDK 17+:
+Create a complete `pom.xml` for Maven 3.9.x and JDK 17+:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -187,7 +186,7 @@ Tạo `pom.xml` hoàn chỉnh cho Maven 3.9.x và JDK 17+:
 </project>
 ```
 
-Tệp `src/main/java/dev/example/MathKit.java`:
+File `src/main/java/dev/example/MathKit.java`:
 
 ```java
 package dev.example;
@@ -206,7 +205,7 @@ public final class MathKit {
 }
 ```
 
-Tệp `src/test/java/dev/example/MathKitTest.java`:
+File `src/test/java/dev/example/MathKitTest.java`:
 
 ```java
 package dev.example;
@@ -229,7 +228,7 @@ class MathKitTest {
 }
 ```
 
-Ở thư mục chứa `pom.xml`, chạy:
+In the directory containing `pom.xml`, run:
 
 ```bash
 mvn -version
@@ -238,29 +237,29 @@ java -cp target/classes dev.example.MathKit
 mvn install
 ```
 
-Lệnh Java in **chính xác**:
+The Java command prints **exactly**:
 
 ```text
 12
 ```
 
-Khi `mvn clean verify` thành công, hai kiểm thử của `MathKitTest` phải đạt và JAR được tạo trong `target/math-kit-1.0.0-SNAPSHOT.jar`. Khi `mvn install` thành công, Maven cài JAR và POM vào local repository. Nếu dùng đường dẫn mặc định, kiểm tra:
+When `mvn clean verify` succeeds, both tests in `MathKitTest` should pass and the JAR is created at `target/math-kit-1.0.0-SNAPSHOT.jar`. When `mvn install` succeeds, Maven installs the JAR and POM into the local repository. If using the default path, check:
 
 ```bash
 ls "$HOME/.m2/repository/dev/example/math-kit/1.0.0-SNAPSHOT/"
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-ChildItem (Join-Path $env:USERPROFILE ".m2/repository/dev/example/math-kit/1.0.0-SNAPSHOT")
 ```
 
-Các lệnh kiểm tra giả định local repository chưa bị thay đổi bởi settings hoặc tham số Maven. `pom.xml` trên **chưa khai báo nơi deploy**, vì mục này chỉ hướng dẫn cài vào kho cục bộ.
+The check commands assume the local repository has not been altered by settings or Maven parameters. The `pom.xml` above **has not declared a deploy destination**, because this section only demonstrates installing into the local repository.
 
-## 6. Dự án khác sử dụng artifact vừa install
+## 6. Another Project Consuming the Newly Installed Artifact
 
-Một dự án thứ hai trên cùng máy có thể khai báo đoạn sau **bên trong `<dependencies>` của POM**:
+A second project on the same machine can declare the following snippet **inside `<dependencies>` of its POM**:
 
 ```xml
 <dependency>
@@ -270,19 +269,19 @@ Một dự án thứ hai trên cùng máy có thể khai báo đoạn sau **bên
 </dependency>
 ```
 
-Nếu hai dự án dùng cùng local repository, Maven có thể tìm artifact vừa install và cho phép lớp trong dự án thứ hai gọi `dev.example.MathKit.add(2, 3)`.
+If both projects share the same local repository, Maven can locate the newly installed artifact and allow classes in the second project to call `dev.example.MathKit.add(2, 3)`.
 
-Nhưng có ba trường hợp cần nhận biết:
+However, there are three cases to recognize:
 
-1. **Máy khác:** local repository của đồng nghiệp không có artifact đó; nếu chưa có bản được publish lên một remote repository họ truy cập được, Maven có thể báo thiếu dependency.
-2. **Hai kho local khác nhau trên cùng máy:** lệnh `mvn "-Dmaven.repo.local=$HOME/.m2/repo-a" install` cài vào kho `repo-a`; build dùng `repo-b` sẽ không tự nhìn thấy bản đó.
-3. **Multi-module reactor:** khi build các module liên quan trong cùng một Maven reactor, Maven có thể giải quyết dependency giữa những module trong reactor mà không cần install chúng từng cái trước. `install` đặc biệt có ích khi build hai dự án độc lập trên cùng máy.
+1. **Another machine:** a teammate's local repository lacks that artifact; if no version has been published to a remote repository they can reach, Maven may report a missing dependency.
+2. **Two different local repositories on the same machine:** `mvn "-Dmaven.repo.local=$HOME/.m2/repo-a" install` installs into `repo-a`; a build using `repo-b` will not automatically see that copy.
+3. **Multi-module reactor:** when building related modules within the same Maven reactor, Maven can resolve dependencies among reactor modules without needing to install them one by one beforehand. `install` is especially useful when building two independent projects on the same machine.
 
-Đó là lý do `install` không phải là một cách phát hành cho toàn bộ nhóm, dù nó rất thuận tiện khi phát triển thư viện cục bộ.
+That is why `install` is not a distribution mechanism for an entire team, even though it is very convenient during local library development.
 
-## 7. Khai báo đích xuất bản trong distributionManagement
+## 7. Declaring the Publishing Destination in distributionManagement
 
-Muốn dùng `mvn deploy`, trước hết phải có một kho artifact thực sự và được cấp quyền ghi. Trong POM, thêm đoạn sau **cùng cấp với `<build>` bên trong `<project>`**:
+To use `mvn deploy`, you must first have a real artifact repository and write permissions. In the POM, add the following snippet **at the same level as `<build>` inside `<project>`**:
 
 ```xml
 <distributionManagement>
@@ -299,22 +298,22 @@ Muốn dùng `mvn deploy`, trước hết phải có một kho artifact thực s
 </distributionManagement>
 ```
 
-Đoạn này chỉ **minh họa cú pháp**. Miền `repo.example.org` không phải địa chỉ repository để thực hành xuất bản. Hãy dùng URL thực được cung cấp bởi hệ thống quản trị artifact khi có quyền; đừng thử deploy vào một địa chỉ đoán.
+This snippet only **illustrates syntax**. The `repo.example.org` domain is not a repository address for publishing practice. Use a real URL provided by your artifact management system when authorized; do not attempt deploying to a guessed address.
 
-Hai mục tiêu khác nhau:
+Two distinct targets:
 
-- `repository` thường nhận phiên bản phát hành ổn định như `1.0.0`.
-- `snapshotRepository` thường nhận phiên bản đang phát triển như `1.0.0-SNAPSHOT`.
+- `repository` typically receives stable release versions such as `1.0.0`.
+- `snapshotRepository` typically receives in-development versions such as `1.0.0-SNAPSHOT`.
 
-Nếu `snapshotRepository` không được khai báo, Maven có thể dùng `repository` làm đích cho SNAPSHOT; kho đích vẫn có thể từ chối nếu chính sách chỉ cho phép release. Tách riêng hai kho giúp việc quản lý phiên bản rõ ràng hơn.
+If `snapshotRepository` is not declared, Maven may use `repository` as the target for SNAPSHOTs; the target repository may still reject it if policy only allows releases. Separating the two repositories keeps version management clearer.
 
-**Không dùng `<repositories>` để khai báo đích upload.** `<repositories>` mô tả nơi Maven tìm các thư viện cần tải, còn `<distributionManagement>` chỉ ra nơi xuất bản artifact do dự án xây dựng.
+**Do not use `<repositories>` to declare an upload destination.** `<repositories>` describes where Maven looks for libraries to download, whereas `<distributionManagement>` points to where the artifact built by the project should be published.
 
-## 8. Ghép repository ID với credential trong settings.xml
+## 8. Matching Repository ID with Credentials in settings.xml
 
-Maven đọc thông tin xác thực môi trường từ `settings.xml`, thường tại `~/.m2/settings.xml`, hoặc từ tệp được chọn bằng `mvn -s <path>`. Cấu hình phía máy không nên đưa vào repository mã nguồn.
+Maven reads environment credentials from `settings.xml`, typically at `~/.m2/settings.xml`, or from a file selected via `mvn -s <path>`. Machine-specific configuration should not be committed into the source code repository.
 
-Ví dụ **đoạn nằm bên trong thẻ `<settings>`**:
+Example **snippet placed inside `<settings>`**:
 
 ```xml
 <servers>
@@ -331,112 +330,112 @@ Ví dụ **đoạn nằm bên trong thẻ `<settings>`**:
 </servers>
 ```
 
-Đây **không phải toàn bộ tệp `settings.xml`**. Ví dụ giả định các biến môi trường `MAVEN_REPO_USER` và `MAVEN_REPO_TOKEN` đã được thiết lập an toàn bởi hệ điều hành hoặc CI; Maven có thể nội suy các biến `env.*` trong settings. Không ghi giá trị token thật vào POM, tệp README, log hoặc commit Git.
+This is **not a complete `settings.xml` file**. The example assumes environment variables `MAVEN_REPO_USER` and `MAVEN_REPO_TOKEN` have been securely set by the OS or CI; Maven can interpolate `env.*` variables in settings. Never write real token values into the POM, README files, logs, or Git commits.
 
-Maven ghép `<id>` của đích trong `distributionManagement` với `<server><id>` trong settings. Hai ID phải khớp. Nếu POM dùng `team-snapshots` còn settings chỉ có `team-snapshot`, Maven không tự biết hai tên đó tương đương. Tùy tình huống, kho có thể trả `401 Unauthorized` hoặc `403 Forbidden`.
+Maven matches the `<id>` of the destination in `distributionManagement` with `<server><id>` in settings. Both IDs must match. If the POM uses `team-snapshots` while settings only has `team-snapshot`, Maven does not automatically recognize those two names as equivalent. Depending on the situation, the repository may return `401 Unauthorized` or `403 Forbidden`.
 
-Chỉ cấp credential có quyền ghi cho job thật sự được phép phát hành; job kiểm thử PR chỉ cần quyền tải. Có thể dùng token ngắn hạn và kho bí mật của nền tảng CI. Không commit một tệp settings cá nhân có username/password.
+Grant write-capable credentials only to jobs truly permitted to release; PR check jobs only need download permissions. Short-lived tokens and the CI platform's secret vault can be used. Do not commit a personal settings file containing username/password.
 
-## 9. Chạy deploy đúng quy trình
+## 9. Running deploy Properly
 
-Khi POM đã chứa đích thực, credential đã được cấu hình và nhóm cho phép xuất bản, lệnh trong pipeline có thể là:
+Once the POM holds a real destination, credentials are configured, and the team authorizes publishing, the pipeline command can be:
 
 ```bash
 mvn -B -ntp clean deploy
 ```
 
-Giải thích:
+Explanation:
 
-- `-B` chạy batch mode, phù hợp môi trường không có tương tác.
-- `-ntp` hạn chế dòng tiến độ tải trong log.
-- `clean` làm sạch thư mục đầu ra `target/`.
-- `deploy` thực hiện những phase đến `deploy`, gồm compile, test, package, verify, install, rồi công bố artifact lên remote repository.
+- `-B` runs batch mode, suited for non-interactive environments.
+- `-ntp` suppresses download progress lines in logs.
+- `clean` cleans the `target/` output directory.
+- `deploy` executes phases up to `deploy`, including compile, test, package, verify, install, and then publishes the artifact to the remote repository.
 
-Deploy Plugin thường xuất bản artifact chính, POM và các attached artifacts đã được tạo (ví dụ sources, javadoc nếu có plugin tương ứng), cùng metadata cần thiết của repository.
+Deploy Plugin normally publishes the main artifact, POM, and any attached artifacts created (e.g., sources, javadoc if corresponding plugins exist), along with necessary repository metadata.
 
-**Không cần chạy `mvn install` rồi `mvn deploy` liên tiếp chỉ để publish một bản.** Lệnh sau đã bao gồm phase trước. Nếu kiểm thử thất bại, việc ép chạy trực tiếp plugin goal để bỏ qua kiểm tra có thể phát hành sản phẩm chưa đạt chất lượng; quy trình chuẩn nên yêu cầu `verify` đạt trước.
+**Do not run `mvn install` followed by `mvn deploy` consecutively just to publish one release.** The latter already includes the former phase. If tests fail, forcing a direct plugin goal to bypass checks can publish a defective product; standard workflows should require `verify` to pass first.
 
-Trong CI, cách phân chia phổ biến là: nhánh/PR chạy `mvn clean verify`; job phát hành được cấp quyền mới chạy `mvn clean deploy` sau khi đáp ứng điều kiện review, version và bảo mật. Có thể dùng Maven Wrapper (`./mvnw` hoặc `mvnw.cmd`) nếu dự án đã cung cấp.
+In CI, a common split is: branches/PRs run `mvn clean verify`; authorized release jobs run `mvn clean deploy` after meeting review, versioning, and security criteria. Maven Wrapper (`./mvnw` or `mvnw.cmd`) can be used if provided by the project.
 
-## 10. SNAPSHOT khác release và ảnh hưởng tới deploy
+## 10. SNAPSHOT vs. Release and Its Effect on deploy
 
-Một phiên bản `1.0.0-SNAPSHOT` là **bản đang phát triển**; nhiều build có thể sử dụng cùng tọa độ SNAPSHOT nhưng nội dung thay đổi. Repository hỗ trợ SNAPSHOT có thể lưu bản xuất bản thực tế với thông tin thời gian và số build, kết hợp metadata để chỉ tới các bản tương ứng.
+A version `1.0.0-SNAPSHOT` is an **in-development build**; multiple builds can share the same SNAPSHOT coordinates while contents change. Repositories supporting SNAPSHOTs can store each actual published copy with timestamp and build number info, combined with metadata pointing to the corresponding builds.
 
-Phiên bản `1.0.0` thường là **release** đã công bố. Nhiều repository manager chặn việc xuất bản lại cùng phiên bản release nhằm giữ nguyên nội dung được tham chiếu bởi các hệ thống tiêu thụ.
+A version `1.0.0` is normally a published **release**. Many repository managers block republishing the same release version to keep the contents referenced by consumers immutable.
 
-| Tiêu chí | SNAPSHOT | Release |
+| Criterion | SNAPSHOT | Release |
 | --- | --- | --- |
-| Ví dụ | `1.0.0-SNAPSHOT` | `1.0.0` |
-| Mục đích | Tích hợp thử trong quá trình phát triển | Phát hành có kiểm soát |
-| Kho thường dùng | `snapshotRepository` | `repository` |
-| Có thể có bản mới cùng tọa độ? | Thường có, theo quy tắc snapshot | Thường không, theo chính sách bất biến |
-| Máy tiêu thụ cập nhật khi nào? | Theo metadata và chính sách kiểm tra cập nhật | Khi chọn version release mới |
+| Example | `1.0.0-SNAPSHOT` | `1.0.0` |
+| Purpose | Integration testing during development | Controlled release |
+| Typical repository | `snapshotRepository` | `repository` |
+| Can newer builds share same coordinates? | Usually yes, per snapshot rules | Usually no, per immutability policy |
+| When do consumer machines update? | According to metadata and update check policy | When selecting a new release version |
 
-Một bản SNAPSHOT mới xuất bản **không chắc lập tức xuất hiện ở mọi máy**, vì Maven có cache và chính sách cập nhật metadata. Trong tình huống thích hợp có thể dùng `mvn -U` để yêu cầu kiểm tra lại cập nhật SNAPSHOT; nó không khắc phục URL sai, credential thiếu hoặc artifact chưa tồn tại.
+A newly published SNAPSHOT **is not guaranteed to appear immediately on every machine**, because Maven has caches and metadata update policies. In appropriate situations `mvn -U` can be used to force re-checking SNAPSHOT updates; it does not fix wrong URLs, missing credentials, or non-existent artifacts.
 
-Khi cần phát hành sửa lỗi cho thư viện, hãy tăng version release, không sửa nội dung của một version đã công bố. Như vậy mỗi bản có thể được nhận diện và truy vết qua tọa độ.
+When needing to ship a bugfix for a library, bump the release version rather than overwriting the contents of an already-published version. That way each build can be uniquely identified and traced via its coordinates.
 
-## 11. Xác minh install và deploy bằng bằng chứng nào?
+## 11. What Evidence Verifies install and deploy?
 
-### Xác minh install
+### Verifying install
 
-Với một dự án `jar`:
+For a `jar` project:
 
-1. Xác nhận lệnh `mvn install` kết thúc thành công.
-2. Xác định local repository thực tế, xét cả `<localRepository>` và `-Dmaven.repo.local`.
-3. Kiểm tra thư mục `groupId/artifactId/version` chứa JAR/POM tương ứng.
-4. Thử dự án tiêu thụ khác trên cùng máy dùng dependency đó.
+1. Confirm the `mvn install` command finished successfully.
+2. Identify the actual local repository, accounting for `<localRepository>` and `-Dmaven.repo.local`.
+3. Check the `groupId/artifactId/version` directory contains the corresponding JAR/POM.
+4. Try having another consumer project on the same machine use that dependency.
 
-Một cách cách ly kho lab với kho cá nhân (Bash/zsh):
+A way to isolate a lab repository from your personal repository (Bash/zsh):
 
 ```bash
 mvn "-Dmaven.repo.local=$HOME/.m2/math-kit-lab" clean install
 ls "$HOME/.m2/math-kit-lab/dev/example/math-kit/1.0.0-SNAPSHOT/"
 ```
 
-Một kho local mới có thể tải lại thư viện và plugin nên cần mạng khi cache trống. Nếu build dùng kho riêng, việc chỉ kiểm tra `~/.m2/repository` mặc định có thể dẫn tới kết luận sai.
+A fresh local repository may re-download libraries and plugins, so it needs network access when the cache is empty. If the build uses a separate repository, checking only the default `~/.m2/repository` can lead to false conclusions.
 
-### Xác minh deploy
+### Verifying deploy
 
-1. Xác nhận lệnh xuất bản kết thúc thành công, không có lỗi trong giai đoạn upload.
-2. Kiểm tra trong giao diện/API của repository manager được cấp rằng JAR, POM và metadata đúng version đã xuất hiện tại **remote repository đích**.
-3. Từ một máy khác hoặc một môi trường có **local repository sạch** và cấu hình đọc phù hợp, thử phân giải dependency đó. Cách này tránh nhầm artifact chỉ tồn tại do `install` tại máy phát hành.
-4. Ghi nhận version, commit mã nguồn, pipeline và nơi lưu artifact để truy vết.
+1. Confirm the publishing command finished successfully without errors during upload.
+2. Verify in the provided repository manager's UI/API that the JAR, POM, and metadata with the right version appeared in the **target remote repository**.
+3. From another machine or an environment with a **clean local repository** and suitable read config, try resolving that dependency. This avoids mistaking an artifact that only exists due to `install` on the publishing machine.
+4. Record the version, source commit, pipeline, and storage location for traceability.
 
-Một dấu hiệu **không đủ** là thấy JAR trong `target/` hoặc `~/.m2/repository` sau `mvn deploy`; các bước `package` và `install` đã đi trước, nên không chứng minh bước upload từ xa thành công.
+An **insufficient** sign is seeing the JAR in `target/` or `~/.m2/repository` after `mvn deploy`; the `package` and `install` steps ran earlier, so they do not prove the remote upload step succeeded.
 
-## 12. Chẩn đoán những lỗi hay gặp
+## 12. Diagnosing Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Có JAR ở `target/` nhưng dự án khác không tìm thấy | Mới chạy `package`, chưa `install` hoặc chưa publish | Xác định local repository và kiểm tra install |
-| `install` thành công nhưng CI khác không thấy bản mới | CI ở máy/kho local khác | Publish vào remote repository rồi cấu hình client đọc |
-| `deploy` báo thiếu đích | Chưa có `distributionManagement` hay thiết lập deploy thay thế | Xem effective POM và repository được cấp |
-| `401 Unauthorized` | Sai ID server, thiếu credential hoặc token không hợp lệ | Đối chiếu IDs và settings đang được dùng |
-| `403 Forbidden` | Quyền ghi bị từ chối hoặc chính sách repository không cho publish | Kiểm tra quyền và loại kho |
-| SNAPSHOT bị kho releases từ chối | Chọn nhầm đích hoặc thiếu snapshot repository hợp lệ | Cấu hình `snapshotRepository` phù hợp |
-| Publish release cùng version bị từ chối | Kho cấm ghi đè bản release | Dùng version release mới |
-| Bản ở local repository đúng nhưng remote chưa có | `install` đã thành công, `deploy` lỗi mạng/quyền | Đọc log Deploy Plugin và xác minh trên máy chủ |
-| Unit test thất bại trước deploy | Lifecycle dừng ở `test` hoặc `verify` | Sửa lỗi kiểm thử thay vì vô hiệu hóa |
-| Máy khách vẫn thấy SNAPSHOT cũ | Metadata/cache/policy kiểm tra cập nhật | Kiểm tra repository, dùng `-U` nếu phù hợp |
-| `clean` không xóa cache Maven | `clean` chỉ dọn đầu ra build | Không xóa kho local khi chưa rõ nguyên nhân |
+| JAR exists in `target/` yet another project cannot find it | Only ran `package`, not `install` or published yet | Locate local repository and verify install |
+| `install` succeeded yet another CI cannot see new version | CI is on a different machine/local repository | Publish to remote repository and configure client to read |
+| `deploy` reports missing destination | Missing `distributionManagement` or alternative deploy setup | Check effective POM and assigned repository |
+| `401 Unauthorized` | Wrong server ID, missing credentials, or invalid token | Cross-check IDs and active settings |
+| `403 Forbidden` | Write permission denied or repository policy disallows publishing | Check permissions and repository type |
+| SNAPSHOT rejected by releases repository | Chose wrong destination or missing valid snapshot repository | Configure appropriate `snapshotRepository` |
+| Publishing release with same version rejected | Repository forbids overwriting release artifacts | Use a new release version |
+| Local repository has right version yet remote does not | `install` succeeded, `deploy` failed due to network/permissions | Read Deploy Plugin log and check on server |
+| Unit tests fail before deploy | Lifecycle halted at `test` or `verify` | Fix failing tests instead of disabling them |
+| Clients still see old SNAPSHOT | Metadata/cache/update check policy | Inspect repository, use `-U` if appropriate |
+| `clean` does not clear Maven cache | `clean` only clears build outputs | Do not wipe local repo without knowing cause |
 
-Để xem POM sau khi kế thừa/cấu hình, dùng `mvn help:effective-pom`. Để xem settings hợp nhất, dùng `mvn help:effective-settings`. Tránh chia sẻ log debug hoặc effective settings đầy đủ nếu chúng chứa địa chỉ nội bộ hay thông tin nhạy cảm.
+To inspect the POM after inheritance/configuration, use `mvn help:effective-pom`. To inspect merged settings, use `mvn help:effective-settings`. Avoid sharing debug logs or full effective settings if they contain internal addresses or sensitive details.
 
-## 13. Câu hỏi và bài tập tự kiểm tra
+## 13. Self-Check Questions and Exercises
 
-1. Chạy `mvn clean package` cho `math-kit`. Hãy xác định JAR ở đâu và vì sao lệnh này **chưa đồng nghĩa** với install.
-2. Chạy `mvn install`. Kiểm tra đường dẫn artifact theo tọa độ `dev.example:math-kit:1.0.0-SNAPSHOT`.
-3. Một đồng nghiệp tải cùng Git repository nhưng không dùng được `math-kit` vừa install trên máy bạn. Giải thích vì sao và cần thêm bước nào để chia sẻ.
-4. So sánh `<repositories>`, `<pluginRepositories>`, `<distributionManagement>`, `<mirrors>` và `<servers>` về mục đích, hướng dữ liệu và quyền truy cập.
-5. Nếu POM dùng ID `team-snapshots` nhưng settings có server ID `team-snapshot`, dự đoán lỗi và sửa cấu hình bằng cách nào.
-6. Khi `mvn deploy` đạt `BUILD SUCCESS`, bạn kiểm tra ở đâu để biết artifact thật sự đã có trên kho từ xa? Vì sao chỉ nhìn `~/.m2/repository` là chưa đủ?
-7. Nếu một bản phát hành mới chỉ đổi mã nguồn mà giữ nguyên version release đã có trên remote, những rủi ro gì xảy ra? Bạn sẽ đặt version thế nào?
-8. Vì sao `mvn deploy` không chứng minh dịch vụ đã chạy trên production? Hãy nêu bước bổ sung để một hệ thống runtime nhận và chạy artifact.
+1. Run `mvn clean package` for `math-kit`. Identify where the JAR is and why this command **is not yet synonymous** with install.
+2. Run `mvn install`. Inspect the artifact path matching coordinates `dev.example:math-kit:1.0.0-SNAPSHOT`.
+3. A teammate clones the same Git repository yet cannot use the `math-kit` you just installed on your machine. Explain why and what extra step is needed to share it.
+4. Compare `<repositories>`, `<pluginRepositories>`, `<distributionManagement>`, `<mirrors>`, and `<servers>` regarding purpose, data direction, and access permissions.
+5. If the POM uses ID `team-snapshots` while settings has server ID `team-snapshot`, predict the error and how to fix the configuration.
+6. When `mvn deploy` reaches `BUILD SUCCESS`, where do you check to confirm the artifact truly exists on the remote repository? Why is checking `~/.m2/repository` alone insufficient?
+7. If a new release changes source code while keeping a release version already on remote, what risks arise? How should you version it?
+8. Why does `mvn deploy` not prove the service is running in production? State the additional step for a runtime system to receive and run the artifact.
 
-Bạn hiểu chủ đề khi có thể phân biệt chính xác **đầu ra build `target/`**, **artifact đã install vào local repository** và **artifact đã deploy lên remote repository**, đồng thời biết chọn phase, version và repository cho từng mục tiêu.
+You understand the topic when you can accurately distinguish **build output `target/`**, **artifact installed to local repository**, and **artifact deployed to remote repository**, and know how to choose the phase, version, and repository for each objective.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html)

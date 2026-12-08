@@ -1,44 +1,44 @@
-# Dis Max và tie_breaker khi kết hợp nhiều nguồn điểm
+# Dis Max and tie_breaker when combining multiple scoring sources
 
-## 1. Vì sao cần kết hợp nhiều nguồn điểm?
+## 1. Why combine multiple scoring sources?
 
-Trong chương **Truy vấn kết hợp** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, chúng ta xây dựng Query DSL từ nhiều điều kiện và tín hiệu relevance. Elasticsearch phục vụ tìm kiếm toàn văn, lập chỉ mục document, phân tích dữ liệu, aggregation và vector search; khi một document có nhiều trường văn bản, hệ thống thường cần đánh giá độ phù hợp từ nhiều nơi cùng lúc.
+In the **Compound Queries** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, we build Query DSL from multiple conditions and relevance signals. Elasticsearch serves full-text search, document indexing, data analysis, aggregations, and vector search; when a document has multiple text fields, a system often needs to evaluate relevance across several places at once.
 
-Một sản phẩm có thể chứa:
+A product might contain:
 
-- `name`: tên sản phẩm.
-- `short_description`: mô tả ngắn.
-- `description`: mô tả chi tiết.
-- `brand`: thương hiệu.
-- `tags`: nhãn và từ khóa.
-- `name.exact`: biểu diễn keyword của tên để tìm nguyên cụm.
+- `name`: product name.
+- `short_description`: short description.
+- `description`: detailed description.
+- `brand`: brand name.
+- `tags`: labels and keywords.
+- `name.exact`: keyword representation of the name for exact-phrase matching.
 
-Khi người dùng tìm `"tai nghe chống ồn"`, một sản phẩm có thể khớp cụm từ trong tên, sản phẩm khác khớp trong mô tả, và một sản phẩm nữa khớp ở cả hai nơi. Ta cần quyết định **một trường khớp rất tốt có nên đủ để xếp hạng cao hay nhiều trường cùng khớp nên được cộng thêm điểm**.
+When a user searches for `"tai nghe chống ồn"`, one product might match the phrase in its name, another in its description, and a third in both places. We need to decide **whether one very strong field match should be enough to rank high or whether matching multiple fields should add extra score**.
 
-Elasticsearch cung cấp query `dis_max` (Disjunction Max) và tham số `tie_breaker` để giải quyết tình huống này.
+Elasticsearch provides the `dis_max` (Disjunction Max) query and the `tie_breaker` parameter to handle this scenario.
 
-`dis_max` chọn điểm cao nhất trong các query con khớp, sau đó cộng một phần điểm của các query con còn lại. Vì vậy, nó giữ một nguồn điểm chính làm trọng tâm, nhưng vẫn có thể thưởng cho những bằng chứng bổ sung.
+`dis_max` picks the highest score among matching sub-queries, then adds a fraction of the scores from the remaining sub-queries. Thus it keeps a primary scoring source as the focal point while still allowing extra evidence to be rewarded.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích semantics của `dis_max` và công thức tính score.
-2. Hiểu vai trò của `tie_breaker` khi một document khớp nhiều query con.
-3. Phân biệt `dis_max` với `bool.should` và các cách kết hợp điểm khác.
-4. Dùng `dis_max` cho nhiều field, phrase match, từ đồng nghĩa hoặc nhiều nguồn tín hiệu văn bản.
-5. Điều chỉnh `tie_breaker` và boost dựa trên mục tiêu xếp hạng.
-6. Hiểu mối quan hệ giữa `dis_max`, `multi_match` kiểu `best_fields` và `most_fields`.
-7. Kiểm tra score bằng `explain`, Profile API và bộ truy vấn đánh giá.
-8. Tránh cộng điểm lặp lại từ các field chứa nội dung trùng nhau.
+1. Explain `dis_max` semantics and its score calculation formula.
+2. Understand the role of `tie_breaker` when a document matches multiple sub-queries.
+3. Distinguish `dis_max` from `bool.should` and other score-combination methods.
+4. Use `dis_max` across multiple fields, phrase matches, synonyms, or multiple text signal sources.
+5. Tune `tie_breaker` and boosts based on ranking goals.
+6. Understand the relationship between `dis_max` and `multi_match` types `best_fields` and `most_fields`.
+7. Inspect scores using `explain`, the Profile API, and evaluation query sets.
+8. Avoid double-counting scores from fields that contain duplicate content.
 
-## 2. Disjunction Max là gì?
+## 2. What is Disjunction Max?
 
-`dis_max` là một compound query nhận một danh sách query con trong mảng `queries`. Một document chỉ cần khớp **ít nhất một query con** để được trả về.
+`dis_max` is a compound query that accepts a list of sub-queries in its `queries` array. A document only needs to match **at least one sub-query** to be returned.
 
-Mỗi query con tự tính điểm theo logic của nó. `dis_max` sau đó lấy query có score cao nhất làm điểm chính. Nếu `tie_breaker` lớn hơn 0, các query con khác cũng đóng góp một phần điểm.
+Each sub-query computes its score according to its own logic. `dis_max` then takes the highest-scoring query as the primary score. If `tie_breaker` is greater than 0, other matching sub-queries also contribute a portion of their scores.
 
-Cấu trúc cơ bản:
+Basic structure:
 
 ```json
 {
@@ -62,135 +62,135 @@ Cấu trúc cơ bản:
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Query thứ nhất tìm trong `name`.
-- Query thứ hai tìm trong `description`.
-- Document khớp một trong hai field đều có thể xuất hiện.
-- Nếu document khớp cả hai, score của query tốt nhất được giữ nguyên và query còn lại đóng góp 20% score của nó.
+- The first query searches in `name`.
+- The second query searches in `description`.
+- Documents matching either field can appear.
+- If a document matches both, the higher query score is kept intact and the remaining query contributes 20% of its score.
 
-`dis_max` không gộp hai field thành một trường văn bản duy nhất. Mỗi query con vẫn chạy theo mapping, analyzer, boost và semantics riêng của field tương ứng.
+`dis_max` does not merge two fields into a single text field. Each sub-query still executes according to its respective field's mapping, analyzer, boost, and semantics.
 
-## 3. Công thức tính score của dis_max
+## 3. Score formula of dis_max
 
-Giả sử một document khớp với các query con có điểm:
+Suppose a document matches sub-queries with scores:
 
 - `s_1`
 - `s_2`
 - `s_3`
 
-Gọi `s_max` là điểm lớn nhất và `t` là `tie_breaker`. Điểm kết hợp được tính theo ý tưởng:
+Let `s_max` be the highest score and `t` be `tie_breaker`. Conceptually, the combined score is calculated as:
 
 \[
 score = s_{max} + t \times \sum_{i \ne max} s_i
 \]
 
-Trong đó chỉ các query con **thực sự khớp document** mới có score tham gia.
+Only sub-queries that **actually match the document** contribute scores.
 
-Ví dụ document có điểm từ ba nguồn:
+For example, a document has scores from three sources:
 
-| Query con | Score |
+| Sub-query | Score |
 | --- | ---: |
 | `name` | 8.0 |
 | `short_description` | 3.0 |
 | `description` | 2.0 |
 
-Nếu `tie_breaker = 0`:
+If `tie_breaker = 0`:
 
 \[
 score = 8.0
 \]
 
-Nếu `tie_breaker = 0.2`:
+If `tie_breaker = 0.2`:
 
 \[
 score = 8.0 + 0.2 \times (3.0 + 2.0) = 9.0
 \]
 
-Nếu `tie_breaker = 0.5`:
+If `tie_breaker = 0.5`:
 
 \[
 score = 8.0 + 0.5 \times (3.0 + 2.0) = 10.5
 \]
 
-Nếu `tie_breaker = 1`:
+If `tie_breaker = 1`:
 
 \[
 score = 8.0 + 3.0 + 2.0 = 13.0
 \]
 
-Các con số chỉ minh họa công thức. Score thực tế do query con tính, phụ thuộc analyzer, BM25, độ dài field, thống kê term, boost và dữ liệu trong shard.
+These numbers merely illustrate the formula. Actual scores are computed by the sub-queries and depend on analyzers, BM25, field length, term statistics, boosts, and shard data.
 
-### 3.1. Khi nào query con không khớp?
+### 3.1. What when a sub-query does not match?
 
-Giả sử document chỉ khớp `name` và `description`, còn `short_description` không khớp. Query không khớp không đóng góp điểm:
+Suppose a document only matches `name` and `description`, while `short_description` does not match. Non-matching queries contribute no score:
 
 \[
 score = \max(s_{name}, s_{description}) + t \times s_{other}
 \]
 
-Không cộng điểm bằng 0 cho một query con không khớp theo cách làm thay đổi kết quả. Document vẫn có thể được trả về vì ít nhất một nhánh đã khớp.
+A zero score from a non-matching sub-query is not added in a way that alters the result. The document can still be returned because at least one branch matched.
 
-### 3.2. tie_breaker có khoảng giá trị nào?
+### 3.2. What range does tie_breaker have?
 
-`tie_breaker` là một hệ số số thực trong khoảng từ 0 đến 1:
+`tie_breaker` is a floating-point factor between 0 and 1:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | ---: | --- |
-| `0` | Chỉ dùng điểm cao nhất; các query khớp còn lại không đóng góp |
-| `0.1` | Mỗi query phụ khớp đóng góp 10% điểm của nó |
-| `0.2` | Mỗi query phụ khớp đóng góp 20% điểm của nó |
-| `0.5` | Mỗi query phụ khớp đóng góp 50% điểm của nó |
-| `1` | Cộng toàn bộ điểm của các query con khớp |
+| `0` | Uses only the highest score; other matching queries contribute nothing |
+| `0.1` | Each secondary matching query contributes 10% of its score |
+| `0.2` | Each secondary matching query contributes 20% of its score |
+| `0.5` | Each secondary matching query contributes 50% of its score |
+| `1` | Sums the full scores of all matching sub-queries |
 
-Mặc định `tie_breaker` là `0`. Khi không chỉ định, `dis_max` chỉ dùng score tốt nhất.
+By default, `tie_breaker` is `0`. When omitted, `dis_max` uses only the best score.
 
-Không có giá trị nào tốt nhất cho mọi hệ thống. Chọn hệ số dựa trên việc **một bằng chứng phụ có đáng được thưởng thêm bao nhiêu** trong nghiệp vụ.
+There is no single best value for every system. Choose the factor based on **how much extra reward secondary evidence deserves** in your business domain.
 
-## 4. tie_breaker giải quyết vấn đề gì?
+## 4. What problem does tie_breaker solve?
 
-Giả sử hệ thống tìm sản phẩm trên hai field:
+Suppose a system searches products across two fields:
 
-- Tên sản phẩm là tín hiệu chính.
-- Mô tả là tín hiệu bổ trợ.
+- Product name is the primary signal.
+- Description is a supporting signal.
 
-Nếu dùng `dis_max` với `tie_breaker = 0`, sản phẩm khớp rất tốt ở tên sẽ được xếp hạng theo điểm tên. Việc mô tả cũng khớp không làm tăng điểm. Đây là lựa chọn hợp lý khi hai field có nội dung tương tự và ta không muốn một sản phẩm được cộng điểm hai lần cho cùng bằng chứng.
+If `dis_max` is used with `tie_breaker = 0`, a product matching strongly on the name is ranked by its name score. Matching on the description as well does not increase its score. This is a reasonable choice when two fields contain similar content and you do not want a product scored twice for the same evidence.
 
-Nếu đặt `tie_breaker = 0.2`, sản phẩm khớp ở cả tên và mô tả có thể được ưu tiên hơn sản phẩm chỉ khớp tên, nhưng phần thưởng bổ sung nhỏ hơn điểm chính.
+If `tie_breaker = 0.2` is set, a product matching both name and description can be prioritized over one matching only the name, while the extra bonus stays smaller than the main score.
 
-Nếu đặt `tie_breaker = 1`, điểm của mọi field khớp được cộng lại. Khi đó một sản phẩm có nhiều field khớp có thể vượt sản phẩm có một field khớp rất tốt. Đây có thể là hành vi mong muốn khi nhiều nguồn khớp thực sự là bằng chứng độc lập, nhưng cũng có thể làm lệch xếp hạng nếu field chứa nội dung lặp.
+If `tie_breaker = 1` is set, scores from all matching fields are summed. A product with matches across multiple fields can then overtake a product with a single very strong field match. This may be desirable when multiple matching sources are truly independent evidence, but it can also skew rankings if fields contain repeated content.
 
-### 4.1. Ví dụ về hai sản phẩm
+### 4.1. Example with two products (and a third comparison)
 
-Giả sử người dùng tìm `"tai nghe bluetooth"`:
+Suppose a user searches for `"tai nghe bluetooth"`:
 
-| Sản phẩm | Điểm tên | Điểm mô tả | Ý nghĩa |
+| Product | Name score | Description score | Meaning |
 | --- | ---: | ---: | --- |
-| A | 9.0 | Không khớp | Tên sản phẩm khớp rất mạnh |
-| B | 7.0 | 4.0 | Tên khớp tốt, mô tả cũng hỗ trợ |
-| C | 5.0 | 5.0 | Hai field cùng khớp ở mức vừa |
+| A | 9.0 | No match | Product name matches very strongly |
+| B | 7.0 | 4.0 | Name matches well, description also supports it |
+| C | 5.0 | 5.0 | Both fields match moderately |
 
-Với `tie_breaker = 0`, thứ tự theo điểm chính là A, B, C (nếu không có yếu tố khác).
+With `tie_breaker = 0`, the order by primary score is A, B, C (assuming no other factors).
 
-Với `tie_breaker = 0.2`:
+With `tie_breaker = 0.2`:
 
 - A: `9.0`
 - B: `7.0 + 0.2 × 4.0 = 7.8`
 - C: `5.0 + 0.2 × 5.0 = 6.0`
 
-Thứ tự vẫn là A, B, C, nhưng B được thưởng vì có thêm bằng chứng.
+The order remains A, B, C, but B is rewarded for having additional evidence.
 
-Với `tie_breaker = 1`:
+With `tie_breaker = 1`:
 
 - A: `9.0`
 - B: `11.0`
 - C: `10.0`
 
-B có thể vượt A vì tổng điểm nhiều field cao hơn. Đây là lý do phải chọn hệ số theo ý nghĩa của từng field và kiểm thử trên truy vấn thực.
+B can overtake A because its multi-field sum is higher. This is why the factor must be chosen according to field semantics and tested on real queries.
 
-## 5. Chuẩn bị index thực hành
+## 5. Preparing the practice index
 
-Tạo index `products-dismax-lab` với các trường text riêng biệt. Ta sẽ dùng `name` làm tín hiệu chính và `short_description`, `description` làm tín hiệu bổ trợ.
+Create the index `products-dismax-lab` with separate text fields. We will use `name` as the primary signal and `short_description`, `description` as supporting signals.
 
 ```http
 PUT /products-dismax-lab
@@ -223,7 +223,7 @@ PUT /products-dismax-lab
 }
 ```
 
-Nạp dữ liệu mẫu:
+Ingest sample data:
 
 ```http
 PUT /products-dismax-lab/_doc/a?refresh=wait_for
@@ -271,20 +271,20 @@ PUT /products-dismax-lab/_doc/d?refresh=wait_for
 }
 ```
 
-Bốn document này chỉ dùng để quan sát semantics. Score cụ thể có thể khác khi số document, shard, analyzer hoặc phiên bản thay đổi.
+These four documents are only for observing semantics. Specific scores may differ when document count, shards, analyzers, or versions change.
 
-Kiểm tra:
+Verify:
 
 ```http
 GET /products-dismax-lab/_count
 GET /products-dismax-lab/_mapping
 ```
 
-Nếu index chỉ có bốn document trên và tất cả request ghi thành công, count dự kiến là 4.
+If the index only contains the four documents above and all write requests succeeded, the expected count is 4.
 
-## 6. Truy vấn dis_max cơ bản
+## 6. Basic dis_max query
 
-Tìm cụm `tai nghe bluetooth` ở tên hoặc mô tả:
+Search for the phrase `tai nghe bluetooth` in name or descriptions:
 
 ```http
 POST /products-dismax-lab/_search
@@ -320,23 +320,23 @@ POST /products-dismax-lab/_search
 }
 ```
 
-Document có thể khớp qua bất kỳ field nào. Nếu nhiều field cùng khớp, các score phụ đóng góp 20% vào score tốt nhất.
+Documents can match through any field. If multiple fields match, secondary scores contribute 20% to the best score.
 
-### 6.1. Đọc kết quả
+### 6.1. Reading results
 
-Trong response, chú ý:
+In the response, pay attention to:
 
-- `hits.hits`: document được trả về.
-- `_id`: ID document.
-- `_score`: điểm kết hợp do `dis_max` tạo ra.
-- `_source`: nội dung nguồn.
-- `sort`: nếu request có sort riêng.
+- `hits.hits`: returned documents.
+- `_id`: document ID.
+- `_score`: combined score produced by `dis_max`.
+- `_source`: source content.
+- `sort`: if the request specifies a custom sort.
 
-Không nên kết luận một sản phẩm phù hợp hơn chỉ vì score lớn hơn trong một lần chạy nhỏ. Cần xem query, mapping, analyzer và các field đóng góp vào score.
+Do not conclude that one product is more relevant solely because its score is higher in a small test run. Inspect the query, mapping, analyzer, and contributing fields.
 
-### 6.2. tie_breaker bằng 0
+### 6.2. tie_breaker equal to 0
 
-Chạy lại với:
+Run again with:
 
 ```http
 POST /products-dismax-lab/_search
@@ -366,9 +366,9 @@ POST /products-dismax-lab/_search
 }
 ```
 
-Lúc này document chỉ dùng điểm cao nhất trong các field khớp. Nếu một sản phẩm khớp đồng thời tên và mô tả, điểm mô tả không được cộng thêm.
+Now the document uses only the highest score among matching fields. If a product matches both name and description, the description score is not added.
 
-### 6.3. tie_breaker bằng 1
+### 6.3. tie_breaker equal to 1
 
 ```http
 POST /products-dismax-lab/_search
@@ -398,15 +398,15 @@ POST /products-dismax-lab/_search
 }
 ```
 
-Với hệ số 1, điểm của tất cả query con khớp được cộng lại. So sánh top hits với hai lần chạy trước để nhận ra sản phẩm có nhiều field cùng khớp có thể được nâng thứ hạng.
+With a factor of 1, the scores of all matching sub-queries are summed. Compare the top hits with the two previous runs to see how products matching across multiple fields can rise in rank.
 
-## 7. Phân biệt dis_max và bool.should
+## 7. Distinguishing dis_max and bool.should
 
-Cả `dis_max` và `bool.should` đều có thể diễn đạt ý “khớp một trong nhiều điều kiện”. Tuy nhiên, cách tổng hợp score khác nhau.
+Both `dis_max` and `bool.should` can express "match one of multiple conditions." However, their score aggregation differs.
 
-### 7.1. bool.should cộng điểm các nhánh khớp
+### 7.1. bool.should sums scores of matching branches
 
-Ví dụ:
+Example:
 
 ```http
 POST /products-dismax-lab/_search
@@ -436,9 +436,9 @@ POST /products-dismax-lab/_search
 }
 ```
 
-Với các clause scoring trong `should`, score của document thường là tổng đóng góp từ các clause khớp. `minimum_should_match: 1` đảm bảo ít nhất một nhánh phải khớp.
+With scoring clauses in `should`, a document's score is typically the sum of contributions from matching clauses. `minimum_should_match: 1` ensures at least one branch must match.
 
-### 7.2. dis_max ưu tiên nhánh tốt nhất
+### 7.2. dis_max prioritizes the best branch
 
 ```http
 POST /products-dismax-lab/_search
@@ -468,42 +468,42 @@ POST /products-dismax-lab/_search
 }
 ```
 
-Với `tie_breaker = 0.1`, điểm tốt nhất chiếm vai trò chính; mỗi nhánh phụ khớp chỉ đóng góp 10%.
+With `tie_breaker = 0.1`, the best score plays the primary role; each secondary matching branch contributes only 10%.
 
-### 7.3. Bảng so sánh
+### 7.3. Comparison table
 
-| Tiêu chí | `dis_max` | `bool.should` |
+| Criterion | `dis_max` | `bool.should` |
 | --- | --- | --- |
-| Điều kiện xuất hiện | Khớp ít nhất một query con | Phụ thuộc `minimum_should_match` và các mệnh đề bool khác |
-| Tổng hợp score | Điểm lớn nhất + phần hệ số của các điểm còn lại | Tổng đóng góp score của các clause khớp |
-| Mục tiêu | Chọn nguồn khớp tốt nhất, thưởng nhẹ cho nguồn khác | Kết hợp nhiều tín hiệu, cho nhiều tín hiệu cùng đóng góp |
-| Điều chỉnh | `tie_breaker` | Boost từng clause và `minimum_should_match` |
-| Khi có field trùng nội dung | Có thể hạn chế cộng lặp bằng hệ số thấp | Các clause cùng khớp có thể cộng toàn bộ score |
-| Điều kiện bắt buộc khác | Có thể đặt bên trong `bool.must/filter` | Dùng trực tiếp trong cùng bool |
+| Inclusion condition | Matches at least one sub-query | Depends on `minimum_should_match` and other bool clauses |
+| Score aggregation | Max score + factor of remaining scores | Sum of score contributions from matching clauses |
+| Goal | Pick best matching source, lightly reward others | Combine multiple signals, letting many signals contribute |
+| Tuning | `tie_breaker` | Per-clause boosts and `minimum_should_match` |
+| When fields share duplicate content | Can limit double counting via low factor | Matching clauses can sum full scores |
+| Other mandatory conditions | Can be placed inside `bool.must`/`filter` | Used directly inside the same bool |
 
-**Lựa chọn theo ý nghĩa:**
+**Choosing by intent:**
 
-- Dùng `dis_max` khi các field là những **nguồn thay thế** cho cùng một ý định tìm kiếm, và field khớp tốt nhất nên quyết định phần lớn thứ hạng.
-- Dùng `bool.should` khi các clause là **những tín hiệu bổ sung độc lập** và muốn cộng điểm của từng tín hiệu.
-- Dùng `bool.must` nếu tất cả điều kiện phải thỏa.
-- Dùng `bool.filter` nếu điều kiện chỉ xác định tập document hợp lệ, không cần cộng điểm.
+- Use `dis_max` when fields are **alternative sources** for the same search intent, and the best-matching field should mostly decide the ranking.
+- Use `bool.should` when clauses are **independent additive signals** and you want each signal's score summed.
+- Use `bool.must` if all conditions must hold.
+- Use `bool.filter` if conditions only define the valid document set without needing score contributions.
 
-### 7.4. minimum_should_match không phải tie_breaker
+### 7.4. minimum_should_match is not tie_breaker
 
-`minimum_should_match` điều khiển **số clause cần khớp để document được nhận** trong bool query. `tie_breaker` điều khiển **mức đóng góp score của các query con khớp thêm** trong dis_max.
+`minimum_should_match` controls **how many clauses must match for a document to be accepted** in a bool query. `tie_breaker` controls **how much additional matching sub-queries contribute to the score** in `dis_max`.
 
-Hai tham số giải quyết hai vấn đề khác nhau:
+The two parameters solve different problems:
 
-- Một query có thể yêu cầu khớp ít nhất hai trong ba clause bằng `minimum_should_match: 2`.
-- Một query có thể cho phép chỉ một clause khớp nhưng thưởng thêm nếu các clause khác cũng khớp bằng `tie_breaker`.
+- A query can require matching at least two of three clauses using `minimum_should_match: 2`.
+- A query can allow a single clause match while rewarding extra matching clauses using `tie_breaker`.
 
-Không thể thay một tham số bằng tham số kia.
+One parameter cannot substitute for the other.
 
-## 8. Kết hợp dis_max với điều kiện filter
+## 8. Combining dis_max with filter conditions
 
-Trong ứng dụng tìm kiếm sản phẩm, tên/mô tả là tín hiệu relevance, còn category và trạng thái còn hàng là điều kiện bắt buộc.
+In product search applications, name/description are relevance signals, whereas category and availability are mandatory conditions.
 
-Ta có thể đặt `dis_max` bên trong `bool.must` và các filter bên cạnh:
+We can place `dis_max` inside `bool.must` alongside filters:
 
 ```http
 POST /products-dismax-lab/_search
@@ -562,21 +562,21 @@ POST /products-dismax-lab/_search
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Sản phẩm phải thuộc category audio.
-- Giá phải không quá 2.500.000.
-- Trong các field văn bản, tên được boost cao nhất.
-- Mô tả ngắn và mô tả chi tiết đóng góp ít hơn.
-- Khi nhiều field cùng khớp, tie breaker 0.15 thưởng nhẹ cho các tín hiệu phụ.
+- The product must belong to category `audio`.
+- Price must not exceed 2,500,000.
+- Among text fields, `name` receives the highest boost.
+- `short_description` and `description` contribute less.
+- When multiple fields match, a `tie_breaker` of 0.15 lightly rewards secondary signals.
 
-Filter không đóng góp vào score, còn `dis_max` nằm trong query context nên score được dùng để xếp hạng.
+Filters do not contribute to the score, while `dis_max` sits in query context so its score is used for ranking.
 
-### 8.1. Đừng đặt dis_max trong filter nếu muốn tie_breaker ảnh hưởng xếp hạng
+### 8.1. Do not put dis_max in filter if you want tie_breaker to affect ranking
 
-Nếu đặt `dis_max` trong `bool.filter`, Elasticsearch chỉ dùng kết quả có/không của query đó. Score của các query con không được dùng để xếp hạng từ filter context.
+If you place `dis_max` inside `bool.filter`, Elasticsearch only uses the match/no-match result of that query. Sub-query scores are not used for ranking from filter context.
 
-Ví dụ dưới đây vẫn lọc document theo một trong các field, nhưng `tie_breaker` không còn tác động tới score kết quả:
+The example below still filters documents by one of the fields, but `tie_breaker` no longer affects result scores:
 
 ```http
 POST /products-dismax-lab/_search
@@ -607,16 +607,16 @@ POST /products-dismax-lab/_search
 }
 ```
 
-Nếu mục tiêu là ranking theo mức độ khớp, hãy đặt query scoring trong `must` hoặc ở vị trí query context phù hợp.
+If the goal is ranking by match quality, place scoring queries inside `must` or an appropriate query context position.
 
-## 9. Boost từng nguồn điểm
+## 9. Boosting individual scoring sources
 
-`boost` và `tie_breaker` là hai cơ chế khác nhau:
+`boost` and `tie_breaker` are two distinct mechanisms:
 
-- `boost` thay đổi trọng số của một query hoặc field.
-- `tie_breaker` xác định phần score của các nhánh khớp bổ sung được cộng vào score tốt nhất.
+- `boost` adjusts the weight of a query or field.
+- `tie_breaker` determines the fraction of additional matching branches' scores added to the best score.
 
-Ví dụ:
+Example:
 
 ```http
 POST /products-dismax-lab/_search
@@ -655,11 +655,11 @@ POST /products-dismax-lab/_search
 }
 ```
 
-Tên sản phẩm được xem là nguồn bằng chứng mạnh hơn. Tuy nhiên, boost 4 không có nghĩa score cuối cùng luôn gấp bốn lần mọi query khác trong mọi trường hợp. Boost tương tác với scoring của query con và các thành phần score khác.
+Product name is treated as a stronger source of evidence. However, a boost of 4 does not mean the final score is always four times that of any other query in all situations. Boost interacts with sub-query scoring and other score components.
 
-### 9.1. Boost ở query ngoài
+### 9.1. Boost on the outer query
 
-Có thể đặt `boost` cho toàn bộ `dis_max`:
+You can apply `boost` to the entire `dis_max` query:
 
 ```http
 POST /products-dismax-lab/_search
@@ -685,13 +685,13 @@ POST /products-dismax-lab/_search
 }
 ```
 
-Boost ngoài tác động lên điểm kết hợp của query `dis_max`. Nếu vừa boost query con vừa boost query cha, cần ghi lại mục đích từng hệ số để tránh nhân trọng số quá mạnh.
+The outer boost affects the combined score of the `dis_max` query. If both child queries and the parent query are boosted, document the intent of each factor to avoid multiplying weights excessively.
 
-### 9.2. Không dùng boost thay cho filter
+### 9.2. Do not use boost in place of filter
 
-Nếu sản phẩm hết hàng không được phép xuất hiện, không nên chỉ giảm boost của sản phẩm đó. Boost chỉ ảnh hưởng thứ hạng; document vẫn có thể xuất hiện.
+If out-of-stock products must not appear, do not merely lower their boost. Boost only affects ranking; the documents can still appear.
 
-Hãy dùng filter hoặc điều kiện nghiệp vụ để loại document không hợp lệ:
+Use filters or business rules to exclude invalid documents:
 
 ```http
 POST /products-dismax-lab/_search
@@ -718,11 +718,11 @@ POST /products-dismax-lab/_search
 }
 ```
 
-Lab mapping trước đó chưa khai báo field `available`. Ví dụ này minh họa cấu trúc cho một mapping có field boolean `available`; nếu chạy trên index hiện tại, hãy thêm field vào index mới hoặc bỏ filter đó.
+The earlier lab mapping did not declare the `available` field. This example illustrates a structure for a mapping with a boolean `available` field; if running on the current index, add the field to a new index or remove that filter.
 
-## 10. Dis_max trong tìm kiếm nhiều field
+## 10. Dis_max in multi-field search
 
-Một ứng dụng thường tìm cùng một cụm từ trên nhiều field. Có thể viết rõ từng query con bằng `dis_max`:
+An application frequently searches the same phrase across multiple fields. You can write out each sub-query explicitly using `dis_max`:
 
 ```http
 POST /products-dismax-lab/_search
@@ -752,11 +752,11 @@ POST /products-dismax-lab/_search
 }
 ```
 
-Ưu điểm là nhìn thấy rõ từng field, query type và cách kết hợp score. Nhược điểm là request dài nếu có nhiều field hoặc nhiều biến thể truy vấn.
+The advantage is seeing each field, query type, and score combination explicitly. The drawback is verbose requests when there are many fields or query variants.
 
-### 10.1. multi_match kiểu best_fields
+### 10.1. multi_match with type best_fields
 
-`multi_match` có type `best_fields` được thiết kế cho trường hợp tìm cùng nội dung trên nhiều field và ưu tiên field có điểm tốt nhất. Kiểu này kết hợp các match query theo semantics gần với `dis_max`, đồng thời hỗ trợ `tie_breaker`.
+`multi_match` with `type: best_fields` is designed for searching the same content across multiple fields while prioritizing the best-scoring field. This type combines match queries with semantics close to `dis_max` and also supports `tie_breaker`.
 
 ```http
 POST /products-dismax-lab/_search
@@ -776,20 +776,20 @@ POST /products-dismax-lab/_search
 }
 ```
 
-Ở đây:
+Here:
 
-- `name^3` boost field name.
-- `short_description^1.5` boost mô tả ngắn.
-- `description` có boost mặc định.
-- `tie_breaker` cho phép field khớp phụ đóng góp một phần score.
+- `name^3` boosts the `name` field.
+- `short_description^1.5` boosts the short description.
+- `description` uses the default boost.
+- `tie_breaker` lets secondary matching fields contribute a fraction of their score.
 
-`best_fields` phù hợp khi một field riêng lẻ chứa phần lớn bằng chứng liên quan. Nếu query nhiều từ và muốn mọi từ có thể được tìm thấy ở các field khác nhau, cần cân nhắc semantics của `cross_fields` thay vì mặc định dùng `best_fields`.
+`best_fields` fits when an individual field holds most of the relevant evidence. If a multi-word query needs terms matched across different fields, consider `cross_fields` semantics instead of defaulting to `best_fields`.
 
-### 10.2. multi_match kiểu most_fields
+### 10.2. multi_match with type most_fields
 
-`most_fields` phù hợp khi cùng nội dung được index theo nhiều cách, ví dụ một field text chuẩn, một field không dấu hoặc một field dùng analyzer khác. Các field match có thể cùng đóng góp score.
+`most_fields` fits when the same content is indexed in multiple ways—for instance, a standard text field, a folded-accent field, or a field using another analyzer. Matching fields can combine their scores.
 
-Ví dụ:
+Example:
 
 ```http
 POST /products-dismax-lab/_search
@@ -808,25 +808,25 @@ POST /products-dismax-lab/_search
 }
 ```
 
-Ví dụ giả định mapping có các subfield `name.folded` và `name.shingles`. `most_fields` dùng cách kết hợp thiên về cộng điểm các field khớp, khác mục tiêu ưu tiên một field tốt nhất của `best_fields`.
+This example assumes the mapping has subfields `name.folded` and `name.shingles`. `most_fields` favors summing scores across matching fields, unlike `best_fields`' goal of prioritizing a single best field.
 
-Không tạo subfield analyzer khác nhau chỉ để tăng score; mỗi field phải phục vụ một mục tiêu tìm kiếm có thể giải thích và kiểm thử.
+Do not create analyzer subfields solely to inflate scores; every field should serve an explainable and testable search purpose.
 
-### 10.3. best_fields, most_fields và cross_fields
+### 10.3. best_fields, most_fields, and cross_fields
 
-| Kiểu | Cách kết hợp khái quát | Trường hợp phù hợp |
+| Type | General combination approach | Appropriate use case |
 | --- | --- | --- |
-| `best_fields` | Ưu tiên field có điểm tốt nhất; có `tie_breaker` cho field khác | Một field thường chứa phần lớn thông tin liên quan |
-| `most_fields` | Cộng đóng góp từ các field khớp | Nhiều biểu diễn của cùng nội dung bổ sung cho nhau |
-| `cross_fields` | Tìm theo từng term xuyên qua các field có analyzer tương thích | Tên người hoặc dữ liệu chia thành nhiều field mà từ có thể nằm ở field khác nhau |
+| `best_fields` | Prioritizes best-scoring field; optional `tie_breaker` for others | A single field typically contains most relevant info |
+| `most_fields` | Sums contributions from matching fields | Multiple representations of the same content complement each other |
+| `cross_fields` | Searches term-by-term across fields with compatible analyzers | Person names or data split across fields where terms can reside in different fields |
 
-`cross_fields` có semantics term-centric và không đơn giản là một `dis_max` thông thường. Cần xem xét analyzer, field grouping và boost. Đừng chọn chỉ theo tên kiểu query; hãy dựa vào cách dữ liệu được chia field và mục tiêu tìm kiếm.
+`cross_fields` has term-centric semantics and is not simply a standard `dis_max`. You must examine analyzers, field grouping, and boosts. Do not choose based solely on the query type name; base your choice on how data is split across fields and your search goal.
 
-## 11. Kết hợp phrase match và match thông thường
+## 11. Combining phrase match and regular match
 
-Một chiến lược phổ biến là ưu tiên cụm từ khớp chính xác trong tên, nhưng vẫn cho phép kết quả khớp các từ riêng lẻ trong mô tả.
+A common strategy is prioritizing exact phrase matches in the name while still allowing matches on individual words in the description.
 
-Ví dụ:
+Example:
 
 ```http
 POST /products-dismax-lab/_search
@@ -865,35 +865,35 @@ POST /products-dismax-lab/_search
 }
 ```
 
-Mục tiêu:
+Goals:
 
-- Cụm từ khớp trong tên có điểm ưu tiên.
-- Tên có các từ liên quan nhưng không đúng thứ tự vẫn có cơ hội được tìm thấy.
-- Mô tả có thể hỗ trợ thêm.
-- Các nhánh phụ chỉ đóng góp 15% khi document khớp nhiều nhánh.
+- Phrase matches in the name get priority scoring.
+- Names containing relevant words out of order still have a chance to be found.
+- Descriptions can provide supporting evidence.
+- Secondary branches contribute only 15% when a document matches multiple branches.
 
-### 11.1. Tránh cộng hai lần cùng một bằng chứng
+### 11.1. Avoiding double-counting the same evidence
 
-Nếu `match_phrase` và `match` trên cùng field đều khớp cùng nội dung, chúng không phải hai nguồn dữ liệu độc lập. `tie_breaker` nhỏ giúp hạn chế tác động của nhánh phụ, nhưng không tự giải quyết mọi trường hợp scoring lặp.
+If both `match_phrase` and `match` on the same field match the exact same content, they are not two independent data sources. A small `tie_breaker` helps dampen secondary branch effects, though it does not solve every case of duplicate scoring by itself.
 
-Hãy thử:
+Try testing:
 
-- Chỉ dùng phrase query.
-- Chỉ dùng match query.
-- Kết hợp bằng dis_max với hệ số 0.
-- Tăng hệ số từng bước và so sánh top-k.
+- Phrase query alone.
+- Match query alone.
+- Combining them via `dis_max` with factor `0`.
+- Incrementally increasing the factor and comparing top-k.
 
-Nếu phrase match đã đủ ưu tiên, có thể dùng bool query với phrase là tín hiệu boost riêng thay vì tạo nhiều nhánh trùng lặp. Chọn cấu trúc rõ nhất cho mục tiêu ranking.
+If phrase matching is purely a boost signal, you can use a `bool` query with `match_phrase` as a dedicated boost signal rather than creating overlapping branches. Choose the clearest structure for your ranking goal.
 
-## 12. Dis_max với synonym và nhiều analyzer
+## 12. Dis_max with synonyms and multiple analyzers
 
-Một sản phẩm có thể được tìm bằng tên chính thức hoặc từ đồng nghĩa:
+A product might be searched using its official name or synonyms:
 
 - `"tai nghe"`.
 - `"headphone"`.
 - `"headset"`.
 
-Có thể dùng query con cho các biểu diễn khác nhau:
+Sub-queries can be used for different representations:
 
 ```http
 POST /products-dismax-lab/_search
@@ -924,65 +924,65 @@ POST /products-dismax-lab/_search
 }
 ```
 
-Đây là minh họa nhiều nguồn điểm. Trong hệ thống thực, nên cân nhắc synonym graph/token filter và analyzer phù hợp trước khi nhân số query con. Synonym có thể làm query phức tạp hơn và thay đổi cách phrase match hoạt động.
+This illustrates multiple scoring sources. In production systems, consider synonym graphs/token filters and suitable analyzers before multiplying sub-queries. Synonyms can make queries more complex and alter how phrase matching behaves.
 
-### 12.1. Nhiều analyzer có thể tạo score không tương đương
+### 12.1. Multiple analyzers can produce incomparable scores
 
-Nếu hai field dùng analyzer khác nhau, cùng một câu truy vấn có thể tạo số token, vị trí và thống kê term khác nhau. Score giữa hai query con không phải lúc nào cũng so sánh công bằng theo trực giác.
+If two fields use different analyzers, the same query string can generate different token counts, positions, and term statistics. Scores across two sub-queries are not always intuitively comparable on equal footing.
 
-Ví dụ field tiếng Việt có analyzer tùy chỉnh và field tiếng Anh dùng analyzer khác. Query con có thể khớp với độ mạnh khác nhau do cách token hóa, stopword, stemming và độ dài field.
+For instance, a Vietnamese field with a custom analyzer and an English field using another analyzer. Sub-queries may match with different strengths due to tokenization, stopwords, stemming, and field length.
 
-Trước khi điều chỉnh `tie_breaker`, hãy xác minh:
+Before tuning `tie_breaker`, verify:
 
-1. Analyzer thực tế bằng `_analyze`.
-2. Các term được index trong field.
-3. Boost của từng query con.
-4. Độ dài và tần suất nội dung trên từng field.
-5. Những query mẫu có relevance judgment.
+1. Actual analyzers using `_analyze`.
+2. Terms indexed in each field.
+3. Boosts on each sub-query.
+4. Field lengths and term frequencies per field.
+5. Sample queries with relevance judgments.
 
-## 13. tie_breaker và độ trùng lặp nội dung giữa các field
+## 13. tie_breaker and content overlap between fields
 
-Đây là một trong những lý do quan trọng để chọn hệ số phù hợp.
+This is one of the primary reasons for choosing an appropriate factor.
 
-Giả sử `name` được sao chép nguyên văn vào `short_description` và `description`. Khi người dùng tìm một cụm, cả ba field cùng match gần như cùng một bằng chứng. Nếu cộng toàn bộ score, document có thể được thưởng ba lần chỉ vì cùng nội dung xuất hiện ở ba nơi.
+Suppose `name` is copied verbatim into `short_description` and `description`. When a user searches a phrase, all three fields match almost the exact same evidence. Summing full scores could reward a document three times merely because the same text appears in three places.
 
-Ngược lại, nếu `description` có thông tin bổ sung thực sự khác tên, việc match cả hai có thể là tín hiệu liên quan mạnh hơn.
+Conversely, if `description` adds genuinely distinct information beyond `name`, matching both may be a stronger relevance signal.
 
-| Mối quan hệ giữa field | Hướng thiết kế |
+| Relationship between fields | Design guidance |
 | --- | --- |
-| Nội dung gần như trùng lặp | `tie_breaker` thấp hoặc bằng 0 |
-| Một field chính, field khác bổ trợ | Hệ số nhỏ đến vừa, đo trên dữ liệu |
-| Nhiều nguồn bằng chứng độc lập | Có thể dùng hệ số cao hơn |
-| Các field là điều kiện bắt buộc | Dùng `bool.must`, không dùng dis_max |
-| Field chỉ để lọc | Đưa vào `bool.filter` |
+| Content nearly identical | Low `tie_breaker` or `0` |
+| One primary field, others supporting | Small to moderate factor, measured on data |
+| Multiple independent evidence sources | Higher factor may be appropriate |
+| Fields are mandatory conditions | Use `bool.must`, not `dis_max` |
+| Field is for filtering only | Put in `bool.filter` |
 
-Không thể chỉ nhìn schema để biết hai field độc lập đến đâu. Hãy kiểm tra dữ liệu thật và cách pipeline ingest tạo các field.
+You cannot tell how independent two fields are just by reading the schema. Inspect actual data and how the ingestion pipeline populates the fields.
 
-## 14. Score là tín hiệu xếp hạng, không phải xác suất
+## 14. Score is a ranking signal, not a probability
 
-`_score` là điểm relevance do query tính toán. Nó không mặc định nằm trong khoảng 0 đến 1 và không phải xác suất document đúng.
+`_score` is a relevance score computed by the query. It does not default to a 0-to-1 range and is not a probability that the document is correct.
 
-Với `dis_max`, score chịu ảnh hưởng của:
+With `dis_max`, scores are influenced by:
 
-- Score từ mỗi query con.
-- Boost bên trong từng query.
+- Scores from each sub-query.
+- Boosts inside each query.
 - `tie_breaker`.
-- Analyzer và tokenization.
-- BM25 và thống kê term.
-- Độ dài field, tần suất term và dữ liệu trong shard.
-- Các query wrapper khác như `function_score` hoặc `constant_score`.
+- Analyzers and tokenization.
+- BM25 and term statistics.
+- Field length, term frequency, and shard data.
+- Other wrapper queries such as `function_score` or `constant_score`.
 
-Vì thế, không nên đưa ra quy tắc kiểu “score lớn hơn 10 nghĩa là chắc chắn liên quan”. Nếu cần ngưỡng nghiệp vụ, phải hiệu chuẩn dựa trên tập đánh giá và phiên bản dữ liệu thực tế.
+Therefore, avoid rules like "score > 10 means definitely relevant." If a business threshold is needed, calibrate it against an evaluation dataset and the actual data version.
 
-### 14.1. So sánh score giữa các truy vấn khác nhau
+### 14.1. Comparing scores across different queries
 
-Score từ hai query khác nhau không nhất thiết so sánh trực tiếp được. Ví dụ query A có một field và query B có ba field với tie breaker. Thang điểm có thể khác do số nhánh và cách boost.
+Scores from two different queries are not necessarily directly comparable. For example, query A targets one field while query B targets three fields with a tie-breaker. The score scale can differ depending on branch count and boosts.
 
-Nếu ứng dụng cần hợp nhất kết quả từ nhiều truy vấn độc lập hoặc nhiều nguồn retrieval, cần chiến lược ranking rõ ràng hơn; không chỉ cộng score tùy tiện.
+If an application needs to merge results from independent queries or retrieval sources, a clearer ranking strategy is needed rather than arbitrarily adding scores.
 
-## 15. Kiểm tra score bằng Explain API
+## 15. Inspecting scores with the Explain API
 
-Để hiểu vì sao một document có score cụ thể, dùng Explain API:
+To understand why a document received a specific score, use the Explain API:
 
 ```http
 GET /products-dismax-lab/_explain/a
@@ -1012,19 +1012,19 @@ GET /products-dismax-lab/_explain/a
 }
 ```
 
-Explain response có thể cho thấy:
+The Explain response shows:
 
-- Document có match query con nào.
-- Score của từng nhánh.
-- Nhánh nào có score lớn nhất.
-- Phần đóng góp từ các nhánh phụ.
-- Các yếu tố scoring bên trong query con.
+- Which sub-queries the document matched.
+- Scores of individual branches.
+- Which branch had the highest score.
+- The contribution from secondary branches.
+- Scoring factors inside each sub-query.
 
-Cấu trúc response Explain khá dài. Hãy tập trung vào phần mô tả score và cây con, thay vì chỉ lấy con số tổng.
+Explain responses can be quite long. Focus on the score descriptions and subtree structure rather than only reading the final total.
 
-### 15.1. explain trong Search API
+### 15.1. explain in the Search API
 
-Có thể bật explain cho các hit trong một search request:
+You can enable `explain` for hits within a search request:
 
 ```http
 POST /products-dismax-lab/_search
@@ -1050,13 +1050,13 @@ POST /products-dismax-lab/_search
 }
 ```
 
-`explain` tăng kích thước response và chi phí xử lý. Chỉ bật khi debug một tập kết quả nhỏ, không bật mặc định cho mọi truy vấn production.
+`explain` increases response size and processing cost. Enable it only when debugging a small result set, not by default on every production query.
 
-## 16. Profile API và chi phí thực thi dis_max
+## 16. Profile API and dis_max execution cost
 
-`dis_max` không làm biến mất công việc của query con. Nếu có nhiều query con, mỗi nhánh có thể cần phân tích, tra term, tính score và kết hợp kết quả.
+`dis_max` does not eliminate the work of its sub-queries. If there are many sub-queries, each branch may need to analyze text, look up terms, compute scores, and combine results.
 
-Dùng Profile API trong lab:
+Use the Profile API in the lab:
 
 ```http
 POST /products-dismax-lab/_search
@@ -1087,21 +1087,21 @@ POST /products-dismax-lab/_search
 }
 ```
 
-Profile giúp quan sát query tree và thời gian thực thi trên shard. Nó có overhead và không đại diện đầy đủ cho latency end-to-end như network, queue, fetch và serialization.
+Profile helps observe the query tree and shard execution time. It adds overhead and does not capture full end-to-end latency such as network, queuing, fetch, and serialization.
 
-### 16.1. Số lượng query con ảnh hưởng thế nào?
+### 16.1. How does sub-query count affect performance?
 
-Nếu có hàng chục field, mỗi field lại có nhiều query con như match, phrase, fuzzy hoặc synonym expansion, query tree có thể lớn và tốn CPU. Đừng mở rộng danh sách field chỉ để “tăng recall” mà không kiểm tra:
+If there are dozens of fields, each with multiple sub-queries such as match, phrase, fuzzy, or synonym expansions, the query tree can become large and CPU-intensive. Do not expand the field list just to "boost recall" without checking:
 
-- Field nào thật sự có dữ liệu hữu ích?
-- Có nhiều field sao chép cùng nội dung không?
-- Analyzer có tương thích không?
-- Có thể dùng `multi_match` thay cho viết tay nhiều query không?
-- Có thể chuyển điều kiện không cần score sang filter không?
+- Which fields actually contain useful data?
+- Do multiple fields copy the same content?
+- Are analyzers compatible?
+- Can `multi_match` replace manually written queries?
+- Can non-scoring conditions be moved to `filter`?
 
-### 16.2. Giám sát search latency
+### 16.2. Monitoring search latency
 
-Một số API quan sát:
+Some observation APIs:
 
 ```http
 GET /_nodes/stats/indices/search,thread_pool,jvm?pretty
@@ -1109,65 +1109,65 @@ GET /_cat/thread_pool/search?v
 GET /_cat/nodes?v&h=name,cpu,heap.percent,ram.percent
 ```
 
-Kết hợp với latency p50/p95/p99 ở client, `took` của Elasticsearch, số shard, GC, queue và tỷ lệ timeout. Một query có profile time thấp vẫn có thể chậm ở phía client do network hoặc tải hệ thống.
+Combine these with client-side p50/p95/p99 latency, Elasticsearch `took`, shard counts, GC, queues, and timeout rates. A query with low profile time can still be slow on the client due to network or system load.
 
-## 17. Các lỗi thường gặp khi thiết kế dis_max
+## 17. Common mistakes when designing dis_max
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `tie_breaker = 1` mặc định | Field trùng nội dung có thể cộng điểm lặp | Bắt đầu từ 0 và tăng theo bằng chứng |
-| Nghĩ tie_breaker quyết định document cần match bao nhiêu nhánh | Nhầm scoring với điều kiện lọc | Dùng minimum_should_match trong bool khi cần |
-| Đặt dis_max trong filter nhưng mong score thay đổi | Filter context bỏ qua scoring | Đặt dis_max trong query context |
-| Dùng dis_max khi mọi điều kiện đều bắt buộc | Document chỉ match một nhánh vẫn có thể xuất hiện | Dùng bool.must |
-| Dùng bool.should khi muốn chỉ giữ score cao nhất | Các nhánh khớp có thể cộng toàn bộ điểm | Dùng dis_max |
-| Tăng tie_breaker để sửa field boost sai | Ranking khó kiểm soát | Điều chỉnh boost và chất lượng query con |
-| Nhân quá nhiều field giống nhau | Score bị cộng từ nội dung trùng | Kiểm tra dữ liệu ingest và giảm nhánh |
-| So sánh score tuyệt đối giữa query khác nhau | Kết luận relevance sai | Dùng tập đánh giá và so sánh thứ hạng |
-| Không kiểm tra analyzer | Các nhánh match khác nhau ngoài dự kiến | Dùng _analyze và mapping |
-| Bật explain/profile trên mọi request | Response lớn và overhead | Chỉ bật khi chẩn đoán |
-| Dùng tie_breaker như xác suất | Diễn giải sai điểm | Xem đây là hệ số cộng score |
-| Chỉ test một truy vấn | Không phát hiện ranking lệch trên nhóm query khác | Tạo bộ truy vấn đánh giá đại diện |
+| Using `tie_breaker = 1` by default | Fields with duplicate content may double-count scores | Start at 0 and increase based on evidence |
+| Thinking `tie_breaker` decides how many branches must match | Confusing scoring with filtering conditions | Use `minimum_should_match` in `bool` when needed |
+| Placing `dis_max` in `filter` expecting scores to change | Filter context ignores scoring | Put `dis_max` in query context |
+| Using `dis_max` when all conditions are mandatory | Documents matching only one branch can still appear | Use `bool.must` |
+| Using `bool.should` when only the highest score should count | Matching branches can sum all scores | Use `dis_max` |
+| Increasing `tie_breaker` to compensate for poor field boosts | Ranking becomes hard to control | Tune boosts and sub-query quality |
+| Multiplying too many similar fields | Scores inflate from duplicated content | Inspect ingest data and reduce branches |
+| Comparing absolute scores across different queries | Wrong relevance conclusions | Use an evaluation set and compare rankings |
+| Not checking analyzers | Branches match differently than expected | Use `_analyze` and inspect mappings |
+| Enabling `explain`/`profile` on every request | Large responses and overhead | Enable only for diagnostics |
+| Treating `tie_breaker` like a probability | Misinterpreting scores | Treat it as a score addition multiplier |
+| Testing with only one query | Fails to detect ranking skew on other query groups | Build a representative evaluation query set |
 
-## 18. Quy trình chọn tie_breaker
+## 18. Process for choosing tie_breaker
 
-Có thể thực hiện theo quy trình:
+You can follow this process:
 
-1. **Xác định nguồn điểm:** liệt kê field/query con và vai trò của từng nguồn.
-2. **Phân loại nội dung:** field nào là nguồn chính, field nào bổ sung, field nào trùng dữ liệu.
-3. **Thiết lập baseline:** chạy `dis_max` với `tie_breaker = 0`.
-4. **Tạo tập truy vấn đánh giá:** bao gồm truy vấn khớp tên, mô tả, nhiều field, phrase và trường hợp không khớp.
-5. **Đặt relevance judgment:** xác định document nào phù hợp hơn theo nghiệp vụ.
-6. **Thử các hệ số nhỏ:** ví dụ 0.1, 0.2, 0.3; đây là điểm bắt đầu thử nghiệm, không phải giá trị khuyến nghị phổ quát.
-7. **So sánh top-k:** xem thứ tự, precision@k, recall@k hoặc nDCG nếu có nhãn đánh giá.
-8. **Kiểm tra explain:** xác minh score đến từ nhánh nào và vì sao.
-9. **Đo hiệu năng:** latency, CPU, heap, shard và số query con.
-10. **Triển khai có quan sát:** theo dõi tỷ lệ click/chuyển đổi hoặc tín hiệu đánh giá phù hợp và rollback khi ranking xấu đi.
+1. **Identify scoring sources:** list fields/sub-queries and the role of each source.
+2. **Classify content:** which fields are primary, which are supporting, and which duplicate data.
+3. **Establish a baseline:** run `dis_max` with `tie_breaker = 0`.
+4. **Build an evaluation query set:** include queries matching name, description, multi-field, phrases, and non-matching cases.
+5. **Define relevance judgments:** determine which documents are better matches according to business needs.
+6. **Test small factors:** e.g., 0.1, 0.2, 0.3; these are experimental starting points, not universal recommendations.
+7. **Compare top-k:** examine ordering, precision@k, recall@k, or nDCG if relevance labels exist.
+8. **Inspect explain output:** verify which branches contribute to the score and why.
+9. **Measure performance:** latency, CPU, heap, shards, and sub-query count.
+10. **Deploy with observability:** track click-through/conversion rates or suitable evaluation signals, and roll back if ranking degrades.
 
-### 18.1. Không tune chỉ dựa trên một query
+### 18.1. Do not tune based on a single query
 
-Một hệ số tốt cho truy vấn tên sản phẩm có thể không tốt cho truy vấn mô tả dài. Query có từ phổ biến, từ hiếm, nhiều từ hoặc synonym sẽ tạo score khác nhau.
+A factor that works well for product name queries may not work well for long descriptive queries. Queries with common words, rare words, multiple words, or synonyms generate different score profiles.
 
-Bộ đánh giá nên bao gồm các tình huống thực tế và nhóm truy vấn khác nhau. Nếu hệ thống đa ngôn ngữ, cần có mẫu theo từng ngôn ngữ/analyzer.
+The evaluation set should cover real-world scenarios and diverse query groups. If the system is multilingual, include samples for each language/analyzer.
 
-### 18.2. Thay đổi score có thể đổi thứ hạng dù hits không đổi
+### 18.2. Score changes can alter ranking even when hits stay the same
 
-`tie_breaker` thường không thay đổi điều kiện một document có match ít nhất một query con hay không. Nhưng nó có thể thay đổi thứ tự các hit.
+`tie_breaker` usually does not change whether a document matches at least one sub-query. However, it can change the order of hits.
 
-Vì vậy, kiểm tra hai khía cạnh riêng:
+Therefore, verify two aspects separately:
 
-- **Recall/tập document:** document nào được trả về?
-- **Ranking:** document nào đứng trước và vì sao?
+- **Recall/document set:** which documents are returned?
+- **Ranking:** which documents come first and why?
 
-Một thay đổi ranking có thể không làm số hit thay đổi nhưng vẫn ảnh hưởng lớn tới trải nghiệm người dùng.
+A ranking change may not change the hit count yet still strongly impact user experience.
 
-## 19. Tích hợp Java và Spring Data Elasticsearch
+## 19. Java and Spring Data Elasticsearch integration
 
-Trong Java, có thể xây compound query bằng Elasticsearch Java API Client hoặc Spring Data Elasticsearch. Cú pháp builder phụ thuộc phiên bản thư viện; ý tưởng là tạo danh sách query con rồi đặt trong `dis_max` cùng hệ số `tie_breaker`.
+In Java, compound queries can be built using the Elasticsearch Java API Client or Spring Data Elasticsearch. Builder syntax depends on the library version; the idea is to create a list of sub-queries and place them inside `dis_max` with `tie_breaker`.
 
-Mã giả:
+Pseudocode:
 
 ```java
-// Pseudocode: builder/API cụ thể phụ thuộc phiên bản client.
+// Pseudocode: specific builder/API depends on the client version.
 Query nameQuery = matchQuery("name", userText, 3.0);
 Query shortDescriptionQuery =
     matchQuery("short_description", userText, 1.5);
@@ -1183,37 +1183,37 @@ Query relevanceQuery = disMaxQuery(
     0.2
 );
 
-// Kết hợp query scoring với filter nghiệp vụ.
+// Combine the scoring query with business filters.
 Query finalQuery = boolQuery()
     .must(relevanceQuery)
     .filter(termQuery("category", "audio"));
 ```
 
-Đây là mã giả để mô tả cấu trúc, không phải API có sẵn dùng nguyên trạng. Khi triển khai:
+This is pseudocode describing structure, not an out-of-the-box API to copy verbatim. When implementing:
 
-- Dùng đúng query builder của phiên bản Elasticsearch Java API Client hoặc Spring Data.
-- Xác minh field mapping và analyzer trước khi tạo query.
-- Đặt boost ở field/query đúng nơi.
-- Chỉ truyền `tie_breaker` trong query hỗ trợ nó.
-- Không nối JSON/query string thủ công từ input.
-- Kiểm tra response score và lỗi shard.
-- Đo latency và ranking trên dữ liệu đại diện.
+- Use the exact query builders of your Elasticsearch Java API Client or Spring Data version.
+- Verify field mappings and analyzers before constructing queries.
+- Apply boosts on the proper fields/queries.
+- Pass `tie_breaker` only on queries that support it.
+- Never manually concatenate JSON/query strings from user input.
+- Check response scores and shard errors.
+- Measure latency and ranking on representative data.
 
-### 19.1. Đưa tie_breaker thành cấu hình có kiểm soát
+### 19.1. Manage tie_breaker as controlled configuration
 
-Không nên để frontend tự gửi một hệ số bất kỳ. Có thể quản lý hệ số ở cấu hình backend theo use case, ví dụ:
+Do not let the frontend pass an arbitrary factor. Manage the factor in backend configuration per use case, for example:
 
-- Tìm sản phẩm: hệ số thấp nếu tên và mô tả có thể lặp.
-- Tìm tài liệu: hệ số vừa nếu title và body là nguồn bằng chứng bổ trợ.
-- Tìm mã: thường dùng exact/prefix thay vì nhiều nguồn score văn bản.
+- Product search: low factor if name and description may overlap.
+- Document search: moderate factor if title and body are complementary evidence sources.
+- Code/SKU lookup: typically uses exact/prefix matching rather than multiple text-scoring sources.
 
-Các giá trị cụ thể phải được đánh giá trên tập truy vấn thật. Nếu thay đổi hệ số, ghi lại phiên bản cấu hình để có thể so sánh và rollback.
+Concrete values must be evaluated on real query sets. When changing a factor, version the configuration so results can be compared and rolled back.
 
-## 20. Bài lab tổng hợp
+## 20. Comprehensive lab
 
-Lab dùng index `products-dismax-lab` đã tạo ở mục 5.
+This lab uses the `products-dismax-lab` index created in section 5.
 
-### Bài A — Baseline với tie_breaker bằng 0
+### Exercise A — Baseline with tie_breaker equal to 0
 
 ```http
 POST /products-dismax-lab/_search
@@ -1231,74 +1231,74 @@ POST /products-dismax-lab/_search
 }
 ```
 
-Ghi lại top hits và score. Xác định field nào là nguồn khớp tốt nhất của từng document.
+Record top hits and scores. Identify which field was the best-matching source for each document.
 
-### Bài B — Thử hệ số 0.2 và 0.5
+### Exercise B — Test factors 0.2 and 0.5
 
-Chạy lại cùng query với `tie_breaker = 0.2` và `tie_breaker = 0.5`. Ghi lại:
+Re-run the same query with `tie_breaker = 0.2` and `tie_breaker = 0.5`. Record:
 
-- Tập document có thay đổi không?
-- Thứ hạng top 3 thay đổi thế nào?
-- Document khớp nhiều field có được nâng hạng không?
-- Có document nào được nâng hạng chỉ vì nội dung trùng lặp?
+- Did the document set change?
+- How did the top 3 ranking change?
+- Were documents matching multiple fields promoted?
+- Was any document promoted solely due to duplicated content?
 
-Không tự điền score dự đoán; ghi response thật từ cluster.
+Do not fill in guessed scores; record actual responses from the cluster.
 
-### Bài C — So sánh bool.should
+### Exercise C — Compare with bool.should
 
-Viết cùng ba query con trong `bool.should` và đặt `minimum_should_match: 1`. So sánh ranking với `dis_max` ở các hệ số 0, 0.2 và 1.
+Write the same three sub-queries inside `bool.should` and set `minimum_should_match: 1`. Compare the ranking against `dis_max` at factors 0, 0.2, and 1.
 
-Giải thích vì sao `bool.should` không có tham số `tie_breaker` và vì sao score có thể khác.
+Explain why `bool.should` has no `tie_breaker` parameter and why scores can differ.
 
-### Bài D — Thay đổi boost field
+### Exercise D — Vary field boosts
 
-Đặt boost tên là 3, mô tả ngắn là 1.5 và mô tả chi tiết là 1. Thử hệ số 0.1 và 0.3. Ghi lại tác động của boost riêng so với tie breaker.
+Set boost on `name` to 3, `short_description` to 1.5, and `description` to 1. Test factors 0.1 and 0.3. Document the individual effect of boosts compared to `tie_breaker`.
 
-### Bài E — Kết hợp filter
+### Exercise E — Combine with filters
 
-Đặt `dis_max` trong `bool.must`, thêm filter category audio và range price. Xác minh document ngoài category hoặc vượt giá bị loại dù score văn bản cao.
+Put `dis_max` inside `bool.must`, adding a category `audio` filter and a price range filter. Verify that documents outside the category or over the price limit are excluded regardless of high text scores.
 
-### Bài F — Explain một document
+### Exercise F — Explain a document
 
-Dùng `_explain` cho document khớp nhiều field. Tìm score của từng nhánh và xác minh công thức kết hợp. Sau đó thử document chỉ khớp một nhánh.
+Run `_explain` on a document matching multiple fields. Find each branch's score and verify the combination formula. Then test a document matching only one branch.
 
-### Bài G — So sánh multi_match
+### Exercise G — Compare multi_match
 
-Chạy `multi_match` kiểu `best_fields` với `tie_breaker` và kiểu `most_fields` trên các field tương ứng. Ghi nhận khác biệt top hits, score và ý nghĩa của từng kiểu.
+Run `multi_match` with type `best_fields` (with `tie_breaker`) and type `most_fields` on the corresponding fields. Note differences in top hits, scores, and the semantics of each type.
 
-### Bài H — Ghi kết quả đánh giá
+### Exercise H — Record evaluation results
 
-| Cấu hình | Top 1 | Top 2 | Top 3 | Tập hit | Ghi chú relevance |
+| Configuration | Top 1 | Top 2 | Top 3 | Hit set | Relevance notes |
 | --- | --- | --- | --- | --- | --- |
-| dis_max, tie = 0 | … | … | … | … | … |
-| dis_max, tie = 0.2 | … | … | … | … | … |
-| dis_max, tie = 0.5 | … | … | … | … | … |
-| dis_max, tie = 1 | … | … | … | … | … |
-| bool.should | … | … | … | … | … |
-| best_fields | … | … | … | … | … |
-| most_fields | … | … | … | … | … |
+| `dis_max`, tie = 0 | … | … | … | … | … |
+| `dis_max`, tie = 0.2 | … | … | … | … | … |
+| `dis_max`, tie = 0.5 | … | … | … | … | … |
+| `dis_max`, tie = 1 | … | … | … | … | … |
+| `bool.should` | … | … | … | … | … |
+| `best_fields` | … | … | … | … | … |
+| `most_fields` | … | … | … | … | … |
 
-Ghi rõ phiên bản Elasticsearch, mapping, analyzer, số document và query text để kết quả có thể lặp lại.
+Record the Elasticsearch version, mapping, analyzer, document count, and query text so results are reproducible.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-1. `dis_max` yêu cầu tất cả query con khớp hay chỉ cần một query con?
-2. Công thức score của `dis_max` gồm những thành phần nào?
-3. `tie_breaker = 0` có ý nghĩa gì?
-4. `tie_breaker = 1` khác `tie_breaker = 0` thế nào?
-5. Vì sao tie breaker không thay đổi điều kiện một document có match hay không?
-6. `dis_max` khác `bool.should` ở cách cộng điểm nào?
-7. `minimum_should_match` giải quyết vấn đề gì?
-8. Khi nào nên dùng `dis_max` thay vì bool should?
-9. Vì sao field trùng nội dung có thể làm score bị cộng lặp?
-10. `boost` và `tie_breaker` khác nhau thế nào?
-11. Vì sao không nên đặt dis_max trong filter nếu cần score ảnh hưởng thứ hạng?
-12. `multi_match` kiểu `best_fields` liên quan tới dis_max ra sao?
-13. `most_fields` phù hợp với dữ liệu nào?
-14. `cross_fields` khác best_fields ở cách xử lý từ khóa trên nhiều field thế nào?
-15. Explain API giúp điều tra score ra sao?
-16. Vì sao không nên xem `_score` là xác suất?
-17. Cần những loại query nào trong tập đánh giá để tune tie_breaker?
-18. Làm thế nào phân biệt thay đổi tập hit với thay đổi thứ hạng?
+1. Does `dis_max` require all sub-queries to match or only one sub-query?
+2. What components make up the `dis_max` score formula?
+3. What does `tie_breaker = 0` mean?
+4. How does `tie_breaker = 1` differ from `tie_breaker = 0`?
+5. Why does `tie_breaker` not change whether a document matches or not?
+6. How does `dis_max` differ from `bool.should` in how scores are added?
+7. What problem does `minimum_should_match` solve?
+8. When should `dis_max` be used instead of `bool.should`?
+9. Why can fields with duplicate content cause scores to be double-counted?
+10. How do `boost` and `tie_breaker` differ?
+11. Why shouldn't `dis_max` be placed in `filter` if scores need to affect ranking?
+12. How is `multi_match` type `best_fields` related to `dis_max`?
+13. What kind of data does `most_fields` suit?
+14. How does `cross_fields` differ from `best_fields` in handling keywords across fields?
+15. How does the Explain API help investigate scores?
+16. Why shouldn't `_score` be treated as a probability?
+17. What types of queries should be in an evaluation set for tuning `tie_breaker`?
+18. How do you distinguish a change in hit set from a change in ranking?
 
-**Ghi nhớ:** `dis_max` chọn score tốt nhất trong các query con khớp và cộng thêm `tie_breaker` nhân với tổng điểm của những nhánh còn lại. Hệ số bằng 0 chỉ ưu tiên nhánh tốt nhất; hệ số lớn hơn thưởng cho bằng chứng bổ sung. Dùng `dis_max` khi nhiều field là các nguồn thay thế hoặc bổ trợ cho cùng ý định tìm kiếm, dùng `bool.should` khi muốn cộng các tín hiệu độc lập, và dùng filter cho điều kiện bắt buộc không cần scoring. Hãy tune bằng tập truy vấn đánh giá, kiểm tra Explain API và đo hiệu năng thay vì chọn hệ số theo cảm tính.
+**Key takeaways:** `dis_max` selects the best score among matching sub-queries and adds `tie_breaker` times the sum of scores from the remaining branches. A factor of 0 prioritizes only the best branch; a higher factor rewards supporting evidence. Use `dis_max` when multiple fields serve as alternative or supporting sources for the same search intent, use `bool.should` when you want independent signals summed, and use `filter` for mandatory conditions that need no scoring. Tune using an evaluation query set, inspect with the Explain API, and measure performance rather than guessing factors intuitively.

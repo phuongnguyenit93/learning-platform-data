@@ -1,49 +1,49 @@
-# Mã nguồn, kiểm thử và tài liệu phục vụ các nhu cầu khác nhau
+# Source Code, Tests, and Documentation Serve Different Needs
 
-Giả sử một lập trình viên mới tiếp nhận chức năng hủy lịch. Người đó đọc mã Java và thấy điều kiện “còn ít nhất 24 giờ trước lúc bắt đầu”. Bộ kiểm thử có trường hợp đúng 24 giờ và trước 24 giờ một giây. Nhưng tài liệu sản phẩm lại viết “được hủy miễn phí trước ngày diễn ra sự kiện”. Ba nguồn thông tin có vẻ liên quan đến cùng một chức năng, song **không trả lời cùng một câu hỏi**; thậm chí chúng đang mô tả những quy tắc khác nhau.
+Suppose a new developer takes over a booking cancellation feature. They read the Java code and see the condition "at least 24 hours before the start time". The test suite has cases for exactly 24 hours and one second before 24 hours. However, the product documentation states "free cancellation before the day of the event". All three sources of information appear to relate to the same feature, yet they **do not answer the same question**; in fact, they are describing different rules.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, mục tiêu là hiểu các thuộc tính giúp mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Thuộc chương **Tài liệu**, bài này làm rõ vai trò bổ sung của **mã nguồn**, **kiểm thử** và **tài liệu**. Nếu hiểu đúng nhiệm vụ của từng loại, nhóm phát triển có thể giải thích hệ thống rõ ràng hơn, phát hiện bất đồng giữa ý định và triển khai sớm hơn, đồng thời thay đổi phần mềm mà không khiến người sử dụng hoặc đồng nghiệp phải đoán.
+In the **CODE_QUALITY_FUNDAMENTALS** module, the goal is to understand the properties that make source code **reliable, understandable, and easy to change**. Within the **Documentation** chapter, this lesson clarifies the complementary roles of **source code**, **tests**, and **documentation**. When the development team understands the exact responsibility of each artifact, they can explain the system more clearly, detect discrepancies between intent and implementation earlier, and change the software without forcing users or colleagues to guess.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt câu hỏi mà mã nguồn, kiểm thử và các loại tài liệu thường trả lời tốt nhất.
-- Giải thích vì sao **mã đang chạy**, **test đang xanh** và **tài liệu được công bố** có thể chưa đồng nghĩa hệ thống đáp ứng đúng yêu cầu.
-- Trình bày cùng một quy tắc nghiệp vụ bằng **Java**, **JUnit 5** và **tài liệu hợp đồng** mà không sao chép vô ích mọi chi tiết.
-- Nhận diện loại thông tin nên nằm trong bình luận, API reference, README, tài liệu kiến trúc, ADR hoặc runbook.
-- Xây dựng cách cập nhật mã, kiểm thử và tài liệu **cùng nhau** khi hành vi hoặc hợp đồng thay đổi.
+- Distinguish the questions that source code, tests, and different types of documentation typically answer best.
+- Explain why **running code**, **passing tests**, and **published documentation** may not yet mean the system meets the right requirements.
+- Express the same business rule using **Java**, **JUnit 5**, and **contract documentation** without pointlessly duplicating every detail.
+- Identify which kinds of information belong in comments, API references, READMEs, architecture documentation, ADRs, or runbooks.
+- Establish a practice for updating code, tests, and documentation **together** when behavior or contracts change.
 
-## 1. Ba nguồn thông tin, ba mục đích chính
+## 1. Three Sources of Information, Three Main Purposes
 
-Khi tìm hiểu một hệ thống, người đọc thường hỏi ít nhất ba loại câu hỏi:
+When exploring a system, readers usually ask at least three kinds of questions:
 
-1. **Hệ thống thực hiện bằng cách nào?** Cần xem mã nguồn và cấu hình đang được triển khai.
-2. **Bằng chứng nào cho thấy các hành vi quan trọng hoạt động như mong đợi?** Cần xem kiểm thử, dữ liệu kiểm thử, các assertion và kết quả chạy trong môi trường phù hợp.
-3. **Hệ thống được thiết kế để phục vụ điều gì, sử dụng ra sao và tại sao chọn cách này?** Cần xem yêu cầu đã xác nhận, tài liệu hợp đồng, hướng dẫn sử dụng, quyết định thiết kế và tài liệu vận hành.
+1. **How does the system do it?** You need to look at the source code and the deployed configuration.
+2. **What evidence shows that critical behaviors work as expected?** You need to look at tests, test data, assertions, and execution results in an appropriate environment.
+3. **What is the system designed to serve, how is it used, and why was this approach chosen?** You need to look at confirmed requirements, contract documentation, user guides, design decisions, and operational documentation.
 
-| Góc nhìn | Mã nguồn | Kiểm thử | Tài liệu |
+| Perspective | Source Code | Tests | Documentation |
 | --- | --- | --- | --- |
-| Câu hỏi mạnh nhất | *Chương trình thực thi như thế nào?* | *Trong tình huống đã kiểm tra, điều gì phải xảy ra?* | *Mục đích, hợp đồng, bối cảnh và cách sử dụng là gì?* |
-| Nội dung điển hình | Kiểu, luồng xử lý, thuật toán, cấu hình, tích hợp | Input, expected output, lỗi, bất biến, tương tác | Quy tắc nghiệp vụ, API, giới hạn, hướng dẫn, quyết định, sơ đồ |
-| Ai thường cần? | Lập trình viên, người review và người điều tra lỗi | Lập trình viên, QA, CI, người review | Người dùng API, vận hành, người mới, sản phẩm và người bảo trì |
-| Điểm mạnh | Thể hiện hành vi được cài đặt | Tạo bằng chứng có thể chạy lại cho các trường hợp cụ thể | Truyền đạt ý định, lý do và ngữ cảnh ngoài mã |
-| Giới hạn | Không tự chứng minh yêu cầu là đúng; “vì sao” có thể bị ẩn | Không bao phủ hết mọi trạng thái hay môi trường | Có thể lỗi thời hoặc không khớp với hệ thống thật |
+| Strongest question | *How does the program execute?* | *In the tested scenarios, what must happen?* | *What are the purpose, contract, context, and usage?* |
+| Typical content | Types, processing flow, algorithms, configuration, integrations | Inputs, expected outputs, errors, invariants, interactions | Business rules, APIs, limits, guides, decisions, diagrams |
+| Who usually needs it? | Developers, reviewers, and bug investigators | Developers, QA, CI, reviewers | API consumers, operations, newcomers, product, and maintainers |
+| Strengths | Shows the implemented behavior | Provides re-runnable evidence for specific cases | Communicates intent, rationale, and context outside the code |
+| Limitations | Does not prove the requirement itself is right; the "why" may be hidden | Does not cover every state or environment | May become outdated or mismatch the actual system |
 
-**Ba loại không thay thế nhau.** Mã dễ đọc không giải thích hết lịch sử quyết định. Test xanh không chứng minh mọi trường hợp được hỗ trợ. Tài liệu rõ ràng không khiến phần triển khai tự động tuân thủ đúng những gì đã viết.
+**The three types do not replace one another.** Readable code does not fully explain decision history. Passing tests do not prove every case is supported. Clear documentation does not automatically make the implementation conform to what was written.
 
-## 2. Mã nguồn cho biết hành vi được cài đặt
+## 2. Source Code Shows Implemented Behavior
 
-Mã nguồn có nhiệm vụ chính là **thực hiện hành vi**. Một lớp Java có tên, kiểu dữ liệu và cấu trúc hợp lý có thể cho người đọc biết điều gì được tính toán, dữ liệu đi qua đâu, nhánh nào từ chối yêu cầu và thành phần nào chịu trách nhiệm.
+The primary job of source code is to **execute behavior**. A Java class with sensible names, data types, and structure tells the reader what is computed, where data flows, which branches reject requests, and which component is responsible.
 
-Ví dụ, nhóm sản phẩm xác nhận **chính sách giả định** sau cho việc hủy lịch:
+For example, the product team confirms the following **hypothetical policy** for booking cancellation:
 
-- Người đặt lịch được hủy **miễn phí** nếu gửi yêu cầu **trước hoặc đúng 24 giờ** so với thời điểm bắt đầu.
-- “24 giờ” nghĩa là **24 giờ thực trôi qua**, không phải “trước ngày hôm trước” theo lịch địa phương.
-- Nếu yêu cầu đến muộn hơn ranh giới đó, chức năng trả về **không đủ điều kiện miễn phí**.
-- Hàm này chỉ quyết định **đủ điều kiện hủy miễn phí hay không**; nó không trực tiếp hủy lịch, hoàn tiền hoặc ghi cơ sở dữ liệu.
+- A booker can cancel **free of charge** if the request is sent **at or before 24 hours** prior to the start time.
+- "24 hours" means **24 actual elapsed hours**, not "before the previous day" on a local calendar.
+- If the request arrives later than that boundary, the function returns **not eligible for free cancellation**.
+- This function only decides **whether the cancellation is eligible to be free**; it does not directly cancel the booking, issue a refund, or write to the database.
 
-Một cách cài đặt Java 17 dễ đọc:
+A readable Java 17 implementation:
 
 ~~~java
 import java.time.Duration;
@@ -73,48 +73,48 @@ public final class FreeCancellationPolicy {
 }
 ~~~
 
-Nhìn vào mã, người đọc biết rằng:
+Looking at the code, the reader knows that:
 
-- Đầu vào dùng `Instant`, tức là hai mốc thời gian tuyệt đối.
-- Quy tắc so sánh một khoảng `Duration` với 24 giờ.
-- Điều kiện `>= 0` sau phép so sánh cho phép trường hợp **đúng 24 giờ**.
-- Hàm không truy cập đồng hồ hệ thống, repository hay tài nguyên ngoài; với cùng đầu vào hợp lệ, nó cho cùng kết quả.
-- `null` bị từ chối thay vì được hiểu ngầm là “bây giờ” hoặc “không có hạn”.
+- The inputs use `Instant`, meaning two absolute points in time.
+- The rule compares a `Duration` against 24 hours.
+- The `>= 0` condition after comparison allows the **exact 24-hour** case.
+- The function does not access the system clock, a repository, or external resources; given the same valid inputs, it produces the same result.
+- `null` is rejected instead of being implicitly interpreted as "now" or "no deadline".
 
-Tuy nhiên, **mã chưa trả lời vì sao chọn 24 giờ** chứ không phải 12 hoặc 48 giờ; ai quyết định chính sách; chính sách áp dụng cho loại lịch nào; trường hợp khách hàng đặc biệt có ngoại lệ không. Những thông tin ấy thuộc về **hợp đồng và quyết định nghiệp vụ**.
+However, **the code does not answer why 24 hours was chosen** instead of 12 or 48 hours; who decided the policy; which booking types the policy applies to; or whether special customer cases have exceptions. That information belongs to **business contracts and decisions**.
 
-### Tên rõ nghĩa tốt hơn bình luận lặp lại câu lệnh
+### Meaningful Names Are Better Than Comments Repeating Statements
 
-Một bình luận như:
+A comment such as:
 
 ~~~java
-// So sánh notice với REQUIRED_NOTICE.
+// Compare notice with REQUIRED_NOTICE.
 return notice.compareTo(REQUIRED_NOTICE) >= 0;
 ~~~
 
-ít giúp ích vì chỉ diễn đạt lại Java bằng tiếng Việt. Nếu có điểm không hiển nhiên cần ghi lại, bình luận có thể giải thích **lý do**:
+helps very little because it merely restates Java in prose. If there is a non-obvious point worth recording, a comment can explain the **reason**:
 
 ~~~java
-// Chính sách yêu cầu 24 giờ thực trôi qua, không lấy ngày
-// địa phương làm ranh giới; do đó dùng Instant và Duration.
+// The policy requires 24 actual elapsed hours rather than using local
+// calendar days as the boundary; therefore Instant and Duration are used.
 ~~~
 
-Những lý do có giá trị dài hạn vẫn nên được ghi trong tài liệu chính sách hoặc bản ghi quyết định phù hợp, vì chúng có thể liên quan đến nhiều đoạn mã và nhiều người đọc ngoài lập trình viên.
+Reasons with long-term value should still be recorded in policy documentation or an appropriate decision record, because they may relate to multiple pieces of code and multiple readers beyond developers.
 
-## 3. Kiểm thử minh họa và kiểm chứng hợp đồng
+## 3. Tests Illustrate and Verify the Contract
 
-Kiểm thử hữu ích không chỉ chạy phương thức; nó cần so sánh **kết quả thực tế** với **kết quả mong đợi độc lập từ quy tắc**.
+Useful tests do more than just run a method; they must compare the **actual result** against an **expected result derived independently from the rule**.
 
-Với thời điểm bắt đầu cố định `2026-12-01T15:00:00Z`, các tình huống quan trọng gồm:
+With a fixed start time of `2026-12-01T15:00:00Z`, the key scenarios include:
 
-| Thời điểm yêu cầu hủy (UTC) | Khoảng trước lúc bắt đầu | Đủ điều kiện miễn phí? |
+| Cancellation Request Time (UTC) | Time Before Start | Eligible for Free Cancellation? |
 | --- | --- | --- |
-| 2026-11-30 14:59:59 | 24 giờ 1 giây | Có |
-| 2026-11-30 15:00:00 | Đúng 24 giờ | Có |
-| 2026-11-30 15:00:01 | 23 giờ 59 phút 59 giây | Không |
-| 2026-12-01 15:00:00 | Đúng giờ bắt đầu | Không |
+| 2026-11-30 14:59:59 | 24 hours 1 second | Yes |
+| 2026-11-30 15:00:00 | Exactly 24 hours | Yes |
+| 2026-11-30 15:00:01 | 23 hours 59 minutes 59 seconds | No |
+| 2026-12-01 15:00:00 | Exact start time | No |
 
-Kiểm thử JUnit 5:
+JUnit 5 tests:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -156,271 +156,271 @@ class FreeCancellationPolicyTest {
 }
 ~~~
 
-Bộ kiểm thử này nói rõ **những tình huống nào đã được kiểm tra** và kết quả mong đợi cho từng tình huống. Nó rất hữu ích khi ai đó thay toán tử `>=` thành `>` hoặc hiểu sai ranh giới 24 giờ.
+This test suite clearly states **which scenarios were tested** and the expected outcome for each scenario. It is very useful when someone changes `>=` to `>` or misunderstands the 24-hour boundary.
 
-Tuy nhiên, kiểm thử cũng có giới hạn:
+However, tests also have limitations:
 
-- Nếu cả mã và test đều dùng 24 giờ nhưng chính sách thật đã đổi thành 12 giờ, test có thể vẫn xanh trong khi hành vi không còn đáp ứng yêu cầu.
-- Nếu ứng dụng truyền nhầm thời điểm từ múi giờ địa phương vào `Instant`, unit test của hàm thuần túy không tự phát hiện lỗi chuyển đổi ở tầng tích hợp.
-- Nếu việc hủy thật cần kiểm tra quyền chủ sở hữu hoặc cập nhật database nguyên tử, bộ test này chưa kiểm chứng những hành vi đó.
-- Tỷ lệ bao phủ dòng lệnh cao không chứng minh mọi tình huống nghiệp vụ, lỗi tích hợp hay rủi ro đều đã được kiểm tra.
+- If both the code and the tests use 24 hours while the real policy has changed to 12 hours, the tests may still pass while the behavior no longer meets requirements.
+- If the application passes a local timezone timestamp into `Instant` by mistake, unit tests of the pure function will not automatically detect the conversion bug at the integration layer.
+- If actual cancellation requires ownership verification or an atomic database update, this test suite has not verified those behaviors.
+- High line coverage does not prove that every business scenario, integration bug, or risk has been tested.
 
-**Kiểm thử là bằng chứng có phạm vi**, không phải bản sao có thể chạy của mọi thông tin về sản phẩm.
+**Tests are scoped evidence**, not an executable copy of all product information.
 
-## 4. Tài liệu mô tả ý nghĩa và cách dùng hợp đồng
+## 4. Documentation Describes Contract Meaning and Usage
 
-Người sử dụng API hoặc người phụ trách nghiệp vụ không nên phải đọc biểu thức `Duration.between(...)` để đoán chính sách. Một đoạn tài liệu hợp đồng có thể ghi:
+API consumers or business owners should not have to read a `Duration.between(...)` expression to guess the policy. A contract documentation excerpt can state:
 
-> **Điều kiện hủy miễn phí:** Yêu cầu hủy phải được ghi nhận ít nhất **24 giờ thực trôi qua** trước thời điểm bắt đầu lịch. Yêu cầu đến đúng ranh giới 24 giờ vẫn đủ điều kiện; yêu cầu đến sau ranh giới không đủ điều kiện miễn phí. Quy tắc này chỉ xác định điều kiện miễn phí, không thực hiện thao tác hủy hay hoàn tiền. Cả hai thời điểm được biểu diễn bằng `Instant`.
+> **Free Cancellation Eligibility:** The cancellation request must be recorded at least **24 actual elapsed hours** before the booking start time. A request arriving right on the 24-hour boundary is still eligible; a request arriving after the boundary is not eligible for free cancellation. This rule only determines free eligibility and does not perform the cancellation or refund. Both timestamps are represented as `Instant`.
 
-Đoạn này giúp người gọi hiểu **ngữ nghĩa**, phạm vi và điều kiện biên mà không cần nhìn vào mã. Nó cũng tạo một tiêu chí rõ để reviewer so sánh với triển khai và test.
+This paragraph helps callers understand the **semantics**, scope, and boundary conditions without looking into the code. It also gives reviewers a clear criterion to compare against the implementation and tests.
 
-### Ba tầng tài liệu nên phân biệt
+### Three Layers of Documentation to Distinguish
 
-| Loại tài liệu | Câu hỏi cần trả lời | Nội dung thích hợp |
+| Documentation Type | Question to Answer | Appropriate Content |
 | --- | --- | --- |
-| **Tài liệu hợp đồng / API reference** | Gọi thế nào, nhận gì, lỗi nào, cam kết gì? | Tham số, đơn vị, tiền điều kiện, kết quả, lỗi, ví dụ hợp lệ |
-| **Tài liệu thiết kế / quyết định** | Vì sao chọn quy tắc và cấu trúc hiện tại? | Bối cảnh, phương án đã cân nhắc, đánh đổi, quyết định, hệ quả |
-| **Tài liệu sử dụng / vận hành** | Cài đặt, cấu hình, triển khai và xử lý sự cố ra sao? | Điều kiện môi trường, lệnh chạy, sơ đồ luồng, giám sát, rollback |
+| **Contract / API reference** | How to call it, what is returned, which errors, what guarantees? | Parameters, units, preconditions, results, errors, valid examples |
+| **Design / decision documentation** | Why were the current rules and structure chosen? | Context, options considered, trade-offs, decision, consequences |
+| **Usage / operational documentation** | How to install, configure, deploy, and troubleshoot? | Environment prerequisites, run commands, flow diagrams, monitoring, rollback |
 
-Mỗi loại phục vụ người đọc và thời điểm khác nhau. Người tích hợp API có thể cần biết `null` bị từ chối; người review thiết kế cần biết vì sao dùng mốc thời gian tuyệt đối; người trực vận hành cần biết cách nhận diện lỗi chuyển đổi múi giờ từ dữ liệu đầu vào.
+Each type serves different readers and moments. An API integrator may need to know that `null` is rejected; a design reviewer needs to know why absolute timestamps are used; an on-call operator needs to know how to spot timezone conversion errors from input data.
 
-**Tài liệu hiệu quả không nhất thiết lặp lại từng câu lệnh Java.** Nó nên bổ sung những gì người đọc khó suy ra một cách đáng tin từ mã.
+**Effective documentation does not need to repeat every Java statement.** It should supplement what readers cannot reliably infer from the code.
 
-## 5. Ví dụ API reference đủ để sử dụng đúng
+## 5. An API Reference Example Sufficient for Correct Use
 
-Nếu `FreeCancellationPolicy` được công bố như một thư viện Java, một mô tả ngắn cho người gọi có thể như sau:
+If `FreeCancellationPolicy` is published as a Java library, a brief description for callers could look like this:
 
-| Thành phần | Hợp đồng |
+| Component | Contract |
 | --- | --- |
-| Phương thức | `FreeCancellationPolicy.isEligible(startsAt, cancellationRequestedAt)` |
-| `startsAt` | Thời điểm lịch bắt đầu, kiểu `Instant`, bắt buộc |
-| `cancellationRequestedAt` | Thời điểm hệ thống ghi nhận yêu cầu hủy, kiểu `Instant`, bắt buộc |
-| Kết quả `true` | Khoảng cách tới lúc bắt đầu **ít nhất 24 giờ** |
-| Kết quả `false` | Khoảng cách tới lúc bắt đầu **nhỏ hơn 24 giờ**, kể cả yêu cầu đến sau lúc bắt đầu |
-| Đầu vào `null` | Bị từ chối bằng `NullPointerException` trong cài đặt minh họa |
-| Tác dụng phụ | Không sửa dữ liệu, không hủy lịch, không gọi hệ thống ngoài |
-| Giới hạn phạm vi | Không quyết định quyền hủy, phí thực thu, hoàn tiền hoặc chính sách ngoại lệ |
+| Method | `FreeCancellationPolicy.isEligible(startsAt, cancellationRequestedAt)` |
+| `startsAt` | Booking start time, type `Instant`, required |
+| `cancellationRequestedAt` | Time the system records the cancellation request, type `Instant`, required |
+| Result `true` | Distance to start time is **at least 24 hours** |
+| Result `false` | Distance to start time is **less than 24 hours**, including requests arriving after start time |
+| `null` input | Rejected with `NullPointerException` in the illustrative implementation |
+| Side effects | Does not modify data, does not cancel bookings, does not call external systems |
+| Scope limits | Does not decide cancellation authorization, actual fees charged, refunds, or exception policies |
 
-Để tránh hiểu nhầm, tài liệu nên phân biệt **đủ điều kiện hủy miễn phí** với **quyền được hủy**. Một người có thể không đủ điều kiện miễn phí nhưng vẫn được hủy với phí; người khác có thể đủ điều kiện theo thời gian nhưng không có quyền thao tác với lịch đó. Hai quyết định khác nhau không nên bị gộp thành một Boolean có ý nghĩa mơ hồ.
+To avoid misunderstandings, documentation should distinguish **eligibility for free cancellation** from **authorization to cancel**. Someone may not qualify for free cancellation yet still be allowed to cancel with a fee; another person may meet the time condition yet lack permission to act on that booking. Two different decisions should not be merged into a single Boolean with ambiguous meaning.
 
-### Ví dụ Javadoc vừa đủ
+### A Sufficient Javadoc Example
 
 ~~~java
 /**
- * Xác định điều kiện hủy miễn phí dựa trên thời gian thông báo.
+ * Determines free cancellation eligibility based on notice duration.
  *
- * <p>Yêu cầu hủy phải đến trước hoặc đúng 24 giờ thực trôi qua
- * so với thời điểm bắt đầu. Phương thức không thực hiện việc hủy.
+ * <p>The cancellation request must arrive at or before 24 actual elapsed
+ * hours prior to the start time. This method does not perform the cancellation.
  *
- * @param startsAt thời điểm bắt đầu theo Instant
- * @param cancellationRequestedAt thời điểm ghi nhận yêu cầu hủy
- * @return true nếu khoảng thông báo ít nhất 24 giờ
- * @throws NullPointerException nếu một tham số là null
+ * @param startsAt the booking start time as an Instant
+ * @param cancellationRequestedAt the time the cancellation request is recorded
+ * @return true if the notice duration is at least 24 hours
+ * @throws NullPointerException if either parameter is null
  */
 public static boolean isEligible(
         Instant startsAt,
         Instant cancellationRequestedAt) {
-    // Phần triển khai giống ví dụ trước.
+    // Implementation matches the previous example.
 }
 ~~~
 
-Đây là **minh họa nội dung Javadoc**, không phải một phương thức thứ hai cần chép vào cùng lớp. Phần tài liệu tập trung vào **cam kết**, thay vì nhắc rằng hàm dùng toán tử `compareTo`. Trong một thư viện có public API, tài liệu ở nơi khai báo là điểm tra cứu quan trọng; nếu cần hướng dẫn dài hoặc quyết định kiến trúc, nên liên kết tới tài liệu khác.
+This is an **illustration of Javadoc content**, not a second method to copy into the same class. The documentation focuses on **guarantees**, rather than mentioning that the function uses `compareTo`. In a library with a public API, documentation at the declaration site is a key lookup point; if longer guides or architectural decisions are needed, link to external documentation.
 
-## 6. Quyết định thiết kế lưu lại “vì sao”
+## 6. Design Decisions Preserve the "Why"
 
-Mã nguồn và test thường diễn đạt **cái gì**, nhưng không lưu trọn vẹn **tại sao**. Ví dụ, lựa chọn “24 giờ thực trôi qua” thay cho “trước ngày bắt đầu một ngày” có thể liên quan đến chính sách, công bằng giữa các múi giờ và tránh nhập nhằng khi chuyển giờ mùa hè.
+Source code and tests typically express **what**, but do not fully preserve **why**. For instance, choosing "24 actual elapsed hours" instead of "one day before the start date" can involve policy, fairness across timezones, and avoiding ambiguity during daylight saving time transitions.
 
-Một **Architecture Decision Record (ADR)** hoặc bản ghi quyết định ngắn có thể có cấu trúc:
+An **Architecture Decision Record (ADR)** or short decision record can be structured as:
 
 ~~~text
-Quyết định: Dùng 24 giờ thực trôi qua cho điều kiện hủy miễn phí
-Trạng thái: Đã thống nhất (ví dụ minh họa)
-Bối cảnh:
-  Khách hàng đặt lịch ở nhiều múi giờ.
-  "Ngày trước" dễ có nhiều cách hiểu khi đổi múi giờ/lịch.
-Quyết định:
-  So sánh Instant và Duration.ofHours(24).
-  Trường hợp đúng 24 giờ vẫn đủ điều kiện.
-Phương án đã cân nhắc:
-  - So sánh theo ngày địa phương của địa điểm tổ chức
-  - Dùng thời gian cố định 24 giờ thực trôi qua
-Hệ quả:
-  - Quy tắc biên rõ, kiểm thử được.
-  - Cần chuyển đổi đúng thời điểm từ giao diện người dùng.
-Nguồn xác nhận:
-  Người phụ trách chính sách và phiên bản yêu cầu liên quan.
+Decision: Use 24 actual elapsed hours for free cancellation eligibility
+Status: Agreed (illustrative example)
+Context:
+  Customers book appointments across multiple timezones.
+  "The day before" is easily interpreted differently across timezone/calendar shifts.
+Decision:
+  Compare Instant values with Duration.ofHours(24).
+  The exact 24-hour boundary remains eligible.
+Options considered:
+  - Compare by the local calendar date of the venue
+  - Use a fixed 24 actual elapsed hours duration
+Consequences:
+  - Clear boundary rule, easy to test.
+  - Requires converting timestamps properly from the user interface.
+Confirmation source:
+  Policy owner and related requirements version.
 ~~~
 
-Bản ghi phải phản ánh **quyết định đã thực sự được phê duyệt**; đoạn trên chỉ là minh họa cách viết. Không nên tự biến một cách triển khai hiện tại thành “quyết định nghiệp vụ” nếu chưa có nguồn xác nhận.
+A record must reflect a **decision that was actually approved**; the excerpt above only illustrates the format. Never turn an existing implementation detail into a "business decision" without an authoritative source.
 
-ADR hữu ích khi có nhiều lựa chọn đều khả thi về kỹ thuật. Nếu sau này muốn đổi sang “trước 18:00 giờ địa phương ngày hôm trước”, người bảo trì sẽ hiểu vì sao có sự khác biệt và những chỗ cần đánh giá lại.
+ADRs are useful when multiple options are technically viable. If later someone wants to change to "before 18:00 local time on the previous day", maintainers will understand why the difference exists and which places need to be re-evaluated.
 
-## 7. README và runbook phục vụ những người khác nhau
+## 7. READMEs and Runbooks Serve Different Audiences
 
-Một **README** của module thường nên trả lời: đây là thành phần gì, phạm vi trách nhiệm, điều kiện chạy, cách build/test, điểm vào chính và nơi tìm tài liệu chi tiết. Người mới có thể dùng nó như **bản đồ dẫn đường**, không phải bản sao của mọi class.
+A module **README** should generally answer: what this component is, its scope of responsibility, runtime prerequisites, how to build/test, main entry points, and where to find detailed documentation. Newcomers can use it as a **navigation map**, not a copy of every class.
 
-Ví dụ cấu trúc README:
+Example README structure:
 
 ~~~markdown
 # Cancellation Policy
 
-## Phạm vi
-Tính điều kiện hủy miễn phí dựa trên mốc 24 giờ; không thực hiện hoàn tiền.
+## Scope
+Computes free cancellation eligibility based on the 24-hour mark; does not issue refunds.
 
-## Yêu cầu
-JDK phù hợp với phiên bản đã được dự án xác nhận.
+## Requirements
+JDK matching the version confirmed by the project.
 
-## Kiểm tra
-Chạy bài test của chính sách theo lệnh chuẩn của dự án.
+## Verification
+Run the policy tests using the project's standard command.
 
-## Hợp đồng
-Xem API reference và các tình huống biên.
+## Contract
+See the API reference and boundary scenarios.
 
-## Quyết định
-Xem bản ghi quyết định về cách hiểu "24 giờ".
+## Decisions
+See the decision record on how "24 hours" is interpreted.
 ~~~
 
-Không nên tự điền một lệnh Gradle, Maven, biến môi trường hoặc đường dẫn triển khai **chưa được kiểm chứng**. Lệnh sai hoặc thông tin thiếu điều kiện có thể khiến README gây hại cho người mới hơn là giúp họ.
+Do not fill in an **unverified** Gradle or Maven command, environment variable, or deployment path. Wrong commands or missing prerequisites can cause a README to harm newcomers rather than help them.
 
-**Runbook** phục vụ người trực vận hành hoặc xử lý sự cố. Nếu có dịch vụ hủy lịch thực sự, runbook có thể ghi dấu hiệu sai múi giờ, cách phân biệt thời điểm yêu cầu do client gửi với thời điểm server ghi nhận, log/correlation ID cần xem, người phụ trách liên hệ và cách khôi phục an toàn. Đây là các thao tác phụ thuộc kiến trúc triển khai nên không thể suy ra đầy đủ từ phương thức `isEligible`.
+**Runbooks** serve on-call operators or incident responders. If an actual cancellation service exists, a runbook might record signs of timezone errors, how to distinguish client-sent request timestamps from server-recorded timestamps, which logs/correlation IDs to inspect, who to contact, and how to recover safely. These are deployment-architecture-dependent operations that cannot be fully inferred from the `isEligible` method.
 
-Một thông tin rất quan trọng là **đối tượng đọc**. API reference phải hữu ích với người gọi thư viện; README giúp người bắt đầu; ADR giúp người thay đổi thiết kế; runbook giúp người xử lý hệ thống khi có sự cố. Cùng một thông tin có thể được liên kết giữa các tài liệu thay vì chép lặp toàn bộ.
+A crucial factor is the **target audience**. API references must be useful to library callers; READMEs help people getting started; ADRs help people changing designs; runbooks help people troubleshooting the system during incidents. The same piece of information can be linked across documents rather than duplicated in full.
 
-## 8. Khi ba nguồn thông tin mâu thuẫn, tin vào đâu?
+## 8. When the Three Sources Conflict, Which One Do You Trust?
 
-Không thể áp dụng máy móc quy tắc “mã luôn đúng”, “test luôn đúng” hoặc “tài liệu luôn đúng”.
+You cannot mechanically apply a rule like "code is always right", "tests are always right", or "docs are always right".
 
-Giả sử mã đang kiểm tra 24 giờ, test cũng kỳ vọng 24 giờ, nhưng tài liệu chính sách được phê duyệt gần đây quy định 12 giờ. Mã và test đang đồng nhất với nhau, song có thể **cùng sai so với yêu cầu mới**.
+Suppose the code checks 24 hours, the tests also expect 24 hours, but a recently approved policy document specifies 12 hours. Code and tests agree with each other, yet they may **both be wrong against the new requirement**.
 
-Ngược lại, nếu tài liệu chưa được cập nhật sau thay đổi chính sách được chấp thuận, người đọc tài liệu có thể đang dựa vào phiên bản cũ; không nên vội sửa mã theo tài liệu lỗi thời.
+Conversely, if the documentation has not yet been updated after an approved policy change, readers of the docs might be relying on an old version; you should not rush to change code to match outdated docs.
 
-Quy trình giải quyết:
+Resolution process:
 
-1. **Xác định phiên bản và thời điểm hiệu lực.** Mã chạy trong bản phát hành nào, test gắn với commit nào, tài liệu áp dụng từ ngày nào?
-2. **Phân biệt hiện trạng và yêu cầu.** Mã cho biết hệ thống đang làm gì; tài liệu được phê duyệt cho biết điều được cam kết; test thể hiện những trường hợp đã được chọn để kiểm chứng.
-3. **Tìm nguồn quyết định có thẩm quyền.** Đối chiếu với người phụ trách nghiệp vụ, hợp đồng API, quyết định thiết kế hoặc yêu cầu đã xác nhận.
-4. **Phân loại sai khác.** Bug triển khai, test viết sai kỳ vọng, tài liệu lỗi thời, thay đổi chính sách có chủ đích hoặc yêu cầu chưa rõ.
-5. **Đồng bộ có kiểm chứng.** Cập nhật phần cần sửa, bổ sung ca hồi quy và ghi lại phạm vi ảnh hưởng.
+1. **Determine the version and effective date.** Which release runs this code, which commit do the tests belong to, and from what date does the documentation apply?
+2. **Distinguish current state from requirement.** Code shows what the system currently does; approved documentation states what is promised; tests represent chosen verification cases.
+3. **Find the authoritative decision source.** Cross-check with the business owner, API contract, design decision, or confirmed requirements.
+4. **Classify the discrepancy.** Implementation bug, wrong test expectation, outdated documentation, intentional policy change, or unclear requirement.
+5. **Synchronize with verification.** Update the parts needing fixes, add regression cases, and document the scope of impact.
 
-### Ma trận ví dụ
+### Example Matrix
 
-| Mã | Test | Tài liệu | Cần làm gì? |
+| Code | Tests | Docs | What to Do? |
 | --- | --- | --- | --- |
-| 24 giờ | 24 giờ | 24 giờ | Vẫn cần xác nhận đây là chính sách còn hiệu lực |
-| 24 giờ | 24 giờ | 12 giờ | Kiểm tra ngày hiệu lực và phê duyệt; có thể cả mã lẫn test cần đổi |
-| 12 giờ | 24 giờ | 12 giờ | Test có thể lỗi thời; xác minh trước khi đổi expected |
-| 24 giờ | 12 giờ | 12 giờ | Mã có thể chưa đáp ứng yêu cầu; sửa và kiểm thử hồi quy |
-| 12 giờ | 12 giờ | 24 giờ | Tài liệu có thể chưa cập nhật; kiểm tra nguồn và bản phát hành |
+| 24 hours | 24 hours | 24 hours | Still need to confirm this remains the active policy |
+| 24 hours | 24 hours | 12 hours | Check effective date and approval; both code and tests may need changes |
+| 12 hours | 24 hours | 12 hours | Tests may be outdated; verify before changing expected values |
+| 24 hours | 12 hours | 12 hours | Code may not meet requirements yet; fix and run regression tests |
+| 12 hours | 12 hours | 24 hours | Docs may be un-updated; check the source and release version |
 
-**Sự nhất quán là cần thiết nhưng chưa đủ**: ba nguồn cùng mô tả một hành vi sai vẫn có thể tạo cảm giác an toàn giả tạo.
+**Consistency is necessary but not sufficient**: three sources all describing the same wrong behavior can still create a false sense of security.
 
-## 9. Tài liệu nào nên sống gần mã, tài liệu nào cần tách riêng?
+## 9. Which Docs Should Live Near Code, and Which Need Separation?
 
-Một nguyên tắc hữu ích là đặt thông tin ở nơi **người cần nó có khả năng tìm thấy và duy trì nó**.
+A useful principle is to place information where **those who need it are most likely to find and maintain it**.
 
-| Nội dung | Vị trí thường phù hợp | Lý do |
+| Content | Usually Suitable Location | Reason |
 | --- | --- | --- |
-| Hợp đồng phương thức public | Javadoc, API reference hoặc sơ đồ hợp đồng được liên kết | Gần chữ ký và người dùng API |
-| Giải thích tại sao có một điều kiện không hiển nhiên | Bình luận ngắn + liên kết quyết định nếu cần | Giúp người đang đọc đúng đoạn mã |
-| Quy tắc nghiệp vụ bao trùm nhiều lớp | Tài liệu yêu cầu/chính sách với chủ sở hữu rõ | Tránh bị trộn vào một class hoặc một test |
-| Những tình huống cụ thể đã kiểm chứng | Test với tên rõ nghĩa, test data, báo cáo CI | Có thể thực thi lại, giúp review thay đổi |
-| Cách chạy dự án và tìm điểm vào | README / hướng dẫn phát triển | Dành cho người mới và người bảo trì |
-| Lý do chọn kiến trúc hoặc giao thức | ADR / tài liệu thiết kế | Ghi bối cảnh và đánh đổi |
-| Cách điều tra và phục hồi sự cố | Runbook / tài liệu vận hành | Phù hợp với hoạt động khi triển khai |
-| Thay đổi ảnh hưởng người dùng hay tích hợp | Changelog / release notes / migration guide | Giúp người ngoài nhóm điều chỉnh cách sử dụng |
+| Public method contract | Javadoc, API reference, or linked contract diagram | Close to the signature and API users |
+| Explaining why a non-obvious condition exists | Short comment + decision link if needed | Helps someone reading that exact code block |
+| Business rules spanning multiple classes | Requirements/policy docs with a clear owner | Avoids mixing into a single class or test |
+| Specific verified scenarios | Well-named tests, test data, CI reports | Executable, aids change reviews |
+| How to run the project and find entry points | README / developer guide | Geared toward newcomers and maintainers |
+| Rationale for architecture or protocol choice | ADR / design doc | Captures context and trade-offs |
+| How to investigate and recover from incidents | Runbook / operational docs | Matches operational needs at deployment time |
+| Changes affecting users or integrators | Changelog / release notes / migration guide | Helps external consumers adjust usage |
 
-Không cần tạo tất cả loại tài liệu cho một thư viện nhỏ. Chọn tài liệu theo **độ phức tạp của hệ thống, rủi ro, đối tượng đọc và nhu cầu thay đổi**. Một README ngắn, một bộ test dễ hiểu và Javadoc chính xác có thể đủ với một API đơn giản; một dịch vụ thanh toán nhiều tích hợp có thể cần ADR và runbook riêng.
+You do not need to create every type of documentation for a small library. Choose documentation based on **system complexity, risk, audience, and pace of change**. A short README, an understandable test suite, and accurate Javadoc may suffice for a simple API; a payment service with many integrations may need separate ADRs and runbooks.
 
-## 10. Tránh trùng lặp thông tin làm tài liệu nhanh lỗi thời
+## 10. Avoid Information Duplication That Causes Docs to Rot Quickly
 
-Sao chép nguyên quy tắc sang README, wiki, comment, tài liệu API, ghi chú triển khai và cả test dưới nhiều cách diễn đạt sẽ tạo chi phí đồng bộ. Khi chính sách đổi từ 24 giờ sang 12 giờ, mỗi bản sao trở thành một nơi có thể bị quên.
+Copying the entire rule across READMEs, wikis, comments, API docs, deployment notes, and tests using varied phrasing creates synchronization overhead. When a policy changes from 24 hours to 12 hours, every copy becomes a place that can be forgotten.
 
-Giải pháp không phải xóa mọi mô tả trùng nhau. **Một số lặp lại có chủ đích** vẫn cần thiết:
+The solution is not deleting every overlapping description. **Some intentional repetition** remains necessary:
 
-- Test phải chứa expected rõ ràng và độc lập, dù cùng quy tắc nghiệp vụ được giải thích trong tài liệu.
-- API reference cần đủ nội dung để người gọi hiểu hợp đồng mà không bị buộc phải đọc ADR.
-- Bình luận gần đoạn mã có thể giúp giải thích một quyết định đặc biệt dù đã có tài liệu dài hơn.
+- Tests must contain explicit, independent expected values, even though the same business rule is explained in documentation.
+- API references need enough content for callers to understand the contract without being forced to read an ADR.
+- Comments near code can help explain a special decision even when longer documentation exists.
 
-Điều cần tránh là **nhiều nguồn cùng tự nhận là nơi duy nhất quy định chính sách** nhưng không có liên kết, phiên bản hoặc chủ sở hữu.
+What to avoid is **multiple sources all claiming to be the sole authority defining a policy** without links, versions, or owners.
 
-Một cách tổ chức thực tế:
+A practical organization approach:
 
 ~~~text
-Yêu cầu/chính sách được xác nhận
+Confirmed Requirement / Policy
           |
-          +----> API reference: cam kết dành cho người gọi
+          +----> API reference: guarantees for callers
           |
-          +----> Mã nguồn: triển khai hành vi
+          +----> Source code: behavior implementation
           |
-          +----> Test: các ví dụ và bất biến cần kiểm chứng
+          +----> Tests: examples and invariants to verify
           |
-          +----> ADR: lý do và đánh đổi của lựa chọn kỹ thuật
+          +----> ADR: rationale and trade-offs of technical choices
 ~~~
 
-Các liên kết, ID yêu cầu, tên chính sách hoặc đường dẫn tài liệu phải đủ ổn định để người đọc **truy vết**. Tên file và cấu trúc có thể thay đổi, nên ưu tiên cơ chế quản lý tham chiếu phù hợp với dự án thay vì dựa vào một chuỗi đường dẫn không được bảo trì.
+Links, requirement IDs, policy names, or document paths must be stable enough for readers to **trace**. File names and structures can change, so prefer a reference management mechanism suited to the project rather than relying on an unmaintained path string.
 
-### Ví dụ tài liệu sinh tự động và tài liệu có thể chạy
+### Examples of Auto-Generated Docs and Executable Docs
 
-Nếu dự án có khả năng sinh API reference từ chữ ký, annotation hoặc schema, nên tận dụng để tránh tự viết nhiều bản danh sách tham số. Nhưng bản sinh tự động chỉ chính xác trong **phần dữ liệu được mô tả ở nguồn sinh**; nó không tự suy ra lý do nghiệp vụ hoặc ngoại lệ chưa khai báo.
+If the project can generate API references from signatures, annotations, or schemas, leverage it to avoid hand-writing multiple parameter lists. However, generated docs are only accurate within **the data described in the generation source**; they do not infer business rationale or undeclared exceptions.
 
-Ví dụ mã trong tài liệu có thể được đưa vào kiểm tra biên dịch hoặc smoke test, nếu hệ thống build hỗ trợ. Điều đó phát hiện các ví dụ dùng API đã bị đổi tên. Nhưng **ví dụ biên dịch thành công không chứng minh phần mô tả nghiệp vụ xung quanh còn đúng**.
+Code examples in documentation can be included in compilation checks or smoke tests if the build system supports it. That catches examples using renamed APIs. Still, **an example compiling successfully does not prove the surrounding business description remains accurate**.
 
-## 11. Khi một quy tắc thay đổi: cập nhật những gì?
+## 11. When a Rule Changes: What Must Be Updated?
 
-Giả sử nhóm nghiệp vụ quyết định đổi ngưỡng hủy miễn phí từ **24 giờ** thành **12 giờ**, có ngày hiệu lực được xác nhận. Đây không chỉ là thay một hằng số trong Java.
+Suppose the business team decides to change the free cancellation threshold from **24 hours** to **12 hours**, with a confirmed effective date. This is not just changing one constant in Java.
 
-Một checklist thay đổi:
+A change checklist:
 
-1. **Xác nhận chính sách mới:** 12 giờ thực trôi qua hay 12 giờ theo quy ước khác? Đúng ranh giới vẫn được miễn phí không? Áp dụng cho lịch cũ hay chỉ lịch tạo mới?
-2. **Cập nhật mã:** đổi giá trị ngưỡng ở thành phần có trách nhiệm và bảo đảm không có nơi nào tự tính một ngưỡng khác.
-3. **Cập nhật test:** tạo tình huống trước, đúng và sau 12 giờ; giữ ca chứng minh 24 giờ nay vẫn đủ điều kiện nhưng không còn là ranh giới. Tách các test của chính sách cũ nếu hệ thống vẫn phải hỗ trợ lịch đã tạo trước ngày hiệu lực.
-4. **Cập nhật tài liệu hợp đồng:** mô tả ngưỡng mới, phạm vi, đơn vị, quy tắc biên và lỗi.
-5. **Cập nhật quyết định và lịch sử:** ghi bối cảnh, người xác nhận và hệ quả của thay đổi; không âm thầm viết lại lịch sử ADR mà không để lại dấu vết.
-6. **Cập nhật tài liệu người dùng/vận hành:** nếu API, giao diện, vận hành hoặc xử lý ngoại lệ bị ảnh hưởng, sửa các hướng dẫn liên quan.
-7. **Đánh giá tương thích và triển khai:** lịch hiện có, ứng dụng khách cũ, cache, phiên bản song song và ngày hiệu lực có thể đòi hỏi kế hoạch chuyển đổi.
-8. **Chạy kiểm tra ở cấp phù hợp:** unit test chính sách, integration test luồng hủy, và kiểm tra thông tin hiển thị nếu ứng dụng có UI.
+1. **Confirm the new policy:** 12 actual elapsed hours or 12 hours under another convention? Is the exact boundary still free? Does it apply to existing bookings or only newly created ones?
+2. **Update the code:** change the threshold value in the responsible component and ensure no other place computes a separate threshold.
+3. **Update tests:** add cases before, at, and after 12 hours; keep a case showing 24 hours is now eligible but no longer the boundary. Separate old-policy tests if the system must still support bookings created before the effective date.
+4. **Update contract documentation:** describe the new threshold, scope, units, boundary rules, and errors.
+5. **Update decisions and history:** record context, approver, and consequences of the change; do not silently rewrite ADR history without leaving a trace.
+6. **Update user/operational docs:** if APIs, UI, operations, or exception handling are affected, fix related guides.
+7. **Assess compatibility and rollout:** existing bookings, older client apps, caches, parallel versions, and effective dates may require a transition plan.
+8. **Run checks at appropriate levels:** policy unit tests, cancellation flow integration tests, and UI display checks if the application has a UI.
 
-Khi code review, nên kiểm tra một bản thay đổi dưới góc nhìn **hành vi, bằng chứng và khả năng giải thích**. PR sửa mã nhưng quên test hoặc tài liệu có thể chưa hoàn chỉnh; PR chỉ cập nhật tài liệu khi hệ thống thực tế chưa hỗ trợ hành vi được mô tả cũng gây hiểu lầm.
+During code review, inspect a change through the lens of **behavior, evidence, and explainability**. A PR that updates code while forgetting tests or documentation may be incomplete; a PR that updates only documentation when the actual system does not yet support the described behavior is equally misleading.
 
-## 12. Kiểm tra chất lượng của từng loại thông tin
+## 12. Checking the Quality of Each Information Type
 
-Một bộ câu hỏi ngắn giúp đánh giá:
+A short set of questions helps evaluate quality:
 
-| Nguồn | Câu hỏi kiểm tra | Dấu hiệu cần cải thiện |
+| Source | Inspection Questions | Signs Needing Improvement |
 | --- | --- | --- |
-| **Mã nguồn** | Tên/kiểu có diễn đạt ý định không, phụ thuộc có rõ không, ranh giới hành vi ở đâu? | Nhiều “magic number”, logic lặp, ý nghĩa ẩn trong cờ |
-| **Kiểm thử** | Expected xuất phát từ yêu cầu nào, có ca biên và thất bại không, có thể chạy lại ổn định không? | Test chỉ gọi hàm nhưng không assert, expected sao chép thuật toán |
-| **Tài liệu hợp đồng** | Người gọi có thể dùng đúng mà không đoán đơn vị, lỗi hay phạm vi không? | Mơ hồ về thời gian, dữ liệu không hợp lệ và tác dụng phụ |
-| **Tài liệu thiết kế** | Ghi rõ bối cảnh, lựa chọn, lý do và hệ quả không? | Chỉ mô tả cấu trúc hiện tại, không nói vì sao |
-| **Tài liệu vận hành** | Có thể làm theo, kiểm chứng và khôi phục an toàn không? | Lệnh lỗi thời, thiếu điều kiện môi trường, không rõ người chịu trách nhiệm |
+| **Source Code** | Do names/types express intent, are dependencies clear, where are behavior boundaries? | Many "magic numbers", duplicated logic, meaning hidden in flags |
+| **Tests** | Which requirement do expected values come from, are boundary and failure cases covered, are they reliably repeatable? | Tests call functions without asserting, expected values copy the algorithm |
+| **Contract Docs** | Can callers use it correctly without guessing units, errors, or scope? | Ambiguity about time, invalid data, and side effects |
+| **Design Docs** | Are context, options, rationale, and consequences clearly stated? | Only describes current structure, omits why |
+| **Operational Docs** | Can it be followed, verified, and recovered safely? | Outdated commands, missing environment prerequisites, unclear owner |
 
-Một tài liệu dài nhưng không trả lời được câu hỏi quan trọng vẫn có thể kém giá trị hơn một bảng ngắn chính xác. Tương tự, test có nhiều assertion nhưng kiểm tra sai kỳ vọng nghiệp vụ không phải bằng chứng mạnh.
+A long document that fails to answer key questions can be worth less than a short, accurate table. Similarly, tests with many assertions that check the wrong business expectation do not constitute strong evidence.
 
-## 13. Bài tập tình huống
+## 13. Case Study Exercise
 
-Bạn tiếp nhận hệ thống gửi thông báo nhắc thanh toán. Ba nguồn thông tin đang có:
+You take over a payment reminder notification system. Three sources of information exist:
 
-- **Mã nguồn:** gửi nhắc khi còn đúng hoặc ít hơn 48 giờ trước hạn thanh toán.
-- **Kiểm thử:** kiểm tra trường hợp còn 24 giờ và 1 giờ thì gửi; không có ca đúng 48 giờ.
-- **Tài liệu:** viết “thông báo được gửi một ngày trước hạn”.
+- **Source code:** sends a reminder when **at or less than 48 hours** remain before the payment due date.
+- **Tests:** verify cases with 24 hours and 1 hour remaining send a reminder; there is no case for exactly 48 hours.
+- **Documentation:** states "the notification is sent one day before the due date".
 
-**Câu hỏi A.** Có thể kết luận mã sai chỉ vì tài liệu viết “một ngày trước” không? Tại sao?
+**Question A.** Can you conclude the code is wrong solely because the documentation says "one day before"? Why?
 
-**Câu hỏi B.** Những thông tin nào cần xác nhận trước khi sửa?
+**Question B.** Which pieces of information need confirmation before making edits?
 
-**Câu hỏi C.** Nếu chính sách cuối cùng được xác nhận là “chỉ gửi một lần khi bắt đầu bước vào khoảng 24 giờ trước hạn”, mã, test và tài liệu mỗi bên phải giải quyết phần nào?
+**Question C.** If the final confirmed policy is "send only once when entering the 24-hour window before the due date", what must code, tests, and documentation each address?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-**A.** Chưa thể kết luận. Tài liệu có thể lỗi thời hoặc mô tả quá mơ hồ; mã cũng có thể không khớp với chính sách thật. Cần đối chiếu **nguồn yêu cầu còn hiệu lực**, phạm vi áp dụng và phiên bản triển khai.
+**A.** Not yet. The documentation could be outdated or overly vague; the code might also mismatch the real policy. You must cross-check the **active authoritative requirement**, applicable scope, and deployed version.
 
-**B.** Cần làm rõ ý nghĩa “một ngày”: 24 giờ thực trôi qua hay ngày lịch; chỉ có một lần thông báo hay gửi lặp lại; tính theo thời điểm server hay timezone người dùng; biên đúng 24 giờ/48 giờ được xử lý ra sao; những thông báo đã lên lịch trước khi đổi chính sách có cần thay không.
+**B.** Clarify what "one day" means: 24 actual elapsed hours or calendar day; a single notification or repeated reminders; calculated in server time or user timezone; how the exact 24-hour/48-hour boundary is handled; whether notifications already scheduled before the policy change need updating.
 
-**C.** **Mã nguồn** cần thực hiện đúng chính sách “một lần” và ngưỡng 24 giờ, gồm cơ chế lưu dấu hoặc idempotency phù hợp để không gửi trùng khi job chạy lại. **Kiểm thử** cần ca trước/trong/sau ngưỡng, xác nhận không gửi trùng khi chạy lại, và kiểm tra thời gian bằng nguồn kiểm soát được. **Tài liệu** phải mô tả chính xác mốc 24 giờ, cách hiểu thời gian, phạm vi và hành vi gửi một lần, đồng thời ghi quyết định hoặc thay đổi có hiệu lực nếu cần.
+**C.** **Source code** must implement the "once" policy and 24-hour threshold accurately, including an appropriate tracking or idempotency mechanism so re-running the job does not send duplicates. **Tests** need cases before/at/after the threshold, verification against duplicate sends on re-run, and controllable time sources. **Documentation** must accurately describe the 24-hour mark, time interpretation, scope, and send-once behavior, and record any effective decisions or changes as needed.
 
-## Ghi nhớ
+## Takeaways
 
-**Mã nguồn, kiểm thử và tài liệu là ba hình thức tri thức bổ trợ nhau**. Mã cho biết hành vi được triển khai; kiểm thử tạo bằng chứng cho những tình huống đã kiểm tra; tài liệu truyền đạt hợp đồng, mục đích, bối cảnh và cách sử dụng hoặc vận hành. Không nguồn nào có thể một mình chứng minh toàn bộ hệ thống đúng, đáng tin cậy và dễ bảo trì.
+**Source code, tests, and documentation are three complementary forms of knowledge.** Code shows implemented behavior; tests provide evidence for checked scenarios; documentation communicates contracts, purpose, context, and usage or operations. No single source can independently prove the entire system is correct, reliable, and maintainable.
 
-Khi thay đổi phần mềm, hãy truy vết từ **yêu cầu được xác nhận → hợp đồng được mô tả → triển khai → kiểm chứng**, rồi cập nhật những nguồn thông tin bị ảnh hưởng. Mục tiêu không phải tạo nhiều tài liệu nhất, mà là giúp mỗi người **tìm đúng thông tin, hiểu đúng ý nghĩa và có bằng chứng đủ tin cậy để tiếp tục phát triển hệ thống**.
+When changing software, trace from **confirmed requirement → documented contract → implementation → verification**, then update the affected information sources. The goal is not producing the most documentation, but helping each person **find the right information, understand the exact meaning, and have reliable enough evidence to keep evolving the system**.

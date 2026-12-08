@@ -1,33 +1,33 @@
-# Liên kết tĩnh, liên kết động và thư viện dùng chung
+# Static Linking, Dynamic Linking, and Shared Libraries
 
-## 1. Vì sao chương trình cần liên kết thư viện?
+## 1. Why Do Programs Need to Link Libraries?
 
-Một chương trình thường không tự cài đặt mọi chức năng từ đầu. Khi cần đọc tệp, xử lý chuỗi, mã hóa dữ liệu hoặc giao tiếp mạng, chương trình có thể gọi các hàm đã được cung cấp bởi thư viện. Thư viện giúp tái sử dụng mã, giảm công sức phát triển và tạo ra giao diện chung giữa các thành phần phần mềm.
+A program rarely implements every piece of functionality from scratch. When it needs to read files, process strings, encrypt data, or communicate over a network, the program can call functions already provided by libraries. Libraries promote code reuse, reduce development effort, and establish common interfaces between software components.
 
-Mã nguồn gọi một hàm thư viện chưa đủ để tạo thành chương trình có thể chạy. Trình biên dịch có thể chuyển từng tệp nguồn thành tệp đối tượng, nhưng các lời gọi hàm và biến toàn cục vẫn cần được kết nối với phần định nghĩa tương ứng. Quá trình kết hợp các tệp đối tượng và thư viện để tạo chương trình hoặc thư viện khác được gọi là **liên kết (linking)**.
+Source code calling a library function is not enough to produce a runnable program. The compiler can translate each source file into an object file, yet function calls and global variables still need to be connected to their corresponding definitions. The process of combining object files and libraries to create a program or another library is called **linking**.
 
-Có hai cách tổ chức phổ biến:
+There are two common approaches:
 
-- **Liên kết tĩnh (static linking):** mã cần thiết từ thư viện được đưa vào tệp thực thi hoặc thư viện đầu ra trong quá trình liên kết.
-- **Liên kết động (dynamic linking):** chương trình giữ các tham chiếu tới thư viện dùng chung; trình nạp (loader) và bộ liên kết động (dynamic linker) tìm, ánh xạ và kết nối thư viện khi chương trình được nạp hoặc trong lúc chạy.
+- **Static linking:** required code from the library is placed into the output executable or library during linking.
+- **Dynamic linking:** the program keeps references to shared libraries; the loader and dynamic linker locate, map, and connect those libraries when the program is loaded or at runtime.
 
-Thư viện dùng chung (shared library) là cách phân phối mã có thể được nhiều chương trình sử dụng. Liên kết động thường dùng thư viện dùng chung, nhưng hai khái niệm không hoàn toàn đồng nghĩa: “liên kết động” mô tả cách giải quyết phụ thuộc khi nạp/chạy, còn “thư viện dùng chung” mô tả dạng thư viện có thể được chia sẻ giữa các chương trình.
+A shared library is a way of distributing code that multiple programs can use. Dynamic linking typically uses shared libraries, though the two terms are not strictly synonymous: "dynamic linking" describes how dependencies are resolved at load/runtime, whereas "shared library" describes a library format shareable across programs.
 
-## 2. Từ mã nguồn đến tệp thực thi
+## 2. From Source Code to Executable
 
-### 2.1. Các bước biên dịch và liên kết
+### 2.1. Compilation and Linking Steps
 
-Một quy trình native build điển hình gồm:
+A typical native build pipeline includes:
 
-1. **Tiền xử lý (preprocessing):** xử lý chỉ thị như include, macro và điều kiện biên dịch.
-2. **Biên dịch (compilation):** chuyển mã nguồn thành mã máy hoặc dạng trung gian, thường tạo tệp assembly hoặc object.
-3. **Lắp ráp (assembling):** chuyển assembly thành tệp đối tượng có mã máy, dữ liệu, bảng ký hiệu và thông tin relocation.
-4. **Liên kết (linking):** kết hợp các tệp đối tượng, thư viện, giải quyết ký hiệu và áp dụng relocation để tạo tệp thực thi hoặc thư viện.
-5. **Nạp (loading):** hệ điều hành tạo tiến trình, ánh xạ các phân đoạn cần thiết vào không gian địa chỉ và chuyển quyền điều khiển tới điểm vào chương trình.
+1. **Preprocessing:** handles directives such as includes, macros, and conditional compilation.
+2. **Compilation:** translates source code into machine code or an intermediate form, typically producing assembly or object files.
+3. **Assembling:** converts assembly into object files containing machine code, data, a symbol table, and relocation information.
+4. **Linking:** combines object files and libraries, resolves symbols, and applies relocations to produce an executable or library.
+5. **Loading:** the operating system creates a process, maps required segments into the address space, and transfers control to the program entry point.
 
-Sơ đồ:
+Diagram:
 
-    Mã nguồn A       Mã nguồn B
+    Source A         Source B
         |                |
         v                v
     Compiler         Compiler
@@ -48,38 +48,38 @@ Sơ đồ:
                     v
                Process
 
-Tệp đối tượng thường chứa các section như mã lệnh, dữ liệu đã khởi tạo, dữ liệu chưa khởi tạo, bảng ký hiệu và thông tin relocation. Linker sử dụng các thông tin này để xác định địa chỉ cuối cùng của hàm và biến.
+An object file typically contains sections such as machine instructions, initialized data, uninitialized data, a symbol table, and relocation information. The linker uses this information to determine final addresses for functions and variables.
 
-### 2.2. Symbol và symbol resolution
+### 2.2. Symbols and Symbol Resolution
 
-**Symbol (ký hiệu)** là tên mà trình biên dịch và linker dùng để đại diện cho hàm, biến hoặc đối tượng cần liên kết. Ví dụ, một tệp nguồn có thể gọi hàm `calculate_total()`, nhưng phần định nghĩa hàm nằm trong một tệp đối tượng khác.
+A **symbol** is a name the compiler and linker use to represent a function, variable, or linkable object. For example, one source file may call `calculate_total()`, while the function definition resides in another object file.
 
-Trong quá trình liên kết, linker thực hiện **symbol resolution**:
+During linking, the linker performs **symbol resolution**:
 
-- Tìm định nghĩa cho các symbol được tham chiếu.
-- Xác định symbol nào được xuất ra để thành phần khác có thể sử dụng.
-- Kiểm tra các tham chiếu chưa được giải quyết.
-- Xử lý trường hợp có nhiều định nghĩa hoặc xung đột theo quy tắc của định dạng và ngôn ngữ.
+- Finding definitions for referenced symbols.
+- Identifying which symbols are exported so other components can use them.
+- Checking for unresolved references.
+- Handling cases with multiple definitions or conflicts according to format and language rules.
 
-Nếu một symbol được gọi nhưng không có định nghĩa phù hợp trong các object file hoặc thư viện được cung cấp, linker thường báo lỗi unresolved/undefined reference. Nếu có nhiều định nghĩa xung đột, linker có thể báo lỗi multiple definition hoặc áp dụng quy tắc cụ thể của nền tảng.
+If a symbol is called without a matching definition in the provided object files or libraries, the linker typically reports an unresolved/undefined reference error. If there are conflicting definitions, the linker may report a multiple definition error or apply platform-specific rules.
 
 ### 2.3. Relocation
 
-Một tệp object chưa biết chính xác vị trí cuối cùng của mọi đoạn mã và dữ liệu trong chương trình. Lệnh gọi hàm có thể cần địa chỉ hàm đích; lệnh truy cập biến toàn cục cần địa chỉ dữ liệu. **Relocation** là quá trình điều chỉnh các vị trí tham chiếu khi linker hoặc loader biết địa chỉ phù hợp.
+An object file does not yet know the exact final addresses of every code and data block in the program. A function call instruction may need the target function's address; an instruction accessing a global variable needs the data address. **Relocation** is the process of adjusting reference sites once the linker or loader knows the appropriate addresses.
 
-Với liên kết tĩnh, linker thường áp dụng nhiều relocation trước khi tạo executable. Với thư viện dùng chung, một số relocation có thể được xử lý khi nạp hoặc trong lúc chạy, tùy định dạng tệp và cơ chế liên kết.
+With static linking, the linker typically applies many relocations before producing the executable. With shared libraries, some relocations may be processed at load time or runtime, depending on file format and linking mechanism.
 
-Các định dạng phổ biến gồm ELF trên nhiều hệ Unix-like, PE/COFF trên Windows và Mach-O trên macOS. Cấu trúc cụ thể khác nhau nhưng đều cần thông tin để linker và loader kết nối mã với dữ liệu, symbol và thư viện.
+Common binary formats include ELF on many Unix-like systems, PE/COFF on Windows, and Mach-O on macOS. Specific structures differ, but all need metadata for the linker and loader to connect code with data, symbols, and libraries.
 
-## 3. Liên kết tĩnh (Static Linking)
+## 3. Static Linking
 
-### 3.1. Cách hoạt động
+### 3.1. How It Works
 
-Với liên kết tĩnh, linker lấy các phần mã và dữ liệu cần thiết từ object file hoặc thư viện tĩnh rồi đưa vào đầu ra. Trên Unix-like, thư viện tĩnh thường có phần mở rộng `.a`; trên Windows thường gặp `.lib` cho thư viện tĩnh, dù `.lib` cũng có thể là import library dùng với DLL.
+With static linking, the linker extracts needed code and data from object files or static libraries and places them into the output. On Unix-like systems, static libraries commonly use the `.a` extension; on Windows, `.lib` is commonly used for static libraries, though `.lib` can also be an import library used with a DLL.
 
-Một thư viện tĩnh thường là tập hợp các object file được đóng gói trong archive. Linker tìm các symbol cần thiết và lấy object member phù hợp để giải quyết tham chiếu. Tùy linker và tùy chọn build, toàn bộ object member hoặc section không dùng có thể được loại bỏ; không nên mặc định mọi byte trong archive đều được đưa vào executable.
+A static library is typically a collection of object files packaged in an archive. The linker locates needed symbols and pulls in appropriate object members to satisfy references. Depending on the linker and build options, unused object members or sections may be discarded; one should not assume every byte in an archive is included in the executable.
 
-Ví dụ với GCC:
+Example with GCC:
 
 ```sh
 gcc -c main.c -o main.o
@@ -88,196 +88,196 @@ ar rcs libmath_utils.a math_utils.o
 gcc main.o -L. -lmath_utils -o app
 ```
 
-Lệnh cuối yêu cầu linker tìm thư viện `libmath_utils.a` trong thư mục hiện tại. Nếu thư viện tĩnh được chọn, các object member cần thiết được kết hợp vào `app`.
+The final command tells the linker to look for `libmath_utils.a` in the current directory. If the static library is chosen, needed object members are combined into `app`.
 
-Trình tự thư viện trên dòng lệnh có thể quan trọng với linker truyền thống: thư viện thường cần xuất hiện sau object file hoặc thư viện đang tham chiếu tới symbol của nó. Các linker hiện đại có thể có tùy chọn group hoặc cơ chế khác, nhưng vẫn cần hiểu thứ tự phụ thuộc khi xử lý lỗi undefined reference.
+Command-line library order can matter with traditional linkers: a library usually needs to appear after the object files or libraries that reference its symbols. Modern linkers may offer group options or other mechanisms, but understanding dependency order remains essential when troubleshooting undefined reference errors.
 
-### 3.2. Đặc điểm của executable liên kết tĩnh
+### 3.2. Characteristics of Statically Linked Executables
 
-Sau khi liên kết tĩnh thành công, mã thư viện cần thiết thường nằm trong chính executable. Khi chạy, chương trình không cần tìm đúng bản thư viện tĩnh ban đầu để giải quyết những symbol đã được liên kết vào tệp.
+After successful static linking, required library code typically resides inside the executable itself. At runtime, the program does not need to find that original static library file to resolve the statically linked symbols.
 
-Điều đó giúp việc triển khai đơn giản hơn ở khía cạnh phụ thuộc thư viện, nhưng không có nghĩa executable hoàn toàn độc lập với môi trường. Chương trình vẫn có thể phụ thuộc vào kernel, system call, thiết bị, cấu hình, dữ liệu ngoài, chứng thư, plugin hoặc các thành phần động khác.
+This simplifies deployment with respect to library dependencies, though it does not mean the executable is completely independent of its environment. The program may still depend on the kernel, system calls, devices, configuration, external data, certificates, plugins, or other dynamic components.
 
-### 3.3. Ưu điểm
+### 3.3. Advantages
 
-- **Triển khai dễ dự đoán hơn:** các phần mã thư viện được liên kết vào executable nên giảm phụ thuộc vào việc máy đích có cài đúng phiên bản thư viện đó.
-- **Giảm lỗi thiếu thư viện lúc chạy:** các symbol đã được liên kết tĩnh không cần loader tìm thư viện tương ứng.
-- **Kiểm soát phiên bản tại thời điểm build:** phiên bản mã thư viện được chọn khi tạo executable.
-- **Có thể phù hợp với môi trường tối giản:** một số công cụ dòng lệnh, tiện ích phục hồi hoặc phần mềm nhúng muốn giảm phụ thuộc runtime.
-- **Một số đường gọi có thể đơn giản hơn:** không cần tra cứu symbol động cho các hàm đã được liên kết tĩnh, dù compiler/linker vẫn có thể tối ưu cả hai kiểu.
+- **More predictable deployment:** linked library code lives inside the executable, reducing reliance on the target machine having the exact library version installed.
+- **Fewer missing-library errors at runtime:** statically linked symbols do not require the loader to search for the corresponding library.
+- **Build-time version control:** the library code version is selected when building the executable.
+- **Suitable for minimal environments:** some CLI tools, recovery utilities, or embedded software seek to minimize runtime dependencies.
+- **Potentially simpler call paths:** dynamic symbol lookup is not needed for statically linked functions, though compilers/linkers can optimize both styles.
 
-### 3.4. Nhược điểm
+### 3.4. Disadvantages
 
-- **Tệp thực thi có thể lớn hơn:** mã thư viện cần thiết được đưa vào mỗi executable. Nếu nhiều chương trình dùng cùng thư viện, mã có thể bị lặp trong các tệp.
-- **Cập nhật thư viện cần build lại:** khi thư viện có bản vá bảo mật hoặc sửa lỗi, executable đã liên kết tĩnh thường cần được liên kết lại và triển khai lại để nhận mã mới.
-- **Tốn dung lượng lưu trữ và có thể tăng áp lực bộ nhớ:** các chương trình khác nhau có thể mang bản sao mã thư viện riêng; hệ điều hành không thể luôn chia sẻ chúng hiệu quả như các trang mã của một shared library.
-- **Khó cập nhật độc lập:** nhà vận hành không thể đơn giản thay một shared library để cập nhật tất cả chương trình tương thích.
-- **Có thể gặp vấn đề giấy phép hoặc cấu hình build:** việc phân phối mã thư viện trong executable phải tuân thủ giấy phép và điều kiện kỹ thuật của thư viện.
+- **Larger executables:** required library code is embedded into each executable. If multiple programs use the same library, code may be duplicated across files.
+- **Library updates require rebuilding:** when a library receives security patches or bug fixes, statically linked executables generally must be relinked and redeployed to receive the new code.
+- **Higher storage usage and potential memory pressure:** separate programs may carry separate copies of library code; the operating system cannot always share them as effectively as the code pages of a single shared library.
+- **Harder independent updates:** operators cannot simply swap a single shared library to update all compatible programs.
+- **Potential licensing or build configuration issues:** distributing library code inside executables must comply with the library's license and technical requirements.
 
-Liên kết tĩnh không nhất thiết luôn tạo tệp lớn hoặc chậm. Linker có thể loại bỏ section không dùng, compiler có thể tối ưu liên thủ tục trong một số cấu hình, và phần chi phí thực tế phụ thuộc kích thước thư viện cùng cách triển khai.
+Static linking does not inherently make files huge or slow. Linkers can strip unused sections, compilers can perform interprocedural optimizations in certain configurations, and actual overhead depends on library size and implementation.
 
-## 4. Liên kết động (Dynamic Linking)
+## 4. Dynamic Linking
 
-### 4.1. Cách hoạt động
+### 4.1. How It Works
 
-Với liên kết động, executable chứa thông tin về các thư viện cần thiết và các symbol mà chương trình sử dụng. Khi chương trình được khởi chạy, loader hoặc dynamic linker tìm thư viện, ánh xạ chúng vào không gian địa chỉ và giải quyết những tham chiếu cần thiết.
+With dynamic linking, the executable stores metadata about required libraries and the symbols the program uses. When the program starts, the loader or dynamic linker finds the libraries, maps them into the address space, and resolves necessary references.
 
-Trên Linux, thư viện dùng chung thường có phần mở rộng `.so`; trên macOS thường là `.dylib` hoặc framework; trên Windows thường là `.dll`. Tên và cơ chế tìm kiếm khác nhau theo hệ điều hành.
+On Linux, shared libraries commonly use `.so`; on macOS, `.dylib` or frameworks; on Windows, `.dll`. Naming and search mechanisms vary by operating system.
 
-Ví dụ, chương trình có thể được liên kết với thư viện dùng chung:
+For example, a program can be linked against a shared library:
 
 ```sh
 gcc main.o -L. -lmath_utils -Wl,-rpath,'$ORIGIN' -o app
 ```
 
-Nếu linker chọn shared library `libmath_utils.so`, executable lưu thông tin phụ thuộc tương ứng. Tùy cấu hình, rpath ở ví dụ giúp loader tìm thư viện trong thư mục cạnh executable trên ELF systems hỗ trợ `$ORIGIN`.
+If the linker selects the shared library `libmath_utils.so`, the executable records the corresponding dependency metadata. Depending on configuration, the `rpath` in the example helps the loader find the library in the directory next to the executable on ELF systems supporting `$ORIGIN`.
 
-### 4.2. Vai trò của loader và dynamic linker
+### 4.2. Role of the Loader and Dynamic Linker
 
-Khi hệ điều hành tạo tiến trình, loader và dynamic linker phối hợp để:
+When the operating system creates a process, the loader and dynamic linker coordinate to:
 
-1. Đọc định dạng executable và xác định các segment cần ánh xạ.
-2. Tìm các thư viện phụ thuộc theo quy tắc của nền tảng.
-3. Ánh xạ executable và shared libraries vào không gian địa chỉ.
-4. Thực hiện relocation cần thiết.
-5. Giải quyết symbol động và thiết lập các bảng/thunk phục vụ lời gọi.
-6. Chạy các hàm khởi tạo thư viện theo quy tắc runtime.
-7. Chuyển điều khiển tới entry point của chương trình.
+1. Read the executable format and identify segments to map.
+2. Locate dependent libraries according to platform rules.
+3. Map the executable and shared libraries into the address space.
+4. Perform required relocations.
+5. Resolve dynamic symbols and set up tables/thunks for calls.
+6. Run library initialization routines according to runtime rules.
+7. Transfer control to the program entry point.
 
-Không phải mọi nền tảng đều thực hiện toàn bộ các bước theo cùng thứ tự hoặc cùng một thành phần. Trên một số hệ thống, kernel loader và user-space dynamic linker chia sẻ trách nhiệm.
+Not all platforms execute all steps in the exact same order or in the exact same component. On some systems, the kernel loader and a user-space dynamic linker split responsibilities.
 
-### 4.3. Load-time linking và runtime loading
+### 4.3. Load-Time Linking vs. Runtime Loading
 
-Cần phân biệt hai tình huống:
+Two scenarios should be distinguished:
 
-- **Liên kết động khi nạp (load-time dynamic linking):** chương trình khai báo phụ thuộc thư viện; các thư viện được tìm và liên kết khi executable khởi động.
-- **Nạp thư viện trong lúc chạy (runtime/dynamic loading):** chương trình chủ động yêu cầu nạp một thư viện hoặc module khi cần, ví dụ plugin.
+- **Load-time dynamic linking:** the program declares library dependencies; those libraries are located and linked when the executable starts.
+- **Runtime/dynamic loading:** the program explicitly requests loading a library or module on demand, such as a plugin.
 
-Trên POSIX, các API như `dlopen()`, `dlsym()` và `dlclose()` hỗ trợ nạp thư viện, tìm symbol và giảm tham chiếu tới handle. Trên Windows có các API như `LoadLibrary()`, `GetProcAddress()` và `FreeLibrary()`.
+On POSIX, APIs such as `dlopen()`, `dlsym()`, and `dlclose()` load libraries, locate symbols, and decrement handle references. On Windows, APIs such as `LoadLibrary()`, `GetProcAddress()`, and `FreeLibrary()` serve similar purposes.
 
-Runtime loading cho phép ứng dụng chỉ nạp plugin khi tính năng được dùng, nhưng cần xử lý trường hợp thiếu file, sai phiên bản, symbol không tồn tại hoặc module không tương thích.
+Runtime loading lets applications load plugins only when a feature is used, but requires handling missing files, version mismatches, missing symbols, or incompatible modules.
 
-### 4.4. Lazy binding và eager binding
+### 4.4. Lazy Binding and Eager Binding
 
-Một số nền tảng hỗ trợ **lazy binding**: trì hoãn giải quyết một số symbol hàm cho tới lần đầu tiên hàm được gọi. Cơ chế này có thể giảm công việc khởi động nếu nhiều hàm thư viện không bao giờ được sử dụng.
+Some platforms support **lazy binding**: deferring resolution of certain function symbols until the first time the function is called. This mechanism can reduce startup work if many library functions are never invoked.
 
-**Eager binding** giải quyết các symbol cần thiết sớm hơn, thường trong lúc nạp. Điều này có thể làm tăng thời gian khởi động nhưng giúp phát hiện lỗi phụ thuộc sớm và tránh chi phí tra cứu ở lần gọi đầu.
+**Eager binding** resolves required symbols earlier, typically during loading. This can increase startup time, yet detects dependency errors sooner and avoids lookup overhead on the first call.
 
-Cách hoạt động và tùy chọn điều khiển phụ thuộc hệ điều hành, định dạng binary, linker và loader. Lazy binding không phải luôn được bật và không áp dụng giống nhau cho mọi loại relocation.
+Exact behavior and control flags depend on OS, binary format, linker, and loader. Lazy binding is not always enabled and does not apply uniformly to every relocation type.
 
-## 5. Thư viện dùng chung (Shared Libraries)
+## 5. Shared Libraries
 
-### 5.1. Chia sẻ mã giữa nhiều tiến trình
+### 5.1. Sharing Code Across Multiple Processes
 
-Một shared library là một module mã đã được biên dịch, có thể được nhiều tiến trình nạp và sử dụng. Mỗi tiến trình có không gian địa chỉ riêng, nhưng hệ điều hành có thể ánh xạ cùng các trang mã chỉ đọc của thư viện vào nhiều tiến trình.
+A shared library is a compiled code module that can be loaded and used by multiple processes. Each process has its own address space, yet the operating system can map the same read-only code pages of the library into multiple processes.
 
-Ví dụ, nếu nhiều ứng dụng cùng dùng thư viện chuẩn C, hệ điều hành có thể giữ các trang mã thư viện trong RAM và ánh xạ chúng vào nhiều tiến trình. Điều này giúp tránh phải giữ một bản mã vật lý riêng cho từng tiến trình trong nhiều trường hợp.
+For example, if multiple applications use the standard C library, the operating system can keep the library's code pages in RAM and map them into many processes. This avoids keeping a separate physical copy of the code for each process in many cases.
 
-Không nên hiểu rằng mọi dữ liệu trong thư viện đều được chia sẻ. Vùng dữ liệu có thể ghi thường có trạng thái riêng theo tiến trình hoặc được xử lý bằng cơ chế copy-on-write. Mã có thể chia sẻ vật lý, trong khi dữ liệu toàn cục thay đổi vẫn được cô lập theo ngữ nghĩa của tiến trình.
+One should not assume all data in a library is shared. Writable data regions typically maintain per-process state or use copy-on-write. Code can be physically shared while modified global data remains isolated per process semantics.
 
-### 5.2. Position-independent code (PIC)
+### 5.2. Position-Independent Code (PIC)
 
-Thư viện dùng chung thường được xây dựng dưới dạng **position-independent code (PIC)** hoặc cơ chế tương đương để có thể được ánh xạ tại địa chỉ khác nhau mà không cần sửa trực tiếp mọi lệnh mã.
+Shared libraries are typically built as **position-independent code (PIC)** or an equivalent mechanism so they can be mapped at different addresses without directly modifying every code instruction.
 
-Trên ELF, PIC có thể dùng Global Offset Table (GOT) và Procedure Linkage Table (PLT) để truy cập dữ liệu hoặc gọi hàm qua các mục tham chiếu được điều chỉnh khi nạp hoặc lúc chạy. Cấu trúc cụ thể phụ thuộc kiến trúc CPU và công cụ build.
+On ELF, PIC may use the Global Offset Table (GOT) and Procedure Linkage Table (PLT) to access data or call functions via reference entries adjusted at load time or runtime. Specific structures depend on CPU architecture and build tools.
 
-PIC hỗ trợ Address Space Layout Randomization (ASLR), vì thư viện có thể được đặt ở địa chỉ khác nhau giữa các lần chạy mà vẫn hoạt động đúng theo quy tắc relocation.
+PIC supports Address Space Layout Randomization (ASLR), because a library can be placed at different addresses across runs and still operate correctly under relocation rules.
 
-### 5.3. Lợi ích
+### 5.3. Benefits
 
-- **Tiết kiệm bộ nhớ:** các trang mã dùng chung có thể được nhiều tiến trình ánh xạ.
-- **Giảm kích thước executable:** chương trình lưu tham chiếu tới thư viện thay vì chứa toàn bộ mã thư viện.
-- **Cập nhật độc lập:** có thể thay phiên bản thư viện tương thích mà không cần build lại mọi chương trình, trong giới hạn ABI.
-- **Tái sử dụng và module hóa:** nhiều ứng dụng có thể dùng cùng một implementation.
-- **Hỗ trợ plugin:** ứng dụng có thể nạp module khi cần.
+- **Memory savings:** shared code pages can be mapped by multiple processes.
+- **Smaller executables:** programs store references to libraries rather than containing full library code.
+- **Independent updates:** compatible library versions can be swapped without rebuilding every program, within ABI limits.
+- **Reuse and modularity:** multiple applications can use the same implementation.
+- **Plugin support:** applications can load modules on demand.
 
-### 5.4. Nhược điểm
+### 5.4. Drawbacks
 
-- **Phụ thuộc runtime:** nếu thư viện thiếu hoặc loader tìm nhầm phiên bản, chương trình có thể không khởi động.
-- **Tương thích ABI:** thư viện thay đổi giao diện nhị phân có thể làm ứng dụng cũ không còn chạy đúng.
-- **Chi phí khởi động và giải quyết symbol:** loader cần tìm, ánh xạ và liên kết thư viện.
-- **Rủi ro tìm nhầm thư viện:** cấu hình search path không an toàn có thể khiến ứng dụng nạp mã không đáng tin cậy.
-- **Quản lý phiên bản phức tạp:** nhiều ứng dụng có thể yêu cầu các phiên bản hoặc ABI khác nhau.
+- **Runtime dependencies:** if a library is missing or the loader picks the wrong version, the program may fail to start.
+- **ABI compatibility:** a library changing its binary interface can break existing applications.
+- **Startup and symbol resolution overhead:** the loader must locate, map, and link libraries.
+- **Risk of loading the wrong library:** unsafe search path configuration can cause an application to load untrusted code.
+- **Complex version management:** multiple applications may require different versions or ABIs.
 
-## 6. So sánh liên kết tĩnh và liên kết động
+## 6. Comparing Static Linking and Dynamic Linking
 
-| Tiêu chí | Liên kết tĩnh | Liên kết động |
+| Criterion | Static Linking | Dynamic Linking |
 |---|---|---|
-| Thời điểm kết nối thư viện | Chủ yếu tại build/link time | Khi nạp hoặc lúc chạy |
-| Mã thư viện trong executable | Các phần cần thiết thường được đưa vào | Thường chỉ có tham chiếu và metadata phụ thuộc |
-| Phụ thuộc runtime | Ít phụ thuộc shared library đã liên kết | Cần thư viện tương thích có thể được loader tìm thấy |
-| Kích thước executable | Thường lớn hơn | Thường nhỏ hơn |
-| Chia sẻ trang mã giữa tiến trình | Ít thuận lợi hơn với bản sao mã nằm trong mỗi executable | Có thể chia sẻ các trang mã chỉ đọc |
-| Cập nhật thư viện | Thường cần liên kết và triển khai lại executable | Có thể cập nhật thư viện độc lập nếu ABI tương thích |
-| Độ phức tạp triển khai | Dễ gói mã thư viện hơn | Cần quản lý search path, phiên bản và phụ thuộc |
-| Plugin lúc chạy | Không phải cơ chế tự nhiên | Hỗ trợ nạp module động |
-| Rủi ro tương thích | Phiên bản được đóng vào build, nhưng vẫn có phụ thuộc khác | Có thể gặp lỗi thiếu symbol hoặc không tương thích ABI |
+| Time of library connection | Primarily at build/link time | At load time or runtime |
+| Library code in executable | Needed portions are typically embedded | Usually only references and dependency metadata |
+| Runtime dependencies | Fewer dependencies on the linked shared libraries | Needs compatible libraries locatable by the loader |
+| Executable size | Usually larger | Usually smaller |
+| Sharing code pages across processes | Less favorable with code copies inside each executable | Can share read-only code pages |
+| Library updates | Typically requires relinking and redeploying the executable | Libraries can be updated independently if ABI-compatible |
+| Deployment complexity | Easier to bundle library code | Must manage search paths, versions, and dependencies |
+| Runtime plugins | Not a natural mechanism | Supports dynamic module loading |
+| Compatibility risk | Version is baked into the build, though other dependencies remain | Can encounter missing symbol or ABI incompatibility errors |
 
-Không nên chỉ dựa vào kích thước file để kết luận tổng mức tiêu thụ bộ nhớ. Một ứng dụng liên kết động có thể cần nhiều thư viện được ánh xạ; ứng dụng tĩnh có thể chứa nhiều mã hơn nhưng không phải mọi trang đều được đọc vào RAM ngay lập tức. Cần đo theo workload và cách loader, hệ điều hành quản lý bộ nhớ.
+One should not judge total memory usage from file size alone. A dynamically linked application may require mapping many libraries; a static application may contain more code, yet not every page is read into RAM immediately. Measure under actual workloads and account for how the loader and OS manage memory.
 
-## 7. Symbol, ABI và tương thích phiên bản
+## 7. Symbols, ABI, and Version Compatibility
 
-### 7.1. API và ABI
+### 7.1. API and ABI
 
-**API (Application Programming Interface)** là giao diện ở mức mã nguồn: tên hàm, tham số, kiểu dữ liệu và quy tắc sử dụng mà lập trình viên nhìn thấy.
+**API (Application Programming Interface)** is the source-level interface: function names, parameters, data types, and usage rules visible to programmers.
 
-**ABI (Application Binary Interface)** là giao diện ở mức nhị phân: quy ước gọi hàm, cách truyền tham số, cách trả kết quả, layout kiểu dữ liệu, tên symbol, quy tắc liên kết và các chi tiết tương thích giữa binary.
+**ABI (Application Binary Interface)** is the binary-level interface: calling conventions, parameter passing, return conventions, type layouts, symbol names, linking rules, and binary compatibility details.
 
-Hai phiên bản thư viện có thể giữ API tương tự nhưng phá vỡ ABI nếu thay đổi layout cấu trúc, quy ước gọi hoặc symbol xuất. Ngược lại, thư viện có thể thay đổi phần triển khai nội bộ mà vẫn giữ ABI tương thích.
+Two library versions can keep a similar API while breaking ABI if they alter struct layouts, calling conventions, or exported symbols. Conversely, a library can alter internal implementation details while preserving ABI compatibility.
 
-### 7.2. Symbol versioning
+### 7.2. Symbol Versioning
 
-Một số hệ thống hỗ trợ gắn phiên bản với symbol để một executable yêu cầu đúng phiên bản giao diện nhị phân mà nó được build dựa trên. Trên ELF, symbol versioning có thể cho phép nhiều phiên bản symbol cùng tồn tại trong một shared library, tùy công cụ và quy tắc phát hành.
+Some systems support attaching versions to symbols so an executable requests the exact binary interface version it was built against. On ELF, symbol versioning can allow multiple versions of a symbol to coexist inside one shared library, depending on tooling and release practices.
 
-Nếu thư viện bỏ một symbol mà ứng dụng cần, loader hoặc dynamic linker có thể báo lỗi khi khởi động hoặc khi symbol được giải quyết. Nếu symbol tồn tại nhưng ABI đã thay đổi không tương thích, chương trình có thể lỗi ở runtime hoặc hành xử sai.
+If a library drops a symbol needed by an application, the loader or dynamic linker may report an error at startup or during symbol resolution. If the symbol exists but its ABI changed incompatibly, the program may crash at runtime or misbehave.
 
-### 7.3. Semantic compatibility
+### 7.3. Semantic Compatibility
 
-Ngay cả khi ABI không đổi, thay đổi ngữ nghĩa vẫn có thể làm ứng dụng hoạt động khác. Ví dụ, hàm vẫn có cùng chữ ký nhưng thay đổi cách xử lý timeout, thứ tự kết quả hoặc chính sách lỗi. Vì vậy, tương thích nhị phân không thay thế kiểm thử hành vi và cam kết tương thích của nhà cung cấp thư viện.
+Even when the ABI does not change, semantic changes can still cause applications to behave differently. For example, a function retains the same signature while changing timeout handling, result ordering, or error policy. Binary compatibility therefore does not replace behavioral testing and vendor compatibility commitments.
 
-### 7.4. Semantic versioning không tự bảo đảm ABI
+### 7.4. Semantic Versioning Does Not Automatically Guarantee ABI
 
-Một thư viện có thể dùng version dạng MAJOR.MINOR.PATCH, nhưng quy tắc tăng phiên bản chỉ có ý nghĩa nếu dự án thực thi chính sách rõ ràng. Không thể suy ra mọi bản cập nhật minor đều giữ ABI nếu nhà cung cấp không cam kết điều đó.
+A library may use `MAJOR.MINOR.PATCH` versioning, yet version-bumping rules are meaningful only if the project enforces a clear policy. One cannot infer that every minor update preserves ABI unless the provider commits to it.
 
-## 8. Tìm thư viện lúc chạy và lỗi phụ thuộc
+## 8. Runtime Library Lookup and Dependency Errors
 
-### 8.1. Runtime search path
+### 8.1. Runtime Search Paths
 
-Loader cần tìm các shared library mà executable yêu cầu. Các nền tảng có quy tắc tìm kiếm riêng:
+The loader must find the shared libraries requested by an executable. Platforms have their own search rules:
 
-- Trên Linux/ELF, việc tìm thư viện có thể liên quan đến RPATH/RUNPATH, biến môi trường như `LD_LIBRARY_PATH`, cache của loader và các thư mục hệ thống.
-- Trên Windows, DLL search order xem xét nhiều vị trí như thư mục ứng dụng, thư mục hệ thống và các đường dẫn được cấu hình; thứ tự cụ thể phụ thuộc API và chế độ an toàn.
-- Trên macOS, install name, rpath và cơ chế tìm kiếm của dyld ảnh hưởng cách tìm dylib/framework.
+- On Linux/ELF, library lookup can involve `RPATH`/`RUNPATH`, environment variables such as `LD_LIBRARY_PATH`, the loader cache, and system directories.
+- On Windows, DLL search order considers locations such as the application directory, system directories, and configured paths; exact order depends on APIs and security modes.
+- On macOS, install names, rpath, and `dyld` search mechanisms govern how dylibs/frameworks are located.
 
-Không nên giả định một đường dẫn tìm thư viện có cùng thứ tự trên mọi nền tảng.
+One should not assume library search paths follow the same ordering across platforms.
 
-### 8.2. Lỗi thường gặp
+### 8.2. Common Errors
 
-- **Library not found:** loader không tìm thấy thư viện được yêu cầu.
-- **Undefined symbol:** thư viện được tìm thấy nhưng thiếu symbol mà executable hoặc thư viện khác cần.
-- **Wrong architecture:** binary hoặc thư viện không phù hợp kiến trúc CPU hoặc định dạng đang chạy.
-- **ABI mismatch:** symbol có thể tồn tại nhưng quy ước nhị phân không tương thích.
-- **Dependency conflict:** hai thành phần yêu cầu phiên bản hoặc symbol không tương thích.
-- **Unsafe search path:** chương trình nạp thư viện từ vị trí mà kẻ tấn công có thể kiểm soát.
+- **Library not found:** the loader cannot locate a requested library.
+- **Undefined symbol:** the library is found, but lacks a symbol required by the executable or another library.
+- **Wrong architecture:** binary or library does not match the running CPU architecture or format.
+- **ABI mismatch:** the symbol may exist, but binary conventions are incompatible.
+- **Dependency conflict:** two components require incompatible versions or symbols.
+- **Unsafe search path:** the program loads a library from a location controllable by an attacker.
 
-Một số công cụ hỗ trợ điều tra như `ldd` trên Linux cho biết phụ thuộc ELF ở mức thực thi; `otool -L` trên macOS liệt kê thư viện liên kết; `dumpbin /DEPENDENTS` trên Windows hiển thị DLL dependency. Cần dùng công cụ phù hợp nền tảng và thận trọng với việc chạy công cụ phân tích trên binary không đáng tin cậy.
+Diagnostic tools include `ldd` on Linux to show ELF execution dependencies; `otool -L` on macOS to list linked libraries; and `dumpbin /DEPENDENTS` on Windows to display DLL dependencies. Use platform-appropriate tools and exercise caution before running analysis tools on untrusted binaries.
 
-### 8.3. Dependency hell
+### 8.3. Dependency Hell
 
-**Dependency hell** là tình trạng các ứng dụng hoặc thư viện có yêu cầu phụ thuộc xung đột, khó cài đặt hoặc khó nâng cấp cùng nhau. Ví dụ, ứng dụng A cần phiên bản thư viện X có ABI cũ, trong khi ứng dụng B cần phiên bản mới không tương thích.
+**Dependency hell** occurs when applications or libraries have conflicting dependency requirements, making them difficult to install or upgrade together. For example, application A needs an older ABI of library X, while application B needs a newer incompatible version.
 
-Các cách giảm vấn đề gồm:
+Ways to mitigate the problem include:
 
-- Quản lý phiên bản và ABI có chính sách rõ.
-- Đóng gói thư viện cùng ứng dụng trong thư mục riêng khi phù hợp.
-- Dùng package manager hoặc container để quản lý môi trường.
-- Đặt tên thư viện theo phiên bản ABI khi nền tảng hỗ trợ.
-- Kiểm thử nâng cấp và tương thích ngược.
-- Tránh thay thế thư viện hệ thống bằng bản tùy chỉnh không được kiểm soát.
+- Managing versions and ABIs with clear policies.
+- Packaging libraries alongside the application in a private directory when appropriate.
+- Using package managers or containers to isolate environments.
+- Naming libraries by ABI version when the platform supports it.
+- Testing upgrades and backward compatibility.
+- Avoiding uncontrolled replacement of system libraries with custom builds.
 
-## 9. Ví dụ thực tế với C
+## 9. Practical Example in C
 
-Giả sử có một thư viện đơn giản:
+Suppose we have a simple library:
 
 ```c
 /* math_utils.h */
@@ -298,7 +298,7 @@ int add(int a, int b) {
 }
 ```
 
-Ứng dụng sử dụng thư viện:
+An application using the library:
 
 ```c
 /* main.c */
@@ -311,9 +311,9 @@ int main(void) {
 }
 ```
 
-### 9.1. Tạo thư viện tĩnh
+### 9.1. Creating a Static Library
 
-Trên Linux với GCC:
+On Linux with GCC:
 
 ```sh
 gcc -c math_utils.c -o math_utils.o
@@ -322,9 +322,9 @@ gcc main.c -L. -lmath_utils -o app_static
 ./app_static
 ```
 
-Linker lấy object member cần thiết từ `libmath_utils.a` và đưa mã hàm `add` vào executable. Sau khi tạo thành công, có thể triển khai `app_static` mà không cần file archive gốc để giải quyết hàm này khi chạy.
+The linker extracts the needed object member from `libmath_utils.a` and embeds the `add` function's code into the executable. Once built, `app_static` can be deployed without needing the original archive file to resolve this function at runtime.
 
-### 9.2. Tạo thư viện dùng chung
+### 9.2. Creating a Shared Library
 
 ```sh
 gcc -fPIC -c math_utils.c -o math_utils.o
@@ -333,71 +333,70 @@ gcc main.c -L. -lmath_utils -Wl,-rpath,'$ORIGIN' -o app_dynamic
 ./app_dynamic
 ```
 
-Tùy chọn `-fPIC` tạo mã phù hợp để đưa vào shared library trên nền tảng hỗ trợ. `-shared` tạo thư viện dùng chung. Rpath trong ví dụ giúp loader tìm thư viện cùng thư mục với executable trên hệ ELF hỗ trợ cú pháp đó.
+The `-fPIC` option generates code suitable for inclusion in a shared library on supported platforms. `-shared` creates a shared library. The `rpath` in the example helps the loader find the library in the same directory as the executable on ELF systems supporting that syntax.
 
-Nếu bỏ cấu hình tìm thư viện phù hợp, chương trình có thể liên kết thành công nhưng không chạy được vì loader không tìm thấy `libmath_utils.so`. Đây là khác biệt quan trọng: linker tìm thư viện tại build time; loader tìm phụ thuộc tại runtime.
+Without appropriate library lookup configuration, the program may link successfully yet fail to run because the loader cannot find `libmath_utils.so`. This is an important distinction: the linker locates libraries at build time; the loader locates dependencies at runtime.
 
-### 9.3. Nạp plugin khi chạy
+### 9.3. Loading Plugins at Runtime
 
-Một ứng dụng có thể không liên kết trực tiếp với plugin. Khi người dùng bật một tính năng, ứng dụng gọi `dlopen()` để nạp module, rồi dùng `dlsym()` tìm hàm entry point. Cách này phù hợp với kiến trúc plugin nhưng cần hợp đồng ABI ổn định, kiểm tra symbol, quản lý vòng đời module và xử lý lỗi nạp.
+An application might not link directly against plugins. When the user enables a feature, the application calls `dlopen()` to load the module, then uses `dlsym()` to locate an entry point function. This suits plugin architectures, but requires a stable ABI contract, symbol verification, module lifecycle management, and load error handling.
 
-## 10. Bảo mật và độ tin cậy của thư viện
+## 10. Library Security and Reliability
 
-Thư viện được nạp vào tiến trình thường chạy với quyền của tiến trình đó. Nếu loader tìm nhầm thư viện hoặc ứng dụng nạp plugin không đáng tin cậy, mã độc có thể chạy trong ngữ cảnh của ứng dụng.
+Libraries loaded into a process typically run with that process's privileges. If the loader picks up the wrong library or an application loads an untrusted plugin, malicious code can execute in the application's context.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Dùng đường dẫn và search path đáng tin cậy; tránh thư mục do người dùng không tin cậy kiểm soát trong đường tìm thư viện của ứng dụng đặc quyền.
-- Giữ thư viện được cập nhật và theo dõi lỗ hổng của các phụ thuộc.
-- Kiểm tra chữ ký, nguồn gốc gói và tính toàn vẹn artifact khi triển khai.
-- Giới hạn quyền của tiến trình; không chạy ứng dụng với quyền cao nếu không cần.
-- Tránh nạp plugin tùy tiện từ thư mục hoặc nguồn không xác thực.
-- Kiểm kê phụ thuộc để biết thư viện nào được đóng tĩnh và thư viện nào được nạp động.
+- Use trusted paths and search paths; avoid directories writable by untrusted users in library search paths of privileged applications.
+- Keep libraries updated and track dependency vulnerabilities.
+- Verify signatures, package provenance, and artifact integrity during deployment.
+- Restrict process privileges; avoid running applications with elevated privileges unnecessarily.
+- Avoid arbitrarily loading plugins from unverified directories or sources.
+- Inventory dependencies to track which libraries are statically embedded and which are dynamically loaded.
 
-Liên kết tĩnh có thể làm việc cập nhật bản vá khó hơn vì mỗi executable chứa bản mã riêng. Liên kết động giúp cập nhật thư viện tập trung hơn nhưng tạo rủi ro nếu bản thư viện thay đổi không tương thích hoặc bị thay thế trái phép. Cả hai cách đều cần quy trình quản lý phiên bản, build và triển khai.
+Static linking can make patching harder because every executable contains its own copy of the code. Dynamic linking enables centralized library updates, yet introduces risk if a library changes incompatibly or is tampered with. Both approaches require disciplined versioning, build, and deployment processes.
 
-## 11. Khi nào nên chọn liên kết tĩnh hay liên kết động?
+## 11. When to Choose Static Linking vs. Dynamic Linking?
 
-Không có lựa chọn duy nhất phù hợp cho mọi ứng dụng. Có thể cân nhắc theo mục tiêu:
+No single choice fits every application. Decisions can be guided by goals:
 
-| Nhu cầu | Hướng lựa chọn thường phù hợp | Lý do |
+| Need | Often Suitable Approach | Reason |
 |---|---|---|
-| Công cụ cần triển khai trên môi trường tối giản | Tĩnh hoặc gói thư viện theo ứng dụng | Giảm phụ thuộc thư viện có sẵn trên máy |
-| Nhiều ứng dụng dùng chung thư viện lớn | Động | Có thể chia sẻ trang mã và cập nhật thư viện tập trung |
-| Plugin cần nạp theo tính năng | Dynamic loading | Chỉ nạp module khi cần |
-| Muốn đóng băng phiên bản thư viện theo từng bản phát hành | Tĩnh hoặc bundle dependency | Giảm thay đổi thư viện ngoài ý muốn |
-| Thư viện nền tảng cần cập nhật bản vá cho nhiều ứng dụng | Động với chính sách ABI ổn định | Có thể cập nhật thư viện mà không build lại từng ứng dụng |
-| Môi trường container cần artifact dễ tái lập | Tĩnh hoặc bundle shared libraries | Kiểm soát phụ thuộc trong image và build |
+| Tool deployed to minimal environments | Static or bundling libraries with the app | Reduces reliance on libraries pre-installed on the machine |
+| Many apps sharing a large library | Dynamic | Allows sharing code pages and centralized library updates |
+| Plugins loaded per feature | Dynamic loading | Loads modules only when needed |
+| Freezing library versions per release | Static or bundled dependencies | Reduces unintended library changes |
+| Platform libraries needing patches across many apps | Dynamic with stable ABI policy | Updates library without rebuilding every application |
+| Container environments needing reproducible artifacts | Static or bundled shared libraries | Controls dependencies inside the image and build |
 
-Một số dự án dùng cách kết hợp: liên kết tĩnh các thư viện nhỏ hoặc cần kiểm soát chặt, liên kết động với thư viện hệ thống, hoặc đóng gói shared libraries riêng trong thư mục ứng dụng. Cần đánh giá kích thước artifact, bộ nhớ, tốc độ khởi động, khả năng cập nhật, giấy phép và bề mặt tấn công.
+Some projects combine approaches: statically linking small or tightly controlled libraries, dynamically linking system libraries, or bundling private shared libraries in an application directory. Evaluate artifact size, memory usage, startup speed, updatability, licensing, and attack surface.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-**“Liên kết tĩnh nghĩa là chương trình không phụ thuộc gì bên ngoài.”** Không. Nó chỉ đóng mã thư viện được liên kết tĩnh; chương trình vẫn phụ thuộc kernel, dữ liệu, thiết bị, cấu hình hoặc các thư viện động khác nếu có.
+**"Static linking means the program has zero external dependencies."** No. It only bundles the statically linked library code; the program still depends on the kernel, data, devices, configuration, or any remaining dynamic libraries.
 
-**“Liên kết động luôn tiết kiệm RAM.”** Có thể tiết kiệm khi nhiều tiến trình chia sẻ trang mã, nhưng dữ liệu, relocation, mapping và workload vẫn tiêu tốn bộ nhớ. Cần đo thực tế.
+**"Dynamic linking always saves RAM."** It can save memory when multiple processes share code pages, but data, relocations, mappings, and workloads still consume memory. Measure in practice.
 
-**“Shared library luôn được chia sẻ toàn bộ giữa các tiến trình.”** Các trang mã chỉ đọc có thể chia sẻ; dữ liệu ghi được thường có trạng thái riêng hoặc dùng copy-on-write.
+**"Shared libraries are always shared completely across processes."** Read-only code pages can be shared; writable data typically has private state or uses copy-on-write.
 
-**“Build thành công nghĩa là chạy được.”** Linker có thể tìm được thư viện trong môi trường build nhưng loader trên máy đích không tìm thấy hoặc tìm sai phiên bản.
+**"A successful build means it will run."** The linker may find the library in the build environment while the loader on the target machine cannot find it or finds an incompatible version.
 
-**“API tương thích thì ABI chắc chắn tương thích.”** Không. Layout cấu trúc, calling convention, symbol hoặc kiểu dữ liệu ở mức nhị phân có thể thay đổi dù mã nguồn trông tương tự.
+**"Compatible API guarantees compatible ABI."** No. Struct layout, calling conventions, symbols, or binary data types can change even when source code looks similar.
 
-**“Chỉ cần tăng số phiên bản thư viện là tránh được xung đột.”** Phiên bản chỉ hữu ích khi có chính sách tương thích và cách loader phân biệt đúng ABI. Tên phiên bản không tự bảo đảm hành vi tương thích.
+**"Just bumping the library version avoids conflicts."** Versioning helps only with a compatibility policy and a way for the loader to distinguish ABIs. A version number alone does not guarantee compatible behavior.
 
-**“Thư viện động chỉ được nạp lúc chương trình gọi hàm lần đầu.”** Nhiều phụ thuộc được nạp khi khởi động; lazy binding chỉ trì hoãn một số bước giải quyết symbol. Runtime loading như dlopen là cơ chế chủ động khác.
+**"Dynamic libraries are only loaded when the program calls a function for the first time."** Many dependencies are loaded at startup; lazy binding only defers certain symbol resolution steps. Runtime loading via `dlopen` is a distinct explicit mechanism.
 
-## 13. Kết nối với nền tảng hệ thống máy tính
+## 13. Connecting to Computer System Foundations
 
-Liên kết và thư viện là cầu nối giữa mã nguồn, mã máy và môi trường thực thi:
+Linking and libraries bridge source code, machine code, and the runtime environment:
 
-- **Biên dịch:** compiler tạo object file chứa mã, dữ liệu, symbol và relocation.
-- **ISA và hệ điều hành:** executable phải phù hợp kiến trúc CPU, ABI và định dạng mà hệ điều hành hỗ trợ.
-- **Bộ nhớ:** loader ánh xạ segment và shared library vào không gian địa chỉ; các trang mã có thể được chia sẻ giữa tiến trình.
-- **Tiến trình:** mỗi tiến trình có không gian địa chỉ riêng dù dùng chung mã thư viện.
-- **Lưu trữ và triển khai:** thư viện tĩnh nằm trong artifact; thư viện động cần được đóng gói hoặc cài đặt ở nơi loader tìm thấy.
-- **Bảo mật:** nguồn gốc, đường tìm thư viện, cập nhật phụ thuộc và quyền nạp plugin ảnh hưởng bề mặt tấn công.
-- **Ảo hóa và container:** môi trường đóng gói cần chứa đúng shared library và ABI mà executable yêu cầu.
+- **Compilation:** the compiler creates object files containing machine code, data, symbols, and relocations.
+- **ISA and OS:** the executable must match the CPU architecture, ABI, and format supported by the operating system.
+- **Memory:** the loader maps segments and shared libraries into the address space; code pages can be shared across processes.
+- **Processes:** each process has its own address space even when sharing library code.
+- **Storage and deployment:** static libraries live inside the artifact; dynamic libraries must be packaged or installed where the loader can find them.
+- **Security:** provenance, library search paths, dependency updates, and plugin loading permissions shape the attack surface.
+- **Virtualization and containers:** packaged environments must contain the right shared libraries and ABIs required by the executable.
 
-Khi chương trình báo lỗi thiếu symbol hoặc không tìm thấy thư viện, hãy xác định lỗi xảy ra ở build time hay runtime; kiểm tra kiến trúc binary, symbol, ABI, phiên bản và search path. Hiểu sự khác nhau giữa liên kết tĩnh, liên kết động và thư viện dùng chung giúp giải thích vì sao một executable có thể build thành công ở máy phát triển nhưng thất bại khi triển khai sang máy khác.
-
+When a program reports a missing symbol or library not found, identify whether the error happened at build time or runtime; inspect the binary architecture, symbols, ABI, version, and search paths. Understanding the differences among static linking, dynamic linking, and shared libraries explains why an executable can build cleanly on a developer machine yet fail when deployed elsewhere.

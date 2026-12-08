@@ -1,10 +1,10 @@
-# Gọi build file khác bằng task `<ant>`
+# Invoking Another Build File with the `<ant>` Task
 
-Khi một hệ thống có nhiều module hoặc nhiều dự án con, mỗi dự án thường có build file riêng để quản lý source, dependency và artifact của nó. Build file cấp cao có thể điều phối toàn bộ quy trình bằng cách gọi build file của từng module. Apache Ant cung cấp task `<ant>` cho mục đích này.
+When a system has multiple modules or multiple subprojects, each project typically has its own build file to manage its sources, dependencies, and artifacts. A top-level build file can orchestrate the entire workflow by invoking the build file of each module. Apache Ant provides the `<ant>` task for this purpose.
 
-Task `<ant>` tạo một Ant project con, nạp build file được chỉ định và thực thi target trong project đó. Nhờ vậy, build file gốc có thể gọi target `clean`, `compile`, `jar` hoặc `test` của một dự án con mà không phải sao chép các task bên trong dự án đó.
+The `<ant>` task creates a child Ant project, loads the specified build file, and executes a target in that project. As a result, the root build file can invoke the `clean`, `compile`, `jar`, or `test` target of a subproject without duplicating the tasks inside that project.
 
-Ví dụ cấu trúc workspace:
+Example workspace structure:
 
 ```text
 workspace/
@@ -17,19 +17,19 @@ workspace/
     └── build.xml
 ```
 
-Build file ở thư mục gốc có thể gọi lần lượt các build file con. Mỗi module vẫn quản lý các target và cấu hình riêng; build file gốc chỉ điều phối thứ tự và truyền những giá trị cần thiết.
+The build file in the root directory can invoke the child build files one by one. Each module still manages its own targets and configuration; the root build file only orchestrates the order and passes the required values.
 
-## 1. Cú pháp cơ bản của task `<ant>`
+## 1. Basic Syntax of the `<ant>` Task
 
-Task `<ant>` thường dùng ba thuộc tính chính:
+The `<ant>` task typically uses three main attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `antfile` | Đường dẫn đến build file cần gọi; mặc định là `build.xml` |
-| `dir` | Thư mục làm việc và base directory của project con; mặc định là basedir của project hiện tại |
-| `target` | Target cần chạy trong project con; nếu bỏ qua, Ant chạy default target của project con |
+| `antfile` | Path to the build file to invoke; defaults to `build.xml` |
+| `dir` | Working directory and base directory of the child project; defaults to the basedir of the current project |
+| `target` | Target to run in the child project; if omitted, Ant runs the child project's default target |
 
-Ví dụ build file gốc:
+Example root build file:
 
 ```xml
 <project name="workspace" default="build-all" basedir=".">
@@ -49,11 +49,11 @@ Ví dụ build file gốc:
 </project>
 ```
 
-Khi chạy `ant build-all` ở thư mục `workspace`, Ant thực hiện target `build-common`, sau đó `build-customer`. Mỗi task `<ant>` tạo project con từ file tương ứng và gọi target `jar` của project đó.
+When running `ant build-all` in the `workspace` directory, Ant executes `build-common`, then `build-customer`. Each `<ant>` task creates a child project from the corresponding file and invokes that project's `jar` target.
 
-Trong ví dụ, `antfile` chỉ tới file build, còn `dir` chỉ tới thư mục dự án con. Nên khai báo cả hai khi build file nằm trong một module riêng để đường dẫn tương đối bên trong build file con được phân giải từ thư mục module.
+In this example, `antfile` points to the build file, while `dir` points to the subproject directory. You should specify both when the build file resides in a separate module so that relative paths inside the child build file resolve from the module directory.
 
-Nếu `antfile` là đường dẫn tương đối, đường dẫn được phân giải theo thư mục làm việc được chọn cho lời gọi `<ant>`. Có thể dùng đường dẫn tuyệt đối bằng Ant property `location` khi workspace có cấu trúc phức tạp:
+If `antfile` is a relative path, it is resolved relative to the working directory chosen for the `<ant>` invocation. You can use absolute paths via the Ant `location` property when the workspace has a complex structure:
 
 ```xml
 <property name="workspace.root" location="."/>
@@ -67,18 +67,18 @@ Nếu `antfile` là đường dẫn tương đối, đường dẫn được ph�
 </target>
 ```
 
-## 2. `dir`, basedir và `useNativeBasedir`
+## 2. `dir`, basedir, and `useNativeBasedir`
 
-`dir` quyết định base directory mà project con sử dụng khi phân giải đường dẫn tương đối. Ví dụ, nếu build file con có:
+`dir` determines the base directory that the child project uses when resolving relative paths. For example, if the child build file has:
 
 ```xml
 <property name="src.dir" location="src"/>
 <property name="classes.dir" location="build/classes"/>
 ```
 
-và được gọi với `dir="customer-service"`, các đường dẫn này được hiểu tương ứng là `customer-service/src` và `customer-service/build/classes`.
+and is invoked with `dir="customer-service"`, these paths are resolved respectively as `customer-service/src` and `customer-service/build/classes`.
 
-Điều này quan trọng vì `${basedir}` trong build file con là base directory của project con, không phải lúc nào cũng là thư mục chứa build file. Task `<ant>` mặc định dùng `dir` làm base directory. Nếu muốn project con tự dùng giá trị `basedir` được khai báo trong phần tử `<project>` của chính nó, có thể đặt `useNativeBasedir="true"` (Ant 1.8.0 trở lên):
+This matters because `${basedir}` inside a child build file is the child project's base directory, which is not always the directory containing the build file. The `<ant>` task uses `dir` as the base directory by default. If you want the child project to use the `basedir` value declared in its own `<project>` element, you can set `useNativeBasedir="true"` (Ant 1.8.0 and later):
 
 ```xml
 <ant antfile="customer-service/build.xml"
@@ -87,13 +87,13 @@ và được gọi với `dir="customer-service"`, các đường dẫn này đ�
      useNativeBasedir="true"/>
 ```
 
-Với `useNativeBasedir="true"`, Ant tôn trọng basedir tự khai báo của build file con. Nếu bỏ qua thuộc tính này hoặc đặt `false`, `dir` của task điều khiển basedir của project con. Chỉ bật native basedir khi build file con thực sự cần dựa vào vị trí gốc của chính nó; nếu không, việc truyền `dir` tường minh thường dễ hiểu hơn.
+With `useNativeBasedir="true"`, Ant honors the basedir declared by the child build file itself. If this attribute is omitted or set to `false`, the task's `dir` controls the child project's basedir. Only enable native basedir when the child build file genuinely needs to rely on its own root location; otherwise, passing `dir` explicitly is usually easier to understand.
 
-Không nên nhầm `dir` của `<ant>` với việc đổi working directory của tiến trình Ant cha. Task tạo project con với base directory riêng; nó không thay đổi thư mục hiện hành của shell hay của build file cha.
+Do not confuse `<ant>`'s `dir` with changing the working directory of the parent Ant process. The task creates a child project with its own base directory; it does not change the current directory of the shell or of the parent build file.
 
-## 3. Gọi default target, một target hoặc nhiều target
+## 3. Invoking the Default Target, a Single Target, or Multiple Targets
 
-Nếu chỉ định `target`, Ant chạy target đó trong project con:
+If `target` is specified, Ant runs that target in the child project:
 
 ```xml
 <ant antfile="common/build.xml"
@@ -101,14 +101,14 @@ Nếu chỉ định `target`, Ant chạy target đó trong project con:
      target="test"/>
 ```
 
-Nếu không chỉ định `target`, Ant chạy default target được khai báo trong `<project>` của build file con:
+If `target` is not specified, Ant runs the default target declared in `<project>` of the child build file:
 
 ```xml
-<!-- Gọi default target của common/build.xml. -->
+<!-- Invoke the default target of common/build.xml. -->
 <ant antfile="common/build.xml" dir="common"/>
 ```
 
-Task `<ant>` cũng hỗ trợ các phần tử `<target>` lồng nhau để gọi nhiều target trong cùng project con:
+The `<ant>` task also supports nested `<target>` elements to invoke multiple targets in the same child project:
 
 ```xml
 <ant antfile="customer-service/build.xml" dir="customer-service">
@@ -118,9 +118,9 @@ Task `<ant>` cũng hỗ trợ các phần tử `<target>` lồng nhau để gọ
 </ant>
 ```
 
-Các target được yêu cầu theo thứ tự khai báo; dependency của từng target vẫn được Ant xử lý theo quy tắc thông thường. Nếu target `test` đã phụ thuộc vào `compile`, Ant sẽ thực hiện dependency đó trước khi chạy `test`.
+Targets are requested in the declared order; each target's dependencies are still handled by Ant according to standard rules. If `test` already depends on `compile`, Ant executes that dependency before running `test`.
 
-Với các target độc lập trong cùng một project con, có thể dùng `depends` ở build file cha để điều phối các lời gọi `<ant>`:
+For independent targets within the same child project, you can use `depends` in the parent build file to orchestrate `<ant>` calls:
 
 ```xml
 <target name="clean-customer">
@@ -136,16 +136,16 @@ Với các target độc lập trong cùng một project con, có thể dùng `d
 </target>
 ```
 
-Chọn cách viết theo mức độ phụ thuộc. Các target có quan hệ rõ ràng có thể dùng `depends`; các target được gọi chung trong một lần chạy project con có thể khai báo bằng các nested `<target>`.
+Choose the style based on the degree of dependency. Targets with clear relationships can use `depends`; targets invoked together in a single child project run can be declared using nested `<target>` elements.
 
-## 4. Truyền Ant property sang project con
+## 4. Passing Ant Properties to a Child Project
 
-Project con có thể cần version, môi trường build, thư mục output hoặc thông tin cấu hình từ project cha. Task `<ant>` có thuộc tính `inheritAll` để điều khiển việc truyền property:
+A child project may need a version, build environment, output directory, or configuration info from the parent project. The `<ant>` task has an `inheritAll` attribute to control property passing:
 
-- Mặc định `inheritAll="true"`: tất cả property của project cha được truyền sang project con.
-- Với `inheritAll="false"`: chỉ user property được truyền tự động. Các property thông thường của project cha không được truyền; có thể truyền riêng những giá trị cần thiết bằng nested `<property>` hoặc `<propertyset>`.
+- Default `inheritAll="true"`: all properties of the parent project are passed to the child project.
+- With `inheritAll="false"`: only user properties are passed automatically. Regular properties of the parent project are not passed; required values can be passed individually using nested `<property>` or `<propertyset>`.
 
-Ví dụ mặc định kế thừa property:
+Default property inheritance example:
 
 ```xml
 <project name="workspace" default="build-module">
@@ -161,11 +161,11 @@ Ví dụ mặc định kế thừa property:
 </project>
 ```
 
-Trong build file con, có thể sử dụng `${release.version}` và `${build.profile}` nếu các property đó được kế thừa. Vì Ant property là bất biến, property được truyền vào project con có thể ngăn build file con đặt lại cùng tên với giá trị khác.
+In the child build file, `${release.version}` and `${build.profile}` can be used if those properties are inherited. Because Ant properties are immutable, a property passed into the child project can prevent the child build file from setting the same name to a different value.
 
-### Chỉ truyền những property cần thiết
+### Passing Only the Required Properties
 
-Đối với build nhiều module, truyền tất cả property của project cha có thể làm các build file con phụ thuộc ngầm vào cấu hình bên ngoài. Có thể đặt `inheritAll="false"` rồi khai báo rõ các giá trị cần dùng:
+For multi-module builds, passing all parent project properties can cause child build files to implicitly depend on external configuration. You can set `inheritAll="false"` and explicitly declare the needed values:
 
 ```xml
 <project name="workspace" default="build-module">
@@ -187,9 +187,9 @@ Trong build file con, có thể sử dụng `${release.version}` và `${build.pr
 </project>
 ```
 
-Project con nhận `release.version`, `build.profile` và `workspace.root`; property `internal.debug` không được truyền tự động vì `inheritAll` đã tắt và không có nested property tương ứng.
+The child project receives `release.version`, `build.profile`, and `workspace.root`; the `internal.debug` property is not passed automatically because `inheritAll` is disabled and there is no corresponding nested property.
 
-Có thể dùng `<propertyset>` để chọn một nhóm property theo tên hoặc prefix:
+You can use `<propertyset>` to select a group of properties by name or prefix:
 
 ```xml
 <ant antfile="customer-service/build.xml"
@@ -203,15 +203,15 @@ Có thể dùng `<propertyset>` để chọn một nhóm property theo tên ho�
 </ant>
 ```
 
-Propertyset hữu ích khi có nhiều property cùng nhóm như `release.version`, `release.channel` và `release.revision`. Chỉ chọn prefix đủ hẹp để không vô tình truyền cấu hình nội bộ không liên quan.
+A propertyset is useful when you have multiple properties in the same group such as `release.version`, `release.channel`, and `release.revision`. Choose a narrow enough prefix so you do not accidentally pass unrelated internal configuration.
 
-Lưu ý: property được truyền từ cha có tính chất user property trong project con và không dễ bị ghi đè bằng `<property>` thông thường. Nếu child build cần tự quyết định một giá trị, hãy thống nhất tên property đầu vào riêng, hoặc chỉ truyền những giá trị mà cha thực sự sở hữu.
+Note: properties passed from the parent behave like user properties in the child project and cannot easily be overridden with a regular `<property>`. If the child build needs to determine a value itself, agree on a separate input property name, or only pass values that the parent truly owns.
 
-## 5. Truyền reference sang project con
+## 5. Passing References to a Child Project
 
-Ngoài property, Ant còn có các reference như `path`, `fileset`, `mapper` hoặc đối tượng được tạo bởi task khác. Theo mặc định, reference không được kế thừa (`inheritRefs="false"`). Nếu muốn chuyển reference, có thể bật `inheritRefs="true"` hoặc dùng phần tử `<reference>` để truyền rõ ràng.
+In addition to properties, Ant has references such as `path`, `fileset`, `mapper`, or objects created by other tasks. By default, references are not inherited (`inheritRefs="false"`). If you want to pass references, you can enable `inheritRefs="true"` or use `<reference>` elements to pass them explicitly.
 
-Ví dụ build file cha định nghĩa một classpath:
+Example parent build file defining a classpath:
 
 ```xml
 <path id="shared.compile.classpath">
@@ -230,7 +230,7 @@ Ví dụ build file cha định nghĩa một classpath:
 </target>
 ```
 
-Trong project con, reference có thể được sử dụng bằng `refid`:
+In the child project, the reference can be used via `refid`:
 
 ```xml
 <target name="compile">
@@ -242,13 +242,13 @@ Trong project con, reference có thể được sử dụng bằng `refid`:
 </target>
 ```
 
-`refid` chỉ định reference ở project cha; `torefid` là tên reference được đăng ký trong project con. Có thể bỏ `torefid` khi muốn dùng cùng tên theo quy tắc mặc định của task. Truyền reference rõ ràng giúp project con khai báo được dependency build mà nó cần thay vì phụ thuộc vào mọi reference của project cha.
+`refid` specifies the reference in the parent project; `torefid` is the reference name registered in the child project. You can omit `torefid` when you want to use the same name per the task's default rules. Passing references explicitly allows the child project to declare the build dependencies it needs rather than depending on all references of the parent project.
 
-Nếu bật `inheritRefs="true"`, tất cả reference đủ điều kiện từ project cha sẽ được chuyển sang project con. Cách này tiện cho một build nội bộ có cấu trúc thống nhất, nhưng có thể làm child build phụ thuộc vào nhiều reference không được thể hiện trong chính lời gọi. Với build nhiều module, nested `<reference>` thường giúp quan hệ phụ thuộc rõ hơn.
+If `inheritRefs="true"` is enabled, all eligible references from the parent project are transferred to the child project. This is convenient for an internal build with a uniform structure, but it can make the child build depend on many references not shown in the invocation itself. For multi-module builds, nested `<reference>` usually makes dependency relationships clearer.
 
-## 6. Ghi output của project con ra file
+## 6. Writing Child Project Output to a File
 
-Thuộc tính `output` của task `<ant>` cho phép ghi output của lần gọi project con vào một file:
+The `output` attribute of the `<ant>` task allows writing the output of the child project invocation to a file:
 
 ```xml
 <target name="build-customer">
@@ -261,11 +261,11 @@ Thuộc tính `output` của task `<ant>` cho phép ghi output của lần gọi
 </target>
 ```
 
-Đường dẫn tương đối của `output` được phân giải theo project hiện tại. Việc ghi log riêng giúp phân tích lỗi của từng module trong một build lớn. Nếu cần log đầy đủ từ toàn bộ workspace, có thể cấu hình logger của Ant ở cấp tiến trình thay vì tạo một file riêng cho mỗi lời gọi.
+Relative paths for `output` are resolved against the current project. Writing separate logs helps analyze failures per module in a large build. If you need full logs from the entire workspace, you can configure an Ant logger at the process level instead of creating a separate file for each invocation.
 
-## 7. Ví dụ điều phối nhiều module
+## 7. Multi-Module Orchestration Example
 
-Ví dụ sau ghép property truyền tường minh, target con và log riêng thành một build file gốc:
+The following example combines explicitly passed properties, child targets, and separate logs into a root build file:
 
 ```xml
 <project name="workspace" default="build-all" basedir=".">
@@ -325,30 +325,30 @@ Ví dụ sau ghép property truyền tường minh, target con và log riêng th
 </project>
 ```
 
-Trong ví dụ này, `clean-all` dọn ba module. `build-common` tạo thư viện dùng chung. Hai module ứng dụng phụ thuộc vào `build-common`, nên Ant chỉ cần thực hiện target đó một lần trong lượt build này trước khi build từng ứng dụng. Các property được truyền rõ ràng cho child project, còn log của mỗi module được ghi riêng.
+In this example, `clean-all` cleans all three modules. `build-common` creates the shared library. The two application modules depend on `build-common`, so Ant only needs to execute that target once during this build run before building each application. Properties are passed explicitly to child projects, and each module's log is written separately.
 
-Đây là một mẫu điều phối; tên target và đường dẫn phải khớp với build file con thực tế. Mỗi build file con cần tự khai báo target `clean` hoặc `jar` tương ứng và biết cách dùng các property đầu vào được truyền.
+This is an orchestration pattern; target names and paths must match the actual child build files. Each child build file must declare the corresponding `clean` or `jar` target and know how to use the passed input properties.
 
-## 8. Phân biệt `<ant>`, `depends`, `<antcall>` và `<subant>`
+## 8. Distinguishing `<ant>`, `depends`, `<antcall>`, and `<subant>`
 
-Các cơ chế này đều có thể tổ chức thứ tự build, nhưng phạm vi khác nhau:
+These mechanisms can all organize build order, but their scopes differ:
 
-| Cơ chế | Phạm vi | Dùng khi |
+| Mechanism | Scope | When to use |
 |---|---|---|
-| `depends` | Target khác trong cùng Ant project | Các bước thuộc cùng một build file và cần quan hệ phụ thuộc rõ ràng |
-| `<ant>` | Một Ant project/build file khác | Cần gọi build file của module hoặc dự án con cụ thể |
-| `<antcall>` | Target khác trong cùng build file, chạy trong project context mới | Cần gọi lại một target của cùng build file với tham số riêng |
-| `<subant>` | Nhiều build file trong một nhóm thư mục hoặc fileset | Cần chạy cùng target trên nhiều subproject được chọn |
+| `depends` | Another target in the same Ant project | Steps belong to the same build file and need explicit dependency relationships |
+| `<ant>` | Another Ant project/build file | Need to invoke a specific module or subproject build file |
+| `<antcall>` | Another target in the same build file, running in a new project context | Need to re-invoke a target in the same build file with dedicated parameters |
+| `<subant>` | Multiple build files in a group of directories or fileset | Need to run the same target across multiple selected subprojects |
 
-Ví dụ `depends`:
+`depends` example:
 
 ```xml
 <target name="jar" depends="compile">
-    <!-- Tạo JAR sau khi compile hoàn tất. -->
+    <!-- Create JAR after compile completes. -->
 </target>
 ```
 
-Ví dụ `<antcall>`:
+`<antcall>` example:
 
 ```xml
 <target name="build-release">
@@ -358,7 +358,7 @@ Ví dụ `<antcall>`:
 </target>
 ```
 
-Ví dụ `<subant>` để chạy target `clean` trên nhiều dự án con:
+`<subant>` example to run the `clean` target across multiple subprojects:
 
 ```xml
 <subant target="clean" genericantfile="build.xml">
@@ -368,39 +368,39 @@ Ví dụ `<subant>` để chạy target `clean` trên nhiều dự án con:
 </subant>
 ```
 
-`<ant>` thích hợp khi cần chỉ rõ một build file con và truyền cấu hình/reference cho nó. Nếu cùng một target cần chạy trên nhiều thư mục module, `<subant>` có thể giảm số lời gọi lặp lại. Không nên dùng `<ant>` chỉ để thay thế `depends` trong cùng project vì nó tạo một project con mới và làm luồng build khó theo dõi hơn.
+`<ant>` is suitable when you need to specify a child build file and pass configuration or references to it. If the same target needs to run across multiple module directories, `<subant>` can reduce repeated invocations. Do not use `<ant>` just to replace `depends` within the same project because it creates a new child project and makes the build flow harder to follow.
 
-## 9. Những lỗi thường gặp và cách xử lý
+## 9. Common Errors and How to Handle Them
 
-1. **Không tìm thấy build file con.** Kiểm tra `antfile`, `dir` và working directory của project cha. Dùng Ant `location` để tạo đường dẫn tuyệt đối nếu cần.
-2. **Không tìm thấy target.** Kiểm tra tên target trong build file con, bao gồm cả chữ hoa/chữ thường. Nếu bỏ `target`, Ant chạy default target của project con.
-3. **Đường dẫn trong project con trỏ sai.** Xem giá trị basedir thực tế. Kiểm tra `dir` và `useNativeBasedir`; `${basedir}` trong child project phụ thuộc cách task `<ant>` tạo project con.
-4. **Project con không nhận property.** Kiểm tra `inheritAll`. Khi đặt `false`, truyền các property cần thiết bằng nested `<property>` hoặc `<propertyset>`.
-5. **Project con không thấy path/reference.** Reference mặc định không được kế thừa. Dùng nested `<reference>` hoặc bật `inheritRefs="true"` nếu thật sự muốn truyền toàn bộ reference.
-6. **Property con không thể ghi đè giá trị từ cha.** Ant property là immutable; property truyền vào project con có thể được xem như user property. Chọn tên property đầu vào rõ ràng và quyết định giá trị nào do cha quản lý.
-7. **Build file gọi lẫn nhau tạo vòng lặp.** Tránh để project A gọi B rồi B lại gọi A theo đường đi không kết thúc. Xác định một build file điều phối cấp cao và giữ dependency một chiều.
-8. **Gọi target con nhiều lần làm build chậm.** Rà soát dependency giữa target cha và các lời gọi `<ant>`. Nếu nhiều module cùng cần một artifact, tạo target chung ở cấp điều phối và cho các target module phụ thuộc vào nó.
-9. **Không tìm thấy log output.** Kiểm tra đường dẫn `output`, quyền ghi và thư mục cha đã tồn tại. Dùng đường dẫn rõ ràng từ project cha.
-10. **Nhầm `<ant>` với một tiến trình Ant độc lập.** Task tạo project Ant con trong lần chạy Ant hiện tại; nó không phải cách cô lập một JVM mới. Nếu cần một tiến trình hoặc JDK riêng, hãy cân nhắc gọi executable bằng `<exec>`.
+1. **Child build file not found.** Check `antfile`, `dir`, and the parent project's working directory. Use Ant `location` to construct absolute paths if needed.
+2. **Target not found.** Check the target name in the child build file, including case sensitivity. If `target` is omitted, Ant runs the child project's default target.
+3. **Paths in the child project point to the wrong place.** Check the actual basedir value. Inspect `dir` and `useNativeBasedir`; `${basedir}` in a child project depends on how the `<ant>` task creates the child project.
+4. **Child project does not receive properties.** Check `inheritAll`. When set to `false`, pass required properties using nested `<property>` or `<propertyset>`.
+5. **Child project does not see paths/references.** References are not inherited by default. Use nested `<reference>` or enable `inheritRefs="true"` if you genuinely want to pass all references.
+6. **Child property cannot override parent value.** Ant properties are immutable; properties passed into a child project may be treated like user properties. Choose clear input property names and decide which values are managed by the parent.
+7. **Build files calling each other create a cycle.** Avoid letting project A call B and B call A in a non-terminating path. Define one top-level orchestrating build file and keep dependencies unidirectional.
+8. **Calling a child target multiple times slows down the build.** Review dependencies between parent targets and `<ant>` calls. If multiple modules need the same artifact, create a shared target at the orchestration level and make module targets depend on it.
+9. **Output log not found.** Check the `output` path, write permissions, and whether the parent directory exists. Use explicit paths from the parent project.
+10. **Confusing `<ant>` with an independent Ant process.** The task creates a child Ant project within the current Ant run; it is not a way to isolate a new JVM. If you need a separate process or JDK, consider invoking an executable via `<exec>`.
 
-## 10. Quy trình thiết kế build nhiều dự án
+## 10. Multi-Project Build Design Workflow
 
-Khi tổ chức một workspace có nhiều build file, có thể thực hiện theo các bước:
+When organizing a workspace with multiple build files, you can follow these steps:
 
-1. Đặt mỗi module trong thư mục riêng và xác định target công khai như `clean`, `compile`, `test`, `jar`.
-2. Tạo một build file gốc để điều phối các module theo thứ tự phụ thuộc.
-3. Dùng `antfile` và `dir` để chỉ rõ build file và base directory của từng module.
-4. Chọn target cần gọi; nếu cần default target, bỏ thuộc tính `target`.
-5. Quyết định property nào được kế thừa tự động và property nào phải truyền tường minh qua `inheritAll`.
-6. Truyền reference bằng nested `<reference>` hoặc `inheritRefs` nếu project con cần dùng path/reference của project cha.
-7. Dùng `depends` để mô tả thứ tự giữa các target điều phối trong project gốc.
-8. Ghi log riêng khi build nhiều module để dễ tìm lỗi.
-9. Giữ quan hệ gọi giữa các build file một chiều để tránh vòng lặp.
-10. Chỉ chuyển sang `<subant>` khi cần chạy cùng target trên nhiều build file theo một fileset hoặc danh sách thư mục.
+1. Place each module in its own directory and define public targets such as `clean`, `compile`, `test`, `jar`.
+2. Create a root build file to orchestrate modules in dependency order.
+3. Use `antfile` and `dir` to specify the build file and base directory of each module.
+4. Choose the target to invoke; if the default target is desired, omit the `target` attribute.
+5. Decide which properties are inherited automatically and which must be passed explicitly via `inheritAll`.
+6. Pass references with nested `<reference>` or `inheritRefs` if the child project needs to use parent paths/references.
+7. Use `depends` to describe ordering between orchestration targets in the root project.
+8. Write separate logs when building many modules to make troubleshooting easier.
+9. Keep invocation relationships between build files unidirectional to avoid cycles.
+10. Switch to `<subant>` only when you need to run the same target across multiple build files matching a fileset or directory list.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Ant Manual — Ant Task](https://ant.apache.org/manual/Tasks/ant.html): gọi build file khác, target, basedir, property và reference inheritance.
-- [Apache Ant Manual — AntCall Task](https://ant.apache.org/manual/Tasks/antcall.html): gọi target khác trong cùng build file.
-- [Apache Ant Manual — SubAnt Task](https://ant.apache.org/manual/Tasks/subant.html): gọi target trên nhiều subproject.
-- [Apache Ant Manual — Property Task](https://ant.apache.org/manual/Tasks/property.html): khai báo property và các cơ chế truyền giá trị cấu hình.
+- [Apache Ant Manual — Ant Task](https://ant.apache.org/manual/Tasks/ant.html): invoking another build file, targets, basedir, property and reference inheritance.
+- [Apache Ant Manual — AntCall Task](https://ant.apache.org/manual/Tasks/antcall.html): invoking another target in the same build file.
+- [Apache Ant Manual — SubAnt Task](https://ant.apache.org/manual/Tasks/subant.html): invoking a target across multiple subprojects.
+- [Apache Ant Manual — Property Task](https://ant.apache.org/manual/Tasks/property.html): declaring properties and configuration value passing mechanisms.

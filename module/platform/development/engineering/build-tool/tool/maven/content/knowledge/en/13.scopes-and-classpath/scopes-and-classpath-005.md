@@ -1,22 +1,22 @@
-# Maven scope test và sự tách biệt phụ thuộc dành cho kiểm thử
+# Maven `test` scope and separating test-only dependencies
 
-## 1. Mục tiêu: chỉ mang thư viện kiểm thử tới nơi cần kiểm thử
+## 1. Goal: bring test libraries only where testing is needed
 
-Trong dự án Java, có những thư viện tham gia trực tiếp vào chức năng ứng dụng, ví dụ Commons Lang, JDBC driver hoặc HTTP client. Cũng có những thư viện chỉ cần để **biên dịch và chạy mã kiểm thử**: JUnit Jupiter, AssertJ, Mockito và những công cụ tạo dữ liệu thử. Maven hỗ trợ phân biệt chúng qua **dependency scope**.
+In a Java project, some libraries directly participate in application functionality, such as Commons Lang, a JDBC driver, or an HTTP client. Other libraries are only needed to **compile and run test code**: JUnit Jupiter, AssertJ, Mockito, and test data generators. Maven supports separating them through **dependency scope**.
 
-Khi khai báo một dependency với `<scope>test</scope>`, bạn đang nói với Maven rằng thư viện này phục vụ **mã kiểm thử**, không phải mã ứng dụng thông thường. Điều đó giúp:
+When declaring a dependency with `<scope>test</scope>`, you tell Maven that this library serves **test code**, not normal application code. That helps ensure:
 
-- Mã chính không vô tình dựa vào API của JUnit/Mockito khi biên dịch.
-- Thư viện chỉ dành cho test không tự trở thành dependency runtime của artifact được xuất bản theo cơ chế Maven thông thường.
-- Test có đủ công cụ để kiểm tra mã chính, còn quá trình đóng gói mặc định không cho mã test và thư viện test vào JAR ứng dụng.
-- Người bảo trì hiểu ranh giới giữa **production code** và **test code** chỉ từ POM và cấu trúc thư mục.
+- Main code cannot accidentally rely on JUnit/Mockito APIs during compilation.
+- Test-only libraries do not automatically become runtime dependencies of the published artifact under standard Maven mechanisms.
+- Tests have all the tools to verify main code, while default packaging omits test code and test libraries from the application JAR.
+- Maintainers can see the boundary between **production code** and **test code** directly from the POM and directory layout.
 
-**Điểm cốt lõi:** scope không có nghĩa Maven “không tải” dependency. Maven vẫn tải thư viện test khi cần biên dịch hoặc chạy test; nó **chỉ giới hạn classpath và quan hệ phụ thuộc** theo lifecycle và cách tiêu thụ artifact.
+**Core point:** scope does not mean Maven "never downloads" the dependency. Maven still downloads test libraries when compiling or running tests; it **only restricts classpaths and dependency propagation** according to lifecycle phases and artifact consumption.
 
 ```text
 pom.xml
   |
-  +-- commons-lang3    [compile, mac dinh]
+  +-- commons-lang3    [compile, default]
   +-- junit-jupiter    [test]
   +-- assertj-core     [test]
   |
@@ -31,38 +31,38 @@ commons-lang3     main classes + test   main + test classes
                   dependencies           + test dependencies
   |
   v
-package jar (mac dinh)
-  -> class/resource cua main
-  -> khong dong kem JUnit, AssertJ hoac test classes
+package jar (default)
+  -> main classes/resources
+  -> does not bundle JUnit, AssertJ, or test classes
 ```
 
-Sơ đồ là mô hình khái niệm của Maven với packaging `jar` chuẩn, không phải sơ đồ nội bộ cho mọi plugin. Các plugin như Shade/Assembly hoặc cấu hình test JAR chuyên biệt có thể làm đầu ra khác đi; cần xét cấu hình thực tế.
+This diagram is a conceptual model of Maven with standard `jar` packaging, not an internal diagram for every plugin. Plugins such as Shade/Assembly or specialized test-JAR configurations can alter outputs; inspect the actual configuration.
 
-## 2. Maven có những classpath nào?
+## 2. Which classpaths does Maven have?
 
-**Classpath** là tập những thư mục và JAR mà công cụ biên dịch hoặc JVM nhìn thấy trong một thao tác cụ thể. Maven quản lý các tập này thay vì yêu cầu bạn ghép bằng tay.
+**Classpath** is the set of directories and JARs visible to the compiler or JVM during a specific operation. Maven manages these sets instead of making you assemble them by hand.
 
-| Ngữ cảnh | Thường chứa | Dùng khi |
+| Context | Typically contains | Used when |
 | --- | --- | --- |
-| Main compile classpath | Mã/libraries cần biên dịch mã chính, gồm scope `compile` và `provided` thích hợp | `mvn compile` |
-| Main runtime classpath | Mã chính và các thư viện thuộc phạm vi `compile`, `runtime` | Chạy ứng dụng qua công cụ biết dependency |
-| Test compile classpath | Mã chính, mã test và dependency phục vụ biên dịch test, gồm `test` | `mvn test-compile` |
-| Test runtime classpath | Lớp đã biên dịch của mã chính, mã test và các dependency cần test, gồm `test` | `mvn test` khi plugin test được cấu hình |
-| Plugin classpath | Plugin Maven và dependency riêng của plugin | Khi Maven chạy compiler, Surefire, Failsafe... |
+| Main compile classpath | Code/libraries needed to compile main code, including applicable `compile` and `provided` scopes | `mvn compile` |
+| Main runtime classpath | Main code and libraries in `compile` and `runtime` scopes | Running the application via a dependency-aware tool |
+| Test compile classpath | Main code, test code, and dependencies for compiling tests, including `test` | `mvn test-compile` |
+| Test runtime classpath | Compiled main classes, test code, and dependencies needed to run tests, including `test` | `mvn test` when test plugins are configured |
+| Plugin classpath | Maven plugins and each plugin's own dependencies | When Maven runs compiler, Surefire, Failsafe, etc. |
 
-Để nhớ nhanh:
+For quick recall:
 
-- `src/main/java` → mã sản phẩm, biên dịch vào `target/classes`.
-- `src/test/java` → mã kiểm thử, biên dịch vào `target/test-classes`.
-- `src/main/resources` → tài nguyên dùng cho ứng dụng, thường được sao chép vào `target/classes`.
-- `src/test/resources` → tài nguyên chỉ dành cho test, thường vào `target/test-classes`.
-- `target/*.jar` do Jar Plugin tạo theo chuẩn thường chứa **các lớp/tài nguyên main**, không chứa nội dung `target/test-classes`.
+- `src/main/java` → production code, compiled into `target/classes`.
+- `src/test/java` → test code, compiled into `target/test-classes`.
+- `src/main/resources` → resources used by the application, usually copied into `target/classes`.
+- `src/test/resources` → resources solely for tests, usually copied into `target/test-classes`.
+- `target/*.jar` built by the Jar Plugin by default contains **main classes/resources**, not the contents of `target/test-classes`.
 
-**Không nhầm “test classpath nhìn thấy main code” với “main code nhìn thấy test code”.** Test cần sử dụng lớp sản phẩm để kiểm tra, nhưng mã sản phẩm không nên import API chỉ có trong thư mục kiểm thử.
+**Do not confuse "the test classpath sees main code" with "main code sees test code."** Tests need to use production classes to verify them, whereas production code should never import APIs located only in the test directory.
 
-## 3. Khai báo scope test trong pom.xml
+## 3. Declaring `test` scope in pom.xml
 
-Một dependency chỉ dành cho test:
+A test-only dependency:
 
 ```xml
 <dependency>
@@ -73,16 +73,16 @@ Một dependency chỉ dành cho test:
 </dependency>
 ```
 
-Đoạn XML này phải nằm trong `<project><dependencies>...</dependencies></project>` của POM hoặc một khu vực dependency hợp lệ khác tùy mục đích. Ý nghĩa từng trường:
+This XML snippet must reside inside `<project><dependencies>...</dependencies></project>` of a POM or another valid dependency section depending on intent. Meaning of each element:
 
-- `groupId`: nhóm phát hành artifact.
-- `artifactId`: tên artifact.
-- `version`: version cụ thể, có thể được quản lý ở `dependencyManagement` thay vì viết tại đây.
-- `scope`: ở đây là `test`, giới hạn artifact đối với việc compile/run mã test và tác động tới truyền dependency.
+- `groupId`: artifact publisher group.
+- `artifactId`: artifact name.
+- `version`: specific version, which may be managed in `dependencyManagement` instead of being written here.
+- `scope`: here `test`, restricting the artifact to compiling/running test code and governing dependency propagation.
 
-Nếu không ghi `scope` thì mặc định là `compile`, **không phải test**. Việc để JUnit ở `compile` thường khiến các consumer của thư viện của bạn có thêm dependency không cần thiết.
+If `scope` is omitted, the default is `compile`, **not `test`**. Leaving JUnit in `compile` typically burdens consumers of your library with unnecessary dependencies.
 
-Một dự án có thể có nhiều dependency test:
+A project can have multiple test dependencies:
 
 ```xml
 <dependencies>
@@ -106,26 +106,26 @@ Một dự án có thể có nhiều dependency test:
 </dependencies>
 ```
 
-Trong bảng trên, Commons Lang thuộc `compile` mặc định vì mã chính cần nó. JUnit cung cấp API/engine kiểm thử và AssertJ cung cấp fluent assertions, nên cả hai chỉ cần cho test.
+In the listing above, Commons Lang defaults to `compile` because main code needs it. JUnit provides the test API/engine and AssertJ provides fluent assertions, so both are needed only for tests.
 
-### Bảng scope để đối chiếu
+### Scope comparison table
 
-| Scope | Main compile | Main runtime thông thường | Test compile/runtime | Mục đích điển hình |
+| Scope | Main compile | Normal main runtime | Test compile/runtime | Typical purpose |
 | --- | --- | --- | --- | --- |
-| `compile` (mặc định) | Có | Có | Có | API mà mã sản phẩm trực tiếp import |
-| `provided` | Có | Không đưa vào runtime dependency classpath mặc định của Maven | Có | API do container/host cung cấp |
-| `runtime` | Không trực tiếp | Có | Có | Implementation/driver chỉ cần lúc chạy |
-| `test` | Không | Không | Có | JUnit, AssertJ, Mockito, fixture test |
-| `system` | Gần với `provided`, qua file local | Không được Maven quản lý để phân phối | Tùy classpath | Không khuyến nghị |
-| `import` | Không phải scope classpath thường | Không | Không | Nhập BOM kiểu `pom` trong `dependencyManagement` |
+| `compile` (default) | Yes | Yes | Yes | APIs directly imported by production code |
+| `provided` | Yes | Not placed on Maven's default runtime dependency classpath | Yes | APIs supplied by container/host |
+| `runtime` | Not directly | Yes | Yes | Implementations/drivers needed only when running |
+| `test` | No | No | Yes | JUnit, AssertJ, Mockito, test fixtures |
+| `system` | Close to `provided`, via local file | Not managed by Maven for distribution | Depends on classpath | Not recommended |
+| `import` | Not a regular classpath scope | No | No | Imports a `pom`-type BOM inside `dependencyManagement` |
 
-Bảng phản ánh cách xử lý dependency tiêu chuẩn của Maven, không phải khẳng định mọi đóng gói/plugin tùy biến tạo classpath y hệt. Đặc biệt, runtime của servlet container có thể cung cấp thư viện `provided`; còn `scope=test` không bao giờ là cách cấu hình API container cho ứng dụng production.
+The table reflects Maven's standard dependency handling, without claiming every custom packager/plugin builds identical classpaths. In particular, a servlet container runtime can supply `provided` libraries, whereas `scope=test` is never a way to configure container APIs for a production application.
 
-## 4. Ví dụ runnable: Java 17, Commons Lang, JUnit Jupiter và AssertJ
+## 4. Runnable example: Java 17, Commons Lang, JUnit Jupiter, and AssertJ
 
-Để quan sát ranh giới, ta làm một ứng dụng Java nhỏ mà **mã chính chỉ import thư viện compile**, trong khi **mã test import JUnit và AssertJ**.
+To observe the boundary, let's build a small Java app where **main code imports only the `compile` library**, while **test code imports JUnit and AssertJ**.
 
-Cấu trúc:
+Structure:
 
 ```text
 test-scope-demo/
@@ -140,9 +140,9 @@ test-scope-demo/
             └── NameFormatterTest.java
 ```
 
-### 4.1. POM hoàn chỉnh
+### 4.1. Complete POM
 
-Tạo `pom.xml` ở thư mục `test-scope-demo`:
+Create `pom.xml` in `test-scope-demo`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -209,11 +209,11 @@ Tạo `pom.xml` ở thư mục `test-scope-demo`:
 </project>
 ```
 
-Ở đây `dependencies` (các thư viện dự án cần) **khác** `build/plugins` (các công cụ Maven dùng để biên dịch, test, chạy ví dụ). Surefire Plugin là công cụ chạy test; nó không thay thế việc khai báo JUnit Jupiter trong `dependencies`. Maven và plugin có cơ chế phân giải dependency riêng cho plugin, nhưng những artifact ấy không tự xuất hiện trên classpath ứng dụng.
+Here `dependencies` (libraries the project needs) **differ from** `build/plugins` (Maven tools used to compile, test, and run the example). The Surefire Plugin is the test runner; it does not replace declaring JUnit Jupiter in `dependencies`. Maven and plugins resolve separate dependencies for plugins, and those artifacts do not automatically appear on the application classpath.
 
-### 4.2. Mã chính không import framework kiểm thử
+### 4.2. Main code does not import testing frameworks
 
-Tạo `src/main/java/dev/example/NameFormatter.java`:
+Create `src/main/java/dev/example/NameFormatter.java`:
 
 ```java
 package dev.example;
@@ -235,7 +235,7 @@ public final class NameFormatter {
 }
 ```
 
-Tạo `src/main/java/dev/example/App.java`:
+Create `src/main/java/dev/example/App.java`:
 
 ```java
 package dev.example;
@@ -251,11 +251,11 @@ public final class App {
 }
 ```
 
-Mã chính chỉ dùng API Java 17 và `org.apache.commons.lang3.StringUtils` từ Commons Lang. Không import `org.junit.jupiter.api.*` hoặc `org.assertj.core.api.*` ở lớp main. Điều này giữ logic ứng dụng tách khỏi công cụ test.
+Main code uses only Java 17 APIs and `org.apache.commons.lang3.StringUtils` from Commons Lang. Neither `org.junit.jupiter.api.*` nor `org.assertj.core.api.*` is imported in main classes. This keeps application logic decoupled from test tooling.
 
-### 4.3. Mã test sử dụng dependency test
+### 4.3. Test code uses test dependencies
 
-Tạo `src/test/java/dev/example/NameFormatterTest.java`:
+Create `src/test/java/dev/example/NameFormatterTest.java`:
 
 ```java
 package dev.example;
@@ -285,13 +285,13 @@ class NameFormatterTest {
 }
 ```
 
-Trong tệp trên, `@Test` đến từ JUnit Jupiter và `assertThat` đến từ AssertJ. Cả hai nằm ở `scope=test` nên Maven cho mã test dùng chúng khi `test-compile`, nhưng không làm mã chính phụ thuộc vào chúng.
+In this file, `@Test` comes from JUnit Jupiter and `assertThat` comes from AssertJ. Both have `scope=test`, so Maven lets test code use them during `test-compile` without making main code depend on them.
 
-Ba phép thử độc lập, không gọi mạng hoặc tài nguyên ngoài. Chúng kiểm tra chuẩn hóa tên, xử lý chuỗi trắng và xử lý `null`. Hàm `StringUtils.isBlank(null)` trả về `true`; vì thế ví dụ không gây `NullPointerException` khi nhận `null`.
+The three tests are self-contained, making no network calls or external resource accesses. They test name normalization, blank-string handling, and `null` handling. `StringUtils.isBlank(null)` returns `true`, so the example does not cause a `NullPointerException` on `null`.
 
-### 4.4. Build, test, chạy chương trình
+### 4.4. Build, test, and run the program
 
-Điều kiện: Maven 3.9.x hoặc bản tương thích, JDK 17+, terminal đứng tại `test-scope-demo`.
+Prerequisites: Maven 3.9.x or compatible, JDK 17+, terminal in `test-scope-demo`.
 
 ```bash
 mvn -version
@@ -299,17 +299,17 @@ mvn clean verify
 mvn -q -Dexec.mainClass=dev.example.App exec:java
 ```
 
-- `mvn -version` cho biết Maven/JDK thật đang dùng.
-- `mvn clean verify` chạy biên dịch chính, test, ba kiểm thử JUnit, đóng gói JAR rồi các bước verify đã cấu hình.
-- Lệnh `exec:java` chạy `App.main` với classpath runtime do Maven giải quyết, gồm Commons Lang; phần lớn thư viện `scope=test` không có trong classpath runtime mặc định này.
+- `mvn -version` shows the actual Maven/JDK in use.
+- `mvn clean verify` runs main compilation, testing, the three JUnit tests, JAR packaging, and configured verification steps.
+- `exec:java` runs `App.main` with the runtime classpath resolved by Maven, which includes Commons Lang; `scope=test` libraries are generally absent from this default runtime classpath.
 
-**Stdout do chương trình Java in ra chính xác là:**
+**The exact stdout printed by the Java program is:**
 
 ```text
 Xin chào, Maven!
 ```
 
-Trong lần thực thi thành công, Surefire báo **3 tests** đạt (phần trình bày log tùy phiên bản). Bạn có thể kiểm tra:
+On a successful run, Surefire reports **3 tests** passing (log formatting varies by version). You can verify:
 
 ```text
 target/classes/dev/example/NameFormatter.class
@@ -319,13 +319,13 @@ target/surefire-reports/
 target/test-scope-demo-1.0.0-SNAPSHOT.jar
 ```
 
-Nếu lần đầu dùng các dependencies/plugins, Maven phải tải artifact phù hợp về local repository; quá trình ấy yêu cầu kết nối/repository hợp lệ. Lệnh `mvn -q` có thể vẫn in cảnh báo từ môi trường; dòng stdout trong ví dụ là phần do mã `App` tạo.
+On first use of these dependencies/plugins, Maven must download the corresponding artifacts into the local repository; that requires valid connectivity/repository configuration. `mvn -q` may still print environment warnings; the stdout line in the example is solely what `App` produces.
 
-**Tại sao không chạy `java -cp target/classes dev.example.App` ngay?** Bởi khi gọi JVM trực tiếp, classpath `target/classes` không chứa Commons Lang bên ngoài. Có thể xuất hiện `NoClassDefFoundError` vì thiếu `StringUtils`. Lệnh `exec:java` giúp minh họa Maven đưa đúng runtime dependencies vào classpath; lỗi khi tự ghép classpath không chứng minh scope Maven sai.
+**Why not run `java -cp target/classes dev.example.App` right away?** Because when invoking the JVM directly, a `target/classes` classpath lacks external Commons Lang. A `NoClassDefFoundError` can occur due to missing `StringUtils`. `exec:java` illustrates Maven placing the right runtime dependencies on the classpath; failing with a manually incomplete classpath does not mean Maven's scoping is wrong.
 
-## 5. Quan sát sự tách biệt qua các phase
+## 5. Observing the separation across phases
 
-Hãy so sánh những lệnh sau:
+Compare the following commands:
 
 ```bash
 mvn clean compile
@@ -334,14 +334,14 @@ mvn test
 mvn package
 ```
 
-### Khi chỉ `compile`
+### When running only `compile`
 
-Maven biên dịch các lớp trong `src/main/java` thành `target/classes`. Những import của mã chính phải được giải quyết bằng API Java và dependencies nằm ở **main compile classpath**. JUnit/AssertJ scope `test` không giúp mã chính compile.
+Maven compiles classes in `src/main/java` into `target/classes`. Main code imports must resolve against Java APIs and dependencies on the **main compile classpath**. JUnit/AssertJ at `test` scope do not help main code compile.
 
-Để thấy ranh giới, **đây là đoạn mã cố ý sai** nếu đặt trong `src/main/java`:
+To see the boundary, **here is an intentionally invalid snippet** if placed inside `src/main/java`:
 
 ```java
-// Vi du SAI khi JUnit chi duoc khai bao scope test:
+// INVALID example when JUnit is only declared in test scope:
 import org.junit.jupiter.api.Test;
 
 public class WrongMainClass {
@@ -351,30 +351,30 @@ public class WrongMainClass {
 }
 ```
 
-Nó không phải chương trình độc lập cần chạy; mã được chú thích là phản ví dụ. Nếu package/path phù hợp, Java compiler vẫn không tìm được `org.junit.jupiter.api.Test` khi main compile, vì JUnit không nằm trên compile classpath. Chuyển test sang `src/test/java` thay vì nâng JUnit thành scope `compile` chỉ để sửa lỗi.
+This is not a standalone program to run; the code is commented as a counterexample. Even with proper package/path, the Java compiler will fail to find `org.junit.jupiter.api.Test` during main compilation because JUnit is not on the compile classpath. Move the test into `src/test/java` rather than promoting JUnit to `compile` scope just to silence the error.
 
-### Khi `test-compile`
+### When running `test-compile`
 
-Maven biên dịch `src/test/java` vào `target/test-classes`. Ở giai đoạn này nó cần class main, commons-lang3, JUnit và AssertJ. Test classes được compile thành công vì test classpath có scope `test`.
+Maven compiles `src/test/java` into `target/test-classes`. At this stage it needs main classes, `commons-lang3`, JUnit, and AssertJ. Test classes compile cleanly because the test classpath includes `test` scope.
 
-### Khi `test`
+### When running `test`
 
-Maven đi qua các bước trước, sau đó Surefire Plugin tìm test phù hợp và chạy chúng. Test runtime classpath thường bao gồm `target/test-classes`, `target/classes` và project dependencies cần cho test. Các JUnit provider/engine liên quan được phân giải phù hợp qua Surefire/JUnit Platform.
+Maven passes through the prior steps, then the Surefire Plugin discovers matching tests and executes them. The test runtime classpath normally includes `target/test-classes`, `target/classes`, and project dependencies needed for testing. Relevant JUnit providers/engines are resolved appropriately by Surefire/JUnit Platform.
 
-### Khi `package`
+### When running `package`
 
-Jar Plugin đóng gói các lớp và resources của **mã chính** vào JAR thông thường. Các file `NameFormatterTest.class` hay JUnit/AssertJ JAR không được đóng gói bên trong JAR chính theo cấu hình mẫu. Lệnh `package` **vẫn chạy test trước khi đóng gói** trong default lifecycle trừ khi có cấu hình bỏ qua hoặc thay đổi phase.
+The Jar Plugin packages **main code** classes and resources into a regular JAR. `NameFormatterTest.class` or JUnit/AssertJ JARs are not packed inside the main JAR under the sample configuration. The `package` command **still runs tests before packaging** in the default lifecycle unless configured to skip or modify phases.
 
-## 6. Kiểm tra nội dung JAR và dependency tree
+## 6. Inspecting JAR contents and the dependency tree
 
-Đừng chỉ nhìn POM rồi giả định phạm vi đã đúng; kiểm tra cả graph phụ thuộc và artifact tạo ra.
+Do not just look at the POM and assume scopes are right; inspect both the dependency graph and the produced artifact.
 
 ```bash
 mvn dependency:tree
 jar tf target/test-scope-demo-1.0.0-SNAPSHOT.jar
 ```
 
-Trong `dependency:tree`, bạn sẽ thấy các dependency trực tiếp với scope, ví dụ cấu trúc thường gặp:
+In `dependency:tree`, you will see direct dependencies with their scopes, typically looking like:
 
 ```text
 dev.example:test-scope-demo:jar:1.0.0-SNAPSHOT
@@ -383,9 +383,9 @@ dev.example:test-scope-demo:jar:1.0.0-SNAPSHOT
 \\- org.assertj:assertj-core:jar:3.26.3:test
 ```
 
-**Đây là bản rút gọn minh họa của cây**, không phải log đầy đủ: JUnit Jupiter và AssertJ có thể kéo theo những transitive dependencies, Maven sẽ hiển thị thêm theo metadata thực tế. Các ký tự nhánh và thứ tự hiển thị cũng có thể khác.
+**This is an illustrative condensed view of the tree**, not the complete log: JUnit Jupiter and AssertJ pull transitive dependencies that Maven prints per actual metadata. Branch characters and display order may also differ.
 
-Khi đọc JAR với `jar tf` (công cụ đi cùng JDK), bạn nên tìm thấy:
+When reading the JAR with `jar tf` (included with the JDK), you should find:
 
 ```text
 dev/example/App.class
@@ -393,18 +393,18 @@ dev/example/NameFormatter.class
 META-INF/MANIFEST.MF
 ```
 
-Thường có thêm `META-INF/maven/...` hoặc các metadata khác tùy plugin. Với POM bài tập, bạn **không nên tìm thấy** `dev/example/NameFormatterTest.class`, `org/junit/jupiter/api/Test.class` hay `org/assertj/core/api/Assertions.class` bên trong JAR chính.
+Usually there are also `META-INF/maven/...` or other metadata depending on plugins. With the exercise POM, you **should not find** `dev/example/NameFormatterTest.class`, `org/junit/jupiter/api/Test.class`, or `org/assertj/core/api/Assertions.class` inside the main JAR.
 
-Điều đó minh họa hai ý riêng:
+This illustrates two separate facts:
 
-1. **Test sources** được loại khỏi JAR chính theo layout/packaging mặc định.
-2. **Dependency JARs** không tự được Jar Plugin nhúng vào JAR chính. Ngay cả Commons Lang scope `compile` cũng thường nằm ngoài JAR; chương trình runtime cần classpath phù hợp hoặc plugin đóng gói đặc biệt.
+1. **Test sources** are excluded from the main JAR by default layout/packaging.
+2. **Dependency JARs** are not automatically embedded into the main JAR by the Jar Plugin. Even `compile`-scoped Commons Lang remains outside the JAR; the running program needs an appropriate classpath or a specialized packaging plugin.
 
-Vì vậy, “không thấy JUnit trong JAR” **chưa phải bằng chứng duy nhất** rằng JUnit scope `test`: trong JAR Maven thông thường, cả Commons Lang scope `compile` cũng không bị nhúng. Hãy kết hợp xem scope trong dependency tree và classpath thực tế.
+Therefore, "not seeing JUnit in the JAR" **is not by itself proof** that JUnit has `test` scope: in a regular Maven JAR, `compile`-scoped Commons Lang is not embedded either. Combine checking scopes in the dependency tree with inspecting the actual classpath.
 
-## 7. Dependency bắc cầu của thư viện test
+## 7. Transitive dependencies of test libraries
 
-Khi khai báo:
+When declaring:
 
 ```xml
 <dependency>
@@ -415,61 +415,61 @@ Khi khai báo:
 </dependency>
 ```
 
-Maven có thể cần thêm các artifact bắc cầu (transitive), ví dụ JUnit Jupiter API/Engine hoặc JUnit Platform liên quan, tùy metadata POM của phiên bản đó. Tương tự, AssertJ có thể cần dependency hỗ trợ kỹ thuật bên dưới.
+Maven may need additional transitive artifacts, such as JUnit Jupiter API/Engine or related JUnit Platform pieces, depending on that version's POM metadata. Likewise, AssertJ may pull supporting technical dependencies beneath it.
 
-**Nguyên tắc:** những dependency phục vụ thư viện test có thể xuất hiện trên **test classpath** của dự án đang chạy test, nhưng không vì vậy mà tự trở thành dependency cần thiết của người tiêu thụ artifact production.
+**Rule:** dependencies serving a test library can appear on the **test classpath** of the project running tests, without automatically becoming required dependencies for consumers of the production artifact.
 
-Nếu một dự án khác khai báo JAR của bạn với scope `compile`, nó thông thường **không nhận JUnit/AssertJ từ những dependency có scope `test` trong POM của bạn**. Đây là khác biệt lớn giữa `test` và `compile` trong cơ chế dependency transitivity.
+If another project declares your JAR with `compile` scope, it normally **does not receive JUnit/AssertJ from dependencies marked `scope=test` in your POM**. This is a major difference between `test` and `compile` in dependency transitivity.
 
 ```text
-Dự án consumer
+Consumer project
   |
   +-- test-scope-demo (compile)
         |
-        +-- commons-lang3 (compile; có thể truyền)
-        +-- junit-jupiter (test; không truyền theo đường compile)
-        +-- assertj-core  (test; không truyền theo đường compile)
+        +-- commons-lang3 (compile; can propagate)
+        +-- junit-jupiter (test; does not propagate via compile path)
+        +-- assertj-core  (test; does not propagate via compile path)
 ```
 
-Đừng khẳng định một artifact không thể xuất hiện ở consumer chỉ vì nhánh này có scope test: consumer có thể khai báo cùng thư viện trực tiếp hoặc nhận nó qua **nhánh khác**. Khi nghi ngờ, chạy `mvn dependency:tree` ở chính dự án consumer.
+Do not claim an artifact cannot appear in a consumer merely because this branch has `test` scope: the consumer might declare the same library directly or receive it through **another branch**. When in doubt, run `mvn dependency:tree` in the consumer project itself.
 
-### Optional không thay thế test scope
+### `optional` does not replace `test` scope
 
-`<optional>true</optional>` thường dùng để báo với **consumer** không tự nhận một phụ thuộc bắc cầu; thư viện đang khai báo nó vẫn có thể dùng dependency đó trong main code. Trong khi đó `scope=test` quyết định dependency cần cho **giai đoạn test**. Hai khái niệm giải quyết hai nhu cầu khác nhau, không nên dùng `optional` thay `test`.
+`<optional>true</optional>` is normally used to tell **consumers** not to pull a transitive dependency automatically; the declaring library itself can still use that dependency in main code. By contrast, `scope=test` specifies that the dependency is needed for the **test stage**. The two concepts address different needs and `optional` should not be used in place of `test`.
 
-## 8. JUnit, AssertJ, Mockito: tách trách nhiệm
+## 8. JUnit, AssertJ, Mockito: separating responsibilities
 
-Các thư viện liên quan tới kiểm thử thường có vai trò khác nhau:
+Testing-related libraries play distinct roles:
 
-| Công cụ | Vai trò | Scope thường dùng |
+| Tool | Role | Commonly used scope |
 | --- | --- | --- |
-| JUnit Jupiter API/Engine | Khai báo và thực thi test trên JUnit Platform | `test` |
-| AssertJ | Assertions dễ đọc (`assertThat`) | `test` |
-| Mockito | Tạo mock/stub và xác minh tương tác | `test` |
-| Testcontainers | Tạo môi trường tích hợp tạm thời (ví dụ database container) | `test` |
-| Maven Surefire Plugin | Chạy unit test ở phase `test` | Khai báo ở `build/plugins` |
-| Maven Failsafe Plugin | Chạy kiểm thử tích hợp theo các goal/phase được cấu hình | Khai báo ở `build/plugins` |
+| JUnit Jupiter API/Engine | Declare and execute tests on the JUnit Platform | `test` |
+| AssertJ | Readable assertions (`assertThat`) | `test` |
+| Mockito | Create mocks/stubs and verify interactions | `test` |
+| Testcontainers | Provision temporary integration environments (e.g., database containers) | `test` |
+| Maven Surefire Plugin | Run unit tests in the `test` phase | Declared under `build/plugins` |
+| Maven Failsafe Plugin | Run integration tests in configured goals/phases | Declared under `build/plugins` |
 
-**Không nhầm Maven plugin với dependency test.** JUnit là dependency mà mã test import; Surefire là plugin Maven điều phối việc chạy test. Chỉ có Surefire mà không có JUnit engine/provider phù hợp thì không đảm bảo JUnit Jupiter tests được tìm thấy và chạy.
+**Do not confuse Maven plugins with test dependencies.** JUnit is a dependency that test code imports; Surefire is a Maven plugin orchestrating test execution. Having Surefire alone without a matching JUnit engine/provider does not guarantee JUnit Jupiter tests are discovered and run.
 
-Tương tự, thêm Mockito vào `<dependencies>` với `scope=test` **không tự tạo test**; phải có mã kiểm thử sử dụng các API Mockito và một test runner thích hợp.
+Similarly, adding Mockito to `<dependencies>` with `scope=test` **does not write tests by itself**; you must have test code using Mockito APIs and an appropriate test runner.
 
-Các công cụ chạy unit test thường không cần xuất hiện trong artifact runtime. Nhưng ngoại lệ có thể có trong một sản phẩm chuyên cung cấp test tooling cho bên khác; khi đó kiến trúc artifact và scope phải được thiết kế có chủ đích, không chỉ dựa trên quy tắc chung.
+Unit test tools normally do not belong in runtime artifacts. Exceptions can exist in a product built specifically to provide test tooling to others; in such cases artifact architecture and scope must be intentionally designed, not guessed from general rules.
 
-## 9. Surefire và Failsafe: hai kiểu kiểm thử, cùng nguyên tắc classpath
+## 9. Surefire and Failsafe: two test kinds, same classpath principle
 
-**Maven Surefire Plugin** thường thực thi unit test ở phase `test`. **Maven Failsafe Plugin** thường được cấu hình để chạy integration test ở phase `integration-test` và xác minh kết quả ở `verify`.
+**Maven Surefire Plugin** normally executes unit tests in the `test` phase. **Maven Failsafe Plugin** is normally configured to execute integration tests in the `integration-test` phase and verify results in `verify`.
 
-Các lệnh thường gặp:
+Common commands:
 
 ```bash
 mvn test
 mvn verify
 ```
 
-Trong ví dụ POM ở trên, Surefire được khai báo, còn Failsafe **không được khai báo**. Vì thế chỉ gọi `mvn verify` **không tự động tạo bộ integration test của Failsafe**. Để chạy integration test theo Failsafe, bạn cần thêm plugin/executions và chuẩn bị nguồn lực liên quan.
+In the example POM above, Surefire is declared, whereas Failsafe **is not**. Thus merely calling `mvn verify` **does not automatically run a Failsafe integration test suite**. To run integration tests with Failsafe, you need to add the plugin/executions and prepare any required resources.
 
-Ví dụ **đoạn plugin cấu hình Failsafe**, đặt bên trong `<build><plugins>` của POM (không phải file POM độc lập):
+Example **Failsafe plugin configuration snippet**, placed inside `<build><plugins>` of a POM (not a standalone POM file):
 
 ```xml
 <plugin>
@@ -487,26 +487,26 @@ Ví dụ **đoạn plugin cấu hình Failsafe**, đặt bên trong `<build><plu
 </plugin>
 ```
 
-Với cấu hình đúng, Maven liên kết các goal Failsafe vào phase phù hợp. Những test mang tên `*IT.java` hoặc `*ITCase.java` thường được Failsafe nhận diện theo quy ước, còn Surefire thường dùng tên `*Test.java`, `Test*.java` hoặc `*Tests.java`.
+When properly configured, Maven binds Failsafe goals to the corresponding phases. Tests named `*IT.java` or `*ITCase.java` are typically discovered by Failsafe by convention, while Surefire typically matches `*Test.java`, `Test*.java`, or `*Tests.java`.
 
-**Phạm vi test của dependencies vẫn hữu ích cho integration tests**, vì mã kiểm thử tích hợp cũng không phải dependency runtime của ứng dụng. Nhưng việc dùng test classpath không đồng nghĩa mọi integration test đều có thể chạy chỉ với unit-test JVM: database, container, service hoặc cấu hình hệ thống có thể cần được khởi tạo và dọn dẹp đúng vòng đời.
+**`test` scope on dependencies remains useful for integration tests**, because integration test code is not an application runtime dependency either. However, using the test classpath does not mean every integration test can run with just a unit-test JVM: databases, containers, services, or system configurations may need proper lifecycle setup and teardown.
 
-### Vì sao Failsafe có goal verify?
+### Why does Failsafe have a `verify` goal?
 
-Failsafe được thiết kế để không làm hỏng một chuỗi teardown quan trọng bằng cách dừng quá sớm ở bước `integration-test`; goal `verify` đánh giá kết quả kiểm thử tích hợp sau các bước liên quan. Đó là lý do nên gọi `mvn verify` thay vì coi chạy riêng một goal integration-test là hoàn thành toàn bộ chất lượng build.
+Failsafe is designed not to abort a critical teardown sequence by failing too early at the `integration-test` step; the `verify` goal evaluates integration test results after those steps finish. That is why you should invoke `mvn verify` rather than treating an isolated `integration-test` goal run as verifying overall build quality.
 
-## 10. Khi “skip tests” thay đổi những gì?
+## 10. What does "skipping tests" actually change?
 
-Một nhóm thường cần phân biệt **không chạy test**, **không biên dịch test**, và **không giải quyết phụ thuộc test**. Chúng không phải một lựa chọn duy nhất.
+Teams often need to distinguish **not running tests**, **not compiling tests**, and **not resolving test dependencies**. They are not a single option.
 
-| Tùy chọn | Tác dụng thường gặp | Điều không nên suy luận |
+| Option | Common effect | What not to infer |
 | --- | --- | --- |
-| `mvn -DskipTests package` | Yêu cầu Surefire bỏ **thực thi** test; thường vẫn biên dịch mã test | Không có nghĩa test source và test dependencies không được xử lý |
-| `mvn -Dmaven.test.skip=true package` | Bỏ qua biên dịch và chạy test với Compiler/Surefire/Failsafe tương thích | Không tự bảo đảm một artifact đã được kiểm chứng chất lượng |
-| `mvn -Dtest=NameFormatterTest test` | Chạy test phù hợp tên/mẫu qua Surefire | Không tự chọn integration test của Failsafe |
-| `mvn -DskipITs verify` | Bỏ qua integration test nếu Failsafe có cấu hình phù hợp | Không tương đương skip toàn bộ unit tests |
+| `mvn -DskipTests package` | Tells Surefire to skip test **execution**; normally still compiles test code | Does not mean test sources and test dependencies are skipped |
+| `mvn -Dmaven.test.skip=true package` | Skips both compiling and running tests in compatible Compiler/Surefire/Failsafe setups | Does not guarantee the artifact has been quality-verified |
+| `mvn -Dtest=NameFormatterTest test` | Runs tests matching the name/pattern via Surefire | Does not automatically select Failsafe integration tests |
+| `mvn -DskipITs verify` | Skips integration tests when Failsafe is configured accordingly | Not equivalent to skipping all unit tests |
 
-Ví dụ dùng các lệnh sau để quan sát:
+Example commands to observe the behavior:
 
 ```bash
 mvn clean test
@@ -515,13 +515,13 @@ mvn -Dmaven.test.skip=true clean package
 mvn -Dtest=NameFormatterTest test
 ```
 
-Trong quy trình CI chính, không nên mặc định bỏ test để tạo báo cáo `BUILD SUCCESS`. Một bản build không chạy kiểm thử không chứng minh test đã pass.
+In main CI pipelines, do not default to skipping tests just to produce `BUILD SUCCESS`. A build that did not run tests does not prove tests pass.
 
-**Lưu ý:** Maven plugins có cách nhận property riêng. Các tùy chọn skip phía trên mô tả hành vi của bộ Maven Compiler/Surefire/Failsafe theo cấu hình thông dụng, không phải mọi plugin kiểm thử tự viết đều có cùng semantics.
+**Note:** Maven plugins handle properties individually. The skip options above describe behavior of the standard Maven Compiler/Surefire/Failsafe plugins in common setups, not necessarily every custom testing plugin.
 
-## 11. Tách biệt test resource và test data
+## 11. Separating test resources and test data
 
-Không chỉ JAR, Maven còn tách cả tài nguyên:
+Beyond JARs, Maven also separates resources:
 
 ```text
 src/main/resources/config.properties
@@ -531,24 +531,24 @@ src/test/resources/fixture.json
     -> target/test-classes/fixture.json
 ```
 
-Dữ liệu fixture nên đặt ở `src/test/resources` để test tìm thấy, ví dụ bằng `NameFormatterTest.class.getResourceAsStream("/fixture.json")`. Mã chính ở `src/main/java` không nên phụ thuộc vào fixture chỉ tồn tại trên test classpath.
+Fixture data should live in `src/test/resources` so tests can find it, e.g. via `NameFormatterTest.class.getResourceAsStream("/fixture.json")`. Main code in `src/main/java` should not rely on fixtures that exist only on the test classpath.
 
-Khi Jar Plugin đóng gói JAR chính theo mặc định, tài nguyên trong `target/test-classes` **không nằm trong JAR**. Không để password/token thật trong test fixtures; ngay cả khi chúng không được đóng gói vào artifact runtime, chúng vẫn có thể bị commit vào repository hoặc in trong CI log.
+When the Jar Plugin packages the main JAR by default, resources in `target/test-classes` **are not placed inside the JAR**. Do not store real passwords/tokens in test fixtures; even when excluded from runtime artifacts, they could still be committed to the repository or printed in CI logs.
 
-### Test fixtures dùng chung giữa modules
+### Sharing test fixtures across modules
 
-Nếu nhiều module cần cùng dữ liệu hoặc helper kiểm thử, cân nhắc:
+If multiple modules need the same test data or test helpers, consider:
 
-1. Một **module test-support** xuất bản artifact JAR thông thường và được các module khác khai báo với `<scope>test</scope>`.
-2. Dùng `test-jar` đã được plugin và quy trình build cấu hình để attach/publish, với classifier/type phù hợp; chỉ dùng khi cần và hiểu giới hạn phân phối/phụ thuộc.
+1. A **`test-support` module** publishing a regular JAR artifact declared by other modules with `<scope>test</scope>`.
+2. Using `test-jar` configured in plugins and build workflows to attach/publish with the appropriate classifier/type; use only when necessary and when you understand its distribution/dependency limitations.
 
-Không giả định các file ở `src/test/java` của module A tự xuất hiện trong module B. Muốn chia sẻ, phải có artifact hoặc cách cấp nguồn cho test rõ ràng.
+Do not assume files in module A's `src/test/java` automatically appear in module B. To share them, there must be an explicit artifact or test-source sharing mechanism.
 
-## 12. dependencyManagement và BOM không tự thêm thư viện test
+## 12. `dependencyManagement` and BOMs do not add test libraries automatically
 
-Trong dự án nhiều module, nên quản lý version test framework tập trung để tránh mỗi module dùng một version JUnit khác nhau.
+In multi-module projects, centralize test framework versions so different modules do not end up using different JUnit versions.
 
-Ví dụ **đoạn trong POM cha**:
+Example **snippet in a parent POM**:
 
 ```xml
 <dependencyManagement>
@@ -564,7 +564,7 @@ Ví dụ **đoạn trong POM cha**:
 </dependencyManagement>
 ```
 
-Trong module con, khi effective POM đã nhập BOM:
+In a child module, once the effective POM imports the BOM:
 
 ```xml
 <dependencies>
@@ -576,24 +576,24 @@ Trong module con, khi effective POM đã nhập BOM:
 </dependencies>
 ```
 
-Như vậy BOM cung cấp version của artifact JUnit phù hợp, nhưng **không tự thêm `junit-jupiter`** vào module chỉ vì đã import BOM. Module vẫn phải khai báo dependency thực sự cần. `import` ở đây là một scope đặc biệt chỉ áp dụng trong `dependencyManagement` đối với artifact kiểu `pom`, không phải lựa chọn thay `test`.
+The BOM supplies the version of the matching JUnit artifact, yet **does not automatically add `junit-jupiter`** to the module just by importing the BOM. The module must still declare the dependencies it actually needs. `import` here is a special scope applicable only inside `dependencyManagement` for `pom`-type artifacts, not an alternative to `test`.
 
-Nếu module chỉ đặt `junit-jupiter` ở `dependencyManagement` mà không khai báo trong `dependencies`, các test import JUnit có thể không compile vì thư viện chưa được thêm vào classpath. Đây là lỗi khá thường gặp khi chuyển dự án sang parent POM hoặc BOM.
+If a module places `junit-jupiter` only in `dependencyManagement` without declaring it in `dependencies`, tests importing JUnit will fail to compile because the library was never added to the classpath. This is a common mistake when migrating a project to a parent POM or BOM.
 
-## 13. Xem classpath và kiểm chứng sự tách biệt
+## 13. Inspecting classpaths and verifying separation
 
-Hãy dùng kết hợp nhiều bằng chứng thay vì chỉ kiểm tra một file JAR.
+Combine multiple pieces of evidence instead of inspecting only a single JAR file.
 
-### 13.1. Xem hiệu lực của POM và scope
+### 13.1. Viewing the effective POM and scopes
 
 ```bash
 mvn help:effective-pom
 mvn dependency:tree
 ```
 
-`help:effective-pom` cho biết model sau kế thừa/profile/dependencyManagement. `dependency:tree` cho biết graph thực tế với scope và những dependency bắc cầu. Hai lệnh này hữu ích nếu thư viện xuất hiện trong test nhưng thiếu ở runtime, hoặc JUnit vô tình có scope `compile`.
+`help:effective-pom` shows the model after inheritance/profiles/dependencyManagement. `dependency:tree` shows the actual graph with scopes and transitive dependencies. Both commands are useful when a library appears in tests yet is missing at runtime, or when JUnit accidentally gets `compile` scope.
 
-### 13.2. Chạy từng phase và so sánh
+### 13.2. Running individual phases and comparing
 
 ```bash
 mvn clean compile
@@ -601,78 +601,78 @@ mvn test-compile
 mvn test
 ```
 
-Sau `compile`, main classes sẽ có trong `target/classes`. Sau `test-compile`, test classes sẽ có trong `target/test-classes`. Khi chạy `test`, Surefire đưa test code và libraries phù hợp vào môi trường chạy kiểm thử.
+After `compile`, main classes appear in `target/classes`. After `test-compile`, test classes appear in `target/test-classes`. When running `test`, Surefire supplies test code and eligible libraries to the test execution environment.
 
-Không lấy việc `mvn test` pass làm bằng chứng tất cả dependencies của ứng dụng runtime đã được đóng vào JAR, vì Maven thường cấp các JAR đó qua classpath riêng. Cần kiểm tra đúng chế độ phân phối ứng dụng.
+Do not treat `mvn test` passing as proof that all runtime dependencies of the application were packed into the JAR, because Maven normally supplies those JARs via a separate classpath. Verify the actual application distribution mode.
 
-### 13.3. Nếu muốn xem runtime classpath
+### 13.3. If you want to inspect the runtime classpath
 
-Dùng Maven Dependency Plugin hoặc một goal chạy ứng dụng được cấu hình tương ứng, thay vì tự nối tất cả JAR trong local repository vào classpath. Ví dụ từ bài thực hành:
+Use the Maven Dependency Plugin or a properly configured application-running goal, rather than concatenating all JARs in the local repository onto the classpath. From the exercise:
 
 ```bash
 mvn -q -Dexec.mainClass=dev.example.App exec:java
 ```
 
-Exec Maven Plugin thường dùng runtime classpath theo mặc định và chạy được Commons Lang. Lệnh này không yêu cầu đưa AssertJ hay JUnit vào runtime; nếu plugin được thay cấu hình để dùng test classpath, kết quả phạm vi sẽ khác.
+The Exec Maven Plugin defaults to using the runtime classpath and runs with Commons Lang. This command does not require putting AssertJ or JUnit into runtime; if the plugin configuration is changed to use the test classpath, the effective scope coverage changes.
 
-Nếu chạy thử một test class trực tiếp bằng `java -cp target/test-classes ...`, bạn cũng sẽ thiếu test framework và main classes trong classpath; đó không phải cách Maven Surefire được thiết kế để sử dụng.
+If you attempt to run a test class directly with `java -cp target/test-classes ...`, you will also miss the test framework and main classes on the classpath; that is not how Maven Surefire is meant to be used.
 
-## 14. Lỗi phổ biến và cách sửa
+## 14. Common mistakes and fixes
 
-| Triệu chứng | Nguyên nhân có thể xảy ra | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `package org.junit.jupiter.api does not exist` trong `src/main/java` | Đã import JUnit ở mã chính trong khi scope là `test` | Chuyển logic test sang `src/test/java`; không nâng scope chỉ để che lỗi |
-| `package org.assertj.core.api does not exist` khi compile test | Chưa khai báo AssertJ hoặc đặt sai scope/POM | Kiểm tra dependency, repository và `mvn test-compile` |
-| Không chạy test dù có class test | Surefire/engine hoặc quy ước tên test không phù hợp | Kiểm tra tên file, test engine, plugin version và báo cáo |
-| `mvn test` pass nhưng `java -cp target/classes ...` lỗi | Chạy JVM không có runtime dependency JAR | Chạy với classpath runtime đúng, chẳng hạn `exec:java` |
-| Test framework lọt vào dependency của consumer | Khai báo JUnit với scope `compile`, hoặc một nhánh khác mang vào | Đổi về `test` nếu chỉ test; kiểm tra dependency tree ở consumer |
-| `mvn -DskipTests package` vẫn compile test | `skipTests` thường chỉ bỏ thực thi test | Hiểu khác `maven.test.skip`; không dùng để chứng minh test pass |
-| BOM có JUnit nhưng test không compile | `dependencyManagement` không tự thêm dependency | Thêm `junit-jupiter` vào `dependencies` với `scope=test` |
-| Failsafe không chạy IT khi gọi `verify` | Chưa cấu hình Failsafe executions hoặc tên test không khớp | Thêm plugin/executions vào POM và đúng tên test |
-| Dữ liệu test xuất hiện trong artifact sản phẩm | Resource hoặc plugin packaging được cấu hình sai vị trí | Đặt fixture ở `src/test/resources`, kiểm tra `jar tf` |
-| Test chạy qua IDE nhưng thất bại CI | IDE tự thêm JAR, JDK/test engine khác với Maven hoặc thiếu dependency | Ưu tiên build CLI sạch, ghim versions, xem effective POM |
-| Consumer không thấy test helper của module khác | `src/test/java` không tự xuất bản | Tạo test-support module hoặc test JAR phù hợp |
-| Cây phụ thuộc có JUnit dù POM của mình không khai báo | Nhánh khác đưa JUnit vào theo scope nào đó | Kiểm tra graph với `dependency:tree` thay vì đoán |
+| `package org.junit.jupiter.api does not exist` in `src/main/java` | JUnit imported in main code while scope is `test` | Move test logic to `src/test/java`; do not widen scope just to hide the error |
+| `package org.assertj.core.api does not exist` when compiling tests | AssertJ undeclared or placed in wrong scope/POM | Check dependency, repository, and `mvn test-compile` |
+| Tests do not run despite test classes existing | Surefire/engine or test naming convention mismatch | Check filename, test engine, plugin version, and reports |
+| `mvn test` passes yet `java -cp target/classes ...` fails | Running JVM without runtime dependency JARs | Run with proper runtime classpath, e.g., `exec:java` |
+| Test framework leaks into consumer dependencies | JUnit declared with `compile` scope, or pulled via another branch | Switch back to `test` if test-only; inspect consumer's dependency tree |
+| `mvn -DskipTests package` still compiles tests | `skipTests` normally skips only test execution | Understand difference from `maven.test.skip`; do not use as proof tests pass |
+| BOM has JUnit yet tests fail to compile | `dependencyManagement` does not add dependencies automatically | Add `junit-jupiter` to `dependencies` with `scope=test` |
+| Failsafe does not run ITs on `verify` | Failsafe executions unconfigured or test names do not match | Add plugin/executions to POM and use proper test naming |
+| Test data appears inside production artifact | Resources or packaging plugin misconfigured | Put fixtures in `src/test/resources`, inspect with `jar tf` |
+| Tests pass in IDE yet fail in CI | IDE adds extra JARs, different JDK/test engine than Maven, or missing dependency | Prefer clean CLI builds, pin versions, inspect effective POM |
+| Consumer cannot see another module's test helpers | `src/test/java` is not automatically published | Create a `test-support` module or an appropriate test JAR |
+| Dependency tree contains JUnit even though this POM omits it | Another branch pulls JUnit under some scope | Inspect graph with `dependency:tree` instead of guessing |
 
-Khi gặp lỗi, xác định lỗi thuộc **mã chính**, **mã test**, **plugin test**, **repository** hay **runtime classpath** rồi sửa đúng tầng. Đừng sửa bằng cách chuyển tất cả thư viện thành `compile`; điều đó phá mất ý nghĩa tách biệt scope.
+When an error occurs, pinpoint whether it belongs to **main code**, **test code**, **test plugin**, **repository**, or **runtime classpath**, and fix the right layer. Do not fix it by switching all libraries to `compile`; doing so defeats scope isolation.
 
-## 15. Quy trình thiết kế và review dependency test
+## 15. Design and review workflow for test dependencies
 
-Một checklist ngắn trước khi merge thay đổi POM:
+A short checklist before merging POM changes:
 
-1. **Phân loại thư viện**: code trong `src/main/java` có import thư viện không? Nếu có, xem xét `compile`/`provided`/`runtime` theo nhu cầu thực tế; nếu chỉ `src/test/java` sử dụng, ưu tiên `test`.
-2. **Ghim version có chủ đích**: đặt trực tiếp trong POM hoặc quản lý qua dependencyManagement/BOM. Không dựa vào version ngẫu nhiên trên máy.
-3. **Ghim các plugin quan trọng**: Maven Compiler/Surefire/Failsafe theo nhu cầu; kiểm tra engine JUnit Platform và tên test.
-4. **Thử từ build sạch**: `mvn clean verify`; xác nhận số test đúng, không bị bỏ qua vì cấu hình skip.
-5. **Xem dependency tree**: phát hiện transitive dependencies, version conflict và library không nên có ở runtime.
-6. **Xem artifact đóng gói**: `jar tf ...`; tránh đưa test fixtures hoặc class test vào JAR main.
-7. **Thử cách ứng dụng thực sự chạy**: Maven exec/plugin, container hoặc classpath sản phẩm, để biết thư viện runtime có đầy đủ không.
-8. **Theo dõi bảo mật và giấy phép**: công cụ test ít hiện diện trong runtime nhưng vẫn là phần mềm bên thứ ba có thể tác động tới CI, supply chain và khả năng tái lập.
+1. **Classify the library**: does code in `src/main/java` import it? If yes, evaluate `compile`/`provided`/`runtime` based on real needs; if only `src/test/java` uses it, prefer `test`.
+2. **Pin versions intentionally**: set directly in the POM or manage via `dependencyManagement`/BOM. Do not rely on arbitrary local versions.
+3. **Pin key plugins**: Maven Compiler/Surefire/Failsafe as needed; verify JUnit Platform engine and test naming.
+4. **Test from a clean build**: `mvn clean verify`; verify the test count is right and not skipped via skip settings.
+5. **Inspect the dependency tree**: detect transitive dependencies, version conflicts, and libraries that do not belong at runtime.
+6. **Inspect the packaged artifact**: `jar tf ...`; avoid shipping test fixtures or test classes inside the main JAR.
+7. **Test how the app actually runs**: Maven exec/plugin, container, or production classpath, to ensure runtime libraries are complete.
+8. **Track security and licensing**: test tools rarely ship at runtime, yet are still third-party software affecting CI, supply chain, and reproducibility.
 
-Khi publish một thư viện dùng chung, cần kiểm tra POM được xuất bản: consumer không nên bị buộc kéo JUnit/AssertJ vào production chỉ vì bạn dùng chúng để kiểm thử.
+When publishing a shared library, inspect the published POM: consumers should not be forced to pull JUnit/AssertJ into production just because you used them for testing.
 
-## 16. Bài tập thực hành và câu hỏi kiểm tra
+## 16. Practice exercises and check questions
 
-1. Với POM ví dụ, hãy liệt kê Commons Lang, JUnit Jupiter và AssertJ thuộc scope nào. Giải thích vì sao tên của hai dependency test không xuất hiện trong mã chính.
-2. Chạy `mvn clean verify`. Kiểm tra có đúng 3 test được chạy không; tìm thư mục `target/test-classes` và `target/surefire-reports`.
-3. Dùng `mvn dependency:tree` để quan sát các dependency test bắc cầu. Tại sao chúng có mặt ở môi trường test nhưng không tự truyền đến consumer của artifact production?
-4. Dùng `jar tf target/test-scope-demo-1.0.0-SNAPSHOT.jar`: có `NameFormatterTest.class`, JUnit API hoặc AssertJ API không? Tại sao điều đó một mình chưa chứng minh scope của Commons Lang?
-5. Trong nhánh thử nghiệm, cố ý import `org.junit.jupiter.api.Test` trong `src/main/java`. Dự đoán lỗi và giải thích vì sao không nên sửa bằng cách bỏ `<scope>test</scope>`.
-6. Dùng lệnh `mvn -DskipTests clean package`, quan sát test execution và test-compile. Phân biệt việc build thành công với kiểm thử đã pass.
-7. Trong POM cha, đưa JUnit BOM vào `dependencyManagement` rồi khai báo `junit-jupiter` scope test trong module. Tại sao BOM không tự tạo dependency nếu module không khai báo?
-8. Nếu viết một integration test sử dụng JDBC driver và Testcontainers, hãy phân loại các dependency cần ở main runtime, test runtime và Failsafe; lưu ý không cần một môi trường database thực để giải thích phân loại.
-9. Một module có test helper cần chia sẻ cho ba module khác. Hãy đề xuất kiến trúc test-support thay vì giả định các module được nhìn trực tiếp thư mục `src/test/java` của nhau.
-10. Viết câu trả lời ngắn cho hai câu hỏi: “`test` scope có nghĩa thư viện không bao giờ được tải về không?” và “`mvn package` có luôn bỏ qua việc chạy test không?”. Cả hai câu trả lời đều là **không**.
+1. Using the example POM, list the scopes of Commons Lang, JUnit Jupiter, and AssertJ. Explain why the two test dependencies do not appear in main code.
+2. Run `mvn clean verify`. Verify exactly 3 tests ran; locate `target/test-classes` and `target/surefire-reports`.
+3. Use `mvn dependency:tree` to inspect transitive test dependencies. Why are they present in the test environment yet not automatically propagated to consumers of the production artifact?
+4. Run `jar tf target/test-scope-demo-1.0.0-SNAPSHOT.jar`: are `NameFormatterTest.class`, JUnit API, or AssertJ API present? Why does that alone not prove Commons Lang's scope?
+5. On a test branch, intentionally import `org.junit.jupiter.api.Test` in `src/main/java`. Predict the error and explain why you should not fix it by removing `<scope>test</scope>`.
+6. Run `mvn -DskipTests clean package` and observe test execution and `test-compile`. Distinguish build success from passing tests.
+7. In a parent POM, add the JUnit BOM to `dependencyManagement`, then declare `junit-jupiter` with `test` scope in a module. Why doesn't the BOM create the dependency automatically if the module omits the declaration?
+8. If writing an integration test using a JDBC driver and Testcontainers, classify the dependencies needed at main runtime, test runtime, and Failsafe; note that you do not need a live database environment to explain the classification.
+9. One module has test helpers that three other modules need to share. Propose a `test-support` architecture rather than assuming modules can directly see each other's `src/test/java` directories.
+10. Write short answers to two questions: "Does `test` scope mean the library is never downloaded?" and "Does `mvn package` always skip running tests?" Both answers are **no**.
 
-## 17. Tóm tắt và nguồn tham khảo
+## 17. Summary and references
 
-**Tóm tắt:** `scope=test` nói rằng một dependency dành cho việc biên dịch và thực thi kiểm thử, không phải dependency runtime thông thường của ứng dụng. Phạm vi ấy bảo vệ ranh giới giữa `src/main` và `src/test`, hạn chế việc truyền JUnit/AssertJ cho consumer và giữ graph phụ thuộc dễ quản lý. Nhưng classpath, test runner và cách đóng gói là ba lớp khác nhau: kiểm chứng bằng `mvn clean verify`, `mvn dependency:tree` và `jar tf`, không chỉ nhìn tên dependency.
+**Summary:** `scope=test` states that a dependency is for compiling and executing tests, not a regular runtime dependency of the application. That scope protects the boundary between `src/main` and `src/test`, prevents propagating JUnit/AssertJ to consumers, and keeps the dependency graph manageable. However, classpaths, test runners, and packaging are three distinct layers: verify with `mvn clean verify`, `mvn dependency:tree`, and `jar tf`, rather than judging by dependency name alone.
 
-Tài liệu chính thức:
+Official documentation:
 
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
-- [Apache Maven — Introduction to the Standard Directory Layout](https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout.html)
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
+- [Apache Maven — Introduction to the Standard Directory Layout](https://maven.apache.org/guides/introduction/introduction-to-standard-directory-layout.html)
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-lifecycle.html)
 - [Maven Surefire Plugin — JUnit Platform](https://maven.apache.org/surefire/maven-surefire-plugin/examples/junit-platform.html)
 - [Maven Failsafe Plugin — Usage](https://maven.apache.org/surefire/maven-failsafe-plugin/usage.html)
 - [Maven Dependency Plugin](https://maven.apache.org/plugins/maven-dependency-plugin/)

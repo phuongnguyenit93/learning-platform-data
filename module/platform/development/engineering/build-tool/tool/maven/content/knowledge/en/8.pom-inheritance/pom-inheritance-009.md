@@ -1,26 +1,26 @@
-# Rủi ro tạo vòng tham chiếu giữa parent, BOM và mô-đun trong Maven
+# Risk of Creating Circular References Between Parent, BOM, and Modules in Maven
 
-## 1. Mục tiêu: phân biệt ba kiểu quan hệ trước khi tìm vòng lặp
+## 1. Goal: Distinguish Three Types of Relationships Before Hunting for Cycles
 
-Trong dự án Maven nhiều module, một tệp `pom.xml` có thể vừa kế thừa **parent POM**, vừa import một **BOM (Bill of Materials)**, vừa phụ thuộc vào một **module** khác. Những quan hệ này trông giống nhau vì đều dùng tọa độ `groupId:artifactId:version`, nhưng Maven xử lý chúng ở những giai đoạn khác nhau.
+In a multi-module Maven project, a `pom.xml` file can simultaneously inherit a **parent POM**, import a **BOM (Bill of Materials)**, and depend on another **module**. These relationships look alike because all use `groupId:artifactId:version` coordinates, yet Maven processes them at different stages.
 
-Một cấu trúc thiếu định hướng có thể gây **circular parent inheritance**, **circular BOM import**, **reactor cyclic dependency**, hoặc tình trạng cần build module A mới tạo được parent/BOM của chính A. Kết quả thường là Maven không thể xây dựng effective POM, không phân giải được mô hình dự án, không sắp xếp được thứ tự build, hoặc phải dựa vào artifact cũ trong local repository.
+An undirected structure can cause **circular parent inheritance**, **circular BOM import**, **reactor cyclic dependency**, or a situation where module A must be built before its own parent/BOM can exist. The usual outcome is that Maven fails to build the effective POM, fails to resolve the project model, cannot compute a build order, or silently falls back on stale artifacts in the local repository.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt **`<parent>`**, **`<dependencyManagement>` + `scope=import`**, **`<modules>`** và dependency thông thường.
-2. Vẽ mũi tên phụ thuộc đúng chiều và phát hiện chu trình ở lớp **mô hình POM** hoặc **reactor build**.
-3. Hiểu tại sao parent import BOM nhưng BOM lại dùng chính parent là cấu trúc nguy hiểm.
-4. Biết cách tách BOM độc lập, làm gọn parent, hướng dependency giữa module theo một chiều và chẩn đoán lỗi Maven.
-5. Thực hành với một bộ dự án Java 17 / JUnit 5 có parent, BOM và hai module **không tạo vòng**.
+1. Distinguish **`<parent>`**, **`<dependencyManagement>` + `scope=import`**, **`<modules>`**, and normal dependencies.
+2. Draw dependency arrows in the right direction and spot cycles at the **POM model** or **reactor build** layer.
+3. Understand why a parent importing a BOM while the BOM inherits that same parent is a dangerous structure.
+4. Separate a standalone BOM, keep the parent lean, enforce one-way module dependencies, and diagnose Maven errors.
+5. Practice with a Java 17 / JUnit 5 project suite containing a parent, BOM, and two modules **with no cycles**.
 
-Bối cảnh minh họa dùng Maven 3.9.x với POM model 4.0.0. Maven 4 có thêm tính năng và packaging BOM riêng; ví dụ dạng `pom` ở đây vẫn là kiểu cấu hình phổ biến cho các dự án cần tương thích Maven 3. Khi chẩn đoán thực tế, luôn kiểm tra phiên bản Maven đang chạy.
+The illustrative context uses Maven 3.9.x with POM model 4.0.0. Maven 4 adds dedicated BOM features and packaging; the `pom`-packaged pattern shown here remains standard for projects requiring Maven 3 compatibility. When diagnosing real issues, always verify the active Maven version.
 
-## 2. Bốn loại mũi tên khác nhau trong Maven
+## 2. Four Different Types of Arrows in Maven
 
-### 2.1. Parent inheritance: module lấy cấu hình từ parent
+### 2.1. Parent Inheritance: A Module Receives Configuration from a Parent
 
-POM con khai báo:
+The child POM declares:
 
 ```xml
 <parent>
@@ -31,19 +31,19 @@ POM con khai báo:
 </parent>
 ```
 
-Đây là **đoạn XML** nằm trong POM con, không phải một POM độc lập. Nó diễn đạt quan hệ:
+This is an **XML snippet** inside the child POM, not a standalone POM. It expresses the relationship:
 
 ```text
 app --[parent inheritance]--> academy-parent
 ```
 
-Parent POM có `<packaging>pom</packaging>`. Nó giúp module con kế thừa `groupId` và `version` (khi không khai báo lại), `properties`, `dependencyManagement`, cấu hình plugin và nhiều thành phần khác. `artifactId` của module con vẫn riêng. Maven phải phân giải chuỗi parent để dựng **effective POM** của module.
+The parent POM has `<packaging>pom</packaging>`. It lets the child module inherit `groupId` and `version` (when omitted), `properties`, `dependencyManagement`, plugin configuration, and many other elements. The child module retains its own `artifactId`. Maven must resolve the parent chain to construct the module's **effective POM**.
 
-Vòng kiểu `A parent B` đồng thời `B parent A` là vô nghĩa: muốn dựng model của A phải dựng B, mà B lại cần A. Dạng vòng dài `A → B → C → A` cũng sai.
+A cycle like `A parent B` while `B parent A` is nonsensical: building A's model requires B, while B requires A. Longer cycles like `A → B → C → A` are equally invalid.
 
-### 2.2. BOM import: lấy quy tắc quản lý phiên bản, không kéo JAR vào classpath
+### 2.2. BOM Import: Pulling Version Management Rules Without Adding JARs to the Classpath
 
-Một BOM thường là POM có `packaging=pom` với `dependencyManagement`. Dự án khác import nó ở **bên trong `dependencyManagement`**:
+A BOM is normally a POM with `packaging=pom` containing `dependencyManagement`. Another project imports it **inside `dependencyManagement`**:
 
 ```xml
 <dependencyManagement>
@@ -59,19 +59,19 @@ Một BOM thường là POM có `packaging=pom` với `dependencyManagement`. D�
 </dependencyManagement>
 ```
 
-Quan hệ:
+Relationship:
 
 ```text
 app --[BOM import]--> academy-bom
 ```
 
-Import BOM đưa các **managed dependency versions** vào mô hình hiệu lực của consumer; import này **không tương đương** với việc thêm mọi artifact do BOM quản lý vào `<dependencies>`, và không tự khiến chúng xuất hiện trên runtime classpath. Consumer vẫn phải khai báo các dependency thực sự sử dụng, trừ các cơ chế khai báo khác của dự án.
+Importing a BOM brings **managed dependency versions** into the consumer's effective model; this import is **not equivalent** to adding every BOM-managed artifact to `<dependencies>`, and does not automatically put them on the runtime classpath. The consumer must still declare the dependencies it actually uses, absent other project mechanisms.
 
-**Đây cũng là quan hệ phải được giải quyết ở giai đoạn dựng mô hình POM.** Nếu A import B, B lại import A (trực tiếp hoặc qua các BOM khác), Maven không có chuỗi import hợp lệ để dựng dependency management. Cấu hình kiểu đó có thể gây lỗi mô hình/nhập BOM ngay trước khi source được biên dịch.
+**This is also a relationship that must be resolved during the POM model-building phase.** If A imports B and B imports A (directly or through intermediate BOMs), Maven has no valid import chain to construct `dependencyManagement`. Such configurations can trigger model/BOM import errors before any source code compiles.
 
-### 2.3. Aggregation: một POM liệt kê các module để build cùng nhau
+### 2.3. Aggregation: One POM Lists Modules to Build Together
 
-POM aggregator có thể khai báo:
+An aggregator POM can declare:
 
 ```xml
 <packaging>pom</packaging>
@@ -81,15 +81,15 @@ POM aggregator có thể khai báo:
 </modules>
 ```
 
-Tức là aggregator **thu thập** `core` và `app` để reactor build chúng cùng lần chạy. `<modules>` không tự làm chúng kế thừa parent, cũng không tự thêm JAR của `core` vào dependency của `app`.
+That means the aggregator **collects** `core` and `app` so the reactor builds them in the same run. `<modules>` does not make them inherit a parent, nor does it add `core`'s JAR as a dependency of `app`.
 
-Đây là điểm dễ nhầm khi phân tích vòng: một POM có thể **vừa là parent vừa là aggregator**. Quan hệ `aggregator -> các thư mục module` và `module -> parent` đặt cạnh nhau trông giống hai mũi tên ngược chiều, nhưng **đó là cấu trúc Maven hoàn toàn bình thường**, không phải cứ thấy mũi tên hai chiều trên hình là reactor báo cycle.
+This is an easy place to get confused when analyzing cycles: one POM can be **both parent and aggregator**. Placing `aggregator -> module directories` and `module -> parent` side by side looks like two opposing arrows, yet **that is a completely normal Maven structure**—seeing bidirectional arrows on a diagram does not automatically mean the reactor will report a cycle.
 
-Hãy phân loại cạnh theo **ngữ nghĩa** thay vì gộp tất cả thành một đồ thị vô danh. `<modules>` chỉ định thành viên build, còn `<parent>` chỉ định kế thừa model.
+Classify edges by **semantics** instead of collapsing everything into an unlabeled graph. `<modules>` specifies build members, whereas `<parent>` specifies model inheritance.
 
-### 2.4. Dependency thực sự: module cần artifact khác
+### 2.4. Real Dependency: A Module Needs Another Artifact
 
-Ví dụ `app` dùng class ở `core`:
+For example, `app` uses classes from `core`:
 
 ```xml
 <dependencies>
@@ -101,41 +101,41 @@ Ví dụ `app` dùng class ở `core`:
 </dependencies>
 ```
 
-Quan hệ:
+Relationship:
 
 ```text
 app --[real dependency]--> academy-core
 ```
 
-Reactor cần build `academy-core` trước `app`. Nếu `core` lại phụ thuộc trực tiếp vào `app`, hai project cùng nằm trong reactor và hình thành chu trình dependency, Maven không thể sắp xếp thứ tự hợp lệ.
+The reactor must build `academy-core` before `app`. If `core` also depends directly on `app`, both projects sit in the reactor forming a dependency cycle, and Maven cannot find a valid build order.
 
-**Managed dependency không có nghĩa là real dependency.** Chỉ đặt `academy-core` trong BOM/`dependencyManagement` không khiến reactor phải build core trước app. Theo hướng dẫn Maven, reactor sorting chủ yếu xét các quan hệ thực sự được khai báo/sử dụng (`dependencies`, plugin, extension, parent...), còn `dependencyManagement` và `pluginManagement` tự chúng không đặt thứ tự build.
+**A managed dependency is not a real dependency.** Placing `academy-core` in a BOM/`dependencyManagement` does not force the reactor to build `core` before `app`. Per Maven guidelines, reactor sorting primarily considers actually declared/used relationships (`dependencies`, plugins, extensions, parents, etc.), while `dependencyManagement` and `pluginManagement` alone do not impose build order.
 
-## 3. Các vòng tham chiếu sai thường gặp
+## 3. Common Invalid Circular Reference Patterns
 
-### 3.1. Vòng kế thừa parent POM
+### 3.1. Circular Parent POM Inheritance
 
-Giả sử có hai POM với định danh A và B:
+Suppose two POMs are identified as A and B:
 
 ```text
 A --parent--> B
 B --parent--> A
 ```
 
-Một POM A chứa `<parent>` trỏ B, trong khi POM B lại chứa `<parent>` trỏ A. Tạo effective POM cho A cần B; muốn có B lại cần A. Maven sẽ báo lỗi mô hình về vòng kế thừa hoặc parent resolution, không phải lỗi thiếu class Java.
+POM A has `<parent>` pointing to B, while POM B has `<parent>` pointing to A. Building the effective POM for A requires B; resolving B requires A. Maven reports a model error about circular inheritance or parent resolution, not a missing Java class.
 
-**Cách sửa:** quy hoạch chuỗi parent đi theo một chiều, ví dụ `company-parent → product-parent → app` nếu vẽ từ parent xuống child (khi dùng mũi tên inheritance `child → parent` thì chiều ngược lại). Parent cấp cao nhất không được kế thừa bất kỳ descendant nào.
+**How to fix:** organize the parent chain strictly in one direction, e.g., `company-parent → product-parent → app` when drawn top-down from parent to child (reversed when drawing the `child → parent` inheritance arrow). The top-level parent must never inherit any of its descendants.
 
-### 3.2. Parent import BOM, nhưng BOM kế thừa chính parent
+### 3.2. Parent Imports a BOM, While the BOM Inherits That Parent
 
-Đây là tình huống rất đáng chú ý vì xuất phát từ ý tưởng tưởng như hợp lý: muốn mọi module thống nhất version nên đặt BOM vào parent; đồng thời muốn BOM dùng cùng plugin/properties nên cho BOM kế thừa parent.
+This is a noteworthy trap because it starts from a seemingly sensible idea: wanting all modules to share versions so the BOM is placed in the parent, while wanting the BOM to use the same plugins/properties so the BOM inherits the parent.
 
 ```text
 academy-parent --[BOM import]--> academy-bom
 academy-bom   --[parent]-----> academy-parent
 ```
 
-Một đoạn trong `academy-parent/pom.xml`:
+Snippet inside `academy-parent/pom.xml`:
 
 ```xml
 <dependencyManagement>
@@ -151,7 +151,7 @@ Một đoạn trong `academy-parent/pom.xml`:
 </dependencyManagement>
 ```
 
-Trong `academy-bom/pom.xml` lại có:
+Meanwhile, `academy-bom/pom.xml` contains:
 
 ```xml
 <parent>
@@ -161,75 +161,75 @@ Trong `academy-bom/pom.xml` lại có:
 </parent>
 ```
 
-**Hai khối XML trên là ví dụ cấu hình sai, không ghép thành dự án để chạy.** Để dựng parent, Maven cần import BOM; để dựng BOM, Maven phải phân giải parent mà BOM đang kế thừa. Chu trình này có thể chặn quá trình tạo effective model.
+**These two XML blocks illustrate an invalid configuration; do not assemble them into a runnable project.** To build the parent, Maven must import the BOM; to build the BOM, Maven must resolve the parent the BOM inherits. This cycle can block effective model construction.
 
-Tài liệu Maven về dependency mechanism đặc biệt cảnh báo **không để POM nhập một BOM làm parent hoặc grandparent của chính BOM được nhập**; ở đây các liên kết được diễn đạt theo chiều import và inheritance. Nguyên tắc thực hành là **BOM được parent import phải độc lập với parent đó và chuỗi ancestor của parent**.
+Maven's dependency mechanism documentation specifically warns **against letting a POM that imports a BOM be the parent or grandparent of the imported BOM itself**; here the links are expressed in the import and inheritance directions. The practical rule is: **a BOM imported by a parent must be independent of that parent and its ancestor chain**.
 
-### 3.3. Hai BOM import lẫn nhau
+### 3.3. Two BOMs Importing Each Other
 
 ```text
 bom-a --[import]--> bom-b
 bom-b --[import]--> bom-a
 ```
 
-Dù không có mã Java, chu trình `dependencyManagement` vẫn có thể khiến mô hình không được giải quyết. Nếu cần quản lý những phiên bản dùng chung, hãy tạo **BOM nền độc lập** được cả A và B nhập, hoặc giữ việc quản lý ở một BOM duy nhất. Một BOM không nên phụ thuộc ngược vào BOM tiêu thụ nó.
+Even with zero Java code, a `dependencyManagement` cycle can make the model unresolvable. If shared versions need centralized management, create an **independent base BOM** imported by both A and B, or consolidate management into a single BOM. A BOM should never depend back on a BOM that consumes it.
 
-### 3.4. Aggregator import BOM là một module con của chính nó
+### 3.4. Aggregator Imports a BOM That Is Its Own Submodule
 
-Một POM gốc `platform/pom.xml` vừa liệt kê `<module>bom</module>` vừa muốn import BOM này vào chính `dependencyManagement` của POM gốc. Khi Maven dựng model của root, BOM con có thể chưa được resolve từ repository; đồng thời việc nhập BOM là điều kiện để dựng root. Đây là **bootstrap problem** và được tài liệu Maven chính thức cảnh báo: **không cố import một POM được định nghĩa trong submodule của chính POM đang import**.
+A root POM `platform/pom.xml` both lists `<module>bom</module>` and tries to import that BOM in the root POM's own `dependencyManagement`. When Maven builds the root model, the child BOM may not yet be resolvable from any repository; meanwhile, importing the BOM is a prerequisite for building the root. This is a **bootstrap problem**, explicitly warned against in official Maven documentation: **do not try to import a POM defined inside a submodule of the importing POM itself**.
 
-Nếu BOM đó còn có parent trỏ root thì tạo thêm vòng parent/import rõ rệt ở mục 3.2. Nhưng ngay cả khi BOM không có parent trỏ root, cấu trúc import submodule của chính importer vẫn có nguy cơ **không tìm thấy BOM ở thời điểm model building**. Không nên giải quyết bằng cách dựa vào một bản BOM cũ tình cờ còn trong `~/.m2`: clean build/CI có thể vẫn lỗi.
+If that BOM also has a parent pointing to the root, it additionally creates the explicit parent/import cycle in section 3.2. Even if the BOM does not inherit the root, importing one's own submodule risks **failing to find the BOM during model building**. Do not mask this by relying on an old copy of the BOM lingering in `~/.m2`: clean builds and CI will still fail.
 
-Một lưu ý tinh tế: **root có `<modules>` và children có `<parent>` trỏ root là bình thường**. Vấn đề nằm ở **BOM bị import theo hướng không thể bootstrap** hoặc dependency/plugin graph thật sự tạo vòng, chứ không phải tự thân từ việc root có module.
+A subtle distinction: **a root having `<modules>` while children have `<parent>` pointing to root is normal**. The problem lies in **a BOM imported in an un-bootstrappable direction** or a real dependency/plugin cycle, not from the root having modules itself.
 
-### 3.5. Vòng dependency giữa các module
+### 3.5. Dependency Cycle Between Modules
 
 ```text
 app  --[dependency]--> core
 core --[dependency]--> app
 ```
 
-Đối với hai module có dependency thực sự lẫn nhau, Maven reactor không thể tìm thứ tự để build cả hai từ đầu: app cần core đã build, core lại cần app đã build. Có thể thấy lỗi đại ý `The projects in the reactor contain a cyclic reference`. Thông báo chi tiết phụ thuộc phiên bản Maven và cấu hình.
+When two modules have real dependencies on each other, the Maven reactor cannot find a valid build order from scratch: `app` needs a built `core`, and `core` needs a built `app`. You will typically see an error like `The projects in the reactor contain a cyclic reference`. Exact wording depends on Maven version and configuration.
 
-**Cách sửa kiến trúc:** đưa những interface/model dùng chung xuống một module cấp thấp (ví dụ `common-api`), rồi cho app và core cùng phụ thuộc vào module này theo một chiều; hoặc đảo chiều bằng interface và dependency injection thay vì giữ vòng JAR vật lý.
+**Architectural fix:** extract shared interfaces/models down into a lower-level module (e.g., `common-api`), then have both `app` and `core` depend on it in one direction; or invert control via interfaces and dependency injection instead of keeping a physical JAR cycle.
 
-Thêm version vào `dependencyManagement` **không khắc phục** quan hệ phụ thuộc vòng, bởi vì module vẫn có `<dependencies>` thực sự trỏ vào nhau.
+Adding versions to `dependencyManagement` **does not resolve** a cyclic dependency, because the modules still have real `<dependencies>` pointing to each other.
 
-## 4. Dấu hiệu lỗi và cấp độ phát sinh
+## 4. Error Symptoms and Layer of Origin
 
-| Dấu hiệu khi chạy Maven | Hướng kiểm tra |
+| Symptom When Running Maven | What to Investigate |
 | --- | --- |
-| Parent POM có vòng hoặc không thể phân giải | Đọc chuỗi `<parent>` của từng POM; kiểm tra tọa độ, `relativePath` và parent đã có hay chưa |
-| Lỗi liên quan `import` BOM / vòng import | Mở `dependencyManagement` của importer và BOM được import, lần theo chuỗi `scope=import` và parent của BOM |
-| `Non-resolvable import POM` khi BOM nằm trong submodule | Kiểm tra BOM đã có trong repository lúc model được dựng chưa; có đang import child BOM ngay từ root không |
-| `The projects in the reactor contain a cyclic reference` | Vẽ graph dependency/plugin/extension/parent giữa các module trong reactor, tìm chu trình |
-| Build máy cá nhân PASS nhưng CI sạch FAIL | Có thể local repo đang chứa parent/BOM hoặc JAR từ build cũ, che một bootstrap problem |
-| Thêm `<modules>` mà build order kỳ lạ | Kiểm tra real dependency/plugin edge; thứ tự trong `<modules>` không thay dependency graph |
-| `dependency:tree` không cho thấy import BOM | Bình thường: BOM import là dependency management, không phải JAR runtime dependency |
-| Maven báo duplicate/mismatch GAV | Kiểm tra module POM có tọa độ trùng hay `relativePath` chỉ nhầm vào POM khác |
+| Circular or unresolvable parent POM | Trace `<parent>` chains of each POM; check coordinates, `relativePath`, and parent availability |
+| Error involving BOM `import` / import cycle | Open `dependencyManagement` of the importer and imported BOM; trace `scope=import` chains and BOM parents |
+| `Non-resolvable import POM` when BOM is a submodule | Check if BOM is already in repository at model-building time; check whether root imports a child BOM |
+| `The projects in the reactor contain a cyclic reference` | Draw dependency/plugin/extension/parent edges among reactor modules and locate the cycle |
+| Local machine build PASSES while clean CI FAILS | Local repo may hold stale parent/BOM/JAR artifacts from past builds, masking a bootstrap problem |
+| Adding `<modules>` gives a surprising build order | Inspect real dependency/plugin edges; order inside `<modules>` does not override the dependency graph |
+| `dependency:tree` does not show an imported BOM | Expected: BOM import is dependency management, not a runtime JAR dependency |
+| Maven reports duplicate/mismatched GAV | Check if module POMs collide in coordinates or `relativePath` points to the wrong POM |
 
-Không khẳng định mọi lỗi đều có đúng một thông điệp cố định. Maven có thể báo model building, artifact resolution hoặc reactor cycle tùy loại quan hệ khiến quá trình thất bại trước.
+Do not assume every error yields one fixed message. Maven may report model building, artifact resolution, or reactor cycle errors depending on which relationship fails first.
 
-## 5. Kiến trúc an toàn: Parent, BOM và module ở đúng vai trò
+## 5. Safe Architecture: Parent, BOM, and Modules in Their Proper Roles
 
-Một cách tổ chức dễ hiểu:
+An easy-to-understand layout:
 
 ```text
 workspace/
 ├── academy-bom/
-│   └── pom.xml              # BOM độc lập, không parent về academy-parent
+│   └── pom.xml              # Standalone BOM, no parent pointing to academy-parent
 └── platform/
-    ├── pom.xml              # parent + aggregator, KHÔNG import academy-bom
+    ├── pom.xml              # parent + aggregator, DOES NOT import academy-bom
     ├── core/
     │   ├── pom.xml          # parent = platform/pom.xml
     │   └── src/main/java/com/example/academy/core/Greeter.java
     └── app/
-        ├── pom.xml          # parent = platform, import academy-bom
+        ├── pom.xml          # parent = platform, imports academy-bom
         ├── src/main/java/com/example/academy/app/App.java
         └── src/test/java/com/example/academy/app/AppTest.java
 ```
 
-Bốn kiểu quan hệ trong cấu trúc này:
+Four relationship types in this structure:
 
 ```text
 platform/pom.xml  --[aggregates]---------> core, app
@@ -240,19 +240,19 @@ app               --[real dependency]---> core
 academy-bom       --[manages version]----> core's coordinates (metadata only)
 ```
 
-- `academy-bom` **không kế thừa** `platform/pom.xml` và **không phải module con** mà platform cần import trong lúc dựng model.
-- `platform/pom.xml` chỉ chia sẻ cấu hình build và gom các module, **không import chính BOM phải được tạo từ platform**.
-- `app` import BOM độc lập để lấy version của `core`. `app` khai báo **real dependency** vào `core`, nên reactor hiểu phải build core trước app.
-- `core` **không phụ thuộc** ngược vào app, nên không có vòng JAR/module.
-- Việc root vừa aggregate app/core vừa là parent của chúng là **hợp lệ**, không phải vòng sai.
+- `academy-bom` **does not inherit** `platform/pom.xml` and **is not a child module** that `platform` needs to import during model construction.
+- `platform/pom.xml` only shares build configuration and aggregates modules, **without importing the BOM itself**.
+- `app` imports the standalone BOM to obtain `core`'s version. `app` declares a **real dependency** on `core`, so the reactor knows to build `core` before `app`.
+- `core` **does not depend back** on `app`, so there is no JAR/module cycle.
+- Having root both aggregate `app`/`core` and act as their parent is **valid**, not an invalid cycle.
 
-Ví dụ này chọn cách **cài BOM độc lập vào local repository trước** rồi mới build reactor. Trong tổ chức, BOM cũng có thể được release vào repository nội bộ trước khi consumer build. Không cần cố đóng toàn bộ BOM/parent/module vào một graph khiến Maven phải tự bootstrap một vòng.
+This example chooses to **install the standalone BOM into the local repository first** and then build the reactor. In an organization, the BOM can likewise be released to an internal repository before consumers build. There is no need to entangle BOM, parent, and modules into one self-bootstrapping cycle.
 
-## 6. Thực hành đầy đủ Java 17: một cấu trúc không có chu trình
+## 6. Complete Java 17 Practice: A Cycle-Free Architecture
 
-Ví dụ sau gồm **4 file POM** (BOM, parent, core, app) cùng 3 file Java. Cần JDK 17+, Maven 3.9.x phù hợp và khả năng tải plugin/JUnit lần đầu. Các file dùng cùng tọa độ `com.example.academy` mang tính minh họa.
+The following example consists of **4 POM files** (BOM, parent, core, app) and 3 Java files. Requires JDK 17+, a compatible Maven 3.9.x, and initial connectivity to download plugins/JUnit. All files use illustrative `com.example.academy` coordinates.
 
-### 6.1. `workspace/academy-bom/pom.xml` — BOM độc lập
+### 6.1. `workspace/academy-bom/pom.xml` — Standalone BOM
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -281,9 +281,9 @@ Ví dụ sau gồm **4 file POM** (BOM, parent, core, app) cùng 3 file Java. C�
 </project>
 ```
 
-BOM **quản lý version**, không chứa `<parent>` trỏ `academy-parent`, không có `<modules>` và không khai báo runtime dependency lên `app`. Việc quản lý version của `academy-core` **không yêu cầu core JAR đã được build** để cài BOM dạng POM.
+The BOM **manages versions**, has no `<parent>` pointing to `academy-parent`, no `<modules>`, and declares no runtime dependency on `app`. Managing the version of `academy-core` **does not require `core`'s JAR to be built yet** in order to install the POM-packaged BOM.
 
-### 6.2. `workspace/platform/pom.xml` — parent và aggregator
+### 6.2. `workspace/platform/pom.xml` — Parent and Aggregator
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -322,9 +322,9 @@ BOM **quản lý version**, không chứa `<parent>` trỏ `academy-parent`, kh�
 </project>
 ```
 
-Parent đặt Java release và phiên bản plugin cho module con. Không cần import BOM vào parent để đạt mục tiêu đó. Trong một hệ thống thật, bạn có thể tách **parent cấu hình build** và **aggregator gom module** thành hai POM nếu cần; không bắt buộc nhưng đôi khi giúp giảm coupling và bootstrap problems.
+The parent sets Java release and plugin versions for child modules. It does not need to import the BOM to achieve that. In a real system, you can also split the **build-config parent** and the **module-grouping aggregator** into two separate POMs; not mandatory, though it sometimes lowers coupling and avoids bootstrap problems.
 
-### 6.3. `workspace/platform/core/pom.xml` — module thư viện
+### 6.3. `workspace/platform/core/pom.xml` — Library Module
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -341,7 +341,7 @@ Parent đặt Java release và phiên bản plugin cho module con. Không cần 
 </project>
 ```
 
-**Lưu ý:** Khi sao chép ví dụ trên, dùng đúng giá trị `xsi:schemaLocation` chuẩn ở ba POM còn lại, tức `http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd`. `groupId` và `version` của core được kế thừa từ parent; artifactId khác với parent. Không có dependency vào `app`, nên thư viện ở lớp thấp hơn không cần biết consumer.
+**Note:** When copying the snippet above, use the standard `xsi:schemaLocation` value from the other three POMs, i.e., `http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd`. `core`'s `groupId` and `version` are inherited from the parent; its `artifactId` differs from the parent. There is no dependency on `app`, so the lower-level library needs no knowledge of its consumer.
 
 ### 6.4. `workspace/platform/core/src/main/java/com/example/academy/core/Greeter.java`
 
@@ -358,9 +358,9 @@ public final class Greeter {
 }
 ```
 
-Mã thư viện Java 17 này không cần class `main` vì đây là module phục vụ consumer, không phải chương trình độc lập.
+This Java 17 library code needs no `main` method because it is a module for consumers rather than a standalone executable.
 
-### 6.5. `workspace/platform/app/pom.xml` — module consumer import BOM
+### 6.5. `workspace/platform/app/pom.xml` — Consumer Module Importing the BOM
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -402,7 +402,7 @@ Mã thư viện Java 17 này không cần class `main` vì đây là module ph�
 </project>
 ```
 
-Maven lấy version của `academy-core` và `junit-jupiter` từ BOM đã import. Nhưng để core thật sự được đưa vào classpath, `app` vẫn phải có `<dependencies><dependency>...academy-core...`. `scope=test` là cách consumer dùng JUnit, **không phải** thuộc tính của BOM.
+Maven resolves the versions of `academy-core` and `junit-jupiter` from the imported BOM. Still, to actually put `core` onto the classpath, `app` must declare `<dependencies><dependency>...academy-core...`. `scope=test` reflects how the consumer uses JUnit, **not** an attribute imposed by the BOM.
 
 ### 6.6. `workspace/platform/app/src/main/java/com/example/academy/app/App.java`
 
@@ -439,143 +439,143 @@ class AppTest {
 }
 ```
 
-### 6.8. Lệnh build theo đúng thứ tự
+### 6.8. Build Commands in the Right Order
 
-Mở terminal **ở thư mục `workspace/`** trong sơ đồ. Đầu tiên cài BOM độc lập vào local repository; bước này **không cần** core/app đã build:
+Open a terminal **in `workspace/`** from the layout above. First, install the standalone BOM into the local repository; this step **does not need** `core`/`app` built yet:
 
 ```bash
 mvn -f academy-bom/pom.xml install
 ```
 
-Sau đó chạy reactor của parent, để Maven sắp xếp core trước app:
+Next, run the parent's reactor so Maven orders `core` before `app`:
 
 ```bash
 mvn -f platform/pom.xml clean verify
 ```
 
-Để chạy chương trình sau khi build, từ thư mục `workspace/` trên **Linux/macOS**:
+To run the program after building, from `workspace/` on **Linux/macOS**:
 
 ```bash
 java -cp "platform/app/target/classes:platform/core/target/classes" com.example.academy.app.App
 ```
 
-Trên **Windows PowerShell/CMD**, classpath phân tách bằng dấu chấm phẩy:
+On **Windows PowerShell/CMD**, classpath entries are separated by a semicolon:
 
 ```powershell
 java -cp "platform\app\target\classes;platform\core\target\classes" com.example.academy.app.App
 ```
 
-Stdout chính xác **chỉ của lệnh `java` cuối** là:
+Exact stdout **of the final `java` command alone** is:
 
 ```text
 Hello, Maven!
 ```
 
-Lệnh `mvn ... clean verify` in log dài hơn tùy máy/JDK/repository, vì thế không coi những dòng tải plugin hay tổng thời gian là stdout cố định. `AppTest` chạy ở phase `test`; các JAR/plugin cần có trong cache hoặc tải được từ repository. Java runtime của ví dụ chỉ cần class `App` và `Greeter`, nên hai đường dẫn `target/classes` là đủ.
+`mvn ... clean verify` prints longer logs depending on machine/JDK/repositories, so do not treat plugin download lines or timings as fixed stdout. `AppTest` runs during the `test` phase; required JARs/plugins must be cached or downloadable from repositories. The Java runtime for this example only needs `App` and `Greeter` classes, so the two `target/classes` directories suffice.
 
-**Vì sao không build app đơn lẻ ngay từ đầu?** Nếu bạn chạy `mvn -f platform/app/pom.xml verify` khi core chưa có trong local repository, Maven có thể không phân giải được `academy-core`. Chạy từ `platform/pom.xml` đưa **cả core và app** vào cùng reactor; `app` được sắp sau `core` do dependency thật. Nếu chỉ muốn app cùng các dependency nội bộ, có thể dùng reactor selection `-pl :academy-app -am` từ root.
+**Why not build `app` standalone right from the start?** If you run `mvn -f platform/app/pom.xml verify` before `core` is in the local repository, Maven cannot resolve `academy-core`. Running from `platform/pom.xml` puts **both `core` and `app`** into the same reactor; `app` is ordered after `core` due to the real dependency. If you only want `app` plus its internal dependencies, use reactor selection `-pl :academy-app -am` from the root.
 
-### 6.9. Nhìn lại: điều gì làm ví dụ này không có vòng sai?
+### 6.9. Review: What Keeps This Example Free of Invalid Cycles?
 
-- BOM là POM độc lập và có thể cài trước khi build consumer.
-- Parent/aggregator không import BOM được sinh từ chính module của nó.
-- Core và app đều kế thừa parent theo chiều từ child lên parent, nhưng parent không kế thừa ngược từ child.
-- App import BOM để quản lý version, không yêu cầu BOM kế thừa app hoặc parent.
-- App phụ thuộc core; core không phụ thuộc app.
-- Maven reactor có thứ tự build hợp lệ: parent model → core artifact → app artifact (mô tả khái niệm; các bước model resolution xảy ra trước khi biên dịch).
+- The BOM is an independent POM and can be installed before building consumers.
+- The parent/aggregator does not import a BOM produced by one of its own modules.
+- `core` and `app` both inherit from parent bottom-up (child to parent), while the parent never inherits back from children.
+- `app` imports the BOM for version management without requiring the BOM to inherit `app` or the parent.
+- `app` depends on `core`; `core` does not depend on `app`.
+- The Maven reactor has a valid build order: parent model → `core` artifact → `app` artifact (conceptually; model resolution steps occur prior to compilation).
 
-## 7. Chẩn đoán vòng tham chiếu có hệ thống
+## 7. Systematic Diagnosis of Circular References
 
-### Bước 1. Xác định lỗi nằm ở model hay reactor
+### Step 1. Determine Whether the Error Is in the Model or the Reactor
 
-Chạy từ root POM của dự án gặp lỗi:
+Run from the root POM of the failing project:
 
 ```bash
 mvn -version
 mvn -e validate
 ```
 
-`validate` đủ để yêu cầu Maven xây dựng project model và reactor cho nhiều lỗi cấu hình, trong khi không phải biên dịch mã. `-e` in stack trace hỗ trợ phân tích. Nếu ngay trước `validate` đã báo `Non-resolvable parent POM` hay `Non-resolvable import POM`, tập trung vào phân giải parent/BOM. Nếu lỗi nói `cyclic reference` trong reactor, tập trung vào dependency/build graph giữa module.
+`validate` is enough to make Maven construct the project model and reactor for many configuration errors without compiling source code. `-e` prints stack traces for analysis. If it already reports `Non-resolvable parent POM` or `Non-resolvable import POM` before `validate` runs, focus on parent/BOM resolution. If the error reports a `cyclic reference` in the reactor, focus on the inter-module dependency/build graph.
 
-### Bước 2. Vẽ ba graph tách biệt
+### Step 2. Draw Three Separate Graphs
 
-Dùng tên thực tế của các POM và ký hiệu:
+Use the actual names of the POMs and notation:
 
 ```text
 PARENT:      module -> parent
 BOM IMPORT:  consumer -> imported BOM
-DEPENDENCY:  module -> module/library thực sự cần
-AGGREGATION: root -> đường dẫn các module được thu thập
+DEPENDENCY:  module -> module/library actually needed
+AGGREGATION: root -> paths of collected modules
 ```
 
-Lần theo PARENT và BOM IMPORT để tìm vòng model, rồi xét các cạnh thật giữa các project đang tham gia reactor. **Không coi mọi cạnh AGGREGATION + PARENT trên cùng hai tệp là một vòng lỗi**: root vừa gom module vừa là parent chính là mô hình Maven rất phổ biến.
+Trace `PARENT` and `BOM IMPORT` for model cycles, then inspect real edges among projects participating in the reactor. **Do not treat every `AGGREGATION + PARENT` pair on the same two files as an invalid cycle**: a root serving as both aggregator and parent is a very common Maven pattern.
 
-### Bước 3. Kiểm tra `relativePath` và tọa độ
+### Step 3. Check `relativePath` and Coordinates
 
-Parent resolution theo Maven có thể tìm từ đường dẫn tương đối (thường mặc định `../pom.xml`) trước khi tìm repository. Kiểm tra:
+Maven's parent resolution may check a relative path (usually `../pom.xml` by default) before checking repositories. Check:
 
-- `<parent><groupId>...<artifactId>...<version>...` có trùng parent thật không?
-- `relativePath` có đang trỏ nhầm vào một POM con hoặc POM có GAV khác không?
-- Parent/BOM đã được cài/phát hành vào repository mà consumer đang sử dụng chưa?
-- Có bản parent/BOM **cũ** nằm trong local cache khiến máy này chạy được nhưng CI sạch thất bại không?
+- Does `<parent><groupId>...<artifactId>...<version>...` match the real parent?
+- Is `relativePath` pointing by mistake to a child POM or a POM with a different GAV?
+- Has the parent/BOM been installed/published to a repository used by the consumer?
+- Is an **old** copy of the parent/BOM sitting in local cache, letting this machine pass while clean CI fails?
 
-Nếu parent chỉ được lấy từ repository, có thể dùng `<relativePath/>` để tránh Maven dò `../pom.xml` trên Maven 3; nhưng làm thế **không xóa được vòng kế thừa thực sự**. Đây chỉ là thay đổi cách tìm parent.
+If the parent should only come from a repository, `<relativePath/>` stops Maven 3 from probing `../pom.xml`; however, doing that **does not eliminate a real inheritance cycle**. It only changes how the parent is located.
 
-### Bước 4. Xem mô hình hiệu lực và phụ thuộc (khi project load được)
+### Step 4. Inspect the Effective Model and Dependencies (When the Project Loads)
 
 ```bash
 mvn help:effective-pom
 mvn dependency:tree
 ```
 
-`help:effective-pom` giúp nhìn cấu hình đã kế thừa và quản lý version; `dependency:tree` giúp phân tích dependency thực sự được chọn. Nếu chính model loading đã thất bại vì cycle, hai lệnh này **cũng có thể thất bại trước khi in được kết quả**. Khi đó phải đọc các POM nguồn và dò graph thủ công hoặc dùng công cụ phân tích XML ngoài Maven; không chờ `dependency:tree` “tự chữa” vòng import.
+`help:effective-pom` shows inherited configuration and version management; `dependency:tree` analyzes actually resolved dependencies. If model loading itself fails because of a cycle, both commands **will also fail before printing output**. In that case, read the source POMs and trace the graph manually or with external XML analysis tools; do not expect `dependency:tree` to "fix" an import cycle.
 
-### Bước 5. Cắt đúng cạnh, không bỏ qua kiểm thử
+### Step 5. Cut the Right Edge Without Skipping Tests
 
-- Vòng parent: **đổi cấu trúc kế thừa**, không đặt POM con làm ancestor của chính nó.
-- Vòng import: **tách BOM độc lập**, không import parent/descendant theo vòng.
-- Vòng module dependency: **trích xuất interface/model chung**, đảm bảo module cấp thấp không dùng ngược module cấp cao.
-- Bootstrap problem: build/release BOM độc lập trước rồi consumer mới import, hoặc dùng quy trình artifact repository rõ ràng.
-- Khác biệt local/CI: thử clean environment có kiểm soát, ghim version và bảo đảm pipeline build có đủ artifact cần thiết.
+- Parent cycle: **restructure inheritance** so no child POM is an ancestor of itself.
+- Import cycle: **extract a standalone BOM** and never import a parent/descendant circularly.
+- Module dependency cycle: **extract shared interfaces/models** so lower-level modules do not reference higher-level modules.
+- Bootstrap problem: build/release the standalone BOM first before consumers import it, or establish a clean artifact repository workflow.
+- Local/CI discrepancy: test in a controlled clean environment, pin versions, and ensure the pipeline has all required artifacts.
 
-Không nên đổi sang `mvn -DskipTests` để “xử lý” lỗi circular POM: Maven cần dựng model và sắp reactor **trước** khi bước unit test có cơ hội chạy; skip test không giải quyết vòng.
+Do not switch to `mvn -DskipTests` to "work around" circular POM errors: Maven must build the model and sort the reactor **before** unit tests ever get a chance to run; skipping tests does not resolve cycles.
 
-## 8. Thiết kế parent, BOM và module để giảm rủi ro lâu dài
+## 8. Designing Parents, BOMs, and Modules to Reduce Long-Term Risk
 
-| Quy tắc | Vì sao có ích |
+| Rule | Why It Helps |
 | --- | --- |
-| Parent tập trung cấu hình build/plugin/JDK và có hướng kế thừa rõ ràng | Tránh parent kéo cấu hình phụ thuộc vào child/consumer của nó |
-| BOM quản lý các version, **không phụ thuộc ngược** vào parent import nó | Tránh vòng model giữa parent và BOM |
-| Nếu root muốn import BOM, BOM nên được release **độc lập trước** và không là submodule của importer | Tránh bootstrap problem |
-| Module thư viện nền tảng không phụ thuộc module ứng dụng | Giữ dependency graph có thứ tự build |
-| `<modules>` chỉ gom các project; `<dependencies>` mới khai báo dependency thật | Không nhầm aggregator với classpath/build dependency |
-| Có phiên bản release rõ ràng cho parent/BOM và quản lý nguồn artifact | Tránh CI dựa vào SNAPSHOT hoặc local cache bất ngờ |
-| Dùng một hướng dependency cho API và implementation | Giúp tách interface dùng chung ra khỏi implementation |
-| Xem xét quy tắc Maven 3 và Maven 4 khi migration | Maven 4 có thêm mô hình BOM/đa project; không suy diễn mọi cơ chế giống hệt Maven 3 |
-| Chạy kiểm tra trên CI clean repository hợp lý | Phát hiện các bản parent/BOM “tình cờ có sẵn” ở máy người phát triển |
+| Parent centralizes build/plugin/JDK settings with a clear inheritance direction | Prevents parent from pulling configuration that depends back on children/consumers |
+| BOM manages versions and **does not depend back** on an importing parent | Prevents model cycles between parent and BOM |
+| If root wants to import a BOM, release the BOM **independently beforehand** and not as a submodule of the importer | Prevents bootstrap problems |
+| Foundational library modules never depend on application modules | Keeps the dependency graph topologically sortable |
+| `<modules>` only groups projects; `<dependencies>` declares real dependencies | Prevents confusing aggregator with classpath/build dependencies |
+| Use explicit release versions for parent/BOM and controlled artifact sources | Prevents CI from relying on unexpected SNAPSHOTs or local caches |
+| Enforce one-way dependency between API and implementation | Helps decouple shared interfaces from implementations |
+| Review Maven 3 vs Maven 4 rules during migrations | Maven 4 adds new BOM/multi-project models; do not assume identical mechanics to Maven 3 |
+| Run checks against a clean CI repository | Catches parent/BOM artifacts "accidentally present" on developer machines |
 
-**Một lưu ý nâng cao:** nếu BOM cần kế thừa một POM cấu hình dùng chung, POM đó vẫn phải **không phụ thuộc và không import ngược BOM hoặc bất kỳ POM nào phụ thuộc vào BOM**. Tuy nhiên, trong nhiều dự án, BOM chỉ cần POM đơn giản chứa dependencyManagement; giữ nó độc lập thường là lựa chọn dễ giải thích và phát hành nhất.
+**Advanced note:** if a BOM itself must inherit a shared configuration POM, that POM still must **not depend on or import back the BOM or any POM depending on the BOM**. Nevertheless, in most projects a BOM only needs a simple POM holding `dependencyManagement`; keeping it standalone is usually easiest to reason about and release.
 
-Trong Maven 4, tài liệu chính thức mô tả thêm `bom` packaging dành cho model mới và cách xuất bản tương thích Maven 3. Dù công cụ thay đổi, nguyên tắc thiết kế vẫn là tránh vòng parent/import và duy trì thứ tự build module hợp lệ.
+In Maven 4, official documentation describes a new `bom` packaging for the updated model alongside Maven 3–compatible publishing. Even as tooling evolves, the core design principle remains avoiding parent/import cycles and maintaining a valid module build order.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-**Tình huống A:** `parent` import `bom`; `bom` có `<parent>` trỏ `parent`. Đây là vòng gì, và bạn cắt cạnh nào trước? Gợi ý: nếu BOM không cần kế thừa parent, bỏ quan hệ ấy và cung cấp cấu hình BOM một cách độc lập; hoặc thiết kế lại để không import BOM từ ancestor của nó.
+**Scenario A:** `parent` imports `bom`; `bom` has `<parent>` pointing to `parent`. What kind of cycle is this, and which edge do you cut first? Hint: if the BOM does not need to inherit the parent, remove that relationship and configure the BOM independently; or redesign so the BOM is not imported from its own ancestor.
 
-**Tình huống B:** aggregator `root` liệt kê `core` và `app`; cả hai khai báo parent là `root`, `app` dependency vào `core`. Có vòng lỗi không? **Không chỉ vì thế**: đây là trường hợp parent + aggregator hợp lệ với dependency app → core một chiều.
+**Scenario B:** Aggregator `root` lists `core` and `app`; both declare `root` as parent, and `app` depends on `core`. Is there an invalid cycle? **Not from that**: this is a valid parent + aggregator setup with a one-way `app → core` dependency.
 
-**Tình huống C:** `core` thêm dependency tới `app` trong khi `app` đã phụ thuộc `core`. Maven báo reactor cycle. Hãy trích xuất `common-api` chứa model/interface để `core` và `app` dùng theo hướng không vòng.
+**Scenario C:** `core` adds a dependency on `app` while `app` already depends on `core`. Maven reports a reactor cycle. Extract `common-api` containing shared models/interfaces so both `core` and `app` depend on it without a cycle.
 
-**Tình huống D:** BOM nằm trong `root/modules`, còn root import BOM trong `dependencyManagement`. Máy một thành viên chạy được, CI mới setup lại không tìm thấy import POM. Hãy phân tích vì sao **artifact BOM cũ trong local repo** có thể che bootstrap problem và tại sao cần kiến trúc build/release BOM độc lập.
+**Scenario D:** A BOM lives under `root/modules`, and root imports that BOM in `dependencyManagement`. One developer's machine builds fine, yet a freshly set up CI runner cannot find the imported POM. Analyze how an **old BOM artifact in the local repo** can mask a bootstrap problem and why an independent BOM build/release architecture is required.
 
-**Tình huống E:** bạn chạy `mvn dependency:tree` nhưng Maven không thể resolve parent. Tại sao không có output tree? **Vì bước dựng mô hình POM thất bại trước khi Maven có thể phân tích dependency graph**.
+**Scenario E:** You run `mvn dependency:tree` and Maven fails to resolve the parent. Why is no tree printed? **Because the POM model-building phase failed before Maven could analyze the dependency graph**.
 
-Khi nắm chắc bài học này, bạn có thể phân biệt **vòng kế thừa/import BOM ở model building** và **vòng phụ thuộc giữa module ở reactor sorting**, đồng thời thiết kế POM sao cho quá trình build không phải dựa vào chính artifact mà nó đang cố tạo.
+Once you master this lesson, you can distinguish **parent/BOM import cycles during model building** from **inter-module dependency cycles during reactor sorting**, and structure POMs so builds never depend on artifacts they have yet to produce.
 
-### Tài liệu Maven chính thức
+### Official Maven Documentation
 
-- [Introduction to the POM — parent inheritance và aggregation](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)
+- [Introduction to the POM — parent inheritance and aggregation](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)
 - [POM Reference — parent, dependencyManagement, aggregation](https://maven.apache.org/pom.html)
-- [Introduction to the Dependency Mechanism — BOM import và những trường hợp vòng cần tránh](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
+- [Introduction to the Dependency Mechanism — BOM import and cycles to avoid](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Guide to Working with Multiple Modules — reactor sorting](https://maven.apache.org/guides/mini/guide-multiple-modules.html)
-- [Maven Model Builder — effective model và model resolution](https://maven.apache.org/ref/3.9.9/maven-model-builder/)
+- [Maven Model Builder — effective model and model resolution](https://maven.apache.org/ref/3.9.9/maven-model-builder/)

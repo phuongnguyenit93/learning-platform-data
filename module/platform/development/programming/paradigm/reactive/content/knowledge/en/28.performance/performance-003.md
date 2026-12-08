@@ -1,64 +1,64 @@
-# Điều chỉnh nạp trước, kích thước lô và bộ đệm
+# Tuning Prefetch, Batch Size, and Buffers
 
-Một pipeline reactive có thể chậm hoặc tiêu thụ nhiều bộ nhớ dù từng operator riêng lẻ đều đơn giản. Nguyên nhân thường nằm ở cách dữ liệu được yêu cầu trước, gom thành lô và giữ trong hàng đợi giữa các bước. Nạp trước (prefetch) giúp một operator chuẩn bị dữ liệu cho downstream; batching gom nhiều phần tử thành một đơn vị xử lý; buffering giữ các phần tử đang chờ khi tốc độ producer và consumer khác nhau. Điều chỉnh ba yếu tố này giúp cân bằng throughput, latency và bộ nhớ trong ứng dụng Reactor.
+A reactive pipeline can be slow or memory-heavy even when every individual operator is simple. The cause often lies in how data is requested ahead of time, grouped into batches, and held in queues between stages. Prefetching helps an operator prepare data for downstream; batching groups multiple elements into a single unit of work; buffering holds waiting elements when producer and consumer speeds differ. Tuning these three factors helps balance throughput, latency, and memory in Reactor applications.
 
-Bài học thuộc chương **Hiệu năng** của module `REACTIVE_PROGRAMMING`. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; người học thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Trọng tâm ở đây là hiểu prefetch và demand, chọn kích thước batch, kiểm soát queue và nhận biết khi buffering chỉ che giấu một consumer đang quá chậm.
+This lesson belongs to the **Performance** chapter of the `REACTIVE_PROGRAMMING` module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. The focus here is understanding prefetch and demand, choosing batch sizes, controlling queues, and recognizing when buffering merely hides a consumer that is too slow.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt demand downstream, prefetch của operator và capacity của buffer.
-- Điều chỉnh `limitRate`, `publishOn` và `flatMap` theo tải thực tế.
-- Chọn `buffer`, `bufferTimeout` hoặc `window` theo cách xử lý lô.
-- Ước lượng bộ nhớ bị giữ bởi nhiều queue và inner Publisher.
-- Chọn chính sách overflow phù hợp với nguồn nóng không tuân thủ demand.
-- Nhận diện các cấu trúc dễ gây tích lũy bộ nhớ như `collectList`, unbounded buffer và group không được tiêu thụ.
-- Đo throughput, latency và queueing để điều chỉnh thông số có căn cứ.
+- Distinguish downstream demand, operator prefetch, and buffer capacity.
+- Tune `limitRate`, `publishOn`, and `flatMap` based on real load.
+- Choose `buffer`, `bufferTimeout`, or `window` according to batch processing needs.
+- Estimate memory retained across multiple queues and inner Publishers.
+- Choose overflow policies suited for hot sources that do not honor demand.
+- Identify patterns prone to memory accumulation such as `collectList`, unbounded buffers, and unconsumed groups.
+- Measure throughput, latency, and queueing to tune parameters with evidence.
 
-## 1. Demand, prefetch và buffer là ba khái niệm khác nhau
+## 1. Demand, prefetch, and buffer are three distinct concepts
 
-Reactive Streams dùng demand để subscriber báo số phần tử mà nó sẵn sàng nhận thông qua `Subscription.request(n)`. Backpressure truyền nhu cầu từ downstream về upstream, giúp nguồn có thể điều tiết tốc độ phát.
+Reactive Streams uses demand so a subscriber can signal how many elements it is ready to receive via `Subscription.request(n)`. Backpressure propagates demand from downstream to upstream, allowing the source to regulate its emission rate.
 
-Trong một pipeline, operator có thể yêu cầu upstream trước một lượng phần tử để giữ cho downstream không phải chờ mỗi lần xử lý xong mới yêu cầu tiếp. Lượng yêu cầu trước này thường được gọi là **prefetch**. Phần tử đã được yêu cầu nhưng chưa được xử lý có thể nằm trong queue nội bộ của operator hoặc scheduler boundary.
+In a pipeline, an operator may request an amount of elements from upstream ahead of time so downstream does not have to wait after processing each item before requesting the next. This advance request amount is commonly called **prefetch**. Elements already requested but not yet processed may sit in an operator's internal queue or at a scheduler boundary.
 
-**Buffer capacity** là sức chứa của một vùng lưu trữ. Nó có thể được cấu hình rõ ràng bằng `onBackpressureBuffer`, queue của `publishOn`, hoặc phát sinh từ cấu trúc gom lô. Capacity không đồng nghĩa với demand: một buffer có thể có chỗ trống nhưng upstream vẫn chưa được yêu cầu thêm dữ liệu, hoặc demand đã được phát nhưng dữ liệu đang chờ trong queue.
+**Buffer capacity** is the storage limit of a holding area. It may be configured explicitly with `onBackpressureBuffer`, a `publishOn` queue, or arise from batching constructs. Capacity does not equal demand: a buffer may have free space while upstream has not yet been requested for more data, or demand may have been issued while data waits in a queue.
 
-| Khái niệm | Ý nghĩa | Câu hỏi cần trả lời |
+| Concept | Meaning | Question to answer |
 |---|---|---|
-| Demand | Số phần tử downstream yêu cầu | Consumer đang sẵn sàng nhận bao nhiêu? |
-| Prefetch | Số phần tử operator yêu cầu trước để xử lý liên tục | Operator cần chuẩn bị bao nhiêu phần tử? |
-| Buffer capacity | Số phần tử có thể được giữ trong một queue/buffer | Khi consumer chậm, dữ liệu có thể chờ tối đa bao nhiêu? |
-| Batch size | Số phần tử gom thành một lô | Mỗi lần gọi tầng xử lý hoặc ghi dữ liệu nên chứa bao nhiêu phần tử? |
+| Demand | Number of elements requested by downstream | How much is the consumer ready to receive? |
+| Prefetch | Number of elements an operator requests ahead to process continuously | How many elements does the operator need prepared? |
+| Buffer capacity | Number of elements that can be held in a queue/buffer | When the consumer is slow, how much data can wait at most? |
+| Batch size | Number of elements grouped into one batch | How many elements should each processing or write call contain? |
 
-Các thông số này có quan hệ nhưng không thể thay thế lẫn nhau. Tăng prefetch không làm consumer xử lý nhanh hơn; tăng batch size không tự tạo thêm demand; tăng buffer capacity chỉ cho phép giữ nhiều dữ liệu đang chờ hơn.
+These parameters are related, not interchangeable. Increasing prefetch does not make a consumer process faster; increasing batch size does not automatically generate extra demand; increasing buffer capacity only allows more waiting data to be held.
 
-## 2. `limitRate`: chia nhỏ request upstream
+## 2. `limitRate`: splitting upstream requests
 
-`limitRate` điều tiết cách downstream demand được chuyển thành các request nhỏ hơn gửi upstream. Nó hữu ích khi subscriber phía sau yêu cầu một lượng lớn phần tử, nhưng ta muốn upstream nhận request theo từng đợt có giới hạn.
+`limitRate` throttles how downstream demand is translated into smaller requests sent upstream. It is helpful when a downstream subscriber requests a large number of elements, yet you want upstream to receive requests in bounded batches.
 
 ```java
 Flux<Event> events = eventSource
     .limitRate(100);
 ```
 
-Trong ví dụ, `limitRate(100)` giới hạn lượng request được phát lên upstream theo từng đợt high-tide. Operator có thể yêu cầu thêm trước khi toàn bộ đợt đã được tiêu thụ, dựa trên low-tide/replenishment strategy.
+In this example, `limitRate(100)` caps upstream requests into high-tide batches. The operator can request more before the entire batch is consumed, based on its low-tide/replenishment strategy.
 
-Overload cho phép chỉ định cả high-tide và low-tide:
+An overload allows specifying both high-tide and low-tide:
 
 ```java
 Flux<Event> events = eventSource
     .limitRate(100, 25);
 ```
 
-- `highTide=100`: kích thước đợt request tối đa được yêu cầu upstream.
-- `lowTide=25`: khi số phần tử còn lại xuống ngưỡng replenishment, operator yêu cầu thêm để duy trì lượng dữ liệu sẵn sàng.
+- `highTide=100`: maximum request batch size asked from upstream.
+- `lowTide=25`: when remaining elements drop to the replenishment threshold, the operator requests more to keep data ready.
 
-Nếu đặt `lowTide=0`, operator yêu cầu theo các đợt nghiêm ngặt hơn: đợi đợt hiện tại được tiêu thụ hết rồi mới yêu cầu đợt tiếp theo. Cách này có thể giảm lượng phần tử được giữ trước nhưng làm tăng khoảng chờ giữa các đợt nếu upstream phản hồi chậm.
+If `lowTide=0` is set, the operator requests in stricter batches: it waits until the current batch is completely consumed before requesting the next batch. This can reduce the number of elements held ahead, but increases wait gaps between batches if upstream responds slowly.
 
-`limitRate` không phải giới hạn tốc độ theo thời gian. Nó không có nghĩa “100 phần tử mỗi giây”; nó điều chỉnh kích thước request theo demand. Nếu cần giới hạn tốc độ phát, hãy xem các toán tử như `limitRequest`, `delayElements`, `sample` hoặc cơ chế rate limiter phù hợp với yêu cầu.
+`limitRate` is not a time-based rate limit. It does not mean "100 elements per second"; it adjusts request size by demand. If you need to cap emission rate over time, look at operators such as `limitRequest`, `delayElements`, `sample`, or an appropriate rate limiter mechanism.
 
-## 3. Prefetch của `publishOn`
+## 3. Prefetch of `publishOn`
 
-`publishOn` tạo ranh giới xử lý tín hiệu downstream trên scheduler đã chọn. Để worker có thể xử lý liên tục, operator yêu cầu trước một số phần tử từ upstream và giữ các phần tử đang chờ trong queue.
+`publishOn` creates a boundary that processes downstream signals on the chosen scheduler. To keep workers processing continuously, the operator prefetches a number of elements from upstream and holds waiting elements in a queue.
 
 ```java
 Flux<Result> results = source
@@ -66,45 +66,45 @@ Flux<Result> results = source
     .map(this::cpuBoundTransform);
 ```
 
-Tham số `32` là prefetch của boundary trong ví dụ. Nó điều khiển lượng phần tử được yêu cầu trước và có thể được giữ chờ worker xử lý. Giá trị phù hợp phụ thuộc vào kích thước payload, thời gian xử lý mỗi phần tử và tốc độ upstream.
+The parameter `32` is the boundary's prefetch in this example. It controls how many elements are requested ahead and can be held waiting for the worker to process. An appropriate value depends on payload size, per-element processing time, and upstream speed.
 
-Prefetch lớn có thể:
+Large prefetch can:
 
-- Giữ worker bận hơn khi upstream có độ trễ phát tín hiệu.
-- Hấp thụ burst ngắn và giảm số lần request nhỏ.
-- Tăng số phần tử nằm trong queue, kéo theo bộ nhớ và latency chờ.
+- Keep workers busier when upstream has signal emission latency.
+- Absorb short bursts and reduce small request trips.
+- Increase elements sitting in the queue, increasing memory and wait latency.
 
-Prefetch nhỏ có thể:
+Small prefetch can:
 
-- Giảm lượng dữ liệu đang chờ trong boundary.
-- Làm pipeline nhạy hơn với độ trễ giữa các lần request.
-- Giảm throughput nếu worker thường xuyên hết dữ liệu để xử lý.
+- Reduce data waiting at the boundary.
+- Make the pipeline more sensitive to latency between request calls.
+- Lower throughput if workers frequently run out of data to process.
 
-Một pipeline có nhiều `publishOn` có thể có nhiều queue độc lập. Nếu mỗi boundary giữ tối đa một lượng phần tử đáng kể, tổng số phần tử đang chờ có thể lớn hơn nhiều so với prefetch của một operator đơn lẻ.
+A pipeline with multiple `publishOn` stages can have multiple independent queues. If each boundary holds a significant number of elements, the total waiting elements can be much larger than a single operator's prefetch.
 
-Không nên thêm `publishOn` chỉ để tăng prefetch. Hãy tạo scheduler boundary khi cần thay đổi execution context; điều chỉnh prefetch là bước tinh chỉnh sau khi đã xác định đúng vị trí chuyển lịch.
+Do not add `publishOn` just to increase prefetch. Introduce a scheduler boundary when an execution context switch is required; tuning prefetch comes after placing scheduler switches correctly.
 
-## 4. Prefetch và concurrency của `flatMap`
+## 4. Prefetch and concurrency in `flatMap`
 
-`flatMap` có hai thông số thường được điều chỉnh:
+`flatMap` has two commonly tuned parameters:
 
 ```java
 Flux<Detail> details = ids
     .flatMap(id -> client.fetchDetail(id), 16, 8);
 ```
 
-- `concurrency=16`: giới hạn số inner Publisher được subscribe đồng thời.
-- `prefetch=8`: lượng phần tử yêu cầu trước từ mỗi inner Publisher.
+- `concurrency=16`: limits the number of concurrently subscribed inner Publishers.
+- `prefetch=8`: number of elements requested ahead from each inner Publisher.
 
-Với inner Publisher nhiều phần tử, lượng dữ liệu có thể được yêu cầu và giữ lại phụ thuộc vào cả concurrency lẫn prefetch. Ví dụ trên có thể duy trì đến 16 inner Publisher; mỗi inner có thể có lượng dữ liệu đang chờ riêng. Đây không phải cam kết rằng luôn có đúng `16 × 8` phần tử trong bộ nhớ, nhưng tích số đó là một cách ước lượng sơ bộ cho phần dữ liệu được prefetch từ các inner.
+For multi-element inner Publishers, how much data can be requested and retained depends on both concurrency and prefetch. The example above can maintain up to 16 inner Publishers, each potentially having its own waiting data. This is not a guarantee that exactly `16 × 8` elements are always in memory, but that product gives a rough estimate of data prefetched from inner streams.
 
-Nếu mapper trả về `Mono` chỉ phát tối đa một phần tử, prefetch của inner ít ảnh hưởng hơn so với trường hợp mỗi inner là một `Flux` dài. Nếu mapper trả về stream nhiều phần tử, cần xem xét cả concurrency và prefetch.
+If the mapper returns a `Mono` emitting at most one element, inner prefetch has less impact than when each inner is a long `Flux`. If the mapper returns multi-element streams, evaluate both concurrency and prefetch.
 
-### Concurrency không phải batch size
+### Concurrency is not batch size
 
-`flatMap(..., concurrency)` giới hạn số inner Publisher đang hoạt động. Nó không gom các phần tử nguồn thành một danh sách và không bảo đảm mỗi inner nhận một batch cố định.
+`flatMap(..., concurrency)` limits active inner Publishers. It does not group source elements into a list and does not guarantee each inner receives a fixed batch.
 
-Nếu muốn gửi dữ liệu theo lô, dùng `buffer` trước bước xử lý:
+To send data in batches, use `buffer` before the processing step:
 
 ```java
 Flux<WriteResult> writes = events
@@ -112,20 +112,20 @@ Flux<WriteResult> writes = events
     .flatMap(batch -> repository.writeBatch(batch), 4);
 ```
 
-Pipeline này tạo batch tối đa 100 sự kiện, sau đó cho phép tối đa 4 thao tác ghi batch hoạt động đồng thời. Đây là hai giới hạn khác nhau: batch size điều khiển số phần tử mỗi lần ghi; concurrency điều khiển số lần ghi đồng thời.
+This pipeline creates batches of up to 100 events, then allows up to 4 batch write operations to run concurrently. These are two distinct bounds: batch size controls elements per write; concurrency controls concurrent writes.
 
-## 5. Gom dữ liệu bằng `buffer`
+## 5. Grouping data with `buffer`
 
-`buffer(maxSize)` gom tối đa `maxSize` phần tử thành một `List` rồi phát danh sách đó xuống downstream. Khi nguồn hoàn tất, batch cuối chưa đủ kích thước vẫn được phát nếu có phần tử.
+`buffer(maxSize)` collects up to `maxSize` elements into a `List` and emits that list downstream. When the source completes, a partial final batch is still emitted if it contains elements.
 
 ```java
 Flux<List<Event>> batches = eventSource
     .buffer(100);
 ```
 
-Với 235 sự kiện, kết quả là hai batch 100 phần tử và một batch 35 phần tử. `buffer` không chờ đủ 100 phần tử mãi mãi sau khi nguồn hoàn tất; batch cuối được phát khi nhận `onComplete`.
+With 235 events, the result is two batches of 100 elements and one batch of 35 elements. `buffer` does not wait forever for 100 elements after the source completes; the remaining batch is emitted upon `onComplete`.
 
-Ví dụ ghi batch vào repository:
+Example writing batches to a repository:
 
 ```java
 Flux<BatchResult> results = eventSource
@@ -133,7 +133,7 @@ Flux<BatchResult> results = eventSource
     .concatMap(repository::writeBatch);
 ```
 
-`concatMap` xử lý từng batch theo thứ tự, đợi batch trước hoàn tất rồi mới xử lý batch sau. Nếu các batch độc lập và repository chịu được ghi đồng thời, có thể dùng `flatMap` với concurrency giới hạn:
+`concatMap` processes each batch in order, waiting for the previous batch to finish before starting the next. If batches are independent and the repository handles concurrent writes, `flatMap` with bounded concurrency can be used:
 
 ```java
 Flux<BatchResult> results = eventSource
@@ -141,31 +141,31 @@ Flux<BatchResult> results = eventSource
     .flatMap(repository::writeBatch, 4);
 ```
 
-Đổi từ `concatMap` sang `flatMap` thay đổi thứ tự và concurrency. Chỉ làm vậy khi nghiệp vụ cho phép các batch hoàn tất không theo thứ tự.
+Switching from `concatMap` to `flatMap` changes ordering and concurrency. Only do so when business logic permits out-of-order batch completion.
 
-### Kích thước batch ảnh hưởng latency và throughput
+### Batch size affects latency and throughput
 
-Batch lớn thường giảm số lần gọi repository hoặc remote API, tăng hiệu quả xử lý theo lô. Nhưng nó cũng có thể:
+Larger batches generally reduce calls to repositories or remote APIs, improving batch efficiency. However, they can also:
 
-- Làm phần tử đầu tiên phải chờ lâu hơn để batch đủ kích thước.
-- Tăng bộ nhớ vì mỗi batch giữ nhiều payload hơn.
-- Tăng thời gian xử lý và retry khi một batch lỗi.
-- Tăng kích thước transaction hoặc câu lệnh database đến mức vượt giới hạn hệ thống.
+- Force the first element to wait longer until the batch fills up.
+- Increase memory because each batch retains larger payloads.
+- Increase processing and retry cost when a batch fails.
+- Grow transaction or database statement sizes past system limits.
 
-Batch nhỏ giảm thời gian chờ và bộ nhớ mỗi batch, nhưng làm tăng số lần gọi và overhead cố định. Hãy đo với payload và dependency thực tế thay vì chọn một con số lớn theo cảm tính.
+Small batches lower wait time and per-batch memory, but increase call counts and fixed overhead. Measure with real payloads and dependencies rather than picking a large number by intuition.
 
-## 6. `bufferTimeout`: đóng batch theo kích thước hoặc thời gian
+## 6. `bufferTimeout`: closing batches by size or time
 
-Trong luồng liên tục, `buffer(100)` có thể không phát batch nếu nguồn chỉ phát 20 phần tử rồi im lặng nhưng không hoàn tất. `bufferTimeout` giải quyết bằng cách đóng batch khi đủ số phần tử hoặc hết thời gian.
+In continuous streams, `buffer(100)` may fail to emit a batch if the source emits 20 elements and then goes quiet without completing. `bufferTimeout` solves this by closing the batch when either the element count is reached or the timeout elapses.
 
 ```java
 Flux<List<Event>> batches = eventSource
     .bufferTimeout(100, Duration.ofMillis(500));
 ```
 
-Một batch được phát khi đạt 100 phần tử hoặc khi đã chờ tối đa khoảng 500 ms theo timer của operator. Điều này cân bằng giữa batch đủ lớn và giới hạn thời gian chờ.
+A batch is emitted upon reaching 100 elements or after waiting up to roughly 500 ms according to the operator's timer. This balances sufficiently large batches with bounded wait time.
 
-Ví dụ xử lý telemetry:
+Telemetry processing example:
 
 ```java
 Flux<WriteResult> writes = telemetry
@@ -173,33 +173,33 @@ Flux<WriteResult> writes = telemetry
     .concatMap(repository::insertMeasurements);
 ```
 
-Nếu telemetry phát nhanh, batch đóng khi đạt 250 phần tử. Nếu phát chậm, batch đang có sẽ được phát khi timer đến hạn. Khi nguồn hoàn tất, phần tử còn lại được phát thành batch cuối.
+If telemetry emits quickly, batches close at 250 elements. If emission is slow, the accumulated batch is emitted when the timer fires. When the source completes, remaining elements are emitted as the final batch.
 
-`bufferTimeout` tạo thêm yếu tố thời gian vào pipeline. Trong kiểm thử, nên dùng virtual time khi cần xác nhận batch đóng theo timeout mà không chờ đồng hồ thực. Cũng cần kiểm tra scheduler/timer được dùng theo overload và phiên bản Reactor trong dự án.
+`bufferTimeout` introduces time sensitivity into the pipeline. In tests, use virtual time to verify timeout-based batch closing without waiting on real wall-clock time. Also check which scheduler/timer the overload and Reactor version in your project use.
 
-### Overlapping và gapped buffer
+### Overlapping and gapped buffers
 
-Một số overload `buffer` cho phép chỉ định `maxSize` và `skip`:
+Some `buffer` overloads let you specify `maxSize` and `skip`:
 
 ```java
 Flux<List<Integer>> overlapping = Flux.range(1, 6)
     .buffer(3, 1);
 ```
 
-Với `maxSize=3` và `skip=1`, một phần tử mới mở batch mới trong khi các batch trước vẫn có thể đang thu thập. Kết quả có các batch chồng lấp như `[1,2,3]`, `[2,3,4]`, `[3,4,5]`... tùy thời điểm đóng.
+With `maxSize=3` and `skip=1`, a new element opens a new batch while earlier batches may still be collecting. This yields overlapping batches such as `[1,2,3]`, `[2,3,4]`, `[3,4,5]`... depending on closing boundaries.
 
-Nếu `skip` lớn hơn `maxSize`, sẽ có khoảng cách giữa các batch và một số phần tử không thuộc batch nào. Overlap có thể nhân số lần một phần tử xuất hiện trong các batch, làm tăng bộ nhớ và chi phí xử lý. Chỉ dùng khi nghiệp vụ thực sự cần cửa sổ trượt.
+If `skip` is larger than `maxSize`, gaps occur between batches and some elements belong to no batch. Overlapping multiplies how many times an element appears across batches, increasing memory and processing cost. Use it only when business logic genuinely requires sliding windows.
 
-## 7. `window`: chia thành các luồng con thay vì List
+## 7. `window`: splitting into inner streams instead of Lists
 
-`window` có mục tiêu gần với `buffer`, nhưng thay vì phát `List<T>`, nó phát `Flux<T>` đại diện cho từng nhóm:
+`window` has a similar goal to `buffer`, except instead of emitting `List<T>`, it emits `Flux<T>` representing each group:
 
 ```java
 Flux<Flux<Event>> windows = eventSource
     .window(100);
 ```
 
-Mỗi window là một Publisher con. Có thể xử lý từng window bằng operator reactive:
+Each window is an inner Publisher. You can process each window using reactive operators:
 
 ```java
 Flux<Summary> summaries = eventSource
@@ -208,29 +208,29 @@ Flux<Summary> summaries = eventSource
         .reduce(Summary.empty(), Summary::add));
 ```
 
-`window` hữu ích khi cần biến đổi hoặc tổng hợp dữ liệu theo nhóm mà không nhất thiết phải tạo `List` trước. Tuy nhiên, Publisher con cần được subscribe và tiêu thụ đúng cách. Nếu tạo nhiều window nhưng xử lý không kịp, các phần tử và subscription con có thể tiếp tục giữ tài nguyên hoặc tích lũy backlog.
+`window` is useful when transforming or aggregating grouped data without necessarily building a `List` first. However, inner Publishers must be subscribed to and consumed properly. If many windows are created without keeping up, elements and inner subscriptions can continue holding resources or accumulating backlog.
 
-| Tiêu chí | `buffer` | `window` |
+| Criterion | `buffer` | `window` |
 |---|---|---|
-| Kiểu phần tử phát ra | `List<T>` | `Flux<T>` |
-| Cách xử lý | Có sẵn collection để gọi API batch | Có thể áp dụng operator reactive trong từng nhóm |
-| Bộ nhớ | Giữ phần tử trong collection đến khi batch đóng | Quản lý các Publisher con và dữ liệu chờ theo vòng đời window |
-| Phù hợp | API database nhận danh sách, bulk write | Tổng hợp reactive, xử lý theo nhóm bằng operator |
+| Emitted item type | `List<T>` | `Flux<T>` |
+| Processing style | Ready-made collection for batch API calls | Apply reactive operators inside each group |
+| Memory | Holds elements in a collection until batch closes | Manages inner Publishers and waiting data over the window lifecycle |
+| Best suited for | Database APIs accepting lists, bulk writes | Reactive aggregation, per-group operator processing |
 
-Nếu API downstream bắt buộc nhận một danh sách, `buffer` thường đơn giản hơn. Nếu cần tiếp tục xử lý reactive trong từng nhóm, `window` có thể biểu đạt tốt hơn.
+If a downstream API requires a list, `buffer` is usually simpler. If further reactive processing per group is needed, `window` can be more expressive.
 
-## 8. Buffer cho nguồn nóng và chính sách overflow
+## 8. Buffers for hot sources and overflow policies
 
-Một nguồn tuân thủ Reactive Streams có thể điều chỉnh tốc độ phát theo demand. Nhưng một số nguồn nóng hoặc callback API có thể phát sự kiện mà không chờ consumer yêu cầu. Khi đó, cần quyết định điều gì xảy ra nếu producer nhanh hơn consumer.
+A Reactive Streams-compliant source adjusts emission speed based on demand. However, some hot sources or callback APIs emit events without waiting for consumer requests. In those cases, you must decide what happens if the producer outpaces the consumer.
 
-Reactor có các operator như:
+Reactor offers operators such as:
 
-- `onBackpressureBuffer`: giữ phần tử đang đến trong buffer.
-- `onBackpressureDrop`: bỏ phần tử khi downstream không yêu cầu kịp.
-- `onBackpressureLatest`: chỉ giữ giá trị mới nhất trong lúc downstream chậm.
-- `onBackpressureError`: phát lỗi khi nguồn phát vượt quá demand.
+- `onBackpressureBuffer`: holds incoming elements in a buffer.
+- `onBackpressureDrop`: discards elements when downstream does not request in time.
+- `onBackpressureLatest`: keeps only the latest value while downstream is slow.
+- `onBackpressureError`: emits an error when the source emits beyond demand.
 
-Ví dụ buffer có giới hạn:
+Bounded buffer example:
 
 ```java
 Flux<SensorEvent> events = hotSensorSource
@@ -240,34 +240,34 @@ Flux<SensorEvent> events = hotSensorSource
     );
 ```
 
-Khi buffer đạt giới hạn và không thể nhận thêm, overload có callback overflow có thể báo lỗi theo semantics của operator. Cần chọn overload phù hợp với hành vi khi đầy và xác minh API của phiên bản Reactor đang dùng.
+When the buffer reaches capacity and cannot accept more, an overload with an overflow callback can signal an error per the operator's semantics. Pick an overload matching desired behavior when full and verify the API of your Reactor version.
 
-Nếu dữ liệu cũ không còn giá trị khi đã có dữ liệu mới hơn, `onBackpressureLatest` có thể phù hợp:
+If older data loses value once newer data arrives, `onBackpressureLatest` can fit well:
 
 ```java
 Flux<DashboardReading> latestReadings = hotDashboardSource
     .onBackpressureLatest();
 ```
 
-Với telemetry dùng để hiển thị trạng thái hiện tại, bỏ các mẫu trung gian có thể chấp nhận được. Với giao dịch tài chính hoặc audit log, drop dữ liệu thường không chấp nhận được; cần lưu bền vững, giới hạn producer hoặc phát lỗi để báo quá tải.
+For telemetry displaying current status, dropping intermediate samples may be acceptable. For financial transactions or audit logs, dropping data is usually unacceptable; persist durably, throttle the producer, or fail with an error to signal overload.
 
-### Tránh buffer không giới hạn
+### Avoid unbounded buffers
 
-`onBackpressureBuffer()` không có capacity hữu hạn có thể giữ ngày càng nhiều phần tử nếu producer liên tục nhanh hơn consumer. Điều đó biến backpressure thành tích lũy bộ nhớ và cuối cùng có thể gây `OutOfMemoryError`.
+`onBackpressureBuffer()` without a finite capacity can retain ever more elements if the producer stays faster than the consumer. That converts backpressure into memory accumulation and can eventually cause `OutOfMemoryError`.
 
-Hãy đặt capacity có căn cứ và định nghĩa rõ chính sách khi đầy: fail, drop, latest hoặc lưu vào một hệ thống bền vững. Không dùng buffer như cách che giấu một consumer chậm trong thời gian dài.
+Set a justified capacity and explicitly define behavior when full: fail, drop, latest, or offload to durable storage. Never use a buffer to hide a chronically slow consumer.
 
-## 9. `collectList` và các thao tác gom toàn bộ nguồn
+## 9. `collectList` and full-source collecting operations
 
-`collectList()` gom toàn bộ phần tử của `Flux` vào một `List` và chỉ phát list khi nguồn hoàn tất:
+`collectList()` gathers all elements of a `Flux` into a `List` and emits the list only when the source completes:
 
 ```java
 Mono<List<Event>> allEvents = eventSource.collectList();
 ```
 
-Điều này phù hợp với nguồn hữu hạn, có kích thước biết trước và giới hạn rõ. Với nguồn vô hạn hoặc stream lâu dài, `collectList` không phát kết quả và giữ phần tử ngày càng nhiều trong bộ nhớ.
+This suits finite sources with known, bounded sizes. For infinite sources or long-lived streams, `collectList` never emits and accumulates elements indefinitely in memory.
 
-Nếu chỉ cần xử lý theo batch, không gom toàn bộ nguồn:
+If you only need batch processing, do not collect the entire source:
 
 ```java
 Flux<WriteResult> writes = eventSource
@@ -275,93 +275,93 @@ Flux<WriteResult> writes = eventSource
     .concatMap(repository::writeBatch);
 ```
 
-Đoạn code này giữ từng batch rồi giải phóng khi batch được xử lý, thay vì đợi toàn bộ nguồn hoàn tất. Tuy nhiên, nếu downstream xử lý batch chậm và upstream/buffer khác tiếp tục tích lũy, vẫn cần kiểm soát demand và queue ở các tầng khác.
+This code holds one batch at a time and releases it once processed, rather than waiting for the whole source to finish. Still, if downstream processes batches slowly and upstream or another buffer keeps accumulating, you still need demand and queue control across layers.
 
-## 10. Ước lượng bộ nhớ đang chờ
+## 10. Estimating waiting memory
 
-Một cách ước lượng đơn giản là nhân số phần tử có thể được giữ với kích thước trung bình của payload, sau đó cộng overhead của object, queue và cấu trúc quản lý.
+A simple estimate multiplies the number of elements that may be held by the average payload size, then adds overhead from objects, queues, and management structures.
 
-Giả sử một pipeline có:
+Suppose a pipeline has:
 
-- Một `publishOn` với prefetch 64.
-- `flatMap` concurrency 8, mỗi inner prefetch 16.
-- Một batch đang được tạo với tối đa 100 phần tử.
+- One `publishOn` with prefetch 64.
+- `flatMap` with concurrency 8 and inner prefetch 16 each.
+- One batch under construction holding up to 100 elements.
 
-Ước lượng thô số phần tử có thể đang được giữ ở các tầng là:
+A rough estimate of elements potentially retained across stages is:
 
 \[
-64 + (8 \times 16) + 100 = 292\text{ phần tử}
+64 + (8 \times 16) + 100 = 292\text{ elements}
 \]
 
-Nếu payload trung bình chiếm khoảng 2 KB, phần payload thô đã khoảng 584 KB, chưa tính object header, reference, queue node, buffer collection và dữ liệu tạm trong operator. Đây chỉ là ước lượng để thấy các vùng đệm cộng dồn; số phần tử thực tế phụ thuộc demand, fusion, nguồn, thời điểm xử lý và operator cụ thể.
+If an average payload occupies about 2 KB, raw payloads alone take roughly 584 KB, excluding object headers, references, queue nodes, buffer collections, and temporary operator data. This is just an estimate to illustrate how buffers compound; actual element counts depend on demand, fusion, the source, processing timing, and specific operators.
 
-Khi có nhiều subscription đồng thời, cần nhân theo số pipeline đang hoạt động. Ví dụ 200 request cùng có thể giữ lượng dữ liệu tương tự thì tổng bộ nhớ chờ có thể lớn hơn nhiều lần một request.
+With multiple concurrent subscriptions, multiply by the number of active pipelines. For instance, 200 concurrent requests holding similar amounts can multiply total waiting memory many times over a single request.
 
-### Công thức suy nghĩ về capacity
+### A mental model for capacity
 
 ```text
-Tổng bộ nhớ chờ xấp xỉ
-  = số phần tử đang chờ
-    × kích thước payload trung bình
-    + overhead của queue / collection / object
+Approximate total waiting memory
+  = waiting elements
+    × average payload size
+    + queue / collection / object overhead
 ```
 
-Để đặt capacity, hãy biết:
+To size capacity, know:
 
-- Kích thước payload trung bình và trường hợp lớn nhất.
-- Số subscription đồng thời.
-- Prefetch của từng boundary.
-- Concurrency và prefetch của từng inner Publisher.
-- Batch size và số batch đang hoạt động.
-- Thời gian consumer có thể chậm hơn producer.
+- Average and worst-case payload size.
+- Number of concurrent subscriptions.
+- Prefetch of each boundary.
+- Concurrency and prefetch of each inner Publisher.
+- Batch size and number of active batches.
+- How long the consumer can lag behind the producer.
 
-## 11. Backpressure không thay thế giới hạn tài nguyên bên ngoài
+## 11. Backpressure does not replace external resource limits
 
-Backpressure giúp điều tiết số phần tử được yêu cầu giữa Publisher và Subscriber. Nó không tự giới hạn mọi tài nguyên khác như số kết nối database, số request HTTP đang mở, kích thước file hoặc số transaction đồng thời.
+Backpressure throttles the number of elements requested between Publisher and Subscriber. It does not automatically bound other resources such as database connections, open HTTP requests, file handles, or concurrent transactions.
 
-Ví dụ, `flatMap(..., 100)` có thể tạo tối đa 100 inner Publisher trong một subscription. Nếu mỗi inner mở một connection, pool database vẫn cần đủ capacity hoặc cần giới hạn concurrency thấp hơn. Nếu nhiều request cùng chạy pipeline, tổng số inner còn có thể lớn hơn.
+For example, `flatMap(..., 100)` can open up to 100 inner Publishers within one subscription. If each inner opens a connection, the database pool still needs sufficient capacity or concurrency must be lowered. When multiple requests run the pipeline simultaneously, total inner operations can be even higher.
 
-Hãy kết hợp:
+Combine:
 
-- Demand/backpressure để điều tiết phần tử trong stream.
-- Concurrency giới hạn để kiểm soát số inner operation.
-- Bulkhead hoặc semaphore dùng chung để giới hạn dependency ở phạm vi process.
-- Connection pool và timeout để giới hạn tài nguyên transport.
-- Queue có giới hạn và chính sách overflow để tránh backlog không kiểm soát.
+- Demand/backpressure to throttle elements inside the stream.
+- Bounded concurrency to limit inner operations.
+- Bulkheads or shared semaphores to bound dependencies process-wide.
+- Connection pools and timeouts to bound transport resources.
+- Bounded queues and overflow policies to prevent uncontrolled backlogs.
 
-Không dùng một con số prefetch để thay thế việc tính capacity của connection pool hoặc bulkhead.
+Never use a prefetch number as a substitute for sizing connection pools or bulkheads.
 
-## 12. Chọn kích thước batch theo mục tiêu
+## 12. Choosing batch size by goal
 
-Không có một batch size tối ưu cho mọi pipeline. Kích thước phù hợp phụ thuộc chi phí cố định mỗi lần gọi, giới hạn của dependency, kích thước payload và latency mà người dùng chấp nhận.
+There is no single optimal batch size for all pipelines. The right size depends on fixed per-call cost, dependency limits, payload size, and acceptable user latency.
 
-| Tình huống | Hướng điều chỉnh ban đầu | Điều cần đo |
+| Scenario | Initial tuning direction | What to measure |
 |---|---|---|
-| Ghi database theo lô | Batch vừa phải, xử lý tuần tự hoặc concurrency thấp | Thời gian transaction, lock, throughput và lỗi batch. |
-| Gửi HTTP bulk API | Theo giới hạn payload và API quota | Request size, response latency, rate limit. |
-| Telemetry liên tục | `bufferTimeout` để giới hạn cả size và thời gian chờ | Độ trễ mẫu đầu tiên, số batch/giây, batch size trung bình. |
-| Dashboard chỉ cần trạng thái mới nhất | Có thể dùng latest/drop | Tỷ lệ mẫu bỏ và độ trễ hiển thị. |
-| Audit hoặc giao dịch không được mất | Không drop; queue hữu hạn hoặc lưu bền vững | Overflow, backlog, durability và tốc độ phục hồi. |
+| Database batch writes | Moderate batch size, sequential or low concurrency | Transaction duration, locks, throughput, and batch errors. |
+| Sending HTTP bulk APIs | Match payload limits and API quotas | Request size, response latency, rate limits. |
+| Continuous telemetry | `bufferTimeout` to bound both size and wait time | First-sample latency, batches/second, average batch size. |
+| Dashboards needing only latest state | Consider latest/drop | Drop rate and display lag. |
+| Audits or lossless transactions | No drops; bounded queue or durable storage | Overflow, backlog, durability, and recovery speed. |
 
-Quy trình điều chỉnh nên bắt đầu từ một giá trị bảo thủ, đo tải đại diện, tăng/giảm từng thông số một và so sánh kết quả. Nếu thay batch size, prefetch và concurrency cùng lúc, sẽ khó xác định yếu tố nào làm latency hoặc bộ nhớ thay đổi.
+Tuning should start from conservative values, measure representative load, adjust one parameter at a time, and compare results. Changing batch size, prefetch, and concurrency simultaneously makes it hard to tell which change affected latency or memory.
 
-## 13. Đo throughput, latency và backlog
+## 13. Measuring throughput, latency, and backlog
 
-Chỉ nhìn số phần tử xử lý mỗi giây là chưa đủ. Một pipeline có throughput cao nhưng giữ queue lớn có thể có latency rất cao và tăng bộ nhớ theo thời gian.
+Looking only at elements processed per second is insufficient. A pipeline with high throughput that holds huge queues can suffer severe latency and rising memory over time.
 
-Nên theo dõi ít nhất:
+Track at least:
 
-- **Throughput:** số phần tử hoặc batch xử lý mỗi giây.
-- **End-to-end latency:** thời gian từ lúc phần tử được tạo đến khi kết quả được xử lý.
-- **Queue depth/backlog:** số phần tử đang chờ ở các boundary hoặc ingress buffer.
-- **In-flight operations:** số inner Publisher hoặc request dependency đang hoạt động.
-- **Batch size thực tế:** số phần tử trung bình, p95 và số batch đóng do timeout.
-- **Overflow/drop:** số phần tử bị bỏ hoặc số lần buffer đầy.
-- **Memory/GC:** heap sử dụng, allocation rate và pause time.
+- **Throughput:** elements or batches processed per second.
+- **End-to-end latency:** time from element creation until processing finishes.
+- **Queue depth/backlog:** waiting elements at boundaries or ingress buffers.
+- **In-flight operations:** active inner Publishers or dependency requests.
+- **Actual batch size:** mean, p95 element count, and batches closed due to timeout.
+- **Overflow/drop:** discarded elements or buffer-full counts.
+- **Memory/GC:** heap usage, allocation rate, and pause times.
 
-Nếu throughput không tăng nhưng queue tăng liên tục, consumer có thể đang là bottleneck. Tăng prefetch hoặc buffer chỉ kéo dài thời gian trước khi đầy. Hãy tối ưu bước xử lý chậm, giới hạn producer, tăng capacity thực sự hoặc áp dụng chính sách giảm tải.
+If throughput stops rising while queues grow continuously, the consumer may be the bottleneck. Raising prefetch or buffer capacity only delays hitting full capacity. Optimize the slow processing step, throttle the producer, add real capacity, or apply load shedding.
 
-### Một ví dụ đo thời gian batch
+### Example measuring batch timing
 
 ```java
 Flux<WriteResult> writes = events
@@ -376,11 +376,11 @@ Flux<WriteResult> writes = events
     }, 3);
 ```
 
-Ví dụ minh họa việc ghi nhận kích thước batch, thời gian xử lý và terminal signal. Trong production, nên dùng Micrometer timer/distribution summary hoặc instrumentation thống nhất thay vì tự ghi metric bằng một hàm chung không có tag/cardinality kiểm soát.
+This example illustrates recording batch size, processing duration, and terminal signal. In production, use Micrometer timers/distribution summaries or unified instrumentation rather than custom metric helpers without controlled tags/cardinality.
 
-## 14. Kiểm thử batching và demand
+## 14. Testing batching and demand
 
-`StepVerifier` giúp xác nhận batch được phát theo kích thước và batch cuối khi nguồn hoàn tất:
+`StepVerifier` helps verify batches are emitted by size and the final batch on source completion:
 
 ```java
 StepVerifier.create(
@@ -392,7 +392,7 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-### Kiểm thử `bufferTimeout` với virtual time
+### Testing `bufferTimeout` with virtual time
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -407,11 +407,11 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ```
 
-Hai phần tử không đủ batch size 3, nhưng timer đóng batch sau một giây. Nguồn `never` không hoàn tất nên test chủ động cancel sau khi xác nhận batch. Virtual time cần được cấu hình đúng cho scheduler mà operator sử dụng; hãy tạo pipeline trong supplier của `withVirtualTime`.
+Two elements do not reach batch size 3, so the timer closes the batch after one second. Because `never` does not complete, the test cancels explicitly after asserting the batch. Virtual time must be configured for the scheduler used by the operator; create the pipeline inside `withVirtualTime`'s supplier.
 
-### Kiểm thử `limitRate` theo request
+### Testing `limitRate` by requests
 
-Có thể quan sát demand upstream bằng `doOnRequest`:
+You can observe upstream demand with `doOnRequest`:
 
 ```java
 AtomicLong requested = new AtomicLong();
@@ -429,40 +429,40 @@ StepVerifier.create(source, 0)
     .verify();
 ```
 
-Trong kiểm thử này, `limitRate` chia demand thành các đợt upstream có high-tide 5 và low-tide 0. Hãy quan sát request thực tế bằng log hoặc `doOnRequest`; đừng giả định tổng `requested` luôn bằng số phần tử downstream đã nhận, vì operator có thể prefetch theo đợt.
+In this test, `limitRate` splits demand into upstream batches with high-tide 5 and low-tide 0. Observe actual requests via logs or `doOnRequest`; do not assume total `requested` always equals elements received downstream, because operators can prefetch in batches.
 
-### Kiểm thử drop hoặc overflow
+### Testing drops or overflow
 
-Với nguồn nóng, dùng `TestPublisher` để điều khiển phát dữ liệu và xác nhận chính sách overflow. Kiểm thử nên bao gồm buffer đầy, phần tử bị drop, lỗi overflow và cancellation. Không dựa vào sleep để tạo race; điều khiển demand và phát sự kiện tường minh giúp kết quả lặp lại được.
+For hot sources, use `TestPublisher` to control emission and verify overflow policies. Tests should cover full buffers, dropped items, overflow errors, and cancellation. Do not rely on sleep to induce races; explicitly controlling demand and emissions yields repeatable results.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-| Cách làm sai | Hậu quả | Cách xử lý |
+| Wrong practice | Consequence | Fix |
 |---|---|---|
-| Tăng prefetch để sửa consumer chậm | Queue lớn hơn nhưng throughput không tăng; latency và heap tăng. | Tìm bước bottleneck và điều tiết producer. |
-| Xem `limitRate` là rate limiter theo giây | Hiểu sai cơ chế request theo demand. | Dùng rate limiter hoặc thời gian hóa nguồn nếu cần giới hạn tốc độ. |
-| Nhầm `flatMap` concurrency với batch size | Giới hạn sai số request hoặc số phần tử mỗi lần ghi. | Dùng `buffer` cho batch, concurrency cho số inner operation. |
-| Dùng `collectList` với nguồn vô hạn | Không hoàn tất và giữ dữ liệu tăng liên tục. | Xử lý theo `buffer` hoặc `window` có giới hạn. |
-| Dùng unbounded backpressure buffer | Có thể dẫn đến cạn heap khi producer nhanh hơn consumer lâu dài. | Dùng capacity hữu hạn và chính sách overflow. |
-| Tạo batch lớn mà không đo latency | Phần tử đầu tiên chờ lâu và batch lỗi tốn kém hơn. | Cân bằng size với timeout và SLO. |
-| Dùng `window` nhưng không tiêu thụ inner Publisher | Các nhóm không được xử lý đúng, backlog hoặc tài nguyên có thể bị giữ. | Subscribe/flatten từng window bằng operator phù hợp. |
-| Chỉ đo throughput | Bỏ qua queue depth, tail latency và GC. | Theo dõi latency, backlog, memory và overflow cùng throughput. |
-| Cộng các capacity riêng lẻ mà không xét concurrency | Đánh giá thấp bộ nhớ của nhiều request đồng thời. | Ước lượng theo số pipeline đang hoạt động và payload thực tế. |
+| Raising prefetch to fix a slow consumer | Larger queues without higher throughput; latency and heap rise. | Find the bottleneck stage and throttle the producer. |
+| Treating `limitRate` as a per-second rate limiter | Misunderstands demand-based request batching. | Use a rate limiter or time-pace the source if rate capping is required. |
+| Confusing `flatMap` concurrency with batch size | Misbounds request count or items per write. | Use `buffer` for batches, concurrency for inner operations. |
+| Using `collectList` on an unbounded source | Never completes and accumulates data continuously. | Process with bounded `buffer` or `window`. |
+| Using an unbounded backpressure buffer | Can exhaust heap when producer outpaces consumer long-term. | Use finite capacity and an explicit overflow policy. |
+| Choosing large batches without measuring latency | First item waits longer and batch failures cost more. | Balance size against timeout and SLOs. |
+| Using `window` without consuming inner Publishers | Groups are not processed properly; backlogs or resources can be retained. | Subscribe/flatten each window with an appropriate operator. |
+| Measuring throughput alone | Misses queue depth, tail latency, and GC. | Monitor latency, backlog, memory, and overflow alongside throughput. |
+| Summing single capacities without concurrency | Underestimates memory of multiple concurrent requests. | Estimate across active pipelines and real payloads. |
 
-## 16. Checklist điều chỉnh prefetch, batch và buffer
+## 16. Checklist for tuning prefetch, batch, and buffer
 
-Trước khi đưa thông số vào production, hãy xác nhận:
+Before deploying settings to production, confirm:
 
-- Nguồn có tuân thủ Reactive Streams demand hay là nguồn nóng/push?
-- Operator nào đang prefetch và có bao nhiêu boundary/inner Publisher?
-- `limitRate` có cần chia nhỏ request upstream không?
-- `flatMap` concurrency có phù hợp với capacity dependency không?
-- Batch size có phù hợp với giới hạn API/database và latency mục tiêu không?
-- Có cần đóng batch theo timeout khi nguồn phát chậm không?
-- Buffer có giới hạn hữu hạn và chính sách overflow rõ ràng không?
-- Có nguy cơ giữ toàn bộ nguồn bằng `collectList` hoặc group không được tiêu thụ không?
-- Tổng lượng dữ liệu đang chờ đã được ước lượng theo payload và số subscription chưa?
-- Đã đo throughput, p95/p99 latency, queue depth, in-flight calls, heap và GC chưa?
-- Kiểm thử đã xác nhận batch cuối, timeout, demand, overflow, drop và cancellation chưa?
+- Does the source honor Reactive Streams demand, or is it a hot/push source?
+- Which operators prefetch, and how many boundaries/inner Publishers exist?
+- Does `limitRate` need to split upstream requests?
+- Does `flatMap` concurrency match dependency capacity?
+- Does batch size fit API/database limits and target latency?
+- Should batches close on timeout when the source emits slowly?
+- Do buffers have finite bounds and explicit overflow policies?
+- Is there any risk of retaining the entire source via `collectList` or unconsumed groups?
+- Has total waiting data been estimated using payload size and subscription count?
+- Have throughput, p95/p99 latency, queue depth, in-flight calls, heap, and GC been measured?
+- Have tests verified final batches, timeouts, demand, overflow, drops, and cancellation?
 
-Prefetch giúp operator duy trì công việc liên tục; batch size quyết định lượng dữ liệu xử lý trong mỗi lần gọi; buffer hấp thụ chênh lệch tốc độ trong một giới hạn nhất định. Điều chỉnh hiệu năng tốt cần xem chúng như một hệ thống: demand, concurrency, queue và kích thước payload cùng quyết định throughput, latency và bộ nhớ. Khi có capacity hữu hạn, chính sách overflow rõ ràng và số liệu đo đại diện, pipeline `Flux` có thể xử lý burst ổn định mà không che giấu một consumer đang quá tải.
+Prefetch keeps operators supplied with work; batch size governs how much data is processed per call; buffers absorb speed mismatches up to a limit. Effective performance tuning treats them as one system: demand, concurrency, queues, and payload size jointly determine throughput, latency, and memory. With finite capacity, clear overflow policies, and representative metrics, a `Flux` pipeline can handle bursts stably without masking an overloaded consumer.

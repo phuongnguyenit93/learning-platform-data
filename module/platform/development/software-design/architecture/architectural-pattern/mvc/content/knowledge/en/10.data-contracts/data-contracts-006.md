@@ -1,14 +1,14 @@
-# Giới hạn trường được phép nhận từ người dùng
+# Restricting Fields Accepted from Users
 
-Trong ứng dụng MVC, dữ liệu từ trình duyệt hoặc API client là dữ liệu không đáng tin cậy, kể cả khi giao diện chỉ hiển thị một số trường nhất định. Người dùng có thể sửa HTML, gọi endpoint trực tiếp hoặc gửi thêm thuộc tính mà biểu mẫu không cung cấp. Vì vậy, Controller cần xác định rõ **trường nào endpoint được phép nhận**, sau đó chuyển dữ liệu đó thành command có phạm vi phù hợp để application service và Model xử lý.
+In an MVC application, data from a browser or API client is untrusted, even when the UI displays only a specific set of fields. Users can modify HTML, call endpoints directly, or send extra properties that the form does not provide. Therefore, the Controller must explicitly define **which fields the endpoint is allowed to accept**, and then convert that data into an appropriately scoped command for the application service and Model to process.
 
-Việc giới hạn trường đầu vào giúp tránh lỗi *mass assignment* (còn gọi là over-posting): client gửi thêm thuộc tính nhạy cảm để cố thay đổi dữ liệu mà chức năng không định cho phép, chẳng hạn `ownerId`, `role`, `approved`, `balance` hoặc `status`. Nguyên tắc cơ bản là chỉ nhận những trường cần thiết cho hành động cụ thể; các giá trị do hệ thống quản lý phải được lấy từ ngữ cảnh đã xác thực hoặc được xác định bởi nghiệp vụ phía máy chủ.
+Restricting input fields prevents *mass assignment* vulnerabilities (also called over-posting): a client submits extra sensitive attributes to attempt to alter data that the feature was not meant to allow, such as `ownerId`, `role`, `approved`, `balance`, or `status`. The fundamental principle is to accept only the fields needed for the specific action; system-managed values must be obtained from the authenticated context or determined by server-side business logic.
 
-## Vì sao không nên bind toàn bộ request vào Model?
+## Why Should You Not Bind the Entire Request to the Model?
 
-Giả sử trang sửa công việc chỉ hiển thị hai trường `title` và `description`. Entity trong ứng dụng còn có các thuộc tính `ownerId`, `status`, `approved` và `createdAt`. Nếu Controller bind trực tiếp request vào entity, client có thể gửi thêm các trường này dù chúng không xuất hiện trong biểu mẫu.
+Suppose a task-editing page displays only two fields: `title` and `description`. The entity in the application also has properties `ownerId`, `status`, `approved`, and `createdAt`. If the Controller binds the request directly into the entity, a client can send those extra fields even though they do not appear in the form.
 
-Ví dụ request hợp lệ theo giao diện:
+Example of a valid UI-driven request:
 
 ```http
 POST /tasks/42
@@ -17,7 +17,7 @@ Content-Type: application/x-www-form-urlencoded
 title=Hoan+thanh+tai+lieu&description=Cap+nhat+noi+dung
 ```
 
-Nhưng client có thể tự gửi request mở rộng:
+However, a client can manually craft an expanded request:
 
 ```http
 POST /tasks/42
@@ -26,45 +26,45 @@ Content-Type: application/x-www-form-urlencoded
 title=Hoan+thanh+tai+lieu&description=Cap+nhat+noi+dung&ownerId=1&approved=true&status=COMPLETED
 ```
 
-Nếu cơ chế binding hoặc sao chép thuộc tính chấp nhận mọi trường tương ứng, dữ liệu nhạy cảm có thể bị ghi đè. Việc ẩn trường trên HTML không ngăn được request giả mạo; trường `hidden` cũng do client kiểm soát và không phải bằng chứng đáng tin cậy.
+If the binding mechanism or property copying accepts every matching field, sensitive data can be overwritten. Hiding fields in HTML does not stop forged requests; `hidden` fields are also client-controlled and are not trustworthy evidence.
 
-### Mass assignment xảy ra như thế nào?
+### How Does Mass Assignment Happen?
 
-Mass assignment xuất hiện khi ứng dụng ánh xạ một tập thuộc tính do client kiểm soát vào đối tượng có nhiều thuộc tính hơn phạm vi mà endpoint định cho phép. Rủi ro thường đến từ:
+Mass assignment occurs when an application maps a client-controlled set of properties into an object that has more attributes than the endpoint intends to allow. Risks commonly stem from:
 
-- bind trực tiếp request vào entity hoặc đối tượng persistence;
-- dùng setter công khai cho các thuộc tính nhạy cảm;
-- sao chép tất cả thuộc tính bằng reflection hoặc tiện ích như `BeanUtils.copyProperties` mà không có allowlist;
-- nhận `Map<String, Object>` hoặc JSON tùy ý rồi cập nhật đối tượng theo tên thuộc tính;
-- cho phép đường dẫn thuộc tính lồng nhau hoặc chỉ số collection mà không giới hạn;
-- dùng chung một DTO cho nhiều thao tác có quyền cập nhật khác nhau.
+- binding requests directly into entities or persistence objects;
+- exposing public setters for sensitive attributes;
+- copying all properties via reflection or utilities such as `BeanUtils.copyProperties` without an allowlist;
+- accepting an arbitrary `Map<String, Object>` or JSON and updating object properties by name;
+- allowing nested property paths or collection indices without restriction;
+- sharing a single DTO across multiple operations with different update permissions.
 
-Hậu quả có thể là người dùng tự đổi chủ sở hữu, trạng thái phê duyệt, vai trò hoặc dữ liệu tài chính. Đây là vấn đề kiểm soát dữ liệu đầu vào và quyền ghi; nó có thể dẫn đến leo thang đặc quyền hoặc sửa dữ liệu trái phép.
+The consequences can include users changing ownership, approval status, roles, or financial data. This is an input-control and write-permission issue; it can lead to privilege escalation or unauthorized data modification.
 
-## Nguyên tắc allowlist: khai báo rõ trường được nhận
+## The Allowlist Principle: Explicitly Declare Accepted Fields
 
-Với mỗi endpoint, hãy xác định một danh sách cho phép (allowlist) gồm những trường cần thiết cho hành động. Các trường không có trong danh sách không được dùng để cập nhật trạng thái.
+For each endpoint, define an allowlist containing the fields required for the action. Fields not on the list must never be used to update state.
 
-Ví dụ, chức năng sửa thông tin công việc có thể nhận:
+For example, a task-editing feature may accept:
 
-| Trường | Được nhận? | Nguồn giá trị đáng tin cậy / xử lý |
+| Field | Accepted? | Trusted Source / Handling |
 |---|---|---|
-| `title` | Có | Request; kiểm tra độ dài và nội dung |
-| `description` | Có | Request; giới hạn kích thước và mã hóa khi hiển thị |
-| `dueDate` | Có, nếu chức năng hỗ trợ | Request; parse và kiểm tra quy tắc ngày |
-| `ownerId` | Không trong form sửa thông thường | Xác định từ nghiệp vụ hoặc một use case chuyển giao riêng |
-| `status` | Không trong form sửa thông thường | Thay đổi qua hành động nghiệp vụ riêng như hoàn thành hoặc hủy |
-| `approved` | Không | Quy trình phê duyệt có quyền riêng |
-| `createdAt` | Không | Máy chủ và hệ thống lưu trữ quản lý |
-| `role` | Không | Quản trị người dùng với kiểm tra quyền riêng |
+| `title` | Yes | Request; check length and content |
+| `description` | Yes | Request; limit size and encode when displaying |
+| `dueDate` | Yes, if supported by feature | Request; parse and check date rules |
+| `ownerId` | No in standard edit form | Determined by business logic or a separate transfer use case |
+| `status` | No in standard edit form | Changed via dedicated business actions like complete or cancel |
+| `approved` | No | Approval workflow with separate permissions |
+| `createdAt` | No | Managed by server and storage system |
+| `role` | No | User administration with separate permission checks |
 
-Allowlist cần được xác định theo từng use case, không chỉ theo entity. Cùng một đối tượng có thể có nhiều hành động: người dùng được sửa tiêu đề, quản lý được giao việc, còn người phê duyệt được thay đổi trạng thái duyệt. Không nên tạo một DTO “cập nhật tất cả” rồi dùng cho mọi endpoint.
+The allowlist must be defined per use case, not just per entity. The same object may have multiple actions: regular users can edit `title` and `description`, managers can assign tasks, and approvers can change approval status. Do not create one "update everything" DTO and use it across all endpoints.
 
-## Dùng Request DTO hoặc Form Object riêng
+## Use Dedicated Request DTOs or Form Objects
 
-Cách dễ kiểm soát nhất trong MVC là tạo DTO đầu vào chỉ chứa các trường mà endpoint được phép nhận. DTO là hợp đồng giao tiếp ở ranh giới web; nó không phải entity miền và không nên chứa mọi thuộc tính của đối tượng lưu trữ.
+The easiest way to enforce control in MVC is to create an input DTO containing only the fields the endpoint is permitted to accept. A DTO is a communication contract at the web boundary; it is not a domain entity and should not contain all properties of the storage object.
 
-Ví dụ với Java:
+Java example:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -76,7 +76,7 @@ public record UpdateTaskRequest(
 }
 ```
 
-Controller chuyển DTO thành command có phạm vi rõ ràng:
+The Controller converts the DTO into a clearly scoped command:
 
 ```java
 @RestController
@@ -105,15 +105,15 @@ public class TaskController {
 }
 ```
 
-`UpdateTaskRequest` không có `ownerId`, `status`, `approved` hay `createdAt`, nên các thuộc tính đó không thể được ánh xạ từ JSON qua DTO này. Controller lấy danh tính từ `Principal`; use case kiểm tra người đó có quyền sửa công việc và áp dụng quy tắc miền trước khi lưu.
+`UpdateTaskRequest` has no `ownerId`, `status`, `approved`, or `createdAt`, so those properties cannot be mapped from JSON through this DTO. The Controller takes the identity from `Principal`; the use case verifies whether that user has permission to edit the task and applies domain rules before saving.
 
-Tách `UpdateTaskRequest`, `UpdateTaskCommand` và `Task` giúp phân biệt ba hợp đồng: dữ liệu client gửi, yêu cầu ứng dụng cần thực hiện và trạng thái miền. Trong ứng dụng nhỏ, DTO và command có thể có cấu trúc giống nhau, nhưng vẫn nên giữ ranh giới nếu nó bảo vệ quyền ghi hoặc ngăn phụ thuộc framework.
+Separating `UpdateTaskRequest`, `UpdateTaskCommand`, and `Task` distinguishes three contracts: client-submitted data, the application request to execute, and domain state. In small applications, the DTO and command may have identical structures, yet keeping the boundary remains valuable if it protects write permissions or avoids framework coupling.
 
-### Không dùng response DTO làm request DTO
+### Do Not Use Response DTOs as Request DTOs
 
-Response thường chứa nhiều trường hơn request, ví dụ `id`, `ownerName`, `statusLabel`, `createdAt` hoặc `canEdit`. Nếu dùng lại response DTO cho thao tác cập nhật, client có thể gửi lại các trường chỉ có ý nghĩa hiển thị hoặc do máy chủ quản lý.
+Responses typically contain more fields than requests, such as `id`, `ownerName`, `statusLabel`, `createdAt`, or `canEdit`. If you reuse a response DTO for update operations, clients could resubmit display-only or server-managed fields.
 
-Hãy thiết kế hai chiều riêng:
+Design both directions separately:
 
 ```java
 public record TaskResponse(
@@ -131,11 +131,11 @@ public record UpdateTaskRequest(
 }
 ```
 
-Response có thể cung cấp dữ liệu để hiển thị; request chỉ chứa dữ liệu người dùng được phép thay đổi qua endpoint đó. Không nên dựa vào annotation ẩn trường trên giao diện để thay thế việc tách DTO.
+Responses provide data for display; requests contain only data the user is permitted to modify via that endpoint. Do not rely on UI-hiding annotations instead of separating DTOs.
 
-## Giới hạn binding trong Spring MVC
+## Restricting Binding in Spring MVC
 
-Khi dùng `@ModelAttribute`, Spring MVC có thể bind request parameter vào thuộc tính của đối tượng. Nếu một form object có nhiều thuộc tính có setter, hãy giới hạn trường được phép bind. `WebDataBinder#setAllowedFields` hỗ trợ khai báo allowlist cho binding.
+When using `@ModelAttribute`, Spring MVC can bind request parameters to an object's properties. If a form object has multiple properties with setters, restrict which fields are permitted to bind. `WebDataBinder#setAllowedFields` supports declaring a binding allowlist.
 
 ```java
 @Controller
@@ -166,22 +166,22 @@ public class TaskFormController {
 }
 ```
 
-Tên trong `@InitBinder("form")` phải khớp với tên model attribute. Các trường không nằm trong allowlist sẽ bị chặn khỏi quá trình binding. Đây là lớp bảo vệ bổ sung cho form object; DTO riêng với ít trường được phép vẫn là thiết kế quan trọng.
+The name in `@InitBinder("form")` must match the model attribute name. Fields outside the allowlist are blocked from binding. This serves as an extra layer of protection for form objects; dedicated DTOs with only a few permitted fields remain the primary design choice.
 
-Nếu cần phát hiện client đã gửi trường bị chặn, `BindingResult` cung cấp `getSuppressedFields()`. Ứng dụng có thể ghi log sự kiện phù hợp hoặc trả lỗi theo chính sách API. Không ghi giá trị nhạy cảm của trường vào log. Việc trường bị suppressed không tự động chứng minh có hành vi tấn công, vì client có thể gửi dữ liệu thừa do lỗi tích hợp.
+If you need to detect when a client sent a blocked field, `BindingResult` provides `getSuppressedFields()`. The application can log the event or return an error per API policy. Never log sensitive field values. The presence of suppressed fields does not automatically prove an attack, as a client might send extra data due to an integration bug.
 
 ```java
 String[] suppressed = errors.getSuppressedFields();
 if (suppressed.length > 0) {
-    // Ghi nhận tên trường bị chặn theo chính sách logging của ứng dụng.
+    // Record blocked field names per the application's logging policy.
 }
 ```
 
-Với form phức tạp, hãy kiểm soát cả đường dẫn lồng nhau và collection. Không cho phép binding tùy ý như `user.roles[0].name` hoặc `task.owner.permissions` nếu endpoint không có use case cụ thể cho những thay đổi đó. Danh sách cho phép nên nêu đúng đường dẫn cần thiết, tránh wildcard rộng.
+For complex forms, also control nested paths and collections. Do not allow arbitrary binding such as `user.roles[0].name` or `task.owner.permissions` unless the endpoint has a specific use case for those modifications. The allowlist should specify the exact required paths and avoid broad wildcards.
 
-## Giới hạn trường khi nhận JSON
+## Restricting Fields When Receiving JSON
 
-Với `@RequestBody`, framework thường dùng Jackson hoặc message converter tương ứng để giải mã JSON thành DTO. DTO chỉ chứa thuộc tính được phép là biện pháp chính:
+With `@RequestBody`, frameworks typically use Jackson or an equivalent message converter to decode JSON into a DTO. Having a DTO that contains only permitted properties is the primary safeguard:
 
 ```java
 public record ChangeTaskTitleRequest(
@@ -189,7 +189,7 @@ public record ChangeTaskTitleRequest(
 }
 ```
 
-Endpoint đổi tiêu đề chỉ nhận `title`:
+The title-change endpoint accepts only `title`:
 
 ```java
 @PatchMapping("/{id}/title")
@@ -204,24 +204,24 @@ public ResponseEntity<Void> changeTitle(
 }
 ```
 
-Nếu client gửi thêm `ownerId` hoặc `approved`, những thuộc tính này không thuộc request DTO. Tùy cấu hình JSON, thư viện có thể bỏ qua hoặc báo lỗi với thuộc tính không được khai báo. Hãy chọn và kiểm thử chính sách nhất quán: báo lỗi cho trường không biết giúp phát hiện client gửi sai hợp đồng; bỏ qua có thể hữu ích cho tương thích phiên bản nhưng cần tránh tạo cảm giác rằng trường đó đã được áp dụng. Dù chọn cách nào, không được sao chép các trường lạ vào entity.
+If a client sends extra `ownerId` or `approved`, those properties do not exist on the request DTO. Depending on JSON configuration, the library either ignores or errors on undeclared properties. Choose and test a consistent policy: failing on unknown properties catches clients sending invalid contracts; ignoring them can aid version compatibility but must not create the impression that the field was applied. Either way, unknown fields must never be copied into the entity.
 
-Một số annotation Jackson có thể điều chỉnh quyền đọc/ghi thuộc tính, chẳng hạn `@JsonProperty(access = READ_ONLY)`. Chúng hữu ích cho serialization contract trong trường hợp phù hợp, nhưng không nên dùng entity làm request object rồi trông chờ annotation bảo vệ mọi endpoint. DTO đầu vào riêng vẫn dễ review và ít phụ thuộc vào cấu hình serializer hơn.
+Some Jackson annotations can adjust property read/write permissions, such as `@JsonProperty(access = READ_ONLY)`. They are useful for serialization contracts where appropriate, but you should not use an entity as a request object and rely on annotations to protect every endpoint. A separate input DTO is easier to review and less dependent on serializer configuration.
 
-## Các trường do máy chủ quản lý
+## Server-Managed Fields
 
-Một số trường phải được xác định từ nguồn tin cậy phía máy chủ thay vì lấy từ request:
+Certain fields must be determined from trusted server-side sources rather than taken from the request:
 
-| Trường | Nguồn phù hợp |
+| Field | Appropriate Source |
 |---|---|
-| `ownerId` hoặc `createdBy` | Danh tính đã xác thực hoặc quy tắc chuyển giao được phép |
-| `createdAt`, `updatedAt` | Đồng hồ và cơ chế lưu trữ phía máy chủ |
-| `role`, `permissions` | Quy trình quản trị và chính sách phân quyền |
-| `approvedBy`, `approvedAt` | Người phê duyệt đã xác thực và thời điểm máy chủ |
-| `balance`, `totalPrice` | Quy tắc tính toán và giao dịch phía máy chủ |
-| `status` | Hành động nghiệp vụ cụ thể, không phải setter tùy ý từ form |
+| `ownerId` or `createdBy` | Authenticated identity or authorized transfer rule |
+| `createdAt`, `updatedAt` | Server clock and storage mechanism |
+| `role`, `permissions` | Administrative workflow and authorization policy |
+| `approvedBy`, `approvedAt` | Authenticated approver and server timestamp |
+| `balance`, `totalPrice` | Server-side calculation rules and transactions |
+| `status` | Specific business action, not an arbitrary form setter |
 
-Ví dụ, khi tạo công việc, service có thể nhận người tạo từ danh tính đã xác thực:
+For example, when creating a task, the service receives the creator from the authenticated identity:
 
 ```java
 public TaskId create(CreateTaskCommand command, UserId actorId) {
@@ -234,39 +234,39 @@ public TaskId create(CreateTaskCommand command, UserId actorId) {
 }
 ```
 
-Client không gửi `createdBy` trong `CreateTaskRequest`. Controller hoặc lớp xác thực lấy `actorId` từ principal đã được xác minh rồi truyền vào use case. Service vẫn kiểm tra actor có quyền tạo công việc trong phạm vi tương ứng.
+The client does not send `createdBy` in `CreateTaskRequest`. The Controller or authentication layer extracts `actorId` from the verified principal and passes it into the use case. The Service still checks whether the actor has permission to create tasks in the corresponding scope.
 
-## Allowlist không thay thế phân quyền
+## Allowlists Do Not Replace Authorization
 
-Giới hạn trường chỉ trả lời câu hỏi “endpoint này nhận những thuộc tính nào?”. Nó không trả lời “người dùng này có được thay đổi tài nguyên này không?”. Một request chỉ chứa `title` vẫn có thể cố sửa công việc thuộc người khác bằng cách thay `id` trong URL.
+Restricting fields only answers the question "which attributes does this endpoint accept?". It does not answer "is this user permitted to modify this resource?". A request containing only `title` could still try to edit someone else's task by changing `id` in the URL.
 
-Vì vậy, cần kiểm tra riêng:
+Therefore, separate checks are needed:
 
-- **Quyền trên endpoint:** người dùng có được gọi chức năng này không?
-- **Quyền trên đối tượng:** người dùng có được xem hoặc sửa đúng công việc có ID trong URL không?
-- **Quyền trên trường:** người dùng có được thay đổi trường cụ thể trong ngữ cảnh này không?
-- **Quy tắc trạng thái:** đối tượng có đang ở trạng thái cho phép hành động không?
+- **Endpoint permission:** is the user allowed to call this feature?
+- **Object permission:** is the user allowed to view or edit the specific task with the ID in the URL?
+- **Field permission:** is the user allowed to modify that specific field in this context?
+- **State rules:** is the object in a state that permits the action?
 
-Ví dụ, người dùng thường có thể sửa `title` và `description`, trưởng nhóm có thể thay đổi `assigneeId` qua một use case giao việc riêng, còn người có quyền phê duyệt mới được gọi endpoint phê duyệt. Không nên thêm tất cả các trường vào một DTO chung rồi chỉ ẩn nút trên View.
+For example, a regular user may edit `title` and `description`, a team lead may change `assigneeId` via a dedicated assignment use case, and only an authorized approver may invoke the approval endpoint. Do not put all fields into a single shared DTO and simply hide buttons in the View.
 
-## PUT, PATCH và ý nghĩa của trường bị thiếu
+## PUT, PATCH, and the Meaning of Missing Fields
 
-Giới hạn trường cần đi cùng hợp đồng cập nhật rõ ràng:
+Field restrictions must be paired with an explicit update contract:
 
-- **PUT:** thường biểu diễn thay thế toàn bộ biểu diễn của tài nguyên theo hợp đồng endpoint. Nếu một trường bắt buộc bị thiếu, server cần xử lý theo quy ước thay thế đã công bố.
-- **PATCH:** biểu diễn thay đổi một phần. Cần định nghĩa trường bị thiếu nghĩa là giữ nguyên, còn trường có `null` nghĩa là xóa giá trị hay bị từ chối.
+- **PUT:** typically represents replacing the entire resource representation per the endpoint contract. If a required field is missing, the server must handle it per the published replacement convention.
+- **PATCH:** represents partial modification. Define clearly whether an omitted field means keep unchanged, and whether a `null` field means clear the value or is rejected.
 
-Với PATCH, không nên dùng một DTO mà mọi trường `null` đều bị hiểu là “không thay đổi” nếu client cần khả năng chủ động đặt một trường thành `null`. Cần một kiểu biểu diễn có trạng thái hiện diện (present/absent), wrapper phù hợp hoặc một định dạng patch được quy định rõ. Hãy chỉ cho phép các đường dẫn thuộc tính nằm trong allowlist và từ chối thao tác vào trường nhạy cảm.
+With PATCH, do not use a DTO where every `null` field is treated as "unchanged" if clients need the ability to explicitly set a field to `null`. You need a representation carrying presence state (present/absent), an appropriate wrapper, or a well-defined patch format. Allow only property paths on the allowlist and reject operations targeting sensitive fields.
 
-Ví dụ, endpoint `PATCH /tasks/42/title` chỉ nhận một trường `title`, có hợp đồng đơn giản hơn một endpoint patch JSON tổng quát cho mọi thuộc tính của entity. Endpoint hẹp giúp dễ kiểm tra quyền, validation và kiểm thử.
+For example, the endpoint `PATCH /tasks/42/title` accepting only a `title` field has a simpler contract than a generic JSON patch endpoint covering every property of the entity. Narrow endpoints simplify permission checks, validation, and testing.
 
-## Kiểm soát collection và đối tượng lồng nhau
+## Controlling Collections and Nested Objects
 
-Các request lồng nhau có thể mở rộng phạm vi ghi ngoài dự kiến. Ví dụ:
+Nested requests can expand the write scope unexpectedly. Example:
 
 ```json
 {
-  "title": "Cập nhật tài liệu",
+  "title": "Update documentation",
   "assignee": {
     "id": 7,
     "roles": ["ADMIN"]
@@ -277,51 +277,51 @@ Các request lồng nhau có thể mở rộng phạm vi ghi ngoài dự kiến.
 }
 ```
 
-Nếu endpoint chỉ nhằm đổi tiêu đề, không nên nhận toàn bộ graph này. Nếu chức năng thực sự cần thay đổi người phụ trách, hãy định nghĩa request riêng chỉ nhận `assigneeId`, kiểm tra quyền giao việc và tải người nhận từ hệ thống. Nếu chức năng thêm bình luận, hãy dùng endpoint và DTO riêng; quyền duyệt bình luận cần một use case khác.
+If the endpoint is only meant to rename the title, it should not accept this entire graph. If the feature genuinely needs to change the assignee, define a separate request accepting only `assigneeId`, verify assignment permission, and load the assignee from the system. If the feature adds a comment, use a separate endpoint and DTO; comment approval requires another use case.
 
-Đối với collection, hãy giới hạn số phần tử, kiểm tra từng phần tử và xác định thao tác được phép: thêm, xóa, sắp xếp hay thay thế toàn bộ. Không tin ID con trong payload chứng minh rằng đối tượng con thuộc về đối tượng cha. Repository hoặc dịch vụ cần xác minh quan hệ đó trước khi thay đổi.
+For collections, limit element counts, validate each element, and specify allowed operations: add, remove, reorder, or full replacement. Never trust child IDs in a payload as proof that the child object belongs to the parent object. The Repository or service must verify that relationship before modifying data.
 
-## Những cách làm cần tránh
+## Practices to Avoid
 
-- **Bind trực tiếp entity:** tạo điều kiện để request ghi vào trường không dành cho người dùng.
-- **Dùng DTO quá rộng:** DTO có tất cả thuộc tính của entity làm mờ phạm vi quyền ghi.
-- **Dùng chung request và response:** trường chỉ đọc trong response vô tình trở thành đầu vào cập nhật.
-- **Sao chép tất cả thuộc tính:** `copyProperties` hoặc reflection không có allowlist có thể ghi đè trường nhạy cảm.
-- **Nhận map tùy ý:** key do client kiểm soát có thể trở thành tên thuộc tính để cập nhật.
-- **Dựa vào hidden input hoặc disabled field:** client có thể sửa hoặc gửi lại các giá trị đó.
-- **Dựa vào annotation ở View:** ẩn trường không phải kiểm soát ở phía máy chủ.
-- **Coi allowlist là authorization:** trường hợp lệ vẫn có thể được gửi bởi người không có quyền trên tài nguyên.
-- **Cho phép patch đường dẫn tùy ý:** JSON Patch hoặc cơ chế cập nhật tương tự cần giới hạn operation và path, đặc biệt với thuộc tính lồng nhau.
+- **Binding entities directly:** enables requests to write to fields not meant for users.
+- **Using overly broad DTOs:** DTOs containing every entity property blur the scope of write permissions.
+- **Sharing request and response DTOs:** read-only response fields accidentally become update inputs.
+- **Copying all properties:** `copyProperties` or reflection without an allowlist can overwrite sensitive fields.
+- **Accepting arbitrary maps:** client-controlled keys can become property names for updates.
+- **Relying on hidden inputs or disabled fields:** clients can edit or resubmit those values.
+- **Relying on View annotations:** hiding fields is not server-side control.
+- **Treating allowlists as authorization:** valid fields can still be sent by a user lacking permission on the resource.
+- **Allowing arbitrary path patching:** JSON Patch or similar mechanisms must restrict operations and paths, especially for nested properties.
 
-## Kiểm thử allowlist và chống mass assignment
+## Testing Allowlists and Preventing Mass Assignment
 
-Kiểm thử cần chứng minh cả trường được phép hoạt động và trường không được phép không làm thay đổi trạng thái. Với chức năng cập nhật công việc, có thể dùng ma trận sau:
+Tests must prove both that allowed fields work and that disallowed fields do not alter state. For task updates, you can use this matrix:
 
-| Request | Kết quả mong đợi |
+| Request | Expected Outcome |
 |---|---|
-| Gửi `title` và `description` hợp lệ | Hai trường được cập nhật |
-| Gửi thêm `ownerId` | Trường không được cập nhật; request bị từ chối hoặc trường thừa bị bỏ qua theo hợp đồng |
-| Gửi `status=COMPLETED` qua endpoint sửa mô tả | Trạng thái không thay đổi |
-| Gửi `approved=true` | Không thể tự phê duyệt |
-| Thay ID URL sang công việc của người khác | Bị từ chối theo kiểm tra quyền đối tượng |
-| Gửi đường dẫn lồng nhau như `owner.roles[0]` | Không được bind nếu không thuộc allowlist |
-| Gửi collection vượt giới hạn | Request bị từ chối trước khi xử lý nghiệp vụ |
+| Send valid `title` and `description` | Both fields are updated |
+| Also send `ownerId` | Field is not updated; request rejected or extra field ignored per contract |
+| Send `status=COMPLETED` via edit-description endpoint | Status remains unchanged |
+| Send `approved=true` | Cannot self-approve |
+| Change URL ID to another user's task | Rejected by object permission check |
+| Send nested path like `owner.roles[0]` | Not bound if outside allowlist |
+| Send collection exceeding limit | Request rejected prior to business processing |
 
-Ví dụ kiểm thử tích hợp nên đọc lại đối tượng sau request để xác minh `ownerId`, `status` và `approved` không thay đổi. Chỉ kiểm tra response 200 hoặc 400 là chưa đủ; cần kiểm tra trạng thái lưu trữ để phát hiện trường hợp server trả thành công nhưng đã ghi nhầm dữ liệu.
+Integration tests should reload the object after the request to verify that `ownerId`, `status`, and `approved` did not change. Checking only for a 200 or 400 response is insufficient; check persisted state to catch cases where the server returned success yet wrote unintended data.
 
-Với Spring MVC, có thể dùng MockMvc để gửi form chứa cả trường được phép và trường bị chặn, sau đó xác minh `BindingResult`, lời gọi service và trạng thái đối tượng. Với JSON endpoint, gửi payload có thuộc tính thừa rồi xác minh chính sách unknown-property và kết quả use case. Bổ sung kiểm thử phân quyền đối tượng để chắc chắn ID trong URL không cho phép truy cập chéo.
+With Spring MVC, use MockMvc to send a form containing both allowed and blocked fields, then verify `BindingResult`, service calls, and object state. For JSON endpoints, send a payload with extra properties and verify the unknown-property policy and use case outcome. Add object-level authorization tests to ensure URL IDs do not allow cross-user access.
 
-## Quy trình xác định trường được phép cho một endpoint
+## Process for Determining Allowed Fields for an Endpoint
 
-Khi thiết kế hợp đồng đầu vào, hãy thực hiện theo trình tự:
+When designing an input contract, follow this sequence:
 
-1. **Xác định hành động:** endpoint tạo mới, sửa mô tả, giao việc, phê duyệt hay đổi trạng thái?
-2. **Liệt kê trường thực sự cần:** chỉ đưa vào DTO những trường cần để thực hiện hành động đó.
-3. **Phân loại nguồn dữ liệu:** trường nào do client cung cấp, trường nào do máy chủ suy ra, trường nào chỉ đọc?
-4. **Định nghĩa validation:** kiểu, độ dài, khoảng giá trị, số phần tử và quan hệ giữa các trường.
-5. **Định nghĩa quyền:** ai được gọi endpoint, ai được sửa đối tượng và ai được thay đổi từng trường nhạy cảm?
-6. **Chuyển thành command:** ánh xạ rõ ràng từ request DTO sang command; tránh sao chép hàng loạt thuộc tính.
-7. **Bảo vệ ở Model/service:** quy tắc trạng thái và quyền nghiệp vụ phải được kiểm tra dù use case được gọi từ kênh nào.
-8. **Kiểm thử trường thừa:** gửi các thuộc tính nhạy cảm và xác minh chúng không làm thay đổi dữ liệu.
+1. **Identify the action:** is the endpoint creating, editing description, assigning, approving, or changing status?
+2. **List genuinely needed fields:** include in the DTO only fields required to execute that action.
+3. **Classify data sources:** which fields are client-supplied, server-derived, or read-only?
+4. **Define validation:** types, lengths, value ranges, element counts, and cross-field rules.
+5. **Define permissions:** who can call the endpoint, who can modify the object, and who can alter each sensitive field?
+6. **Convert into a command:** map explicitly from request DTO to command; avoid bulk property copying.
+7. **Protect in Model/service:** state rules and business permissions must be checked regardless of which channel invokes the use case.
+8. **Test extra fields:** submit sensitive attributes and verify they do not change data.
 
-Một hợp đồng dữ liệu an toàn mô tả chính xác những gì người dùng được gửi cho một hành động. Khi DTO có phạm vi hẹp, binding được giới hạn, giá trị do máy chủ quản lý được tạo từ nguồn tin cậy và quyền được kiểm tra độc lập, Controller có thể chuyển request thành command rõ ràng mà không mở rộng ngoài ý muốn quyền ghi của người dùng.
+A secure data contract describes precisely what users are allowed to send for an action. When DTOs are narrowly scoped, binding is restricted, server-managed values come from trusted sources, and permissions are checked independently, the Controller can translate requests into clear commands without unintentionally expanding user write privileges.

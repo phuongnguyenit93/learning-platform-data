@@ -1,18 +1,18 @@
-# Phân biệt trường không tồn tại, giá trị null, mảng rỗng và chuỗi rỗng
+# Distinguishing Missing Fields, `null`, Empty Arrays, and Empty Strings
 
-**Chương:** Mapping cơ bản  
+**Chapter:** Basic Mappings  
 **Module:** DATABASE_ENGINE_SEARCH_ELASTICSEARCH  
-**Phạm vi:** Biểu diễn và truy vấn dữ liệu thiếu hoặc rỗng trong Elasticsearch; phân biệt nội dung JSON gốc với giá trị thực sự được lập chỉ mục; dùng `exists`, `null_value`, `term` và cách chuẩn hóa dữ liệu trước khi ingest. Kiến thức này là nền tảng cho mapping, Query DSL, aggregation và tích hợp Java/Spring Data Elasticsearch.
+**Scope:** Representing and querying missing or empty data in Elasticsearch; distinguishing original JSON contents from actually indexed values; using `exists`, `null_value`, `term`, and normalizing data prior to ingest. This knowledge underpins mappings, Query DSL, aggregations, and Java/Spring Data Elasticsearch integration.
 
-## 1. Tại sao bốn trường hợp trông giống nhau lại quan trọng?
+## 1. Why Do Four Similar-Looking Cases Matter?
 
-Trong một hệ thống tìm kiếm bài viết, dữ liệu có thể đến từ biểu mẫu web, Java API, cơ sở dữ liệu SQL hoặc một luồng đồng bộ. Giả sử trường `tags` dùng để lưu thẻ chủ đề:
+In an article search system, data may arrive from web forms, Java APIs, SQL databases, or sync pipelines. Suppose the `tags` field stores topic tags:
 
 ~~~json
 { "id": "A", "title": "Elasticsearch", "tags": ["search", "database"] }
 ~~~
 
-Những document sau lại mang ý nghĩa khác nhau:
+The following documents carry different meanings:
 
 ~~~json
 { "id": "B", "title": "Chưa gửi trường tags" }
@@ -21,55 +21,55 @@ Những document sau lại mang ý nghĩa khác nhau:
 { "id": "E", "title": "Một chuỗi có 0 ký tự", "tags": "" }
 ~~~
 
-Ở lớp ứng dụng, B có thể nghĩa là “client không gửi trường”; C là “đã gửi nhưng chưa biết”; D là “người dùng chủ động chọn không có thẻ”; E là “người dùng nhập chuỗi rỗng”. Khi lập chỉ mục với mapping `keyword` thông thường, Elasticsearch lại **không tạo giá trị tìm kiếm cho B, C và D**, còn **E có giá trị được lập chỉ mục là chuỗi rỗng**.
+At the application layer, B may mean "the client did not send the field"; C means "sent, yet unknown"; D means "user explicitly selected no tags"; E means "user entered an empty string." Yet when indexed with a standard `keyword` mapping, Elasticsearch **creates no searchable value for B, C, and D**, whereas **E receives an indexed value equal to the empty string**.
 
-Nếu nhầm các trạng thái này, những lỗi sau rất dễ xảy ra:
+Confusing these states easily leads to bugs like these:
 
-- Filter “có thẻ” trả cả document có `tags: ""` trong khi giao diện hiển thị ô trống.
-- Query “thiếu thẻ” gom lẫn trường chưa gửi, `null` và mảng rỗng.
-- Aggregation theo `tags` có bucket khóa `""`, còn các document không có indexed value bị bỏ qua theo mặc định.
-- Một batch import thay `null` thành chuỗi `"null"`, làm lệch tính toán và chất lượng tìm kiếm.
-- Java/Jackson bỏ trường `null` khỏi JSON khi serialize, khiến việc “chưa gửi” và “đã gửi null” trở nên khó phân biệt ở tầng dữ liệu tìm kiếm.
+- A "has tags" filter returns documents with `tags: ""` while the UI renders a blank box.
+- A "missing tags" query lumps together unsent fields, `null`, and empty arrays.
+- Aggregating on `tags` produces a bucket keyed `""`, while documents without indexed values are skipped by default.
+- A batch import converts `null` into the string `"null"`, skewing calculations and search quality.
+- Java/Jackson strips `null` fields from JSON during serialization, making "not sent" and "sent null" indistinguishable at the search data layer.
 
-Mục tiêu của bài là làm rõ **ba tầng khác nhau**: *document JSON nguồn*, *cấu hình mapping* và *giá trị được Elasticsearch lập chỉ mục để truy vấn*.
+This lesson aims to clarify **three distinct layers**: *source JSON document*, *mapping configuration*, and *values Elasticsearch indexes for querying*.
 
-## 2. Bảng phân biệt cốt lõi
+## 2. Core Distinction Table
 
-Giả sử field `tags` được khai báo là `keyword`, bật lập chỉ mục/doc values theo mặc định, **không** đặt `null_value`, `ignore_above` hoặc xử lý ingest tùy biến:
+Assume `tags` is declared as `keyword` with default indexing/doc values enabled, and **without** `null_value`, `ignore_above`, or custom ingest processing:
 
-| JSON gửi vào | Ý nghĩa ở `_source` thông thường | Có indexed value? | `exists` trên `tags` | Ghi chú |
+| Submitted JSON | Meaning in Standard `_source` | Has Indexed Value? | `exists` on `tags` | Notes |
 |---|---|---|---|---|
-| Không có key `tags` | Key không tồn tại | Không | Không khớp | Không thể biết là “quên gửi” hay “cố tình bỏ qua” bằng `exists` |
-| `"tags": null` | Có key, giá trị JSON null | Không | Không khớp | `null` không phải term `"null"` |
-| `"tags": []` | Có key, mảng rỗng | Không | Không khớp | Không có phần tử nào để lập chỉ mục |
-| `"tags": [null]` | Có key, chỉ gồm null | Không | Không khớp | Khi chưa có `null_value`, phần tử null bị bỏ qua |
-| `"tags": ""` | Có key, chuỗi dài 0 | **Có** | **Khớp** | Chuỗi rỗng là giá trị keyword hợp lệ |
-| `"tags": " "` | Có key, một dấu cách | **Có** | **Khớp** | Khác `""`, nếu không có normalizer tùy biến |
-| `"tags": [""]` | Có key, mảng chứa chuỗi rỗng | **Có** | **Khớp** | Mảng khác rỗng; có một phần tử `""` |
-| `"tags": [null, "java"]` | Có key, một null và một chuỗi | **Có** | **Khớp** | Null bị bỏ qua; `"java"` vẫn được lập chỉ mục |
-| `"tags": "java"` | Có key, một chuỗi | **Có** | **Khớp** | Một giá trị keyword thông thường |
+| No `tags` key | Key absent | No | Does not match | `exists` cannot tell "forgot to send" from "intentionally omitted" |
+| `"tags": null` | Key present, JSON null value | No | Does not match | `null` is not the term `"null"` |
+| `"tags": []` | Key present, empty array | No | Does not match | No elements to index |
+| `"tags": [null]` | Key present, only null | No | Does not match | Without `null_value`, null elements are skipped |
+| `"tags": ""` | Key present, zero-length string | **Yes** | **Matches** | Empty string is a valid keyword value |
+| `"tags": " "` | Key present, single space | **Yes** | **Matches** | Distinct from `""` unless custom normalizer changes it |
+| `"tags": [""]` | Key present, array with empty string | **Yes** | **Matches** | Non-empty array; contains one `""` element |
+| `"tags": [null, "java"]` | Key present, one null and one string | **Yes** | **Matches** | Null is skipped; `"java"` is still indexed |
+| `"tags": "java"` | Key present, one string | **Yes** | **Matches** | Standard single keyword value |
 
-**Quy tắc cần nhớ:** Query `exists` hỏi *“field có ít nhất một giá trị đã được lập chỉ mục không?”*, không hỏi *“trong JSON `_source` có key này không?”*. Vì vậy `must_not exists` thường khớp cả trường vắng mặt, `null`, `[]` và `[null]` khi chưa thiết lập thay thế null.
+**Rule to remember:** The `exists` query asks *"does the field have at least one indexed value?"*, not *"does this key exist in `_source` JSON?"*. Therefore, `must_not exists` normally matches absent fields, `null`, `[]`, and `[null]` when no null replacement is configured.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận JSON document"] --> B{"Trong _source có key tags?"}
-    B -- Không --> C["Không có indexed value cho tags"]
-    B -- Có --> D{"Giá trị tags là gì?"}
+    A["Receive JSON document"] --> B{"Does _source have key tags?"}
+    B -- No --> C["No indexed value for tags"]
+    B -- Yes --> D{"What is tags value?"}
     D -- "null / [] / [null]" --> C
-    D -- "Chuỗi rỗng, dấu cách hoặc mảng chứa chuỗi" --> E["Có giá trị keyword"]
-    D -- "Có ít nhất một chuỗi không null" --> E
+    D -- "Empty string, space, or array with string" --> E["Has keyword value"]
+    D -- "At least one non-null string" --> E
     C --> F["exists(tags) = false"]
     E --> G["exists(tags) = true"]
 ~~~
 
-Đây là sơ đồ cho mapping `keyword` cơ bản, không có `null_value` và không có giá trị bị bỏ qua do giới hạn mapping. Thay đổi mapping có thể thay đổi kết quả.
+This diagram applies to a basic `keyword` mapping without `null_value` or values skipped by mapping limits. Changing the mapping can alter the outcome.
 
-## 3. `_source` khác với dữ liệu có thể tìm kiếm
+## 3. `_source` Differs From Searchable Data
 
-Elasticsearch thường giữ document JSON ban đầu trong `_source` để trả về khi `GET /{index}/_doc/{id}` hoặc khi search trả hits. Đồng thời, Elasticsearch tạo cấu trúc chỉ mục và `doc_values` theo mapping để phục vụ search, sort và aggregation.
+Elasticsearch normally stores the original JSON document in `_source` to return on `GET /{index}/_doc/{id}` or in search hits. At the same time, Elasticsearch builds index structures and `doc_values` per mapping to serve search, sorting, and aggregations.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -81,7 +81,7 @@ Ví dụ:
 }
 ~~~
 
-Tài liệu này có thể tồn tại và được lấy theo ID, nhưng `exists` cho `tags` không khớp vì không có indexed value tương ứng. Ngược lại:
+This document exists and can be fetched by ID, yet `exists` on `tags` does not match because there is no indexed value. Conversely:
 
 ~~~json
 {
@@ -93,19 +93,19 @@ Tài liệu này có thể tồn tại và được lấy theo ID, nhưng `exist
 }
 ~~~
 
-Ở mapping `keyword` bình thường, `exists(tags)` khớp E, dù giao diện người dùng có thể coi giá trị `""` là “chưa nhập”.
+In a normal `keyword` mapping, `exists(tags)` matches E, even though the UI might treat `""` as "not entered."
 
-Hãy phân biệt:
+Distinguish:
 
-1. **Trường có trong JSON:** xác định bằng key/value ở nguồn, ví dụ map Java hoặc `_source`.
-2. **Trường được khai báo trong mapping:** xác định cấu trúc Elasticsearch có thể dùng để xử lý dữ liệu của field; việc có mapping không có nghĩa mọi document đều có giá trị.
-3. **Document có indexed value cho field:** xác định bằng `exists` theo cấu trúc đã lập chỉ mục, chịu tác động của null, mapping và giới hạn bỏ qua giá trị.
+1. **Field present in JSON:** determined by source key/value, e.g., a Java map or `_source`.
+2. **Field declared in mapping:** defines structures Elasticsearch can use for the field; having a mapping does not mean every document has a value.
+3. **Document has an indexed value for the field:** determined by `exists` over indexed structures, affected by nulls, mapping rules, and ignore limits.
 
-**Ngoại lệ đáng chú ý:** Nếu index bật cơ chế *synthetic `_source`*, dữ liệu nguồn có thể được tái dựng từ các cấu trúc lưu trữ và không nhất thiết giữ nguyên hình dạng mảng, thứ tự hay một số giá trị như JSON ban đầu. Khi tính chính xác của sự phân biệt `null`/`[]`/`""` là yêu cầu nghiệp vụ, cần kiểm tra rõ chế độ lưu `_source` trên phiên bản Elasticsearch đang dùng.
+**Notable exception:** If an index enables *synthetic `_source`*, source data can be reconstructed from storage structures and may not preserve array shapes, order, or certain values identically to the original JSON. When distinguishing `null`/`[]`/`""` accurately is a business requirement, verify the `_source` storage mode on your Elasticsearch version.
 
-## 4. Lab 1 — Tạo index có mapping rõ ràng
+## 4. Lab 1 — Creating an Index With Explicit Mapping
 
-Trong ví dụ, dùng index riêng `mapping-empty-lab`; các lệnh tương ứng cú pháp Kibana Dev Tools. Thực hiện ở môi trường phát triển có quyền tạo/xóa index. Cấu hình một shard và không replica chỉ để chạy lab trên một node.
+In this example, use a dedicated index `mapping-empty-lab`; commands follow Kibana Dev Tools syntax. Execute in a development environment with permissions to create/delete indices. One shard and zero replicas are configured solely for single-node lab execution.
 
 ~~~http
 PUT /mapping-empty-lab
@@ -128,16 +128,16 @@ PUT /mapping-empty-lab
 }
 ~~~
 
-Chúng ta chủ động dùng hai field có cách xử lý khác nhau:
+We intentionally use two fields with different handling:
 
-- `tags` là `keyword` **không có `null_value`** để phân biệt bốn trạng thái cơ bản.
-- `status_optional` cũng là `keyword`, nhưng có `null_value: "__NULL__"` để quan sát việc thay thế một giá trị JSON `null` được gửi tường minh.
+- `tags` is `keyword` **without `null_value`** to distinguish the four basic states.
+- `status_optional` is also `keyword`, but with `null_value: "__NULL__"` to observe replacing an explicitly sent JSON `null`.
 
-`dynamic: "strict"` giúp phát hiện lỗi gõ sai tên field trong lab. Mapping này không tạo bất kỳ document nào; nó chỉ xác định cách document sẽ được xử lý lúc ingest.
+`dynamic: "strict"` catches typos in field names during the lab. This mapping creates no documents; it only defines how documents will be processed at ingest time.
 
-### 4.1. Nạp dữ liệu thử
+### 4.1. Ingest Test Data
 
-Các document cố ý chứa những trạng thái khác nhau. Dùng `_bulk` theo định dạng NDJSON: mỗi dòng action có đúng một dòng dữ liệu theo sau, và payload thực tế phải kết thúc bằng ký tự xuống dòng.
+The documents intentionally represent different states. Use `_bulk` in NDJSON format: each action line is followed by exactly one data line, and the actual payload must end with a newline character.
 
 ~~~http
 POST /mapping-empty-lab/_bulk
@@ -161,9 +161,9 @@ POST /mapping-empty-lab/_bulk
 {"title":"Mảng chứa chuỗi rỗng","tags":[""]}
 ~~~
 
-Kiểm tra kết quả Bulk API: một HTTP response thành công chưa đủ, phải xem `errors` và `items` để xác nhận cả chín document đã ghi. Trong HTTP client không phải Dev Tools, Content-Type của bulk payload cần là `application/x-ndjson`.
+Check the Bulk API response: an HTTP success status is not enough—inspect `errors` and `items` to confirm all nine documents were written. In HTTP clients outside Dev Tools, the bulk payload Content-Type must be `application/x-ndjson`.
 
-Để phép thử search thấy được các bản ghi vừa nạp:
+So searches see the newly ingested records:
 
 ~~~http
 POST /mapping-empty-lab/_refresh
@@ -171,9 +171,9 @@ GET /mapping-empty-lab/_count
 GET /mapping-empty-lab/_mapping
 ~~~
 
-Kỳ vọng `_count` bằng **9** nếu toàn bộ item thành công. Refresh thủ công chỉ để lab có thể tái tạo; trong production không nên refresh mỗi lần ghi vì ảnh hưởng thông lượng.
+Expect `_count` to equal **9** if all items succeeded. Manual refresh is solely for lab reproducibility; in production, avoid refreshing on every write because it degrades throughput.
 
-### 4.2. Xem lại JSON được lưu
+### 4.2. Inspect Stored JSON
 
 ~~~http
 GET /mapping-empty-lab/_doc/A
@@ -182,20 +182,20 @@ GET /mapping-empty-lab/_doc/C
 GET /mapping-empty-lab/_doc/D
 ~~~
 
-Quan sát `_source`:
+Observe `_source`:
 
-| ID | Phần `_source` quan trọng | Điều cần xác minh |
+| ID | Key `_source` Fragment | What to Verify |
 |---|---|---|
-| A | Không có key `tags` | Key vắng mặt |
-| B | `"tags": null` | Key tồn tại với JSON null |
-| C | `"tags": []` | Key tồn tại với mảng rỗng |
-| D | `"tags": ""` | Key tồn tại với chuỗi rỗng |
+| A | No `tags` key | Key absent |
+| B | `"tags": null` | Key present with JSON null |
+| C | `"tags": []` | Key present with empty array |
+| D | `"tags": ""` | Key present with empty string |
 
-Ở chế độ lưu `_source` thông thường, việc index một giá trị `null` hay `[]` không tự đổi JSON nguồn thành `""`, và cấu hình `null_value` cũng không tự sửa trực tiếp phần `_source` gốc.
+Under standard `_source` storage, indexing `null` or `[]` does not turn source JSON into `""`, and `null_value` does not modify the original `_source` directly.
 
-## 5. Lab 2 — `exists` trả document nào?
+## 5. Lab 2 — Which Documents Does `exists` Return?
 
-### 5.1. Truy vấn field có giá trị được lập chỉ mục
+### 5.1. Query Fields With Indexed Values
 
 ~~~http
 GET /mapping-empty-lab/_search
@@ -210,23 +210,23 @@ GET /mapping-empty-lab/_search
 }
 ~~~
 
-**Kết quả tập ID kỳ vọng:** D, F, G, H, I. Truy vấn không chỉ định `sort`, vì vậy hãy đối chiếu **tập `_id`** thay vì dựa vào thứ tự các hit.
+**Expected `_id` set:** D, F, G, H, I. The query specifies no `sort`, so compare the **set of `_id`s** rather than relying on hit order.
 
-| ID | `tags` trong `_source` | `exists(tags)` | Giải thích |
+| ID | `tags` in `_source` | `exists(tags)` | Explanation |
 |---|---|---|---|
-| A | Vắng mặt | False | Không có giá trị |
-| B | `null` | False | Null không tạo indexed value |
-| C | `[]` | False | Mảng không có phần tử |
-| D | `""` | **True** | Chuỗi rỗng vẫn là keyword hợp lệ |
-| E | `[null]` | False | Không có phần tử khác null |
-| F | `[null, "java"]` | **True** | Có ít nhất một giá trị `"java"` |
-| G | `"java"` | **True** | Có giá trị thường |
-| H | `" "` | **True** | Dấu cách không đồng nhất với chuỗi rỗng |
-| I | `[""]` | **True** | Mảng chứa một chuỗi rỗng |
+| A | Absent | False | No value |
+| B | `null` | False | Null produces no indexed value |
+| C | `[]` | False | Array has no elements |
+| D | `""` | **True** | Empty string is still a valid keyword |
+| E | `[null]` | False | No non-null elements |
+| F | `[null, "java"]` | **True** | Has at least one `"java"` value |
+| G | `"java"` | **True** | Has a normal value |
+| H | `" "` | **True** | Space is not identical to empty string |
+| I | `[""]` | **True** | Array containing one empty string |
 
-Tại sao `exists` trên chuỗi rỗng khác với hành vi nhiều thư viện ứng dụng? Vì Elasticsearch không tự coi chuỗi `""` là NULL SQL hay giá trị thiếu. Quy tắc chuẩn hóa đầu vào phải được quyết định ở tầng dữ liệu hoặc ingest nếu nghiệp vụ muốn xem `""` là thiếu.
+Why does `exists` on an empty string differ from many application libraries? Because Elasticsearch does not automatically treat `""` as SQL NULL or a missing value. Input normalization rules must be decided at the data or ingest layer if business logic treats `""` as missing.
 
-### 5.2. Tìm document **không có indexed value**
+### 5.2. Find Documents **Without Indexed Values**
 
 ~~~http
 GET /mapping-empty-lab/_search
@@ -246,9 +246,9 @@ GET /mapping-empty-lab/_search
 }
 ~~~
 
-Kỳ vọng: **A, B, C, E**. Đây là câu trả lời cho câu hỏi “không có giá trị `tags` được lập chỉ mục”, **không** phải câu trả lời chính xác cho “key `tags` không tồn tại trong JSON”. Nếu cần tách riêng A, B, C, E để thống kê hoặc ra quyết định, chỉ `must_not exists` là không đủ.
+Expected: **A, B, C, E**. This answers "lacks an indexed `tags` value," **not** accurately "the `tags` key is absent from JSON." If you need to separate A, B, C, and E for metrics or decisions, `must_not exists` alone is insufficient.
 
-### 5.3. Tìm riêng chuỗi rỗng ở field `keyword`
+### 5.3. Find Empty Strings Specifically in a `keyword` Field
 
 ~~~http
 GET /mapping-empty-lab/_search
@@ -263,9 +263,9 @@ GET /mapping-empty-lab/_search
 }
 ~~~
 
-Kỳ vọng: **D, I**. `term` trên `keyword` so khớp giá trị nguyên chuỗi, không tự trim khoảng trắng, vì vậy H (`" "`) không giống `""`. Đối với `text`, term query không phải cách phù hợp để tìm chuỗi rỗng hay tìm toàn văn; phải xét analyzer và mục tiêu truy vấn.
+Expected: **D, I**. `term` on `keyword` matches exact full-string values without trimming whitespace, so H (`" "`) does not match `""`. For `text`, a `term` query is not the right way to search empty strings or full-text; consider the analyzer and query intent.
 
-### 5.4. Phân biệt `[null, "java"]` với `[null]`
+### 5.4. Distinguishing `[null, "java"]` From `[null]`
 
 ~~~http
 GET /mapping-empty-lab/_search
@@ -280,15 +280,15 @@ GET /mapping-empty-lab/_search
 }
 ~~~
 
-Kỳ vọng: **F, G**. Elasticsearch không có kiểu `array` riêng cho field thông thường; cùng một mapping `keyword` có thể nhận một giá trị hoặc nhiều giá trị. Null trong mảng không làm mất những phần tử hợp lệ khác.
+Expected: **F, G**. Elasticsearch has no separate `array` type for standard fields; the same `keyword` mapping accepts single or multiple values. Nulls inside an array do not drop other valid elements.
 
-## 6. `null_value`: thay giá trị null lúc lập chỉ mục
+## 6. `null_value`: Substituting Null at Index Time
 
-### 6.1. `null_value` giải quyết việc gì?
+### 6.1. What Problem Does `null_value` Solve?
 
-Mặc định, `null` không tạo giá trị tìm kiếm. Với field hỗ trợ tham số `null_value`, Elasticsearch có thể dùng một **giá trị thay thế** để lập chỉ mục khi document gửi một `null` tường minh.
+By default, `null` creates no searchable value. On field types supporting `null_value`, Elasticsearch can index a **replacement value** when a document sends an explicit `null`.
 
-Trong index của lab:
+In the lab index:
 
 ~~~json
 {
@@ -299,7 +299,7 @@ Trong index của lab:
 }
 ~~~
 
-Hãy xem ba document:
+Examine three documents:
 
 ~~~json
 { "status_optional": null }
@@ -307,16 +307,16 @@ Hãy xem ba document:
 { "status_optional": "" }
 ~~~
 
-| Input | Indexed value của `status_optional` | `exists` | `term "__NULL__"` |
+| Input | Indexed Value of `status_optional` | `exists` | `term "__NULL__"` |
 |---|---|---|---|
-| `null` | `"__NULL__"` | True | Khớp |
-| `[]` | Không có | False | Không khớp |
-| `""` | `""` | True | Không khớp |
-| Không gửi field | Không có | False | Không khớp |
+| `null` | `"__NULL__"` | True | Matches |
+| `[]` | None | False | Does not match |
+| `""` | `""` | True | Does not match |
+| Field omitted | None | False | Does not match |
 
-`null_value` **không thay thế mảng rỗng**: mảng `[]` không chứa giá trị null cụ thể để thay thế. Với mảng có phần tử null, Elasticsearch xử lý theo quy tắc field và `null_value` hiện hành; cần kiểm tra trường hợp đó khi thiết kế dữ liệu đa giá trị. Bảng này cố ý chỉ xét các input xác định ở ví dụ.
+`null_value` **does not replace empty arrays**: `[]` contains no concrete null value to substitute. For arrays containing null elements, Elasticsearch follows current field and `null_value` rules; test that scenario when designing multi-value data. This table deliberately examines only the concrete inputs shown.
 
-### 6.2. Truy vấn kiểm tra sentinel
+### 6.2. Querying the Sentinel
 
 ~~~http
 GET /mapping-empty-lab/_search
@@ -331,7 +331,7 @@ GET /mapping-empty-lab/_search
 }
 ~~~
 
-Kỳ vọng: **B**, vì B gửi `"status_optional": null`. C gửi `[]` nên không khớp; D có `""`; F có `"active"`.
+Expected: **B**, since B sent `"status_optional": null`. C sent `[]` so it does not match; D has `""`; F has `"active"`.
 
 ~~~http
 GET /mapping-empty-lab/_search
@@ -344,34 +344,34 @@ GET /mapping-empty-lab/_search
 }
 ~~~
 
-Kỳ vọng: **B, D, F**. Trên field này, B được xem là “có giá trị được lập chỉ mục” bởi giá trị thay thế `__NULL__`, dù `_source.status_optional` vẫn là JSON null theo chế độ `_source` thông thường.
+Expected: **B, D, F**. On this field, B is considered "having an indexed value" via the `__NULL__` substitute, even though `_source.status_optional` remains JSON null under standard `_source` mode.
 
-### 6.3. Giới hạn và rủi ro của `null_value`
+### 6.3. Limitations and Risks of `null_value`
 
-- **Chỉ dùng ở kiểu field hỗ trợ:** `keyword`, một số kiểu số, ngày hoặc boolean có khả năng cấu hình `null_value`; không giả định mọi kiểu `text`, `object`, `nested`, `dense_vector` đều hỗ trợ.
-- **Giá trị thay thế phải tương thích kiểu:** field `long` không thể dùng một chuỗi `"__NULL__"` như giá trị số.
-- **Có nguy cơ đụng giá trị thật:** nếu người dùng được phép nhập `"__NULL__"`, query theo sentinel không còn phân biệt “null được thay thế” và “chuỗi thật”. Nên dành riêng sentinel và kiểm soát dữ liệu nguồn.
-- **Không làm thay đổi `_source` gốc:** thao tác tìm kiếm/aggregation có thể nhìn thấy sentinel, còn ứng dụng đọc `_source` thông thường vẫn thấy `null`.
-- **Không khôi phục được sự khác nhau giữa mọi dạng thiếu:** `null_value` không làm key vắng mặt và `[]` tự trở thành những sentinel riêng.
-- **Thay đổi cách index thường cần tái lập dữ liệu:** nếu thêm `null_value` sau khi có document cũ, các document đó không tự có indexed value tương ứng; cần đánh giá update mapping và reindex theo phiên bản.
+- **Supported field types only:** `keyword`, some numeric types, dates, or booleans support `null_value`; do not assume `text`, `object`, `nested`, or `dense_vector` support it.
+- **Substitute value must match type:** a `long` field cannot use the string `"__NULL__"` as a numeric value.
+- **Collision risk with real values:** if users can input `"__NULL__"`, sentinel queries can no longer distinguish "replaced null" from "real string." Reserve the sentinel and validate source data.
+- **Does not alter original `_source`:** searches/aggregations see the sentinel, while applications reading standard `_source` still see `null`.
+- **Cannot preserve every absence distinction:** `null_value` does not turn absent keys and `[]` into distinct sentinels automatically.
+- **Indexing changes require reprocessing:** adding `null_value` after older documents exist does not backfill them; evaluate mapping updates and versioned reindexing.
 
-Chỉ sử dụng `null_value` khi muốn **tìm kiếm hoặc phân tích null tường minh như một giá trị được quy ước**. Nếu cần tách chi tiết tất cả trạng thái JSON, trường phân loại riêng có thể phù hợp hơn.
+Use `null_value` only when you want to **search or analyze explicit nulls as a designated value**. If you need to separate all JSON states finely, a dedicated classification field may fit better.
 
-## 7. Khi nào `exists` cho kết quả khác dù `_source` có dữ liệu?
+## 7. When Does `exists` Differ Even Though `_source` Has Data?
 
-Các bảng trên giả định mapping `keyword` cơ bản. Nhưng `exists` thực tế xét **indexed value**, vì vậy những trường hợp sau cũng có thể khiến field không khớp:
+The tables above assume a basic `keyword` mapping. In practice, `exists` inspects **indexed values**, so these cases can also keep a field from matching:
 
-| Nguyên nhân | Ví dụ | Ảnh hưởng |
+| Cause | Example | Impact |
 |---|---|---|
-| Field không được lập chỉ mục và không có doc values | Mapping có cả `"index": false` và `"doc_values": false` trên kiểu hỗ trợ | `_source` có dữ liệu nhưng `exists` không khớp |
-| Giá trị quá dài, bị bỏ qua | Field `keyword` có `ignore_above` nhỏ; giá trị vượt ngưỡng | Giá trị vẫn có thể còn trong `_source` nhưng không được index |
-| Giá trị sai định dạng và được bỏ qua | Kiểu số/ngày có cấu hình `ignore_malformed` phù hợp | Document có thể ghi được nhưng field bị bỏ qua |
-| Mapping/ingest có chuyển đổi | Pipeline chuyển `""` thành `null`, xóa field hoặc thay sentinel | Cần xem dữ liệu **sau** ingest và mapping hiệu lực |
-| Field không tồn tại trong mapping/index được truy vấn | Truy vấn nhầm index hoặc alias | Kết quả `exists` có thể rỗng dù index khác có field |
+| Field unindexed and has no doc values | Mapping has both `"index": false` and `"doc_values": false` on supported type | `_source` holds data yet `exists` does not match |
+| Value too long, skipped | `keyword` field with small `ignore_above`; value exceeds limit | Value can stay in `_source` yet is unindexed |
+| Malformed value skipped | Numeric/date field with matching `ignore_malformed` config | Document writes successfully while field is skipped |
+| Mapping/ingest transformation | Pipeline converts `""` to `null`, drops field, or swaps sentinel | Must inspect data **after** ingest and effective mapping |
+| Field absent from queried index/mapping | Querying wrong index or alias | `exists` returns empty even if another index has the field |
 
-### Ví dụ `ignore_above`
+### Example `ignore_above`
 
-Tạo index thử phụ để quan sát (không thay đổi index của lab trước):
+Create a secondary test index to observe (without changing the previous lab index):
 
 ~~~http
 PUT /mapping-ignore-lab
@@ -403,27 +403,27 @@ GET /mapping-ignore-lab/_search
 }
 ~~~
 
-`code` dài năm ký tự, vượt `ignore_above: 4`, nên trong mapping minh họa nó có thể bị bỏ qua khi lập chỉ mục dù `_source.code` vẫn là `"ABCDE"`. Vì vậy sự hiện diện ở `_source` không bảo đảm `exists` khớp.
+`code` is five characters long, exceeding `ignore_above: 4`, so in this illustrative mapping it is skipped during indexing even though `_source.code` remains `"ABCDE"`. Hence presence in `_source` does not guarantee `exists` will match.
 
-Trong một số trường hợp giá trị bị bỏ qua được ghi nhận ở metadata như `_ignored`; hãy kiểm tra response và phiên bản Elasticsearch trước khi xây logic dựa vào metadata đó.
+In some cases, skipped values are recorded in metadata such as `_ignored`; check responses and your Elasticsearch version before building logic around that metadata.
 
-## 8. Chuỗi rỗng ở `keyword` và `text` không có cùng ý nghĩa truy vấn
+## 8. Empty Strings in `keyword` vs. `text` Have Different Query Semantics
 
-Hai field đều có thể nhận giá trị JSON `""`, nhưng mapping quyết định cách truy vấn:
+Both field types can accept JSON `""`, yet mapping determines query behavior:
 
-| Đặc điểm | `keyword` | `text` |
+| Characteristic | `keyword` | `text` |
 |---|---|---|
-| Mục đích điển hình | So khớp chính xác, filter, sort, aggregation | Tìm kiếm toàn văn qua analyzer |
-| `""` ở input | Một giá trị keyword rỗng có thể index | Analyzer có thể không tạo token tìm kiếm nào |
-| `term` với `""` | Có thể dùng để tìm literal empty keyword | Không phải cách tìm full-text và không nên suy luận kết quả tương tự |
-| `exists` | Giá trị chuỗi rỗng được coi là có indexed value theo quy tắc thông thường | Theo ngữ nghĩa indexed value của field và các tùy chọn mapping |
-| Tính hữu ích khi search | Hữu ích khi thực sự muốn lưu literal empty | Không có từ khóa có nghĩa để matching nếu analyzer phát ra 0 token |
+| Typical purpose | Exact matching, filtering, sorting, aggregation | Full-text search via analyzer |
+| `""` in input | An empty keyword value can be indexed | Analyzer may emit zero search tokens |
+| `term` with `""` | Can match literal empty keyword | Not a full-text lookup method; do not expect similar results |
+| `exists` | Empty string counts as having an indexed value under standard rules | Follows field's indexed-value semantics and mapping options |
+| Search usefulness | Useful when literal empty must be retained | No meaningful keywords to match if analyzer emits 0 tokens |
 
-Ví dụ, một analyzer có thể loại bỏ dấu câu, stop words hoặc chuỗi chỉ gồm khoảng trắng. Khi đó `match` có thể không tìm thấy token phù hợp, **không đồng nghĩa field bị bỏ khỏi JSON**. `exists` và `match` trả lời những câu hỏi khác nhau.
+For example, an analyzer may strip punctuation, stop words, or whitespace-only strings. Then `match` finds no matching tokens, **which does not mean the field was dropped from JSON**. `exists` and `match` answer different questions.
 
-Nếu cần vừa tìm toàn văn vừa quản lý trạng thái trống một cách rõ ràng, hãy cân nhắc **multi-field** hoặc một field `keyword`/cờ trạng thái riêng thay vì cố bắt `text` thể hiện mọi ngữ nghĩa.
+If you need both full-text search and explicit empty-state tracking, consider a **multi-field** or a separate `keyword`/status flag rather than forcing `text` to express every state.
 
-Ví dụ mapping multi-field:
+Example multi-field mapping:
 
 ~~~json
 {
@@ -443,11 +443,11 @@ Ví dụ mapping multi-field:
 }
 ~~~
 
-Với mapping này, truy vấn `match` thường hướng đến `title`, còn thao tác so khớp literal dùng `title.raw` nếu giá trị không vượt giới hạn `ignore_above`. Cấu hình analyzer tiếng Việt phải được đo bằng `_analyze` trên dữ liệu thực tế; không giả định việc biến `""` thành `null` giúp cải thiện relevance scoring.
+With this mapping, `match` queries typically target `title`, while literal comparisons use `title.raw` provided values do not exceed `ignore_above`. Vietnamese analyzer configs must be tested with `_analyze` on real data; do not assume converting `""` to `null` improves relevance scoring.
 
-## 9. Aggregation và dữ liệu rỗng
+## 9. Aggregations and Empty Data
 
-Trên field `tags` kiểu keyword của lab, có thể thống kê:
+On the lab's `keyword` field `tags`, we can aggregate:
 
 ~~~http
 GET /mapping-empty-lab/_search
@@ -464,17 +464,17 @@ GET /mapping-empty-lab/_search
 }
 ~~~
 
-Trên bộ dữ liệu trên, các bucket có thể bao gồm:
+On the dataset above, buckets may include:
 
-| Bucket key | Document đóng góp |
+| Bucket Key | Contributing Documents |
 |---|---|
 | `""` | D, I |
 | `" "` | H |
 | `"java"` | F, G |
 
-Document A, B, C, E không có indexed value cho `tags` nên không đóng góp bucket theo field này. Trong `terms` aggregation, field đa giá trị có thể đóng góp vào nhiều bucket khác nhau; đây là cách đếm document theo term, **không** phải đếm số phần tử của mọi mảng trong `_source`.
+Documents A, B, C, and E have no indexed value for `tags`, so they contribute to no bucket on this field. In a `terms` aggregation, multi-value fields can contribute to multiple buckets; this counts documents per term, **not** array element counts across `_source`.
 
-### Dùng `missing` trong aggregation
+### Using `missing` in Aggregations
 
 ~~~http
 GET /mapping-empty-lab/_search
@@ -492,26 +492,26 @@ GET /mapping-empty-lab/_search
 }
 ~~~
 
-Khi dùng `missing`, document không có giá trị cho field được xử lý như thể có giá trị được chỉ định **trong phép aggregation đó**. Với dữ liệu minh họa, nhóm thiếu có thể gồm A, B, C, E. `missing` của aggregation **không viết lại index**, không phải `null_value` của mapping và không chứng minh cả bốn document thiếu vì cùng một nguyên nhân.
+With `missing`, documents lacking a value for the field are grouped as if they had the specified value **during that aggregation**. On the sample data, the missing bucket includes A, B, C, and E. Aggregation `missing` **does not rewrite the index**, is not mapping `null_value`, and does not prove all four documents are missing for the same reason.
 
-Nếu muốn đếm đúng từng loại *vắng key/null/[]/""*, dùng trường trạng thái được chuẩn hóa lúc ingest hoặc phân tích dữ liệu `_source` bên ngoài Elasticsearch thay vì gán một nhãn “missing” chung.
+If you need exact counts of *absent key / null / [] / ""*, use a normalized status field populated at ingest or analyze `_source` externally instead of assigning a single generic "missing" label.
 
-## 10. Thiết kế hợp đồng dữ liệu khi tích hợp Java/Spring Data Elasticsearch
+## 10. Designing Data Contracts for Java/Spring Data Elasticsearch Integration
 
-Lớp API nên quyết định từ sớm bốn trạng thái này có **khác ý nghĩa nghiệp vụ** hay không:
+The API layer should decide early whether these four states carry **different business meanings**:
 
-| Trạng thái | Có thể có ý nghĩa nghiệp vụ | Chiến lược |
+| State | Potential Business Meaning | Strategy |
 |---|---|---|
-| Không gửi key | Client chưa cung cấp/không cập nhật field | Giữ khác null ở DTO cập nhật từng phần |
-| `null` | Chủ động xóa giá trị hoặc “chưa biết” | Quy ước rõ tác động cho create và patch |
-| `[]` | Danh sách đã được gửi và xác nhận không có phần tử | Cho phép lưu `[]` ở nguồn; nếu cần filter, thêm field `tag_count=0` |
-| `""` | Chuỗi rỗng do biểu mẫu hoặc giá trị được chấp nhận | Tùy nghiệp vụ: trim rồi chuẩn hóa thành null/loại bỏ, hoặc giữ nguyên |
+| Key not sent | Client omitted/did not update field | Keep distinct from null in partial-update DTOs |
+| `null` | Explicitly clear value or "unknown" | Define clear semantics for create and patch |
+| `[]` | List explicitly sent and confirmed empty | Keep `[]` in source; add `tag_count=0` if filtering needed |
+| `""` | Empty string from form or accepted value | Per business logic: trim & normalize to null/omit, or preserve |
 
-Đặc biệt với HTTP PATCH/partial update: **vắng field** thường có thể mang nghĩa “không thay đổi”, còn **field `null`** có thể mang nghĩa “xóa giá trị”. Không để bước serialize tự động gộp hai trạng thái này nếu hợp đồng API yêu cầu phân biệt.
+Especially with HTTP PATCH/partial updates: an **absent field** often means "unchanged," whereas **`null`** means "clear value." Do not let serialization silently merge these two states if the API contract distinguishes them.
 
-### 10.1. Phân biệt trong Java bằng Jackson
+### 10.1. Distinguishing in Java With Jackson
 
-Ví dụ code khái niệm dùng Jackson `JsonNode`, phù hợp cho dữ liệu đầu vào JSON cần phân loại trước khi gửi Elasticsearch:
+Conceptual Java snippet using Jackson `JsonNode`, suited for classifying JSON inputs before sending to Elasticsearch:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -521,7 +521,7 @@ enum TagState {
 }
 
 static TagState classifyTags(JsonNode root) {
-    // has() trả false nếu key vắng; true khi key có và value là JSON null.
+    // has() returns false if key is absent; true when key exists with JSON null value.
     if (!root.has("tags")) {
         return TagState.ABSENT;
     }
@@ -540,21 +540,21 @@ static TagState classifyTags(JsonNode root) {
 }
 ~~~
 
-Code cố ý phân loại `[null]` vào `PRESENT` ở nghĩa **JSON có phần tử**. Nếu mục tiêu là “có phần tử tạo indexed value” thì cần một bước kiểm tra sâu hơn hoặc chuẩn hóa phần tử null trước khi lưu. Việc hai định nghĩa “present” khác nhau là nguyên nhân của rất nhiều bug.
+This code intentionally classifies `[null]` as `PRESENT` in the sense of **"JSON array has elements."** If the goal is "has an element producing an indexed value," perform a deeper check or sanitize null elements before saving. Conflating those two definitions of "present" causes many bugs.
 
-Lưu ý `JsonNode.hasNonNull("tags")` **không** thể dùng thay cho `has("tags")` nếu muốn phát hiện `null` tường minh, vì `hasNonNull` trả false cho cả key vắng mặt lẫn key có giá trị null.
+Note that `JsonNode.hasNonNull("tags")` **cannot** replace `has("tags")` when detecting explicit `null`, because `hasNonNull` returns false for both absent keys and null-valued keys.
 
-### 10.2. Đừng để serializer làm mất trạng thái không chủ ý
+### 10.2. Do Not Let Serializers Drop States Unintentionally
 
-Ở ứng dụng Spring Boot/Jackson:
+In Spring Boot/Jackson applications:
 
-- Các cấu hình như `@JsonInclude(Include.NON_NULL)` có thể loại những field null khỏi JSON đầu ra.
-- `Include.NON_EMPTY` còn có thể loại một số chuỗi/mảng/collection rỗng.
-- `Map.get("tags") == null` không phân biệt map không có key với map có key gắn null; dùng `containsKey` khi cần.
-- DTO create và DTO patch có thể cần hợp đồng riêng để tránh đánh đồng “không gửi field” với “gửi null”.
-- Spring Data Elasticsearch entity mapping chỉ chi phối cách ứng dụng ánh xạ document; quy tắc indexed value, `exists` và `null_value` vẫn do Elasticsearch quyết định.
+- Annotations like `@JsonInclude(Include.NON_NULL)` strip null fields from outgoing JSON.
+- `Include.NON_EMPTY` can also strip empty strings, arrays, or collections.
+- `Map.get("tags") == null` cannot distinguish a missing key from a key mapped to null; use `containsKey` when needed.
+- Create DTOs and Patch DTOs may need separate contracts to avoid conflating "field omitted" with "null sent."
+- Spring Data Elasticsearch entity mappings only govern how the app maps documents; indexed-value, `exists`, and `null_value` rules remain governed by Elasticsearch.
 
-Nếu sản phẩm cần phân tích bốn trạng thái bằng Query DSL/aggregation, có thể tạo field trạng thái riêng khi ingest:
+If the product needs to analyze all four states with Query DSL/aggregations, populate a dedicated status field at ingest:
 
 ~~~json
 {
@@ -565,7 +565,7 @@ Nếu sản phẩm cần phân tích bốn trạng thái bằng Query DSL/aggreg
 }
 ~~~
 
-Mapping dự kiến cho `tags_state` là `keyword`, cho `tags_count` là kiểu số nguyên. Query:
+Expected mapping: `keyword` for `tags_state`, integer numeric type for `tags_count`. Query:
 
 ~~~http
 GET /articles-with-state/_search
@@ -578,70 +578,70 @@ GET /articles-with-state/_search
 }
 ~~~
 
-Yêu cầu trên chỉ chạy khi **đã tạo index `articles-with-state` với mapping và dữ liệu chứa `tags_state`**; đó là ví dụ thiết kế của ứng dụng, không phải một index được tạo ở lab trước. Trạng thái như `ABSENT`, `EXPLICIT_NULL`, `EMPTY_ARRAY`, `EMPTY_STRING` là do ứng dụng tự định nghĩa và phải được cập nhật nhất quán khi document thay đổi.
+This request runs only after **creating the `articles-with-state` index with a mapping and data containing `tags_state`**; it is an application design example, not an index created in the earlier lab. States such as `ABSENT`, `EXPLICIT_NULL`, `EMPTY_ARRAY`, and `EMPTY_STRING` are defined by the application and must be updated consistently when documents change.
 
-### 10.3. Ingest pipeline có thể chuẩn hóa nhưng phải có hợp đồng
+### 10.3. Ingest Pipelines Can Normalize, Yet Require a Contract
 
-Nếu sản phẩm xem `""`, `" "` và `null` là cùng một dạng “chưa nhập”, pipeline có thể trim/đổi chúng về một trạng thái chung trước khi index. Nếu sản phẩm cần phân biệt “chưa có” với “đã xóa”, không được gộp chúng vô điều kiện.
+If a product treats `""`, `" "`, and `null` identically as "not entered," an ingest pipeline can trim/normalize them to one unified state before indexing. If the product must distinguish "never provided" from "cleared," never merge them unconditionally.
 
-Để giữ tính đúng đắn, tài liệu thiết kế nên quy định:
+To keep behavior sound, design documentation should specify:
 
-1. Trạng thái nào API nhận và trạng thái nào bị từ chối bằng validation.
-2. Khi create/update/patch, mỗi trạng thái làm thay đổi dữ liệu nguồn như thế nào.
-3. Khi sync Elasticsearch, có lưu `_source` nguyên bản, chuẩn hóa trước, hay bổ sung các field trạng thái?
-4. Query nào dùng `exists`, query nào dùng `term`, query nào cần trường `tags_state` riêng?
-5. Thay mapping/normalization sau này có cần reindex và kiểm thử hồi quy không?
+1. Which states the API accepts and which are rejected by validation.
+2. During create/update/patch, how each state modifies source data.
+3. During Elasticsearch sync, whether `_source` is stored verbatim, normalized beforehand, or enriched with status fields.
+4. Which queries use `exists`, which use `term`, and which require a dedicated `tags_state` field.
+5. Whether future mapping/normalization changes require reindexing and regression tests.
 
-## 11. Những ngộ nhận thường gặp
+## 11. Common Misconceptions
 
-| Ngộ nhận | Thực tế | Cách làm đúng |
+| Misconception | Reality | Proper Practice |
 |---|---|---|
-| “`exists` kiểm tra key trong `_source`” | `exists` kiểm tra indexed value | Đọc cả mapping và input; dùng trường trạng thái nếu cần |
-| “`null` giống chuỗi `"null"`” | Một bên là JSON null, một bên là chuỗi thật | Không tự thay null thành text `"null"` |
-| “`[]` giống `[""]`” | Một bên không có phần tử; một bên có chuỗi rỗng | Kiểm tra cả cấu trúc mảng lẫn dữ liệu phần tử |
-| “`""` sẽ không khớp `exists`” | Ở `keyword` thường khớp `exists` | Chuẩn hóa khi ingest nếu nghiệp vụ muốn coi là thiếu |
-| “Có `null_value` thì key vắng mặt và `[]` cũng được thay” | `null_value` chỉ xử lý giá trị null theo quy tắc field | Xây quy ước nguồn hoặc field trạng thái riêng |
-| “Sửa mapping là dữ liệu cũ tự được index lại” | Dữ liệu cũ không tự tái lập chỉ mục | Lập kế hoạch index mới/reindex khi cần |
-| “`_source` có giá trị thì search chắc chắn tìm được” | Có thể bị `ignore_above`, `index:false` hoặc ingest/mapping khác | Kiểm tra `_mapping`, `_ignored` và query thật |
-| “`match` trên text và `term` trên keyword giống nhau với chuỗi rỗng” | Analyzer và cách index khác nhau | Thiết kế field theo loại truy vấn |
-| “`missing` aggregation xác định chính xác mọi kiểu dữ liệu thiếu” | Gộp các document không có indexed value thành một giá trị tính toán | Định nghĩa field trạng thái theo nghiệp vụ |
-| “Jackson luôn giữ null và mảng rỗng khi serialize” | Tùy cấu hình `JsonInclude` | Kiểm thử JSON thực sự gửi đến Elasticsearch |
+| “`exists` checks keys in `_source`” | `exists` checks indexed values | Inspect both mapping and input; add status fields if needed |
+| “`null` is like the string `"null"`” | One is JSON null, the other is a real string | Never automatically convert null into text `"null"` |
+| “`[]` is like `[""]`” | One has zero elements; the other has an empty string | Check both array structure and element values |
+| “`""` will not match `exists`” | On `keyword` it usually matches `exists` | Normalize at ingest if business treats it as missing |
+| “With `null_value`, missing keys and `[]` get replaced too” | `null_value` only handles null values per field rules | Establish source conventions or dedicated status fields |
+| “Updating the mapping reindexes old data automatically” | Old data is not automatically reindexed | Plan new index/reindexing when needed |
+| “If `_source` has a value, search is guaranteed to find it” | Can be skipped by `ignore_above`, `index:false`, or ingest/mapping | Inspect `_mapping`, `_ignored`, and actual queries |
+| “`match` on `text` and `term` on `keyword` behave the same on empty strings” | Analyzers and indexing differ | Design fields according to query type |
+| “Aggregation `missing` accurately identifies all missing-data kinds” | Groups all documents without indexed values under one computed key | Define business-level status fields |
+| “Jackson always preserves nulls and empty arrays during serialization” | Depends on `JsonInclude` config | Test the exact JSON actually sent to Elasticsearch |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-1. Với mapping `keyword` mặc định, `exists(tags)` khớp những document nào trong bộ A–I? Vì sao không khớp B và C?
-2. Sự khác nhau giữa “field tồn tại trong `_source`” và “field có indexed value” là gì?
-3. `tags: [null, "java"]` và `tags: [null]` khác nhau như thế nào khi chưa cấu hình `null_value`?
-4. Với `status_optional` có `null_value: "__NULL__"`, vì sao B khớp `exists` dù `_source` chứa `null`?
-5. Vì sao `tags: []` không được `null_value` tự thay bằng sentinel?
-6. Truy vấn `term` với `tags: ""` khác `must_not exists(tags)` thế nào?
-7. Dựa trên lab, bucket `""` trong `terms` aggregation xuất hiện từ những document nào?
-8. Khi API nhận PATCH không có key `tags`, nó khác JSON `{"tags": null}` ra sao?
-9. Nếu một field có giá trị `"ABCDE"` trong `_source` nhưng `ignore_above: 4`, vì sao `exists` có thể trả false?
-10. Tại sao dùng `Map.get` hoặc `JsonNode.hasNonNull` là chưa đủ để phân biệt “không có key” với “null tường minh”?
-11. Hãy thiết kế `tags_state` và `tags_count` cho document `{"tags": []}`. Nếu document cập nhật thành `{"tags": ["java"]}`, những field nào cần thay đổi?
-12. Một hệ thống tìm kiếm tiếng Việt có field `title` là `text`. Vì sao việc `match` không có kết quả không đủ để kết luận `title` vắng mặt?
+1. With default `keyword` mapping, which documents in set A–I does `exists(tags)` match? Why does it not match B and C?
+2. What is the difference between "field present in `_source`" and "field has an indexed value"?
+3. How do `tags: [null, "java"]` and `tags: [null]` differ when `null_value` is not configured?
+4. With `status_optional` having `null_value: "__NULL__"`, why does B match `exists` even though `_source` holds `null`?
+5. Why isn't `tags: []` automatically replaced with the sentinel by `null_value`?
+6. How does a `term` query with `tags: ""` differ from `must_not exists(tags)`?
+7. Based on the lab, which documents produce the `""` bucket in the `terms` aggregation?
+8. When an API receives a PATCH omitting the `tags` key, how does that differ from JSON `{"tags": null}`?
+9. If a field has value `"ABCDE"` in `_source` yet `ignore_above: 4`, why can `exists` return false?
+10. Why are `Map.get` or `JsonNode.hasNonNull` insufficient to distinguish "missing key" from "explicit null"?
+11. Design `tags_state` and `tags_count` for document `{"tags": []}`. If the document updates to `{"tags": ["java"]}`, which fields must change?
+12. A Vietnamese search system has `title` as `text`. Why is `match` returning no results insufficient to conclude `title` is absent?
 
-### Bài tập tình huống
+### Scenario Exercise
 
-Ứng dụng tuyển dụng có field `skills` với dữ liệu từ ba nguồn: API Java, CSV và biểu mẫu web. CSV thường gửi `""`, biểu mẫu gửi `[]` khi không chọn kỹ năng, còn API Java có thể bỏ hẳn field. Nhóm phân tích cần biết riêng số hồ sơ **chưa được cung cấp kỹ năng**, **đã xác nhận không có kỹ năng** và **có kỹ năng**.
+A recruitment application has a `skills` field fed from three sources: a Java API, CSV imports, and web forms. CSVs often send `""`, web forms send `[]` when no skills are selected, and the Java API may omit the field entirely. The analytics team wants separate counts for profiles **not yet provided skills**, **confirmed no skills**, and **having skills**.
 
-Hãy đề xuất hợp đồng dữ liệu, quy tắc chuẩn hóa, mapping và tối thiểu ba Query DSL để báo cáo từng nhóm đúng nghĩa. Giải thích vì sao chỉ dùng `exists(skills)` là không đủ, và đưa ra phương án kiểm thử với document thiếu key, null, mảng rỗng, chuỗi rỗng, một chuỗi và mảng đa giá trị.
+Propose a data contract, normalization rules, mapping, and at least three Query DSL queries to report each group accurately. Explain why `exists(skills)` alone is insufficient, and outline test cases covering missing keys, null, empty arrays, empty strings, single strings, and multi-value arrays.
 
-### Dọn tài nguyên lab
+### Lab Resource Cleanup
 
 ~~~http
 DELETE /mapping-empty-lab
 DELETE /mapping-ignore-lab
 ~~~
 
-Chỉ xóa index thử nghiệm đã tạo trong môi trường phát triển. Xác nhận tên index và không có dữ liệu cần giữ trước khi thực hiện.
+Delete only test indices created in a development environment. Verify index names and confirm no retained data exists before executing.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Elastic: Exists query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-exists-query) — ngữ nghĩa indexed value, trường hợp null/[]/chuỗi rỗng và `must_not exists`.
-- [Elastic: Null value](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/null-value) — `null_value`, giới hạn kiểu dữ liệu và khác biệt với `_source`.
-- [Elastic: Arrays](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/array) — không có kiểu array riêng, cách xử lý null và mảng rỗng.
-- [Elastic: Keyword field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/keyword) — `keyword`, `ignore_above`, `null_value` và các tham số mapping.
+- [Elastic: Exists query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-exists-query) — indexed value semantics, null/[]/empty-string cases, and `must_not exists`.
+- [Elastic: Null value](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/null-value) — `null_value`, data type restrictions, and differences from `_source`.
+- [Elastic: Arrays](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/array) — no separate array type, handling nulls and empty arrays.
+- [Elastic: Keyword field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/keyword) — `keyword`, `ignore_above`, `null_value`, and mapping parameters.
 
-**Tiêu chí hoàn thành:** Người học tự giải thích được bốn trạng thái JSON, dự đoán đúng kết quả `exists`/`term`/`terms aggregation` trong lab, chỉ ra tác động của `null_value` và `ignore_above`, đồng thời thiết kế được cách bảo toàn ngữ nghĩa khi ingest từ Java/Spring Data Elasticsearch. Bài thực hành cần được xác minh trên phiên bản Elasticsearch cụ thể trước khi dùng trong production.
+**Completion Criteria:** Learners can explain the four JSON states, accurately predict `exists`/`term`/`terms` aggregation outputs in the lab, point out the effects of `null_value` and `ignore_above`, and design ingestion pipelines from Java/Spring Data Elasticsearch that preserve semantics. Lab exercises should be verified on your specific Elasticsearch version before production use.

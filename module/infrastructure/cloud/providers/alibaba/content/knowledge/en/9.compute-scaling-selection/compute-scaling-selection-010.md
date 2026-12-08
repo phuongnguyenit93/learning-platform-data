@@ -1,186 +1,187 @@
-# Đánh giá GPU và compute chuyên dụng cho xử lý theo lô trên Alibaba Cloud
+# Evaluating GPU and Specialized Compute for Batch Processing on Alibaba Cloud
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and objectives
 
-Một hệ thống thương mại điện tử có thể cần xử lý 500.000 ảnh sản phẩm mỗi đêm, dựng thumbnail nhiều kích thước, nhận diện đối tượng bằng mô hình AI, làm sạch dữ liệu log hoặc huấn luyện mô hình gợi ý. Các tác vụ này khác API phục vụ người dùng theo thời gian thực: chúng thường có **đầu vào xác định, kết thúc sau khi xử lý xong, có hạn chót (deadline)** và có thể chia thành nhiều công việc độc lập.
+An e-commerce platform may need to process 500,000 product images nightly, generate multi-size thumbnails, run AI object detection, sanitize logs, or train recommendation models. Unlike real-time user-facing APIs, these tasks typically have **bounded inputs, terminate upon completion, carry deadlines**, and can be split into independent work units.
 
-Bài học **“Đánh giá GPU và compute chuyên dụng cho xử lý theo lô”** thuộc chương **Co giãn và lựa chọn compute**, mô-đun **CLOUD_PROVIDERS_ALIBABA**. Nó nối phần VPC/ECS/OSS/RDS với container, serverless, xử lý sự kiện, giám sát và kiểm soát chi phí. Trọng tâm không phải “GPU luôn nhanh hơn CPU”, mà là **chọn đúng phần cứng, phương thức vận hành và kiến trúc job để hoàn tất khối lượng công việc đúng hạn với chi phí hợp lý**.
+This lesson, **"Evaluating GPU and Specialized Compute for Batch Processing"**, belongs to the **Compute Scaling and Selection** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. It bridges VPC/ECS/OSS/RDS with containers, serverless, event processing, monitoring, and cost control. The focus is not "GPUs are always faster than CPUs," but **choosing the right hardware, operating model, and job architecture to finish workloads on time at a sensible cost**.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt batch, online serving, streaming và tác vụ HPC phân tán.
-2. Nhận diện workload cần CPU tối ưu, memory-optimized, GPU, bare metal hoặc cụm HPC.
-3. So sánh ECS GPU, GPU container trên ACK/ECI, PAI-DLC, Elastic High Performance Computing (E-HPC) và ECS Auto Scaling.
-4. Đánh giá **GPU compute, VRAM, CPU/RAM, storage I/O, network, dependency, quota và region** trước khi chọn instance.
-5. Thiết kế batch pipeline dùng OSS và một hàng đợi/orchestrator, có checkpoint, retry và khả năng chạy lại.
-6. Xây dựng benchmark cùng dữ liệu và SLA; tính **chi phí cho một đơn vị công việc thành công** thay vì chỉ xem giá/giờ.
-7. Đề xuất kế hoạch Spot/Pay-as-you-go, capacity fallback, quan sát vận hành và thu hồi tài nguyên.
+1. Distinguish batch processing, online serving, streaming, and distributed HPC workloads.
+2. Identify workloads needing compute-optimized CPUs, memory-optimized instances, GPUs, bare metal, or HPC clusters.
+3. Compare ECS GPU, GPU containers on ACK/ECI, PAI-DLC, Elastic High Performance Computing (E-HPC), and ECS Auto Scaling.
+4. Evaluate **GPU compute, VRAM, CPU/RAM, storage I/O, networking, dependencies, quotas, and regions** before selecting instances.
+5. Design a batch pipeline using OSS and a queue/orchestrator with checkpoints, retries, and safe replayability.
+6. Build benchmarks with identical data and SLAs; compute **cost per verified output** instead of looking solely at hourly rates.
+7. Propose Spot/Pay-as-you-go plans, capacity fallbacks, operational monitoring, and resource cleanup.
 
-**Phạm vi:** phần cứng và điều phối job. Bài không nhằm biến một workload Java/Spring Boot đơn giản thành bài toán machine learning; GPU chỉ là một lựa chọn khi đặc điểm tính toán thực sự phù hợp.
+**Scope:** hardware and job orchestration. This lesson does not aim to turn a simple Java/Spring Boot workload into a machine learning problem; GPUs are only an option when computational traits truly warrant them.
 
-## 2. Hiểu đúng “xử lý theo lô” (batch processing)
+## 2. Understanding "batch processing" properly
 
-Batch là cách chạy một tập công việc ở thời điểm hoặc theo lịch định trước, không yêu cầu trả kết quả tức thì cho từng HTTP request. Ví dụ:
+Batch processing runs a bounded set of tasks at a scheduled or triggered time without requiring instant per-HTTP-request responses. Examples:
 
-- Chuyển đổi 100.000 ảnh JPEG sang WebP vào ban đêm.
-- Nhận dạng hình ảnh/video bằng model đã huấn luyện rồi ghi metadata vào OSS/RDS.
-- Tổng hợp log từ OSS và tính báo cáo cuối ngày.
-- Huấn luyện mô hình ML trong vài giờ, lưu checkpoint định kỳ.
-- Dựng khung hình 3D, giải hệ phương trình khoa học hoặc mô phỏng Monte Carlo.
-- Xử lý dữ liệu ETL, nén/giải nén hoặc mã hóa hàng triệu tệp.
+- Converting 100,000 JPEG images to WebP overnight.
+- Running inference on images/videos with a trained model and writing metadata to OSS/RDS.
+- Aggregating logs from OSS into end-of-day reports.
+- Training ML models over several hours with periodic checkpoints.
+- Rendering 3D frames, solving scientific equations, or running Monte Carlo simulations.
+- Running ETL, compression/decompression, or encryption across millions of files.
 
-| Loại tải | Đặc điểm | Thiết kế compute phù hợp |
+| Load type | Characteristics | Suitable compute design |
 |---|---|---|
-| Online API | Độ trễ từng request, chạy liên tục | ECS/ACK/Function Compute có autoscaling và health check |
-| Batch độc lập | Nhiều file/record, hoàn thành trước deadline | CPU/GPU worker co giãn, ECS/ECI/ACK Jobs |
-| Batch có phụ thuộc | Stage A → B → C, retry theo bước | Workflow/DAG + scheduler + lưu trạng thái |
-| AI training | Model, dataset lớn, GPU/VRAM, checkpoint | ECS GPU, PAI-DLC, E-HPC nếu có yêu cầu HPC |
-| HPC tightly coupled | Các tiến trình giao tiếp tốc độ cao/MPI | E-HPC, SCC/bare metal, mạng và storage phù hợp |
-| Streaming liên tục | Sự kiện đến liên tục, cửa sổ thời gian | Dịch vụ stream/event và consumer ổn định; chỉ tách batch khi phù hợp |
+| Online API | Per-request latency, runs continuously | ECS/ACK/Function Compute with autoscaling and health checks |
+| Independent batch | Many files/records, finishes before deadline | Elastic CPU/GPU workers, ECS/ECI/ACK Jobs |
+| Dependent batch | Stage A -> B -> C, per-step retries | Workflow/DAG + scheduler + persisted state |
+| AI training | Models, large datasets, GPU/VRAM, checkpoints | ECS GPU, PAI-DLC, E-HPC if HPC requirements apply |
+| Tightly coupled HPC | High-speed inter-process/MPI communication | E-HPC, SCC/bare metal, specialized network and storage |
+| Continuous streaming | Continuous events, time windows | Stream/event services and steady consumers; split batches only where fitting |
 
-**Đặc điểm có lợi cho GPU:** phép toán vector/matrix lớn, đủ dữ liệu để chạy song song, kernel GPU hiệu quả, dữ liệu/batch đủ lớn để bù thời gian khởi tạo và copy từ CPU sang GPU.
+**Traits favoring GPUs:** large vector/matrix math, ample parallelizable data, efficient GPU kernels, and batches large enough to amortize startup and CPU-to-GPU copy overhead.
 
-**Đặc điểm có thể không phù hợp GPU:** số lượng công việc ít, thao tác I/O lớn so với compute, logic phân nhánh/tuần tự, đọc hàng triệu file nhỏ từ mạng, mô hình quá nhỏ hoặc code/library không dùng GPU.
+**Traits disfavoring GPUs:** small job counts, heavy I/O relative to compute, branch-heavy/sequential logic, fetching millions of tiny files over the network, tiny models, or code/libraries lacking GPU acceleration.
 
-### 2.1. Các chỉ số cần biết trước khi chọn máy
+### 2.1. Metrics needed before selecting machines
 
-| Chỉ số | Ví dụ | Vai trò |
+| Metric | Example | Role |
 |---|---|---|
-| Input volume | 500.000 ảnh/ngày, 2 TiB dữ liệu | Sizing throughput và storage |
-| Deadline | Hoàn thành trong 4 giờ | Tính số worker tối thiểu |
-| Đơn vị song song | 1 ảnh/job, 500 ảnh/shard | Chọn queue, kích cỡ job |
-| Compute profile | Decode JPEG, resize, inference | Đo phần CPU/GPU và I/O |
-| Peak memory / VRAM | 12 GiB host RAM, 8 GiB VRAM | Chọn instance type |
-| Runtime phân vị | p50 300 ms, p95 1,5 s/tệp | Tính công suất bảo thủ |
-| Data locality | OSS Singapore, ECS Singapore | Giảm độ trễ, egress và bottleneck |
-| Recovery budget | Cho phép chạy lại 2% job | Chọn Spot, checkpoint/retry |
-| Success definition | Đầu ra đúng, không thiếu/trùng | Thiết kế idempotency và kiểm tra dữ liệu |
-| Cost budget | Số tiền/100.000 tệp | So sánh phương án theo kết quả |
+| Input volume | 500,000 images/day, 2 TiB data | Sizing throughput and storage |
+| Deadline | Finish within 4 hours | Calculating minimum workers |
+| Parallelism unit | 1 image/job, 500 images/shard | Choosing queues and job granularity |
+| Compute profile | JPEG decode, resize, inference | Measuring CPU/GPU vs. I/O share |
+| Peak memory / VRAM | 12 GiB host RAM, 8 GiB VRAM | Selecting instance types |
+| Percentile runtime | p50 300 ms, p95 1.5 s/file | Conservative capacity sizing |
+| Data locality | OSS Singapore, ECS Singapore | Reducing latency, egress, and bottlenecks |
+| Recovery budget | Tolerates re-running 2% of jobs | Guiding Spot, checkpoints/retries |
+| Success definition | Accurate outputs, zero missing/duplicates | Designing idempotency and data verification |
+| Cost budget | Spend per 100,000 files | Comparing options by outcome |
 
-Không tính số node chỉ theo **tổng dữ liệu / băng thông lý thuyết**. Năng suất thực còn phụ thuộc tải dữ liệu, warm-up, kích cỡ batch, hiệu suất code, lượng file lỗi và số lần retry.
+Never calculate node counts solely from **total data size / theoretical bandwidth**. Real throughput depends on data loading, warm-up, batch sizes, code efficiency, bad files, and retries.
 
-## 3. Những họ tài nguyên compute cần so sánh
+## 3. Compute families to compare
 
-Alibaba Cloud có nhiều lựa chọn; tên family, đời GPU và khả dụng thay đổi theo **region, zone, quota và thời điểm**. Cần kiểm tra trang *Instance families* và *ECS instance type selection* trước khi quyết định.
+Alibaba Cloud offers many options; family names, GPU generations, and availability change by **region, zone, quota, and time**. Consult *Instance families* and *ECS instance type selection* pages before deciding.
 
-| Nhóm | Ví dụ | Điểm mạnh | Giới hạn cần đánh giá |
+| Group | Examples | Strengths | Limits to evaluate |
 |---|---|---|---|
-| General-purpose ECS | Họ **g** hoặc universal **u** phù hợp | Nhiều CPU/RAM cân đối | Không có CUDA GPU |
-| Compute-optimized ECS | Họ **c** / high-frequency **hfc** | CPU throughput, tác vụ nhiều luồng | Không thay GPU cho tensor compute lớn |
-| Memory-optimized ECS | Họ **r** | Dataset, cache và xử lý in-memory | RAM nhiều nhưng CPU/I/O có thể thành bottleneck |
-| Local storage/big data | Họ **i** / **d** được hỗ trợ | I/O cục bộ, data-intensive | Local disk có vòng đời/rủi ro khác ESSD; hạn chế đổi type |
-| GPU compute ECS | **gn**, ví dụ gn7i, gn7e, gn8is, gn9gc | ML training/inference, CUDA, render/GPGPU | VRAM, GPU-hour cost, quota, driver, CPU/GPU ratio |
-| vGPU/shared GPU | **vgn/sgn** theo tính năng | Phân chia GPU cho workload nhẹ/đồ họa | Isolation, hiệu năng và quyền truy cập GPU khác full GPU |
-| GPU bare metal / SCC | **ebmgn**, **scc** phù hợp | Workload quy mô lớn, interconnect/HPC | Chi phí, topology và yêu cầu vận hành |
-| ECI GPU | Elastic Container Instance chỉ định GPU instance type | Batch container ngắn hạn, ít quản lý node | Instance type/driver được hỗ trợ tùy region |
-| PAI-DLC | Managed AI training jobs trên GPU | Workflow huấn luyện, framework phân tán | Phù hợp AI; không mặc định dành cho ETL tùy ý |
-| E-HPC | Cluster scheduler Slurm/OpenPBS, E-HPC Instant | HPC/batch queue, quản lý job, chia sẻ compute | Thiết kế cluster, queue, filesystem và dữ liệu |
-| ACK GPU nodes | Kubernetes Job trên node GPU | Tận dụng hệ sinh thái container và job scheduling | Vận hành ACK, device plugin, quota, lifecycle node |
+| General-purpose ECS | **g** family or suitable universal **u** | Balanced CPU/RAM | No CUDA GPUs |
+| Compute-optimized ECS | **c** family / high-frequency **hfc** | High CPU throughput, multi-threaded tasks | Cannot replace GPUs for large tensor compute |
+| Memory-optimized ECS | **r** family | Large datasets, caches, in-memory processing | High RAM, though CPU/I/O can still bottleneck |
+| Local storage/big data | Supported **i** / **d** families | Fast local I/O, data-intensive | Local disks differ in lifecycle/risk from ESSD; limited type changes |
+| GPU compute ECS | **gn**, e.g., gn7i, gn7e, gn8is, gn9gc | ML training/inference, CUDA, rendering/GPGPU | VRAM, GPU-hour cost, quotas, drivers, CPU/GPU ratio |
+| vGPU/shared GPU | Supported **vgn/sgn** | Splits GPUs for light/graphics workloads | Isolation, throughput, and GPU access differ from full GPUs |
+| GPU bare metal / SCC | Suitable **ebmgn**, **scc** | Massive workloads, high-speed interconnects/HPC | Cost, topology, and operational overhead |
+| ECI GPU | Elastic Container Instance specifying GPU instance type | Short-lived container batches, low node management | Supported instance types/drivers vary by region |
+| PAI-DLC | Managed GPU AI training jobs | Training workflows, distributed frameworks | Built for AI; not a default fit for arbitrary ETL |
+| E-HPC | Slurm/OpenPBS cluster schedulers, E-HPC Instant | HPC/batch queues, job scheduling, shared compute | Cluster, queue, filesystem, and data design |
+| ACK GPU nodes | Kubernetes Jobs on GPU nodes | Leverages container ecosystem and job scheduling | ACK operations, device plugins, quotas, node lifecycles |
 
-### 3.1. Phân biệt các family GPU để tránh sai kỳ vọng
+### 3.1. Distinguishing GPU families to avoid false expectations
 
-Trong tài liệu GPU ECS, **gn7i** có loại GPU **NVIDIA A10 (24 GiB VRAM/card)**, **gn8is** sử dụng **NVIDIA L20 (48 GiB/card)** ở các region được cung cấp, còn các family khác có thể có GPU memory và compute khác. Không suy luận khả năng chạy từ tên **gn** đơn thuần; phải đọc dòng type cụ thể để biết:
+In GPU ECS docs, **gn7i** carries **NVIDIA A10 (24 GiB VRAM/card)** and **gn8is** carries **NVIDIA L20 (48 GiB/card)** in supported regions, while other families offer different GPU memory and compute specs. Never infer capabilities from the **gn** prefix alone; inspect the exact instance type to verify:
 
-- Số **GPU vật lý**, model và VRAM **mỗi card** (không cộng VRAM tùy ý khi model không hỗ trợ sharding).
-- Hỗ trợ precision như FP32/FP16/BF16/FP8, Tensor Cores và phiên bản CUDA/framework.
-- Số vCPU, host RAM, network bandwidth/PPS, disk IOPS và giới hạn ENI.
-- Giao tiếp giữa GPU/node như NVLink hoặc RDMA/eRDMA nếu workload thật sự cần.
-- Driver được hỗ trợ, image/OS, tính khả dụng của resource và giới hạn billing/instance change.
+- Physical **GPU count**, GPU model, and VRAM **per card** (you cannot blindly sum VRAM if a model lacks sharding).
+- Supported precisions (FP32/FP16/BF16/FP8), Tensor Cores, and CUDA/framework versions.
+- vCPUs, host RAM, network bandwidth/PPS, disk IOPS, and ENI limits.
+- GPU/node interconnects like NVLink or RDMA/eRDMA if the workload truly requires them.
+- Supported drivers, OS images, stock availability, and billing/instance-modification restrictions.
 
-**Ví dụ quan trọng:** một model cần 32 GiB VRAM để chạy một tiến trình không tự động chạy trên **hai GPU 24 GiB**. Phải kiểm tra model/tensor parallel, phân hoạch, quantization hoặc chọn GPU có VRAM đủ trên một card.
+**Critical example:** a model needing 32 GiB VRAM in a single process will not automatically run across **two 24-GiB GPUs**. Verify model/tensor parallelism, partitioning, quantization, or pick a GPU with sufficient single-card VRAM.
 
-Đời GPU mới không tự động cho **chi phí trên mỗi job** thấp hơn: tốc độ decode, kích cỡ batch, transfer CPU↔GPU và giá thuê có thể chi phối kết quả.
+Newer GPU generations do not automatically yield lower **cost per job**: decode speed, batch size, CPU<->GPU transfers, and hourly rates all drive the outcome.
 
-### 3.2. Cập nhật vòng đời dịch vụ Batch Compute
+### 3.2. Batch Compute service lifecycle update
 
-Dịch vụ **Alibaba Cloud Batch Compute (BatchCompute) cũ đã ngừng hoạt động từ ngày 15/05/2026** theo thông báo chính thức. Alibaba Cloud đã khuyến nghị di chuyển sang **E-HPC Instant Computing**. Vì vậy, **không khởi tạo thiết kế mới dựa trên BatchCompute cũ**; khi đọc tutorial cũ có tên này, phải đối chiếu tính năng với E-HPC/PAI/ACK/ECI hiện được hỗ trợ.
+The **legacy Alibaba Cloud Batch Compute (BatchCompute) service retired on 2026-05-15** per official announcement. Alibaba Cloud recommends migrating to **E-HPC Instant Computing**. Therefore, **do not base new designs on legacy BatchCompute**; when reading older tutorials mentioning it, map features onto currently supported E-HPC/PAI/ACK/ECI services.
 
-## 4. Chọn CPU hay GPU bằng đặc tính thuật toán
+## 4. Choosing CPU vs. GPU by algorithmic traits
 
-Một công việc có nhiều file không đồng nghĩa GPU là lựa chọn đúng. Cần xem phần thời gian có thể tăng tốc và chi phí di chuyển dữ liệu.
+Having many files does not make GPUs the right choice. Examine what fraction of runtime can actually be accelerated and the cost of moving data.
 
-### 4.1. Mô hình thời gian end-to-end
+### 4.1. End-to-end timing model
 
-Với một shard dữ liệu:
+For one data shard:
 
 \[
 T_{\text{job}} = T_{\text{queue}} + T_{\text{provision}} + T_{\text{stage}} + T_{\text{preprocess}} + T_{\text{compute}} + T_{\text{write}} + T_{\text{verify}}
 \]
 
-Trong đó:
+Where:
 
-- **Queue/provision:** chờ instance/GPU và khởi tạo container, tải image/driver.
-- **Stage/preprocess:** đọc OSS, giải mã ảnh, tokenization, chuẩn hóa dữ liệu.
-- **Compute:** CPU hoặc GPU thực thi thuật toán.
-- **Write/verify:** ghi output bền vững, kiểm tra completeness, metadata, checksum.
+- **Queue/provision:** waiting for instances/GPUs, starting containers, pulling images/drivers.
+- **Stage/preprocess:** reading OSS, decoding images, tokenizing, normalizing data.
+- **Compute:** CPU or GPU executing the core algorithm.
+- **Write/verify:** writing durable outputs, checking completeness, metadata, and checksums.
 
-GPU chỉ có thể tăng tốc các phần được chuyển lên GPU. Nếu **80% thời gian là đọc OSS và decode CPU**, GPU compute tăng 10 lần vẫn có mức tăng tốc tổng thấp.
+GPUs accelerate only the steps offloaded to the GPU. If **80% of runtime is spent reading OSS and decoding on CPU**, making GPU compute 10x faster still yields modest overall speedup.
 
-Theo ý tưởng **Amdahl's Law**:
+Following **Amdahl's Law**:
 
 \[
 S_{\text{max}} = \frac{1}{(1-p)+p/s}
 \]
 
-Với \(p\) là tỷ lệ thời gian có thể tăng tốc và \(s\) là tốc độ tăng tốc phần đó. Ví dụ 60% công việc dùng GPU nhanh hơn 8 lần thì **tổng speedup lý tưởng** chỉ khoảng \(1/(0{,}4+0{,}6/8) \approx 2{,}1\) lần, **chưa kể thời gian copy dữ liệu và khởi động**. Vì vậy không mua GPU đắt chỉ dựa vào benchmark kernel đơn lẻ.
+Where \(p\) is the parallelizable/offloadable fraction and \(s\) is its speedup. If 60% of work runs 8x faster on GPU, **ideal total speedup** is only \(1/(0.4+0.6/8) \approx 2.1\times\), **before subtracting data copy and startup time**. Never buy expensive GPUs based solely on isolated kernel microbenchmarks.
 
-### 4.2. Bảng lựa chọn theo workload
+### 4.2. Workload selection table
 
-| Tình huống | Điểm nghẽn dự kiến | Thử phương án nào trước? |
+| Scenario | Expected bottleneck | What to test first? |
 |---|---|---|
-| Giải nén/nén log, parse JSON, ETL cơ bản | CPU, bộ nhớ hoặc storage I/O | ECS compute-optimized / Spark nếu dữ liệu lớn |
-| Nhiều phép hash, mã hóa, phân nhánh | CPU hoặc accelerator chuyên biệt | CPU benchmark trước; chỉ dùng GPU nếu lib hỗ trợ |
-| Resize ảnh đơn giản | JPEG decode/encode, I/O | CPU nhiều luồng; GPU nếu batch lớn và lib được tối ưu |
-| Inference ảnh/video hàng loạt | Tensor compute, VRAM | ECS GPU/ACK/ECI GPU; benchmark batch size |
-| Fine-tune/training mô hình | GPU compute, VRAM, gradient sync | PAI-DLC, GPU ECS hoặc HPC chuyên dụng |
-| Monte Carlo vector hóa rất lớn | Compute song song | GPU hoặc CPU vectorized; đo độ chính xác số |
-| MPI tightly coupled | Low-latency network, collective communication | E-HPC/SCC, kiểm tra topology interconnect |
-| Sorting/graph dataset quá RAM | Memory, disk bandwidth | Memory-optimized / big-data family trước |
-| Render nhiều frame độc lập | GPU/CPU render engine | GPU/CPU pool + Spot, checkpoint theo frame |
-| Chạy job rất ngắn và hiếm | Startup overhead | ECI/Function Compute/ECS warm pool tùy runtime |
+| Log compression/decompression, JSON parsing, basic ETL | CPU, memory, or storage I/O | Compute-optimized ECS / Spark for large datasets |
+| Heavy hashing, encryption, branching | CPU or specialized accelerators | Benchmark CPU first; use GPU only if libs support it |
+| Simple image resizing | JPEG decode/encode, I/O | Multi-threaded CPU; GPU only for huge batches with optimized libs |
+| Bulk image/video inference | Tensor compute, VRAM | ECS GPU/ACK/ECI GPU; benchmark batch sizes |
+| Model fine-tuning/training | GPU compute, VRAM, gradient sync | PAI-DLC, GPU ECS, or dedicated HPC |
+| Massively vectorized Monte Carlo | Parallel compute | GPU or vectorized CPU; verify numerical precision |
+| Tightly coupled MPI | Low-latency network, collective ops | E-HPC/SCC; verify interconnect topology |
+| Sorting/graph datasets exceeding RAM | Memory, disk bandwidth | Memory-optimized / big-data families first |
+| Rendering many independent frames | GPU/CPU render engine | GPU/CPU pools + Spot, per-frame checkpoints |
+| Very brief, rare jobs | Startup overhead | ECI/Function Compute/warm ECS pool depending on runtime |
 
-### 4.3. Khi nào GPU trở thành lựa chọn sai?
+### 4.3. When is GPU the wrong choice?
 
-- Library chỉ chạy CPU, GPU driver hiện diện nhưng code không gửi kernel lên GPU.
-- Dataset nằm ở nhiều object nhỏ, mỗi object phải gọi mạng nhiều lần.
-- Batch size quá nhỏ nên GPU luôn chờ CPU cấp dữ liệu.
-- Model vượt VRAM và liên tục swap/chuyển dữ liệu.
-- Dung lượng CPU/RAM của GPU instance không tương xứng với số CPU worker tiền xử lý.
-- Công việc cần tính đúng tuyệt đối một kiểu dữ liệu/precision không được accelerator hỗ trợ.
-- GPU có phí giờ cao nhưng thời gian tăng tốc không đủ bù.
-- Spot GPU không có capacity ổn định, thời gian chờ và retry vượt deadline.
+- Libraries run CPU-only; GPU drivers are installed yet code never launches GPU kernels.
+- Datasets sit in millions of tiny objects requiring excessive network round trips.
+- Batch sizes are too small, starving GPUs while waiting for CPU data feeding.
+- Models exceed VRAM, forcing constant swapping/data transfers.
+- GPU instance CPU/RAM cannot keep up with preprocessing worker threads.
+- Workloads require exact precision/data types unsupported by accelerators.
+- High hourly GPU fees outweigh runtime speedup.
+- Spot GPUs lack steady capacity, causing wait and retry times to miss deadlines.
 
-**Quyết định phải dựa vào end-to-end benchmark**, không lấy đỉnh TFLOPS hay mức GPU utilization cao làm bằng chứng duy nhất.
-## 5. Chọn dịch vụ chạy batch theo mức độ quản trị
+**Decisions must rely on end-to-end benchmarks**, never peak TFLOPS or high GPU utilization numbers alone.
 
-Phần cứng trả lời “chạy bằng gì”; **nền tảng điều phối** trả lời “ai tạo máy, chia job, retry, giám sát, thu hồi và xử lý khi mất máy”.
+## 5. Choosing batch services by management level
 
-| Giải pháp | Chọn khi | Việc nhóm phải quản lý |
+Hardware answers "what runs the job"; the **orchestration platform** answers "what provisions machines, splits jobs, retries, monitors, reclaims, and recovers from node loss."
+
+| Solution | Choose when | What the team manages |
 |---|---|---|
-| **ECS + script + queue** | Workload nhỏ, kiểm soát môi trường cao, cần thử nghiệm đầu tiên | Image, package, OS, GPU driver, startup, shutdown, retry, instance lifecycle |
-| **ECS Auto Scaling + queue** | Có nhiều worker giống nhau, nhu cầu dao động | Scaling signal theo queue, bootstrap, termination, spot fallback |
-| **ACK Kubernetes Job + GPU node pool** | Nhóm đã có Kubernetes, job containerized, cần quota/namespace và scheduling | Cluster, GPU driver/device plugin, node pool, pod scheduling, cleanup |
-| **Elastic Container Instance (ECI) GPU** | Job container ngắn hạn, không muốn duy trì worker node | Chọn GPU instance type, image, tài nguyên, latency startup và quota |
-| **PAI Distributed Training (DLC)** | ML training PyTorch/TensorFlow, single-/multi-node, GPU/AI framework | Dataset, image, model, training config, checkpoint, tiêu chí hội tụ |
-| **E-HPC / E-HPC Instant** | Simulation khoa học, MPI/Slurm/OpenPBS, batch queue đa tài nguyên | Cluster account, job script, storage, MPI/network, phân phối dữ liệu |
-| **Function Compute** | Job nhẹ/ngắn theo sự kiện không cần GPU đặc thù | Giới hạn timeout/memory/concurrency và runtime của function |
-| **SCC/bare metal/ECS specialized** | HPC rất lớn, yêu cầu topology và hiệu năng cao | Đảm bảo độ phù hợp phần cứng, scheduling, quota và chi phí |
+| **ECS + scripts + queue** | Small workloads, high environment control, initial PoC | Images, packages, OS, GPU drivers, startup, shutdown, retries, instance lifecycles |
+| **ECS Auto Scaling + queue** | Many homogeneous workers, fluctuating demand | Queue-driven scaling signals, bootstrap, termination, Spot fallback |
+| **ACK Kubernetes Job + GPU node pool** | Team already runs K8s, containerized jobs, needs quotas/namespaces/scheduling | Cluster, GPU drivers/device plugins, node pools, Pod scheduling, cleanup |
+| **Elastic Container Instance (ECI) GPU** | Short container jobs without maintaining worker nodes | Selecting GPU instance types, images, resources, startup latency, quotas |
+| **PAI Distributed Training (DLC)** | PyTorch/TensorFlow single-/multi-node ML training | Datasets, images, models, training configs, checkpoints, convergence checks |
+| **E-HPC / E-HPC Instant** | Scientific simulations, MPI/Slurm/OpenPBS, multi-resource batch queues | Cluster accounts, job scripts, storage, MPI/networking, data distribution |
+| **Function Compute** | Light/short event-driven jobs not needing specialized GPUs | Function timeouts, memory, concurrency, and runtime limits |
+| **SCC/bare metal/specialized ECS** | Huge HPC needing strict topology and peak performance | Hardware fit, scheduling, quotas, and cost |
 
-**Không có một sản phẩm duy nhất tối ưu mọi batch.** Ví dụ, dùng PAI-DLC để nén log JSON thuần CPU có thể làm đội phải học AI training orchestration không cần thiết; dùng Kubernetes cho một job Python chạy mỗi quý có thể tạo thêm gánh quản trị lớn hơn giá trị.
+**No single product optimizes every batch.** Using PAI-DLC to compress plain JSON logs forces unnecessary AI-training orchestration overhead; deploying Kubernetes for a quarterly Python script adds more ops burden than value.
 
-### 5.1. ECS truyền thống hoặc Auto Scaling
+### 5.1. Traditional ECS or Auto Scaling
 
-Với bài toán nhiều task độc lập, mỗi ECS worker có thể lấy một message từ queue, tải input OSS, xử lý rồi ghi output. **Auto Scaling (ESS)** thêm hoặc loại instance khi chính sách/metric kích hoạt; nó điều chỉnh **số lượng ECS/ECI**, không tự thay vCPU/RAM của một instance đã chạy. Với batch, có thể dùng alarm/signal dựa trên backlog và job duration thay vì chỉ CPU utilization.
+For many independent tasks, each ECS worker pulls a message from a queue, downloads OSS input, processes, and writes output. **Auto Scaling (ESS)** adds or removes instances when policies/metrics trigger; it scales **ECS/ECI instance counts**, not the vCPU/RAM of a running instance. For batches, base alarms/signals on backlog and job duration instead of CPU utilization alone.
 
-Ưu điểm: dễ kiểm soát OS, thư viện C/C++, driver và cache dữ liệu cục bộ. Nhược điểm: phải xây dựng worker lifecycle, log, drain, kết quả job và xử lý khi instance lỗi hoặc bị Spot reclaim.
+Pros: full control over OS, C/C++ libraries, drivers, and local caches. Cons: you must build worker lifecycles, logging, draining, job tracking, and failure/Spot-reclaim handling.
 
-**Auto Provisioning** là lựa chọn bổ trợ khi cần cấp một nhóm ECS trên nhiều type/zone/billing method trong một lần; nó giúp chọn khả dụng tốt hơn, nhưng **không phải job queue hay workflow scheduler**. Hàng đợi công việc vẫn cần quản lý trạng thái và retry.
+**Auto Provisioning** helps launch a batch of ECS across multiple types/zones/billing methods in one call for better fill rates, yet **it is neither a job queue nor a workflow scheduler**. You still need a queue for state and retries.
 
-### 5.2. Kubernetes Jobs trên ACK
+### 5.2. Kubernetes Jobs on ACK
 
-Dùng khi ứng dụng được đóng gói thành container và nhóm đã vận hành ACK. Kubernetes hỗ trợ Job chạy đến khi hoàn thành, parallelism/completions, retry và giới hạn active deadline. Với GPU, node phải có driver, thiết bị được phát hiện bởi device plugin/tính năng scheduling phù hợp và request GPU được khai báo rõ.
+Use when apps are containerized and the team operates ACK. Kubernetes Jobs handle run-to-completion, parallelism/completions, retries, and active deadlines. For GPUs, nodes need drivers, device plugins/scheduling support, and explicit GPU resource requests.
 
-Ví dụ **Kubernetes Job minh họa**, giả định image đã có ứng dụng xử lý và GPU node pool đã được chuẩn bị:
+Illustrative **Kubernetes Job** assuming the image and GPU node pool are ready:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -213,30 +214,30 @@ spec:
               nvidia.com/gpu: "1"
 ~~~
 
-**Quan trọng:** image, endpoint OSS và tham số ở đây là ví dụ, không đủ để triển khai ngay. Thực tế cần RAM role hoặc cơ chế ủy quyền cho pod được hỗ trợ, network, credentials tạm thời, GPU device plugin, namespace quota và luồng xác minh output. Nếu dùng **ECI GPU pod**, tính khả dụng của dòng GPU/driver phụ thuộc region và type; không thể yêu cầu mọi model GPU bằng một giá trị chung.
+**Important:** image, OSS endpoints, and arguments are illustrative, not turnkey production config. Real setups need Pod RAM roles/authorization, networking, temporary credentials, GPU device plugins, namespace quotas, and output verification. With **ECI GPU Pods**, GPU model/driver support depends on region and type—never assume one generic spec works everywhere.
 
-Kubernetes **Job succeeded** chỉ cho biết container thoát với mã hợp lệ theo controller, **không chứng minh output đúng hoặc đầy đủ**. Worker phải kiểm tra dữ liệu, checksum, số lượng record và chỉ đánh dấu hoàn thành sau khi commit.
+Kubernetes **Job succeeded** only indicates the container exited cleanly per controller rules; **it does not prove outputs are valid or complete**. Workers must verify counts, checksums, and schemas before marking completion.
 
-### 5.3. PAI-DLC cho training AI
+### 5.3. PAI-DLC for AI training
 
-**Platform for AI (PAI) – Deep Learning Containers (DLC)** hỗ trợ job single-node/distributed training trên resource phù hợp, có framework phổ biến như PyTorch và TensorFlow, quản lý job/log và một số khả năng fault tolerance/checkpoint theo cấu hình. Người dùng tập trung vào code và tài nguyên huấn luyện thay vì tự tạo mọi node.
+**Platform for AI (PAI) – Deep Learning Containers (DLC)** runs single-node/distributed training jobs on matching compute with PyTorch, TensorFlow, job/log management, and configurable fault tolerance/checkpointing. Teams focus on training code and compute rather than provisioning every node manually.
 
-Quy trình thường gặp:
+Typical workflow:
 
-1. Chuẩn bị dataset và version trong OSS hoặc storage được hỗ trợ.
-2. Chọn PAI workspace, network, image/framework, GPU specification và số worker.
-3. Định nghĩa entrypoint training, checkpoint path, log và metric.
-4. Submit job; theo dõi trạng thái, GPU utilization, loss/accuracy và thông số distributed training.
-5. Ghi model artifact, cấu hình và metadata vào nơi lưu bền vững.
-6. Dừng hoặc giải phóng quota/compute phù hợp để ngừng phát sinh phí.
+1. Prepare versioned datasets in OSS or supported storage.
+2. Select PAI workspace, network, image/framework, GPU spec, and worker count.
+3. Define training entrypoint, checkpoint path, logs, and metrics.
+4. Submit job; monitor status, GPU utilization, loss/accuracy, and distributed training stats.
+5. Persist model artifacts, configs, and metadata to durable storage.
+6. Stop or release compute/quotas promptly to halt charges.
 
-**Không nhầm distributed training với chạy nhiều bản sao độc lập:** distributed training có đồng bộ gradient/parameter, yêu cầu băng thông/năng lực interconnect và mô hình dữ liệu. Tăng số GPU từ 1 lên 8 không tự tăng throughput 8 lần; synchronization và batch scaling có thể giới hạn.
+**Do not confuse distributed training with independent parallel replicas:** distributed training requires gradient/parameter synchronization, interconnect bandwidth, and data sharding. Scaling from 1 to 8 GPUs rarely yields an 8x speedup; synchronization and batch scaling limit gains.
 
-### 5.4. E-HPC cho batch/HPC chuyên dụng
+### 5.4. E-HPC for specialized batch/HPC
 
-**Elastic High Performance Computing (E-HPC)** tổ chức compute nodes, shared storage và scheduler như **Slurm hoặc OpenPBS** (tùy phiên bản/tính năng). Job có request tài nguyên, queue, trạng thái và logic phân phối phù hợp. E-HPC Instant Computing là hướng được Alibaba Cloud khuyến nghị sau khi BatchCompute cũ ngừng hoạt động.
+**Elastic High Performance Computing (E-HPC)** organizes compute nodes, shared storage, and schedulers like **Slurm or OpenPBS** (per version/features). Jobs declare resource requests, queues, states, and distribution rules. E-HPC Instant Computing is Alibaba Cloud's recommended successor following BatchCompute retirement.
 
-Ví dụ **Slurm job script**, giả định cluster đã có GPU node và scheduler hỗ trợ GPU resources:
+Example **Slurm job script**, assuming an existing cluster with GPU nodes and GPU scheduler support:
 
 ~~~bash
 #!/bin/bash
@@ -251,13 +252,13 @@ Ví dụ **Slurm job script**, giả định cluster đã có GPU node và sched
 #SBATCH --output=logs/%x-%j.out
 
 set -euo pipefail
-module load cuda   # Chỉ dùng nếu cluster đã khai báo module này
+module load cuda   # Use only if the cluster defines this module
 python /shared/jobs/infer.py \
   --manifest /shared/manifests/shard-042.json \
   --output /shared/results/shard-042/
 ~~~
 
-Lệnh nộp Slurm (trong cluster đã được cài scheduler):
+Slurm submission commands (on a scheduler-equipped cluster):
 
 ~~~bash
 sbatch jobscript.slurm
@@ -265,16 +266,16 @@ squeue -u "$USER"
 sacct -j <JOB_ID> --format=JobID,State,Elapsed,ExitCode
 ~~~
 
-Tên **partition**, lệnh module, đường shared filesystem và cách dùng GPU resource phải được điều chỉnh theo cluster. Trên hệ thống dùng OpenPBS, script và lệnh nộp job khác Slurm. Đây **không phải** script có thể chạy trên ECS trống chưa có E-HPC.
+Adjust **partition**, module commands, shared filesystem paths, and GPU syntax to your cluster. OpenPBS clusters use different script directives and submission commands than Slurm. This script **cannot** run on a bare ECS instance without E-HPC.
 
-## 6. Pipeline batch dùng OSS, queue và compute co giãn
+## 6. Batch pipeline using OSS, queues, and elastic compute
 
-Một kiến trúc phổ biến dùng OSS làm nguồn dữ liệu bền vững, **Simple Message Queue (SMQ, tên trước đây MNS)** hoặc hàng đợi tương đương để phân phối task, compute worker xử lý và OSS lưu output. RDS/Tablestore hoặc hệ thống metadata khác lưu trạng thái job tùy thiết kế.
+A common architecture uses OSS for durable data, **Simple Message Queue (SMQ, formerly MNS)** or an equivalent queue for task distribution, elastic workers for processing, and OSS for outputs, with RDS/Tablestore tracking job metadata.
 
 ~~~mermaid
 flowchart LR
-    SRC["OSS input\nảnh, video, dataset"] --> INGEST["Manifest / Job submitter"]
-    INGEST --> Q["SMQ / queue\nTask IDs, không nhét file lớn vào message"]
+    SRC["OSS input\nimages, videos, datasets"] --> INGEST["Manifest / Job submitter"]
+    INGEST --> Q["SMQ / queue\nTask IDs, never stuff huge files in messages"]
     Q --> SCALE["Scheduler + scaling policy"]
     SCALE --> CPU["CPU worker pool"]
     SCALE --> GPU["GPU worker pool"]
@@ -282,26 +283,26 @@ flowchart LR
     GPU --> OSS
     CPU --> META["Job metadata store"]
     GPU --> META
-    META --> OBS["SLS / CloudMonitor\nalert, audit, cost"]
+    META --> OBS["SLS / CloudMonitor\nalerts, audit, cost"]
     Q -. "retry / dead-letter" .-> DLQ["DLQ + operator review"]
 ~~~
 
-Luồng cơ bản:
+Core flow:
 
-1. **Job submitter** liệt kê input và tạo manifest bất biến: job ID, input object key/version, checksum, algorithm version và output path.
-2. Tạo task/shard với ID ổn định; đẩy **tham chiếu**, không phải nội dung file lớn, vào queue.
-3. Scheduler chọn pool CPU/GPU tùy yêu cầu được đánh dấu trong manifest hoặc profile thực nghiệm.
-4. Worker lấy task và quyền truy cập OSS bằng role/credential tạm thời.
-5. Worker đọc input, xử lý, ghi output vào **đường tạm hoặc object key được version hóa**.
-6. Xác minh output (count/checksum/schema), commit trạng thái **Succeeded** theo cơ chế chống chạy trùng.
-7. Nếu lỗi có thể phục hồi, retry với giới hạn; lỗi dữ liệu/logic không phục hồi phải đưa ra DLQ để phân loại.
-8. Scaling giảm khi queue cạn; thu hồi compute theo quy trình, không xóa dữ liệu đang ghi dở.
+1. **Job submitter** enumerates inputs and writes an immutable manifest: job ID, input object keys/versions, checksums, algorithm version, and output prefix.
+2. Create tasks/shards with deterministic IDs; enqueue **references**, not raw file payloads.
+3. Scheduler routes to CPU/GPU pools per manifest tags or benchmark profiles.
+4. Workers claim tasks and access OSS via temporary role credentials.
+5. Workers read inputs, process, and write outputs to **staging paths or versioned object keys**.
+6. Verify outputs (count/checksum/schema) and commit **Succeeded** idempotently.
+7. Retry transient failures with caps; route unrecoverable data/logic errors to DLQ for triage.
+8. Scale down as the queue drains; reclaim compute gracefully without deleting half-written outputs.
 
-### 6.1. Vì sao manifest và idempotency quan trọng?
+### 6.1. Why manifests and idempotency matter
 
-Message queue thường có cơ chế **at-least-once delivery**: cùng task có thể được gửi lại khi worker crash hoặc timeout trước ACK. Vì vậy không thể chỉ “nhận message rồi ghi output” mà không có cơ chế xử lý trùng.
+Message queues normally provide **at-least-once delivery**: a task can arrive again if a worker crashes or times out before ACK. Simply "pull message and write output" risks duplicates.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -317,92 +318,93 @@ Ví dụ:
 }
 ~~~
 
-Đây là cấu trúc nội bộ minh họa, **không phải message schema bắt buộc của SMQ**. Field version phải tương ứng versioning thật nếu bucket bật tính năng này; nếu không, dùng checksum/manifest version.
+This is an illustrative internal payload, **not a mandatory SMQ schema**. Match the `version` field to real bucket object versioning if enabled, or use checksums/manifest versions.
 
-Nguyên tắc:
+Principles:
 
-- **jobId + shardId + algorithmVersion** xác định một đơn vị công việc logic.
-- Output key ổn định theo ID, hỗ trợ PUT có điều kiện hoặc commit marker; tránh tạo hàng trăm bản sao do retry.
-- Chỉ ACK sau khi output đã được xác minh và commit.
-- Nếu worker crash sau khi ghi output nhưng trước ACK, lần retry phải phát hiện kết quả đã hoàn tất và không ghi/ghi phí trùng một cách không kiểm soát.
-- Dùng trạng thái **Pending → Running (lease) → Succeeded/Failed** với compare-and-set/transaction nếu hệ thống metadata hỗ trợ.
-- Nếu batch phụ thuộc nhiều bước, checkpoint và trạng thái phải ghi rõ dependency; không để stage sau đọc output chưa commit.
+- **jobId + shardId + algorithmVersion** uniquely identifies one logical unit of work.
+- Derive deterministic output keys supporting conditional PUTs or commit markers; avoid piling up duplicate copies across retries.
+- ACK only after output verification and commit.
+- If a worker crashes after writing output but before ACK, retries must detect the committed result instead of re-incurring uncontrolled writes/charges.
+- Enforce **Pending -> Running (lease) -> Succeeded/Failed** using compare-and-set/transactions where supported.
+- For multi-stage batches, record dependencies cleanly so downstream stages never read uncommitted outputs.
 
-## 7. Dữ liệu và network có thể quyết định hiệu năng hơn GPU
+## 7. Data and networking can outweigh GPU speed
 
-### 7.1. Đặt compute gần dữ liệu
+### 7.1. Place compute close to data
 
-Thông thường nên chọn **compute và OSS cùng region** khi chính sách dữ liệu cho phép. Nếu GPU ở region A nhưng dataset ở region B, độ trễ và phí truyền dữ liệu liên region có thể ăn hết lợi ích tính toán.
+Place **compute and OSS in the same region** whenever data policies allow. Running GPUs in Region A against a dataset in Region B incurs cross-region latency and egress charges that can wipe out compute gains.
 
-Đối với dữ liệu dung lượng lớn, xem xét:
+For large datasets:
 
-- Dùng **OSS endpoint nội bộ/VPC** phù hợp và quyền RAM đúng khi resource nằm trong cùng region theo hướng dẫn dịch vụ.
-- Định nghĩa số luồng đọc/ghi, hạn mức request/throughput và kích thước object.
-- Đọc dữ liệu theo **shard lớn vừa đủ** thay vì gọi hàng triệu GET tuần tự cho file vài kilobyte.
-- Khi xử lý nhiều epoch, cân nhắc **staging dữ liệu tới ESSD hoặc storage local/parallel filesystem** phù hợp, có kế hoạch xóa cache sau job.
-- Với training nhiều node, shared filesystem/CPFS hoặc nguồn dữ liệu hiệu suất cao có thể phù hợp hơn việc mỗi rank cùng tải lại một object từ OSS.
-- Với kết quả xử lý quan trọng, phải ghi vào **OSS hoặc storage bền vững**, không chỉ disk tạm có thể mất khi Spot instance bị thu hồi.
+- Use **internal/VPC OSS endpoints** with proper RAM permissions when co-located in the same region per service docs.
+- Tune read/write concurrency, request/throughput limits, and object sizes.
+- Read reasonably sized **shards** instead of issuing millions of sequential GETs on kilobyte files.
+- For multi-epoch workloads, consider **staging data onto ESSD or local/parallel filesystems**, ensuring cleanup afterward.
+- For multi-node training, shared filesystems/CPFS or high-throughput data stores often beat having every rank re-download the same OSS object.
+- Persist critical outputs to **OSS or durable storage**, never solely onto ephemeral disks exposed to Spot reclamation.
 
-### 7.2. Tránh thiếu CPU khi dùng GPU
+### 7.2. Avoiding CPU starvation on GPU instances
 
-Pipeline ảnh thường gồm đọc file → JPEG decode → resize/crop → normalize → copy sang GPU → inference → copy output → encode/ghi OSS. Nếu CPU có quá ít core, **nvidia-smi** có thể báo GPU bận dưới 20% dù GPU chưa hề thiếu năng lực.
+Image pipelines run read -> JPEG decode -> resize/crop -> normalize -> copy to GPU -> inference -> copy back -> encode/write OSS. With too few CPU cores, **`nvidia-smi`** may show under 20% GPU utilization even though the GPU itself is starved.
 
-Tối ưu có thứ tự:
+Optimize systematically:
 
-1. Dùng **profiling** để xem CPU decode, disk I/O, network, GPU kernel và copy.
-2. Tăng prefetch và số data-loader workers trong ngưỡng RAM/I/O cho phép.
-3. Batch các input tương đồng; không đẩy 1 ảnh/lần lên GPU nếu kernel có overhead lớn.
-4. Chuyển một số bước tiền xử lý sang GPU **nếu có library được hỗ trợ** và kết quả đúng.
-5. Cân nhắc pinned memory, async data transfer và streams khi framework/hardware hỗ trợ.
-6. Đo lại **files/sec end-to-end**, không chỉ GPU utilization.
+1. Use **profiling** to break down CPU decode, disk I/O, network, GPU kernels, and copies.
+2. Increase prefetching and data-loader workers within RAM/I/O limits.
+3. Batch similar inputs rather than feeding 1 image per GPU kernel call.
+4. Offload preprocessing steps to GPU **when supported libraries exist** and outputs match accuracy specs.
+5. Evaluate pinned memory, async data transfers, and CUDA streams where hardware/frameworks support them.
+6. Re-measure **end-to-end files/sec**, not just GPU utilization.
 
-Đưa GPU utilization từ 30% lên 90% không tự động tốt nếu số file hoàn thành, accuracy hoặc chi phí/record không cải thiện.
+Pushing GPU utilization from 30% to 90% achieves nothing if completed files/hour, accuracy, or cost/record fails to improve.
 
-### 7.3. Kiểm soát dữ liệu và quyền
+### 7.3. Data governance and permissions
 
-- Bucket input thường chỉ cần **GetObject/ListObjects** trong prefix được phép.
-- Bucket output cần **PutObject** cho đúng prefix; quyền DeleteObject nếu cần phải phê duyệt riêng.
-- Tránh nhúng AccessKey vào container image, job script, log hoặc notebook; dùng **RAM role/STS**.
-- Mã hóa dữ liệu và backup/checkpoint theo mức độ nhạy cảm; quản lý khóa KMS nếu áp dụng.
-- Giữ worker trong VPC/subnet phù hợp, Security Group tối thiểu, không mở SSH/public IP cho mọi GPU worker.
-- Gắn **owner, application, environment, cost-center, jobId, expires-at** để truy vết và thu hồi.
-- Đối với dữ liệu cá nhân, quy định retention của bản trung gian, output, checkpoint và log; không mặc định dữ liệu thử nghiệm được dùng vô thời hạn.
-## 8. Benchmark CPU và GPU trước khi quyết định
+- Input buckets generally need only **GetObject/ListObjects** on allowed prefixes.
+- Output buckets need **PutObject** on exact prefixes; grant DeleteObject only with explicit approval.
+- Never embed AccessKeys in container images, job scripts, logs, or notebooks; use **RAM roles/STS**.
+- Encrypt data, backups, and checkpoints per sensitivity; manage keys via KMS where required.
+- Keep workers in private VPC/subnets with minimal Security Groups—never expose SSH/public IPs on all GPU workers.
+- Tag resources with **owner, application, environment, cost-center, jobId, expires-at** for traceability and cleanup.
+- For personal data, enforce retention limits on intermediates, outputs, checkpoints, and logs; never treat test datasets as indefinitely usable.
 
-Một benchmark chỉ có giá trị nếu **cùng dữ liệu, cùng thuật toán, cùng mức độ chính xác và cùng điểm bắt đầu/kết thúc**. Không so GPU chạy riêng kernel matrix với CPU chạy cả download, decode và upload.
+## 8. Benchmarking CPU vs. GPU before deciding
 
-### 8.1. Quy trình benchmark
+A benchmark is valid only with **identical data, identical algorithm, identical precision, and identical start/stop boundaries**. Never compare GPU kernel-only timing against CPU end-to-end download + decode + upload.
 
-1. Chọn tập mẫu đại diện: tệp nhỏ/lớn, dữ liệu bình thường/ngoại lệ, độ phức tạp ở p50/p95, và tỷ lệ file lỗi.
-2. Khóa phiên bản code, framework, driver, CUDA/cuDNN, model weights, precision, seed, image và manifest.
-3. Đo riêng thời gian **đợi tài nguyên**, **pull image**, **tải model**, **đọc OSS**, **preprocess**, **compute**, **ghi output**, **verify**.
-4. Chạy CPU và GPU ở cùng đầu vào, so sánh output bằng checksum/schema và tiêu chí accuracy nếu là AI.
-5. Đo cold cache và warm cache; lặp nhiều lần để thấy biến thiên theo thời gian và region/zone.
-6. Với GPU, thử nhiều batch size, số data-loader workers, concurrency và kiểu precision.
-7. Đo tỷ lệ thất bại, retries, output chính xác và chi phí lưu trữ/log/network.
-8. So sánh cả **makespan**, **throughput** và **chi phí cho 1.000 output thành công**.
-9. Chỉ đưa phương án vào production khi đã chứng minh đạt deadline có thêm biên cho retry/thiếu hàng.
+### 8.1. Benchmark workflow
 
-| Metric | Ý nghĩa |
+1. Pick a representative sample: small/large files, normal/edge cases, p50/p95 complexity, and realistic malformed file rates.
+2. Freeze code, framework, driver, CUDA/cuDNN, weights, precision, random seeds, images, and manifests.
+3. Measure separately: **queue wait**, **image pull**, **model load**, **OSS reads**, **preprocessing**, **compute**, **output writes**, and **verification**.
+4. Run CPU and GPU on identical inputs; validate outputs via checksums/schemas and AI accuracy metrics.
+5. Measure cold vs. warm caches; repeat across runs to see variance over time and regions/zones.
+6. On GPU, sweep batch sizes, data-loader workers, concurrency, and precisions.
+7. Measure failure rates, retries, output accuracy, and storage/log/network fees.
+8. Compare **makespan**, **throughput**, and **cost per 1,000 verified outputs**.
+9. Approve for production only after proving deadline compliance with buffer for retries/stockouts.
+
+| Metric | Meaning |
 |---|---|
-| Throughput | Số object/tokens/frames hợp lệ trên giây |
-| Makespan | Thời gian từ khi nhận job đến khi toàn bộ output được commit |
-| GPU utilization/VRAM | GPU có bận không, bộ nhớ card có đủ không |
-| CPU usage/host memory | Decode, data loading, preprocessing có bị nghẽn không |
-| Disk/network/OSS throughput | Kiểm tra thời gian tải và lưu dữ liệu |
-| Retry/failure | Số job chạy lại hoặc output sai |
-| Data quality | Checksum, schema, inference accuracy, tính lặp lại |
-| Cost per successful item | Chỉ số kinh tế để so sánh |
-| Time-to-ready | Thời gian chờ capacity, tạo instance, pull image và tải model |
+| Throughput | Valid objects/tokens/frames per second |
+| Makespan | Time from job submission until all outputs commit |
+| GPU utilization/VRAM | Whether GPUs stay fed and memory fits |
+| CPU usage/host memory | Whether decode, data loading, or preprocessing bottlenecks |
+| Disk/network/OSS throughput | Tracks data staging and persistence speed |
+| Retry/failure | Rerun counts or bad outputs |
+| Data quality | Checksums, schemas, inference accuracy, reproducibility |
+| Cost per successful item | Economic comparison metric |
+| Time-to-ready | Wait for capacity, instance launch, image pull, and model load |
 
-### 8.2. Công cụ quan sát an toàn
+### 8.2. Safe inspection tools
 
-Trên máy GPU có NVIDIA driver hợp lệ, có thể xem thông số bằng các lệnh **chỉ đọc**:
+On GPU machines with valid NVIDIA drivers, inspect state with **read-only** commands:
 
 ~~~bash
 nvidia-smi
 
-# GPU utilization và VRAM (lấy mẫu 5 giây một lần).
+# GPU utilization and VRAM (sampled every 5 seconds).
 nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total,power.draw \
   --format=csv -l 5
 
@@ -412,24 +414,24 @@ df -h
 uptime
 ~~~
 
-Nếu có sysstat có thể dùng iostat/sar; với training, dùng profiler của PyTorch/TensorFlow hoặc exporter phù hợp như DCGM. **nvidia-smi hiển thị khả năng CUDA tối đa của driver**, không nhất thiết là CUDA Toolkit/library của image. Khi lỗi tương thích, kiểm tra thêm **torch.version.cuda**, framework, driver và kiến trúc GPU.
+If sysstat is installed, use `iostat`/`sar`; for training, use PyTorch/TensorFlow profilers or exporters such as DCGM. **`nvidia-smi` shows the driver's maximum supported CUDA version**, not necessarily the image's CUDA Toolkit/libraries. On compatibility errors, check **`torch.version.cuda`**, frameworks, drivers, and GPU architectures.
 
-GPU utilization 90% không bảo đảm throughput cao hoặc tiết kiệm phí; VRAM sử dụng nhiều cũng có thể là cache của framework. Phải đặt số liệu này cạnh **số file thực sự hoàn thành đúng**.
+90% GPU utilization does not guarantee high throughput or cost efficiency, and high VRAM usage may just be framework caching. Always pair utilization metrics with **verified items completed**.
 
-### 8.3. Chọn batch size và VRAM
+### 8.3. Choosing batch size and VRAM
 
-Bộ nhớ GPU phải chứa model, tensors, activations, buffers và runtime overhead; training còn cần gradients/optimizer states, còn LLM inference có thể cần KV cache. Không ước tính chỉ bằng dung lượng file model trên disk.
+GPU memory holds the model, tensors, activations, buffers, and runtime overhead; training adds gradients/optimizer states, and LLM inference adds KV cache. Never size VRAM from disk model file size alone.
 
-- Batch nhỏ: kernel launch/copy overhead chiếm tỷ lệ lớn, GPU thường không được lấp đầy.
-- Batch tăng: throughput có thể tăng cho đến ngưỡng, đồng thời VRAM và latency/batch tăng.
-- Batch quá lớn: lỗi CUDA out of memory, chuyển dữ liệu hoặc kernel thất bại.
-- Mixed precision/quantization: có thể giảm VRAM, nhưng cần kiểm tra accuracy và GPU/framework support.
+- Small batch: kernel launch/copy overhead dominates; GPU stays underutilized.
+- Increasing batch: throughput rises until saturation, while VRAM and per-batch latency grow.
+- Oversized batch: CUDA out-of-memory errors, failed transfers, or kernel crashes.
+- Mixed precision/quantization: cuts VRAM usage, subject to accuracy checks and GPU/framework support.
 
-**Quy tắc:** benchmark nhiều batch size, ghi VRAM peak, throughput, lỗi, correctness; không lấy kích cỡ lớn nhất vừa chạy được làm mặc định.
+**Rule:** sweep multiple batch sizes, recording peak VRAM, throughput, errors, and correctness—never default blindly to the largest batch that barely fits.
 
-## 9. Đánh giá chi phí theo kết quả, không chỉ giá/giờ
+## 9. Evaluating cost per outcome, not hourly rate
 
-Tổng chi phí của pipeline gồm:
+Total pipeline cost includes:
 
 \[
 C_{\mathrm{total}}=C_{\mathrm{compute}}+C_{\mathrm{storage}}+C_{\mathrm{network}}+C_{\mathrm{requests}}+C_{\mathrm{orchestration}}+C_{\mathrm{observability}}+C_{\mathrm{retry}}
@@ -439,87 +441,88 @@ C_{\mathrm{total}}=C_{\mathrm{compute}}+C_{\mathrm{storage}}+C_{\mathrm{network}
 C_{\mathrm{per\ success}}=\frac{C_{\mathrm{total}}}{N_{\mathrm{verified\ outputs}}}
 \]
 
-Chi phí **provision, queue, tải image/model và chạy lại** phải được tính theo điều kiện billing của sản phẩm. Tương tự, compute rẻ nhưng chờ GPU hàng giờ có thể làm trễ deadline.
+Account for **provisioning, queueing, image/model downloads, and retries** per product billing rules. Likewise, cheap compute waiting hours for scarce GPU stock can miss deadlines.
 
-### 9.1. Ví dụ số liệu giả định
+### 9.1. Hypothetical numerical example
 
-Giả sử có **50.000 ảnh**, deadline 3 giờ. Giá và tốc độ dưới đây **chỉ là số liệu giả lập phục vụ bài tập**, không phải giá Alibaba Cloud. Giả định mọi worker độc lập, dữ liệu đủ nhanh và output đạt chất lượng giống nhau.
+Suppose **50,000 images** with a 3-hour deadline. Rates and speeds below are **purely hypothetical for exercise math**, not Alibaba Cloud pricing. Assume independent workers, fast storage, and identical output quality.
 
-| Kịch bản | Thời gian mỗi ảnh/worker | Số worker | Giá/worker-giờ | Startup overhead | Makespan ước tính | Compute cost ước tính |
-|---|---:|---:|---:|---:|---:|---:|
-| CPU 8 worker | 2,4 giây | 8 | 0,60 USD | 0 | 4,17 giờ | 20,00 USD |
-| CPU 12 worker | 2,4 giây | 12 | 0,60 USD | 0 | 2,78 giờ | 20,00 USD |
-| GPU 2 worker | 0,4 giây | 2 | 3,60 USD | 10 phút | 2,95 giờ | 21,20 USD |
+| Scenario | Time per image/worker | Workers | Rate/worker-hour | Startup overhead | Estimated makespan | Estimated compute cost |
+|---|---|---:|---:|---:|---:|---:|
+| 8 CPU workers | 2.4 seconds | 8 | 0.60 USD | 0 | 4.17 hours | 20.00 USD |
+| 12 CPU workers | 2.4 seconds | 12 | 0.60 USD | 0 | 2.78 hours | 20.00 USD |
+| 2 GPU workers | 0.4 seconds | 2 | 3.60 USD | 10 minutes | 2.95 hours | 21.20 USD |
 
-Tốc độ mỗi ảnh trên GPU nhanh hơn CPU **6 lần**, nhưng phương án GPU 2 worker lại **đắt hơn CPU 12 worker** trong mô hình giả định. CPU 8 worker rẻ về số lượng máy nhưng **trễ deadline**; CPU 12 và GPU 2 đều đạt. Nếu quota không cho tạo 12 CPU worker, GPU có thể hợp lý hơn; ngược lại nếu phải thêm thời gian tải model và phí OSS, kết quả có thể đảo ngược.
+Per-image GPU speed is **6x faster** than CPU, yet 2 GPU workers cost **more than 12 CPU workers** in this hypothetical model. 8 CPU workers look cheaper per machine count yet **miss the deadline**; both 12 CPU and 2 GPU meet it. If quotas block launching 12 CPU workers, GPUs may make sense; conversely, adding model download time and OSS fees could shift the winner further.
 
-Các số này chưa tính khả năng chia task không đồng đều, lỗi và retry. **Không biến bảng ví dụ thành benchmark hoặc đơn giá thật**. Khi lập quyết định thực, lấy giá theo region và instance type tại thời điểm đặt hàng.
+These numbers omit uneven task skew, failures, and retries. **Never treat example tables as real benchmarks or unit prices.** Pull live regional pricing for target instance types at decision time.
 
-### 9.2. Thứ tự chọn phương án
+### 9.2. Decision ranking order
 
-1. Loại phương án **không đáp ứng bảo mật, correctness, license/driver và deadline**.
-2. So sánh chi phí cho **mỗi output hợp lệ** của phương án còn lại.
-3. Thêm headroom cho dữ liệu tăng, retries và thiếu capacity.
-4. Kiểm tra **region/zone, quota, billing method, bandwidth và chi phí truyền dữ liệu**.
-5. Tính công vận hành: quản lý cả cluster chỉ để chạy 1 job ngắn có thể kém hợp lý hơn dịch vụ được quản lý.
-6. Lưu benchmark, giả định và phiên bản, đánh giá lại khi code, model, GPU hoặc giá thay đổi.
+1. Eliminate options failing **security, correctness, licenses/drivers, or deadlines**.
+2. Compare **cost per verified output** among remaining candidates.
+3. Add headroom for data growth, retries, and stockouts.
+4. Verify **region/zone, quotas, billing methods, bandwidth, and data transfer fees**.
+5. Factor in ops effort: managing an entire cluster for one brief job rarely beats managed services.
+6. Record benchmarks, assumptions, and versions; re-evaluate when code, models, GPUs, or prices change.
 
-## 10. Spot GPU, khả dụng tài nguyên và thiết kế chịu lỗi
+## 10. Spot GPUs, capacity availability, and fault-tolerant design
 
-**Spot ECS** dùng compute capacity còn trống, có giá biến động và có thể bị thu hồi khi market price vượt bid hoặc thiếu tài nguyên. Theo tài liệu ECS hiện hành, người dùng có thể nhận thông báo interruption với khoảng thời gian chuẩn bị **ngắn, thường khoảng năm phút** trước khi release. Không phụ thuộc vào thông báo để bảo đảm checkpoint thành công.
+**Spot ECS** uses spare compute capacity with fluctuating prices and reclamation risk if market prices exceed bids or stock runs out. Per current ECS docs, interruption notices typically arrive **shortly beforehand—often around five minutes** before release. Never rely solely on notices to guarantee checkpoints.
 
-| Tiêu chí | Spot | Pay-as-you-go |
+| Criterion | Spot | Pay-as-you-go |
 |---|---|---|
-| Giá | Có thể tiết kiệm đáng kể, biến động | Theo giá phương thức thanh toán tại thời điểm sử dụng |
-| Capacity | Có thể thiếu hoặc bị reclaim | Vẫn phụ thuộc quota/khả dụng |
-| Deadline | Cần buffer và fallback | Phù hợp hơn cho công suất nền |
-| Dữ liệu | Phải lưu output/checkpoint ngoài node có thể bị release | Vẫn cần backup và phục hồi |
-| Workload | Shard độc lập, rendering, inference, training có checkpoint | Stateful batch, deadline sát hoặc khó retry |
-| Vận hành | Có xử lý interruption, retry, scale fallback | Ít preemption nhưng vẫn có lỗi thường |
+| Price | Significant potential savings, fluctuating | Standard rate per billing mode at runtime |
+| Capacity | Can run out of stock or be reclaimed | Still subject to quotas/availability |
+| Deadlines | Requires buffers and fallback | Better suited for guaranteed baseline |
+| Data | Outputs/checkpoints must live off-node | Still requires backups and recovery |
+| Workloads | Independent shards, rendering, inference, checkpointed training | Stateful batches, tight deadlines, hard-to-retry jobs |
+| Operations | Handles notices, retries, fallback scaling | Fewer preemptions, normal hardware faults still happen |
 
-**Chiến lược lai:** giữ một nhóm Pay-as-you-go đảm nhiệm backlog bắt buộc, tăng thêm Spot khi có capacity; nếu Spot thiếu, có ngưỡng kích hoạt thêm Pay-as-you-go hoặc chuyển quota đã duyệt.
+**Hybrid strategy:** keep a Pay-as-you-go core covering mandatory work, burst onto Spot when available, and trigger Pay-as-you-go fallback or pre-approved quotas if Spot dries up.
 
-### 10.1. Checkpoint và idempotency
+### 10.1. Checkpoints and idempotency
 
-Với job chạy bốn giờ, nếu chỉ lưu kết quả cuối, một lần Spot reclaim ở giờ thứ ba có thể mất gần như toàn bộ phần compute đã trả tiền. Thiết kế:
+On a 4-hour job saving only at the end, a Spot reclaim at hour 3 wastes nearly all paid compute. Design:
 
-1. Chia job lớn thành shard đủ nhỏ để chạy lại (theo số ảnh, frame, epoch hoặc timestep).
-2. Mỗi shard ghi **output bền vững lên OSS** và commit trạng thái khi verify đạt.
-3. Training lưu **model, optimizer và scheduler state** vào storage bền vững theo chu kỳ.
-4. Worker nhận thông báo reclaim thì **drain**: ngừng nhận job mới, cố checkpoint trong thời gian cho phép.
-5. Retry chỉ những shard chưa commit; cùng shard ID/algorithm version không tạo output trùng.
-6. Đặt retry budget và DLQ; không retry vô hạn với dữ liệu lỗi schema.
-7. Khi worker mới khởi động, đọc manifest/checkpoint để tiếp tục; không giả định local disk cũ còn tồn tại.
+1. Split large jobs into small retryable shards (by image count, frames, epochs, or steps).
+2. Write each shard's **durable output to OSS** and commit status only once verified.
+3. For training, save **model, optimizer, and scheduler states** to durable storage periodically.
+4. On reclaim notice, **drain**: stop claiming new tasks and flush checkpoints within remaining time.
+5. Retry only uncommitted shards; deterministic shard IDs + algorithm versions prevent duplicate outputs.
+6. Enforce retry budgets and DLQs; never retry schema errors forever.
+7. When a new worker boots, resume from manifest/checkpoint; never expect old local disks to survive.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Queued
-    Queued --> Running: Worker lấy task
+    Queued --> Running: Worker claims task
     Running --> Succeeded: Verify output & commit
     Running --> Retrying: Crash / timeout / reclaim
-    Retrying --> Queued: Retry còn cho phép
-    Retrying --> Failed: Hết retry budget
-    Running --> Failed: Lỗi không thể phục hồi
+    Retrying --> Queued: Retries remain
+    Retrying --> Failed: Retry budget exhausted
+    Running --> Failed: Unrecoverable error
     Succeeded --> [*]
     Failed --> [*]
 ~~~
 
-ECS Spot có chế độ **Release** và trong điều kiện hỗ trợ có **Stop in Economical Mode**; chế độ thứ hai giữ disk/snapshot/EIP nhưng không bảo đảm restart vì có thể thiếu capacity hoặc market price vượt bid. Đừng để dữ liệu quan trọng chỉ trên disk tạm/instance có thể release.
+ECS Spot offers **Release** mode and, where supported, **Stop in Economical Mode**; the latter keeps disks/snapshots/EIPs yet cannot guarantee restart if stock runs out or market prices exceed bids. Never leave critical data solely on ephemeral disks/releasable instances.
 
 ### 10.2. Capacity fallback
 
-- Kiểm tra **availability theo zone, region, instance type và quota GPU** trước khi chạy.
-- Chuẩn bị một vài type tương đương có **VRAM, precision, driver và network** đáp ứng yêu cầu thực.
-- Dùng nhiều zone trong cùng region nếu workflow và data locality cho phép.
-- Với giai đoạn không cần CUDA, chuyển preprocess thành CPU pool thay vì đợi GPU.
-- Tính **time-to-ready** gồm chờ cấp máy, pull image và tải model.
-- Khi còn quá ít thời gian trước deadline, kích hoạt công suất đã đặt trước/Pay-as-you-go theo chính sách thay vì hy vọng Spot xuất hiện.
-- Không coi mọi GPU type thay thế là tương đương về throughput; cần benchmark từng lựa chọn.
-## 11. Tính số worker và thiết kế scaling theo backlog
+- Verify **per-zone/region availability, instance types, and GPU quotas** before launch.
+- Qualify multiple equivalent types matching actual **VRAM, precision, driver, and network** needs.
+- Span multiple zones in the same region if workflow and data locality permit.
+- Keep CPU-only preprocessing on CPU pools instead of blocking on scarce GPUs.
+- Include **time-to-ready** (provisioning, image pulls, model loads).
+- As deadlines near, trigger reserved/Pay-as-you-go capacity per policy rather than hoping Spot stock returns.
+- Never assume substitute GPU types deliver identical throughput; benchmark every alternative.
 
-Với batch, **CPU utilization hay GPU utilization không đủ để dự đoán việc hoàn thành trước deadline**. Hệ thống cần biết còn bao nhiêu task, mất bao lâu để xử lý và thời gian còn lại.
+## 11. Sizing workers and backlog-driven scaling
 
-Ước lượng đơn giản khi mỗi worker xử lý tối đa \(k\) task song song:
+For batches, **CPU or GPU utilization alone cannot predict deadline compliance**. You need remaining task count, per-task duration, and time remaining.
+
+Simple estimate when each worker handles up to \(k\) concurrent tasks:
 
 \[
 N_{\mathrm{workers}} \approx
@@ -529,36 +532,36 @@ N_{\mathrm{workers}} \approx
 \right\rceil
 \]
 
-Trong đó:
+Where:
 
-- \(B\): số task còn tồn.
-- \(t_{\mathrm{task}}\): thời gian xử lý mỗi task ở worker type đã benchmark.
-- \(k\): concurrency thực tế trên mỗi worker (không lấy lớn hơn mức CPU/GPU/VRAM chịu được).
-- \(D\): thời gian còn lại đến deadline.
-- \(T_{\mathrm{startup}}\): provision, pull image, load model.
-- \(T_{\mathrm{reserve}}\): buffer cho lỗi, skew và retry.
+- \(B\): remaining backlog tasks.
+- \(t_{\mathrm{task}}\): benchmarked processing time per task on the target worker type.
+- \(k\): effective concurrency per worker (capped by CPU/GPU/VRAM limits).
+- \(D\): time left until deadline.
+- \(T_{\mathrm{startup}}\): provisioning, image pull, model load.
+- \(T_{\mathrm{reserve}}\): buffer for failures, skew, and retries.
 
-Công thức chỉ là **ước lượng sơ bộ**, bỏ qua contention, chênh lệch task duration và giới hạn quota. Với bài toán có đuôi tác vụ dài, dùng phân phối p95/p99 và mô phỏng queue để tránh tính thiếu node.
+This is a **rough estimate** ignoring contention, tail task durations, and quota caps. For heavy-tailed tasks, use p95/p99 distributions and queue simulations to avoid under-sizing.
 
-### 11.1. Metric điều khiển scaling
+### 11.1. Scaling control metrics
 
-| Metric | Vai trò |
+| Metric | Role |
 |---|---|
-| Visible queue depth | Số task chưa được nhận |
-| In-flight/leased tasks | Số task đã giao nhưng chưa commit |
-| Arrival rate | Task mới sinh ra mỗi giây |
-| Completion rate | Output hợp lệ hoàn tất mỗi giây |
-| Oldest message age | Task cũ nhất chờ bao lâu; phát hiện backlog gây trễ |
-| Provision time | Từ yêu cầu tạo worker đến lúc có thể nhận việc |
-| Effective concurrency | Task thực sự xử lý song song/worker |
-| Spot interruption rate | Tỷ lệ mất worker trong cửa sổ vận hành |
-| Deadline forecast | Thời điểm dự kiến hoàn tất nếu giữ công suất hiện tại |
+| Visible queue depth | Unclaimed waiting tasks |
+| In-flight/leased tasks | Claimed tasks not yet committed |
+| Arrival rate | New tasks entering per second |
+| Completion rate | Valid outputs committed per second |
+| Oldest message age | Wait time of oldest task; detects stalling backlogs |
+| Provision time | Time from worker request to ready state |
+| Effective concurrency | Actual parallel tasks per worker |
+| Spot interruption rate | Worker loss rate per operational window |
+| Deadline forecast | Projected finish time at current throughput |
 
-**Scale-out** khi backlog tăng và forecast vượt ngưỡng, nhưng đặt max capacity theo ngân sách và quota. **Scale-in** khi queue giảm phải có **drain lifecycle**: worker ngừng nhận task mới, commit những task đang chạy, giải phóng lease hoặc cho chúng timeout/retry an toàn. Nếu chỉ giết worker khi CPU thấp, có thể làm mất cả batch đang chờ flush output.
+**Scale out** when backlog grows and forecasts breach deadlines, capped by budget and quotas. **Scale in** as queues drain using a **drain lifecycle**: workers stop claiming tasks, commit active ones, and release or expire leases safely. Killing workers purely on low CPU risks dropping batches mid-flush.
 
-### 11.2. Phân chia CPU preprocessing và GPU inference
+### 11.2. Splitting CPU preprocessing from GPU inference
 
-Một pool hỗn hợp thường hiệu quả hơn gán cả pipeline cho GPU instance:
+Split pools often beat running the whole pipeline on GPU instances:
 
 ~~~mermaid
 flowchart LR
@@ -572,38 +575,38 @@ flowchart LR
     GPU -. "metrics & logs" .-> OBS
 ~~~
 
-Lợi ích: CPU pool có thể scale theo I/O/decode, GPU pool scale theo tensor workload, và GPU không trả phí chỉ để đợi preprocess. Đổi lại có thêm **intermediate storage, ghi/đọc hai lần, nhiều stage và failure paths**. Chỉ chia thành hai pool khi benchmark chứng minh lợi ích lớn hơn overhead.
+Benefits: CPU pools scale independently on I/O/decode, GPU pools scale on tensor compute, and expensive GPUs never sit idle waiting on preprocessing. Trade-offs: **intermediate storage, double read/write I/O, extra stages, and added failure paths**. Split only when benchmarks prove net gains exceed overhead.
 
-## 12. Runbook triển khai GPU batch có kiểm soát
+## 12. Controlled GPU batch deployment runbook
 
 ### 12.1. Preflight
 
-| Kiểm tra | Câu hỏi bắt buộc |
+| Check | Mandatory questions |
 |---|---|
-| Nghiệp vụ | Job ID/owner, deadline, input volume, tiêu chí kết quả đúng? |
-| Dữ liệu | OSS bucket/region, classification, checksum, retention, output key? |
-| Compute | CPU/GPU type, VRAM, driver/framework, quota và availability? |
-| Network | VPC/vSwitch, route tới OSS, yêu cầu Internet, SG? |
-| Security | RAM role, quyền input/output, KMS, log không lộ secret? |
-| Scheduler | ECS/ACK/ECI/PAI/E-HPC, retry, DLQ, checkpoint, worker TTL? |
-| Chi phí | Budget, pay-as-you-go/Spot, cap, cảnh báo và đường rollback? |
-| Observability | Job metrics, GPU metrics, task count, dead letter và log? |
-| Thu hồi | Khi hoàn thành/lỗi/timeout thì máy, disk, cache, log được xử lý ra sao? |
+| Business | Job ID/owner, deadline, input volume, correctness criteria? |
+| Data | OSS bucket/region, classification, checksums, retention, output keys? |
+| Compute | CPU/GPU type, VRAM, driver/framework, quotas, stock availability? |
+| Network | VPC/vSwitch, routes to OSS, Internet needs, SGs? |
+| Security | RAM role, scoped input/output permissions, KMS, secret-free logs? |
+| Scheduler | ECS/ACK/ECI/PAI/E-HPC, retries, DLQ, checkpoints, worker TTL? |
+| Cost | Budget, pay-as-you-go/Spot, caps, alerts, rollback paths? |
+| Observability | Job metrics, GPU metrics, task counts, dead letters, logs? |
+| Cleanup | How are VMs, disks, caches, and logs cleaned up on finish/fail/timeout? |
 
-### 12.2. Quy trình triển khai
+### 12.2. Rollout workflow
 
-1. **Đăng ký manifest**: job ID, algorithm version, input object versions/checksums, output prefix, deadline, owner và cost center.
-2. **Chạy CPU baseline** trên mẫu nhỏ. Nếu có GPU, chọn 1 GPU instance để kiểm thử driver, CUDA framework và correctness trước khi scale.
-3. **Benchmark** theo mục 8; ghi throughput, output validity, startup, data staging và cost.
-4. **Duyệt kế hoạch**: loại compute, số lượng tối đa, region, budget và phương án Spot fallback.
-5. **Cấp quyền tối thiểu**, chuẩn bị image/container digest bất biến và private network.
-6. **Submit thử một shard** và xác minh file, checksum, log, metadata, idempotency.
-7. **Scale theo backlog** trong mức max capacity đã duyệt. Quan sát cả GPU lẫn OSS/RDS, queue và deadline forecast.
-8. **Phản ứng lỗi**: retry lỗi transient có backoff, quarantined shard lỗi dữ liệu, checkpoint với Spot interruption.
-9. **Tổng kết output**: kiểm tra tổng số shard, manifest và kết quả cuối, không chỉ dựa vào process exit code.
-10. **Thu hồi**: scale pool về 0 hoặc release resource tạm, giữ output/checkpoint theo retention; đối soát phí.
+1. **Register manifest:** job ID, algorithm version, input versions/checksums, output prefix, deadline, owner, and cost center.
+2. **Run CPU baseline** on a small sample. If using GPUs, launch 1 GPU instance to verify drivers, CUDA framework, and correctness before scaling.
+3. **Benchmark** per Section 8; log throughput, output validity, startup, staging, and cost.
+4. **Approve plan:** compute type, max count, region, budget, and Spot fallback.
+5. **Apply least privilege**, immutable image/container digests, and private networking.
+6. **Submit one test shard** and verify files, checksums, logs, metadata, and idempotency.
+7. **Scale by backlog** within approved max capacity. Monitor GPUs, OSS/RDS, queues, and deadline forecasts.
+8. **Handle failures:** backoff-retry transient errors, quarantine malformed inputs, checkpoint on Spot notices.
+9. **Reconcile outputs:** verify shard totals, manifests, and final outputs rather than trusting process exit codes alone.
+10. **Clean up:** scale pools to 0 or release temporary resources, retain outputs/checkpoints per policy, and reconcile bills.
 
-### 12.3. Pseudocode của worker có thể chạy lại
+### 12.3. Retryable worker pseudocode
 
 ~~~text
 function process(shard):
@@ -635,191 +638,191 @@ function process(shard):
         release_lease_if_owned()
 ~~~
 
-Đây là giả mã, không phải API của một sản phẩm cụ thể. **Commit và ACK phải được phối hợp chống race condition** nếu nhiều worker xử lý lại cùng shard. Lease có timeout để tránh job kẹt vĩnh viễn nếu worker biến mất.
+This is pseudocode, not a specific product API. **Commit and ACK must guard against race conditions** if multiple workers reprocess a shard. Leases need timeouts so crashed workers never lock jobs forever.
 
-### 12.4. Ngừng job và cleanup
+### 12.4. Stopping jobs and cleanup
 
-- Ngừng đưa input mới vào queue; xác định task đang in-flight.
-- Nếu dừng bình thường, cho task hoàn tất hoặc checkpoint; nếu cần hủy khẩn cấp, giữ dấu vết để xác định task phải chạy lại.
-- Tổng hợp thành công/thất bại, lưu danh sách object lỗi trong DLQ hoặc report.
-- Tắt GPU pool khi không còn task; không giữ instance đắt chạy idle qua đêm chỉ vì script kết thúc.
-- Thu hồi EIP, temporary disk, image cache, worker/cluster resource không còn cần; **không xóa OSS input/output hoặc shared cluster của dự án khác**.
-- Đối chiếu hóa đơn compute, storage, network/requests, log; ghi bài học tối ưu cho batch sau.
+- Stop pushing new inputs to the queue; inspect in-flight tasks.
+- On graceful stop, let active tasks finish or checkpoint; on emergency cancel, retain tracking so aborted tasks can replay.
+- Summarize successes/failures; capture bad objects in DLQs or reports.
+- Shut down GPU pools once queues empty; never leave expensive GPUs idling overnight after scripts finish.
+- Release unneeded EIPs, temp disks, image caches, and temporary workers/clusters; **never delete shared OSS inputs/outputs or other projects' clusters**.
+- Reconcile compute, storage, network/request, and log bills; document optimizations for future runs.
 
-## 13. Giám sát chuyên dụng cho batch GPU/HPC
+## 13. Dedicated observability for GPU/HPC batches
 
-### 13.1. Bốn lớp quan sát
+### 13.1. Four observability layers
 
-1. **Business/job:** submitted, queued, running, success, failed, completed records, deadline forecast.
-2. **Compute:** GPU SM utilization, VRAM used/peak, CPU, host RAM, disk I/O, network, node health, GPU error/ECC.
-3. **Data:** OSS GET/PUT rate, latency, data read errors, checksum, total bytes processed, data skew.
-4. **Cost/governance:** GPU-hours billed, Spot savings thực tế, idle capacity, cost center, budget, quota consumption.
+1. **Business/job:** submitted, queued, running, succeeded, failed, completed records, deadline forecast.
+2. **Compute:** GPU SM utilization, used/peak VRAM, CPU, host RAM, disk I/O, network, node health, GPU/ECC errors.
+3. **Data:** OSS GET/PUT rates, latency, read errors, checksums, total bytes processed, data skew.
+4. **Cost/governance:** billed GPU-hours, real Spot savings, idle capacity, cost center, budget, quota usage.
 
-Kết hợp **CloudMonitor**, **Simple Log Service (SLS)**, logs của scheduler/PAI/ACK và exporter GPU nếu môi trường hỗ trợ. Với NVIDIA GPU, có thể dùng NVIDIA DCGM exporter hoặc giải pháp giám sát được Alibaba Cloud/ACK hỗ trợ; cần chú ý namespace và quyền truy cập. Không coi mọi metric GPU đều có sẵn mặc định trên một ECS vừa tạo.
+Combine **CloudMonitor**, **Simple Log Service (SLS)**, scheduler/PAI/ACK logs, and GPU exporters where supported. On NVIDIA GPUs, use NVIDIA DCGM exporter or Alibaba Cloud/ACK-supported tooling while minding namespaces and permissions. Never assume all GPU metrics come pre-enabled on a fresh ECS.
 
-### 13.2. Các cảnh báo hữu ích
+### 13.2. Useful alerts
 
-| Cảnh báo | Ví dụ điều kiện | Hành động |
+| Alert | Example condition | Action |
 |---|---|---|
-| Deadline at risk | Forecast hoàn thành muộn hơn deadline | Mở rộng đúng pool hoặc giảm đầu vào ưu tiên thấp |
-| GPU idle but billed | Utilization thấp lâu trong khi có backlog | Kiểm tra data loader, I/O, driver và scheduling |
-| GPU OOM | CUDA allocation failed | Giảm batch, kiểm tra model/VRAM và memory leak |
-| High queue age | Message cũ chờ lâu | Kiểm tra worker capacity và lease stuck |
-| Retry storm | Retry rate tăng liên tục | Kiểm tra lỗi hệ thống, chặn retry vô hạn |
-| Spot interruption burst | Nhiều worker bị thu hồi | Kích hoạt Pay-as-you-go fallback |
-| OSS bottleneck | Nhiều 429/5xx/timeout hoặc request latency cao | Backoff/jitter, tối ưu shard và concurrency |
-| Cost overrun | Dự toán vượt budget | Dừng scale-out, điều tra idle/duplicate/egress |
-| Silent partial success | Job kết thúc nhưng thiếu output | So khớp manifest và committed outputs |
-| Checkpoint stale | Không có checkpoint mới theo policy | Xác minh worker và storage trước khi rủi ro thu hồi tăng |
+| Deadline at risk | Projected completion passes deadline | Scale eligible pool or shed low-priority inputs |
+| GPU idle but billed | Prolonged low utilization with active backlog | Inspect data loader, I/O, drivers, scheduling |
+| GPU OOM | CUDA allocation failed | Shrink batch size; inspect model/VRAM and leaks |
+| High queue age | Oldest message waiting too long | Inspect worker capacity and stuck leases |
+| Retry storm | Continuous spike in retries | Diagnose systemic bug; halt infinite retries |
+| Spot interruption burst | Multiple workers reclaimed | Activate Pay-as-you-go fallback |
+| OSS bottleneck | High 429/5xx/timeouts or request latency | Apply backoff/jitter; tune shard size and concurrency |
+| Cost overrun | Forecast exceeds budget | Halt scale-out; investigate idle nodes, duplicates, egress |
+| Silent partial success | Job finished yet outputs missing | Reconcile manifests against committed outputs |
+| Stale checkpoints | No fresh checkpoint within policy window | Inspect workers and storage before reclaim risk grows |
 
-Các ngưỡng nên dựa trên **baseline đo được**. Ví dụ GPU utilization thấp không luôn là lỗi nếu job chủ yếu tiền xử lý; ngược lại GPU 100% liên tục không đồng nghĩa có output đúng.
+Calibrate thresholds to **measured baselines**. Low GPU utilization is not automatically a bug during CPU-heavy prep; conversely, 100% GPU utilization does not prove outputs are valid.
 
-## 14. Bảng xử lý sự cố thường gặp
+## 14. Common troubleshooting table
 
-| Triệu chứng | Giả thuyết | Kiểm tra/giải pháp |
+| Symptom | Hypothesis | Checks / fixes |
 |---|---|---|
-| Không tạo được GPU ECS/ECI | GPU type hết hàng, quota/region hoặc billing restriction | Kiểm tra zone, quota, type khác tương thích, fallback |
-| Container không thấy GPU | Device plugin/driver/runtime/resource request sai | Kiểm tra node GPU, plugin và giới hạn nvidia.com/gpu |
-| nvidia-smi lỗi | Driver không cài hoặc bị xung đột với kernel | Chọn image/driver hỗ trợ, kiểm tra phiên bản trước khi sửa |
-| PyTorch báo CUDA unavailable | Framework image CPU-only, CUDA/driver mismatch | Kiểm tra build framework, nvidia-smi, runtime và container device |
-| CUDA out of memory | Batch size/model/activation/fragmentation lớn | Giảm batch, mixed precision có kiểm thử, chọn VRAM đủ |
-| GPU utilization thấp | Đợi OSS, decode CPU, nhiều object nhỏ | Profile data loader, prefetch, local staging, shard |
-| Throughput không tăng khi thêm GPU | Sync, I/O, CPU, small batch, network | Đo strong/weak scaling và communication overhead |
-| E-HPC job ở trạng thái Pending | Không đủ node, partition/queue/resource request sai | Kiểm tra scheduler, GPU count, quota và policy |
-| ACK Job Failed/BackoffLimitExceeded | App exit nonzero, OOM, permission OSS, Spot loss | Xem pod logs, describe, events, output/queue |
-| Job kết thúc nhưng thiếu output | ACK quá sớm, manifest không đầy đủ, retry race | Kiểm tra committed outputs/chunks, idempotency |
-| Spot task mất dữ liệu | Chỉ lưu local disk, checkpoint quá thưa | Ghi OSS và giảm kích thước shard/checkpoint interval |
-| Input download chậm | Khác region, OSS request overhead, đường mạng | Đặt compute gần dữ liệu, staged file, tăng song song trong giới hạn |
-| Chi phí tăng bất ngờ | Idle GPU, duplicate retries, nhiều egress, disk/log | Đối soát billing theo jobId, dọn node/cache/resource |
-| Accuracy sai khi dùng GPU | Precision khác, nondeterminism, preprocessing mismatch | Kiểm tra tolerance, seed, thư viện và version model |
-| Worker scale-in làm mất job | Không drain/lease timeout | Lifecycle hook, checkpoint, retry có kiểm soát |
+| Cannot create GPU ECS/ECI | GPU stockout, quota/region, or billing restriction | Check zones, quotas, compatible fallback types |
+| Container cannot see GPU | Wrong device plugin/driver/runtime/resource request | Verify GPU node, plugin, and `nvidia.com/gpu` limits |
+| `nvidia-smi` fails | Driver missing or kernel mismatch | Use supported image/driver; verify versions before editing |
+| PyTorch reports CUDA unavailable | CPU-only framework image or CUDA/driver mismatch | Check framework build, `nvidia-smi`, runtime, device mount |
+| CUDA out of memory | Oversized batch/model/activations/fragmentation | Lower batch size, test mixed precision, pick higher VRAM |
+| Low GPU utilization | Waiting on OSS, CPU decode, tiny files | Profile data loader, prefetch, local staging, sharding |
+| Throughput flat when adding GPUs | Sync overhead, I/O, CPU, tiny batches, network | Measure strong/weak scaling and comm overhead |
+| E-HPC job stuck Pending | Insufficient nodes, bad partition/queue/resource spec | Check scheduler, GPU count, quotas, policies |
+| ACK Job Failed/BackoffLimitExceeded | Non-zero exit, OOM, OSS permission, Spot loss | Check Pod logs, describe, events, output/queue |
+| Job finished yet output missing | Premature ACK, incomplete manifest, retry race | Audit committed outputs/chunks and idempotency |
+| Spot task loses progress | Saved only to local disk or sparse checkpoints | Write to OSS; shrink shards/checkpoint intervals |
+| Slow input downloads | Cross-region, OSS request overhead, network path | Co-locate compute with data, stage files, tune parallelism |
+| Unexpected bill spike | Idle GPUs, duplicate retries, egress, disks/logs | Reconcile billing by `jobId`; purge nodes/caches/resources |
+| Wrong accuracy on GPU | Precision difference, nondeterminism, preprocessing mismatch | Check tolerances, seeds, libraries, and model versions |
+| Worker scale-in drops jobs | Missing drain/lease timeout | Lifecycle hooks, checkpoints, controlled retries |
 
-Phương pháp chẩn đoán: **job manifest → scheduler/queue → node allocation → driver/framework → input I/O → compute → output commit → hóa đơn**. Sửa một lớp một lần rồi đo lại.
+Diagnostic flow: **job manifest -> scheduler/queue -> node allocation -> driver/framework -> input I/O -> compute -> output commit -> billing**. Fix one layer at a time and re-measure.
 
-## 15. Ba tình huống lựa chọn compute
+## 15. Three compute selection scenarios
 
-### 15.1. Xử lý ảnh hàng đêm
+### 15.1. Nightly image processing
 
-Một hệ thống shop có 300.000 ảnh/ngày, cần resize nhiều kích cỡ và chạy nhận dạng nhãn sản phẩm trước 06:00. Đề xuất:
+An online shop processes 300,000 images/day, resizing multiple resolutions and tagging products before 06:00. Recommendation:
 
-- Dùng **CPU pool** cho decode/resize nếu benchmark chứng minh CPU rẻ và đủ throughput.
-- Dùng **GPU pool** cho image embedding/inference; batch ảnh vừa với VRAM.
-- Input/output ở OSS cùng region, metadata ở DB, queue phân phối theo shard.
-- Nếu nhiều shard độc lập, có thể dùng ECS Spot/ECI Spot với retry; giữ Pay-as-you-go baseline khi deadline sát.
-- Đo số ảnh thành công/giờ, chất lượng output và phí mỗi 1.000 ảnh.
+- Use a **CPU pool** for decode/resize if benchmarks show CPU is cheaper with sufficient throughput.
+- Use a **GPU pool** for image embedding/inference, sizing batches to fit VRAM.
+- Co-locate inputs/outputs in same-region OSS, metadata in DB, and distribute shards via queue.
+- For independent shards, use ECS Spot/ECI Spot with retries; retain a Pay-as-you-go baseline when deadlines tighten.
+- Track verified images/hour, output quality, and cost per 1,000 images.
 
-Đừng gắn GPU cho mọi job chỉ vì có bước AI; tách stage khi lợi ích vượt phí I/O và phức tạp pipeline.
+Never throw GPUs at an entire job just because one step uses AI; split stages only when gains outweigh I/O and pipeline complexity.
 
-### 15.2. Huấn luyện một mô hình gợi ý
+### 15.2. Training a recommendation model
 
-Dataset nằm trong OSS, training nhiều epoch cần GPU và checkpoint. Đề xuất:
+Dataset lives in OSS; multi-epoch training needs GPUs and checkpoints. Recommendation:
 
-- Bắt đầu **PAI-DLC** nếu team muốn giảm quản trị cluster, có framework/hardware hỗ trợ.
-- Chọn GPU theo **VRAM, precision, dataset và network**; thử single-node trước khi tăng multi-node.
-- Nếu distributed training, kiểm tra gradient synchronization, interconnect, scaling efficiency và checkpoint khi node lỗi.
-- Lưu checkpoint có version và metric loss/accuracy; không chỉ báo job succeeded.
-- Chỉ dùng Spot nếu hệ thống có cơ chế tiếp tục training và chấp nhận hao hụt giữa các checkpoint.
+- Start with **PAI-DLC** if the team wants less cluster admin on supported frameworks/hardware.
+- Size GPUs by **VRAM, precision, dataset, and network**; validate single-node before scaling multi-node.
+- For distributed training, inspect gradient sync, interconnects, scaling efficiency, and node-failure checkpoints.
+- Save versioned checkpoints alongside loss/accuracy metrics; never judge solely by job exit status.
+- Use Spot only if training resumes cleanly and tolerates progress loss between checkpoints.
 
-### 15.3. Mô phỏng khoa học nhiều tiến trình MPI
+### 15.3. Multi-process MPI scientific simulation
 
-Bài toán CFD hoặc mô phỏng phân tử có các rank giao tiếp liên tục. Đề xuất:
+CFD or molecular simulation where ranks communicate continuously. Recommendation:
 
-- Dùng **E-HPC** với scheduler Slurm/OpenPBS và cấu hình CPU/GPU, network, shared storage phù hợp.
-- Benchmark cả **strong scaling** (cùng bài toán chia nhiều node) và **weak scaling** (mỗi node giữ lượng công việc tương đương).
-- Xem độ trễ/giao tiếp giữa node, CPU/GPU placement và thuật toán collective operations.
-- Không thay một cụm MPI bằng 100 worker queue độc lập nếu tiến trình cần đồng bộ chặt chẽ.
-- Đặt checkpoint/timeout và sử dụng resource quota của scheduler để tránh job chiếm mọi GPU lâu ngày.
+- Use **E-HPC** with Slurm/OpenPBS and matched CPU/GPU, networking, and shared storage.
+- Benchmark both **strong scaling** (fixed problem split across more nodes) and **weak scaling** (fixed work per node).
+- Inspect inter-node latency, CPU/GPU placement, and collective operations.
+- Never replace a tightly coupled MPI cluster with 100 independent queue workers if ranks must synchronize tightly.
+- Enforce checkpoints/timeouts and scheduler resource quotas so one job never monopolizes all GPUs for days.
 
-## 16. Bài thực hành: chọn GPU hay CPU cho batch ảnh
+## 16. Hands-on lab: choosing GPU vs. CPU for image batching
 
-**Bối cảnh thực hành:** có 20.000 ảnh được lưu dưới một prefix OSS, cần tạo thumbnail và chạy một mô hình phân loại (nếu môi trường có GPU). Hạn chót 2 giờ. Mục tiêu là quyết định có cơ sở, **không phải bắt buộc phải mua GPU**.
+**Lab context:** 20,000 images stored under an OSS prefix need thumbnails generated and a classification model run (if GPUs are available). 2-hour deadline. The goal is a justified decision—**not forcing GPU usage**.
 
-### Phần A — Phân tích yêu cầu
+### Part A — Requirements analysis
 
-1. Xác định kích cỡ input, phân phối độ phân giải, số ảnh lỗi, output size và yêu cầu chính xác.
-2. Định nghĩa deadline, cách xử lý tệp lỗi, retention và chấp nhận rerun.
-3. Tách giai đoạn decode/resize và inference; ước lượng tài nguyên CPU, RAM, VRAM, I/O.
-4. Chọn region/zone của compute gần OSS và kiểm tra khả dụng/quota dự kiến.
-5. Ghi rõ chủ sở hữu, cost center, budget và policy truy cập bucket.
+1. Define input sizes, resolution distribution, corrupt file counts, output sizes, and accuracy requirements.
+2. Define deadline, malformed-file handling, retention, and rerun tolerance.
+3. Separate decode/resize from inference; estimate CPU, RAM, VRAM, and I/O needs.
+4. Pick compute region/zone close to OSS and check expected availability/quotas.
+5. Record owner, cost center, budget, and bucket access policy.
 
-### Phần B — Benchmark không phát sinh phí (thiết kế trên giấy)
+### Part B — Zero-cost paper benchmark
 
-Dữ liệu giả định:
+Hypothetical numbers:
 
-| Chỉ số | CPU | GPU |
+| Metric | CPU | GPU |
 |---|---:|---:|
-| Thời gian xử lý một ảnh (gồm I/O) | 2,0 s | 0,5 s |
-| Giá 1 worker/giờ (giả định) | 0,50 USD | 3,00 USD |
-| Thời gian startup mỗi pool | 3 phút | 12 phút |
-| Tỷ lệ ảnh phải retry | 1% | 1% |
+| Time per image (including I/O) | 2.0 s | 0.5 s |
+| Rate per worker/hour (hypothetical) | 0.50 USD | 3.00 USD |
+| Pool startup time | 3 minutes | 12 minutes |
+| Image retry rate | 1% | 1% |
 
-1. Tính thời gian xử lý 20.000 ảnh khi có 4 CPU workers so với 2 GPU workers.
-2. Đánh giá deadline 2 giờ có đạt không (tính startup và retry).
-3. Tính compute cost đơn giản theo thời gian bị tính phí; ghi rõ những phí chưa xét.
-4. Nếu GPU vẫn có lợi, giải thích giai đoạn nào dùng GPU và cần VRAM bao nhiêu.
-5. Thay đổi giả định I/O chậm gấp đôi để thấy lựa chọn có thể đảo chiều.
+1. Compute processing duration for 20,000 images using 4 CPU workers vs. 2 GPU workers.
+2. Evaluate whether the 2-hour deadline is met (factoring startup and retries).
+3. Calculate simple compute cost over billable duration; note excluded fees.
+4. If GPU wins, identify which stage uses the GPU and how much VRAM it needs.
+5. Double the assumed I/O wait time and observe how the winning choice can flip.
 
-### Phần C — Thử trên sandbox khi được cấp quyền
+### Part C — Sandbox trial when authorized
 
-1. Kiểm tra IAM role, network và dữ liệu demo không nhạy cảm; xem **ECS Price Calculator** và quota trước khi tạo nguồn lực.
-2. Tạo một CPU worker trước, chạy tập mẫu 100–1.000 ảnh và lưu end-to-end benchmark.
-3. Chỉ khi được cấp quyền và budget GPU, tạo 1 worker GPU hoặc ECI/PAI job phù hợp; kiểm tra driver và correctness.
-4. Thu metric CPU/GPU/VRAM, startup, OSS read/write, job success và cost.
-5. Tạo manifest/shard, chạy lại một shard chủ ý để chứng minh idempotency.
-6. Mô phỏng lỗi worker bằng logic test ở sandbox; kiểm tra output không bị thiếu/trùng.
-7. Tổng hợp số liệu và viết quyết định gồm **chọn loại compute, số lượng worker, cơ chế Spot, fallback và ngưỡng scale**.
+1. Verify IAM roles, networking, and non-sensitive demo data; check **ECS Price Calculator** and quotas before provisioning.
+2. Launch one CPU worker first, run a 100–1,000 image sample, and record end-to-end benchmarks.
+3. Only with explicit GPU approval and budget, launch 1 GPU worker or eligible ECI/PAI job; verify drivers and correctness.
+4. Collect CPU/GPU/VRAM, startup, OSS read/write, job success, and cost metrics.
+5. Create manifests/shards and deliberately replay one shard to prove idempotency.
+6. Simulate worker failure in sandbox logic tests; verify zero missing or duplicate outputs.
+7. Compile metrics and write a decision covering **compute type, worker count, Spot usage, fallback, and scale thresholds**.
 
-**Không chạy lệnh tạo GPU thực tế trên production hoặc tài khoản chưa có budget.** Phần thiết kế và benchmark có thể hoàn thành chỉ với số liệu giả định.
+**Never run live GPU provisioning commands in production or accounts lacking approved budgets.** Design and benchmark sections can be completed purely with hypothetical figures.
 
-### Phần D — Thu hồi và đối soát
+### Part D — Cleanup and reconciliation
 
-- Đợi tất cả output được xác minh; không xóa input hoặc checkpoint đang được job khác dùng.
-- Ngừng scheduler/queue consumer và scale worker về 0.
-- Release ECS/ECI nodes hoặc tài nguyên tạm thuộc lab; kiểm tra disk, EIP, snapshot, log, image cache và phí.
-- Giữ báo cáo benchmark và manifest theo retention; báo cáo những hạng mục còn tính phí.
+- Wait until all outputs are verified; never delete inputs or checkpoints used by active jobs.
+- Stop schedulers/queue consumers and scale workers to 0.
+- Release lab ECS/ECI nodes and temporary resources; inspect disks, EIPs, snapshots, logs, image caches, and charges.
+- Retain benchmark reports and manifests per policy; list any lingering billed items.
 
-**Tiêu chí đạt:** có bảng CPU/GPU theo cùng dữ liệu, tính được deadline/cost theo giả định, giải thích rõ lựa chọn, có sơ đồ pipeline, mô tả retry/checkpoint và kế hoạch dọn tài nguyên.
+**Passing criteria:** side-by-side CPU/GPU table on identical data, deadline/cost calculations from assumptions, clear justification, pipeline diagram, retry/checkpoint design, and cleanup plan.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-assessment questions
 
-1. Khi nào GPU xử lý batch tốt hơn CPU? Hãy nêu hai tình huống GPU không có lợi.
-2. Vì sao benchmark chỉ đo kernel compute time có thể dẫn đến lựa chọn GPU sai?
-3. VRAM của hai GPU 24 GiB có tự trở thành 48 GiB cho một model không?
-4. Khác biệt giữa ECS GPU, ECI GPU, ACK GPU Job, PAI-DLC và E-HPC?
-5. Vai trò của OSS trong batch pipeline và tại sao output cần lưu bền vững?
-6. Vì sao một message/job có thể được xử lý hai lần dù queue đang hoạt động đúng?
-7. Idempotency key và commit marker giúp tránh kết quả trùng ra sao?
-8. GPU utilization 10% trong khi queue đầy có thể do những nguyên nhân nào?
-9. Tại sao price/hour thấp nhất không nhất thiết dẫn đến cost/output thấp nhất?
-10. Cần tính những chi phí ngoài GPU/CPU compute?
-11. Spot ECS có thể bị thu hồi vì điều kiện nào? Cần thiết kế checkpoint như thế nào?
-12. Nếu Spot GPU hết hàng vào gần deadline, có những fallback nào?
-13. Vì sao Auto Scaling chỉ theo CPU utilization có thể sai đối với batch?
-14. Khi một ACK Job Succeeded, vì sao vẫn cần verify object đầu ra?
-15. Một bài toán MPI nhiều tiến trình có phù hợp với worker queue độc lập không?
-16. Nếu thêm GPU nhưng training không nhanh hơn, cần kiểm tra gì?
-17. Tại sao BatchCompute cũ không nên được chọn cho một triển khai mới năm 2026?
-18. Những dữ liệu nào phải ghi trong báo cáo benchmark trước khi mua GPU production?
+1. When does GPU batch processing outperform CPU? Give two cases where GPUs bring no benefit.
+2. Why can benchmarking kernel compute time alone lead to picking the wrong GPU?
+3. Does the VRAM of two 24-GiB GPUs automatically combine into 48 GiB for one model?
+4. How do ECS GPU, ECI GPU, ACK GPU Jobs, PAI-DLC, and E-HPC differ?
+5. What role does OSS play in batch pipelines, and why must outputs live durably?
+6. Why can a message/job be processed twice even when the queue works properly?
+7. How do idempotency keys and commit markers prevent duplicate outputs?
+8. What can cause 10% GPU utilization while a queue is full?
+9. Why does the lowest hourly rate not necessarily yield the lowest cost per output?
+10. What costs outside GPU/CPU compute must be included?
+11. Under what conditions can Spot ECS be reclaimed, and how should checkpoints be designed?
+12. If Spot GPUs run out near a deadline, what fallback options exist?
+13. Why can scaling batches solely on CPU utilization fail?
+14. When an ACK Job hits `Succeeded`, why must output objects still be verified?
+15. Does a multi-process MPI problem fit independent worker queues?
+16. If adding GPUs fails to speed up training, what should you inspect?
+17. Why should legacy BatchCompute not be selected for a new deployment in 2026?
+18. What evidence must a benchmark report capture before buying production GPUs?
 
-**Gợi ý:** (1) tính song song lớn và code hỗ trợ; workload I/O-bound/tuần tự thường không lợi; (2) bỏ qua staging/preprocessing/output; (3) không nếu không có cơ chế model sharding; (4) quyền kiểm soát node và scheduler/AI workflow khác nhau; (5) bền vững khi node bị thu hồi; (6) at-least-once delivery và timeout; (7) key ổn định và commit một lần; (8) data loader, network, startup, batch quá nhỏ; (9) throughput/overhead/retry quyết định makespan; (10) disk, OSS requests, network, logs, orchestration, retries; (11) bid/inventory, checkpoint trên OSS; (12) type/zone khác, Pay-as-you-go, CPU pool nếu phù hợp; (13) backlog/deadline mới là mục tiêu; (14) exit 0 chưa bảo đảm output đủ; (15) cần E-HPC và network liên tiến trình; (16) communication, I/O, CPU, data skew; (17) dịch vụ đã ngừng 15/05/2026; (18) data, accuracy, metrics, costs, quota, startup, version, failure rate.
+**Hints:** (1) massive parallelism with library support; I/O-bound/sequential loads rarely gain; (2) omits staging/preprocessing/output writes; (3) no, unless model sharding is supported; (4) node control and scheduler/AI workflow differ; (5) survives worker reclamation; (6) at-least-once delivery and timeouts; (7) deterministic keys and single atomic commit; (8) data loader, network, startup, oversized I/O, tiny batches; (9) throughput/overhead/retries determine makespan; (10) disks, OSS requests, network, logs, orchestration, retries; (11) bid/inventory; checkpoint to OSS; (12) alternate types/zones, Pay-as-you-go, CPU pool if viable; (13) backlog/deadline is the real target; (14) exit 0 does not guarantee complete output; (15) needs E-HPC and low-latency inter-process networking; (16) communication, I/O, CPU, data skew; (17) retired 2026-05-15; (18) datasets, accuracy, metrics, costs, quotas, startup, versions, failure rates.
 
-## 18. Nguồn tham khảo chính thức
+## 18. Official references
 
-Các thông số, phiên bản driver, loại GPU, region hỗ trợ và giá có thể thay đổi. Phải xác nhận Console/đơn giá/khả dụng theo **đúng ngày triển khai** thay vì sao chép số liệu ví dụ.
+Specs, driver versions, GPU models, supported regions, and prices change over time. Verify Console availability, pricing, and specs on the **exact deployment date** instead of copying example numbers.
 
-- [ECS instance families](https://www.alibabacloud.com/help/en/ecs/user-guide/instance-families/): nhận diện compute, memory, storage, GPU, bare metal và SCC.
-- [GPU ECS instance families](https://www.alibabacloud.com/help/en/ecs/user-guide/gpu-accelerated-compute-optimized-and-vgpu-accelerated-instance-families-1): GPU model, VRAM, vCPU/RAM, network và tương thích theo dòng.
-- [GPU FAQ](https://www.alibabacloud.com/help/en/egs/support/gpu-faq): driver, CUDA và sự cố GPU.
-- [Provisioning ECS instances](https://www.alibabacloud.com/help/en/ecs/user-guide/provisioning-methods-of-ecs-instances): Auto Provisioning, Auto Scaling và cách cấp instance hàng loạt.
-- [Spot instances billing](https://www.alibabacloud.com/help/en/ecs/spot-instance) và [Spot instance creation](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-spot-instance): giá, bid, interruption và chế độ release/stop.
-- [Batch Compute retirement announcement](https://www.alibabacloud.com/help/en/batchcompute/product-overview/batch-compute-discontinuation-and-migration-notice): mốc ngừng BatchCompute và hướng E-HPC Instant.
-- [E-HPC job submission](https://www.alibabacloud.com/help/en/e-hpc/e-hpc-next/user-guide/submit-jobs-new): tạo và quản lý job với Slurm/OpenPBS.
-- [E-HPC scheduler configuration](https://www.alibabacloud.com/help/en/e-hpc/e-hpc-1-0/user-guide/configure-scheduler-settings): scheduler, queue và cấp phát compute.
-- [PAI-DLC overview](https://www.alibabacloud.com/help/en/pai/what-is-dlc) và [Create a training job](https://www.alibabacloud.com/help/en/pai/create-a-training-task): AI training single-/multi-node, quota và checkpoint.
-- [ECI GPU instance](https://www.alibabacloud.com/help/en/eci/user-guide/create-an-instance-by-specifying-the-gpu-type): container GPU theo instance type.
-- [ECI billing](https://www.alibabacloud.com/help/en/eci/product-overview/elastic-container-instances) và [Spot ECI pods](https://www.alibabacloud.com/help/en/eci/user-guide/create-a-preemptible-elastic-container-instance-2): chi phí và preemption cho job container.
-- [ACK GPU sharing component](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/install-and-use-ack-ai-installer-and-the-gpu-inspection-tool): điều kiện GPU sharing/scheduling và giới hạn node.
-- [Auto Scaling overview](https://www.alibabacloud.com/help/en/auto-scaling/product-overview/what-is-auto-scaling): scaling instance count, lifecycle và cảnh báo.
-- [OSS synchronization](https://www.alibabacloud.com/help/en/oss/developer-reference/synchronize-oss-objects-to-your-computer): cách đồng bộ dữ liệu, quyền và công cụ ossutil.
+- [ECS instance families](https://www.alibabacloud.com/help/en/ecs/user-guide/instance-families/): identifying compute, memory, storage, GPU, bare metal, and SCC families.
+- [GPU ECS instance families](https://www.alibabacloud.com/help/en/ecs/user-guide/gpu-accelerated-compute-optimized-and-vgpu-accelerated-instance-families-1): GPU models, VRAM, vCPU/RAM, network, and compatibility per family.
+- [GPU FAQ](https://www.alibabacloud.com/help/en/egs/support/gpu-faq): drivers, CUDA, and GPU troubleshooting.
+- [Provisioning ECS instances](https://www.alibabacloud.com/help/en/ecs/user-guide/provisioning-methods-of-ecs-instances): Auto Provisioning, Auto Scaling, and batch instance creation.
+- [Spot instances billing](https://www.alibabacloud.com/help/en/ecs/spot-instance) and [Spot instance creation](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-spot-instance): pricing, bids, interruptions, and release/stop modes.
+- [Batch Compute retirement announcement](https://www.alibabacloud.com/help/en/batchcompute/product-overview/batch-compute-discontinuation-and-migration-notice): BatchCompute retirement timeline and E-HPC Instant path.
+- [E-HPC job submission](https://www.alibabacloud.com/help/en/e-hpc/e-hpc-next/user-guide/submit-jobs-new): submitting and managing jobs with Slurm/OpenPBS.
+- [E-HPC scheduler configuration](https://www.alibabacloud.com/help/en/e-hpc/e-hpc-1-0/user-guide/configure-scheduler-settings): schedulers, queues, and compute allocation.
+- [PAI-DLC overview](https://www.alibabacloud.com/help/en/pai/what-is-dlc) and [Create a training job](https://www.alibabacloud.com/help/en/pai/create-a-training-task): single-/multi-node AI training, quotas, and checkpoints.
+- [ECI GPU instance](https://www.alibabacloud.com/help/en/eci/user-guide/create-an-instance-by-specifying-the-gpu-type): GPU containers by instance type.
+- [ECI billing](https://www.alibabacloud.com/help/en/eci/product-overview/elastic-container-instances) and [Spot ECI pods](https://www.alibabacloud.com/help/en/eci/user-guide/create-a-preemptible-elastic-container-instance-2): billing and preemption for container jobs.
+- [ACK GPU sharing component](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/install-and-use-ack-ai-installer-and-the-gpu-inspection-tool): GPU sharing/scheduling conditions and node limits.
+- [Auto Scaling overview](https://www.alibabacloud.com/help/en/auto-scaling/product-overview/what-is-auto-scaling): instance-count scaling, lifecycles, and alerts.
+- [OSS synchronization](https://www.alibabacloud.com/help/en/oss/developer-reference/synchronize-oss-objects-to-your-computer): data sync, permissions, and ossutil.
 
-**Kết luận:** bắt đầu từ **deadline, loại thuật toán và chi phí cho một output đúng**; chỉ dùng GPU khi benchmark end-to-end chứng minh lợi ích. ECS/ACK/ECI/PAI-DLC/E-HPC cung cấp các mức kiểm soát và điều phối khác nhau, nhưng mọi hệ thống batch bền vững đều cần **dữ liệu lưu ngoài worker, task có thể chạy lại, checkpoint, quan sát theo job và thu hồi compute khi hoàn thành**.
+**Conclusion:** start from **deadlines, algorithmic traits, and cost per valid output**; use GPUs only when end-to-end benchmarks prove value. ECS, ACK, ECI, PAI-DLC, and E-HPC provide varying levels of control and orchestration, yet every resilient batch system requires **externalized data storage, replayable tasks, checkpoints, per-job observability, and prompt compute cleanup upon completion**.

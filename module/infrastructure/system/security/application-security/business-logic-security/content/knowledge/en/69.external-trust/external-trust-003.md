@@ -1,39 +1,39 @@
-# External reference integrity — Bảo vệ tính toàn vẹn của tham chiếu bên ngoài
+# External reference integrity
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **External Trust**, external reference là mã hoặc liên kết do một hệ thống bên ngoài sử dụng để nhận diện đối tượng: mã thanh toán, mã hoàn tiền, vận đơn, tài khoản merchant, hóa đơn hoặc tài liệu phê duyệt. External reference integrity là bảo đảm hệ thống luôn phân giải tham chiếu tới đúng đối tượng, đúng phạm vi và đúng quan hệ nghiệp vụ, từ lúc tiếp nhận tới khi tạo hiệu ứng.
+In the **External Trust** chapter, an external reference is an identifier or link used by an external system to identify an object: a payment ID, refund ID, shipment tracking number, merchant account, invoice, or approval document. External reference integrity means ensuring the system always resolves references to the right object, scope, and business relationship, from ingestion through effect creation.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Trọng tâm là ngăn lạm dụng như lấy một giao dịch thật để thanh toán cho sai đơn, thay vận đơn để cập nhật nhầm khách hàng, gắn chứng từ của người khác để bỏ qua phê duyệt hoặc dùng callback trùng để tạo nhiều hiệu ứng.
+This lesson belongs to module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. The focus is preventing abuse such as using a real transaction to pay for the wrong order, swapping a shipment reference to update the wrong customer, attaching someone else's document to bypass approval, or using duplicate callbacks to generate multiple effects.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt ID bên ngoài với bằng chứng xác thực, quyền truy cập và khóa idempotency.
-- Xác định namespace đầy đủ của một tham chiếu và ràng buộc nó với tenant, đối tượng nội bộ.
-- Thiết kế dữ liệu và command không cho người gọi tự gắn lại tham chiếu.
-- Xử lý callback trùng, đến sai thứ tự, timeout và thay đổi đồng thời.
-- Kiểm thử tính toàn vẹn của quan hệ tham chiếu thay vì chỉ kiểm tra định dạng chuỗi.
+- Distinguish external IDs from authentication evidence, access permissions, and idempotency keys.
+- Determine the complete namespace of a reference and bind it to a tenant and internal object.
+- Design data and commands so callers cannot rebind references on their own.
+- Handle duplicate callbacks, out-of-order arrivals, timeouts, and concurrent changes.
+- Test the integrity of reference relationships rather than just string formats.
 
-Các provider, ID và endpoint dưới đây là ví dụ giả định. SQL dùng cú pháp PostgreSQL; Java mô tả thiết kế, không phải tích hợp với SDK thanh toán cụ thể. Không có ghi chú bổ sung ngoài phạm vi module được cung cấp.
+The providers, IDs, and endpoints below are hypothetical examples. SQL uses PostgreSQL syntax; Java illustrates design, not integration with a specific payment SDK. No additional notes outside the provided module scope are included.
 
-## 2. Một mã thanh toán có thật vẫn có thể bị dùng sai
+## 2. A genuine payment ID can still be misused
 
-Nền tảng lưu hai đơn:
+The platform stores two orders:
 
-| Thành phần | Đơn A | Đơn B |
+| Component | Order A | Order B |
 | --- | --- | --- |
 | Tenant | `SHOP-A` | `SHOP-B` |
-| Đơn hàng | `ORD-A` | `ORD-B` |
-| Số tiền dự kiến | 500.000 VND | 50.000 VND |
-| Payment attempt nội bộ | `PAY-A` | `PAY-B` |
-| Tài khoản provider | `MERCHANT-A` | `MERCHANT-B` |
-| Tham chiếu bên ngoài | `pay_external_A` | `pay_external_B` |
+| Order | `ORD-A` | `ORD-B` |
+| Expected amount | 500,000 VND | 50,000 VND |
+| Internal payment attempt | `PAY-A` | `PAY-B` |
+| Provider account | `MERCHANT-A` | `MERCHANT-B` |
+| External reference | `pay_external_A` | `pay_external_B` |
 
-Người dùng thuộc SHOP-A gửi:
+A user belonging to SHOP-A sends:
 
 ```http
 POST /orders/ORD-A/payment-confirmations
-Authorization: Bearer <token-cua-nguoi-dung-A>
+Authorization: Bearer <user-A-token>
 Content-Type: application/json
 
 {
@@ -44,77 +44,77 @@ Content-Type: application/json
 }
 ```
 
-Một triển khai lỗi có thể tin ngay `status`, hoặc gọi provider kiểm tra rằng `pay_external_B` tồn tại và thành công rồi đánh dấu `ORD-A` đã thanh toán. Cả hai đều thiếu quan hệ giữa giao dịch, tài khoản nhận tiền, payment attempt và đơn hàng.
+A flawed implementation might immediately trust `status`, or call the provider to verify that `pay_external_B` exists and succeeded and then mark `ORD-A` as paid. Both lack the relationship between the transaction, receiving account, payment attempt, and order.
 
-Ngay cả khi A đưa tham chiếu của một giao dịch thành công khác trong SHOP-A với cùng số tiền, việc dùng nó thanh toán thêm một đơn vẫn không hợp lệ nếu nghiệp vụ không cho phép phân bổ giao dịch đó. Chỉ so tenant, trạng thái và số tiền chưa chứng minh liên kết đúng.
+Even if A supplies a reference to another successful transaction within SHOP-A for the same amount, using it to pay for an additional order is still invalid if business rules do not allow allocating that transaction. Matching tenant, status, and amount alone does not prove the right binding.
 
-Nguyên tắc của ví dụ: người gọi chọn payment attempt nội bộ trong phạm vi được phép; backend lấy tham chiếu đã gắn với attempt đó. Tham chiếu, tài khoản provider, số tiền kỳ vọng và quan hệ với đơn không được thay bằng các field trong request xác nhận.
+Principle of the example: the caller selects an internal payment attempt within their allowed scope; the backend retrieves the reference bound to that attempt. The reference, provider account, expected amount, and relationship to the order must not be replaced by fields in the confirmation request.
 
-CWE-639 mô tả lỗi vượt quyền bằng cách thay khóa nhận diện bản ghi do người dùng kiểm soát. Thay external reference có thể tạo cùng kiểu lỗi dù mã rất khó đoán. [Nguồn: MITRE CWE-639](https://cwe.mitre.org/data/definitions/639.html).
+CWE-639 describes authorization bypass through user-controlled record keys. Swapping external references can create the same flaw even when identifiers are hard to guess. [Source: MITRE CWE-639](https://cwe.mitre.org/data/definitions/639.html).
 
-## 3. Phân biệt các loại tham chiếu
+## 3. Distinguish reference types
 
-| Loại | Mục đích | Không được mặc nhiên suy ra |
+| Type | Purpose | Must not be implicitly inferred |
 | --- | --- | --- |
-| Provider object ID | Nhận diện payment, shipment hoặc invoice | Người gửi có quyền trên đối tượng |
-| Merchant/account reference | Chọn tài khoản trong hệ thống provider | Request được quyền chọn tài khoản đó |
-| Business reference do merchant đặt | Đối soát, hiển thị hoặc tìm kiếm | Giá trị duy nhất, bất biến hoặc do nền tảng kiểm soát |
-| Event ID | Nhận diện một sự kiện theo hợp đồng provider | Đối tượng chỉ có một event hoặc event luôn đến đúng thứ tự |
-| Idempotency key | Nhận diện các lần thử của cùng một command | Là ID payment hoặc bằng chứng đã thực hiện thành công |
-| Correlation ID | Nối log và truy vết | Có quyền tác động dữ liệu hoặc chống trùng nghiệp vụ |
-| URL tham chiếu | Định vị tài liệu hoặc tài nguyên | URL an toàn để backend truy cập hoặc nội dung là bằng chứng hợp lệ |
+| Provider object ID | Identify a payment, shipment, or invoice | That the sender has permissions on the object |
+| Merchant/account reference | Select an account in the provider system | That the request is authorized to choose that account |
+| Merchant-set business reference | Reconciliation, display, or search | Uniqueness, immutability, or platform control |
+| Event ID | Identify an event per provider contract | That the object has only one event or events always arrive in order |
+| Idempotency key | Identify retries of the same command | That it is a payment ID or proof of successful execution |
+| Correlation ID | Link logs and traces | Authority to mutate data or business deduplication |
+| Reference URL | Locate a document or resource | That the URL is safe for backend access or its content is valid evidence |
 
-Một giá trị có thể xuất hiện ở nhiều kênh: browser redirect, webhook, báo cáo CSV, batch đối soát và phản hồi API. Mỗi kênh có mức bảo đảm khác nhau. Một reference trong URL quay về trình duyệt chưa phải bằng chứng payment thành công; một webhook có chữ ký vẫn cần kiểm tra nó đang nói về payment nào.
+A value can appear across multiple channels: browser redirects, webhooks, CSV reports, reconciliation batches, and API responses. Each channel carries different assurance levels. A reference in a browser return URL is not proof of payment success; a signed webhook still needs checking to determine which payment it describes.
 
-Metadata như `orderId` trên provider có thể do merchant hoặc ứng dụng khác sửa. Nó hữu ích để đối soát nhưng chỉ trở thành bằng chứng liên kết nếu quyền ghi, thời điểm ghi và cơ chế bảo vệ được xác định rõ. Không tự động coi metadata là nguồn sự thật thay cho mapping nội bộ.
+Metadata such as `orderId` at the provider may be editable by the merchant or another application. It helps reconciliation but becomes binding evidence only if write permissions, write timing, and protection mechanisms are clearly defined. Do not automatically treat metadata as the source of truth in place of internal mappings.
 
-## 4. Bất biến nghiệp vụ cần bảo vệ
+## 4. Business invariants to protect
 
-| Mã | Business invariant | Ví dụ vi phạm |
+| Code | Business invariant | Violation example |
 | --- | --- | --- |
-| R1 | Một external object được nhận diện bằng namespace đầy đủ | Cùng ID ở sandbox và production bị nhập làm một |
-| R2 | Mỗi binding trỏ tới đúng tenant, connection và đối tượng nội bộ | Payment của SHOP-B bị gắn với đơn SHOP-A |
-| R3 | Quan hệ đã xác nhận không được đổi bằng command xác nhận thông thường | Thay payment reference sau khi người duyệt phê duyệt |
-| R4 | Quan hệ chỉ được tạo từ bằng chứng và quy trình được phép | Browser gửi một ID bất kỳ để nhận quyền sở hữu |
-| R5 | Dữ liệu provider phải khớp kỳ vọng nghiệp vụ | Thành công nhưng sai số tiền, tiền tệ hoặc tài khoản nhận |
-| R6 | Chuyển trạng thái tuân theo state machine nội bộ | Callback cũ làm đơn đã hủy trở lại trạng thái đã thanh toán |
-| R7 | Một hiệu ứng chỉ được ghi nhận theo số lần nghiệp vụ cho phép | Hai event khác nhau cùng cộng tiền cho một payment |
-| R8 | Timeout và retry không làm mất khả năng đối soát binding | Tạo payment lần hai vì lần đầu trả lời chậm |
-| R9 | Quyết định giữ được nguồn gốc và phiên bản quan hệ | Sửa mapping làm audit cũ diễn giải theo chủ sở hữu mới |
+| R1 | An external object is identified by its complete namespace | Same ID in sandbox and production collapsed into one |
+| R2 | Each binding points to the right tenant, connection, and internal object | SHOP-B's payment bound to SHOP-A's order |
+| R3 | A confirmed relationship cannot be changed by ordinary confirmation commands | Swapping payment reference after approver approval |
+| R4 | Relationships are created only from permitted evidence and workflows | Browser sends an arbitrary ID to claim ownership |
+| R5 | Provider data must match business expectations | Success but wrong amount, currency, or receiving account |
+| R6 | State transitions obey the internal state machine | Old callback reverts a cancelled order back to paid |
+| R7 | An effect is recorded only as many times as business rules permit | Two distinct events both credit money for one payment |
+| R8 | Timeouts and retries do not lose binding reconciliation capability | Creating a second payment because the first responded slowly |
+| R9 | Decisions preserve provenance and relationship versions | Editing mapping causes old audits to be read under the new owner |
 
-Trong mô hình đơn giản, một provider payment gắn với một payment attempt và một đơn. Nếu hệ thống cho phép một khoản chuyển tiền phân bổ cho nhiều hóa đơn, cần mô hình allocation riêng với giới hạn tổng phân bổ và transaction. Không bỏ ràng buộc duy nhất rồi coi mọi liên kết là hợp lệ.
+In a simple model, one provider payment binds to one payment attempt and one order. If the system allows one bank transfer to be allocated across multiple invoices, a dedicated allocation model with total-allocation limits and transactions is required. Do not drop unique constraints and treat every link as valid.
 
-## 5. Namespace: một chuỗi đơn lẻ thường chưa đủ
+## 5. Namespace: a single string is usually not enough
 
-### 5.1. Xây khóa định danh có ngữ cảnh
+### 5.1. Build a contextual identifier key
 
-Khóa của ví dụ là:
+The key in the example is:
 
 ```text
 (provider, environment, provider_account_ref, object_kind, external_ref)
 ```
 
-- `provider`: adapter hoặc nhà cung cấp nào quản lý đối tượng.
-- `environment`: test, sandbox hay production, lấy theo connection đã đăng ký.
-- `provider_account_ref`: tài khoản provider thực sự sở hữu đối tượng, gồm cả connected account nếu mô hình sử dụng nó.
-- `object_kind`: payment, refund, shipment hay loại khác theo hợp đồng adapter.
-- `external_ref`: ID chính xác theo đặc tả provider.
+- `provider`: which adapter or provider manages the object.
+- `environment`: test, sandbox, or production, taken from the registered connection.
+- `provider_account_ref`: the provider account that actually owns the object, including connected accounts if the model uses them.
+- `object_kind`: payment, refund, shipment, or another type per adapter contract.
+- `external_ref`: the exact ID per provider specification.
 
-Tenant là phạm vi phân quyền của hệ thống nội bộ. Không tự thêm tenant vào unique key nếu việc đó cho phép cùng một external payment được gắn thêm lần nữa cho tenant khác. Trong ví dụ, khóa external object duy nhất toàn nền tảng; tenant được kiểm tra qua binding và khóa ngoại.
+Tenant is an internal authorization boundary. Do not add tenant to the unique key if doing so allows the same external payment to be bound again for another tenant. In this example, the external object key is platform-wide unique; tenant is checked via binding and foreign keys.
 
-Nếu một provider account phục vụ nhiều tenant, account không tự quyết định tenant. Cần mapping nội bộ tới từng payment attempt. Nếu provider cam kết ID duy nhất toàn cục, có thể có khóa ngắn hơn, nhưng phải ghi rõ cam kết và ràng buộc môi trường; không suy ra từ vài ID đã quan sát.
+If one provider account serves multiple tenants, the account does not determine the tenant on its own. Internal mapping to each payment attempt is needed. If a provider guarantees globally unique IDs, a shorter key may be possible, but that guarantee and environment boundary must be documented; do not infer it from observing a few sample IDs.
 
-### 5.2. Giữ nguyên ngữ nghĩa của ID
+### 5.2. Preserve ID semantics
 
-Coi external reference là chuỗi opaque trừ khi đặc tả nói khác. Không tự chuyển số làm mất số 0 đầu, đổi chữ hoa/thường, cắt bớt độ dài hoặc chuẩn hóa Unicode để chữa dữ liệu không hợp lệ. Từ chối khoảng trắng hay ký tự không được hỗ trợ theo hợp đồng thay vì âm thầm biến một ID thành ID khác.
+Treat external references as opaque strings unless the specification states otherwise. Do not convert to numbers dropping leading zeros, change letter casing, truncate length, or apply Unicode normalization to fix invalid data. Reject whitespace or unsupported characters per contract rather than silently turning one ID into another.
 
-Database collation, cache key và bộ so sánh trong ứng dụng phải nhất quán với quy tắc định danh. Ví dụ, nếu provider phân biệt hoa/thường thì unique constraint và truy vấn cũng phải phân biệt. Khi ghép khóa cache, dùng cấu trúc có encoding không mơ hồ; nối chuỗi bằng một dấu phân cách không escape có thể làm hai bộ giá trị tạo cùng khóa.
+Database collation, cache keys, and application comparators must align with identifier rules. For example, if a provider is case-sensitive, unique constraints and queries must also be case-sensitive. When assembling cache keys, use an unambiguous encoding structure; concatenating strings with an unescaped delimiter can allow two distinct tuples to produce the same key.
 
-Nếu provider tái sử dụng mã sau khi kết thúc vòng đời, thiết kế cần thêm định danh bất biến hoặc generation/epoch có bằng chứng theo giao thức. Một timestamp do client tự gửi không giải quyết được sự mơ hồ. Không tái gán ID cũ chỉ vì mapping cũ đã bị xóa khỏi bảng đang hoạt động.
+If a provider reuses IDs after lifecycle end, the design needs an immutable identifier or protocol-backed generation/epoch. A client-sent timestamp does not resolve ambiguity. Do not reassign an old ID just because the old mapping was deleted from an active table.
 
-## 6. Tạo binding từ phía máy chủ
+## 6. Create bindings server-side
 
-### 6.1. Luồng khởi tạo an toàn
+### 6.1. Secure initialization flow
 
 ```mermaid
 sequenceDiagram
@@ -122,37 +122,37 @@ sequenceDiagram
     participant A as Application
     participant D as Database
     participant P as Provider
-    C->>A: Tạo payment attempt cho đơn nội bộ
-    A->>D: Kiểm tra quyền, snapshot kỳ vọng, lưu intent
-    A->>P: Tạo payment bằng connection đã đăng ký
-    P-->>A: Provider object ID và dữ liệu kết quả
-    A->>D: Xác minh rồi lưu binding có unique constraint
-    A-->>C: Trả attempt ID và thông tin cần cho UI
-    P-->>A: Webhook có thể đến trước hoặc sau bước lưu binding
-    A->>D: Lưu inbox để xử lý hoặc chờ đối soát
+    C->>A: Create payment attempt for internal order
+    A->>D: Check permissions, expected snapshot, save intent
+    A->>P: Create payment using registered connection
+    P-->>A: Provider object ID and result data
+    A->>D: Verify and save binding with unique constraint
+    A-->>C: Return attempt ID and UI-needed info
+    P-->>A: Webhook may arrive before or after saving binding
+    A->>D: Save to inbox to process or hold for reconciliation
 ```
 
-Backend chọn connection dựa trên tenant, hợp đồng và cấu hình đã được phép. Nó lưu intent nội bộ, số tiền/tiền tệ kỳ vọng và mã command ổn định trước khi gửi lệnh. Sau khi nhận phản hồi đáng tin cậy, backend kiểm tra loại đối tượng, tài khoản và lưu mapping.
+The backend selects the connection based on tenant, contract, and permitted configuration. It stores the internal intent, expected amount/currency, and a stable command ID before sending the command. After receiving a trusted response, the backend checks object type, account, and saves the mapping.
 
-Mã command nội bộ có thể được gửi sang provider qua trường correlation được hỗ trợ, nhưng không thay thế bước xác minh binding. Nếu callback đến trước khi mapping hoàn tất, lưu sự kiện vào inbox hoặc vùng chờ an toàn để đối soát. Không tự lấy `orderId` bất kỳ trong callback rồi tạo binding hoàn chỉnh.
+The internal command ID can be sent to the provider in a supported correlation field, but it does not replace binding verification. If a callback arrives before the mapping finishes saving, store the event in an inbox or safe waiting area for reconciliation. Do not grab an arbitrary `orderId` from a callback and create a complete binding.
 
-### 6.2. Tách danh tính tham chiếu khỏi trạng thái quan sát
+### 6.2. Separate reference identity from observed status
 
-Các thành phần nhận diện đối tượng sau khi gắn phải ổn định. Trạng thái provider, thời điểm kiểm tra và dữ liệu quan sát được có thể thay đổi theo sự kiện mới. Tách hai nhóm giúp tránh kiểu cập nhật toàn bộ entity khiến một callback vô tình ghi đè `tenant_id` hoặc `external_ref`.
+Once attached, the object-identifying components must remain stable. Provider status, inspection timestamps, and observed data may update with new events. Separating these two groups prevents full-entity updates where a callback accidentally overwrites `tenant_id` or `external_ref`.
 
-Nếu đơn đổi giá sau khi tạo payment attempt, xử lý theo nghiệp vụ: hủy/đóng attempt cũ và tạo attempt mới, hoặc có quy trình điều chỉnh minh bạch. Không sửa số tiền kỳ vọng để một payment cũ bỗng khớp với đơn mới. Snapshot cần chứa phiên bản đơn hoặc thông tin đủ để phát hiện thay đổi.
+If an order changes price after a payment attempt is created, handle according to business rules: cancel/close the old attempt and create a new one, or follow a transparent adjustment workflow. Do not alter the expected amount so an old payment suddenly matches the new order. The snapshot must include the order version or sufficient data to detect changes.
 
-### 6.3. Import và mapping thủ công
+### 6.3. Imports and manual mapping
 
-Khi nhập lịch sử từ CSV hoặc hỗ trợ khách hàng yêu cầu sửa mapping, dùng luồng quản trị riêng: xác minh bằng tài khoản provider đúng, giới hạn quyền, kiểm tra xung đột, lưu lý do và bằng chứng; áp dụng phê duyệt độc lập nếu nghiệp vụ yêu cầu.
+When importing history from CSV or when customer support needs to fix a mapping, use a dedicated administrative workflow: verify using the right provider account, restrict permissions, check for conflicts, record reason and evidence; apply independent approval if required by business rules.
 
-Không để endpoint xác nhận payment cũng nhận lệnh đổi mapping. Một chữ ký trên file import không chứng minh từng dòng được gắn đúng tenant. Nếu cần sửa sai binding đã có hiệu ứng, giữ lịch sử, đánh dấu binding bị tranh chấp và dùng quy trình điều chỉnh/đối soát thay vì ghi đè mất dấu.
+Do not let the payment confirmation endpoint also accept mapping-change commands. A signature on an import file does not prove every row is bound to the right tenant. If a faulty binding that already produced effects needs fixing, preserve history, mark the binding disputed, and use an adjustment/reconciliation workflow instead of overwriting and losing the trail.
 
-## 7. Ràng buộc dữ liệu để chặn gắn nhầm và gắn trùng
+## 7. Data constraints to prevent misbinding and duplicate binding
 
-### 7.1. Ví dụ SQL có phạm vi tenant
+### 7.1. Tenant-scoped SQL example
 
-Schema sau minh họa phần binding đã có external reference. Intent chưa nhận được reference được lưu riêng trong luồng khởi tạo. Các ID nội bộ dùng UUID; tên như `ORD-A` trong phần diễn giải chỉ là nhãn dễ đọc.
+The schema below illustrates the binding portion once an external reference is obtained. Intents not yet assigned a reference are stored separately in the initialization flow. Internal IDs use UUIDs; names like `ORD-A` in explanations are readable labels.
 
 ```sql
 CREATE TABLE orders (
@@ -211,35 +211,35 @@ CREATE TABLE payment_attempt (
 );
 ```
 
-Các giới hạn như 255 byte, số tiền dương và tập trạng thái là lựa chọn của ví dụ; adapter thực tế phải phù hợp đặc tả provider. Đơn miễn phí cần luồng riêng thay vì gửi payment có số tiền không được hỗ trợ. Regex tiền tệ chỉ kiểm tra hình thức; vẫn cần danh sách currency được hỗ trợ và quy tắc đơn vị nhỏ nhất.
+Limits such as 255 bytes, positive amounts, and state sets are choices for the example; actual adapters must fit provider specifications. Free orders need a separate workflow instead of sending a payment with an unsupported amount. The currency regex only checks format; a list of supported currencies and minor-unit rules are still required.
 
-Trong adapter giả định, `payment` chỉ một loại đối tượng canonical. Nếu provider có payment intent, authorization và capture riêng, phải mô hình hóa quan hệ giữa chúng; không ghi nhận ba ID như ba khoản tiền độc lập.
+In the hypothetical adapter, `payment` is a single canonical object type. If a provider separates payment intents, authorizations, and captures, model the relationships among them; do not record three IDs as three independent sums of money.
 
-Hai khóa ngoại ghép ngăn attempt tham chiếu đơn hoặc connection của tenant khác. Unique key external object cố ý không chứa tenant, để cùng một payment không được nhận làm tài sản riêng của hai tenant. Các thành phần khóa đều `NOT NULL` để không có trường hợp bỏ trống làm suy yếu quan hệ.
+The two composite foreign keys prevent an attempt from referencing another tenant's order or connection. The external object unique key intentionally excludes tenant so the same payment cannot be claimed as private property of two tenants. All key components are `NOT NULL` so missing values cannot weaken relationships.
 
-PostgreSQL hỗ trợ unique constraint và foreign key trên nhiều cột. `CHECK` không phù hợp để diễn đạt các điều kiện phải liên tục đúng trên dữ liệu của hàng hoặc bảng khác. [Nguồn: PostgreSQL 18 — Constraints](https://www.postgresql.org/docs/18/ddl-constraints.html).
+PostgreSQL supports multi-column unique constraints and foreign keys. `CHECK` is unsuitable for expressing conditions that must continuously hold across data in other rows or tables. [Source: PostgreSQL 18 — Constraints](https://www.postgresql.org/docs/18/ddl-constraints.html).
 
-### 7.2. Những điều schema chưa tự bảo vệ
+### 7.2. What the schema does not protect on its own
 
-Foreign key không chứng minh đối tượng thực sự tồn tại ở provider, không xác minh chủ sở hữu bên ngoài và không tự ngăn người có quyền SQL cập nhật toàn bộ binding. Ứng dụng cần giới hạn các field được ghi; tài khoản database, quyền cập nhật cột hoặc trigger có thể bổ sung bảo vệ tùy thiết kế.
+Foreign keys do not prove the object actually exists at the provider, do not verify external ownership, and do not automatically stop someone with SQL privileges from updating the entire binding. The application must restrict writable fields; database accounts, column-level update permissions, or triggers can provide additional protection depending on design.
 
-`CHECK` của `state` chỉ giới hạn giá trị, không thực thi state machine. Unique key cũng không thay thế quy tắc một đơn chỉ được ghi nhận đủ số tiền cần thu. Nếu nhiều attempt cùng thành công, hệ thống phải khóa đơn hoặc dùng cơ chế tương đương để phân loại khoản dư và đối soát, không cộng quyền lợi hai lần.
+The `CHECK` on `state` only restricts values; it does not enforce the state machine. Unique keys also do not replace the rule that an order is only credited up to the required amount. If multiple attempts succeed concurrently, the system must lock the order or use an equivalent mechanism to classify overpayments and reconcile, rather than granting benefits twice.
 
-Khi insert xung đột unique key, chỉ coi là retry hợp lệ nếu hàng đã tồn tại có cùng binding nội bộ và cùng ý nghĩa command. Không dùng upsert kiểu `DO UPDATE SET order_id = EXCLUDED.order_id`, vì nó biến xung đột thành thao tác chiếm lại payment.
+When an insert collides on the unique key, treat it as a valid retry only if the existing row has the same internal binding and same command semantics. Do not use upserts like `DO UPDATE SET order_id = EXCLUDED.order_id`, as that turns a conflict into hijacking the payment.
 
-## 8. Thiết kế command và kiểm tra trong Java
+## 8. Command design and verification in Java
 
-### 8.1. Command không nhận external reference để gắn lại
+### 8.1. Commands do not accept external references to rebind
 
-API cho client có thể dùng:
+The client API can use:
 
 ```http
 POST /payment-attempts/<internal-attempt-id>/confirm
 Authorization: Bearer <access-token>
-Idempotency-Key: <key-cua-command>
+Idempotency-Key: <command-key>
 ```
 
-Request này yêu cầu backend kiểm tra attempt đã tồn tại; nó không nhận `external_ref`, `provider_account_ref`, `paid=true` hoặc số tiền do client tự khai để thay dữ liệu máy chủ.
+This request asks the backend to check an existing attempt; it does not accept `external_ref`, `provider_account_ref`, `paid=true`, or a client-declared amount to replace server data.
 
 ```java
 public record ExternalReferenceKey(
@@ -259,11 +259,11 @@ public record VerifiedPaymentObservation(
 ) {}
 ```
 
-Record chỉ biểu diễn dữ liệu. Tên `VerifiedPaymentObservation` không tự tạo tính tin cậy: đối tượng này phải được tạo trong adapter sau khi gọi API qua connection đã xác thực và kiểm tra phản hồi, hoặc sau luồng xác minh sự kiện được cho phép. Không deserialize trực tiếp JSON của client vào record này rồi coi là đã xác minh.
+A record only represents data. The name `VerifiedPaymentObservation` does not create trustworthiness on its own: this object must be constructed inside the adapter after calling the API over an authenticated connection and checking the response, or after an authorized event-verification workflow. Do not deserialize client JSON directly into this record and treat it as verified.
 
-### 8.2. Lấy dữ liệu ngoài transaction, kiểm tra lại trước commit
+### 8.2. Fetch data outside the transaction, recheck before commit
 
-Pseudocode dưới đây minh họa trường hợp mapping đã được tạo. Các helper biểu diễn trách nhiệm thiết kế, không phải hàm có sẵn của Java hoặc Spring:
+The pseudocode below illustrates the case where the mapping already exists. Helpers represent design responsibilities, not built-in Java or Spring functions:
 
 ```java
 PaymentResult confirmPayment(
@@ -271,7 +271,7 @@ PaymentResult confirmPayment(
     UUID attemptId,
     String idempotencyKey
 ) {
-    // Query theo principal; không chỉ tìm bằng attemptId trần.
+    // Query scoped by principal; do not look up by bare attemptId alone.
     var candidate = attempts.requireConfirmableInScope(
         principal, attemptId
     );
@@ -279,7 +279,7 @@ PaymentResult confirmPayment(
         candidate.connectionId(), principal, "PAYMENT_READ"
     );
 
-    // Endpoint và credential lấy từ registry phía máy chủ.
+    // Endpoint and credentials come from server-side registry.
     var observation = gateway.fetchPayment(
         connection,
         candidate.externalReferenceKey()
@@ -318,60 +318,60 @@ PaymentResult confirmPayment(
 }
 ```
 
-`requireMatchingPaymentFacts` kiểm tra đúng namespace, tài khoản nhận tiền theo ngữ nghĩa provider, trạng thái đã capture/thành công được chấp nhận, amount và currency theo snapshot. Không coi trạng thái authorized hoặc pending là đã thu tiền nếu nghiệp vụ đòi capture. Số tiền dùng đơn vị nhỏ nhất theo currency; tránh `double` và không mặc định mọi currency có hai chữ số thập phân.
+`requireMatchingPaymentFacts` verifies the exact namespace, receiving account per provider semantics, accepted captured/succeeded status, and amount and currency against the snapshot. Do not treat authorized or pending statuses as funds captured if business rules require capture. Amounts use minor units per currency; avoid `double` and do not assume every currency has two decimal places.
 
-Việc lấy observation trước transaction tránh giữ khóa database trong lúc chờ mạng. Sau khi lấy xong, phải kiểm tra lại binding, quyền hiện hành và phiên bản dữ liệu nội bộ trước khi ghi. Thứ tự khóa attempt và order phải nhất quán ở mọi luồng có liên quan để giảm deadlock. Có thể chọn optimistic locking thay cho khóa bi quan nếu bảo vệ được cùng các bất biến.
+Fetching the observation before the transaction avoids holding database locks while waiting on the network. After fetching, binding, active permissions, and internal data versions must be rechecked before writing. Lock ordering for attempt and order must be consistent across all related flows to reduce deadlocks. Optimistic locking may be chosen instead of pessimistic locking if it protects the same invariants.
 
-PostgreSQL giữ row lock theo phạm vi transaction và có thể phát sinh deadlock giữa các luồng khóa không nhất quán. Cần thiết kế xử lý xung đột và retry có giới hạn. [Nguồn: PostgreSQL 18 — Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-ROWS).
+PostgreSQL holds row locks for the scope of a transaction and can encounter deadlocks between inconsistently ordered locking flows. Conflict handling and bounded retries should be designed. [Source: PostgreSQL 18 — Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-ROWS).
 
-### 8.3. Giới hạn của quan sát và transaction
+### 8.3. Limits of observations and transactions
 
-Transaction nội bộ không khóa trạng thái provider. Payment có thể phát sinh refund hoặc tranh chấp sau observation; cần sự kiện và đối soát tiếp theo. `observedAt` hỗ trợ kiểm tra độ mới theo chính sách, nhưng timestamp đơn lẻ không chứng minh dữ liệu là mới nhất.
+An internal transaction does not lock provider state. A payment may incur a refund or dispute after the observation; subsequent events and reconciliation are required. `observedAt` helps check freshness per policy, but a timestamp alone does not prove data is the latest.
 
-Pseudocode cũng giả định việc kiểm tra connection có nguồn trạng thái đáp ứng cam kết hiệu lực. Nếu registry ở dịch vụ khác hoặc dùng cache, phải xác định cửa sổ lỗi thời; không tuyên bố thu hồi tức thời chỉ vì có một lời gọi helper.
+The pseudocode also assumes connection verification has a status source meeting validity guarantees. If the registry lives in another service or uses a cache, define the staleness window; do not claim immediate revocation just because a helper call exists.
 
-Retry sau lần đầu thành công cần được nhận diện trước khi áp lại điều kiện trạng thái ban đầu. Kết quả idempotency chỉ được trả sau kiểm tra quyền hiện tại và fingerprint command. Không cho người mất quyền đọc lại kết quả nhạy cảm từ cache. Trường hợp hai attempt khác nhau cùng thanh toán một đơn cần quy tắc riêng ở accounting và order, không chỉ unique theo external reference.
+Retries after an initial success must be recognized before re-applying initial state preconditions. Idempotency results are returned only after checking current permissions and command fingerprints. Do not let someone who lost permissions read sensitive results from cache. The case where two distinct attempts pay the same order requires dedicated rules in accounting and orders, not just uniqueness on the external reference.
 
-## 9. Xử lý tham chiếu đi vào từ redirect và webhook
+## 9. Handling incoming references from redirects and webhooks
 
-### 9.1. Redirect qua trình duyệt chỉ là tín hiệu kiểm tra
+### 9.1. Browser redirects are only verification signals
 
-Một URL như `/checkout/return?paymentRef=...&success=true` nằm trong quyền kiểm soát của trình duyệt. Nó có thể giúp UI tìm attempt nội bộ trong phạm vi phiên hiện tại, nhưng backend phải kiểm tra quyền và bằng chứng thanh toán phía máy chủ trước khi ghi nhận.
+A URL like `/checkout/return?paymentRef=...&success=true` is under the browser's control. It can help the UI locate an internal attempt within the current session scope, but the backend must verify permissions and payment evidence server-side before recording anything.
 
-Ngay cả redirect có chữ ký cũng cần ràng buộc đúng attempt, audience/mục đích và thời hạn theo thiết kế; chữ ký không tự chứng minh payment hiện đã capture. Không đặt secret của provider trong browser để client tự xác minh hoặc thực hiện command đặc quyền.
+Even signed redirects must bind to the exact attempt, audience/purpose, and expiration per design; a signature does not prove the payment is currently captured. Do not place provider secrets in the browser for the client to self-verify or execute privileged commands.
 
-### 9.2. Webhook phải được phân giải bằng ngữ cảnh đã xác minh
+### 9.2. Webhooks must be resolved using verified context
 
-Một luồng tiếp nhận phù hợp:
+A suitable ingestion flow:
 
-1. Chọn cấu hình endpoint đã đăng ký và xác minh chữ ký theo giao thức, bao gồm raw body khi được yêu cầu.
-2. Xác định provider, môi trường và account từ ngữ cảnh đã xác thực cùng registry; không cho field tự khai ghi đè connection.
-3. Kiểm tra loại event và loại object; tạo khóa external object theo đúng adapter.
-4. Tìm binding đã tồn tại bằng namespace đầy đủ, rồi xác nhận tenant và quan hệ nội bộ.
-5. Lưu inbox có unique key theo phạm vi event ID mà provider cam kết; xử lý hiệu ứng qua transaction.
-6. Nếu thiếu binding hoặc dữ liệu mâu thuẫn, lưu trạng thái chờ/cách ly có giới hạn và chuyển đối soát, thay vì đoán đơn từ metadata.
+1. Select the registered endpoint configuration and verify the signature per protocol, including the raw body when required.
+2. Determine provider, environment, and account from verified context and the registry; do not allow self-declared fields to override the connection.
+3. Verify event type and object type; construct the external object key per the adapter.
+4. Look up the existing binding using the complete namespace, then verify tenant and internal relationships.
+5. Store in an inbox with a unique key scoped to the event ID guaranteed by the provider; process effects inside a transaction.
+6. If a binding is missing or data conflicts, store in a bounded waiting/quarantine state and route to reconciliation instead of guessing the order from metadata.
 
-Chỉ xác nhận đã tiếp nhận khi sự kiện cần xử lý đã được lưu bền vững hoặc được xử lý thành công theo hợp đồng. Không trả thành công rồi bỏ mất sự kiện chưa có mapping. Vùng chờ cần giới hạn kích thước, thời gian lưu và quyền truy cập để dữ liệu bên ngoài không chiếm tài nguyên vô hạn.
+Acknowledge receipt only once the event needing processing has been durably stored or successfully processed per contract. Do not return success and drop an unmapped event. Waiting areas need bounds on size, retention time, and access so external data cannot consume unbounded resources.
 
-Tài liệu Stripe nêu webhook có thể bị gửi trùng và không bảo đảm thứ tự phát sinh; việc xác minh chữ ký cũng cần đúng payload mà cơ chế ký yêu cầu. Đây là đặc tính cần đọc theo từng provider, không suy ra rằng mọi provider đều có cùng cơ chế. [Nguồn: Stripe — Webhooks](https://docs.stripe.com/webhooks).
+Stripe documentation notes webhooks can be delivered more than once and order of generation is not guaranteed; signature verification also requires the exact payload mandated by the signing scheme. These are traits to read per provider, rather than inferring every provider shares the same mechanism. [Source: Stripe — Webhooks](https://docs.stripe.com/webhooks).
 
-### 9.3. Event trùng và hiệu ứng trùng là hai lớp khác nhau
+### 9.3. Duplicate events and duplicate effects are two distinct layers
 
-Hai lần giao cùng event ID có thể được inbox deduplicate. Nhưng hai event ID khác nhau vẫn có thể cùng nói một payment đã thành công. Vì vậy cần cả ràng buộc domain hoặc ledger để payment đó không tạo thêm một lần cộng tiền, xuất hàng hoặc cấp quyền lợi.
+Two deliveries of the same event ID can be deduplicated by the inbox. However, two different event IDs can still both state that the same payment succeeded. Therefore, domain or ledger constraints are also needed so that payment does not generate a second credit, shipment, or entitlement grant.
 
-Một effect key minh họa là `(internal_payment_attempt_id, CAPTURE_RECORDED)`. Nếu nghiệp vụ hỗ trợ nhiều capture một payment, key và mô hình ledger phải theo từng capture hợp lệ; không áp một ràng buộc đơn giản làm mất giao dịch thật.
+An illustrative effect key is `(internal_payment_attempt_id, CAPTURE_RECORDED)`. If business rules support multiple captures per payment, the key and ledger model must be per valid capture; do not apply a simplistic constraint that drops real transactions.
 
-Event cũ không được làm trạng thái lùi từ đã xử lý sang pending. Chỉ dùng sequence/version khi provider cam kết ngữ nghĩa và phạm vi của nó; không coi thời điểm nhận hoặc timestamp bất kỳ là thứ tự chắc chắn. Khi không đủ thông tin, truy vấn lại API đúng account hoặc đưa vào đối soát.
+Old events must not regress state from processed back to pending. Use sequence/version only when the provider guarantees its semantics and scope; do not treat arrival time or arbitrary timestamps as guaranteed order. When information is insufficient, re-query the API for the exact account or route to reconciliation.
 
-Không đánh dấu inbox là hoàn tất trước khi transaction nghiệp vụ commit. Nếu worker chết sau commit nhưng trước khi acknowledge message, lần nhận lại phải thấy hiệu ứng đã ghi nhận và kết thúc an toàn.
+Do not mark an inbox entry completed before the business transaction commits. If a worker dies after committing but before acknowledging the message, redelivery must see the recorded effect and terminate safely.
 
-## 10. Tham chiếu trong lệnh đi ra: hoàn tiền và phê duyệt
+## 10. References in outbound commands: refunds and approvals
 
-### 10.1. Không cho request thay đích hoàn tiền
+### 10.1. Do not let requests change the refund target
 
-Một lệnh nguy hiểm nhận `approvedRefundRequestId` nhưng cho client gửi kèm `providerPaymentRef` và số tiền mới. Nó có thể giữ mã phê duyệt của giao dịch A nhưng hoàn tiền trên giao dịch B hoặc đổi số tiền sau phê duyệt.
+A dangerous command accepts `approvedRefundRequestId` while letting the client also pass `providerPaymentRef` and a new amount. It can retain the approval ID of transaction A while refunding transaction B or altering the amount after approval.
 
-Command thực thi chỉ nên chọn refund request nội bộ. Hồ sơ phê duyệt phải ràng buộc với các giá trị có ý nghĩa, chẳng hạn:
+Execution commands should only select an internal refund request. The approval record must bind to meaningful values, such as:
 
 ```text
 refund_request_id
@@ -383,128 +383,128 @@ refund_destination_policy
 approval_version
 ```
 
-Khi thực thi, backend lấy external reference và account từ binding đã được bảo vệ, kiểm tra quyền, trạng thái phê duyệt và fingerprint dữ liệu được duyệt. Nếu thay payment, amount hoặc đích nghiệp vụ, phải tạo phiên bản yêu cầu mới và phê duyệt lại theo chính sách. Người tạo yêu cầu không được tự dùng endpoint tích hợp để vượt bước tách trách nhiệm.
+Upon execution, the backend pulls the external reference and account from the protected binding, checks permissions, approval status, and the approved data fingerprint. If payment, amount, or business target changes, a new request version must be created and re-approved per policy. The requester must not be able to use an integration endpoint to bypass separation of duties.
 
-### 10.2. Giữ bất biến số tiền khi có cạnh tranh
+### 10.2. Preserve amount invariants under concurrency
 
-Một bất biến minh họa:
+An illustrative invariant:
 
 ```text
 refunded_amount + reserved_refund_amount <= captured_amount
 ```
 
-Khi hai refund request chạy đồng thời, kiểm tra và giữ chỗ số tiền phải atomic trên payment/ledger liên quan. Không chỉ đọc số tiền còn lại trước khi gọi provider rồi cùng gửi hai lệnh vượt hạn mức.
+When two refund requests run concurrently, checking and reserving amounts must be atomic on the related payment/ledger. Do not merely read remaining balance before calling the provider and send two commands exceeding the limit.
 
-Một quy trình có thể chuyển `APPROVED -> SUBMITTING -> SUCCEEDED`, với nhánh `UNKNOWN` khi timeout và `FAILED_FINAL` khi đã có bằng chứng thất bại cuối cùng. Trong `UNKNOWN`, giữ liên kết với payment gốc và tiếp tục đối soát; không giải phóng reservation chỉ vì HTTP client hết thời gian chờ.
+A workflow may transition `APPROVED -> SUBMITTING -> SUCCEEDED`, with an `UNKNOWN` branch on timeout and `FAILED_FINAL` when final failure evidence exists. In `UNKNOWN`, preserve the link to the original payment and continue reconciling; do not release the reservation merely because the HTTP client timed out.
 
-Gửi lệnh provider bằng idempotency key ổn định gắn với refund command nội bộ, rồi lưu provider refund reference và quan hệ với payment gốc. Một refund reference đúng định dạng nhưng thuộc payment khác phải bị chặn khi đối soát kết quả.
+Send the provider command with a stable idempotency key bound to the internal refund command, then store the provider refund reference and its link to the original payment. A well-formed refund reference belonging to a different payment must be blocked during result reconciliation.
 
-### 10.3. Reference là URL
+### 10.3. References that are URLs
 
-Nếu bên ngoài cung cấp URL hóa đơn hoặc tài liệu phê duyệt, không coi nó là bằng chứng đã phê duyệt chỉ vì tải được nội dung. Cần kiểm tra nguồn, quyền sở hữu, tính bất biến hoặc digest/phiên bản của tài liệu và quan hệ với hồ sơ nội bộ.
+If an external party provides a URL to an invoice or approval document, do not treat it as proof of approval simply because its content can be downloaded. Verify provenance, ownership, immutability or digest/version of the document, and its relationship to the internal record.
 
-Khi backend cần lấy tài nguyên qua mạng, dùng endpoint đã đăng ký và ID được encode theo hợp đồng; không nối hoặc fetch URL tùy ý của client. Redirect, host và credential gửi kèm phải tuân thủ chính sách truy cập của adapter. Việc một nhà cung cấp quen thuộc trả dữ liệu không loại bỏ yêu cầu kiểm tra đầu vào. [Nguồn: OWASP API10:2023 — Unsafe Consumption of APIs](https://api-security.owasp.org/editions/2023/en/0xaa-unsafe-consumption-of-apis/).
+When the backend must fetch a resource over the network, use a registered endpoint and contract-encoded IDs; do not concatenate or fetch arbitrary client URLs. Redirects, hosts, and attached credentials must obey the adapter's access policy. Receiving data from a familiar provider does not eliminate input validation requirements. [Source: OWASP API10:2023 — Unsafe Consumption of APIs](https://api-security.owasp.org/editions/2023/en/0xaa-unsafe-consumption-of-apis/).
 
-## 11. Idempotency và khoảng trống giữa hai hệ thống
+## 11. Idempotency and the gap between two systems
 
-Foreign key và transaction chỉ bảo vệ phần dữ liệu nội bộ. Lệnh gọi provider và commit database không tự trở thành một transaction phân tán.
+Foreign keys and transactions protect only internal data. Provider calls and database commits do not automatically form a distributed transaction.
 
-| Cửa sổ lỗi | Rủi ro | Cách xử lý minh họa |
+| Failure window | Risk | Illustrative handling |
 | --- | --- | --- |
-| Intent đã lưu, chưa gửi provider | Bị bỏ quên lệnh | Outbox/worker đọc intent và thử lại |
-| Provider tạo object, phản hồi bị mất | Tạo object lần hai | Dùng cùng idempotency key và đối soát đúng account |
-| Đã có provider reference, chưa lưu binding | Callback không tìm được mapping | Inbox chờ và khôi phục binding từ intent có bằng chứng |
-| Binding đã lưu, client không nhận phản hồi | Client tạo thêm attempt ngoài ý muốn | Idempotency của API nội bộ trả lại cùng intent/attempt |
-| Hiệu ứng đã commit, worker chưa acknowledge | Xử lý lại message | Unique effect và state machine chặn lặp |
-| Lệnh hoàn tiền timeout | Hoàn lần hai hoặc giải phóng tiền giữ chỗ sai | Giữ trạng thái chưa rõ kết quả, tra cứu/retry theo hợp đồng |
+| Intent saved, not yet sent to provider | Command dropped | Outbox/worker reads intent and retries |
+| Provider created object, response lost | Object created a second time | Use same idempotency key and reconcile on right account |
+| Provider reference obtained, binding not yet saved | Callback cannot find mapping | Waiting inbox and restore binding from evidenced intent |
+| Binding saved, client missed response | Client creates extra unintended attempts | Internal API idempotency returns same intent/attempt |
+| Effect committed, worker not yet acknowledged | Message reprocessed | Unique effect and state machine block repetition |
+| Refund command timed out | Refunded twice or wrong funds released | Hold unknown outcome state, lookup/retry per contract |
 
-Idempotency key, external object ID và business reference phải được lưu riêng. Key của cùng command không được đổi chỉ vì worker restart hoặc credential được xoay. Fingerprint command cần chứa operation, đối tượng nội bộ, binding/connection liên quan và các dữ liệu ảnh hưởng hiệu ứng.
+Idempotency keys, external object IDs, and business references must be stored separately. A command's key must not change merely because a worker restarted or credentials rotated. The command fingerprint should cover operation, internal target object, relevant binding/connection, and data affecting the outcome.
 
-Provider có thể giới hạn thời gian giữ idempotency key. Ví dụ, tài liệu Stripe API v1 mô tả khả năng loại bỏ key sau thời gian lưu và tạo request mới khi key đã bị loại bỏ được dùng lại. Không dựa vào một key bên ngoài để bảo đảm chống trùng vô thời hạn. [Nguồn: Stripe — Idempotent requests](https://docs.stripe.com/api/idempotent_requests).
+Providers may limit how long idempotency keys are retained. For instance, Stripe API v1 documentation describes potential key pruning after retention and creating a new request when a pruned key is reused. Do not rely on an external key for indefinite deduplication guarantees. [Source: Stripe — Idempotent requests](https://docs.stripe.com/api/idempotent_requests).
 
-Khi hết cửa sổ retry an toàn, ưu tiên truy vấn và đối soát bằng bằng chứng đã lưu thay vì tự sinh key mới rồi gửi lại. Nếu provider không hỗ trợ idempotency hoặc tra cứu theo command, cần xử lý kết quả chưa rõ và quy trình vận hành tương ứng; transaction nội bộ không thể tự loại bỏ mọi khả năng trùng bên ngoài.
+Once the safe retry window expires, prefer querying and reconciling using stored evidence instead of generating a new key and resending. If the provider lacks idempotency or sufficiently strong lookup capabilities, do not claim single-effect guarantees via HTTP retries; design must reflect that limit, potentially requiring automatic halting, manual handling, or protocol changes.
 
-## 12. Lưu giữ, sửa mapping và đối soát
+## 12. Retention, mapping fixes, and reconciliation
 
-### 12.1. Không dùng dữ liệu hiện tại để viết lại lịch sử
+### 12.1. Do not use current data to rewrite history
 
-Giữ nguồn tạo binding, thời điểm, actor hoặc job, connection/account sử dụng, mã intent, phiên bản mapping và bằng chứng quan sát tối thiểu. Nếu đối tác đổi tài khoản nhận tiền, các payment lịch sử vẫn thuộc tài khoản cũ; không cập nhật hàng loạt để trỏ về connection mới rồi dùng connection mới hoàn tiền giao dịch cũ.
+Retain the binding creation source, timestamp, actor or job, connection/account used, intent ID, mapping version, and minimal observation evidence. If a partner changes receiving accounts, historical payments still belong to the old account; do not bulk-update them to point to the new connection and then refund old transactions using the new connection.
 
-Credential có thể xoay mà danh tính account không đổi. Đối soát phải chọn credential hiện còn được phép truy cập account lịch sử đó; nếu không còn quyền, chuyển luồng xử lý phù hợp thay vì đoán account khác.
+Credentials may rotate while account identity stays unchanged. Reconciliation must select credentials currently permitted to access that historical account; if permission no longer exists, route to an appropriate workflow instead of guessing another account.
 
-Khi xóa dữ liệu vận hành, giữ tombstone hoặc ledger theo chính sách để một external reference cũ không bị nhận lại như payment mới. Nếu phải xóa định danh vì yêu cầu lưu giữ dữ liệu, cần thiết kế cơ chế đối soát/chống trùng thay thế và phạm vi bảo đảm rõ ràng.
+When deleting operational data, retain tombstones or ledgers per policy so an old external reference cannot be re-ingested as a new payment. If identifiers must be purged for data-retention compliance, design replacement reconciliation/deduplication mechanisms with explicit assurance boundaries.
 
-### 12.2. Đối soát phải kiểm tra cả quan hệ
+### 12.2. Reconciliation must also check relationships
 
-Đối soát định kỳ có thể tìm payment chưa rõ kết quả, event chưa có binding, duplicate claim, số tiền lệch hoặc external refund không khớp payment gốc. Không chỉ so tổng tiền theo ngày: tổng đúng vẫn có thể che việc hai giao dịch bị gắn chéo đơn.
+Periodic reconciliation can find unresolved payments, unbound events, duplicate claims, amount discrepancies, or external refunds not matching original payments. Do not compare only daily totals: matching totals can still hide two transactions cross-bound to the wrong orders.
 
-Một bản ghi audit quyết định nên có:
+A decision audit record should contain:
 
 ```text
 actor / job identity
-internal order ID và payment attempt ID
-tenant ID và connection ID
+internal order ID and payment attempt ID
+tenant ID and connection ID
 provider, environment, provider account
-external object kind và reference đã che nếu cần
+external object kind and masked reference if needed
 binding version, operation, decision, reason code
 observed facts, source event/command ID, correlation ID
 ```
 
-Không log token, private key, dữ liệu thẻ hoặc toàn bộ payload khách hàng để chứng minh đã xác minh. Bảo vệ log và dữ liệu đối soát theo quyền truy cập, độ nhạy và thời gian lưu. Audit cho quyết định thành công cần nhất quán với transaction hoặc outbox; sự kiện bị từ chối cần được lưu theo luồng không bị mất chỉ vì rollback nghiệp vụ.
+Do not log tokens, private keys, card data, or full customer payloads to prove verification occurred. Protect logs and reconciliation data according to access controls, sensitivity, and retention windows. Audits for successful decisions must align with the transaction or outbox; rejected events must be persisted via a path not lost simply because a business transaction rolled back.
 
-## 13. Ma trận kiểm thử lạm dụng tham chiếu
+## 13. Reference abuse test matrix
 
-Kiểm thử cần quan sát phản hồi, mapping, state, ledger, inbox/outbox và lệnh thực sự gửi provider. Một phản hồi lỗi không đủ nếu hiệu ứng đã xảy ra.
+Testing must inspect responses, mappings, state, ledger, inbox/outbox, and commands actually sent to the provider. An error response is insufficient if the side effect already occurred.
 
-| Tình huống | Kỳ vọng | Bằng chứng cần quan sát |
+| Scenario | Expectation | Evidence to observe |
 | --- | --- | --- |
-| Thay external ref bằng payment của tenant khác | Từ chối, không gắn lại | Mapping và đơn gốc giữ nguyên |
-| Dùng payment khác cùng tenant, cùng số tiền | Không dùng cho sai attempt | Quan hệ attempt–order không đổi |
-| Cùng ID ở sandbox và production | Phân giải tách biệt | Chỉ connection đúng môi trường được dùng |
-| Cùng ID ở hai provider account | Không nhập làm một | Khóa tra cứu chứa đúng account |
-| Payment reference bị gửi như refund/shipment reference | Từ chối sai loại | Không đổi loại để vượt unique constraint |
-| Hai tenant cùng claim một external payment đồng thời | Chỉ binding hợp lệ được tạo | Unique constraint chặn binding thứ hai |
-| Phản hồi provider thành công nhưng sai amount/currency | Không ghi nhận thanh toán đủ | Snapshot không bị sửa để khớp |
-| Sửa metadata `orderId` ở provider | Không tự chuyển chủ sở hữu | Mapping máy chủ vẫn là nguồn liên kết |
-| Webhook đến trước khi lưu binding | Lưu chờ an toàn, đối soát sau | Không đoán đơn, không mất event |
-| Hai lần giao cùng event ID | Một xử lý logic | Inbox chống trùng |
-| Hai event ID cùng báo một payment thành công | Một hiệu ứng capture hợp lệ | Ledger/effect key không nhân đôi |
-| Event cũ đến sau capture | Không lùi trạng thái | State machine và đối soát đúng |
-| Payment đã tạo, phản hồi bị timeout | Không tự tạo payment khác | Retry cùng command/key, có tra cứu |
-| Timeout hoàn tiền rồi callback thành công đến muộn | Không hoàn thêm lần nữa | Reservation và refund ref được đối soát |
-| Thay payment ref hoặc amount sau phê duyệt refund | Chặn hoặc yêu cầu duyệt lại | Fingerprint/phiên bản phê duyệt bị kiểm tra |
-| Đổi mapping khi luồng xác nhận đang gọi mạng | Phát hiện xung đột | Kiểm tra lại version trước commit |
-| Chuỗi khác hoa/thường, số 0 đầu hoặc Unicode | Theo đúng ngữ nghĩa provider | Parser, cache, DB thống nhất |
-| URL tham chiếu redirect sang host khác | Theo chính sách adapter, không gửi credential tùy ý | Có kiểm soát truy cập mạng và log phù hợp |
-| User mất quyền rồi retry đọc kết quả idempotency | Không lộ dữ liệu ngoài quyền | Kiểm tra quyền hiện hành trước trả kết quả |
-| Xóa mapping cũ rồi phát lại callback lịch sử | Không cấp quyền lợi lần nữa | Ledger/tombstone và policy lịch sử còn hiệu lực |
+| Replace external ref with another tenant's payment | Rejected, not rebound | Original mapping and order unchanged |
+| Use another payment from same tenant, same amount | Not used for wrong attempt | Attempt–order relationship unchanged |
+| Same ID in sandbox and production | Resolved separately | Only right-environment connection used |
+| Same ID in two provider accounts | Not merged | Lookup key includes exact account |
+| Payment reference sent as refund/shipment reference | Rejected for wrong kind | Kind not altered to bypass unique constraint |
+| Two tenants claim same external payment concurrently | Only valid binding created | Unique constraint blocks second binding |
+| Provider responds success but wrong amount/currency | Full payment not recorded | Snapshot not altered to match |
+| Edit `orderId` metadata at provider | Does not transfer ownership | Server mapping remains link authority |
+| Webhook arrives before binding is saved | Held safely for waiting, reconciled later | Order not guessed, event not lost |
+| Two deliveries of same event ID | Single logical processing | Inbox deduplicates |
+| Two event IDs report same payment succeeded | Single valid capture effect | Ledger/effect key not duplicated |
+| Old event arrives after capture | State does not regress | State machine and reconciliation remain accurate |
+| Payment created, response timed out | No extra payment created automatically | Retry with same command/key, with lookup |
+| Refund timeout then late success callback | No additional refund issued | Reservation and refund ref reconciled |
+| Change payment ref or amount after refund approval | Blocked or requires re-approval | Approval fingerprint/version verified |
+| Mapping changed while confirmation flow is calling network | Conflict detected | Version rechecked before commit |
+| Differing case, leading zeros, or Unicode | Follows provider semantics | Parser, cache, DB consistent |
+| Reference URL redirects to another host | Follows adapter policy, no arbitrary credential leak | Network access controls and appropriate logs |
+| User loses permission then retries reading idempotency result | No unauthorized data leaked | Current permission checked before returning result |
+| Delete old mapping then replay historical callback | Entitlements not granted again | Ledger/tombstone and historical policy remain active |
 
-Kiểm thử đồng thời cần barrier hoặc cơ chế điều phối để tác vụ thực sự chồng lấn ở bước claim/ghi; gửi hai request tuần tự không chứng minh đã chặn race condition. Fault injection nên bao gồm lỗi sau khi provider thực hiện nhưng trước khi local commit, và lỗi sau commit trước acknowledge.
+Concurrency tests need barriers or coordination mechanisms so tasks truly overlap at the claim/write step; sending two requests sequentially does not prove race conditions are blocked. Fault injection should cover errors after provider execution but before local commit, and errors after commit before acknowledgement.
 
-Với property-based testing, có thể sinh các bộ namespace gần giống nhau rồi kiểm tra rằng chỉ khóa đầy đủ mới phân giải đúng binding. Một thuộc tính hữu ích là: đổi bất kỳ thành phần định danh có ý nghĩa nào không được âm thầm trả về binding cũ, trừ alias đã được đăng ký và xác minh rõ ràng.
+With property-based testing, generate near-identical namespace tuples and verify only the complete key resolves the binding. A useful property: changing any meaningful identifying component must never silently return the old binding, except for explicitly registered and verified aliases.
 
-## 14. Bài tập áp dụng
+## 14. Applied exercises
 
-### Bài tập 1: Tìm phần thiếu trong lookup
+### Exercise 1: Find what is missing in a lookup
 
-Một worker dùng `findByExternalRef(event.paymentId)` rồi đánh dấu đơn đã thanh toán. Liệt kê ngữ cảnh cần bổ sung, nguồn đáng tin cho từng giá trị và điều kiện cần kiểm tra trước khi chuyển trạng thái.
+A worker uses `findByExternalRef(event.paymentId)` and then marks the order paid. List the missing context, trusted source for each value, and conditions to check before transitioning state.
 
-Gợi ý: ngoài provider, môi trường và account, cần quan hệ với attempt/đơn, số tiền, currency, quyền thao tác và quy tắc chống lặp hiệu ứng.
+Hint: besides provider, environment, and account, you need the link to attempt/order, amount, currency, operation permissions, and effect deduplication rules.
 
-### Bài tập 2: Thiết kế nhiều hóa đơn dùng một khoản chuyển tiền
+### Exercise 2: Design multiple invoices using one bank transfer
 
-Hệ thống cho phép một bank transfer trả ba hóa đơn. Thiết kế bảng allocation thay vì gắn cùng reference vào ba payment attempt độc lập. Viết bất biến tổng phân bổ không vượt số tiền đã nhận và cách xử lý hai phân bổ chạy đồng thời.
+The system allows one bank transfer to pay three invoices. Design an allocation table instead of binding the same reference to three independent payment attempts. Write the invariant that total allocations do not exceed received funds and how two concurrent allocations are handled.
 
-### Bài tập 3: Sửa mapping sau khi đã xuất hàng
+### Exercise 3: Fix a mapping after goods have shipped
 
-Một payment được gắn nhầm đơn và đã tạo lệnh xuất hàng. Đề xuất cách đánh dấu tranh chấp, giữ audit, ngăn hiệu ứng tiếp theo, xác minh nguồn tiền và điều chỉnh dữ liệu bằng command riêng. Giải thích vì sao cập nhật trực tiếp `order_id` không đủ sửa hệ quả đã phát sinh.
+A payment was bound to the wrong order and triggered a shipment command. Propose how to flag the dispute, preserve audit, prevent further effects, verify the source of funds, and adjust data using a separate command. Explain why updating `order_id` directly is insufficient to repair consequences already incurred.
 
-### Bài tập 4: Bảo vệ hồ sơ phê duyệt bên ngoài
+### Exercise 4: Protect an external approval record
 
-Hồ sơ giảm giá dùng URL tài liệu được ký duyệt trong một hệ thống khác. Xác định cách ràng buộc tài liệu với order, phiên bản giá, người duyệt và thời hạn. Thiết kế tình huống tài liệu bị thay nội dung hoặc URL bị trỏ tới tài liệu của đơn khác sau khi đã duyệt.
+A discount record uses an approved document URL signed in another system. Specify how to bind the document to the order, price version, approver, and expiration. Design scenarios where the document's content is modified or the URL is pointed to another order's document after approval.
 
-## 15. Các điểm cần ghi nhớ
+## 15. Key takeaways
 
-External reference chỉ là định danh trong một namespace và một hợp đồng cụ thể. Tính toàn vẹn đòi hỏi nguồn gốc đáng tin, binding đúng tenant và đối tượng, đối chiếu sự thật nghiệp vụ, cùng cơ chế ngăn thay quan hệ sau khi được chấp nhận.
+An external reference is only an identifier within a specific namespace and contract. Integrity requires trusted provenance, correct tenant and object binding, reconciliation with business truth, and mechanisms preventing relationship changes after acceptance.
 
-Unique constraint và khóa ngoại bảo vệ cấu trúc dữ liệu; quyền theo đối tượng, snapshot phê duyệt và state machine bảo vệ ý nghĩa nghiệp vụ. Inbox, outbox, idempotency và đối soát giữ quan hệ đó qua các lần thử và khoảng trống giữa hệ thống nội bộ với provider.
+Unique constraints and foreign keys protect data structure; object-level permissions, approval snapshots, and state machines protect business meaning. Inboxes, outboxes, idempotency, and reconciliation preserve those relationships across retries and gaps between internal systems and providers.

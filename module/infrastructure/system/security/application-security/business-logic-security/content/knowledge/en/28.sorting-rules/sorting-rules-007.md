@@ -1,27 +1,27 @@
-# Sort authorization tests — Kiểm thử quyền sắp xếp dữ liệu
+# Sort authorization tests — Testing data sorting authorization
 
-## 1. Cần chứng minh nhiều hơn việc API chấp nhận một tên field
+## 1. Proving more than that the API accepts a field name
 
-Trong chương **Sorting Rules** của Business Logic Security, sort authorization tests là các kiểm thử chứng minh người gọi chỉ được sử dụng những lựa chọn sắp xếp được cấp quyền trong đúng ngữ cảnh, và việc sắp xếp không làm rộng phạm vi dữ liệu hay thay đổi quy tắc nghiệp vụ.
+In the **Sorting Rules** chapter of Business Logic Security, sort authorization tests verify that callers can use only authorized sorting options in the proper context, and that sorting never widens data scope or alters business rules.
 
-Một request trả `200` với các dòng được sắp đúng chưa chứng minh quyền sort đúng. Một request trả `403` cũng chưa chứng minh field bị cấm đã được phát hiện: request có thể thiếu session hoặc CSRF và bị chặn trước khi đi tới policy.
+A request returning `200` with correctly ordered rows does not by itself prove sort authorization is right. Nor does a `403` prove a forbidden field was caught: the request may have lacked a session or CSRF token and been blocked before reaching the policy.
 
-Bộ kiểm thử cần bảo vệ các invariant cụ thể:
+The test suite must protect specific invariants:
 
-- Tên sort công khai chỉ ánh xạ tới property/biểu thức được cho phép.
-- Actor không được sử dụng field bị hạn chế, kể cả khi field tồn tại trong entity.
-- Tenant, quyền đối tượng và bộ lọc nghiệp vụ không đổi khi thay lựa chọn sort.
-- Sort không lộ thông tin qua thứ tự ngoài hợp đồng đã cấp quyền.
-- Thứ tự ưu tiên bắt buộc và khóa phân xử vẫn được giữ.
-- Một thao tác đọc có sort không được tạo quyết định duyệt, đổi giá hoặc tác động nghiệp vụ khác.
+- Public sort names map only to permitted properties/expressions.
+- Actors cannot use restricted fields, even when those fields exist on the entity.
+- Tenant, object permissions, and business filters remain unchanged across sort selections.
+- Sorting does not leak information through ordering outside the granted contract.
+- Mandatory priority order and tie-breakers remain intact.
+- A read operation with sorting never triggers approval decisions, price changes, or other business side effects.
 
-Đây là kiểm thử ranh giới quyền và hành vi. Nó không chỉ là kiểm thử một comparator hoặc xác nhận thư viện ORM có thể hiểu tên property.
+This is authorization and behavior boundary testing. It is not merely testing a comparator or confirming an ORM library understands a property name.
 
-## 2. Bắt đầu từ hợp đồng và ma trận quyền độc lập
+## 2. Starting from an independent contract and permission matrix
 
-### 2.1. Hợp đồng API minh họa
+### 2.1. Illustrative API contract
 
-Xét `POST /orders/search` dùng JSON để biểu diễn điều kiện tìm kiếm. Trong ví dụ, endpoint chỉ đọc đơn của người gọi trong tenant đang hoạt động, có filter trạng thái và trả response gồm `items` cùng `totalElements`.
+Consider `POST /orders/search` using JSON for search criteria. In the example, the endpoint reads only the caller's orders within the active tenant, filters by state, and returns `items` plus `totalElements`.
 
 ```json
 {
@@ -34,44 +34,44 @@ Xét `POST /orders/search` dùng JSON để biểu diễn điều kiện tìm ki
 }
 ```
 
-Quy tắc sort được sản phẩm lựa chọn cho bài:
+Sort rules chosen by the product for this lesson:
 
-| Quy tắc | Hợp đồng mong đợi |
+| Rule | Expected contract |
 | --- | --- |
-| Field cơ bản | `createdAt`, `number` |
-| Field số tiền | `amount`, cần cả quyền đọc và quyền sort số tiền |
-| Alias | `number` ánh xạ tới property nội bộ `reference` |
-| Không công bố | `totalAmount`, `internalRiskScore`, đường dẫn quan hệ và biểu thức tùy ý |
-| Direction | Chính xác `ASC` hoặc `DESC` |
-| Số term | Từ một đến hai term nếu có mảng sort |
-| Không truyền sort/null | Dùng `createdAt DESC, id ASC` |
-| Mảng rỗng, term trùng, term sai | Từ chối toàn bộ sort |
-| Khóa phân xử | Server thêm `id ASC` sau các term hợp lệ |
-| Lỗi sort | `400` và mã công khai `INVALID_SORT` trong ví dụ |
+| Basic fields | `createdAt`, `number` |
+| Amount field | `amount`, requiring both amount read and amount sort permissions |
+| Alias | `number` maps to internal property `reference` |
+| Unpublished | `totalAmount`, `internalRiskScore`, relationship paths, and arbitrary expressions |
+| Direction | Exactly `ASC` or `DESC` |
+| Term count | One to two terms when a `sort` array is present |
+| Omitted `sort`/null | Uses `createdAt DESC, id ASC` |
+| Empty array, duplicate terms, invalid terms | Rejects the entire sort |
+| Tie-breaker | Server appends `id ASC` after valid terms |
+| Sort error | `400` and public code `INVALID_SORT` in the example |
 
-Các mã lỗi và giới hạn trên là hợp đồng minh họa, không phải chuẩn bắt buộc cho mọi API. Bộ test của dự án phải bám lựa chọn thực tế đã được xác định trước, không sửa expectation theo phản hồi hiện tại chỉ để test xanh.
+These error codes and limits are an illustrative contract, not a universal standard for every API. Your project's test suite must adhere to actual predefined choices rather than tweaking expectations to match current responses just to get green tests.
 
-### 2.2. Ma trận không chỉ có vai trò quản trị và người dùng
+### 2.2. Matrix goes beyond just admin and user roles
 
-| Profile test | Tìm đơn của mình | Đọc số tiền | Sort số tiền | Kết quả với `amount ASC` |
+| Test profile | Search own orders | Read amount | Sort amount | Result for `amount ASC` |
 | --- | --- | --- | --- | --- |
-| BASIC | Có | Không | Không | Từ chối |
-| AMOUNT_READ_ONLY | Có | Có | Không | Từ chối |
-| AMOUNT_SORT_ONLY | Có | Không | Có | Từ chối theo hợp đồng này |
-| FINANCE | Có | Có | Có | Cho phép |
-| NO_SEARCH | Không | Có thể có | Có thể có | Bị chặn ở quyền chức năng |
+| BASIC | Yes | No | No | Rejected |
+| AMOUNT_READ_ONLY | Yes | Yes | No | Rejected |
+| AMOUNT_SORT_ONLY | Yes | No | Yes | Rejected per this contract |
+| FINANCE | Yes | Yes | Yes | Allowed |
+| NO_SEARCH | No | Maybe | Maybe | Blocked at functional permission |
 
-Mỗi profile còn cần tenant, quan hệ ownership và trạng thái tài khoản phù hợp. Một field được cấp quyền ở báo cáo tài chính không tự được cấp quyền ở API cá nhân hoặc hàng đợi phê duyệt.
+Each profile also needs appropriate tenant, ownership relationships, and account state. A field granted on a financial report is not automatically granted on a personal API or approval queue.
 
-OWASP đề xuất tự động hóa kiểm thử từ ma trận authorization có các chiều chức năng, vai trò logic và dữ liệu. Tham khảo [OWASP — Authorization Testing Automation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Testing_Automation_Cheat_Sheet.html). Trong bài này, field, direction và operation là các chiều cần bổ sung cho hành vi sort.
+OWASP recommends automating tests from an authorization matrix covering functional, logical-role, and data dimensions. See [OWASP — Authorization Testing Automation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Testing_Automation_Cheat_Sheet.html). In this lesson, field, direction, and operation are additional dimensions needed for sort behavior.
 
-## 3. Tạo fixture có thể làm lỗi lộ rõ
+## 3. Building fixtures that expose bugs clearly
 
-### 3.1. Các giá trị không được vô tình cùng thứ tự
+### 3.1. Values must not accidentally share the same order
 
-Một fixture minh họa cho actor Lan trong tenant A:
+An illustrative fixture for actor Lan in tenant A:
 
-| Bí danh | Tenant | Owner | Ngày tạo | Mã đơn | Amount | Trạng thái |
+| Alias | Tenant | Owner | Created date | Order code | Amount | State |
 | --- | --- | --- | --- | --- | --- | --- |
 | A | A | Lan | 2026-01-03 | PO-020 | 300 | PENDING_APPROVAL |
 | B | A | Lan | 2026-01-01 | PO-010 | 900 | PENDING_APPROVAL |
@@ -80,9 +80,9 @@ Một fixture minh họa cho actor Lan trong tenant A:
 | E | B | Đức | 2026-01-04 | PO-001 | 1 | PENDING_APPROVAL |
 | F | A | Lan | 2026-01-05 | PO-000 | 0 | APPROVED |
 
-Giả sử ID của A đứng trước ID của C theo cách so sánh của database. Với filter PENDING_APPROVAL, Lan chỉ được nhận A, B, C và tổng bằng 3.
+Assume A's ID precedes C's ID under database comparison. With filter `PENDING_APPROVAL`, Lan must receive only A, B, C with total 3.
 
-Các oracle độc lập:
+Independent oracles:
 
 ```text
 createdAt DESC, id ASC → A, C, B
@@ -90,49 +90,49 @@ number ASC, id ASC    → B, A, C
 amount ASC, id ASC    → C, A, B
 ```
 
-Như vậy, lỗi ánh xạ `number` sang ngày tạo hoặc `amount` sang mã đơn có cơ hội bị phát hiện. Nếu fixture có ngày, mã, số tiền và ID đều tăng cùng nhau, nhiều implementation sai vẫn trả đúng chuỗi ID mà test mong đợi.
+This lets bugs mapping `number` to creation date or `amount` to order code be detected. If a fixture has dates, codes, amounts, and IDs all ascending together, many broken implementations still return the expected ID sequence.
 
-### 3.2. Dòng ngoài phạm vi phải có khả năng lọt lên đầu
+### 3.2. Out-of-scope rows should be able to float to the top
 
-D và E có số tiền nhỏ hơn các đơn của Lan; E còn mới hơn. Nếu truy vấn làm mất ownership hoặc tenant khi đổi sort, chúng dễ xuất hiện ở vị trí quan sát được. F giúp phát hiện lỗi bỏ filter trạng thái.
+D and E have smaller amounts than Lan's orders; E is also newer. If a query drops ownership or tenant predicates when switching sorts, they readily appear in observable positions. F catches dropped status filters.
 
-Có thể thêm field nội bộ như `internalRiskScore` với giá trị khác nhau để kiểm thử quyền sử dụng field ẩn. Oracle là API từ chối lựa chọn không được công bố, không phải chỉ giấu giá trị field khỏi JSON.
+Internal fields such as `internalRiskScore` with distinct values can be added to test hidden-field usage permissions. The oracle is that the API rejects unpublished choices, not merely hiding the field value from JSON.
 
-Mỗi test nên có fixture riêng hoặc dữ liệu được phân vùng rõ bằng tenant/actor/ID. Các tên A, B, C chỉ là bí danh trong bài; test harness có thể sinh UUID riêng và cung cấp `aId()`, `bId()`, `cId()` cho assertion.
+Each test should have isolated fixtures or data clearly partitioned by tenant/actor/ID. Names A, B, C are lesson aliases; the test harness can generate distinct UUIDs and expose `aId()`, `bId()`, `cId()` for assertions.
 
-## 4. Chọn tầng test và tránh ca âm giả
+## 4. Choosing test layers and avoiding false negatives
 
-### 4.1. Ba tầng kiểm chứng có mục đích khác nhau
+### 4.1. Three verification layers with distinct purposes
 
-| Tầng | Điều có thể chứng minh | Điều chưa tự chứng minh |
+| Layer | What it can prove | What it does not prove alone |
 | --- | --- | --- |
-| Test policy/resolver thuần | Ma trận quyền field, alias, direction, mặc định, giới hạn term | HTTP binding, cấu hình bảo mật và SQL thực tế |
-| Test tích hợp ứng dụng | Auth → service → resolver → persistence → response | Proxy ngoài, cache triển khai hoặc parser khác ở biên mạng |
-| Test đường triển khai cần thiết | Cache, gateway, API tương thích, job/export liên quan | Toàn bộ policy chỉ từ một đường đi happy path |
+| Pure policy/resolver tests | Field permission matrix, aliases, direction, defaults, term limits | HTTP binding, security config, and actual SQL |
+| Application integration tests | Auth → service → resolver → persistence → response | External proxies, deployment caches, or edge parsers |
+| Deployment-path tests | Caches, gateways, compatibility APIs, related jobs/exports | Entire policy from a single happy-path route |
 
-Không cần đưa mọi chuỗi input vào tầng chậm nhất. Bao phủ quy tắc bằng test nhỏ, rồi chọn các ranh giới quan trọng để kiểm tra qua pipeline thật.
+Not every input string needs to go through the slowest layer. Cover rules with small tests, then pick key boundaries to verify through the real pipeline.
 
-### 4.2. Giữ những yếu tố không phải mục tiêu ở trạng thái hợp lệ
+### 4.2. Keep non-target factors valid
 
-Khi kiểm tra BASIC không được sort `amount`, dùng tài khoản đã đăng nhập, có quyền tìm đơn, body đúng JSON và dữ liệu thực sự tồn tại. Nếu API dùng session cookie và bật CSRF cho POST, cung cấp token hợp lệ.
+When testing that BASIC cannot sort `amount`, use a logged-in account with order-search permission, valid JSON body, and existing data. If the API uses session cookies with CSRF enabled for POST, supply a valid CSRF token.
 
-Spring Security hướng dẫn thêm CSRF token hợp lệ khi kiểm thử các method cần bảo vệ tại [Testing with CSRF Protection](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html). Thiếu token có thể làm request bị chặn trước policy sort.
+Spring Security documents adding valid CSRF tokens when testing protected methods at [Testing with CSRF Protection](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html). Missing tokens can block requests before sort policy runs.
 
-Cần một **positive control**: cùng actor, session, endpoint và cấu trúc body, nhưng dùng `createdAt DESC` thì thành công. Với quyền tài chính, cũng cần ca FINANCE dùng `amount ASC` thành công, để bắt implementation từ chối mọi field mà vẫn làm các ca âm xanh.
+Include a **positive control**: same actor, session, endpoint, and body structure, but using `createdAt DESC` succeeds. For financial permissions, also test FINANCE using `amount ASC` successfully, catching an implementation that rejects every field while keeping negative tests green.
 
-### 4.3. Cấu hình bảo mật phải thực sự tham gia
+### 4.3. Security configuration must actually participate
 
-MockMvc cần đi qua filter chain phù hợp. Spring mô tả cách tích hợp bằng `springSecurity()` khi tự dựng MockMvc trong [Setting Up MockMvc and Spring Security](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html).
+MockMvc must pass through the proper filter chain. Spring describes integrating `springSecurity()` when building MockMvc manually in [Setting Up MockMvc and Spring Security](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html).
 
-Nếu dùng cấu hình test tự động của ứng dụng, xác minh bảo mật không bị tắt hoặc thay bằng cấu hình cho phép mọi request. Nếu policy nằm ở method security, bean và interceptor tương ứng cũng phải hoạt động; gọi một service tự `new` không chứng minh luồng bảo vệ đó.
+If using auto-configured test security, verify security is not disabled or replaced by permit-all rules. If policies live in method security, corresponding beans and interceptors must be active; instantiating a service with `new` does not prove that protection path.
 
-Một principal mock với vai trò không tự tạo membership, ownership hoặc grant trong database. Session/test principal phải phù hợp với cách ứng dụng suy ra actor và tenant. Nếu cần kiểm tra chữ ký hoặc claim token thật, đó là phần cần được bao phủ bởi test xác thực tương ứng, không suy ra từ một MockMvc request đã gắn sẵn Authentication.
+A mock principal with roles does not automatically create database memberships, ownerships, or grants. Session/test principals must match how the application resolves actors and tenants. If signature or token claim validation needs testing, cover that in dedicated authentication tests rather than inferring it from a MockMvc request with an attached `Authentication`.
 
-## 5. Test policy thuần theo ma trận field và quyền
+## 5. Pure policy tests following the field and permission matrix
 
-Giả sử ứng dụng có `OrderSortResolver.resolve(terms, actor)` trả `Sort`, cùng record `SortTerm(field, direction)`. Test dưới chỉ minh họa cấu trúc; resolver, actor factory và exception là thành phần ứng dụng.
+Suppose the application has `OrderSortResolver.resolve(terms, actor)` returning `Sort`, with record `SortTerm(field, direction)`. Tests below illustrate structure only; resolver, actor factory, and exception are application components.
 
-### 5.1. Không rút gọn hai quyền thành một
+### 5.1. Do not collapse two permissions into one
 
 ```java
 static Stream<Arguments> amountPermissionCases() {
@@ -166,9 +166,9 @@ void amountRequiresBothCapabilities(
 }
 ```
 
-Expected được xác định từ ma trận sản phẩm. Không lấy `allowed` bằng cách gọi chính hàm policy cần kiểm tra.
+Expectations come from the product matrix. Do not compute `allowed` by calling the policy function under test.
 
-### 5.2. Field tồn tại nhưng không công bố phải bị từ chối
+### 5.2. Existing but unpublished fields must be rejected
 
 ```java
 @ParameterizedTest
@@ -189,17 +189,17 @@ void rejectsUnpublishedSortChoices(String field) {
 }
 ```
 
-Dùng actor có nhiều quyền trong ca này giúp tách lỗi “không phải lựa chọn công khai” khỏi việc actor thiếu quyền cơ bản. `totalAmount` là property nội bộ hợp lệ trong mô hình minh họa, nên test bắt được cách triển khai chỉ kiểm tra property có tồn tại.
+Using a high-privilege actor here separates “not a public choice” from lacking basic permissions. `totalAmount` is a valid internal property in the model, so the test catches implementations checking only whether a property exists.
 
-### 5.3. Kiểm tra ngữ pháp và chuẩn hóa theo hợp đồng
+### 5.3. Checking syntax and normalization per contract
 
-Bổ sung các ca độc lập cho direction, mảng rỗng, term null, field null, term trùng, quá số lượng và sort mặc định. Với nhiều term, assert cả property lẫn direction theo đúng thứ tự ưu tiên.
+Add independent cases for direction, empty arrays, null terms, null fields, duplicate terms, exceeded counts, and default sorts. For multiple terms, assert both properties and directions in exact priority order.
 
-Không chỉ assert `Sort` chứa field cần thiết. Kết quả có thêm một property nhạy cảm ở cuối vẫn có thể qua một assertion `contains`. Với những tập cấu trúc nhỏ đã xác định, `containsExactly` hữu ích hơn để phát hiện term thừa hoặc sai thứ tự.
+Do not merely assert `Sort` contains the expected field. A result with an extra sensitive property appended at the end can still pass a `contains` assertion. For small fixed structures, `containsExactly` is better for catching extra terms or wrong order.
 
-## 6. Test tích hợp Java với MockMvc và persistence thật
+## 6. Java integration tests with MockMvc and real persistence
 
-Khung dưới giả định API trả `items`, `totalElements` và lỗi có `code`. Các kiểu `CommittedFixtures`, `TestSessions`, `BusinessProbe`, `Fixture`, `SearchRequest`, `SortTerm`, `TestPage` và `TestOrder` là test harness/DTO cần tự hiện thực. Ví dụ không phải lớp độc lập có thể chạy trong mọi dự án.
+The skeleton below assumes the API returns `items`, `totalElements`, and errors with `code`. `CommittedFixtures`, `TestSessions`, `BusinessProbe`, `Fixture`, `SearchRequest`, `SortTerm`, `TestPage`, and `TestOrder` are test harness/DTO types to implement. The example is not a standalone class runnable in every project.
 
 ```java
 @SpringBootTest
@@ -270,230 +270,230 @@ class SortAuthorizationIT {
 }
 ```
 
-Các import tĩnh chính là `MockMvcRequestBuilders.post`, `MockMvcResultMatchers.status/jsonPath`, `SecurityMockMvcRequestPostProcessors.csrf` và `Assertions.assertThat` của AssertJ. Các kiểu còn lại thuộc Java, JUnit Jupiter, Spring Test, Jackson hoặc test harness đã mô tả.
+Key static imports are `MockMvcRequestBuilders.post`, `MockMvcResultMatchers.status/jsonPath`, `SecurityMockMvcRequestPostProcessors.csrf`, and AssertJ's `Assertions.assertThat`. Remaining types come from Java, JUnit Jupiter, Spring Test, Jackson, or the described test harness.
 
-Điều kiện để khung test có ý nghĩa:
+Conditions for this skeleton to be meaningful:
 
-1. Fixture đã commit trước request, actor có đúng grant và tenant do server quản lý.
-2. Mỗi fixture chứa các đơn tương đương A–F với ID riêng. A/C có khóa sort chính bằng nhau và thứ tự ID đã biết.
-3. Service nghiệp vụ và persistence thật được gọi; không mock search service trả sẵn danh sách đúng.
-4. `BusinessProbe` trả snapshot bất biến từ transaction mới, không trả entity JPA dùng chung với luồng đang kiểm tra.
-5. Session phù hợp cơ chế xác thực thực tế của ứng dụng. Nếu ứng dụng dùng bearer token, thay adapter request bằng cơ chế test tương ứng.
-6. API thực tế có hợp đồng null sort như ví dụ; việc serialize null hoặc bỏ field cần được test rõ, không dựa vào cấu hình Jackson tình cờ.
+1. Fixtures are committed before the request, and actors have server-managed grants and tenant.
+2. Each fixture contains equivalent orders A–F with distinct IDs. A/C share primary sort key values with known ID ordering.
+3. Real business services and persistence are invoked; do not mock the search service to return a pre-ordered list.
+4. `BusinessProbe` returns an immutable snapshot from a new transaction, not a JPA entity shared with the flow under test.
+5. Sessions match the application's actual authentication mechanism. If using bearer tokens, swap the request adapter for the matching test setup.
+6. The real API follows the null-sort contract in the example; serializing null vs omitting fields should be tested explicitly rather than relying on accidental Jackson defaults.
 
-Khung này chưa bao phủ toàn bộ ma trận. Nó minh họa ba bằng chứng bổ sung nhau: mặc định hợp lệ, field bị cấm bị từ chối với request hợp lệ và field tài chính được phép vẫn giữ đúng phạm vi đối tượng.
+This skeleton does not cover the entire matrix. It illustrates three complementary proofs: valid default, forbidden fields rejected on a valid request, and permitted financial fields preserving object scope.
 
-## 7. Kiểm tra ranh giới query và lỗi field ẩn
+## 7. Inspecting query boundaries and hidden-field errors
 
-### 7.1. Đừng coi exception của ORM là cơ chế phân quyền
+### 7.1. Do not treat ORM exceptions as authorization
 
-Nếu request `internalRiskScore` đi xuống ORM rồi gây lỗi `500`, test không nên được đánh dấu thành công chỉ vì response không phải `200`. Hợp đồng của ví dụ yêu cầu từ chối sort có kiểm soát trước khi thực thi truy vấn đơn hàng bằng field đó.
+If an `internalRiskScore` request reaches the ORM and causes a `500`, the test must not pass merely because the status is not `200`. The example contract requires controlled sort rejection before executing order queries with that field.
 
-Spring Data JPA mô tả sort theo property/alias và khả năng thêm biểu thức qua `JpaSort.unsafe`. Xem [Spring Data JPA — Using Sort](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html#jpa.query-methods.sorting). Test cần bảo vệ policy của ứng dụng, không phụ thuộc việc một phiên bản framework tình cờ từ chối một biểu thức.
+Spring Data JPA documents sorting by property/alias and adding expressions via `JpaSort.unsafe`. See [Spring Data JPA — Using Sort](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html#jpa.query-methods.sorting). Tests must protect application policy rather than depending on a framework version happening to reject an expression.
 
-Có thể quan sát lệnh truy vấn đã chuẩn hóa tại ranh giới query adapter bằng một wrapper test vẫn delegate tới triển khai thật. Với request bị cấm, không được có lệnh tìm đơn dùng property bị cấm hoặc một lệnh fallback không sort.
+Normalized query commands can be observed at the query-adapter boundary using a test wrapper that still delegates to the real implementation. For rejected requests, there must be no order-lookup command using the forbidden property and no unsorted fallback command.
 
-Không yêu cầu “không có bất kỳ SQL nào” vì xác thực, membership hoặc audit có thể cần truy vấn. Hãy xác định đúng loại truy vấn và điều kiện cần quan sát.
+Do not require “zero SQL at all”, because authentication, membership, or auditing may execute queries. Specify the exact query type and observation conditions.
 
-### 7.2. Payload cần là dữ liệu hợp lệ của transport
+### 7.2. Payloads must be valid transport data
 
-Dùng serializer để tạo JSON chứa field như `LENGTH(reference)` hoặc `createdAt DESC`. Nếu JSON bị hỏng trước khi resolver chạy, test chỉ chứng minh parser từ chối JSON hỏng.
+Use a serializer to construct JSON containing fields such as `LENGTH(reference)` or `createdAt DESC`. If malformed JSON fails before the resolver runs, the test only proves the parser rejects invalid JSON.
 
-Với API query string, gửi đúng cách mã hóa tham số và quan sát cách binding giữ nhiều term. Nếu API có cả body và query parameter cho sort, xác định ưu tiên hoặc từ chối mâu thuẫn; test cả đường đã được công bố.
+For query-string APIs, send proper parameter encoding and observe how binding preserves multiple terms. If the API accepts sort in both body and query parameters, define precedence or reject conflicts; test all published paths.
 
-Tên cột/chiều sort là lựa chọn cấu trúc cần ánh xạ cố định, còn các giá trị dữ liệu tiếp tục được bind. Nguyên tắc này được giải thích tại [OWASP — SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html). Test chỉ với tên hợp lệ về cú pháp chưa bao phủ được ranh giới đó.
+Column names and sort directions are structural choices requiring fixed mapping, while data values continue to be bound. This principle is explained at [OWASP — SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html). Testing only syntactically valid names does not cover that boundary.
 
-### 7.3. Giấu giá trị chưa chứng minh đã chặn dùng property
+### 7.3. Hiding values does not prove property usage is blocked
 
-Một API trả các ID theo `internalRiskScore` nhưng không chứa field đó trong JSON vẫn có thể vi phạm hợp đồng. Test phải kiểm tra yêu cầu sử dụng field bị từ chối, không chỉ assert response không có key nhạy cảm.
+An API returning IDs ordered by `internalRiskScore` without including that field in JSON can still violate the contract. Tests must verify requests to use the field are rejected, not only assert the response lacks sensitive keys.
 
-Nếu API cố ý cho sort một chỉ số ẩn, quyền quan sát thứ tự đó phải được nêu rõ và có oracle riêng. Không suy ra quyền đó từ việc developer quên thêm field vào serializer.
+If the API intentionally allows sorting by a hidden metric, permission to observe that ordering must be explicitly stated with its own oracle. Never infer that permission from a developer forgetting to add the field to the serializer.
 
-Response lỗi cũng không nên liệt kê schema nội bộ hoặc stack trace. Nếu response có danh sách sort khả dụng, kiểm tra nó chỉ phản ánh lựa chọn công khai phù hợp với actor và operation.
+Error responses must not list internal schemas or stack traces either. If responses return available sort choices, verify they reflect only public choices appropriate for the actor and operation.
 
-## 8. Kiểm tra quyền đối tượng với mọi lựa chọn được phép
+## 8. Checking object permissions across all permitted choices
 
-### 8.1. Quyền dùng field không làm rộng tập dữ liệu
+### 8.1. Field permission must not widen the dataset
 
-Lặp test `createdAt`, `number` và `amount` với các actor phù hợp. Trên fixture A–F, mọi lựa chọn được phép đều chỉ chứa A, B, C khi filter PENDING_APPROVAL còn hiệu lực.
+Repeat tests for `createdAt`, `number`, and `amount` with appropriate actors. On fixture A–F, every allowed choice must include only A, B, C while `PENDING_APPROVAL` filter is active.
 
-Điểm này bắt những lỗi như:
-
-```text
-Nhánh sort ngày dùng query có tenant/owner.
-Nhánh sort số tiền chuyển sang query báo cáo toàn tenant.
-Nhánh sort mã đơn bỏ filter trạng thái.
-```
-
-Chỉ kiểm tra sort ngày không phát hiện được những đường query thay thế này.
-
-### 8.2. Metadata cần cùng phạm vi
-
-`totalElements`, số trang, facet hoặc tổng tiền không được đếm từ tập rộng hơn chỉ vì nội dung đã được lọc. Với fixture tĩnh, tổng bằng 3 là một oracle có ý nghĩa để phát hiện D, E hoặc F bị tính nhầm.
-
-Không trộn test tổng chính xác trên dữ liệu tĩnh với test dữ liệu đang thay đổi đồng thời mà không xác định mốc quan sát. Lệch count do hai snapshot đọc khác nhau là vấn đề khác với count thiếu predicate quyền.
-
-### 8.3. Kiểm tra các thuộc tính do client tự khai
-
-Nếu request có các field ngoài hợp đồng như `actorId`, `tenantId`, `financeUser` hoặc `allowedSortFields`, chúng không được nâng quyền. Tùy hợp đồng, API có thể từ chối field lạ hoặc bỏ qua, nhưng không được dùng chúng thay context tin cậy.
-
-Test danh tính cần đi qua đúng luồng actor/tenant của ứng dụng. Một mock principal có role FINANCE nhưng không có quan hệ tenant không nên vô tình được dùng làm positive control cho quyền tài chính trong tenant bất kỳ.
-
-## 9. Thứ tự nhiều khóa, null và ưu tiên nghiệp vụ
-
-### 9.1. Test cả tính đúng thứ tự lẫn tính đầy đủ
-
-Với dữ liệu tĩnh, duyệt các trang nhỏ rồi ghép ID. Kiểm tra:
+This catches bugs such as:
 
 ```text
-chuỗi ID đúng thứ tự đầy đủ đã xác định từ fixture
-không có ID ngoài tập được phép
-không trùng hoặc thiếu ID
-khóa phân xử được giữ khi các giá trị sort chính bằng nhau
-metadata và dấu hiệu còn trang sau đúng hợp đồng
+Date sort branch uses a tenant/owner-scoped query.
+Amount sort branch switches to a tenant-wide reporting query.
+Order code sort drops the status filter.
 ```
 
-Assertion chỉ nói “mọi phần tử trả về đều được phép” vẫn xanh với response rỗng. Assertion chỉ so tập ID không phát hiện được chiều sort bị đảo hoặc thứ tự nhiều term bị tráo.
+Testing only date sorting misses these alternate query paths.
 
-### 9.2. Null placement và kiểu dữ liệu cần database thật
+### 8.2. Metadata must share the same scope
 
-Nếu hỗ trợ field nullable, tạo các dòng null và non-null rồi kiểm tra vị trí null cho từng profile/chiều được phép. PostgreSQL mô tả null ordering và ý nghĩa từng khóa độc lập tại [Sorting Rows](https://www.postgresql.org/docs/18/queries-order.html).
+`totalElements`, page counts, facets, or total amounts must not count from a broader set just because items were filtered. On static fixtures, a total of 3 is a meaningful oracle for catching D, E, or F being counted by mistake.
 
-Một database thay thế trong test có thể có quy tắc khác database triển khai. Với collation, kiểu tiền, enum hoặc biểu thức tính toán, hãy kiểm tra trên backend/provider phù hợp mục tiêu thay vì suy ra từ một comparator Java.
+Do not mix exact-count tests on static data with concurrent-mutation tests without defining observation points. Count discrepancies from two read snapshots differ from counts missing permission predicates.
 
-Mã đơn dạng chuỗi có thể cần thứ tự từ điển hoặc thứ tự phần số; test phải dùng kỳ vọng mà sản phẩm đã chọn. Đừng tự suy ra `PO-10` và `PO-2` phải theo một thứ tự chỉ vì chúng nhìn giống số.
+### 8.3. Checking client-declared attributes
 
-### 9.3. Khóa ưu tiên bắt buộc không được client ghi đè
+If a request supplies out-of-contract fields such as `actorId`, `tenantId`, `financeUser`, or `allowedSortFields`, they must never elevate privileges. Depending on contract, the API may reject or ignore unknown fields, but must never substitute them for trusted context.
 
-Nếu endpoint hàng đợi yêu cầu `priorityClass DESC` trước các term phụ, dựng fixture có dòng lớp cao nhưng giá trị phụ sẽ đứng cuối nếu client kiểm soát toàn bộ sort. Gửi mọi profile phụ được phép và xác nhận không dòng lớp thấp nào vượt lên trên lớp cao trái policy.
+Identity tests must flow through the application's real actor/tenant resolution. A mock principal carrying a `FINANCE` role without a tenant relationship must not accidentally serve as a positive control for financial permissions in an arbitrary tenant.
 
-Test này kiểm tra quy tắc workflow, không chỉ field allowlist. Cũng cần bảo vệ đường ghi `priorityClass`; cho phép chọn khóa đúng không ngăn một actor sửa giá trị của khóa để nhảy hàng đợi.
+## 9. Multi-key ordering, nulls, and business priority
 
-## 10. Cache, cursor, thu hồi quyền và các đường truy cập khác
+### 9.1. Test both order correctness and completeness
 
-### 10.1. Cache hit phải được thử với actor khác quyền
+On static data, traverse small pages and concatenate IDs. Check:
 
-Một kịch bản quan trọng:
+```text
+ID sequence matches the full order derived from fixture
+no IDs outside the permitted set
+no duplicated or missing IDs
+tie-breaker preserved when primary sort values match
+metadata and has-next indicators match the contract
+```
 
-1. Actor FINANCE thực hiện `amount ASC` để làm nóng cache.
-2. Actor BASIC tìm cùng điều kiện và yêu cầu cùng sort.
-3. Request BASIC vẫn bị từ chối theo policy, không nhận lại trang đã cache.
-4. BASIC dùng `createdAt DESC` vẫn thành công và chỉ nhận phạm vi của mình.
+Asserting only “all returned items are permitted” still passes on an empty response. Asserting only an unordered set of IDs misses inverted sort directions or swapped multi-term priority.
 
-Kịch bản này phân biệt lỗi quyền field với lỗi toàn bộ session không hoạt động. Kiểm tra cả cache nội bộ lẫn tầng cache triển khai nếu chúng có thể phục vụ response của endpoint.
+### 9.2. Null placement and data types require a real database
 
-### 10.2. Quyền đã đổi cần giữ đúng cam kết hệ thống
+If nullable fields are supported, create null and non-null rows and check null positions for every allowed profile/direction. PostgreSQL describes null ordering and independent per-key directions at [Sorting Rows](https://www.postgresql.org/docs/18/queries-order.html).
 
-Trong hợp đồng kiểm tra quyền hiện hành, cho actor dùng `amount`, thu hồi quyền sort hoặc quyền đọc số tiền, rồi gửi request tiếp theo bằng cùng session/token còn hợp lệ theo cơ chế xác thực. API không được dùng grant cũ trong cache để tiếp tục cấp quyền trái cam kết.
+An in-memory substitute database in tests can follow different rules from the deployment database. For collation, money types, enums, or computed expressions, test against the target-compatible backend/provider rather than inferring from a Java comparator.
 
-Nếu sản phẩm sử dụng mô hình quyền có thời hạn khác, xác định rõ điểm quyết định và oracle tương ứng. Đừng vô tình yêu cầu thu hồi tức thời ở một test trong khi kiến trúc chỉ cam kết hết hiệu lực theo chu kỳ đã công bố.
+String order codes may need lexicographical or numeric-part ordering; tests must use the expectation chosen by the product. Do not assume `PO-10` and `PO-2` follow one specific order merely because they look numeric.
 
-### 10.3. Cursor không phải bằng chứng quyền sort
+### 9.3. Mandatory priority keys cannot be overridden by clients
 
-Tạo cursor với `amount ASC`, sau đó thử:
+If a queue endpoint requires `priorityClass DESC` ahead of secondary terms, build a fixture with a high-tier row whose secondary value would fall last if the client controlled the full sort. Send every allowed secondary profile and confirm no low-tier row overtakes a high-tier row against policy.
 
-- Dùng cursor bằng actor hoặc tenant khác.
-- Đổi sort thành `createdAt DESC` nhưng giữ cursor cũ.
-- Dùng cursor sau khi quyền field bị thu hồi theo mô hình đang kiểm tra.
-- Sửa phần sort/field trong token hoặc dùng token đã hết hạn.
+This tests workflow rules, not just the field allowlist. Also protect write paths for `priorityClass`; allowing valid key selection does not stop an actor from editing key values to jump the queue.
 
-Kết quả cần đúng hợp đồng tiếp tục hoặc lỗi đã định nghĩa. Không bỏ token rồi trả một trang theo sort mặc định, và không lấy property từ token chưa xác minh để bỏ qua policy hiện tại.
+## 10. Caching, cursors, permission revocation, and other access paths
 
-### 10.4. Export, job nền và API tương thích
+### 10.1. Cache hits must be tested with differently privileged actors
 
-Một hệ thống có thể bảo vệ API chính nhưng endpoint export vẫn nhận tên field tùy ý. Nếu có các đường đó, kiểm thử theo cùng operation/quyền đã định nghĩa: quyền submit, sort được phép, quyền khi worker thực thi và quyền tải kết quả.
+An important scenario:
 
-Không suy từ một resolver unit test rằng mọi entry point đều gọi resolver. Test tích hợp cần chứng minh các đường thực tế giữ được ranh giới tương ứng.
+1. A `FINANCE` actor runs `amount ASC` to warm the cache.
+2. A `BASIC` actor searches with identical criteria and requests the same sort.
+3. The `BASIC` request is still rejected per policy, never receiving the cached page.
+4. `BASIC` using `createdAt DESC` still succeeds and receives only their own scope.
 
-## 11. Kiểm tra tác động nghiệp vụ và cách quan sát
+This scenario distinguishes field-permission errors from an entirely broken session. Test both internal caches and deployment cache layers if they can serve endpoint responses.
 
-### 11.1. Snapshot trước/sau phải thực sự độc lập
+### 10.2. Changed permissions must honor system commitments
 
-Bản chụp phục vụ test có thể gồm giá có thẩm quyền, trạng thái, người duyệt, quyết định, reservation và outbox/job nghiệp vụ liên quan. Đọc bằng transaction mới sau request và trả dữ liệu bất biến.
+Under a live-permission-check contract, let an actor use `amount`, revoke amount sort or read permission, then send the next request with the same still-valid auth session/token. The API must not rely on stale cached grants to keep authorizing against commitment.
 
-Không dùng cùng entity JPA đang được quản lý cho cả `before` và `after`. Hai biến có thể cùng nhìn dữ liệu đã bị sửa. Cũng không dựa vào transaction test tự rollback để kết luận request không để lại thay đổi đã commit.
+If the product uses a different bounded-validity permission model, clearly state the decision point and matching oracle. Do not accidentally demand instant revocation in a test where architecture guarantees expiry only on a published cycle.
 
-Audit truy cập, audit từ chối hoặc metrics kỹ thuật có thể đổi theo thiết kế. Oracle cần phân biệt chúng với một quyết định duyệt hay công việc thanh toán không được phép phát sinh từ thao tác đọc.
+### 10.3. Cursors are not proof of sort permission
 
-### 11.2. Nếu có bất đồng bộ, kiểm tra cả lệnh chờ thực thi
+Create a cursor with `amount ASC`, then try:
 
-Một request sort bị từ chối có thể chưa đổi trạng thái ngay nhưng đã tạo một job nghiệp vụ do interceptor lỗi. Quan sát cả outbox/queue và kết quả khi consumer kiểm soát được xử lý công việc liên quan.
+- Using the cursor as a different actor or tenant.
+- Switching sort to `createdAt DESC` while keeping the old cursor.
+- Using the cursor after field permission is revoked under the model under test.
+- Tampering with sort/field inside the token or using an expired token.
 
-Không dùng `verifyNoInteractions()` trên một mock ở controller làm bằng chứng cho toàn hệ thống. Một worker hoặc đường gọi khác có thể vẫn phát tác động. Với kiểm thử tương tác đồng thời, dùng barrier/latch tại điểm cần điều phối thay vì chỉ sleep.
+Outcomes must follow the defined continuation or error contract. Do not discard the token and return a default-sorted page, and do not trust unverified token properties to bypass current policy.
 
-### 11.3. Quan sát đúng ranh giới và tránh assertion quá giòn
+### 10.4. Exports, background jobs, and compatibility APIs
 
-Không nhất thiết so nguyên chuỗi SQL vì alias, quoting hoặc kế hoạch của provider có thể thay đổi mà policy vẫn đúng. Có thể assert cấu trúc normalized sort tại adapter, kết quả trên fixture độc lập và việc không có truy vấn dùng field bị cấm.
+A system might protect the main API while an export endpoint still accepts arbitrary field names. Where such paths exist, test them according to their defined operations/permissions: submit permission, allowed sorts, worker execution permissions, and download permissions.
 
-Tuy nhiên, chỉ kiểm tra normalized plan cũng không đủ nếu adapter cuối cùng ghép thêm input thô. Kết hợp quan sát cấu trúc với test tích hợp trên query thật cho những nhánh rủi ro cao.
+Do not infer from a resolver unit test that every entry point calls the resolver. Integration tests must prove actual paths maintain their respective boundaries.
 
-## 12. Hồi quy trong CI và cách báo cáo lỗi
+## 11. Verifying business side effects and observation methods
 
-### 12.1. Một bộ kiểm thử nhỏ cần bắt được các thay đổi sai quan trọng
+### 11.1. Before/after snapshots must be truly independent
 
-Các biến thể lỗi sau nên làm một hoặc nhiều test thất bại:
+Snapshots for tests can include authoritative prices, states, approvers, decisions, reservations, and related business outboxes/jobs. Read in a new transaction after the request and return immutable data.
 
-| Thay đổi sai | Test cần bắt |
+Do not reuse the same managed JPA entity for both `before` and `after`. Two references could point to the same mutated data. Nor rely on auto-rolled-back test transactions to conclude the request left no committed changes.
+
+Access audits, rejection audits, or technical metrics may change by design. Oracles must distinguish those from unauthorized approval decisions or payment jobs spawned by a read operation.
+
+### 11.2. With async flows, inspect pending execution commands too
+
+A rejected sort request might not change state immediately yet still enqueue a business job via a buggy interceptor. Observe both outboxes/queues and outcomes when controlled consumers process related tasks.
+
+Do not use `verifyNoInteractions()` on a controller mock as system-wide proof. A worker or alternate call path can still emit side effects. For concurrent interaction tests, use barriers/latches at coordination points rather than plain sleeps.
+
+### 11.3. Observe the right boundary and avoid brittle assertions
+
+Exact SQL string matching is not strictly necessary, as aliases, quoting, or provider plans can shift while policy stays intact. Assert normalized sort structures at the adapter, results on independent fixtures, and absence of queries using forbidden fields.
+
+However, inspecting only normalized plans is also insufficient if the final adapter concatenates raw input afterward. Combine structural observation with integration tests against real queries for high-risk branches.
+
+## 12. CI regression and defect reporting
+
+### 12.1. A small test suite should catch key regressions
+
+The following faulty changes should fail one or more tests:
+
+| Faulty change | Test that must catch it |
 | --- | --- |
-| Đổi điều kiện hai quyền thành chỉ cần một quyền | Ma trận AMOUNT_READ_ONLY/AMOUNT_SORT_ONLY |
-| Dùng reflection mở mọi property entity | Field nội bộ tồn tại nhưng không công bố |
-| Truyền thẳng field vào `Sort.by` hoặc biểu thức query | Test ranh giới adapter và field/biểu thức ngoài hợp đồng |
-| Bỏ tenant/owner ở nhánh amount | Fixture D/E và tổng số phần tử |
-| Nhầm alias number sang createdAt | Oracle B, A, C thay vì A, C, B |
-| Bỏ khóa phân xử | Fixture bằng khóa chính và test nhiều trang |
-| Bắt lỗi rồi query lại không sort | Ca lỗi toàn request và quan sát không có fallback |
-| Cache không xét quyền hiện hành | Test làm nóng cache và thu hồi quyền |
+| Weakening two-permission check to one permission | `AMOUNT_READ_ONLY`/`AMOUNT_SORT_ONLY` matrix |
+| Using reflection to expose all entity properties | Existing-but-unpublished internal fields |
+| Passing field directly to `Sort.by` or query expression | Adapter boundary and out-of-contract field/expression tests |
+| Dropping tenant/owner in amount branch | Fixtures D/E and total element count |
+| Mapping `number` alias to `createdAt` | Oracle B, A, C instead of A, C, B |
+| Dropping the tie-breaker | Primary-key-tie fixture and multi-page test |
+| Catching error and requerying unsorted | Full-request failure case and zero-fallback check |
+| Caching without current permissions | Cache warm-up and permission revocation tests |
 
-Danh sách này giúp đánh giá mục tiêu của bộ test. Nó không có nghĩa cần tự động tạo mọi biến thể lỗi hoặc chạy một vòng thay đổi code rộng chỉ để hoàn thành một bài viết.
+This list evaluates test-suite coverage goals. It does not mean you must auto-generate every mutation or perform broad code edits just to complete an article.
 
-Khi thêm property mới vào entity, mặc định nó không được trở thành sort công khai. Với một lựa chọn sort mới có chủ đích, cập nhật hợp đồng, ma trận, fixture và oracle của backend tương ứng.
+When adding a new property to an entity, it must not become publicly sortable by default. For an intentional new sort option, update contracts, matrices, fixtures, and backend oracles accordingly.
 
-### 12.2. Báo cáo phân biệt đúng tầng thất bại
+### 12.2. Reporting distinguishes the failing layer accurately
 
 ```text
 Case: BASIC-CANNOT-SORT-AMOUNT
 Endpoint: POST /orders/search
-Actor: chủ đơn tenant A, có quyền tìm đơn, thiếu quyền sort số tiền
-Positive control: createdAt DESC trả 200 và đúng tập A/B/C
-Attack input: amount ASC, JSON hợp lệ, session và CSRF hợp lệ
-Expected: 400 INVALID_SORT, không thực hiện query đơn bằng amount
-Observed: 200, thứ tự C/A/B, tổng 3
-Conclusion: FAIL — phạm vi đối tượng đúng nhưng quyền dùng field bị bỏ qua
+Actor: tenant A order owner, has search permission, lacks amount sort permission
+Positive control: createdAt DESC returns 200 and exact set A/B/C
+Attack input: amount ASC, valid JSON, valid session and CSRF
+Expected: 400 INVALID_SORT, no order query executed with amount
+Observed: 200, order C/A/B, total 3
+Conclusion: FAIL — object scope intact but field sort permission bypassed
 ```
 
-Một lỗi khác có thể chỉ xuất hiện ở backend:
+Another defect may surface only in the backend:
 
 ```text
 Case: NUMBER-ALIAS-MAPPING
 Resolver output: reference ASC, id ASC
 Expected IDs: B, A, C
 Observed IDs from database path: A, C, B
-Conclusion: FAIL — adapter/query không thực hiện sort đã được cấp quyền
+Conclusion: FAIL — adapter/query did not execute the authorized sort
 ```
 
-Báo cáo nên ghi phiên bản policy, actor/tenant test, sort chuẩn hóa và lớp đã được kiểm tra. Không khẳng định đã kiểm tra proxy hoặc cache triển khai nếu ca chỉ chạy MockMvc.
+Reports should note policy version, test actor/tenant, normalized sort, and tested layer. Do not claim proxies or deployment caches were tested if the suite only ran MockMvc.
 
-## 13. Bài tập thực hành
+## 13. Practical exercise
 
-Một dự án có các test hiện tại:
+A project currently has these tests:
 
 ```text
-- Mọi test dùng @WithMockUser với vai trò ADMIN.
-- Ca sort bị cấm chỉ assert status không phải 200.
-- Body trong ca âm có JSON sai.
-- Repository được mock để luôn trả cùng danh sách ba đơn.
-- Fixture có ngày, mã và amount đều tăng cùng ID.
-- Không kiểm tra count, cursor, cache hoặc dữ liệu sau commit.
+- All tests use @WithMockUser with role ADMIN.
+- Forbidden sort cases assert only status != 200.
+- Bodies in negative cases have malformed JSON.
+- Repository is mocked to always return the same three-order list.
+- Fixtures have dates, codes, and amounts all increasing with ID.
+- No checks on counts, cursors, caches, or post-commit data.
 ```
 
-Hãy thiết kế lại bộ kiểm thử:
+Redesign the test suite:
 
-1. Xây ma trận BASIC, AMOUNT_READ_ONLY, AMOUNT_SORT_ONLY, FINANCE và NO_SEARCH.
-2. Tạo các đơn A–F hoặc một fixture tương đương với thứ tự các field khác nhau và có dòng ngoài phạm vi.
-3. Viết positive control và ca field bị cấm với transport, auth và CSRF hợp lệ theo cấu hình.
-4. Chứng minh alias, direction, term phụ và khóa phân xử được backend thực thi đúng.
-5. Kiểm tra field nội bộ có thật vẫn bị từ chối dù không xuất hiện trong JSON.
-6. Thêm kịch bản cache hit và thu hồi quyền theo cam kết của hệ thống.
-7. Xác định dữ liệu trước/sau và bằng chứng cần thiết để loại trừ tác động nghiệp vụ ngoài ý muốn.
+1. Build the matrix for `BASIC`, `AMOUNT_READ_ONLY`, `AMOUNT_SORT_ONLY`, `FINANCE`, and `NO_SEARCH`.
+2. Create orders A–F or an equivalent fixture with differing field orderings and out-of-scope rows.
+3. Write positive controls and forbidden-field cases with valid transport, auth, and CSRF per configuration.
+4. Prove aliases, directions, secondary terms, and tie-breakers are executed properly by the backend.
+5. Verify real internal fields are still rejected even though absent from JSON.
+6. Add cache-hit and permission-revocation scenarios per system commitments.
+7. Specify before/after data and evidence needed to rule out unintended business side effects.
 
-Một bộ sort authorization tests có giá trị khi nó chứng minh cả quyền sử dụng lựa chọn sort, thứ tự dữ liệu thực tế và các invariant còn nguyên vẹn trên đường đọc, thay vì chỉ chứng minh một request đã bị từ chối ở đâu đó.
+A sort authorization test suite is valuable when it proves sort choice authorization, real data ordering, and intact invariants on read paths—rather than merely proving a request was rejected somewhere.

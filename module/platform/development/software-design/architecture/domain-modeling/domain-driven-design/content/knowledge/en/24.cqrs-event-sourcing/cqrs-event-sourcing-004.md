@@ -1,25 +1,25 @@
-# Event Sourcing: lưu chuỗi sự kiện để khôi phục trạng thái
+# Event Sourcing: Storing Event Streams to Reconstruct State
 
-Trong một hệ thống ngân hàng, số dư tài khoản hiện tại có thể là 1.500.000 VND. Chỉ nhìn con số này, ta không biết tài khoản được mở khi nào, đã nhận tiền từ đâu, đã rút bao nhiêu, giao dịch nào bị hoàn lại hoặc vì sao số dư thay đổi. Nếu hệ thống lưu lại các sự việc như tài khoản được mở, tiền được nạp, tiền được rút và giao dịch được điều chỉnh, ta có thể dựng lại trạng thái tài khoản bằng cách áp dụng lần lượt các sự kiện đó.
+In a banking system, the current account balance might be 1,500,000 VND. Looking at this number alone, we do not know when the account was opened, where deposits came from, how much was withdrawn, which transactions were reversed, or why the balance changed. If the system records events such as account opened, money deposited, money withdrawn, and transaction adjusted, we can reconstruct the account state by applying those events sequentially.
 
-**Event Sourcing** là cách tổ chức lưu trữ trong đó chuỗi sự kiện đã xảy ra được xem là nguồn dữ liệu có thẩm quyền. Thay vì chỉ ghi đè trạng thái mới nhất, hệ thống append các sự kiện bất biến vào một event stream. Trạng thái hiện tại được tái tạo bằng cách đọc và áp dụng các sự kiện theo đúng thứ tự. Có thể tạo snapshot để tăng tốc quá trình khôi phục, nhưng snapshot chỉ là bản tối ưu; chuỗi sự kiện vẫn là lịch sử có thẩm quyền.
+**Event Sourcing** is a storage organization approach in which the sequence of events that occurred is treated as the authoritative source of data. Instead of overwriting only the latest state, the system appends immutable events to an event stream. Current state is reconstructed by reading and applying events in the exact order they occurred. Snapshots can be created to speed up state restoration, yet snapshots are only an optimization; the event stream remains the authoritative history.
 
-Trong Domain-Driven Design (DDD), Event Sourcing có thể giúp lưu lại lịch sử thay đổi của Aggregate, hỗ trợ giải thích quyết định và xây dựng nhiều mô hình đọc. Tuy nhiên, đây là một lựa chọn kiến trúc có chi phí đáng kể: phải quản lý version của event, concurrency, replay, schema evolution, projection, idempotency và dữ liệu nhạy cảm. Không phải hệ thống nào cũng cần lưu mọi thay đổi dưới dạng event.
+In Domain-Driven Design (DDD), Event Sourcing can help preserve an Aggregate's change history, support explaining decisions, and build multiple read models. However, it is an architectural choice with significant costs: you must manage event versioning, concurrency, replay, schema evolution, projections, idempotency, and sensitive data. Not every system needs to store every change as events.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Event Sourcing và cách khôi phục trạng thái từ event stream.
-- Phân biệt Event Sourcing với audit log, event-driven architecture và CQRS.
-- Thiết kế event stream theo Aggregate và append event có expected version.
-- Tái tạo Aggregate bằng cách áp dụng event theo thứ tự.
-- Sử dụng snapshot để giảm chi phí replay.
-- Quản lý thay đổi schema event và dữ liệu lịch sử.
-- Xây dựng projection/read model và xử lý replay, duplicate, ordering.
-- Nhận diện giới hạn của Event Sourcing với transaction, tích hợp, quyền riêng tư và vận hành.
+- Explain Event Sourcing and how state is reconstructed from an event stream.
+- Distinguish Event Sourcing from audit logs, event-driven architecture, and CQRS.
+- Design per-Aggregate event streams and append events with an expected version.
+- Reconstruct an Aggregate by applying events in order.
+- Use snapshots to reduce replay cost.
+- Manage event schema evolution and historical data.
+- Build projections/read models and handle replay, duplicates, and ordering.
+- Identify the limitations of Event Sourcing regarding transactions, integration, privacy, and operations.
 
-## 1. Ý tưởng cốt lõi của Event Sourcing
+## 1. The Core Idea of Event Sourcing
 
-Trong mô hình lưu trạng thái truyền thống, hệ thống thường cập nhật bản ghi để phản ánh kết quả mới nhất:
+In traditional state-based storage, systems typically update a record to reflect the latest result:
 
 ~~~text
 Account
@@ -27,9 +27,9 @@ Account
   balance = 1,500,000
 ~~~
 
-Sau một lần nạp tiền, cột balance được cập nhật. Giá trị cũ có thể không còn trong bảng chính. Muốn biết vì sao số dư là 1.500.000, hệ thống phải dựa vào bảng giao dịch, audit log hoặc một nguồn lịch sử khác.
+After a deposit, the balance column is updated. The old value may no longer exist in the main table. To know why the balance is 1,500,000, the system has to rely on a transactions table, audit log, or another historical source.
 
-Với Event Sourcing, hệ thống lưu các sự việc làm thay đổi trạng thái:
+With Event Sourcing, the system stores the facts that changed state:
 
 ~~~text
 AccountOpened       openingBalance = 1,000,000
@@ -39,7 +39,7 @@ MoneyDeposited      amount = 100,000
 MoneyWithdrawn      amount = 200,000
 ~~~
 
-Trạng thái hiện tại được tính bằng cách áp dụng tuần tự:
+Current state is computed by sequential application:
 
 ~~~text
 1,000,000
@@ -50,11 +50,11 @@ Trạng thái hiện tại được tính bằng cách áp dụng tuần tự:
   = 1,500,000 VND
 ~~~
 
-Event stream giữ lại các sự việc đã được ghi nhận. Khi cần trạng thái hiện tại, ứng dụng đọc stream và áp dụng các sự kiện theo thứ tự. Khi cần giải thích lịch sử, hệ thống có thể xem từng event và metadata tương ứng.
+The event stream retains the recorded facts. When current state is needed, the application reads the stream and applies the events in order. When history needs explanation, the system can inspect individual events and their corresponding metadata.
 
-### Event là sự thật đã xảy ra
+### Events Are Facts That Happened
 
-Một event nên mô tả một sự việc đã xảy ra trong domain, thường được đặt tên ở thì quá khứ:
+An event should describe a fact that happened in the domain, typically named in the past tense:
 
 - AccountOpened
 - MoneyDeposited
@@ -64,11 +64,11 @@ Một event nên mô tả một sự việc đã xảy ra trong domain, thườn
 - StockReserved
 - SubscriptionCancelled
 
-Event không phải yêu cầu trong tương lai. DepositMoney là command yêu cầu nạp tiền; MoneyDeposited là sự việc xác nhận tiền đã được nạp. Không được ghi MoneyDeposited trước khi quy tắc nghiệp vụ chấp nhận command và thao tác append event thành công.
+An event is not a future request. DepositMoney is a command requesting a deposit; MoneyDeposited is the fact confirming money was deposited. MoneyDeposited must not be recorded before business rules accept the command and the event append succeeds.
 
-### Event stream là lịch sử của một Aggregate
+### An Event Stream Is the History of One Aggregate
 
-Trong nhiều thiết kế DDD, mỗi Aggregate có một stream riêng được nhận diện bằng Aggregate ID:
+In many DDD designs, each Aggregate has its own stream identified by the Aggregate ID:
 
 ~~~text
 Stream: account-ACC-01
@@ -78,62 +78,62 @@ Stream: account-ACC-01
   version 4: MoneyDeposited
 ~~~
 
-Các event trong một stream có thứ tự rõ ràng. Version/sequence tăng theo từng event được append thành công. Một event thuộc stream nào và có version nào là thông tin quan trọng để tái tạo trạng thái và phát hiện ghi đồng thời.
+Events within a stream have a clear order. Version/sequence increases with each successfully appended event. Which stream an event belongs to and what version it has are essential details for reconstructing state and detecting concurrent writes.
 
-Event store thường cung cấp thao tác append-only: thêm event mới vào cuối stream. Event đã ghi không được sửa tùy tiện như một bản ghi trạng thái thông thường.
+An event store usually provides append-only operations: adding new events to the end of a stream. Already-written events must not be arbitrarily modified like ordinary state records.
 
-## 2. Event Sourcing khác gì lưu trạng thái hiện tại?
+## 2. How Does Event Sourcing Differ from Storing Current State?
 
-Hai cách lưu trữ có mục tiêu khác nhau.
+The two storage approaches serve different goals.
 
-| Tiêu chí | State-based persistence | Event Sourcing |
+| Criterion | State-based persistence | Event Sourcing |
 |---|---|---|
-| Dữ liệu có thẩm quyền | Trạng thái hiện tại | Chuỗi sự kiện |
-| Cập nhật | Thường ghi đè field hoặc row | Append event mới |
-| Lịch sử | Cần audit/history riêng nếu muốn giữ | Được biểu diễn trực tiếp bằng event stream |
-| Khôi phục trạng thái | Đọc trạng thái đã lưu | Replay event, có thể bắt đầu từ snapshot |
-| Truy vấn hiện tại | Thường trực tiếp | Thường qua projection hoặc snapshot |
-| Thay đổi mô hình | Migration dữ liệu trạng thái | Phải quản lý schema và ý nghĩa event lịch sử |
-| Độ phức tạp vận hành | Thường thấp hơn | Cao hơn: stream, replay, projection, versioning |
+| Authoritative data | Current state | Sequence of events |
+| Updates | Usually overwrites fields or rows | Appends new events |
+| History | Needs separate audit/history if retention is desired | Directly represented by the event stream |
+| State restoration | Reads stored state | Replays events, optionally starting from a snapshot |
+| Current queries | Usually direct | Usually via projections or snapshots |
+| Model changes | State data migration | Must manage schema and meaning of historical events |
+| Operational complexity | Usually lower | Higher: streams, replay, projections, versioning |
 
-State-based persistence phù hợp với nhiều ứng dụng CRUD và domain có lịch sử đơn giản. Event Sourcing có giá trị khi lịch sử sự việc là một phần quan trọng của domain, cần tái dựng trạng thái, giải thích quyết định hoặc tạo nhiều cách nhìn từ cùng một nguồn sự thật.
+State-based persistence fits many CRUD applications and domains with simple history. Event Sourcing adds value when event history is a critical part of the domain, requiring state reconstruction, decision explainability, or multiple views from the same source of truth.
 
-Không nên chọn Event Sourcing chỉ vì muốn có audit trail. Một audit log riêng, bảng lịch sử hoặc temporal table có thể đáp ứng yêu cầu đơn giản hơn nếu không cần tái tạo Aggregate từ event.
+Do not choose Event Sourcing solely to get an audit trail. A separate audit log, history table, or temporal table can meet that need more simply if replaying Aggregates from events is not required.
 
-## 3. Phân biệt Event Sourcing, audit log và event-driven architecture
+## 3. Distinguishing Event Sourcing, Audit Logs, and Event-Driven Architecture
 
-Ba khái niệm thường xuất hiện cùng nhau nhưng không đồng nghĩa.
+These three concepts often appear together, yet they are not synonymous.
 
 ### Event Sourcing
 
-Chuỗi event là nguồn dữ liệu có thẩm quyền. Trạng thái được dựng từ các event. Nếu xóa toàn bộ projection, hệ thống có thể xây dựng lại chúng từ event stream.
+The sequence of events is the authoritative data source. State is built from events. If all projections are deleted, the system can rebuild them from the event stream.
 
-### Audit log
+### Audit Log
 
-Audit log ghi ai đã làm gì, vào lúc nào và có thể ghi giá trị trước/sau. Nó phục vụ kiểm toán, điều tra hoặc tuân thủ. Hệ thống vẫn có thể dùng bảng trạng thái hiện tại làm nguồn dữ liệu chính. Audit log không nhất thiết đủ thông tin hoặc được thiết kế để replay thành Aggregate.
+An audit log records who did what, when, and optionally before/after values. It serves auditing, investigation, or compliance. A system can still use a current-state table as its primary data source. An audit log does not necessarily contain enough information or the right design to replay into an Aggregate.
 
-### Event-driven architecture
+### Event-Driven Architecture
 
-Event-driven architecture (EDA) là phong cách giao tiếp trong đó thành phần phát và nhận event để phối hợp. Hệ thống EDA vẫn có thể lưu trạng thái hiện tại bằng relational database. Ngược lại, một ứng dụng Event Sourcing có thể replay event nội bộ mà không cần broker phân tán.
+Event-driven architecture (EDA) is a communication style in which components emit and receive events to coordinate. An EDA system can still store current state in a relational database. Conversely, an Event Sourcing application can replay events internally without needing a distributed broker.
 
-| Câu hỏi | Event Sourcing | Audit log | Event-driven architecture |
+| Question | Event Sourcing | Audit log | Event-driven architecture |
 |---|---|---|---|
-| Nguồn sự thật là gì? | Event stream | Có thể là bảng trạng thái khác | Không quy định |
-| Có thể dựng lại trạng thái từ event không? | Có, đó là nguyên tắc cốt lõi | Không nhất thiết | Không nhất thiết |
-| Có cần message broker không? | Không bắt buộc | Không | Thường có trong hệ phân tán nhưng không bắt buộc |
-| Mục tiêu chính | Lưu lịch sử domain và khôi phục trạng thái | Kiểm toán và truy vết | Phối hợp các thành phần qua event |
+| What is the source of truth? | Event stream | Can be another state table | Not prescribed |
+| Can state be rebuilt from events? | Yes, that is the core principle | Not necessarily | Not necessarily |
+| Is a message broker required? | Not mandatory | No | Common in distributed systems, though not mandatory |
+| Primary goal | Store domain history and reconstruct state | Auditing and traceability | Coordinate components via events |
 
-Một hệ thống có thể kết hợp cả ba: dùng Event Sourcing làm nguồn sự thật, audit metadata cho truy cập và thay đổi nhạy cảm, rồi phát Integration Event cho các context khác.
+A system can combine all three: use Event Sourcing as the source of truth, audit metadata for access and sensitive changes, and emit Integration Events to other contexts.
 
-## 4. Event Sourcing không đồng nghĩa với CQRS
+## 4. Event Sourcing Does Not Mean CQRS
 
-CQRS tách mô hình xử lý command (ghi) và query (đọc). Event Sourcing lưu chuỗi event làm nguồn dữ liệu có thẩm quyền. Hai kỹ thuật có thể kết hợp nhưng độc lập về mặt khái niệm.
+CQRS separates command (write) and query (read) processing models. Event Sourcing stores event sequences as the authoritative data source. The two techniques can be combined, yet they are conceptually independent.
 
-- Có thể dùng CQRS mà không dùng Event Sourcing: command cập nhật relational database, projection được cập nhật riêng.
-- Có thể dùng Event Sourcing mà không tách hẳn CQRS: ứng dụng replay stream để dựng Aggregate rồi cung cấp một số truy vấn đơn giản.
-- Có thể kết hợp cả hai: command append event; projection consumer tạo read model tối ưu cho từng query.
+- You can use CQRS without Event Sourcing: commands update a relational database, and projections are updated separately.
+- You can use Event Sourcing without strict CQRS separation: the application replays streams to build Aggregates and serves some simple queries.
+- You can combine both: commands append events; projection consumers build read models optimized per query.
 
-Ví dụ:
+Example:
 
 ~~~text
 Command
@@ -163,13 +163,13 @@ Append New Events
                               Queries
 ~~~
 
-Event stream là nguồn dữ liệu ghi. Các read model là projection có thể được xây dựng lại. Query không nhất thiết phải replay stream mỗi lần; làm như vậy thường quá tốn kém.
+The event stream is the write data source. Read models are projections that can be rebuilt. Queries do not have to replay streams every time; doing so is usually too expensive.
 
-## 5. Cấu trúc của một event
+## 5. Structure of an Event
 
-Một event lưu trữ thường có hai phần: payload nghiệp vụ và metadata phục vụ lưu trữ, truy vết, versioning.
+A stored event typically has two parts: business payload and metadata for storage, tracing, and versioning.
 
-Ví dụ payload:
+Payload example:
 
 ~~~json
 {
@@ -180,7 +180,7 @@ Ví dụ payload:
 }
 ~~~
 
-Metadata có thể gồm:
+Metadata can include:
 
 ~~~json
 {
@@ -196,45 +196,45 @@ Metadata có thể gồm:
 }
 ~~~
 
-Các metadata thường hữu ích:
+Commonly useful metadata fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| eventId | Định danh duy nhất của event |
-| streamId / aggregateId | Stream hoặc Aggregate sở hữu event |
-| streamVersion | Vị trí của event trong stream |
-| eventType | Tên loại sự kiện |
-| schemaVersion | Phiên bản cấu trúc payload |
-| occurredAt | Thời điểm sự việc xảy ra theo domain |
-| recordedAt | Thời điểm event được event store ghi nhận |
-| correlationId | Nhóm các thao tác cùng một flow |
-| causationId | Command hoặc event trực tiếp gây ra event này |
-| actor/source | Người dùng hoặc thành phần khởi tạo, nếu cần và được phép lưu |
+| eventId | Unique identifier of the event |
+| streamId / aggregateId | Stream or Aggregate owning the event |
+| streamVersion | Position of the event in the stream |
+| eventType | Name of the event type |
+| schemaVersion | Version of the payload structure |
+| occurredAt | Domain timestamp when the fact occurred |
+| recordedAt | Timestamp when the event was recorded by the event store |
+| correlationId | Groups operations belonging to the same flow |
+| causationId | Command or event that directly caused this event |
+| actor/source | Initiating user or component, if needed and permitted to store |
 
-Không nên nhầm occurredAt với streamVersion. Đồng hồ giữa các máy có thể lệch; thứ tự trong một stream phải dựa vào sequence/version do event store bảo đảm.
+Do not confuse occurredAt with streamVersion. Clocks across machines can drift; ordering within a stream must rely on the sequence/version guaranteed by the event store.
 
-### Payload nên ghi điều gì?
+### What Should the Payload Record?
 
-Event nên chứa đủ dữ liệu để diễn đạt sự việc đã xảy ra và để các consumer cần thiết xử lý mà không phải suy đoán từ trạng thái hiện tại đã thay đổi.
+An event should contain enough data to express the fact that occurred and allow required consumers to process it without guessing from already-changed current state.
 
-Ví dụ MoneyDeposited nên chứa amount, currency và reference giao dịch. Nếu event chỉ chứa accountId, consumer phải truy vấn một nguồn khác để biết khoản tiền nào đã được nạp; dữ liệu nguồn có thể đã thay đổi hoặc không còn sẵn sàng.
+For example, MoneyDeposited should contain amount, currency, and transaction reference. If the event only carries accountId, consumers must query another source to learn how much was deposited; the source data might have changed or become unavailable.
 
-Tuy nhiên, không nên sao chép toàn bộ Aggregate vào mọi event. Payload cần đủ cho ý nghĩa event, lịch sử và các consumer đã xác định. Dữ liệu cá nhân hoặc dữ liệu nhạy cảm phải được tối thiểu hóa.
+However, do not copy the entire Aggregate into every event. The payload should be sufficient for the event's meaning, history, and identified consumers. Personal or sensitive data must be minimized.
 
-## 6. Luồng xử lý command trong Event Sourcing
+## 6. Command Processing Flow in Event Sourcing
 
-Event Sourcing không có nghĩa command được biến thành event ngay khi nhận request. Ứng dụng cần khôi phục trạng thái hiện tại, áp dụng quy tắc domain để quyết định event nào được phép phát sinh, rồi append các event đó.
+Event Sourcing does not mean a command is immediately turned into an event upon receiving a request. The application must restore current state, apply domain rules to decide which events are permitted to occur, and then append those events.
 
-Luồng tổng quát:
+General flow:
 
-1. Nhận command, ví dụ WithdrawMoney.
-2. Đọc event stream của Account.
-3. Khôi phục Aggregate bằng cách áp dụng các event theo thứ tự.
-4. Gọi hành vi domain để kiểm tra command trên trạng thái hiện tại.
-5. Aggregate tạo ra một hoặc nhiều event mới nếu command hợp lệ.
-6. Event store append các event với expected version.
-7. Nếu append thành công, command được ghi nhận.
-8. Projection cập nhật read model từ các event mới.
+1. Receive a command, e.g., WithdrawMoney.
+2. Read the Account's event stream.
+3. Rehydrate the Aggregate by applying events in order.
+4. Invoke domain behavior to evaluate the command against current state.
+5. The Aggregate produces one or more new events if the command is valid.
+6. The event store appends events with an expected version.
+7. If appending succeeds, the command is accepted.
+8. Projections update read models from the new events.
 
 ~~~text
 WithdrawMoney(accountId, amount)
@@ -263,13 +263,13 @@ Account.withdraw(amount)
       command accepted   reload and decide again
 ~~~
 
-Một event chỉ được xem là sự thật đã lưu khi append thành công. Nếu command bị từ chối, không ghi một event giả như MoneyWithdrawn. Có thể ghi một audit/security event riêng cho việc từ chối nếu domain hoặc chính sách vận hành yêu cầu, nhưng cần phân biệt nó với event thể hiện thay đổi trạng thái thành công.
+An event is only considered a persisted fact once append succeeds. If a command is rejected, do not record a fake event such as MoneyWithdrawn. A separate audit/security event may be recorded for rejections if required by the domain or operational policy, but it must be distinguished from events representing successful state changes.
 
-## 7. Tái tạo Aggregate từ event stream
+## 7. Reconstructing an Aggregate from an Event Stream
 
-Quá trình đọc event stream và áp dụng lần lượt các event để dựng trạng thái hiện tại thường được gọi là rehydration.
+The process of reading an event stream and sequentially applying events to build current state is commonly called rehydration.
 
-Giả sử Account bắt đầu với số dư 1.000.000 VND:
+Suppose Account starts with a balance of 1,000,000 VND:
 
 ~~~text
 v1 AccountOpened(openingBalance = 1,000,000)
@@ -278,7 +278,7 @@ v3 MoneyWithdrawn(amount = 200,000)
 v4 MoneyDeposited(amount = 100,000)
 ~~~
 
-Hệ thống dựng trạng thái:
+The system reconstructs the state:
 
 ~~~text
 state0 = empty
@@ -288,18 +288,18 @@ state3 = apply(state2, MoneyWithdrawn)      -> balance 1,600,000
 state4 = apply(state3, MoneyDeposited)      -> balance 1,700,000
 ~~~
 
-Đây là trạng thái sau event v4. Nếu cần xử lý command tiếp theo, Aggregate phải được dựng từ một trạng thái đã phản ánh tất cả event đã commit trong stream.
+This is the state after event v4. To process the next command, the Aggregate must be constructed from a state reflecting all committed events in the stream.
 
-### Apply event khác với quyết định phát event
+### Applying Events Differs from Deciding Events
 
-Nên tách hai việc:
+Two responsibilities should be separated:
 
-- **Decide:** kiểm tra command trên trạng thái hiện tại và quyết định event nào sẽ được tạo.
-- **Apply:** áp dụng một event đã được ghi nhận để chuyển trạng thái.
+- **Decide:** evaluate a command against current state and decide which events to produce.
+- **Apply:** apply an already-recorded event to transition state.
 
-Decide có thể từ chối command. Apply phải tái tạo đúng trạng thái từ một event đã tồn tại. Không nên để Apply gọi API, đọc đồng hồ hiện tại hoặc sinh số ngẫu nhiên vì replay cùng event sẽ tạo kết quả khác nhau.
+Decide can reject a command. Apply must faithfully reconstruct state from an existing event. Apply must not call APIs, read the current clock, or generate random numbers, because replaying the same events would produce different results.
 
-Ví dụ:
+Example:
 
 ~~~java
 public final class Account {
@@ -338,34 +338,34 @@ public final class Account {
 }
 ~~~
 
-Đây là code minh họa theo Java có hỗ trợ pattern matching cho sealed hierarchy. Cần định nghĩa các event và kiểu domain tương ứng. Trong triển khai thực tế, Aggregate thường có phương thức tạo mới từ event history và một cơ chế rõ ràng để lấy pending events.
+This is illustrative Java code supporting pattern matching over a sealed hierarchy. Corresponding event and domain types must be defined. In real implementations, the Aggregate typically has a factory method to construct from event history and an explicit mechanism to retrieve pending events.
 
-### Apply phải xác định và có tính lặp lại
+### Apply Must Be Deterministic and Repeatable
 
-Khi replay cùng một stream với cùng phiên bản logic event, trạng thái dựng lại phải giống nhau. Vì vậy, apply handler nên là phép chuyển trạng thái xác định:
+When replaying the same stream with the same version of event logic, the reconstructed state must be identical. Therefore, apply handlers should be deterministic state transitions:
 
-- Không gọi dịch vụ tỷ giá hiện tại khi áp dụng MoneyConverted nếu event đã ghi tỷ giá được sử dụng.
-- Không lấy thời gian hiện tại để quyết định thời điểm gia hạn nếu event chưa lưu ngày hiệu lực.
-- Không gửi email hoặc gọi payment provider khi replay.
-- Không sinh event mới một cách ngầm định trong quá trình apply lịch sử.
+- Do not call a live exchange-rate service when applying MoneyConverted if the event already recorded the exchange rate used.
+- Do not read the current time to determine renewal dates if the event did not store the effective date.
+- Do not send emails or call a payment provider during replay.
+- Do not implicitly generate new events while applying history.
 
-Các tác dụng phụ chỉ chạy trong command handling hoặc projection/integration pipeline có kiểm soát, không chạy lại mỗi lần dựng Aggregate.
+Side effects should run only during controlled command handling or projection/integration pipelines, never on every Aggregate reconstruction.
 
-## 8. Event Store và event stream
+## 8. Event Store and Event Streams
 
-Event Store là thành phần lưu trữ và truy xuất event stream. Nó thường cần các khả năng:
+An Event Store is the component that stores and retrieves event streams. It typically needs capabilities to:
 
-- Tạo hoặc đọc stream theo Aggregate ID.
-- Trả event theo thứ tự sequence/version.
-- Append một nhóm event vào cuối stream.
-- Kiểm tra expected version để phát hiện ghi đồng thời.
-- Lưu metadata và schema version.
-- Hỗ trợ đọc từ vị trí hoặc subscription/checkpoint cho projection.
-- Bảo đảm event đã append được lưu bền vững theo durability contract.
+- Create or read a stream by Aggregate ID.
+- Return events in sequence/version order.
+- Append a batch of events to the end of a stream.
+- Check expected version to detect concurrent writes.
+- Store metadata and schema versions.
+- Support reading from a position or subscriptions/checkpoints for projections.
+- Ensure appended events are durably persisted under a durability contract.
 
-Event Store không đơn thuần là một bảng log mà mọi service có thể tùy ý insert/update/delete. Cần một contract rõ để bảo vệ thứ tự và tính append-only của stream.
+An Event Store is not simply a log table that any service can arbitrarily insert/update/delete. A clear contract is required to protect stream ordering and append-only semantics.
 
-### Một schema lưu trữ minh họa
+### An Illustrative Storage Schema
 
 ~~~sql
 CREATE TABLE event_streams (
@@ -386,22 +386,22 @@ CREATE TABLE stored_events (
 );
 ~~~
 
-Đây chỉ là một cách tổ chức minh họa. Event Store chuyên dụng có thể dùng cấu trúc khác. Nếu tự xây trên relational database, việc cập nhật current_version và insert các event phải nằm trong transaction, có cơ chế chống append đồng thời và ràng buộc unique trên (stream_id, stream_version).
+This is just one illustrative layout. Dedicated Event Stores may use different structures. If building on a relational database, updating current_version and inserting events must occur within a transaction, with concurrency guards against simultaneous appends and a unique constraint on (stream_id, stream_version).
 
-Không nên chỉ đọc current_version rồi insert event mà không khóa hoặc compare-and-swap. Hai writer có thể cùng đọc version 10 và cùng cố ghi event version 11. Event Store phải bảo đảm chỉ một append thành công.
+Do not merely read current_version and then insert events without locking or compare-and-swap. Two writers could both read version 10 and both attempt to write event version 11. The Event Store must ensure only one append succeeds.
 
-## 9. Expected version và ghi đồng thời
+## 9. Expected Version and Concurrent Writes
 
-Giả sử hai command cùng tải Account ở version 8. Cả hai quyết định phát event dựa trên cùng trạng thái:
+Suppose two commands both load Account at version 8. Both decide to emit events based on the same state:
 
 ~~~text
 Writer A: expectedVersion = 8
 Writer B: expectedVersion = 8
 ~~~
 
-Writer A append thành công, stream chuyển sang version 9. Writer B phải bị từ chối vì expected version 8 không còn đúng.
+Writer A appends successfully, advancing the stream to version 9. Writer B must be rejected because expected version 8 is no longer valid.
 
-Một API event store có thể có dạng:
+An event store API might look like:
 
 ~~~java
 public interface EventStore {
@@ -415,9 +415,9 @@ public interface EventStore {
 }
 ~~~
 
-Quy ước trong ví dụ: stream rỗng có version 0; event đầu tiên được ghi ở version 1. Khi append, expectedVersion là version cuối cùng mà caller đã đọc. Nếu version hiện tại không khớp, Event Store trả concurrency conflict.
+Convention in this example: an empty stream has version 0; the first event is written at version 1. When appending, expectedVersion is the last version read by the caller. If the current version does not match, the Event Store returns a concurrency conflict.
 
-SQL compare-and-swap có thể được minh họa như sau:
+Compare-and-swap SQL can be illustrated as follows:
 
 ~~~sql
 UPDATE event_streams
@@ -426,28 +426,28 @@ WHERE stream_id = :stream_id
   AND current_version = :expected_version;
 ~~~
 
-Ứng dụng cần kiểm tra số hàng được cập nhật và insert event trong cùng transaction. Nếu không cập nhật được version, toàn bộ append phải rollback.
+The application must check the updated row count and insert the events in the same transaction. If the version update fails, the entire append must roll back.
 
-### Xung đột phải được xử lý bằng cách tải lại và quyết định lại
+### Conflicts Must Be Handled by Reloading and Re-deciding
 
-Không nên append lại các event cũ với version mới mà không đánh giá lại command. Trạng thái đã thay đổi; một command trước đó hợp lệ có thể không còn hợp lệ.
+Do not re-append old events with a new version without re-evaluating the command. The state has changed; a command that was valid before may no longer be valid.
 
-Ví dụ hai người cùng rút tiền:
+For example, two people withdraw money concurrently:
 
-- A rút 80, số dư ban đầu 100.
-- B rút 50, cũng đọc số dư 100.
-- A append MoneyWithdrawn(80), thành công.
-- B append theo expected version cũ, bị conflict.
-- B tải lại stream, số dư còn 20.
-- B chạy lại quyết định rút 50 và bị từ chối vì thiếu tiền.
+- A withdraws 80, initial balance 100.
+- B withdraws 50, also reading balance 100.
+- A appends MoneyWithdrawn(80), succeeding.
+- B appends with the old expected version, hitting a conflict.
+- B reloads the stream; balance is now 20.
+- B re-runs the decision to withdraw 50 and is rejected for insufficient funds.
 
-Expected version bảo vệ thứ tự append cho một stream. Nó không tự bảo vệ invariant trải qua nhiều Aggregate, chẳng hạn hai tài khoản cùng sử dụng một hạn mức tổng ở một Aggregate khác.
+Expected version protects append order for a single stream. It does not automatically protect invariants spanning multiple Aggregates, such as two accounts sharing an aggregate limit in another Aggregate.
 
-## 10. Snapshot để tăng tốc khôi phục
+## 10. Snapshots to Speed Up Recovery
 
-Một stream dài có thể chứa hàng triệu event. Replay toàn bộ stream mỗi lần xử lý command có thể tốn thời gian và tài nguyên. Snapshot lưu trạng thái đã được dựng đến một version cụ thể để lần đọc tiếp theo chỉ cần áp dụng các event mới hơn.
+A long stream can hold millions of events. Replaying the entire stream on every command can consume substantial time and resources. A snapshot stores the state built up to a specific version so the next read only needs to apply newer events.
 
-Ví dụ:
+Example:
 
 ~~~text
 Event stream:
@@ -464,19 +464,19 @@ Rehydrate:
   apply events v5001, v5002, v5003
 ~~~
 
-Snapshot là bản cache/checkpoint của trạng thái. Nó không thay thế event stream và không phải nguồn sự thật độc lập. Nếu snapshot hỏng hoặc không tương thích, hệ thống có thể bỏ snapshot và dựng lại từ event nếu còn đủ lịch sử.
+A snapshot is a cache/checkpoint of state. It does not replace the event stream and is not an independent source of truth. If a snapshot is corrupted or incompatible, the system can discard the snapshot and rebuild from events if full history remains available.
 
-### Snapshot nên chứa gì?
+### What Should a Snapshot Contain?
 
-Snapshot thường cần:
+A snapshot typically needs:
 
 - Aggregate ID/stream ID.
-- Version cuối cùng đã áp dụng.
-- Trạng thái cần thiết để tiếp tục xử lý command.
-- Schema version của snapshot.
-- Thời điểm tạo và metadata cần thiết.
+- Last applied version.
+- State needed to continue processing commands.
+- Snapshot schema version.
+- Creation timestamp and required metadata.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -491,39 +491,39 @@ Ví dụ:
 }
 ~~~
 
-Khi đọc, phải chắc chắn snapshot version thực sự tương ứng với trạng thái trong snapshot. Sau đó chỉ replay event có sequence lớn hơn version đó.
+When reading, ensure the snapshot version truly corresponds to the state inside the snapshot. Then replay only events with sequences greater than that version.
 
-### Khi nào tạo snapshot?
+### When Should Snapshots Be Created?
 
-Không có ngưỡng cố định cho mọi hệ thống. Có thể tạo snapshot:
+There is no fixed threshold for all systems. Snapshots can be created:
 
-- Sau một số lượng event nhất định.
-- Khi stream được đọc thường xuyên và replay trở nên tốn kém.
-- Theo lịch hoặc khi có tác vụ bảo trì.
-- Khi một Aggregate đạt mốc nghiệp vụ phù hợp.
+- After a certain number of events.
+- When streams are read frequently and replay becomes expensive.
+- On a schedule or during maintenance tasks.
+- When an Aggregate reaches a suitable business milestone.
 
-Snapshot quá thường xuyên làm tăng chi phí ghi và quản lý. Snapshot quá thưa khiến replay dài. Hãy đo thời gian rehydrate, độ dài stream và tần suất command trước khi chọn chiến lược.
+Snapshotting too frequently increases write and management overhead. Snapshotting too rarely makes replays long. Measure rehydration time, stream length, and command frequency before choosing a strategy.
 
-### Snapshot phải có thể kiểm chứng
+### Snapshots Must Be Verifiable
 
-Nên có test so sánh:
+There should be tests comparing:
 
-1. Replay toàn bộ stream từ đầu.
-2. Load snapshot ở version N rồi replay phần còn lại.
-3. So sánh hai trạng thái cuối.
+1. Full stream replay from the beginning.
+2. Loading a snapshot at version N and replaying the remaining events.
+3. Comparing the two final states.
 
-Nếu kết quả khác nhau, snapshot hoặc apply logic có lỗi. Không nên sửa event lịch sử chỉ để khớp một snapshot sai.
+If the results differ, either the snapshot or the apply logic has a bug. Never alter historical events just to match a faulty snapshot.
 
-## 11. Projection và read model
+## 11. Projections and Read Models
 
-Event stream được tối ưu cho việc tái tạo Aggregate theo stream. Nó thường không tối ưu cho các truy vấn như:
+Event streams are optimized for reconstructing Aggregates per stream. They are generally not optimized for queries such as:
 
-- Tìm tất cả tài khoản có số dư lớn hơn một ngưỡng.
-- Báo cáo tổng số tiền nạp/rút theo ngày.
-- Tìm đơn hàng theo tên khách và trạng thái giao.
-- Tính doanh thu theo khu vực, nhóm sản phẩm hoặc tháng.
+- Finding all accounts with a balance above a threshold.
+- Reporting daily deposit/withdrawal totals.
+- Searching orders by customer name and shipping status.
+- Calculating revenue by region, product group, or month.
 
-Projection là quá trình đọc event và cập nhật một mô hình đọc phù hợp với query. Ví dụ, projection Account Balance duy trì một row cho mỗi account với balance hiện tại; projection Daily Transactions duy trì tổng hợp theo ngày.
+A projection is the process of reading events and updating a read model tailored to queries. For example, an Account Balance projection maintains one row per account with current balance; a Daily Transactions projection maintains daily aggregations.
 
 ~~~text
 Event Store
@@ -537,26 +537,26 @@ Event Store
     +--> Risk Analytics Projection
 ~~~
 
-Các projection có thể có cấu trúc khác nhau vì mỗi query cần một cách nhìn khác. Chúng là dữ liệu dẫn xuất, có thể rebuild từ event stream nếu thiết kế và retention cho phép.
+Projections can have different structures because each query needs a different view. They are derived data and can be rebuilt from the event stream if design and retention permit.
 
-### Projection có thể trễ
+### Projections Can Lag
 
-Consumer có thể cập nhật read model sau khi event đã append. Trong khoảng thời gian đó, command side đã ghi thành công nhưng query side chưa phản ánh event mới. Đây là eventual consistency.
+Consumers may update read models after events are appended. During that window, the command side has succeeded while the query side has not yet reflected the new events. This is eventual consistency.
 
-Nếu UI cần hiển thị trạng thái mới ngay sau command, có thể:
+If the UI needs to show the new state right after a command, you can:
 
-- Trả trạng thái hoặc kết quả từ command response.
-- Đọc trực tiếp Aggregate/event stream cho một truy vấn cụ thể.
-- Chờ projection đạt checkpoint cần thiết.
-- Dùng read-your-writes token/version để client biết projection đã bắt kịp.
+- Return the state or result from the command response.
+- Read directly from the Aggregate/event stream for a specific query.
+- Wait for the projection to reach the required checkpoint.
+- Use read-your-writes tokens/versions so the client knows the projection has caught up.
 
-Không nên giả định mọi projection cập nhật tức thời chỉ vì event đã được lưu.
+Never assume every projection updates instantaneously just because an event was persisted.
 
-## 12. Replay và rebuild projection
+## 12. Replaying and Rebuilding Projections
 
-Một lợi ích của Event Sourcing là có thể replay event để tạo lại read model hoặc áp dụng một cách nhìn mới.
+A benefit of Event Sourcing is the ability to replay events to recreate read models or introduce a new view.
 
-Ví dụ, ban đầu hệ thống chỉ có projection Account Balance. Sau này đội phát triển cần báo cáo số tiền nạp và rút theo từng ngày. Có thể xây projection mới bằng cách đọc lại lịch sử:
+For example, initially the system only has an Account Balance projection. Later, the team needs a report of daily deposit and withdrawal amounts. A new projection can be built by re-reading history:
 
 ~~~text
 Event Store
@@ -571,58 +571,58 @@ Daily Cashflow Projection
 Read model populated
 ~~~
 
-Replay projection không được phát lại tác dụng phụ bên ngoài. Nếu consumer vừa cập nhật read model vừa gửi email, replay có thể gửi lại hàng triệu email. Hãy tách projection handler khỏi notification handler và chỉ replay những consumer có thể xử lý lặp an toàn.
+Replaying projections must not re-trigger external side effects. If a consumer both updates a read model and sends emails, replay could resend millions of emails. Separate projection handlers from notification handlers and replay only consumers that can safely reprocess events.
 
-### Rebuild projection trong khi hệ thống vẫn chạy
+### Rebuilding Projections While the System Is Running
 
-Một quy trình rebuild an toàn thường cần:
+A safe rebuild procedure usually requires:
 
-1. Tạo projection version mới hoặc bảng đích riêng.
-2. Chọn checkpoint/position bắt đầu.
-3. Replay lịch sử đến một vị trí xác định.
-4. Tiếp tục nhận event mới trong khi kiểm soát khoảng trống giữa replay và live.
-5. Đảm bảo không bỏ sót event và không áp dụng trùng gây sai kết quả.
-6. Kiểm tra số liệu và chuyển query sang projection mới.
-7. Giữ projection cũ trong một khoảng thời gian để rollback nếu cần.
+1. Create a new projection version or separate target table.
+2. Choose the starting checkpoint/position.
+3. Replay history up to a defined position.
+4. Continue receiving new events while managing the gap between replay and live traffic.
+5. Ensure no events are skipped and duplicates do not corrupt results.
+6. Verify figures and switch queries to the new projection.
+7. Retain the old projection for a period to roll back if needed.
 
-Không nên xóa projection đang phục vụ production rồi replay trực tiếp nếu thời gian rebuild dài hoặc không có cơ chế phục hồi.
+Do not delete a production projection and replay directly in-place if rebuild takes long or lacks recovery safeguards.
 
-## 13. Idempotency và checkpoint của projection
+## 13. Projection Idempotency and Checkpoints
 
-Event delivery thường có thể lặp. Consumer có thể nhận cùng event nhiều lần do retry, process crash hoặc broker redelivery. Projection handler cần idempotent hoặc lưu checkpoint/processed event để không cộng trùng.
+Event delivery can often repeat. Consumers may receive the same event multiple times due to retries, process crashes, or broker redelivery. Projection handlers must be idempotent or store checkpoints/processed events so they do not double-count.
 
-Ví dụ, projection cộng tổng tiền nạp:
+For example, a projection summing total deposits:
 
 ~~~text
 MoneyDeposited(amount = 100)
 ~~~
 
-Nếu event được xử lý hai lần, tổng tiền có thể tăng thành 200. Một cơ chế deduplication theo eventId hoặc xử lý tuần tự theo stream version giúp ngăn lỗi này.
+If the event is processed twice, the total can jump to 200. Deduplicating by eventId or processing sequentially by stream version prevents this bug.
 
-### Checkpoint
+### Checkpoints
 
-Checkpoint ghi nhận vị trí consumer đã xử lý đến đâu. Có thể là global position do event store cấp, partition offset của broker hoặc version theo stream tùy hệ thống.
+A checkpoint records how far a consumer has processed. It can be a global position issued by the event store, a broker partition offset, or a per-stream version depending on the system.
 
-Khi cập nhật projection và checkpoint trong cùng một transactional resource, chúng có thể được commit cùng nhau. Nếu projection nằm ở một database và checkpoint ở một nơi khác, cần cơ chế đảm bảo không mất hoặc áp dụng sai event.
+When updating the projection and checkpoint in the same transactional resource, they can commit together. If the projection resides in one database and the checkpoint elsewhere, a mechanism is needed to ensure events are neither lost nor misapplied.
 
-### Duplicate và gap
+### Duplicates and Gaps
 
-Consumer nên xử lý:
+Consumers should handle:
 
-- Event có eventId đã xử lý: bỏ qua hoặc trả kết quả idempotent.
-- Event có version thấp hơn version đã áp dụng: bỏ qua theo policy nếu đã xác nhận là duplicate/cũ.
-- Event có version cao hơn version kế tiếp mong đợi: phát hiện gap, chờ event thiếu hoặc rebuild từ nguồn.
-- Event cùng version nhưng payload khác: coi là lỗi dữ liệu nghiêm trọng và điều tra.
+- An event with an already-processed eventId: ignore or return an idempotent result.
+- An event with a version lower than the applied version: ignore per policy once confirmed as duplicate/stale.
+- An event with a version higher than the next expected version: detect a gap, wait for the missing event, or rebuild from source.
+- An event with the same version but a different payload: treat as a severe data error and investigate.
 
-Không nên chỉ dựa vào timestamp để deduplicate hoặc xác định thứ tự.
+Do not rely solely on timestamps to deduplicate or determine ordering.
 
-## 14. Event schema evolution
+## 14. Event Schema Evolution
 
-Event đã lưu có thể tồn tại nhiều năm. Trong thời gian đó, domain model và cấu trúc code thay đổi. Một event cũ có thể thiếu field mà code mới cần, tên field có thể thay đổi hoặc ý nghĩa một khái niệm có thể được làm rõ.
+Stored events can live for many years. During that time, the domain model and codebase change. An older event may lack a field required by new code, field names may change, or a concept's meaning may be refined.
 
-Đây là một trong những thách thức lớn nhất của Event Sourcing: hệ thống mới phải đọc được lịch sử đã ghi bằng các phiên bản schema trước.
+This is one of the biggest challenges of Event Sourcing: the new system must read history recorded under prior schema versions.
 
-Ví dụ event cũ:
+Old event example:
 
 ~~~json
 {
@@ -632,7 +632,7 @@ Ví dụ event cũ:
 }
 ~~~
 
-Phiên bản mới cần thêm currency và deposit channel:
+A new version needs to add currency and deposit channel:
 
 ~~~json
 {
@@ -644,23 +644,23 @@ Phiên bản mới cần thêm currency và deposit channel:
 }
 ~~~
 
-Không thể giả định mọi event lịch sử tự động có field mới.
+You cannot assume all historical events automatically contain new fields.
 
-### Các chiến lược phổ biến
+### Common Strategies
 
-**Giữ tương thích ngược:** thêm field tùy chọn có default rõ ràng, giữ nguyên ý nghĩa field cũ và không đổi tên tùy tiện.
+**Backward compatibility:** add optional fields with clear defaults, preserve the meaning of old fields, and avoid arbitrary renames.
 
-**Upcasting:** chuyển event schema cũ sang dạng mà code hiện tại hiểu khi đọc. Upcaster thường là phép biến đổi thuần, xác định và không sửa event gốc.
+**Upcasting:** transform old schema events into the representation understood by current code at read time. Upcasters are typically pure, deterministic transformations that do not modify original events.
 
-**Event versioning:** lưu schema version hoặc event type version để serializer biết cách đọc.
+**Event versioning:** store schema version or event type version so serializers know how to read them.
 
-**New event type:** khi ý nghĩa nghiệp vụ thay đổi đáng kể, tạo event mới thay vì dùng lại tên cũ với semantics khác.
+**New event types:** when business meaning changes significantly, create a new event instead of reusing an old name with different semantics.
 
-**Migration có kiểm soát:** chỉ khi có lý do mạnh, có thể chuyển đổi lịch sử bằng một quy trình có backup, kiểm chứng và audit. Không sửa event lịch sử trực tiếp theo cách không thể truy vết.
+**Controlled migration:** only with strong justification, transform historical data through a backed-up, verified, and audited procedure. Do not directly mutate historical events in untraceable ways.
 
 ### Upcaster
 
-Ví dụ event version 1 thiếu currency, nhưng domain cũ đảm bảo mọi account của stream chỉ dùng một currency mặc định:
+For example, event version 1 lacks currency, yet the old domain guaranteed every account in the stream used only one default currency:
 
 ~~~java
 public MoneyDepositedV2 upcast(MoneyDepositedV1 oldEvent) {
@@ -673,75 +673,75 @@ public MoneyDepositedV2 upcast(MoneyDepositedV1 oldEvent) {
 }
 ~~~
 
-Chỉ được dùng default như VND nếu quy tắc lịch sử thật sự bảo đảm điều đó. Không được tự suy đoán dữ liệu thiếu. Nếu không thể xác định giá trị đúng, cần giữ trạng thái unknown, truy xuất nguồn dữ liệu khác hoặc thực hiện migration có xác nhận.
+Only use a default such as VND if historical rules truly guarantee it. Never guess missing data. If the right value cannot be determined, keep an unknown state, look up another authoritative source, or execute a verified migration.
 
-Upcaster không nên gọi API bên ngoài hoặc phụ thuộc dữ liệu hiện tại, vì cùng event lịch sử phải được chuyển đổi nhất quán ở mọi lần replay.
+Upcasters should not call external APIs or depend on current data, because the same historical event must convert consistently on every replay.
 
-## 15. Thay đổi ý nghĩa nghiệp vụ khó hơn thay đổi schema
+## 15. Changing Business Meaning Is Harder Than Changing Schema
 
-Thêm một field có thể xử lý bằng upcaster. Nhưng nếu ý nghĩa nghiệp vụ thay đổi, việc replay lịch sử theo rule mới có thể cho kết quả khác với quyết định đã được chấp nhận tại thời điểm cũ.
+Adding a field can be handled with an upcaster. However, if business meaning changes, replaying history under new rules can produce results different from the decision originally accepted at the time.
 
-Ví dụ, trước đây phí rút tiền được tính theo tỷ lệ 1%. Từ một ngày mới, policy thay đổi thành 1,5%. Nếu event chỉ lưu MoneyWithdrawn(amount) và khi replay hệ thống tự tính phí bằng policy hiện tại, lịch sử sẽ bị diễn giải sai.
+For example, previously withdrawal fees were 1%. From a new date onward, the policy changed to 1.5%. If the event only stored MoneyWithdrawn(amount) and on replay the system recalculates the fee using the current policy, history will be misinterpreted.
 
-Event cần lưu những dữ kiện cần thiết để giải thích sự việc đã xảy ra:
+Events must store the facts needed to explain what happened:
 
-- Số tiền đã tính.
+- Calculated amount.
 - Currency.
-- Policy/rate hoặc phiên bản policy được áp dụng nếu cần.
-- Ngày hiệu lực.
-- Reference giao dịch.
+- Policy/rate or policy version applied if needed.
+- Effective date.
+- Transaction reference.
 
-Không phải mọi event phải lưu toàn bộ rule engine. Nhưng event phải đủ dữ liệu để khôi phục sự thật đã được chấp nhận, không tái tính lịch sử bằng policy hiện tại nếu điều đó làm thay đổi kết quả.
+Not every event needs to store the entire rule engine. However, events must hold enough data to restore accepted facts rather than recalculating history with current policies when doing so changes the outcome.
 
-## 16. Event bất biến và dữ liệu nhạy cảm
+## 16. Immutable Events and Sensitive Data
 
-Event Sourcing lưu lịch sử lâu dài, nên dữ liệu cá nhân hoặc nhạy cảm cần được cân nhắc ngay từ thiết kế.
+Event Sourcing stores long-lived history, so personal or sensitive data must be considered from the initial design.
 
-Nếu event chứa tên, email, địa chỉ, số giấy tờ hoặc dữ liệu thanh toán, việc sửa hoặc xóa sau này có thể khó vì event stream được thiết kế append-only.
+If events contain names, emails, addresses, ID numbers, or payment data, editing or deleting them later can be difficult because event streams are designed to be append-only.
 
-Một số hướng thiết kế:
+Some design directions:
 
-- Chỉ lưu dữ liệu tối thiểu cần thiết cho ý nghĩa domain.
-- Dùng reference đến hồ sơ nhạy cảm được quản lý ở một nơi có chính sách retention phù hợp.
-- Mã hóa dữ liệu nhạy cảm và quản lý khóa riêng.
-- Tách payload nhạy cảm khỏi phần event không nhạy cảm.
-- Dùng token thay cho số thẻ hoặc bí mật thanh toán.
-- Có quy trình xóa/ẩn danh phù hợp với nghĩa vụ pháp lý và yêu cầu sản phẩm.
-- Xem xét crypto-shredding khi kiến trúc mã hóa cho phép vô hiệu hóa khả năng giải mã dữ liệu của một chủ thể.
+- Store only the minimum data needed for domain meaning.
+- Use references to sensitive profiles managed in a place with proper retention policies.
+- Encrypt sensitive data and manage keys separately.
+- Separate sensitive payloads from non-sensitive event parts.
+- Use tokens instead of card numbers or payment secrets.
+- Have deletion/anonymization workflows compliant with legal obligations and product requirements.
+- Consider crypto-shredding when the encryption architecture allows revoking decryption capability for a subject.
 
-Crypto-shredding không tự động giải quyết mọi nghĩa vụ xóa dữ liệu. Cần kiểm tra bản sao, snapshot, projection, backup, log, message broker và hệ thống downstream. Không nên lưu dữ liệu cá nhân vào event chỉ vì nó tiện cho projection.
+Crypto-shredding does not automatically satisfy all deletion obligations. You must check replicas, snapshots, projections, backups, logs, message brokers, and downstream systems. Do not put personal data into events simply because it is convenient for projections.
 
-## 17. Event Sourcing và transaction
+## 17. Event Sourcing and Transactions
 
-Trong một command, việc append các event mới cho một Aggregate phải là thao tác nguyên tử: hoặc toàn bộ nhóm event được append, hoặc không event nào được append. Nếu một command tạo hai event liên quan, không nên để chỉ event thứ nhất được lưu.
+Within one command, appending new events for an Aggregate must be atomic: either the entire batch of events is appended, or none are appended. If a command produces two related events, only the first event must never be persisted alone.
 
-Ví dụ một lệnh rút tiền có thể phát:
+For example, a withdrawal command may emit:
 
 ~~~text
 MoneyWithdrawn
 WithdrawalFeeCharged
 ~~~
 
-Nếu hai event cùng mô tả một quyết định domain cần được ghi nhận như một đơn vị, Event Store phải append chúng atomically vào stream. Nếu event thứ hai thất bại nhưng event thứ nhất đã tồn tại, Aggregate có thể rơi vào trạng thái không mong muốn.
+If both events describe one domain decision that must be recorded as a unit, the Event Store must append them atomically to the stream. If the second event fails while the first already exists, the Aggregate can fall into an unintended state.
 
-Event Store thường cung cấp append nhiều event trong một lần với expected version. Nếu tự triển khai trên relational database, việc kiểm tra version, cập nhật stream version và insert tất cả event phải nằm trong cùng database transaction.
+Event Stores usually provide appending multiple events at once with an expected version. If self-implementing on a relational database, checking the version, updating the stream version, and inserting all events must occur in the same database transaction.
 
-### Một stream không phải transaction toàn hệ thống
+### One Stream Is Not a System-Wide Transaction
 
-Atomic append cho một stream không đảm bảo append đồng thời nhiều stream là nguyên tử. Nếu một use case cần ghi event cho hai Aggregate, phải quyết định:
+Atomic append on one stream does not guarantee atomic appends across multiple streams simultaneously. If a use case needs to write events to two Aggregates, you must decide:
 
-- Có thể đặt hai stream trong cùng transaction database không?
-- Có cần một Aggregate sở hữu invariant chung không?
-- Có thể chấp nhận eventual consistency và điều phối bằng Saga không?
-- Có cần một command/Process Manager ghi nhận tiến trình?
+- Can both streams be placed in the same database transaction?
+- Should a single Aggregate own the shared invariant?
+- Can eventual consistency be accepted and coordinated with a Saga?
+- Is a command/Process Manager needed to track progress?
 
-Không nên giả định Event Store hỗ trợ transaction xuyên mọi stream nếu contract của nó không nói rõ điều đó.
+Never assume an Event Store supports transactions across all streams unless its contract explicitly states so.
 
-## 18. Event Sourcing và Integration Event
+## 18. Event Sourcing and Integration Events
 
-Event trong event stream thường phục vụ việc tái tạo Aggregate bên trong Bounded Context. Integration Event là contract công bố để context khác phản ứng. Hai loại event có thể liên quan nhưng không nhất thiết giống nhau.
+Events in an event stream typically serve to reconstruct Aggregates inside a Bounded Context. Integration Events are contracts published for other contexts to react to. The two event types can be related, yet they do not have to be identical.
 
-Ví dụ:
+Example:
 
 ~~~text
 Internal stream event:
@@ -759,33 +759,33 @@ Published integration event:
     - deliveryAddressSnapshot
 ~~~
 
-Fulfillment không cần biết toàn bộ chi tiết pricing nội bộ của Sales. Context nguồn nên ánh xạ event nội bộ sang contract công bố có version và dữ liệu tối thiểu.
+Fulfillment does not need to know all internal pricing details of Sales. The source context should map internal events to published contracts with versions and minimal data.
 
-### Công bố event đáng tin cậy
+### Reliable Event Publishing
 
-Nếu Event Store và message broker là hai hệ thống riêng, append event thành công nhưng publish thất bại có thể làm consumer không nhận được thông tin. Ngược lại, publish trước khi append thành công có thể gửi một sự việc chưa được ghi nhận.
+If the Event Store and message broker are separate systems, succeeding on event append while failing on publish can leave consumers uninformed. Conversely, publishing before append succeeds can emit an unrecorded fact.
 
-Có thể dùng:
+You can use:
 
-- Subscription/change feed của Event Store nếu nó bảo đảm đọc được mọi event đã append.
-- Transactional Outbox nếu event store và outbox có thể ghi cùng transaction.
-- Một relay bền vững có checkpoint và retry.
-- Consumer idempotency để xử lý giao lặp.
+- The Event Store's subscription/change feed if it guarantees reading all appended events.
+- Transactional Outbox if the event store and outbox can be written in the same transaction.
+- A durable relay with checkpoints and retries.
+- Consumer idempotency to handle duplicate deliveries.
 
-Chọn cơ chế dựa trên khả năng thực tế của Event Store. Không thể giả định mọi Event Store có thể tham gia transaction với broker.
+Choose the mechanism based on the Event Store's actual capabilities. You cannot assume every Event Store can participate in a transaction with a broker.
 
-## 19. Event Sourcing không tự giải quyết distributed transaction
+## 19. Event Sourcing Does Not Automatically Solve Distributed Transactions
 
-Event Sourcing giúp lưu lịch sử trong một stream. Nó không tự bảo đảm một quy trình đi qua Sales, Payment, Inventory và Fulfillment được commit nguyên tử.
+Event Sourcing helps store history within a stream. It does not automatically guarantee that a workflow spanning Sales, Payment, Inventory, and Fulfillment commits atomically.
 
-Ví dụ đặt hàng:
+Order placement example:
 
-1. Sales append OrderPlaced.
-2. Payment nhận yêu cầu và xử lý thanh toán.
-3. Inventory nhận yêu cầu reserve stock.
-4. Fulfillment bắt đầu chuẩn bị hàng.
+1. Sales appends OrderPlaced.
+2. Payment receives a request and processes payment.
+3. Inventory receives a request to reserve stock.
+4. Fulfillment begins preparing items.
 
-Mỗi context có event stream và transaction riêng. Quy trình cần theo dõi kết quả, duplicate, timeout, retry và compensation. Process Manager/Saga có thể điều phối:
+Each context has its own event stream and transactions. The workflow must track outcomes, duplicates, timeouts, retries, and compensation. A Process Manager/Saga can coordinate:
 
 ~~~text
 OrderPlaced
@@ -799,42 +799,42 @@ OrderPlaced
             +--> StockUnavailable
 ~~~
 
-Nếu payment thành công nhưng stock không còn, hệ thống có thể void/refund theo policy. Compensation là một sự việc nghiệp vụ mới, không phải xóa event cũ hoặc rollback xuyên các context.
+If payment succeeds yet stock is unavailable, the system can void/refund according to policy. Compensation is a new business fact, not deleting old events or rolling back across contexts.
 
-## 20. Thiết kế Event Store và projection cho khả năng phục hồi
+## 20. Designing Event Stores and Projections for Resilience
 
-Một thiết kế vận hành được cần xác định:
+An operational design needs to specify:
 
-- Stream được phân vùng hoặc lưu trữ theo Aggregate ID thế nào.
-- Cách đọc một stream hoặc một khoảng version.
-- Cách append nhiều event atomically.
-- Cách phát hiện expected version conflict.
-- Cách consumer theo dõi global position hoặc per-stream version.
-- Cách tạo và kiểm tra snapshot.
-- Cách rebuild projection mà không làm gián đoạn query.
-- Cách lưu schema version và upcaster.
-- Cách backup, restore và kiểm tra tính toàn vẹn.
-- Cách archive hoặc xử lý retention theo policy.
+- How streams are partitioned or stored by Aggregate ID.
+- How to read a stream or a version range.
+- How to append multiple events atomically.
+- How to detect expected-version conflicts.
+- How consumers track global position or per-stream version.
+- How snapshots are created and verified.
+- How projections are rebuilt without disrupting queries.
+- How schema versions and upcasters are stored.
+- How backups, restores, and integrity checks work.
+- How archiving or retention is handled per policy.
 
-### Global position và stream version
+### Global Position and Stream Version
 
-Stream version là thứ tự event trong một Aggregate. Global position là vị trí event trong toàn Event Store hoặc một phân vùng/subscription. Không phải Event Store nào cũng cung cấp một global order tuyệt đối.
+Stream version is the event order within one Aggregate. Global position is the event position across the entire Event Store or a partition/subscription. Not every Event Store provides a strict global order.
 
-Projection tổng hợp nhiều stream có thể cần global position, partition offset hoặc checkpoint theo nguồn. Không nên dùng stream version của Aggregate A để so sánh trực tiếp với version của Aggregate B.
+Projections aggregating multiple streams may need global position, partition offsets, or per-source checkpoints. Do not compare Aggregate A's stream version directly with Aggregate B's version.
 
-### Phân vùng và truy vấn
+### Partitioning and Querying
 
-Event Store thường tối ưu cho đọc stream theo ID và append event. Các truy vấn phân tích nhiều Aggregate nên chạy trên projection hoặc data warehouse. Tránh scan toàn bộ event store trong request đồng bộ của người dùng.
+Event Stores are usually optimized for reading streams by ID and appending events. Analytical queries spanning many Aggregates should run on projections or a data warehouse. Avoid scanning the entire event store inside synchronous user requests.
 
-## 21. Kiểm thử Event Sourcing
+## 21. Testing Event Sourcing
 
-Event Sourcing cần test cả quyết định domain lẫn khả năng khôi phục từ lịch sử.
+Event Sourcing requires testing both domain decisions and state recovery from history.
 
-### Test command-to-event
+### Command-to-Event Tests
 
-Cho một trạng thái được dựng từ lịch sử, khi nhận command hợp lệ, Aggregate phát đúng event. Khi command không hợp lệ, không có event mới.
+Given a state built from history, when receiving a valid command, the Aggregate emits the right events. When the command is invalid, no new events are emitted.
 
-Ví dụ:
+Example:
 
 ~~~text
 Given:
@@ -848,7 +848,7 @@ Then:
   MoneyWithdrawn(300)
 ~~~
 
-Và:
+And:
 
 ~~~text
 Given:
@@ -862,142 +862,142 @@ Then:
   no new event
 ~~~
 
-### Test replay
+### Replay Tests
 
-Với một stream event cố định, trạng thái sau replay phải đúng với kết quả mong đợi. Cùng một stream được replay nhiều lần phải cho cùng kết quả.
+For a fixed event stream, the state after replay must match the expected result. Replaying the same stream multiple times must yield the same result.
 
-### Test expected version
+### Expected Version Tests
 
-Hai writer cùng đọc version N; chỉ một append với expected version N được thành công. Writer còn lại nhận conflict và phải tải lại.
+Two writers read version N; only one append with expected version N succeeds. The other writer receives a conflict and must reload.
 
-### Test snapshot
+### Snapshot Tests
 
-Replay từ đầu và replay từ snapshot + phần event còn lại phải cho cùng trạng thái.
+Replaying from the beginning and replaying from a snapshot plus remaining events must produce the exact same state.
 
-### Test schema evolution
+### Schema Evolution Tests
 
-Các event lịch sử của những schema version được hỗ trợ phải deserialize/upcast thành dạng hiện tại mà không mất ý nghĩa.
+Historical events of supported schema versions must deserialize/upcast into current form without losing meaning.
 
-### Test projection
+### Projection Tests
 
-Projection xử lý duplicate an toàn, phát hiện gap/version cũ và có thể rebuild từ nguồn.
+Projections handle duplicates safely, detect gaps/stale versions, and can rebuild from source.
 
-## 22. Những sai lầm thường gặp
+## 22. Common Mistakes
 
-**Xem event như một audit log tùy chọn.** Trong Event Sourcing, event stream là nguồn dữ liệu có thẩm quyền và phải đủ để tái tạo trạng thái.
+**Treating events as an optional audit log.** In Event Sourcing, the event stream is the authoritative data source and must suffice to reconstruct state.
 
-**Ghi event theo tên command.** DepositMoney là yêu cầu; MoneyDeposited là sự việc đã xảy ra. Chỉ append event sau khi domain chấp nhận command.
+**Naming events like commands.** DepositMoney is a request; MoneyDeposited is a fact that occurred. Append events only after the domain accepts the command.
 
-**Sửa hoặc xóa event lịch sử tùy tiện.** Điều đó làm mất khả năng giải thích và replay. Sửa sai bằng event điều chỉnh hoặc migration có kiểm soát.
+**Arbitrarily editing or deleting historical events.** Doing so breaks explainability and replay. Correct errors with adjusting events or controlled migrations.
 
-**Đặt logic nghiệp vụ vào projection handler.** Projection có thể được rebuild; không nên để logic quyết định command phụ thuộc vào một read model trễ.
+**Putting business logic in projection handlers.** Projections can be rebuilt; command decision logic must not depend on a lagging read model.
 
-**Gọi API hoặc gửi email trong apply/replay.** Replay sẽ lặp tác dụng phụ. Apply chỉ tái tạo state một cách xác định.
+**Calling APIs or sending emails in apply/replay.** Replay would repeat side effects. Apply only reconstructs state deterministically.
 
-**Không kiểm tra expected version.** Hai writer có thể ghi event dựa trên cùng trạng thái và phá invariant.
+**Not checking expected version.** Two writers can write events based on the same state and break invariants.
 
-**Dùng timestamp làm thứ tự stream.** Sequence/version do Event Store quản lý mới là thứ tự có thẩm quyền trong stream.
+**Using timestamps as stream ordering.** Sequence/version managed by the Event Store is the authoritative order within a stream.
 
-**Coi snapshot là nguồn sự thật.** Snapshot là checkpoint có thể dựng lại; event stream mới là lịch sử có thẩm quyền.
+**Treating snapshots as the source of truth.** Snapshots are rebuildable checkpoints; the event stream is the authoritative history.
 
-**Thay schema event mà không có chiến lược đọc lịch sử.** Event cũ sẽ không deserialize được hoặc bị diễn giải sai.
+**Changing event schemas without a history-reading strategy.** Old events will fail to deserialize or be misinterpreted.
 
-**Tính lại lịch sử bằng policy hiện tại.** Event phải lưu dữ kiện cần thiết để giữ đúng kết quả đã được chấp nhận tại thời điểm xảy ra.
+**Recalculating history using current policy.** Events must store the facts needed to preserve the outcome accepted at the time they occurred.
 
-**Giả định exactly-once delivery.** Publisher và broker có thể giao lặp; consumer cần idempotency/deduplication.
+**Assuming exactly-once delivery.** Publishers and brokers can deliver duplicates; consumers need idempotency/deduplication.
 
-**Coi Event Sourcing là distributed transaction.** Mỗi stream có ranh giới append riêng; quy trình qua nhiều context cần coordination và compensation.
+**Treating Event Sourcing as a distributed transaction.** Each stream has its own append boundary; cross-context workflows need coordination and compensation.
 
-**Lưu quá nhiều dữ liệu cá nhân trong event.** Event khó sửa/xóa; hãy tối thiểu hóa, mã hóa và có retention/privacy strategy.
+**Storing too much personal data in events.** Events are hard to modify/delete; minimize, encrypt, and establish a retention/privacy strategy.
 
-**Dùng Event Sourcing cho mọi Aggregate.** Chi phí schema evolution, replay, projection và vận hành có thể lớn hơn giá trị nhận được.
+**Using Event Sourcing for every Aggregate.** The costs of schema evolution, replay, projections, and operations can exceed the value gained.
 
-## 23. Quy trình quyết định có nên dùng Event Sourcing
+## 23. Decision Process for Adopting Event Sourcing
 
-Trước khi chọn Event Sourcing, hãy trả lời:
+Before choosing Event Sourcing, answer:
 
-**Bước 1: Lịch sử có giá trị nghiệp vụ không?** Hệ thống có cần giải thích vì sao trạng thái hiện tại hình thành, hay chỉ cần trạng thái hiện tại?
+**Step 1: Does history have business value?** Does the system need to explain how current state came to be, or does it only need current state?
 
-**Bước 2: Có cần replay không?** Có nhu cầu dựng lại Aggregate, tạo projection mới hoặc tái tính dữ liệu lịch sử không?
+**Step 2: Is replay needed?** Is there a need to reconstruct Aggregates, build new projections, or recalculate historical data?
 
-**Bước 3: Domain có sự kiện rõ ràng không?** Chuyên gia có thể diễn đạt các sự việc có ý nghĩa bằng event ổn định không?
+**Step 3: Does the domain have clear events?** Can experts express meaningful facts as stable events?
 
-**Bước 4: Có thể giữ event đủ lâu và đủ dữ liệu không?** Có yêu cầu privacy, retention, archive hoặc xóa dữ liệu nào cần giải quyết?
+**Step 4: Can events be kept long enough with enough data?** Are there privacy, retention, archiving, or deletion requirements to resolve?
 
-**Bước 5: Ai sở hữu stream?** Stream gắn với Aggregate nào, version ra sao, command nào có quyền append?
+**Step 5: Who owns the stream?** Which Aggregate does the stream belong to, how is versioning handled, and which commands may append?
 
-**Bước 6: Có thể quản lý schema evolution không?** Đội có khả năng duy trì event version và đọc dữ liệu lịch sử qua nhiều lần thay đổi không?
+**Step 6: Can schema evolution be managed?** Can the team maintain event versions and read historical data across multiple changes?
 
-**Bước 7: Query cần gì?** Những projection nào phải xây dựng, cập nhật và rebuild?
+**Step 7: What do queries need?** Which projections must be built, updated, and rebuilt?
 
-**Bước 8: Concurrency và consistency thế nào?** Expected version bảo vệ stream; invariant liên Aggregate cần cơ chế riêng.
+**Step 8: How are concurrency and consistency handled?** Expected version protects a stream; cross-Aggregate invariants need separate mechanisms.
 
-**Bước 9: Vận hành ra sao?** Backup, restore, replay, monitoring, outbox, dead-letter và retention có được thiết kế không?
+**Step 9: How are operations handled?** Are backup, restore, replay, monitoring, outbox, dead-letter, and retention designed?
 
-**Bước 10: So sánh với lựa chọn đơn giản hơn.** State-based persistence + audit log có đáp ứng yêu cầu với chi phí thấp hơn không?
+**Step 10: Compare against simpler options.** Does state-based persistence + an audit log meet requirements at lower cost?
 
-## 24. Checklist triển khai
+## 24. Implementation Checklist
 
-- [ ] Event mô tả sự việc domain đã xảy ra, không phải command.
-- [ ] Event stream có owner và Aggregate ID rõ ràng.
-- [ ] Mỗi event có eventId, event type, schema version và stream version.
-- [ ] Append nhiều event cho một command có tính nguyên tử.
-- [ ] Expected version được kiểm tra trong thao tác append.
-- [ ] Decide và Apply được tách biệt.
-- [ ] Apply/replay xác định, không gọi side effect bên ngoài.
-- [ ] Event chứa đủ dữ kiện để giữ ý nghĩa lịch sử.
-- [ ] Snapshot lưu version và có thể kiểm chứng bằng replay.
-- [ ] Projection có checkpoint và xử lý duplicate/gap.
-- [ ] Schema evolution có version/upcaster và test dữ liệu lịch sử.
-- [ ] Integration Event được ánh xạ từ contract nội bộ có chủ đích.
-- [ ] Publish message có cơ chế bền vững như subscription/outbox.
-- [ ] Consumer có idempotency/deduplication.
-- [ ] Invariant liên Aggregate hoặc liên context có cơ chế bảo vệ riêng.
-- [ ] Dữ liệu nhạy cảm được tối thiểu hóa và có privacy/retention strategy.
-- [ ] Có backup, restore, replay và monitoring.
-- [ ] Đã so sánh lợi ích với state-based persistence và audit log.
+- [ ] Events describe domain facts that occurred, not commands.
+- [ ] Event streams have a clear owner and Aggregate ID.
+- [ ] Each event has eventId, event type, schema version, and stream version.
+- [ ] Appending multiple events for one command is atomic.
+- [ ] Expected version is checked in the append operation.
+- [ ] Decide and Apply are separated.
+- [ ] Apply/replay is deterministic with no external side effects.
+- [ ] Events contain enough facts to preserve historical meaning.
+- [ ] Snapshots store version and are verifiable via replay.
+- [ ] Projections have checkpoints and handle duplicates/gaps.
+- [ ] Schema evolution has versioning/upcasters and historical data tests.
+- [ ] Integration Events are intentionally mapped from internal contracts.
+- [ ] Message publishing has a durable mechanism such as subscriptions/outbox.
+- [ ] Consumers have idempotency/deduplication.
+- [ ] Cross-Aggregate or cross-context invariants have separate protection mechanisms.
+- [ ] Sensitive data is minimized and has a privacy/retention strategy.
+- [ ] Backup, restore, replay, and monitoring exist.
+- [ ] Benefits have been compared against state-based persistence and audit logs.
 
-## 25. Bài tập tự kiểm tra
+## 25. Self-Check Exercise
 
-Một nền tảng ví điện tử quản lý Wallet. Các sự việc có thể xảy ra:
+An e-wallet platform manages Wallet. Possible occurrences:
 
-- Wallet được mở với currency cụ thể.
-- Người dùng nạp tiền.
-- Người dùng rút tiền.
-- Một giao dịch được hoàn lại.
-- Ví bị khóa.
-- Một khoản phí được thu.
+- Wallet is opened with a specific currency.
+- User deposits money.
+- User withdraws money.
+- A transaction is refunded.
+- Wallet is locked.
+- A fee is charged.
 
-Hãy thiết kế Event Sourcing cho Wallet và trả lời:
+Design Event Sourcing for Wallet and answer:
 
-1. Event stream nên được nhận diện bằng khóa nào?
-2. Event nào được tạo khi command rút tiền hợp lệ? Nếu số dư không đủ thì sao?
-3. Làm thế nào để khôi phục số dư và trạng thái ví từ event stream?
-4. Nếu stream có hàng trăm nghìn event, snapshot nên chứa những gì?
-5. Hai command rút tiền cùng đọc version 20; expected version bảo vệ ra sao?
-6. Nếu schema MoneyWithdrawn thay đổi để thêm transaction reference, event cũ được đọc thế nào?
-7. Projection lịch sử giao dịch nhận cùng event hai lần cần xử lý ra sao?
-8. Nếu payment provider timeout sau khi đã nhận lệnh nạp tiền, có nên phát MoneyDeposited ngay không?
-9. Nếu một event cũ chứa dữ liệu cá nhân không còn cần thiết, hệ thống cần cân nhắc những nơi lưu bản sao nào?
-10. Khi nào một bảng trạng thái và audit log sẽ là lựa chọn đơn giản hơn?
+1. Which key should identify the event stream?
+2. Which event is produced when a withdrawal command is valid? What if the balance is insufficient?
+3. How are the balance and wallet status reconstructed from the event stream?
+4. If the stream has hundreds of thousands of events, what should a snapshot contain?
+5. Two withdrawal commands both read version 20; how does expected version protect them?
+6. If the MoneyWithdrawn schema changes to add a transaction reference, how are old events read?
+7. How should the transaction history projection handle receiving the same event twice?
+8. If the payment provider times out after receiving a deposit request, should MoneyDeposited be emitted immediately?
+9. If an old event contains personal data that is no longer needed, which places holding copies must the system consider?
+10. When would a state table and an audit log be a simpler choice?
 
-Gợi ý:
+Hints:
 
-| Câu hỏi | Hướng trả lời |
+| Question | Answer Guidance |
 |---|---|
-| Stream identity | Một Wallet Aggregate có WalletId riêng; event được append vào stream của Wallet |
-| Rút tiền | Command được đánh giá trên state hiện tại; chỉ phát MoneyWithdrawn nếu ví hoạt động và đủ số dư |
-| Khôi phục | Replay WalletOpened, MoneyDeposited, MoneyWithdrawn, MoneyRefunded, WalletLocked... theo stream version |
-| Snapshot | WalletId, version, balance, currency, status và các state cần cho command tiếp theo |
-| Expected version | Chỉ một append theo expected version 20 thành công; request còn lại tải lại và quyết định lại |
-| Schema | Upcast event cũ hoặc hỗ trợ nhiều schema version; không tự bịa dữ liệu thiếu |
-| Duplicate projection | Deduplicate theo eventId hoặc checkpoint/stream version |
-| Provider timeout | Kết quả chưa xác định; tra cứu/retry cùng idempotency key, chỉ phát event khi có bằng chứng nghiệp vụ đã hoàn tất |
-| Privacy | Kiểm tra event stream, snapshot, projection, backup, log, broker và downstream |
-| Lựa chọn đơn giản | Nếu chỉ cần trạng thái hiện tại và audit cơ bản, state persistence cùng audit log có thể đủ |
+| Stream identity | One Wallet Aggregate has its own WalletId; events are appended to that Wallet's stream |
+| Withdrawal | Command is evaluated on current state; emit MoneyWithdrawn only if wallet is active and balance is sufficient |
+| Reconstruction | Replay WalletOpened, MoneyDeposited, MoneyWithdrawn, MoneyRefunded, WalletLocked... by stream version |
+| Snapshot | WalletId, version, balance, currency, status, and state needed for subsequent commands |
+| Expected version | Only one append with expected version 20 succeeds; the other request reloads and re-decides |
+| Schema | Upcast old events or support multiple schema versions; do not fabricate missing data |
+| Projection duplicate | Deduplicate by eventId or checkpoint/stream version |
+| Provider timeout | Outcome is unknown; query/retry with the same idempotency key, emitting the event only upon business proof of completion |
+| Privacy | Check event streams, snapshots, projections, backups, logs, brokers, and downstream systems |
+| Simpler option | If only current state and basic audit are needed, state persistence with an audit log may suffice |
 
-## Kết luận
+## Conclusion
 
-Event Sourcing lưu chuỗi sự kiện đã xảy ra làm nguồn dữ liệu có thẩm quyền. Aggregate được khôi phục bằng cách áp dụng event theo thứ tự; command chỉ tạo event sau khi domain chấp nhận yêu cầu và Event Store append thành công với expected version. Snapshot giúp tăng tốc replay, còn projection tạo các mô hình đọc phù hợp với truy vấn.
+Event Sourcing stores the sequence of events that occurred as the authoritative data source. Aggregates are reconstructed by applying events in order; commands only produce events after the domain accepts the request and the Event Store appends successfully with expected version. Snapshots speed up replay, while projections create read models suited to queries.
 
-Giá trị của Event Sourcing nằm ở khả năng giữ lịch sử domain, giải thích trạng thái và tái tạo các mô hình dẫn xuất. Đổi lại, đội phát triển phải quản lý concurrency, schema evolution, replay, projection, idempotency, tích hợp và dữ liệu nhạy cảm trong thời gian dài. Hãy chọn kỹ thuật này khi lịch sử sự việc thực sự có giá trị và tổ chức sẵn sàng vận hành nó; nếu nhu cầu chỉ là lưu trạng thái hiện tại cùng audit trail đơn giản, một mô hình persistence truyền thống có thể phù hợp hơn.
+The value of Event Sourcing lies in preserving domain history, explaining state, and regenerating derived models. In return, the development team must manage concurrency, schema evolution, replay, projections, idempotency, integration, and sensitive data over the long term. Choose this technique when event history genuinely adds value and the organization is ready to operate it; if the need is simply storing current state with a simple audit trail, a traditional persistence model may be more suitable.

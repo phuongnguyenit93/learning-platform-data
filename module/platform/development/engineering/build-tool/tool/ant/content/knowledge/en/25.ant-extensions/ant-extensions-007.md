@@ -1,14 +1,14 @@
-# Nhận nội dung lồng bằng addText và phần tử lồng bằng create, add, addConfigured
+# Accepting Nested Text with `addText` and Nested Elements with `create`, `add`, and `addConfigured`
 
-Khi viết một custom task cho Apache Ant, build file có thể truyền dữ liệu vào task qua thuộc tính XML, phần văn bản nằm giữa thẻ mở và thẻ đóng, hoặc các phần tử XML lồng bên trong task. Ant dùng cơ chế introspection để tìm các phương thức Java phù hợp và chuyển cấu trúc XML thành lời gọi phương thức trên đối tượng task.
+When writing a custom task for Apache Ant, a build file can pass data into the task via XML attributes, text placed between opening and closing tags, or XML elements nested inside the task. Ant uses introspection to locate matching Java methods and turn the XML structure into method calls on the task object.
 
-Ví dụ, một task có thể nhận nội dung văn bản trực tiếp:
+For example, a task may accept direct text content:
 
 ~~~xml
 <greeting>Build completed successfully.</greeting>
 ~~~
 
-Một task khác có thể nhận nhiều phần tử con với thuộc tính riêng:
+Another task may accept multiple child elements with their own attributes:
 
 ~~~xml
 <report>
@@ -17,26 +17,26 @@ Một task khác có thể nhận nhiều phần tử con với thuộc tính ri
 </report>
 ~~~
 
-Để hỗ trợ các dạng XML này, custom task thường triển khai:
+To support these XML forms, custom tasks typically implement:
 
-- `addText(String)` để nhận văn bản trực tiếp trong phần thân phần tử.
-- `createX()` để tự tạo đối tượng cho phần tử lồng tên `x`.
-- `addX(X)` để nhận một đối tượng phần tử lồng do Ant tạo.
-- `addConfiguredX(X)` để nhận đối tượng sau khi Ant đã cấu hình xong các thuộc tính và phần tử con của nó.
+- `addText(String)` to receive direct text inside the element body.
+- `createX()` to instantiate the object for a nested element named `x` itself.
+- `addX(X)` to receive a nested element object created by Ant.
+- `addConfiguredX(X)` to receive the object after Ant has finished configuring its attributes and child elements.
 
-Hiểu thời điểm các phương thức được gọi rất quan trọng. Nếu task cần kiểm tra thuộc tính của phần tử con, phương thức `addConfiguredX` thường phù hợp hơn `addX`. Nếu task muốn tự quản lý cách tạo đối tượng, `createX` cho phép nó tạo và lưu đối tượng trước khi Ant cấu hình phần tử đó.
+Understanding when these methods are called is crucial. If a task needs to validate the child element's attributes, `addConfiguredX` is usually better suited than `addX`. If the task wants to manage object creation itself, `createX` allows it to create and store the object before Ant configures that element.
 
-## 1. Ant ánh xạ XML sang phương thức Java như thế nào?
+## 1. How Does Ant Map XML to Java Methods?
 
-Một custom task thường kế thừa `org.apache.tools.ant.Task`. Khi Ant đọc build file, nó tạo đối tượng task, gán các thuộc tính XML thông qua setter và xử lý nội dung lồng bằng các phương thức mà task cung cấp.
+A custom task typically extends `org.apache.tools.ant.Task`. When Ant reads a build file, it instantiates the task object, assigns XML attributes through setters, and handles nested content using the methods provided by the task.
 
-Ví dụ:
+For example:
 
 ~~~xml
 <greeting message="Hello Ant" />
 ~~~
 
-Nếu task có phương thức:
+If the task has the method:
 
 ~~~java
 public void setMessage(String message) {
@@ -44,9 +44,9 @@ public void setMessage(String message) {
 }
 ~~~
 
-Ant gọi `setMessage("Hello Ant")` để gán thuộc tính XML `message`.
+Ant calls `setMessage("Hello Ant")` to assign the XML attribute `message`.
 
-Với phần tử lồng:
+For a nested element:
 
 ~~~xml
 <report>
@@ -54,29 +54,29 @@ Với phần tử lồng:
 </report>
 ~~~
 
-Tên phần tử `item` được ánh xạ tới một trong các phương thức tương ứng trên lớp task:
+The element name `item` maps to one of the corresponding methods on the task class:
 
 - `createItem()`
 - `addItem(Item item)`
 - `addConfiguredItem(Item item)`
 
-Kiểu Java `Item` mô tả đối tượng nhận các thuộc tính hoặc phần tử con của XML `item`. Những thuộc tính như `name` và `path` thường được ánh xạ tới `setName(String)` và `setPath(String)` trên lớp đó.
+The Java type `Item` represents the object that receives the attributes or child elements of the XML `item`. Attributes such as `name` and `path` are typically mapped to `setName(String)` and `setPath(String)` on that class.
 
-Ant không yêu cầu mọi task phải hỗ trợ cả ba kiểu tiếp nhận phần tử lồng. Chọn cách phù hợp với vòng đời và cách task cần xử lý dữ liệu.
+Ant does not require every task to support all three nested element styles. Choose the approach that fits the lifecycle and how the task needs to process data.
 
-## 2. Nhận văn bản trực tiếp bằng addText
+## 2. Accepting Direct Text with `addText`
 
-### 2.1. addText nhận nội dung giữa thẻ mở và thẻ đóng
+### 2.1. `addText` Receives Content Between Opening and Closing Tags
 
-Nếu build file có văn bản trực tiếp bên trong phần tử task, Ant có thể chuyển nội dung đó vào phương thức public `addText(String)`.
+If the build file contains direct text inside a task element, Ant can pass that content into a public `addText(String)` method.
 
-Ví dụ build file:
+Example build file:
 
 ~~~xml
 <greeting>Build completed successfully.</greeting>
 ~~~
 
-Lớp task:
+Task class:
 
 ~~~java
 package com.example.ant;
@@ -105,13 +105,13 @@ public class GreetingTask extends Task {
 }
 ~~~
 
-Khi Ant xử lý phần tử `greeting`, nội dung văn bản được chuyển vào `addText`. Task giữ nội dung trong `StringBuilder`, sau đó sử dụng nó trong `execute()`.
+When Ant processes the `greeting` element, the text content is passed into `addText`. The task buffers the content in a `StringBuilder` and then uses it in `execute()`.
 
-Dùng `StringBuilder` giúp xử lý an toàn khi văn bản được cung cấp thành nhiều đoạn. Nếu nội dung chỉ là một chuỗi đơn giản, vẫn có thể lưu trực tiếp vào một trường String, nhưng cần quyết định rõ cách xử lý khi phương thức được gọi nhiều lần.
+Using `StringBuilder` safely handles cases where text is supplied in multiple chunks. If the content is just a simple string, you can still store it directly in a `String` field, though you should decide clearly how to handle multiple calls to the method.
 
-### 2.2. Khoảng trắng và xuống dòng
+### 2.2. Whitespace and Line Breaks
 
-XML thường có khoảng trắng do cách trình bày build file:
+XML often contains whitespace due to build file formatting:
 
 ~~~xml
 <greeting>
@@ -119,15 +119,15 @@ XML thường có khoảng trắng do cách trình bày build file:
 </greeting>
 ~~~
 
-Nội dung nhận được có thể bao gồm ký tự xuống dòng và khoảng trắng thụt lề. Nếu task chỉ cần một thông điệp, gọi `trim()` trước khi sử dụng thường hợp lý.
+The received content may include newline characters and indentation spaces. If the task only needs a message, calling `trim()` before using it is usually reasonable.
 
-Nếu khoảng trắng có ý nghĩa, ví dụ task nhận nội dung mẫu hoặc đoạn văn cần giữ nguyên định dạng, không được tự động trim hay chuẩn hóa. Hãy lưu nội dung nguyên trạng và để chính sách xử lý thuộc về yêu cầu của task.
+If whitespace is significant—for instance, if the task receives template content or text whose formatting must be preserved—do not automatically trim or normalize it. Keep the content verbatim and let the processing policy match the task's requirements.
 
-Không nên dùng `addText` để nhận dữ liệu có cấu trúc phức tạp như nhiều mục, mỗi mục có thuộc tính riêng. Với trường hợp đó, phần tử XML lồng và các phương thức `create`, `add` hoặc `addConfigured` dễ biểu đạt và xác thực hơn.
+Do not use `addText` to accept complex structured data such as multiple items, each with its own attributes. In that case, nested XML elements and `create`, `add`, or `addConfigured` methods are easier to express and validate.
 
-### 2.3. Văn bản của phần tử con thuộc về phần tử con
+### 2.3. Text Inside a Child Element Belongs to the Child Element
 
-Giả sử build file:
+Suppose the build file has:
 
 ~~~xml
 <report>
@@ -135,28 +135,28 @@ Giả sử build file:
 </report>
 ~~~
 
-Văn bản `Monthly billing report` thuộc phần tử `description`. Nếu `description` là một kiểu phần tử lồng riêng, lớp đại diện cho phần tử đó cần hỗ trợ nhận text, ví dụ bằng phương thức `addText(String)` của chính lớp đó.
+The text `Monthly billing report` belongs to the `description` element. If `description` is a separate nested element type, the class representing that element must support receiving text, for instance via its own `addText(String)` method.
 
-Phương thức `addText` của task cha nhận văn bản trực tiếp trong phần thân của task cha. Nó không tự động nhận nội dung nằm bên trong mọi phần tử con.
+The parent task's `addText` method receives text directly inside the parent task's body. It does not automatically receive content located inside child elements.
 
-### 2.4. Khi nào dùng addText?
+### 2.4. When to Use `addText`?
 
-Dùng `addText` khi nội dung là một khối văn bản đơn giản, chẳng hạn:
+Use `addText` when the content is a simple block of text, such as:
 
-- Thông điệp cần in hoặc ghi log.
-- Một biểu thức hoặc đoạn script mà task xử lý như văn bản.
-- Một mẫu nội dung ngắn.
-- Một đoạn cấu hình dạng text mà định dạng của task quy định.
+- A message to print or log.
+- An expression or script snippet that the task processes as text.
+- A short content template.
+- A text configuration block defined by the task's format.
 
-Nếu cần nhiều thuộc tính có tên, nhiều phần tử con hoặc cấu trúc lặp lại, hãy dùng nested element thay vì nhồi toàn bộ dữ liệu vào một chuỗi.
+If you need multiple named attributes, multiple child elements, or repeated structures, use nested elements rather than stuffing all data into a single string.
 
-## 3. Nhận phần tử lồng bằng createX
+## 3. Accepting Nested Elements with `createX`
 
-### 3.1. createX để task tự tạo đối tượng
+### 3.1. `createX` Lets the Task Instantiate the Object Itself
 
-Nếu XML có phần tử con tên `item`, Ant có thể gọi phương thức `createItem()` trên lớp task. Phương thức này không nhận tham số và trả về đối tượng đại diện cho phần tử lồng.
+If XML has a child element named `item`, Ant can call `createItem()` on the task class. This method takes no parameters and returns an object representing the nested element.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.ant;
@@ -224,31 +224,31 @@ Build file:
 </report>
 ~~~
 
-Khi gặp mỗi phần tử `item`, Ant gọi `createItem()`, nhận đối tượng `ItemSpec`, rồi cấu hình các thuộc tính của phần tử đó thông qua setter. Task đã thêm đối tượng vào danh sách nên có thể xử lý tất cả item trong `execute()`.
+When encountering each `item` element, Ant calls `createItem()`, receives the `ItemSpec` object, and configures that element's attributes through setters. Because the task already added the object to the list, it can process all items in `execute()`.
 
-### 3.2. createX được gọi trước khi đối tượng được cấu hình
+### 3.2. `createX` Is Called Before the Object Is Configured
 
-Phương thức `createItem()` tạo và trả về đối tượng. Sau đó Ant mới gán các thuộc tính XML như `name` và `path`, hoặc cấu hình các phần tử con của item.
+The `createItem()` method instantiates and returns the object. Only afterward does Ant assign XML attributes such as `name` and `path`, or configure child elements of the item.
 
-Vì vậy, không kiểm tra giá trị `name` hoặc `path` ngay trong `createItem()`: lúc đó chúng chưa được gán. Hãy kiểm tra trong `execute()`, hoặc tổ chức xử lý ở thời điểm sau khi cấu hình hoàn tất.
+Therefore, do not inspect `name` or `path` values inside `createItem()`: they have not been assigned yet at that point. Validate them in `execute()`, or perform processing after configuration completes.
 
-### 3.3. Quy tắc đặt tên
+### 3.3. Naming Conventions
 
-Tên phần tử XML được chuyển thành tên phương thức theo quy ước JavaBeans của Ant. Ví dụ:
+XML element names map to method names according to Ant's JavaBeans conventions. For example:
 
-| Phần tử XML | Phương thức create |
+| XML Element | `create` Method |
 |---|---|
 | `<item>` | `createItem()` |
 | `<source>` | `createSource()` |
-| `<classpath-entry>` | Dùng quy tắc tên phần tử và introspection tương ứng; nên ưu tiên tên XML đơn giản, rõ ràng |
+| `<classpath-entry>` | Follow the corresponding element naming and introspection rules; prefer simple, clear XML names |
 
-Phương thức create phải public, không có tham số và trả về kiểu đối tượng mà Ant có thể cấu hình. Kiểu trả về thường là một bean có setter công khai hoặc một Ant data type phù hợp.
+The `create` method must be `public`, take no parameters, and return an object type that Ant can configure. The return type is typically a bean with public setters or an appropriate Ant data type.
 
-## 4. Nhận phần tử lồng bằng addX
+## 4. Accepting Nested Elements with `addX`
 
-### 4.1. addX nhận đối tượng do Ant tạo
+### 4.1. `addX` Receives an Object Created by Ant
 
-Một cách khác là cung cấp phương thức `addItem(ItemSpec item)`. Ant tạo đối tượng phần tử lồng và chuyển nó cho phương thức add của task:
+Another approach is providing an `addItem(ItemSpec item)` method. Ant instantiates the nested element object and passes it to the task's `add` method:
 
 ~~~java
 public class ReportTask extends Task {
@@ -262,13 +262,13 @@ public class ReportTask extends Task {
     @Override
     public void execute() throws BuildException {
         for (ItemSpec item : items) {
-            // Xử lý các item sau khi cấu hình đã hoàn tất.
+            // Process items after configuration is complete.
         }
     }
 }
 ~~~
 
-Lớp `ItemSpec` vẫn có thể là bean với các setter:
+The `ItemSpec` class can still be a bean with setters:
 
 ~~~java
 public class ItemSpec {
@@ -293,7 +293,7 @@ public class ItemSpec {
 }
 ~~~
 
-Build file sử dụng cùng cấu trúc:
+The build file uses the same structure:
 
 ~~~xml
 <report>
@@ -302,13 +302,13 @@ Build file sử dụng cùng cấu trúc:
 </report>
 ~~~
 
-Khác với `createItem()`, task không tự khởi tạo item trong phương thức create. Ant tạo đối tượng phù hợp rồi gọi `addItem` để chuyển đối tượng đó vào task.
+Unlike `createItem()`, the task does not instantiate the item in a `create` method. Ant creates an appropriate object and calls `addItem` to pass that object into the task.
 
-### 4.2. addX được gọi trước khi phần tử con cấu hình xong
+### 4.2. `addX` Is Called Before Child Configuration Finishes
 
-Phương thức `addItem(ItemSpec item)` được gọi trước khi Ant hoàn tất việc gán các thuộc tính và cấu hình lồng cho đối tượng item. Vì vậy, phương thức này nên chỉ tiếp nhận và lưu đối tượng, không nên đọc các giá trị cấu hình để quyết định nghiệp vụ ngay tại thời điểm đó.
+The `addItem(ItemSpec item)` method is called before Ant finishes assigning attributes and nested configuration to the `item` object. Therefore, this method should only accept and store the object, rather than reading configuration values to make business decisions at that moment.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ~~~java
 public void addItem(ItemSpec item) {
@@ -320,7 +320,7 @@ public void addItem(ItemSpec item) {
 }
 ~~~
 
-Tại thời điểm `addItem` được gọi, `setName` có thể chưa được thực hiện. Kiểm tra trong `execute()` sẽ an toàn hơn:
+At the time `addItem` is called, `setName` may not have run yet. Validating inside `execute()` is safer:
 
 ~~~java
 public void addItem(ItemSpec item) {
@@ -337,19 +337,19 @@ public void execute() throws BuildException {
 }
 ~~~
 
-### 4.3. Khi nào dùng addX?
+### 4.3. When to Use `addX`?
 
-Dùng `addX` khi task chỉ cần tiếp nhận đối tượng và có thể xử lý nó sau khi toàn bộ cấu hình đã được Ant hoàn tất, thường là trong `execute()`.
+Use `addX` when the task only needs to receive the object and can process it after all configuration has been completed by Ant, typically in `execute()`.
 
-Nếu task cần xác thực ngay sau khi phần tử lồng được cấu hình, `addConfiguredX` thể hiện thời điểm đó rõ hơn.
+If the task needs to validate immediately after the nested element is configured, `addConfiguredX` expresses that timing more clearly.
 
-## 5. Nhận phần tử lồng bằng addConfiguredX
+## 5. Accepting Nested Elements with `addConfiguredX`
 
-### 5.1. addConfiguredX được gọi sau khi cấu hình hoàn tất
+### 5.1. `addConfiguredX` Is Called After Configuration Completes
 
-Phương thức `addConfiguredItem(ItemSpec item)` nhận đối tượng sau khi Ant đã cấu hình các thuộc tính và phần tử con của nó.
+The `addConfiguredItem(ItemSpec item)` method receives the object after Ant has configured its attributes and child elements.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class ReportTask extends Task {
@@ -378,17 +378,17 @@ public class ReportTask extends Task {
 }
 ~~~
 
-Ant thực hiện theo trình tự:
+Ant executes in this sequence:
 
-1. Tạo đối tượng `ItemSpec`.
-2. Gán thuộc tính XML qua setter.
-3. Cấu hình các phần tử con của item nếu có.
-4. Gọi `addConfiguredItem(item)`.
-5. Task lưu đối tượng đã được xác thực để xử lý sau.
+1. Instantiate the `ItemSpec` object.
+2. Assign XML attributes via setters.
+3. Configure any child elements of the item, if present.
+4. Call `addConfiguredItem(item)`.
+5. The task stores the validated object for later processing.
 
-Vì đối tượng đã được cấu hình, task có thể kiểm tra `name`, `path` hoặc trạng thái nội bộ ngay trong phương thức này.
+Because the object is already configured, the task can check `name`, `path`, or internal state directly inside this method.
 
-### 5.2. Ví dụ XML
+### 5.2. XML Example
 
 ~~~xml
 <report>
@@ -397,11 +397,11 @@ Vì đối tượng đã được cấu hình, task có thể kiểm tra `name`,
 </report>
 ~~~
 
-Cùng một XML có thể được xử lý bởi `createItem`, `addItem` hoặc `addConfiguredItem`, tùy phương thức mà lớp task cung cấp. Cách triển khai quyết định vòng đời nhận đối tượng.
+The same XML can be handled by `createItem`, `addItem`, or `addConfiguredItem`, depending on which method the task class provides. The implementation determines the lifecycle point at which the object is received.
 
-### 5.3. Kiểm tra phần tử lồng tại đúng thời điểm
+### 5.3. Validating Nested Elements at the Right Moment
 
-Nếu một item có cấu trúc lồng:
+If an `item` has nested structure:
 
 ~~~xml
 <report>
@@ -411,32 +411,32 @@ Nếu một item có cấu trúc lồng:
 </report>
 ~~~
 
-Ant phải cấu hình cả thuộc tính của item và phần tử option trước khi gọi `addConfiguredItem`. Vì vậy, đây là nơi thích hợp để xác thực rằng option bắt buộc đã được cung cấp hoặc các giá trị có quan hệ với nhau là hợp lệ.
+Ant must configure both the item's attributes and its `option` element before calling `addConfiguredItem`. Thus, this is an appropriate place to verify that required options were provided or that interrelated values are valid.
 
-Không nên thực hiện công việc nặng hoặc có side effect trong `addConfiguredItem`, chẳng hạn tạo archive hoặc ghi dữ liệu ra hệ thống bên ngoài. Phương thức này nên tập trung vào việc kiểm tra và tiếp nhận cấu hình; công việc chính nên được thực hiện trong `execute()`.
+Do not perform heavy work or side effects inside `addConfiguredItem`, such as building archives or writing data to external systems. This method should focus on validating and accepting configuration; primary work should run inside `execute()`.
 
-## 6. So sánh create, add và addConfigured
+## 6. Comparing `create`, `add`, and `addConfigured`
 
-| Cơ chế | Ai tạo đối tượng? | Khi nào task nhận đối tượng? | Có thể đọc cấu hình hoàn chỉnh ngay lúc nhận? |
+| Mechanism | Who Creates the Object? | When Does the Task Receive the Object? | Can Full Configuration Be Read Upon Receipt? |
 |---|---|---|---|
-| `createX()` | Task tạo và trả về đối tượng | Ant gọi create trước khi cấu hình phần tử | Không; Ant cấu hình đối tượng sau khi create trả về |
-| `addX(X)` | Ant tạo đối tượng phù hợp | add được gọi trước khi cấu hình phần tử hoàn tất | Không nên; lưu lại rồi xử lý sau |
-| `addConfiguredX(X)` | Ant tạo đối tượng phù hợp | Sau khi Ant cấu hình phần tử xong | Có; thích hợp để validate cấu hình |
+| `createX()` | The task creates and returns the object | Ant calls `create` before configuring the element | No; Ant configures the object after `create` returns |
+| `addX(X)` | Ant creates an appropriate object | `add` is called before element configuration completes | Avoid; store it and process later |
+| `addConfiguredX(X)` | Ant creates an appropriate object | After Ant finishes configuring the element | Yes; suited for validating configuration |
 
-Một số hướng dẫn thực hành:
+Practical guidelines:
 
-- Chọn `createX` khi task muốn kiểm soát việc khởi tạo đối tượng hoặc cần trả về một object có sẵn.
-- Chọn `addX` khi task chỉ cần nhận và lưu đối tượng; việc kiểm tra có thể thực hiện trong `execute()`.
-- Chọn `addConfiguredX` khi cần kiểm tra các thuộc tính hoặc phần tử con ngay sau khi Ant cấu hình xong.
-- Với một tên phần tử lồng, chọn một cơ chế rõ ràng và không trộn các phương thức nhận cùng loại phần tử nếu không có chủ đích.
+- Choose `createX` when the task wants to control object instantiation or needs to return an existing object.
+- Choose `addX` when the task only needs to receive and store the object; validation can occur in `execute()`.
+- Choose `addConfiguredX` when attributes or child elements need validation right after Ant finishes configuration.
+- For a given nested element name, pick one clear mechanism and do not mix methods accepting the same element type without intent.
 
-Không có quy tắc rằng mọi task phải dùng `addConfigured`. Chọn phương thức dựa trên việc task cần tạo object, lưu object hay xác thực object sau khi cấu hình.
+There is no rule that every task must use `addConfigured`. Choose the method based on whether the task needs to create the object, store the object, or validate the object after configuration.
 
-## 7. Kết hợp thuộc tính XML và phần tử lồng
+## 7. Combining XML Attributes and Nested Elements
 
-Một task có thể hỗ trợ thuộc tính ở phần tử gốc và các phần tử con cùng lúc.
+A task can support attributes on the root element and child elements at the same time.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <report title="Monthly billing"
@@ -446,7 +446,7 @@ Ví dụ:
 </report>
 ~~~
 
-Lớp task có thể có setter cho thuộc tính gốc:
+The task class can have setters for root attributes:
 
 ~~~java
 public void setTitle(String title) {
@@ -458,7 +458,7 @@ public void setOutput(String output) {
 }
 ~~~
 
-Và có phương thức tiếp nhận phần tử con:
+And a method to accept child elements:
 
 ~~~java
 public void addConfiguredItem(ItemSpec item) {
@@ -467,18 +467,18 @@ public void addConfiguredItem(ItemSpec item) {
 }
 ~~~
 
-Trong ví dụ, Ant ánh xạ:
+In this example, Ant maps:
 
-- `title` tới `setTitle(String)` trên ReportTask.
-- `output` tới `setOutput(String)` trên ReportTask.
-- Mỗi `item` tới `addConfiguredItem(ItemSpec)`.
-- `name` và `path` của item tới setter tương ứng trên ItemSpec.
+- `title` to `setTitle(String)` on `ReportTask`.
+- `output` to `setOutput(String)` on `ReportTask`.
+- Each `item` to `addConfiguredItem(ItemSpec)`.
+- `name` and `path` of each item to the corresponding setters on `ItemSpec`.
 
-Điều này giúp XML thể hiện rõ cấu trúc dữ liệu thay vì phải mã hóa tất cả trong một chuỗi.
+This allows XML to express data structures clearly instead of encoding everything into a single string.
 
-## 8. Xây dựng một nested element có cấu trúc riêng
+## 8. Building a Structured Nested Element
 
-Phần tử lồng có thể là một bean Java độc lập. Ví dụ:
+A nested element can be a standalone Java bean. Example:
 
 ~~~java
 public static class ItemSpec {
@@ -523,7 +523,7 @@ public static class ItemSpec {
 }
 ~~~
 
-XML tương ứng:
+Corresponding XML:
 
 ~~~xml
 <report>
@@ -536,9 +536,9 @@ XML tương ứng:
 </report>
 ~~~
 
-Ant chuyển các giá trị XML sang kiểu Java theo setter. Thuộc tính boolean `required` được chuyển thành boolean. Các kiểu được hỗ trợ chuyển đổi phụ thuộc introspection và converter của Ant; với kiểu dữ liệu đặc biệt, có thể cần setter nhận String rồi tự parse hoặc cung cấp cơ chế chuyển đổi thích hợp.
+Ant converts XML values to Java types according to the setters. The boolean attribute `required` is converted to `boolean`. Supported type conversions depend on Ant's introspection and converters; for special data types, you may need a setter taking `String` and parsing it yourself or provide an appropriate conversion mechanism.
 
-Nếu dùng `addConfiguredItem`, task có thể gọi `item.validate()` sau khi tất cả thuộc tính đã được gán:
+If using `addConfiguredItem`, the task can call `item.validate()` after all attributes have been assigned:
 
 ~~~java
 public void addConfiguredItem(ItemSpec item) {
@@ -547,11 +547,11 @@ public void addConfiguredItem(ItemSpec item) {
 }
 ~~~
 
-Cách này giữ logic xác thực của chính item trong lớp ItemSpec và để task cha quản lý danh sách các item hợp lệ.
+This keeps the item's own validation logic inside `ItemSpec` and lets the parent task manage the list of valid items.
 
-## 9. Phần tử lồng có phần tử con bên trong
+## 9. Nested Elements Containing Further Child Elements
 
-Một nested element có thể tiếp tục nhận các phần tử lồng. Ví dụ:
+A nested element can itself accept further nested elements. Example:
 
 ~~~xml
 <report>
@@ -562,7 +562,7 @@ Một nested element có thể tiếp tục nhận các phần tử lồng. Ví 
 </report>
 ~~~
 
-Lớp ItemSpec có thể cung cấp:
+The `ItemSpec` class can provide:
 
 ~~~java
 private final List<ColumnSpec> columns = new ArrayList<ColumnSpec>();
@@ -576,7 +576,7 @@ public void addConfiguredColumn(ColumnSpec column) {
 }
 ~~~
 
-Và kiểu dữ liệu con:
+And the child data type:
 
 ~~~java
 public static class ColumnSpec {
@@ -592,15 +592,15 @@ public static class ColumnSpec {
 }
 ~~~
 
-Ant cấu hình cây XML từ ngoài vào trong. Nó tạo item, cấu hình các thuộc tính và phần tử column, sau đó gọi phương thức tiếp nhận item của ReportTask. Vì vậy, khi ReportTask dùng `addConfiguredItem`, danh sách column trong item đã được cấu hình xong.
+Ant configures the XML tree outside-in/bottom-up for completion: it creates the `item`, configures its attributes and `column` elements, and then calls `ReportTask`'s method to accept the `item`. Therefore, when `ReportTask` uses `addConfiguredItem`, the list of columns inside the `item` is already configured.
 
-Đây là lý do `addConfigured` hữu ích với các cấu trúc lồng nhiều tầng: lớp cha có thể nhận một object đã hoàn chỉnh để xác thực quan hệ giữa các trường.
+This is why `addConfigured` is useful for multi-level nested structures: the parent class can receive a completed object to validate relationships across fields.
 
-## 10. Đăng ký custom task bằng taskdef
+## 10. Registering the Custom Task with `taskdef`
 
-Sau khi viết lớp task, cần biên dịch và đóng gói nó thành JAR để Ant nạp.
+After writing the task class, compile and package it into a JAR so Ant can load it.
 
-Ví dụ đăng ký task:
+Example task registration:
 
 ~~~xml
 <taskdef name="report"
@@ -608,7 +608,7 @@ Ví dụ đăng ký task:
          classpath="${basedir}/tools/ant-tasks/report-task.jar" />
 ~~~
 
-Sau khi đăng ký, build file có thể gọi:
+Once registered, the build file can invoke:
 
 ~~~xml
 <report title="Monthly billing"
@@ -617,15 +617,15 @@ Sau khi đăng ký, build file có thể gọi:
 </report>
 ~~~
 
-JAR custom task cần chứa lớp ReportTask và các lớp nested element như ItemSpec nếu chúng được biên dịch thành class riêng. Nếu task phụ thuộc vào thư viện khác, những thư viện đó cũng phải có trong classpath của taskdef.
+The custom task JAR must contain `ReportTask` and nested element classes such as `ItemSpec` if they are compiled as separate classes. If the task depends on other libraries, those libraries must also be on the `taskdef` classpath.
 
-Lớp custom task được biên dịch dựa trên API Ant tương thích với môi trường chạy. Ant runtime đã cung cấp các lớp core của Ant; không đóng gói một bản ant.jar khác vào JAR custom task vì có thể gây xung đột classloader hoặc trùng lớp. Khi build custom task, cấu hình compile classpath trỏ tới thư viện Ant phù hợp của môi trường build.
+Custom task classes should be compiled against an Ant API compatible with the runtime environment. The Ant runtime already provides Ant's core classes; do not package another copy of `ant.jar` inside the custom task JAR because that can cause classloader conflicts or duplicate classes. When building the custom task, point the compile classpath to the appropriate Ant library of the build environment.
 
-## 11. Tách cấu hình khỏi công việc trong execute
+## 11. Separating Configuration from Work in `execute`
 
-Các phương thức `setX`, `addText`, `createX`, `addX` và `addConfiguredX` chủ yếu tiếp nhận cấu hình. Phương thức `execute()` là nơi task thực hiện công việc chính.
+Methods like `setX`, `addText`, `createX`, `addX`, and `addConfiguredX` primarily accept configuration. The `execute()` method is where the task performs its main work.
 
-Một cấu trúc dễ bảo trì:
+A maintainable structure:
 
 ~~~java
 public class ReportTask extends Task {
@@ -667,57 +667,57 @@ public class ReportTask extends Task {
                 + " from " + item.getPath());
         }
 
-        // Tạo báo cáo tại output.
+        // Generate report at output.
     }
 }
 ~~~
 
-Các lợi ích:
+Benefits:
 
-- XML được chuyển thành object rõ ràng.
-- Mỗi phần tử con có thể tự xác thực cấu hình.
-- Task cha kiểm tra các điều kiện tổng thể.
-- execute chỉ chạy sau khi Ant đã cấu hình task và nested elements.
-- Lỗi cấu hình có thể được báo bằng BuildException với thông điệp cụ thể.
+- XML is converted cleanly into objects.
+- Each child element can validate its own configuration.
+- The parent task checks overall conditions.
+- `execute` only runs after Ant has configured the task and nested elements.
+- Configuration errors can be reported via `BuildException` with specific messages.
 
-Không thực hiện tác dụng phụ trong setter hoặc create method nếu có thể tránh. Những phương thức này thuộc giai đoạn Ant cấu hình task, chưa phải thời điểm thích hợp để chạy toàn bộ nghiệp vụ.
+Avoid performing side effects in setters or `create` methods whenever possible. Those methods belong to Ant's task configuration phase, which is not the right moment to run the entire business logic.
 
-## 12. Phân biệt lỗi cấu hình với lỗi thực thi
+## 12. Distinguishing Configuration Errors from Execution Errors
 
-Khi custom task nhận dữ liệu lồng, lỗi có thể xuất hiện ở các thời điểm khác nhau:
+When a custom task accepts nested data, errors can occur at different stages:
 
-| Thời điểm | Ví dụ lỗi | Cách xử lý |
+| Stage | Example Error | Resolution |
 |---|---|---|
-| Ant introspection | Không tìm thấy create/add method phù hợp | Kiểm tra tên phương thức và kiểu tham số |
-| Tạo nested object | Không thể khởi tạo lớp phần tử lồng | Kiểm tra constructor, visibility và kiểu trả về |
-| Gán thuộc tính | Không có setter tương ứng hoặc không chuyển đổi được kiểu | Kiểm tra tên setter và kiểu dữ liệu |
-| addText | Task không hỗ trợ văn bản trực tiếp | Thêm public addText(String) hoặc sửa XML |
-| addX | Phương thức nhận object trước khi cấu hình xong | Không đọc thuộc tính tại thời điểm add |
-| addConfiguredX | Validation phát hiện thiếu hoặc sai dữ liệu | Sửa XML hoặc thông báo lỗi rõ ràng |
-| execute | Dữ liệu hợp lệ về cấu trúc nhưng công việc thất bại | Xử lý BuildException và log nguyên nhân |
+| Ant introspection | No matching `create`/`add` method found | Check method name and parameter type |
+| Creating nested object | Cannot instantiate nested element class | Check constructor, visibility, and return type |
+| Assigning attributes | Missing matching setter or type conversion failed | Check setter name and data type |
+| `addText` | Task does not support direct text | Add public `addText(String)` or fix XML |
+| `addX` | Method receives object before configuration finishes | Do not read attributes at `add` time |
+| `addConfiguredX` | Validation detects missing or invalid data | Fix XML or provide a clearer error message |
+| `execute` | Structurally valid data, yet operation fails | Handle `BuildException` and log the cause |
 
-Khi lỗi xảy ra, Ant thường báo tên task, phần tử lồng hoặc thuộc tính liên quan. Hãy xác định lỗi xảy ra trong giai đoạn introspection, cấu hình hay execute trước khi thay đổi mã Java.
+When an error occurs, Ant usually reports the task name, nested element, or attribute involved. Identify whether the error occurred during introspection, configuration, or `execute` before changing Java code.
 
-## 13. Các quy tắc triển khai và lưu ý về API
+## 13. Implementation Rules and API Notes
 
-- Phương thức nhận cấu hình cần có visibility public để Ant introspection gọi được.
-- `addText` nhận một String và xử lý phần văn bản trực tiếp.
-- `createX` không có tham số và trả về đối tượng cho phần tử lồng X.
-- `addX` nhận một đối tượng X do Ant tạo và chuyển cho task.
-- `addConfiguredX` nhận X sau khi Ant đã cấu hình phần tử.
-- Lớp nested element cần có khả năng truy cập phù hợp và thường dùng constructor không tham số công khai.
-- Các thuộc tính XML được ánh xạ tới setter Java tương ứng.
-- Phần tử con lồng sâu hơn được cấu hình trước khi đối tượng cha được chuyển qua addConfigured.
-- Kiểm tra dữ liệu sau khi nó đã được cấu hình hoàn chỉnh.
-- Dùng BuildException để báo lỗi cấu hình hoặc thực thi theo cách Ant hiểu được.
-- Tránh thực hiện công việc có side effect trong setter, create hoặc add.
-- Không khai báo nhiều cách tiếp nhận cùng một tên phần tử nếu chưa có lý do và chưa hiểu quy tắc lựa chọn của Ant.
+- Configuration-receiving methods must have `public` visibility so Ant introspection can invoke them.
+- `addText` takes a `String` and processes direct text content.
+- `createX` takes no parameters and returns an object for nested element `X`.
+- `addX` receives an `X` object instantiated by Ant and passed to the task.
+- `addConfiguredX` receives `X` after Ant has finished configuring the element.
+- Nested element classes need appropriate accessibility and typically use a public no-argument constructor.
+- XML attributes map to corresponding Java setters.
+- Deeper child elements are configured before the parent object is passed to `addConfigured`.
+- Validate data after it has been completely configured.
+- Use `BuildException` to report configuration or execution errors in a way Ant understands.
+- Avoid performing side-effecting work in setters, `create`, or `add`.
+- Do not declare multiple ways to accept the same element name without a good reason and understanding Ant's selection rules.
 
-Các chi tiết introspection có thể phụ thuộc phiên bản Ant và kiểu data type được dùng. Khi triển khai custom task cho một phiên bản Ant cụ thể, hãy đối chiếu tài liệu API tương ứng và thử bằng một build file nhỏ trước khi tích hợp vào quy trình lớn.
+Introspection details can depend on the Ant version and data types used. When implementing a custom task for a specific Ant version, consult the corresponding API documentation and test with a small build file before integrating into a large workflow.
 
-## 14. Ví dụ tổng hợp: task nhận text và danh sách item
+## 14. Comprehensive Example: Task Accepting Text and an Item List
 
-Ví dụ XML:
+XML example:
 
 ~~~xml
 <report title="Monthly billing"
@@ -729,7 +729,7 @@ Ví dụ XML:
 </report>
 ~~~
 
-Lớp task có thể kết hợp `addText` và `addConfiguredItem`:
+The task class can combine `addText` and `addConfiguredItem`:
 
 ~~~java
 public class ReportTask extends Task {
@@ -777,7 +777,7 @@ public class ReportTask extends Task {
             log("Item " + item.getName() + ": " + item.getPath());
         }
 
-        // Ghi báo cáo vào output.
+        // Write report to output.
     }
 
     public static class ItemSpec {
@@ -813,42 +813,41 @@ public class ReportTask extends Task {
 }
 ~~~
 
-Ví dụ này kết hợp ba cách nhận dữ liệu:
+This example combines three ways of receiving data:
 
-- Setter nhận thuộc tính của phần tử gốc.
-- addText nhận phần văn bản trực tiếp trong thân task.
-- addConfiguredItem nhận từng phần tử con sau khi nó được cấu hình.
+- Setters receive attributes of the root element.
+- `addText` receives direct text inside the task body.
+- `addConfiguredItem` receives each child element after it has been configured.
 
-Nếu cần task tự tạo từng item, có thể thay `addConfiguredItem` bằng `createItem()` và lưu đối tượng được tạo. Nếu muốn nhận object trước rồi xử lý sau, dùng `addItem`. Không cần triển khai cả ba cách cho cùng một phần tử nếu không có mục đích rõ ràng.
+If the task needs to instantiate each item itself, you can replace `addConfiguredItem` with `createItem()` and store the created object. If you want to receive the object upfront and process it later, use `addItem`. There is no need to implement all three approaches for the same element unless there is a clear purpose.
 
-## 15. Các lỗi thường gặp
+## 15. Common Errors
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Ant báo task không hỗ trợ nested text | Thiếu phương thức addText(String) | Thêm addText hoặc chuyển nội dung thành thuộc tính/phần tử con |
-| Text nhận được có nhiều khoảng trắng | XML có xuống dòng và thụt lề | Trim nếu dữ liệu không cần giữ định dạng; nếu cần thì giữ nguyên |
-| Không tìm thấy nested element item | Thiếu createItem/addItem/addConfiguredItem hoặc sai tên | Kiểm tra quy tắc ánh xạ tên XML sang Java method |
-| createItem trả về object nhưng thuộc tính luôn null trong create | Ant gọi create trước khi gán thuộc tính | Chỉ tạo/lưu object trong create; kiểm tra sau khi cấu hình |
-| addItem thấy name hoặc path là null | add được gọi trước khi nested element cấu hình xong | Chỉ lưu object và kiểm tra trong execute, hoặc dùng addConfiguredItem |
-| addConfiguredItem không được gọi | Tên method hoặc kiểu tham số không khớp phần tử | Kiểm tra chính xác tên XML, method và kiểu class |
-| Không thể tạo nested object | Lớp không truy cập được hoặc không có constructor phù hợp | Dùng lớp public và constructor không tham số phù hợp |
-| Không gán được thuộc tính XML | Thiếu setter hoặc kiểu dữ liệu không chuyển đổi được | Thêm setter public và kiểm tra kiểu |
-| Phần tử con sâu hơn chưa có dữ liệu khi validate | Validation chạy ở cấp quá sớm | Xác thực object cha trong addConfigured của cấp cha |
-| ClassNotFoundException khi taskdef | JAR custom task hoặc dependency thiếu trong classpath | Kiểm tra taskdef classpath và nội dung JAR |
-| Task hoạt động local nhưng lỗi trên CI | Phiên bản Ant hoặc JAR custom task không đồng nhất | Cố định toolchain và chạy cùng build file trên CI |
+| Ant reports the task does not support nested text | Missing `addText(String)` method | Add `addText` or move the content to an attribute/child element |
+| Received text contains extra whitespace | XML includes line breaks and indentation | Trim if formatting does not need to be preserved; otherwise keep verbatim |
+| Nested element `item` not recognized | Missing `createItem`/`addItem`/`addConfiguredItem` or wrong name | Check XML-to-Java method name mapping rules |
+| `createItem` returns object, but attributes are always `null` in `create` | Ant calls `create` before assigning attributes | Only create/store the object in `create`; validate after configuration |
+| `addItem` sees `name` or `path` as `null` | `add` is called before nested element configuration completes | Only store the object and validate in `execute`, or use `addConfiguredItem` |
+| `addConfiguredItem` is not called | Method name or parameter type does not match element | Verify exact XML name, method name, and class type |
+| Cannot instantiate nested object | Class is inaccessible or lacks a suitable constructor | Use a public class and a suitable no-argument constructor |
+| Unable to assign XML attribute | Missing setter or type cannot be converted | Add a public setter and verify the type |
+| Deeper child elements lack data during validation | Validation ran at too early a stage | Validate the parent object inside `addConfigured` at the parent level |
+| `ClassNotFoundException` at `taskdef` | Custom task JAR or dependency missing from classpath | Check `taskdef` classpath and JAR contents |
+| Task works locally but fails on CI | Inconsistent Ant version or custom task JAR | Pin toolchain and run the same build file on CI |
 
-## 16. Nguyên tắc thiết kế
+## 16. Design Principles
 
-- Dùng `addText(String)` cho nội dung văn bản trực tiếp, đơn giản.
-- Dùng phần tử lồng khi dữ liệu có cấu trúc hoặc có nhiều thuộc tính.
-- Dùng `createX()` khi task cần tự tạo đối tượng nested element.
-- Dùng `addX(X)` khi task chỉ cần tiếp nhận đối tượng và xử lý sau.
-- Dùng `addConfiguredX(X)` khi cần xác thực object sau khi Ant đã cấu hình xong.
-- Hiểu rõ thứ tự cấu hình để không đọc thuộc tính quá sớm.
-- Tách setter và phương thức tiếp nhận dữ liệu khỏi công việc chính trong execute.
-- Dùng BuildException với thông báo cụ thể cho lỗi cấu hình và thực thi.
-- Giữ nested element class công khai, có setter phù hợp và constructor mà Ant có thể sử dụng.
-- Đăng ký custom task bằng taskdef với classpath đầy đủ và phiên bản Ant tương thích.
+- Use `addText(String)` for simple, direct text content.
+- Use nested elements when data is structured or has multiple attributes.
+- Use `createX()` when the task needs to instantiate the nested element object itself.
+- Use `addX(X)` when the task only needs to accept the object and process it later.
+- Use `addConfiguredX(X)` when you need to validate the object after Ant finishes configuring it.
+- Understand configuration ordering so attributes are not read too early.
+- Separate setters and data-receiving methods from the main work in `execute`.
+- Use `BuildException` with specific messages for configuration and execution errors.
+- Keep nested element classes public, with appropriate setters and a constructor Ant can invoke.
+- Register custom tasks with `taskdef` using a complete classpath and a compatible Ant version.
 
-Cơ chế nhận text và nested element giúp build file Ant biểu đạt dữ liệu của custom task bằng XML tự nhiên. Khi chọn đúng giữa addText, create, add và addConfigured, task có thể nhận cấu hình rõ ràng, kiểm tra dữ liệu đúng thời điểm và giữ phần thực thi trong execute dễ hiểu, dễ bảo trì.
-
+The mechanisms for accepting text and nested elements let Ant build files express custom task data in natural XML. By choosing accurately among `addText`, `create`, `add`, and `addConfigured`, a task can receive configuration cleanly, validate data at the right moment, and keep the execution logic in `execute` readable and maintainable.

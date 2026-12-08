@@ -1,20 +1,20 @@
-# Cache stampede và phối hợp làm mới một khóa trong Redis
+# Cache Stampede and Single-Key Refresh Coordination in Redis
 
-Trong thiết kế bộ nhớ đệm (cache design), một giá trị thường được nhiều request sử dụng nhưng chỉ cần truy vấn hệ thống nguồn một lần cho mỗi chu kỳ làm mới. **Cache stampede** xảy ra khi nhiều request cùng thấy một khóa hết hạn hoặc chưa tồn tại, rồi đồng loạt truy vấn database hoặc dịch vụ phía sau để tạo lại giá trị. Redis có khả năng xử lý nhiều thao tác đọc rất nhanh, nhưng việc hàng nghìn request cùng chuyển từ Redis sang database trong một khoảng ngắn có thể làm hệ thống nguồn quá tải.
+In cache design, a single value is often shared by many requests while the origin needs to be queried only once per refresh cycle. A **cache stampede** occurs when many requests simultaneously see a key expire or missing and all rush to query the backing database or service to rebuild it. Redis handles high read throughput effortlessly, yet shifting thousands of requests onto a database in a short burst can overwhelm the origin.
 
-Bài này tập trung vào **phối hợp làm mới một khóa cache**: tại một thời điểm, chỉ một tác nhân được chủ động tái tạo dữ liệu cho khóa đó; các tác nhân khác chờ có giới hạn, đọc dữ liệu còn dùng được hoặc nhận phản hồi quá tải theo chính sách. Nội dung nằm trong phạm vi học Redis như hệ thống khóa–giá trị có TTL, tính nguyên tử của lệnh, Lua script, cơ chế triển khai phân tán và ứng dụng Java.
+This lesson focuses on **coordinating single-key cache refreshes**: at any moment, only one actor actively rebuilds data for that key; other actors wait with a bounded budget, read usable stale data, or receive a controlled overload response per policy. The scope covers Redis as a key–value store with TTL, command atomicity, Lua scripts, distributed deployments, and Java applications.
 
-## 1. Hiểu đúng hiện tượng stampede
+## 1. Understanding the Stampede Phenomenon
 
-Giả sử `product:{42}:data` chứa thông tin sản phẩm được đọc với tốc độ 2.000 request/giây. Truy vấn database để dựng lại bản ghi mất 250 ms. Khi khóa hết hạn và không có cơ chế phối hợp, lượng yêu cầu đồng thời có thể chuyển xuống database trong thời gian một lần truy vấn là:
+Suppose `product:{42}:data` holds product info read at 2,000 requests/second. Rebuilding the record from the database takes 250 ms. When the key expires without coordination, concurrent queries hitting the database during one rebuild interval roughly equal:
 
 ```text
-2.000 request/giây × 0,25 giây ≈ 500 truy vấn database
+2,000 requests/second × 0.25 seconds ≈ 500 database queries
 ```
 
-Con số 500 là ước lượng theo tốc độ đến đều và thời gian xử lý cố định. Trong thực tế, tranh chấp connection pool, timeout và retry còn có thể khiến thời gian truy vấn dài hơn, làm lượng request cùng chờ tăng thêm. Dù mỗi request có logic cache-aside đúng riêng lẻ, tổng thể hệ thống vẫn có thể mất ổn định.
+500 is an estimate assuming uniform arrivals and constant query time. In reality, connection pool contention, timeouts, and retries slow queries further, causing even more requests to pile up. Even when every individual request follows correct cache-aside logic, the system as a whole can destabilize.
 
-Một luồng xảy ra điển hình:
+Typical sequence:
 
 ```mermaid
 sequenceDiagram
@@ -24,114 +24,114 @@ sequenceDiagram
     participant DB as Database
     A->>R: GET product:{42}:data
     B->>R: GET product:{42}:data
-    R-->>A: nil (hết TTL)
-    R-->>B: nil (hết TTL)
+    R-->>A: nil (TTL expired)
+    R-->>B: nil (TTL expired)
     A->>DB: SELECT product 42
     B->>DB: SELECT product 42
-    DB-->>A: dữ liệu
-    DB-->>B: dữ liệu
-    A->>R: SET dữ liệu + TTL
-    B->>R: SET dữ liệu + TTL
+    DB-->>A: data
+    DB-->>B: data
+    A->>R: SET data + TTL
+    B->>R: SET data + TTL
 ```
 
-Với 500 request cùng truy vấn, database phải thực hiện nhiều công việc trùng nhau; thao tác `SET` cuối cùng còn có thể ghi đè dữ liệu vừa được một tác nhân khác làm mới.
+With 500 concurrent queries, the database repeats identical work; the final `SET` can also overwrite fresher data published by another worker.
 
-Phân biệt các hiện tượng gần nhau:
+Distinguishing related phenomena:
 
-| Hiện tượng | Nguyên nhân nổi bật | Cách bảo vệ ưu tiên |
+| Phenomenon | Primary Cause | Primary Protection |
 | --- | --- | --- |
-| **Cache stampede** (thundering herd) | Nhiều request cùng cache miss **một khóa**, thường là khóa nóng | Gom yêu cầu, khóa làm mới theo khóa, phục vụ dữ liệu cũ có kiểm soát |
-| **Cache avalanche** | Nhiều khóa hết hạn gần cùng thời điểm hoặc Redis không sẵn sàng | TTL có độ lệch ngẫu nhiên, phân tán lịch làm mới, giới hạn tải lên nguồn |
-| **Cache penetration** | Truy vấn liên tục các khóa không tồn tại ở nguồn | Negative caching với TTL ngắn, xác thực đầu vào, giới hạn request |
-| **Hot key** | Một khóa nhận lượng đọc/ghi bất thường | Theo dõi lưu lượng, giảm tải đọc, phối hợp cập nhật và kiểm soát kích thước giá trị |
+| **Cache stampede** (thundering herd) | Many requests miss **one key** simultaneously, usually a hot key | Request coalescing, per-key refresh lock, controlled stale serving |
+| **Cache avalanche** | Many keys expire together or Redis goes unavailable | TTL jitter, staggered refresh schedules, origin load limits |
+| **Cache penetration** | Continuous queries for keys absent in the origin | Short-TTL negative caching, input validation, rate limiting |
+| **Hot key** | One key receives disproportionate read/write traffic | Traffic monitoring, read offloading, write coordination, payload size control |
 
-Một hot key đang còn TTL có thể phục vụ tốt; stampede xuất hiện vào thời điểm nó chuyển sang trạng thái miss. Vì vậy chỉ tăng hiệu năng Redis hoặc tăng thời gian sống của cache chưa giải quyết triệt để đỉnh tải tại lúc làm mới.
+A hot key with an active TTL serves fine; stampedes strike the moment it transitions to a miss. Increasing Redis throughput or extending cache lifetimes alone does not eliminate refresh-time spikes.
 
-## 2. Xác định yêu cầu trước khi chọn giải pháp
+## 2. Defining Requirements Before Picking a Solution
 
-Với mỗi loại dữ liệu, cần quyết định những giới hạn sau:
+For each dataset, establish these boundaries:
 
-- **Độ mới yêu cầu:** giá, số dư, quyền truy cập hoặc trạng thái đơn hàng có thể đòi hỏi dữ liệu mới hơn thông tin danh mục sản phẩm.
-- **Có cho phép trả dữ liệu cũ không:** có thể chấp nhận danh mục trễ 30 giây nhưng không chấp nhận cấp quyền bằng bản ghi đã bị thu hồi.
-- **Thời gian truy vấn nguồn:** sử dụng p95/p99, bao gồm thời gian xếp hàng trong connection pool và mạng.
-- **Mức tải nguồn chịu được:** một lần rebuild mỗi khóa, số khóa hết hạn đồng thời và giới hạn tổng QPS xuống database.
-- **Quy mô triển khai:** một JVM hay nhiều instance/pod cần cùng phối hợp.
-- **Chính sách lỗi:** khi làm mới thất bại, trả stale, chờ thêm, từ chối có hướng dẫn retry hay trả lỗi nghiệp vụ.
+- **Required freshness:** prices, balances, permissions, or order statuses may demand tighter freshness than product descriptions.
+- **Is serving stale data allowed:** catalog listings may tolerate 30 seconds of lag, whereas revoked permissions must never be granted from stale entries.
+- **Origin query duration:** use p95/p99, including connection pool wait and network transit.
+- **Tolerable origin load:** one rebuild per key, concurrent expiring keys, and total DB QPS ceiling.
+- **Deployment scale:** single JVM versus multiple instances/pods needing coordination.
+- **Failure policy:** when refresh fails, whether to serve stale, wait longer, return a retryable rejection, or return a business error.
 
-Ba lựa chọn chính thường kết hợp với nhau:
+Three primary mechanisms often used together:
 
-| Cơ chế | Hành vi khi có miss | Phạm vi phối hợp | Điểm đánh đổi |
+| Mechanism | Miss Behavior | Coordination Scope | Trade-offs |
 | --- | --- | --- | --- |
-| **Singleflight trong tiến trình** | Một lần load cho các request cùng khóa trên một JVM | Một process | Nhiều pod vẫn có thể cùng load |
-| **Distributed lock theo khóa** | Một pod làm mới, pod khác chờ có giới hạn | Nhiều pod dùng chung Redis | Cần lease, owner token, timeout và xử lý lỗi |
-| **Stale-while-revalidate (SWR)** | Trả bản cũ ngay, một tác nhân làm mới nền | Một hoặc nhiều pod tùy cơ chế khóa | Cần thời hạn stale rõ ràng, chấp nhận dữ liệu có độ trễ |
+| **In-process singleflight** | One load per key for concurrent requests in one JVM | Single process | Multiple pods can still load concurrently |
+| **Per-key distributed lock** | One pod refreshes; others wait with a bounded budget | Across pods sharing Redis | Needs lease, owner token, timeouts, and error handling |
+| **Stale-while-revalidate (SWR)** | Returns stale value immediately; one actor refreshes in background | One or more pods per lock mechanism | Needs explicit stale cutoff, accepts bounded staleness |
 
-Thường nên **gom yêu cầu tại mỗi JVM**, kết hợp một cơ chế điều phối giữa các pod. Với dữ liệu chấp nhận stale, SWR giúp hầu hết request không bị treo chờ database.
+Usually, **coalesce requests per JVM** and combine with cross-pod coordination. When staleness is permitted, SWR prevents most requests from blocking on the database.
 
-## 3. Giao thức phối hợp dùng khóa Redis
+## 3. Coordination Protocol Using a Redis Lock
 
-Một khóa dữ liệu và một khóa làm mới riêng biệt:
+Separate the data key and the refresh lock key:
 
 ```text
-product:{42}:data          -> JSON sản phẩm, TTL khoảng 12–18 phút
-product:{42}:refresh-lock  -> chuỗi token duy nhất, TTL 5 giây
+product:{42}:data          -> Product JSON, ~12–18 min TTL
+product:{42}:refresh-lock  -> unique token string, 5s TTL
 ```
 
-`{42}` là **hash tag**. Trong Redis Cluster, hai khóa có cùng nội dung bên trong cặp ngoặc nhọn sẽ nằm cùng hash slot. Điều này cần thiết khi một Lua script thao tác nguyên tử trên cả khóa dữ liệu và khóa làm mới. Với sản phẩm khác, ví dụ `{43}`, hệ thống vẫn có thể phân phối khóa sang slot khác.
+`{42}` is a **hash tag**. In Redis Cluster, keys sharing identical brace contents map to the same hash slot. This is necessary when a Lua script operates atomically on both the data key and lock key. Other products like `{43}` still distribute across slots normally.
 
-Quy trình cache-aside có khóa:
+Lock-coordinated cache-aside flow:
 
-1. Đọc `data`. Nếu có và còn hợp lệ, trả ngay.
-2. Nếu miss, thử giành quyền làm mới bằng lệnh nguyên tử `SET lockKey randomToken NX PX leaseMs`.
-3. **Nếu giành được khóa**, đọc lại `data` lần nữa. Bước double-check này xử lý trường hợp giá trị đã được tác nhân khác cập nhật giữa lần đọc đầu và lúc giành khóa.
-4. Nếu vẫn miss, chỉ chủ khóa gọi database. Sau khi load, ghi cache **chỉ khi token vẫn là chủ hiện tại**, rồi gỡ khóa trong cùng Lua script.
-5. **Nếu không giành được khóa**, request chờ ngắn và đọc lại `data` theo khoảng nghỉ có jitter. Khi hết ngân sách chờ, dùng stale hợp lệ nếu có; nếu không, trả kết quả quá tải có kiểm soát thay vì cho mọi request tự truy vấn database.
+1. Read `data`. If present and valid, return immediately.
+2. On miss, try acquiring refresh ownership atomically: `SET lockKey randomToken NX PX leaseMs`.
+3. **If lock acquired**, re-read `data` (double-check). This handles the case where another actor populated the cache between your initial miss and acquiring the lock.
+4. If still missing, only the lock holder queries the database. After loading, write the cache **only if the token is still the current owner**, then release the lock inside the same Lua script.
+5. **If lock not acquired**, wait briefly and re-read `data` with jittered backoff. Once wait budget expires, serve valid stale data if available; otherwise return a controlled overload response instead of letting all requests hit the database.
 
 ```mermaid
 flowchart TD
-    A["Request đọc một khóa"] --> B{"Cache có dữ liệu hợp lệ?"}
-    B -- Có --> C["Trả cache"]
-    B -- Không --> D{"SET lock NX PX thành công?"}
-    D -- Có --> E{"Double-check đã có dữ liệu?"}
-    E -- Có --> F["Trả cache và nhả khóa"]
-    E -- Không --> G["Load từ nguồn"]
-    G --> H["Lua: kiểm tra token, publish, nhả khóa"]
-    H --> I["Trả dữ liệu vừa load"]
-    D -- Không --> J["Chờ có giới hạn + đọc lại"]
-    J --> K{"Giá trị đã xuất hiện?"}
-    K -- Có --> C
-    K -- Không --> L["Stale hợp lệ hoặc phản hồi quá tải"]
+    A["Request reads a key"] --> B{"Valid data in cache?"}
+    B -- Yes --> C["Return cache"]
+    B -- No --> D{"SET lock NX PX succeeded?"}
+    D -- Yes --> E{"Double-check shows data?"}
+    E -- Yes --> F["Return cache and release lock"]
+    E -- No --> G["Load from origin"]
+    G --> H["Lua: check token, publish, release lock"]
+    H --> I["Return loaded data"]
+    D -- No --> J["Bounded wait + re-read"]
+    J --> K{"Value appeared?"}
+    K -- Yes --> C
+    K -- No --> L["Valid stale or overload response"]
 ```
 
-### 3.1. Vì sao phải dùng token và thời hạn lease?
+### 3.1. Why Tokens and Lease Timeouts Are Mandatory
 
-Không nên dùng `SETNX` đơn độc rồi quên đặt TTL: process chết có thể để lại khóa vĩnh viễn. `SET ... NX PX ...` là **một lệnh nguyên tử** vừa xác lập quyền sở hữu vừa đặt thời hạn cho khóa.
+Never run bare `SETNX` and forget TTL: a crashed process would leave the lock orphaned forever. `SET ... NX PX ...` **atomically** claims ownership and sets a bounded lease.
 
-Token nên là giá trị khó trùng, ví dụ UUID mới cho mỗi lần giành khóa. Không nhả khóa bằng `DEL` vô điều kiện. Kịch bản nguy hiểm:
+The token must be unique per lock attempt (e.g., a fresh UUID). Never release a lock with unconditional `DEL`. Dangerous failure scenario:
 
-1. Request A giành khóa với lease 5 giây và bị treo 6 giây.
-2. Lease của A hết hạn; request B giành khóa mới.
-3. A tiếp tục chạy, gọi `DEL lockKey` và vô tình xóa khóa của B.
-4. Request C giành khóa, dẫn tới nhiều tác nhân cùng làm mới.
+1. Request A acquires the lock with a 5-second lease and stalls for 6 seconds.
+2. A's lease expires; Request B acquires a new lock.
+3. A resumes, calls bare `DEL lockKey`, and deletes B's active lock.
+4. Request C acquires the lock, resulting in multiple concurrent rebuilds.
 
-Nhả khóa phải so sánh token bằng Lua:
+Unlock via Lua comparing tokens:
 
 ```lua
--- KEYS[1]: lock key; ARGV[1]: token do request sở hữu
+-- KEYS[1]: lock key; ARGV[1]: token owned by this request
 if redis.call('GET', KEYS[1]) == ARGV[1] then
     return redis.call('DEL', KEYS[1])
 end
 return 0
 ```
 
-Chỉ an toàn khi **ghi cache cũng kiểm tra quyền sở hữu**. Nếu A mất lease rồi trở lại với kết quả cũ, A không được ghi đè giá trị B vừa làm mới. Script phát hành dữ liệu:
+Safety requires **verifying ownership on cache write too**. If A lost its lease and returned late with older data, A must not overwrite B's fresher value. Publish script:
 
 ```lua
 -- KEYS[1]: data key
--- KEYS[2]: lock key (cùng hash slot với data key)
+-- KEYS[2]: lock key (same hash slot as data key)
 -- ARGV[1]: owner token
--- ARGV[2]: payload cache
--- ARGV[3]: TTL dữ liệu tính bằng mili giây, > 0
+-- ARGV[2]: cache payload
+-- ARGV[3]: data TTL in milliseconds, > 0
 if redis.call('GET', KEYS[2]) ~= ARGV[1] then
     return 0
 end
@@ -140,13 +140,13 @@ redis.call('DEL', KEYS[2])
 return 1
 ```
 
-Script chạy nguyên tử trên Redis: hoặc tác nhân còn sở hữu khóa và ghi dữ liệu, hoặc không làm thay đổi cache. Cần cấu hình TTL của khóa theo thời gian load p99 cộng biên độ hợp lý. TTL quá ngắn làm nhiều tác nhân lần lượt giành quyền trong khi công việc cũ còn chạy; TTL quá dài làm recovery chậm khi chủ khóa chết. Các truy vấn có thời gian chạy không giới hạn cần timeout, hoặc cơ chế gia hạn lease có kiểm tra token.
+This script runs atomically on Redis: either the caller still owns the lock and publishes data, or it leaves the cache untouched. Size lock TTL to p99 load duration plus margin. Too short a TTL lets multiple loaders overlap while work is still running; too long delays recovery when a holder crashes. Queries with unbounded runtime need timeouts or token-verified lease renewal.
 
-**Giới hạn nhất quán:** khóa Redis với lease không thay thế giao dịch database. Trong môi trường failover, mất kết nối hoặc cập nhật dữ liệu nguồn đồng thời, vẫn có thể phát sinh thao tác trùng hay bản đọc cũ. Nếu nghiệp vụ yêu cầu thứ tự ghi nghiêm ngặt, cần kiểm tra version/fencing token ở nơi ghi dữ liệu có thẩm quyền, chẳng hạn điều kiện `WHERE version = expectedVersion` trong database. Lua so sánh token ở trên bảo vệ **cache khỏi chủ khóa hết hạn ghi đè**, không biến Redis lock thành cơ chế exactly-once cho mọi side effect.
+**Consistency boundary:** a leased Redis lock does not replace database transactions. Under failover, network partitions, or concurrent origin mutations, duplicate work or stale reads can still occur. When strict write ordering is required, enforce version/fencing checks at the authoritative destination (e.g., `WHERE version = expectedVersion` in SQL). The Lua token check above guards **cache against expired lock holders**, not every side effect as exactly-once.
 
-## 4. Ví dụ Java: một khóa làm mới trên nhiều instance
+## 4. Java Example: Single-Key Refresh Across Multiple Instances
 
-Ví dụ sau dùng **Java 17+**, Spring Data Redis và `StringRedisTemplate`. Repository được biểu diễn bằng `Supplier<String>` trả về JSON sản phẩm, hoặc `null` nếu không có sản phẩm. Ứng dụng thực tế nên tách repository thành interface và dùng JSON serializer có schema rõ ràng. Ví dụ cố ý tập trung vào cơ chế phối hợp.
+This example uses **Java 17+**, Spring Data Redis, and `StringRedisTemplate`. The repository is represented as `Supplier<String>` returning product JSON or `null` if absent. Real applications should extract a repository interface and use a typed JSON serializer; this keeps focus on coordination.
 
 ```java
 import java.time.Duration;
@@ -160,7 +160,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 public final class ProductCache {
-    // Marker phải khác mọi JSON object hợp lệ do repository trả về.
+    // Marker must differ from any valid JSON object returned by repository.
     private static final String ABSENT = "__NO_SUCH_PRODUCT__";
     private static final Duration LOCK_LEASE = Duration.ofSeconds(5);
     private static final long WAIT_BUDGET_MS = 1_200L;
@@ -188,7 +188,7 @@ public final class ProductCache {
     }
 
     public String getProductJson(long productId, Supplier<String> loadFromDb) {
-        // Hash tag giữ 2 khóa cùng slot trong Redis Cluster.
+        // Hash tag keeps both keys in the same slot in Redis Cluster.
         String tag = "{" + productId + "}";
         String dataKey = "product:" + tag + ":data";
         String lockKey = "product:" + tag + ":refresh-lock";
@@ -204,7 +204,7 @@ public final class ProductCache {
 
         if (Boolean.TRUE.equals(acquired)) {
             try {
-                // Có thể đã có người làm mới trước thời điểm giành lock.
+                // Another worker may have refreshed right before lock acquisition.
                 String secondRead = redis.opsForValue().get(dataKey);
                 if (secondRead != null) {
                     return decode(secondRead);
@@ -212,14 +212,14 @@ public final class ProductCache {
 
                 String loadedJson = loadFromDb.get();
                 String payload = loadedJson == null ? ABSENT : loadedJson;
-                // Key có dữ liệu: TTL ngẫu nhiên 12–18 phút.
-                // Key không tồn tại: negative cache TTL ngắn 30 giây.
+                // Present key: randomized 12–18 min TTL.
+                // Missing key: short 30s negative cache TTL.
                 long ttlMs = loadedJson == null
                     ? 30_000L
                     : ThreadLocalRandom.current()
                         .nextLong(12 * 60_000L, 18 * 60_000L + 1);
 
-                // Nếu lease đã hết hạn, script trả 0 và KHÔNG ghi cache.
+                // If lease expired, script returns 0 and skips cache write.
                 Long published = redis.execute(
                     PUBLISH_IF_OWNER,
                     List.of(dataKey, lockKey),
@@ -228,16 +228,16 @@ public final class ProductCache {
                     Long.toString(ttlMs)
                 );
 
-                // Kể cả published == 0, kết quả vừa truy vấn vẫn có thể
-                // trả cho request hiện tại theo chính sách dữ liệu của API.
+                // Even if published == 0, freshly loaded result may still satisfy
+                // the current request depending on API freshness policy.
                 return loadedJson;
             } finally {
-                // An toàn cả khi script publish đã xóa lock.
+                // Safe even if publish script already deleted the lock.
                 redis.execute(RELEASE_IF_OWNER, List.of(lockKey), token);
             }
         }
 
-        // Request thua tranh chấp không tự gọi database.
+        // Contention losers never hit the database directly.
         long deadline = System.nanoTime()
             + TimeUnit.MILLISECONDS.toNanos(WAIT_BUDGET_MS);
         while (System.nanoTime() < deadline) {
@@ -254,7 +254,7 @@ public final class ProductCache {
             }
         }
 
-        // Ánh xạ thành HTTP 503/429 + Retry-After ở tầng API tùy ngữ cảnh.
+        // Map to HTTP 503/429 + Retry-After at API tier per context.
         throw new CacheRefreshBusyException(
             "Product cache is being refreshed: " + productId
         );
@@ -280,7 +280,7 @@ public final class ProductCache {
 }
 ```
 
-Ví dụ gọi từ service:
+Service invocation example:
 
 ```java
 String productJson = productCache.getProductJson(
@@ -289,144 +289,144 @@ String productJson = productCache.getProductJson(
 );
 ```
 
-Các điểm quan trọng khi tích hợp:
+Key integration notes:
 
-- `loadFromDb` phải chỉ **đọc hoặc dựng dữ liệu cache**, không thực hiện thanh toán, cộng tiền hay tạo đơn hàng. Lease có thể hết hạn khiến hơn một tiến trình load trong một số tình huống lỗi; tác vụ có side effect cần idempotency và ràng buộc nhất quán riêng.
-- `WAIT_BUDGET_MS` (1.200 ms) và `LOCK_LEASE` (5 giây) chỉ là **giá trị minh họa**. Phải đo p99 thực tế; nếu nhiều lần load bình thường lâu hơn thời gian chờ, request thua khóa sẽ gặp 503/429 dù chủ khóa vẫn hoạt động.
-- Việc trả `loadedJson` khi `published == 0` chỉ phù hợp nếu kết quả database còn có thể phục vụ request hiện tại. Với dữ liệu cần độ mới nghiêm ngặt, phải đọc lại phiên bản hiện hành hoặc báo retry.
-- Marker không tồn tại cho phép cache kết quả `null` trong 30 giây. Không dùng marker này cho lỗi timeout/database: **lỗi truy vấn không có nghĩa bản ghi không tồn tại**.
-- Cần đặt timeout cho database, kết nối Redis và API. Nếu Redis mất kết nối, không chuyển mặc định tất cả cache miss sang database vô giới hạn; dùng bulkhead, circuit breaker và giới hạn đồng thời để bảo vệ nguồn.
-- Với nhiều request cùng khóa trong một JVM, có thể thêm `ConcurrentHashMap<Key, CompletableFuture<Value>>` để gom chúng lại trước khi đụng đến Redis. Phải xóa entry khỏi map khi future hoàn thành hoặc lỗi, tránh giữ kết quả vĩnh viễn ngoài TTL.
+- `loadFromDb` must only **read or build cached data**, never execute payments, credit balances, or place orders. Lease expiry can allow overlapping loads in failure cases; operations with side effects require independent idempotency and transactional constraints.
+- `WAIT_BUDGET_MS` (1,200 ms) and `LOCK_LEASE` (5 s) are **illustrative values**. Measure actual p99 load times; if normal loads take longer than the wait budget, waiters fail with 503/429 while the holder is still working.
+- Returning `loadedJson` when `published == 0` is safe only if that DB result still satisfies the current request's freshness policy. For strict freshness, re-read the current version or signal retry.
+- The absent marker caches confirmed `null` results for 30 seconds. Never store this marker on DB errors or timeouts: **a query failure does not mean the record does not exist**.
+- Enforce timeouts on DB, Redis, and API calls. When Redis goes unreachable, do not fall back all misses to the DB unboundedly; use bulkheads, circuit breakers, and concurrency caps to shield the origin.
+- For high intra-JVM concurrency on one key, add `ConcurrentHashMap<Key, CompletableFuture<Value>>` to coalesce threads before touching Redis. Always remove entries on completion or failure so values never outlive TTL.
 
-Ở tầng HTTP, chỉ nên phát `Retry-After` khi có chiến lược retry phù hợp và có jitter. Việc đồng loạt retry ngay khi nhận lỗi có thể tái tạo stampede ở một thời điểm khác.
+At the HTTP layer, emit `Retry-After` only with jittered client retry policies. Synchronized client retries can simply recreate the stampede moments later.
 
-## 5. Stale-while-revalidate: làm mới mà không bắt request chờ
+## 5. Stale-While-Revalidate: Refresh Without Blocking Requests
 
-Distributed lock theo cache miss phù hợp khi dữ liệu cũ không thể dùng hoặc khi giá trị chỉ được khởi tạo lần đầu. Với nội dung đọc nhiều và chấp nhận trễ một khoảng nhỏ, **stale-while-revalidate** (SWR) thường cho trải nghiệm tốt hơn.
+Distributed miss locks suit data where stale copies cannot be served or on initial cold fills. For read-heavy content tolerating brief lag, **stale-while-revalidate** (SWR) delivers smoother latency.
 
-Thay vì để Redis xóa dữ liệu ngay ở thời điểm cần làm mới, lưu thêm thời điểm hết hạn logic:
+Instead of letting Redis purge the entry when refresh becomes due, embed logical expiry timestamps:
 
 ```json
 {
-  "value": {"id": 42, "name": "Bàn phím"},
+  "value": {"id": 42, "name": "Keyboard"},
   "freshUntilEpochMs": 1795942800000,
   "staleUntilEpochMs": 1795943100000
 }
 ```
 
-Các con số trên chỉ minh họa cấu trúc. Quy tắc sử dụng là:
+Numbers above illustrate the structure. Serving rules:
 
-| Trạng thái | Điều kiện theo đồng hồ hệ thống | Hành vi |
+| State | Clock Condition | Behavior |
 | --- | --- | --- |
-| Fresh | `now < freshUntil` | Trả dữ liệu ngay, không làm mới |
-| Stale còn được phép | `freshUntil ≤ now < staleUntil` | Trả dữ liệu cũ ngay; một tác nhân cố giành quyền refresh ở nền |
-| Hết hạn cứng | `now ≥ staleUntil` hoặc Redis đã mất giá trị | Không tiếp tục trả stale; áp dụng đường cache miss có phối hợp |
+| Fresh | `now < freshUntil` | Return data immediately, no refresh |
+| Allowed stale | `freshUntil ≤ now < staleUntil` | Return stale data immediately; one actor attempts background refresh |
+| Hard expired | `now ≥ staleUntil` or Redis key missing | Stop serving stale; run coordinated cache-miss path |
 
-TTL thực của key Redis nên bao phủ **toàn bộ cửa sổ stale**, có thể thêm một biên nhỏ cho vận hành; không đặt TTL thực đúng bằng `freshUntil` vì như vậy Redis sẽ xóa dữ liệu trước khi ứng dụng kịp phục vụ stale.
+Set Redis key's physical TTL to cover the **entire stale window** plus a small operational margin; never set physical TTL equal to `freshUntil`, or Redis deletes the key before stale reads can occur.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant S as Service
     participant R as Redis
     participant DB as Database
-    U->>S: Đọc sản phẩm 42
+    U->>S: Read product 42
     S->>R: GET data
-    R-->>S: stale nhưng chưa hard-expire
-    S-->>U: Trả stale ngay
+    R-->>S: stale but not hard-expired
+    S-->>U: Return stale immediately
     S->>R: SET refresh-lock token NX PX ...
-    Note over S,R: Chỉ chủ khóa kích hoạt refresh nền
-    S->>DB: Query phiên bản mới
-    DB-->>S: Dữ liệu mới
+    Note over S,R: Only lock holder runs background refresh
+    S->>DB: Query fresh version
+    DB-->>S: Fresh data
     S->>R: Lua publish-if-owner
 ```
 
-Khi triển khai bất đồng bộ, request chỉ **đưa tác vụ refresh vào executor/queue có giới hạn** rồi trả stale. Worker thực hiện double-check, lock và publish. Không khởi tạo một thread cho mỗi request; đặt giới hạn số job, deduplicate theo khóa và xử lý khi hàng đợi đầy. Nếu làm mới thất bại, giữ stale đến `staleUntil`, ghi nhận lỗi và retry theo backoff có jitter. Khi quá hạn cứng, hệ thống cần từ chối hoặc truy vấn nguồn có kiểm soát theo chính sách độ mới.
+For asynchronous execution, the request simply **submits a refresh task to a bounded executor/queue** and returns stale data. The worker performs double-check, lock, and publish. Never spawn an unbounded thread per request; cap queue depth, deduplicate per key, and handle queue-full rejections. If refresh fails, retain stale data until `staleUntil`, log metrics, and retry with jittered backoff. Past hard expiry, reject or perform bounded origin loading per freshness policy.
 
-Lưu ý rằng SWR không phù hợp mặc định với số dư tài khoản, quyền truy cập vừa bị thu hồi và thông tin có hệ quả tài chính hoặc bảo mật. Quy tắc độ mới phải xuất phát từ nghiệp vụ.
+Note that SWR is inappropriate by default for account balances, revoked permissions, or financially/security-sensitive state. Freshness contracts must come from business requirements.
 
-## 6. Các biện pháp giảm xác suất và mức độ stampede
+## 6. Reducing Stampede Likelihood and Blast Radius
 
-### TTL có jitter và refresh-ahead
+### TTL Jitter and Refresh-Ahead
 
-Nếu 50.000 khóa cùng được tạo bởi một job lúc 12:00 và cùng TTL 15 phút, chúng có thể hết hạn đồng loạt lúc 12:15. Thay vào đó, rải TTL quanh thời gian mục tiêu, ví dụ ngẫu nhiên trong khoảng 12–18 phút. **Jitter làm giảm đồng bộ hết hạn giữa nhiều khóa**, nhưng không ngăn các request cùng lao vào **một khóa rất nóng**; trường hợp đó vẫn cần singleflight, lock hoặc SWR.
+If a batch job writes 50,000 keys at 12:00 with an exact 15-minute TTL, all 50,000 expire together at 12:15. Spread TTL around the target instead, e.g., uniformly random over 12–18 minutes. **Jitter desynchronizes expiration across keys**, though it does not stop concurrent traffic from hitting **one very hot key**; that still needs singleflight, locking, or SWR.
 
-Với khóa nóng đã biết, một job có thể chủ động làm mới trước hạn (*refresh-ahead*). Job vẫn phải dùng cùng quy trình giành quyền và kiểm tra version để tránh tranh chấp với request hoặc tác nhân refresh khác. Không lập lịch làm mới mọi khóa lạnh: chi phí làm mới có thể vượt lợi ích cache.
+For known hot keys, a scheduled job can proactively refresh before expiration (*refresh-ahead*). That job must use the same lock acquisition and version checks to avoid racing live requests or other refreshers. Do not schedule refreshes for cold keys: background work may cost more than caching saves.
 
-### Negative caching và chống retry dồn dập
+### Negative Caching and Retry Surge Control
 
-Với khóa chưa tồn tại ở database, cache một marker ngắn hạn (ví dụ 30 giây) để những request cùng tìm một ID sai không dồn xuống nguồn. Phân biệt rõ `not found` với lỗi kết nối hoặc timeout. Đối với request chờ, sử dụng khoảng nghỉ có jitter và deadline; nếu đã chờ quá ngân sách thì áp dụng backpressure, không cho phép hàng nghìn thread tiếp tục giữ kết nối hoặc retry liên tục.
+For keys absent in the DB, cache a short-lived marker (e.g., 30 seconds) so repeated requests for invalid IDs do not hammer the origin. Separate `not found` from connection errors or timeouts. Waiting requests should use jittered sleeps and strict deadlines; once budgets expire, apply backpressure instead of letting thousands of threads hold connections or hammer retries.
 
-### Giới hạn tải tại nhiều tầng
+### Multi-Tier Load Limits
 
-Một khóa theo từng ID chỉ giải quyết tranh chấp của chính ID đó. Nếu hàng nghìn ID hết hạn gần nhau, các chủ khóa vẫn có thể cùng đánh vào database. Thêm semaphore giới hạn số lần rebuild đồng thời, connection-pool budget và rate limit xuống nguồn. Khi nguồn đã quá tải, ưu tiên stale trong cửa sổ cho phép hoặc phản hồi quá tải theo hợp đồng API.
+A per-ID lock resolves contention only for that ID. If thousands of distinct IDs expire closely, lock holders can still saturate the database. Add a global semaphore capping concurrent rebuilds, connection-pool budgets, and origin rate limits. When the origin saturates, prefer allowed stale data or overload rejections per API contract.
 
-## 7. Các race condition và lỗi phải tính đến
+## 7. Race Conditions and Failures to Account For
 
-| Tình huống | Rủi ro | Cách xử lý |
+| Scenario | Risk | Handling |
 | --- | --- | --- |
-| Hai request miss cùng lúc | Cả hai xuống database | `SET NX PX`, double-check sau khi giành khóa |
-| Chủ khóa chết trước khi ghi cache | Khóa có thể chặn refresh | Lease tự hết hạn; request sau có thể giành quyền |
-| Load chậm hơn lease | Chủ cũ ghi đè kết quả chủ mới | Lua publish kiểm tra token; timeout hoặc gia hạn lease có kiểm tra sở hữu |
-| Redis failover hoặc mạng phân đoạn | Có thể có tác nhân tin rằng mình đang sở hữu khóa | Xem lock là phối hợp best effort; dùng version/fencing ở hệ thống nguồn nếu cần |
-| Database trả lỗi | Nhầm lỗi thành kết quả “không tồn tại” | Chỉ negative-cache `not found` đã xác nhận |
-| Request thua khóa chờ vô hạn | Hết thread, tăng latency dây chuyền | Deadline, backoff có jitter, stale hợp lệ hoặc từ chối có kiểm soát |
-| Cập nhật dữ liệu nguồn khi đang rebuild | Bản snapshot cũ có thể ghi cache sau khi dữ liệu đã thay đổi | Version trên payload, CAS/version check, hoặc phối hợp invalidate theo version |
-| Nhiều khóa cùng hard-expire | Database vẫn bị bão hòa dù mỗi khóa chỉ một loader | TTL jitter, refresh-ahead chọn lọc, bulkhead toàn cục |
+| Concurrent misses | Both query DB | `SET NX PX`, double-check after lock acquisition |
+| Lock holder crashes pre-publish | Lock blocks refresh | Lease expires automatically; next request acquires lock |
+| Load outlasts lease | Old holder overwrites newer holder's result | Lua publish checks token; timeouts or token-checked lease extension |
+| Redis failover or network split | Multiple actors may think they hold the lock | Treat locks as best-effort coordination; enforce version/fencing at origin if needed |
+| Database errors | Misclassified as "not found" | Negative-cache only confirmed `not found` results |
+| Contention losers wait forever | Thread exhaustion, cascading latency | Deadlines, jittered backoff, valid stale fallback, or controlled rejection |
+| Origin updated mid-rebuild | Stale snapshot written after change | Version in payload, CAS/version checks, or versioned invalidation |
+| Many keys hard-expire together | DB saturated despite 1 loader per key | TTL jitter, selective refresh-ahead, global bulkhead |
 
-Đặc biệt chú ý cuộc đua giữa **write/invalidate** và **cache rebuild**:
+Pay special attention to the race between **write/invalidation** and **cache rebuild**:
 
 ```text
-T1: Loader đọc database: product.version = 7
-T2: API sửa sản phẩm trong database: version = 8
-T3: API DEL cache
-T4: Loader (vẫn đang có lock refresh) SET cache version = 7
+T1: Loader reads database: product.version = 7
+T2: API updates product in database: version = 8
+T3: API DELs cache
+T4: Loader (still holding refresh lock) SETs cache version = 7
 ```
 
-Token khóa refresh không ngăn được tình huống này vì loader vẫn có thể sở hữu khóa hợp lệ. Nếu cần đảm bảo cache không đi lùi phiên bản, một cách là lưu `version` trong payload và chỉ phát hành khi phiên bản mới không nhỏ hơn phiên bản đang có, đồng thời đồng bộ đường ghi/invalidate theo version. Trường hợp giá trị cache bị `DEL` ở T3, chỉ so sánh với **giá trị đang có trong cache** chưa đủ để biết phiên bản mới nhất ở database; thiết kế cần nguồn version có thẩm quyền hoặc một giao thức phối hợp với đường ghi. Một lựa chọn khác là chấp nhận độ trễ nhất định, TTL đủ ngắn và dùng cơ chế invalidation đáng tin cậy. Mức nhất quán phải được định nghĩa trước khi triển khai.
+A refresh lock token does not prevent this because the loader still holds a valid lock. To prevent version regressions, embed `version` in payloads and allow writes only if the new version is not lower than the current one, coordinating writes/invalidations with versioning. Because T3 deleted the cached key, comparing only against **whatever remains in cache** cannot tell you the latest DB version; you need an authoritative version source or write-path coordination. Alternatively, accept bounded lag with short TTLs and reliable invalidation. Define your consistency target before building.
 
-## 8. Quan sát và kiểm thử hành vi chịu tải
+## 8. Observing and Load-Testing Behavior
 
-Tỷ lệ hit trung bình không đủ để phát hiện stampede: hệ thống có thể đạt 99% hit ratio nhưng vẫn làm database quá tải đúng vào một đỉnh hết hạn. Theo dõi theo loại khóa và theo khoảng thời gian ngắn:
+Average hit ratio hides stampedes: a system can average a 99% hit ratio while crushing the DB during brief expiry spikes. Track metrics by key family over short windows:
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question Answered |
 | --- | --- |
-| `cache_hit_total`, `cache_miss_total`, `stale_served_total` | Có bao nhiêu request dùng fresh, miss hoặc stale? |
-| `refresh_started_total`, `refresh_completed_total`, `refresh_failed_total` | Tần suất load nguồn và tỷ lệ refresh lỗi? |
-| `lock_contended_total`, `lock_acquired_total` | Có nhiều request cùng tranh một khóa? |
-| `publish_not_owner_total` | Có thường xuyên mất lease trước lúc ghi cache? |
-| `refresh_duration_ms` (p50/p95/p99) | Lease và ngân sách chờ có phù hợp độ trễ nguồn? |
-| `cache_wait_duration_ms`, `refresh_busy_total` | Người dùng phải chờ hoặc bị từ chối bao lâu? |
-| DB QPS, active connections, queue depth | Có giảm được tải và không chuyển nghẽn từ Redis sang database? |
-| `stale_age_ms`, số lần vượt hard TTL | Có vi phạm yêu cầu độ mới dữ liệu? |
+| `cache_hit_total`, `cache_miss_total`, `stale_served_total` | How many requests hit fresh, miss, or stale paths? |
+| `refresh_started_total`, `refresh_completed_total`, `refresh_failed_total` | How often do origin loads occur and fail? |
+| `lock_contended_total`, `lock_acquired_total` | Are many requests contending on one lock? |
+| `publish_not_owner_total` | Are leases expiring too often before publish? |
+| `refresh_duration_ms` (p50/p95/p99) | Do lease and wait budgets fit origin latency? |
+| `cache_wait_duration_ms`, `refresh_busy_total` | How long do users wait or get rejected? |
+| DB QPS, active connections, queue depth | Is origin protected rather than bottlenecked? |
+| `stale_age_ms`, hard-TTL breach count | Are freshness limits respected? |
 
-Hạn chế gắn nhãn metric bằng **ID khóa tùy ý** vì cardinality cực lớn. Nên đo theo loại key, dịch vụ, trạng thái và theo dõi top hot keys bằng log/sampling hoặc công cụ chuyên dụng.
+Avoid tagging metrics with **arbitrary key IDs** due to cardinality explosion. Tag by key family, service, and status, while tracking top hot keys via sampling or dedicated tooling.
 
-Kịch bản kiểm thử có giá trị:
+High-value test scenarios:
 
-1. **Burst cùng khóa:** xóa một khóa rồi gửi 200–1.000 request đồng thời từ nhiều pod; trong điều kiện bình thường chỉ kỳ vọng khoảng một lần truy vấn nguồn cho chu kỳ làm mới, đồng thời đo p99 latency và số request bị quá ngân sách chờ.
-2. **Crash:** dừng process đang giữ khóa trước khi publish; xác minh lease hết hạn và request sau tiếp tục làm mới được.
-3. **Hết lease:** cố tình để loader A chạy quá lease, cho B làm mới; xác minh A không ghi đè cache của B và không xóa khóa B.
-4. **Negative cache:** cho nhiều request cùng tìm ID không tồn tại; kiểm tra marker, TTL ngắn và không cache lỗi database.
-5. **Redis lỗi và database chậm:** giả lập ngắt kết nối/timeout; xác minh giới hạn đồng thời, deadline và hành vi fallback.
-6. **Cập nhật đồng thời:** sửa dữ liệu nguồn trong khi một loader đang rebuild; kiểm tra hợp đồng version/invalidation đã chọn.
-7. **Redis Cluster:** xác minh hai key dùng trong Lua cùng hash slot; thử script trên cluster thật hoặc môi trường tương đương.
+1. **Single-key burst:** delete a key and send 200–1,000 concurrent requests across pods; under normal operation expect roughly one origin query per refresh cycle, measuring p99 latency and wait-budget timeouts.
+2. **Crash:** kill a lock-holding process mid-load; verify lease expiry lets subsequent requests refresh.
+3. **Lease expiry:** force loader A past its lease so B refreshes; confirm A neither overwrites B's cache nor deletes B's lock.
+4. **Negative cache:** flood requests for a missing ID; verify marker creation, short TTL, and that DB errors are not negative-cached.
+5. **Redis outage and slow DB:** inject disconnects/timeouts; confirm concurrency caps, deadlines, and fallback behavior.
+6. **Concurrent update:** mutate origin data while a loader rebuilds; verify your versioning/invalidation contract holds.
+7. **Redis Cluster:** confirm Lua key pairs map to the same hash slot; test scripts against a real cluster or equivalent setup.
 
-Không đặt mục tiêu “mỗi cache miss luôn đúng một truy vấn” trong mọi tình huống lỗi. Lease expiration, process crash và retry có thể tạo thêm lần load; mục tiêu thực tế là **giảm truy vấn trùng lặp khi hoạt động bình thường, giới hạn sự khuếch đại khi xảy ra lỗi và bảo vệ tính nhất quán đã cam kết**.
+Never aim for "strictly one DB query per miss under all failures." Lease timeouts, crashes, and retries can produce occasional extra loads; the realistic goal is **curbing duplicate queries in normal operation, bounding amplification during failures, and honoring your consistency contract**.
 
-## 9. Gợi ý chọn giải pháp theo tình huống
+## 9. Solution Matrix by Use Case
 
-| Nhu cầu | Thiết kế đề xuất |
+| Requirement | Recommended Design |
 | --- | --- |
-| Một ứng dụng Java duy nhất, dữ liệu load nhanh | Singleflight cục bộ + TTL có jitter |
-| Nhiều pod cùng đọc một khóa nóng, không cho phép stale | Singleflight cục bộ + Redis lock theo khóa + double-check + bounded wait |
-| Trang danh mục đọc nhiều, có thể stale 1–5 phút | SWR với soft/hard TTL + refresh nền có giới hạn + Redis lock |
-| Sản phẩm không tồn tại thường bị truy vấn lặp | Negative caching TTL ngắn + giới hạn truy vấn |
-| Hàng nghìn khóa có thể cùng hết hạn | TTL jitter + bulkhead giới hạn số lần rebuild toàn hệ thống |
-| Dữ liệu cần nhất quán mạnh khi cập nhật | Version/transaction tại hệ thống nguồn; cache chỉ là bản sao và refresh phải tuân thủ giao thức version |
+| Single Java instance, fast loads | Local singleflight + TTL with jitter |
+| Multi-pod hot key, staleness disallowed | Local singleflight + per-key Redis lock + double-check + bounded wait |
+| Read-heavy catalog tolerating 1–5 min lag | SWR with soft/hard TTL + bounded background refresh + Redis lock |
+| Missing products queried repeatedly | Short-TTL negative caching + query limits |
+| Thousands of keys expiring together | TTL jitter + global rebuild concurrency bulkhead |
+| Strong consistency on updates | Origin versioning/transactions; cache is a copy obeying version protocol |
 
-### Bài tập vận dụng
+### Applied Exercise
 
-Thiết kế cache cho API `GET /products/{id}` chạy trên 8 pod, một sản phẩm bán chạy nhận 3.000 request/giây, thời gian đọc database p99 là 400 ms và người dùng chấp nhận giá trị danh mục cũ tối đa 60 giây. Hãy xác định soft TTL, hard TTL, thời hạn lease, cách phát hành dữ liệu có token, ngân sách chờ khi cache hoàn toàn trống và giới hạn số tác vụ refresh đồng thời. Sau đó mô phỏng hai lỗi: chủ khóa bị dừng giữa chừng, và database cập nhật sản phẩm trong lúc loader đang chạy. Giải thích kết quả mong đợi dựa trên dữ liệu stale, ownership và version.
+Design a cache for `GET /products/{id}` running across 8 pods, where a flash-sale item receives 3,000 requests/second, p99 DB read latency is 400 ms, and users tolerate catalog staleness up to 60 seconds. Specify soft TTL, hard TTL, lease duration, token-checked publishing, wait budget on a completely empty cache, and concurrent refresh limits. Then trace two failures: the lock holder crashes mid-refresh, and the DB updates the product while a loader is in flight. Explain expected outcomes in terms of staleness, ownership, and versioning.
 
-Một thiết kế tốt giúp database nhận **ít công việc tái tạo trùng nhau**, giữ độ trễ đọc ổn định lúc hết TTL và làm rõ điều gì xảy ra khi khóa làm mới hoặc nguồn dữ liệu gặp sự cố.
+A solid design ensures the database performs **minimal redundant rebuild work**, keeps read latency stable across TTL expirations, and defines clear behavior when refresh locks or origins fail.

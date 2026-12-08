@@ -1,165 +1,165 @@
-# Thông lượng, độ trễ trung bình, percentile và phần đuôi phân phối
+# Throughput, Average Latency, Percentiles, and Distribution Tails
 
-Trong module **Computer Science System Foundations**, hiệu năng hệ thống được đánh giá bằng cách quan sát lượng công việc hệ thống hoàn thành và thời gian người dùng phải chờ. Hai đại lượng thường được dùng là **thông lượng** (*throughput*) và **độ trễ** (*latency*). Tuy nhiên, chỉ nhìn vào thông lượng và độ trễ trung bình có thể bỏ sót những yêu cầu chậm bất thường. Các percentile như p50, p95 và p99 giúp mô tả phân phối độ trễ, đặc biệt là **phần đuôi** (*tail*) nơi những yêu cầu chậm nhất tập trung.
+In the **Computer Science System Foundations** module, system performance is evaluated by observing how much work the system completes and how long users must wait. Two commonly used metrics are **throughput** and **latency**. However, looking only at throughput and average latency can miss abnormally slow requests. Percentiles such as p50, p95, and p99 help describe the latency distribution, especially the **tail** where the slowest requests cluster.
 
-Một dịch vụ có thể xử lý hàng nghìn yêu cầu mỗi giây nhưng vẫn khiến một nhóm người dùng phải chờ nhiều giây. Ngược lại, một dịch vụ có độ trễ thấp khi tải nhẹ có thể suy giảm mạnh khi hàng đợi tăng. Muốn đánh giá đúng, cần đọc các chỉ số cùng nhau, đo trong điều kiện đại diện và hiểu cách phân phối thời gian phản hồi thay đổi theo tải.
+A service might process thousands of requests per second yet still force a subset of users to wait several seconds. Conversely, a service with low latency at light load can degrade sharply as queues build up. To evaluate accurately, you need to read metrics together, measure under representative conditions, and understand how the response-time distribution shifts with load.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa throughput, latency và phân biệt thời gian xử lý với thời gian phản hồi đầu-cuối.
-- Tính thông lượng từ số lượng công việc hoàn thành trong một khoảng thời gian.
-- Giải thích trung bình, median và percentile như p50, p95, p99.
-- Đọc biểu đồ phân phối độ trễ và nhận diện tail latency.
-- Giải thích vì sao một số ít yêu cầu chậm có thể ảnh hưởng lớn đến trải nghiệm và hệ thống phân tán.
-- Mô tả mối liên hệ giữa tải, hàng đợi, throughput và latency.
-- Thiết kế phép đo hiệu năng có mẫu đủ lớn, ranh giới đo rõ ràng và tải thử nghiệm phù hợp.
-- Tránh các lỗi như lấy trung bình của percentile, bỏ qua lỗi yêu cầu hoặc gặp coordinated omission trong kiểm thử tải.
+- Define throughput and latency, and distinguish processing time from end-to-end response time.
+- Calculate throughput from the amount of work completed over a time interval.
+- Explain mean, median, and percentiles such as p50, p95, and p99.
+- Read latency distribution charts and identify tail latency.
+- Explain why a small number of slow requests can heavily affect user experience and distributed systems.
+- Describe the relationship between load, queueing, throughput, and latency.
+- Design performance measurements with sufficient sample sizes, clear measurement boundaries, and appropriate test loads.
+- Avoid mistakes such as averaging percentiles, ignoring failed requests, or falling into coordinated omission during load testing.
 
-## 1. Hai câu hỏi cốt lõi khi đo hiệu năng
+## 1. Two Core Questions When Measuring Performance
 
-Khi đánh giá một hệ thống, trước tiên hãy xác định hai điều:
+When evaluating a system, first establish two things:
 
-- Hệ thống hoàn thành được bao nhiêu công việc trong một đơn vị thời gian?
-- Một công việc mất bao lâu từ lúc bắt đầu đến khi hoàn tất?
+- How much work does the system complete per unit of time?
+- How long does a single unit of work take from start to finish?
 
-Câu hỏi thứ nhất dẫn đến thông lượng; câu hỏi thứ hai dẫn đến độ trễ. Hai đại lượng có liên hệ với nhau nhưng không thể thay thế nhau.
+The first question leads to throughput; the second leads to latency. The two quantities are related, but neither can replace the other.
 
-### Thông lượng (throughput)
+### Throughput
 
-**Thông lượng** là lượng công việc hệ thống hoàn thành trong một đơn vị thời gian. Tùy loại hệ thống, công việc có thể là yêu cầu, giao dịch, thông điệp, tác vụ, byte hoặc bản ghi.
+**Throughput** is the amount of work a system completes per unit of time. Depending on the system, a unit of work can be a request, transaction, message, task, byte, or record.
 
-Ví dụ về đơn vị:
+Examples of units:
 
-- 800 request/second (RPS): 800 yêu cầu hoàn thành mỗi giây.
-- 120 transaction/second (TPS): 120 giao dịch hoàn thành mỗi giây.
-- 250 MB/s: 250 megabyte dữ liệu được xử lý hoặc truyền mỗi giây.
-- 40 job/minute: 40 công việc hoàn tất mỗi phút.
+- 800 requests/second (RPS): 800 requests completed every second.
+- 120 transactions/second (TPS): 120 transactions completed every second.
+- 250 MB/s: 250 megabytes of data processed or transferred every second.
+- 40 jobs/minute: 40 jobs completed every minute.
 
-Nếu hệ thống hoàn thành \(N\) yêu cầu trong khoảng thời gian \(\Delta t\), thông lượng trung bình trong khoảng đó là:
+If a system completes \(N\) requests over a time interval \(\Delta t\), the average throughput over that interval is:
 
 \[
 X = \frac{N}{\Delta t}
 \]
 
-Ví dụ, một dịch vụ hoàn thành 12.000 yêu cầu trong 60 giây:
+For example, if a service completes 12,000 requests in 60 seconds:
 
 \[
-X = \frac{12.000}{60} = 200\ \text{request/second}
+X = \frac{12,000}{60} = 200\ \text{requests/second}
 \]
 
-Khi báo cáo thông lượng, cần nói rõ đang đếm yêu cầu được gửi, yêu cầu được hệ thống tiếp nhận hay yêu cầu hoàn tất thành công. Với dịch vụ có lỗi, chỉ đếm số lần gửi có thể khiến thông lượng trông cao dù nhiều yêu cầu không tạo ra kết quả hữu ích. Nên báo cáo đồng thời tốc độ yêu cầu đến, tốc độ hoàn tất thành công và tỷ lệ lỗi.
+When reporting throughput, specify whether you are counting requests sent, requests admitted by the system, or requests completed successfully. For a service experiencing errors, counting only sent attempts can make throughput appear high even when many requests produce no useful result. You should report arrival rate, successful completion rate, and error rate together.
 
-### Độ trễ (latency)
+### Latency
 
-**Độ trễ** là thời gian từ một mốc bắt đầu được xác định đến khi công việc hoàn tất tại mốc kết thúc được xác định. Với API, latency thường được đo từ lúc client bắt đầu gửi yêu cầu đến khi client nhận đủ phản hồi. Với một thành phần nội bộ, ranh giới đo có thể là từ lúc yêu cầu vào hàng đợi đến lúc xử lý xong.
+**Latency** is the time from a defined start point until work finishes at a defined end point. For an API, latency is often measured from when the client begins sending a request until the client receives the full response. For an internal component, the measurement boundary might be from when a request enters a queue until processing finishes.
 
-Độ trễ có thể gồm nhiều thành phần:
+Latency can include many components:
 
-- Thời gian chờ trong hàng đợi.
-- Thời gian CPU thực thi logic.
-- Thời gian chờ khóa hoặc tài nguyên dùng chung.
-- Thời gian đọc/ghi bộ nhớ, cache hoặc thiết bị lưu trữ.
-- Thời gian truyền dữ liệu qua mạng.
-- Thời gian tuần tự hóa, giải tuần tự hóa và xử lý ở các dịch vụ phụ thuộc.
+- Time waiting in a queue.
+- CPU time executing logic.
+- Time waiting on locks or shared resources.
+- Time reading/writing memory, caches, or storage devices.
+- Time transmitting data over the network.
+- Time spent on serialization, deserialization, and processing in downstream dependencies.
 
-Vì vậy, một phép đo chỉ tính thời gian CPU trong hàm không đại diện cho latency đầu-cuối mà người dùng cảm nhận. Khi so sánh hai con số latency, cần bảo đảm chúng có cùng ranh giới bắt đầu và kết thúc.
+Therefore, a measurement that only captures CPU time inside a function does not represent the end-to-end latency perceived by the user. When comparing two latency figures, make sure they share the same start and end boundaries.
 
-## 2. Độ trễ trung bình và giới hạn của nó
+## 2. Average Latency and Its Limitations
 
-**Độ trễ trung bình** (*mean latency*) được tính bằng tổng thời gian của tất cả mẫu chia cho số mẫu:
+**Mean latency** (*average latency*) is calculated by dividing the sum of all sample durations by the number of samples:
 
 \[
 \bar{t} = \frac{t_1 + t_2 + \cdots + t_n}{n}
 \]
 
-Giả sử có 5 yêu cầu với độ trễ lần lượt là 20, 25, 30, 35 và 90 mili giây. Độ trễ trung bình là:
+Suppose there are 5 requests with latencies of 20, 25, 30, 35, and 90 milliseconds. The mean latency is:
 
 \[
 \bar{t} = \frac{20 + 25 + 30 + 35 + 90}{5} = 40\ \text{ms}
 \]
 
-Trung bình hữu ích khi cần một con số tổng quát để so sánh mức tiêu thụ thời gian trong cùng điều kiện đo. Nhưng nó nhạy với các giá trị rất lớn và không cho biết phần lớn yêu cầu nằm ở đâu.
+The mean is useful when you need a single summary number to compare overall time consumption under identical measurement conditions. However, it is sensitive to extreme values and does not show where the majority of requests fall.
 
-Một ví dụ khác có 1.000 yêu cầu:
+Consider another example with 1,000 requests:
 
-- 980 yêu cầu hoàn tất trong 50 ms.
-- 20 yêu cầu hoàn tất trong 1.000 ms.
+- 980 requests finish in 50 ms.
+- 20 requests finish in 1,000 ms.
 
-Độ trễ trung bình là:
+The mean latency is:
 
 \[
-\bar{t} = \frac{980 \times 50 + 20 \times 1.000}{1.000} = 69\ \text{ms}
+\bar{t} = \frac{980 \times 50 + 20 \times 1,000}{1,000} = 69\ \text{ms}
 \]
 
-Con số 69 ms không cho thấy rõ rằng 2% yêu cầu phải chờ một giây. Nếu chỉ công bố trung bình, nhóm vận hành có thể bỏ qua một vấn đề ảnh hưởng nghiêm trọng đến một nhóm người dùng.
+The figure 69 ms does not make it obvious that 2% of requests had to wait one full second. By reporting only the mean, an operations team can overlook an issue severely affecting a subset of users.
 
-### Median (trung vị, p50)
+### Median (p50)
 
-**Median** là giá trị ở giữa sau khi sắp xếp các mẫu theo thứ tự tăng dần. Khoảng một nửa số mẫu có latency nhỏ hơn hoặc bằng median và khoảng một nửa có latency lớn hơn hoặc bằng giá trị đó. Median thường được gọi là **p50**.
+The **median** is the middle value after sorting samples in ascending order. Roughly half of the samples have latency less than or equal to the median, and roughly half have latency greater than or equal to it. The median is commonly referred to as **p50**.
 
-Trong ví dụ 1.000 yêu cầu trên, p50 là 50 ms. Điều này cho biết yêu cầu điển hình ở giữa phân phối khá nhanh, nhưng không nói rằng tất cả yêu cầu đều nhanh. Để nhìn phần chậm, cần thêm các percentile cao hơn.
+In the 1,000-request example above, p50 is 50 ms. This indicates that the typical request in the middle of the distribution is quite fast, but does not imply that all requests are fast. To see the slow portion, higher percentiles are required.
 
-## 3. Percentile là gì?
+## 3. What Is a Percentile?
 
-**Percentile** (*phân vị*) là giá trị mà một tỷ lệ phần trăm mẫu không vượt quá. Với latency:
+A **percentile** is a value below which a given percentage of samples fall. For latency:
 
-- **p50:** 50% mẫu có latency không lớn hơn giá trị này.
-- **p90:** 90% mẫu có latency không lớn hơn giá trị này.
-- **p95:** 95% mẫu có latency không lớn hơn giá trị này.
-- **p99:** 99% mẫu có latency không lớn hơn giá trị này.
-- **p99.9:** 99,9% mẫu có latency không lớn hơn giá trị này.
+- **p50:** 50% of samples have latency no greater than this value.
+- **p90:** 90% of samples have latency no greater than this value.
+- **p95:** 95% of samples have latency no greater than this value.
+- **p99:** 99% of samples have latency no greater than this value.
+- **p99.9:** 99.9% of samples have latency no greater than this value.
 
-Ví dụ, nếu p95 = 180 ms thì có khoảng 95% yêu cầu hoàn tất trong 180 ms hoặc ít hơn; khoảng 5% còn lại chậm hơn. Nếu p99 = 900 ms thì khoảng 1% yêu cầu chậm hơn 900 ms. Percentile mô tả vị trí trong phân phối, không phải mức bảo đảm tuyệt đối cho mọi yêu cầu.
+For instance, if p95 = 180 ms, roughly 95% of requests completed in 180 ms or less, while the remaining ~5% were slower. If p99 = 900 ms, roughly 1% of requests were slower than 900 ms. Percentiles describe positions within a distribution, not an absolute guarantee for every request.
 
-### Cách tính percentile từ mẫu
+### Computing Percentiles from Samples
 
-Một cách tính đơn giản là sắp xếp \(n\) mẫu theo thứ tự tăng dần rồi lấy mẫu ở hạng tương ứng. Với quy ước *nearest rank*, hạng của percentile \(p\) (viết dưới dạng từ 0 đến 1) là:
+One simple calculation sorts \(n\) samples in ascending order and picks the sample at the corresponding rank. Under the *nearest rank* convention, the rank of percentile \(p\) (expressed between 0 and 1) is:
 
 \[
 r = \lceil p \times n \rceil
 \]
 
-Với 1.000 mẫu, p95 lấy giá trị ở hạng 950 và p99 lấy giá trị ở hạng 990 theo quy ước này. Các thư viện thống kê có thể dùng quy tắc nội suy khác nhau, nhất là khi số mẫu nhỏ. Vì vậy, khi so sánh báo cáo từ nhiều công cụ, cần biết cách công cụ tính percentile.
+With 1,000 samples, p95 takes the value at rank 950 and p99 takes the value at rank 990 under this convention. Statistical libraries may use different interpolation rules, especially when sample sizes are small. Therefore, when comparing reports across multiple tools, you need to know how each tool computes percentiles.
 
-Percentile cao cần đủ số mẫu. Nếu chỉ có 100 yêu cầu, p99 gần như phản ánh một trong những mẫu lớn nhất; nếu có 1.000 mẫu, p99 dựa vào vùng khoảng 10 mẫu cuối; nếu có một triệu mẫu, p99 dựa vào khoảng 10.000 mẫu cuối. Càng muốn quan sát phần đuôi rất sâu như p99.9 hoặc p99.99, càng cần lượng mẫu đủ lớn và phép đo ổn định.
+High percentiles require enough samples. With only 100 requests, p99 effectively reflects one of the very largest samples; with 1,000 requests, p99 is determined around the slowest 10 samples; with one million requests, p99 is anchored by roughly the slowest 10,000 samples. The deeper into the tail you want to observe—such as p99.9 or p99.99—the larger the sample count and the more stable the measurement must be.
 
-### Bảng minh họa
+### Illustrative Table
 
-Với tập dữ liệu gồm 980 yêu cầu ở 50 ms và 20 yêu cầu ở 1.000 ms, các giá trị theo quy ước nearest-rank là:
+For the dataset with 980 requests at 50 ms and 20 requests at 1,000 ms, the values under the nearest-rank convention are:
 
-| Chỉ số | Giá trị | Cách hiểu |
+| Metric | Value | Interpretation |
 |---|---:|---|
-| Trung bình | 69 ms | Thời gian trung bình của tất cả yêu cầu |
-| p50 | 50 ms | Ít nhất một nửa mẫu không vượt quá 50 ms |
-| p95 | 50 ms | 95% mẫu không vượt quá 50 ms |
-| p99 | 1.000 ms | 99% mẫu không vượt quá 1.000 ms; hạng 990 nằm trong nhóm chậm |
-| p99.9 | 1.000 ms | Phần đuôi rất chậm vẫn hiện rõ |
+| Mean | 69 ms | Average duration across all requests |
+| p50 | 50 ms | At least half the samples do not exceed 50 ms |
+| p95 | 50 ms | 95% of samples do not exceed 50 ms |
+| p99 | 1,000 ms | 99% of samples do not exceed 1,000 ms; rank 990 lies in the slow group |
+| p99.9 | 1,000 ms | The very slow tail remains clearly visible |
 
-Trong tập dữ liệu này, p95 cho thấy trải nghiệm của phần lớn yêu cầu, còn p99 cho thấy nhóm chậm. Hai con số cùng cần thiết để hiểu đầy đủ hơn phân phối.
+In this dataset, p95 shows the experience of most requests, while p99 exposes the slow group. Both numbers are needed to understand the distribution more completely.
 
-## 4. Phần đuôi phân phối và tail latency
+## 4. Distribution Tails and Tail Latency
 
-**Tail latency** là độ trễ ở phần đuôi chậm của phân phối, thường được quan sát bằng p95, p99, p99.9 hoặc các percentile cao hơn. Tail latency quan trọng vì một số ít yêu cầu chậm có thể gây ra trải nghiệm xấu, làm hàng đợi tích tụ hoặc kéo dài thời gian hoàn tất của một công việc lớn.
+**Tail latency** is the latency at the slow tail of a distribution, typically observed via p95, p99, p99.9, or higher percentiles. Tail latency matters because a small number of slow requests can create a poor user experience, cause queues to accumulate, or prolong the completion time of a larger job.
 
-Độ trễ trong hệ thống thực tế thường không phân phối đối xứng như một đường cong chuông đơn giản. Phần lớn yêu cầu có thể hoàn tất nhanh, nhưng một số ít gặp điều kiện bất lợi và kéo dài rất lâu. Những nguyên nhân thường gặp gồm:
+Latency in real-world systems is rarely symmetrically distributed like a simple bell curve. Most requests may finish quickly, while a small fraction encounter adverse conditions and drag out much longer. Common causes include:
 
-- **Hàng đợi tăng:** tải đến gần hoặc vượt khả năng xử lý khiến yêu cầu phải chờ.
-- **Cache miss:** dữ liệu không có trong cache và phải lấy từ cấp bộ nhớ chậm hơn.
-- **Tranh chấp tài nguyên:** nhiều luồng cùng chờ khóa, CPU, bộ nhớ, ổ đĩa hoặc kết nối mạng.
-- **Garbage collection hoặc pause:** runtime tạm dừng một phần công việc để thu gom bộ nhớ hoặc thực hiện tác vụ quản trị.
-- **I/O chậm:** một số lần đọc đĩa, gọi dịch vụ phụ thuộc hoặc truyền mạng mất lâu hơn bình thường.
-- **Tái truyền mạng:** mất gói có thể kích hoạt cơ chế truyền lại và làm tăng thời gian hoàn tất.
-- **Noisy neighbor:** một workload khác trên cùng máy chủ, máy ảo hoặc hạ tầng gây tranh chấp tài nguyên.
-- **Retry khuếch đại tải:** yêu cầu chậm kích hoạt retry, làm tăng thêm lưu lượng và khiến hệ thống càng quá tải.
+- **Queue growth:** load approaching or exceeding processing capacity forces requests to wait.
+- **Cache misses:** data is absent from cache and must be fetched from a slower memory tier.
+- **Resource contention:** multiple threads wait on locks, CPU, memory, disk, or network connections.
+- **Garbage collection or pauses:** the runtime pauses part of the work to reclaim memory or perform housekeeping tasks.
+- **Slow I/O:** certain disk reads, dependency calls, or network transfers take longer than usual.
+- **Network retransmissions:** packet loss triggers retransmission mechanisms and increases completion time.
+- **Noisy neighbors:** another workload on the same host, VM, or infrastructure contends for resources.
+- **Load-amplifying retries:** slow requests trigger retries, adding extra traffic and pushing the system further into overload.
 
-Một hệ thống có thể có p50 rất tốt nhưng p99 rất xấu. Khi đó, tối ưu thêm đường đi thông thường có thể đem lại ít lợi ích hơn việc tìm và xử lý nguyên nhân của những mẫu chậm.
+A system can have an excellent p50 yet a terrible p99. In such cases, further optimizing the common fast path may yield less benefit than finding and fixing the causes of the slow samples.
 
-### Minh họa phân phối độ trễ
+### Latency Distribution Illustration
 
 ```text
-Số yêu cầu
+Request count
   ^
   |       ******
   |      *********
@@ -169,45 +169,45 @@ Số yêu cầu
   |  *****************                    *
   | *******************                  **
   +------------------------------------------------> Latency
-      nhanh      p50      p95        p99       rất chậm
+       fast       p50      p95        p99     very slow
 ```
 
-Đây là hình minh họa khái niệm: phần lớn mẫu nằm ở vùng latency thấp, trong khi một số ít kéo dài sang bên phải tạo thành đuôi. Độ dài và hình dạng tail phụ thuộc workload, kiến trúc và tình trạng hệ thống.
+This is a conceptual illustration: most samples lie in the low-latency region, while a small number stretch out to the right, forming a tail. The length and shape of the tail depend on the workload, architecture, and system state.
 
-## 5. Vì sao tail latency quan trọng trong hệ phân tán?
+## 5. Why Tail Latency Matters in Distributed Systems
 
-Một yêu cầu đầu-cuối có thể cần gọi nhiều dịch vụ con song song. Nếu hệ thống chỉ trả kết quả sau khi tất cả dịch vụ con hoàn tất, thời gian phản hồi phụ thuộc vào dịch vụ chậm nhất.
+An end-to-end request may need to call multiple sub-services in parallel. If the system only returns a result after all sub-services complete, the response time depends on the slowest sub-service.
 
-Giả sử một yêu cầu gọi 100 dịch vụ con độc lập. Mỗi dịch vụ con có xác suất 99% hoàn tất trong một ngưỡng thời gian nhất định. Xác suất tất cả 100 dịch vụ đều hoàn tất trong ngưỡng đó là:
+Suppose one request calls 100 independent sub-services. Each sub-service has a 99% probability of completing within a given time threshold. The probability that all 100 services complete within that threshold is:
 
 \[
-P(\text{tất cả đúng hạn}) = 0{,}99^{100} \approx 0{,}366
+P(\text{all on time}) = 0.99^{100} \approx 0.366
 \]
 
-Như vậy, chỉ khoảng 36,6% yêu cầu đầu-cuối có tất cả dịch vụ con hoàn tất trong ngưỡng; khoảng 63,4% có ít nhất một dịch vụ con vượt ngưỡng. Phép tính giả định các dịch vụ độc lập và cùng xác suất; trong thực tế, lỗi tương quan hoặc chia sẻ hạ tầng có thể làm kết quả khác đi.
+Thus, only about 36.6% of end-to-end requests have all sub-services finish within the threshold; roughly 63.4% have at least one sub-service exceed it. This calculation assumes independent services with identical probabilities; in practice, correlated failures or shared infrastructure can yield different numbers.
 
-Ví dụ này giải thích vì sao tail latency có thể bị khuếch đại bởi fan-out. Một dịch vụ con có p99 tốt chưa chắc bảo đảm yêu cầu đầu-cuối có p99 tương đương khi phải chờ nhiều dịch vụ.
+This example explains why tail latency can be amplified by fan-out. A sub-service with a good p99 does not guarantee an end-to-end request will achieve a comparable p99 when it must wait on many services.
 
-Các cách giảm ảnh hưởng của tail latency có thể gồm:
+Ways to mitigate the impact of tail latency include:
 
-- Giảm số lời gọi phụ thuộc trong đường đi quan trọng.
-- Chạy song song những thao tác độc lập thay vì nối tiếp.
-- Đặt deadline đầu-cuối và truyền thời gian còn lại xuống các dịch vụ con.
-- Dùng cache hoặc dữ liệu dự phòng khi phù hợp.
-- Dùng hedged request có kiểm soát cho một số thao tác đọc, đồng thời hủy hoặc bỏ qua yêu cầu chậm khi đã có kết quả hợp lệ.
-- Giảm nguyên nhân gây hàng đợi và tranh chấp tài nguyên.
+- Reducing the number of dependency calls on the critical path.
+- Running independent operations in parallel rather than sequentially.
+- Setting end-to-end deadlines and propagating remaining time budgets to sub-services.
+- Using caches or fallback data when appropriate.
+- Using controlled hedged requests for certain read operations, while canceling or ignoring slow duplicates once a valid result arrives.
+- Eliminating causes of queueing and resource contention.
 
-Hedged request có thể giảm latency ở một số trường hợp nhưng cũng tạo thêm tải. Cần giới hạn số request phụ và theo dõi tác động đến hệ thống.
+Hedged requests can lower latency in some cases, but they also generate extra load. You must cap extra requests and monitor their impact on the system.
 
-## 6. Quan hệ giữa throughput, latency và tải
+## 6. Relationship Between Throughput, Latency, and Load
 
-Thông lượng và độ trễ thay đổi theo mức tải. Khi tải thấp, hệ thống có thể xử lý yêu cầu gần như ngay khi chúng đến. Khi tải tăng, CPU, bộ nhớ, mạng hoặc thiết bị lưu trữ bắt đầu bận hơn; yêu cầu có thể phải xếp hàng. Đến gần mức bão hòa, một thay đổi nhỏ của tải có thể khiến latency tăng rất nhanh.
+Throughput and latency change with load. At low load, a system can process requests almost as soon as they arrive. As load increases, CPU, memory, network, or storage devices become busier, and requests may begin queueing. Near saturation, a small increase in load can cause latency to spike rapidly.
 
-Một hệ thống có thể trải qua ba vùng:
+A system typically passes through three regimes:
 
-1. **Tải thấp:** tài nguyên còn dư, throughput tăng gần theo tốc độ yêu cầu đến và latency tương đối ổn định.
-2. **Vùng tải cao nhưng còn ổn định:** tài nguyên được sử dụng nhiều, hàng đợi xuất hiện và latency tăng; throughput vẫn có thể tăng.
-3. **Bão hòa hoặc quá tải:** throughput hoàn tất đạt trần hoặc giảm, hàng đợi tăng, latency và tỷ lệ lỗi tăng mạnh.
+1. **Low load:** spare resources are available; throughput scales roughly with arrival rate and latency remains relatively flat.
+2. **High but stable load:** resources are heavily utilized, queues form, and latency rises; throughput may still increase.
+3. **Saturation or overload:** completed throughput plateaus or drops, queues grow, and latency and error rates rise sharply.
 
 ```text
 Throughput                         Latency
@@ -218,49 +218,49 @@ Throughput                         Latency
     |     __/                           |        __/
     |____/                              |_______/
     +--------------------> Load         +--------------------> Load
-             bão hòa                              bão hòa
+           saturation                           saturation
 ```
 
-Hai đường cong chỉ minh họa xu hướng thường gặp, không phải dạng bắt buộc của mọi hệ thống. Một hệ thống có thể giảm throughput khi quá tải do timeout, retry, thrashing hoặc lỗi dây chuyền.
+These two curves only illustrate common trends, not a mandatory shape for every system. A system can lose throughput under overload due to timeouts, retries, thrashing, or cascading failures.
 
-### Định luật Little
+### Little's Law
 
-Trong một hệ thống ổn định, **định luật Little** liên hệ số công việc trung bình đang ở trong hệ thống, throughput và thời gian trung bình ở trong hệ thống:
+In a stable system, **Little's Law** relates the average number of items in the system, throughput, and the average time spent in the system:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số yêu cầu trung bình đang ở trong hệ thống, bao gồm yêu cầu đang chờ và đang xử lý.
-- \(\lambda\): throughput trung bình, tính bằng yêu cầu mỗi giây.
-- \(W\): thời gian trung bình một yêu cầu ở trong hệ thống, tính bằng giây.
+- \(L\): average number of requests in the system, including both waiting and in-processing requests.
+- \(\lambda\): average throughput, measured in requests per second.
+- \(W\): average time a request spends in the system, measured in seconds.
 
-Ví dụ, một dịch vụ hoàn thành trung bình 200 yêu cầu mỗi giây và mỗi yêu cầu ở trong hệ thống trung bình 0,25 giây. Số yêu cầu trung bình đang chờ hoặc được xử lý là:
+For example, a service completes an average of 200 requests per second and each request stays in the system for an average of 0.25 seconds. The average number of requests waiting or being processed is:
 
 \[
-L = 200 \times 0{,}25 = 50\ \text{yêu cầu}
+L = 200 \times 0.25 = 50\ \text{requests}
 \]
 
-Định luật Little áp dụng cho hệ thống ổn định với ranh giới đo nhất quán. Nó không khẳng định rằng tăng số yêu cầu đồng thời luôn làm throughput tăng; khi hệ thống quá tải, hàng đợi có thể tăng mà throughput không tăng tương ứng.
+Little's Law applies to stable systems with consistent measurement boundaries. It does not claim that increasing concurrent requests always increases throughput; when a system is overloaded, queues can grow without a corresponding increase in throughput.
 
-## 7. Đo latency và throughput đúng cách
+## 7. Measuring Latency and Throughput Properly
 
-Một phép đo chỉ có ích khi biết chính xác điều gì được đo. Trước khi chạy benchmark hoặc load test, hãy xác định:
+A measurement is useful only when you know exactly what is being measured. Before running a benchmark or load test, specify:
 
-- **Ranh giới đo:** tính từ lúc client gửi, lúc server nhận, lúc vào hàng đợi hay lúc bắt đầu xử lý?
-- **Đơn vị công việc:** yêu cầu đến, yêu cầu hoàn tất, giao dịch thành công hay byte được xử lý?
-- **Phạm vi thời gian:** đo trong 10 giây, một phút hay một giờ? Có bỏ qua giai đoạn khởi động không?
-- **Điều kiện tải:** số client đồng thời, tốc độ yêu cầu đến, kích thước dữ liệu và tỷ lệ đọc/ghi.
-- **Trạng thái hệ thống:** cache nóng hay lạnh, dữ liệu đã nằm trong RAM hay phải đọc từ đĩa, có workload khác chạy cùng lúc không?
-- **Tỷ lệ lỗi:** timeout, lỗi ứng dụng và yêu cầu bị từ chối có được ghi nhận riêng không?
+- **Measurement boundary:** measured from when the client sends, when the server receives, when entering a queue, or when processing starts?
+- **Unit of work:** incoming requests, completed requests, successful transactions, or bytes processed?
+- **Time window:** measured over 10 seconds, one minute, or one hour? Is the warm-up phase excluded?
+- **Load conditions:** concurrent clients, arrival rate, data sizes, and read/write ratio.
+- **System state:** hot or cold cache, data resident in RAM or fetched from disk, other workloads running concurrently?
+- **Error rate:** are timeouts, application errors, and rejected requests tracked separately?
 
-### Dùng đồng hồ phù hợp
+### Using the Right Clock
 
-Khi đo thời lượng trong cùng một máy, nên dùng đồng hồ đơn điệu hoặc performance counter, chẳng hạn `time.perf_counter_ns()` trong Python. Đồng hồ thời gian thực (*wall clock*) có thể bị điều chỉnh và không phù hợp để lấy hiệu thời gian chính xác cho benchmark.
+When measuring durations on the same machine, use a monotonic clock or performance counter, such as `time.perf_counter_ns()` in Python. A calendar clock (*wall clock*) can be adjusted and is unsuitable for accurately taking time differences in benchmarks.
 
-Ví dụ đo một thao tác:
+Example of timing an operation:
 
 ```python
 import time
@@ -272,80 +272,80 @@ end_ns = time.perf_counter_ns()
 latency_ms = (end_ns - start_ns) / 1_000_000
 ```
 
-Nếu đo từ client, kết quả có thể bao gồm thời gian mạng hai chiều, chờ phía client, xử lý server và thời gian nhận phản hồi. Nếu đo bên trong server, kết quả có thể không bao gồm thời gian truyền mạng hoặc thời gian chờ trước khi request đến server. Cả hai góc nhìn đều hữu ích, nhưng cần ghi rõ ranh giới.
+If measured from the client, the result can include round-trip network time, client-side waiting, server processing, and response receipt time. If measured inside the server, it may exclude network transit time or waiting before the request reaches the server. Both perspectives are useful, provided the boundaries are clearly documented.
 
-### Thu thập phân phối thay vì chỉ lưu trung bình
+### Capturing Distributions Instead of Storing Only Averages
 
-Với từng mẫu latency, có thể lưu histogram hoặc bộ dữ liệu để tính mean, p50, p95, p99 và p99.9. Trong hệ thống chạy lâu, histogram có thể giảm bộ nhớ so với lưu mọi mẫu, nhưng cần chọn bucket hoặc cấu trúc có độ phân giải đủ tốt ở vùng tail.
+For individual latency samples, store a histogram or dataset to calculate mean, p50, p95, p99, and p99.9. In long-running systems, histograms reduce memory usage compared to storing every sample, but you must choose buckets or structures with adequate resolution in the tail region.
 
-Không nên tính p99 của mỗi máy chủ rồi lấy trung bình các p99 để tạo p99 toàn cụm. Percentile không có tính cộng tuyến tính. Muốn có percentile tổng hợp, cần gộp histogram tương thích hoặc gộp mẫu thô theo cùng quy tắc rồi tính lại percentile.
+Do not compute p99 on each server and then average those p99 values to produce a cluster-wide p99. Percentiles are not linearly additive. To obtain an aggregate percentile, merge compatible histograms or combine raw samples under the same rules and recompute the percentile.
 
-Tương tự, trung bình của các trung bình chỉ đúng khi mỗi trung bình được cân trọng số theo số mẫu tương ứng. Nếu máy A đo 10 yêu cầu và máy B đo 10.000 yêu cầu, lấy trung bình đơn giản của hai giá trị mean sẽ cho kết quả sai lệch.
+Similarly, an average of averages is accurate only if each average is weighted by its corresponding sample count. If machine A measured 10 requests and machine B measured 10,000 requests, taking a simple average of their two means will produce a misleading result.
 
-## 8. Coordinated omission trong kiểm thử tải
+## 8. Coordinated Omission in Load Testing
 
-**Coordinated omission** là sai lệch đo có thể xuất hiện khi công cụ kiểm thử chỉ gửi yêu cầu mới sau khi yêu cầu trước hoàn tất. Khi hệ thống chậm, công cụ cũng tự giảm tốc độ gửi. Chính lúc hệ thống đang chậm nhất, phép đo lại thu thập ít mẫu hơn, khiến histogram latency trông tốt hơn thực tế dưới một tốc độ yêu cầu đến cố định.
+**Coordinated omission** is a measurement bias that can occur when a load-testing tool only sends a new request after the previous request finishes. When the system slows down, the tool automatically slows its sending rate as well. Right when the system is slowest, the measurement collects fewer samples, making the latency histogram look better than reality under a fixed arrival rate.
 
-Ví dụ, công cụ muốn tạo tải 100 yêu cầu mỗi giây nhưng dùng một luồng gửi tuần tự. Nếu một yêu cầu mất 500 ms, công cụ phải chờ nửa giây mới gửi yêu cầu tiếp theo. Trong khoảng đó, nó không tạo các yêu cầu mà một nguồn tải độc lập lẽ ra vẫn gửi đến. Thời gian chờ của các yêu cầu bị bỏ qua không xuất hiện trong thống kê.
+For example, suppose a tool aims to generate 100 requests per second using a sequential sender thread. If one request takes 500 ms, the tool waits half a second before sending the next request. During that interval, it fails to generate the requests that an independent traffic source would still have sent. The waiting time of those omitted requests never appears in the statistics.
 
-Để giảm sai lệch:
+To reduce this bias:
 
-- Dùng mô hình tải mở (*open-loop*) khi cần mô phỏng tốc độ yêu cầu đến độc lập với thời gian phản hồi.
-- Lập lịch thời điểm gửi theo tốc độ mục tiêu và ghi nhận độ trễ kể cả khi yêu cầu bị trễ so với lịch.
-- Nếu dùng mô hình tải đóng (*closed-loop*) với số client cố định, hãy nêu rõ đó là mô hình tải đang đo.
-- Theo dõi cả tốc độ gửi, tốc độ hoàn tất, số yêu cầu đang chờ và số lỗi.
+- Use an **open-loop** load model when simulating an arrival rate independent of response time.
+- Schedule send times according to the target rate and record latency even when requests fall behind schedule.
+- If using a **closed-loop** load model with a fixed number of clients, explicitly state that this is the load model being measured.
+- Monitor send rate, completion rate, in-flight requests, and error counts together.
 
-Mô hình open-loop có thể tạo lượng yêu cầu vượt quá khả năng xử lý và làm hàng đợi tăng rất nhanh. Cần đặt giới hạn an toàn cho tải thử nghiệm và quan sát sức khỏe hệ thống.
+An open-loop model can generate request rates exceeding processing capacity and cause queues to grow rapidly. Set safety limits for test loads and monitor system health.
 
-## 9. Đọc percentile cùng tỷ lệ lỗi và SLO
+## 9. Reading Percentiles Alongside Error Rates and SLOs
 
-Một chỉ số latency riêng lẻ không mô tả toàn bộ chất lượng dịch vụ. Ví dụ, dịch vụ có thể báo p99 = 100 ms nhưng từ chối 30% yêu cầu khi quá tải. Nếu chỉ tính latency của những yêu cầu thành công, báo cáo sẽ bỏ qua phần người dùng không nhận được kết quả.
+A single latency metric does not describe overall service quality. For example, a service might report p99 = 100 ms while rejecting 30% of requests under overload. If latency is computed only over successful requests, the report ignores the portion of users who received no valid result.
 
-Khi đánh giá dịch vụ, nên kết hợp:
+When evaluating a service, combine:
 
-- Throughput yêu cầu đến và throughput hoàn tất thành công.
-- Tỷ lệ lỗi, timeout và yêu cầu bị từ chối.
-- p50, p95, p99 hoặc percentile phù hợp với mục tiêu dịch vụ.
-- Tài nguyên như CPU, bộ nhớ, I/O, mạng và độ dài hàng đợi.
-- Mức tải, số yêu cầu đồng thời và loại thao tác.
+- Incoming request throughput and successful completion throughput.
+- Error, timeout, and rejection rates.
+- p50, p95, p99, or percentiles aligned with service objectives.
+- Resource metrics such as CPU, memory, I/O, network, and queue depth.
+- Load level, concurrency, and operation mix.
 
-**SLO** (*Service Level Objective*) là mục tiêu chất lượng dịch vụ được xác định bằng một chỉ số và một cửa sổ đo. Ví dụ: 99% yêu cầu đọc thành công trong 30 ngày có latency không vượt quá 300 ms. Cách diễn đạt này cần định nghĩa rõ yêu cầu nào được tính, lỗi có được xem là không đạt hay không, cách lấy mẫu và cách tính percentile.
+An **SLO** (*Service Level Objective*) is a service-quality target defined by an indicator and a measurement window. For example: 99% of successful read requests over 30 days have latency not exceeding 300 ms. This phrasing must clearly define which requests count, whether errors count as failures against the objective, how sampling is performed, and how percentiles are computed.
 
-SLO thường được áp dụng cho một endpoint hoặc nhóm thao tác cụ thể. Gộp mọi loại yêu cầu có đặc tính khác nhau vào một percentile có thể che giấu vấn đề của nhóm quan trọng. Nên phân nhóm theo endpoint, loại giao dịch hoặc vùng địa lý khi điều đó có ý nghĩa vận hành.
+SLOs are typically applied to a specific endpoint or operation group. Lumping requests with completely different characteristics into one percentile can mask issues in critical paths. Group metrics by endpoint, transaction type, or region when operationally meaningful.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-**Cho rằng throughput cao đồng nghĩa latency thấp.** Hệ thống có thể xử lý nhiều yêu cầu mỗi giây nhưng một số yêu cầu vẫn phải chờ lâu trong hàng đợi. Cần đọc cả hai chỉ số.
+**Assuming high throughput implies low latency.** A system can process many requests per second while individual requests wait a long time in queues. Read both metrics together.
 
-**Chỉ báo cáo latency trung bình.** Trung bình có thể che khuất tail. Hãy xem median và các percentile cao phù hợp với mục tiêu dịch vụ.
+**Reporting only average latency.** The average can obscure the tail. Check the median and high percentiles aligned with your service goals.
 
-**Cho rằng p99 là thời gian tối đa.** p99 chỉ nói khoảng 99% mẫu không vượt giá trị đó; khoảng 1% còn lại có thể chậm hơn rất nhiều.
+**Assuming p99 is the maximum latency.** p99 only states that roughly 99% of samples do not exceed that value; the remaining ~1% can be much slower.
 
-**So sánh percentile từ các tập mẫu quá nhỏ.** Một số ít mẫu không đủ để ước lượng ổn định p99 hoặc p99.9. Cần đủ mẫu và cửa sổ đo phù hợp.
+**Comparing percentiles from sample sets that are too small.** A handful of samples cannot reliably estimate p99 or p99.9. Use enough samples and an appropriate measurement window.
 
-**Lấy trung bình của các p99.** Percentile của toàn bộ dữ liệu không bằng trung bình percentile của từng máy. Hãy gộp histogram hoặc mẫu tương thích rồi tính lại.
+**Averaging p99 values.** The percentile of an overall dataset is not equal to the average of per-host percentiles. Merge compatible histograms or raw samples and recompute.
 
-**Bỏ qua yêu cầu lỗi hoặc timeout.** Chỉ tính mẫu thành công có thể làm latency trông tốt hơn trong khi trải nghiệm thực tế xấu đi. Báo cáo lỗi và throughput thành công cùng latency.
+**Ignoring failed or timed-out requests.** Counting only successful samples can make latency appear better while actual user experience degrades. Report errors and successful throughput alongside latency.
 
-**Chạy benchmark chỉ ở tải thấp.** Kết quả tải thấp không dự báo được hành vi khi hệ thống gần bão hòa. Cần đo qua nhiều mức tải và tìm điểm throughput bắt đầu chững trong khi latency tăng.
+**Running benchmarks only at low load.** Low-load results do not predict behavior near saturation. Measure across multiple load levels and identify where throughput levels off while latency rises.
 
-**Dùng thời gian wall clock để đo duration.** Điều chỉnh đồng hồ có thể làm phép đo sai. Dùng monotonic clock hoặc performance counter.
+**Using calendar wall-clock time to measure durations.** Clock adjustments can skew measurements. Use a monotonic clock or performance counter.
 
-## 11. Quy trình đánh giá hiệu năng
+## 11. Performance Evaluation Workflow
 
-Một quy trình thực tế có thể gồm:
+A practical workflow can include:
 
-1. **Xác định mục tiêu:** hệ thống cần throughput bao nhiêu, p95/p99 tối đa bao nhiêu và tỷ lệ lỗi cho phép là bao nhiêu?
-2. **Chọn workload đại diện:** xác định tỷ lệ đọc/ghi, kích thước payload, phân bố khóa dữ liệu, số client và kiểu truy cập.
-3. **Xác định ranh giới đo:** thống nhất thời điểm bắt đầu, kết thúc và cách xử lý yêu cầu lỗi.
-4. **Chạy qua nhiều mức tải:** bắt đầu thấp, tăng dần tốc độ đến vùng bão hòa; quan sát throughput, latency và hàng đợi.
-5. **Thu thập phân phối:** ghi histogram và p50/p95/p99; dùng đủ mẫu và tránh coordinated omission.
-6. **Tìm nguyên nhân tail:** đối chiếu yêu cầu chậm với log, trace, GC pause, cache miss, retry, I/O và tranh chấp tài nguyên.
-7. **Thay đổi một yếu tố có kiểm soát:** đo lại cùng workload, môi trường và thời lượng để so sánh công bằng.
-8. **Đánh giá đánh đổi:** xác nhận throughput tăng không làm latency hoặc tỷ lệ lỗi vượt mục tiêu.
+1. **Define objectives:** what throughput is needed, what maximum p95/p99 is acceptable, and what error rate is tolerated?
+2. **Select a representative workload:** specify read/write ratios, payload sizes, key distributions, client counts, and access patterns.
+3. **Define measurement boundaries:** agree on start points, end points, and how failed requests are handled.
+4. **Run across multiple load levels:** start low and step up rate toward saturation; observe throughput, latency, and queues.
+5. **Collect distributions:** record histograms and p50/p95/p99; collect enough samples and avoid coordinated omission.
+6. **Identify tail causes:** correlate slow requests with logs, traces, GC pauses, cache misses, retries, I/O, and resource contention.
+7. **Change one variable in a controlled manner:** re-measure under the same workload, environment, and duration for a fair comparison.
+8. **Evaluate trade-offs:** verify that higher throughput does not push latency or error rates past targets.
 
-Khi cần tìm nguyên nhân một request chậm, distributed tracing có thể liên kết thời gian ở client, gateway và từng dịch vụ phụ thuộc. Histogram cho biết phân phối tổng thể; trace giúp tìm chặng cụ thể gây ra phần đuôi.
+When investigating the root cause of a slow request, distributed tracing can connect timing across the client, gateway, and each downstream service. Histograms reveal the overall distribution; traces help locate the specific hop responsible for the tail.
 
-## Ghi nhớ
+## Key Takeaways
 
-Throughput đo lượng công việc hoàn tất trong một đơn vị thời gian; latency đo thời gian một công việc cần để hoàn tất theo ranh giới đã chọn. Trung bình cho biết mức tổng quát nhưng có thể che giấu các yêu cầu rất chậm. Percentile như p50, p95 và p99 cho biết vị trí trong phân phối, còn tail latency tập trung vào phần yêu cầu chậm nhất. Khi tải tăng, hàng đợi có thể làm latency tăng nhanh dù throughput đã gần đạt trần. Đánh giá đúng cần đo đủ mẫu, dùng đồng hồ đơn điệu, theo dõi lỗi, tránh coordinated omission và đọc throughput, percentile cùng trạng thái tài nguyên trong cùng điều kiện workload.
+Throughput measures the amount of work completed per unit of time; latency measures the time a unit of work takes to complete within chosen boundaries. The mean provides a general summary but can hide very slow requests. Percentiles such as p50, p95, and p99 show positions in the distribution, while tail latency focuses on the slowest requests. As load increases, queueing can cause latency to rise rapidly even as throughput approaches its ceiling. Accurate evaluation requires sufficient samples, a monotonic clock, error tracking, avoiding coordinated omission, and reading throughput, percentiles, and resource states together under consistent workload conditions.

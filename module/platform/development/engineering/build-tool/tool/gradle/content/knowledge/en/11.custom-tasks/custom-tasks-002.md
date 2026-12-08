@@ -1,35 +1,35 @@
-# Xây dựng lớp DefaultTask và hành động @TaskAction trong Gradle
+# Building a DefaultTask Class and @TaskAction Behavior in Gradle
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi Gradle không có sẵn task phù hợp, bạn có thể định nghĩa **một loại task tùy chỉnh** bằng cách tạo lớp kế thừa **DefaultTask**, khai báo input/output và viết phương thức gắn **@TaskAction** để Gradle biết công việc nào phải thực hiện. Đây là nền tảng để viết task sinh mã, tạo báo cáo, chuyển đổi tài nguyên, kiểm tra chất lượng hoặc đóng gói kết quả riêng của dự án.
+When Gradle does not provide a built-in task that fits your needs, you can define **a custom task type** by creating a class extending **DefaultTask**, declaring inputs/outputs, and writing a method annotated with **@TaskAction** so Gradle knows what work to perform. This is the foundation for writing tasks that generate code, create reports, transform resources, run quality checks, or package project-specific outputs.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **task instance**, **task type** và **task action**; biết khi nào nên dùng **doLast** và khi nào nên tạo lớp kế thừa **DefaultTask**.
-2. Viết lớp **DefaultTask** trong Groovy DSL hoặc Java 17+, dùng **@TaskAction** đúng vị trí.
-3. Khai báo input/output bằng **Property<T>**, **RegularFileProperty**, **@Input**, **@InputFile**, **@OutputFile** và các annotation thích hợp.
-4. Đăng ký task bằng **tasks.register(...)**, cấu hình giá trị bằng Provider/Property và chạy task qua Gradle Wrapper.
-5. Kiểm chứng file đầu ra, quan sát **UP-TO-DATE**, nhận biết những điều kiện để task có thể dùng build cache.
-6. Đưa mã task dùng chung vào **buildSrc** hoặc build logic/convention plugin thay vì sao chép giữa nhiều script.
-7. Xử lý những lỗi phổ biến liên quan đến annotation, getter, signature của **@TaskAction**, thứ tự thực thi và configuration cache.
+1. Distinguish **task instance**, **task type**, and **task action**; know when to use **doLast** and when to create a class extending **DefaultTask**.
+2. Write a **DefaultTask** class in Groovy DSL or Java 17+, placing **@TaskAction** in the right position.
+3. Declare inputs/outputs using **Property<T>**, **RegularFileProperty**, **@Input**, **@InputFile**, **@OutputFile**, and appropriate annotations.
+4. Register tasks via **tasks.register(...)**, configure values using Provider/Property, and run tasks via the Gradle Wrapper.
+5. Verify output files, observe **UP-TO-DATE**, and identify the conditions under which a task can use the build cache.
+6. Move shared task code into **buildSrc** or build logic/convention plugins instead of duplicating it across scripts.
+7. Troubleshoot common errors related to annotations, getters, **@TaskAction** signatures, execution order, and the configuration cache.
 
-Bài dùng Gradle **Groovy DSL** làm đường dẫn thực hành chính và có ví dụ lớp Java **17+**. Khi dự án sử dụng **Kotlin DSL**, cấu trúc API tương tự nhưng cú pháp đăng ký task khác; phần cuối có đối chiếu.
+This lesson uses Gradle **Groovy DSL** as the primary hands-on path and includes Java **17+** class examples. When a project uses **Kotlin DSL**, the API structure is similar, though task registration syntax differs; the final section provides a comparison.
 
-## 1. Hiểu ba khái niệm trước khi viết code
+## 1. Understanding three concepts before writing code
 
 ### 1.1. Task type, task instance, task action
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Task type** | Lớp mô tả cấu trúc và hành vi chung của task | **DefaultTask**, **Copy**, **Test**, **WriteGreetingTask** |
-| **Task instance** | Một task cụ thể có tên và cấu hình trong một project | **:writeGreeting**, **:generateReport** |
-| **Task action** | Đoạn công việc chạy ở **execution phase** khi task được thực thi | Method có **@TaskAction** hoặc closure **doLast { ... }** |
-| **Task input/output** | Dữ liệu và hiện vật để Gradle kiểm tra thay đổi, sắp xếp dependency và tối ưu build | **@Input Property<String>**, **@OutputFile RegularFileProperty** |
+| **Task type** | Class describing the structure and shared behavior of a task | **DefaultTask**, **Copy**, **Test**, **WriteGreetingTask** |
+| **Task instance** | A specific task with a name and configuration in a project | **:writeGreeting**, **:generateReport** |
+| **Task action** | Unit of work running in the **execution phase** when the task executes | Method with **@TaskAction** or **doLast { ... }** closure |
+| **Task input/output** | Data and artifacts used by Gradle to check changes, order dependencies, and optimize builds | **@Input Property<String>**, **@OutputFile RegularFileProperty** |
 
-**DefaultTask** là lớp cơ sở thông dụng của Gradle. Một instance **DefaultTask** không tự thực hiện công việc có ý nghĩa nếu bạn chưa thêm action. Bạn có thể gắn action bằng **doLast** hoặc định nghĩa **task type** riêng có method được annotate **@TaskAction**.
+**DefaultTask** is Gradle's standard base class. A **DefaultTask** instance does no meaningful work on its own unless you add an action. You can attach an action with **doLast** or define a custom **task type** containing a method annotated with **@TaskAction**.
 
-Ví dụ đơn giản, không cần lớp mới:
+Simple example, without needing a new class:
 
 ~~~groovy
 // build.gradle
@@ -40,35 +40,35 @@ tasks.register('hello') {
 }
 ~~~
 
-Đó là một task loại **DefaultTask** với action được gắn từ build script. Nó hợp lý cho thao tác ngắn hoặc minh họa, nhưng nếu cần nhiều input/output, kiểm tra tính hợp lệ và tái sử dụng ở nhiều module, nên tạo lớp riêng.
+That is a task of type **DefaultTask** with an action attached from the build script. It makes sense for short operations or demonstrations, but if you need multiple inputs/outputs, validation, and reuse across modules, you should create a dedicated class.
 
-### 1.2. Luồng từ cấu hình tới thực thi
+### 1.2. Flow from configuration to execution
 
 ~~~text
 Gradle initialization
         ↓
 Gradle configuration
-  • đọc build scripts
-  • đăng ký task và cấu hình Property/Provider
-  • xác định loại task, input/output, quan hệ task
+  • reads build scripts
+  • registers tasks and configures Property/Provider
+  • determines task types, inputs/outputs, task relationships
         ↓
-Gradle execution (chỉ task được chọn)
-  • kiểm tra điều kiện bỏ qua / UP-TO-DATE / cache
-  • chạy @TaskAction hoặc các action đã thêm nếu cần
-  • ghi nhận trạng thái input/output
+Gradle execution (selected tasks only)
+  • checks skip / UP-TO-DATE / cache conditions
+  • runs @TaskAction or added actions if needed
+  • records input/output state
 ~~~
 
-**Chú ý:** nội dung method có **@TaskAction** không được chạy chỉ vì Gradle đang đọc build script. Nó chạy khi task tương ứng thực sự được thực thi và không bị bỏ qua. Một task có thể bị Gradle kết luận **UP-TO-DATE**, **FROM-CACHE**, **SKIPPED** hoặc **NO-SOURCE**, tùy điều kiện.
+**Note:** the body of a **@TaskAction** method does not run merely because Gradle is reading the build script. It runs when the corresponding task is actually executed and not skipped. A task may be concluded by Gradle as **UP-TO-DATE**, **FROM-CACHE**, **SKIPPED**, or **NO-SOURCE**, depending on conditions.
 
-## 2. Ví dụ đầu tiên: lớp DefaultTask trong build.gradle
+## 2. First example: a DefaultTask class in build.gradle
 
-Tạo dự án thực hành có Gradle Wrapper hợp lệ. Tệp **settings.gradle**:
+Create a practice project with a valid Gradle Wrapper. **`settings.gradle`** file:
 
 ~~~groovy
 rootProject.name = 'custom-task-lab'
 ~~~
 
-Tệp **build.gradle**:
+**`build.gradle`** file:
 
 ~~~groovy
 import org.gradle.api.DefaultTask
@@ -92,39 +92,39 @@ tasks.register('sayHello', SayHelloTask) {
 }
 ~~~
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 ./gradlew sayHello
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 .\gradlew.bat sayHello
 ~~~
 
-**Dòng do action in ra** ở cấu hình mặc định:
+**Line printed by the action** under the default configuration:
 
 ~~~text
 Hello, Gradle!
 ~~~
 
-Gradle còn in thông tin về task và trạng thái build, vì thế dòng trên chỉ là phần stdout do code của chúng ta tạo ra.
+Gradle also prints task and build status information, so the line above is just the stdout produced by our code.
 
-Giải thích:
+Explanation:
 
-1. **abstract class SayHelloTask extends DefaultTask** tạo một **loại task** mới. Tên **SayHelloTask** là tên class; **sayHello** cuối script mới là tên task được đăng ký.
-2. **@Input** đánh dấu thuộc tính **recipient** là input dạng giá trị. Gradle có thể theo dõi thay đổi của input này.
-3. **abstract Property<String> getRecipient()** là getter được Gradle cung cấp implementation trong task type dạng managed property. Vì thế bạn không cần tự viết field và setter.
-4. **@TaskAction** đánh dấu **void sayHello()** là một hành động của task. Tên method không bắt buộc là **execute**, **run** hay **action**.
-5. **recipient.get()** lấy giá trị khi action chạy; tránh lấy nó sớm ở top-level build script.
-6. **tasks.register('sayHello', SayHelloTask)** đăng ký task một cách lazy và trả về **TaskProvider<SayHelloTask>**.
-7. **recipient.convention('Gradle')** đặt **giá trị mặc định**; giá trị do người cấu hình task đặt sau này có thể thay thế convention.
+1. **abstract class SayHelloTask extends DefaultTask** creates a new **task type**. **SayHelloTask** is the class name; **sayHello** at the bottom of the script is the registered task name.
+2. **@Input** marks the **recipient** property as a value input. Gradle can track changes to this input.
+3. **abstract Property<String> getRecipient()** is a getter for which Gradle provides an implementation in managed-property task types. Therefore, you do not need to write a field and setter yourself.
+4. **@TaskAction** marks **void sayHello()** as an action of the task. The method name does not have to be **execute**, **run**, or **action**.
+5. **recipient.get()** retrieves the value when the action runs; avoid retrieving it early at the top level of the build script.
+6. **tasks.register('sayHello', SayHelloTask)** registers the task lazily and returns a **TaskProvider<SayHelloTask>**.
+7. **recipient.convention('Gradle')** sets a **default value**; a value set later by whoever configures the task can override the convention.
 
-### 2.1. Khi muốn đổi nội dung lời chào
+### 2.1. When wanting to change the greeting content
 
-Sửa phần đăng ký thành:
+Update the registration block to:
 
 ~~~groovy
 tasks.register('sayHello', SayHelloTask) {
@@ -132,25 +132,25 @@ tasks.register('sayHello', SayHelloTask) {
 }
 ~~~
 
-Dòng do action in ra khi thực thi sẽ là:
+The line printed by the action upon execution will be:
 
 ~~~text
 Hello, Lan!
 ~~~
 
-**set(...)** đặt giá trị cụ thể, còn **convention(...)** đặt giá trị mặc định. Với bài tập này, dùng một trong hai tùy mục đích; không cần tự khai báo constructor của task.
+**set(...)** sets a specific value, while **convention(...)** sets a default value. For this exercise, use one or the other depending on intent; you do not need to declare a task constructor yourself.
 
-### 2.2. Tại sao ví dụ in console chưa đủ cho task production?
+### 2.2. Why a console-printing example is not enough for production tasks
 
-Task chỉ in console không có hiện vật output để Gradle kiểm tra xem có cần chạy lại. Annotation **@Input** có ích cho mô hình task, nhưng **UP-TO-DATE** đòi hỏi những điều kiện khác, đặc biệt là outputs được theo dõi hoặc cơ chế được Gradle hỗ trợ phù hợp. Đừng coi ví dụ in console là một task cacheable chỉ vì có **@Input**.
+A task that only prints to the console has no output artifact for Gradle to check whether it needs to rerun. The **@Input** annotation is useful for the task model, but **UP-TO-DATE** requires other conditions, especially tracked outputs or mechanisms appropriately supported by Gradle. Do not treat a console-printing example as a cacheable task just because it has **@Input**.
 
-Khi tác vụ thực sự sinh file hoặc thư mục, cần khai báo output và viết file vào vị trí được Gradle quản lý. Phần tiếp theo xây dựng task kiểu đó bằng Java.
+When a task actually generates files or directories, you need to declare outputs and write files to locations managed by Gradle. The next section builds such a task in Java.
 
-## 3. @TaskAction: hợp đồng và vòng đời của hành động
+## 3. @TaskAction: contract and lifecycle of an action
 
-**@TaskAction** là annotation của Gradle nằm trong package **org.gradle.api.tasks**. Nó đánh dấu method instance mà Gradle sẽ gọi khi thực hiện task.
+**@TaskAction** is a Gradle annotation in the **org.gradle.api.tasks** package. It marks the instance method that Gradle will call when executing the task.
 
-Ví dụ Java rút gọn minh họa cú pháp:
+Shortened Java example illustrating syntax:
 
 ~~~java
 import org.gradle.api.DefaultTask;
@@ -164,35 +164,35 @@ public abstract class SimpleTask extends DefaultTask {
 }
 ~~~
 
-Đây là **định nghĩa task type**; để chạy được bạn còn cần **classpath Gradle API**, nơi lưu source và lệnh đăng ký task. Ví dụ hoàn chỉnh có đầy đủ file nằm ở mục 4.
+This is a **task type definition**; to run it, you also need the **Gradle API classpath**, a source location, and a task registration statement. A complete example with all files is in section 4.
 
-Một số nguyên tắc:
+Several rules:
 
-- Method action bình thường có **kiểu trả về void**, **không có tham số**; nếu triển khai task có **incremental inputs**, có thể sử dụng tham số **InputChanges** đúng API Gradle. Không truyền String, Project, Task hoặc File tùy ý làm tham số method **@TaskAction**.
-- **@TaskAction** annotate **method**, không annotate class, field, getter input hay lời gọi **tasks.register(...)**.
-- Method là hành vi của **task type**; mỗi task instance của cùng type sẽ thực thi hành vi đó bằng input/output của **chính instance**.
-- Nếu action ném exception không được xử lý, task thất bại và Gradle báo lỗi. Không che lỗi bằng cách nuốt exception rồi tuyên bố thành công.
-- Có thể bổ sung action thông qua **doFirst/doLast**, nhưng khi task type đã có **@TaskAction**, hãy giữ logic chính trong type và chỉ thêm hook có mục đích rõ ràng; tránh tạo trình tự khó đoán bằng nhiều action rời.
-- **@TaskAction** không có nghĩa được gọi trong configuration phase. Khác biệt giữa cấu hình và execution là điều cần nhớ khi đặt lệnh I/O.
+- A normal action method has a **void return type** and **no parameters**; if implementing a task with **incremental inputs**, it may accept an **InputChanges** parameter per the Gradle API. Do not pass arbitrary String, Project, Task, or File parameters to a **@TaskAction** method.
+- **@TaskAction** annotates a **method**, not a class, field, input getter, or **tasks.register(...)** call.
+- The method defines the behavior of the **task type**; each task instance of the same type executes that behavior using **that instance's** inputs/outputs.
+- If the action throws an unhandled exception, the task fails and Gradle reports an error. Do not mask failures by swallowing exceptions and claiming success.
+- Additional actions can be added via **doFirst/doLast**, but when a task type already has **@TaskAction**, keep core logic inside the type and only add hooks with a clear purpose; avoid creating unpredictable execution sequences with scattered actions.
+- **@TaskAction** does not mean it is called during the configuration phase. The distinction between configuration and execution is key when placing I/O statements.
 
-### 3.1. Sai khác với constructor và cấu hình task
+### 3.1. Differences from constructors and task configuration
 
-Đây là những nhiệm vụ riêng biệt:
+These have distinct responsibilities:
 
-| Vị trí code | Nên làm | Tránh |
+| Code location | Should do | Avoid |
 | --- | --- | --- |
-| Constructor/injected properties | Thiết lập convention không phụ thuộc trạng thái ngoài, khởi tạo mô hình task | Đọc file runtime, chạy process hoặc ghi output |
-| **tasks.register { ... }** | Nối Provider, đặt input/output, group/description | Ép lấy kết quả task khác bằng get() quá sớm |
-| **@TaskAction** | Thực hiện công việc: đọc input đã khai báo, tạo output đã khai báo | Dựa vào Project mutable state, ghi ra file không khai báo |
-| **doLast** | Hành động đơn giản hoặc hook bổ sung có lý do | Sao chép lại toàn bộ business logic của task type dùng chung |
+| Constructor/injected properties | Set conventions independent of external state, initialize task model | Reading runtime files, running processes, or writing outputs |
+| **tasks.register { ... }** | Wire Providers, set inputs/outputs, group/description | Forcing early retrieval of another task's results with get() |
+| **@TaskAction** | Perform work: read declared inputs, produce declared outputs | Relying on mutable Project state, writing undeclared files |
+| **doLast** | Simple actions or justified supplementary hooks | Duplicating entire business logic of a shared task type |
 
-Một cách tự kiểm tra: **nếu đang cấu hình tên file đích**, hãy dùng **outputFile.set(...)** trong registration; **nếu đang thực sự viết bytes ra file**, việc đó thuộc **@TaskAction**.
+A self-check rule: **if you are configuring the destination filename**, use **outputFile.set(...)** during registration; **if you are actually writing bytes to the file**, that belongs in **@TaskAction**.
 
-## 4. Ví dụ Java 17+ đầy đủ: sinh file lời chào
+## 4. Complete Java 17+ example: generating a greeting file
 
-Mục tiêu: triển khai một lớp **WriteGreetingTask** có **@Input** cho tên người được chào và **@OutputFile** cho file kết quả. Khi chạy, task tạo file **build/greetings/hello.txt** với nội dung đúng **Hello, Lan!** kèm một ký tự xuống dòng.
+Goal: implement a **WriteGreetingTask** class with **@Input** for the recipient's name and **@OutputFile** for the result file. When run, the task creates **build/greetings/hello.txt** with the exact content **Hello, Lan!** followed by a newline character.
 
-### 4.1. Cấu trúc tệp
+### 4.1. File structure
 
 ~~~text
 custom-task-lab/
@@ -208,9 +208,9 @@ custom-task-lab/
     └── src/main/java/org/example/build/WriteGreetingTask.java
 ~~~
 
-Các file **gradlew**, **gradlew.bat** và **gradle/wrapper/** thuộc **Gradle Wrapper hợp lệ** của dự án. Có thể tạo chúng từ một project Gradle đã được khởi tạo hoặc dùng lệnh Wrapper theo quy trình của nhóm; không tự soạn một Wrapper JAR.
+The **gradlew**, **gradlew.bat**, and **gradle/wrapper/** files belong to a **valid Gradle Wrapper** for the project. You can generate them from an initialized Gradle project or use the wrapper command following your team's workflow; do not hand-craft a Wrapper JAR.
 
-Thư mục **buildSrc** được Gradle tự nhận diện như build logic riêng. Source Java ở đó được biên dịch trước khi build script chính cần sử dụng class **WriteGreetingTask**.
+The **buildSrc** directory is automatically recognized by Gradle as separate build logic. Java sources there are compiled before the main build script needs to use the **WriteGreetingTask** class.
 
 ### 4.2. settings.gradle
 
@@ -236,14 +236,14 @@ java {
 }
 ~~~
 
-- Plugin **java** biên dịch lớp Java trong buildSrc.
-- **gradleApi()** đưa API Gradle vào compile classpath của build logic; source có thể import **DefaultTask**, **Property**, **TaskAction**.
-- Toolchain yêu cầu Java 17 cho biên dịch lớp trong ví dụ. Gradle cần JDK tương thích để tự chạy, và cần cung cấp JDK 17 cho toolchain (đã cài hoặc đã cấu hình cơ chế cung cấp).
-- Nếu dự án đang dùng convention plugin/build logic với cách tổ chức khác, áp dụng tương đương trong build đó; không cần tạo buildSrc thứ hai.
+- The **java** plugin compiles Java classes in buildSrc.
+- **gradleApi()** puts Gradle APIs on the build logic compile classpath; sources can import **DefaultTask**, **Property**, **TaskAction**.
+- The toolchain requires Java 17 to compile classes in the example. Gradle itself needs a compatible JDK to run, and Java 17 must be supplied for the toolchain (installed or configured via a provisioning mechanism).
+- If the project already uses convention plugins/build logic with another organization, apply the equivalent in that build; there is no need to create a second buildSrc.
 
 ### 4.4. WriteGreetingTask.java
 
-Tạo đúng đường dẫn **buildSrc/src/main/java/org/example/build/WriteGreetingTask.java**:
+Create at the exact path **buildSrc/src/main/java/org/example/build/WriteGreetingTask.java**:
 
 ~~~java
 package org.example.build;
@@ -291,29 +291,29 @@ public abstract class WriteGreetingTask extends DefaultTask {
 }
 ~~~
 
-Giải thích những điểm quan trọng:
+Explanation of key points:
 
-1. **package org.example.build** phải phù hợp với đường dẫn thư mục dưới **src/main/java**.
-2. **extends DefaultTask** biến lớp thành task type; **abstract** cho phép Gradle tạo implementation của abstract managed-property getters.
-3. **@Input** nằm trên **getNameToGreet()**, kiểu **Property<String>**. Gradle theo dõi giá trị chuỗi được cấu hình.
-4. **@OutputFile** nằm trên **getDestinationFile()**, kiểu **RegularFileProperty**. Gradle theo dõi file output mà task tuyên bố sẽ tạo.
-5. **@TaskAction** nằm trên **writeGreeting()**. Method không tham số, trả **void**, khai báo **throws IOException** để lỗi I/O được báo đúng.
-6. **getNameToGreet().get()** và **getDestinationFile().get()** nằm trong execution action, không ép lấy input/output ở configuration phase.
-7. **Files.createDirectories(parent)** đảm bảo thư mục đích tồn tại.
-8. **Files.writeString(...)** là API Java (có từ Java 11, tương thích Java 17); dùng UTF-8 tường minh.
-9. Chuỗi kết quả dùng **\n** cố định để output xác định, không lệ thuộc vào loại hệ điều hành; file kết thúc bằng một LF.
-10. Action chỉ thực hiện công việc đã khai báo; không đọc **project.file(...)**, không dùng **System.getenv(...)** không theo dõi, và không ghi một file phụ không được annotate.
+1. **package org.example.build** must match the directory path under **src/main/java**.
+2. **extends DefaultTask** makes the class a task type; **abstract** allows Gradle to generate implementations for the abstract managed-property getters.
+3. **@Input** sits on **getNameToGreet()**, of type **Property<String>**. Gradle tracks the configured string value.
+4. **@OutputFile** sits on **getDestinationFile()**, of type **RegularFileProperty**. Gradle tracks the output file the task declares it will create.
+5. **@TaskAction** sits on **writeGreeting()**. The method takes no parameters, returns **void**, and declares **throws IOException** so I/O errors are reported properly.
+6. **getNameToGreet().get()** and **getDestinationFile().get()** reside in the execution action, avoiding forced input/output retrieval in the configuration phase.
+7. **Files.createDirectories(parent)** ensures the destination directory exists.
+8. **Files.writeString(...)** is a Java API (available since Java 11, compatible with Java 17); uses explicit UTF-8.
+9. The result string uses a fixed **\n** so output is deterministic and independent of operating system; the file ends with one LF.
+10. The action only performs declared work; it does not read **project.file(...)**, use untracked **System.getenv(...)**, or write an unannotated side file.
 
-Đây là lớp Java hợp lệ khi biên dịch **trong môi trường buildSrc có Gradle API**. Nếu gọi **javac WriteGreetingTask.java** riêng bên ngoài mà không cấp Gradle API trên classpath, lệnh sẽ không compile — điều đó khác với lỗi cú pháp của class.
+This is a valid Java class when compiled **in a buildSrc environment with the Gradle API**. Running **javac WriteGreetingTask.java** standalone outside without supplying the Gradle API on the classpath will fail to compile — that is different from a class syntax error.
 
-### 4.5. build.gradle ở root và đăng ký task
+### 4.5. Root build.gradle and task registration
 
 ~~~groovy
 import org.example.build.WriteGreetingTask
 
 tasks.register('writeGreeting', WriteGreetingTask) {
     group = 'documentation'
-    description = 'Sinh lời chào vào build/greetings/hello.txt'
+    description = 'Generate a greeting into build/greetings/hello.txt'
 
     nameToGreet.set(
         providers.gradleProperty('who').orElse('Lan')
@@ -324,17 +324,17 @@ tasks.register('writeGreeting', WriteGreetingTask) {
 }
 ~~~
 
-Phân tích:
+Analysis:
 
-- **tasks.register('writeGreeting', WriteGreetingTask)** đăng ký instance tên **writeGreeting**, thuộc loại custom task **WriteGreetingTask**.
-- **group/description** hỗ trợ hiển thị trong **./gradlew tasks**; không phải input của task.
-- **nameToGreet.set(provider)** truyền **Provider<String>** vào Property mà không gọi **get()** ở cấu hình.
-- **providers.gradleProperty('who')** đọc property tùy chọn từ **-Pwho=...**; **orElse('Lan')** cung cấp default.
-- **layout.buildDirectory.file('greetings/hello.txt')** là Provider cho vị trí file bên trong thư mục build, thường là **build/greetings/hello.txt**.
-- **destinationFile.set(...)** nối nơi xuất file vào **RegularFileProperty**.
-- Việc đăng ký không tự thực thi task; Gradle chỉ chạy task khi nó được chọn trực tiếp hoặc cần thiết theo dependency graph.
+- **tasks.register('writeGreeting', WriteGreetingTask)** registers an instance named **writeGreeting**, of custom task type **WriteGreetingTask**.
+- **group/description** assist display in **./gradlew tasks**; they are not task inputs.
+- **nameToGreet.set(provider)** passes a **Provider<String>** to the Property without calling **get()** during configuration.
+- **providers.gradleProperty('who')** reads an optional property from **-Pwho=...**; **orElse('Lan')** supplies a default.
+- **layout.buildDirectory.file('greetings/hello.txt')** is a Provider for a file path inside the build directory, usually **build/greetings/hello.txt**.
+- **destinationFile.set(...)** wires the output location to the **RegularFileProperty**.
+- Registration does not execute the task automatically; Gradle only runs the task when selected directly or required by the dependency graph.
 
-### 4.6. Chạy và xác nhận output
+### 4.6. Running and verifying output
 
 Linux/macOS:
 
@@ -350,15 +350,15 @@ Windows PowerShell:
 Get-Content .\build\greetings\hello.txt
 ~~~
 
-**Nội dung hiển thị của file** (không phải toàn bộ Gradle console log):
+**Displayed content of the file** (not the full Gradle console log):
 
 ~~~text
 Hello, Lan!
 ~~~
 
-File thật kết thúc bằng một **LF**, theo chuỗi **"Hello, Lan!\n"** trong Java.
+The actual file ends with an **LF**, matching the string **"Hello, Lan!\n"** in Java.
 
-Thử đổi input:
+Try changing the input:
 
 ~~~bash
 ./gradlew writeGreeting -Pwho=Mai
@@ -372,17 +372,17 @@ Windows:
 Get-Content .\build\greetings\hello.txt
 ~~~
 
-Kết quả nội dung file:
+Resulting file content:
 
 ~~~text
 Hello, Mai!
 ~~~
 
-Gradle phát hiện input **nameToGreet** thay đổi từ **Lan** thành **Mai** và có thể chạy task để cập nhật output. Khi chạy lại với cùng input, implementation và output không đổi, Gradle có cơ sở để báo task **UP-TO-DATE**. Trạng thái chính xác phụ thuộc điều kiện build; không mặc định mọi lần chạy thứ hai đều có cùng log hay cache behavior.
+Gradle detects that the **nameToGreet** input changed from **Lan** to **Mai** and can run the task to update the output. When run again with identical inputs, implementation, and outputs unchanged, Gradle has the basis to report the task as **UP-TO-DATE**. Exact status depends on build conditions; do not assume every second run always yields identical logs or cache behavior.
 
-## 5. Cách viết task type bằng Groovy thay vì Java
+## 5. Writing a task type in Groovy instead of Java
 
-Nếu chỉ có một build đơn giản, bạn có thể định nghĩa trực tiếp task type trong **build.gradle** dưới dạng lớp Groovy:
+If you only have a simple build, you can define the task type directly in **build.gradle** as a Groovy class:
 
 ~~~groovy
 import org.gradle.api.DefaultTask
@@ -406,25 +406,25 @@ tasks.register('echoMessage', EchoTask) {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew echoMessage
 ~~~
 
-Dòng action in:
+Line printed by action:
 
 ~~~text
 Message: Hello from Groovy task
 ~~~
 
-Đây là **ví dụ độc lập khác**; không cần bổ sung vào dự án Java ở mục 4. Hai cách đều tạo lớp kế thừa DefaultTask và dùng **@TaskAction**. Với lớp Java có package rõ, build logic tái sử dụng và kiểm thử thường dễ tổ chức hơn khi dự án lớn; với bài học ngắn, lớp Groovy trong script giúp quan sát cú pháp.
+This is **another standalone example**; do not add it to the Java project in section 4. Both approaches create a class extending DefaultTask and use **@TaskAction**. With Java classes having explicit packages, reusable build logic and tests are usually easier to organize as a project grows; for short lessons, Groovy classes in the script make syntax easy to observe.
 
-Cần lưu ý **Groovy script class** và **Java class** khác nhau về cú pháp: Groovy bỏ dấu chấm phẩy, cho phép string interpolation, và getter có thể viết **abstract Property<String> getMessage()**. Java cần **public**, dấu **;**, import và method đầy đủ.
+Note that **Groovy script classes** and **Java classes** differ in syntax: Groovy omits semicolons, allows string interpolation, and getters can be written **abstract Property<String> getMessage()**. Java requires **public**, **;**, imports, and full method syntax.
 
-## 6. Đăng ký một loại task nhiều lần
+## 6. Registering one task type multiple times
 
-Một **task type** có thể tạo nhiều instance với những input/output khác nhau. Sau ví dụ Java ở mục 4, bổ sung vào **build.gradle**:
+One **task type** can create multiple instances with different inputs/outputs. Following the Java example in section 4, add to **build.gradle**:
 
 ~~~groovy
 tasks.register('writeGreetingForTeam', WriteGreetingTask) {
@@ -437,51 +437,51 @@ tasks.register('writeGreetingForTeam', WriteGreetingTask) {
 }
 ~~~
 
-Từ root:
+From root:
 
 ~~~bash
 ./gradlew writeGreeting writeGreetingForTeam
 ~~~
 
-Với hai task:
+With two tasks:
 
 | Task instance | Input **nameToGreet** | Output |
 | --- | --- | --- |
-| **writeGreeting** | **Lan** theo mặc định hoặc giá trị **-Pwho** | **build/greetings/hello.txt** |
+| **writeGreeting** | **Lan** by default or value of **-Pwho** | **build/greetings/hello.txt** |
 | **writeGreetingForTeam** | **Team** | **build/greetings/team.txt** |
 
-File team chứa:
+The team file contains:
 
 ~~~text
 Hello, Team!
 ~~~
 
-**Cùng một lớp**, nhưng mỗi task instance có input/output riêng. Không đăng ký hai task cùng ghi vào **cùng một file output**, trừ khi mô hình bạn thiết kế thật sự xử lý sự chia sẻ đó. Hai task ghi chồng output dễ dẫn đến validation lỗi, thứ tự không rõ hoặc trạng thái UP-TO-DATE thiếu tin cậy.
+**Same class**, yet each task instance has its own input/output. Do not register two tasks writing to **the exact same output file**, unless your model truly handles that sharing. Two tasks overwriting each other's output easily leads to validation errors, unclear ordering, or unreliable UP-TO-DATE status.
 
-## 7. Annotation input/output: Gradle cần biết những gì?
+## 7. Input/output annotations: what does Gradle need to know?
 
-Nếu task có hành vi ghi file, Gradle cần biết dữ liệu nào ảnh hưởng kết quả và nơi nào được tạo ra. Annotation nằm trên **getter/property** của task type, không nằm trên method **@TaskAction** trừ chính annotation TaskAction.
+If a task writes files, Gradle needs to know what data affects the result and where outputs are generated. Annotations sit on **getters/properties** of the task type, not on the **@TaskAction** method except for TaskAction itself.
 
-| Annotation | Áp dụng cho | Ví dụ ý nghĩa |
+| Annotation | Applies to | Example meaning |
 | --- | --- | --- |
-| **@Input** | Giá trị đầu vào đơn giản như String/Number/Boolean/enum, thường bọc trong Property | Tên người nhận, phiên bản mục tiêu, chế độ build |
-| **@InputFile** | Một file đầu vào hiện có | File template |
-| **@InputFiles** | Tập file đầu vào | Danh sách source/assets |
-| **@InputDirectory** | Một thư mục đầu vào | Thư mục chứa templates |
-| **@Classpath** | Các file/thư mục thuộc runtime classpath | Artifact thư viện cần kiểm soát nội dung |
-| **@CompileClasspath** | Classpath cho biên dịch Java | Phụ thuộc compile ở dạng Gradle hiểu |
-| **@OutputFile** | Một file do task tạo | **greetings/hello.txt** |
-| **@OutputDirectory** | Một thư mục output | Thư mục chứa các file sinh ra |
-| **@Optional** | Kết hợp với input phù hợp khi nó có thể thiếu | Template phụ không bắt buộc |
-| **@Nested** | Object phức hợp có các input được annotate bên trong | Cấu hình generator lồng nhau |
-| **@Internal** | Thuộc tính không tham gia mô hình input/output | Trạng thái phụ được tính từ property khác |
-| **@TaskAction** | Method hành động của task | **writeGreeting()** |
+| **@Input** | Simple input values like String/Number/Boolean/enum, typically wrapped in Property | Recipient name, target version, build mode |
+| **@InputFile** | A single existing input file | Template file |
+| **@InputFiles** | Collection of input files | List of sources/assets |
+| **@InputDirectory** | A single input directory | Directory containing templates |
+| **@Classpath** | Files/directories belonging to a runtime classpath | Library artifacts requiring content tracking |
+| **@CompileClasspath** | Classpath for Java compilation | Compile dependencies in Gradle-understood form |
+| **@OutputFile** | A single file created by the task | **greetings/hello.txt** |
+| **@OutputDirectory** | An output directory | Directory containing generated files |
+| **@Optional** | Combined with a compatible input when it may be absent | Optional secondary template |
+| **@Nested** | Complex object with annotated inputs inside | Nested generator configuration |
+| **@Internal** | Property not participating in the input/output model | Auxiliary state derived from other properties |
+| **@TaskAction** | Task's action method | **writeGreeting()** |
 
-**Không dùng @Input cho mọi kiểu bất kể ý nghĩa.** File input nên dùng **@InputFile/@InputFiles** và cân nhắc **@PathSensitive(PathSensitivity.RELATIVE)** khi tính di động của build cần path normalization. Với task sinh file, dùng **@OutputFile** hoặc **@OutputDirectory** thay vì chỉ đánh dấu chuỗi đường dẫn output là **@Input**.
+**Do not use @Input for every type regardless of semantics.** File inputs should use **@InputFile/@InputFiles** and consider **@PathSensitive(PathSensitivity.RELATIVE)** when build portability requires path normalization. For file-generating tasks, use **@OutputFile** or **@OutputDirectory** instead of just marking an output path string as **@Input**.
 
-### 7.1. Vì sao annotation phải đặt trên getter?
+### 7.1. Why must annotations be placed on getters?
 
-Với Java managed properties:
+With Java managed properties:
 
 ~~~java
 @Input
@@ -491,21 +491,21 @@ public abstract Property<String> getNameToGreet();
 public abstract RegularFileProperty getDestinationFile();
 ~~~
 
-Đây là chữ ký getter của task type. Gradle truy vấn những getter này để xác định property của task. Đặt **@Input** lên **setter** hoặc một Java field không có getter đã annotate có thể bị Gradle bỏ qua hoặc tạo lỗi validation. Đặt **@TaskAction** lên getter cũng không biến nó thành một input có thể theo dõi.
+These are the getter signatures of the task type. Gradle queries these getters to identify task properties. Placing **@Input** on a **setter** or a Java field without an annotated getter can be ignored by Gradle or produce validation errors. Placing **@TaskAction** on a getter also does not turn it into a tracked input.
 
-Với một field cần được dùng nội bộ và không nên theo dõi, dùng **@Internal** đúng chỗ nếu Gradle yêu cầu phân loại getter đó. Tránh dùng @Internal để che input thực tế, vì khi giá trị thay đổi Gradle có thể bỏ qua việc chạy lại task.
+For a field used internally that should not be tracked, use **@Internal** appropriately if Gradle requires classifying that getter. Avoid using @Internal to hide real inputs, because when values change Gradle may skip rerunning the task.
 
-### 7.2. Nếu chưa có giá trị input?
+### 7.2. What if an input value is missing?
 
-Nếu **getNameToGreet()** là Property chưa được set và không có convention, **getNameToGreet().get()** trong action sẽ báo lỗi. Với input bắt buộc, đây có thể là lỗi hợp lý: task không đủ cấu hình.
+If **getNameToGreet()** is a Property that has not been set and has no convention, **getNameToGreet().get()** inside the action will throw an error. For mandatory inputs, this is a sensible failure: the task is insufficiently configured.
 
-Nếu input tùy chọn, hãy dùng **@Optional** phù hợp và xử lý tình trạng không có giá trị bằng **getOrElse(...)** hoặc logic kiểm tra; không chỉ bỏ annotation để tránh lỗi. Với file input, **@InputFile** mặc định có cơ chế kiểm tra file tồn tại và đúng loại khi task chạy; dùng **@Optional** khi thiếu file là trường hợp hợp lệ.
+If an input is optional, use **@Optional** appropriately and handle absence via **getOrElse(...)** or checking logic; do not just omit the annotation to avoid errors. For file inputs, **@InputFile** by default checks that the file exists and has the right type when the task runs; use **@Optional** when a missing file is a valid case.
 
-## 8. Kết nối output task này với input task khác
+## 8. Connecting one task's output to another task's input
 
-Một ưu điểm của task type có annotation là Gradle có thể suy ra **task dependency** khi input task sau lấy output Provider của task trước.
+An advantage of annotated task types is that Gradle can infer **task dependencies** when a downstream task's input takes the output Provider of an upstream task.
 
-Giả sử có thêm loại **ReadGreetingTask**, lưu tại **buildSrc/src/main/java/org/example/build/ReadGreetingTask.java**:
+Suppose we add a **ReadGreetingTask** type, saved at **buildSrc/src/main/java/org/example/build/ReadGreetingTask.java**:
 
 ~~~java
 package org.example.build;
@@ -535,7 +535,7 @@ public abstract class ReadGreetingTask extends DefaultTask {
 }
 ~~~
 
-Bổ sung vào **build.gradle** sau khi đã đăng ký **writeGreeting**:
+Add to **build.gradle** after registering **writeGreeting**:
 
 ~~~groovy
 import org.example.build.ReadGreetingTask
@@ -549,56 +549,56 @@ tasks.register('showGeneratedGreeting', ReadGreetingTask) {
 }
 ~~~
 
-Lệnh:
+Command:
 
 ~~~bash
 ./gradlew showGeneratedGreeting
 ~~~
 
-Thông điệp được action **ReadGreetingTask** ghi ở mức **lifecycle**:
+Message logged by **ReadGreetingTask**'s action at **lifecycle** level:
 
 ~~~text
 Hello, Lan!
 ~~~
 
-Nếu thêm log task của Gradle, vẫn có thể thấy cả **:writeGreeting** và **:showGeneratedGreeting**. Đây là điểm cần kiểm tra:
+If Gradle task logging is included, you will also see both **:writeGreeting** and **:showGeneratedGreeting**. Things to note:
 
-- **producer** là TaskProvider, không bắt buộc hiện thực hóa task ngay.
-- **flatMap** lấy **RegularFileProperty** được annotate **@OutputFile** từ producer.
-- **sourceFile.set(...)** truyền Provider đó vào **@InputFile** của consumer.
-- Gradle có thể suy ra dependency cần thiết để producer tạo file trước khi consumer đọc nó; không cần tự thêm **dependsOn('writeGreeting')** khi quan hệ output/input đã được mô hình hóa đầy đủ.
-- Hai task đang **khác loại**, nhưng đều kế thừa DefaultTask và đều có method @TaskAction của riêng mình.
+- **producer** is a TaskProvider, not forcing immediate task realization.
+- **flatMap** extracts the **@OutputFile**-annotated **RegularFileProperty** from the producer.
+- **sourceFile.set(...)** passes that Provider into the consumer's **@InputFile**.
+- Gradle can infer the necessary dependency so the producer creates the file before the consumer reads it; there is no need to manually add **dependsOn('writeGreeting')** when the output/input relationship is fully modeled.
+- The two tasks have **different types**, yet both extend DefaultTask and each has its own @TaskAction method.
 
-**Điều kiện:** quan hệ dependency suy ra khi bạn thực sự truyền Provider/output đúng cách. Nếu thay bằng một path string độc lập:
+**Condition:** the dependency relationship is inferred only when you genuinely pass the output Provider properly. If replaced by an independent path string:
 
 ~~~groovy
-// Dạng chỉ truyền path: không tự mang thông tin producer.
+// Path-only form: does not automatically carry producer metadata.
 sourceFile.set(layout.projectDirectory.file('build/greetings/hello.txt'))
 ~~~
 
-Gradle không thể chỉ dựa vào tên file đó để biết task nào phải chạy trước. Trong tình huống này còn sai về vị trí root khi project có cấu hình buildDirectory khác. Hãy nối từ **producer.flatMap { it.destinationFile }**.
+Gradle cannot know from that filename alone which task must run first. In this case it can also get the root location wrong when the project configures a custom buildDirectory. Connect via **producer.flatMap { it.destinationFile }**.
 
-### 8.1. Phân biệt dependsOn, mustRunAfter và finalizedBy
+### 8.1. Distinguishing dependsOn, mustRunAfter, and finalizedBy
 
-- **dependsOn**: tạo quan hệ phụ thuộc; task phụ thuộc được đưa vào task graph khi task chính được chọn.
-- **mustRunAfter**: ràng buộc thứ tự **nếu cả hai task đã nằm trong graph**, không tự đưa task khác vào graph.
-- **finalizedBy**: khai báo task finalizer theo semantics Gradle, ví dụ dọn dẹp sau một task.
-- Kết nối Provider từ **@OutputFile** sang **@InputFile** vừa biểu đạt **dữ liệu** vừa hỗ trợ Gradle suy ra quan hệ task một cách đáng tin cậy.
+- **dependsOn**: creates a dependency relationship; the depended-on task is added to the task graph when the main task is selected.
+- **mustRunAfter**: ordering constraint **if both tasks are already in the graph**; does not pull the other task into the graph.
+- **finalizedBy**: declares a finalizer task per Gradle semantics, e.g., cleanup after a task.
+- Connecting a Provider from **@OutputFile** to **@InputFile** expresses both **data** and enables Gradle to infer task relationships reliably.
 
-Khi dependency xuất phát từ dữ liệu, cách nối Provider là lựa chọn tự nhiên. Dùng **dependsOn** tường minh cho quan hệ lifecycle hay công việc không thể mô tả qua input/output.
+When a dependency stems from data, Provider wiring is the natural choice. Use explicit **dependsOn** for lifecycle relationships or work that cannot be described via inputs/outputs.
 
-## 9. UP-TO-DATE, build cache và incremental execution
+## 9. UP-TO-DATE, build cache, and incremental execution
 
-### 9.1. Up-to-date check hoạt động thế nào?
+### 9.1. How does up-to-date checking work?
 
-Nếu task khai báo đúng inputs/outputs và không có yếu tố khác buộc chạy lại, Gradle có thể lưu fingerprint và so sánh giữa các lần chạy.
+If a task declares proper inputs/outputs and no other factor forces a rerun, Gradle can store fingerprints and compare them across runs.
 
-- **Lần chạy đầu:** output chưa tồn tại, task thường thực thi và tạo file.
-- **Lần tiếp theo cùng input và output còn nguyên:** Gradle có thể báo **UP-TO-DATE**, không gọi @TaskAction.
-- **Đổi -Pwho=Mai:** input **nameToGreet** đổi, Gradle có lý do chạy lại task.
-- **Xóa file output:** output không còn, Gradle có thể cần thực thi để tái tạo.
+- **First run:** output does not exist yet, task normally executes and creates the file.
+- **Next run with unchanged inputs and intact output:** Gradle can report **UP-TO-DATE**, skipping @TaskAction.
+- **Change -Pwho=Mai:** **nameToGreet** input changed, Gradle has reason to rerun the task.
+- **Delete output file:** output is missing, Gradle may need to execute to regenerate it.
 
-Lệnh quan sát:
+Observation commands:
 
 ~~~bash
 ./gradlew writeGreeting --info
@@ -606,31 +606,31 @@ Lệnh quan sát:
 ./gradlew writeGreeting --rerun-tasks
 ~~~
 
-**--rerun-tasks** yêu cầu thực hiện lại task thay vì tái sử dụng trạng thái UP-TO-DATE. Nó hữu ích để kiểm tra action, nhưng không phải phương án sửa thiết kế input/output sai.
+**--rerun-tasks** instructs Gradle to re-execute tasks rather than reusing UP-TO-DATE status. It is useful for testing actions, not a fix for wrong input/output design.
 
-**UP-TO-DATE không có nghĩa task chắc chắn cacheable.** Gradle có thể bỏ qua action vì output đã cập nhật, nhưng việc lưu/khôi phục output qua **build cache** cần điều kiện riêng. Với custom task, có thể opt-in bằng **@CacheableTask** khi implementation là deterministic và tuân thủ quy tắc caching.
+**UP-TO-DATE does not mean the task is definitely cacheable.** Gradle can skip the action because the output is already current, but storing/restoring outputs via the **build cache** requires separate conditions. For custom tasks, you can opt in with **@CacheableTask** when the implementation is deterministic and satisfies caching rules.
 
-### 9.2. @CacheableTask không phải chỉ là một công tắc tốc độ
+### 9.2. @CacheableTask is not just a speed switch
 
-Trước khi đánh dấu cacheable, kiểm tra:
+Before marking cacheable, verify:
 
-1. Inputs khai báo đầy đủ, kể cả những lựa chọn ảnh hưởng file output.
-2. Outputs khai báo đúng và không ghi file bên ngoài.
-3. Action deterministic với input đã khai báo: cùng input → cùng output có ý nghĩa.
-4. Không nhúng timestamp, đường dẫn máy cá nhân hoặc secret thay đổi vào output nếu không được mô hình hóa đúng.
-5. Tránh shared mutable state và tác dụng phụ không được khai báo.
+1. Inputs are completely declared, including options affecting the output file.
+2. Outputs are accurately declared and no external files are written.
+3. Action is deterministic with respect to declared inputs: same inputs → same meaningful outputs.
+4. No timestamps, personal machine paths, or changing secrets are embedded into outputs unless properly modeled.
+5. Shared mutable state and undeclared side effects are avoided.
 
-Nếu task chỉ in console hoặc chạy hệ thống ngoài không được kiểm soát, **@CacheableTask** thường không mang ý nghĩa phù hợp. Với task tạo file, hãy kiểm chứng UP-TO-DATE trước rồi mới quyết định có cần caching không.
+If a task only prints to the console or calls uncontrolled external systems, **@CacheableTask** is usually inappropriate. For file-producing tasks, verify UP-TO-DATE first before deciding whether caching is needed.
 
-### 9.3. Incremental execution là khả năng khác
+### 9.3. Incremental execution is a different capability
 
-Task có inputs/outputs được annotate có thể được Gradle xem xét **up-to-date**; điều đó **không tự khiến code xử lý từng file thay đổi**.
+A task with annotated inputs/outputs can be evaluated by Gradle as **up-to-date**; that **does not automatically make the code process only changed files individually**.
 
-Để xử lý incremental file changes, Gradle cung cấp **InputChanges** cho phương thức action và các annotation tương ứng, chẳng hạn **@Incremental** hoặc **@SkipWhenEmpty** với input file collections thích hợp. Khi đó task implementation phải xử lý added/modified/removed files và các lần chạy không incremental. Đây là bước nâng cao sau khi đã hiểu task type, action và mô hình input/output.
+To process incremental file changes, Gradle provides **InputChanges** to the action method along with corresponding annotations such as **@Incremental** or **@SkipWhenEmpty** on appropriate input file collections. The task implementation must then handle added/modified/removed files as well as non-incremental runs. This is an advanced step after understanding task types, actions, and the input/output model.
 
-## 10. Task configuration avoidance: đăng ký lười và thời điểm truy vấn
+## 10. Task configuration avoidance: lazy registration and query timing
 
-Ưu tiên:
+Prefer:
 
 ~~~groovy
 def greetingTask = tasks.register('writeGreeting', WriteGreetingTask) {
@@ -643,12 +643,12 @@ def greetingTask = tasks.register('writeGreeting', WriteGreetingTask) {
 }
 ~~~
 
-**tasks.register** trả TaskProvider. Thao tác cấu hình được Gradle xử lý theo cơ chế lazy, giúp tránh hiện thực hóa những task không cần trong invocation.
+**tasks.register** returns a TaskProvider. Configuration operations are handled lazily by Gradle, avoiding realizing tasks unnecessary for the current invocation.
 
-Hạn chế thao tác:
+Avoid operations like:
 
 ~~~groovy
-// Không nên ép hiện thực hóa task chỉ để đọc output ở configuration phase.
+// Should not force task realization just to read output during configuration phase.
 def path = tasks.named('writeGreeting', WriteGreetingTask)
     .get()
     .destinationFile
@@ -656,7 +656,7 @@ def path = tasks.named('writeGreeting', WriteGreetingTask)
     .asFile
 ~~~
 
-Vấn đề là **.get()** trên TaskProvider/Property có thể buộc hiện thực hóa task và lấy giá trị sớm; hơn nữa, file output có thể **chưa được tạo**. Nếu muốn đưa output vào task khác, giữ chuỗi Provider:
+The issue is that calling **.get()** on TaskProvider/Property can force early task realization and value evaluation; moreover, the output file may **not exist yet**. If you want to pass output to another task, keep the Provider chain:
 
 ~~~groovy
 def producer = tasks.named('writeGreeting', WriteGreetingTask)
@@ -665,23 +665,23 @@ def generatedFile = producer.flatMap { task ->
 }
 ~~~
 
-Sau đó nối **generatedFile** vào input Property của task consumer, thay vì tự kiểm tra File.exists() ngay ở configuration.
+Then wire **generatedFile** into the consumer task's input Property, rather than checking File.exists() directly during configuration.
 
-### 10.1. convention và set
+### 10.1. convention and set
 
 ~~~groovy
-// Trong closure cấu hình task
+// Inside the task configuration closure
 nameToGreet.convention('Lan')
 nameToGreet.set(providers.gradleProperty('who').orElse('Lan'))
 ~~~
 
-- **convention** đặt giá trị mặc định; cấu hình bên ngoài có thể đặt giá trị khác.
-- **set** đặt giá trị mới từ literal hoặc Provider; giá trị dẫn xuất vẫn được nối theo mô hình lazy.
-- Đừng gán cả hai chỉ để trông “đầy đủ”; dùng theo nhu cầu. Ví dụ production thường đặt convention trong task class/plugin, còn build script quyết định override theo môi trường.
+- **convention** sets a default value; external configuration can set another value.
+- **set** assigns a new value from a literal or Provider; derived values remain wired lazily.
+- Do not assign both just to look "complete"; use according to need. For example, production code often sets conventions inside the task class/plugin, while the build script decides environment-specific overrides.
 
-### 10.2. Task type vs tên task
+### 10.2. Task type vs task name
 
-Bạn có thể có:
+You can have:
 
 ~~~groovy
 tasks.register('prepareNotes', WriteGreetingTask) {
@@ -690,51 +690,51 @@ tasks.register('prepareNotes', WriteGreetingTask) {
 }
 ~~~
 
-**prepareNotes** là tên task instance; **WriteGreetingTask** là loại của nó; **writeGreeting()** bên trong Java là tên method action. Đó là ba cái tên có vai trò khác nhau, không cần giống nhau.
+**prepareNotes** is the task instance name; **WriteGreetingTask** is its type; **writeGreeting()** inside Java is the action method name. Those are three names with different roles that do not need to match.
 
-## 11. Configuration cache và cách giữ action đúng trách nhiệm
+## 11. Configuration cache and keeping actions within their responsibilities
 
-Configuration cache giúp Gradle tái sử dụng trạng thái cấu hình khi build đáp ứng điều kiện. Task type tốt cần tránh phụ thuộc lén vào Project mutable state trong execution action.
+The configuration cache lets Gradle reuse configuration state when a build meets the requirements. A good task type must avoid secretly depending on mutable Project state in its execution action.
 
-**Ưu tiên:**
+**Prefer:**
 
-- Truyền dữ liệu vào task bằng **@Input Property<T>** hoặc file inputs thích hợp.
-- Chọn output bằng **@OutputFile/@OutputDirectory** và **layout.buildDirectory**.
-- Đặt business logic và file I/O vào method **@TaskAction**.
-- Truy cập **getNameToGreet().get()** / **getDestinationFile().get()** trong action.
-- Sử dụng **getLogger()** nếu muốn in thông báo; không cần tự lấy toàn bộ **Project** trong action.
-- Dùng Java standard library thuần cho logic biến đổi file khi thích hợp.
+- Passing data into the task via **@Input Property<T>** or appropriate file inputs.
+- Choosing outputs via **@OutputFile/@OutputDirectory** and **layout.buildDirectory**.
+- Putting business logic and file I/O inside the **@TaskAction** method.
+- Accessing **getNameToGreet().get()** / **getDestinationFile().get()** inside the action.
+- Using **getLogger()** to log messages; no need to grab the entire **Project** in the action.
+- Using plain Java standard library APIs for file transformation logic when suitable.
 
-**Hạn chế:**
+**Avoid:**
 
 ~~~groovy
-// Ví dụ xấu về tư duy: action đọc Project trực tiếp để tìm config.
+// Bad design example: action reads Project directly to look up config.
 @TaskAction
 void executeWork() {
     println project.findProperty('who')
 }
 ~~~
 
-Ví dụ này chỉ minh họa lỗi thiết kế, không phải task class hoàn chỉnh. Đọc mutable Project trong execution action có thể vi phạm yêu cầu configuration cache hoặc khiến input thực tế không được khai báo. Thay bằng **Property<String>** được cấu hình trước như ví dụ Java.
+This example only illustrates a design flaw, not a complete task class. Reading mutable Project in an execution action can violate configuration cache requirements or leave actual inputs undeclared. Replace it with a pre-configured **Property<String>** as in the Java example.
 
-Tương tự, dùng **System.getenv(...)** hoặc đọc network trong action mà không khai báo input có thể làm Gradle không phát hiện thay đổi. Nếu cần environment variable, hãy cung cấp thông qua **providers.environmentVariable(...)** và gắn vào Property được annotate. Nếu cần chạy công cụ ngoài, xem các API **ExecOperations** được inject hoặc task type Gradle tương ứng; không tự chạy process thiếu mô hình input/output.
+Similarly, calling **System.getenv(...)** or reading from the network in an action without declaring inputs can prevent Gradle from detecting changes. If an environment variable is needed, supply it via **providers.environmentVariable(...)** and attach it to an annotated Property. If needing to run external tools, look at injected **ExecOperations** APIs or corresponding Gradle task types; do not spawn processes lacking an input/output model.
 
-## 12. Khi nào dùng doLast và khi nào dùng @TaskAction?
+## 12. When to use doLast vs @TaskAction?
 
-| Tiêu chí | **tasks.register('x') { doLast { ... } }** | **class X extends DefaultTask { @TaskAction ... }** |
+| Criterion | **tasks.register('x') { doLast { ... } }** | **class X extends DefaultTask { @TaskAction ... }** |
 | --- | --- | --- |
-| Mục tiêu | Công việc nhỏ, thí nghiệm, hook đơn giản | Hành vi có cấu trúc và cần tái sử dụng |
-| Cách đóng gói | Logic nằm trong build script | Logic nằm trong task type |
-| Input/output | Có thể khai báo qua **inputs/outputs** API nhưng dễ phân tán | Dễ diễn đạt bằng getter typed + annotation |
-| Kiểm thử riêng | Thường cần dựng script hoặc kiểm thử tích hợp | Có thể kiểm thử class/task bằng Gradle TestKit |
-| Dùng ở nhiều project | Dễ lặp code | Có thể đưa vào **buildSrc** hoặc convention plugin |
-| Configuration cache | Dễ vô tình capture Project/script state | Dễ tránh hơn khi dùng task properties và action chỉ đọc inputs |
+| Goal | Small jobs, experiments, simple hooks | Structured behavior needing reuse |
+| Encapsulation | Logic lives in the build script | Logic lives in the task type |
+| Inputs/outputs | Can be declared via **inputs/outputs** APIs, but easily scattered | Easily expressed via typed getters + annotations |
+| Isolated testing | Often requires assembling scripts or integration tests | Can unit/TestKit-test the class/task |
+| Use across projects | Prone to code duplication | Can be placed in **buildSrc** or convention plugins |
+| Configuration cache | Easy to accidentally capture Project/script state | Easier to avoid when using task properties and input-only actions |
 
-**doFirst/doLast** không “sai”; chúng là API Gradle hợp lệ. Với logic tạo output có nhiều input, một class riêng khiến hợp đồng của task dễ hiểu và dễ bảo trì hơn.
+**doFirst/doLast** are not "wrong"; they are valid Gradle APIs. For output-producing logic with multiple inputs, a separate class makes the task contract clearer and easier to maintain.
 
-Nếu Gradle đã có type **Copy**, **Delete**, **Sync**, **Exec**, **JavaExec** hoặc plugin phù hợp, cân nhắc dùng type sẵn có thay vì tạo lại hành vi chung. Một task tùy chỉnh nên giải quyết công việc mà API hiện tại chưa cung cấp trực tiếp hoặc cần kiểm soát riêng.
+If Gradle already has **Copy**, **Delete**, **Sync**, **Exec**, **JavaExec**, or an appropriate plugin, consider using the built-in type rather than recreating generic behavior. A custom task should solve work that existing APIs do not directly provide or that needs custom control.
 
-## 13. Groovy DSL và Kotlin DSL: so sánh cách viết
+## 13. Groovy DSL and Kotlin DSL: syntax comparison
 
 ### 13.1. Groovy DSL
 
@@ -754,7 +754,7 @@ tasks.register('printMessage', PrintMessage) {
 }
 ~~~
 
-Đây là một **đoạn minh họa** cần các import thích hợp trong một build.gradle Groovy; nguyên tắc cùng ví dụ đầu bài.
+This is an **illustrative snippet** requiring appropriate imports in a Groovy build.gradle; the principles match the earlier example.
 
 ### 13.2. Kotlin DSL
 
@@ -779,58 +779,58 @@ tasks.register<PrintMessage>("printMessage") {
 }
 ~~~
 
-Trong Kotlin DSL:
+In Kotlin DSL:
 
-- Task type là **abstract class PrintMessage : DefaultTask()**.
-- Input property có annotation **@get:Input** trên getter của Kotlin property.
-- **@TaskAction fun printMessage()** là hành động của task.
-- **tasks.register<PrintMessage>("printMessage")** đăng ký task theo type-safe syntax.
-- Không dùng **id 'java'** hay **tasks.register('x', Type)** từ Groovy để dán nguyên vào Kotlin DSL.
+- The task type is **abstract class PrintMessage : DefaultTask()**.
+- The input property has **@get:Input** on the Kotlin property's getter.
+- **@TaskAction fun printMessage()** is the task action.
+- **tasks.register<PrintMessage>("printMessage")** registers the task using type-safe syntax.
+- Do not copy **id 'java'** or **tasks.register('x', Type)** directly from Groovy into Kotlin DSL.
 
-Lúc chạy task, phần code in:
+When running the task, the code prints:
 
 ~~~text
 Hello
 ~~~
 
-Đây là phần stdout của action, không bao gồm Gradle task log.
+This is the action's stdout, excluding Gradle task logs.
 
-## 14. Các lỗi thường gặp và cách sửa
+## 14. Common errors and how to fix them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Task được liệt kê nhưng không làm gì | Type chỉ kế thừa DefaultTask, chưa có action | Thêm **@TaskAction** hoặc **doLast** hợp lệ |
-| Không tìm thấy **WriteGreetingTask** trong build.gradle | Đặt file Java sai package/path hoặc buildSrc chưa compile | Kiểm tra **package**, **src/main/java**, **buildSrc/build.gradle**, import |
-| **Cannot create task of type ...** | Task class không công khai/không hợp lệ, abstract getter/constructor không đúng | Dùng **public abstract class** trong Java, getter Property phù hợp, tránh constructor tùy ý |
-| Gradle báo **@TaskAction invalid method** | Method có kiểu trả về/đối số không được API hỗ trợ | Dùng **public void action()**, hoặc InputChanges theo cơ chế incremental |
-| Task action không chạy lần thứ hai | Task đủ điều kiện **UP-TO-DATE** hoặc được khôi phục cache | Xem trạng thái task và output; **--rerun-tasks** nếu cần kiểm chứng |
-| **Cannot query the value ... because it has no value** | Input Property chưa được set và không có convention | Cấu hình **set/provider/convention**, hoặc đánh dấu tùy chọn đúng |
-| File output không được tạo nơi dự tính | Đường dẫn thực không khớp destinationFile | Dùng **layout.buildDirectory.file(...)**, kiểm tra giá trị Property và code ghi file |
-| Input đổi nhưng task không chạy lại | Input không được annotate/khai báo đúng | Đặt **@Input** lên getter, không dùng @Internal cho input thực |
-| Gradle cảnh báo annotation ở setter/field | Annotation đặt sai vị trí | Dời annotation vào getter trong Java hoặc target getter của Kotlin |
-| **@InputFile** validation failed | Input file không tồn tại hoặc sai loại | Nối producer output, sửa path hoặc dùng **@Optional** khi thiếu là hợp lệ |
-| Task B đọc file trước task A tạo ra | Truyền path thô, không có quan hệ dependency | Nối output Provider của A vào input Property của B hoặc khai báo dependency phù hợp |
-| Cấu hình build chậm | Dùng **tasks.getByName/TaskProvider.get()** sớm | Ưu tiên **tasks.register/named**, Provider/flatMap |
-| Configuration cache lỗi do Project access | Task action đọc **project** hoặc giữ captured state không được phép | Chuyển state thành annotated task inputs, tránh gọi Project lúc execution |
-| Hai task tranh chấp file đầu ra | Cùng ghi một output path | Chọn output riêng hoặc thiết kế quan hệ và ownership rõ |
-| Task dùng @CacheableTask nhưng kết quả không tái lập | Inputs thiếu hoặc action có side effects | Hoàn thiện mô hình input/output và deterministic behavior trước khi cache |
+| Task is listed but does nothing | Type only extends DefaultTask without an action | Add a valid **@TaskAction** or **doLast** |
+| **WriteGreetingTask** not found in build.gradle | Java file placed in wrong package/path or buildSrc failed to compile | Check **package**, **src/main/java**, **buildSrc/build.gradle**, imports |
+| **Cannot create task of type ...** | Task class not public/valid, invalid abstract getter/constructor | Use **public abstract class** in Java, valid Property getters, avoid arbitrary constructors |
+| Gradle reports **@TaskAction invalid method** | Method has unsupported return type/arguments | Use **public void action()**, or InputChanges per incremental mechanism |
+| Task action does not run the second time | Task qualified for **UP-TO-DATE** or restored from cache | Check task status and output; **--rerun-tasks** if needing verification |
+| **Cannot query the value ... because it has no value** | Input Property not set and has no convention | Configure **set/provider/convention**, or mark optional properly |
+| Output file not created where expected | Actual path does not match destinationFile | Use **layout.buildDirectory.file(...)**, verify Property value and file-writing code |
+| Input changed but task did not rerun | Input not properly annotated/declared | Place **@Input** on getter, do not use @Internal for real inputs |
+| Gradle warns annotation on setter/field | Annotation placed in wrong location | Move annotation to getter in Java or getter target in Kotlin |
+| **@InputFile** validation failed | Input file missing or wrong type | Wire producer output, fix path, or use **@Optional** if absence is valid |
+| Task B reads file before task A creates it | Raw path passed without dependency relationship | Wire A's output Provider to B's input Property or declare proper dependency |
+| Slow build configuration | Eager **tasks.getByName/TaskProvider.get()** used | Prefer **tasks.register/named**, Provider/flatMap |
+| Configuration cache fails due to Project access | Task action reads **project** or holds disallowed captured state | Convert state to annotated task inputs, avoid calling Project during execution |
+| Two tasks contend over an output file | Both write to the same output path | Choose separate outputs or design clear relationships and ownership |
+| Task uses @CacheableTask but results are non-reproducible | Missing inputs or action has side effects | Complete input/output model and deterministic behavior before caching |
 
-### 14.1. Cách debug nhanh có hệ thống
+### 14.1. Systematic quick debugging
 
-1. Kiểm tra **task name/type**: **./gradlew tasks --all** hoặc **./gradlew help --task writeGreeting** nếu task thuộc root.
-2. Kiểm tra lỗi compile của build logic **buildSrc** trước khi phân tích task action.
-3. Kiểm tra **@TaskAction** có được đặt đúng trên method hợp lệ và class task có được đăng ký bằng đúng type không.
-4. Xem các getter **@Input/@Output** có giá trị và được annotate đúng không.
-5. Chạy task với **--info** để xem lý do Gradle thực thi hay bỏ qua.
-6. Với action đã qua kiểm tra, dùng **--rerun-tasks** khi cần xác minh việc chạy lại.
-7. Kiểm tra file output thực tế và so sánh với input, thay vì chỉ dựa vào log **BUILD SUCCESSFUL**.
-8. Nếu lỗi configuration cache, kiểm tra việc action đọc Project/Gradle model và biến dữ liệu được capture.
+1. Check **task name/type**: **./gradlew tasks --all** or **./gradlew help --task writeGreeting** if the task belongs to root.
+2. Check **buildSrc** build logic compilation errors before analyzing the task action.
+3. Verify **@TaskAction** is placed properly on a valid method and the task class is registered with the right type.
+4. Check whether **@Input/@Output** getters have values and proper annotations.
+5. Run the task with **--info** to see why Gradle executed or skipped it.
+6. Once the action has been verified, use **--rerun-tasks** when needing to confirm re-execution.
+7. Inspect actual output files and compare against inputs rather than relying solely on **BUILD SUCCESSFUL** logs.
+8. If configuration cache errors occur, check whether the action reads Project/Gradle model objects or captures unsupported variables.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-### Bài 1 — Xác định ba tên
+### Exercise 1 — Identifying the three names
 
-Với:
+Given:
 
 ~~~groovy
 tasks.register('makeGreeting', WriteGreetingTask) {
@@ -839,11 +839,11 @@ tasks.register('makeGreeting', WriteGreetingTask) {
 }
 ~~~
 
-Hỏi: **makeGreeting**, **WriteGreetingTask** và **writeGreeting()** trong file Java lần lượt là gì?
+Question: What are **makeGreeting**, **WriteGreetingTask**, and **writeGreeting()** in the Java file respectively?
 
-**Đáp án:** tên **task instance**, tên **task type/class**, và tên **method action**. Khi gọi **./gradlew makeGreeting**, Gradle chạy action thuộc task type này nếu không bỏ qua task.
+**Answer:** the **task instance** name, the **task type/class** name, and the **action method** name. When calling **./gradlew makeGreeting**, Gradle runs the action belonging to this task type unless the task is skipped.
 
-### Bài 2 — Điều nào nằm trong configuration, điều nào trong execution?
+### Exercise 2 — What belongs to configuration, and what to execution?
 
 ~~~groovy
 tasks.register('writeGreeting', WriteGreetingTask) {
@@ -852,19 +852,19 @@ tasks.register('writeGreeting', WriteGreetingTask) {
 }
 ~~~
 
-**Đáp án:** hai lời gọi **set(...)** nằm trong closure cấu hình task. Việc đọc tên và **Files.writeString** trong method có **@TaskAction** thuộc execution. Đăng ký task không tự ghi file.
+**Answer:** the two **set(...)** calls belong to the task configuration closure. Reading the name and **Files.writeString** inside the **@TaskAction** method belong to execution. Registering a task does not automatically write the file.
 
-### Bài 3 — Vì sao task không có @OutputFile khó UP-TO-DATE?
+### Exercise 3 — Why is a task without @OutputFile unlikely to be UP-TO-DATE?
 
-Một task chỉ gọi **println** và khai báo **@Input**. **Đáp án:** Gradle không có output file/directory được theo dõi để xác nhận hiện vật đã cập nhật; không nên dùng đây là minh họa cho caching hay up-to-date của task sinh file.
+A task only calls **println** and declares **@Input**. **Answer:** Gradle has no tracked output file/directory to verify artifacts are current; this should not be used to demonstrate caching or up-to-date checks for file-generating tasks.
 
-### Bài 4 — Viết task instance thứ hai
+### Exercise 4 — Writing a second task instance
 
-Tạo task tên **writeGreetingForTeam**, dùng **WriteGreetingTask**, input **Team**, output **build/greetings/team.txt**. **Đáp án:** xem đầy đủ đoạn **tasks.register('writeGreetingForTeam', WriteGreetingTask)** ở mục 6. Nội dung file phải là **Hello, Team!** cộng một ký tự LF.
+Create a task named **writeGreetingForTeam**, using **WriteGreetingTask**, input **Team**, output **build/greetings/team.txt**. **Answer:** see the full **tasks.register('writeGreetingForTeam', WriteGreetingTask)** snippet in section 6. The file content must be **Hello, Team!** plus one LF character.
 
-### Bài 5 — Sửa method có signature không hợp lệ
+### Exercise 5 — Fixing an invalid method signature
 
-Giả sử task class có:
+Suppose a task class has:
 
 ~~~java
 @TaskAction
@@ -873,15 +873,15 @@ public String generate(String name) {
 }
 ~~~
 
-**Đáp án:** đây là method action sai kiểu; hãy dùng **void generate()**, chuyển **name** thành **@Input Property<String> getNameToGreet()** và đọc **getNameToGreet().get()** trong action.
+**Answer:** this action method has an invalid signature; use **void generate()**, turn **name** into **@Input Property<String> getNameToGreet()**, and read **getNameToGreet().get()** inside the action.
 
-### Bài 6 — Nối producer và consumer
+### Exercise 6 — Connecting producer and consumer
 
-Task **writeGreeting** có output **destinationFile**. Task **showGeneratedGreeting** có input **sourceFile**. **Đáp án:** **sourceFile.set(producer.flatMap { it.destinationFile })** giữ Provider và task dependency; không tự thay bằng chuỗi path giống nhau.
+Task **writeGreeting** has output **destinationFile**. Task **showGeneratedGreeting** has input **sourceFile**. **Answer:** **sourceFile.set(producer.flatMap { it.destinationFile })** preserves the Provider and task dependency; do not replace it with an identical path string.
 
-### Bài 7 — Kiểm chứng input thay đổi
+### Exercise 7 — Verifying input changes
 
-Chạy lần lượt:
+Run sequentially:
 
 ~~~bash
 ./gradlew writeGreeting -Pwho=Lan
@@ -889,32 +889,32 @@ Chạy lần lượt:
 ./gradlew writeGreeting -Pwho=Mai
 ~~~
 
-**Kết quả mong đợi:** lần đầu tạo file, lần hai có thể **UP-TO-DATE** nếu điều kiện giữ nguyên, lần ba thay đổi content thành **Hello, Mai!**. Trạng thái chính xác vẫn phụ thuộc build/cache và đầu ra thực tế.
+**Expected result:** the first run creates the file, the second run can be **UP-TO-DATE** if conditions remain unchanged, and the third run updates the content to **Hello, Mai!**. Exact statuses still depend on build/cache state and actual outputs.
 
-## 16. Checklist khi tự viết DefaultTask
+## 16. Checklist when writing a DefaultTask
 
-- Đã chọn đúng vấn đề cần **custom task** thay vì dùng task có sẵn chưa?
-- Class có **extends DefaultTask**, phạm vi truy cập và package hợp lệ chưa?
-- Các getter **Property<T>**, **RegularFileProperty**, **DirectoryProperty** có kiểu đúng và được Gradle cung cấp implementation chưa?
-- Mọi input thực sự ảnh hưởng output đã khai báo bằng annotation đúng chưa?
-- Mọi file hoặc thư mục do action tạo đã khai báo output chưa?
-- Method **@TaskAction** là instance method có signature Gradle hỗ trợ và thực hiện đúng việc chưa?
-- Việc đọc input/output xảy ra trong action, không ép Provider.get() quá sớm chưa?
-- **tasks.register** được dùng cho lazy registration chưa?
-- Output của producer đã nối sang consumer qua Provider hoặc dependency rõ ràng chưa?
-- Có thể kiểm tra file đầu ra và lý do task UP-TO-DATE bằng lệnh Wrapper chưa?
-- Logic có tránh access Project mutable state trong execution và tác dụng phụ không khai báo không?
-- Nếu muốn dùng nhiều module, đã cân nhắc đưa type vào **buildSrc** hoặc convention plugin chưa?
+- Have you chosen the right problem for a **custom task** instead of a built-in task?
+- Does the class have **extends DefaultTask**, valid visibility, and a matching package?
+- Do **Property<T>**, **RegularFileProperty**, and **DirectoryProperty** getters have proper types so Gradle provides implementations?
+- Are all inputs that genuinely affect outputs declared with the right annotations?
+- Are all files or directories created by the action declared as outputs?
+- Is the **@TaskAction** method an instance method with a Gradle-supported signature doing the right work?
+- Does reading inputs/outputs happen in the action without forcing Provider.get() too early?
+- Is **tasks.register** used for lazy registration?
+- Are producer outputs wired to consumers via Providers or clear dependencies?
+- Can output files and UP-TO-DATE reasons be inspected via Wrapper commands?
+- Does the logic avoid accessing mutable Project state during execution and undeclared side effects?
+- If intended for multiple modules, have you considered placing the type in **buildSrc** or a convention plugin?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): tạo class kế thừa DefaultTask, task action và inputs/outputs.
+- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): creating classes extending DefaultTask, task actions, and inputs/outputs.
 - [Gradle — Creating and Registering Tasks](https://docs.gradle.org/current/userguide/writing_tasks.html): tasks.register, DefaultTask, doFirst/doLast.
 - [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): annotations, UP-TO-DATE checks, inferred dependencies.
-- [Gradle — Custom Tasks / Advanced Tasks](https://docs.gradle.org/current/userguide/custom_tasks.html): InputChanges và incremental task action.
-- [Gradle — Sharing Build Logic using buildSrc](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html): tổ chức buildSrc, code dùng chung.
-- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): TaskProvider, register/named và lối cấu hình lazy.
-- [Gradle — Provider API](https://docs.gradle.org/current/userguide/properties_providers.html): Property, Provider và liên kết output/input.
-- [Gradle API — TaskAction](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/TaskAction.html): annotation method action.
+- [Gradle — Custom Tasks / Advanced Tasks](https://docs.gradle.org/current/userguide/custom_tasks.html): InputChanges and incremental task actions.
+- [Gradle — Sharing Build Logic using buildSrc](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html): organizing buildSrc, shared code.
+- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): TaskProvider, register/named, and lazy configuration style.
+- [Gradle — Provider API](https://docs.gradle.org/current/userguide/properties_providers.html): Property, Provider, and output/input wiring.
+- [Gradle API — TaskAction](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/TaskAction.html): action method annotation.
 
-**Điều cốt lõi:** lớp **DefaultTask** mô tả *loại công việc*, input/output mô tả *dữ liệu của công việc*, **tasks.register** tạo *task instance* một cách lười, còn **@TaskAction** mô tả *hành động thực thi*. Khi bốn phần được thiết kế nhất quán, Gradle có đủ thông tin để sắp xếp task, kiểm tra thay đổi và chạy build đáng tin cậy.
+**Core takeaway:** the **DefaultTask** class describes *the type of work*, inputs/outputs describe *the data of the work*, **tasks.register** creates the *task instance* lazily, and **@TaskAction** describes *the execution action*. When these four parts are designed consistently, Gradle has enough information to order tasks, check for changes, and run builds reliably.

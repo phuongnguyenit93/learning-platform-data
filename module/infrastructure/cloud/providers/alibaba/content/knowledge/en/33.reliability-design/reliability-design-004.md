@@ -1,71 +1,71 @@
-# Active-passive và active-active giữa nhiều region trên Alibaba Cloud
+# Multi-Region Active-Passive and Active-Active on Alibaba Cloud
 
-## 1. Bài toán thiết kế độ tin cậy đa region
+## 1. The Multi-Region Reliability Problem
 
-Một ứng dụng chạy trên **Alibaba Cloud** có thể có nhiều ECS instance, nhiều Pod trong ACK, cân bằng tải và cơ sở dữ liệu High Availability nhưng vẫn chịu ảnh hưởng nghiêm trọng nếu toàn bộ **region** đang phục vụ không còn truy cập được. Tách workload qua hai **zone** trong cùng một region giảm rủi ro của một zone; đó **không** phải thiết kế dự phòng khi lỗi ảnh hưởng cả region.
+An application running on **Alibaba Cloud** may span multiple ECS instances, multiple Pods in ACK, load balancers, and High Availability databases, yet still suffer a severe outage if the entire serving **region** becomes unreachable. Spreading workloads across two **zones** in the same region reduces single-zone risk; it is **not** a redundancy design for regional outages.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng từ tài khoản, RAM, VPC, ECS, OSS, RDS đến container, serverless, tích hợp sự kiện, giám sát và kiểm soát chi phí. Chương **Thiết kế độ tin cậy** tập trung vào việc duy trì hoạt động khi một thành phần hoặc miền lỗi mất khả dụng. Bài này phân tích hai mô hình phổ biến:
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications covering accounts, RAM, VPC, ECS, OSS, RDS, containers, serverless, event integration, monitoring, and cost control. The **Reliability Design** chapter focuses on sustaining operations when a component or failure domain loses availability. This lesson examines two common models:
 
-- **Active-passive:** một region chính phục vụ phần lớn hoặc toàn bộ traffic; region dự phòng được chuẩn bị để tiếp quản khi cần.
-- **Active-active:** từ hai region trở lên cùng tiếp nhận traffic sản xuất, thường theo định tuyến địa lý, trọng số hoặc phân vùng nghiệp vụ.
+- **Active-passive:** a primary region serves most or all traffic; a standby region is prepared to take over when required.
+- **Active-active:** two or more regions simultaneously serve production traffic, typically using geographic routing, weighted routing, or business partitioning.
 
-Mục tiêu học tập:
+Learning objectives:
 
-1. Phân biệt multi-zone, multi-region, High Availability và Disaster Recovery.
-2. Chọn active-passive hoặc active-active dựa trên **RPO, RTO, SLO, consistency, chi phí và yêu cầu dữ liệu**.
-3. Thiết kế đường đi traffic qua DNS/Global Traffic Manager hoặc giải pháp điều phối phù hợp, WAF/CDN và load balancer của từng region.
-4. Xây chiến lược RDS, OSS, message/event và session phù hợp với topology.
-5. Phòng chống **split-brain**, ghi trùng, xung đột dữ liệu và các tác dụng phụ nghiệp vụ.
-6. Viết runbook failover/failback, thiết lập quan sát, diễn tập và đánh giá chi phí thực tế.
+1. Distinguish multi-zone, multi-region, High Availability, and Disaster Recovery.
+2. Choose between active-passive and active-active based on **RPO, RTO, SLO, consistency, cost, and data requirements**.
+3. Design traffic paths through DNS/Global Traffic Manager or suitable orchestration, WAF/CDN, and per-region load balancers.
+4. Build RDS, OSS, messaging/event, and session strategies matching the chosen topology.
+5. Prevent **split-brain**, duplicate writes, data conflicts, and unintended business side effects.
+6. Write failover/failback runbooks, establish observability, run drills, and evaluate real costs.
 
-Tất cả ví dụ số liệu, ngưỡng, tên miền và cấu hình là **giả định để giảng dạy**, không phải SLA, hạn mức hay giá chính thức của Alibaba Cloud. Khả năng hỗ trợ cross-region replication, health check, traffic steering, các loại database và tính năng mạng thay đổi theo region, edition, phiên bản và gói.
+All numeric examples, thresholds, domain names, and configurations are **illustrative for instruction**, not official Alibaba Cloud SLAs, quotas, or pricing. Support for cross-region replication, health checks, traffic steering, database types, and networking features varies by region, edition, version, and plan.
 
-## 2. Các khái niệm nền tảng
+## 2. Foundational Concepts
 
-### 2.1. Region, zone và miền lỗi
+### 2.1. Regions, Zones, and Fault Domains
 
-- **Region:** khu vực địa lý triển khai dịch vụ cloud; thường là ranh giới độc lập cho nhiều tài nguyên và API.
-- **Zone:** miền triển khai nằm trong một region; nhiều zone giúp tăng khả năng chịu lỗi cục bộ nếu dịch vụ và kiến trúc hỗ trợ.
-- **Failure domain:** phạm vi các thành phần có thể cùng hỏng vì một nguyên nhân chung như điện, mạng, control plane, IAM, DNS, khóa mã hóa hoặc một thay đổi cấu hình.
-- **Multi-zone High Availability:** dùng các zone khác nhau để giảm ảnh hưởng lỗi zone; không bảo đảm chống lỗi cả region.
-- **Multi-region Disaster Recovery:** có kế hoạch khôi phục dịch vụ hoặc chuyển traffic sang region khác khi region chính không thể phục vụ.
+- **Region:** geographic area where cloud services are deployed; typically an independent boundary for many resources and APIs.
+- **Zone:** deployment domain within a region; multiple zones improve local fault tolerance where services and architectures support it.
+- **Failure domain:** scope of components that can fail together from a common cause such as power, network, control plane, IAM, DNS, encryption keys, or a configuration change.
+- **Multi-zone High Availability:** using distinct zones to reduce single-zone outage impact; does not protect against full region loss.
+- **Multi-region Disaster Recovery:** maintaining a plan to restore services or shift traffic to another region when the primary region cannot serve.
 
-Hai region không đồng nghĩa mọi phụ thuộc đều độc lập. Nếu cùng sử dụng một DNS provider, một hệ thống CI/CD, cùng identity trung tâm hoặc một API thanh toán bên ngoài, các thành phần chung đó vẫn có thể là **single point of failure**.
+Having two regions does not mean every dependency is independent. If both share one DNS provider, one CI/CD system, central identity, or an external payment API, those shared components remain **single points of failure**.
 
-### 2.2. RPO, RTO, SLA và SLO
+### 2.2. RPO, RTO, SLA, and SLO
 
-| Chỉ số | Câu hỏi | Cách đánh giá |
+| Metric | Question | How to evaluate |
 | --- | --- | --- |
-| **RPO** — Recovery Point Objective | Chấp nhận mất tối đa bao nhiêu dữ liệu? | Khoảng chênh giữa dữ liệu được ghi bền vững và điểm phục hồi khả dụng |
-| **RTO** — Recovery Time Objective | Dịch vụ phải hoạt động lại trong bao lâu? | Thời gian phát hiện, quyết định, chuyển traffic, khôi phục dữ liệu và xác nhận |
-| **SLO** — Service Level Objective | Mục tiêu chất lượng phục vụ là gì? | Availability, latency, error rate của hành trình người dùng |
-| **SLA** — Service Level Agreement | Cam kết dịch vụ theo hợp đồng là gì? | Điều kiện và phạm vi cam kết được công bố |
-| **Error budget** | Được phép vi phạm SLO bao nhiêu? | Phần ngân sách lỗi theo cửa sổ SLO |
+| **RPO** — Recovery Point Objective | How much data loss is tolerable at most? | Gap between durably committed data and the available recovery point |
+| **RTO** — Recovery Time Objective | How quickly must the service resume operating? | Time to detect, decide, shift traffic, recover data, and validate |
+| **SLO** — Service Level Objective | What is the target service quality? | Availability, latency, error rate across user journeys |
+| **SLA** — Service Level Agreement | What is the contractual service commitment? | Published terms and scope of commitment |
+| **Error budget** | How much SLO violation is permitted? | Remaining error allowance over the SLO window |
 
-Ví dụ nghiệp vụ đặt hàng yêu cầu **RPO tối đa 5 phút** và **RTO tối đa 30 phút** trong một kịch bản region outage. Hai mục tiêu này không tự được thỏa mãn chỉ nhờ nhân bản ứng dụng; phải kiểm tra riêng tốc độ đồng bộ RDS, thời gian traffic switch, tính đúng đắn của payment và các dependency.
+For instance, an ordering business requires **RPO ≤ 5 minutes** and **RTO ≤ 30 minutes** under a region outage scenario. These targets are not automatically met just by replicating the application; you must separately verify RDS sync speed, traffic switch duration, payment correctness, and dependencies.
 
-### 2.3. Ba topology phổ biến
+### 2.3. Three Common Topologies
 
-| Topology | Region phục vụ traffic | Dữ liệu ghi | Ưu điểm chính | Đánh đổi |
+| Topology | Serving regions | Data writes | Primary advantage | Trade-offs |
 | --- | --- | --- | --- | --- |
-| Active-passive, cold | A hoạt động, B chỉ có hạ tầng/kế hoạch khôi phục | Chủ yếu ở A | Chi phí standby thấp | RTO có thể dài |
-| Active-passive, warm/hot | A hoạt động, B có dịch vụ dự phòng sẵn một phần/toàn bộ | Một writer chính, B nhận đồng bộ | Failover nhanh và dễ giữ single-writer | Tốn tài nguyên dự phòng, cần promote đúng |
-| Active-active | A và B cùng phục vụ | Có thể single-writer chung hoặc phân vùng writer/multi-writer có kiểm soát | Phân tán tải và giảm phụ thuộc một điểm vào | Phức tạp consistency, dữ liệu, chi phí và xử lý lỗi |
+| Active-passive, cold | A active; B holds minimal infra/recovery plan | Primarily in A | Low standby cost | RTO can be lengthy |
+| Active-passive, warm/hot | A active; B holds partially/fully provisioned standby | One primary writer; B receives sync | Faster failover and easier single-writer control | Standby resource cost; requires safe promotion |
+| Active-active | A and B both serve | Shared single writer, partitioned writers, or controlled multi-writer | Spreads load and removes single-entry dependency | Consistency, data, cost, and error-handling complexity |
 
-**Active-active về tầng ứng dụng không bắt buộc active-active về tầng database.** Hai region có thể cùng phục vụ request đọc nhưng mọi request ghi vẫn được chuyển về một writer chính. Ngược lại, hai database nhận ghi đồng thời đòi hỏi mô hình đồng bộ và phân xử xung đột được thiết kế rõ ràng.
+**Active-active at the application tier does not mandate active-active at the database tier.** Two regions can serve reads locally while routing all writes to one primary writer. Conversely, allowing concurrent writes in two databases demands explicit synchronization and conflict-resolution models.
 
-## 3. Kiến trúc tham chiếu trên Alibaba Cloud
+## 3. Reference Architecture on Alibaba Cloud
 
-Giả sử ứng dụng thương mại điện tử có:
+Suppose an e-commerce application uses:
 
-- Frontend và API chạy trên **ACK hoặc ECS**; mỗi region có cụm/nhóm máy riêng.
-- **ALB/CLB/NLB** hoặc entrypoint được hỗ trợ tại từng region.
-- **ApsaraDB RDS MySQL** cho đơn hàng, thanh toán và tồn kho.
-- **OSS** cho ảnh sản phẩm và hóa đơn.
-- Message queue hoặc dịch vụ sự kiện cho tác vụ bất đồng bộ.
-- Lớp DNS/traffic steering, bảo vệ WAF, giám sát và quản lý secret.
+- Frontend and APIs on **ACK or ECS**, with independent clusters/groups in each region.
+- **ALB/CLB/NLB** or supported entrypoints per region.
+- **ApsaraDB RDS MySQL** for orders, payments, and inventory.
+- **OSS** for product images and invoices.
+- Message queues or event services for asynchronous workflows.
+- DNS/traffic steering, WAF protection, monitoring, and secret management.
 
-Sơ đồ logic:
+Logical diagram:
 
 ~~~mermaid
 flowchart TB
@@ -84,34 +84,34 @@ flowchart TB
         APP2 --> DB2["RDS B"]
         APP2 --> O2["OSS B"]
     end
-    DB1 -. "Data sync / DR theo khả năng dịch vụ" .-> DB2
-    O1 -. "Cross-region replication nếu cấu hình" .-> O2
+    DB1 -. "Data sync / DR per service capability" .-> DB2
+    O1 -. "Cross-region replication if configured" .-> O2
     APP1 -.-> M["Health, logs, metrics, tracing"]
     APP2 -.-> M
 ~~~
 
-Mũi tên giữa hai RDS là **luồng đồng bộ dữ liệu mang tính khái niệm**, không có nghĩa hai RDS tự trở thành multi-master. Các thao tác đồng bộ dữ liệu liên region có thể cần **Data Transmission Service (DTS)**, cơ chế database replication hoặc tính năng DR riêng của sản phẩm; phải xác minh hỗ trợ cho engine, edition, region, topology và đối tượng dữ liệu thực tế.
+The arrow between the two RDS instances represents **a conceptual data-sync flow**—it does not mean two RDS instances automatically become multi-master. Cross-region synchronization may require **Data Transmission Service (DTS)**, database replication mechanisms, or product-specific DR features; verify support for your actual engine, edition, region, topology, and data objects.
 
-### 3.1. Tài nguyên cần chuẩn bị riêng theo region
+### 3.1. Resources to Prepare Independently Per Region
 
-| Tầng | Region A | Region B | Điểm cần kiểm tra |
+| Layer | Region A | Region B | Must verify |
 | --- | --- | --- | --- |
-| Network | VPC, vSwitch đa zone, route, NAT/endpoints | VPC và vSwitch độc lập | CIDR không chồng khi cần kết nối, băng thông và đường đi |
-| Compute | ECS/ACK, autoscaling, image | ECS/ACK đủ capacity theo DR plan | Quota, instance class, bootstrap time |
-| Ingress | ALB/Ingress, TLS, WAF policy | ALB/Ingress, TLS, WAF policy | Health check, host/certificate, origin bảo vệ |
-| Database | RDS writer chính hoặc phân vùng ghi | Replica/recovery target hoặc writer của phân vùng B | Replication lag, schema, permission, promote |
+| Network | VPC, multi-zone vSwitches, routes, NAT/endpoints | Independent VPC and vSwitches | Non-overlapping CIDRs if interconnected, bandwidth, routing |
+| Compute | ECS/ACK, autoscaling, images | ECS/ACK sized for DR plan capacity | Quotas, instance classes, bootstrap times |
+| Ingress | ALB/Ingress, TLS, WAF policies | ALB/Ingress, TLS, WAF policies | Health checks, hosts/certificates, origin protection |
+| Database | Primary RDS writer or partition writer | Replica/recovery target or partition B writer | Replication lag, schema, permissions, promotion |
 | Object | OSS A | OSS B | Replication direction, versioning, object consistency |
-| Secrets/keys | RAM, KMS, secret references | Quyền và key khả dụng tại B | Không phụ thuộc key không thể dùng khi A hỏng |
-| Observability | Dashboard, alert, tracing, logs | Dashboard, alert, tracing, logs | Nhìn được B khi A mất kết nối |
-| Delivery | Artifact digest và manifest | Artifact digest và manifest tương thích | CI/CD và GitOps không chỉ chạy ở A |
+| Secrets/keys | RAM, KMS, secret references | Keys and permissions usable in B | Never rely on keys unusable when A fails |
+| Observability | Dashboards, alerts, tracing, logs | Dashboards, alerts, tracing, logs | Visibility into B even when A disconnects |
+| Delivery | Artifact digests and manifests | Compatible artifact digests and manifests | CI/CD and GitOps do not run solely in A |
 
-Không chỉ sao chép file Terraform rồi kết luận hai region tương đương. Những phần khác nhau về availability, image ID, ECS class, quota, KMS và database engine/edition phải được khai báo rõ.
+Never simply copy a Terraform file and assume two regions are equivalent. Differences in availability, image IDs, ECS classes, quotas, KMS, and database engines/editions must be explicitly declared.
 
-## 4. Active-passive: một region chính, một region dự phòng
+## 4. Active-Passive: One Primary Region, One Standby Region
 
-### 4.1. Cơ chế hoạt động
+### 4.1. How It Works
 
-Trong active-passive, **Region A** giữ vai trò active: nhận request, ghi database và phát sinh sự kiện. **Region B** là standby: giữ hạ tầng, bản sao dữ liệu và khả năng tiếp nhận khi A gặp sự cố. Luồng thông thường:
+In active-passive, **Region A** is active: serving requests, writing to the database, and emitting events. **Region B** is standby: holding infrastructure, data copies, and readiness to take over when needed. Typical flow:
 
 ~~~mermaid
 flowchart LR
@@ -120,135 +120,135 @@ flowchart LR
     A --> D["Writer DB A"]
     D -. "Replication / backups" .-> B["Recovery DB B"]
     B --> S["Region B\nStandby app"]
-    T -. "Failover sau kiểm tra" .-> S
+    T -. "Failover after checks" .-> S
 ~~~
 
-Một **Region B sẵn ứng dụng** chưa đủ để failover: database phải ở mốc dữ liệu chấp nhận được, load balancer phải healthy, DNS có đường chuyển, tài khoản có quota và ứng dụng không tự gọi các dịch vụ chỉ tồn tại ở A.
+Having **application compute ready in Region B** is not enough to fail over: the database must be at an acceptable recovery point, load balancers must be healthy, DNS must have a failover path, account quotas must suffice, and the app must not call services that exist only in A.
 
-### 4.2. Cold, warm và hot standby
+### 4.2. Cold, Warm, and Hot Standby
 
-| Mô hình | Tài nguyên ở B trước sự cố | RTO thường chịu ảnh hưởng bởi | Chi phí |
+| Model | Resources in B prior to incident | RTO typically dominated by | Cost |
 | --- | --- | --- | --- |
-| **Cold standby** | Backup, IaC, artifact và cấu hình tối thiểu | Tạo RDS/ECS/ACK, restore, boot, kiểm tra rồi chuyển traffic | Thấp hơn nhưng phục hồi chậm |
-| **Warm standby** | RDS standby/replica phù hợp, compute tối thiểu, ingress sẵn | Promote DB, tăng compute, kiểm thử và traffic switch | Trung bình |
-| **Hot standby** | Compute và dữ liệu dự phòng gần như sẵn phục vụ | Quyết định failover, promote/fencing, chuyển traffic | Cao hơn, tiềm năng RTO ngắn |
+| **Cold standby** | Backups, IaC, artifacts, minimal config | Provisioning RDS/ECS/ACK, restoring, booting, validating, then switching traffic | Lower cost, slower recovery |
+| **Warm standby** | Appropriate RDS standby/replica, minimal compute, ready ingress | Promoting DB, scaling compute, testing, and traffic switch | Moderate |
+| **Hot standby** | Compute and standby data nearly ready to serve | Failover decision, promotion/fencing, traffic switch | Higher cost, potentially short RTO |
 
-Không có định nghĩa SLA cố định cho cold/warm/hot trên mọi sản phẩm. Muốn khẳng định RTO 15 phút cần đo thật từng pha; chỉ thấy tài nguyên B đang chạy không chứng minh toàn bộ quy trình nhanh.
+There is no universal SLA defining cold/warm/hot across products. Claiming a 15-minute RTO requires measuring each phase directly; seeing resources running in B does not prove the entire procedure is fast.
 
-### 4.3. Single-writer và phòng chống split-brain
+### 4.3. Single-Writer and Preventing Split-Brain
 
-Khi A và B không liên lạc được, B có thể bị nhầm tưởng A đã hỏng. Nếu B được promote thành writer mà A vẫn nhận ghi, hệ thống có **hai nguồn dữ liệu có thể phân kỳ** (*split-brain*). Đây là nguy cơ nghiêm trọng đối với đơn hàng, tồn kho và thanh toán.
+When A and B lose connectivity, B may mistakenly assume A has failed. If B is promoted to writer while A keeps accepting writes, the system develops **two diverging data stores** (*split-brain*). This is critical for orders, inventory, and payments.
 
-Trước khi cho B nhận ghi:
+Before allowing B to accept writes:
 
-1. Xác nhận điều kiện sự cố bằng nhiều tín hiệu, không dựa vào một ping hoặc một health check.
-2. **Fencing** writer A: ngắt đường ghi, vô hiệu quyền, tách traffic hoặc biện pháp được hỗ trợ để đảm bảo A không tiếp tục ghi.
-3. Xác định **điểm dữ liệu cuối đã nhân bản** ở B và RPO thực tế.
-4. Promote/khôi phục database B theo quy trình được sản phẩm hỗ trợ.
-5. Cấp quyền ghi tại B **sau khi** xác nhận A không còn là writer hợp lệ.
-6. Chuyển traffic, theo dõi nghiệp vụ và giữ bằng chứng để failback.
+1. Confirm the outage via multiple signals rather than a single ping or health check.
+2. **Fence** writer A: sever write paths, revoke permissions, isolate traffic, or apply supported controls guaranteeing A stops writing.
+3. Identify the **last replicated data point** in B and actual RPO.
+4. Promote/restore database B via product-supported procedures.
+5. Enable writes in B **only after** confirming A is no longer a valid writer.
+6. Switch traffic, monitor business invariants, and retain evidence for failback.
 
-Một hệ thống quản lý vai trò writer có thể dùng **epoch/fencing token/lease với cơ chế đồng thuận đáng tin**. Không tự tạo khóa bằng một biến trong bộ nhớ của hai ứng dụng: khi network partition xảy ra, mỗi bên đều có thể tin rằng mình là active.
+Writer role coordination can use **epochs/fencing tokens/leases backed by reliable consensus**. Never build a lock out of an in-memory variable across two applications: during a network partition, both sides can believe they are active.
 
-### 4.4. Active-passive với read replica không đồng nghĩa DR
+### 4.4. Active-Passive With a Read Replica Is Not Automatically DR
 
-Read replica có thể giảm tải truy vấn và phục vụ dữ liệu đọc, nhưng:
+Read replicas offload queries and serve read traffic, yet:
 
-- Replica cùng region có thể không hữu ích khi cả region bị mất.
-- Replica bất đồng bộ có thể trễ, gây RPO lớn hơn dự kiến.
-- Replica không nhất thiết tự được promote hoặc tương thích mọi thao tác ghi.
-- Hành vi replicate DDL, user/privileges, backup và encryption tùy engine/edition.
-- Lỗi logic như DELETE/UPDATE sai có thể được replicate sang standby.
+- A same-region replica does not help if the entire region goes down.
+- An asynchronous replica may lag, creating a larger RPO than expected.
+- A replica may not automatically promote or support all write operations.
+- Replication of DDL, users/privileges, backups, and encryption varies by engine/edition.
+- Logical errors such as erroneous DELETE/UPDATE statements can replicate to the standby.
 
-Vì vậy nên có **backup/PITR độc lập** bên cạnh replication, và luôn kiểm tra khả năng promote/restore tại region dự phòng thực tế.
+Maintain **independent backups/PITR** alongside replication, and test promotion/restoration in the actual standby region.
 
-## 5. Active-active: hai region cùng phục vụ traffic
+## 5. Active-Active: Two Regions Serving Traffic Simultaneously
 
-### 5.1. Những cách active-active khác nhau
+### 5.1. Variations of Active-Active
 
-**Active-active ở tầng compute:** mỗi region có web/API và nhận request. Có thể:
+**Compute-level active-active:** both regions run web/API tiers receiving requests. Variants include:
 
-1. **Read locally, write centrally:** truy vấn đọc từ nguồn tại region gần người dùng, mọi ghi đi về writer chính.
-2. **Partition ownership:** mỗi tenant hoặc nhóm đơn hàng có writer cố định tại một region; các region khác có thể đọc bản sao hoặc route ghi về owner.
-3. **Multi-writer thật:** hai region được phép ghi cùng tập dữ liệu theo cơ chế database/ứng dụng hỗ trợ, có mô hình conflict resolution và consistency cụ thể.
+1. **Read locally, write centrally:** reads hit local regional data while all writes route to one central writer.
+2. **Partition ownership:** each tenant or order group has a pinned writer region; other regions read replicas or route writes back to the owner.
+3. **True multi-writer:** both regions write to the same dataset via database/application mechanisms with explicit conflict resolution and consistency models.
 
-Ba cách trên khác nhau rất lớn về rủi ro. Không gọi hai RDS MySQL độc lập cùng cho ghi vào một schema rồi nhân bản hai chiều là “active-active an toàn” nếu chưa chứng minh xử lý được xung đột, thứ tự giao dịch và bất biến nghiệp vụ.
+These three options differ dramatically in risk. Never call two independent RDS MySQL instances configured with bidirectional sync "safe active-active" without proving conflict resolution, transaction ordering, and business invariants hold.
 
-### 5.2. Ví dụ phân vùng writer theo tenant
+### 5.2. Example Tenant-Based Writer Partitioning
 
-Giả sử ứng dụng SaaS có khách hàng thuộc hai phân vùng:
+Suppose a SaaS app assigns customers across two partitions:
 
-| Tenant | Region xử lý write | Region đọc chính | Đường khi region owner lỗi |
+| Tenant | Write-handling region | Primary read region | Path when owner region fails |
 | --- | --- | --- | --- |
-| T-001 đến T-500 | A | A | Theo policy failover tenant A → B với fencing và recovery |
-| T-501 đến T-900 | B | B | Theo policy failover tenant B → A với fencing và recovery |
+| T-001 to T-500 | A | A | Per tenant failover policy A → B with fencing and recovery |
+| T-501 to T-900 | B | B | Per tenant failover policy B → A with fencing and recovery |
 
-Router phải tra **tenant ownership** từ nguồn metadata được kiểm soát. Mỗi thay đổi ownership cần gắn version/epoch; request gửi từ region khác phải chuyển về writer có quyền, không được tự ghi vào replica bất kỳ.
+Routers must look up **tenant ownership** from controlled metadata. Every ownership change carries a version/epoch; requests arriving in another region forward to the authoritative writer instead of writing directly to a local replica.
 
-Ưu điểm: giảm tranh chấp ghi trong trường hợp bình thường, cho phép traffic phân phối đa region. Đánh đổi: truy cập cross-tenant, báo cáo tổng hợp, giao dịch liên phân vùng và failover ownership trở nên phức tạp.
+Benefit: lowers normal-case write contention and enables multi-region traffic distribution. Trade-off: cross-tenant queries, global reporting, cross-partition transactions, and ownership failovers grow complex.
 
-### 5.3. Khi nào thực sự cần multi-writer?
+### 5.3. When Is Multi-Writer Truly Necessary?
 
-Multi-writer phù hợp hơn nếu nghiệp vụ và nền tảng dữ liệu có cơ chế rõ:
+Multi-writer fits when business semantics and data platforms explicitly support it:
 
-- Dữ liệu cho phép **eventual consistency** hoặc có phép gộp mang tính giao hoán/nhất quán đã chứng minh.
-- Có định danh sự kiện ổn định, causal ordering/version vector hoặc phương án giải xung đột phù hợp.
-- Conflict có thể kiểm tra và giải quyết theo quy tắc nghiệp vụ, không tùy tiện “last write wins”.
-- Có kiểm tra giới hạn trễ và cách hoạt động khi network partition.
-- Database hoặc ứng dụng có hỗ trợ topology multi-region nhiều writer **đã được nhà cung cấp công bố và kiểm thử**.
+- Data tolerates **eventual consistency** or proven commutative/convergent merge rules.
+- Stable event identifiers, causal ordering/version vectors, or conflict-resolution mechanisms exist.
+- Conflicts are inspected and resolved via business rules rather than arbitrary "last write wins."
+- Lag bounds and behavior under network partitions have been tested.
+- The database or app uses a **vendor-documented and tested** multi-region multi-writer topology.
 
-Ngược lại, với **số dư tiền, tồn kho duy nhất, hạn mức tín dụng hoặc quyền sở hữu tài nguyên**, hai writer độc lập không có cơ chế phân quyền/đồng thuận sẽ dễ vi phạm bất biến. Thường nên dùng single-writer cho đối tượng hoặc partition owner và thực hiện saga/outbox cho quy trình xuyên dịch vụ.
+Conversely, for **monetary balances, unique inventory, credit limits, or resource ownership**, two uncoordinated writers lacking consensus easily violate invariants. Prefer single-writer per object or partition owner, combined with sagas/outboxes for cross-service workflows.
 
-### 5.4. CAP và những lựa chọn khi mạng bị chia cắt
+### 5.4. CAP and Choices Under Network Partitions
 
-Khi có network partition, hệ thống dữ liệu phân tán phải có chính sách rõ giữa **giữ consistency chặt** và **tiếp tục chấp nhận ghi**. Không thể yêu cầu “mọi region luôn ghi được và luôn đọc dữ liệu mới nhất như một database duy nhất” mà không chịu đánh đổi về latency, availability hoặc loại giao dịch.
+During a network partition, distributed data systems must explicitly choose between **strict consistency** and **continuing to accept writes**. You cannot demand that "every region always accepts writes and always reads the latest data like a single database" without trading off latency, availability, or transaction types.
 
-Ví dụ:
+Examples:
 
-- Giỏ hàng có thể cho phép sửa cục bộ và gộp sau với rule nghiệp vụ; cần chấp nhận một số xung đột.
-- Dữ liệu giá sản phẩm có thể dùng phiên bản và mô hình owner để phát hành nhất quán.
-- Thanh toán và tồn kho thường cần một ranh giới ghi rõ ràng; khi không xác định writer hợp lệ, **từ chối ghi hoặc xử lý hàng đợi** có thể an toàn hơn chấp nhận mất tính đúng đắn.
+- Shopping carts may accept local edits and merge later under business rules, tolerating minor conflicts.
+- Product pricing can use versioning and an owner model for consistent publishing.
+- Payments and inventory usually demand strict write boundaries; when a valid writer cannot be confirmed, **rejecting writes or queuing requests** is safer than sacrificing correctness.
 
-### 5.5. Active-active không tự giảm mọi độ trễ
+### 5.5. Active-Active Does Not Reduce All Latency
 
-App server gần client có thể giảm thời gian mạng ở chặng đầu, nhưng nếu **mọi ghi vẫn tới RDS ở region A**, request từ B sẽ có round-trip liên region. Các dependency có thể gây tăng p95:
+Local app servers trim initial network hops, yet if **every write still hits RDS in region A**, requests arriving at B incur a cross-region round trip. Dependencies that can raise p95 include:
 
-- Authentication hoặc session lưu tập trung.
-- Database/Redis nằm ở region xa.
-- Dịch vụ thanh toán, queue, KMS hoặc OSS chỉ có ở một region.
-- Network cross-region có độ trễ, jitter và giới hạn băng thông.
+- Centralized authentication or session stores.
+- Remote databases or Redis instances.
+- Payment services, queues, KMS, or OSS residing in a single region.
+- Cross-region network latency, jitter, and bandwidth limits.
 
-Do đó phải đo **end-to-end latency**, không chỉ RTT client tới ALB gần nhất.
+Measure **end-to-end latency**, not merely RTT from clients to the nearest ALB.
 
-## 6. Dữ liệu đa region: thách thức lớn nhất
+## 6. Multi-Region Data: The Hardest Challenge
 
-### 6.1. Replication đồng bộ và bất đồng bộ
+### 6.1. Synchronous vs. Asynchronous Replication
 
-| Cơ chế | Đặc tính | Tác động RPO/latency |
+| Mechanism | Characteristics | RPO/latency impact |
 | --- | --- | --- |
-| Synchronous/strongly coordinated write | Chờ xác nhận từ những thành phần cần thiết trước khi coi ghi thành công | Có thể giảm nguy cơ mất dữ liệu nhưng tăng latency và phụ thuộc link |
-| Asynchronous replication | Writer phản hồi rồi mới truyền sang B | Độ trễ thấp hơn ở writer; có thể mất phần dữ liệu chưa replicate khi failover |
-| Backup + PITR | Dùng bản sao và transaction logs để dựng lại điểm phục hồi | RPO/RTO tùy lịch, log retention và tốc độ restore |
-| Eventual consistency + reconciliation | Các bên có thể lệch tạm thời rồi hội tụ | Phải thiết kế conflict/idempotency theo nghiệp vụ |
+| Synchronous/strongly coordinated write | Waits for required acknowledgments before reporting write success | Reduces data loss risk at the cost of higher latency and link dependency |
+| Asynchronous replication | Writer responds before replicating to B | Lower writer latency; un-replicated writes can be lost on failover |
+| Backup + PITR | Reconstructs recovery point from snapshots and transaction logs | RPO/RTO depend on schedule, log retention, and restore speed |
+| Eventual consistency + reconciliation | Sides may diverge temporarily before converging | Requires business-level conflict handling and idempotency |
 
-Không đánh đồng “lag bình thường dưới 2 giây” với **RPO cam kết 2 giây**. Khi mất kết nối, replication lag có thể tăng rất mạnh; cần xem **mốc commit đã tới standby**, chất lượng dữ liệu và khả năng promote.
+Never equate "normal lag under 2 seconds" with a **2-second RPO guarantee**. During link degradation, replication lag can spike sharply; check **commits actually confirmed at the standby**, data integrity, and promotion readiness.
 
-### 6.2. RDS và Data Transmission Service (DTS)
+### 6.2. RDS and Data Transmission Service (DTS)
 
-Với **ApsaraDB RDS**, tổ chức có thể khảo sát các khả năng backup, cross-region backup/replication và đồng bộ/migration dữ liệu bằng **Data Transmission Service (DTS)** hoặc công cụ database tương thích. Việc lựa chọn phải xác minh:
+With **ApsaraDB RDS**, teams can evaluate backups, cross-region backup/replication, and sync/migration using **Data Transmission Service (DTS)** or compatible database tools. Selection must verify:
 
-1. Nguồn/đích: engine, version, edition, instance class và region được hỗ trợ.
-2. Hình thức **data migration**, **data synchronization** hoặc **change tracking** đang dùng.
-3. Điều kiện full load ban đầu, checkpoint, DDL/schema changes và quyền đọc log.
-4. Replication latency, error handling, khả năng resume, data validation.
-5. Cơ chế cắt chuyển writer và điều kiện đồng bộ chiều ngược khi failback.
-6. Cách kiểm soát dữ liệu nhạy cảm, mã hóa truyền, firewall/RAM và phí truyền dữ liệu.
+1. Source/destination compatibility: engine, version, edition, instance class, and supported regions.
+2. Whether **data migration**, **data synchronization**, or **change tracking** is used.
+3. Initial full-load conditions, checkpoints, DDL/schema changes, and log-read privileges.
+4. Replication latency, error handling, resumability, and data validation.
+5. Writer cutover procedures and reverse-sync setup for failback.
+6. Sensitive data handling, encryption in transit, firewall/RAM rules, and data transfer fees.
 
-**DTS không mặc định cung cấp distributed transactions hay multi-master conflict resolution.** Đồng bộ hai hướng phải được thiết kế rõ quy tắc ghi, đối tượng dữ liệu và xử lý xung đột; nếu không, nên giới hạn một writer cho từng tập dữ liệu.
+**DTS does not provide distributed transactions or multi-master conflict resolution by default.** Bidirectional sync requires explicit write rules, object boundaries, and conflict handling; otherwise, restrict writes to a single writer per dataset.
 
-### 6.3. Đánh giá độ trễ dữ liệu
+### 6.3. Evaluating Data Lag
 
-Giả sử:
+Suppose:
 
 ~~~text
 latest_committed_in_A = 10:05:40 UTC
@@ -256,92 +256,92 @@ latest_confirmed_in_B = 10:05:34 UTC
 observed_replication_lag = 6 seconds
 ~~~
 
-Đây chỉ là phép đo tại một thời điểm. Nếu A biến mất lúc 10:05:42, phần dữ liệu ghi trong khoảng B chưa nhận có thể cần khôi phục riêng từ nguồn khác hoặc chấp nhận mất theo policy. Để đánh giá RPO thực, cần so **commit/sequence/checkpoint** đã được áp dụng an toàn ở B, không chỉ so đồng hồ giữa hai máy.
+This is only a point-in-time snapshot. If A disappears at 10:05:42, writes not yet received by B must either be reconstructed from other sources or accepted as lost per policy. To assess true RPO, compare **commits/sequences/checkpoints** safely applied at B rather than comparing wall clocks between hosts.
 
-Nếu hệ thống có nhiều bảng, transaction hoặc dịch vụ, một con số lag trung bình chưa bảo đảm **điểm cắt nhất quán** cho toàn bộ nghiệp vụ.
+Across multi-table transactions or multiple services, an average lag metric does not guarantee a **consistent business cut point**.
 
-### 6.4. Database transaction và tác dụng phụ bên ngoài
+### 6.4. Database Transactions and External Side Effects
 
-Một đơn hàng có thể ghi trong RDS, phát message, gọi thanh toán và upload hóa đơn OSS. Các bước này thường không nằm trong một ACID transaction chung.
+A single order may write to RDS, emit a message, charge a payment gateway, and upload an invoice to OSS. These steps rarely sit inside one shared ACID transaction.
 
-Để giảm rủi ro khi failover:
+To reduce failover risk:
 
-- Ghi trạng thái đơn và **transactional outbox** trong cùng transaction database khi phù hợp.
-- Event có **event_id/idempotency_key** ổn định; consumer xử lý lại an toàn.
-- Payment/fulfillment sử dụng khóa giao dịch đáng tin, đối soát với provider trước khi retry.
-- Có nguồn sự thật cho từng sự kiện và mốc phục hồi; không tự coi queue đã phát là database đã commit.
-- Thiết kế business reconciliation cho dữ liệu ở B chưa nhận đủ khi A hỏng.
+- Persist order state and a **transactional outbox** in the same DB transaction where appropriate.
+- Assign stable **event_id/idempotency_key** values so consumers safely reprocess retries.
+- Use reliable transaction keys for payments/fulfillment and reconcile with providers before retrying.
+- Maintain a single source of truth per event and recovery watermark; never assume a queued message implies a committed DB write.
+- Design business reconciliation for transactions committed in A that did not reach B before failure.
 
-Ngay cả khi hai RDS có cùng dữ liệu đến một thời điểm, hệ thống thanh toán ngoài cloud có thể đã thu tiền **sau** thời điểm đó. Sau failover không được phát lệnh thu tiền lại chỉ dựa trên trạng thái đơn cũ.
+Even when both RDS instances match up to a timestamp, an external payment gateway may have captured funds **after** that point. Post-failover systems must never re-charge solely based on stale order state.
 
-### 6.5. OSS cross-region replication (CRR)
+### 6.5. OSS Cross-Region Replication (CRR)
 
-**OSS Cross-Region Replication** có thể sao chép các đối tượng theo cấu hình và phạm vi dịch vụ hỗ trợ, giúp dữ liệu object sẵn tại region dự phòng. Khi thiết kế cần xác minh:
+**OSS Cross-Region Replication** replicates objects per configuration and service scope, keeping object data available in the DR region. Verify:
 
-- Bucket nguồn/đích, account, region và chính sách quyền.
-- Hình thức replication, trạng thái job, đối tượng được sao chép, metadata/ACL/phiên bản và các giới hạn cụ thể.
-- Độ trễ đồng bộ và cơ chế khôi phục khi object chưa tới đích.
-- Versioning, lifecycle, delete marker/operation, retention và các quy định dữ liệu.
-- Khóa mã hóa/KMS ở region đích và quyền sử dụng khi region nguồn gặp sự cố.
+- Source/destination buckets, accounts, regions, and permission policies.
+- Replication mode, job status, included objects, metadata/ACL/version handling, and specific restrictions.
+- Sync lag and fallback behavior when an object has not yet arrived.
+- Versioning, lifecycle rules, delete markers/operations, retention, and regulatory rules.
+- Target-region KMS encryption keys and usability if the source region goes down.
 
-**CRR thường không tạo một transaction nguyên tử giữa RDS và OSS**. Ví dụ DB B đã tham chiếu một hóa đơn nhưng object tương ứng chưa được sao chép; ứng dụng cần dùng trạng thái tài liệu, retry hoặc tạo lại an toàn. Không dùng sự tồn tại của một bucket B để chứng minh mọi object đã được đồng bộ.
+**CRR does not create an atomic transaction between RDS and OSS.** For example, DB B may reference an invoice whose object has not yet replicated; applications need document states, retries, or safe regeneration. Never treat bucket B's existence as proof every object has synced.
 
-### 6.6. Cache, session, queue và secret
+### 6.6. Caches, Sessions, Queues, and Secrets
 
-| Thành phần | Khuyến nghị |
+| Component | Recommendation |
 | --- | --- |
-| Session | Ưu tiên token/identity phù hợp hoặc session store có kế hoạch cross-region; tránh giữ phiên chỉ trong memory Pod |
-| Redis/cache | Xem cache là dữ liệu có thể tái tạo khi phù hợp, đặt TTL và chống cache stampede khi switch |
-| Queue/event | Xác định retention, replay, checkpoint, deduplication; không giả định queue cùng bản sao ở B |
-| Search index | Có cơ chế rebuild từ nguồn dữ liệu và xác minh độ trễ |
-| Secrets/KMS | Đảm bảo key, chứng chỉ và quyền sử dụng có sẵn ở B; không phụ thuộc duy nhất key unavailable khi A hỏng |
-| Feature flags/config | Trạng thái phù hợp ở hai region, tránh một region bật tính năng chưa tương thích schema |
+| Session | Prefer appropriate tokens/identities or a session store with a cross-region plan; avoid Pod-local session memory |
+| Redis/cache | Treat caches as regenerable where appropriate; set TTLs and guard against cache stampedes on switchover |
+| Queue/event | Define retention, replay, checkpoints, and deduplication; do not assume queues auto-mirror in B |
+| Search index | Maintain rebuild mechanisms from authoritative sources and track indexing lag |
+| Secrets/KMS | Ensure keys, certificates, and permissions exist in B; avoid hard dependencies on keys unavailable if A fails |
+| Feature flags/config | Keep states aligned across regions so one region doesn't enable flags incompatible with the schema |
 
-## 7. Định tuyến traffic và health checks
+## 7. Traffic Routing and Health Checks
 
-### 7.1. DNS/GTM và chuyển vùng
+### 7.1. DNS/GTM and Regional Cutover
 
-Alibaba Cloud có các giải pháp quản lý DNS và **Global Traffic Manager (GTM)** hoặc chức năng điều phối tương đương theo sản phẩm/gói. Chúng có thể giúp giám sát endpoint và trả lời DNS/điều phối traffic theo policy, nhưng **không nên coi DNS failover là chuyển traffic tức thì hoặc tuyệt đối**.
+Alibaba Cloud offers DNS management and **Global Traffic Manager (GTM)** or equivalent steering capabilities depending on product and plan. They monitor endpoints and return DNS answers or steer traffic per policy, yet **DNS failover should never be treated as instant or absolute**.
 
-DNS resolver/client có thể cache câu trả lời dù TTL đã thấp; kết nối keep-alive/WebSocket hiện hữu không tự chuyển tới endpoint mới. Một số resolver còn có hành vi cache riêng. Vì vậy:
+DNS resolvers and clients cache records despite low TTLs, and existing keep-alive or WebSocket connections do not jump automatically to new endpoints. Some resolvers also enforce minimum cache behaviors. Therefore:
 
-1. Chọn traffic policy phù hợp: primary/backup, weighted hoặc regional/latency-aware khi được hỗ trợ.
-2. Health check từ nhiều vị trí và theo đúng **hành vi ứng dụng**, không chỉ TCP connect.
-3. Đặt TTL theo yêu cầu và quan sát độ trễ thực tế, không hứa “mọi client đổi sau TTL”.
-4. Cân nhắc client retries, connection draining, session affinity và việc một phần traffic vẫn vào A sau failover.
-5. Thiết kế endpoint ở B nhận đúng domain, TLS, WAF và headers.
-6. Giữ cách **manual override** có quyền khi automatic decision bị sai.
+1. Select an appropriate routing policy: primary/backup, weighted, or regional/latency-aware where supported.
+2. Probe from multiple vantage points checking **real application behavior**, not just TCP handshakes.
+3. Set TTLs purposefully and observe real shift delays rather than promising "every client switches within TTL."
+4. Account for client retries, connection draining, session affinity, and residual traffic still hitting A post-failover.
+5. Ensure region B endpoints accept the production domain, TLS, WAF rules, and headers.
+6. Retain authorized **manual overrides** in case automated decisions misfire.
 
-### 7.2. Health check theo nhiều tầng
+### 7.2. Multi-Layer Health Checks
 
-| Tầng | Kiểm tra | Điểm mạnh | Giới hạn |
+| Layer | Checks | Strengths | Limitations |
 | --- | --- | --- | --- |
-| Network | TCP/TLS handshake đến entrypoint | Phát hiện mất kết nối cơ bản | Backend có thể vẫn lỗi |
-| HTTP liveness | Endpoint trả 200 và process sống | Nhanh, ít phụ thuộc | Không chứng minh luồng đơn hàng hoạt động |
-| Readiness | Ứng dụng có thể nhận traffic theo policy | Giúp LB chọn backend | Nếu phụ thuộc DB quá chặt có thể làm tất cả Pod NotReady |
-| Synthetic transaction | Đăng nhập test, đọc sản phẩm, tạo đơn giả lập trong môi trường kiểm soát | Phát hiện lỗi nghiệp vụ | Tốn tài nguyên, cần tránh side effect thật |
-| Data readiness | Writer/quyền và mức lag đạt điều kiện | Giảm switch sang dữ liệu sai | Cần kiểm tra checkpoint/consistency |
+| Network | TCP/TLS handshake to entrypoint | Catches basic connectivity loss | Backends may still be failing |
+| HTTP liveness | Endpoint returns 200 and process is alive | Fast, low-dependency | Does not prove ordering flows work |
+| Readiness | App can accept requests per policy | Helps LB pick backends | Tying too tightly to DB can mark all Pods NotReady |
+| Synthetic transaction | Test login, catalog read, simulated order in controlled environment | Detects real business breakage | Consumes resources; must avoid real side effects |
+| Data readiness | Writer role/permissions and lag within bounds | Prevents switching to bad data | Requires checkpoint/consistency checks |
 
-**Không chỉ dựa vào GET /health trả 200 để promote B thành writer.** Một health check “OK” của web server không đảm bảo RDS B đã sẵn ghi, có đủ dữ liệu hoặc payment integration hoạt động.
+**Never promote B to writer solely because GET `/health` returns 200.** A web server returning "OK" does not mean RDS B is writable, caught up, or integrated with payments.
 
-### 7.3. Phòng chống flapping
+### 7.3. Preventing Flapping
 
-Nếu chuyển A/B liên tục mỗi khi một request health check lỗi, hệ thống dễ bị **flapping** và gây gián đoạn nhiều hơn bản thân sự cố. Thiết kế:
+Switching between A and B every time a single health check fails causes **flapping**, creating worse disruption than the underlying issue. Design:
 
-- Số lần lỗi liên tiếp và khoảng xác nhận hợp lý.
-- Hysteresis/cooldown trước khi chuyển trạng thái tiếp theo.
-- Điều kiện **failover** khác điều kiện **failback**.
-- Xác minh từ nhiều nguồn để giảm false alarm.
-- Có owner quyết định trong trường hợp replication lag hoặc dữ liệu không an toàn.
+- Consecutive failure thresholds and reasonable confirmation windows.
+- Hysteresis/cooldowns before triggering subsequent state transitions.
+- Stricter criteria for **failback** than **failover**.
+- Multi-source verification to minimize false alarms.
+- Human owner sign-off when replication lag or data safety is uncertain.
 
-**Auto failover của traffic không tự động an toàn cho database write promotion.** Nếu không có fencing và cơ chế xác định writer, nên dùng quy trình promote có kiểm soát.
+**Automatic traffic failover does not make database write promotion automatically safe.** Without fencing and authoritative writer verification, keep database promotion controlled.
 
-## 8. RPO và RTO thực tế: tính toán và trade-off
+## 8. Realistic RPO and RTO: Estimation and Trade-Offs
 
-### 8.1. Công thức phân rã RTO
+### 8.1. Decomposing RTO
 
 ~~~text
-RTO quan sát =
+Observed RTO =
     detect_time
   + triage_and_decision_time
   + data_promotion_or_restore_time
@@ -349,22 +349,22 @@ RTO quan sát =
   + business_validation_time
 ~~~
 
-Ví dụ **giả định** active-passive warm standby:
+**Hypothetical** active-passive warm standby example:
 
-| Bước | Phút |
+| Phase | Minutes |
 | --- | ---: |
-| Phát hiện và xác minh lỗi region | 3 |
-| Quyết định + fencing writer A | 4 |
-| Xác minh log và promote RDS B | 6 |
-| Cập nhật traffic + chờ client chuyển | 5 |
-| Kiểm tra đặt hàng, thanh toán thử, latency | 7 |
-| **Tổng RTO đo theo kịch bản** | **25** |
+| Detect and verify regional outage | 3 |
+| Decide + fence writer A | 4 |
+| Verify logs and promote RDS B | 6 |
+| Update traffic steering + wait for client shift | 5 |
+| Smoke-test ordering, sandbox payment, latency | 7 |
+| **Total scenario-measured RTO** | **25** |
 
-Nếu mục tiêu **RTO ≤ 30 phút**, kịch bản này đạt trên giấy. Nhưng chỉ khi chạy drill thực tế trong điều kiện tương đương mới có thể xác nhận; từng thành phần có thể chậm hơn, đặc biệt chuyển kết nối và xác minh dữ liệu.
+Against an **RTO ≤ 30 minutes** target, this passes on paper. Only live drills under realistic conditions confirm whether each step—especially connection draining and data verification—stays within budget.
 
-### 8.2. Đo RPO theo dữ liệu thực
+### 8.2. Measuring RPO Against Real Data
 
-RPO chỉ có ý nghĩa khi gắn với **committed business transactions**:
+RPO is meaningful only when tied to **committed business transactions**:
 
 ~~~text
 last_durable_commit_before_failure = sequence 10520
@@ -372,207 +372,207 @@ last_applied_commit_in_recovery_B   = sequence 10512
 missing_transactions_to_reconcile  = 8
 ~~~
 
-Chênh 8 transaction không tự quy đổi thành 8 giây. Cần đối chiếu commit timestamp/sequence và kiểm tra liệu các transaction chưa tới B có thể phục hồi từ logs/event/provider bên ngoài hay không.
+An 8-transaction gap does not automatically equal 8 seconds. Inspect commit timestamps/sequences and determine whether missing transactions can be recovered from logs, events, or external providers.
 
-Đối với nhiều dịch vụ, có thể có **RPO riêng cho đơn hàng, payment, hóa đơn OSS và messaging**. RPO của nghiệp vụ phụ thuộc khả năng đồng bộ và tái dựng xuyên các thành phần, không chỉ một con số RDS replication lag.
+Multi-service architectures often have **distinct RPOs for orders, payments, OSS invoices, and messaging**. Business RPO depends on cross-component sync and reconstruction, not solely one RDS lag number.
 
-### 8.3. Trade-off trong thiết kế
+### 8.3. Design Trade-Offs
 
-| Quyết định | Tác động tích cực | Chi phí/rủi ro |
+| Decision | Benefit | Cost/Risk |
 | --- | --- | --- |
-| Hot standby thay cold | RTO thấp hơn | Hạ tầng B hoạt động thường xuyên |
-| Đồng bộ dữ liệu dày hơn | RPO tiềm năng tốt hơn | Network/IO/chi phí, vẫn có lag khi outage |
-| Active-active compute | Tận dụng cả hai region, latency đọc gần client | Quản lý session, dữ liệu và policy khó hơn |
-| Multi-writer | Giảm độ trễ ghi trong một số bài toán | Consistency, conflict, fencing phức tạp |
-| Multi-zone trong mỗi region | Giảm rủi ro lỗi zone | Thêm chi phí trong từng region |
-| Canary/traffic shifting | Giảm rủi ro chuyển traffic lớn | Cần health và chỉ số có phân giải tốt |
+| Hot standby instead of cold | Lower RTO | Infrastructure in B runs continuously |
+| More frequent data synchronization | Better potential RPO | Network/IO/cost overhead; lag can still spike during outages |
+| Active-active compute | Utilizes both regions; lower read latency | Harder session, data, and policy management |
+| Multi-writer | Lower write latency in select use cases | Complex consistency, conflicts, and fencing |
+| Multi-zone within each region | Reduces single-zone outage risk | Higher intra-region infrastructure cost |
+| Canary/traffic shifting | Lowers risk of big-bang traffic swings | Requires fine-grained health and telemetry |
 
-Không tối ưu availability bằng cách bỏ qua tính đúng đắn tài chính hoặc quy định dữ liệu. Hệ thống có thể trả HTTP 200 liên tục nhưng ghi trùng đơn và mất tiền; đó không phải độ tin cậy nghiệp vụ.
+Never chase availability by sacrificing financial correctness or data regulations. Returning HTTP 200 while creating duplicate orders and mischarging customers is not business reliability.
 
-## 9. Runbook active-passive failover
+## 9. Active-Passive Failover Runbook
 
-### 9.1. Trước sự cố
+### 9.1. Pre-Incident Preparation
 
-- Có lịch backup, PITR và replication; đã đo lag/độ đầy đủ dữ liệu.
-- Region B có network, image, certificate, quyền và quota đã kiểm tra.
-- Có người chịu trách nhiệm **điều phối writer**, điều phối traffic, database và nghiệp vụ.
-- Có thủ tục giảm tác dụng phụ: tạm dừng worker, queue, scheduled jobs, webhook outbound.
-- Có đường liên lạc độc lập với region A và hệ thống log/monitoring dùng được khi A hỏng.
-- Có checklist rollback/failback, số liên hệ và tiêu chí dừng.
+- Scheduled backups, PITR, and replication active; lag and data completeness measured.
+- Region B networking, images, certificates, permissions, and quotas verified.
+- Named owners for **writer coordination**, traffic steering, databases, and business sign-off.
+- Procedures to halt side effects: pausing workers, queues, scheduled jobs, and outbound webhooks.
+- Communication channels and monitoring/logging accessible independently of Region A.
+- Rollback/failback checklists, contact lists, and abort criteria.
 
-### 9.2. Các bước chuyển vùng
+### 9.2. Regional Cutover Steps
 
-1. **Declare incident:** xác nhận ảnh hưởng người dùng, phạm vi A, thời điểm và mức ưu tiên.
-2. **Freeze thay đổi:** dừng deploy hoặc batch job nguy hiểm; thông báo trạng thái cho các nhóm.
-3. **Chặn split-brain:** xác minh writer A không còn ghi; thực hiện fencing/disable write theo cơ chế được phê duyệt.
-4. **Xác định recovery point:** ghi last applied transaction/checkpoint ở B và estimated RPO.
-5. **Promote hoặc restore DB B:** theo phương án RDS/replication đã diễn tập, xác minh connection, quyền và schema.
-6. **Khởi động workload B:** scale node/Pod đủ năng lực, chờ readiness, kiểm tra secret và dependencies.
-7. **Xác thực nghiệp vụ:** chạy smoke tests được phép, các bất biến đơn hàng/thanh toán/outbox, không kích hoạt giao dịch tiền thật ngoài ý muốn.
-8. **Chuyển traffic:** cập nhật policy điều phối DNS/GTM hoặc entrypoint thích hợp; theo dõi tỷ lệ traffic và kết nối cũ.
-9. **Giám sát:** theo dõi error rate, latency, data lag, queue backlog, DB connections và các giao dịch chưa đối soát.
-10. **Ghi nhận sự kiện:** lưu timeline, quyết định promote, mức dữ liệu có thể mất và owner xử lý reconciliation.
+1. **Declare incident:** confirm user impact, scope of A's outage, start time, and severity.
+2. **Freeze changes:** halt deployments and risky batch jobs; notify relevant teams.
+3. **Prevent split-brain:** confirm writer A is no longer writing; execute approved fencing/write-disable actions.
+4. **Determine recovery point:** record the last applied transaction/checkpoint in B and estimated RPO.
+5. **Promote or restore DB B:** follow drilled RDS/replication procedures; verify connectivity, permissions, and schema.
+6. **Bring up workload B:** scale nodes/Pods to target capacity, wait for readiness, verify secrets and dependencies.
+7. **Validate business flows:** execute authorized smoke tests and order/payment/outbox invariants without triggering unintended real-money transactions.
+8. **Shift traffic:** update DNS/GTM or entrypoint policies; monitor traffic split and draining of stale connections.
+9. **Monitor:** track error rates, latency, data lag, queue backlogs, DB connections, and unreconciled transactions.
+10. **Document incident:** record timelines, promotion decisions, potential data loss window, and reconciliation owners.
 
-Không được ép chuyển vùng chỉ vì health check thất bại nếu B chưa có writer/data đáng tin; với nghiệp vụ nhạy cảm có thể chọn **tạm thời chỉ đọc** hoặc tạm dừng đặt hàng để giữ tính đúng đắn.
+Never force a regional cutover solely on a failed health check if B lacks a trustworthy writer/data state; for sensitive operations, **temporary read-only mode** or pausing checkout may be safer for correctness.
 
-### 9.3. Mô hình trạng thái vận hành
+### 9.3. Operational State Model
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> NormalA
     NormalA: A writer / B standby
-    Suspected: Lỗi A cần xác minh
-    Fenced: A bị chặn ghi
-    ActiveB: B writer / traffic B
-    Reconcile: Đối soát dữ liệu và side effects
-    RestoreA: Rebuild A từ nguồn B đã xác nhận
-    NormalA --> Suspected: Health + SLO lỗi
+    Suspected: Verify A failure
+    Fenced: A writes blocked
+    ActiveB: B writer / B traffic
+    Reconcile: Reconcile data and side effects
+    RestoreA: Rebuild A from verified B
+    NormalA --> Suspected: Health + SLO failure
     Suspected --> NormalA: False alarm
     Suspected --> Fenced: Declare failover
     Fenced --> ActiveB: Promote B, verify
     ActiveB --> Reconcile: Restore service
-    Reconcile --> RestoreA: Chọn failback
+    Reconcile --> RestoreA: Choose failback
     RestoreA --> NormalA: Controlled return if approved
 ~~~
 
-Sơ đồ đơn giản hóa; thực tế sau failover có thể duy trì B là primary lâu dài, không bắt buộc phải chuyển về A.
+This diagram is simplified; after failover, teams may keep B as long-term primary rather than immediately failing back to A.
 
-### 9.4. Failback: không chỉ đổi DNS ngược
+### 9.4. Failback: More Than Flipping DNS Back
 
-Khi A trở lại, dữ liệu A có thể **cũ hơn** B hoặc chứa transaction chưa có ở B trước sự cố. Quy trình failback:
+When A recovers, A's data may be **older** than B's or contain pre-outage transactions absent from B. Failback procedure:
 
-1. Giữ **B làm writer** trong khi xác minh tình trạng A; không tự bật lại A như writer.
-2. Xác định những transaction có ở A mà B chưa có và đưa vào kế hoạch đối soát theo nghiệp vụ.
-3. Dựng lại database A từ dữ liệu chính thức của B hoặc cơ chế reverse sync được hỗ trợ.
-4. Kiểm tra schema, dữ liệu, replication/checkpoint, quyền và ứng dụng ở A.
-5. Chỉ khi đủ điều kiện, lập kế hoạch fencing B, promote A và chuyển traffic có kiểm soát.
-6. Tiếp tục theo dõi, không bật auto-switch liên tục khi vừa failover xong.
+1. Keep **B as the authoritative writer** while inspecting A; never let A resume writing automatically.
+2. Identify transactions present in A that B missed and schedule business reconciliation.
+3. Rebuild database A from B's authoritative state or supported reverse synchronization.
+4. Verify schemas, data, replication/checkpoints, permissions, and apps in A.
+5. Only when ready, schedule fencing B, promoting A, and shifting traffic under control.
+6. Monitor continuously and avoid enabling ping-pong auto-switching immediately post-failover.
 
-Một số hệ thống gọi failback là **planned switchover**. Hãy tách thủ tục **unplanned failover** (một bên mất liên lạc) và **planned switchover** (cả hai bên hợp tác được).
+Some teams label failback a **planned switchover**. Keep **unplanned failover** (one side unreachable) clearly separate from **planned switchover** (both sides cooperating).
 
-## 10. Active-active: quản lý sự cố và business consistency
+## 10. Active-Active: Incident Management and Business Consistency
 
-### 10.1. Mất một region khi cả hai đang phục vụ
+### 10.1. Losing One Region While Both Serve
 
-Ví dụ traffic bình thường được phân chia A 60%, B 40%. Nếu A mất khả dụng, B phải chịu phần traffic còn lại; region B có thể thiếu capacity nếu chỉ được provision cho mức 40%.
+Suppose normal traffic splits 60% A / 40% B. If A fails, B must absorb the rest; B will starve if provisioned only for 40%.
 
-Để thiết kế khả năng chịu lỗi:
+To design fault tolerance:
 
-- Benchmark B tại **100% traffic cần thiết**, kể cả dependency DB và queue.
-- Dự trữ capacity, autoscaling headroom, quota ECS/vCPU, IP/vSwitch và băng thông.
-- Kiểm tra gateway/LB/WAF rule và DNS có thể tiếp nhận lượng traffic mới.
-- Xác định chế độ **degrade** khi không thể phục vụ toàn bộ: tắt tác vụ không thiết yếu, chuyển sang read-only, giảm mức cá nhân hóa hoặc dùng queue.
-- Phân biệt traffic failover tự động với việc **chuyển quyền ghi** dữ liệu.
+- Benchmark B at **100% of required peak traffic**, including DB and queue dependencies.
+- Maintain spare capacity, autoscaling headroom, ECS/vCPU quotas, vSwitch IPs, and bandwidth.
+- Verify gateways, LBs, WAF rules, and DNS can handle the full load.
+- Define **degraded modes** if full load cannot be served: disable non-essential features, switch to read-only, cut personalization, or queue requests.
+- Separate automatic traffic failover from **transferring data write authority**.
 
-### 10.2. Chống ghi trùng và xung đột
+### 10.2. Preventing Duplicate Writes and Conflicts
 
-Ví dụ người dùng gửi **POST /orders** ở A, client timeout rồi retry ở B. Nếu cả hai cùng chấp nhận request, có thể tạo hai đơn hoặc hai lần thu tiền.
+Suppose a user submits **POST /orders** to A, times out, and retries at B. If both regions accept the request, two orders or double charges can occur.
 
-Cần phối hợp:
+Coordinate via:
 
-1. **Idempotency key** ổn định từ client hoặc cấp ở gateway, xác thực scope người dùng/operation.
-2. **Unique constraint/business key** tại writer được công nhận.
-3. Chỉ một vùng hoặc một phân vùng dữ liệu có quyền ghi đối tượng đó tại một thời điểm.
-4. Outbox/event ID để replay an toàn và deduplication phía consumer.
-5. Reconciliation với payment provider, không chỉ dựa vào trạng thái database được replicate.
+1. Stable **idempotency keys** issued by clients or gateways, scoped to user and operation.
+2. **Unique constraints/business keys** enforced at the recognized writer.
+3. Allowing only one region or data partition to own writes for an object at any point in time.
+4. Outbox/event IDs for safe replay and consumer deduplication.
+5. Reconciliation with payment providers rather than trusting replicated DB state alone.
 
-Một tình huống xung đột khác là tồn kho 1 sản phẩm nhưng A và B cùng bán cho hai người dùng từ các bản sao đọc cũ. Nếu nghiệp vụ yêu cầu không oversell, phải dùng **reservation/quyền sở hữu tồn kho** hoặc giao dịch có ranh giới ghi chặt, thay vì hai region tự trừ tồn kho dựa vào số liệu eventual consistency.
+Another conflict occurs when 1 unit of inventory remains and both A and B sell it from stale read copies. If overselling is disallowed, enforce **inventory reservations/ownership** or strict write boundaries rather than deducting stock across two regions on eventual consistency.
 
-### 10.3. Khi partition xảy ra
+### 10.3. When a Partition Occurs
 
-Đặt chính sách rõ cho từng operation:
+Establish clear per-operation policies:
 
-| Nghiệp vụ | Khi không xác định writer hợp lệ | Ưu tiên |
+| Operation | When a valid writer cannot be confirmed | Priority |
 | --- | --- | --- |
-| Xem danh mục | Có thể dùng dữ liệu cache trong giới hạn độ cũ cho phép | Availability |
-| Tìm kiếm sản phẩm | Có thể degrade/tạm thiếu kết quả mới | Availability và latency |
-| Đặt hàng | Route đến partition owner, hoặc từ chối/queue nếu owner không xác định | Không tạo đơn trùng |
-| Trừ tồn kho | Chỉ writer có quyền thực hiện | Consistency |
-| Thu tiền | Không charge lại nếu chưa xác minh trạng thái provider | Financial correctness |
-| Xem hóa đơn | Có thể hiển thị trạng thái đang đồng bộ | Eventual consistency có kiểm soát |
+| Browse catalog | Serve cached data within staleness bounds | Availability |
+| Product search | Degrade/temporarily miss newest items | Availability and latency |
+| Place order | Route to partition owner, or reject/queue if owner unknown | Zero duplicate orders |
+| Deduct inventory | Only the authoritative writer may execute | Consistency |
+| Charge payment | Never re-charge without checking provider status | Financial correctness |
+| View invoice | Show syncing status if object pending | Controlled eventual consistency |
 
-Không có một chính sách “mọi API luôn 200” phù hợp cho toàn bộ ứng dụng.
+No single "every API always returns 200" policy works across an entire application.
 
-## 11. Thiết kế quan sát đa region
+## 11. Designing Multi-Region Observability
 
-### 11.1. Golden signals theo region và hành trình người dùng
+### 11.1. Golden Signals by Region and User Journey
 
-| Tín hiệu | Thu thập | Tại sao quan trọng |
+| Signal | Collection | Why it matters |
 | --- | --- | --- |
-| Availability | Synthetic checks từ nhiều vị trí, success rate tại edge | Tránh chỉ nhìn health trong region đã hỏng |
-| Latency | p50/p95/p99 theo region, client và route | Phát hiện cross-region dependency gây chậm |
-| Errors | 5xx, timeout, retry, payment failures | Nhìn tác động thực tế |
-| Saturation | CPU/memory, Pod Pending, queue depth, DB pool | B có đủ capacity khi A hỏng? |
-| Replication lag | Commit/checkpoint lag, backlog, sync errors | Theo dõi RPO tiềm năng |
-| Traffic distribution | Request share A/B, DNS/edge decisions | Xác nhận traffic steering hiệu quả |
-| Data correctness | Duplicate payment/order, reconciliation backlog | Phát hiện lỗi nghiệp vụ sau failover |
+| Availability | Multi-vantage synthetic checks, edge success rates | Avoids relying only on health probes inside the failed region |
+| Latency | p50/p95/p99 by region, client, and route | Reveals slow cross-region dependencies |
+| Errors | 5xx, timeouts, retries, payment failures | Reflects real user impact |
+| Saturation | CPU/memory, Pending Pods, queue depth, DB pools | Answers whether B can absorb A's load |
+| Replication lag | Commit/checkpoint lag, backlogs, sync errors | Tracks potential RPO |
+| Traffic distribution | A/B request share, DNS/edge decisions | Confirms traffic steering is working |
+| Data correctness | Duplicate payments/orders, reconciliation backlog | Catches business-logic bugs post-failover |
 
-Trên Alibaba Cloud có thể kết hợp **CloudMonitor**, **Simple Log Service (SLS)**, **Managed Service for Prometheus**, **ARMS**, RDS/DTS metrics và log/health của dịch vụ liên quan, tùy tài khoản đã triển khai. Không mặc định mọi metric đều xuất hiện tự động: phải cấu hình instrumentation, quyền và hệ thống quan sát xuyên region.
+On Alibaba Cloud, combine **CloudMonitor**, **Simple Log Service (SLS)**, **Managed Service for Prometheus**, **ARMS**, and RDS/DTS metrics/health logs as deployed in your account. Do not assume metrics appear automatically: configure instrumentation, permissions, and cross-region observability visibility.
 
-### 11.2. Cảnh báo có phân cấp
+### 11.2. Tiered Alerting
 
-Ví dụ **ngưỡng giảng dạy**, không phải khuyến nghị cố định:
+**Illustrative teaching thresholds**, not fixed prescriptions:
 
-| Alert | Điều kiện khái niệm | Hành động |
+| Alert | Conceptual condition | Action |
 | --- | --- | --- |
-| Region A synthetic failures | Lỗi liên tục từ nhiều probe độc lập | Kích hoạt xác minh sự cố, chưa auto promote DB |
-| Replication lag vượt RPO budget | Lag hoặc dữ liệu chưa áp dụng tăng trong nhiều phút | Tăng mức theo dõi, xem điều kiện DR |
-| Standby B unavailable | Health fail, thiếu quota hoặc DB B không sẵn | Block failover tự động nếu không an toàn |
-| Traffic skew sau switch | B chưa nhận tỷ trọng dự kiến | Kiểm tra DNS, cache, CDN, kết nối client |
-| B saturation | CPU/memory/DB pool vượt ngưỡng | Giảm tải, scale theo kế hoạch |
-| Data divergence | Ledger, outbox, object mismatch | Dừng tác vụ rủi ro và chạy reconciliation |
-| Failback drift | A/B schema/checkpoint khác | Không chuyển writer ngược |
+| Region A synthetic failures | Sustained failures from multiple independent probes | Trigger incident verification; do not auto-promote DB |
+| Replication lag breaches RPO budget | Lag or unapplied data grows over several minutes | Escalate monitoring and assess DR readiness |
+| Standby B unavailable | Health fails, quotas lacking, or DB B unready | Block automatic failover if unsafe |
+| Post-switch traffic skew | B fails to receive expected traffic share | Inspect DNS, caches, CDNs, client connections |
+| B saturation | CPU/memory/DB pools exceed thresholds | Shed load and scale per plan |
+| Data divergence | Ledger, outbox, or object mismatches | Pause risky jobs and run reconciliation |
+| Failback drift | A/B schemas or checkpoints diverge | Block writer switchback |
 
-Nếu mọi alert và log đều lưu trong region A, khi A hỏng đội vận hành có thể **mất khả năng quan sát chính lúc cần nhất**. Chọn cách truy cập dữ liệu quan sát có phạm vi lỗi phù hợp, song vẫn tuân thủ phân quyền và quy định lưu trữ dữ liệu.
+If all alerts and logs are stored in Region A, an outage in A leaves operations **blind precisely when visibility is needed most**. Place observability access inside an appropriate fault scope while adhering to access controls and data residency rules.
 
-### 11.3. Health nên tách liveness và business readiness
+### 11.3. Separating Liveness From Business Readiness
 
-Trong ACK, readiness kiểm tra Pod có sẵn phục vụ hay không; liveness kiểm tra nên khởi động lại process hay không. **Không tạo liveness phụ thuộc tất cả các dịch vụ ngoài**, vì khi DB tạm chậm có thể dẫn tới restart loop hàng loạt.
+In ACK, readiness checks whether a Pod can serve traffic; liveness checks whether the process needs restarting. **Never tie liveness to every external dependency**, or a brief DB slowdown can trigger cluster-wide restart loops.
 
-Kiểm tra cấp region nên bao gồm một **synthetic user journey** được phép và không tạo dữ liệu thanh toán thật. Việc đánh giá dữ liệu standby có sẵn sàng cho write promotion cần cơ chế riêng; không thay bằng HTTP health của Pod.
+Region-level checks should include authorized **synthetic user journeys** that avoid creating real financial transactions. Assessing whether standby data is safe for write promotion requires dedicated mechanisms—never substitute Pod HTTP health checks.
 
-## 12. Bảo mật, tuân thủ và mạng liên region
+## 12. Security, Compliance, and Cross-Region Networking
 
-### 12.1. Tách identity và quyền
+### 12.1. Isolating Identities and Permissions
 
-- Dùng **RAM roles/policies** theo account, region, workload và trách nhiệm; không chia sẻ AccessKey dài hạn trong manifest.
-- Định nghĩa riêng người được phép cập nhật GTM/traffic policy, promote DB, xóa backup và sửa DNS.
-- Sử dụng **KMS/secrets** tương thích ở từng region; kiểm tra key rotation, policy và khả năng truy cập khi A không có sẵn.
-- Bảo vệ artifact, container registry, Terraform state và GitOps repo để có thể triển khai/khôi phục B từ nguồn đáng tin.
-- Audit mọi thao tác chuyển quyền writer và traffic, lưu request ID, thời điểm UTC, người phê duyệt.
+- Scope **RAM roles/policies** by account, region, workload, and duty; avoid sharing long-lived AccessKeys in manifests.
+- Restrict who may update GTM/traffic policies, promote DBs, delete backups, and modify DNS.
+- Provision compatible **KMS/secrets** per region; verify key rotation, policies, and usability when A is unavailable.
+- Protect artifacts, container registries, Terraform state, and GitOps repos so B can deploy/recover from trusted sources.
+- Audit every writer-ownership and traffic-cutover action with request ID, UTC timestamp, and approver.
 
-### 12.2. Kết nối VPC và sao chép dữ liệu
+### 12.2. VPC Connectivity and Data Replication
 
-Luồng đồng bộ RDS hoặc service-to-service có thể sử dụng khả năng mạng riêng của Alibaba Cloud, chẳng hạn các hình thức kết nối VPC/cross-region được dịch vụ hỗ trợ và **Cloud Enterprise Network (CEN)** khi phù hợp kiến trúc. Không có nghĩa chỉ tạo hai VPC thì tự thông mạng:
+RDS sync or service-to-service traffic can leverage Alibaba Cloud private networking, such as supported cross-region VPC links and **Cloud Enterprise Network (CEN)** where appropriate. Simply creating two VPCs does not automatically connect them:
 
-1. Thiết kế CIDR không chồng lấn nếu có routing trực tiếp.
-2. Kiểm tra route, security group, network ACL, firewall và DNS resolution.
-3. Xác định băng thông, độ trễ, phí truyền cross-region và chính sách mã hóa.
-4. Kiểm tra sao chép khi link chậm/ngắt, khả năng resume và log.
-5. Đảm bảo traffic replication không mở database public ra Internet ngoài chủ đích.
+1. Plan non-overlapping CIDRs when direct routing is used.
+2. Verify routes, security groups, network ACLs, firewalls, and DNS resolution.
+3. Size bandwidth, account for latency, cross-region transfer fees, and encryption policies.
+4. Test replication behavior, resumption, and logging under slow or severed links.
+5. Ensure replication traffic never inadvertently exposes databases to the public Internet.
 
-### 12.3. Dữ liệu và chủ quyền region
+### 12.3. Data and Regional Sovereignty
 
-Một số dữ liệu chịu yêu cầu lưu trữ hoặc xử lý ở vị trí địa lý cụ thể. Không tự nhân bản toàn bộ dữ liệu cá nhân, sổ cái, log hoặc backup sang bất kỳ region nào nếu chưa xác minh yêu cầu **data residency, bảo mật, hợp đồng và pháp lý**.
+Certain datasets carry geographic storage or processing mandates. Never blindly replicate all personal data, ledgers, logs, or backups into another region without verifying **data residency, security, contractual, and legal obligations**.
 
-Active-active với users toàn cầu thường phải phân vùng dữ liệu hoặc có chính sách chuyển dữ liệu phù hợp, chứ không đơn thuần bật replication hai chiều.
+Global active-active user bases often require partitioning data or enforcing compliant transfer policies rather than turning on blanket bidirectional replication.
 
-## 13. Chi phí của multi-region
+## 13. Multi-Region Cost
 
-Chi phí không chỉ là “gấp đôi ECS”. Tổng chi phí có thể gồm:
+The cost is never simply "double the ECS count." Total cost includes:
 
-| Thành phần | Active-passive | Active-active |
+| Component | Active-passive | Active-active |
 | --- | --- | --- |
-| ECS/ACK | B tùy cold/warm/hot, có thể chạy ít | Hai region luôn phục vụ và phải có capacity khi lỗi |
-| RDS/DB | Backup, standby và đồng bộ | Writer/replica hoặc phân vùng dữ liệu phức tạp |
-| OSS | Backup/CRR, storage tại B | Object replica hoặc phân vùng nội dung |
-| Network | Cross-region sync và traffic failover | Thường xuyên cross-region calls/replication |
-| Traffic steering | DNS/GTM và health checks | DNS/GTM weighted/geo, failover, health |
-| Quan sát | Dashboard DR và drill | Dashboard nhiều region, quan sát consistency |
-| Security | IAM/KMS/backup ở B | Quản lý policy, key và bí mật ở cả hai |
-| Vận hành | Failover/failback drill | Conflict resolution, deployment và incident triage phức tạp hơn |
+| ECS/ACK | B sized per cold/warm/hot, possibly minimal | Both regions continuously serving plus failover headroom |
+| RDS/DB | Backups, standby, and sync | Writers/replicas or complex data partitioning |
+| OSS | Backups/CRR, storage in B | Object replicas or partitioned content |
+| Network | Cross-region sync and failover traffic | Continuous cross-region calls/replication |
+| Traffic steering | DNS/GTM and health checks | Weighted/geo DNS/GTM, failover, health checks |
+| Observability | DR dashboards and drills | Multi-region dashboards and consistency checks |
+| Security | IAM/KMS/backups in B | Policies, keys, and secrets managed in both |
+| Operations | Failover/failback drills | Conflict resolution, deployments, and harder incident triage |
 
-Một công thức dự toán khái quát:
+General estimation formula:
 
 ~~~text
 Monthly_DR_Cost =
@@ -586,19 +586,19 @@ Monthly_DR_Cost =
   + engineering_operations
 ~~~
 
-Không đưa giá tiền vào bài vì pricing theo edition, region, lưu lượng và kỳ tính phí thay đổi. Đối chiếu **Alibaba Cloud Pricing Calculator**, hợp đồng và bill thực tế; đặc biệt kiểm tra egress/cross-region traffic, chi phí replication, dự phòng capacity và việc tạm tăng tải trong drill.
+Fixed prices are omitted here as rates vary by edition, region, volume, and billing term. Consult the **Alibaba Cloud Pricing Calculator**, contracts, and actual bills—especially checking egress/cross-region transfer, replication fees, standby capacity, and burst costs during drills.
 
-### 13.1. Hiệu quả đầu tư theo yêu cầu nghiệp vụ
+### 13.1. Return on Investment Against Business Needs
 
-Nếu hệ thống chấp nhận ngưng 4 giờ và mất tối đa 1 giờ dữ liệu, cold/warm standby có thể hợp lý hơn active-active. Nếu cần RTO rất thấp và người dùng phân tán, active-active compute có thể đáng giá; tuy nhiên giao dịch tài chính vẫn nên có chiến lược writer/consistency riêng.
+If a business tolerates 4 hours of downtime and up to 1 hour of data loss, cold/warm standby likely makes more sense than active-active. When ultra-low RTO and distributed users matter, active-active compute may pay off, while financial transactions still keep dedicated writer/consistency controls.
 
-Đừng chọn active-active chỉ vì thuật ngữ nghe “cao cấp”: mô hình không được vận hành/diễn tập tốt có thể kém tin cậy hơn active-passive đơn giản nhưng kiểm soát chặt.
+Never choose active-active just because it sounds "advanced": an under-drilled active-active setup can prove less reliable than a well-controlled active-passive design.
 
-## 14. Infrastructure as Code và đồng nhất triển khai
+## 14. Infrastructure as Code and Deployment Consistency
 
-### 14.1. Dùng hai provider aliases
+### 14.1. Using Two Provider Aliases
 
-Terraform có thể khai báo nhiều cấu hình **Alibaba Cloud provider** khi triển khai các tài nguyên thuộc nhiều region. Ví dụ khái niệm sau chỉ thể hiện cách truyền provider vào child modules; **không tự tạo hệ thống DR hoàn chỉnh**:
+Terraform can declare multiple **Alibaba Cloud provider** configurations when deploying across regions. This conceptual snippet illustrates passing providers into child modules; **it does not create a complete DR system by itself**:
 
 ~~~hcl
 terraform {
@@ -639,158 +639,158 @@ module "stack_b" {
 }
 ~~~
 
-Ví dụ chỉ hợp lệ khi **modules/regional-stack** được đội dự án xây dựng với inputs tương ứng và không có ràng buộc provider alias trái thiết kế. Trước khi áp dụng phải xác minh instance types, zone, image IDs, KMS, quotas và state; không coi hai region sẽ dùng cùng ID hoặc cùng mức năng lực.
+This example works only when `modules/regional-stack` is authored with matching inputs and free of conflicting provider aliases. Always verify instance types, zones, image IDs, KMS, quotas, and state—never assume two regions share identical IDs or capacities.
 
-### 14.2. Hạ tầng giống nhau, dữ liệu không thể “terraform apply” ra được
+### 14.2. Identical Infrastructure Does Not Mean Data Can Be `terraform apply`d
 
-IaC tái tạo network, compute và cấu hình, nhưng **dữ liệu giao dịch, log, replication checkpoint và external side effects** cần quy trình data recovery riêng. Sử dụng GitOps cho ACK để giữ application versions/manifest tương thích ở cả hai region; kiểm soát image digest, DB schema migrations và feature flags.
+IaC recreates networks, compute, and configs, yet **transactional data, logs, replication checkpoints, and external side effects** require separate data recovery processes. Use GitOps for ACK to keep app versions and manifests consistent across both regions, controlling image digests, DB schema migrations, and feature flags.
 
-Một rollout an toàn nên:
+A safe rollout should:
 
-1. Kiểm tra backward/forward compatibility của schema trước khi triển khai khác region.
-2. Triển khai canary với health và business SLO.
-3. Không thay đổi cả hai region đồng thời nếu cần giữ vùng ổn định để rollback.
-4. Bảo đảm standby có thể chạy cùng schema hoặc có runbook nâng cấp riêng.
-5. Lưu release version/digest và trạng thái đồng bộ để phục vụ recovery.
+1. Verify backward/forward schema compatibility before deploying across regions.
+2. Canary against health and business SLOs.
+3. Avoid modifying both regions simultaneously if one healthy region is needed for rollback.
+4. Ensure standby can run the same schema or follows a dedicated upgrade runbook.
+5. Track release versions/digests and sync states to aid recovery.
 
-## 15. Bài thực hành: so sánh active-passive và active-active
+## 15. Lab Exercise: Comparing Active-Passive and Active-Active
 
-### 15.1. Đề bài
+### 15.1. Problem Statement
 
-Một cửa hàng online trên Alibaba Cloud có:
+An online store on Alibaba Cloud has:
 
-- Website + API Spring Boot trong ACK tại **Region A**.
-- RDS MySQL giữ đơn hàng, OSS giữ hóa đơn/ảnh, message queue xử lý shipping.
-- Lưu lượng bình thường: **600 request/giây**, peak có thể **1.200 request/giây**.
-- Mục tiêu minh họa: **availability 99,9% theo tháng**, **RPO ≤ 5 phút**, **RTO ≤ 30 phút** cho mất region.
-- Yêu cầu không thu tiền hai lần và không phát hai shipment cho cùng đơn.
+- Spring Boot web + API in ACK in **Region A**.
+- RDS MySQL storing orders, OSS storing invoices/images, message queue processing shipping.
+- Normal traffic: **600 req/s**, peak up to **1,200 req/s**.
+- Illustrative targets: **99.9% monthly availability**, **RPO ≤ 5 minutes**, **RTO ≤ 30 minutes** for regional loss.
+- Requirement: zero double charges and zero duplicate shipments for the same order.
 
-Nhiệm vụ: đề xuất một topology active-passive và một topology active-active, so sánh mức đạt mục tiêu, rủi ro consistency và chi phí.
+Task: propose one active-passive topology and one active-active topology, comparing target attainment, consistency risks, and cost.
 
-### 15.2. Phương án A — Active-passive warm standby
+### 15.2. Option A — Warm Standby Active-Passive
 
-Thiết kế:
+Design:
 
-1. Region A có ACK/ALB, RDS writer, OSS, queue và WAF đã cấu hình.
-2. Region B có ACK/ALB sẵn phiên bản ứng dụng, compute tối thiểu, database recovery target và OSS backup/replica theo tính năng hỗ trợ.
-3. RDS A → B đồng bộ dữ liệu bất đồng bộ có giám sát lag, kết hợp backup/PITR.
-4. Traffic policy ưu tiên A; B chỉ nhận traffic khi đã kiểm tra data readiness, promote DB và được phê duyệt.
-5. Sau failover, outbox và payment reconciliation chạy trước khi mở các tác vụ có side effects.
+1. Region A runs ACK/ALB, RDS writer, OSS, queues, and configured WAF.
+2. Region B keeps ACK/ALB with ready app versions, minimal compute, a database recovery target, and OSS backup/replica per supported features.
+3. RDS A → B replicates asynchronously with lag monitoring, paired with backup/PITR.
+4. Traffic policy prefers A; B receives traffic only once data readiness is checked, DB promoted, and approval granted.
+5. Post-failover, outbox and payment reconciliation execute before enabling side-effecting workers.
 
-**Câu hỏi:** nếu quan sát replication lag 2 phút trước sự cố, dữ liệu thanh toán có thể bị mất bao nhiêu? Trả lời: không thể suy ra chắc chắn chỉ từ một mẫu lag; phải biết checkpoint cuối B nhận và lịch sử payment/provider. Yêu cầu RPO ≤ 5 phút cần được kiểm tra trên dữ liệu thực, đặc biệt khi link đã mất trước khi A hỏng.
+**Question:** if observed replication lag was 2 minutes before the incident, how much payment data could be lost? Answer: you cannot be sure from a single lag sample alone; you must inspect the last checkpoint B received and payment/provider histories. Meeting RPO ≤ 5 minutes requires measuring real data, especially if the link dropped prior to A failing.
 
-### 15.3. Phương án B — Active-active compute, single-writer theo đơn hàng
+### 15.3. Option B — Active-Active Compute, Single-Writer Per Order
 
-Thiết kế:
+Design:
 
-1. A và B đều có ACK/ALB, nhận traffic (ví dụ 60/40 khi bình thường).
-2. Các API đọc có thể phục vụ từ data cache/read replica có quy định độ cũ; mọi ghi đơn hàng đi tới **writer được chỉ định**.
-3. Có thể dùng phân vùng tenant để giảm request ghi xuyên region, nhưng cần registry ownership và fencing.
-4. OSS có chính sách định tuyến object, replication hoặc tái tạo; session không phụ thuộc một region.
-5. Khi A hỏng, B nhận 100% traffic sau kiểm tra capacity, nhưng chuyển quyền ghi cần xử lý data consistency giống active-passive.
+1. Both A and B run ACK/ALB and serve traffic (e.g. 60/40 normally).
+2. Read APIs serve from caches/read replicas within defined staleness bounds; all order writes route to the **designated writer**.
+3. Tenant partitioning can reduce cross-region writes, requiring an ownership registry and fencing.
+4. OSS enforces object routing, replication, or regeneration policies; sessions do not depend on a single region.
+5. When A fails, B absorbs 100% traffic after capacity checks, yet transferring write ownership still demands active-passive data-consistency safeguards.
 
-**Câu hỏi:** tăng ứng dụng B lên đủ 1.200 RPS có bảo đảm hoàn toàn active-active chưa? Không. Nếu tất cả write vẫn đi A, hệ thống có một **data-writer failure domain**; bài toán writer failover chưa được giải quyết.
+**Question:** does scaling B's app tier to 1,200 RPS achieve full active-active? No. If all writes still hit A, the system retains a **single data-writer failure domain**; writer failover remains unsolved.
 
-### 15.4. Bảng đánh giá
+### 15.4. Comparison Table
 
-| Tiêu chí | A: warm active-passive | B: active-active compute |
+| Criterion | A: warm active-passive | B: active-active compute |
 | --- | --- | --- |
-| Traffic thường ngày | Chủ yếu A | A và B cùng phục vụ |
-| Khả năng dùng capacity B | Dự phòng | Sử dụng thường xuyên |
-| Chuyển traffic | Sau điều kiện failover | Có thể dịch trọng số nhưng data switch vẫn cần |
-| Data writer | A, promote B khi an toàn | Single-writer/owner vẫn cần chính sách |
-| RTO phụ thuộc | Detection, promote, scale B, DNS | B capacity, DB writer, routing, validation |
-| Độ phức tạp | Trung bình | Cao, nhất là session/consistency |
-| Chi phí | Standby + replication | Hoạt động đa vùng và traffic liên vùng |
-| Nguy cơ chính | Replication lag, promote nhầm | Hai writer, xung đột, cross-region latency |
+| Normal-day traffic | Mainly A | A and B serve together |
+| Utilization of B capacity | Standby | Continuously utilized |
+| Traffic shifting | Triggered upon failover conditions | Weights can shift, yet data switching is still needed |
+| Data writer | A, promoting B when safe | Single-writer/owner still requires explicit policy |
+| RTO depends on | Detection, promotion, scaling B, DNS | B capacity, DB writer, routing, validation |
+| Complexity | Moderate | High, especially sessions/consistency |
+| Cost | Standby + replication | Multi-region operations and inter-region traffic |
+| Key risks | Replication lag, premature promotion | Dual writers, conflicts, cross-region latency |
 
-### 15.5. Thiết kế bài kiểm thử
+### 15.5. Designing Validation Tests
 
-**Kiểm thử chỉ thực hiện trên lab/staging được phép**, dùng dữ liệu giả hoặc sandbox thanh toán:
+**Run tests solely in authorized lab/staging environments** using synthetic data or payment sandboxes:
 
-| Thử nghiệm | Cách mô phỏng có kiểm soát | Tiêu chí quan sát |
+| Test | Controlled simulation | Observed criteria |
 | --- | --- | --- |
-| ALB/ứng dụng A không phản hồi | Tắt target lab hoặc cấu hình fault ở endpoint test | Health checks, traffic policy, error rate |
-| RDS replication lag | Tạo workload thử và kiểm tra lag/alert | RPO estimate, khả năng giữ writer |
-| Region A không sẵn | Mô phỏng bằng traffic policy/đường lab, không phá hạ tầng thật | RTO, B capacity, data readiness |
-| DNS cache dài | Client thử cố giữ DNS answer hoặc kết nối cũ | Lượng traffic còn vào A sau switch |
-| Retry tạo đơn giữa failover | Gửi lại idempotency key qua B | Không có duplicate order/payment |
-| Outbox replay | Dừng worker, phục hồi checkpoint trong lab | Không tạo shipment trùng |
-| Failback | Rebuild A từ nguồn hợp lệ rồi chuyển có kiểm soát | Không có hai writer, data divergence |
+| ALB/app A unresponsive | Disable lab target or inject fault on test endpoint | Health checks, traffic policies, error rates |
+| RDS replication lag | Generate test workload and inspect lag/alerts | RPO estimate, writer retention |
+| Region A unavailable | Simulate via traffic policy/lab routing without breaking real infra | RTO, B capacity, data readiness |
+| Sticky DNS cache | Client pins old DNS answer or keeps existing connections | Residual traffic still hitting A post-switch |
+| Order retry mid-failover | Resend same idempotency key through B | Zero duplicate orders/payments |
+| Outbox replay | Stop worker and recover checkpoint in lab | Zero duplicate shipments |
+| Failback | Rebuild A from authoritative source then cut over under control | Zero dual writers, zero data divergence |
 
-### 15.6. Đo RTO/RPO trong drill
+### 15.6. Measuring RTO/RPO in a Drill
 
-Ví dụ một drill active-passive:
+Example active-passive drill:
 
 ~~~text
-T0 = 14:00:00  Bắt đầu mô phỏng lỗi region A
-T1 = 14:03:00  Incident xác nhận
-T2 = 14:07:00  Fencing A hoàn thành
-T3 = 14:13:00  Writer B được xác minh
-T4 = 14:18:00  Phần lớn client traffic vào B
-T5 = 14:25:00  Luồng đặt hàng và đối soát test đạt
+T0 = 14:00:00  Begin simulating Region A outage
+T1 = 14:03:00  Incident confirmed
+T2 = 14:07:00  Fencing of A completed
+T3 = 14:13:00  Writer B verified
+T4 = 14:18:00  Majority of client traffic lands on B
+T5 = 14:25:00  Test ordering flow and reconciliation pass
 
-Observed RTO theo drill = T5 - T0 = 25 phút
+Drill-observed RTO = T5 - T0 = 25 minutes
 ~~~
 
-Để đo RPO, tạo một dãy transaction test có số thứ tự liên tục, ghi committed timestamps/IDs, so sánh vùng A và B sau chuyển. Ghi rõ những transaction mất và những transaction có thể tái dựng từ outbox/provider; không đánh giá chỉ bằng log timestamp của Pod.
+To measure RPO, emit a sequence of test transactions with consecutive sequence numbers, log committed timestamps/IDs, and compare A and B post-cutover. Record both lost transactions and those reconstructible from outboxes/providers—never judge solely from Pod log timestamps.
 
-### 15.7. Bằng chứng bàn giao
+### 15.7. Handoff Evidence
 
-| Hạng mục | Bằng chứng |
+| Item | Evidence |
 | --- | --- |
-| Topology | Sơ đồ mỗi region, miền lỗi, phụ thuộc chung |
-| Mục tiêu | RPO/RTO/SLO theo nghiệp vụ và cửa sổ đo |
-| Traffic | GTM/DNS policy, health checks, ngưỡng chuyển |
-| Database | Writer owner, replication checkpoint, backup/PITR và failover plan |
+| Topology | Per-region diagrams, fault domains, shared dependencies |
+| Objectives | Business-aligned RPO/RTO/SLO and measurement windows |
+| Traffic | GTM/DNS policies, health checks, failover thresholds |
+| Database | Writer owner, replication checkpoints, backup/PITR, and failover plan |
 | OSS/queue | Object/data sync, replay, idempotency, reconciliation |
-| Split-brain | Fencing và bảo đảm không có hai writer |
-| Capacity | Quota, IP, ECS/ACK, ALB/DB/queue tại B ở 100% tải cần |
-| Security | RAM, KMS, TLS, WAF và compliance tại hai region |
-| Drill | RTO/RPO đo được, lỗi phát sinh và runbook mới |
-| Cost | Dự toán compute, dữ liệu, cross-region traffic, backup và quan sát |
+| Split-brain | Fencing and dual-writer prevention guarantees |
+| Capacity | Quotas, IPs, ECS/ACK, ALB/DB/queue at 100% required load in B |
+| Security | RAM, KMS, TLS, WAF, and compliance in both regions |
+| Drill | Measured RTO/RPO, issues uncovered, updated runbooks |
+| Cost | Estimates for compute, data, cross-region transfer, backups, and observability |
 
-## 16. Sai lầm thiết kế thường gặp
+## 16. Common Design Pitfalls
 
-1. **Tưởng multi-zone bằng multi-region:** lỗi toàn region vẫn gây gián đoạn.
-2. **Active-active app bị nhầm với multi-writer database:** hai API region cùng chạy không bảo đảm dữ liệu được ghi an toàn.
-3. **Auto-promote dựa trên một health check:** dễ split-brain nếu A chỉ bị mất đường mạng tới probe.
-4. **Không fencing writer cũ:** sau switch có thể có hai nơi nhận ghi.
-5. **Đọc một giá trị replication lag rồi cam kết RPO:** không có checkpoint và kiểm tra theo transaction.
-6. **Không có backup/PITR:** lỗi xóa dữ liệu lan sang replica, không còn đường quay lại.
-7. **Chỉ dự phòng 40% capacity tại B:** khi A hỏng B không chịu được toàn bộ tải.
-8. **Giả định DNS TTL là giới hạn chuyển traffic cứng:** cache và kết nối cũ vẫn tồn tại.
-9. **Bỏ quên secret, certificate và KMS tại B:** ứng dụng/decryption có thể thất bại dù compute sẵn.
-10. **Không tính IP/vSwitch, ECS quota và DB class tại B:** autoscaling thất bại khi cần.
-11. **Đồng bộ OSS nhưng không kiểm tra object/metadata:** DB tham chiếu file chưa tới region dự phòng.
-12. **Session chỉ có ở A:** đăng nhập mất khi chuyển sang B, không có chính sách graceful recovery.
-13. **Không xử lý outbox và payment idempotency:** failover có thể tạo thu tiền hoặc shipment trùng.
-14. **Failback chỉ đổi DNS:** A có dữ liệu cũ, nguy cơ ghi đè hoặc hai writer.
-15. **Phụ thuộc chung ở region A:** hệ thống CI, DNS, log, registry hoặc admin access cũng mất khi A hỏng.
-16. **Không diễn tập theo lỗi thực:** trên giấy RTO tốt nhưng thời gian điều tra, validate và chuyển client bị bỏ qua.
-17. **Bỏ qua data residency và chi phí liên region:** nhân bản dữ liệu sai phạm vi hoặc chi phí vượt ngân sách.
+1. **Assuming multi-zone equals multi-region:** a full region outage still breaks the system.
+2. **Confusing active-active apps with multi-writer databases:** two running API regions do not ensure safe concurrent data writes.
+3. **Auto-promoting on a single health check:** invites split-brain if A merely lost connectivity to the probe.
+4. **Skipping writer fencing:** leaves two active writers after cutover.
+5. **Promising RPO from a single lag reading:** ignores checkpoints and per-transaction verification.
+6. **Omitting backups/PITR:** accidental deletions replicate to the standby with no rollback path.
+7. **Provisioning only 40% capacity in B:** B collapses when A drops and traffic hits 100%.
+8. **Treating DNS TTL as a hard cutover timer:** caches and persistent connections linger.
+9. **Forgetting secrets, certificates, and KMS in B:** decryption/apps fail despite ready compute.
+10. **Ignoring vSwitch IPs, ECS quotas, and DB classes in B:** autoscaling stalls when needed most.
+11. **Replicating OSS without checking object/metadata sync:** DB references files missing in the standby region.
+12. **Storing sessions only in A:** logins vanish on shift to B without graceful recovery.
+13. **Neglecting outbox and payment idempotency:** failovers trigger duplicate charges or shipments.
+14. **Failing back by flipping DNS alone:** stale data in A causes overwrites or dual writers.
+15. **Leaving shared dependencies in Region A:** CI, DNS, logs, registries, or admin access vanish alongside A.
+16. **Skipping real failure drills:** paper RTOs ignore investigation, validation, and client shift delays.
+17. **Overlooking data residency and cross-region fees:** non-compliant replication or runaway transfer bills.
 
-## 17. Checklist trước khi triển khai multi-region
+## 17. Pre-Deployment Multi-Region Checklist
 
-- [ ] Đã phân biệt failure domain của zone, region, DNS, identity, pipeline và dependency bên ngoài.
-- [ ] SLO, RPO, RTO được định nghĩa theo hành trình nghiệp vụ và tình huống lỗi cụ thể.
-- [ ] Đã chọn active-passive hoặc active-active với lý do về latency, consistency và chi phí.
-- [ ] Có sơ đồ traffic, health checks, điều kiện failover và cách manual override.
-- [ ] B biết nhận traffic bao nhiêu, có đủ ECS/ACK/ALB/DB, IP và quota theo peak/failover.
-- [ ] RDS/data replication có checkpoint, quan sát lag và backup/PITR riêng.
-- [ ] Quyền writer và cơ chế fencing/ownership được thiết kế, không cho phép split-brain.
-- [ ] OSS replication/backup, object references và độ trễ dữ liệu được xác minh.
-- [ ] Queue, session, cache và external payment có chiến lược idempotency/reconciliation.
-- [ ] Ứng dụng, schema, image digest, TLS, RAM và KMS có thể dùng trong region dự phòng.
-- [ ] Có dashboard độc lập và synthetic checks từ nhiều vị trí; alert cho data lag và traffic divergence.
-- [ ] Có runbook failover/failback, người phê duyệt, cách dừng side effect và rollback.
-- [ ] Đã diễn tập outage, DNS cache, data lag, retry giao dịch và chuyển ngược region.
-- [ ] Đã đánh giá data residency, retention, encryption và chi phí tài nguyên/cross-region.
-- [ ] Kết quả drill chứng minh RPO/RTO thực tế, không chỉ ghi mục tiêu trên tài liệu.
+- [ ] Distinguished fault domains across zones, regions, DNS, identity, pipelines, and external dependencies.
+- [ ] Defined SLO, RPO, and RTO per business journey and explicit failure scenario.
+- [ ] Selected active-passive or active-active justified by latency, consistency, and cost.
+- [ ] Documented traffic flows, health checks, failover criteria, and manual overrides.
+- [ ] Sized B for failover traffic with sufficient ECS/ACK/ALB/DB, IPs, and quotas at peak.
+- [ ] Verified RDS/data replication checkpoints, lag monitoring, and independent backup/PITR.
+- [ ] Designed writer ownership and fencing/ownership mechanisms preventing split-brain.
+- [ ] Verified OSS replication/backups, object references, and sync lag handling.
+- [ ] Covered queues, sessions, caches, and external payments with idempotency/reconciliation.
+- [ ] Confirmed apps, schemas, image digests, TLS, RAM, and KMS operate cleanly in the standby region.
+- [ ] Deployed independent dashboards, multi-vantage synthetic checks, and lag/divergence alerts.
+- [ ] Prepared failover/failback runbooks, approvers, side-effect stops, and rollbacks.
+- [ ] Drilled outages, DNS caching, data lag, transaction retries, and regional failback.
+- [ ] Assessed data residency, retention, encryption, and resource/cross-region transfer costs.
+- [ ] Backed RPO/RTO claims with drill measurements rather than paper targets.
 
-**Kết luận:** Active-passive và active-active đều giúp tăng khả năng chịu lỗi đa region trên Alibaba Cloud, nhưng phục vụ hai kiểu ưu tiên khác nhau. **Active-passive** thường dễ giữ ranh giới single-writer và kiểm soát quá trình phục hồi hơn; **active-active** có thể tận dụng năng lực nhiều region và đưa dịch vụ đến gần người dùng, đổi lại phải đầu tư vào phân vùng dữ liệu, consistency và xử lý lỗi. Một thiết kế đáng tin không chỉ chuyển được DNS mà còn **chuyển đúng quyền ghi, khôi phục dữ liệu theo RPO/RTO, giữ bất biến nghiệp vụ và chứng minh được kết quả qua diễn tập**.
+**Conclusion:** Active-passive and active-active both strengthen multi-region resilience on Alibaba Cloud, yet optimize for different priorities. **Active-passive** simplifies maintaining single-writer boundaries and controlling recovery; **active-active** harnesses multi-region capacity and brings services closer to users, at the cost of investing in data partitioning, consistency, and failure handling. Reliable designs don't just flip DNS—they **transfer write authority cleanly, recover data within RPO/RTO, preserve business invariants, and prove it through drills**.
 
-## Tài liệu tham khảo để đối chiếu
+## References
 
 - [Alibaba Cloud — Regions and zones](https://www.alibabacloud.com/help/en/ecs/user-guide/regions-and-zones)
 - [Alibaba Cloud — Container Service for Kubernetes](https://www.alibabacloud.com/help/en/ack/)
@@ -802,4 +802,4 @@ Observed RTO theo drill = T5 - T0 = 25 phút
 - [Alibaba Cloud — Cloud Enterprise Network](https://www.alibabacloud.com/help/en/cen/)
 - [Alibaba Cloud — CloudMonitor](https://www.alibabacloud.com/help/en/cloudmonitor/)
 
-Các đường dẫn là điểm xuất phát để kiểm tra tính năng theo dịch vụ. Khả năng đồng bộ/DR, traffic steering, giới hạn và cách tính phí cần được đối chiếu với **region, edition, thời điểm và kiến trúc thực tế** trước khi triển khai production.
+These links serve as starting points for checking per-service capabilities. Verify synchronization/DR features, traffic steering, limits, and pricing against your **exact region, edition, date, and architecture** prior to production deployment.

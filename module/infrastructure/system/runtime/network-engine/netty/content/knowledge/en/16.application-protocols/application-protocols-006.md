@@ -1,8 +1,8 @@
-# Mã hóa payload và lựa chọn serialization
+# Payload Encoding and Serialization Choices
 
-## 1. Từ object trong ứng dụng tới byte trên mạng
+## 1. From application objects to network bytes
 
-Một dịch vụ Netty nhận lệnh thanh toán từ client. Trong Java, lệnh có thể được biểu diễn bằng object:
+A Netty service receives payment commands from clients. In Java, a command can be modeled as an object:
 
 ```java
 public record PaymentCommand(
@@ -13,89 +13,89 @@ public record PaymentCommand(
 ) {}
 ```
 
-Nhưng TCP và UDP không truyền object Java. Chúng truyền byte. Trước khi gửi, ứng dụng phải chuyển object thành chuỗi byte theo quy tắc thống nhất; phía nhận phải hiểu cùng quy tắc để tái tạo dữ liệu và kiểm tra ý nghĩa.
+However, TCP and UDP do not transmit Java objects. They transmit bytes. Before sending, the application must turn the object into a sequence of bytes following an agreed set of rules; the receiver must apply those exact rules to reconstruct the data and validate its meaning.
 
-- **Encoding (mã hóa dữ liệu):** biểu diễn dữ liệu thành byte, ví dụ UTF-8 hoặc Base64.
-- **Serialization (tuần tự hóa):** biến cấu trúc dữ liệu/object thành biểu diễn có thể lưu hoặc truyền, ví dụ JSON, Protocol Buffers, CBOR, MessagePack hoặc Avro.
+- **Encoding:** representing data as bytes, such as UTF-8 or Base64.
+- **Serialization:** converting data structures/objects into a storable or transmittable representation, such as JSON, Protocol Buffers, CBOR, MessagePack, or Avro.
 
-Hai khái niệm có phần giao nhau nhưng không đồng nghĩa. JSON là định dạng serialization văn bản; UTF-8 là cách mã hóa ký tự thành byte. JSON UTF-8 vẫn cần framing để receiver biết message kết thúc ở đâu.
+These two concepts overlap, but they are not synonymous. JSON is a text serialization format; UTF-8 is a character-to-byte encoding. UTF-8 JSON still requires framing so the receiver knows where one message ends.
 
-Bài **“Mã hóa payload và lựa chọn serialization”** thuộc chương **Giao thức ứng dụng** của mô-đun **RUNTIME_NETWORK_ENGINE_NETTY**. Mô-đun này xây dựng client/server mạng bất đồng bộ với Netty, giúp người học hiểu EventLoop, Channel, pipeline handler, codec, TCP/UDP, quản lý ByteBuf, reference counting, backpressure, TLS và kiểm thử EmbeddedChannel.
+The lesson **"Payload Encoding and Serialization Choices"** belongs to the **Application Protocols** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** module. This module builds asynchronous network clients and servers with Netty, helping learners understand EventLoop, Channel, pipeline handlers, codecs, TCP/UDP, ByteBuf management, reference counting, backpressure, TLS, and EmbeddedChannel testing.
 
-**Nguyên tắc:** wire format là hợp đồng giữa hai đầu kết nối. Hãy chọn định dạng dựa trên khả năng tương thích, schema, kích thước, hiệu năng, khả năng debug, bảo mật và vòng đời triển khai.
+**Principle:** the wire format is a contract between two endpoints. Choose a format based on compatibility, schema requirements, size, performance, debuggability, security, and deployment lifecycle.
 
-## 2. Tách transport, framing, serialization và nghiệp vụ
+## 2. Separating transport, framing, serialization, and business logic
 
 ```mermaid
 flowchart TB
-    A["Transport<br/>TCP byte stream hoặc UDP datagram"]
-    B["Framing<br/>Xác định ranh giới message"]
+    A["Transport<br/>TCP byte stream or UDP datagram"]
+    B["Framing<br/>Determine message boundaries"]
     C["Serialization / Encoding<br/>JSON, Protobuf, CBOR, binary..."]
-    D["Validation<br/>Version, length, schema, quyền truy cập"]
+    D["Validation<br/>Version, length, schema, permissions"]
     E["Business logic<br/>Command, response, domain"]
     A --> B --> C --> D --> E
 ```
 
-Ví dụ một message JSON qua TCP:
+Example of a JSON message over TCP:
 
 ```text
 TCP stream:
-  [4 byte payload length][{"type":"PING","requestId":7}]
+  [4-byte payload length][{"type":"PING","requestId":7}]
 
 Framing:
-  tách payload theo length prefix
+  split payload by length prefix
 
 Serialization:
-  parse payload bytes thành Command
+  parse payload bytes into Command
 
 Validation:
-  kiểm tra type, requestId, field bắt buộc và giới hạn
+  check type, requestId, required fields, and limits
 
 Business:
-  xử lý PING và tạo response
+  process PING and build response
 ```
 
-Không nên để business handler tự dò length prefix, decode UTF-8, parse JSON và xử lý nghiệp vụ trong cùng method. Tách lớp giúp thay serializer mà không viết lại business logic, test codec độc lập với socket, kiểm soát giới hạn frame và quản lý ownership của ByteBuf tại ranh giới codec.
+Do not let business handlers read length prefixes, decode UTF-8, parse JSON, and execute domain logic inside one method. Layer separation lets you swap serializers without rewriting business logic, test codecs independently of sockets, enforce frame caps, and manage ByteBuf ownership cleanly at codec boundaries.
 
-### 2.1. Serialization không tạo ranh giới TCP
+### 2.1. Serialization does not create TCP boundaries
 
-Nếu sender gọi hai lần writeAndFlush, receiver không được giả định sẽ nhận đúng hai lần channelRead. TCP có thể gộp byte hoặc chia byte. Ngay cả khi mỗi payload là JSON hợp lệ, receiver vẫn cần framing như length prefix, delimiter hoặc quy tắc stream riêng.
+If a sender calls `writeAndFlush` twice, the receiver must never assume two `channelRead` events will arrive. TCP can coalesce or fragment bytes. Even if every payload is valid JSON, the receiver still needs framing such as a length prefix, delimiter, or explicit stream rules.
 
-### 2.2. UDP giữ ranh giới datagram, không giữ schema
+### 2.2. UDP preserves datagram boundaries, not schemas
 
-Một UDP read nhận một datagram. Điều đó không làm payload tự có schema hay tự xác thực. Ứng dụng vẫn cần xác định byte nào là version, request ID, payload và checksum nếu protocol yêu cầu; đồng thời xử lý mất, trùng và đảo thứ tự datagram.
+A UDP read returns one datagram. That does not give the payload an automatic schema or make it valid. The application must still specify which bytes represent version, request ID, payload, and checksum if required, while handling lost, duplicate, and out-of-order datagrams.
 
-## 3. Chọn định dạng theo yêu cầu
+## 3. Choosing a format based on requirements
 
-| Định dạng | Biểu diễn | Điểm mạnh | Chi phí / giới hạn |
+| Format | Representation | Strengths | Costs / limits |
 | --- | --- | --- | --- |
-| Text UTF-8 | Văn bản có grammar | Dễ đọc, debug thuận tiện | Cần quy ước escaping, field và version |
-| JSON | Text object/array/number/string | Hệ sinh thái rộng, đa ngôn ngữ | Payload lớn hơn binary; type/number semantics cần quy định |
-| Protocol Buffers | Binary có schema | Gọn, code generation, schema evolution | Quản lý .proto, field numbering và generated code |
-| CBOR | Binary data model gần JSON | Có thể gọn, hỗ trợ byte string và kiểu phong phú | Cần profile/schema và công cụ debug |
-| MessagePack | Binary object serialization | Compact, data model gần JSON | Không tự cung cấp contract nghiệp vụ đầy đủ |
-| Avro | Binary hoặc JSON với schema | Writer/reader schema, hữu ích cho event pipeline | Cần quản lý schema và compatibility |
-| Custom binary/TLV | Layout do ứng dụng định nghĩa | Kiểm soát kích thước và field | Tốn công đặc tả, test và duy trì tương thích |
+| UTF-8 Text | Text with grammar | Human-readable, easy to debug | Requires escaping, field, and version conventions |
+| JSON | Text object/array/number/string | Broad ecosystem, polyglot | Larger payloads than binary; number/type semantics need care |
+| Protocol Buffers | Schema-driven binary | Compact, code generation, schema evolution | Managing `.proto` files, field numbers, generated code |
+| CBOR | Binary data model close to JSON | Compact, native byte strings and rich types | Requires profiles/schemas and debugging tools |
+| MessagePack | Binary object serialization | Compact, JSON-like data model | Does not provide a full business contract on its own |
+| Avro | Binary or JSON with schemas | Writer/reader schemas, suited to event pipelines | Requires schema management and compatibility rules |
+| Custom binary/TLV | Application-defined layout | Exact control over size and fields | Spec, testing, and long-term compatibility effort |
 
-Không có định dạng thắng mọi tiêu chí. JSON dễ debug nhưng không tự bảo đảm type safety. Protobuf có schema nhưng không tự giải quyết authentication, framing hay authorization. Custom binary có thể nhỏ gọn nhưng lỗi offset hoặc versioning gây khó tương thích lâu dài.
+No single format wins on every criterion. JSON is easy to debug but does not enforce type safety by itself. Protobuf offers schemas but does not solve authentication, framing, or authorization. Custom binary can be tiny, yet offset or versioning mistakes hurt long-term compatibility.
 
-### 3.1. Ma trận quyết định
+### 3.1. Decision matrix
 
-| Nhu cầu | Hướng đánh giá |
+| Requirement | Direction to evaluate |
 | --- | --- |
-| Cần debug bằng công cụ văn bản | JSON hoặc text có grammar rõ |
-| Nhiều ngôn ngữ, cần schema ổn định | Protobuf hoặc Avro |
-| Binary compact, data model linh hoạt | CBOR hoặc MessagePack |
-| Thiết bị hạn chế tài nguyên, protocol ổn định | Cân nhắc custom binary có đặc tả chặt |
-| Cần schema evolution và unknown fields | Đánh giá Protobuf/Avro |
-| Cần chữ ký payload | Định nghĩa canonical representation |
-| Nhiều message trên TCP | Chọn framing độc lập serializer |
+| Need debugging with plain-text tools | JSON or text with an explicit grammar |
+| Multiple languages, stable schema needed | Protobuf or Avro |
+| Compact binary, flexible data model | CBOR or MessagePack |
+| Constrained devices, stable protocol | Consider tightly specified custom binary |
+| Need schema evolution and unknown fields | Evaluate Protobuf/Avro |
+| Need payload signatures | Define a canonical representation |
+| Multiple messages over TCP | Choose framing independent of the serializer |
 
-Đánh giá trên workload thật: message/giây, phân phối kích thước, latency p95/p99, CPU parse, allocation rate, băng thông và mức độ dễ triển khai phiên bản mới.
+Evaluate on real workloads: messages/second, size distribution, p95/p99 latency, parse CPU, allocation rate, bandwidth, and ease of rolling out new versions.
 
-## 4. Encoding ký tự: UTF-8 và lỗi thường gặp
+## 4. Character encoding: UTF-8 and common pitfalls
 
-String Java có biểu diễn nội bộ riêng; wire protocol cần quy định encoding byte. UTF-8 thường là lựa chọn phù hợp cho giao thức đa ngôn ngữ.
+Java Strings have their own internal representation; wire protocols must specify byte encoding. UTF-8 is typically the right choice for polyglot protocols.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -109,24 +109,24 @@ if (!value.equals(decoded)) {
 }
 ```
 
-Luôn chỉ định charset rõ ràng. Tránh API dựa vào charset mặc định của máy.
+Always specify the charset explicitly. Avoid APIs that fall back to the host machine's default charset.
 
-### 4.1. Byte length khác String.length()
+### 4.1. Byte length differs from String.length()
 
 ```java
 String text = "Aé中";
 int javaLength = text.length();
 int utf8Length = text.getBytes(StandardCharsets.UTF_8).length;
 
-System.out.println(javaLength); // 3 UTF-16 code units trong ví dụ
+System.out.println(javaLength); // 3 UTF-16 code units in this example
 System.out.println(utf8Length); // 6 bytes
 ```
 
-Giới hạn payload, length prefix và quota mạng phải dựa trên số byte đã encode, không phải số ký tự Java.
+Payload limits, length prefixes, and network quotas must measure encoded byte counts, not Java character counts.
 
-### 4.2. UTF-8 không hợp lệ
+### 4.2. Invalid UTF-8
 
-Nếu protocol yêu cầu từ chối UTF-8 sai định dạng, dùng decoder charset có hành vi báo lỗi:
+If the protocol requires rejecting malformed UTF-8, use a charset decoder configured to report errors:
 
 ```java
 import java.nio.ByteBuffer;
@@ -144,15 +144,15 @@ String decodeStrictUtf8(byte[] bytes)
 }
 ```
 
-Quyết định reject hay replace phải thống nhất giữa client và server. Với identifier, token, chữ ký hoặc command, âm thầm thay byte sai có thể khiến hai phía hiểu nội dung khác nhau.
+Client and server must agree on whether to reject or replace invalid sequences. For identifiers, tokens, signatures, or commands, silently replacing bad bytes can cause both sides to interpret different strings.
 
 ### 4.3. Unicode normalization
 
-Hai chuỗi hiển thị giống nhau có thể có code point khác nhau, ví dụ ký tự dựng sẵn hoặc chữ cái cộng combining mark. Nếu protocol dùng chuỗi làm khóa định danh, quy định normalization như NFC ở tầng nghiệp vụ và áp dụng nhất quán. Không normalize mọi payload tùy tiện nếu cần giữ nguyên nội dung gốc.
+Two visually identical strings can have different code points—for example, precomposed characters versus a base character plus combining mark. If the protocol uses strings as identifier keys, specify normalization such as NFC at the business layer and apply it consistently. Never normalize arbitrary payloads blindly if original bytes must be preserved.
 
-## 5. JSON: dễ quan sát nhưng cần contract rõ
+## 5. JSON: observable, but needs a clear contract
 
-JSON phù hợp cho API và hệ thống cần dễ debug:
+JSON fits APIs and systems prioritizing easy debugging:
 
 ```json
 {
@@ -164,35 +164,35 @@ JSON phù hợp cho API và hệ thống cần dễ debug:
 }
 ```
 
-Contract cần định nghĩa field bắt buộc/tùy chọn, null khác field thiếu thế nào, number là integer hay decimal, enum lạ xử lý ra sao, unknown field có được bỏ qua không, charset, max payload và nesting depth.
+The contract must define required/optional fields, how `null` differs from missing fields, integer vs. decimal numbers, unknown enum handling, whether unknown fields are ignored, charset, max payload, and nesting depth.
 
-### 5.1. Tránh sai số số học tiền tệ
+### 5.1. Avoid floating-point arithmetic errors for money
 
-Không dùng floating point cho tiền nếu cần độ chính xác tuyệt đối. Thay vì truyền:
+Do not use floating point for money when exact precision is required. Instead of transmitting:
 
 ```json
 {"amount": 1250.75}
 ```
 
-có thể truyền integer theo đơn vị nhỏ nhất:
+transmit an integer in minor units:
 
 ```json
 {"amountMinor": 125075, "currency": "VND"}
 ```
 
-Hoặc dùng chuỗi decimal với grammar và scale được quy định rõ. Xác định quy tắc làm tròn và số chữ số thập phân theo nghiệp vụ.
+Or use a decimal string with an explicit grammar and scale. Define rounding rules and decimal places according to business requirements.
 
-### 5.2. JSON không tự bảo đảm schema compatibility
+### 5.2. JSON does not guarantee schema compatibility
 
-Sau parse vẫn cần validation: request ID hợp lệ, message type được hỗ trợ, amount nằm trong miền, currency được chấp nhận, field bắt buộc có mặt và người gọi có quyền thực hiện command.
+After parsing, validation is still required: valid request ID, supported message type, amount in range, accepted currency, required fields present, and caller authorized to run the command.
 
-### 5.3. Cẩn trọng với polymorphic deserialization
+### 5.3. Be careful with polymorphic deserialization
 
-Không bật cơ chế tự động tạo class theo tên type do client gửi. Với Jackson, tránh bật default typing rộng cho payload không tin cậy; ưu tiên DTO cụ thể, allowlist subtype và validation rõ ràng. Payload mạng vẫn là input không tin cậy kể cả khi đã đi qua TLS.
+Never enable automatic class instantiation from client-supplied type names. In Jackson, avoid enabling broad default typing on untrusted payloads; prefer concrete DTOs, allowlisted subtypes, and strict validation. Network payloads remain untrusted input even over TLS.
 
-## 6. Protocol Buffers: schema và field number
+## 6. Protocol Buffers: schemas and field numbers
 
-Protocol Buffers dùng schema .proto:
+Protocol Buffers uses `.proto` schemas:
 
 ```protobuf
 syntax = "proto3";
@@ -207,7 +207,7 @@ message PaymentCommand {
 }
 ```
 
-Field number là một phần wire format. Tên field có thể đổi trong một số điều kiện, nhưng **không tái sử dụng field number đã xóa**. Khi bỏ field, reserve number và name:
+Field numbers are part of the wire format. Field names can change under certain rules, but **never reuse a deleted field number**. When retiring a field, reserve both its number and name:
 
 ```protobuf
 syntax = "proto3";
@@ -224,63 +224,63 @@ message PaymentCommand {
 }
 ```
 
-### 6.1. Quy tắc tương thích quan trọng
+### 6.1. Key compatibility rules
 
-- Thêm field mới với number mới thường tương thích nếu reader cũ bỏ qua unknown field theo contract.
-- Không đổi field number đã phát hành hoặc wire type của field đang dùng.
-- Không đổi đơn vị/ý nghĩa field âm thầm.
-- Khi xóa field, reserve number và name.
-- Cẩn trọng với required trong proto2 vì schema evolution khó hơn.
-- Giữ nguyên numeric value enum cũ; xử lý giá trị mới mà client cũ chưa biết.
-- Thay đổi oneof, map và repeated semantics cần xem xét reader cũ.
+- Adding a new field with a new number is normally compatible if older readers skip unknown fields per contract.
+- Never change a published field number or the wire type of an active field.
+- Never silently change a field's units or meaning.
+- When removing fields, reserve both number and name.
+- Be cautious with `required` in proto2 since it complicates schema evolution.
+- Keep existing enum numeric values unchanged; handle new values unknown to older clients.
+- Changes to `oneof`, `map`, and `repeated` semantics require checking older reader behavior.
 
-Không phải mọi thay đổi .proto đều tương thích chỉ vì code compile thành công. Dùng công cụ kiểm tra schema compatibility và test writer/reader giữa các phiên bản.
+Not every `.proto` edit is compatible just because the code compiles. Use schema-compatibility tools and test writer/reader combinations across versions.
 
-### 6.2. Unknown fields và intermediary
+### 6.2. Unknown fields and intermediaries
 
-Một message Protobuf được parse rồi serialize lại có thể giữ unknown fields trong nhiều runtime/API implementation. Nhưng nếu chuyển qua JSON hoặc DTO tự định nghĩa, unknown fields có thể bị mất. Nếu service làm proxy hoặc lưu rồi phát lại message, hãy test hành vi trên đường chuyển đổi thực tế.
+A parsed and re-serialized Protobuf message can preserve unknown fields in many runtimes/APIs. However, converting through JSON or custom DTOs can drop unknown fields. If a service acts as a proxy or stores and replays messages, test behavior along the actual conversion path.
 
-## 7. CBOR, MessagePack và Avro
+## 7. CBOR, MessagePack, and Avro
 
 ### 7.1. CBOR
 
-CBOR là định dạng binary biểu diễn integer, byte string, text, array, map và các kiểu khác. Nó hữu ích khi cần compact hơn JSON hoặc biểu diễn dữ liệu nhị phân trực tiếp. Tuy nhiên, vẫn phải thống nhất map key, field bắt buộc, integer range, timestamp, unknown field, deterministic encoding nếu cần chữ ký và giới hạn parser.
+CBOR is a binary format supporting integers, byte strings, text, arrays, maps, and more. It helps when a smaller footprint than JSON or direct binary encoding is needed. Still, you must standardize map keys, required fields, integer ranges, timestamps, unknown fields, deterministic encoding if signing is needed, and parser limits.
 
 ### 7.2. MessagePack
 
-MessagePack có data model gần JSON nhưng biểu diễn binary. Nó có thể giảm kích thước và parse nhanh trong một số workload. Tuy vậy, một map có key amount vẫn chưa định nghĩa amount tính theo đơn vị nào hoặc field đó có bắt buộc không. Hãy xây contract/schema và giới hạn depth, item count, string/binary length.
+MessagePack has a JSON-like data model in binary form. It can reduce size and speed up parsing in some workloads. Even so, a map with an `amount` key does not state its unit or whether the field is mandatory. Define a contract/schema and limit depth, item count, and string/binary lengths.
 
 ### 7.3. Avro
 
-Avro sử dụng writer schema và reader schema để hỗ trợ đọc dữ liệu theo schema khác nhau. Nó phù hợp với data pipeline hoặc event stream cần quản lý schema tập trung. Khi dùng Avro qua Netty, ứng dụng vẫn cần framing bên ngoài hoặc container format phù hợp; schema evolution không thay thế ranh giới message TCP.
+Avro uses writer and reader schemas to support reading data across schema versions. It suits data pipelines or event streams with centralized schema management. When using Avro over Netty, the application still needs outer framing or an appropriate container format; schema evolution does not replace TCP message boundaries.
 
-### 7.4. Chọn theo nhu cầu
+### 7.4. Choosing by need
 
-| Nhu cầu | Có thể đánh giá |
+| Requirement | Worth evaluating |
 | --- | --- |
-| Debug trực tiếp bằng text | JSON |
-| Schema sinh code, wire format compact | Protobuf |
-| Binary data model linh hoạt | CBOR |
-| Object format compact gần JSON | MessagePack |
-| Writer/reader schema cho event pipeline | Avro |
-| Protocol nhỏ, layout cố định | Custom binary/TLV |
+| Direct text debugging | JSON |
+| Code-generated schema, compact wire format | Protobuf |
+| Flexible binary data model | CBOR |
+| Compact JSON-like object format | MessagePack |
+| Writer/reader schemas for event pipelines | Avro |
+| Small protocol, fixed layout | Custom binary/TLV |
 
-Đánh giá thư viện theo phiên bản, đa ngôn ngữ, giới hạn parser, license, công cụ debug và mức hỗ trợ vận hành.
+Evaluate libraries for version maturity, polyglot support, parser bounds, licensing, debugging tools, and operational support.
 
-## 8. Custom binary và TLV
+## 8. Custom binary and TLV
 
-Khi protocol cần kiểm soát byte layout chặt chẽ, có thể định nghĩa frame:
+When a protocol needs tight control over byte layout, you can define a frame:
 
 ```text
 +---------+---------+-----------+-------------------+
 | Version | Type    | Length    | Payload           |
 | 1 byte  | 1 byte  | 4 bytes   | Length bytes      |
 +---------+---------+-----------+-------------------+
-Length: quy ước unsigned/signed phải rõ.
-Byte order: big-endian trong ví dụ.
+Length: signed/unsigned convention must be explicit.
+Byte order: big-endian in this example.
 ```
 
-Một biến thể TLV (Type-Length-Value) chứa nhiều field:
+A TLV (Type-Length-Value) variant packs multiple fields:
 
 ```text
 +------+--------+-------------------+
@@ -292,7 +292,7 @@ Một biến thể TLV (Type-Length-Value) chứa nhiều field:
 +------+--------+-------------------+
 ```
 
-Ví dụ ghi header và payload:
+Example writing header and payload:
 
 ```java
 ByteBuf out = ctx.alloc().buffer(6 + payload.length);
@@ -303,7 +303,7 @@ try {
     out.writeBytes(payload);
 
     ctx.writeAndFlush(out);
-    out = null; // Ownership đã chuyển cho outbound pipeline.
+    out = null; // Ownership transferred to outbound pipeline.
 } finally {
     if (out != null) {
         out.release();
@@ -311,19 +311,19 @@ try {
 }
 ```
 
-Đây là pattern minh họa ownership. Production cần validate payload, kiểm tra length không overflow, giới hạn max payload trước allocation và xử lý lỗi theo contract API.
+This illustrates the ownership pattern. Production code must validate payload, check length against overflow, bound max payload before allocation, and handle errors per the API contract.
 
-### 8.1. Byte order và integer range
+### 8.1. Byte order and integer range
 
-Netty ByteBuf mặc định dùng big-endian cho các method writeInt/readInt. Nếu protocol chọn little-endian, dùng API tương ứng và ghi rõ trong đặc tả. Nếu length là unsigned 32-bit nhưng code Java dùng signed int, giá trị lớn hơn Integer.MAX_VALUE sẽ trở thành số âm. Ứng dụng nên giới hạn frame nhỏ hơn nhiều và kiểm tra range trước khi cast/cấp phát.
+Netty ByteBuf defaults to big-endian for methods like `writeInt`/`readInt`. If a protocol chooses little-endian, use the matching APIs and document it in the spec. If length is unsigned 32-bit while Java uses signed `int`, values above `Integer.MAX_VALUE` turn negative. Applications should cap frames much lower and check ranges before casting/allocating.
 
 ### 8.2. Unknown TLV fields
 
-Reader cần quy tắc: bỏ qua type chưa biết nếu field optional và length hợp lệ; từ chối nếu type critical mà không hỗ trợ; kiểm tra length không vượt phần còn lại; giới hạn số TLV, tổng bytes và nesting. Không tái sử dụng type đã xóa nếu dữ liệu cũ còn tồn tại.
+Readers need clear rules: skip unknown types if optional and length is valid; reject if critical and unsupported; verify length does not exceed remaining bytes; bound TLV count, total bytes, and nesting depth. Never reuse retired type IDs while old data remains in circulation.
 
-## 9. Framing độc lập với serialization
+## 9. Framing is independent of serialization
 
-Payload Protobuf hoặc JSON có độ dài thay đổi. TCP cần biết điểm kết thúc message. Cách phổ biến là length prefix:
+Protobuf or JSON payloads have variable sizes. TCP must know where each message ends. A common solution is a length prefix:
 
 ```text
 +----------------------+-----------------------------+
@@ -331,14 +331,14 @@ Payload Protobuf hoặc JSON có độ dài thay đổi. TCP cần biết điể
 +----------------------+-----------------------------+
 ```
 
-Với Netty:
+In Netty:
 
-- Inbound: LengthFieldBasedFrameDecoder tách frame.
-- Payload decoder: parse JSON/Protobuf/CBOR thành object.
-- Outbound: payload encoder tạo ByteBuf.
-- LengthFieldPrepender thêm length prefix.
+- Inbound: `LengthFieldBasedFrameDecoder` splits frames.
+- Payload decoder: parses JSON/Protobuf/CBOR into objects.
+- Outbound: payload encoder builds ByteBufs.
+- `LengthFieldPrepender` prepends the length prefix.
 
-Pipeline ví dụ:
+Example pipeline:
 
 ```java
 ch.pipeline().addLast(
@@ -352,24 +352,24 @@ ch.pipeline().addLast(
 );
 ```
 
-Thứ tự xét cả hai chiều:
+Trace order in both directions:
 
-- Inbound từ HEAD tới TAIL: TLS giải mã → frame decoder → payload decoder → business.
-- Outbound từ business đi ngược về HEAD: payload encoder → length prepender → TLS mã hóa → socket.
+- Inbound from HEAD to TAIL: TLS decrypt → frame decoder → payload decoder → business.
+- Outbound from business backward toward HEAD: payload encoder → length prepender → TLS encrypt → socket.
 
-Vì vậy outbound encoder/prepender được đặt theo chiều ngược với inbound decoder. Nếu có compression, phải đặt compressor/decompressor đúng cặp hướng và xác định length prefix đo compressed hay uncompressed bytes.
+Consequently, outbound encoders/prependers are placed in reverse relative to inbound decoders. With compression, pair compressor/decompressor in the right directional order and define whether the length prefix counts compressed or uncompressed bytes.
 
-### 9.1. Delimiter framing cần quy tắc escape
+### 9.1. Delimiter framing requires escaping rules
 
-JSON có thể chứa whitespace/newline hợp lệ giữa token. Không thể tùy tiện dùng LF làm delimiter nếu sender có thể pretty-print JSON qua nhiều dòng. Có thể quy định một JSON document compact trên mỗi dòng hoặc dùng length-prefix để không phụ thuộc ký tự bên trong payload.
+JSON permits whitespace and newlines between tokens. You cannot arbitrarily use LF as a delimiter if senders can pretty-print JSON across lines. Either require one compact JSON document per line or use length-prefixing so framing stays independent of payload characters.
 
-### 9.2. Length prefix không tự chống payload quá lớn
+### 9.2. Length prefixes do not stop oversized payloads by themselves
 
-Trước khi cấp phát hoặc parse, kiểm tra length không âm, không vượt MAX_FRAME_LENGTH, không overflow khi cộng header/offset và phù hợp memory budget của channel/server.
+Before allocating or parsing, verify length is non-negative, does not exceed `MAX_FRAME_LENGTH`, does not overflow when adding headers/offsets, and fits channel/server memory budgets.
 
-## 10. Ví dụ JSON codec cho Netty
+## 10. Netty JSON codec example
 
-Ví dụ dùng Jackson ObjectMapper và DTO cụ thể. Dependency Jackson cần có trong build; không bật polymorphic default typing cho payload không tin cậy.
+This example uses Jackson `ObjectMapper` and a concrete DTO. Jackson must be included in the build; never enable polymorphic default typing for untrusted payloads.
 
 ```java
 public record Command(
@@ -380,7 +380,7 @@ public record Command(
 ) {}
 ```
 
-Decoder nhận một frame ByteBuf đã được framing layer tách:
+Decoder receiving a frame ByteBuf already split by the framing layer:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -416,12 +416,12 @@ public final class JsonCommandDecoder
         } catch (Exception error) {
             throw new DecoderException("Malformed command JSON", error);
         }
-        // Input ByteBuf được MessageToMessageDecoder auto-release.
+        // Input ByteBuf is auto-released by MessageToMessageDecoder.
     }
 }
 ```
 
-Encoder tạo output buffer:
+Encoder creating the output buffer:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -458,7 +458,7 @@ public final class JsonCommandEncoder
         ByteBuf encoded = ctx.alloc().buffer(bytes.length, maxPayloadBytes);
         try {
             encoded.writeBytes(bytes);
-            out.add(encoded); // Ownership output chuyển cho outbound pipeline.
+            out.add(encoded); // Output ownership transfers to outbound pipeline.
         } catch (RuntimeException | Error error) {
             encoded.release();
             throw error;
@@ -467,19 +467,19 @@ public final class JsonCommandEncoder
 }
 ```
 
-Điểm cần nhớ:
+Key takeaways:
 
-- Cấu hình ObjectMapper xong trước khi chia sẻ giữa các channel.
-- Decoder copy bytes sang byte[] rồi parse; đây là một lần copy có chủ đích và ownership rõ.
-- MessageToMessageDecoder tự release input được chấp nhận; không gọi frame.release() trong decode.
-- Encoder cấp phát output, ghi bytes rồi out.add(encoded).
-- Nếu lỗi trước out.add, encoder release buffer chưa bàn giao.
-- Framing layer bên ngoài mới thêm length prefix.
-- Sau parse vẫn cần validation version, type, requestId và payload.
+- Finish configuring `ObjectMapper` before sharing it across channels.
+- The decoder copies bytes into `byte[]` and parses; this is an intentional copy with clear ownership.
+- `MessageToMessageDecoder` auto-releases accepted inputs; do not call `frame.release()` inside `decode`.
+- The encoder allocates output, writes bytes, and calls `out.add(encoded)`.
+- If an error occurs before `out.add`, the encoder releases the unhanded-off buffer.
+- The outer framing layer adds the length prefix.
+- Post-parse validation of version, type, requestId, and payload is still required.
 
-## 11. Ví dụ Protobuf codec
+## 11. Protobuf codec example
 
-Giả sử .proto sinh ra PaymentCommand. Decoder có thể parse byte array:
+Suppose `.proto` generates `PaymentCommand`. The decoder can parse a byte array:
 
 ```java
 import com.google.protobuf.InvalidProtocolBufferException;
@@ -536,17 +536,17 @@ public final class ProtobufPaymentEncoder
 }
 ```
 
-Ứng dụng thật có thể serialize thành byte[] rồi ghi vào buffer hoặc dùng output adapter phù hợp. Giới hạn size trước allocation và release output chưa chuyển ownership nếu encode thất bại.
+Real applications can serialize to `byte[]` and write to a buffer or use an appropriate output adapter. Bound size before allocation and release un-transferred outputs if encoding fails.
 
-### 11.1. Length-delimited Protobuf khác TCP framing
+### 11.1. Length-delimited Protobuf differs from TCP framing
 
-Một số API Protobuf có helper length-delimited message, nhưng TCP vẫn là stream. Hãy thống nhất ai thêm và ai đọc length prefix; không thêm prefix ở cả LengthFieldPrepender lẫn serializer nếu protocol chỉ quy định một prefix.
+Some Protobuf APIs provide length-delimited message helpers, yet TCP remains a byte stream. Agree on who writes and reads the length prefix; never prepend a prefix in both `LengthFieldPrepender` and the serializer when the protocol specifies only one prefix.
 
-## 12. Schema evolution và versioning
+## 12. Schema evolution and versioning
 
-Một protocol sống lâu sẽ có client cũ và server mới cùng hoạt động. Không thể yêu cầu mọi thiết bị cập nhật đồng thời.
+Long-lived protocols must serve old clients and new servers concurrently. You cannot force every device to upgrade simultaneously.
 
-### 12.1. Version ở envelope
+### 12.1. Envelope version
 
 ```json
 {
@@ -559,98 +559,98 @@ Một protocol sống lâu sẽ có client cũ và server mới cùng hoạt đ�
 }
 ```
 
-protocolVersion là version wire contract; nó khác version ứng dụng và version schema từng message. Không tăng version chỉ vì thêm field optional nếu định dạng có cơ chế tương thích và contract cho phép.
+`protocolVersion` versions the wire contract; it differs from application version and individual message schema versions. Do not bump the version solely for adding an optional field when the format has compatibility rules and the contract permits it.
 
-### 12.2. Tương thích ngược và xuôi
+### 12.2. Backward and forward compatibility
 
-- **Backward compatibility:** reader mới đọc được message do writer cũ tạo.
-- **Forward compatibility:** reader cũ xử lý an toàn message có field mới từ writer mới.
-- **Breaking change:** thay đổi khiến một phía không còn hiểu đúng wire semantics.
+- **Backward compatibility:** a new reader reads messages produced by an old writer.
+- **Forward compatibility:** an old reader safely handles messages with new fields from a new writer.
+- **Breaking change:** a change where one side can no longer understand the wire semantics.
 
-Định nghĩa compatibility matrix theo từng cặp client/server version. Test dữ liệu thật đã phát hành, không chỉ test hai class build từ cùng schema mới.
+Define a compatibility matrix across client/server version pairs. Test against real released fixtures rather than only two classes compiled from the newest schema.
 
-### 12.3. Field optional, default và unknown
+### 12.3. Optional fields, defaults, and unknown fields
 
-Nếu field mới không có trong message cũ, reader cần biết default có ý nghĩa gì. Đừng để default Java vô tình trở thành giá trị nghiệp vụ: 0 có thể là giá trị hợp lệ chứ không phải “chưa gửi”.
+When a new field is absent from an old message, the reader must know what the default means. Never let a Java default accidentally carry business meaning: `0` may be a valid value rather than "unset."
 
-Với JSON, phân biệt field thiếu, null và giá trị mặc định. Với Protobuf, hiểu presence semantics theo syntax/API version. Với TLV, quy định unknown optional và critical fields.
+In JSON, distinguish missing fields, `null`, and defaults. In Protobuf, understand field presence semantics per syntax/API version. In TLV, define unknown optional versus critical fields.
 
-### 12.4. Không đổi ý nghĩa field tại chỗ
+### 12.4. Never change a field's meaning in place
 
-Nếu field amount trước đây tính theo đồng nhưng phiên bản mới hiểu là xu, parse vẫn thành công nhưng nghiệp vụ sai nghiêm trọng. Tạo field mới hoặc protocol version mới; không thay unit/meaning âm thầm.
+If an `amount` field once meant dollars and a newer version treats it as cents, parsing succeeds while business calculations silently corrupt data. Add a new field or a new protocol version; never alter units or semantics silently.
 
-## 13. Deterministic encoding, canonicalization và chữ ký
+## 13. Deterministic encoding, canonicalization, and signatures
 
-Hai payload biểu diễn cùng dữ liệu có thể có byte khác nhau:
+Two payloads representing the same logical data can have different byte representations:
 
 ```json
 {"a":1,"b":2}
 ```
 
-và
+and
 
 ```json
 {"b":2,"a":1}
 ```
 
-Nếu ký trực tiếp raw JSON bytes, chữ ký sẽ khác dù object có thể tương đương về logic. Whitespace, Unicode normalization, number formatting và map ordering cũng ảnh hưởng byte representation.
+Signing raw JSON bytes directly produces different signatures even for logically equivalent objects. Whitespace, Unicode normalization, number formatting, and map key order all affect wire bytes.
 
-Nếu cần hash/chữ ký:
+If hashing or signing is required:
 
-1. Định nghĩa canonicalization cụ thể, dùng tiêu chuẩn/thư viện đã được kiểm chứng.
-2. Xác định thứ tự field/map, cách biểu diễn số, string và Unicode.
-3. Quy định byte encoding.
-4. Ký chính xác byte canonical đã thống nhất.
-5. Đưa version/algorithm/key identifier vào envelope có xác thực.
-6. Kiểm tra chữ ký trước khi thực thi nghiệp vụ.
+1. Specify an exact canonicalization scheme using vetted standards/libraries.
+2. Define field/map ordering, number formatting, string escaping, and Unicode rules.
+3. Specify byte encoding.
+4. Sign the exact agreed canonical bytes.
+5. Put version/algorithm/key identifier inside an authenticated envelope.
+6. Verify the signature before executing business logic.
 
-Không tự viết hàm “sort key rồi stringify” rồi coi đó là canonical JSON nếu chưa tuân thủ chuẩn. Với Protobuf cũng không giả định serialization luôn deterministic trong mọi implementation/version; dùng chế độ deterministic nếu thư viện hỗ trợ và contract yêu cầu.
+Never write a quick "sort keys and stringify" function and treat it as canonical JSON without following a formal standard. For Protobuf as well, do not assume serialization is deterministic across all implementations/versions; enable deterministic serialization mode where supported and required by contract.
 
-TLS bảo vệ kết nối và xác thực peer theo cấu hình, nhưng không thay thế chữ ký payload nếu dữ liệu cần xác minh độc lập sau khi lưu/chuyển tiếp qua nhiều hệ thống.
+TLS protects the connection and authenticates configured peers, but does not replace payload signatures when data needs independent verification after storage or forwarding across multiple systems.
 
-## 14. Compression: giảm băng thông nhưng tăng rủi ro tài nguyên
+## 14. Compression: saves bandwidth but adds resource risk
 
-Compression có thể giảm payload truyền qua mạng, nhất là JSON lặp nhiều key. Tuy nhiên, nó tốn CPU và tạo rủi ro decompression bomb: payload nén nhỏ có thể bung thành dữ liệu rất lớn.
+Compression shrinks network payloads, especially JSON with repeated keys. However, it costs CPU and introduces decompression bomb risks: small compressed payloads can expand enormously.
 
-Quy tắc:
+Rules:
 
-- Đặt giới hạn kích thước sau giải nén.
-- Giới hạn tỷ lệ nén và thời gian giải nén nếu parser hỗ trợ.
-- Không cấp phát theo uncompressed length không tin cậy trước khi kiểm tra.
-- Xác định length prefix đo compressed hay uncompressed bytes.
-- Chỉ nén payload đủ lớn; message nhỏ có thể tăng overhead.
-- Tránh tác vụ nặng trên EventLoop; offload có quota nếu cần.
-- Kiểm tra thứ tự compressor/decompressor trong pipeline.
+- Cap post-decompression output size.
+- Cap expansion ratio and decompression time if supported by the parser.
+- Never allocate using an untrusted uncompressed length before validating.
+- Specify whether the length prefix counts compressed or uncompressed bytes.
+- Compress only payloads large enough to benefit; tiny messages incur extra overhead.
+- Avoid heavy CPU work on the EventLoop; offload with quotas if needed.
+- Verify compressor/decompressor order in the pipeline.
 
-Với framing và compression, inbound thường là TLS giải mã → frame decoder → decompressor → payload decoder. Outbound đi ngược: payload encoder → compressor → frame prepender → TLS. Xác minh thứ tự theo API cụ thể đang dùng.
+With framing and compression, inbound order is typically TLS decrypt → frame decoder → decompressor → payload decoder. Outbound reverses: payload encoder → compressor → frame prepender → TLS. Verify exact order against your chosen APIs.
 
-## 15. Bảo mật khi deserialize dữ liệu không tin cậy
+## 15. Security when deserializing untrusted data
 
-Serialization là ranh giới đầu vào từ mạng. Payload parse thành công vẫn có thể nguy hiểm nếu parser cho phép tạo class tùy ý, cấp phát lớn hoặc cấu trúc quá sâu.
+Serialization sits on the untrusted network boundary. Even syntactically valid payloads can be dangerous if the parser allows arbitrary class instantiation, huge allocations, or deeply nested structures.
 
-### 15.1. Tránh Java native serialization cho protocol Internet
+### 15.1. Avoid Java native serialization for Internet protocols
 
-Không dùng ObjectInputStream để deserialize object tùy ý từ client không tin cậy. Java native serialization có rủi ro gadget chain và hành vi khởi tạo object phức tạp. Nếu hệ thống cũ bắt buộc dùng, cần allowlist nghiêm ngặt, filter, giới hạn depth/reference/array và kế hoạch thay thế. Không xem nó là lựa chọn mặc định cho protocol mới.
+Never use `ObjectInputStream` to deserialize arbitrary objects from untrusted clients. Java native serialization carries gadget-chain risks and complex object initialization behaviors. If legacy systems force its use, apply strict allowlists, deserialization filters, depth/reference/array caps, and a migration plan. Never choose it as a default for new protocols.
 
-### 15.2. Giới hạn trước và sau parse
+### 15.2. Bound before and after parsing
 
-- Max frame bytes trước khi serializer đọc.
+- Max frame bytes before the serializer reads.
 - Max string/byte field length.
 - Max array/map/list item count.
-- Max nesting depth và số field.
+- Max nesting depth and field count.
 - Max decompressed bytes.
-- Timeout và CPU budget cho parse.
-- Giới hạn request đồng thời theo channel và toàn server.
+- Parse timeouts and CPU budgets.
+- Concurrent request caps per channel and server-wide.
 
-### 15.3. Validation sau deserialize
+### 15.3. Post-deserialization validation
 
-Parser chỉ kiểm tra cú pháp. Ứng dụng cần kiểm tra message type, version, request ID, field bắt buộc, miền giá trị, quyền thực hiện command và dữ liệu nhạy cảm. Không thực thi command chỉ vì parse thành công.
+Parsers only verify syntax. The application must validate message type, version, request ID, required fields, value ranges, command authorization, and sensitive fields. Never execute a command solely because parsing succeeded.
 
-### 15.4. TLS và payload encryption
+### 15.4. TLS and payload encryption
 
-TLS bảo vệ dữ liệu trên đường truyền và có thể xác thực peer. Nếu dữ liệu cần được bảo vệ sau khi TLS kết thúc, ví dụ lưu trữ hoặc chuyển qua broker không tin cậy, cân nhắc mã hóa payload ở tầng ứng dụng và quản lý key, nonce, authentication tag, rotation. Không tự chế thuật toán hoặc tái sử dụng nonce trong AEAD.
+TLS protects data in transit and can authenticate peers. If data needs protection beyond TLS termination—such as at rest or through untrusted brokers—consider application-layer payload encryption with proper key management, nonces, authentication tags, and rotation. Never invent custom cryptography or reuse nonces in AEAD.
 
-## 16. ByteBuf ownership trong codec serialization
+## 16. ByteBuf ownership in serialization codecs
 
 Inbound decoder:
 
@@ -662,7 +662,7 @@ protected void decode(
     frame.getBytes(frame.readerIndex(), bytes);
     out.add(parse(bytes));
 
-    // MessageToMessageDecoder tự release input được chấp nhận.
+    // MessageToMessageDecoder auto-releases accepted input.
 }
 ```
 
@@ -676,7 +676,7 @@ protected void encode(
     ByteBuf encoded = ctx.alloc().buffer(bytes.length, MAX_PAYLOAD_BYTES);
     try {
         encoded.writeBytes(bytes);
-        out.add(encoded); // Ownership chuyển cho outbound pipeline.
+        out.add(encoded); // Ownership transfers to outbound pipeline.
     } catch (RuntimeException | Error failure) {
         encoded.release();
         throw failure;
@@ -684,39 +684,39 @@ protected void encode(
 }
 ```
 
-Quy tắc:
+Rules:
 
-- Không release input thủ công trong MessageToMessageDecoder/Encoder nếu lớp cơ sở auto-release input được chấp nhận.
-- Không thêm chính input vào out mà không retain/copy.
-- Output mới chưa được thêm vào out phải được release nếu encode thất bại.
-- Sau khi output chuyển ownership cho outbound pipeline, không release trùng.
-- Với SimpleChannelInboundHandler<ByteBuf>, hiểu auto-release trước khi giữ buffer qua callback.
-- Không đưa ByteBuf vào worker queue vô hạn; cần quota, cancellation và cleanup.
+- Never manually release input in `MessageToMessageDecoder`/`Encoder` when the base class auto-releases accepted input.
+- Never add the input itself to `out` without retaining or copying.
+- Newly allocated outputs not yet added to `out` must be released if encoding fails.
+- Once output ownership transfers to the outbound pipeline, never double-release it.
+- With `SimpleChannelInboundHandler<ByteBuf>`, account for auto-release before keeping a buffer past the callback.
+- Never push ByteBufs into unbounded worker queues; enforce quotas, cancellation, and cleanup.
 
-### 16.1. Tránh copy không cần thiết nhưng đừng đánh đổi ownership
+### 16.1. Avoid unnecessary copies without sacrificing ownership clarity
 
-Parse JSON qua byte[] tạo một copy dễ kiểm soát. Một số serializer hỗ trợ InputStream, ByteBuffer hoặc adapter ByteBuf để giảm copy. Chỉ tối ưu sau khi đo; đường zero-copy phức tạp ownership có thể tốn thời gian debug hơn phần CPU tiết kiệm.
+Parsing JSON via `byte[]` makes one easy-to-reason-about copy with clear ownership. Some serializers support `InputStream`, `ByteBuffer`, or ByteBuf adapters to avoid copies. Optimize only after profiling; zero-copy paths with tangled ownership often cost more debugging time than the CPU saved.
 
-## 17. Error handling: phân loại lỗi theo tầng
+## 17. Error handling: classify errors by layer
 
-| Lỗi | Ví dụ | Phản ứng thường phù hợp |
+| Error | Example | Typically appropriate response |
 | --- | --- | --- |
-| Transport | Connection reset, timeout | Đóng channel hoặc retry theo policy |
-| Framing | Length âm, frame quá lớn | Từ chối frame; thường đóng kết nối |
-| Encoding | UTF-8 không hợp lệ | Reject theo contract |
-| Serialization | JSON sai cú pháp, Protobuf parse lỗi | Trả protocol error nếu an toàn, hoặc đóng |
-| Schema/version | Version không hỗ trợ, field bắt buộc thiếu | Báo lỗi tương thích |
-| Validation | Amount ngoài miền, type không hợp lệ | Reject request |
-| Authorization | Principal không được phép | Từ chối và audit phù hợp |
-| Business | Tài khoản không tồn tại, xung đột | Trả response nghiệp vụ có mã lỗi |
+| Transport | Connection reset, timeout | Close channel or retry per policy |
+| Framing | Negative length, oversized frame | Reject frame; typically close connection |
+| Encoding | Invalid UTF-8 | Reject per contract |
+| Serialization | Malformed JSON, Protobuf parse error | Return protocol error if safe, or close |
+| Schema/version | Unsupported version, missing required field | Report compatibility error |
+| Validation | Out-of-range amount, invalid type | Reject request |
+| Authorization | Principal unauthorized | Reject and audit appropriately |
+| Business | Account not found, conflict | Return business response with error code |
 
-Không gộp mọi lỗi thành catch Exception rồi return null. Điều đó làm mất nguyên nhân và có thể biến parse lỗi thành command rỗng. Tránh gửi stack trace hoặc chi tiết nội bộ ra client. Log cần correlation ID và thông tin đủ chẩn đoán nhưng không lộ token, mật khẩu hoặc payload nhạy cảm.
+Never swallow all errors in `catch Exception` and return `null`. That hides root causes and can turn parse failures into empty commands. Never return stack traces or internal details to clients. Logs should include correlation IDs and diagnostic context without leaking tokens, passwords, or sensitive payloads.
 
-## 18. Kiểm thử bằng EmbeddedChannel
+## 18. Testing with EmbeddedChannel
 
-EmbeddedChannel phù hợp để kiểm tra framing, codec và ownership mà không cần socket thật. Các ví dụ dùng Jackson, Netty và JUnit 5.
+`EmbeddedChannel` is ideal for verifying framing, codecs, and ownership without real sockets. Examples use Jackson, Netty, and JUnit 5.
 
-### 18.1. Round trip JSON payload
+### 18.1. JSON payload round trip
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -742,7 +742,7 @@ class JsonCodecTest {
             ByteBuf encoded = encoder.readOutbound();
             assertNotNull(encoded);
 
-            // writeInbound chuyển ownership sang decoder.
+            // writeInbound transfers ownership to decoder.
             assertTrue(decoder.writeInbound(encoded));
 
             Command decoded = decoder.readInbound();
@@ -756,9 +756,9 @@ class JsonCodecTest {
 }
 ```
 
-Test dùng payload frame trực tiếp, chưa bao gồm length prefix. Khi writeInbound đã tiếp nhận buffer, pipeline/decoder quản lý ownership; không release lại ở caller.
+This test feeds payload frames directly without a length prefix. Once `writeInbound` accepts the buffer, the pipeline/decoder owns it; the caller must not release it again.
 
-### 18.2. Reject payload vượt giới hạn
+### 18.2. Reject oversized payloads
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -787,9 +787,9 @@ class JsonPayloadLimitTest {
 }
 ```
 
-Test gọi decoder trực tiếp với payload frame, không có length prefix. Trong pipeline thật, framing decoder phải từ chối frame vượt MAX_FRAME_LENGTH trước khi JSON decoder chạy.
+This test invokes the decoder directly on a payload frame with no length prefix. In a full pipeline, the framing decoder must reject frames exceeding `MAX_FRAME_LENGTH` before the JSON decoder runs.
 
-### 18.3. Test Protobuf schema contract
+### 18.3. Protobuf schema contract test
 
 ```java
 @Test
@@ -808,133 +808,133 @@ void protobufRoundTripPreservesFields() throws Exception {
 }
 ```
 
-Bổ sung test compatibility giữa fixture do schema phiên bản trước tạo và reader mới; không chỉ round trip trong cùng phiên bản generated code.
+Supplement this with compatibility tests between fixtures emitted by older schema versions and newer readers, rather than relying only on round trips with the same generated code version.
 
-### 18.4. Ma trận kiểm thử serialization
+### 18.4. Serialization test matrix
 
-| Trường hợp | Kết quả cần xác nhận |
+| Case | Expected outcome |
 | --- | --- |
-| Valid payload | Parse thành object đúng |
-| Invalid UTF-8 | Reject hoặc xử lý theo policy |
-| Malformed JSON | Decoder exception có nguyên nhân |
-| Protobuf unknown field | Hành vi giữ/bỏ được xác định |
-| Missing business field | Validation reject |
-| Unknown enum/type | Policy fallback hoặc reject |
-| Payload đúng max size | Được chấp nhận |
-| Payload vượt max size | Reject trước parse sâu |
-| Deeply nested payload | Bị giới hạn depth |
-| Compression bomb | Bị chặn theo expanded-size/ratio budget |
-| Version cũ/mới | Compatibility matrix được test |
-| Duplicate request ID | Xử lý theo idempotency/replay policy |
-| ByteBuf input | Release đúng ownership |
-| Encoder output | Consumer nhận buffer hợp lệ và release cuối |
-| TLS enabled | Parse plaintext sau TLS handler |
-| Partial TCP frame | Đợi đủ frame trước serialization |
+| Valid payload | Parses into expected object |
+| Invalid UTF-8 | Rejected or handled per policy |
+| Malformed JSON | Decoder exception with clear cause |
+| Protobuf unknown field | Preserve/discard behavior verified |
+| Missing business field | Rejected by validation |
+| Unknown enum/type | Fallback or reject policy applied |
+| Payload at exact max size | Accepted |
+| Payload above max size | Rejected before deep parsing |
+| Deeply nested payload | Blocked by depth cap |
+| Compression bomb | Blocked by expanded-size/ratio budget |
+| Old/new versions | Compatibility matrix verified |
+| Duplicate request ID | Handled per idempotency/replay policy |
+| Input ByteBuf | Released per ownership |
+| Encoder output | Consumer receives valid buffer and releases |
+| TLS enabled | Plaintext parsed after TLS handler |
+| Partial TCP frame | Waits for full frame before deserialization |
 
-EmbeddedChannel không thay thế integration test qua socket thật, test TLS handshake/chứng chỉ hoặc load test memory/CPU.
+`EmbeddedChannel` does not replace real-socket integration tests, TLS handshake/certificate tests, or memory/CPU load tests.
 
-## 19. Benchmark và lựa chọn dựa trên dữ liệu
+## 19. Benchmarking and data-driven selection
 
-Đừng chọn Protobuf chỉ vì nghe “nhanh hơn JSON”, hoặc chọn JSON chỉ vì dễ đọc. Hãy benchmark workload đại diện.
+Never pick Protobuf simply because you heard "it's faster than JSON," or JSON merely for readability. Benchmark representative workloads.
 
-Đo ít nhất: payload size trung bình/p95/max, encode/decode throughput, CPU parse, allocation bytes/message, GC pressure, direct/heap memory, p50/p95/p99 latency, network bytes, behavior với field unknown và chi phí compression/TLS.
+Measure at least: average/p95/max payload sizes, encode/decode throughput, parse CPU, allocated bytes/message, GC pressure, direct/heap memory, p50/p95/p99 latency, wire bytes, unknown-field behavior, and compression/TLS costs.
 
-Benchmark cần warm-up, nhiều lần chạy, dữ liệu đại diện và tránh đo riêng một method mà bỏ qua framing, copy, validation và transport.
+Benchmarks require warm-up, multiple iterations, representative data, and full-pipeline coverage rather than microbenchmarking one method while ignoring framing, copies, validation, and transport.
 
-### 19.1. Kế hoạch benchmark
+### 19.1. Benchmark plan
 
-| Kịch bản | Mục tiêu |
+| Scenario | Purpose |
 | --- | --- |
-| JSON compact | Baseline dễ debug |
-| JSON payload lớn | Đo parse và allocation |
-| Protobuf cùng dữ liệu | So sánh size/CPU |
-| CBOR hoặc MessagePack | So sánh binary object formats |
-| Custom TLV | Đánh giá layout chuyên biệt |
-| Có/không compression | Trade-off CPU/bandwidth |
-| Có/không TLS | Chi phí mã hóa và copy |
-| Allocator khác nhau | Memory và latency |
-| Concurrent channels cao | Contention và event loop lag |
+| Compact JSON | Readable baseline |
+| Large JSON payloads | Measure parsing and allocation |
+| Protobuf on same data | Compare size and CPU |
+| CBOR or MessagePack | Compare binary object formats |
+| Custom TLV | Evaluate specialized layouts |
+| With/without compression | CPU vs. bandwidth trade-off |
+| With/without TLS | Encryption and copy overhead |
+| Different allocators | Memory footprint and latency |
+| High concurrent channels | Contention and event loop lag |
 
-Không benchmark bằng một payload duy nhất rồi suy ra production; tính cả concurrency, distribution, connection lifecycle và backpressure.
+Never extrapolate production capacity from a single payload benchmark; account for concurrency, payload size distributions, connection lifecycles, and backpressure.
 
-## 20. Các lỗi thiết kế thường gặp
+## 20. Common design mistakes
 
-**Lỗi 1 — Nhầm UTF-8 với JSON.** UTF-8 là character encoding; JSON là serialization format.
+**Mistake 1 — Confusing UTF-8 with JSON.** UTF-8 is a character encoding; JSON is a serialization format.
 
-**Lỗi 2 — Nghĩ serializer tự framing TCP.** TCP cần delimiter/length-prefix hoặc framing contract độc lập.
+**Mistake 2 — Thinking a serializer frames TCP automatically.** TCP requires delimiters, length prefixes, or an independent framing contract.
 
-**Lỗi 3 — Dùng String.length() làm byte length.** Tính độ dài sau encoding.
+**Mistake 3 — Using `String.length()` as byte length.** Always measure length after encoding.
 
-**Lỗi 4 — Dùng Java native serialization cho input Internet.** Tránh deserialize object tùy ý; chọn format có parser và giới hạn phù hợp.
+**Mistake 4 — Using Java native serialization for Internet input.** Never deserialize arbitrary objects; pick formats with bounded parsers.
 
-**Lỗi 5 — Không giới hạn payload trước parse.** Frame lớn có thể gây allocation/CPU exhaustion.
+**Mistake 5 — Leaving payloads unbounded before parsing.** Huge frames cause allocation and CPU exhaustion.
 
-**Lỗi 6 — Không giới hạn nesting/collection size.** Payload nhỏ vẫn có thể tạo cấu trúc tốn tài nguyên.
+**Mistake 6 — Leaving nesting or collection sizes unbounded.** Small payloads can still expand into costly structures.
 
-**Lỗi 7 — Dùng floating point cho tiền.** Dùng integer minor units hoặc decimal contract rõ ràng.
+**Mistake 7 — Using floating point for money.** Use integer minor units or an explicit decimal contract.
 
-**Lỗi 8 — Tái sử dụng Protobuf field number.** Dữ liệu cũ có thể bị hiểu sai; reserve field đã xóa.
+**Mistake 8 — Reusing Protobuf field numbers.** Old data gets misinterpreted; reserve deleted numbers.
 
-**Lỗi 9 — Nghĩ JSON field order cố định.** Nếu ký payload, cần canonicalization chuẩn.
+**Mistake 9 — Assuming JSON field order is fixed.** Payload signing requires formal canonicalization.
 
-**Lỗi 10 — Nghĩ TLS thay validation.** TLS bảo vệ kênh; payload vẫn cần schema validation và authorization.
+**Mistake 10 — Treating TLS as validation.** TLS secures the channel; payloads still need schema validation and authorization.
 
-**Lỗi 11 — Nén mà không giới hạn expanded size.** Có nguy cơ decompression bomb.
+**Mistake 11 — Compressing without bounding expanded size.** Creates decompression bomb risks.
 
-**Lỗi 12 — Không xử lý unknown fields/enum.** Client mới và server cũ có thể không tương thích.
+**Mistake 12 — Ignoring unknown fields/enums.** Breaks compatibility between new clients and old servers.
 
-**Lỗi 13 — Encode thành ByteBuf rồi release sau out.add.** Outbound pipeline đã nhận ownership; release trùng gây lỗi.
+**Mistake 13 — Encoding to a ByteBuf and releasing after `out.add`.** The outbound pipeline already owns it; double-release causes errors.
 
-**Lỗi 14 — Chuyển ByteBuf sang worker mà không retain/copy.** Inbound handler có thể auto-release trước khi worker đọc.
+**Mistake 14 — Passing a ByteBuf to a worker without retaining/copying.** Inbound handlers may auto-release before the worker reads it.
 
-**Lỗi 15 — Gọi parser nặng trên EventLoop.** Payload lớn/nested có thể làm chậm mọi channel; đo và offload có giới hạn khi cần.
+**Mistake 15 — Running heavy parsers on the EventLoop.** Large/nested payloads stall all channels on that loop; measure and offload with bounds if needed.
 
-**Lỗi 16 — Dùng serializer mutable không thread-safe tùy tiện.** Kiểm tra contract thư viện; cấu hình xong trước khi chia sẻ hoặc dùng instance theo thread.
+**Mistake 16 — Sharing mutable non-thread-safe serializers carelessly.** Verify library thread-safety contracts; finish configuration before sharing or use per-thread instances.
 
-## 21. Checklist thiết kế wire protocol
+## 21. Wire protocol design checklist
 
-Trước khi công bố protocol, ghi rõ:
+Before publishing a protocol, document:
 
-1. Transport TCP hay UDP; có TLS không?
-2. Framing là length-prefix, delimiter, fixed length hay datagram?
-3. Length field gồm header hay chỉ payload? Byte order nào?
-4. Serialization format và charset nào?
-5. Schema/message type/version được định nghĩa ở đâu?
-6. Field bắt buộc, optional, default và unknown được xử lý ra sao?
-7. Integer range, decimal, timestamp, enum và Unicode semantics là gì?
-8. Max frame bytes, max field bytes, max depth và max collection size?
-9. Compression có không; giới hạn decompressed bytes/ratio?
-10. Có signature/HMAC không; canonical representation là gì?
-11. Authentication/authorization và replay/idempotency ra sao?
-12. Error code và close policy thế nào?
-13. Schema evolution và compatibility matrix được test ra sao?
-14. ByteBuf ownership và async handoff được quản lý ở đâu?
-15. Backpressure, pending request quota và timeout nằm ở tầng nào?
-16. Có test vector đa ngôn ngữ và fixture phiên bản cũ không?
+1. Transport (TCP or UDP) and whether TLS is used?
+2. Framing (length-prefix, delimiter, fixed length, or datagram)?
+3. Does the length field cover headers or payload only? Which byte order?
+4. Which serialization format and charset?
+5. Where are schemas, message types, and versions defined?
+6. How are required, optional, default, and unknown fields handled?
+7. What are integer ranges, decimals, timestamps, enums, and Unicode semantics?
+8. What are max frame bytes, max field bytes, max depth, and max collection sizes?
+9. Is compression used, and what are decompressed byte/ratio limits?
+10. Are signatures/HMACs used, and what is the canonical representation?
+11. How do authentication, authorization, replay protection, and idempotency work?
+12. What are the error codes and close policies?
+13. How are schema evolution and the compatibility matrix tested?
+14. Where are ByteBuf ownership and async handoffs managed?
+15. Which layers enforce backpressure, pending request quotas, and timeouts?
+16. Are cross-language test vectors and legacy version fixtures available?
 
-## 22. Câu hỏi tự kiểm tra và bài tập
+## 22. Self-check questions and exercises
 
-1. Encoding và serialization khác nhau thế nào? UTF-8 và JSON nằm ở tầng nào?
-2. Vì sao JSON hợp lệ vẫn cần framing khi truyền qua TCP?
-3. Vì sao không dùng String.length() làm length prefix cho UTF-8?
-4. Khi nào JSON phù hợp hơn Protobuf, và ngược lại?
-5. Protobuf field number có vai trò gì? Vì sao phải reserve field đã xóa?
-6. CBOR và MessagePack có tự định nghĩa schema nghiệp vụ không?
-7. Writer schema và reader schema của Avro giải quyết vấn đề nào?
-8. TLV hỗ trợ mở rộng protocol ra sao; unknown critical field nên xử lý thế nào?
-9. Vì sao raw JSON bytes không phù hợp để ký nếu chưa canonicalize?
-10. TLS bảo vệ điều gì và không thay validation nào?
-11. Decompression bomb có thể xảy ra thế nào dù compressed frame nhỏ?
-12. Vì sao không dùng Java native serialization cho object tùy ý từ client?
-13. Trong pipeline TLS + length prefix + JSON, thứ tự inbound/outbound ra sao?
-14. MessageToMessageDecoder quản lý input ByteBuf thế nào?
-15. Nếu encoder tạo ByteBuf rồi lỗi trước out.add, ai phải release?
-16. Khi nào copy ByteBuf sang byte array để parse, khi nào tối ưu bằng adapter?
-17. Làm sao test backward/forward compatibility giữa schema versions?
-18. Những chỉ số nào cần đo để so sánh JSON, Protobuf, CBOR và custom binary?
+1. How do encoding and serialization differ? Where do UTF-8 and JSON sit?
+2. Why does valid JSON still require framing over TCP?
+3. Why must `String.length()` never be used as a UTF-8 length prefix?
+4. When is JSON preferable to Protobuf, and vice versa?
+5. What role do Protobuf field numbers play, and why reserve deleted fields?
+6. Do CBOR and MessagePack define business schemas automatically?
+7. What problem do Avro's writer and reader schemas solve?
+8. How does TLV enable protocol evolution, and how should unknown critical fields be handled?
+9. Why are raw JSON bytes unsuitable for signing without canonicalization?
+10. What does TLS protect, and which validations does it not replace?
+11. How can a decompression bomb occur even with small compressed frames?
+12. Why avoid Java native serialization for arbitrary client objects?
+13. In a TLS + length-prefix + JSON pipeline, what are the inbound and outbound orders?
+14. How does `MessageToMessageDecoder` manage input ByteBufs?
+15. If an encoder allocates a ByteBuf and fails before `out.add`, who must release it?
+16. When should you copy a ByteBuf into a byte array for parsing versus optimizing with adapters?
+17. How do you test backward/forward compatibility across schema versions?
+18. Which metrics should you measure when comparing JSON, Protobuf, CBOR, and custom binary?
 
-**Bài tập thực hành:** định nghĩa envelope có version, messageType, requestId và payload. Triển khai hai codec cho cùng command: JSON UTF-8 và Protobuf. Đặt LengthFieldBasedFrameDecoder/LengthFieldPrepender bên ngoài payload codec, viết test EmbeddedChannel cho round trip, frame quá lớn, malformed payload, field unknown và ByteBuf ownership. Tạo fixture do schema cũ phát ra để kiểm tra reader mới, benchmark payload nhỏ/lớn với TLS và compression, đo CPU, allocation, wire bytes và p99 latency trước khi chọn định dạng production.
+**Practice exercise:** define an envelope containing `version`, `messageType`, `requestId`, and `payload`. Implement two codecs for the same command: UTF-8 JSON and Protobuf. Place `LengthFieldBasedFrameDecoder`/`LengthFieldPrepender` outside the payload codecs, write `EmbeddedChannel` tests for round trips, oversized frames, malformed payloads, unknown fields, and ByteBuf ownership. Generate fixtures emitted by an older schema to test newer readers, benchmark small/large payloads with TLS and compression, and measure CPU, allocations, wire bytes, and p99 latency before choosing a production format.
 
-## 23. Ghi nhớ
+## 23. Key takeaways
 
-**Serialization là hợp đồng wire format giữa hai đầu kết nối; encoding biến biểu diễn đó thành byte, còn framing xác định ranh giới message trên transport.** UTF-8, JSON, Protobuf, CBOR, MessagePack, Avro và custom binary có trade-off khác nhau về kích thước, schema, tương thích, khả năng debug và chi phí xử lý. Hãy định nghĩa rõ version, field semantics, byte order, số học, Unicode, unknown fields, giới hạn payload và canonicalization nếu có chữ ký. Trong Netty, đặt framing và serializer đúng thứ tự pipeline, quản lý ByteBuf ownership ở codec, tránh deserialize input không tin cậy thiếu giới hạn, cân nhắc compression/TLS và kiểm soát backpressure. Chọn format bằng test compatibility và benchmark end-to-end, không bằng cảm giác hoặc một con số microbenchmark đơn lẻ.
+**Serialization is the wire-format contract between two endpoints; encoding converts that representation into bytes, and framing defines message boundaries over the transport.** UTF-8, JSON, Protobuf, CBOR, MessagePack, Avro, and custom binary each trade off size, schema rigor, compatibility, debuggability, and processing cost. Clearly specify versions, field semantics, byte order, arithmetic, Unicode rules, unknown fields, payload bounds, and canonicalization if signatures are used. In Netty, order framing and serializers properly in the pipeline, manage ByteBuf ownership at codecs, avoid unbounded deserialization of untrusted input, account for compression/TLS, and control backpressure. Pick formats using compatibility tests and end-to-end benchmarks rather than intuition or isolated microbenchmarks.

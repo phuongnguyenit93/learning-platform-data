@@ -1,84 +1,84 @@
-# Kiểm thử đóng tài nguyên khi khởi tạo hoặc xử lý thất bại
+# Testing Resource Closing When Initialization or Processing Fails
 
-Một chương trình sử dụng **Dependency Injection (DI)** có thể tạo đủ service và hoạt động bình thường trong nhánh thành công, nhưng vẫn rò rỉ connection, socket, stream hoặc thread pool khi **một bước khởi tạo thất bại**. Một rủi ro khác xảy ra khi nghiệp vụ ném exception: code xử lý lỗi thoát sớm, khiến tài nguyên đã mở không được đóng. Thậm chí chính phương thức `close()` cũng có thể thất bại và che mất nguyên nhân ban đầu.
+A program using **Dependency Injection (DI)** can construct all its services and work properly on the happy path, yet still leak connections, sockets, streams, or thread pools when **an initialization step fails**. Another risk occurs when business logic throws an exception: error-handling code exits early, leaving opened resources unclosed. Even `close()` itself can fail and mask the original root cause.
 
-Bài thực hành này thuộc chương **Thực hành** của module **DEPENDENCY_INJECTION**. Mục tiêu là kiểm tra **resource ownership** từ lúc composition root tạo/lắp ghép đồ thị đối tượng đến lúc công việc kết thúc, thực hành **constructor injection**, **Inversion of Control (IoC)**, scope và vòng đời bằng **Java thuần**, chưa cần DI container.
+This practice exercise belongs to the **Practice** chapter of the **DEPENDENCY_INJECTION** module. The goal is testing **resource ownership** from the moment the composition root constructs/wires the object graph until work finishes, practicing **constructor injection**, **Inversion of Control (IoC)**, scope, and lifecycle in **plain Java**, without needing a DI container yet.
 
-Ta sẽ viết một chương trình mô phỏng hai tài nguyên, chủ động gây lỗi ở nhiều giai đoạn, rồi tạo **10 phép kiểm tra không cần framework**. Các phép kiểm xác nhận thứ tự đóng, số lần đóng và quan hệ giữa **exception chính** với **suppressed exception**.
+We will write a program simulating two resources, intentionally trigger failures at multiple stages, and build **10 framework-free checks**. Those checks verify close order, close counts, and the relationship between **primary exceptions** and **suppressed exceptions**.
 
-## 1. Bài toán: tài nguyên nào đã mở thì phải có chủ sở hữu
+## 1. Problem Statement: Every Opened Resource Must Have an Owner
 
-Giả sử hệ thống xử lý xác nhận đặt chỗ sử dụng hai adapter có tài nguyên:
+Suppose a booking confirmation system uses two resource-holding adapters:
 
-- `StoreChannel`: đại diện cho connection hoặc session ghi dữ liệu.
-- `SenderChannel`: đại diện cho kết nối dùng để gửi thông báo.
+- `StoreChannel`: represents a data-writing connection or session.
+- `SenderChannel`: represents a connection used to send notifications.
 
-Trong bài này, cả hai được mô phỏng bằng một lớp `TrackedResource` để quan sát các sự kiện `open`, `use` và `close`. Điều quan trọng không phải tên adapter mà là **thời điểm tài nguyên chuyển sang trạng thái đã mở** và **ai chịu trách nhiệm đóng nó**.
+In this exercise, both are modeled with a `TrackedResource` class so we can observe `open`, `use`, and `close` events. What matters is not the adapter names, but **when a resource transitions to the opened state** and **who is responsible for closing it**.
 
 ```mermaid
 flowchart TB
-    Main["main / caller"] -->|"sở hữu OwnedGraph"| Graph["OwnedGraph"]
-    Graph -->|"sở hữu"| Store["TrackedResource: store"]
-    Graph -->|"sở hữu"| Sender["TrackedResource: sender"]
-    Graph -->|"cấp quyền sử dụng"| Service["BookingProcessor"]
-    Service -->|"mượn dùng"| Store
-    Service -->|"mượn dùng"| Sender
+    Main["main / caller"] -->|"owns OwnedGraph"| Graph["OwnedGraph"]
+    Graph -->|"owns"| Store["TrackedResource: store"]
+    Graph -->|"owns"| Sender["TrackedResource: sender"]
+    Graph -->|"grants usage access"| Service["BookingProcessor"]
+    Service -->|"borrows"| Store
+    Service -->|"borrows"| Sender
 ```
 
-Khi graph đã được tạo thành công, **caller có trách nhiệm đóng graph**, và graph đóng các tài nguyên mà nó sở hữu. `BookingProcessor` chỉ được cấp quyền sử dụng store/sender qua constructor; service không nên gọi `close()` sau từng tác vụ.
+Once the graph has been constructed successfully, **the caller is responsible for closing the graph**, and the graph closes the resources it owns. `BookingProcessor` is only given usage access to store/sender via its constructor; the service must not call `close()` after each task.
 
-Nhưng trong giai đoạn lắp ghép còn một tình huống khó hơn: **graph chưa tồn tại để được đóng**. Nếu tạo store thành công rồi việc mở sender thất bại, chính **composition root** phải thu hồi store. Không thể mong caller đóng một graph mà factory chưa kịp trả về.
+During wiring, however, a trickier situation arises: **the graph does not exist yet to be closed**. If opening `store` succeeds and opening `sender` then fails, the **composition root** itself must reclaim `store`. You cannot expect a caller to close a graph the factory never returned.
 
-### 1.1. Hai đường đi khác nhau phải được kiểm tra
+### 1.1. Two Distinct Paths Must Be Tested
 
-**Đường đi khởi tạo thất bại:**
+**Initialization failure path:**
 
 ```mermaid
 flowchart TD
-    Start["Bắt đầu compose()"] --> OpenStore["Mở store"]
-    OpenStore --> OpenSender{"Mở sender thành công?"}
-    OpenSender -->|"Không"| CloseStore["Đóng store đã mở"]
-    CloseStore --> Fail["Ném lỗi tạo graph"]
-    OpenSender -->|"Có"| Wire{"Kiểm tra wiring thành công?"}
-    Wire -->|"Không"| CloseSender["Đóng sender"]
-    CloseSender --> CloseStore2["Đóng store"]
+    Start["Start compose()"] --> OpenStore["Open store"]
+    OpenStore --> OpenSender{"Open sender succeeded?"}
+    OpenSender -->|"No"| CloseStore["Close opened store"]
+    CloseStore --> Fail["Throw graph creation error"]
+    OpenSender -->|"Yes"| Wire{"Wiring validation succeeded?"}
+    Wire -->|"No"| CloseSender["Close sender"]
+    CloseSender --> CloseStore2["Close store"]
     CloseStore2 --> Fail
-    Wire -->|"Có"| Owner["Trả OwnedGraph cho caller"]
+    Wire -->|"Yes"| Owner["Return OwnedGraph to caller"]
 ```
 
-**Đường đi xử lý thất bại:**
+**Processing failure path:**
 
 ```mermaid
 flowchart TD
-    Ready["OwnedGraph đã tạo"] --> UseStore["BookingProcessor dùng store"]
-    UseStore --> UseSender{"Store thành công?"}
-    UseSender -->|"Có"| Send["BookingProcessor dùng sender"]
-    UseSender -->|"Không"| Finally["Kết thúc scope"]
+    Ready["OwnedGraph created"] --> UseStore["BookingProcessor uses store"]
+    UseStore --> UseSender{"Store succeeded?"}
+    UseSender -->|"Yes"| Send["BookingProcessor uses sender"]
+    UseSender -->|"No"| Finally["Exit scope"]
     Send --> Finally
-    Finally --> CloseS["Đóng sender"]
-    CloseS --> CloseD["Đóng store"]
-    CloseD --> Propagate["Trả kết quả hoặc báo lỗi, giữ thông tin nguyên nhân"]
+    Finally --> CloseS["Close sender"]
+    CloseS --> CloseD["Close store"]
+    CloseD --> Propagate["Return result or throw error preserving cause info"]
 ```
 
-Đây là **hai trách nhiệm ownership riêng**: trước khi chuyển giao graph, composition root cleanup khi khởi tạo lỗi; sau khi chuyển giao, caller đóng graph trong `try-with-resources` dù nghiệp vụ thành công hay thất bại.
+These are **two separate ownership responsibilities**: before handing off the graph, the composition root cleans up if initialization fails; after handoff, the caller closes the graph via `try-with-resources` whether business processing succeeds or fails.
 
-## 2. Hợp đồng tối thiểu về vòng đời
+## 2. Minimal Lifecycle Contract
 
-Trong Java, một tài nguyên hỗ trợ `AutoCloseable` có thể được dùng trong `try-with-resources`. Với `Closeable` hoặc những implementation `AutoCloseable` cụ thể, cần xem hợp đồng về exception, việc đóng lặp và hành vi khi đã đóng.
+In Java, a resource supporting `AutoCloseable` can be used in `try-with-resources`. For `Closeable` or concrete `AutoCloseable` implementations, check their contracts regarding exceptions, repeated closing, and post-close behavior.
 
-| Thành phần | Quyền sử dụng | Trách nhiệm đóng |
+| Component | Usage Rights | Closing Responsibility |
 | --- | --- | --- |
-| `BookingProcessor` | Gọi thao tác trên store/sender | **Không đóng** tài nguyên được tiêm |
-| `RecordingFactory` / composition root | Tạo tài nguyên và lắp graph | Cleanup **những tài nguyên đã mở** nếu lắp ghép thất bại |
-| `OwnedGraph` | Giữ hai handle tài nguyên | Đóng tài nguyên do graph sở hữu, theo thứ tự an toàn |
-| `main()` hoặc caller | Thực hiện nghiệp vụ qua graph | Kết thúc scope bằng `try-with-resources` |
-| DI container, nếu được dùng | Tạo/cấp bean theo cấu hình | Chỉ cleanup những resource mà nó quản lý theo hợp đồng lifecycle của runtime |
+| `BookingProcessor` | Calls operations on store/sender | **Does not close** injected resources |
+| `RecordingFactory` / composition root | Creates resources and wires graph | Cleans up **already-opened resources** if wiring fails |
+| `OwnedGraph` | Holds both resource handles | Closes resources owned by the graph, in safe order |
+| `main()` or caller | Executes business work via graph | Ends scope using `try-with-resources` |
+| DI container, if used | Creates/provides beans per config | Cleans up only resources it manages under the runtime's lifecycle contract |
 
-**Lưu ý:** `AutoCloseable` không bắt buộc mọi implementation có `close()` idempotent. Bài này *chủ động* thiết kế `TrackedResource.close()` gọi lặp không gây thêm sự kiện, để minh họa dễ kiểm tra. Với tài nguyên thực, không nên tự đóng lặp chỉ vì interface có tên `AutoCloseable`.
+**Note:** `AutoCloseable` does not require every implementation to have an idempotent `close()`. This lesson *intentionally* designs `TrackedResource.close()` so repeated calls emit no extra events, making verification clearer. For real resources, do not close repeatedly just because the interface is named `AutoCloseable`.
 
-### 2.1. Giữ exception gốc khi cleanup cũng lỗi
+### 2.1. Preserving the Original Exception When Cleanup Also Fails
 
-Một phương thức `close()` có thể ném `IOException`. Nếu code làm:
+A `close()` method can throw `IOException`. If code does:
 
 ```java
 try {
@@ -88,36 +88,36 @@ try {
 }
 ```
 
-thì lỗi từ `close()` trong `finally` có thể **che mất exception nghiệp vụ** đã xảy ra. Đoạn trên chỉ minh họa cấu trúc và giả định `resource`, `performBusinessWork()` đã được khai báo.
+then an exception from `close()` inside `finally` can **mask the business exception** that already occurred. The snippet above only illustrates structure and assumes `resource` and `performBusinessWork()` are declared.
 
-Với `try-with-resources`, Java giữ **exception từ thân `try` làm lỗi chính** và gắn lỗi từ `close()` vào danh sách `getSuppressed()` của lỗi chính. Khi có nhiều tài nguyên khai báo trong cùng `try`, Java đóng chúng theo **thứ tự ngược với thứ tự khai báo**.
+With `try-with-resources`, Java keeps the **exception from the `try` body as the primary exception** and attaches exceptions from `close()` to the primary exception's `getSuppressed()` list. When multiple resources are declared in one `try`, Java closes them in **reverse declaration order**.
 
-Ở giai đoạn lắp ghép thủ công, nếu cần đóng một tài nguyên sau khi factory thứ hai thất bại, hãy áp dụng cùng nguyên tắc: **không ghi đè lỗi tạo graph bằng lỗi dọn dẹp**. Phần thực hành sẽ dùng `Throwable.addSuppressed(...)` trong đúng nhánh cleanup.
+During manual wiring, if you must close a resource after a second factory step fails, follow the same rule: **never overwrite the graph-creation error with a cleanup error**. The runnable code uses `Throwable.addSuppressed(...)` in the cleanup branch.
 
-## 3. Xây dựng tình huống lỗi có thể quan sát
+## 3. Building Observable Failure Scenarios
 
-Trong kiểm thử tài nguyên thật, lỗi xảy ra do mạng, driver, timeout hoặc hệ điều hành thường khó tái lập chính xác. Ta thay bằng **test double có điều khiển lỗi**:
+When testing real resources, failures caused by network, drivers, timeouts, or the OS are hard to trigger deterministically. We substitute **fault-injecting test doubles**:
 
-| Cờ lỗi | Giai đoạn mô phỏng | Kỳ vọng |
+| Failure Flag | Simulated Stage | Expectation |
 | --- | --- | --- |
-| `failOpeningSender` | Sau khi store đã mở, trước khi sender được cấp thành công | Store được đóng; báo lỗi mở sender |
-| `failWiring` | Cả store và sender đã mở, nhưng xác nhận cấu hình/lắp ghép thất bại | Đóng sender rồi store |
-| `failStoreWork` | Xử lý nghiệp vụ trên store | Không gọi sender; vẫn đóng cả hai khi thoát scope |
-| `failSenderWork` | Store thành công, sender lỗi | Lỗi xử lý được quan sát; vẫn đóng cả hai |
-| `failSenderClose` | Cleanup sender | Store vẫn được đóng; lỗi đóng sender không bị nuốt |
-| `failStoreClose` | Cleanup store | Lỗi đóng store được báo hoặc suppressed đúng cách |
+| `failOpeningSender` | After store opened, before sender is acquired | Store is closed; open-sender error propagates |
+| `failWiring` | Both store and sender opened, yet wiring/config validation fails | Close sender then store |
+| `failStoreWork` | Business work on store | Sender is not called; both still close on scope exit |
+| `failSenderWork` | Store succeeds, sender fails | Processing error is observed; both still close |
+| `failSenderClose` | Sender cleanup | Store is still closed; sender-close error is not swallowed |
+| `failStoreClose` | Store cleanup | Store-close error is reported or suppressed properly |
 
-Mỗi sự kiện được ghi thành chuỗi `open:store`, `use:store`, `close:sender`... Các test có thể so sánh **toàn bộ thứ tự** chứ không chỉ kiểm tra cờ `isClosed()` ở cuối.
+Each event is recorded as a string like `open:store`, `use:store`, `close:sender`. Tests can assert the **entire sequence** rather than just checking `isClosed()` at the end.
 
-### 3.1. Vì sao phải kiểm tra thứ tự?
+### 3.1. Why Assert Order?
 
-Giả sử sender cần store còn mở khi cleanup. Khi đó phải đóng sender **trước** store, tức theo thứ tự ngược với quá trình tạo. Trong ví dụ này hai resource không thực sự phụ thuộc nhau, nhưng ta cố ý chọn quy tắc **store mở trước, sender mở sau; sender đóng trước, store đóng sau**.
+Suppose sender needs store to still be open during cleanup. Then sender must close **before** store—the reverse of creation order. In this example, the two resources do not actually depend on each other, yet we explicitly enforce the rule **store opens first, sender opens second; sender closes first, store closes second**.
 
-Thứ tự đúng phải xuất phát từ **đồ thị sở hữu và yêu cầu của adapter thật**, không phải một quy tắc “đóng ngược” được áp dụng mù quáng cho mọi hệ thống. Nếu hai resource không có quan hệ, việc quy định một thứ tự cố định vẫn giúp kiểm thử và gỡ lỗi nhất quán.
+Proper ordering must come from the **ownership graph and real adapter requirements**, not a "close in reverse" rule applied blindly to every system. When two resources are independent, enforcing a fixed order still makes testing and debugging consistent.
 
-## 4. Ví dụ Java 11 hoàn chỉnh: composition root cleanup khi khởi tạo lỗi
+## 4. Complete Java 11 Example: Composition Root Cleanup on Initialization Failure
 
-Lưu toàn bộ mã sau vào tệp **`FailureCleanupExample.java`**. Mã chạy bằng JDK 11 trở lên và không cần Spring, Guice, CDI hoặc thư viện ngoài.
+Save all code below into **`FailureCleanupExample.java`**. It runs on JDK 11 or later with no Spring, Guice, CDI, or external libraries.
 
 ```java
 import java.io.IOException;
@@ -128,7 +128,7 @@ import java.util.Objects;
 public final class FailureCleanupExample {
     private FailureCleanupExample() {}
 
-    // Mỗi cờ chỉ mô phỏng một điểm có thể thất bại.
+    // Each flag simulates one potential failure point.
     public static final class FailurePlan {
         public boolean failOpeningSender;
         public boolean failWiring;
@@ -138,7 +138,7 @@ public final class FailureCleanupExample {
         public boolean failSenderClose;
     }
 
-    // Resource mô phỏng có tên, trạng thái đóng và nhật ký sự kiện.
+    // Simulated resource with name, closed state, and event log.
     public static final class TrackedResource implements AutoCloseable {
         private final String name;
         private final List<String> events;
@@ -168,7 +168,7 @@ public final class FailureCleanupExample {
 
         @Override
         public void close() throws IOException {
-            // Quy ước riêng của resource demo: close() idempotent.
+            // Demo resource convention: close() is idempotent.
             if (closed) {
                 return;
             }
@@ -189,7 +189,7 @@ public final class FailureCleanupExample {
         }
     }
 
-    // Factory có thể tạo resource hoặc cố ý phát sinh lỗi.
+    // Factory that creates resources or intentionally triggers failures.
     public static final class RecordingFactory {
         private final FailurePlan plan;
         private final List<String> events = new ArrayList<>();
@@ -234,13 +234,13 @@ public final class FailureCleanupExample {
             return List.copyOf(events);
         }
 
-        // Chỉ dùng để quan sát lifecycle trong bài kiểm thử.
+        // Used solely to observe lifecycle in tests.
         public List<TrackedResource> opened() {
             return List.copyOf(opened);
         }
     }
 
-    // Consumer KHÔNG sở hữu hai resource được tiêm.
+    // Consumer does NOT own the two injected resources.
     public static final class BookingProcessor {
         private final TrackedResource store;
         private final TrackedResource sender;
@@ -254,11 +254,11 @@ public final class FailureCleanupExample {
         public void process() throws IOException {
             store.use();
             sender.use();
-            // Không gọi close() tại đây.
+            // Do not call close() here.
         }
     }
 
-    // Sau khi compose thành công, graph sở hữu cả hai resource.
+    // After successful composition, the graph owns both resources.
     public static final class OwnedGraph implements AutoCloseable {
         public final BookingProcessor processor;
         private final TrackedResource store;
@@ -280,14 +280,14 @@ public final class FailureCleanupExample {
             closed = true;
 
             IOException firstFailure = null;
-            // Đóng theo thứ tự NGƯỢC với lúc mở.
+            // Close in REVERSE order of opening.
             try {
                 sender.close();
             } catch (IOException failure) {
                 firstFailure = failure;
             }
 
-            // Một lỗi từ sender.close() không được bỏ qua store.close().
+            // A failure in sender.close() must not skip store.close().
             try {
                 store.close();
             } catch (IOException failure) {
@@ -304,7 +304,7 @@ public final class FailureCleanupExample {
         }
     }
 
-    // Cleanup sau khi đang có lỗi: giữ lỗi ban đầu làm nguyên nhân chính.
+    // Cleanup during an existing error: keep initial error as primary cause.
     private static void closeOnFailure(
             TrackedResource resource, Throwable primary) {
         try {
@@ -314,7 +314,7 @@ public final class FailureCleanupExample {
         }
     }
 
-    // Composition root: trong lúc compose, nó còn sở hữu resource đã mở.
+    // Composition root: during compose, it still owns opened resources.
     public static OwnedGraph compose(RecordingFactory factory)
             throws IOException {
         Objects.requireNonNull(factory, "factory");
@@ -324,7 +324,7 @@ public final class FailureCleanupExample {
             TrackedResource sender = factory.openSender();
             try {
                 factory.validateWiring();
-                // Chỉ chuyển quyền sở hữu khi graph được tạo thành công.
+                // Transfer ownership only once the graph succeeds.
                 return new OwnedGraph(store, sender);
             } catch (RuntimeException | Error creationFailure) {
                 closeOnFailure(sender, creationFailure);
@@ -339,7 +339,7 @@ public final class FailureCleanupExample {
     public static void main(String[] args) throws Exception {
         RecordingFactory factory = new RecordingFactory(new FailurePlan());
 
-        // main() sở hữu graph trả về từ composition root.
+        // main() owns the graph returned by the composition root.
         try (OwnedGraph graph = compose(factory)) {
             graph.processor.process();
         }
@@ -349,47 +349,47 @@ public final class FailureCleanupExample {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac FailureCleanupExample.java
 java FailureCleanupExample
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 [open:store, open:sender, wire-ok, use:store, use:sender, close:sender, close:store]
 ```
 
-### 4.1. Hai thời điểm chuyển giao ownership
+### 4.1. Two Ownership Handoff Moments
 
-Trong `compose(...)`:
+Inside `compose(...)`:
 
-- Sau `factory.openStore()`, **composition root** chịu trách nhiệm đóng store nếu phần còn lại thất bại.
-- Sau `factory.openSender()`, composition root tạm thời chịu trách nhiệm **cả hai resource**.
-- Nếu `validateWiring()` hoặc constructor của graph thất bại, composition root đóng **sender rồi store**.
-- Chỉ sau khi `return new OwnedGraph(store, sender)` thành công, caller mới nhận **handle `OwnedGraph`** và chịu trách nhiệm đóng graph; graph đóng hai resource nội bộ.
+- After `factory.openStore()`, the **composition root** is responsible for closing `store` if later steps fail.
+- After `factory.openSender()`, the composition root temporarily owns **both resources**.
+- If `validateWiring()` or the graph constructor fails, the composition root closes **sender then store**.
+- Only after `return new OwnedGraph(store, sender)` succeeds does the caller receive the **`OwnedGraph` handle** and take responsibility for closing it; the graph closes both internal resources.
 
-Khi `process()` ném lỗi, các `catch` của `compose(...)` **không còn tham gia**, vì giai đoạn lắp ghép đã kết thúc. `try-with-resources` bên caller mới là cơ chế cleanup của đường xử lý.
+When `process()` throws, the `catch` blocks in `compose(...)` **are no longer involved**, because wiring has already finished. The caller's `try-with-resources` handles cleanup on the processing path.
 
-### 4.2. Vì sao cần bắt cả `RuntimeException` và `Error` khi đang lắp ghép?
+### 4.2. Why Catch Both `RuntimeException` and `Error` During Wiring?
 
-Một constructor hoặc logic cấu hình có thể ném exception unchecked trong lúc graph chưa hoàn tất. `compose(...)` dùng `catch (RuntimeException | Error)` cho nhánh sau khi mở sender, và `catch (IOException | RuntimeException | Error)` ở nhánh ngoài để cleanup tài nguyên đã có. Điều này minh họa rằng **không nên bỏ rơi resource đã mở** khi giai đoạn lắp ghép ném lỗi bất thường.
+A constructor or configuration check can throw an unchecked exception while the graph is incomplete. `compose(...)` uses `catch (RuntimeException | Error)` for the branch after opening `sender`, and `catch (IOException | RuntimeException | Error)` on the outer branch to clean up existing resources. This illustrates **not abandoning opened resources** when wiring throws abnormally.
 
-Việc catch `Error` ở đây chỉ để **dọn dẹp rồi ném lại**, không phải để coi các lỗi nghiêm trọng của JVM là có thể phục hồi hoặc tiếp tục phục vụ request. Với lỗi làm tiến trình mất khả năng hoạt động, cleanup cũng có thể không chạy hoàn chỉnh. Không có bảo đảm `close()` sẽ được thực thi khi JVM bị kill đột ngột hoặc mất điện.
+Catching `Error` here is purely to **clean up and rethrow**, not to treat severe JVM errors as recoverable or keep serving requests. For fatal process errors, cleanup might not run to completion either. There is no guarantee `close()` runs if the JVM is killed abruptly or power fails.
 
-### 4.3. Lưu ý về factory tự mở một nửa resource
+### 4.3. Note on a Factory Partially Opening a Resource
 
-`failOpeningSender` trong ví dụ mô phỏng lỗi **trước khi trả sender** và trước khi tạo resource sender thành công. Nếu một factory thật mở socket rồi gặp lỗi khi thực hiện handshake **bên trong chính `openSender()`**, composition root không có tham chiếu tới socket chưa được trả về. **Factory phải tự dọn phần tài nguyên mà nó đã cấp phát trước khi ném lỗi**, hoặc sử dụng API có quy tắc quản lý acquisition rõ ràng.
+`failOpeningSender` in the example simulates a failure **before returning sender** and before creating a sender resource. If a real factory opens a socket and fails during handshake **inside `openSender()`**, the composition root has no reference to the unreturned socket. **The factory must clean up what it allocated before throwing**, or use APIs with explicit acquisition rules.
 
-Do đó, “composition root sẽ cleanup mọi thứ” chỉ đúng với **những resource nó đã nhận quyền sở hữu**. Mỗi tầng phải bảo đảm cleanup cho resource do mình tạo nhưng chưa chuyển giao.
+Hence, "the composition root cleans up everything" applies only to **resources whose ownership it already received**. Every layer must clean up resources it created but has not yet handed off.
 
-## 5. Viết 10 phép kiểm tra vòng đời bằng Java thuần
+## 5. Writing 10 Lifecycle Checks in Plain Java
 
-Thay vì dùng `Thread.sleep(...)` hoặc tạo kết nối thật để “chờ lỗi”, ta cho `FailurePlan` kích hoạt lỗi đúng thời điểm. Các test chỉ quan sát **hợp đồng sở hữu và thứ tự cleanup**, không kiểm tra tài nguyên hệ điều hành.
+Instead of using `Thread.sleep(...)` or opening real connections to "wait for errors," we use `FailurePlan` to trigger faults at exact moments. The tests only observe **ownership contracts and cleanup order**, without inspecting OS-level handles.
 
-Lưu mã sau thành **`FailureCleanupCheck.java`** trong cùng thư mục:
+Save the following as **`FailureCleanupCheck.java`** in the same directory:
 
 ```java
 import java.io.IOException;
@@ -648,26 +648,26 @@ public final class FailureCleanupCheck {
 }
 ```
 
-Biên dịch và chạy hai tệp:
+Compile and run both files:
 
 ```bash
 javac FailureCleanupExample.java FailureCleanupCheck.java
 java FailureCleanupCheck
 ```
 
-Kết quả mong đợi nếu các điều kiện đạt:
+Expected output when all checks pass:
 
 ```text
 PASS: 10 resource cleanup checks
 ```
 
-Các phép kiểm được viết bằng `check(...)` và ném `AssertionError` nếu sai, không cần bật cờ `-ea`. Mỗi test tạo một `FailurePlan` và một `RecordingFactory` mới để **không rò trạng thái giữa các ca thử**.
+The checks use `check(...)` and throw `AssertionError` on mismatch, without requiring `-ea`. Each test creates a fresh `FailurePlan` and `RecordingFactory` so **no state leaks between cases**.
 
-## 6. Đọc kết quả kiểm thử theo từng loại lỗi
+## 6. Reading Test Results by Failure Type
 
-### 6.1. Khởi tạo thất bại sau khi mở một resource
+### 6.1. Initialization Fails After Opening One Resource
 
-Khi `failOpeningSender=true`, factory đã cấp store nhưng chưa cấp sender. Chuỗi sự kiện cần là:
+When `failOpeningSender=true`, the factory has acquired `store` but not `sender`. The expected event sequence is:
 
 ```text
 open:store
@@ -675,17 +675,17 @@ open-failed:sender
 close:store
 ```
 
-Kết quả quan trọng:
+Key outcomes:
 
-- Lỗi `open sender failed` được truyền cho caller.
-- Store được đóng **một lần** dù graph chưa từng được trả về.
-- Không có sự kiện `close:sender` vì ví dụ chưa tạo thành công sender. Không được giả vờ “đã đóng một resource” nếu chưa có resource nào được cấp cho composition root.
+- The `open sender failed` error propagates to the caller.
+- `store` is closed **once** even though the graph was never returned.
+- There is no `close:sender` event because the example never created `sender`. Never pretend to have "closed a resource" if no resource was ever handed to the composition root.
 
-Nếu store đã mở thành công nhưng trong lúc `openSender()` có nhiều bước cấp phát nội bộ, **factory mở sender** cần dọn các phần nó đã mở trước khi ném lỗi. Composition root không thể đóng handle mà nó chưa nhận.
+If `store` opened successfully yet `openSender()` had multiple internal allocation steps, the **sender-opening factory** must clean up steps it opened before throwing. The composition root cannot close a handle it never received.
 
-### 6.2. Wiring thất bại sau khi mở cả hai
+### 6.2. Wiring Fails After Opening Both
 
-Khi `failWiring=true`, expected events:
+When `failWiring=true`, expected events are:
 
 ```text
 open:store
@@ -695,29 +695,29 @@ close:sender
 close:store
 ```
 
-Trong tình huống này, composition root đang sở hữu cả hai resource. Vì vậy nó dọn **sender trước, store sau**, rồi ném lại `IllegalStateException("wiring failed")`.
+In this case, the composition root already owns both resources. So it cleans up **sender first, store second**, and rethrows `IllegalStateException("wiring failed")`.
 
-Phép kiểm phân biệt lỗi này với **thiếu binding được phát hiện trước khi mở bất kỳ resource nào**. Nếu có thể kiểm tra cấu hình trước khi mở connection, nên làm vậy để tránh cấp phát không cần thiết. Nhưng vẫn phải có cleanup vì một số lỗi chỉ phát hiện được khi khởi tạo đã đi được một phần.
+The test distinguishes this from **missing bindings detected before opening any resource**. Whenever configuration can be validated before opening connections, do so to avoid unnecessary allocations. Still, cleanup remains mandatory because some errors only surface partway through initialization.
 
-### 6.3. Xử lý thất bại sau khi graph đã được trả về
+### 6.3. Processing Fails After the Graph Is Returned
 
-Với `failStoreWork=true`, sự kiện `use:store` xảy ra rồi ném lỗi; `use:sender` không được thực hiện. Sau đó `try-with-resources` kết thúc scope và gọi `OwnedGraph.close()`, làm cả hai resource được đóng.
+With `failStoreWork=true`, `use:store` occurs and throws; `use:sender` never executes. Then `try-with-resources` exits scope and invokes `OwnedGraph.close()`, closing both resources.
 
-Nếu `failSenderWork=true`, `use:store` đã thành công, `use:sender` ném lỗi, và cả hai vẫn phải được đóng. **Đóng tài nguyên không đồng nghĩa rollback mọi tác dụng phụ đã xảy ra**: nếu store đã commit dữ liệu thật trước khi sender thất bại, cần transaction/outbox hoặc quy tắc phục hồi riêng. DI không tự bảo đảm tính nguyên tử giữa lưu và gửi.
+If `failSenderWork=true`, `use:store` succeeded, `use:sender` throws, and both still close. **Closing resources does not roll back side effects that already happened**: if the real store committed data before the sender failed, you need transactions/outbox or dedicated recovery rules. DI does not guarantee atomicity between saving and sending.
 
-### 6.4. Chính `close()` cũng thất bại
+### 6.4. `close()` Itself Also Fails
 
-Khi chỉ `failSenderClose=true`:
+When only `failSenderClose=true`:
 
-- `sender.close()` ném `IOException("close sender failed")`.
-- `OwnedGraph.close()` **vẫn gọi `store.close()`**.
-- Vì không có lỗi nghiệp vụ trong thân `try`, lỗi đóng sender trở thành exception chính được gửi tới caller.
+- `sender.close()` throws `IOException("close sender failed")`.
+- `OwnedGraph.close()` **still calls `store.close()`**.
+- Because there was no business error in the `try` body, the sender-close error becomes the primary exception sent to the caller.
 
-Khi cả sender và store đều ném lỗi ở `close()`, code của `OwnedGraph` chọn lỗi đóng sender làm **lỗi chính của thao tác đóng graph** và gắn lỗi đóng store vào `getSuppressed()` của nó.
+When both sender and store throw in `close()`, `OwnedGraph`'s code makes the sender-close error the **primary exception of closing the graph** and attaches the store-close error to its `getSuppressed()`.
 
-### 6.5. Lỗi nghiệp vụ và lỗi đóng xảy ra cùng lúc
+### 6.5. Business Error and Close Errors Occur Simultaneously
 
-Đây là trường hợp cần đọc đúng cấu trúc exception:
+This case requires reading the exception structure carefully:
 
 ```text
 IOException: use store failed
@@ -727,92 +727,92 @@ IOException: use store failed
         IOException: close store failed
 ```
 
-Tầng thứ nhất xuất hiện vì **`try-with-resources` giữ lỗi nghiệp vụ làm primary** và gắn lỗi từ `OwnedGraph.close()` vào nó. Tầng thứ hai xuất hiện vì **`OwnedGraph.close()` gom hai lỗi đóng** theo thứ tự. Nếu chỉ in `getMessage()` của exception chính, ta sẽ bỏ lỡ thông tin về resource nào đã không đóng được.
+The first level appears because **`try-with-resources` keeps the business exception as primary** and suppresses the exception from `OwnedGraph.close()` onto it. The second level appears because **`OwnedGraph.close()` aggregates the two close errors** in sequence. Printing only `getMessage()` of the primary exception would hide which resources failed to close.
 
-Tương tự, nếu mở sender thất bại nhưng đóng store cũng lỗi, `compose(...)` giữ `open sender failed` làm nguyên nhân chính và thêm `close store failed` vào `getSuppressed()`. Đây là điều `initializationErrorKeepsItsCauseWhenCloseFails` xác nhận.
+Similarly, if opening `sender` fails and closing `store` also fails, `compose(...)` preserves `open sender failed` as the primary cause and adds `close store failed` to `getSuppressed()`. `initializationErrorKeepsItsCauseWhenCloseFails` verifies this.
 
-### 6.6. Vì sao test kiểm tra `closeCount()==1`?
+### 6.6. Why Does the Test Check `closeCount()==1`?
 
-Chỉ kiểm tra `isClosed()==true` không đủ. Một adapter có thể bị đóng hai lần: ở nhánh lỗi trong composition root rồi lại bị caller đóng sau khi hoàn thành không đúng hợp đồng. Với một resource đóng lặp không an toàn, lỗi đó có thể gây tác dụng phụ.
+Checking only `isClosed()==true` is insufficient. An adapter could be closed twice: once in a composition root error branch and again by a caller after an inconsistent return. For resources where double-closing is unsafe, that bug causes side effects.
 
-Trong ví dụ, `TrackedResource` chủ động chọn `close()` idempotent và `OwnedGraph` có cờ `closed`. Phép kiểm `closingOwnerTwiceDoesNotCloseTwice` bảo đảm một graph **không dọn cùng resource nhiều lần** theo chính sách bài học. Cờ `closed` này không phải thiết kế an toàn để nhiều thread cùng gọi `close()`: vấn đề đồng thời cần xử lý riêng nếu graph thực tế được chia sẻ giữa nhiều luồng.
+In the example, `TrackedResource` intentionally defines idempotent `close()`, and `OwnedGraph` maintains a `closed` flag. `closingOwnerTwiceDoesNotCloseTwice` ensures one graph **does not clean up the same resource multiple times** under the lesson's policy. This `closed` flag is not designed for concurrent `close()` calls across threads; concurrency must be handled separately if a real graph is shared across threads.
 
-## 7. Những điều unit test này chưa chứng minh
+## 7. What These Unit Tests Do Not Prove
 
-Một bộ kiểm tra có thể chủ động ném exception là công cụ tốt để xác nhận **luồng điều khiển và ownership**, nhưng chưa chứng minh resource thật đã được thu hồi khỏi hệ điều hành.
+A fault-injecting test suite is great for verifying **control flow and ownership**, yet does not prove real OS resources were reclaimed.
 
-| Bằng chứng từ Java thuần | Điều vẫn cần integration test |
+| Proof From Plain Java | What Still Needs Integration Tests |
 | --- | --- |
-| `close()` được gọi theo thứ tự đã quy định | Socket/connection thực sự được đóng hoặc trả pool |
-| Lỗi xử lý vẫn kích hoạt cleanup | Transaction thật rollback/commit như thiết kế |
-| Hai lỗi đóng không làm mất exception | Driver/client thật có cleanup toàn diện khi `close()` ném lỗi |
-| Resource được đóng đúng một lần theo mô phỏng | Framework có gọi callback shutdown ngoài ý muốn hay không |
-| Graph mới có resource riêng | Scope của CDI/Guice/Spring có cấp đúng instance không |
-| Một luồng kiểm thử hoàn tất ổn định | Race condition khi nhiều request cùng chạy hoặc shutdown song song |
+| `close()` is called in the specified order | Real sockets/connections actually close or return to pool |
+| Processing failures still trigger cleanup | Real transactions roll back/commit as designed |
+| Two close failures preserve both exceptions | Real drivers/clients clean up thoroughly when `close()` throws |
+| Simulated resource closes once | Whether a framework invokes unexpected shutdown callbacks |
+| New graph gets its own resources | Whether CDI/Guice/Spring scopes issue intended instances |
+| Single-threaded test finishes stably | Race conditions during concurrent requests or parallel shutdown |
 
-Ví dụ không mở database, file hoặc network. Do đó `PASS` chỉ xác nhận những **điều kiện mà test kiểm tra**, không đồng nghĩa đã đạt SLA tài nguyên, thread safety hoặc giao thức xử lý lỗi của adapter production.
+The example opens no databases, files, or sockets. Thus `PASS` confirms only the **conditions checked by the tests**, not resource SLAs, thread safety, or real adapter error-handling protocols.
 
-### 7.1. Nếu dùng DI container
+### 7.1. When Using a DI Container
 
-Với Spring, Jakarta CDI, Guice hoặc runtime khác, hãy xác định rõ **container sở hữu resource nào**. Một bean có lifecycle callback có thể được container dọn lúc context đóng, nhưng một connection được tạo bên trong method rồi không trả lại cho pool vẫn có thể rò rỉ. Với object được tạo ngoài container rồi cấp vào, quyền sở hữu và trách nhiệm cleanup còn phụ thuộc API và cấu hình.
+With Spring, Jakarta CDI, Guice, or another runtime, define clearly **which resources the container owns**. A bean with lifecycle callbacks can be cleaned up by the container on context shutdown, whereas a connection created inside a method and never returned to a pool will still leak. For objects created outside the container and registered, ownership and cleanup depend on API and configuration.
 
-Nên giữ **unit test service bằng Java thuần** như trên và bổ sung **container smoke/lifecycle test** khi cần xác minh:
+Keep **plain-Java service unit tests** as above and add **container smoke/lifecycle tests** when you need to verify:
 
-- Producer/factory lắp ghép đúng instance và scope.
-- Khi tạo bean giữa chừng bị lỗi, tài nguyên đã được cấp được dọn theo quy tắc.
-- Tài nguyên dùng chung không bị đóng khi một consumer hoàn thành.
-- Context/container shutdown gọi callback phù hợp, không đóng resource quá sớm.
+- Producers/factories wire the right instances and scopes.
+- When bean creation fails partway, allocated resources are cleaned up per rule.
+- Shared resources are not closed when a single consumer finishes.
+- Context/container shutdown triggers the right callbacks without closing resources prematurely.
 
-Container **không thay thế** bản hợp đồng owner giữa các thành phần. Khi thêm một adapter mới cần `AutoCloseable`, phải xác định ai tạo, ai đóng và cách khôi phục khi factory hoặc consumer thất bại.
+A container **does not replace** ownership contracts between components. Whenever adding a new `AutoCloseable` adapter, decide who creates it, who closes it, and how recovery works if factory or consumer fails.
 
-## 8. Các lỗi thiết kế thường gặp
+## 8. Common Design Mistakes
 
-**Chỉ dọn tài nguyên ở đường thành công.** Một lời gọi `close()` đặt sau `process()` sẽ bị bỏ qua nếu `process()` ném lỗi. Dùng `try-with-resources` tại đúng scope sở hữu.
+**Cleaning up resources only on the happy path.** A `close()` call placed after `process()` is skipped if `process()` throws. Use `try-with-resources` at the owning scope.
 
-**Coi việc trả về factory là không thể thất bại.** Một graph có thể khởi tạo một phần. Composition root phải cleanup những gì đã được cấp khi constructor hoặc factory tiếp theo ném lỗi.
+**Assuming factory calls cannot fail.** A graph can initialize partway. The composition root must clean up whatever was already acquired if a later constructor or factory throws.
 
-**Bắt lỗi cleanup rồi im lặng.** `catch (IOException ignored) {}` có thể làm mất thông tin connection đóng không thành công. Với lỗi đã có, dùng suppressed; với lỗi đóng đơn lẻ, báo lỗi theo hợp đồng.
+**Catching cleanup errors and ignoring them.** `catch (IOException ignored) {}` hides failed connection closes. Suppress onto an existing error, or propagate a standalone close failure per contract.
 
-**Dùng `finally` để đóng nhưng che lỗi gốc.** Nếu `finally` tự ném exception khi đã có lỗi nghiệp vụ, thông tin nguyên nhân có thể bị mất. `try-with-resources` giúp quản lý primary/suppressed cho tài nguyên được khai báo.
+**Closing in `finally` and masking the primary error.** If `finally` throws after a business error already happened, root-cause info is lost. `try-with-resources` handles primary/suppressed exceptions automatically for declared resources.
 
-**Dừng đóng ngay khi resource đầu tiên lỗi.** Với nhiều resource sở hữu độc lập, một lỗi ở `sender.close()` không nên ngăn nỗ lực `store.close()`. Hãy gom lỗi nhưng vẫn thử đóng các resource còn lại.
+**Stopping cleanup on the first close failure.** With multiple independently owned resources, a failure in `sender.close()` must not prevent attempting `store.close()`. Collect errors while attempting to close all remaining resources.
 
-**Cho consumer tự ý đóng dependency được tiêm.** Nếu nhiều service dùng chung HTTP client hoặc pool, service đầu tiên đóng có thể làm những service khác thất bại. Chỉ owner có quyền kết thúc vòng đời theo hợp đồng.
+**Letting consumers close injected dependencies.** If multiple services share an HTTP client or pool, the first service to close breaks the others. Only the owner may end the resource's lifecycle per contract.
 
-**Chỉ kiểm tra trạng thái đóng, không kiểm tra thứ tự/số lần.** Một bài test quan sát sự kiện giúp bắt lỗi đóng ngược sai phụ thuộc hoặc đóng lặp; không thay thế test resource thật.
+**Checking only closed status without order or counts.** Event-recording tests catch wrong dependency close order or duplicate closes; they complement real-resource tests.
 
-**Mở resource bên trong constructor rồi ném lỗi mà không cleanup.** Khi constructor không trả object, caller không có tham chiếu để đóng. Constructor/factory phải xử lý phần tài nguyên đã mở trước khi phát sinh lỗi.
+**Opening a resource in a constructor and throwing without cleanup.** When a constructor does not return an object, the caller has no handle to close. Constructors/factories must clean up partially opened resources before throwing.
 
-**Nhầm đóng resource với đảm bảo nghiệp vụ nguyên tử.** Đóng store/sender sau khi xử lý lỗi không tự hoàn tác dữ liệu đã ghi hoặc email đã gửi. Transaction, outbox, retry và idempotency cần được thiết kế và kiểm thử theo yêu cầu riêng.
+**Confusing resource closing with business atomicity.** Closing store/sender after an error does not undo persisted rows or sent emails. Transactions, outboxes, retries, and idempotency must be designed and tested separately.
 
-**Cho rằng ví dụ thread-safe.** `RecordingFactory` và `OwnedGraph` trong bài phục vụ luồng đơn của unit test. Với server đa luồng, việc shutdown đồng thời với `process()` cần đồng bộ, chính sách ngừng nhận công việc, chờ hoàn tất và quản lý tài nguyên phù hợp.
+**Assuming the example is thread-safe.** `RecordingFactory` and `OwnedGraph` serve single-threaded unit tests. In a multithreaded server, shutdown concurrent with `process()` requires synchronization, stopping incoming work, draining in-flight calls, and careful resource management.
 
-## 9. Quy trình thực hành khi review một composition root
+## 9. Practical Workflow for Reviewing a Composition Root
 
-1. **Liệt kê mọi resource có cleanup.** File, socket, stream, DB connection, transaction, executor, subscription hoặc client có `close()/shutdown()`.
-2. **Vẽ thứ tự tạo và quan hệ phụ thuộc.** Resource nào phải tồn tại trước resource khác, ai dùng ai?
-3. **Đánh dấu thời điểm chuyển giao quyền sở hữu.** Factory có trả handle thành công chưa? Caller có nhận graph chưa?
-4. **Dọn phần đã tạo nếu khởi tạo lỗi.** Không để việc tạo resource thứ hai thất bại làm rò resource thứ nhất.
-5. **Sử dụng `try-with-resources` tại scope owner.** Không đặt việc đóng ở method nghiệp vụ chỉ mượn dependency.
-6. **Định nghĩa thứ tự đóng.** Đóng theo phụ thuộc; với nhiều resource, nỗ lực cleanup tất cả dù một lần đóng lỗi.
-7. **Giữ lỗi chính và lỗi cleanup.** Dùng suppressed exception hoặc cấu trúc lỗi tương đương; tránh xóa mất nguyên nhân.
-8. **Viết test cho từng điểm hỏng.** Mở resource, validate wiring, dùng resource, đóng resource, lỗi kép.
-9. **Kiểm tra số lần và thứ tự cleanup.** Một cờ `closed` đơn lẻ không đủ để xác nhận ownership.
-10. **Chạy integration test phù hợp với adapter thật.** Kiểm tra transaction, pool, kết nối, callback và shutdown trong môi trường thử nghiệm.
+1. **List every resource requiring cleanup.** Files, sockets, streams, DB connections, transactions, executors, subscriptions, or clients with `close()/shutdown()`.
+2. **Map creation order and dependency relations.** Which resource must exist before another, and who uses whom?
+3. **Mark ownership handoff points.** Did the factory return a handle yet? Did the caller receive the graph yet?
+4. **Clean up created parts on initialization failure.** Never let opening a second resource fail and leak the first.
+5. **Use `try-with-resources` at the owner's scope.** Do not close inside business methods that merely borrow dependencies.
+6. **Define close order.** Close according to dependencies; with multiple resources, attempt to close all even if one close throws.
+7. **Preserve both primary and cleanup errors.** Use suppressed exceptions or equivalent error structures; never discard root causes.
+8. **Write tests for each failure point.** Opening resources, wiring validation, using resources, closing resources, and compound failures.
+9. **Check close counts and order.** A single `closed` boolean is insufficient to verify ownership.
+10. **Run appropriate integration tests with real adapters.** Verify transactions, pools, connections, callbacks, and shutdown in a test environment.
 
-### Bài tập mở rộng
+### Extension Exercise
 
-Giả sử composition root có thêm resource thứ ba `MetricsChannel`, được tạo sau sender và dùng bởi `BookingProcessor`. Yêu cầu đóng theo thứ tự **metrics → sender → store**.
+Suppose the composition root adds a third resource `MetricsChannel`, created after `sender` and used by `BookingProcessor`. Require closing in the order **metrics → sender → store**.
 
-Hãy tự thực hiện:
+Implement the following yourself:
 
-1. Thêm cờ `failOpeningMetrics`. Nếu tạo metrics thất bại, những resource nào đã mở và phải đóng theo thứ tự nào?
-2. Thêm `failMetricsClose`. Nếu cả ba `close()` đều lỗi, exception nào là lỗi chính của `OwnedGraph.close()`, và những lỗi nào nên được suppressed?
-3. Nếu `process()` đã ném `IOException("use store failed")`, lỗi đóng metrics/sender/store sẽ được gắn như thế nào để không che nguyên nhân?
-4. Nếu metrics resource chỉ hợp lệ trong một job, có nên lưu nó trong singleton graph không? Ai chịu trách nhiệm đóng theo mỗi job?
-5. Nếu factory mở socket cho metrics rồi mới thất bại khi handshake, bên nào có khả năng dọn socket chưa trả về?
-6. Những kiểm tra nào vẫn có thể chạy bằng fake Java thuần, và điều gì cần kiểm tra bằng integration test với tài nguyên thật?
+1. Add a `failOpeningMetrics` flag. If creating metrics fails, which resources are already open and in what order must they close?
+2. Add `failMetricsClose`. If all three `close()` calls throw, which exception is the primary exception of `OwnedGraph.close()`, and which are suppressed?
+3. If `process()` throws `IOException("use store failed")`, how will the metrics/sender/store close errors attach so the root cause is preserved?
+4. If the metrics resource is valid only for one job, should it live in a singleton graph? Who is responsible for closing it per job?
+5. If a factory opens a socket for metrics and then fails during handshake, who can clean up the unreturned socket?
+6. Which checks can still run with plain-Java fakes, and what requires integration tests with real resources?
 
-Hướng giải: mỗi bước acquire phải có **chủ sở hữu tạm thời** và cleanup phần đã mở nếu bước sau lỗi. Khi graph hoàn chỉnh, owner đóng các resource theo thứ tự được xác định bởi quan hệ sử dụng; lỗi đóng được gom mà không che lỗi xử lý chính. Resource có scope job không nên bị giữ tùy tiện trong application singleton; việc đóng phải nằm tại ranh giới job. Factory chịu trách nhiệm cleanup phần cấp phát bên trong nó trước khi bàn giao.
+Guiding solution: each acquisition step needs a **temporary owner** that cleans up opened parts if the next step fails. Once the graph is complete, the owner closes resources in the order dictated by usage relationships; close errors are aggregated without hiding the primary processing error. Job-scoped resources must not be retained arbitrarily inside an application singleton; closing belongs at the job boundary. Factories must clean up internal allocations before handoff.
 
-**Ghi nhớ:** **Kiểm thử đóng tài nguyên không chỉ là kiểm tra `close()` có được gọi ở nhánh thành công.** Cần kiểm tra cả **khởi tạo thất bại một phần**, **xử lý thất bại**, **cleanup tự ném lỗi**, **thứ tự và số lần đóng**, cùng **quyền sở hữu trước/sau khi chuyển giao graph**. Constructor injection giữ service tập trung vào nghiệp vụ, composition root chịu trách nhiệm tạo và cleanup trong giai đoạn wiring, còn caller hoặc container quản lý vòng đời sau khi graph đã được cấp. Các phép kiểm Java thuần giúp phát hiện lỗi ownership trước khi tích hợp resource thật và DI container.
+**Key takeaway:** **Testing resource closing is more than checking whether `close()` ran on the happy path.** You must test **partial initialization failures**, **processing failures**, **cleanup itself throwing**, **close order and counts**, and **ownership before and after graph handoff**. Constructor injection keeps services focused on business logic, the composition root handles creation and cleanup during wiring, and the caller or container manages lifecycle after the graph is built. Plain-Java checks expose ownership defects before integrating real resources and DI containers.

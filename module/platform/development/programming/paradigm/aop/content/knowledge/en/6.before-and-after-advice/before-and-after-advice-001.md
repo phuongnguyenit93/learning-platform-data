@@ -1,49 +1,49 @@
-# Advice trước khi điểm can thiệp thực thi (Before Advice) trong AOP
+# Before Advice in AOP
 
-## 1. Before advice là gì?
+## 1. What is before advice?
 
-**Before advice** là đoạn hành vi được một aspect yêu cầu chạy **trước join point đã được pointcut chọn**, theo ngữ nghĩa của mô hình Aspect-Oriented Programming (AOP) đang sử dụng. Đây là một cách đặt logic xuyên cắt, ví dụ logging, tracing, kiểm toán lượt thử hay kiểm tra điều kiện kỹ thuật, tại một tập điểm thực thi mà không phải chép các lời gọi helper vào từng phương thức nghiệp vụ.
+**Before advice** is a piece of behavior an aspect requests to run **before a join point selected by a pointcut**, according to the semantics of the Aspect-Oriented Programming (AOP) model in use. It is a way to place cross-cutting logic—such as logging, tracing, attempt auditing, or technical precondition checks—at a set of execution points without duplicating helper calls inside every business method.
 
-Có bốn thành phần cần xác định:
+There are four components to specify:
 
-1. **Join point:** sự kiện nào có thể can thiệp: method call, method execution, field access, constructor hoặc một loại được công cụ hỗ trợ.
-2. **Pointcut:** điều kiện nào chọn join point, ví dụ chữ ký, type, annotation, vị trí caller hoặc kiểu receiver.
-3. **Advice:** điều gì phải xảy ra trước, và hậu quả nếu hành vi trước thành công hoặc thất bại.
-4. **Weaving/interception:** công cụ gắn hành vi vào bytecode hoặc đường gọi thực tế như thế nào.
+1. **Join point:** what event can be intercepted: method call, method execution, field access, constructor, or another kind supported by the tool.
+2. **Pointcut:** what condition selects the join point, such as signature, type, annotation, caller location, or receiver type.
+3. **Advice:** what must happen beforehand, and the consequence if the before behavior succeeds or fails.
+4. **Weaving/interception:** how the tool attaches the behavior to the bytecode or actual call path.
 
-Luồng tổng quát:
+General flow:
 
 ~~~text
 Caller
   │
   ▼
-Join point phù hợp pointcut?
-  ├─ Không ──► Chạy đường thực thi gốc
-  └─ Có
+Does join point match pointcut?
+  ├─ No ──► Run original execution path
+  └─ Yes
        │
        ▼
     Before advice
        │
-       ├─ Kết thúc bình thường ──► Tiếp tục join point
+       ├─ Completes normally ──► Continue join point
        │
-       └─ Ném lỗi ──► Đường ngoại lệ;
-                     phần gốc có thể chưa được thực thi
+       └─ Throws error ──► Exception path;
+                           original body may not have executed
 ~~~
 
-Before advice mô tả **thời điểm hành vi được gắn vào luồng**, chứ không bảo đảm join point nào cũng xuất hiện hoặc mọi lời gọi đều được chặn. Nếu pointcut không khớp, lớp không được weave hoặc caller bỏ qua proxy, before advice không có cơ hội chạy ở điểm đó.
+Before advice describes **when behavior is attached to the flow**, rather than guaranteeing that every join point exists or every call is intercepted. If the pointcut does not match, the class is not woven, or the caller bypasses the proxy, the before advice has no opportunity to run at that point.
 
-## 2. Đặt before advice trong mô hình AOP
+## 2. Positioning before advice in the AOP model
 
-| Thuật ngữ | Ý nghĩa | Vai trò trong bài |
+| Term | Meaning | Role in this lesson |
 |---|---|---|
-| **Join point** | Điểm trong quá trình chạy có thể được nhận diện | Xác định hành vi nào sắp diễn ra |
-| **Pointcut** | Tập điều kiện chọn join point | Quyết định phạm vi áp dụng advice |
-| **Before advice** | Hành vi chạy trước điểm được chọn | Ghi nhận hoặc kiểm tra trước thao tác |
-| **Target** | Đối tượng hoặc mã chịu tác động | Cung cấp ngữ cảnh để quan sát/lọc |
-| **Weaver** | Công cụ kết hợp aspect với chương trình | Thực thi việc gắn advice vào đúng điểm |
-| **Aspect** | Đơn vị tổ chức pointcut, advice và cấu hình | Gom trách nhiệm xuyên cắt |
+| **Join point** | Point during execution that can be identified | Identifies which behavior is about to happen |
+| **Pointcut** | Set of conditions selecting join points | Determines the scope where advice applies |
+| **Before advice** | Behavior running before the selected point | Records or checks before the operation |
+| **Target** | Object or code being affected | Provides context for observation/filtering |
+| **Weaver** | Tool that combines aspects with the program | Executes attaching advice at the right points |
+| **Aspect** | Unit organizing pointcuts, advice, and configuration | Groups cross-cutting responsibilities |
 
-Ví dụ giả mã **không phải chương trình Java có thể biên dịch**:
+Pseudocode example (**not a compilable Java program**):
 
 ~~~text
 aspect ExecutionTrace
@@ -55,13 +55,13 @@ aspect ExecutionTrace
 end
 ~~~
 
-Ý nghĩa: trước khi một execution được chọn bắt đầu, chạy mã ghi dấu. Nhưng đây mới là đặc tả ý định. Bộ dệt hoặc interceptor cần thực sự nhận diện được annotation và tham gia vào đường chạy.
+Meaning: before a selected execution begins, run the marker-writing code. However, this is only a specification of intent. The weaver or interceptor must actually recognize the annotation and participate in the execution path.
 
-Một ví dụ cú pháp theo **AspectJ**, là một ngôn ngữ AOP cụ thể:
+A syntax example in **AspectJ**, a specific AOP language:
 
 ~~~java
-// Đoạn minh họa cú pháp AspectJ.
-// Cần trình biên dịch/bộ dệt tương ứng, không chạy bằng javac đơn thuần.
+// Illustrative AspectJ syntax snippet.
+// Requires the corresponding compiler/weaver; does not run with plain javac.
 
 aspect TraceAspect {
     before(): execution(* example.OrderService.submit(..)) {
@@ -70,13 +70,13 @@ aspect TraceAspect {
 }
 ~~~
 
-Không được suy rằng mọi engine AOP hỗ trợ các designator hay join point giống AspectJ. Ví dụ chỉ giúp nhận diện cấu trúc **before + pointcut + body**.
+Do not assume every AOP engine supports the same designators or join points as AspectJ. The example merely helps recognize the **before + pointcut + body** structure.
 
-## 3. Thời điểm: trước method call khác trước method execution
+## 3. Timing: before method call vs. before method execution
 
-### 3.1. Before ở method-call join point
+### 3.1. Before at a method-call join point
 
-Một **call join point** nằm ở vị trí phát lệnh gọi trong mã caller.
+A **call join point** is located at the call site in the caller's code.
 
 ~~~java
 final class Client {
@@ -86,86 +86,86 @@ final class Client {
 }
 ~~~
 
-Đây là đoạn Java minh họa chưa có định nghĩa OrderService và main. Nếu bộ dệt hỗ trợ method-call join point tại biểu thức **service.create()**, advice trước call chạy tại **biên caller** trước khi lời gọi được chuyển tới phương thức đích.
+This is an illustrative Java snippet without definitions for `OrderService` and `main`. If the weaver supports a method-call join point at the expression **service.create()**, the before-call advice runs at the **caller boundary** before the call is dispatched to the target method.
 
 ~~~text
 Client.submit()
     │
     ▼
-call join point cho service.create()
+call join point for service.create()
     │
     ▼
-before advice ở phía caller
+before advice on caller side
     │
     ▼
-gọi Service.create()
+invoke Service.create()
 ~~~
 
-Call pointcut có thể phân biệt **nơi phát lệnh gọi**, và có thể kết hợp điều kiện caller, vị trí lexical hoặc target runtime theo mô hình hỗ trợ.
+A call pointcut can distinguish **where the call originates**, and may combine caller conditions, lexical location, or runtime target depending on what the model supports.
 
-### 3.2. Before ở method-execution join point
+### 3.2. Before at a method-execution join point
 
-Một **execution join point** biểu thị việc bắt đầu thực thi thân một phương thức.
+An **execution join point** represents the start of executing a method's body.
 
 ~~~text
-Caller thực hiện lời gọi
+Caller makes call
    │
    ▼
-dispatch đến thân Service.create()
+dispatch to Service.create() body
    │
    ▼
 execution join point
    │
    ▼
-before advice ở phía phương thức
+before advice on method side
    │
    ▼
-thân Service.create() chạy
+Service.create() body runs
 ~~~
 
-Một execution có thể được gọi từ nhiều caller; advice ở biên execution có thể quan sát các lần thực thi từ các caller khác nhau nếu lớp và join point thực sự được weave.
+An execution can be called from multiple callers; advice at the execution boundary can observe executions from different callers if the class and join point are actually woven.
 
-Điểm khác biệt:
+Key differences:
 
-| Tiêu chí | Before tại call | Before tại execution |
+| Criterion | Before at call | Before at execution |
 |---|---|---|
-| Nằm ở đâu? | Biểu thức gọi bên caller | Điểm đi vào thân phương thức đích |
-| Quan tâm chính | Ai phát lời gọi và tại vị trí nào | Phương thức thực sự nào bắt đầu chạy |
-| Ảnh hưởng của đa hình | Chữ ký/vị trí call có thể giữ nguyên | Implementation thực thi có thể thay đổi |
-| Giới hạn thường gặp | Phải instrument được nơi gọi | Phải instrument được thân method hoặc chặn đúng đường chạy |
-| Phạm vi proxy đơn giản | Không tự có call join point tại mọi source site | Có thể có interception khi gọi qua proxy, tùy cơ chế |
+| Where is it located? | Call expression on caller side | Entry point into target method body |
+| Primary concern | Who makes the call and at which site | Which actual method begins running |
+| Effect of polymorphism | Call signature/site may remain fixed | Executing implementation may vary |
+| Common limitation | Must instrument the call site | Must instrument the method body or intercept the right path |
+| Simple proxy scope | Does not automatically provide call join points at all source sites | Can intercept when called through proxy, depending on mechanism |
 
-Một request có thể chứa cả call và execution join point. Nếu pointcut chọn cả hai, advice có thể chạy **hai lượt tại hai điểm khác nhau**, dù nghiệp vụ chỉ thực hiện một thao tác ở mức cao.
+A single request may contain both call and execution join points. If a pointcut selects both, the advice may run **twice at two different points**, even though the business flow performs only one high-level operation.
 
-### 3.3. Đánh giá đối số có thể thất bại trước join point
+### 3.3. Argument evaluation can fail before the join point
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 service.create(loadInput());
 ~~~
 
-Nếu **loadInput()** ném ngoại lệ, chương trình có thể không đến lời gọi Service.create. Khi đó trước advice chọn **execution của create** chắc chắn không có execution đó để quan sát. Một before advice tại call cũng phải tuân theo ngữ nghĩa cụ thể của join point trong công cụ, không nên suy rằng nó chạy trước toàn bộ biểu thức con tạo tham số.
+If **loadInput()** throws an exception, the program might never reach the call to `Service.create`. In that case, a before advice selecting **execution of `create`** certainly has no execution to observe. A before advice at call must also follow the tool's specific join-point semantics and should not be assumed to run before all subexpressions computing arguments.
 
-Điểm học quan trọng: **trước join point** là mốc của mô hình AOP, không có nghĩa **trước mọi công việc liên quan đến thao tác**.
+Key takeaway: **before the join point** is a milestone in the AOP model, not **before all work related to the operation**.
 
-## 4. Before advice có gì khác các loại advice khác?
+## 4. How does before advice differ from other advice types?
 
-| Loại | Thời điểm/khả năng chính | Điều không nên suy |
+| Type | Main timing / capability | What should not be assumed |
 |---|---|---|
-| **Before** | Trước join point khớp | Không mặc nhiên biết kết quả cuối |
-| **After returning** | Sau khi join point hoàn tất bình thường | Không nhất thiết chứng minh giao dịch bất đồng bộ/ngoài hệ thống đã commit |
-| **After throwing** | Khi join point kết thúc bằng ngoại lệ phù hợp | Không thay thế mọi chính sách exception toàn hệ thống |
-| **After/finally** | Khi rời join point theo ngữ nghĩa công cụ | Không tự có nghĩa thao tác thành công |
-| **Around** | Bao lấy điểm chọn; có thể điều phối proceed trong mô hình hỗ trợ | Không đồng nhất với một before đơn thuần |
+| **Before** | Before the matching join point | Does not implicitly know the final outcome |
+| **After returning** | After the join point completes normally | Does not necessarily prove async/external transactions have committed |
+| **After throwing** | When the join point ends with a matching exception | Does not replace all system-wide exception policies |
+| **After/finally** | When leaving the join point per tool semantics | Does not automatically mean the operation succeeded |
+| **Around** | Surrounds the selected point; can coordinate `proceed` in supporting models | Not identical to a simple before |
 
-Một **before advice** thông thường không có quyền trực tiếp gọi lệnh **proceed()** để quyết định thực thi target mấy lần hoặc thay return value. Năng lực đó thuộc around advice trong những mô hình cho phép. Tuy nhiên, before advice vẫn có thể ảnh hưởng việc target được thực thi qua **ngoại lệ và side effect**.
+An ordinary **before advice** does not directly have the authority to call **proceed()** to decide how many times the target runs or replace the return value. That capability belongs to around advice in models that allow it. Nevertheless, before advice can still affect whether and how the target executes through **exceptions and side effects**.
 
-Đặc biệt, trước advice không thể tự lấy giá trị trả về mà target **chưa tạo ra**. Muốn tính duration, ghi completion status, quan sát exception hoặc thay return, cần cơ chế thích hợp sau/bao quanh.
+In particular, before advice cannot directly read a return value that the target **has not produced yet**. To measure duration, record completion status, observe exceptions, or replace a return value, an appropriate after or around mechanism is needed.
 
-## 5. Nếu before advice hoàn tất bình thường
+## 5. If before advice completes normally
 
-Giả sử advice chỉ ghi log:
+Suppose the advice only writes a log:
 
 ~~~text
 before: request begins
@@ -173,22 +173,22 @@ core: business method starts
 core: business method returns
 ~~~
 
-Đây là trace minh họa, không phải stdout của đoạn Java độc lập.
+This is an illustrative trace, not stdout from a standalone Java snippet.
 
-Nếu advice kết thúc bình thường, phần thực thi gốc có thể tiếp tục tại join point. Với advice quan sát thuần túy, giá trị trả về và ngoại lệ của target thường được giữ theo hợp đồng ban đầu. Nhưng việc đặt advice **không tự bảo đảm thuần túy**: mã advice có thể ghi dữ liệu, thay đổi trạng thái dùng chung, lấy lock hoặc gọi thêm các method.
+If the advice ends normally, the original execution can continue at the join point. For a purely observational advice, the target's return value and exceptions are typically preserved according to the original contract. However, placing advice **does not automatically guarantee purity**: advice code can write data, mutate shared state, acquire locks, or call additional methods.
 
-Vì thế khi đánh giá trước advice, cần hỏi:
+Therefore, when evaluating a before advice, ask:
 
-- Nó có làm thay đổi dữ liệu đầu vào hoặc trạng thái của target không?
-- Nó có thể throw một exception khác không?
-- Nó có thể gọi vào phương thức cũng khớp pointcut, gây reentrancy không?
-- Nó có làm thay đổi timing, lock ordering hoặc hiệu năng không?
+- Does it mutate input data or target state?
+- Can it throw a different exception?
+- Can it call into a method that also matches the pointcut, causing reentrancy?
+- Does it alter timing, lock ordering, or performance?
 
-Nếu một concern được mô tả là logging, thiết kế tốt thường giới hạn nó vào ghi nhận cần thiết và không thay đổi nghiệp vụ ngoài ý định.
+If a concern is described as logging, good design typically restricts it to necessary recording without unintentionally altering business behavior.
 
-## 6. Nếu before advice tự ném ngoại lệ
+## 6. If before advice itself throws an exception
 
-Giả sử advice kiểm tra một context bắt buộc:
+Suppose the advice checks for a required context:
 
 ~~~text
 before join point:
@@ -199,9 +199,9 @@ target:
     perform work
 ~~~
 
-Đây là giả mã. Khi advice throw và không có một tầng điều phối khác bắt lỗi/tiếp tục, phần hành vi gốc ở join point có thể **chưa chạy**. Caller sẽ nhận lỗi đến từ advice, không phải từ method gốc.
+This is pseudocode. When the advice throws and no other coordination layer catches the error and continues, the original behavior at the join point may **never have run**. The caller receives the error from the advice, not from the original method.
 
-Điều này khác hoàn toàn với trường hợp target ném lỗi:
+This differs completely from the case where the target throws an error:
 
 ~~~text
 before runs normally
@@ -213,21 +213,21 @@ target throws
 caller handles target error
 ~~~
 
-Với target ném lỗi, before đã chạy từ trước. Vì vậy ghi một event “đã bắt đầu xử lý” bằng before có thể hợp lệ, nhưng ghi “xử lý thành công” là sai vì tương lai chưa được xác định.
+When the target throws, before has already run beforehand. Thus, recording an "operation started" event in before can be valid, whereas recording "operation succeeded" is wrong because the future outcome has not yet been determined.
 
-Ngoài ra, ngay cả khi advice throw, side effect nó đã tạo ra trước khi throw có thể vẫn tồn tại. AOP không tự rollback toàn bộ tác dụng phụ của advice.
+Moreover, even if the advice throws, any side effects it produced before throwing may still persist. AOP does not automatically roll back all side effects of an advice.
 
-### 6.1. Khi nào dùng before để chặn?
+### 6.1. When should before be used to block?
 
-Một kiểm tra kỹ thuật xuyên cắt có thể từ chối thao tác bằng exception. Nhưng khi kiểm tra liên quan **bảo mật** hoặc **bất biến nghiệp vụ**, cần bảo đảm mọi đường đi cần bảo vệ đều đi qua đúng pointcut/cơ chế interception. Một proxy bị bỏ qua, subclass không nằm trong phạm vi weave hoặc lời gọi nội bộ có thể làm policy không được áp dụng như mong đợi.
+A cross-cutting technical check can reject an operation with an exception. However, when a check relates to **security** or **business invariants**, you must ensure all paths requiring protection pass through the proper pointcut/interception mechanism. A bypassed proxy, a subclass outside the weaving scope, or an internal self-call can cause the policy not to be enforced as expected.
 
-Không nên chỉ thêm một before advice rồi mặc định đã có bảo đảm an toàn ở toàn hệ thống.
+Do not simply add a before advice and assume system-wide safety guarantees are automatically established.
 
-## 7. Ví dụ Java 17 chạy được: before bằng interceptor qua proxy
+## 7. Runnable Java 17 example: before via proxy interceptor
 
-Chương trình sau thể hiện ba trường hợp: lời gọi thành công qua bộ chặn, target ném ngoại lệ sau khi before chạy, và một lời gọi trực tiếp target bỏ qua bộ chặn. Đây là **JDK dynamic proxy**, một ví dụ cụ thể của runtime interception; **không phải bytecode weaving tổng quát**.
+The following program demonstrates three cases: a successful call through an interceptor, a target throwing an exception after before runs, and a direct call to the target bypassing the interceptor. This is a **JDK dynamic proxy**, a concrete example of runtime interception; **not general bytecode weaving**.
 
-Tạo file **BeforeAdviceDemo.java**:
+Create file **BeforeAdviceDemo.java**:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -283,7 +283,7 @@ public class BeforeAdviceDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 hoặc cao hơn:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac --release 17 BeforeAdviceDemo.java
@@ -303,36 +303,36 @@ core: process beta
 direct=BETA
 ~~~
 
-**Giải thích chi tiết:**
+**Detailed explanation:**
 
-1. **observed.process("alpha")** đi qua proxy nên handler chạy dòng **before: process**, sau đó target thực thi và trả **ALPHA**.
-2. **observed.fail()** cũng đi qua proxy. Before chạy trước, rồi target ném **IllegalStateException**; đây là ví dụ “before đã ghi nhận lượt bắt đầu nhưng thao tác thất bại”.
-3. Khi lời gọi reflection tạo **InvocationTargetException**, handler dùng **getCause()** để chuyển tiếp lỗi do target gây ra; caller bắt đúng **IllegalStateException** với thông điệp **boom**.
-4. **original.process("beta")** gọi target trực tiếp, không đi qua proxy; do đó không có dòng before. Điều này chứng minh điểm chặn phải có mặt trên đường thực thi thật.
-5. Handler trong ví dụ không triển khai bộ ngôn ngữ pointcut đầy đủ. Nó chỉ chặn các lời gọi đến các method thuộc giao diện **Work** trên reference proxy tương ứng.
+1. **observed.process("alpha")** goes through the proxy, so the handler prints **before: process**, then the target executes and returns **ALPHA**.
+2. **observed.fail()** also goes through the proxy. Before runs first, then the target throws **IllegalStateException**; this illustrates "before recorded the start attempt, but the operation failed."
+3. When the reflection call produces an **InvocationTargetException**, the handler uses **getCause()** to forward the error caused by the target; the caller catches the exact **IllegalStateException** with the message **boom**.
+4. **original.process("beta")** calls the target directly without going through the proxy; hence there is no before line. This demonstrates that the interception point must be present on the actual execution path.
+5. The handler in the example does not implement a full pointcut language. It only intercepts calls to methods belonging to the **Work** interface on that proxy reference.
 
-### 7.1. Ví dụ chứng minh được điều gì?
+### 7.1. What does the example prove?
 
-Nó chứng minh cơ chế **thực hiện hành vi trước một lời gọi được chặn** và ảnh hưởng của đường trực tiếp/proxy. Nó không chứng minh tất cả loại join point như constructor, field access, private method hoặc direct bytecode execution đều có thể bị chặn bởi JDK proxy.
+It proves the mechanism of **executing behavior before an intercepted call** and the effect of direct vs. proxy paths. It does not prove that all join point types such as constructors, field access, private methods, or direct bytecode execution can be intercepted by a JDK proxy.
 
-Đối với một ngôn ngữ AOP có compile-time hoặc load-time weaving, cần chạy ví dụ tích hợp thật với weaver cụ thể để xác minh tập điểm và thứ tự advice trên những loại join point khác.
+For an AOP language with compile-time or load-time weaving, you must run a real integration example with the specific weaver to verify the set of join points and advice ordering on other join point types.
 
-## 8. Thông tin có thể đọc trong before advice
+## 8. Information readable inside before advice
 
-Thông tin có thể được công cụ cung cấp hoặc bind vào advice:
+Information that may be provided or bound into the advice by the tool:
 
-- Tên và loại **join point**.
-- Chữ ký method/constructor/field nếu loại điểm cho phép.
-- Đối tượng đang thực thi và **target** ở những loại join point có các đối tượng đó.
-- Tham số đã được đánh giá của lời gọi; type/annotation/metadata phù hợp.
-- Trace ID, context hoặc thời điểm bắt đầu nếu đã được ứng dụng cung cấp.
+- Name and kind of **join point**.
+- Method/constructor/field signature if the point kind permits.
+- Currently executing object and **target** for join point kinds that have those objects.
+- Evaluated arguments of the call; matching type/annotation/metadata.
+- Trace ID, context, or start timestamp if already supplied by the application.
 
-Nhưng **return value chưa có** ở thời điểm before advice. Một method có thể trả về future đại diện cho tác vụ còn chạy, nên advice trước lại càng không có thông tin về việc tác vụ đó hoàn thành.
+However, the **return value does not yet exist** at the time of before advice. A method may return a future representing still-running work, so before advice has even less information about whether that task completes.
 
-Trong một ngôn ngữ AOP hỗ trợ binding, ví dụ cú pháp minh họa AspectJ:
+In an AOP language supporting binding, for example illustrative AspectJ syntax:
 
 ~~~java
-// Minh họa cú pháp AspectJ, không phải class Java độc lập.
+// Illustrative AspectJ syntax, not a standalone Java class.
 before(String id):
         execution(* example.OrderService.submit(String))
         && args(id) {
@@ -340,72 +340,72 @@ before(String id):
 }
 ~~~
 
-Điều kiện **args(id)** thể hiện việc bind tham số. Nó không có nghĩa mọi local variable trong target đều truy cập được. Nếu cần kết quả hoặc exception từ target, thiết kế phải sử dụng advice sau hoặc around phù hợp.
+The **args(id)** condition demonstrates parameter binding. It does not mean every local variable inside the target is accessible. If the result or exception from the target is needed, the design must use an appropriate after or around advice.
 
-### 8.1. Đối số mutable và side effect
+### 8.1. Mutable arguments and side effects
 
-Trước advice có reference đến một danh sách mutable có thể thay đổi danh sách đó, gây tác động lên phần thân target sau này. Ví dụ minh họa Java:
+A before advice holding a reference to a mutable list can modify that list, affecting the target body later. Illustrative Java snippet:
 
 ~~~java
 static void audit(java.util.List<String> values) {
-    values.add("marker");  // Sửa nội dung cùng một list.
-    values = new java.util.ArrayList<>(); // Chỉ gán lại biến local.
+    values.add("marker");  // Modifies contents of the same list.
+    values = new java.util.ArrayList<>(); // Only reassigns local variable.
 }
 ~~~
 
-Đây chưa phải chương trình độc lập. Việc gán lại một parameter local của advice không tự thay parameter đang được caller truyền cho target. Nhưng mutate object được chia sẻ có thể làm thay đổi nghiệp vụ. Vì thế một before advice dùng để quan sát nên mặc định **không sửa input**.
+This is not a standalone program yet. Reassigning a local parameter of the advice does not automatically change the parameter passed by the caller to the target. However, mutating a shared object can alter business behavior. Therefore, a before advice used for observation should by default **not modify inputs**.
 
-## 9. Thứ tự nhiều before advice
+## 9. Ordering of multiple before advices
 
-Hai aspect có thể có before advice cùng khớp một join point:
+Two aspects can have before advice matching the same join point:
 
 ~~~text
-join point khớp
-    ├─ before từ Aspect A
-    ├─ before từ Aspect B
+join point matches
+    ├─ before from Aspect A
+    ├─ before from Aspect B
     └─ target method
 ~~~
 
-Sơ đồ trên chỉ minh họa một thứ tự có thể xảy ra. **A trước B** hay **B trước A** phụ thuộc quy tắc precedence/order của công cụ và cấu hình. Không được mặc định thứ tự theo tên file, package hoặc thời gian viết source.
+The diagram above illustrates only one possible order. Whether **A runs before B** or **B runs before A** depends on the tool's precedence/ordering rules and configuration. Never assume order based on file name, package, or when the source was written.
 
-Nếu thứ tự ảnh hưởng hành vi, cần nêu rõ thứ tự yêu cầu và kiểm thử tích hợp, ví dụ:
+If ordering affects behavior, clearly state the required order and write integration tests—for example:
 
-- Kiểm tra thông tin ngữ cảnh trước khi log dữ liệu sử dụng context ấy.
-- Kiểm soát quyền trước khi thao tác có side effect.
-- Xác định một hoặc nhiều advice có thể ném lỗi, ngăn những bước sau.
+- Validating context information before logging data that uses that context.
+- Enforcing access control before an operation with side effects.
+- Identifying whether one or more advices can throw errors, preventing subsequent steps.
 
-### 9.1. Khi before nằm dưới around
+### 9.1. When before sits beneath around
 
-Trong một số cơ chế AOP, **around advice** có thể chặn hoặc chuyển tiếp điểm qua lệnh tương đương **proceed**. Nếu around không chuyển tiếp tới phần join point nơi before được gắn, một số before advice bên trong đường đó có thể không chạy. Vì vậy không được kết luận “mọi before trên điểm khớp luôn chạy” mà không xét các tầng điều phối và precedence.
+In some AOP mechanisms, an **around advice** can block or forward execution via an equivalent of **proceed**. If around does not proceed to the join point where the before advice is attached, some before advices along that path may not run. Therefore, do not conclude "every before on a matching point always runs" without considering coordination layers and precedence.
 
-### 9.2. Before không thay cleanup
+### 9.2. Before does not replace cleanup
 
-Một thao tác cần bảo đảm giải phóng resource sau target không thể chỉ dựa vào before. Cần after/finally hoặc một đường bao quanh có finally tương ứng. Tương tự, một metric duration cần thời điểm **kết thúc thực sự**, không thể tính chỉ từ một event bắt đầu.
+An operation that must guarantee resource release after the target cannot rely solely on before. It needs after/finally or a surrounding layer with an appropriate finally block. Similarly, a duration metric needs the **actual completion time**, and cannot be computed from a start event alone.
 
-## 10. Bao nhiêu lần before chạy trên một nghiệp vụ?
+## 10. How many times does before run per business operation?
 
-Số lần advice chạy phụ thuộc **số join point thực sự khớp**, không nhất thiết bằng số request nghiệp vụ.
+The number of times an advice runs depends on **how many join points actually match**, not necessarily the number of business requests.
 
-Các trường hợp thường gặp:
+Common cases:
 
-- **Call và execution cùng được chọn:** một lời gọi có thể dẫn đến hai điểm khác nhau.
-- **Nested calls:** phương thức A gọi B rồi C, trước advice có thể chạy ở cả A, B, C.
-- **Recursion:** cùng một method được thực thi nhiều lượt đệ quy, advice có thể chạy từng lượt.
-- **Retry:** một yêu cầu có thể dẫn đến nhiều lần thử target; before nằm trong vòng retry có thể chạy nhiều lần.
-- **Polymorphism:** call site giữ nguyên nhưng runtime target thay đổi, điều kiện target có thể khớp ở lần này nhưng không khớp lần khác.
-- **Dynamic pointcut:** chữ ký tĩnh khớp nhưng điều kiện runtime về argument, receiver hoặc control flow không thỏa nên advice không chạy.
+- **Both call and execution selected:** a single call can lead to two distinct points.
+- **Nested calls:** method A calls B then C; before advice may run at A, B, and C.
+- **Recursion:** the same method executes across multiple recursive invocations; advice can run on each invocation.
+- **Retry:** one request can result in multiple attempts to the target; before inside a retry loop may run multiple times.
+- **Polymorphism:** the call site stays the same while the runtime target changes; a target condition may match in one call and not another.
+- **Dynamic pointcut:** the static signature matches, but runtime conditions on arguments, receiver, or control flow are not satisfied, so the advice does not run.
 
-Nếu muốn metric **số yêu cầu từ bên ngoài**, nên chọn một biên yêu cầu ổn định. Nếu muốn metric **số lần thực thi phương thức**, một execution pointcut phù hợp sẽ diễn đạt mục tiêu đó tốt hơn. Đừng đếm một event rồi đặt nhãn mang ý nghĩa khác.
+If you want a metric for **external request count**, choose a stable request boundary. If you want a metric for **method execution count**, an appropriate execution pointcut expresses that goal better. Do not count one event and label it with the meaning of another.
 
-## 11. Kế thừa, override và lời gọi nội bộ
+## 11. Inheritance, overriding, and self-invocation
 
-### 11.1. Override có thể thay execution method
+### 11.1. Overriding can change the executing method
 
-Với **Base ref = new Child()** và Child override **work()**, Java dispatch đến **Child.work()**. Một pointcut chọn chính xác execution của thân Base.work không có nghĩa tự áp dụng cho mọi lần gọi work qua reference Base. Cần làm rõ chọn theo call signature, declaring type, runtime type hay subtype pattern.
+With **Base ref = new Child()** and `Child` overriding **work()**, Java dispatches to **Child.work()**. A pointcut selecting specifically the execution of `Base.work`'s body does not mean it automatically applies to every call to `work` through a `Base` reference. You must clarify whether selection is by call signature, declaring type, runtime type, or subtype pattern.
 
-### 11.2. Self-invocation khi dùng proxy
+### 11.2. Self-invocation when using proxies
 
-Ví dụ:
+Example:
 
 ~~~java
 class Service {
@@ -414,174 +414,174 @@ class Service {
     }
 
     void inner() {
-        // Hành vi cần quan sát
+        // Behavior to observe
     }
 }
 ~~~
 
-Nếu một proxy ngoài Service chỉ chặn lời gọi từ caller qua proxy, thì **outer()** gọi **inner()** trực tiếp trên target có thể không kích hoạt handler của proxy lần thứ hai. Nhưng một bytecode weaver có thể chèn advice vào execution của inner và vẫn quan sát được lời gọi nội bộ nếu lớp/method nằm trong phạm vi weave.
+If an external proxy around `Service` only intercepts calls from callers through the proxy, then **outer()** calling **inner()** directly on the target may not trigger the proxy handler a second time. However, a bytecode weaver can insert advice into the execution of `inner` and still observe the internal call if the class/method is within the weaving scope.
 
-Do đó **đường đi qua proxy** và **điểm thực thi được weave** là hai cơ chế cần phân biệt, không áp đặt giới hạn của cơ chế này lên mọi AOP.
+Therefore, **path through a proxy** and **woven execution point** are two mechanisms that must be distinguished, without imposing one mechanism's limits onto all of AOP.
 
-### 11.3. Các loại method đặc biệt
+### 11.3. Special method kinds
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 |---|---|
-| **Static** | Không có receiver instance; các điều kiện this/target không tự tương đương tên lớp. |
-| **Private** | Không hiện diện trên JDK interface proxy; bytecode weaver có thể hỗ trợ execution nếu mô hình cho phép. |
-| **Final** | Không thể override bằng subclass proxy theo cách thông thường, nhưng công nghệ weaving có giới hạn khác. |
-| **Constructor** | Object có thể chưa hoàn tất bất biến; trước constructor không giống trước mọi bước tạo object. |
-| **Class initializer** | Thường gắn với vòng đời lớp, không phải mỗi instance. |
+| **Static** | No receiver instance; `this`/`target` conditions do not automatically equate to the class name. |
+| **Private** | Not present on a JDK interface proxy; a bytecode weaver may support execution if the model allows. |
+| **Final** | Cannot be overridden by a typical subclass proxy, though weaving technologies have different constraints. |
+| **Constructor** | The object may not yet satisfy its invariants; before constructor is not the same as before every object-creation step. |
+| **Class initializer** | Typically tied to class lifecycle rather than each instance. |
 
-Chọn before ở những điểm vòng đời sớm có thể khiến advice đọc trạng thái chưa hợp lệ hoặc phát tán reference chưa khởi tạo xong. Không nên truy cập đối tượng thiếu an toàn chỉ để lấy thêm thông tin log.
+Selecting before at early lifecycle points can cause the advice to read invalid state or leak a partially initialized reference. Do not access objects unsafely merely to log extra information.
 
-## 12. Chọn những concern thích hợp
+## 12. Choosing suitable concerns
 
-### 12.1. Trace bắt đầu
+### 12.1. Start trace
 
-Before advice phù hợp với log **bắt đầu** thao tác tại ranh giới kỹ thuật đã chọn. Nó không cung cấp một kết luận về thành công. Một hệ thống trace hoàn chỉnh cần correlation ID và điểm kết thúc tương ứng.
+Before advice is suitable for logging the **start** of an operation at a chosen technical boundary. It does not provide a conclusion about success. A complete tracing system requires a correlation ID and a corresponding end point.
 
-### 12.2. Audit lượt thử
+### 12.2. Attempt audit
 
-Ghi **attempted action** trước thao tác có thể có ý nghĩa, kể cả khi target thất bại. Nhưng ghi **succeeded** trong before là không chính xác. Audit bắt buộc cần hợp đồng về lưu bền, xử lý thất bại và tính nguyên tử; AOP không tự giải quyết.
+Recording an **attempted action** before an operation can be meaningful, even if the target fails. However, recording **succeeded** inside before is inaccurate. Mandatory auditing requires contracts for durability, failure handling, and atomicity; AOP does not solve those automatically.
 
-### 12.3. Kiểm tra kỹ thuật
+### 12.3. Technical checks
 
-Một chính sách chung về context, cấu hình hoặc điều kiện thực thi có thể được kiểm tra trước nhiều method. Nhưng phải kiểm tra bao phủ, lỗi và khả năng bypass. Quy tắc miền quan trọng vẫn nên có hợp đồng rõ ở nơi sở hữu nghiệp vụ.
+A general policy regarding context, configuration, or execution preconditions can be checked before many methods. However, you must verify coverage, failure handling, and bypass possibilities. Critical domain rules should still have explicit contracts where the business logic resides.
 
-### 12.4. Metrics lượt bắt đầu
+### 12.4. Entry count metrics
 
-Một counter tăng ở before đo số lượt **đi vào join point được chọn**. Nếu target throw, lượt vào vẫn được tính. Nếu cần phân biệt success/failure, phải có phần quan sát hoàn tất.
+A counter incremented in before measures how many times execution **entered the selected join point**. If the target throws, the entry is still counted. If you need to distinguish success/failure, you must observe completion as well.
 
-### 12.5. Khi nào không phù hợp?
+### 12.5. When is it not suitable?
 
-| Nhu cầu | Before đơn lẻ? | Khả năng phù hợp hơn |
+| Need | Standalone before? | Better fit |
 |---|---|---|
-| Ghi nhận lượt bắt đầu | Có | Before |
-| Quan sát giá trị trả về | Không | After returning / around |
-| Ghi ngoại lệ target | Không | After throwing / around |
-| Đo latency chính xác | Không | Before + after có context, hoặc around |
-| Cleanup bắt buộc | Không | After/finally hoặc around với finally |
-| Retry nhiều lần | Không | Around/Decorator hoặc điều phối retry |
-| Cache trả kết quả không gọi target | Không | Around hoặc thành phần có quyền điều phối |
-| Thay kết quả trả về | Không theo semantics thông thường | Around hoặc xử lý output được định nghĩa |
+| Record start attempt | Yes | Before |
+| Observe return value | No | After returning / around |
+| Record target exception | No | After throwing / around |
+| Measure accurate latency | No | Before + after with context, or around |
+| Mandatory cleanup | No | After/finally or around with finally |
+| Multi-attempt retry | No | Around/Decorator or retry coordinator |
+| Cache returning result without calling target | No | Around or component with coordination control |
+| Replace return result | Not under normal semantics | Around or defined output processing |
 
-## 13. Lỗi thường gặp và cách phòng tránh
+## 13. Common mistakes and how to avoid them
 
-**Lỗi 1: Nhầm “trước” với “đã thành công”.** Before chỉ chứng minh đã đi vào điểm; target chưa xử lý xong. Hãy dùng nhãn event đúng.
+**Mistake 1: Confusing "before" with "succeeded".** Before only proves entry at the point; the target has not finished yet. Use accurate event labels.
 
-**Lỗi 2: Điểm cắt quá rộng.** Mọi method đều kích hoạt log, kể cả helper logging, tạo reentrancy hoặc spam. Hãy chọn ranh giới rõ và loại trừ hạ tầng advice khi cần.
+**Mistake 2: Overly broad pointcut.** Every method triggers logging, including logging helpers, creating reentrancy or log spam. Choose clear boundaries and exclude advice infrastructure when needed.
 
-**Lỗi 3: Advice tự ném lỗi ngoài ý định.** Logging lỗi I/O làm target không chạy. Xác định rõ policy: fail-open hay fail-closed theo yêu cầu thực tế, không giấu lựa chọn đó.
+**Mistake 3: Advice unintentionally throws.** Logging I/O errors prevent the target from running. Define a clear policy: fail-open or fail-closed based on actual requirements, rather than hiding that choice.
 
-**Lỗi 4: Tưởng before có thể thay return trực tiếp.** Before không tự có kết quả target và không quản lý proceed như around.
+**Mistake 4: Thinking before can directly replace the return value.** Before does not have the target's result yet and does not manage `proceed` like around.
 
-**Lỗi 5: Quên đường gọi trực tiếp target.** Khi dùng proxy, caller có thể bỏ qua interception nếu cầm object gốc.
+**Mistake 5: Forgetting direct call paths to the target.** When using proxies, a caller can bypass interception if it holds the original object.
 
-**Lỗi 6: Nhầm call với execution.** Cùng một nghiệp vụ có nhiều join point; placement quyết định event được đếm.
+**Mistake 6: Confusing call with execution.** One business action has multiple join points; placement determines which events are counted.
 
-**Lỗi 7: Bỏ qua thứ tự aspect.** Hai before có thể phụ thuộc lẫn nhau nhưng thứ tự không được định nghĩa theo giả định của người viết. Cần precedence và test.
+**Mistake 7: Ignoring aspect ordering.** Two before advices may depend on each other while order is not defined according to the author's assumptions. Specify precedence and write tests.
 
-**Lỗi 8: Đọc dữ liệu nhạy cảm.** Log toàn bộ argument/target có thể lộ token và dữ liệu cá nhân. Chỉ ghi những trường cần thiết.
+**Mistake 8: Reading sensitive data.** Logging entire arguments/targets can expose tokens and personal data. Only log necessary fields.
 
-**Lỗi 9: Dùng trạng thái global không đồng bộ.** Advice chạy đồng thời, một counter hoặc context mutable không an toàn gây sai metric.
+**Mistake 9: Using unsynchronized global state.** Advice runs concurrently; an unsafe mutable counter or context causes wrong metrics.
 
-**Lỗi 10: Kiểm thử bằng cách gọi advice thủ công.** Test đó chỉ kiểm tra nội dung hàm, chưa chứng minh weaving/pointcut thực sự hoạt động.
+**Mistake 10: Testing by calling the advice method manually.** Such a test only checks the function body and does not prove weaving/pointcuts actually work.
 
-## 14. Quy trình thiết kế và kiểm thử before advice
+## 14. Process for designing and testing before advice
 
-1. **Xác định sự kiện cần quan sát:** ví dụ “mỗi lần thực thi public operation” hoặc “mỗi call từ nhóm caller A”. Diễn đạt cụ thể, tránh “mọi request” khi chưa có ranh giới request.
-2. **Chọn loại join point:** call hay execution, hoặc điểm khác nếu được engine hỗ trợ.
-3. **Viết pointcut với phạm vi ổn định:** kết hợp signature/type/annotation/context khi cần, tránh match rộng ngoài ý định.
-4. **Viết before nhỏ và dự đoán side effect:** xác định nó có thể throw không, có mutate state không, cần dữ liệu nào.
-5. **Xác minh cơ chế dệt:** đúng artifact, class loader, proxy reference hoặc agent; kiểm tra đường gọi thật.
-6. **Thử ca khớp và không khớp:** đảm bảo event xuất hiện đúng nơi, không xuất hiện ngoài phạm vi.
-7. **Thử ngoại lệ:** before throw và target throw là hai trường hợp khác nhau; kiểm tra body gốc có chạy không.
-8. **Thử nested/retry/self-invocation:** xác nhận số lần chính xác và đường đi bypass nếu có.
-9. **Thử nhiều aspect:** xác định precedence và logging sequence.
-10. **Đo trên workload thật:** chi phí của logging, reflection, lock, allocation, network I/O có thể chiếm tỷ lệ lớn.
-11. **Đảm bảo bảo mật dữ liệu:** không lưu bí mật/PII tùy ý, không giữ reference target lâu.
-12. **Lưu regression test:** sau khi thêm subclass, đổi tên method, tách class hoặc thay cấu hình weave, các join point vẫn đúng mong đợi.
+1. **Identify the event to observe:** for example, "every execution of a public operation" or "every call from caller group A". Express it concretely; avoid "every request" without a defined request boundary.
+2. **Choose the join point kind:** call or execution, or another point if supported by the engine.
+3. **Write a pointcut with a stable scope:** combine signature/type/annotation/context as needed, avoiding unintended broad matches.
+4. **Keep before small and predict side effects:** determine whether it can throw, mutate state, or what data it needs.
+5. **Verify the weaving mechanism:** right artifact, class loader, proxy reference, or agent; check the real call path.
+6. **Test matching and non-matching cases:** ensure events appear in the right places and do not appear out of scope.
+7. **Test exceptions:** before throwing and target throwing are two distinct cases; verify whether the original body ran.
+8. **Test nested/retry/self-invocation:** confirm exact counts and any bypass paths.
+9. **Test multiple aspects:** verify precedence and logging sequence.
+10. **Measure under realistic workload:** the cost of logging, reflection, locks, allocations, and network I/O can take a large share.
+11. **Ensure data security:** do not arbitrarily store secrets/PII, and do not hold target references for long.
+12. **Keep regression tests:** after adding subclasses, renaming methods, splitting classes, or changing weave configuration, join points still behave as expected.
 
-### Ma trận kiểm thử gợi ý
+### Suggested test matrix
 
-| Tình huống | Cần chứng minh |
+| Scenario | What to prove |
 |---|---|
-| Pointcut khớp | Before chạy trước thân được chọn |
-| Pointcut không khớp | Advice không chạy |
-| Before ném lỗi | Target không tự chạy tiếp ở đường lỗi đó |
-| Target ném lỗi | Before đã chạy, lỗi truyền theo hợp đồng |
-| Caller bypass proxy | Interceptor không xuất hiện trên đường bypass |
-| Gọi method nội bộ | Có thể bỏ qua proxy; kiểm tra theo cơ chế thật |
-| Hai aspect cùng khớp | Precedence và số lượt ổn định |
-| Recursion hoặc retry | Mỗi event phản ánh đúng biên đã chọn |
-| Subclass override | Tập execution được chọn vẫn đúng |
-| Thực thi đa luồng | Advice quản lý trạng thái an toàn |
+| Pointcut matches | Before runs prior to the selected body |
+| Pointcut does not match | Advice does not run |
+| Before throws error | Target does not automatically continue along that error path |
+| Target throws error | Before already ran; error propagates per contract |
+| Caller bypasses proxy | Interceptor does not appear on the bypass path |
+| Internal method call | May bypass proxy; verify according to actual mechanism |
+| Two aspects both match | Stable precedence and invocation count |
+| Recursion or retry | Each event accurately reflects the chosen boundary |
+| Subclass override | Selected set of executions remains accurate |
+| Multithreaded execution | Advice manages state safely |
 
-## 15. Tự kiểm tra
+## 15. Self-check
 
-**Câu 1.** Before advice chạy trước phương thức save rồi save throw. Có thể nói before advice không chạy vì save thất bại không?
+**Question 1.** Before advice runs before the `save` method and then `save` throws. Can we say the before advice did not run because `save` failed?
 
-**Đáp:** Không. Before đã chạy trước khi target throw.
+**Answer:** No. Before already ran prior to the target throwing.
 
-**Câu 2.** Ghi “thanh toán hoàn tất” trong before có chính xác không?
+**Question 2.** Is logging "payment completed" inside before accurate?
 
-**Đáp:** Không. Đó là lời khẳng định về tương lai chưa xảy ra.
+**Answer:** No. That is an assertion about a future that has not happened yet.
 
-**Câu 3.** Nếu before advice tự throw, target có chắc vẫn chạy không?
+**Question 3.** If before advice itself throws, is the target guaranteed to still run?
 
-**Đáp:** Không; trên đường ngoại lệ không bị tầng khác bắt và tiếp tục, target có thể không được thực hiện.
+**Answer:** No; on an exception path not caught and resumed by another layer, the target may not execute.
 
-**Câu 4.** Tại sao call và execution có thể khiến một request tạo hai bản ghi before?
+**Question 4.** Why can call and execution cause a single request to produce two before records?
 
-**Đáp:** Vì đó là hai join point khác nhau, cùng được pointcut lựa chọn.
+**Answer:** Because they are two different join points, both selected by the pointcut.
 
-**Câu 5.** Vì sao original.process trong Java demo không in before?
+**Question 5.** Why didn't `original.process` in the Java demo print before?
 
-**Đáp:** Vì nó bỏ qua reference dynamic proxy và đi thẳng vào Core.
+**Answer:** Because it bypassed the dynamic proxy reference and went directly to `Core`.
 
-**Câu 6.** Before có thể đọc kết quả trả về của target tại thời điểm bắt đầu không?
+**Question 6.** Can before read the target's return value at start time?
 
-**Đáp:** Không. Phải đợi target hoàn tất và dùng advice phù hợp.
+**Answer:** No. It must wait for the target to finish and use an appropriate advice.
 
-**Câu 7.** Khi target được retry ba lần, metric before đo điều gì?
+**Question 7.** When the target is retried three times, what does a before metric measure?
 
-**Đáp:** Tùy điểm đặt: có thể là số lần thử nếu inside retry, hoặc số yêu cầu bên ngoài nếu before ở biên ngoài retry.
+**Answer:** Depends on placement: it can be the number of attempts if inside the retry, or the number of external requests if before sits at the outer boundary of the retry.
 
-**Câu 8.** Có thể tin một unit test gọi tay method ghi log là bằng chứng advice đã được weave đúng không?
+**Question 8.** Can a unit test calling the logging method manually be trusted as proof that the advice was woven correctly?
 
-**Đáp:** Không. Cần test tích hợp trên đường đi thật và kiểm tra kết quả pointcut.
+**Answer:** No. Integration tests along the real path and checks on pointcut matching results are required.
 
-## 16. Sơ đồ ghi nhớ
+## 16. Summary diagram
 
 ~~~text
-                 POINTCUT (chọn join point)
+                 POINTCUT (selects join point)
                            │
                            ▼
-                       Có khớp?
+                       Matches?
                     ┌──────┴──────┐
-                   Không         Có
+                   No            Yes
                     │             │
                     ▼             ▼
-                Chạy gốc      BEFORE ADVICE
+               Run original   BEFORE ADVICE
                                   │
                              ┌────┴────┐
-                          Kết thúc    Throw
-                          bình thường   │
-                             │         ▼
-                             ▼       Lỗi trước
-                       JOIN POINT     target
-                       TIẾP TỤC       có thể
-                             │        không chạy
+                         Completes    Throws
+                         normally       │
+                             │          ▼
+                             ▼      Error before
+                       JOIN POINT    target may
+                       CONTINUES     not run
+                             │
                          ┌───┴───┐
                          ▼       ▼
-                      Trả về  Target throw
+                      Returns  Target throws
 ~~~
 
-**Nguyên lý:** before advice áp dụng hành vi **trước một join point thực sự được chọn và intercept**, có thể nhìn metadata/context đã tồn tại, nhưng không có kết quả tương lai của target. Tính đúng đắn phụ thuộc **loại join point, phạm vi pointcut, đường weaving/interception, thứ tự advice, ngoại lệ và side effect**. Nếu cần hoàn tất, kết quả, cleanup, retry hoặc thay return, hãy dùng mô hình advice hay cơ chế điều phối có khả năng tương ứng.
+**Principle:** before advice applies behavior **before a join point that is actually selected and intercepted**, can inspect existing metadata/context, yet lacks the target's future outcome. Correctness depends on **join point kind, pointcut scope, weaving/interception path, advice ordering, exceptions, and side effects**. If completion, results, cleanup, retry, or return replacement are needed, use an advice model or coordination mechanism with the corresponding capability.
 
-## Tài liệu đọc thêm
+## Further reading
 
-- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): before/after/around, join point và precedence của một ngôn ngữ AOP cụ thể.
-- [Java Language Specification, Java SE 17, §15.12](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.12): Java method invocation, argument evaluation và dynamic method lookup.
-- [JDK 17 InvocationHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/InvocationHandler.html): cơ chế JDK proxy dùng trong ví dụ chạy được.
+- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): before/after/around, join points, and precedence in a concrete AOP language.
+- [Java Language Specification, Java SE 17, §15.12](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.12): Java method invocation, argument evaluation, and dynamic method lookup.
+- [JDK 17 InvocationHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/InvocationHandler.html): the JDK proxy mechanism used in the runnable example.

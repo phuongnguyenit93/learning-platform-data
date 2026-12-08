@@ -1,51 +1,51 @@
-# Làm tròn khi quyết toán — Settlement rounding
+# Settlement rounding
 
-## 1. Bài toán cần bảo vệ
+## 1. The problem to protect
 
-Settlement rounding là việc đưa số tiền quyết toán về đơn vị mà sổ tiền hoặc tuyến chuyển tiền chấp nhận, theo một chính sách đã xác định. Số tiền trước bước này có thể có phần lẻ phát sinh từ phí theo tỷ lệ, phân bổ doanh thu, chuyển đổi ngoại tệ hoặc kết chuyển từ kỳ trước.
+Settlement rounding is the process of bringing a settlement amount to the unit accepted by a ledger book or payout rail according to a defined policy. Before this step, the amount may contain fractional parts arising from proportional fees, revenue splits, foreign exchange conversion, or carry-over from a prior period.
 
-Ví dụ giả định một bên nhận có khoản được hưởng 100,01 USD và phí được tính chính xác tại bước tính toán là 2,345 USD:
+Consider a hypothetical example where a recipient has an entitlement of 100.01 USD and the fee calculated exactly at the computation step is 2.345 USD:
 
 ```text
-Nghĩa vụ trước làm tròn: 100.01 - 2.345 = 97.665 USD
-Đơn vị quyết toán:      0.01 USD
-Quy tắc HALF_EVEN:      97.665 → 97.66 USD
-Điều chỉnh tính toán:   97.66 - 97.665 = -0.005 USD
+Pre-rounding obligation: 100.01 - 2.345 = 97.665 USD
+Settlement unit:         0.01 USD
+HALF_EVEN rule:          97.665 → 97.66 USD
+Calculation adjustment:  97.66 - 97.665 = -0.005 USD
 ```
 
-Nếu một thành phần khác làm tròn phí trước thành 2,34 USD, kết quả lại là 97,67 USD. Cả hai đường tính đều có thể dùng số thập phân chính xác nhưng khác chính sách về **thời điểm làm tròn**. Hệ thống phải biết hợp đồng nghiệp vụ yêu cầu đường nào, không để từng service tự chọn.
+If another component rounds the fee first to 2.34 USD, the result becomes 97.67 USD instead. Both paths can use exact decimals yet reflect different policies regarding the **rounding point**. The system must know which path the business contract requires rather than letting individual services choose.
 
-Trong chương **Rounding Rules**, mục tiêu bảo mật là ngăn phần lẻ trở thành cơ hội lạm dụng: chia nhỏ yêu cầu để nhận thêm tiền, chọn cách làm tròn có lợi, thay phạm vi batch, sửa khoản điều chỉnh hoặc retry để quyết toán hai lần.
+In the **Rounding Rules** chapter, the security objective is to stop fractional parts from becoming abuse opportunities: splitting requests to collect extra money, choosing a favorable rounding mode, altering batch scopes, tampering with adjustment amounts, or retrying to settle twice.
 
-Các chính sách và số liệu trong bài là ví dụ kỹ thuật. Quy tắc thực tế phải được xác định theo sản phẩm, thỏa thuận quyết toán, đơn vị tiền và khả năng tuyến xử lý. Không có một rounding mode đúng cho mọi hệ thống.
+Policies and numbers in this article are technical illustrations. Real rules must be defined per product, settlement agreement, currency unit, and rail capabilities. No single rounding mode is right for every system.
 
-## 2. Xác định đúng đối tượng được làm tròn
+## 2. Identifying the exact object being rounded
 
-### 2.1. Quyết toán là một nghĩa vụ có phạm vi
+### 2.1. Settlement is a scoped obligation
 
-Một phạm vi quyết toán có thể được nhận diện bởi:
+A settlement scope can be identified by:
 
 ```text
-tenant + pháp nhân + bên nhận + tài khoản nhận
-+ settlement currency + kỳ/cửa sổ quyết toán
-+ nhóm nghiệp vụ được phép bù trừ + tuyến xử lý
+tenant + legal entity + recipient + destination account
++ settlement currency + settlement period/window
++ nettable business group + payout rail
 ```
 
-Không phải mọi hệ thống đều dùng toàn bộ các chiều này, nhưng những chiều có ảnh hưởng phải được xác định ở server. Không gộp hai merchant, hai pháp nhân hoặc hai currency chỉ để giảm phần lẻ, trừ khi có một nghiệp vụ bù trừ được định nghĩa và cấp quyền rõ ràng.
+Not every system uses all of these dimensions, but every impactful dimension must be determined server-side. Never merge two merchants, two legal entities, or two currencies merely to reduce remainders, unless an explicitly defined and authorized netting operation exists.
 
-Phạm vi làm tròn có thể là từng sự kiện, từng khoản phí, mỗi bên nhận trong một batch hoặc tổng cuối kỳ. Nó là một phần của chính sách. Việc chuyển từ làm tròn tổng kỳ sang làm tròn từng request có thể làm thay số tiền, dù cùng rounding mode và cùng số giao dịch gốc.
+The rounding scope may be per event, per fee, per recipient in a batch, or end-of-period total. It is part of policy. Switching from period-total rounding to per-request rounding can change amounts even with the same rounding mode and same underlying transactions.
 
-### 2.2. Một phương trình cần rõ dấu và đơn vị
+### 2.2. An equation requiring explicit signs and units
 
-Với mọi thành phần đã ở cùng settlement currency, đặt:
+With all components already in the same settlement currency, let:
 
 ```text
-G = tổng khoản được hưởng trước các khoản khấu trừ
-F = phí phải khấu trừ
-H = hoàn tiền/đảo nghĩa vụ được đưa vào kỳ
-V = phần giữ lại theo chính sách reserve
-A = điều chỉnh nghiệp vụ có dấu, đã được phê duyệt
-C = kết chuyển từ kỳ trước có dấu theo hợp đồng
+G = gross entitlements before deductions
+F = deductible fees
+H = refunds/reversals included in the period
+V = reserve holdback per reserve policy
+A = signed, approved business adjustment
+C = signed carry-over from prior period per contract
 
 N = G - F - H - V + A + C
 P = Q(N)
@@ -54,124 +54,124 @@ R = P - N
 P = N + R
 ```
 
-`Q` là hàm làm tròn đã được phê duyệt. `R` dương nghĩa là kết quả lớn hơn giá trị trước bước làm tròn; `R` âm nghĩa là nhỏ hơn. Quy ước này phải được dùng nhất quán trong tính toán, audit và đối soát.
+`Q` is the approved rounding function. A positive `R` means the result is larger than the pre-rounding value; a negative `R` means it is smaller. This convention must be used consistently across calculations, audits, and reconciliation.
 
-Phương trình chỉ đúng sau khi mỗi thành phần đã được phân loại và quy đổi theo đúng quy tắc. Không cộng trực tiếp phí USD với doanh thu VND. Nếu có FX, cần dữ liệu tỷ giá/báo giá có thẩm quyền, chiều chuyển đổi, phí, thời điểm và thứ tự làm tròn tương ứng.
+The equation holds only after every component is properly classified and converted under defined rules. Never add USD fees directly to VND revenue. When FX applies, require authoritative exchange rate/quote data, conversion direction, fees, timing, and corresponding rounding order.
 
-Nếu `N` bằng không hoặc âm, không tự biến nó thành một lệnh chi tiền dương bằng `abs()`. Cần chính sách cho số dư âm, kết chuyển, thu hồi hoặc không tạo payout. Đó là quyết định nghiệp vụ riêng.
+If `N` is zero or negative, never turn it into a positive payout instruction using `abs()`. You need policies for negative balances, carry-over, clawback, or suppressing payout creation. That is a separate business decision.
 
-### 2.3. Ba mức đơn vị cần phân biệt
+### 2.3. Three unit levels to distinguish
 
-| Mức | Ví dụ giả định | Vai trò |
+| Level | Hypothetical example | Role |
 | --- | --- | --- |
-| Độ chính xác tính toán | Phí nội bộ 2,345 USD | Giữ đủ dữ liệu trước ranh giới làm tròn |
-| Đơn vị lưu/ghi sổ | Một đơn vị nhỏ nhất là 0,01 USD | Biểu diễn tiền đã được chốt trong book tương ứng |
-| Quantum chuyển tiền | Bội số 0,01 hoặc một mức khác theo tuyến | Khoản chuyển cuối phải chia hết cho bước này |
+| Calculation precision | Internal fee 2.345 USD | Retain full data before the rounding boundary |
+| Storage/booking unit | Smallest unit is 0.01 USD | Represent finalized money in the respective book |
+| Transfer quantum | Multiple of 0.01 or another rail step | Final transfer must be divisible by this step |
 
-Quantum là bước lượng tử hóa, ký hiệu `q`. Một quantum giả định 0,05 không được bảo đảm chỉ bằng `setScale(2)`: số 1,02 có hai chữ số thập phân nhưng không phải bội của 0,05. Không suy quy tắc quyết toán ngân hàng từ quy tắc làm tròn tiền mặt của một sản phẩm khác.
+Quantum is the quantization step, denoted `q`. A hypothetical quantum of 0.05 is not guaranteed merely by `setScale(2)`: 1.02 has two decimal places yet is not a multiple of 0.05. Never infer bank settlement rules from another product's cash rounding rules.
 
-## 3. Chính sách làm tròn phải đầy đủ và có phiên bản
+## 3. Rounding policies must be complete and versioned
 
-Một cấu hình chỉ có `scale=2` chưa mô tả đủ quyết toán. Cần trả lời các câu hỏi sau:
+A configuration with only `scale=2` does not sufficiently describe settlement. Answer the following questions:
 
-| Thành phần chính sách | Câu hỏi cần chốt |
+| Policy component | Question to finalize |
 | --- | --- |
-| Currency và đơn vị lưu trữ | Số nguyên cuối cùng đại diện cho đơn vị nào? |
-| Quantum | Kết quả phải là bội của bao nhiêu đơn vị tiền? |
-| Mode | Xử lý phần lẻ và trường hợp đúng giữa hai mốc như thế nào? |
-| Ranh giới tính | Làm tròn từng phí, từng giao dịch hay tổng của phạm vi nào? |
-| Thứ tự phép tính | Khấu trừ, FX, phân bổ và làm tròn diễn ra theo thứ tự nào? |
-| Dữ liệu nguồn | Sự kiện nào đủ điều kiện, có phiên bản và mốc cắt nào? |
-| Phân bổ phần dư | Ai nhận thêm một đơn vị, xử lý đồng hạng ra sao? |
-| Kết chuyển/điều chỉnh | Phần chênh bị tất toán hay vẫn còn là nghĩa vụ? |
-| Giới hạn | Miền giá trị, hạn mức payout, ngưỡng ngoại lệ nào được áp dụng? |
-| Hiệu lực và phê duyệt | Ai phát hành chính sách, áp từ khi nào và cho batch nào? |
+| Currency and storage unit | Which unit does the final integer represent? |
+| Quantum | What currency multiple must the result match? |
+| Mode | How are fractional parts and exact ties handled? |
+| Calculation boundary | Round per fee, per transaction, or total of which scope? |
+| Operation order | In what sequence do deductions, FX, allocations, and rounding run? |
+| Source data | Which events qualify, with what versions and cutoffs? |
+| Remainder allocation | Who gets an extra unit, and how are ties broken? |
+| Carry-over/adjustment | Is the difference settled out or retained as an obligation? |
+| Limits | Which value ranges, payout caps, and exception thresholds apply? |
+| Effective control & approval | Who publishes the policy, when does it apply, and to which batches? |
 
-Rounding policy phải gắn với snapshot quyết toán. Nếu cấu hình thay đổi khi batch đang chờ duyệt, cần chính sách chuyển tiếp: giữ snapshot đã có hiệu lực hoặc tính lại và phê duyệt lại. Không tự tính bằng mode mới rồi dùng phê duyệt dành cho số tiền cũ.
+Rounding policies must bind to the settlement snapshot. If configuration changes while a batch awaits approval, define a transition policy: keep the active snapshot or recalculate and re-approve. Never recalculate with the new mode while reusing an approval meant for the old amount.
 
-### 3.1. Mode có ảnh hưởng đến cả số âm
+### 3.1. Modes affect negative numbers too
 
-Ví dụ làm tròn về 0,01:
+Example rounding to 0.01:
 
-| Mode | `2.345` | `-2.345` | Ý nghĩa |
+| Mode | `2.345` | `-2.345` | Meaning |
 | --- | ---: | ---: | --- |
-| `HALF_UP` | 2.35 | -2.35 | Gần nhất; nếu đúng giữa thì ra xa số 0 |
-| `HALF_EVEN` | 2.34 | -2.34 | Gần nhất; nếu đúng giữa thì chọn bội có chỉ số chẵn |
-| `DOWN` | 2.34 | -2.34 | Về phía số 0 |
-| `FLOOR` | 2.34 | -2.35 | Về phía âm vô cùng |
+| `HALF_UP` | 2.35 | -2.35 | Nearest; ties away from zero |
+| `HALF_EVEN` | 2.34 | -2.34 | Nearest; ties to even multiple index |
+| `DOWN` | 2.34 | -2.34 | Toward zero |
+| `FLOOR` | 2.34 | -2.35 | Toward negative infinity |
 
-Với `HALF_EVEN`, `2.355` lại thành `2.36`. Tên `DOWN` không đồng nghĩa với “giảm giá trị đại số” cho số âm. Xem [tài liệu Java về RoundingMode](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/RoundingMode.html).
+Under `HALF_EVEN`, `2.355` becomes `2.36`. The name `DOWN` does not mean "algebraically smaller" for negative numbers. See [Java documentation for RoundingMode](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/RoundingMode.html).
 
-Một mode có thể giảm thiên lệch trên một phân bố dữ liệu nhất định nhưng không tự chống được người cố ý chọn phần lẻ hoặc cách chia nhóm. Không dùng lý do “đã dùng HALF_EVEN” để bỏ kiểm tra chia nhỏ quyết toán.
+A mode can reduce bias over a given data distribution, yet does not stop someone deliberately selecting fractional amounts or batch splits. Never use "we used HALF_EVEN" as an excuse to skip anti-splitting checks on settlement.
 
-### 3.2. Giới hạn sai số chỉ đúng với ranh giới được xác định
+### 3.2. Error bounds hold only for the defined boundary
 
-Với phép làm tròn gần nhất về quantum `q`:
+For nearest rounding to quantum `q`:
 
 ```text
 abs(Q(x) - x) <= q / 2
 ```
 
-Đây là giới hạn cho **một lần** làm tròn gần nhất. Nó không phải quyền chấp nhận mọi chênh lệch giữa số tiền nhà cung cấp báo về với nghĩa vụ dự kiến. Nó cũng không phải giới hạn áp dụng nguyên xi cho `DOWN` hoặc `FLOOR`.
+This is the bound for **one** nearest-rounding step. It is not authorization to accept any discrepancy between provider-reported amounts and expected obligations. Nor does it apply verbatim to `DOWN` or `FLOOR`.
 
-Nếu làm tròn nhiều bước hoặc nhiều dòng, cần phân tích sai số theo toàn bộ công thức. Một ngưỡng hằng số `0.01` không có currency, quantum, số ranh giới tính và lý do cụ thể không đủ làm bằng chứng rằng chênh lệch là hợp lệ.
+If rounding spans multiple steps or lines, analyze errors across the full formula. A constant `0.01` threshold lacking currency, quantum, calculation boundary count, and specific reason is insufficient proof that a discrepancy is valid.
 
-## 4. Thời điểm làm tròn và cách chia batch có thể đổi kết quả
+## 4. Rounding timing and batch splitting can alter outcomes
 
-### 4.1. Làm tròn tổng khác tổng các số đã làm tròn
+### 4.1. Rounding the total differs from summing rounded numbers
 
-Với ba khoản được hưởng, mỗi khoản 0,005 USD và mode `HALF_UP`:
+With three entitlements of 0.005 USD each and mode `HALF_UP`:
 
 ```text
-Làm tròn từng khoản:
+Rounding each item:
     0.005 → 0.01
     0.005 → 0.01
     0.005 → 0.01
-    Tổng = 0.03 USD
+    Total = 0.03 USD
 
-Cộng trước, làm tròn một lần:
+Summing first, rounding once:
     0.005 + 0.005 + 0.005 = 0.015
     0.015 → 0.02 USD
 ```
 
-Nếu chính sách yêu cầu quyết toán tổng kỳ, nhưng API cho bên nhận biến mỗi khoản thành một payout riêng, họ có thể nhận thêm tiền chỉ nhờ thay cách đóng gói. Tất cả request vẫn có thể hợp lệ về kiểu dữ liệu và được thực hiện bởi đúng chủ tài khoản.
+If policy mandates period-total settlement, yet an API lets recipients turn each item into a separate payout, they can collect extra money simply by changing packaging. All requests could still be type-valid and executed by the legitimate account owner.
 
-Giải pháp là cố định phạm vi tính theo nghĩa vụ có thẩm quyền và quản lý số dư/phần lẻ trong phạm vi đó. Rate limit có thể giảm lưu lượng lạm dụng nhưng không sửa phép tính cho mỗi lần được phép gọi.
+The solution is anchoring calculation scope to the authoritative obligation and managing balances/remainders within that scope. Rate limits can slow abuse traffic but do not fix the per-call calculation.
 
-### 4.2. Tránh làm tròn hai lần ngoài chính sách
+### 4.2. Avoid unintended double rounding
 
-Ví dụ với `HALF_UP`:
+Example with `HALF_UP`:
 
 ```text
-Đi thẳng về hai chữ số:
+Direct to two digits:
     1.2449 → 1.24
 
-Qua một bước trung gian ba chữ số:
+Via a three-digit intermediate step:
     1.2449 → 1.245 → 1.25
 ```
 
-Bước trung gian đã thay thông tin cần cho quyết định cuối. Không tự thêm `setScale` vào từng helper chỉ để làm dữ liệu dễ lưu hoặc dễ hiển thị. Ranh giới nào được phép mất độ chính xác phải thuộc chính sách.
+The intermediate step altered data needed for the final decision. Never add `setScale` inside arbitrary helpers merely to make data easier to store or display. Which boundaries may lose precision must be defined by policy.
 
-Với phép chia không có biểu diễn thập phân hữu hạn, cần biểu diễn hữu tỷ hoặc độ chính xác trung gian có quy tắc và giới hạn sai số được xác định. Chọn tùy ý nhiều chữ số thập phân chưa chứng minh được kết quả cuối đúng ở mọi điểm sát ranh giới.
+For divisions without finite decimal expansions, use rational representations or intermediate precision with explicit rules and error bounds. Picking an arbitrary number of decimal digits does not prove correctness at every near-boundary point.
 
-## 5. Phân bổ số tiền đã chốt mà không tạo hoặc làm mất tổng
+## 5. Allocating finalized amounts without creating or losing total value
 
-Sau khi chốt tổng quyết toán, có thể cần chia tổng đó cho các dòng chi tiết trong **cùng phạm vi được phép phân bổ**. Các dòng phải cộng lại đúng tổng đã chốt.
+After finalizing a settlement total, you may need to allocate it across detail lines within the **same allocatable scope**. The lines must sum back to the exact finalized total.
 
-Ví dụ chia 1,00 USD cho ba thành phần có trọng số bằng nhau, với đơn vị phân bổ là cent:
+Example splitting 1.00 USD across three equally weighted components in cents:
 
-| Dòng | Phần lý tưởng | Phần nguyên ban đầu | Kết quả sau phân bổ |
+| Line | Ideal share | Initial integer part | Allocated result |
 | --- | --- | ---: | ---: |
-| A | 100/3 cent | 33 cent | 34 cent |
-| B | 100/3 cent | 33 cent | 33 cent |
-| C | 100/3 cent | 33 cent | 33 cent |
-| **Tổng** | **100 cent** | **99 cent** | **100 cent** |
+| A | 100/3 cents | 33 cents | 34 cents |
+| B | 100/3 cents | 33 cents | 33 cents |
+| C | 100/3 cents | 33 cents | 33 cents |
+| **Total** | **100 cents** | **99 cents** | **100 cents** |
 
-Một cách thực hiện là phương pháp phần dư lớn nhất, dùng số nguyên để không xấp xỉ `1/3`:
+One implementation is the largest remainder method using integers to avoid approximating `1/3`:
 
 ```text
-T = tổng số đơn vị cần phân bổ, T >= 0
-w[i] = trọng số nguyên dương của dòng i
+T = total units to allocate, T >= 0
+w[i] = positive integer weight of line i
 W = SUM(w[i])
 
 numerator[i] = T * w[i]
@@ -179,24 +179,24 @@ base[i]      = numerator[i] DIV W
 remainder[i] = numerator[i] MOD W
 
 delta = T - SUM(base[i])
-Sắp dòng theo remainder giảm dần
-Nếu bằng nhau, dùng khóa ổn định do server kiểm soát
-Cộng 1 đơn vị cho delta dòng đầu
+Sort lines by remainder descending
+On ties, use a stable server-controlled key
+Add 1 unit to the first delta lines
 
 SUM(result[i]) = T
 ```
 
-Nếu quantum lớn hơn một đơn vị nhỏ nhất, trước hết biểu diễn tổng bằng số quantum nguyên, phân bổ trên đơn vị đó rồi nhân lại. Tổng đầu vào phải chia hết quantum. Không phân bổ theo cent rồi giả định mỗi dòng đã đáp ứng điều kiện chuyển tiền theo bước 0,05.
+If the quantum exceeds one smallest unit, first express the total in whole quanta, allocate in that unit, and multiply back. The input total must be divisible by the quantum. Never allocate in cents and assume every line satisfies a 0.05 transfer increment.
 
-Khóa phá hòa phải được định nghĩa, chẳng hạn ID sự kiện ổn định do server cấp. Không dùng thứ tự mảng do caller gửi, vì người gọi có thể sắp lại để luôn nhận phần dư có lợi. Tính quyết định giúp retry ra cùng kết quả, nhưng nếu caller được tạo vô hạn dòng/trọng số hoặc chọn thời điểm chia nhóm thì vẫn có thể thao túng; cần bảo vệ cả dữ liệu phân bổ.
+Tie-breaking keys must be defined—such as a stable server-issued event ID. Never use caller-submitted array order, as callers can reorder items to always receive favorable remainders. Determinism guarantees retries yield identical outcomes, yet if callers can create unlimited lines/weights or pick grouping boundaries, manipulation remains possible; protect allocation source data as well.
 
-Thuật toán trên dành cho trọng số dương và tổng không âm. Số âm, hạn mức từng dòng, mức chuyển tối thiểu hoặc quy tắc ưu tiên riêng cần mô hình khác được xác định rõ. Không chạy trên trị tuyệt đối rồi gắn dấu trở lại cho mọi trường hợp.
+The algorithm above applies to positive weights and non-negative totals. Negative amounts, per-line caps, minimum transfer thresholds, or custom priority rules need distinct explicitly defined models. Never run on absolute values and reattach signs in all cases.
 
-Phân bổ tổng đã chốt khác với ép các dòng khớp một tổng tùy ý. Nếu tổng của nhà cung cấp chứa phí hoặc reserve chưa được phân loại, không lấy phần chênh đó rải vào các dòng dưới tên “rounding”.
+Allocating a finalized total differs from forcing lines to match an arbitrary total. If a provider total includes unclassified fees or reserves, never spread that difference across lines under the label "rounding."
 
-## 6. Ví dụ Java: làm tròn theo quantum có kiểm soát
+## 6. Java example: controlled quantum rounding
 
-Ví dụ Java 17 dưới đây thực hiện một ranh giới làm tròn gần nhất. Nó chỉ hỗ trợ hai mode đã chọn cho ví dụ, không cho caller tùy ý gửi mọi mode của JDK.
+The Java 17 example below implements a nearest-rounding boundary. It supports only the two modes selected for this illustration, preventing callers from supplying arbitrary JDK modes.
 
 ```java
 import java.math.BigDecimal;
@@ -221,7 +221,7 @@ final class SettlementRounding {
             if (version.isBlank() || !currency.matches("[A-Z]{3}")) {
                 throw new IllegalArgumentException("INVALID_POLICY_IDENTITY");
             }
-            // Đây là miền hỗ trợ của sản phẩm minh họa.
+            // Supported domain for this illustrative product.
             if (currencyScale < 0 || currencyScale > 9
                     || quantumMinor.signum() <= 0
                     || quantumMinor.toString().length() > 30) {
@@ -246,7 +246,7 @@ final class SettlementRounding {
         Objects.requireNonNull(rawNet);
         Objects.requireNonNull(policy);
 
-        // Giới hạn đầu vào tính toán; không thay thế kiểm tra nguồn tiền.
+        // Calculation input bounds; does not replace source-of-funds checks.
         if (rawNet.precision() > 50
                 || rawNet.scale() < 0 || rawNet.scale() > 18) {
             throw new IllegalArgumentException("INVALID_CALCULATION_RANGE");
@@ -279,7 +279,7 @@ final class SettlementRounding {
 }
 ```
 
-Cách dùng với chính sách lấy từ nguồn tin cậy:
+Usage with a policy loaded from a trusted source:
 
 ```java
 var policy = new SettlementRounding.Policy(
@@ -298,288 +298,287 @@ var result = SettlementRounding.calculate(
 // roundingAdjustment = -0.005
 ```
 
-Nếu `quantumMinor=5` và scale bằng 2 thì quantum là 0,05. Hàm sẽ làm tròn theo bội 0,05, thay vì chỉ cắt về hai chữ số thập phân.
+If `quantumMinor=5` and scale is 2, the quantum is 0.05. The function rounds to multiples of 0.05 rather than merely truncating to two decimal places.
 
-`BigDecimal` cho phép quy định rõ scale và mode. Phép chia chính xác không có mode có thể thất bại với kết quả thập phân vô hạn; phép chia trong ví dụ chủ động làm tròn số quantum về một số nguyên. Xem [tài liệu Java về BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html).
+`BigDecimal` allows explicit scale and mode specification. Exact division without a mode fails on non-terminating decimals; division in this example intentionally rounds the quantum count to an integer. See [Java documentation for BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html).
 
-Các tiền điều kiện và giới hạn của ví dụ:
+Preconditions and limitations of this example:
 
-- `rawNet` đã được tính đúng theo thứ tự, nguồn và độ chính xác trung gian của chính sách. Hàm không sửa sai số đã phát sinh trước đó.
-- Policy được server nạp theo phạm vi quyết toán. Kiểm tra chuỗi ba chữ hoa không chứng minh currency được phép hoặc metadata đúng.
-- Giới hạn precision/scale chỉ là miền hỗ trợ minh họa; các tầng nhận dữ liệu vẫn cần giới hạn độ dài trước khi tạo đối tượng số.
-- Hàm chấp nhận số âm để mô hình hóa kết quả tính toán; luồng tạo payout phải quyết định riêng có được phát sinh lệnh chi hay không.
-- Kết quả chưa bao gồm quyền đối tượng, chọn batch, phân bổ, transaction, idempotency, phê duyệt hoặc hạch toán.
-- `roundingAdjustment` có thể nhỏ hơn đơn vị ghi sổ; lưu được trong kết quả tính không có nghĩa có thể ghi nguyên giá trị đó thành một dòng ledger.
+- `rawNet` must already be calculated according to policy ordering, sources, and intermediate precision. The function does not fix upstream errors.
+- Policy is loaded server-side by settlement scope. Validating a three-uppercase-letter string does not prove the currency is allowed or metadata is right.
+- Precision/scale checks are illustrative supported bounds; input layers must still enforce length limits before creating numeric objects.
+- The function accepts negative values to model calculation outputs; payout creation flows must separately decide whether to generate a disbursement instruction.
+- The result excludes object permissions, batch selection, allocation, transactions, idempotency, approvals, and ledger posting.
+- `roundingAdjustment` may be smaller than the booking unit; being representable in calculation output does not mean it can be written verbatim as a ledger line.
 
-### 6.1. Không để DB tự chọn rounding mode thay ứng dụng
+### 6.1. Do not let the DB choose rounding modes for the application
 
-Cột decimal có scale cố định có thể làm tròn khi giá trị được ép về scale của cột. Trong PostgreSQL, kiểu `numeric` xử lý trường hợp đúng giữa bằng cách ra xa số 0; điều này có thể khác `HALF_EVEN` ở Java. Xem [PostgreSQL: Numeric Types](https://www.postgresql.org/docs/18/datatype-numeric.html).
+Fixed-scale decimal columns can round values when coerced to column scale. In PostgreSQL, the `numeric` type handles exact ties away from zero; this can differ from `HALF_EVEN` in Java. See [PostgreSQL: Numeric Types](https://www.postgresql.org/docs/18/datatype-numeric.html).
 
-Nếu policy yêu cầu `HALF_EVEN`, không ghi thẳng `97.665` vào một cột hai số lẻ rồi giả định DB tạo đúng `97.66`. Cần chốt giá trị ở đúng ranh giới, kiểm tra biểu diễn cuối và lưu các trường nguồn/điều chỉnh với độ chính xác thích hợp. SQL, Java, adapter và công cụ đối soát phải dùng cùng hợp đồng tính.
+If policy requires `HALF_EVEN`, never write `97.665` straight into a two-decimal column assuming the DB yields `97.66`. Finalize values at the proper boundary, verify final representations, and store source/adjustment fields with appropriate precision. SQL, Java, adapters, and reconciliation tools must share the same calculation contract.
 
-## 7. Từ tính toán tới gửi quyết toán: state machine và transaction
+## 7. From calculation to settlement dispatch: state machine and transactions
 
-Một state machine minh họa:
+An illustrative state machine:
 
 ```text
 + DRAFT → CALCULATED → APPROVED → SUBMITTED → SETTLED
 +            |            |
-+            └→ REVISED ←──┘  nếu thay dữ liệu quan trọng trước khi gửi
++            └→ REVISED ←──┘  if critical data changes before submission
 +
-+ SUBMITTED → UNKNOWN  khi chưa rõ kết quả bên ngoài
-+ UNKNOWN   → SETTLED hoặc FAILED_CONFIRMED sau xác minh
++ SUBMITTED → UNKNOWN  when external outcome is unclear
++ UNKNOWN   → SETTLED or FAILED_CONFIRMED after verification
 ```
 
-Không cho caller chuyển trực tiếp từ `DRAFT` sang `SETTLED`. Tính xong payout cũng chưa chứng minh tiền đã đến bên nhận. Một kết quả timeout không đủ để kết luận thất bại và tạo lệnh mới.
+Never allow callers to jump directly from `DRAFT` to `SETTLED`. Calculating a payout does not prove funds reached the recipient. A timeout is insufficient to conclude failure and spawn a new instruction.
 
-### 7.1. Chốt tập nguồn trước khi duyệt
+### 7.1. Freeze source set before approval
 
-Một snapshot quyết toán cần giữ các sự kiện nghĩa vụ đã được chọn, mốc cắt/watermark, phí và FX có liên quan, policy version, kết quả làm tròn và cách phân bổ. Không để một truy vấn “lấy mọi dòng đang đủ điều kiện” chạy lại sau phê duyệt rồi làm đổi số tiền.
+A settlement snapshot must retain selected obligation events, cutoff/watermark, relevant fees and FX, policy version, rounding outcomes, and allocations. Never let a "fetch all currently eligible lines" query re-run post-approval and alter amounts.
 
-Việc gán nguồn vào batch phải có thao tác nguyên tử hoặc unique constraint tương ứng để hai worker không cùng quyết toán một nghĩa vụ. Nếu nghiệp vụ cho phép quyết toán một phần, cần định danh phần nghĩa vụ do server quản lý và theo dõi phần còn lại; không mở lại toàn bộ nguồn chỉ vì một batch chưa thanh toán hết.
+Assigning sources to a batch requires atomic operations or appropriate unique constraints so two workers never settle the same obligation. If business rules permit partial settlement, track server-managed obligation portions and remaining balances; never reopen the entire source merely because one batch paid partially.
 
-Sự kiện đến muộn sau mốc cắt được đưa vào kỳ hoặc nghiệp vụ điều chỉnh theo chính sách. Không lén chèn thêm vào snapshot đã được duyệt. Một hash nội dung có thể giúp so khớp phiên bản, nhưng vẫn phải có dữ liệu nguồn và kiểm soát quyền.
+Events arriving after the cutoff move into the next period or an adjustment flow per policy. Never sneak them into an already-approved snapshot. A content hash helps verify version integrity, yet source data and permission controls are still required.
 
-### 7.2. Tính toán và chốt lệnh tiền
+### 7.2. Calculating and finalizing monetary instructions
 
-Có thể tách bước tính/duyệt với bước chốt lệnh gửi, nhưng mỗi bước cần transaction phù hợp:
+Calculation/approval can be separated from instruction submission, but each step needs proper transactions:
 
 ```text
-+ Tính snapshot:
-+   Khóa phạm vi cần bảo vệ và claim các nghĩa vụ đủ điều kiện
-+   Tính theo policy được chọn, kiểm tra tổng và quantum
-+   Lưu snapshot, phân bổ và phiên bản để phê duyệt
++ Calculate snapshot:
++   Lock protected scope and claim eligible obligations
++   Calculate under chosen policy, verify totals and quantum
++   Persist snapshot, allocations, and version for approval
 +
-+ Chốt lệnh từ snapshot đã duyệt:
++ Finalize instruction from approved snapshot:
 + BEGIN
-+   Claim idempotency key hoặc trả kết quả đã có sau kiểm tra quyền
-+   Khóa settlement và trạng thái kết chuyển/nghĩa vụ liên quan
-+   Kiểm tra đúng APPROVED, đúng phiên bản và đúng nội dung đã duyệt
-+   Kiểm tra bên nhận, route, hạn mức và chính sách hiệu lực
-+   Dùng số tiền đã chốt; không lấy policy mới để tính lại ngầm
-+   Tạo duy nhất một instruction cho settlement version này
-+   Ghi các thay đổi nghĩa vụ/ledger theo mô hình kế toán được chọn
-+   Ghi kết chuyển hoặc điều chỉnh đúng một lần
-+   Ghi outbox và kết quả idempotency
++   Claim idempotency key or return existing result after permission check
++   Lock settlement and related carry/obligation states
++   Verify APPROVED status, matching version, and approved contents
++   Verify recipient, route, limits, and active policy
++   Use finalized amount; do not silently recalculate with newer policy
++   Create a single instruction for this settlement version
++   Record obligation/ledger updates per chosen accounting model
++   Record carry-over or adjustment exactly once
++   Write outbox and idempotency result
 + COMMIT
 +
-+ Worker gửi instruction với danh tính idempotency ổn định
++ Worker dispatches instruction with stable idempotency identity
 ```
 
-Kết chuyển phải được nhận diện là đã có hiệu lực ở bước nào. Bấm xem preview hoặc tính lại một snapshot chưa được chốt không được cộng thêm phần dư vào số dư thực. Nếu có cơ chế giữ chỗ nghĩa vụ ngay khi tính, nó cũng phải có trạng thái, quyền giải phóng và chống claim trùng.
+Specify at which step carry-overs take effect. Previewing or recalculating an unfinalized snapshot must never add remainders to live balances. If obligations are reserved upon calculation, that reservation also needs states, release permissions, and duplicate-claim prevention.
 
-Không giữ transaction DB chờ một lời gọi mạng lâu tới nhà cung cấp. Outbox bảo đảm instruction và bản tin cần gửi được lưu cùng transaction cục bộ; worker có thể gửi lại nên cần giao thức idempotency ở biên ngoài và đối soát kết quả.
+Never hold a DB transaction waiting on a slow network call to a provider. An outbox ensures instructions and messages commit alongside local state; workers may redeliver, requiring external-boundary idempotency and outcome reconciliation.
 
-### 7.3. Hai lớp chống trùng
+### 7.3. Two layers of deduplication
 
-Khóa idempotency của request cần nằm trong phạm vi tenant/loại thao tác và gắn với settlement ID/phiên bản cùng command có ý nghĩa. Cùng key nhưng đổi batch, bên nhận hoặc chỉ dẫn tiền phải bị từ chối.
+Request idempotency keys must be scoped to tenant/operation type and bound to settlement ID/version and meaningful command fields. Same key with a changed batch, recipient, or money instruction must be rejected.
 
-Ngoài ra cần ràng buộc nghiệp vụ bảo đảm cùng một settlement version không tạo hai instruction chỉ vì caller đổi key. Các sự kiện nguồn và khoản kết chuyển cũng phải được bảo vệ khỏi áp dụng hai lần.
+Additionally, enforce business uniqueness ensuring the same settlement version cannot spawn two instructions merely because the caller rotated keys. Source events and carry-over entries must also be protected from double application.
 
-Nếu commit đã thành công nhưng response bị mất, retry trả lại instruction/kết quả cũ sau kiểm tra quyền. Không tính lại phần lẻ bằng policy mới, không lấy nguồn đã claim để tạo một batch độc lập khác.
+If commit succeeded yet the response was lost, retries return the old instruction/result after permission checks. Never recalculate remainders under a new policy or re-claim sources to create another independent batch.
 
-## 8. Quyền, phê duyệt và thay đổi cấu hình
+## 8. Permissions, approvals, and configuration changes
 
-Quyền `SETTLEMENT_EXECUTE` chưa đủ. Server phải xác định người gọi được thao tác với tenant, pháp nhân, merchant, bên nhận và route nào. Một settlement cân số học nhưng trả cho tài khoản ngân hàng khác vẫn là một thao tác sai.
+A `SETTLEMENT_EXECUTE` permission is insufficient. The server must verify which tenants, legal entities, merchants, recipients, and routes the caller may act upon. An arithmetically balanced settlement paid to the wrong bank account is still a critical failure.
 
-Những trường quan trọng cần được ràng buộc với phê duyệt gồm:
+Critical fields bound to approval include:
 
-- Tập nghĩa vụ nguồn và mốc cắt.
-- Bên nhận, tài khoản nhận và settlement currency.
-- Policy version, quantum, rounding mode và thứ tự tính.
-- Phí, FX, reserve, điều chỉnh và dữ liệu kết chuyển.
-- Số tiền cuối và cách phân bổ có ảnh hưởng tới quyền lợi.
+- Source obligation set and cutoff.
+- Recipient, destination account, and settlement currency.
+- Policy version, quantum, rounding mode, and calculation order.
+- Fees, FX, reserves, adjustments, and carry-over data.
+- Final amount and entitlement-affecting allocations.
 
-Sửa các trường này sau phê duyệt cần tạo phiên bản mới hoặc làm mất hiệu lực phê duyệt theo chính sách. Không chỉ gắn phê duyệt với một `batchId` rồi cho phép thay nội dung bên trong.
+Modifying these fields after approval must create a new version or invalidate approval per policy. Never bind approval merely to a `batchId` while allowing internal contents to change.
 
-Rounding mode, quantum và tài khoản điều chỉnh không phải tham số tùy ý của endpoint payout. Chúng là cấu hình có ảnh hưởng tiền, cần quyền sửa theo phạm vi và quy trình phát hành. Nếu yêu cầu kiểm soát tách người tạo/người duyệt, phải thực thi ở server cho đúng phiên bản cấu hình hoặc settlement.
+Rounding mode, quantum, and adjustment accounts are not arbitrary parameters of a payout endpoint. They are money-impacting configurations requiring scoped modification permissions and release controls. When maker/checker separation is required, enforce it server-side for the exact configuration or settlement version.
 
-Khi chính sách đang thay đổi đồng thời với chốt lệnh, cần một ranh giới hiệu lực rõ. Có thể khóa hoặc kiểm tra phiên bản bằng giao thức nguyên tử tương ứng; đọc cấu hình từ cache rồi ghi `policyVersion` vào DB không tự loại bỏ khoảng đua. Snapshot đã duyệt chỉ được tiếp tục nếu chính sách chuyển tiếp cho phép.
+When policies change concurrently with instruction finalization, enforce a clear effective boundary. Lock or version-check atomically; reading config from cache and stamping `policyVersion` into the DB does not eliminate races. Approved snapshots may proceed only if the transition policy permits.
 
-## 9. Phần chênh, nghĩa vụ kết chuyển và ledger
+## 9. Differences, carry-over obligations, and ledgers
 
-### 9.1. Chênh lệch tính toán không luôn là một dòng tiền ghi sổ
+### 9.1. Calculation differences are not always a ledger line item
 
-Ở ví dụ đầu, `R=-0.005 USD`. Nếu book chỉ cho ghi số nguyên cent, không được tạo một entry có giá trị nửa cent chỉ vì bảng tính có thể giữ số đó.
+In the opening example, `R = -0.005 USD`. If the book only posts integer cents, never create a half-cent entry just because a calculation sheet can hold it.
 
-Cần phân biệt:
+Distinguish:
 
-| Loại dữ liệu | Cách quản lý |
+| Data type | Management approach |
 | --- | --- |
-| Chênh lệch dưới đơn vị ghi sổ | Giữ trong dữ liệu tính toán hoặc bộ tích lũy phần lẻ được kiểm soát theo chính sách |
-| Chênh lệch biểu diễn được trong book | Có thể được phân bổ/ghi điều chỉnh theo chính sách hạch toán đã duyệt |
-| Nghĩa vụ chưa chuyển do quantum/hạn mức tuyến | Vẫn theo dõi là phần còn phải xử lý nếu hợp đồng không tất toán nó |
-| Phí, reserve hoặc thiếu tiền chưa rõ nguồn | Phân loại theo bản chất; không đổi tên thành rounding để bỏ qua |
+| Difference below booking unit | Keep in calculation records or a policy-controlled fractional accumulator |
+| Difference representable in the book | May be allocated/booked as an adjustment per approved accounting policy |
+| Unsettled obligation due to quantum/rail limits | Continue tracking as open remainder if the contract does not waive it |
+| Unclassified fees, reserves, or shortfalls | Classify by substance; never rename as rounding to ignore |
 
-Nếu dùng bộ tích lũy phần lẻ, phải có currency, độ chính xác, chủ thể hưởng/chịu, phiên bản, lịch sử chuyển vào/ra và quy tắc khi đạt một đơn vị có thể ghi sổ. Tổng phần lẻ không được reset hoặc chuyển cho chủ thể khác khi thay batch.
+If using a fractional accumulator, track currency, precision, bearer/beneficiary, version, movement history, and rules when a bookable unit is reached. Accumulated fractional totals must never be reset or shifted to another entity when switching batches.
 
-### 9.2. Kết chuyển không phải thu nhập tự động
+### 9.2. Carry-over is not automatic revenue
 
-Giả sử nghĩa vụ đã ghi nhận là 1,02 đơn vị tiền, tuyến chỉ chuyển theo bội 0,05 và hợp đồng giả định yêu cầu chuyển xuống 1,00, giữ 0,02 cho kỳ sau:
+Suppose the recorded obligation is 1.02 currency units, the rail only transfers multiples of 0.05, and a hypothetical contract requires transferring down to 1.00 while carrying 0.02 to the next period:
 
 ```text
-+ Nghĩa vụ có trước:       1.02
-+ Đã chuyển:              1.00
-+ Còn phải trả/kết chuyển: 0.02
++ Prior obligation:         1.02
++ Transferred:              1.00
++ Remaining/carry-forward:  0.02
 +
 + 1.02 = 1.00 + 0.02
 ```
 
-Ví dụ này dùng chính sách chuyển xuống riêng, không phải mode gần nhất trong hàm Java. Phần 0,02 vẫn là nghĩa vụ nếu hợp đồng quy định như vậy; không đồng thời đưa nó vào doanh thu rounding.
+This example uses a custom round-down transfer rule rather than the Java helper's nearest mode. The 0.02 remains an obligation if the contract specifies so; never simultaneously book it as rounding revenue.
 
-Nếu hợp đồng cho tất toán nghĩa vụ theo kết quả làm tròn và có điều chỉnh tương ứng, đó là một mô hình khác. Phải chốt bên chịu/chủ thể hưởng chênh lệch và cách hạch toán. Không vừa kết chuyển một phần dư vừa ghi nhận cùng phần đó như khoản đã được tất toán có lợi cho nền tảng.
+If the contract settles the obligation at the rounded figure with a corresponding adjustment, that is a different model. Explicitly specify who bears/receives the difference and how it is booked. Never both carry a remainder forward and record that same remainder as settled in the platform's favor.
 
-Khi lệnh gửi thất bại chắc chắn hoặc bị hủy, cần quy tắc giải phóng/đảo phần nghĩa vụ đã giữ và kết chuyển liên quan. Khi kết quả còn `UNKNOWN`, không giải phóng rồi cho payout mới chi lại cùng nghĩa vụ.
+When a dispatch definitively fails or is canceled, define rules to release/reverse held obligations and related carry-overs. While outcome is `UNKNOWN`, never release and allow a new payout to disburse the same obligation again.
 
-### 9.3. Điều chỉnh phải có nguồn và giới hạn
+### 9.3. Adjustments require a source and bounds
 
-Một trường `roundingAdjustment` do client gửi không đủ làm chứng từ hợp lệ. Server phải tính lại từ snapshot và policy, kiểm tra đúng dấu, currency, quantum và phạm vi.
+A client-submitted `roundingAdjustment` field is insufficient as valid documentation. The server must recalculate from snapshot and policy, checking sign, currency, quantum, and scope.
 
-Nếu cần dòng ledger điều chỉnh, tài khoản đối ứng do server xác định theo chính sách book. Giữ liên kết tới settlement, nguồn tính, phiên bản và người phê duyệt. Journal vẫn phải cân trong từng book/currency và được ghi nguyên tử với thay đổi liên quan.
+If an adjustment ledger line is needed, the offsetting account is determined server-side per book policy. Retain links to settlement, calculation source, version, and approver. Journals must balance per book/currency and commit atomically with related changes.
 
-Không sửa journal hoặc payout đã chốt để ép khớp báo cáo mới. Sai sót sau ghi sổ cần nghiệp vụ điều chỉnh có liên kết và quyền tương ứng. Tài khoản rounding không phải nơi hấp thụ mọi sai lệch đối soát.
+Never alter finalized journals or payouts to force new reports to match. Post-booking errors require linked, authorized adjustment operations. Rounding accounts must not absorb arbitrary reconciliation discrepancies.
 
-## 10. Đối soát với nhà cung cấp và kết quả thực tế
+## 10. Reconciling with providers and real outcomes
 
-### 10.1. Hợp đồng adapter phải nói rõ đơn vị
+### 10.1. Adapter contracts must specify units explicitly
 
-Một tuyến có thể nhận số nguyên đơn vị nhỏ nhất; tuyến khác có thể nhận chuỗi thập phân theo một hợp đồng riêng. Adapter cần biết rõ currency, scale và quantum tương ứng, rồi kiểm tra khoản gửi biểu diễn đúng số tiền đã duyệt.
+One rail may accept integer minor units; another may accept decimal strings under a specific contract. Adapters must know exact currency, scale, and quantum, then verify the outbound payload represents the exact approved amount.
 
-Không làm tròn lần nữa ở adapter chỉ vì kiểu dữ liệu đích ít chữ số hơn. Nếu số tiền đã chốt không biểu diễn được, phải dừng hoặc đi qua quy trình tính lại hợp lệ trước khi gửi. Không đổi currency để vượt lỗi đơn vị.
+Never re-round inside an adapter merely because the target type has fewer digits. If a finalized amount cannot be represented, halt or follow a valid recalculation workflow before sending. Never change currency to bypass unit errors.
 
-Nếu nhà cung cấp yêu cầu quy tắc khác, cấu hình quyết toán phải phản ánh điều đó trước khi batch được chốt. Cùng tên “settlement” giữa hai hệ thống không bảo đảm chúng đang dùng cùng phạm vi phí, thời điểm hoặc số tiền gộp.
+If a provider mandates different rules, settlement configuration must reflect them before batch finalization. Two systems both using the label "settlement" does not guarantee identical fee scopes, timing, or gross amounts.
 
-### 10.2. So sánh đúng vai trò tiền
+### 10.2. Compare matching monetary roles
 
-| Khoản tiền | Điều cần kiểm tra |
+| Amount | What to verify |
 | --- | --- |
-| Nghĩa vụ đã duyệt | Nguồn, policy, bên nhận và số tiền cuối có thẩm quyền |
-| Số tiền instruction | Khớp định nghĩa khoản được gửi theo hợp đồng adapter |
-| Số tiền bị ghi nợ | Có thể có phí riêng; cần phân loại và đối chiếu đúng khoản |
-| Số tiền bên nhận được ghi có | Có thể khác khoản gửi do phí/FX theo hợp đồng, cần bằng chứng tương ứng |
-| Chênh lệch chưa phân loại | Giữ là ngoại lệ để điều tra, không tự nhận là rounding |
+| Approved obligation | Authoritative source, policy, recipient, and final amount |
+| Instruction amount | Matches outbound definition per adapter contract |
+| Debited amount | May involve separate fees; classify and match accurately |
+| Credited recipient amount | May differ from sent amount due to contractual fees/FX; require corresponding evidence |
+| Unclassified variance | Hold as exception for investigation; never label as rounding automatically |
 
-Không so tiền gộp với tiền ròng hoặc tiền khác currency rồi bỏ qua chênh lệch bằng một tolerance. Các phí/FX thực tế cần được đối chiếu với dữ liệu có thẩm quyền của đúng giao dịch.
+Never compare gross against net or amounts across different currencies and dismiss discrepancies with a tolerance. Actual fees/FX must reconcile against authoritative data for that exact transaction.
 
-Khi nhận callback, xác thực thông điệp rồi so khớp transaction ID, merchant, bên nhận theo khả năng của giao thức, currency, vai trò amount và trạng thái thực sự mà nhà cung cấp công bố. Caller ở frontend không có quyền tự khai payout đã thành công.
+Upon receiving callbacks, authenticate the message, then match transaction ID, merchant, recipient where protocol allows, currency, amount role, and the actual provider-declared state. Frontend callers have no authority to self-declare payout success.
 
-Nếu timeout sau khi gửi, dùng danh tính instruction ban đầu để tra cứu hoặc retry theo hợp đồng idempotency. Không tạo instruction mới, đổi quantum hoặc chuyển tuyến ngay khi chưa biết lệnh cũ có được thực hiện không.
+On post-send timeout, use the original instruction identity to query or retry per the idempotency contract. Never create a new instruction, change quantum, or switch rails before learning whether the prior attempt executed.
 
-### 10.3. Tolerance phải có nguồn giải thích
+### 10.3. Tolerances require explainable sources
 
-Một rounding delta hợp lệ phải được suy ra từ cùng tập nguồn và cùng công thức. Nếu instruction đã chốt là 97,66 USD nhưng callback khai một số khác, việc sai lệch nằm dưới một cent không tự chứng minh là hợp lệ.
+A valid rounding delta must derive from the same source set and formula. If a finalized instruction was 97.66 USD yet a callback reports a different number, a difference under one cent does not automatically prove validity.
 
-Nếu quy trình đối soát thật sự cho một ngưỡng ngoại lệ, cần nêu rõ currency, phạm vi, nguyên nhân, hành động tiếp theo và bên phê duyệt. Ngưỡng để phân loại/cảnh báo không mặc nhiên cho phép đổi nghĩa vụ, tự tất toán hoặc trả thêm tiền.
+If reconciliation genuinely defines an exception tolerance, specify currency, scope, cause, follow-up action, and approver. A triage/alerting threshold does not implicitly authorize changing obligations, auto-settling, or disbursing extra funds.
 
-Mọi điều chỉnh cần truy được từ `N`, policy, `P`, `R` và dữ liệu bên ngoài. Một khoản thiếu phí, một khoản chi trùng và một sai scale đều có thể làm lệch số tiền; chỉ nhìn độ nhỏ của chênh lệch không phân biệt được chúng.
+Every adjustment must trace back through `N`, policy, `P`, `R`, and external data. A missing fee, a duplicate payout, and a scale mismatch can all shift amounts; difference magnitude alone cannot distinguish them.
 
-## 11. Các cách lạm dụng và dấu vết cần quan sát
+## 11. Abuse patterns and signals to monitor
 
-| Cách lạm dụng | Invariant bị đe dọa | Hàng rào cần có |
+| Abuse pattern | Threatened invariant | Required safeguard |
 | --- | --- | --- |
-| Chia một nghĩa vụ thành nhiều request sát ngưỡng làm tròn | Tổng chi phụ thuộc đóng gói request | Phạm vi nghĩa vụ và kết chuyển do server kiểm soát |
-| Đổi rounding mode hoặc quantum trong payload | Caller tự chọn số tiền có lợi | Policy tin cậy theo phạm vi, không mass assignment |
-| Sắp lại dòng phân bổ | Caller chiếm phần dư | Phá hòa ổn định bằng định danh được kiểm soát |
-| Tạo dòng giả hoặc nhân đôi trọng số | Nhận thêm quyền hưởng | Nguồn phân bổ có thẩm quyền và chống trùng |
-| Đổi key để gửi lại cùng settlement | Chi hai lần | Unique instruction theo nghiệp vụ, idempotency request |
-| Chạy hai worker chốt cùng batch | Áp nguồn/kết chuyển hai lần | Claim nguyên tử, khóa/phiên bản và unique phù hợp |
-| Sửa số tiền hoặc bên nhận sau duyệt | Phê duyệt không còn đúng nội dung | Phiên bản/hash nội dung và kiểm tra trạng thái |
-| Gộp phạm vi khác currency/tenant | Bù trừ hoặc chuyển phần dư sai chủ thể | Quyền đối tượng và ranh giới quyết toán |
-| Dùng mọi chênh lệch nhỏ làm rounding | Che gian lận hoặc phí sai | Tính lại delta, phân loại nguyên nhân, audit điều chỉnh |
-| Reset phần dư khi tạo batch mới | Làm mất nghĩa vụ của bên nhận | Sổ phần lẻ/kết chuyển theo chủ thể, cập nhật đúng một lần |
-| Gọi lại sau timeout bằng instruction mới | Tiền có thể đã đi ở lần trước | Trạng thái UNKNOWN và đối soát instruction cũ |
+| Splitting an obligation into many near-boundary requests | Total payout depends on request packaging | Server-controlled obligation scope and carry-over |
+| Altering rounding mode or quantum in payload | Caller picks favorable amounts | Trusted scoped policy; prevent mass assignment |
+| Reordering allocation lines | Caller captures remainders | Stable tie-breaking with controlled identifiers |
+| Creating fake lines or duplicating weights | Inflated entitlements | Authoritative allocation source and deduplication |
+| Rotating keys to resubmit the same settlement | Double disbursement | Business-level unique instruction and request idempotency |
+| Two workers finalizing the same batch | Double application of sources/carry-over | Atomic claim, locking/versioning, and uniqueness constraints |
+| Editing amount or recipient after approval | Approval no longer matches content | Content version/hash and state validation |
+| Merging scopes across currencies/tenants | Cross-entity netting or remainder theft | Object permissions and settlement boundaries |
+| Treating every small variance as rounding | Masking fraud or fee bugs | Recompute deltas, classify causes, audit adjustments |
+| Resetting remainders on new batch creation | Recipient obligations lost | Per-entity fractional ledger/carry updated exactly once |
+| Retrying after timeout with a new instruction | Funds may already have moved | `UNKNOWN` state and reconciliation of original instruction |
 
-Thông tin truy vết nên bao gồm:
+Traceability metadata should include:
 
-- Định danh phạm vi quyết toán, tập nguồn/mốc cắt và settlement version.
-- Snapshot phí, tỷ giá, reserve, điều chỉnh và kết chuyển có liên quan.
-- Currency, đơn vị lưu trữ, quantum, mode, thứ tự tính và policy version.
-- Giá trị trước làm tròn, giá trị cuối, delta và phân bổ từng dòng.
-- Người tạo, người duyệt, người chốt lệnh, thời điểm và lý do ngoại lệ.
-- Journal/instruction ID, danh tính idempotency và kết quả nhà cung cấp.
+- Settlement scope identity, source set/cutoff, and settlement version.
+- Snapshots of relevant fees, exchange rates, reserves, adjustments, and carry-overs.
+- Currency, storage unit, quantum, mode, calculation order, and policy version.
+- Pre-rounding value, final value, delta, and per-line allocations.
+- Creator, approver, finalizer, timestamps, and exception reasons.
+- Journal/instruction IDs, idempotency identities, and provider outcomes.
 
-Không cần đưa khóa bí mật hoặc toàn bộ thông tin ngân hàng nhạy cảm vào log để tính được rounding delta. Dữ liệu nhạy cảm nên được giữ trong nơi có quyền phù hợp và tham chiếu bằng định danh khi có thể.
+Secrets and full sensitive banking details do not belong in logs just to compute rounding deltas. Sensitive data must remain in appropriately permissioned storage and be referenced by IDs when possible.
 
-Có thể theo dõi dấu và độ lớn delta theo merchant, policy, quantum, số dòng, số batch và khoảng thời gian. Một bên luôn có delta thuận lợi hoặc đột ngột tăng số batch nhỏ sát ngưỡng cần được xem xét theo dữ liệu nguồn. Phân bố khác kỳ vọng là tín hiệu điều tra, không tự chứng minh gian lận: mode và loại giao dịch có thể tạo thiên lệch hợp lệ đã biết.
+Monitor delta signs and magnitudes by merchant, policy, quantum, line counts, batch counts, and time windows. An entity consistently seeing favorable deltas or sudden spikes in tiny near-boundary batches warrants investigation against source data. Unexpected distributions are investigation signals, not automatic proof of fraud: modes and transaction mixes can create known legitimate biases.
 
-## 12. Kiểm thử các ranh giới và tình huống tấn công
+## 12. Testing boundaries and attack scenarios
 
-### 12.1. Ma trận kiểm thử
+### 12.1. Test matrix
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Result to prove |
 | --- | --- |
-| Giá trị sát dưới, đúng giữa và sát trên một mốc quantum | Kết quả đúng policy đã chọn |
-| Tie `2.345` và `2.355` với `HALF_EVEN`, scale 2 | Lần lượt 2.34 và 2.36; không dùng HALF_UP ngầm |
-| Giá trị âm ở cùng ranh giới | Giữ đúng ngữ nghĩa mode; không nhầm DOWN với FLOOR |
-| Quantum 0,05 với đầu vào 1,02 | Kết quả là bội 0,05, không chỉ có hai số lẻ |
-| Làm tròn trực tiếp so với thêm bước trung gian | Luồng production chỉ dùng những bước thuộc chính sách |
-| Thay đóng gói API nhưng giữ nguyên các nghĩa vụ nguồn | Không đổi tổng quyết toán do caller tự chia request ngoài phạm vi cho phép |
-| Chia 100 đơn vị cho ba trọng số bằng nhau | Tổng phân bổ đúng 100, kết quả phá hòa có thể lặp lại |
-| Sắp lại mảng dòng nhưng giữ ID/trọng số có thẩm quyền | Phân bổ không đổi vì thứ tự request |
-| Dòng giả, ID nguồn trùng hoặc trọng số bị sửa | Bị từ chối, không tăng quyền hưởng |
-| Số âm đưa vào thuật toán chỉ dành cho trọng số/tổng dương | Bị từ chối hoặc xử lý bằng mô hình riêng đã định nghĩa |
-| Client gửi mode, quantum, delta hoặc tài khoản điều chỉnh | Không thay được quyết định server |
-| Nguồn/merchant/bên nhận thuộc tenant khác | Không được xem hoặc chốt quyết toán sai phạm vi |
-| Phí/FX hoặc tổng đổi sau phê duyệt | Snapshot mới cần được xử lý theo quy trình phê duyệt lại |
-| Hai worker cùng claim một nghĩa vụ | Không đưa cùng phần nghĩa vụ vào hai lệnh chi |
-| Hai lần chốt đồng thời, cùng hoặc khác idempotency key | Tối đa một instruction cho settlement version đó |
-| Crash giữa ghi ledger, cập nhật carry và ghi outbox | Toàn bộ thay đổi cục bộ cùng commit hoặc cùng rollback |
-| Preview hoặc tính lại nhiều lần | Không cộng kết chuyển hoặc tiêu thụ nghĩa vụ nhiều lần |
-| Retry sau commit khi response bị mất | Trả kết quả cũ; không tính lại policy mới hoặc chi thêm |
-| Timeout nhà cung cấp chưa rõ kết quả | Không giải phóng nguồn rồi phát sinh lệnh chi mới tùy ý |
-| Kết quả làm tròn bằng 0 | Không gửi lệnh 0 ngoài hợp đồng; nghĩa vụ/phần dư được xử lý đúng policy |
-| Phần dư dưới đơn vị ghi sổ | Không tạo entry sai đơn vị hoặc làm mất dữ liệu cần kết chuyển |
-| Chuyển từ kỳ này sang kỳ khác | Phần dư đi đúng chủ thể/currency và áp dụng đúng một lần |
-| Ghi tie vào cột numeric scale thấp hơn | Không để DB làm đổi mode so với kết quả đã chốt |
-| Giá trị vượt miền lưu trữ hoặc chuỗi số quá lớn | Từ chối có kiểm soát trước khi tạo hiệu ứng tiền |
-| Nhà cung cấp báo amount khác nhưng nằm trong tolerance cũ | Không tự coi là rounding; cần nguồn giải thích hợp lệ |
-| Nâng policy khi batch đang APPROVED | Kết quả theo đúng quy tắc hiệu lực/chuyển tiếp, không trộn hai phiên bản |
+| Values just below, at, and just above a quantum step | Outcome matches chosen policy |
+| Ties `2.345` and `2.355` with `HALF_EVEN`, scale 2 | Yield 2.34 and 2.36 respectively; no implicit `HALF_UP` |
+| Negative values at the same boundaries | Preserves mode semantics; `DOWN` not confused with `FLOOR` |
+| Quantum 0.05 with input 1.02 | Result is a multiple of 0.05, not merely two decimals |
+| Direct rounding vs. intermediate rounding steps | Production flow executes only policy-defined steps |
+| Changing API packaging while preserving source obligations | Settlement total unchanged by caller-split requests outside allowed scope |
+| Splitting 100 units across three equal weights | Allocation sums to 100 with repeatable tie-breaking |
+| Reordering line array while keeping authoritative IDs/weights | Allocation unaffected by request order |
+| Fake lines, duplicate source IDs, or tampered weights | Rejected without inflating entitlements |
+| Negative numbers passed to positive-only allocation | Rejected or handled via dedicated defined model |
+| Client supplies mode, quantum, delta, or adjustment account | Cannot alter server decisions |
+| Sources/merchants/recipients from another tenant | Cannot read or finalize out-of-scope settlements |
+| Fees/FX or totals change post-approval | New snapshot routed through re-approval workflow |
+| Two workers racing to claim the same obligation | Same obligation never enters two payout instructions |
+| Two concurrent finalizations, same or different idempotency key | At most one instruction per settlement version |
+| Crash between ledger write, carry update, and outbox write | All local changes commit or roll back atomically |
+| Repeated previews or recalculations | Never double-counts carry-overs or consumes obligations |
+| Retry after commit when response is lost | Returns prior result; no new policy calculation or extra payout |
+| Provider timeout with unknown outcome | Does not release sources to spawn new payouts arbitrarily |
+| Rounded result equals 0 | Never sends unauthorized zero instruction; obligation/remainder follows policy |
+| Remainder below booking unit | Never creates mistyped entry or drops carry-over data |
+| Period-to-period carry-over | Remainder follows entity/currency and applies exactly once |
+| Writing a tie to a lower-scale numeric column | DB never alters mode relative to finalized result |
+| Value exceeding storage range or oversized numeric string | Controlled rejection before monetary effects |
+| Provider reports different amount within old tolerance | Not auto-classified as rounding; requires valid explanation source |
+| Policy upgrade while batch is `APPROVED` | Follows exact effective/transition rules without mixing versions |
 
-Kiểm thử transaction và cạnh tranh cần chạy với cơ chế DB tương ứng, có điểm đồng bộ để tạo cuộc đua thực tế. Chỉ kiểm tra helper số học hoặc gửi request nối tiếp không chứng minh được chống claim trùng hay mất cập nhật kết chuyển.
+Transaction and concurrency tests must run against real database mechanisms with synchronization barriers to trigger real races. Testing arithmetic helpers alone or running sequential requests will not verify duplicate-claim or lost-carry prevention.
 
-Ở biên nhà cung cấp, nên quan sát cả số lần gọi, danh tính instruction, currency và amount thực sự được gửi. Một test chỉ assert HTTP 200 không phát hiện payout hai lần hoặc adapter tự làm tròn lần nữa.
+At the provider boundary, inspect call counts, instruction IDs, currencies, and actual outbound amounts. Asserting HTTP 200 alone misses duplicate payouts or adapter re-rounding.
 
-### 12.2. Các tính chất toán học và nghiệp vụ
+### 12.2. Mathematical and business properties
 
-Với policy gần nhất trong ví dụ Java và các đầu vào nằm trong miền hỗ trợ, có thể kiểm tra:
+For nearest-rounding policy in the Java example on supported domain inputs, verify:
 
 ```text
-+ payable là bội của quantum.
++ payable is a multiple of quantum.
 + payable = rawNet + roundingAdjustment.
 + abs(roundingAdjustment) <= quantum / 2.
-+ Q(Q(x)) = Q(x), với cùng policy.
-+ Q(-x) = -Q(x), với HALF_UP/HALF_EVEN đối xứng trong ví dụ.
-+ SUM(allocation) = tổng đã chốt trên cùng đơn vị phân bổ.
-+ Hoán vị request không đổi phân bổ khi khóa phá hòa giữ nguyên.
++ Q(Q(x)) = Q(x), under the same policy.
++ Q(-x) = -Q(x), for symmetric HALF_UP/HALF_EVEN in the example.
++ SUM(allocation) = finalized total in the same allocation unit.
++ Request permutations preserve allocations when tie-breaking keys stay unchanged.
 ```
 
-Các tính chất này không chứng minh toàn bộ nghiệp vụ đúng. Chẳng hạn, `Q(Q(x))=Q(x)` không hợp thức hóa việc làm tròn từng bước về các quantum khác nhau; một tổng phân bổ bảo toàn vẫn có thể thuộc sai merchant.
+These properties alone do not prove overall business correctness. For instance, `Q(Q(x)) = Q(x)` does not validate step-by-step rounding across different quanta; a sum-preserving allocation could still belong to the wrong merchant.
 
-Các bất biến nghiệp vụ cần kiểm tra riêng:
+Verify business invariants separately:
 
 ```text
-+ Một phần nghĩa vụ nguồn không bị quyết toán hai lần.
-+ Phê duyệt áp dụng đúng nội dung và bên nhận đã chốt.
-+ Tổng tiền đã chi, nghĩa vụ còn lại và điều chỉnh hợp lệ bảo toàn giá trị.
-+ Chỉ các phần chênh do chính sách xác định mới được phân loại là rounding.
-+ Replay không tăng payout, ledger effect hoặc carry.
++ A source obligation portion is never settled twice.
++ Approval applies to the exact finalized content and recipient.
++ Disbursed amounts, remaining obligations, and valid adjustments conserve value.
++ Only policy-defined variances are classified as rounding.
++ Replays never increase payouts, ledger effects, or carry-overs.
 ```
 
-Với dữ liệu sinh ngẫu nhiên, chú trọng giá trị sát tie, nhiều dòng nhỏ, thứ tự nguồn khác nhau, số âm và ngưỡng miền số. Kết quả kỳ vọng nên đến từ đặc tả độc lập hoặc trường hợp chuẩn được tính rõ, tránh dùng lại chính helper production làm bộ tính đáp án.
+With property/fuzz data, emphasize near-tie values, numerous small lines, varied source orders, negative numbers, and numeric limits. Expected values should come from an independent specification or explicit reference vectors—avoid reusing the production helper itself as the test oracle.
 
-## 13. Những dấu hiệu thiết kế cần xem lại
+## 13. Design smells to review
 
-| Dấu hiệu | Rủi ro | Hướng xử lý |
+| Smell | Risk | Remediation |
 | --- | --- | --- |
-| Mỗi service tự `setScale(2)` | Khác thời điểm, mode và currency | Ranh giới tính và policy có phiên bản |
-| `scale=2` được xem là đủ cho quantum 0,05 | Gửi số không chia hết bước chuyển | Làm tròn theo số quantum nguyên |
-| Dùng `double` cho phí, tỷ giá hoặc net cần chính xác | Mất thông tin ở sát ngưỡng | Số thập phân/hữu tỷ theo hợp đồng độ chính xác |
-| Cứ lệch nhỏ là ghi vào tài khoản rounding | Che lỗi nguồn hoặc chi trùng | Tính delta từ snapshot, phân loại và phê duyệt |
-| Gán toàn bộ phần dư cho dòng cuối do client gửi | Caller đổi thứ tự để hưởng chênh | Phân bổ quyết định theo dữ liệu được kiểm soát |
-| Gửi lại batch bằng key mới để khắc phục timeout | Có thể trả hai lần | Chống trùng theo settlement/instruction và đối soát |
-| Phần dư chỉ nằm trong biến tạm của worker | Mất nghĩa vụ khi crash/chuyển kỳ | Dữ liệu kết chuyển có transaction và lịch sử |
-| Payout dùng nội dung khác nội dung được duyệt | Vượt kiểm soát hạn mức và quyền | Snapshot bất biến, khóa/phiên bản tại lúc chốt |
-| DB hoặc adapter tự làm tròn thêm | Kết quả không còn đúng policy | Kiểm tra biểu diễn cuối ở từng biên tích hợp |
+| Each service calls `setScale(2)` independently | Mismatched timing, modes, and currencies | Named calculation boundaries and versioned policies |
+| `scale=2` treated as enough for quantum 0.05 | Sending amounts indivisible by rail step | Round to integer quantum multiples |
+| Using `double` for fees, FX, or exact net | Precision loss near boundaries | Decimal/rational math per precision contract |
+| Automatically booking any small difference to rounding | Masks source bugs or duplicate payouts | Compute delta from snapshot, classify cause, audit adjustments |
+| Assigning full remainder to client's last line | Callers reorder lists to gain differences | Deterministic allocation on controlled identifiers |
+| Resending batch with new key to work around timeout | Potential double payout | Deduplicate by settlement/instruction and reconcile |
+| Remainders held only in worker temporary variables | Obligations lost on crash/period rollover | Transactional carry-over records with history |
+| Payout uses content differing from approved snapshot | Bypasses limits and authorization | Immutable snapshots, locking/versioning at finalization |
+| DB or adapter performs extra rounding | Results violate policy | Validate final representation at every integration boundary |
 
-Một luồng settlement rounding đạt yêu cầu khi giải thích được **nguồn nào tạo nghĩa vụ, phạm vi nào được làm tròn, công thức nào tạo số tiền cuối, phần chênh thuộc ai và vì sao retry không làm phát sinh thêm tiền**. Câu trả lời phải tồn tại trong chính sách, dữ liệu đã chốt và các hàng rào thực thi tại thời điểm giao dịch.
-
+A settlement rounding flow meets requirements when it can explain **which source created the obligation, which scope was rounded, which formula produced the final amount, who owns the difference, and why retries cannot generate extra money**. Those answers must exist in policy, persisted data, and commit-time enforcement guards.

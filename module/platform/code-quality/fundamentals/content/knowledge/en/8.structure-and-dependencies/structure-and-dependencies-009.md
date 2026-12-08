@@ -1,19 +1,19 @@
-# DRY: loại trùng tri thức thay vì gộp mọi đoạn mã giống nhau
+# DRY: Eliminating Knowledge Duplication Rather Than Merging Every Similar Snippet
 
-> **Chương:** Cấu trúc và phụ thuộc  
-> **Học phần:** CODE_QUALITY_FUNDAMENTALS — Hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Structure and Dependencies  
+> **Module:** CODE_QUALITY_FUNDAMENTALS — Understanding the properties that determine whether source code is reliable, understandable, and easy to change.
 
-Khi review code, ta thường nghe nhận xét: “Hai đoạn này giống nhau, hãy trích thành một hàm cho đúng DRY”. Đôi khi nhận xét ấy giúp loại bỏ một lỗi bảo trì thực sự. Nhưng nếu hai đoạn mã chỉ **tình cờ có cú pháp giống nhau** và đại diện cho **hai quy tắc độc lập**, việc buộc chúng dùng chung một hàm có thể tạo ra phụ thuộc khó hiểu hơn cả phần mã lặp ban đầu.
+During code review, we often hear the comment: "These two blocks look alike—extract them into a function to follow DRY." Sometimes that comment eliminates a real maintenance bug. Yet if the two snippets only **happen to share similar syntax** and represent **two independent rules**, forcing them into one shared function can create a dependency more confusing than the original duplication.
 
-**DRY** (*Don't Repeat Yourself*) nên được hiểu là tránh có nhiều biểu diễn độc lập của **cùng một tri thức mà hệ thống phải giữ nhất quán**. Tri thức ở đây có thể là quy tắc nghiệp vụ, thuật toán với hợp đồng đã xác định, định nghĩa dữ liệu, quy ước giao tiếp hoặc một quyết định thiết kế. Vấn đề cốt lõi là: **khi một sự thật thay đổi, có bao nhiêu nơi cần được sửa và kiểm tra để hệ thống tiếp tục đúng?**
+**DRY** (*Don't Repeat Yourself*) should be understood as avoiding multiple independent representations of **the same piece of knowledge that the system must keep consistent**. Knowledge here can be a business rule, an algorithm with a defined contract, a data definition, a communication convention, or a design decision. The core question is: **when one fact changes, how many places must be edited and verified for the system to remain correct?**
 
-Phạm vi bài học là tổ chức mã và phụ thuộc trong Java. Ta sẽ phân biệt sự lặp lại về cú pháp với sự trùng lặp tri thức, chọn ranh giới trừu tượng phù hợp, kiểm thử các quy tắc sau khi tập trung hóa và nhận diện các trường hợp cố gộp mã khiến hệ thống khó thay đổi hơn.
+The scope of this lesson is code organization and dependencies in Java. We will distinguish syntactic repetition from knowledge duplication, choose fitting abstraction boundaries, test rules after centralizing them, and recognize cases where forcing code together makes the system harder to change.
 
-## 1. DRY thực sự muốn giải quyết vấn đề gì?
+## 1. What Problem Does DRY Actually Aim to Solve?
 
-Giả sử hệ thống bán hàng quy định: **đơn hàng có tổng tiền sau giảm giá từ 500.000 VND trở lên được miễn phí giao hàng tiêu chuẩn**. Cùng quy tắc này xuất hiện ở trang thanh toán, màn hình xem trước đơn của nhân viên và dịch vụ tạo vận đơn.
+Suppose a retail system stipulates: **orders with a post-discount subtotal of 500,000 VND or more receive free standard shipping**. This same rule appears on the checkout page, the staff order-preview screen, and the shipment-creation service.
 
-Nếu ba vị trí tự viết điều kiện:
+If three locations write the condition independently:
 
 ```java
 if (subtotalAfterDiscountVnd >= 500_000L) {
@@ -21,11 +21,11 @@ if (subtotalAfterDiscountVnd >= 500_000L) {
 }
 ```
 
-thì khi chính sách đổi ngưỡng lên 600.000 VND, nhóm phải nhớ sửa cả ba vị trí. Chỉ cần bỏ sót một chỗ, khách hàng có thể thấy phí giao hàng ở màn hình đặt hàng khác với phí ghi trên đơn.
+then when the policy raises the threshold to 600,000 VND, the team must remember to edit all three locations. Missing even one place means customers might see a different shipping fee on the checkout screen than what gets recorded on the order.
 
-Đây là **trùng lặp tri thức**: nhiều nơi độc lập cùng giữ câu trả lời cho câu hỏi “ngưỡng miễn phí giao hàng tiêu chuẩn hiện tại là bao nhiêu và áp dụng cho số tiền nào?”.
+This is **knowledge duplication**: multiple independent places hold answers to the question "what is the current free standard-shipping threshold, and which subtotal amount does it apply to?"
 
-Ngược lại, hai hàm sau có thể trông giống nhau:
+Conversely, the following two functions may look identical:
 
 ```java
 String normalizeCouponCode(String value) {
@@ -37,77 +37,77 @@ String normalizeWarehouseCode(String value) {
 }
 ```
 
-Nhưng mã giảm giá do khách hàng nhập và mã kho do hệ thống quản lý có thể có **quy tắc thay đổi độc lập**. Một ngày nào đó, mã giảm giá có thể phải giữ nguyên chữ hoa/chữ thường, còn mã kho vẫn chuẩn hóa. Gộp chúng thành một hàm `normalizeCode()` chỉ vì hiện tại cùng gọi `trim()` và `toUpperCase()` có thể tạo phụ thuộc giữa hai miền nghiệp vụ không liên quan.
+Yet customer-entered coupon codes and system-managed warehouse codes can have **independent reasons to change**. One day coupon codes might have to preserve case sensitivity while warehouse codes continue uppercasing. Merging them into a single `normalizeCode()` function simply because both currently call `trim()` and `toUpperCase()` can couple two unrelated business domains.
 
-**Câu hỏi quan trọng:** hai đoạn mã giống nhau vì cùng biểu diễn **một quy tắc**, hay chỉ giống vì **hai quy tắc khác nhau đang chọn cùng cách thực hiện**?
+**Key question:** do two code snippets look alike because they express **one shared rule**, or merely because **two different rules happen to pick the same implementation today**?
 
-## 2. Phân biệt ba kiểu trùng lặp
+## 2. Distinguishing Three Types of Duplication
 
-| Kiểu trùng lặp | Ví dụ | Có nhất thiết phải loại bỏ? |
+| Type of Duplication | Example | Must It Always Be Removed? |
 | --- | --- | --- |
-| **Trùng cú pháp** (*textual duplication*) | Hai vòng lặp hoặc hai biểu thức điều kiện viết giống nhau | Không. Cần biết lý do và hợp đồng của từng đoạn |
-| **Trùng cách làm** (*implementation duplication*) | Hai thành phần cùng dùng cách chuẩn hóa chuỗi hoặc phép tính giống nhau | Chỉ nên chia sẻ nếu hành vi, quyền sở hữu và hướng thay đổi phù hợp |
-| **Trùng tri thức** (*knowledge duplication*) | Cùng ngưỡng, cùng định nghĩa trạng thái, cùng quy tắc tính phí được duy trì độc lập ở nhiều nơi | Thường là tín hiệu rõ cần tìm một nguồn có thẩm quyền hoặc cơ chế đồng bộ |
+| **Textual / syntactic duplication** | Two loops or conditional expressions written alike | No. Need to know each snippet's reason and contract |
+| **Implementation duplication** | Two components happen to use similar string normalization or arithmetic | Share only if behavior, ownership, and change direction align |
+| **Knowledge duplication** | Same threshold, same status definition, or same fee rule maintained independently in multiple places | Usually a clear signal to establish an authoritative source or synchronization mechanism |
 
-Trùng cú pháp có thể là **dấu hiệu để điều tra**, nhưng chưa phải bằng chứng vi phạm DRY. Ngược lại, trùng tri thức có thể xảy ra **dù mã khác hẳn nhau**:
+Syntactic duplication can be a **cue to investigate**, not proof of a DRY violation. Conversely, knowledge duplication can occur **even when the code looks completely different**:
 
 ```java
-// Trong dịch vụ báo giá:
+// In the quoting service:
 boolean freeShipping = totalVnd >= 500_000L;
 ```
 
 ```sql
--- Trong truy vấn của báo cáo nội bộ:
+-- In an internal reporting query:
 CASE WHEN order_subtotal_after_discount >= 500000
      THEN 0 ELSE 30000 END AS shipping_fee
 ```
 
-Hai biểu diễn khác ngôn ngữ nhưng có thể đang duy trì cùng một chính sách. Khi chính sách đổi, chúng có nguy cơ không đồng bộ. Tuy nhiên, ví dụ trên chỉ thật sự là **cùng tri thức** nếu cả hai dùng cùng căn cứ tính phí, cùng thời điểm và cùng phạm vi đơn hàng. Nếu báo cáo cần giữ **phí đã chốt trong lịch sử**, nó phải đọc phí đã ghi nhận khi đặt hàng thay vì tự tính lại bằng chính sách hiện tại.
+Two representations in different languages may still maintain the same policy. When the policy changes, they risk drifting out of sync. However, the example above is genuinely **the same knowledge** only if both use the same fee basis, timing, and order scope. If the report must preserve **historical finalized fees**, it should read the fee recorded at checkout instead of recomputing from current policy.
 
-### Tri thức trùng lặp có thể nằm ngoài câu lệnh
+### Duplicated Knowledge Can Live Outside Statements
 
-Không chỉ điều kiện `if` mới có vấn đề. Cùng một quy tắc có thể xuất hiện trong:
+Conditionals (`if`) are not the only place where problems occur. The same rule can appear across:
 
-- Hằng số, tệp cấu hình, biểu thức SQL hoặc stored procedure.
-- Mã backend, frontend và ứng dụng di động.
-- Khai báo schema, lớp DTO, bộ xác thực và tài liệu hợp đồng API.
-- Bộ sinh mã, thông báo lỗi và tài liệu hướng dẫn vận hành.
+- Constants, configuration files, SQL expressions, or stored procedures.
+- Backend code, frontend code, and mobile apps.
+- Schema declarations, DTO classes, validators, and API contract docs.
+- Code generators, error messages, and operational runbooks.
 
-Giải pháp không phải lúc nào cũng là “mọi thành phần cùng import một lớp”. Có khi cần **một hợp đồng chuẩn**, nguồn cấu hình có thẩm quyền hoặc công cụ sinh biểu diễn tương thích. Chọn cách phù hợp với ranh giới triển khai và quyền sở hữu dữ liệu.
+The solution is not always "every component imports the same class." Sometimes you need **one canonical contract**, an authoritative config source, or tooling that generates compatible representations. Choose an approach suited to deployment boundaries and data ownership.
 
-## 3. Tại sao trùng tri thức làm giảm chất lượng?
+## 3. Why Does Knowledge Duplication Lower Quality?
 
-Giả sử một nhóm sửa ngưỡng giao hàng ở bốn nơi. Mỗi nơi có thể dùng tên khác nhau, kiểu dữ liệu khác nhau hoặc được kiểm thử bởi một nhóm khác. Khi đó, thay đổi tưởng như nhỏ kéo theo nhiều câu hỏi:
+Suppose a team updates the shipping threshold in four places. Each place may use different variable names, data types, or be tested by a different team. A seemingly tiny change suddenly raises multiple questions:
 
-1. Đã tìm hết nơi triển khai cùng chính sách chưa?
-2. Mỗi nơi có áp dụng cho **tổng tiền sau giảm giá**, hay có nơi dùng **tổng tiền trước giảm giá**?
-3. Có hệ thống nào dùng dữ liệu lịch sử và cần giữ chính sách cũ không?
-4. Những bản triển khai khác nhau được phát hành cùng lúc hay theo phiên bản riêng?
-5. Nếu hai nơi không đồng bộ, ai được xem là nguồn đúng?
+1. Have we found every place implementing the same policy?
+2. Does every place apply it to the **post-discount subtotal**, or does one use the **pre-discount subtotal**?
+3. Does any subsystem read historical data and need to preserve the old policy?
+4. Are the separate implementations deployed simultaneously or under independent versions?
+5. If two places disagree, which one is considered authoritative?
 
-Những câu hỏi này làm tăng **chi phí thay đổi** và **rủi ro sai lệch hành vi**. Trùng tri thức còn khiến việc review, kiểm thử và điều tra lỗi khó khăn vì một sửa đổi phải được đối chiếu với nhiều bản sao.
+These questions raise **cost of change** and **risk of behavioral drift**. Knowledge duplication also makes code review, testing, and bug investigation harder because one edit must be cross-checked against multiple copies.
 
-Một thiết kế DRY phù hợp mang lại các lợi ích cụ thể:
+An appropriate DRY design yields concrete benefits:
 
-- **Một điểm quyết định quy tắc:** người bảo trì biết sửa nơi nào khi nghiệp vụ thay đổi.
-- **Hợp đồng nhất quán hơn:** những nơi sử dụng cùng nhận một nghĩa của đầu vào, đầu ra, ngoại lệ và đơn vị.
-- **Kiểm thử tập trung cho quy tắc:** có thể kiểm tra kỹ giá trị biên ngay tại thành phần sở hữu chính sách.
-- **Phụ thuộc dễ giải thích:** thành phần sử dụng phụ thuộc vào chính sách chung, thay vì tự duy trì bản sao.
+- **Single decision point for the rule:** maintainers know where to edit when business rules change.
+- **More consistent contracts:** consumers share one meaning for inputs, outputs, exceptions, and units.
+- **Focused testing for the rule:** boundary values can be tested thoroughly right at the policy owner.
+- **Explainable dependencies:** consumers depend on the shared policy instead of maintaining copies.
 
-DRY **không bảo đảm** hệ thống tự động chính xác hoặc dễ kiểm thử. Nếu chính sách dùng chung sai, lỗi có thể ảnh hưởng đến tất cả nơi gọi. Quy tắc càng quan trọng, việc tập trung hóa càng cần đi kèm bằng chứng kiểm thử và trách nhiệm sở hữu rõ.
+DRY **does not guarantee** the system is automatically correct or easy to test. If the shared policy has a bug, that bug affects every caller. The more critical the rule, the more centralization must be backed by test evidence and clear ownership.
 
-## 4. Ví dụ Java: tập trung chính sách miễn phí giao hàng
+## 4. Java Example: Centralizing the Free-Shipping Policy
 
-Xét chính sách minh họa:
+Consider an illustrative policy:
 
-- Phí giao hàng tiêu chuẩn: **30.000 VND**.
-- Miễn phí giao hàng tiêu chuẩn khi **tổng tiền hàng sau giảm giá từ 500.000 VND trở lên**.
-- Phí giao hàng nhanh: **50.000 VND**, không áp dụng ngưỡng miễn phí ở trên.
-- Tổng tiền hàng sau giảm giá phải là số nguyên **không âm**, tính bằng VND.
+- Standard shipping fee: **30,000 VND**.
+- Free standard shipping when the **post-discount merchandise subtotal is 500,000 VND or more**.
+- Express shipping fee: **50,000 VND**, not eligible for the free-shipping threshold above.
+- Post-discount subtotal must be a **non-negative** integer in VND.
 
-Đây là quy tắc giả định để thực hành tổ chức mã, không phải chính sách của một sản phẩm cụ thể. Giả sử cả luồng báo giá ở checkout lẫn luồng xem trước đơn trong hệ thống quản trị **đều dùng đúng chính sách này**.
+This is a hypothetical rule for practicing code organization, not a specific product's policy. Assume both the checkout quoting flow and the backoffice order-preview flow **use this exact same policy**.
 
-### 4.1. Hai nơi độc lập cùng duy trì quy tắc
+### 4.1. Two Independent Places Maintaining the Rule
 
 ```java
 final class CheckoutQuoteService {
@@ -137,11 +137,11 @@ final class BackofficeOrderPreviewService {
 }
 ```
 
-Hai luồng có những trách nhiệm khác nhau, nhưng cùng nắm giữ **ngưỡng miễn phí, mức phí và điều kiện áp dụng**. Khi chính sách thay đổi, đây là nhiều biểu diễn độc lập của một quyết định nghiệp vụ.
+The two flows have distinct responsibilities, yet both hold **the free threshold, fee amounts, and applicability conditions**. When policy changes, these are multiple independent representations of a single business decision.
 
-### 4.2. Đưa quy tắc về một thành phần có tên và hợp đồng rõ
+### 4.2. Consolidating the Rule into a Clearly Named Component and Contract
 
-Tạo một chính sách giao hàng có trách nhiệm tính phí:
+Create a shipping policy responsible for calculating the fee:
 
 ```java
 import java.util.Objects;
@@ -157,11 +157,11 @@ public final class ShippingFeePolicy {
     }
 
     /**
-     * Tính phí giao hàng (VND) theo tổng tiền sau giảm giá.
-     * Không thực hiện thay đổi trạng thái hay gọi dịch vụ bên ngoài.
+     * Calculates shipping fee (VND) from post-discount subtotal.
+     * Performs no state mutations or external service calls.
      *
-     * @throws IllegalArgumentException nếu tổng tiền âm
-     * @throws NullPointerException nếu mode là null
+     * @throws IllegalArgumentException if subtotal is negative
+     * @throws NullPointerException if mode is null
      */
     public long calculateFeeVnd(
             long subtotalAfterDiscountVnd, DeliveryMode mode) {
@@ -180,7 +180,7 @@ public final class ShippingFeePolicy {
 }
 ```
 
-Giờ hai nơi sử dụng chính sách thông qua một phụ thuộc:
+Now both places consume the policy via a dependency:
 
 ```java
 import java.util.Objects;
@@ -224,29 +224,29 @@ final class BackofficeOrderPreviewService {
 }
 ```
 
-**Điểm thay đổi:** hai luồng vẫn đảm nhiệm nhiệm vụ của riêng mình, nhưng **không tự triển khai chính sách tính phí**. Chúng nhận thành phần `ShippingFeePolicy` và dùng hợp đồng chung.
+**What changed:** both flows still perform their own duties, yet **no longer implement the fee calculation policy themselves**. They receive `ShippingFeePolicy` and use a shared contract.
 
-Đây là một lựa chọn phù hợp khi hai nơi thuộc cùng ứng dụng hoặc các module có thể chia sẻ một thành phần đáng tin cậy. Nếu các thành phần chạy ở những dịch vụ triển khai độc lập, có thể cần một dịch vụ chính sách, một nguồn cấu hình có thẩm quyền hoặc hợp đồng phiên bản rõ ràng; không mặc định chia sẻ cùng thư viện nhị phân là tối ưu.
+This is a fitting choice when both places belong to the same application or modules that can safely share a reliable component. If components run in independently deployed services, you may need a policy service, an authoritative config source, or a versioned contract; do not assume sharing a binary library is always optimal.
 
-### 4.3. Sơ đồ phụ thuộc trước và sau
+### 4.3. Before-and-After Dependency Diagram
 
 ```mermaid
 flowchart TB
-    subgraph Before["Trước: mỗi nơi nắm giữ quy tắc"]
-        C1["CheckoutQuoteService"] --> R1["Ngưỡng, phí và cách tính A"]
-        B1["BackofficeOrderPreviewService"] --> R2["Ngưỡng, phí và cách tính B"]
+    subgraph Before["Before: each place holds the rule"]
+        C1["CheckoutQuoteService"] --> R1["Thresholds, fees, and logic A"]
+        B1["BackofficeOrderPreviewService"] --> R2["Thresholds, fees, and logic B"]
     end
-    subgraph After["Sau: một thành phần sở hữu chính sách"]
+    subgraph After["After: one component owns the policy"]
         C2["CheckoutQuoteService"] --> P["ShippingFeePolicy"]
         B2["BackofficeOrderPreviewService"] --> P
     end
 ```
 
-Sơ đồ biểu thị **quan hệ sử dụng quy tắc**. Nó không có nghĩa tất cả hệ thống phải dùng chung một cơ sở dữ liệu hay một mô hình đối tượng. Mục tiêu là làm rõ ai **sở hữu định nghĩa chính sách** và ai **sử dụng kết quả**.
+The diagram depicts **rule-usage relationships**. It does not imply all systems must share one database or one object model. The goal is clarifying who **owns the policy definition** and who **consumes its output**.
 
-### 4.4. Kiểm thử chính sách tại điểm sở hữu
+### 4.4. Testing the Policy at Its Point of Ownership
 
-Một lớp chính sách chung nên có các kiểm thử phản ánh hợp đồng nghiệp vụ, đặc biệt là giá trị biên:
+A shared policy class should have tests reflecting its business contract, especially boundary values:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -284,15 +284,15 @@ class ShippingFeePolicyTest {
 }
 ```
 
-Hãy chú ý: kiểm thử sử dụng **giá trị mong đợi từ quy tắc nghiệp vụ**, thay vì lấy chính hằng số trong `ShippingFeePolicy` để tạo ra kỳ vọng. Nếu kiểm thử chỉ so sánh mã với chính mã, một lỗi sửa hằng số có thể làm cả hai phía cùng sai mà test vẫn xanh.
+Notice: the tests use **expected values from the business rule**, rather than referencing constants inside `ShippingFeePolicy` to build expectations. If tests compare code against itself, a bug editing a constant can break both sides identically while tests stay green.
 
-Sau khi tập trung hóa, vẫn nên có kiểm thử ở ranh giới quan trọng: checkout truyền **đúng tổng tiền sau giảm giá** và chọn đúng chế độ giao hàng; hệ thống quản trị dùng cùng chính sách; dữ liệu được lưu hoặc gửi sang bên khác khớp với kết quả đã tính. **Một bộ unit test cho lớp chung không thay thế kiểm thử tích hợp cho mọi nơi sử dụng**.
+Even after centralization, keep tests at critical boundaries: checkout passes the **correct post-discount subtotal** and selects the right delivery mode; backoffice uses the same policy; saved or transmitted data matches computed values. **A unit test suite on the shared class does not replace integration testing across call sites.**
 
-## 5. Khi hai đoạn mã giống nhau nhưng không nên gộp
+## 5. When Two Snippets Look Alike Yet Should Not Be Merged
 
-### 5.1. Hai quy tắc thuộc hai miền khác nhau
+### 5.1. Two Rules Belonging to Different Domains
 
-Quay lại ví dụ chuẩn hóa mã:
+Returning to the code-normalization example:
 
 ```java
 import java.util.Locale;
@@ -306,7 +306,7 @@ String normalizeWarehouseCode(String rawCode) {
 }
 ```
 
-Giả sử nhóm tiếp thị quyết định mã coupon phải **phân biệt chữ hoa/chữ thường** để tương thích một đối tác, nhưng nhóm kho vẫn yêu cầu toàn bộ mã kho viết hoa. Nếu trước đó trích chung:
+Suppose marketing decides coupon codes must become **case-sensitive** for partner compatibility, while warehouse operations still requires uppercase bin codes. If someone previously extracted:
 
 ```java
 String normalizeCode(String rawCode) {
@@ -314,13 +314,13 @@ String normalizeCode(String rawCode) {
 }
 ```
 
-thì sửa `normalizeCode` theo yêu cầu tiếp thị có thể gây sai mã kho. Việc trích hàm đã tạo ra **phụ thuộc thay đổi** không có trong nghiệp vụ.
+then editing `normalizeCode` for marketing can break warehouse codes. Extracting the function created a **change dependency** that did not exist in the business domain.
 
-Chỉ nên dùng chung khi thực sự có một **quy ước chuẩn hóa chung được công bố và sở hữu rõ**, ví dụ mọi định danh của một giao thức tích hợp phải tuân cùng một định nghĩa. “Hiện tại dùng cùng hai lệnh” chưa đủ chứng minh rằng các miền phải thay đổi cùng nhau.
+Share only when there truly is a **published, clearly owned shared normalization convention**, e.g., every identifier in an integration protocol must follow one definition. "Currently using the same two calls" is insufficient proof that domains must change together.
 
-### 5.2. Hai giá trị hiện bằng nhau nhưng có lịch sử khác nhau
+### 5.2. Two Values Currently Equal That Represent Different Histories
 
-Giả sử phí vận chuyển được chốt khi khách đặt hàng là `30_000` VND. Về sau, chính sách hiện tại đổi thành `40_000` VND. Báo cáo lịch sử phải dùng **phí đã ghi nhận trong đơn**, không tính lại từ chính sách mới.
+Suppose the shipping fee locked in when a customer placed an order was `30_000` VND. Later, current policy changes to `40_000` VND. Historical reports must use **the fee recorded on the order**, not recompute from the new policy.
 
 ```java
 long currentFeeVnd = shippingFeePolicy.calculateFeeVnd(
@@ -329,187 +329,187 @@ long currentFeeVnd = shippingFeePolicy.calculateFeeVnd(
 long invoicedFeeVnd = savedOrder.getShippingFeeChargedVnd();
 ```
 
-Hai giá trị có thể trùng nhau vào ngày đặt hàng, nhưng đại diện cho **hai sự thật khác nhau**:
+The two values happened to match on the day the order was placed, yet represent **two distinct facts**:
 
-- `currentFeeVnd`: chính sách đang áp dụng với đơn mới hoặc báo giá mới.
-- `invoicedFeeVnd`: giá trị giao dịch đã được ghi nhận tại một thời điểm.
+- `currentFeeVnd`: the policy currently in effect for new orders or new quotes.
+- `invoicedFeeVnd`: the transaction value recorded at a historical point in time.
 
-Không nên loại bỏ `shippingFeeChargedVnd` chỉ vì có thể tính phí từ bảng chính sách hiện tại. Đây là một **ảnh chụp nghiệp vụ có giá trị lịch sử**, cần bảo toàn để đối soát và xử lý khiếu nại.
+Do not remove `shippingFeeChargedVnd` just because you could calculate a fee from today's policy table. It is a **historically meaningful business snapshot** that must be preserved for reconciliation and dispute handling.
 
-### 5.3. Cùng hình thức nhưng khác hợp đồng thất bại
+### 5.3. Similar Structure with Different Failure Contracts
 
-Hai thao tác có thể đều gọi `repository.save(...)`, nhưng một thao tác cập nhật bản nháp có thể cho phép thử lại dễ dàng, còn thao tác chốt đơn hàng có thể phải bảo đảm không tạo thanh toán hoặc thông báo trùng.
+Two operations may both call `repository.save(...)`, yet one updates a draft that can be safely retried freely, while the other finalizes an order and must prevent duplicate charges or notifications.
 
-Trích cả hai thành một phương thức chung chỉ vì cùng lưu dữ liệu có thể che khác biệt về **giao dịch, idempotency, ngoại lệ và phục hồi**. Hãy giữ ranh giới phản ánh hành vi mà từng bên phải bảo đảm.
+Extracting both into one shared method merely because both persist data can obscure differences in **transactions, idempotency, exceptions, and recovery**. Keep boundaries reflecting the behaviors each side must guarantee.
 
-### 5.4. Sự lặp lại làm ví dụ hoặc kiểm thử rõ hơn
+### 5.4. Repetition That Makes Examples or Tests Clearer
 
-Trong bài kiểm thử, việc viết riêng các trường hợp **499.999 VND** và **500.000 VND** giúp người review nhận diện quy tắc biên. Trích mọi giá trị mong đợi vào một helper dùng chung với phần cài đặt có thể giảm lặp văn bản nhưng làm mất tính độc lập của bằng chứng.
+In tests, explicitly writing cases for **499,999 VND** and **500,000 VND** helps reviewers recognize boundary rules immediately. Extracting every expected value into a helper shared with production logic may reduce text repetition while destroying the independence of test evidence.
 
-Đôi khi vài dòng lặp lại trong các bài kiểm thử giúp mỗi test **tự thể hiện bối cảnh và kỳ vọng**. Có thể trích dữ liệu dựng chung khi nó thật sự gây phiền toái bảo trì, nhưng đừng làm test khó đọc hoặc gắn chặt nó với thuật toán cần kiểm tra.
+Sometimes a few repeated lines across tests help each test **express its own context and expectations**. Extract shared test builders when setup genuinely becomes a maintenance burden, yet avoid making tests hard to read or coupling them to the algorithm under test.
 
-## 6. Phụ thuộc thay đổi quan trọng hơn số dòng trùng nhau
+## 6. Change Coupling Matters More Than Duplicate Line Count
 
-Một dấu hiệu hữu ích để quyết định có nên trừu tượng hóa là **lý do thay đổi**:
+A useful signal for deciding whether to abstract is **reason to change**:
 
-| Câu hỏi | Nếu câu trả lời là “có” |
+| Question | If the Answer Is "Yes" |
 | --- | --- |
-| Hai nơi phải thay đổi cùng nhau khi một quy tắc nghiệp vụ đổi không? | Có khả năng đang trùng tri thức |
-| Cùng một nhóm hoặc hợp đồng có thẩm quyền quyết định quy tắc không? | Có cơ sở để gom quyền sở hữu |
-| Có thể nêu một tên và một hợp đồng chung mà cả hai nơi chấp nhận không? | Một trừu tượng chung có thể hữu ích |
-| Hai nơi sẽ có lý do khác nhau để thay đổi trong tương lai không? | Cần thận trọng với việc gộp |
-| Việc dùng chung có buộc module ổn định phụ thuộc module thường xuyên thay đổi không? | Nên xem lại hướng phụ thuộc |
-| Thay đổi ở một nơi có thể làm hỏng nơi không liên quan không? | Trừu tượng có thể tạo coupling không mong muốn |
+| Must both places change together when a business rule changes? | Likely duplicating knowledge |
+| Does a single team or authoritative contract decide the rule? | Grounded basis to consolidate ownership |
+| Can you give one shared name and contract both sides accept? | A shared abstraction may be helpful |
+| Will the two places have different reasons to change in the future? | Be cautious about merging |
+| Would sharing force a stable module to depend on a fast-changing one? | Revisit dependency direction |
+| Could a change for one caller break an unrelated caller? | Abstraction may introduce unwanted coupling |
 
-**Cùng thay đổi vì cùng một chính sách** là tín hiệu DRY mạnh hơn **cùng chứa một vòng lặp**. Để đánh giá, cần hiểu tên gọi, quyền sở hữu, ranh giới miền nghiệp vụ và các nơi gọi thực tế.
+**Changing together for the same policy** is a stronger DRY signal than **containing a similar loop**. Evaluating this requires understanding naming, ownership, domain boundaries, and real call sites.
 
-Hãy hình dung quan hệ phụ thuộc mong muốn:
+Picture the desired dependency relationship:
 
 ```text
-Luồng checkout --------\
-                        >---- Chính sách giao hàng có hợp đồng rõ
-Luồng quản trị --------/
+Checkout flow ---------\
+                        >---- Shipping fee policy with clear contract
+Backoffice flow -------/
 ```
 
-Nếu trừu tượng được đặt sai nơi, ví dụ `ShippingFeePolicy` lại import UI của checkout hoặc gọi trực tiếp một thành phần quản trị, các module có thể rơi vào vòng phụ thuộc. Thành phần sở hữu quy tắc nên có **ranh giới tương đối ổn định**, chỉ biết những dữ liệu và hợp đồng cần thiết cho việc tính phí.
+If the abstraction sits in the wrong place—for instance, `ShippingFeePolicy` imports checkout UI types or directly calls a backoffice component—modules can fall into dependency cycles. The rule-owning component should have a **relatively stable boundary**, knowing only the data and contracts required to calculate the fee.
 
-Không phải lúc nào cũng cần một interface, lớp base hay framework cấu hình phức tạp. Với một phép tính thuần ổn định và được sử dụng ở vài nơi trong cùng ứng dụng, một lớp chính sách nhỏ có tên rõ và kiểm thử đủ tốt có thể là thiết kế phù hợp.
+You do not always need an interface, base class, or complex config framework. For a stable pure calculation used in a couple of places within one application, a small, clearly named, well-tested policy class can be the right design.
 
-## 7. DRY qua các ranh giới hệ thống: một nguồn có thẩm quyền, nhiều biểu diễn
+## 7. DRY Across System Boundaries: One Authoritative Source, Multiple Representations
 
-Trong một hệ thống có backend, ứng dụng di động, dữ liệu và dịch vụ bên ngoài, **không thể luôn dùng chung một đoạn Java**. DRY lúc này đòi hỏi xác định ai sở hữu tri thức, cách các bản sao nhận thay đổi và hậu quả khi lệch phiên bản.
+In a system spanning backend, mobile apps, databases, and external services, **you cannot always share one Java snippet**. DRY here requires identifying who owns the knowledge, how copies receive updates, and what happens under version skew.
 
-| Trường hợp | Nguồn có thẩm quyền phù hợp | Cách tránh lệch tri thức |
+| Case | Suitable Authoritative Source | How to Avoid Knowledge Drift |
 | --- | --- | --- |
-| Ngưỡng miễn phí giao hàng do nghiệp vụ quản lý | Chính sách hoặc cấu hình được sở hữu rõ | Các luồng dùng dịch vụ/chính sách chung hoặc nhận cấu hình phiên bản |
-| Định dạng API giữa hai dịch vụ | Hợp đồng API đã thống nhất | Sinh client/DTO khi phù hợp, kiểm thử hợp đồng và tương thích phiên bản |
-| Quy tắc xác thực quyền truy cập | Dịch vụ/tầng thực thi có quyền quyết định | Backend bắt buộc kiểm tra quyền; frontend chỉ phản ánh khả năng và hỗ trợ trải nghiệm |
-| Số tiền đã thanh toán của đơn cũ | Bản ghi giao dịch đã xác nhận | Lưu snapshot có thể đối soát, không tính lại từ chính sách mới |
-| Tài liệu về mã lỗi | Hợp đồng lỗi được quản lý phiên bản | Dẫn tài liệu và kiểm thử từ định nghĩa được công bố |
+| Business-managed free-shipping threshold | Clearly owned policy or configuration | Flows call shared service/policy or receive versioned config |
+| API format between two services | Agreed API contract | Generate client/DTOs where appropriate; run contract and version-compatibility tests |
+| Access authorization rules | Authoritative service/enforcement layer | Backend enforces authorization; frontend only reflects capability for UX |
+| Amount already paid on old orders | Confirmed transaction record | Store a reconcilable snapshot; never recompute from new policy |
+| Error code documentation | Versioned error contract | Derive docs and tests from published definitions |
 
-Một số hình thức **lặp lại có chủ đích** vẫn cần tồn tại:
+Some forms of **intentional repetition** still need to exist:
 
-- Frontend có thể kiểm tra dữ liệu trước khi gửi để phản hồi nhanh, nhưng backend vẫn phải **xác minh độc lập** khi thực hiện thao tác quan trọng. Đây là bảo vệ ở các ranh giới khác nhau, không phải lý do để xóa kiểm tra phía server.
-- Dịch vụ độc lập có thể giữ bản sao dữ liệu theo mô hình riêng để chịu lỗi hoặc triển khai độc lập. Khi ấy, cần nói rõ nguồn có thẩm quyền, cơ chế cập nhật, độ trễ và cách xử lý dữ liệu cũ.
-- Client hoặc mã DTO được **sinh từ một đặc tả** có thể xuất hiện ở nhiều nơi. Điều quan trọng là các tệp được sinh không bị chỉnh độc lập dẫn đến nhiều nguồn định nghĩa.
+- Frontend may validate input before submission for fast feedback, yet backend must still **verify independently** before executing critical actions. That is defense at distinct boundaries, not a reason to delete server-side validation.
+- Independent services may keep local data copies modeled for their own resilience or independent deployment. When doing so, document the authoritative source, update mechanism, lag, and stale-data handling.
+- Client or DTO code **generated from a single specification** may exist in multiple places. What matters is not editing generated files independently and creating divergent definitions.
 
-“Một nguồn sự thật” là **một quyền quyết định có thể truy vết** đối với một quy tắc; nó không nhất thiết là một máy chủ, một bảng dữ liệu hay một lớp dùng chung cho toàn hệ thống.
+A "single source of truth" is **one traceable authority** for a rule; it does not have to be one server, one database table, or one system-wide shared class.
 
-## 8. Cân bằng DRY với tính độc lập và khả năng thay đổi
+## 8. Balancing DRY with Independence and Modifiability
 
-Trừu tượng hóa giúp loại bỏ trùng tri thức, nhưng tạo thêm một quan hệ phụ thuộc. Người dùng chung một chính sách có thể được hưởng tính nhất quán; đồng thời, việc thay đổi chính sách giờ cần xét ảnh hưởng tới mọi bên sử dụng.
+Abstraction eliminates knowledge duplication, yet adds a dependency relationship. Consumers sharing a policy gain consistency; simultaneously, changing that policy now requires evaluating impact across all consumers.
 
-| Lựa chọn | Lợi ích | Chi phí/giới hạn |
+| Option | Benefit | Cost / Limitation |
 | --- | --- | --- |
-| Giữ hai bản cài đặt độc lập | Mỗi nơi có thể thay đổi riêng; dễ hiểu trong phạm vi nhỏ | Dễ lệch nếu thực sự là cùng một quy tắc |
-| Trích hàm hoặc lớp dùng chung | Một định nghĩa quy tắc; kiểm thử tập trung | Tạo phụ thuộc; cần API ổn định và tránh gọi ngược lên tầng sử dụng |
-| Chia sẻ thư viện giữa module/dịch vụ | Thống nhất logic đã đóng gói | Cần quản lý phiên bản, triển khai và tương thích |
-| Gọi một dịch vụ chính sách trung tâm | Quy tắc có một chủ sở hữu tại thời điểm xử lý | Có chi phí mạng, độ trễ, khả năng sẵn sàng và hợp đồng lỗi |
-| Dùng cấu hình/đặc tả chuẩn rồi phân phối | Có nguồn quyết định, nhiều nơi đọc/sinh từ cùng định nghĩa | Phải kiểm soát đồng bộ, cache, phiên bản và dữ liệu cũ |
+| Keep two independent implementations | Each changes freely; easy to grasp locally | Prone to drift if actually the same rule |
+| Extract shared function or class | One rule definition; centralized testing | Creates dependency; needs stable API and avoids calling back upward |
+| Share library across modules/services | Standardizes packaged logic | Requires versioning, release coordination, and compatibility |
+| Call a central policy service | One runtime owner of the rule | Adds network cost, latency, availability concerns, and error contracts |
+| Use canonical config/spec and distribute | Single source of decision; consumers read/generate from it | Must manage sync, caching, versions, and stale data |
 
-Không nên biến mọi chỗ lặp thành một “siêu tiện ích” chứa điều kiện cho mọi phòng ban. Một API chung với nhiều cờ như `calculateFee(..., boolean isAdmin, boolean preview, boolean useLegacyRule)` thường báo hiệu những chính sách độc lập đã bị trộn. Khi nhu cầu tách biệt xuất hiện, hãy làm rõ **quy tắc dùng chung** và **những khác biệt có chủ đích** thay vì thêm cờ không giới hạn.
+Do not turn every repetition into a "super utility" packed with flags for every department. A shared API with flags like `calculateFee(..., boolean isAdmin, boolean preview, boolean useLegacyRule)` usually signals independent policies were crammed together. When divergence emerges, clarify **the shared core rule** and **intentional differences** instead of piling on unbounded flags.
 
-Một nguyên tắc hữu ích: **abstraction tốt làm lộ khái niệm chung có thật**; abstraction yếu chỉ giấu sự giống nhau về cú pháp.
+A helpful principle: **a good abstraction reveals a genuine shared concept**; a weak abstraction merely hides syntactic similarity.
 
-## 9. Quy trình refactor theo tinh thần DRY
+## 9. A DRY Refactoring Workflow
 
-### Bước 1: Ghi rõ các nơi nghi ngờ trùng lặp
+### Step 1: List Suspected Duplications Explicitly
 
-Liệt kê những đoạn mã, cấu hình hoặc tài liệu đang thể hiện cùng một quyết định. Đừng kết luận chỉ từ kết quả công cụ tìm mã giống nhau; hãy đọc ngữ cảnh của từng nơi.
+List the code snippets, configs, or docs expressing the same decision. Do not conclude solely from clone-detection tool output; read each site's context.
 
-### Bước 2: Phát biểu tri thức dưới dạng một câu nghiệp vụ
+### Step 2: State the Knowledge as One Business Sentence
 
-Ví dụ: “Đơn giao tiêu chuẩn có tổng tiền sau giảm giá từ 500.000 VND trở lên được miễn phí giao hàng”. Nếu không thể viết **một câu áp dụng đúng cho mọi nơi**, có thể đây là những quy tắc khác nhau.
+For example: "Standard-delivery orders with a post-discount subtotal of 500,000 VND or higher qualify for free shipping." If you cannot write **one sentence applying accurately to every site**, they may be different rules.
 
-### Bước 3: Kiểm tra quyền sở hữu và lý do thay đổi
+### Step 3: Verify Ownership and Reasons to Change
 
-Ai có quyền đổi ngưỡng? Hai nơi có thực sự phải cập nhật cùng thời điểm không? Có bản ghi lịch sử hoặc phiên bản cũ cần giữ nguyên không? Câu trả lời quyết định có nên tập trung hóa.
+Who holds authority to change the threshold? Must both sites really update at the exact same moment? Are there historical records or old versions that must stay unchanged? The answers decide whether to centralize.
 
-### Bước 4: Chọn ranh giới chung nhỏ nhất đủ nghĩa
+### Step 4: Pick the Smallest Meaningful Shared Boundary
 
-Tạo một hàm, lớp chính sách, hợp đồng hoặc cấu hình có tên rõ. Hợp đồng cần nêu đầu vào (đơn vị, trạng thái), kết quả, ngoại lệ và tác dụng phụ. Tránh để thành phần dùng chung phụ thuộc vào chi tiết UI hoặc luồng xử lý của một nơi gọi.
+Create a clearly named function, policy class, contract, or config. The contract should state inputs (units, states), output, exceptions, and side effects. Avoid letting the shared component depend on UI details or one caller's internal workflow.
 
-### Bước 5: Bảo vệ hành vi bằng các kiểm thử có ý nghĩa
+### Step 5: Protect Behavior with Meaningful Tests
 
-Kiểm thử giá trị biên, điều kiện đặc biệt và kết quả dự kiến bằng kỳ vọng độc lập với mã cài đặt. Với tác dụng phụ, kiểm tra thêm số lần, thứ tự và trạng thái sau lỗi nếu chúng thuộc hợp đồng.
+Test boundary values, special cases, and expected outcomes derived independently from implementation code. For side effects, also verify call counts, ordering, and post-error state if part of the contract.
 
-### Bước 6: Chuyển từng nơi sử dụng sang quy tắc chung
+### Step 6: Migrate Callers Incrementally to the Shared Rule
 
-Kiểm tra rằng mỗi nơi truyền **cùng loại dữ liệu** và dùng đúng kết quả. Không gộp nhầm tổng tiền trước giảm giá với tổng tiền sau giảm giá, hoặc áp dụng chính sách hiện tại cho dữ liệu lịch sử.
+Verify each caller passes **the same kind of data** and uses the result properly. Do not confuse pre-discount subtotal with post-discount subtotal, or apply current policy to historical data.
 
-### Bước 7: Xóa bản quy tắc cũ sau khi đối chiếu
+### Step 7: Remove Old Rule Copies After Verification
 
-Khi mọi nơi đã chuyển thành công, xóa những hằng số, nhánh xử lý hoặc cấu hình cũ không còn là nguồn có thẩm quyền. Nếu còn cần bản sao do ranh giới triển khai, phải xác định cơ chế đồng bộ và kiểm tra sự tương thích, thay vì để hai nguồn độc lập không được quản lý.
+Once all callers have migrated successfully, remove obsolete constants, branches, or configs that are no longer authoritative. Where copies must remain due to deployment boundaries, define synchronization mechanisms and compatibility checks instead of leaving unmanaged duplicates.
 
-Một sơ đồ quyết định gọn:
+A concise decision diagram:
 
 ```mermaid
 flowchart TD
-    A["Phát hiện hai đoạn mã giống nhau"] --> B{"Cùng một tri thức/hợp đồng?"}
-    B -->|Không| C["Giữ riêng; đặt tên theo ngữ nghĩa từng miền"]
-    B -->|Có| D{"Có cùng nguồn sở hữu và lý do thay đổi?"}
-    D -->|Chưa rõ| E["Làm rõ quy tắc, dữ liệu và vòng đời"]
-    D -->|Có| F["Chọn ranh giới dùng chung phù hợp"]
+    A["Spot two similar snippets"] --> B{"Same knowledge/contract?"}
+    B -->|No| C["Keep separate; name per domain semantics"]
+    B -->|Yes| D{"Same owner and reason to change?"}
+    D -->|Unclear| E["Clarify rules, data, and lifecycle"]
+    D -->|Yes| F["Choose fitting shared boundary"]
     E --> B
-    F --> G["Kiểm thử hợp đồng và chuyển nơi sử dụng"]
-    G --> H["Bỏ biểu diễn cũ hoặc quản lý bản sao có chủ đích"]
+    F --> G["Test contract and migrate callers"]
+    G --> H["Remove old representations or manage copies intentionally"]
 ```
 
-**Không có số lần lặp bắt buộc** trước khi được phép trích hàm. Quy tắc kinh nghiệm “đợi tới lần lặp thứ ba” có thể giúp tránh trừu tượng hóa quá sớm, nhưng nếu hai nơi đã biểu diễn cùng một chính sách tiền bạc quan trọng, chờ thêm bản sao thứ ba không làm hệ thống an toàn hơn. Ngược lại, hai đoạn đơn giản có khả năng thay đổi độc lập có thể nên tiếp tục nằm riêng.
+**There is no mandatory repetition count** before extracting a function. Rules of thumb like "wait until the third repetition" can prevent premature abstraction, yet if two places already implement an important monetary policy, waiting for a third copy does not make the system safer. Conversely, two simple snippets likely to evolve independently may belong separate.
 
-## 10. Kiểm thử và review sau khi loại trùng tri thức
+## 10. Testing and Reviewing After Eliminating Knowledge Duplication
 
-Sau một refactor DRY, đừng chỉ kiểm tra hai phương thức có dùng chung helper hay không. Cần xác minh **hợp đồng quan sát được**:
+After a DRY refactor, do not merely check whether two methods call the same helper. Verify **observable contracts**:
 
-| Điều cần kiểm tra | Ví dụ câu hỏi |
+| What to Check | Example Question |
 | --- | --- |
-| Quy tắc dùng chung | Ngưỡng 500.000 VND và cách tính phí có một nơi sở hữu rõ không? |
-| Ngữ nghĩa đầu vào | Mọi nơi đều truyền tổng tiền **sau giảm giá** tính bằng VND không? |
-| Trường hợp biên | 499.999 và 500.000 VND cho kết quả chính xác không? |
-| Các biến thể hợp lệ | Giao nhanh có bị miễn phí ngoài ý muốn không? |
-| Tính độc lập của kiểm thử | Kỳ vọng được viết từ đặc tả hay lấy lại từ hằng số cần kiểm tra? |
-| Tác dụng phụ và ngoại lệ | Refactor có đổi cách báo lỗi hoặc thời điểm cập nhật trạng thái không? |
-| Hướng phụ thuộc | Lớp chính sách có import thành phần UI hay phụ thuộc vòng không? |
-| Dữ liệu lịch sử | Có vô tình tính lại giao dịch đã chốt bằng chính sách mới không? |
-| Ranh giới triển khai | Các dịch vụ khác phiên bản xử lý tương thích thế nào? |
+| Shared rule | Is the 500,000 VND threshold and fee formula owned in one clear place? |
+| Input semantics | Do all callers pass the **post-discount** subtotal in VND? |
+| Boundary cases | Do 499,999 and 500,000 VND yield exact expected outputs? |
+| Valid variants | Is express shipping accidentally getting free shipping? |
+| Test independence | Are expectations written from specs rather than pulled from the constant under test? |
+| Side effects and exceptions | Did refactoring alter error reporting or state-update timing? |
+| Dependency direction | Does the policy class import UI components or form cycles? |
+| Historical data | Are finalized transactions accidentally recalculated under the new policy? |
+| Deployment boundaries | How do services on different versions maintain compatibility? |
 
-Khi một chính sách thực sự được dùng chung, mỗi thay đổi cần xem xét **phạm vi ảnh hưởng mới**. Tập trung hóa giảm số nơi phải sửa quy tắc nhưng cũng làm một lỗi trong thành phần chung lan tới nhiều luồng. Kiểm thử hợp đồng và một số luồng tích hợp quan trọng giúp đánh giá rủi ro này.
+When a policy is genuinely shared, every change must assess the **new blast radius**. Centralization cuts the number of places to edit a rule, yet also means a bug in the shared component propagates across all flows. Contract tests and key integration tests help manage this risk.
 
-## 11. Những ngộ nhận thường gặp
+## 11. Common Misconceptions
 
-### “Có hai đoạn code giống nhau là vi phạm DRY”
+### "Two similar-looking code snippets violate DRY"
 
-Không nhất thiết. Nếu hai đoạn đại diện cho hai quy tắc độc lập, trích chung có thể tạo coupling và khiến các nhóm phải phối hợp mỗi khi một quy tắc thay đổi.
+Not necessarily. If both snippets represent independent rules, merging them creates coupling and forces teams to coordinate whenever either rule changes.
 
-### “Chỉ có một hàm tính toán là hệ thống đã có một nguồn sự thật”
+### "Having only one calculation function means the system has one source of truth"
 
-Chưa đủ nếu frontend, truy vấn SQL hoặc batch job vẫn tự tính lại cùng một chính sách theo cách riêng. Cần xác định mọi biểu diễn cùng tri thức và chiến lược đồng bộ tại những ranh giới không thể chia sẻ code.
+Insufficient if frontend, SQL queries, or batch jobs still recalculate the same policy independently. Identify every representation of the knowledge and establish sync strategies across boundaries that cannot share code.
 
-### “Muốn DRY thì dữ liệu dẫn xuất nào cũng phải bỏ”
+### "To stay DRY, every derived value must be dropped"
 
-Ảnh chụp đơn giá, phí và thuế tại thời điểm giao dịch là dữ liệu có ý nghĩa riêng. Xóa giá trị đã chốt để tính lại từ quy tắc hiện tại có thể làm sai hóa đơn và báo cáo lịch sử.
+Snapshots of unit prices, fees, and taxes at transaction time carry distinct historical meaning. Deleting finalized values to recompute from current rules corrupts invoices and historical reports.
 
-### “Dùng chung càng nhiều lớp càng dễ bảo trì”
+### "Sharing more classes makes maintenance easier"
 
-Một thư viện chứa mọi quy tắc từ nhiều miền có thể trở thành điểm phụ thuộc lớn và khiến thay đổi nhỏ ảnh hưởng rộng. Hãy chia sẻ tại **ranh giới tri thức thực sự chung**, giữ phần khác biệt ở đúng nơi sở hữu.
+A library containing rules from many domains becomes a heavy dependency hub where small changes have wide impact. Share at **genuinely shared knowledge boundaries**, keeping divergent logic with its proper owners.
 
-### “Có một helper chung thì không cần kiểm thử ở nơi gọi”
+### "Once a shared helper exists, callers don't need tests"
 
-Kiểm thử helper chỉ chứng minh helper đáp ứng những trường hợp đã kiểm tra. Một nơi gọi vẫn có thể truyền sai tiền tệ, nhầm trạng thái hoặc dùng phí sai thời điểm; kiểm thử tích hợp vẫn cần thiết khi rủi ro có ý nghĩa.
+Testing the helper proves only that the helper handles tested inputs. Callers can still pass the wrong currency, wrong state, or apply fees at the wrong time; integration tests remain essential where risk warrants.
 
-### “Hai bản cài đặt phải bị xóa hết, kể cả ở hệ thống độc lập”
+### "Duplicate implementations must be deleted everywhere, even across independent systems"
 
-Đôi khi triển khai độc lập, bảo mật hoặc độ sẵn sàng yêu cầu nhiều bản sao có kiểm soát. Khi đó DRY hướng tới **một hợp đồng có thẩm quyền và cơ chế bảo đảm nhất quán**, không nhất thiết là một tệp code duy nhất.
+Sometimes independent deployment, security, or availability requires controlled copies. In those cases, DRY aims for **an authoritative contract and consistency guarantees**, not necessarily a single source file.
 
-## 12. Bài tập áp dụng
+## 12. Applied Exercise
 
-Một ứng dụng có ba thành phần:
+An application has three components:
 
-1. `CheckoutService` tính phí vận chuyển tiêu chuẩn bằng `0` nếu tổng tiền **sau giảm giá** từ 500.000 VND, nếu thấp hơn thì 30.000 VND.
-2. `AdminPreviewService` cũng tính phí theo đúng quy tắc trên để xem trước **đơn chưa chốt**.
-3. `InvoiceHistoryService` đọc phí vận chuyển đã thu của **đơn cũ**. Hiện tại đôi khi phí này cũng bằng 0 hoặc 30.000 VND.
+1. `CheckoutService` sets standard shipping fee to `0` if the **post-discount** subtotal is at least 500,000 VND, otherwise 30,000 VND.
+2. `AdminPreviewService` calculates fees using the exact same rule to preview **unfinalized orders**.
+3. `InvoiceHistoryService` reads shipping fees already charged on **past orders**. Currently those fees also happen to be 0 or 30,000 VND.
 
-Đồng thời có hai phương thức:
+At the same time, there are two methods:
 
 ```java
 String normalizePromoCode(String raw) {
@@ -521,20 +521,20 @@ String normalizeBinLocationCode(String raw) {
 }
 ```
 
-Nhóm kinh doanh dự kiến thay ngưỡng giao hàng tiêu chuẩn lên 600.000 VND, còn nhóm kho không có kế hoạch thay cách viết mã vị trí hàng.
+The business team plans to raise the standard free-shipping threshold to 600,000 VND, while the warehouse team has no plans to change bin location code formatting.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Chỉ ra những nơi đang **trùng tri thức**, những nơi chỉ **giống kết quả** hoặc **giống cú pháp**. Giải thích lý do.
-2. Đề xuất thành phần có quyền sở hữu chính sách tính phí, hợp đồng của nó và dữ liệu mà các luồng phải truyền vào.
-3. Nêu cách giữ đúng phí đã chốt của hóa đơn cũ khi quy tắc hiện tại đổi.
-4. Quyết định có nên trích hai phương thức `normalize...` thành một helper không. Những bằng chứng nào sẽ khiến bạn đổi quyết định?
-5. Viết các trường hợp kiểm thử cho ngưỡng mới: **599.999 VND**, **600.000 VND**, giao nhanh và đầu vào âm; thêm một kiểm thử nơi gọi sử dụng đúng tổng tiền sau giảm giá.
-6. Nếu checkout chạy ở backend còn ứng dụng di động hiển thị phí ước tính, mô tả cách thiết kế để thông tin hiển thị không được xem là giá chốt và backend vẫn là bên xác nhận phí phải thu.
-7. Vẽ sơ đồ phụ thuộc sau refactor, xác định nơi được sửa khi chính sách đổi lần tiếp theo và những thành phần không nên bị ảnh hưởng.
+1. Identify which places are **duplicating knowledge**, which merely **look similar in output**, and which only **share syntax**. Explain why.
+2. Propose the component that should own the fee policy, its contract, and the data each flow must pass in.
+3. Explain how to preserve accurate finalized fees on old invoices when the current rule changes.
+4. Decide whether to extract the two `normalize...` methods into one helper. What evidence would change your decision?
+5. Write test cases for the new threshold: **599,999 VND**, **600,000 VND**, express delivery, and negative input; add a test verifying a caller passes the post-discount subtotal.
+6. If checkout runs on backend while a mobile app displays an estimated fee, describe how to design it so displayed estimates are not treated as final prices and backend remains authoritative for the charged fee.
+7. Draw the post-refactor dependency diagram, identifying what gets edited on the next policy change and which components should remain unaffected.
 
-Một lời giải tốt không nhất thiết có ít tệp Java nhất. Nó phải chỉ rõ **tri thức nào là chung, ai có thẩm quyền thay đổi, cách người dùng chung tiếp cận tri thức đó và chỗ nào cần giữ độc lập**.
+A good solution does not necessarily have the fewest Java files. It must clearly identify **which knowledge is shared, who has authority to change it, how consumers access that knowledge, and what should remain independent**.
 
-## Ghi nhớ
+## Key Takeaways
 
-DRY nhằm loại bỏ **nhiều biểu diễn độc lập của cùng một tri thức cần giữ nhất quán**. Đừng gộp hai đoạn mã chỉ vì chúng giống nhau hôm nay; trước tiên hãy xác nhận chúng có cùng hợp đồng, cùng chủ sở hữu và cùng lý do thay đổi. Khi tri thức thực sự chung, hãy đặt nó tại ranh giới phù hợp, bảo vệ bằng kiểm thử có ý nghĩa và làm rõ hướng phụ thuộc. Thiết kế tốt giúp một thay đổi nghiệp vụ được thực hiện đúng nơi, trong khi những quy tắc độc lập vẫn có quyền phát triển theo nhu cầu riêng.
+DRY aims to eliminate **multiple independent representations of the same knowledge that must stay consistent**. Do not merge two code snippets just because they look alike today; first verify they share a contract, an owner, and a reason to change. When knowledge is truly shared, place it at a fitting boundary, guard it with meaningful tests, and clarify dependency direction. Good design enables a business change to happen in the right place while independent rules remain free to evolve according to their own needs.

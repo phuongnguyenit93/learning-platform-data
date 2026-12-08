@@ -1,506 +1,505 @@
-# Lựa chọn sản phẩm công việc cần rà soát trước khi thực thi
+# Selecting Work Products for Review Before Execution
 
-Kiểm thử tĩnh giúp phát hiện điểm không rõ ràng, mâu thuẫn, thiếu sót và lỗi tiềm ẩn trong sản phẩm công việc trước khi phần mềm được thực thi. Sản phẩm công việc có thể là yêu cầu, câu chuyện người dùng, tiêu chí chấp nhận, thiết kế, mô hình dữ liệu, hợp đồng API, mã nguồn, kịch bản kiểm thử, dữ liệu kiểm thử hoặc cấu hình triển khai. Rà soát đúng tài liệu vào đúng thời điểm có thể ngăn lỗi lan sang các giai đoạn sau, giảm chi phí sửa chữa và tạo cơ sở đáng tin cậy cho kiểm thử động.
+Static testing helps uncover ambiguities, contradictions, omissions, and latent defects in work products before the software is executed. Work products can be requirements, user stories, acceptance criteria, designs, data models, API contracts, source code, test scripts, test data, or deployment configurations. Reviewing the right document at the right time can prevent defects from propagating to later stages, reduce rework costs, and establish a reliable foundation for dynamic testing.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, nhóm cần lựa chọn sản phẩm công việc dựa trên mục tiêu xác thực, rủi ro, mức độ thay đổi và khả năng phát hiện lỗi. Không phải mọi tài liệu đều cần cùng hình thức hoặc mức độ rà soát. Một quyết định tốt giải thích được sản phẩm nào cần rà soát, vì sao, ai tham gia, kiểm tra điều gì và bằng chứng nào cho thấy vấn đề đã được xử lý.
+Within the scope of **VALIDATION_TESTING_STRATEGY**, the team needs to select work products based on validation goals, risk, degree of change, and defect-detection capability. Not every document requires the same review type or level of rigor. A sound decision explains which products need to be reviewed, why, who participates, what is checked, and what evidence shows that issues have been addressed.
 
-## 1. Hiểu sản phẩm công việc và kiểm thử tĩnh
+## 1. Understanding Work Products and Static Testing
 
-### Sản phẩm công việc là gì?
+### What is a work product?
 
-Sản phẩm công việc (work product) là bất kỳ đầu ra nào được tạo ra trong quá trình xác định, thiết kế, xây dựng, kiểm thử, triển khai hoặc vận hành sản phẩm. Nó có thể là tài liệu, mô hình, mã, cấu hình, dữ liệu hoặc kết quả phân tích.
+A work product is any output created during the definition, design, construction, testing, deployment, or operation of a product. It can be a document, model, code, configuration, data, or analysis result.
 
-Một số nhóm sản phẩm công việc thường gặp:
+Some common groups of work products include:
 
-| Giai đoạn | Sản phẩm công việc | Ví dụ |
+| Stage | Work product | Examples |
 |---|---|---|
-| Khám phá và yêu cầu | Mục tiêu, yêu cầu, user story, tiêu chí chấp nhận | Quy tắc nghiệp vụ, luồng người dùng, điều kiện hoàn thành |
-| Phân tích và thiết kế | Kiến trúc, sơ đồ luồng, thiết kế giao diện, mô hình dữ liệu | Sequence diagram, ERD, prototype, phân quyền |
-| Tích hợp | Đặc tả API, schema, hợp đồng sự kiện, cấu hình kết nối | OpenAPI, JSON schema, webhook contract |
-| Phát triển | Mã nguồn, migration, script, cấu hình | Pull request, truy vấn SQL, feature flag |
-| Kiểm thử | Chiến lược, kế hoạch, test case, checklist, dữ liệu | Test charter, test oracle, test data set |
-| Phát hành và vận hành | Runbook, hướng dẫn triển khai, cảnh báo, tài liệu hỗ trợ | Kế hoạch rollback, dashboard, hướng dẫn xử lý sự cố |
+| Discovery and requirements | Goals, requirements, user stories, acceptance criteria | Business rules, user flows, completion conditions |
+| Analysis and design | Architecture, flow diagrams, interface designs, data models | Sequence diagrams, ERDs, prototypes, access control |
+| Integration | API specifications, schemas, event contracts, connection configurations | OpenAPI, JSON schema, webhook contracts |
+| Development | Source code, migrations, scripts, configurations | Pull requests, SQL queries, feature flags |
+| Testing | Strategies, plans, test cases, checklists, data | Test charters, test oracles, test data sets |
+| Release and operations | Runbooks, deployment guides, alerts, support documentation | Rollback plans, dashboards, incident handling guides |
 
-Một sản phẩm công việc có thể được dùng bởi nhiều nhóm. Ví dụ, tiêu chí chấp nhận vừa định hướng phát triển vừa là cơ sở để thiết kế kiểm thử và nghiệm thu. Vì vậy, lỗi trong một tài liệu nền tảng có thể lan đến nhiều đầu ra khác.
+A single work product can be used by multiple teams. For example, acceptance criteria both guide development and serve as the basis for test design and acceptance. Therefore, a defect in a foundational document can propagate to many other outputs.
 
-### Kiểm thử tĩnh là gì?
+### What is static testing?
 
-Kiểm thử tĩnh đánh giá sản phẩm công việc mà không cần thực thi phần mềm đang được kiểm tra. Hoạt động này có thể bao gồm:
+Static testing evaluates work products without executing the software under test. This activity can include:
 
-- Rà soát thủ công tài liệu, mô hình, mã nguồn hoặc cấu hình.
-- Walkthrough để tác giả trình bày nội dung và người tham gia cùng phân tích.
-- Technical review hoặc inspection theo quy trình có cấu trúc.
-- Phân tích tĩnh mã nguồn bằng công cụ để phát hiện mẫu lỗi, vấn đề chất lượng hoặc rủi ro bảo mật.
-- Kiểm tra định dạng, schema, quy tắc và tính nhất quán tự động.
+- Manual review of documents, models, source code, or configurations.
+- Walkthroughs where the author presents the content and participants analyze it together.
+- Technical reviews or inspections following a structured process.
+- Static source code analysis using tools to detect defect patterns, quality issues, or security risks.
+- Automated checks of formatting, schemas, rules, and consistency.
 
-Kiểm thử tĩnh có thể bắt đầu từ yêu cầu và tiếp tục trong suốt vòng đời phát triển. Nó giúp phát hiện lỗi trước khi tạo bản chạy, dữ liệu thực hoặc môi trường tích hợp.
+Static testing can begin at the requirements stage and continue throughout the development lifecycle. It helps detect defects before creating executable builds, real data, or integration environments.
 
-### Phân biệt kiểm thử tĩnh và kiểm thử động
+### Distinguishing static testing and dynamic testing
 
-| Khía cạnh | Kiểm thử tĩnh | Kiểm thử động |
+| Aspect | Static testing | Dynamic testing |
 |---|---|---|
-| Đối tượng | Sản phẩm công việc và cấu trúc của nó | Phần mềm đang thực thi |
-| Cách thực hiện | Đọc, phân tích, kiểm tra quy tắc hoặc dùng công cụ phân tích | Chạy phần mềm với đầu vào và quan sát kết quả |
-| Thời điểm | Có thể thực hiện ngay khi sản phẩm công việc được tạo | Khi có thành phần có thể chạy trong môi trường phù hợp |
-| Ví dụ | Rà soát yêu cầu, code review, phân tích tĩnh | Unit test, API test, system test, UAT |
-| Loại vấn đề thường phát hiện | Mơ hồ, thiếu yêu cầu, mâu thuẫn, sai cấu trúc, code smell, luồng dữ liệu nguy hiểm | Hành vi sai khi chạy, lỗi tích hợp, hiệu năng, lỗi phụ thuộc môi trường |
-| Giới hạn | Không chứng minh hành vi thực tế của hệ thống | Có thể không bao phủ mọi đường đi hoặc mọi trạng thái |
+| Subject | Work products and their structure | Executing software |
+| Method | Reading, analyzing, checking rules, or using analysis tools | Running software with inputs and observing results |
+| Timing | Can be performed as soon as a work product is created | When an executable component exists in a suitable environment |
+| Examples | Requirements review, code review, static analysis | Unit tests, API tests, system tests, UAT |
+| Types of issues commonly detected | Ambiguity, missing requirements, contradictions, structural errors, code smells, dangerous data flows | Incorrect runtime behavior, integration errors, performance issues, environment-dependent failures |
+| Limitations | Does not prove actual runtime behavior of the system | May not cover every path or every state |
 
-Hai cách tiếp cận bổ trợ cho nhau. Một yêu cầu rõ ràng vẫn có thể được triển khai sai; mã nguồn không có cảnh báo phân tích tĩnh vẫn có thể hoạt động sai trong môi trường thực tế. Rà soát tĩnh không thay thế kiểm thử động, và kiểm thử động cũng không thể bù hoàn toàn cho yêu cầu thiếu hoặc mơ hồ.
+The two approaches complement each other. A clear requirement can still be implemented incorrectly; source code with no static analysis warnings can still behave incorrectly in a real environment. Static review does not replace dynamic testing, and dynamic testing cannot fully compensate for missing or ambiguous requirements.
 
-## 2. Vì sao phải lựa chọn sản phẩm công việc để rà soát
+## 2. Why Work Products Must Be Selected for Review
 
-### Tối ưu thời điểm phát hiện lỗi
+### Optimizing defect detection timing
 
-Chi phí sửa lỗi thường tăng khi lỗi đã lan sang nhiều sản phẩm công việc hoặc được phát hiện sau khi triển khai. Ví dụ, nếu quy tắc tính phí sai ngay trong yêu cầu, nhóm có thể sửa tiêu chí và thiết kế trước khi viết mã. Nếu chỉ phát hiện sau khi đã xây dựng, tích hợp, tạo dữ liệu và kiểm thử, phạm vi sửa chữa có thể lớn hơn.
+The cost of fixing a defect usually increases once the defect has propagated to multiple work products or is discovered after deployment. For example, if a fee-calculation rule is wrong in the requirements, the team can fix the criteria and design before writing code. If it is only discovered after building, integrating, creating data, and testing, the scope of rework can be much larger.
 
-Rà soát sớm giúp:
+Early review helps:
 
-- Làm rõ mục tiêu và tiêu chí trước khi triển khai.
-- Phát hiện mâu thuẫn giữa yêu cầu, thiết kế và hợp đồng.
-- Giảm việc viết lại mã hoặc kịch bản do hiểu sai.
-- Phát hiện sớm rủi ro bảo mật, quyền riêng tư và vận hành.
-- Tạo cơ sở truy vết từ nhu cầu đến kiểm thử và nghiệm thu.
+- Clarify goals and criteria before implementation.
+- Detect contradictions between requirements, designs, and contracts.
+- Reduce rewriting code or scripts due to misunderstandings.
+- Detect security, privacy, and operational risks early.
+- Establish traceability from needs to testing and acceptance.
 
-### Tập trung vào nơi có nguy cơ và tác động lớn
+### Focusing on areas with high risk and impact
 
-Nguồn lực rà soát có giới hạn. Nếu mọi tài liệu đều được rà soát cùng độ sâu, nhóm có thể tốn thời gian vào đầu ra ít quan trọng trong khi sản phẩm có rủi ro cao chưa được xem xét.
+Review resources are limited. If every document is reviewed to the same depth, the team may spend time on low-importance outputs while high-risk products remain unexamined.
 
-Các yếu tố làm tăng nhu cầu rà soát gồm:
+Factors that increase the need for review include:
 
-- Sai sót có thể gây hậu quả nghiêm trọng cho người dùng hoặc doanh nghiệp.
-- Sản phẩm công việc là đầu vào cho nhiều nhóm hoặc nhiều giai đoạn.
-- Nội dung phức tạp, mới, khó hiểu hoặc có nhiều giả định.
-- Có thay đổi lớn về yêu cầu, kiến trúc, dữ liệu hoặc phụ thuộc.
-- Đầu ra liên quan đến tiền, quyền truy cập, dữ liệu nhạy cảm, an toàn hoặc nghĩa vụ.
-- Lỗi khó phát hiện bằng kiểm thử động hoặc khó khôi phục sau khi phát hành.
+- Errors can cause serious consequences for users or the business.
+- The work product is an input for multiple teams or multiple stages.
+- The content is complex, novel, hard to understand, or relies on many assumptions.
+- There are major changes to requirements, architecture, data, or dependencies.
+- The output involves money, access permissions, sensitive data, safety, or compliance obligations.
+- Defects are hard to detect via dynamic testing or hard to recover from after release.
 
-### Rà soát theo mục tiêu xác thực
+### Reviewing by validation objective
 
-Không phải sản phẩm công việc nào cũng cần được rà soát để tìm cùng một loại vấn đề. Ví dụ:
+Not every work product needs to be reviewed to find the same type of issue. For example:
 
-- Rà soát yêu cầu nhằm phát hiện mơ hồ, thiếu điều kiện, mâu thuẫn và tiêu chí không đo được.
-- Rà soát thiết kế nhằm phát hiện thiếu luồng, điểm lỗi, ranh giới trách nhiệm và vấn đề kiến trúc.
-- Rà soát hợp đồng API nhằm phát hiện sai schema, ngữ nghĩa dữ liệu và quy tắc lỗi.
-- Rà soát mã nguồn nhằm phát hiện lỗi logic dễ thấy, độ phức tạp, vấn đề bảo mật và vi phạm quy ước.
-- Rà soát test case nhằm phát hiện thiếu tình huống, oracle không rõ và dữ liệu không phù hợp.
-- Rà soát runbook nhằm phát hiện bước vận hành thiếu, điều kiện rollback mơ hồ và thiếu đầu mối hỗ trợ.
+- Requirements review aims to detect ambiguity, missing conditions, contradictions, and unmeasurable criteria.
+- Design review aims to detect missing flows, failure points, responsibility boundaries, and architectural issues.
+- API contract review aims to detect schema errors, data semantics issues, and error rules.
+- Source code review aims to detect obvious logic errors, complexity, security issues, and convention violations.
+- Test case review aims to detect missing scenarios, unclear oracles, and unsuitable data.
+- Runbook review aims to detect missing operational steps, ambiguous rollback conditions, and missing support contacts.
 
-Mục tiêu rà soát phải gắn với sản phẩm công việc và rủi ro cụ thể, thay vì chỉ yêu cầu người tham gia “đọc qua xem có vấn đề không”.
+Review objectives must be tied to the specific work product and risks, rather than simply asking participants to "read through it and see if there are any issues."
 
-## 3. Xác định tiêu chí lựa chọn
+## 3. Defining Selection Criteria
 
-### Đánh giá mức độ quan trọng đối với sản phẩm
+### Assessing importance to the product
 
-Trước tiên, xác định sản phẩm công việc có ảnh hưởng thế nào đến mục tiêu và hành trình:
+First, determine how the work product affects goals and user journeys:
 
-- Có mô tả hoặc quyết định một hành trình cốt lõi không?
-- Có định nghĩa quy tắc nghiệp vụ, dữ liệu hoặc quyền quan trọng không?
-- Có ảnh hưởng đến nhiều thành phần hoặc nhóm sở hữu không?
-- Có được dùng làm cơ sở cho phát triển, kiểm thử, nghiệm thu hoặc vận hành không?
-- Nếu sai, phạm vi ảnh hưởng sẽ là một thành phần hay toàn bộ sản phẩm?
+- Does it describe or determine a core journey?
+- Does it define critical business rules, data, or permissions?
+- Does it affect multiple components or owning teams?
+- Is it used as a basis for development, testing, acceptance, or operations?
+- If it is wrong, will the impact scope be a single component or the entire product?
 
-Sản phẩm công việc nền tảng thường đáng được ưu tiên vì sai sót của nó có thể lan truyền. Ví dụ, mô hình quyền truy cập sai có thể ảnh hưởng đến API, giao diện, dữ liệu và test case.
+Foundational work products generally deserve priority because errors in them can propagate. For example, an incorrect access-control model can affect APIs, interfaces, data, and test cases.
 
-### Đánh giá khả năng và mức độ hậu quả của lỗi
+### Assessing the likelihood and consequence of defects
 
-Dùng cách đánh giá rủi ro đã thống nhất trong nhóm. Hãy xem xét:
+Use the risk assessment method agreed upon by the team. Consider:
 
-- Khả năng sản phẩm công việc chứa lỗi hoặc thiếu sót.
-- Mức tác động nếu lỗi không được phát hiện.
-- Khả năng phát hiện lỗi bằng phương pháp khác.
-- Mức độ khó khôi phục hoặc sửa sau khi sử dụng.
-- Mức độ không chắc chắn của bằng chứng hiện có.
+- The likelihood that the work product contains defects or omissions.
+- The impact if a defect goes undetected.
+- The ability to detect the defect using other methods.
+- How difficult it is to recover or fix after use.
+- The level of uncertainty in existing evidence.
 
-Không cần chấm điểm phức tạp cho mọi sản phẩm. Với các đầu ra nhỏ, checklist đơn giản có thể đủ. Với yêu cầu hoặc thiết kế có ảnh hưởng đến dữ liệu nhạy cảm, thanh toán hay quyền truy cập, cần đánh giá sâu hơn và có chuyên gia phù hợp.
+Complex scoring is not needed for every product. For small outputs, a simple checklist may suffice. For requirements or designs affecting sensitive data, payments, or access control, deeper evaluation and appropriate specialists are needed.
 
-### Đánh giá độ phức tạp và tính mới
+### Assessing complexity and novelty
 
-Sản phẩm công việc cần rà soát kỹ hơn khi có một hoặc nhiều đặc điểm:
+A work product requires more thorough review when it has one or more of the following characteristics:
 
-- Công nghệ, kiến trúc hoặc mô hình nghiệp vụ mới.
-- Nhiều trạng thái, điều kiện và nhánh ngoại lệ.
-- Nhiều nhóm cùng sở hữu hoặc phụ thuộc vào dịch vụ bên ngoài.
-- Quy tắc dữ liệu hoặc quyền phức tạp.
-- Tài liệu được tạo từ giả định chưa được xác minh.
-- Người thực hiện thiếu kinh nghiệm với miền nghiệp vụ hoặc công nghệ.
+- New technology, architecture, or business model.
+- Many states, conditions, and exception branches.
+- Joint ownership by multiple teams or dependencies on external services.
+- Complex data rules or permissions.
+- Documentation created from unverified assumptions.
+- Authors lacking experience with the business domain or technology.
 
-Tính mới không tự động đồng nghĩa với rủi ro cao, nhưng làm giảm mức tin cậy của kinh nghiệm và dữ liệu lịch sử. Nhóm nên xem xét thêm bằng chứng và mời người có chuyên môn phù hợp.
+Novelty does not automatically mean high risk, but it lowers confidence in past experience and historical data. The team should examine additional evidence and invite people with appropriate expertise.
 
-### Đánh giá mức độ thay đổi
+### Assessing the degree of change
 
-Một sản phẩm đã được rà soát trước đó vẫn có thể cần rà soát lại khi thay đổi đáng kể. Các dấu hiệu gồm:
+A product that was reviewed previously may still need re-review when it changes significantly. Indicators include:
 
-- Thay đổi yêu cầu hoặc tiêu chí chấp nhận.
-- Thay đổi cấu trúc dữ liệu, API hoặc schema sự kiện.
-- Thay đổi thuật toán, quyền hoặc luồng nghiệp vụ.
-- Thay đổi nhà cung cấp, phiên bản hoặc cấu hình tích hợp.
-- Sửa lỗi nghiêm trọng hoặc tái cấu trúc khu vực nhạy cảm.
-- Thay đổi ảnh hưởng đến tài liệu, hướng dẫn hoặc quy trình vận hành.
+- Changes to requirements or acceptance criteria.
+- Changes to data structures, APIs, or event schemas.
+- Changes to algorithms, permissions, or business flows.
+- Changes to providers, versions, or integration configurations.
+- Critical bug fixes or refactoring of sensitive areas.
+- Changes affecting documentation, guides, or operational procedures.
 
-Phạm vi rà soát lại nên dựa trên phần thay đổi và các sản phẩm phụ thuộc. Không nhất thiết lặp lại toàn bộ review nếu thay đổi nhỏ, nhưng phải kiểm tra tác động lan truyền và các liên kết liên quan.
+The re-review scope should be based on the changed parts and dependent products. It is not always necessary to repeat the entire review if the change is small, but cascading impacts and related links must be checked.
 
-### Xem xét khả năng phát hiện bằng công cụ hoặc phương pháp khác
+### Considering detection capability by tools or other methods
 
-Một số lỗi dễ phát hiện tự động, chẳng hạn định dạng sai, schema không hợp lệ, vi phạm quy tắc lint hoặc tham chiếu bị thiếu. Một số vấn đề cần con người đánh giá, như yêu cầu có phù hợp nhu cầu, thông điệp có gây hiểu nhầm hay thiết kế có đáp ứng bối cảnh sử dụng.
+Some errors are easy to detect automatically, such as invalid formatting, invalid schemas, lint rule violations, or missing references. Some issues require human judgment, such as whether a requirement fits the need, whether a message is misleading, or whether a design fits the usage context.
 
-Lựa chọn sản phẩm và phương pháp rà soát cần xem xét:
+Selecting products and review methods should consider:
 
-- Công cụ có thể kiểm tra chính xác điều gì?
-- Công cụ có thể tạo cảnh báo sai hoặc bỏ sót loại lỗi nào?
-- Cần chuyên gia nào để diễn giải kết quả?
-- Có cần review thủ công bổ sung không?
-- Có thể dùng cùng một bằng chứng cho nhiều mục tiêu mà không làm giảm độ tin cậy không?
+- What can tools check accurately?
+- What false positives might tools generate, or what types of defects might they miss?
+- Which specialists are needed to interpret results?
+- Is additional manual review required?
+- Can the same evidence be used for multiple objectives without reducing reliability?
 
-Không nên xem việc công cụ chạy thành công là bằng chứng rằng toàn bộ sản phẩm công việc đã đúng.
+A successful tool run should not be treated as proof that the entire work product is correct.
 
-## 4. Các sản phẩm công việc thường nên được rà soát
+## 4. Work Products That Should Commonly Be Reviewed
 
-### Yêu cầu, user story và tiêu chí chấp nhận
+### Requirements, user stories, and acceptance criteria
 
-Đây là đầu vào quan trọng vì nó định hướng thiết kế, phát triển và kiểm thử. Nên rà soát khi yêu cầu mới được tạo, thay đổi đáng kể hoặc dùng làm cơ sở cho một hành trình quan trọng.
+This is a critical input because it guides design, development, and testing. It should be reviewed when requirements are newly created, significantly changed, or used as the basis for an important journey.
 
-Các điểm cần xem xét:
+Points to examine:
 
-- Mục tiêu và đối tượng người dùng có rõ không?
-- Phạm vi và điều kiện ngoài phạm vi có được nêu không?
-- Thuật ngữ có nhất quán và không gây nhiều cách hiểu không?
-- Quy tắc nghiệp vụ, điều kiện trước và trạng thái sau có đầy đủ không?
-- Trường hợp lỗi, ngoại lệ và quyền truy cập có được mô tả không?
-- Tiêu chí chấp nhận có quan sát và kiểm chứng được không?
-- Có mâu thuẫn với yêu cầu, chính sách hoặc luồng khác không?
+- Are the goals and target users clear?
+- Are scope and out-of-scope conditions stated?
+- Is terminology consistent and unambiguous?
+- Are business rules, preconditions, and postconditions complete?
+- Are error cases, exceptions, and access permissions described?
+- Are acceptance criteria observable and verifiable?
+- Are there contradictions with other requirements, policies, or flows?
 
-Ví dụ, yêu cầu “hệ thống gửi thông báo nhanh chóng” chưa thể kiểm thử nếu không định nghĩa loại thông báo, thời điểm bắt đầu tính, ngưỡng thời gian, điều kiện lỗi và cách xử lý khi nhà cung cấp không sẵn sàng.
+For example, a requirement stating "the system sends notifications quickly" cannot be tested without defining the notification type, measurement start point, time threshold, error conditions, and handling when the provider is unavailable.
 
-### Kiến trúc, thiết kế và mô hình dữ liệu
+### Architecture, design, and data models
 
-Rà soát các đầu ra này trước khi xây dựng giúp phát hiện quyết định có thể tạo ảnh hưởng rộng:
+Reviewing these outputs before building helps catch decisions that could have broad impact:
 
-- Thành phần và trách nhiệm có được phân chia rõ không?
-- Luồng dữ liệu và luồng điều khiển có đầy đủ không?
-- Ranh giới tin cậy, xác thực và phân quyền có được thể hiện không?
-- Có điểm lỗi đơn, phụ thuộc vòng hoặc đường đi không thể phục hồi không?
-- Mô hình dữ liệu có khóa, ràng buộc, tính duy nhất và quy tắc vòng đời phù hợp không?
-- Thiết kế có đáp ứng tải, khả năng mở rộng, quan sát và phục hồi cần thiết không?
-- Có tương thích với các hệ thống và phiên bản đang được hỗ trợ không?
+- Are components and responsibilities clearly separated?
+- Are data flows and control flows complete?
+- Are trust boundaries, authentication, and authorization represented?
+- Are there single points of failure, circular dependencies, or unrecoverable paths?
+- Does the data model have appropriate keys, constraints, uniqueness, and lifecycle rules?
+- Does the design meet required load, scalability, observability, and recovery needs?
+- Is it compatible with currently supported systems and versions?
 
-Với sơ đồ, cần kiểm tra cả tính chính xác và mức độ dễ hiểu. Một sơ đồ đẹp nhưng thiếu luồng lỗi hoặc ranh giới sở hữu vẫn không đủ làm căn cứ thiết kế kiểm thử.
+For diagrams, both accuracy and understandability must be checked. A clean-looking diagram that lacks error flows or ownership boundaries is still insufficient as a basis for test design.
 
-### Đặc tả API, schema và hợp đồng tích hợp
+### API specifications, schemas, and integration contracts
 
-Các sản phẩm này cần được rà soát trước khi nhóm tiêu thụ và cung cấp triển khai độc lập. Kiểm tra:
+These products must be reviewed before consuming and providing teams implement independently. Check:
 
-- Endpoint, phương thức, kiểu dữ liệu và trường bắt buộc.
-- Ngữ nghĩa của trường, đơn vị, múi giờ và giá trị mặc định.
-- Mã lỗi, điều kiện retry, timeout và giới hạn sử dụng.
-- Xác thực, phân quyền, phạm vi dữ liệu và cơ chế bảo vệ bí mật.
-- Idempotency, thứ tự sự kiện, webhook và xử lý trùng.
-- Quy tắc phiên bản, tương thích ngược và thông báo thay đổi.
-- Ví dụ request/response có nhất quán với schema không?
+- Endpoints, methods, data types, and required fields.
+- Field semantics, units, time zones, and default values.
+- Error codes, retry conditions, timeouts, and usage limits.
+- Authentication, authorization, data scope, and secret protection mechanisms.
+- Idempotency, event ordering, webhooks, and duplicate handling.
+- Versioning rules, backward compatibility, and change notifications.
+- Whether request/response examples are consistent with the schema.
 
-Một hợp đồng thiếu quy tắc timeout hoặc trạng thái bất đồng bộ có thể khiến hai nhóm triển khai đúng theo cách hiểu riêng nhưng không tương thích khi tích hợp.
+A contract missing timeout rules or asynchronous states can cause two teams to implement correctly according to their own interpretations yet fail to interoperate during integration.
 
-### Mã nguồn, migration và cấu hình
+### Source code, migrations, and configurations
 
-Rà soát mã nguồn trước khi hợp nhất hoặc phát hành có thể phát hiện lỗi logic, độ phức tạp, vấn đề bảo mật và rủi ro bảo trì. Các mục tiêu thường gồm:
+Reviewing source code before merging or releasing can uncover logic errors, complexity, security issues, and maintenance risks. Common objectives include:
 
-- Logic có đúng với yêu cầu và tiêu chí chấp nhận không?
-- Có xử lý đầu vào không tin cậy và dữ liệu biên không?
-- Quyền truy cập có được kiểm tra tại ranh giới phù hợp không?
-- Có nguy cơ lộ bí mật, dữ liệu cá nhân hoặc thông tin nhạy cảm trong log không?
-- Có xử lý lỗi, timeout, transaction và tài nguyên đúng cách không?
-- Migration có bảo toàn dữ liệu và có kế hoạch khôi phục phù hợp không?
-- Cấu hình có giá trị mặc định an toàn và không chứa bí mật không?
-- Mã có dễ hiểu, dễ kiểm thử và tuân thủ quy ước của dự án không?
+- Does the logic match requirements and acceptance criteria?
+- Are untrusted inputs and boundary data handled?
+- Are access permissions checked at appropriate boundaries?
+- Is there a risk of exposing secrets, personal data, or sensitive information in logs?
+- Are errors, timeouts, transactions, and resources handled properly?
+- Do migrations preserve data and have an appropriate recovery plan?
+- Do configurations have safe default values and contain no secrets?
+- Is the code readable, testable, and compliant with project conventions?
 
-Công cụ phân tích tĩnh, secret scanning, dependency scanning và lint có thể bổ sung cho review của con người. Kết quả công cụ cần được phân loại, xử lý false positive và liên kết với chính sách chất lượng.
+Static analysis tools, secret scanning, dependency scanning, and linting can supplement human review. Tool results need to be triaged, false positives handled, and linked to quality policies.
 
-### Kế hoạch, kịch bản và dữ liệu kiểm thử
+### Test plans, test cases, and test data
 
-Rà soát test plan và test case trước khi thực thi giúp tránh chạy một bộ kiểm thử thiếu mục tiêu hoặc không có oracle rõ ràng.
+Reviewing the test plan and test cases before execution helps avoid running a test suite that lacks clear objectives or clear oracles.
 
-Kiểm tra:
+Check:
 
-- Mục tiêu kiểm thử có liên kết với yêu cầu và rủi ro không?
-- Phạm vi, giả định, môi trường và phụ thuộc có rõ không?
-- Điều kiện trước, bước thực hiện và kết quả mong đợi có đủ cụ thể không?
-- Có tình huống bình thường, biên, lỗi và phục hồi phù hợp không?
-- Dữ liệu có đại diện và có thể tạo lại không?
-- Có tránh dùng dữ liệu nhạy cảm trái phép không?
-- Kết quả có thể quan sát, ghi nhận và truy vết không?
-- Tiêu chí dừng, đạt, thất bại và báo lỗi có thống nhất không?
+- Are test objectives linked to requirements and risks?
+- Are scope, assumptions, environments, and dependencies clear?
+- Are preconditions, execution steps, and expected results specific enough?
+- Are normal, boundary, error, and recovery scenarios appropriately covered?
+- Is the data representative and reproducible?
+- Is unauthorized use of sensitive data avoided?
+- Can results be observed, recorded, and traced?
+- Are stop, pass, fail, and bug-reporting criteria consistent?
 
-Một test case ghi “kiểm tra đăng nhập thành công” nhưng không nêu tài khoản, trạng thái, bước thực hiện hoặc điều kiện thành công sẽ khó thực thi nhất quán.
+A test case stating "verify successful login" without specifying the account, state, execution steps, or success conditions will be difficult to execute consistently.
 
-### Tài liệu phát hành, vận hành và hỗ trợ
+### Release, operations, and support documentation
 
-Rà soát các sản phẩm công việc vận hành trước khi bàn giao hoặc phát hành:
+Review operational work products before handover or release:
 
-- Hướng dẫn triển khai có đúng thứ tự và điều kiện không?
-- Cấu hình, secret và quyền được quản lý theo cách an toàn không?
-- Có quy trình rollback, backup và restore phù hợp không?
-- Dashboard và cảnh báo có chỉ ra tín hiệu cần hành động không?
-- Runbook có bước chẩn đoán, người liên hệ và điều kiện leo thang không?
-- Tài liệu hỗ trợ có mô tả trạng thái và cách khắc phục đúng không?
-- Có xác định cách xử lý dữ liệu tồn đọng, giao dịch không rõ kết quả hoặc sự cố phụ thuộc không?
+- Are deployment instructions in the right sequence with clear conditions?
+- Are configurations, secrets, and permissions managed securely?
+- Are appropriate rollback, backup, and restore procedures in place?
+- Do dashboards and alerts indicate actionable signals?
+- Do runbooks include diagnostic steps, contacts, and escalation conditions?
+- Does support documentation describe states and remediation steps accurately?
+- Are ways to handle backlogged data, transactions with unknown outcomes, or dependency incidents defined?
 
-Nếu sản phẩm có hành trình trọng yếu, thiếu runbook hoặc hướng dẫn phục hồi có thể biến một lỗi kỹ thuật có thể kiểm soát thành sự cố kéo dài.
+If a product has critical journeys, lacking a runbook or recovery guide can turn a controllable technical error into a prolonged incident.
 
-## 5. Ưu tiên sản phẩm công việc bằng ma trận lựa chọn
+## 5. Prioritizing Work Products with a Selection Matrix
 
-### Dùng tiêu chí thống nhất
+### Using consistent criteria
 
-Nhóm có thể chấm mức ưu tiên rà soát theo một số tiêu chí. Ví dụ thang 1–5:
+The team can score review priority according to several criteria. For example, on a 1–5 scale:
 
-| Tiêu chí | Câu hỏi định hướng |
+| Criterion | Guiding question |
 |---|---|
-| Tác động nếu sai | Lỗi trong sản phẩm này có thể gây hậu quả gì? |
-| Khả năng có lỗi | Nội dung có phức tạp, mới, mơ hồ hoặc từng có lỗi tương tự không? |
-| Mức độ thay đổi | Sản phẩm vừa thay đổi nhiều hoặc có phụ thuộc bị thay đổi không? |
-| Mức lan truyền | Bao nhiêu thành phần, nhóm hoặc tài liệu khác dựa vào nó? |
-| Khó phát hiện muộn | Nếu không rà soát bây giờ, lỗi có khó phát hiện hoặc khó sửa sau này không? |
+| Impact if wrong | What consequences could a defect in this product cause? |
+| Likelihood of defects | Is the content complex, novel, ambiguous, or historically defect-prone? |
+| Degree of change | Has the product changed significantly recently, or have its dependencies changed? |
+| Propagation level | How many other components, teams, or documents rely on it? |
+| Difficulty of late detection | If not reviewed now, will defects be hard to detect or fix later? |
 
-Có thể dùng tổng điểm hoặc ma trận để sắp xếp danh sách, nhưng cần định nghĩa mức điểm và ngưỡng. Không nên nhân hoặc cộng các thang thứ bậc rồi xem kết quả như xác suất chính xác. Điểm số chỉ hỗ trợ thảo luận và ra quyết định.
+A total score or matrix can be used to sort the list, but score levels and thresholds must be defined. Ordinal scales should not be multiplied or added and treated as exact probabilities. Scores only support discussion and decision-making.
 
-### Ví dụ ma trận ưu tiên
+### Example priority matrix
 
-| Sản phẩm công việc | Tác động nếu sai | Độ phức tạp/thay đổi | Mức lan truyền | Quyết định rà soát |
+| Work product | Impact if wrong | Complexity / change | Propagation level | Review decision |
 |---|---|---|---|---|
-| Quy tắc tính phí và thuế | Cao | Trung bình | Cao | Rà soát nghiệp vụ và kỹ thuật trước triển khai |
-| Mô hình quyền truy cập | Rất cao | Cao | Cao | Rà soát chuyên sâu với chủ sở hữu bảo mật |
-| Hợp đồng webhook thanh toán | Rất cao | Cao | Cao | Review liên nhóm và kiểm tra schema tự động |
-| Nội dung trợ giúp cho chức năng phụ | Thấp | Thấp | Thấp | Rà soát thông thường hoặc lấy mẫu |
-| Test case cho hành trình đăng ký | Cao | Trung bình | Trung bình | Rà soát trước khi thực thi và xác nhận oracle |
-| Runbook phục hồi dịch vụ | Cao | Cao | Trung bình | Review vận hành và diễn tập khi phù hợp |
+| Fee and tax calculation rules | High | Medium | High | Business and technical review before implementation |
+| Access control model | Very high | High | High | In-depth review with security owner |
+| Payment webhook contract | Very high | High | High | Cross-team review and automated schema validation |
+| Help content for secondary feature | Low | Low | Low | Informal review or sampling |
+| Test cases for registration journey | High | Medium | Medium | Review before execution and oracle confirmation |
+| Service recovery runbook | High | High | Medium | Operations review and rehearsal where appropriate |
 
-Các mức trong bảng là ví dụ minh họa. Nhóm cần điều chỉnh theo sản phẩm, người dùng, nghĩa vụ và lịch sử lỗi thực tế. Một đầu ra có tác động rất cao vẫn có thể cần review bắt buộc dù các tiêu chí khác thấp.
+The levels in the table are illustrative examples. The team must adjust them based on the product, users, obligations, and actual defect history. An output with very high impact may still require mandatory review even if other criteria are low.
 
-### Chọn phạm vi rà soát khi sản phẩm lớn
+### Selecting review scope when the product is large
 
-Với sản phẩm công việc lớn, có thể chia theo phần, lấy mẫu hoặc tập trung vào các khu vực rủi ro cao. Việc lấy mẫu cần có cơ sở:
+For large work products, you can divide by section, sample, or focus on high-risk areas. Sampling must have a sound rationale:
 
-- Chọn phần có logic phức tạp hoặc thay đổi lớn.
-- Chọn luồng xử lý dữ liệu nhạy cảm hoặc quyền quan trọng.
-- Chọn các điểm tích hợp và chuyển giao giữa nhóm.
-- Chọn các phần có lịch sử lỗi hoặc khó kiểm thử động.
-- Bao gồm các trường hợp đại diện và một số nhánh ngoại lệ.
+- Select sections with complex logic or major changes.
+- Select flows handling sensitive data or critical permissions.
+- Select integration and handoff points between teams.
+- Select parts with a history of defects or difficulty in dynamic testing.
+- Include representative cases and several exception branches.
 
-Lấy mẫu không phù hợp khi chính sách hoặc hậu quả yêu cầu kiểm tra toàn bộ, chẳng hạn một số kiểm soát bảo mật, quy tắc tài chính hoặc điều kiện nghiệm thu bắt buộc. Nếu chỉ rà soát một phần, phải ghi rõ phần đã xem và giới hạn của kết luận.
+Sampling is inappropriate when policies or consequences require full inspection, such as certain security controls, financial rules, or mandatory acceptance conditions. If only a portion is reviewed, the reviewed parts and the limitations of the conclusion must be clearly stated.
 
-## 6. Chọn hình thức rà soát phù hợp với sản phẩm
+## 6. Choosing the Right Review Type for the Product
 
-### Rà soát không chính thức
+### Informal review
 
-Rà soát không chính thức phù hợp với đầu ra nhỏ, thay đổi ít rủi ro hoặc giai đoạn khám phá. Tác giả có thể nhờ đồng nghiệp đọc và phản hồi trực tiếp. Hình thức này nhanh, dễ tổ chức nhưng thường ít bằng chứng và ít kiểm soát hơn.
+Informal review fits small outputs, low-risk changes, or discovery stages. The author can ask a colleague to read and provide direct feedback. This approach is fast and easy to organize, though it usually yields less evidence and lower control.
 
-Cần ít nhất làm rõ mục tiêu đọc, người phản hồi và cách ghi nhận vấn đề quan trọng. Không nên dùng một cuộc trao đổi ngẫu nhiên làm bằng chứng duy nhất cho sản phẩm có hậu quả cao.
+At minimum, clarify the reading objective, reviewers, and how important issues are recorded. A casual chat should not be used as the sole evidence for high-consequence products.
 
 ### Walkthrough
 
-Trong walkthrough, tác giả dẫn người tham gia đi qua sản phẩm công việc, giải thích bối cảnh, quyết định và cách sử dụng. Hình thức này hữu ích khi nội dung mới, phức tạp hoặc cần thu thập nhiều góc nhìn.
+In a walkthrough, the author guides participants through the work product, explaining context, decisions, and usage. This format is useful when content is new, complex, or needs input from multiple perspectives.
 
-Ví dụ, kiến trúc sư trình bày sơ đồ tích hợp để nhóm phát triển, QA và vận hành lần theo luồng dữ liệu, tìm điểm thiếu và thống nhất các tình huống lỗi. Người tham gia có thể đặt câu hỏi, nêu tình huống và ghi nhận vấn đề ngay trong buổi làm việc.
+For example, an architect presents an integration diagram so development, QA, and operations teams can trace data flows, find omissions, and agree on error scenarios. Participants can ask questions, raise scenarios, and log issues during the session.
 
 ### Technical review
 
-Technical review tập trung đánh giá tính phù hợp kỹ thuật, tính đúng đắn, khả năng bảo trì, tuân thủ tiêu chuẩn hoặc mức đáp ứng yêu cầu. Người rà soát cần có chuyên môn liên quan và hiểu tiêu chí đánh giá.
+A technical review focuses on evaluating technical suitability, correctness, maintainability, compliance with standards, or requirement fulfillment. Reviewers need relevant expertise and an understanding of evaluation criteria.
 
-Ví dụ, nhóm bảo mật rà soát mô hình phân quyền; nhóm nền tảng rà soát hợp đồng API; nhóm dữ liệu rà soát migration và tính nhất quán.
+For example, the security team reviews the authorization model; the platform team reviews API contracts; the data team reviews migrations and consistency.
 
-### Inspection hoặc review có cấu trúc
+### Inspection or structured review
 
-Inspection thường có quy trình chặt chẽ hơn: xác định mục tiêu, vai trò, chuẩn bị độc lập, ghi nhận lỗi, phân loại, sửa chữa và xác minh lại. Hình thức này phù hợp với sản phẩm công việc quan trọng, phức tạp hoặc có yêu cầu tuân thủ.
+Inspection typically follows a stricter process: defining objectives, roles, independent preparation, defect logging, classification, rework, and re-verification. This format suits critical, complex, or compliance-regulated work products.
 
-Không phải mọi sản phẩm đều cần inspection chính thức. Hãy chọn mức nghiêm ngặt tương ứng với hậu quả nếu lỗi không được phát hiện và yêu cầu bằng chứng của tổ chức.
+Not every product needs a formal inspection. Choose a level of rigor commensurate with the consequences of an undetected defect and the organization's evidence requirements.
 
-### Phân tích tĩnh tự động
+### Automated static analysis
 
-Công cụ tự động có thể kiểm tra mã nguồn, cấu hình, schema, tài liệu hoặc phụ thuộc theo quy tắc định sẵn. Ví dụ:
+Automated tools can check source code, configurations, schemas, documentation, or dependencies against predefined rules. Examples include:
 
-- Linter và formatter để kiểm tra quy ước và cấu trúc mã.
-- Static application security testing (SAST) để tìm mẫu mã có nguy cơ bảo mật.
-- Secret scanning để phát hiện thông tin xác thực có thể bị đưa vào repository.
-- Dependency scanning để tìm thư viện có lỗ hổng đã biết hoặc giấy phép cần xem xét.
-- Type checker và compiler analysis để phát hiện sai kiểu hoặc tham chiếu không hợp lệ.
-- Schema validator để kiểm tra dữ liệu và hợp đồng.
-- Link checker hoặc tài liệu validator để phát hiện liên kết hỏng và cấu trúc không hợp lệ.
+- Linters and formatters to check conventions and code structure.
+- Static application security testing (SAST) to find code patterns with security risks.
+- Secret scanning to detect credentials that may have been committed to the repository.
+- Dependency scanning to find libraries with known vulnerabilities or licenses requiring review.
+- Type checkers and compiler analysis to detect type errors or invalid references.
+- Schema validators to verify data and contracts.
+- Link checkers or documentation validators to detect broken links and invalid structure.
 
-Công cụ chỉ kiểm tra được quy tắc và phạm vi mà nó hiểu. Nhóm cần quản lý cấu hình, phiên bản, mức nghiêm trọng, false positive và trường hợp ngoại lệ. Kết quả tự động không thay thế đánh giá ngữ nghĩa hoặc nhu cầu người dùng.
+Tools only check the rules and scope they understand. Teams must manage configurations, versions, severity levels, false positives, and exceptions. Automated results do not replace semantic evaluation or assessment of user needs.
 
-## 7. Xác định thời điểm và điều kiện rà soát
+## 7. Determining Review Timing and Conditions
 
-### Rà soát tại điểm sản phẩm công việc đủ trưởng thành
+### Reviewing when the work product is mature enough
 
-Rà soát quá sớm có thể không có đủ nội dung để đánh giá; quá muộn khiến lỗi đã lan sang các đầu ra khác. Hãy chọn thời điểm phù hợp với loại sản phẩm:
+Reviewing too early may lack enough content to evaluate; reviewing too late allows defects to propagate to other outputs. Choose timing appropriate for the product type:
 
-| Sản phẩm công việc | Thời điểm gợi ý | Điều kiện sẵn sàng |
+| Work product | Suggested timing | Readiness conditions |
 |---|---|---|
-| Yêu cầu và tiêu chí chấp nhận | Trước khi thiết kế hoặc phát triển dựa vào yêu cầu | Có mục tiêu, phạm vi và người dùng liên quan |
-| Kiến trúc và thiết kế | Trước khi xây dựng thành phần phụ thuộc vào quyết định đó | Có luồng chính, ranh giới và giả định |
-| Hợp đồng API/schema | Trước khi các bên triển khai độc lập | Có phiên bản, trường dữ liệu và quy tắc lỗi |
-| Mã nguồn | Trước khi hợp nhất hoặc phát hành | Thay đổi đủ hoàn chỉnh, có mô tả và kiểm thử liên quan |
-| Test plan/test case | Trước khi thực thi chiến dịch kiểm thử | Có mục tiêu, môi trường, dữ liệu và oracle |
-| Runbook và tài liệu triển khai | Trước khi bàn giao hoặc triển khai | Có bước thực hiện, điều kiện và đầu mối hỗ trợ |
+| Requirements and acceptance criteria | Before designing or developing based on the requirements | Goals, scope, and relevant users are defined |
+| Architecture and design | Before building components dependent on those decisions | Main flows, boundaries, and assumptions are present |
+| API / schema contracts | Before parties implement independently | Versions, data fields, and error rules are defined |
+| Source code | Before merging or releasing | Changes are sufficiently complete, with description and related tests |
+| Test plans / test cases | Before executing the test campaign | Objectives, environment, data, and oracles are ready |
+| Runbooks and deployment docs | Before handover or deployment | Execution steps, conditions, and support contacts are present |
 
-Một số sản phẩm cần nhiều vòng review. Ví dụ, kiến trúc có thể được review ở mức khái niệm trước, sau đó review chi tiết khi hợp đồng và thiết kế đã rõ hơn.
+Some products require multiple review rounds. For example, architecture may be reviewed at a conceptual level first, then reviewed in detail once contracts and designs become clearer.
 
-### Xác định điều kiện đầu vào và đầu ra
+### Defining entry and exit criteria
 
-Trước khi bắt đầu, hãy thống nhất:
+Before starting, agree on:
 
-- Phiên bản sản phẩm công việc và phạm vi cần rà soát.
-- Mục tiêu, tiêu chí hoặc checklist dùng để đánh giá.
-- Người tham gia và vai trò của họ.
-- Thời gian chuẩn bị và cách ghi nhận nhận xét.
-- Các tài liệu tham chiếu có thẩm quyền.
-- Cách phân loại vấn đề và người quyết định khi có bất đồng.
+- The work product version and scope to be reviewed.
+- Objectives, criteria, or checklists used for evaluation.
+- Participants and their roles.
+- Preparation time and how comments are recorded.
+- Authoritative reference documents.
+- How issues are classified and who decides in case of disagreement.
 
-Sau review, cần có kết quả rõ ràng: vấn đề đã ghi nhận, mức độ, người xử lý, thời hạn, quyết định chấp nhận hoặc yêu cầu review lại. Với sản phẩm quan trọng, nên có dấu vết xác nhận phiên bản đã rà soát.
+After the review, clear outcomes are needed: logged issues, severity, assignees, deadlines, and the decision to accept or require re-review. For critical products, maintain an audit trail confirming the reviewed version.
 
-### Rà soát lại khi có thay đổi
+### Re-reviewing when changes occur
 
-Khi sản phẩm công việc thay đổi sau review, hãy đánh giá tác động của thay đổi đến kết luận trước đó. Một sửa đổi nhỏ về câu chữ có thể không cần review lại toàn bộ; một thay đổi schema, quyền hoặc quy tắc tính phí có thể yêu cầu review chuyên sâu và kiểm thử bổ sung.
+When a work product changes after a review, assess the impact of the changes on earlier conclusions. A minor wording edit may not require a full re-review; a change to a schema, permissions, or fee-calculation rules may require an in-depth review and additional testing.
 
-Ghi rõ phiên bản, phần thay đổi, người phê duyệt và sản phẩm phụ thuộc cần xem lại. Tránh tiếp tục dùng kết quả review cũ như bằng chứng cho một phiên bản khác mà không đánh giá tác động.
+Record the version, changed sections, approver, and dependent products needing re-examination. Avoid continuing to use old review results as evidence for a different version without impact assessment.
 
-## 8. Tổ chức review có hiệu quả
+## 8. Organizing Effective Reviews
 
-### Chọn người tham gia theo góc nhìn cần thiết
+### Selecting participants for needed perspectives
 
-Người rà soát nên được chọn theo kiến thức và mục tiêu, không chỉ theo chức danh. Có thể cần:
+Reviewers should be selected based on knowledge and objectives, not just job titles. You may need:
 
-- Người hiểu yêu cầu và mục tiêu kinh doanh.
-- Chuyên gia nghiệp vụ để xác minh quy tắc và ngoại lệ.
-- Kiến trúc sư hoặc lập trình viên để đánh giá thiết kế và mã.
-- QA để đánh giá khả năng kiểm chứng, oracle và độ bao phủ.
-- Chuyên gia bảo mật, quyền riêng tư hoặc tuân thủ khi có dữ liệu và nghĩa vụ liên quan.
-- Vận hành và hỗ trợ để đánh giá khả năng triển khai, giám sát và phục hồi.
-- Người dùng đại diện để đánh giá ngôn ngữ, hành trình và mức phù hợp với công việc.
+- Someone who understands requirements and business goals.
+- A domain expert to verify rules and exceptions.
+- An architect or developer to evaluate design and code.
+- QA to evaluate testability, oracles, and coverage.
+- Security, privacy, or compliance specialists when relevant data and obligations apply.
+- Operations and support to evaluate deployability, monitoring, and recovery.
+- User representatives to evaluate language, journeys, and fitness for work.
 
-Một người có thể đảm nhiệm nhiều góc nhìn, nhưng không nên giả định một cá nhân có thể đánh giá chuyên sâu mọi lĩnh vực.
+One person can cover multiple perspectives, but do not assume one individual can evaluate every area in depth.
 
-### Chuẩn bị độc lập trước buổi review
+### Independent preparation before the review meeting
 
-Người tham gia cần có đủ thời gian đọc sản phẩm và tài liệu tham chiếu. Tác giả nên gửi phiên bản cụ thể, mục tiêu và câu hỏi cần tập trung. Review hiệu quả thường tránh để mọi người lần đầu đọc tài liệu ngay trong cuộc họp.
+Participants need sufficient time to read the work product and reference documents. The author should send the specific version, objectives, and key questions to focus on. Effective reviews generally avoid having people read the document for the first time during the meeting.
 
-Với review có cấu trúc, người tham gia có thể ghi nhận vấn đề độc lập trước, sau đó cùng phân loại và thảo luận. Cách này giảm nguy cơ một ý kiến ban đầu ảnh hưởng quá mạnh đến những người còn lại.
+In structured reviews, participants can log issues independently beforehand, then classify and discuss them together. This reduces the risk of an early opinion overly influencing the rest of the group.
 
-### Ghi nhận vấn đề có thể hành động
+### Logging actionable issues
 
-Một phát hiện nên mô tả:
+A finding should describe:
 
-- Vị trí hoặc phần liên quan.
-- Vấn đề quan sát được.
-- Vì sao đây là vấn đề hoặc tiêu chí bị vi phạm.
-- Hậu quả hoặc rủi ro có thể phát sinh.
-- Đề xuất hoặc câu hỏi cần làm rõ.
-- Mức độ ưu tiên và người xử lý.
+- The relevant location or section.
+- The observed issue.
+- Why it is an issue or which criterion is violated.
+- Potential consequences or risks.
+- A proposed fix or question needing clarification.
+- Priority level and assignee.
 
-Ví dụ: “Ở mục 4.2, tiêu chí chỉ nói ‘thông báo được gửi nhanh’ nhưng không nêu ngưỡng thời gian hoặc điểm bắt đầu tính. QA không thể xác định pass/fail; cần chủ sở hữu nghiệp vụ định nghĩa ngưỡng và hành vi khi nhà cung cấp chậm.”
+For example: "In section 4.2, the criterion only states 'notifications are sent quickly' without specifying a time threshold or measurement start point. QA cannot determine pass/fail; the business owner needs to define the threshold and behavior when the provider is slow."
 
-Phân biệt lỗi với câu hỏi, đề xuất cải tiến và sở thích cá nhân. Không phải mọi góp ý đều là lỗi cần sửa. Hãy dùng tiêu chí đã thống nhất để quyết định.
+Distinguish defects from questions, improvement suggestions, and personal preferences. Not every comment is a defect requiring a fix. Use the agreed criteria to decide.
 
-### Theo dõi sửa chữa và đóng vấn đề
+### Tracking fixes and closing issues
 
-Sau review, tác giả hoặc người được giao cần xử lý từng phát hiện. Người rà soát hoặc người có thẩm quyền xác minh các vấn đề quan trọng đã được giải quyết. Nếu không sửa, phải ghi lý do và người chấp nhận rủi ro.
+After the review, the author or assignee must address each finding. Reviewers or authorized personnel verify that critical issues have been resolved. If not fixed, document the rationale and who accepted the risk.
 
-Một mục không nên được đánh dấu đóng chỉ vì đã có phản hồi. Cần xác minh nội dung mới đáp ứng tiêu chí, hoặc có quyết định chấp nhận ngoại lệ được ghi nhận.
+An item should not be marked closed simply because a response was posted. Verify that the updated content meets the criteria, or that a documented exception approval exists.
 
-## 9. Ví dụ: lựa chọn sản phẩm công việc cho hành trình đăng ký SaaS
+## 9. Example: Selecting Work Products for a SaaS Onboarding Journey
 
-Giả sử một sản phẩm SaaS cho phép quản trị viên tạo không gian làm việc, mời thành viên, phân quyền và bắt đầu công việc. Hành trình phụ thuộc vào dịch vụ định danh, email và nền tảng phân quyền nội bộ.
+Suppose a SaaS product allows an administrator to create a workspace, invite members, assign permissions, and start work. The journey depends on identity, email, and internal authorization platform services.
 
-### Xác định các sản phẩm công việc cần rà soát
+### Identifying work products to review
 
-| Sản phẩm công việc | Rủi ro nếu sai | Hình thức rà soát | Thời điểm |
+| Work product | Risk if wrong | Review type | Timing |
 |---|---|---|---|
-| User story và tiêu chí chấp nhận | Người dùng không biết trạng thái lời mời hoặc điều kiện hoàn tất | Walkthrough với nghiệp vụ và QA | Trước thiết kế |
-| Mô hình quyền | Thành viên xem hoặc sửa dữ liệu ngoài phạm vi | Technical review với chuyên gia bảo mật | Trước triển khai |
-| Hợp đồng API mời thành viên | Hai dịch vụ hiểu khác nhau về trạng thái và lỗi | Review liên nhóm và schema validation | Trước tích hợp |
-| Mã xử lý lời mời | Gửi trùng, bỏ sót hoặc cấp quyền sai | Code review, SAST và unit test | Trước hợp nhất |
-| Test case hành trình | Thiếu trường hợp hết hạn, gửi lại hoặc không đủ quyền | Review với QA và chủ sở hữu nghiệp vụ | Trước thực thi |
-| Runbook hỗ trợ | Không xác định được lời mời bị kẹt hoặc xử lý lại an toàn | Review vận hành và walkthrough | Trước phát hành |
+| User stories and acceptance criteria | Users do not know invitation status or completion conditions | Walkthrough with business and QA | Before design |
+| Permission model | Members view or edit out-of-scope data | Technical review with security specialist | Before implementation |
+| Member-invitation API contract | Two services interpret states and errors differently | Cross-team review and schema validation | Before integration |
+| Invitation-handling code | Duplicate sends, missed sends, or wrong permission grants | Code review, SAST, and unit tests | Before merge |
+| Journey test cases | Missing expiration, resend, or insufficient-permission cases | Review with QA and business owner | Before execution |
+| Support runbook | Unable to identify stuck invitations or safely reprocess them | Operations review and walkthrough | Before release |
 
-### Ví dụ phát hiện từ review
+### Example findings from review
 
-Giả sử tiêu chí chấp nhận chỉ nói “quản trị viên có thể mời thành viên”. Khi review, nhóm nhận ra chưa có quy định về:
+Suppose the acceptance criteria only state "administrators can invite members." During review, the team notices there are no specifications for:
 
-- Địa chỉ email đã tồn tại trong hệ thống.
-- Lời mời hết hạn và gửi lại.
-- Người nhận đã là thành viên.
-- Quản trị viên không có quyền mời.
-- Email gửi thành công nhưng webhook cập nhật trạng thái bị chậm.
+- Email addresses already existing in the system.
+- Expired invitations and resending.
+- Recipients who are already members.
+- Administrators lacking invitation permissions.
+- Email sent successfully but status-update webhook delayed.
 
-Nhóm làm rõ các trạng thái và kết quả mong đợi trước khi triển khai. Từ đó, API contract có thể định nghĩa trạng thái lời mời; test case có thể bao phủ các nhánh; runbook có thể hướng dẫn xử lý lời mời bị kẹt.
+The team clarifies the states and expected results before implementation. From there, the API contract can define invitation states; test cases can cover the branches; and the runbook can guide handling stuck invitations.
 
-Ví dụ này cho thấy một review yêu cầu có thể ngăn thiếu sót lan sang thiết kế, mã, kiểm thử và vận hành. Rà soát sản phẩm công việc đầu vào tạo ra hiệu quả lớn khi được thực hiện trước khi nhiều nhóm dựa vào nó.
+This example shows how a requirements review can prevent omissions from cascading into design, code, testing, and operations. Reviewing upstream work products yields significant leverage when done before multiple teams rely on them.
 
-## 10. Đo lường hiệu quả rà soát
+## 10. Measuring Review Effectiveness
 
-### Chọn chỉ số phản ánh kết quả
+### Choosing metrics that reflect outcomes
 
-Có thể theo dõi:
+You can track:
 
-- Số lượng và mức độ nghiêm trọng của vấn đề được phát hiện theo loại sản phẩm.
-- Tỷ lệ vấn đề được phát hiện trước khi thực thi hoặc trước phát hành.
-- Số lỗi được tìm thấy ở giai đoạn sau nhưng có thể phát hiện trong review sớm hơn.
-- Thời gian từ khi phát hiện đến khi xử lý và xác minh.
-- Tỷ lệ vấn đề tái diễn trong cùng loại sản phẩm công việc.
-- Tỷ lệ cảnh báo tự động được xác nhận là vấn đề thật.
-- Chi phí và thời gian review so với giá trị lỗi được ngăn chặn.
+- Number and severity of issues detected by product type.
+- Percentage of issues detected before execution or before release.
+- Number of defects found in later stages that could have been caught earlier in review.
+- Time from detection to resolution and verification.
+- Rate of recurring issues in the same type of work product.
+- Rate of automated alerts confirmed as real issues.
+- Review cost and time compared to the value of defects prevented.
 
-Không nên tối ưu chỉ số số lượng lỗi tìm thấy. Một review có ít phát hiện không nhất thiết kém hiệu quả; sản phẩm có thể đã được chuẩn bị tốt. Ngược lại, số lỗi cao có thể phản ánh review sâu hoặc quy trình tạo sản phẩm đang có vấn đề.
+Do not optimize solely for the number of defects found. A review with few findings is not necessarily ineffective; the product may have been well prepared. Conversely, a high defect count may reflect a thorough review or problems in the product-creation process.
 
-### Đánh giá cả hiệu quả và chi phí
+### Evaluating both effectiveness and cost
 
-Review quá nông có thể bỏ sót vấn đề; review quá nặng có thể tạo nút thắt. Hãy xem xét:
+A review that is too shallow can miss issues; a review that is too heavy can create bottlenecks. Consider:
 
-- Sản phẩm có được review đúng thời điểm không?
-- Người tham gia có đúng chuyên môn không?
-- Phát hiện có hữu ích và có thể hành động không?
-- Vấn đề có được xử lý trước khi gây ảnh hưởng không?
-- Có trùng lặp giữa review thủ công và công cụ tự động không?
-- Có thể cải thiện checklist hoặc hướng dẫn để giảm lỗi lặp lại không?
+- Was the product reviewed at the right time?
+- Did participants have the right expertise?
+- Were the findings useful and actionable?
+- Were issues resolved before causing impact?
+- Is there duplication between manual reviews and automated tools?
+- Can checklists or guides be improved to reduce repeat defects?
 
-Dữ liệu nên được phân tích theo loại sản phẩm, mức rủi ro và giai đoạn. Không dùng một chỉ số duy nhất để đánh giá năng suất cá nhân hoặc gây áp lực phải tạo ra nhiều phát hiện.
+Data should be analyzed by product type, risk level, and stage. Do not use a single metric to evaluate individual productivity or pressure people into generating many findings.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-- **Rà soát tất cả sản phẩm như nhau:** không phản ánh mức rủi ro, độ phức tạp và hậu quả.
-- **Chỉ review mã nguồn:** bỏ qua yêu cầu, thiết kế, hợp đồng, test case và tài liệu vận hành.
-- **Review quá muộn:** lỗi đã lan sang nhiều đầu ra và tốn kém để sửa.
-- **Không xác định mục tiêu review:** người tham gia đọc nhưng không biết cần tìm loại vấn đề nào.
-- **Chọn người tham gia không phù hợp:** thiếu góc nhìn nghiệp vụ, bảo mật, QA hoặc vận hành.
-- **Chỉ dựa vào công cụ:** công cụ không hiểu đầy đủ ngữ nghĩa và bối cảnh người dùng.
-- **Nhầm góp ý với lỗi:** review biến thành tranh luận sở thích và mất trọng tâm.
-- **Không theo dõi phát hiện:** vấn đề được ghi nhận nhưng không có người xử lý hoặc xác minh.
-- **Không review lại sau thay đổi lớn:** kết luận cũ không còn đúng với phiên bản hiện tại.
-- **Dùng số lượng lỗi làm thước đo duy nhất:** có thể khuyến khích phát hiện nhỏ hoặc tạo báo cáo sai lệch.
+- **Reviewing all products equally:** fails to reflect risk level, complexity, and consequences.
+- **Reviewing only source code:** overlooks requirements, designs, contracts, test cases, and operational docs.
+- **Reviewing too late:** defects have already spread across outputs and become costly to fix.
+- **Not defining review objectives:** participants read without knowing what types of issues to look for.
+- **Choosing unsuitable participants:** missing business, security, QA, or operations perspectives.
+- **Relying solely on tools:** tools do not fully understand semantics and user context.
+- **Confusing suggestions with defects:** reviews turn into preference debates and lose focus.
+- **Not tracking findings:** issues are logged without an owner or verification.
+- **Not re-reviewing after major changes:** old conclusions no longer hold for the current version.
+- **Using defect count as the sole measure:** can encourage trivial findings or distorted reporting.
 
-## 12. Đầu ra cần có trước khi đưa sản phẩm công việc vào thực thi
+## 12. Required Outputs Before Moving a Work Product to Execution
 
-Một kế hoạch lựa chọn và rà soát đủ dùng nên có:
+A sufficient selection and review plan should contain:
 
-1. **Danh mục sản phẩm công việc:** loại, phiên bản, tác giả, người sử dụng và giai đoạn.
-2. **Mục tiêu rà soát:** loại vấn đề cần phát hiện và tiêu chí đánh giá.
-3. **Đánh giá ưu tiên:** tác động, khả năng có lỗi, mức thay đổi, độ lan truyền và khả năng phát hiện muộn.
-4. **Quyết định phạm vi:** sản phẩm được chọn, phần được lấy mẫu và lý do.
-5. **Hình thức rà soát:** không chính thức, walkthrough, technical review, inspection hoặc phân tích tự động.
-6. **Người tham gia:** chuyên môn, vai trò và trách nhiệm.
-7. **Thời điểm và điều kiện:** phiên bản, tài liệu tham chiếu, thời gian chuẩn bị và điều kiện đầu vào.
-8. **Kết quả review:** phát hiện, mức độ, người xử lý, thời hạn và trạng thái xác minh.
-9. **Ngoại lệ và rủi ro còn lại:** phần chưa rà soát, lý do, người chấp nhận và hành động theo dõi.
+1. **Work product catalog:** type, version, author, consumers, and stage.
+2. **Review objectives:** types of issues to detect and evaluation criteria.
+3. **Priority assessment:** impact, defect likelihood, degree of change, propagation, and late-detection difficulty.
+4. **Scope decision:** selected products, sampled sections, and rationale.
+5. **Review type:** informal, walkthrough, technical review, inspection, or automated analysis.
+6. **Participants:** expertise, roles, and responsibilities.
+7. **Timing and conditions:** version, reference documents, preparation time, and entry criteria.
+8. **Review outcomes:** findings, severity, assignees, deadlines, and verification status.
+9. **Exceptions and residual risks:** unreviewed parts, rationale, approver, and follow-up actions.
 
-Trước khi đưa sản phẩm công việc sang bước tiếp theo, hãy rà soát:
+Before moving a work product to the next step, review:
 
-- Sản phẩm có ảnh hưởng đến mục tiêu hoặc hành trình quan trọng không?
-- Hậu quả nếu sai đã được đánh giá chưa?
-- Mức mới, phức tạp và thay đổi có được xem xét không?
-- Có chọn đúng phương pháp và người rà soát không?
-- Tiêu chí và tài liệu tham chiếu có rõ không?
-- Các phát hiện quan trọng đã được xử lý hoặc chấp nhận đúng thẩm quyền chưa?
-- Phiên bản sau review có được xác định và lưu dấu không?
-- Các giới hạn của review có được ghi nhận để kiểm thử động tiếp tục xác minh không?
+- Does the product affect critical goals or journeys?
+- Have consequences if wrong been evaluated?
+- Have novelty, complexity, and changes been considered?
+- Were the right method and reviewers selected?
+- Are criteria and reference documents clear?
+- Have critical findings been resolved or accepted by the proper authority?
+- Has the post-review version been identified and recorded?
+- Have review limitations been documented so dynamic testing can continue verification?
 
-Lựa chọn đúng sản phẩm công việc giúp kiểm thử tĩnh phát hiện lỗi ở thời điểm có thể xử lý với chi phí thấp và ngăn lỗi lan sang các giai đoạn sau. Danh mục và mức độ rà soát cần được cập nhật khi mục tiêu, rủi ro, kiến trúc hoặc cách làm việc thay đổi. Nhờ đó, hoạt động review tạo ra bằng chứng có thể sử dụng trong chiến lược xác thực và hỗ trợ quyết định chuyển sang phát triển, thực thi kiểm thử hoặc phát hành.
-
+Selecting the right work products enables static testing to catch defects when they can be addressed at low cost and prevents defects from propagating to later stages. The catalog and review rigor must be updated when goals, risks, architecture, or ways of working change. As a result, review activities produce usable evidence within the validation strategy and support decisions to proceed to development, test execution, or release.

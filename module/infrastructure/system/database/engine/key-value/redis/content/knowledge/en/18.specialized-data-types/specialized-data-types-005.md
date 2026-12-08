@@ -1,131 +1,131 @@
-# Bloom filter: kiểm tra thành viên và xác suất dương tính giả
+# Bloom Filter: Membership Testing and False Positive Probability
 
-Khi một hệ thống có hàng triệu mã sản phẩm, ID người dùng, địa chỉ email hoặc khóa cache, ứng dụng thường phải trả lời rất nhiều lần câu hỏi: **“Giá trị này đã xuất hiện chưa?”**. Redis Set có thể lưu từng thành viên và kiểm tra tương đối nhanh bằng `SISMEMBER`, nhưng chi phí bộ nhớ tăng theo số lượng và kích thước giá trị. **Bloom filter** chọn một đánh đổi khác: lưu dấu vết băm (*hashed representation*) của phần tử để tiết kiệm bộ nhớ, chấp nhận một xác suất nhỏ **dương tính giả** (*false positive*).
+When a system has millions of product SKUs, user IDs, email addresses, or cache keys, the application frequently has to answer the question: **"Has this value appeared before?"**. A Redis Set can store each member and check relatively quickly with `SISMEMBER`, but memory cost grows with element count and value size. A **Bloom filter** makes a different trade-off: it stores hashed traces of elements to save memory while accepting a small probability of **false positives**.
 
-Bài thuộc chương **Dữ liệu chuyên biệt** của mô-đun Redis trong chương trình học các kiểu dữ liệu String, Hash, Set, Sorted Set, Streams và cơ chế vận hành. Trọng tâm là hiểu phép kiểm tra thành viên có xác suất, cách chọn tỷ lệ lỗi và dung lượng, và cách sử dụng Redis Bloom filter **an toàn bên cạnh database hoặc cache nguồn**. Ví dụ tập trung vào Redis CLI, công thức tính dung lượng, kiến trúc ứng dụng Java và các kiểm thử có thể lặp lại.
+This lesson belongs to the **Specialized Data Types** chapter of the Redis module, following String, Hash, Set, Sorted Set, Streams, and operational mechanics. The focus is on understanding probabilistic membership checks, selecting error rates and capacity, and using Redis Bloom filters **safely alongside an authoritative database or cache**. Examples focus on Redis CLI, sizing formulas, Java application architecture, and repeatable tests.
 
-> **Nguyên tắc quan trọng nhất:** Kết quả `BF.EXISTS = 0` nghĩa là phần tử **chắc chắn chưa được thêm vào Bloom filter hiện tại** theo mô hình hoạt động bình thường; `BF.EXISTS = 1` chỉ nghĩa là phần tử **có thể đã được thêm**. Tuyệt đối không suy ra “tài khoản chắc chắn tồn tại” từ kết quả dương tính, hoặc “tài khoản chắc chắn không tồn tại trong database” nếu filter bị thiếu, lỗi thời hay chưa được xây đầy đủ.
+> **Most important rule:** A result of `BF.EXISTS = 0` means the element **has definitely not been added to the current Bloom filter** under normal operating assumptions; `BF.EXISTS = 1` only means the element **might have been added**. Never conclude "the account definitely exists" from a positive result, or "the account definitely does not exist in the database" if the filter is missing, stale, or not fully populated.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích cấu trúc **mảng bit** và **nhiều hàm băm** của Bloom filter.
-- Phân biệt **true positive**, **true negative**, **false positive** và trường hợp **false negative** do tích hợp hệ thống sai.
-- Sử dụng `BF.RESERVE`, `BF.ADD`, `BF.EXISTS`, `BF.MADD`, `BF.MEXISTS`, `BF.INSERT` và `BF.INFO`.
-- Đặt mục tiêu `error_rate` và `capacity`, ước lượng bộ nhớ và số hàm băm.
-- Hiểu scaling, `EXPANSION`, `NONSCALING`, hành vi khi filter đầy, và vì sao không nên phụ thuộc tham số mặc định trong sản xuất.
-- Thiết kế luồng kiểm tra bằng Bloom filter rồi truy vấn **nguồn dữ liệu xác thực** khi có khả năng dương tính giả.
-- Phân tích các vấn đề đồng bộ filter, restart, TTL, concurrency, retry, sai chuẩn hóa ID và quyền truy cập.
-- Viết kiểm thử và giám sát số lần kiểm tra, tỷ lệ dương tính, tỷ lệ xác minh sai và chi phí bộ nhớ.
+- Explain the **bit array** and **multiple hash functions** structure of a Bloom filter.
+- Distinguish **true positive**, **true negative**, **false positive**, and application-level **false negative** caused by improper system integration.
+- Use `BF.RESERVE`, `BF.ADD`, `BF.EXISTS`, `BF.MADD`, `BF.MEXISTS`, `BF.INSERT`, and `BF.INFO`.
+- Set target `error_rate` and `capacity`, and estimate memory and number of hash functions.
+- Understand scaling, `EXPANSION`, `NONSCALING`, behavior when a filter fills up, and why production should not rely on default parameters.
+- Design a flow that checks the Bloom filter first and queries the **authoritative data source** on potential false positives.
+- Analyze filter synchronization, restarts, TTL, concurrency, retries, ID canonicalization mismatches, and access control.
+- Write tests and monitor check counts, positive rates, false-verification rates, and memory costs.
 
-## 2. Bloom filter giải quyết vấn đề nào?
+## 2. What Problem Does a Bloom Filter Solve?
 
-Giả sử một API phải kiểm tra xem một ID có thể hiện diện trong database hay không. Đọc database cho **mọi request** có thể tốn chi phí mạng, CPU và I/O, đặc biệt khi phần lớn ID được hỏi là không tồn tại.
+Suppose an API must check whether an ID is present in a database. Reading the database on **every request** consumes network, CPU, and I/O, especially when most queried IDs do not exist.
 
-Có thể chèn một Bloom filter phía trước:
+You can place a Bloom filter in front:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng nhận ID cần tìm"] --> B["BF.EXISTS filter ID"]
-    B --> C{"Kết quả?"}
-    C -->|"0: chắc chắn chưa thêm vào filter hợp lệ"| D["Bỏ truy vấn DB nếu bảo đảm filter đã đồng bộ"]
-    C -->|"1: có thể đã thêm"| E["Truy vấn database / nguồn dữ liệu thật"]
-    E --> F{"DB có bản ghi?"}
-    F -->|"Có"| G["Bản ghi tồn tại"]
-    F -->|"Không"| H["Dương tính giả hoặc dữ liệu đã bị xóa"]
+    A["App receives ID to look up"] --> B["BF.EXISTS filter ID"]
+    B --> C{"Result?"}
+    C -->|"0: definitely not added to valid filter"| D["Skip DB query if filter sync is guaranteed"]
+    C -->|"1: might have been added"| E["Query database / source of truth"]
+    E --> F{"Record in DB?"}
+    F -->|"Yes"| G["Record exists"]
+    F -->|"No"| H["False positive or deleted data"]
 ```
 
-**Lợi ích chính** là tiết kiệm các lần tra cứu đắt tiền cho phần tử *chắc chắn không nằm trong filter*. Bloom filter không phải cách thay thế vô điều kiện cho database và cũng không tự tạo cơ chế ràng buộc duy nhất (*unique constraint*) khi nhiều request ghi đồng thời.
+**The main benefit** is saving expensive lookups for elements *definitely absent from the filter*. A Bloom filter is not an unconditional substitute for a database, nor does it create a *unique constraint* under concurrent writes.
 
-Các tình huống thường gặp:
+Common use cases:
 
-| Bài toán | Cách dùng Bloom filter | Nguồn sự thật vẫn cần |
+| Problem | How Bloom filter is used | Authoritative source still needed |
 | --- | --- | --- |
-| Cache penetration: truy vấn nhiều khóa không tồn tại | Bỏ qua truy vấn cache/DB khi filter hợp lệ chắc chắn âm tính | Database hoặc kho bản ghi chuẩn |
-| Sản phẩm/ID đã từng được nạp vào cache | Lọc sơ bộ trước thao tác truy cập tốn kém | Cache/DB |
-| Email hoặc username có thể đã được đăng ký | Lọc sơ bộ, kết quả dương tính cần kiểm tra | Database có ràng buộc duy nhất |
-| ID sự kiện **có thể** đã gặp | Gợi ý trùng lặp trước bước kiểm tra chính xác | Log sự kiện, bảng event ID hoặc kho idempotency |
-| Lọc các mã độc/hành vi cần kiểm tra thêm | Tăng hiệu quả lọc ứng viên nghi ngờ | Bộ máy xác minh, không tự động kết luận |
+| Cache penetration: many queries for non-existent keys | Skip cache/DB lookup when a valid filter gives a definite negative | Database or canonical record store |
+| Product/ID ever loaded into cache | Prefilter before expensive access | Cache/DB |
+| Email or username possibly registered | Prefilter; positive results must be verified | Database with unique constraint |
+| Event ID **possibly** seen before | Duplicate hint before exact check | Event log, event ID table, or idempotency store |
+| Filtering suspicious codes/behaviors for inspection | Improves candidate screening | Verification engine, never auto-convicting |
 
-**Không dùng Bloom filter một mình** để phê duyệt thanh toán, quyết định quyền truy cập, khóa tài khoản, từ chối đăng ký hoặc xác nhận một event đã xử lý. Các quyết định như vậy thường không chấp nhận việc một phần tử chưa từng tồn tại lại bị coi là đã tồn tại.
+**Never use a Bloom filter alone** to approve payments, decide access permissions, lock accounts, reject registrations, or confirm an event was already processed. Such decisions normally cannot tolerate a non-existent element being treated as existing.
 
-## 3. Mô hình mảng bit và nhiều hàm băm
+## 3. Bit Array and Multiple Hash Functions Model
 
-Bloom filter cơ bản có:
+A basic Bloom filter consists of:
 
-1. Một mảng gồm `m` bit, ban đầu đều là `0`.
-2. `k` hàm băm hoặc cách sinh ra `k` vị trí bit từ cùng phần tử.
-3. Phép **thêm**: tính các vị trí của phần tử và đặt mọi bit đó thành `1`.
-4. Phép **kiểm tra**: tính lại các vị trí; nếu có ít nhất một bit `0` thì chắc chắn phần tử chưa từng được thêm vào filter còn nguyên vẹn. Nếu **tất cả bit là `1`** thì phần tử có thể đã được thêm.
+1. An array of `m` bits, all initially `0`.
+2. `k` hash functions or a way to derive `k` bit positions from one element.
+3. **Add** operation: compute the element's positions and set all those bits to `1`.
+4. **Check** operation: recompute the positions; if at least one bit is `0`, the element was definitely never added to the intact filter. If **all bits are `1`**, the element might have been added.
 
-Ví dụ minh họa đơn giản với mảng 12 bit và ba vị trí cho mỗi phần tử:
+Simple illustrative example with a 12-bit array and three positions per element:
 
 ```text
 Bit index:       0  1  2  3  4  5  6  7  8  9 10 11
-Ban đầu:         0  0  0  0  0  0  0  0  0  0  0  0
+Initial:         0  0  0  0  0  0  0  0  0  0  0  0
 
-Thêm A:
+Add A:
   h(A) = {1, 5, 9}
-Sau A:           0  1  0  0  0  1  0  0  0  1  0  0
+After A:         0  1  0  0  0  1  0  0  0  1  0  0
 
-Thêm B:
+Add B:
   h(B) = {2, 5, 10}
-Sau A, B:        0  1  1  0  0  1  0  0  0  1  1  0
+After A, B:      0  1  1  0  0  1  0  0  0  1  1  0
 
-Kiểm tra C:
+Check C:
   h(C) = {1, 2, 9}
-  Cả ba bit đều là 1 => "có thể có" dù chưa từng thêm C.
+  All three bits are 1 => "may exist" even though C was never added.
 
-Kiểm tra D:
+Check D:
   h(D) = {3, 5, 9}
-  Bit 3 = 0 => "chắc chắn chưa thêm D".
+  Bit 3 = 0 => "D was definitely never added".
 ```
 
-Các vị trí trong ví dụ được chọn để giải thích ý tưởng, **không phải** kết quả băm thực của Redis. Mảng bit lưu sự kết hợp của nhiều phần tử; một khi có va chạm, không thể suy ngược chính xác “những phần tử nào đã được thêm” chỉ từ các bit.
+The positions in this example are chosen to illustrate the concept, **not** Redis's actual hash outputs. The bit array stores the combined trace of many elements; once collisions occur, you cannot reliably invert the bits to list "which exact elements were added."
 
-### 3.1. Tại sao có thể dương tính giả?
+### 3.1. Why Can False Positives Occur?
 
-Một phần tử mới có thể có tập vị trí băm trùng với những bit **đã được bật bởi nhiều phần tử khác nhau**. Filter nhìn thấy mọi bit `1` và trả “có thể tồn tại”, dù không có phần tử mới đó trong nguồn dữ liệu.
+A new element can have hash positions that overlap with bits **already turned on by several other elements**. The filter sees all `1` bits and returns "may exist," even though that element does not exist in the data source.
 
-### 3.2. Vì sao về mặt cấu trúc không có âm tính giả?
+### 3.2. Why Are There Structurally No False Negatives?
 
-Khi thêm một phần tử thành công, tất cả bit liên quan đều được đặt thành `1`. Các phép thêm khác chỉ có thể bật thêm bit, không tắt các bit đã bật. Do đó, với **cùng filter nguyên vẹn, cùng cách băm và cùng định dạng phần tử**, kiểm tra lại phần tử đã thêm thành công sẽ không gặp một bit `0` tương ứng.
+When an element is successfully added, all of its corresponding bits are set to `1`. Other additions can only turn more bits on, never turn set bits off. Therefore, given **the same intact filter, the same hashing, and the same element encoding**, re-checking a successfully added element will never encounter a `0` bit at its positions.
 
-Giới hạn quan trọng: sự bảo đảm này **chỉ nói về filter**. Ứng dụng có thể tạo âm tính sai **so với database** nếu quên ghi filter, filter bị mất/expire, tải dữ liệu chưa xong, dùng giá trị đã chuẩn hóa khác nhau hoặc đọc trên bản sao chưa cập nhật. Phải phân biệt tính chất toán học của cấu trúc với tính nhất quán của hệ thống.
+Important caveat: this guarantee **applies only to the filter itself**. An application can still produce false negatives **relative to the database** if it forgets to update the filter, the filter expires/is lost, backfill is incomplete, canonicalization differs, or it reads from a lagging replica. Separate the mathematical property of the structure from system consistency.
 
-## 4. Bốn kết quả kiểm tra thành viên
+## 4. Four Membership Check Outcomes
 
-Giả sử tập thành viên thật ở database được sử dụng làm chuẩn:
+Assume the true member set in the database is the reference standard:
 
-| Thực tế ở nguồn | Bloom filter trả | Loại kết quả | Ý nghĩa |
+| Reality in source | Bloom filter returns | Outcome type | Meaning |
 | --- | --- | --- | --- |
-| Có | `1` | True positive | Có thể có, kiểm tra nguồn nếu cần chắc chắn |
-| Không có | `0` | True negative | Bỏ qua tra cứu nguồn **nếu filter bao phủ dữ liệu đúng cách** |
-| Không có | `1` | **False positive** | Filter báo có thể có, nhưng database xác nhận không có |
-| Có | `0` | **False negative ở mức ứng dụng** | Dấu hiệu filter chưa đồng bộ/bị mất/sai serialization; không phải sai số thiết kế Bloom filter |
+| Present | `1` | True positive | May exist; verify source if certainty is needed |
+| Absent | `0` | True negative | Skip source lookup **if filter properly covers data** |
+| Absent | `1` | **False positive** | Filter says may exist, but database confirms absent |
+| Present | `0` | **Application-level false negative** | Sign of unsynced/lost filter or serialization bug; not Bloom filter design error |
 
-Đây là **bảng đối chiếu với database**. Trong mô hình lý tưởng mà filter đã chứa đủ mọi phần tử thật và không bao giờ bị mất bit, ô cuối không xuất hiện.
+This is a **comparison table against the database**. In an ideal model where the filter contains every real element and never loses bits, the last row does not occur.
 
-### 4.1. Dương tính giả không phải Redis tự thêm member vào Set
+### 4.1. A False Positive Does Not Mean Redis Added a Member to a Set
 
-Một giá trị `BF.EXISTS = 1` không làm xuất hiện thêm dòng trong database, cũng không có nghĩa Redis đang giữ giá trị nguyên văn của member. Đó chỉ là câu trả lời xác suất dựa trên tập bit. Không thể dùng `BF.MEXISTS` để liệt kê tập ID đã thêm, vì Bloom filter không lưu danh sách có thể duyệt ngược.
+A `BF.EXISTS = 1` result does not insert a row into the database, nor does it mean Redis retains the literal member value. It is merely a probabilistic answer based on bits. You cannot use `BF.MEXISTS` to enumerate added IDs because a Bloom filter does not store a traversable list.
 
-### 4.2. Một dương tính giả có tồn tại mãi không?
+### 4.2. Does a False Positive Persist Forever?
 
-Với một Bloom filter cố định chỉ có thao tác thêm, những bit đã bật không tự tắt. Nếu một giá trị chưa được thêm nhưng đã có đủ bit `1` để tạo false positive, kiểm tra lại cùng giá trị trên filter không đổi **vẫn trả dương tính**. Phép thử lặp đi lặp lại trên cùng một ID **không tạo ra các lần thử xác suất độc lập**.
+In a fixed insert-only Bloom filter, set bits never clear themselves. If an unadded value happens to hit all `1` bits and produce a false positive, re-checking that same value against the unchanged filter **will still return positive**. Repeated checks of the same ID **do not produce independent probability trials**.
 
-Đừng nghĩ “tỷ lệ lỗi 1% thì gọi `BF.EXISTS` thêm 100 lần sẽ biết đúng”. Nếu muốn xác nhận chắc chắn, phải kiểm tra nguồn dữ liệu chính xác.
+Never think "1% error rate means calling `BF.EXISTS` 100 times will reveal the truth." When certainty is needed, check the exact data source.
 
-## 5. Điều kiện để dùng BF.* trên Redis
+## 5. Prerequisites for Using BF.* on Redis
 
-Các lệnh `BF.RESERVE`, `BF.ADD`, `BF.EXISTS` thuộc họ kiểu dữ liệu xác suất **Redis Bloom**:
+The commands `BF.RESERVE`, `BF.ADD`, and `BF.EXISTS` belong to the **Redis Bloom** probabilistic data types family:
 
-- Với **Redis 8 Open Source** có khả năng probabilistic data types tích hợp theo bản phân phối và cấu hình tương ứng.
-- Với các bản Redis 7.x hoặc Redis Stack trước đó, khả năng này thường đến từ **module RedisBloom**.
-- Redis Cloud và nhà cung cấp managed Redis có thể có các mức hỗ trợ khác nhau; cần kiểm tra môi trường triển khai thực tế.
+- In **Redis 8 Open Source**, probabilistic data types are available as built-in capabilities depending on distribution and configuration.
+- In earlier Redis 7.x or Redis Stack releases, this capability typically comes from the **RedisBloom module**.
+- Redis Cloud and managed Redis providers vary in support levels; verify your actual deployment environment.
 
-Không mặc định một Redis Server tối giản bất kỳ đều hiểu cú pháp `BF.*`. Kiểm tra trong môi trường thử nghiệm:
+Do not assume any minimal Redis server understands `BF.*` syntax. Verify in your test environment:
 
 ```redis
 PING
@@ -133,69 +133,69 @@ COMMAND INFO BF.RESERVE
 COMMAND INFO BF.EXISTS
 ```
 
-Nếu nhận `unknown command`, kiểm tra phiên bản, khả năng Bloom được bật/cài đặt và quyền ACL. Với triển khai dùng module có thể xem `MODULE LIST`, nhưng kết quả module list rỗng trên Redis có tích hợp sẵn không phải bằng chứng chắc chắn tính năng không khả dụng.
+If you receive `unknown command`, check version, whether Bloom is enabled/installed, and ACL permissions. On module-based deployments you can check `MODULE LIST`, though an empty module list on Redis with built-in features is not conclusive proof that the feature is unavailable.
 
-Các ví dụ trong bài dùng prefix `demo:bf:` để tránh nhầm với dữ liệu thật. **Không chạy `DEL` trên key production** nếu không được phép xóa.
+Examples in this lesson use the prefix `demo:bf:` to avoid colliding with real data. **Never run `DEL` on production keys** without authorization.
 
-## 6. BF.RESERVE: chọn xác suất lỗi và sức chứa
+## 6. BF.RESERVE: Choosing Error Rate and Capacity
 
-Định nghĩa một filter mới:
+Define a new filter:
 
 ```redis
 BF.RESERVE key error_rate capacity [EXPANSION expansion] [NONSCALING]
 ```
 
-Trong đó:
+Where:
 
-| Tham số | Ý nghĩa | Ví dụ |
+| Parameter | Meaning | Example |
 | --- | --- | --- |
-| `key` | Redis key đại diện cho filter | `demo:bf:users` |
-| `error_rate` | Tỷ lệ dương tính giả mục tiêu, dạng xác suất trong (0,1) | `0.01` = 1%, `0.001` = 0,1% |
-| `capacity` | Số phần tử dự kiến thêm trước khi cần mở rộng | `10000` |
-| `EXPANSION` | Hệ số tăng sức chứa sub-filter mới khi auto-scaling | `2` |
-| `NONSCALING` | Cố định sức chứa, không thêm sub-filter mới | Dùng khi muốn giới hạn cứng |
+| `key` | Redis key representing the filter | `demo:bf:users` |
+| `error_rate` | Target false positive rate, probability in (0,1) | `0.01` = 1%, `0.001` = 0.1% |
+| `capacity` | Expected number of items before scaling is needed | `10000` |
+| `EXPANSION` | Growth multiplier for new sub-filters when auto-scaling | `2` |
+| `NONSCALING` | Fixed capacity; do not create new sub-filters | Use when enforcing a hard ceiling |
 
-Ví dụ:
+Example:
 
 ```redis
 BF.RESERVE demo:bf:users 0.01 10000
 ```
 
-Nếu key chưa tồn tại và tham số hợp lệ, Redis trả `OK`. Đây là filter dự kiến chứa 10.000 phần tử với mục tiêu dương tính giả 1%.
+If the key does not exist and parameters are valid, Redis returns `OK`. This creates a filter sized for 10,000 items with a 1% false-positive target.
 
-### 6.1. error_rate là xác suất, không phải phần trăm nguyên
+### 6.1. `error_rate` Is a Probability, Not a Whole Percentage
 
 ```text
 error_rate = 0.01    → 1%
-error_rate = 0.001   → 0,1%
-error_rate = 0.0001  → 0,01%
+error_rate = 0.001   → 0.1%
+error_rate = 0.0001  → 0.01%
 ```
 
-Không truyền `1` để biểu diễn 1%. Tham số tỷ lệ lỗi phải **lớn hơn 0, nhỏ hơn 1**, và server có thể áp các giới hạn/cách làm tròn riêng đối với những giá trị đặc biệt.
+Never pass `1` to represent 1%. The error rate parameter must be **greater than 0 and less than 1**, and the server may enforce bounds or rounding rules on edge values.
 
-### 6.2. Capacity là số phần tử dự kiến, không phải byte
+### 6.2. Capacity Is Expected Element Count, Not Bytes
 
-`capacity 10000` nói rằng filter được thiết kế cho khoảng **10.000 lần thêm được ghi nhận là mới** trước khi cần mở rộng; nó không có nghĩa 10.000 byte, 10.000 bit hoặc 10.000 Redis keys.
+`capacity 10000` means the filter is designed for roughly **10,000 insertions recognized as new** before needing to expand; it does not mean 10,000 bytes, 10,000 bits, or 10,000 Redis keys.
 
-Nếu không chọn đủ sức chứa, Redis có thể thêm nhiều sub-filter (trong chế độ scaling), khiến tra cứu cần kiểm tra nhiều lớp. Nếu chọn quá lớn, bạn có thể tiêu tốn bộ nhớ cho sức chứa không bao giờ sử dụng.
+If capacity is undersized, Redis may append multiple sub-filters (in scaling mode), requiring lookups to inspect multiple layers. If oversized, you waste memory on unused capacity.
 
-### 6.3. BF.RESERVE không phải lệnh khởi tạo idempotent
+### 6.3. BF.RESERVE Is Not an Idempotent Initialization Command
 
-Nếu filter đã tồn tại:
+If the filter already exists:
 
 ```redis
 BF.RESERVE demo:bf:users 0.01 10000
 ```
 
-có thể trả lỗi vì key đã được tạo, **không tự resize hoặc đổi error rate**. Không xử lý lỗi “key đã có” bằng cách `DEL` trên filter đang dùng và tạo mới rỗng: khoảng trống giữa mất filter và nạp lại có thể khiến ứng dụng bỏ sót các bản ghi thật.
+it returns an error because the key already exists; it **does not resize or change error rate**. Never handle "key already exists" by calling `DEL` on a live filter and recreating it empty: the gap between losing the filter and reloading it can cause the application to miss real records.
 
-Quá trình khởi tạo nên có migration/bootstrap kiểm soát trạng thái, hoặc tạo filter mới theo phiên bản rồi chuyển hướng đọc sau khi nạp đủ dữ liệu.
+Initialization should use a controlled migration/bootstrap process, or build a versioned new filter and switch reads only after full loading.
 
-## 7. BF.ADD và BF.EXISTS: thao tác cơ bản
+## 7. BF.ADD and BF.EXISTS: Basic Operations
 
-### 7.1. Thêm một phần tử
+### 7.1. Adding an Element
 
-Sau `BF.RESERVE` trên filter trống:
+After `BF.RESERVE` on an empty filter:
 
 ```redis
 BF.ADD demo:bf:users "user:101"
@@ -203,7 +203,7 @@ BF.ADD demo:bf:users "user:102"
 BF.ADD demo:bf:users "user:101"
 ```
 
-Với hai phần tử đầu tiên mới:
+For the first two new elements:
 
 ```text
 BF.ADD user:101  → 1
@@ -211,230 +211,230 @@ BF.ADD user:102  → 1
 BF.ADD user:101  → 0
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `1`: Redis ghi nhận phần tử được thêm thành công.
-- `0`: phần tử **có thể đã được thêm trước đó**, hoặc những bit của nó đã được bật bởi phần tử khác.
+- `1`: Redis recorded the element as newly added.
+- `0`: the element **may have been added earlier**, or its bits were already set by other elements.
 
-**Không dùng `BF.ADD = 0` làm bằng chứng chính xác rằng user đã tồn tại.** Vì Bloom filter có false positive, một phần tử thật sự chưa từng thêm cũng có thể khiến Redis trả `0`.
+**Never use `BF.ADD = 0` as exact proof that a user already exists.** Because Bloom filters have false positives, an element never previously added can also cause Redis to return `0`.
 
-### 7.2. Kiểm tra một phần tử
+### 7.2. Checking an Element
 
 ```redis
 BF.EXISTS demo:bf:users "user:101"
 BF.EXISTS demo:bf:users "user:999"
 ```
 
-Nếu filter hoạt động bình thường, `user:101` đã thêm nên câu đầu trả `1`. Với `user:999` chưa được thêm, kết quả **thường** là `0` nhưng **có thể là `1`** do dương tính giả. Đó chính là điều phải chấp nhận khi chọn Bloom filter.
+If the filter operates normally, `user:101` was added so the first query returns `1`. For unadded `user:999`, the result is **usually** `0` but **can be `1`** due to a false positive. That is the inherent trade-off of a Bloom filter.
 
-| `BF.EXISTS` | Diễn giải đúng |
+| `BF.EXISTS` | Correct interpretation |
 | --- | --- |
-| `0` | Chưa được thêm vào filter hiện tại (với dữ liệu và trạng thái filter đúng) |
-| `1` | Có thể đã được thêm; **chưa xác nhận sự hiện diện trong database** |
+| `0` | Not added to the current filter (given valid data and filter state) |
+| `1` | Might have been added; **does not confirm database presence** |
 
-### 7.3. BF.ADD có thể tự tạo filter với tham số mặc định
+### 7.3. BF.ADD Can Auto-Create a Filter with Default Parameters
 
-Nếu key chưa tồn tại, `BF.ADD` có thể tự tạo Bloom filter bằng cấu hình mặc định của server (thông thường mục tiêu false positive `0.01` và capacity khởi đầu `100`, nhưng có thể bị cấu hình khác).
+If the key does not exist, `BF.ADD` can auto-create a Bloom filter using server defaults (typically target false positive `0.01` and initial capacity `100`, though configurable).
 
-Do đó:
+Thus:
 
 ```redis
 BF.ADD demo:bf:implicit "user:101"
 ```
 
-có thể chạy mà chưa gọi `BF.RESERVE`. Với production, điều này **không có nghĩa** các tham số mặc định là đúng với workload. Nên khai rõ `BF.RESERVE` hoặc dùng `BF.INSERT` có tham số ban đầu, thay vì vô tình tạo filter có capacity quá nhỏ rồi liên tục mở rộng.
+can run without calling `BF.RESERVE`. In production, this **does not mean** defaults suit your workload. Explicitly declare `BF.RESERVE` or `BF.INSERT` with initial parameters rather than accidentally creating a tiny filter that constantly scales.
 
-### 7.4. BF.EXISTS khác EXISTS của Redis
+### 7.4. BF.EXISTS Differs from Redis EXISTS
 
 ```redis
 EXISTS demo:bf:users
 BF.EXISTS demo:bf:users "user:101"
 ```
 
-`EXISTS key` chỉ kiểm tra **Redis key chứa filter** có tồn tại không. `BF.EXISTS key item` kiểm tra **thành viên xác suất** trong filter. Hai câu hỏi khác nhau; việc filter key tồn tại không tự bảo đảm nó đã nạp đủ phần tử từ database.
+`EXISTS key` checks only whether **the Redis key holding the filter** exists. `BF.EXISTS key item` tests **probabilistic membership** inside the filter. They answer two different questions; the filter key existing does not guarantee it has loaded all elements from the database.
 
-## 8. BF.MADD và BF.MEXISTS: thao tác hàng loạt
+## 8. BF.MADD and BF.MEXISTS: Batch Operations
 
-Khi cần thêm hoặc kiểm tra nhiều ID, có thể giảm round-trip bằng các lệnh nhiều phần tử:
+When adding or checking multiple IDs, reduce round trips with multi-item commands:
 
 ```redis
 BF.MADD demo:bf:users "user:103" "user:104" "user:103"
 BF.MEXISTS demo:bf:users "user:101" "user:103" "user:999"
 ```
 
-Phản hồi là **mảng có một phần tử tương ứng với mỗi item**, giữ thứ tự yêu cầu.
+The response is an **array with one element per item**, preserving input order.
 
-Ví dụ với filter ban đầu chứa `user:101`, `user:102`:
+Example on a filter initially containing `user:101`, `user:102`:
 
 ```text
 BF.MADD user:103 user:104 user:103
-→ [1, 1, 0]      # ví dụ khi không có collision với item mới
+→ [1, 1, 0]      # example without collisions on new items
 
 BF.MEXISTS user:101 user:103 user:999
-→ [1, 1, 0]      # user:999 có thể ra 1 do false positive
+→ [1, 1, 0]      # user:999 could return 1 due to false positive
 ```
 
-`BF.MADD` không tự loại bỏ member trùng khỏi danh sách tham số; từng vị trí có kết quả riêng. `BF.MEXISTS` cũng không xác nhận chính xác tư cách thành viên.
+`BF.MADD` does not deduplicate repeated items inside the argument list; each position gets its own return value. `BF.MEXISTS` likewise does not certify exact membership.
 
-Nếu filter non-scaling đã đầy, các thao tác thêm có thể trả lỗi; tùy command/client, lỗi có thể được thể hiện ở từng item hoặc cấp lời gọi. Không nên mặc định mọi kết quả đều là integer/boolean hợp lệ mà bỏ qua error.
+If a non-scaling filter is full, add operations may return errors; depending on command/client, errors may appear per item or at the call level. Never assume every element is a valid integer/boolean while ignoring errors.
 
-## 9. BF.INSERT: tạo nếu cần và thêm nhiều item
+## 9. BF.INSERT: Create If Needed and Insert Multiple Items
 
-`BF.INSERT` kết hợp khả năng **cấu hình filter khi chưa tồn tại** với thêm nhiều item:
+`BF.INSERT` combines **configuring the filter if absent** with multi-item insertion:
 
 ```redis
 BF.INSERT key [CAPACITY capacity] [ERROR error_rate] [EXPANSION expansion] [NOCREATE] [NONSCALING] ITEMS item [item ...]
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 BF.INSERT demo:bf:products CAPACITY 50000 ERROR 0.001 EXPANSION 2 ITEMS "sku-001" "sku-002" "sku-003"
 ```
 
-Nếu key chưa tồn tại, Redis tạo filter với sức chứa 50.000, tỷ lệ lỗi mục tiêu 0,1% và hệ số mở rộng 2, rồi thêm các phần tử.
+If the key does not exist, Redis creates a filter with capacity 50,000, target error rate 0.1%, and expansion factor 2, then adds the items.
 
-`NOCREATE` có nghĩa **không tự tạo filter** khi key không tồn tại:
+`NOCREATE` means **do not auto-create the filter** if the key does not exist:
 
 ```redis
 BF.INSERT demo:bf:products NOCREATE ITEMS "sku-004"
 ```
 
-Điều này hữu ích khi muốn ứng dụng thất bại rõ ràng thay vì âm thầm tạo filter mới rỗng sau restart/mất key. Nếu key đã tồn tại, những tham số liên quan đến tạo filter thường **không tự đổi cấu hình filter hiện có**; quản lý schema/capacity cần một kế hoạch độc lập.
+This is useful when you want the application to fail loudly instead of silently creating a fresh empty filter after a restart or key loss. If the key already exists, creation-related parameters generally **do not reconfigure the existing filter**; schema/capacity changes need a separate plan.
 
-## 10. Xác suất dương tính giả: công thức và trực giác
+## 10. False Positive Probability: Formula and Intuition
 
-Ký hiệu:
+Notation:
 
-- `m`: số bit trong mảng.
-- `n`: số phần tử đã đưa vào (xấp xỉ, với giả định mô hình băm).
-- `k`: số vị trí băm được dùng cho mỗi phần tử.
-- `p`: xác suất dương tính giả của một truy vấn phần tử **chưa được thêm**, theo mô hình xác suất.
+- `m`: number of bits in the array.
+- `n`: number of inserted elements (approximately, assuming hash model).
+- `k`: number of hash positions used per element.
+- `p`: false-positive probability for querying an **unadded** element under the probabilistic model.
 
-Sau khoảng `n` phần tử được thêm, xác suất một bit bất kỳ vẫn bằng 0 xấp xỉ:
+After roughly `n` insertions, the probability that any given bit is still 0 is approximately:
 
 \[
 \Pr(\text{bit}=0)\approx e^{-kn/m}
 \]
 
-Xác suất một bit đã được bật xấp xỉ `1-e^{-kn/m}`. Khi một giá trị chưa được thêm được kiểm tra ở `k` vị trí, xác suất tất cả vị trí đều đã bật là:
+The probability that a bit has been set is approximately `1-e^{-kn/m}`. When an unadded value is checked at `k` positions, the probability that all positions are already set is:
 
 \[
 \boxed{p \approx \left(1-e^{-kn/m}\right)^k}
 \]
 
-Đây là công thức xấp xỉ với giả định các vị trí băm phân bố đủ tốt; kết quả thực tế phụ thuộc tham số, số phần tử, implementation và cách các giá trị được đưa vào.
+This is an approximation assuming well-distributed hash positions; actual results depend on parameters, item count, implementation, and how values are inserted.
 
-### 10.1. Cùng bộ nhớ, thêm quá nhiều phần tử làm tăng lỗi
+### 10.1. For Fixed Memory, Adding Too Many Elements Increases Error
 
-Nếu `m` và `k` cố định trong một Bloom filter truyền thống, khi `n` tăng:
+If `m` and `k` stay fixed in a traditional Bloom filter, as `n` grows:
 
-- Nhiều bit bị bật thành `1` hơn.
-- Một phần tử chưa có dễ gặp tất cả bit `1` hơn.
-- Xác suất dương tính giả `p` tăng.
+- More bits become `1`.
+- An absent element is more likely to hit all `1` bits.
+- False positive probability `p` rises.
 
-Nếu gần như mọi bit đều là `1`, Bloom filter gần như luôn trả dương tính và không còn giúp loại bỏ được bao nhiêu truy vấn database.
+If nearly every bit becomes `1`, the Bloom filter almost always returns positive and stops eliminating database queries.
 
-### 10.2. Chọn k tối ưu
+### 10.2. Choosing Optimal k
 
-Với `m` và `n` đã biết, số vị trí băm gần tối ưu là:
+Given `m` and `n`, the near-optimal number of hash positions is:
 
 \[
 k_{\mathrm{opt}}\approx\frac{m}{n}\ln 2
 \]
 
-Thêm nhiều hàm băm hơn không phải lúc nào cũng tốt: nếu `k` quá lớn, mỗi lần thêm bật quá nhiều bit, khiến filter nhanh bão hòa. Nếu `k` quá nhỏ, kết quả không sử dụng hết hiệu quả số bit đã cấp phát.
+More hash functions are not always better: if `k` is too large, each insert sets too many bits and saturates the filter quickly. If `k` is too small, allocated bits are underutilized.
 
-### 10.3. Chọn số bit cho một error_rate mục tiêu
+### 10.3. Choosing Bit Count for a Target `error_rate`
 
-Với số hàm băm gần tối ưu:
+With near-optimal hash count:
 
 \[
 \boxed{m\approx-\frac{n\ln p}{(\ln 2)^2}}
 \]
 
-Và số bit trên mỗi phần tử:
+And bits per element:
 
 \[
 \frac{m}{n}\approx-\frac{\ln p}{(\ln 2)^2}
 \]
 
-Ví dụ các mục tiêu lý thuyết:
+Theoretical targets:
 
-| Mục tiêu p | Bits/phần tử (xấp xỉ) | Số lần băm tối ưu (xấp xỉ) |
+| Target p | Bits/element (approx.) | Optimal hashes (approx.) |
 | --- | ---: | ---: |
-| `0.01` = 1% | 9,585 | 7 |
-| `0.001` = 0,1% | 14,378 | 10 |
-| `0.0001` = 0,01% | 19,170 | 14 |
+| `0.01` = 1% | 9.585 | 7 |
+| `0.001` = 0.1% | 14.378 | 10 |
+| `0.0001` = 0.01% | 19.170 | 14 |
 
-Đây là dung lượng mảng bit lý tưởng, **không bao gồm** metadata, cấu trúc sub-filter, allocator, Redis key, replication hoặc chi phí phía ứng dụng.
+This is ideal bit-array capacity, **excluding** metadata, sub-filter structures, allocator overhead, Redis key overhead, replication, or application-side overhead.
 
-## 11. Ví dụ sizing: một triệu ID
+## 11. Sizing Example: One Million IDs
 
-Giả sử cần lọc trước cho `n = 1.000.000` ID và mong đợi `p = 0.01` (1%).
+Suppose we need to prefilter `n = 1,000,000` IDs with target `p = 0.01` (1%).
 
-Tính theo công thức:
+Using the formula:
 
 \[
 m\approx 1{,}000{,}000\times 9.585
-\approx 9{,}585{,}000\ \text{bit}
+\approx 9{,}585{,}000\ \text{bits}
 \]
 
-Quy đổi:
+Convert:
 
 \[
-\frac{9{,}585{,}000}{8}\approx1{,}198{,}125\ \text{byte}
+\frac{9{,}585{,}000}{8}\approx1{,}198{,}125\ \text{bytes}
 \approx1.14\ \text{MiB}
 \]
 
-Giá trị khoảng **1,14 MiB** chỉ là bit-array lý thuyết; Redis thực tế tiêu thụ thêm metadata và bộ nhớ khác. Khi muốn giảm mục tiêu dương tính giả từ 1% xuống 0,1%, nhu cầu bit tăng từ khoảng 9,585 lên 14,378 bit/phần tử, nghĩa là nhiều hơn khoảng 50%.
+Roughly **1.14 MiB** is only the theoretical bit array; Redis consumes extra metadata and memory in practice. Dropping the false positive target from 1% to 0.1% increases bit demand from ~9.585 to ~14.378 bits/element, which is roughly 50% more.
 
-| Số ID | Mục tiêu error_rate | Dung lượng bit lý thuyết gần đúng |
+| ID count | Target `error_rate` | Approx. theoretical bit capacity |
 | ---: | ---: | ---: |
-| 10.000 | 1% | ~11,7 KiB |
-| 10.000 | 0,1% | ~17,6 KiB |
-| 100.000 | 1% | ~117 KiB |
-| 1.000.000 | 1% | ~1,14 MiB |
-| 1.000.000 | 0,1% | ~1,71 MiB |
+| 10,000 | 1% | ~11.7 KiB |
+| 10,000 | 0.1% | ~17.6 KiB |
+| 100,000 | 1% | ~117 KiB |
+| 1,000,000 | 1% | ~1.14 MiB |
+| 1,000,000 | 0.1% | ~1.71 MiB |
 
-**Không dựa vào bảng này để khẳng định Redis sẽ dùng đúng từng đó byte**. Hãy dùng `BF.INFO` và công cụ theo dõi memory để kiểm tra bản Redis, số sub-filter và mức tải thực tế.
+**Do not rely on this table to claim Redis will use that exact byte count.** Use `BF.INFO` and memory monitoring tools to inspect your actual Redis build, sub-filter count, and real load.
 
-### 11.1. Vì sao 1% không có nghĩa “1% câu trả lời 1 là sai”?
+### 11.1. Why Does 1% Not Mean "1% of `1` Answers Are Wrong"?
 
-`error_rate 0.01` nhắm đến xác suất **một phần tử không thuộc tập vẫn trả dương tính**, không phải xác suất có điều kiện “đã trả 1 thì 99% là phần tử thật”.
+`error_rate 0.01` targets the probability that **an item outside the set still returns positive**, not the conditional probability "given `1`, 99% are real members."
 
-Giả sử có 10.000 truy vấn **khác nhau**, trong đó:
+Suppose there are 10,000 **distinct** queries, of which:
 
-- 100 truy vấn kiểm tra phần tử thực sự đã thêm.
-- 9.900 truy vấn kiểm tra phần tử chưa được thêm.
-- Mục tiêu false positive khoảng 1% trên nhóm chưa có.
+- 100 queries check elements actually added.
+- 9,900 queries check elements never added.
+- False positive target is ~1% on the absent group.
 
-Khi đó, ta kỳ vọng gần:
+Then we expect roughly:
 
 ```text
-True positive  ≈ 100
-False positive ≈ 99  (1% của 9.900)
-Tổng kết quả dương tính ≈ 199
+True positives  ≈ 100
+False positives ≈ 99  (1% of 9,900)
+Total positives ≈ 199
 
-Tỷ lệ false positive trong số kết quả dương tính
-≈ 99 / 199 ≈ 49,7%
+Share of false positives among positive answers
+≈ 99 / 199 ≈ 49.7%
 ```
 
-Đây là ví dụ **ước lượng thống kê**, không phải số lượng được bảo đảm của một bộ test cụ thể. Nó cho thấy khi tỷ lệ phần tử thực sự có mặt thấp, nhiều kết quả dương tính có thể là sai dù `error_rate` có vẻ rất nhỏ.
+This is a **statistical estimate example**, not a guaranteed count for a specific test run. It illustrates that when the base rate of truly present items is low, many positive results can be false even when `error_rate` seems small.
 
-### 11.2. Chọn error_rate theo chi phí hệ thống
+### 11.2. Choosing `error_rate` Based on System Cost
 
-Một mục tiêu dương tính giả thấp hơn:
+A lower false-positive target:
 
-- Cần nhiều bit hơn, nhiều memory hơn.
-- Thường tăng số lần hash và chi phí thao tác.
-- Giảm các lượt phải kiểm tra nguồn dữ liệu do false positive.
+- Requires more bits and more memory.
+- Typically increases hash count and per-operation CPU cost.
+- Reduces trips to verify the data source caused by false positives.
 
-Nếu xác minh ở database rất đắt, giảm `p` có thể đáng chi phí. Nếu database tương đối rẻ hoặc filter chỉ là tối ưu phụ, mục tiêu 1% có thể hợp lý. Cần đo **QPS, tỷ lệ ID thật/không thật, chi phí tra cứu DB, memory và latency**, thay vì chọn giá trị thật nhỏ theo cảm tính.
+If database verification is very expensive, lowering `p` may pay off. If the database is relatively cheap or the filter is a secondary optimization, 1% may be reasonable. Measure **QPS, true/false ID ratio, DB lookup cost, memory, and latency** rather than picking a tiny number by intuition.
 
-## 12. Scaling, EXPANSION và NONSCALING
+## 12. Scaling, EXPANSION, and NONSCALING
 
-Redis Bloom cho phép **scalable Bloom filter**: khi filter hiện tại đạt capacity, Redis có thể tạo một **sub-filter** mới. Truy vấn cần xét các sub-filter liên quan, vì một item cũ có thể nằm trong sub-filter trước.
+Redis Bloom supports **scalable Bloom filters**: when the current filter reaches capacity, Redis can allocate a new **sub-filter**. Lookups must check relevant sub-filters because an older item might reside in an earlier sub-filter.
 
 ```mermaid
 flowchart LR
@@ -442,68 +442,68 @@ flowchart LR
     A --> C["Sub-filter 2: capacity 2000"]
     A --> D["Sub-filter 3: capacity 4000"]
     E["BF.EXISTS item"] --> A
-    A --> F["Kiểm tra các lớp cần thiết"]
+    A --> F["Check necessary layers"]
 ```
 
-Sơ đồ minh họa `EXPANSION 2`, không biểu diễn chính xác cách Redis phân bố từng bit của engine.
+The diagram illustrates `EXPANSION 2`; it does not represent the exact internal bit layout of the engine.
 
-### 12.1. Mặc định auto-scaling
+### 12.1. Default Auto-Scaling
 
 ```redis
 BF.RESERVE demo:bf:scaling 0.01 1000 EXPANSION 2
 ```
 
-Đây là filter có sức chứa ban đầu 1.000 phần tử; khi cần mở rộng, sub-filter mới có capacity gấp 2 lần lớp trước. Default `EXPANSION` thường là `2`, nhưng production nên khai tường minh khi đã chọn được sizing.
+This creates a filter with initial capacity 1,000 items; when scaling is needed, each new sub-filter has 2× the capacity of the previous layer. Default `EXPANSION` is typically `2`, though production should specify it explicitly once sizing is chosen.
 
-Số sub-filter tăng gây:
+More sub-filters cause:
 
-- Thêm metadata và bộ nhớ.
-- Tăng công việc kiểm tra hiện diện vì phải xét nhiều lớp.
-- Khó dự báo latency nếu liên tục đánh giá thấp lượng item đưa vào.
+- Extra metadata and memory.
+- Higher membership check work because multiple layers are inspected.
+- Less predictable latency if item volume is continually underestimated.
 
-**Ưu tiên reserve capacity gần với số ID dự kiến** nếu có ước lượng tương đối đáng tin cậy.
+**Prefer reserving capacity close to the expected ID count** when a reasonably reliable estimate exists.
 
-### 12.2. NONSCALING: không mở rộng
+### 12.2. NONSCALING: Do Not Expand
 
 ```redis
 BF.RESERVE demo:bf:fixed 0.01 1000 NONSCALING
 ```
 
-Filter không tự tạo sub-filter mới khi đầy. Khi đã chạm giới hạn, lệnh thêm phần tử mới có thể trả lỗi **filter full**; không thể giả định mọi `BF.ADD` luôn thành công.
+The filter does not create new sub-filters when full. Once the limit is reached, adding new items can return a **filter full** error; you cannot assume every `BF.ADD` always succeeds.
 
-Chế độ này hợp lý khi workload có số lượng hữu hạn, mức trần được xác định, và hệ thống có cách xử lý rõ khi không còn chỗ. Không dùng `NONSCALING` rồi **bỏ qua lỗi thêm**, vì ứng dụng có thể trả âm tính cho một ID thật đã lưu ở nguồn nhưng không được đưa vào filter.
+This mode fits workloads with bounded counts, known ceilings, and clear handling when full. Never use `NONSCALING` and **ignore add errors**, as the application could then return negative for a real stored ID that failed to enter the filter.
 
-### 12.3. Có thể thay capacity/error_rate sau khi tạo không?
+### 12.3. Can Capacity or `error_rate` Be Changed After Creation?
 
-`BF.RESERVE` không sửa cấu hình một filter hiện có. Khi chính sách thay đổi đáng kể, có thể:
+`BF.RESERVE` does not modify an existing filter. When policies change significantly, you can:
 
-1. Tạo filter phiên bản mới với thông số mới.
-2. Nạp lại các ID từ nguồn dữ liệu đáng tin cậy.
-3. Giữ đồng bộ các ghi mới trong lúc backfill, hoặc tạm ngừng dùng đường kiểm tra âm tính để tối ưu.
-4. Xác minh hoàn thành và chuyển key logic/cấu hình đọc sang phiên bản mới.
-5. Chỉ xóa filter cũ khi đã chắc chắn không còn client phụ thuộc.
+1. Create a new versioned filter with the new parameters.
+2. Reload IDs from the authoritative data source.
+3. Keep new writes synchronized during backfill, or temporarily disable negative shortcutting.
+4. Verify completion and switch the read key/config to the new version.
+5. Delete the old filter only after confirming no client still depends on it.
 
-Việc tạo filter mới **không tự sao chép** các phần tử từ filter cũ, bởi Bloom filter không lưu danh sách member để liệt kê.
+Creating a new filter **does not copy** elements from the old filter, because a Bloom filter does not store an enumerable member list.
 
-## 13. BF.INFO và BF.CARD: quan sát filter
+## 13. BF.INFO and BF.CARD: Inspecting the Filter
 
-### 13.1. Thông tin cấu hình
+### 13.1. Configuration Information
 
 ```redis
 BF.INFO demo:bf:users
 ```
 
-Lệnh có thể trả các trường như:
+This command can return fields such as:
 
-| Trường | Diễn giải |
+| Field | Interpretation |
 | --- | --- |
-| `Capacity` | Sức chứa được cấu hình/ghi nhận cho filter và các sub-filter |
-| `Size` | Bộ nhớ byte mà cấu trúc filter được báo cáo đang chiếm |
-| `Number of filters` | Số sub-filter hiện có |
-| `Number of items inserted` | Số lần thêm được Redis ghi nhận là item mới |
-| `Expansion rate` | Hệ số mở rộng |
+| `Capacity` | Configured/recorded capacity across the filter and sub-filters |
+| `Size` | Memory in bytes reported as used by the filter structure |
+| `Number of filters` | Current sub-filter count |
+| `Number of items inserted` | Insertions recognized by Redis as new items |
+| `Expansion rate` | Expansion factor |
 
-Muốn xem riêng một thành phần:
+To view an individual property:
 
 ```redis
 BF.INFO demo:bf:users CAPACITY
@@ -513,99 +513,99 @@ BF.INFO demo:bf:users ITEMS
 BF.INFO demo:bf:users EXPANSION
 ```
 
-### 13.2. Số item không phải cardinality chính xác của tập nguồn
+### 13.2. Inserted Item Count Is Not Exact Source Cardinality
 
-`BF.INFO ... ITEMS` và `BF.CARD` dựa trên số phần tử được filter **nhận diện là mới khi thêm**. Do false positive, một ID thật chưa từng thêm có thể bị nhận diện là “có thể đã có” và không tăng số đếm.
+`BF.INFO ... ITEMS` and `BF.CARD` rely on how many items the filter **recognized as new upon insertion**. Due to false positives, a genuinely unadded ID may be misidentified as "already present" and fail to increment the count.
 
-Vì vậy:
+Therefore:
 
-- Không dùng `BF.CARD` để báo cáo số người dùng duy nhất chính xác.
-- Không suy `Number of items inserted == row count` của database.
-- Không dùng `BF.INFO ... ITEMS` để phát hiện tất cả trường hợp thiếu đồng bộ.
+- Do not use `BF.CARD` to report exact unique user counts.
+- Do not infer `Number of items inserted == row count` of the database.
+- Do not rely on `BF.INFO ... ITEMS` alone to catch every synchronization gap.
 
-`BF.CARD` có từ RedisBloom 2.4.4; trên một phiên bản cũ, lệnh có thể không hỗ trợ. Khi chỉ cần số lượng chính xác, nguồn dữ liệu chính hoặc Redis Set được duy trì đúng cách thường phù hợp hơn.
+`BF.CARD` was added in RedisBloom 2.4.4; older builds may not support it. When exact counts are required, the primary data source or a properly maintained Redis Set is more appropriate.
 
-## 14. Không được dùng một Bloom filter như Set đầy đủ
+## 14. Never Use a Bloom Filter as a Full Set
 
-| Tiêu chí | Redis Set | Bloom filter |
+| Criterion | Redis Set | Bloom filter |
 | --- | --- | --- |
-| Lưu phần tử có thể liệt kê lại | Có | **Không** |
-| Kiểm tra member | `SISMEMBER` chính xác với Set còn nguyên | `BF.EXISTS` có false positive |
-| Kết quả âm tính | Chính xác với Set tại thời điểm đọc | Chính xác về **filter hiện tại** nếu hoạt động đúng |
-| Xóa một phần tử | `SREM` | Standard Bloom filter **không có xóa từng item** |
-| Đếm chính xác thành viên | `SCARD` | Không có cardinality exact từ filter |
-| Bộ nhớ khi rất nhiều ID | Lưu member và overhead | Chủ yếu bit-array và metadata |
-| Thích hợp cho | Tập chính xác, union/intersection | Lọc sơ bộ trước thao tác đắt tiền |
+| Stores items for listing | Yes | **No** |
+| Membership check | Exact `SISMEMBER` for intact Set | `BF.EXISTS` has false positives |
+| Negative result | Exact for Set at read time | Exact for **current filter** if operating properly |
+| Delete one item | `SREM` | Standard Bloom filter **has no per-item delete** |
+| Exact member count | `SCARD` | No exact cardinality from filter |
+| Memory at very high ID counts | Stores members plus overhead | Primarily bit array and metadata |
+| Best suited for | Exact sets, unions/intersections | Prefiltering before expensive operations |
 
-**Không có lệnh `BF.DEL item`** trong Redis Bloom filter cơ bản. Nếu cần xóa từng thành viên, có thể cân nhắc **Cuckoo filter** với `CF.DEL` hoặc mô hình Set/chỉ mục khác, nhưng phải hiểu các đặc tính xác suất và rủi ro riêng của lựa chọn đó.
+**There is no `BF.DEL item` command** in a basic Redis Bloom filter. If individual deletions are required, consider **Cuckoo filter** (`CF.DEL`) or another Set/index design, understanding the specific probabilistic traits and risks of that choice.
 
-### 14.1. Xóa item ở database sẽ ra sao?
+### 14.1. What Happens When an Item Is Deleted in the Database?
 
-Giả sử `user:101` từng được thêm vào filter và database, sau đó database xóa người dùng:
+Suppose `user:101` was added to both the filter and the database, and later the database deletes that user:
 
-- Redis Bloom vẫn có thể trả `BF.EXISTS user:101 = 1` vì các bit chưa được tắt.
-- Đây là kết quả “đã từng được thêm” còn phù hợp với cấu trúc filter, nhưng **không xác nhận user còn tồn tại trong database**.
-- Đường kiểm tra dương tính phải xác minh nguồn, hoặc filter phải được xây lại theo chu kỳ/phiên.
+- Redis Bloom will still return `BF.EXISTS user:101 = 1` because those bits were never cleared.
+- This remains consistent with "previously added," yet **no longer confirms the user exists in the database**.
+- The positive path must check the source, or the filter must be rebuilt periodically/by version.
 
-Nếu use case là “đã từng thấy ID này”, giữ dấu vết cũ có thể là đúng. Nếu use case là “ID đang active”, tính không hỗ trợ xóa phải được xử lý ngay từ kiến trúc.
+If the use case is "ever seen this ID," keeping old traces may be right. If the use case is "currently active ID," the lack of deletion must be handled architecturally from the start.
 
-## 15. Tình huống cache penetration: thiết kế luồng đọc
+## 15. Cache Penetration Scenario: Designing the Read Path
 
-Một hệ thống bán hàng có:
+An e-commerce system has:
 
-- Database sản phẩm: **nguồn sự thật**.
-- Redis cache chi tiết sản phẩm.
-- Bloom filter chứa ID của các sản phẩm mà đường đọc muốn tối ưu.
+- Product database: **source of truth**.
+- Redis cache for product details.
+- Bloom filter containing IDs of products whose read path should be optimized.
 
-Luồng đọc:
+Read path:
 
 ```mermaid
 flowchart TD
-    A["GET /products/{id}"] --> B{"Bloom filter đã sẵn sàng và đồng bộ?"}
-    B -->|"Không chắc"| F["Đọc cache / DB theo luồng chuẩn"]
-    B -->|"Có"| C["BF.EXISTS products:bf id"]
-    C -->|"0"| D["Không có trong tập ID đã nạp: có thể bỏ DB theo hợp đồng đồng bộ"]
+    A["GET /products/{id}"] --> B{"Is Bloom filter ready and synced?"}
+    B -->|"Unsure"| F["Read cache / DB via standard path"]
+    B -->|"Yes"| C["BF.EXISTS products:bf id"]
+    C -->|"0"| D["Not in loaded ID set: may skip DB per sync contract"]
     C -->|"1"| F
     F --> G{"Cache hit?"}
-    G -->|"Có"| H["Trả sản phẩm"]
-    G -->|"Không"| I["Truy vấn database"]
-    I --> J["Trả kết quả thật, có hoặc không"]
+    G -->|"Yes"| H["Return product"]
+    G -->|"No"| I["Query database"]
+    I --> J["Return true result, present or absent"]
 ```
 
-Luồng này chỉ đúng khi **không có ID thật nào bị bỏ sót khỏi filter** vào thời điểm ứng dụng tin cậy kết quả âm tính. Trong hệ thống ghi liên tục và không thể bảo đảm đó, hãy chọn fallback DB thay vì trả kết quả 404 sai.
+This flow is valid only when **no real ID is missing from the filter** at the moment the application trusts negative results. In continuously written systems lacking that guarantee, fall back to DB instead of returning false 404s.
 
-### 15.1. Cần đồng bộ bằng cách nào?
+### 15.1. How Should Synchronization Work?
 
-Các cách thường gặp:
+Common approaches:
 
-1. **Khởi tạo từ snapshot nhất quán:** nạp đủ ID hiện có rồi mới bật filter cho đường đọc.
-2. **Dual-write có kiểm soát:** cập nhật nguồn và filter; phải xử lý các trường hợp một bước thành công, bước kia thất bại.
-3. **Outbox/CDC:** phát các thay đổi đã commit từ nguồn rồi cập nhật filter; chấp nhận độ trễ và chỉ dùng kết quả âm tính khi bảo đảm không bỏ sót thay đổi trong phạm vi yêu cầu.
-4. **Tạo phiên filter mới:** backfill và theo dõi ghi mới trong lúc chuyển phiên, chỉ đổi khi đã xác minh không còn khoảng trống.
+1. **Initialize from a consistent snapshot:** load all existing IDs before enabling the filter on the read path.
+2. **Controlled dual-write:** update source and filter; handle cases where one step succeeds and the other fails.
+3. **Outbox/CDC:** stream committed source changes to update the filter; account for lag and trust negatives only when zero missed changes are guaranteed within scope.
+4. **Versioned filter build:** backfill while capturing new writes during transition, switching only once zero gaps are verified.
 
-Redis Bloom filter không tham gia trực tiếp giao dịch của một database SQL chỉ vì hai hệ thống cùng được gọi từ một service Java.
+A Redis Bloom filter does not participate in an SQL database transaction merely because both systems are called by the same Java service.
 
-### 15.2. Rủi ro khi commit database trước rồi mới BF.ADD
+### 15.2. Risk of Committing Database First Then Calling `BF.ADD`
 
 ```text
-T0: DB chưa có product:999
-T1: DB INSERT product:999 thành công
-T2: Client đọc BF.EXISTS product:999 -> 0
-T3: API coi product:999 không tồn tại và bỏ qua DB
-T4: BF.ADD product:999 mới chạy
+T0: DB does not have product:999
+T1: DB INSERT product:999 succeeds
+T2: Client reads BF.EXISTS product:999 -> 0
+T3: API assumes product:999 does not exist and skips DB
+T4: BF.ADD product:999 finally runs
 ```
 
-Ở T2, Bloom filter không “sai” về nội dung của nó, nhưng **ứng dụng sai** nếu coi âm tính là bằng chứng ID không tồn tại trong DB. Khi không có bảo đảm đồng bộ, cần fallback hoặc một giao thức chuyển trạng thái an toàn.
+At T2, the Bloom filter is not "wrong" about its contents, yet **the application is wrong** if it treats a negative as proof the ID is absent in the DB. Without synchronization guarantees, use fallback or a safe state-transition protocol.
 
-### 15.3. Ghi filter trước khi commit database?
+### 15.3. Writing to the Filter Before Database Commit?
 
-Ghi `BF.ADD` trước khi database commit giảm một số cửa sổ âm tính giả ở tầng ứng dụng, nhưng nếu database sau đó rollback, filter có thể trả dương tính cho ID chưa tồn tại. Điều này thường chỉ làm tăng số lượt tra cứu nguồn nếu đường đọc luôn xác minh dương tính.
+Calling `BF.ADD` before committing to the database narrows certain application-level false-negative windows, but if the database later rolls back, the filter can return positive for an ID that never persisted. That usually only triggers extra source lookups if the positive path always verifies.
 
-Tuy nhiên, cách này **chưa tự bảo đảm mọi ID của database đều được nạp** trong các lỗi mạng, restart, request race hoặc failover; cần một giao thức đồng bộ/đối soát hoàn chỉnh.
+However, this alone **still does not guarantee every DB ID is loaded** across network faults, restarts, request races, or failovers; a complete sync/reconciliation protocol is still needed.
 
-## 16. Java: dùng Bloom filter như một cổng tối ưu, không phải nguồn sự thật
+## 16. Java: Using Bloom Filter as an Optimization Gate, Not Source of Truth
 
-Đoạn Java sau dùng các interface nhỏ để giữ ví dụ độc lập với chữ ký Jedis/Lettuce/Spring Data Redis. Một adapter thực tế phải ánh xạ thao tác `BF.EXISTS` sang API được thư viện và Redis server hỗ trợ.
+The Java snippet below uses small interfaces to remain independent of specific Jedis/Lettuce/Spring Data Redis signatures. A real adapter must map `BF.EXISTS` to the API supported by your library and Redis server.
 
 ```java
 import java.util.Optional;
@@ -615,7 +615,7 @@ public final class ProductLookupService {
 
     public interface BloomGateway {
         // true: BF.EXISTS = 1; false: BF.EXISTS = 0.
-        // Ném exception khi Redis timeout/unavailable.
+        // Throws exception on Redis timeout/unavailable.
         boolean mightContain(String filterKey, String id);
     }
 
@@ -635,8 +635,8 @@ public final class ProductLookupService {
         this.products = Objects.requireNonNull(products);
     }
 
-    // Bên triển khai chỉ bật true khi filter đã backfill đầy đủ,
-    // không bị mất key, và giao thức đồng bộ ghi mới được bảo đảm.
+    // Caller passes true only when the filter is fully backfilled,
+    // no keys are lost, and the new-write sync protocol is guaranteed.
     public Optional<Product> lookup(String id, boolean filterTrusted) {
         if (id == null || id.isBlank()) {
             throw new IllegalArgumentException("id is required");
@@ -649,35 +649,35 @@ public final class ProductLookupService {
         try {
             boolean maybePresent = bloom.mightContain(filterKey, id);
             if (!maybePresent) {
-                // Chỉ bỏ DB khi có bảo đảm tính đầy đủ của filter.
+                // Skip DB only when filter completeness is guaranteed.
                 return Optional.empty();
             }
         } catch (RuntimeException redisFailure) {
-            // Filter chỉ là tối ưu: khi lỗi, hỏi nguồn chính xác.
+            // Filter is only an optimization: on failure, query exact source.
             return products.findById(id);
         }
 
-        // Positive chỉ là "có thể có".
+        // Positive only means "might exist".
         return products.findById(id);
     }
 }
 ```
 
-**Đây là ví dụ về quyết định truy vấn**, không tự triển khai giao thức xác nhận filter đã đồng bộ. Biến `filterTrusted` không nên do người dùng API truyền tùy ý; nó phải bắt nguồn từ trạng thái được hệ thống quản lý và kiểm chứng.
+**This illustrates query decision logic**, not the protocol confirming filter sync. The `filterTrusted` flag should never be supplied arbitrarily by API callers; it must come from a system-managed, verified state.
 
-Các điểm cần lưu ý:
+Points to note:
 
-- Nếu không biết filter còn nguyên vẹn, hãy **fallback về database**.
-- Khi nhận `BF.EXISTS = 1`, vẫn đọc dữ liệu chuẩn nếu cần câu trả lời chính xác.
-- Khi nhận `BF.EXISTS = 0`, chỉ bỏ DB khi chắc chắn filter phản ánh đầy đủ các ID có thể tồn tại.
-- Lỗi Redis, timeout hoặc key không tồn tại không được tùy tiện biến thành “không có sản phẩm”.
-- Không dùng Bloom filter để thay unique constraint của bảng sản phẩm/tài khoản.
+- If unsure whether the filter is intact, **fall back to the database**.
+- On `BF.EXISTS = 1`, still query authoritative data when an exact answer is required.
+- On `BF.EXISTS = 0`, skip DB only when certain the filter covers every possible existing ID.
+- Never turn Redis errors, timeouts, or missing keys into "product does not exist."
+- Never use a Bloom filter to replace a product/account table unique constraint.
 
-### 16.1. Chuẩn hóa ID trước khi thêm và kiểm tra
+### 16.1. Canonicalizing IDs Before Adding and Checking
 
-Trong các ứng dụng thực tế, `"USER:001"`, `"user:001"`, `" user:001 "` có thể là ba chuỗi khác nhau. Bloom filter băm bytes của item; nếu thêm dạng này nhưng kiểm tra dạng khác, kết quả âm tính có thể xuất hiện dù ứng dụng coi chúng là một người dùng.
+In real applications, `"USER:001"`, `"user:001"`, and `" user:001 "` are three distinct strings. A Bloom filter hashes item bytes; inserting one form and checking another causes negative results even when the app considers them the same user.
 
-Hãy định nghĩa một cách canonicalization **duy nhất**:
+Define a **single** canonicalization rule:
 
 ```java
 import java.util.Locale;
@@ -696,11 +696,11 @@ public final class UserIdCodec {
 }
 ```
 
-Đây chỉ là quy tắc minh họa, **không áp dụng tùy tiện** với ID phân biệt hoa/thường, email quốc tế hóa, Unicode hoặc thông tin nhạy cảm. Với từng loại dữ liệu, việc chuẩn hóa phải giống nhau ở đường ghi và đường đọc, và có version/migration nếu thay đổi quy tắc.
+This is only an illustrative rule; **do not apply it blindly** to case-sensitive IDs, internationalized emails, Unicode, or sensitive data. For each data type, canonicalization must match across write and read paths, with versioning/migration whenever rules change.
 
-### 16.2. Thêm dữ liệu trong Java
+### 16.2. Adding Data in Java
 
-Adapter có thể cung cấp:
+An adapter can expose:
 
 ```java
 interface BloomWriter {
@@ -709,13 +709,13 @@ interface BloomWriter {
 }
 ```
 
-Giá trị boolean của `add` biểu diễn kết quả “được filter ghi nhận là mới” chứ **không xác nhận ứng dụng đã insert database thành công**. Không dùng `false` để từ chối một giao dịch vì nghĩ ID chắc chắn trùng.
+The boolean return of `add` represents "recognized by the filter as new" and **does not confirm the app inserted into the database successfully**. Never use `false` to reject a transaction assuming the ID definitely collided.
 
-## 17. Nhiều request đồng thời, retry và idempotency
+## 17. Concurrency, Retries, and Idempotency
 
-### 17.1. BF.ADD là thao tác Redis nhưng không thay uniqueness
+### 17.1. BF.ADD Is a Redis Operation, Not Uniqueness Enforcement
 
-Hai client có thể cùng kiểm tra một ID mới:
+Two clients can simultaneously check a new ID:
 
 ```text
 Client A: BF.EXISTS id = 0
@@ -724,21 +724,21 @@ Client A: INSERT row id
 Client B: INSERT row id
 ```
 
-Filter không khóa ID hoặc tạo transaction giữa Redis và database. Nếu ID phải duy nhất, **database unique constraint hoặc cơ chế đồng bộ chính xác** vẫn quyết định request nào được chấp nhận.
+The filter does not lock IDs or create a distributed transaction between Redis and the database. If an ID must be unique, **database unique constraints or exact synchronization** still decide which request wins.
 
-### 17.2. Retry BF.ADD sau timeout
+### 17.2. Retrying `BF.ADD` After a Timeout
 
-Nếu `BF.ADD` đã chạy nhưng response mất, client có thể retry:
+If `BF.ADD` executed on the server but the response dropped, the client may retry:
 
-- Nếu bit đã được bật trước, lần retry thường trả `0`.
-- Trạng thái filter cuối thường vẫn biểu thị “có thể có” cho item đó.
-- Nhưng caller **không được suy** từ `0` rằng lần gửi đầu chắc chắn đã thành công do có khả năng false positive.
+- Because the bits were already set, the retry normally returns `0`.
+- The final filter state still indicates "may exist" for that item.
+- Yet the caller **must not infer** from `0` that the first attempt definitely succeeded, due to possible false positives.
 
-Với filter dùng như tối ưu, retry có thể chấp nhận hơn so với một phép tăng số không idempotent, nhưng vẫn phải có chính sách lỗi rõ ràng cho non-scaling full, thiếu filter và cập nhật source.
+With a filter used solely for optimization, retries are safer than non-idempotent counter increments, though clear error handling is still required for full non-scaling filters, missing filters, and source sync.
 
-### 17.3. Dedupe sự kiện cần độ chính xác mạnh
+### 17.3. Event Deduplication Requiring Strong Accuracy
 
-Một consumer muốn xử lý mỗi `eventId` đúng một lần:
+Suppose a consumer wants to process each `eventId` exactly once:
 
 ```text
 if BF.EXISTS seenEvents eventId == 1:
@@ -748,252 +748,252 @@ else:
     BF.ADD seenEvents eventId
 ```
 
-**Mẫu này không phù hợp để bảo đảm exactly-once**:
+**This pattern is unsuitable for guaranteeing exactly-once processing**:
 
-- False positive khiến sự kiện **chưa xử lý** bị bỏ qua.
-- Consumer có thể chết sau `processEvent()` nhưng trước `BF.ADD`, dẫn đến xử lý lại.
-- Hai consumer có thể cùng thấy `0` trước khi bất kỳ ai thêm.
+- False positives cause **unprocessed** events to be skipped.
+- A consumer can crash after `processEvent()` and before `BF.ADD`, causing reprocessing.
+- Two consumers can both see `0` before either writes.
 
-Nên dùng bảng ID sự kiện, unique key, transaction/outbox hoặc workflow có acknowledgment/idempotency đúng yêu cầu. Bloom filter có thể **giảm tải tra cứu chính xác** nhưng không làm thay phần bảo đảm.
+Use an event ID table, unique key, transaction/outbox, or acknowledgment/idempotency workflow matching requirements. A Bloom filter may **reduce exact lookup load**, but cannot replace the guarantee.
 
-## 18. TTL, restart, replication và việc mất filter
+## 18. TTL, Restarts, Replication, and Filter Loss
 
-Bloom filter tồn tại dưới một Redis key với vòng đời Redis:
+A Bloom filter exists as a Redis key with Redis key lifecycle:
 
 ```redis
 EXPIRE demo:bf:users 3600
 TTL demo:bf:users
 ```
 
-Khi key hết hạn, **toàn bộ filter biến mất**, không phải mỗi item tự hết hạn một giờ kể từ khi thêm. Bloom filter cơ bản không cung cấp thao tác xóa/expire riêng từng member.
+When the key expires, **the entire filter vanishes**; individual items do not expire one hour after insertion. A standard Bloom filter offers no per-member deletion or expiration.
 
-Các rủi ro:
+Risks:
 
-1. **Expired/missing filter:** `BF.EXISTS` trên key không tồn tại có thể trả `0`; không được coi đó là bằng chứng database không có ID.
-2. **Eviction:** nếu Redis dùng chính sách loại key khi thiếu bộ nhớ, filter có thể mất trước khi ứng dụng kịp phát hiện.
-3. **Restart/restore:** nếu không có persistence hoặc snapshot mới thiếu một số cập nhật, filter được phục hồi có thể không còn phản ánh tập nguồn.
-4. **Replica lag/failover:** bản sao có thể chưa thấy một `BF.ADD` mới; điều này gây ra âm tính sai ở tầng ứng dụng nếu bạn dựa hoàn toàn vào replica.
-5. **Xây lại filter:** việc nạp dữ liệu kéo dài nhiều phút/giờ tạo giai đoạn filter **chưa đầy đủ**.
+1. **Expired/missing filter:** `BF.EXISTS` on a missing key can return `0`; never treat that as proof the database lacks the ID.
+2. **Eviction:** if Redis runs an eviction policy under memory pressure, the filter may be evicted before the app notices.
+3. **Restart/restore:** without persistence, or if a snapshot misses recent writes, a restored filter may no longer reflect the source set.
+4. **Replica lag/failover:** a replica may not yet have a recent `BF.ADD`; relying strictly on replicas causes application-level false negatives.
+5. **Filter rebuild:** loading millions of records over minutes/hours creates a window where the filter is **incomplete**.
 
-### 18.1. Chiến lược key theo phiên bản
+### 18.1. Versioned Key Strategy
 
 ```text
-products:bf:v3     (đang phục vụ, đã kiểm chứng)
-products:bf:v4     (đang xây từ snapshot + cập nhật mới)
+products:bf:v3     (serving live traffic, verified)
+products:bf:v4     (building from snapshot + live updates)
 
 Read path:
-  chỉ đọc v3 trong thời gian v4 chưa hoàn chỉnh
+  read only v3 while v4 is incomplete
 
-Sau khi v4 được xác nhận:
-  đổi cấu hình đọc sang v4
-  theo dõi lỗi và dừng sử dụng v3 theo kế hoạch
+Once v4 is verified:
+  switch read configuration to v4
+  monitor errors and retire v3 on schedule
 ```
 
-Cách này giúp tránh khoảng trống mà ứng dụng đọc một filter mới **chưa nạp đủ ID**. Cần đảm bảo các ghi phát sinh trong quá trình backfill không bị bỏ sót; chỉ “copy lại một lần” mà không theo dõi delta có thể không đủ.
+This avoids any window where the app reads a new filter **not yet loaded with all IDs**. Ensure writes occurring during backfill are captured; a one-time snapshot copy without tracking deltas can leave gaps.
 
-### 18.2. Bloom filter không chứa dữ liệu để rebuild ngược
+### 18.2. Bloom Filters Do Not Store Data for Reverse Rebuild
 
-Nếu muốn tạo filter mới với capacity lớn hơn, bạn phải lấy ID từ **database hoặc nguồn danh sách chính xác**. Không thể gọi một lệnh Bloom để liệt kê toàn bộ member ban đầu như `SMEMBERS` trên Redis Set.
+To create a larger-capacity filter, pull IDs from the **database or an exact source list**. There is no Bloom command to dump original members like `SMEMBERS` on a Redis Set.
 
-Redis có `BF.SCANDUMP` và `BF.LOADCHUNK` phục vụ sao lưu/khôi phục biểu diễn filter theo chunk, nhưng đây không phải phép xuất thành viên nguyên văn; phải dùng cẩn thận và giữ tính nhất quán của toàn bộ dữ liệu chunk.
+Redis provides `BF.SCANDUMP` and `BF.LOADCHUNK` to save/restore the filter representation in chunks, but this does not export literal members; use them carefully while maintaining chunk-wide consistency.
 
-## 19. Giám sát và kiểm tra thực nghiệm dương tính giả
+## 19. Monitoring and Empirical False Positive Testing
 
-### 19.1. Metric nên có
+### 19.1. Recommended Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Số lần gọi `BF.EXISTS` / `BF.MEXISTS` | Biết tải kiểm tra |
-| Tỷ lệ trả `0` | Ước tính phần truy vấn DB có thể được tránh |
-| Tỷ lệ trả `1` nhưng DB không có | Ước lượng false positive trên các query có xác minh |
-| Số sub-filter từ `BF.INFO` | Phát hiện scaling nhiều lớp |
-| Kích thước `SIZE` và `ITEMS` | Theo dõi cấp phát và số item được nhận diện mới |
-| Key có tồn tại/filter có sẵn sàng không | Tránh dùng trạng thái chưa backfill |
-| Độ trễ Redis và DB | Chứng minh filter thực sự có lợi |
-| Lỗi add/full/timeout | Phát hiện filter bị mất đồng bộ với nguồn |
+| `BF.EXISTS` / `BF.MEXISTS` call count | Measure check traffic |
+| Rate of `0` responses | Estimate DB queries potentially avoided |
+| Rate of `1` where DB has no record | Estimate false positive rate on verified queries |
+| Sub-filter count from `BF.INFO` | Detect multi-layer scaling |
+| `SIZE` and `ITEMS` metrics | Track allocation and newly recognized items |
+| Key existence / filter readiness state | Prevent reading unbackfilled state |
+| Redis and DB latency | Prove the filter actually helps |
+| Add/full/timeout errors | Detect filter falling out of sync with source |
 
-Đừng coi **tỷ lệ trả 1** là false-positive rate: trong đó có cả thành viên thực sự tồn tại. Muốn ước lượng FPR thực tế, cần có bộ mẫu **được biết chắc chắn không thuộc tập**, hoặc xác minh với nguồn chính và hiểu thiên lệch lấy mẫu.
+Do not mistake the **rate of `1` responses** for the false-positive rate: it includes true positives as well. To estimate actual FPR, test against a sample **known to be absent from the set**, or verify against the primary source accounting for sampling bias.
 
-### 19.2. Kiểm thử dương tính giả bằng dữ liệu xác định
+### 19.2. Testing False Positives with Deterministic Data
 
-Quy trình kiểm thử:
+Test procedure:
 
-1. Tạo một filter thử nghiệm với `BF.RESERVE` và capacity phù hợp.
-2. Tạo `N` ID duy nhất thuộc tập A; thêm chúng bằng `BF.MADD` theo batch.
-3. Đảm bảo các lệnh thêm không trả lỗi và filter không mất key.
-4. Kiểm tra ngẫu nhiên các ID thuộc A: `BF.EXISTS` phải trả `1`.
-5. Tạo một tập B các ID **chắc chắn không trùng** A.
-6. Gọi `BF.MEXISTS` trên B và đếm số lần trả `1`.
-7. Ước lượng `false_positive_rate = false_positive_count / |B|`.
+1. Create a test filter with `BF.RESERVE` and appropriate capacity.
+2. Generate `N` unique IDs in set A; insert them in batches with `BF.MADD`.
+3. Verify add commands return no errors and the filter key was not lost.
+4. Spot-check IDs from A: `BF.EXISTS` must return `1`.
+5. Generate a set B of IDs **guaranteed disjoint** from A.
+6. Run `BF.MEXISTS` on B and count how many return `1`.
+7. Estimate `false_positive_rate = false_positive_count / |B|`.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
-N = 100000 item đã nạp
-B = 100000 item chắc chắn chưa nạp
-Số dương tính trên B = 923
+N = 100000 items loaded
+B = 100000 items guaranteed not loaded
+Positives on B = 923
 
-Observed FPR = 923 / 100000 = 0.00923 = 0,923%
+Observed FPR = 923 / 100000 = 0.00923 = 0.923%
 ```
 
-Đây là kết quả **minh họa**, không phải số đo thật của server. Đừng viết test yêu cầu đúng 1.000 false positive trên 100.000 truy vấn vì kết quả mang tính xác suất và phụ thuộc dữ liệu/hàm băm.
+This is an **illustrative** figure, not a measurement from a live server. Never assert an exact count like 1,000 false positives out of 100,000 queries in automated tests, because outcomes are probabilistic and depend on data and hashing.
 
-### 19.3. Một số bài test quan trọng
+### 19.3. Key Tests to Include
 
-- **Không false negative ở mức filter:** mọi item đã thêm thành công đều phải được tìm thấy trên filter nguyên vẹn.
-- **Đúng chuẩn hóa:** cùng ID được encode giống nhau khi add và exists.
-- **Trạng thái mất filter:** app không trả 404 sai khi `EXISTS filterKey = 0`.
-- **Backfill chưa xong:** cổng đọc không dùng âm tính để bỏ DB.
-- **Non-scaling full:** lỗi thêm được xử lý, không bỏ qua im lặng.
-- **Scaling:** `BF.INFO FILTERS` tăng khi số item vượt capacity.
-- **Retry/concurrency:** không dùng kết quả dương tính làm unique constraint.
-- **TTL/restart:** tái tạo/recovery không khiến app coi filter rỗng là dữ liệu nguồn rỗng.
+- **Zero filter-level false negatives:** every successfully added item must be found in an intact filter.
+- **Canonicalization consistency:** identical IDs encode identically on add and exists.
+- **Missing filter state:** app does not return bogus 404s when `EXISTS filterKey = 0`.
+- **Backfill incomplete:** read gate does not trust negatives to skip DB.
+- **Non-scaling full:** insert errors are handled, never silently ignored.
+- **Scaling:** `BF.INFO FILTERS` increases when items exceed capacity.
+- **Retry/concurrency:** positive responses never enforce unique constraints.
+- **TTL/restart:** recreation/recovery never causes the app to treat an empty filter as an empty database.
 
-### 19.4. Đừng “đo” xác suất bằng một ID lặp lại
+### 19.4. Do Not "Measure" Probability by Repeating One ID
 
-Không thực hiện:
+Never do:
 
 ```text
 repeat 10000 times:
     BF.EXISTS filter "the-same-missing-id"
 ```
 
-rồi lấy tỷ lệ trả `1` để ước lượng FPR. Với một filter không đổi, cùng ID tạo cùng các vị trí hash và kết quả thường giống nhau qua tất cả lượt. Hãy dùng **nhiều giá trị không có thật, độc lập và khác nhau**.
+and take the `1` rate as an FPR estimate. On an unchanged filter, the same ID hashes to the same bit positions and gives the same result every time. Use **many distinct, independent absent values**.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi `BF.EXISTS = 1` là có thật trong DB | Từ chối/cho phép sai do false positive | Xác minh với nguồn chính xác |
-| Coi `BF.EXISTS = 0` trên key mất là DB rỗng | Âm tính giả ở mức ứng dụng | Kiểm tra filter readiness và fallback |
-| Hiểu `0.01` là 0,01% | Chọn sai xác suất 100 lần | `0.01` = 1%; `0.0001` = 0,01% |
-| Coi `capacity` là byte | Ước lượng bộ nhớ sai | Capacity là số item dự kiến |
-| Gọi `BF.ADD` mặc định cho filter lớn | Nhiều sub-filter, tốn tài nguyên | `BF.RESERVE` sizing đúng |
-| Xem `BF.ADD = 0` là ID đã tồn tại | False positive dẫn tới bỏ sót insert hợp lệ | Dùng DB unique constraint |
-| Dùng Bloom filter làm dữ liệu thành viên chính | Không thể liệt kê/xóa chính xác | Dùng Redis Set/DB |
-| Dùng filter cho exactly-once event processing | Bỏ sót event và race | Event ID + idempotency chính xác |
-| Thêm DB thành công nhưng BF.ADD bị lỗi | Filter thiếu ID nguồn | Đồng bộ/đối soát, không tin âm tính |
-| Đọc replica lag để kết luận âm tính | Bỏ sót ghi vừa xảy ra | Chính sách nhất quán hoặc fallback |
-| Đổi cách chuẩn hóa ID giữa add và exists | Cùng entity thành hai chuỗi hash khác | Dùng chung codec/version |
-| Tăng `error_rate` để giảm memory mà không đo | Nhiều DB lookup không cần thiết | Tuning theo workload |
-| Suy `BF.CARD` là số user exact | Báo cáo thống kê sai | Dùng nguồn dữ liệu chính |
-| Chạy thử trên key production bằng `DEL` | Mất filter, ảnh hưởng truy vấn | Chỉ dùng key demo/cô lập |
-| Không theo dõi `BF.INFO FILTERS` | Scaling nhiều lớp, latency tăng | Cảnh báo và resize qua rebuild |
+| Treating `BF.EXISTS = 1` as real DB presence | Wrong rejections/approvals from false positives | Verify against exact source |
+| Treating `BF.EXISTS = 0` on a missing key as empty DB | Application-level false negatives | Check filter readiness and fall back |
+| Interpreting `0.01` as 0.01% | Off-by-100× error target | `0.01` = 1%; `0.0001` = 0.01% |
+| Treating `capacity` as bytes | Wrong memory sizing | Capacity is expected item count |
+| Calling default `BF.ADD` for huge filters | Many sub-filters, wasted resources | Size properly with `BF.RESERVE` |
+| Treating `BF.ADD = 0` as "ID already exists" | False positive skips valid inserts | Use DB unique constraints |
+| Using Bloom filter as primary membership store | Cannot list or delete members accurately | Use Redis Set/DB |
+| Using filter for exactly-once event processing | Skipped events and races | Event ID + exact idempotency |
+| DB insert succeeds while `BF.ADD` fails | Filter lacks source ID | Sync/reconcile; distrust negatives |
+| Reading lagging replica to conclude negative | Misses recent writes | Consistency policy or fallback |
+| Changing ID canonicalization between add and exists | Same entity hashes differently | Share versioned codec |
+| Raising `error_rate` blindly to save RAM | Excessive unnecessary DB lookups | Tune against workload |
+| Treating `BF.CARD` as exact user count | Inaccurate analytics reports | Query primary data source |
+| Running `DEL` on production keys to test | Filter lost, queries impacted | Use isolated demo keys only |
+| Not monitoring `BF.INFO FILTERS` | Many scaling layers, higher latency | Alert and resize via rebuild |
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài 1 — Phân tích kết quả BF.EXISTS
+### Exercise 1 — Analyzing `BF.EXISTS` Results
 
-Một filter trả:
+A filter returns:
 
 ```text
 BF.EXISTS userFilter user:100 -> 1
 BF.EXISTS userFilter user:999 -> 0
 ```
 
-**Câu hỏi:** Có thể kết luận chắc chắn `user:100` đang ở database không?
+**Question:** Can you conclude with certainty that `user:100` is in the database?
 
-**Đáp án:** Không. `1` chỉ cho biết *có thể* đã được thêm. `0` cho biết `user:999` chưa được thêm vào filter hiện tại; để suy ra database không có user cần bảo đảm filter sẵn sàng và đồng bộ đầy đủ.
+**Answer:** No. `1` only means it *might* have been added. `0` means `user:999` was not added to the current filter; inferring the database lacks the user requires ensuring the filter is ready and fully synchronized.
 
-### Bài 2 — error_rate
+### Exercise 2 — `error_rate`
 
-Ứng dụng yêu cầu false-positive target 0,1% và dự kiến 500.000 ID. Viết lệnh tạo filter.
+An application requires a 0.1% false-positive target and expects 500,000 IDs. Write the command to create the filter.
 
-**Đáp án:**
+**Answer:**
 
 ```redis
 BF.RESERVE exam:bf:users 0.001 500000
 ```
 
-### Bài 3 — Tính dung lượng bit
+### Exercise 3 — Calculating Bit Capacity
 
-Tính gần đúng mảng bit cần cho 100.000 ID ở mục tiêu 1%.
+Estimate the bit array needed for 100,000 IDs at a 1% target.
 
-**Gợi ý đáp án:** `100000 × 9.585 ≈ 958500 bit`, tương đương khoảng `119812.5 byte ≈ 117 KiB`, chưa gồm overhead.
+**Answer hint:** `100000 × 9.585 ≈ 958500 bits`, or roughly `119812.5 bytes ≈ 117 KiB`, excluding overhead.
 
-### Bài 4 — Đọc phản hồi BF.ADD
+### Exercise 4 — Reading `BF.ADD` Return Values
 
-`BF.ADD key "A"` trả `0`. Có thể chắc chắn `"A"` đã từng được thêm trước đó không?
+`BF.ADD key "A"` returns `0`. Can you be certain `"A"` was added previously?
 
-**Đáp án:** Không. Có thể đó là kết quả dương tính giả từ các bit đã được bật bởi những item khác.
+**Answer:** No. It could be a false positive caused by bits already set by other items.
 
-### Bài 5 — Non-scaling
+### Exercise 5 — Non-Scaling
 
-Filter `NONSCALING` có capacity 1.000 và đã đầy. Ứng dụng bỏ qua lỗi `BF.ADD` nhưng vẫn thêm bản ghi mới vào database. Rủi ro?
+A `NONSCALING` filter with capacity 1,000 is full. The app ignores `BF.ADD` errors yet still inserts new records into the database. What is the risk?
 
-**Đáp án:** Một bản ghi thật không được thêm vào filter; `BF.EXISTS` có thể trả `0`, gây âm tính sai so với DB nếu ứng dụng tin filter. Cần xử lý lỗi và fallback/rebuild trước khi dùng âm tính.
+**Answer:** A real record never enters the filter; `BF.EXISTS` can return `0`, causing false negatives relative to the DB if the app trusts the filter. Handle errors and fall back/rebuild before trusting negatives.
 
-### Bài 6 — Retention và xóa
+### Exercise 6 — Retention and Deletion
 
-Một người dùng bị xóa khỏi DB. Có thể gọi `BF.DEL userId` để xóa khỏi Bloom filter cơ bản không?
+A user is deleted from the DB. Can you call `BF.DEL userId` to remove them from a standard Bloom filter?
 
-**Đáp án:** Không. Bloom filter chuẩn không hỗ trợ xóa từng member. Cần thiết kế lại vòng đời filter, xây lại theo phiên hoặc chọn cấu trúc hỗ trợ xóa/đếm chính xác.
+**Answer:** No. Standard Bloom filters do not support per-member deletion. Redesign the filter lifecycle, rebuild by version, or choose a structure supporting deletion/exact membership.
 
-### Bài 7 — Cache penetration
+### Exercise 7 — Cache Penetration
 
-Nếu 90% request hỏi ID chưa tồn tại và filter đã được đồng bộ đầy đủ, lý do filter hữu ích là gì?
+If 90% of requests ask for non-existent IDs and the filter is fully synchronized, why is the filter helpful?
 
-**Đáp án:** Phần lớn request chưa có sẽ trả âm tính, giúp tránh nhiều lượt truy vấn DB. Một số request chưa có vẫn trả dương tính giả và phải tra DB; không nên coi đó là lỗi chính xác của nguồn dữ liệu.
+**Answer:** Most absent requests return negative, avoiding many DB queries. Some absent requests still hit false positives and query the DB; do not treat that as an exactness bug in the source.
 
-### Bài 8 — Dedupe
+### Exercise 8 — Deduplication
 
-Tại sao `BF.EXISTS seenEvents event-1` không thể là điều kiện duy nhất để quyết định bỏ qua message?
+Why cannot `BF.EXISTS seenEvents event-1` be the sole condition for skipping a message?
 
-**Đáp án:** False positive có thể bỏ sót message chưa xử lý, đồng thời race/timeout làm phát sinh xử lý lặp. Cần kho idempotency chính xác hoặc transaction phù hợp.
+**Answer:** False positives can skip unprocessed messages, and races/timeouts cause duplicate processing. An exact idempotency store or suitable transaction is required.
 
-### Bài 9 — Xác suất và base rate
+### Exercise 9 — Probability and Base Rate
 
-Trong 10.000 truy vấn có 100 item thật và 9.900 item không có, nếu filter có FPR 1% thì kỳ vọng khoảng bao nhiêu false positive?
+Out of 10,000 queries, 100 are real items and 9,900 are absent. If the filter has a 1% FPR, roughly how many false positives are expected?
 
-**Đáp án:** Khoảng `99`, tức 1% của 9.900 item không có. Không phải 1% của mọi kết quả dương tính và cũng không phải số lượng luôn đúng trong một lần chạy.
+**Answer:** Around `99`, i.e., 1% of the 9,900 absent items. Not 1% of all positive results, and not an exact guaranteed count in a single run.
 
-### Bài 10 — Key bị expire
+### Exercise 10 — Expired Key
 
-Filter đã được backfill nhưng có TTL và vừa hết hạn. `BF.EXISTS` trên key không tồn tại trả `0`. Có được coi đây là một kết quả âm tính hợp lệ của database không?
+A backfilled filter had a TTL and just expired. `BF.EXISTS` on the missing key returns `0`. Should this be treated as a valid negative result from the database?
 
-**Đáp án:** Không. Filter key bị mất, trạng thái readiness phải bị hủy; ứng dụng cần fallback sang DB hoặc xây lại trước khi tin kết quả âm tính.
+**Answer:** No. The filter key is gone, so readiness must be revoked; the app must fall back to the DB or rebuild before trusting negatives.
 
-### Bài 11 — Scaling
+### Exercise 11 — Scaling
 
-Một filter có capacity khởi đầu 1.000 và `EXPANSION 2`. Vì sao có thể xuất hiện nhiều sub-filter?
+A filter has initial capacity 1,000 and `EXPANSION 2`. Why might multiple sub-filters appear?
 
-**Đáp án:** Khi capacity khởi đầu được dùng hết, Redis tạo lớp mới, ví dụ capacity 2.000, rồi các lớp tiếp theo khi cần. Kết quả tra cứu phải xét nhiều lớp; do đó số lớp lớn làm tăng chi phí và nên được giám sát bằng `BF.INFO`.
+**Answer:** Once initial capacity fills up, Redis creates a new layer (e.g., capacity 2,000) and additional layers as needed. Lookups must check multiple layers, so many layers increase cost and should be monitored via `BF.INFO`.
 
-### Bài 12 — Kiểm thử FPR
+### Exercise 12 — Testing FPR
 
-Bạn thêm 10.000 ID khác nhau vào filter. Sau đó truy vấn 10.000 lần với **cùng một ID chưa từng thêm** và nhận `1` ở mọi lần. Có nghĩa FPR là 100% không?
+You insert 10,000 distinct IDs into a filter. You then query **the same unadded ID** 10,000 times and get `1` every time. Does this mean FPR is 100%?
 
-**Đáp án:** Không. Đó có thể là một ID bị dương tính giả cố định. Muốn ước lượng FPR phải kiểm tra nhiều ID mới, khác nhau, chắc chắn không nằm trong tập và hiểu sai số thống kê.
+**Answer:** No. That single ID happens to be a persistent false positive. Estimating FPR requires testing many distinct, unadded IDs and understanding statistical variance.
 
-## 22. Checklist trước khi dùng Bloom filter trong production
+## 22. Pre-Production Checklist for Bloom Filters
 
-- [ ] Server hỗ trợ Redis Bloom và các lệnh `BF.*` cần dùng.
-- [ ] Đã phân biệt tập dữ liệu nguồn với cấu trúc xác suất; filter không phải nguồn sự thật.
-- [ ] Đã chọn `error_rate` dưới dạng xác suất (ví dụ `0.001` = 0,1%) và `capacity` theo lượng ID dự kiến.
-- [ ] Đã ước lượng bit-array, overhead, số sub-filter và chi phí kiểm tra trong quá trình scaling.
-- [ ] Đã quyết định khi nào dùng `EXPANSION`, `NONSCALING` và xử lý lỗi đầy.
-- [ ] Không coi `BF.EXISTS = 1` hoặc `BF.ADD = 0` là chứng cứ chính xác về ID tồn tại.
-- [ ] Chỉ coi âm tính là đáng tin cậy với **filter sẵn sàng, nguyên vẹn và đồng bộ đầy đủ** theo hợp đồng hệ thống.
-- [ ] Có chính sách fallback DB khi Redis lỗi, filter key biến mất hoặc backfill chưa hoàn tất.
-- [ ] Có cách chuẩn hóa ID/bytes giống nhau ở cả đường ghi và đọc.
-- [ ] Đã thiết kế quá trình nạp ban đầu, cập nhật nguồn, retry, failover và rebuild bằng key theo phiên.
-- [ ] Không dùng Bloom filter một mình cho unique constraint, thanh toán, cấp quyền hoặc exactly-once.
-- [ ] Đã hiểu Bloom filter cơ bản không liệt kê hoặc xóa thành viên theo ID.
-- [ ] Đã xét TTL/eviction của **toàn filter key**, không có TTL riêng cho từng item.
-- [ ] Đã theo dõi `BF.INFO`, false positive thực nghiệm, tỷ lệ bỏ DB và độ trễ.
-- [ ] Đã kiểm thử dữ liệu thiếu, key mất, scaling, non-scaling full, restart, replica lag và các request đồng thời.
-- [ ] Nếu mục tiêu là đếm chính xác hoặc tìm kiếm theo giá trị, đã cân nhắc Redis Set/DB/cấu trúc khác.
+- [ ] Server supports Redis Bloom and the needed `BF.*` commands.
+- [ ] Distinguished authoritative dataset from probabilistic structure; filter is not source of truth.
+- [ ] Chose `error_rate` as a probability (e.g., `0.001` = 0.1%) and `capacity` matching expected IDs.
+- [ ] Estimated bit-array size, overhead, sub-filter count, and lookup cost during scaling.
+- [ ] Decided when to use `EXPANSION` vs. `NONSCALING` and how to handle full-filter errors.
+- [ ] Never treat `BF.EXISTS = 1` or `BF.ADD = 0` as exact proof of ID existence.
+- [ ] Trust negatives only with a **ready, intact, and fully synchronized filter** per system contract.
+- [ ] Implemented DB fallback on Redis errors, missing keys, or incomplete backfill.
+- [ ] Standardized identical ID/byte canonicalization across write and read paths.
+- [ ] Designed initial load, source updates, retries, failover, and versioned-key rebuilds.
+- [ ] Never use Bloom filters alone for unique constraints, payments, permissions, or exactly-once guarantees.
+- [ ] Understood standard Bloom filters cannot enumerate or delete individual members by ID.
+- [ ] Considered TTL/eviction for the **entire filter key**, with no per-item TTL.
+- [ ] Monitored `BF.INFO`, empirical false positives, DB bypass rate, and latency.
+- [ ] Tested missing data, key loss, scaling, non-scaling full, restarts, replica lag, and concurrency.
+- [ ] If exact counting or value search is the real goal, evaluated Redis Set/DB/other structures.
 
-**Kết luận:** Bloom filter là **bộ lọc thành viên theo xác suất** giúp tiết kiệm bộ nhớ và tránh nhiều lần truy vấn nguồn dữ liệu đắt tiền. Nó có câu trả lời bất đối xứng: **âm tính chắc chắn đối với những gì chưa từng thêm vào filter còn nguyên vẹn**, còn dương tính chỉ có nghĩa **có thể tồn tại**, với xác suất dương tính giả do cấu hình và số phần tử quyết định. Trong Redis, hãy chọn `BF.RESERVE` theo capacity và error rate, sử dụng `BF.ADD`/`BF.EXISTS` đúng nghĩa, và luôn thiết kế đường fallback/đối soát để filter không bao giờ thay thế sự chính xác mà nghiệp vụ cần.
+**Conclusion:** A Bloom filter is a **probabilistic membership filter** that saves memory and avoids expensive queries to underlying data sources. It gives asymmetric answers: **definite negatives for items never added to an intact filter**, while positives mean only **may exist**, with false-positive probability governed by configuration and item count. In Redis, size `BF.RESERVE` by capacity and error rate, use `BF.ADD`/`BF.EXISTS` properly, and always build fallback/reconciliation paths so the filter never replaces the exactness your business requires.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis — Bloom filter: nguyên lý, use case, lệnh thao tác](https://redis.io/docs/latest/develop/data-types/probabilistic/bloom-filter/)
-- [Redis — BF.RESERVE: error rate, capacity, scaling và công thức bộ nhớ](https://redis.io/docs/latest/commands/bf.reserve/)
-- [Redis — BF.ADD: kết quả thêm và khả năng dương tính giả](https://redis.io/docs/latest/commands/bf.add/)
-- [Redis — BF.EXISTS: kiểm tra thành viên](https://redis.io/docs/latest/commands/bf.exists/)
-- [Redis — BF.MADD và BF.MEXISTS: thao tác hàng loạt](https://redis.io/docs/latest/commands/bf.madd/)
-- [Redis — BF.INSERT: tạo filter nếu cần](https://redis.io/docs/latest/commands/bf.insert/)
-- [Redis — BF.INFO: thống kê capacity, memory và số filter](https://redis.io/docs/latest/commands/bf.info/)
-- [Redis — BF.CARD: số item được nhận diện mới, không phải cardinality chính xác](https://redis.io/docs/latest/commands/bf.card/)
-- [Redis — cấu hình probabilistic data types](https://redis.io/docs/latest/develop/data-types/probabilistic/configuration/)
+- [Redis — Bloom filter: principles, use cases, commands](https://redis.io/docs/latest/develop/data-types/probabilistic/bloom-filter/)
+- [Redis — BF.RESERVE: error rate, capacity, scaling, and memory formula](https://redis.io/docs/latest/commands/bf.reserve/)
+- [Redis — BF.ADD: insertion results and false positive possibility](https://redis.io/docs/latest/commands/bf.add/)
+- [Redis — BF.EXISTS: membership check](https://redis.io/docs/latest/commands/bf.exists/)
+- [Redis — BF.MADD and BF.MEXISTS: batch operations](https://redis.io/docs/latest/commands/bf.madd/)
+- [Redis — BF.INSERT: create filter if needed](https://redis.io/docs/latest/commands/bf.insert/)
+- [Redis — BF.INFO: capacity, memory, and filter count stats](https://redis.io/docs/latest/commands/bf.info/)
+- [Redis — BF.CARD: items recognized as new, not exact cardinality](https://redis.io/docs/latest/commands/bf.card/)
+- [Redis — probabilistic data types configuration](https://redis.io/docs/latest/develop/data-types/probabilistic/configuration/)

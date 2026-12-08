@@ -1,14 +1,14 @@
-# Chẩn đoán property chưa được đặt hoặc có giá trị ngoài dự kiến trong Apache Ant
+# Diagnosing Unset or Unexpected Property Values in Apache Ant
 
-Trong Apache Ant, **property** là các giá trị được đặt tên dùng để cấu hình quá trình build: đường dẫn thư mục, tên ứng dụng, phiên bản, môi trường chạy hoặc lựa chọn đóng gói. Một lỗi property đôi khi biểu hiện rất rõ, ví dụ đường dẫn đầu ra còn chứa `${build.dir}`; đôi khi lại âm thầm làm build dùng nhầm cấu hình vì một giá trị mặc định được đặt trước giá trị mong muốn.
+In Apache Ant, a **property** is a named value used to configure the build process: directory paths, application names, versions, runtime environments, or packaging choices. A property bug sometimes manifests very clearly, for example an output path still containing `${build.dir}`; other times it silently causes the build to use the wrong configuration because a default value was set before the intended value.
 
-Bài này tập trung vào cách **đọc nhật ký, xác định nguồn gốc giá trị, phân biệt property chưa được đặt với property sai giá trị, và báo lỗi sớm** trong tệp `build.xml` của Ant.
+This lesson focuses on how to **read logs, trace value origins, distinguish unset properties from wrong property values, and fail fast** in an Ant `build.xml` file.
 
-## 1. Property được Ant xử lý như thế nào?
+## 1. How Does Ant Process Properties?
 
-### Khai báo và sử dụng
+### Declaration and Usage
 
-Một property thường được khai báo bằng `<property>` rồi tham chiếu qua `${tên.property}`:
+A property is typically declared with `<property>` and referenced via `${property.name}`:
 
 ```xml
 <project name="demo" default="show" basedir=".">
@@ -22,17 +22,17 @@ Một property thường được khai báo bằng `<property>` rồi tham chi�
 </project>
 ```
 
-Trong ví dụ, `app.name` chứa chuỗi `sample-app`, còn `build.dir` chứa **đường dẫn được chuẩn hóa** từ thư mục `build` tương đối với `basedir` của project. Lệnh `ant show` sẽ in các giá trị thực tế để quan sát.
+In this example, `app.name` holds the string `sample-app`, while `build.dir` holds the **normalized path** of the `build` directory relative to the project's `basedir`. Running `ant show` prints the actual resolved values for inspection.
 
-Ant cũng có thể nhận property từ tệp `.properties`, đối số dòng lệnh `-D`, các property có sẵn của Ant/JVM, biến môi trường được nạp tường minh, hay tác vụ tính toán ra giá trị.
+Ant can also receive properties from `.properties` files, `-D` command-line arguments, built-in Ant/JVM properties, explicitly loaded environment variables, or tasks that compute values.
 
-### Ba quy tắc cần nhớ khi chẩn đoán
+### Three Rules to Remember When Diagnosing
 
-1. **Tên property phân biệt chữ hoa, chữ thường và ký tự.** `build.dir`, `buildDir` và `BUILD_DIR` là ba tên khác nhau.
-2. **Property thông thường có tính chất gán lần đầu rồi giữ nguyên.** Khi property đã được đặt, một khai báo `<property>` sau đó thường không ghi đè được nó. Property người dùng từ `-D` có mức ưu tiên đặc biệt và được bảo vệ khỏi bị các khai báo trong build ghi đè.
-3. **Tham chiếu đến property chưa được đặt thường giữ nguyên biểu thức `${...}`** thay vì tự biến thành chuỗi rỗng. Vì thế, nhật ký dạng `Output: ${output.dir}` là một tín hiệu hữu ích.
+1. **Property names are case-sensitive and character-exact.** `build.dir`, `buildDir`, and `BUILD_DIR` are three distinct names.
+2. **Standard properties are write-once.** Once a property is set, a subsequent `<property>` declaration usually cannot overwrite it. User properties from `-D` have special precedence and are protected from being overridden by declarations in the build.
+3. **References to unset properties usually remain as raw `${...}` expressions** rather than turning into empty strings. Consequently, a log line like `Output: ${output.dir}` is a useful signal.
 
-Ví dụ điển hình của quy tắc thứ hai:
+Typical example of the second rule:
 
 ```xml
 <property name="build.mode" value="dev"/>
@@ -43,26 +43,26 @@ Ví dụ điển hình của quy tắc thứ hai:
 </target>
 ```
 
-Nếu không có nguồn đặt `build.mode` trước hai khai báo đó, kết quả là `dev`, không phải `prod`. Khi một property sai giá trị, việc tìm **lần gán thành công đầu tiên** quan trọng hơn tìm khai báo cuối cùng.
+If no source sets `build.mode` before those two declarations, the result is `dev`, not `prod`. When a property has the wrong value, finding the **first successful assignment** matters more than finding the last declaration.
 
-> Một property **đã tồn tại nhưng rỗng** khác với property **chưa tồn tại**. Ví dụ `<property name="app.name" value=""/>` vẫn tạo property `app.name`; kiểm tra chỉ bằng `unless="app.name"` sẽ không coi nó là thiếu.
+> A property that **exists but is empty** differs from a property that **does not exist**. For example, `<property name="app.name" value=""/>` still defines `app.name`; checking only with `unless="app.name"` will not treat it as missing.
 
-## 2. Đọc triệu chứng từ nhật ký build
+## 2. Reading Symptoms from Build Logs
 
-| Dấu hiệu quan sát được | Khả năng nguyên nhân | Hướng kiểm tra đầu tiên |
+| Observed symptom | Likely cause | First thing to check |
 | --- | --- | --- |
-| `[echo] Path=${output.dir}` | `output.dir` chưa được định nghĩa hoặc viết sai tên | So khớp tên property; kiểm tra lệnh nạp cấu hình |
-| `[echo] build.mode=dev` dù file ghi `prod` | Giá trị `dev` đã được đặt trước; tệp cấu hình không được nạp hoặc không ghi đè được | Xem thứ tự `<property>`, `-D` và nhật ký `-verbose` |
-| Đường dẫn trỏ vào thư mục không mong muốn | `basedir` khác dự đoán; nhầm `value` với `location`; giá trị tương đối | In `${basedir}`, đường dẫn đã phân giải và vị trí file build |
-| Build chạy target không mong đợi dù property là `false` | Dùng `if`/`unless` theo **sự tồn tại** của property thay vì so sánh giá trị | Kiểm tra điều kiện của target; dùng `<condition>` khi cần kiểm tra boolean |
-| Lỗi xuất hiện ở tác vụ `<javac>`, `<copy>` hoặc `<jar>` | Một property đường dẫn sai đã được dùng trước khi có bước kiểm tra | In và xác thực property ngay trước tác vụ phụ thuộc |
-| Có property khi chạy thủ công nhưng thiếu trong CI | CI không truyền `-D`, không có biến môi trường hoặc không có file cấu hình | Đối chiếu tham số lệnh, working directory và file có mặt trong môi trường CI |
+| `[echo] Path=${output.dir}` | `output.dir` is undefined or misspelled | Match property names; check config loading statements |
+| `[echo] build.mode=dev` even though file says `prod` | `dev` was set earlier; config file wasn't loaded or couldn't override | Check `<property>` order, `-D`, and `-verbose` logs |
+| Path points to an unexpected directory | `basedir` differs from expected; `value` confused with `location`; relative path | Print `${basedir}`, resolved path, and buildfile location |
+| Build runs an unexpected target despite property being `false` | `if`/`unless` checks property **existence** instead of comparing values | Check target conditions; use `<condition>` when boolean checks are needed |
+| Error occurs in `<javac>`, `<copy>`, or `<jar>` | A wrong path property was used before validation | Print and validate properties right before dependent tasks |
+| Property exists locally but is missing in CI | CI didn't pass `-D`, lacks env var, or lacks config file | Compare CLI arguments, working directory, and files present in CI |
 
-Hãy tìm **thông báo lỗi đầu tiên có liên quan** thay vì chỉ đọc dòng `BUILD FAILED` cuối cùng. Dòng cuối thường chỉ cho biết Ant đã dừng; vị trí target và giá trị property được in trước đó mới giúp khoanh vùng nguyên nhân.
+Look for the **first relevant error message** instead of reading only the final `BUILD FAILED` line. The final line usually only tells you Ant stopped; the target location and property values printed earlier are what isolate the root cause.
 
-## 3. Ví dụ tái hiện: property bị thiếu và property sai giá trị
+## 3. Reproducing Example: Missing Property vs. Wrong Property Value
 
-Tạo cấu trúc thư mục:
+Create the directory structure:
 
 ```text
 ant-property-demo/
@@ -70,27 +70,27 @@ ant-property-demo/
 └── build.properties
 ```
 
-### Tệp `build.properties`
+### `build.properties`
 
 ```properties
 app.name=inventory-service
 build.mode=prod
 ```
 
-### Tệp `build.xml`
+### `build.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="property-demo" default="build" basedir=".">
 
-    <!-- Đọc cấu hình dự án trước khi đặt giá trị mặc định. -->
+    <!-- Load project config before setting default values. -->
     <property file="build.properties"/>
 
-    <!-- Chỉ dùng dev khi chưa có nguồn nào đặt build.mode. -->
+    <!-- Use dev only if no source has set build.mode yet. -->
     <property name="build.mode" value="dev"/>
     <property name="output.dir" location="build/${build.mode}"/>
 
-    <target name="inspect" description="In các property an toàn để chẩn đoán">
+    <target name="inspect" description="Print non-sensitive properties for diagnosis">
         <echo level="info" message="app.name=[${app.name}]"/>
         <echo level="info" message="build.mode=[${build.mode}]"/>
         <echo level="info" message="output.dir=[${output.dir}]"/>
@@ -98,9 +98,9 @@ build.mode=prod
     </target>
 
     <target name="validate" depends="inspect"
-            description="Xác thực cấu hình trước khi build">
+            description="Validate configuration before building">
         <fail unless="app.name"
-              message="Thiếu app.name: đặt trong build.properties hoặc truyền -Dapp.name=..."/>
+              message="Missing app.name: set it in build.properties or pass -Dapp.name=..."/>
 
         <condition property="app.name.nonempty">
             <not>
@@ -108,7 +108,7 @@ build.mode=prod
             </not>
         </condition>
         <fail unless="app.name.nonempty"
-              message="app.name không được rỗng hoặc chỉ có khoảng trắng"/>
+              message="app.name must not be empty or whitespace-only"/>
 
         <condition property="build.mode.valid">
             <or>
@@ -117,11 +117,11 @@ build.mode=prod
             </or>
         </condition>
         <fail unless="build.mode.valid"
-              message="build.mode chỉ được là dev hoặc prod; giá trị hiện tại: ${build.mode}"/>
+              message="build.mode must be dev or prod; current value: ${build.mode}"/>
     </target>
 
     <target name="build" depends="validate"
-            description="Tạo file đánh dấu sau khi kiểm tra cấu hình">
+            description="Create marker file after validating config">
         <mkdir dir="${output.dir}"/>
         <echo file="${output.dir}/build.txt"
               message="${app.name} (${build.mode})"/>
@@ -129,18 +129,18 @@ build.mode=prod
 </project>
 ```
 
-Trong ví dụ, `inspect` chỉ in những giá trị không nhạy cảm; `validate` đảm bảo các điều kiện tối thiểu; `build` chỉ tạo đầu ra sau khi validation thành công. Các tên property phục vụ kiểm tra (`app.name.nonempty`, `build.mode.valid`) được đặt riêng để không nhầm với tên cấu hình đầu vào.
+In this example, `inspect` prints only non-sensitive values; `validate` enforces minimum preconditions; `build` creates output only after validation passes. The validation helper properties (`app.name.nonempty`, `build.mode.valid`) are named distinctly so they are not confused with input configuration names.
 
-### Tình huống A: cấu hình đầy đủ
+### Scenario A: Complete Configuration
 
-Chạy từ thư mục `ant-property-demo`:
+Run from the `ant-property-demo` directory:
 
 ```bash
 ant inspect
 ant build
 ```
 
-Các dòng thông tin có ý nghĩa sẽ giống:
+The informative log lines will look like:
 
 ```text
 [echo] app.name=[inventory-service]
@@ -148,49 +148,49 @@ Các dòng thông tin có ý nghĩa sẽ giống:
 [echo] output.dir=[.../ant-property-demo/build/prod]
 ```
 
-Dấu `...` đại diện phần đường dẫn tuyệt đối tùy máy, không phải đầu ra nguyên văn của Ant. Sau `ant build`, file `build/prod/build.txt` được tạo.
+The `...` represents the machine-specific absolute path prefix, not literal Ant output. After `ant build`, `build/prod/build.txt` is created.
 
-### Tình huống B: thiếu property bắt buộc
+### Scenario B: Missing Required Property
 
-Nếu xóa dòng `app.name=inventory-service` khỏi `build.properties` và không truyền `-Dapp.name`, `ant build` sẽ cho thấy:
+If you remove `app.name=inventory-service` from `build.properties` and do not pass `-Dapp.name`, `ant build` will show:
 
 ```text
 [echo] app.name=[${app.name}]
 ...
 BUILD FAILED
-... Thiếu app.name: đặt trong build.properties hoặc truyền -Dapp.name=...
+... Missing app.name: set it in build.properties or pass -Dapp.name=...
 ```
 
-`<fail unless="app.name">` giúp dừng ngay tại điểm cấu hình đầu vào, thay vì để chuỗi `${app.name}` đi xa hơn tới tác vụ tạo file hoặc đóng gói.
+`<fail unless="app.name">` stops right at the input configuration checkpoint instead of letting the literal `${app.name}` string propagate further into file creation or packaging tasks.
 
-### Tình huống C: giá trị ngoài danh sách hợp lệ
+### Scenario C: Value Outside the Valid List
 
-Thay `build.mode=prod` thành `build.mode=production` rồi chạy:
+Change `build.mode=prod` to `build.mode=production` and run:
 
 ```bash
 ant build
 ```
 
-`inspect` sẽ in `build.mode=[production]`. Target `validate` dừng với thông báo `build.mode chỉ được là dev hoặc prod...` nhờ `<condition>` kết hợp `<equals>`; không tạo thư mục đầu ra theo mode sai.
+`inspect` prints `build.mode=[production]`. The `validate` target halts with `build.mode must be dev or prod...` thanks to `<condition>` combined with `<equals>`; no output directory is created for the invalid mode.
 
-### Tình huống D: chạy với giá trị từ dòng lệnh
+### Scenario D: Running with Command-Line Values
 
-Khi cần kiểm tra liệu cấu hình có bị nguồn khác ghi đè hay không, chạy:
+When you need to check whether configuration is being overridden by another source, run:
 
 ```bash
 ant -Dbuild.mode=dev inspect
 ant -Dapp.name=demo-app -Dbuild.mode=dev build
 ```
 
-Những property truyền bằng `-D` được Ant tiếp nhận như **user properties**. Vì vậy, `build.mode=dev` từ dòng lệnh có hiệu lực dù `build.properties` vẫn chứa `build.mode=prod`. Đây cũng là lý do CI và máy phát triển có thể cho kết quả khác nhau dù cùng một `build.xml`.
+Properties passed via `-D` are treated by Ant as **user properties**. Therefore, `build.mode=dev` from the command line takes effect even though `build.properties` still contains `build.mode=prod`. This is also why CI and developer workstations can yield different results using the exact same `build.xml`.
 
-## 4. Cách truy tìm nguồn đặt property
+## 4. How to Trace Where a Property Was Set
 
-Một property có thể xuất hiện ở nhiều nơi. Muốn tìm lý do một giá trị thắng giá trị khác, hãy lần theo **thời điểm nạp** và **loại nguồn** của nó.
+A property can originate from multiple places. To find out why one value beats another, trace **when it was loaded** and its **source type**.
 
-### 4.1. Xem tham số lệnh Ant trước
+### 4.1. Check Ant Command-Line Arguments First
 
-Ví dụ:
+Examples:
 
 ```bash
 ant -Dbuild.mode=prod build
@@ -198,35 +198,35 @@ ant -f build.xml -verbose inspect
 ant -f build.xml -debug inspect
 ```
 
-- `-Dname=value` đặt user property trước khi các khai báo build thông thường được thực thi. Trong trường hợp trùng tên, một `<property>` trong XML không ghi đè giá trị này.
-- `-verbose` hiển thị thông tin chi tiết hơn, hữu ích để nhận thấy property đã được định nghĩa và một lần cố đặt lại bị bỏ qua.
-- `-debug` đưa ra thêm chi tiết cấu hình và thực thi khi `-verbose` chưa đủ. Log debug có thể lớn và không phải dòng nào cũng chỉ rõ nguồn gốc cuối cùng của property.
+- `-Dname=value` sets a user property before regular build declarations execute. When names collide, a `<property>` in XML does not overwrite this value.
+- `-verbose` displays more detail, useful for spotting that a property is already defined and a subsequent assignment attempt was ignored.
+- `-debug` outputs further configuration and execution details when `-verbose` is not enough. Debug logs can be large and not every line pinpoints the final origin of a property.
 
-Không nhất thiết bật `-debug` trong mọi lần build. Nên bắt đầu bằng `inspect` và `-verbose` vì chúng tạo ít thông tin gây nhiễu hơn.
+You do not need to enable `-debug` on every build. Start with `inspect` and `-verbose` because they produce less noise.
 
-### 4.2. Kiểm tra thứ tự các khai báo trong `build.xml`
+### 4.2. Check Declaration Order in `build.xml`
 
-Hai đoạn dưới đây **không tương đương**:
+The two snippets below are **not equivalent**:
 
 ```xml
-<!-- A: giá trị trong file được ưu tiên; default chỉ điền chỗ thiếu. -->
+<!-- A: value from file takes priority; default only fills gaps. -->
 <property file="build.properties"/>
 <property name="build.mode" value="dev"/>
 ```
 
 ```xml
-<!-- B: dev đã được đặt, file không thể thay giá trị đó. -->
+<!-- B: dev is already set, so the file cannot change that value. -->
 <property name="build.mode" value="dev"/>
 <property file="build.properties"/>
 ```
 
-Giả sử `build.properties` chứa `build.mode=prod` và không có `-Dbuild.mode`: đoạn A tạo `prod`, còn đoạn B giữ `dev`. Khi khai báo mặc định, nên đặt chúng **sau** nguồn cấu hình muốn ưu tiên.
+Assuming `build.properties` contains `build.mode=prod` and no `-Dbuild.mode` is passed: snippet A yields `prod`, while snippet B keeps `dev`. When declaring defaults, place them **after** the configuration sources that should take precedence.
 
-Một điểm khác: `build.properties` không tự động được Ant nạp chỉ vì file tồn tại. Phải có `<property file="..."/>` hoặc cách nạp tương ứng. Nếu file không nằm ở vị trí được tham chiếu, các property dự kiến sẽ không xuất hiện.
+Another point: `build.properties` is not loaded automatically by Ant simply because the file exists. There must be `<property file="..."/>` or an equivalent loading task. If the file is not at the referenced location, expected properties will not appear.
 
-### 4.3. Kiểm tra thời điểm thực thi target
+### 4.3. Check Target Execution Timing
 
-Khai báo một property trong target `init` không bảo đảm target `inspect` nhìn thấy giá trị đó nếu `init` chưa chạy:
+Declaring a property inside an `init` target does not guarantee that `inspect` sees that value if `init` has not run:
 
 ```xml
 <target name="init">
@@ -238,22 +238,22 @@ Khai báo một property trong target `init` không bảo đảm target `inspect
 </target>
 ```
 
-Ở đây `depends="init"` đảm bảo `revision` được thiết lập trước khi task `<echo>` của `inspect` chạy. Nếu bỏ `depends` rồi gọi riêng `ant inspect`, kết quả có thể còn `${revision}`. Với cấu hình cần dùng ở nhiều target, có thể nạp tại cấp project hoặc trong một target khởi tạo chung mà các target cần cấu hình đều phụ thuộc vào.
+Here `depends="init"` ensures `revision` is set before `inspect`'s `<echo>` task runs. If you remove `depends` and invoke `ant inspect` directly, the output can still show `${revision}`. For configuration needed across many targets, load it at the project level or in a shared initialization target that all configuration-dependent targets depend on.
 
-### 4.4. Phân biệt đường dẫn tương đối và giá trị văn bản
+### 4.4. Distinguish Relative Paths from Plain Text Values
 
-Hai cách khai báo sau tạo ra ý nghĩa khác nhau:
+These two declarations carry different semantics:
 
 ```xml
 <property name="path.as.text" value="build/output"/>
 <property name="path.resolved" location="build/output"/>
 ```
 
-`value` giữ chuỗi, còn `location` xử lý theo ngữ nghĩa đường dẫn và thường tạo ra đường dẫn tuyệt đối dựa trên thư mục gốc project. Khi đường dẫn không như mong đợi, in cả `${basedir}` và property đích. Đặc biệt cẩn thận với `<import>`: tệp được import có thể nằm ở thư mục khác, nhưng các đường dẫn tương đối trong tác vụ thường vẫn được giải quyết theo `basedir` của project đang chạy.
+`value` preserves the raw string, whereas `location` applies path semantics and typically produces an absolute path based on the project's root directory. When a path is unexpected, print both `${basedir}` and the target property. Be especially careful with `<import>`: an imported file may reside in a different directory, yet relative paths inside tasks are usually still resolved against the running project's `basedir`.
 
-### 4.5. Phân biệt biến môi trường với property Ant
+### 4.5. Distinguish Environment Variables from Ant Properties
 
-Biến môi trường của hệ điều hành không tự động trở thành property `${env.NAME}`. Muốn dùng cú pháp đó, cần nạp chúng:
+Operating system environment variables do not automatically become `${env.NAME}` properties. To use that syntax, you must load them:
 
 ```xml
 <property environment="env"/>
@@ -263,26 +263,26 @@ Biến môi trường của hệ điều hành không tự động trở thành 
 </target>
 ```
 
-Tên môi trường phụ thuộc hệ điều hành và môi trường chạy. Nếu `JAVA_HOME` không tồn tại, `${env.JAVA_HOME}` có thể vẫn là biểu thức chưa được thay thế. Đừng nhầm `${env.JAVA_HOME}` với `${java.home}`: cái thứ hai thường là Java system property chỉ thư mục runtime của JVM đang chạy Ant, không nhất thiết là biến `JAVA_HOME` người dùng khai báo.
+Environment variable names depend on the OS and runtime environment. If `JAVA_HOME` does not exist, `${env.JAVA_HOME}` may remain unexpanded. Do not confuse `${env.JAVA_HOME}` with `${java.home}`: the latter is usually a Java system property pointing to the runtime directory of the JVM running Ant, not necessarily the user-defined `JAVA_HOME` variable.
 
-Nếu nghi ngờ lỗi trên CI, so sánh các điều kiện liên quan: **thư mục làm việc, file cấu hình có mặt, biến môi trường thực tế, tham số `-D`, và những tệp build được import**.
+If you suspect a CI-specific issue, compare the relevant conditions: **working directory, present config files, actual environment variables, `-D` arguments, and imported buildfiles**.
 
-## 5. Dùng tác vụ Ant để kiểm tra và báo lỗi rõ ràng
+## 5. Using Ant Tasks to Validate and Report Errors Clearly
 
-### Kiểm tra property có được đặt hay chưa
+### Checking Whether a Property Is Set
 
-Nếu chỉ yêu cầu property tồn tại:
+If you only require the property to exist:
 
 ```xml
 <target name="check-required-property">
     <fail unless="release.version"
-          message="Thiếu release.version; truyền -Drelease.version=..."/>
+          message="Missing release.version; pass -Drelease.version=..."/>
 </target>
 ```
 
-`unless` ở đây kiểm tra **sự tồn tại của property**, không kiểm tra chuỗi có rỗng hay không, cũng không giải thích `false` như một giá trị boolean.
+Here `unless` checks **property existence**; it does not check whether the string is empty, nor does it interpret `false` as a boolean value.
 
-Có thể dùng `<isset>` để tạo kết quả điều kiện phục vụ bước sau:
+You can use `<isset>` to produce a conditional property for a subsequent step:
 
 ```xml
 <condition property="release.version.present">
@@ -290,15 +290,15 @@ Có thể dùng `<isset>` để tạo kết quả điều kiện phục vụ bư
 </condition>
 ```
 
-`release.version.present` chỉ được đặt khi điều kiện đúng, trong bối cảnh chưa có property cùng tên từ trước. Hãy đặt tên các property điều kiện rõ ràng và tránh khai báo sẵn chúng với một giá trị gây hiểu nhầm.
+`release.version.present` is set only when the condition holds, provided no property with the same name existed beforehand. Name conditional properties clearly and avoid pre-declaring them with misleading defaults.
 
-### Kiểm tra giá trị không rỗng hoặc không nằm ngoài phạm vi
+### Checking for Non-Empty or In-Range Values
 
-Với một property bắt buộc, nên kiểm tra **tồn tại trước**, sau đó kiểm tra nội dung:
+For a required property, check **existence first**, then validate its content:
 
 ```xml
 <target name="validate-release">
-    <fail unless="release.version" message="Thiếu release.version"/>
+    <fail unless="release.version" message="Missing release.version"/>
 
     <condition property="release.version.nonempty">
         <not>
@@ -306,32 +306,32 @@ Với một property bắt buộc, nên kiểm tra **tồn tại trước**, sau
         </not>
     </condition>
     <fail unless="release.version.nonempty"
-          message="release.version không được để trống"/>
+          message="release.version must not be empty"/>
 </target>
 ```
 
-Khi giá trị chỉ được phép nằm trong một tập hữu hạn, dùng `<or>` và `<equals>` giống `build.mode.valid` ở ví dụ chính. Cách này cho thông báo lỗi dễ hiểu hơn so với việc để một tác vụ phía sau thất bại vì cấu hình không hợp lệ.
+When a value must belong to a finite set, use `<or>` and `<equals>` like `build.mode.valid` in the main example. This gives clearer error messages than letting a downstream task fail due to invalid configuration.
 
-### Kiểm tra file cấu hình hoặc tài nguyên cần thiết
+### Checking Required Configuration Files or Resources
 
-Một property có giá trị đường dẫn vẫn có thể trỏ đến file không tồn tại. Có thể xác thực sự tồn tại bằng `<available>`:
+A property holding a path value can still point to a non-existent file. You can verify existence with `<available>`:
 
 ```xml
 <target name="check-config-file">
     <available file="config/application.properties"
                property="config.file.exists"/>
     <fail unless="config.file.exists"
-          message="Không tìm thấy config/application.properties"/>
+          message="Could not find config/application.properties"/>
 </target>
 ```
 
-Điều này phân biệt hai lỗi khác nhau: **property chưa được thiết lập** và **property đã được thiết lập nhưng trỏ đến tài nguyên sai**. Khi kiểm tra lặp lại trong cùng phiên Ant, nên dùng property điều kiện có tên riêng cho từng điều kiện thay vì giả định có thể đặt lại nó nhiều lần.
+This separates two distinct failures: **property was never set** versus **property was set but points to a missing resource**. When performing repeated checks in the same Ant session, use uniquely named conditional properties for each check rather than assuming one can be reassigned multiple times.
 
-## 6. Nhật ký nào hữu ích, nhật ký nào dễ gây hiểu nhầm?
+## 6. Which Logs Are Helpful vs. Misleading?
 
-Ant cung cấp nhiều mức log. `<echo level="info">` phù hợp để in thông tin cấu hình tối thiểu trong output thông thường; `-verbose` và `-debug` hỗ trợ phân tích khi nghi ngờ sự kiện gán property hoặc cách Ant giải quyết task.
+Ant provides multiple log levels. `<echo level="info">` is suitable for printing minimal configuration info in normal output; `-verbose` and `-debug` help analyze suspected property assignment events or how Ant resolves tasks.
 
-Đối với một build thất bại do property, một chuỗi nhật ký có ích thường cho biết:
+For a build failing due to a property, a helpful log sequence typically shows:
 
 ```text
 inspect:
@@ -340,20 +340,20 @@ inspect:
      [echo] output.dir=[.../build/production]
 validate:
 BUILD FAILED
-... build.mode chỉ được là dev hoặc prod ...
+... build.mode must be dev or prod ...
 ```
 
-Nhờ vậy, người đọc biết **giá trị thực tế**, **target phát hiện lỗi** và **quy tắc bị vi phạm**. Chỉ ghi `BUILD FAILED` hoặc `Invalid configuration` sẽ khó truy tìm hơn.
+This tells the reader the **actual values**, the **target that caught the failure**, and the **violated rule**. Logging only `BUILD FAILED` or `Invalid configuration` is much harder to trace.
 
-Ant có tác vụ `<echoproperties>` để liệt kê property; tính năng này có ích trong môi trường thử nghiệm kiểm soát được. Tuy nhiên, việc in **toàn bộ** property, đặc biệt khi bật `-debug`, có thể làm lộ token, mật khẩu hoặc thông tin nội bộ trong log CI. Hãy ưu tiên in một số tên property **đã chọn và không nhạy cảm**; không đưa bí mật vào ví dụ log hoặc gửi nguyên log debug ra nơi công khai.
+Ant provides the `<echoproperties>` task to dump properties; this feature is useful in controlled test environments. However, printing **all** properties—especially with `-debug` enabled—can leak tokens, passwords, or internal details in CI logs. Prefer printing a **curated set of non-sensitive property names**; never place secrets in example logs or post raw debug logs publicly.
 
-Lệnh `ant -diagnostics` chủ yếu phục vụ thu thập thông tin môi trường Ant/Java và các thành phần hỗ trợ. Nó hữu ích khi nghi lỗi môi trường hoặc phiên bản, nhưng **không thay thế** bước kiểm tra nguồn đặt một property cụ thể trong `build.xml`.
+The `ant -diagnostics` command primarily gathers Ant/Java environment details and supporting components. It helps when suspecting environment or version issues, but **does not replace** inspecting where a specific property is set in `build.xml`.
 
-## 7. Các bẫy thường gặp khi xử lý property
+## 7. Common Traps When Handling Properties
 
-### Dùng property `false` để tắt target
+### Using a `false` Property to Disable a Target
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="skip.tests" value="false"/>
@@ -363,35 +363,35 @@ Ví dụ:
 </target>
 ```
 
-`tests` bị bỏ qua vì `skip.tests` **đã được đặt**, dù chuỗi của nó là `false`. `if` và `unless` truyền thống trên target kiểm tra sự tồn tại của property, không diễn giải chuỗi boolean. Nếu muốn dùng `true`/`false`, hãy tạo một property điều kiện đúng/sai bằng `<condition>` hoặc lựa chọn cơ chế điều kiện phù hợp phiên bản Ant.
+`tests` is skipped because `skip.tests` **is set**, even though its string value is `false`. Traditional `if` and `unless` attributes on targets test property existence, not boolean string evaluation. If you want `true`/`false` semantics, compute a true/false conditional property using `<condition>` or select a condition mechanism supported by your Ant version.
 
-### Tưởng file được import đặt lại mọi property
+### Assuming an Imported File Resets All Properties
 
-Nếu project chính đặt `build.mode=dev` trước rồi import file chung cố đặt `build.mode=prod`, giá trị đầu vẫn được giữ. `import` dùng để đưa định nghĩa build chung vào, không phải cơ chế xóa hoặc ghi đè các property đã tồn tại. Hãy xác định rõ nguồn nào cần được quyền cung cấp giá trị trước khi sắp xếp thứ tự khai báo.
+If the main project sets `build.mode=dev` first and then imports a shared file that tries to set `build.mode=prod`, the first value is retained. `import` brings in shared build definitions; it is not a mechanism to clear or overwrite existing properties. Clearly establish which source should have precedence before ordering declarations.
 
-### Nhầm property của target con với project cha
+### Confusing Child Target Properties with Parent Project Properties
 
-Khi dùng `<ant>` hoặc `<antcall>`, Ant có thể thực thi target trong **ngữ cảnh project mới** với các quy tắc chuyển property riêng. Một property được tạo trong lần gọi con không tự động trở về thay đổi giá trị ở project gọi. Nếu cần chuyển dữ liệu giữa các bước, hãy thiết kế đầu vào/đầu ra tường minh, thay vì kỳ vọng property ở project cha sẽ bị cập nhật sau lời gọi.
+When using `<ant>` or `<antcall>`, Ant can execute targets in a **new project context** with its own property-passing rules. A property created inside a child invocation does not automatically propagate back to alter values in the calling project. If you need to pass data between steps, design explicit inputs/outputs rather than expecting parent project properties to be updated after the call.
 
-### Đọc log ở sai thư mục làm việc
+### Reading Logs from the Wrong Working Directory
 
-Hai lệnh chạy từ hai thư mục khác nhau có thể đọc những đường dẫn tương đối khác nhau nếu cấu hình `basedir`, tệp build và đầu vào không tương ứng. Trong script CI, nên truyền rõ file build cần chạy (`ant -f path/to/build.xml ...`) và in đường dẫn đã phân giải khi cần đối chiếu. Chỉ dựa vào chuỗi `build` hoặc `config.properties` mà không biết đường dẫn gốc dễ dẫn đến kết luận sai.
+Two commands run from different directories can resolve relative paths differently if `basedir`, buildfile, and inputs do not align. In CI scripts, pass the explicit buildfile to run (`ant -f path/to/build.xml ...`) and print resolved paths when comparing runs. Relying solely on strings like `build` or `config.properties` without knowing the root directory easily leads to wrong conclusions.
 
-### Cố sửa một property bằng một khai báo thứ hai
+### Trying to Fix a Property with a Second Declaration
 
-Vì property thường không thay đổi sau lần gán đầu, viết tiếp `<property name="build.mode" value="dev"/>` không giải quyết được lỗi `build.mode=production`. Cần sửa **nguồn ban đầu**, **thứ tự nạp** hoặc **đối số `-D`**, rồi chạy lại build để tạo một project Ant mới với tập property đúng.
+Because properties usually do not change after their first assignment, adding `<property name="build.mode" value="dev"/>` later does not fix a `build.mode=production` error. You must fix the **original source**, **loading order**, or **`-D` arguments**, then re-run the build to create a fresh Ant project with the correct property set.
 
-## 8. Quy trình chẩn đoán thực tế
+## 8. Practical Diagnostic Workflow
 
-Khi gặp một lỗi cấu hình chưa rõ nguồn gốc, có thể đi theo thứ tự sau:
+When encountering a configuration error of unclear origin, follow this sequence:
 
-1. **Ghi lại dấu hiệu:** target bị lỗi, property liên quan, giá trị thực tế (`${...}` còn nguyên, rỗng hay khác mong đợi) và lệnh Ant đã gọi.
-2. **In riêng property nghi vấn:** thêm `inspect` bằng `<echo level="info">` ở vị trí trước tác vụ thất bại; với đường dẫn, in thêm `${basedir}`.
-3. **Truy nguồn theo thứ tự:** xem `-D`, việc nạp `.properties`, các khai báo ở cấp project, các file import, và các target khởi tạo có được thực thi trước hay không.
-4. **Tăng mức log khi cần:** chạy lại với `-verbose`, sau đó `-debug` nếu vẫn chưa xác định được lần đặt đầu tiên hoặc nguyên nhân nạp file thất bại.
-5. **Kiểm tra giả thuyết bằng một thay đổi có kiểm soát:** sửa tên property, vị trí nạp file, tham số CLI hoặc giá trị cấu hình cần thiết; chạy `inspect` để quan sát lại.
-6. **Đưa lỗi về gần nguồn:** thêm `<fail>`, `<condition>` hoặc `<available>` để lần build tiếp theo dừng với thông báo cụ thể trước khi tạo artifact sai.
+1. **Record the symptoms:** failing target, relevant property, actual value (raw `${...}`, empty, or unexpected), and the Ant command invoked.
+2. **Print the suspect properties:** add an `inspect` step using `<echo level="info">` before the failing task; for paths, print `${basedir}` as well.
+3. **Trace sources in order:** check `-D`, `.properties` loading, project-level declarations, imported files, and whether initialization targets ran beforehand.
+4. **Increase log detail when needed:** re-run with `-verbose`, then `-debug` if the first assignment or reason a file failed to load is still unclear.
+5. **Test hypotheses with one controlled change:** fix the property name, file loading position, CLI argument, or config value; run `inspect` to observe again.
+6. **Move failures closer to the source:** add `<fail>`, `<condition>`, or `<available>` so future builds stop with a concrete message before generating invalid artifacts.
 
-Giả sử CI đóng gói vào `build/dev` dù `build.properties` ghi `prod`: hãy quan sát `build.mode`, kiểm tra job có truyền `-Dbuild.mode=dev` không, sau đó kiểm tra xem mặc định `dev` có được khai báo trước khi nạp file hay không. Hai nguyên nhân này dẫn đến cùng triệu chứng nhưng cần sửa ở hai vị trí khác nhau.
+Suppose CI packages into `build/dev` even though `build.properties` specifies `prod`: inspect `build.mode`, check whether the job passes `-Dbuild.mode=dev`, then check whether a `dev` default is declared before the file is loaded. These two causes produce the same symptom yet require fixes in two different places.
 
-Kỹ năng chẩn đoán property trong Ant dựa trên ba câu hỏi xuyên suốt: **property có được đặt không, nó được đặt từ đâu và khi nào, và giá trị hiện tại có hợp lệ đối với bước build sắp chạy không?** Trả lời theo thứ tự đó giúp biến những lỗi `BUILD FAILED` mơ hồ thành thông báo cấu hình cụ thể và dễ sửa.
+Property diagnosis in Ant rests on three guiding questions: **is the property set, where and when was it set, and is its current value valid for the upcoming build step?** Answering them in order turns vague `BUILD FAILED` messages into specific, easy-to-fix configuration diagnostics.

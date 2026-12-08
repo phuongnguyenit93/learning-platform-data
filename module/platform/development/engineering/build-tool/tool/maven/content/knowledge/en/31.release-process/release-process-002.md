@@ -1,118 +1,118 @@
-# Liên hệ artifact với commit, tag và kết quả build trong quy trình phát hành Maven
+# Linking Artifacts to Commits, Tags, and Build Results in the Maven Release Process
 
-> **Build Tool Maven · Quy trình phát hành**  
-> Bài thực hành dùng **Git, Maven 3.9.x, JDK 17**, Maven Compiler Plugin **3.14.1**, Maven JAR Plugin **3.5.1**, Maven Surefire Plugin **3.6.1** và JUnit Jupiter **5.11.4**. Mục tiêu là thiết lập đường truy xuất **Git commit → release tag → CI run → Maven GAV → bytes của artifact → kết quả kiểm thử**, để có thể trả lời câu hỏi: *“File JAR đang chạy thực sự được tạo từ commit nào, ở lần build nào, đã qua những kiểm tra nào?”*
+> **Build Tool Maven · Release Process**  
+> This hands-on lesson uses **Git, Maven 3.9.x, JDK 17**, Maven Compiler Plugin **3.14.1**, Maven JAR Plugin **3.5.1**, Maven Surefire Plugin **3.6.1**, and JUnit Jupiter **5.11.4**. The goal is to establish a traceability chain **Git commit → release tag → CI run → Maven GAV → artifact bytes → test results**, so you can answer the question: *"Which commit did the running JAR file actually come from, in which build run, and which checks did it pass?"*
 
-## 1. Vì sao chỉ biết `artifactId` và `version` là chưa đủ?
+## 1. Why Knowing Only `artifactId` and `version` Is Not Enough
 
-Sau một release, có thể thấy:
+After a release, you might see:
 
 ```text
 org.example:release-provenance-demo:jar:1.4.0
 ```
 
-hoặc file:
+or the file:
 
 ```text
 release-provenance-demo-1.4.0.jar
 ```
 
-Những thông tin ấy trả lời **artifact được đặt tên như thế nào**, nhưng chưa chứng minh:
+That information tells you **how the artifact is named**, but does not prove:
 
-- Source thực sự được lấy từ **commit SHA nào**?
-- Git tag `v1.4.0` có trỏ tới chính commit đó không?
-- CI build nào tạo ra file **bytes cụ thể**?
-- Maven/JDK/plugins/dependencies nào được dùng?
-- Unit/integration/security checks đã chạy và PASS hay bị skip?
-- SHA-256 của JAR thực sự được triển khai là gì?
-- JAR đã triển khai có giống JAR từng được kiểm thử và phê duyệt không?
-- Ai/cơ chế nào cung cấp metadata, nó có được xác thực không?
+- Which **commit SHA** was the source actually taken from?
+- Does the Git tag `v1.4.0` point to that exact commit?
+- Which CI build produced the **specific file bytes**?
+- Which Maven/JDK/plugins/dependencies were used?
+- Did unit/integration/security checks actually run and PASS, or were they skipped?
+- What is the SHA-256 of the JAR actually deployed?
+- Is the deployed JAR identical to the JAR that was tested and approved?
+- Who/what mechanism supplied the metadata, and is it authenticated?
 
-**Một version không phải một bằng chứng nguồn gốc.** Một Maven GAV có thể bị publish sai, đổi file trong repository không áp chính sách immutability, hoặc bị copy/chèn lại bởi quy trình thủ công. Tương tự, `Implementation-Version: 1.4.0` nằm trong manifest không tự chứng minh code đúng commit của release.
+**A version is not proof of origin.** A Maven GAV can be published incorrectly, have its file replaced in a repository that lacks an immutability policy, or be manually copied/overwritten. Similarly, `Implementation-Version: 1.4.0` in a manifest does not by itself prove the code matches the release commit.
 
-Hãy tư duy theo **chuỗi chứng cứ**:
+Think in terms of a **chain of evidence**:
 
 ```text
 Repository URL
      |
-Git commit SHA (immutable object ID trong Git object database)
+Git commit SHA (immutable object ID in the Git object database)
      |
-Release tag v1.4.0 -> phải resolve về đúng commit
+Release tag v1.4.0 -> must resolve to the exact commit
      |
-CI job/run ID + builder/toolchain + nguồn input
+CI job/run ID + builder/toolchain + input sources
      |
 mvn clean verify --> tests, reports, quality gates
      |
 Artifact Maven GAV + JAR bytes
      |
-SHA-256 digest + provenance/attestation + chữ ký (nếu policy yêu cầu)
+SHA-256 digest + provenance/attestation + signature (if required by policy)
      |
 Artifact repository -> deployment/production
 ```
 
-Mỗi mắt xích phải có **định danh kiểm chứng được** và **quan hệ nhất quán**. Chỉ tạo một bảng chứa những chuỗi giống nhau chưa đủ; cần kiểm chứng mối liên hệ giữa chúng.
+Each link must have a **verifiable identifier** and a **consistent relationship**. Merely creating a table with matching strings is not enough; the links between them must be verified.
 
-## 2. Phân biệt các định danh
+## 2. Distinguishing Identifiers
 
-| Khái niệm | Ví dụ minh họa | Ý nghĩa và giới hạn |
+| Concept | Illustrative Example | Meaning and Limitations |
 | --- | --- | --- |
-| Git repository | URL remote của dự án | Nguồn chứa lịch sử; URL có thể đổi chủ/quyền |
-| Git commit | Full object ID từ `git rev-parse HEAD` | Chỉ đích danh một Git object; độ dài phụ thuộc object format của repository |
-| Git tag | `v1.4.0` | Tên tham chiếu release; có thể là lightweight, annotated hoặc signed |
-| Git tag object | Object của annotated tag | Chứa metadata/tagger/message và có thể chữ ký; **khác** object ID commit |
-| Maven coordinates | `org.example:release-provenance-demo:1.4.0` | Tên dependency/artifact theo POM/repository |
-| CI build/run ID | ID do CI platform cấp | Định danh lần thực thi; khác commit và Maven version |
-| CI run URL | Đường link đến logs/test reports | Cần phân quyền/lưu giữ, có thể hết hạn |
-| Artifact digest | SHA-256 của **bytes JAR** | Dùng để kiểm tra đúng file; không tự chứng minh ai tạo |
-| Test results | JUnit XML, CI checks | Bằng chứng về **những kiểm tra đã chạy** trong một run cụ thể |
-| Provenance | Quan hệ source/build/subject | Có thể chỉ là file tự khai hoặc attestation có chữ ký do trusted builder cấp |
-| Deployment ID | ID của lần triển khai | Chứng minh bản nào được triển khai nếu gắn đúng digest |
+| Git repository | Project remote URL | Source containing history; URL ownership/permissions can change |
+| Git commit | Full object ID from `git rev-parse HEAD` | Pinpoints a Git object; length depends on the repository's object format |
+| Git tag | `v1.4.0` | Release reference name; can be lightweight, annotated, or signed |
+| Git tag object | Object of an annotated tag | Contains metadata/tagger/message and possibly signature; **distinct** from commit object ID |
+| Maven coordinates | `org.example:release-provenance-demo:1.4.0` | Dependency/artifact name per POM/repository |
+| CI build/run ID | ID issued by the CI platform | Execution identifier; distinct from commit and Maven version |
+| CI run URL | Link to logs/test reports | Requires permissions/retention; may expire |
+| Artifact digest | SHA-256 of **JAR bytes** | Used to verify the exact file; does not by itself prove who built it |
+| Test results | JUnit XML, CI checks | Evidence of **which checks ran** in a specific run |
+| Provenance | Source/build/subject relationship | May be self-declared or a signed attestation issued by a trusted builder |
+| Deployment ID | ID of a deployment | Proves which version was deployed if tied to the exact digest |
 
-Trong Maven, tọa độ thường viết theo dạng:
+In Maven, coordinates are commonly written as:
 
 ```text
 groupId:artifactId:packaging:version
 ```
 
-ví dụ:
+for example:
 
 ```text
 org.example:release-provenance-demo:jar:1.4.0
 ```
 
-Khi dùng dependency, POM khai báo `groupId`, `artifactId`, `version`; packaging mặc định thường là `jar`. **Git SHA và CI run ID không phải thành phần mặc định của Maven GAV.** Chúng cần được ghi/đính kèm có chủ đích.
+When used as a dependency, the POM declares `groupId`, `artifactId`, `version`; the default packaging is usually `jar`. **Git SHA and CI run ID are not default components of a Maven GAV.** They must be recorded/attached intentionally.
 
-### 2.1. Commit SHA khác commit message và branch name
+### 2.1. Commit SHA vs. Commit Message and Branch Name
 
-Một nhánh như `main` hoặc `release/1.4` có thể **tiếp tục di chuyển** sau khi build. Một commit message như `Prepare release 1.4.0` không bảo đảm duy nhất. Trong hồ sơ phát hành, lưu **full commit object ID** và repository identity; chỉ dùng branch name như thông tin bổ sung.
+A branch like `main` or `release/1.4` can **keep moving** after a build. A commit message like `Prepare release 1.4.0` is not guaranteed unique. In release records, store the **full commit object ID** and repository identity; use the branch name only as supplementary information.
 
-Không cố định quy tắc “commit SHA luôn dài 40 ký tự”: các Git repositories có thể dùng SHA-1 hoặc SHA-256 object format. Hãy lưu chính xác chuỗi do Git trả về trong môi trường nguồn, không tự cắt để “đẹp log”.
+Do not hardcode a rule that "a commit SHA is always 40 characters long": Git repositories can use SHA-1 or SHA-256 object formats. Store the exact string returned by Git in the source environment without truncating it to "look nice in logs."
 
-### 2.2. Tag không nhất thiết là một commit object
+### 2.2. A Tag Is Not Necessarily a Commit Object
 
-Một **lightweight tag** là ref chỉ tới một object (thường commit). Một **annotated tag** có tag object riêng, lưu tagger/date/message; một **signed tag** bổ sung chữ ký cryptographic.
+A **lightweight tag** is a ref pointing to an object (usually a commit). An **annotated tag** has its own tag object storing tagger/date/message; a **signed tag** adds a cryptographic signature.
 
-Ví dụ:
+Example:
 
 ```bash
 git tag -a v1.4.0 -m "Release 1.4.0"
 ```
 
-tạo annotated tag; còn:
+creates an annotated tag; whereas:
 
 ```bash
 git tag -s v1.4.0 -m "Release 1.4.0"
 ```
 
-tạo signed annotated tag nếu signing key/trust setup đã cấu hình.
+creates a signed annotated tag if signing keys/trust setup are configured.
 
-Hai lệnh trên là **minh họa thao tác chủ động tạo release tag**, không phải thao tác buộc thực hiện khi chỉ đọc bài. Không dùng `git tag -f` để âm thầm chuyển một release tag đã phát hành sang commit khác.
+The two commands above **illustrate actively creating a release tag**, not actions you must execute when reading this lesson. Do not use `git tag -f` to silently move an already-released tag to another commit.
 
-**Lưu ý:** ký Git tag **khác** ký JAR, và cả hai đều khác **CI provenance attestation**. Ký tag xác thực tag object theo một key; muốn xác thực một JAR được build từ tag ấy vẫn phải có bằng chứng nối source, builder và artifact bytes.
+**Note:** signing a Git tag **differs** from signing a JAR, and both differ from **CI provenance attestation**. Signing a tag authenticates the tag object under a key; verifying a JAR built from that tag still requires evidence connecting source, builder, and artifact bytes.
 
-## 3. Kiểm chứng tag thực sự trỏ tới commit build
+## 3. Verifying the Tag Actually Points to the Built Commit
 
-Đứng trong repository đã checkout đúng nguồn:
+Inside the repository checked out to the intended source:
 
 ```bash
 git status --porcelain
@@ -120,53 +120,53 @@ git rev-parse --verify HEAD
 git rev-parse --verify "refs/tags/v1.4.0^{commit}"
 ```
 
-`HEAD` là commit đang checkout. Biểu thức `refs/tags/v1.4.0^{commit}` **peel annotated tag object** tới commit được gắn tag; cũng xử lý trường hợp ref trực tiếp trỏ commit.
+`HEAD` is the currently checked-out commit. The expression `refs/tags/v1.4.0^{commit}` **peels an annotated tag object** to the tagged commit; it also handles refs pointing directly to a commit.
 
-Các điều kiện để phát hành từ đúng tag:
+Conditions for releasing from the exact tag:
 
-1. `git status --porcelain` rỗng trước build (không có thay đổi tracked/untracked ngoài policy).
-2. Git tag tồn tại, resolve thành commit.
-3. Commit từ tag bằng **chính xác** commit ở `HEAD`.
-4. Remote/repository được phép tin cậy, refs đã fetch theo quy trình release.
-5. Nếu policy yêu cầu signed tag, chữ ký được xác minh bằng đúng trusted key.
-6. POM version thống nhất với release tag (`v1.4.0` → Maven version `1.4.0` trong demo).
+1. `git status --porcelain` is empty before building (no tracked/untracked changes outside policy).
+2. The Git tag exists and resolves to a commit.
+3. The commit from the tag equals **exactly** the commit at `HEAD`.
+4. The remote/repository is trusted, and refs were fetched per the release process.
+5. If policy requires a signed tag, the signature is verified with the exact trusted key.
+6. The POM version aligns with the release tag (`v1.4.0` → Maven version `1.4.0` in the demo).
 
-Ví dụ Git hỗ trợ:
+Supporting Git inspection commands:
 
 ```bash
 git show --no-patch --format=fuller HEAD
 git show --no-patch v1.4.0
 ```
 
-Với signed annotated tag, có thể:
+For a signed annotated tag, you can run:
 
 ```bash
 git tag -v v1.4.0
 ```
 
-**Chỉ dùng `git tag -v` làm kiểm tra chữ ký khi tag thật sự được ký.** Annotated tag tạo bằng `-a` nhưng không ký không thể tự cho signature PASS. Kết quả verify còn phụ thuộc trusted public keys/trust policy.
+**Only use `git tag -v` as a signature check when the tag is actually signed.** An annotated tag created with `-a` without signing cannot produce a signature PASS. Verification also depends on trusted public keys/trust policy.
 
-### 3.1. Lỗi dễ bỏ qua: tag đã được build nhưng pipeline checkout nhầm
+### 3.1. Easy-to-Miss Bug: Tag Was Built, But Pipeline Checked Out the Wrong Commit
 
-Một release job có thể nhận biến môi trường cho tag `v1.4.0`, nhưng checkout lại **tip của branch `main`** mới hơn. Nếu job chỉ ghi tên tag vào manifest, artifact có thể bị gắn sai provenance.
+A release job might receive an environment variable for tag `v1.4.0` yet check out the newer **tip of the `main` branch**. If the job merely writes the tag name into the manifest, the artifact may receive false provenance.
 
-Đúng cách: CI checkout chính commit do release tag tham chiếu, rồi assert:
+The right approach: CI checks out the exact commit referenced by the release tag, then asserts:
 
 ```text
 Git HEAD == peel(refs/tags/v1.4.0)
 ```
 
-**Không tin một biến tên `TAG_NAME` hoặc `GITHUB_REF` là bằng chứng rằng working tree đang ở commit của tag.** Một số CI environments dùng merge commits/temporary refs cho pull-request workflows. Release job cần kiểm tra chính working checkout.
+**Do not trust a variable named `TAG_NAME` or `GITHUB_REF` as proof that the working tree is at the tag's commit.** Some CI environments use merge commits/temporary refs for pull-request workflows. The release job must verify the actual working checkout.
 
-### 3.2. Tính toàn vẹn của tag sau phát hành
+### 3.2. Post-Release Tag Integrity
 
-Git tag là một **ref name có thể bị di chuyển** nếu người vận hành có quyền phù hợp. Bảo vệ release tags ở Git hosting, hạn chế force push/rewrite, ghi lại commit SHA tại thời điểm approval, và dùng signed tags nếu tổ chức yêu cầu.
+A Git tag is a **ref name that can be moved** by an operator with sufficient permissions. Protect release tags on the Git hosting platform, restrict force-push/rewrites, record the commit SHA at approval time, and use signed tags if required by the organization.
 
-Khi điều tra release lịch sử, đừng chỉ chạy `git show v1.4.0` rồi coi ref hiện tại luôn là bản đã được dùng hôm phát hành. Đối chiếu SHA đã được ghi trong CI log/provenance và release records.
+When investigating historical releases, do not just run `git show v1.4.0` and assume the current ref is always what was used on release day. Cross-check the SHA recorded in CI logs/provenance and release records.
 
-## 4. Maven GAV, POM version và tag cần khớp ra sao?
+## 4. How Maven GAV, POM Version, and Tag Must Align
 
-Ví dụ bài lab dùng:
+The lab example uses:
 
 ```xml
 <groupId>org.example</groupId>
@@ -175,108 +175,108 @@ Ví dụ bài lab dùng:
 <packaging>jar</packaging>
 ```
 
-Quy ước phát hành của demo:
+Demo release convention:
 
 ```text
-Git tag:          v1.4.0
+Git tag:           v1.4.0
 Maven POM version: 1.4.0
-Expected JAR:     target/release-provenance-demo-1.4.0.jar
+Expected JAR:      target/release-provenance-demo-1.4.0.jar
 ```
 
-**Đây là chính sách của dự án**, không phải Maven tự suy tag từ `<version>` hoặc tự tạo Git tag. Maven mặc định không bắt buộc Git tag trùng project version. Team cần đặt rule và kiểm tra trong pipeline.
+**This is a project policy**, not Maven automatically inferring a tag from `<version>` or creating a Git tag on its own. By default, Maven does not enforce that a Git tag matches the project version. The team must define the rule and check it in the pipeline.
 
-### 4.1. Vì sao không đưa toàn bộ SHA vào artifactId?
+### 4.1. Why Not Put the Full SHA Into `artifactId`?
 
-Ví dụ:
+For example:
 
 ```text
 release-provenance-demo-a7c1...jar
 ```
 
-có thể thuận tiện cho lưu files nội bộ, nhưng làm identity Maven/consumer phức tạp. Thông thường nên giữ **GAV là định danh release**, và lưu **full source commit, build ID, SHA-256** trong hồ sơ bên cạnh artifact. Nếu team dùng commit-derived version, cần thống nhất Maven version policy và repository layout, không tùy tiện đặt SHA ở artifactId chỉ để thay cho provenance.
+might be convenient for internal file storage, but complicates Maven/consumer identity. Usually you should keep **GAV as the release identifier**, and store **full source commit, build ID, SHA-256** in records alongside the artifact. If a team uses commit-derived versions, align the Maven version policy and repository layout rather than arbitrarily embedding SHAs in `artifactId` as a substitute for provenance.
 
-### 4.2. Version giống nhau vẫn có thể chứa bytes khác nhau
+### 4.2. The Same Version Can Still Contain Different Bytes
 
-Hai lệnh chạy hai lần:
+Running the command twice:
 
 ```bash
 mvn clean package
 mvn clean package
 ```
 
-có thể tạo JAR cùng tên, nhưng bytes/hash có thể khác nếu timestamps, file order, inputs, plugin configuration hoặc embedded build ID thay đổi.
+can produce identically named JARs, yet bytes/hashes can differ if timestamps, file ordering, inputs, plugin configuration, or an embedded build ID change.
 
-Ngay cả khi JAR giống byte-for-byte, điều đó không tự chứng minh nó đã được tạo ở một CI run được phê duyệt. Phải gắn **artifact digest** với build/test records đã xác minh.
+Even when JARs are byte-for-byte identical, that does not by itself prove the JAR was produced in an approved CI run. The **artifact digest** must be linked to verified build/test records.
 
-### 4.3. SNAPSHOT khác release
+### 4.3. SNAPSHOT vs. Release
 
-`1.4.0-SNAPSHOT` có thể được publish nhiều lần với snapshot metadata/timestamp build khác nhau tùy repository; **GAV hiển thị đơn giản chưa đủ** để nhận diện đúng một snapshot binary. Khi cần xác định snapshot đang chạy, dùng version thực tế đã resolve, repository URL, artifact digest và CI run.
+`1.4.0-SNAPSHOT` can be published multiple times with different snapshot metadata/timestamped builds depending on the repository; **a simple display GAV is not enough** to pinpoint an exact snapshot binary. When identifying a running snapshot, use the actual resolved version, repository URL, artifact digest, and CI run.
 
-`1.4.0` là release version; repository production nên áp chính sách **immutable release artifacts**, không cho upload lại file khác cùng GAV mà không kiểm soát. Không dựa vào “tên không đổi” làm integrity check.
+`1.4.0` is a release version; production repositories should enforce **immutable release artifacts**, rejecting uncontrolled re-uploads of different files under the same GAV. Do not rely on "an unchanging name" as an integrity check.
 
-## 5. Chiến lược lưu build metadata: trong JAR và ngoài JAR
+## 5. Build Metadata Storage Strategy: Inside vs. Outside the JAR
 
-Một cách thực tế là chia metadata thành hai lớp:
+A practical approach splits metadata into two layers:
 
-**Lớp trong JAR, tương đối ổn định theo nguồn/release:**
+**Layer inside the JAR, relatively stable per source/release:**
 
 ```text
 META-INF/MANIFEST.MF
     Implementation-Version: 1.4.0
-    Git-Commit: <giá trị lấy từ HEAD>
+    Git-Commit: <value obtained from HEAD>
     Git-Tag: v1.4.0
 ```
 
-Các dòng trên là **minh họa cấu trúc**, không phải dữ liệu đã được xác minh của một release có thật.
+The lines above **illustrate structure**, not verified data from a real release.
 
-**Lớp ngoài JAR, thay đổi theo lần chạy CI:**
+**Layer outside the JAR, changing per CI run:**
 
 ```text
 ci-run-id
 ci-run-url
 builder identity
 mvn -version / JDK / OS / build image
-test report paths và kết quả
+test report paths and results
 artifact SHA-256
 artifact repository URL
 approval/deployment references
 attestation/signature references
 ```
 
-Vì mỗi lần CI chạy có ID mới, **không nên vô tình nhúng ID đó vào bytes của JAR** nếu bạn muốn rebuild cùng một commit tạo JAR byte-identical. Nên để run-specific metadata **bên ngoài** và nối bằng SHA-256 của JAR.
+Because each CI run gets a new ID, **do not accidentally embed that ID into the JAR bytes** if you want rebuilds of the same commit to yield byte-identical JARs. Keep run-specific metadata **external** and link it via the JAR's SHA-256.
 
-### 5.1. Vì sao manifest metadata không phải “bằng chứng cryptographic”?
+### 5.1. Why Manifest Metadata Is Not "Cryptographic Proof"
 
-Bất kỳ ai sửa JAR có thể sửa một manifest không được bảo vệ. Một `Git-Commit: ...` trong `MANIFEST.MF` **là nhãn do build cung cấp**, không tự chứng minh JAR được build từ Git commit đó.
+Anyone who modifies a JAR can modify an unprotected manifest. A `Git-Commit: ...` in `MANIFEST.MF` **is a build-supplied label**, not self-sufficient proof that the JAR was built from that Git commit.
 
-Muốn có nguồn gốc đáng tin cậy hơn, cần:
+For stronger provenance, you need:
 
-- CI thực sự checkout và verify commit/tag.
-- Builder identity và build invocation được ghi bởi một hệ thống có quyền tin cậy.
-- Digest của artifact được ghi sau build/test.
-- Kết quả test được gắn với **cùng run và cùng artifact digest**.
-- Attestation/chữ ký phù hợp được xác minh với trusted key hoặc identity.
-- Release repository và deployment kiểm tra digest.
+- CI actually checking out and verifying the commit/tag.
+- Builder identity and build invocation recorded by a trusted system.
+- Artifact digest recorded after build/test.
+- Test results linked to **the same run and same artifact digest**.
+- Appropriate attestation/signature verified against a trusted key or identity.
+- Release repository and deployment verifying the digest.
 
-**Checksum đơn thuần chỉ phát hiện khác bytes khi đã có giá trị kỳ vọng từ nguồn đáng tin cậy.**
+**A checksum alone only detects byte changes when you already have an expected value from a trusted source.**
 
-### 5.2. Reproducibility trade-off
+### 5.2. Reproducibility Trade-Off
 
-Nếu nhúng:
+If you embed:
 
 ```xml
 <Ci-Build-Id>${ci.run.id}</Ci-Build-Id>
 ```
 
-thì hai build cùng commit nhưng run ID khác **có thể cho JAR hash khác**. Điều này không nhất thiết sai cho mọi sản phẩm, nhưng phá mục tiêu byte-identical artifacts nếu run ID luôn mới.
+then two builds of the same commit with different run IDs **can yield different JAR hashes**. This is not necessarily wrong for every product, but it breaks byte-identical artifacts whenever the run ID changes.
 
-Bài lab chính vì vậy **không nhúng CI run ID vào JAR**. Nó đưa source identity vào manifest và run identity vào bản ghi build bên ngoài, rồi nối bằng artifact SHA-256.
+That is why the lab **does not embed the CI run ID inside the JAR**. It places source identity in the manifest and run identity in an external build record, linking them via the artifact SHA-256.
 
-## 6. Lab Maven Java 17: JAR có nguồn commit/tag và tests
+## 6. Maven Java 17 Lab: JAR with Commit/Tag Source and Tests
 
-Bài dùng single-module project để việc truy xuất artifact rõ ràng.
+This lesson uses a single-module project to keep artifact traceability clear.
 
-### 6.1. Cây file
+### 6.1. File Tree
 
 ```text
 release-provenance-demo/
@@ -288,9 +288,9 @@ release-provenance-demo/
     └── ArtifactAudit.java
 ```
 
-`audit/ArtifactAudit.java` là **công cụ kiểm tra độc lập** được compile bằng JDK, không phải Java source chính được đưa vào JAR. Các files `.class` của tool audit nằm ngoài artifact ứng dụng để không làm thay đổi artifact đang được xem xét.
+`audit/ArtifactAudit.java` is an **independent inspection tool** compiled with the JDK, not main Java source packaged into the JAR. The audit tool's `.class` files sit outside the application artifact so they do not alter the artifact under inspection.
 
-### 6.2. `pom.xml` hoàn chỉnh
+### 6.2. Complete `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -311,7 +311,7 @@ release-provenance-demo/
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp>
 
-        <!-- Giá trị chỉ để chạy local khi chưa làm release từ tag -->
+        <!-- Values only for local runs before releasing from a tag -->
         <release.commit>local-unverified</release.commit>
         <release.tag>untagged</release.tag>
     </properties>
@@ -361,18 +361,18 @@ release-provenance-demo/
 </project>
 ```
 
-**Cấu hình này làm gì?**
+**What does this configuration do?**
 
-1. Maven Compiler Plugin dùng release level **17**.
-2. Surefire **3.6.1** chạy JUnit Jupiter tests từ `src/test/java`.
-3. Maven JAR Plugin **3.5.1** tạo `release-provenance-demo-1.4.0.jar`.
-4. `<manifest><mainClass>...` làm JAR chạy được bằng `java -jar`.
-5. `<addDefaultImplementationEntries>true</addDefaultImplementationEntries>` thêm implementation metadata, trong đó có `Implementation-Version`.
-6. `<manifestEntries>` thêm `Git-Commit` và `Git-Tag` qua Maven Archiver; tên headers có dấu gạch ngang nên dùng các XML element names đúng như ví dụ.
-7. `release.commit=local-unverified`, `release.tag=untagged` là **dấu hiệu build local**, **không đủ điều kiện phát hành**. Release CI **bắt buộc** override bằng các giá trị đã kiểm chứng từ Git trước khi publish.
-8. `project.build.outputTimestamp` giúp timestamp entries ổn định với packaging plugins hỗ trợ reproducible builds; nó **không tự bảo đảm hash giống nhau trong mọi môi trường**.
+1. Maven Compiler Plugin uses release level **17**.
+2. Surefire **3.6.1** runs JUnit Jupiter tests from `src/test/java`.
+3. Maven JAR Plugin **3.5.1** creates `release-provenance-demo-1.4.0.jar`.
+4. `<manifest><mainClass>...` makes the JAR runnable via `java -jar`.
+5. `<addDefaultImplementationEntries>true</addDefaultImplementationEntries>` adds implementation metadata, including `Implementation-Version`.
+6. `<manifestEntries>` adds `Git-Commit` and `Git-Tag` via Maven Archiver; header names contain hyphens so use the exact XML element names shown.
+7. `release.commit=local-unverified` and `release.tag=untagged` are **markers of a local build**, **not eligible for release**. Release CI **must** override them with verified Git values before publishing.
+8. `project.build.outputTimestamp` helps stabilize entry timestamps in packaging plugins that support reproducible builds; it **does not by itself guarantee identical hashes across all environments**.
 
-**Lưu ý:** Maven không tự đọc Git SHA từ `${release.commit}`. Trong demo, đây là **Maven properties thông thường**, phải cấp bằng `-D` từ giá trị Git đã xác minh; không có plugin tự động Git trong POM.
+**Note:** Maven does not automatically read the Git SHA into `${release.commit}`. In the demo, these are **plain Maven properties** that must be supplied via `-D` from verified Git values; there is no automatic Git plugin in the POM.
 
 ### 6.3. `src/main/java/org/example/release/ReleaseMain.java`
 
@@ -393,7 +393,7 @@ public final class ReleaseMain {
 }
 ```
 
-Class không có dependencies runtime bên ngoài JDK. Nó có `main`, phù hợp `Main-Class` trong manifest.
+The class has no runtime dependencies outside the JDK. It has `main`, matching `Main-Class` in the manifest.
 
 ### 6.4. `src/test/java/org/example/release/ReleaseMainTest.java`
 
@@ -420,11 +420,11 @@ class ReleaseMainTest {
 }
 ```
 
-Hai tests kiểm tra một thuộc tính giá trị và một thuộc tính định dạng. Trong project thật phải có tests thực cho business logic, API compatibility, integration/security checks tùy release policy; demo này chỉ dùng 2 tests để minh họa **liên kết kết quả build**.
+The two tests check a value property and a format property. A real project must have real tests for business logic, API compatibility, and integration/security checks per release policy; this demo uses 2 tests only to illustrate **linking build results**.
 
-### 6.5. Build local trước khi có tag
+### 6.5. Local Build Before Tagging
 
-Từ thư mục project:
+From the project directory:
 
 ```bash
 java -version
@@ -433,7 +433,7 @@ mvn -version
 mvn -B clean verify
 ```
 
-Nếu tools/dependencies được resolve và tests PASS, kết quả sẽ có:
+If tools/dependencies resolve and tests PASS, the outputs include:
 
 ```text
 target/classes/org/example/release/ReleaseMain.class
@@ -442,38 +442,38 @@ target/release-provenance-demo-1.4.0.jar
 target/surefire-reports/TEST-org.example.release.ReleaseMainTest.xml
 ```
 
-Dòng tổng kết tests dự kiến:
+Expected test summary line:
 
 ```text
 Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-Đây là **phần kết quả kiểm thử cần xác minh**, không phải toàn bộ Maven console logs.
+This is **the test result snippet to verify**, not the entire Maven console log.
 
-Chạy JAR:
+Run the JAR:
 
 ```bash
 java -jar target/release-provenance-demo-1.4.0.jar
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 release-provenance-demo: OK
 ```
 
-Vì đang ở build local không truyền Git SHA, manifest sẽ cho các headers:
+Because this is a local build without passing a Git SHA, the manifest will contain the headers:
 
 ```text
 Git-Commit: local-unverified
 Git-Tag: untagged
 ```
 
-**Không phát hành artifact mang hai giá trị local ấy như một release đã được chứng thực.** Mục đích default là cho phép người học build ví dụ độc lập trước khi có Git repository/tag.
+**Never release an artifact carrying those two local values as an attested release.** The default values are only to let learners build the example independently before having a Git repository/tag.
 
-### 6.6. `audit/ArtifactAudit.java`: đọc manifest và tính SHA-256
+### 6.6. `audit/ArtifactAudit.java`: Reading Manifest and Computing SHA-256
 
-Đây là một **utility Java 17 hoàn chỉnh** nhận đường dẫn JAR và hai expected values, sau đó kiểm tra `Git-Commit`, `Git-Tag`, hiển thị `Main-Class`, `Implementation-Version` và checksum.
+This is a **complete Java 17 utility** taking a JAR path and two expected values, checking `Git-Commit` and `Git-Tag`, and printing `Main-Class`, `Implementation-Version`, and checksum.
 
 ```java
 import java.io.InputStream;
@@ -547,44 +547,44 @@ public final class ArtifactAudit {
 }
 ```
 
-Compile **audit utility bên ngoài Maven main artifact**:
+Compile the **audit utility outside the main Maven artifact**:
 
 ```bash
 javac audit/ArtifactAudit.java
 ```
 
-Trong project root, sau build local:
+At the project root, after a local build:
 
 ```bash
 java -cp audit ArtifactAudit target/release-provenance-demo-1.4.0.jar local-unverified untagged
 ```
 
-Các dòng đầu/cuối dự kiến:
+Expected first/last lines:
 
 ```text
 Main-Class=org.example.release.ReleaseMain
 Implementation-Version=1.4.0
 Git-Commit=local-unverified
 Git-Tag=untagged
-SHA-256=...  (64 ký tự hexadecimal của JAR thực)
+SHA-256=...  (64 hexadecimal characters of the actual JAR)
 Metadata match: PASS
 ```
 
-Dòng `SHA-256=...` trong block trên là **dạng minh họa**, không phải stdout literal có thể đoán trước. Công cụ thật in **64 ký tự hexadecimal** sau dấu `=`. Giá trị phụ thuộc bytes artifact cuối. Những dòng còn lại xác định được từ POM/các đối số của demo.
+The `SHA-256=...` line in the block above is **illustrative**, not literal predictable stdout. The real tool prints **64 hexadecimal characters** after `=`. The value depends on the final artifact bytes. The remaining lines are deterministic from the demo POM/arguments.
 
-**Giới hạn quan trọng:** utility này so **metadata trong JAR với giá trị kỳ vọng được người dùng cung cấp**. Nó không xác minh Git repository, chữ ký, CI logs hoặc trust chain. Nếu người dùng cấp expected values giả thì tool vẫn có thể báo `Metadata match: PASS`. Hãy kết hợp nó với bước CI nguồn bên dưới.
+**Important limitation:** this utility compares **metadata inside the JAR against user-supplied expected values**. It does not verify the Git repository, signatures, CI logs, or trust chain. If someone supplies fake expected values, the tool can still report `Metadata match: PASS`. Combine it with the CI source steps below.
 
-### 6.7. Vì sao đọc manifest bằng API Java?
+### 6.7. Why Read the Manifest Using the Java API?
 
-File manifest tuân thủ Java JAR specification: một header dài có thể bị xuống dòng tại ranh giới byte và dùng dòng continuation. Không nên parse `MANIFEST.MF` bằng các quy tắc text line đơn giản kiểu “mỗi dòng là một header”.
+Manifest files follow the Java JAR specification: a long header can wrap across byte boundaries using continuation lines. Do not parse `MANIFEST.MF` with naive text-line rules like "each line is one header."
 
-`JarFile.getManifest()` cùng `Attributes.getValue()` đọc **logical header values**, tránh lỗi đọc nhầm newline continuation. Việc utility in Git SHA chính là phép đọc từ **artifact JAR đã đóng gói**, không dựa vào source POM ở workspace.
+`JarFile.getManifest()` together with `Attributes.getValue()` reads **logical header values**, avoiding errors from wrapped continuation lines. Having the utility print the Git SHA reads directly from the **packaged JAR artifact**, rather than relying on the workspace source POM.
 
-## 7. Tạo release artifact từ Git commit/tag đã kiểm chứng
+## 7. Building a Release Artifact from a Verified Git Commit/Tag
 
-### 7.1. Lệnh Bash cho Linux/macOS
+### 7.1. Bash Commands for Linux/macOS
 
-Giả sử repository chứa POM demo và **tag `v1.4.0` đã tồn tại**. Đứng từ root repository; đây là script release **kiểm tra điều kiện rồi build**, không tự tạo hay push tag.
+Assume the repository contains the demo POM and **tag `v1.4.0` already exists**. Run from the repository root; this is a release script that **verifies conditions and then builds**, without creating or pushing tags itself.
 
 ```bash
 set -euo pipefail
@@ -611,17 +611,17 @@ java -cp audit ArtifactAudit \
     target/release-provenance-demo-1.4.0.jar "$COMMIT" "$TAG"
 ```
 
-Nếu ở Windows WSL/Bash có `sha256sum`:
+In Windows WSL/Bash with `sha256sum`:
 
 ```bash
 sha256sum target/release-provenance-demo-1.4.0.jar
 ```
 
-**Điều kiện trước khi chạy:** tag thực sự thuộc repository đang checkout và working tree sạch. Nếu script dừng ở `git rev-parse`, `git status` hoặc Maven tests, pipeline phải dừng **không publish**.
+**Preconditions before running:** the tag truly belongs to the checked-out repository and the working tree is clean. If the script stops at `git rev-parse`, `git status`, or Maven tests, the pipeline must halt and **not publish**.
 
 ### 7.2. Windows PowerShell
 
-Ví dụ tương đương khi đứng ở project root trong PowerShell:
+Equivalent example run from the project root in PowerShell:
 
 ```powershell
 $tag = "v1.4.0"
@@ -665,84 +665,84 @@ if ($LASTEXITCODE -ne 0) {
 Get-FileHash -Algorithm SHA256 target/release-provenance-demo-1.4.0.jar
 ```
 
-**PowerShell `Get-FileHash` và Bash `sha256sum` cùng tính SHA-256 của bytes file**. Cách trình bày output khác nhau, nhưng hex digest phải khớp cho cùng file bytes. `Get-FileHash` trả object với property `Hash`; khi đối chiếu, bỏ khác biệt chữ hoa/thường nếu phù hợp.
+**PowerShell `Get-FileHash` and Bash `sha256sum` both compute the SHA-256 of file bytes**. Output formatting differs, but the hex digest must match for identical file bytes. `Get-FileHash` returns an object with a `Hash` property; ignore case differences when comparing if appropriate.
 
-### 7.3. Manifest dự kiến sau build từ tag
+### 7.3. Expected Manifest After Building from a Tag
 
-Vì Maven nhận `-Drelease.commit` và `-Drelease.tag`, JAR có:
+Because Maven receives `-Drelease.commit` and `-Drelease.tag`, the JAR has:
 
 ```text
 Implementation-Version: 1.4.0
-Git-Commit: <full commit object ID thực lấy từ Git>
+Git-Commit: <actual full commit object ID from Git>
 Git-Tag: v1.4.0
 Main-Class: org.example.release.ReleaseMain
 ```
 
-Đây là dạng hiển thị logic, **không phải raw manifest phải giữ thứ tự**. Java Archiver có thể thêm headers khác và xuống dòng với một header quá dài. Dùng `ArtifactAudit` để kiểm tra logic values.
+This is a logical display, **not a raw manifest required to preserve line order**. Java Archiver may add other headers and wrap overly long headers. Use `ArtifactAudit` to check logical values.
 
-### 7.4. Phòng chống lẫn tag do nhầm phiên bản POM
+### 7.4. Preventing Tag Mix-Ups Due to Wrong POM Version
 
-Bản demo giữ POM `1.4.0` và tag `v1.4.0`. Trong hệ thống thật cần một gate **so version**: lấy `project.version` từ POM hiệu lực rồi đối chiếu với tag quy ước, ví dụ:
+The demo keeps POM `1.4.0` and tag `v1.4.0`. In a real system you need a **version-matching gate**: extract `project.version` from the effective POM and compare it against the tag convention, for example:
 
 ```bash
 mvn -N -q -DforceStdout help:evaluate -Dexpression=project.version
 ```
 
-Output dự kiến từ demo là:
+Expected output from the demo:
 
 ```text
 1.4.0
 ```
 
-Khi một project có CI-friendly `${revision}`, phải đối chiếu **effective version và published POM** theo đúng quy trình (có thể cần flatten). Không dựa vào tên file JAR hoặc tag để suy version POM một cách không kiểm chứng.
+When a project uses CI-friendly `${revision}`, compare **effective version and published POM** per process (which may require flattening). Do not rely on the JAR filename or tag to guess the POM version unverified.
 
-## 8. Kết quả build/test phải gắn với **cùng artifact digest**
+## 8. Build/Test Results Must Bind to the **Same Artifact Digest**
 
-Một báo cáo release hữu ích cần ít nhất:
+A useful release report needs at least:
 
-| Trường | Nguồn đáng tin cậy mong muốn |
+| Field | Desired Trusted Source |
 | --- | --- |
-| `repository` | Repository canonical URL từ CI checkout configuration |
-| `commit` | Git full object ID của source thực sự checkout |
-| `tag` | Release ref đã resolve/verified tới commit |
-| `artifactGav` | POM effective GAV và repository artifact path |
-| `artifactSha256` | SHA-256 tính trên **file JAR cuối** sau package |
-| `ciRunId`, `ciRunUrl` | CI platform tự gán, không do user tự điền tùy ý |
+| `repository` | Canonical repository URL from CI checkout configuration |
+| `commit` | Full Git object ID of the actually checked-out source |
+| `tag` | Release ref resolved/verified to the commit |
+| `artifactGav` | Effective POM GAV and repository artifact path |
+| `artifactSha256` | SHA-256 computed on **the final JAR file** after packaging |
+| `ciRunId`, `ciRunUrl` | Assigned by the CI platform, not freely filled in by users |
 | `builder` | CI runner image/VM/toolchain identity |
 | `toolchain` | `mvn -version`, `java -version`, OS, build image digest |
-| `tests` | Names/count/status và đường dẫn XML reports từ **run hiện tại** |
+| `tests` | Names/counts/status and XML report paths from **the current run** |
 | `gates` | Unit tests, integration tests, dependency scan, static checks... |
-| `buildStatus` | Thành công/thất bại theo CI exit code và gates |
-| `artifactRepositoryUrl` | Nơi đã publish và khả năng đọc lại bytes |
-| `approval` | Release approval/change record, nếu cần |
-| `attestation` | Chữ ký, builder attestation, provenance reference nếu có |
+| `buildStatus` | Success/failure based on CI exit code and gates |
+| `artifactRepositoryUrl` | Where it was published and ability to read bytes back |
+| `approval` | Release approval/change record, if required |
+| `attestation` | Signature, builder attestation, provenance reference if present |
 
-**Không viết `tests=PASS` chỉ vì lệnh `mvn site` tạo một HTML report xanh.** Với Maven Surefire, nên lưu XML report tại:
+**Do not write `tests=PASS` just because `mvn site` generated a green HTML report.** With Maven Surefire, store the XML report at:
 
 ```text
 target/surefire-reports/TEST-org.example.release.ReleaseMainTest.xml
 ```
 
-và CI job kết luận PASS từ exit code, test count, XML failures/errors/skipped và các quality gates khác.
+and the CI job concludes PASS from exit code, test count, XML failures/errors/skipped, and other quality gates.
 
-### 8.1. Dữ liệu kết quả kiểm thử có thể giả cũ
+### 8.1. Test Result Data Can Be Stale
 
-Nếu build không `clean`, file XML có thể thuộc run trước. Nếu tests bị skip, project vẫn có thể package thành công; nếu CI chỉ tải một cached report, nó có thể nhầm với kết quả hiện tại.
+If a build does not run `clean`, XML files may belong to a previous run. If tests are skipped, the project can still package successfully; if CI loads a cached report, it can confuse it with current results.
 
-Một release pipeline nên:
+A release pipeline should:
 
-1. Checkout commit của tag vào workspace sạch.
-2. Chạy `mvn -B clean verify` không skip tests.
-3. Lưu test XML/logs dưới **CI run ID hiện tại**.
-4. Fail nếu số test chạy thấp hơn ngưỡng theo policy.
-5. Sau khi build PASS, tính SHA-256 file JAR đã tạo.
-6. Gắn hash đó với CI run/test summary và source commit/tag.
-7. Publish **chính file đã được kiểm tra**, không build lại tùy tiện rồi giả định giống bytes.
-8. Nếu có signing/attestation, thực hiện theo policy với artifact digest và trusted identity.
+1. Check out the tag's commit into a clean workspace.
+2. Run `mvn -B clean verify` without skipping tests.
+3. Store test XML/logs under the **current CI run ID**.
+4. Fail if executed test count is below the policy threshold.
+5. After the build PASSes, compute the SHA-256 of the produced JAR.
+6. Bind that hash to the CI run/test summary and source commit/tag.
+7. Publish **the exact file that was verified**, rather than rebuilding arbitrarily and assuming identical bytes.
+8. If signing/attestation is used, perform it per policy with the artifact digest and trusted identity.
 
-### 8.2. Một file evidence bên ngoài JAR
+### 8.2. An External Evidence File Outside the JAR
 
-Có thể tạo một **bản ghi text đơn giản** làm ví dụ (không phải chuẩn SLSA hay attestation đã ký), bằng Bash sau khi tests PASS:
+You can create a **simple text record** as an example (not SLSA standard or signed attestation) in Bash after tests PASS:
 
 ```bash
 ARTIFACT=target/release-provenance-demo-1.4.0.jar
@@ -760,13 +760,13 @@ SHA256="$(sha256sum "$ARTIFACT" | cut -d ' ' -f1)"
 } > target/release-evidence.txt
 ```
 
-Điều kiện: `COMMIT` và `TAG` đã được set/verified như mục 7, `sha256sum` hiện diện, Maven `verify` đã kết thúc với exit code 0. Nếu CI dùng biến ID khác, pipeline phải map nó thành `CI_RUN_ID` chính xác. **`local-manual` chỉ là dấu hiệu thao tác local**, không được nhận là CI run đã chứng thực.
+Conditions: `COMMIT` and `TAG` were set/verified as in section 7, `sha256sum` is available, and Maven `verify` exited with code 0. If CI uses a different ID variable, the pipeline must map it to `CI_RUN_ID` accurately. **`local-manual` only marks a local manual run**, and must not be accepted as an attested CI run.
 
-Bản ghi ở `target/release-evidence.txt` cho phép tra cứu cơ bản. Tuy nhiên **nội dung có thể bị sửa bởi bất kỳ ai có quyền sửa file**; vì vậy không gọi nó là **attestation trusted**. Khi cần chain-of-custody mạnh, yêu cầu CI platform tạo attestation ký và policy kiểm tra.
+The record at `target/release-evidence.txt` enables basic lookup. However, **its contents can be edited by anyone with file write access**; therefore do not call it a **trusted attestation**. When strong chain-of-custody is needed, require the CI platform to produce signed attestations and enforce policy verification.
 
-### 8.3. Nên lưu evidence ở đâu?
+### 8.3. Where Should Evidence Be Stored?
 
-Một thiết kế hợp lý:
+A sensible layout:
 
 ```text
 release record / artifact repository / CI artifacts:
@@ -774,66 +774,66 @@ release record / artifact repository / CI artifacts:
   release-provenance-demo-1.4.0.pom
   release-provenance-demo-1.4.0.jar.sha256
   source-commit.txt
-  build-evidence.json hoặc .txt
+  build-evidence.json or .txt
   tests/TEST-*.xml
   build-toolchain.txt
-  signed-attestation (nếu policy yêu cầu)
+  signed-attestation (if required by policy)
 ```
 
-Thư mục/tên file trên là **cấu trúc ví dụ**, không phải Maven tự tạo mọi file. POM/JAR do Maven tạo và deploy; các bằng chứng còn lại cần **CI/release tooling** riêng quản lý.
+The directories/filenames above are an **example structure**, not files Maven automatically generates. POM/JAR are created and deployed by Maven; the remaining evidence requires separate **CI/release tooling** management.
 
-Đừng đưa private deployment tokens, private keys, secret environment values vào published evidence.
+Do not place private deployment tokens, private keys, or secret environment values into published evidence.
 
-## 9. SHA-256: nhận diện bytes, không tự chứng minh tính hợp pháp
+## 9. SHA-256: Identifies Bytes, Does Not by Itself Prove Legitimacy
 
-Bằng Bash trên Linux/macOS:
+With Bash on Linux/macOS:
 
 ```bash
 sha256sum target/release-provenance-demo-1.4.0.jar
 ```
 
-Bằng PowerShell trên Windows:
+With PowerShell on Windows:
 
 ```powershell
 (Get-FileHash -Algorithm SHA256 `
     target/release-provenance-demo-1.4.0.jar).Hash
 ```
 
-Hai công cụ cho digest cùng giá trị khi input bytes y hệt. SHA-256 chỉ thay đổi khi bytes thay đổi, giả định hàm băm được sử dụng đúng.
+Both tools produce identical digests when input bytes are identical. SHA-256 changes only when bytes change, assuming the hash function is used properly.
 
-### 9.1. Đối chiếu sau khi tải artifact
+### 9.1. Verifying After Downloading an Artifact
 
-Nếu đã có một expected digest lấy từ release record tin cậy, tải JAR qua repository rồi:
+Once you have an expected digest from a trusted release record, download the JAR from the repository and then:
 
-1. Tính SHA-256 của **file đã tải**.
-2. So với digest kỳ vọng bằng phép so khớp hex.
-3. Xem manifest để đối chiếu commit/tag metadata.
-4. Kiểm chứng published POM/GAV/version và dependency graph.
-5. Xác minh provenance/chữ ký, builder identity và build policy.
-6. Chạy smoke tests hoặc binary checks thích hợp trên file thực được triển khai.
+1. Compute the SHA-256 of the **downloaded file**.
+2. Compare against the expected digest using hex comparison.
+3. Inspect the manifest to verify commit/tag metadata.
+4. Verify the published POM/GAV/version and dependency graph.
+5. Verify provenance/signatures, builder identity, and build policy.
+6. Run appropriate smoke tests or binary checks on the actual deployed file.
 
-Không chỉ so tên file hoặc `Implementation-Version`.
+Do not compare only the filename or `Implementation-Version`.
 
-### 9.2. Checksum file đặt bên cạnh JAR có hạn chế
+### 9.2. Limitations of Checksum Files Stored Next to the JAR
 
-Nếu kẻ tấn công có quyền thay **cả JAR và file `.sha256`** ở cùng vị trí, chỉ đối chiếu hai file vẫn có thể PASS. Expected digest cần đến từ một nguồn có tính tin cậy/không thể bị sửa cùng kênh, ví dụ signed release manifest/attestation được kiểm chứng hoặc một hệ thống phát hành được bảo vệ.
+If an attacker has permission to replace **both the JAR and the `.sha256` file** in the same location, comparing those two files can still PASS. The expected digest must come from a source with trust/integrity independent of that channel, such as a verified signed release manifest/attestation or a protected release system.
 
-**Hash đảm bảo equality theo input**, không tự xác minh tác giả hay nguồn build.
+**A hash guarantees equality against input bytes**, not authorship or build origin.
 
-### 9.3. Chữ ký JAR khác chữ ký attestation
+### 9.3. JAR Signing vs. Attestation Signing
 
-- **JAR signing**: xác thực một JAR theo cơ chế JAR signature/certificate (khi có).
-- **Git tag signing**: bảo vệ một tag object bằng chữ ký.
-- **Provenance attestation**: nói artifact digest nào được builder nào tạo từ input nào với parameters nào.
-- **Checksums**: nhận diện bytes.
+- **JAR signing**: authenticates a JAR via the JAR signature/certificate mechanism (when used).
+- **Git tag signing**: protects a tag object with a signature.
+- **Provenance attestation**: states which artifact digest was created by which builder from which inputs and parameters.
+- **Checksums**: identify bytes.
 
-Những cơ chế này có thể **bổ sung** nhau, nhưng không thay thế nhau và không được coi là tương đương.
+These mechanisms can **complement** each other, but do not replace each other and must not be treated as equivalent.
 
-## 10. Reproducible build liên quan commit provenance như thế nào?
+## 10. How Reproducible Builds Relate to Commit Provenance
 
-Một build được gọi là **reproducible** khi cùng source, inputs, environment và instructions có thể tạo ra những artifacts **byte-for-byte identical** trong những điều kiện được xác định. Đây là một cách kiểm chứng mối liên hệ từ source tới binary bằng xây dựng lại.
+A build is **reproducible** when the same source, inputs, environment, and instructions produce **byte-for-byte identical** artifacts under defined conditions. This provides a way to verify the source-to-binary link by rebuilding.
 
-Apache Maven hướng dẫn dùng:
+Apache Maven recommends using:
 
 ```xml
 <properties>
@@ -841,55 +841,55 @@ Apache Maven hướng dẫn dùng:
 </properties>
 ```
 
-và các plugins hỗ trợ reproducible outputs. Demo đã khai báo property này.
+along with plugins supporting reproducible outputs. The demo already declares this property.
 
-**Nhưng:** một timestamp cố định **không đủ** nếu còn những yếu tố không được ghim, như:
+**However:** a fixed timestamp is **not enough** if unpinned factors remain, such as:
 
-- Compiler/JDK version/OS khác nhau.
-- Versions của Maven plugins/dependencies thay đổi.
+- Different compiler/JDK versions or OSes.
+- Changing versions of Maven plugins/dependencies.
 - Archive entry ordering.
-- Generated content mang timestamp hiện tại.
-- Artifact chứa absolute paths, usernames hoặc random values.
-- Resource filtering phụ thuộc locale/timezone.
-- CI run ID hoặc build timestamp thay đổi được nhúng vào JAR.
-- Snapshot dependencies bị overwrite/chưa pin.
+- Generated content carrying the current timestamp.
+- Artifacts embedding absolute paths, usernames, or random values.
+- Locale/timezone-dependent resource filtering.
+- Changing CI run IDs or build timestamps embedded inside the JAR.
+- Overwritten/unpinned snapshot dependencies.
 
-### 10.1. Vì sao không nhúng CI run ID vào manifest demo?
+### 10.1. Why Not Embed the CI Run ID in the Demo Manifest?
 
-Giả sử cùng commit/tag được rebuild hai lần, CI IDs là `run-201` và `run-202`. Nếu build đóng gói `Ci-Run-Id` vào JAR, hai JAR khác bytes chỉ vì ID khác.
+Suppose the same commit/tag is rebuilt twice with CI IDs `run-201` and `run-202`. If the build packages `Ci-Run-Id` into the JAR, the two JARs differ in bytes solely because the ID differs.
 
-Chọn metadata **theo source/release** trong JAR (`Git-Commit`, `Git-Tag`, version) và metadata **theo run** ở sidecar/attestation giúp tăng khả năng build lại. Cần vẫn kiểm tra những nguồn không xác định khác.
+Putting **source/release** metadata inside the JAR (`Git-Commit`, `Git-Tag`, version) and **run-specific** metadata in sidecars/attestations improves rebuildability. You still need to check for other non-deterministic sources.
 
-### 10.2. Có thể kiểm tra Maven reproducibility như thế nào?
+### 10.2. How to Check Maven Reproducibility
 
-Apache Maven Reproducible Builds Guide gợi ý dùng Maven Artifact Plugin để kiểm tra build plan và so kết quả giữa lần build, ví dụ:
+The Apache Maven Reproducible Builds Guide suggests using the Maven Artifact Plugin to check the build plan and compare results across builds, for example:
 
 ```bash
 mvn clean install
 mvn clean verify artifact:compare
 ```
 
-Đây là **quy trình nâng cao** phụ thuộc Maven Artifact Plugin version/plugin resolution hiện tại. Trong CI production nên ghim plugin version cụ thể và đối chiếu cấu hình của tổ chức. Kết quả so sánh local hai lần **không phải bằng chứng mạnh** cho reproducibility độc lập ở máy khác.
+This is an **advanced workflow** depending on the current Maven Artifact Plugin version/resolution. In production CI, pin the specific plugin version and align with organizational configuration. Comparing twice locally **is not strong proof** of independent reproducibility on another machine.
 
-Kiểm chứng cao hơn là **rebuild từ đúng commit/tag ở môi trường độc lập**, so SHA-256 artifact đã rebuild với digest published, và đối chiếu toolchain/dependency inputs. Nếu khác, cần phân tích buildinfo, timestamps, archive contents và source inputs.
+Stronger verification is **rebuilding from the exact commit/tag in an independent environment**, comparing the rebuilt artifact's SHA-256 against the published digest, and comparing toolchain/dependency inputs. If they differ, analyze buildinfo, timestamps, archive contents, and source inputs.
 
-### 10.3. Cẩn thận Maven version thay đổi theo thời gian
+### 10.3. Watch Out for Maven Version Changes Over Time
 
-Với bài lab **Maven 3.9.x**, đặt `project.build.outputTimestamp` rõ trong POM giúp minh họa ý định. Những phiên bản Maven mới có thể thay đổi mặc định reproducible mode; vẫn phải xem **đúng Maven major/minor và plugin versions**. Không suy từ một build PASS rằng các artifacts sẽ tự reproducible ở mọi máy.
+For the **Maven 3.9.x** lab, setting `project.build.outputTimestamp` explicitly in the POM clarifies intent. Newer Maven versions may change default reproducible mode behavior; still check the **exact Maven major/minor and plugin versions**. Do not assume from a single passing build that artifacts will automatically be reproducible everywhere.
 
-## 11. SLSA provenance và in-toto attestation: khi cần bằng chứng mạnh hơn
+## 11. SLSA Provenance and in-toto Attestation: When Stronger Proof Is Needed
 
-Một release quy mô lớn nên cân nhắc **SLSA provenance** hoặc in-toto attestation được tạo bởi trusted build platform, đặc biệt khi có yêu cầu supply-chain security.
+Large-scale releases should consider **SLSA provenance** or in-toto attestations generated by a trusted build platform, especially under supply-chain security requirements.
 
-Trong SLSA provenance v1.x, những khái niệm quan trọng gồm:
+In SLSA provenance v1.x, key concepts include:
 
-- **Subject**: artifact(s) được xác định bằng digest, ví dụ SHA-256.
+- **Subject**: artifact(s) identified by digest, e.g., SHA-256.
 - **Build definition**: build type, external parameters, resolved dependencies.
 - **Run details**: builder identity, execution metadata, byproducts.
-- **Source dependency**: repository/commit được ghi nhận bằng immutable digest/ref thích hợp.
-- **Attestation**: một statement có thể được ký để consumer kiểm tra nguồn gốc và tính toàn vẹn.
+- **Source dependency**: repository/commit recorded with an appropriate immutable digest/ref.
+- **Attestation**: a signable statement consumers can verify for origin and integrity.
 
-Một file tự viết:
+A hand-written file:
 
 ```text
 commit=...
@@ -897,28 +897,28 @@ build=...
 sha256=...
 ```
 
-**không tự trở thành SLSA provenance hợp lệ**. Muốn tuyên bố theo SLSA, phải dùng đúng schema, producer/trust requirements và verify signature/policy theo mức đảm bảo đã chọn.
+**does not automatically become valid SLSA provenance**. To claim SLSA conformance, use the proper schema, producer/trust requirements, and verify signatures/policies at the chosen assurance level.
 
-### 11.1. Ai là người đáng tin cậy tạo provenance?
+### 11.1. Who Is Trusted to Generate Provenance?
 
-Không nên tin một script chạy trong job không được bảo vệ có thể tự gán mình là “trusted builder” rồi ghi một file JSON. Provenance có ý nghĩa khi:
+Do not trust a script running in an unprotected job to label itself "trusted builder" and write a JSON file. Provenance is meaningful when:
 
-- Build platform identity được xác thực.
-- Inputs/công thức build được ghi chính xác.
-- Artifact digest được lấy từ outputs thật.
-- Statement được ký hoặc được bảo vệ bằng cơ chế phù hợp.
-- Consumer verify signer identity, source repository, ref/commit và build policy.
+- The build platform identity is authenticated.
+- Inputs/build recipe are recorded accurately.
+- Artifact digests come from actual outputs.
+- The statement is signed or protected by an appropriate mechanism.
+- Consumers verify signer identity, source repository, ref/commit, and build policy.
 
-Maven POM có thể cung cấp cấu hình/metadata, nhưng **không tự cấp** attestation mạnh chỉ nhờ `mvn package`.
+A Maven POM can provide configuration/metadata, but **cannot by itself issue** strong attestations merely from `mvn package`.
 
-### 11.2. Chuỗi xác thực trong release pipeline
+### 11.2. Verification Chain in a Release Pipeline
 
-Một quy trình chuẩn hóa có thể gồm:
+A standardized workflow might include:
 
 ```text
-Protected, signed release tag (nếu policy yêu cầu)
+Protected, signed release tag (if required by policy)
      |
-Trusted CI checkout exact Git commit
+Trusted CI checks out exact Git commit
      |
 Build/test in controlled environment
      |
@@ -930,16 +930,16 @@ Trusted provenance attestation keyed by that digest
      |
 Immutable artifact repository / controlled deployment
      |
-Consumer verifies digest, signature and policy
+Consumer verifies digest, signature, and policy
 ```
 
-Mỗi tổ chức có thể chọn mức bảo đảm khác nhau. Với lab cá nhân, manifest+Git gates+SHA+test XML là nền tảng. Với production cần bảo vệ release identities và chuỗi phát hành theo yêu cầu thực tế.
+Organizations may choose different assurance levels. For individual labs, manifest + Git gates + SHA + test XML form the foundation. Production requires protecting release identities and the release chain per actual requirements.
 
-## 12. Maven Install, Deploy và artifact repository
+## 12. Maven Install, Deploy, and Artifact Repository
 
-`mvn package` tạo JAR trong `target/`; `mvn install` cài artifacts vào local repository; `mvn deploy` phát hành Maven artifacts tới remote repository được cấu hình.
+`mvn package` creates the JAR in `target/`; `mvn install` installs artifacts into the local repository; `mvn deploy` publishes Maven artifacts to the configured remote repository.
 
-Cú pháp POM có thể có:
+POM syntax may include:
 
 ```xml
 <distributionManagement>
@@ -954,76 +954,76 @@ Cú pháp POM có thể có:
 </distributionManagement>
 ```
 
-Đây là **fragment minh họa**, domain `.invalid` cố ý không trỏ repository thật và **không nằm trong POM lab**. Release deployment cần URL thật, credentials ở `settings.xml`/secret manager, và approval phù hợp.
+This is an **illustrative fragment**; the `.invalid` domain intentionally points to no real repository and **is not in the lab POM**. Release deployment requires a real URL, credentials in `settings.xml`/secret manager, and proper approval.
 
-**Không đặt password, access token hoặc private key trực tiếp trong POM.**
+**Do not place passwords, access tokens, or private keys directly in the POM.**
 
-### 12.1. Vì sao `deploy` có thể phá chuỗi truy xuất?
+### 12.1. Why `deploy` Can Break the Traceability Chain
 
-Nếu CI có hai jobs:
+If CI has two jobs:
 
 ```text
-Job A: mvn clean verify      → test JAR A
-Job B: mvn clean deploy      → rebuild JAR B
+Job A: mvn clean verify      → tests JAR A
+Job B: mvn clean deploy      → rebuilds JAR B
 ```
 
-thì bạn cần **chứng minh A và B có cùng bytes**. Nếu không có reproducibility check, `Job B` có thể upload một file khác với file đã được test/approved.
+then you must **prove A and B have identical bytes**. Without a reproducibility check, `Job B` can upload a different file than the one tested/approved.
 
-Thiết kế tốt hơn:
+Better design:
 
-- Build một lần, test artifact đó, tính digest.
-- Giữ JAR/POM/evidence như CI artifacts có kiểm soát.
-- Publish đúng file JAR đã build/test; hoặc
-- Nếu bắt buộc rebuild, so hash với artifact được test và fail khi khác.
+- Build once, test that artifact, compute its digest.
+- Retain the JAR/POM/evidence as controlled CI artifacts.
+- Publish the exact JAR that was built/tested; or
+- If rebuilding is unavoidable, compare the hash against the tested artifact and fail on mismatch.
 
-### 12.2. `deploy` không tự có test provenance
+### 12.2. `deploy` Does Not Provide Test Provenance by Itself
 
-Maven Deploy Plugin quan tâm tới publication của artifacts và POM theo `distributionManagement`; nó **không tự sinh** một report đầy đủ về Git SHA/tag/test results/CI run policy. Những thông tin ấy phải được pipeline bổ sung.
+The Maven Deploy Plugin handles publishing artifacts and POMs per `distributionManagement`; it **does not automatically generate** a full report of Git SHA/tag/test results/CI run policy. Those details must be added by the pipeline.
 
-Trong release repository, nên lưu GAV, original JAR SHA-256, POM SHA-256, source commit, CI run link, test summary và attestation reference. Tên/version thôi chưa đủ.
+In the release record, store GAV, original JAR SHA-256, POM SHA-256, source commit, CI run link, test summary, and attestation reference. Name/version alone is not enough.
 
-### 12.3. Rollback cũng cần provenance
+### 12.3. Rollbacks Also Need Provenance
 
-Khi rollback, đừng chỉ đổi version string theo trí nhớ. Chọn **artifact digest đã được deploy và phê duyệt trước đó**; xác nhận source commit/tag, CI build, tests, config compatibility và trạng thái lỗ hổng theo policy.
+When rolling back, do not pick a version string from memory. Select a **previously deployed and approved artifact digest**; verify its source commit/tag, CI build, tests, config compatibility, and vulnerability status per policy.
 
-Một release tag có thể còn tồn tại trong Git nhưng artifact repository đã bị overwrite hoặc xóa. Vì thế phải quản lý **lịch sử artifact bytes và deployment** như dữ liệu phát hành riêng biệt.
+A release tag may still exist in Git while the artifact repository has been overwritten or purged. Therefore manage **artifact byte and deployment history** as separate release data.
 
-## 13. Quy trình CI tham khảo từ tạo tag đến deploy
+## 13. Reference CI Workflow from Tag Creation to Deploy
 
-Một pipeline có thể tách thành các giai đoạn:
+A pipeline can be divided into stages:
 
-| Bước | Hành động | Điều kiện chặn |
+| Step | Action | Blocking Condition |
 | --- | --- | --- |
-| 1. Trigger | Chỉ nhận protected release tag | Trigger từ PR hoặc branch không được publish release |
-| 2. Checkout | Fetch ref, checkout exact commit | Không resolve đúng tag hoặc không khớp HEAD |
-| 3. Verify source | Clean tree, review/signature policy | Dirty/unsigned tag không đạt policy |
-| 4. Version gate | POM version vs tag | `v1.4.0` không khớp `1.4.0` |
-| 5. Build | JDK/Maven/plugins pinned, `clean verify` | Exit code khác 0 |
-| 6. Test QA | Đọc Surefire/Failsafe XML, quality gates | Tests thiếu/skipped/fail ngoài policy |
-| 7. Artifact QA | Read manifest, compute SHA-256 | Metadata sai, main JAR thiếu, hash không ghi được |
-| 8. Record evidence | Link commit, tag, run ID, digest, tests | Thiếu source/run/digest |
-| 9. Sign/attest | Trusted builder ký theo policy | Không verify identity/signature |
-| 10. Publish | Đúng file bytes tới immutable release repo | Upload lỗi hoặc digest repository khác |
-| 11. Deploy | Đúng digest đã phê duyệt | Mismatch giữa approved và deployed |
-| 12. Audit/rollback | Lưu evidence và retrieval | Logs/artifacts thiếu retention |
+| 1. Trigger | Accept only protected release tags | Triggered from PR or non-release branch |
+| 2. Checkout | Fetch ref, check out exact commit | Fails to resolve tag or does not match HEAD |
+| 3. Verify source | Clean tree, review/signature policy | Dirty/unsigned tag fails policy |
+| 4. Version gate | POM version vs. tag | `v1.4.0` does not match `1.4.0` |
+| 5. Build | Pinned JDK/Maven/plugins, `clean verify` | Non-zero exit code |
+| 6. Test QA | Read Surefire/Failsafe XML, quality gates | Tests missing/skipped/failed outside policy |
+| 7. Artifact QA | Read manifest, compute SHA-256 | Wrong metadata, missing main JAR, hash unrecorded |
+| 8. Record evidence | Link commit, tag, run ID, digest, tests | Missing source/run/digest |
+| 9. Sign/attest | Trusted builder signs per policy | Fails identity/signature verification |
+| 10. Publish | Exact file bytes to immutable release repo | Upload error or repository digest differs |
+| 11. Deploy | Exact approved digest | Mismatch between approved and deployed |
+| 12. Audit/rollback | Retain evidence and retrieval | Logs/artifacts lack retention |
 
-**Không có lệnh Maven duy nhất tự làm đầy đủ 12 bước.** Maven đảm nhiệm phần build/test/package/deploy phù hợp; Git/CI/artifact registry/provenance tooling phối hợp các bước khác.
+**No single Maven command performs all 12 steps.** Maven handles the appropriate build/test/package/deploy parts; Git/CI/artifact registry/provenance tooling coordinate the rest.
 
-### 13.1. Đừng nhầm job success với tests PASS
+### 13.1. Do Not Confuse Job Success with Tests PASS
 
-Nếu CI chạy `mvn clean package -DskipTests`, job có thể xanh, nhưng Surefire không chạy tests. Nếu Failsafe không được bind `integration-test`/`verify`, integration tests cũng có thể chưa chạy.
+If CI runs `mvn clean package -DskipTests`, the job may be green, yet Surefire did not run tests. If Failsafe is not bound to `integration-test`/`verify`, integration tests may also not have run.
 
-Hồ sơ phát hành nên ghi **thực tế**: số tests executed, failures, errors, skips, tên test suites, quality gates và trạng thái. Đừng suy tổng số tests từ số file HTML hoặc chỉ log `BUILD SUCCESS`.
+The release record should log **actuals**: executed test count, failures, errors, skips, test suite names, quality gates, and statuses. Do not infer total test count from HTML file counts or just a `BUILD SUCCESS` log line.
 
-### 13.2. Repo source metadata và Maven artifact version cần nhất quán
+### 13.2. Source Repo Metadata and Maven Artifact Versions Must Be Consistent
 
-Trong một mono-repo nhiều Maven modules, có thể nhiều JAR từ cùng commit nhưng **khác GAV**. Mỗi artifact nên có digest riêng và được ghi trong release manifest/evidence. Không dùng một SHA-256 đại diện cho tất cả JARs.
+In a multi-module mono-repo, multiple JARs can come from the same commit with **different GAVs**. Each artifact should have its own digest recorded in the release manifest/evidence. Do not use a single SHA-256 to represent all JARs.
 
-Tương tự, Maven aggregator/parent POM có thể được publish như artifact **packaging=pom**; dù không tạo JAR, nó có published POM bytes cần version và provenance phù hợp.
+Similarly, a Maven aggregator/parent POM may be published as a **`packaging=pom`** artifact; though it produces no JAR, it has published POM bytes requiring proper version and provenance.
 
-### 13.3. Chốt source và binaries trong cùng release manifest
+### 13.3. Lock Source and Binaries in the Same Release Manifest
 
-Lý tưởng release record cho biết:
+Ideally, the release record specifies:
 
 ```text
 source: repository + immutable commit
@@ -1035,196 +1035,196 @@ publication: repository URL + upload verification
 deployment: environment + deployed SHA-256
 ```
 
-Một dòng release record trong dashboard không thể thay toàn bộ evidence nếu nó không dẫn tới dữ liệu gốc và không kiểm chứng được hash.
+A single summary row in a dashboard cannot replace full evidence if it does not link to underlying records and verifiable hashes.
 
-## 14. Xử lý các tình huống thực tế
+## 14. Handling Real-World Scenarios
 
-### 14.1. Artifact trong production ghi `Git-Commit` đúng nhưng CI run không tìm thấy
+### 14.1. Production Artifact Has Correct `Git-Commit` But CI Run Cannot Be Found
 
-Có thể CI logs đã hết retention, artifact bị copy thủ công, manifest bị sửa sau build hoặc build không được chạy bởi hệ thống đáng tin cậy. Cần xem release registry, deployment record, artifact digest và attestation. **Commit label đúng chưa chứng minh CI từng chạy tests.**
+CI logs may have expired retention, the artifact may have been copied manually, the manifest edited post-build, or the build run outside a trusted system. Check the release registry, deployment record, artifact digest, and attestation. **A matching commit label does not prove CI ever ran tests.**
 
-Giải pháp dài hạn: lưu release evidence/attestation đủ lâu và gắn bằng artifact SHA.
+Long-term solution: retain release evidence/attestations long enough and key them by artifact SHA.
 
-### 14.2. Git tag trùng version nhưng trỏ commit khác
+### 14.2. Git Tag Has Same Version But Points to a Different Commit
 
-Có thể ai đó retag sau release hoặc job checkout sai. **Không** publish tiếp chỉ vì Maven version vẫn là `1.4.0`. So SHA lưu trong release record với tag đã peel hiện tại và commit của job. Nếu không khớp, chặn release và điều tra.
+Someone may have retagged after release or the job checked out the wrong ref. **Do not** continue publishing just because the Maven version is still `1.4.0`. Compare the SHA saved in the release record against the currently peeled tag and the job's commit. On mismatch, block the release and investigate.
 
-### 14.3. Hai CI runs cùng tag cho hai checksum khác nhau
+### 14.3. Two CI Runs of the Same Tag Yield Two Different Checksums
 
-Có thể run ID/timestamp được nhúng vào JAR, dependency snapshot thay đổi, JDK/compiler/plugin khác, generated resources mang giờ hiện tại hoặc build không deterministic. So manifest, archive entries, plugin versions, toolchain và input artifacts. **Không mặc định một trong hai là malicious**, nhưng không được bỏ qua mismatch.
+A run ID/timestamp may be embedded in the JAR, a snapshot dependency changed, JDK/compiler/plugins differed, generated resources included the current time, or the build is non-deterministic. Compare manifests, archive entries, plugin versions, toolchains, and input artifacts. **Do not assume either is malicious by default**, but never ignore a mismatch.
 
-### 14.4. Maven build PASS nhưng không thấy test XML
+### 14.4. Maven Build PASSes But No Test XML Is Found
 
-Có thể không có tests, test naming sai, bị skip, Surefire provider lỗi hoặc báo cáo nằm ở thư mục khác theo config. Kiểm tra `target/surefire-reports`, Surefire logs và test count. **Không báo release quality gate PASS** nếu policy yêu cầu tests mà không có bằng chứng.
+There may be no tests, wrong test naming, skipped tests, a broken Surefire provider, or reports written to a different configured directory. Check `target/surefire-reports`, Surefire logs, and test counts. **Do not report release quality gate PASS** when policy requires tests without evidence.
 
-### 14.5. GAV giống nhau nhưng JAR ở hai repositories khác hash
+### 14.5. Same GAV But JARs in Two Repositories Have Different Hashes
 
-Đây là dấu hiệu repository divergence/overwrite hoặc artifacts do hai workflows khác tạo. Cần quyết định **digest đã được approval** và kiểm tra repository hiện được deploy. Không dựa vào tên `artifactId-version.jar`.
+This indicates repository divergence/overwrite or artifacts created by two different workflows. Determine the **approved digest** and inspect the deployed repositories. Do not rely on the filename `artifactId-version.jar`.
 
-### 14.6. Manifest `Git-Commit` hiển thị SHA ngắn
+### 14.6. Manifest `Git-Commit` Displays a Short SHA
 
-SHA rút gọn tiện đọc nhưng có thể tăng nguy cơ trùng khi repository lớn; release records nên giữ **full object ID**. UI có thể hiển thị prefix, nhưng API/evidence nên giữ bản đầy đủ từ Git.
+Short SHAs are convenient to read but increase collision risk in large repositories; release records should store the **full object ID**. UIs may display a prefix, while APIs/evidence should preserve the full Git identifier.
 
-### 14.7. JAR là uber/fat JAR đã qua Shade
+### 14.7. JAR Is an Uber/Fat JAR Processed by Shade
 
-Artifact cuối có thể **khác JAR thường**. Nếu build dùng Shade/Assembly, checksum và provenance phải tính trên **đúng file đã publish/deploy**, không phải intermediate `target/original-...jar` hoặc main JAR chưa shade. Có thể kiểm tra manifest cuối, vì Shade transformer có thể sửa hoặc thay metadata từ JAR nguồn.
+The final artifact can **differ from the regular JAR**. If the build uses Shade/Assembly, checksums and provenance must be computed on **the exact published/deployed file**, not an intermediate `target/original-...jar` or unshaded main JAR. Inspect the final manifest as well, since Shade transformers can modify or replace metadata from source JARs.
 
-### 14.8. Tag signed nhưng JAR không signed
+### 14.8. Tag Is Signed But JAR Is Not Signed
 
-Đây là trạng thái có thể xảy ra: tag signature chỉ chứng minh tag object, không chứng minh jar bytes. Nếu policy đòi signed artifacts, phải ký artifact hoặc attestation đúng bước và verify sau packaging. Không suy “Git tag signed ⇒ Maven JAR signed”.
+This can happen: a tag signature only authenticates the tag object, not the JAR bytes. If policy requires signed artifacts, sign the artifact or attestation at the proper step and verify after packaging. Do not infer "Git tag signed ⇒ Maven JAR signed."
 
-### 14.9. Checksums giống nhau nhưng build logs khác nhau
+### 14.9. Checksums Match But Build Logs Differ
 
-Nếu JAR bytes giống, khác nhau về thời gian run, runner ID hoặc thông tin không ảnh hưởng output là bình thường. Reproducibility hướng tới artifact bytes, không hướng tới mọi dòng log giống hệt. Vẫn cần kiểm tra mỗi run có đáp ứng policy tests/approval hay không.
+If JAR bytes are identical, differences in run duration, runner ID, or non-output-affecting details are normal. Reproducibility targets artifact bytes, not identical log lines. You must still verify that each run satisfied test/approval policies.
 
-### 14.10. Git repo có submodules hoặc generated sources
+### 14.10. Git Repo Has Submodules or Generated Sources
 
-Git commit ID của top-level repo không đủ mô tả mọi input nếu build dựa trên submodules, external downloads, generated code, Git LFS objects hoặc private dependencies. Build record/provenance cần chỉ rõ **resolved dependencies** và các input digests/refs quan trọng. Đừng tuyên bố “chỉ cần một SHA của repo là đủ” cho mọi build system.
+The top-level repo's Git commit ID is insufficient to describe all inputs if the build relies on submodules, external downloads, generated code, Git LFS objects, or private dependencies. Build records/provenance must capture **resolved dependencies** and key input digests/refs. Never claim "one repo SHA is enough" for every build system.
 
 ## 15. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | What to Check |
 | --- | --- | --- |
-| JAR ghi `local-unverified` | CI không cấp property Git | Verify Git, truyền `-Drelease.commit` |
-| JAR ghi `untagged` khi phát hành | Không cấp tag hoặc build từ branch | Dừng release, kiểm tra tagged checkout |
-| Tag không trỏ HEAD | Checkout sai commit/ref hoặc tag bị đổi | So `git rev-parse HEAD` với peeled tag |
-| `git tag -v` fail | Tag unsigned/không tin key/chữ ký lỗi | Kiểm tra tag policy và trusted keys |
-| JAR có version khác tên tag | POM/CI version mismatch | Chặn publish, đọc `project.version` |
-| `java -jar` báo no main manifest attribute | Main-Class chưa set hoặc chạy nhầm JAR | Kiểm tra maven-jar-plugin, artifact cuối |
-| `ArtifactAudit` báo mismatch | Manifest metadata không khớp expected | Kiểm tra CLI properties, checkout, file đúng |
-| `ArtifactAudit` chỉ ra SHA khác release record | File bytes bị thay hoặc record sai | Không deploy, điều tra nguồn |
-| `mvn package` có JAR mà tests không chạy | Skip/no tests/plugin config | Kiểm tra Surefire XML, summary |
-| Surefire XML có dữ liệu cũ | Reuse target/cache | `mvn clean verify`, audit timestamps |
-| GAV đúng nhưng hash khác ở prod | Repository overwrite, copy sai file | So release digest với deployed binary |
-| Same tag rebuild cho hash khác | Timestamp/build ID/snapshot/toolchain | Reproducible build investigation |
-| CI run link trả 404 | Retention hoặc quyền truy cập | Lưu evidence độc lập lâu dài |
-| Manifest chứa commit SHA rút gọn | Script dùng short hash | Dùng `git rev-parse --verify HEAD` |
-| Site report hiển thị PASS nhưng build failed | HTML report cũ hoặc quality gate không bind | Kết quả run/exit code/test XML hiện tại |
-| Artifact deploy thiếu POM | Upload file riêng không đủ Maven metadata | Kiểm tra published POM và GAV |
-| Snapshot thay bytes nhưng cùng version | Snapshot lifecycle/repository semantics | Ghi timestamped version và digest cụ thể |
-| Signed tag nhưng artifact không được chứng thực | Không có attestation/JAR signature | Verify artifact provenance riêng |
-| Audit chạy trên unshaded JAR | Chọn sai output | Hash và audit chính published JAR |
-| Release build lấy `main` thay tag | CI checkout ref sai | Gate HEAD == peeled tag |
-| CI job đỏ nhưng release vẫn publish | Workflow conditions thiếu | Fail closed nếu gates chưa PASS |
-| `mvn deploy` build lại khác artifact tested | Hai jobs package khác nhau | Promote exact file hoặc compare digests |
-| Provenance file có chữ “trusted” nhưng không ký | File metadata tự khai | Dùng trusted builder và verify identity/signature |
-| Dependency ngoài repository thay đổi | Version range/snapshot/chưa pin | Pin inputs, ghi resolved dependency digests |
+| JAR records `local-unverified` | CI did not pass Git properties | Verify Git, pass `-Drelease.commit` |
+| JAR records `untagged` during release | Tag not passed or built from branch | Halt release, check tagged checkout |
+| Tag does not point to HEAD | Wrong commit/ref checkout or tag moved | Compare `git rev-parse HEAD` with peeled tag |
+| `git tag -v` fails | Tag unsigned/untrusted key/bad signature | Check tag policy and trusted keys |
+| JAR version differs from tag name | POM/CI version mismatch | Block publish, read `project.version` |
+| `java -jar` reports no main manifest attribute | `Main-Class` not set or wrong JAR run | Check `maven-jar-plugin`, final artifact |
+| `ArtifactAudit` reports mismatch | Manifest metadata differs from expected | Check CLI properties, checkout, exact file |
+| `ArtifactAudit` shows different SHA from release record | File bytes changed or wrong record | Do not deploy, investigate source |
+| `mvn package` produces JAR but tests did not run | Skipped/no tests/plugin config | Check Surefire XML, summary |
+| Surefire XML has stale data | Reused target/cache | `mvn clean verify`, audit timestamps |
+| Right GAV but different hash in prod | Repository overwrite, wrong file copied | Compare release digest with deployed binary |
+| Rebuilding same tag yields different hash | Timestamp/build ID/snapshot/toolchain | Reproducible build investigation |
+| CI run link returns 404 | Retention or access permissions | Store independent long-term evidence |
+| Manifest contains short commit SHA | Script used short hash | Use `git rev-parse --verify HEAD` |
+| Site report shows PASS but build failed | Stale HTML report or unbound quality gate | Current run result/exit code/test XML |
+| Deployed artifact missing POM | Uploading individual file omitted Maven metadata | Check published POM and GAV |
+| Snapshot changes bytes with same version | Snapshot lifecycle/repository semantics | Record timestamped version and specific digest |
+| Signed tag but unattested artifact | No attestation/JAR signature | Verify artifact provenance separately |
+| Audit ran on unshaded JAR | Wrong output selected | Hash and audit the actual published JAR |
+| Release build took `main` instead of tag | CI checked out wrong ref | Gate `HEAD == peeled tag` |
+| CI job red yet release still published | Missing workflow conditions | Fail closed if gates have not PASSed |
+| `mvn deploy` rebuilt different artifact from tested one | Two jobs packaged separately | Promote exact file or compare digests |
+| Provenance file says "trusted" but is unsigned | Self-declared metadata file | Use trusted builder and verify identity/signature |
+| External dependency changed | Version range/snapshot/unpinned | Pin inputs, record resolved dependency digests |
 
-### 15.1. Quy trình debug có thể lặp lại
+### 15.1. Repeatable Debugging Workflow
 
-1. Xác định **file artifact thực tế** được triển khai.
-2. Tính SHA-256 của file ấy và so release record.
-3. Đọc manifest `Git-Commit`/`Git-Tag` của chính file ấy.
-4. Peel Git tag và kiểm tra commit trong release record.
-5. Lấy CI run ID/URL, source checkout SHA, `mvn -version`.
-6. Đọc test XML của đúng run, test count và quality gates.
-7. So GAV/POM version với tag/repository path.
-8. Xem artifact repository upload history/digest.
-9. Nếu cần mạnh hơn, verify signed provenance/attestation policy.
-10. Chỉ khi mối liên hệ hợp lệ mới kết luận artifact tương ứng release đã kiểm thử.
+1. Identify the **actual deployed artifact file**.
+2. Compute its SHA-256 and compare against the release record.
+3. Read manifest `Git-Commit`/`Git-Tag` of that exact file.
+4. Peel the Git tag and check the commit in the release record.
+5. Retrieve CI run ID/URL, source checkout SHA, `mvn -version`.
+6. Read the test XML from that exact run, test count, and quality gates.
+7. Compare GAV/POM version with the tag/repository path.
+8. Inspect artifact repository upload history/digest.
+9. If higher assurance is needed, verify signed provenance/attestation policy.
+10. Only when all links hold should you conclude the artifact matches the tested release.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1.** Maven `1.4.0` có tự chứng minh Git commit không?  
-**Đáp án:** Không. Maven version là coordinate, không phải cryptographic source provenance.
+**1.** Does Maven `1.4.0` by itself prove a Git commit?  
+**Answer:** No. Maven version is a coordinate, not cryptographic source provenance.
 
-**2.** Vì sao cần full commit object ID?  
-**Đáp án:** Để định danh chính xác commit, tránh dựa vào branch/ref di động hoặc short SHA.
+**2.** Why is a full commit object ID required?  
+**Answer:** To pinpoint the exact commit, avoiding moving branches/refs or short SHAs.
 
-**3.** `git tag -a` và `git tag -s` khác gì?  
-**Đáp án:** Cả hai tạo annotated tag; `-s` ký tag object bằng signing key.
+**3.** How do `git tag -a` and `git tag -s` differ?  
+**Answer:** Both create annotated tags; `-s` signs the tag object with a signing key.
 
-**4.** Vì sao peel tag bằng `^{commit}`?  
-**Đáp án:** Để lấy commit phía sau annotated/lightweight tag, không nhầm tag object ID với commit ID.
+**4.** Why peel a tag with `^{commit}`?  
+**Answer:** To get the commit behind an annotated/lightweight tag, avoiding confusing the tag object ID with the commit ID.
 
-**5.** `Git-Commit` trong manifest do Maven tự tra Git chưa?  
-**Đáp án:** Không trong demo; pipeline phải truyền `-Drelease.commit` sau khi kiểm chứng Git.
+**5.** Does Maven automatically look up `Git-Commit` in the manifest from Git?  
+**Answer:** Not in the demo; the pipeline must pass `-Drelease.commit` after verifying Git.
 
-**6.** Tại sao CI run ID nằm ở file evidence bên ngoài JAR?  
-**Đáp án:** Run ID thay đổi ở mỗi lần chạy; nhúng vào JAR sẽ khiến bytes/hash thay đổi dù source giống.
+**6.** Why keep the CI run ID in an evidence file outside the JAR?  
+**Answer:** The run ID changes on every run; embedding it in the JAR changes bytes/hashes even for identical source.
 
-**7.** `Git-Commit` trong manifest có chứng minh artifact hợp pháp không?  
-**Đáp án:** Không; header là metadata tự khai, cần trusted build chain/attestation.
+**7.** Does `Git-Commit` in the manifest prove the artifact is legitimate?  
+**Answer:** No; the header is self-reported metadata requiring a trusted build chain/attestation.
 
-**8.** SHA-256 dùng để làm gì?  
-**Đáp án:** Nhận diện và đối chiếu chính xác bytes của artifact.
+**8.** What is SHA-256 used for?  
+**Answer:** Identifying and comparing exact artifact bytes.
 
-**9.** Nếu kẻ tấn công sửa JAR lẫn checksum bên cạnh, checksum kiểm chứng được tác giả không?  
-**Đáp án:** Không; cần expected digest từ nguồn đáng tin hoặc chữ ký/attestation.
+**9.** If an attacker modifies both the JAR and the adjacent checksum, does the checksum verify the author?  
+**Answer:** No; you need an expected digest from a trusted source or a signature/attestation.
 
-**10.** `mvn clean verify` có tự chứng minh tests chạy đầy đủ không?  
-**Đáp án:** Không; cần kiểm tra skip flags, test count, Surefire/Failsafe XML và quality gates.
+**10.** Does `mvn clean verify` automatically prove all tests ran?  
+**Answer:** No; check skip flags, test count, Surefire/Failsafe XML, and quality gates.
 
-**11.** Vì sao lưu CI run URL?  
-**Đáp án:** Để truy cập logs, evidence và các bước kiểm thử đã xảy ra; cần retention và quyền truy cập phù hợp.
+**11.** Why save the CI run URL?  
+**Answer:** To access logs, evidence, and the checks that ran; requires appropriate retention and access permissions.
 
-**12.** Làm sao xác nhận file production là bản đã được QA?  
-**Đáp án:** So production artifact SHA-256 với digest đã được ghi và phê duyệt sau QA, cùng provenance.
+**12.** How do you confirm a production file is the QA-approved build?  
+**Answer:** Compare the production artifact's SHA-256 against the digest recorded and approved after QA, along with provenance.
 
-**13.** Release tag có thể bị di chuyển không?  
-**Đáp án:** Có nếu ai đó có quyền sửa ref; cần bảo vệ tags và ghi commit SHA tại release.
+**13.** Can a release tag be moved?  
+**Answer:** Yes, if someone has permission to modify refs; protect tags and record the commit SHA at release time.
 
-**14.** Ký tag có đồng nghĩa ký JAR không?  
-**Đáp án:** Không. Chúng xác thực những đối tượng khác nhau.
+**14.** Does signing a tag mean the JAR is signed?  
+**Answer:** No. They authenticate different objects.
 
-**15.** Một rebuild cùng commit có hash khác nghĩa là gì?  
-**Đáp án:** Cần điều tra nondeterministic inputs/toolchains/metadata, không tự kết luận artifact nào đáng tin.
+**15.** What does a different hash from rebuilding the same commit mean?  
+**Answer:** Investigate non-deterministic inputs/toolchains/metadata rather than assuming either artifact is trustworthy.
 
-**16.** Artifact GAV giống nhau có bảo đảm file JAR bytes giống nhau không?  
-**Đáp án:** Không nếu repository cho overwrite hoặc build inputs khác.
+**16.** Does the same artifact GAV guarantee identical JAR bytes?  
+**Answer:** No, if the repository allows overwrites or build inputs differ.
 
-**17.** SLSA provenance là chỉ một file text có `commit` và `sha256`?  
-**Đáp án:** Không; cần statement schema, builder identity và cơ chế xác minh theo policy.
+**17.** Is SLSA provenance just a text file containing `commit` and `sha256`?  
+**Answer:** No; it requires statement schemas, builder identity, and policy verification.
 
-**18.** Vì sao nên publish file JAR đã được QA thay vì rebuild ở deploy job?  
-**Đáp án:** Để bảo đảm bytes được deploy là bytes đã được test/phê duyệt; nếu rebuild cần verify hash equality.
+**18.** Why publish the QA-verified JAR instead of rebuilding in a deploy job?  
+**Answer:** To ensure deployed bytes are the tested/approved bytes; if rebuilt, hash equality must be verified.
 
-**19.** Một mono-repo có nhiều Maven modules nên lưu một SHA-256 chung?  
-**Đáp án:** Không. Mỗi artifact bytes có digest riêng; chúng có thể cùng source commit.
+**19.** Should a multi-module mono-repo store one shared SHA-256?  
+**Answer:** No. Each artifact's bytes have their own digest; they may share the same source commit.
 
-**20.** Các tình huống nào làm thiếu nguồn gốc dù Git SHA đúng?  
-**Đáp án:** External dependencies, submodules, generated sources, build container, toolchain và artifact publication không được kiểm soát.
+**20.** Which situations leave provenance incomplete despite a matching Git SHA?  
+**Answer:** Uncontrolled external dependencies, submodules, generated sources, build containers, toolchains, and artifact publication.
 
-## 17. Checklist phát hành Maven có thể truy xuất
+## 17. Traceable Maven Release Checklist
 
-- [ ] Release trigger từ protected tag hoặc workflow được phê duyệt.
-- [ ] Git checkout chính xác commit được tag chỉ đến.
-- [ ] Working tree sạch, nguồn phụ thuộc được kiểm soát.
-- [ ] Release tag được bảo vệ; signature được verify nếu policy yêu cầu.
-- [ ] Maven GAV/project version khớp quy ước release tag.
-- [ ] JDK/Maven/plugin versions và build image được ghi.
-- [ ] Không dùng unpinned SNAPSHOT/dynamic dependencies trong release nếu policy cấm.
-- [ ] `mvn clean verify` đã chạy thành công, không skip checks bắt buộc.
-- [ ] Surefire/Failsafe XML của chính run có test count/status đúng.
-- [ ] Artifact JAR cuối có `Implementation-Version`, `Git-Commit`, `Git-Tag` như dự kiến.
-- [ ] Không phát hành JAR có `local-unverified`/`untagged`.
-- [ ] SHA-256 được tính trên **file cuối sẽ publish/deploy**, không trên intermediate.
-- [ ] CI run ID/URL gắn với commit/tag/GAV/digest và test evidence.
-- [ ] Run-specific metadata nằm ngoài JAR nếu cần reproducibility.
-- [ ] Có signed provenance/attestation nếu supply-chain policy đòi hỏi.
-- [ ] Expected checksum/attestation được lưu ở kênh đáng tin cậy.
-- [ ] Release repository không cho overwrite tùy ý cùng GAV.
-- [ ] Artifact published đã được tải lại/đối chiếu bytes khi cần.
-- [ ] Deployment dùng đúng digest đã được kiểm thử/phê duyệt.
-- [ ] Có release/rollback history và retention đủ cho audit.
-- [ ] Không lộ secrets, signer keys hoặc private tokens trong manifest/evidence.
-- [ ] Logs test và provenance tồn tại lâu hơn thời gian cần truy vết sự cố.
+- [ ] Release triggered from a protected tag or approved workflow.
+- [ ] Git checked out the exact commit pointed to by the tag.
+- [ ] Working tree is clean; dependencies are controlled.
+- [ ] Release tag is protected; signature verified if required by policy.
+- [ ] Maven GAV/project version matches release tag convention.
+- [ ] JDK/Maven/plugin versions and build image are recorded.
+- [ ] No unpinned SNAPSHOT/dynamic dependencies in release if forbidden by policy.
+- [ ] `mvn clean verify` succeeded without skipping mandatory checks.
+- [ ] Surefire/Failsafe XML from the exact run has expected test count/status.
+- [ ] Final artifact JAR has expected `Implementation-Version`, `Git-Commit`, `Git-Tag`.
+- [ ] No JAR with `local-unverified`/`untagged` is released.
+- [ ] SHA-256 computed on **the final file to be published/deployed**, not intermediates.
+- [ ] CI run ID/URL linked to commit/tag/GAV/digest and test evidence.
+- [ ] Run-specific metadata kept outside the JAR if reproducibility is required.
+- [ ] Signed provenance/attestation generated if required by supply-chain policy.
+- [ ] Expected checksum/attestation stored in a trusted channel.
+- [ ] Release repository forbids arbitrary overwrites of the same GAV.
+- [ ] Published artifact re-downloaded/byte-compared when needed.
+- [ ] Deployment uses the exact tested/approved digest.
+- [ ] Release/rollback history and retention are sufficient for audit.
+- [ ] No secrets, signer keys, or private tokens exposed in manifest/evidence.
+- [ ] Test logs and provenance retained longer than the incident traceability window.
 
-## 18. Tài liệu chính thức và chuẩn tham khảo
+## 18. Official Documentation and Reference Standards
 
 1. [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html) — artifact coordinates, versions, dependencies.
 2. [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — `package`, `verify`, `install`, `deploy`.
-3. [Apache Maven JAR Plugin — Manifest Customization](https://maven.apache.org/plugins/maven-jar-plugin/examples/manifest-customization.html) — Main-Class và custom archive manifest.
+3. [Apache Maven JAR Plugin — Manifest Customization](https://maven.apache.org/plugins/maven-jar-plugin/examples/manifest-customization.html) — Main-Class and custom archive manifest.
 4. [Apache Maven Archiver — Manifest Entries](https://maven.apache.org/shared/maven-archiver/examples/manifestEntries.html) — custom `manifestEntries`.
-5. [Apache Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html) — `outputTimestamp`, build plan và compare.
+5. [Apache Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html) — `outputTimestamp`, build plan, and compare.
 6. [Apache Maven Deploy Plugin — Usage](https://maven.apache.org/plugins/maven-deploy-plugin/usage.html) — `distributionManagement`, artifact repository.
-7. [Apache Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/) — test execution và XML reports.
+7. [Apache Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/) — test execution and XML reports.
 8. [Git — git-rev-parse](https://git-scm.com/docs/git-rev-parse) — full commit ID, `^{commit}` peel syntax.
 9. [Git — git-tag](https://git-scm.com/docs/git-tag) — annotated/signed tags, verify.
 10. [SLSA — Build Provenance v1](https://slsa.dev/spec/v1.1/provenance) — subject digest, build definition, run details, builder.
 11. [in-toto — Attestation Statement](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) — statement subject/predicate structure.
-12. [Java SE 17 — JarFile](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/jar/JarFile.html) — đọc manifest entries từ packaged JAR.
+12. [Java SE 17 — JarFile](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/jar/JarFile.html) — reading manifest entries from packaged JAR.
 13. [Java SE 17 — MessageDigest](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html) — SHA-256 digest.
-14. [Java SE 17 — HexFormat](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HexFormat.html) — chuyển digest bytes sang hex.
+14. [Java SE 17 — HexFormat](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HexFormat.html) — converting digest bytes to hex.
 
-**Kết luận:** **Commit SHA** định danh nguồn Git; **tag** định danh mốc release (phải resolve tới đúng commit); **Maven GAV** định danh artifact theo repository; **CI run/test reports** mô tả lần build và chất lượng kiểm thử; **SHA-256** định danh chính xác bytes file. Chỉ khi kết nối và **kiểm chứng** những thứ đó — lý tưởng với trusted provenance/attestation phù hợp — bạn mới có thể nói artifact đang phát hành hay triển khai thực sự tương ứng bản code và build đã được duyệt.
+**Conclusion:** **Commit SHA** identifies the Git source; **tag** identifies the release milestone (and must resolve to that commit); **Maven GAV** identifies the artifact in the repository; **CI run/test reports** describe the build and testing quality; **SHA-256** identifies exact file bytes. Only by connecting and **verifying** all of these — ideally with trusted provenance/attestation — can you state that a released or deployed artifact truly corresponds to the approved code and build.

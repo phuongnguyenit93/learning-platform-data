@@ -1,82 +1,82 @@
-# Truy vấn cập nhật điểm, cập nhật đoạn và truy vấn tổng hợp
+# Point Update, Range Update, and Aggregate Queries
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong nhóm **Truy vấn và ngoại tuyến**, ta thường gặp một dãy số có nhiều thao tác xen kẽ: thay đổi một phần tử, thay đổi tất cả phần tử trong một khoảng, rồi hỏi tổng hoặc cực trị trong khoảng. Khi số phần tử và số truy vấn đều lớn, cách quét lại cả đoạn sau mỗi thao tác có thể vượt thời gian cho phép.
+In **Queries and Offline**, we frequently encounter a sequence of numbers with many interleaved operations: modifying a single element, modifying all elements in a range, and querying sums or extrema over a range. When both the number of elements and the number of queries are large, rescanning the entire range after every operation can exceed time limits.
 
-Bài học giải thích cách lựa chọn **prefix sum**, **difference array**, **Fenwick tree** và **segment tree có lazy propagation** cho từng tổ hợp cập nhật–truy vấn. Trọng tâm là phân biệt hai loại cập nhật:
+This lesson explains how to choose among **prefix sums**, **difference arrays**, **Fenwick trees**, and **segment trees with lazy propagation** for each update–query combination. The core focus is distinguishing two kinds of range updates:
 
-- **Cộng đoạn:** tăng mọi phần tử trên [l,r] một lượng d.
-- **Gán đoạn:** thay mọi phần tử trên [l,r] bằng v.
+- **Range add:** increase every element on `[l,r]` by d.
+- **Range assign:** replace every element on `[l,r]` with v.
 
-Hai phép này **không giao hoán**; thiết kế lazy tag sai thứ tự làm sai cả sum, min và max.
+These two operations **do not commute**; designing lazy tags in the wrong order breaks sum, min, and max alike.
 
-Kết thúc bài, bạn có thể:
+By the end of this lesson, you will be able to:
 
-1. Chuẩn hóa chỉ số 0-based và khoảng đóng [l,r], tránh lỗi lệch một vị trí.
-2. Chọn cấu trúc cho **point add / point set**, **range add / range assign** và **range sum / min / max**.
-3. Hiểu khi nào xử lý **ngoại tuyến** cho phép dùng hiệu và tổng tiền tố thay vì cây.
-4. Chứng minh công thức hai Fenwick cho **range add + range sum**.
-5. Cài lazy segment tree hỗ trợ **cả cộng lẫn gán đoạn** với truy vấn sum/min/max trong O(log n).
-6. Nhận biết ý nghĩa của phép gộp kết hợp (*monoid*) và giới hạn của từng aggregate.
-7. Đọc, chạy và đối chiếu chương trình **Java 17+** tự chứa, có stdout đáng tin.
-8. Viết kiểm thử mảng đối chứng, kiểm tra ngẫu nhiên, các trường hợp biên và lỗi phổ biến.
+1. Standardize 0-based indexing and closed intervals `[l,r]`, avoiding off-by-one errors.
+2. Choose structures for **point add / point set**, **range add / range assign**, and **range sum / min / max**.
+3. Recognize when **offline** processing allows using difference arrays and prefix sums instead of trees.
+4. Prove the dual-Fenwick formula for **range add + range sum**.
+5. Implement a lazy segment tree supporting **both range add and range assign** with sum/min/max queries in O(log n).
+6. Understand the significance of an associative merge (*monoid*) and the limitations of each aggregate.
+7. Read, run, and verify a self-contained **Java 17+** program with reliable stdout.
+8. Write brute-force array oracle tests, randomized checks, edge cases, and identify common mistakes.
 
 ---
 
-## 1. Phát biểu bài toán và thống nhất ký hiệu
+## 1. Problem statement and notation conventions
 
-Cho dãy:
+Given sequence:
 
 \[
 a=[2,1,3,4,5].
 \]
 
-Có n phần tử, đánh số `0..n−1`.
+There are n elements, indexed `0..n−1`.
 
-Trong toàn bộ bài:
+Throughout this lesson:
 
 \[
 \boxed{0\le l\le r<n}
 \]
 
-và ký hiệu **[l,r] chứa cả hai đầu**.
+and **[l,r] denotes a closed interval including both endpoints**.
 
-| Tên thao tác | Ý nghĩa |
+| Operation name | Meaning |
 | --- | --- |
 | `pointAdd(i,d)` | `a[i]\gets a[i]+d` |
 | `pointSet(i,v)` | `a[i]\gets v` |
-| `rangeAdd(l,r,d)` | `a[i]\gets a[i]+d` cho mọi i∈[l,r] |
-| `rangeAssign(l,r,v)` | `a[i]\gets v` cho mọi i∈[l,r] |
+| `rangeAdd(l,r,d)` | `a[i]\gets a[i]+d` for all i∈[l,r] |
+| `rangeAssign(l,r,v)` | `a[i]\gets v` for all i∈[l,r] |
 | `rangeSum(l,r)` | `\sum_{i=l}^{r}a[i]` |
 | `rangeMin(l,r)` | `\min_{i=l}^{r}a[i]` |
 | `rangeMax(l,r)` | `\max_{i=l}^{r}a[i]` |
 
-**Point add khác point set:** ví dụ a[2]=3, `pointAdd(2,5)` cho 8, trong khi `pointSet(2,5)` cho 5.
+**Point add differs from point set:** e.g., if `a[2]=3`, `pointAdd(2,5)` yields 8, whereas `pointSet(2,5)` yields 5.
 
-**Range add khác range assign:** khi một đoạn có các giá trị [1,3,4], cộng 7 cho [8,10,11], còn gán 7 cho [7,7,7].
+**Range add differs from range assign:** when a range holds `[1,3,4]`, adding 7 yields `[8,10,11]`, whereas assigning 7 yields `[7,7,7]`.
 
-### 1.1. Truy vấn tổng hợp (*aggregate query*)
+### 1.1. Aggregate queries
 
-"Truy vấn tổng hợp" nghĩa là gộp một khoảng thành một kết quả theo phép toán xác định, ví dụ:
+An "aggregate query" means combining a range into one result via a defined operation, such as:
 
-- Tổng.
-- Nhỏ nhất, lớn nhất.
+- Sum.
+- Minimum, maximum.
 - GCD, XOR, AND/OR.
-- Số lượng hoặc tần suất theo một số điều kiện.
-- Tích ma trận hay ghép chuỗi trong những bài toán chuyên biệt.
+- Count or frequency under certain conditions.
+- Matrix product or string concatenation in specialized problems.
 
-Mỗi phép gộp có quy tắc riêng. Một BIT lưu **tổng** không mặc nhiên trả **min** nhanh, và một lazy tag cho phép cộng đoạn đối với sum/min/max không tự áp dụng đúng cho phép XOR hay GCD.
+Each merge operation has its own rules. A BIT storing **sums** does not automatically answer **min** quickly, and a lazy tag for range addition over sum/min/max does not automatically apply to XOR or GCD.
 
-### 1.2. Tĩnh, online và offline
+### 1.2. Static, online, and offline
 
-**Tĩnh:** mảng không đổi sau tiền xử lý; mọi thao tác tiếp theo chỉ là query.
+**Static:** the array does not change after preprocessing; all subsequent operations are queries only.
 
-**Online:** update và query có thể xen kẽ, phải trả đúng đáp án theo trạng thái tại thời điểm query.
+**Online:** updates and queries can interleave, and each query must return the right answer for the state at query time.
 
-**Offline:** có thể đọc trước toàn bộ thao tác hoặc hoãn trả lời rồi xử lý lại theo thứ tự phù hợp, miễn không thay đổi ý nghĩa thời gian của từng query.
+**Offline:** all operations can be read up front or answers deferred and processed in a suitable order, provided each query's point-in-time meaning is preserved.
 
-Ví dụ:
+Example:
 
 ```text
 sum(0,4)         -> 15
@@ -84,13 +84,13 @@ add(1,3,+2)
 sum(0,4)         -> 21
 ```
 
-Nếu gom update lên đầu rồi trả cả hai query là 21 thì **sai**, dù đã biết trước toàn bộ input. Xử lý ngoại tuyến không có nghĩa được bỏ qua thứ tự ngữ nghĩa.
+Moving the update to the front and answering 21 for both queries is **wrong**, even though the full input was known up front. Offline processing does not mean ignoring semantic ordering.
 
 ---
 
-## 2. Mảng trực tiếp: đơn giản nhưng có thể chậm
+## 2. Direct array: simple but potentially slow
 
-Với một `long[] a`, ta có:
+With a `long[] a`, we have:
 
 ```text
 pointAdd(i,d):         a[i] += d            O(1)
@@ -104,21 +104,21 @@ rangeMin(l,r):         for i=l..r           O(n) worst case
 rangeMax(l,r):         for i=l..r           O(n) worst case
 ```
 
-Nếu n=q=100000, một chuỗi q truy vấn trên cả mảng có thể cần gần:
+If `n=q=100000`, a sequence of q whole-array queries can require nearly:
 
 \[
 10^5\cdot10^5=10^{10}
 \]
 
-lần đọc hoặc cập nhật phần tử.
+element reads or updates.
 
-Tuy nhiên mảng trực tiếp có một ưu điểm rất lớn: **làm oracle đối chứng trong kiểm thử**. Trên các mảng nhỏ, nó dễ đọc và ít tình huống biên hơn một segment tree lazy. Đừng bỏ phương pháp đơn giản này khỏi bộ kiểm thử.
+However, a direct array has a huge advantage: **serving as a reference oracle in testing**. On small arrays, it is easy to read and has fewer corner cases than a lazy segment tree. Do not omit this simple approach from your test suite.
 
 ---
 
-## 3. Prefix sum: tổng đoạn tĩnh O(1)
+## 3. Prefix sum: O(1) static range sum
 
-Đặt mảng tiền tố `pref` dài n+1:
+Define prefix array `pref` of length `n+1`:
 
 \[
 \boxed{
@@ -126,20 +126,20 @@ pref[0]=0,\qquad pref[i+1]=pref[i]+a[i].
 }
 \]
 
-Từ đó:
+Hence:
 
 \[
 \boxed{sum(l,r)=pref[r+1]-pref[l].}
 \]
 
-### 3.1. Ví dụ
+### 3.1. Example
 
 ```text
 a     = [2,1,3,4,5]
 pref  = [0,2,3,6,10,15]
 ```
 
-Tổng đoạn [1,3]:
+Sum of range `[1,3]`:
 
 \[
 a[1]+a[2]+a[3]=1+3+4=8,
@@ -149,98 +149,98 @@ a[1]+a[2]+a[3]=1+3+4=8,
 pref[4]-pref[1]=10-2=\boxed{8}.
 \]
 
-Vì `pref[r+1]` cộng 0..r còn `pref[l]` cộng 0..l−1, phần hiệu còn đúng l..r.
+Since `pref[r+1]` sums `0..r` and `pref[l]` sums `0..l−1`, their difference leaves exactly `l..r`.
 
-### 3.2. Chi phí
+### 3.2. Complexity
 
-- Xây prefix: O(n).
-- Bộ nhớ: O(n).
-- Mỗi query tổng: O(1).
-- Khi cập nhật a[i], mọi prefix từ `pref[i+1]` tới `pref[n]` có thể thay đổi: O(n) nếu duy trì ngây thơ.
+- Build prefix: O(n).
+- Memory: O(n).
+- Each sum query: O(1).
+- When `a[i]` is updated, every prefix from `pref[i+1]` to `pref[n]` may change: O(n) if maintained naively.
 
-**Sai lầm:** Dùng prefix đã xây trước rồi tiếp tục hỏi tổng như dữ liệu không thay đổi sau khi cập nhật. Prefix tĩnh **không tự đồng bộ** với các update.
+**Mistake:** Using a prebuilt prefix and continuing to query sums as if data hadn't changed after updates. Static prefixes **do not auto-synchronize** with updates.
 
-### 3.3. Prefix cho tổng, không cho mọi aggregate
+### 3.3. Prefix for sums, not for every aggregate
 
-Lấy hiệu hai tổng tiền tố dựa vào phép nghịch đảo của cộng (trừ). Với min, không có công thức chung:
+Subtracting two prefix sums relies on the inverse of addition (subtraction). For `min`, there is no general formula:
 
 ```text
 min(l,r) = minPrefix(r) - minPrefix(l-1)
 ```
 
-Công thức đó **không tồn tại** theo nghĩa thông thường. Nếu query min tĩnh rất nhiều, sparse table có thể phù hợp hơn.
+That formula **does not exist** in the usual sense. If there are many static min queries, a sparse table may be more suitable.
 
 ---
 
-## 4. Difference array: cộng đoạn O(1) khi biết trước toàn bộ cập nhật
+## 4. Difference array: O(1) range add when all updates are known up front
 
-Định nghĩa sai phân:
+Define differences:
 
 \[
 d[0]=a[0],\qquad d[i]=a[i]-a[i-1]\quad(i>0).
 \]
 
-Khôi phục:
+Reconstruction:
 
 \[
 \boxed{a[i]=\sum_{j=0}^{i}d[j].}
 \]
 
-Muốn cộng v vào toàn bộ [l,r]:
+To add v to all of `[l,r]`:
 
 \[
 \boxed{d[l]\mathrel{+}=v}
 \]
 
-và nếu `r+1<n`:
+and if `r+1<n`:
 
 \[
 \boxed{d[r+1]\mathrel{-}=v.}
 \]
 
-### 4.1. Chứng minh
+### 4.1. Proof
 
-Tại vị trí l, tổng tiền tố d bắt đầu tăng v. Từ l tới r, nó giữ mức tăng v. Ở r+1, ta trừ v để những phần tử sau r không còn bị tăng. Nếu r=n−1, không có phần tử phía sau nên không cần viết `d[n]`.
+At position l, the prefix sum of `d` starts increasing by v. From l through r, it retains that +v offset. At `r+1`, we subtract v so elements after r are no longer increased. If `r=n−1`, there are no trailing elements, so we do not write `d[n]`.
 
-### 4.2. Ví dụ
+### 4.2. Example
 
 ```text
-a ban đầu = [2,1,3,4,5]
-d ban đầu = [2,-1,2,1,1]
+initial a = [2,1,3,4,5]
+initial d = [2,-1,2,1,1]
 
 rangeAdd(1,3,+2)
     d[1] += 2
     d[4] -= 2
 
-d sau update = [2,1,2,1,-1]
-a khôi phục  = [2,3,5,6,5]
+d after update = [2,1,2,1,-1]
+reconstructed a = [2,3,5,6,5]
 ```
 
-### 4.3. Trường hợp nên dùng
+### 4.3. When to use
 
-Nếu có q lần **cộng đoạn** rồi chỉ cần mảng cuối, difference array làm O(1) mỗi update, O(n) khôi phục, tổng:
+If there are q **range adds** and only the final array is needed, a difference array takes O(1) per update and O(n) to reconstruct, totaling:
 
 \[
 \boxed{O(n+q).}
 \]
 
-Nếu sau mỗi update lại có query sum ở những thời điểm khác nhau, việc chỉ có d **chưa** cho câu trả lời O(1); cần duy trì thông tin truy vấn bằng Fenwick/segment tree hoặc xử lý offline khác.
+If sum queries appear after each update at different points in time, simply having `d` does **not** give O(1) answers; query state must be maintained with a Fenwick/segment tree or another offline approach.
 
-**Gán đoạn không phải cộng đoạn:** phép `rangeAssign` xóa các giá trị cũ, nên công thức hai vị trí của difference array không giải trực tiếp bài gán đoạn online.
+**Range assign is not range add:** `rangeAssign` overwrites previous values, so the two-point difference array trick does not directly solve online range assignment.
 
 ---
 
-## 5. Fenwick tree (Binary Indexed Tree) cho cập nhật điểm
+## 5. Fenwick tree (Binary Indexed Tree) for point updates
 
-Fenwick tree hay **BIT** quản lý tổng tiền tố bằng các đoạn có kích thước xác định qua bit thấp nhất.
+A Fenwick tree or **BIT** manages prefix sums using ranges whose sizes are determined by the lowest set bit.
 
-Trong biểu diễn **1-based**, đặt:
+In **1-based** representation, define:
 
 \[
 \boxed{lowbit(i)=i\mathbin{\&}(-i).}
 \]
 
-Một nút BIT[i] giữ tổng:
+Node `BIT[i]` stores the sum:
 
 \[
 \boxed{
@@ -248,7 +248,7 @@ BIT[i]=\sum_{j=i-lowbit(i)+1}^{i}a[j].
 }
 \]
 
-### 5.1. Tính prefix
+### 5.1. Computing prefix
 
 ```text
 prefix(i):
@@ -259,9 +259,9 @@ prefix(i):
     return s
 ```
 
-Ví dụ i=12 (1100 nhị phân) có lowbit(12)=4, nên BIT[12] chứa các vị trí 9..12; tiếp tục i=8 chứa 1..8. Hai đoạn đúng phủ 1..12.
+For example, `i=12` (binary `1100`) has `lowbit(12)=4`, so `BIT[12]` covers positions `9..12`; next `i=8` covers `1..8`. Together the two ranges cover `1..12` exactly.
 
-### 5.2. Cộng một điểm
+### 5.2. Point add
 
 ```text
 add(i, delta):
@@ -270,68 +270,68 @@ add(i, delta):
         i += i & -i
 ```
 
-Mỗi lần tăng i theo lowbit đi tới nút BIT tiếp theo có đoạn phụ trách chứa vị trí i ban đầu.
+Adding `lowbit` to i advances to the next BIT node whose range contains the original position i.
 
-### 5.3. Tổng đoạn 0-based
+### 5.3. 0-based range sum
 
-Nếu giao diện ngoài dùng 0-based và [l,r] đóng, định nghĩa:
+When the external API uses 0-based indexing and closed `[l,r]`, define:
 
 \[
 P(r)=a[0]+\cdots+a[r],\qquad P(-1)=0.
 \]
 
-Thì:
+Then:
 
 \[
 \boxed{sum(l,r)=P(r)-P(l-1).}
 \]
 
-Một lần point add hoặc prefix tính O(log n), nên range sum cũng O(log n). Một BIT cần O(n) bộ nhớ. Dựng qua n lần add tốn O(n log n); có biến thể build tuyến tính O(n) khi đã biết toàn bộ mảng đầu vào.
+One point add or prefix query takes O(log n), so range sum is also O(log n). One BIT needs O(n) memory. Building via n adds takes O(n log n); an O(n) linear build variant exists when the entire initial array is known.
 
-### 5.4. Point set bằng delta
+### 5.4. Point set via delta
 
-BIT làm cộng, không làm gán trực tiếp. Để đặt a[i]=v:
+A BIT performs additions, not direct assignments. To set `a[i]=v`:
 
-1. Lấy old=a[i] từ mảng phụ hoặc hỏi tổng [i,i].
-2. Tính `delta=v-old`.
-3. Cộng delta ở i.
+1. Fetch `old=a[i]` from an auxiliary array or query `[i,i]`.
+2. Compute `delta=v-old`.
+3. Add `delta` at i.
 
-Nếu mỗi bước truy vấn/cập nhật BIT tốn O(log n), point set cũng O(log n).
+If each BIT query/update takes O(log n), point set also takes O(log n).
 
 ---
 
-## 6. Ba cấu hình Fenwick dễ bị nhầm
+## 6. Three easily confused Fenwick configurations
 
-| Dữ liệu lưu trong BIT | Update nhanh | Query nhanh |
+| Data stored in BIT | Fast update | Fast query |
 | --- | --- | --- |
-| BIT cho a | Point add | Range sum |
-| BIT cho d (sai phân) | Range add | Point value |
-| **Hai BIT** cho d và j·d | **Range add** | **Range sum** |
+| BIT over `a` | Point add | Range sum |
+| BIT over `d` (differences) | Range add | Point value |
+| **Two BITs** over `d` and `j·d` | **Range add** | **Range sum** |
 
-Ở cấu hình thứ hai, một range add tương ứng hai cập nhật d, còn giá trị một điểm là prefix của d. Nhưng muốn **range sum** trực tiếp, cần mở rộng sang **hai BIT**.
+In the second configuration, a range add maps to two updates on `d`, while a point value is a prefix of `d`. However, to answer **range sum** directly, we must extend to **two BITs**.
 
-### 6.1. Suy ra hai BIT bằng đổi thứ tự tổng
+### 6.1. Deriving two BITs by swapping summation order
 
-Dùng mảng gốc 0-based, sai phân:
+Using a 0-based base array and differences:
 
 \[
 a[i]=\sum_{j=0}^{i}d[j].
 \]
 
-Gọi S(t) là tổng **t phần tử đầu**, từ a[0] tới a[t−1]:
+Let `S(t)` be the sum of the **first t elements**, from `a[0]` through `a[t−1]`:
 
 \[
 S(t)=\sum_{i=0}^{t-1}a[i]
 =\sum_{i=0}^{t-1}\sum_{j=0}^{i}d[j].
 \]
 
-Đổi thứ tự:
+Swapping sums:
 
 \[
 S(t)=\sum_{j=0}^{t-1}(t-j)d[j].
 \]
 
-Khai triển:
+Expanding:
 
 \[
 \boxed{
@@ -340,18 +340,18 @@ S(t)=t\sum_{j=0}^{t-1}d[j]
 }
 \]
 
-Duy trì:
+Maintain:
 
-- **B1** chứa `d[j]`.
-- **B2** chứa `j·d[j]`.
+- **B1** storing `d[j]`.
+- **B2** storing `j·d[j]`.
 
-Khi hỏi:
+When querying:
 
 \[
 \boxed{S(t)=t\cdot B1.prefix(t)-B2.prefix(t),}
 \]
 
-với `prefix(t)` của BIT 1-based trả tổng các vị trí 1..t.
+where `prefix(t)` on a 1-based BIT returns the sum of positions `1..t`.
 
 Range sum:
 
@@ -359,9 +359,9 @@ Range sum:
 \boxed{sum(l,r)=S(r+1)-S(l).}
 \]
 
-### 6.2. Cộng đoạn [l,r] bằng hai BIT
+### 6.2. Range add `[l,r]` with two BITs
 
-Trong mảng sai phân 0-based:
+In the 0-based difference array:
 
 \[
 d[l]\mathrel{+}=v,
@@ -369,21 +369,21 @@ d[l]\mathrel{+}=v,
 
 \[
 d[r+1]\mathrel{-}=v
-\quad\text{nếu }r+1<n.
+\quad\text{if }r+1<n.
 \]
 
-Vì chỉ số BIT là 1-based:
+Because BIT indices are 1-based:
 
-| Vị trí BIT | B1 cập nhật | B2 cập nhật |
+| BIT position | B1 update | B2 update |
 | --- | --- | --- |
 | `l+1` | `+v` | `+l·v` |
-| `r+2` nếu `r+1<n` | `−v` | `−(r+1)·v` |
+| `r+2` if `r+1<n` | `−v` | `−(r+1)·v` |
 
-**Lỗi lệch chỉ số:** cập nhật hủy ở **r+2** của BIT 1-based, không phải r+1.
+**Off-by-one pitfall:** the canceling update is at **r+2** in the 1-based BIT, not `r+1`.
 
-Mỗi thay đổi BIT và mỗi truy vấn tiền tố tốn O(log n), nên range add và range sum đều O(log n), bộ nhớ O(n).
+Each BIT update and prefix query takes O(log n), so range add and range sum are both O(log n), using O(n) memory.
 
-### 6.3. Ví dụ kiểm chứng
+### 6.3. Verification example
 
 ```text
 [2,1,3,4,5]
@@ -391,44 +391,44 @@ rangeAdd(1,3,+2)
 [2,3,5,6,5]
 ```
 
-Tổng [0,4]:
+Sum `[0,4]`:
 
 \[
 2+3+5+6+5=\boxed{21}.
 \]
 
-Công thức hai BIT trả S(5)=21.
+The dual-BIT formula returns `S(5)=21`.
 
-### 6.4. Giới hạn của hai BIT
+### 6.4. Limitations of two BITs
 
-- **Không tự hỗ trợ range min/max** theo công thức tổng.
-- **Range assign** bằng cách gán từng điểm trên đoạn dài L sẽ tốn O(L log n); đây là cách đúng để **đối chiếu** trên test nhỏ, không phải cấu trúc tối ưu cho gán cả đoạn.
-- Nếu đầu bài cần cả range add, range assign, sum/min/max, **lazy segment tree** thích hợp hơn.
+- **Does not directly support range min/max** via the summation formula.
+- **Range assign** by calling point-set across a range of length L takes O(L log n); that is a valid way to **cross-check** on small tests, not an optimal structure for assigning whole ranges.
+- If the problem requires range add, range assign, and sum/min/max together, a **lazy segment tree** is more suitable.
 
 ---
 
-## 7. Segment tree cho tổng/min/max
+## 7. Segment tree for sum/min/max
 
-Một **segment tree** chia dãy thành những đoạn nhị phân.
+A **segment tree** partitions a sequence into binary segments.
 
-Mỗi nút p đại diện [L,R], nếu L<R và `M=\lfloor(L+R)/2\rfloor`:
+Each node p represents `[L,R]`; if `L<R` and `M=\lfloor(L+R)/2\rfloor`:
 
-- Con trái [L,M].
-- Con phải [M+1,R].
+- Left child `[L,M]`.
+- Right child `[M+1,R]`.
 
-Mỗi nút lưu:
+Each node stores:
 
 \[
 \boxed{(sum[p],min[p],max[p]).}
 \]
 
-Tại lá i:
+At leaf i:
 
 \[
 sum=min=max=a[i].
 \]
 
-Ở nút cha, gộp hai con:
+At a parent node, merge both children:
 
 \[
 \boxed{
@@ -440,47 +440,47 @@ max[p]&=\max(max[left],max[right]).
 }
 \]
 
-### 7.1. Query đoạn
+### 7.1. Range query
 
-Khi hỏi [l,r]:
+When querying `[l,r]`:
 
-- Nút nằm hoàn toàn trong query: trả thống kê lưu ở nút.
-- Nút giao một phần: hỏi các con giao với [l,r] rồi gộp.
-- Nút ngoài query: không cần đi vào.
+- Node completely inside query: return the summary stored at the node.
+- Node partially overlaps: query children overlapping `[l,r]` and merge.
+- Node outside query: do not descend.
 
-Một query range liên tục chỉ cần O(log n) nút chuẩn tắc trong phân tích cây cân bằng; bộ nhớ cho cây là O(n).
+A contiguous range query visits only O(log n) canonical nodes in balanced tree analysis; tree memory is O(n).
 
 ### 7.2. Point update
 
-Cập nhật một vị trí i là cập nhật đoạn `[i,i]`. Chỉ đi dọc đường từ gốc xuống lá, sửa lá rồi tính lại các nút tổ tiên:
+Updating one index i is updating range `[i,i]`. Only the path from root to leaf is traversed, modifying the leaf and recomputing ancestor nodes:
 
 \[
 \boxed{O(\log n).}
 \]
 
-### 7.3. Vì sao range update cần lazy?
+### 7.3. Why do range updates need lazy propagation?
 
-Nếu update [l,r] mà đi tới từng lá, đoạn dài L cần O(L) lần thay đổi lá. **Lazy propagation** cho phép sửa thống kê của một nút khi đoạn nó quản lý được phủ trọn, ghi "cập nhật còn nợ" để chỉ truyền xuống con khi cần. Nhờ vậy:
+If updating `[l,r]` descends to every leaf, a range of length L requires O(L) leaf modifications. **Lazy propagation** updates a node's summary as soon as its segment is completely covered, recording a "pending update" to push down to children only when needed. Thus:
 
 \[
 \boxed{\text{rangeAdd/rangeAssign}=O(\log n)}
 \]
 
-trong cây cân bằng với quy tắc lazy đúng.
+in a balanced tree with proper lazy rules.
 
-"Lười" là hoãn **truyền cập nhật tới con**; thống kê của nút hiện tại **phải đúng ngay**.
+"Lazy" means deferring **propagating updates to children**; the current node's own summary **must be immediately accurate**.
 
 ---
 
-## 8. Lazy tag cho cộng đoạn
+## 8. Lazy tag for range addition
 
-Một nút quản lý [L,R] có độ dài:
+A node managing `[L,R]` has length:
 
 \[
 len=R-L+1.
 \]
 
-Cộng d vào mọi phần tử của đoạn này làm:
+Adding d to every element of this range updates:
 
 \[
 \boxed{
@@ -494,35 +494,35 @@ min\gets min+d,\qquad max\gets max+d.
 }
 \]
 
-Giải thích: tổng tăng d đúng len lần, còn mọi phần tử tăng cùng một lượng nên cực trị cũng tăng d.
+Explanation: the sum increases by d exactly `len` times, while shifting every element by the same amount shifts both extrema by d.
 
-### 8.1. Gộp hai lần cộng
+### 8.1. Composing two additions
 
-Nếu đang chờ Add(3), lại có Add(5), hiệu lực là Add(8). Vì vậy:
+If `Add(3)` is pending and `Add(5)` arrives, the net effect is `Add(8)`. Hence:
 
 \[
 addTag\gets addTag+d.
 \]
 
-### 8.2. Push và pull
+### 8.2. Push and pull
 
-**push:** khi query/update cần đi vào con, truyền tag ở nút cha xuống hai con, cập nhật thống kê của con và tag chờ của con. Sau đó xóa tag ở cha.
+**push:** when a query/update must enter children, pass the parent's tag down to both children, updating the children's summaries and pending tags. Then clear the parent's tag.
 
-**pull:** sau khi sửa các con, tính lại sum/min/max của cha bằng công thức gộp.
+**pull:** after modifying children, recompute the parent's `sum`/`min`/`max` via the merge formulas.
 
-Quên **push trước truy vấn giao một phần** hoặc quên **pull sau cập nhật con** là hai lỗi điển hình gây kết quả sai.
+Forgetting to **push before descending on a partial overlap** or forgetting to **pull after updating children** are two classic bugs causing wrong answers.
 
 ---
 
-## 9. Lazy tag cho gán đoạn và thứ tự thao tác
+## 9. Lazy tag for range assignment and operation order
 
-Gán đoạn thành v trên nút có len phần tử:
+Assigning v across a node of `len` elements:
 
 \[
 \boxed{sum\gets v\cdot len,\qquad min=max=v.}
 \]
 
-Thẻ gán có thể lưu:
+The assign tag can store:
 
 ```text
 hasAssign = true
@@ -530,9 +530,9 @@ assignTag = v
 addTag = 0
 ```
 
-### 9.1. Vì sao gán phải xóa cộng cũ?
+### 9.1. Why must assignment clear prior additions?
 
-Thực hiện:
+Execute:
 
 ```text
 x = 5
@@ -540,103 +540,103 @@ add +3    => 8
 assign 1  => 1
 ```
 
-Khi gán, các phép cộng **trước** không còn tác dụng. Nếu giữ cộng +3 rồi sau đó push xuống con, con có thể trở thành 4 thay vì 1.
+Upon assignment, **earlier** additions have no remaining effect. If `+3` were retained and later pushed to children, children could become 4 instead of 1.
 
-Vì vậy `applyAssign` phải **ghi đè thẻ gán cũ** và **xóa addTag**.
+Therefore `applyAssign` must **overwrite any old assign tag** and **clear `addTag`**.
 
-### 9.2. Cộng sau gán
+### 9.2. Addition after assignment
 
-Thực hiện:
+Execute:
 
 ```text
 assign 1
 add +4
 ```
 
-Kết quả phải là 5. Nếu nút đang có `hasAssign=true`, khi apply Add(d) cần:
+The result must be 5. If the node already has `hasAssign=true`, applying `Add(d)` must do:
 
 \[
 \boxed{assignTag\gets assignTag+d}.
 \]
 
-Không được quên cập nhật thẻ gán, vì sau này con sẽ nhận chính giá trị ấy.
+Do not forget to update the assign tag, because children will later receive that exact value.
 
-### 9.3. Bảng hợp thành
+### 9.3. Composition table
 
-Hãy đọc các thao tác trong bảng **từ trái sang phải theo thời gian**:
+Read the operations in the table **from left to right in chronological order**:
 
-| Trước đó | Mới đến | Hiệu lực cuối |
+| Earlier | Newly arriving | Final net effect |
 | --- | --- | --- |
 | Add(a) | Add(b) | Add(a+b) |
 | Add(a) | Set(v) | Set(v) |
 | Set(v) | Add(b) | Set(v+b) |
 | Set(v) | Set(w) | Set(w) |
 
-Điểm mấu chốt:
+Key takeaway:
 
 \[
-\boxed{\text{Add rồi Set khác Set rồi Add}.}
+\boxed{\text{Add then Set differs from Set then Add}.}
 \]
 
-Ví dụ:
+Example:
 
-- Add(+3), Set(1) → kết quả 1.
-- Set(1), Add(+3) → kết quả 4.
+- Add(+3), Set(1) → result 1.
+- Set(1), Add(+3) → result 4.
 
-### 9.4. Quy tắc chuẩn hóa thẻ trong mã Java
+### 9.4. Tag normalization rules in the Java code
 
-Mã `LazySegmentTree` bên dưới duy trì:
+`LazySegmentTree` below maintains:
 
-- `hasAssign=true` ⇒ `assignTag` đã hấp thụ mọi phép cộng xảy ra sau lần gán gần nhất trên nút, còn `addTag=0`.
-- `hasAssign=false` ⇒ có thể đang có `addTag`.
-- `push` ưu tiên truyền tag gán (nếu có), sau đó cộng (nếu có), rồi xóa tag ở cha.
+- `hasAssign=true` ⇒ `assignTag` has already absorbed every addition occurring after the latest assignment at this node, and `addTag=0`.
+- `hasAssign=false` ⇒ an `addTag` may be present.
+- `push` propagates the assign tag first (if present), then the add tag (if present), and clears the parent's tags.
 
-Với bất biến chuẩn hóa này, một nút không cần giữ đồng thời hai tag hiệu lực. Dùng `hasAssign` riêng cũng xử lý đúng `Set(0)`: giá trị gán bằng 0 **không có nghĩa là không có tag**.
-
----
-
-## 10. Chứng minh đúng của lazy segment tree
-
-### 10.1. Bất biến
-
-Ở mỗi nút p quản lý [L,R]:
-
-1. `sum[p]` bằng tổng logic của mọi giá trị hiện tại trong [L,R].
-2. `min[p]`, `max[p]` bằng cực trị logic của cùng đoạn.
-3. Thẻ lazy biểu diễn chính xác hiệu ứng đã áp lên nút nhưng **chưa đẩy xuống hai con**.
-4. Trước khi cần dùng các con, `push` làm chúng phản ánh những update còn nợ từ cha.
-
-### 10.2. Cơ sở quy nạp
-
-Ở lá [i,i], sum=min=max=a[i], không có tag, nên bất biến đúng.
-
-Khi xây nút cha từ hai con đúng, phép gộp sum/min/max cho thống kê đúng của hợp hai đoạn.
-
-### 10.3. Cập nhật phủ trọn
-
-Nếu một update phủ kín nút, `applyAdd` hoặc `applyAssign` sửa đúng thống kê dựa trên len, gộp tag đúng theo thứ tự thời gian. Các con có thể chưa đổi, nhưng phần chênh lệch được biểu diễn trong tag.
-
-### 10.4. Cập nhật giao một phần
-
-`push` trước để các con đồng bộ; đệ quy sửa những con giao với [l,r]; sau đó `pull` để khôi phục thống kê đúng ở cha. Tính đúng theo quy nạp trên chiều cao cây.
-
-### 10.5. Truy vấn
-
-Query [l,r] được phân hoạch thành các đoạn cây không giao nhau. Ở nút phủ trọn, thống kê lưu sẵn đúng; ở nút giao một phần, phải push rồi truy vấn con. Phép gộp kết hợp cho đúng kết quả toàn khoảng.
-
-**Chứng minh phải bao gồm cả thẻ cộng/gán chồng lấn**, chứ không chỉ trường hợp update duy nhất trên đoạn phủ trọn.
+With this normalized invariant, a node never holds two separate active tags simultaneously. Using a separate `hasAssign` also handles `Set(0)` properly: an assigned value of 0 **does not mean "no tag"**.
 
 ---
 
-## 11. Ví dụ đầy đủ với cập nhật xen kẽ
+## 10. Correctness proof of the lazy segment tree
 
-Dãy ban đầu:
+### 10.1. Invariant
+
+At every node p managing `[L,R]`:
+
+1. `sum[p]` equals the logical sum of all current values in `[L,R]`.
+2. `min[p]`, `max[p]` equal the logical extrema of the same range.
+3. Lazy tags precisely represent the net effect already applied to the node but **not yet pushed down to its two children**.
+4. Before either child is needed, `push` updates them to reflect pending updates from the parent.
+
+### 10.2. Base case
+
+At leaf `[i,i]`, `sum=min=max=a[i]` with no tags, so the invariant holds.
+
+When building a parent from two valid children, the sum/min/max merges yield exact summaries for the union of the two segments.
+
+### 10.3. Full-cover update
+
+If an update covers the entire node, `applyAdd` or `applyAssign` updates the summaries accurately using `len`, and composes tags in chronological order. Children may remain stale, with the discrepancy captured in the tags.
+
+### 10.4. Partial-overlap update
+
+`push` first so children are synchronized; recursively update overlapping children; then `pull` to restore accurate parent summaries. Correctness follows by induction on tree height.
+
+### 10.5. Query
+
+Query `[l,r]` partitions into disjoint tree segments. At fully covered nodes, stored summaries are accurate; at partially overlapping nodes, we push before querying children. Associative merging yields the exact whole-range answer.
+
+**The proof must account for overlapping add/set tags**, not just a single update on a fully covered segment.
+
+---
+
+## 11. Complete example with interleaved updates
+
+Initial sequence:
 
 ```text
 a = [2,1,3,4,5]
 ```
 
-### Bước 1 — Tổng ban đầu
+### Step 1 — Initial sum
 
 \[
 sum(0,4)=2+1+3+4+5=\boxed{15}.
@@ -644,27 +644,27 @@ sum(0,4)=2+1+3+4+5=\boxed{15}.
 
 Min=1, max=5.
 
-### Bước 2 — Cộng tại một điểm
+### Step 2 — Point add
 
 ```text
 pointAdd(2,+5)
 a = [2,1,8,4,5]
 ```
 
-Tổng:
+Sum:
 
 \[
 sum(1,3)=1+8+4=\boxed{13}.
 \]
 
-### Bước 3 — Cộng đoạn
+### Step 3 — Range add
 
 ```text
 rangeAdd(1,3,+2)
 a = [2,3,10,6,5]
 ```
 
-Tổng:
+Sum:
 
 \[
 sum(0,4)=2+3+10+6+5=\boxed{26}.
@@ -672,14 +672,14 @@ sum(0,4)=2+3+10+6+5=\boxed{26}.
 
 Min=2, max=10.
 
-### Bước 4 — Gán đoạn
+### Step 4 — Range assign
 
 ```text
 rangeAssign(0,2,7)
 a = [7,7,7,6,5]
 ```
 
-Tổng:
+Sum:
 
 \[
 sum(0,4)=7+7+7+6+5=\boxed{32}.
@@ -687,49 +687,49 @@ sum(0,4)=7+7+7+6+5=\boxed{32}.
 
 Min=5, max=7.
 
-### Bước 5 — Gán một điểm
+### Step 5 — Point set
 
 ```text
 pointSet(4,-1)
 a = [7,7,7,6,-1]
 ```
 
-Tổng đoạn [3,4]:
+Sum on `[3,4]`:
 
 \[
 sum(3,4)=6-1=\boxed{5}.
 \]
 
-Min đoạn = −1, max đoạn = 6. Tổng toàn mảng cuối = 26.
+Range min = −1, range max = 6. Final total array sum = 26.
 
-### 11.1. Vì sao chạy hai cấu trúc song song?
+### 11.1. Why run two structures in parallel?
 
-**Fenwick hai cây** và **lazy segment tree** đều cho tổng nhanh sau point add và range add.
+**Dual Fenwick trees** and the **lazy segment tree** both yield fast sums after point adds and range adds.
 
-Với `rangeAssign(0,2,7)`:
+For `rangeAssign(0,2,7)`:
 
-- Segment tree chỉ cần một update O(log n).
-- Để đối chiếu tổng, chương trình demo dùng **3 lần pointSet** ở Fenwick, không phải một range assign O(log n).
+- Segment tree needs only one O(log n) update.
+- To cross-check sums, the demo program performs **3 `pointSet` calls** on the Fenwick structure, not an O(log n) range assign.
 
-Chúng vẫn cho cùng kết quả **32** và về cuối cùng cùng tổng **26**. Min/max được lấy từ segment tree vì hai Fenwick phục vụ **tổng** chứ không lưu cực trị.
+They still match at **32** and end at the same total **26**. Min/max come from the segment tree because the dual Fenwick serves **sums** and does not store extrema.
 
 ---
 
-## 12. Java 17+: hai Fenwick và lazy segment tree có gán/cộng
+## 12. Java 17+: dual Fenwick and lazy segment tree with assign/add
 
-Chương trình độc lập gồm:
+The standalone program contains:
 
-1. `RangeFenwick` dùng hai BIT cho `rangeAdd`, `rangeSum`, `pointSet`.
-2. `LazySegmentTree` dùng lazy tags cho `rangeAdd`, `rangeAssign`, `pointAdd`, `pointSet` và query sum/min/max.
-3. `Summary` là record trả ba thống kê của một đoạn.
-4. Hàm xây prefix/difference để minh họa lựa chọn offline/tĩnh.
-5. Ví dụ tính tay mục 11 và các trường hợp biên.
+1. `RangeFenwick` using two BITs for `rangeAdd`, `rangeSum`, `pointSet`.
+2. `LazySegmentTree` using lazy tags for `rangeAdd`, `rangeAssign`, `pointAdd`, `pointSet`, and sum/min/max queries.
+3. `Summary` record returning three statistics for a range.
+4. Helper functions for prefix/difference arrays illustrating static/offline options.
+5. Hand-worked Section 11 example and boundary cases.
 
-**Tệp:** `RangeQueryUpdateDemo.java`.
+**File:** `RangeQueryUpdateDemo.java`.
 
-**Quy ước số học:** dữ liệu và delta được giả sử nhỏ đủ để **mọi phép cộng, trừ, nhân length và mọi tổng trung gian nằm trong phạm vi kiểu long**. Java không tự báo tràn cho phép `+` hoặc `*` trên long; mã là demo thuật toán chứ không phải thư viện arbitrary precision. Nếu đề có giá trị cực đại, cần giới hạn rõ hoặc dùng `Math.addExact/Math.multiplyExact` hay `BigInteger` cùng thiết kế xử lý lỗi nhất quán.
+**Arithmetic contract:** data and deltas are assumed small enough that **all additions, subtractions, multiplications by length, and intermediate sums fit within `long`**. Java does not automatically throw on `long` `+` or `*` overflow; this code is an algorithm demo, not an arbitrary-precision library. If extreme values are expected, specify strict bounds or use `Math.addExact`/`Math.multiplyExact` or `BigInteger` with a consistent error-handling design.
 
-### 12.1. Mã nguồn hoàn chỉnh
+### 12.1. Complete source code
 
 ```java
 import java.util.Arrays;
@@ -1198,16 +1198,16 @@ public final class RangeQueryUpdateDemo {
 }
 ```
 
-### 12.2. Biên dịch và chạy
+### 12.2. Compile and run
 
-Với JDK 17+:
+With JDK 17+:
 
 ```bash
 javac RangeQueryUpdateDemo.java
 java RangeQueryUpdateDemo
 ```
 
-**Stdout kỳ vọng:**
+**Expected stdout:**
 
 ```text
 Original: [2, 1, 3, 4, 5]
@@ -1233,9 +1233,9 @@ Invalid range rejected: true
 Empty array rejected: true
 ```
 
-### 12.3. Cách đọc hai Fenwick
+### 12.3. How to read the dual Fenwick
 
-`b1` và `b2` lưu hai tổng tiền tố của sai phân. Cập nhật range add trong `RangeFenwick`:
+`b1` and `b2` store two prefix sums of differences. Range add update in `RangeFenwick`:
 
 ```java
 update(b1, l + 1, delta);
@@ -1247,63 +1247,63 @@ if (r + 1 < n) {
 }
 ```
 
-Các chỉ số bên ngoài là 0-based còn BIT là 1-based. Query prefix t phần tử:
+External indices are 0-based while the BIT is 1-based. Querying the prefix of `t` elements:
 
 ```java
 return t * query(b1, t) - query(b2, t);
 ```
 
-Sau đó sum [l,r] là `prefix(r)-prefix(l-1)`, với prefix(-1)=0.
+Then `sum[l,r]` is `prefix(r)-prefix(l-1)`, with `prefix(-1)=0`.
 
-### 12.4. Cách đọc lazy segment tree
+### 12.4. How to read the lazy segment tree
 
-- `build` xây thống kê ở lá, sau đó `pull` lên cha.
-- `applyAdd` cập nhật sum/min/max ngay; nếu đang gán, cộng vào giá trị assignTag; nếu không, cộng vào addTag.
-- `applyAssign` ghi đè tổng/cực trị, bật hasAssign, xóa addTag.
-- `push` truyền thẻ từ cha xuống hai con khi cần.
-- `modify` cập nhật một đoạn, dùng cờ `assigning` để chọn cách sửa.
-- `ask` lấy `Summary` của truy vấn, tránh trả "đoạn rỗng" khi min/max có thể nhận long cực trị.
+- `build` initializes leaf statistics, then `pull`s up to parents.
+- `applyAdd` updates sum/min/max immediately; if assigning, adds to `assignTag`; otherwise adds to `addTag`.
+- `applyAssign` overwrites sum/extrema, enables `hasAssign`, and clears `addTag`.
+- `push` propagates tags from parent to both children when needed.
+- `modify` updates a range, using `assigning` to select the update mode.
+- `ask` returns the queried `Summary`, avoiding returning an "empty range" sentinel when min/max can hold extreme `long` values.
 
-Cách cài này không sử dụng `Long.MAX_VALUE`/`Long.MIN_VALUE` làm mã nhận biết đoạn rỗng: nếu query chỉ chạm một nhánh, `ask` trả trực tiếp nhánh ấy; nếu chạm hai, gộp cả hai.
+This implementation does not rely on `Long.MAX_VALUE`/`Long.MIN_VALUE` as an empty-range marker: if a query touches only one branch, `ask` returns that branch directly; if it touches both, it merges both.
 
-### 12.5. Đầu vào và các trường hợp biên
+### 12.5. Inputs and edge cases
 
-- Mảng rỗng hoặc null: constructor từ chối.
-- `l<0`, `r>=n`, `l>r`: ném `IllegalArgumentException`.
-- n=1: cây chỉ có một lá, có thể cộng/gán/query.
-- `Set(0)` vẫn có tag vì dùng `hasAssign` riêng.
-- Dữ liệu âm: min/max/sum xử lý theo cùng quy tắc.
-- Mỗi mảng tree có khoảng `4n` phần tử; mã kiểm tra trước phép tính `4*n+5` để giảm rủi ro tràn int.
-- Fenwick xây bằng n rangeAdd điểm: O(n log n), không nhầm với cách tối ưu build tuyến tính cho một BIT.
+- Empty or null array: rejected by constructor.
+- `l<0`, `r>=n`, `l>r`: throws `IllegalArgumentException`.
+- `n=1`: tree has a single leaf; add/assign/query still work.
+- `Set(0)` still carries a tag via separate `hasAssign`.
+- Negative data: min/max/sum follow the same rules.
+- Each tree array has roughly `4n` elements; the code checks bounds before computing `4*n+5` to reduce `int` overflow risk.
+- Fenwick builds via n point `rangeAdd`s: O(n log n), not to be confused with the O(n) linear build optimization for a single BIT.
 
 ---
 
-## 13. Bảng độ phức tạp và phạm vi áp dụng
+## 13. Complexity table and applicability scope
 
-Với n phần tử và L=r−l+1:
+For n elements and `L=r−l+1`:
 
-| Cấu trúc | Build | Update | Query | Bộ nhớ phụ |
+| Structure | Build | Update | Query | Extra memory |
 | --- | --- | --- | --- | --- |
-| Mảng thường | O(n) | Point O(1), range O(L) | Range O(L) | O(1) ngoài mảng |
-| Prefix sum tĩnh | O(n) | Point O(n) nếu sửa prefix | Sum O(1) | O(n) |
-| Difference array | O(n) | Range add O(1) | Khôi phục toàn dãy O(n) | O(n) |
-| Fenwick 1 BIT | O(n log n) qua từng add | Point add O(log n) | Sum O(log n) | O(n) |
-| Hai Fenwick | O(n log n) trong demo | Range add O(log n) | Sum O(log n) | O(n) |
-| Lazy segment tree | O(n) | Add/assign đoạn O(log n) | Sum/min/max O(log n) | O(n) |
-| Sparse table tĩnh | O(n log n) | Không hỗ trợ update động hiệu quả | Min O(1) | O(n log n) |
-| Sqrt decomposition | O(n) | Khoảng O(√n) tùy phép | Khoảng O(√n) | O(√n) block metadata |
+| Plain array | O(n) | Point O(1), range O(L) | Range O(L) | O(1) beyond array |
+| Static prefix sum | O(n) | Point O(n) if updating prefix | Sum O(1) | O(n) |
+| Difference array | O(n) | Range add O(1) | Reconstruct full array O(n) | O(n) |
+| 1-BIT Fenwick | O(n log n) via individual adds | Point add O(log n) | Sum O(log n) | O(n) |
+| Dual Fenwick | O(n log n) in demo | Range add O(log n) | Sum O(log n) | O(n) |
+| Lazy segment tree | O(n) | Range add/assign O(log n) | Sum/min/max O(log n) | O(n) |
+| Static sparse table | O(n log n) | No efficient dynamic updates | Min O(1) | O(n log n) |
+| Sqrt decomposition | O(n) | Roughly O(√n) depending on op | Roughly O(√n) | O(√n) block metadata |
 
-Cây segment tree có chiều cao O(log n). Cập nhật/truy vấn một khoảng liên tục chạm O(log n) nút chuẩn tắc và O(log n) nút biên cần đệ quy; mỗi nút thực hiện một lượng công việc hằng số để apply/push/pull/gộp, nên **O(log n)**.
+A segment tree has height O(log n). Updating/querying a contiguous range touches O(log n) canonical nodes and O(log n) boundary nodes traversed recursively; each node does constant work for apply/push/pull/merge, hence **O(log n)**.
 
-Bộ nhớ tổng của segment tree vẫn O(n) dù cấp phát vài mảng dài `4n`. Với n quá lớn, overhead thực tế phải được dự toán.
+Total segment tree memory remains O(n) even with several `4n`-sized arrays. For very large n, practical memory overhead must be budgeted.
 
-**Không quên độ dài số học:** long có phạm vi hữu hạn. Nếu tổng có thể vượt kiểu long, cận O(log n) phép toán trên từ máy không tự chứng minh kết quả số nguyên là chính xác; cần số học phù hợp.
+**Do not forget arithmetic word width:** `long` has a finite range. If sums can exceed `long`, an O(log n) bound on machine-word operations does not by itself prove exact integer results; appropriate arithmetic is required.
 
 ---
 
-## 14. Tư duy monoid cho truy vấn tổng hợp
+## 14. Monoid thinking for aggregate queries
 
-Một **monoid** gồm tập M, phép gộp `\oplus` **kết hợp** và phần tử đơn vị e:
+A **monoid** consists of a set M, an **associative** merge `\oplus`, and an identity element e:
 
 \[
 (a\oplus b)\oplus c=a\oplus(b\oplus c),
@@ -1313,74 +1313,74 @@ Một **monoid** gồm tập M, phép gộp `\oplus` **kết hợp** và phần 
 e\oplus a=a\oplus e=a.
 \]
 
-Ví dụ:
+Examples:
 
-| Aggregate | Phép gộp | Đơn vị |
+| Aggregate | Merge | Identity |
 | --- | --- | --- |
-| Sum | Cộng | 0 |
-| Min | Min | +∞ về mặt toán học |
-| Max | Max | −∞ về mặt toán học |
-| GCD (không âm) | GCD | 0 |
+| Sum | Addition | 0 |
+| Min | Min | +∞ mathematically |
+| Max | Max | −∞ mathematically |
+| GCD (nonnegative) | GCD | 0 |
 | XOR | XOR | 0 |
-| Nối chuỗi | Nối | Chuỗi rỗng |
-| Nhân ma trận vuông | Nhân | Ma trận đơn vị |
+| String concatenation | Concatenation | Empty string |
+| Square matrix multiplication | Multiplication | Identity matrix |
 
-### 14.1. Kết hợp không đồng nghĩa giao hoán
+### 14.1. Associativity does not imply commutativity
 
-Ghép chuỗi có tính kết hợp:
+String concatenation is associative:
 
 ```text
 ("a"+"b")+"c" = "a"+("b"+"c")
 ```
 
-nhưng "ab" khác "ba". Nhân ma trận cũng thường không giao hoán. Segment tree vẫn xử lý được aggregate kết hợp **nếu giữ đúng thứ tự đoạn trái rồi đoạn phải**.
+yet `"ab"` differs from `"ba"`. Matrix multiplication is also noncommutative in general. A segment tree still handles associative aggregates **if it preserves left-then-right segment order**.
 
-Không được đảo thứ tự gộp với phép không giao hoán.
+Never reverse merge order for noncommutative operations.
 
-### 14.2. Lazy update cần thêm điều kiện
+### 14.2. Lazy updates require stronger conditions
 
-Có phép gộp kết hợp mới đủ cho **range aggregate**; để **lazy range update**, còn phải biết:
+Having an associative merge only suffices for **range aggregates**; for **lazy range updates**, you must also know:
 
-1. Update trên cả đoạn biến đổi aggregate ra sao.
-2. Hai update liên tiếp hợp thành thế nào.
-3. Có thể truyền hiệu ứng từ cha xuống hai con mà không mất thứ tự.
+1. How a whole-range update transforms the aggregate.
+2. How two consecutive updates compose.
+3. How to push effects from parent to both children without losing order.
 
-Ví dụ Add(d) tác động đơn giản lên sum/min/max, nhưng không tự có công thức thay đổi **GCD của mọi phần tử trong đoạn** chỉ từ GCD cũ và d.
+For example, `Add(d)` transforms sum/min/max cleanly, but there is no formula to compute the new **GCD of all elements in a range** from just the old GCD and d.
 
-### 14.3. Vì sao BIT sum không thay bằng min một cách máy móc?
+### 14.3. Why can't a sum BIT be mechanically swapped to min?
 
-Range sum sử dụng `prefix(r)-prefix(l-1)`, cần phép nghịch đảo của cộng. Min không có "phép trừ hai min prefix" để khôi phục min của một đoạn tùy ý. Có biến thể Fenwick cho những mục tiêu riêng, nhưng **Fenwick sum cơ bản không hỗ trợ min động tùy ý bằng cùng công thức**.
+Range sum uses `prefix(r)-prefix(l-1)`, relying on the inverse of addition. Min has no "subtraction of two prefix minimums" to recover an arbitrary range's minimum. Fenwick variants exist for specialized cases, but a **basic sum BIT does not support arbitrary dynamic min with the same formula**.
 
 ---
 
-## 15. Ngoại tuyến, sparse table, Mo và sqrt decomposition
+## 15. Offline methods, sparse table, Mo's, and sqrt decomposition
 
-### 15.1. Khi các cập nhật kết thúc trước truy vấn
+### 15.1. When all updates precede queries
 
-Nếu tất cả q update đều là **cộng đoạn**, chỉ hỏi sum sau khi xử lý xong:
+If all q updates are **range adds** and sums are only queried afterward:
 
-1. Dùng difference array: O(q).
-2. Khôi phục mảng: O(n).
-3. Xây prefix: O(n).
-4. Mỗi query sum: O(1).
+1. Use a difference array: O(q).
+2. Reconstruct array: O(n).
+3. Build prefix: O(n).
+4. Each sum query: O(1).
 
-Tổng:
+Total:
 
 \[
 \boxed{O(n+q+m)}
 \]
 
-cho m query ở cuối.
+for m final queries.
 
-Cách này thường đơn giản hơn lazy segment tree vì **không cần xử lý xen kẽ theo thời gian**.
+This is typically simpler than a lazy segment tree because **interleaving across time is unnecessary**.
 
-### 15.2. Offline nhưng có thời điểm khác nhau
+### 15.2. Offline with differing timestamps
 
-Nếu query xuất hiện xen giữa update, không được gom update để tính trạng thái cuối rồi dùng cho mọi query. Có thể biến bài offline bằng **divide-and-conquer theo thời gian**, **CDQ**, **parallel binary search**, hoặc cấu trúc persistent trong các bài phù hợp, nhưng phải chứng minh đáp án tương ứng đúng thời điểm.
+If queries occur between updates, you cannot batch all updates into a final state and answer every query from it. Problems can sometimes be handled offline via **time-based divide-and-conquer**, **CDQ**, **parallel binary search**, or persistent structures where applicable, provided point-in-time correctness is proven.
 
-### 15.3. Sparse table cho min tĩnh
+### 15.3. Sparse table for static min
 
-Với mảng **không đổi**, sparse table giữ min trên các đoạn dài `2^j`. Query RMQ [l,r] chọn `k=\lfloor\log_2(r-l+1)\rfloor` rồi lấy:
+On an **immutable** array, a sparse table stores minimums on ranges of length `2^j`. An RMQ query `[l,r]` selects `k=\lfloor\log_2(r-l+1)\rfloor` and computes:
 
 \[
 \boxed{
@@ -1388,39 +1388,39 @@ Với mảng **không đổi**, sparse table giữ min trên các đoạn dài `
 }
 \]
 
-Hai đoạn có thể chồng nhau vì min **idempotent**:
+The two segments may overlap because min is **idempotent**:
 
 \[
 \min(x,x)=x.
 \]
 
-Cận:
+Bounds:
 
 - Build O(n log n).
 - Range min O(1).
-- **Không** cập nhật online hiệu quả theo bảng cũ.
+- **No** efficient online updates on the existing table.
 
-Với sum, lấy tổng hai khoảng chồng nhau sẽ đếm trùng; dùng prefix cho sum tĩnh.
+For sums, overlapping two ranges double-counts elements; use prefix sums for static sums.
 
 ### 15.4. Mo's algorithm
 
-Mo sắp thứ tự những truy vấn đoạn tĩnh để di chuyển hai con trỏ ít hơn, áp dụng khi có thao tác **add/remove một phần tử** với chi phí đủ nhỏ. Một cấu hình thường được mô tả khoảng O((n+q)√n) thao tác, tùy biến thể và số query.
+Mo's reorders static range queries to move two pointers less, applicable when **adding/removing a single element** is cheap enough. A standard configuration is often cited around `O((n+q)√n)` operations, depending on variant and query count.
 
-Mo chuẩn không tự hỗ trợ update xen kẽ; có biến thể **Mo with modifications** thêm trục thời gian nhưng phức tạp và phụ thuộc phép cập nhật.
+Standard Mo's does not natively handle interleaved updates; **Mo's with modifications** adds a time axis, increasing complexity depending on update semantics.
 
 ### 15.5. Sqrt decomposition
 
-Chia mảng thành block độ dài khoảng √n. Mỗi block có metadata tổng/min/max và có thể có lazy tag. Với point update + sum, thao tác thường O(√n) ở dạng cơ bản; với range add, ta cập nhật nguyên block bằng tag và các mảnh biên trực tiếp.
+Divide the array into blocks of length roughly √n. Each block stores sum/min/max metadata and optionally a lazy tag. Point update + sum typically runs in O(√n) in basic form; for range add, update full blocks via tags and border pieces directly.
 
-Nếu cần cả range assign, các block cũng phải xử lý **gán sau cộng** và **cộng sau gán** như segment tree. Không có chuyện dùng lazy tag cho cộng rồi tự nhiên hỗ trợ gán mà không bổ sung logic.
+If range assign is also needed, blocks must likewise handle **assign after add** and **add after assign** just like a segment tree. Using a lazy add tag does not automatically support assignment without additional logic.
 
 ---
 
-## 16. Kiểm thử độc lập và bất biến
+## 16. Independent testing and invariants
 
-### 16.1. Oracle mảng trực tiếp
+### 16.1. Direct array oracle
 
-Trong test với n nhỏ, duy trì `naive[]`:
+In tests with small n, maintain `naive[]`:
 
 ```text
 pointAdd(i,d):          naive[i] += d
@@ -1434,7 +1434,7 @@ query:
     expectedMax = max naive[l..r]
 ```
 
-So với hai BIT và lazy segment tree:
+Compare against dual BIT and lazy segment tree:
 
 \[
 sum_{\mathrm{BIT}}=sum_{\mathrm{tree}}=sum_{\mathrm{naive}},
@@ -1446,35 +1446,35 @@ min_{\mathrm{tree}}=min_{\mathrm{naive}},
 max_{\mathrm{tree}}=max_{\mathrm{naive}}.
 \]
 
-Nếu Fenwick không hỗ trợ gán đoạn nhanh, trong **test nhỏ** có thể gán từng điểm để đồng bộ oracle; phải ghi rõ đây là O(L log n), không phải range assign tối ưu.
+If a Fenwick structure does not support fast range assign, in **small tests** you can assign point-by-point to keep the oracle synchronized; be explicit that this is O(L log n), not optimal range assign.
 
-### 16.2. Test ngẫu nhiên
+### 16.2. Randomized testing
 
-1. Sinh n từ 1 tới 48.
-2. Sinh mảng số nguyên nhỏ, cho phép âm và bằng 0.
-3. Sinh nhiều cặp `l,r` với `0≤l≤r<n`.
-4. Xen kẽ range add, range assign, query.
-5. Với mỗi query, so sum/min/max của segment tree với mảng trực tiếp và sum của hai BIT.
-6. Giữ seed để tái hiện sai khác.
-7. Tăng tần suất update gán và cộng **chồng lấn**; đây là nguồn lỗi nhiều nhất.
+1. Pick n from 1 to 48.
+2. Generate small integer arrays allowing negatives and 0.
+3. Generate many pairs `l,r` with `0≤l≤r<n`.
+4. Interleave range add, range assign, and queries.
+5. On every query, compare segment tree sum/min/max with the direct array and sum with dual BIT.
+6. Retain seeds to reproduce discrepancies.
+7. Increase the frequency of **overlapping** add and assign updates; that is the most common bug source.
 
-Mô hình độc lập đã thực hiện **144.000 thao tác** ngẫu nhiên, gồm **72.000 truy vấn** trên các n từ 1 đến 48. Các kết quả đều khớp oracle. Đây là bằng chứng thực nghiệm kiểm thử cài đặt, **không thay chứng minh cho mọi đầu vào**.
+An independent model executed **144,000** random operations, including **72,000 queries** across n from 1 to 48. All results matched the oracle. This provides empirical implementation testing, **not a substitute for proving correctness across all inputs**.
 
-### 16.3. Bất biến đặc biệt
+### 16.3. Specific invariants
 
-- Sum [i,i] đúng giá trị phần tử i.
-- Query toàn [0,n−1] đúng tổng mảng.
-- Với mọi đoạn không rỗng, min≤max.
-- Hai Add(a), Add(b) liên tiếp tương đương Add(a+b).
-- Add(a) rồi Set(v) tương đương Set(v).
-- Set(v) rồi Add(a) tương đương Set(v+a).
-- Update [l,r] không đổi phần tử ngoài đoạn.
-- Query không đổi các giá trị logic dù `push` có thể biến đổi cấu trúc thẻ trong cây.
-- Mọi child tag khi được đẩy xuống đều phải thể hiện đúng **thứ tự thời gian**.
+- Sum `[i,i]` equals the value of element i.
+- Query `[0,n−1]` equals the full array sum.
+- For every nonempty range, `min≤max`.
+- Two consecutive `Add(a)`, `Add(b)` equal `Add(a+b)`.
+- `Add(a)` followed by `Set(v)` equals `Set(v)`.
+- `Set(v)` followed by `Add(a)` equals `Set(v+a)`.
+- Updating `[l,r]` leaves elements outside the range unchanged.
+- Queries do not change logical values even though `push` may mutate internal tree tags.
+- Every child tag pushed down must preserve true **chronological order**.
 
-### 16.4. Ca lỗi điển hình cho tag
+### 16.4. Classic tag failure cases
 
-**Gán sau cộng:**
+**Assign after add:**
 
 ```text
 a = [1,2,3,4]
@@ -1485,7 +1485,7 @@ a = [11,5,5,14]
 sum(0,3) = 35
 ```
 
-**Cộng sau gán:**
+**Add after assign:**
 
 ```text
 a = [1,2,3,4]
@@ -1498,256 +1498,256 @@ min(0,3)=7
 max(0,3)=10
 ```
 
-Chỉ test một lần cộng hoặc một lần gán sẽ bỏ sót lỗi **tag composition**.
+Testing only a single add or a single assign misses **tag composition** bugs.
 
-### 16.5. Trường hợp biên bắt buộc
+### 16.5. Mandatory edge cases
 
-| Trường hợp | Kết quả / yêu cầu |
+| Case | Expected behavior / requirement |
 | --- | --- |
-| n=1 | Có thể add/set/query một phần tử |
-| l=r | Tương đương point update/query |
-| l=0 | Prefix(l−1) phải xử lý ranh giới |
-| r=n−1 | Hai BIT không hủy ở vị trí ngoài n |
-| Delta=0 | Không đổi dữ liệu logic |
-| Set(0) | Phải nhận biết gán 0 bằng hasAssign |
-| Giá trị âm | Min/max/sum đúng |
-| Các đoạn rời nhau | Không ảnh hưởng nhau |
-| Các đoạn lồng/chồng | Tag hợp thành đúng |
-| l<0, r≥n, l>r | Từ chối rõ ràng |
-| Mảng null/rỗng | Từ chối rõ ràng |
-| Overflow long | Đặt hợp đồng đầu vào hoặc xử lý kiểm tra |
+| `n=1` | Single element can be added/set/queried |
+| `l=r` | Equivalent to point update/query |
+| `l=0` | `prefix(l−1)` must handle boundary |
+| `r=n−1` | Dual BIT must not cancel beyond n |
+| `delta=0` | Logical data unchanged |
+| `Set(0)` | Must recognize assigning 0 via `hasAssign` |
+| Negative values | Min/max/sum accurate |
+| Disjoint ranges | Do not affect each other |
+| Nested/overlapping ranges | Tags compose accurately |
+| `l<0`, `r≥n`, `l>r` | Explicitly rejected |
+| Null/empty array | Explicitly rejected |
+| `long` overflow | Enforce input contract or overflow checks |
 
 ---
 
-## 17. Những lỗi thường gặp
+## 17. Common mistakes
 
-1. **Nhầm 0-based và 1-based** trong BIT.
-2. **Nhầm đoạn đóng [l,r] với [l,r)**.
-3. **Dùng `pref[r]−pref[l]` cho [l,r]**, bỏ mất a[r].
-4. **Quên pref[0]=0**.
-5. **Dùng prefix cũ sau update**.
-6. **Cho rằng difference array tự trả range sum online O(1)**.
-7. **Quên d[r+1]−=delta nếu r+1<n**.
-8. **Ghi d[n] khi r=n−1**, vượt mảng.
-9. **Nhầm point add với point set**.
-10. **Tưởng một BIT point add/range sum tự cho range add O(log n)**.
-11. **Hai BIT dùng r+1 thay r+2 trong index BIT hủy**.
-12. **Thiếu nhân t trong `S(t)=tB1−B2`**.
-13. **Nhầm hệ số `l·d` và `(r+1)·d` của B2**.
-14. **Gọi hai BIT sum là cấu trúc range min/max động**, không đúng.
-15. **Coi gán từng điểm bằng Fenwick là gán đoạn O(log n)**.
-16. **Gán đoạn không xóa addTag cũ**.
-17. **Cộng sau gán không tăng assignTag**.
-18. **Dùng assignTag=0 làm dấu "không có thẻ"**, sai với Set(0).
-19. **Đẩy thẻ xuống con sai thứ tự**.
-20. **Quên cập nhật thống kê nút khi đặt lazy**, full-cover query sai.
-21. **Quên push trước khi query đi vào con**.
-22. **Quên pull sau khi update con**.
-23. **Đảo thứ tự gộp với phép không giao hoán**, như nối chuỗi.
-24. **Tưởng mọi monoid hỗ trợ cùng một lazy range add**, không đúng.
-25. **Dùng minPrefix bằng cách trừ hai min prefix**, không hợp lệ.
-26. **Dùng sparse table tĩnh cho mảng động mà không xây lại**.
-27. **Lấy tổng hai khoảng sparse table chồng nhau**, đếm trùng.
-28. **Đổi thứ tự ngữ nghĩa của query/update khi làm offline**.
-29. **Tưởng Mo chuẩn hỗ trợ update theo thời gian**.
-30. **Không đếm bộ nhớ O(n) của nhiều mảng `4n` trong segment tree**.
-31. **Không kiểm soát overflow long**, kể cả nhân value*len.
-32. **Không kiểm tra l>r, l<0, r≥n**.
-33. **Chỉ test sum mà không test min/max**.
-34. **Không dùng oracle độc lập trên các case nhỏ**.
-35. **Chỉ test update không chồng lấn**, bỏ lỗi lazy.
-36. **Cho rằng toàn bộ chương trình O(n) dù constructor hai BIT dựng bằng n lần O(log n)**.
-37. **Tuyên bố không cần lazy cho range assign O(log n)** mà cập nhật từng lá.
-38. **Nhầm O(log n) update với O(1)** khi n lớn.
-39. **Quên xử lý n=1 hoặc mảng rỗng**, gây lỗi đệ quy.
-40. **Đưa kết quả Min/Max bằng sentinel long mà không xét các giá trị cực trị thật**.
+1. **Confusing 0-based and 1-based** in BIT.
+2. **Confusing closed `[l,r]` with `[l,r)`**.
+3. **Using `pref[r]−pref[l]` for `[l,r]`**, dropping `a[r]`.
+4. **Forgetting `pref[0]=0`**.
+5. **Using stale prefixes after updates**.
+6. **Assuming difference arrays give O(1) online range sums**.
+7. **Forgetting `d[r+1]−=delta` when `r+1<n`**.
+8. **Writing `d[n]` when `r=n−1`**, out-of-bounds access.
+9. **Confusing point add with point set**.
+10. **Assuming one point-add/range-sum BIT gives O(log n) range add**.
+11. **Using `r+1` instead of `r+2` as the canceling BIT index in dual BIT**.
+12. **Forgetting to multiply by `t` in `S(t)=tB1−B2`**.
+13. **Mixing up `l·d` and `(r+1)·d` coefficients in B2**.
+14. **Calling dual-BIT sum a dynamic range min/max structure**—incorrect.
+15. **Calling point-by-point assignment in Fenwick an O(log n) range assign**.
+16. **Range assign failing to clear old `addTag`**.
+17. **Add after assign failing to increment `assignTag`**.
+18. **Using `assignTag=0` to mean "no tag"**, breaking `Set(0)`.
+19. **Pushing tags to children in the wrong order**.
+20. **Forgetting to update node summaries when setting lazy tags**, breaking full-cover queries.
+21. **Forgetting `push` before descending into a child on query**.
+22. **Forgetting `pull` after updating children**.
+23. **Reversing merge order on noncommutative operations**, such as string concatenation.
+24. **Assuming every monoid supports the same lazy range add**—incorrect.
+25. **Computing `minPrefix` by subtracting two prefix minimums**—invalid.
+26. **Using a static sparse table on a dynamic array without rebuilding**.
+27. **Summing two overlapping sparse table ranges**, double-counting.
+28. **Changing semantic order of queries/updates in offline processing**.
+29. **Assuming standard Mo's supports updates over time**.
+30. **Ignoring O(n) memory overhead of multiple `4n` arrays in a segment tree**.
+31. **Not guarding `long` overflow**, including `value*len` multiplication.
+32. **Not validating `l>r`, `l<0`, `r≥n`**.
+33. **Testing only `sum` without testing `min`/`max`**.
+34. **Skipping independent oracles on small cases**.
+35. **Testing only non-overlapping updates**, missing lazy bugs.
+36. **Claiming the entire program is O(n) while the dual-BIT constructor does n O(log n) adds**.
+37. **Claiming O(log n) range assign without lazy propagation** while updating every leaf.
+38. **Confusing O(log n) updates with O(1)** for large n.
+39. **Omitting `n=1` or empty-array handling**, causing recursion bugs.
+40. **Returning `long` sentinel values for Min/Max without accounting for real extreme values**.
 
 ---
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-check exercises
 
-### Bài 1
-Phân biệt pointAdd, pointSet, rangeAdd và rangeAssign.
+### Exercise 1
+Distinguish `pointAdd`, `pointSet`, `rangeAdd`, and `rangeAssign`.
 
-### Bài 2
-Với mảng `[2,1,3,4,5]`, viết prefix array dài 6.
+### Exercise 2
+For array `[2,1,3,4,5]`, write the length-6 prefix array.
 
-### Bài 3
-Tính tổng [1,3] bằng prefix sum.
+### Exercise 3
+Compute the sum of `[1,3]` using prefix sums.
 
-### Bài 4
-Vì sao point update ảnh hưởng nhiều giá trị prefix?
+### Exercise 4
+Why does a point update affect many prefix values?
 
-### Bài 5
-Định nghĩa difference array.
+### Exercise 5
+Define the difference array.
 
-### Bài 6
-Cộng đoạn [l,r] bằng difference array phải sửa những vị trí nào?
+### Exercise 6
+Which positions must be modified to add to range `[l,r]` via a difference array?
 
-### Bài 7
-Cộng 2 vào [1,3] của mảng ban đầu cho dãy nào?
+### Exercise 7
+What sequence results from adding 2 to `[1,3]` on the initial array?
 
-### Bài 8
-Vì sao difference array thích hợp xử lý offline?
+### Exercise 8
+Why are difference arrays suited for offline processing?
 
-### Bài 9
-Viết công thức lowbit(i) của BIT.
+### Exercise 9
+Write the `lowbit(i)` formula for a BIT.
 
-### Bài 10
-BIT[i] 1-based lưu tổng đoạn nào?
+### Exercise 10
+Which range sum does 1-based `BIT[i]` store?
 
-### Bài 11
-Vì sao pointAdd trong BIT đi lên theo i+=lowbit(i)?
+### Exercise 11
+Why does `pointAdd` in a BIT ascend via `i+=lowbit(i)`?
 
-### Bài 12
-Viết range sum từ hai prefix.
+### Exercise 12
+Write range sum in terms of two prefixes.
 
-### Bài 13
-Một BIT trên a hỗ trợ cặp update/query nào?
+### Exercise 13
+Which update/query pair does a single BIT over `a` support?
 
-### Bài 14
-Hai BIT lưu những tổng theo sai phân nào?
+### Exercise 14
+Which difference sums do two BITs store?
 
-### Bài 15
-Suy ra `S(t)=t·B1.prefix(t)−B2.prefix(t)`.
+### Exercise 15
+Derive `S(t)=t·B1.prefix(t)−B2.prefix(t)`.
 
-### Bài 16
-Khi range add [l,r] ở 0-based, update BIT tại hai vị trí 1-based nào?
+### Exercise 16
+When range-adding `[l,r]` in 0-based indexing, which two 1-based BIT positions are updated?
 
-### Bài 17
-Vì sao hai BIT không tự cho range min?
+### Exercise 17
+Why don't two BITs automatically give range min?
 
-### Bài 18
-Quy tắc gộp sum/min/max từ hai nút con?
+### Exercise 18
+What are the merge rules for sum/min/max from two child nodes?
 
-### Bài 19
-Lazy propagation hoãn điều gì?
+### Exercise 19
+What does lazy propagation defer?
 
-### Bài 20
-Khi cộng d vào đoạn dài len, cập nhật sum/min/max ra sao?
+### Exercise 20
+When adding d to a range of length `len`, how do sum/min/max update?
 
-### Bài 21
-Khi gán v vào đoạn dài len, cập nhật sum/min/max ra sao?
+### Exercise 21
+When assigning v to a range of length `len`, how do sum/min/max update?
 
-### Bài 22
-Vì sao gán sau cộng phải xóa addTag?
+### Exercise 22
+Why must assigning after adding clear `addTag`?
 
-### Bài 23
-Set(5) rồi Add(3) cho tag gì?
+### Exercise 23
+What tag results from `Set(5)` followed by `Add(3)`?
 
-### Bài 24
-Add(9) rồi Set(2) cho tag gì?
+### Exercise 24
+What tag results from `Add(9)` followed by `Set(2)`?
 
-### Bài 25
-Vì sao trước query một phần đoạn phải push?
+### Exercise 25
+Why must we `push` before querying part of a range?
 
-### Bài 26
-Độ phức tạp của range add/assign/query trên lazy segment tree?
+### Exercise 26
+What is the complexity of range add/assign/query on a lazy segment tree?
 
-### Bài 27
-Sau pointAdd(2,5), tổng [1,3] của ví dụ là bao nhiêu?
+### Exercise 27
+After `pointAdd(2,5)` in the example, what is the sum of `[1,3]`?
 
-### Bài 28
-Sau rangeAdd(1,3,2), mảng là gì?
+### Exercise 28
+After `rangeAdd(1,3,2)`, what is the array?
 
-### Bài 29
-Sau rangeAssign(0,2,7), tổng và min/max toàn mảng là gì?
+### Exercise 29
+After `rangeAssign(0,2,7)`, what are the total sum and overall min/max?
 
-### Bài 30
-Sau pointSet(4,-1), min/max đoạn [3,4] là gì?
+### Exercise 30
+After `pointSet(4,-1)`, what are min/max of `[3,4]`?
 
-### Bài 31
-Monoid yêu cầu phép gộp có tính chất gì?
+### Exercise 31
+What property does a monoid require for its merge operation?
 
-### Bài 32
-Cho ví dụ phép gộp kết hợp nhưng không giao hoán.
+### Exercise 32
+Give an example of an associative but noncommutative merge operation.
 
-### Bài 33
-Tại sao sparse table cho min O(1) có thể ghép hai đoạn chồng nhau?
+### Exercise 33
+Why can an O(1) min sparse table combine two overlapping segments?
 
-### Bài 34
-Khi nào difference array và prefix cuối thích hợp hơn lazy segment tree?
+### Exercise 34
+When are a difference array and final prefix better than a lazy segment tree?
 
-### Bài 35
-Nêu một test phát hiện lỗi gán sau cộng.
+### Exercise 35
+Give a test case that catches an "assign after add" bug.
 
-### Bài 36
-Vì sao không được gom update lên đầu khi query ở các thời điểm khác nhau?
+### Exercise 36
+Why can't updates be moved to the front when queries occur at different points in time?
 
-### Bài 37
-Với một phần tử −3, Set(0) rồi Add(5), sum/min/max bằng bao nhiêu?
+### Exercise 37
+With a single element `−3`, after `Set(0)` then `Add(5)`, what are sum/min/max?
 
-### Bài 38
-Tại sao hai BIT vẫn cho range sum O(log n) dù cần hai prefix?
+### Exercise 38
+Why do two BITs still achieve O(log n) range sum despite needing two prefixes?
 
-### Bài 39
-Nếu cần range assign và min/max nhưng không cần sum, nên dùng hai BIT sum không?
+### Exercise 39
+If you need range assign and min/max without sum, should you use two sum BITs?
 
-### Bài 40
-Những phép toán nào trên long có thể overflow trong mã demo?
+### Exercise 40
+Which `long` operations can overflow in the demo code?
 
-### Đáp án gợi ý
+### Suggested answers
 
-1. PointAdd cộng vào một phần tử; pointSet gán một phần tử; rangeAdd cộng mọi phần tử đoạn; rangeAssign gán mọi phần tử đoạn.
+1. `pointAdd` increments one element; `pointSet` assigns one element; `rangeAdd` increments every element in a range; `rangeAssign` assigns every element in a range.
 2. `[0,2,3,6,10,15]`.
 3. `pref[4]−pref[1]=10−2=8`.
-4. Mọi prefix chứa vị trí được sửa đều phải thay đổi.
-5. `d[0]=a[0]`, `d[i]=a[i]−a[i−1]` với i>0.
-6. `d[l]+=v` và nếu r+1<n thì `d[r+1]−=v`.
+4. Every prefix containing the modified index must change.
+5. `d[0]=a[0]`, `d[i]=a[i]−a[i−1]` for `i>0`.
+6. `d[l]+=v` and, if `r+1<n`, `d[r+1]−=v`.
 7. `[2,3,5,6,5]`.
-8. Một update O(1), khôi phục mảng cuối O(n) sau tất cả update.
+8. O(1) per update, O(n) to reconstruct the final array after all updates.
 9. `i&(-i)`.
 10. `[i−lowbit(i)+1,i]`.
-11. Đi qua đúng các nút có đoạn quản lý chứa vị trí cập nhật.
+11. Visits precisely the nodes whose managed ranges include the updated position.
 12. `sum(l,r)=prefix(r)−prefix(l−1)`.
 13. Point add + range sum.
-14. BIT1 lưu d[j], BIT2 lưu j·d[j].
+14. BIT1 stores `d[j]`, BIT2 stores `j·d[j]`.
 15. `S(t)=\sum_{j<t}(t-j)d[j]=t\sum_{j<t}d[j]−\sum_{j<t}j d[j]`.
-16. `l+1` và `r+2` (nếu r+1<n).
-17. Min không có phép nghịch đảo prefix như cộng/trừ.
-18. Sum cộng, min lấy min, max lấy max.
-19. Hoãn truyền update từ nút phủ trọn xuống các con, không hoãn sửa thống kê nút.
+16. `l+1` and `r+2` (if `r+1<n`).
+17. Min lacks an inverse like addition/subtraction for prefixes.
+18. Sum adds, min takes min, max takes max.
+19. Defers pushing updates from a fully covered node down to its children, not deferring updating the node's own summaries.
 20. `sum+=d·len, min+=d, max+=d`.
 21. `sum=v·len, min=max=v`.
-22. Vì Set ghi đè những phép cộng xảy ra trước Set.
-23. Set(8).
-24. Set(2).
-25. Con có thể còn cũ so với lazy tag ở cha.
-26. O(log n) mỗi thao tác; build O(n).
-27. 13.
+22. Because `Set` overwrites additions that occurred before `Set`.
+23. `Set(8)`.
+24. `Set(2)`.
+25. Children may be stale relative to the parent's lazy tag.
+26. O(log n) per operation; O(n) build.
+27. `13`.
 28. `[2,3,10,6,5]`.
-29. Mảng `[7,7,7,6,5]`; tổng 32; min 5, max 7.
-30. Min −1, max 6.
-31. Kết hợp và có phần tử đơn vị.
-32. Nối chuỗi hoặc nhân ma trận.
-33. Min idempotent: `min(x,x)=x`.
-34. Khi mọi cập nhật cộng đoạn đều đến trước mọi truy vấn và chỉ cần mảng cuối.
-35. `add(0,3,+10)` rồi `assign(1,2,5)` với `[1,2,3,4]` phải cho tổng 35.
-36. Vì mỗi query phải phản ánh trạng thái tại thời điểm của nó.
-37. Sum=min=max=5.
-38. Mỗi BIT prefix tốn O(log n); số lần gọi hằng số vẫn O(log n).
-39. Không, lazy segment tree với aggregate extrema và tag gán phù hợp hơn.
-40. Tổng, phép nhân delta·len, hiệu tạo delta của pointSet và các phép cộng tag có thể overflow.
+29. Array `[7,7,7,6,5]`; sum `32`; min `5`, max `7`.
+30. Min `−1`, max `6`.
+31. Associativity and an identity element.
+32. String concatenation or matrix multiplication.
+33. Min is idempotent: `min(x,x)=x`.
+34. When all range-add updates precede all queries and only the final array is needed.
+35. `add(0,3,+10)` then `assign(1,2,5)` on `[1,2,3,4]` must yield sum `35`.
+36. Because each query must reflect the state at its own timestamp.
+37. `Sum=min=max=5`.
+38. Each BIT prefix takes O(log n); a constant number of calls remains O(log n).
+39. No; a lazy segment tree with extrema aggregates and an assign tag is more suitable.
+40. Sums, `delta·len` multiplication, `pointSet` delta subtraction, and tag additions can overflow.
 
 ---
 
-## Ghi nhớ
+## Key Takeaways
 
-Đừng chọn cấu trúc dữ liệu chỉ vì có từ "range query"; hãy xác định **loại cập nhật** và **loại tổng hợp** trước:
+Do not pick a data structure merely because you see "range query"; identify the **update type** and **aggregate type** first:
 
-- **Prefix sum:** query tổng đoạn O(1) khi không có cập nhật.
-- **Difference array:** cộng đoạn O(1) và khôi phục O(n) khi update có thể xử lý offline.
-- **Fenwick một BIT:** point add + range sum O(log n).
-- **Hai Fenwick:** range add + range sum O(log n), nhưng không có range assign O(log n) theo cách này.
-- **Lazy segment tree:** range add, range assign và truy vấn sum/min/max đều O(log n).
+- **Prefix sum:** O(1) range sum queries when there are no updates.
+- **Difference array:** O(1) range add and O(n) reconstruction when updates can be processed offline.
+- **Single-BIT Fenwick:** O(log n) point add + range sum.
+- **Dual Fenwick:** O(log n) range add + range sum, but no O(log n) range assign this way.
+- **Lazy segment tree:** O(log n) for range add, range assign, and sum/min/max queries.
 
-Hai công thức cần nhớ:
+Two formulas to remember:
 
 \[
 \boxed{S(t)=t\cdot B1.prefix(t)-B2.prefix(t)}
 \]
 
-và:
+and:
 
 \[
 \boxed{
@@ -1761,4 +1761,4 @@ Set(v):\ (sum,min,max)\gets(v\cdot len,v,v).
 }
 \]
 
-**Gán sau cộng** xóa các cộng cũ; **cộng sau gán** cộng vào giá trị đang chờ gán. Mọi triển khai phải xác định 0-based/1-based, [l,r] đóng hay nửa mở, ranh giới r=n−1, dữ liệu âm, các phép overflow và cách test độc lập bằng mảng nhỏ.
+**Assign after add** clears older additions; **add after assign** adds to the pending assigned value. Every implementation must specify 0-based/1-based indexing, closed `[l,r]` vs. half-open ranges, the `r=n−1` boundary, negative data, overflow risks, and independent testing on small arrays.

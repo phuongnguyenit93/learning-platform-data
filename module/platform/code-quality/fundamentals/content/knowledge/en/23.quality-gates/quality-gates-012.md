@@ -1,118 +1,118 @@
-# Bảo đảm cổng không thể thay thế toàn bộ trách nhiệm rà soát
+# Ensuring Gates Never Replace Full Review Responsibility
 
-Một pull request đã vượt qua build, unit test, kiểm tra coverage và static analysis. Dashboard hiển thị **Quality Gate: PASS**. Tuy nhiên, người review vẫn cần hỏi: thay đổi có thực hiện đúng yêu cầu không, có làm lộ dữ liệu của tenant khác không, khi dịch vụ thanh toán timeout thì trạng thái đơn hàng ra sao, và người vận hành có thể khôi phục hệ thống không?
+A pull request has passed the build, unit tests, coverage checks, and static analysis. The dashboard shows **Quality Gate: PASS**. Still, reviewers must ask: does the change actually fulfill requirements, could it expose another tenant's data, what happens to order state if the payment service times out, and can operators recover the system?
 
-Một cổng chất lượng (*quality gate*) giúp áp dụng những điều kiện có thể kiểm tra một cách nhất quán trước khi merge hoặc phát hành. Nhưng công cụ chỉ đánh giá **các quy tắc và đầu vào đã được cấu hình**. Nó không tự hiểu đầy đủ ý định nghiệp vụ, mọi bối cảnh kiến trúc, đánh đổi thiết kế hoặc tác động của một thay đổi tới người dùng. Vì vậy, **PASS là bằng chứng cần thiết trong quy trình, không phải sự thay thế cho trách nhiệm rà soát của con người**.
+A **quality gate** enforces verifiable conditions consistently before merging or releasing. Yet tools only evaluate **configured rules and inputs**. They do not fully grasp business intent, architectural context, design trade-offs, or user impact. Therefore, **PASS is necessary evidence in the process, never a replacement for human review responsibility**.
 
-Trong chương **Cổng chất lượng** của module **CODE_QUALITY_FUNDAMENTALS**, bài học này giúp hiểu cách duy trì mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Một quy trình tốt kết hợp kiểm tra tự động với code review có trách nhiệm: máy thực hiện những kiểm tra lặp lại, định lượng được; reviewer đánh giá ngữ nghĩa, bối cảnh và các rủi ro mà công cụ không thể kết luận đầy đủ.
+In the **Quality Gates** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, this lesson explains how to keep source code **reliable, understandable, and changeable**. A strong process pairs automated checks with accountable code review: machines run repeatable, quantifiable checks; reviewers assess semantics, context, and risks tools cannot fully conclude.
 
-> Cổng chất lượng trả lời “những điều kiện đã định nghĩa có đạt không?”. Review còn phải trả lời “thay đổi này có đúng, phù hợp và an toàn trong hệ thống cụ thể không?”.
+> Quality gates answer "do the defined conditions pass?". Review must also answer "is this change right, fitting, and safe in this specific system?".
 
-## 1. Cổng chất lượng là gì?
+## 1. What Is a Quality Gate?
 
-**Quality gate** là một tập điều kiện được dùng để quyết định một thay đổi, nhánh mã hoặc artifact có đủ tiêu chuẩn đi tiếp trong quy trình hay không. Cổng thường chạy trong CI/CD và tổng hợp kết quả từ nhiều bước kiểm tra.
+A **quality gate** is a set of conditions used to decide whether a change, branch, or artifact qualifies to move forward in the process. Gates typically run in CI/CD and aggregate outcomes from multiple checks.
 
-Ví dụ, một cổng có thể yêu cầu:
+For example, a gate might require:
 
-- Dự án biên dịch thành công.
-- Bộ unit test bắt buộc không thất bại.
-- Không có lỗi nghiêm trọng mới từ static analysis.
-- Không có lỗ hổng dependency vượt ngưỡng chính sách.
-- Mã mới đáp ứng mức coverage đã thống nhất.
-- Artifact được tạo đúng và có thể truy vết về commit.
-- Các kiểm tra bảo mật và cấu hình bắt buộc đã hoàn tất.
+- Project compiles successfully.
+- Mandatory unit tests do not fail.
+- Zero new critical errors from static analysis.
+- Zero dependency vulnerabilities exceeding policy thresholds.
+- New code meets agreed coverage levels.
+- Artifacts are produced cleanly and trace back to commits.
+- Required security and configuration checks completed.
 
-Khi một điều kiện không đạt, pipeline có thể chặn merge, chặn tạo bản phát hành hoặc yêu cầu người có thẩm quyền xử lý ngoại lệ. Cổng là **cơ chế thực thi chính sách kỹ thuật**, không phải một đánh giá toàn diện về giá trị của thay đổi.
+When a condition fails, pipelines can block merges, block release creation, or require authorized exception handling. A gate is a **technical policy-enforcement mechanism**, not a comprehensive valuation of the change.
 
-### 1.1. Phân biệt các khái niệm liên quan
+### 1.1. Distinguishing Related Concepts
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **CI check** | Một bước kiểm tra cụ thể | Chạy lệnh build/test |
-| **Quality gate** | Tập điều kiện quyết định có được đi tiếp | Build xanh, test đạt, không có blocker mới |
-| **Dashboard** | Hiển thị trạng thái và xu hướng | Số cảnh báo theo module |
-| **Code review** | Con người xem xét tính đúng, thiết kế, bối cảnh và rủi ro | Reviewer phát hiện thiếu kiểm tra quyền |
-| **Approval rule** | Quy định ai phải xem xét hoặc chấp thuận | Cần một maintainer của module |
-| **Release approval** | Quyết định phát hành theo bối cảnh vận hành | Người trực vận hành xác nhận rollout |
+| **CI check** | A single verification step | Running build/test commands |
+| **Quality gate** | Set of conditions deciding whether to advance | Green build, tests passing, zero new blockers |
+| **Dashboard** | Displays status and trends | Warning counts by module |
+| **Code review** | Human evaluation of correctness, design, context, and risks | Reviewer catches missing authorization check |
+| **Approval rule** | Defines who must review or approve | Requires one module maintainer |
+| **Release approval** | Release decision based on operational context | On-call operator confirms rollout readiness |
 
-Một dashboard xanh không tự động chứng minh nhánh được bảo vệ đúng. Một CI check chạy thành công cũng chưa chắc đã được quality gate bắt buộc. Cần phân biệt **có chạy**, **có báo kết quả** và **kết quả đó có thực sự chặn tiến trình hay không**.
+A green dashboard does not automatically prove a branch is properly protected. A passing CI check might not yet be enforced as mandatory by the quality gate. Distinguish **ran**, **reported**, and **actually blocks progression**.
 
-### 1.2. Cổng kiểm tra điều kiện, không hiểu toàn bộ chất lượng
+### 1.2. Gates Check Conditions, Not Holistic Quality
 
-Giả sử dự án đặt ngưỡng coverage 80%. Một PR đạt 82% có thể vượt cổng. Nhưng nếu test chỉ gọi phương thức rồi kiểm tra **assertNotNull**, coverage cao vẫn có thể bỏ sót lỗi tại ngưỡng nghiệp vụ. Ngược lại, một module xử lý thuật toán số học khó có thể có bộ test rất tốt với coverage thấp hơn một ngưỡng chung không phù hợp.
+Suppose a project sets an 80% coverage threshold. A PR hitting 82% passes the gate. Yet if tests merely invoke methods and call **assertNotNull**, high coverage still misses bugs at business thresholds. Conversely, a complex numerical algorithm module might have excellent tests with coverage below an ill-fitting blanket threshold.
 
-Chỉ số là **đại diện cho một thuộc tính**, không phải thuộc tính chất lượng hoàn chỉnh. Reviewer cần hiểu cổng đang đo điều gì và giới hạn của phép đo đó.
+Metrics are **proxies for one attribute**, not complete code quality. Reviewers must understand what the gate measures and the limits of that measurement.
 
-## 2. Máy kiểm tra điều gì tốt, con người cần xem điều gì?
+## 2. What Do Machines Check Well vs. What Humans Must Inspect?
 
-Một cách phân chia trách nhiệm hữu ích:
+A helpful division of responsibility:
 
-| Tự động hóa phù hợp | Review của con người cần đánh giá |
+| Well-Suited for Automation | Requiring Human Review |
 | --- | --- |
-| Biên dịch, dependency resolution, định dạng theo rule | Thay đổi có giải quyết đúng vấn đề và đúng phạm vi không? |
-| Chạy test đã định nghĩa | Oracle của test có phản ánh yêu cầu thật không? |
-| Static analysis và một số luồng dữ liệu | Cảnh báo có áp dụng trong bối cảnh cụ thể? Có đường đi nào công cụ không mô hình hóa? |
-| Coverage, mutation score nếu có | Các ca test có kiểm tra đúng điều quan trọng hay chỉ chạy qua dòng mã? |
-| Quét dependency và cấu hình theo policy | Thành phần có thực sự được triển khai, khai thác theo cách nào, rủi ro được giảm thiểu ra sao? |
-| Kiểm tra license, secret, artifact metadata | Quyết định sử dụng thư viện hoặc dữ liệu có phù hợp sản phẩm và tổ chức không? |
-| Kiểm tra schema, migration script theo rule | Thứ tự rollout, dữ liệu cũ và rollback/fix-forward có an toàn không? |
-| Kiểm tra format, schema API ở mức cấu trúc | Ngữ nghĩa API, khả năng tương thích và trải nghiệm caller có bị thay đổi không? |
+| Compilation, dependency resolution, rule-based formatting | Does the change solve the right problem within the right scope? |
+| Running defined tests | Do test oracles reflect real requirements? |
+| Static analysis and selected data flows | Does the warning apply in context? Are there unmodeled paths? |
+| Coverage, mutation scores if available | Do tests verify critical outcomes or merely step through lines? |
+| Policy-based dependency and config scans | Is the component actually deployed, how is it reachable, how is risk mitigated? |
+| License, secret, and artifact metadata checks | Does library or data usage align with product and organizational policy? |
+| Rule-based schema and migration script checks | Are rollout order, legacy data, and rollback/fix-forward safe? |
+| Structural API format and schema checks | Did API semantics, compatibility, or caller experience shift? |
 
-Máy có lợi thế ở tính lặp lại: cùng rule có thể áp dụng cho mọi PR và không phụ thuộc việc reviewer có nhớ từng chi tiết hay không. Con người có lợi thế ở việc kết nối yêu cầu, kiến trúc, dữ liệu, người dùng và những hệ quả không thể biểu diễn hết thành rule.
+Machines excel at repeatability: identical rules run on every PR regardless of whether reviewers remember each detail. Humans excel at connecting requirements, architecture, data, users, and consequences that cannot be fully codified as rules.
 
-**Không nên giao cho reviewer việc kiểm tra thủ công mọi quy tắc định dạng hoặc chạy đi chạy lại cùng một lệnh test** nếu pipeline có thể tự động hóa đáng tin cậy. Cũng không nên giao cho một con số coverage quyết định thay reviewer rằng thiết kế đã tốt.
+**Never burden reviewers with manually checking formatting rules or re-running routine commands** when pipelines can automate them reliably. Equally, never let a coverage score tell reviewers a design is good.
 
-## 3. Những lớp thường có trong quality gate
+## 3. Typical Layers in a Quality Gate
 
-Không phải dự án nào cũng cần tất cả điều kiện dưới đây. Hãy chọn dựa trên loại sản phẩm, mức rủi ro, khả năng của công cụ và chi phí bảo trì.
+Not every project needs every condition below. Choose based on product type, risk level, tooling capability, and maintenance cost.
 
-### 3.1. Build và kiểm tra tính hợp lệ cơ bản
+### 3.1. Builds and Basic Validity Checks
 
-Build giúp xác nhận mã có thể được biên dịch, dependency có thể resolve và các bước đóng gói đã cấu hình hoàn tất.
+Builds verify code compiles, dependencies resolve, and configured packaging completes.
 
-Với dự án Gradle Java, một bước minh họa:
+For a Gradle Java project, an illustrative step:
 
 ~~~bash
 ./gradlew clean check
 ~~~
 
-Lệnh trên chỉ chạy những task được build định nghĩa và nối vào check; nó không tự đảm bảo mọi module, source set hoặc profile đều được bao phủ nếu cấu hình dự án bỏ sót chúng.
+This runs tasks defined in the build and wired to `check`; it does not guarantee all modules, source sets, or profiles are covered if project config omits them.
 
-Reviewer vẫn cần kiểm tra:
+Reviewers still check:
 
-- Module nào được build và module nào bị bỏ qua?
-- Có dùng đúng JDK, compiler flags và phiên bản dependency không?
-- Test nào không chạy do profile hoặc điều kiện môi trường?
-- Artifact có chứa đúng class, resource và metadata cần phát hành không?
-- Có bước build nào bị cache hoặc skip khiến kết quả không phản ánh source mới?
+- Which modules built and which were skipped?
+- Were the right JDK, compiler flags, and dependency versions used?
+- Which tests skipped due to profiles or environment flags?
+- Does the artifact hold the right classes, resources, and release metadata?
+- Were any build steps cached or skipped, making results stale relative to new source?
 
-### 3.2. Unit test, integration test và contract test
+### 3.2. Unit, Integration, and Contract Tests
 
-Các test tự động có thể là điều kiện gate, nhưng loại test phải phù hợp rủi ro:
+Automated tests can gate merges, provided test types match risks:
 
-- **Unit test:** kiểm tra quy tắc nhỏ, thường chạy nhanh và cô lập.
-- **Integration test:** kiểm tra tương tác giữa module, DB, queue hoặc dịch vụ ngoài trong môi trường kiểm soát.
-- **Contract test:** kiểm tra giao thức mà một bên cung cấp và bên tiêu thụ cùng phụ thuộc.
-- **End-to-end test:** kiểm tra luồng qua nhiều thành phần, thường tốn thời gian và nhạy với môi trường hơn.
+- **Unit tests:** test small rules, typically fast and isolated.
+- **Integration tests:** test interactions across modules, DBs, queues, or external services in controlled environments.
+- **Contract tests:** verify protocols relied upon by both providers and consumers.
+- **End-to-end tests:** verify journeys across many components, usually slower and more environment-sensitive.
 
-Không nên lấy số lượng test làm thước đo duy nhất. Một bộ test có nhiều ca sao chép cùng một oracle sai vẫn không bảo vệ được hợp đồng.
+Never treat test count as the sole measure. A suite full of cases copying the same wrong oracle fails to protect contracts.
 
-### 3.3. Static analysis và quy ước mã
+### 3.3. Static Analysis and Code Conventions
 
-Checkstyle, PMD, SpotBugs hoặc các công cụ tương tự có thể phát hiện những nhóm vấn đề khác nhau. Cổng có thể đặt điều kiện với:
+Checkstyle, PMD, SpotBugs, or similar tools catch distinct issue groups. Gates can constrain:
 
-- Lỗi biên dịch hoặc cảnh báo được xem là nghiêm trọng.
-- Vi phạm rule bắt buộc về mã nguồn.
-- Một số mẫu lỗi null, resource leak, sử dụng API không an toàn.
-- Cảnh báo mới trong mã được thay đổi.
+- Compiler errors or warnings deemed critical.
+- Violations of mandatory source rules.
+- Certain null patterns, resource leaks, or unsafe API usage.
+- New warnings in changed code.
 
-Kết quả phụ thuộc **phiên bản công cụ, bộ rule, classpath, source set, cấu hình và phạm vi quét**. Nếu cổng không chạy trên module vừa thay đổi, trạng thái PASS không tạo bằng chứng cho module đó.
+Results depend on **tool version, rulesets, classpath, source sets, config, and scan scope**. If the gate did not scan the modified module, PASS yields zero evidence for that module.
 
-### 3.4. Coverage và chất lượng test
+### 3.4. Coverage and Test Quality
 
-Coverage có thể đo dòng, nhánh hoặc các đơn vị khác tùy công cụ. Nó giúp tìm vùng chưa được thực thi trong test, nhưng không trực tiếp cho biết assertion có đúng hay không.
+Coverage measures lines, branches, or other units per tool. It helps spot unexecuted code during tests without directly telling whether assertions are right.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -122,7 +122,7 @@ void quoteReturnsSomething() {
 }
 ~~~
 
-Test này có thể thực thi nhiều dòng mã, nhưng chưa xác minh subtotal, phí vận chuyển, tổng tiền hoặc ngưỡng. Một test có oracle cụ thể hơn:
+This test executes many lines yet verifies neither subtotal, shipping fee, payable total, nor thresholds. A test with a sharper oracle:
 
 ~~~java
 @Test
@@ -136,354 +136,354 @@ void regularCustomerGetsFreeShippingAtThreshold() {
 }
 ~~~
 
-Coverage là một **tín hiệu về mức thực thi**, còn test assertions và chất lượng oracle mới cho biết các kết quả nào đã được xác minh.
+Coverage is an **execution signal**, whereas test assertions and oracle quality reveal which outcomes were truly verified.
 
-### 3.5. Security, dependency và cấu hình
+### 3.5. Security, Dependencies, and Configuration
 
-Gate có thể chặn:
+Gates can block:
 
-- Secret được phát hiện trong source hoặc artifact.
-- Dependency có lỗ hổng đã biết vượt chính sách.
-- Cấu hình triển khai vi phạm rule bảo mật.
-- Artifact có nguồn gốc hoặc chữ ký không đáp ứng yêu cầu.
-- Những cảnh báo static security analysis ở mức rủi ro được chọn.
+- Secrets detected in source or artifacts.
+- Dependencies with known vulnerabilities exceeding policy.
+- Deployment configs violating security rules.
+- Artifacts failing provenance or signature policies.
+- Static security analysis alerts at selected risk levels.
 
-Nhưng công cụ không thể tự kết luận toàn bộ khả năng khai thác hoặc mức ảnh hưởng nghiệp vụ. Reviewer vẫn cần hỏi thành phần có thực sự được đóng gói và triển khai không, đường dữ liệu có tới điểm rủi ro không, quyền truy cập ra sao và có biện pháp giảm thiểu nào.
+Yet tools cannot conclude full exploitability or business impact alone. Reviewers still ask whether the component is packaged and deployed, whether data reaches the risky point, how permissions work, and what mitigations apply.
 
-### 3.6. Kiểm tra artifact và khả năng truy vết
+### 3.6. Artifact Checks and Traceability
 
-Một build xanh nhưng tạo artifact không xác định được source commit, thiếu SBOM hoặc dùng dependency khác với dependency đã quét có thể làm giảm độ tin cậy của phát hành.
+A green build producing an artifact untraceable to a source commit, lacking an SBOM, or using dependencies differing from scanned ones weakens release reliability.
 
-Các điều kiện có thể gồm:
+Conditions may include:
 
-- Artifact được gắn commit/version rõ ràng.
-- Dependency được khóa hoặc resolve theo chính sách đã chọn.
-- SBOM hoặc manifest thành phần được tạo nếu quy trình yêu cầu.
-- Artifact đã quét chính là artifact sẽ phát hành.
-- Kết quả kiểm tra có thể truy về lần build và cấu hình tương ứng.
+- Artifacts tagged clearly with commit/version.
+- Dependencies locked or resolved per chosen policy.
+- SBOM or component manifests generated if process requires.
+- Scanned artifact equals the exact artifact released.
+- Check results trace back to the matching build and config.
 
-Đây là kiểm tra **tính toàn vẹn và khả năng truy vết của chuỗi build**. Nó không thay thế việc review thay đổi nghiệp vụ.
+This checks **build-chain integrity and traceability**. It does not replace reviewing business changes.
 
-## 4. Những điều quality gate không thể tự kết luận
+## 4. Things Quality Gates Cannot Conclude on Their Own
 
-### 4.1. Không biết yêu cầu nghiệp vụ nếu không có oracle
+### 4.1. Business Requirements Without an Oracle
 
-Một static analyzer có thể thấy phép so sánh hợp lệ, kiểu dữ liệu đúng và không có cảnh báo. Nó không thể tự biết chính sách của cửa hàng là **miễn phí từ 500.000 VND** hay **miễn phí trên 500.000 VND**, trừ khi quy tắc ấy được biểu diễn thành kiểm tra cụ thể.
+A static analyzer sees valid comparisons, right types, and zero warnings. It cannot know whether store policy is **free starting at 500,000 VND** or **free strictly above 500,000 VND**, unless that rule is encoded into concrete checks.
 
-Reviewer cần đối chiếu:
+Reviewers must verify against:
 
-- Acceptance criteria và bảng quyết định.
-- Giá trị biên và các trường hợp bị từ chối.
-- Đơn vị, làm tròn, múi giờ hoặc thứ tự ưu tiên nếu có.
-- Khác biệt giữa refactor giữ nguyên hành vi và thay đổi nghiệp vụ.
+- Acceptance criteria and decision tables.
+- Boundary values and rejected cases.
+- Units, rounding, timezones, or precedence rules.
+- Distinction between behavior-preserving refactors and business changes.
 
-### 4.2. Không hiểu đầy đủ bối cảnh kiến trúc
+### 4.2. Full Architectural Context
 
-Một hàm có thể pass mọi test đơn vị nhưng được gọi sai vị trí trong workflow. Ví dụ, service lưu đơn trước khi xác thực quyền truy cập; hàm lưu hoạt động đúng theo hợp đồng cục bộ nhưng trình tự điều phối vi phạm hợp đồng hệ thống.
+A function can pass every unit test yet sit in the wrong place in a workflow. For instance, a service saves an order before verifying authorization; the save function satisfies its local contract while orchestration violates the system contract.
 
-Reviewer cần xem **ranh giới và luồng gọi**:
+Reviewers inspect **boundaries and call flows**:
 
-- Ai gọi phương thức, ai sở hữu transaction?
-- Dữ liệu đã được xác thực và phân quyền trước khi sử dụng chưa?
-- Có side effect nào xảy ra trước khi mọi điều kiện bắt buộc được kiểm tra?
-- Thay đổi có phá module khác, job theo lịch hoặc client bên ngoài?
-- Có phụ thuộc vòng, coupling hoặc trách nhiệm mới đặt sai lớp?
+- Who invokes the method and who owns the transaction?
+- Is data validated and authorized before use?
+- Do side effects happen before mandatory preconditions are checked?
+- Does the change break other modules, scheduled jobs, or external clients?
+- Are new cyclic dependencies, coupling, or misplaced responsibilities introduced?
 
-### 4.3. Không đánh giá đầy đủ chất lượng thiết kế
+### 4.3. Holistic Design Quality
 
-Một gate có thể đo số lượng cảnh báo, độ phức tạp theo công cụ hoặc coverage. Nhưng nó khó kết luận:
+A gate counts warnings, tool complexity, or coverage. Yet it struggles to judge:
 
-- Tên miền và abstraction có phản ánh đúng khái niệm nghiệp vụ không?
-- Một lớp có đang ôm quá nhiều trách nhiệm không?
-- API có dễ sử dụng và khó gọi sai không?
-- Có đang trừu tượng hóa quá sớm hoặc gom hai chính sách độc lập?
-- Thiết kế có hỗ trợ thay đổi sắp tới mà không tạo thêm coupling?
+- Do domain names and abstractions reflect business concepts?
+- Is one class accumulating too many responsibilities?
+- Is the API intuitive and hard to misuse?
+- Are we prematurely abstracting or merging two independent policies?
+- Does the design support upcoming changes without adding coupling?
 
-Các chỉ số có thể chỉ ra **nơi nên xem xét**, còn quyết định thiết kế cần người hiểu hệ thống và mục tiêu sản phẩm.
+Metrics can highlight **places worth inspecting**, while design decisions require humans who understand the system and product goals.
 
-### 4.4. Không chứng minh mọi tình huống runtime
+### 4.4. All Runtime Scenarios
 
-CI thường chạy trên dữ liệu và môi trường kiểm soát. Nó không tự bao phủ tất cả:
+CI runs on controlled data and environments. It does not automatically cover:
 
-- Lịch chạy đồng thời hoặc race condition hiếm.
-- Sự cố mạng, mất kết nối giữa các bước và timeout không xác định kết quả.
-- Cấu hình production thực tế hoặc secret được inject ngoài repository.
-- Tải, dung lượng dữ liệu và hành vi của dependency ở quy mô thật.
-- Dữ liệu lịch sử, client cũ và các hệ thống bên ngoài.
-- Tác động vận hành khi rollout, rollback hoặc khôi phục sau sự cố.
+- Concurrent schedules or rare race conditions.
+- Network partitions, dropped mid-step connections, and ambiguous timeouts.
+- Real production configs or externally injected secrets.
+- Real-scale traffic, data volumes, and dependency behavior.
+- Historical data, legacy clients, and external systems.
+- Operational impact during rollouts, rollbacks, or incident recovery.
 
-Một gate có thể chạy concurrency test, load test hoặc integration test để giảm rủi ro, nhưng mỗi test vẫn có **phạm vi và giới hạn**. Reviewer phải đọc kết quả đúng mức, không diễn giải test xanh thành bảo đảm tuyệt đối.
+Gates can run concurrency, load, or integration tests to reduce risk, yet every test retains **scope and limits**. Reviewers must read results proportionally, never mistaking green tests for absolute guarantees.
 
-## 5. Quality gate và code review cần phối hợp thế nào?
+## 5. How Should Quality Gates and Code Review Collaborate?
 
-Một quy trình hiệu quả để hai cơ chế bổ trợ nhau:
+An effective flow lets both mechanisms reinforce each other:
 
 ~~~text
-Tác giả mở Pull Request
+Author opens Pull Request
           |
           v
- CI chạy build / test / analysis
+ CI runs build / test / analysis
           |
           v
-  Quality gate đánh giá policy
+ Quality gate evaluates policy
           |
-          +---- Không đạt ------> Sửa lỗi hoặc xin ngoại lệ
-          |
-          v
- Reviewer đọc thay đổi và bối cảnh
-          |
-          +---- Có vấn đề ------> Trao đổi / sửa / xác minh
+          +---- Fails ------> Fix bug or request exception
           |
           v
- Đủ điều kiện kỹ thuật + approval
+ Reviewer inspects change and context
+          |
+          +---- Issues found -> Discuss / fix / verify
+          |
+          v
+ Technical criteria + approvals met
           |
           v
        Merge / release
 ~~~
 
-Đây là mô hình khái quát. Trong thực tế CI có thể chạy nhiều lần khi tác giả cập nhật PR, reviewer có thể xem diff trước khi CI xong, và một số kiểm tra phát hành chỉ chạy sau merge. Điều quan trọng là **không được bỏ điều kiện bắt buộc chỉ vì một người đã review**, cũng không được tự động merge chỉ vì gate xanh nếu quy trình yêu cầu approval.
+This is a conceptual model. In practice, CI runs multiple times as the author updates the PR, reviewers may inspect diffs before CI finishes, and some release checks run post-merge. What matters is **never waiving mandatory conditions just because someone reviewed**, and never auto-merging solely because the gate is green when process requires approval.
 
-### 5.1. Trách nhiệm của tác giả
+### 5.1. Author Responsibilities
 
-Tác giả cần:
+Authors must:
 
-- Viết mô tả nêu vấn đề, hành vi trước/sau và phạm vi.
-- Bổ sung test có oracle cho logic mới hoặc thay đổi.
-- Đọc kết quả gate, xử lý cảnh báo do mình tạo ra.
-- Giải thích suppression hoặc ngoại lệ có căn cứ.
-- Chỉ ra rủi ro migration, compatibility, rollout và rollback nếu liên quan.
-- Trả lời nhận xét reviewer bằng bằng chứng hoặc lý do kỹ thuật.
+- Write descriptions stating the problem, before/after behavior, and scope.
+- Add tests with oracles for new or changed logic.
+- Read gate outcomes and fix warnings they introduced.
+- Justify suppressions or exceptions with evidence.
+- Highlight migration, compatibility, rollout, and rollback risks where relevant.
+- Respond to review comments with evidence or technical reasoning.
 
-Không nên coi “CI sẽ bắt lỗi” là lý do để tác giả không tự xem lại diff và test.
+Never treat "CI will catch mistakes" as an excuse to skip reviewing your own diff and tests.
 
-### 5.2. Trách nhiệm của reviewer
+### 5.2. Reviewer Responsibilities
 
-Reviewer cần:
+Reviewers must:
 
-- Kiểm tra thay đổi có đáp ứng yêu cầu và giữ hợp đồng không.
-- Đọc test để đánh giá chất lượng oracle, ca biên và luồng lỗi.
-- Xem thiết kế, phân quyền, dữ liệu, concurrency và side effect theo mức rủi ro.
-- Kiểm tra phạm vi của các kết quả CI và cảnh báo được chấp nhận.
-- Phân biệt lỗi cần chặn với cải tiến không thuộc phạm vi PR.
-- Không phê duyệt chỉ dựa trên số lượng người khác đã approve hoặc trạng thái màu xanh.
+- Check whether changes meet requirements and preserve contracts.
+- Read tests to evaluate oracle quality, boundaries, and error paths.
+- Inspect design, authorization, data, concurrency, and side effects proportionally to risk.
+- Verify the scope of CI results and accepted warnings.
+- Separate blocking bugs from out-of-scope improvements.
+- Never approve solely based on peer approvals or green status badges.
 
-Reviewer không cần lặp lại mọi bước máy đã làm nếu có thể tin cậy kết quả và hiểu phạm vi. Thời gian review nên tập trung vào **những điều cần phán đoán**.
+Reviewers do not need to repeat work machines already performed reliably when scope is clear. Spend review time on **things requiring judgment**.
 
-### 5.3. Trách nhiệm của người duy trì pipeline
+### 5.3. Pipeline Maintainer Responsibilities
 
-Người sở hữu CI và quality policy cần:
+CI and quality-policy owners must:
 
-- Bảo đảm các check bắt buộc thực sự chạy và kết quả không bị bỏ qua.
-- Giữ phiên bản công cụ, rule và cấu hình có thể truy vết.
-- Kiểm tra module, source set, generated code và artifact có được bao phủ.
-- Quản lý baseline, false positive và ngoại lệ minh bạch.
-- Giữ thời gian chạy hợp lý để nhóm không tìm cách né pipeline.
-- Theo dõi độ ổn định, flakiness và các lần gate bị bypass.
+- Ensure mandatory checks actually run and results are never silently ignored.
+- Keep tool versions, rules, and configs traceable.
+- Verify modules, source sets, generated code, and artifacts are covered.
+- Manage baselines, false positives, and exceptions transparently.
+- Keep execution fast enough that teams do not look for workarounds.
+- Monitor stability, flakiness, and gate bypasses.
 
-Một gate lỗi liên tục hoặc chặn nhầm sẽ làm người dùng mất niềm tin. Cải thiện độ tin cậy của pipeline cũng là công việc kỹ thuật cần được ưu tiên.
+A broken or noisy gate erodes user trust. Maintaining pipeline reliability is priority engineering work.
 
-## 6. Quy tắc merge phải rõ ràng và có thể kiểm chứng
+## 6. Merge Rules Must Be Explicit and Verifiable
 
-Quality gate chỉ thực sự bảo vệ nhánh khi chính sách merge được cấu hình đúng.
+Quality gates truly protect branches only when merge policies are configured properly.
 
-Ví dụ, repository có thể yêu cầu:
+For example, a repository may require:
 
-- Tất cả CI check bắt buộc phải hoàn thành thành công.
-- Có ít nhất một approval từ người đủ quyền.
-- PR phải được cập nhật với nhánh đích theo chính sách.
-- Không còn conversation hoặc review request chưa được giải quyết theo quy định.
-- Chỉ nhóm maintainer được phép bypass trong tình huống đã định nghĩa.
+- All mandatory CI checks complete successfully.
+- At least one approval from an authorized reviewer.
+- PR stays up to date with the target branch per policy.
+- Zero unresolved review threads or change requests per rules.
+- Only maintainers permitted to bypass in defined situations.
 
-Các quy định cụ thể tùy nền tảng quản lý mã và tổ chức. Không nên giả định chỉ bật một workflow CI là đã bảo vệ nhánh.
+Exact rules vary by source-hosting platform and organization. Never assume enabling a CI workflow alone protects a branch.
 
-### 6.1. Phân biệt trạng thái
+### 6.1. Distinguishing Statuses
 
-| Trạng thái | Ý nghĩa | Hành động tiếp theo |
+| Status | Meaning | Next Action |
 | --- | --- | --- |
-| **PASS** | Những điều kiện đã chạy và được cấu hình đều đạt | Vẫn chờ review/approval nếu quy trình yêu cầu |
-| **FAIL** | Có ít nhất một điều kiện không đạt | Điều tra và sửa, hoặc đi qua quy trình ngoại lệ hợp lệ |
-| **PENDING** | Check chưa chạy hoặc chưa có kết quả cuối | Chờ kết quả; không coi là PASS |
-| **SKIPPED** | Check không chạy do điều kiện hoặc cấu hình | Xác minh việc skip có được phép và phạm vi có bị mất không |
-| **CANCELLED** | Lần chạy bị hủy | Chạy lại hoặc xác định lý do hủy |
-| **UNKNOWN / ERROR** | Không xác định được kết quả đáng tin cậy | Xử lý như chưa có bằng chứng, không tự coi là đạt |
+| **PASS** | Configured executed conditions passed | Still wait for review/approval if process requires |
+| **FAIL** | At least one condition failed | Investigate and fix, or follow valid exception process |
+| **PENDING** | Check not yet run or awaiting final outcome | Wait for result; never treat as PASS |
+| **SKIPPED** | Check did not run due to conditions or config | Verify skipping is allowed and scope was not lost |
+| **CANCELLED** | Run aborted | Re-run or identify why cancelled |
+| **UNKNOWN / ERROR** | No reliable outcome could be determined | Treat as missing evidence, never default to pass |
 
-Một check bị skip có thể là bình thường, ví dụ tài liệu không cần chạy test Java. Nhưng nếu check security bị skip do thiếu credentials hoặc lỗi cấu hình, kết quả đó **không thể được diễn giải là không có phát hiện bảo mật**.
+A skipped check can be valid—for example, docs edits skipping Java tests. Yet if a security check skips due to missing credentials or bad config, it **cannot be read as zero security findings**.
 
-### 6.2. Gate phải chạy trên đúng nội dung được merge
+### 6.2. Gates Must Run on the Exact Content Being Merged
 
-Một kết quả xanh của commit cũ không nhất thiết áp dụng cho diff mới. Khi PR thay đổi sau khi CI hoàn tất, cần có cơ chế:
+Green results from an older commit do not necessarily apply to a new diff. When a PR changes after CI finishes, mechanisms must:
 
-- Chạy lại các check cần thiết trên commit mới.
-- Yêu cầu kết quả gắn với đúng SHA hoặc artifact.
-- Tránh merge một trạng thái đã stale theo chính sách nhánh.
-- Nếu build phụ thuộc base branch, xác minh lại sau khi base thay đổi theo mức rủi ro.
+- Re-run needed checks on the new commit.
+- Tie results to the exact SHA or artifact.
+- Block merging stale states under branch policy.
+- Re-verify after base branch updates if builds depend on target branch according to risk.
 
-Điều này bảo đảm reviewer và hệ thống dựa trên **cùng một phiên bản thay đổi**. Nếu review một diff nhưng merge một commit khác, bằng chứng approval có thể không còn phù hợp.
+This ensures reviewers and automation judge **the exact same change version**. Reviewing one diff while merging another commit invalidates approval evidence.
 
-### 6.3. Kiểm tra phạm vi và quyền bypass
+### 6.3. Auditing Bypass Scope and Authority
 
-Khi gate có cơ chế miễn trừ hoặc bypass, cần biết:
+When gates allow exceptions or bypasses, clarify:
 
-- Ai có quyền bypass?
-- Điều kiện nào cho phép dùng?
-- Có yêu cầu ghi lý do hoặc ticket sự cố không?
-- Có ghi nhận người, thời điểm, commit và check bị bỏ qua không?
-- Ai theo dõi việc khắc phục sau bypass?
+- Who holds bypass authority?
+- Which situations allow it?
+- Is a rationale or incident ticket required?
+- Are person, timestamp, commit, and skipped checks logged?
+- Who tracks post-bypass remediation?
 
-Nếu mọi developer có thể bỏ qua gate bất cứ lúc nào, gate không còn là rào chắn có hiệu lực. Nếu không ai có thể xử lý một lỗi hạ tầng nghiêm trọng, quy trình có thể chặn cả hoạt động khẩn cấp. Cần **quyền hạn giới hạn, dấu vết kiểm toán và trách nhiệm hậu kiểm**.
+If any developer can bypass gates anytime, gates cease to act as guardrails. If nobody can override during a severe infra outage, emergencies get blocked. Aim for **bounded authority, audit trails, and post-bypass follow-up**.
 
-## 7. Đặt ngưỡng gate có ý nghĩa
+## 7. Setting Meaningful Gate Thresholds
 
-Một quality gate quá lỏng không ngăn được rủi ro; quá nghiêm hoặc không phù hợp có thể tạo false positive, kéo dài feedback và khuyến khích nhóm tìm cách né tránh.
+Overly loose gates fail to block risks; overly strict or mismatched gates cause false positives, sluggish feedback, and evasion.
 
-### 7.1. Ưu tiên điều kiện gắn với rủi ro
+### 7.1. Prioritize Risk-Tied Conditions
 
-Ví dụ một bộ điều kiện ban đầu:
+An illustrative starter set:
 
-| Điều kiện | Lý do | Cách tránh đặt ngưỡng máy móc |
+| Condition | Rationale | How to Avoid Mechanical Thresholds |
 | --- | --- | --- |
-| Build bắt buộc thành công | Không phát hành mã không biên dịch/đóng gói được | Chọn đúng module và JDK hỗ trợ |
-| Test bắt buộc không thất bại | Bảo vệ hành vi đã có oracle | Kiểm tra test có thật sự chạy và ổn định |
-| Không có lỗi bảo mật nghiêm trọng mới | Giảm nguy cơ phát hành rủi ro cao | Đánh giá khả năng áp dụng và xử lý ngoại lệ có căn cứ |
-| Không có dependency vi phạm policy | Kiểm soát thành phần sử dụng | Xem artifact runtime, mức ảnh hưởng và phương án cập nhật |
-| Không thêm lỗi nghiêm trọng vào mã mới | Ngăn nợ tăng | Baseline cũ phải minh bạch và có kế hoạch xử lý |
-| Review approval bắt buộc | Bảo đảm có phán đoán của con người | Chọn reviewer hiểu vùng mã và tránh approve hình thức |
+| Mandatory build passes | Never ship uncompilable/unpackaged code | Target supported modules and JDK |
+| Mandatory tests do not fail | Protect behaviors with oracles | Verify tests actually run and stay stable |
+| Zero new critical security bugs | Reduce high-risk release exposure | Assess applicability and handle exceptions with evidence |
+| Zero policy-violating dependencies | Control consumed components | Check runtime artifacts, impact, and upgrade paths |
+| Zero critical bugs added to new code | Halt debt growth | Keep legacy baseline transparent with remediation plans |
+| Required review approval | Ensure human judgment | Pick reviewers knowledgeable in the area, avoid rubber-stamping |
 
-### 7.2. Coverage: ngưỡng tổng và mã mới
+### 7.2. Coverage: Overall vs. New-Code Thresholds
 
-Nếu toàn repository có nhiều mã cũ chưa được test, đặt ngưỡng tổng coverage cao ngay có thể làm mọi thay đổi bị chặn vì nợ lịch sử. Một chiến lược có thể là:
+If a repository holds large amounts of untested legacy code, enforcing a high global coverage bar immediately blocks every PR over historical debt. One strategy:
 
-- Giữ **baseline hiện trạng** được ghi nhận.
-- Đặt kỳ vọng cho **mã mới hoặc mã thay đổi**.
-- Không cho thay đổi làm coverage giảm dưới chính sách đã thống nhất.
-- Ưu tiên test các nhánh có hậu quả cao.
-- Theo dõi nợ coverage cũ và kế hoạch tăng dần.
+- Record the **current baseline**.
+- Set expectations for **new or modified code**.
+- Prevent changes from dropping coverage below agreed policy.
+- Prioritize tests on high-consequence branches.
+- Track legacy coverage debt and improvement plans.
 
-Nhưng đo coverage trên “mã mới” cũng cần cẩn thận: nếu nhóm tách code sang file mới hoặc thêm nhiều nhánh, phạm vi mẫu số thay đổi. Reviewer nên xem **test oracle và độ rủi ro**, không chỉ con số.
+Measuring "new code" coverage also warrants care: splitting files or adding branches shifts denominators. Reviewers should look at **test oracles and risk**, not just numbers.
 
-### 7.3. Đếm cảnh báo mới thay vì che toàn bộ cảnh báo cũ
+### 7.3. Count New Warnings Instead of Masking Old Ones
 
-Baseline có thể giúp không để nợ mới tăng trong khi đang xử lý tồn đọng. Tuy nhiên:
+Baselines prevent new debt from growing while paying down backlog. Still:
 
-- Không được exclude cả module chỉ vì module đó có nhiều cảnh báo.
-- Cảnh báo cũ có thể trở nên nghiêm trọng hơn khi cách dùng thay đổi.
-- Công cụ nâng phiên bản có thể thay đổi tập rule và kết quả.
-- Suppression phải gắn với lý do và phạm vi cụ thể.
-- “Không có issue mới” không có nghĩa “không có issue”.
+- Never exclude an entire module just because it has many warnings.
+- Old warnings can turn severe when usage shifts.
+- Tool upgrades can shift rulesets and results.
+- Suppressions must state specific rationales and narrow scopes.
+- "Zero new issues" does not mean "zero issues."
 
-Một gate tốt giúp **nợ mới khó lọt qua hơn**, đồng thời hiển thị rõ khoản nợ cũ vẫn còn.
+Good gates make **new debt harder to slip in**, while keeping remaining legacy debt visible.
 
-### 7.4. Không biến metric thành mục tiêu dễ thao túng
+### 7.4. Do Not Turn Metrics into Easily Gamed Targets
 
-Khi một con số trở thành mục tiêu duy nhất, nhóm có thể tối ưu con số thay vì chất lượng:
+When a single number becomes the sole target, teams optimize the number rather than quality:
 
-- Thêm assertion yếu chỉ để tăng coverage.
-- Loại tệp khó khỏi phạm vi scan.
-- Tắt rule tạo nhiều cảnh báo.
-- Chia nhỏ hoặc đổi tên module để thay đổi mẫu số.
-- Tạo test chỉ chạy qua code nhưng không xác minh kết quả.
+- Adding weak assertions just to boost coverage.
+- Excluding hard files from scan scope.
+- Disabling noisy rules.
+- Splitting or renaming modules to alter denominators.
+- Writing tests that step through code without checking outcomes.
 
-Hãy dùng **nhiều tín hiệu bổ trợ**, kiểm tra tính toàn vẹn của cấu hình và review các thay đổi làm thay đổi phạm vi đo. Metric hữu ích khi hỗ trợ quyết định, không phải khi thay thế tư duy.
+Use **multiple complementary signals**, protect config integrity, and review edits that change measurement scope. Metrics help when informing judgment, not replacing thinking.
 
-## 8. Khi gate thất bại: sửa nguyên nhân thay vì tìm cách làm xanh
+## 8. When Gates Fail: Fix Root Causes Instead of Chasing Green
 
-Một gate FAIL không phải lúc nào cũng có nghĩa mã nguồn có lỗi. Có thể là test thất bại, dependency repository không truy cập được, scanner lỗi, cấu hình thiếu hoặc policy thực sự bị vi phạm. Cần phân loại trước khi hành động.
+A failing gate does not always mean buggy source code. It might be failing tests, unreachable dependency repos, broken scanners, missing configs, or real policy breaches. Classify before acting.
 
-### 8.1. Phân biệt lỗi sản phẩm và lỗi hạ tầng kiểm tra
+### 8.1. Separate Product Bugs from Verification Infra Failures
 
-| Dấu hiệu | Khả năng cần điều tra | Bước tiếp theo |
+| Symptom | Likely Area to Investigate | Next Step |
 | --- | --- | --- |
-| Assertion test thất bại ổn định | Hành vi sai hoặc oracle/test cần xem lại | Tái hiện, xác minh yêu cầu và sửa |
-| Test lúc xanh lúc đỏ | Race, dữ liệu dùng chung, thời gian hoặc môi trường không ổn định | Điều tra flakiness; không retry mù quáng |
-| Build không resolve dependency | Repository, credentials, version hoặc mạng | Kiểm tra hạ tầng và tính tái lập |
-| Scanner không khởi động | Token, phiên bản, cấu hình hoặc dịch vụ scanner | Khôi phục check; kết quả chưa có không phải PASS |
-| Có cảnh báo mới | Mã hoặc cấu hình vi phạm rule | Xác minh áp dụng, sửa hoặc xin ngoại lệ đúng quy trình |
-| Coverage giảm | Thiếu test, đổi phạm vi đo hoặc cấu hình sai | Xem diff và mẫu số; bổ sung test phù hợp |
-| Artifact khác với artifact đã scan | Lỗi chuỗi build hoặc đóng gói | Dừng phát hành và xác minh nguồn gốc |
+| Test assertions fail deterministically | Wrong behavior or outdated oracle/test | Reproduce, verify requirements, fix |
+| Tests flip green and red | Races, shared state, timing, unstable environment | Investigate flakiness; avoid blind retries |
+| Build fails to resolve dependencies | Repositories, credentials, versions, network | Check infra and reproducibility |
+| Scanner fails to start | Tokens, versions, config, scanner service | Restore check; missing result is not PASS |
+| New warnings appear | Code or config violates rule | Check applicability, fix, or request formal exception |
+| Coverage drops | Missing tests, shifted measurement scope, bad config | Check diff and denominators; add needed tests |
+| Artifact differs from scanned artifact | Build or packaging chain error | Halt release and verify provenance |
 
-Không nên coi mọi FAIL là lỗi tác giả, cũng không nên coi mọi lỗi công cụ là lý do để bypass. **Trạng thái không có bằng chứng đáng tin cậy cần được giữ ở trạng thái chưa đạt** cho đến khi được xử lý.
+Never treat every FAIL as author error, nor every tool error as an excuse to bypass. **States lacking reliable evidence must remain non-passing** until resolved.
 
-### 8.2. Không retry test flaky cho đến khi xanh
+### 8.2. Do Not Retry Flaky Tests Until Green
 
-Nếu một test thất bại vì race condition, chạy lại có thể tình cờ xanh. Nhưng lỗi vẫn tồn tại và có thể xảy ra trong production. Retry chỉ hữu ích khi:
+If a test fails from a race condition, re-running might pass by chance. Yet the bug remains and can fire in production. Retries help only when:
 
-- Có bằng chứng lỗi đến từ sự cố hạ tầng tạm thời.
-- Chính sách retry được giới hạn số lần.
-- Kết quả từng lần chạy vẫn được lưu và quan sát.
-- Lỗi flaky được theo dõi để sửa gốc.
+- Evidence shows a transient infrastructure glitch.
+- Retries are capped by policy.
+- Every attempt's result stays logged and visible.
+- Flaky issues are tracked for root-cause fixes.
 
-Một pipeline luôn tự động chạy lại cho đến khi thành công sẽ làm **mất tín hiệu cảnh báo** và giảm độ tin cậy của gate.
+Pipelines that blindly retry until green **destroy warning signal** and erode gate trustworthiness.
 
-### 8.3. Xử lý cảnh báo scanner
+### 8.3. Handling Scanner Warnings
 
-Khi có cảnh báo:
+When warnings appear:
 
-1. Xác nhận công cụ đã quét đúng commit, module và artifact.
-2. Đọc rule, vị trí, đường dữ liệu và điều kiện phát hiện.
-3. Đối chiếu với hợp đồng và cách chạy thực tế.
-4. Sửa mã nếu cảnh báo áp dụng.
-5. Nếu là false positive, ghi bằng chứng và suppression hẹp theo chính sách.
-6. Thêm test hoặc kiểm soát bù trừ nếu rủi ro quan trọng.
-7. Ghi nhận chủ sở hữu và điều kiện xem lại nếu ngoại lệ có thời hạn.
+1. Confirm the tool scanned the right commit, module, and artifact.
+2. Read the rule, location, data flow, and trigger condition.
+3. Compare against contracts and actual runtime execution.
+4. Fix code if the warning applies.
+5. If false positive, document evidence and add narrow suppression per policy.
+6. Add tests or compensating controls if risk is significant.
+7. Record an owner and review trigger if time-bound exception applies.
 
-Reviewer không nên chấp nhận một nhận xét “scanner báo sai” mà không có lý do cụ thể. Tác giả cũng không cần sửa máy móc mọi cảnh báo nếu có bằng chứng hợp lệ rằng rule không áp dụng; quan trọng là **quyết định có thể được người khác kiểm tra lại**.
+Reviewers should reject bare "scanner is wrong" claims lacking specifics. Equally, authors should not mechanically refactor safe code if valid evidence proves a rule does not apply; what matters is **others can audit the decision**.
 
-## 9. Ngoại lệ và bypass phải được quản lý
+## 9. Exceptions and Bypasses Must Be Managed
 
-Không có hệ thống thực tế nào đảm bảo mọi gate luôn chính xác trong mọi tình huống. Có thể xuất hiện false positive, lỗi scanner, dependency chưa có bản vá hoặc sự cố production đòi hỏi phát hành khẩn cấp.
+No practical system keeps every gate 100% accurate everywhere. False positives, scanner outages, unpatched dependencies, or urgent production incidents happen.
 
-Điều đó không có nghĩa nên mở một lối bypass tùy ý. Cần phân biệt:
+That does not justify arbitrary bypasses. Distinguish:
 
-- **False positive:** cảnh báo không áp dụng theo bằng chứng cụ thể.
-- **Risk acceptance:** tổ chức chấp nhận rủi ro còn lại trong một phạm vi và thời hạn.
-- **Emergency bypass:** bỏ qua một điều kiện trong tình huống khẩn cấp có kiểm soát.
-- **Tool outage:** không có kết quả vì công cụ hoặc hạ tầng kiểm tra không hoạt động.
+- **False positive:** warning inapplicable per concrete evidence.
+- **Risk acceptance:** organization accepts residual risk within scope and timeframe.
+- **Emergency bypass:** skipping a condition during a controlled emergency.
+- **Tool outage:** no result because tooling or test infra failed.
 
-Các tình huống này khác nhau về nguyên nhân và trách nhiệm.
+These differ in root cause and accountability.
 
-### 9.1. Một ngoại lệ tốt cần thông tin gì?
+### 9.1. What Information Does a Good Exception Need?
 
-| Trường | Nội dung cần ghi |
+| Field | Information to Record |
 | --- | --- |
-| Check bị miễn | Tên check, rule, commit hoặc artifact liên quan |
-| Lý do | False positive, lỗi hạ tầng hay rủi ro được chấp nhận? |
-| Bằng chứng | Vì sao rule không áp dụng hoặc vì sao cần phát hành khẩn cấp? |
-| Phạm vi | Một cảnh báo, một module hay một lần phát hành? |
-| Biện pháp giảm thiểu | Test bổ sung, giới hạn rollout, theo dõi hoặc kiểm soát khác |
-| Người phê duyệt | Ai có thẩm quyền chấp nhận rủi ro? |
-| Hạn/điều kiện xem lại | Khi nào phải sửa, chạy lại check hoặc loại bỏ suppression? |
+| Exempted check | Check name, rule, commit, or artifact |
+| Rationale | False positive, infra failure, or accepted risk? |
+| Evidence | Why the rule does not apply or why emergency release is needed? |
+| Scope | One warning, one module, or one release? |
+| Mitigations | Extra tests, limited rollout, monitoring, or other controls |
+| Approver | Who has authority to accept the risk? |
+| Expiry/review trigger | When must it be fixed, re-run, or suppression removed? |
 
-Không phải mọi ngoại lệ đều cần cùng mức tài liệu. Một suppression style cục bộ có thể cần chú thích ngắn; bỏ qua scan bảo mật trước phát hành cần mức phê duyệt và kiểm soát cao hơn.
+Not every exception needs identical paperwork. A local style suppression needs a brief note; skipping a pre-release security scan needs higher approval and stronger controls.
 
-### 9.2. Bypass khẩn cấp không đồng nghĩa bỏ trách nhiệm
+### 9.2. Emergency Bypasses Do Not Remove Accountability
 
-Trong sự cố production, nhóm có thể cần phát hành bản sửa trước khi một check không thiết yếu hoạt động trở lại. Một quy trình có kiểm soát nên:
+During a production outage, teams may need to ship a fix before a non-essential check recovers. A controlled workflow should:
 
-- Chỉ cho người có quyền phù hợp thực hiện.
-- Ghi lý do, phạm vi và commit/artifact bị ảnh hưởng.
-- Giữ lại các check thiết yếu khác có thể chạy.
-- Có test hoặc xác minh thay thế phù hợp với rủi ro.
-- Giới hạn rollout và theo dõi sau phát hành.
-- Tạo việc hậu kiểm để chạy lại check, sửa nguyên nhân và đóng ngoại lệ.
+- Restrict execution to authorized roles.
+- Record rationale, scope, and affected commit/artifact.
+- Retain other essential checks that can run.
+- Provide alternative verification matching the risk.
+- Limit rollout and monitor post-deployment.
+- File follow-up work to re-run checks, fix causes, and close exceptions.
 
-Nếu một scanner bảo mật không hoạt động, không nên tự động tuyên bố không có lỗ hổng. Nếu vẫn phải phát hành vì sự cố, quyết định đó là **risk acceptance có chủ đích**, cần người có thẩm quyền chịu trách nhiệm.
+If a security scanner is down, never declare zero vulnerabilities. If incident urgency forces shipping anyway, that is **deliberate risk acceptance**, requiring authorized accountability.
 
-### 9.3. Ngoại lệ không được trở thành cấu hình mặc định
+### 9.3. Exceptions Must Not Become Default Configuration
 
-Các dấu hiệu đáng lo:
+Warning signs:
 
-- Một rule bị tắt trên toàn repository vì vài false positive.
-- Nhiều module bị exclude nhưng không có chủ sở hữu.
-- Approval được cấp tự động mà không có người xem xét.
-- Check bảo mật thường xuyên bị bypass vì chạy quá lâu.
-- Suppression không có thời hạn hoặc điều kiện xem lại.
-- Nhóm không còn biết vì sao gate được cấu hình như hiện tại.
+- Rules disabled repository-wide due to a few false positives.
+- Multiple modules excluded with no owners.
+- Approvals granted automatically without human inspection.
+- Security checks routinely bypassed for being slow.
+- Suppressions lacking expirations or review triggers.
+- Teams forgetting why gates are configured as they are.
 
-Khi điều này xảy ra, cần cải thiện **rule, chất lượng scanner, phạm vi hoặc thời gian pipeline**, thay vì tiếp tục nới lỏng cổng.
+When this occurs, fix **rules, scanner quality, scope, or pipeline speed** rather than loosening gates further.
 
-## 10. Ví dụ: một PR PASS nhưng vẫn cần review
+## 10. Example: A PR PASSES Yet Still Needs Review
 
-Giả sử một dự án Java có quality gate với các điều kiện:
+Suppose a Java project has a quality gate with:
 
 ~~~text
 Build: PASS
@@ -494,7 +494,7 @@ Dependency scan: PASS
 Secret scan: PASS
 ~~~
 
-PR thay đổi cách xác định khách hàng được phép xem hóa đơn:
+The PR modifies how customers are authorized to view invoices:
 
 ~~~java
 public Invoice findInvoice(long invoiceId) {
@@ -503,26 +503,26 @@ public Invoice findInvoice(long invoiceId) {
 }
 ~~~
 
-Hàm có thể biên dịch, có test cho trường hợp hóa đơn tồn tại và không tồn tại, không có cảnh báo static analysis. Nhưng hợp đồng của endpoint yêu cầu **chỉ chủ sở hữu hóa đơn hoặc người có quyền quản trị mới được xem**.
+The method compiles cleanly, has tests for existing and missing invoices, and raises zero static analysis alerts. Yet the endpoint contract requires **only the invoice owner or an administrator may read it**.
 
-Nếu controller gọi hàm này mà không kiểm tra quyền, một người dùng có thể thay invoiceId và đọc hóa đơn của người khác. Tất cả gate ở trên vẫn có thể PASS vì:
+If the controller calls this method without permission checks, any user can swap `invoiceId` and read another user's invoice. All gates above still PASS because:
 
-- Mã hợp lệ về cú pháp và kiểu.
-- Test chỉ xác minh tìm thấy/không tìm thấy, chưa xác minh quyền.
-- Coverage đạt ngưỡng nhưng thiếu test theo tenant.
-- Scanner không được cấu hình hoặc không đủ ngữ cảnh để kết luận lỗi authorization này.
+- Code is syntactically and type-valid.
+- Tests verified only found vs. not-found, not permissions.
+- Coverage met the threshold while missing per-tenant tests.
+- Scanners lacked config or context to flag this authorization bug.
 
-### 10.1. Reviewer phải hỏi gì?
+### 10.1. What Must Reviewers Ask?
 
-1. Danh tính người gọi lấy từ đâu và có đáng tin không?
-2. Hóa đơn thuộc tenant hoặc user nào?
-3. Quyền quản trị được kiểm tra ở đâu?
-4. Có đường gọi khác bỏ qua kiểm tra quyền không?
-5. Khi không có quyền, API trả lỗi gì và có tiết lộ hóa đơn tồn tại không?
-6. Test có xác minh user A không thể đọc hóa đơn của user B không?
-7. Có kiểm tra quyền ở tầng service để các caller khác cũng được bảo vệ không?
+1. Where does caller identity come from, and is it trustworthy?
+2. Which tenant or user owns the invoice?
+3. Where are admin privileges checked?
+4. Do alternate call paths bypass permission checks?
+5. When unauthorized, what error does the API return, and does it leak resource existence?
+6. Do tests verify user A cannot read user B's invoice?
+7. Is authorization enforced at the service layer so other callers stay protected?
 
-Một hướng thiết kế minh họa:
+An illustrative design direction:
 
 ~~~java
 public Invoice findInvoice(
@@ -535,9 +535,9 @@ public Invoice findInvoice(
 }
 ~~~
 
-**AuthenticatedUser** và **authorization** là thành phần giả định của ví dụ. Đoạn này chỉ cho thấy quyền được xét trên tài nguyên đã tải; hệ thống thật cần tránh tiết lộ sự tồn tại tài nguyên theo chính sách, bảo vệ các đường gọi khác và cân nhắc truy vấn có điều kiện quyền ngay tại repository.
+**AuthenticatedUser** and **authorization** are hypothetical components. This snippet only shows checking permissions on the loaded resource; real systems must also avoid leaking existence per policy, protect alternate call paths, and consider tenant-scoped queries right at the repository.
 
-### 10.2. Test bổ sung phải kiểm tra quyền, không chỉ coverage
+### 10.2. Added Tests Must Check Permissions, Not Just Coverage
 
 ~~~java
 @Test
@@ -551,76 +551,76 @@ void userCannotReadAnotherUsersInvoice() {
 }
 ~~~
 
-Đây là pseudocode JUnit minh họa; các fixture và kiểu người dùng cần được định nghĩa theo dự án. Test cần xác minh **quyền sở hữu cụ thể**, không chỉ kiểm tra phương thức trả về một đối tượng.
+This is illustrative JUnit pseudocode; fixtures and user types belong to your project. Tests must verify **specific ownership**, not just that a method returns an object.
 
-Trường hợp này cho thấy **gate và review có hai vai trò bổ sung**: gate xác nhận những policy đã định nghĩa được thực thi; reviewer nhận ra policy quan trọng còn thiếu và yêu cầu bổ sung test/gate phù hợp nếu rủi ro lặp lại.
+This case shows **gates and reviews have complementary roles**: gates confirm defined policies ran; reviewers spot missing critical policies and add tests/gates when risks recur.
 
-## 11. Thiết kế gate để hỗ trợ review thay vì tạo cảm giác an toàn giả
+## 11. Designing Gates to Support Review Instead of Creating False Security
 
-Một gate tốt cần **đáng tin, có phạm vi rõ, phản hồi đủ nhanh và có người sở hữu**. Nếu check không ổn định, không rõ lý do hoặc thường xuyên chặn nhầm, nhóm sẽ giảm niềm tin và tìm cách né nó.
+Good gates are **trustworthy, clearly scoped, fast enough, and owned**. Unstable, unclear, or noisy checks erode trust and invite bypasses.
 
-### 11.1. Bắt đầu từ rủi ro, sau đó chọn check
+### 11.1. Start from Risks, Then Pick Checks
 
-Không nên bắt đầu bằng câu hỏi “công cụ có bao nhiêu rule?”. Hãy bắt đầu bằng:
+Never start by asking "how many rules does the tool have?" Start with:
 
-1. Hệ thống có thể gây hậu quả gì nếu thay đổi sai?
-2. Lỗi nào có thể phát hiện tự động với độ tin cậy phù hợp?
-3. Check cần đầu vào nào và có bao phủ đúng module/artifact không?
-4. Kết quả có đủ nhanh để phản hồi trước merge không?
-5. Cần người nào đánh giá những điều công cụ không kết luận?
+1. What consequences could bad changes cause?
+2. Which errors can automation catch reliably?
+3. Which inputs do checks need, and do they cover the right modules/artifacts?
+4. Are results fast enough to inform pre-merge feedback?
+5. Who must judge things tools cannot conclude?
 
-Ví dụ với một dịch vụ xử lý tiền:
+Example for a money-handling service:
 
-| Rủi ro | Kiểm tra tự động phù hợp | Phán đoán review còn cần |
+| Risk | Suitable Automated Checks | Review Judgment Still Needed |
 | --- | --- | --- |
-| Sai ngưỡng tính phí | Unit test theo bảng giá trị biên | Bảng quyết định có đúng chính sách không? |
-| Tràn số | Static rule và test số học | Giới hạn miền dữ liệu có đúng nghiệp vụ? |
-| Thanh toán trùng | Test idempotency, integration test | Hợp đồng gateway và trạng thái không xác định có đủ? |
-| Lộ dữ liệu tenant | Test quyền, static security analysis nếu phù hợp | Ranh giới trust và mọi đường gọi có được bảo vệ? |
-| DB migration gây mất dữ liệu | Kiểm tra migration, integration test | Rollout, backfill và phục hồi có an toàn trên dữ liệu thật? |
+| Wrong fee threshold | Boundary-value table unit tests | Does the decision table match store policy? |
+| Integer overflow | Static rules and arithmetic tests | Do domain limits match business rules? |
+| Duplicate payment | Idempotency tests, integration tests | Are gateway contracts and unknown states handled? |
+| Cross-tenant data leak | Permission tests, static security analysis where suited | Are trust boundaries and all call paths guarded? |
+| Data-destructive DB migration | Migration checks, integration tests | Are rollout, backfill, and recovery safe on real data? |
 
-### 11.2. Chia tầng phản hồi theo thời gian
+### 11.2. Tier Feedback by Time
 
-Không phải check nào cũng cần chạy trong mỗi lần lưu tệp. Có thể tổ chức:
+Not every check must run on every file save. Structure as:
 
 ~~~text
-Feedback nhanh trên PR
+Fast feedback on PR
   - compile
   - unit tests
   - formatting / source rules
-  - static analysis cần thiết
+  - essential static analysis
           |
           v
-Kiểm tra mở rộng trước merge/release
+Extended checks pre-merge/release
   - integration / contract tests
   - dependency and configuration scans
   - artifact verification
           |
           v
-Kiểm tra theo rủi ro triển khai
+Deployment-risk checks
   - migration verification
   - smoke / canary
   - operational readiness
 ~~~
 
-Đây là một cách tổ chức tham khảo. Security scan hoặc test tích hợp có thể phải chạy sớm hơn tùy rủi ro. Không được đẩy một check quan trọng ra sau merge chỉ để làm PR xanh nhanh hơn nếu thay đổi không thể được phát hành an toàn khi thiếu bằng chứng đó.
+This is a reference organization. Security scans or integration tests may need to run earlier depending on risk. Never push critical checks post-merge just to turn PRs green faster if changes cannot safely release without that evidence.
 
-### 11.3. Check phải có người sở hữu
+### 11.3. Checks Must Have Owners
 
-Mỗi gate nên có người hoặc nhóm chịu trách nhiệm:
+Each gate needs an accountable person or team to:
 
-- Định nghĩa ý nghĩa của rule và mức độ chặn.
-- Cập nhật phiên bản công cụ và dữ liệu rule.
-- Điều tra lỗi hạ tầng hoặc false positive.
-- Xem xét phạm vi bỏ qua và suppression.
-- Theo dõi thời gian chạy, tỷ lệ flaky và mức độ hữu ích.
-- Thay đổi policy khi yêu cầu hệ thống thay đổi.
+- Define rule semantics and blocking levels.
+- Update tool versions and rule databases.
+- Investigate infra errors or false positives.
+- Review exemption and suppression scopes.
+- Monitor runtimes, flaky rates, and usefulness.
+- Adapt policies as system requirements evolve.
 
-Một rule không có người sở hữu dễ trở thành **di sản cấu hình**: nhóm không biết vì sao nó tồn tại, ngại xóa và cũng không biết khi nào cần điều chỉnh.
+Ownerless rules turn into **configuration relics**: nobody knows why they exist, nobody dares delete them, and nobody knows when to tune them.
 
-## 12. Ví dụ cấu hình pipeline ở mức khái niệm
+## 12. Conceptual Pipeline Configuration Example
 
-Ví dụ YAML sau mô tả các bước và điều kiện mong muốn, không phải cú pháp hoàn chỉnh cho GitHub Actions, GitLab CI, Jenkins hoặc một nền tảng cụ thể:
+This YAML illustrates desired steps and conditions, not complete syntax for GitHub Actions, GitLab CI, Jenkins, or any specific platform:
 
 ~~~yaml
 quality:
@@ -648,93 +648,93 @@ quality:
     require_follow_up: true
 ~~~
 
-Mẫu này cho thấy có thể đặt **check tự động** và **yêu cầu approval** trong cùng một chính sách quản trị. Nhưng approval không phải kết quả mà scanner có thể tự đánh giá. Cần dùng cơ chế bảo vệ nhánh và phân quyền của nền tảng thực tế để thực thi.
+This sample shows **automated checks** and **approval rules** living inside one governance policy. However, approvals cannot be evaluated by scanners alone. Use your hosting platform's branch protection and permission mechanisms to enforce them.
 
-### 12.1. Cổng phải kiểm tra đúng artifact
+### 12.1. Gates Must Verify the Right Artifact
 
-Một chuỗi build có thể:
+A build chain might:
 
-1. Biên dịch source.
-2. Chạy test và scanner.
-3. Đóng gói JAR/container image.
-4. Tải artifact lên registry.
-5. Phát hành artifact đó.
+1. Compile source.
+2. Run tests and scanners.
+3. Package JAR/container image.
+4. Push artifact to registry.
+5. Release that artifact.
 
-Nếu bước 5 lấy một artifact khác với artifact đã qua bước 2 và 3, quality gate không bảo đảm artifact được phát hành đã được kiểm tra. Cần liên kết **commit, build ID, digest và artifact** theo mức phù hợp với quy trình.
+If step 5 deploys a different artifact than what passed steps 2 and 3, the quality gate fails to cover the released artifact. Link **commit, build ID, digest, and artifact** appropriately for your process.
 
-### 12.2. Kết quả check phải có khả năng giải thích
+### 12.2. Check Outcomes Must Be Explainable
 
-Một thông báo “Gate failed” chung chung không giúp tác giả xử lý. Kết quả hữu ích nên chỉ ra:
+A generic "Gate failed" message helps nobody fix it. Useful results specify:
 
-- Check nào thất bại và phiên bản công cụ.
-- Rule hoặc assertion nào không đạt.
-- File, dòng, module hoặc artifact liên quan.
-- Phạm vi quét và những gì bị loại trừ.
-- Cách xem chi tiết và chủ sở hữu hỗ trợ.
+- Which check failed and its tool version.
+- Which rule or assertion did not pass.
+- Relevant file, line, module, or artifact.
+- Scan scope and any exclusions.
+- Where to view details and which owner supports it.
 
-Tương tự, một trạng thái PASS nên có thể truy vết **check đã chạy trên commit/artifact nào** và những policy nào đã được áp dụng.
+Similarly, a PASS status should trace **which commit/artifact was checked** and which policies applied.
 
-## 13. Checklist cho tác giả và reviewer
+## 13. Checklists for Authors and Reviewers
 
-### 13.1. Trước khi yêu cầu review
+### 13.1. Before Requesting Review
 
-- [ ] PR nêu vấn đề, mục tiêu và phạm vi thay đổi.
-- [ ] Tác giả đã tự đọc diff và bỏ các thay đổi không liên quan.
-- [ ] Test có oracle theo hợp đồng, gồm biên và lỗi quan trọng.
-- [ ] Những thay đổi API, schema hoặc dependency có kế hoạch tương thích.
-- [ ] Các check bắt buộc đã chạy trên đúng commit.
-- [ ] Kết quả FAIL, SKIPPED hoặc ngoại lệ được giải thích.
-- [ ] Không có suppression hoặc bypass mới thiếu lý do.
-- [ ] Có ghi rõ rủi ro rollout/rollback khi thay đổi ảnh hưởng vận hành.
+- [ ] PR states the problem, goal, and change scope.
+- [ ] Author self-reviewed the diff and removed unrelated edits.
+- [ ] Tests have contract-based oracles, covering boundaries and key error paths.
+- [ ] API, schema, or dependency changes include compatibility plans.
+- [ ] Mandatory checks ran on the exact commit.
+- [ ] FAIL, SKIPPED, or exception results are explained.
+- [ ] No unexplained new suppressions or bypasses exist.
+- [ ] Rollout/rollback risks are documented when operations are affected.
 
-### 13.2. Khi reviewer xem PR
+### 13.2. When Reviewers Inspect a PR
 
-- [ ] Gate đã hoàn tất và trạng thái có thể truy vết?
-- [ ] Phạm vi module, source set, cấu hình và artifact đã đủ?
-- [ ] PASS có phải do check thực sự chạy, hay có check bị skip/exclude?
-- [ ] Hợp đồng và ý định nghiệp vụ có được giữ?
-- [ ] Các test quan trọng kiểm tra kết quả hay chỉ tăng coverage?
-- [ ] Có xem giá trị biên, lỗi, quyền, concurrency và side effect phù hợp?
-- [ ] Cảnh báo bị suppression có bằng chứng và phạm vi hẹp?
-- [ ] Thiết kế mới có dễ hiểu, dễ thay đổi và đặt đúng trách nhiệm?
-- [ ] Có rủi ro mà gate chưa mô hình hóa cần ghi nhận hoặc bổ sung kiểm tra?
-- [ ] Approval phản ánh việc đã xem xét thật, không chỉ dựa vào trạng thái CI?
+- [ ] Gates completed and statuses are traceable?
+- [ ] Module, source set, config, and artifact scopes suffice?
+- [ ] Did PASS come from checks truly running, or were any skipped/excluded?
+- [ ] Are business contracts and intent preserved?
+- [ ] Do key tests verify outcomes rather than merely padding coverage?
+- [ ] Are boundary values, errors, permissions, concurrency, and side effects examined appropriately?
+- [ ] Do suppressed warnings carry evidence and narrow scope?
+- [ ] Is the new design understandable, changeable, and assigning responsibilities cleanly?
+- [ ] Are there unmodeled risks needing notes or extra checks?
+- [ ] Does approval reflect genuine inspection rather than trusting CI colors?
 
-### 13.3. Khi người duy trì thay đổi quality policy
+### 13.3. When Maintainers Update Quality Policies
 
-- [ ] Rule mới gắn với một rủi ro hoặc yêu cầu cụ thể.
-- [ ] Phạm vi include/exclude đã được kiểm chứng.
-- [ ] Có thử nghiệm trên codebase đại diện trước khi bật chặn.
-- [ ] False positive và chi phí chạy đã được đánh giá.
-- [ ] Có thông báo, tài liệu và người hỗ trợ nhóm phát triển.
-- [ ] Không vô tình bỏ qua module hoặc artifact cần bảo vệ.
-- [ ] Ngoại lệ cũ được xem lại khi rule hoặc công cụ thay đổi.
+- [ ] New rules tie to a concrete risk or requirement.
+- [ ] Include/exclude scopes are verified.
+- [ ] Tested on representative codebases before blocking.
+- [ ] False positives and execution costs evaluated.
+- [ ] Announced, documented, and supported for development teams.
+- [ ] Protected modules or artifacts are not accidentally omitted.
+- [ ] Existing exceptions reviewed when rules or tools change.
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common Misconceptions
 
-**“Quality Gate PASS nghĩa là PR an toàn.”** PASS chỉ xác nhận các điều kiện đã cấu hình và thực sự chạy đều đạt. Nó không chứng minh mọi yêu cầu, rủi ro và bối cảnh đã được xem xét.
+**"Quality Gate PASS means the PR is safe."** PASS confirms only that configured, executed conditions passed. It does not prove all requirements, risks, and context were examined.
 
-**“Có code review thì không cần quality gate.”** Con người dễ bỏ sót các kiểm tra lặp lại như build, test, dependency và rule bắt buộc. Gate giúp áp dụng chúng nhất quán.
+**"Code review makes quality gates unnecessary."** Humans easily overlook repetitive checks like builds, tests, dependencies, and mandatory rules. Gates enforce them consistently.
 
-**“Coverage đạt ngưỡng chứng minh test tốt.”** Coverage không đo trực tiếp oracle hoặc khả năng phát hiện lỗi. Test phải kiểm tra kết quả và các điều kiện quan trọng.
+**"Passing coverage thresholds proves tests are good."** Coverage does not directly measure oracles or bug-catching power. Tests must assert outcomes and critical conditions.
 
-**“Static analysis không báo lỗi nghĩa là không có lỗ hổng.”** Công cụ chỉ phát hiện những gì rule và phạm vi của nó mô hình hóa. Thiếu check hoặc thiếu module không phải bằng chứng an toàn.
+**"Zero static analysis errors means zero vulnerabilities."** Tools catch only what their rules and scopes model. Missing checks or modules are not safety proof.
 
-**“Gate xanh thì có thể tự động merge mọi PR.”** Một số thay đổi vẫn cần approval của người hiểu module, dữ liệu, bảo mật hoặc vận hành.
+**"Green gate means any PR can auto-merge."** Some changes still require approval from owners understanding modules, data, security, or operations.
 
-**“Cảnh báo nào cũng phải sửa ngay.”** Cần đánh giá khả năng áp dụng và mức rủi ro. False positive có thể được xử lý bằng bằng chứng và suppression hẹp theo quy trình.
+**"Every warning must be fixed immediately."** Assess applicability and risk. Verified false positives can be handled via evidence and narrow policy-compliant suppressions.
 
-**“Có thể bypass vì đang gấp.”** Bypass khẩn cấp cần quyền hạn, lý do, phạm vi, biện pháp giảm thiểu và hậu kiểm. Nếu không, ngoại lệ sẽ thành lối đi mặc định.
+**"Bypassing is fine because we're in a rush."** Emergency bypasses need authority, rationale, scope, mitigations, and follow-up. Otherwise exceptions become the default path.
 
-**“Thêm càng nhiều gate càng tốt.”** Gate không ổn định, chậm hoặc không liên quan làm giảm hiệu quả và niềm tin. Chọn check theo rủi ro và duy trì chất lượng của chính pipeline.
+**"More gates are always better."** Unstable, slow, or irrelevant gates hurt productivity and trust. Choose checks by risk and maintain pipeline quality.
 
-**“Người review chỉ cần xem các check đỏ.”** Check xanh vẫn không đánh giá được toàn bộ ngữ nghĩa, kiến trúc, quyền truy cập và hành vi lỗi. Reviewer cần xem thay đổi theo hợp đồng và bối cảnh.
+**"Reviewers only need to inspect red checks."** Green checks still miss semantics, architecture, access control, and failure behaviors. Reviewers evaluate changes against contracts and context.
 
-**“Gate là trách nhiệm của đội DevOps.”** Người sở hữu pipeline quản lý cơ chế, nhưng nhóm phát triển và reviewer cùng chịu trách nhiệm về chất lượng thay đổi và việc sử dụng gate đúng cách.
+**"Gates are DevOps's job."** Pipeline owners run the machinery, yet developers and reviewers share responsibility for change quality and using gates rightly.
 
-## 15. Tình huống thực hành
+## 15. Practice Scenario
 
-Một PR thêm endpoint tải hóa đơn PDF cho khách hàng. CI báo:
+A PR adds an endpoint for customers to download PDF invoices. CI reports:
 
 ~~~text
 Compile: PASS
@@ -746,7 +746,7 @@ Secret scan: PASS
 Quality Gate: PASS
 ~~~
 
-Diff chính:
+Key diff:
 
 ~~~java
 public byte[] downloadInvoice(long invoiceId) {
@@ -756,33 +756,33 @@ public byte[] downloadInvoice(long invoiceId) {
 }
 ~~~
 
-Nhóm có test cho hóa đơn tồn tại và không tồn tại. Tuy nhiên, chưa có test về người dùng thuộc tenant khác. API được gọi sau khi xác thực đăng nhập, nhưng đoạn service không thể hiện việc kiểm tra quyền.
+The team has tests for existing and missing invoices. However, there are no tests for users from different tenants. The API sits behind login authentication, yet the service snippet shows no authorization check.
 
-### Câu hỏi
+### Questions
 
-1. Gate đang cung cấp bằng chứng gì và điều gì chưa được xác minh?
-2. Vì sao coverage 86% không chứng minh endpoint an toàn?
-3. Reviewer cần lần theo hợp đồng nào giữa authentication, authorization, repository và controller?
-4. Những test nào cần thêm để xác minh khách hàng không đọc hóa đơn của tenant khác?
-5. Nếu một reviewer phát hiện vấn đề nhưng static analysis không cảnh báo, có nên bỏ qua vì gate đã PASS không?
-6. Có nên thêm một rule hoặc test bắt buộc vào gate cho các endpoint truy cập dữ liệu nhạy cảm không? Điều kiện nào giúp rule đó có giá trị?
-7. Nếu scan bảo mật bị SKIPPED do lỗi dịch vụ scanner, có thể coi PR đạt điều kiện bảo mật không?
+1. What evidence is the gate supplying, and what remains unverified?
+2. Why doesn't 86% coverage prove the endpoint is secure?
+3. Which contracts between authentication, authorization, repository, and controller must reviewers trace?
+4. Which tests must be added to prove customers cannot download another tenant's invoice?
+5. If a reviewer spots the flaw while static analysis stayed quiet, should they let it go because the gate passed?
+6. Should a mandatory rule or test be added to the gate for endpoints accessing sensitive data? What makes such a rule valuable?
+7. If the security scan was SKIPPED due to a scanner outage, can the PR count as meeting security conditions?
 
-### Gợi ý đối chiếu
+### Reference Hints
 
-- Gate chỉ cung cấp bằng chứng cho compile, test, coverage, static analysis, dependency scan và secret scan đã cấu hình. Nó chưa chứng minh quyền đọc hóa đơn theo tenant.
-- Coverage phản ánh mức mã được thực thi, không chứng minh test đã dùng user/tenant khác nhau hoặc kiểm tra việc từ chối truy cập.
-- Reviewer cần xác định ai là chủ sở hữu hóa đơn, quyền được kiểm tra ở tầng nào, mọi đường gọi service có được bảo vệ và phản hồi lỗi có làm lộ tài nguyên không.
-- Cần test chủ sở hữu hợp lệ được tải, người dùng khác tenant bị từ chối, quyền quản trị theo đúng chính sách và nhánh tài nguyên không tồn tại.
-- Không có cảnh báo scanner không làm mất trách nhiệm review. Nếu reviewer có bằng chứng về thiếu authorization, cần yêu cầu sửa hoặc làm rõ trước khi chấp thuận.
-- Có thể bổ sung test quyền ở tầng service/integration vào CI vì đây là rủi ro lặp lại; rule static chỉ hữu ích nếu công cụ có thể mô hình hóa đúng cấu trúc quyền.
-- Check bảo mật SKIPPED nghĩa là chưa có bằng chứng từ check đó. Nếu policy yêu cầu bắt buộc, cần khôi phục check hoặc đi qua quy trình risk acceptance có thẩm quyền, không tự coi là PASS.
+- The gate provides evidence only for configured compile, tests, coverage, static analysis, dependency scan, and secret scan. It has not proven tenant-level invoice read permissions.
+- Coverage shows executed code, not that tests used different users/tenants or verified access denials.
+- Reviewers must verify who owns invoices, which layer checks permissions, whether all service entry points are protected, and whether error responses leak existence.
+- Add tests confirming valid owners download, cross-tenant users are denied, admin permissions follow policy, and missing resources behave correctly.
+- Zero scanner warnings never remove review responsibility. When reviewers have evidence of missing authorization, request fixes or clarification before approving.
+- Service/integration-tier permission tests can join CI since this is a recurring risk; static rules help only if tooling accurately models the authorization structure.
+- SKIPPED security checks mean missing evidence. If mandatory per policy, restore the check or go through authorized risk acceptance—never treat as PASS.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- **Quality gate** thực thi một tập điều kiện có thể kiểm tra và giúp áp dụng chính sách nhất quán; nó không đánh giá toàn bộ tính đúng, thiết kế hoặc rủi ro của thay đổi.
-- **Code review** vẫn phải kiểm tra ý định, hợp đồng, ngữ nghĩa, giá trị biên, luồng lỗi, quyền truy cập, side effect và tác động kiến trúc.
-- **PASS, FAIL, PENDING, SKIPPED và ERROR** có ý nghĩa khác nhau. Không có kết quả đáng tin cậy không thể được coi là đạt.
-- Coverage, static analysis và số lượng cảnh báo là **tín hiệu có giới hạn**; cần xem oracle, phạm vi và chất lượng test.
-- Gate phải gắn với đúng commit/artifact, có người sở hữu, phản hồi ổn định và ngoại lệ có dấu vết.
-- Quy trình đáng tin cậy kết hợp **máy kiểm tra những điều có thể tự động hóa** với **con người chịu trách nhiệm cho phán đoán cần bối cảnh**.
+- **Quality gates** enforce verifiable conditions consistently; they never evaluate full correctness, design, or change risks.
+- **Code review** must still inspect intent, contracts, semantics, boundary values, error flows, permissions, side effects, and architectural impact.
+- **PASS, FAIL, PENDING, SKIPPED, and ERROR** carry distinct meanings. Missing reliable results must never count as passing.
+- Coverage, static analysis, and warning counts are **bounded signals**; examine oracles, scope, and test quality.
+- Gates must tie to exact commits/artifacts, have owners, give stable feedback, and leave audit trails for exceptions.
+- Reliable processes combine **machines verifying what can be automated** with **humans owning judgment that requires context**.

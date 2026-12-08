@@ -1,29 +1,29 @@
-# Thêm, thay thế và gỡ handler trong vòng đời kết nối
+# Adding, Replacing, and Removing Handlers During Connection Lifecycle
 
-## 1. Vì sao pipeline cần thay đổi khi kết nối vẫn hoạt động?
+## 1. Why Does a Pipeline Need to Change While a Connection Is Active?
 
-Một TCP connection không phải lúc nào cũng được xử lý bởi cùng một tập handler từ lúc accept đến lúc đóng. Kết nối có thể đi qua các giai đoạn:
+A TCP connection is not always handled by the exact same set of handlers from accept until close. A connection may pass through phases:
 
-- **Mới kết nối:** giải mã byte, xác định phiên bản giao thức hoặc yêu cầu bắt tay.
-- **Đã xác thực/khởi tạo phiên:** chuyển sang handler xử lý lệnh nghiệp vụ.
-- **Đang hoạt động:** bật/tắt instrumentation có kiểm soát, lắp thêm timeout, rate limit hoặc chuyển chế độ codec theo đặc tả giao thức.
-- **Đang đóng:** ngừng nhận công việc mới, gửi phản hồi cuối, dọn tài nguyên theo ownership.
+- **Newly connected:** decode bytes, negotiate protocol version, or require a handshake.
+- **Authenticated / session initialized:** switch to handlers processing business commands.
+- **Active:** toggle controlled instrumentation, install timeouts, rate limits, or switch codec modes per protocol specification.
+- **Closing:** stop accepting new work, send a final reply, and clean up resources per ownership.
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, việc thêm, thay thế và gỡ `ChannelHandler` đúng lúc giúp tách trách nhiệm trong `ChannelPipeline`, tổ chức client/server bất đồng bộ, không chặn `EventLoop` và xử lý đúng `ByteBuf`, reference counting, backpressure, TLS hay giao thức TCP/UDP.
+In module **RUNTIME_NETWORK_ENGINE_NETTY**, adding, replacing, and removing `ChannelHandler`s at the right moment helps separate responsibilities inside `ChannelPipeline`, organize asynchronous clients/servers, avoid blocking the `EventLoop`, and properly handle `ByteBuf`, reference counting, backpressure, TLS, and TCP/UDP protocols.
 
-**Câu hỏi cốt lõi:** Khi gọi `pipeline.addLast(...)`, `replace(...)` hoặc `remove(...)`, những **sự kiện đang đi qua pipeline** và **dữ liệu mà handler đang giữ** sẽ ra sao?
+**Core question:** When calling `pipeline.addLast(...)`, `replace(...)`, or `remove(...)`, what happens to **events currently traversing the pipeline** and **data held by a handler**?
 
-Cần phân biệt:
+Distinguish carefully:
 
-1. **Thay cấu trúc pipeline**: thay đổi danh sách các handler tham gia xử lý các sự kiện tiếp theo.
-2. **Thay trạng thái nghiệp vụ**: chuyển kết nối từ bắt tay sang đã sẵn sàng; trạng thái này có thể được lưu trong handler hoặc attribute của `Channel`.
-3. **Đóng channel**: kết thúc vòng đời kết nối; đây là việc khác với chỉ xóa một handler.
+1. **Changing pipeline structure**: changing the list of handlers participating in subsequent events.
+2. **Changing business state**: transitioning a connection from handshake to ready; this state may reside in a handler or a `Channel` attribute.
+3. **Closing the channel**: ending the connection lifecycle; this is distinct from merely removing a handler.
 
-Một lần `remove()` **không phải** lệnh đóng TCP socket, không tự giải quyết timeout, không mặc nhiên giải phóng các `ByteBuf` mà mã ứng dụng đã `retain()` để dùng về sau.
+A single `remove()` call is **not** a command to close the TCP socket, does not resolve timeouts by itself, and does not automatically release `ByteBuf`s that application code previously `retain()`ed for later use.
 
-## 2. ChannelPipeline là cấu trúc theo từng Channel
+## 2. ChannelPipeline Is a Per-Channel Structure
 
-Mỗi Netty `Channel` có một `ChannelPipeline` riêng. Khi server `accept` nhiều TCP client, các child `Channel` có pipeline độc lập, dù có thể cùng chia sẻ một `EventLoop`.
+Each Netty `Channel` has its own `ChannelPipeline`. When a server accepts multiple TCP clients, the child `Channel`s have independent pipelines, even if they share an `EventLoop`.
 
 ~~~text
 TCP server channel (NioServerSocketChannel)
@@ -37,30 +37,30 @@ TCP server channel (NioServerSocketChannel)
            HEAD -> frame -> decode -> encode -> handshake -> TAIL
 ~~~
 
-Khi A bắt tay thành công, ta có thể chỉ thay pipeline A:
+Once A completes its handshake successfully, we can modify only pipeline A:
 
 ~~~text
 Child A: HEAD -> idle -> frame -> decode -> encode -> commands -> TAIL
 Child B: HEAD -> frame -> decode -> encode -> handshake -> TAIL
 ~~~
 
-**Không nên tái sử dụng vô điều kiện một instance handler có state mutable cho nhiều kết nối.** Có thể dùng chung handler được thiết kế thread-safe và khai báo `@ChannelHandler.Sharable` khi đúng hợp đồng; các handler tích lũy byte, quản lý session hoặc giữ trạng thái per-connection thường cần **instance riêng**.
+**Never unconditionally reuse a mutable stateful handler instance across multiple connections.** You may share handlers designed to be thread-safe and properly annotated `@ChannelHandler.Sharable` when matching the contract; handlers that accumulate bytes, manage sessions, or track per-connection state normally require **separate instances**.
 
-### HandlerContext: vị trí cụ thể trong pipeline
+### HandlerContext: A Specific Position in the Pipeline
 
-Khi một handler được thêm, Netty tạo `ChannelHandlerContext` gắn với vị trí của handler trong pipeline. Context cung cấp:
+When a handler is added, Netty creates a `ChannelHandlerContext` bound to that handler's position in the pipeline. The context provides:
 
-- `ctx.channel()`: channel sở hữu pipeline.
-- `ctx.pipeline()`: pipeline của channel.
-- `ctx.executor()`: executor phụ trách callback ở context đó.
-- `ctx.fireChannelRead(msg)`: chuyển inbound event tới handler **tiếp theo**.
-- `ctx.writeAndFlush(msg)`: phát outbound event theo hướng về phía **HEAD**, bắt đầu từ context này.
+- `ctx.channel()`: the channel owning the pipeline.
+- `ctx.pipeline()`: the channel's pipeline.
+- `ctx.executor()`: the executor responsible for callbacks at that context.
+- `ctx.fireChannelRead(msg)`: forwards an inbound event to the **next** handler.
+- `ctx.writeAndFlush(msg)`: fires an outbound event toward **HEAD**, starting from this context.
 
-Khác biệt giữa `ctx.writeAndFlush(...)` và `channel.writeAndFlush(...)` sẽ quan trọng khi vừa thay hoặc gỡ handler: lệnh trên `Channel` bắt đầu từ phía **TAIL** của pipeline hiện tại, trong khi lệnh trên context phụ thuộc vị trí của context gọi.
+The difference between `ctx.writeAndFlush(...)` and `channel.writeAndFlush(...)` matters right after replacing or removing handlers: calls on `Channel` start from the **TAIL** of the current pipeline, whereas calls on a context depend on the calling context's position.
 
-## 3. Hướng đi của inbound và outbound quyết định vị trí handler
+## 3. Inbound and Outbound Directions Determine Handler Placement
 
-Giả sử pipeline của một kết nối TCP:
+Consider a TCP connection pipeline:
 
 ~~~text
                inbound:  HEAD -------------------------> TAIL
@@ -69,32 +69,32 @@ Giả sử pipeline của một kết nối TCP:
                outbound: HEAD <-----+-- ctx.writeAndFlush("PONG\n")
 ~~~
 
-- `frame`: `LineBasedFrameDecoder` nhận `ByteBuf` và chỉ phát frame đầy đủ.
-- `decode`: `StringDecoder` chuyển nội dung frame sang `String`.
-- `encode`: `StringEncoder` xử lý message **outbound**; với inbound nó không nhận trách nhiệm giải mã.
-- `commands`: handler nghiệp vụ nhận `String` đã decode.
+- `frame`: `LineBasedFrameDecoder` receives `ByteBuf` and emits only complete frames.
+- `decode`: `StringDecoder` converts frame contents into `String`.
+- `encode`: `StringEncoder` handles **outbound** messages; on inbound it takes no decoding responsibility.
+- `commands`: business handler receiving decoded `String`s.
 
-Khi `commands` gọi `ctx.writeAndFlush("PONG\n")`, outbound đi ngược về HEAD và gặp `StringEncoder`. Nếu chuyển encoder **sau** context đó mà vẫn dùng `ctx.writeAndFlush`, nó sẽ không được đi qua; Netty có thể báo lỗi vì outbound message `String` không được chuyển thành `ByteBuf`.
+When `commands` calls `ctx.writeAndFlush("PONG\n")`, outbound travels backward toward HEAD and meets `StringEncoder`. If the encoder is moved **after** that context while still calling `ctx.writeAndFlush`, it will be skipped; Netty may raise an error because the outbound `String` was not converted into a `ByteBuf`.
 
-Điểm cần nhớ khi sửa pipeline: **sơ đồ là thứ tự các context, không chỉ là danh sách tên handler**. Sau khi thêm/thay/gỡ, hãy lần lại đường đi inbound/outbound cho từng kiểu message.
+Key reminder when modifying pipelines: **diagrams represent an ordered chain of contexts, not just a list of handler names**. After adding, replacing, or removing, trace both inbound and outbound paths for every message type.
 
-## 4. Các API thay đổi pipeline và ý nghĩa
+## 4. Pipeline Modification APIs and Their Meanings
 
-| API Netty 4.x | Tác dụng | Ví dụ sử dụng |
+| Netty 4.x API | Effect | Example usage |
 | --- | --- | --- |
-| `addFirst(name, handler)` | Thêm gần HEAD của pipeline | Handler cần quan sát inbound sớm |
-| `addLast(name, handler)` | Thêm gần TAIL | Handler nghiệp vụ mới sau các decoder |
-| `addBefore(baseName, name, handler)` | Chèn trước một handler đã có tên | Thêm `IdleStateHandler` trước frame decoder |
-| `addAfter(baseName, name, handler)` | Chèn sau một handler đã có tên | Thêm bước kiểm tra sau decoder |
-| `replace(oldName, newName, handler)` | Thay một handler tại vị trí của nó | Đổi handler bắt tay sang handler lệnh |
-| `remove(name)` | Gỡ handler có tên | Bỏ probe dùng một lần |
-| `remove(handler)` | Gỡ đúng instance đó | Handler tự gỡ chính nó |
-| `remove(Class<? extends ChannelHandler>)` | Gỡ handler được tìm theo lớp | Dùng khi có lựa chọn rõ; tên thường dễ kiểm soát hơn |
-| `context(name)` | Trả context nếu tồn tại, hoặc `null` | Kiểm tra trước khi sửa cấu trúc |
-| `get(name)` | Lấy handler theo tên nếu có | Xem handler đang được cài |
-| `names()` | Liệt kê tên handler theo thứ tự | Chẩn đoán pipeline |
+| `addFirst(name, handler)` | Adds near HEAD of pipeline | Handler needing to observe inbound early |
+| `addLast(name, handler)` | Adds near TAIL | New business handler after decoders |
+| `addBefore(baseName, name, handler)` | Inserts before an existing named handler | Add `IdleStateHandler` before frame decoder |
+| `addAfter(baseName, name, handler)` | Inserts after an existing named handler | Add validation step after decoder |
+| `replace(oldName, newName, handler)` | Replaces a handler at its exact position | Swap handshake handler for command handler |
+| `remove(name)` | Removes handler by name | Remove one-shot probe |
+| `remove(handler)` | Removes exact instance | Handler removes itself |
+| `remove(Class<? extends ChannelHandler>)` | Removes handler found by class | Use when selection is unambiguous; names are usually clearer |
+| `context(name)` | Returns context if present, or `null` | Check before mutating structure |
+| `get(name)` | Retrieves handler by name if present | Inspect currently installed handler |
+| `names()` | Lists handler names in order | Pipeline diagnostics |
 
-Ví dụ:
+Example:
 
 ~~~java
 ChannelPipeline pipeline = channel.pipeline();
@@ -107,33 +107,33 @@ pipeline.replace("commands", "commandsV2", new CommandV2Handler());
 pipeline.remove("audit");
 ~~~
 
-Đây là **mã minh họa**, các handler do ứng dụng định nghĩa. Các tên sử dụng trong một pipeline cần **không trùng**. Thao tác dùng một `baseName` không tồn tại hoặc xóa handler không hiện diện có thể ném ngoại lệ; không nên coi mọi lần gọi `remove("name")` đều an toàn để lặp vô hạn.
+This is **illustrative code** with application-defined handlers. Names used in a pipeline must be **unique**. Operations referencing a nonexistent `baseName` or removing an absent handler can throw exceptions; never assume repeated `remove("name")` calls are safe indefinitely.
 
-### Thêm theo tên hay theo instance?
+### Adding by Name vs. by Instance?
 
-Tên biểu thị **vai trò** trong pipeline như `"tls"`, `"frame"`, `"auth"`, `"commands"`, `"idle"`. Tên rõ ràng giúp:
+Names express **roles** in the pipeline such as `"tls"`, `"frame"`, `"auth"`, `"commands"`, `"idle"`. Clear names make it easy to:
 
-- Kiểm tra sự hiện diện bằng `pipeline.context("idle") != null`.
-- Thay đúng giai đoạn mà không phụ thuộc instance nội bộ.
-- Chèn trước/sau một thành phần ổn định.
-- Ghi log trạng thái pipeline mà không phải dựa vào class name có thể xuất hiện nhiều lần.
+- Check presence via `pipeline.context("idle") != null`.
+- Replace the exact stage without depending on internal instances.
+- Insert before/after a stable component.
+- Log pipeline layout without relying on class names that could appear multiple times.
 
-Khi không truyền tên, Netty có thể tự sinh tên, nhưng trong các thao tác runtime theo trạng thái giao thức, **tên cố định có ý nghĩa** thường đơn giản và dễ kiểm thử hơn.
+When no name is provided, Netty generates one automatically, but in runtime transitions driven by protocol state, **meaningful fixed names** are simpler and easier to test.
 
-## 5. handlerAdded() và handlerRemoved() xảy ra lúc nào?
+## 5. When Do handlerAdded() and handlerRemoved() Occur?
 
-`ChannelHandler` có callback vòng đời:
+`ChannelHandler` has lifecycle callbacks:
 
 ~~~java
 public void handlerAdded(ChannelHandlerContext ctx) throws Exception;
 public void handlerRemoved(ChannelHandlerContext ctx) throws Exception;
 ~~~
 
-- `handlerAdded()` được gọi khi handler được thêm và có thể hoàn thành việc khởi tạo gắn với pipeline.
-- `handlerRemoved()` được gọi khi handler được gỡ/thay và cần dọn **tài nguyên do handler sở hữu**.
-- `channelActive()`, `channelInactive()`, `channelRegistered()`, `channelUnregistered()` là **sự kiện vòng đời Channel**, không đồng nghĩa callback thêm/gỡ handler.
+- `handlerAdded()` is called when the handler is added and can complete pipeline-bound initialization.
+- `handlerRemoved()` is called when the handler is removed/replaced and should clean up **resources owned by that handler**.
+- `channelActive()`, `channelInactive()`, `channelRegistered()`, `channelUnregistered()` are **Channel lifecycle events**, not handler add/remove callbacks.
 
-Ví dụ một handler đo số lần cài/gỡ:
+Example handler counting add/remove invocations:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -156,29 +156,29 @@ final class AuditHandler extends ChannelInboundHandlerAdapter {
 
     @Override
     public void channelRead(ChannelHandlerContext ctx, Object msg) {
-        // Không nhận ownership nếu chỉ muốn quan sát rồi chuyển tiếp.
+        // Do not take ownership if merely observing and forwarding.
         ctx.fireChannelRead(msg);
     }
 }
 ~~~
 
-Đây là ví dụ đơn giản; nếu handler thật có timer, buffer, file handle hoặc trạng thái theo phiên, `handlerRemoved()` là nơi thích hợp để dọn các tài nguyên **riêng của handler**, với logic idempotent khi cần.
+This is a simple example; if a real handler owns timers, buffers, file handles, or per-session state, `handlerRemoved()` is the proper place to clean up **the handler's own resources**, using idempotent logic where needed.
 
-### Không mặc định callback chạy ngay trên thread gọi
+### Do Not Assume Callbacks Always Run Synchronously on the Calling Thread
 
-Netty điều phối các callback lifecycle theo executor của context và trạng thái đăng ký của channel. Nếu pipeline được thay từ một thread khác trong khi channel đang hoạt động, các tác vụ liên quan có thể được chuyển tới executor phù hợp. Vì vậy, đừng dựa vào suy luận “sau khi gọi `addLast` ở thread bất kỳ, callback `handlerAdded` đã chắc chắn chạy xong và mọi message đều thấy handler mới”.
+Netty dispatches lifecycle callbacks according to the context's executor and channel registration state. If a pipeline is modified from another thread while the channel is active, related tasks may be scheduled onto the appropriate executor. Therefore, never assume that “immediately after calling `addLast` from any thread, `handlerAdded` has finished running and every message sees the new handler.”
 
-Khi cần **thứ tự mạnh giữa cập nhật pipeline và xử lý message**, nên điều phối thao tác thay đổi trên executor/event loop tương ứng, đồng thời quản lý trạng thái chuyển giai đoạn. Nếu sử dụng `DefaultEventExecutorGroup` cho handler, cần xem xét cả executor riêng của handler đó, không giả định mọi callback nằm trên một event loop duy nhất.
+When **strict ordering between pipeline updates and message processing** is needed, coordinate modifications on the corresponding executor/event loop while managing phase-transition state. If using `DefaultEventExecutorGroup` for a handler, account for that handler's dedicated executor as well, rather than assuming all callbacks share one single event loop.
 
-### HandlerInitializer khác handlerAdded
+### ChannelInitializer Differs from handlerAdded
 
-`ChannelInitializer<SocketChannel>` thường được dùng làm `childHandler` của `ServerBootstrap` để cài pipeline cho từng client. Sau khi khởi tạo, Netty tự bỏ initializer khỏi pipeline.
+`ChannelInitializer<SocketChannel>` is commonly used as `ServerBootstrap`'s `childHandler` to configure pipelines per client. Once initialization finishes, Netty automatically removes the initializer from the pipeline.
 
-Không nên nhầm **initializer tự gỡ sau khi cài đặt** với việc một handler nghiệp vụ bị gỡ do kết nối đóng. Nhiệm vụ của initializer là **thiết lập**, không phải xử lý mọi message của kết nối lâu dài.
+Do not confuse **an initializer removing itself after setup** with a business handler being removed because a connection closed. The initializer's job is **setup**, not handling long-lived connection messages.
 
-## 6. Khi nào nên thêm, thay hoặc gỡ trong vòng đời TCP?
+## 6. When Should You Add, Replace, or Remove During the TCP Lifecycle?
 
-Một thiết kế thường gặp là **pipeline theo trạng thái kết nối**:
+A common pattern is a **connection-state-driven pipeline**:
 
 ~~~text
 TCP accepted
@@ -186,13 +186,13 @@ TCP accepted
   v
 [frame] -> [decode] -> [encode] -> [handshake]
                                         |
-                               nhận HELLO hợp lệ
+                             valid HELLO received
                                         |
                   +---------------------+--------------------+
                   |                                          |
                   v                                          v
         addBefore("frame","idle")                  addBefore("handshake",
-        để theo dõi raw I/O                        "firstCommandProbe")
+        to monitor raw I/O                         "firstCommandProbe")
                   |                                          |
                   +---------------------+--------------------+
                                         |
@@ -202,7 +202,7 @@ TCP accepted
                                         v
 [ idle ] -> [ frame ] -> [ decode ] -> [ encode ] -> [ probe ] -> [ commands ]
                                                          |
-                                             một command đầu tiên
+                                             first command arrives
                                                          |
                                                   forward message
                                                          |
@@ -213,27 +213,27 @@ TCP accepted
                                         |
                                    client QUIT
                                         |
-                             write BYE, rồi đóng
+                             write BYE, then close
 ~~~
 
-Mỗi thao tác có một lý do:
+Each operation serves a clear purpose:
 
-- **Thêm:** thiết lập khả năng mới chỉ khi phiên đã chuyển trạng thái (ví dụ idle detection).
-- **Thay:** bỏ trách nhiệm bắt tay và chuyển sang xử lý lệnh, tránh cả hai handler tranh quyền xử lý cùng một message.
-- **Gỡ:** bỏ thành phần tạm thời khi đã hoàn thành nhiệm vụ; tránh chạy logic dư thừa trên các message tiếp theo.
+- **Add:** enable a new capability only once the session transitions state (e.g., idle detection).
+- **Replace:** retire handshake responsibility and switch to command handling, preventing both handlers from competing over the same messages.
+- **Remove:** drop a temporary component once its job is complete, avoiding redundant overhead on subsequent messages.
 
-**Đừng thay handler để “giấu” lỗi security state.** Việc chuyển từ handshake sang commands chỉ hợp lệ khi đã kiểm tra đầy đủ những điều kiện cần thiết. Ví dụ `HELLO` bên dưới chỉ mô phỏng một bước mở phiên, **không phải xác thực thật**.
+**Never replace handlers to “hide” security state bugs.** Transitioning from handshake to commands is valid only after all required checks pass. The `HELLO` example below simulates a toy session-opening step, **not real authentication**.
 
-## 7. Ví dụ Netty 4.x hoàn chỉnh: HELLO → command → QUIT
+## 7. Complete Netty 4.x Example: HELLO → command → QUIT
 
-Ví dụ TCP server sau đây minh họa cả ba thao tác:
+The TCP server example below demonstrates all three operations:
 
-1. Sau khi client gửi dòng `HELLO\n`, `HandshakeHandler` thêm `IdleStateHandler` và `FirstCommandProbe`.
-2. Thay chính nó bằng `CommandHandler`; phản hồi `WELCOME\n`.
-3. `FirstCommandProbe` chỉ quan sát **command đầu tiên sau HELLO**, chuyển tiếp nó rồi tự gỡ.
-4. `CommandHandler` nhận `PING\n` và trả `PONG\n`; nhận `QUIT\n` thì trả `BYE\n` và đóng channel sau thao tác ghi.
+1. After the client sends `HELLO\n`, `HandshakeHandler` adds `IdleStateHandler` and `FirstCommandProbe`.
+2. Replaces itself with `CommandHandler`; replies `WELCOME\n`.
+3. `FirstCommandProbe` observes only the **first command after HELLO**, forwards it, and removes itself.
+4. `CommandHandler` handles `PING\n` by replying `PONG\n`; handles `QUIT\n` by replying `BYE\n` and closing the channel after the write completes.
 
-Đoạn mã dùng API **Netty 4.x**, cần classpath có các module Netty phù hợp. Ví dụ này cố ý không triển khai đăng nhập thật, TLS hay giới hạn concurrency sản xuất.
+The code uses **Netty 4.x** APIs and requires the appropriate Netty modules on the classpath. This example intentionally omits real login, TLS, or production concurrency limits.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -260,7 +260,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class DynamicPipelineServer {
     static final AtomicLong FIRST_COMMAND_COUNT = new AtomicLong();
 
-    // Dùng lại chính phương thức này trong EmbeddedChannel test.
+    // Reuse this exact method in EmbeddedChannel tests.
     public static void installPipeline(ChannelPipeline pipeline) {
         pipeline.addLast("frame", new LineBasedFrameDecoder(1024));
         pipeline.addLast("decode",
@@ -281,7 +281,7 @@ public final class DynamicPipelineServer {
                 .childHandler(new ChannelInitializer<SocketChannel>() {
                     @Override
                     protected void initChannel(SocketChannel ch) {
-                        // Mỗi TCP connection có pipeline và handler riêng.
+                        // Each TCP connection gets its own pipeline and handlers.
                         installPipeline(ch.pipeline());
                     }
                 });
@@ -289,7 +289,7 @@ public final class DynamicPipelineServer {
             ChannelFuture bind = bootstrap.bind(9000).sync();
             System.out.println("Listening: " + bind.channel().localAddress());
 
-            // Chờ ở thread main, KHÔNG chờ trong EventLoop.
+            // Wait on main thread; NEVER wait inside the EventLoop.
             bind.channel().closeFuture().sync();
         } finally {
             worker.shutdownGracefully().sync();
@@ -311,20 +311,20 @@ public final class DynamicPipelineServer {
 
             ChannelPipeline pipeline = ctx.pipeline();
 
-            // Idle handler quan sát raw inbound read trước frame decoder.
+            // Idle handler observes raw inbound reads before frame decoder.
             pipeline.addBefore(
                 "frame", "idle", new IdleStateHandler(60, 0, 0));
 
-            // Probe chỉ tồn tại tới khi command đầu tiên được chuyển tiếp.
+            // Probe exists only until the first command is forwarded.
             pipeline.addBefore(
                 "handshake", "firstCommandProbe",
                 new FirstCommandProbe());
 
-            // Chuyển trách nhiệm: từ handshake sang command protocol.
+            // Transfer responsibility: from handshake to command protocol.
             pipeline.replace(this, "commands", new CommandHandler());
 
-            // Viết từ Channel (TAIL) để chắc chắn qua StringEncoder.
-            // HELLO đã được tiêu thụ, không phát lại nó như một command.
+            // Write from Channel (TAIL) to ensure passing through StringEncoder.
+            // HELLO is consumed; do not re-fire it as a command.
             ctx.channel().writeAndFlush("WELCOME\n")
                 .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
         }
@@ -342,10 +342,10 @@ public final class DynamicPipelineServer {
         public void channelRead(ChannelHandlerContext ctx, Object msg) {
             FIRST_COMMAND_COUNT.incrementAndGet();
 
-            // Trước tiên chuyển ownership/sự kiện inbound đi tiếp.
+            // First transfer ownership / inbound event onward.
             ctx.fireChannelRead(msg);
 
-            // Sau đó xóa mình; không được xử lý những command sau nữa.
+            // Then remove self; do not process subsequent commands.
             ctx.pipeline().remove(this);
         }
     }
@@ -373,7 +373,7 @@ public final class DynamicPipelineServer {
                 throws Exception {
             if (event instanceof IdleStateEvent &&
                 ((IdleStateEvent) event).state() == IdleState.READER_IDLE) {
-                ctx.close(); // Chính sách demo: 60 giây không có read.
+                ctx.close(); // Demo policy: 60 seconds with no reads.
                 return;
             }
             super.userEventTriggered(ctx, event);
@@ -388,150 +388,150 @@ public final class DynamicPipelineServer {
 }
 ~~~
 
-### Lần theo các message cụ thể
+### Tracing Specific Messages
 
 ~~~text
-Client gửi "HELLO\n"
+Client sends "HELLO\n"
    |
    v
 LineBasedFrameDecoder -> StringDecoder -> HandshakeHandler
    |
-   +-- thêm IdleStateHandler
-   +-- thêm FirstCommandProbe
-   +-- thay HandshakeHandler bằng CommandHandler
-   +-- gửi "WELCOME\n"
+   +-- adds IdleStateHandler
+   +-- adds FirstCommandProbe
+   +-- replaces HandshakeHandler with CommandHandler
+   +-- sends "WELCOME\n"
 
-Client gửi "PING\n"
+Client sends "PING\n"
    |
    v
 IdleStateHandler -> FrameDecoder -> StringDecoder
    |
    v
-FirstCommandProbe: đếm + forward
+FirstCommandProbe: count + forward
    |
    v
-CommandHandler: gửi "PONG\n"
+CommandHandler: sends "PONG\n"
    |
    v
-FirstCommandProbe tự remove
+FirstCommandProbe removes itself
 
-Client gửi "PING\n" lần nữa
+Client sends "PING\n" again
    |
    v
 IdleStateHandler -> FrameDecoder -> StringDecoder -> CommandHandler
    |
    v
-Gửi "PONG\n" (không còn đi qua probe)
+Sends "PONG\n" (no longer passes through probe)
 
-Client gửi "QUIT\n"
+Client sends "QUIT\n"
    |
    v
-CommandHandler: gửi "BYE\n", gắn CLOSE listener
+CommandHandler: sends "BYE\n", attaches CLOSE listener
    |
    v
-Channel đóng, closeFuture hoàn tất
+Channel closes, closeFuture completes
 ~~~
 
-### Những điểm đáng chú ý
+### Notable Points
 
-- `LineBasedFrameDecoder` giải quyết chuyện TCP chia/gộp byte: một lần `channelRead` không đồng nghĩa một message.
-- `HandshakeHandler` là `SimpleChannelInboundHandler<String>` nên tiêu thụ `HELLO` ở thời điểm hiện tại; vì đó là `String`, không có nghĩa vụ release một `ByteBuf` ứng dụng.
-- `FirstCommandProbe` dùng `ChannelInboundHandlerAdapter` và **chuyển tiếp message trước khi tự gỡ**; nó không nuốt message của handler tiếp theo.
-- `StringEncoder` đứng trước handler nghiệp vụ. Trong nhánh handshake, dùng `ctx.channel().writeAndFlush(...)` từ **TAIL** là cách rõ ràng khi handler đang bị thay; không phụ thuộc một context vừa được gỡ.
-- Trong ví dụ, thay đổi pipeline xảy ra từ callback của một channel ở I/O event loop; một channel khác vẫn có pipeline và trạng thái độc lập.
-- `IdleStateHandler` được thêm **trước frame decoder** để thấy hoạt động inbound ở tầng read, kể cả khi chưa có đủ một dòng. Đặt sau frame decoder có thể tạo semantics idle khác.
-- Việc gắn listener `CLOSE` vào phản hồi cuối là quyết định của giao thức demo, không phải hành vi mặc định của `replace()` hoặc `remove()`.
+- `LineBasedFrameDecoder` handles TCP byte splitting/coalescing: one `channelRead` does not equal one message.
+- `HandshakeHandler` extends `SimpleChannelInboundHandler<String>` and therefore consumes `HELLO` at that moment; because it is a `String`, there is no application `ByteBuf` release obligation.
+- `FirstCommandProbe` extends `ChannelInboundHandlerAdapter` and **forwards the message before removing itself**; it does not swallow the message meant for the next handler.
+- `StringEncoder` sits ahead of the business handler. In the handshake branch, calling `ctx.channel().writeAndFlush(...)` from **TAIL** is explicit while the handler is being replaced; it does not rely on a just-removed context.
+- In the example, pipeline modifications happen inside a channel's callback on the I/O event loop; another channel retains its own independent pipeline and state.
+- `IdleStateHandler` is added **before the frame decoder** to observe inbound read activity even before a full line arrives. Placing it after the frame decoder yields different idle semantics.
+- Attaching the `CLOSE` listener to the final reply is a decision of the demo protocol, not default behavior of `replace()` or `remove()`.
 
-## 8. Thay pipeline trong lúc dữ liệu vẫn đang đến
+## 8. Changing the Pipeline While Data Is Still Arriving
 
-Sự kiện nhận byte, giải mã và truyền tới handler là **một chuỗi công việc**. Khi thay cấu trúc giữa chuỗi, cần quyết định:
+Receiving bytes, decoding, and dispatching to handlers form **a processing chain**. When altering structure mid-chain, decide:
 
-1. **Message hiện tại thuộc giai đoạn cũ hay mới?** Ví dụ `HELLO` được xử lý trọn vẹn bởi handshake, không gửi lại cho command handler.
-2. **Message tiếp theo được chuyển cho ai?** Sau `replace()`, các message tiếp theo đi theo pipeline mới.
-3. **Có byte/frame đã được tích lũy trong decoder không?** Nếu đổi cả framing, phải xử lý các byte còn trong cumulation.
-4. **Có callback bất đồng bộ đang xử lý trạng thái cũ không?** Phải có cơ chế xác nhận transition hoặc hủy task.
-5. **Ai sở hữu ByteBuf ở thời điểm thay?** Không để buffer bị release sớm hoặc leak.
+1. **Does the current message belong to the old or new phase?** For instance, `HELLO` is completely handled by handshake and never forwarded to the command handler.
+2. **Who receives the next message?** After `replace()`, subsequent messages follow the new pipeline.
+3. **Are bytes/frames already accumulated inside a decoder?** If changing framing too, handle bytes remaining in cumulation.
+4. **Are async callbacks still running under the old state?** Provide transition validation or task cancellation.
+5. **Who owns the ByteBuf at the moment of replacement?** Never let buffers be released prematurely or leaked.
 
-### Khi một lần đọc chứa hai lệnh
+### When One Read Contains Two Commands
 
-Giả sử socket nhận cùng lúc chuỗi `HELLO\nPING\n`. Frame decoder có thể tách thành hai message và phát lần lượt qua pipeline. Handler đầu tiên xử lý `HELLO` rồi thay pipeline; message thứ hai có thể được gửi tới handler mới.
+Suppose a socket receives `HELLO\nPING\n` together. The frame decoder splits them into two messages and dispatches them sequentially down the pipeline. The first handler processes `HELLO` and mutates the pipeline; the second message is delivered to the new handler.
 
-Điều đó hoạt động khi **ranh giới protocol rõ ràng** và logic transition được tổ chức đồng bộ trong cùng luồng xử lý. Không viết test khẳng định hai `write()` ở client luôn tương ứng hai lần `channelRead()` ở server: TCP là byte stream.
+This works when **protocol boundaries are unambiguous** and transition logic runs synchronously in the same processing thread. Do not write tests asserting that two client `write()` calls always correspond to two server `channelRead()` calls: TCP is a byte stream.
 
-### Không tùy ý “phát lại message” sau khi replace
+### Never Arbitrarily “Replay a Message” After Replace
 
-Đoạn code dễ gây nhầm:
+Confusing code snippet:
 
 ~~~java
 pipeline.replace("handshake", "commands", new CommandHandler());
-ctx.fireChannelRead(message); // Có thật sự muốn gửi lại message?
+ctx.fireChannelRead(message); // Do you really want to re-emit message?
 ~~~
 
-Nếu `message` là `HELLO`, phát lại nó như một command có thể tạo lỗi giao thức. Nếu message là `ByteBuf` đã bị auto-release hoặc decoder có ownership đặc biệt, phát lại có thể gây lỗi bộ nhớ.
+If `message` is `HELLO`, re-emitting it as a command can cause protocol errors. If `message` is a `ByteBuf` already auto-released or held under special decoder ownership, re-emitting can cause memory errors.
 
-Nếu một protocol **thực sự yêu cầu chuyển tiếp message hiện tại sang giai đoạn mới**, cần thiết kế một API rõ về ownership và điểm chuyển:
+If a protocol **genuinely requires forwarding the current message to the new stage**, design an explicit API for ownership and handoff:
 
-- Giữ nguyên handler điều phối, chuyển message dưới dạng value/DTO có ownership rõ ràng tới logic giai đoạn mới; hoặc
-- Xếp lịch chuyển trạng thái rồi phát event từ vị trí chính xác, chỉ khi message còn hợp lệ và không bị handler trước tiêu thụ; hoặc
-- Chuẩn hóa event như `SessionReady`, `AuthenticatedUser` thay vì gửi lại raw `ByteBuf`.
+- Keep a single coordinating handler and dispatch the message as a value/DTO with clear ownership to the new phase's logic; or
+- Schedule the state transition and fire the event from the exact right position, only while the message remains valid and unconsumed; or
+- Standardize events such as `SessionReady`, `AuthenticatedUser` instead of re-sending raw `ByteBuf`s.
 
-Không dùng `pipeline.fireChannelRead(msg)` một cách tùy tiện để “chạy lại từ HEAD”: điều này có thể khiến msg đã decode đi qua các handler không mong đợi, tạo event trùng hoặc vòng lặp logic.
+Never arbitrarily call `pipeline.fireChannelRead(msg)` to “rerun from HEAD”: doing so can send an already-decoded message through unexpected handlers, producing duplicate events or logic loops.
 
-## 9. Gỡ decoder đang giữ byte: thận trọng với ByteToMessageDecoder
+## 9. Removing a Decoder Holding Bytes: Caution with ByteToMessageDecoder
 
-`ByteToMessageDecoder` và những lớp con như `LineBasedFrameDecoder` có thể **tích lũy byte** giữa nhiều lần đọc. Ví dụ giao thức theo dòng nhận:
+`ByteToMessageDecoder` and subclasses like `LineBasedFrameDecoder` can **accumulate bytes** across multiple reads. For example, a line protocol receives:
 
 ~~~text
 read #1: "LOGIN ali"
 read #2: "ce\n"
 ~~~
 
-Nếu thay decoder sau `read #1`, chưa có frame hoàn chỉnh. Không thể coi việc `remove("frame")` là động tác vô hại rồi giả định phần byte `"LOGIN ali"` sẽ tự được giải thích theo định dạng mới.
+If you replace the decoder after `read #1`, no complete frame exists yet. You cannot treat `remove("frame")` as harmless and assume the bytes `"LOGIN ali"` will magically parse under a new format.
 
-Trong Netty 4.x, việc gỡ `ByteToMessageDecoder` có thể kích hoạt cơ chế chuyển các byte còn lại cho pipeline phía sau khi `handlerRemoved` được xử lý. Tuy nhiên, **handler phía sau có hiểu những byte thô đó hay không** phụ thuộc hoàn toàn vào cấu hình. Nếu downstream đang chờ `String` hoặc một loại message khác, việc chuyển byte còn dư có thể gây lỗi hoặc mất nghĩa.
+In Netty 4.x, removing `ByteToMessageDecoder` may trigger forwarding remaining buffered bytes downstream when `handlerRemoved` runs. However, **whether downstream handlers understand those raw bytes** depends entirely on configuration. If downstream expects `String` or another message type, forwarding leftover raw bytes will fail or corrupt meaning.
 
-Các nguyên tắc an toàn khi đổi codec/framing:
+Safe principles when swapping codecs/framing:
 
-- **Chỉ đổi ở ranh giới thông điệp hợp lệ** (không để lại frame đang dở nếu giao thức không quy định cách chuyển phần còn lại).
-- Kiểm tra decoder cũ còn dữ liệu chờ hay không theo khả năng/thiết kế của decoder.
-- Khi protocol đổi framing, chuẩn bị decoder mới trước khi nhận frame ở định dạng mới và kiểm soát chính xác byte đầu tiên thuộc định dạng mới.
-- Giới hạn kích thước frame để chống payload lớn làm tăng allocation và event-loop lag.
-- Có test dữ liệu bị chia byte, nhiều frame gộp, message vượt giới hạn và chuyển phase ở các điểm biên.
+- **Swap only at valid message boundaries** (do not leave partial frames behind unless the protocol specifies how to hand off remaining bytes).
+- Check whether the old decoder still holds buffered bytes according to its capabilities/design.
+- When changing protocol framing, prepare the new decoder before receiving frames in the new format and strictly control the very first byte of the new format.
+- Bound frame sizes to guard against huge payloads spiking allocations and event-loop lag.
+- Test split bytes, coalesced frames, oversized messages, and phase transitions at boundary points.
 
-Đây là một trong các lý do **thay handler nghiệp vụ thường đơn giản hơn thay decoder đang có state**.
+This is one reason **replacing business handlers is usually much simpler than replacing stateful decoders**.
 
-## 10. Thêm/gỡ TLS handler: chỉ ở ranh giới giao thức an toàn
+## 10. Adding/Removing TLS Handlers: Only at Safe Protocol Boundaries
 
-Với Netty, TLS thường được triển khai bằng `SslHandler` trong pipeline. Nếu TCP session dùng TLS **ngay từ đầu**, thông thường pipeline dạng:
+In Netty, TLS is usually implemented with `SslHandler` in the pipeline. When a TCP session uses TLS **from the start**, the pipeline typically looks like:
 
 ~~~text
 [HEAD] -> [SslHandler] -> [FrameDecoder]
                    -> [MessageDecoder] -> [BusinessHandler] -> [TAIL]
 ~~~
 
-Ở hướng inbound, `SslHandler` giải mã dữ liệu TLS trước khi frame decoder đọc plaintext. Ở hướng outbound, dữ liệu đã encode đi qua `SslHandler` để mã hóa.
+Inbound, `SslHandler` decrypts TLS records before the frame decoder reads plaintext. Outbound, encoded data passes through `SslHandler` for encryption.
 
-Một số giao thức có cơ chế **nâng cấp từ plaintext lên TLS** theo một lệnh rõ ràng (ví dụ mô hình STARTTLS). Khi đó ứng dụng có thể cần **thêm `SslHandler` vào pipeline khi kết nối đang mở**, nhưng đây không phải thao tác gắn thêm tùy ý:
+Some protocols support **upgrading from plaintext to TLS** upon an explicit command (e.g., STARTTLS). In that case, the application may need to **insert `SslHandler` into an active pipeline**, though this is not an arbitrary insertion:
 
-1. Xác nhận đúng lệnh yêu cầu nâng cấp theo giao thức và gửi phản hồi plaintext phù hợp nếu protocol đòi hỏi.
-2. Đảm bảo không đưa byte TLS vào plaintext decoder hoặc để byte plaintext còn dở trong decoder khi chuyển giai đoạn.
-3. Cài `SslHandler` đúng vị trí **trước các decoder plaintext** khi nhận dữ liệu.
-4. Theo dõi `SslHandler.handshakeFuture()` và chỉ cho phép dữ liệu nghiệp vụ được xử lý theo trạng thái xác thực/bảo mật khi handshake hợp lệ.
-5. Có timeout, xử lý handshake thất bại và cleanup đúng; chống trường hợp client gửi xen kẽ plaintext/chuỗi TLS không hợp lệ.
+1. Validate the exact upgrade command per protocol and send any required plaintext acknowledgment.
+2. Ensure no TLS bytes enter plaintext decoders and no leftover plaintext bytes remain in decoders during the switch.
+3. Install `SslHandler` in the right position **ahead of plaintext decoders** for incoming data.
+4. Monitor `SslHandler.handshakeFuture()` and allow business data according to security/auth state only after handshake succeeds.
+5. Enforce timeouts, handshake failure handling, and proper cleanup; guard against clients interleaving invalid plaintext/TLS bytes.
 
-**Không gỡ `SslHandler` giữa chừng để “bật lại plaintext” trên một connection TLS thông thường.** Việc kết thúc TLS, close_notify và vòng đời TCP phải tuân thủ giao thức/bảo mật được thiết kế. Nếu không có yêu cầu nâng cấp chuẩn, cách an toàn hơn là **khởi tạo TLS ngay từ đầu**.
+**Do not remove `SslHandler` mid-connection to “fall back to plaintext” on a standard TLS connection.** Ending TLS, `close_notify`, and TCP lifecycle must obey the designed protocol/security rules. Unless a standard upgrade requirement exists, **initializing TLS from the start** is safer.
 
-## 11. Thao tác thay đổi từ thread khác và race condition
+## 11. Modifications from Other Threads and Race Conditions
 
-Trên một child channel thông thường, các callback inbound chạy theo executor của context, thường là I/O `EventLoop`. Khi mọi quyết định chuyển phase nằm trên cùng event loop, thứ tự có thể dễ suy luận hơn.
+On a typical child channel, inbound callbacks execute on the context's executor, usually the I/O `EventLoop`. When all phase-transition decisions run on that same event loop, ordering is straightforward to reason about.
 
-Nhưng thread quản trị, worker pool hoặc callback từ HTTP/DB client có thể muốn bật/tắt một handler trên kết nối. Cần phân biệt **API pipeline có hỗ trợ thay đổi từ nhiều thread** với **thứ tự cập nhật trạng thái nghiệp vụ phải do ứng dụng đảm bảo**.
+However, admin threads, worker pools, or callbacks from HTTP/DB clients may want to toggle a handler on a connection. Distinguish **pipeline APIs supporting cross-thread calls** from **business state ordering that the application must guarantee**.
 
-Ví dụ muốn thêm một audit handler cho channel đang active:
+Example: adding an audit handler to an active channel:
 
 ~~~java
-// Đây là code ở một thread quản trị, channel do ứng dụng quản lý.
-// Đưa thay đổi về EventLoop của chính channel để dễ tuần tự hóa.
+// Code running on an admin thread; channel is managed by the application.
+// Dispatch the change onto the channel's own EventLoop to serialize it.
 channel.eventLoop().execute(() -> {
     if (!channel.isActive()) {
         return;
@@ -545,11 +545,11 @@ channel.eventLoop().execute(() -> {
 });
 ~~~
 
-Đoạn này giả định `AuditHandler` đã có và `channel` còn đăng ký với event loop khi task được giao. Ở lúc shutdown, executor có thể từ chối task; ứng dụng phải xử lý tình huống đó phù hợp. Không đặt công việc blocking vào lambda chỉ vì nó chạy trên event loop.
+This snippet assumes `AuditHandler` exists and `channel` is still registered to its event loop when submitted. During shutdown, the executor may reject tasks; the application must handle rejection properly. Do not put blocking work inside the lambda just because it runs on the event loop.
 
-### Vì sao không chỉ gọi remove() tùy lúc?
+### Why Not Call remove() Blindly at Any Time?
 
-Nếu hai task cùng cố gỡ `"audit"`, task thứ nhất thành công có thể làm task thứ hai gặp ngoại lệ do handler không còn tồn tại. Một pattern tốt là:
+If two tasks both attempt to remove `"audit"`, the first succeeds and the second throws an exception because the handler is gone. A good pattern is:
 
 ~~~java
 channel.eventLoop().execute(() -> {
@@ -560,30 +560,30 @@ channel.eventLoop().execute(() -> {
 });
 ~~~
 
-Kiểm tra rồi thao tác trong cùng event loop sẽ dễ kiểm soát khi **mọi thay đổi liên quan được tuần tự hóa ở đó**. Nếu các executor khác vẫn sửa pipeline hoặc trạng thái đồng thời, cần thêm cơ chế phối hợp, không mặc nhiên coi check-then-act là atomic toàn hệ thống.
+Checking and mutating on the same event loop is manageable when **all related mutations are serialized there**. If other executors concurrently modify the pipeline or state, additional coordination is required; do not assume check-then-act is globally atomic across threads.
 
-### Khi handler chạy trên EventExecutorGroup khác
+### When Handlers Run on a Different EventExecutorGroup
 
-Netty cho phép:
+Netty supports:
 
 ~~~java
 pipeline.addLast(
     businessExecutors, "business", new BlockingBusinessHandler());
 ~~~
 
-Các callback của handler nghiệp vụ có thể chạy trên executor riêng thay vì I/O event loop. Nếu chính handler này quyết định tháo/cài các handler khác, cần xác định rõ **executor sở hữu state transition**, thứ tự sự kiện còn đang xử lý và quyền truy cập state dùng chung. Không giả định tất cả các handler trong pipeline đều chạy cùng một thread chỉ vì chúng thuộc cùng `Channel`.
+The business handler's callbacks can run on a dedicated executor rather than the I/O event loop. If this handler itself decides to remove/install other handlers, clearly define **which executor owns state transitions**, ordering of in-flight events, and access to shared state. Never assume all handlers in a pipeline run on the same thread merely because they belong to the same `Channel`.
 
-Mục tiêu vẫn là giữ việc I/O trên event loop **không bị chặn**; offload blocking JDBC/HTTP hoặc CPU-heavy logic sang executor phù hợp có giới hạn, không tạo queue vô hạn.
+The goal remains keeping I/O on the event loop **unblocked**; offload blocking JDBC/HTTP or CPU-heavy logic to a properly bounded executor without creating unbounded queues.
 
-## 12. Ownership của message khi gỡ handler
+## 12. Message Ownership When Removing a Handler
 
-Mỗi handler inbound phải quyết định đối với một message:
+Every inbound handler must make a clear choice for each message:
 
-- **Tiêu thụ:** xử lý, không forward và giải phóng nếu mình sở hữu một đối tượng reference-counted.
-- **Chuyển tiếp:** gọi `ctx.fireChannelRead(msg)` **đúng một lần** và trao trách nhiệm cho handler phía sau.
-- **Giữ để xử lý bất đồng bộ:** sao chép sang immutable object hoặc `retain()` trước khi callback kết thúc, sau đó `release()` tương ứng.
+- **Consume:** process, do not forward, and release if owning a reference-counted object.
+- **Forward:** call `ctx.fireChannelRead(msg)` **exactly once** and hand off responsibility downstream.
+- **Retain for async processing:** copy to an immutable object or `retain()` before the callback ends, followed by a matching `release()`.
 
-Ví dụ handler quan sát rồi tự gỡ:
+Example of a handler that observes and then removes itself:
 
 ~~~java
 @Override
@@ -594,41 +594,41 @@ public void channelRead(ChannelHandlerContext ctx, Object msg) {
 }
 ~~~
 
-`inspectWithoutRetaining()` là hàm minh họa chỉ đọc message khi callback còn sở hữu quyền truy cập. Nó không giữ `msg` trong map hay worker. Trong trường hợp handler cần xử lý riêng `ByteBuf` sau callback, phải có ownership rõ ràng.
+`inspectWithoutRetaining()` is an illustrative function that only reads the message while the callback still owns access. It does not store `msg` in a map or worker. If the handler needs to process a `ByteBuf` after the callback, establish explicit ownership.
 
-Với `SimpleChannelInboundHandler<ByteBuf>`, `autoRelease=true` mặc định giải phóng inbound message phù hợp sau khi `channelRead0()` kết thúc. Nếu forward chính `ByteBuf` đó, cần `retain()` phù hợp hoặc tắt auto-release và tự quản lý; nếu không downstream có thể nhận buffer đã bị giải phóng.
+With `SimpleChannelInboundHandler<ByteBuf>`, default `autoRelease=true` releases the inbound message after `channelRead0()` finishes. If forwarding that `ByteBuf` itself, `retain()` properly or disable auto-release and manage it manually; otherwise downstream may receive a freed buffer.
 
-### handlerRemoved() không tự giải phóng mọi buffer
+### handlerRemoved() Does Not Release All Buffers Automatically
 
-Nếu handler đã đưa một `ByteBuf` sang worker bằng `retainedDuplicate()`, việc handler bị gỡ **không** tự giảm refcount của buffer worker đang sở hữu. Worker phải release buffer của mình trong `finally`. Handler cũng phải dọn những buffer riêng nó đang giữ trong `handlerRemoved()` hoặc khi hủy trạng thái.
+If a handler handed a `ByteBuf` to a worker via `retainedDuplicate()`, removing the handler **does not** decrement the refcount of the buffer owned by the worker. The worker must release its buffer in `finally`. The handler must also clean up any buffers it holds privately inside `handlerRemoved()` or upon state cancellation.
 
-Để tránh double-release, xác định **một bên** chịu trách nhiệm cho mỗi reference: pipeline, handler giữ state, worker task hay caller nhận outbound buffer.
+To prevent double-release, designate **one owner** for each reference: the pipeline, a stateful handler, a worker task, or an outbound caller.
 
-## 13. handlerRemoved, channelInactive và closeFuture khác nhau
+## 13. handlerRemoved, channelInactive, and closeFuture Differ
 
-Đây là ba thời điểm với mục đích khác nhau:
+These three signals occur at different times with different meanings:
 
-| Tín hiệu | Khi nào liên quan | Ví dụ hành động |
+| Signal | When relevant | Example action |
 | --- | --- | --- |
-| `handlerRemoved(ctx)` | Handler rời pipeline do `remove()`, `replace()` hoặc teardown phù hợp | Dừng task/timer/metric riêng của **handler** |
-| `channelInactive(ctx)` | Channel chuyển khỏi trạng thái active; sự kiện trong pipeline | Cleanup session gắn với kết nối, xử lý outstanding request |
-| `channel.closeFuture()` | Channel báo hoàn tất đóng | Supervisor cập nhật active connection registry, biết kết nối đã kết thúc |
+| `handlerRemoved(ctx)` | Handler leaves pipeline via `remove()`, `replace()`, or teardown | Stop tasks/timers/metrics private to **the handler** |
+| `channelInactive(ctx)` | Channel leaves active state; pipeline event | Clean up connection-bound session, handle outstanding requests |
+| `channel.closeFuture()` | Channel reports close completion | Supervisor updates active connection registry, knows connection ended |
 
-Nếu thay handler `"handshake"` bằng `"commands"` ngay trên kết nối đang active, **channel không vì thế bị đóng**; `closeFuture()` vẫn chưa hoàn tất. `handlerRemoved()` của handshake được gọi vì thay đổi cấu trúc, không có nghĩa client disconnect.
+If you replace `"handshake"` with `"commands"` on an active connection, **the channel is not closed**; `closeFuture()` has not completed. Handshake's `handlerRemoved()` runs due to a structural change, not a client disconnect.
 
-Không nên giảm active-connection gauge mỗi khi một handler bị gỡ; một connection có thể đổi handler nhiều lần. Tương tự, nếu dọn cùng một session trong cả `handlerRemoved()` và `channelInactive()`, cần cơ chế idempotent hoặc phân quyền sở hữu rõ ràng để tránh dọn hai lần.
+Do not decrement an active-connection gauge every time a handler is removed; a single connection can swap handlers multiple times. Similarly, if cleaning up the same session in both `handlerRemoved()` and `channelInactive()`, make cleanup idempotent or assign clear ownership so it does not run twice.
 
-## 14. Kiểm thử động pipeline bằng EmbeddedChannel
+## 14. Testing Dynamic Pipelines with EmbeddedChannel
 
-`EmbeddedChannel` giúp thử pipeline trong bộ nhớ mà không cần bind cổng hay tạo TCP socket. Nó phù hợp để kiểm tra:
+`EmbeddedChannel` lets you exercise a pipeline in memory without binding ports or opening TCP sockets. It is well suited to verifying:
 
-- Handler nào được thêm/thay/gỡ tại từng giai đoạn.
-- Dữ liệu bị chia mảnh vẫn đi qua frame decoder đúng.
-- Thứ tự phản hồi trong quá trình handshake và sau khi nâng cấp phiên.
-- Handler tạm thời chỉ nhận đúng số message dự kiến.
-- `ByteBuf` outbound và các reference-counted message được release đúng khi test sở hữu chúng.
+- Which handlers are added, replaced, or removed at each stage.
+- That fragmented data still passes cleanly through frame decoders.
+- Response order during handshake and after session upgrade.
+- That temporary handlers see only the expected message count.
+- That outbound `ByteBuf`s and reference-counted messages are released when owned by the test.
 
-Ví dụ sau dùng phương thức `DynamicPipelineServer.installPipeline(...)` từ phần trước:
+The following example uses `DynamicPipelineServer.installPipeline(...)` from earlier:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -660,7 +660,7 @@ public final class DynamicPipelineCheck {
         DynamicPipelineServer.installPipeline(ch.pipeline());
 
         try {
-            // Dữ liệu TCP có thể bị chia giữa nhiều lần nhận.
+            // TCP data can be split across multiple reads.
             ch.writeInbound(Unpooled.copiedBuffer(
                 "HE", StandardCharsets.UTF_8));
 
@@ -668,7 +668,7 @@ public final class DynamicPipelineCheck {
                 throw new AssertionError("Responded before full HELLO");
             }
 
-            // HELLO hoàn tất, sau đó PING trong cùng một batch bytes.
+            // HELLO completes, followed by PING in the same byte batch.
             ch.writeInbound(Unpooled.copiedBuffer(
                 "LLO\nPING\n", StandardCharsets.UTF_8));
 
@@ -682,12 +682,12 @@ public final class DynamicPipelineCheck {
                 throw new AssertionError("Unexpected pipeline state");
             }
 
-            // Sau khi probe gỡ, command tiếp tục hoạt động.
+            // After probe removes itself, commands continue working.
             ch.writeInbound(Unpooled.copiedBuffer(
                 "PING\n", StandardCharsets.UTF_8));
             expectText(ch, "PONG\n");
 
-            // QUIT sinh response cuối và yêu cầu đóng.
+            // QUIT produces final response and requests close.
             ch.writeInbound(Unpooled.copiedBuffer(
                 "QUIT\n", StandardCharsets.UTF_8));
             expectText(ch, "BYE\n");
@@ -705,99 +705,99 @@ public final class DynamicPipelineCheck {
 }
 ~~~
 
-Test không phụ thuộc vào số lần `channelRead()` do TCP thật phát ra; nó chủ động chia/gộp input để kiểm tra logic framing. Tuy nhiên, **`EmbeddedChannel` không kiểm chứng** TLS handshake với peer, kernel TCP, event-loop lag dưới tải hay vấn đề concurrent mutation thực tế. Những phần đó cần integration/load test với socket thật và executor thực.
+The test does not depend on how many `channelRead()` calls real TCP would emit; it intentionally splits and coalesces inputs to verify framing logic. However, **`EmbeddedChannel` does not verify** TLS handshakes with peers, kernel TCP, event-loop lag under load, or real concurrent mutations. Those require integration/load tests with real sockets and executors.
 
-### Test matrix nên có
+### Recommended Test Matrix
 
-| Ca kiểm thử | Bất biến cần xác nhận |
+| Test case | Invariant to verify |
 | --- | --- |
-| Client gửi `PING` trước `HELLO` | Trạng thái handshake từ chối và đóng theo protocol |
-| Client gửi `HELLO` hợp lệ | Thay handler một lần; phản hồi `WELCOME` |
-| `HELLO\nPING\n` trong một lần inbound | `HELLO` được handshake tiêu thụ; `PING` sang handler mới |
-| `HE` rồi `LLO\n` | Không sinh phản hồi sớm trước frame hoàn chỉnh |
-| Hai client nối cùng server | Chỉ channel đã handshake mới đổi pipeline |
-| Probe được thêm trước command | Chỉ nhận/forward command đầu tiên rồi gỡ chính nó |
-| `replace()` với handler không tồn tại | Có xử lý lỗi/kiểm tra trước, không giả định im lặng thành công |
-| Codec có byte chưa hoàn chỉnh khi gỡ | Không mất byte âm thầm hoặc parse sai dạng |
-| Tác vụ quản trị yêu cầu gỡ trong lúc đóng | Không crash, không thao tác trên context đã hết hiệu lực |
-| ByteBuf bị giữ cho worker | Reference counting cân bằng khi replace/close/cancel |
-| Runtime bật TLS hoặc đổi frame protocol | Đúng ranh giới nâng cấp và không chuyển lẫn ciphertext/plaintext |
+| Client sends `PING` before `HELLO` | Handshake rejects and closes per protocol |
+| Client sends valid `HELLO` | Handler replaced once; responds `WELCOME` |
+| `HELLO\nPING\n` in one inbound write | `HELLO` consumed by handshake; `PING` reaches new handler |
+| `HE` then `LLO\n` | No premature response before complete frame |
+| Two clients connect to same server | Only the handshaken channel mutates its pipeline |
+| Probe added before command | Only receives/forwards first command, then removes itself |
+| `replace()` with missing handler | Error handled or checked beforehand; no silent assumptions |
+| Codec holds partial bytes on removal | No silent byte loss or misparsing |
+| Admin task requests removal during close | No crash, no operations on stale context |
+| ByteBuf retained for worker | Balanced reference counting on replace/close/cancel |
+| Runtime TLS enablement or frame swap | Clean upgrade boundary without mixing ciphertext/plaintext |
 
-## 15. Chẩn đoán pipeline động trong hệ thống thật
+## 15. Diagnosing Dynamic Pipelines in Real Systems
 
-Khi một message “bị mất” sau khi chuyển phase, thay vì tăng logging không giới hạn, nên lần theo:
+When a message “disappears” after a phase transition, instead of turning on unbounded logging, trace:
 
-1. **Pipeline hiện tại:** `channel.pipeline().names()` ở thời điểm quan sát; có trùng tên hoặc thiếu decoder/encoder không?
-2. **Sự kiện inbound:** message vào ở kiểu `ByteBuf`, `String` hay DTO? Handler nào tiêu thụ, handler nào forward?
-3. **Vị trí outbound:** write được phát từ `ctx` của handler nào? Encoder cần thiết có nằm về phía HEAD không?
-4. **Callback lifecycle:** handler đã thật sự `handlerAdded()`/`handlerRemoved()` chưa? Có thay từ thread ngoài event loop hoặc executor khác không?
-5. **ByteBuf và decoder:** có cumulation chưa hoàn chỉnh, `refCnt() == 0` hay retain/release không cân bằng?
-6. **Thứ tự nghiệp vụ:** pipeline chuyển trạng thái sau lệnh nào; callback bất đồng bộ nào về muộn?
-7. **Tải và backpressure:** queue của business executor, `Channel.isWritable()`, client đọc chậm, event-loop lag và phân bổ memory.
-8. **Vòng đời channel:** channel có còn `isActive()`, đã `channelInactive` hoặc `closeFuture()` xong chưa?
+1. **Current pipeline:** `channel.pipeline().names()` at observation time; any duplicate names or missing decoders/encoders?
+2. **Inbound events:** does the message enter as `ByteBuf`, `String`, or DTO? Which handler consumes, which forwards?
+3. **Outbound call sites:** from which handler's `ctx` is write called? Are required encoders located toward HEAD?
+4. **Lifecycle callbacks:** have `handlerAdded()`/`handlerRemoved()` actually fired? Did mutations happen off-event-loop or on another executor?
+5. **ByteBuf and decoders:** any partial cumulation, `refCnt() == 0`, or unbalanced retain/release?
+6. **Business ordering:** after which command did the pipeline switch state; did any async callback return late?
+7. **Load and backpressure:** business executor queue, `Channel.isWritable()`, slow-reading clients, event-loop lag, and memory allocation.
+8. **Channel lifecycle:** is channel still `isActive()`, has `channelInactive` fired, or has `closeFuture()` completed?
 
-Trong môi trường sản xuất, metric tổng hợp nên theo loại handler/phase và nguyên nhân transition, tránh gắn label cho mỗi `channel.id()` làm cardinality tăng quá lớn. Log request/transition có thể gắn ID kết nối ở tần suất có kiểm soát, không log payload nhạy cảm hay toàn bộ `ByteBuf`.
+In production, aggregate metrics by handler/phase type and transition reason; avoid putting per-`channel.id()` labels on metrics to prevent cardinality explosion. Request/transition logs may include connection IDs at controlled rates, never sensitive payloads or full `ByteBuf` dumps.
 
-## 16. Những lỗi thường gặp khi thay đổi pipeline
+## 16. Common Mistakes When Modifying Pipelines
 
-| Sai lầm | Hệ quả | Cách làm đúng |
+| Mistake | Consequence | Proper approach |
 | --- | --- | --- |
-| Thêm handler sau `BusinessHandler` rồi gọi `ctx.writeAndFlush` từ business | Outbound có thể không đi qua encoder mới | Hiểu hướng outbound từ context và đặt encoder đúng chỗ |
-| Thay handler nhưng phát lại raw message cũ vô điều kiện | Xử lý trùng hoặc sai protocol | Xác định rõ giai đoạn sở hữu message hiện tại |
-| `remove()` trước khi forward inbound `ByteBuf` mà không quản lý ownership | Mất dữ liệu, leak hoặc use-after-release | Quy định consume/forward/retain rõ ràng |
-| Dùng `SimpleChannelInboundHandler<ByteBuf>` auto-release rồi chuyển tiếp không retain | Downstream có thể nhận refcount đã về 0 | Retain hoặc tự quản ownership đúng |
-| Gỡ frame decoder khi đang có byte dở | Dữ liệu còn lại được hiểu sai | Chuyển phase ở ranh giới frame và test cumulation |
-| Gắn `SslHandler` sau plaintext decoder khi nâng cấp TLS | TLS bytes bị parse như plaintext | Đặt TLS đúng vị trí và kiểm soát handshake |
-| Thêm handler với tên đã có | Exception khi xây pipeline | Đặt tên ổn định và kiểm tra hiện diện |
-| Cùng một instance handler có mutable state cho nhiều child | Lẫn trạng thái và lỗi chia sẻ | Tạo instance per-channel hoặc thiết kế sharable thật |
-| Tưởng `handlerRemoved()` đồng nghĩa client disconnect | Đếm sai active connection hoặc cleanup sớm | Tách vòng đời handler khỏi vòng đời channel |
-| Thao tác pipeline từ nhiều executor không phối hợp | Thứ tự transition khó xác định | Tuần tự hóa thay đổi trên executor sở hữu state |
-| Cho handler lifecycle làm JDBC/HTTP blocking | Gây nghẽn event loop | Chỉ cleanup nhẹ; offload tác vụ nặng và giới hạn queue |
-| Xóa handler rate limit khi đang quá tải mà không có chính sách | Có thể nhận thêm request quá năng lực | Giữ admission control/backpressure ở tầng phù hợp |
-| Chỉ test bằng `EmbeddedChannel` | Không chứng minh được socket/TLS/tải thực | Bổ sung integration và load test |
+| Adding a handler after `BusinessHandler` while business calls `ctx.writeAndFlush` | Outbound may skip the new encoder | Understand outbound direction from context and place encoders properly |
+| Replacing a handler and unconditionally re-emitting old raw message | Duplicate processing or protocol error | Clearly define which phase owns the current message |
+| Calling `remove()` before forwarding inbound `ByteBuf` without managing ownership | Data loss, leak, or use-after-release | Specify consume/forward/retain explicitly |
+| Using auto-releasing `SimpleChannelInboundHandler<ByteBuf>` and forwarding without retain | Downstream can receive refcount 0 | Retain or manage ownership properly |
+| Removing frame decoder with partial bytes pending | Remaining bytes misinterpreted | Switch phases at frame boundaries and test cumulation |
+| Installing `SslHandler` after plaintext decoders on TLS upgrade | TLS bytes parsed as plaintext | Place TLS properly and control handshake |
+| Adding handler with duplicate name | Pipeline throws exception | Use stable names and check presence |
+| Sharing one stateful handler instance across multiple child channels | Corrupted state and race bugs | Create per-channel instances or design true `@Sharable` |
+| Assuming `handlerRemoved()` means client disconnected | Wrong active-connection count or premature cleanup | Separate handler lifecycle from channel lifecycle |
+| Mutating pipeline from uncoordinated executors | Nondeterministic transition order | Serialize mutations on state-owning executor |
+| Running blocking JDBC/HTTP in lifecycle handlers | Stalls event loop | Keep cleanup lightweight; offload heavy work with bounded queues |
+| Removing rate-limit handler under overload without a policy | Allows traffic above capacity | Keep admission control/backpressure at proper layer |
+| Testing only with `EmbeddedChannel` | Does not prove real socket/TLS/load behavior | Add integration and load tests |
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercises
 
-**Tình huống:** Gateway Netty hỗ trợ protocol theo dòng với hai giai đoạn: `HELLO` rồi lệnh `PING/QUIT`. Một số client gửi `HELLO\nPING\n` trong cùng một TCP segment. Hệ thống có thêm yêu cầu nâng cấp TLS cho một nhóm kết nối và theo dõi message đầu tiên sau khi đăng nhập.
+**Scenario:** A Netty gateway supports a line-based protocol with two phases: `HELLO` followed by `PING/QUIT` commands. Some clients send `HELLO\nPING\n` in one TCP segment. The system also needs TLS upgrade support for a subset of connections and tracking of the first message after login.
 
-**Câu 1.** Vì sao không nên chỉ `pipeline.addLast(new CommandHandler())` mà giữ lại `HandshakeHandler`?
+**Question 1.** Why shouldn't you just call `pipeline.addLast(new CommandHandler())` while keeping `HandshakeHandler`?
 
-**Gợi ý:** Cả hai handler có thể cùng tham gia inbound và cùng mang trách nhiệm xử lý message, dễ gây consume/forward sai. Khi giai đoạn handshake đã kết thúc, `replace()` thể hiện chuyển trạng thái rõ hơn.
+**Hint:** Both handlers would participate in inbound and share message-handling responsibility, easily causing wrong consume/forward behavior. Once handshake finishes, `replace()` expresses the state transition cleanly.
 
-**Câu 2.** Với `HELLO\nPING\n` trong cùng một lần đọc TCP, làm sao đảm bảo `PING` đến handler mới?
+**Question 2.** With `HELLO\nPING\n` in a single TCP read, how do you ensure `PING` reaches the new handler?
 
-**Gợi ý:** Có frame decoder tách message độc lập, hoàn tất transition trong luồng xử lý `HELLO`; không dựa vào số lần `channelRead()` hoặc TCP segment để phân chia giai đoạn.
+**Hint:** Use a frame decoder to emit independent messages, complete the transition synchronously while processing `HELLO`; never rely on `channelRead()` count or TCP segments to separate phases.
 
-**Câu 3.** Handler quan sát message đầu tiên cần làm gì để không làm mất message?
+**Question 3.** What must the handler observing the first message do so it does not lose the message?
 
-**Gợi ý:** Dùng inbound adapter, `fireChannelRead(msg)` đúng một lần, rồi `remove(this)`; nếu giữ `ByteBuf` để xử lý sau, quản lý reference counting.
+**Hint:** Use an inbound adapter, call `fireChannelRead(msg)` once, then `remove(this)`; if keeping a `ByteBuf` for later work, manage reference counting.
 
-**Câu 4.** Khi nào `handlerRemoved()` được gọi, và có nên giảm số lượng active TCP connection mỗi lần nhận callback này?
+**Question 4.** When is `handlerRemoved()` invoked, and should you decrement the active TCP connection count on every callback?
 
-**Gợi ý:** Nó tương ứng handler rời pipeline. Kết nối có thể vẫn active; dùng `channelInactive()`/`closeFuture()` cho connection lifecycle.
+**Hint:** It corresponds to the handler leaving the pipeline. The connection may still be active; use `channelInactive()`/`closeFuture()` for connection lifecycle.
 
-**Câu 5.** Nếu phải bật TLS sau một lệnh plaintext, có thể chỉ thêm `SslHandler` vào cuối pipeline rồi coi như hoàn thành?
+**Question 5.** If TLS must be enabled after a plaintext command, can you just add `SslHandler` to the end of the pipeline and consider it done?
 
-**Gợi ý:** Không. Cần giao thức nâng cấp rõ ràng, đúng ranh giới byte, vị trí SSL trước plaintext decoder, handshake future, deadline và xử lý lỗi.
+**Hint:** No. You need a clear upgrade protocol, clean byte boundary, SSL positioned before plaintext decoders, handshake future monitoring, deadlines, and error handling.
 
-**Câu 6.** Một worker pool đang xử lý `ByteBuf` đã giữ bằng `retain()`, nhưng handler gốc bị replace. Ai release?
+**Question 6.** A worker pool is processing a `ByteBuf` retained with `retain()`, while the original handler gets replaced. Who releases it?
 
-**Gợi ý:** Worker sở hữu reference đã retain và phải release khi xử lý kết thúc/hủy; `replace()` không thay ownership đó.
+**Hint:** The worker owns the retained reference and must release it upon completion/cancellation; `replace()` does not alter that ownership.
 
-**Câu 7.** Có nên cho thread quản trị gọi `pipeline.remove("audit")` trong khi thread event loop đang thêm cùng tên?
+**Question 7.** Should an admin thread call `pipeline.remove("audit")` while an event loop thread is adding the same name?
 
-**Gợi ý:** Cần tuần tự hóa state transition trên executor thống nhất và kiểm tra hiện diện. API hỗ trợ thay đổi động không tự giải quyết yêu cầu thứ tự nghiệp vụ.
+**Hint:** Serialize state transitions on a single executor and check presence. Pipeline thread-safety for structure mutation does not automatically enforce application-level ordering.
 
-### Checklist trước khi sửa pipeline đang chạy
+### Checklist Before Modifying a Live Pipeline
 
-- [ ] Xác định handler xử lý inbound/outbound và hướng event qua vị trí cần thêm/thay/gỡ.
-- [ ] Xác định message hiện tại thuộc phase nào, có cần forward hay được consume.
-- [ ] Đặt tên handler ổn định và kiểm tra hiện diện trước khi add/replace/remove.
-- [ ] Chuyển phase trên executor thích hợp, tránh race với callback bất đồng bộ.
-- [ ] Không gỡ decoder/SSL ở giữa một message hoặc TLS handshake chưa hoàn tất.
-- [ ] Quản lý rõ ownership của `ByteBuf`, timer và task trong `handlerRemoved()`.
-- [ ] Không nhầm callback handler lifecycle với `channelInactive()`/`closeFuture()`.
-- [ ] Không làm việc blocking trên event loop; vẫn có giới hạn queue và backpressure.
-- [ ] Test bằng `EmbeddedChannel` cho phase/framing, thêm integration test socket/TLS khi cần.
+- [ ] Identify whether the handler processes inbound/outbound and trace event direction through the add/replace/remove position.
+- [ ] Identify which phase owns the current message, and whether it is forwarded or consumed.
+- [ ] Assign stable handler names and check presence before add/replace/remove.
+- [ ] Execute phase transitions on the appropriate executor to avoid racing with async callbacks.
+- [ ] Never remove a decoder/SSL mid-message or before a TLS handshake finishes.
+- [ ] Clearly manage ownership of `ByteBuf`, timers, and tasks inside `handlerRemoved()`.
+- [ ] Do not confuse handler lifecycle callbacks with `channelInactive()`/`closeFuture()`.
+- [ ] Avoid blocking work on the event loop; maintain queue limits and backpressure.
+- [ ] Test phase/framing with `EmbeddedChannel`; add socket/TLS integration tests when needed.
 
-**Ghi nhớ:** `ChannelPipeline` là **cấu trúc xử lý có thể thay đổi trong vòng đời của từng Channel**. `add...()` cài khả năng mới, `replace()` thể hiện chuyển trách nhiệm, `remove()` kết thúc vai trò một handler. Chỉnh pipeline đúng không chỉ là gọi đúng API: phải hiểu **hướng event, ownership của message, dữ liệu decoder đang giữ, thứ tự thực thi và vòng đời channel**. Khi kiểm soát đủ các yếu tố đó, Netty mới có thể nâng cấp phiên và thay đổi hành vi kết nối mà không mất message, không rò rỉ `ByteBuf` và không làm nghẽn EventLoop.
+**Key takeaway:** `ChannelPipeline` is a **processing structure that can evolve during each Channel's lifecycle**. `add...()` installs new capabilities, `replace()` expresses responsibility handoff, and `remove()` ends a handler's role. Modifying a pipeline properly is more than calling APIs: it requires understanding **event direction, message ownership, bytes buffered by decoders, execution order, and channel lifecycle**. When all of these are controlled, Netty can upgrade sessions and change connection behavior without dropping messages, leaking `ByteBuf`s, or stalling the EventLoop.

@@ -1,138 +1,138 @@
-# Xác định thành phần kiểm tra trực tiếp và thành phần chỉ kiểm chứng qua hợp đồng
+# Identifying Components Tested Directly vs. Components Validated via Contracts
 
-Trong một hệ thống gồm nhiều dịch vụ, thư viện và nền tảng bên ngoài, nhóm kiểm thử cần xác định rõ phần nào phải được kiểm tra trực tiếp và phần nào nên được xác minh thông qua hợp đồng giao tiếp. Quyết định này giúp tập trung kiểm thử vào logic mà nhóm chịu trách nhiệm, đồng thời kiểm soát rủi ro tại ranh giới giữa các thành phần.
+In a system composed of multiple services, libraries, and external platforms, the testing team must clearly determine which parts require direct testing and which should be verified through communication contracts. This decision focuses testing on logic the team owns while controlling risks at boundaries between components.
 
-Kiểm tra trực tiếp một thành phần nghĩa là chủ động kiểm tra hành vi của chính thành phần đó trong phạm vi nhóm có thể kiểm soát: đầu vào, trạng thái, xử lý, đầu ra và các trường hợp lỗi. Kiểm chứng qua hợp đồng nghĩa là xác minh các bên giao tiếp tuân thủ những quy tắc đã thống nhất về giao diện và hành vi quan sát được, chẳng hạn cấu trúc thông điệp, kiểu dữ liệu, mã phản hồi, ý nghĩa trường và cách xử lý lỗi.
+Testing a component directly means actively verifying the behavior of that component itself within what the team can control: inputs, state, processing, outputs, and error cases. Validating via contracts means verifying that communicating parties adhere to agreed rules for interfaces and observable behavior, such as message structure, data types, response codes, field semantics, and error handling.
 
-Đây là quyết định về phạm vi và trách nhiệm kiểm thử. Một hợp đồng tốt giúp kiểm tra tương thích giữa các thành phần, nhưng không tự chứng minh toàn bộ hệ thống tích hợp hoạt động đúng. Với các rủi ro quan trọng mà hợp đồng không thể mô tả hoặc kiểm chứng, nhóm vẫn cần kiểm thử tích hợp, kiểm thử trên môi trường thử nghiệm hoặc kiểm tra đầu cuối có chọn lọc.
+This is a decision about testing scope and responsibility. A good contract helps verify compatibility between components, yet does not by itself prove the entire integrated system works properly. For critical risks that contracts cannot describe or verify, the team still needs integration testing, testing in test environments, or selective end-to-end checks.
 
-## 1. Hiểu ranh giới thành phần trong hệ thống
+## 1. Understanding Component Boundaries in a System
 
-Thành phần (component) là một đơn vị có trách nhiệm tương đối rõ trong kiến trúc, ví dụ một lớp, mô-đun, thư viện, dịch vụ, bộ chuyển đổi tích hợp, cơ sở dữ liệu hoặc hệ thống bên ngoài. Một thành phần thường cộng tác với các thành phần khác thông qua giao diện:
+A component is a unit with relatively clear responsibilities in the architecture, such as a class, module, library, service, integration adapter, database, or external system. A component typically collaborates with other components through interfaces:
 
-- Gọi hàm hoặc phương thức trong cùng tiến trình.
-- Gửi yêu cầu HTTP/gRPC và nhận phản hồi.
-- Gửi hoặc nhận thông điệp qua hàng đợi hay luồng sự kiện.
-- Đọc và ghi dữ liệu qua cơ sở dữ liệu hoặc kho lưu trữ.
-- Gọi API của nhà cung cấp bên thứ ba.
+- Calling functions or methods within the same process.
+- Sending HTTP/gRPC requests and receiving responses.
+- Sending or receiving messages via queues or event streams.
+- Reading and writing data through a database or storage layer.
+- Calling third-party provider APIs.
 
-Ranh giới kiểm thử là điểm mà tại đó nhóm xác định trách nhiệm của thành phần đang được kiểm tra và cách các cộng tác viên được biểu diễn. Trong một kiểm thử đơn vị, ranh giới có thể bao quanh một lớp hoặc hàm. Trong kiểm thử dịch vụ, ranh giới có thể bao quanh một API và các thành phần nội bộ mà nhóm muốn xác minh cùng nhau.
+The testing boundary is the point at which the team defines the responsibilities of the component under test and how collaborators are represented. In a unit test, the boundary may surround a single class or function. In service testing, the boundary may surround an API and the internal components the team wants to verify together.
 
-Cần phân biệt ba vai trò:
+Three roles must be distinguished:
 
-- **Thành phần đang kiểm tra (SUT — System Under Test):** thành phần mà kiểm thử muốn đưa ra kết luận về hành vi.
-- **Cộng tác viên (collaborator):** thành phần mà SUT sử dụng để hoàn thành công việc, ví dụ kho dữ liệu, dịch vụ định giá hoặc cổng thanh toán.
-- **Hợp đồng (contract):** tập hợp quy tắc mà các bên giao tiếp phải tuân thủ. Hợp đồng có thể mô tả cấu trúc, giao thức và ngữ nghĩa của tương tác.
+- **Component under test (SUT — System Under Test):** the component whose behavior the test aims to draw conclusions about.
+- **Collaborator:** a component used by the SUT to complete its work, such as a data store, pricing service, or payment gateway.
+- **Contract:** the set of rules communicating parties must follow. A contract can describe the structure, protocol, and semantics of interactions.
 
-Ví dụ, `CheckoutService` có thể là SUT. Nó gọi `InventoryClient` để giữ hàng và `PaymentClient` để tạo thanh toán. Nhóm có thể kiểm tra trực tiếp quy tắc tính tổng tiền và chuyển trạng thái đơn hàng trong `CheckoutService`, đồng thời xác minh các yêu cầu gửi đến dịch vụ kho và cổng thanh toán tuân thủ hợp đồng tương ứng.
+For example, `CheckoutService` may be the SUT. It calls `InventoryClient` to reserve stock and `PaymentClient` to create payments. The team can directly test order total calculation and state transition rules inside `CheckoutService`, while verifying that requests sent to the inventory service and payment gateway conform to their respective contracts.
 
-## 2. Khi nào nên kiểm tra trực tiếp một thành phần?
+## 2. When Should a Component Be Tested Directly?
 
-Ưu tiên kiểm tra trực tiếp khi nhóm sở hữu mã nguồn, kiểm soát được cách triển khai hoặc cần xác nhận logic nội bộ của thành phần. Các câu hỏi thường gặp gồm:
+Prioritize direct testing when the team owns the source code, controls deployment, or needs to validate the component's internal logic. Common questions include:
 
-- Với cùng đầu vào và trạng thái ban đầu, thành phần có tạo ra kết quả đúng không?
-- Quy tắc nghiệp vụ, phép tính, quyết định và chuyển trạng thái có chính xác không?
-- Các giá trị biên, dữ liệu không hợp lệ và trường hợp ngoại lệ có được xử lý đúng không?
-- Khi cộng tác viên thất bại, thành phần có giữ được bất biến dữ liệu và đưa ra hành vi phục hồi phù hợp không?
-- Thay đổi trong thành phần có làm hỏng hành vi đã được xác nhận trước đó không?
+- Given the same inputs and initial state, does the component produce the right result?
+- Are business rules, calculations, decisions, and state transitions accurate?
+- Are boundary values, invalid data, and exception cases handled properly?
+- When collaborators fail, does the component preserve data invariants and exhibit proper recovery behavior?
+- Do changes in the component break previously validated behaviors?
 
-Kiểm tra trực tiếp thường phù hợp với:
+Direct testing usually fits:
 
-1. **Logic nghiệp vụ do nhóm sở hữu:** tính giá, áp dụng giảm giá, kiểm tra điều kiện, phân quyền ở cấp ứng dụng và chuyển trạng thái.
-2. **Quy tắc điều phối:** thứ tự gọi dịch vụ, quyết định thử lại, xử lý timeout, chống gửi lặp và bù trừ giao dịch.
-3. **Bộ chuyển đổi hoặc adapter do nhóm viết:** ánh xạ mô hình nội bộ sang yêu cầu bên ngoài, phân tích phản hồi và chuyển lỗi thành kiểu lỗi của ứng dụng.
-4. **Xử lý dữ liệu nội bộ:** xác thực, chuẩn hóa, chuyển đổi, lọc và kiểm tra bất biến.
-5. **Tích hợp với hạ tầng mà nhóm kiểm soát:** truy vấn, transaction, migration hoặc hành vi lưu trữ cần được xác minh với công nghệ thật trong môi trường kiểm thử.
+1. **Team-owned business logic:** price calculation, discount application, eligibility checks, application-level authorization, and state transitions.
+2. **Orchestration rules:** service call ordering, retry decisions, timeout handling, duplicate prevention, and transaction compensation.
+3. **Team-written adapters or converters:** mapping internal models to external requests, parsing responses, and translating errors into application error types.
+4. **Internal data processing:** validation, normalization, transformation, filtering, and invariant checks.
+5. **Integrations with infrastructure controlled by the team:** queries, transactions, migrations, or storage behaviors needing verification against real technology in a test environment.
 
-Kiểm thử trực tiếp không nhất thiết có nghĩa là phải kiểm tra mọi chi tiết triển khai. Nên xác minh hành vi quan sát được và các bất biến quan trọng. Nếu kiểm thử phụ thuộc quá nhiều vào cấu trúc nội bộ, thay đổi cách tổ chức mã có thể làm kiểm thử hỏng dù hành vi vẫn đúng.
+Direct testing does not necessarily mean testing every implementation detail. Verify observable behavior and key invariants. If tests depend too heavily on internal structure, refactoring code can break tests even when behavior remains correct.
 
-## 3. Khi nào nên kiểm chứng qua hợp đồng?
+## 3. When Should Verification Happen via Contracts?
 
-Kiểm chứng qua hợp đồng phù hợp khi thành phần giao tiếp với một bên khác qua giao diện đã xác định, đặc biệt khi nhóm không sở hữu hoặc không kiểm soát phần triển khai của bên kia. Mục tiêu là xác nhận hai bên hiểu giao diện theo cùng một cách.
+Contract verification fits when a component communicates with another party across a defined interface, especially when the team does not own or control the other party's implementation. The goal is to confirm both sides understand the interface the same way.
 
-Các tình huống thường phù hợp:
+Commonly suitable situations include:
 
-- Dịch vụ do một nhóm khác sở hữu và phát hành độc lập.
-- API của nhà cung cấp bên thứ ba như thanh toán, định danh, vận chuyển hoặc gửi thông báo.
-- Thông điệp trao đổi qua broker, event bus hoặc hàng đợi giữa các dịch vụ.
-- Thư viện hoặc nền tảng được tích hợp qua một giao diện công khai và có phiên bản.
-- Nhiều ứng dụng hoặc dịch vụ cần tương thích với cùng một schema hay giao thức.
+- Services owned and independently released by another team.
+- Third-party provider APIs such as payment, identity, shipping, or notifications.
+- Messages exchanged over brokers, event buses, or queues between services.
+- Libraries or platforms integrated via a public, versioned interface.
+- Multiple applications or services needing compatibility with the same schema or protocol.
 
-Hợp đồng nên mô tả những gì bên gọi được phép gửi, những gì bên cung cấp phải trả về và ý nghĩa của từng trường hợp. Tùy giao diện, hợp đồng có thể bao gồm:
+A contract should specify what the caller is allowed to send, what the provider must return, and the meaning of each case. Depending on the interface, a contract may include:
 
-- Địa chỉ, phương thức, tên thao tác hoặc loại thông điệp.
-- Tên trường, kiểu dữ liệu, định dạng, trường bắt buộc và trường có thể vắng mặt.
-- Quy tắc xác thực và ràng buộc giá trị.
-- Mã trạng thái, cấu trúc phản hồi và ý nghĩa lỗi.
-- Cơ chế xác thực, quyền truy cập và các header cần thiết.
-- Quy tắc tương thích phiên bản, trường mở rộng và cách xử lý dữ liệu chưa biết.
-- Ngữ nghĩa của thao tác như tính lặp an toàn, thứ tự thông điệp, xác nhận nhận tin hoặc cách thử lại nếu các bên đã thống nhất.
+- Addresses, methods, operation names, or message types.
+- Field names, data types, formats, required fields, and optional fields.
+- Validation rules and value constraints.
+- Status codes, response structures, and error semantics.
+- Authentication mechanisms, access permissions, and required headers.
+- Versioning compatibility rules, extension fields, and handling of unknown data.
+- Operation semantics such as safe retries (idempotency), message ordering, delivery acknowledgments, or retry behavior if agreed upon by parties.
 
-Hợp đồng có thể được thể hiện bằng OpenAPI cho HTTP API, AsyncAPI hoặc schema cho thông điệp bất đồng bộ, IDL cho gRPC, schema dữ liệu, tài liệu giao diện hoặc bộ kiểm thử hợp đồng. Tài liệu chỉ hữu ích khi được duy trì đồng bộ với hành vi thực tế và có cơ chế xác minh.
+Contracts can be expressed using OpenAPI for HTTP APIs, AsyncAPI or schemas for asynchronous messages, IDLs for gRPC, data schemas, interface documentation, or contract test suites. Documentation is useful only when kept synchronized with actual behavior and backed by verification mechanisms.
 
-## 4. Phân biệt kiểm thử hợp đồng với kiểm thử dùng mock
+## 4. Distinguishing Contract Testing from Testing with Mocks
 
-Mock, stub và fake là các đối tượng thay thế được dùng để kiểm soát cộng tác viên trong một kiểm thử. Chúng giúp tạo phản hồi xác định, mô phỏng lỗi và kiểm tra cách SUT phản ứng. Tuy nhiên, việc một mock trả về dữ liệu mà kiểm thử mong đợi không chứng minh dịch vụ thật sẽ trả về dữ liệu đó.
+Mocks, stubs, and fakes are test doubles used to control collaborators during a test. They help produce deterministic responses, simulate failures, and verify how the SUT reacts. However, a mock returning what the test expects does not prove the real service will return that data.
 
-Ví dụ, kiểm thử `CheckoutService` có thể dùng mock `PaymentClient` để mô phỏng thanh toán thành công, bị từ chối hoặc timeout. Kiểm thử này cho biết `CheckoutService` xử lý từng tình huống ra sao. Nó không xác minh API của nhà cung cấp thanh toán có thực sự dùng đúng tên trường, mã phản hồi hoặc quy tắc lỗi hay không.
+For example, tests for `CheckoutService` might use a mock `PaymentClient` to simulate successful, declined, or timed-out payments. This test reveals how `CheckoutService` handles each scenario. It does not verify whether the payment provider's API actually uses those exact field names, response codes, or error rules.
 
-Kiểm thử hợp đồng bổ sung bằng chứng ở ranh giới giao tiếp:
+Contract testing adds evidence at the communication boundary:
 
-- **Phía consumer (bên sử dụng):** xác định các tương tác mà consumer thực sự cần và xác minh client gửi yêu cầu, đọc phản hồi theo hợp đồng.
-- **Phía provider (bên cung cấp):** xác minh phiên bản provider có thể đáp ứng các tương tác và quy tắc được công bố trong hợp đồng.
+- **Consumer side:** defines the interactions the consumer actually needs and verifies that the client sends requests and reads responses according to the contract.
+- **Provider side:** verifies that the provider's version can satisfy the interactions and rules published in the contract.
 
-Trong mô hình consumer-driven contract, consumer ghi lại những tương tác quan trọng mà nó phụ thuộc. Hợp đồng được chia sẻ với provider; provider chạy kiểm thử xác minh hợp đồng trên phiên bản của mình. Kết quả giúp phát hiện thay đổi không tương thích trước khi các bên triển khai độc lập.
+In consumer-driven contract testing, the consumer records the critical interactions it depends on. The contract is shared with the provider; the provider runs contract verification tests against its own version. This catches breaking changes before parties deploy independently.
 
-Mock có thể được sinh từ hợp đồng để kiểm thử consumer. Tuy nhiên, kiểm thử chỉ xác nhận mock phù hợp với hợp đồng chưa đủ chứng minh provider thật cũng tuân thủ. Cần có bước xác minh ở phía provider hoặc, nếu không có quyền truy cập provider, cần nêu rõ giới hạn và bổ sung kiểm tra phù hợp.
+Mocks can be generated from contracts to test consumers. However, tests that only verify mocks match the contract do not prove the real provider complies. Provider-side verification is needed—or, if provider access is unavailable, clearly state limitations and add appropriate checks.
 
-## 5. Chọn phạm vi theo quyền sở hữu và rủi ro
+## 5. Selecting Scope by Ownership and Risk
 
-Không nên quyết định chỉ dựa vào tên gọi “nội bộ” hay “bên ngoài”. Cần xem xét quyền sở hữu, khả năng kiểm soát, mức độ quan trọng và loại bằng chứng cần có.
+Do not decide based solely on "internal" versus "external" labels. Consider ownership, controllability, criticality, and the type of evidence required.
 
-| Câu hỏi | Nếu câu trả lời là có | Hướng kiểm thử thường phù hợp |
+| Question | If the answer is yes | Typically suitable testing direction |
 | --- | --- | --- |
-| Nhóm có sở hữu và thay đổi được logic của thành phần không? | Có thể xác định hành vi nội bộ và sửa khi phát hiện sai lệch | Kiểm tra trực tiếp logic và các trường hợp biên |
-| Thành phần có giao tiếp với bên khác qua giao diện ổn định không? | Có thể mô tả yêu cầu và cam kết tại ranh giới | Kiểm chứng hợp đồng ở phía consumer và provider khi có thể |
-| Nhóm không kiểm soát được triển khai của bên cung cấp? | Không thể kiểm tra nội bộ hoặc sửa mã của bên đó | Kiểm tra cách sử dụng hợp đồng, adapter và tương tác trên sandbox khi cần |
-| Rủi ro phụ thuộc vào hành vi nhiều thành phần cùng lúc? | Hợp đồng riêng lẻ không thể chứng minh luồng kết hợp | Bổ sung kiểm thử tích hợp hoặc đầu cuối có chọn lọc |
-| Hạ tầng có ngữ nghĩa riêng mà hợp đồng API không mô tả đủ? | Có thể có rủi ro về transaction, thứ tự, độ bền hoặc tính nhất quán | Kiểm thử tích hợp với hạ tầng thật trong môi trường kiểm thử |
+| Does the team own and can it modify the component's logic? | Can define internal behavior and fix discrepancies when found | Test logic and boundary cases directly |
+| Does the component talk to another party via a stable interface? | Can define requirements and commitments at the boundary | Verify contracts on consumer and provider sides where possible |
+| Does the team lack control over the provider's implementation? | Cannot inspect internals or modify the provider's code | Test contract usage, adapters, and sandbox interactions when needed |
+| Does risk depend on multiple components acting together? | Individual contracts cannot prove combined flows | Add selective integration or end-to-end tests |
+| Does infrastructure have semantics not fully captured by API contracts? | Potential risks around transactions, ordering, durability, or consistency | Integration test with real infrastructure in a test environment |
 
-Có thể dùng quy trình sau để xác định phạm vi:
+You can follow this process to define scope:
 
-1. **Lập bản đồ thành phần:** liệt kê các thành phần tham gia vào luồng nghiệp vụ, chủ sở hữu, giao diện và phụ thuộc.
-2. **Chọn thành phần chịu trách nhiệm:** xác định nơi chứa logic hoặc quyết định cần xác minh. Thành phần này là đối tượng kiểm tra trực tiếp.
-3. **Xác định ranh giới giao tiếp:** với mỗi cộng tác viên, ghi lại giao thức, schema, phiên bản và ngữ nghĩa quan trọng.
-4. **Đánh giá quyền kiểm soát:** xác định nhóm có thể chạy mã provider, thay đổi cấu hình, truy cập sandbox hay chỉ sử dụng tài liệu công khai.
-5. **Liên kết rủi ro với bằng chứng:** chọn kiểm thử trực tiếp cho logic sở hữu, kiểm thử hợp đồng cho giao tiếp và kiểm thử tích hợp cho rủi ro xuyên ranh giới.
-6. **Ghi rõ phần chưa xác minh:** liệt kê giao diện chưa có hợp đồng, provider chưa xác minh hoặc hành vi chỉ được kiểm tra trong môi trường giả lập.
+1. **Map components:** list components participating in the business flow, owners, interfaces, and dependencies.
+2. **Select components holding responsibility:** identify where logic or decisions requiring verification live. These components are direct test objects.
+3. **Define communication boundaries:** for each collaborator, record protocol, schema, version, and critical semantics.
+4. **Assess control:** determine whether the team can run provider code, change configs, access a sandbox, or rely only on public documentation.
+5. **Link risks to evidence:** choose direct tests for owned logic, contract tests for communication, and integration tests for cross-boundary risks.
+6. **Explicitly note unverified areas:** list interfaces lacking contracts, unverified providers, or behaviors tested only in simulated environments.
 
-## 6. Ví dụ: phân chia phạm vi kiểm thử cho luồng thanh toán
+## 6. Example: Splitting Testing Scope for a Checkout Flow
 
-Giả sử một cửa hàng trực tuyến có các thành phần sau:
+Suppose an online store has the following components:
 
-- `CheckoutService`: tính tổng tiền, điều phối quy trình đặt hàng và cập nhật trạng thái đơn.
-- `PaymentAdapter`: chuyển đổi mô hình thanh toán nội bộ thành yêu cầu của cổng thanh toán.
-- `Payment Provider`: dịch vụ thanh toán do công ty bên ngoài vận hành.
-- `OrderRepository`: lưu đơn hàng và trạng thái giao dịch vào cơ sở dữ liệu do nhóm quản lý.
-- `Notification Provider`: dịch vụ gửi email hoặc tin nhắn do nhà cung cấp vận hành.
+- `CheckoutService`: calculates totals, orchestrates ordering, and updates order status.
+- `PaymentAdapter`: converts internal payment models into payment gateway requests.
+- `Payment Provider`: payment service operated by an external company.
+- `OrderRepository`: saves orders and transaction states in a team-managed database.
+- `Notification Provider`: email or messaging service operated by a vendor.
 
-Phạm vi có thể được chia như sau:
+Scope can be divided as follows:
 
-| Thành phần | Quyền sở hữu | Kiểm tra trực tiếp | Kiểm chứng qua hợp đồng hoặc tích hợp |
+| Component | Ownership | Direct testing | Contract or integration verification |
 | --- | --- | --- | --- |
-| `CheckoutService` | Nhóm cửa hàng | Tính tiền, áp dụng ưu đãi, chuyển trạng thái, xử lý thành công/thất bại/timeout, quyết định thử lại | Dùng client thay thế để mô phỏng các phản hồi đã định nghĩa; xác minh hợp đồng của các client riêng biệt |
-| `PaymentAdapter` | Nhóm cửa hàng | Ánh xạ số tiền, tiền tệ, mã đơn, khóa idempotency; phân tích phản hồi và chuyển lỗi | Kiểm tra yêu cầu/phản hồi theo hợp đồng của Payment Provider; dùng sandbox cho luồng quan trọng nếu được cung cấp |
-| `Payment Provider` | Bên thứ ba | Không kiểm tra trực tiếp logic nội bộ của nhà cung cấp | Xác minh theo tài liệu/hợp đồng công khai; sandbox hoặc kiểm tra tích hợp có giới hạn; theo dõi thay đổi và lỗi khi vận hành |
-| `OrderRepository` và cơ sở dữ liệu | Nhóm cửa hàng kiểm soát mã và môi trường kiểm thử | Kiểm tra logic truy vấn, ánh xạ và quy tắc lưu trữ | Kiểm thử tích hợp với cơ sở dữ liệu thật để xác minh transaction, constraint, migration và tính nhất quán |
-| `Notification Provider` | Bên thứ ba | Kiểm tra trực tiếp adapter gửi thông báo và cách ứng dụng xử lý lỗi | Xác minh schema, xác thực, mã phản hồi và ngữ nghĩa gửi theo hợp đồng; sandbox để kiểm tra luồng nếu rủi ro yêu cầu |
+| `CheckoutService` | Store team | Pricing, promo application, state transitions, success/failure/timeout handling, retry decisions | Use test-double clients to simulate defined responses; verify client contracts separately |
+| `PaymentAdapter` | Store team | Mapping amount, currency, order ID, idempotency key; parsing responses and translating errors | Verify requests/responses against Payment Provider contract; use sandbox for critical flows if available |
+| `Payment Provider` | Third party | Do not directly test the provider's internal logic | Verify against public docs/contracts; sandbox or limited integration checks; monitor operational changes and errors |
+| `OrderRepository` and database | Store team controls code and test environment | Test query logic, mappings, and storage rules | Integration test with a real database to verify transactions, constraints, migrations, and consistency |
+| `Notification Provider` | Third party | Directly test the notification adapter and how the app handles errors | Verify schema, auth, response codes, and delivery semantics per contract; sandbox for flow checks if risk requires |
 
-Ví dụ, khi `Payment Provider` trả về timeout, `CheckoutService` phải giữ trạng thái giao dịch chưa xác định và tránh tạo thanh toán mới một cách mù quáng. Có thể kiểm tra trực tiếp quyết định này bằng một client giả lập. Đồng thời, hợp đồng cần làm rõ cách nhận diện yêu cầu, khả năng gửi lại an toàn, mã phản hồi và cách truy vấn trạng thái nếu nhà cung cấp hỗ trợ. Một kiểm thử sandbox có thể xác minh luồng thực tế, nhưng vẫn cần ghi nhận giới hạn của môi trường sandbox so với production.
+For instance, when `Payment Provider` returns a timeout, `CheckoutService` must preserve an undetermined transaction state and avoid blindly creating a new payment. This decision can be tested directly using a mock client. At the same time, the contract must clarify request identification, safe retries, response codes, and status polling if supported by the provider. A sandbox test can verify the real flow, though sandbox limits relative to production must still be documented.
 
-Với `OrderRepository`, một mock có thể xác nhận `CheckoutService` yêu cầu lưu trạng thái. Nhưng mock không thể chứng minh cơ sở dữ liệu thực thi transaction hoặc constraint đúng. Vì nhóm kiểm soát môi trường cơ sở dữ liệu, cần kiểm thử tích hợp với công nghệ thật cho những rủi ro này.
+For `OrderRepository`, a mock can confirm `CheckoutService` calls save. Yet a mock cannot prove the database properly enforces transactions or constraints. Because the team controls the database environment, integration testing with real technology is required for those risks.
 
-## 7. Ví dụ về nội dung hợp đồng API
+## 7. Example of API Contract Content
 
-Giả sử ứng dụng cần gọi thao tác tạo thanh toán. Hợp đồng minh họa có thể quy định:
+Suppose the application needs to call a payment creation operation. An illustrative contract might specify:
 
 ```yaml
 operation: createPayment
@@ -158,86 +158,86 @@ responses:
     meaning: provider is temporarily unavailable
 ```
 
-Đây chỉ là ví dụ về hình thức mô tả, không phải hợp đồng thực tế của một nhà cung cấp cụ thể. Khi áp dụng, hai bên cần thống nhất đơn vị tiền, quy tắc làm tròn, cách biểu diễn trạng thái, ý nghĩa từng mã lỗi và điều kiện gửi lại yêu cầu.
+This is only a format example, not an actual contract of a specific provider. In practice, both sides must agree on currency units, rounding rules, status representations, meanings of each error code, and conditions for retrying requests.
 
-Một bộ kiểm thử hợp đồng nên kiểm tra ít nhất:
+A contract test suite should verify at least:
 
-- Yêu cầu hợp lệ có đủ trường bắt buộc, đúng kiểu và định dạng.
-- Các trường không hợp lệ hoặc bị thiếu được xử lý theo quy tắc đã thống nhất.
-- Phản hồi thành công có cấu trúc và ý nghĩa đúng.
-- Phản hồi lỗi được ánh xạ đúng, không làm mất thông tin cần thiết để xử lý.
-- Trường mở rộng hoặc trường không được consumer nhận biết được xử lý tương thích theo quy tắc.
-- Hành vi gửi lặp, timeout và truy vấn trạng thái tuân thủ ngữ nghĩa đã cam kết, nếu các hành vi này nằm trong hợp đồng.
+- Valid requests contain all required fields with accurate types and formats.
+- Invalid or missing fields are handled according to agreed rules.
+- Success responses have the right structure and semantics.
+- Error responses map accurately without losing information required for handling.
+- Extension fields or fields unknown to the consumer are handled compatibly per rules.
+- Duplicate submissions, timeouts, and status queries conform to committed semantics if part of the contract.
 
-Kiểm tra schema đơn thuần có thể xác nhận kiểu dữ liệu nhưng không luôn xác nhận ngữ nghĩa nghiệp vụ. Ví dụ, `amount` là số nguyên vẫn chưa đủ để biết đơn vị là đồng hay xu. Hợp đồng cần mô tả đơn vị và quy tắc diễn giải.
+Schema checks alone verify data types but do not always verify business semantics. For instance, `amount` being an integer does not specify whether the unit is dollars or cents. Contracts must describe units and interpretation rules.
 
-## 8. Hợp đồng cho giao tiếp bất đồng bộ
+## 8. Contracts for Asynchronous Communication
 
-Với hàng đợi và sự kiện, bên gửi và bên nhận không gọi nhau trực tiếp nhưng vẫn phụ thuộc vào cấu trúc và ngữ nghĩa thông điệp. Hợp đồng sự kiện nên xác định:
+With queues and events, senders and receivers do not call each other directly yet still depend on message structure and semantics. Event contracts should define:
 
-- Tên sự kiện và phiên bản schema.
-- Trường định danh, thời điểm phát sinh và thực thể liên quan.
-- Trường bắt buộc, kiểu dữ liệu, đơn vị và quy tắc tương thích.
-- Ý nghĩa của từng trạng thái và điều kiện phát sự kiện.
-- Quy tắc xử lý sự kiện trùng lặp, thứ tự, thử lại và thông điệp lỗi nếu hệ thống cam kết các hành vi đó.
+- Event name and schema version.
+- Identifier fields, emission timestamps, and related entities.
+- Required fields, data types, units, and compatibility rules.
+- Meaning of each status and event emission conditions.
+- Rules for duplicate event handling, ordering, retries, and dead-letter error messages if committed by the system.
 
-Ví dụ, `OrderPaid` có thể chứa `eventId`, `orderId`, `paidAt`, `amount` và `currency`. Consumer cần kiểm chứng rằng nó chấp nhận đúng schema và xử lý sự kiện theo ngữ nghĩa đã thống nhất. Producer cần xác minh thông điệp phát ra phù hợp hợp đồng. Nếu thứ tự sự kiện hoặc gửi ít nhất một lần là đặc tính của nền tảng, nhóm cũng cần kiểm thử hành vi xử lý trùng và sai thứ tự ở consumer.
+For example, `OrderPaid` might contain `eventId`, `orderId`, `paidAt`, `amount`, and `currency`. Consumers must verify they accept the right schema and process events per agreed semantics. Producers must verify emitted messages conform to the contract. If event ordering or at-least-once delivery is a platform characteristic, the team also needs to test duplicate and out-of-order handling on the consumer side.
 
-Kiểm thử schema sự kiện không tự xác minh broker đã lưu bền thông điệp, phân phối đúng cấu hình hoặc bảo đảm thứ tự như kỳ vọng. Những thuộc tính phụ thuộc vào nền tảng cần được kiểm tra bằng tích hợp phù hợp.
+Event schema testing does not by itself verify that the broker durably stores messages, routes configurations properly, or guarantees expected ordering. Platform-dependent properties must be verified with appropriate integration tests.
 
-## 9. Những giới hạn của kiểm chứng qua hợp đồng
+## 9. Limitations of Contract Verification
 
-Hợp đồng tạo ra một ranh giới rõ và có thể kiểm tra tự động, nhưng chỉ bao phủ những điều đã được mô tả. Các giới hạn quan trọng gồm:
+Contracts create clear, automatically verifiable boundaries, but they only cover what is explicitly specified. Key limitations include:
 
-- **Không chứng minh logic nội bộ của provider:** hợp đồng cho biết provider đáp ứng giao diện đã công bố, không cho biết thuật toán bên trong có tối ưu hoặc không có lỗi khác.
-- **Không chứng minh toàn bộ luồng liên hệ thống:** từng API có thể tuân thủ hợp đồng nhưng chuỗi nhiều lời gọi vẫn có thể thất bại do cấu hình, thứ tự hoặc trạng thái dùng chung.
-- **Không bao phủ mọi điều kiện vận hành:** độ trễ, mất mạng, giới hạn lưu lượng, hết hạn chứng thư, vùng triển khai và sự cố hạ tầng có thể cần kiểm thử riêng.
-- **Không đảm bảo dữ liệu production giống dữ liệu kiểm thử:** dữ liệu thực có thể có quy mô, phân bố và trường hợp bất thường khác.
-- **Có thể lỗi thời:** hợp đồng cũ hoặc không được xác minh trong quy trình phát hành sẽ tạo cảm giác an toàn sai.
-- **Có thể thiếu ngữ nghĩa:** schema đúng kiểu vẫn có thể diễn giải sai đơn vị, múi giờ, trạng thái hoặc quy tắc nghiệp vụ.
+- **Does not prove provider internal logic:** contracts show the provider satisfies the published interface, not that internal algorithms are optimal or bug-free.
+- **Does not prove entire cross-system flows:** individual APIs may comply with contracts while multi-call chains still fail due to configuration, ordering, or shared state.
+- **Does not cover all operational conditions:** latency, network drops, rate limits, certificate expirations, deployment regions, and infrastructure failures may need dedicated tests.
+- **Does not guarantee production data matches test data:** real data may differ in scale, distribution, and edge cases.
+- **Can become stale:** outdated contracts or contracts unverified in release pipelines create a false sense of security.
+- **Can lack semantics:** type-valid schemas can still misinterpret units, time zones, statuses, or business rules.
 
-Với nhà cung cấp bên thứ ba, nhóm thường không thể chạy bộ kiểm thử phía provider trên hệ thống production. Khi đó, cần kết hợp tài liệu chính thức, kiểm thử adapter, sandbox, kiểm tra tương thích theo phiên bản, giám sát và quy trình xử lý thay đổi. Báo cáo phải nói rõ phần nào đã được xác minh trực tiếp và phần nào dựa trên cam kết của nhà cung cấp.
+For third-party providers, teams usually cannot run provider-side test suites on production systems. Instead, combine official documentation, adapter tests, sandboxes, version compatibility checks, monitoring, and change-handling processes. Reports must clearly state what was verified directly and what relies on provider commitments.
 
-## 10. Những lỗi thường gặp khi phân chia phạm vi
+## 10. Common Mistakes When Dividing Scope
 
-- **Kiểm tra trực tiếp phần không sở hữu:** cố kiểm thử nội bộ dịch vụ bên thứ ba dù không có mã nguồn hoặc quyền kiểm soát, dẫn tới kết luận vượt quá bằng chứng.
-- **Chỉ dùng mock và gọi đó là kiểm thử hợp đồng:** mock trả về phản hồi do nhóm định nghĩa không chứng minh provider thật tuân thủ giao diện.
-- **Chỉ kiểm tra schema:** bỏ qua ngữ nghĩa trường, quy tắc lỗi, phiên bản và hành vi gửi lại.
-- **Bỏ qua adapter của chính nhóm:** cho rằng provider có hợp đồng là đủ, trong khi mã ánh xạ và xử lý lỗi của consumer vẫn có thể sai.
-- **Không kiểm tra hạ tầng thật:** dùng mock cho cơ sở dữ liệu hoặc broker rồi kết luận transaction, độ bền và thứ tự đã được xác minh.
-- **Lặp lại cùng một kiểm thử ở mọi tầng:** làm tăng thời gian chạy và chi phí bảo trì mà không bổ sung bằng chứng mới.
-- **Không ghi rõ giới hạn:** báo cáo “tích hợp thành công” dù chỉ chạy với mock hoặc sandbox mà không nêu điều kiện.
+- **Directly testing unowned parts:** attempting to test internal third-party service logic without source code or control, leading to claims beyond evidence.
+- **Using only mocks and calling it contract testing:** mocks returning team-defined responses do not prove the real provider conforms to the interface.
+- **Checking only schemas:** ignoring field semantics, error rules, versioning, and retry behavior.
+- **Skipping the team's own adapters:** assuming having a provider contract suffices while consumer mapping and error-handling code can still be buggy.
+- **Skipping real infrastructure tests:** mocking databases or brokers and concluding transactions, durability, and ordering are verified.
+- **Repeating the exact same test at every layer:** increasing runtime and maintenance cost without adding new evidence.
+- **Failing to state limitations:** reporting "integration succeeded" when running only against mocks or sandboxes without stating conditions.
 
-Để tránh các lỗi này, mỗi kiểm thử nên trả lời rõ thành phần nào là SUT, cộng tác viên nào được thay thế, hợp đồng nào đang được xác minh, môi trường nào được dùng và rủi ro nào vẫn chưa được bao phủ.
+To avoid these mistakes, each test should clearly answer which component is the SUT, which collaborators are substituted, which contract is verified, which environment is used, and which risks remain uncovered.
 
-## 11. Checklist xác định phạm vi
+## 11. Scope Definition Checklist
 
-Trước khi hoàn thiện chiến lược kiểm thử cho một luồng, hãy kiểm tra:
+Before finalizing a testing strategy for a flow, check:
 
-- [ ] Đã liệt kê các thành phần và chủ sở hữu của chúng.
-- [ ] Đã xác định thành phần chịu trách nhiệm cho từng quy tắc nghiệp vụ.
-- [ ] Đã chọn các thành phần cần kiểm tra trực tiếp và xác định hành vi cần xác minh.
-- [ ] Đã xác định ranh giới giao tiếp và hợp đồng tương ứng.
-- [ ] Đã phân biệt kiểm thử dùng mock với kiểm thử hợp đồng thực sự.
-- [ ] Đã xác định cách xác minh phía consumer và phía provider.
-- [ ] Đã bổ sung kiểm thử tích hợp cho rủi ro không thể biểu diễn bằng hợp đồng.
-- [ ] Đã ghi nhận giới hạn của sandbox, mock, tài liệu và môi trường.
-- [ ] Đã xác định cách phát hiện thay đổi hợp đồng không tương thích trước khi triển khai.
+- [ ] Components and their owners are listed.
+- [ ] The component responsible for each business rule is identified.
+- [ ] Components for direct testing and behaviors to verify are selected.
+- [ ] Communication boundaries and corresponding contracts are defined.
+- [ ] Mock-based tests are distinguished from genuine contract tests.
+- [ ] Verification methods for consumer and provider sides are defined.
+- [ ] Integration tests are added for risks not expressible via contracts.
+- [ ] Limitations of sandboxes, mocks, documentation, and environments are recorded.
+- [ ] A mechanism exists to detect breaking contract changes before deployment.
 
-## 12. Những điểm cần ghi nhớ
+## 12. Key Takeaways
 
-- Kiểm tra trực tiếp phù hợp với logic và hành vi mà nhóm sở hữu hoặc kiểm soát.
-- Kiểm chứng qua hợp đồng phù hợp với ranh giới giao tiếp giữa các thành phần, đặc biệt khi provider do nhóm khác hoặc bên thứ ba quản lý.
-- Mock giúp kiểm soát cộng tác viên trong kiểm thử consumer; nó không tự chứng minh provider thật tuân thủ hợp đồng.
-- Hợp đồng cần mô tả cả cấu trúc lẫn ngữ nghĩa quan trọng như lỗi, đơn vị, trạng thái, tính lặp an toàn và phiên bản.
-- Kiểm thử tích hợp vẫn cần thiết cho rủi ro xuyên nhiều thành phần hoặc phụ thuộc vào hạ tầng thật.
-- Phạm vi kiểm thử phải nêu rõ bằng chứng đã có và phần chưa thể xác minh.
+- Direct testing suits logic and behaviors owned or controlled by the team.
+- Contract verification suits communication boundaries between components, especially when another team or third party manages the provider.
+- Mocks control collaborators in consumer tests; they do not automatically prove the real provider complies with the contract.
+- Contracts must describe both structure and critical semantics such as errors, units, statuses, idempotency, and versioning.
+- Integration testing remains necessary for cross-component risks or dependencies on real infrastructure.
+- Testing scope must clearly state existing evidence and unverified parts.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Hãy phân biệt thành phần đang kiểm tra, cộng tác viên và hợp đồng giao tiếp.
-2. Vì sao kiểm thử `CheckoutService` bằng mock `PaymentClient` không chứng minh cổng thanh toán bên ngoài tuân thủ API?
-3. Một dịch vụ khác do nhóm nội bộ sở hữu và phát hành độc lập. Bạn sẽ kết hợp kiểm thử trực tiếp và kiểm thử hợp đồng như thế nào?
-4. Khi nào cần kiểm thử tích hợp với cơ sở dữ liệu hoặc broker thật dù đã có hợp đồng giao diện?
-5. Hãy chọn một luồng nghiệp vụ trong hệ thống của bạn, lập danh sách thành phần, chủ sở hữu, hành vi cần kiểm tra trực tiếp và hợp đồng cần xác minh.
-6. Nếu nhà cung cấp bên thứ ba chỉ cung cấp sandbox và tài liệu API, báo cáo kiểm thử cần nêu những giới hạn bằng chứng nào?
+1. Distinguish between component under test, collaborator, and communication contract.
+2. Why does testing `CheckoutService` with a mock `PaymentClient` not prove the external payment gateway complies with the API?
+3. Another service is owned and independently released by an internal team. How would you combine direct testing and contract testing?
+4. When is integration testing with a real database or broker needed even when interface contracts exist?
+5. Choose a business flow in your system and list components, owners, behaviors to test directly, and contracts to verify.
+6. If a third-party provider only supplies a sandbox and API documentation, what evidence limitations must the test report state?

@@ -1,56 +1,56 @@
-# Lựa chọn constructor, phương thức tạo tĩnh hoặc factory riêng
+# Choosing a Constructor, Static Factory Method, or Dedicated Factory
 
-## Vì sao cách tạo đối tượng quan trọng trong DDD?
+## Why does object creation matter in DDD?
 
-Trong Domain-Driven Design (DDD), tạo một đối tượng miền không chỉ là cấp phát bộ nhớ và gán vài trường dữ liệu. Một `Order` mới phải bắt đầu ở trạng thái hợp lệ; một `Subscription` phải có gói dịch vụ và thời điểm bắt đầu phù hợp; một `Payment` phải có số tiền, loại tiền và thông tin tham chiếu cần thiết. Nếu đối tượng được tạo trong trạng thái nửa vời rồi được sửa dần từ bên ngoài, quy tắc nghiệp vụ có thể bị bỏ qua và lỗi chỉ xuất hiện ở một bước xử lý xa hơn.
+In Domain-Driven Design (DDD), creating a domain object is not just allocating memory and assigning a few fields. A new `Order` must start in a valid state; a `Subscription` must have an appropriate service plan and start time; a `Payment` must have an amount, currency, and required reference information. If an object is created in a half-baked state and gradually patched from the outside, business rules can be bypassed and errors will only surface at a much later processing step.
 
-Java cung cấp nhiều cách diễn đạt quá trình tạo đối tượng. **Constructor** phù hợp khi việc tạo đơn giản và các tham số đủ rõ. **Static factory method** giúp đặt tên cho ý nghĩa của việc tạo và kiểm soát cách khởi tạo. **Factory riêng (factory object)** phù hợp khi quy tắc tạo phức tạp, cần phối hợp nhiều dữ liệu hoặc chính sách miền, hay cần tách trách nhiệm tạo khỏi đối tượng được tạo.
+Java provides several ways to express object creation. A **Constructor** is suitable when creation is simple and parameters are clear enough. A **Static factory method** helps name the meaning of creation and control initialization. A **dedicated factory (factory object)** is suitable when creation rules are complex, need to coordinate multiple pieces of data or domain policies, or need to separate creation responsibility from the created object.
 
-Không có một lựa chọn luôn tốt nhất. Cần xem xét độ phức tạp của quy tắc, số biến thể tạo, trách nhiệm bảo vệ bất biến và nơi dữ liệu cần thiết được lấy. Mục tiêu là mọi đường tạo mới đều tạo ra một đối tượng hợp lệ theo ngôn ngữ và chính sách nghiệp vụ.
+There is no single choice that is always best. You need to consider rule complexity, the number of creation variants, invariant protection responsibility, and where required data is obtained. The goal is for every creation path to produce a valid object according to business language and policy.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt constructor, static factory method và factory object.
-- Chọn cách tạo phù hợp với mức độ phức tạp và ý nghĩa nghiệp vụ.
-- Bảo vệ bất biến ngay tại điểm tạo aggregate hoặc value object.
-- Thiết kế các biến thể tạo có tên rõ ràng mà không làm lộ trạng thái nội bộ.
-- Phân biệt tạo mới đối tượng với khôi phục đối tượng từ persistence.
-- Tránh đặt truy vấn cơ sở dữ liệu, gọi API hoặc side effect không cần thiết trong constructor.
+- Distinguish between a constructor, a static factory method, and a factory object.
+- Choose a creation approach suited to the complexity and business meaning.
+- Protect invariants right at the point of creating an aggregate or value object.
+- Design clearly named creation variants without exposing internal state.
+- Distinguish object creation from reconstituting an object from persistence.
+- Avoid placing database queries, API calls, or unnecessary side effects inside constructors.
 
-## Bắt đầu từ quy tắc tạo của miền
+## Starting from the domain's creation rules
 
-Trước khi chọn cú pháp Java, hãy mô tả đối tượng cần được tạo và điều kiện để nó được xem là hợp lệ. Có thể đặt các câu hỏi sau:
+Before choosing Java syntax, describe the object to be created and the conditions for it to be considered valid. You can ask the following questions:
 
-- Đối tượng đại diện cho khái niệm nào và được tạo vào thời điểm nghiệp vụ nào?
-- Những dữ liệu nào bắt buộc phải có ngay từ đầu?
-- Những điều kiện nào phải luôn đúng sau khi tạo?
-- Có nhiều cách tạo hợp lệ với ý nghĩa nghiệp vụ khác nhau không?
-- Việc tạo có cần phối hợp nhiều đối tượng hoặc chính sách không?
-- Dữ liệu cần thiết đã có trong use case hay phải truy vấn từ một nguồn khác?
-- Đối tượng được tạo mới hay đang được khôi phục từ trạng thái đã lưu?
+- What concept does the object represent and at what business moment is it created?
+- Which data must be present from the very beginning?
+- Which conditions must always hold true after creation?
+- Are there multiple valid ways to create it with different business meanings?
+- Does creation need to coordinate multiple objects or policies?
+- Is the required data already available in the use case or must it be queried from another source?
+- Is the object being newly created or reconstituted from saved state?
 
-Ví dụ, một đơn hàng có thể được tạo ở trạng thái nháp với khách hàng và danh sách dòng hàng rỗng. Một đơn hàng được đặt trực tiếp từ giỏ hàng có thể cần kiểm tra từng sản phẩm, chụp tên và giá tại thời điểm đặt, tính tổng tiền và tạo trạng thái ban đầu. Hai tình huống có thể dùng hai đường tạo khác nhau vì chúng mang ý nghĩa và yêu cầu khác nhau.
+For example, an order may be created in a draft state with a customer and an empty list of order lines. An order placed directly from a shopping cart may need to verify each product, snapshot the name and price at the time of placement, calculate the total amount, and establish the initial state. Two situations can use two different creation paths because they carry different meanings and requirements.
 
-### Tạo đối tượng phải bảo vệ bất biến
+### Object creation must protect invariants
 
-Giả sử `Order` luôn cần có mã đơn và khách hàng. Một đơn ở trạng thái `PLACED` phải có ít nhất một dòng hàng và mọi dòng hàng phải có số lượng dương. Nếu constructor công khai cho phép truyền `status = PLACED` cùng một danh sách rỗng, mô hình cho phép tạo trạng thái không hợp lệ.
+Suppose `Order` always needs an order ID and a customer. An order in the `PLACED` state must have at least one order line and every line must have a positive quantity. If a public constructor allows passing `status = PLACED` together with an empty list, the model allows creating an invalid state.
 
-Một nguyên tắc hữu ích là: **sau khi constructor hoặc factory trả về, đối tượng phải thỏa mãn các bất biến áp dụng cho trạng thái ban đầu của nó**. Nếu nghiệp vụ cho phép đối tượng nháp chưa có dòng hàng, đó là trạng thái hợp lệ có điều kiện; hành vi chuyển từ nháp sang đặt đơn phải kiểm tra các điều kiện mới.
+A useful principle is: **after a constructor or factory returns, the object must satisfy the invariants applicable to its initial state**. If the business allows a draft object without order lines yet, that is a conditionally valid state; the behavior transitioning from draft to placed must check the new conditions.
 
-Không nhất thiết mọi thuộc tính đều phải được gán giá trị cuối cùng trong constructor. Một entity có thể có vòng đời nhiều bước. Nhưng trạng thái khởi tạo phải được định nghĩa rõ, không phải một tập trường null hoặc cờ boolean chưa biết ý nghĩa.
+Not every attribute needs to be assigned its final value in the constructor. An entity can have a multi-step lifecycle. However, the initial state must be clearly defined, not a collection of null fields or boolean flags of unknown meaning.
 
-## Constructor: lựa chọn trực tiếp và rõ ràng
+## Constructor: the direct and explicit choice
 
-### Khi nào constructor phù hợp?
+### When is a constructor appropriate?
 
-Constructor thường là lựa chọn tốt khi:
+A constructor is usually a good choice when:
 
-- Có một cách tạo chủ yếu và đơn giản.
-- Các tham số bắt buộc đã đủ để tạo trạng thái hợp lệ.
-- Không cần đặt tên khác nhau cho các biến thể tạo.
-- Việc khởi tạo chỉ cần kiểm tra và gán trạng thái nội tại.
+- There is one primary and simple way to create the object.
+- The required parameters are sufficient to establish a valid state.
+- There is no need to name different creation variants.
+- Initialization only needs to validate and assign internal state.
 
-Ví dụ, một value object `EmailAddress` có thể được tạo bằng constructor và tự xác thực định dạng tối thiểu theo quy tắc của miền:
+For example, an `EmailAddress` value object can be created with a constructor and self-validate minimal formatting according to domain rules:
 
 ```java
 import java.util.Objects;
@@ -66,11 +66,11 @@ public record EmailAddress(String value) {
 }
 ```
 
-Đây chỉ là kiểm tra cấu trúc cơ bản, không chứng minh địa chỉ email tồn tại hoặc có thể nhận thư. Xác minh quyền sở hữu email là một quy trình nghiệp vụ khác. Constructor chỉ nên bảo vệ điều kiện nội tại mà giá trị có thể tự xác định.
+This is only a basic structural check; it does not prove that the email address exists or can receive mail. Verifying email ownership is a different business process. A constructor should only protect intrinsic conditions that the value itself can determine.
 
-### Constructor công khai và constructor đóng
+### Public constructors and closed constructors
 
-Constructor công khai phù hợp khi caller được phép tạo trực tiếp đối tượng với các tham số đã xác định. Với entity hoặc aggregate có nhiều quy tắc, có thể dùng constructor `private` hoặc package-private rồi cung cấp phương thức tạo có tên để kiểm soát các đường khởi tạo.
+A public constructor is appropriate when callers are allowed to create the object directly with defined parameters. For an entity or aggregate with many rules, you can use a `private` or package-private constructor and provide named creation methods to control initialization paths.
 
 ```java
 import java.util.Objects;
@@ -96,26 +96,26 @@ public final class Customer {
 }
 ```
 
-Constructor này đủ cho một ví dụ đơn giản. Nếu `Customer` cần phân biệt khách hàng đăng ký mới, khách được nhập từ hệ thống đối tác hoặc khách được tạo từ quy trình chuyển đổi dữ liệu, các đường tạo có thể cần ý nghĩa khác nhau và static factory hoặc factory object sẽ giúp diễn đạt tốt hơn.
+This constructor suffices for a simple example. If `Customer` needs to distinguish newly registered customers, customers imported from a partner system, or customers created from a data migration process, the creation paths may require different meanings, and static factories or a factory object will express them better.
 
-### Giới hạn của constructor
+### Limitations of constructors
 
-Constructor trong Java không có tên riêng, vì vậy nhiều constructor overload có thể khó đọc nếu các tham số cùng kiểu hoặc số lượng tham số lớn:
+Constructors in Java do not have distinct names, so multiple overloaded constructors can be hard to read if parameters have the same type or there are many parameters:
 
 ```java
-// Khó biết hai tham số String đại diện cho điều gì.
+// Hard to tell what the two String parameters represent.
 new Address("12 Nguyen Hue", "Ho Chi Minh City");
 ```
 
-Constructor cũng không thể khai báo nhiều phương thức cùng chữ ký chỉ khác tên. Khi có nhiều cách tạo, các overload như `Order(CustomerId, Money)` và `Order(CustomerId, List<OrderLine>)` có thể khiến caller phải nhớ thứ tự và ý nghĩa tham số. Tham số tùy chọn dễ dẫn đến nhiều constructor hoặc truyền `null`.
+Constructors also cannot declare multiple methods with the same signature differing only by name. When there are multiple creation paths, overloads like `Order(CustomerId, Money)` and `Order(CustomerId, List<OrderLine>)` can force callers to memorize parameter order and meaning. Optional parameters easily lead to numerous constructors or passing `null`.
 
-Constructor nên tránh thực hiện I/O, truy vấn repository, gọi HTTP, gửi message hoặc đăng ký sự kiện ra ngoài. Những công việc này có thể thất bại, kéo dài hoặc tạo side effect; đặt chúng trong constructor làm cho việc tạo object khó kiểm thử và khó kiểm soát transaction. Hãy lấy dữ liệu cần thiết ở application layer rồi truyền dữ liệu đã xác định vào đối tượng hoặc factory miền.
+Constructors should avoid performing I/O, querying repositories, making HTTP calls, sending messages, or publishing external events. These operations can fail, take a long time, or cause side effects; placing them inside a constructor makes object creation difficult to test and transactions hard to control. Fetch the required data in the application layer and pass the resolved data into the domain object or factory.
 
-## Static factory method: tạo bằng tên có ý nghĩa
+## Static factory method: creating with a meaningful name
 
-### Static factory method là gì?
+### What is a static factory method?
 
-Static factory method là phương thức `static` trả về một instance của kiểu hiện tại hoặc một kiểu tương thích. Nó có thể gọi constructor riêng và áp dụng quy tắc trước khi trả đối tượng. Khác constructor, phương thức có tên nên diễn đạt được mục đích tạo.
+A static factory method is a `static` method that returns an instance of the current type or a compatible type. It can call a private constructor and apply rules before returning the object. Unlike a constructor, a method has a name, so it can express the creation intent.
 
 ```java
 import java.util.Objects;
@@ -142,24 +142,24 @@ public final class OrderId {
 }
 ```
 
-`generate()` diễn đạt việc tạo định danh mới; `from()` diễn đạt việc tạo giá trị từ một định danh đã có. Hai phương thức có thể dùng chung constructor nhưng ý nghĩa khác nhau được thể hiện rõ ở nơi gọi.
+`generate()` expresses creating a new identifier; `from()` expresses creating a value from an existing identifier. Both methods can share the same constructor, yet their distinct meanings are clear at the call site.
 
-### Đặt tên theo ý nghĩa nghiệp vụ
+### Naming according to business meaning
 
-Một số tên thường hữu ích:
+Some commonly useful names:
 
-- `of(...)`: tạo từ một hoặc nhiều giá trị cấu thành.
-- `from(...)`: chuyển đổi từ một biểu diễn hoặc nguồn đã có.
-- `create(...)`: tạo một đối tượng mới theo quy tắc thông thường.
-- `draft(...)`: tạo ở trạng thái nháp.
-- `register(...)`: tạo từ hành động đăng ký trong nghiệp vụ.
-- `reconstitute(...)`: khôi phục từ dữ liệu đã lưu, nếu kiến trúc cần phân biệt rõ đường này.
+- `of(...)`: create from one or more constituent values.
+- `from(...)`: convert from an existing representation or source.
+- `create(...)`: create a new object according to standard rules.
+- `draft(...)`: create in a draft state.
+- `register(...)`: create from a business registration action.
+- `reconstitute(...)`: restore from saved data, if the architecture needs to clearly distinguish this path.
 
-Tên không bắt buộc theo một quy ước duy nhất. Điều quan trọng là người đọc hiểu đối tượng được tạo vì lý do gì và trạng thái ban đầu có ý nghĩa gì.
+Names do not have to follow a single rigid convention. What matters is that readers understand why the object is created and what the initial state means.
 
-### Nhiều biến thể tạo mà không overload constructor
+### Multiple creation variants without constructor overloading
 
-Giả sử một đơn hàng có thể bắt đầu ở trạng thái nháp hoặc được tạo từ một yêu cầu đặt hàng đã hợp lệ. Static factory giúp biểu đạt hai trường hợp:
+Suppose an order can start in a draft state or be created from a validated placement request. Static factories help express both cases:
 
 ```java
 import java.util.ArrayList;
@@ -197,39 +197,39 @@ public final class Order {
 }
 ```
 
-Ví dụ lược bỏ hành vi và các kiểu miền phụ để tập trung vào cách tạo. Trong ứng dụng thực tế, `placeNew()` cần kiểm tra mọi dòng hàng hợp lệ và có thể cần tính tổng tiền hoặc lưu snapshot theo chính sách. Nếu việc đặt đơn cần kiểm tra catalog, khách hàng hay tồn kho, application service nên phối hợp các bước đó trước khi gọi factory hoặc hành vi miền. Không đưa truy vấn DB vào `Order.placeNew()`.
+The example omits behaviors and supporting domain types to focus on creation. In a real application, `placeNew()` needs to validate every order line and may need to calculate totals or save snapshots according to policy. If placing an order requires checking the catalog, customer, or inventory, the application service should coordinate those steps before calling the factory or domain behavior. Do not put DB queries inside `Order.placeNew()`.
 
-Static factory đặc biệt hữu ích khi:
+Static factories are especially useful when:
 
-- Có nhiều trạng thái ban đầu hợp lệ với ý nghĩa khác nhau.
-- Cần tên phương thức dễ đọc hơn một constructor nhiều tham số.
-- Muốn constructor `private` để bắt buộc caller đi qua điểm tạo được kiểm soát.
-- Muốn trả về subtype, interface hoặc instance được quản lý thay vì luôn tạo một lớp cụ thể.
-- Muốn kiểm tra, chuẩn hóa hoặc tái sử dụng instance theo chính sách rõ ràng.
+- There are multiple valid initial states with different meanings.
+- A more readable method name is needed than a multi-parameter constructor.
+- You want a `private` constructor to force callers through a controlled creation point.
+- You want to return a subtype, interface, or managed instance instead of always instantiating a concrete class.
+- You want to validate, normalize, or reuse instances according to a clear policy.
 
-Không nên tạo static factory cho mọi class chỉ để đổi cú pháp. Nếu constructor đơn giản, duy nhất và đã diễn đạt rõ quy tắc, thêm factory có thể không đem lại lợi ích.
+Do not create static factories for every class just to change syntax. If a constructor is simple, unique, and already clearly expresses the rules, adding a factory may bring no benefit.
 
-### Static factory không phải Factory Pattern đầy đủ
+### A static factory is not the full Factory Pattern
 
-Static factory method là một phương thức trên chính kiểu được tạo. Factory object là một đối tượng riêng chịu trách nhiệm tạo đối tượng khác. Hai cách có thể cùng tồn tại: static factory đơn giản gọi constructor; factory object xử lý quy trình tạo phức tạp hoặc có phụ thuộc cần tiêm vào.
+A static factory method is a method on the created type itself. A factory object is a separate object responsible for creating another object. Both approaches can coexist: a simple static factory calls a constructor; a factory object handles complex creation processes or has dependencies to inject.
 
-## Factory object: tách quy trình tạo phức tạp
+## Factory object: separating complex creation processes
 
-### Khi nào cần factory riêng?
+### When is a dedicated factory needed?
 
-Factory object phù hợp khi việc tạo không còn là thao tác gán giá trị đơn giản. Ví dụ:
+A factory object is appropriate when creation is no longer a simple value assignment operation. For example:
 
-- Cần phối hợp nhiều đối tượng hoặc nhiều value object để tạo một aggregate hợp lệ.
-- Có thuật toán hoặc chính sách tạo phức tạp, cần tách khỏi entity.
-- Có nhiều biến thể sản phẩm hoặc cấu hình tạo được lựa chọn theo quy tắc miền.
-- Cần dùng một domain service để tính toán hoặc xác định dữ liệu ban đầu.
-- Muốn kiểm thử quy trình tạo độc lập mà không làm entity phình to.
+- Need to coordinate multiple objects or multiple value objects to create a valid aggregate.
+- There is a complex creation algorithm or policy that should be separated from the entity.
+- There are multiple product variants or creation configurations selected according to domain rules.
+- Need to use a domain service to compute or determine initial data.
+- Want to test the creation process independently without bloating the entity.
 
-Factory object không phải nơi mặc định để đặt mọi logic của application service. Nó nên tập trung vào việc tạo một đối tượng miền hoàn chỉnh. Việc truy xuất dữ liệu, xác thực quyền truy cập, gọi dịch vụ ngoài và quản lý transaction thường thuộc application layer.
+A factory object is not the default place to put all application service logic. It should focus on creating a complete domain object. Retrieving data, verifying access permissions, calling external services, and managing transactions usually belong to the application layer.
 
-### Ví dụ: tạo Subscription từ gói dịch vụ và chính sách
+### Example: creating a Subscription from a service plan and policies
 
-Giả sử một thuê bao mới cần khách hàng, gói dịch vụ, ngày bắt đầu, thời hạn dùng thử và giá được chốt. Quy tắc xác định thời điểm kết thúc dùng thử và giá ban đầu có thể thuộc một chính sách miền. Factory phối hợp các giá trị đã được application layer truy xuất:
+Suppose a new subscription needs a customer, a service plan, a start date, a trial period, and a locked-in price. Rules for determining the trial end date and initial price may belong to a domain policy. The factory coordinates values already fetched by the application layer:
 
 ```java
 import java.time.LocalDate;
@@ -265,20 +265,20 @@ public final class SubscriptionFactory {
 }
 ```
 
-`SubscriptionFactory` cần các policy miền qua constructor injection. Nó không tự truy vấn `CustomerRepository` hoặc `PlanRepository`; caller cung cấp `CustomerId` và `ServicePlan` đã được tải, kiểm tra quyền sử dụng theo use case. Factory tính các giá trị ban đầu rồi gọi phương thức tạo có kiểm soát của `Subscription`.
+`SubscriptionFactory` receives domain policies via constructor injection. It does not directly query `CustomerRepository` or `PlanRepository`; the caller provides `CustomerId` and `ServicePlan` that have already been loaded and checked for usage permissions according to the use case. The factory computes initial values and then calls `Subscription`'s controlled creation method.
 
-### Factory và Domain Service
+### Factory and Domain Service
 
-Factory có thể dùng domain service hoặc policy để tính dữ liệu cần thiết, nhưng hai khái niệm có mục đích khác nhau:
+A factory can use a domain service or policy to compute necessary data, but the two concepts have different purposes:
 
-- **Factory** chịu trách nhiệm tạo và trả về đối tượng miền hợp lệ.
-- **Domain Service/Policy** biểu diễn quy tắc hoặc phép tính nghiệp vụ không thuộc tự nhiên về một entity hay value object cụ thể.
+- **Factory** is responsible for creating and returning a valid domain object.
+- **Domain Service/Policy** represents a business rule or calculation that does not naturally belong to a specific entity or value object.
 
-Nếu `InitialPricePolicy` chỉ xác định giá theo gói và ngày bắt đầu, nó có thể là domain policy. `SubscriptionFactory` dùng kết quả đó để khởi tạo thuê bao. Nếu factory chỉ chuyển tiếp lời gọi sang một service mà không có trách nhiệm tạo hoặc bảo đảm cấu trúc đối tượng, có thể chưa cần factory riêng.
+If `InitialPricePolicy` only determines price by plan and start date, it can be a domain policy. `SubscriptionFactory` uses that result to initialize the subscription. If a factory merely forwards the call to a service without responsibility for creating or guaranteeing object structure, a separate factory may not be needed yet.
 
-### Factory có thể là interface khi có nhiều cách tạo
+### A Factory can be an interface when there are multiple creation paths
 
-Khi ứng dụng cần thay đổi chiến lược tạo theo loại nghiệp vụ hoặc cấu hình, có thể định nghĩa interface:
+When the application needs to swap creation strategies by business type or configuration, you can define an interface:
 
 ```java
 public interface ShipmentFactory {
@@ -286,95 +286,95 @@ public interface ShipmentFactory {
 }
 ```
 
-Các implementation khác nhau có thể phục vụ giao hàng nội địa, quốc tế hoặc hàng cần kiểm soát đặc biệt. Tuy nhiên, không nên tạo interface chỉ để có thêm một lớp trừu tượng khi chỉ có một cách tạo đơn giản và không có nhu cầu thay thế. Hãy để nhu cầu miền và ranh giới module dẫn dắt mức trừu tượng.
+Different implementations can serve domestic delivery, international shipping, or shipments requiring special handling. However, do not create an interface just to have an extra abstraction layer when there is only one simple creation path and no need for substitution. Let domain needs and module boundaries drive the level of abstraction.
 
-## So sánh ba cách tạo
+## Comparing the three creation approaches
 
-| Tiêu chí | Constructor | Static factory method | Factory object |
+| Criterion | Constructor | Static factory method | Factory object |
 |---|---|---|---|
-| Vị trí | Trong class được tạo | Phương thức static của class | Đối tượng riêng |
-| Cách gọi | `new Type(...)` | `Type.create(...)` | `factory.create(...)` |
-| Đặt tên theo ý nghĩa | Không có tên riêng | Có | Có |
-| Nhiều biến thể tạo | Overload constructor | Nhiều method tên khác nhau | Nhiều method hoặc implementation |
-| Phụ thuộc cần tiêm | Không thuận tiện cho dependency ngoài | Hạn chế vì là static | Hỗ trợ constructor injection |
-| Phù hợp | Khởi tạo đơn giản | Nhiều cách tạo có tên rõ | Quy trình tạo phức tạp hoặc có policy |
-| Nguy cơ lạm dụng | Nhiều tham số, overload khó đọc | Quá nhiều method tĩnh | Factory phình to hoặc thành application service thứ hai |
+| Location | Inside the created class | Static method of the class | Separate object |
+| Call syntax | `new Type(...)` | `Type.create(...)` | `factory.create(...)` |
+| Meaningful naming | No distinct name | Yes | Yes |
+| Multiple creation variants | Constructor overloading | Multiple differently named methods | Multiple methods or implementations |
+| Injected dependencies | Inconvenient for external dependencies | Limited because it is static | Supports constructor injection |
+| Best suited for | Simple initialization | Multiple clearly named creation paths | Complex creation process or with policies |
+| Risk of misuse | Too many parameters, hard-to-read overloads | Too many static methods | Bloated factory or turning into a second application service |
 
-### Sơ đồ quyết định
+### Decision diagram
 
 ```mermaid
 flowchart TD
-    A[Định nghĩa trạng thái hợp lệ sau khi tạo] --> B{Một cách tạo đơn giản?}
-    B -->|Có| C[Constructor]
-    B -->|Không| D{Cần tên riêng cho từng biến thể?}
-    D -->|Có| E[Static factory method]
-    D -->|Không hoặc quy tắc tạo phức tạp| F{Cần phối hợp policy hoặc nhiều dữ liệu?}
-    F -->|Có| G[Factory object]
-    F -->|Không| E
-    C --> H[Kiểm tra bất biến và vòng đời]
+    A[Define valid state after creation] --> B{One simple creation path?}
+    B -->|Yes| C[Constructor]
+    B -->|No| D{Need distinct names for each variant?}
+    D -->|Yes| E[Static factory method]
+    D -->|No or complex creation rules| F{Need to coordinate policies or multiple data sources?}
+    F -->|Yes| G[Factory object]
+    F -->|No| E
+    C --> H[Verify invariants and lifecycle]
     E --> H
     G --> H
 ```
 
-Sơ đồ là gợi ý ra quyết định, không phải luật cứng. Một class có thể dùng constructor riêng bên trong static factory; factory object cũng có thể gọi static factory của aggregate root.
+The diagram is a decision guide, not a rigid rule. A class can use a private constructor inside a static factory; a factory object can also call a static factory on the aggregate root.
 
-## Phân biệt tạo mới và khôi phục từ persistence
+## Distinguishing new creation from reconstitution from persistence
 
-Tạo mới và khôi phục là hai hoạt động khác nhau:
+Creation and reconstitution are two different activities:
 
-- **Tạo mới (creation):** bắt đầu một vòng đời nghiệp vụ mới, thường áp dụng các quy tắc như đăng ký, đặt hàng hoặc mở tài khoản.
-- **Khôi phục (reconstitution):** dựng lại đối tượng từ trạng thái đã được lưu trước đó để tiếp tục xử lý.
+- **Creation:** begins a new business lifecycle, typically applying rules such as registering, placing an order, or opening an account.
+- **Reconstitution:** rebuilds an object from a previously saved state to continue processing.
 
-Khi tạo mới, hệ thống có thể sinh ID, đặt trạng thái ban đầu, áp dụng chính sách mặc định và kiểm tra điều kiện bắt đầu. Khi khôi phục, repository cần tái hiện trạng thái đã lưu, bao gồm trạng thái không còn là trạng thái ban đầu. Không nên chạy lại các chính sách tạo mới hoặc phát sinh sự kiện “đã đăng ký” mỗi lần tải đối tượng từ DB.
+During creation, the system may generate IDs, set initial state, apply default policies, and check starting conditions. During reconstitution, the repository must reproduce the saved state, including states that are no longer the initial state. You should not re-run creation policies or emit a "registered" event every time an object is loaded from the DB.
 
-Ví dụ, một đơn hàng đang ở trạng thái `PLACED` được repository tải lên. Nó không nên được tạo lại bằng `Order.placeNew(...)`, vì phương thức đó có thể sinh ID mới hoặc áp dụng giá hiện tại. Repository hoặc persistence mapper cần khôi phục đúng `OrderId`, trạng thái, dòng hàng và snapshot đã lưu.
+For example, an order in the `PLACED` state is loaded by the repository. It should not be recreated using `Order.placeNew(...)`, because that method might generate a new ID or apply current prices. The repository or persistence mapper must restore the exact saved `OrderId`, state, order lines, and snapshot.
 
-Trong Java, có thể giữ constructor tạo mới ở phạm vi hạn chế và cung cấp một cơ chế khôi phục dành riêng cho persistence adapter. Cách triển khai phụ thuộc ORM và kiến trúc. Điều quan trọng là không để đường khôi phục bị nhầm với hành vi nghiệp vụ tạo mới.
+In Java, you can keep the creation constructor restricted in visibility and provide a reconstitution mechanism dedicated to the persistence adapter. The implementation depends on the ORM and architecture. What matters is not confusing the reconstitution path with the business creation behavior.
 
-## Factory không nên làm thay Application Service
+## Factory should not do the Application Service's job
 
-Application Service điều phối use case, thường bao gồm:
+An Application Service orchestrates a use case, typically including:
 
-1. Nhận command hoặc request.
-2. Tải aggregate hoặc dữ liệu tham chiếu qua repository/query port.
-3. Kiểm tra quyền, điều kiện use case và gọi dịch vụ ngoài khi cần.
-4. Gọi factory hoặc hành vi tạo của aggregate.
-5. Lưu aggregate trong transaction phù hợp.
-6. Công bố event sau commit hoặc qua outbox.
+1. Receiving a command or request.
+2. Loading aggregates or reference data via a repository/query port.
+3. Checking permissions, use case conditions, and calling external services when needed.
+4. Calling the factory or aggregate creation behavior.
+5. Saving the aggregate within an appropriate transaction.
+6. Publishing events after commit or via an outbox.
 
-Factory tập trung vào việc tạo đối tượng miền hợp lệ. Application Service tập trung vào việc hoàn thành use case. Hai thành phần có thể phối hợp nhưng không nên trộn trách nhiệm.
+A factory focuses on creating a valid domain object. An Application Service focuses on completing the use case. The two components can collaborate but should not mix responsibilities.
 
-Ví dụ, việc kiểm tra người dùng hiện tại có quyền tạo thuê bao là trách nhiệm application/security layer. Việc xác định thuê bao bắt đầu ở trạng thái nào và giá ban đầu được tính theo chính sách nào có thể thuộc factory và domain policy. Việc ghi thuê bao và outbox vào cùng transaction thuộc application/persistence boundary.
+For example, checking whether the current user has permission to create a subscription is the responsibility of the application/security layer. Determining what state the subscription starts in and which policy calculates the initial price can belong to the factory and domain policy. Writing the subscription and outbox within the same transaction belongs to the application/persistence boundary.
 
-## Những sai lầm thường gặp
+## Common mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Constructor công khai cho phép trạng thái không hợp lệ | Caller có thể bỏ qua bất biến | Kiểm tra trong constructor hoặc đóng constructor và dùng factory |
-| Có nhiều constructor overload khó phân biệt | Call site khó đọc và dễ truyền nhầm tham số | Dùng static factory có tên hoặc kiểu tham số chuyên biệt |
-| Truyền nhiều `null` cho tham số tùy chọn | Không rõ ý nghĩa và khó kiểm tra | Dùng overload có tên, value object hoặc cấu trúc tham số rõ ràng |
-| Constructor gọi repository hoặc HTTP | Tạo object kéo theo I/O, lỗi và side effect | Application layer lấy dữ liệu trước rồi truyền vào |
-| Factory chứa toàn bộ use case | Ranh giới domain/application bị mờ | Giữ factory tập trung vào tạo object; orchestration ở application service |
-| Mọi class đều có factory riêng | Tăng lớp và độ phức tạp không cần thiết | Dùng constructor khi khởi tạo đơn giản |
-| Dùng đường tạo mới để tải dữ liệu cũ | Sinh ID hoặc áp dụng chính sách mới lên trạng thái lịch sử | Tách creation và reconstitution |
-| Factory trả về object nửa vời để caller hoàn thiện | Bất biến không được bảo vệ tại điểm tạo | Trả về đối tượng hợp lệ với trạng thái ban đầu được định nghĩa |
-| Static factory che giấu side effect | Khó hiểu chi phí và hành vi của lời gọi | Giữ static factory thuần, có tên và tác dụng rõ ràng |
+| Public constructor allows invalid state | Callers can bypass invariants | Validate in constructor or close constructor and use a factory |
+| Many hard-to-distinguish overloaded constructors | Call sites are hard to read and easy to pass wrong arguments | Use named static factories or dedicated parameter types |
+| Passing multiple `null`s for optional parameters | Unclear meaning and hard to validate | Use named overloads, value objects, or clear parameter structures |
+| Constructor calls repository or HTTP | Object creation triggers I/O, errors, and side effects | Application layer fetches data first and passes it in |
+| Factory contains the entire use case | Domain/application boundary blurs | Keep factory focused on object creation; orchestration in application service |
+| Every class gets its own factory | Increases classes and unnecessary complexity | Use constructor when initialization is simple |
+| Using creation path to load old data | Generates new IDs or applies new policies to historical state | Separate creation and reconstitution |
+| Factory returns half-baked object for caller to finish | Invariants are not protected at creation point | Return valid object with a defined initial state |
+| Static factory hides side effects | Hard to understand cost and behavior of the call | Keep static factories pure, with clear names and effects |
 
-## Checklist lựa chọn cách tạo
+## Checklist for choosing a creation approach
 
-Trước khi hoàn tất thiết kế, hãy kiểm tra:
+Before finalizing your design, check:
 
-- [ ] Trạng thái hợp lệ ngay sau khi tạo đã được mô tả bằng quy tắc miền.
-- [ ] Các tham số bắt buộc và điều kiện hợp lệ được kiểm tra tại điểm tạo.
-- [ ] Constructor được dùng khi cách tạo đơn giản và đủ rõ.
-- [ ] Static factory được dùng khi tên tạo giúp thể hiện ý nghĩa hoặc có nhiều biến thể.
-- [ ] Factory object chỉ xuất hiện khi quy trình tạo cần trách nhiệm hoặc policy riêng.
-- [ ] Không có I/O, truy vấn repository hoặc side effect không cần thiết trong constructor.
-- [ ] Factory không thay thế application service trong việc điều phối use case.
-- [ ] Đối tượng được trả về ở trạng thái hợp lệ, không cần caller sửa các trường nội bộ.
-- [ ] Tạo mới và khôi phục từ persistence được phân biệt.
-- [ ] Có ví dụ kiểm tra trường hợp hợp lệ, dữ liệu thiếu và điều kiện nghiệp vụ bị vi phạm.
+- [ ] Valid state immediately after creation is described by domain rules.
+- [ ] Required parameters and validity conditions are checked at creation time.
+- [ ] Constructor is used when creation is simple and clear enough.
+- [ ] Static factory is used when creation names express meaning or there are multiple variants.
+- [ ] Factory object is only introduced when creation requires dedicated responsibility or policies.
+- [ ] No I/O, repository queries, or unnecessary side effects exist in constructors.
+- [ ] Factory does not replace the application service in orchestrating use cases.
+- [ ] Returned object is in a valid state without needing callers to mutate internal fields.
+- [ ] Creation and reconstitution from persistence are separated.
+- [ ] There are test examples covering valid cases, missing data, and violated business conditions.
 
-## Kết luận
+## Conclusion
 
-Constructor phù hợp với khởi tạo đơn giản; static factory method giúp đặt tên cho ý nghĩa và kiểm soát nhiều biến thể tạo; factory object phù hợp khi việc tạo cần phối hợp dữ liệu hoặc chính sách miền phức tạp. Dù chọn cách nào, điểm tạo phải bảo vệ bất biến và trả về đối tượng có trạng thái ban đầu rõ ràng. Khi tách biệt tạo mới, khôi phục persistence và điều phối use case, mô hình DDD sẽ giữ được trách nhiệm rõ ràng và dễ thay đổi theo nghiệp vụ.
+A constructor suits simple initialization; a static factory method helps name the meaning and control multiple creation variants; a factory object suits cases where creation needs to coordinate complex data or domain policies. Whichever option you choose, the creation point must protect invariants and return an object with a clear initial state. By separating new creation, persistence reconstitution, and use case orchestration, a DDD model maintains clear responsibilities and adapts easily to changing business requirements.

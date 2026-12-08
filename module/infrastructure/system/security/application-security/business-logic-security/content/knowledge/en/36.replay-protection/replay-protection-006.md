@@ -1,71 +1,71 @@
 # Replay detection storage
 
-## 1. Vì sao cần lưu dấu vết chống phát lại?
+## 1. Why do we need to store anti-replay traces?
 
-Một yêu cầu từng hợp lệ vẫn có thể gây hại khi được gửi lại. Ví dụ, một nhân viên đã được phê duyệt cấp phiếu ưu đãi cho khách hàng. Nếu cùng bằng chứng phê duyệt bị phát lại nhiều lần, hệ thống có thể cấp thêm phiếu dù chữ ký, tài khoản và dữ liệu yêu cầu đều hợp lệ.
+A previously valid request can still cause harm when sent again. For example, an employee received approval to issue a promotional voucher to a customer. If the same approval proof is replayed multiple times, the system might issue extra vouchers even though the signature, account, and request data are all valid.
 
-**Replay detection storage** là nơi giữ bằng chứng rằng một nonce, thông điệp hoặc thao tác đã được tiếp nhận hay xử lý. Nó giúp máy chủ phân biệt một yêu cầu mới với một yêu cầu từng xuất hiện, kể cả khi request đến một tiến trình khác hoặc quay lại sau sự cố.
+**Replay detection storage** is where evidence is kept that a nonce, message, or operation has already been accepted or processed. It enables the server to distinguish a new request from one that previously appeared, even when the request hits a different process or returns after an outage.
 
-Chữ ký xác nhận tính toàn vẹn và nguồn gốc theo mô hình xác thực; nó không tự ghi nhớ số lần sử dụng. Timestamp giới hạn thời gian chấp nhận; nó không tự ngăn hai lần gửi trong cùng cửa sổ. Một nonce duy nhất chỉ có tác dụng dùng một lần khi máy chủ có cơ chế ghi nhận và phân xử việc sử dụng nó.
+Signatures confirm integrity and origin under the authentication model; they do not remember usage counts. Timestamps limit the acceptance window; they do not prevent two submissions within the same window. A unique nonce only achieves single use when the server has a mechanism to record and arbitrate its consumption.
 
-Ví dụ xuyên suốt: máy chủ cấp một yêu cầu xác nhận có `approval_id`, `operation_id`, nonce và thời hạn. Khi thực hiện, hệ thống phải bảo đảm một phê duyệt chỉ cấp đúng số phiếu được phép, người gọi còn quyền trên đối tượng và việc retry không tạo thêm tác động.
+Running example: the server issues a confirmation request carrying `approval_id`, `operation_id`, a nonce, and an expiration deadline. Upon execution, the system must ensure one approval issues only the permitted number of vouchers, the caller still has object-level permission, and retries create no additional effect.
 
-Bài này tập trung vào thiết kế kho lưu và giao thức sử dụng kho. Kiểm tra chữ ký, quyền và quy tắc nghiệp vụ vẫn phải được thực hiện ở ranh giới phù hợp; một bảng nonce không thay thế các bước đó.
+This lesson focuses on store design and the protocol for using the store. Signature checks, authorization, and business rules must still execute at appropriate boundaries; a nonce table does not replace those steps.
 
-## 2. Xác định bảo đảm cần có trước khi chọn công nghệ
+## 2. Defining required guarantees before choosing technology
 
-### 2.1. Phân biệt ba mục tiêu
+### 2.1. Distinguishing three goals
 
-| Mục tiêu | Điều cần bảo đảm | Kho lưu phải hỗ trợ gì? |
+| Goal | What must be guaranteed | What must the store support? |
 |---|---|---|
-| Chống sử dụng lại bằng chứng một lần | Cùng bằng chứng không được mở thêm lần thực hiện mới | Phân xử nguyên tử việc tiếp nhận theo định danh tin cậy |
-| Xử lý retry hợp lệ | Client có thể nhận lại kết quả hoặc tiến độ của thao tác cũ | Liên kết dấu vết với thao tác và trạng thái bền vững |
-| Giữ invariant nghiệp vụ | Một phê duyệt không cấp thêm phiếu ngoài phạm vi cho phép | Ràng buộc nghiệp vụ và giao thức thực thi, không chỉ đánh dấu nonce |
+| Prevent reuse of single-use proof | The same proof cannot open another new execution | Atomic acceptance arbitration by trusted identity |
+| Handle valid retries | Client can retrieve the result or progress of the old operation | Link traces to operations and durable state |
+| Preserve business invariants | One approval does not issue extra vouchers beyond allowed scope | Business constraints and execution protocol, not just marking nonces |
 
-Từ chối mọi request lặp có thể đúng với một loại bằng chứng dùng một lần, nhưng không phải lúc nào cũng là trải nghiệm tốt cho client mất phản hồi. Có thể phát lại kết quả của thao tác cũ cho người còn quyền mà không cho phép thực hiện tác động lần hai.
+Rejecting every repeated request may be right for one kind of single-use proof, yet is not always good UX when a client loses a response. You can replay the old operation's result to a caller who still has permission without allowing the effect to execute a second time.
 
-Ngược lại, một người có thể gửi nhiều nonce khác nhau cho cùng phê duyệt. Nếu nghiệp vụ chỉ cho phê duyệt đó được dùng một lần, cần ràng buộc theo `approval_id` hoặc ý định nghiệp vụ, không chỉ theo nonce.
+Conversely, someone might send multiple different nonces for the same approval. If business logic permits that approval to be used only once, bind by `approval_id` or business intent, not by nonce alone.
 
-### 2.2. Các invariant minh họa
+### 2.2. Illustrative invariants
 
-1. Trong phạm vi đã định nghĩa, một nonce chỉ được tiếp nhận theo một nội dung xác định.
-2. Một `operation_id` chỉ có một tiến trình xử lý hợp lệ tại ranh giới ghi được kiểm soát.
-3. Tác động cấp phiếu không được tăng chỉ vì request hoặc thông điệp bị gửi lại.
-4. Dấu vết còn phải bảo vệ trong toàn bộ khoảng yêu cầu cũ vẫn có thể được chấp nhận.
-5. Không tìm thấy dấu vết sau mất dữ liệu không đủ chứng minh thao tác chưa diễn ra.
-6. Truy vấn kết quả cũ vẫn phải kiểm tra tenant, chủ thể và quyền trên đối tượng.
-7. Khi không xác định được kết quả, hệ thống phải đối soát thay vì tự tạo lần thực hiện mới.
+1. Within the defined scope, a nonce is accepted for only one defined content.
+2. An `operation_id` has only one valid processing execution at the controlled write boundary.
+3. Voucher issuance effects do not increase solely because a request or message is resent.
+4. Traces must continue protecting throughout the entire window an old request can still be accepted.
+5. Failing to find a trace after data loss is insufficient proof that the operation did not occur.
+6. Querying old results must still check tenant, principal, and object-level permissions.
+7. When an outcome cannot be determined, the system must reconcile rather than creating a new execution.
 
-## 3. Thiết kế định danh và phạm vi lưu
+## 3. Designing identifiers and storage scope
 
-### 3.1. Khóa phải có namespace rõ ràng
+### 3.1. Keys must have an explicit namespace
 
-Một khóa logic có thể là:
+A logical key can be:
 
 ```text
 (tenant_id, replay_scope, nonce_digest)
 ```
 
-Trong đó `replay_scope` biểu diễn miền chống phát lại đã được xác định, chẳng hạn một issuer và một loại hành động tại một audience. Không có một tổ hợp trường duy nhất phù hợp cho mọi giao thức; điều cần thiết là phạm vi phải khớp với ý nghĩa dùng một lần của bằng chứng.
+Here `replay_scope` represents a defined anti-replay domain, such as an issuer and an action type at an audience. There is no single field combination right for every protocol; what is necessary is that the scope matches the single-use semantics of the proof.
 
-Các thành phần phạm vi phải đến từ ngữ cảnh tin cậy hoặc nội dung đã được xác thực. Nếu client tự thay `tenant_id`, loại thao tác hoặc audience mà những trường đó không được ràng buộc với bằng chứng, nó có thể làm cùng nonce xuất hiện dưới nhiều khóa khác nhau.
+Scope components must come from trusted context or authenticated content. If a client can alter `tenant_id`, action type, or audience without those fields being bound to the proof, it can make the same nonce appear under multiple distinct keys.
 
-Tránh chia namespace quá nhỏ một cách vô ý. Ví dụ, nếu cùng bằng chứng còn hợp lệ qua nhiều endpoint tương đương hoặc nhiều khóa ký trong giai đoạn xoay khóa, đổi endpoint hay `key_id` không được mở thêm lần sử dụng ngoài chính sách. Xoay khóa ký không mặc nhiên là khởi tạo lại lịch sử đã dùng của nghiệp vụ.
+Avoid accidentally slicing namespaces too narrowly. For example, if the same proof remains valid across multiple equivalent endpoints or multiple signing keys during key rotation, changing endpoints or `key_id` must not open extra uses outside policy. Rotating signing keys does not implicitly reset business usage history.
 
-### 3.2. Nonce, fingerprint và định danh nghiệp vụ có vai trò khác nhau
+### 3.2. Nonces, fingerprints, and business identifiers play different roles
 
-- **Nonce:** định danh của bằng chứng hoặc lần yêu cầu cần phát hiện phát lại.
-- **Fingerprint:** dấu vết của nội dung có ý nghĩa, giúp phát hiện cùng nonce bị gắn với nội dung khác.
-- **Operation ID:** liên kết request với một thao tác đang chạy hoặc đã có kết quả.
-- **Định danh nghiệp vụ:** biểu diễn phê duyệt, lệnh hoặc ý định mà invariant yêu cầu bảo vệ.
+- **Nonce:** identifier of the proof or request instance whose replay must be detected.
+- **Fingerprint:** trace of meaningful content, used to detect the same nonce attached to different content.
+- **Operation ID:** links a request to an in-progress or completed operation.
+- **Business identifier:** represents the approval, command, or intent that invariants must protect.
 
-Fingerprint cần bao phủ những trường có ảnh hưởng đến tác động như đối tượng, số lượng, loại hành động và phiên bản phê duyệt. Cách chuẩn hóa phải nhất quán. Chỉ băm nguyên văn JSON có thể coi hai biểu diễn tương đương là khác nhau; ngược lại, chuẩn hóa làm mất trường quan trọng có thể gộp hai yêu cầu khác nghĩa.
+The fingerprint must cover fields affecting the outcome, such as target object, quantity, action type, and approval version. Canonicalization must be consistent. Hashing raw JSON verbatim may treat equivalent representations as different; conversely, normalization that drops critical fields can merge two requests with different meanings.
 
-Nếu nonce đóng vai trò thông tin nhạy cảm hoặc khả năng truy cập, không ghi nguyên nonce vào log. Kho có thể lưu digest hoặc giá trị dẫn xuất theo thiết kế bảo mật. Việc băm không tự ẩn được mọi liên kết đến người dùng, và vẫn cần kiểm soát quyền đọc kho.
+If a nonce acts as sensitive data or an access capability, do not log raw nonces. The store can save a digest or derived value per security design. Hashing does not hide all links to a user, and store read permissions must still be controlled.
 
-Nonce khó đoán giúp chống đoán hoặc sử dụng trước trong những giao thức cần thuộc tính đó. Tuy nhiên, độ ngẫu nhiên không thay thế việc ghi nhận đã dùng: một nonce rất dài vẫn có thể bị phát lại nguyên vẹn nếu bị lấy được.
+Unpredictable nonces help prevent guessing or pre-claiming in protocols needing that property. However, randomness does not replace recording usage: a very long nonce can still be replayed intact if captured.
 
-### 3.3. Mô hình bản ghi tối thiểu
+### 3.3. Minimal record model
 
 ```text
 replay_guard
@@ -88,92 +88,92 @@ business_operation
     result_reference
 ```
 
-Kho chống phát lại không nhất thiết chứa toàn bộ dữ liệu nghiệp vụ. Nhưng nó phải có đủ liên kết để phân biệt “đã nhận”, “đang xử lý”, “đã hoàn tất” và “chưa rõ kết quả” nếu hợp đồng hỗ trợ các tình huống đó. Đánh dấu một cột `used=true` rồi quên toàn bộ tiến độ sẽ làm việc phục hồi sau lỗi rất khó.
+The anti-replay store does not have to hold all business data. However, it must carry sufficient links to distinguish "accepted", "processing", "completed", and "unknown outcome" if the contract supports those states. Setting a `used=true` column and forgetting all progress makes failure recovery very difficult.
 
-## 4. Chọn nơi lưu theo bảo đảm cần thiết
+## 4. Choosing storage by required guarantees
 
-| Nơi lưu | Điểm mạnh | Giới hạn cần xem xét |
+| Storage option | Strengths | Limitations to consider |
 |---|---|---|
-| Bộ nhớ của một tiến trình | Đơn giản, truy cập nhanh | Mất khi khởi động lại; tiến trình khác không thấy; không đủ cho nhiều worker độc lập |
-| Cache dùng chung | Có thể hỗ trợ ghi có điều kiện và thời hạn tự dọn | Eviction, failover và mất dữ liệu có thể làm quên dấu vết; không cùng transaction với dữ liệu nghiệp vụ ở nơi khác |
-| Cơ sở dữ liệu có ràng buộc duy nhất | Có thể phân xử cạnh tranh và ghi cùng transaction với nghiệp vụ cục bộ | Cần thiết kế chỉ mục, dung lượng, dọn dữ liệu và phân vùng |
-| Kho key-value bền vững có thao tác có điều kiện | Phù hợp với mẫu tra cứu theo khóa ở quy mô lớn | Phải kiểm tra nhất quán, độ bền và hành vi khi phân vùng hoặc failover |
-| Bộ lọc xác suất | Tiết kiệm bộ nhớ, có thể giảm một số truy vấn trong thiết kế phù hợp | Không thay thế nguồn quyết định chính xác và phân xử nguyên tử |
+| Single-process memory | Simple, fast access | Lost on restart; invisible to other processes; insufficient for multiple independent workers |
+| Shared cache | Can support conditional writes and automatic TTL expiry | Eviction, failover, and data loss can forget traces; not in the same transaction as business data elsewhere |
+| Database with unique constraints | Can arbitrate contention and write in the same transaction as local business data | Requires designing indexes, capacity, pruning, and partitioning |
+| Durable key-value store with conditional operations | Fits key-lookup patterns at high scale | Must verify consistency, durability, and behavior during partitions or failover |
+| Probabilistic filters | Memory efficient, can reduce some queries in suitable designs | Does not replace an authoritative decision source and atomic arbitration |
 
-Không thể chọn chỉ bằng độ trễ của một lần đọc. Với nghiệp vụ cấp quyền, duyệt lệnh hoặc cấp tài nguyên có giá trị, việc mất một dấu vết có thể trực tiếp mở lại thao tác trái phép.
+You cannot choose based solely on single-read latency. For workflows granting privileges, approving commands, or issuing valuable vouchers, losing a single trace can directly reopen unauthorized execution.
 
-Cache vẫn hữu ích để tăng tốc tra cứu, nhưng khi cache miss, đường ghi phải đi qua nguồn có thẩm quyền hoặc một rào chắn nghiệp vụ tương đương. Nếu cơ sở dữ liệu có bằng chứng mà cache chưa đồng bộ, không được thực hiện lại chỉ vì cache trả về rỗng.
+Caches remain useful to speed up lookups, yet on a cache miss the write path must go through an authoritative source or an equivalent business barrier. If the database holds evidence while the cache is out of sync, do not re-execute merely because the cache returned empty.
 
-Với bộ lọc như Bloom filter, kết quả dương tính có thể là dương tính giả và cần được xác minh nếu không muốn từ chối nhầm. Kết quả âm tính từ một bản sao cũ cũng không chứng minh thao tác chưa từng xuất hiện. Ngay cả với dữ liệu bộ lọc đầy đủ, hai request đồng thời vẫn cần được phân xử tại nguồn có thẩm quyền.
+For filters like Bloom filters, positives can be false positives and require verification to avoid false rejections. Negatives from a stale replica also do not prove an operation never appeared. Even with complete filter data, two concurrent requests still require arbitration at an authoritative source.
 
-## 5. Tiếp nhận phải là thao tác nguyên tử
+## 5. Acceptance must be an atomic operation
 
-### 5.1. Vì sao đọc rồi ghi không đủ?
+### 5.1. Why read-then-write is insufficient
 
-Một cách triển khai dễ sai:
+An error-prone implementation:
 
 ```text
-nếu không thấy nonce:
-    thực hiện nghiệp vụ
-    lưu nonce là đã dùng
+if nonce not found:
+    execute business logic
+    save nonce as used
 ```
 
-Hai request có thể cùng không thấy nonce và cùng thực hiện tác động. Chuyển bước lưu nonce lên trước tác động vẫn chưa giải quyết đầy đủ việc crash và liên kết với transaction nghiệp vụ.
+Two requests can both fail to see the nonce and both execute the effect. Moving the nonce save before the effect still does not fully address crashes and coupling with the business transaction.
 
-Điều cần thiết là một điểm phân xử nguyên tử: chỉ một request được xác lập thao tác cho khóa logic đó. Ví dụ, ràng buộc duy nhất có thể là:
+What is required is an atomic arbitration point: only one request establishes the operation for that logical key. For example, a unique constraint can be:
 
 ```sql
 UNIQUE (tenant_id, replay_scope, nonce_digest)
 ```
 
-Chỉ một lần insert cho cùng khóa được chấp nhận theo giao thức của cơ sở dữ liệu. Request thua không được đổi nonce rồi tự tiếp tục như một thao tác mới. Nó phải được xử lý theo chính sách request lặp hoặc xung đột.
+Only one insert for the same key is accepted under database semantics. Losing requests must not change the nonce and continue on their own as a new operation. They must be handled per the duplicate or conflict request policy.
 
-### 5.2. Xác thực trước khi cấp phát dấu vết
+### 5.2. Authenticate before allocating traces
 
-Trước khi ghi dấu vết có thẩm quyền, cần xác minh định dạng, kích thước, bằng chứng xác thực, phạm vi và cửa sổ thời gian cần thiết. Nếu bất kỳ ai cũng ghi được một nonce chưa được xác thực, kẻ tấn công có thể chiếm trước nonce hoặc làm đầy kho.
+Before writing an authoritative trace, verify format, size, authentication proof, scope, and required time windows. If anyone can write an unauthenticated nonce, an attacker can pre-claim nonces or fill the store.
 
-Sau đó, việc kiểm tra quyền hiện tại, trạng thái phê duyệt và invariant liên quan phải được phối hợp với ranh giới áp dụng. Kiểm tra sớm giúp giảm tải; nó không loại bỏ kiểm tra các điều kiện có thể thay đổi trước commit.
+Afterward, checking current permissions, approval state, and related invariants must coordinate with the enforcement boundary. Early checks reduce load; they do not eliminate checking conditions that can change before commit.
 
-Các lỗi trùng khóa cũng phải được xử lý theo cơ chế transaction của hệ quản trị đang dùng. Không giả định có thể bắt lỗi insert rồi tiếp tục mọi truy vấn trong cùng một transaction đã bị đánh dấu thất bại.
+Key collision errors must also be handled per the transaction semantics of the database engine in use. Do not assume you can catch an insert error and continue running queries inside the same aborted transaction.
 
-## 6. Gắn dấu vết với transaction và trạng thái thao tác
+## 6. Binding traces to transactions and operation state
 
-### 6.1. Nghiệp vụ hoàn toàn trong cùng cơ sở dữ liệu
+### 6.1. Business logic entirely within the same database
 
-Với một thao tác ngắn chỉ ghi dữ liệu cục bộ, có thể dùng một transaction để ghi dấu vết và tác động cùng nhau:
+For a short operation writing only local data, one transaction can write the trace and effect together:
 
 ```text
-xác thực request, kiểm tra phạm vi và cửa sổ thời gian
+authenticate request, check scope and time window
 
-bắt đầu transaction
-    xác lập replay_guard bằng khóa duy nhất
-    kiểm tra quyền và trạng thái phê duyệt tại ranh giới áp dụng
-    xác lập thao tác theo định danh nghiệp vụ
-    ghi tác động với ràng buộc duy nhất tương ứng
-    ghi kết quả và outbox nếu cần
+begin transaction
+    establish replay_guard via unique key
+    check permissions and approval state at enforcement boundary
+    establish operation by business identifier
+    record effect with corresponding unique constraint
+    record result and outbox if needed
 commit
 ```
 
-Nếu transaction được xác nhận rollback và không có tác động bên ngoài, dấu vết được ghi trong transaction đó cũng bị rollback. Chính sách có thể cho phép thử lại vì nghiệp vụ chưa được thực hiện. Nếu chính sách an ninh yêu cầu một bằng chứng bị tiêu thụ ngay khi đã tiếp nhận, kể cả khi nghiệp vụ thất bại, cần mô hình tiếp nhận riêng và lưu kết quả thất bại; không được vô tình chọn chính sách chỉ bằng vị trí đặt lệnh insert.
+If the transaction is confirmed rolled back and there are no external effects, the trace written in that transaction also rolls back. Policy may permit retrying because the business action never occurred. If security policy requires consuming a proof immediately upon acceptance even when business logic fails, a separate acceptance model recording the failure outcome is needed; do not accidentally pick a policy merely by where the insert statement sits.
 
-Không gọi dịch vụ bên ngoài rồi dựa vào rollback transaction này để thu hồi tác động. Ranh giới transaction cục bộ không bao trùm tác động bên ngoài.
+Do not call an external service and rely on this transaction rollback to claw back the effect. Local transaction boundaries do not cover external effects.
 
-### 6.2. Tiếp nhận lệnh bền vững rồi xử lý nền
+### 6.2. Durable command acceptance followed by background processing
 
-Với thao tác dài, có thể commit việc tiếp nhận trước:
+For long-running operations, acceptance can commit first:
 
-1. Trong một transaction, ghi dấu vết, tạo thao tác hoặc lệnh bền vững và ghi ý định đưa việc vào hàng đợi nếu cần.
-2. Worker giành quyền xử lý thao tác theo trạng thái và phiên bản.
-3. Worker ghi tác động, checkpoint và trạng thái bằng ranh giới transaction phù hợp.
-4. Retry tra cứu cùng thao tác; không tạo thêm lệnh cho cùng bằng chứng.
+1. In a transaction, record the trace, create the durable operation or command, and record the enqueue intent if needed.
+2. A worker claims processing ownership of the operation by state and version.
+3. The worker records effects, checkpoints, and state within appropriate transaction boundaries.
+4. Retries look up the same operation; no additional command is created for the same proof.
 
-Bản ghi “đã nhận” lúc này phải trỏ tới công việc có thể phục hồi. Nếu chỉ ghi dấu vết rồi crash trước khi tạo lệnh, mọi retry có thể bị từ chối trong khi nghiệp vụ chưa từng được thực hiện. Ghi dấu vết và lệnh cùng transaction tránh khoảng trống cục bộ đó.
+The "received" record must now point to recoverable work. If only the trace is written and a crash occurs before creating the command, all retries may be rejected even though the business action was never executed. Writing the trace and command in the same transaction prevents that local gap.
 
-Ràng buộc duy nhất trên thao tác chưa đủ ngăn một worker thực thi nó hai lần. Các bước gây tác động cũng cần định danh, quyền sở hữu xử lý và ràng buộc hoặc kiểm tra có điều kiện tương ứng.
+A unique constraint on the operation is not enough to prevent one worker from executing it twice. Effect-producing steps also need identifiers, processing ownership, and corresponding unique constraints or conditional checks.
 
-### 6.3. Nonce do máy chủ cấp trước
+### 6.3. Server-pre-issued nonces
 
-Nếu máy chủ đã lưu nonce lúc cấp bằng chứng, bước sử dụng có thể là một cập nhật có điều kiện:
+If the server already stored the nonce when issuing proof, usage can be a conditional update:
 
 ```sql
 UPDATE issued_action
@@ -186,215 +186,215 @@ WHERE tenant_id = :trusted_tenant
   AND expires_at > :authoritative_now;
 ```
 
-Đây là SQL minh họa. Các điều kiện về chủ thể, đối tượng, fingerprint và quyền cũng phải được bảo đảm theo thiết kế. Số dòng cập nhật khác 1 không cho phép thực hiện tác động; cần phân biệt bằng chứng đã dùng, đã hết hạn, không tồn tại hoặc không thuộc quyền mà không làm lộ thông tin không được phép.
+This is illustrative SQL. Constraints on principal, target object, fingerprint, and authorization must also be enforced by design. Any updated row count other than 1 forbids executing the effect; distinguish used, expired, nonexistent, or unauthorized proof without leaking disallowed information.
 
-Nếu dùng luồng tiếp nhận bền vững, việc tạo thao tác phải cùng transaction với chuyển trạng thái này. Nếu dùng transaction trực tiếp, tác động cục bộ và việc tiêu thụ nonce phải được phối hợp trong cùng ranh giới đã chọn.
+If using durable acceptance, creating the operation must share the transaction with this state transition. If using a direct transaction, local effects and nonce consumption must coordinate within the chosen boundary.
 
-## 7. Hai kho lưu tạo ra những khoảng lỗi nào?
+## 7. What failure windows do two stores create?
 
-Giả sử cache giữ nonce còn cơ sở dữ liệu khác giữ việc cấp phiếu. Hai lệnh riêng không tự trở thành một transaction chung.
+Suppose a cache holds nonces while a separate database holds voucher issuance. Two separate commands do not automatically become a single joint transaction.
 
-| Thứ tự và điểm lỗi | Hậu quả có thể xảy ra |
+| Order and failure point | Potential consequence |
 |---|---|
-| Ghi cache đã dùng, rồi crash trước khi ghi nghiệp vụ | Retry bị chặn dù phiếu chưa được cấp |
-| Commit nghiệp vụ, rồi crash trước khi ghi cache | Retry không thấy dấu vết và cấp thêm phiếu |
-| Ghi cache, thực hiện nghiệp vụ lâu hơn TTL | Cache hết hạn trong khi tác động vẫn đang xử lý; request khác bắt đầu lại |
-| Cache failover làm mất bản ghi đã xác nhận | Request cũ trông giống request mới |
-| Xóa cache khi worker báo timeout | Tác động có thể đã commit hoặc đang xảy ra ở nơi khác |
+| Write cache as used, then crash before business write | Retries are blocked even though no voucher was issued |
+| Commit business write, then crash before cache write | Retries miss the trace and issue extra vouchers |
+| Write cache, business execution takes longer than TTL | Cache expires while effect is still processing; another request restarts |
+| Cache failover loses confirmed records | Old requests look like new requests |
+| Delete cache entry when worker reports timeout | Effect may have committed or is running elsewhere |
 
-Một thao tác kiểu “chỉ tạo khóa nếu chưa tồn tại, kèm TTL” có thể là điểm phân xử tốt trong kho đó, nhưng không chứng minh dữ liệu nghiệp vụ ở kho khác có cùng số phận.
+An operation like "create key only if absent, with TTL" can be a good arbitration point within that store, yet does not prove business data in another store shares the same fate.
 
-Có thể giải quyết bằng cách đưa dấu vết có thẩm quyền và lệnh/tác động cục bộ vào cùng một cơ sở dữ liệu; hoặc dùng một giao thức xử lý lệnh bền vững, định danh tác động và đối soát được thiết kế đầy đủ. Không cần cố tạo bảo đảm mạnh từ một khóa cache tạm nếu mô hình nghiệp vụ đã có thể phân xử ở sổ thao tác.
+This can be resolved by placing the authoritative trace and local command/effect in the same database; or using a fully designed durable command-handling protocol, effect identifiers, and reconciliation. Do not force strong guarantees out of an ephemeral cache key when the business model can arbitrate in the operation ledger.
 
-Nếu dùng lease để điều phối worker, hết lease chỉ cho phép xem xét chuyển quyền xử lý. Worker cũ có thể còn chạy. Cần kiểm tra số thứ tự quyền xử lý tăng dần hoặc cơ chế tương đương tại các điểm ghi liên quan. Cơ chế đó chỉ bảo vệ những nơi thực sự kiểm tra nó, không thu hồi một lời gọi bên ngoài đã gửi.
+If using leases to coordinate workers, lease expiry only permits considering ownership transfer. The old worker may still be running. Monotonically increasing fencing tokens or equivalent checks are needed at relevant write points. That mechanism only protects places that actually check it, and does not recall an already-sent external call.
 
-## 8. Trạng thái và xử lý request lặp
+## 8. Operation states and handling repeated requests
 
-Một state machine minh họa cho thao tác đã tiếp nhận:
+An illustrative state machine for an accepted operation:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ACCEPTED
-    ACCEPTED --> PROCESSING: Giành quyền xử lý
-    PROCESSING --> SUCCEEDED: Xác nhận tác động thành công
-    PROCESSING --> FAILED_NO_EFFECT: Xác nhận không có tác động
-    PROCESSING --> UNKNOWN: Không xác định được kết quả
-    UNKNOWN --> SUCCEEDED: Đối soát xác nhận thành công
-    UNKNOWN --> FAILED_NO_EFFECT: Đối soát xác nhận không có tác động
+    ACCEPTED --> PROCESSING: Claim processing ownership
+    PROCESSING --> SUCCEEDED: Effect confirmed succeeded
+    PROCESSING --> FAILED_NO_EFFECT: Confirmed no effect
+    PROCESSING --> UNKNOWN: Outcome cannot be determined
+    UNKNOWN --> SUCCEEDED: Reconciliation confirms succeeded
+    UNKNOWN --> FAILED_NO_EFFECT: Reconciliation confirms no effect
 ```
 
-Đây là trạng thái của thao tác, không phải các quyền chuyển trạng thái do client tự gửi. Bằng chứng cũ không được làm `SUCCEEDED` quay về `ACCEPTED`.
+These are operation states, not client-submitted state transitions. Old proof must never revert `SUCCEEDED` back to `ACCEPTED`.
 
-Khi gặp cùng khóa logic:
+When encountering the same logical key:
 
-| Điều kiện | Cách xử lý |
+| Condition | Handling |
 |---|---|
-| Fingerprint khác | Từ chối xung đột; không thực hiện nội dung mới |
-| Cùng nội dung, đang xử lý | Trả tiến độ/tham chiếu hoặc từ chối request lặp theo hợp đồng |
-| Cùng nội dung, đã thành công | Có thể phát lại kết quả cho người còn quyền; không thực thi lại |
-| Chưa rõ kết quả | Đưa vào tra cứu hoặc đối soát, không coi là chưa xảy ra |
-| Thất bại đã xác nhận không có tác động | Áp dụng chính sách đã chọn: giữ kết quả hoặc cho retry có kiểm soát |
-| Dấu vết có nhưng dữ liệu kết quả thiếu | Xử lý như vấn đề phục hồi; không xóa dấu vết để thử lại tùy tiện |
+| Different fingerprint | Reject conflict; do not execute new content |
+| Same content, processing | Return progress/reference or reject duplicate per contract |
+| Same content, succeeded | May replay result to authorized caller; do not re-execute |
+| Unknown outcome | Route to lookup or reconciliation, do not treat as unhappened |
+| Confirmed failure with no effect | Apply chosen policy: preserve failure or allow controlled retry |
+| Trace exists but outcome data missing | Treat as a recovery issue; do not delete trace to blindly retry |
 
-Lỗi mạng sau commit là ví dụ điển hình của kết quả chưa rõ với phía gọi. Ghi log “timeout” không chứng minh transaction đã rollback. Tương tự, worker báo thất bại không được ghi đè trạng thái thành công do một lần xử lý hợp lệ khác đã xác lập.
+A network error after commit is a classic example of an unknown outcome to the caller. Logging "timeout" does not prove the transaction rolled back. Similarly, a worker reporting failure must not overwrite a succeeded status established by another valid execution.
 
-## 9. Retention: giữ dấu vết đến khi nào?
+## 9. Retention: how long to keep traces?
 
-### 9.1. Liên hệ với cửa sổ chấp nhận bằng chứng
+### 9.1. Relationship to the proof acceptance window
 
-Nếu bằng chứng có `expires_at` được xác thực và mọi nơi chấp nhận nó đều kiểm tra thời hạn, dấu vết phải tồn tại ít nhất đến sau thời điểm cuối cùng bằng chứng cũ còn có thể được chấp nhận theo chính sách.
+If proof carries an authenticated `expires_at` and every accepting endpoint enforces that deadline, traces must survive at least past the latest time old proof could still be accepted per policy.
 
-Ví dụ định tính:
+Qualitative example:
 
 ```text
-mốc cuối có thể tiếp nhận
-    = thời hạn của bằng chứng
-      + khoảng dung sai thời gian được giao thức cho phép
+latest possible acceptance mark
+    = proof deadline
+      + time tolerance allowed by protocol
 
-mốc đủ điều kiện dọn dấu vết
-    phải nằm sau mốc tiếp nhận cuối
-    và thỏa các điều kiện lưu trạng thái thao tác, hàng đợi và phục hồi
+trace pruning eligibility mark
+    must lie after the latest acceptance mark
+    and satisfy operation state, queue, and recovery retention requirements
 ```
 
-Không gán một con số TTL mặc định cho mọi nonce. Cần tính từ mốc mà giao thức thực sự dùng, kể cả trường hợp nonce được cấp từ trước và đến rất muộn mới sử dụng.
+Do not assign one default TTL to all nonces. Calculate from the actual cutoff the protocol uses, including cases where a nonce was issued well in advance and used very late.
 
-Nếu không có thời hạn tiếp nhận đáng tin cậy, xóa toàn bộ dấu vết sau một TTL hữu hạn sẽ mở khả năng phát lại muộn. Khi đó cần định danh nghiệp vụ còn được bảo vệ hoặc một chính sách tiếp nhận khác. Timestamp không được xác thực do client tự thay không tạo được giới hạn an toàn.
+If there is no trustworthy acceptance deadline, deleting all traces after a finite TTL opens the door to late replays. In that case, still-protected business identifiers or a different acceptance policy are required. Unauthenticated client-modifiable timestamps do not create a safe bound.
 
-### 9.2. Tiếp nhận khác với thực thi qua hàng đợi
+### 9.2. Acceptance differs from queued execution
 
-Một request có thể được tiếp nhận trước hạn rồi được worker xử lý sau hạn. Nếu chính sách cho phép điều đó, worker phải xử lý lệnh đã được xác lập, không tái coi nó là một request mới chưa từng xuất hiện.
+A request can be accepted before its deadline and processed by a worker after the deadline. If policy permits that, the worker must process the established command rather than re-treating it as a brand-new unseen request.
 
-Giữ bằng chứng tiếp nhận có thể chưa đủ cho toàn bộ thời gian retry nội bộ. Còn phải giữ trạng thái thao tác hoặc định danh tác động trong khoảng hàng đợi có thể phát lại. Nếu người vận hành có thể chạy lại công việc sau nhiều ngày, tuổi của request ở cổng API không giới hạn được tuổi của thông điệp nội bộ.
+Retaining acceptance proof may not cover the full internal retry duration. Operation state or effect identifiers must also be retained as long as queues can redeliver. If operators can replay jobs days later, request age at the API gateway does not bound internal message age.
 
-### 9.3. Dọn phản hồi và dọn dấu vết là hai việc
+### 9.3. Pruning responses and pruning traces are two separate tasks
 
-Có thể xóa phần thân phản hồi trước để giảm dung lượng hoặc dữ liệu nhạy cảm, nhưng vẫn giữ bản ghi tối thiểu liên kết nonce với thao tác. Bản ghi tối thiểu này thường được gọi là tombstone.
+Response bodies can be pruned earlier to save storage or drop sensitive data, while keeping a minimal record linking the nonce to the operation. This minimal record is often called a tombstone.
 
-Không xóa thao tác đang xử lý hoặc chưa rõ kết quả chỉ vì đã cũ. Tuổi cao có thể là tín hiệu cần đối soát. Trạng thái terminal, thời hạn tiếp nhận, thời gian phát lại nội bộ và yêu cầu phục hồi đều cần được xem xét trước khi dọn bằng chứng cuối cùng.
+Do not delete in-progress or unknown-outcome operations merely because they are old. High age may be a signal needing reconciliation. Terminal state, acceptance deadlines, internal replay windows, and recovery requirements must all be evaluated before final evidence pruning.
 
-Cleanup cũng phải kiểm tra lại điều kiện khi xóa. Một danh sách ứng viên được đọc trước có thể đã lỗi thời vì request khác gia hạn hoặc chuyển trạng thái. Dùng điều kiện phiên bản/trạng thái phù hợp và phối hợp với giao thức ghi; không xóa vô điều kiện theo danh sách ID cũ.
+Cleanup must also re-check conditions when deleting. A candidate list read earlier may have become stale because another request extended or transitioned state. Use appropriate version/state conditions and coordinate with the write protocol; do not unconditionally delete by a stale ID list.
 
-## 10. Nhiều tiến trình, nhiều vùng và phục hồi sau sự cố
+## 10. Multiple processes, multiple regions, and disaster recovery
 
-### 10.1. Mọi nơi có quyền chấp nhận phải cùng được phân xử
+### 10.1. Every node allowed to accept must share arbitration
 
-Nếu hai máy chủ đều có quyền chấp nhận cùng bằng chứng nhưng mỗi nơi dùng một tập nonce cục bộ, hai request gửi đồng thời có thể cùng qua được. Đồng bộ tập nonce sau đó không xóa được tác động đã xảy ra.
+If two servers are both allowed to accept the same proof while each uses a local nonce set, two concurrent requests can both pass. Syncing nonce sets afterward cannot erase an effect that already happened.
 
-Với nhiều vùng, chỉ sao chép dấu vết theo cơ chế eventual consistency có thể không đáp ứng yêu cầu một lần tiếp nhận toàn cục. Cần lựa chọn phù hợp, chẳng hạn định tuyến một phạm vi tới nơi có quyền ghi duy nhất hoặc dùng kho có khả năng phân xử nhất quán đáp ứng cam kết. Tên gọi “distributed cache” không tự xác định bảo đảm này.
+Across multiple regions, replicating traces via eventual consistency may fail to meet global single-acceptance requirements. Appropriate choices are needed, such as routing a scope to a single authoritative writer with safe failover, or using a cross-region consistent arbiter meeting requirements. The label "distributed cache" does not automatically guarantee this.
 
-### 10.2. Không tìm thấy sau phục hồi không phải chưa từng dùng
+### 10.2. Not found after restore does not mean never used
 
-Một bản sao lưu có thể được tạo trước khi phiếu được cấp. Nếu phục hồi dấu vết về thời điểm đó trong khi hệ thống bên ngoài vẫn giữ phiếu, request cũ có thể bị nhận lại.
+A backup might have been taken before a voucher was issued. Restoring traces back to that point while an external system still holds the voucher can allow old requests to be accepted again.
 
-Kế hoạch phục hồi cần giữ hoặc đối soát được sổ thao tác, định danh tác động, outbox/inbox và dấu vết chống phát lại liên quan. Khi không xác định được độ đầy đủ của dữ liệu phục hồi, có thể cần tạm chặn hành động nhạy cảm trong phạm vi ảnh hưởng cho đến khi xác lập được trạng thái an toàn.
+Recovery plans must preserve or reconcile the operation ledger, effect identifiers, inbox/outbox, and relevant anti-replay traces. When data completeness after recovery cannot be determined, sensitive actions in the affected scope may need temporary blocking until a safe state is established.
 
-Việc thu hồi hoặc xoay khóa xác thực có thể giới hạn một số bằng chứng cũ, nhưng không tự đối soát các lệnh đã được tiếp nhận hoặc tác động đã gửi ra ngoài. Cần xử lý từng ranh giới thay vì coi thay khóa là xóa mọi rủi ro phát lại.
+Revoking or rotating auth keys can bound some old proofs, yet does not automatically reconcile already-accepted commands or already-sent external effects. Handle each boundary rather than treating key rotation as erasing all replay risks.
 
-## 11. Kho lưu lỗi, quá tải và rò rỉ thông tin
+## 11. Store outages, overload, and information leaks
 
-### 11.1. Không thể phân xử thì xử lý thế nào?
+### 11.1. What to do when arbitration is unavailable?
 
-Với hành động nhạy cảm như cấp quyền, dùng phê duyệt một lần hoặc cấp phiếu có giá trị, nếu không truy cập được nguồn phân xử có thẩm quyền thì không được âm thầm bỏ qua chống phát lại. Có thể tạm từ chối, yêu cầu thử lại hoặc tiếp nhận vào một nơi bền vững khác chỉ khi chính nơi đó giữ được các invariant cần thiết.
+For sensitive actions such as granting permissions, using single-use approvals, or issuing valuable vouchers, if the authoritative arbitration source is unreachable, never silently skip anti-replay checks. Temporarily reject, ask to retry, or accept into another durable store only if that store itself upholds required invariants.
 
-Nếu còn truy cập được cơ sở dữ liệu nghiệp vụ có ràng buộc và trạng thái đủ mạnh, cache lỗi không nhất thiết buộc toàn bộ hệ thống dừng. Nhưng đó là chuyển sang một cơ chế bảo vệ tương đương đã thiết kế, không phải cho mọi request đi qua không kiểm tra.
+If the business database with strong constraints and state remains reachable, a cache failure does not necessarily force a full system halt. However, that means falling back to an explicitly designed equivalent protection mechanism, not letting every request pass unchecked.
 
-Lỗi đọc kho phải được phân biệt với kết quả “không có bản ghi”. Biến exception kết nối thành giá trị rỗng có thể trực tiếp làm các yêu cầu cũ được thực hiện lại.
+Store read errors must be distinguished from "record not found". Turning a connection exception into an empty result can directly allow old requests to execute again.
 
-### 11.2. Không để người gọi làm đầy kho
+### 11.2. Do not let callers fill the store
 
-Kẻ tấn công có thể gửi nhiều nonce khác nhau để chiếm dung lượng, kể cả khi từng request không phải replay. Cần giới hạn kích thước request, độ dài nonce, tốc độ tạo thao tác, số công việc đang chờ và tài nguyên theo tenant hoặc chủ thể phù hợp.
+An attacker can send many distinct nonces to consume storage even when individual requests are not replays. Limit request sizes, nonce length, operation creation rate, pending job counts, and resources per tenant or principal as appropriate.
 
-Không chỉ dựa vào TTL ngắn để giải quyết quá tải: giảm TTL dưới cửa sổ cần bảo vệ có thể biến sự cố dung lượng thành lỗi bảo mật logic. Có thể từ chối nhận thêm công việc trước khi cấp phát tốn kém, dọn phản hồi lớn trước hoặc phân bổ quota theo chính sách.
+Do not rely solely on short TTLs to solve overload: shrinking TTL below the window needing protection turns a capacity issue into a business logic security flaw. Reject excess work before expensive allocations, prune large responses first, or allocate quotas per policy.
 
-Nếu máy chủ cấp nonce trước, cũng cần hạn chế lượng nonce chưa dùng được cấp ra. Chỉ cấp nonce không gây tác động vẫn có thể làm đầy bảng `issued_action`.
+If the server pre-issues nonces, also cap unconsumed issued nonces. Simply issuing nonces without causing effects can still fill the `issued_action` table.
 
-### 11.3. Dữ liệu quan sát và quyền truy cập
+### 11.3. Observability data and access control
 
-Có thể theo dõi số lần trùng, xung đột fingerprint, thao tác chưa rõ kết quả, độ trễ kho, lỗi phân xử, backlog cleanup và số bản ghi vượt tuổi dự kiến. Không dùng nonce, token hoặc thông tin cá nhân làm nhãn metric có số lượng giá trị không giới hạn.
+Track duplicate counts, fingerprint conflicts, unknown-outcome operations, store latency, arbitration errors, cleanup backlog, and records exceeding expected age. Do not use nonces, tokens, or personal data as unbounded-cardinality metric labels.
 
-Log nên ưu tiên `operation_id`, định danh phạm vi phù hợp và mã kết quả. Không ghi nguyên bằng chứng phê duyệt hoặc thông tin bí mật. API phản hồi request lặp phải lọc theo quyền; không cho phép dò một nonce để biết giao dịch hay đối tượng của tenant khác có tồn tại.
+Logs should prefer `operation_id`, appropriate scope identifiers, and result codes. Do not log raw approval proofs or secrets. APIs returning repeated-request responses must filter by authorization; never allow probing a nonce to discover whether another tenant's transaction or object exists.
 
-## 12. Chống phát lại qua thông điệp và dịch vụ bên ngoài
+## 12. Anti-replay across messages and external services
 
-### 12.1. Inbox và tác động cùng transaction
+### 12.1. Inbox and effects in the same transaction
 
-Khi consumer nhận thông điệp, một mẫu thường dùng là ghi inbox theo định danh sự kiện và ghi tác động cục bộ trong cùng transaction:
+When a consumer receives a message, a common pattern is writing an inbox record by event identifier and writing local effects in the same transaction:
 
 ```text
-bắt đầu transaction
-    xác lập inbox theo nguồn tin cậy và event_id
-    kiểm tra phiên bản, trạng thái và quy tắc nghiệp vụ
-    ghi tác động cục bộ
-    ghi outbox cho bước tiếp theo nếu có
+begin transaction
+    establish inbox by trusted source and event_id
+    check version, state, and business rules
+    write local effect
+    write outbox for next step if any
 commit
 
-xác nhận thông điệp sau khi biết kết quả commit
+acknowledge message after knowing commit succeeded
 ```
 
-Nếu consumer commit rồi chết trước khi xác nhận thông điệp, broker có thể giao lại. Inbox giúp lần giao sau nhận diện kết quả cũ. Nếu chỉ xác nhận thông điệp trước rồi mới commit, crash có thể làm mất công việc.
+If the consumer commits and crashes before acknowledging the message, the broker may redeliver. The inbox helps the next delivery recognize the old result. If acknowledging first before committing, a crash can drop the work.
 
-Định danh sự kiện phải được ràng buộc với nguồn đáng tin cậy và nội dung theo hợp đồng. Nếu bên gửi giữ nguyên sự kiện nhưng tạo `event_id` mới mỗi lần retry, consumer còn cần định danh nghiệp vụ để ngăn cùng ý định tạo thêm tác động.
+Event identity must bind to trusted source and content per contract. If the sender keeps the same event yet generates a new `event_id` on every retry, the consumer also needs a business identifier to prevent the same intent from creating extra effects.
 
-### 12.2. Outbox không thu hồi tác động đã gửi
+### 12.2. Outbox does not recall already-sent effects
 
-Outbox giúp lưu ý định gửi cùng transaction cục bộ, nhưng dispatcher có thể gửi thành công rồi chết trước khi ghi nhận đã gửi. Bên nhận vẫn phải xử lý được thông điệp lặp.
+An outbox preserves send intent within the local transaction, yet the dispatcher can send successfully and crash before marking sent. The receiver must still handle repeated messages.
 
-Thời hạn giữ inbox hoặc khóa ở bên nhận phải phù hợp với khoảng phát lại từ bên gửi. Nếu bên nhận đã quên khóa, gửi lại cùng định danh cũng có thể gây tác động mới tùy hợp đồng của nó. Với kết quả chưa rõ, cần tra cứu theo tham chiếu nghiệp vụ hoặc chuyển đối soát; không tự tạo định danh mới để thử lại.
+Inbox or lock retention at the receiver must suit the sender's replay horizon. If the receiver has already forgotten the key, resending with the same identifier can also cause a new effect depending on its contract. For unknown outcomes, look up by business reference or route to reconciliation; do not invent a new identifier to retry.
 
-Nếu bên ngoài không hỗ trợ các cơ chế cần thiết để chứng minh một tác động chỉ xảy ra theo ý định, hệ thống không được hứa bảo đảm đó chỉ dựa vào kho nonce cục bộ. Cần xác định giới hạn, trì hoãn tác động hoặc có quy trình bù trừ phù hợp.
+If the external party does not support mechanisms necessary to prove an effect occurs only as intended, the system must not promise that guarantee based solely on a local nonce store. Identify limits, defer effects, or establish appropriate compensation procedures.
 
-## 13. Những lỗi thiết kế dễ bị khai thác
+## 13. Design flaws vulnerable to exploitation
 
-| Lỗi | Kịch bản tấn công hoặc sự cố | Cách kiểm soát |
+| Flaw | Attack or failure scenario | Control |
 |---|---|---|
-| Lưu nonce trong bộ nhớ từng máy | Gửi cùng request sang hai máy chủ | Dùng nguồn phân xử chung hoặc định tuyến quyền chấp nhận nhất quán |
-| Đọc rồi ghi không nguyên tử | Gửi hai request cùng lúc | Dùng thao tác có điều kiện hoặc ràng buộc duy nhất |
-| Chỉ đánh dấu sau tác động | Crash sau cấp phiếu trước ghi nonce | Gắn dấu vết và tác động/lệnh trong ranh giới bền vững phù hợp |
-| Đánh dấu trước nhưng không có lệnh phục hồi | Crash sau đánh dấu làm mọi retry bị chặn | Ghi dấu vết và công việc cùng transaction |
-| Cache miss được coi là chưa thực hiện | Eviction hoặc failover xóa dấu vết | Tra cứu nguồn có thẩm quyền và ràng buộc nghiệp vụ |
-| Xóa dấu vết khi timeout | Phát lại một tác động đã commit | Giữ trạng thái chưa rõ kết quả và đối soát |
-| Chỉ chống trùng nonce | Dùng nhiều nonce cho cùng phê duyệt một lần | Bảo vệ cả định danh phê duyệt hoặc ý định nghiệp vụ |
-| Namespace do client tùy chọn | Đổi tenant, audience hoặc loại hành động để né bản ghi | Ràng buộc phạm vi vào ngữ cảnh tin cậy và bằng chứng |
-| TTL ngắn hơn cửa sổ chấp nhận | Chờ dấu vết hết hạn rồi gửi lại bằng chứng còn hợp lệ | Phối hợp thời hạn bằng chứng, retention và đường xử lý |
-| Cho qua khi kho mất kết nối | Gây quá tải kho rồi phát lại request | Phân biệt lỗi với không tồn tại; duy trì cơ chế bảo vệ tương đương |
-| Phát lại kết quả không kiểm tra quyền | Dùng khóa cũ sau khi bị thu hồi quyền | Kiểm tra quyền hiện tại trước khi trả dữ liệu |
+| Storing nonces in per-machine memory | Send same request to two servers | Use shared arbiter or consistent acceptance routing |
+| Non-atomic read-then-write | Send two requests simultaneously | Use conditional operations or unique constraints |
+| Marking only after effect | Crash after issuing voucher before recording nonce | Bind trace and effect/command in an appropriate durable boundary |
+| Marking beforehand without recovery command | Crash after marking blocks all retries | Write trace and work in the same transaction |
+| Cache miss treated as unexecuted | Eviction or failover wipes trace | Query authoritative source and business constraints |
+| Deleting trace on timeout | Replay an already-committed effect | Preserve unknown-outcome state and reconcile |
+| Deduplicating only by nonce | Use multiple nonces for the same single-use approval | Protect approval ID or business intent as well |
+| Client-chosen namespace | Change tenant, audience, or action type to evade records | Bind scope to trusted context and proof |
+| TTL shorter than acceptance window | Wait for trace expiry then resend still-valid proof | Align proof deadline, retention, and processing paths |
+| Bypassing on store disconnect | Overload store then replay requests | Distinguish errors from absence; maintain equivalent protection |
+| Replaying results without authorization check | Use old key after permissions are revoked | Check current authorization before returning data |
 
-## 14. Kiểm thử kho chống phát lại
+## 14. Testing replay detection storage
 
-Kiểm thử phải tạo được các lịch chạy cụ thể, không chỉ gửi tuần tự hai request. Có thể đặt điểm dừng trước insert, sau ghi dấu vết, trước commit, sau commit trước phản hồi và trước xác nhận thông điệp.
+Tests must induce concrete execution schedules, not merely send two requests sequentially. Inject pause points before insert, after trace write, before commit, after commit before response, and before message acknowledgment.
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Hai request cùng nonce đến đồng thời | Chỉ một lần tiếp nhận mới theo phạm vi đã định nghĩa |
-| Cùng nonce, khác nội dung | Không thực hiện nội dung thứ hai; báo xung đột theo quyền |
-| Cùng nonce qua endpoint tương đương | Không mở thêm lần dùng ngoài phạm vi giao thức |
-| Khác nonce, cùng phê duyệt một lần | Invariant nghiệp vụ vẫn ngăn cấp vượt số lượng |
-| Hai tiến trình hoặc hai vùng cùng nhận | Không dựa vào tập nonce riêng hoặc bản sao chưa đồng bộ để cùng chấp nhận |
-| Crash sau ghi dấu vết, trước tạo lệnh | Không tồn tại trạng thái chặn retry vĩnh viễn mà không có công việc phục hồi |
-| Crash sau commit, trước trả lời | Retry nhận diện thao tác cũ; số phiếu không tăng |
-| Worker cũ chạy tiếp sau hết lease | Không ghi trái quyền và không lặp tác động ngoài kiểm soát |
-| Cache bị eviction | Nguồn có thẩm quyền vẫn chặn thao tác trùng |
-| Kho mất kết nối | Không biến lỗi thành không tìm thấy rồi tiếp tục thực hiện |
-| Dấu vết sát mốc dọn | Bằng chứng còn có thể được chấp nhận vẫn được bảo vệ |
-| Cleanup cạnh tranh cập nhật | Không xóa theo phiên bản hoặc trạng thái đã lỗi thời |
-| Phát lại từ hàng đợi rất muộn | Định danh thao tác hoặc tác động vẫn được xử lý theo hợp đồng |
-| Khôi phục bản sao lưu cũ | Không tự kết luận các tác động còn ở nơi khác chưa từng xảy ra |
-| Thu hồi quyền rồi phát lại | Không làm lộ kết quả hoặc cho tiếp tục trái quyền |
-| Gửi nhiều nonce chưa hợp lệ | Không chiếm trước nonce tin cậy hoặc tạo lượng bản ghi không giới hạn |
-| Xoay khóa trong thời gian chồng lấn | Cùng nghiệp vụ không được dùng thêm lần vì đổi khóa xác minh |
+| Two requests with same nonce arrive concurrently | At most one new acceptance within defined scope |
+| Same nonce, different content | Second content not executed; conflict reported per authorization |
+| Same nonce via equivalent endpoints | Does not open additional uses outside protocol scope |
+| Different nonces, same single-use approval | Business invariant still prevents over-issuance |
+| Two processes or two regions accepting together | Do not rely on isolated nonce sets or unsynced replicas to both accept |
+| Crash after trace write, before command creation | No state permanently blocking retries without recoverable work |
+| Crash after commit, before response | Retry recognizes old operation; voucher count does not increase |
+| Old worker continues after lease expires | Does not write out of authority or duplicate effects uncontrollably |
+| Cache eviction | Authoritative source still blocks duplicate operations |
+| Store disconnected | Does not turn error into not-found and proceed |
+| Trace near pruning mark | Proof still eligible for acceptance remains protected |
+| Cleanup racing with updates | Does not delete based on stale version or state |
+| Very late replay from queue | Operation or effect identifier still handled per contract |
+| Restoring old backup | Does not assume effects still present elsewhere never occurred |
+| Revoke permissions then replay | Does not leak old results or allow unauthorized continuation |
+| Submit many invalid nonces | Does not pre-claim trusted nonces or create unbounded records |
+| Key rotation during overlap window | Same business intent does not gain extra uses from changing verification key |
 
-Các khẳng định nên dựa trên số tác động có hiệu lực, liên kết phê duyệt, trạng thái thao tác, inbox/outbox và dữ liệu còn lại sau crash. Hai request nhận mã lỗi khác nhau không đủ chứng minh invariant được giữ.
+Assertions should rely on effective effect counts, approval links, operation state, inbox/outbox, and data remaining after crash. Two requests receiving different error codes do not sufficiently prove invariants hold.
 
-## 15. Các quyết định cần chốt khi triển khai
+## 15. Decisions to finalize during implementation
 
-- Phạm vi dùng một lần được định nghĩa theo nonce, phê duyệt, ý định hay kết hợp nào?
-- Nơi nào có thẩm quyền phân xử và mọi nút có quyền chấp nhận có sử dụng nó không?
-- Dấu vết được ghi cùng tác động hay cùng một lệnh bền vững có thể phục hồi?
-- Sau timeout, dữ liệu nào cho biết thành công, không có tác động hoặc cần đối soát?
-- Bằng chứng còn được tiếp nhận đến khi nào và dấu vết được giữ tương ứng ra sao?
-- Khi cache mất dữ liệu hoặc kho không truy cập được, invariant nào vẫn được bảo vệ?
-- Request lặp được từ chối hay trả kết quả cũ, và quyền đọc được kiểm tra ở đâu?
-- Hàng đợi, dịch vụ bên ngoài và quy trình phục hồi có giữ định danh nghiệp vụ không?
-- Cleanup có kiểm tra lại điều kiện và tránh xóa rào chắn của công việc chưa kết thúc không?
+- Is single-use scope defined by nonce, approval, intent, or which combination?
+- Where is the authoritative arbitration point, and do all nodes allowed to accept use it?
+- Is the trace written together with the effect or with a recoverable durable command?
+- After a timeout, what data indicates success, no effect, or reconciliation needed?
+- Until when can proof still be accepted, and how are traces retained accordingly?
+- When caches lose data or stores become unreachable, which invariants remain protected?
+- Are repeated requests rejected or returned old results, and where is read authorization checked?
+- Do queues, external services, and recovery flows preserve business identifiers?
+- Does cleanup re-check conditions and avoid deleting barriers for unfinished work?
 
-Kho chống phát lại đáng tin cậy cần kết hợp định danh đúng, phân xử nguyên tử, độ bền phù hợp và liên kết với vòng đời nghiệp vụ. Việc lưu một tập nonce chỉ là một phần; bảo đảm cuối cùng phải được chứng minh tại nơi tiếp nhận và nơi tạo tác động.
+Reliable replay detection storage requires combining accurate identifiers, atomic arbitration, appropriate durability, and coupling with the business lifecycle. Storing a set of nonces is only one part; the final guarantee must be proven at both acceptance and effect-creation boundaries.

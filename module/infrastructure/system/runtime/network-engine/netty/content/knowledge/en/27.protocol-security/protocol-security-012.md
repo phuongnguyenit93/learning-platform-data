@@ -1,138 +1,138 @@
-# Theo dõi phụ thuộc và xử lý cảnh báo bảo mật trong ứng dụng Netty
+# Tracking Dependencies and Handling Security Advisories in Netty Applications
 
-## 1. Vì sao an toàn giao thức phụ thuộc vào thư viện?
+## 1. Why Does Protocol Security Depend on Libraries?
 
-Một máy chủ Netty có thể tự kiểm tra kích thước bản tin, dùng TLS và tránh chặn `EventLoop`, nhưng vẫn bị ảnh hưởng nếu thư viện giải mã giao thức có lỗ hổng. Điểm yếu có thể nằm ở Netty, một thành phần kéo theo (*transitive dependency*), thư viện TLS native, JDK hoặc thư viện đóng gói trong container. Các đầu vào từ mạng là dữ liệu không đáng tin: kẻ tấn công có thể gửi HTTP header bất thường, chuỗi HTTP/2 frame không hợp lệ, WebSocket frame quá lớn hoặc luồng TLS handshake được thiết kế để kích hoạt lỗi.
+A Netty server may validate message sizes itself, use TLS, and avoid blocking the `EventLoop`, yet remain vulnerable if a protocol-decoding library has a flaw. Weaknesses can live in Netty, a *transitive dependency*, native TLS libraries, the JDK, or packages bundled in the container. Network inputs are untrusted data: attackers can send abnormal HTTP headers, invalid HTTP/2 frame sequences, oversized WebSocket frames, or crafted TLS handshakes designed to trigger bugs.
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, ta xây dựng client/server bất đồng bộ bằng `EventLoop`, `Channel`, pipeline handler, codec, TCP/UDP, `ByteBuf`, backpressure, TLS và `EmbeddedChannel`. Vì thế, bảo vệ giao thức không kết thúc ở việc viết handler đúng: nhóm vận hành phải biết **mã thư viện nào thực sự chạy trong sản phẩm, cảnh báo nào tác động đến đường nhận dữ liệu mạng, cần sửa gì và bằng chứng nào chứng minh bản sửa đã được triển khai**.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, we build asynchronous clients/servers with `EventLoop`, `Channel`, pipeline handlers, codecs, TCP/UDP, `ByteBuf`, backpressure, TLS, and `EmbeddedChannel`. Therefore, protocol protection does not end with writing good handlers: operators must know **which library code actually runs in production, which advisories affect network ingestion paths, what needs fixing, and what evidence proves the fix is deployed**.
 
-Mục tiêu sau bài học:
+Objectives after this lesson:
 
-- Lập danh mục phụ thuộc trực tiếp, gián tiếp và thành phần native liên quan đến Netty.
-- Phân biệt **có tên trong cơ sở dữ liệu lỗ hổng**, **có mặt trong bản phát hành** và **có khả năng khai thác trong cấu hình đang chạy**.
-- Tiếp nhận, phân loại, ưu tiên và xử lý cảnh báo bảo mật có người phụ trách và thời hạn.
-- Nâng cấp, giảm thiểu tạm thời, kiểm thử hồi quy, triển khai và lưu bằng chứng đóng cảnh báo.
-- Tích hợp quét phụ thuộc vào quy trình phát triển, phát hành và giám sát sản phẩm đang hoạt động.
+- Inventory direct, transitive, and native dependencies related to Netty.
+- Distinguish **listed in a vulnerability database**, **present in a release**, and **exploitable in the running configuration**.
+- Intake, triage, prioritize, and remediate security advisories with clear owners and deadlines.
+- Upgrade, apply temporary mitigations, run regression tests, deploy, and retain evidence for closing alerts.
+- Integrate dependency tracking into development, release, and live-production monitoring workflows.
 
-## 2. Phạm vi tài sản cần theo dõi
+## 2. Scope of Assets to Track
 
-### 2.1. Đừng chỉ xem một dependency khai báo trực tiếp
+### 2.1. Do Not Look Only at Direct Dependencies
 
-Ví dụ một dịch vụ nhận HTTPS, xử lý HTTP/2 và chuyển dữ liệu sang WebSocket có thể liên quan đến:
+For example, a service accepting HTTPS, handling HTTP/2, and bridging to WebSocket may involve:
 
-| Lớp | Ví dụ cần kiểm kê | Vì sao liên quan |
+| Layer | Examples to Inventory | Why Relevant |
 | --- | --- | --- |
-| Netty core/transport | `netty-common`, `netty-buffer`, `netty-transport` | `ByteBuf`, quản lý kết nối, vận chuyển dữ liệu và vòng đời tài nguyên |
-| Codec giao thức | `netty-codec-http`, `netty-codec-http2`, `netty-codec` | Phân tích dữ liệu mạng do bên ngoài điều khiển |
-| Bảo vệ kênh | `netty-handler` và pipeline có `SslHandler` | TLS, timeout và các handler liên quan |
-| Native transport/TLS | Module `netty-transport-native-*`, `netty-tcnative`, thư viện native mà runtime nạp | Hành vi phụ thuộc nền tảng, ABI và engine TLS |
-| Runtime/đóng gói | JDK, hệ điều hành, base image, thư viện được shade vào JAR | Có thể chứa phiên bản bị ảnh hưởng dù file build không khai báo rõ |
-| Thành phần tích hợp | Framework máy chủ, HTTP gateway, SDK sử dụng Netty gián tiếp | Có thể kéo một tập phiên bản Netty khác vào runtime |
+| Netty core/transport | `netty-common`, `netty-buffer`, `netty-transport` | `ByteBuf`, connection management, data transport, and resource lifecycles |
+| Protocol codecs | `netty-codec-http`, `netty-codec-http2`, `netty-codec` | Parsing externally controlled network data |
+| Channel protection | `netty-handler` and pipelines with `SslHandler` | TLS, timeouts, and related handlers |
+| Native transport/TLS | `netty-transport-native-*`, `netty-tcnative`, native libs loaded at runtime | Platform-specific behavior, ABI, and TLS engine |
+| Runtime/packaging | JDK, OS, base images, libraries shaded into JARs | Can contain affected versions even if absent from build manifests |
+| Integrated components | Server frameworks, HTTP gateways, SDKs using Netty transitively | Can pull a different Netty version set into runtime |
 
-Danh sách trên là ví dụ; chỉ kiểm kê những thành phần thực sự sử dụng. Đặc biệt, **dependency xuất hiện trong compile classpath chưa chắc đã có mặt trong runtime**, còn JAR được đóng gói lại (*shaded/fat JAR*) có thể khiến kết quả quét theo tên gói không đầy đủ.
+This list is illustrative; inventory only components actually used. Notably, **a dependency on the compile classpath is not necessarily in runtime**, while repackaged JARs (*shaded/fat JARs*) can make package-name scans incomplete.
 
-Đối với mỗi thành phần, nên ghi ít nhất: tên chuẩn (group/artifact), phiên bản được *resolve*, đường kéo phụ thuộc, phạm vi sử dụng, digest của artifact nếu có, hệ điều hành/kiến trúc, phiên bản ứng dụng và nơi triển khai. Bản kiểm kê cần phản ánh **artifact phát hành**, không chỉ mô tả mong muốn trong file build.
+For each component, record at least: canonical coordinates (group/artifact), *resolved* version, dependency path, usage scope, artifact digest if available, OS/architecture, application version, and deployment target. Inventories must reflect the **released artifact**, not just desired versions in build files.
 
-### 2.2. BOM, dependency tree và SBOM đảm nhiệm vai trò khác nhau
+### 2.2. BOM, Dependency Tree, and SBOM Serve Different Roles
 
-- **BOM (Bill of Materials trong quản lý phiên bản của công cụ build):** giúp các module thuộc cùng họ Netty thống nhất phiên bản; BOM không tự chứng minh toàn bộ artifact an toàn.
-- **Dependency tree:** giải thích vì sao một thư viện xuất hiện, ai kéo nó vào và phiên bản nào được chọn khi giải quyết xung đột.
-- **SBOM (Software Bill of Materials):** bản kê thành phần có định dạng máy đọc được, thường là CycloneDX hoặc SPDX, gắn với một build/release cụ thể. SBOM hữu ích cho truy vết khi xuất hiện cảnh báo mới.
-- **Bản kê runtime/container:** bổ sung JDK, thư viện native và gói hệ điều hành mà dependency tree của Java có thể không nhìn thấy.
+- **BOM (Bill of Materials in build tool version management):** aligns versions across modules in the Netty family; a BOM does not prove the entire artifact is safe.
+- **Dependency tree:** explains why a library is present, what pulled it in, and which version won conflict resolution.
+- **SBOM (Software Bill of Materials):** machine-readable component inventory, typically CycloneDX or SPDX, tied to a specific build/release. SBOMs help trace impact when new advisories appear.
+- **Runtime/container inventory:** adds JDK, native libraries, and OS packages invisible to Java dependency trees.
 
-Ví dụ, file build có thể khai báo `netty-handler` phiên bản A nhưng framework khác kéo `netty-codec-http2` phiên bản B. Cần xác minh **phiên bản resolved cuối cùng** trước khi đưa ra kết luận. Đồng thời cần kiểm tra module nào đã có bản vá: thay riêng một JAR không đúng nhánh có thể tạo bất tương thích.
+For instance, a build file might declare `netty-handler` version A while another framework pulls `netty-codec-http2` version B. Always verify the **final resolved version** before drawing conclusions. Also verify which modules have patches: swapping a single JAR off-branch can cause incompatibilities.
 
-## 3. Thu thập cảnh báo và xác định mức độ liên quan
+## 3. Collecting Advisories and Assessing Relevance
 
-Không nên trông chờ một công cụ hay một nguồn thông báo duy nhất. Nguồn đầu vào thường gồm:
+Do not rely on a single tool or notification feed. Inputs typically include:
 
-1. Thông báo bảo mật của nhà duy trì thư viện và kho advisory của hệ sinh thái (ví dụ GitHub Security Advisories của dự án Netty).
-2. Dữ liệu lỗ hổng từ OSV, NVD, GHSA và công cụ SCA (*Software Composition Analysis*).
-3. Cảnh báo do nền tảng quản lý dependency hoặc dịch vụ CI sinh ra khi lockfile, SBOM hay kho artifact có thay đổi.
-4. Bản tin của nhà cung cấp JDK, bản phân phối Linux và thư viện TLS/native được đóng gói.
-5. Tín hiệu trong sản phẩm: tăng lỗi giải mã, bất thường số lượng kết nối, tăng tiêu thụ bộ nhớ trực tiếp, CPU, TLS handshake thất bại hoặc dấu hiệu lạm dụng giao thức.
+1. Maintainer security advisories and ecosystem databases (such as the Netty project's GitHub Security Advisories).
+2. Vulnerability feeds from OSV, NVD, GHSA, and SCA (*Software Composition Analysis*) tools.
+3. Alerts from dependency-management platforms or CI jobs when lockfiles, SBOMs, or artifact registries change.
+4. Bulletins from JDK vendors, Linux distributions, and bundled TLS/native libraries.
+5. Production signals: spikes in decode errors, abnormal connection counts, rising direct memory, CPU, TLS handshake failures, or signs of protocol abuse.
 
-Nguồn có thể cập nhật thông tin vào các thời điểm khác nhau. Một mã CVE có thể chưa được ánh xạ đúng đến tọa độ Maven, phạm vi phiên bản bị ảnh hưởng có thể được sửa lại, hoặc bản vá đã phát hành nhưng công cụ quét chưa nhận ra. Vì vậy hãy lưu **mã advisory, nguồn, ngày kiểm tra, phạm vi phiên bản bị ảnh hưởng và căn cứ cho quyết định**.
+Sources update at different times. A CVE may not yet map cleanly to Maven coordinates, affected version ranges may be revised, or a patch may be out before scanners recognize it. Record **advisory ID, source, check date, affected version range, and rationale for every decision**.
 
-> Phân biệt ba mức: **phát hiện** (công cụ báo có khả năng trùng phiên bản), **xác nhận hiện diện** (thành phần nằm trong artifact đang chạy) và **xác nhận khả năng khai thác** (điều kiện khai thác khớp cấu hình, đường dữ liệu và môi trường). Không đánh đồng ba mức này.
+> Distinguish three levels: **detected** (tool flags potential version match), **confirmed present** (component exists in running artifact), and **confirmed exploitable** (exploit preconditions match config, data path, and environment). Never conflate these three.
 
-### 3.1. Nhìn theo đường tấn công giao thức
+### 3.1. Looking Along the Protocol Attack Path
 
-Khi triage cảnh báo Netty, đặt các câu hỏi cụ thể:
+When triaging a Netty advisory, ask concrete questions:
 
-| Câu hỏi | Bằng chứng cần thu |
+| Question | Evidence to Collect |
 | --- | --- |
-| Thành phần nào bị ảnh hưởng? | Tọa độ dependency, phiên bản resolved, checksum/SBOM, bản vá do upstream công bố |
-| Thành phần có được nạp ở production? | Runtime classpath, nội dung JAR/container, native libraries đã nạp |
-| Giao thức có được bật? | HTTP/1.1, HTTP/2, WebSocket, TCP custom, UDP, TLS/ALPN và cấu hình pipeline thực tế |
-| Đầu vào độc hại đến được đoạn xử lý nào? | Luồng `ChannelPipeline`, decoder/aggregator, proxy đứng trước, xác thực và giới hạn đầu vào |
-| Điều kiện tiên quyết của advisory có tồn tại? | Phiên bản JDK, transport, kích thước frame, chế độ nén, khả năng kết nối từ Internet |
-| Có đang bị khai thác thực tế hay không? | Bản tin khai thác, tín hiệu trong log/metrics, danh mục lỗ hổng đang bị khai thác nếu áp dụng |
-| Hậu quả có thể xảy ra? | DoS, rò rỉ dữ liệu, sai lệch phân tích request, vượt ranh giới tin cậy, thực thi mã… tùy advisory |
+| Which component is affected? | Dependency coordinates, resolved version, checksum/SBOM, upstream-published patch |
+| Is the component loaded in production? | Runtime classpath, JAR/container contents, loaded native libraries |
+| Is the protocol enabled? | HTTP/1.1, HTTP/2, WebSocket, custom TCP, UDP, TLS/ALPN, and actual pipeline config |
+| Can malicious input reach the affected code? | `ChannelPipeline` flow, decoders/aggregators, upstream proxies, auth, and input limits |
+| Do advisory preconditions hold? | JDK version, transport, frame size, compression mode, Internet reachability |
+| Is active exploitation occurring? | Exploitation bulletins, log/metric signals, known-exploited catalogs if applicable |
+| What are the potential consequences? | DoS, data leak, request parsing discrepancy, trust-boundary bypass, code execution… per advisory |
 
-Ví dụ, lỗi thuộc `netty-codec-http2` thường không cùng mức phơi nhiễm với một dịch vụ chỉ chạy TCP custom và không hề nạp codec HTTP/2. Tuy nhiên, kết luận “không bị ảnh hưởng” phải chứng minh được runtime không dùng đường xử lý đó; **không thể dựa riêng vào việc không thấy `Http2FrameCodec` trong một file nguồn** khi framework có thể khởi tạo pipeline gián tiếp.
+For example, a bug in `netty-codec-http2` does not carry the same exposure for a service running only custom TCP and never loading HTTP/2 codecs. However, concluding "not affected" requires proving the runtime never activates that path; **you cannot rely solely on not seeing `Http2FrameCodec` in one source file** when frameworks may assemble pipelines indirectly.
 
-## 4. Quy trình xử lý cảnh báo từ đầu đến cuối
+## 4. End-to-End Advisory Handling Workflow
 
 ```mermaid
 flowchart TD
-    A["Nhận advisory hoặc phát hiện từ SCA"] --> B["Chuẩn hóa mã, phiên bản, phạm vi"]
-    B --> C["Đối chiếu SBOM và artifact đang chạy"]
-    C --> D{"Thành phần hiện diện?"}
-    D -- "Không" --> E["Ghi bằng chứng loại trừ, theo dõi thay đổi"]
-    D -- "Có" --> F["Phân tích reachability, phơi nhiễm và hậu quả"]
-    F --> G["Gán mức ưu tiên, người phụ trách, thời hạn"]
-    G --> H{"Có phiên bản đã vá phù hợp?"}
-    H -- "Có" --> I["Nâng cấp nhất quán và kiểm thử"]
-    H -- "Chưa" --> J["Giảm thiểu tạm thời hoặc xử lý ngoại lệ có hạn"]
-    I --> K["Quét lại + kiểm thử giao thức và tải"]
+    A["Receive advisory or SCA finding"] --> B["Normalize ID, version, scope"]
+    B --> C["Cross-check SBOM and running artifacts"]
+    C --> D{"Component present?"}
+    D -- "No" --> E["Record exclusion evidence, monitor changes"]
+    D -- "Yes" --> F["Analyze reachability, exposure, and impact"]
+    F --> G["Assign priority, owner, deadline"]
+    G --> H{"Suitable patched version available?"}
+    H -- "Yes" --> I["Upgrade consistently and test"]
+    H -- "No" --> J["Temporary mitigation or time-boxed exception"]
+    I --> K["Rescan + protocol and load tests"]
     J --> K
-    K --> L{"Đủ bằng chứng an toàn?"}
-    L -- "Không" --> F
-    L -- "Có" --> M["Triển khai, giám sát và đóng ticket"]
+    K --> L{"Sufficient safety evidence?"}
+    L -- "No" --> F
+    L -- "Yes" --> M["Deploy, monitor, and close ticket"]
 ```
 
-Quy trình này chỉ coi ticket hoàn tất khi có bằng chứng từ **bản build triển khai**. Sửa file khai báo dependency nhưng chưa deploy không làm giảm nguy cơ của phiên bản cũ đang phục vụ lưu lượng.
+This workflow closes a ticket only with evidence from the **deployed build**. Editing a dependency file without deploying does not reduce risk on old versions serving live traffic.
 
-### Bước 1 — Tiếp nhận và chuẩn hóa
+### Step 1 — Intake and Normalize
 
-Tạo một mục theo dõi có mã riêng. Gộp thông báo trùng nhau nếu chúng cùng một lỗi, nhưng giữ liên kết tới các nguồn và các ứng dụng bị ảnh hưởng. Ghi các phiên bản *affected*, *fixed*, trạng thái bản vá và độ tin cậy của thông tin; không tự suy diễn rằng phiên bản mới nhất luôn là bản vá bắt buộc.
+Create a dedicated tracking item. Deduplicate alerts for the same flaw while preserving links to sources and affected apps. Record *affected* and *fixed* versions, patch availability, and confidence; never assume the latest release is automatically the required fix.
 
-### Bước 2 — Đối chiếu với bản đang chạy
+### Step 2 — Cross-Check Against Running Releases
 
-Lấy dependency tree, SBOM và danh sách bản phát hành/môi trường. Xem production, staging và từng vùng/cluster còn bản cũ hay không. Nếu có nhiều service dùng cùng thành phần, lập phạm vi ảnh hưởng và người sở hữu cho từng service.
+Pull dependency trees, SBOMs, and release/environment inventories. Check whether production, staging, and each region/cluster still run older builds. If multiple services share the component, scope impact and assign owners per service.
 
-### Bước 3 — Đánh giá mức độ nghiêm trọng theo bối cảnh
+### Step 3 — Assess Contextual Severity
 
-CVSS hỗ trợ mô tả đặc tính lỗ hổng; EPSS hỗ trợ ước lượng xác suất bị khai thác; thông tin khai thác đã quan sát được và mức phơi nhiễm của dịch vụ cũng đáng xem xét. **Không dùng một con số CVSS làm quyết định duy nhất.** Một lỗ hổng gây DoS từ Internet có thể phải xử lý nhanh hơn một cảnh báo cùng điểm số chỉ ảnh hưởng công cụ build không vào production.
+CVSS helps describe vulnerability properties; EPSS estimates exploitation probability; observed exploitation and service exposure also matter. **Never make decisions from a single CVSS number.** An Internet-reachable DoS flaw may demand faster action than a same-score finding affecting only a build tool absent from production.
 
-Một khung ưu tiên minh họa (đội dự án cần xác định SLA chính thức của mình):
+Illustrative priority framework (teams must define their formal SLAs):
 
-| Mức | Tình huống điển hình | Hành động gợi ý |
+| Level | Typical Situation | Suggested Action |
 | --- | --- | --- |
-| Khẩn cấp | Có khai thác thực tế, đầu vào từ Internet đến được đoạn lỗi, hậu quả nghiêm trọng | Kích hoạt ứng phó, áp dụng giảm thiểu ngay, ưu tiên vá và theo dõi liên tục |
-| Cao | Cảnh báo đáng tin, điều kiện tấn công khả thi, có bản sửa | Tạo bản vá ưu tiên, kiểm thử tập trung, triển khai theo thời hạn ngắn |
-| Trung bình | Thành phần hiện diện nhưng cần điều kiện bổ sung hoặc có lớp chặn đã xác minh | Lập kế hoạch sửa có thời hạn, giữ bằng chứng đánh giá |
-| Thấp/chưa áp dụng | Không nằm trong artifact chạy hoặc không thỏa điều kiện khai thác đã kiểm chứng | Ghi lý do, bằng chứng và điều kiện phải đánh giá lại |
+| Urgent | Active exploitation, Internet input reaches vulnerable code, severe impact | Trigger incident response, apply immediate mitigation, expedite patch and continuous monitoring |
+| High | Credible advisory, feasible attack conditions, patch available | Prioritize patch, focused testing, deploy within tight deadline |
+| Medium | Component present yet needs extra conditions or has verified blocking layers | Schedule time-boxed fix, retain assessment evidence |
+| Low/Not Applicable | Absent from running artifact or fails verified exploit preconditions | Document reason, evidence, and re-evaluation triggers |
 
-Mỗi mức cần **owner**, thời hạn, trạng thái ticket và quy tắc quá hạn. Khi chưa có thông tin đủ chắc chắn, ghi “đang xác minh” cùng bước điều tra tiếp theo; đừng đóng như false positive chỉ để làm sạch dashboard.
+Every level needs an **owner**, deadline, ticket status, and overdue escalation rules. When facts are still uncertain, mark "under investigation" with next investigative steps; never close as false positive just to clean up dashboards.
 
-### Bước 4 — Chọn phương án
+### Step 4 — Choose Action
 
-Thứ tự thường phù hợp là nâng lên **phiên bản đã sửa trong nhánh tương thích**, kiểm thử và triển khai. Nếu chưa thể vá ngay, xem xét tắt tính năng bị ảnh hưởng (chẳng hạn vô hiệu hóa HTTP/2 nếu sản phẩm cho phép), chặn nguồn lưu lượng, giới hạn số kết nối/độ lớn frame, cấu hình timeout và giám sát bất thường. Đây là **biện pháp giảm thiểu**, cần kiểm chứng nó thực sự cắt đường tấn công; giới hạn frame không thể tự động sửa mọi lỗi parser.
+The usual preference is upgrading to a **patched version in a compatible branch**, testing, and deploying. If immediate patching is blocked, consider disabling affected features (e.g., turning off HTTP/2 if the product allows), blocking traffic sources, tightening connection/frame limits, configuring timeouts, and monitoring anomalies. These are **mitigations** that must be verified to actually cut off the attack path; frame limits do not automatically fix every parser bug.
 
-Nếu phải tạm chấp nhận rủi ro, ghi người phê duyệt, căn cứ, phạm vi, biện pháp bù trừ, ngày hết hạn và điều kiện mở lại. Ngoại lệ không được biến thành cách bỏ qua cảnh báo vô thời hạn.
+If a temporary risk exception is required, record approver, rationale, scope, compensating controls, expiration date, and reopening triggers. Exceptions must never become permanent alert suppression.
 
-### Bước 5 — Xác minh và đóng
+### Step 5 — Verify and Close
 
-Quét lại artifact đã build, chạy kiểm thử chức năng và bảo mật phù hợp, triển khai theo quy trình có thể rollback, đo các tín hiệu runtime và xác nhận phiên bản mới trên các instance. Ticket đóng kèm build ID, commit, SBOM/digest, môi trường, kết quả kiểm thử và các liên kết quyết định.
+Rescan the built artifact, run appropriate functional and security tests, deploy with rollback readiness, check runtime signals, and confirm the new version across instances. Close the ticket with build ID, commit, SBOM/digest, environment, test results, and decision links.
 
-## 5. Triển khai kiểm kê và nâng cấp với Gradle
+## 5. Inventorying and Upgrading with Gradle
 
-Ứng dụng Java dùng Gradle có thể tận dụng BOM của Netty để quản lý đồng bộ phiên bản nhiều module. Đoạn dưới minh họa về **cấu trúc khai báo**, phiên bản được quản trị qua `gradle.properties` hoặc hệ thống quản lý dependency; hãy chọn phiên bản đã sửa dựa trên advisory hiện hành và nhánh tương thích của dự án.
+Java applications using Gradle can leverage Netty's BOM to keep module versions synchronized. The snippet below illustrates **declaration structure**, managing versions via `gradle.properties` or a dependency management system; pick patched versions based on current advisories and your project's compatible branch.
 
 ```groovy
-// build.gradle (minh họa)
+// build.gradle (illustrative)
 plugins {
     id 'java'
 }
@@ -144,51 +144,51 @@ dependencies {
     implementation("io.netty:netty-transport")
     implementation("io.netty:netty-handler")
     implementation("io.netty:netty-codec-http")
-    implementation("io.netty:netty-codec-http2") // chỉ khai báo khi ứng dụng dùng HTTP/2
+    implementation("io.netty:netty-codec-http2") // declare only if app uses HTTP/2
     testImplementation("io.netty:netty-transport")
 }
 ```
 
-Để xem **đúng phiên bản Gradle resolve** và nguồn kéo một dependency:
+To inspect the **exact resolved version in Gradle** and what pulled a dependency in:
 
 ```bash
-# Chạy trong dự án thực tế; thay :app bằng module của bạn.
+# Run in a real project; replace :app with your module.
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ./gradlew :app:dependencyInsight \
   --dependency io.netty:netty-codec-http2 \
   --configuration runtimeClasspath
 ```
 
-Trên Windows có thể dùng `gradlew.bat`. Nếu module không có HTTP/2, thay tên dependency bằng artifact thực sự xuất hiện trong báo cáo.
+On Windows, use `gradlew.bat`. If the module does not use HTTP/2, substitute an artifact that actually appears in the report.
 
-Khi duyệt một PR nâng cấp:
+When reviewing an upgrade PR:
 
-1. Xác nhận lý do thay đổi và advisory liên quan; tránh tăng hàng loạt dependency không liên quan.
-2. Xem dependency tree sau nâng cấp, kiểm tra mọi `io.netty` module liên quan có phù hợp BOM và không tồn tại ràng buộc phiên bản xung đột.
-3. Kiểm tra framework tích hợp, engine TLS, classifier native và nền tảng triển khai; việc đổi phiên bản có thể làm thay đổi API hoặc hỗ trợ JDK.
-4. Sinh lại SBOM từ artifact thực tế và chạy SCA trên bản build hoặc container đã đóng gói.
-5. Gắn kết quả vào PR và kiểm tra lại khi deploy.
+1. Verify the reason for change and linked advisory; avoid bundling unrelated dependency bumps.
+2. Inspect the post-upgrade dependency tree, confirming all related `io.netty` modules align with the BOM without conflicting version constraints.
+3. Check integrated frameworks, TLS engines, native classifiers, and deployment platforms; version bumps may alter APIs or JDK support.
+4. Regenerate the SBOM from the built artifact and run SCA on the packaged build or container.
+5. Attach results to the PR and re-verify upon deployment.
 
-**Lưu ý:** BOM không tự cưỡng chế mọi thư viện native nằm ngoài hệ giải quyết phụ thuộc của Gradle. Một container vẫn có thể mang thư viện hệ thống lỗi thời. Với fat JAR/shaded JAR, cần phương pháp kiểm kê nhận diện được các thành phần đã đóng gói lại.
+**Note:** a BOM does not enforce versions on native libraries outside Gradle's dependency resolution. A container can still ship outdated system libraries. For fat/shaded JARs, use inventory tooling capable of inspecting repackaged components.
 
-## 6. Thiết kế kiểm thử bảo mật theo nơi thay đổi
+## 6. Designing Security Tests Around What Changed
 
-Sửa một CVE có thể làm thay đổi hành vi parser hoặc giới hạn giao thức. Một bộ unit test chạy qua `EmbeddedChannel` hữu ích để kiểm tra decoder/handler xác định, nhưng chưa thay thế được kiểm thử mạng, TLS hoặc native transport thực. Chọn phép thử dựa trên điều kiện khai thác trong advisory.
+Fixing a CVE can alter parser behavior or protocol limits. Unit tests via `EmbeddedChannel` are useful for deterministic decoder/handler checks, yet do not replace real network, TLS, or native transport tests. Choose tests matching the advisory's exploit conditions.
 
-| Khu vực bị ảnh hưởng | Kiểm thử nên thêm/chạy |
+| Affected Area | Tests to Add/Run |
 | --- | --- |
-| HTTP/1.1 parser, aggregation | Header, chunked request, request sai định dạng, body quá giới hạn, kết nối keep-alive |
-| HTTP/2 | Frame lỗi, stream reset, giới hạn stream đồng thời, flow control và tiêu thụ CPU/bộ nhớ |
-| WebSocket | Handshake, masking, fragmentation, kích thước frame/message, ping/pong |
-| TLS/`SslHandler` | Handshake thành công/thất bại, chứng thư, SNI/ALPN, đóng kết nối, timeout; thử cả JDK provider và native provider nếu sử dụng |
-| `ByteBuf`/codec custom | Reference count, release khi exception, ranh giới frame, payload thiếu byte/dài bất thường |
-| Transport/timeout | Nhiều kết nối, ngắt kết nối bất thường, backpressure, event-loop latency, leak detection ở môi trường thử nghiệm |
+| HTTP/1.1 parser, aggregation | Headers, chunked requests, malformed requests, over-limit bodies, keep-alive connections |
+| HTTP/2 | Malformed frames, stream resets, concurrent stream caps, flow control, and CPU/memory consumption |
+| WebSocket | Handshakes, masking, fragmentation, frame/message sizes, ping/pong |
+| TLS/`SslHandler` | Successful/failed handshakes, certificates, SNI/ALPN, closes, timeouts; test both JDK and native providers if used |
+| `ByteBuf`/custom codecs | Reference counts, release on exceptions, frame boundaries, truncated/abnormal-length payloads |
+| Transport/timeouts | High connection counts, abnormal disconnects, backpressure, event-loop latency, leak detection in test envs |
 
-Ví dụ cấu hình giới hạn cơ bản cho một pipeline HTTP/1.1:
+Example baseline limits for an HTTP/1.1 pipeline:
 
 ```java
-// Minh họa trong ChannelInitializer của Netty.
-// Giả định TLS handler đã được thêm đúng vị trí nếu đây là cổng HTTPS.
+// Illustrative inside Netty ChannelInitializer.
+// Assumes TLS handler is placed appropriately if this is an HTTPS port.
 ChannelPipeline pipeline = ch.pipeline();
 pipeline.addLast("readTimeout", new ReadTimeoutHandler(15));
 pipeline.addLast("httpCodec", new HttpServerCodec());
@@ -196,112 +196,112 @@ pipeline.addLast("aggregator", new HttpObjectAggregator(64 * 1024));
 pipeline.addLast("application", new MyHttpHandler());
 ```
 
-`HttpObjectAggregator` giới hạn nội dung HTTP đã được gom trong ví dụ này; `ReadTimeoutHandler` phát hiện khoảng thời gian không có dữ liệu đọc. Kích thước 64 KiB và 15 giây **chỉ là thông số minh họa**: cần chọn theo hợp đồng API và hành vi client. Chúng cũng không bảo đảm chặn được một lỗi bảo mật cụ thể; ví dụ client gửi chậm nhưng liên tục có thể không bị ngắt bởi read timeout. Với HTTP/2/WebSocket hoặc custom TCP, cần dùng các giới hạn và phép thử phù hợp từng codec.
+`HttpObjectAggregator` bounds aggregated HTTP content here; `ReadTimeoutHandler` detects periods with no read activity. The 64 KiB and 15-second values **are illustrative only**: choose them from API contracts and client behavior. Nor do they guarantee blocking any specific vulnerability; for example, a client sending data slowly yet steadily may avoid a read timeout. For HTTP/2/WebSocket or custom TCP, apply limits and tests suited to each codec.
 
-Nếu test một decoder bằng `EmbeddedChannel`, hãy gửi payload hợp lệ, payload bị cắt cụt, payload vượt giới hạn và payload có độ dài khai báo không nhất quán. Kiểm tra exception, kết quả channel, số byte tích lũy và trạng thái release của `ByteBuf`. Khi kiểm thử TLS hoặc tác động của HTTP/2 trên nhiều stream, bổ sung bài test tích hợp client/server và kiểm thử tải trong môi trường cô lập.
+When testing a decoder with `EmbeddedChannel`, feed valid payloads, truncated payloads, oversized payloads, and payloads with inconsistent declared lengths. Assert exceptions, channel state, accumulated byte counts, and `ByteBuf` release state. When testing TLS or multi-stream HTTP/2 behavior, add client/server integration tests and load tests in isolated environments.
 
-Các tiêu chí quan trọng sau vá gồm: tính năng kết nối không hỏng, không có leak hoặc tăng bộ nhớ không kiểm soát, không chặn `EventLoop`, giới hạn kích thước và backpressure vẫn có tác dụng, những payload độc hại được từ chối an toàn, hiệu năng trong ngưỡng chấp nhận được.
+Key post-patch checks: normal connectivity remains unbroken, zero leaks or runaway memory growth, `EventLoop` never blocks, size limits and backpressure still hold, malicious payloads are safely rejected, and performance stays acceptable.
 
-## 7. Tích hợp theo dõi liên tục vào CI/CD và vận hành
+## 7. Integrating Continuous Tracking into CI/CD and Operations
 
-Một nhịp kiểm soát thực tế có thể như sau:
+A practical control cadence looks like:
 
-| Thời điểm | Hoạt động | Đầu ra cần giữ |
+| Moment | Activity | Artifacts to Retain |
 | --- | --- | --- |
-| Khi mở PR | Quét manifest/lockfile; phát hiện dependency mới, license hoặc advisory liên quan | Kết quả quét, phiên bản resolved, nhận xét reviewer |
-| Khi build release | Quét artifact/container, tạo SBOM gắn digest và build ID | SBOM, báo cáo SCA, provenance của build |
-| Theo lịch | Đối chiếu SBOM những release còn chạy với dữ liệu advisory mới | Ticket phát hiện mới, danh sách service ảnh hưởng |
-| Khi có cảnh báo quan trọng | Triage chủ động theo mức phơi nhiễm và bằng chứng runtime | Người phụ trách, thời hạn, phương án xử lý |
-| Sau triển khai | Xác nhận runtime đã chạy bản sửa, theo dõi lỗi giao thức và resource | Bằng chứng triển khai, biểu đồ/metrics, quyết định đóng |
+| On PR open | Scan manifests/lockfiles; catch new dependencies, licenses, or relevant advisories | Scan output, resolved versions, reviewer notes |
+| On release build | Scan artifact/container, generate SBOM tied to digest and build ID | SBOM, SCA report, build provenance |
+| Scheduled | Match SBOMs of live releases against fresh advisory feeds | Newly discovered tickets, affected service list |
+| On critical alert | Proactive triage by exposure and runtime evidence | Owner, deadline, remediation plan |
+| Post-deployment | Confirm runtime runs patched build, watch protocol errors and resources | Deployment proof, dashboards/metrics, closure decision |
 
-Có thể sử dụng Dependabot/Renovate để đề xuất PR nâng cấp và công cụ SCA như OWASP Dependency-Check, OSV-Scanner, Grype hoặc công cụ tương đương trong pipeline. Mỗi công cụ có giới hạn về hệ sinh thái, cơ sở dữ liệu và khả năng dò component; chọn theo loại artifact thực tế. Không nên coi “scan xanh” là bằng chứng duy nhất: dữ liệu quét có độ trễ, phụ thuộc native và shaded artifact có thể bị bỏ sót.
+Dependabot/Renovate can propose upgrade PRs, paired with SCA tools like OWASP Dependency-Check, OSV-Scanner, Grype, or equivalents in pipelines. Every scanner has ecosystem, database, and component-detection limits; pick tools matching actual artifact formats. Never treat a "green scan" as sole proof: feed updates lag, and native or shaded dependencies can be missed.
 
-Một chính sách CI hợp lý chặn release với **lỗi đã xác nhận tác động ở mức khẩn cấp/cao** trừ khi có ngoại lệ được phê duyệt và còn hiệu lực. Tránh chặn vô điều kiện mọi phát hiện chưa xác minh vì có thể khiến nhóm tự động bỏ qua kết quả. Đồng thời, log và dashboards không nên ghi payload tấn công chứa token, cookie hoặc dữ liệu nhạy cảm dưới dạng thô.
+A sensible CI policy blocks releases on **confirmed-impact Urgent/High vulnerabilities** unless a valid approved exception exists. Avoid blindly blocking on every unverified finding, which leads teams to ignore scanner output. Also ensure logs and dashboards never record raw attack payloads containing tokens, cookies, or sensitive data.
 
-## 8. Tình huống minh họa: cảnh báo HTTP/2 trong một gateway Netty
+## 8. Illustrative Scenario: HTTP/2 Advisory in a Netty Gateway
 
-Giả sử hệ thống có gateway HTTPS dùng ALPN để đàm phán HTTP/2. Công cụ SCA phát hiện một **cảnh báo giả định** `SEC-DEMO-042` đối với một phiên bản `netty-codec-http2`. Advisory mô tả rủi ro tiêu tốn tài nguyên khi nhận chuỗi frame có cấu trúc đặc biệt. Đây là tình huống để thực hành quy trình, **không phải mã CVE có thật**.
+Suppose a system runs an HTTPS gateway using ALPN to negotiate HTTP/2. An SCA tool reports a **hypothetical alert** `SEC-DEMO-042` against a version of `netty-codec-http2`. The advisory describes resource exhaustion when receiving a specially crafted frame sequence. This is a scenario for practicing the workflow, **not a real CVE ID**.
 
-**Thông tin ghi nhận ban đầu**
+**Initial intake record**
 
 ```yaml
 alert_id: SEC-DEMO-042
 component: io.netty:netty-codec-http2
 detected_in: gateway-service
 environment: production
-source: "SCA + advisory của nhà duy trì"
+source: "SCA + maintainer advisory"
 presence: confirmed-in-runtime
-protocol_enabled: "HTTP/2 trên cổng HTTPS công khai"
-reachability: "đầu vào Internet đi tới HTTP/2 frame decoder"
+protocol_enabled: "HTTP/2 on public HTTPS port"
+reachability: "Internet input reaches HTTP/2 frame decoder"
 priority: urgent
-owner: "Nhóm gateway"
-action: "Chọn bản đã vá phù hợp, triển khai có kiểm chứng"
+owner: "Gateway team"
+action: "Select appropriate patched version, deploy with verification"
 closure_evidence:
-  - "dependency tree và SBOM bản vá"
-  - "kết quả kiểm thử frame/stream, CPU, bộ nhớ"
-  - "build ID và xác nhận các instance đã cập nhật"
+  - "patched dependency tree and SBOM"
+  - "frame/stream, CPU, memory test results"
+  - "build ID and confirmation instances updated"
 ```
 
-**Cách xử lý**
+**Handling steps**
 
-1. Đối chiếu phạm vi affected/fixed từ upstream với `runtimeClasspath` và artifact production; xác nhận HTTP/2 được bật tại gateway.
-2. Phân tích lưu lượng và giới hạn hiện hành, đánh giá dấu hiệu khai thác; nếu cần, áp dụng giảm thiểu ngay tại gateway/edge trong khi chuẩn bị bản vá.
-3. Nâng các module Netty liên quan theo phiên bản đã vá được upstream xác nhận. Chạy kiểm thử HTTP/1.1, HTTP/2, ALPN, backpressure và tải nhiều kết nối.
-4. Đóng gói lại, quét artifact, cập nhật SBOM; triển khai theo canary, quan sát p95/p99 latency, CPU, direct memory, số kết nối, stream reset và tỷ lệ lỗi.
-5. Xác nhận không còn instance cũ. Đóng ticket cùng bản ghi chứng minh thay đổi đã đến runtime.
+1. Cross-check upstream affected/fixed ranges against `runtimeClasspath` and production artifacts; confirm HTTP/2 is enabled on the gateway.
+2. Analyze traffic and current limits, check for exploitation signals; if needed, apply immediate gateway/edge mitigations while preparing the patch.
+3. Upgrade related Netty modules to an upstream-confirmed patched version. Run HTTP/1.1, HTTP/2, ALPN, backpressure, and multi-connection load tests.
+4. Repackage, scan artifacts, update SBOM; canary deploy while watching p95/p99 latency, CPU, direct memory, connection counts, stream resets, and error rates.
+5. Confirm zero stale instances remain. Close the ticket with records proving the change reached runtime.
 
-Nếu gateway chỉ hỗ trợ HTTP/1.1, nhóm vẫn cần kiểm tra framework có vô tình bật HTTP/2 qua ALPN hoặc một listener khác không. Một kết luận “không khai thác được” sẽ chỉ đáng tin khi dựa trên cấu hình/runtime kiểm chứng được, và phải đánh giá lại nếu feature flag hoặc kiến trúc thay đổi.
+If the gateway intends to support only HTTP/1.1, the team must still verify whether a framework enables HTTP/2 implicitly via ALPN or another listener. A "not exploitable" conclusion is trustworthy only when backed by verifiable runtime/config evidence, and must be re-evaluated if feature flags or architecture change.
 
-## 9. Mẫu hồ sơ triage có thể tái sử dụng
+## 9. Reusable Triage Record Template
 
-Một ticket tốt đủ để người khác kiểm tra lại quyết định nhiều tuần sau:
+A good ticket lets someone audit the decision weeks later:
 
-| Trường | Nội dung tối thiểu |
+| Field | Minimum Content |
 | --- | --- |
-| Danh tính cảnh báo | CVE/GHSA/OSV hoặc mã nội bộ, đường dẫn advisory, thời điểm cập nhật |
-| Phạm vi | Ứng dụng, môi trường, artifact digest, phiên bản hiện diện, dependency path |
-| Khả năng khai thác | Giao thức được bật, reachability, điều kiện tiên quyết, lớp kiểm soát hiện có |
-| Đánh giá rủi ro | Hậu quả, phơi nhiễm, tín hiệu khai thác, độ tin cậy, mức ưu tiên |
-| Quyết định | Vá, tắt tính năng, giảm thiểu, không áp dụng hoặc ngoại lệ có thời hạn |
-| Trách nhiệm | Owner, reviewer bảo mật nếu cần, hạn xử lý, ngày đánh giá lại |
-| Kiểm chứng | Dependency tree, SBOM, test, scan, build/deploy ID và quan sát runtime |
+| Alert identity | CVE/GHSA/OSV or internal ID, advisory URL, last-updated timestamp |
+| Scope | Application, environment, artifact digest, present version, dependency path |
+| Exploitability | Enabled protocols, reachability, preconditions, existing defense layers |
+| Risk assessment | Impact, exposure, exploitation signals, confidence, priority level |
+| Decision | Patch, disable feature, mitigate, not applicable, or time-boxed exception |
+| Accountability | Owner, security reviewer if needed, due date, review date |
+| Verification | Dependency tree, SBOM, tests, scans, build/deploy ID, and runtime observations |
 
-Khi báo false positive, nêu rõ *tại sao* công cụ gắn nhầm: ví dụ một tọa độ Maven không nằm trong artifact triển khai, hoặc phiên bản được nhà duy trì xác nhận không thuộc phạm vi affected. Lưu kết quả truy vết và đánh giá lại khi dependency hoặc phạm vi cảnh báo thay đổi. Không xóa cảnh báo bằng cách bỏ scanner khỏi pipeline.
+When marking false positive, explain *why* the tool misflagged: e.g., Maven coordinates absent from the deployed artifact, or version confirmed outside affected range by maintainers. Save trace results and re-evaluate when dependencies or advisory ranges change. Never silence alerts by removing scanners from pipelines.
 
-## 10. Những sai lầm cần tránh
+## 10. Mistakes to Avoid
 
-- **Chỉ sửa manifest:** phiên bản được resolve hoặc artifact production vẫn có thể là bản cũ.
-- **Chỉ nhìn CVSS:** bỏ qua khả năng tiếp cận parser từ Internet, tính khả thi của khai thác và hậu quả thực tế.
-- **Chỉ quét Java dependency:** bỏ sót JDK, hệ điều hành, native TLS/transport hoặc thư viện được shade.
-- **Trộn phiên bản Netty tùy ý:** có thể gây lỗi liên kết/API, lỗi runtime hoặc khác biệt hành vi xử lý giao thức.
-- **Đánh đồng giảm thiểu với bản vá:** timeout, giới hạn frame hay WAF có phạm vi bảo vệ cụ thể và phải được kiểm chứng.
-- **Đóng ticket khi merge PR:** các instance production chưa chắc đã được nâng cấp; phải xác minh bản đang chạy.
-- **Tin hoàn toàn vào một scanner:** nguồn advisory cập nhật theo thời gian, kết quả có thể thiếu, sai hoặc cần ngữ cảnh.
-- **Không đặt ngày hết hạn ngoại lệ:** rủi ro tồn tại qua nhiều lần phát hành mà không còn người chịu trách nhiệm.
+- **Editing only the manifest:** resolved versions or production artifacts may still ship the old version.
+- **Looking only at CVSS:** ignores Internet parser reachability, exploit feasibility, and actual impact.
+- **Scanning only Java dependencies:** misses JDK, OS, native TLS/transport, or shaded libraries.
+- **Mixing Netty versions arbitrarily:** risks linking/API errors, runtime bugs, or inconsistent protocol handling.
+- **Equating mitigations with patches:** timeouts, frame caps, or WAFs have specific scopes and must be verified.
+- **Closing tickets on PR merge:** production instances may not be upgraded yet; verify running builds.
+- **Trusting a single scanner blindly:** advisory feeds update over time; results can miss items, err, or lack context.
+- **Omitting exception expiry dates:** risks linger across releases without an accountable owner.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài tập 1 — Kiểm kê.** Với một ứng dụng Netty sử dụng `netty-handler`, HTTP/1.1 và WebSocket, hãy vẽ đường dependency đến các codec được dùng. Chỉ ra nguồn để xác minh bản trong JAR/container, rồi tạo danh sách tối thiểu cho SBOM và thông tin runtime.
+**Exercise 1 — Inventory.** Given a Netty app using `netty-handler`, HTTP/1.1, and WebSocket, trace dependency paths to the codecs used. Specify how to verify versions inside the JAR/container, and draft minimal SBOM plus runtime fields.
 
-**Bài tập 2 — Triage.** Một scanner báo lỗ hổng ảnh hưởng `netty-codec-http2`; service tự nhận chỉ có TCP custom. Hãy viết những bằng chứng cần kiểm tra trước khi phân loại “không áp dụng”. Gợi ý: runtime classpath, framework tự lắp pipeline, cổng listener và cấu hình ALPN.
+**Exercise 2 — Triage.** A scanner flags a flaw in `netty-codec-http2`; the service claims to run only custom TCP. List the evidence to verify before classifying "not applicable". Hints: runtime classpath, framework-assembled pipelines, listener ports, and ALPN config.
 
-**Bài tập 3 — Kế hoạch vá.** Một service public-facing dùng `SslHandler` với native TLS provider, và một advisory công bố bản sửa. Hãy lập checklist về phiên bản Netty, `netty-tcnative`/engine TLS, JDK, thử nghiệm handshake, khả năng rollback và xác nhận phiên bản sau deploy.
+**Exercise 3 — Patch plan.** A public-facing service uses `SslHandler` with a native TLS provider, and an advisory releases a fix. Build a checklist covering Netty versions, `netty-tcnative`/TLS engine, JDK, handshake testing, rollback readiness, and post-deploy version verification.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Tại sao BOM, dependency tree và SBOM đều hữu ích nhưng không thay thế cho nhau?
-2. Khi nào một kết quả SCA được coi là “hiện diện” và khi nào có thể khẳng định “khả năng khai thác”?
-3. Vì sao `EmbeddedChannel` rất hữu ích cho decoder nhưng chưa đủ để xác nhận một bản vá TLS native?
-4. Cần những bằng chứng nào để đóng một cảnh báo nghiêm trọng sau khi nâng cấp?
+1. Why are BOM, dependency tree, and SBOM all useful without replacing one another?
+2. When is an SCA finding considered "present" versus confirmed "exploitable"?
+3. Why is `EmbeddedChannel` great for decoders yet insufficient to verify a native TLS patch?
+4. What evidence is required to close a critical advisory after upgrading?
 
-**Đáp án định hướng:** (1) BOM quản lý phiên bản; dependency tree giải thích bản được resolve; SBOM liệt kê thành phần của build/release. (2) Hiện diện cần đối chiếu artifact/runtime, khai thác cần chứng minh điều kiện advisory và đường dữ liệu phù hợp. (3) `EmbeddedChannel` kiểm thử handler trong bộ nhớ và không mô phỏng đầy đủ TLS handshake, JNI/native hay vận chuyển mạng. (4) Cần bản sửa được chọn đúng, dependency tree/SBOM mới, test và scan phù hợp, mã build/deploy, xác nhận production chạy bản mới cùng kết quả giám sát.
+**Suggested answers:** (1) BOM aligns versions; dependency tree explains resolved versions; SBOM lists components in a build/release. (2) Presence requires checking artifacts/runtime; exploitability requires proving advisory preconditions and a matching data path. (3) `EmbeddedChannel` tests handlers in memory without simulating full TLS handshakes, JNI/native code, or real network transport. (4) Correctly chosen fix, updated dependency tree/SBOM, appropriate tests and scans, build/deploy IDs, confirmation production runs the new build, plus monitoring results.
 
-## 12. Tài liệu tra cứu
+## 12. Reference Resources
 
-- [Netty — Security Advisories](https://github.com/netty/netty/security/advisories): xem thông báo và hướng dẫn của dự án.
-- [OSV](https://osv.dev/), [GitHub Advisory Database](https://github.com/advisories), [NVD](https://nvd.nist.gov/): đối chiếu dữ liệu lỗ hổng và phạm vi affected/fixed.
-- [Gradle — Viewing and debugging dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): kiểm tra dependency tree và lý do chọn phiên bản.
-- [CycloneDX](https://cyclonedx.org/) và [SPDX](https://spdx.dev/): định dạng SBOM.
-- [OWASP Dependency-Check](https://owasp.org/www-project-dependency-check/): tham khảo một phương án phân tích dependency.
+- [Netty — Security Advisories](https://github.com/netty/netty/security/advisories): check project announcements and guidance.
+- [OSV](https://osv.dev/), [GitHub Advisory Database](https://github.com/advisories), [NVD](https://nvd.nist.gov/): cross-check vulnerability feeds and affected/fixed ranges.
+- [Gradle — Viewing and debugging dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): inspect dependency trees and version resolution reasons.
+- [CycloneDX](https://cyclonedx.org/) and [SPDX](https://spdx.dev/): SBOM formats.
+- [OWASP Dependency-Check](https://owasp.org/www-project-dependency-check/): reference dependency analysis option.
 
-Điều cần giữ xuyên suốt quy trình là **liên kết từ cảnh báo → thành phần thực sự đang chạy → mức phơi nhiễm → bản sửa/giảm thiểu → bằng chứng sau triển khai**. Với Netty, mỗi mắt xích phải được kiểm tra theo giao thức, pipeline và môi trường runtime cụ thể của hệ thống.
+The thread to maintain across the entire workflow is **linking advisory → actually running component → exposure → patch/mitigation → post-deployment evidence**. With Netty, every link must be verified against the system's concrete protocol, pipeline, and runtime environment.

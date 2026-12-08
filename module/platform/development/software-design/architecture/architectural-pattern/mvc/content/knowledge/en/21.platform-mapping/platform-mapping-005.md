@@ -1,52 +1,52 @@
-# Phân biệt Controller, dữ liệu Model và bộ phân giải View trong Spring MVC
+# Distinguishing Controller, Model Data, and ViewResolver in Spring MVC
 
-Trong Spring MVC, một request web có thể đi qua nhiều thành phần trước khi người dùng nhận được HTML hoặc JSON. Controller tiếp nhận request và điều phối use case; Model mang dữ liệu mà View cần; ViewResolver tìm cách tạo View từ tên logic; còn View thực hiện việc render nội dung phản hồi. Những thành phần này phối hợp với nhau nhưng có trách nhiệm khác nhau.
+In Spring MVC, a web request may pass through multiple components before the user receives HTML or JSON. The Controller receives the request and coordinates the use case; the Model carries the data the View needs; ViewResolver determines how to construct a View from a logical name; and the View renders the response content. These components work together, yet each has a distinct responsibility.
 
-Một nhầm lẫn phổ biến là xem Model trong tham số Controller như toàn bộ mô hình nghiệp vụ, hoặc cho rằng ViewResolver trực tiếp chọn Controller. Thực tế, Spring MVC còn có DispatcherServlet, HandlerMapping, HandlerAdapter, các cơ chế xử lý kiểu trả về và HttpMessageConverter. Hiểu đúng chuỗi này giúp thiết kế Controller gọn, truyền dữ liệu đúng hợp đồng và lựa chọn chính xác giữa render View với trả JSON.
+A common misconception is treating the Model in a Controller parameter as the entire business model, or thinking ViewResolver directly selects the Controller. In reality, Spring MVC also includes DispatcherServlet, HandlerMapping, HandlerAdapter, return-value handling mechanisms, and HttpMessageConverter. Understanding this chain helps design lean Controllers, pass data with clear contracts, and choose accurately between View rendering and returning JSON.
 
-Bài học này tập trung vào cách ánh xạ ba vai trò Controller, Model và View trong Spring MVC. Nội dung cũng làm rõ Model, ModelAndView, @ModelAttribute, ViewResolver, luồng redirect và sự khác nhau giữa MVC view rendering với HTTP message conversion.
+This lesson focuses on how the three roles—Controller, Model, and View—map in Spring MVC. It also clarifies Model, ModelAndView, @ModelAttribute, ViewResolver, redirect flows, and the difference between MVC view rendering and HTTP message conversion.
 
-## 1. Ba vai trò trong Spring MVC
+## 1. Three Roles in Spring MVC
 
-### Controller: tiếp nhận và điều phối request
+### Controller: Receiving and Coordinating Requests
 
-Controller là adapter ở ranh giới HTTP. Nó nhận dữ liệu từ path, query string, header hoặc request body; thực hiện binding và validation; gọi application service/use case; sau đó quyết định phản hồi phù hợp.
+The Controller is an adapter at the HTTP boundary. It receives data from the path, query string, headers, or request body; performs binding and validation; calls an application service/use case; and then decides on the appropriate response.
 
-Controller thường chịu trách nhiệm:
+A Controller is typically responsible for:
 
-- Khai báo route và HTTP method bằng các annotation như @GetMapping, @PostMapping.
-- Nhận dữ liệu đầu vào qua @PathVariable, @RequestParam, @RequestBody hoặc @ModelAttribute.
-- Kích hoạt validation và xử lý lỗi binding.
-- Gọi use case hoặc application service.
-- Đưa dữ liệu cần trình bày vào Model hoặc tạo response body.
-- Chọn View name, redirect hoặc HTTP status phù hợp.
+- Declaring routes and HTTP methods using annotations such as @GetMapping and @PostMapping.
+- Accepting input data via @PathVariable, @RequestParam, @RequestBody, or @ModelAttribute.
+- Triggering validation and handling binding errors.
+- Calling a use case or application service.
+- Placing presentation data into Model or producing a response body.
+- Selecting a View name, redirect, or appropriate HTTP status.
 
-Controller không nên trở thành nơi chứa toàn bộ quy tắc nghiệp vụ, truy vấn database tùy tiện hoặc chi tiết giao tiếp với từng dịch vụ ngoài.
+A Controller should not become the home for all business rules, arbitrary database queries, or communication details for every external service.
 
-### Model: dữ liệu được cung cấp cho View
+### Model: Data Supplied to the View
 
-Trong Spring MVC, org.springframework.ui.Model là một abstraction dạng key/value để Controller đặt dữ liệu cho View sử dụng. Ví dụ, Controller thêm danh sách đơn hàng dưới tên orders, rồi template đọc thuộc tính đó để render.
+In Spring MVC, org.springframework.ui.Model is a key/value abstraction where the Controller puts data for the View to consume. For example, the Controller adds an order list under the name orders, and the template reads that attribute to render.
 
-Đối tượng này không đồng nghĩa với Domain Model. Domain Model biểu diễn khái niệm, trạng thái và quy tắc nghiệp vụ; org.springframework.ui.Model chỉ là vùng chứa dữ liệu trình bày trong một lần xử lý request.
+This object is not synonymous with the Domain Model. The Domain Model represents business concepts, state, and rules; org.springframework.ui.Model is solely a container for presentation data during a single request handling pass.
 
-### View: trình bày dữ liệu thành response
+### View: Presenting Data as a Response
 
-View chịu trách nhiệm tạo representation, thường là HTML. Spring MVC có thể dùng Thymeleaf, JSP, FreeMarker hoặc một loại View khác. View nhận model attributes rồi render nội dung.
+The View is responsible for producing a representation, typically HTML. Spring MVC can use Thymeleaf, JSP, FreeMarker, or another View type. The View receives model attributes and renders content.
 
-View nên tập trung vào trình bày và định dạng. Nó không nên tự gọi repository, tự thực hiện quy tắc nghiệp vụ hoặc quyết định quyền truy cập dữ liệu.
+The View should focus on presentation and formatting. It should not call repositories directly, execute business rules, or decide data access permissions.
 
-## 2. Không nhầm Domain Model với Spring UI Model
+## 2. Do Not Confuse Domain Model with Spring UI Model
 
-Từ Model được dùng ở nhiều ngữ cảnh:
+The term Model is used in multiple contexts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Domain Model | Đối tượng và quy tắc nghiệp vụ | Order, Money, OrderStatus |
-| Application data | Dữ liệu use case trả về | OrderDetail |
-| View Model / DTO | Dữ liệu được chuẩn bị riêng cho màn hình | OrderDetailView |
-| Spring UI Model | Container key/value đưa dữ liệu vào View | org.springframework.ui.Model |
+| Domain Model | Business objects and rules | Order, Money, OrderStatus |
+| Application data | Data returned by a use case | OrderDetail |
+| View Model / DTO | Data prepared specifically for a screen | OrderDetailView |
+| Spring UI Model | Key/value container passing data to a View | org.springframework.ui.Model |
 
-Ví dụ Domain Model:
+Domain Model example:
 
 ~~~java
 public class Order {
@@ -62,9 +62,9 @@ public class Order {
 }
 ~~~
 
-Đây là đối tượng nghiệp vụ có hành vi và bất biến. Controller không nên dùng org.springframework.ui.Model để thay thế đối tượng này hoặc đưa toàn bộ quy tắc vào các thuộc tính key/value.
+This is a business object with behavior and invariants. The Controller should not use org.springframework.ui.Model to replace this object or dump all rules into key/value attributes.
 
-Một View Model có thể chỉ chứa dữ liệu cần hiển thị:
+A View Model may contain only the data to display:
 
 ~~~java
 public record OrderDetailView(
@@ -76,7 +76,7 @@ public record OrderDetailView(
 ) {}
 ~~~
 
-Controller thêm View Model vào Spring UI Model:
+The Controller adds the View Model to the Spring UI Model:
 
 ~~~java
 @GetMapping("/orders/{id}")
@@ -90,11 +90,11 @@ public String detail(
 }
 ~~~
 
-Trong ví dụ, OrderDetailView là dữ liệu trình bày; biến model là container Spring MVC; chuỗi orders/detail là tên logic của View. Ba khái niệm này có quan hệ nhưng không thể dùng thay cho nhau.
+In this example, OrderDetailView is presentation data; the variable model is the Spring MVC container; the string orders/detail is the logical View name. These three concepts relate to one another but are not interchangeable.
 
-## 3. DispatcherServlet điều phối request như thế nào?
+## 3. How Does DispatcherServlet Dispatch Requests?
 
-Trong Spring MVC, DispatcherServlet là front controller. Nó tiếp nhận request và điều phối tới thành phần xử lý phù hợp. Một luồng đơn giản:
+In Spring MVC, DispatcherServlet is the front controller. It receives requests and dispatches them to the appropriate handling components. A simplified flow:
 
 ~~~mermaid
 flowchart TD
@@ -111,34 +111,34 @@ flowchart TD
     MC --> RESP
 ~~~
 
-Các thành phần chính:
+Main components:
 
-1. **DispatcherServlet:** nhận request và điều phối quá trình xử lý.
-2. **HandlerMapping:** tìm handler phù hợp dựa trên URL, HTTP method, params, headers và các điều kiện mapping.
-3. **HandlerAdapter:** biết cách gọi handler đã tìm được. Với annotated Controller, adapter hỗ trợ gọi method có các annotation Spring MVC.
-4. **Return value handling:** diễn giải giá trị trả về của method, ví dụ tên View, ModelAndView, response body hoặc ResponseEntity.
-5. **ViewResolver:** khi kết quả là tên View logic, tìm View phù hợp.
-6. **View:** render nội dung thành response.
-7. **HttpMessageConverter:** đọc request body hoặc ghi response body cho các kiểu như JSON, XML và text khi dùng @RequestBody/@ResponseBody.
+1. **DispatcherServlet:** receives requests and coordinates processing.
+2. **HandlerMapping:** locates the matching handler based on URL, HTTP method, params, headers, and mapping conditions.
+3. **HandlerAdapter:** knows how to invoke the located handler. For annotated Controllers, the adapter supports calling methods with Spring MVC annotations.
+4. **Return value handling:** interprets the method's return value, such as a View name, ModelAndView, response body, or ResponseEntity.
+5. **ViewResolver:** when the result is a logical View name, resolves the matching View.
+6. **View:** renders content into the response.
+7. **HttpMessageConverter:** reads request bodies or writes response bodies for formats such as JSON, XML, and text when using @RequestBody/@ResponseBody.
 
-Sơ đồ là luồng khái quát. Spring còn có interceptor, argument resolver, exception resolver, content negotiation và các extension point khác.
+This diagram is a high-level flow. Spring also includes interceptors, argument resolvers, exception resolvers, content negotiation, and other extension points.
 
-## 4. HandlerMapping khác ViewResolver ở đâu?
+## 4. How Does HandlerMapping Differ from ViewResolver?
 
-Hai thành phần này thường bị nhầm vì đều tham gia lựa chọn thành phần trong request.
+These two components are often confused because both participate in selecting something during a request.
 
-| Thành phần | Câu hỏi nó trả lời | Đầu vào điển hình | Kết quả |
+| Component | Question It Answers | Typical Input | Result |
 |---|---|---|---|
-| HandlerMapping | Request này được xử lý bởi handler nào? | URL, method, điều kiện request | Handler/Controller method |
-| ViewResolver | Tên View logic này tương ứng với View nào? | View name và đôi khi locale | Đối tượng View |
+| HandlerMapping | Which handler processes this request? | URL, method, request conditions | Handler/Controller method |
+| ViewResolver | Which View corresponds to this logical View name? | View name and sometimes locale | View object |
 
-Ví dụ request GET /orders/42 được HandlerMapping ánh xạ đến OrderController.detail. Method này trả về orders/detail. ViewResolver tìm template tương ứng, chẳng hạn template Thymeleaf orders/detail.html.
+For example, the request GET /orders/42 is mapped by HandlerMapping to OrderController.detail. That method returns orders/detail. ViewResolver locates the corresponding template, such as the Thymeleaf template orders/detail.html.
 
-ViewResolver không chọn Controller. HandlerMapping cũng không tìm template HTML.
+ViewResolver does not select Controllers. Nor does HandlerMapping locate HTML templates.
 
-## 5. Controller trả về tên View và dùng Model
+## 5. Controller Returning a View Name and Using Model
 
-Với một trang HTML, Controller thường nhận Model, thêm dữ liệu rồi trả về tên logic của View:
+For an HTML page, a Controller typically accepts Model, adds data, and returns the logical View name:
 
 ~~~java
 @Controller
@@ -162,38 +162,38 @@ public class ProductController {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- @Controller đánh dấu component xử lý request và có thể trả tên View.
-- Model là vùng chứa dữ liệu trình bày.
-- addAttribute("products", ...) tạo model attribute tên products.
-- return "products/list" trả tên logic, không phải đường dẫn file tuyệt đối.
+- @Controller marks a component that handles requests and can return View names.
+- Model is the container for presentation data.
+- addAttribute("products", ...) creates a model attribute named products.
+- return "products/list" returns a logical name, not an absolute file path.
 
-Template Thymeleaf có thể dùng dữ liệu:
+A Thymeleaf template can consume the data:
 
 ~~~html
-<h1>Danh sách sản phẩm</h1>
+<h1>Product List</h1>
 <ul>
     <li th:each="product : ${products}">
-        <span th:text="${product.name}">Tên sản phẩm</span>
+        <span th:text="${product.name}">Product name</span>
         <span th:text="${product.price}">0</span>
     </li>
 </ul>
 ~~~
 
-Tên attribute phải thống nhất giữa Controller và View. Nếu Controller thêm items nhưng template đọc products, View sẽ không nhận được dữ liệu mong muốn.
+Attribute names must match between Controller and View. If the Controller adds items while the template reads products, the View will not receive the intended data.
 
-## 6. Tên View logic không phải tên file
+## 6. A Logical View Name Is Not a Filename
 
-Khi Controller trả:
+When the Controller returns:
 
 ~~~java
 return "products/list";
 ~~~
 
-chuỗi products/list là tên logic. ViewResolver quyết định nó ánh xạ tới tài nguyên nào.
+the string products/list is a logical name. ViewResolver decides which resource it maps to.
 
-Ví dụ với cấu hình JSP:
+Example with JSP configuration:
 
 ~~~java
 @Configuration
@@ -210,37 +210,37 @@ public class MvcViewConfiguration implements WebMvcConfigurer {
 }
 ~~~
 
-Tên logic products/list được ghép thành /WEB-INF/views/products/list.jsp.
+The logical name products/list is combined into /WEB-INF/views/products/list.jsp.
 
-Với Spring Boot và Thymeleaf, starter thường tự cấu hình ViewResolver theo convention. Nếu đặt template tại src/main/resources/templates/products/list.html, Controller có thể trả products/list mà không cần tự tạo resolver thủ công.
+With Spring Boot and Thymeleaf, the starter typically auto-configures ViewResolver by convention. Placing a template at src/main/resources/templates/products/list.html allows the Controller to return products/list without manually creating a resolver.
 
-Không nên ghép prefix/suffix trong Controller:
+Do not hardcode prefixes/suffixes in the Controller:
 
 ~~~java
-// Không nên buộc Controller biết vị trí file template
+// Do not force the Controller to know template file locations
 return "/WEB-INF/views/products/list.jsp";
 ~~~
 
-Giữ tên View logic giúp có thể đổi template engine hoặc vị trí tài nguyên mà ít ảnh hưởng Controller.
+Keeping View names logical allows switching template engines or resource locations with minimal impact on Controllers.
 
-## 7. ViewResolver và View thực hiện những việc gì?
+## 7. What Do ViewResolver and View Do?
 
-ViewResolver nhận tên logic và tìm một đối tượng View. View mới là thành phần thực hiện render.
+ViewResolver receives a logical name and finds a View object. The View is the component that performs rendering.
 
-Ví dụ:
+Examples:
 
-- InternalResourceViewResolver ánh xạ tên View sang JSP hoặc tài nguyên Servlet phù hợp.
-- ThymeleafViewResolver tìm template Thymeleaf và render với model.
-- FreeMarkerViewResolver tìm template FreeMarker.
-- ContentNegotiatingViewResolver có thể lựa chọn View dựa trên media type được thương lượng, thường phối hợp với các resolver khác.
+- InternalResourceViewResolver maps View names to JSP or appropriate Servlet resources.
+- ThymeleafViewResolver locates Thymeleaf templates and renders them with the model.
+- FreeMarkerViewResolver locates FreeMarker templates.
+- ContentNegotiatingViewResolver can choose a View based on negotiated media types, typically coordinating with other resolvers.
 
-Trong ứng dụng có nhiều resolver, thứ tự và cấu hình của chúng có ý nghĩa. Một resolver bắt được tên View quá rộng hoặc chạy trước resolver mong muốn có thể làm template không được tìm đúng.
+In applications with multiple resolvers, their order and configuration matter. A resolver that matches View names too broadly or runs ahead of the intended resolver can prevent the right template from being found.
 
-Một View thường nhận model map và đối tượng request/response để render. Controller không cần tự đọc file HTML hoặc nối chuỗi HTML trong method.
+A View typically receives the model map and request/response objects to render. The Controller does not need to read HTML files or concatenate HTML strings manually inside its methods.
 
-## 8. Khi nào dùng ModelAndView?
+## 8. When to Use ModelAndView?
 
-ModelAndView kết hợp tên View và model attributes trong một đối tượng:
+ModelAndView combines a View name and model attributes in a single object:
 
 ~~~java
 @GetMapping("/orders/{id}/summary")
@@ -253,7 +253,7 @@ public ModelAndView summary(@PathVariable long id) {
 }
 ~~~
 
-Tương đương về ý nghĩa với cách dùng Model và trả về String:
+Semantically equivalent to using Model and returning String:
 
 ~~~java
 @GetMapping("/orders/{id}/summary")
@@ -266,15 +266,15 @@ public String summary(
 }
 ~~~
 
-Nên chọn một kiểu nhất quán theo convention của dự án. ModelAndView hữu ích khi muốn trả View và model như một kết quả gắn liền; Model cộng tên View thường dễ đọc khi method chủ yếu điều phối dữ liệu.
+Choose one style consistently according to project conventions. ModelAndView is helpful when you want to return the View and model as one bundled result; Model plus a View name is often easier to read when the method primarily coordinates data.
 
-ModelAndView không phải một loại View và cũng không phải domain model.
+ModelAndView is neither a type of View nor a domain model.
 
-## 9. @ModelAttribute có hai cách dùng quan trọng
+## 9. @ModelAttribute Has Two Important Usages
 
-Annotation @ModelAttribute xuất hiện ở cả tham số handler method và method riêng.
+The @ModelAttribute annotation appears both on handler method parameters and on separate methods.
 
-### 9.1. Binding form data vào object
+### 9.1. Binding Form Data into an Object
 
 ~~~java
 public record ProductSearchForm(
@@ -295,9 +295,9 @@ public String search(
 }
 ~~~
 
-Spring bind request parameters vào object form theo cơ chế data binding. Với dữ liệu đầu vào không tin cậy, nên dùng request/form DTO chỉ có các trường được phép bind. Không bind trực tiếp vào entity có nhiều trường nội bộ như role, owner ID, balance hoặc trạng thái.
+Spring binds request parameters into the form object via data binding. For untrusted input, use a request/form DTO containing only fields permitted for binding. Do not bind directly to entities that have internal fields such as role, owner ID, balance, or status.
 
-### 9.2. Đưa dữ liệu dùng chung vào Model trước handler
+### 9.2. Adding Shared Data to Model Before Handlers
 
 ~~~java
 @Controller
@@ -309,15 +309,15 @@ public class ProductController {
         return categoryQueryService.findVisibleCategories();
     }
 
-    // Các handler trong controller có thể dùng categories.
+    // Handlers in the controller can use categories.
 }
 ~~~
 
-Method được đánh dấu @ModelAttribute có thể chạy trước các handler trong Controller để thêm dữ liệu vào model. Cần tránh đưa truy vấn nặng hoặc dữ liệu không cần thiết vào method dùng chung vì nó có thể chạy trên nhiều request.
+A method annotated with @ModelAttribute can run before handlers in the Controller to populate data into the model. Avoid putting expensive queries or unnecessary data in shared methods, as they can execute across many requests.
 
-## 10. Validation và BindingResult
+## 10. Validation and BindingResult
 
-Controller thường nhận form DTO với @Valid và BindingResult để kiểm tra dữ liệu trước khi gọi use case:
+Controllers often accept a form DTO with @Valid and BindingResult to check data before calling a use case:
 
 ~~~java
 public record CreateProductForm(
@@ -341,13 +341,13 @@ public String create(
 }
 ~~~
 
-BindingResult phải đặt ngay sau tham số được validate để nhận lỗi tương ứng. Khi có lỗi, Controller trả lại View form; template có thể hiển thị lỗi theo trường. Khi dữ liệu hợp lệ, Controller chuyển form thành command của use case.
+BindingResult must be placed immediately after the validated parameter to receive the corresponding errors. When errors exist, the Controller returns the form View; the template can display field-level errors. When valid, the Controller converts the form into a use case command.
 
-Validation đầu vào không thay thế quy tắc nghiệp vụ. Ví dụ giá lớn hơn 0 có thể là validation của form, nhưng quy tắc một sản phẩm không thể được bán khi đã ngừng kinh doanh phải được kiểm tra trong application/domain layer.
+Input validation does not replace business rules. For instance, price greater than 0 may be form validation, whereas the rule that a discontinued product cannot be sold must be checked in the application/domain layer.
 
-## 11. Luồng POST-Redirect-GET và RedirectAttributes
+## 11. POST-Redirect-GET Flow and RedirectAttributes
 
-Sau khi xử lý POST thành công, ứng dụng HTML thường redirect sang GET để tránh người dùng refresh trình duyệt và gửi lại form.
+After handling a POST successfully, HTML applications typically redirect to GET to prevent users from refreshing the browser and resubmitting the form.
 
 ~~~java
 @PostMapping
@@ -361,20 +361,20 @@ public String create(
     }
 
     OrderId id = orderCommandService.create(form.toCommand());
-    redirect.addFlashAttribute("notice", "Đã tạo đơn hàng.");
+    redirect.addFlashAttribute("notice", "Order created.");
     return "redirect:/orders/" + id.value();
 }
 ~~~
 
-RedirectAttributes hỗ trợ thêm query parameters hoặc flash attributes. Flash attribute thường được lưu tạm qua redirect để trang GET tiếp theo hiển thị thông báo.
+RedirectAttributes supports adding query parameters or flash attributes. Flash attributes are typically stored temporarily across a redirect so the subsequent GET page can display a notice.
 
-Tiền tố redirect: là chỉ dẫn đặc biệt để Spring tạo redirect response; nó không phải tên template thông thường. Tương tự, forward: yêu cầu forward nội bộ theo cơ chế Servlet. Hãy dùng redirect cho PRG và hiểu rõ khác biệt giữa redirect (client gửi request mới) với forward (server chuyển tiếp trong cùng request).
+The redirect: prefix is a special instruction telling Spring to issue a redirect response; it is not an ordinary template name. Similarly, forward: requests an internal Servlet forward. Use redirect for PRG and understand the difference between redirect (client sends a new request) and forward (server forwards within the same request).
 
-## 12. @Controller và @RestController chọn hai cách phản hồi khác nhau
+## 12. @Controller and @RestController Choose Two Different Response Paths
 
-Một điểm quan trọng khi ánh xạ View là phân biệt controller render HTML với controller trả dữ liệu trực tiếp.
+A crucial part of View mapping is distinguishing controllers that render HTML from controllers that return data directly.
 
-### Controller render View
+### Controller Rendering a View
 
 ~~~java
 @Controller
@@ -387,9 +387,9 @@ public class AccountPageController {
 }
 ~~~
 
-Spring xem String là tên logic của View. ViewResolver được dùng để tìm View và render.
+Spring treats the String as a logical View name. ViewResolver is used to find the View and render it.
 
-### REST Controller trả JSON
+### REST Controller Returning JSON
 
 ~~~java
 @RestController
@@ -402,9 +402,9 @@ public class AccountApiController {
 }
 ~~~
 
-@RestController tương đương @Controller kết hợp @ResponseBody. Đối tượng trả về được ghi vào HTTP response thông qua HttpMessageConverter, ví dụ Jackson chuyển DTO thành JSON. Không có bước tìm template bằng ViewResolver cho response body này.
+@RestController is equivalent to @Controller combined with @ResponseBody. The returned object is written to the HTTP response via HttpMessageConverter—for instance, Jackson serializing a DTO into JSON. No template lookup via ViewResolver happens for this response body.
 
-Có thể dùng @ResponseBody trên một method trong @Controller nếu chỉ method đó trả dữ liệu trực tiếp:
+You can use @ResponseBody on a single method inside a @Controller if only that method returns data directly:
 
 ~~~java
 @Controller
@@ -417,19 +417,19 @@ public class ProductController {
 }
 ~~~
 
-## 13. ViewResolver không xử lý JSON serialization
+## 13. ViewResolver Does Not Handle JSON Serialization
 
-Hai luồng phản hồi cần phân biệt:
+Two response paths must be distinguished:
 
-| Trường hợp | Cơ chế chính | Kết quả |
+| Case | Primary Mechanism | Outcome |
 |---|---|---|
-| @Controller trả tên View | ViewResolver rồi View | Render HTML/template |
-| ModelAndView có View name | ViewResolver rồi View | Render View với model |
-| @ResponseBody trả DTO | HttpMessageConverter | JSON/XML/text theo converter |
-| @RestController trả DTO | HttpMessageConverter | JSON/XML/text theo converter |
-| Trả ResponseEntity<DTO> | HttpMessageConverter cùng status/header | HTTP response body và metadata |
+| @Controller returns View name | ViewResolver then View | Renders HTML/template |
+| ModelAndView with View name | ViewResolver then View | Renders View with model |
+| @ResponseBody returns DTO | HttpMessageConverter | JSON/XML/text per converter |
+| @RestController returns DTO | HttpMessageConverter | JSON/XML/text per converter |
+| Returning ResponseEntity<DTO> | HttpMessageConverter plus status/headers | HTTP response body and metadata |
 
-Ví dụ API:
+API example:
 
 ~~~java
 @GetMapping("/api/orders/{id}")
@@ -439,22 +439,22 @@ public ResponseEntity<OrderResponse> detail(@PathVariable long id) {
 }
 ~~~
 
-ResponseEntity cho phép điều khiển status và header. Nó không yêu cầu ViewResolver tìm template.
+ResponseEntity lets you control status and headers. It does not ask ViewResolver to find a template.
 
-Nếu một method trả String trong @RestController, String đó thường là response body dạng text, không phải tên View. Ngược lại, String trong @Controller không có @ResponseBody thường được xem là tên View. Annotation và kiểu trả về cần được đọc cùng nhau.
+If a method returns String inside @RestController, that String is usually a text response body, not a View name. Conversely, a String in @Controller without @ResponseBody is usually treated as a View name. Read the annotations and return type together.
 
-## 14. Content negotiation và lựa chọn representation
+## 14. Content Negotiation and Representation Selection
 
-Một ứng dụng có thể phục vụ nhiều representation, ví dụ HTML cho browser và JSON cho API client. Spring MVC có cơ chế content negotiation dựa trên request headers và cấu hình của ứng dụng.
+An application may serve multiple representations, such as HTML for browsers and JSON for API clients. Spring MVC provides content negotiation mechanisms based on request headers and application configuration.
 
-Các thành phần có thể tham gia:
+Participating components may include:
 
-- Accept header từ client.
-- produces trên @RequestMapping.
-- HttpMessageConverter cho response body.
-- ContentNegotiatingViewResolver khi ứng dụng dùng nhiều loại View.
+- Accept header from the client.
+- produces on @RequestMapping.
+- HttpMessageConverter for response bodies.
+- ContentNegotiatingViewResolver when the application uses multiple View types.
 
-Ví dụ route phân biệt representation:
+Example routes distinguishing representations:
 
 ~~~java
 @GetMapping(value = "/orders/{id}", produces = MediaType.TEXT_HTML_VALUE)
@@ -470,31 +470,31 @@ public OrderResponse jsonDetail(@PathVariable long id) {
 }
 ~~~
 
-Hai handler cùng một path nhưng khác điều kiện media type. Trong dự án thực tế, cần kiểm tra route không mơ hồ và định nghĩa hành vi khi client không gửi hoặc gửi Accept không tương thích.
+Two handlers share a path but differ in media type conditions. In real projects, verify routes are unambiguous and define behavior when clients omit Accept or send an incompatible Accept header.
 
-Không nên dùng content negotiation chỉ để che giấu sự khác biệt giữa HTML page và API nếu hai loại response có bảo mật, validation hoặc versioning khác nhau. Có thể tách route /api/... khi điều đó làm hợp đồng rõ hơn.
+Do not use content negotiation merely to hide differences between an HTML page and an API if the two responses have different security, validation, or versioning needs. Separate /api/... routes can be used when that makes the contract clearer.
 
-## 15. Model attribute có thể được tạo tự động
+## 15. Model Attributes Can Be Auto-Named
 
-Khi thêm một object bằng model.addAttribute(object) mà không truyền tên, Spring có thể suy ra tên từ kiểu dữ liệu hoặc quy tắc đặt tên attribute. Dù tiện, việc đặt tên tường minh thường dễ đọc và ổn định hơn:
+When adding an object via model.addAttribute(object) without passing a name, Spring can infer the name from the data type or attribute naming conventions. While convenient, explicit naming is usually easier to read and more stable:
 
 ~~~java
 model.addAttribute("products", productList);
 ~~~
 
-Tên attribute là một phần hợp đồng giữa Controller và View. Khi template dùng một tên cố định, hãy cân nhắc đặt tên rõ ràng để tránh thay đổi kiểu dữ liệu làm thay đổi tên suy ra.
+Attribute names are part of the contract between Controller and View. When a template uses a fixed name, favor explicit naming so changing a data type does not alter the inferred name.
 
-## 16. Không đưa entity persistence trực tiếp vào View nếu không cần
+## 16. Do Not Put Persistence Entities Directly into the View Unnecessarily
 
-Controller có thể thêm một JPA entity vào Model, nhưng điều đó có thể làm View phụ thuộc vào cấu trúc persistence:
+A Controller can add a JPA entity to the Model, but doing so can couple the View to persistence structure:
 
-- Template có thể truy cập quan hệ lazy và kích hoạt truy vấn ngoài dự kiến.
-- View có thể làm phát sinh N+1 query.
-- Trường nội bộ có thể bị render ngoài ý muốn.
-- Thay đổi mapping entity có thể ảnh hưởng template.
-- Render sau khi transaction đóng có thể gặp LazyInitializationException.
+- Templates may access lazy relationships and trigger unexpected queries.
+- Views may cause N+1 queries.
+- Internal fields may be rendered unintentionally.
+- Entity mapping changes can affect templates.
+- Rendering after a transaction closes can cause LazyInitializationException.
 
-Nên dùng DTO/View Model chứa dữ liệu cần hiển thị:
+Prefer DTOs/View Models containing only the data to display:
 
 ~~~java
 public record ProductRowView(
@@ -505,26 +505,26 @@ public record ProductRowView(
 ) {}
 ~~~
 
-Query service có thể lấy dữ liệu bằng projection hoặc mapping phù hợp rồi trả List<ProductRowView>. Controller chỉ đặt danh sách này vào Model.
+A query service can fetch data via projection or appropriate mapping and return List<ProductRowView>. The Controller simply places that list into Model.
 
-## 17. View không nên truy cập database hoặc thực hiện authorization
+## 17. Views Should Not Access the Database or Enforce Authorization
 
-Một template có thể dùng điều kiện để ẩn/hiện thành phần giao diện, nhưng việc ẩn nút không bảo vệ endpoint. Authorization phải được kiểm tra ở security layer và application/service layer phù hợp.
+A template can use conditions to show or hide UI elements, but hiding a button does not protect the endpoint. Authorization must be checked in the appropriate security layer and application/service layer.
 
-Tương tự, View không nên gọi repository để tự lấy dữ liệu. Khi View truy cập persistence:
+Likewise, a View should not invoke repositories to fetch data itself. When a View accesses persistence:
 
-- Trách nhiệm trình bày và truy vấn bị trộn.
-- Hiệu năng khó dự đoán.
-- Khó kiểm thử template độc lập.
-- Quyền truy cập dữ liệu có thể bị bỏ qua.
+- Presentation and querying responsibilities get mixed.
+- Performance becomes unpredictable.
+- Templates become hard to test in isolation.
+- Data access permissions can be bypassed.
 
-Controller hoặc query service chuẩn bị model đã được phân quyền. View chỉ hiển thị những trường cần thiết. Việc ẩn một nút thao tác trong template là cải thiện trải nghiệm, không phải ranh giới bảo mật.
+The Controller or query service prepares an authorized model. The View simply displays the necessary fields. Hiding an action button in a template improves UX; it is not a security boundary.
 
-## 18. Kiểm thử Controller và View mapping
+## 18. Testing Controller and View Mapping
 
-Spring MVC Test với MockMvc có thể kiểm tra Controller mà không cần mở server thật.
+Spring MVC Test with MockMvc can verify Controllers without starting a real server.
 
-Ví dụ xác minh View name và model:
+Example verifying View name and model:
 
 ~~~java
 @WebMvcTest(ProductController.class)
@@ -541,7 +541,7 @@ class ProductControllerTest {
         given(productQueryService.findVisibleProducts())
                 .willReturn(List.of(
                         new ProductRowView(
-                                "P-1", "Bàn phím", "Phụ kiện", "500.000"
+                                "P-1", "Keyboard", "Accessories", "500.000"
                         )
                 ));
 
@@ -553,9 +553,9 @@ class ProductControllerTest {
 }
 ~~~
 
-Test này kiểm tra Controller trả đúng tên View và attribute. Nó không chứng minh file template thực sự render được. Muốn kiểm tra template, cần thêm test render/integration phù hợp với template engine đang dùng.
+This test verifies that the Controller returns the right View name and attribute. It does not prove the template file actually renders cleanly. To test templates, add rendering/integration tests suited to the template engine in use.
 
-### 18.1. Kiểm thử API không đi qua ViewResolver
+### 18.1. Testing APIs Without ViewResolver
 
 ~~~java
 @WebMvcTest(AccountApiController.class)
@@ -583,79 +583,79 @@ class AccountApiControllerTest {
 }
 ~~~
 
-Test xác minh response JSON theo hợp đồng. Không cần assertion tên View vì method dùng @RestController và response body được ghi qua message converter.
+This test verifies the JSON response against the contract. No View name assertion is needed because the method uses @RestController and the response body is written via a message converter.
 
-## 19. Lỗi thường gặp khi cấu hình Controller, Model và ViewResolver
+## 19. Common Mistakes Configuring Controller, Model, and ViewResolver
 
-### Trả sai tên View
+### Returning the Wrong View Name
 
-Controller trả product/list nhưng template thực tế ở products/list.html. ViewResolver không tìm được tài nguyên và ứng dụng có thể báo lỗi render. Hãy thống nhất tên logic với cấu trúc template.
+The Controller returns product/list while the actual template is at products/list.html. ViewResolver cannot find the resource and the application may report a rendering error. Align logical names with template structure.
 
-### Nghĩ rằng String luôn là response body
+### Thinking String Is Always a Response Body
 
-Trong @Controller, String thường là tên View. Trong @RestController hoặc method có @ResponseBody, String là body. Kiểm tra annotation trước khi suy luận.
+In @Controller, String is usually a View name. In @RestController or a method with @ResponseBody, String is a body. Check annotations before assuming.
 
-### Nghĩ rằng ViewResolver xử lý JSON
+### Thinking ViewResolver Handles JSON
 
-JSON được serialize qua HttpMessageConverter. ViewResolver dành cho việc tìm View từ tên logic.
+JSON is serialized via HttpMessageConverter. ViewResolver is for finding a View from a logical name.
 
-### Đưa entity đầy đủ vào Model
+### Putting Full Entities into Model
 
-Điều này có thể làm lộ trường nội bộ, kích hoạt lazy loading và tạo truy vấn không mong muốn. Ưu tiên View Model/DTO.
+This can expose internal fields, trigger lazy loading, and cause unwanted queries. Prefer View Models/DTOs.
 
-### Đặt dữ liệu vào Model nhưng template đọc tên khác
+### Placing Data in Model While the Template Reads Another Name
 
-Tên model attribute là hợp đồng. Dùng tên tường minh và kiểm thử model attribute.
+Model attribute names are a contract. Use explicit names and test model attributes.
 
-### Đặt BindingResult sai vị trí
+### Misplacing BindingResult
 
-BindingResult cần đứng ngay sau tham số được validate để Spring liên kết lỗi đúng đối tượng.
+BindingResult must stand immediately after the validated parameter so Spring associates errors with the right object.
 
-### Dùng @ModelAttribute trên entity nhiều trường
+### Using @ModelAttribute on Entities with Many Fields
 
-Data binding có thể cho phép client thay đổi trường ngoài ý muốn. Dùng form DTO giới hạn trường và kiểm tra quyền ở tầng ứng dụng.
+Data binding can let clients modify unintended fields. Use field-restricted form DTOs and enforce authorization in the application layer.
 
-### Đặt truy vấn nặng trong method @ModelAttribute dùng chung
+### Putting Heavy Queries in Shared @ModelAttribute Methods
 
-Method này có thể chạy trước nhiều handler. Chỉ đưa dữ liệu thực sự cần cho các View liên quan và cân nhắc chi phí truy vấn.
+Such methods can run before multiple handlers. Only populate data genuinely needed across related Views and consider query cost.
 
-### Nhầm redirect với render View
+### Confusing Redirect with View Rendering
 
-redirect:/orders yêu cầu trình duyệt gửi request mới. Nó không render template tên redirect:/orders.
+redirect:/orders tells the browser to send a new request. It does not render a template named redirect:/orders.
 
-## 20. Quy trình lần theo một request khi View không hiển thị đúng
+## 20. Procedure for Tracing a Request When a View Fails to Display Properly
 
-Khi một trang không render hoặc thiếu dữ liệu, có thể kiểm tra theo thứ tự:
+When a page fails to render or misses data, inspect in order:
 
-1. **Route:** HandlerMapping có ánh xạ request đến đúng Controller method không?
-2. **Binding:** tham số path/query/form có được bind đúng không?
-3. **Controller:** method có được gọi và có tạo model attribute cần thiết không?
-4. **Tên View:** method trả về đúng tên logic chưa?
-5. **ViewResolver:** resolver nào xử lý tên đó, prefix/suffix và template location có đúng không?
-6. **View rendering:** template có lỗi cú pháp hoặc truy cập thuộc tính không hợp lệ không?
-7. **Response:** status, content type và response body có đúng không?
+1. **Route:** Did HandlerMapping map the request to the right Controller method?
+2. **Binding:** Were path/query/form parameters bound properly?
+3. **Controller:** Was the method invoked and did it populate required model attributes?
+4. **View name:** Did the method return the right logical name?
+5. **ViewResolver:** Which resolver processed that name, and are prefix/suffix and template location right?
+6. **View rendering:** Does the template have syntax errors or invalid attribute accesses?
+7. **Response:** Are status, content type, and response body correct?
 
-Nếu endpoint là API, kiểm tra method có @ResponseBody/@RestController, Accept header và HttpMessageConverter thay vì tìm template. Cách phân nhánh này giúp tránh mất thời gian chỉnh ViewResolver cho một response thực chất đang được serialize thành JSON.
+If the endpoint is an API, inspect whether the method has @ResponseBody/@RestController, the Accept header, and HttpMessageConverter instead of searching for templates. Branching this way avoids wasting time tweaking ViewResolver for a response that is actually being serialized as JSON.
 
-## 21. Checklist review Controller, Model và ViewResolver
+## 21. Checklist for Reviewing Controller, Model, and ViewResolver
 
-- [ ] Controller tập trung vào HTTP, binding, validation và gọi use case.
-- [ ] Quy tắc nghiệp vụ không bị đặt trong Controller hoặc template.
-- [ ] Phân biệt Domain Model, View Model và org.springframework.ui.Model.
-- [ ] Model attributes có tên rõ ràng, thống nhất với template.
-- [ ] Controller trả tên View logic thay vì đường dẫn file cụ thể.
-- [ ] HandlerMapping được hiểu là thành phần tìm Controller/handler.
-- [ ] ViewResolver được hiểu là thành phần tìm View từ tên logic.
-- [ ] View chỉ trình bày dữ liệu và không tự truy cập repository.
-- [ ] View Model/DTO giới hạn dữ liệu cần hiển thị.
-- [ ] @ModelAttribute được dùng đúng cho binding hoặc dữ liệu chung.
-- [ ] BindingResult đứng ngay sau tham số được validate.
-- [ ] Redirect và PRG được dùng đúng cho form POST khi phù hợp.
-- [ ] Phân biệt @Controller với @RestController và @ResponseBody.
-- [ ] Hiểu JSON được ghi qua HttpMessageConverter, không qua ViewResolver.
-- [ ] Có test cho View name, model attributes và API response.
-- [ ] Có kiểm tra render template khi giao diện phụ thuộc template engine.
+- [ ] Controller focuses on HTTP, binding, validation, and calling use cases.
+- [ ] Business rules are not placed in Controllers or templates.
+- [ ] Domain Model, View Model, and org.springframework.ui.Model are distinguished.
+- [ ] Model attributes have clear names aligned with templates.
+- [ ] Controllers return logical View names instead of concrete file paths.
+- [ ] HandlerMapping is understood as the component locating Controllers/handlers.
+- [ ] ViewResolver is understood as the component resolving Views from logical names.
+- [ ] Views only present data and do not access repositories directly.
+- [ ] View Models/DTOs restrict displayed data.
+- [ ] @ModelAttribute is used properly for binding or shared data.
+- [ ] BindingResult is placed immediately after the validated parameter.
+- [ ] Redirects and PRG are used properly for POST forms where appropriate.
+- [ ] @Controller is distinguished from @RestController and @ResponseBody.
+- [ ] JSON is understood to be written via HttpMessageConverter, not ViewResolver.
+- [ ] Tests exist for View names, model attributes, and API responses.
+- [ ] Template rendering tests exist when UI depends on a template engine.
 
-## Kết luận
+## Conclusion
 
-Trong Spring MVC, Controller tiếp nhận và điều phối request; org.springframework.ui.Model mang dữ liệu trình bày; ViewResolver ánh xạ tên View logic thành đối tượng View; còn View render nội dung. Domain Model và View Model là các khái niệm dữ liệu khác với Spring UI Model. DispatcherServlet, HandlerMapping và HandlerAdapter xử lý định tuyến và gọi handler, trong khi HttpMessageConverter ghi response body cho @ResponseBody và @RestController. Nắm rõ các ranh giới này giúp Controller không phụ thuộc đường dẫn template, View không truy cập persistence và API JSON không bị nhầm với luồng render HTML.
+In Spring MVC, the Controller receives and coordinates requests; org.springframework.ui.Model carries presentation data; ViewResolver maps logical View names to View objects; and the View renders the content. Domain Model and View Model are data concepts distinct from Spring UI Model. DispatcherServlet, HandlerMapping, and HandlerAdapter handle routing and handler invocation, while HttpMessageConverter writes response bodies for @ResponseBody and @RestController. Mastering these boundaries keeps Controllers independent of template paths, Views free from persistence access, and JSON APIs clearly separated from HTML rendering flows.

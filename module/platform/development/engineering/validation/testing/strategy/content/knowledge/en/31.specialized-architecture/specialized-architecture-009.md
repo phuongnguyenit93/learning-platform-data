@@ -1,610 +1,610 @@
-# Xác định bằng chứng cho nền tảng đám mây với thành phần do nhà cung cấp quản lý
+# Defining Evidence for Cloud Platforms with Provider-Managed Components
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Nền tảng đám mây thường sử dụng nhiều thành phần do nhà cung cấp vận hành, chẳng hạn cơ sở dữ liệu managed, hàng đợi thông điệp, object storage, identity provider, load balancer, dịch vụ sao lưu và nền tảng quan sát. Nhóm phát triển và kiểm thử không trực tiếp kiểm soát mã nguồn, hệ điều hành hoặc toàn bộ hoạt động bên trong các dịch vụ này. Vì vậy, việc xác minh chất lượng không thể chỉ dựa vào kiểm tra mã ứng dụng hoặc yêu cầu nhà cung cấp cam kết rằng dịch vụ an toàn và sẵn sàng.
+Cloud platforms typically rely on numerous provider-operated components, such as managed databases, message queues, object storage, identity providers, load balancers, backup services, and observability platforms. Development and testing teams do not directly control the source code, operating system, or internal operations of these services. Consequently, quality verification cannot rely solely on inspecting application code or asking the provider to promise the service is secure and available.
 
-Trong VALIDATION_TESTING_STRATEGY, cần xác định bằng chứng phù hợp để chứng minh các yêu cầu và rủi ro liên quan đến nền tảng cloud đã được kiểm soát. Bằng chứng có thể đến từ tài liệu và báo cáo đảm bảo của nhà cung cấp, cấu hình và nhật ký phía khách hàng, kết quả kiểm thử tích hợp, chỉ số vận hành, diễn tập phục hồi và hồ sơ sự cố. Cần hiểu bằng chứng nào chứng minh trách nhiệm của nhà cung cấp, bằng chứng nào chứng minh cấu hình và cách sử dụng của khách hàng, và phần nào vẫn chưa thể quan sát trực tiếp.
+Within **VALIDATION_TESTING_STRATEGY**, appropriate evidence must be identified to demonstrate that requirements and risks tied to cloud platforms are controlled. Evidence can originate from provider assurance documentation and reports, customer-side configurations and logs, integration test results, operational metrics, recovery drills, and incident records. Teams must understand which evidence proves provider responsibilities, which proves customer configuration and usage, and which aspects cannot be directly observed.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích mô hình trách nhiệm chia sẻ giữa nhà cung cấp cloud và khách hàng.
-- Xác định ranh giới trách nhiệm theo từng dịch vụ managed và cách cấu hình.
-- Chuyển yêu cầu, rủi ro và kiểm soát thành câu hỏi cần bằng chứng.
-- Chọn và đánh giá tài liệu assurance, chứng nhận, báo cáo kiểm toán và thông báo của nhà cung cấp.
-- Thu thập bằng chứng phía khách hàng từ cấu hình, audit log, metric, trace và test run.
-- Thiết kế kiểm thử hành vi cho database, storage, queue, identity và các dịch vụ managed khác.
-- Đánh giá độ mới, phạm vi, tính xác thực và giới hạn của từng bằng chứng.
-- Xây dựng ma trận truy vết bằng chứng, owner, tần suất và tiêu chí chấp nhận.
-- Xử lý khoảng trống bằng chứng, thay đổi dịch vụ và sự cố từ nhà cung cấp.
+- Explain the shared responsibility model between cloud providers and customers.
+- Identify responsibility boundaries per managed service and configuration mode.
+- Translate requirements, risks, and controls into evidence questions.
+- Select and evaluate provider assurance documents, certifications, audit reports, and notices.
+- Gather customer-side evidence from configurations, audit logs, metrics, traces, and test runs.
+- Design behavioral tests for managed databases, storage, queues, identity, and other managed services.
+- Evaluate freshness, scope, authenticity, and limitations of each piece of evidence.
+- Build a traceability matrix mapping evidence, owners, frequencies, and acceptance criteria.
+- Handle evidence gaps, service changes, and provider-side incidents.
 
-## 1. Vì sao cần xác định bằng chứng cho thành phần managed?
+## 1. Why define evidence for managed components?
 
-Dịch vụ managed giúp nhóm giảm công việc vận hành phần cứng, hệ điều hành và phần mềm nền. Tuy nhiên, việc nhà cung cấp chịu trách nhiệm vận hành không có nghĩa mọi yêu cầu về bảo mật, khả dụng, dữ liệu và phục hồi đã tự động được đáp ứng.
+Managed services relieve teams of operating hardware, operating systems, and underlying platform software. However, provider operational responsibility does not mean security, availability, data integrity, and recovery requirements are automatically fulfilled.
 
-Ví dụ:
+Examples:
 
-- Nhà cung cấp vận hành database service, nhưng khách hàng vẫn có thể cấu hình sai quyền truy cập, network exposure, encryption key hoặc backup retention.
-- Nhà cung cấp bảo trì object storage, nhưng khách hàng phải chọn policy, quyền bucket, replication và cách xử lý dữ liệu bị xóa.
-- Nhà cung cấp cung cấp message queue có tính sẵn sàng cao, nhưng ứng dụng vẫn có thể xử lý message trùng, mất thứ tự hoặc retry sai.
-- Nhà cung cấp vận hành identity service, nhưng khách hàng vẫn phải cấu hình federation, role mapping, session policy và quy trình thu hồi quyền.
-- Nhà cung cấp công bố SLA, nhưng ứng dụng có thể không đáp ứng mục tiêu thời gian phục hồi hoặc không xử lý được lỗi vùng.
+- The provider operates the database service, yet the customer can still misconfigure access permissions, network exposure, encryption keys, or backup retention.
+- The provider maintains object storage, yet the customer must configure policies, bucket permissions, replication, and handling of deleted data.
+- The provider supplies a highly available message queue, yet the application can still misprocess duplicate messages, lose ordering, or retry improperly.
+- The provider runs the identity service, yet the customer must configure federation, role mapping, session policies, and permission revocation workflows.
+- The provider publishes an SLA, yet the application may still fail recovery-time targets or break on regional outages.
 
-Nếu không xác định bằng chứng, nhóm có thể:
+Without explicit evidence definitions, teams risk:
 
-- Dùng chứng nhận chung của nhà cung cấp để kết luận quá rộng về một dịch vụ hoặc cấu hình cụ thể.
-- Không chứng minh được tenant, region hoặc service tier đang sử dụng nằm trong phạm vi assurance.
-- Bỏ sót trách nhiệm cấu hình thuộc khách hàng.
-- Không có bằng chứng về cách ứng dụng xử lý timeout, retry, failover hoặc dữ liệu không nhất quán.
-- Không phát hiện thay đổi dịch vụ, giới hạn quota hoặc thông báo ngừng hỗ trợ.
-- Không thể chứng minh backup có thể restore hoặc bản sao dữ liệu có thể truy cập khi cần.
-- Không có hồ sơ đáng tin cậy khi audit, incident review hoặc đánh giá release.
+- Misusing broad provider certifications to overstate assurance for a specific service or setup.
+- Failing to prove their active tenant, region, or service tier falls inside assurance scope.
+- Overlooking customer-owned configuration responsibilities.
+- Lacking proof of how the application handles timeouts, retries, failovers, or inconsistent data.
+- Missing service changes, quota limits, or deprecation notices.
+- Failing to prove backups can restore or data replicas remain accessible when needed.
+- Lacking trustworthy records during audits, incident reviews, or release evaluations.
 
-Mục tiêu không phải thu thập càng nhiều tài liệu càng tốt. Mục tiêu là có bằng chứng đủ phù hợp, đáng tin, còn hiệu lực và liên kết trực tiếp với yêu cầu hoặc rủi ro cần kiểm soát.
+The objective is not collecting as many documents as possible. The objective is obtaining evidence that is relevant, trustworthy, current, and directly linked to the requirement or risk under control.
 
-## 2. Mô hình trách nhiệm chia sẻ
+## 2. The shared responsibility model
 
-Trong môi trường cloud, trách nhiệm thường được chia giữa nhà cung cấp và khách hàng. Ranh giới thay đổi theo loại dịch vụ, cấu hình và hợp đồng.
+In cloud environments, responsibilities are divided between the provider and the customer. Boundaries shift depending on service type, configuration, and contract.
 
-### 2.1. Các lớp trách nhiệm
+### 2.1. Responsibility layers
 
-Có thể xem xét các lớp sau:
+Consider the following layers:
 
-- **Hạ tầng vật lý:** trung tâm dữ liệu, nguồn điện, làm mát, phần cứng và kiểm soát vật lý.
-- **Nền tảng ảo hóa và mạng cloud:** hypervisor, control plane, mạng nền và cơ chế cô lập do nhà cung cấp vận hành.
-- **Dịch vụ managed:** database engine, object storage, queue, identity, cache hoặc dịch vụ phân tích.
-- **Cấu hình dịch vụ:** quyền, network policy, encryption, retention, replication, backup và quota.
-- **Ứng dụng và dữ liệu khách hàng:** logic nghiệp vụ, phân quyền ở cấp ứng dụng, dữ liệu, xử lý lỗi và tích hợp.
-- **Vận hành và quản trị:** giám sát, incident response, thay đổi, access review, phục hồi và quyết định phát hành.
+- **Physical infrastructure:** data centers, power, cooling, hardware, and physical security controls.
+- **Virtualization and cloud networking:** hypervisors, control planes, foundational networks, and isolation mechanisms operated by the provider.
+- **Managed services:** database engines, object storage, queues, identity, caches, or analytics services.
+- **Service configuration:** permissions, network policies, encryption, retention, replication, backups, and quotas.
+- **Customer applications and data:** business logic, application-level authorization, data, error handling, and integrations.
+- **Operations and governance:** monitoring, incident response, change management, access reviews, recovery, and release decisions.
 
-Một số trách nhiệm được nhà cung cấp thực hiện hoàn toàn; một số được chia sẻ; một số thuộc khách hàng. Không nên dùng một ma trận chung cho mọi dịch vụ mà không kiểm tra tài liệu dịch vụ cụ thể.
+Some responsibilities sit entirely with the provider; some are shared; some belong strictly to the customer. Do not apply a generic matrix across every service without checking service-specific documentation.
 
-### 2.2. IaaS, PaaS và dịch vụ managed
+### 2.2. IaaS, PaaS, and managed services
 
-Mức trách nhiệm có thể thay đổi theo mô hình:
+Responsibility boundaries shift by service model:
 
-| Mô hình | Nhà cung cấp thường quản lý | Khách hàng thường quản lý |
+| Model | Provider typically manages | Customer typically manages |
 |---|---|---|
-| IaaS | Trung tâm dữ liệu, phần cứng, ảo hóa và một phần mạng nền. | Hệ điều hành guest, patching, runtime, ứng dụng, dữ liệu, identity và cấu hình network của workload. |
-| PaaS | Hạ tầng, hệ điều hành hoặc runtime nền và nền tảng dịch vụ theo hợp đồng. | Mã ứng dụng, dữ liệu, quyền, cấu hình dịch vụ và cách tích hợp. |
-| Managed service | Vận hành một dịch vụ chuyên biệt như database, queue hoặc storage. | Schema, dữ liệu, quyền, endpoint, encryption option, backup policy và hành vi ứng dụng. |
-| SaaS | Ứng dụng và phần lớn nền tảng vận hành. | Người dùng, role, dữ liệu nhập/xuất, cấu hình tenant, tích hợp và cách sử dụng. |
+| IaaS | Data centers, hardware, virtualization, and parts of foundational networking | Guest OS, patching, runtime, applications, data, identity, and workload network configuration |
+| PaaS | Infrastructure, host OS or base runtime, and service platform per contract | Application code, data, permissions, service configuration, and integrations |
+| Managed service | Operating a specialized service such as database, queue, or storage | Schemas, data, permissions, endpoints, encryption options, backup policies, and application behavior |
+| SaaS | Application and most of the operational platform | Users, roles, input/output data, tenant configuration, integrations, and usage |
 
-Đây là mô tả khái quát. Ranh giới thật phải được xác nhận theo dịch vụ, region, phiên bản, tier và điều khoản hiện hành.
+These descriptions are general baselines. Exact boundaries must be confirmed against the specific service, region, version, tier, and active terms.
 
-### 2.3. Ma trận trách nhiệm cho từng dịch vụ
+### 2.3. Per-service responsibility matrix
 
-Với mỗi dịch vụ managed, tài liệu nên ghi:
+For each managed service, documentation should record:
 
-- Thành phần nào do nhà cung cấp vận hành.
-- Cấu hình nào khách hàng có thể và phải quản lý.
-- Kiểm soát nào được thực hiện chung.
-- Bằng chứng nào nhà cung cấp cung cấp.
-- Bằng chứng nào khách hàng phải tự tạo.
-- Ai chịu trách nhiệm đánh giá và chấp nhận rủi ro.
-- Những giới hạn không thể kiểm chứng trực tiếp.
+- Which components the provider operates.
+- Which settings the customer can and must manage.
+- Which controls are jointly executed.
+- Which evidence the provider supplies.
+- Which evidence the customer must generate independently.
+- Who owns risk evaluation and acceptance.
+- Which limitations cannot be directly verified.
 
-Ví dụ database managed:
+Example managed database:
 
-| Chủ đề | Nhà cung cấp | Khách hàng |
+| Topic | Provider | Customer |
 |---|---|---|
-| Phần cứng và thay thế máy chủ | Vận hành phần cứng. | Theo dõi trạng thái dịch vụ và tác động ứng dụng. |
-| Database engine patching | Cung cấp lịch và cơ chế patch theo dịch vụ. | Chọn cửa sổ bảo trì nếu được hỗ trợ, kiểm tra tương thích và xác minh sau patch. |
-| Database access | Bảo vệ control plane và tính năng IAM của dịch vụ. | Cấu hình principal, role, network access và quyền schema/data. |
-| Backup | Cung cấp tính năng backup theo tier. | Cấu hình retention, point-in-time recovery, kiểm tra restore và lưu bằng chứng. |
-| Encryption | Cung cấp khả năng mã hóa. | Chọn key, policy, rotation và kiểm tra quyền sử dụng key. |
-| Availability | Duy trì hạ tầng theo kiến trúc dịch vụ. | Chọn cấu hình HA, kiểm tra failover và thiết kế retry/recovery ở ứng dụng. |
+| Hardware and host replacement | Operates physical hardware | Monitors service health and application impact |
+| Database engine patching | Provides patch schedules and mechanisms per service | Selects maintenance windows where supported, checks compatibility, and verifies post-patch |
+| Database access | Secures control plane and service IAM features | Configures principals, roles, network access, and schema/data permissions |
+| Backups | Provides backup capability per tier | Configures retention, point-in-time recovery, tests restores, and retains evidence |
+| Encryption | Supplies encryption capabilities | Selects keys, policies, rotation, and verifies key access permissions |
+| Availability | Maintains infrastructure per service architecture | Chooses HA configuration, tests failover, and designs application retries/recovery |
 
-## 3. Chuyển yêu cầu và rủi ro thành câu hỏi bằng chứng
+## 3. Translating requirements and risks into evidence questions
 
-Bắt đầu từ yêu cầu và rủi ro, không bắt đầu từ danh sách PDF nhà cung cấp gửi. Mỗi yêu cầu cần được chuyển thành câu hỏi có thể trả lời bằng một hoặc nhiều nguồn bằng chứng.
+Start from requirements and risks rather than from a pile of provider PDFs. Translate each requirement into concrete questions answerable by one or more evidence sources.
 
-### 3.1. Các nhóm yêu cầu thường gặp
+### 3.1. Common requirement categories
 
-- Bảo mật vật lý và hạ tầng.
-- Quản lý danh tính và quyền truy cập.
-- Phân tách tenant và network.
-- Mã hóa khi truyền và khi lưu.
-- Quản lý khóa và secret.
-- Bảo vệ dữ liệu, retention và xóa dữ liệu.
-- Backup, restore và disaster recovery.
-- Khả dụng, độ bền và khả năng mở rộng.
-- Logging, monitoring và auditability.
-- Quản lý lỗ hổng, patching và thay đổi.
-- Incident response và thông báo sự cố.
-- Data residency, privacy và nghĩa vụ tuân thủ.
+- Physical and infrastructure security.
+- Identity and access management.
+- Tenant and network isolation.
+- Encryption in transit and at rest.
+- Key and secret management.
+- Data protection, retention, and deletion.
+- Backup, restore, and disaster recovery.
+- Availability, durability, and scalability.
+- Logging, monitoring, and auditability.
+- Vulnerability management, patching, and changes.
+- Incident response and incident notification.
+- Data residency, privacy, and compliance obligations.
 
-### 3.2. Ví dụ chuyển yêu cầu thành bằng chứng
+### 3.2. Example mapping from requirements to evidence
 
-| Yêu cầu | Câu hỏi bằng chứng | Nguồn bằng chứng có thể dùng |
+| Requirement | Evidence question | Potential evidence sources |
 |---|---|---|
-| Dữ liệu được mã hóa khi lưu | Dịch vụ và loại dữ liệu đang dùng có bật encryption không? Key do ai quản lý? | Provider documentation, cấu hình encryption, key policy, audit log. |
-| Chỉ workload được phép truy cập database | Principal và network path nào có quyền kết nối? | IAM policy export, security group/firewall config, connection audit log, negative test. |
-| Có thể phục hồi dữ liệu | Backup có được tạo và restore được trong thời gian yêu cầu không? | Backup configuration, restore exercise, recovery time record, evidence đối soát dữ liệu. |
-| Dịch vụ có khả dụng | Mục tiêu availability nào áp dụng và khách hàng đã cấu hình HA ra sao? | SLA, service status history, HA configuration, application SLI/SLO. |
-| Có thể điều tra sự cố | Có audit log, request ID và retention đủ không? | Logging configuration, sample audit events, retention setting, incident exercise. |
-| Thay đổi nhà cung cấp được kiểm soát | Nhóm nhận được thông báo và đánh giá tác động như thế nào? | Change notification, release notes, review record, regression test report. |
+| Data is encrypted at rest | Is encryption enabled for the service and data type in use? Who manages keys? | Provider docs, encryption settings, key policies, audit logs |
+| Only authorized workloads access the database | Which principals and network paths hold connection permission? | IAM policy exports, security group/firewall configs, connection audit logs, negative tests |
+| Data can be recovered | Are backups created and restorable within required timeframes? | Backup configs, restore exercises, recovery time records, data reconciliation evidence |
+| Service stays available | Which availability targets apply and how has the customer configured HA? | SLA, service status history, HA config, application SLIs/SLOs |
+| Incidents can be investigated | Are audit logs, request IDs, and retention periods sufficient? | Logging config, sample audit events, retention settings, incident drills |
+| Provider changes are controlled | How does the team receive notices and evaluate impact? | Change notifications, release notes, review records, regression test reports |
 
-### 3.3. Liên kết bằng chứng với risk register
+### 3.3. Linking evidence to the risk register
 
-Một bằng chứng nên tham chiếu:
+An evidence record should reference:
 
-- Requirement ID hoặc control ID.
-- Risk ID và hậu quả được kiểm soát.
-- Service và component cụ thể.
-- Environment, region và tier áp dụng.
-- Owner chịu trách nhiệm đánh giá.
-- Ngày thu thập và thời hạn hiệu lực.
-- Tiêu chí chấp nhận.
-- Khoảng trống và rủi ro còn lại.
+- Requirement ID or control ID.
+- Risk ID and controlled consequences.
+- Specific service and component.
+- Applicable environment, region, and tier.
+- Accountable evaluator/owner.
+- Collection date and validity period.
+- Acceptance criteria.
+- Gaps and residual risks.
 
-Một báo cáo assurance có thể liên quan đến nhiều kiểm soát, nhưng cần chỉ rõ phần nào hỗ trợ yêu cầu nào. Tránh gắn một tài liệu chung vào mọi rủi ro chỉ để đánh dấu đã có evidence.
+One assurance report may support multiple controls, yet it must specify exactly which sections substantiate which requirements. Avoid attaching one generic document to every risk merely to tick an evidence checkbox.
 
-## 4. Các loại bằng chứng từ nhà cung cấp
+## 4. Types of provider evidence
 
-Nhà cung cấp cloud có thể cung cấp nhiều loại tài liệu và dữ liệu assurance. Mỗi loại chứng minh một khía cạnh và có giới hạn riêng.
+Cloud providers supply diverse assurance documents and data. Each proves a distinct aspect and carries its own limitations.
 
-### 4.1. Chứng nhận và báo cáo kiểm toán
+### 4.1. Certifications and audit reports
 
-Ví dụ các dạng tài liệu có thể gặp:
+Examples include:
 
-- Chứng nhận theo tiêu chuẩn quản lý an toàn thông tin.
-- Báo cáo kiểm soát dịch vụ độc lập.
-- Báo cáo đánh giá bảo mật hoặc privacy.
-- Báo cáo tuân thủ theo ngành hoặc khu vực.
-- Báo cáo kiểm toán độc lập theo kỳ.
-- Tài liệu xác nhận phạm vi hệ thống và dịch vụ được đánh giá.
+- Information security management standard certifications.
+- Independent service control reports.
+- Security or privacy assessment reports.
+- Industry- or region-specific compliance reports.
+- Periodic independent audit reports.
+- Attestations confirming evaluated system and service scopes.
 
-Khi xem xét, cần kiểm tra:
+When reviewing these, verify:
 
-- Đơn vị pháp lý hoặc thực thể nhà cung cấp được đánh giá.
-- Dịch vụ, region và loại hình triển khai nằm trong phạm vi.
-- Thời gian báo cáo và ngày kết thúc kỳ đánh giá.
-- Các ngoại lệ, phát hiện hoặc qualification.
-- Kiểm soát phụ thuộc khách hàng cần tự thực hiện.
-- Phạm vi nhà thầu phụ hoặc subprocessor.
-- Báo cáo có phải bản đầy đủ hay bản tóm tắt.
-- Cách xử lý phát hiện sau kỳ kiểm toán.
+- The exact legal entity or provider unit audited.
+- Which services, regions, and deployment models sit in scope.
+- Report timeframe and audit period end date.
+- Exceptions, findings, or qualifications.
+- Complementary controls that customers must implement themselves.
+- Scope of subcontractors or subprocessors.
+- Whether the report is full text or an executive summary.
+- Remediation of findings after the audit period.
 
-Một chứng nhận của công ty không tự chứng minh mọi dịch vụ, region hoặc cấu hình mà khách hàng đang dùng đều nằm trong phạm vi.
+A corporate certification does not automatically prove every service, region, or setup used by a customer lies within scope.
 
-### 4.2. Tài liệu kiến trúc và bảo mật dịch vụ
+### 4.2. Service architecture and security documentation
 
-Tài liệu này có thể mô tả:
+This documentation may describe:
 
-- Kiến trúc logic và ranh giới dịch vụ.
-- Mô hình cô lập tenant.
-- Mã hóa, quản lý khóa và bảo vệ network.
-- Cơ chế HA, replication và failover.
-- Backup, restore và retention.
-- Identity integration và access control.
-- Logging, monitoring và audit.
-- Giới hạn, quota và vùng khả dụng.
+- Logical architecture and service boundaries.
+- Tenant isolation models.
+- Encryption, key management, and network protections.
+- HA, replication, and failover mechanisms.
+- Backup, restore, and retention behavior.
+- Identity integration and access controls.
+- Logging, monitoring, and auditing capabilities.
+- Limits, quotas, and availability zones.
 
-Tài liệu kiến trúc giúp hiểu cách dịch vụ được thiết kế, nhưng không nhất thiết chứng minh cấu hình tenant của khách hàng đang đúng. Cần kết hợp với bằng chứng cấu hình thực tế.
+Architecture documentation clarifies how a service is designed, yet does not prove the customer's tenant configuration is correct. Pair it with actual configuration evidence.
 
-### 4.3. SLA và service commitment
+### 4.3. SLAs and service commitments
 
-SLA thường mô tả cam kết dịch vụ theo điều kiện, phạm vi và phương pháp tính nhất định. Cần kiểm tra:
+SLAs generally describe service commitments under specified terms, scopes, and calculation methods. Inspect:
 
-- Dịch vụ và tier nào được bao phủ.
-- Định nghĩa downtime và availability.
-- Cửa sổ đo và cách tính.
-- Các trường hợp loại trừ.
-- Điều kiện khách hàng phải đáp ứng.
-- Cách gửi yêu cầu service credit.
-- SLA có phải cam kết phục hồi, độ bền hay chỉ availability không.
+- Which services and tiers are covered.
+- Definitions of downtime and availability.
+- Measurement windows and formulas.
+- Exclusions.
+- Conditions the customer must satisfy.
+- Service credit claim procedures.
+- Whether the SLA commits to recovery, durability, or availability only.
 
-SLA không đồng nghĩa với SLO nội bộ và cũng không bảo đảm ứng dụng end-to-end đạt mục tiêu. Một dịch vụ có thể đáp ứng SLA trong khi ứng dụng khách hàng vẫn lỗi do cấu hình, dependency hoặc logic retry.
+An SLA is not equivalent to an internal SLO and does not guarantee an end-to-end application meets its targets. A service can satisfy its SLA while the customer application fails due to misconfiguration, dependencies, or retry bugs.
 
-### 4.4. Tài liệu vận hành và thay đổi
+### 4.4. Operational and change documentation
 
-Các bằng chứng khác có thể gồm:
+Additional evidence may include:
 
-- Service health dashboard và lịch sử sự cố.
-- Release notes và thông báo deprecation.
-- Lịch bảo trì và thông báo patch.
-- Hướng dẫn migration.
-- Hướng dẫn giới hạn và quota.
-- Báo cáo sự cố hoặc post-incident summary.
-- Thông tin thay đổi API, SDK hoặc behavior.
-- Tài liệu hỗ trợ và ticket nhà cung cấp.
+- Service health dashboards and incident histories.
+- Release notes and deprecation notices.
+- Maintenance schedules and patch notices.
+- Migration guides.
+- Quotas and limits documentation.
+- Incident reports or post-incident summaries.
+- API, SDK, or behavioral change notices.
+- Support docs and provider tickets.
 
-Những tài liệu này cần được đánh giá theo thời điểm và dịch vụ thực tế đang sử dụng. Một trang tài liệu có thể thay đổi mà không giữ nội dung cũ; nên lưu phiên bản hoặc bản chụp có ngày thu thập nếu cần truy vết.
+Evaluate these materials against current dates and exact active services. Online docs can update without keeping historical versions; save dated snapshots when traceability is required.
 
-## 5. Đánh giá phạm vi và độ tin cậy của evidence nhà cung cấp
+## 5. Evaluating scope and trustworthiness of provider evidence
 
-Không phải tài liệu nào có logo hoặc tên tiêu chuẩn cũng phù hợp với yêu cầu cần chứng minh. Cần đánh giá bằng chứng theo nhiều chiều.
+Not every document displaying a logo or standard name fits the requirement being proved. Evaluate evidence across multiple dimensions.
 
-### 5.1. Kiểm tra phạm vi
+### 5.1. Scope verification
 
-- Tên dịch vụ chính xác.
-- Region hoặc location được bao gồm.
-- Service tier, edition hoặc feature đang dùng.
-- Mô hình deployment.
-- Phạm vi tổ chức hoặc pháp nhân.
-- Subprocessor có liên quan.
-- Loại dữ liệu và use case.
-- Khoảng thời gian được đánh giá.
+- Exact service name.
+- Included regions or locations.
+- Active service tier, edition, or features.
+- Deployment model.
+- Organizational or legal entity scope.
+- Involved subprocessors.
+- Data types and use cases.
+- Evaluated timeframe.
 
-Nếu dịch vụ được triển khai ở một region chưa nằm trong báo cáo, không thể tự động áp dụng kết luận của region khác.
+If a service runs in a region excluded from a report, conclusions from another region cannot automatically be transferred.
 
-### 5.2. Kiểm tra thời gian và độ mới
+### 5.2. Timing and freshness checks
 
-Ghi:
+Record:
 
-- Ngày phát hành tài liệu.
-- Kỳ đánh giá hoặc kỳ báo cáo.
-- Ngày hết hạn chứng nhận nếu có.
-- Ngày nhà cung cấp cập nhật tài liệu.
-- Ngày nhóm tải hoặc xác minh.
-- Sự kiện thay đổi sau ngày tài liệu.
+- Document publication date.
+- Assessment or reporting period.
+- Certification expiration date, if any.
+- Date the provider last updated the document.
+- Date the team downloaded or verified it.
+- Changes occurring after the document date.
 
-Một báo cáo có kỳ đánh giá đã kết thúc nhiều tháng trước vẫn có thể hữu ích, nhưng cần xác nhận không có thay đổi trọng yếu và có bằng chứng bổ sung cho khoảng thời gian chưa được bao phủ.
+A report whose evaluation period ended months ago may still remain useful, provided no material changes occurred and supplemental evidence covers the interim gap.
 
-### 5.3. Kiểm tra loại bằng chứng
+### 5.3. Checking evidence types
 
-| Loại | Có thể hỗ trợ điều gì | Không tự chứng minh điều gì |
+| Type | What it can substantiate | What it does not prove alone |
 |---|---|---|
-| Chứng nhận | Hệ thống quản lý hoặc phạm vi kiểm soát đã được đánh giá theo tiêu chuẩn. | Cấu hình tài khoản khách hàng đúng. |
-| Báo cáo kiểm toán | Thiết kế/vận hành kiểm soát trong kỳ và phạm vi cụ thể. | Mọi kiểm soát khách hàng đã thực hiện. |
-| SLA | Cam kết dịch vụ theo định nghĩa và điều kiện. | Ứng dụng end-to-end đáp ứng SLO. |
-| Kiến trúc dịch vụ | Cách dịch vụ được thiết kế và giới hạn. | Cấu hình triển khai thực tế không sai. |
-| Service status | Tình trạng dịch vụ được nhà cung cấp công bố. | Tất cả request của khách hàng đều thành công. |
-| Release note | Thay đổi được công bố. | Không có tác động ngoài những gì được mô tả. |
-| Support ticket | Nhà cung cấp đã nhận và xử lý một vấn đề cụ thể. | Nguyên nhân gốc đã được loại bỏ trong mọi region. |
+| Certification | Management system or control scope evaluated against a standard | Customer account is configured accurately |
+| Audit report | Control design/operation within a specific period and scope | Customer implemented all required controls |
+| SLA | Service commitment under defined terms and conditions | End-to-end application meets SLOs |
+| Service architecture | How the service is designed and constrained | Live deployment config is free of errors |
+| Service status | Provider-reported service condition | Every customer request succeeded |
+| Release notes | Announced changes | Zero impact outside documented items |
+| Support tickets | Provider acknowledged and handled a specific issue | Root cause is eliminated across all regions |
 
-### 5.4. Đọc ngoại lệ và complementary user entity controls
+### 5.4. Reading exceptions and complementary user entity controls
 
-Một số báo cáo assurance nêu kiểm soát mà khách hàng phải thực hiện. Ví dụ, nhà cung cấp có thể cung cấp encryption capability nhưng khách hàng phải bật tính năng, quản lý key và giới hạn quyền. Các kiểm soát này thường được mô tả như trách nhiệm hoặc kiểm soát bổ sung của tổ chức sử dụng dịch vụ.
+Assurance reports often list controls the customer must execute. For example, a provider may supply encryption capabilities while requiring the customer to turn them on, manage keys, and restrict permissions. These are commonly framed as complementary user entity controls.
 
-Không được bỏ qua phần ngoại lệ hoặc giả định. Nếu báo cáo nói kiểm soát của khách hàng là cần thiết, phải có bằng chứng nội bộ cho thấy kiểm soát đó đã được triển khai và vận hành.
+Never skip exceptions or assumptions. If a report states customer controls are necessary, obtain internal evidence showing those controls are implemented and operating.
 
-### 5.5. Phân loại kết quả đánh giá
+### 5.5. Classifying evaluation outcomes
 
-Có thể dùng:
+Consider:
 
-- **Sufficient:** bằng chứng đúng phạm vi, còn hiệu lực và hỗ trợ yêu cầu.
-- **Partially sufficient:** hỗ trợ một phần, còn thiếu phạm vi hoặc bằng chứng bổ sung.
-- **Out of scope:** tài liệu không bao phủ dịch vụ hoặc region liên quan.
-- **Stale:** quá cũ hoặc không phản ánh trạng thái hiện tại.
-- **Inconclusive:** không đủ thông tin để đánh giá.
-- **Not available:** nhà cung cấp không cung cấp loại bằng chứng cần thiết.
+- **Sufficient:** evidence matches scope, remains valid, and supports the requirement.
+- **Partially sufficient:** supports part of the requirement; missing scope or supplemental evidence.
+- **Out of scope:** document does not cover the relevant service or region.
+- **Stale:** outdated or no longer reflects current state.
+- **Inconclusive:** insufficient information to evaluate.
+- **Not available:** provider does not supply the required evidence type.
 
-Mỗi trạng thái cần có lý do, owner và hành động tiếp theo. Không coi Not available là pass.
+Every status needs a rationale, owner, and next action. Never treat “Not available” as passing.
 
-## 6. Bằng chứng phía khách hàng
+## 6. Customer-side evidence
 
-Nhà cung cấp không thể chứng minh thay khách hàng rằng tài khoản, network, dữ liệu và ứng dụng đã được cấu hình đúng. Vì vậy, nhóm cần thu thập bằng chứng từ môi trường và quy trình của chính mình.
+Providers cannot prove on the customer's behalf that accounts, networks, data, and applications are properly configured. Teams must collect evidence from their own environments and processes.
 
-### 6.1. Bằng chứng cấu hình
+### 6.1. Configuration evidence
 
-Có thể gồm:
+May include:
 
-- Infrastructure-as-code và kết quả plan/apply.
-- Export cấu hình dịch vụ.
-- IAM policy và role binding.
-- Network security rule, route và private endpoint.
-- Encryption setting và key policy.
-- Backup retention, replication và lifecycle rule.
+- Infrastructure-as-code and plan/apply outputs.
+- Service configuration exports.
+- IAM policies and role bindings.
+- Network security rules, routes, and private endpoints.
+- Encryption settings and key policies.
+- Backup retention, replication, and lifecycle rules.
 - Audit logging configuration.
-- Quota, autoscaling và service limit.
-- Policy về public access và data sharing.
+- Quotas, autoscaling, and service limits.
+- Public access and data-sharing policies.
 
-Nên lưu snapshot có timestamp, environment, account/project ID đã được kiểm soát và commit cấu hình. Cấu hình mong muốn trong code không tự chứng minh cấu hình thực tế đã được áp dụng; cần xác minh trạng thái deployed hoặc drift.
+Save snapshots with timestamps, environments, controlled account/project IDs, and configuration commits. Intended configuration in code does not prove actual deployed state; verify live settings or drift.
 
-### 6.2. Bằng chứng audit và vận hành
+### 6.2. Audit and operational evidence
 
-- Audit event cho thay đổi quyền hoặc cấu hình.
-- Deployment log và change record.
-- Access review và approval.
-- Backup job status.
-- Restore exercise result.
-- Failover event và recovery timing.
-- Metric, log, trace và alert history.
-- Incident record và postmortem.
-- Bằng chứng xử lý thông báo nhà cung cấp.
+- Audit events for permission or configuration changes.
+- Deployment logs and change records.
+- Access reviews and approvals.
+- Backup job statuses.
+- Restore exercise outcomes.
+- Failover events and recovery timings.
+- Metrics, logs, traces, and alert histories.
+- Incident records and postmortems.
+- Evidence of handling provider notices.
 
-Cần biết nguồn, thời gian đồng bộ, retention và quyền truy cập. Nếu logging không bật hoặc dữ liệu đã hết hạn, đó là khoảng trống bằng chứng cần ghi nhận.
+Track sources, clock synchronization, retention, and access controls. Missing logging or expired data constitutes an evidence gap to document.
 
-### 6.3. Bằng chứng kiểm soát quy trình
+### 6.3. Process control evidence
 
-- Review và approval cho thay đổi hạ tầng.
-- Quy trình cấp và thu hồi quyền.
-- Kiểm tra định kỳ cấu hình.
+- Reviews and approvals for infrastructure changes.
+- Provisioning and revocation workflows.
+- Periodic configuration checks.
 - Access recertification.
-- Quy trình xử lý vulnerability.
-- Runbook và diễn tập.
-- Hồ sơ đánh giá rủi ro nhà cung cấp.
-- Hợp đồng, phụ lục bảo mật và quy trình thông báo sự cố.
+- Vulnerability handling procedures.
+- Runbooks and drills.
+- Vendor risk assessment records.
+- Contracts, security addenda, and incident notification procedures.
 
-Một policy viết trên tài liệu chỉ chứng minh quy định đã được mô tả. Để chứng minh vận hành, cần có mẫu hồ sơ thực hiện, log hoặc kết quả kiểm tra.
+Written policies prove only that rules exist on paper. Operational proof requires sample execution records, logs, or check results.
 
-## 7. Kiểm thử hành vi của dịch vụ managed
+## 7. Behavioral testing of managed services
 
-Tài liệu nhà cung cấp không thay thế kiểm thử cách ứng dụng sử dụng dịch vụ. Cần kiểm tra các hành vi quan sát được tại ranh giới dịch vụ.
+Provider documentation does not replace testing how the application uses the service. Test observable behaviors at service boundaries.
 
-### 7.1. Database managed
+### 7.1. Managed databases
 
-Các mục tiêu có thể gồm:
+Objectives may include:
 
-- Kết nối bằng danh tính và quyền tối thiểu.
-- Truy vấn và transaction đúng trong điều kiện bình thường.
-- Hành vi khi connection timeout hoặc pool cạn.
-- Retry và xử lý lỗi transient.
-- Backup và point-in-time restore.
-- Migration và tương thích schema.
-- HA/failover trong phạm vi được phép.
-- Encryption và quyền truy cập key.
-- Audit event cho truy cập hoặc thay đổi quan trọng.
+- Connecting with least-privilege identity and permissions.
+- Accurate queries and transactions under normal conditions.
+- Behavior when connections time out or pools exhaust.
+- Retries and handling of transient errors.
+- Backups and point-in-time restores.
+- Migrations and schema compatibility.
+- HA/failover within permitted bounds.
+- Encryption and key access permissions.
+- Audit events for critical accesses or changes.
 
-Cần ghi loại instance/tier, phiên bản engine, region, cấu hình HA, backup retention và giới hạn connection. Không thực hiện thử nghiệm phá hủy trên dịch vụ production nếu không có kế hoạch và phê duyệt riêng.
+Record instance/tier type, engine version, region, HA configuration, backup retention, and connection limits. Do not run destructive tests against production services without dedicated plans and approvals.
 
 ### 7.2. Object storage
 
-Kiểm tra:
+Verify:
 
-- Bucket/container không public ngoài ý muốn.
-- IAM và policy giới hạn đúng principal.
-- Encryption và key access.
-- Versioning, retention và lifecycle.
-- Upload/download và xử lý object lớn.
-- Multipart upload và thao tác bị gián đoạn.
-- Replication và khả năng truy cập bản sao.
-- Delete, recovery và retention lock nếu có.
-- Audit log cho hành động nhạy cảm.
+- Buckets/containers are not unintentionally public.
+- IAM and policies restrict access to exact principals.
+- Encryption and key access.
+- Versioning, retention, and lifecycle rules.
+- Uploads/downloads and large object handling.
+- Multipart uploads and interrupted transfers.
+- Replication and accessibility of replicas.
+- Deletions, recovery, and retention locks if applicable.
+- Audit logs for sensitive actions.
 
-Cần phân biệt object đã được upload thành công với object có thể được phục hồi sau khi xóa hoặc lỗi vùng. Những mục tiêu đó cần bằng chứng riêng.
+Distinguish successfully uploading an object from being able to recover it after deletion or regional failure. Those goals need separate evidence.
 
-### 7.3. Message queue và event service
+### 7.3. Message queues and event services
 
-Kiểm tra:
+Verify:
 
-- Publish/consume theo contract.
-- Acknowledgement và redelivery.
-- Duplicate delivery và idempotent processing.
-- Ordering trong phạm vi được cam kết.
-- Retry, dead-letter queue và poison message.
-- Consumer lag và back-pressure.
-- Quota, retention và message expiry.
-- Khả năng xử lý khi broker tạm thời không sẵn sàng.
+- Publish/consume adherence to contracts.
+- Acknowledgements and redelivery.
+- Duplicate delivery and idempotent processing.
+- Ordering within guaranteed bounds.
+- Retries, dead-letter queues, and poison messages.
+- Consumer lag and back-pressure.
+- Quotas, retention, and message expiration.
+- Handling when the broker is transiently unavailable.
 
-Không giả định mọi managed queue cung cấp exactly-once end-to-end. Cần đọc guarantee của dịch vụ và xác minh ứng dụng xử lý duplicate, ordering và retry đúng theo mô hình thực tế.
+Never assume every managed queue delivers end-to-end exactly once. Read the service guarantees and confirm the application handles duplicates, ordering, and retries per the actual model.
 
-### 7.4. Identity và access service
+### 7.4. Identity and access services
 
-Kiểm tra:
+Verify:
 
-- Authentication và federation.
-- Role mapping và quyền theo tenant.
-- Token lifetime, audience, issuer và rotation.
-- Thu hồi phiên hoặc quyền.
-- MFA hoặc policy bắt buộc.
-- Audit log cho thay đổi role và đăng nhập.
-- Hành vi khi identity provider không sẵn sàng.
-- Quyền của workload identity và service account.
+- Authentication and federation.
+- Role mapping and per-tenant permissions.
+- Token lifetime, audience, issuer, and rotation.
+- Session or permission revocation.
+- MFA or mandatory policies.
+- Audit logs for role changes and logins.
+- Behavior when the identity provider is unavailable.
+- Permissions of workload identities and service accounts.
 
-Bằng chứng từ nhà cung cấp về tính năng IAM không chứng minh policy khách hàng đã áp dụng đúng. Cần kết hợp export policy, negative test và audit event.
+Provider evidence regarding IAM features does not prove customer policies are configured accurately. Combine policy exports, negative tests, and audit events.
 
-### 7.5. Managed cache, search và analytics
+### 7.5. Managed caches, search, and analytics
 
-Tùy dịch vụ, kiểm tra:
+Depending on the service, check:
 
-- Cache eviction, TTL và invalidation.
-- Hành vi khi cache miss hoặc cache unavailable.
-- Search index consistency và reindex.
-- Data ingestion delay và duplicate.
-- Query limit, quota và throttling.
-- Backup/snapshot và restore.
-- Access control và encryption.
-- Khả năng phục hồi khi node hoặc partition thay đổi.
+- Cache eviction, TTL, and invalidation.
+- Behavior on cache misses or unavailability.
+- Search index consistency and reindexing.
+- Data ingestion delay and duplicates.
+- Query limits, quotas, and throttling.
+- Backups/snapshots and restores.
+- Access control and encryption.
+- Recovery when nodes or partitions shift.
 
-Mục tiêu cần dựa trên guarantee được nhà cung cấp công bố và rủi ro ứng dụng. Không áp đặt một giả định chung cho mọi sản phẩm managed.
+Base targets on provider-published guarantees and application risk. Avoid applying generic assumptions across every managed product.
 
-## 8. Bằng chứng về bảo mật và quyền riêng tư
+## 8. Security and privacy evidence
 
-Dịch vụ managed có thể cung cấp nhiều kiểm soát bảo mật, nhưng nhóm cần xác minh cách chúng được cấu hình và dùng trong kiến trúc cụ thể.
+Managed services offer numerous security controls, yet teams must verify how they are configured and used within the specific architecture.
 
-### 8.1. Identity và quyền truy cập
+### 8.1. Identity and access permissions
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Role/policy export.
-- Danh sách principal và service identity.
-- Access review và approval.
-- Audit log về cấp, sửa và thu hồi quyền.
-- Negative test chứng minh truy cập trái phép bị từ chối.
-- Bằng chứng sử dụng quyền tối thiểu.
-- Kiểm tra tài khoản đặc quyền và break-glass.
+- Role/policy exports.
+- Lists of principals and service identities.
+- Access reviews and approvals.
+- Audit logs for granting, modifying, and revoking access.
+- Negative tests proving unauthorized access is denied.
+- Evidence of least privilege usage.
+- Checks on privileged and break-glass accounts.
 
-Cần xem xét cả quyền control plane lẫn data plane. Một người không có quyền thay đổi cấu hình vẫn có thể có quyền đọc dữ liệu, hoặc ngược lại.
+Inspect both control-plane and data-plane permissions. Someone lacking permission to change config may still hold permission to read data, or vice versa.
 
-### 8.2. Encryption và key management
+### 8.2. Encryption and key management
 
-Kiểm tra:
+Verify:
 
-- Encryption at rest và in transit.
-- Loại key và owner.
-- Key policy, grant và rotation.
-- Quy trình revoke hoặc disable key.
-- Hành vi khi key không khả dụng.
-- Audit log về sử dụng key.
-- Phạm vi dịch vụ và loại dữ liệu được mã hóa.
+- Encryption at rest and in transit.
+- Key types and owners.
+- Key policies, grants, and rotation.
+- Procedures to revoke or disable keys.
+- Behavior when keys become unavailable.
+- Audit logs of key usage.
+- Scope of services and data types encrypted.
 
-Không chỉ dựa vào tuyên bố “dịch vụ hỗ trợ encryption”. Cần bằng chứng tính năng đang bật, key phù hợp và ứng dụng không tạo đường truy cập ngoài kiểm soát.
+Do not rely merely on statements that “the service supports encryption.” Obtain evidence that encryption is enabled, appropriate keys are used, and the application creates no uncontrolled access paths.
 
-### 8.3. Data residency, retention và deletion
+### 8.3. Data residency, retention, and deletion
 
-Cần xác minh:
+Confirm:
 
-- Region lưu dữ liệu chính và bản sao.
-- Dữ liệu backup hoặc log có thể được lưu ở đâu.
-- Subprocessor liên quan.
-- Retention period và lifecycle policy.
-- Quy trình xóa dữ liệu và thời gian hoàn tất.
-- Cách xử lý dữ liệu trong snapshot, backup và replica.
-- Nghĩa vụ thông báo khi vị trí lưu trữ thay đổi.
+- Hosting regions for primary data and replicas.
+- Where backups or logs may reside.
+- Involved subprocessors.
+- Retention periods and lifecycle policies.
+- Data deletion workflows and completion timelines.
+- How data inside snapshots, backups, and replicas is handled.
+- Notification obligations if storage locations change.
 
-Một cấu hình region cho workload không tự chứng minh mọi bản sao, log và backup đều nằm cùng region. Cần xem tài liệu dịch vụ và điều khoản cụ thể.
+Setting a region on the primary workload does not prove all replicas, logs, and backups stay in that region. Consult service docs and exact terms.
 
-### 8.4. Vulnerability và patching
+### 8.4. Vulnerability management and patching
 
-Nhà cung cấp có thể quản lý patch của nền tảng, nhưng khách hàng vẫn phải quản lý runtime, thư viện, cấu hình và phần ứng dụng thuộc phạm vi của mình. Cần ghi:
+Providers may patch underlying platform layers, yet customers remain responsible for runtimes, libraries, configurations, and application components within their scope. Record:
 
-- Phần nào được provider patch.
-- Cách nhận thông báo bảo trì hoặc vulnerability.
-- Mốc thời gian và SLA xử lý nếu có.
-- Khách hàng có quyền chọn maintenance window không.
-- Cách kiểm tra phiên bản sau patch.
-- Test tương thích và rollback plan.
-- Các thành phần vẫn thuộc trách nhiệm khách hàng.
+- What the provider patches.
+- How maintenance or vulnerability advisories arrive.
+- Remediation timelines and SLAs if any.
+- Whether customers can choose maintenance windows.
+- How versions are verified post-patch.
+- Compatibility tests and rollback plans.
+- Components remaining under customer responsibility.
 
-Không suy ra rằng managed service không cần vulnerability review chỉ vì nhà cung cấp quản lý hệ điều hành.
+Never conclude managed services require no vulnerability reviews solely because the provider manages the OS.
 
-## 9. Bằng chứng về khả dụng, độ bền và phục hồi
+## 9. Availability, durability, and recovery evidence
 
-Khả dụng của một dịch vụ managed không đồng nghĩa ứng dụng end-to-end luôn sẵn sàng. Cần đánh giá cả cam kết provider và khả năng hệ thống khách hàng xử lý sự cố.
+Availability of a managed service does not guarantee the end-to-end application stays available. Evaluate both provider commitments and the customer system's fault handling.
 
 ### 9.1. Availability
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- SLA và service commitment.
-- Lịch sử service health.
-- Metric availability phía khách hàng.
-- Error rate, timeout và dependency latency.
-- Cấu hình HA và failover.
-- Kiểm tra retry, circuit breaker và graceful degradation.
-- Kết quả smoke test sau failover.
+- SLAs and service commitments.
+- Service health histories.
+- Customer-side availability metrics.
+- Error rates, timeouts, and dependency latency.
+- HA and failover configurations.
+- Verification of retries, circuit breakers, and graceful degradation.
+- Smoke test results post-failover.
 
-Cần định nghĩa availability theo trải nghiệm người dùng hoặc giao dịch, không chỉ trạng thái control plane của dịch vụ.
+Define availability around user experience or transactions, not merely service control-plane status.
 
-### 9.2. Durability và integrity
+### 9.2. Durability and integrity
 
-Đối với dữ liệu, cần phân biệt:
+For data, distinguish:
 
-- Dịch vụ cam kết độ bền lưu trữ.
-- Ứng dụng ghi đúng dữ liệu.
-- Dữ liệu không bị ghi trùng hoặc ghi sai.
-- Replica nhất quán theo mức dịch vụ cung cấp.
-- Backup có thể khôi phục.
-- Người dùng có thể truy cập dữ liệu sau phục hồi.
+- Provider storage durability commitment.
+- Application writing accurate data.
+- Preventing duplicate or corrupt writes.
+- Replica consistency per service tier.
+- Restorability of backups.
+- User accessibility to data after recovery.
 
-Bằng chứng durability của provider không thay thế đối soát nghiệp vụ hoặc restore exercise của khách hàng.
+Provider durability evidence does not replace customer business reconciliation or restore exercises.
 
-### 9.3. Backup và restore
+### 9.3. Backup and restore
 
-Một kế hoạch bằng chứng nên bao gồm:
+An evidence plan should include:
 
-- Backup policy và retention.
-- Trạng thái job và tỷ lệ hoàn tất.
-- Phạm vi database, bucket hoặc volume.
-- Mã định danh snapshot và thời điểm tạo.
-- Kết quả restore vào môi trường an toàn.
-- Thời gian khôi phục thực tế.
-- Đối soát số bản ghi, checksum hoặc bất biến nghiệp vụ.
-- Quyền và người thực hiện.
-- Lỗi hoặc giới hạn phát hiện được.
+- Backup policies and retention.
+- Job status and completion rates.
+- Scope of databases, buckets, or volumes.
+- Snapshot IDs and creation timestamps.
+- Restore results into a safe environment.
+- Measured actual recovery duration.
+- Reconciliation of record counts, checksums, or business invariants.
+- Permissions and executor identity.
+- Discovered errors or limitations.
 
-Chỉ có trạng thái backup success không chứng minh restore thành công. Cần kiểm tra khôi phục định kỳ theo RPO/RTO và mục tiêu rủi ro.
+A “backup succeeded” status alone does not prove restores succeed. Test recovery periodically against RPO/RTO and risk targets.
 
-### 9.4. Failover và disaster recovery
+### 9.4. Failover and disaster recovery
 
-Cần xác định:
+Clarify:
 
-- Mô hình multi-zone hoặc multi-region.
-- Phạm vi thành phần được replicate.
-- RPO/RTO mục tiêu.
-- Cách kích hoạt failover.
-- Phụ thuộc identity, DNS, network và key.
-- Dữ liệu có thể bị mất hoặc trễ.
-- Cách xác minh ứng dụng sau chuyển vùng.
-- Cách failback và đồng bộ lại.
-- Người có quyền quyết định và thông báo.
+- Multi-zone or multi-region architecture.
+- Scope of replicated components.
+- Target RPO/RTO.
+- Failover trigger mechanisms.
+- Dependencies on identity, DNS, networking, and keys.
+- Potential data loss or lag.
+- Application verification post-failover.
+- Failback and resynchronization procedures.
+- Decision authority and communication plans.
 
-Một kiến trúc được quảng bá là multi-region không tự chứng minh failover hoạt động đúng. Cần có diễn tập và kết quả đo được.
+An architecture marketed as multi-region does not prove failover works properly. Rehearsals and measured outcomes are necessary.
 
-## 10. Kiểm thử và thu thập bằng chứng an toàn
+## 10. Safe testing and evidence collection
 
-Các dịch vụ managed thường dùng chung hạ tầng với khách hàng khác. Kiểm thử cần tôn trọng giới hạn dịch vụ và không tạo tác động ngoài phạm vi được phép.
+Managed services often run on infrastructure shared with other customers. Testing must respect service limits and avoid unintended blast radius.
 
-### 10.1. Phân loại hoạt động kiểm thử
+### 10.1. Classifying test activities
 
-- **Configuration verification:** kiểm tra cấu hình, policy và trạng thái dịch vụ.
-- **Functional integration:** kiểm tra hành vi ứng dụng qua API của dịch vụ.
-- **Negative/security testing:** xác minh quyền trái phép bị từ chối.
-- **Resilience testing:** kiểm tra timeout, retry, failover và dependency loss.
-- **Performance testing:** đo latency, throughput, quota và throttling.
-- **Recovery testing:** restore backup, đối soát và xác minh RPO/RTO.
+- **Configuration verification:** checking settings, policies, and service states.
+- **Functional integration:** verifying application behavior across service APIs.
+- **Negative/security testing:** confirming unauthorized access is rejected.
+- **Resilience testing:** testing timeouts, retries, failover, and dependency loss.
+- **Performance testing:** measuring latency, throughput, quotas, and throttling.
+- **Recovery testing:** restoring backups, reconciling data, and verifying RPO/RTO.
 
-### 10.2. Kiểm soát trước khi thử nghiệm
+### 10.2. Controls before testing
 
-Trước hoạt động có thể gây tải hoặc gián đoạn, cần:
+Before activities that generate load or disruption:
 
-- Xác nhận phạm vi và môi trường.
-- Kiểm tra điều khoản và chính sách acceptable use.
-- Xác định quota, rate limit và chi phí.
-- Dùng dữ liệu tổng hợp hoặc dữ liệu được phê duyệt.
-- Có cửa sổ thử nghiệm và owner trực.
-- Chuẩn bị rollback và dừng khẩn cấp.
-- Thông báo các nhóm phụ thuộc.
-- Ghi lại baseline trước thử nghiệm.
+- Confirm scope and environment.
+- Review terms and acceptable-use policies.
+- Check quotas, rate limits, and costs.
+- Use synthetic or approved datasets.
+- Schedule a test window with an on-duty owner.
+- Prepare rollback and emergency stop procedures.
+- Notify dependent teams.
+- Capture pre-test baselines.
 
-Không chạy stress, chaos hoặc failover test trên dịch vụ production nếu chưa có phê duyệt và kế hoạch kiểm soát tác động.
+Never run stress, chaos, or failover tests on production services without explicit approval and impact controls.
 
-### 10.3. Lưu kết quả có thể tái lập
+### 10.3. Preserving reproducible results
 
-Mỗi lần kiểm thử nên ghi:
+Each test run should record:
 
-- Test ID và mục tiêu.
-- Service, region, tier và account/project scope.
-- Build, commit và artifact.
-- Environment và cấu hình.
-- Thời điểm và workload.
-- Data set hoặc seed.
-- Kết quả, log, trace và metric.
-- Bằng chứng provider nếu có.
-- Owner, người review và giới hạn.
-- Defect hoặc incident phát sinh.
+- Test ID and objective.
+- Service, region, tier, and account/project scope.
+- Build, commit, and artifact.
+- Environment and configuration.
+- Timestamp and workload.
+- Dataset or seed.
+- Results, logs, traces, and metrics.
+- Provider evidence if applicable.
+- Owner, reviewer, and limitations.
+- Resulting defects or incidents.
 
-## 11. Đánh giá thay đổi và thông báo của nhà cung cấp
+## 11. Reviewing provider changes and notices
 
-Dịch vụ managed có thể thay đổi phiên bản, API, behavior, quota, region availability hoặc maintenance schedule mà khách hàng không trực tiếp triển khai. Nhóm cần quy trình theo dõi và đánh giá tác động.
+Managed services can change versions, APIs, behavior, quotas, regional availability, or maintenance schedules without direct customer deployment. Teams need a process to monitor and evaluate impact.
 
-### 11.1. Các loại thay đổi cần theo dõi
+### 11.1. Types of changes to monitor
 
-- Deprecation hoặc end-of-life.
-- Thay đổi API, SDK hoặc protocol.
-- Thay đổi mặc định về bảo mật.
-- Patch, maintenance và engine upgrade.
-- Thay đổi quota, rate limit hoặc pricing tier.
-- Thay đổi SLA hoặc service commitment.
-- Mở hoặc đóng region/zone.
-- Thay đổi subprocessor hoặc data residency.
-- Sự cố và advisory bảo mật.
-- Thay đổi logging, metric hoặc audit event.
+- Deprecations or end-of-life notices.
+- API, SDK, or protocol changes.
+- Changes to security defaults.
+- Patches, maintenance, and engine upgrades.
+- Quota, rate limit, or pricing tier shifts.
+- SLA or service commitment revisions.
+- Region/zone launches or retirements.
+- Subprocessor or data residency changes.
+- Incidents and security advisories.
+- Logging, metric, or audit event changes.
 
-### 11.2. Quy trình xử lý thông báo
+### 11.2. Notice-handling workflow
 
-1. Nhận thông báo từ kênh chính thức.
-2. Xác định dịch vụ, region, tier và workload bị ảnh hưởng.
-3. Liên kết với requirement, risk và test liên quan.
-4. Đánh giá thời điểm và mức độ tác động.
-5. Chỉ định owner kỹ thuật và người quyết định.
-6. Lập kế hoạch thử nghiệm, migration hoặc cấu hình.
-7. Thu thập evidence trước và sau thay đổi.
-8. Cập nhật tài liệu, runbook và risk record.
-9. Theo dõi sau khi thay đổi có hiệu lực.
+1. Receive notices via official channels.
+2. Identify affected services, regions, tiers, and workloads.
+3. Link to relevant requirements, risks, and tests.
+4. Assess timing and impact severity.
+5. Assign technical owner and decision maker.
+6. Plan testing, migration, or configuration updates.
+7. Gather pre- and post-change evidence.
+8. Update docs, runbooks, and risk records.
+9. Monitor once changes take effect.
 
-### 11.3. Không coi thông báo provider là xác minh hoàn tất
+### 11.3. Never treat a provider notice as completed verification
 
-Thông báo cho biết nhà cung cấp dự kiến thay đổi hoặc đã thay đổi. Khách hàng vẫn cần xác minh ứng dụng, integration, dữ liệu và cấu hình của mình. Nếu thay đổi không ảnh hưởng workload, cần ghi căn cứ đánh giá thay vì bỏ qua thông báo.
+Notices indicate planned or enacted provider changes. Customers still must verify their own applications, integrations, data, and configurations. If a change does not impact a workload, document the assessment rationale rather than silently ignoring the notice.
 
-## 12. Ma trận quản lý bằng chứng
+## 12. Evidence management matrix
 
-Ma trận giúp liên kết yêu cầu với nguồn bằng chứng, owner, tần suất và tiêu chí đánh giá.
+A matrix links requirements to evidence sources, owners, frequencies, and evaluation criteria.
 
-### 12.1. Mẫu ma trận
+### 12.1. Matrix template
 
 ~~~text
 Evidence ID:
@@ -627,217 +627,217 @@ Storage location / access classification:
 Next review date:
 ~~~
 
-### 12.2. Ví dụ ma trận
+### 12.2. Matrix examples
 
-| Yêu cầu/rủi ro | Dịch vụ | Bằng chứng provider | Bằng chứng khách hàng | Owner |
+| Requirement/risk | Service | Provider evidence | Customer evidence | Owner |
 |---|---|---|---|---|
-| Database chỉ truy cập từ workload được phép | Managed database | Tài liệu IAM/network capability và assurance scope. | IAM export, network rule, audit event, negative integration test. | Platform Owner và Data Owner. |
-| Dữ liệu được mã hóa | Object storage | Tài liệu encryption và key service. | Bucket configuration, key policy, audit log, test truy cập. | Security Owner. |
-| Có thể phục hồi dữ liệu trong RTO | Database | Backup/restore capability, service commitment. | Restore exercise, thời gian thực tế, data reconciliation. | Database/Service Owner. |
-| Message được xử lý an toàn khi redelivery | Managed queue | Delivery semantics, retention và quota documentation. | Duplicate delivery test, idempotency test, DLQ evidence. | Application Owner. |
-| Có thể điều tra thay đổi quyền | Identity service | Audit capability và log retention options. | Audit configuration, sample event, access review record. | Identity Owner. |
-| Dịch vụ được duy trì theo cam kết | Cloud platform | SLA và service health report. | Customer SLI, incident history và dependency dashboard. | SRE/Service Owner. |
+| Database accessible only by authorized workloads | Managed database | IAM/network capability docs and assurance scope | IAM exports, network rules, audit events, negative integration tests | Platform Owner and Data Owner |
+| Data is encrypted | Object storage | Encryption and key service documentation | Bucket configuration, key policies, audit logs, access tests | Security Owner |
+| Data recoverable within RTO | Database | Backup/restore capability, service commitment | Restore exercise, actual duration, data reconciliation | Database/Service Owner |
+| Messages handled safely on redelivery | Managed queue | Delivery semantics, retention, and quota docs | Duplicate delivery tests, idempotency tests, DLQ evidence | Application Owner |
+| Permission changes can be investigated | Identity service | Audit capability and log retention options | Audit config, sample events, access review records | Identity Owner |
+| Service operates per commitments | Cloud platform | SLA and service health reports | Customer SLIs, incident history, and dependency dashboards | SRE/Service Owner |
 
-Một hàng có thể cần nhiều bằng chứng. Kết quả chỉ nên được đánh dấu đạt khi toàn bộ điều kiện liên quan được đáp ứng hoặc ngoại lệ đã được người có thẩm quyền chấp nhận.
+One row may require multiple pieces of evidence. Mark an item passing only when all relevant conditions hold or an exception has been approved by authorized personnel.
 
-## 13. Đánh giá khoảng trống bằng chứng
+## 13. Assessing evidence gaps
 
-Không phải mọi rủi ro đều có thể được chứng minh trực tiếp. Một số hoạt động nội bộ của nhà cung cấp chỉ có thể được đánh giá qua assurance report, hợp đồng hoặc bằng chứng gián tiếp.
+Not every risk can be verified directly. Certain internal provider operations can only be evaluated via assurance reports, contracts, or indirect evidence.
 
-### 13.1. Các dạng khoảng trống
+### 13.1. Types of gaps
 
-- Nhà cung cấp không công bố chi tiết nội bộ.
-- Báo cáo assurance không bao phủ region hoặc tier đang dùng.
-- Tài liệu hết kỳ hoặc chưa có bản mới.
-- Không có log phía khách hàng cho sự kiện cần điều tra.
-- Backup có trạng thái thành công nhưng chưa từng restore.
-- SLA có nhưng chưa đo SLI end-to-end.
-- Không thể thử failover do giới hạn dịch vụ hoặc chi phí.
-- Không rõ ai chịu trách nhiệm cho một control.
-- Thông báo provider chưa được đánh giá tác động.
-- Evidence được lưu nhưng không truy xuất được hoặc thiếu quyền.
+- Provider does not disclose internal details.
+- Assurance report omits the active region or tier.
+- Document is expired or lacks a current edition.
+- Customer-side logs are missing for investigable events.
+- Backups show success yet have never been restored.
+- SLAs exist yet end-to-end SLIs are unmeasured.
+- Failover cannot be tested due to service limits or cost.
+- Control ownership is unclear.
+- Provider notices lack impact assessments.
+- Evidence is stored yet irretrievable or inaccessible due to permissions.
 
-### 13.2. Cách xử lý khoảng trống
+### 13.2. Addressing gaps
 
-Có thể:
+Options include:
 
-- Yêu cầu nhà cung cấp cung cấp tài liệu hoặc xác nhận chính thức.
-- Bổ sung bằng chứng từ cấu hình và audit log phía khách hàng.
-- Thiết kế test hành vi ở ranh giới dịch vụ.
-- Tăng cường giám sát và cảnh báo.
-- Thực hiện restore hoặc failover exercise trong môi trường phù hợp.
-- Chọn dịch vụ hoặc tier có assurance phù hợp hơn.
-- Giảm phạm vi sử dụng hoặc áp dụng biện pháp kiểm soát bổ sung.
-- Ghi nhận rủi ro còn lại và yêu cầu người có thẩm quyền chấp nhận.
+- Requesting formal documentation or confirmations from the provider.
+- Adding evidence from customer-side configs and audit logs.
+- Designing behavioral tests at service boundaries.
+- Strengthening monitoring and alerting.
+- Executing restore or failover exercises in suitable environments.
+- Selecting services or tiers offering stronger assurance.
+- Narrowing usage scope or adding compensating controls.
+- Recording residual risk and obtaining authorized acceptance.
 
-Không nên biến “không thể kiểm tra” thành “đạt”. Cần ghi rõ mức tin cậy và quyết định đối với khoảng trống.
+Never turn “cannot test” into “pass.” Document confidence levels and explicit gap decisions.
 
-### 13.3. Phân biệt bằng chứng gián tiếp và trực tiếp
+### 13.3. Distinguishing indirect and direct evidence
 
-Ví dụ, tài liệu nhà cung cấp mô tả backup được mã hóa là bằng chứng về capability hoặc control của provider. Cấu hình backup của tenant là bằng chứng khách hàng đã bật tính năng. Restore test là bằng chứng trực tiếp hơn về khả năng phục hồi dữ liệu cụ thể trong điều kiện đã thử.
+For example, provider docs stating backups are encrypted provide evidence of provider capability or control. Tenant backup configs show the customer enabled the feature. A restore test provides direct evidence that specific data recovers under tested conditions.
 
-Các loại bằng chứng bổ trợ nhau, nhưng không thay thế nhau hoàn toàn.
+Evidence types complement one another, yet never fully substitute for each other.
 
-## 14. Quản lý vòng đời và tính toàn vẹn của evidence
+## 14. Managing evidence lifecycle and integrity
 
-Bằng chứng có thể nhạy cảm, hết hạn hoặc mất liên kết theo thời gian. Cần quản lý như một tài sản có owner và vòng đời.
+Evidence can be sensitive, expire, or lose links over time. Manage it as an owned asset with a defined lifecycle.
 
-### 14.1. Thu thập và lưu trữ
+### 14.1. Collection and storage
 
-Mỗi evidence cần:
+Each piece of evidence needs:
 
-- ID duy nhất.
-- Nguồn chính thức hoặc hệ thống thu thập.
-- Ngày và người thu thập.
-- Phạm vi và kỳ được bao phủ.
-- Phiên bản hoặc digest nếu có.
-- Mô tả cách tạo và mọi biến đổi.
-- Quyền truy cập và phân loại.
-- Retention và ngày rà soát.
-- Liên kết tới requirement, risk và service.
+- Unique ID.
+- Official source or collection system.
+- Collection date and collector.
+- Covered scope and period.
+- Version or digest if available.
+- Description of generation and any transformations.
+- Access permissions and classification.
+- Retention period and review date.
+- Links to requirements, risks, and services.
 
-### 14.2. Bảo vệ thông tin nhạy cảm
+### 14.2. Protecting sensitive information
 
-Báo cáo provider, log cloud và cấu hình có thể chứa thông tin hạn chế. Cần:
+Provider reports, cloud logs, and configs may contain restricted information. Enforce:
 
-- Lưu trong kho được phê duyệt.
-- Giới hạn quyền theo nguyên tắc tối thiểu.
-- Không đưa secret, token hoặc private key vào evidence.
-- Che dữ liệu cá nhân khi không cần thiết.
-- Theo dõi việc tải xuống hoặc chia sẻ nếu chính sách yêu cầu.
-- Hết hạn quyền truy cập khi người dùng không còn nhu cầu.
-- Xóa hoặc archive theo retention policy.
+- Storage in approved repositories.
+- Least-privilege access restrictions.
+- Exclusion of secrets, tokens, or private keys from evidence.
+- Masking personal data when unnecessary.
+- Tracking downloads or sharing if policy mandates.
+- Revoking access when users no longer require it.
+- Deletion or archiving per retention policy.
 
-### 14.3. Lưu phiên bản và dấu vết thay đổi
+### 14.3. Versioning and change trails
 
-Nếu tài liệu provider được cập nhật, không nên ghi đè bản cũ khi bản cũ còn cần cho audit hoặc quyết định lịch sử. Lưu version, ngày tải và kỳ áp dụng. Với cấu hình, giữ liên kết đến commit hoặc snapshot để biết trạng thái nào được đánh giá.
+When provider documents update, avoid overwriting prior versions still needed for audits or historical decisions. Preserve versions, download dates, and effective periods. For configs, maintain links to commits or snapshots to confirm which exact state was evaluated.
 
-Không cần tạo thủ tục pháp chứng phức tạp cho mọi tài liệu. Mức kiểm soát cần tương xứng với tính nhạy cảm, rủi ro và nghĩa vụ tuân thủ.
+Complex forensic ceremonies are unnecessary for every document. Control rigor should match sensitivity, risk, and compliance obligations.
 
-## 15. Trách nhiệm và quản trị bằng chứng
+## 15. Responsibilities and evidence governance
 
-Việc thu thập evidence cần owner rõ ràng. Nhà cung cấp có thể cung cấp tài liệu, nhưng khách hàng chịu trách nhiệm đánh giá sự phù hợp với kiến trúc và rủi ro của mình.
+Evidence collection requires clear ownership. Providers supply materials, yet the customer remains responsible for assessing suitability against its architecture and risks.
 
-### 15.1. Vai trò thường gặp
+### 15.1. Common roles
 
-- **Cloud service owner:** chịu trách nhiệm về lựa chọn, cấu hình và sử dụng dịch vụ.
-- **Platform/SRE owner:** quản lý hạ tầng, network, observability và phục hồi.
-- **Security owner:** đánh giá assurance, identity, encryption và security evidence.
-- **Data owner:** quản lý phân loại, vị trí, retention và phục hồi dữ liệu.
-- **Application owner:** xác minh behavior, integration và xử lý lỗi.
-- **QA/Test owner:** thiết kế test, thu thập kết quả và liên kết evidence.
-- **Vendor/procurement owner:** quản lý hợp đồng, SLA, thông báo và kênh hỗ trợ.
-- **Risk/compliance owner:** đánh giá kiểm soát, khoảng trống và chấp nhận rủi ro.
-- **Release owner:** dùng bằng chứng và risk status để ra quyết định phát hành.
+- **Cloud service owner:** accountable for selecting, configuring, and using the service.
+- **Platform/SRE owner:** manages infrastructure, networking, observability, and recovery.
+- **Security owner:** evaluates assurance, identity, encryption, and security evidence.
+- **Data owner:** manages classification, residency, retention, and data recovery.
+- **Application owner:** verifies behavior, integrations, and error handling.
+- **QA/Test owner:** designs tests, collects outcomes, and links evidence.
+- **Vendor/procurement owner:** manages contracts, SLAs, notices, and support channels.
+- **Risk/compliance owner:** evaluates controls, gaps, and risk acceptance.
+- **Release owner:** uses evidence and risk posture to make release decisions.
 
-### 15.2. RACI minh họa
+### 15.2. Illustrative RACI
 
-| Hoạt động | Cloud/Platform Owner | Security | Data Owner | QA/Test | Vendor Owner | Release/Risk Owner |
+| Activity | Cloud/Platform Owner | Security | Data Owner | QA/Test | Vendor Owner | Release/Risk Owner |
 |---|---|---|---|---|---|---|
-| Xác định dịch vụ và phạm vi | A/R | C | C | C | C | I |
-| Thu thập assurance report | C | C | I | I | A/R | I |
-| Đánh giá phạm vi chứng nhận | C | A/R | C | I | R | I |
-| Xác minh cấu hình cloud | A/R | C | C | C | I | I |
-| Kiểm thử hành vi integration | C | C | C | A/R | I | I |
-| Kiểm tra backup/restore | R | C | A/R | C | I | I |
-| Đánh giá khoảng trống và risk | C | R | R | C | C | A |
-| Chấp nhận ngoại lệ | C | C | C | C | I | A/R |
-| Rà soát evidence định kỳ | R | R | R | R | R | A hoặc người được chỉ định |
+| Define services and scope | A/R | C | C | C | C | I |
+| Collect assurance reports | C | C | I | I | A/R | I |
+| Evaluate certification scope | C | A/R | C | I | R | I |
+| Verify cloud configuration | A/R | C | C | C | I | I |
+| Integration behavior testing | C | C | C | A/R | I | I |
+| Backup/restore testing | R | C | A/R | C | I | I |
+| Assess gaps and risks | C | R | R | C | C | A |
+| Approve exceptions | C | C | C | C | I | A/R |
+| Periodic evidence review | R | R | R | R | R | A or delegate |
 
-Điều chỉnh ma trận theo tổ chức và xác định một người chịu trách nhiệm cuối cùng cho mỗi quyết định. Với hoạt động có nhiều owner chuyên môn, cần có một coordinator.
+Adapt the matrix to the organization and designate one accountable individual per decision. Where activities involve multiple technical owners, assign a coordinator.
 
-### 15.3. Tần suất rà soát
+### 15.3. Review cadence
 
-Có thể rà soát theo:
+Review triggers can follow:
 
-- Chu kỳ định kỳ, chẳng hạn hàng quý hoặc theo kỳ audit.
-- Mỗi release lớn hoặc thay đổi kiến trúc.
-- Khi nhà cung cấp cập nhật SLA, certification hoặc service scope.
-- Khi chuyển region, tier hoặc loại dịch vụ.
-- Sau incident, security advisory hoặc outage.
-- Khi thay đổi data classification hoặc yêu cầu tuân thủ.
-- Khi evidence hết hạn hoặc không còn truy xuất được.
+- Periodic schedules, such as quarterly or per audit cycle.
+- Major releases or architectural changes.
+- Provider updates to SLAs, certifications, or service scopes.
+- Region, tier, or service type migrations.
+- Incidents, security advisories, or outages.
+- Changes in data classification or compliance rules.
+- Expired or irretrievable evidence.
 
-Tần suất cần dựa trên mức rủi ro và tốc độ thay đổi. Không nên giả định một chứng nhận chỉ cần thu thập một lần rồi có giá trị vô thời hạn.
+Cadence should match risk levels and change velocity. Never assume a certification collected once stays valid indefinitely.
 
-## 16. Ví dụ tổng hợp: ứng dụng dùng database, object storage và queue managed
+## 16. Comprehensive example: application using managed database, object storage, and queue
 
-Một nền tảng SaaS chạy trên cloud dùng ba dịch vụ managed:
+A cloud-hosted SaaS platform relies on three managed services:
 
-- Database lưu tài khoản và giao dịch.
-- Object storage lưu tài liệu.
-- Queue xử lý tác vụ bất đồng bộ.
+- Database storing accounts and transactions.
+- Object storage storing documents.
+- Queue handling asynchronous tasks.
 
-Nhóm xác định các rủi ro trọng yếu: truy cập trái phép, mất dữ liệu, xử lý message trùng và gián đoạn dịch vụ.
+The team identifies key risks: unauthorized access, data loss, duplicate message processing, and service disruption.
 
-### 16.1. Bằng chứng provider
+### 16.1. Provider evidence
 
-- Assurance report bao phủ dịch vụ và region đang sử dụng.
-- Tài liệu database về HA, backup và encryption.
-- Tài liệu object storage về durability, versioning và lifecycle.
-- Tài liệu queue về delivery semantics, retention và dead-letter.
-- SLA và service health history.
-- Thông báo maintenance, deprecation và security advisory.
+- Assurance reports covering active services and regions.
+- Database documentation on HA, backups, and encryption.
+- Object storage docs on durability, versioning, and lifecycle.
+- Queue docs on delivery semantics, retention, and dead-lettering.
+- SLAs and service health histories.
+- Maintenance, deprecation, and security advisories.
 
-Nhóm kiểm tra kỳ báo cáo, service scope, region, tier và các kiểm soát bổ sung thuộc khách hàng.
+The team verifies reporting periods, service scopes, tiers, and complementary customer controls.
 
-### 16.2. Bằng chứng phía khách hàng
+### 16.2. Customer-side evidence
 
-- Infrastructure-as-code và snapshot cấu hình.
-- IAM policy, network rules và key policy.
-- Backup retention và kết quả restore exercise.
-- Object access policy và test public access bị từ chối.
-- Queue consumer test về duplicate, retry và dead-letter.
-- Audit log và trace có correlation ID.
-- Metric availability, latency, error rate và consumer lag.
-- Incident record và kết quả diễn tập failover.
+- Infrastructure-as-code and config snapshots.
+- IAM policies, network rules, and key policies.
+- Backup retention and restore exercise outcomes.
+- Object access policies and negative tests denying public access.
+- Queue consumer tests covering duplicates, retries, and dead-lettering.
+- Audit logs and traces with correlation IDs.
+- Availability, latency, error rate, and consumer lag metrics.
+- Incident records and failover rehearsal outcomes.
 
-### 16.3. Xác minh và quyết định
+### 16.3. Verification and decision
 
-Nhóm liên kết từng bằng chứng với requirement và risk. Nếu provider có backup capability nhưng restore test của khách hàng chưa chạy, trạng thái phục hồi chỉ được đánh giá một phần. Nếu queue cung cấp at-least-once delivery, ứng dụng cần chứng minh xử lý idempotent. Nếu SLA đạt nhưng metric end-to-end của ứng dụng vượt ngưỡng, release vẫn cần đánh giá theo SLO và rủi ro sản phẩm.
+The team links every artifact to requirements and risks. If the provider offers backup capabilities yet customer restore tests have not run, recovery status stays partially evaluated. If the queue offers at-least-once delivery, the application must prove idempotent handling. If the SLA holds while end-to-end app metrics breach thresholds, the release must still be judged against product SLOs and risks.
 
-Khi có khoảng trống, owner lập kế hoạch bổ sung bằng chứng hoặc biện pháp giảm thiểu. Release owner chỉ quyết định tiếp tục khi các gate bắt buộc đạt hoặc ngoại lệ được phê duyệt đúng thẩm quyền.
+When gaps appear, owners schedule follow-up evidence or mitigations. The release owner authorizes proceeding only once mandatory gates pass or authorized exceptions are approved.
 
-## 17. Những sai lầm thường gặp
+## 17. Common pitfalls
 
-- **Dùng chứng nhận chung để kết luận mọi dịch vụ an toàn:** bỏ qua phạm vi, region, tier và kỳ đánh giá.
-- **Cho rằng provider chịu trách nhiệm mọi thứ:** bỏ sót cấu hình, identity, dữ liệu và logic ứng dụng thuộc khách hàng.
-- **Chỉ lưu SLA:** không đo availability và behavior end-to-end.
-- **Tin trạng thái backup success:** chưa chứng minh restore và tính toàn vẹn dữ liệu.
-- **Giả định queue exactly-once:** không kiểm tra duplicate, retry và idempotency.
-- **Coi tài liệu kiến trúc là bằng chứng cấu hình:** capability không đồng nghĩa đã bật hoặc cấu hình đúng.
-- **Bỏ qua customer controls trong báo cáo audit:** thiếu bằng chứng nội bộ.
-- **Không kiểm tra service scope:** tài liệu không bao phủ đúng dịch vụ đang sử dụng.
-- **Dùng tài liệu cũ:** bỏ qua thay đổi dịch vụ và kỳ đánh giá.
-- **Chỉ kiểm tra control plane:** không xác minh hành vi dữ liệu và ứng dụng.
-- **Thử nghiệm phá hủy không có kiểm soát:** gây ảnh hưởng dịch vụ dùng chung hoặc phát sinh chi phí.
-- **Không lưu bằng chứng gắn với build và region:** không thể tái lập quyết định.
-- **Coi khoảng trống là đạt:** che giấu rủi ro chưa được xác minh.
-- **Không có owner evidence:** tài liệu hết hạn hoặc thay đổi mà không ai cập nhật.
+- **Using broad certifications to assume all services are safe:** overlooks scope, region, tier, and audit period.
+- **Assuming the provider handles everything:** misses customer-owned configuration, identity, data, and app logic.
+- **Saving only the SLA:** omits measuring end-to-end availability and behavior.
+- **Trusting backup success statuses:** fails to prove restore and data integrity.
+- **Assuming queues are exactly-once:** skips tests for duplicates, retries, and idempotency.
+- **Treating architecture docs as config proof:** capability does not mean enabled or configured right.
+- **Ignoring customer controls in audit reports:** leaves internal evidence missing.
+- **Skipping service scope checks:** documentation fails to cover the exact active service.
+- **Using stale documents:** misses service changes and audit windows.
+- **Checking only the control plane:** omits verifying data-plane and application behavior.
+- **Running uncontrolled destructive tests:** affects shared infrastructure or drives unexpected cost.
+- **Storing evidence untied to builds and regions:** prevents reproducing decisions.
+- **Treating gaps as passing:** masks unverified risks.
+- **Lacking evidence owners:** materials expire or shift with nobody updating them.
 
-## 18. Checklist xác định bằng chứng cho thành phần managed
+## 18. Checklist for defining evidence for managed components
 
-- [ ] Đã lập danh mục dịch vụ managed, region, tier và mục đích sử dụng.
-- [ ] Đã xác định ranh giới trách nhiệm provider/customer cho từng dịch vụ.
-- [ ] Yêu cầu và risk được chuyển thành câu hỏi bằng chứng cụ thể.
-- [ ] Assurance report và chứng nhận có đúng phạm vi, kỳ và pháp nhân.
-- [ ] Các ngoại lệ và customer controls đã được đánh giá.
-- [ ] SLA được phân biệt với SLO và availability end-to-end.
-- [ ] Có bằng chứng cấu hình thực tế phía khách hàng.
-- [ ] IAM, network, encryption, key và logging được xác minh.
-- [ ] Dữ liệu, retention, deletion và residency được xem xét.
-- [ ] Backup có restore evidence và đối soát kết quả.
-- [ ] HA/failover/DR được kiểm tra theo phạm vi cho phép.
-- [ ] Database, storage, queue, identity và dependency có test phù hợp.
-- [ ] Retry, duplicate, ordering, timeout và quota được xem xét.
-- [ ] Thông báo provider và thay đổi dịch vụ có owner đánh giá.
-- [ ] Evidence có nguồn, ngày, scope, phiên bản, owner và nơi lưu.
-- [ ] Dữ liệu nhạy cảm và secret được bảo vệ.
-- [ ] Khoảng trống, giới hạn và rủi ro còn lại được ghi rõ.
-- [ ] Có ma trận truy vết tới requirement, risk, test và release.
-- [ ] Có tần suất review và điều kiện cập nhật.
-- [ ] Release decision dựa trên bằng chứng và risk acceptance có thẩm quyền.
+- [ ] Inventoried managed services, regions, tiers, and intended uses.
+- [ ] Defined provider/customer responsibility boundaries per service.
+- [ ] Translated requirements and risks into concrete evidence questions.
+- [ ] Verified assurance reports and certifications match scope, period, and legal entity.
+- [ ] Evaluated exceptions and complementary customer controls.
+- [ ] Distinguished SLAs from internal SLOs and end-to-end availability.
+- [ ] Collected actual customer-side configuration evidence.
+- [ ] Verified IAM, networking, encryption, keys, and logging.
+- [ ] Addressed data protection, retention, deletion, and residency.
+- [ ] Paired backups with restore evidence and reconciled outcomes.
+- [ ] Tested HA/failover/DR within permitted scope.
+- [ ] Created appropriate tests for databases, storage, queues, identity, and dependencies.
+- [ ] Addressed retries, duplicates, ordering, timeouts, and quotas.
+- [ ] Assigned owners to evaluate provider notices and service changes.
+- [ ] Tagged evidence with sources, dates, scopes, versions, owners, and storage locations.
+- [ ] Protected sensitive data and secrets.
+- [ ] Documented gaps, limitations, and residual risks explicitly.
+- [ ] Built traceability matrix linking requirements, risks, tests, and releases.
+- [ ] Established review cadence and refresh triggers.
+- [ ] Grounded release decisions in evidence and authorized risk acceptance.
 
-## Kết luận
+## Conclusion
 
-Xác định bằng chứng cho nền tảng cloud với thành phần managed đòi hỏi hiểu rõ trách nhiệm chia sẻ và kết hợp bằng chứng từ cả nhà cung cấp lẫn khách hàng. Assurance report, chứng nhận, SLA và tài liệu kiến trúc giúp đánh giá năng lực và cam kết của provider trong phạm vi cụ thể; cấu hình, audit log, metric, test integration, restore exercise và hồ sơ vận hành chứng minh cách khách hàng triển khai và sử dụng dịch vụ. Mỗi bằng chứng cần được kiểm tra về phạm vi, thời gian, nguồn, độ tin cậy và giới hạn. Khi liên kết evidence với requirement, risk, service, region, build và owner, nhóm có thể xác định khoảng trống, kiểm soát thay đổi và đưa ra quyết định phát hành dựa trên bằng chứng phù hợp thay vì giả định rằng dịch vụ managed tự động đáp ứng mọi yêu cầu.
+Defining evidence for cloud platforms with managed components requires understanding shared responsibilities and combining both provider and customer evidence. Assurance reports, certifications, SLAs, and architecture docs help evaluate provider capabilities and commitments within explicit scopes; configurations, audit logs, metrics, integration tests, restore exercises, and operational records prove how customers deploy and consume services. Check every piece of evidence for scope, freshness, source, reliability, and limits. When evidence connects to requirements, risks, services, regions, builds, and owners, teams surface gaps, govern changes, and base release decisions on sound evidence rather than assuming managed services satisfy all requirements automatically.

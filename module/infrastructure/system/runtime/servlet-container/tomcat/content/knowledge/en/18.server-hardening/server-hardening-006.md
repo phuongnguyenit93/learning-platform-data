@@ -1,12 +1,12 @@
-# Giới hạn phương thức HTTP và truy cập tài nguyên không mong muốn
+# Restricting HTTP Methods and Unwanted Resource Access
 
-**Hardening Apache Tomcat** không chỉ là cập nhật phiên bản hoặc bật HTTPS. Một ứng dụng web còn cần kiểm soát **những HTTP method nào được phép đi tới từng endpoint** và **những file, thư mục, Context nào không được truy cập công khai**. Nếu chỉ bảo vệ đường dẫn cho GET mà quên POST, PUT hoặc DELETE, ứng dụng có thể có lỗ hổng authorization. Nếu vô tình đóng gói file sao lưu, cấu hình hoặc tài nguyên nhạy cảm trong vùng web public, người dùng có thể tải trực tiếp chúng qua HTTP dù directory listing đã tắt.
+**Hardening Apache Tomcat** is not just updating versions or enabling HTTPS. A web application must also control **which HTTP methods are allowed to reach each endpoint** and **which files, directories, and Contexts must never be publicly accessible**. Securing a path for GET while forgetting POST, PUT, or DELETE can leave authorization gaps. Accidentally packaging backups, configs, or sensitive resources inside public web roots lets users download them directly over HTTP even when directory listing is disabled.
 
-Bài học thuộc chương **Bảo vệ máy chủ** của lộ trình học kiến trúc và vận hành Tomcat. Mục tiêu là thiết kế allowlist HTTP method theo endpoint, sử dụng security-constraint của Servlet đúng cách, hiểu giới hạn của DefaultServlet, bảo vệ WEB-INF/META-INF và tài nguyên ngoài ý muốn, phối hợp với reverse proxy, rồi kiểm thử trên môi trường giống production.
+This lesson belongs to the **Server Hardening** chapter of the Tomcat architecture and operations learning path. Its goal is to design per-endpoint HTTP method allowlists, use Servlet `security-constraint` properly, understand `DefaultServlet` limitations, protect `WEB-INF`/`META-INF` and unintended resources, coordinate with reverse proxies, and verify everything in a production-like environment.
 
-## 1. Phân lớp bảo vệ một request Tomcat
+## 1. Layered protection of a Tomcat request
 
-Một request thường đi qua các lớp:
+A request typically traverses multiple layers:
 
 ~~~mermaid
 flowchart TD
@@ -28,95 +28,95 @@ flowchart TD
     Servlet --> Data
 ~~~
 
-| Lớp | Ví dụ biện pháp | Giới hạn |
+| Layer | Example measures | Limitations |
 |---|---|---|
-| Proxy/WAF | Giới hạn method hoặc URL trên đường Internet | Có thể bị bypass nếu backend Tomcat truy cập trực tiếp được |
-| Connector | Phân tích request; cấu hình TRACE | Không biết hợp đồng method của từng Servlet |
-| Container security | Bảo vệ URL/method theo role và authentication | Không tự kiểm tra ownership của mọi object nghiệp vụ |
-| Filter/Router | Allowlist verb, kiểm tra route, CORS | Chỉ có hiệu lực trên URL/dispatcher được cấu hình |
-| DefaultServlet | Phục vụ file tĩnh, readonly và directory listing | Không biết một file bất kỳ ở document root có nhạy cảm không |
-| Filesystem/Build | Quyền file, không đóng gói secret | Không thay thế kiểm soát authorization HTTP |
+| Proxy/WAF | Restrict methods or URLs on the Internet path | Can be bypassed if Tomcat backend is directly reachable |
+| Connector | Parses requests; TRACE configuration | Unaware of each Servlet's method contract |
+| Container security | Protects URLs/methods by role and authentication | Does not check ownership of individual business objects |
+| Filter/Router | Verb allowlist, route validation, CORS | Applies only to configured URLs/dispatchers |
+| DefaultServlet | Serves static files, `readonly`, and directory listings | Cannot tell if an arbitrary file in document root is sensitive |
+| Filesystem/Build | File permissions, exclude secrets from packages | Does not replace HTTP authorization controls |
 
-Nguyên tắc thiết kế là **phòng thủ nhiều lớp**: chặn từ bên ngoài khi phù hợp, nhưng giữ policy trong Tomcat và ứng dụng; không dựa vào một bộ lọc URL đơn giản để thay thế phân quyền nghiệp vụ.
+The design principle is **defense in depth**: block externally when appropriate, yet keep policies inside Tomcat and the application; never rely on a simple URL filter alone to replace business authorization.
 
-## 2. Các HTTP method và bề mặt tấn công
+## 2. HTTP methods and the attack surface
 
-| Method | Ý nghĩa HTTP thông thường | Điều cần lưu ý |
+| Method | Standard HTTP semantics | Points to note |
 |---|---|---|
-| GET | Đọc biểu diễn của resource | Không gây thay đổi state ngoài ý muốn; không làm lộ dữ liệu |
-| HEAD | Nhận metadata tương ứng GET, không có body | Vẫn có thể lộ resource existence và header |
-| POST | Gửi dữ liệu để xử lý hoặc tạo resource | Cần authentication, CSRF và kiểm tra input |
-| PUT | Thay thế/tạo resource theo API contract | Có thể ghi đè dữ liệu nếu không phân quyền |
-| PATCH | Cập nhật một phần resource | Cần kiểm tra field, role, ownership |
-| DELETE | Xóa resource | Có nguy cơ xóa trái phép |
-| OPTIONS | Khám phá method; dùng trong CORS preflight | Không đồng nghĩa cấp quyền cho request thực |
-| TRACE | Diagnostic request echo | Nên vô hiệu hóa nếu không có yêu cầu đặc biệt |
-| CONNECT | Lập tunnel qua proxy theo semantics HTTP | Không phải thao tác bình thường của origin Servlet |
+| GET | Read a representation of a resource | Should not cause unintended state changes; must not leak data |
+| HEAD | Receive metadata matching GET without a body | Can still disclose resource existence and headers |
+| POST | Submit data to process or create a resource | Requires authentication, CSRF, and input validation |
+| PUT | Replace/create a resource per API contract | Can overwrite data without authorization |
+| PATCH | Partially update a resource | Must validate fields, roles, and ownership |
+| DELETE | Remove a resource | Risk of unauthorized deletion |
+| OPTIONS | Discover methods; used in CORS preflight | Does not authorize the actual request |
+| TRACE | Diagnostic request echo | Should be disabled unless specifically required |
+| CONNECT | Establish a tunnel via a proxy per HTTP semantics | Not a normal origin Servlet operation |
 
-Không có một danh sách method được phép phù hợp cho mọi web application. Ví dụ một REST API có thể cần PATCH hoặc DELETE, trong khi dịch vụ báo cáo chỉ cần GET và HEAD. **Hardening đúng là theo route và hợp đồng nghiệp vụ, không phải chặn PUT/DELETE bằng một quy tắc áp cho mọi hệ thống**.
+No single allowed-method list fits every web application. For example, a REST API may need PATCH or DELETE, whereas a reporting service needs only GET and HEAD. **Proper hardening follows each route and business contract, rather than blocking PUT/DELETE with a blanket rule across all systems**.
 
-### 2.1. Method và authorization là hai câu hỏi khác nhau
+### 2.1. Methods and authorization are two distinct questions
 
-Ví dụ:
+Example:
 
 ~~~text
-GET    /api/orders/123    -> method hợp lệ, cần role reader và quyền xem order 123
-PATCH  /api/orders/123    -> method hợp lệ, cần role editor và quyền sửa order 123
-DELETE /api/orders/123    -> không được thiết kế, phải từ chối
-TRACE  /api/orders/123    -> không được hỗ trợ
+GET    /api/orders/123    -> valid method; requires reader role and permission for order 123
+PATCH  /api/orders/123    -> valid method; requires editor role and permission to edit order 123
+DELETE /api/orders/123    -> not designed; must be rejected
+TRACE  /api/orders/123    -> unsupported
 ~~~
 
-Việc user đã đăng nhập không có nghĩa họ được phép thực hiện tất cả method. Ngược lại, method được API hỗ trợ không có nghĩa mọi user đều được truy cập.
+Being logged in does not mean a user may invoke every method. Conversely, an API supporting a method does not mean every user is authorized to call it.
 
-### 2.2. GET và HEAD
+### 2.2. GET and HEAD
 
-HEAD thường có semantics tương ứng GET nhưng không gửi response body. Trong Servlet API, HttpServlet xử lý HEAD theo hợp đồng riêng và có thể liên hệ đến doGet tùy implementation.
+HEAD normally mirrors GET semantics without sending a response body. In the Servlet API, `HttpServlet` handles HEAD per its contract and may delegate to `doGet` depending on implementation.
 
-Với resource riêng tư, cần bảo vệ **cả GET và HEAD**, vì HEAD có thể làm lộ thông tin qua status, Content-Length hoặc header. Không dùng GET/HEAD để thực hiện hành động xóa hoặc cập nhật dữ liệu nếu không có một thiết kế được kiểm soát rõ ràng.
+For private resources, protect **both GET and HEAD**, because HEAD can disclose information through status codes, `Content-Length`, or headers. Never use GET/HEAD to execute deletions or data updates without an explicitly controlled design.
 
-### 2.3. OPTIONS và CORS
+### 2.3. OPTIONS and CORS
 
-Browser có thể gửi OPTIONS làm **CORS preflight** với header Origin và Access-Control-Request-Method. Đây là trao đổi chính sách cross-origin, không phải yêu cầu nghiệp vụ đã được ủy quyền.
+Browsers may send OPTIONS as a **CORS preflight** with `Origin` and `Access-Control-Request-Method` headers. This is a cross-origin policy negotiation, not an authorized business request.
 
-Một response như:
+A response such as:
 
 ~~~http
 Access-Control-Allow-Methods: GET, POST, DELETE
 ~~~
 
-không phải method firewall, cũng không thay authentication hoặc role check. Client ngoài browser vẫn có thể gửi DELETE; server phải tự quyết định có xử lý DELETE hay không.
+is not a method firewall, nor does it replace authentication or role checks. Non-browser clients can still send DELETE directly; the server must decide for itself whether to process DELETE.
 
-## 3. Tạo ma trận method × URL × role
+## 3. Creating a method × URL × role matrix
 
-Trước khi chỉnh Connector hoặc web.xml, lập bảng endpoint:
+Before editing the Connector or `web.xml`, build an endpoint table:
 
-| URL | Method hỗ trợ | Authentication | Kiểm tra quyền |
+| URL | Supported methods | Authentication | Authorization checks |
 |---|---|---|---|
-| /public/help | GET, HEAD | Public | Không có dữ liệu bí mật |
-| /api/orders | GET, HEAD, POST | Có | reader/creator |
-| /api/orders/* | GET, HEAD, PATCH | Có | Role và quyền trên từng order |
-| /admin/* | Các method được định nghĩa riêng | Có | admin và yêu cầu bổ sung |
-| /health/live | GET | Tùy mạng triển khai | Không tiết lộ thông tin nội bộ |
-| URL không công bố | Không được giả định cho phép | Chính sách deny-by-default khi phù hợp | Không đi vào handler ngoài ý muốn |
+| `/public/help` | GET, HEAD | Public | No confidential data |
+| `/api/orders` | GET, HEAD, POST | Yes | reader/creator |
+| `/api/orders/*` | GET, HEAD, PATCH | Yes | Role and per-order permission |
+| `/admin/*` | Explicitly defined methods | Yes | admin and additional requirements |
+| `/health/live` | GET | Depends on deployment network | Discloses no internal details |
+| Unlisted URLs | Must not be assumed allowed | Deny-by-default where appropriate | Never fall into unintended handlers |
 
-Nên ghi rõ:
+Document clearly:
 
-1. Hợp đồng method của từng endpoint.
-2. Đường dẫn bên ngoài và Context path của Tomcat.
-3. Endpoint có CORS preflight hay không.
-4. URL nào do DefaultServlet phục vụ.
-5. Forward/async dispatch có thể chạm endpoint không.
-6. Có method override qua form hoặc header không.
-7. Mã phản hồi mong đợi khi method không được hỗ trợ.
-8. Authenticator/Filter/framework nào áp dụng trước handler.
+1. Each endpoint's method contract.
+2. External paths and Tomcat Context paths.
+3. Whether the endpoint expects CORS preflight.
+4. Which URLs are served by `DefaultServlet`.
+5. Whether forward/async dispatches can reach the endpoint.
+6. Whether method override via form fields or headers exists.
+7. Expected response status for unsupported methods.
+8. Which Authenticator/Filter/framework runs before the handler.
 
-Đối với method không được resource hỗ trợ, **405 Method Not Allowed** và header **Allow** thường là phản hồi phù hợp. Nhưng một request chưa xác thực hoặc không có quyền có thể bị xử lý thành 401/403 tùy thứ tự security policy; không buộc mọi request bị từ chối phải trả 405.
+For methods unsupported by a resource, **405 Method Not Allowed** with an **`Allow`** header is generally appropriate. However, an unauthenticated or unauthorized request may receive 401/403 depending on security policy ordering; do not force every rejected request to return 405.
 
-## 4. Tắt HTTP TRACE ở Connector
+## 4. Disabling HTTP TRACE at the Connector
 
-Tomcat HTTP Connector có thuộc tính **allowTrace**. Trong cấu hình thông thường mặc định là false; nên giữ TRACE bị vô hiệu hóa nếu không có nhu cầu được quản lý riêng.
+The Tomcat HTTP Connector has an **`allowTrace`** attribute. In typical configurations it defaults to `false`; keep TRACE disabled unless there is a separately managed requirement.
 
-Ví dụ server.xml:
+Example `server.xml`:
 
 ~~~xml
 <Connector
@@ -126,35 +126,35 @@ Ví dụ server.xml:
     connectionTimeout="20000" />
 ~~~
 
-TRACE có semantics phản chiếu request nhằm chẩn đoán. Khi không cần, việc bật TRACE tăng bề mặt tấn công, đặc biệt trong hệ thống có proxy hoặc cơ chế log phản chiếu thông tin nhạy cảm.
+TRACE has diagnostic request-echo semantics. When unneeded, enabling TRACE increases the attack surface, particularly in systems with proxies or mechanisms that could reflect sensitive information.
 
-Kiểm tra có kiểm soát:
+Controlled verification:
 
 ~~~bash
 curl --include --request TRACE https://app.example.com/
 ~~~
 
-Kỳ vọng: hệ thống **không phục vụ một TRACE response phản chiếu request ngoài chính sách**. Status cụ thể có thể do Connector, proxy hoặc WAF trả về.
+Expected result: the system **does not serve a TRACE response echoing the request out of policy**. The specific status code may come from the Connector, proxy, or WAF.
 
-Chỉ tắt TRACE ở Tomcat là chưa đủ nếu một proxy phía trước hoặc ứng dụng khác trên cùng host vẫn cho TRACE. Hãy kiểm tra endpoint public, từng node và đường backend có thể bị truy cập trực tiếp.
+Disabling TRACE in Tomcat alone is insufficient if an upstream proxy or another application on the same host still allows TRACE. Check public endpoints, individual nodes, and any directly reachable backend paths.
 
-### 4.1. Tắt TRACE không chặn PUT, PATCH hay DELETE
+### 4.1. Disabling TRACE does not block PUT, PATCH, or DELETE
 
-**allowTrace=false không phải allowlist cho tất cả HTTP method.** Nếu một Servlet được thiết kế nhận DELETE, Tomcat vẫn có thể chuyển request DELETE đó tới ứng dụng.
+**`allowTrace=false` is not an allowlist for all HTTP methods.** If a Servlet is written to handle DELETE, Tomcat can still dispatch DELETE requests to the application.
 
-Muốn hạn chế method theo API, dùng routing, Servlet/Filter, security constraints và proxy rules theo trách nhiệm từng tầng.
+To restrict methods per API, use routing, Servlets/Filters, security constraints, and proxy rules according to each layer's responsibility.
 
-### 4.2. CONNECT không phải tính năng phải bật cho Servlet
+### 4.2. CONNECT is not a feature to enable for Servlets
 
-Tomcat thông thường là origin server/servlet container, không phải HTTP forward proxy để thiết lập tunnel CONNECT tùy ý. Đừng mở endpoint chuyển tiếp đến hệ thống nội bộ chỉ vì client có thể gửi method CONNECT.
+Tomcat is normally an origin server/servlet container, not an HTTP forward proxy for establishing arbitrary `CONNECT` tunnels. Never open an endpoint forwarding to internal systems simply because clients can send the `CONNECT` method.
 
-Nếu gateway hỗ trợ tunnel hoặc WebSocket, đánh giá cấu hình proxy và các bước xác thực theo yêu cầu thực tế.
+If a gateway supports tunneling or WebSockets, evaluate proxy settings and authentication steps against actual requirements.
 
-## 5. Bảo vệ URL với security-constraint
+## 5. Protecting URLs with security-constraint
 
-Servlet specification cho phép khai báo **security-constraint** trong WEB-INF/web.xml để yêu cầu authentication, role và bảo đảm transport.
+The Servlet specification supports declaring **`security-constraint`** in `WEB-INF/web.xml` to require authentication, roles, and transport guarantees.
 
-Ví dụ cho Tomcat 10.1 / Jakarta Servlet 6.0:
+Example for Tomcat 10.1 / Jakarta Servlet 6.0:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -189,24 +189,24 @@ Ví dụ cho Tomcat 10.1 / Jakarta Servlet 6.0:
 </web-app>
 ~~~
 
-**Không liệt kê http-method** trong web-resource-collection nghĩa là constraint được áp dụng cho **mọi method** ở URL pattern đó.
+**Omitting `http-method`** inside `web-resource-collection` means the constraint applies to **all methods** matching that URL pattern.
 
-Đây thường là cách rõ ràng để bảo vệ mọi đường truy cập tới /api/orders/*, kể cả khi sau này ứng dụng thêm một HTTP verb mới.
+This is usually the clearest way to protect every access path to `/api/orders/*`, even if the application later introduces a new HTTP verb.
 
-### 5.1. Security constraint không quyết định method nghiệp vụ
+### 5.1. Security constraints do not govern business methods
 
-Constraint trên yêu cầu role orders-user nhưng không nói endpoint chỉ hỗ trợ GET và POST. Nếu endpoint có DELETE, code vẫn phải kiểm tra quyền xóa order; nếu DELETE không hỗ trợ, router phải từ chối.
+The constraint above requires the `orders-user` role, but does not state that the endpoint supports only GET and POST. If the endpoint implements DELETE, code must still check order-deletion permission; if DELETE is unsupported, the router must reject it.
 
-Hai nhiệm vụ:
+Two responsibilities:
 
-- **Container authorization:** user nào được vượt qua đường dẫn bảo vệ.
-- **Method policy:** endpoint xử lý verb nào và quyền cụ thể cho tác vụ nào.
+- **Container authorization:** which users may pass the protected path.
+- **Method policy:** which verbs the endpoint processes and exact permissions for each action.
 
-Chỉ dựa trên một constraint role tổng quát sẽ không thay thế quyền trên từng object hoặc tenant.
+Relying solely on a broad role constraint will not replace per-object or per-tenant permissions.
 
-### 5.2. Cẩn thận khi chỉ liệt kê một số method
+### 5.2. Be careful when listing only specific methods
 
-Ví dụ:
+Example:
 
 ~~~xml
 <security-constraint>
@@ -221,23 +221,23 @@ Ví dụ:
 </security-constraint>
 ~~~
 
-Constraint này chỉ bảo vệ GET theo ràng buộc đã khai báo. Không được đọc nó thành "**chỉ GET được phép**". Nếu Servlet xử lý POST hoặc DELETE và không có ràng buộc khác, các method đó có nguy cơ **không được bảo vệ** như dự định.
+This constraint protects only GET under the declared rule. Never misread it as "**only GET is allowed**." If a Servlet handles POST or DELETE without another constraint, those methods risk **remaining unprotected** contrary to intent.
 
-HEAD, OPTIONS, PATCH và các method ít dùng cũng cần được đưa vào ma trận kiểm thử.
+HEAD, OPTIONS, PATCH, and uncommon methods must also be included in the test matrix.
 
-## 6. Uncovered HTTP methods và deny-uncovered-http-methods
+## 6. Uncovered HTTP methods and deny-uncovered-http-methods
 
-**Uncovered HTTP methods** là những method còn nằm ngoài phạm vi bảo vệ mong muốn do cách khai báo các security constraints cho URL.
+**Uncovered HTTP methods** are methods left outside intended protection due to how security constraints are declared for a URL.
 
-Servlet 3.1+ có phần tử:
+Servlet 3.1+ provides the element:
 
 ~~~xml
 <deny-uncovered-http-methods />
 ~~~
 
-Nó yêu cầu container từ chối những HTTP method được coi là **uncovered theo bộ security constraints**, giúp giảm rủi ro khi chỉ ràng buộc một phần methods.
+It instructs the container to reject HTTP methods deemed **uncovered across the security constraints**, reducing the risk of constraining only a subset of methods.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~xml
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
@@ -258,33 +258,33 @@ Ví dụ minh họa:
 </web-app>
 ~~~
 
-Đoạn trên chỉ minh họa cơ chế, chưa bao gồm toàn bộ login-config/Realm thực tế của ứng dụng. Khi triển khai thật cần descriptor đầy đủ và namespace/schema phù hợp.
+The snippet above only demonstrates the mechanism and omits the application's actual `login-config`/Realm. Production use requires a complete descriptor with matching namespace/schema.
 
-**Giới hạn cần nhớ:** deny-uncovered-http-methods **không phải global firewall ngăn tất cả HTTP method ngoài allowlist ở mọi URL**. Nó xử lý các method không được bao phủ trong khuôn khổ security constraints theo Servlet specification.
+**Important limitation:** `deny-uncovered-http-methods` **is not a global firewall blocking every HTTP method outside an allowlist on every URL**. It handles uncovered methods within the framework of Servlet security constraints per the Servlet specification.
 
-Nếu URL /public/help không có security-constraint nào, không nên dựa riêng vào phần tử này để chặn PUT hoặc DELETE tới /public/help.
+If `/public/help` has no `security-constraint` at all, do not rely on this element alone to block PUT or DELETE on `/public/help`.
 
-### 6.1. Tùy chọn Context của Tomcat
+### 6.1. Tomcat Context option
 
-Tomcat cũng có cấu hình liên quan đến **denyUncoveredHttpMethods** tại Context, ví dụ dạng:
+Tomcat also provides **`denyUncoveredHttpMethods`** on Context, for example:
 
 ~~~xml
 <Context denyUncoveredHttpMethods="true" />
 ~~~
 
-Cần đối chiếu với phiên bản Tomcat và Servlet specification đang sử dụng, vì hiệu lực còn liên quan deployment metadata. Không coi tùy chọn này thay thế allowlist tại API handler hay quy trình kiểm thử.
+Verify against your Tomcat version and Servlet specification, as its effect also interacts with deployment metadata. Do not treat this option as a replacement for API handler allowlists or testing workflows.
 
-### 6.2. Cách giảm lỗi cấu hình
+### 6.2. Reducing configuration errors
 
-Nếu yêu cầu là "**mọi method ở /admin/* đều phải có role admin**", thường đơn giản nhất là bảo vệ URL pattern bằng một constraint **không nêu http-method**. Sau đó dùng router/Filter từ chối method không có nghiệp vụ.
+If the requirement is "**every method on `/admin/*` requires the admin role**," the simplest approach is usually protecting the URL pattern with a constraint **that omits `http-method`**. Then use a router/Filter to reject methods without business handlers.
 
-Cách này dễ kiểm toán hơn nhiều constraint chồng lấp và tránh các lỗ hổng do quên method mới.
+This is easier to audit than overlapping constraints and prevents gaps when new methods appear.
 
-## 7. http-method-omission và deny-all
+## 7. http-method-omission and deny-all
 
-Servlet security constraints hỗ trợ **http-method-omission**: một constraint áp dụng cho những method **không** nằm trong danh sách loại trừ.
+Servlet security constraints support **`http-method-omission`**: a constraint applying to methods **not** in the excluded list.
 
-Ví dụ muốn **cấm các method khác GET/HEAD** ở /reports/*:
+For example, to **forbid methods other than GET/HEAD** on `/reports/*`:
 
 ~~~xml
 <security-constraint>
@@ -298,9 +298,9 @@ Ví dụ muốn **cấm các method khác GET/HEAD** ở /reports/*:
 </security-constraint>
 ~~~
 
-**auth-constraint rỗng có nghĩa deny-all** đối với tài nguyên/method mà constraint áp dụng; nó **khác** với việc không khai báo auth-constraint.
+**An empty `auth-constraint` means deny-all** for the resources/methods to which the constraint applies; it is **different** from omitting `auth-constraint` altogether.
 
-Nếu GET/HEAD cũng cần authentication và role, thêm một constraint:
+If GET/HEAD also require authentication and a role, add a constraint:
 
 ~~~xml
 <security-constraint>
@@ -316,19 +316,19 @@ Nếu GET/HEAD cũng cần authentication và role, thêm một constraint:
 </security-constraint>
 ~~~
 
-Cần kiểm tra quy tắc kết hợp của Servlet khi nhiều constraints cùng áp dụng. Không giả định "constraint cuối cùng ghi đè constraint trước".
+Check the Servlet combination rules when multiple constraints apply. Never assume "the last constraint overrides the previous one."
 
-### 7.1. 403 và 405 khác nhau
+### 7.1. 403 and 405 are different
 
-Một method bị từ chối bằng **security deny-all** có thể nhận **403 Forbidden**, trong khi API method allowlist dùng **405 Method Not Allowed** với **Allow header**.
+A method rejected via **security deny-all** may receive **403 Forbidden**, whereas an API method allowlist uses **405 Method Not Allowed** with an **`Allow` header**.
 
-Đây là hai quyết định khác nhau: cấm vì chính sách bảo mật và không hỗ trợ method theo hợp đồng resource. Nếu API contract yêu cầu 405, router/Servlet nên chủ động triển khai nó.
+These are two distinct decisions: forbidden by security policy vs. method unsupported by resource contract. If the API contract expects 405, the router/Servlet should implement it explicitly.
 
-## 8. Dùng Filter để kiểm soát method theo endpoint
+## 8. Using a Filter to control methods per endpoint
 
-Filter hữu ích khi ứng dụng cần phản hồi 405 thống nhất.
+A Filter is useful when an application needs uniform 405 responses.
 
-Ví dụ Jakarta Servlet API trên Tomcat 10.1 và Java 11+:
+Example Jakarta Servlet API on Tomcat 10.1 and Java 11+:
 
 ~~~java
 package com.example.orders.security;
@@ -384,31 +384,31 @@ public class OrderMethodFilter implements Filter {
 }
 ~~~
 
-**Điều kiện sử dụng đúng:**
+**Conditions for correct use:**
 
-- Chỉ áp dụng cho /api/orders/*, không phải mọi Context của Tomcat.
-- Allowlist phải khớp với API thực sự. Nếu API có PATCH, cần đưa PATCH vào danh sách và kiểm soát quyền tương ứng.
-- HEAD chỉ nên công bố khi endpoint thực sự hỗ trợ HEAD theo hợp đồng.
-- Filter không thực hiện authentication hoặc authorization trong ví dụ; cần các lớp đó riêng.
-- Dispatcher types phải khớp kiến trúc: REQUEST, FORWARD, ASYNC là minh họa; có thể cần điều chỉnh theo luồng thực.
-- Filter instance được tái sử dụng cho nhiều request. Không lưu dữ liệu request trong field mutable.
-- Tomcat 9 cần namespace **javax.servlet** tương ứng, không dùng nguyên ví dụ Jakarta.
+- Apply only to `/api/orders/*`, not every Tomcat Context.
+- The allowlist must match the actual API. If the API supports PATCH, include PATCH in the list and enforce matching permissions.
+- Advertise HEAD only when the endpoint genuinely honors HEAD per contract.
+- The Filter performs neither authentication nor authorization in this example; implement those layers separately.
+- Dispatcher types must fit the architecture: `REQUEST`, `FORWARD`, `ASYNC` are illustrative and may need adjustment for actual flows.
+- Filter instances are reused across requests. Never store per-request data in mutable fields.
+- Tomcat 9 requires the corresponding **`javax.servlet`** namespace rather than using the Jakarta example directly.
 
-### 8.1. Tại sao method allowlist không thể thay thế role check?
+### 8.1. Why a method allowlist cannot replace role checks
 
-Giả sử GET /api/orders/123 được phép. Điều đó chỉ nói GET là method hợp lệ; còn phải kiểm tra user nào được xem order 123. Với hệ thống đa tenant, có role reader không có nghĩa được xem đơn hàng của tenant khác.
+Suppose `GET /api/orders/123` is allowed. That only states GET is a valid method; you must still check which user is permitted to view order 123. In multi-tenant systems, having the `reader` role does not grant access to another tenant's order.
 
-Một endpoint nên lần lượt đáp ứng đầy đủ method policy, authentication, permission và object ownership.
+An endpoint should sequentially satisfy method policy, authentication, permission, and object ownership.
 
 ### 8.2. CORS OPTIONS
 
-Nếu browser frontend gửi CORS preflight, ứng dụng hoặc proxy có thể phải xử lý OPTIONS theo chính sách riêng.
+If a browser frontend sends CORS preflight requests, the application or proxy may need to handle OPTIONS per dedicated policy.
 
-Không mở OPTIONS vô điều kiện rồi suy ra request tiếp theo được cấp quyền. CORS preflight chỉ kiểm tra policy cross-origin; request nghiệp vụ vẫn phải qua authentication, method allowlist và authorization.
+Do not open OPTIONS unconditionally and assume subsequent requests are authorized. CORS preflight checks cross-origin policy only; business requests still pass through authentication, method allowlists, and authorization.
 
-## 9. Servlet routing và method override
+## 9. Servlet routing and method override
 
-Servlet thông thường có các phương thức như doGet, doPost, doPut, doDelete, doHead và doOptions tùy loại request. Một Servlet chỉ thiết kế phục vụ GET có thể dùng:
+Standard Servlets implement methods such as `doGet`, `doPost`, `doPut`, `doDelete`, `doHead`, and `doOptions` depending on request type. A Servlet designed solely for GET might look like:
 
 ~~~java
 public class ReportServlet extends HttpServlet {
@@ -425,58 +425,58 @@ public class ReportServlet extends HttpServlet {
 }
 ~~~
 
-Những method không được Servlet hỗ trợ sẽ được xử lý theo behavior của HttpServlet và framework. Vẫn cần kiểm thử response thực tế, vì Filter, router hoặc một Servlet khác có thể nhận method trước.
+Methods not supported by the Servlet are handled per `HttpServlet` and framework behavior. Still test actual responses, because a Filter, router, or another Servlet could intercept the method earlier.
 
-### 9.1. Không coi việc thiếu doDelete là chính sách toàn hệ thống
+### 9.1. Do not treat omitting doDelete as a system-wide policy
 
-Nếu một framework tự map DELETE hoặc một route mới xuất hiện sau nâng cấp, việc không override doDelete trong ReportServlet không bảo vệ toàn bộ ứng dụng.
+If a framework automatically maps DELETE or a new route appears after an upgrade, not overriding `doDelete` in `ReportServlet` does not protect the entire application.
 
-Duy trì ma trận method và test theo URL công khai.
+Maintain the method matrix and test against public URLs.
 
-### 9.2. Method override từ form hoặc header
+### 9.2. Method override via form or header
 
-Một số framework có thể chuyển POST thành PUT/PATCH/DELETE dựa trên form field hoặc header sau một bước middleware.
+Some frameworks convert POST into PUT/PATCH/DELETE based on a form field or header during middleware processing.
 
-Khi sử dụng cơ chế này:
+When using this mechanism:
 
-- Phải quyết định có bật override không.
-- Không cho client vượt rào authorization qua một header không được kiểm soát.
-- Đánh giá thứ tự xử lý của proxy, Filter, router và framework.
-- Kiểm tra method **sau khi được framework diễn giải** nếu nghiệp vụ cần.
-- Không mặc định phương thức thực tế nhận ở Connector luôn bằng phương thức mà controller dùng.
+- Decide explicitly whether override should be enabled.
+- Prevent clients from bypassing authorization via an unchecked header.
+- Evaluate processing order across proxy, Filter, router, and framework.
+- Check the method **after framework interpretation** when business logic requires it.
+- Never assume the method received at the Connector always equals the method seen by the controller.
 
-Nếu ứng dụng không cần method override, không bật tính năng đó chỉ vì framework hỗ trợ.
+If the application does not need method override, leave it disabled rather than turning it on simply because the framework supports it.
 
-## 10. DefaultServlet: giới hạn khả năng ghi và liệt kê thư mục
+## 10. DefaultServlet: restricting writes and directory listings
 
-**DefaultServlet** là thành phần Tomcat dùng để phục vụ tài nguyên tĩnh khi không có mapping Servlet khác xử lý.
+**`DefaultServlet`** is the Tomcat component serving static resources when no other Servlet mapping matches.
 
-Hai tham số cấu hình quan trọng:
+Two important configuration parameters:
 
-| Tham số | Giá trị thường an toàn | Ý nghĩa |
+| Parameter | Generally safe value | Meaning |
 |---|---|---|
-| readonly | true | Không cho DefaultServlet ghi/xóa tài nguyên thông qua HTTP |
-| listings | false | Không tạo trang liệt kê nội dung thư mục |
+| `readonly` | `true` | Prevents `DefaultServlet` from writing/deleting resources via HTTP |
+| `listings` | `false` | Disables generating directory listing pages |
 
-Các giá trị mặc định của Tomcat thông thường cũng hướng tới readonly=true và listings=false, nhưng phải kiểm tra cấu hình hiệu lực của instance.
+Standard Tomcat defaults also lean toward `readonly=true` and `listings=false`, yet verify the instance's effective configuration.
 
-### 10.1. Không bật readonly=false chỉ để upload file
+### 10.1. Never set readonly=false just to upload files
 
-Bật DefaultServlet viết được tài nguyên qua HTTP có thể tạo bề mặt rủi ro lớn, đặc biệt khi quyền filesystem và route mapping không được giới hạn.
+Allowing `DefaultServlet` to write resources over HTTP creates a severe risk surface, especially when filesystem permissions and route mappings are loose.
 
-Nếu ứng dụng cần upload, hãy thiết kế endpoint riêng với:
+If the application needs uploads, build a dedicated endpoint with:
 
-- Authentication và authorization.
-- Giới hạn kích thước, loại MIME và kiểm tra nội dung thực tế.
-- Tên file do server kiểm soát, không dùng nguyên đường dẫn client.
-- Lưu ngoài webroot hoặc vùng có thể thực thi.
-- Quét file theo chính sách nếu cần.
-- Quyền truy cập filesystem tối thiểu.
-- Không cho upload JSP/JAR/bytecode vào thư mục deploy.
+- Authentication and authorization.
+- Size caps, MIME checks, and actual content inspection.
+- Server-controlled filenames rather than raw client paths.
+- Storage outside webroot or executable areas.
+- Content scanning per policy when needed.
+- Minimal filesystem permissions.
+- Blocking uploads of JSP/JAR/bytecode into deployment directories.
 
-### 10.2. Tắt directory listing không bảo vệ file đã biết tên
+### 10.2. Disabling directory listing does not protect known filenames
 
-Giả sử trong vùng resource công khai có:
+Suppose a public resource area contains:
 
 ~~~text
 /backup/
@@ -484,13 +484,13 @@ Giả sử trong vùng resource công khai có:
     config-old.properties
 ~~~
 
-Nếu listings=false, request GET /backup/ có thể không liệt kê file. Nhưng GET /backup/customers.sql **vẫn có thể tải file** nếu nó nằm trong vùng public và không bị constraint bảo vệ.
+If `listings=false`, `GET /backup/` may not list files. Yet `GET /backup/customers.sql` **can still download the file** if it sits in a public area unprotected by constraints.
 
-Do đó, **không đưa file nhạy cảm vào document root** mới là biện pháp chính; listings=false chỉ là lớp phòng vệ bổ sung.
+Therefore, **keeping sensitive files out of the document root** is the primary defense; `listings=false` is only an extra layer.
 
-### 10.3. Mẫu định nghĩa DefaultServlet
+### 10.3. Sample DefaultServlet definition
 
-Một định nghĩa minh họa:
+Illustrative definition:
 
 ~~~xml
 <servlet>
@@ -509,27 +509,27 @@ Một định nghĩa minh họa:
 </servlet>
 ~~~
 
-Đây là minh họa các tham số, không nhất thiết cần chép nguyên khối vào mọi web.xml. Tomcat đã có default Servlet trong cấu hình mặc định; cần xem cách deployment descriptor và cấu hình mặc định được merge để tránh định nghĩa trùng hoặc thay đổi mapping ngoài ý muốn.
+This illustrates the parameters and does not need to be copied verbatim into every `web.xml`. Tomcat already defines the default Servlet in global defaults; check how deployment descriptors merge with default configs to avoid duplicate definitions or unintended mapping changes.
 
-## 11. WEB-INF và META-INF không phải public webroot
+## 11. WEB-INF and META-INF are not public webroot
 
-Theo Servlet specification, nội dung dưới **WEB-INF** và **META-INF** của web application không được container phục vụ trực tiếp qua URL HTTP như file static public.
+Per the Servlet specification, contents under **`WEB-INF`** and **`META-INF`** of a web application are not served directly by the container over HTTP URLs like public static files.
 
 ~~~text
 orders.war
-├── index.html                  # Public nếu route cho phép
-├── assets/app.js               # Public nếu route cho phép
-├── WEB-INF/web.xml             # Không public trực tiếp
-├── WEB-INF/classes/...         # Class của ứng dụng
-├── WEB-INF/lib/...             # Dependency JAR
-└── META-INF/context.xml        # Metadata của ứng dụng
+├── index.html                  # Public if routing allows
+├── assets/app.js               # Public if routing allows
+├── WEB-INF/web.xml             # Not directly public
+├── WEB-INF/classes/...         # Application classes
+├── WEB-INF/lib/...             # Dependency JARs
+└── META-INF/context.xml        # Application metadata
 ~~~
 
-JSP ở WEB-INF/views vẫn có thể được Servlet forward nội bộ, nhưng client không được GET trực tiếp từ URL trỏ vào WEB-INF.
+JSPs under `WEB-INF/views` can still be forwarded internally by a Servlet, yet clients cannot GET directly from URLs targeting `WEB-INF`.
 
-### 11.1. File bí mật đặt ở root WAR có thể bị lộ
+### 11.1. Secrets placed at WAR root can be exposed
 
-Ví dụ đóng gói sai:
+Example mispackaging:
 
 ~~~text
 orders.war
@@ -543,30 +543,30 @@ orders.war
 └── assets/
 ~~~
 
-Tomcat không tự nhận biết mọi file có tên .env, .sql hoặc .bak là bí mật. Những file đó có thể bị DefaultServlet phục vụ nếu nằm trong public resource tree.
+Tomcat does not automatically treat every file named `.env`, `.sql`, or `.bak` as secret. Such files can be served by `DefaultServlet` if placed inside the public resource tree.
 
-Không nên chỉ dùng rule chặn theo extension để chữa lỗi này. Hãy **loại bỏ file nhạy cảm khỏi WAR/document root**.
+Do not rely solely on extension-blocking rules to patch this mistake. **Remove sensitive files from the WAR/document root.**
 
-### 11.2. Đặt tài nguyên đúng chỗ
+### 11.2. Placing resources in the right locations
 
-- Servlet classes: WEB-INF/classes.
-- Thư viện riêng ứng dụng: WEB-INF/lib.
-- JSP không muốn client gọi trực tiếp: WEB-INF/views.
-- Secret và cấu hình môi trường: cơ chế secret management hoặc thư mục ngoài public webroot với quyền chặt chẽ.
-- Upload: kho file riêng, dùng endpoint download có authentication/authorization.
-- Backup và database dump: bên ngoài appBase/document root.
+- Servlet classes: `WEB-INF/classes`.
+- App-specific libraries: `WEB-INF/lib`.
+- JSPs not meant for direct client requests: `WEB-INF/views`.
+- Secrets and environment configs: secret management or a strictly permissioned directory outside public webroot.
+- Uploads: dedicated file store served via authenticated/authorized download endpoints.
+- Backups and database dumps: outside `appBase`/document root.
 
-Không có lý do vận hành thông thường để đặt private key, password file, database dump hoặc log nội bộ vào thư mục ứng dụng được phục vụ qua HTTP.
+There is no normal operational reason to place private keys, password files, database dumps, or internal logs inside an HTTP-served application directory.
 
-### 11.3. Đuôi file không mang chính sách bảo mật
+### 11.3. File extensions do not carry security policy
 
-Tomcat không mặc nhiên chặn mọi file có đuôi .properties, .yaml, .bak, .old, .zip, .log, .sql hoặc tên bắt đầu bằng dấu chấm.
+Tomcat does not inherently block `.properties`, `.yaml`, `.bak`, `.old`, `.zip`, `.log`, `.sql`, or dot-prefixed filenames.
 
-Biện pháp vững chắc là build artifact theo allowlist nội dung công khai, tách cấu hình và secret ra khỏi vùng phục vụ HTTP, đồng thời giới hạn quyền filesystem.
+The reliable control is building artifacts from an allowlist of public content, separating configs and secrets from HTTP-served paths, and tightening filesystem permissions.
 
-## 12. URL normalization và directory traversal
+## 12. URL normalization and directory traversal
 
-Một số request có thể thử các dạng đường dẫn bất thường:
+Some requests probe unusual path forms:
 
 ~~~text
 /assets/../WEB-INF/web.xml
@@ -576,111 +576,111 @@ Một số request có thể thử các dạng đường dẫn bất thường:
 /admin;parameter/report
 ~~~
 
-Đây là các chuỗi dùng cho **kiểm thử phòng thủ trong môi trường được phép**, không phải những đường dẫn được bảo đảm vượt qua Tomcat.
+These are strings for **defensive testing in authorized environments**, not guaranteed bypasses against Tomcat.
 
-Hành vi decode, normalize, reject và route phụ thuộc phiên bản Tomcat, proxy và application framework.
+Decode, normalize, reject, and routing behavior depends on Tomcat version, proxy, and application framework.
 
-### 12.1. Rủi ro khi proxy và Tomcat hiểu URL khác nhau
+### 12.1. Risk when proxy and Tomcat interpret URLs differently
 
-Một proxy có thể áp rule trước khi giải mã path; Tomcat hoặc router lại giải mã/chuẩn hóa theo cách khác. Khi đó cùng một request có thể đi qua rule của proxy nhưng được ứng dụng hiểu thành một đường dẫn được bảo vệ.
+A proxy may enforce rules before decoding paths; Tomcat or a router may decode/normalize differently. Consequently, one request might clear a proxy rule yet be interpreted by the app as a protected path.
 
-Cần:
+Required controls:
 
-1. Xác định bước normalize ở từng lớp.
-2. Không lặp giải mã URL nhiều lần trong code ứng dụng.
-3. Kiểm tra encoded slash, dot segment và path parameter theo phiên bản.
-4. Đặt policy vào route/resource đã được chuẩn hóa đáng tin cậy.
-5. Bổ sung test các đường dẫn biến thể được phép đánh giá.
+1. Identify normalization steps at each layer.
+2. Never repeatedly URL-decode paths in application code.
+3. Verify encoded slashes, dot segments, and path parameters by version.
+4. Apply policies on reliably normalized routes/resources.
+5. Add tests covering path variants authorized for evaluation.
 
 ### 12.2. encodedSolidusHandling
 
-Một số phiên bản Tomcat cung cấp thuộc tính **encodedSolidusHandling** để điều khiển cách xử lý slash được percent-encode trong URL.
+Some Tomcat versions provide **`encodedSolidusHandling`** to govern how percent-encoded slashes in URLs are handled.
 
-Không đổi thiết lập này tùy tiện để sửa một route mà chưa hiểu hậu quả bảo mật. Quy tắc cần nhất quán với proxy, Servlet mapping và application path handling.
+Do not alter this setting casually to fix a single route without understanding security implications. Policy must stay aligned with proxy, Servlet mappings, and application path handling.
 
-Default và các giá trị hỗ trợ phải kiểm tra theo tài liệu đúng phiên bản Tomcat đang chạy.
+Verify defaults and supported values against documentation for your exact running Tomcat version.
 
-### 12.3. Symlink và tài nguyên bên ngoài
+### 12.3. Symlinks and external resources
 
-Nếu ứng dụng cho phép symbolic link từ thư mục public sang thư mục cấu hình/backup, file nhạy cảm có thể bị expose khi resource mapping được cấu hình sai.
+If an application permits symbolic links from a public directory into configuration/backup directories, sensitive files can be exposed when resource mappings are misconfigured.
 
-Không bật cơ chế follow symlink rộng mà không có chủ sở hữu rõ ràng; tránh đưa symlink trỏ tới secret vào webroot và giữ quyền ghi filesystem ở mức tối thiểu.
+Do not broadly enable symlink following without clear ownership; avoid placing symlinks pointing to secrets inside webroot, and keep filesystem write permissions minimal.
 
-### 12.4. Download endpoint cũng cần chặn traversal
+### 12.4. Download endpoints must also block traversal
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /api/files?name=invoice.pdf
 ~~~
 
-Không nối trực tiếp tham số name vào đường dẫn trên đĩa và bỏ qua kiểm tra. Nên ánh xạ ID logic sang file trong một storage root cố định, kiểm tra canonical path và xác minh quyền đối tượng/tenant trước khi trả dữ liệu.
+Never concatenate `name` directly into an on-disk path without checks. Map logical IDs to files under a fixed storage root, validate canonical paths, and verify object/tenant permissions before returning data.
 
-## 13. Loại bỏ Context và tài nguyên mặc định không cần thiết
+## 13. Removing unnecessary default Contexts and resources
 
-Một số bản cài Tomcat có thể kèm ứng dụng:
+Some Tomcat distributions include apps such as:
 
-- manager.
-- host-manager.
-- docs.
-- examples.
-- ROOT mặc định.
+- `manager`
+- `host-manager`
+- `docs`
+- `examples`
+- Default `ROOT`
 
-Nếu không dùng, loại khỏi gói triển khai theo quy trình có kiểm soát. Nếu cần ứng dụng quản trị, hãy giới hạn truy cập:
+If unused, exclude them from deployment packages through a controlled process. If management apps are required, restrict access via:
 
-- Authentication với role đúng của Tomcat Manager/Host Manager.
+- Authentication with proper Tomcat Manager/Host Manager roles.
 - HTTPS.
-- Chỉ truy cập từ mạng/VPN/host quản trị được phép.
-- Không dùng mật khẩu mặc định hoặc tài khoản dùng chung không kiểm soát.
-- Audit thao tác deploy/undeploy.
-- Không để API Manager public chỉ vì giao diện HTML đã bị chặn.
+- Access limited to authorized management networks/VPNs/hosts.
+- No default passwords or uncontrolled shared accounts.
+- Auditing deploy/undeploy actions.
+- Never leaving Manager APIs public merely because the HTML UI was blocked.
 
-Không nên chỉ chặn /manager tại public proxy rồi cho phép truy cập trực tiếp cổng Tomcat backend từ bên ngoài.
+Never block `/manager` at the public proxy while leaving the Tomcat backend port directly reachable externally.
 
-### 13.1. Trang lỗi và thông tin máy chủ
+### 13.1. Error pages and server details
 
-Các error page phải tránh lộ stack trace, đường dẫn filesystem, cấu hình nội bộ hoặc thông tin môi trường không cần thiết.
+Error pages must avoid disclosing stack traces, filesystem paths, internal configs, or unnecessary environment details.
 
-Log chi tiết nên ở hệ thống logging nội bộ; response công khai chỉ cần thông báo lỗi được kiểm soát và mã tương quan nếu cần điều tra.
+Detailed logs belong in internal logging systems; public responses need only controlled error messages and a correlation ID if needed for investigation.
 
-## 14. Reverse proxy/WAF: thêm một lớp, không thay Tomcat
+## 14. Reverse proxy/WAF: an added layer, not a Tomcat replacement
 
-Một policy logic ở proxy có thể là:
+A logical policy at the proxy might be:
 
 ~~~text
 /api/reports/*    GET, HEAD
 /api/orders/*     GET, HEAD, POST, PATCH
-/admin/*          theo hợp đồng chức năng quản trị
+/admin/*          per administrative function contract
 /static/*         GET, HEAD
 ~~~
 
-Đây là mô hình chính sách, **không phải cú pháp cấu hình một proxy cụ thể**.
+This is a policy model, **not syntax for a specific proxy**.
 
-Khi áp dụng:
+When applying:
 
-1. Đảm bảo public proxy và backend đều có phương án chặn request trái phép.
-2. Không chặn OPTIONS sai cách nếu browser thực sự cần CORS preflight.
-3. Giữ role/authorization ở ứng dụng.
-4. Kiểm tra path rewrite và URL normalization có nhất quán không.
-5. Không tin X-Forwarded-* header từ client không đáng tin.
-6. Bảo vệ Tomcat backend khỏi truy cập trực tiếp.
-7. Đo tác động của rule trước/sau release và chuẩn bị rollback.
+1. Ensure both public proxy and backend enforce rejection of unauthorized requests.
+2. Do not inadvertently block OPTIONS if browsers require CORS preflight.
+3. Keep roles/authorization inside the application.
+4. Verify path rewrites and URL normalization remain consistent.
+5. Never trust `X-Forwarded-*` headers from untrusted clients.
+6. Protect the Tomcat backend from direct access.
+7. Measure rule impact before/after release and prepare rollback.
 
-### 14.1. Không dùng CORS thay method firewall
+### 14.1. Do not use CORS as a method firewall
 
-Browser tuân thủ CORS, nhưng curl hoặc API client trực tiếp không bị CORS hạn chế theo cùng cách.
+Browsers enforce CORS, yet `curl` or direct API clients are not constrained by CORS in the same way.
 
-**Access-Control-Allow-Methods** không ngăn một request HTTP bất kỳ tới server. Chỉ server-side policy mới quyết định method được xử lý hay không.
+**`Access-Control-Allow-Methods`** does not stop an arbitrary HTTP request from reaching the server. Only server-side policy determines whether a method is processed.
 
-### 14.2. Kiểm tra nhiều đường đến cùng một backend
+### 14.2. Checking multiple paths to the same backend
 
-Nếu có public domain, internal domain, load balancer, NodePort hoặc cổng Tomcat trực tiếp, một rule trên public proxy có thể không áp dụng cho đường khác.
+If you have public domains, internal domains, load balancers, NodePorts, or direct Tomcat ports, a rule on the public proxy may not apply to other paths.
 
-Ma trận kiểm thử nên gồm route chính và các đường truy cập backend được phép kiểm tra, với mọi method liên quan.
+The test matrix should include primary routes and authorized testable backend paths across every relevant method.
 
-## 15. Kiểm thử method bằng curl
+## 15. Testing methods with curl
 
-Trong môi trường thử nghiệm thuộc quyền quản lý:
+In a test environment under your management:
 
 ~~~bash
 BASE="https://app.example.com/orders"
@@ -695,41 +695,41 @@ curl --include --request OPTIONS "$BASE/api/reports/123"
 curl --include --request TRACE "$BASE/api/reports/123"
 ~~~
 
-**Không gửi PUT, PATCH hoặc DELETE vào production với dữ liệu thật khi những request có thể gây side effect.** Dùng fixture và tài khoản kiểm thử trên staging.
+**Never send PUT, PATCH, or DELETE to production with real data when requests can cause side effects.** Use fixtures and test accounts in staging.
 
-### 15.1. Đọc kết quả
+### 15.1. Interpreting results
 
-| Status | Cách hiểu thường gặp |
+| Status | Typical interpretation |
 |---|---|
-| 200 / 204 | Thành công hoặc không có body |
-| 301 / 302 / 307 / 308 | Redirect; phải kiểm tra đích và request sau redirect |
-| 401 | Thiếu hoặc sai authentication |
-| 403 | Bị từ chối theo quyền/chính sách |
-| 404 | Không tìm thấy resource hoặc bị che giấu |
-| 405 | Method không được hỗ trợ; kiểm tra header Allow |
-| 415 | Unsupported media type; chưa chứng minh method bị khóa |
-| 500 | Lỗi server; không phải bằng chứng method policy hoạt động |
+| 200 / 204 | Success or no body |
+| 301 / 302 / 307 / 308 | Redirect; check target and post-redirect request |
+| 401 | Missing or invalid authentication |
+| 403 | Denied by permissions/policy |
+| 404 | Resource not found or hidden |
+| 405 | Method not supported; inspect `Allow` header |
+| 415 | Unsupported media type; does not prove method is blocked |
+| 500 | Server error; not evidence that method policy works |
 
-Không coi tất cả phản hồi khác 200 là pass. Ví dụ POST gây 500 vì NullPointerException là một lỗi ứng dụng, không phải sự từ chối có kiểm soát.
+Do not treat every non-200 response as passing. For example, POST returning 500 due to a `NullPointerException` is an application bug, not a controlled rejection.
 
-### 15.2. Header Allow của 405
+### 15.2. The Allow header on 405
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 405 Method Not Allowed
 Allow: GET, HEAD
 ~~~
 
-Header Allow nên phản ánh chính xác method được resource hiện tại hỗ trợ, không công bố những method thực tế không hoạt động.
+The `Allow` header should accurately reflect methods supported by the current resource rather than advertising methods that do not actually work.
 
-### 15.3. OPTIONS và tự động công bố method
+### 15.3. OPTIONS and automatic method advertisement
 
-Một số Servlet/framework trả Allow cho OPTIONS dựa trên method đã triển khai. Nhưng vẫn phải thử request thực và authorization theo vai trò. Header Allow không thay thế kết quả kiểm thử nghiệp vụ.
+Some Servlets/frameworks return `Allow` on OPTIONS based on implemented methods. Still test real requests and role-based authorization. An `Allow` header does not replace functional testing.
 
-## 16. Kiểm thử không lộ tài nguyên
+## 16. Testing against unintended resource exposure
 
-Các URL điển hình cần kiểm tra trên hệ thống do mình quản lý:
+Typical URLs to test on systems you manage:
 
 ~~~text
 /WEB-INF/web.xml
@@ -749,77 +749,77 @@ Các URL điển hình cần kiểm tra trên hệ thống do mình quản lý:
 /host-manager/html
 ~~~
 
-Kỳ vọng: các file hoặc Context nhạy cảm **không được phục vụ công khai**. Response có thể là 403 hoặc 404, tùy deployment/policy.
+Expected: sensitive files or Contexts **are not served publicly**. Responses may be 403 or 404 depending on deployment/policy.
 
-Lưu ý:
+Notes:
 
-- WEB-INF/META-INF được Servlet container bảo vệ ở mức đường truy cập HTTP trực tiếp.
-- .env hoặc backup.sql **không mặc nhiên bị chặn** do tên file.
-- 404 có thể chỉ có nghĩa file chưa tồn tại; không chứng minh route vẫn an toàn nếu file xuất hiện.
-- Manager/Host Manager là các ứng dụng riêng nếu được triển khai; cần được kiểm soát hoặc gỡ bỏ.
-- Kiểm tra cả Context path, alias hostname, rewrite rule và đường truy cập trực tiếp backend.
+- `WEB-INF`/`META-INF` are protected by the Servlet container against direct HTTP path access.
+- `.env` or `backup.sql` are **not implicitly blocked** by filename.
+- A 404 may simply mean the file does not exist yet; it does not prove the route stays safe if a file appears.
+- Manager/Host Manager are separate apps if deployed; must be controlled or removed.
+- Test Context paths, hostname aliases, rewrite rules, and direct backend access.
 
-### 16.1. Kiểm tra nội dung WAR
+### 16.1. Inspecting WAR contents
 
 ~~~bash
 jar tf orders.war
 ~~~
 
-Trong CI, nên kiểm tra danh sách file để phát hiện:
+In CI, inspect file listings to catch:
 
-- Secret, backup, dump, log, source archive nằm sai vị trí.
-- Thư viện hoặc artifact build tạm không cần thiết.
-- JSP, JAR hoặc code thực thi được upload vào khu vực deploy.
-- File cấu hình môi trường nhạy cảm đóng gói nhầm.
+- Misplaced secrets, backups, dumps, logs, or source archives.
+- Unnecessary temporary build artifacts or libraries.
+- JSPs, JARs, or executable code uploaded into deploy areas.
+- Sensitive environment config files packaged by mistake.
 
-Chỉ kiểm tra tên/vị trí file đã có thể ngăn nhiều sự cố; không cần đọc nội dung bí mật vào log.
+Inspecting filenames and paths alone catches many incidents; never dump secret contents into logs.
 
-## 17. Bảo vệ quyền đối tượng ngoài method/role
+## 17. Object-level authorization beyond methods and roles
 
-Một API có thể chỉ hỗ trợ GET nhưng vẫn có lỗ hổng truy cập dữ liệu:
+An API may support only GET yet still have a data exposure vulnerability:
 
 ~~~text
 GET /api/reports/123
-    -> Method GET được hỗ trợ
-    -> User có role report-reader
-    -> Nhưng report 123 thuộc tenant khác
-    -> Phải từ chối theo policy của nghiệp vụ
+    -> GET method is supported
+    -> User has report-reader role
+    -> Yet report 123 belongs to another tenant
+    -> Must be denied per business policy
 ~~~
 
-Hệ thống cần kiểm tra:
+Systems must verify:
 
-1. Method có hợp lệ với endpoint không?
-2. Người dùng có được xác thực không?
-3. Role/permission có phù hợp không?
-4. Người dùng có sở hữu hoặc được phép thao tác **resource cụ thể** không?
-5. Tên file và đường dẫn sau normalization có còn nằm trong phạm vi cho phép không?
+1. Is the method valid for the endpoint?
+2. Is the user authenticated?
+3. Are the role/permissions appropriate?
+4. Does the user own or have access to **the specific resource**?
+5. Do the filename and normalized path remain inside the permitted scope?
 
-Không dựa vào URL pattern hoặc role chung để quyết định quyền trên mọi record, file và tenant.
+Do not rely on URL patterns or coarse roles to decide access across every record, file, and tenant.
 
-### 17.1. CSRF cho method thay đổi trạng thái
+### 17.1. CSRF for state-changing methods
 
-Với ứng dụng sử dụng cookie/session, POST/PUT/PATCH/DELETE hoặc những hành vi thay đổi trạng thái cần xét CSRF defense.
+For applications using cookies/sessions, POST/PUT/PATCH/DELETE or state-changing actions require CSRF defense evaluation.
 
-Chặn method không có nghiệp vụ là cần thiết, nhưng không thay CSRF protection cho những method được cho phép.
+Blocking unneeded methods is essential, yet does not replace CSRF protection for permitted methods.
 
-### 17.2. Không đưa hành động xóa vào GET
+### 17.2. Never put delete actions on GET
 
-Nếu GET /delete?id=123 gây xóa đơn hàng, việc proxy chỉ cho GET không làm hệ thống an toàn hơn. Cần sửa thiết kế API và quy tắc quyền, không chỉ cấu hình Connector.
+If `GET /delete?id=123` deletes an order, configuring the proxy to allow only GET does not make the system safer. Fix the API design and authorization rules, not just the Connector.
 
-## 18. Theo dõi sau hardening
+## 18. Post-hardening monitoring
 
-Các chỉ số và log nên có:
+Recommended metrics and logs:
 
-- Request count theo method và route.
-- Tỷ lệ 401/403/404/405.
-- Số TRACE/CONNECT/verb bất thường bị từ chối.
-- Request tới URL lạ như /.git, /WEB-INF hoặc backup.
-- CORS preflight thất bại.
-- Chênh lệch phản hồi giữa proxy và backend.
-- Tỷ lệ 5xx sau thay đổi method policy.
-- Traffic từ client hợp lệ bị ảnh hưởng.
+- Request counts by method and route.
+- Rates of 401/403/404/405.
+- Rejected TRACE/CONNECT/unusual verbs.
+- Requests to suspicious URLs such as `/.git`, `/WEB-INF`, or backups.
+- Failed CORS preflights.
+- Response discrepancies between proxy and backend.
+- 5xx rate after method-policy changes.
+- Legitimate client traffic affected.
 
-Ví dụ log đã hạn chế dữ liệu nhạy cảm:
+Example log with sensitive data omitted:
 
 ~~~text
 time=...
@@ -830,104 +830,103 @@ status=405
 policy=report-method-allowlist
 ~~~
 
-Không log Authorization header, token, password, session cookie hoặc raw request body nhạy cảm chỉ để chẩn đoán method.
+Never log `Authorization` headers, tokens, passwords, session cookies, or sensitive raw request bodies merely to diagnose methods.
 
-### 18.1. Khi 405 tăng đột biến
+### 18.1. When 405 spikes unexpectedly
 
-1. Xác định endpoint và client bị ảnh hưởng.
-2. Xem có API contract vừa thay đổi không.
-3. Xem OPTIONS CORS preflight bị chặn không.
-4. Kiểm tra rule của proxy, Tomcat và router có lệch nhau không.
-5. Kiểm tra method override hoặc route mới.
-6. Sửa allowlist theo chức năng thực, không cho phép mọi method bừa bãi.
-7. Chạy regression test trước khi deploy lại.
+1. Identify affected endpoints and clients.
+2. Check whether the API contract changed recently.
+3. Check whether CORS preflight OPTIONS is being blocked.
+4. Check for rule drift among proxy, Tomcat, and router.
+5. Check method overrides or new routes.
+6. Update allowlists to match real functionality rather than opening all methods indiscriminately.
+7. Run regression tests before redeploying.
 
-## 19. Bài thực hành: hardening ứng dụng Orders
+## 19. Hands-on exercise: hardening the Orders application
 
-Giả sử ứng dụng có:
+Suppose the application exposes:
 
 ~~~text
 /public/help            GET, HEAD
 /api/orders             GET, HEAD, POST
 /api/orders/{id}        GET, HEAD, PATCH
-/admin/*                theo từng chức năng admin
+/admin/*                per specific admin function
 /static/*               GET, HEAD
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- TRACE bị tắt tại Connector và proxy.
-- Các endpoint private có authentication/authorization.
-- DELETE tới Orders bị từ chối nếu nghiệp vụ chưa hỗ trợ.
-- DefaultServlet readonly và listings tắt.
-- Không chứa .env, backup, secret trong public WAR.
-- Manager/Host Manager không public ngoài ý muốn.
-- OPTIONS chỉ được xử lý theo nhu cầu CORS thực tế.
-- Path variants không bypass được security policy.
+- TRACE disabled at Connector and proxy.
+- Private endpoints enforce authentication/authorization.
+- DELETE on Orders rejected unless supported by business logic.
+- `DefaultServlet` `readonly` enabled and `listings` disabled.
+- No `.env`, backups, or secrets in the public WAR.
+- Manager/Host Manager not unintentionally public.
+- OPTIONS handled solely per real CORS needs.
+- Path variants cannot bypass security policies.
 
-### 19.1. Quy trình triển khai
+### 19.1. Implementation workflow
 
-1. Xây dựng method × URL × role matrix.
-2. Giữ allowTrace=false.
-3. Dùng security-constraint không liệt kê method nếu muốn bảo vệ mọi method của một URL.
-4. Dùng deny-uncovered phù hợp nếu có method-specific constraints.
-5. Đưa allowlist vào router hoặc Filter.
-6. Kiểm tra DefaultServlet readonly/listings.
-7. Kiểm tra nội dung WAR và quyền filesystem.
-8. Deploy trên Tomcat test.
-9. Gửi từng method với từng role.
-10. Test URL variants, static resource và direct backend access.
-11. Ghi kết quả theo status/header/body và kiểm tra không có side effect.
-12. Chuẩn bị rollback khi thay đổi policy gây lỗi chức năng.
+1. Build the method × URL × role matrix.
+2. Keep `allowTrace=false`.
+3. Use a `security-constraint` without listing methods when protecting every method on a URL.
+4. Use `deny-uncovered` appropriately if method-specific constraints exist.
+5. Place allowlists in the router or Filter.
+6. Verify `DefaultServlet` `readonly`/`listings`.
+7. Inspect WAR contents and filesystem permissions.
+8. Deploy to test Tomcat.
+9. Send every method with every role.
+10. Test URL variants, static resources, and direct backend access.
+11. Record status/header/body outcomes and verify zero side effects.
+12. Prepare rollback in case policy changes break functionality.
 
-### 19.2. Tiêu chí pass
+### 19.2. Pass criteria
 
-- GET/HEAD hợp lệ theo API contract.
-- Request POST/PATCH yêu cầu đúng role và ownership.
-- DELETE không hỗ trợ bị từ chối có kiểm soát.
-- TRACE không phản chiếu request.
-- WEB-INF/META-INF không tải trực tiếp được.
-- File cấu hình/backup không tồn tại trong public webroot.
-- CORS preflight hợp lệ vẫn hoạt động.
-- Người dùng khác tenant không đọc/sửa được dữ liệu trái phép.
-- Manager/Host Manager không công khai nếu không có nhu cầu quản trị.
+- Valid GET/HEAD follow the API contract.
+- POST/PATCH requests require proper role and ownership.
+- Unsupported DELETE is cleanly rejected.
+- TRACE does not echo requests.
+- `WEB-INF`/`META-INF` cannot be downloaded directly.
+- Config/backup files do not exist in public webroot.
+- Valid CORS preflight continues working.
+- Users from other tenants cannot read/modify unauthorized data.
+- Manager/Host Manager are not public without an administrative requirement.
 
-## 20. Checklist production
+## 20. Production checklist
 
-- [ ] HTTP method allowlist được ghi rõ theo endpoint.
-- [ ] TRACE bị tắt trên Connector và các lớp trung gian không cần TRACE.
-- [ ] Reverse proxy/WAF có rule phù hợp nhưng không thay application policy.
-- [ ] Tomcat backend không bị truy cập trực tiếp từ mạng không tin cậy.
-- [ ] Security constraints bao phủ mọi URL/method nhạy cảm.
-- [ ] Không có uncovered HTTP methods ngoài ý muốn.
-- [ ] Hiểu đúng http-method-omission và auth-constraint rỗng.
-- [ ] Không nhầm CORS với method firewall hoặc authorization.
-- [ ] Unsupported method được xử lý theo API contract và có Allow header khi trả 405.
-- [ ] DefaultServlet readonly=true, listings=false.
-- [ ] Không đưa secret, backup, dump hoặc source archive vào public docBase.
-- [ ] WEB-INF/META-INF không bị lộ theo đường HTTP trực tiếp.
-- [ ] Không bật symlink access không kiểm soát.
-- [ ] URL normalization/decoding nhất quán giữa proxy, Tomcat và ứng dụng.
-- [ ] Manager, Host Manager, docs và examples đã được kiểm kê.
-- [ ] GET/HEAD không gây thay đổi state trái semantics.
-- [ ] Các method thay đổi dữ liệu có CSRF/authentication/authorization phù hợp.
-- [ ] Có kiểm tra quyền trên object/tenant.
-- [ ] Logging/monitoring không để lộ credentials và dữ liệu nhạy cảm.
-- [ ] Có ma trận test method × path × role × proxy route.
-- [ ] Có rollback khi method policy ảnh hưởng client hợp lệ.
+- [ ] HTTP method allowlists are documented per endpoint.
+- [ ] TRACE is disabled on the Connector and intermediate layers not needing TRACE.
+- [ ] Reverse proxy/WAF has matching rules without replacing application policies.
+- [ ] Tomcat backend cannot be reached directly from untrusted networks.
+- [ ] Security constraints cover all sensitive URLs/methods.
+- [ ] No unintended uncovered HTTP methods remain.
+- [ ] `http-method-omission` and empty `auth-constraint` are properly understood.
+- [ ] CORS is not confused with a method firewall or authorization.
+- [ ] Unsupported methods follow the API contract and include `Allow` when returning 405.
+- [ ] `DefaultServlet` has `readonly=true`, `listings=false`.
+- [ ] No secrets, backups, dumps, or source archives exist in public `docBase`.
+- [ ] `WEB-INF`/`META-INF` are not exposed over direct HTTP paths.
+- [ ] Uncontrolled symlink access is not enabled.
+- [ ] URL normalization/decoding is consistent across proxy, Tomcat, and application.
+- [ ] Manager, Host Manager, docs, and examples have been inventoried.
+- [ ] GET/HEAD do not cause state changes violating semantics.
+- [ ] State-changing methods have appropriate CSRF/authentication/authorization.
+- [ ] Object/tenant-level authorization checks are enforced.
+- [ ] Logging/monitoring do not leak credentials or sensitive data.
+- [ ] Test matrix covers method × path × role × proxy route.
+- [ ] Rollback plan exists if method policies affect valid clients.
 
-## 21. Tổng kết
+## 21. Summary
 
-**Giới hạn phương thức HTTP và truy cập tài nguyên không mong muốn** là hai nhiệm vụ hardening bổ sung cho nhau. Method policy ngăn hành vi không được hỗ trợ; kiểm soát tài nguyên ngăn file nội bộ, cấu hình, backup và ứng dụng quản trị bị đưa ra qua HTTP.
+**Restricting HTTP methods and preventing unwanted resource access** are complementary hardening tasks. Method policies stop unsupported operations; resource controls prevent internal files, configs, backups, and management apps from leaking over HTTP.
 
-Sáu nguyên tắc chính:
+Six core principles:
 
-1. **Bảo vệ URL không đồng nghĩa giới hạn method.** Servlet security constraints áp dụng authentication/role; endpoint vẫn cần method allowlist.
-2. **Một constraint không liệt kê http-method bảo vệ mọi method của URL đó.** Chỉ bảo vệ GET có thể để lộ các method khác nếu không có policy bổ sung.
-3. **deny-uncovered-http-methods không phải method firewall chung.** Hiểu phạm vi security constraints và kiểm thử thực tế.
-4. **Giữ TRACE tắt, DefaultServlet readonly=true và listings=false.** Không dùng static servlet làm endpoint upload tùy tiện.
-5. **WEB-INF/META-INF được bảo vệ nhưng file nhạy cảm trong public webroot vẫn có thể bị tải.** Sửa artifact, vị trí lưu và quyền file.
-6. **Proxy chỉ là một lớp bảo vệ.** Tomcat/backend, routing, normalization và quyền nghiệp vụ phải nhất quán.
+1. **Protecting a URL does not equal restricting methods.** Servlet security constraints enforce authentication/roles; endpoints still need method allowlists.
+2. **A constraint omitting `http-method` protects all methods on that URL.** Protecting only GET can expose other methods without supplementary policies.
+3. **`deny-uncovered-http-methods` is not a general method firewall.** Understand the scope of security constraints and verify with real tests.
+4. **Keep TRACE off, `DefaultServlet` `readonly=true`, and `listings=false`.** Never use the static servlet as an ad-hoc upload endpoint.
+5. **`WEB-INF`/`META-INF` are protected, yet sensitive files in public webroot can still be downloaded.** Fix artifacts, storage locations, and file permissions.
+6. **A proxy is only one defensive layer.** Tomcat/backend, routing, normalization, and business authorization must stay consistent.
 
-Một Tomcat production được hardening tốt cần **từ chối đúng method, bảo vệ đúng tài nguyên, không làm lộ dữ liệu ngoài ý muốn và vẫn phục vụ đầy đủ request hợp lệ**. Kết quả đó phải được chứng minh bằng test, cấu hình rõ ràng và giám sát sau phát hành.
-
+A well-hardened production Tomcat server must **reject unwanted methods, protect sensitive resources, avoid unintended data exposure, and still serve all legitimate requests**. That result must be proven through testing, clear configuration, and post-release monitoring.

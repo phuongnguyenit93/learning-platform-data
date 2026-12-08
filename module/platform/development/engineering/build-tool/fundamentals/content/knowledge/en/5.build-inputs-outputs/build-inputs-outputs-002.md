@@ -1,63 +1,63 @@
-# Thư viện phụ thuộc, plugin và toolchain cũng là đầu vào
+# Dependencies, Plugins, and Toolchains Are Also Inputs
 
-Khi nói đến đầu vào của một lần build, nhiều người chỉ nghĩ đến các tệp mã nguồn như `.java`. Trên thực tế, mã nguồn chỉ là một phần của dữ liệu quyết định kết quả build. Một dự án còn phụ thuộc vào thư viện bên ngoài, plugin của công cụ build, phiên bản Gradle hoặc Maven, JDK và compiler được chọn, cấu hình build cùng một số thông tin từ môi trường thực thi.
+When talking about the inputs to a build, many people think only of source files like `.java`. In reality, source code is only part of the data that determines a build's outcome. A project also depends on external libraries, build tool plugins, the Gradle or Maven version, the selected JDK and compiler, build configuration, and information from the execution environment.
 
-Những thành phần này đều có thể làm thay đổi cách mã được biên dịch, kiểm thử hoặc đóng gói. Nếu một thư viện được nâng phiên bản, plugin thay đổi cách tạo JAR, hoặc CI sử dụng JDK khác máy cá nhân, cùng một commit có thể cho kết quả khác nhau. Vì vậy, khi tìm hiểu đầu vào và đầu ra của build, cần xem dependency, plugin và toolchain là những đầu vào quan trọng của quy trình.
+All of these components can alter how code is compiled, tested, or packaged. If a library version is upgraded, a plugin changes how JARs are built, or CI uses a different JDK than a developer's machine, the exact same commit can yield different results. Therefore, when studying build inputs and outputs, dependencies, plugins, and toolchains must be treated as critical inputs to the process.
 
-## 1. Một lần build nhận những đầu vào nào?
+## 1. What Inputs Does a Build Receive?
 
-Một lần build thường sử dụng nhiều nhóm đầu vào:
+A build typically consumes several categories of inputs:
 
-| Nhóm đầu vào | Ví dụ | Ảnh hưởng đến build |
+| Input category | Examples | Impact on the build |
 |---|---|---|
-| Mã nguồn | Tệp `.java`, mã test, mã được sinh tự động | Quyết định lớp nào được biên dịch và kiểm thử. |
-| Tài nguyên | YAML, properties, template, ảnh, tệp dữ liệu | Quyết định nội dung được đưa vào classpath hoặc artifact. |
-| Cấu hình build | `build.gradle`, `settings.gradle`, `pom.xml` | Khai báo plugin, dependency, task, phiên bản và cách đóng gói. |
-| Thư viện phụ thuộc | JAR của thư viện bên ngoài hoặc module khác | Cung cấp lớp và API mà mã nguồn cần dùng khi biên dịch hoặc chạy. |
-| Plugin build | Java plugin, Spring Boot plugin, plugin kiểm tra chất lượng | Bổ sung task, cấu hình và hành vi cho build. |
-| Toolchain | JDK, Java compiler, runtime dùng để chạy test | Quyết định công cụ và phiên bản nền tảng dùng để biên dịch hoặc thực thi. |
-| Môi trường | Hệ điều hành, biến môi trường, cấu hình, quyền truy cập | Có thể ảnh hưởng đến task, dependency resolution và kết quả tạo ra. |
+| Source code | `.java` files, test code, generated code | Determines which classes are compiled and tested. |
+| Resources | YAML, properties, templates, images, data files | Determines content placed on the classpath or inside artifacts. |
+| Build configuration | `build.gradle`, `settings.gradle`, `pom.xml` | Declares plugins, dependencies, tasks, versions, and packaging rules. |
+| Dependencies | External library JARs or other modules | Provides classes and APIs needed by source code at compile time or runtime. |
+| Build plugins | Java plugin, Spring Boot plugin, code-quality plugins | Adds tasks, configurations, and behaviors to the build. |
+| Toolchain | JDK, Java compiler, runtime used for tests | Determines the tools and platform version used to compile or execute. |
+| Environment | OS, environment variables, settings, access permissions | Can affect tasks, dependency resolution, and generated outputs. |
 
-Có thể hình dung mối quan hệ tổng quát như sau:
+You can visualize the general relationship as follows:
 
 ```mermaid
 flowchart TD
-    SRC["Mã nguồn và tài nguyên"] --> BUILD["Công cụ build"]
-    CFG["Build script và settings"] --> BUILD
-    DEP["Thư viện phụ thuộc"] --> BUILD
-    PLG["Plugin build"] --> BUILD
-    TOOL["Toolchain: JDK và compiler"] --> BUILD
-    ENV["Môi trường và cấu hình"] --> BUILD
-    BUILD --> TASK["Task graph và thực thi task"]
-    TASK --> OUT["Bytecode, test report, JAR/WAR và artifact khác"]
+    SRC["Source code and resources"] --> BUILD["Build tool"]
+    CFG["Build scripts and settings"] --> BUILD
+    DEP["Dependencies"] --> BUILD
+    PLG["Build plugins"] --> BUILD
+    TOOL["Toolchain: JDK and compiler"] --> BUILD
+    ENV["Environment and configuration"] --> BUILD
+    BUILD --> TASK["Task graph and task execution"]
+    TASK --> OUT["Bytecode, test reports, JAR/WAR, and other artifacts"]
 ```
 
-Sơ đồ mô tả các nhóm đầu vào ở mức khái niệm. Từng task chỉ sử dụng những đầu vào liên quan đến nó. Ví dụ, task biên dịch Java cần mã nguồn, classpath và compiler; task đóng gói JAR cần các lớp đã biên dịch cùng tài nguyên; task kiểm tra dependency có thể cần thông tin về các artifact đã phân giải.
+The diagram illustrates input categories at a conceptual level. Each individual task uses only the inputs relevant to it. For example, a Java compilation task needs source code, a classpath, and a compiler; a JAR packaging task needs compiled classes and resources; a dependency inspection task may need information about resolved artifacts.
 
-Điều quan trọng là kết quả build không chỉ phụ thuộc vào nội dung của thư mục `src`. Nó còn phụ thuộc vào những thành phần mà build script yêu cầu công cụ build sử dụng.
+The key takeaway is that build results depend not only on the contents of the `src` directory, but also on everything the build script instructs the build tool to use.
 
-## 2. Thư viện phụ thuộc là đầu vào của build
+## 2. Dependencies Are Build Inputs
 
-**Dependency** là một thành phần mà project cần để biên dịch, kiểm thử hoặc chạy. Trong Java, dependency thường được cung cấp dưới dạng JAR và có thể đến từ Maven repository, repository nội bộ hoặc một Gradle project khác.
+A **dependency** is a component a project needs in order to compile, test, or run. In Java, dependencies are commonly distributed as JARs and can come from a Maven repository, an internal repository, or another Gradle project.
 
-Ví dụ, một ứng dụng có thể dùng thư viện Apache Commons Lang để thao tác chuỗi. Mã nguồn gọi một lớp trong thư viện đó, nên compiler cần thư viện trên classpath khi biên dịch.
+For instance, an application might use Apache Commons Lang for string manipulation. The source code calls a class from that library, so the compiler needs the library on the classpath during compilation.
 
-### 2.1. Dependency được dùng ở những giai đoạn nào?
+### 2.1. At Which Stages Are Dependencies Used?
 
-Không phải dependency nào cũng được dùng ở mọi giai đoạn. Trong hệ sinh thái plugin Java của Gradle, một số configuration phổ biến gồm:
+Not every dependency is used at every stage. In Gradle's Java plugin ecosystem, common configurations include:
 
-Configuration `api` được cung cấp khi áp dụng `java-library`; các configuration còn lại trong bảng cũng được dùng rộng rãi với Java plugin:
+The `api` configuration is provided when applying `java-library`; the remaining configurations in the table are also widely used with the Java plugin:
 
-| Configuration | Mục đích |
+| Configuration | Purpose |
 |---|---|
-| `implementation` | Thư viện cần cho mã chính của project. |
-| `api` | Thư viện được công khai qua API của một Java library và cần hiện diện trên compile classpath của consumer. |
-| `compileOnly` | Thư viện cần khi biên dịch nhưng không được đưa vào runtime classpath theo configuration này. |
-| `runtimeOnly` | Thư viện cần khi chạy nhưng không cần để biên dịch mã nguồn chính. |
-| `testImplementation` | Thư viện cần để biên dịch mã kiểm thử. |
-| `testRuntimeOnly` | Thư viện chỉ cần khi chạy test, chẳng hạn test engine. |
+| `implementation` | Libraries required for the project's main code. |
+| `api` | Libraries exposed as part of a Java library's public API that must appear on consumers' compile classpaths. |
+| `compileOnly` | Libraries needed during compilation but not placed on the runtime classpath via this configuration. |
+| `runtimeOnly` | Libraries needed at runtime but not needed to compile main source code. |
+| `testImplementation` | Libraries needed to compile test code. |
+| `testRuntimeOnly` | Libraries needed only when running tests, such as a test engine. |
 
-Ví dụ:
+Example:
 
 ```groovy
 plugins {
@@ -80,87 +80,87 @@ tasks.named('test') {
 }
 ```
 
-Trong ví dụ, `commons-lang3` tham gia dependency graph của mã chính. JUnit phục vụ mã kiểm thử. Test launcher cần ở runtime khi Gradle khởi chạy test theo nền tảng đã cấu hình. Các phiên bản trên chỉ là ví dụ về cách khai báo; dự án thực tế nên quản lý phiên bản phù hợp với nền tảng và quy tắc tương thích của nó.
+In this example, `commons-lang3` participates in the main code's dependency graph. JUnit serves the test code. The test launcher is needed at runtime when Gradle launches tests on the configured platform. The versions above are just examples showing declaration syntax; real projects should manage versions in alignment with their platform and compatibility rules.
 
-Gradle dùng các configuration như `compileClasspath` và `runtimeClasspath` để xác định dependency nào có mặt ở từng giai đoạn. Một thư viện chỉ cần khi chạy không nhất thiết phải xuất hiện trên compile classpath.
+Gradle uses configurations such as `compileClasspath` and `runtimeClasspath` to determine which dependencies are present at each stage. A library needed only at runtime does not need to appear on the compile classpath.
 
-### 2.2. Dependency có thể kéo theo dependency khác
+### 2.2. Dependencies Can Pull In Other Dependencies
 
-Một thư viện thường sử dụng những thư viện khác. Khi project khai báo dependency trực tiếp, build tool có thể phân giải thêm các dependency bắc cầu (transitive dependencies) theo metadata của artifact.
+One library often relies on other libraries. When a project declares a direct dependency, the build tool can resolve additional **transitive dependencies** based on artifact metadata.
 
-Ví dụ:
+Example:
 
 ```text
-Ứng dụng
-└── thư viện A
-    ├── thư viện B
-    │   └── thư viện D
-    └── thư viện C
+Application
+└── library A
+    ├── library B
+    │   └── library D
+    └── library C
 ```
 
-Ứng dụng chỉ khai báo A nhưng classpath có thể chứa cả B, C và D. Vì thế, thay đổi phiên bản của một thư viện trực tiếp có thể làm thay đổi cả một phần dependency graph.
+The application only declares A, yet the classpath may contain B, C, and D as well. As a result, changing the version of a single direct dependency can alter an entire portion of the dependency graph.
 
-Hai phiên bản khác nhau của cùng một module cũng có thể được nhiều dependency yêu cầu. Build tool cần áp dụng quy tắc chọn phiên bản, constraints, platform hoặc resolution strategy để xác định phiên bản hiệu lực. Nếu không kiểm tra dependency graph, bạn có thể không nhận ra một thư viện đã được nâng hoặc hạ phiên bản gián tiếp.
+Two different versions of the same module may also be requested by multiple dependencies. The build tool must apply version selection rules, constraints, platforms, or resolution strategies to determine the effective version. Without inspecting the dependency graph, you may not notice that a library was indirectly upgraded or downgraded.
 
-### 2.3. Repository là nơi phân giải dependency
+### 2.3. Repositories Are Where Dependencies Are Resolved
 
-Khai báo dependency cho build tool biết tọa độ artifact cần dùng, ví dụ:
+A dependency declaration tells the build tool the coordinates of the required artifact, for example:
 
 ```text
 group:artifact:version
 ```
 
-Repository cho biết nơi tìm artifact đó. Với Gradle:
+Repositories specify where to find that artifact. In Gradle:
 
 ```groovy
 repositories {
     mavenCentral()
-    // Có thể khai báo thêm repository nội bộ của tổ chức.
+    // Additional internal organization repositories can be declared here.
 }
 ```
 
-Dependency và repository có vai trò khác nhau: dependency xác định thành phần mà project yêu cầu; repository cung cấp nơi phân phối metadata và artifact. Một dependency có thể được lưu trong cache cục bộ sau lần tải đầu tiên, nhưng build trên máy khác hoặc CI vẫn cần nguồn cung cấp artifact khi cache chưa có dữ liệu.
+Dependencies and repositories serve different roles: dependencies specify the components the project requires; repositories provide the distribution source for metadata and artifacts. A dependency may be cached locally after the first download, but builds on another machine or CI still need an artifact source when the cache does not yet have the data.
 
-Không nên thêm repository tùy tiện. Repository không đáng tin cậy có thể cung cấp artifact không mong muốn hoặc gây ra xung đột khi cùng tọa độ tồn tại ở nhiều nguồn. Dự án nên giới hạn repository vào những nguồn được tin cậy và quản lý quyền truy cập phù hợp.
+Do not add repositories arbitrarily. Untrusted repositories can serve unwanted artifacts or cause conflicts when the same coordinates exist in multiple sources. Projects should restrict repositories to trusted sources and manage access permissions appropriately.
 
-### 2.4. Dependency thay đổi thì kết quả build có thể thay đổi
+### 2.4. When Dependencies Change, Build Results Can Change
 
-Giả sử mã nguồn không thay đổi nhưng dependency `library-x` được nâng từ phiên bản 1 lên phiên bản 2. Phiên bản mới có thể:
+Suppose the source code does not change, but dependency `library-x` is upgraded from version 1 to version 2. The new version may:
 
-- Bổ sung hoặc loại bỏ API mà mã nguồn đang sử dụng.
-- Thay đổi hành vi khi chạy dù mã vẫn biên dịch thành công.
-- Thay đổi dependency bắc cầu và classpath.
-- Thay đổi nội dung hoặc metadata được đóng gói.
-- Sửa lỗi hoặc đưa vào lỗi mới ảnh hưởng đến test.
+- Add or remove APIs that the source code uses.
+- Change runtime behavior even if the code still compiles cleanly.
+- Alter transitive dependencies and the classpath.
+- Change packaged contents or metadata.
+- Fix bugs or introduce new bugs that affect tests.
 
-Do đó, dependency là đầu vào có ảnh hưởng trực tiếp đến bytecode, test và artifact. Để build ổn định, cần quản lý phiên bản và cách phân giải dependency một cách có chủ đích.
+Consequently, dependencies are inputs with a direct impact on bytecode, tests, and artifacts. To keep builds stable, manage dependency versions and resolution deliberately.
 
-## 3. Plugin là đầu vào của logic build
+## 3. Plugins Are Inputs to Build Logic
 
-**Plugin của build tool** mở rộng khả năng của công cụ build bằng cách bổ sung cấu hình, task, convention hoặc tích hợp với công cụ khác.
+A **build tool plugin** extends the capabilities of the build tool by adding configuration, tasks, conventions, or integrations with other tools.
 
-Với Gradle, Java plugin cung cấp source set `main` và `test`, các task biên dịch, test, JAR và những cấu hình dependency liên quan. Spring Boot plugin bổ sung các task và quy tắc phục vụ ứng dụng Spring Boot, chẳng hạn đóng gói executable archive và chạy ứng dụng trong quá trình phát triển.
+In Gradle, the Java plugin provides the `main` and `test` source sets, compilation, testing, JAR tasks, and related dependency configurations. The Spring Boot plugin adds tasks and conventions tailored to Spring Boot applications, such as packaging an executable archive and running the application during development.
 
-Với Maven, plugin cung cấp các goal được gắn vào lifecycle, ví dụ compiler plugin, Surefire plugin để chạy test hoặc plugin đóng gói.
+In Maven, plugins provide goals bound to lifecycles—for example, the compiler plugin, the Surefire plugin for running tests, or packaging plugins.
 
-Plugin làm thay đổi những công việc mà build tool biết cách thực hiện. Vì vậy, plugin implementation và phiên bản plugin cũng là đầu vào của quá trình build.
+Plugins change what operations the build tool knows how to perform. Therefore, plugin implementations and plugin versions are also inputs to the build process.
 
-### 3.1. Plugin khác dependency của ứng dụng
+### 3.1. Plugins Differ from Application Dependencies
 
-Hai loại thành phần có thể cùng được tải dưới dạng artifact nhưng phục vụ hai mục đích khác nhau:
+Both kinds of components may be downloaded as artifacts, yet they serve two distinct purposes:
 
-| Thành phần | Được dùng để làm gì? | Ví dụ |
+| Component | What is it used for? | Examples |
 |---|---|---|
-| Dependency của project | Cung cấp lớp hoặc chức năng cho mã ứng dụng, test hoặc runtime. | Thư viện JSON, JDBC driver, JUnit. |
-| Plugin build | Thay đổi hoặc mở rộng cách công cụ build cấu hình và thực thi project. | Gradle Java plugin, Spring Boot Gradle plugin, Maven Compiler Plugin. |
+| Project dependency | Provides classes or functionality for application code, tests, or runtime. | JSON libraries, JDBC drivers, JUnit. |
+| Build plugin | Alters or extends how the build tool configures and executes the project. | Gradle Java plugin, Spring Boot Gradle plugin, Maven Compiler Plugin. |
 
-Thêm một thư viện vào `implementation` không làm nó trở thành plugin Gradle. Tương tự, áp dụng Java plugin không có nghĩa project đang khai báo thư viện Java như một dependency của ứng dụng.
+Adding a library to `implementation` does not make it a Gradle plugin. Conversely, applying the Java plugin does not mean the project is declaring a Java library as an application dependency.
 
-Plugin có thể sử dụng dependency riêng để hoạt động. Những thư viện đó thuộc classpath của plugin hoặc build logic, không nhất thiết được đưa vào runtime classpath của ứng dụng.
+Plugins may use their own dependencies to operate. Those libraries belong to the plugin or build-logic classpath and are not necessarily placed on the application's runtime classpath.
 
-### 3.2. Khai báo plugin trong Gradle
+### 3.2. Declaring Plugins in Gradle
 
-Một project Java cơ bản có thể áp dụng plugin lõi:
+A basic Java project can apply a core plugin:
 
 ```groovy
 plugins {
@@ -168,7 +168,7 @@ plugins {
 }
 ```
 
-Một project Spring Boot có thể khai báo thêm plugin bên ngoài với phiên bản cụ thể:
+A Spring Boot project can additionally declare an external plugin with a specific version:
 
 ```groovy
 plugins {
@@ -177,9 +177,9 @@ plugins {
 }
 ```
 
-Phiên bản `3.3.5` chỉ minh họa cách gắn phiên bản vào plugin declaration. Khi chọn phiên bản thực tế, cần đối chiếu với phiên bản Gradle, Spring Boot, JDK và các plugin khác mà dự án hỗ trợ.
+The version `3.3.5` merely illustrates how to attach a version to a plugin declaration. When choosing an actual version, verify compatibility with the Gradle version, Spring Boot, JDK, and other plugins supported by the project.
 
-Gradle có thể tìm plugin thông qua các repository được cấu hình ở `pluginManagement` trong `settings.gradle` hoặc `settings.gradle.kts`. Ví dụ:
+Gradle locates plugins via repositories configured under `pluginManagement` in `settings.gradle` or `settings.gradle.kts`. For example:
 
 ```groovy
 pluginManagement {
@@ -190,31 +190,31 @@ pluginManagement {
 }
 ```
 
-Phần `plugins {}` khai báo plugin cần áp dụng; `pluginManagement.repositories` điều khiển nơi Gradle tìm plugin. Đây là cấu hình phân giải plugin, có phạm vi khác với `repositories` trong `build.gradle` dùng để phân giải dependency của project.
+The `plugins {}` block declares which plugins to apply; `pluginManagement.repositories` controls where Gradle looks for plugins. This is plugin resolution configuration, which is scoped separately from `repositories` in `build.gradle` used for resolving project dependencies.
 
-### 3.3. Plugin có thể thay đổi task graph và artifact
+### 3.3. Plugins Can Alter the Task Graph and Artifacts
 
-Khi áp dụng plugin, build có thể xuất hiện thêm task, configuration hoặc quy tắc mặc định. Ví dụ, Java plugin tạo các task như `compileJava`, `processResources`, `test` và `jar`. Plugin khác có thể bổ sung kiểm tra mã, tạo tài liệu, sinh source, đóng gói executable JAR hoặc cấu hình publish.
+When a plugin is applied, the build can gain additional tasks, configurations, or default conventions. For example, the Java plugin creates tasks such as `compileJava`, `processResources`, `test`, and `jar`. Other plugins may add code checks, documentation generation, source generation, executable JAR packaging, or publishing configuration.
 
-Vì vậy, nâng phiên bản plugin có thể thay đổi:
+Thus, upgrading a plugin version can change:
 
-- Tên, đầu vào, đầu ra hoặc quan hệ phụ thuộc giữa các task.
-- Compiler options hoặc cách xử lý source set.
-- Quy tắc đóng gói JAR/WAR và metadata trong artifact.
-- Cách chạy test hoặc thu thập báo cáo.
-- Cách tích hợp với phiên bản Gradle, JDK hoặc plugin khác.
+- Task names, inputs, outputs, or task dependencies.
+- Compiler options or how source sets are processed.
+- JAR/WAR packaging rules and metadata inside artifacts.
+- How tests are executed or reports collected.
+- Compatibility with Gradle, the JDK, or other plugins.
 
-Một build script giống nhau nhưng dùng phiên bản plugin khác nhau có thể tạo ra kết quả khác nhau. Plugin nên được khai báo và quản lý phiên bản rõ ràng, đặc biệt trong dự án nhiều module.
+The exact same build script using different plugin versions can produce different outputs. Plugins should be declared and version-managed explicitly, especially in multi-module projects.
 
-## 4. Toolchain: chọn công cụ và nền tảng để build
+## 4. Toolchains: Selecting Tools and Platforms for the Build
 
-**Toolchain** là tập hợp công cụ và môi trường kỹ thuật được chọn để thực hiện một công việc. Với dự án Java, toolchain thường đề cập đến JDK và các công cụ liên quan như Java compiler hoặc Java runtime được dùng cho task.
+A **toolchain** is the set of tools and technical environment chosen to perform a piece of work. For Java projects, a toolchain typically refers to the JDK and associated tools such as the Java compiler or Java runtime used by tasks.
 
-Một điểm dễ nhầm là JVM chạy Gradle và JDK dùng để biên dịch project có thể khác nhau. Gradle cần một JVM phù hợp để chạy chính nó. Java toolchain có thể chọn một JDK khác cho việc biên dịch, chạy test hoặc task khác được cấu hình sử dụng toolchain.
+A common point of confusion is that the JVM running Gradle and the JDK used to compile the project can be different. Gradle needs a compatible JVM to run itself. A Java toolchain can select a different JDK for compilation, running tests, or other toolchain-aware tasks.
 
-### 4.1. Cấu hình Java toolchain trong Gradle
+### 4.1. Configuring a Java Toolchain in Gradle
 
-Ví dụ, project yêu cầu Java 21:
+For example, if a project requires Java 21:
 
 ```groovy
 plugins {
@@ -228,24 +228,24 @@ java {
 }
 ```
 
-Gradle sẽ tìm một Java toolchain phù hợp với yêu cầu. Nếu môi trường có JDK phù hợp, Gradle có thể sử dụng nó. Việc tự động tải JDK còn phụ thuộc vào resolver và cấu hình provisioning được thiết lập cho build.
+Gradle searches for a Java toolchain matching the requirement. If a matching JDK exists in the environment, Gradle can use it. Automatic JDK downloading also depends on toolchain resolvers and provisioning configuration set up for the build.
 
-Toolchain giúp khai báo yêu cầu JDK ngay trong cấu hình dự án thay vì dựa hoàn toàn vào JDK mặc định của máy lập trình viên hoặc runner CI.
+Toolchains let you declare JDK requirements directly in project configuration rather than relying solely on the default JDK of a developer's machine or CI runner.
 
-### 4.2. Toolchain khác source/target compatibility
+### 4.2. Toolchains Differ from Source/Target Compatibility
 
-Ba khái niệm sau có liên quan nhưng không giống nhau:
+The following concepts are related, though not identical:
 
-| Cấu hình | Ý nghĩa |
+| Setting | Meaning |
 |---|---|
-| Java toolchain | Chọn JDK/tool phù hợp để task sử dụng, chẳng hạn compiler và launcher. |
-| `sourceCompatibility` | Mức cú pháp Java mà compiler chấp nhận cho mã nguồn trong cấu hình tương ứng. |
-| `targetCompatibility` | Mức bytecode Java mà compiler tạo ra theo cấu hình tương ứng. |
-| `options.release` | Yêu cầu compiler tuân theo phiên bản Java đích, bao gồm API nền tảng có thể sử dụng và mức bytecode tương ứng. |
+| Java toolchain | Selects the matching JDK/tools for tasks to use, such as the compiler and launcher. |
+| `sourceCompatibility` | Java syntax level accepted by the compiler for source code under that configuration. |
+| `targetCompatibility` | Java bytecode level generated by the compiler under that configuration. |
+| `options.release` | Instructs the compiler to target a specific Java version, including allowed platform APIs and corresponding bytecode level. |
 
-Chỉ đặt `sourceCompatibility` hoặc `targetCompatibility` không đồng nghĩa với việc đã chọn một JDK cụ thể. Nếu máy đang dùng JDK 21, cấu hình target thấp hơn không biến compiler đó thành JDK 17. Khi cần kiểm soát JDK thực tế, hãy cấu hình toolchain.
+Setting only `sourceCompatibility` or `targetCompatibility` does not mean a specific JDK has been selected. If the machine is running JDK 21, configuring a lower target does not turn that compiler into JDK 17. When you need to control the actual JDK, configure a toolchain.
 
-Ví dụ kết hợp toolchain và release:
+Example combining a toolchain and release level:
 
 ```groovy
 java {
@@ -259,28 +259,28 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Ở đây, toolchain chọn JDK 21 để biên dịch; `options.release` đặt mức Java API và bytecode mục tiêu là 21. Nếu mục tiêu là tạo bytecode tương thích với Java 17, có thể đặt release 17 trong khi dùng JDK mới hơn, miễn compiler và yêu cầu dự án hỗ trợ cấu hình đó.
+Here, the toolchain selects JDK 21 for compilation; `options.release` sets the target Java API and bytecode level to 21. If the goal is to produce bytecode compatible with Java 17, you can set release 17 while using a newer JDK, provided the compiler and project requirements support that configuration.
 
-### 4.3. JDK chạy Gradle có thể khác JDK của toolchain
+### 4.3. The JDK Running Gradle Can Differ from the Toolchain JDK
 
-Giả sử máy phát triển có JDK 21 và JDK 17. Gradle daemon có thể chạy bằng một JVM được chọn bởi môi trường hoặc cấu hình IDE, trong khi Java toolchain của project chọn JDK 21 cho task `compileJava`.
+Suppose a development machine has both JDK 21 and JDK 17 installed. The Gradle daemon might run on a JVM chosen by the environment or IDE settings, while the project's Java toolchain selects JDK 21 for the `compileJava` task.
 
-Điều này có nghĩa thông tin `java -version` trong terminal chưa chắc cho biết chính xác compiler mà task Gradle sẽ sử dụng. Khi điều tra khác biệt, cần xem cả JVM chạy Gradle và toolchain được chọn cho task.
+This means `java -version` in the terminal does not necessarily reveal the exact compiler that a Gradle task will use. When investigating discrepancies, inspect both the JVM running Gradle and the toolchain selected for the task.
 
-Một số lệnh hữu ích:
+Useful commands:
 
 ```bash
 ./gradlew --version
 ./gradlew -q javaToolchains
 ```
 
-Lệnh đầu hiển thị thông tin Gradle và JVM liên quan đến phiên chạy. Task `javaToolchains` của Gradle Java plugin liệt kê các toolchain mà Gradle phát hiện. Log task biên dịch cũng có thể giúp xác định compiler thực tế được sử dụng.
+The first command prints Gradle and JVM information for the current run. The `javaToolchains` task from Gradle's Java plugin lists the toolchains discovered by Gradle. Compilation task logs can also help verify which compiler was actually used.
 
-### 4.4. Toolchain trong Maven
+### 4.4. Toolchains in Maven
 
-Maven cũng có thể chọn JDK khác với JVM đang chạy Maven thông qua Maven Toolchains. Cấu hình JDK có thể được lưu trong `~/.m2/toolchains.xml` hoặc vị trí được Maven hỗ trợ, sau đó plugin toolchains chọn toolchain phù hợp trong build.
+Maven can also select a JDK different from the JVM running Maven via Maven Toolchains. JDK configurations can be stored in `~/.m2/toolchains.xml` or a Maven-supported location, and the toolchains plugin selects a matching toolchain during the build.
 
-Ví dụ rút gọn về phần khai báo yêu cầu JDK trong `pom.xml`:
+A condensed example declaring a JDK requirement in `pom.xml`:
 
 ```xml
 <build>
@@ -308,29 +308,29 @@ Ví dụ rút gọn về phần khai báo yêu cầu JDK trong `pom.xml`:
 </build>
 ```
 
-Máy chạy Maven cũng cần có toolchain phù hợp được đăng ký trong `toolchains.xml`; chỉ thêm cấu hình yêu cầu trong POM không tự tạo ra JDK trên máy. Compiler plugin cần được cấu hình phù hợp để sử dụng toolchain và release mục tiêu của dự án.
+The machine running Maven must also have a matching toolchain registered in `toolchains.xml`; merely adding the requirement to the POM does not create a JDK on the machine. The compiler plugin must also be configured properly to use the toolchain and the project's target release.
 
-## 5. Phiên bản công cụ build cũng ảnh hưởng kết quả
+## 5. Build Tool Versions Also Affect Results
 
-Ngoài dependency, plugin và JDK, chính Gradle hoặc Maven cũng là một đầu vào. Phiên bản công cụ build quyết định cú pháp được hỗ trợ, hành vi task, khả năng tương thích plugin và một số quy tắc phân giải dependency.
+Beyond dependencies, plugins, and the JDK, Gradle or Maven itself is an input. The build tool version determines supported syntax, task behavior, plugin compatibility, and certain dependency resolution rules.
 
-Với Gradle, dự án thường commit Gradle Wrapper. Tệp `gradle/wrapper/gradle-wrapper.properties` chỉ định distribution cần sử dụng. Thành viên nhóm và CI nên gọi `./gradlew` hoặc `gradlew.bat` để dùng phiên bản dự án đã khai báo.
+With Gradle, projects typically commit the Gradle Wrapper. The file `gradle/wrapper/gradle-wrapper.properties` specifies the distribution to use. Team members and CI should invoke `./gradlew` or `gradlew.bat` to use the declared project version.
 
-Với Maven, Maven Wrapper (`mvnw`, `mvnw.cmd` và thư mục `.mvn/wrapper`) có vai trò tương tự: chọn phiên bản Maven mà repository yêu cầu.
+With Maven, the Maven Wrapper (`mvnw`, `mvnw.cmd`, and the `.mvn/wrapper` directory) serves the same role: selecting the Maven version required by the repository.
 
-Wrapper không tự cố định toàn bộ môi trường. Nó giúp cố định phiên bản build tool; dự án vẫn cần quản lý JDK, plugin, dependency và những đầu vào khác.
+A wrapper does not pin the entire environment on its own. It pins the build tool version; the project still needs to manage the JDK, plugins, dependencies, and other inputs.
 
-## 6. Tính tái lập: giữ các đầu vào ổn định
+## 6. Reproducibility: Keeping Inputs Stable
 
-Một quy trình build đáng tin cậy cần giúp các lần chạy cùng đầu vào tạo ra kết quả tương đương trong điều kiện được kiểm soát. Điều này thường được gọi là khả năng tái lập (reproducibility).
+A reliable build pipeline should help repeated runs with the same inputs produce equivalent outputs under controlled conditions. This property is commonly called **reproducibility**.
 
-Nếu dependency, plugin hoặc toolchain thay đổi ngoài dự kiến, kết quả có thể thay đổi dù commit mã nguồn không đổi.
+If dependencies, plugins, or toolchains change unexpectedly, results can change even though the source commit has not changed.
 
-### 6.1. Khai báo phiên bản rõ ràng
+### 6.1. Declare Explicit Versions
 
-Hạn chế dùng phiên bản động như `latest.release`, version range rộng hoặc dependency snapshot thay đổi nội dung theo thời gian trong những build cần tính ổn định. Ưu tiên khai báo phiên bản cụ thể hoặc dùng version catalog/platform có quản lý tập trung.
+Avoid dynamic versions such as `latest.release`, wide version ranges, or snapshot dependencies whose contents change over time in builds requiring stability. Prefer explicit versions or centrally managed version catalogs/platforms.
 
-Ví dụ:
+Example:
 
 ```groovy
 dependencies {
@@ -338,11 +338,11 @@ dependencies {
 }
 ```
 
-Khi cần nâng phiên bản, thực hiện thay đổi có chủ đích, chạy kiểm thử và ghi nhận phiên bản mới trong repository.
+When an upgrade is needed, make the change intentionally, run tests, and record the new version in the repository.
 
-### 6.2. Dependency locking
+### 6.2. Dependency Locking
 
-Gradle hỗ trợ dependency locking để ghi lại các phiên bản đã được chọn cho những configuration được bật locking. Ví dụ:
+Gradle supports dependency locking to record resolved versions for configurations with locking enabled. For example:
 
 ```groovy
 dependencyLocking {
@@ -350,33 +350,33 @@ dependencyLocking {
 }
 ```
 
-Sau khi bật locking, có thể chạy task phù hợp để ghi lại lock state:
+After enabling locking, run the appropriate task to write the lock state:
 
 ```bash
 ./gradlew dependencies --write-locks
 ```
 
-Tệp lock ghi lại các phiên bản được phân giải, giúp lần build tiếp theo sử dụng cùng lựa chọn phiên bản trong phạm vi locking. Locking không thay thế việc khai báo dependency và cũng không tự bảo đảm artifact tải về luôn là nội dung đáng tin cậy.
+The lockfile records the resolved versions, ensuring subsequent builds use the same version selections within the locked scope. Locking does not replace declaring dependencies, nor does it guarantee on its own that downloaded artifacts always contain trustworthy content.
 
-### 6.3. Dependency verification
+### 6.3. Dependency Verification
 
-Gradle có cơ chế dependency verification để kiểm tra checksum hoặc chữ ký của artifact đã phân giải theo metadata verification được quản lý trong repository. Cơ chế này giúp phát hiện trường hợp nội dung artifact không khớp với giá trị được tin cậy.
+Gradle provides dependency verification to check checksums or signatures of resolved artifacts against verification metadata managed in the repository. This mechanism helps detect cases where artifact contents do not match trusted values.
 
-Dependency locking trả lời câu hỏi **phiên bản nào được chọn**; verification giúp kiểm tra **nội dung artifact tải về có khớp với dữ liệu xác minh đã khai báo hay không**. Hai cơ chế giải quyết hai vấn đề khác nhau và có thể dùng kết hợp.
+Dependency locking answers **which version is selected**; verification checks **whether the downloaded artifact contents match the declared verification data**. The two mechanisms address different problems and can be used together.
 
-### 6.4. Quản lý phiên bản plugin và toolchain
+### 6.4. Managing Plugin and Toolchain Versions
 
-Plugin nên được khai báo phiên bản cụ thể, tránh phụ thuộc vào lựa chọn ngầm hoặc phiên bản thay đổi theo môi trường. Với Java toolchain, nên khai báo language version và vendor khi dự án có yêu cầu. Cần nhớ rằng `languageVersion = 21` xác định dòng Java 21; nó không nhất thiết khóa đến một bản vá JDK duy nhất. Nếu cần kiểm soát nghiêm ngặt hơn, môi trường runner hoặc cơ chế cung cấp JDK phải được quản lý bổ sung.
+Plugins should be declared with explicit versions, avoiding implicit selection or versions that vary by environment. For Java toolchains, specify the language version and vendor when required by the project. Keep in mind that `languageVersion = 21` identifies the Java 21 line; it does not necessarily lock down to a single JDK patch update. If stricter control is needed, the runner environment or JDK provisioning mechanism must be managed separately.
 
-Đồng thời, hãy dùng Gradle/Maven Wrapper để thống nhất phiên bản công cụ build. Các yếu tố này kết hợp với nhau tạo nên nền tảng cho build ổn định giữa các máy.
+At the same time, use the Gradle/Maven Wrapper to standardize the build tool version. Together, these elements form the foundation for consistent builds across machines.
 
-## 7. Các đầu vào ảnh hưởng đến task và build cache
+## 7. Inputs That Affect Tasks and the Build Cache
 
-Gradle tổ chức công việc theo task. Mỗi task có thể có đầu vào và đầu ra được khai báo. Khi đầu vào liên quan thay đổi, task có thể cần chạy lại; khi đầu vào không thay đổi và task đủ điều kiện, Gradle có thể bỏ qua task hoặc tái sử dụng kết quả từ build cache.
+Gradle organizes work into tasks. Each task can have declared inputs and outputs. When relevant inputs change, a task may need to re-run; when inputs have not changed and the task is eligible, Gradle can skip the task or reuse outputs from the build cache.
 
-Ví dụ, task biên dịch Java có đầu vào gồm mã nguồn, classpath và các tùy chọn compiler. Nếu một thư viện trong compile classpath thay đổi, bytecode có thể cần được biên dịch lại dù tệp `.java` không thay đổi.
+For example, a Java compilation task has inputs consisting of source code, classpath, and compiler options. If a library on the compile classpath changes, bytecode may need to be recompiled even if `.java` files have not changed.
 
-Một task tùy chỉnh có thể khai báo input/output bằng annotation trên property:
+A custom task can declare inputs and outputs via property annotations:
 
 ```groovy
 abstract class GenerateIndex extends DefaultTask {
@@ -404,134 +404,134 @@ abstract class GenerateIndex extends DefaultTask {
 }
 ```
 
-Đây là ví dụ minh họa mô hình khai báo task, không phải một generator đầy đủ cho mọi dự án. `@Input`, `@InputFiles` và `@OutputFile` giúp Gradle biết dữ liệu nào quyết định kết quả. Nếu task đọc thêm một biến môi trường, tệp cấu hình hoặc dữ liệu bên ngoài nhưng không khai báo nó là input, Gradle có thể đánh giá sai việc task có cần chạy lại hay không.
+This example illustrates the task declaration model, not a complete generator for every project. `@Input`, `@InputFiles`, and `@OutputFile` tell Gradle which data determines the output. If the task also reads an environment variable, configuration file, or external data without declaring it as an input, Gradle may misjudge whether the task needs to re-run.
 
-Đầu vào phải mô tả đúng những gì task thực sự sử dụng. Khai báo thiếu làm cache hoặc incremental build có thể dùng kết quả cũ không còn phù hợp. Khai báo thừa khiến task chạy lại không cần thiết và làm giảm hiệu quả.
+Inputs must accurately reflect what the task actually uses. Under-declaring causes caches or incremental builds to reuse stale results that are no longer valid. Over-declaring causes unnecessary task re-runs and reduces efficiency.
 
-Không phải mọi task đều tự động cache được. Task phải tuân theo các điều kiện về tính xác định, input/output và side effect của cơ chế incremental build hoặc build cache. Một task gửi email, gọi dịch vụ bên ngoài hoặc tạo kết quả phụ thuộc thời điểm hiện tại không thể mặc nhiên được xem là một phép biến đổi thuần túy có thể tái sử dụng an toàn.
+Not every task is automatically cacheable. A task must satisfy determinism, input/output, and side-effect requirements of incremental execution or the build cache. A task that sends email, calls an external service, or produces output depending on the current time cannot simply be treated as a pure transformation safe for reuse.
 
-## 8. Phân tích dependency và kiểm tra đầu vào thực tế
+## 8. Analyzing Dependencies and Inspecting Actual Inputs
 
-Khi build thất bại hoặc kết quả khác dự kiến, cần kiểm tra các đầu vào đã được phân giải thay vì chỉ nhìn vào tệp khai báo.
+When a build fails or produces unexpected results, inspect the resolved inputs rather than looking only at declaration files.
 
-### 8.1. Xem dependency graph trong Gradle
+### 8.1. Viewing the Dependency Graph in Gradle
 
-Để xem dependency theo configuration:
+To view dependencies by configuration:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Lệnh đầu hiển thị các dependency dùng khi biên dịch mã chính; lệnh sau hiển thị dependency của runtime classpath. Với test, có thể xem `testCompileClasspath` hoặc `testRuntimeClasspath`.
+The first command displays dependencies used when compiling main code; the second displays runtime classpath dependencies. For tests, inspect `testCompileClasspath` or `testRuntimeClasspath`.
 
-Khi muốn biết vì sao một module được chọn phiên bản cụ thể, dùng:
+When you want to know why a particular version of a module was chosen, run:
 
 ```bash
 ./gradlew dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ```
 
-Lệnh này giúp xem nguồn gốc yêu cầu dependency, phiên bản được chọn và các quy tắc ảnh hưởng đến lựa chọn đó.
+This command shows where the dependency request originated, which version was selected, and which rules influenced that selection.
 
-### 8.2. Kiểm tra plugin và task
+### 8.2. Checking Plugins and Tasks
 
-Để xem các task mà build hiện có:
+To view the tasks currently available in the build:
 
 ```bash
 ./gradlew tasks --all
 ```
 
-Task xuất hiện phụ thuộc vào plugin đã áp dụng và cấu hình project. Nếu một task mong đợi không tồn tại, hãy kiểm tra plugin đã được khai báo và áp dụng đúng project chưa.
+Available tasks depend on applied plugins and project configuration. If an expected task does not exist, check whether the plugin was declared and applied to the right project.
 
-Khi plugin được nâng phiên bản, nên đọc release notes và kiểm tra những task, extension hoặc quy tắc đóng gói mà project đang dùng. Không nên suy luận rằng chỉ cần mã nguồn biên dịch thành công là plugin mới hoàn toàn tương thích.
+When upgrading a plugin, read the release notes and check the tasks, extensions, or packaging rules the project uses. Do not assume that merely compiling the source code means the new plugin is completely compatible.
 
-### 8.3. Kiểm tra toolchain
+### 8.3. Checking Toolchains
 
-Một số điểm cần xác nhận:
+Confirm the following points:
 
-- Phiên bản JDK mà Gradle daemon hoặc Maven process đang sử dụng.
-- Phiên bản và vendor của Java toolchain được task chọn.
-- Compiler options và release mục tiêu.
-- Java runtime được dùng để chạy test hoặc ứng dụng trong task.
-- CI có cài đặt hoặc provisioning được JDK phù hợp hay không.
+- The JDK version used by the Gradle daemon or Maven process.
+- The version and vendor of the Java toolchain selected by tasks.
+- Compiler options and target release.
+- The Java runtime used to execute tests or applications within tasks.
+- Whether CI has the appropriate JDK installed or provisioned.
 
-Trong Gradle, có thể dùng `./gradlew --version`, `./gradlew -q javaToolchains` và log chi tiết của task biên dịch. Với Maven, xem thông tin Java trong `mvn -version` và kiểm tra cấu hình toolchains.
+In Gradle, you can use `./gradlew --version`, `./gradlew -q javaToolchains`, and detailed compilation task logs. In Maven, inspect Java details in `mvn -version` and check toolchain configuration.
 
-## 9. Khi local thành công nhưng CI thất bại
+## 9. When Local Succeeds but CI Fails
 
-Một tình huống phổ biến là lập trình viên chạy build thành công trên máy cá nhân nhưng pipeline CI lại thất bại. Khi đó, đừng chỉ so sánh mã nguồn. Hãy so sánh toàn bộ đầu vào của build.
+A common scenario is that a build succeeds on a developer's machine but fails in the CI pipeline. In that situation, do not compare only the source code. Compare all build inputs.
 
-| Đầu vào | Khác biệt có thể gặp | Hướng kiểm tra |
+| Input | Possible discrepancy | What to check |
 |---|---|---|
-| Phiên bản Gradle/Maven | Máy cá nhân chạy bản cài toàn cục mới hơn, CI chạy bản khác. | Dùng Wrapper của repository ở cả hai nơi. |
-| JDK/toolchain | IDE dùng JDK 21, runner chỉ có JDK 17 hoặc chọn vendor khác. | Kiểm tra JVM chạy build và toolchain được chọn. |
-| Dependency | Máy cá nhân có cache, CI cần tải artifact; dependency động có thể đã thay đổi. | Xem dependency graph, lockfile, repository và log resolution. |
-| Plugin | Phiên bản hoặc repository plugin khác nhau; plugin không tương thích Gradle/JDK. | Khai báo version rõ ràng và kiểm tra plugin resolution. |
-| Hệ điều hành | Đường dẫn, phân biệt chữ hoa/thường hoặc lệnh shell khác nhau. | Kiểm tra đường dẫn và script trên hệ điều hành của runner. |
-| Biến môi trường | Máy cá nhân có property hoặc secret mà CI chưa cấu hình. | Liệt kê biến cần thiết và kiểm tra cấu hình CI an toàn. |
-| Cache | Cache cục bộ che giấu đầu vào chưa được khai báo hoặc artifact cũ. | Thử build sạch và kiểm tra task input/output. |
+| Gradle/Maven version | Local machine runs a newer global installation, CI runs another version. | Use the repository Wrapper in both places. |
+| JDK/toolchain | IDE uses JDK 21, runner only has JDK 17 or selects a different vendor. | Check the JVM running the build and the selected toolchain. |
+| Dependencies | Local machine has cache, CI downloads artifacts; dynamic dependencies may have changed. | Inspect dependency graph, lockfile, repositories, and resolution logs. |
+| Plugins | Different plugin version or repository; plugin incompatible with Gradle/JDK. | Pin versions explicitly and inspect plugin resolution. |
+| Operating system | Differences in path separators, case sensitivity, or shell commands. | Verify paths and scripts on the runner's operating system. |
+| Environment variables | Local machine has a property or secret not configured on CI. | List required variables and inspect secure CI configuration. |
+| Cache | Local cache masks an undeclared input or stale artifact. | Try a clean build and check task inputs/outputs. |
 
-Một quy trình chẩn đoán có thể là:
+A practical diagnostic workflow:
 
-1. Ghi nhận commit và lệnh build thực tế mà CI chạy.
-2. Dùng Gradle/Maven Wrapper thay cho lệnh cài toàn cục.
-3. So sánh phiên bản JDK, toolchain, plugin và dependency đã phân giải.
-4. Chạy build sạch để loại trừ việc vô tình dùng output cũ.
-5. Đọc log của task đầu tiên thất bại và xác định input nào khác hoặc thiếu.
-6. Nếu cần, bổ sung cấu hình hoặc khai báo input để local và CI sử dụng cùng quy tắc.
+1. Record the commit and the exact build command executed by CI.
+2. Use the Gradle/Maven Wrapper instead of a globally installed command.
+3. Compare JDK versions, toolchains, plugins, and resolved dependencies.
+4. Run a clean build to rule out accidentally reusing stale outputs.
+5. Read the logs of the first failing task and identify which input differs or is missing.
+6. If needed, add configuration or input declarations so local and CI builds follow the same rules.
 
-Ví dụ, nếu CI báo không tìm thấy một lớp thuộc thư viện, hãy kiểm tra compile classpath thay vì chỉ kiểm tra xem JAR có tồn tại trong cache máy cá nhân hay không. Nếu mã biên dịch được nhưng test lỗi vì API không tồn tại, hãy xem runtime classpath và phiên bản dependency được chọn.
+For example, if CI reports that a class from a library cannot be found, check the compile classpath rather than just checking whether the JAR exists in your local machine's cache. If the code compiles but tests fail because an API does not exist, inspect the runtime classpath and selected dependency versions.
 
-## 10. Một số hiểu nhầm thường gặp
+## 10. Common Misconceptions
 
-### “Chỉ mã nguồn mới là đầu vào của build”
+### "Only source code is a build input"
 
-Không đúng. Dependency, plugin, toolchain, cấu hình build và môi trường đều có thể ảnh hưởng đến task. Hai lần build cùng mã nguồn nhưng dùng dependency hoặc compiler khác nhau có thể tạo kết quả khác nhau.
+Incorrect. Dependencies, plugins, toolchains, build configuration, and environment can all affect tasks. Two builds of the same source code using different dependencies or compilers can produce different results.
 
-### “Thư viện dependency và plugin là một loại”
+### "Library dependencies and plugins are the same thing"
 
-Chúng có thể đều được tải dưới dạng artifact nhưng có vai trò khác nhau. Dependency cung cấp chức năng cho ứng dụng hoặc test; plugin mở rộng cách build tool cấu hình và thực thi project.
+They may both be downloaded as artifacts, yet they serve different roles. Dependencies provide functionality for the application or tests; plugins extend how the build tool configures and executes the project.
 
-### “Có JDK trên máy là Gradle chắc chắn dùng đúng JDK đó”
+### "Having the JDK installed on the machine guarantees Gradle uses that JDK"
 
-Không nhất thiết. JVM chạy Gradle có thể khác toolchain mà task biên dịch hoặc test sử dụng. Hãy kiểm tra toolchain thực tế thay vì chỉ dựa vào `java -version`.
+Not necessarily. The JVM running Gradle can differ from the toolchain used by compilation or test tasks. Check the actual toolchain rather than relying solely on `java -version`.
 
-### “Đặt targetCompatibility là đã chọn đúng JDK”
+### "Setting targetCompatibility selects the JDK"
 
-Không. `targetCompatibility` liên quan đến mức bytecode đầu ra. Toolchain mới là cơ chế chọn JDK/tool phù hợp cho task.
+No. `targetCompatibility` relates to the output bytecode level. Toolchains are the mechanism for selecting the appropriate JDK/tools for tasks.
 
-### “Dùng Gradle Wrapper là build đã hoàn toàn tái lập”
+### "Using the Gradle Wrapper makes a build completely reproducible"
 
-Wrapper giúp thống nhất phiên bản Gradle, nhưng không tự khóa dependency, plugin, JDK, biến môi trường và mọi dữ liệu bên ngoài. Cần quản lý các đầu vào đó riêng.
+The Wrapper standardizes the Gradle version, but it does not automatically lock dependencies, plugins, the JDK, environment variables, and all external data. Those inputs must be managed separately.
 
-### “Build cache luôn an toàn và sẽ tự biết mọi thứ task đã đọc”
+### "The build cache is always safe and automatically knows everything a task reads"
 
-Build tool chỉ có thể đánh giá chính xác dựa trên những đầu vào được khai báo và những quy tắc task tuân thủ. Nếu task đọc một tệp hoặc biến môi trường không được khai báo, kết quả cache có thể không còn hợp lệ.
+A build tool can only evaluate accurately based on declared inputs and task compliance rules. If a task reads an undeclared file or environment variable, cached results may no longer be valid.
 
-## 11. Thực hành: quan sát đầu vào của một project Gradle
+## 11. Practice: Observing Inputs of a Gradle Project
 
-Trong một project Java có Gradle Wrapper, hãy lần lượt thực hiện:
+In a Java project with a Gradle Wrapper, perform the following steps in order:
 
-1. Mở `settings.gradle` và `build.gradle` để xác định plugin, repository, dependency và cấu hình Java toolchain.
-2. Chạy `./gradlew --version` để xem phiên bản Gradle và JVM của phiên chạy.
-3. Chạy `./gradlew -q javaToolchains` để xem các JDK Gradle phát hiện.
-4. Chạy `./gradlew dependencies --configuration compileClasspath` để xem dependency dùng khi biên dịch.
-5. Chạy `./gradlew dependencies --configuration runtimeClasspath` để so sánh dependency lúc chạy.
-6. Chạy `./gradlew tasks --all` để xem task được plugin bổ sung.
-7. Chạy `./gradlew clean build` và quan sát task biên dịch, test, đóng gói.
-8. Nếu dependency có nhiều phiên bản, dùng `dependencyInsight` để tìm lý do phiên bản được chọn.
+1. Open `settings.gradle` and `build.gradle` to identify plugins, repositories, dependencies, and Java toolchain configuration.
+2. Run `./gradlew --version` to check the Gradle version and JVM for the current run.
+3. Run `./gradlew -q javaToolchains` to see which JDKs Gradle detects.
+4. Run `./gradlew dependencies --configuration compileClasspath` to inspect dependencies used during compilation.
+5. Run `./gradlew dependencies --configuration runtimeClasspath` to compare runtime dependencies.
+6. Run `./gradlew tasks --all` to inspect tasks added by plugins.
+7. Run `./gradlew clean build` and observe compilation, test, and packaging tasks.
+8. If a dependency has multiple versions, use `dependencyInsight` to see why a specific version was chosen.
 
-Khi thực hành, hãy trả lời các câu hỏi:
+While practicing, answer these questions:
 
-- Nếu không có thư viện trong `compileClasspath`, task biên dịch có thể gặp vấn đề gì?
-- Một thư viện chỉ được khai báo trong `runtimeOnly` có được dùng trực tiếp trong mã nguồn khi biên dịch không?
-- Plugin Java bổ sung những task hoặc configuration nào?
-- JDK chạy Gradle có nhất thiết là JDK mà task `compileJava` sử dụng không?
-- Nếu chỉ nâng phiên bản plugin, những phần nào của build có thể thay đổi dù mã nguồn không đổi?
-- Những đầu vào nào cần được khóa hoặc kiểm soát để CI có thể tái hiện build ổn định?
+- If a library is missing from `compileClasspath`, what problem might the compilation task encounter?
+- Can a library declared only in `runtimeOnly` be referenced directly in source code during compilation?
+- Which tasks or configurations does the Java plugin add?
+- Is the JDK running Gradle necessarily the same JDK used by `compileJava`?
+- If only a plugin version is upgraded, which parts of the build can change even though the source code has not changed?
+- Which inputs need to be locked or controlled so CI can reproduce the build consistently?
 
-## 12. Kết luận
+## 12. Conclusion
 
-Thư viện phụ thuộc, plugin và toolchain đều là đầu vào của build vì chúng ảnh hưởng đến classpath, task graph, compiler, runtime và cách artifact được tạo ra. Dependency cung cấp chức năng cho mã ứng dụng hoặc test; plugin mở rộng logic của công cụ build; toolchain xác định JDK và công cụ được dùng để thực hiện các tác vụ.
+Dependencies, plugins, and toolchains are all build inputs because they affect the classpath, task graph, compiler, runtime, and how artifacts are produced. Dependencies supply functionality to application or test code; plugins extend the build tool's logic; toolchains determine the JDK and tools used to execute tasks.
 
-Muốn build ổn định giữa máy cá nhân và CI, cần quản lý phiên bản Gradle/Maven bằng Wrapper, khai báo phiên bản plugin và dependency rõ ràng, kiểm soát dependency graph, chọn Java toolchain phù hợp và khai báo đầy đủ input/output cho task tùy chỉnh. Khi có lỗi, hãy kiểm tra các đầu vào đã được phân giải và môi trường thực thi thay vì chỉ nhìn vào mã nguồn. Điều đó giúp giải thích vì sao cùng một commit có thể tạo ra kết quả khác nhau và giúp quy trình build đáng tin cậy hơn.
+To keep builds consistent between developer machines and CI, manage Gradle/Maven versions with a Wrapper, declare plugin and dependency versions explicitly, control the dependency graph, select an appropriate Java toolchain, and thoroughly declare inputs and outputs for custom tasks. When errors occur, inspect resolved inputs and the execution environment instead of looking only at source code. Doing so explains why the same commit can yield different results and makes the build pipeline far more reliable.

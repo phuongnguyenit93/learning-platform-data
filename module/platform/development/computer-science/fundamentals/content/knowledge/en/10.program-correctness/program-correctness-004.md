@@ -1,17 +1,17 @@
-# Đại lượng giảm và cách lập luận rằng vòng lặp sẽ dừng
+# Decreasing Quantities and How to Reason That a Loop Will Terminate
 
-Một vòng lặp có thể tạo kết quả đúng ở mọi lần kiểm thử nhưng vẫn **không dừng** trên một đầu vào hợp lệ nào đó. Ví dụ, một thuật toán tìm kiếm có thể liên tục xét lại cùng một khoảng; một bộ đếm có thể tăng rồi quay về giá trị cũ; hoặc một chương trình chờ phản hồi mạng mãi mãi. Khi nghiên cứu **độ đúng chương trình**, ta phải trả lời hai câu hỏi riêng:
+A loop can produce the right result on every test run yet still **fail to halt** on some valid input. For example, a search algorithm might repeatedly inspect the same interval; a counter might increment and wrap back to an old value; or a program might wait for a network response forever. When studying **program correctness**, we must answer two separate questions:
 
-1. **Nếu chương trình kết thúc, kết quả có đúng không?**
-2. **Chương trình có chắc chắn kết thúc với mọi đầu vào thuộc phạm vi đã cam kết không?**
+1. **If the program terminates, is the result right?**
+2. **Does the program definitely terminate on every input within its committed scope?**
 
-Để trả lời câu hỏi thứ hai cho vòng lặp, một kỹ thuật trung tâm là tìm **đại lượng giảm** (*loop variant*, *ranking function*): một giá trị được tính từ trạng thái chương trình, nằm trong một tập không có chuỗi giảm vô hạn, và **giảm nghiêm ngặt mỗi khi vòng lặp thực hiện thêm một bước mà chưa kết thúc**.
+To answer the second question for loops, a central technique is finding a **decreasing quantity** (*loop variant*, *ranking function*): a value computed from program state, belonging to a set with no infinite descending chains, that **strictly decreases whenever the loop takes another step without exiting**.
 
-Bài học này giải thích cách chọn và chứng minh đại lượng giảm, vì sao “giảm” đơn thuần chưa đủ, và cách áp dụng vào tìm kiếm nhị phân, thuật toán Euclid, duyệt mảng, vòng lặp lồng nhau, đồ thị và hệ thống thực tế.
+This lesson explains how to choose and prove decreasing quantities, why “decreasing” alone is not enough, and how to apply this to binary search, Euclid's algorithm, array traversal, nested loops, graphs, and real systems.
 
-## 1. Vòng lặp kết thúc nghĩa là gì?
+## 1. What Does It Mean for a Loop to Terminate?
 
-Xét chương trình:
+Consider the program:
 
 ~~~python
 def count_down(n: int) -> None:
@@ -19,31 +19,31 @@ def count_down(n: int) -> None:
         n -= 1
 ~~~
 
-Với số nguyên không âm \(n\), vòng lặp thực hiện đúng \(n\) lần. Mỗi lần, biến `n` giảm 1; cuối cùng nó bằng 0 và điều kiện `n > 0` sai.
+For a non-negative integer \(n\), the loop runs exactly \(n\) times. Each time, variable `n` decreases by 1; eventually it reaches 0 and `n > 0` becomes false.
 
-Tuy vậy, lập luận “`n` giảm nên dừng” cần được nói chính xác hơn. Nếu một giá trị giảm nhưng **không có giới hạn dưới phù hợp**, nó có thể giảm mãi:
+However, the reasoning “`n` decreases, so it halts” must be stated more precisely. If a value decreases yet **lacks a suitable lower bound**, it can decrease forever:
 
 ~~~python
 while True:
     n -= 1
 ~~~
 
-Trong mô hình số nguyên không giới hạn, `n` giảm ở mọi bước nhưng vòng lặp vẫn không có điều kiện thoát. Cần chứng minh không chỉ sự giảm mà còn **không thể tồn tại vô hạn bước giảm** khi chương trình vẫn thực hiện vòng lặp.
+In an unbounded integer model, `n` decreases at every step yet the loop has no exit condition. One must prove not only decrease, but also that **infinitely many decreasing steps cannot occur** while the program continues looping.
 
-### 1.1. Trạng thái và phép chuyển
+### 1.1. State and Transitions
 
-Trạng thái của một vòng lặp gồm các giá trị liên quan đến quyết định thực thi: biến đếm, chỉ số, khoảng tìm kiếm, cấu trúc dữ liệu, cờ trạng thái và các dữ liệu được truy cập.
+The state of a loop consists of values relevant to execution decisions: counters, indices, search intervals, data structures, status flags, and accessed data.
 
-Một lần lặp biến trạng thái trước vòng \(s\) thành trạng thái sau vòng \(s'\). Muốn chứng minh tính dừng, ta tìm hàm \(V(s)\) sao cho:
+One iteration transforms pre-iteration state \(s\) into post-iteration state \(s'\). To prove termination, we find a function \(V(s)\) such that:
 
-- Trước khi thực hiện thêm một vòng, \(V(s)\) thuộc một tập **có thứ tự tốt theo chiều giảm**.
-- Nếu vòng lặp chưa thoát và bước chuyển \(s\to s'\) xảy ra, thì \(V(s')<V(s)\) theo thứ tự đã chọn.
+- Before executing another iteration, \(V(s)\) belongs to a set **well-ordered in the decreasing direction**.
+- If the loop has not exited and transition \(s\to s'\) occurs, then \(V(s')<V(s)\) under the chosen ordering.
 
-Với trường hợp phổ biến nhất, \(V(s)\) là một **số nguyên không âm**. Vì không có dãy vô hạn các số nguyên không âm giảm nghiêm ngặt, chương trình không thể chạy vô hạn các lần lặp mà vẫn thỏa hai điều kiện trên.
+In the most common case, \(V(s)\) is a **non-negative integer**. Since no infinite strictly decreasing sequence of non-negative integers exists, the program cannot run infinitely many iterations while satisfying both conditions.
 
-### 1.2. Vòng lặp và thuật toán không đồng nhất
+### 1.2. Heterogeneous Loops and Algorithms
 
-Một máy chủ được thiết kế chạy liên tục có thể chứa vòng lặp sự kiện:
+A server designed to run continuously may contain an event loop:
 
 ~~~text
 while service_is_running:
@@ -51,95 +51,95 @@ while service_is_running:
     process(event)
 ~~~
 
-Không phải mọi vòng lặp trong một chương trình đều **cần** dừng trong lúc dịch vụ hoạt động. Đối với dịch vụ, mục tiêu có thể là *mỗi yêu cầu hợp lệ được xử lý xong trong điều kiện đã cam kết*, còn vòng lặp điều phối tiếp tục nhận sự kiện.
+Not every loop in a program **needs** to terminate while the service operates. For a service, the goal may be that *each valid request finishes processing under committed conditions*, while the dispatch loop continues receiving events.
 
-Vì vậy, trước khi chứng minh tính dừng, phải xác định **phạm vi nghĩa vụ**: dừng toàn bộ thuật toán giải một truy vấn, dừng từng lần xử lý, hay dừng theo tín hiệu hủy.
+Therefore, before proving termination, one must define the **scope of obligation**: terminating an entire query-solving algorithm, terminating each handling cycle, or terminating upon cancellation signal.
 
-## 2. Tính đúng một phần và tính đúng toàn phần
+## 2. Partial Correctness and Total Correctness
 
-Trong phương pháp hình thức, cần phân biệt:
+In formal methods, one must distinguish:
 
-**Tính đúng một phần (partial correctness):** nếu chương trình bắt đầu với đầu vào thỏa tiền điều kiện **và kết thúc**, thì trạng thái cuối thỏa hậu điều kiện.
+**Partial correctness:** if the program starts with inputs satisfying the precondition **and terminates**, then the final state satisfies the postcondition.
 
-**Tính đúng toàn phần (total correctness):** với mọi đầu vào thỏa tiền điều kiện, chương trình **kết thúc** và kết quả thỏa hậu điều kiện.
+**Total correctness:** for all inputs satisfying the precondition, the program **terminates** and the result satisfies the postcondition.
 
-Có thể tóm tắt:
+This can be summarized as:
 
 \[
 \text{Total correctness}
 =\text{Partial correctness}+\text{Termination}.
 \]
 
-Đây là cách diễn đạt hai nghĩa vụ lập luận, không phải một phép cộng số học. Một thuật toán không trả sai kết quả trong những lần chạy kết thúc vẫn có thể không đáp ứng tính đúng toàn phần vì **có đầu vào khiến nó chạy mãi**.
+This expresses two reasoning obligations, not an arithmetic addition. An algorithm that never returns a wrong answer on runs that halt can still fail total correctness because **an input exists causing it to run forever**.
 
-### 2.1. Bất biến và đại lượng giảm có vai trò khác nhau
+### 2.1. Invariants and Decreasing Quantities Play Different Roles
 
-| Khái niệm | Câu hỏi nó giải quyết | Ví dụ trong tìm nhị phân |
+| Concept | Question it resolves | Binary search example |
 | --- | --- | --- |
-| **Bất biến vòng lặp** (*loop invariant*) | Điều gì luôn đúng sau mỗi bước để bảo vệ **tính đúng kết quả**? | Phần tử trước `lo` đều nhỏ hơn mục tiêu. |
-| **Đại lượng giảm** (*loop variant*) | Vì sao không thể lặp vô hạn? | Độ dài khoảng chưa phân loại `hi - lo`. |
-| **Hậu điều kiện** | Khi kết thúc, điều gì phải đúng? | Trả vị trí đầu tiên thỏa tìm kiếm. |
-| **Tiền điều kiện** | Những giả thiết nào cho phép lập luận? | Dãy hữu hạn, đã sắp xếp theo thứ tự phù hợp. |
+| **Loop invariant** | What remains true after each step to protect **result correctness**? | Elements before `lo` are all smaller than target. |
+| **Decreasing quantity** (*loop variant*) | Why can it not loop infinitely? | Length of unclassified interval `hi - lo`. |
+| **Postcondition** | When halting, what must hold? | Return first position satisfying search. |
+| **Precondition** | Which assumptions allow reasoning? | Finite array, sorted in proper order. |
 
-Bất biến thường được chứng minh qua ba bước **khởi tạo – duy trì – kết thúc**. Đại lượng giảm cần chứng minh **không âm / thuộc tập thứ tự tốt – giảm nghiêm ngặt**. Hai loại chứng minh bổ trợ nhau nhưng không thay thế nhau.
+Invariants are typically proven via **initialization – maintenance – termination**. Decreasing quantities require proving **non-negativity / well-ordered domain – strict decrease**. The two proofs complement each other and do not substitute for one another.
 
-Ví dụ:
+Example:
 
 ~~~python
 while True:
     total = 0
 ~~~
 
-Mệnh đề “`total == 0` sau mỗi lần lặp” có thể là một bất biến đúng. Nhưng vòng lặp vẫn không dừng. **Một bất biến đúng không đủ chứng minh tính dừng.**
+The proposition “`total == 0` after each iteration” may be a valid invariant. Yet the loop still does not halt. **A valid invariant is not enough to prove termination.**
 
-## 3. Định nghĩa đại lượng giảm: ba điều kiện phải kiểm tra
+## 3. Defining a Decreasing Quantity: Three Conditions to Check
 
-Xét:
+Consider:
 
 ~~~text
 while G(state):
     BODY
 ~~~
 
-Ta chọn một hàm \(V\) từ trạng thái chương trình đến **các số nguyên**, với ba nghĩa vụ:
+We choose a function \(V\) from program state to **integers**, with three obligations:
 
-**(1) Hữu hạn và không âm khi vòng lặp có thể chạy.** Với mọi trạng thái có thể đạt tới và thỏa điều kiện lặp \(G\):
+**(1) Finite and non-negative while the loop can run.** For every reachable state satisfying loop condition \(G\):
 
 \[
 V(s)\in\mathbb Z_{\ge0}.
 \]
 
-**(2) Giảm nghiêm ngặt sau một vòng hoàn chỉnh mà không thoát.** Với mỗi bước chuyển hoàn thành thân vòng lặp từ \(s\) đến \(s'\), nếu cần kiểm tra lại điều kiện để lặp tiếp, ta có:
+**(2) Strictly decreases after a complete iteration without exiting.** For each complete loop-body transition from \(s\) to \(s'\), if the condition must be checked again to continue, we have:
 
 \[
 V(s')<V(s).
 \]
 
-**(3) Mỗi bước của thân vòng lặp tự nó hoàn tất.** Nếu thân vòng lặp gọi một hàm có thể chạy mãi, chờ I/O vô hạn hoặc thực hiện một vòng lặp con không dừng, lập luận về \(V\) giữa **hai vòng hoàn chỉnh** chưa đủ. Cần chứng minh những thao tác trung gian kết thúc, hoặc ghi rõ giả thiết tiến triển tương ứng.
+**(3) Each step of the loop body itself completes.** If the body calls a function that could run forever, waits indefinitely on I/O, or runs a non-terminating inner loop, reasoning about \(V\) between **two complete iterations** is not enough. One must prove intermediate operations halt, or state corresponding progress assumptions explicitly.
 
-Với các thao tác cơ bản có thời gian hoàn tất hữu hạn, (1) và (2) là lõi của chứng minh: giả sử tồn tại vô hạn vòng lặp hoàn tất, ta sẽ có một chuỗi:
+Assuming basic operations complete in finite time, (1) and (2) form the core of the proof: supposing infinitely many completed iterations exist, we would obtain a sequence:
 
 \[
 V(s_0)>V(s_1)>V(s_2)>\cdots\ge0
 \]
 
-gồm vô hạn số nguyên không âm giảm nghiêm ngặt. Chuỗi như thế **không thể tồn tại**. Do đó vòng lặp không thể tiếp tục vô hạn theo giả thiết.
+of infinitely many strictly decreasing non-negative integers. Such a sequence **cannot exist**. Hence the loop cannot continue infinitely under the assumptions.
 
-### 3.1. Vì sao “không tăng” chưa đủ?
+### 3.1. Why “Non-Increasing” Is Not Enough
 
-Nếu chỉ chứng minh \(V(s')\le V(s)\), đại lượng có thể giữ nguyên vĩnh viễn:
+If we only prove \(V(s')\le V(s)\), the quantity could stay constant forever:
 
 ~~~python
 n = 5
 while n > 0:
-    n = n      # V = n không tăng nhưng cũng không giảm
+    n = n      # V = n does not increase yet also does not decrease
 ~~~
 
-Đại lượng **không tăng** (*non-increasing*) có thể hỗ trợ chứng minh một tính chất khác, nhưng **chưa** tạo bảo đảm dừng nếu không có lập luận bổ sung rằng một tiến triển nghiêm ngặt chắc chắn xảy ra.
+A **non-increasing** quantity can help prove another property, yet **does not** establish a halting guarantee without an additional argument that strict progress definitely occurs.
 
-### 3.2. Vì sao số thực dương giảm vẫn chưa đủ?
+### 3.2. Why Decreasing Positive Reals Are Not Enough
 
-Xét phép tính trên **số thực toán học chính xác**:
+Consider operations over **exact mathematical real numbers**:
 
 ~~~text
 x = 1
@@ -147,56 +147,56 @@ while x > 0:
     x = x / 2
 ~~~
 
-Dãy \(1,\frac12,\frac14,\frac18,\ldots\) giảm nghiêm ngặt và luôn dương nhưng không bao giờ bằng 0 ở một bước hữu hạn. Tập **số thực không âm** không có tính chất “không tồn tại chuỗi giảm vô hạn” như các **số nguyên không âm**.
+The sequence \(1,\frac12,\frac14,\frac18,\ldots\) strictly decreases and stays positive, yet never hits 0 in finitely many steps. The set of **non-negative real numbers** lacks the “no infinite descending chains” property of **non-negative integers**.
 
-Trong một chương trình dùng dấu phẩy động hữu hạn, phép chia liên tục có thể về 0 do làm tròn hoặc underflow. Nhưng điều đó là **hành vi biểu diễn của máy**, không chứng minh được vòng lặp của mô hình số thực chính xác sẽ dừng. Cần chọn đúng **miền giá trị và mô hình số học**.
+In a program using finite floating-point numbers, repeated division may reach 0 due to rounding or underflow. Yet that is **machine representation behavior**, not proof that a loop in the exact real model halts. One must choose the right **value domain and arithmetic model**.
 
-### 3.3. Tập có thứ tự tốt và hàm xếp hạng
+### 3.3. Well-Ordered Sets and Ranking Functions
 
-Đại lượng giảm không bắt buộc là **một số nguyên**. Nó có thể là cặp số, bộ nhiều thành phần hoặc phần tử của một tập có quan hệ **không có chuỗi giảm vô hạn** (*well-founded relation*).
+A decreasing quantity need not be **a single integer**. It can be a pair of numbers, a multi-component tuple, or an element of a set with a relation having **no infinite descending chains** (*well-founded relation*).
 
-Ta gọi một hàm ánh xạ trạng thái vào tập như vậy là **hàm xếp hạng** (*ranking function*). Số nguyên không âm là lựa chọn dễ dùng nhất; **thứ tự từ điển trên các bộ số nguyên không âm hữu hạn** cũng là công cụ rất hữu ích cho vòng lặp lồng nhau.
+We call a function mapping states into such a set a **ranking function**. Non-negative integers are the easiest choice; **lexicographic order on finite tuples of non-negative integers** is also very useful for nested loops.
 
-## 4. Một mẫu chứng minh tính dừng ngắn và chặt chẽ
+## 4. A Short, Rigorous Termination Proof Template
 
-Khi gặp vòng lặp, có thể trình bày theo khung:
+When analyzing a loop, one can structure the proof as:
 
 ~~~text
-Tiền điều kiện:
-  Những ràng buộc về dữ liệu và số học.
+Precondition:
+  Constraints on data and arithmetic.
 
-Điều kiện vòng lặp:
+Loop condition:
   G(state).
 
-Chọn đại lượng giảm:
+Choose decreasing quantity:
   V(state) = ...
 
-Không âm:
-  Khi G đúng, chứng minh V >= 0 và V là số nguyên.
+Non-negativity:
+  When G holds, prove V >= 0 and V is an integer.
 
-Giảm nghiêm ngặt:
-  Xét TẤT CẢ nhánh có thể quay lại đầu vòng.
-  Sau mỗi vòng hoàn chỉnh: V_new < V_old.
+Strict decrease:
+  Examine ALL branches that can jump back to loop top.
+  After each complete iteration: V_new < V_old.
 
-Thân vòng hữu hạn:
-  Các thao tác/lời gọi/vòng lặp con cũng phải dừng,
-  hoặc có giả thiết tiến triển được chỉ rõ.
+Finite loop body:
+  Operations/calls/inner loops must also halt,
+  or have explicitly stated progress assumptions.
 
-Kết luận:
-  Không có chuỗi vô hạn số nguyên không âm giảm
-  nghiêm ngặt, nên vòng lặp phải dừng.
+Conclusion:
+  No infinite strictly decreasing sequence of non-negative
+  integers exists, so the loop must halt.
 ~~~
 
-Đối với một vòng lặp có `break`, nhánh `break` **kết thúc ngay** nên không cần chứng minh đại lượng giảm sau khi nó đã thoát. Tuy nhiên, **mọi nhánh có thể quay lại đầu vòng**, kể cả nhánh có `continue`, đều phải được xử lý.
+For a loop with `break`, the `break` branch **terminates immediately**, so there is no need to prove the quantity decreases after exit. However, **every branch that can jump back to the loop top**, including `continue` branches, must be handled.
 
-Một chứng minh tốt chỉ rõ **đại lượng tính tại thời điểm nào** (thường ngay trước mỗi lần kiểm tra điều kiện) để tránh lẫn giá trị trước và sau cập nhật.
+A good proof states clearly **when the quantity is evaluated** (typically right before each condition check) to avoid mixing pre-update and post-update values.
 
-## 5. Ví dụ 1 — Vòng lặp đếm lùi và cận số bước
+## 5. Example 1 — Countdown Loop and Step Bounds
 
 ~~~python
 def steps_to_zero(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
 
     steps = 0
     while n > 0:
@@ -210,21 +210,21 @@ assert steps_to_zero(1) == 1
 assert steps_to_zero(5) == 5
 ~~~
 
-**Tiền điều kiện:** \(n\) là số nguyên không âm sau bước kiểm tra đầu vào. **Đại lượng giảm:** \(V=n\).
+**Precondition:** \(n\) is a non-negative integer after input validation. **Decreasing quantity:** \(V=n\).
 
-- Khi điều kiện `n > 0` đúng, \(V\ge1\), là số nguyên.
-- Sau mỗi lần lặp, `n -= 1` làm \(V_{\text{mới}}=V_{\text{cũ}}-1\).
-- Các phép trừ, cộng và gán cơ bản hoàn tất theo mô hình số nguyên áp dụng.
+- When `n > 0` holds, \(V\ge1\), an integer.
+- After each iteration, `n -= 1` makes \(V_{\text{new}}=V_{\text{old}}-1\).
+- Basic subtraction, addition, and assignment complete under the applicable integer model.
 
-Vòng lặp dừng. Hơn nữa, nếu ban đầu \(n=n_0\), số lần lặp **chính xác bằng** \(n_0\). Đây là kết quả mạnh hơn việc chỉ biết “sẽ dừng”.
+The loop halts. Moreover, if initially \(n=n_0\), the iteration count is **exactly** \(n_0\). This is a stronger result than merely knowing “it will halt”.
 
-### 5.1. Khi đại lượng giảm giúp suy ra cận trên
+### 5.1. When a Decreasing Quantity Yields an Upper Bound
 
-Nếu \(V\) là số nguyên không âm và **giảm ít nhất 1 ở mỗi lần lặp hoàn chỉnh**, từ giá trị đầu \(V_0\), số vòng hoàn chỉnh không vượt quá một cận tuyến tính theo \(V_0\) (trong mẫu đếm lùi là \(V_0\) vòng).
+If \(V\) is a non-negative integer and **decreases by at least 1 per completed iteration**, starting from initial value \(V_0\), the number of completed iterations does not exceed a linear bound in \(V_0\) (for countdown, \(V_0\) iterations).
 
-Tuy nhiên, cận theo **giá trị số của \(V_0\)** không tự động là cận tốt theo **số bit dùng biểu diễn đầu vào**. Ví dụ, đếm từ \(n\) về 0 bằng từng đơn vị có thời gian \(O(n)\), nhưng nếu \(n\) được mã hóa nhị phân thì độ dài biểu diễn là khoảng \(\log_2 n\) bit. Đây là khác biệt quan trọng giữa **tính dừng** và **phân tích độ phức tạp theo kích thước đầu vào**.
+However, a bound in terms of the **numeric value of \(V_0\)** is not automatically a good bound in terms of **bits used to represent the input**. For example, counting down from \(n\) to 0 by ones takes \(O(n)\) time, yet if \(n\) is binary-encoded, representation length is roughly \(\log_2 n\) bits. This is an important distinction between **termination** and **complexity analysis in input size**.
 
-### 5.2. Phản ví dụ: quên tăng/giảm ở một nhánh
+### 5.2. Counterexample: Forgetting to Increment/Decrement on One Branch
 
 ~~~python
 def broken_count(n):
@@ -235,15 +235,15 @@ def broken_count(n):
             pass
 ~~~
 
-Với \(n=3\), vòng lặp không làm thay đổi `n`. Dù một nhánh có tiến triển, không thể chứng minh \(V=n\) giảm **ở mọi nhánh có thể tiếp tục**. Chạy thử \(n=4\) cũng sẽ đến \(n=3\) rồi mắc kẹt.
+For \(n=3\), the loop does not change `n`. Even though one branch makes progress, one cannot prove \(V=n\) decreases **on every continuing branch**. Testing \(n=4\) will also reach \(n=3\) and get stuck.
 
-## 6. Ví dụ 2 — Tìm kiếm nhị phân: khoảng chưa xử lý phải thu hẹp
+## 6. Example 2 — Binary Search: The Unprocessed Interval Must Shrink
 
-Cho mảng số nguyên hữu hạn `a`, đã sắp xếp **không giảm**, và mục tiêu `target`. Ta cần tìm **vị trí đầu tiên** của phần tử lớn hơn hoặc bằng `target`; nếu không có, trả độ dài mảng.
+Given a finite integer array `a`, sorted **non-decreasingly**, and a `target`. We want the **first position** of an element greater than or equal to `target`; if absent, return array length.
 
 ~~~python
 def lower_bound(a: list[int], target: int) -> int:
-    lo, hi = 0, len(a)       # Khoảng nửa mở [lo, hi)
+    lo, hi = 0, len(a)       # Half-open interval [lo, hi)
 
     while lo < hi:
         mid = lo + (hi - lo) // 2
@@ -262,77 +262,77 @@ assert lower_bound([1, 3, 3, 8], 5) == 3
 assert lower_bound([1, 3, 3, 8], 9) == 4
 ~~~
 
-### 6.1. Chọn đại lượng giảm tự nhiên
+### 6.1. Choosing the Natural Decreasing Quantity
 
-Gọi:
+Let:
 
 \[
 V=hi-lo.
 \]
 
-Khi điều kiện vòng lặp `lo < hi` đúng, ta có \(V\ge1\). Từ bất biến về chỉ số, \(0\le lo\le hi\le n\), nên \(V\) là số nguyên không âm.
+When loop condition `lo < hi` holds, we have \(V\ge1\). From the index invariant, \(0\le lo\le hi\le n\), so \(V\) is a non-negative integer.
 
-Trong vòng lặp, vì \(lo<hi\), chỉ số:
+Inside the loop, since \(lo<hi\), index:
 
 \[
 mid=lo+\left\lfloor\frac{hi-lo}{2}\right\rfloor
 \]
 
-thỏa:
+satisfies:
 
 \[
 lo\le mid<hi.
 \]
 
-**Nhánh 1:** nếu `a[mid] < target`, ta gán `lo = mid + 1`. Vì \(mid+1>lo\), đầu trái tăng và \(V\) **giảm**.
+**Branch 1:** if `a[mid] < target`, we assign `lo = mid + 1`. Because \(mid+1>lo\), the left bound increases and \(V\) **decreases**.
 
-**Nhánh 2:** nếu `a[mid] >= target`, ta gán `hi = mid`. Vì \(mid<hi\), đầu phải giảm và \(V\) **giảm**.
+**Branch 2:** if `a[mid] >= target`, we assign `hi = mid`. Because \(mid<hi\), the right bound decreases and \(V\) **decreases**.
 
-Hai nhánh bao phủ tất cả trường hợp so sánh với kiểu số nguyên. Vì khoảng có độ dài nguyên không âm và giảm nghiêm ngặt sau mỗi vòng, vòng lặp phải dừng.
+Both branches cover all integer comparison outcomes. Because interval length is a non-negative integer that strictly decreases each iteration, the loop must halt.
 
-### 6.2. Vết thực thi của đại lượng giảm
+### 6.2. Execution Trace of the Decreasing Quantity
 
-Với `a = [1, 3, 3, 8, 10]` và `target = 3`:
+With `a = [1, 3, 3, 8, 10]` and `target = 3`:
 
-| Bước | `lo` | `hi` | `mid` | Giá trị tại `mid` | \(V\) trước bước | Cập nhật |
+| Step | `lo` | `hi` | `mid` | Value at `mid` | \(V\) before step | Update |
 | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | 1 | 0 | 5 | 2 | 3 | 5 | `hi = 2` |
 | 2 | 0 | 2 | 1 | 3 | 2 | `hi = 1` |
 | 3 | 0 | 1 | 0 | 1 | 1 | `lo = 1` |
-| Kết thúc | 1 | 1 | — | — | 0 | Trả 1 |
+| End | 1 | 1 | — | — | 0 | Return 1 |
 
-Dãy đại lượng giảm là \(5,2,1,0\). Mảng chứa phần tử trùng, nhưng không làm vòng lặp mắc kẹt vì ở nhánh bằng nhau, `hi` vẫn được cập nhật thành `mid` và thu hẹp khoảng.
+The decreasing sequence is \(5,2,1,0\). The array contains duplicates, yet does not trap the loop because in the equality branch, `hi` still updates to `mid` and shrinks the interval.
 
-### 6.3. Một lỗi rất phổ biến
+### 6.3. A Very Common Bug
 
-Xét cách cập nhật sai trong khoảng nửa mở:
+Consider a buggy update in a half-open interval:
 
 ~~~python
-# SAI khi tìm theo quy ước khoảng này
+# WRONG under this interval convention
 if a[mid] < target:
-    lo = mid       # Phải là mid + 1
+    lo = mid       # Must be mid + 1
 else:
     hi = mid
 ~~~
 
-Nếu \(lo=0, hi=1\), ta có `mid=0`. Khi `a[0] < target`, gán `lo=mid` khiến `lo` vẫn bằng 0, `hi` vẫn bằng 1. Đại lượng \(V=1\) **không giảm** và vòng lặp có thể chạy vô hạn.
+If \(lo=0, hi=1\), we get `mid=0`. When `a[0] < target`, assigning `lo=mid` leaves `lo` at 0 and `hi` at 1. Quantity \(V=1\) **does not decrease** and the loop can run forever.
 
-Vì thế, kiểm tra đại lượng giảm không chỉ là bài tập lý thuyết mà còn giúp **phát hiện lỗi off-by-one** trong thuật toán.
+Thus checking the decreasing quantity is not merely a theoretical exercise; it helps **catch off-by-one bugs** in algorithms.
 
-### 6.4. Tính dừng không chứng minh luôn đúng kết quả
+### 6.4. Halting Does Not Always Prove Right Results
 
-Một biến thể tìm kiếm có thể thu hẹp khoảng đều đặn và vẫn **trả sai vị trí** nếu dùng sai điều kiện so sánh. Chứng minh tính dừng bằng \(V=hi-lo\) cần đi cùng bất biến về những phần tử đã loại bỏ và hậu điều kiện.
+A search variant can shrink the interval steadily yet still **return the wrong position** if it uses the wrong comparison condition. Proving termination via \(V=hi-lo\) must be paired with an invariant about discarded elements and the postcondition.
 
-Trong ví dụ này, bất biến hữu ích là: mọi phần tử trước `lo` nhỏ hơn `target`; mọi phần tử từ `hi` trở đi lớn hơn hoặc bằng `target`. Khi `lo==hi`, kết quả là ranh giới cần tìm.
+Here, a useful invariant is: all elements before `lo` are smaller than `target`; all elements from `hi` onward are greater than or equal to `target`. When `lo==hi`, the result is the sought boundary.
 
-## 7. Ví dụ 3 — Thuật toán Euclid: số dư là đại lượng giảm
+## 7. Example 3 — Euclid's Algorithm: Remainder as Decreasing Quantity
 
-Thuật toán Euclid tính **ước chung lớn nhất** (*greatest common divisor*, gcd) của hai số nguyên không âm, không đồng thời bằng 0.
+Euclid's algorithm computes the **greatest common divisor** (gcd) of two non-negative integers, not both zero.
 
 ~~~python
 def gcd_euclid(a: int, b: int) -> int:
     if a < 0 or b < 0 or (a == 0 and b == 0):
-        raise ValueError("Cần a,b >= 0 và không đồng thời bằng 0")
+        raise ValueError("Require a,b >= 0 and not both 0")
 
     while b > 0:
         a, b = b, a % b
@@ -345,53 +345,53 @@ assert gcd_euclid(18, 48) == 6
 assert gcd_euclid(0, 7) == 7
 ~~~
 
-### 7.1. Đại lượng giảm
+### 7.1. Decreasing Quantity
 
-Chọn \(V=b\). Khi điều kiện `b > 0` đúng và \(a,b\) là số nguyên không âm, phép chia lấy dư có:
+Choose \(V=b\). When `b > 0` holds and \(a,b\) are non-negative integers, modulo division satisfies:
 
 \[
 0\le a\bmod b<b.
 \]
 
-Trong phép gán đồng thời `a, b = b, a % b`, giá trị mới của `b` chính là số dư cũ. Vậy:
+In simultaneous assignment `a, b = b, a % b`, the new value of `b` is the old remainder. Thus:
 
 \[
-0\le V_{\text{mới}}<V_{\text{cũ}}.
+0\le V_{\text{new}}<V_{\text{old}}.
 \]
 
-Đại lượng giảm nghiêm ngặt trong tập số nguyên không âm nên vòng lặp dừng. Đặc biệt, không cần chứng minh rằng **cả hai biến** `a` và `b` đều giảm: `a` có thể tăng trong một số bước. Chỉ cần có **một đại lượng phù hợp của trạng thái** luôn giảm.
+The quantity strictly decreases within non-negative integers, so the loop halts. Notably, one need not prove that **both variables** `a` and `b` decrease: `a` can increase in some steps. Only **a suitable quantity of the state** needs to always decrease.
 
-### 7.2. Bất biến bảo đảm kết quả đúng
+### 7.2. Invariant Ensuring Right Output
 
-Tính chất số học:
+The arithmetic property:
 
 \[
-\gcd(a,b)=\gcd(b,a\bmod b)\quad\text{khi }b>0
+\gcd(a,b)=\gcd(b,a\bmod b)\quad\text{when }b>0
 \]
 
-cho thấy ước chung lớn nhất **không thay đổi** qua mỗi vòng. Khi vòng lặp kết thúc, `b=0` và \(\gcd(a,0)=a\) với \(a>0\). Vì vậy hàm trả gcd ban đầu.
+shows the greatest common divisor **does not change** across iterations. When the loop finishes, `b=0` and \(\gcd(a,0)=a\) for \(a>0\). Hence the function returns the original gcd.
 
-Ta có hai chứng minh độc lập, phối hợp lại thành **tính đúng toàn phần**:
+We have two independent proofs, combining into **total correctness**:
 
-- Bất biến gcd chứng minh **đáp án đúng khi dừng**.
-- Đại lượng \(V=b\) chứng minh **chắc chắn dừng**.
+- The gcd invariant proves the **answer is right upon halting**.
+- Quantity \(V=b\) proves it **definitely halts**.
 
-### 7.3. Vết thực thi
+### 7.3. Execution Trace
 
 ~~~text
-Ban đầu: (a,b) = (48,18), V=18
-Lần 1:  (a,b) = (18,12), V=12
-Lần 2:  (a,b) = (12, 6), V= 6
-Lần 3:  (a,b) = ( 6, 0), V= 0
+Initial:     (a,b) = (48,18), V=18
+Iteration 1: (a,b) = (18,12), V=12
+Iteration 2: (a,b) = (12, 6), V= 6
+Iteration 3: (a,b) = ( 6, 0), V= 0
 
-b = 0 -> kết thúc, trả 6.
+b = 0 -> terminate, return 6.
 ~~~
 
-Lưu ý: không nên khẳng định ngay rằng vì \(b\) giảm nên số vòng lặp **chính xác bằng \(b\) ban đầu**. Số dư có thể giảm nhiều hơn một đơn vị; cận thô theo \(b\) chỉ cho biết tính hữu hạn. Phân tích chặt chẽ hơn cho thuật toán Euclid dẫn đến số bước tăng theo **logarit** của kích thước giá trị đầu vào trong mô hình phép chia thích hợp.
+Note: one must not immediately claim that because \(b\) decreases, the iteration count **equals the initial \(b\)**. Remainders can drop by more than one unit; the coarse bound via \(b\) establishes only finiteness. Tighter analysis of Euclid's algorithm yields step counts growing **logarithmically** in input magnitude under suitable division models.
 
-## 8. Ví dụ 4 — Hai con trỏ: tổng lượng dữ liệu còn lại
+## 8. Example 4 — Two Pointers: Total Remaining Data
 
-Giả sử cần trộn hai dãy số nguyên đã sắp xếp thành một dãy kết quả. Dùng hai con trỏ:
+Suppose we need to merge two sorted integer arrays into one result array. Using two pointers:
 
 ~~~python
 def merge_sorted(left: list[int], right: list[int]) -> list[int]:
@@ -415,31 +415,31 @@ assert merge_sorted([1, 4, 8], [2, 3, 9]) == [1, 2, 3, 4, 8, 9]
 assert merge_sorted([], [2]) == [2]
 ~~~
 
-Ở đây, `i` không tăng trong mọi lần lặp, vì có những lần chỉ `j` tăng. Tương tự, `j` không tăng ở mọi vòng. Nếu cố chọn riêng `len(left)-i` hoặc `len(right)-j` làm đại lượng giảm nghiêm ngặt, ta sẽ thất bại.
+Here, `i` does not increment in every iteration, because some iterations increment only `j`. Likewise, `j` does not increment every iteration. Trying to pick `len(left)-i` or `len(right)-j` alone as a strictly decreasing quantity will fail.
 
-Hãy chọn **tổng số phần tử chưa xử lý**:
+Choose the **total number of unprocessed elements**:
 
 \[
 V=(|left|-i)+(|right|-j).
 \]
 
-Trước mỗi vòng, hai con trỏ nằm trong miền hợp lệ, nên \(V\) là số nguyên không âm.
+Before each iteration, both pointers are within valid bounds, so \(V\) is a non-negative integer.
 
-- Nhánh lấy từ `left` tăng `i` đúng 1, `j` giữ nguyên, nên \(V\) giảm 1.
-- Nhánh lấy từ `right` tăng `j` đúng 1, `i` giữ nguyên, nên \(V\) giảm 1.
+- The branch taking from `left` increments `i` by 1 while keeping `j` unchanged, so \(V\) decreases by 1.
+- The branch taking from `right` increments `j` by 1 while keeping `i` unchanged, so \(V\) decreases by 1.
 
-Khi một dãy hết, điều kiện vòng lặp sai. Phần tử còn lại được nối vào kết quả bằng thao tác hữu hạn với dãy hữu hạn.
+When one array runs out, the loop condition becomes false. Remaining elements are appended to the result via finite operations on finite sequences.
 
-**Bài học:** đôi khi biến đơn lẻ không tiến triển ở mọi vòng, nhưng **tổng các công việc còn lại** vẫn giảm đều đặn. Đại lượng giảm có thể là một **biểu thức của nhiều biến**.
+**Lesson:** sometimes no single variable progresses on every iteration, yet the **total remaining work** decreases steadily. A decreasing quantity can be an **expression over multiple variables**.
 
-## 9. Ví dụ 5 — Vòng lặp lồng nhau và thứ tự từ điển
+## 9. Example 5 — Nested Loops and Lexicographic Order
 
-Xét hai vòng lặp theo chỉ số:
+Consider two index-driven loops:
 
 ~~~python
 def coordinate_pairs(n: int, m: int):
     if n < 0 or m < 0:
-        raise ValueError("Kích thước phải không âm")
+        raise ValueError("Dimensions must be non-negative")
 
     result = []
     i = 0
@@ -463,54 +463,54 @@ assert coordinate_pairs(2, 3) == [
 assert coordinate_pairs(3, 0) == []
 ~~~
 
-Nếu chọn \(V=m-j\) thì tại lúc chuyển sang hàng tiếp theo, `j` bị đặt lại 0, làm \(m-j\) **tăng**. Nếu chọn \(V=n-i\), nó **không giảm** ở những vòng xử lý từng cột. Cả hai biến thể đơn lẻ đều không chứng minh được tính dừng ở **mọi lần lặp**.
+If we choose \(V=m-j\), when moving to the next row `j` resets to 0, causing \(m-j\) to **increase**. If we choose \(V=n-i\), it **does not decrease** on iterations processing individual columns. Neither single variant proves termination across **all iterations**.
 
-### 9.1. Đại lượng giảm dạng cặp
+### 9.1. Tuple-Shaped Decreasing Quantity
 
-Ta dùng một cặp số nguyên không âm:
+We use a pair of non-negative integers:
 
 \[
 V=(n-i,\ m-j)
 \]
 
-với **thứ tự từ điển** (*lexicographic order*). Một cặp \((a',b')\) nhỏ hơn \((a,b)\) khi:
+with **lexicographic order**. A pair \((a',b')\) is smaller than \((a,b)\) when:
 
-1. \(a'<a\); **hoặc**
-2. \(a'=a\) và \(b'<b\).
+1. \(a'<a\); **or**
+2. \(a'=a\) and \(b'<b\).
 
-Trong thân vòng có hai nhánh:
+The loop body has two branches:
 
-- Khi `j < m`, `j` tăng 1: thành phần đầu \(n-i\) không đổi, thành phần thứ hai \(m-j\) giảm 1. Cặp giảm theo từ điển.
-- Khi `j == m`, `i` tăng 1 và `j` trở về 0: thành phần đầu \(n-i\) giảm 1; thành phần hai có thể tăng từ 0 lên \(m\), nhưng **cặp vẫn giảm theo từ điển** vì thành phần đầu ưu tiên hơn.
+- When `j < m`, `j` increments by 1: the first component \(n-i\) stays unchanged, the second component \(m-j\) decreases by 1. The pair decreases lexicographically.
+- When `j == m`, `i` increments by 1 and `j` resets to 0: the first component \(n-i\) decreases by 1; the second component may rise from 0 to \(m\), yet **the pair still decreases lexicographically** because the first component takes precedence.
 
-Miễn vòng lặp đang chạy, \(0\le i<n\) và \(0\le j\le m\). Vì thế cả hai thành phần thuộc \(\mathbb N\). Thứ tự từ điển trên \(\mathbb N^2\) là **thứ tự có nền tốt đối với chiều giảm**, nên không có chuỗi giảm vô hạn; vòng lặp dừng.
+As long as the loop runs, \(0\le i<n\) and \(0\le j\le m\). Hence both components belong to \(\mathbb N\). Lexicographic order on \(\mathbb N^2\) is **well-founded in the decreasing direction**, so no infinite descending chain exists; the loop halts.
 
-### 9.2. Một đại lượng nguyên đơn cũng có thể dùng
+### 9.2. A Single Integer Quantity Can Also Be Used
 
-Với \(n,m\) cố định không âm, có thể “làm phẳng” cặp thành:
+For fixed non-negative \(n,m\), one can “flatten” the pair into:
 
 \[
 W=(n-i)(m+1)+(m-j).
 \]
 
-Khi `j < m`, \(W\) giảm 1. Khi `j == m`, sau khi `i` tăng và `j` đặt lại 0:
+When `j < m`, \(W\) decreases by 1. When `j == m`, after `i` increments and `j` resets to 0:
 
 \[
-W_{\text{trước}}=(n-i)(m+1),
+W_{\text{before}}=(n-i)(m+1),
 \]
 
 \[
-W_{\text{sau}}=(n-i-1)(m+1)+m
-=W_{\text{trước}}-1.
+W_{\text{after}}=(n-i-1)(m+1)+m
+=W_{\text{before}}-1.
 \]
 
-Vậy \(W\) là số nguyên không âm và giảm **đúng 1** sau mỗi vòng hoàn chỉnh. Cách này còn cho cận số bước rõ ràng, với số vòng bằng \(n(m+1)\) trong cấu trúc chương trình trên.
+Thus \(W\) is a non-negative integer and decreases by **exactly 1** after every completed iteration. This approach also gives a clear step bound, totaling \(n(m+1)\) iterations in the program structure above.
 
-Không nên suy ra mọi thứ tự từ điển đều có một phép mã hóa nguyên đơn giản trong mọi bài toán, nhất là khi giới hạn của các thành phần không cố định. Ở ví dụ này, ta xây được \(W\) vì \(m\) là hằng số trong vòng lặp và miền của `j` đã bị chặn.
+One should not infer that every lexicographic order has a simple single-integer encoding in every problem, especially when component bounds are not fixed. Here, we could build \(W\) because \(m\) is constant during the loop and `j`'s domain is bounded.
 
-### 9.3. Quan hệ với vòng lặp `for` lồng nhau
+### 9.3. Relation to Nested `for` Loops
 
-Hai vòng `for` thông thường:
+Two ordinary `for` loops:
 
 ~~~python
 for i in range(n):
@@ -518,65 +518,65 @@ for i in range(n):
         process(i, j)
 ~~~
 
-đã có bộ đếm với miền hữu hạn khi \(n,m\ge0\). Một lập luận tính dừng có thể dùng hai mức: vòng trong kết thúc sau tối đa \(m\) lần; sau đó vòng ngoài tiến sang chỉ số tiếp theo và kết thúc sau \(n\) lần. Đây là **chứng minh phân cấp** tương đương về ý tưởng với đại lượng dạng cặp.
+already have finite-domain counters when \(n,m\ge0\). A termination argument can use two levels: the inner loop halts after at most \(m\) iterations; then the outer loop advances to the next index and halts after \(n\) iterations. This **hierarchical proof** is conceptually equivalent to the tuple variant.
 
-## 10. Khi một biến có thể tăng nhưng đại lượng tổng thể vẫn giảm
+## 10. When One Variable Increases Yet Overall Quantity Decreases
 
-Nhầm lẫn phổ biến là yêu cầu **mọi biến** của vòng lặp phải cùng giảm. Thực tế, điều kiện chỉ áp dụng cho **đại lượng đã chọn**.
+A common confusion is requiring **every variable** in a loop to decrease simultaneously. Actually, the condition applies only to the **chosen quantity**.
 
-Xét quy trình xử lý công việc gồm hai giai đoạn: còn `pending` việc chưa kiểm tra và `ready` việc đã chuẩn bị nhưng chưa hoàn thành.
+Consider a two-stage job workflow: `pending` uninspected jobs and `ready` prepared yet unfinished jobs.
 
 ~~~text
 while pending > 0 or ready > 0:
     if ready > 0:
-        hoàn thành một việc đã chuẩn bị
+        finish one prepared job
         ready -= 1
     else:
-        chuyển một việc từ pending sang ready
+        move one job from pending to ready
         pending -= 1
         ready += 1
 ~~~
 
-Nếu dùng \(V=pending+ready\), ở nhánh chuyển việc, tổng **không đổi**. Không đủ.
+If we use \(V=pending+ready\), in the move-job branch the sum **stays unchanged**. Not enough.
 
-Nhưng chọn:
+Instead choose:
 
 \[
 V=2\cdot pending+ready.
 \]
 
-- Nhánh hoàn thành việc: `ready` giảm 1, nên \(V\) giảm 1.
-- Nhánh chuẩn bị việc: `pending` giảm 1, `ready` tăng 1, nên \(V\) thay đổi \(-2+1=-1\).
+- Finish-job branch: `ready` decreases by 1, so \(V\) decreases by 1.
+- Prepare-job branch: `pending` decreases by 1 and `ready` increases by 1, so \(V\) changes by \(-2+1=-1\).
 
-Với `pending`, `ready` là số nguyên không âm và mỗi nhánh làm đúng như mô tả, \(V\) giảm nghiêm ngặt đến 0. Vòng lặp dừng.
+Given non-negative integers `pending`, `ready` and each branch acting as described, \(V\) strictly decreases to 0. The loop halts.
 
-**Thông điệp:** đại lượng giảm có thể là **tổng có trọng số**, phản ánh mức công việc còn lại ở mỗi giai đoạn. Một việc “chưa chuẩn bị” có thể đòi hai bước, còn một việc “sẵn sàng” chỉ còn một bước, nên hệ số 2 và 1 là có ý nghĩa.
+**Takeaway:** a decreasing quantity can be a **weighted sum**, reflecting remaining work at each stage. An “unprepared” job requires two steps while a “ready” job needs only one, making coefficients 2 and 1 meaningful.
 
-### 10.1. Điều kiện quan trọng của ví dụ
+### 10.1. Crucial Conditions of This Example
 
-Lập luận trên chỉ đúng nếu:
+The argument holds only if:
 
-- Không có nguồn bên ngoài liên tục **tạo thêm việc mới** trong lúc vòng lặp thực thi.
-- Mỗi thao tác chuẩn bị/hoàn thành thực sự thực hiện xong.
-- Các số đếm được cập nhật nhất quán, không bị race condition hoặc tràn số.
+- No external source continually **adds new jobs** while the loop executes.
+- Each prepare/finish operation actually finishes.
+- Counts are updated consistently without race conditions or overflow.
 
-Nếu có một tiến trình khác đưa thêm việc vào `pending` sau mỗi lần xử lý, \(V\) có thể tăng; khi đó ta đang phân tích **hệ thống mở**, không còn một bài toán hữu hạn cố định.
+If another process pushes new jobs into `pending` after each handling cycle, \(V\) can increase; we are then analyzing an **open system**, no longer a fixed finite problem.
 
-## 11. Vòng lặp xử lý đồ thị: tiến triển không nhất thiết nằm ở kích thước hàng đợi
+## 11. Graph-Traversal Loops: Progress Is Not Necessarily Queue Size
 
-Trong duyệt đồ thị theo chiều rộng (BFS), hàng đợi có thể **tăng** khi phát hiện nhiều đỉnh kề. Nếu chọn độ dài hàng đợi làm đại lượng giảm, ta không chứng minh được điều gì hữu ích.
+In breadth-first search (BFS), the queue can **grow** when discovering multiple adjacent vertices. Picking queue length as a decreasing quantity proves nothing useful.
 
-Với đồ thị hữu hạn có tập đỉnh \(V\), một cách cài đặt đánh dấu đỉnh **ngay lúc đưa vào hàng đợi**:
+For a finite graph with vertex set \(V\), an implementation marking vertices **right upon enqueuing**:
 
 ~~~python
 from collections import deque
 
 
 def reachable_nodes(graph, start):
-    """graph: ánh xạ từ đỉnh đến danh sách các đỉnh kề.
+    """graph: mapping from vertex to list of adjacent vertices.
 
-    Tiền điều kiện: graph hữu hạn, start là đỉnh hợp lệ;
-    các đỉnh kề đều thuộc tập đỉnh đã mô tả.
+    Precondition: graph is finite, start is a valid vertex;
+    all adjacent vertices belong to the described vertex set.
     """
     seen = {start}
     queue = deque([start])
@@ -603,41 +603,41 @@ graph = {
 assert reachable_nodes(graph, "A") == ["A", "B", "C", "D"]
 ~~~
 
-### 11.1. Chứng minh bằng đếm số đỉnh chưa xử lý
+### 11.1. Proving by Counting Unprocessed Vertices
 
-Đặt \(N=|V|\), là số đỉnh hữu hạn của đồ thị. Vì mỗi đỉnh chỉ được đưa vào hàng đợi **một lần** (đánh dấu ngay khi thêm), mỗi lần bắt đầu thân vòng `while queue`, đỉnh được lấy ra **chưa từng được xử lý**.
+Let \(N=|V|\), the finite number of vertices in the graph. Because each vertex is enqueued **only once** (marked immediately when added), every time the `while queue` body starts, the dequeued vertex **has never been processed before**.
 
-Gọi \(p\) là số đỉnh đã lấy ra và hoàn tất xử lý ở các vòng trước. Chọn:
+Let \(p\) be the number of vertices dequeued and finished in prior iterations. Choose:
 
 \[
 V_{\text{loop}}=N-p.
 \]
 
-Ta có \(0\le p\le N\), nên \(V_{\text{loop}}\) là số nguyên không âm. Sau mỗi lần lặp hoàn chỉnh, \(p\) tăng đúng 1; vì thế \(V_{\text{loop}}\) giảm 1. Việc duyệt danh sách kề cũng hữu hạn do đồ thị hữu hạn và dữ liệu không bị thay đổi theo giả thiết.
+We have \(0\le p\le N\), so \(V_{\text{loop}}\) is a non-negative integer. After each completed iteration, \(p\) increases by exactly 1; hence \(V_{\text{loop}}\) decreases by 1. Adjacency-list scanning is also finite because the graph is finite and data is assumed unmodified.
 
-Như vậy BFS dừng sau **không quá \(N\) vòng xử lý đỉnh**, dù kích thước hàng đợi tăng giảm thất thường.
+Thus BFS halts after **at most \(N\) vertex-processing iterations**, even though queue size fluctuates arbitrarily.
 
-### 11.2. Nếu không có `seen` thì sao?
+### 11.2. What Without `seen`?
 
-Với một đồ thị có chu trình \(A\to B\to A\), nếu cứ gặp đỉnh kề là đưa vào hàng đợi mà không ghi nhớ đã thăm, ta có thể xử lý \(A,B,A,B,\ldots\) mãi. Số đỉnh của đồ thị vẫn hữu hạn nhưng **số lần xử lý** có thể vô hạn.
+With a cyclic graph \(A\to B\to A\), enqueuing every encountered neighbor without remembering visited ones can process \(A,B,A,B,\ldots\) forever. The graph's vertex count remains finite, yet the **number of processing steps** can be infinite.
 
-Đây là điểm cần kiểm tra: một tập đối tượng hữu hạn **không tự bảo đảm** vòng lặp dừng nếu thuật toán được phép xử lý cùng đối tượng **vô hạn lần**.
+This must be checked: a finite set of objects **does not automatically ensure** a loop halts if the algorithm is allowed to process the same object **infinitely many times**.
 
-### 11.3. Độ phức tạp từ lập luận tiến triển
+### 11.3. Complexity from Progress Reasoning
 
-Với danh sách kề phù hợp, mỗi đỉnh được xử lý một lần, mỗi cạnh kề được duyệt một số lần phụ thuộc biểu diễn đồ thị. Trên đồ thị có hướng, mỗi cạnh trong danh sách kề được xét một lần; trên đồ thị vô hướng lưu hai chiều, mỗi cạnh vật lý thường được xét hai lần. Do đó, thời gian BFS là:
+With suitable adjacency lists, each vertex is processed once and each adjacent edge is traversed a number of times depending on graph representation. On a directed graph, each edge in adjacency lists is checked once; on an undirected graph stored symmetrically, each physical edge is typically checked twice. Thus BFS time is:
 
 \[
 O(|V|+|E|).
 \]
 
-Chứng minh tính dừng và phân tích thời gian cùng sử dụng việc **không xử lý lặp vô hạn**; nhưng cần thêm đếm công việc trong mỗi vòng để có độ phức tạp đầy đủ.
+The termination proof and time analysis share the fact of **not reprocessing infinitely**; yet per-iteration work counts must be added to obtain full complexity.
 
-## 12. Các nhánh `break`, `continue` và ngoại lệ
+## 12. `break`, `continue`, and Exception Branches
 
-Một vòng lặp thực tế có nhiều đường đi khác nhau. Chứng minh phải xét **mọi nhánh có khả năng tiếp tục**.
+Real loops have multiple paths. Proofs must examine **every branch capable of continuing**.
 
-### 12.1. `break` kết thúc ngay
+### 12.1. `break` Terminates Immediately
 
 ~~~python
 def find_first_positive(values):
@@ -649,36 +649,36 @@ def find_first_positive(values):
     return i if i < len(values) else -1
 ~~~
 
-Chọn \(V=len(values)-i\). Ở nhánh `break`, vòng lặp kết thúc tức thì. Ở nhánh không `break`, `i` tăng 1 nên \(V\) giảm. Cả hai khả năng đều không tạo một vòng lặp vô hạn.
+Choose \(V=len(values)-i\). In the `break` branch, the loop ends immediately. In the non-`break` branch, `i` increments by 1 so \(V\) decreases. Neither possibility creates an infinite loop.
 
-### 12.2. `continue` có thể phá tính dừng
+### 12.2. `continue` Can Break Termination
 
 ~~~python
 def broken_skip(values):
     i = 0
     while i < len(values):
         if values[i] == 0:
-            continue          # Lỗi: i không đổi
+            continue          # Bug: i unchanged
         i += 1
 ~~~
 
-Với `values[0]==0`, `continue` trở lại kiểm tra điều kiện **trước khi** tăng `i`, nên \(V=len(values)-i\) không giảm. Vòng lặp không tiến triển.
+With `values[0]==0`, `continue` jumps back to the condition check **before** incrementing `i`, so \(V=len(values)-i\) fails to decrease. The loop makes no progress.
 
-Cách sửa là tăng chỉ số **trước** khi `continue` hoặc tổ chức cập nhật ở một vị trí mọi nhánh đều đi qua.
+The fix is incrementing the index **before** `continue` or structuring updates at a single point traversed by all branches.
 
-### 12.3. Ngoại lệ và phép toán không hoàn tất
+### 12.3. Exceptions and Incomplete Operations
 
-Nếu vòng lặp ném ngoại lệ và thoát, xét theo ngữ nghĩa chương trình nó có thể **chấm dứt bằng lỗi**, nhưng không đồng nghĩa đáp ứng hậu điều kiện “trả kết quả thành công”. Cần phân biệt:
+If a loop raises an exception and exits, in program semantics it may **terminate with error**, which does not equate to satisfying a postcondition of “returning a successful result”. Distinguish:
 
-- **Dừng bình thường** và trả giá trị.
-- **Dừng bất thường** do lỗi/hủy.
-- **Không dừng** vì tiếp tục chạy hoặc chờ mãi.
+- **Normal termination** returning a value.
+- **Abnormal termination** due to error/cancellation.
+- **Non-termination** by continuing to run or waiting forever.
 
-Nếu thân vòng chứa một thao tác có thể **không bao giờ phản hồi**, ví dụ chờ khóa hoặc chờ mạng không có giới hạn và không được bảo đảm tiến triển, thì chỉ chứng minh biến đếm giảm sau mỗi lần chờ thành công là chưa đủ cho tính dừng toàn phần.
+If the loop body contains an operation that may **never respond**, such as waiting indefinitely on a lock or network without guaranteed progress, proving a counter decreases after each successful wait is not enough for total termination.
 
-## 13. Các bẫy toán học: giảm nhưng không có thứ tự tốt
+## 13. Mathematical Traps: Decreasing Without Well-Ordering
 
-### 13.1. Giảm trong tập số nguyên không có cận dưới
+### 13.1. Decreasing in Integers Without a Lower Bound
 
 ~~~text
 x = 0
@@ -686,9 +686,9 @@ while True:
     x = x - 1
 ~~~
 
-Dãy \(0,-1,-2,\ldots\) giảm nghiêm ngặt nhưng không có điểm dừng. Ta **không** thể dùng \(V=x\) như hàm xếp hạng vào số nguyên không âm vì \(x\) sớm trở thành âm.
+The sequence \(0,-1,-2,\ldots\) strictly decreases yet has no stopping point. We **cannot** use \(V=x\) as a ranking function into non-negative integers because \(x\) soon becomes negative.
 
-### 13.2. Giảm trong các số hữu tỉ dương
+### 13.2. Decreasing in Positive Rationals
 
 ~~~text
 x = 1
@@ -696,14 +696,14 @@ while x > 0:
     x = x / 2
 ~~~
 
-Trong số hữu tỉ chính xác, \(x>0\) mãi và giảm nghiêm ngặt. Tập số hữu tỉ dương không có tính chất chặn chuỗi giảm vô hạn. Cần tìm một đại lượng **khác**, hoặc thừa nhận vòng lặp theo đặc tả này không dừng.
+In exact rationals, \(x>0\) stays true forever and strictly decreases. Positive rationals do not prevent infinite descending chains. One must find a **different** quantity, or accept that the loop under this specification does not halt.
 
-### 13.3. Dùng phép chia nguyên để tạo tiến triển
+### 13.3. Using Integer Division to Create Progress
 
 ~~~python
 def number_of_halvings(n: int) -> int:
     if n <= 0:
-        raise ValueError("n phải là số nguyên dương")
+        raise ValueError("n must be a positive integer")
 
     steps = 0
     while n > 0:
@@ -716,21 +716,21 @@ assert number_of_halvings(1) == 1
 assert number_of_halvings(8) == 4
 ~~~
 
-Với số nguyên dương \(n\), ta có:
+For positive integer \(n\), we have:
 
 \[
 0\le\lfloor n/2\rfloor<n.
 \]
 
-Do đó \(V=n\) là đại lượng giảm hợp lệ và vòng lặp dừng. Đặc biệt, với \(n\ge1\), số vòng bằng \(\lfloor\log_2 n\rfloor+1\), nên thời gian là \(O(\log n)\) trong mô hình phép chia nguyên và gán chi phí hằng số.
+Thus \(V=n\) is a valid decreasing quantity and the loop halts. Specifically, for \(n\ge1\), iteration count equals \(\lfloor\log_2 n\rfloor+1\), giving \(O(\log n)\) time under constant-cost integer division and assignment.
 
-Đối chiếu hai trường hợp nhấn mạnh sự khác biệt giữa **làm việc với số thực chính xác** và **làm việc với số nguyên có phép làm tròn xuống**.
+Contrasting these two cases highlights the difference between **working with exact reals** and **working with integers under floor division**.
 
-### 13.4. Tràn số và bộ đếm quay vòng
+### 13.4. Overflow and Wraparound Counters
 
-Trong một hệ thống có kiểu số nguyên không dấu **8 bit**, biến đếm có thể nằm trong \(0,\ldots,255\). Nếu cộng 1 cho giá trị 255 theo ngữ nghĩa **quay vòng modulo 256**, giá trị trở lại 0.
+In a system with an **8-bit** unsigned integer type, a counter can hold values in \(0,\ldots,255\). Adding 1 to 255 under **modulo-256 wraparound** semantics wraps the value back to 0.
 
-Một vòng lặp kiểu:
+A loop like:
 
 ~~~text
 uint8 i = 0
@@ -738,92 +738,92 @@ while i <= 255:
     i = i + 1
 ~~~
 
-có thể chạy vô hạn trong ngữ nghĩa quay vòng: điều kiện `i <= 255` luôn đúng. Lập luận “`i` tăng mỗi vòng nên sẽ vượt 255” sai vì đã dùng **số nguyên toán học** thay cho **kiểu máy hữu hạn quay vòng**.
+can run forever under wraparound semantics: condition `i <= 255` stays true forever. Reasoning “`i` increments each iteration so it will exceed 255” fails because it assumed **mathematical integers** instead of **finite wraparound machine types**.
 
-Đây là ví dụ giả định về ngữ nghĩa số nguyên không dấu. Ngôn ngữ lập trình khác nhau có quy tắc tràn và kiểu số khác nhau; khi chứng minh, phải bám sát ngữ nghĩa thật của ngôn ngữ.
+This is a hypothetical example of unsigned integer semantics. Different programming languages have different overflow rules and numeric types; proofs must adhere closely to actual language semantics.
 
-### 13.5. Dấu phẩy động có thể đứng yên do làm tròn
+### 13.5. Floating-Point Values Can Stagnate Due to Rounding
 
-Với số dấu phẩy động hữu hạn, có những giá trị \(x\) đủ lớn và một bước tăng \(\delta\) đủ nhỏ sao cho giá trị lưu của `x + delta` **bằng đúng `x`** vì làm tròn. Một vòng lặp phụ thuộc vào tiến triển nhỏ như vậy có thể bị mắc kẹt.
+With finite floating-point numbers, there exist sufficiently large \(x\) and small increment \(\delta\) such that the stored value of `x + delta` **equals `x` exactly** due to rounding. A loop relying on such small progress can get stuck.
 
-Không nên dùng tính đơn điệu của phép toán **trên số thực lý tưởng** để kết luận một phép cập nhật dấu phẩy động của máy **luôn đổi giá trị theo hướng dự kiến**. Nếu thuật toán phụ thuộc ngưỡng chính xác, cần kiểm tra kiểu dữ liệu, phép so sánh và các trường hợp làm tròn.
+One must not use monotonicity of operations **over ideal reals** to conclude that a machine floating-point update **always moves the value in the expected direction**. If an algorithm depends on precision thresholds, inspect data types, comparisons, and rounding cases.
 
-## 14. Tình huống có nhiều bước mới giảm: phân biệt với giảm sau mỗi vòng
+## 14. Multi-Step Decrease: Distinguishing from Per-Iteration Decrease
 
-Đôi khi không tìm được đại lượng nguyên giảm ở **mọi bước nhỏ** của chương trình, nhưng có thể chứng minh:
+Sometimes no single integer quantity decreases at **every tiny step** of a program, yet one can prove:
 
-- Một **đại lượng nhiều thành phần** giảm theo thứ tự từ điển.
-- Một **tổng có trọng số** giảm dù vài biến tăng.
-- Một chuỗi các bước nội bộ hữu hạn chắc chắn dẫn đến **bước giảm nghiêm ngặt**.
+- A **multi-component quantity** decreases lexicographically.
+- A **weighted sum** decreases even though some variables increase.
+- A finite sequence of internal steps definitely leads to a **strict decrease**.
 
-Ví dụ, một bộ xử lý tác vụ có các pha `FETCH`, `VALIDATE`, `COMMIT`. Trên từng chuyển pha, số tác vụ còn lại có thể chưa giảm, nhưng có thể cho mỗi tác vụ một **trọng số công việc** tùy pha:
+For instance, a task processor has phases `FETCH`, `VALIDATE`, `COMMIT`. On individual transitions, remaining tasks might not decrease yet, but each task can be given a phase-dependent **work weight**:
 
-| Pha | Trọng số còn lại của một tác vụ |
+| Phase | Remaining weight of one task |
 | --- | ---: |
-| Chưa lấy dữ liệu | 3 |
-| Đã lấy, chờ kiểm tra | 2 |
-| Đã kiểm tra, chờ ghi | 1 |
-| Hoàn tất | 0 |
+| Not yet fetched | 3 |
+| Fetched, awaiting validation | 2 |
+| Validated, awaiting commit | 1 |
+| Completed | 0 |
 
-Nếu mọi bước chuyển pha hợp lệ làm trọng số giảm 1, tổng trọng số của một tập tác vụ hữu hạn là một hàm xếp hạng. Nhưng nếu quy tắc cho phép chuyển `COMMIT` trở lại `FETCH` mãi mãi, trọng số có thể tăng, và chứng minh cũ không áp dụng.
+If every valid phase transition reduces weight by 1, the total weight of a finite task set is a ranking function. Yet if rules allow `COMMIT` to transition back to `FETCH` forever, weight can increase, and the old proof fails.
 
-### 14.1. Không được dùng “cuối cùng sẽ giảm” như một lời hứa trống
+### 14.1. Never Use “Eventually Decreases” as an Empty Promise
 
-Phát biểu “sau một số lần lặp, `n` rồi cũng giảm” chưa đủ nếu không biết:
+Saying “after some iterations, `n` will decrease eventually” is insufficient without knowing:
 
-- **Tại sao** bước giảm chắc chắn xảy ra?
-- Có giới hạn nào cho số bước chờ không?
-- Có vòng con hoặc lịch thực thi nào ngăn bước giảm xảy ra không?
-- Giả thiết **công bằng (fairness)** của bộ lập lịch hoặc nguồn sự kiện có được nêu rõ không?
+- **Why** must the decrease definitely happen?
+- Is there a bound on waiting steps?
+- Could a sub-loop or execution schedule prevent the decrease from occurring?
+- Are **fairness** assumptions for the scheduler or event source stated explicitly?
 
-Nếu việc giảm phụ thuộc vào một tiến trình khác “chắc sẽ” chạy, ta cần mô hình hóa **liveness** và giả thiết điều phối. Không thể biến một kỳ vọng vận hành thành một chứng minh toán học chỉ bằng cách đặt tên nó là tiến triển.
+If decreasing depends on another process “surely” running, one must model **liveness** and coordination assumptions. One cannot turn an operational hope into a mathematical proof merely by calling it progress.
 
-## 15. Ngẫu nhiên, mạng và những bảo đảm tính dừng khác nhau
+## 15. Randomness, Networks, and Different Termination Guarantees
 
-Không phải thuật toán nào cũng có bảo đảm dừng theo một số vòng cố định. Có các mức kết luận:
+Not every algorithm guarantees halting within a fixed iteration count. There are different levels of conclusions:
 
-| Loại kết luận | Ý nghĩa |
+| Conclusion level | Meaning |
 | --- | --- |
-| **Dừng chắc chắn với mọi đầu vào và mọi lựa chọn hợp lệ** | Không có đường thực thi vô hạn trong phạm vi giả thiết. |
-| **Dừng với xác suất 1** (*almost-sure termination*) | Xác suất không dừng bằng 0, nhưng vẫn có thể có những chuỗi lựa chọn vô hạn riêng lẻ. |
-| **Thời gian dừng kỳ vọng hữu hạn** | Giá trị kỳ vọng của số bước hữu hạn theo phân phối được nêu; đây là kết luận định lượng mạnh hơn chỉ “xác suất dừng bằng 1” trong những mô hình thích hợp. |
-| **Dừng nếu môi trường phản hồi** | Kết luận có điều kiện dựa trên mạng, hệ điều hành, tài nguyên hoặc lịch thực thi. |
+| **Definitely halts for all inputs and valid choices** | No infinite execution path exists within assumptions. |
+| **Terminates with probability 1** (*almost-sure termination*) | Probability of non-termination is 0, though individual infinite choice sequences may exist. |
+| **Finite expected halting time** | Expected step count is finite under stated distribution; a stronger quantitative result than mere “probability-1 halting” in suitable models. |
+| **Halts if environment responds** | Conditional conclusion depending on network, OS, resources, or execution schedule. |
 
-### 15.1. Ví dụ: tung đồng xu đến khi xuất hiện mặt ngửa
+### 15.1. Example: Flipping a Coin Until Heads Appears
 
 ~~~text
 repeat:
-    toss = tung một đồng xu công bằng độc lập
+    toss = flip an independent fair coin
 until toss == HEADS
 ~~~
 
-Số lần tung có thể là 1, 2, 3, ... và **không có cận trên cố định** áp dụng cho mọi chuỗi kết quả. Chuỗi toàn mặt sấp kéo dài vô hạn là một đường thực thi **không dừng**, dù nó có xác suất bằng 0 dưới giả thiết các lần tung độc lập và công bằng.
+The number of flips can be 1, 2, 3, ... with **no fixed upper bound** covering all outcome sequences. An infinite sequence of all tails is a **non-terminating** execution path, even though its probability is 0 assuming independent fair tosses.
 
-Với xác suất mặt ngửa \(p=\frac12\) ở mỗi lần độc lập:
+With heads probability \(p=\frac12\) on each independent flip:
 
 \[
 \Pr(N>k)=(1-p)^k=2^{-k}.
 \]
 
-Do giới hạn này tiến về 0, xác suất dừng bằng 1; số lần tung kỳ vọng:
+Since this limit goes to 0, halting probability is 1; expected number of flips:
 
 \[
 \mathbb E[N]=\frac1p=2.
 \]
 
-Không thể áp dụng một đại lượng nguyên không âm **giảm chắc chắn sau mọi lần tung** cho thuật toán này theo đúng mô hình, vì nếu ra sấp liên tục thì trạng thái điều khiển có thể trở lại chính nó. Ta cần **phân tích xác suất**, không phải giả vờ có chứng minh dừng tất định.
+One cannot apply a non-negative integer quantity **guaranteed to decrease after every flip** under this model, because getting tails repeatedly returns control state to itself. **Probabilistic analysis** is needed instead of pretending to have a deterministic termination proof.
 
-### 15.2. Vòng lặp thử lại qua mạng
+### 15.2. Network Retry Loops
 
 ~~~text
-while chưa có phản hồi thành công:
-    gửi yêu cầu
-    chờ phản hồi
+while no successful response yet:
+    send request
+    wait for response
 ~~~
 
-Nếu mạng hoặc máy chủ **có thể luôn thất bại**, vòng lặp không có bảo đảm dừng. Các lựa chọn thiết kế như số lần thử lại tối đa, timeout cho mỗi lần chờ và hủy theo deadline có thể tạo một **cận hữu hạn** cho quá trình thử lại — với giả thiết thao tác timeout cũng kết thúc đúng như hợp đồng.
+If the network or server **can always fail**, the loop has no halting guarantee. Design choices such as maximum retry count, per-wait timeout, and deadline cancellation can create a **finite bound** for retries — assuming timeout operations themselves terminate per contract.
 
-Ví dụ:
+Example:
 
 ~~~text
 for attempt in 1..MAX_ATTEMPTS:
@@ -833,111 +833,111 @@ for attempt in 1..MAX_ATTEMPTS:
 return FAILURE
 ~~~
 
-Đại lượng giảm có thể là \(V=MAX\_ATTEMPTS-attempt+1\) trong phạm vi các lần thử còn lại. Nhưng chứng minh tính dừng của toàn thao tác cũng phải xem `request_with_finite_timeout()` thật sự có cận thời gian và có thể bị ngắt theo thiết kế hay không.
+A decreasing quantity can be \(V=MAX\_ATTEMPTS-attempt+1\) over remaining attempts. Yet proving termination of the whole operation must also check whether `request_with_finite_timeout()` truly has a time bound and can be interrupted as designed.
 
-### 15.3. Tính dừng không đồng nghĩa tính sẵn sàng
+### 15.3. Termination Does Not Equal Availability
 
-Một thao tác có thể dừng bằng kết quả `FAILURE` sau ba lần thử, nên có bảo đảm dừng nhưng **không bảo đảm thành công**. Ngược lại, một dịch vụ liên tục hoạt động không có điều kiện dừng tổng thể, nhưng vẫn có thể bảo đảm mỗi yêu cầu riêng được xử lý trong một khoảng thời gian hữu hạn theo các điều kiện phù hợp.
+An operation can terminate with `FAILURE` after three attempts, having a halting guarantee yet **no success guarantee**. Conversely, a continuously running service lacks an overall termination condition, yet can still guarantee each individual request finishes within finite time under appropriate conditions.
 
-Trong hệ thống thực tế, **termination**, **liveness**, **safety**, **availability** và **latency** là những yêu cầu liên quan nhưng cần phân biệt.
+In real systems, **termination**, **liveness**, **safety**, **availability**, and **latency** are related requirements that must be kept distinct.
 
-## 16. Cách tìm đại lượng giảm khi đọc một vòng lặp mới
+## 16. How to Find a Decreasing Quantity When Reading a New Loop
 
-Một quy trình phân tích có thể dùng cho nhiều loại thuật toán:
+An analysis workflow applicable across many algorithms:
 
-**Bước 1 — Ghi rõ tiền điều kiện.** Miền biến là số nguyên không âm, mảng hữu hạn, đồ thị hữu hạn hay một luồng sự kiện vô hạn? Dữ liệu có thể bị thay đổi đồng thời không?
+**Step 1 — State preconditions clearly.** Are variable domains non-negative integers, finite arrays, finite graphs, or an infinite event stream? Can data change concurrently?
 
-**Bước 2 — Liệt kê mọi đường đi qua thân vòng.** Đừng bỏ qua `else`, `continue`, xử lý lỗi và các lời gọi con.
+**Step 2 — List all paths through the loop body.** Do not omit `else`, `continue`, error handling, or sub-calls.
 
-**Bước 3 — Tìm khái niệm “công việc còn lại”.** Ví dụ: số phần tử chưa duyệt, độ dài khoảng tìm kiếm, số đỉnh chưa xử lý, độ sâu bài toán con, số tác vụ chưa hoàn thành.
+**Step 3 — Find a notion of “remaining work”.** E.g., unvisited elements, search interval length, unprocessed vertices, subproblem depth, unfinished tasks.
 
-**Bước 4 — Biến trực giác thành biểu thức.** Chẳng hạn:
+**Step 4 — Turn intuition into an expression.** For instance:
 
 \[
 V=n-i,\qquad V=hi-lo,\qquad
 V=2\,pending+ready.
 \]
 
-Nếu một đại lượng không giảm trên tất cả các nhánh, thử **tổng có trọng số**, **cặp theo thứ tự từ điển** hoặc một phép đo dựa trên trạng thái giai đoạn.
+If one quantity does not decrease on all branches, try a **weighted sum**, a **lexicographic tuple**, or a phase-based state measure.
 
-**Bước 5 — Chứng minh cận dưới và tính rời rạc.** Khi điều kiện vòng lặp đúng, \(V\) phải thuộc \(\mathbb Z_{\ge0}\) hoặc một tập có quan hệ thứ tự không có chuỗi giảm vô hạn. Không được bỏ qua kiểu dữ liệu, phép làm tròn hoặc overflow.
+**Step 5 — Prove lower bound and discreteness.** Whenever the loop condition holds, \(V\) must belong to \(\mathbb Z_{\ge0}\) or a set with an order having no infinite descending chains. Do not overlook data types, rounding, or overflow.
 
-**Bước 6 — Chứng minh giảm nghiêm ngặt.** Viết riêng từng nhánh tiếp tục:
+**Step 6 — Prove strict decrease.** Write out each continuing branch separately:
 
 \[
-V_{\text{sau}}<V_{\text{trước}}.
+V_{\text{after}}<V_{\text{before}}.
 \]
 
-Nếu có một nhánh giữ nguyên hoặc tăng, phải sửa thuật toán hoặc chọn một đại lượng khác; không được bỏ qua nhánh đó.
+If any branch leaves it unchanged or increases it, fix the algorithm or pick another quantity; never ignore that branch.
 
-**Bước 7 — Xem thân vòng có chắc hoàn tất không.** Vòng con, đệ quy, thao tác I/O, khóa, đợi sự kiện và xử lý bất đồng bộ đều cần bảo đảm/giả thiết tiến triển.
+**Step 7 — Check whether the loop body definitely completes.** Sub-loops, recursion, I/O operations, locks, event waits, and asynchronous handling all need progress guarantees/assumptions.
 
-**Bước 8 — Kết luận và tách phần tính đúng.** Sau khi chứng minh không thể có vô hạn vòng, dùng bất biến và hậu điều kiện để xác định giá trị trả về có đúng không.
+**Step 8 — Conclude and separate correctness of output.** Once infinite looping is ruled out, use invariants and postconditions to establish whether the return value is right.
 
-**Bước 9 — Nếu cần, suy ra giới hạn số bước.** Một đại lượng giảm 1 mỗi vòng có thể cho cận tuyến tính theo giá trị đầu; biến giảm theo tỷ lệ cố định có thể cho cận logarit. Cần tính cả chi phí từng vòng.
+**Step 9 — If needed, derive a step-count bound.** A quantity decreasing by 1 per iteration can give a linear bound in the initial value; one decreasing by a fixed ratio can give a logarithmic bound. Remember to account for per-iteration cost.
 
-### 16.1. Những ứng viên đại lượng giảm thường hữu ích
+### 16.1. Frequently Useful Variant Candidates
 
-| Mẫu thuật toán | Đại lượng gợi ý | Điều cần kiểm tra |
+| Algorithm pattern | Suggested quantity | What to check |
 | --- | --- | --- |
-| Duyệt mảng từ trái sang phải | \(n-i\) | `i` tăng ở mọi nhánh còn lặp. |
-| Duyệt từ hai đầu vào giữa | \(right-left+1\) | Mỗi vòng ít nhất một đầu mút tiến vào trong. |
-| Tìm nhị phân | \(hi-lo\) | Khoảng nửa mở hoặc khoảng đóng được cập nhật nhất quán. |
-| Thuật toán Euclid | \(b\) trong `while b>0` | Số dư nhỏ hơn số chia dương. |
-| Trộn hai danh sách | \((n-i)+(m-j)\) | Mỗi vòng tiêu thụ ít nhất một phần tử. |
-| Vòng lặp lồng nhau | \((n-i,m-j)\) theo từ điển | Đúng thứ tự ưu tiên và giới hạn các thành phần. |
-| Quy trình nhiều giai đoạn | Tổng công việc có trọng số | Mọi chuyển trạng thái làm tổng giảm. |
-| Duyệt đồ thị hữu hạn | Số đỉnh chưa được xử lý duy nhất | Đỉnh không bị đưa vào lại vô hạn lần. |
-| Đệ quy trên cây | Số nút/độ cao cây con | Mỗi lời gọi con là cấu trúc hữu hạn nhỏ hơn. |
+| Left-to-right array traversal | \(n-i\) | `i` increases on every continuing branch. |
+| Two-ended inward traversal | \(right-left+1\) | Each iteration moves at least one endpoint inward. |
+| Binary search | \(hi-lo\) | Half-open or closed interval updates consistently. |
+| Euclid's algorithm | \(b\) in `while b>0` | Remainder is smaller than positive divisor. |
+| Merging two lists | \((n-i)+(m-j)\) | Each iteration consumes at least one element. |
+| Nested loops | \((n-i,m-j)\) lexicographically | Right priority order and component bounds. |
+| Multi-stage workflow | Weighted total work | Every state transition decreases total. |
+| Finite graph traversal | Unprocessed unique vertices | Vertices are not re-enqueued infinitely many times. |
+| Recursion on trees | Node count / subtree height | Each recursive call is a strictly smaller finite structure. |
 
-Các công thức là **gợi ý**, không phải chứng minh tự động. Đại lượng hợp lệ phụ thuộc vào **cách mã thực sự thay đổi trạng thái**.
+Formulas are **hints**, not automatic proofs. A valid quantity depends on **how the code actually mutates state**.
 
-## 17. Khi tính dừng khó hoặc không thể chứng minh bằng một đại lượng đơn giản
+## 17. When Termination Is Hard or Unprovable with a Simple Quantity
 
-Có những chương trình có tính dừng nhưng không dễ tìm hàm xếp hạng nguyên đơn. Ví dụ:
+Some terminating programs lack an obvious single-integer ranking function. For example:
 
-- Vòng lặp chuyển qua nhiều pha và một số pha chỉ thay đổi cấu trúc dữ liệu.
-- Đệ quy tương hỗ giữa nhiều hàm.
-- Chương trình có nhánh không xác định hoặc phụ thuộc bộ lập lịch.
-- Thuật toán sử dụng bộ nhớ động, trạng thái phân tán hoặc thay đổi đồ thị.
+- Loops moving across multiple phases where some phases only reshape data structures.
+- Mutual recursion among multiple functions.
+- Programs with nondeterministic branches or scheduler dependencies.
+- Algorithms using dynamic memory, distributed state, or graph mutations.
 
-Khi đó có thể cần:
+In such cases one may need:
 
-1. **Bất biến tăng cường** để giới hạn miền trạng thái.
-2. **Đại lượng từ điển, đa thành phần hoặc thứ tự trên cấu trúc**.
-3. **Chia chương trình thành các giai đoạn**, chứng minh từng giai đoạn hữu hạn.
-4. **Lập luận theo đồ thị chuyển trạng thái**, loại bỏ các chu trình có thể lặp mãi trong miền hữu hạn.
-5. **Công cụ phân tích tĩnh hoặc kiểm chứng hình thức** để tìm và kiểm tra hàm xếp hạng, khi phù hợp.
+1. **Strengthened invariants** to constrain state domains.
+2. **Lexicographic, multi-component quantities, or structural orderings**.
+3. **Splitting the program into phases**, proving each phase finite.
+4. **State-transition graph reasoning**, ruling out reachable perpetual cycles in finite domains.
+5. **Static analysis or formal verification tools** to synthesize and check ranking functions when appropriate.
 
-Nếu không tìm ra chứng minh, điều đó **không tự động chứng minh vòng lặp không dừng**. Có thể thuật toán vẫn dừng nhưng chứng minh của ta chưa đủ mạnh. Ngược lại, việc không phát hiện lỗi trong các ca thử cũng không xác lập tính dừng cho mọi đầu vào.
+Failing to find a proof **does not automatically prove the loop does not halt**. The algorithm might still halt while our proof is simply not strong enough. Conversely, finding no bugs in test runs does not establish termination for all inputs.
 
-### 17.1. Khi trạng thái thực sự hữu hạn
+### 17.1. When State Is Truly Finite
 
-Giả sử một vòng lặp là **tất định**, có **hữu hạn trạng thái có thể đạt**, và không có thao tác chờ vô hạn. Nếu trong một lần chạy nó lặp lại **chính xác cùng một trạng thái** trong khi điều kiện vòng lặp còn đúng, từ đó trở đi nó sẽ lặp lại cùng chu kỳ và không dừng.
+Suppose a loop is **deterministic**, has **finitely many reachable states**, and has no infinite waiting operations. If during a run it repeats the **exact same state** while the loop condition remains true, from that point on it will repeat the same cycle and fail to halt.
 
-Đối với hệ thống trạng thái hữu hạn, có thể tìm **chu trình lặp** để bác bỏ tính dừng, hoặc chứng minh đồ thị chuyển của những trạng thái còn lặp **không có chu trình có thể đạt tới** để bảo đảm dừng. Nhưng với đầu vào và bộ nhớ có thể mở rộng, số trạng thái không còn hữu hạn cố định nên lập luận phải được mở rộng.
+For finite-state systems, one can look for **repeating cycles** to refute termination, or prove the transition graph of looping states has **no reachable cycles** to guarantee halting. Yet with expandable inputs and memory, state counts are no longer finitely fixed, so arguments must be generalized.
 
-### 17.2. Không có một phép kiểm thử chung quyết định mọi tính dừng
+### 17.2. No Single General Check Decides All Termination
 
-Trong mô hình tính toán tổng quát, **bài toán dừng (Halting Problem)** cho biết không tồn tại thuật toán tổng quát luôn quyết định chính xác một chương trình tùy ý với đầu vào tùy ý sẽ dừng hay không.
+In general computation models, the **Halting Problem** states that no general algorithm always correctly decides whether an arbitrary program on an arbitrary input halts.
 
-Điều này không ngăn ta chứng minh dừng cho **nhiều lớp chương trình cụ thể** bằng đại lượng giảm, quy nạp, phân tích trạng thái hoặc công cụ chuyên biệt. Nó chỉ nhắc rằng không thể kỳ vọng một công cụ duy nhất giải quyết hoàn hảo tính dừng cho mọi chương trình.
+This does not stop us from proving termination for **many concrete classes of programs** using variants, induction, state analysis, or specialized tools. It simply reminds us not to expect one universal tool to resolve termination perfectly for every program.
 
-## 18. Kiểm thử để hỗ trợ, không thay thế chứng minh
+## 18. Testing Supports Rather Than Replaces Proofs
 
-Kiểm thử có thể phát hiện rất nhanh những vòng lặp không tiến triển:
+Testing can quickly uncover non-progressing loops:
 
-- Đầu vào rỗng, một phần tử, hai phần tử.
-- Khoảng tìm kiếm chỉ còn một vị trí.
-- Giá trị trùng và điều kiện so sánh bằng nhau.
-- Đầu vào âm, 0, giá trị lớn gần giới hạn kiểu số.
-- Hai nhánh thay đổi các biến theo những cách khác nhau.
-- Đồ thị có chu trình hoặc nhiều cạnh trùng.
-- Lỗi mạng, timeout, retry và hủy.
+- Empty, one-element, two-element inputs.
+- Search interval narrowed to a single position.
+- Duplicate values and equality comparison branches.
+- Negative inputs, 0, large values near type limits.
+- Two branches updating variables differently.
+- Graphs with cycles or parallel edges.
+- Network errors, timeouts, retries, and cancellations.
 
-### 18.1. Ghi vết đại lượng giảm trong lúc chạy
+### 18.1. Tracing Decreasing Quantities at Runtime
 
-Với thuật toán tìm nhị phân, có thể thêm **assert** để kiểm tra một nghĩa vụ chứng minh trong các ca thử:
+For binary search, one can add **assert** to check a proof obligation during test runs:
 
 ~~~python
 def lower_bound_with_progress_check(a, target):
@@ -958,34 +958,34 @@ def lower_bound_with_progress_check(a, target):
     return lo
 ~~~
 
-Nếu lập trình viên vô tình bỏ `+1` ở một nhánh, phép `assert` có thể phát hiện trường hợp không tiến triển ngay khi gặp nó, thay vì để chương trình lặp mãi. Tuy nhiên:
+If a programmer accidentally drops `+1` in one branch, the `assert` can catch non-progress right when hit, instead of letting the program loop forever. However:
 
-- Assertion có thể bị **tắt trong một số chế độ chạy**; không nên dùng thay quy tắc nghiệp vụ quan trọng.
-- Nó chỉ kiểm tra những lần thực thi đã diễn ra, **không thay thế chứng minh cho mọi trạng thái hợp lệ**.
-- Nó không chứng minh rằng mọi lời gọi I/O, vòng lặp con hay toàn bộ hệ thống chắc chắn hoàn tất.
+- Assertions can be **disabled in some runtime modes**; do not substitute them for critical business rules.
+- They check only executions that occurred, **not replacing proofs for all valid states**.
+- They do not prove that all I/O calls, sub-loops, or the whole system definitely complete.
 
-### 18.2. Timeout cũng không phải chứng minh toán học
+### 18.2. Timeouts Are Not Mathematical Proofs Either
 
-Giới hạn thời gian chạy giúp tránh treo hệ thống, nhưng chương trình bị dừng do timeout **không đồng nghĩa thuật toán đã tự dừng đúng**. Khi thời hạn bị vượt, cần phân biệt kết quả “hết thời gian”, “đã hủy” và “thành công” để không vi phạm hợp đồng đầu ra.
+Execution time limits prevent system hangs, yet a program stopped by a timeout **does not mean the algorithm properly halted on its own**. When deadlines are exceeded, distinguish “timed out”, “canceled”, and “succeeded” so output contracts are not violated.
 
-### 18.3. Có nên đo cả hiệu năng?
+### 18.3. Should Performance Also Be Measured?
 
-Có. Lập luận tiến triển đôi khi cung cấp cận số vòng, nhưng chi phí mỗi vòng vẫn có thể lớn:
+Yes. Progress arguments sometimes bound iteration counts, yet per-iteration cost can still be large:
 
 ~~~text
-V giảm 1 sau mỗi vòng.
-Mỗi vòng quét lại một mảng n phần tử.
-V ban đầu bằng n.
-=> Tổng chi phí có thể là O(n^2), không phải O(n).
+V decreases by 1 after each iteration.
+Each iteration rescans an n-element array.
+Initial V equals n.
+=> Total cost can be O(n^2), not O(n).
 ~~~
 
-Để đánh giá thực tế, cần đo bộ nhớ, thời gian, I/O và trường hợp xấu nhất theo giả thiết thích hợp. **Tính dừng** là điều kiện cần cho thuật toán giải một truy vấn, nhưng chưa đủ để đạt mục tiêu hiệu năng.
+For practical evaluation, measure memory, time, I/O, and worst cases under appropriate assumptions. **Termination** is necessary for a query-solving algorithm, yet not sufficient to achieve performance goals.
 
-## 19. Bài tập có hướng dẫn giải
+## 19. Exercises with Guided Solutions
 
-### Bài 1 — Đại lượng giảm đơn giản
+### Exercise 1 — Simple Decreasing Quantity
 
-**Đề:** Với \(n\) nguyên không âm, xét:
+**Prompt:** For non-negative integer \(n\), consider:
 
 ~~~python
 i = 0
@@ -993,81 +993,81 @@ while i < n:
     i += 2
 ~~~
 
-Chọn đại lượng giảm và chứng minh dừng.
+Choose a decreasing quantity and prove termination.
 
-**Gợi ý giải:** chọn \(V=\max(0,n-i)\) tại đầu mỗi vòng. Khi `i<n`, \(n-i\) là số nguyên dương; `i` tăng 2 nên `max(0,n-i)` giảm nghiêm ngặt (có thể về 0). Vòng lặp dừng. Có thể dùng \(V=\lceil(n-i)/2\rceil\) khi điều kiện đúng để lấy cận số bước chính xác hơn.
+**Solution hint:** choose \(V=\max(0,n-i)\) at the start of each iteration. When `i<n`, \(n-i\) is a positive integer; `i` increments by 2 so `max(0,n-i)` strictly decreases (possibly to 0). The loop halts. One can also use \(V=\lceil(n-i)/2\rceil\) while the condition holds to obtain a sharper step bound.
 
-### Bài 2 — Tìm lỗi `mid`
+### Exercise 2 — Finding a `mid` Bug
 
-**Đề:** Với khoảng tìm kiếm nửa mở \([lo,hi)\), một nhánh gán `lo=mid` thay vì `lo=mid+1`. Cho ví dụ vòng lặp không tiến triển.
+**Prompt:** With half-open interval \([lo,hi)\), one branch assigns `lo=mid` instead of `lo=mid+1`. Give an example where the loop makes no progress.
 
-**Gợi ý giải:** chọn \(lo=0,hi=1\), `mid=0`. Nếu nhánh này được thực hiện, `lo` không thay đổi, `hi` cũng không đổi, nên đại lượng \(hi-lo=1\) giữ nguyên. Nếu điều kiện so sánh vẫn như cũ, vòng lặp có thể lặp vô hạn.
+**Solution hint:** pick \(lo=0,hi=1\), `mid=0`. If this branch executes, `lo` stays unchanged and `hi` stays unchanged, so \(hi-lo=1\) remains constant. If the comparison condition stays the same, the loop can repeat infinitely.
 
-### Bài 3 — Chọn đại lượng cho hai con trỏ
+### Exercise 3 — Choosing a Quantity for Two Pointers
 
-**Đề:** Hai chỉ số \(i,j\) bắt đầu bằng 0; mỗi lần lặp tăng **đúng một trong hai**, nhưng không vượt quá \(n\) và \(m\). Điều kiện lặp là \(i<n\lor j<m\). Tìm một đại lượng giảm.
+**Prompt:** Two indices \(i,j\) start at 0; each iteration increments **exactly one of the two**, never exceeding \(n\) and \(m\). Loop condition is \(i<n\lor j<m\). Find a decreasing quantity.
 
-**Gợi ý giải:** \(V=(n-i)+(m-j)\). Hai thành phần đều không âm, tổng là số nguyên; mỗi lần lặp tiêu thụ một đơn vị công việc nên \(V\) giảm 1. Nếu một nhánh có thể tăng chỉ số đã đạt giới hạn hoặc không thay đổi gì, cần kiểm tra lại quy tắc cập nhật.
+**Solution hint:** \(V=(n-i)+(m-j)\). Both components are non-negative and the sum is an integer; each iteration consumes one unit of work so \(V\) decreases by 1. If a branch could increment an index already at its limit or change nothing, check the update rules again.
 
-### Bài 4 — Cặp từ điển
+### Exercise 4 — Lexicographic Pair
 
-**Đề:** Trong `coordinate_pairs(n,m)`, vì sao `m-j` không phải đại lượng giảm hợp lệ cho toàn bộ vòng `while i<n`? Cặp nào phù hợp?
+**Prompt:** In `coordinate_pairs(n,m)`, why is `m-j` not a valid decreasing quantity for the entire loop `while i<n`? Which pair is suitable?
 
-**Gợi ý giải:** khi kết thúc một hàng, `j` đặt lại 0, nên `m-j` tăng. Cặp \((n-i,m-j)\) theo **thứ tự từ điển** giảm: xử lý trong hàng làm thành phần hai giảm; chuyển hàng làm thành phần đầu giảm. Với \(n,m\) hữu hạn không âm, vòng lặp dừng.
+**Solution hint:** when finishing a row, `j` resets to 0, so `m-j` increases. The pair \((n-i,m-j)\) decreases under **lexicographic order**: advancing within a row decreases the second component; switching rows decreases the first component. For finite non-negative \(n,m\), the loop halts.
 
-### Bài 5 — Giảm trên số thực
+### Exercise 5 — Decreasing on Real Numbers
 
-**Đề:** Một người chứng minh `while x>0: x=x/2` dừng vì \(x\) dương và giảm. Lỗi ở đâu?
+**Prompt:** Someone proves `while x>0: x=x/2` halts because \(x\) is positive and decreases. Where is the mistake?
 
-**Gợi ý giải:** tập số thực/hữu tỉ dương **cho phép chuỗi giảm vô hạn**. Với \(x=1\) và số học chính xác, các giá trị \(1,1/2,1/4,\ldots\) đều dương. Không thể suy ra tính dừng từ giảm nghiêm ngặt trong tập không có thứ tự tốt theo chiều giảm.
+**Solution hint:** positive reals/rationals **permit infinite descending chains**. With \(x=1\) and exact arithmetic, \(1,1/2,1/4,\ldots\) are all positive. One cannot deduce termination from strict decrease in a set lacking well-ordering in the decreasing direction.
 
-### Bài 6 — Euclid
+### Exercise 6 — Euclid
 
-**Đề:** Với `a,b` nguyên không âm và không đồng thời bằng 0, thuật toán Euclid dùng `while b>0: a,b=b,a%b`. Đại lượng nào giảm? Có cần `a` giảm không?
+**Prompt:** With non-negative integers `a,b` not both 0, Euclid's algorithm uses `while b>0: a,b=b,a%b`. Which quantity decreases? Does `a` need to decrease?
 
-**Gợi ý giải:** chọn \(V=b\). Khi \(b>0\), \(0\le a\bmod b<b\); do đó `b` mới nhỏ hơn `b` cũ. Không cần `a` giảm. Tính đúng kết quả còn phải dựa trên bất biến \(\gcd(a,b)=\gcd(b,a\bmod b)\).
+**Solution hint:** choose \(V=b\). When \(b>0\), \(0\le a\bmod b<b\); thus new `b` is smaller than old `b`. `a` need not decrease. Result correctness still relies on the invariant \(\gcd(a,b)=\gcd(b,a\bmod b)\).
 
-### Bài 7 — Hàng đợi BFS
+### Exercise 7 — BFS Queue
 
-**Đề:** Tại sao độ dài hàng đợi không phù hợp làm đại lượng giảm trong BFS? Hãy đưa ra một lập luận tiến triển khác.
+**Prompt:** Why is queue length unsuitable as a decreasing quantity in BFS? Give another progress argument.
 
-**Gợi ý giải:** một đỉnh có thể sinh nhiều đỉnh kề nên hàng đợi có thể tăng. Nếu đồ thị có \(N\) đỉnh và mỗi đỉnh được **đánh dấu ngay khi đưa vào hàng đợi**, mỗi đỉnh được lấy ra xử lý tối đa một lần. Chọn \(V=N-p\), trong đó \(p\) là số đỉnh đã xử lý; \(V\) giảm đúng 1 mỗi vòng, giúp chứng minh dừng.
+**Solution hint:** one vertex can generate multiple neighbors, so the queue can grow. If a graph has \(N\) vertices and each vertex is **marked right when enqueued**, each vertex is dequeued for processing at most once. Choose \(V=N-p\), where \(p\) is the count of processed vertices; \(V\) decreases by 1 each iteration, proving halting.
 
-### Bài 8 — Hai pha công việc
+### Exercise 8 — Two Work Phases
 
-**Đề:** Có `pending` việc chưa chuẩn bị và `ready` việc sẵn sàng; mỗi bước hoặc chuyển một `pending` thành một `ready`, hoặc hoàn thành một `ready`. Không có việc mới được thêm từ bên ngoài. Tìm hàm xếp hạng.
+**Prompt:** There are `pending` unprepared jobs and `ready` prepared jobs; each step either turns one `pending` into one `ready`, or finishes one `ready`. No new jobs are added externally. Find a ranking function.
 
-**Gợi ý giải:** \(V=2\,pending+ready\) giảm 1 trong cả hai nhánh. Tổng `pending+ready` không đủ vì nó giữ nguyên lúc chuyển trạng thái công việc.
+**Solution hint:** \(V=2\,pending+ready\) decreases by 1 in both branches. Sum `pending+ready` is insufficient because it stays unchanged when transitioning job state.
 
-### Bài 9 — Tính dừng có điều kiện
+### Exercise 9 — Conditional Termination
 
-**Đề:** Vòng lặp gửi lại yêu cầu mạng đến khi có kết quả thành công có chắc chắn dừng không, nếu máy chủ có thể không phản hồi mãi mãi?
+**Prompt:** Does a loop retrying a network request until success definitely halt if the server might never respond?
 
-**Gợi ý giải:** không. Muốn bảo đảm dừng trong mô hình cần thêm giới hạn số lần thử, timeout hữu hạn cho từng lần chờ, cơ chế hủy, hoặc một giả thiết môi trường rõ ràng rằng phản hồi cuối cùng sẽ đến. Bảo đảm **dừng bằng thất bại** khác với bảo đảm **thành công**.
+**Solution hint:** no. To guarantee halting in the model, add a max retry limit, finite per-wait timeout, cancellation mechanism, or an explicit environmental assumption that a response eventually arrives. Guaranteeing **halting via failure** differs from guaranteeing **success**.
 
-### Bài 10 — Tính dừng và kết quả đúng
+### Exercise 10 — Termination and Right Output
 
-**Đề:** Một chương trình tìm kiếm giảm khoảng \([lo,hi)\) nghiêm ngặt sau mỗi vòng nhưng cuối cùng luôn trả 0. Có thể kết luận nó đúng toàn phần không?
+**Prompt:** A search program strictly shrinks interval \([lo,hi)\) after every iteration yet always returns 0 at the end. Can we conclude it is totally correct?
 
-**Gợi ý giải:** không. Đại lượng \(hi-lo\) có thể chứng minh **tính dừng**, nhưng trả 0 không đáp ứng hậu điều kiện với mọi đầu vào. Muốn có **tính đúng toàn phần**, cần thêm chứng minh bất biến và mối liên hệ giữa trạng thái lúc dừng với kết quả trả.
+**Solution hint:** no. Quantity \(hi-lo\) proves **termination**, yet returning 0 fails the postcondition across all inputs. To get **total correctness**, one must add invariant proofs connecting the halting state to the returned value.
 
-## 20. Khung rà soát cuối bài
+## 20. End-of-Lesson Review Framework
 
 ~~~text
-[ ] Tôi biết chính xác vòng lặp nào cần dừng, trên miền nào.
-[ ] Tôi đã nêu tiền điều kiện và ngữ nghĩa kiểu dữ liệu.
-[ ] Tôi xác định trạng thái trước/sau một lần lặp.
-[ ] Tôi có đại lượng V(s) biểu diễn công việc còn lại.
-[ ] Khi còn lặp, V thuộc tập không có chuỗi giảm vô hạn.
-[ ] Tôi đã chứng minh V_new < V_old ở MỌI nhánh còn lặp.
-[ ] Tôi đã xét break, continue, lỗi và vòng lặp con.
-[ ] Tôi không mặc định thao tác chờ mạng/khóa luôn hoàn tất.
-[ ] Nếu biến có thể đặt lại, tôi dùng đại lượng tổng hợp phù hợp.
-[ ] Tôi đã xét overflow, underflow và độ chính xác số học.
-[ ] Tôi tách chứng minh tính dừng khỏi chứng minh kết quả đúng.
-[ ] Nếu cần, tôi đã xác định cận số vòng và chi phí mỗi vòng.
+[ ] I know exactly which loop must terminate, on which domain.
+[ ] I have stated preconditions and data-type semantics.
+[ ] I identify state before/after a single iteration.
+[ ] I have a quantity V(s) representing remaining work.
+[ ] While looping, V stays in a set with no infinite descending chains.
+[ ] I proved V_new < V_old on EVERY continuing branch.
+[ ] I examined break, continue, errors, and sub-loops.
+[ ] I do not assume network/lock waits always complete.
+[ ] If variables can reset, I use a suitable composite quantity.
+[ ] I accounted for overflow, underflow, and numeric precision.
+[ ] I separated termination proofs from result-correctness proofs.
+[ ] Where needed, I derived iteration bounds and per-iteration cost.
 ~~~
 
-**Điểm cốt lõi:** Để lập luận một vòng lặp sẽ dừng, không đủ nói “một biến nào đó giảm”. Phải chỉ ra **một đại lượng có ý nghĩa, bị chặn trong một miền không có chuỗi giảm vô hạn và giảm nghiêm ngặt trên mọi nhánh còn tiếp tục**, đồng thời bảo đảm các thao tác trong một vòng cũng hoàn tất theo những giả thiết đã nêu.
+**Core takeaway:** To argue a loop will halt, saying “some variable decreases” is not enough. One must exhibit **a meaningful quantity, bounded within a domain free of infinite descending chains, that strictly decreases on every continuing branch**, while ensuring operations inside an iteration also complete under stated assumptions.
 
-Kỹ thuật này nối **logic và quy nạp** với **bất biến, tìm kiếm, duyệt dữ liệu và phân tích độ phức tạp**. Trong chương trình thực tế, còn phải đặt lập luận vào **ngữ nghĩa kiểu số, giới hạn bộ nhớ, lịch thực thi của hệ điều hành, mạng và giao dịch dữ liệu**. Khi chứng minh được cả **tính dừng** lẫn **tính đúng của kết quả**, ta có cơ sở để nói thuật toán đạt **độ đúng toàn phần** trong phạm vi đặc tả.
+This technique connects **logic and induction** to **invariants, searching, data traversal, and complexity analysis**. In real programs, one must also place the reasoning inside **numeric type semantics, memory limits, OS scheduling, networks, and data transactions**. When both **termination** and **result correctness** are proven, we have solid ground to state an algorithm achieves **total correctness** within its specification.

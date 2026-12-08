@@ -1,37 +1,37 @@
-# Mục tiêu khống chế chiều cao và các dạng bất biến cân bằng
+# Height-Control Goals and Forms of Balance Invariants
 
-Một cây tìm kiếm nhị phân (BST) cho phép mỗi phép so sánh loại bỏ một nhánh. Nhưng hiệu quả đó phụ thuộc vào **chiều cao cây**. Nếu cây có một triệu nút mà chiều cao chỉ khoảng 20, đường tìm kiếm rất ngắn; nếu các nút nối thành một chuỗi dài, một phép tìm kiếm có thể phải đi qua gần một triệu nút.
+A binary search tree (BST) allows each comparison to eliminate one branch. However, that efficiency depends on **tree height**. If a tree has one million nodes and a height of only about 20, search paths are very short; if the nodes are chained into a long path, a single search may have to traverse nearly one million nodes.
 
-**Cây tìm kiếm cân bằng** (*balanced search tree*) duy trì một số **bất biến cấu trúc** để chiều cao không tăng quá nhanh so với số nút. Mục tiêu thường là bảo đảm chiều cao **O(log n)**, nhờ đó tìm kiếm, chèn và xóa theo đường đi của cây có thể đạt O(log n) trong trường hợp xấu nhất. “Cân bằng” không nhất thiết có nghĩa hai nhánh ở mọi nút phải bằng nhau tuyệt đối; mỗi họ cây chọn một quy tắc cân bằng riêng và dùng các thao tác như xoay để khôi phục quy tắc đó sau cập nhật.
+A **balanced search tree** maintains certain **structural invariants** so that height does not grow too rapidly relative to the number of nodes. The goal is typically to guarantee **O(log n)** height, allowing search, insertion, and deletion along a tree path to achieve O(log n) in the worst case. "Balanced" does not necessarily mean the two branches at every node must be strictly equal; each tree family chooses its own balance rule and uses operations such as rotations to restore that rule after updates.
 
-Bài thuộc chương **Cây tìm kiếm cân bằng** trong học phần cấu trúc dữ liệu. Ta sẽ phân biệt mục tiêu về chiều cao với từng loại bất biến: cây hoàn hảo/hoàn chỉnh, AVL, Red–Black, cân bằng theo kích thước, cây ngẫu nhiên và B-tree. Điểm quan trọng là hiểu **bất biến nào đang được duy trì**, nó cho ta cận chiều cao nào, và phải trả chi phí gì để giữ nó.
+This lesson belongs to the **Balanced Search Trees** chapter in the data structures module. We will distinguish height goals from each type of invariant: perfect/complete trees, AVL, Red–Black, size-balanced (weight-balanced), randomized trees, and B-trees. The key is understanding **which invariant is being maintained**, what height bound it gives us, and what cost must be paid to preserve it.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao chiều cao quyết định chi phí của BST và vì sao cây lệch có thể suy biến thành O(n).
-- Tính cận dưới chiều cao của cây nhị phân có n nút.
-- Phân biệt cây hoàn hảo, hoàn chỉnh và cân bằng theo chiều cao.
-- Nêu bất biến AVL, Red–Black, weight-balanced, treap và B-tree ở mức cấu trúc.
-- Giải thích vai trò của phép xoay trái/phải và vì sao xoay giữ thứ tự inorder.
-- Phân tích trade-off giữa chiều cao chặt, số lần tái cân bằng, bộ nhớ metadata và độ phức tạp cập nhật.
-- Chọn loại cây phù hợp với workload và yêu cầu worst-case, expected hoặc chi phí I/O.
+- Explain why height determines the cost of a BST and why a skewed tree can degenerate to O(n).
+- Compute the height lower bound of a binary tree with n nodes.
+- Distinguish perfect, complete, and height-balanced trees.
+- State the AVL, Red–Black, weight-balanced, treap, and B-tree invariants at the structural level.
+- Explain the role of left/right rotations and why rotations preserve inorder order.
+- Analyze trade-offs among tight height, number of rebalancings, metadata memory, and update complexity.
+- Choose an appropriate tree family for a workload and its worst-case, expected, or I/O cost requirements.
 
-## 1. Vì sao cần khống chế chiều cao?
+## 1. Why Do We Need to Control Height?
 
-Trong BST, một thao tác tìm kiếm đi từ gốc xuống tối đa một nhánh ở mỗi mức. Nếu chiều cao tính bằng **số cạnh** là h, đường đi có tối đa h+1 nút. Vì vậy:
+In a BST, a search operation descends from the root along at most one branch at each level. If the height measured in **number of edges** is h, the path has at most h+1 nodes. Therefore:
 
 \[
 T_{\text{search}}=O(h+1).
 \]
 
-Chèn và xóa cũng thường bắt đầu bằng việc tìm nút hoặc vị trí liên quan, nên chi phí đường đi phụ thuộc vào h; sau đó có thể có thêm công việc cập nhật cấu trúc.
+Insertion and deletion also typically begin by finding the relevant node or position, so path cost depends on h; afterward there may be additional structural update work.
 
-Hai hình dạng cực đoan:
+Two extreme shapes:
 
 ~~~text
-Cây gần cân bằng:            Cây lệch:
+Nearly balanced tree:        Skewed tree:
 
           4                       1
         /   \                      \
@@ -44,26 +44,26 @@ Cây gần cân bằng:            Cây lệch:
                                           ...
 ~~~
 
-Với n nút:
+With n nodes:
 
-- Cây cân bằng có h=O(log n).
-- Cây lệch thành chuỗi có h=n-1.
+- A balanced tree has h=O(log n).
+- A tree skewed into a chain has h=n-1.
 
-Do đó, cùng là BST nhưng tìm kiếm có thể là O(log n) hoặc O(n). **BST thường không tự bảo đảm chiều cao logarithmic**; thứ tự chèn có thể khiến cây lệch.
+Thus, both are BSTs, yet search can be O(log n) or O(n). **A plain BST does not automatically guarantee logarithmic height**; insertion order can cause the tree to skew.
 
-### Mục tiêu không phải “mọi nút đều giống nhau”
+### The Goal Is Not "Every Node Looks the Same"
 
-Một cây cân bằng có thể có hai nhánh không cùng chiều cao. Điều cần là **độ lệch được giới hạn đủ chặt** để đường dài nhất vẫn có O(log n) mức. AVL yêu cầu chặt hơn Red–Black; Red–Black cho phép cây lệch hơn một chút để cập nhật linh hoạt hơn. Các họ cây khác kiểm soát kích thước nhánh, xác suất hoặc số khóa trên mỗi nút.
+A balanced tree can have two branches of unequal height. What is needed is that **the skew is bounded tightly enough** so the longest path still has O(log n) levels. AVL requires a tighter bound than Red–Black; Red–Black allows a tree to be slightly more skewed for more flexible updates. Other tree families control branch sizes, randomness, or the number of keys per node.
 
-## 2. Cận dưới chiều cao của cây nhị phân
+## 2. Height Lower Bound of a Binary Tree
 
-Một cây nhị phân có chiều cao h tính bằng cạnh có nhiều nhất:
+A binary tree of height h measured in edges has at most:
 
 \[
 1+2+4+\cdots+2^h=2^{h+1}-1
 \]
 
-nút. Vì vậy, với n nút:
+nodes. Therefore, with n nodes:
 
 \[
 n\le 2^{h+1}-1
@@ -71,11 +71,11 @@ n\le 2^{h+1}-1
 h\ge \lceil\log_2(n+1)\rceil-1.
 \]
 
-Đây là cận dưới cho **mọi cây nhị phân**: không cây nào có n nút mà chiều cao thấp hơn mức này. Cây hoàn hảo đạt cận đó khi n có dạng `2^{h+1}-1`.
+This is the lower bound for **every binary tree**: no tree with n nodes can have a height lower than this bound. A perfect tree achieves this bound when n has the form `2^{h+1}-1`.
 
-Ví dụ:
+For example:
 
-| Số nút n | Chiều cao nhỏ nhất có thể |
+| Number of nodes n | Minimum possible height |
 |---:|---:|
 | 1 | 0 |
 | 3 | 1 |
@@ -85,17 +85,17 @@ Ví dụ:
 | 16 | 4 |
 | 31 | 4 |
 
-Một BST cân bằng không cần đạt chính xác chiều cao tối thiểu cho mọi n. Nó chỉ cần bảo đảm h=O(log n), tức chiều cao không vượt quá một hằng số nhân với log n cộng hằng số.
+A balanced BST does not need to hit the exact minimum height for every n. It only needs to guarantee h=O(log n), meaning height does not exceed a constant times log n plus a constant.
 
-## 3. Ba khái niệm hình dạng: hoàn hảo, hoàn chỉnh, cân bằng
+## 3. Three Shape Concepts: Perfect, Complete, Balanced
 
-Các từ “perfect”, “complete” và “balanced” không đồng nghĩa.
+The terms "perfect," "complete," and "balanced" are not synonymous.
 
-### Cây nhị phân hoàn hảo (perfect)
+### Perfect Binary Tree
 
-- Mọi nút trong đều có đúng hai con.
-- Tất cả lá nằm cùng một mức.
-- Nếu chiều cao theo cạnh là h, số nút đúng bằng `2^{h+1}-1`.
+- Every internal node has exactly two children.
+- All leaves are at the same level.
+- If height by edges is h, the number of nodes is exactly `2^{h+1}-1`.
 
 ~~~text
         4
@@ -105,12 +105,12 @@ Các từ “perfect”, “complete” và “balanced” không đồng nghĩa
    1   3 5   7
 ~~~
 
-Cây hoàn hảo có số nút cực đại ở chiều cao h. Nó là cân bằng rất chặt, nhưng khi chèn/xóa tùy ý, không thể luôn giữ hình dạng hoàn hảo mà không tái tổ chức nhiều.
+A perfect tree has the maximum number of nodes at height h. It is very tightly balanced, but under arbitrary insertions/deletions, it is impossible to always keep a perfect shape without extensive reorganization.
 
-### Cây nhị phân hoàn chỉnh (complete)
+### Complete Binary Tree
 
-- Mọi mức trước mức cuối đều đầy đủ.
-- Mức cuối có thể chưa đầy, nhưng các nút được lấp **từ trái sang phải**, không có khoảng trống trước một nút đã tồn tại.
+- Every level before the last level is completely filled.
+- The last level may be incomplete, but nodes are filled **from left to right**, with no gaps before an existing node.
 
 ~~~text
         4
@@ -120,151 +120,151 @@ Cây hoàn hảo có số nút cực đại ở chiều cao h. Nó là cân bằ
    1   3 5
 ~~~
 
-Cây hoàn chỉnh có chiều cao `floor(log2 n)` theo quy ước cạnh khi n≥1. Đây là hình dạng phù hợp với **binary heap** lưu bằng mảng, nhưng heap còn có bất biến thứ tự ưu tiên riêng và không tự là BST.
+A complete tree has height `floor(log2 n)` under the edge convention when n≥1. This shape suits an array-backed **binary heap**, though a heap also has its own priority-order invariant and is not inherently a BST.
 
-### Cây cân bằng theo chiều cao (height-balanced)
+### Height-Balanced Tree
 
-Khái niệm này rộng hơn. Một điều kiện có thể giới hạn chênh lệch chiều cao của hai cây con ở từng nút; AVL là ví dụ tiêu biểu với giới hạn 1. Cây cân bằng theo chiều cao **không cần** mọi lá cùng mức và cũng không cần mức cuối lấp trái sang phải.
+This concept is broader. A condition may limit the height difference of the two subtrees at each node; AVL is the classic example with a limit of 1. A height-balanced tree **does not need** all leaves at the same depth, nor does its last level need to be filled left to right.
 
-| Thuộc tính | Perfect | Complete | AVL height-balanced |
+| Property | Perfect | Complete | AVL height-balanced |
 |---|---|---|---|
-| Mọi lá cùng độ sâu | Có | Không nhất thiết | Không nhất thiết |
-| Mức cuối lấp từ trái | Có | Có | Không yêu cầu |
-| Mọi nút có hai con hoặc không con | Có | Không | Không |
-| Cận chiều cao O(log n) | Có | Có | Có |
-| Hỗ trợ chèn/xóa BST tùy ý bằng quy tắc riêng | Không phải mục tiêu chính | Không tự có | Có |
+| All leaves at same depth | Yes | Not necessarily | Not necessarily |
+| Last level filled from left | Yes | Yes | Not required |
+| Every node has two children or none | Yes | No | No |
+| Height bound O(log n) | Yes | Yes | Yes |
+| Supports arbitrary BST insert/delete via its own rules | Not primary goal | Not inherently | Yes |
 
-## 4. AVL: bất biến chênh lệch chiều cao cục bộ
+## 4. AVL: Local Height-Difference Invariant
 
-Cây **AVL** là BST tự cân bằng. Với mỗi nút u, định nghĩa hệ số cân bằng:
+An **AVL** tree is a self-balancing BST. For each node u, define the balance factor:
 
 \[
 BF(u)=height(left(u))-height(right(u)).
 \]
 
-Dùng quy ước chiều cao cây rỗng là -1 và lá là 0. Bất biến AVL yêu cầu:
+Using the convention that an empty tree has height -1 and a leaf has height 0, the AVL invariant requires:
 
 \[
-\boxed{|BF(u)|\le 1\quad\text{với mọi nút }u.}
+\boxed{|BF(u)|\le 1\quad\text{for every node }u.}
 \]
 
-Ví dụ một nút có cây con trái cao 2 và cây con phải cao 1 có `BF=1`, vẫn hợp lệ. Nếu chênh lệch là 2 hoặc -2, bất biến bị vi phạm và cần tái cân bằng.
+For example, a node whose left subtree has height 2 and right subtree has height 1 has `BF=1`, which is still valid. If the difference is 2 or -2, the invariant is violated and rebalancing is needed.
 
-### Vì sao điều kiện cục bộ cho chiều cao logarithmic?
+### Why Does a Local Condition Yield Logarithmic Height?
 
-Gọi `N(h)` là số nút tối thiểu của một cây AVL có chiều cao h. Để cây có chiều cao h mà vẫn thỏa chênh lệch tối đa 1, trường hợp ít nút nhất có một cây con cao h-1 và cây còn lại cao h-2:
+Let `N(h)` be the minimum number of nodes in an AVL tree of height h. For a tree to have height h while still satisfying a maximum height difference of 1, the case with the fewest nodes has one subtree of height h-1 and the other of height h-2:
 
 \[
 N(h)=1+N(h-1)+N(h-2),
 \]
 
-với giá trị cơ sở `N(-1)=0` (cây rỗng) và `N(0)=1` (một nút). Đây là dạng truy hồi Fibonacci; số nút tối thiểu tăng theo cấp số nhân theo h. Do đó:
+with base values `N(-1)=0` (empty tree) and `N(0)=1` (one node). This is a Fibonacci-style recurrence; the minimum number of nodes grows exponentially with h. Therefore:
 
 \[
 h=O(\log n).
 \]
 
-AVL kiểm soát chiều cao khá chặt, nên thường có đường tìm kiếm ngắn. Đổi lại, sau chèn/xóa phải kiểm tra và có thể xoay các nút trên đường quay về gốc.
+AVL controls height quite tightly, so search paths are generally short. In return, after insertion/deletion, ancestors along the path back to the root must be checked and possibly rotated.
 
-### Hệ số cân bằng không phải chiều cao
+### Balance Factor Is Not Height
 
-BF chỉ là **hiệu** giữa chiều cao trái và phải, không cho biết chiều cao tuyệt đối. Hai cây có BF bằng 0 nhưng một cây có thể cao 2, cây khác cao 20 nếu cấu trúc ở các tầng dưới khác nhau. Thuật toán AVL cần duy trì chiều cao hoặc tính toán tương đương để cập nhật BF đúng.
+BF is only the **difference** between left and right heights, not absolute height. Two trees can both have BF equal to 0, yet one might have height 2 while the other has height 20 if the structure at lower levels differs. AVL algorithms must maintain height or an equivalent computation to update BF correctly.
 
-## 5. Red–Black Tree: bất biến màu và black-height
+## 5. Red–Black Tree: Color and Black-Height Invariants
 
-**Red–Black Tree** cũng là BST tự cân bằng, nhưng dùng màu đỏ/đen và số nút đen trên các đường đi để giới hạn chiều cao.
+A **Red–Black Tree** is also a self-balancing BST, but uses red/black colors and the number of black nodes along paths to bound height.
 
-Một dạng quy tắc chuẩn gồm:
+A standard set of rules includes:
 
-1. Mỗi nút là **đỏ** hoặc **đen**.
-2. Gốc là đen.
-3. Các lá NIL/sentinel được xem là đen.
-4. Nút đỏ không được có con đỏ (không có hai nút đỏ liên tiếp trên đường từ gốc).
-5. Mọi đường đi từ một nút tới các lá NIL phía dưới có cùng số nút đen (cùng **black-height**).
+1. Every node is **red** or **black**.
+2. The root is black.
+3. NIL/sentinel leaves are considered black.
+4. A red node cannot have a red child (no two consecutive red nodes on a path from the root).
+5. Every path from a node to its descendant NIL leaves has the same number of black nodes (the same **black-height**).
 
-Các quy tắc này không yêu cầu hai cây con có chiều cao gần bằng nhau tại **mọi nút** như AVL. Nhưng chúng giới hạn chiều cao toàn cây:
+These rules do not require the two subtrees to have nearly equal height at **every node** as AVL does. However, they bound the overall tree height:
 
 \[
 h\le 2\log_2(n+1)
 \]
 
-theo quy ước và cách đếm chuẩn cho Red–Black Tree. Vì thế tìm kiếm, chèn và xóa có cận O(log n) xấu nhất.
+under the standard convention and counting method for Red–Black Trees. Thus search, insertion, and deletion have worst-case O(log n) bounds.
 
-### Trực giác về giới hạn chiều cao
+### Intuition Behind the Height Bound
 
-Trên bất kỳ đường đi từ gốc tới lá NIL:
+On any path from the root to a NIL leaf:
 
-- Không thể có hai nút đỏ liên tiếp.
-- Số nút đỏ không vượt quá số nút đen (bỏ qua cách đếm sentinel nhất quán).
-- Các đường đi có cùng black-height.
+- There cannot be two consecutive red nodes.
+- The number of red nodes does not exceed the number of black nodes (aside from consistent sentinel counting).
+- Paths have the same black-height.
 
-Vì thế đường đi dài nhất không thể dài hơn gấp đôi đường đi đen tương ứng. Mặt khác, một cây có black-height b phải có ít nhất cỡ `2^b-1` nút. Kết hợp hai nhận xét cho cận logarithmic.
+Hence the longest path cannot be more than roughly twice the length of a corresponding black path. On the other hand, a tree with black-height b must have at least roughly `2^b-1` nodes. Combining these two observations gives the logarithmic bound.
 
-### AVL và Red–Black khác nhau ở đâu?
+### Where Do AVL and Red–Black Differ?
 
-| Khía cạnh | AVL | Red–Black |
+| Aspect | AVL | Red–Black |
 |---|---|---|
-| Bất biến chính | Chênh lệch chiều cao trái/phải ≤ 1 tại mọi nút | Quy tắc màu và black-height |
-| Mức cân bằng | Chặt hơn | Linh hoạt hơn |
-| Chiều cao xấu nhất | O(log n), cận chặt hơn về hằng số | O(log n), cận cho phép cao hơn |
-| Tra cứu | Thường có đường đi ngắn | Vẫn O(log n) |
-| Chèn/xóa | Có thể cần cập nhật chiều cao và xoay | Có thể cần đổi màu và xoay |
-| Khi cân nhắc | Workload đọc/tìm nhiều, cần cây thấp | Cập nhật thường xuyên, cần cân bằng worst-case |
+| Primary invariant | Left/right height difference ≤ 1 at every node | Color rules and black-height |
+| Strictness of balance | Stricter | More flexible |
+| Worst-case height | O(log n), tighter constant factor | O(log n), bound allows taller trees |
+| Lookups | Often shorter paths | Still O(log n) |
+| Insert/delete | May require height updates and rotations | May require recoloring and rotations |
+| When to consider | Read/lookup-heavy workloads needing low height | Frequent updates needing worst-case balance |
 
-Đây là xu hướng thiết kế, không phải cam kết AVL luôn nhanh hơn hoặc Red–Black luôn chèn nhanh hơn trong mọi triển khai. Chi phí bộ nhớ, cache, kiểu khóa, cấp phát nút và chi tiết implementation cũng quan trọng.
+These are design tendencies, not a guarantee that AVL is always faster or Red–Black always inserts faster in every implementation. Memory cost, cache behavior, key types, node allocation, and implementation details also matter.
 
-## 6. Cân bằng theo kích thước (weight-balanced)
+## 6. Size-Balanced (Weight-Balanced) Trees
 
-Thay vì so sánh chiều cao hai nhánh, một họ cây có thể kiểm soát **số nút** trong mỗi cây con.
+Instead of comparing the heights of two branches, a tree family can control the **number of nodes** in each subtree.
 
-Đặt `size(u)` là số nút trong cây con gốc tại u. Một quy tắc weight-balanced có thể yêu cầu kích thước hai nhánh không quá chênh lệch theo một tỷ lệ hoặc ngưỡng cụ thể. Ví dụ, một biến thể có thể giới hạn phần cây con lớn nhất không vượt quá một tỷ lệ cố định của tổng kích thước tại nút.
+Let `size(u)` be the number of nodes in the subtree rooted at u. A weight-balanced rule may require that the sizes of two branches not differ beyond a specific ratio or threshold. For instance, one variant might bound the largest subtree to no more than a fixed fraction of the total size at the node.
 
-Ý tưởng là: nếu một nhánh chiếm gần như toàn bộ số nút, đường tìm kiếm có thể dài; giữ kích thước nhánh cân đối giúp chiều cao logarithmic.
+The idea is: if one branch holds nearly all the nodes, search paths can become long; keeping branch sizes proportional yields logarithmic height.
 
-**Không có một hằng số và một bất biến duy nhất mang tên “weight-balanced tree” cho mọi thư viện.** Các biến thể chọn ngưỡng, cách xử lý nút nhỏ và quy tắc xoay/ghép khác nhau. Khi dùng một triển khai cụ thể, phải đọc đúng định nghĩa bất biến và chứng minh chiều cao của chính biến thể đó.
+**There is no single constant and single invariant named "weight-balanced tree" across all libraries.** Variants choose different thresholds, small-node handling, and rotation/rebuilding rules. When using a specific implementation, you must read that exact variant's invariant definition and height proof.
 
-Ưu điểm là kích thước cây con hữu ích cho các truy vấn như chọn phần tử theo thứ hạng (*order statistics*), đếm số khóa nhỏ hơn một khóa hoặc phân chia theo số lượng. Đổi lại, mỗi nút có thể phải lưu thêm metadata `size` và cập nhật nó khi chèn, xóa hoặc xoay.
+An advantage is that subtree sizes are useful for queries such as selecting an element by rank (*order statistics*), counting keys smaller than a given key, or splitting by count. In exchange, each node may have to store additional `size` metadata and update it during insertion, deletion, or rotation.
 
-## 7. Treap: kết hợp thứ tự BST và heap bằng ưu tiên ngẫu nhiên
+## 7. Treap: Combining BST Order and Heap Order via Random Priorities
 
-**Treap** kết hợp hai bất biến:
+A **Treap** combines two invariants:
 
-- Theo **key**, cấu trúc là BST.
-- Theo **priority**, cấu trúc là heap (min-heap hoặc max-heap tùy quy ước).
+- By **key**, the structure is a BST.
+- By **priority**, the structure is a heap (min-heap or max-heap depending on convention).
 
-Mỗi nút có một ưu tiên ngẫu nhiên độc lập. Chèn khóa theo thứ tự BST, sau đó dùng xoay để khôi phục bất biến heap theo priority.
+Each node gets an independent random priority. Keys are inserted in BST order, and rotations are then used to restore the heap invariant on priority.
 
-Nếu ưu tiên được lấy từ phân phối ngẫu nhiên thích hợp và không có phụ thuộc đối kháng, treap có chiều cao **O(log n) kỳ vọng**. Nhưng worst-case vẫn O(n) nếu thứ tự ưu tiên tạo ra một chuỗi; bảo đảm của treap là xác suất/kỳ vọng chứ không phải một cận worst-case deterministic như AVL/Red–Black.
+If priorities are drawn from a suitable random distribution without adversarial dependence, a treap has **expected O(log n)** height. However, the worst case is still O(n) if the priority order forms a chain; a treap's guarantee is probabilistic/expected rather than a deterministic worst-case bound like AVL/Red–Black.
 
-Treap thường có thuật toán ngắn và hỗ trợ split/merge tiện lợi. Cần lưu ý:
+Treaps typically have short algorithms and support split/merge conveniently. Keep in mind:
 
-- Priority phải được tạo và lưu ổn định cho mỗi nút.
-- Va chạm priority cần quy tắc phá hòa xác định.
-- Nếu priority có thể bị người dùng kiểm soát hoặc dự đoán, giả định ngẫu nhiên có thể không còn đúng.
-- Chiều cao kỳ vọng không phải cam kết cho mọi lần chạy.
+- Priority must be generated and stored stably for each node.
+- Priority collisions need a deterministic tie-breaking rule.
+- If priorities can be controlled or predicted by a user, the randomness assumption may no longer hold.
+- Expected height is not a guarantee for every single run.
 
-## 8. B-tree: cân bằng cho nút có nhiều khóa
+## 8. B-Tree: Balancing for Multi-Key Nodes
 
-Trong lưu trữ ngoài bộ nhớ, mỗi lần đọc một trang đĩa hoặc block có chi phí lớn hơn nhiều phép so sánh trong RAM. **B-tree** dùng nút có **nhiều khóa và nhiều con**, thay vì chỉ hai con như BST.
+In external-memory storage, each read of a disk page or block costs far more than many comparisons in RAM. A **B-tree** uses nodes with **many keys and many children**, instead of only two children like a BST.
 
-Một B-tree bậc/degree theo định nghĩa cụ thể có các quy tắc về:
+A B-tree of a given order/degree under a specific definition has rules on:
 
-- Số khóa tối thiểu/tối đa trong nút (trừ các ngoại lệ ở gốc).
-- Một nút trong có số con liên hệ với số khóa, thường là số khóa + 1.
-- Khóa trong nút chia miền giá trị cho các cây con.
-- Tất cả lá nằm cùng một độ sâu.
+- Minimum/maximum number of keys in a node (aside from root exceptions).
+- An internal node has a number of children tied to its key count, usually key count + 1.
+- Keys in a node partition value ranges for its subtrees.
+- All leaves reside at the same depth.
 
-Những quy tắc về occupancy giúp cây có nhánh rộng, chiều cao thấp, thường được tối ưu để mỗi nút vừa một trang hoặc block. Tìm kiếm có số mức O(log_B n) với fanout điển hình B, và mỗi mức có chi phí tìm trong nút tùy cách lưu/sắp xếp khóa.
+These occupancy rules give the tree wide branching and low height, typically tuned so each node fits in a page or block. Search has O(log_B n) levels for a typical fanout B, and each level has an in-node search cost depending on how keys are stored/sorted.
 
-B-tree là **cây tìm kiếm cân bằng nhiều nhánh**, không phải BST nhị phân. Các biến thể B+ tree thường lưu dữ liệu hoặc con trỏ bản ghi ở tầng lá và liên kết lá để hỗ trợ quét khoảng; chi tiết phụ thuộc thiết kế.
+A B-tree is a **multi-way balanced search tree**, not a binary BST. B+ tree variants typically store data or record pointers at the leaf level and link leaves to support range scans; details depend on the design.
 
-## 9. Xoay trái và xoay phải: thay đổi hình dạng, giữ thứ tự
+## 9. Left and Right Rotations: Changing Shape, Preserving Order
 
-Một phép **xoay** thay đổi liên kết cục bộ giữa một nút, con của nó và cây con trung gian. Mục tiêu là điều chỉnh chiều cao hoặc khôi phục bất biến cân bằng mà không làm thay đổi thứ tự khóa inorder.
+A **rotation** changes local links between a node, its child, and an intermediate subtree. The goal is to adjust height or restore a balance invariant without altering the inorder key sequence.
 
-### Xoay trái
+### Left Rotation
 
-Trước:
+Before:
 
 ~~~text
         x
@@ -274,7 +274,7 @@ Trước:
         B   C
 ~~~
 
-Sau khi xoay trái tại x:
+After left-rotating at x:
 
 ~~~text
           y
@@ -284,21 +284,21 @@ Sau khi xoay trái tại x:
       A   B
 ~~~
 
-Các miền khóa thỏa:
+Key ranges satisfy:
 
 \[
 A < x < B < y < C.
 \]
 
-Thứ tự inorder trước và sau đều là:
+The inorder sequence before and after is:
 
 \[
 A,\ x,\ B,\ y,\ C.
 \]
 
-Xoay phải là phép đối xứng.
+Right rotation is the symmetric operation.
 
-### Mã Python minh họa
+### Illustrative Python Code
 
 ~~~python
 from __future__ import annotations
@@ -328,13 +328,13 @@ def update_height(node: AVLNode) -> None:
 def rotate_left(x: AVLNode) -> AVLNode:
     y = x.right
     if y is None:
-        raise ValueError("Xoay trái cần có con phải")
+        raise ValueError("Left rotation requires a right child")
 
     middle = y.left
     y.left = x
     x.right = middle
 
-    # Cập nhật nút thấp trước, nút mới làm gốc sau.
+    # Update the lower node first, then the new root.
     update_height(x)
     update_height(y)
     return y
@@ -343,7 +343,7 @@ def rotate_left(x: AVLNode) -> AVLNode:
 def rotate_right(y: AVLNode) -> AVLNode:
     x = y.left
     if x is None:
-        raise ValueError("Xoay phải cần có con trái")
+        raise ValueError("Right rotation requires a left child")
 
     middle = x.right
     x.right = y
@@ -376,73 +376,73 @@ assert inorder(after) == sequence_before
 assert after.key == 20
 ~~~
 
-Hàm xoay trên chỉ thực hiện **một biến đổi cục bộ** và cập nhật chiều cao cho ví dụ AVL. Nó giả định caller sẽ gắn nút gốc mới vào đúng liên kết của cha hoặc thay root toàn cây. Đây **chưa phải** một cài đặt đầy đủ của AVL insert/delete.
+The rotation function above performs only **a single local transformation** and updates heights for the AVL example. It assumes the caller will attach the new root to the proper parent link or update the tree-wide root. This is **not yet** a complete AVL insert/delete implementation.
 
-### Vì sao thứ tự inorder được giữ?
+### Why Is Inorder Sequence Preserved?
 
-Trước xoay trái, mọi khóa trong A nhỏ hơn x; mọi khóa trong B nằm giữa x và y; mọi khóa trong C lớn hơn y. Sau xoay, các cây con được gắn lại để các quan hệ đó vẫn đúng. Do đó thứ tự inorder không đổi và bất biến BST vẫn được bảo toàn.
+Before left rotation, every key in A is less than x; every key in B lies between x and y; every key in C is greater than y. After rotation, the subtrees are reattached so those relationships still hold. Therefore the inorder sequence does not change and the BST invariant is preserved.
 
-**Xoay không tự bảo đảm cây cân bằng.** Thuật toán AVL/Red–Black phải chọn đúng phép xoay và cập nhật metadata/màu theo trạng thái vi phạm.
+**Rotation alone does not guarantee a balanced tree.** AVL/Red–Black algorithms must choose the right rotations and update metadata/colors according to the violation state.
 
-## 10. Các dạng vi phạm và phép xoay AVL
+## 10. AVL Violation Patterns and Rotations
 
-Đặt `BF(u)=h(left)-h(right)`. Khi chèn một nút làm một tổ tiên có BF bằng +2 hoặc -2, AVL nhận diện một trong bốn dạng:
+Let `BF(u)=h(left)-h(right)`. When inserting a node causes an ancestor to have BF equal to +2 or -2, AVL identifies one of four patterns:
 
-| Trường hợp | Đường chèn tương đối | Sửa thường dùng |
+| Case | Relative insertion path | Typical fix |
 |---|---|---|
-| **LL** | Vào cây con trái của con trái | Xoay phải tại nút mất cân bằng |
-| **RR** | Vào cây con phải của con phải | Xoay trái tại nút mất cân bằng |
-| **LR** | Vào cây con phải của con trái | Xoay trái tại con trái, rồi xoay phải tại nút |
-| **RL** | Vào cây con trái của con phải | Xoay phải tại con phải, rồi xoay trái tại nút |
+| **LL** | Into left subtree of left child | Right rotation at unbalanced node |
+| **RR** | Into right subtree of right child | Left rotation at unbalanced node |
+| **LR** | Into right subtree of left child | Left rotation at left child, then right rotation at node |
+| **RL** | Into left subtree of right child | Right rotation at right child, then left rotation at node |
 
-Ví dụ LL:
+LL example:
 
 ~~~text
-Trước:
+Before:
         30
        /
       20
      /
     10
 
-Sau xoay phải:
+After right rotation:
        20
       /  \
      10   30
 ~~~
 
-Ví dụ LR:
+LR example:
 
 ~~~text
-Trước:
+Before:
         30
        /
       10
         \
          20
 
-Bước 1: xoay trái tại 10
+Step 1: left rotate at 10
         30
        /
       20
      /
     10
 
-Bước 2: xoay phải tại 30
+Step 2: right rotate at 30
        20
       /  \
      10   30
 ~~~
 
-Sau chèn, chiều cao thay đổi dọc đường từ nút mới về gốc. AVL cập nhật chiều cao và BF ở các tổ tiên, thực hiện xoay khi cần. Sau xóa, có thể phải tiếp tục cân bằng ở nhiều tổ tiên trên đường đi lên.
+After insertion, heights change along the path from the new node back to the root. AVL updates heights and BFs at ancestors, rotating as needed. After deletion, rebalancing may have to continue at multiple ancestors along the way up.
 
-## 11. Kiểm tra bất biến AVL bằng một lượt duyệt
+## 11. Checking the AVL Invariant in a Single Traversal
 
-Một hàm kiểm tra có thể đồng thời:
+A validator function can simultaneously:
 
-- Xác minh BST theo khoảng giới hạn.
-- Tính chiều cao thực tế của cây con.
-- Kiểm tra chênh lệch chiều cao tại mỗi nút.
+- Verify BST ordering via range bounds.
+- Compute actual subtree heights.
+- Check the height difference at each node.
 
 ~~~python
 def validate_avl(
@@ -450,7 +450,7 @@ def validate_avl(
     low: int | None = None,
     high: int | None = None,
 ) -> tuple[bool, int]:
-    """Trả (valid, height), dùng height=-1 cho cây rỗng."""
+    """Return (valid, height), using height=-1 for an empty tree."""
     if node is None:
         return True, -1
 
@@ -474,133 +474,133 @@ def validate_avl(
     return balanced and stored_height_ok, actual_h
 ~~~
 
-Với một cây hợp lệ, hàm thăm mỗi nút một lần, nên thời gian O(n) và stack đệ quy O(h). Nó kiểm tra cả metadata height đang lưu có khớp chiều cao thực tế hay không.
+For a valid tree, the function visits each node once, taking O(n) time and O(h) recursion stack. It also verifies that stored height metadata matches the actual height.
 
-Đây là **validator**, không phải thao tác duy trì cân bằng. Gọi validator sau mỗi thao tác trong một hệ thống lớn sẽ tốn O(n), không phải chi phí chuẩn O(log n) của AVL insert/search.
+This is a **validator**, not a balance-maintenance operation. Calling a validator after every operation in a large system would cost O(n), not the standard O(log n) cost of AVL insert/search.
 
-## 12. Các bất biến cân bằng khác nhau bảo đảm điều gì?
+## 12. What Do Different Balance Invariants Guarantee?
 
-| Họ cây | Bất biến cấu trúc | Bảo đảm chiều cao | Cơ chế cập nhật thường gặp |
+| Tree family | Structural invariant | Height guarantee | Common update mechanism |
 |---|---|---|---|
-| Perfect | Mọi nút trong có hai con, lá cùng mức | Tối thiểu ở số nút tương ứng | Không phù hợp trực tiếp với cập nhật tùy ý |
-| Complete | Các mức đầy, mức cuối lấp trái sang phải | O(log n) | Thường dùng cho heap/mảng, không phải BST map tùy ý |
-| AVL | Chênh lệch chiều cao hai cây con mỗi nút ≤ 1 | O(log n), khá chặt | Cập nhật height/BF và xoay |
-| Red–Black | Quy tắc màu, không đỏ-đỏ, black-height bằng nhau | ≤ 2 log2(n+1) theo quy ước chuẩn | Recolor và xoay |
-| Weight-balanced | Tỷ lệ/kích thước cây con theo ngưỡng của biến thể | O(log n) khi định lý biến thể áp dụng | Cập nhật subtree size, xoay hoặc tái cấu trúc |
-| Treap | BST theo key, heap theo priority ngẫu nhiên | O(log n) kỳ vọng | Xoay theo priority |
-| B-tree | Giới hạn số khóa/con mỗi nút, lá cùng độ sâu | O(log_B n) mức | Split, merge, borrow/redistribute |
+| Perfect | Every internal node has two children, leaves at same level | Minimum for corresponding node count | Not directly suitable for arbitrary updates |
+| Complete | Levels full, last level filled left to right | O(log n) | Usually for heap/array, not arbitrary BST maps |
+| AVL | Height difference between two subtrees at each node ≤ 1 | O(log n), quite tight | Update height/BF and rotate |
+| Red–Black | Color rules, no red-red, equal black-height | ≤ 2 log2(n+1) under standard convention | Recolor and rotate |
+| Weight-balanced | Subtree ratio/size per variant threshold | O(log n) when variant theorem applies | Update subtree size, rotate or rebuild |
+| Treap | BST by key, heap by random priority | O(log n) expected | Rotate by priority |
+| B-tree | Min/max keys/children per node, leaves at same depth | O(log_B n) levels | Split, merge, borrow/redistribute |
 
-Một bất biến cân bằng hữu ích cần đạt hai điều:
+A useful balance invariant must achieve two things:
 
-1. **Dễ kiểm tra/cập nhật cục bộ** khi chèn/xóa.
-2. **Suy ra được cận chiều cao** đủ tốt từ số nút.
+1. **Easy to check/update locally** on insertion/deletion.
+2. **Derivable height bound** that is tight enough from the node count.
 
-Không phải điều kiện “nhìn cân bằng” bằng mắt là một bất biến có thể chứng minh. Nếu chỉ sửa cây khi nó trông lệch mà không định nghĩa ngưỡng, ta không có bảo đảm complexity.
+"Looks balanced" by eye is not a provable invariant. If you only fix a tree when it looks skewed without defining a threshold, you have no complexity guarantee.
 
-## 13. Độ phức tạp: tìm kiếm, chèn và xóa
+## 13. Complexity: Search, Insertion, and Deletion
 
-Với cây có h=O(log n):
+For a tree with h=O(log n):
 
-- Search đi theo một đường từ gốc xuống: O(log n).
-- Insert tìm vị trí và cập nhật một số nút trên đường về: O(log n) nếu số lần cập nhật/rotation theo thuật toán được chặn phù hợp.
-- Delete tìm nút rồi xử lý thay thế, cập nhật cân bằng: O(log n) ở các cây tự cân bằng tiêu chuẩn.
-- Inorder traversal thăm mọi nút: Θ(n), không thể trả toàn bộ n khóa nhanh hơn bậc tuyến tính.
+- Search follows one path from root downward: O(log n).
+- Insert finds a position and updates some nodes along the return path: O(log n) if the algorithm bounds update/rotation work appropriately.
+- Delete finds the node, handles replacement, and updates balance: O(log n) in standard self-balancing trees.
+- Inorder traversal visits every node: Θ(n), since returning all n keys cannot be faster than linear order.
 
-| Thao tác | BST thường | AVL | Red–Black |
+| Operation | Plain BST | AVL | Red–Black |
 |---|---:|---:|---:|
 | Search | O(h), worst O(n) | O(log n) worst | O(log n) worst |
 | Insert | O(h), worst O(n) | O(log n) worst | O(log n) worst |
-| Delete | O(h) + cập nhật | O(log n) worst | O(log n) worst |
-| Inorder toàn cây | Θ(n) | Θ(n) | Θ(n) |
-| Bộ nhớ metadata/nút | O(1) ngoài liên kết cơ bản, tùy cài đặt | Có thể lưu height/BF | Thường lưu màu |
-| Tự bảo đảm h=O(log n) | Không | Có | Có |
+| Delete | O(h) + update | O(log n) worst | O(log n) worst |
+| Full-tree inorder | Θ(n) | Θ(n) | Θ(n) |
+| Metadata memory/node | O(1) beyond basic links, depends on impl | May store height/BF | Usually stores color |
+| Self-guarantees h=O(log n) | No | Yes | Yes |
 
-Cận O(log n) của AVL/Red–Black tính **toàn bộ thao tác cây** trong mô hình chuẩn, với so sánh khóa O(1) và chi phí cập nhật cục bộ bị chặn. Nếu comparator phải đọc chuỗi dài L, phải cộng chi phí so sánh; nếu cấp phát hoặc I/O có chi phí riêng, cần tính thêm.
+The O(log n) bounds of AVL/Red–Black count the **entire tree operation** in the standard model, assuming O(1) key comparisons and bounded local update cost. If a comparator must read long strings of length L, comparison cost must be added; if allocation or I/O has separate costs, those must be factored in as well.
 
-## 14. Chọn bất biến theo workload
+## 14. Choosing an Invariant by Workload
 
-Không có một loại cây cân bằng tốt nhất cho mọi tình huống.
+There is no single best balanced tree for every situation.
 
-- **AVL:** cân nhắc khi tra cứu nhiều và muốn chiều cao chặt; cần chấp nhận cập nhật height và tái cân bằng.
-- **Red–Black:** lựa chọn tổng quát khi cần ordered map/set với worst-case O(log n) và cập nhật thường xuyên.
-- **Weight-balanced:** hữu ích khi kích thước cây con và truy vấn theo thứ hạng quan trọng, nếu thư viện có biến thể phù hợp.
-- **Treap:** phù hợp khi muốn cấu trúc đơn giản, split/merge và chấp nhận bảo đảm kỳ vọng.
-- **B-tree/B+ tree:** phù hợp lưu trữ ngoài bộ nhớ, cơ sở dữ liệu và truy vấn theo khoảng trên block/trang.
-- **Heap hoàn chỉnh:** phù hợp lấy phần tử ưu tiên cao nhất; không thay thế BST nếu cần tìm khóa tùy ý và duyệt thứ tự.
+- **AVL:** consider when lookups are heavy and tight height is desired; must accept height updates and rebalancing.
+- **Red–Black:** general-purpose choice when an ordered map/set with worst-case O(log n) and frequent updates is needed.
+- **Weight-balanced:** useful when subtree sizes and rank-based queries matter, if a library offers a suitable variant.
+- **Treap:** suitable when simple structure, split/merge, and expected guarantees are acceptable.
+- **B-tree/B+ tree:** suitable for external storage, databases, and range queries over blocks/pages.
+- **Complete heap:** suitable for retrieving the highest-priority element; does not replace a BST if arbitrary key search and ordered traversal are needed.
 
-Khi chọn, hãy hỏi:
+When choosing, ask:
 
-1. Có cần thứ tự khóa và truy vấn khoảng không?
-2. Cần cận **worst-case** hay chấp nhận **expected**?
-3. Tỷ lệ đọc so với chèn/xóa là bao nhiêu?
-4. Nút nằm trong RAM hay được đọc theo trang/block?
-5. Metadata bổ sung và chi phí cấp phát có quan trọng không?
-6. Có thư viện đã được kiểm chứng đáp ứng đúng hợp đồng không?
+1. Are key order and range queries needed?
+2. Are **worst-case** bounds required, or is **expected** acceptable?
+3. What is the read vs. insert/delete ratio?
+4. Do nodes live in RAM or get read in pages/blocks?
+5. Do extra metadata and allocation costs matter?
+6. Is there a battle-tested library meeting the exact contract?
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-1. **Đồng nhất balanced với perfect:** cây cân bằng không cần mọi lá cùng độ sâu.
-2. **Đồng nhất complete với AVL:** complete nói về cách lấp mức cuối; AVL nói về chênh lệch chiều cao tại mọi nút.
-3. **Chỉ nhìn gốc:** một cây có hai nhánh gốc bằng nhau vẫn có thể chứa một cây con lệch sâu bên dưới.
-4. **Dùng BF=0 để kết luận cây con nhỏ:** BF chỉ là hiệu hai chiều cao, không phải chiều cao tuyệt đối.
-5. **Nhầm height và balance factor:** height là một đại lượng; BF là hiệu hai height.
-6. **Quên quy ước cây rỗng/lá:** công thức xoay và validator dễ sai lệch một đơn vị.
-7. **Cho rằng một phép xoay luôn đủ:** AVL có bốn trường hợp LL/RR/LR/RL; cần chọn đúng chuỗi xoay.
-8. **Không gắn lại gốc cây con sau xoay:** caller phải cập nhật liên kết của cha hoặc root toàn cây.
-9. **Cập nhật height sai thứ tự:** sau xoay, cập nhật nút thấp trước rồi nút gốc mới.
-10. **Tin rằng xoay làm thay đổi thứ tự inorder:** xoay đúng bảo toàn thứ tự BST.
-11. **Cho rằng treap có worst-case logarithmic:** bảo đảm thông thường là kỳ vọng dưới giả định priority ngẫu nhiên.
-12. **Dùng một định nghĩa chung cho mọi weight-balanced tree:** ngưỡng và quy tắc phụ thuộc biến thể.
-13. **Nhầm B-tree với BST:** B-tree là cây nhiều nhánh, có quy tắc occupancy và phân trang.
-14. **Chỉ kiểm tra chiều cao sau khi chèn:** nếu không duy trì bất biến sau từng cập nhật, một lần lệch có thể làm thao tác tiếp theo chậm.
-15. **Quên chi phí comparator:** O(log n) phép so sánh không đồng nghĩa O(log n) thời gian nếu mỗi phép so sánh đắt.
-16. **Tự cài đặt cây cân bằng cho sản phẩm mà thiếu kiểm thử:** các lỗi con trỏ, màu, height và xử lý xóa rất dễ phá invariant.
+1. **Equating balanced with perfect:** a balanced tree does not need all leaves at the same depth.
+2. **Equating complete with AVL:** complete describes how the last level is filled; AVL bounds height difference at every node.
+3. **Looking only at the root:** a tree whose root has equal-height branches can still contain a deeply skewed subtree below.
+4. **Using BF=0 to conclude a subtree is small:** BF is only the difference of two heights, not absolute height.
+5. **Confusing height and balance factor:** height is a single quantity; BF is the difference of two heights.
+6. **Forgetting empty-tree/leaf conventions:** rotation formulas and validators easily suffer off-by-one errors.
+7. **Assuming one rotation is always enough:** AVL has four cases LL/RR/LR/RL; the right rotation sequence must be chosen.
+8. **Failing to reattach the new subtree root after rotating:** the caller must update the parent's link or the whole tree's root.
+9. **Updating heights in the wrong order:** after rotation, update the lower node first, then the new root.
+10. **Believing rotations change inorder order:** proper rotations preserve BST order.
+11. **Assuming treaps have logarithmic worst-case:** standard guarantees are expected under random priority assumptions.
+12. **Using one generic definition for every weight-balanced tree:** thresholds and rules depend on the variant.
+13. **Confusing B-trees with BSTs:** B-trees are multi-way trees with occupancy and paging rules.
+14. **Checking height only after insertion:** without maintaining the invariant after each update, one skew can slow subsequent operations.
+15. **Forgetting comparator cost:** O(log n) comparisons does not mean O(log n) time if each comparison is expensive.
+16. **Implementing a balanced tree for production without testing:** pointer, color, height, and deletion bugs easily break invariants.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** Một cây nhị phân có n=31 nút. Chiều cao nhỏ nhất có thể theo quy ước đếm cạnh là bao nhiêu? Công thức số nút tối đa ở chiều cao h là gì?
+**Question 1.** A binary tree has n=31 nodes. What is the minimum possible height under the edge-counting convention? What is the formula for the maximum number of nodes at height h?
 
-**Câu 2.** Phân biệt cây hoàn hảo và cây hoàn chỉnh. Cây có 6 nút, các mức trên đầy và mức cuối lấp trái sang phải có thể là complete không? Có thể là perfect không?
+**Question 2.** Distinguish a perfect tree from a complete tree. Can a 6-node tree with upper levels full and the last level filled left to right be complete? Can it be perfect?
 
-**Câu 3.** Với AVL, nếu chiều cao cây con trái là 4 và cây con phải là 2, BF theo quy ước left height trừ right height là bao nhiêu? Nút đó có vi phạm AVL không?
+**Question 3.** For AVL, if the left subtree has height 4 and the right subtree has height 2, what is BF under the left height minus right height convention? Does that node violate AVL?
 
-**Câu 4.** Một nút AVL có BF=+2 sau chèn vào cây con trái của con trái. Dùng phép xoay nào? Nếu chèn vào cây con phải của con trái thì sao?
+**Question 4.** An AVL node has BF=+2 after insertion into the left subtree of its left child. Which rotation is used? What if insertion went into the right subtree of its left child?
 
-**Câu 5.** Vì sao AVL có chiều cao O(log n) dù không yêu cầu hai cây con phải có cùng chiều cao?
+**Question 5.** Why does AVL have O(log n) height even though it does not require the two subtrees to have the same height?
 
-**Câu 6.** Nêu ít nhất ba bất biến Red–Black và giải thích trực giác vì sao chúng giới hạn chiều cao.
+**Question 6.** State at least three Red–Black invariants and explain intuitively why they bound height.
 
-**Câu 7.** Treap kết hợp bất biến nào của BST và bất biến nào của heap? Bảo đảm chiều cao là worst-case hay expected?
+**Question 7.** Which BST invariant and which heap invariant does a treap combine? Is its height guarantee worst-case or expected?
 
-**Câu 8.** Vì sao B-tree thích hợp với lưu trữ theo trang/block hơn BST nhị phân trong nhiều hệ thống cơ sở dữ liệu?
+**Question 8.** Why are B-trees better suited to page/block-based storage than binary BSTs in many database systems?
 
-**Câu 9.** Sau xoay trái tại x, thứ tự inorder có thay đổi không? Hãy giải thích bằng các miền khóa A, x, B, y, C.
+**Question 9.** After a left rotation at x, does the inorder sequence change? Explain using key ranges A, x, B, y, C.
 
-**Câu 10.** Tại sao hàm validator AVL ở bài có thời gian O(n), dù các thao tác search/insert/delete AVL có thể O(log n)?
+**Question 10.** Why does the AVL validator function in this lesson take O(n) time even though AVL search/insert/delete can be O(log n)?
 
-**Câu 11.** Một workload đọc nhiều, ít cập nhật và cần đường tìm ngắn; một workload cập nhật nhiều và cần ordered map worst-case O(log n). Hãy nêu loại cây đáng cân nhắc và lý do.
+**Question 11.** One workload is read-heavy with rare updates and needs short search paths; another workload is update-heavy and needs a worst-case O(log n) ordered map. Which tree families are worth considering and why?
 
-**Câu 12.** Một cây có 1.000.000 nút nhưng h=999.999. Vì sao không thể gọi nó là cây tìm kiếm cân bằng chỉ vì nó vẫn giữ bất biến BST?
+**Question 12.** A tree has 1,000,000 nodes yet h=999,999. Why can it not be called a balanced search tree just because it still satisfies the BST invariant?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. \(h\ge\lceil\log_2(32)\rceil-1=5-1=4\). Số nút tối đa ở chiều cao h là \(2^{h+1}-1\).
-2. Complete: các mức trước mức cuối đầy, mức cuối lấp trái sang phải. Với 6 nút, có thể complete; không perfect vì perfect cần số nút dạng \(2^{h+1}-1\), chẳng hạn 7 ở h=2.
-3. BF=4-2=**+2**, vi phạm điều kiện \(|BF|\le1\).
-4. **LL:** xoay phải tại nút mất cân bằng. **LR:** xoay trái tại con trái rồi xoay phải tại nút mất cân bằng.
-5. Truy hồi số nút tối thiểu \(N(h)=1+N(h-1)+N(h-2)\) tăng theo cấp số nhân kiểu Fibonacci; vì vậy chiều cao tăng logarithmic theo n.
-6. Ví dụ: gốc đen; không có hai nút đỏ liên tiếp; mọi đường từ một nút tới lá NIL có cùng black-height; NIL đen. Các đường có black-height bằng nhau và đỏ không nối liền nhau nên đường dài nhất bị chặn bởi khoảng hai lần số nút đen.
-7. BST theo key, heap theo priority. Chiều cao O(log n) **kỳ vọng** nếu priority ngẫu nhiên phù hợp; worst-case vẫn O(n).
-8. Nút nhiều khóa/con có fanout lớn, giảm số mức và số lần đọc trang; B-tree còn giữ occupancy và lá cùng độ sâu.
-9. Không. Trước và sau đều có thứ tự inorder A, x, B, y, C; xoay chỉ thay liên kết để giữ miền khóa đúng.
-10. Validator phải thăm mọi nút để xác minh thứ tự, height và BF, nên Θ(n). Search/insert/delete chỉ đi đường cao O(log n) và cập nhật một số nút trên đường đó.
-11. Đọc nhiều có thể cân nhắc AVL vì chiều cao chặt; cập nhật thường xuyên với ordered map worst-case có thể cân nhắc Red–Black. Kết quả thực còn phụ thuộc thư viện và workload.
-12. Bất biến BST chỉ đảm bảo thứ tự khóa, không giới hạn chiều cao. Cây đó gần như một danh sách liên kết và có thao tác O(n), nên không đạt mục tiêu cân bằng.
+1. \(h\ge\lceil\log_2(32)\rceil-1=5-1=4\). The maximum number of nodes at height h is \(2^{h+1}-1\).
+2. Complete: levels before the last are full, last level filled left to right. With 6 nodes, it can be complete; not perfect because perfect requires node count of the form \(2^{h+1}-1\), such as 7 at h=2.
+3. BF=4-2=**+2**, violating \(|BF|\le1\).
+4. **LL:** right rotation at the unbalanced node. **LR:** left rotation at the left child, then right rotation at the unbalanced node.
+5. The minimum-node recurrence \(N(h)=1+N(h-1)+N(h-2)\) grows exponentially like Fibonacci; hence height grows logarithmically in n.
+6. Examples: black root; no two consecutive red nodes; all paths from a node to NIL leaves have the same black-height; NIL is black. Paths have equal black-height and reds cannot be adjacent, so the longest path is bounded by roughly twice the number of black nodes.
+7. BST by key, heap by priority. Height is **expected** O(log n) if priorities are suitably random; worst-case is still O(n).
+8. Multi-key/multi-child nodes have high fanout, reducing the number of levels and page reads; B-trees also maintain occupancy and equal leaf depth.
+9. No. Both before and after have inorder sequence A, x, B, y, C; rotation only changes links to keep key ranges valid.
+10. The validator must visit every node to verify order, height, and BF, so Θ(n). Search/insert/delete only traverse an O(log n) path and update a subset of nodes along it.
+11. Read-heavy workloads may consider AVL for tighter height; frequent updates with a worst-case ordered map may consider Red–Black. Actual results still depend on the library and workload.
+12. The BST invariant only guarantees key ordering, not bounded height. That tree is essentially a linked list with O(n) operations, so it fails the balance goal.
 
-## Ghi nhớ
+## Takeaways
 
-Mục tiêu của cây tìm kiếm cân bằng là **khống chế chiều cao theo số nút**, thường bảo đảm \(h=O(\log n)\), để search/insert/delete theo đường đi của cây có cận O(log n) trong trường hợp xấu nhất. Không cần mọi nhánh bằng nhau tuyệt đối; cần một bất biến cấu trúc đủ mạnh để chứng minh cận chiều cao.
+The goal of a balanced search tree is to **control height relative to node count**, typically guaranteeing \(h=O(\log n)\) so path-based search/insert/delete have worst-case O(log n) bounds. Branches do not all need to be strictly equal; what is needed is a structural invariant strong enough to prove a height bound.
 
-**AVL** giới hạn chênh lệch chiều cao hai cây con tại từng nút; **Red–Black** dùng quy tắc màu và black-height; **weight-balanced** kiểm soát kích thước nhánh theo biến thể; **treap** kết hợp BST với heap priority ngẫu nhiên và có bảo đảm kỳ vọng; **B-tree** dùng nhiều khóa/con và occupancy để giảm số mức khi lưu trữ theo block. Cây perfect/complete mô tả hình dạng cụ thể, không đồng nghĩa với mọi họ BST cân bằng.
+**AVL** bounds the height difference of two subtrees at each node; **Red–Black** uses color rules and black-height; **weight-balanced** controls branch sizes per variant; **treap** combines BST with random-priority heap for expected guarantees; **B-tree** uses multiple keys/children and occupancy to reduce levels in block storage. Perfect/complete trees describe specific shapes and are not synonymous with every balanced BST family.
 
-Các phép **xoay trái/phải** thay đổi liên kết cục bộ nhưng giữ thứ tự inorder, giúp khôi phục bất biến khi được dùng đúng thuật toán. Khi chọn cấu trúc, hãy xác định cần worst-case hay expected, tỷ lệ đọc/cập nhật, truy vấn thứ tự, bộ nhớ metadata và chi phí I/O; tên gọi “balanced” chỉ có ý nghĩa khi ta biết chính xác **bất biến nào đang được duy trì**.
+**Left/right rotations** change local links while preserving inorder order, helping restore invariants when used by the right algorithm. When choosing a structure, determine whether you need worst-case or expected bounds, the read/update ratio, order queries, metadata memory, and I/O cost; the label "balanced" only has meaning when we know exactly **which invariant is being maintained**.

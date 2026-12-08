@@ -1,10 +1,10 @@
-# Resource filtering và thay thế giá trị bằng thuộc tính trong Apache Maven
+# Resource Filtering and Property Value Substitution in Apache Maven
 
-## 1. Khái niệm và mục tiêu
+## 1. Concept and objectives
 
-Trong dự án Java, Maven xử lý không chỉ file `.java` mà còn các **resources (tài nguyên)** như `.properties`, `.xml`, `.yml`, `.txt`, ảnh hoặc dữ liệu tĩnh. Với packaging `jar`, resource chính thường nằm ở `src/main/resources`, được copy vào `target/classes` và sau đó có thể nằm trong JAR. Resource kiểm thử ở `src/test/resources` thường được copy vào `target/test-classes`.
+In a Java project, Maven processes not only `.java` files but also **resources** such as `.properties`, `.xml`, `.yml`, `.txt`, images, or static data. With `jar` packaging, main resources typically reside in `src/main/resources`, are copied into `target/classes`, and can then be included in the JAR. Test resources in `src/test/resources` are typically copied into `target/test-classes`.
 
-**Resource filtering** là việc Maven **thay placeholder trong nội dung file text bằng giá trị thuộc tính có sẵn khi build**. Ví dụ file template:
+**Resource filtering** is the process where Maven **replaces placeholders inside text files with property values available at build time**. For example, a template file:
 
 ```properties
 app.name=@project.artifactId@
@@ -12,7 +12,7 @@ app.version=@project.version@
 app.mode=@app.mode@
 ```
 
-Nếu POM có artifactId `resource-filtering-demo`, version `1.0.0` và property `app.mode=local`, file output đã lọc sẽ thành:
+If the POM has `artifactId` `resource-filtering-demo`, `version` `1.0.0`, and property `app.mode=local`, the filtered output file becomes:
 
 ```properties
 app.name=resource-filtering-demo
@@ -20,34 +20,34 @@ app.version=1.0.0
 app.mode=local
 ```
 
-Phải phân biệt **file nguồn** (chứa token), **file output** (giá trị đã thay), **bản JAR cuối** (có thể chứa file output), và **nguồn property** (POM, profile, CLI, filter file hoặc Java/system properties).
+You must distinguish between the **source file** (containing tokens), the **output file** (with substituted values), the **final JAR** (which may contain the output file), and **property sources** (POM, profiles, CLI, filter files, or Java/system properties).
 
-**Maven mặc định thường chỉ copy tài nguyên; filtering không tự bật cho mọi resource.** Để thay giá trị, cần khai báo `<filtering>true</filtering>` cho resource set tương ứng.
+**By default, Maven typically only copies resources; filtering is not automatically enabled for all resources.** To substitute values, you must declare `<filtering>true</filtering>` on the corresponding resource set.
 
-Bài học hướng dẫn cách bật filtering, thay giá trị từ nhiều nguồn, chọn delimiter, bảo vệ binary, xử lý encoding, kiểm tra output và cách áp dụng an toàn trong build Java 17.
+This lesson explains how to enable filtering, substitute values from multiple sources, choose delimiters, protect binaries, handle encoding, inspect output, and apply filtering safely in a Java 17 build.
 
-## 2. Filtering dùng để làm gì — và không nên dùng để làm gì?
+## 2. What is filtering for — and what should it not be used for?
 
-Ứng dụng có thể cần file build-info thể hiện version thực tế từ POM, ví dụ:
-- `project.version`: version của artifact đang build;
-- `project.artifactId`: tên artifact;
-- `app.mode`: mode không nhạy cảm của một bản build;
-- `team.label`: nhãn tổ chức lấy từ file filter.
+An application may need a build-info file reflecting the actual POM version, for example:
+- `project.version`: version of the artifact being built;
+- `project.artifactId`: artifact name;
+- `app.mode`: non-sensitive mode of a build;
+- `team.label`: organizational label taken from a filter file.
 
-Những trường hợp này phù hợp vì giá trị được **chốt vào output tại thời điểm build**.
+These cases are appropriate because the values are **baked into the output at build time**.
 
-Resource filtering **không phải**:
-1. Bộ sinh mã Java. Goal sinh source (OpenAPI, protobuf, ANTLR...) cần phase và source roots riêng; resource filtering chỉ thay text.
-2. Hệ thống cấu hình runtime. Đổi `-Dapp.mode` của JVM sau khi JAR đã build **không sửa file build-info trong JAR**.
-3. Công cụ phân giải dependencies/BOM/plugin versions. Nó không đổi artifact dependency chỉ vì template chứa tên thư viện.
-4. Parser am hiểu cấu trúc YAML, JSON hay XML. Nó thay token text; bạn phải bảo đảm output vẫn đúng cú pháp của định dạng.
-5. Cơ chế bảo mật secret. Mật khẩu/token lọc vào resource rồi đóng gói sẽ có thể bị đọc lại.
+Resource filtering **is not**:
+1. A Java code generator. Goals that generate sources (OpenAPI, protobuf, ANTLR, etc.) need dedicated phases and source roots; resource filtering only substitutes text.
+2. A runtime configuration system. Changing the JVM's `-Dapp.mode` after the JAR is built **does not modify the build-info file inside the JAR**.
+3. A dependency/BOM/plugin version resolver. It does not alter artifact dependencies just because a template contains a library name.
+4. A structural parser for YAML, JSON, or XML. It replaces text tokens; you must ensure the output remains syntactically valid for the format.
+5. A secret protection mechanism. Passwords or tokens filtered into a packaged resource can be extracted and read.
 
-Nếu một giá trị phải đổi sau khi deploy mà không rebuild, thường nên chọn **runtime configuration**, environment variables hoặc secret manager. Nếu giá trị biểu thị identity của một build cụ thể, filtering là một cách hợp lý.
+If a value must change after deployment without rebuilding, prefer **runtime configuration**, environment variables, or a secret manager. If a value represents the identity of a specific build, filtering is a reasonable approach.
 
-## 3. Nơi Maven xử lý resource trong lifecycle
+## 3. Where Maven processes resources in the lifecycle
 
-Với `jar` packaging thông thường, Maven có những phase/goal quan trọng:
+With standard `jar` packaging, Maven has these key phases and goals:
 
 ```text
 validate
@@ -65,48 +65,48 @@ test                     -> surefire:test
 package                  -> jar:jar
 ```
 
-Sơ đồ đã rút gọn, không phải toàn bộ default lifecycle. Goal `resources:resources` gắn với `process-resources`, còn `resources:testResources` với `process-test-resources`. Các output từ `target/classes` sẽ được đóng vào JAR chính khi packaging phù hợp.
+This diagram is simplified and does not list the entire default lifecycle. The `resources:resources` goal is bound to `process-resources`, and `resources:testResources` to `process-test-resources`. Outputs from `target/classes` are packaged into the main JAR when using matching packaging.
 
-| Lệnh | Công việc liên quan resource |
+| Command | Resource-related work |
 | --- | --- |
-| `mvn process-resources` | Đi tới phase copy/filter main resources |
-| `mvn process-test-resources` | Đi qua phase copy/filter main và test resources |
-| `mvn compile` | Đã xử lý main resources rồi mới biên dịch Java chính |
-| `mvn test` | Xử lý resources, biên dịch và chạy unit tests |
-| `mvn clean package` | Dọn output cũ rồi tạo resources, classes và JAR |
-| `mvn resources:resources` | Gọi trực tiếp goal copy/filter main resources, không yêu cầu compile |
-| `mvn resources:testResources` | Gọi trực tiếp goal xử lý test resources |
+| `mvn process-resources` | Advances to the phase that copies/filters main resources |
+| `mvn process-test-resources` | Runs through the phases that copy/filter main and test resources |
+| `mvn compile` | Processes main resources before compiling main Java code |
+| `mvn test` | Processes resources, compiles, and runs unit tests |
+| `mvn clean package` | Cleans previous output, then produces resources, classes, and the JAR |
+| `mvn resources:resources` | Directly invokes the goal to copy/filter main resources without requiring compilation |
+| `mvn resources:testResources` | Directly invokes the goal to process test resources |
 
-**`mvn clean` không tự làm mới resource.** Nó thường chỉ xóa `target` theo clean lifecycle; cần gọi phase xử lý resources hoặc phase đứng sau để tạo file mới.
+**`mvn clean` does not refresh resources by itself.** It typically only deletes `target` via the clean lifecycle; you must invoke a resource-processing phase or a later phase to regenerate the files.
 
-## 4. Hai cách viết placeholder
+## 4. Two ways to write placeholders
 
-Maven Resources Plugin hỗ trợ hai delimiter phổ biến theo mặc định:
+The Maven Resources Plugin supports two common delimiters by default:
 
 ```text
 ${property.name}
 @property.name@
 ```
 
-Ví dụ:
+Examples:
 
-| Placeholder | Giá trị đến từ đâu |
+| Placeholder | Where the value comes from |
 | --- | --- |
-| `@project.artifactId@` | Maven artifactId |
-| `${project.version}` hoặc `@project.version@` | Version Maven project |
-| `${project.name}` | Tên project từ POM |
-| `@app.mode@` | Custom property trong POM, profile hoặc CLI |
-| `@team.label@` | Custom property trong filter file |
-| `${java.version}` | Java system property của Maven process |
-| `${env.HOME}` | Biến môi trường nếu có trong môi trường build |
+| `@project.artifactId@` | Maven `artifactId` |
+| `${project.version}` or `@project.version@` | Maven project version |
+| `${project.name}` | Project name from the POM |
+| `@app.mode@` | Custom property in the POM, profile, or CLI |
+| `@team.label@` | Custom property in a filter file |
+| `${java.version}` | Java system property of the Maven process |
+| `${env.HOME}` | Environment variable if present in the build environment |
 
-`${...}` cũng được dùng để nội suy trong `pom.xml`, nhưng **resource interpolation** xảy ra khi Resources Plugin xử lý text. `@...@` chỉ là một delimiter, **không phải Java annotation**.
+`${...}` is also used for interpolation inside `pom.xml`, whereas **resource interpolation** happens when the Resources Plugin processes text. `@...@` is just a delimiter, **not a Java annotation**.
 
-Nhiều framework Java dùng `${...}` để thay giá trị khi **ứng dụng chạy**. Vì vậy cách dùng `@project.version@` cho build metadata thường giảm nguy cơ Maven can thiệp vào những token runtime, đặc biệt với `application.properties` hoặc `application.yml`.
+Many Java frameworks use `${...}` to substitute values at **application runtime**. Using `@project.version@` for build metadata therefore reduces the risk of Maven interfering with runtime tokens, especially in `application.properties` or `application.yml`.
 
-## 5. Bật filtering đúng phạm vi
+## 5. Enabling filtering with the right scope
 
-Trong POM, khai báo:
+In the POM, declare:
 
 ```xml
 <build>
@@ -119,9 +119,9 @@ Trong POM, khai báo:
 </build>
 ```
 
-Đây là **đoạn XML để chèn dưới `<project>`**, chưa phải POM hoàn chỉnh. Nó áp dụng filtering cho tài nguyên trong directory đã chọn.
+This is an **XML snippet to insert under `<project>`**, not a complete POM. It applies filtering to resources in the selected directory.
 
-Tuy nhiên, file binary có thể bị hỏng nếu được filtering như text. Cách an toàn hơn là tách hai thư mục:
+However, binary files can be corrupted if filtered as text. A safer approach is separating two directories:
 
 ```xml
 <resources>
@@ -139,19 +139,19 @@ Tuy nhiên, file binary có thể bị hỏng nếu được filtering như text
 </resources>
 ```
 
-Cấu hình này:
-- Copy nguyên trạng file từ `src/main/resources`;
-- Chỉ filtering các file `.properties` trong `src/main/resources-filtered`;
-- Đưa output của hai resource sets về `target/classes` khi dùng output directory mặc định;
-- Không tự filter những file nằm ngoài các resource sets đã khai báo.
+This configuration:
+- Copies files from `src/main/resources` verbatim;
+- Filters only `.properties` files inside `src/main/resources-filtered`;
+- Places outputs from both resource sets into `target/classes` when using the default output directory;
+- Does not automatically filter files outside the declared resource sets.
 
-`src/main/resources-filtered` là đường dẫn **do tác giả chọn**, không phải một folder được Maven tự quét. Cần tạo thư mục thật và khai báo rõ như trên.
+`src/main/resources-filtered` is a path **chosen by the author**, not a folder Maven scans automatically. You must create the actual directory and declare it explicitly as shown above.
 
-## 6. Bài thực hành hoàn chỉnh Java 17
+## 6. Complete Java 17 hands-on lab
 
-Chúng ta sẽ dùng một POM Java 17, một file filter cung cấp giá trị, một resource template được lọc, một resource không lọc và một Java class đọc kết quả trên classpath.
+We will use a Java 17 POM, a filter file providing values, a filtered resource template, an unfiltered resource, and a Java class reading the results from the classpath.
 
-### 6.1. Cây thư mục
+### 6.1. Directory tree
 
 ```text
 resource-filtering-demo/
@@ -164,9 +164,9 @@ resource-filtering-demo/
         └── filters/build.properties
 ```
 
-Các đường dẫn dưới `src/main/java` phải khớp package Java. Thư mục `src/main/filters` chỉ chứa **giá trị cho Maven**, không tự được copy lên classpath.
+Paths under `src/main/java` must match the Java package. The `src/main/filters` directory holds only **values for Maven** and is not automatically copied onto the classpath.
 
-### 6.2. POM đầy đủ
+### 6.2. Complete POM
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -239,26 +239,26 @@ Các đường dẫn dưới `src/main/java` phải khớp package Java. Thư m�
 </project>
 ```
 
-Đây là **POM độc lập hoàn chỉnh**. Yêu cầu JDK 17+ và một bản Maven tương thích. Maven có thể phải tải các plugin từ repository trong lần build đầu.
+This is a **complete standalone POM**. It requires JDK 17+ and a compatible Maven version. Maven may need to download plugins from repositories during the first build.
 
-Giải thích:
-- `app.mode=local` là property tùy biến mặc định;
-- `<filters>` cung cấp giá trị `team.label` qua file ngoài POM;
-- resource set đầu **không filter**, resource set thứ hai **có filter**;
-- `propertiesEncoding=UTF-8` điều khiển encoding cho file `.properties` được Resources Plugin lọc;
-- `maven.compiler.release=17` dùng cho Java compile;
-- profile `ci` thay giá trị `app.mode` trong các lượt có `-Pci`;
-- Resources Plugin không cần execution riêng vì goal đã có binding mặc định ở `process-resources` của `jar` packaging.
+Explanation:
+- `app.mode=local` is the default custom property;
+- `<filters>` supplies the `team.label` value via a file external to the POM;
+- the first resource set is **not filtered**, while the second resource set **is filtered**;
+- `propertiesEncoding=UTF-8` controls encoding for `.properties` files filtered by the Resources Plugin;
+- `maven.compiler.release=17` configures Java compilation;
+- the `ci` profile overrides `app.mode` during runs with `-Pci`;
+- the Resources Plugin does not need an explicit execution because the goal already has a default binding in `process-resources` for `jar` packaging.
 
-### 6.3. File src/main/filters/build.properties
+### 6.3. File `src/main/filters/build.properties`
 
 ```properties
 team.label=Platform Team
 ```
 
-Đây là **filter file**: một nguồn `key=value` phục vụ build-time substitution. Nó **không tự được copy** vào `target/classes` chỉ vì được liệt kê trong `<filters>`.
+This is a **filter file**: a `key=value` source for build-time substitution. It **is not automatically copied** into `target/classes` just because it is listed in `<filters>`.
 
-### 6.4. File src/main/resources-filtered/build-info.properties
+### 6.4. File `src/main/resources-filtered/build-info.properties`
 
 ```properties
 app.name=@project.artifactId@
@@ -267,17 +267,17 @@ app.mode=@app.mode@
 team.label=@team.label@
 ```
 
-File này là template. Khi Maven copy resource set có `filtering=true`, các token được thay bằng giá trị từ Maven project properties, `<properties>`/profile hoặc filter file.
+This file is a template. When Maven copies the resource set with `filtering=true`, tokens are replaced with values from Maven project properties, `<properties>`/profiles, or filter files.
 
-### 6.5. File src/main/resources/readme.txt
+### 6.5. File `src/main/resources/readme.txt`
 
 ```text
 This file is copied without filtering: @app.mode@
 ```
 
-Resource set này có `filtering=false`, vì vậy token `@app.mode@` **vẫn nằm nguyên trong file output**. Điều đó không phải lỗi; nó minh họa khác biệt giữa copy nguyên trạng và filtering.
+This resource set has `filtering=false`, so the `@app.mode@` token **remains untouched in the output file**. That is not a bug; it illustrates the difference between verbatim copying and filtering.
 
-### 6.6. File src/main/java/com/example/resources/App.java
+### 6.6. File `src/main/java/com/example/resources/App.java`
 
 ```java
 package com.example.resources;
@@ -312,18 +312,18 @@ public final class App {
 }
 ```
 
-Đây là Java 17 hoàn chỉnh. `App.class.getResourceAsStream` tìm resource đã copy trên **classpath**, không đọc template trong source tree. `Properties.load(Reader)` phù hợp output UTF-8 được tạo bởi plugin.
+This is complete Java 17 code. `App.class.getResourceAsStream` locates the copied resource on the **classpath**, rather than reading the template in the source tree. `Properties.load(Reader)` matches the UTF-8 output generated by the plugin.
 
-### 6.7. Build và xem file kết quả
+### 6.7. Build and inspect resulting files
 
-Tại thư mục chứa `pom.xml`:
+In the directory containing `pom.xml`:
 
 ```bash
 mvn -version
 mvn -B -ntp clean package
 ```
 
-Sau build thành công, các đường dẫn thông thường là:
+After a successful build, the expected paths are:
 
 ```text
 target/classes/build-info.properties
@@ -332,7 +332,7 @@ target/classes/com/example/resources/App.class
 target/resource-filtering-demo-1.0.0.jar
 ```
 
-Nội dung chính xác của `target/classes/build-info.properties`:
+Exact contents of `target/classes/build-info.properties`:
 
 ```properties
 app.name=resource-filtering-demo
@@ -341,19 +341,19 @@ app.mode=local
 team.label=Platform Team
 ```
 
-Nội dung `target/classes/readme.txt`:
+Contents of `target/classes/readme.txt`:
 
 ```text
 This file is copied without filtering: @app.mode@
 ```
 
-Chạy chương trình:
+Run the program:
 
 ```bash
 java -cp target/classes com.example.resources.App
 ```
 
-**Stdout chính xác của lệnh Java**, không tính log Maven:
+**Exact stdout of the Java command**, excluding Maven logs:
 
 ```text
 Name: resource-filtering-demo
@@ -362,42 +362,42 @@ Mode: local
 Team: Platform Team
 ```
 
-Để kiểm tra nội dung artifact:
+To inspect the artifact contents:
 
 ```bash
 jar tf target/resource-filtering-demo-1.0.0.jar
 ```
 
-JAR cần chứa `build-info.properties`, `readme.txt` và `com/example/resources/App.class`. Nó có thể chứa thêm manifest/metadata. POM mẫu chưa khai báo `Main-Class` nên không giả định `java -jar ...` chạy được; có thể dùng JAR làm classpath:
+The JAR should contain `build-info.properties`, `readme.txt`, and `com/example/resources/App.class`. It may also contain manifest/metadata entries. Since the sample POM does not declare `Main-Class`, do not assume `java -jar ...` works; you can pass the JAR on the classpath:
 
 ```bash
 java -cp target/resource-filtering-demo-1.0.0.jar com.example.resources.App
 ```
 
-Khi file đã filtering nằm trong JAR, chương trình đọc từ classpath cho kết quả tương tự như chạy bằng `target/classes`.
+When the filtered file is inside the JAR, reading it from the classpath produces the same result as running against `target/classes`.
 
-## 7. Ghi đè thuộc tính bằng -D khi build
+## 7. Overriding properties with `-D` at build time
 
-Thay giá trị `app.mode` cho **một lượt Maven**:
+Change `app.mode` for **a single Maven run**:
 
 ```bash
 mvn -B -ntp "-Dapp.mode=staging" clean package
 java -cp target/classes com.example.resources.App
 ```
 
-Lúc đó file đã lọc chứa `app.mode=staging` và dòng Java là:
+Then the filtered file contains `app.mode=staging`, and the Java line is:
 
 ```text
 Mode: staging
 ```
 
-Những dòng `Name`, `Version`, `Team` không đổi. File template nguồn vẫn chứa `@app.mode@`. Đây là khác biệt quan trọng: filtering **không chỉnh sửa source file**.
+The `Name`, `Version`, and `Team` lines do not change. The source template file still contains `@app.mode@`. This is a key distinction: filtering **does not modify source files**.
 
-Nếu bạn chỉ truyền `-Dapp.mode=staging` vào **lệnh java chạy ứng dụng** sau khi build, resource đã đóng gói **không tự thay đổi**. Cờ `-D` của JVM và user property `-D` của Maven có thể giống cách viết nhưng tác động ở hai thời điểm khác nhau.
+If you only pass `-Dapp.mode=staging` to the **`java` command running the application** after the build, the packaged resource **does not change**. The JVM `-D` flag and Maven's `-D` user property look similar in syntax, but they act at two completely different times.
 
-### Bật profile ci
+### Activating the `ci` profile
 
-POM mẫu khai báo:
+The sample POM declares:
 
 ```xml
 <profile>
@@ -408,33 +408,33 @@ POM mẫu khai báo:
 </profile>
 ```
 
-Đây là đoạn profile đã nằm trong POM hoàn chỉnh. Chạy:
+This profile block is already inside the complete POM. Run:
 
 ```bash
 mvn -B -ntp -Pci clean package
 java -cp target/classes com.example.resources.App
 ```
 
-Dòng output lúc này:
+Output line now:
 
 ```text
 Mode: ci-profile
 ```
 
-Muốn xác minh profile đang hoạt động, dùng `mvn -Pci help:active-profiles`. Cần truyền lại `-Pci` vì lệnh kiểm tra là một phiên Maven mới. Không đoán giá trị cuối nếu bạn đồng thời có nhiều profile và `-D` ghi đè cùng property; hãy kiểm tra effective model và resource output.
+To verify which profiles are active, use `mvn -Pci help:active-profiles`. You must pass `-Pci` again because the inspection command is a new Maven invocation. Do not guess the final value if multiple profiles and `-D` overrides target the same property; inspect the effective model and the resource output.
 
-**Cảnh báo tái lập:** cùng source commit và artifact version nhưng filtering bằng các giá trị `app.mode` khác nhau có thể tạo các JAR **khác bytes**. Với release yêu cầu immutability/reproducible build, nên quyết định rõ thuộc tính nào được bake trong artifact và thuộc tính nào thuộc runtime.
+**Reproducibility warning:** building the same source commit and artifact version while filtering different `app.mode` values can produce JARs with **different bytes**. For releases requiring immutability/reproducible builds, clearly decide which properties are baked into the artifact and which belong at runtime.
 
-## 8. Filter files và lựa chọn nguồn giá trị
+## 8. Filter files and choosing value sources
 
-Tệp filter `src/main/filters/build.properties` có thể chứa:
+The filter file `src/main/filters/build.properties` can contain:
 
 ```properties
 team.label=Platform Team
 release.channel=training
 ```
 
-Trong phần `<build>` của POM:
+In the `<build>` section of the POM:
 
 ```xml
 <filters>
@@ -442,18 +442,18 @@ Trong phần `<build>` của POM:
 </filters>
 ```
 
-Và trong resource đã bật filtering:
+And in a resource with filtering enabled:
 
 ```properties
 team.label=@team.label@
 release.channel=@release.channel@
 ```
 
-Maven đọc filter file để lấy các key phục vụ thay token. **Filter file là nguồn dữ liệu**, còn **filtered resource là tệp đích chứa template**. Chỉ vì một file có trong `<filters>` không có nghĩa file đó tự nằm trong JAR.
+Maven reads filter files to obtain keys for token replacement. **A filter file is a data source**, whereas **a filtered resource is the target file containing the template**. Simply listing a file in `<filters>` does not cause that file itself to be included in the JAR.
 
-### Chọn filter file theo profile
+### Selecting filter files by profile
 
-Giả sử dự án có `dev.properties` và `ci.properties`. Có thể đặt đường dẫn filter file trong property và override bằng profile:
+Suppose the project has `dev.properties` and `ci.properties`. You can put the filter file path in a property and override it with a profile:
 
 ```xml
 <properties>
@@ -476,17 +476,17 @@ Giả sử dự án có `dev.properties` và `ci.properties`. Có thể đặt �
 </profiles>
 ```
 
-Đây **chỉ là mẫu cấu trúc**, không phải POM độc lập và không phải khối cần chèn thêm nguyên xi vào POM mục 6. Khi áp dụng, chỉnh các khối `<properties>`, `<build><filters>` và `<profiles>` hiện có, đồng thời **tạo hai file filter thật**. Đừng thêm hai khối `<build>` song song trong một POM.
+This is **only a structural pattern**, not a standalone POM and not a block to insert verbatim into the POM in section 6. When applying it, update the existing `<properties>`, `<build><filters>`, and `<profiles>` blocks, and **create the two actual filter files**. Do not add two parallel `<build>` blocks in one POM.
 
-### Không lưu secrets trong file filter để đóng JAR
+### Do not store secrets in filter files for JAR packaging
 
-Nếu filter chứa mật khẩu hoặc API token và template tham chiếu token ấy, artifact/JAR có thể **lộ giá trị**. Không sử dụng filtering để đóng gói secrets. Hãy dùng runtime injection, secret manager hoặc cơ chế cấu hình phù hợp, đồng thời tránh in các giá trị nhạy cảm vào Maven debug logs.
+If a filter contains passwords or API tokens and a template references those tokens, the artifact/JAR can **expose the values**. Do not use filtering to package secrets. Use runtime injection, a secret manager, or an appropriate configuration mechanism, and avoid printing sensitive values into Maven debug logs.
 
-## 9. Chỉ filter file text; bảo vệ binary bằng includes/excludes
+## 9. Filter only text files; protect binaries with `includes`/`excludes`
 
-Maven Resources Plugin thực hiện biến đổi text. Ảnh, PDF, ZIP, font hoặc binary khác có thể hỏng nếu bị xử lý như text.
+The Maven Resources Plugin performs text transformations. Images, PDFs, ZIPs, fonts, or other binaries can be corrupted if processed as text.
 
-Một resource set giới hạn loại file:
+A resource set restricting file types:
 
 ```xml
 <resource>
@@ -499,9 +499,9 @@ Một resource set giới hạn loại file:
 </resource>
 ```
 
-Đây là **đoạn thay cho một `<resource>`**, không phải POM hoàn chỉnh. Các patterns kiểu Ant như `**/*.properties` và `**/*.xml` chọn file ở nhiều cấp thư mục. Có thể thêm `<excludes>` để loại những file riêng cần giữ nguyên.
+This is a **replacement snippet for a `<resource>`**, not a complete POM. Ant-style patterns such as `**/*.properties` and `**/*.xml` select files across directory depths. You can add `<excludes>` to exclude specific files that must remain untouched.
 
-Resources Plugin mặc định bảo vệ một số extension thường gặp như `jpg`, `jpeg`, `gif`, `bmp`, `png`. Có thể bổ sung `pdf` và `zip`:
+By default, the Resources Plugin protects several common extensions such as `jpg`, `jpeg`, `gif`, `bmp`, and `png`. You can add `pdf` and `zip`:
 
 ```xml
 <plugin>
@@ -517,13 +517,13 @@ Resources Plugin mặc định bảo vệ một số extension thường gặp n
 </plugin>
 ```
 
-Đây là **mẫu cần ghép vào khai báo plugin Resources hiện có**, không nên thêm plugin trùng trong `<plugins>`. Tách thư mục filtered/unfiltered vẫn là lựa chọn dễ bảo trì hơn khi project có nhiều định dạng file.
+This is a **snippet to merge into the existing Resources plugin declaration**; do not add a duplicate plugin entry in `<plugins>`. Separating filtered and unfiltered directories remains easier to maintain when a project has many file formats.
 
-**Tránh hai nguồn ghi cùng output:** nếu cả `src/main/resources/config.properties` và `src/main/resources-filtered/config.properties` đều được copy tới `target/classes/config.properties`, chúng có thể cạnh tranh; kết quả phụ thuộc thứ tự copy/overwrite. Đổi tên, tách path bằng `targetPath` hoặc dùng include/exclude để mỗi đích có một nguồn.
+**Avoid two sources writing to the same output:** if both `src/main/resources/config.properties` and `src/main/resources-filtered/config.properties` are copied to `target/classes/config.properties`, they can collide; the result depends on copy/overwrite order. Rename one, separate paths via `targetPath`, or use `include`/`exclude` so each destination has a single source.
 
-## 10. Chọn delimiter để không đụng placeholder runtime
+## 10. Choosing delimiters to avoid colliding with runtime placeholders
 
-Khi framework cần giữ nguyên `${...}` đến runtime, có thể yêu cầu Maven **chỉ thay `@...@`**:
+When a framework needs `${...}` preserved until runtime, you can instruct Maven to **only replace `@...@`**:
 
 ```xml
 <plugin>
@@ -539,27 +539,27 @@ Khi framework cần giữ nguyên `${...}` đến runtime, có thể yêu cầu 
 </plugin>
 ```
 
-Trong cấu hình này, `<delimiter>@</delimiter>` nhận token `@key@`, còn `useDefaultDelimiters=false` tránh Maven tự thêm lại delimiter `${...}`.
+In this configuration, `<delimiter>@</delimiter>` recognizes `@key@` tokens, while `useDefaultDelimiters=false` prevents Maven from automatically adding `${...}` back.
 
-Ví dụ resource nguồn:
+Source resource example:
 
 ```properties
 build.version=@project.version@
 runtime.region=${RUNTIME_REGION:local}
 ```
 
-Sau Maven filtering:
+After Maven filtering:
 
 ```properties
 build.version=1.0.0
 runtime.region=${RUNTIME_REGION:local}
 ```
 
-Token `${RUNTIME_REGION:local}` được giữ nguyên. **Framework** quyết định có hỗ trợ cú pháp `:local` hay không; Resources Plugin không phải parser của framework. Nếu file thuộc Spring hoặc hệ thống cấu hình khác, nên kiểm tra tài liệu framework và file output để tránh thay sai thời điểm.
+The `${RUNTIME_REGION:local}` token is preserved. **The framework** decides whether `:local` syntax is supported; the Resources Plugin is not a framework parser. If the file belongs to Spring or another configuration system, check the framework documentation and the output file to prevent premature substitution.
 
-## 11. Escape những token cần giữ nguyên
+## 11. Escaping tokens that need to be preserved
 
-Resources Plugin hỗ trợ `escapeString` khi một file đã bật filtering nhưng có token riêng cần giữ nguyên. Cấu hình ví dụ:
+The Resources Plugin supports `escapeString` when a file has filtering enabled yet contains specific tokens that must stay literal. Example configuration:
 
 ```xml
 <configuration>
@@ -567,27 +567,27 @@ Resources Plugin hỗ trợ `escapeString` khi một file đã bật filtering n
 </configuration>
 ```
 
-Nếu `app.mode=local` và text nguồn có:
+If `app.mode=local` and the source text has:
 
 ```text
 Literal token: \${app.mode}
 ```
 
-thì Maven có thể sinh:
+Maven can produce:
 
 ```text
 Literal token: ${app.mode}
 ```
 
-Dấu escape bị loại, token không được nội suy. Nhưng `\` cũng có ý nghĩa riêng trong `.properties` và nhiều DSL khác; nên kiểm tra file output và cách runtime parser đọc. Nếu bạn đã cấu hình Maven chỉ filter `@...@`, token `${app.mode}` không cần escape vì vốn không match delimiter.
+The escape character is stripped and the token is not interpolated. However, `\` also has special meaning in `.properties` and many other DSLs; check the output file and how the runtime parser reads it. If you already configured Maven to filter only `@...@`, `${app.mode}` does not need escaping because it does not match the delimiter.
 
-## 12. Encoding và Java .properties
+## 12. Encoding and Java `.properties`
 
-Resource filtering đọc/ghi **text**, nên phải thống nhất charset nguồn và output. Resources Plugin 3.3.1 hỗ trợ:
-- `encoding`: dùng để đọc/ghi filtered text, thường nhận mặc định từ `${project.build.sourceEncoding}`;
-- `propertiesEncoding`: charset riêng cho filtered `.properties`, hỗ trợ từ plugin 3.2.0 và thường mặc định theo `encoding`.
+Resource filtering reads and writes **text**, so source and output charsets must align. Resources Plugin 3.3.1 supports:
+- `encoding`: used to read/write filtered text, typically defaulting to `${project.build.sourceEncoding}`;
+- `propertiesEncoding`: dedicated charset for filtered `.properties`, supported since plugin 3.2.0 and typically defaulting to `encoding`.
 
-POM thực hành đã cấu hình:
+The hands-on POM configures:
 
 ```xml
 <properties>
@@ -595,7 +595,7 @@ POM thực hành đã cấu hình:
 </properties>
 ```
 
-và:
+and:
 
 ```xml
 <configuration>
@@ -604,22 +604,22 @@ và:
 </configuration>
 ```
 
-Hai đoạn này để giải thích **cấu hình đã tồn tại**, không phải bảo người học thêm khối POM trùng.
+These two snippets explain **the existing configuration**; do not add duplicate POM blocks.
 
-**Quan trọng với Java:** `Properties.load(InputStream)` theo truyền thống đọc theo ISO-8859-1/Unicode escapes, không tự đọc UTF-8 chỉ vì Maven output là UTF-8. Vì vậy `App.java` ví dụ dùng `Properties.load(Reader)` với `InputStreamReader(StandardCharsets.UTF_8)`. Đó là lựa chọn phù hợp cho file `.properties` UTF-8 do project kiểm soát.
+**Important for Java:** `Properties.load(InputStream)` traditionally reads using ISO-8859-1/Unicode escapes and does not automatically read UTF-8 just because Maven's output is UTF-8. Therefore, the example `App.java` uses `Properties.load(Reader)` with `InputStreamReader(StandardCharsets.UTF_8)`. That is the right choice for project-controlled UTF-8 `.properties` files.
 
-`ResourceBundle` ở Java 9+ có cơ chế ưu tiên UTF-8 cho properties bundles, khác với `Properties.load(InputStream)`. Khi gặp tiếng Việt hiển thị sai, cần kiểm tra:
-1. encoding của file nguồn;
-2. `encoding/propertiesEncoding` của Resources Plugin;
-3. encoding file output;
-4. API Java/framework đọc file;
-5. encoding terminal khi in ra console.
+`ResourceBundle` in Java 9+ defaults to UTF-8 for properties bundles, unlike `Properties.load(InputStream)`. When Vietnamese characters render incorrectly, check:
+1. the encoding of the source file;
+2. `encoding`/`propertiesEncoding` of the Resources Plugin;
+3. the encoding of the output file;
+4. the Java/framework API reading the file;
+5. the terminal encoding when printing to the console.
 
-Đừng đổ lỗi cho Maven nếu file output thật là UTF-8 hợp lệ nhưng ứng dụng đang đọc bằng API/charset khác.
+Do not blame Maven if the actual output file is valid UTF-8 while the application reads it with a different API/charset.
 
-## 13. Filtering riêng cho test resources
+## 13. Filtering specifically for test resources
 
-`src/test/resources` phục vụ bài test, output thông thường là `target/test-classes`, không phải `target/classes`. Nếu muốn filter riêng:
+`src/test/resources` serves tests, and its usual output is `target/test-classes`, not `target/classes`. To filter test resources separately:
 
 ```xml
 <build>
@@ -632,31 +632,31 @@ Hai đoạn này để giải thích **cấu hình đã tồn tại**, không ph
 </build>
 ```
 
-Đây là đoạn XML minh họa: **bổ sung `<testResources>` vào `<build>` hiện có**, không chèn một `<build>` thứ hai vào POM mẫu. Goal `resources:testResources` thường chạy tại `process-test-resources`.
+This is an illustrative XML snippet: **add `<testResources>` to the existing `<build>`**, do not insert a second `<build>` into the sample POM. The `resources:testResources` goal usually runs during `process-test-resources`.
 
-Main JAR thông thường **không tự chứa test resources**. Test resource filtering cũng không có nghĩa JUnit tests đã chạy: cần `mvn test` hoặc phase phía sau và kiểm tra Surefire reports.
+The standard main JAR **does not automatically contain test resources**. Filtering test resources also does not mean JUnit tests have run: you need `mvn test` or a later phase and must check Surefire reports.
 
-## 14. Dùng Maven Help Plugin để kiểm tra cấu hình
+## 14. Using the Maven Help Plugin to inspect configuration
 
-Nếu một token không được thay, trước hết kiểm tra **mô hình có hiệu lực**:
+If a token is not replaced, first inspect the **effective model**:
 
 ```bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 ```
 
-Trong effective POM, tìm:
-- `<app.mode>` và profile liên quan;
+In the effective POM, look for:
+- `<app.mode>` and related profiles;
 - `<build><filters>`;
-- `<resources>`, directories và `filtering`;
-- version và configuration Maven Resources Plugin.
+- `<resources>`, directories, and `filtering`;
+- the Maven Resources Plugin version and configuration.
 
-Khi bật profile, phải truyền **cùng -P** cho lệnh kiểm tra:
+When activating a profile, you must pass **the same `-P`** to the inspection command:
 
 ```bash
 mvn -Pci help:effective-pom -Doutput=effective-ci.xml
 ```
 
-Để xem property hiện tại:
+To inspect the current property value:
 
 ```bash
 mvn -q help:evaluate -Dexpression=app.mode -DforceStdout
@@ -664,84 +664,84 @@ mvn -q -Pci help:evaluate -Dexpression=app.mode -DforceStdout
 mvn -q "-Dapp.mode=staging" help:evaluate -Dexpression=app.mode -DforceStdout
 ```
 
-Với POM mẫu, các giá trị cần thấy lần lượt là `local`, `ci-profile` và `staging`.
+With the sample POM, the expected outputs are `local`, `ci-profile`, and `staging`, respectively.
 
-Tuy nhiên, **effective POM và help:evaluate không chứng minh output resource đã được ghi**. Để kiểm chứng hành vi, chạy:
+However, **the effective POM and `help:evaluate` do not prove the resource output has been written**. To verify behavior, run:
 
 ```bash
 mvn -B -ntp clean process-resources
 ```
 
-Rồi mở `target/classes/build-info.properties` và `target/classes/readme.txt`, so từng dòng với template. Lệnh này chưa biên dịch Java từ một build sạch, nên nếu muốn chạy `App`, cần tiếp tục đến `compile` hoặc `package`.
+Then open `target/classes/build-info.properties` and `target/classes/readme.txt` and compare them line by line with the templates. From a clean build, this command has not compiled Java yet, so to run `App`, continue to `compile` or `package`.
 
-Nếu còn lỗi, có thể xem thêm log:
+If errors persist, inspect the logs further:
 
 ```bash
 mvn -X -B -ntp process-resources
 ```
 
-Debug log có thể chứa đường dẫn và property nhạy cảm; không đăng nguyên log công khai. Một dòng “Copying resources” **không bảo đảm** mọi placeholder đã được thay đúng.
+Debug logs may contain paths and sensitive properties; do not post raw logs publicly. A "Copying resources" log line **does not guarantee** every placeholder was replaced properly.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common errors and troubleshooting
 
-| Biểu hiện | Nguyên nhân thường gặp | Hướng sửa |
+| Symptom | Common cause | Fix |
 | --- | --- | --- |
-| `@app.mode@` còn nguyên trong output | Filtering chưa bật, sai delimiter hoặc property thiếu | Kiểm tra `filtering=true`, nguồn property, delimiter |
-| Không thấy file trong `target/classes` | Directory/include sai hoặc chưa tới process-resources | Kiểm tra resource set, chạy `clean process-resources` |
-| `@team.label@` không được thay | Filter file chưa nạp, key sai hoặc file không tồn tại | Kiểm tra `<filters>` và file `build.properties` |
-| `src/main/resources/readme.txt` giữ nguyên token | Resource set có `filtering=false` | Đây là hành vi đúng theo POM mẫu |
-| File `application.properties` bị Maven thay token runtime | Maven và framework cùng dùng `${...}` | Chuyển sang `@...@` hoặc giới hạn delimiter |
-| Resource binary bị hỏng | Đã thử filter binary như text | Tách folders hoặc dùng nonFilteredFileExtensions |
-| JAR còn file cấu hình cũ | Mới chạy process-resources, chưa package lại | Chạy `mvn clean package` và kiểm tra JAR |
-| Đổi POM nhưng chạy Java vẫn đọc mode cũ | Chạy classpath/JAR từ build cũ | Rebuild và xác nhận đúng artifact/path |
-| Dùng `-Dapp.mode` ở lệnh Java thay vì Maven | Runtime property không sửa resource đã bake | Đặt `-D` ở lệnh Maven build, hoặc chuyển sang runtime config |
-| Profile ci không có tác dụng | Quên `-Pci` trong lượt build | Kiểm tra help:active-profiles và output |
-| Tiếng Việt thành ký tự lạ | Charset nguồn/output/reader không thống nhất | Cấu hình encoding và dùng Reader phù hợp |
-| Hai resource cùng đè `config.properties` | Resource sets có cùng output path | Đổi tên/path, thêm includes/excludes |
-| Secret vô tình nằm trong JAR | Đã filter secret vào file đóng gói | Loại khỏi artifact, dùng secret manager |
-| Test không thấy resource | Đặt file nhầm main/test directory | Kiểm tra `target/classes` và `target/test-classes` |
-| Maven tải plugin lỗi | Repository/mirror/proxy/quyền tải gặp vấn đề | Sửa dependency/plugin resolution, không phải lỗi filtering |
-| File output giữ placeholder thiếu giá trị | Không có source property khớp | Kiểm tra exact key trong template/POM/filter file |
-| Build nhiều module cho ra version/name khác | `project.*` được tính theo module | Đây có thể là hành vi đúng; kiểm tra đúng module |
+| `@app.mode@` remains literal in output | Filtering not enabled, wrong delimiter, or missing property | Check `filtering=true`, property source, delimiter |
+| File missing from `target/classes` | Wrong directory/include or `process-resources` did not run | Check resource set, run `clean process-resources` |
+| `@team.label@` not replaced | Filter file not loaded, wrong key, or file missing | Check `<filters>` and `build.properties` |
+| `src/main/resources/readme.txt` keeps token | Resource set has `filtering=false` | Expected behavior according to the sample POM |
+| `application.properties` has runtime tokens replaced by Maven | Both Maven and framework use `${...}` | Switch to `@...@` or restrict delimiters |
+| Binary resource corrupted | Binary was filtered as text | Separate folders or use `nonFilteredFileExtensions` |
+| JAR still has old config file | Only ran `process-resources`, did not repackage | Run `mvn clean package` and inspect JAR |
+| POM changed, yet running Java reads old mode | Running classpath/JAR from an older build | Rebuild and confirm correct artifact/path |
+| Passed `-Dapp.mode` to `java` instead of Maven | Runtime property does not alter baked resource | Pass `-D` to the Maven build, or switch to runtime config |
+| `ci` profile has no effect | Forgot `-Pci` on the build command | Check `help:active-profiles` and output |
+| Vietnamese characters turn into garbage | Source/output/reader charsets mismatch | Configure encoding and use a matching `Reader` |
+| Two resources overwrite `config.properties` | Resource sets share the same output path | Rename/change path, add `includes`/`excludes` |
+| Secret accidentally ends up in JAR | Filtered a secret into a packaged file | Remove from artifact, use a secret manager |
+| Test cannot find resource | File placed in wrong main/test directory | Check `target/classes` and `target/test-classes` |
+| Maven fails downloading plugin | Repository/mirror/proxy/permission issue | Fix dependency/plugin resolution, not a filtering bug |
+| Output file retains placeholder without value | No matching source property | Verify exact key in template/POM/filter file |
+| Multi-module build yields different version/name | `project.*` is evaluated per module | Often expected; inspect the right module |
 
-### Quy trình debug
+### Debugging workflow
 
-1. Xác nhận đường dẫn template và POM thực tế.
-2. Kiểm tra `mvn -version`, profile/CLI flags.
-3. Xem `help:effective-pom` và `help:evaluate`.
-4. Chạy `mvn -B -ntp clean process-resources`.
-5. So sánh template nguồn với output ở `target/classes`.
-6. Kiểm tra binary safety, delimiter và encoding.
-7. Build `mvn clean package` rồi kiểm tra nội dung JAR.
-8. Chạy Java class và xem stdout đúng artifact.
-9. Rà soát secret hoặc giá trị nhạy cảm trước khi publish.
+1. Confirm the template path and actual POM.
+2. Check `mvn -version` and profile/CLI flags.
+3. Inspect `help:effective-pom` and `help:evaluate`.
+4. Run `mvn -B -ntp clean process-resources`.
+5. Compare source templates with output in `target/classes`.
+6. Check binary safety, delimiters, and encoding.
+7. Build with `mvn clean package`, then inspect JAR contents.
+8. Run the Java class and check stdout from the right artifact.
+9. Review for secrets or sensitive values before publishing.
 
-## 16. Multi-module, code generation và reproducible builds
+## 16. Multi-module builds, code generation, and reproducible builds
 
-**Multi-module:** `@project.artifactId@` và `@project.version@` lấy giá trị từ Maven project đang build, nên các module có thể sinh những file build-info khác nhau. Parent POM có thể quản lý version Resources Plugin qua `pluginManagement`, nhưng từng module vẫn cần đúng resource directory và cấu hình filtering. Xem effective POM của **đúng module** trước khi kết luận.
+**Multi-module:** `@project.artifactId@` and `@project.version@` pull values from the Maven project currently building, so modules can generate different build-info files. A parent POM can manage the Resources Plugin version via `pluginManagement`, but each module still needs the proper resource directories and filtering configuration. Inspect the effective POM of the **specific module** before drawing conclusions.
 
-**Code generation:** Goal sinh Java sources thường chạy ở `generate-sources` và thêm source root riêng. Resource filtering không tự chạy generator, không tự tạo source root. Nếu generator tạo file `target/generated-resources/config.properties`, việc filtering file đó chỉ thành công khi generator **đã chạy trước phase/goal copy** và resource set trỏ đúng thư mục.
+**Code generation:** Goals generating Java sources typically run at `generate-sources` and add a separate source root. Resource filtering does not run generators automatically and does not create source roots. If a generator produces `target/generated-resources/config.properties`, filtering that file succeeds only if the generator **runs before the copy phase/goal** and a resource set points to that directory.
 
-**Reproducible builds:** Filter các giá trị không ổn định như timestamp, đường dẫn home hay environment-specific secrets có thể khiến cùng source/version tạo artifact khác bytes. Nếu tổ chức yêu cầu reproducible release, giới hạn filtering vào metadata có kiểm soát và đưa cấu hình deploy ra runtime. Đừng coi “build xanh” là bằng chứng hai artifact cùng version có cùng nội dung.
+**Reproducible builds:** Filtering unstable values such as timestamps, home directory paths, or environment-specific secrets can cause the same source/version to produce JARs with different bytes. If your organization requires reproducible releases, restrict filtering to controlled metadata and move deployment configuration to runtime. Do not treat a "green build" as proof that two artifacts with the same version have identical contents.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-check exercises
 
-1. `filtering=true` khác `filtering=false` như thế nào?
-2. Vì sao file nguồn `build-info.properties` vẫn giữ `@app.mode@` sau build?
-3. Sau `mvn process-resources`, resource chính xuất hiện ở thư mục nào?
-4. File `src/main/filters/build.properties` có tự được đóng vào JAR không?
-5. Vì sao `Properties.load(InputStream)` không tự hiểu file đã lọc bằng UTF-8?
-6. Nếu chạy `mvn -Dapp.mode=staging clean package`, dòng mode Java là gì?
-7. Làm sao giữ `${RUNTIME_REGION}` cho framework runtime nhưng vẫn thay `@project.version@`?
-8. Vì sao nên tránh filter ảnh/ZIP/PDF?
-9. `process-test-resources` khác `process-resources` ở file nguồn/output nào?
-10. Lệnh `help:effective-pom` có thay thế kiểm tra file output được không?
-11. Vì sao thay biến môi trường sau khi build không tự sửa resource đã nằm trong JAR?
-12. Nếu hai resource sets sinh cùng `target/classes/config.properties`, nên thay thiết kế ra sao?
+1. How does `filtering=true` differ from `filtering=false`?
+2. Why does the source file `build-info.properties` still contain `@app.mode@` after building?
+3. After `mvn process-resources`, in which directory do main resources appear?
+4. Is `src/main/filters/build.properties` automatically packaged into the JAR?
+5. Why doesn't `Properties.load(InputStream)` automatically interpret a file filtered as UTF-8?
+6. If you run `mvn -Dapp.mode=staging clean package`, what is the Java `Mode` output line?
+7. How do you preserve `${RUNTIME_REGION}` for the runtime framework while still replacing `@project.version@`?
+8. Why should you avoid filtering images/ZIPs/PDFs?
+9. How does `process-test-resources` differ from `process-resources` in terms of source and output files?
+10. Can `help:effective-pom` replace inspecting the output files?
+11. Why doesn't changing an environment variable after building modify a resource already inside the JAR?
+12. If two resource sets produce the same `target/classes/config.properties`, how should you redesign them?
 
-**Tổng kết:** Resource filtering là **thay giá trị trong file text khi Maven build**, thông qua `${...}` hoặc `@...@`. Bật `<filtering>true</filtering>` ở đúng resource set, lấy giá trị từ POM/profile/CLI/filter file, chạy `process-resources` hoặc phase sau rồi **mở output thật để xác nhận**. Phải tránh binary, secrets, placeholder runtime bị thay sớm và các lỗi encoding.
+**Summary:** Resource filtering is **substituting values in text files during a Maven build** via `${...}` or `@...@`. Enable `<filtering>true</filtering>` on the right resource set, supply values from the POM/profiles/CLI/filter files, run `process-resources` or a later phase, and **open the actual output to verify**. Avoid corrupting binaries, leaking secrets, prematurely replacing runtime placeholders, and encoding mismatches.
 
-## Nguồn Apache Maven chính thức
+## Official Apache Maven references
 
 - [Guide to Filtering Resources](https://maven.apache.org/guides/mini/guide-filtering-resources.html)
 - [Resources Plugin — Filtering](https://maven.apache.org/plugins/maven-resources-plugin/examples/filter.html)

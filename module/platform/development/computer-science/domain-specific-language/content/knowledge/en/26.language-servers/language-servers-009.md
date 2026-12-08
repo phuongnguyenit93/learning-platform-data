@@ -1,121 +1,121 @@
-# Cập nhật tăng dần
+# Incremental Updates
 
-Language Server cung cấp các dịch vụ ngôn ngữ cho trình soạn thảo như phân tích cú pháp, chẩn đoán lỗi, gợi ý hoàn thành, điều hướng đến khai báo, tìm tham chiếu, tô màu cú pháp và thông tin khi rê chuột. Người dùng thường thay đổi tài liệu liên tục: thêm một ký tự, xóa một biểu thức, đổi tên biến hoặc dán một khối mã. Nếu server phải phân tích lại toàn bộ workspace sau mỗi lần sửa, phản hồi có thể chậm và tiêu tốn tài nguyên. **Cập nhật tăng dần** (*incremental updates*) là cách xử lý chỉ phần dữ liệu hoặc kết quả bị ảnh hưởng bởi thay đổi, đồng thời tái sử dụng phần còn hợp lệ.
+A Language Server provides language services to an editor such as parsing, error diagnostics, completion suggestions, go to declaration, find references, syntax highlighting, and hover information. Users modify documents continuously: adding a character, deleting an expression, renaming a variable, or pasting a code block. If the server had to re-analyze the entire workspace after every edit, responsiveness would suffer and resources would be wasted. **Incremental updates** is the approach of processing only the data or results affected by a change while reusing everything that remains valid.
 
-Ví dụ, một file DSL có 20.000 dòng chứa nhiều entity và workflow. Người dùng sửa tên một thuộc tính trong một rule ở dòng 8.500. Language Server cần nhận chính xác phần văn bản đã thay đổi, cập nhật snapshot tài liệu, phân tích lại vùng cú pháp liên quan, xác định các symbol và diagnostic bị ảnh hưởng, rồi công bố kết quả cho đúng phiên bản tài liệu. Các module không phụ thuộc vào thay đổi đó có thể tiếp tục dùng kết quả phân tích đã có.
+For example, a 20,000-line DSL file defines many entities and workflows. The user edits a property name in a rule at line 8,500. The Language Server needs to receive the exact modified text span, update the document snapshot, re-analyze the relevant syntactic region, identify affected symbols and diagnostics, and publish results for the right document version. Modules independent of that change can keep using their existing analysis results.
 
-Cập nhật tăng dần không chỉ là nhận một đoạn text edit thay vì toàn bộ file. Nó là một chiến lược xuyên suốt: đồng bộ tài liệu, quản lý version, cấu trúc buffer, lexer/parser, semantic analysis, dependency graph, cache, diagnostics và các tính năng editor. Một hệ thống chỉ cập nhật text buffer nhưng vẫn chạy lại mọi phân tích từ đầu chưa tận dụng đầy đủ lợi ích của incremental processing.
+Incremental updates are not merely receiving a small text edit instead of the whole file. They form an end-to-end strategy spanning document synchronization, version management, buffer structures, lexers/parsers, semantic analysis, dependency graphs, caching, diagnostics, and editor features. A system that updates only the text buffer incrementally while re-running all analyses from scratch has not yet realized the full benefits of incremental processing.
 
-## 1. Cập nhật tăng dần là gì?
+## 1. What are incremental updates?
 
-Cập nhật tăng dần là quá trình áp dụng một hoặc nhiều thay đổi lên trạng thái hiện tại, sau đó chỉ tính lại những kết quả có thể bị ảnh hưởng. Trạng thái cũ được tái sử dụng ở những vùng mà hệ thống xác định vẫn hợp lệ.
+An incremental update applies one or more edits to the current state and then recomputes only outputs that may be affected. Prior state is reused wherever the system determines it remains valid.
 
-Trong Language Server, có thể có nhiều cấp cập nhật:
+In a Language Server, updates can be incremental at multiple levels:
 
-- **Incremental document synchronization:** client gửi những đoạn văn bản đã thay đổi thay vì gửi toàn bộ tài liệu.
-- **Incremental text storage:** buffer áp dụng edit mà không sao chép toàn bộ chuỗi lớn.
-- **Incremental lexing:** lexer chỉ quét lại vùng bị ảnh hưởng và tiếp tục từ checkpoint an toàn.
-- **Incremental parsing:** parser cập nhật cây cú pháp, giữ lại các subtree không đổi.
-- **Incremental semantic analysis:** chỉ phân giải tên, suy luận kiểu và kiểm tra những phần phụ thuộc vào thay đổi.
-- **Incremental diagnostics:** tính lại và công bố những chẩn đoán bị ảnh hưởng.
-- **Incremental editor features:** cập nhật outline, folding, semantic tokens, completion context và symbol index theo version mới.
+- **Incremental document synchronization:** the client sends changed text spans rather than the entire document.
+- **Incremental text storage:** the buffer applies edits without copying large strings in full.
+- **Incremental lexing:** the lexer re-scans only the affected region and resumes from a safe checkpoint.
+- **Incremental parsing:** the parser updates the syntax tree, preserving unchanged subtrees.
+- **Incremental semantic analysis:** only re-resolves names, infers types, and checks parts dependent on the change.
+- **Incremental diagnostics:** recomputes and publishes affected diagnostics.
+- **Incremental editor features:** updates outlines, folding, semantic tokens, completion context, and symbol indexes for the new version.
 
-Các cấp này có quan hệ phụ thuộc. Một text edit có thể làm token thay đổi; token thay đổi có thể làm AST thay đổi; AST thay đổi có thể ảnh hưởng symbol table và các file tham chiếu đến symbol đó.
+These levels depend on one another. A text edit can alter tokens; altered tokens can alter the AST; an altered AST can affect symbol tables and files referencing those symbols.
 
-### So sánh full update và incremental update
+### Comparing full updates and incremental updates
 
-| Cách xử lý | Dữ liệu client gửi | Công việc server | Đặc điểm |
+| Approach | Data sent by client | Server work | Characteristics |
 |---|---|---|---|
-| Full synchronization | Toàn bộ nội dung tài liệu sau mỗi thay đổi | Thay snapshot rồi thường phân tích lại toàn bộ | Đơn giản, dễ phục hồi nhưng tốn băng thông và CPU. |
-| Incremental synchronization | Các range và nội dung thay thế | Áp dụng edit lên snapshot hiện tại | Giảm dữ liệu truyền, cần quản lý range và version chính xác. |
-| Incremental analysis | Thường vẫn nhận edit theo giao thức | Chỉ tính lại vùng và dependency bị ảnh hưởng | Giảm latency phân tích, cần parser và dependency tracking phù hợp. |
+| Full synchronization | Entire document text after every change | Replaces snapshot and often re-analyzes everything | Simple, easy to recover, but consumes bandwidth and CPU. |
+| Incremental synchronization | Ranges and replacement text | Applies edits to current snapshot | Reduces payload size; requires exact range and version management. |
+| Incremental analysis | Usually still receives edits via protocol | Recomputes only affected regions and dependencies | Lowers analysis latency; requires suitable parser and dependency tracking. |
 
-Full synchronization và incremental analysis là hai lựa chọn ở hai tầng khác nhau. Một server có thể nhận toàn bộ document nhưng vẫn phân tích tăng dần; ngược lại, server có thể nhận edit nhỏ nhưng sau đó parse lại toàn bộ file.
+Full synchronization and incremental analysis are choices at different layers. A server can receive full documents yet still analyze incrementally; conversely, a server can receive tiny edits and then re-parse the entire file.
 
-## 2. Vì sao Language Server cần cập nhật tăng dần?
+## 2. Why does a Language Server need incremental updates?
 
-### Phản hồi nhanh khi gõ
+### Fast responsiveness while typing
 
-Editor có thể gửi thay đổi sau mỗi thao tác nhập liệu. Nếu mỗi ký tự kích hoạt parse, type checking và workspace scan toàn diện, người dùng sẽ thấy completion, diagnostics hoặc hover xuất hiện trễ.
+Editors can send changes after every input action. If every keystroke triggers comprehensive parsing, type checking, and workspace scanning, users will experience lag in completion, diagnostics, or hover.
 
-### Tài liệu và workspace lớn
+### Large documents and workspaces
 
-Một dự án DSL có thể gồm hàng trăm hoặc hàng nghìn file. Một edit trong một file thường chỉ ảnh hưởng một phần dependency graph. Phân tích tăng dần giúp giới hạn công việc.
+A DSL project may span hundreds or thousands of files. An edit in one file usually impacts only a fraction of the dependency graph. Incremental analysis bounds the work.
 
-### Giảm sử dụng CPU và bộ nhớ
+### Lower CPU and memory usage
 
-Tái sử dụng token, AST, symbol và kết quả semantic hợp lệ giúp giảm allocation và garbage collection. Điều này quan trọng với Language Server chạy nền trong suốt phiên làm việc.
+Reusing valid tokens, ASTs, symbols, and semantic results cuts allocations and garbage collection. This matters for a Language Server running in the background throughout an editing session.
 
-### Giữ trạng thái editor ổn định
+### Keeping editor UI state stable
 
-Outline, folding, selection, diagnostics và semantic highlighting có thể được cập nhật theo node identity thay vì tạo lại mọi thứ. Người dùng ít gặp hiện tượng cây outline nhấp nháy hoặc mất trạng thái mở rộng.
+Outlines, folding, selections, diagnostics, and semantic highlighting can update by node identity instead of rebuilding everything. Users see far less flickering in outline trees or lost expansion states.
 
-### Hỗ trợ nhiều tài liệu đồng thời
+### Supporting multiple concurrent documents
 
-Một server có thể xử lý nhiều file đang mở, nhiều workspace folder và nhiều request không đồng bộ. Cập nhật tăng dần giúp quản lý tải tốt hơn, miễn là version và dependency được kiểm soát chính xác.
+A server may handle many open files, workspace folders, and asynchronous requests simultaneously. Incremental updates manage load effectively, provided versions and dependencies are tightly controlled.
 
-## 3. Document synchronization trong Language Server Protocol
+## 3. Document synchronization in the Language Server Protocol
 
-Language Server Protocol (LSP) định nghĩa cách client và server đồng bộ nội dung tài liệu. Client thường gửi thông báo khi tài liệu được mở, thay đổi, lưu hoặc đóng.
+The Language Server Protocol (LSP) defines how client and server synchronize document content. The client sends notifications when documents are opened, changed, saved, or closed.
 
-Các thông báo văn bản quan trọng gồm:
+Key text notifications include:
 
-- `textDocument/didOpen`: tài liệu được mở và nội dung hiện tại được cung cấp.
-- `textDocument/didChange`: nội dung tài liệu thay đổi.
-- `textDocument/didSave`: tài liệu được lưu; có thể kèm nội dung tùy cấu hình.
-- `textDocument/didClose`: tài liệu được đóng.
+- `textDocument/didOpen`: document is opened and current content is provided.
+- `textDocument/didChange`: document content changes.
+- `textDocument/didSave`: document is saved; may optionally include content.
+- `textDocument/didClose`: document is closed.
 
 ### didOpen
 
-Khi nhận `didOpen`, server tạo document state cho URI và version do client cung cấp, lưu nội dung văn bản và bắt đầu phân tích. Với tài liệu đã mở, server thường xem nội dung do client quản lý là nguồn mới nhất, kể cả khi file trên đĩa chưa được lưu.
+Upon receiving `didOpen`, the server creates document state for the client-supplied URI and version, stores the text content, and begins analysis. For open documents, the server normally treats client-managed content as the authoritative latest source, even when the file on disk has unsaved changes.
 
 ### didChange
 
-`didChange` mang version mới và một danh sách `contentChanges`. Tùy kiểu đồng bộ đã thương lượng, mỗi change có thể chứa toàn bộ văn bản hoặc một range cùng nội dung thay thế.
+`didChange` carries a new version and a `contentChanges` list. Depending on the negotiated sync kind, each change contains either the full text or a range plus replacement text.
 
-Trong chế độ incremental, server áp dụng các thay đổi theo đúng thứ tự được gửi. Mỗi change tiếp theo được hiểu trên trạng thái tài liệu sau khi các change trước đó trong cùng thông báo đã được áp dụng. Nếu áp dụng sai thứ tự hoặc dùng range trên snapshot khác, nội dung server có thể lệch client.
+In incremental mode, the server applies changes in the exact order sent. Each subsequent change is interpreted against the document state resulting from all preceding changes in the same notification. Applying changes out of order or against a different snapshot causes server content to drift from the client.
 
 ### didSave
 
-`didSave` báo rằng tài liệu đã được lưu. Nó không thay thế `didChange`: thay đổi trong editor có thể đã được gửi trước khi người dùng lưu. Server có thể dùng save event để chạy công việc cần nội dung bền vững, chẳng hạn validation toàn dự án hoặc build check.
+`didSave` indicates the document was saved. It does not replace `didChange`: editor edits may already have been sent before saving. The server can use save events to run tasks requiring persisted content, such as project-wide validation or build checks.
 
 ### didClose
 
-Khi tài liệu đóng, server giải phóng trạng thái document mở hoặc chuyển sang đọc lại nội dung từ filesystem theo chính sách. Nếu tài liệu có thay đổi chưa lưu, server cần phân biệt snapshot editor cuối cùng với file trên đĩa.
+When a document closes, the server releases open-document state or switches back to reading from the filesystem per policy. If the document had unsaved edits, the server must distinguish the last editor snapshot from the file on disk.
 
-## 4. Thương lượng kiểu đồng bộ
+## 4. Negotiating synchronization mode
 
-Trong LSP, server công bố khả năng đồng bộ tài liệu bằng `textDocumentSync`. Các kiểu đồng bộ văn bản cơ bản gồm:
+In LSP, the server advertises document synchronization capabilities via `textDocumentSync`. Basic synchronization kinds include:
 
-| Kiểu | Ý nghĩa |
+| Kind | Meaning |
 |---|---|
-| `None` | Không nhận đồng bộ thay đổi nội dung qua cơ chế text document sync. |
-| `Full` | Client gửi toàn bộ nội dung tài liệu sau thay đổi. |
-| `Incremental` | Client gửi các đoạn thay đổi có range. |
+| `None` | Does not receive content change sync via text document synchronization. |
+| `Full` | Client sends the full document text after changes. |
+| `Incremental` | Client sends ranged change deltas. |
 
-Server cần công bố kiểu hỗ trợ trong `initialize` response. Client sử dụng khả năng đã thương lượng để quyết định nội dung `didChange` gửi lên.
+The server must announce its supported kind in the `initialize` response. The client uses the negotiated capability to decide what `didChange` payloads to send.
 
-### Full sync không phải là lựa chọn sai
+### Full sync is not the wrong choice
 
-Với DSL nhỏ, parser rất nhanh hoặc server chưa có incremental parser, full sync có thể là giải pháp phù hợp và ít lỗi hơn. Có thể triển khai full sync trước rồi nâng cấp tầng phân tích sau khi có số liệu cho thấy cần thiết.
+For small DSLs, very fast parsers, or servers lacking an incremental parser, full sync can be appropriate and less error-prone. You can ship full sync first and upgrade the analysis layer once measurements demonstrate the need.
 
-### Incremental sync yêu cầu snapshot nhất quán
+### Incremental sync requires consistent snapshots
 
-Khi dùng incremental sync, server phải có đúng nội dung nền để áp dụng edit. Nếu server bỏ lỡ một notification hoặc version bị nhảy không thể giải thích, các range tiếp theo có thể không còn hợp lệ. Cần có chiến lược phát hiện mất đồng bộ và yêu cầu client gửi lại toàn bộ nội dung khi có cơ chế phù hợp.
+With incremental sync, the server must hold the exact baseline content before applying an edit. If the server misses a notification or sees an unexplained version jump, subsequent ranges become invalid. You need a strategy to detect desynchronization and request full content from the client when appropriate mechanisms exist.
 
-### Đồng bộ nội dung không đồng nghĩa đồng bộ phân tích
+### Content sync does not mean synchronous analysis
 
-Server có thể áp dụng text edit ngay lập tức, nhưng phân tích cú pháp và semantic chạy bất đồng bộ. Vì thế document state và analysis state cần được quản lý riêng, có version liên kết với nhau.
+The server can apply text edits immediately while running parsing and semantic analysis asynchronously. Therefore, document state and analysis state must be managed separately yet linked by version.
 
-## 5. Cấu trúc của một text change
+## 5. Structure of a text change
 
-Một incremental content change thường chứa:
+An incremental content change typically includes:
 
-- `range`: vị trí bắt đầu và kết thúc của đoạn bị thay thế.
-- `text`: nội dung mới thay thế range đó.
-- `rangeLength`: trường legacy/deprecated trong LSP; không nên dựa vào nó thay cho range và document state.
+- `range`: start and end positions of the replaced span.
+- `text`: new text replacing that range.
+- `rangeLength`: legacy/deprecated field in LSP; do not rely on it instead of `range` and document state.
 
-Ví dụ, tài liệu hiện tại:
+For example, current document:
 
 ~~~text
 entity Order {
@@ -123,64 +123,64 @@ entity Order {
 }
 ~~~
 
-Người dùng đổi `Money` thành `Decimal` bằng một edit chỉ bao trùm từ ký tự đầu đến ký tự cuối của tên kiểu. Server thay đúng đoạn đó trong snapshot.
+The user changes `Money` to `Decimal` via a single edit spanning from the first character to the end of the type name. The server replaces that exact slice in its snapshot.
 
-### Range là nửa mở
+### Ranges are half-open
 
-Range được biểu diễn bằng start và end; vị trí kết thúc không nằm trong đoạn bị thay thế. Quy ước này cho phép biểu diễn đoạn rỗng để chèn text và giúp tính độ dài bằng hiệu giữa end và start trong cùng hệ tọa độ.
+A range is specified by `start` and `end`; the end position lies outside the replaced span. This convention allows empty ranges to represent text insertions and lets lengths be computed as `end - start` in the same coordinate space.
 
-### Chèn, xóa và thay thế
+### Insert, delete, and replace
 
-- **Insert:** range rỗng tại một vị trí, text chứa nội dung mới.
-- **Delete:** range không rỗng, text rỗng.
-- **Replace:** range không rỗng, text chứa nội dung thay thế.
+- **Insert:** empty range at a position, `text` contains new content.
+- **Delete:** non-empty range, empty `text`.
+- **Replace:** non-empty range, `text` contains replacement content.
 
-### Nhiều change trong một notification
+### Multiple changes in a single notification
 
-Nếu một notification chứa nhiều content change, server áp dụng theo thứ tự trong mảng. Sau mỗi change, snapshot hiện tại thay đổi; do đó range của change tiếp theo được hiểu trên nội dung đã cập nhật bởi change trước đó. Không được gom tất cả range rồi áp dụng ngược hoặc song song nếu điều đó không bảo toàn thứ tự semantics của giao thức.
+If a notification carries multiple content changes, the server applies them sequentially in array order. After each change, the current snapshot changes; thus, the next change's range refers to the text produced by the previous change. Never collect all ranges and apply them in reverse or in parallel unless doing so preserves sequential protocol semantics.
 
-## 6. Vị trí dòng, cột và encoding
+## 6. Line, column, and encoding positions
 
-LSP position có dòng và ký tự, bắt đầu từ 0. Đơn vị của `character` phụ thuộc position encoding đã thương lượng. Nếu không thương lượng encoding khác theo phiên bản giao thức hỗ trợ, UTF-16 là mặc định truyền thống.
+LSP positions use zero-based line and character indices. The unit of `character` depends on the negotiated position encoding. If no other encoding is negotiated per protocol version, UTF-16 is the traditional default.
 
-Các đơn vị thường gặp:
+Common units:
 
-- UTF-8 code unit: byte trong chuỗi UTF-8.
-- UTF-16 code unit: đơn vị mã UTF-16.
-- Unicode code point: giá trị mã Unicode.
+- UTF-8 code unit: bytes in a UTF-8 string.
+- UTF-16 code unit: UTF-16 code units.
+- Unicode code point: Unicode scalar values.
 
-Chúng không luôn có cùng độ dài. Một ký tự ngoài BMP chiếm hai UTF-16 code unit nhưng một code point; trong UTF-8 có thể chiếm bốn byte.
+These do not always align. A character outside the BMP occupies two UTF-16 code units, one code point, and up to four bytes in UTF-8.
 
-### Ví dụ Unicode
+### Unicode example
 
-Giả sử dòng chứa:
+Suppose a line contains:
 
 ~~~text
 let symbol = "😀"; let total: Money;
 ~~~
 
-Nếu server tính offset bằng UTF-8 byte nhưng client gửi UTF-16 position, vị trí `total` có thể bị lệch sau emoji. Các lỗi như vậy thường không xuất hiện trong test chỉ dùng ASCII.
+If the server computes offsets using UTF-8 bytes while the client sends UTF-16 positions, the position of `total` will shift after the emoji. Such bugs rarely surface in ASCII-only test suites.
 
-### Chuyển đổi tọa độ
+### Coordinate conversion
 
-Một source manager có thể cung cấp các hàm:
+A source manager can expose helper functions:
 
 ~~~text
 positionToOffset(line, character, encoding)
 offsetToPosition(offset, encoding)
 ~~~
 
-Nên tập trung logic chuyển đổi trong một module thay vì để lexer, parser và LSP adapter tự tính riêng. Cần kiểm thử CRLF, LF, tab, surrogate pair và ký tự kết hợp.
+Centralize conversion logic in a single module rather than letting the lexer, parser, and LSP adapter re-implement it separately. Test CRLF, LF, tabs, surrogate pairs, and combining characters.
 
 ### Line index
 
-SourceText có thể lưu offset bắt đầu từng dòng. Khi edit thay đổi newline, line index cần được cập nhật cho vùng liên quan. Tìm dòng bằng binary search trên line starts có thể nhanh hơn quét từ đầu file cho mỗi request.
+`SourceText` can store the start offset of each line. When an edit alters newlines, update the line index for the affected span. Finding a line via binary search over line starts is much faster than scanning from the start of the file on every request.
 
-## 7. Document version và quản lý snapshot
+## 7. Document versions and snapshot management
 
-Mỗi tài liệu mở trong client có version. Server cần gắn nội dung và mọi kết quả phân tích với version tương ứng.
+Every open document in the client has a version. The server must attach content and all analysis results to the corresponding version.
 
-Một trạng thái tài liệu có thể gồm:
+A document state can include:
 
 ~~~text
 DocumentState
@@ -195,60 +195,60 @@ DocumentState
   semanticResult
 ~~~
 
-`clientVersion` là version nội dung mà server đã áp dụng. `analysisVersion` là version của snapshot mà kết quả parse/semantic hiện tại đại diện. Hai version có thể khác nhau trong lúc phân tích nền đang chạy.
+`clientVersion` is the content version the server has applied. `analysisVersion` is the snapshot version that the current parse/semantic results represent. The two versions can differ while background analysis is running.
 
-### Không dùng một mutable string cho mọi tác vụ
+### Never share one mutable string across tasks
 
-Nếu parser đang đọc nội dung trong khi một thread khác sửa cùng chuỗi hoặc buffer, parser có thể thấy snapshot nửa cũ nửa mới. Dùng immutable snapshot, copy-on-write hoặc versioned buffer để mỗi tác vụ phân tích nhìn thấy một trạng thái nhất quán.
+If a parser reads content while another thread mutates the same string or buffer, the parser can observe a torn half-old, half-new snapshot. Use immutable snapshots, copy-on-write, or versioned buffers so every analysis job sees a consistent state.
 
-### Version tăng nhưng nội dung có thể giống
+### Versions increase even when content matches
 
-Undo/redo hoặc thay đổi rồi hoàn tác có thể tạo version mới với nội dung giống một snapshot trước. Version xác định thứ tự trạng thái theo giao thức, không nhất thiết là hash nội dung.
+Undo/redo or making and reverting an edit can produce a new version whose text matches an earlier snapshot. Versions define protocol state ordering, not necessarily content hashes.
 
-### Phát hiện version không liên tục
+### Detecting non-contiguous versions
 
-LSP version là số nguyên do client cung cấp và server cần áp dụng chính sách phù hợp với client. Nếu nhận change không thể áp dụng lên snapshot hiện tại, server phải tránh tiếp tục phân tích trên nội dung sai. Có thể đánh dấu document out-of-sync và chờ full content hoặc một cơ chế resynchronization.
+LSP versions are client-supplied integers, and the server must enforce policies suited to the client. If a change arrives that cannot apply to the current snapshot, avoid continuing analysis on corrupted content. Mark the document out-of-sync and await full content or trigger resynchronization.
 
-## 8. Text buffer hỗ trợ edit hiệu quả
+## 8. Text buffers for efficient editing
 
-Nếu mỗi edit được áp dụng bằng cách tạo một chuỗi mới có toàn bộ nội dung, chi phí có thể lớn với file dài và nhiều thao tác. Các cấu trúc text buffer hỗ trợ chèn/xóa hiệu quả hơn.
+If applying each edit allocates a brand-new full-document string, the cost becomes high for long files and rapid edits. Specialized text buffer structures handle insertions and deletions more efficiently.
 
-### String đơn giản
+### Plain strings
 
-Với tài liệu nhỏ, immutable string và thay thế chuỗi có thể đủ đơn giản. Chi phí copy toàn bộ buffer thường không đáng kể nếu file ngắn và số lần cập nhật thấp.
+For small documents, immutable strings and string replacement are simple enough. Full buffer copy costs are negligible when files are short and update rates are modest.
 
 ### Rope
 
-Rope biểu diễn văn bản bằng cây các đoạn chuỗi. Chèn hoặc xóa tại một vị trí có thể thay đổi một số node thay vì dịch chuyển toàn bộ phần sau. Rope phù hợp với editor buffer lớn và nhiều edit.
+A rope represents text as a tree of string segments. Inserting or deleting at a position updates only a handful of nodes instead of shifting the entire trailing text. Ropes suit large editor buffers with frequent edits.
 
 ### Piece table
 
-Piece table giữ buffer gốc và buffer chứa nội dung thêm, còn document là danh sách các đoạn tham chiếu đến hai buffer. Chèn/xóa thay đổi danh sách piece, thường tránh copy phần lớn nội dung.
+A piece table retains the original buffer alongside an append-only add buffer, representing the document as a list of spans referencing those buffers. Inserts and deletes edit the piece list, generally avoiding copying bulk text.
 
 ### Gap buffer
 
-Gap buffer giữ một vùng trống tại vị trí edit gần nhất. Chèn/xóa quanh con trỏ có thể nhanh; di chuyển gap xa có thể tốn chi phí. Nó phù hợp với một số editor text buffer.
+A gap buffer keeps an empty gap at the most recent edit location. Local edits around the cursor are fast; moving the gap far away can be costly. It fits certain editor buffer models well.
 
-### Lựa chọn cấu trúc
+### Choosing a structure
 
-Language Server có thể dùng text document abstraction của thư viện LSP thay vì tự triển khai buffer phức tạp. Nếu tự quản lý, cần cân nhắc:
+A Language Server can leverage its LSP library's text document abstraction rather than building a complex buffer from scratch. If managing it directly, weigh:
 
-- Kích thước tài liệu.
-- Tần suất và vị trí edit.
-- Chi phí tạo snapshot cho parser.
-- Cách tính line index.
-- Khả năng lấy substring và ánh xạ offset.
-- Độ phức tạp của implementation và kiểm thử.
+- Document size.
+- Edit frequency and locality.
+- Cost of producing a snapshot for the parser.
+- How the line index is computed.
+- Substring extraction and offset mapping performance.
+- Implementation and testing complexity.
 
 ## 9. Incremental lexing
 
-Lexer chuyển văn bản thành token. Khi một edit chỉ ảnh hưởng một vùng, lexer có thể bắt đầu lại gần vùng đó và tái sử dụng token phía trước hoặc phía sau nếu trạng thái từ vựng hội tụ.
+The lexer turns text into tokens. When an edit affects only one region, the lexer can restart near that region and reuse prior or trailing tokens if lexical states converge.
 
-### Vì sao cần lexical state?
+### Why is lexical state needed?
 
-Tokenization phụ thuộc ngữ cảnh. Một ký tự `/` có thể bắt đầu comment hoặc là toán tử; dấu nháy có thể mở string; trong template string, `${` có thể chuyển sang chế độ expression. Lexer cần biết trạng thái tại điểm restart.
+Tokenization is context-sensitive. A `/` character might start a comment or act as an operator; quotes open strings; inside template strings, `${` enters expression mode. The lexer needs to know its state at the restart point.
 
-Một checkpoint có thể lưu:
+A checkpoint can store:
 
 ~~~text
 LexerCheckpoint
@@ -260,288 +260,288 @@ LexerCheckpoint
   indentationState
 ~~~
 
-### Restart trước edit
+### Restarting before the edit
 
-Khi edit xảy ra, lexer tìm checkpoint an toàn đứng trước vùng thay đổi. Không nên restart tùy tiện giữa một string hoặc comment nhiều dòng nếu checkpoint không chứa đủ state để tiếp tục đúng.
+When an edit happens, the lexer finds a safe checkpoint preceding the changed region. Do not restart blindly in the middle of a multi-line string or comment unless the checkpoint holds enough state to resume accurately.
 
-### Lex lại đến điểm hội tụ
+### Re-lexing until convergence
 
-Sau khi quét vùng mới, lexer có thể dừng khi token mới và lexical state khớp với token/state cũ tại một ranh giới phù hợp. Từ đó có thể tái sử dụng suffix token cũ với offset được ánh xạ sang snapshot mới.
+After scanning the edited region, the lexer can stop when new tokens and lexical state match the old tokens and state at a valid boundary. From there, old trailing tokens can be reused with offsets shifted to the new snapshot.
 
-Chỉ so sánh text token là chưa đủ. Hai token giống nhau nhưng lexer state khác có thể khiến cách phân loại token tiếp theo khác nhau.
+Comparing token text alone is insufficient. Two identical tokens under different lexer states can cause subsequent tokens to be classified differently.
 
-### Ví dụ
+### Example
 
-Nếu người dùng sửa một identifier trong một dòng code thông thường, lexer có thể chỉ cần quét lại token ở dòng đó và tiếp tục đến điểm hội tụ. Nếu người dùng thêm dấu `/*` trước một vùng dài, comment có thể nuốt nhiều dòng; lexer phải quét lại đến dấu `*/` hoặc EOF vì tokenization của phần sau thay đổi.
+If the user edits an identifier on an ordinary code line, the lexer might re-scan only that line's tokens and converge right away. If the user inserts `/*` before a long block, the comment swallows many lines; the lexer must re-scan all the way to `*/` or EOF because downstream tokenization changed.
 
 ### Trivia
 
-Whitespace và comment có thể được giữ như trivia gắn với token hoặc lưu riêng. Nếu outline hoặc formatter cần comment tài liệu, incremental lexer không được loại bỏ thông tin trivia mà các tính năng đó cần.
+Whitespace and comments can be attached to tokens as trivia or stored separately. If outlines or formatters rely on doc comments, an incremental lexer must preserve the trivia those features require.
 
 ## 10. Incremental parsing
 
-Parser biến token thành CST hoặc AST. Incremental parser cố gắng cập nhật cây hiện tại sau token edit thay vì parse lại toàn bộ tài liệu.
+The parser turns tokens into a CST or AST. An incremental parser updates the existing tree after token edits instead of re-parsing the entire document.
 
-### Cây cú pháp bất biến
+### Immutable syntax trees
 
-Một chiến lược là dùng immutable syntax tree. Khi một vùng thay đổi, parser tạo node mới cho vùng đó và các ancestor cần thiết; subtree không đổi được chia sẻ với cây mới. Cách này giúp snapshot cũ vẫn an toàn cho tác vụ đang chạy.
+One strategy uses immutable syntax trees. When a region changes, the parser allocates new nodes for that region and necessary ancestors; unchanged subtrees are shared with the new tree. This keeps old snapshots safe for concurrent tasks.
 
-### Reparse vùng bị ảnh hưởng
+### Re-parsing affected regions
 
-Parser có thể xác định node nhỏ nhất bao trùm edit và parse lại node đó. Nếu cấu trúc mới không còn khớp với node cha, phạm vi reparse được mở rộng lên ancestor.
+The parser can locate the smallest node enclosing the edit and re-parse just that node. If the new structure no longer fits the parent node, the reparse scope widens upward to an ancestor.
 
-### Điểm hội tụ cú pháp
+### Syntactic convergence points
 
-Nếu phần token phía sau edit giống trước và parser state tại ranh giới cũng giống, parser có thể tái sử dụng các node sau đó. Parser state có thể bao gồm grammar state, context, scope nesting hoặc loại block đang mở.
+If trailing tokens after the edit match prior tokens and parser state at the boundary matches as well, the parser can reuse subsequent nodes. Parser state can encompass grammar state, context, scope nesting, or open block kinds.
 
 ### Error recovery
 
-Trong editor, tài liệu thường chưa hoàn chỉnh. Parser cần tạo cây một phần và phục hồi sau lỗi để outline và diagnostics vẫn hữu ích. Khi edit sửa lỗi, parser cần loại bỏ node lỗi cũ và cập nhật đúng vùng cấu trúc.
+In an editor, documents are routinely incomplete. The parser must construct partial trees and recover from errors so outlines and diagnostics remain useful. When an edit fixes an error, the parser must remove stale error nodes and update the affected structure cleanly.
 
-### AST và CST
+### AST and CST
 
-CST giữ nhiều chi tiết cú pháp hơn và thường phù hợp với incremental editing, formatter và source-preserving operations. AST đơn giản hơn cho semantic analysis. Hệ thống có thể giữ CST làm nền và tạo AST/semantic model từ các node liên quan.
+A CST preserves finer syntactic details and typically suits incremental editing, formatters, and source-preserving operations. An AST is simpler for semantic analysis. Systems can keep a CST underneath and derive AST/semantic views from relevant nodes.
 
 ## 11. Incremental semantic analysis
 
-Parse tree chỉ mô tả cấu trúc cú pháp. Language Server còn cần phân giải tên, kiểm tra kiểu, kiểm tra reference và xây dựng symbol index. Các bước này có thể phụ thuộc vào nhiều phần của workspace.
+A parse tree describes only syntactic structure. The Language Server also needs name resolution, type checking, reference resolution, and symbol indexing. These steps may span multiple parts of the workspace.
 
-### Thay đổi cục bộ
+### Local edits
 
-Nếu người dùng sửa literal trong một biểu thức, có thể chỉ cần suy luận lại kiểu và diagnostics của biểu thức chứa nó cùng các ancestor liên quan.
+If the user edits a literal inside an expression, you may only need to re-infer types and diagnostics for that expression and its enclosing ancestors.
 
-### Thay đổi khai báo
+### Declaration edits
 
-Nếu người dùng đổi tên một entity hoặc thuộc tính public, nhiều file tham chiếu đến symbol đó có thể bị ảnh hưởng. Phạm vi phân tích cần mở rộng theo dependency graph.
+If the user renames an entity or public property, multiple files referencing that symbol may be affected. Analysis scope must expand via the dependency graph.
 
 ### Dependency graph
 
-Một semantic dependency graph có thể ghi nhận:
+A semantic dependency graph can track:
 
-- File A phụ thuộc vào public symbol của file B.
-- Expression X phụ thuộc vào type của variable Y.
-- Rule P phụ thuộc vào action descriptor Q.
-- Module M phụ thuộc vào schema S.
-- Outline node N phụ thuộc vào AST subtree T.
+- File A depends on public symbols of file B.
+- Expression X depends on the type of variable Y.
+- Rule P depends on action descriptor Q.
+- Module M depends on schema S.
+- Outline node N depends on AST subtree T.
 
-Khi một node thay đổi, server truy ngược dependency để xác định các kết quả cần invalidation.
+When a node changes, the server traverses reverse dependencies to identify outputs needing invalidation.
 
-### Fine-grained và coarse-grained dependency
+### Fine-grained vs. coarse-grained dependencies
 
-Fine-grained dependency giảm việc tính lại nhưng tốn chi phí theo dõi. Coarse-grained dependency như “file A phụ thuộc file B” dễ triển khai nhưng có thể phân tích lại nhiều hơn cần thiết. Có thể bắt đầu ở mức file/module rồi tinh chỉnh theo số liệu.
+Fine-grained dependencies minimize recomputation at the expense of tracking overhead. Coarse-grained dependencies like "file A depends on file B" are simple to implement though they may re-analyze more than strictly necessary. You can start at the file/module level and refine based on measurements.
 
-### Scope và symbol table
+### Scopes and symbol tables
 
-Thay đổi một declaration có thể ảnh hưởng name resolution trong scope hiện tại và các scope lồng nhau. Nếu symbol table được chia theo scope, server có thể invalidation scope bị ảnh hưởng thay vì xây lại toàn bộ workspace index.
+Modifying a declaration can alter name resolution in the current scope and nested scopes. If the symbol table is scoped, the server can invalidate affected scopes rather than rebuilding the entire workspace index.
 
-## 12. Phân loại thay đổi và phạm vi ảnh hưởng
+## 12. Classifying edits and impact scope
 
-Không phải mọi edit đều có phạm vi ảnh hưởng giống nhau.
+Not every edit shares the same blast radius.
 
-| Loại edit | Tác động thường gặp | Phạm vi cập nhật có thể cần |
+| Edit kind | Typical impact | Potential update scope |
 |---|---|---|
-| Sửa literal | Giá trị biểu thức và type/error của expression | Node expression và ancestor liên quan. |
-| Sửa identifier dùng | Name resolution, type và diagnostics tại reference | Reference node và dependency liên quan. |
-| Rename declaration | Symbol index và mọi reference | Các file hoặc scope tham chiếu symbol. |
-| Thêm/xóa import | Namespace và name resolution | Toàn file hoặc module phụ thuộc import. |
-| Sửa public type/interface | Type checking và reference của consumer | Các module phụ thuộc interface. |
-| Sửa comment | Documentation, trivia, formatting | Có thể chỉ cập nhật trivia/documentation. |
-| Sửa grammar/configuration | Lexing/parsing hoặc semantics rộng | Nhiều hoặc toàn bộ tài liệu thuộc language version đó. |
-| Đổi file path/URI | Import resolution, source identity và workspace index | File cùng dependency graph liên quan. |
+| Edit literal | Expression value and expression type/errors | Expression node and relevant ancestors. |
+| Edit used identifier | Name resolution, type, and diagnostics at reference | Reference node and related dependencies. |
+| Rename declaration | Symbol index and all references | Files or scopes referencing the symbol. |
+| Add/remove import | Namespaces and name resolution | Whole file or modules relying on the import. |
+| Edit public type/interface | Type checking and consumer references | Modules depending on the interface. |
+| Edit comment | Documentation, trivia, formatting | Possibly only trivia/documentation updates. |
+| Edit grammar/config | Lexing/parsing or broad semantics | Many or all documents using that language version. |
+| Change file path/URI | Import resolution, source identity, and workspace index | File plus related dependency graph. |
 
-Bảng này là hướng dẫn khái quát. Phạm vi chính xác phụ thuộc semantics DSL, cách compiler phân chia module và mức độ chi tiết của dependency tracking.
+This table is a general guide. Exact impact depends on DSL semantics, compiler module boundaries, and dependency tracking granularity.
 
-## 13. Invalidation và cache trong Language Server
+## 13. Invalidation and caching in a Language Server
 
-Incremental update thường dựa vào cache của token, syntax tree, symbol, type và diagnostics. Mỗi cache entry cần gắn với snapshot hoặc fingerprint của đầu vào.
+Incremental updates often rely on caching tokens, syntax trees, symbols, types, and diagnostics. Each cache entry must be tied to the snapshot or fingerprint of its inputs.
 
-### Cache theo document version
+### Caching by document version
 
-Token stream và syntax tree có thể được lưu theo document URI và version. Khi version mới đến, server tạo kết quả mới hoặc cập nhật incremental từ snapshot trước.
+Token streams and syntax trees can be keyed by document URI and version. When a new version arrives, the server computes fresh results or updates incrementally from the previous snapshot.
 
-### Cache semantic theo dependency
+### Semantic caches by dependency
 
-Kết quả semantic có thể phụ thuộc vào AST, symbol table, imported module và compiler configuration. Khi một dependency đổi, chỉ những entry liên quan bị invalidated.
+Semantic results can depend on ASTs, symbol tables, imported modules, and compiler settings. When a dependency changes, only affected entries are invalidated.
 
-### Không tái sử dụng range cũ một cách trực tiếp
+### Do not reuse stale ranges directly
 
-Một token hoặc diagnostic có thể vẫn đúng về ngữ nghĩa nhưng offset đã thay đổi do edit trước đó. Nếu tái sử dụng node, server phải ánh xạ range sang snapshot mới. Nếu không có mapping đáng tin cậy, cần tạo lại range hoặc node.
+A token or diagnostic may stay semantically valid while its offsets shifted due to an earlier edit. When reusing nodes, the server must map ranges to the new snapshot. Without a reliable mapping, recompute the ranges or nodes.
 
-### Cache key
+### Cache keys
 
-Một cache key có thể gồm:
+A cache key can include:
 
 ~~~text
 (documentUri, documentVersion, languageVersion, parserConfigHash)
 ~~~
 
-Với semantic result, key có thể bổ sung dependency fingerprints và project configuration version. Không nên dùng riêng URI vì cùng file có thể có nhiều snapshot và cấu hình phân tích khác nhau.
+For semantic results, keys can add dependency fingerprints and project configuration versions. Never key solely by URI because one file can have multiple snapshots and analysis configurations.
 
-### Giải phóng cache
+### Cache eviction
 
-Khi tài liệu đóng hoặc workspace thay đổi, server cần giải phóng entry không còn được dùng. Cache phải có giới hạn dung lượng để phiên làm việc dài không làm memory tăng không kiểm soát.
+When a document closes or the workspace changes, the server must release unused entries. Caches must be bounded in size so long-running sessions do not leak memory indefinitely.
 
-## 14. Diagnostics tăng dần
+## 14. Incremental diagnostics
 
-Diagnostics gồm lỗi cú pháp, lỗi kiểu, unresolved reference, warning và thông tin khác. Sau một edit, server cần cập nhật diagnostics của đúng version và tránh giữ lỗi đã được sửa.
+Diagnostics include syntax errors, type errors, unresolved references, warnings, and informational notices. After an edit, the server must update diagnostics for the right version and avoid leaving fixed errors behind.
 
-### Tính lại diagnostic bị ảnh hưởng
+### Recomputing affected diagnostics
 
-Nếu sửa một biểu thức, có thể tính lại diagnostics trong node và các ancestor liên quan. Nếu đổi khai báo public, cần cập nhật diagnostics ở các file phụ thuộc.
+If an expression changes, recompute diagnostics inside that node and relevant ancestors. If a public declaration changes, update diagnostics in dependent files.
 
-### Thay thế tập diagnostic
+### Replacing diagnostic sets
 
-Với cơ chế push diagnostics, `textDocument/publishDiagnostics` thường mang tập diagnostics hiện tại cho một URI; client có thể thay thế danh sách trước đó bằng danh sách mới. Server cần gửi tập kết quả nhất quán, tránh chỉ gửi lỗi mới mà quên xóa lỗi đã hết hiệu lực.
+With push diagnostics, `textDocument/publishDiagnostics` normally carries the full current diagnostics for a URI; the client replaces the previous list with the new list. The server must publish a consistent set, avoiding sending only new errors while forgetting to clear resolved ones.
 
-### Version của diagnostic
+### Diagnostic versions
 
-Nếu client/server hỗ trợ trường version trong diagnostic publication, server nên gắn kết quả với document version tương ứng. Kết quả từ version cũ không được ghi đè diagnostics mới hơn.
+If client and server support the `version` field in diagnostic publications, the server should tag results with the corresponding document version. Results from older versions must not overwrite newer diagnostics.
 
 ### Pull diagnostics
 
-Các phiên bản LSP mới có mô hình pull diagnostics, trong đó client yêu cầu kết quả và có thể dùng result ID để biết kết quả có thay đổi hay không. Server có thể tận dụng cached result và trả trạng thái unchanged khi phù hợp. Dù dùng push hay pull, quy tắc version consistency vẫn quan trọng.
+Newer LSP versions offer pull diagnostics, where the client requests results and can pass a `resultId` to check whether anything changed. The server can leverage cached results and respond `unchanged` when appropriate. Whether using push or pull, version consistency rules remain vital.
 
-### Xóa diagnostics khi đóng hoặc sửa file
+### Clearing diagnostics on close or fix
 
-Khi tài liệu đóng hoặc nội dung thay đổi khiến lỗi không còn, server cần làm sạch diagnostic cũ theo giao thức và chính sách client. Nếu không, Problems panel có thể hiển thị lỗi đã lỗi thời.
+When a document closes or edits resolve all errors, the server must clear stale diagnostics per protocol and client policy. Otherwise, the Problems panel will display outdated errors.
 
-## 15. Cập nhật tăng dần các tính năng Language Server
+## 15. Incrementally updating Language Server features
 
-Nhiều tính năng editor cũng cần cập nhật theo snapshot.
+Many editor features also need to track snapshots.
 
-### Document symbols và outline
+### Document symbols and outlines
 
-Khi thêm hoặc xóa declaration, outline cần cập nhật node tương ứng. Node không đổi có thể giữ expansion state nếu identity được bảo toàn. Range phải thuộc document version mới.
+When declarations are added or removed, the outline must update corresponding nodes. Unchanged nodes can preserve UI expansion state if node identity is preserved. Ranges must match the new document version.
 
 ### Folding ranges
 
-Chỉ các block bị ảnh hưởng cần tính lại folding range nếu parser hỗ trợ incremental structure. Range cũ cần được ánh xạ hoặc thay mới.
+Only affected blocks need folding range recomputation if the parser tracks incremental structure. Older ranges must be shifted or replaced.
 
 ### Semantic tokens
 
-Semantic highlighting có thể dùng full response hoặc delta response với `resultId`. Khi một vùng đổi, server có thể tính lại token tương ứng và trả delta nếu protocol/client hỗ trợ. Delta cần áp dụng trên đúng result trước đó.
+Semantic highlighting can use full responses or delta responses via `resultId`. When one region edits, the server can recompute affected tokens and return deltas if supported by protocol/client. Deltas must apply against the exact previous result.
 
 ### Completion
 
-Completion phụ thuộc caret position, token trước/sau, scope và expected type. Sau edit, completion context cũ có thể hết hiệu lực. Cache completion cần gắn với document version và context đủ cụ thể.
+Completion depends on caret position, surrounding tokens, scope, and expected type. After an edit, old completion contexts expire. Completion caches must be keyed by document version and sufficiently specific context.
 
-### Hover và definition
+### Hover and definition
 
-Hover có thể phụ thuộc symbol/type của node tại vị trí. Definition phụ thuộc reference resolution. Thay đổi declaration hoặc import có thể invalidation kết quả ở nhiều file.
+Hover often queries symbol/type information at a position. Definition depends on reference resolution. Modifying a declaration or import can invalidate results across multiple files.
 
-### References và rename
+### References and rename
 
-Reference index cần cập nhật khi symbol hoặc usage thay đổi. Rename phải dựa trên symbol identity và workspace snapshot nhất quán; không nên áp dụng text replacement dựa trên kết quả index cũ.
+The reference index must update when symbols or usages change. Rename must rely on symbol identity and a consistent workspace snapshot; never compute text edits against an outdated index.
 
-## 16. Workspace và thay đổi ngoài tài liệu đang mở
+## 16. Workspace changes outside open documents
 
-Language Server không chỉ nhận edit từ editor. File có thể thay đổi bởi Git checkout, generator, build tool hoặc một process khác.
+A Language Server does not only receive edits from the editor. Files can be modified by Git checkouts, generators, build tools, or external processes.
 
-### File watcher
+### File watchers
 
-Client hoặc server có thể theo dõi thay đổi file trong workspace. Khi file thay đổi ngoài editor, server cần cập nhật snapshot, dependency index và diagnostics liên quan.
+Client or server can watch file changes across the workspace. When files change externally, the server must update snapshots, dependency indexes, and affected diagnostics.
 
-### Open document và file trên đĩa
+### Open documents vs. files on disk
 
-Nếu tài liệu đang mở, nội dung trong editor thường là nguồn mới nhất cho document đó. File watcher báo thay đổi trên đĩa không nên âm thầm ghi đè buffer chưa lưu của người dùng. Server cần phân biệt open-document overlay với filesystem state.
+If a document is open, editor buffer content is normally the latest source of truth for that document. A file watcher reporting disk changes must not silently overwrite the user's unsaved buffer. The server needs an open-document overlay separate from filesystem state.
 
-### Import graph
+### Import graphs
 
-Nếu module được import thay đổi, server xác định consumer nào cần phân tích lại. Nếu file bị xóa hoặc đổi tên, reference resolution và diagnostics của các consumer cần được cập nhật.
+If an imported module changes, the server identifies which consumers need re-analysis. If a file is deleted or renamed, consumer reference resolution and diagnostics must update.
 
 ### Workspace configuration
 
-Thay đổi DSL version, compiler flags, library path hoặc schema registry có thể ảnh hưởng nhiều file. Những thay đổi này cần một dependency/configuration epoch để invalidation có thể được thực hiện rõ ràng.
+Changing DSL versions, compiler flags, library paths, or schema registries can impact many files. Such changes need a dependency/configuration epoch so invalidation runs cleanly.
 
-### Multi-root workspace
+### Multi-root workspaces
 
-Một client có thể mở nhiều workspace folder. Dependency và symbol index cần được phân vùng đúng để cùng URI hoặc tên module không gây nhầm giữa các project.
+A client can open multiple workspace folders. Dependencies and symbol indexes must be partitioned properly so identical URIs or module names do not collide across projects.
 
-## 17. Cập nhật tăng dần và concurrency
+## 17. Incremental updates and concurrency
 
-Language Server xử lý nhiều notification và request bất đồng bộ. Một request có thể bắt đầu trên version cũ và hoàn tất sau khi tài liệu đã đổi.
+Language Servers process notifications and requests asynchronously. A request might start on an old version and finish after the document changed.
 
-### Stale analysis result
+### Stale analysis results
 
-Ví dụ:
+Example:
 
-1. Document ở version 10; server bắt đầu parse và type check.
-2. Client gửi edit, document chuyển version 11.
-3. Server bắt đầu phân tích version 11.
-4. Phân tích version 11 hoàn tất trước.
-5. Phân tích version 10 hoàn tất sau.
+1. Document is at version 10; server begins parsing and type checking.
+2. Client sends an edit; document advances to version 11.
+3. Server begins analyzing version 11.
+4. Version 11 analysis finishes first.
+5. Version 10 analysis finishes later.
 
-Nếu kết quả version 10 được publish sau version 11, diagnostics hoặc outline sẽ lùi về trạng thái cũ.
+If version 10 results are published after version 11, diagnostics or outlines regress to stale state.
 
-### Version gate
+### Version gates
 
-Mỗi tác vụ phân tích nên giữ snapshot version. Trước khi ghi cache hoặc publish kết quả, server kiểm tra version đó còn là version được chấp nhận hay không. Nếu không, kết quả được bỏ qua hoặc chỉ được giữ như cache cho snapshot cũ nếu có ích.
+Every analysis task should carry its snapshot version. Before writing caches or publishing results, the server verifies that the version is still acceptable. If not, discard the result or store it only as a cache for that old snapshot if useful.
 
-### Immutable snapshot
+### Immutable snapshots
 
-Parser và semantic analyzer nên đọc snapshot bất biến. Khi có edit mới, server tạo snapshot mới mà không sửa nội dung đang được tác vụ cũ sử dụng.
+Parsers and semantic analyzers should read immutable snapshots. When a new edit arrives, the server creates a new snapshot without mutating text still used by active tasks.
 
 ### Cancellation
 
-Request LSP có thể bị hủy bằng cancellation notification. Server nên kiểm tra cancellation trong các bước tốn thời gian như parse lớn, symbol search, reference search hoặc dependency traversal. Hủy request không nhất thiết có nghĩa bỏ toàn bộ cache computation nếu kết quả vẫn hữu ích cho version hiện tại.
+LSP requests can be cancelled via cancellation notifications. The server should check cancellation during costly stages such as large parses, symbol searches, reference searches, or dependency traversals. Cancelling a request does not necessarily mean discarding shared computation caches if the result remains valuable for the current version.
 
-### Debouncing và coalescing
+### Debouncing and coalescing
 
-Server có thể gộp nhiều edit nhanh thành một lần phân tích để giảm công việc. Tuy nhiên, document state vẫn phải áp dụng mọi edit theo thứ tự; chỉ phần phân tích có thể được coalesce. Không được bỏ qua text change rồi dùng range của change sau trên snapshot sai.
+The server can coalesce rapid edits into one analysis pass to reduce load. However, document state must still apply every edit in order; only analysis may be coalesced. Never drop a text change and apply a later change's range onto the wrong snapshot.
 
-### Locking và parallelism
+### Locking and parallelism
 
-Có thể phân tích nhiều document độc lập song song, nhưng việc cập nhật state của cùng một document cần được tuần tự hóa hoặc dùng snapshot/version. Shared symbol index cần đồng bộ và tránh deadlock giữa các dependency.
+Independent documents can be analyzed in parallel, while state updates for a single document must be serialized or version-gated. Shared symbol indexes must synchronize cleanly and avoid deadlocks across dependencies.
 
-## 18. Lập lịch phân tích nền
+## 18. Scheduling background analysis
 
-Một Language Server có thể ưu tiên request tương tác trước công việc nền.
+A Language Server can prioritize interactive requests over background work.
 
-### Ưu tiên theo mức độ tương tác
+### Prioritizing by interactivity
 
-Các request completion hoặc hover thường cần phản hồi nhanh. Workspace-wide diagnostics hoặc indexing có thể chạy nền và bị hạ ưu tiên khi người dùng đang gõ.
+Requests like completion or hover need low latency. Workspace-wide diagnostics or indexing can run in the background and yield priority while the user types.
 
 ### Coalescing work
 
-Nếu có nhiều edit liên tiếp, server có thể chỉ chạy một lần semantic analysis cho snapshot mới nhất thay vì phân tích mọi version trung gian. Nhưng nếu một request cụ thể yêu cầu version cũ, server cần xử lý theo semantics của request hoặc hủy nếu client đã cancel.
+With rapid consecutive edits, the server can run a single semantic analysis pass for the latest snapshot instead of analyzing every intermediate version. Yet if a specific request explicitly targets an older version, honor request semantics or cancel if the client cancelled.
 
-### Cancellation của tác vụ lỗi thời
+### Cancelling obsolete tasks
 
-Khi version mới đến, tác vụ phân tích cũ có thể được hủy nếu không còn consumer. Điều này tiết kiệm CPU. Tuy nhiên, task dùng chung cho nhiều request hoặc tạo artifact cache có thể vẫn đáng hoàn tất.
+When a newer version arrives, older analysis tasks with no remaining consumers can be cancelled to save CPU. Tasks shared across requests or populating reusable caches might still be worth completing.
 
 ### Backpressure
 
-Nếu edit đến nhanh hơn tốc độ xử lý, queue có thể tăng. Server cần giới hạn queue, gộp công việc, hủy task lỗi thời hoặc giảm mức phân tích. Không nên để queue không giới hạn làm tăng memory.
+If edits arrive faster than processing keeps up, queues can grow. The server needs bounded queues, coalescing, obsolete-task cancellation, or reduced analysis depth. Never let unbounded queues exhaust memory.
 
-## 19. Incremental update cho symbol index và references
+## 19. Incremental updates for symbol indexes and references
 
-Symbol index cho phép tìm khai báo, references và workspace symbols. Khi một file thay đổi, server có thể cập nhật phần index thuộc file đó.
+The symbol index powers declaration lookups, references, and workspace symbols. When a file changes, the server can update only the index slice belonging to that file.
 
 ### File-level index
 
-Mỗi file có thể lưu danh sách symbol được khai báo, symbol được tham chiếu và dependency metadata. Khi file thay đổi, index file được xây lại hoặc cập nhật theo AST delta.
+Each file can store its declared symbols, referenced symbols, and dependency metadata. When the file changes, its file index is rebuilt or updated via AST deltas.
 
 ### Global index
 
-Global index kết hợp các file index và namespace/import graph. Khi một declaration thay đổi, server cập nhật binding và xác định consumer bị ảnh hưởng.
+The global index merges file indexes with the namespace/import graph. When a declaration changes, the server updates bindings and identifies impacted consumers.
 
 ### Rename
 
-Rename cần xác định mọi reference đến cùng symbol identity. Nếu symbol index chưa đồng bộ với document version hiện tại, server cần cập nhật hoặc từ chối tạo workspace edit dựa trên dữ liệu cũ.
+Rename requires locating every reference sharing a symbol identity. If the symbol index lags behind the current document version, the server must catch up or refuse to generate workspace edits from stale data.
 
-### Duplicate symbol
+### Duplicate symbols
 
-Thêm declaration mới có thể tạo xung đột tên trong scope. Server cần cập nhật diagnostics ở cả declaration mới và các vị trí có thể trở nên ambiguous.
+Adding a new declaration can cause a name collision in scope. The server must refresh diagnostics both on the new declaration and at sites that became ambiguous.
 
 ### Index persistence
 
-Index có thể được lưu trên đĩa để khởi động nhanh. Khi nạp lại, server cần kiểm tra source hash, project configuration và schema version trước khi dùng.
+Indexes can persist to disk for faster startup. When reloading, validate source hashes, project configurations, and schema versions before trusting cached entries.
 
-## 20. Cập nhật tăng dần trong project có dependency graph
+## 20. Incremental updates in projects with dependency graphs
 
-Một DSL nhiều module thường có dependency graph. Incremental analysis có thể dùng graph để tính tập module bị ảnh hưởng.
+A multi-module DSL typically forms a dependency graph. Incremental analysis uses this graph to compute the impacted module set.
 
-Ví dụ:
+Example:
 
 ~~~text
 OrderWorkflow -> OrderModel
@@ -550,200 +550,200 @@ ApprovalPolicy -> CustomerModel
 ApprovalPolicy -> RoleSchema
 ~~~
 
-Nếu `RoleSchema` thay đổi, `ApprovalPolicy` có thể cần phân tích lại; `OrderWorkflow` có thể cũng bị ảnh hưởng qua dependency gián tiếp.
+If `RoleSchema` changes, `ApprovalPolicy` may need re-analysis; `OrderWorkflow` may also be impacted transitively.
 
-### Direct và transitive dependency
+### Direct and transitive dependencies
 
-Server cần xác định dependency trực tiếp và gián tiếp. Nếu một module chỉ phụ thuộc public interface, thay đổi implementation không nhất thiết invalidation mọi consumer. Nếu compiler inline hoặc đọc implementation, fingerprint cần phản ánh điều đó.
+The server must track both direct and transitive dependencies. If a module depends solely on a public interface, implementation-only changes do not necessarily invalidate every consumer. If the compiler inlines or inspects implementations, fingerprints must reflect that.
 
 ### Topological order
 
-Với graph không chu kỳ, có thể phân tích dependency trước consumer theo thứ tự topo. Nếu graph có cycle, compiler cần semantics module cycle riêng hoặc báo lỗi. Không nên dùng thứ tự filesystem scan làm thứ tự dependency.
+For acyclic graphs, dependencies can be analyzed before consumers in topological order. If cycles exist, the compiler needs explicit cyclic module semantics or error reporting. Never rely on filesystem scan order as dependency order.
 
-### SCC và dependency cycle
+### SCCs and dependency cycles
 
-Strongly connected components có thể xác định nhóm module liên thông mạnh. Một nhóm có cycle có thể cần được phân tích như một unit hoặc bị từ chối tùy đặc tả DSL.
+Strongly connected components identify tightly coupled module groups. A cyclic group may need to be analyzed as a unit or rejected depending on DSL specification.
 
-### Fan-out lớn
+### High fan-out
 
-Một interface phổ biến có thể được hàng trăm module phụ thuộc. Khi thay đổi, invalidation có thể rất rộng. Server cần giới hạn và lập lịch công việc nền, đồng thời vẫn bảo đảm kết quả cuối cùng nhất quán.
+Hundreds of modules may depend on a single popular interface. Changing it triggers broad invalidation. The server must throttle and schedule background work while guaranteeing eventual consistency.
 
-## 21. Cập nhật tăng dần và cấu trúc syntax tree
+## 21. Incremental updates and syntax tree structure
 
-Incremental syntax tree cần giữ identity của node không đổi khi có thể, vì nhiều tính năng editor phụ thuộc node identity.
+An incremental syntax tree should preserve identities of unchanged nodes whenever possible, as many editor features rely on node identity.
 
 ### Structural sharing
 
-Immutable tree có thể chia sẻ subtree giữa snapshot cũ và mới. Chỉ node ở đường từ vùng edit đến root cần được tạo lại nếu cấu trúc xung quanh không đổi.
+Immutable trees can share unchanged subtrees between old and new snapshots. Only nodes along the path from the edited region to the root need reallocation if surrounding structure stays intact.
 
 ### Node identity
 
-Node identity có thể dựa trên object identity trong snapshot, stable syntax ID hoặc structural matching. Dùng offset làm ID không ổn định vì edit trước node làm offset thay đổi.
+Node identity can rely on object identity within a snapshot, stable syntax IDs, or structural matching. Raw offsets make poor identities because earlier edits shift offsets.
 
-### Green/red tree
+### Green/red trees
 
-Một số kiến trúc syntax tree dùng green node bất biến, không lưu absolute position, và red node cung cấp parent/position theo ngữ cảnh. Cách này hỗ trợ chia sẻ node giữa snapshot và tránh lưu lại offset tuyệt đối cho mọi node.
+Some syntax tree architectures use immutable green nodes (storing widths without absolute positions) paired with red nodes providing contextual parents and absolute offsets. This maximizes sharing across snapshots and avoids rewriting absolute offsets throughout unchanged subtrees.
 
 ### Reuse criteria
 
-Subtree chỉ được tái sử dụng khi token sequence, parser context và các điều kiện cấu trúc liên quan vẫn phù hợp. Reuse dựa trên text giống nhau đơn thuần có thể sai nếu subtree nằm trong scope hoặc grammar context khác.
+Subtrees can be reused only when token sequences, parser contexts, and structural invariants match. Reusing based on matching text alone can produce wrong trees if the subtree sits in a different scope or grammar context.
 
-## 22. Cập nhật tăng dần và diagnostics theo dependency
+## 22. Incremental updates and dependency-driven diagnostics
 
-Một diagnostic có thể phụ thuộc vào nhiều node hoặc file. Ví dụ lỗi unresolved reference nằm trong file A nhưng nguyên nhân có thể do import hoặc declaration ở file B.
+A diagnostic can depend on multiple nodes or files. For example, an unresolved reference error lives in file A while its cause lies in an import or declaration in file B.
 
 ### Diagnostic ownership
 
-Mỗi diagnostic cần URI và range của nguồn chính, code, severity và message. Nếu lỗi có related information, server có thể chỉ ra declaration hoặc vị trí liên quan ở file khác.
+Each diagnostic needs a primary source URI and range, code, severity, and message. If related information applies, link to declarations or sites in other files.
 
-### Invalidation theo nguồn
+### Source-based invalidation
 
-Khi file A thay đổi, xóa diagnostics cũ của A rồi tạo lại diagnostics mới từ snapshot phù hợp. Khi file B thay đổi, diagnostics ở A có thể cũng cần cập nhật nếu reference trong A phụ thuộc vào B.
+When file A changes, clear A's old diagnostics and regenerate them from the current snapshot. When file B changes, A's diagnostics must also update if references in A depend on B.
 
 ### Diagnostic deduplication
 
-Nhiều pass có thể phát cùng một lỗi. Server có thể chuẩn hóa key theo code, source, range, symbol và message arguments để tránh duplicate, nhưng không nên gộp hai lỗi khác nguyên nhân chỉ vì range giống nhau.
+Multiple passes might emit the same error. The server can normalize keys by code, source, range, symbol, and message arguments to remove duplicates, without collapsing distinct causes that happen to share a range.
 
 ### Diagnostic stability
 
-Khi lỗi vẫn còn sau edit nhỏ, UI có thể giữ node hoặc marker nếu diagnostic identity được nhận diện. Tuy nhiên, range và version vẫn phải cập nhật; không nên giữ marker cũ bằng cách giả định offset không đổi.
+When an error persists across minor edits, the UI can preserve markers or tree expansion if diagnostic identity is tracked. Nonetheless, ranges and versions must still update; never retain old markers by assuming offsets never moved.
 
-## 23. Cập nhật tăng dần và semantic tokens
+## 23. Incremental updates and semantic tokens
 
-Semantic tokens cung cấp thông tin tô màu dựa trên ngữ nghĩa, chẳng hạn phân biệt property, type, function, enum member hoặc variable. LSP hỗ trợ full và delta semantic tokens trong các client/server có capability tương ứng.
+Semantic tokens drive semantic highlighting, distinguishing properties, types, functions, enum members, or variables. LSP supports full and delta semantic tokens for capable clients/servers.
 
 ### Full semantic tokens
 
-Server trả toàn bộ token data cho document. Đây là cách đơn giản nhưng có thể tốn băng thông với tài liệu lớn.
+The server returns all token data for the document. Simple, though potentially heavy on bandwidth for large documents.
 
 ### Delta semantic tokens
 
-Server có thể trả các edit trên token data trước đó, gắn với `resultId`. Client áp dụng delta lên kết quả tương ứng. Nếu result ID không còn phù hợp, cần yêu cầu hoặc trả full result theo giao thức.
+The server can send edits over previous token data keyed by `resultId`. The client applies the delta to the prior result. If the `resultId` no longer matches, request or return a full result per protocol.
 
-### Token index khác text offset
+### Token indices differ from text offsets
 
-Semantic token response thường mã hóa line, character, length, token type và modifiers theo dạng số delta. Việc tạo delta cần dựa trên đúng token sequence trước đó và document version.
+Semantic token responses normally encode relative delta line, delta character, length, token type, and modifiers. Computing deltas requires referencing the exact previous token sequence and document version.
 
 ### Invalidation
 
-Thay đổi identifier có thể làm semantic token của một vùng thay đổi; đổi declaration type có thể ảnh hưởng token của references ở file khác. Dependency graph và semantic index giúp xác định phạm vi cập nhật.
+Editing an identifier alters semantic tokens locally; changing a declaration's type can alter token classifications on references in other files. Dependency graphs and semantic indexes determine the update scope.
 
-## 24. Cập nhật tăng dần cho completion và hover
+## 24. Incremental updates for completion and hover
 
-Completion và hover thường được yêu cầu tại vị trí caret hiện tại, vì vậy cần dùng snapshot mới nhất có thể.
+Completion and hover are normally requested at the current caret position and therefore need the freshest possible snapshot.
 
 ### Completion context
 
-Completion có thể phụ thuộc:
+Completion can depend on:
 
-- Token trước caret.
-- Syntax node hiện tại.
-- Scope và symbol table.
+- Tokens before the caret.
+- Enclosing syntax node.
+- Scope and symbol table.
 - Expected type.
-- Imported module.
-- Trigger character và completion mode.
+- Imported modules.
+- Trigger character and completion mode.
 
-Cache completion nên gắn với version hoặc fingerprint của các yếu tố này. Nếu người dùng đổi import hoặc khai báo, danh sách gợi ý có thể thay đổi dù vị trí caret không đổi.
+Completion caches should be keyed by version or a fingerprint of these inputs. Editing an import or declaration can alter suggestions even when the caret did not move.
 
 ### Hover
 
-Hover thường tra symbol hoặc type của expression tại position. Nếu semantic analysis của version mới chưa hoàn tất, server có thể dùng kết quả gần nhất nhưng cần biết nó thuộc version nào. Với dữ liệu không còn phù hợp, có thể trả kết quả rỗng hoặc chờ một khoảng ngắn tùy chính sách.
+Hover typically looks up the symbol or type of the expression at a position. If semantic analysis for a newer version is still running, the server can serve the latest available result while knowing its version, or return empty/wait briefly per policy when stale data is unsafe.
 
 ### Request position
 
-Position trong request được tính trên snapshot client đang gửi. Server phải dùng đúng document version hoặc snapshot tương ứng; không thể áp position mới lên buffer cũ một cách tùy tiện.
+Request positions are evaluated against the snapshot sent by the client. The server must use the matching document version/snapshot; never apply a new position blindly onto an old buffer.
 
-## 25. Cập nhật tăng dần cho rename và code actions
+## 25. Incremental updates for rename and code actions
 
-Rename và code action có thể tạo thay đổi trên một hoặc nhiều file. Chúng cần semantic information nhất quán.
+Rename and code actions can emit edits across one or multiple files. They require consistent semantic information.
 
 ### Rename
 
-Rename xác định symbol tại vị trí, tìm references và tạo `WorkspaceEdit`. Nếu reference index thuộc version cũ, kết quả có thể bỏ sót hoặc thay nhầm occurrence. Cần cập nhật index hoặc kiểm tra document version trước khi trả edit.
+Rename resolves the symbol at the position, finds all references, and builds a `WorkspaceEdit`. If the reference index lags behind the current version, edits may miss or mis-target occurrences. Update the index or validate document versions before emitting edits.
 
-### Code action
+### Code actions
 
-Code action có thể được yêu cầu dựa trên diagnostics trước đó. Server nên xác định diagnostic còn phù hợp với document snapshot hiện tại không. Edit được trả về cần có range chính xác và có thể dùng version/documentChanges để bảo vệ trước thay đổi đồng thời theo khả năng giao thức.
+Code actions can be requested from prior diagnostics. The server must verify whether the diagnostic still applies to the current document snapshot. Returned edits need exact ranges and can use versioned `documentChanges` to guard against concurrent edits where supported by the protocol.
 
-### Resolve code action
+### Resolving code actions
 
-Một code action có thể được trả ban đầu ở dạng nhẹ rồi resolve thêm khi người dùng chọn. Khi resolve, server cần xác minh document và dependency state chưa làm action trở nên lỗi thời.
+A code action can be returned initially in lightweight form and resolved further upon user selection. During resolution, verify that document and dependency states have not invalidated the action.
 
-### Multi-file edit
+### Multi-file edits
 
-Một rename có thể cập nhật nhiều file. Nếu một file thay đổi sau khi server tính workspace edit, client hoặc server cần phát hiện xung đột theo version. Không nên áp dụng range cũ trên file mới.
+A rename can touch multiple files. If a file changes after the server computed the workspace edit, client or server must detect the conflict via versions. Never apply stale ranges onto newer files.
 
-## 26. File watcher và external change
+## 26. File watchers and external changes
 
-Language Server có thể nhận thay đổi ngoài luồng editor, ví dụ generator ghi file, Git checkout hoặc người dùng chỉnh sửa file bằng công cụ khác.
+A Language Server can receive edits outside the editor, such as generators writing files, Git checkouts, or edits made in another tool.
 
-### Đồng bộ filesystem
+### Filesystem synchronization
 
-File watcher notification thường báo URI và loại thay đổi, nhưng không nhất thiết cung cấp nội dung mới. Server có thể đọc lại file, cập nhật source snapshot và chạy incremental analysis dựa trên diff giữa nội dung cũ/mới nếu có thể.
+File watcher notifications typically carry URIs and change kinds without supplying new content. The server can re-read the file, update its source snapshot, and run incremental analysis using a diff between old and new content if feasible.
 
-### File đang mở
+### Open files
 
-Nếu document đang mở và có unsaved edits, buffer của client thường phải được ưu tiên. File watcher không được ghi đè trạng thái chưa lưu. Server cần theo dõi overlay cho open documents.
+If a document is open with unsaved edits, the client's buffer normally takes precedence. File watchers must not overwrite unsaved state. The server should maintain an overlay for open documents.
 
-### Rename và delete file
+### File renames and deletions
 
-Khi file bị rename hoặc delete, server cần cập nhật URI mapping, import graph, symbol index và diagnostics. Nếu một module được tham chiếu qua relative path, các consumer có thể cần resolve lại.
+When a file is renamed or deleted, update URI mappings, import graphs, symbol indexes, and diagnostics. If modules are referenced via relative paths, consumers may need re-resolution.
 
-### Configuration change
+### Configuration changes
 
-Thay đổi compiler options hoặc language version có thể làm invalidation rộng hơn một edit text. Cần có notification hoặc reload mechanism để server biết configuration epoch đã thay đổi.
+Modifying compiler options or language versions can trigger broader invalidation than a single text edit. Provide notifications or reload mechanisms so the server knows the configuration epoch advanced.
 
-## 27. Error recovery khi nhận edit không hợp lệ
+## 27. Error recovery when receiving invalid edits
 
-Một edit có thể không áp dụng được nếu server và client mất đồng bộ, range vượt document bounds hoặc encoding conversion sai.
+An edit can fail to apply if server and client drift out of sync, ranges exceed document bounds, or encoding conversions fail.
 
-### Kiểm tra range
+### Validating ranges
 
-Server cần xác nhận start/end hợp lệ trong snapshot hiện tại và start không sau end. Nếu range vượt bounds, không được tự cắt range một cách âm thầm vì có thể tạo nội dung khác client.
+Verify start/end are valid in the current snapshot and start does not follow end. If a range exceeds bounds, never clamp silently, as that produces content diverging from the client.
 
-### Version mismatch
+### Version mismatches
 
-Nếu version hoặc thứ tự notification không phù hợp, server cần phát hiện trạng thái out-of-sync và phục hồi theo chính sách. Có thể cần client gửi full content hoặc đóng/mở lại document.
+When versions or notification ordering break, detect the out-of-sync state and recover per policy. You may need the client to send full text or close/reopen the document.
 
 ### Atomic application
 
-Một notification có nhiều changes. Nếu change giữa chừng lỗi, server không nên để snapshot ở trạng thái nửa áp dụng mà client không biết. Có thể áp dụng trên bản sao tạm rồi commit toàn bộ khi thành công, hoặc đánh dấu document invalid và yêu cầu resync.
+A single notification can carry multiple changes. If a middle change fails, never leave the snapshot partially updated without the client knowing. Apply onto a temporary copy and commit atomically on success, or mark the document invalid and request resync.
 
 ### Logging
 
-Log nên có URI, version, range và loại lỗi đồng bộ. Tránh ghi toàn bộ nội dung tài liệu vào log mặc định vì có thể chứa dữ liệu nhạy cảm.
+Logs should record URI, version, range, and sync error category. Avoid logging full document text by default, as it may contain sensitive data.
 
-## 28. Chiến lược kiến trúc: từ đơn giản đến tăng dần
+## 28. Architectural progression: from simple to incremental
 
-Không cần xây dựng một incremental compiler hoàn chỉnh ngay từ đầu. Có thể phát triển theo từng lớp, giữ correctness trước rồi tối ưu nơi có số liệu.
+You do not need a complete incremental compiler on day one. Evolve layer by layer, prioritizing correctness first and optimizing where measurements justify it.
 
-### Giai đoạn 1: Full document sync và full parse
+### Phase 1: Full document sync and full parse
 
-Triển khai đúng lifecycle LSP, document version, source manager và parser chịu được tài liệu lỗi. Đây là nền tảng để có kết quả đúng.
+Implement LSP lifecycle, document versioning, source manager, and error-tolerant parsing cleanly. This establishes correctness.
 
-### Giai đoạn 2: Incremental text sync
+### Phase 2: Incremental text sync
 
-Thương lượng `Incremental`, áp dụng content changes theo thứ tự, quản lý line index và snapshot. Có kiểm thử đối chiếu buffer server với nội dung client.
+Negotiate `Incremental`, apply content changes sequentially, manage line indexes and snapshots. Add tests comparing server buffers against client content.
 
-### Giai đoạn 3: Incremental lexing/parsing
+### Phase 3: Incremental lexing/parsing
 
-Thêm lexer checkpoint, token cache, syntax tree immutable và cơ chế reparse vùng ảnh hưởng. So sánh cây incremental với kết quả full parse để xác nhận tương đương.
+Add lexer checkpoints, token caches, immutable syntax trees, and regional re-parsing. Compare incremental trees against full parses to verify equivalence.
 
-### Giai đoạn 4: Incremental semantic analysis
+### Phase 4: Incremental semantic analysis
 
-Xây dependency graph theo module/symbol, invalidation semantic cache và cập nhật diagnostics liên quan.
+Build module/symbol dependency graphs, invalidate semantic caches, and update impacted diagnostics.
 
-### Giai đoạn 5: Incremental editor features
+### Phase 5: Incremental editor features
 
-Thêm outline reconciliation, folding update, semantic token delta, symbol index update và completion cache theo version.
+Add outline reconciliation, folding updates, semantic token deltas, symbol index updates, and versioned completion caches.
 
-### Giai đoạn 6: Scheduling và observability
+### Phase 6: Scheduling and observability
 
-Thêm cancellation, coalescing, backpressure, priority queue và metrics để điều chỉnh theo workload thực tế.
+Add cancellation, coalescing, backpressure, priority queues, and metrics to tune against real workloads.
 
-## 29. Ví dụ xử lý một thay đổi từ đầu đến cuối
+## 29. End-to-end example of handling a change
 
-Giả sử tài liệu ban đầu:
+Suppose the initial document is:
 
 ~~~text
 entity Order {
@@ -756,185 +756,185 @@ policy Approval {
 }
 ~~~
 
-Người dùng đổi `Money` thành `Decimal`.
+The user changes `Money` to `Decimal`.
 
-Một luồng cập nhật tăng dần có thể là:
+An incremental update flow looks like:
 
-1. Client gửi `didChange` với version mới và range bao trùm `Money`.
-2. Server kiểm tra version, chuyển range sang offset theo encoding đã thương lượng.
-3. Text buffer tạo snapshot mới và cập nhật line index.
-4. Lexer restart tại checkpoint trước edit, quét token mới và tìm điểm hội tụ.
-5. Parser reparse khai báo `Order` hoặc field `total`, giữ subtree không đổi.
-6. Semantic analyzer cập nhật type của `Order.total`.
-7. Dependency graph cho biết `Approval` tham chiếu `Order.total`; biểu thức và diagnostics liên quan được tính lại.
-8. Outline node `Order` được cập nhật detail của field `total` nếu UI hiển thị type.
-9. Semantic tokens và diagnostics được cập nhật theo version mới.
-10. Server chỉ publish kết quả nếu version vẫn là version hiện hành được chấp nhận.
+1. Client sends `didChange` with a new version and range covering `Money`.
+2. Server checks the version and converts the range to offsets per negotiated encoding.
+3. Text buffer produces a new snapshot and updates the line index.
+4. Lexer restarts at a checkpoint before the edit, scans new tokens, and finds a convergence point.
+5. Parser re-parses the `Order` declaration or `total` field, sharing unchanged subtrees.
+6. Semantic analyzer updates the type of `Order.total`.
+7. Dependency graph notes `Approval` references `Order.total`; related expressions and diagnostics are recomputed.
+8. Outline node `Order` updates the `total` field's detail if the UI displays types.
+9. Semantic tokens and diagnostics update for the new version.
+10. Server publishes results only if the version remains the accepted current version.
 
-Nếu type `Money` vẫn tồn tại ở nơi khác, các module không phụ thuộc vào `Order.total` không cần bị phân tích lại. Nếu đổi type làm public interface của `Order` thay đổi, consumer phụ thuộc interface có thể cần semantic update.
+If type `Money` still exists elsewhere, modules not depending on `Order.total` do not need re-analysis. If the type change alters `Order`'s public interface, dependent consumers may need semantic updates.
 
-## 30. Kiểm thử tính tương đương giữa incremental và full analysis
+## 30. Testing equivalence between incremental and full analysis
 
-Một cách quan trọng để xác nhận incremental processing là so sánh kết quả với phân tích toàn phần trên cùng nội dung.
+A crucial way to validate incremental processing is comparing its results against full analysis on identical content.
 
 ### Differential testing
 
-Với mỗi chuỗi edit:
+For any sequence of edits:
 
-1. Áp dụng edit vào snapshot incremental.
-2. Lấy kết quả token/AST/semantic từ pipeline incremental.
-3. Chạy full lexer/parser/semantic analysis trên toàn bộ nội dung mới.
-4. Chuẩn hóa các kết quả cần so sánh.
-5. Xác nhận chúng tương đương về semantics, diagnostics và source ranges theo hợp đồng.
+1. Apply edits to the incremental snapshot.
+2. Collect tokens/AST/semantics from the incremental pipeline.
+3. Run full lexing/parsing/semantic analysis on the complete new text.
+4. Normalize comparable outputs.
+5. Verify they match in semantics, diagnostics, and source ranges per contract.
 
-Không nhất thiết mọi node ID hoặc cache metadata phải giống nhau. Cần so sánh những kết quả quan sát được mà consumer dựa vào.
+Internal node IDs or cache metadata do not necessarily have to be identical. Compare all observable outputs consumers rely upon.
 
 ### Property-based edit sequences
 
-Sinh chuỗi insert, delete, replace ngẫu nhiên với Unicode, newline, comment, string và cấu trúc lồng. Sau mỗi bước, xác nhận snapshot server khớp nội dung kỳ vọng và incremental result tương đương full result.
+Generate random insert, delete, and replace sequences with Unicode, newlines, comments, strings, and nested constructs. After every step, verify the server snapshot matches expected text and incremental results match full results.
 
-### Test version race
+### Version race tests
 
-Cho phân tích version cũ chạy chậm hơn version mới. Xác nhận kết quả cũ không ghi đè diagnostics, outline hoặc semantic tokens mới.
+Make older-version analysis run slower than a newer version. Confirm stale results never overwrite newer diagnostics, outlines, or semantic tokens.
 
-### Test resynchronization
+### Resynchronization tests
 
-Giả lập range không hợp lệ hoặc bỏ lỡ notification. Xác nhận server phát hiện mất đồng bộ và phục hồi theo chính sách, không tiếp tục phân tích một buffer sai.
+Simulate invalid ranges or dropped notifications. Verify the server detects desynchronization and recovers per policy rather than analyzing corrupted buffers.
 
-## 31. Những trường hợp biên cần kiểm thử
+## 31. Edge cases to test
 
-Các trường hợp sau thường làm lộ lỗi incremental:
+These edge cases frequently expose incremental bugs:
 
-- Chèn dấu mở comment ở đầu file làm thay đổi tokenization của nhiều dòng.
-- Xóa dấu đóng string hoặc dấu ngoặc làm parser state thay đổi đến EOF.
-- Đổi newline LF thành CRLF hoặc ngược lại.
-- Chèn ký tự ngoài BMP trước range đang được tham chiếu.
-- Sửa identifier thành keyword hoặc ngược lại.
-- Thêm import làm một tên từ unresolved thành resolved hoặc ambiguous.
-- Xóa declaration được nhiều file tham chiếu.
-- Đổi public type khiến consumer bị ảnh hưởng.
-- Sửa file trên đĩa trong khi buffer editor còn unsaved changes.
-- Đóng document khi tác vụ phân tích vẫn đang chạy.
-- Nhận nhiều changes trong cùng notification.
-- Nhận notification mới khi parse cũ chưa hoàn tất.
-- Hủy request trong lúc semantic analysis đang duyệt dependency graph.
-- Thay đổi configuration hoặc language version khi workspace đang mở.
+- Inserting a comment opener at the top of a file, altering tokenization across many lines.
+- Deleting a closing quote or brace, shifting parser state through EOF.
+- Switching newlines between LF and CRLF.
+- Inserting non-BMP characters before an actively referenced range.
+- Editing an identifier into a keyword or vice versa.
+- Adding an import that turns a name from unresolved to resolved or ambiguous.
+- Deleting a declaration referenced by multiple files.
+- Changing a public type impacting consumers.
+- Modifying a file on disk while the editor buffer holds unsaved changes.
+- Closing a document while analysis is still running.
+- Receiving multiple changes in one notification.
+- Receiving a new notification before an earlier parse completes.
+- Cancelling a request while semantic analysis traverses the dependency graph.
+- Changing configuration or language version while a workspace is open.
 
-## 32. Đo lường hiệu năng cập nhật tăng dần
+## 32. Measuring incremental update performance
 
-Không nên chỉ đo thời gian parse. Cần quan sát toàn bộ đường đi từ notification đến kết quả hiển thị.
+Do not measure parse duration alone. Observe the entire path from notification receipt to rendered output.
 
-Các chỉ số có thể theo dõi:
+Metrics to track:
 
-- Kích thước byte của change so với toàn document.
-- Thời gian áp dụng text edit.
-- Thời gian cập nhật line index và offset mapping.
-- Số token được lex lại và số token được reuse.
-- Số node parser được tạo lại và số subtree được reuse.
-- Số module/symbol bị invalidated.
-- Thời gian semantic analysis.
-- Thời gian đến diagnostic đầu tiên và diagnostic hoàn chỉnh.
-- Số request bị cancel hoặc stale.
-- Queue depth và thời gian chờ scheduler.
-- CPU, memory allocation và garbage collection.
+- Edit byte size relative to total document size.
+- Time to apply text edits.
+- Time to update line index and offset mappings.
+- Tokens re-lexed vs. tokens reused.
+- Parser nodes recreated vs. subtrees reused.
+- Modules/symbols invalidated.
+- Semantic analysis duration.
+- Time to first diagnostic and complete diagnostics.
+- Requests cancelled or stale.
+- Queue depth and scheduler wait time.
+- CPU, memory allocations, and garbage collection.
 
-### Latency theo percentile
+### Percentile latency
 
-Nên đo median, p95 và p99 thay vì chỉ average. Một số edit lớn hoặc dependency fan-out cao có thể tạo đuôi latency dài dù trung bình vẫn thấp.
+Track median, p95, and p99 instead of averages alone. Large edits or high dependency fan-out can create long latency tails even when averages look low.
 
 ### Work avoided
 
-Đếm số token, node, module hoặc query không phải tính lại giúp xác định incremental strategy có thực sự giảm công việc. Một parser có thể báo latency tốt trên file nhỏ nhưng vẫn reparse toàn bộ file ở mọi edit.
+Counting tokens, nodes, modules, or queries skipped verifies whether the incremental strategy truly reduces work. A parser can look fast on small files while still re-parsing the entire file on every edit.
 
-### Correctness trước throughput
+### Correctness before throughput
 
-Nếu tăng tốc bằng cách bỏ qua dependency hoặc giữ diagnostics cũ, số liệu latency đẹp nhưng server không còn đúng. Cần theo dõi stale result và differential test song song với metrics hiệu năng.
+Speeding up by skipping dependencies or keeping stale diagnostics makes latency look good while breaking correctness. Track stale results and run differential tests alongside performance benchmarks.
 
-## 33. Những lỗi thiết kế thường gặp
+## 33. Common design pitfalls
 
-**Chỉ bật incremental sync nhưng vẫn parse toàn bộ.** Băng thông giảm nhưng CPU và latency phân tích không thay đổi đáng kể. Cần phân biệt document synchronization với incremental analysis.
+**Enabling incremental sync while still re-parsing everything.** Bandwidth drops, but CPU and analysis latency barely change. Distinguish document synchronization from incremental analysis.
 
-**Áp dụng nhiều change trên cùng snapshot ban đầu.** LSP content changes được áp dụng theo thứ tự; range của change sau có thể phụ thuộc kết quả change trước.
+**Applying multiple changes against the same initial snapshot.** LSP content changes apply sequentially; later ranges depend on earlier changes.
 
-**Bỏ qua document version.** Kết quả parse cũ có thể ghi đè diagnostics hoặc outline mới.
+**Ignoring document versions.** Stale parse outputs can overwrite newer diagnostics or outlines.
 
-**Dùng mutable buffer chung cho parser.** Parser có thể đọc nội dung không nhất quán khi edit xảy ra đồng thời.
+**Sharing a mutable buffer with the parser.** The parser can read inconsistent text under concurrent edits.
 
-**Tính offset bằng đơn vị sai.** UTF-8 byte, UTF-16 code unit và code point khác nhau; Unicode có thể làm range lệch.
+**Computing offsets in the wrong unit.** UTF-8 bytes, UTF-16 code units, and code points differ; Unicode causes range drift.
 
-**Restart lexer tại vị trí không an toàn.** String, comment, interpolation và indentation có thể làm lexical state lan qua nhiều dòng.
+**Restarting the lexer at unsafe boundaries.** Strings, comments, interpolation, and indentation carry lexical state across lines.
 
-**Tái sử dụng token chỉ dựa trên text.** Cần so sánh lexical state và parser context ở ranh giới hội tụ.
+**Reusing tokens by text equality alone.** You must check lexical state and parser context at convergence boundaries.
 
-**Chỉ reparse node nhỏ nhất mà không mở rộng khi cần.** Thay đổi delimiter hoặc grammar context có thể ảnh hưởng ancestor và sibling.
+**Re-parsing only the smallest node without widening when needed.** Changing delimiters or grammar context can affect ancestors and siblings.
 
-**Không theo dõi dependency semantic.** Đổi declaration ở một file nhưng không cập nhật diagnostics và type ở consumer khác.
+**Neglecting semantic dependency tracking.** Editing a declaration in one file leaves stale diagnostics and types in consumers.
 
-**Không xóa diagnostic cũ.** Lỗi đã sửa vẫn tồn tại trong Problems panel.
+**Forgetting to clear old diagnostics.** Fixed errors linger in the Problems panel.
 
-**Debounce bằng cách bỏ edit.** Có thể coalesce phân tích, nhưng phải áp dụng mọi text change theo đúng thứ tự để buffer không lệch client.
+**Debouncing by dropping edits.** Analysis may coalesce, yet every text change must still apply in order so buffers never drift from the client.
 
-**Không có backpressure.** Queue phân tích tăng vô hạn khi người dùng gõ nhanh hoặc workspace lớn.
+**No backpressure.** Analysis queues grow unbounded during rapid typing or in large workspaces.
 
-**Không phân biệt open buffer với file trên đĩa.** File watcher có thể ghi đè hoặc làm mất nội dung chưa lưu.
+**Failing to separate open buffers from files on disk.** File watchers can overwrite or discard unsaved edits.
 
-**Không kiểm thử Unicode và edit sequence.** Test chỉ dùng ASCII và một edit đơn giản không phát hiện nhiều lỗi range.
+**Skipping Unicode and edit-sequence tests.** ASCII-only single-edit tests miss many range bugs.
 
-## 34. Quy trình triển khai cập nhật tăng dần trong Language Server
+## 34. Workflow for implementing incremental updates in a Language Server
 
-Một quy trình thực tế có thể gồm:
+A practical roadmap includes:
 
-1. **Định nghĩa document lifecycle:** open, change, save, close và quyền sở hữu snapshot.
-2. **Thương lượng sync capability:** chọn None, Full hoặc Incremental theo khả năng server/client.
-3. **Chuẩn hóa position encoding:** xử lý line/character, UTF-16 mặc định và encoding được thương lượng.
-4. **Xây document store:** URI, version, immutable snapshot, line index và trạng thái đồng bộ.
-5. **Áp dụng edit tuần tự:** xác thực range, version và atomicity của notification.
-6. **Thêm incremental lexer:** checkpoint, lexical state, restart và convergence.
-7. **Thêm incremental parser:** reparse region, immutable subtree và error recovery.
-8. **Xây semantic dependency graph:** file, scope, symbol, type, schema và import.
-9. **Thiết kế invalidation/cache:** gắn version và dependency fingerprint cho từng kết quả.
-10. **Cập nhật diagnostics và editor features:** outline, folding, semantic tokens, completion và references.
-11. **Quản lý tác vụ bất đồng bộ:** cancellation, version gate, coalescing, priority và backpressure.
-12. **Đồng bộ workspace:** file watcher, configuration, multi-root và dependency changes.
-13. **Kiểm thử tương đương:** differential, property-based, Unicode, version race và resync.
-14. **Đo hiệu năng:** latency, work avoided, memory, queue và stale result.
+1. **Define document lifecycle:** open, change, save, close, and snapshot ownership.
+2. **Negotiate sync capabilities:** pick `None`, `Full`, or `Incremental` per server/client support.
+3. **Standardize position encoding:** handle line/character, default UTF-16, and negotiated encodings.
+4. **Build document store:** URI, version, immutable snapshots, line index, and sync state.
+5. **Apply edits sequentially:** validate ranges, versions, and notification atomicity.
+6. **Add incremental lexer:** checkpoints, lexical state, restarts, and convergence.
+7. **Add incremental parser:** regional re-parsing, immutable subtrees, and error recovery.
+8. **Build semantic dependency graph:** files, scopes, symbols, types, schemas, and imports.
+9. **Design invalidation/caching:** tag every result with version and dependency fingerprints.
+10. **Update diagnostics and editor features:** outlines, folding, semantic tokens, completion, and references.
+11. **Manage async work:** cancellation, version gates, coalescing, priorities, and backpressure.
+12. **Synchronize workspace:** file watchers, open-buffer overlays, configuration, and multi-root support.
+13. **Test equivalence:** differential, property-based edits, Unicode, version races, and resync.
+14. **Measure performance:** latency percentiles, work avoided, queues, memory, and stale results.
 
-## 35. Checklist cho một cơ chế incremental mới
+## 35. Checklist for a new incremental mechanism
 
-Khi thêm một tầng cập nhật tăng dần, cần trả lời:
+When adding an incremental layer, answer:
 
-- Trạng thái cũ nào được tái sử dụng?
-- Đầu vào và version của trạng thái đó là gì?
-- Edit có thể ảnh hưởng phạm vi nào?
-- Có dependency tĩnh hoặc động nào cần theo dõi không?
-- Điểm restart an toàn nằm ở đâu?
-- Điều kiện convergence hoặc reuse là gì?
-- Source range được ánh xạ sang snapshot mới ra sao?
-- Nếu không thể xác định phạm vi ảnh hưởng, fallback full recompute thế nào?
-- Tác vụ cũ có thể bị cancel không?
-- Kết quả có được kiểm tra version trước khi publish không?
-- Cache được invalidated khi dependency nào thay đổi?
-- Diagnostics cũ được thay thế hoặc xóa ra sao?
-- Có xử lý Unicode, newline, nhiều edit và document chưa hoàn chỉnh không?
-- Có backpressure và giới hạn bộ nhớ không?
-- Có differential test đối chiếu với full computation không?
-- Metrics nào cho thấy công việc thực sự được giảm?
+- Which prior state is reused?
+- What are the inputs and version of that state?
+- What scope can an edit impact?
+- Are there static or dynamic dependencies to track?
+- Where are the safe restart points?
+- What are the convergence or reuse criteria?
+- How are source ranges mapped onto new snapshots?
+- When impact scope cannot be determined, how does fallback to full recomputation work?
+- Can stale tasks be cancelled?
+- Are results checked against versions before publishing?
+- Which dependency changes invalidate caches?
+- How are stale diagnostics replaced or cleared?
+- Are Unicode, newlines, multi-edit notifications, and incomplete documents handled?
+- Are backpressure and memory limits enforced?
+- Do differential tests verify equivalence against full computation?
+- Which metrics confirm work is actually avoided?
 
-## 36. Kết quả cần có sau khi thiết kế cập nhật tăng dần
+## 36. Expected deliverables of an incremental update design
 
-Một thiết kế incremental update hoàn chỉnh cho Language Server thường có:
+A complete incremental update design for a Language Server typically includes:
 
-- **Document synchronization contract:** lifecycle, sync kind, content change ordering và resynchronization.
-- **Versioned document store:** URI, version, immutable snapshot, line index và position encoding.
-- **Text buffer strategy:** string, rope, piece table hoặc buffer abstraction phù hợp.
-- **Incremental lexer:** checkpoint, lexical state, restart và convergence.
-- **Incremental parser:** reparse region, syntax tree reuse, parser context và error recovery.
-- **Semantic dependency model:** symbol, scope, type, module, import và invalidation graph.
-- **Cache policy:** version/fingerprint, reuse criteria và invalidation.
-- **Feature update model:** diagnostics, outline, folding, semantic tokens, completion, hover và references.
-- **Concurrency model:** immutable snapshots, cancellation, version gate, coalescing và backpressure.
-- **Workspace synchronization:** file watcher, open-buffer overlay, configuration và multi-root support.
-- **Correctness strategy:** differential tests, property-based edits, Unicode, race và resync tests.
-- **Observability:** latency percentile, work avoided, queue, memory và stale-result metrics.
+- **Document synchronization contract:** lifecycle, sync kind, content change ordering, and resynchronization.
+- **Versioned document store:** URI, version, immutable snapshots, line index, and position encoding.
+- **Text buffer strategy:** strings, ropes, piece tables, or a suitable buffer abstraction.
+- **Incremental lexer:** checkpoints, lexical state, restarts, and convergence.
+- **Incremental parser:** regional re-parsing, syntax tree reuse, parser context, and error recovery.
+- **Semantic dependency model:** symbols, scopes, types, modules, imports, and invalidation graph.
+- **Cache policy:** versions/fingerprints, reuse criteria, and invalidation.
+- **Feature update model:** diagnostics, outlines, folding, semantic tokens, completion, hover, and references.
+- **Concurrency model:** immutable snapshots, cancellation, version gates, coalescing, and backpressure.
+- **Workspace synchronization:** file watchers, open-buffer overlays, configuration, and multi-root support.
+- **Correctness strategy:** differential tests, property-based edits, Unicode, race, and resync tests.
+- **Observability:** latency percentiles, work avoided, queues, memory, and stale-result metrics.
 
-Cập nhật tăng dần giúp Language Server phản hồi nhanh khi tài liệu thay đổi bằng cách tái sử dụng những phần kết quả vẫn hợp lệ và chỉ tính lại vùng bị ảnh hưởng. Để làm được điều đó một cách đúng đắn, server phải quản lý chặt document snapshot, version và position encoding; lexer/parser cần có checkpoint và điều kiện reuse; semantic analysis cần dependency graph; còn diagnostics và các tính năng editor phải được công bố theo đúng version. Cancellation, concurrency, resynchronization và kiểm thử đối chiếu với full analysis bảo vệ hệ thống trước kết quả lỗi thời hoặc sai lệch. Khi các lớp này phối hợp với nhau, Language Server có thể hỗ trợ tài liệu DSL lớn và nhiều thao tác chỉnh sửa liên tục mà vẫn duy trì tính nhất quán và độ trễ thấp.
+Incremental updates keep a Language Server responsive as documents change by reusing still-valid results and recomputing only affected regions. To do this correctly, the server must strictly manage document snapshots, versions, and position encodings; lexers and parsers need safe checkpoints and reuse criteria; semantic analysis needs a dependency graph; and diagnostics and editor features must publish against matching versions. Cancellation, concurrency control, resynchronization, and differential testing against full analysis protect the system from stale or inconsistent outputs. When these layers work in concert, a Language Server can support large DSL documents and continuous editing while preserving consistency and low latency.

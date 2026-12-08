@@ -1,126 +1,126 @@
-# Bucket policy, ACL và ngăn truy cập công khai ngoài ý muốn trong Alibaba Cloud OSS
+# Bucket Policies, ACLs, and Preventing Unintended Public Access in Alibaba Cloud OSS
 
-**Object Storage Service (OSS)** là dịch vụ lưu object theo mô hình **bucket → object key**, phù hợp cho hình ảnh, hợp đồng, file upload, log, backup, artifact và dữ liệu ứng dụng. Vấn đề bảo mật phổ biến không nằm ở việc tạo bucket, mà ở một cấu hình tưởng vô hại: bucket để **private** nhưng một object bị đặt **public-read**, hoặc bucket policy vô tình cho **Principal = "*"** đọc tất cả object. Chỉ một thay đổi nhỏ có thể làm lộ dữ liệu cho bất kỳ ai có URL và gây tăng phí lưu lượng Internet.
+**Object Storage Service (OSS)** stores objects under a **bucket → object key** model suited for images, contracts, uploads, logs, backups, artifacts, and application data. Common security incidents rarely stem from creating a bucket itself, but from seemingly harmless settings: leaving a bucket **private** while setting an object to **public-read**, or writing a bucket policy that accidentally grants **Principal = "*"** read access to all objects. A single slip can expose data to anyone with the URL and drive up Internet egress costs.
 
-Bài thuộc chương **Object Storage Service** của mô-đun **CLOUD_PROVIDERS_ALIBABA**. Người học thực hành phân quyền truy cập OSS cho ứng dụng ECS/ACK/Function Compute, API Spring Boot, tích hợp upload/download với đối tác và kho dữ liệu an toàn, có khả năng giám sát, khôi phục và kiểm soát chi phí.
+This lesson belongs to the **Object Storage Service** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. Learners practice configuring OSS access for ECS/ACK/Function Compute apps, Spring Boot APIs, partner upload/download integrations, and secure repositories with auditing, recovery, and cost control.
 
-> **Nguyên tắc xuất phát:** dữ liệu OSS phải **private by default**. Dùng **RAM role, bucket policy theo danh tính cụ thể, STS hoặc presigned URL** để chia sẻ có điều kiện. Với dữ liệu không cần công khai, bật **Block Public Access** ở cấp account hoặc bucket. Các tên bucket, UID, IP, VPC và policy trong bài là ví dụ minh họa; không dán nguyên xi lên production.
+> **Starting principle:** OSS data must be **private by default**. Use **RAM roles, bucket policies scoped to specific identities, STS, or presigned URLs** for conditional sharing. For data that does not require public access, enable **Block Public Access** at the account or bucket level. All bucket names, UIDs, IPs, VPCs, and policies here are illustrative examples; never paste them directly into production.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích sự khác nhau giữa **Bucket ACL, Object ACL, Bucket Policy, RAM Policy, Resource Directory Control Policy, Access Point Policy** và **Block Public Access**.
-2. Phân biệt ba mức ACL **private**, **public-read**, **public-read-write**, cùng giá trị **default** của Object ACL.
-3. Đọc được một Bucket Policy JSON với **Version, Statement, Effect, Action, Principal, Resource, Condition**, xác định đúng bucket-level hoặc object-level resource.
-4. Giải thích nguyên tắc **explicit deny**, **implicit deny** và những tình huống dù Bucket ACL private vẫn có thể bị truy cập công khai.
-5. Bật và kiểm chứng **Block Public Access** ở cấp account/bucket; phân tích hậu quả khi tắt cờ bảo vệ mà chưa xóa public permissions cũ.
-6. Thiết kế luồng upload/download riêng tư bằng **RAM role + STS** hoặc **presigned URL thời hạn ngắn** thay cho public bucket.
-7. Kiểm thử theo ma trận **anonymous / owner / application role / partner**, xây dựng checklist giám sát và quy trình ứng phó lộ dữ liệu.
+1. Explain the differences between **Bucket ACL, Object ACL, Bucket Policy, RAM Policy, Resource Directory Control Policy, Access Point Policy**, and **Block Public Access**.
+2. Distinguish the three ACL levels **private**, **public-read**, and **public-read-write**, plus the **default** Object ACL value.
+3. Read a Bucket Policy JSON containing **Version, Statement, Effect, Action, Principal, Resource, Condition**, correctly identifying bucket-level versus object-level resources.
+4. Explain **explicit deny**, **implicit deny**, and scenarios where a bucket with a private Bucket ACL can still be publicly accessed.
+5. Enable and verify **Block Public Access** at the account/bucket level; analyze the consequences of turning off the safeguard without deleting legacy public permissions.
+6. Design private upload/download workflows using **RAM role + STS** or **short-lived presigned URLs** instead of public buckets.
+7. Test permissions across an **anonymous / owner / application role / partner** matrix, build monitoring checklists, and execute a data-exposure response playbook.
 
-## 2. Bức tranh tổng thể: quyền OSS có nhiều lớp
+## 2. The Big Picture: OSS Authorization Has Multiple Layers
 
-Một yêu cầu truy cập OSS có thể là:
+An OSS access request can be:
 
-- **Signed request:** request có chữ ký tạo bằng credentials của RAM user/role/STS hoặc thông qua presigned URL.
-- **Anonymous request:** request không có chữ ký, ví dụ người dùng lấy link object public rồi mở trực tiếp.
+- **Signed request:** a request carrying a signature generated from RAM user/role/STS credentials or via a presigned URL.
+- **Anonymous request:** an unsigned request, such as a user opening a public object link directly.
 
-OSS xét các cơ chế kiểm soát áp dụng cho request, gồm ACL, Bucket Policy, RAM Policy, policy của Resource Directory và Access Point nếu đi qua access point. **Block Public Access** là một lớp chặn quyền công khai. Không thể suy ra quyền cuối cùng chỉ bằng cách nhìn một cấu hình duy nhất.
+OSS evaluates applicable control mechanisms for each request, including ACLs, Bucket Policy, RAM Policy, Resource Directory policies, and Access Point policies when accessed through an access point. **Block Public Access** serves as a guard blocking public permissions. You can never determine effective access by looking at just one setting in isolation.
 
 ~~~mermaid
 flowchart TD
-    REQ["Yêu cầu tới OSS"] --> TYPE{"Signed hay Anonymous?"}
-    TYPE -->|Signed| SIGN["Kiểm tra chữ ký, danh tính, STS/session"]
-    TYPE -->|Anonymous| ANON["Không có danh tính ký request"]
-    SIGN --> CONTROL["Đánh giá control policy / RAM / bucket / ACL / AP policy nếu có"]
+    REQ["Request to OSS"] --> TYPE{"Signed or Anonymous?"}
+    TYPE -->|Signed| SIGN["Verify signature, identity, STS/session"]
+    TYPE -->|Anonymous| ANON["No signing identity"]
+    SIGN --> CONTROL["Evaluate control policy / RAM / bucket / ACL / AP policy if present"]
     ANON --> CONTROL
-    CONTROL --> DENY{"Có Explicit Deny phù hợp?"}
-    DENY -->|Có| REJECT["403 AccessDenied"]
-    DENY -->|Không| PUBLIC{"Quyền truy cập là public?"}
-    PUBLIC -->|Có| BPA{"Block Public Access đang bật?"}
-    BPA -->|Có| REJECT
-    BPA -->|Không| ALLOW["Allow nếu có quyền hợp lệ"]
-    PUBLIC -->|Không| AUTH{"Có quyền Allow hợp lệ?"}
-    AUTH -->|Có| ALLOW
-    AUTH -->|Không| REJECT
+    CONTROL --> DENY{"Matching Explicit Deny?"}
+    DENY -->|Yes| REJECT["403 AccessDenied"]
+    DENY -->|No| PUBLIC{"Is access public?"}
+    PUBLIC -->|Yes| BPA{"Block Public Access enabled?"}
+    BPA -->|Yes| REJECT
+    BPA -->|No| ALLOW["Allow if valid grant exists"]
+    PUBLIC -->|No| AUTH{"Valid Allow grant exists?"}
+    AUTH -->|Yes| ALLOW
+    AUTH -->|No| REJECT
 ~~~
 
-Sơ đồ chỉ thể hiện **tư duy kiểm tra**, không thay thế toàn bộ thuật toán đánh giá policy của Alibaba Cloud. Trong một số cấu hình có permission boundary/control policy hoặc access point policy, **Allow từ một nơi chưa đủ** nếu lớp ranh giới khác không cho phép. Hãy dùng tài liệu **OSS authorization process** khi điều tra trường hợp quyền phức tạp.
+This diagram illustrates **evaluation logic**, not the complete Alibaba Cloud policy engine algorithm. In setups with permission boundaries, control policies, or access point policies, **an Allow in one place is insufficient** if a boundary layer denies or omits it. Consult the **OSS authorization process** documentation when debugging complex permission cases.
 
-### 2.1 So sánh nhanh các công cụ
+### 2.1 Quick Comparison of Controls
 
-| Cơ chế | Được gắn vào đâu? | Làm được gì? | Giới hạn chính |
+| Mechanism | Attached To | What It Can Do | Main Limitation |
 | --- | --- | --- | --- |
-| **Bucket ACL** | Bucket | Chọn private/public-read/public-read-write làm mức mặc định | Không chọn từng RAM user, IP hay prefix |
-| **Object ACL** | Một object hoặc object version | Chọn private/public-read/public-read-write/default cho object | Có thể vô tình làm public một object của bucket private |
-| **Bucket Policy** | Bucket | Cho phép/từ chối Principal + Action + Resource + Condition | JSON sai/mở quá rộng có thể lộ toàn bucket |
-| **RAM Policy** | RAM user/group/role | Quy định identity có thể gọi API nào lên tài nguyên nào | Không thay thế chính sách bảo vệ dữ liệu ở bucket |
-| **Resource Directory Control Policy** | Folder/member account | Đặt giới hạn quyền ở cấp tổ chức | Không tự cấp quyền truy cập dữ liệu |
-| **Access Point Policy** | OSS Access Point | Chính sách riêng cho từng endpoint ứng dụng/đội | Phải xét thêm bucket/RAM policy; không thay thế mọi đường bucket endpoint |
-| **Block Public Access** | Account, bucket, access point, Object FC access point | Chặn quyền truy cập **anonymous/public** từ ACL/policy | **Không chặn mọi signed request** có quyền hợp lệ |
+| **Bucket ACL** | Bucket | Sets private/public-read/public-read-write as bucket default | Cannot target specific RAM users, IPs, or prefixes |
+| **Object ACL** | Single object or version | Sets private/public-read/public-read-write/default on an object | Can accidentally expose an object inside a private bucket |
+| **Bucket Policy** | Bucket | Allows/denies Principal + Action + Resource + Condition | Misconfigured/overbroad JSON can expose the whole bucket |
+| **RAM Policy** | RAM user/group/role | Defines which APIs an identity can call on which resources | Does not replace bucket-side data protection policies |
+| **Resource Directory Control Policy** | Folder/member account | Sets org-level permission guardrails | Does not grant data access by itself |
+| **Access Point Policy** | OSS Access Point | Dedicated policy per app/team endpoint | Must account for bucket/RAM policies; doesn't block all bucket-endpoint paths alone |
+| **Block Public Access** | Account, bucket, access point, Object FC access point | Blocks **anonymous/public** permissions from ACLs/policies | **Does not block valid authorized signed requests** |
 
-**Kết luận:** dùng ACL để đặt private, RAM/Bucket Policy để cấp quyền theo danh tính, Block Public Access để phòng cấu hình public ngoài ý muốn. Với quy mô nhiều account, bổ sung kiểm soát tập trung và đánh giá quyền định kỳ.
+**Takeaway:** use ACLs for private defaults, RAM/Bucket Policies for identity-based access, and Block Public Access as a guardrail against unintended public configurations. Across multiple accounts, add centralized guardrails and periodic audits.
 
-## 3. ACL: ba mức quyền và một giá trị kế thừa
+## 3. ACLs: Three Permission Levels and One Inherited Value
 
 ### 3.1 Bucket ACL
 
-Bucket ACL có ba giá trị:
+Bucket ACL supports three values:
 
-| Giá trị | Ai đọc được object theo ACL? | Ai ghi được? | Rủi ro |
+| Value | Who Can Read Objects via ACL? | Who Can Write? | Risk |
 | --- | --- | --- | --- |
-| **private** (mặc định) | Chủ sở hữu và principal được cấp quyền hợp lệ | Chủ sở hữu và principal được cấp quyền | **Nên dùng** |
-| **public-read** | Bất kỳ ai, kể cả anonymous | Chủ sở hữu và principal được cấp quyền ghi | Lộ dữ liệu, tải nội dung không kiểm soát, chi phí outbound |
-| **public-read-write** | Bất kỳ ai | Bất kỳ ai | **Rủi ro cực cao:** sửa, ghi đè, chèn nội dung, tiêu tốn dung lượng/chi phí |
+| **private** (default) | Owner and authorized principals | Owner and authorized principals | **Recommended** |
+| **public-read** | Anyone, including anonymous | Owner and authorized writers | Data leaks, uncontrolled downloads, outbound costs |
+| **public-read-write** | Anyone | Anyone | **Extreme risk:** arbitrary edits, overwrites, injected content, storage/cost abuse |
 
-**Public-read-write không chỉ nguy hiểm vì người ngoài có thể tải file.** Họ có thể ghi/chèn/ghi đè dữ liệu trong phạm vi hành vi ACL cho phép, làm sai nội dung được phục vụ và tăng hóa đơn lưu trữ/traffic. **Không dùng public-read-write cho production**.
+**Public-read-write is dangerous not only because outsiders can download files.** They can also write, insert, or overwrite data within ACL-allowed behavior, corrupting served content and inflating storage/traffic bills. **Never use public-read-write in production.**
 
-Bucket mới tạo trong OSS Console đặt **private** và bật **Block Public Access** mặc định. Từ 13/10/2025, Alibaba Cloud cũng bắt đầu triển khai dần việc mặc định bật Block Public Access cho bucket tạo bằng API/SDK/ossutil tại các region. **Dù có mặc định an toàn, automation vẫn phải đọc và xác minh trạng thái thực tế** vì thời điểm áp dụng và bucket cũ có thể khác nhau.
+New buckets created in the OSS Console default to **private** with **Block Public Access** enabled. Starting October 13, 2025, Alibaba Cloud also began rolling out default Block Public Access for buckets created via API/SDK/ossutil across regions. **Despite safe defaults, automation must still read and verify live state** because rollout timing and legacy buckets can differ.
 
-### 3.2 Object ACL có thể ghi đè Bucket ACL
+### 3.2 Object ACL Can Override Bucket ACL
 
-Object ACL có thêm giá trị **default**:
+Object ACL adds a fourth value, **default**:
 
-- **default:** object kế thừa ACL bucket.
-- **private:** object chỉ cho chủ sở hữu và người đã được ủy quyền.
-- **public-read:** object cho anonymous đọc.
-- **public-read-write:** object cho anonymous đọc/ghi, cần tránh.
+- **default:** object inherits the bucket ACL.
+- **private:** object accessible only to owner and authorized principals.
+- **public-read:** object readable anonymously.
+- **public-read-write:** object readable/writable anonymously; avoid.
 
-**Object ACL có ưu tiên cao hơn Bucket ACL** đối với quyền ACL của chính object đó. Vì vậy:
+**Object ACL takes precedence over Bucket ACL** for ACL evaluation on that specific object. Therefore:
 
-| Bucket ACL | Object ACL | Block Public Access | Kết quả đối với anonymous |
+| Bucket ACL | Object ACL | Block Public Access | Result for Anonymous Caller |
 | --- | --- | --- | --- |
-| private | default | OFF | Bị từ chối nếu không có Bucket Policy Allow public khác |
-| private | public-read | OFF | **Có thể đọc object** dù bucket private |
-| public-read | private | OFF | Object private theo ACL; vẫn kiểm tra Bucket Policy |
-| public-read | default | OFF | **Có thể đọc object** |
-| private | public-read | ON | **Bị chặn** do Block Public Access |
-| public-read-write | default | ON | **Bị chặn public**, nhưng vẫn phải xử lý ACL nguy hiểm tồn tại |
+| private | default | OFF | Denied unless a public Bucket Policy allows it |
+| private | public-read | OFF | **Can read object** despite private bucket |
+| public-read | private | OFF | Object is private per ACL; Bucket Policy still checked |
+| public-read | default | OFF | **Can read object** |
+| private | public-read | ON | **Blocked** by Block Public Access |
+| public-read-write | default | ON | **Public access blocked**, yet dangerous ACL still exists |
 
-Các ô trên chỉ xét **ACL + Block Public Access**, chưa xét Bucket Policy, RAM và control policy; một **explicit Deny** có thể thay đổi kết quả. **Không xem Bucket ACL private là bằng chứng toàn bucket không thể bị public** nếu các object ACL hoặc policy chưa được kiểm toán.
+These rows evaluate **ACL + Block Public Access** only, excluding Bucket Policy, RAM, and control policies; an **explicit Deny** can alter the outcome. **Never treat a private Bucket ACL as proof that an entire bucket cannot be public** if object ACLs or policies remain unaudited.
 
-### 3.3 Ai có quyền chỉnh ACL?
+### 3.3 Who Should Have Permission to Modify ACLs?
 
-Quyền quản lý ACL là hành động OSS riêng, ví dụ **oss:GetBucketAcl**, **oss:PutBucketAcl**, **oss:GetObjectAcl**, **oss:PutObjectAcl**. Một ứng dụng chỉ cần upload/download **không nên được cấp PutBucketAcl/PutObjectAcl**, bởi nó có thể đổi độ công khai của dữ liệu.
+ACL management uses dedicated OSS actions such as **oss:GetBucketAcl**, **oss:PutBucketAcl**, **oss:GetObjectAcl**, and **oss:PutObjectAcl**. Applications that only upload/download **should not be granted PutBucketAcl/PutObjectAcl**, as they could change data visibility.
 
-Khi upload, API/SDK có thể cho phép đặt ACL bằng header; một lỗi mã nguồn hoặc thư viện đặt **public-read** mặc định có thể phơi bày cả object mới. Cách phòng thủ là **Block Public Access** cộng với việc giới hạn action và kiểm thử upload.
+During uploads, APIs/SDKs allow setting ACL headers; a code bug or library defaulting to **public-read** can expose every new object. Defend with **Block Public Access** plus restricted IAM actions and upload tests.
 
-## 4. Bucket Policy: nguyên tắc và cú pháp
+## 4. Bucket Policy: Principles and Syntax
 
-**Bucket Policy** là policy **resource-based** gắn với bucket. Một statement quy định **ai (Principal)** được **làm gì (Action)** trên **tài nguyên nào (Resource)** với **điều kiện nào (Condition)**.
+A **Bucket Policy** is a **resource-based** policy attached to a bucket. Each statement defines **who (Principal)** may do **what (Action)** on **which resources (Resource)** under **what conditions (Condition)**.
 
-| Field | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| **Version** | Phiên bản schema của OSS policy, cố định **"1"** | "1" |
-| **Statement** | Danh sách rule | Một hoặc nhiều JSON objects |
-| **Sid** | Tên rule dễ nhận biết, tùy chọn | AllowPartnerReadPrefix |
-| **Effect** | Kết quả Allow hoặc Deny | Allow |
-| **Principal** | UID/account/role/các principal hợp lệ | UID đối tác cụ thể thay vì "*" |
-| **Action** | Các thao tác OSS cho phép hoặc chặn | oss:GetObject |
-| **Resource** | ARN-style resource cho bucket hoặc object/prefix | acs:oss:*:UID:bucket-name/path/* |
-| **Condition** | Điều kiện IP/VPC/HTTPS/prefix/time... | acs:SourceVpc hoặc oss:Prefix |
+| **Version** | OSS policy schema version, fixed at **"1"** | "1" |
+| **Statement** | List of rules | One or more JSON objects |
+| **Sid** | Optional readable rule identifier | AllowPartnerReadPrefix |
+| **Effect** | Allow or Deny | Allow |
+| **Principal** | UID/account/role/valid principals | Specific partner UID rather than "*" |
+| **Action** | OSS operations allowed or denied | oss:GetObject |
+| **Resource** | ARN-style resource for bucket or object/prefix | acs:oss:*:UID:bucket-name/path/* |
+| **Condition** | IP/VPC/HTTPS/prefix/time constraints | acs:SourceVpc or oss:Prefix |
 
-**Lưu ý khác nhau về Resource:**
+**Important Resource distinction:**
 
 ~~~text
 Bucket-level resource:
@@ -130,15 +130,15 @@ Object-level resources:
   acs:oss:*:<bucket-owner-uid>:orders-private-demo/*
   acs:oss:*:<bucket-owner-uid>:orders-private-demo/exports/*
 
-GetObject/PutObject -> thường yêu cầu object-level resource
-ListObjects         -> thường yêu cầu bucket-level resource
+GetObject/PutObject -> generally require object-level resource
+ListObjects         -> generally requires bucket-level resource
 ~~~
 
-Các dấu ngoặc nhọn ở đây là **placeholder**, không phải UID thực. Quyền liệt kê bucket và quyền tải một object cụ thể là **hai action khác nhau**; người dùng có thể tải object biết tên mà không có quyền ListObjects.
+Angle brackets here are **placeholders**, not real UIDs. Listing a bucket and downloading a specific object are **separate actions**; a caller can fetch an object whose key it knows without holding `ListObjects`.
 
-### 4.1 Ví dụ: cho một principal cố định đọc prefix báo cáo
+### 4.1 Example: Allowing a Specific Principal to Read a Report Prefix
 
-Ví dụ sau giả định bucket **orders-private-demo** thuộc UID giả định **1234567890123456** và principal có UID giả định **2234567890123456**. Chỉ cấp **GetObject** với prefix **reports/partner-a/**.
+This example assumes bucket **orders-private-demo** belongs to hypothetical UID **1234567890123456** and grants access to principal UID **2234567890123456**, allowing only **GetObject** under **reports/partner-a/**.
 
 ~~~json
 {
@@ -161,13 +161,13 @@ Ví dụ sau giả định bucket **orders-private-demo** thuộc UID giả đ�
 }
 ~~~
 
-**Tác dụng dự kiến:** principal được chỉ định có thể đọc các object khớp prefix sau khi đáp ứng các lớp kiểm soát truy cập áp dụng; **không tự được quyền PutObject, DeleteObject hoặc ListObjects**. Đây là **policy minh họa**, cần thay UID/principal bằng giá trị thực theo OSS console/API và rà soát cả RAM/control policy ở hai account trước khi dùng.
+**Expected effect:** the specified principal can read objects matching the prefix once all applicable access controls are satisfied; it **does not gain PutObject, DeleteObject, or ListObjects**. This is an **illustrative policy**; replace UIDs/principals with real values per OSS Console/API and verify RAM/control policies in both accounts before deploying.
 
-Một UID cấp account có thể rộng hơn một RAM role cụ thể. Khi cần giới hạn cho đúng ứng dụng/đối tác, dùng **RAM role/STS session** và chính sách tin cậy, hoặc cách chỉ rõ principal được Alibaba Cloud hỗ trợ thay vì cấp quyền cho toàn bộ account không cần thiết.
+An account-level UID can be broader than a specific RAM role. To narrow access to an exact app or partner workload, use **RAM roles / STS sessions** with trust policies or explicit Alibaba Cloud principal formats rather than granting rights to an entire external account unnecessarily.
 
-### 4.2 Nếu muốn chỉ liệt kê đúng prefix
+### 4.2 Restricting Listing to a Specific Prefix
 
-Thao tác **oss:ListObjects** là bucket-level, còn đường prefix được kiểm soát qua Condition **oss:Prefix**. Ví dụ thêm statement riêng:
+**oss:ListObjects** operates at the bucket level, while the prefix filter is enforced using Condition **oss:Prefix**. Example additional statement:
 
 ~~~json
 {
@@ -192,23 +192,23 @@ Thao tác **oss:ListObjects** là bucket-level, còn đường prefix được k
 }
 ~~~
 
-Đây là **một statement minh họa**, chỉ hợp lệ khi đặt **bên trong Statement array** của policy đầy đủ ở trên. Không phải tài liệu cấu hình độc lập. Kiểm tra thực tế các dạng prefix mà SDK gửi (có hoặc không dấu / cuối), tránh vô tình cho phép liệt kê rộng hơn dự tính.
+This is an **illustrative statement**, valid only inside the **Statement array** of the full policy above—not a standalone policy document. Test the exact prefix forms your SDK sends (with or without trailing `/`) to avoid accidentally permitting broader listing than intended.
 
-### 4.3 Explicit Deny và nguyên tắc không vượt ranh giới
+### 4.3 Explicit Deny and Boundary Principles
 
-Ưu tiên đánh giá:
+Evaluation priority:
 
-1. **Explicit Deny phù hợp:** chặn ngay, kể cả có Allow từ nơi khác.
-2. **Không có Deny và có quyền Allow cần thiết:** request có thể được phép nếu các permission boundary khác cũng chấp nhận.
-3. **Không có Allow:** bị từ chối theo **implicit deny**.
+1. **Matching Explicit Deny:** blocks immediately, overriding any Allow elsewhere.
+2. **No Deny and required Allow exists:** request succeeds if all permission boundaries also permit it.
+3. **No Allow:** denied by **implicit deny**.
 
-Ví dụ **RAM Policy Allow oss:GetObject** không vượt được **Bucket Policy Deny** đang khớp cùng request. Ngược lại, việc xóa một Allow không nhất thiết ngăn truy cập nếu còn Allow từ cơ chế khác.
+For example, a **RAM Policy allowing `oss:GetObject`** cannot override a matching **Bucket Policy Deny**. Conversely, removing one Allow does not necessarily block access if another Allow remains active.
 
-**Cảnh báo quan trọng từ tài liệu Alibaba Cloud:** với Bucket Policy có **Principal "*" và Condition**, statement có thể tác động **cả bucket owner**. Một Deny viết sai có thể khóa cả chủ sở hữu khỏi dữ liệu. Trước khi thêm Deny diện rộng, tạo đường quản trị/rollback được ủy quyền, kiểm thử với principal cụ thể ở bucket lab, và không tự động áp policy vào nhiều bucket chưa kiểm chứng.
+**Critical warning from Alibaba Cloud docs:** a Bucket Policy statement with **Principal "*" and a Condition** can affect **even the bucket owner**. A poorly written Deny can lock the owner out of their own data. Before applying broad Denies, verify an authorized admin/rollback path, test with a specific principal in a lab bucket, and never roll untested policies across multiple buckets automatically.
 
-## 5. Những cấu hình gây public access ngoài ý muốn
+## 5. Configurations That Cause Unintended Public Access
 
-### 5.1 Principal "*" + Allow đọc mọi object
+### 5.1 Principal "*" Allowing Reads on All Objects
 
 ~~~json
 {
@@ -225,205 +225,205 @@ Ví dụ **RAM Policy Allow oss:GetObject** không vượt được **Bucket Pol
 }
 ~~~
 
-**Đây là ví dụ KHÔNG AN TOÀN, chỉ để nhận diện; không áp dụng.** Khi Block Public Access tắt, policy này có thể cho phép bất kỳ người dùng Internet nào tải object. Bucket ACL private **không bảo vệ** được trước một Bucket Policy đã cấp Allow anonymous hợp lệ.
+**This is an UNSAFE example solely for recognition; do not apply it.** When Block Public Access is off, this policy lets any Internet user download objects. A private Bucket ACL **cannot protect** against a Bucket Policy granting valid anonymous Allow.
 
-### 5.2 Nhầm hạn chế IP với hạn chế VPC
+### 5.2 Confusing IP Restrictions with VPC Restrictions
 
-Điều kiện **acs:SourceIp** chỉ xem địa chỉ nguồn, **không tự phân biệt** IP công cộng và IP riêng từ VPC khác. Alibaba Cloud yêu cầu policy mới dùng SourceIp phải kết hợp **acs:SourceVpc** phù hợp để phân biệt đường mạng. Một công ty dùng CIDR nội bộ phổ biến như 10.0.0.0/8 không thể coi “IP nằm trong 10.0.0.0/8” là danh tính đáng tin cậy.
+The **acs:SourceIp** condition inspects only the source IP address—it **does not inherently distinguish** public IPs from private IPs originating in another VPC. Alibaba Cloud requires newer policies using SourceIp to pair appropriately with **acs:SourceVpc** to differentiate network paths. Because private ranges like `10.0.0.0/8` are reused everywhere, "IP in `10.0.0.0/8`" is not a trustworthy identity.
 
-Tương tự, cấu hình **acs:SourceVpc = "vpc-*"** không đại diện cho **một VPC cố định**. Tài liệu Block Public Access xem wildcard này có thể là quyền public. Hãy dùng **VPC ID xác định** và **Principal được phép**, tránh wildcard theo thói quen.
+Likewise, **acs:SourceVpc = "vpc-*"** does not pin **a single specific VPC**. Block Public Access documentation treats wildcard conditions like this as potential public exposure. Always specify **exact VPC IDs** and **authorized Principals**, avoiding habitual wildcards.
 
-### 5.3 CORS, Referer và CDN không thay thế authorization
+### 5.3 CORS, Referer, and CDN Do Not Replace Authorization
 
-- **CORS** điều khiển hành vi trình duyệt đối với các cross-origin requests; nó **không làm bucket private** và không chặn mọi client ngoài trình duyệt.
-- **Referer-based hotlink protection** là biện pháp hạn chế sử dụng không mong muốn cho tài nguyên công khai nhưng Referer header **có thể giả mạo**; không dùng để bảo vệ tài liệu nhạy cảm.
-- **CDN/WAF** có thể cache, phân phối hoặc kiểm soát request ở lớp khác; phải xác minh **origin OSS private**, quyền truy cập tới origin, cache invalidation và các URL đã chia sẻ. Bật CDN không xóa Bucket Policy công khai.
-- **Tên object khó đoán** không phải bảo mật. Nếu object có thể truy cập anonymous thì URL rò qua email/log/referrer có thể dẫn đến mất dữ liệu.
+- **CORS** governs browser cross-origin behavior; it **does not make a bucket private** and never stops non-browser HTTP clients.
+- **Referer-based hotlink protection** deters casual scraping of public assets, yet Referer headers **can be spoofed**; never rely on it for sensitive documents.
+- **CDN/WAF** caches, delivers, or filters traffic at another layer; verify a **private OSS origin**, origin access credentials, cache invalidations, and shared URLs. Putting CDN in front does not erase a public Bucket Policy.
+- **Hard-to-guess object keys** are not security. If an object allows anonymous reads, leaking the URL via email, logs, or referrers exposes the data.
 
-## 6. Block Public Access: lớp bảo vệ chống public ACL và policy
+## 6. Block Public Access: Safeguard Against Public ACLs and Policies
 
-**Block Public Access** vô hiệu hóa quyền public từ **bucket/object ACL và bucket policy**, đồng thời ngăn tạo quyền public mới trong phạm vi áp dụng. Tính năng có ở bốn tầng, thứ tự ưu tiên:
+**Block Public Access** neutralizes public grants from **bucket/object ACLs and bucket policies** and blocks creating new public grants within its scope. It exists at four levels with the following precedence:
 
 ~~~text
 Account > Bucket > Access Point > Object FC Access Point
 ~~~
 
-Một tầng cao bật có hiệu lực chặn public ở các tầng bên dưới. Ví dụ **account-level ON** sẽ chặn public trên mọi bucket trong account, bất kể bucket-level hoặc access-point-level đang đặt gì.
+Enabling at a higher level enforces blocking across all lower levels. For example, **account-level ON** blocks public access on every bucket in the account, regardless of bucket-level or access-point-level settings.
 
-### 6.1 Block Public Access KHÔNG phải gì?
+### 6.1 What Block Public Access Is NOT
 
-- **Không phải công tắc “cấm mọi truy cập Internet”**. Một request đã ký hợp lệ từ ứng dụng hoặc presigned URL có quyền có thể vẫn thành công; để hạn chế theo mạng, cần policy/VPC conditions và kiến trúc network.
-- **Không phải mã hóa dữ liệu**. Cần TLS và server-side encryption/KMS nếu yêu cầu.
-- **Không phải công cụ xóa policy/ACL cũ**. Khi bật, những quyền public cũ bị **bỏ qua**, nhưng **không tự bị xóa**.
-- **Không thay thế IAM least privilege**: RAM user/role được cấp quá rộng vẫn có thể đọc/xóa dữ liệu bằng signed request.
+- **Not a "block all Internet access" switch.** Properly signed requests from authorized apps or valid presigned URLs can still succeed; restricting network paths requires policy/VPC conditions and network design.
+- **Not data encryption.** You still need TLS and server-side encryption/KMS where required.
+- **Not a cleanup tool for old policies/ACLs.** When turned on, existing public grants are **ignored**, **not automatically deleted**.
+- **Not a substitute for IAM least privilege:** overly permissive RAM users/roles can still read or delete data via signed requests.
 
-**Rủi ro nghiêm trọng:** nếu tắt Block Public Access mà **chưa xóa public-read ACL hoặc public Bucket Policy cũ**, các quyền công khai đó **có thể lập tức có hiệu lực trở lại**. Vì vậy trong incident response phải xử lý **cả cờ bảo vệ và nguyên nhân gốc**, không chỉ bật cờ rồi kết thúc.
+**Severe risk:** turning off Block Public Access **without first removing legacy public-read ACLs or public Bucket Policies** can **immediately reactivate public exposure**. Incident response must remediate **both the guardrail flag and the underlying permissions**, not just flip the switch and walk away.
 
-### 6.2 Chọn cấp bảo vệ phù hợp
+### 6.2 Choosing the Right Protection Level
 
-| Quy mô | Cấu hình khuyến nghị | Khi nào cân nhắc ngoại lệ |
+| Scope | Recommended Configuration | When to Consider Exceptions |
 | --- | --- | --- |
-| Account chỉ chứa dữ liệu nội bộ | Bật **Account-level Block Public Access** | Không cần ngoại lệ public trong cùng account |
-| Account có cả dữ liệu private và website public | Tách **account/bucket** theo ranh giới dữ liệu; bật BPA cho bucket riêng tư | Public cần phê duyệt và đánh giá chính sách account-level |
-| Bucket chứa dữ liệu khách hàng/backup/log | Bật **Bucket-level BPA**, Bucket ACL private, object ACL private/default | Hầu như không nên mở public |
-| Nhiều team dùng một bucket | Bucket private + **Access Points** với policy riêng, BPA theo ranh giới | Không dựa duy nhất vào endpoint để chặn đường truy cập bucket trực tiếp |
-| Tài nguyên website public | Bucket/tầng public tách biệt, chỉ cấp public-read có giới hạn | Đánh giá CDN, origin protection, traffic billing và bảo mật |
+| Internal-only accounts | Enable **Account-level Block Public Access** | No public websites needed in that account |
+| Mixed private data and public sites | Separate **accounts/buckets** by data boundary; enable BPA on private buckets | Public workloads need formal approval and account-level policy design |
+| Buckets with customer data/backups/logs | Enable **Bucket-level BPA**, private Bucket ACL, private/default Object ACL | Almost never appropriate to open publicly |
+| Shared multi-team bucket | Private bucket + **Access Points** with team policies, BPA enforced | Do not rely solely on access point endpoints without restricting direct bucket access |
+| Public website assets | Isolated public bucket/layer with scoped public-read only | Evaluate CDN, origin protection, traffic billing, and security |
 
-**Quy hoạch account-level quan trọng:** Nếu bật Block Public Access ở cấp account, không thể đơn giản tắt ở một bucket nhỏ để có public; tầng account cao hơn vẫn chặn. Với nhu cầu public hợp lệ, nên thiết kế rõ vùng/tài khoản dành riêng cho nội dung công khai và có kiểm soát quản trị.
+**Important account-level planning:** When Block Public Access is enabled at the account level, you cannot simply turn it off on one small bucket to make it public; the account layer overrides it. For legitimate public assets, dedicate an explicit account or managed boundary with proper governance.
 
-### 6.3 Bật từ OSS Console
+### 6.3 Enabling from the OSS Console
 
-**Cấp account:**
+**Account level:**
 
-1. Đăng nhập OSS Console bằng danh tính có quyền phù hợp.
-2. Vào **Data Service → Block Public Access**.
-3. Bật tính năng, đọc xác nhận và kiểm tra không có ứng dụng public legacy bị ảnh hưởng.
+1. Log into the OSS Console with an identity holding appropriate permissions.
+2. Go to **Data Service → Block Public Access**.
+3. Enable the setting, review the confirmation prompt, and ensure no approved legacy public apps are broken.
 
-**Cấp bucket:**
+**Bucket level:**
 
-1. Vào **Buckets → chọn bucket**.
-2. Chọn **Permission Control → Block Public Access**.
-3. Bật tính năng; xác minh Bucket ACL, Object ACL và Bucket Policy đã được kiểm tra.
+1. Go to **Buckets → select bucket**.
+2. Open **Permission Control → Block Public Access**.
+3. Enable it; verify Bucket ACL, Object ACL, and Bucket Policy are reviewed.
 
-Tên màn hình có thể được chỉnh theo phiên bản Console. Đối với dữ liệu nhạy cảm, ưu tiên bật bảo vệ ngay khi tạo bucket.
+Console labels may vary slightly across versions. For sensitive datasets, enable protection right when creating the bucket.
 
-### 6.4 Bật qua ossutil 2.0 (chỉ chạy khi đã được ủy quyền)
+### 6.4 Enabling via ossutil 2.0 (Run Only When Authorized)
 
 ~~~bash
-# Áp dụng ở cấp BUCKET, không thay đổi các bucket khác.
-# examplebucket chỉ là placeholder; thay bằng bucket lab đã được phê duyệt.
+# Applies at the BUCKET level without altering other buckets.
+# examplebucket is a placeholder; replace with your approved lab bucket.
 ossutil api put-bucket-public-access-block \
   --bucket examplebucket \
   --public-access-block-configuration '{"BlockPublicAccess":"true"}'
 
-# Chỉ khi có phê duyệt mức ACCOUNT: áp dụng bảo vệ cho toàn bộ account.
+# Only with ACCOUNT-level approval: enforces protection across the entire account.
 ossutil api put-public-access-block \
   --public-access-block-configuration '{"BlockPublicAccess":"true"}'
 ~~~
 
-Hai lệnh trên **thay đổi cấu hình thực** và có thể ảnh hưởng website public. **Không chạy** vào account production như một bài test. Cú pháp quote có thể khác trên PowerShell/CMD; tham khảo lệnh tại tài liệu ossutil/API và kiểm tra JSON được gửi trước khi thao tác.
+Both commands **modify live configuration** and can impact public websites. **Never run them** against production accounts as a test. Quoting syntax may differ in PowerShell/CMD; check ossutil/API docs and verify the JSON payload before executing.
 
-Quyền RAM tối thiểu cho việc bật/đọc/xóa cờ account gồm **oss:PutPublicAccessBlock**, **oss:GetPublicAccessBlock**, **oss:DeletePublicAccessBlock**; cấp bucket gồm **oss:PutBucketPublicAccessBlock**, **oss:GetBucketPublicAccessBlock**, **oss:DeleteBucketPublicAccessBlock**. Tách vai trò **người đọc trạng thái**, **người sửa Bucket Policy** và **người có thể tắt BPA** để giảm rủi ro.
+Minimum RAM actions for setting/reading/deleting account-level flags include **oss:PutPublicAccessBlock**, **oss:GetPublicAccessBlock**, and **oss:DeletePublicAccessBlock**; at bucket level, **oss:PutBucketPublicAccessBlock**, **oss:GetBucketPublicAccessBlock**, and **oss:DeleteBucketPublicAccessBlock**. Separate roles for **auditors**, **Bucket Policy editors**, and **principals allowed to disable BPA** to reduce risk.
 
-## 7. Thiết kế ứng dụng private: ECS, ACK, FC, upload và download
+## 7. Private Application Design: ECS, ACK, FC, Upload, and Download
 
-Ví dụ hệ thống **orders-api** lưu hóa đơn PDF trong bucket **orders-private-demo** tại Singapore:
+Consider **orders-api** storing PDF invoices in bucket **orders-private-demo** in Singapore:
 
 ~~~mermaid
 flowchart LR
-  U["Người dùng đã đăng nhập"] --> API["API ECS / ACK / FC"]
-  API --> AUTH["Xác thực + kiểm tra owner hóa đơn"]
+  U["Authenticated user"] --> API["ECS / ACK / FC API"]
+  API --> AUTH["Auth + verify invoice owner"]
   AUTH --> ROLE["RAM Role / STS"]
   ROLE --> OSS["OSS Bucket: Private + BPA ON"]
-  API --> URL["Presigned URL ngắn hạn"]
+  API --> URL["Short-lived Presigned URL"]
   URL --> U
-  U -. "HTTPS signed request đúng object" .-> OSS
+  U -. "HTTPS signed request for exact object" .-> OSS
   OSS --> AUDIT["OSS access logs / audit"]
 ~~~
 
-**Không chuyển Bucket ACL thành public-read chỉ để browser tải PDF.** Quy trình an toàn hơn:
+**Never flip Bucket ACL to public-read just so browsers can download PDFs.** A safer workflow:
 
-1. Client đăng nhập API; API kiểm tra người đó **được quyền xem đúng hóa đơn**.
-2. Backend có RAM role/STS tối thiểu cấp **oss:GetObject** đúng bucket/prefix hoặc object.
-3. Backend tạo **presigned URL OSS V4** cho một object, một phương thức và thời hạn ngắn; trả cho client qua HTTPS.
-4. Client dùng URL trong thời hạn hiệu lực; OSS kiểm tra chữ ký và quyền tương ứng.
-5. Đăng log audit **object ID, user ID nghiệp vụ, action và request ID** nhưng **không lưu toàn bộ presigned query string**.
+1. Client logs into the API; API verifies the user is **authorized to view that exact invoice**.
+2. Backend uses a least-privilege RAM role/STS granting **oss:GetObject** on the target bucket/prefix or object.
+3. Backend generates an **OSS V4 presigned URL** for one object, one HTTP method, and a short TTL, returning it over HTTPS.
+4. Client uses the URL within its validity window; OSS checks signature and underlying permissions.
+5. Log audit events with **object ID, business user ID, action, and request ID** while **excluding the full presigned query string**.
 
-**Presigned URL là bearer link:** ai có URL còn hiệu lực có thể sử dụng theo phương thức/tài nguyên đã ký. Không đặt TTL dài, không phát cho client chưa xác thực, không đưa URL vào tài liệu công cộng, log analytics hoặc referrer. Nếu credential ký là STS tạm thời, thời hạn URL thực tế không thể vượt thời hạn STS còn hiệu lực.
+**A presigned URL is a bearer link:** anyone holding it before expiration can exercise the signed method/resource. Avoid long TTLs, never issue to unauthenticated callers, and keep URLs out of public docs, analytics, and referrers. If signed with STS temporary credentials, effective URL lifetime cannot outlive the STS token.
 
-### 7.1 Upload trực tiếp từ browser mà bucket vẫn private
+### 7.1 Direct Browser Uploads While Keeping Buckets Private
 
-Lựa chọn:
+Options:
 
-- **Presigned PUT/POST** cho một object key và thao tác có giới hạn.
-- **STS temporary credentials** có scope nhỏ theo bucket/prefix, thời hạn ngắn và chính sách server-side; phù hợp khi client cần nhiều thao tác upload được giới hạn.
-- **Backend proxy upload** khi cần kiểm soát nội dung/trình tự chặt chẽ, nhưng sẽ tiêu thụ CPU/băng thông của API.
+- **Presigned PUT/POST** scoped to a single object key and operation.
+- **STS temporary credentials** tightly scoped by bucket/prefix, short TTL, and server-side policy; suited for clients needing multiple bounded upload calls.
+- **Backend proxy upload** when strict synchronous content/sequence inspection is mandatory, at the cost of API CPU and bandwidth.
 
-Đối với ảnh đại diện, nên quy hoạch prefix theo tenant/user do **server xác định**, giới hạn loại file và dung lượng, xác thực MIME thực tế, scan malware theo nhu cầu, không cho client đặt ACL public hoặc ghi đè file của người khác. CORS có thể cần cho browser upload nhưng **không được cấp quyền thay chữ ký**.
+For avatars, enforce **server-determined** tenant/user prefixes, file type and size limits, magic-byte MIME validation, and malware scanning as needed—never letting clients set public ACLs or overwrite other users' files. CORS may be needed for browser uploads, yet **never grants access in place of signatures**.
 
-### 7.2 Vai trò của internal endpoint
+### 7.2 Role of Internal Endpoints
 
-Khi ECS/ACK hoặc dịch vụ được hỗ trợ nằm **cùng region** với OSS, sử dụng **OSS internal endpoint** theo tài liệu để hạn chế luồng Internet không cần thiết và tối ưu chi phí. Tuy nhiên:
+When ECS/ACK or supported compute resides in the **same Region** as OSS, use the documented **OSS internal endpoint** to avoid unnecessary Internet routing and lower cost. However:
 
-- Internal endpoint **không thay thế Bucket Policy/RAM**.
-- Việc một request đi qua Internet hay private network cần xác minh thực tế, nhất là khi dùng DNS, NAT, proxy hoặc ứng dụng đa vùng.
-- Nếu dùng condition chặn request ngoài VPC, phải kiểm tra cả luồng quản trị, CI/CD, replication, CDN, cross-account và traffic khôi phục thảm họa trước khi áp rule.
+- Internal endpoints **do not replace Bucket Policy or RAM**.
+- Verify whether traffic actually traverses private paths or public/NAT routes, especially with custom DNS, proxies, or multi-region setups.
+- Before adding Conditions denying requests outside a VPC, account for admin workflows, CI/CD, replication, CDN origin fetches, cross-account access, and DR traffic.
 
-## 8. Kiểm tra tư thế bảo mật OSS không sửa tài nguyên
+## 8. Auditing OSS Security Posture Without Modifying Resources
 
-Kiểm tra mỗi bucket phải gồm **ít nhất bốn câu hỏi**:
+Every bucket audit should answer **at least four questions**:
 
-1. Bucket ACL đang **private**?
-2. Có object nào đang đặt ACL **public-read/public-read-write**?
-3. Bucket Policy có statement **Allow public** hoặc Deny không phù hợp?
-4. Block Public Access đang bật ở **account**, **bucket** và các access point liên quan?
+1. Is the Bucket ACL **private**?
+2. Does any object carry **public-read/public-read-write** Object ACL?
+3. Does the Bucket Policy contain **Allow public** statements or risky Denies?
+4. Is Block Public Access enabled at the **account**, **bucket**, and relevant **access point** levels?
 
-### 8.1 Lệnh ossutil 2.0 chỉ đọc
+### 8.1 Read-Only ossutil 2.0 Commands
 
 ~~~bash
-# Đọc Bucket ACL.
+# Read Bucket ACL.
 ossutil api get-bucket-acl --bucket examplebucket --output-format json
 
-# Đọc trạng thái Block Public Access của bucket.
+# Read bucket Block Public Access status.
 ossutil api get-bucket-public-access-block \
   --bucket examplebucket --output-format json
 
-# OSS đánh giá bucket policy có grant public hay không.
+# Have OSS evaluate whether the bucket policy grants public access.
 ossutil api get-bucket-policy-status \
   --bucket examplebucket --output-format json
 
-# Đọc bucket policy đầy đủ để review Effect/Principal/Action/Resource/Condition.
+# Read full bucket policy to review Effect/Principal/Action/Resource/Condition.
 ossutil api get-bucket-policy --bucket examplebucket --output-format json
 
-# Kiểm tra ACL của một object đã được chủ sở hữu chỉ định rõ.
+# Check ACL of an owner-specified object.
 ossutil api get-object-acl --bucket examplebucket \
   --key invoices/sample.pdf --output-format json
 ~~~
 
-Các lệnh ở đây **không thay đổi tài nguyên**, nhưng cần role có quyền đọc thích hợp; công cụ có thể trả 403 nếu chưa được cấp quyền. Chạy đúng **region/endpoint**, thay tên bucket/key thật của lab; dùng credentials ngắn hạn và không ghi AccessKey vào lịch sử shell.
+These commands **do not mutate resources**, yet still require read permissions; the tool returns 403 if unauthorized. Target the right **Region/endpoint**, substitute real lab bucket/key names, use short-lived credentials, and avoid leaving AccessKeys in shell history.
 
-**GetBucketPolicyStatus** trả **IsPublic=true/false** theo **bucket policy**; **IsPublic=false không phải bằng chứng toàn bộ object private** nếu bucket/object ACL còn public và Block Public Access tắt. Tương tự, nếu Block Public Access bật, trạng thái **effective public access** bị chặn nhưng policy/ACL cũ vẫn cần review.
+**GetBucketPolicyStatus** returns **IsPublic=true/false** for the **bucket policy**; **`IsPublic=false` does not prove all objects are private** if bucket/object ACLs are public and Block Public Access is off. Similarly, with Block Public Access on, **effective public access** is blocked, yet legacy public policies/ACLs should still be reviewed and removed.
 
-### 8.2 Kiểm chứng anonymous access
+### 8.2 Verifying Anonymous Access
 
-Trong bucket **lab do bạn sở hữu**, chuẩn bị một object thử không nhạy cảm và thực hiện request **không ký** từ client tách biệt:
+In a **lab bucket you own**, create a non-sensitive test object and issue an **unsigned** request from a separate client:
 
 ~~~bash
-# Chỉ minh họa: ví dụ yêu cầu HEAD không có chữ ký.
-# Đổi URL thành URL object thử được ủy quyền trong lab.
+# Illustrative only: unsigned HEAD request.
+# Replace URL with your authorized lab test object URL.
 curl -I https://examplebucket.oss-ap-southeast-1.aliyuncs.com/demo/test.txt
 ~~~
 
-Khi object và policy đều private, request anonymous thường bị từ chối (**HTTP 403/AccessDenied**). **Không lấy HTTP 404 làm bằng chứng duy nhất là private**: object có thể không tồn tại, URL/endpoint sai, hoặc có chính sách ẩn sự tồn tại; hãy kết hợp kết quả signed request có quyền và trạng thái cấu hình.
+When objects and policies are private, anonymous requests are typically rejected (**HTTP 403/AccessDenied**). **Never rely on HTTP 404 alone as proof of privacy**: the object might be missing, the URL/endpoint wrong, or a policy may mask existence; verify alongside an authorized signed request and configuration inspection.
 
-**Không thử enumerate bucket của người khác**. Nếu phát hiện URL public của tổ chức, báo đội bảo mật theo quy trình thay vì tự quét dữ liệu chưa được phép.
+**Never enumerate buckets belonging to others.** If you spot a public organizational URL, report it through your security channel rather than probing unauthorized data.
 
-### 8.3 Ma trận thử nghiệm quyền
+### 8.3 Permission Test Matrix
 
-| Người gọi | Get object invoice của mình | Get invoice người khác | Put object vào uploads của mình | PutBucketAcl |
+| Caller | Get Own Invoice Object | Get Someone Else's Invoice | Put Object in Own Uploads | PutBucketAcl |
 | --- | --- | --- | --- | --- |
 | Anonymous | Deny | Deny | Deny | Deny |
-| RAM role của orders-api | Allow theo policy/logic ứng dụng | Chỉ khi role cần thật sự; business API phải chặn | Allow đúng prefix | Deny |
-| STS upload của người dùng A | Không cấp nếu không cần | Deny | Allow prefix A, thời hạn ngắn | Deny |
-| Partner role | Allow chỉ prefix được duyệt | Deny ngoài phạm vi | Deny nếu chỉ nhận tài liệu | Deny |
-| Quản trị viên được ủy quyền | Theo nhiệm vụ và ranh giới | Theo nhiệm vụ kiểm toán | Theo nhiệm vụ | Thao tác thay ACL cần phê duyệt riêng |
+| `orders-api` RAM role | Allow per policy/app logic | Only if role requires; business API blocks | Allow exact prefix | Deny |
+| User A's STS upload | Omit if unneeded | Deny | Allow prefix A, short TTL | Deny |
+| Partner role | Allow approved prefix only | Deny outside scope | Deny if read-only | Deny |
+| Authorized administrator | Per duties and boundaries | Per audit duties | Per duties | ACL changes require separate approval |
 
-**Phân biệt chính sách OSS và logic nghiệp vụ:** role ứng dụng đôi khi được phép đọc nhiều object để phục vụ nhiều user; khi đó backend **phải kiểm tra quyền của user** trước khi cấp link. Việc role có GetObject không làm cho mọi user đăng nhập đều được xem mọi hóa đơn.
+**Separate OSS policies from business logic:** an application role often has permission to read many objects to serve all users; the backend **must still enforce per-user authorization** before issuing links. Having `GetObject` on the role does not entitle every logged-in user to read every invoice.
 
-## 9. Kiểm soát public access trong quy trình triển khai
+## 9. Controlling Public Access in Deployment Workflows
 
-### 9.1 Checklist khi tạo bucket mới
+### 9.1 Checklist When Creating a New Bucket
 
-1. Chọn **region** đúng yêu cầu dữ liệu/tuân thủ.
-2. Tạo bucket với **Bucket ACL private** và **Block Public Access ON**.
-3. Thiết lập **encryption at rest** (SSE-OSS hoặc SSE-KMS theo yêu cầu), TLS cho truyền tải.
-4. Chỉ cấp RAM role/STS tối thiểu; tránh cấp OSS FullAccess cho runtime.
-5. Nếu nhiều team dùng chung, cân nhắc **Access Points** và policies theo team thay vì một Bucket Policy khổng lồ.
-6. Bật **OSS access logging/real-time log**, ActionTrail và cảnh báo thay đổi policy/ACL/BPA theo dịch vụ được hỗ trợ.
-7. Bật **versioning, backup/lifecycle hoặc object protection** theo độ quan trọng dữ liệu; kiểm thử restore.
-8. Gắn tags cost center/owner/environment và tạo ngân sách traffic/storage/logging.
+1. Select the **Region** matching data residency and compliance.
+2. Create the bucket with **Bucket ACL private** and **Block Public Access ON**.
+3. Configure **encryption at rest** (SSE-OSS or SSE-KMS as needed) and TLS in transit.
+4. Grant least-privilege RAM roles/STS; avoid `OSSFullAccess` for runtimes.
+5. For multi-team shared buckets, consider **Access Points** with team-scoped policies instead of one giant Bucket Policy.
+6. Enable **OSS access logging / real-time logs**, ActionTrail, and alerts on policy/ACL/BPA changes where supported.
+7. Enable **versioning, backups/lifecycle, or object protection** per data criticality; test restores.
+8. Attach cost-center/owner/environment tags and set budgets for traffic, storage, and logging.
 
-### 9.2 IaC/pipeline policy gate (pseudo-code)
+### 9.2 IaC / Pipeline Policy Gate (Pseudocode)
 
 ~~~text
 For every OSS bucket in a proposed change:
@@ -442,110 +442,110 @@ When policy changes:
     record change and rollback
 ~~~
 
-Đây là **pseudo-policy**, không phải mã của một linter hay Terraform rule cụ thể. Trong thực tế, công cụ CI phải tính đến quyền theo account/region/access point và những exception có phê duyệt; không nên tự động sửa mọi bucket thành private nếu có website public hợp lệ.
+This is **pseudo-policy**, not code for a specific linter or Terraform rule. Real CI checks must account for account/region/access-point scopes and formally approved exceptions rather than blindly forcing approved public website buckets private.
 
-### 9.3 Trường hợp ngoại lệ: nội dung website public
+### 9.3 Exception Handling: Public Website Assets
 
-Nếu doanh nghiệp thực sự cần phục vụ ảnh/JS/CSS công khai, hãy **tách bucket chứa tài nguyên công khai** khỏi bucket hợp đồng/backup/upload chưa kiểm duyệt. Với public bucket:
+If an organization genuinely needs to serve public images/JS/CSS, **isolate public asset buckets** from contracts, backups, and unvetted uploads. For public buckets:
 
-- Chỉ cấp **GetObject** trên prefix/object cần công khai, không cho Put/Delete public.
-- Xem xét **CDN + origin protection**, hotlink protection và rate limiting để kiểm soát phí.
-- Dùng review quyền và thử truy cập sau mỗi lần thay policy.
-- Ghi rõ account-level BPA phải hỗ trợ ngoại lệ; không tắt bảo vệ toàn account đang chứa nhiều bucket nhạy cảm chỉ để công khai một thư mục.
+- Grant only **GetObject** on the specific public prefixes/objects; never allow public Put or Delete.
+- Consider **CDN + origin protection**, hotlink protection, and rate limiting to control costs.
+- Enforce policy reviews and access verification after every change.
+- Account-level BPA requires formal exception handling; never disable protection across an entire account full of sensitive buckets just to publish one public folder.
 
-## 10. Ứng phó khi phát hiện object hoặc bucket bị public
+## 10. Incident Response When a Public Object or Bucket Is Discovered
 
-Giả sử hệ thống cảnh báo một object hóa đơn trả HTTP 200 khi truy vấn anonymous.
+Suppose monitoring alerts that an invoice object returns HTTP 200 to anonymous requests.
 
-### Pha A — Xác nhận và khoanh vùng
+### Phase A — Confirm and Scope
 
-1. Ghi **bucket name, region, object key, thời điểm và bằng chứng HTTP** ở phạm vi lab/được ủy quyền; tránh tải/lan truyền dữ liệu riêng tư.
-2. Kiểm tra **Block Public Access** cấp account/bucket/access point, Bucket ACL, Object ACL và Bucket Policy.
-3. Dùng **GetBucketPolicyStatus** kết hợp kiểm tra thủ công; xác định có wildcard Principal, public-read object hoặc quyền ghi public không.
-4. Xem ActionTrail/access logs và việc thay đổi từ pipeline, user hay ứng dụng; xác định khoảng thời gian khả năng lộ.
+1. Record **bucket name, region, object key, timestamp, and HTTP evidence** within authorized scope; avoid downloading or spreading private payloads.
+2. Check **Block Public Access** at account/bucket/access-point levels, Bucket ACL, Object ACL, and Bucket Policy.
+3. Run **GetBucketPolicyStatus** plus manual review; check for wildcard Principals, `public-read` objects, or public write permissions.
+4. Inspect ActionTrail/access logs for changes from pipelines, users, or apps; estimate the exposure window.
 
-### Pha B — Chặn truy cập, không làm mất bằng chứng
+### Phase B — Block Exposure Without Destroying Evidence
 
-1. Với dữ liệu không nên public, ưu tiên **bật Block Public Access** ở phạm vi phù hợp để chặn quyền anonymous nhanh.
-2. **Giữ bằng chứng audit cần thiết**; tránh xóa log hoặc data chưa qua quy trình ứng phó.
-3. Thu hồi/sửa **Bucket Policy Allow public**, chỉnh **Bucket ACL private** và **Object ACL private/default** của các object liên quan.
-4. Rà soát **presigned URLs đã phát**, RAM role/STS/AccessKey bị lộ hoặc quá rộng; tạm khóa/thu hồi/rotate theo khả năng và quy trình.
-5. Kiểm tra lại anonymous access, signed access của ứng dụng đúng quyền, và các integration quan trọng.
+1. For unintended public data, promptly **enable Block Public Access** at the appropriate scope to halt anonymous access quickly.
+2. **Preserve necessary audit evidence**; avoid deleting logs or data outside incident-response procedure.
+3. Remove/fix **public Allow Bucket Policies** and reset **Bucket ACL to private** and affected **Object ACLs to private/default**.
+4. Audit **issued presigned URLs** and exposed/overbroad RAM roles, STS tokens, or AccessKeys; disable, revoke, or rotate per procedure.
+5. Re-test anonymous access, legitimate signed application access, and critical integrations.
 
-### Pha C — Khắc phục nguyên nhân gốc
+### Phase C — Fix the Root Cause
 
-- Kiểm tra code upload có header ACL public hoặc CI template dùng cấu hình sai không.
-- Nếu policy được tự động đồng bộ, sửa **nguồn IaC/pipeline** để không tự mở public trở lại.
-- Đặt cảnh báo cho thay đổi **PutBucketAcl, PutObjectAcl, PutBucketPolicy, DeleteBucketPublicAccessBlock** và hành động quản trị tương ứng.
-- Điều tra mức dữ liệu có thể bị truy cập qua access logs; thực hiện nghĩa vụ thông báo/ứng phó theo quy định nội bộ và pháp luật áp dụng.
-- Kiểm tra chi phí bất thường: request, Internet outbound GB, replication, lưu trữ object ngoài ý muốn.
+- Inspect upload code for public ACL headers or misconfigured CI templates.
+- If policies are managed via automation, fix the **IaC/pipeline source** so public settings do not drift back.
+- Alert on **PutBucketAcl, PutObjectAcl, PutBucketPolicy, DeleteBucketPublicAccessBlock**, and related admin APIs.
+- Assess potential data access via access logs; follow internal and legal notification requirements.
+- Check for cost anomalies: requests, outbound Internet GB, replication, or unauthorized uploaded objects.
 
-**Lưu ý đặc biệt:** bật Block Public Access **không xóa public policies/ACLs cũ**, nên nếu người khác tắt nó về sau, rủi ro có thể quay lại. Kết thúc incident chỉ khi đã xử lý **cờ bảo vệ, quyền gốc, tác nhân sửa cấu hình và giám sát tái phát**.
+**Critical reminder:** turning on Block Public Access **does not delete legacy public policies/ACLs**, so if someone disables it later, exposure immediately returns. Close an incident only after fixing **the guardrail flag, the root permissions, the change actor, and ongoing drift monitoring**.
 
-## 11. Những trường hợp 403 AccessDenied thường gặp
+## 11. Common 403 AccessDenied Scenarios
 
-| Triệu chứng | Có thể do | Cách xác minh |
+| Symptom | Likely Cause | How to Verify |
 | --- | --- | --- |
-| Browser tải object bị 403 | Object private, thiếu signed URL, URL hết hạn, BPA chặn public | Kiểm tra chữ ký/V4 expiry, TTL STS, ACL và BPA |
-| RAM role có GetObject nhưng vẫn 403 | Bucket Policy Deny, Control Policy boundary, session policy hoặc access point policy | Kiểm tra hiệu lực theo cả các lớp |
-| Không sửa được ACL thành public-read | Block Public Access đang ON ở account/bucket | Đây là **hành vi bảo vệ đúng**; không tắt BPA chỉ để sửa cho hết lỗi |
-| Bucket private nhưng một file mở anonymous được | Object ACL public hoặc Bucket Policy public; BPA tắt | GetObjectAcl, GetBucketPolicyStatus, anonymous test |
-| GetBucketPolicyStatus IsPublic=false nhưng object vẫn lộ | Công cụ chỉ xét bucket policy, object ACL có thể public | Kiểm tra ACL object và trạng thái BPA |
-| Đã bật BPA nhưng app có signed URL vẫn tải được | Signed request với quyền hợp lệ không phải anonymous/public authorization | Nếu cần chặn signed request, sửa RAM/Bucket Policy hoặc thu hồi credentials |
-| API nội bộ truy cập OSS bị 403 sau thêm Deny theo VPC | SourceVpc/SourceIp điều kiện sai, request đi public/NAT | Xem endpoint, request source và policy condition |
-| Chỉ một partner bị 403 | Sai Principal UID/role, account policy hoặc STS hết hạn | Đối chiếu caller identity, request ID và role assumption |
-| Browser CORS error dù backend download được | CORS thiếu origin/method/header; auth OSS có thể vẫn đúng | Kiểm tra preflight OPTIONS, CORS và signed request riêng |
-| Public read đang có từ trước bỗng lỗi | Account/bucket BPA vừa bật | Xác nhận chính sách công khai có phê duyệt, không tự disable BPA |
+| Browser gets 403 downloading object | Private object, missing/expired signed URL, BPA blocking public | Check V4 signature/expiry, STS TTL, ACL, and BPA |
+| RAM role has GetObject yet gets 403 | Bucket Policy Deny, Control Policy boundary, session policy, or access point policy | Evaluate effective permissions across all layers |
+| Cannot set ACL to public-read | Account/bucket Block Public Access is ON | **Expected protective behavior**; do not disable BPA to clear the error |
+| Private bucket yet one file opens anonymously | Public Object ACL or public Bucket Policy; BPA is OFF | Run GetObjectAcl, GetBucketPolicyStatus, anonymous test |
+| GetBucketPolicyStatus shows IsPublic=false yet file is exposed | Check inspects bucket policy only; Object ACL may be public | Inspect Object ACL and BPA status |
+| BPA is ON yet app with signed URL still downloads | Valid signed requests are not anonymous/public grants | To block signed requests, update RAM/Bucket Policy or revoke credentials |
+| Internal API gets 403 after adding VPC Deny | Wrong SourceVpc/SourceIp condition, traffic routing via public/NAT | Check endpoint, actual source path, and policy conditions |
+| Only one partner gets 403 | Wrong Principal UID/role, account policy, or expired STS | Verify caller identity, request ID, and role assumption |
+| Browser shows CORS error while backend succeeds | CORS missing origin/method/header; OSS auth may be fine | Inspect `OPTIONS` preflight, CORS rules, and signed request separately |
+| Previously working public read suddenly fails | Account/bucket BPA was just enabled | Confirm whether public policy is approved; don't blindly disable BPA |
 
-**Không khắc phục 403 bằng cách đổi bucket thành public-read-write.** Hãy xác định chính xác **principal, action, resource, policy match, chữ ký, network path và thời điểm** gây lỗi.
+**Never "solve" a 403 by switching a bucket to public-read-write.** Pinpoint the exact **principal, action, resource, policy match, signature, network path, and timestamp** causing the denial.
 
-## 12. Giám sát, kiểm toán và chi phí
+## 12. Monitoring, Auditing, and Cost
 
-| Nguồn | Quan sát gì? | Rủi ro phát hiện |
+| Source | What to Observe | Risks Detected |
 | --- | --- | --- |
-| **OSS Console / APIs** | Bucket ACL, Object ACL, Bucket Policy, BPA account/bucket | Public exposure và cấu hình drift |
-| **GetBucketPolicyStatus** | IsPublic của Bucket Policy | Rule Allow public |
-| **ActionTrail** | Ai đổi ACL, policy, BPA, Access Point, RAM | Thay đổi không được phê duyệt |
-| **OSS access logs / real-time log** | Thời điểm, source, object key, request, status, bytes | Tải dữ liệu bất thường, anonymous hits |
-| **CloudMonitor / Cost Management** | Request count, Internet outbound traffic, storage growth | DDoS/hotlink tăng phí, file upload bất thường |
-| **Resource Directory control policy** | Ranh giới quyền account/folder | Account con tự tắt cơ chế phòng thủ |
-| **Application logs** | User/tenant truy cập object nào, link cấp cho ai | Lỗi authorization ở lớp nghiệp vụ |
+| **OSS Console / APIs** | Bucket ACL, Object ACL, Bucket Policy, account/bucket BPA | Public exposure and configuration drift |
+| **GetBucketPolicyStatus** | Bucket Policy `IsPublic` flag | Public Allow rules |
+| **ActionTrail** | Who modified ACLs, policies, BPA, Access Points, RAM | Unauthorized configuration changes |
+| **OSS access logs / real-time logs** | Timestamp, source, object key, request, status, bytes | Abnormal downloads, anonymous hits |
+| **CloudMonitor / Cost Management** | Request counts, outbound Internet traffic, storage growth | DDoS/hotlinking bill spikes, unexpected uploads |
+| **Resource Directory control policy** | Account/folder permission boundaries | Member accounts disabling defenses |
+| **Application logs** | Which user/tenant accessed which object, who received links | Business-layer authorization flaws |
 
-**Chi phí của một bucket lộ public** không chỉ là dữ liệu bị lộ: có thể tăng **GET/PUT requests, Internet outbound transfer, storage, CDN cache miss, logging**. Một attacker có thể tải lặp file lớn hoặc upload nội dung ngoài ý muốn khi ACL quá rộng. Đặt **budget và alert theo bucket/account**, tách public/private workload để phân tích hóa đơn.
+**The cost of an exposed public bucket** extends beyond breached data: it can spike **GET/PUT requests, outbound Internet transfer, storage, CDN cache misses, and logging**. Attackers can repeatedly download large files or upload junk if ACLs are too open. Set **budgets and alerts per bucket/account**, isolating public and private workloads for clean billing analysis.
 
-**Log cũng là dữ liệu nhạy cảm:** log access có thể chứa object keys, địa chỉ IP và request metadata. Hãy giới hạn quyền đọc log, thời gian giữ và tránh ghi **presigned URL có chữ ký** nguyên vẹn vào dashboard/chat.
+**Logs are sensitive data too:** access logs can reveal object keys, IP addresses, and request metadata. Restrict log read permissions, set retention windows, and never paste complete **signed presigned URLs** into dashboards or chat.
 
-## 13. Bài thực hành: cấu hình private bucket và kiểm chứng
+## 13. Lab: Configuring and Verifying a Private Bucket
 
-**Bối cảnh:** ứng dụng orders-api tại Singapore lưu hóa đơn PDF cho khách hàng. Bucket **orders-private-demo** phải **không có anonymous read/write**, trong khi backend ECS hoặc ACK được phép ghi/tải đúng object. Người dùng tải hóa đơn qua presigned URL **hết hạn sau 5 phút**.
+**Scenario:** `orders-api` in Singapore stores customer PDF invoices. Bucket **orders-private-demo** must allow **no anonymous read/write**, while the ECS/ACK backend can write and fetch authorized objects. Users download invoices via presigned URLs **expiring after 5 minutes**.
 
-**Điều kiện an toàn:** chỉ thực hành với **account và bucket lab do bạn sở hữu**, dùng file thử không có dữ liệu cá nhân; không bật public-read/public-read-write trên bucket production để thử nghiệm.
+**Safety rules:** practice only in **your own lab account and bucket** using non-sensitive test files; never flip production buckets to `public-read`/`public-read-write` for experiments.
 
-### Phần A — Thiết kế quyền
+### Part A — Permission Design
 
-1. Tạo bucket private và bật Block Public Access.
-2. Tạo RAM role cho backend, chỉ cấp **oss:GetObject** và **oss:PutObject** trong prefix **invoices/**; không cấp PutBucketAcl, PutObjectAcl, DeleteBucketPublicAccessBlock.
-3. Tạo một object thử trong prefix invoices và xác minh object ACL **default/private**.
-4. Trả lời: vì sao **Bucket ACL private** chưa đủ nếu một Object ACL bị đặt **public-read** khi BPA tắt?
-5. Viết Bucket Policy chỉ cho một principal đối tác đọc **reports/partner-a/**; nếu không có yêu cầu listing, không cấp ListObjects.
+1. Create a private bucket with Block Public Access enabled.
+2. Create a backend RAM role granting only **oss:GetObject** and **oss:PutObject** under prefix **invoices/**; omit PutBucketAcl, PutObjectAcl, and DeleteBucketPublicAccessBlock.
+3. Upload a test object under `invoices/` and verify Object ACL is **default/private**.
+4. Answer: why is a **private Bucket ACL** insufficient if an Object ACL gets set to **public-read** while BPA is off?
+5. Author a Bucket Policy allowing a specific partner principal to read **reports/partner-a/** only; omit `ListObjects` unless listing is needed.
 
-### Phần B — Kiểm chứng
+### Part B — Verification
 
-| Phép thử | Cách kiểm tra | Kết quả mong đợi |
+| Test | How to Verify | Expected Result |
 | --- | --- | --- |
-| Bucket ACL | ossutil get-bucket-acl | private |
-| Block Public Access | ossutil get-bucket-public-access-block | BlockPublicAccess=true |
-| Policy public status | ossutil get-bucket-policy-status | IsPublic=false nếu policy không cấp public |
-| Object ACL thử | ossutil get-object-acl | default/private |
-| Anonymous GET | curl tới URL object thử không có chữ ký | 403 hoặc bị từ chối theo cấu hình |
-| Backend signed GetObject | SDK với RAM role đúng | Thành công |
-| Backend sửa Bucket ACL | Dùng identity role có phạm vi lab, không thực hiện write nếu chỉ kiểm tra policy | Bị từ chối theo thiết kế |
-| Customer presigned URL | Backend sau khi auth cấp URL V4 ngắn hạn | Thành công trước hạn; hết hạn thì bị từ chối |
-| Partner ngoài prefix | SDK với principal đối tác thử object khác | AccessDenied |
+| Bucket ACL | `ossutil get-bucket-acl` | `private` |
+| Block Public Access | `ossutil get-bucket-public-access-block` | `BlockPublicAccess=true` |
+| Policy public status | `ossutil get-bucket-policy-status` | `IsPublic=false` when policy grants no public access |
+| Test Object ACL | `ossutil get-object-acl` | `default`/`private` |
+| Anonymous GET | `curl` unsigned test object URL | `403` or denied per configuration |
+| Backend signed GetObject | SDK with proper RAM role | Succeeds |
+| Backend modifying Bucket ACL | Using lab role scope without making live writes if policy-only check | Denied by design |
+| Customer presigned URL | Backend issues short-lived V4 URL after auth | Succeeds before expiry; rejected after expiry |
+| Partner outside prefix | SDK with partner principal targeting another object | `AccessDenied` |
 
-### Phần C — Sự cố giả lập qua review, không phải mở public thật
+### Part C — Simulated Incident Review (Without Making Anything Public)
 
-Một thành viên đề xuất policy:
+A teammate proposes this policy:
 
 ~~~json
 {
@@ -556,85 +556,85 @@ Một thành viên đề xuất policy:
 }
 ~~~
 
-1. Giải thích vì sao **Bucket ACL private không chống được** Allow anonymous này khi BPA OFF.
-2. Nếu BPA ON, request anonymous có tải được không? Nếu sau ba tháng ai đó tắt BPA thì sao?
-3. Thiết kế policy thay thế dùng **Principal cố định + prefix**.
-4. Nêu ba hành động kiểm toán cần làm sau thay đổi: kiểm tra **IsPublic**, thử anonymous access, xem **ActionTrail**.
-5. Giải thích vì sao cần **xóa public policy gốc**, không chỉ bật BPA.
+1. Explain why a **private Bucket ACL cannot stop** this anonymous Allow when BPA is OFF.
+2. If BPA is ON, can anonymous requests download objects? What happens if someone turns BPA OFF three months later?
+3. Write a replacement policy using a **specific Principal + prefix**.
+4. List three audit checks to run after the fix: verify **`IsPublic`**, test anonymous access, and inspect **ActionTrail**.
+5. Explain why you must **delete the underlying public policy**, not just turn on BPA.
 
-## 14. Bài tập tự đánh giá
+## 14. Self-Assessment Exercises
 
-### Tình huống 1 — Object ACL ghi đè Bucket ACL
+### Scenario 1 — Object ACL Overrides Bucket ACL
 
-Bucket **media-private** có Bucket ACL private, BPA OFF. Một SDK upload ảnh và gửi ACL **public-read** ở cấp object.
+Bucket **media-private** has Bucket ACL `private` and BPA OFF. An upload SDK attaches **`public-read`** Object ACL during upload.
 
-- Anonymous có đọc được object đó không? Vì sao?
-- Bật BPA ON thì chuyện gì thay đổi?
-- Tắt BPA sau một tháng mà không sửa ACL thì kết quả nào có thể xảy ra?
-- Chính sách RAM nào nên bị giới hạn để giảm rủi ro lặp lại?
+- Can anonymous users read that object? Why?
+- What changes if BPA is turned ON?
+- What can happen if BPA is turned OFF a month later without fixing the ACL?
+- Which RAM permissions should be restricted to reduce recurrence?
 
-**Gợi ý:** Object ACL có ưu tiên đối với ACL bucket; BPA chặn quyền anonymous hiện hữu nhưng không tự xóa Object ACL. Giảm quyền PutObjectAcl của ứng dụng.
+**Hint:** Object ACL takes precedence over Bucket ACL; BPA blocks existing anonymous access but does not delete the Object ACL. Restrict `PutObjectAcl` on application roles.
 
-### Tình huống 2 — Explicit Deny
+### Scenario 2 — Explicit Deny
 
-Backend role có RAM Policy Allow **oss:GetObject** trên prefix invoices, nhưng Bucket Policy có **Deny** cho role đó khi request không đến từ một VPC được chỉ định.
+A backend role has a RAM Policy allowing **oss:GetObject** on the `invoices` prefix, while a Bucket Policy has a **Deny** on that role whenever requests do not originate from a designated VPC.
 
-- Role có thể GetObject từ máy ngoài VPC không?
-- Nếu request được ký hợp lệ nhưng đi qua public endpoint/NAT, điều kiện SourceVpc có còn phù hợp không?
-- Cần kiểm tra các trường nào trước khi sửa Deny?
+- Can the role run `GetObject` from a machine outside the VPC?
+- If a validly signed request routes through a public endpoint or NAT, will the `SourceVpc` condition still match?
+- Which fields should you inspect before modifying the Deny?
 
-**Gợi ý:** Deny phù hợp thắng Allow. Không sửa bằng cách cấp thêm OSS FullAccess; kiểm tra đúng **Caller, Action, Resource, Condition, network path**.
+**Hint:** Matching Deny beats Allow. Never "fix" by granting `OSSFullAccess`; inspect exact **Caller, Action, Resource, Condition, and network path**.
 
-### Tình huống 3 — Chia sẻ hóa đơn cho khách
+### Scenario 3 — Sharing an Invoice with a Customer
 
-Khách hàng cần tải hóa đơn một lần, API đã xác thực user nhưng bucket giữ private.
+A customer needs a one-time invoice download; the API has authenticated the user while keeping the bucket private.
 
-- Chọn public-read, STS hay presigned URL?
-- TTL 5 phút có nghĩa link không thể bị sử dụng nếu bị lộ trong 5 phút không?
-- Nếu dùng STS để ký URL, thời hạn URL hiệu lực bị giới hạn bởi những yếu tố nào?
-- Vì sao business API vẫn phải kiểm tra user có quyền xem hóa đơn?
+- Choose `public-read`, STS, or a presigned URL?
+- Does a 5-minute TTL prevent the link from being used by someone else if leaked within those 5 minutes?
+- If signed using STS credentials, what limits the effective lifetime of the URL?
+- Why must the business API still check whether the user is allowed to view the invoice?
 
-**Gợi ý:** presigned URL V4 ngắn hạn là lựa chọn phù hợp khi chỉ cần download một object; nó là bearer link, cần auth trước cấp và hạn chế lộ URL.
+**Hint:** Short-lived V4 presigned URLs fit single-object downloads; they are bearer links, requiring authorization before issuance and leak protection.
 
-### Tình huống 4 — Public website và dữ liệu nhạy cảm trong cùng account
+### Scenario 4 — Public Website and Sensitive Data in One Account
 
-Đội frontend muốn công khai asset CDN; đội tài chính giữ hóa đơn private. Account-level BPA đang ON.
+The frontend team wants public CDN assets; finance wants invoices kept private. Account-level BPA is ON.
 
-- Vì sao không thể chỉ tắt BPA ở bucket public để vượt account-level?
-- Nên thiết kế bucket/account tách thế nào?
-- Chi phí/giám sát nào cần bổ sung nếu mở public CDN/OSS?
-- Vì sao Referer và CORS không giải quyết quyền truy cập hóa đơn?
+- Why can't you simply turn BPA OFF on the public bucket to bypass the account-level setting?
+- How should buckets/accounts be separated?
+- What cost and monitoring controls are needed if public CDN/OSS is opened?
+- Why don't Referer and CORS solve invoice access control?
 
-**Gợi ý:** cần phê duyệt ranh giới account/bucket và ngoại lệ theo mức bảo mật; không tắt bảo vệ toàn account chỉ để công bố asset.
+**Hint:** Require formal account/bucket boundaries and security-reviewed exceptions; never disable account-wide protection merely to publish static assets.
 
-## 15. Checklist vận hành cuối cùng
+## 15. Final Operational Checklist
 
-- [ ] Bucket ACL **private** với dữ liệu nội bộ.
-- [ ] Object ACL **private/default**; không có public object ngoài phạm vi đã phê duyệt.
-- [ ] Bucket Policy không có Allow **Principal="*"** ngoài trường hợp public được duyệt.
-- [ ] GetBucketPolicyStatus được kiểm tra nhưng **không dùng riêng** để kết luận bucket an toàn.
-- [ ] Block Public Access ON ở cấp account/bucket phù hợp; quyền tắt được giới hạn.
-- [ ] Không cấp quyền **PutBucketAcl/PutObjectAcl** cho role runtime không có nhu cầu.
-- [ ] IAM/RAM chính sách theo principal, prefix và action tối thiểu; không lưu AccessKey dài hạn.
-- [ ] Dùng presigned URL/STS thời hạn ngắn cho chia sẻ private; không log chữ ký/token.
-- [ ] CORS/Referer/CDN không bị nhầm thành cơ chế xác thực.
-- [ ] Có test anonymous và signed bằng object lab; có audit logs và budget alerts.
-- [ ] Có versioning/backup và khả năng restore theo yêu cầu RPO/RTO.
-- [ ] Có runbook xử lý lộ public, bao gồm **bật BPA + xóa quyền public gốc**.
+- [ ] Bucket ACL is **private** for internal data.
+- [ ] Object ACL is **private/default**; no unapproved public objects exist.
+- [ ] Bucket Policy contains no **Allow `Principal="*"`** outside formally approved public workloads.
+- [ ] `GetBucketPolicyStatus` checked, yet **never used alone** to declare a bucket safe.
+- [ ] Block Public Access ON at appropriate account/bucket levels; permission to disable is tightly restricted.
+- [ ] Runtime roles are denied **PutBucketAcl/PutObjectAcl** unless explicitly required.
+- [ ] IAM/RAM policies enforce least-privilege principals, prefixes, and actions; no long-lived AccessKeys.
+- [ ] Short-lived, tightly scoped presigned URLs/STS used for private sharing; signatures/tokens never logged.
+- [ ] CORS, Referer, and CDN never mistaken for authentication.
+- [ ] Anonymous and signed tests validated on lab objects; audit logs and budget alerts active.
+- [ ] Versioning/backups and restore capability aligned with RPO/RTO targets.
+- [ ] Public-exposure response runbook documented, covering **enabling BPA + deleting root public permissions**.
 
-## 16. Tài liệu Alibaba Cloud chính thức
+## 16. Official Alibaba Cloud Documentation
 
-Các liên kết dưới đây mô tả OSS theo tài liệu cập nhật đến **11/2026**; cần đối chiếu region, loại bucket và quyền API thực trước khi áp dụng:
+The links below reflect OSS documentation updated through **November 2026**; verify against your exact Region, bucket type, and live API permissions before applying:
 
-- [OSS — Overview of permissions and access control](https://www.alibabacloud.com/help/en/oss/user-guide/permissions-and-access-control-overview) — lựa chọn ACL, RAM policy, bucket policy, access point, control policy và Block Public Access.
-- [OSS — Authorization process](https://www.alibabacloud.com/help/en/oss/user-guide/authentication) — signed/anonymous request, deny-first và các lớp đánh giá.
-- [OSS — Bucket ACL](https://www.alibabacloud.com/help/en/oss/user-guide/oss-bucket-acl) — private, public-read, public-read-write, tạo bucket.
-- [OSS — Object ACL](https://www.alibabacloud.com/help/en/oss/user-guide/object-acl) — default, quyền ghi đè ở cấp object.
-- [OSS — Bucket Policy](https://www.alibabacloud.com/help/en/oss/user-guide/oss-bucket-policy/) — JSON schema, Principal, Condition, SourceIp/SourceVpc, tình huống Deny.
-- [OSS — RAM Policy](https://www.alibabacloud.com/help/en/oss/user-guide/ram-policy/) — quyền theo danh tính và xử lý xung đột với Bucket Policy.
-- [OSS — Block Public Access](https://www.alibabacloud.com/help/en/oss/user-guide/block-public-access) — cơ chế, các cấp ưu tiên và cảnh báo quyền công khai cũ còn tồn tại.
-- [OSS API — GetBucketPolicyStatus](https://www.alibabacloud.com/help/en/oss/developer-reference/getbucketpolicystatus) và [ossutil get-bucket-policy-status](https://www.alibabacloud.com/help/en/oss/developer-reference/get-bucket-policy-status) — kiểm tra IsPublic.
-- [ossutil 2.0 — get-bucket-public-access-block](https://www.alibabacloud.com/help/en/oss/developer-reference/get-bucket-public-access-block) và [get-bucket-acl](https://www.alibabacloud.com/help/en/oss/developer-reference/get-bucket-acl) — kiểm toán cấu hình.
-- [OSS — STS temporary credentials](https://www.alibabacloud.com/help/en/oss/developer-reference/use-temporary-access-credentials-provided-by-sts-to-access-oss) — cấp quyền tạm thời.
-- [OSS — Presigned URLs for upload](https://www.alibabacloud.com/help/en/oss/user-guide/upload-files-using-presigned-urls) — chia sẻ quyền theo URL ký, thời hạn và ràng buộc chữ ký.
-- [OSS — Create a bucket](https://www.alibabacloud.com/help/en/oss/user-guide/create-a-bucket-4) — mặc định ACL/BPA, encryption, versioning, logs và backup.
+- [OSS — Overview of permissions and access control](https://www.alibabacloud.com/help/en/oss/user-guide/permissions-and-access-control-overview) — choosing between ACLs, RAM policies, bucket policies, access points, control policies, and Block Public Access.
+- [OSS — Authorization process](https://www.alibabacloud.com/help/en/oss/user-guide/authentication) — signed/anonymous requests, deny-first evaluation, and evaluation layers.
+- [OSS — Bucket ACL](https://www.alibabacloud.com/help/en/oss/user-guide/oss-bucket-acl) — private, public-read, public-read-write, bucket creation.
+- [OSS — Object ACL](https://www.alibabacloud.com/help/en/oss/user-guide/object-acl) — default and object-level overrides.
+- [OSS — Bucket Policy](https://www.alibabacloud.com/help/en/oss/user-guide/oss-bucket-policy/) — JSON schema, Principal, Condition, SourceIp/SourceVpc, Deny scenarios.
+- [OSS — RAM Policy](https://www.alibabacloud.com/help/en/oss/user-guide/ram-policy/) — identity-based permissions and resolving conflicts with Bucket Policies.
+- [OSS — Block Public Access](https://www.alibabacloud.com/help/en/oss/user-guide/block-public-access) — mechanics, precedence hierarchy, and warnings about lingering legacy public grants.
+- [OSS API — GetBucketPolicyStatus](https://www.alibabacloud.com/help/en/oss/developer-reference/getbucketpolicystatus) and [ossutil get-bucket-policy-status](https://www.alibabacloud.com/help/en/oss/developer-reference/get-bucket-policy-status) — checking `IsPublic`.
+- [ossutil 2.0 — get-bucket-public-access-block](https://www.alibabacloud.com/help/en/oss/developer-reference/get-bucket-public-access-block) and [get-bucket-acl](https://www.alibabacloud.com/help/en/oss/developer-reference/get-bucket-acl) — auditing configuration.
+- [OSS — STS temporary credentials](https://www.alibabacloud.com/help/en/oss/developer-reference/use-temporary-access-credentials-provided-by-sts-to-access-oss) — issuing temporary access.
+- [OSS — Presigned URLs for upload](https://www.alibabacloud.com/help/en/oss/user-guide/upload-files-using-presigned-urls) — sharing permissions via signed URLs, expirations, and signature constraints.
+- [OSS — Create a bucket](https://www.alibabacloud.com/help/en/oss/user-guide/create-a-bucket-4) — ACL/BPA defaults, encryption, versioning, logs, and backups.

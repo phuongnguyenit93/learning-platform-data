@@ -1,31 +1,31 @@
-# Worker scope: phạm vi URL mà Service Worker kiểm soát
+# Worker scope: the URL range controlled by a Service Worker
 
-Service Worker là worker chạy nền theo mô hình sự kiện. Nó có thể nhận các sự kiện như `install`, `activate`, `fetch` và `message`, hỗ trợ cache tài nguyên hoặc xây dựng trải nghiệm offline. Một website có thể có nhiều trang và nhiều ứng dụng con, vì vậy cần xác định chính xác trang nào được một Service Worker kiểm soát.
+A Service Worker is a background worker built on an event-driven model. It can receive events such as `install`, `activate`, `fetch`, and `message`, enabling resource caching or offline experiences. A website may host multiple pages and sub-applications, so you must precisely define which pages a given Service Worker controls.
 
-`Worker scope` là phạm vi URL được gắn với một Service Worker registration. Khi trình duyệt tạo hoặc điều hướng một client, nó tìm registration có scope phù hợp để quyết định worker nào có thể điều khiển client đó. Scope vì vậy ảnh hưởng đến trang nào nhận controller và các sự kiện fetch phát sinh từ client được điều khiển.
+`Worker scope` is the URL range attached to a Service Worker registration. When the browser creates or navigates a client, it looks up the registration with a matching scope to determine which worker can control that client. Scope therefore determines which pages receive a controller and which fetch events originate from controlled clients.
 
-Scope là một cấu hình quan trọng về kiến trúc và bảo mật. Nếu đặt quá rộng, một worker có thể tác động đến nhiều trang hơn dự kiến; nếu đặt quá hẹp, một phần ứng dụng sẽ không được điều khiển và tính năng offline có thể hoạt động không nhất quán.
+Scope is a critical architectural and security configuration. If set too broadly, a worker can affect more pages than intended; if set too narrowly, part of the application will go uncontrolled and offline features may behave inconsistently.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích worker scope và quan hệ giữa scope, script URL và registration.
-- Xác định scope mặc định từ vị trí file Service Worker.
-- Đăng ký worker với scope tường minh bằng `navigator.serviceWorker.register()`.
-- Hiểu quy tắc URL matching và ảnh hưởng của dấu gạch chéo cuối đường dẫn.
-- Dùng `Service-Worker-Allowed` để mở rộng giới hạn scope khi thật sự cần.
-- Phân biệt scope của client với URL của request được xử lý trong sự kiện fetch.
-- Giải thích cách nhiều registration có scope chồng lấn được chọn.
-- Xử lý trang đang mở, controller, `clients.claim()` và điều hướng sau khi đăng ký.
-- Thiết kế scope an toàn cho ứng dụng đặt dưới subpath, nhiều ứng dụng cùng origin và reverse proxy.
-- Kiểm thử registration, scope và controller bằng DevTools.
+- Explain worker scope and the relationship between scope, script URL, and registration.
+- Determine the default scope from the Service Worker file location.
+- Register a worker with an explicit scope using `navigator.serviceWorker.register()`.
+- Understand URL matching rules and the effect of a trailing slash in the path.
+- Use `Service-Worker-Allowed` to expand the scope limit when genuinely needed.
+- Distinguish the client's scope from the URL of a request handled inside a fetch event.
+- Explain how multiple registrations with overlapping scopes are selected.
+- Handle open pages, controllers, `clients.claim()`, and navigation after registration.
+- Design safe scopes for applications deployed under a subpath, multiple same-origin apps, and reverse proxies.
+- Test registration, scope, and controller using DevTools.
 
-## 1. Worker scope là gì?
+## 1. What is worker scope?
 
-Một registration liên kết một Service Worker script với một scope URL. Scope xác định những URL tài liệu mà registration có thể điều khiển.
+A registration binds a Service Worker script to a scope URL. The scope defines which document URLs the registration can control.
 
-Ví dụ một website:
+Example website:
 
 ~~~text
 https://example.test/
@@ -38,32 +38,32 @@ https://example.test/
     └── checkout.html
 ~~~
 
-Nếu worker đăng ký với scope `https://example.test/shop/`, các trang trong khu vực `/shop/` có thể được registration đó điều khiển sau khi worker active và client phù hợp được gắn controller.
+If a worker registers with scope `https://example.test/shop/`, pages under `/shop/` can be controlled by that registration once the worker is active and eligible clients are assigned a controller.
 
-Các trang `/account/` không nằm trong scope này nên sẽ không được registration `/shop/` điều khiển.
+Pages under `/account/` fall outside this scope and will not be controlled by the `/shop/` registration.
 
-### 1.1 Scope thuộc về registration
+### 1.1 Scope belongs to the registration
 
-Một registration có các thông tin quan trọng:
+A registration holds key properties:
 
-- `scope`: URL scope.
-- `installing`: worker đang cài đặt, nếu có.
-- `waiting`: worker đã cài đặt nhưng đang chờ kích hoạt, nếu có.
-- `active`: worker đang active, nếu có.
+- `scope`: the scope URL.
+- `installing`: the worker currently installing, if any.
+- `waiting`: the worker that has installed and is waiting to activate, if any.
+- `active`: the currently active worker, if any.
 
-Scope không phải một biến trong file worker và cũng không phải một bộ lọc tự động cho mọi URL mà worker có thể fetch. Nó là phạm vi client được gắn với registration.
+Scope is not a variable inside the worker file, nor is it an automatic filter on every URL the worker can fetch. It is the client range bound to the registration.
 
-### 1.2 Scope không phải sandbox bảo mật giữa các ứng dụng cùng origin
+### 1.2 Scope is not a security sandbox between same-origin applications
 
-SOP vẫn áp dụng theo origin. Hai ứng dụng cùng scheme, hostname và port vẫn thuộc cùng origin, dù chúng có các scope Service Worker khác nhau.
+SOP still applies per origin. Two applications sharing the same scheme, hostname, and port still belong to the same origin, even if they have different Service Worker scopes.
 
-Scope giúp chọn worker điều khiển client. Nó không tạo ra ranh giới bảo mật tương đương origin riêng, không tách cookie hoặc IndexedDB, và không ngăn JavaScript cùng origin truy cập tài nguyên mà SOP cho phép.
+Scope helps select which worker controls a client. It does not create a security boundary equivalent to a separate origin, does not isolate cookies or IndexedDB, and does not prevent same-origin JavaScript from accessing resources permitted by SOP.
 
-Nếu hai ứng dụng có mức độ tin cậy khác nhau, hãy cân nhắc tách origin. Đừng dựa vào scope để cô lập dữ liệu bí mật giữa các ứng dụng cùng origin.
+If two applications have different trust levels, consider separating origins. Do not rely on scope to isolate sensitive data between same-origin applications.
 
-## 2. Quan hệ giữa script URL và scope
+## 2. Relationship between script URL and scope
 
-Khi đăng ký Service Worker, ứng dụng truyền URL của file script và có thể truyền thêm tùy chọn scope:
+When registering a Service Worker, the application passes the script file's URL and can optionally pass a scope:
 
 ~~~js
 navigator.serviceWorker.register("/shop/sw.js", {
@@ -71,112 +71,112 @@ navigator.serviceWorker.register("/shop/sw.js", {
 });
 ~~~
 
-Hai giá trị có ý nghĩa riêng:
+The two values have distinct meanings:
 
-- `scriptURL` cho biết file JavaScript nào được tải làm Service Worker.
-- `scope` cho biết registration được phép điều khiển những client URL nào.
+- `scriptURL` specifies which JavaScript file is loaded as the Service Worker.
+- `scope` specifies which client URLs the registration is allowed to control.
 
-Script URL và scope không bắt buộc phải có cùng đường dẫn. Tuy nhiên, theo mặc định, scope không được rộng hơn giới hạn đường dẫn của vị trí script. Header `Service-Worker-Allowed` có thể thay đổi giới hạn tối đa này.
+The script URL and scope do not have to share the exact same path. However, by default, the scope cannot be broader than the path limit of the script's location. The `Service-Worker-Allowed` header can change this maximum limit.
 
-### 2.1 Scope mặc định
+### 2.1 Default scope
 
-Nếu bỏ qua tùy chọn `scope`, trình duyệt dùng thư mục chứa Service Worker script làm scope mặc định.
+If the `scope` option is omitted, the browser uses the directory containing the Service Worker script as the default scope.
 
-Ví dụ:
+Examples:
 
-| Script URL | Scope mặc định |
+| Script URL | Default scope |
 |---|---|
 | `https://example.test/sw.js` | `https://example.test/` |
 | `https://example.test/shop/sw.js` | `https://example.test/shop/` |
 | `https://example.test/assets/sw.js` | `https://example.test/assets/` |
 | `https://example.test/app/workers/sw.js` | `https://example.test/app/workers/` |
 
-Điểm dễ nhầm: scope mặc định được suy ra từ vị trí của script URL, không phải thư mục của trang đang gọi `register()`.
+Common pitfall: the default scope is derived from the script URL's location, not the directory of the page calling `register()`.
 
-Ví dụ trang `/shop/index.html` gọi `register("/assets/sw.js")`. Nếu không chỉ định scope, registration mặc định chỉ có scope `/assets/`, chứ không tự động là `/shop/`.
+For example, the page `/shop/index.html` calls `register("/assets/sw.js")`. If no scope is specified, the default registration only has scope `/assets/`, not automatically `/shop/`.
 
-### 2.2 Dùng đường dẫn tương đối hay tuyệt đối?
+### 2.2 Relative or absolute paths?
 
-URL của script và scope được phân giải theo quy tắc URL của trình duyệt. Đường dẫn tương đối có thể thay đổi kết quả nếu đoạn mã đăng ký được gọi từ các trang có base URL khác nhau.
+The script and scope URLs are resolved according to the browser's URL resolution rules. Relative paths can produce different results if the registration code is called from pages with different base URLs.
 
-Ví dụ:
+Example:
 
 ~~~js
-// URL tương đối theo trang hiện tại
+// URL relative to the current page
 navigator.serviceWorker.register("./sw.js", {
   scope: "./"
 });
 
-// URL theo root của origin
+// URL relative to the origin root
 navigator.serviceWorker.register("/shop/sw.js", {
   scope: "/shop/"
 });
 ~~~
 
-Với ứng dụng được triển khai ổn định dưới một subpath, đường dẫn site-relative như `/shop/sw.js` và `/shop/` thường dễ review hơn vì không phụ thuộc trang nào thực hiện đăng ký.
+For applications reliably deployed under a subpath, site-relative paths like `/shop/sw.js` and `/shop/` are usually easier to review because they do not depend on which page performs the registration.
 
-Nếu ứng dụng có thẻ `<base>`, hãy kiểm tra base URL thực tế vì nó có thể ảnh hưởng cách phân giải URL tương đối.
+If the application has a `<base>` tag, check the actual base URL because it can affect how relative URLs are resolved.
 
-### 2.3 Script URL phải cùng origin và dùng secure context
+### 2.3 Script URL must be same-origin and use a secure context
 
-Service Worker chỉ được đăng ký trong secure context, thông thường là HTTPS. `localhost` và một số loopback address là ngoại lệ phục vụ phát triển.
+A Service Worker can only be registered in a secure context, typically HTTPS. `localhost` and certain loopback addresses are exceptions for development.
 
-Script URL và scope phải cùng origin với trang đăng ký. Một trang tại `https://app.example.test` không thể đăng ký worker script từ `https://cdn.example.test/sw.js` như một Service Worker cross-origin thông thường.
+The script URL and scope must be same-origin with the registering page. A page at `https://app.example.test` cannot register a worker script from `https://cdn.example.test/sw.js` as a standard cross-origin Service Worker.
 
-File worker cần được phục vụ với JavaScript MIME type hợp lệ. Redirect, sai MIME type, URL sai hoặc response không hợp lệ đều có thể làm đăng ký thất bại.
+The worker file must be served with a valid JavaScript MIME type. Redirects, an incorrect MIME type, an invalid URL, or an invalid response can all cause registration to fail.
 
-Không dùng CORS để biến một script cross-origin thành Service Worker hợp lệ. Ràng buộc cùng origin vẫn được áp dụng.
+CORS cannot be used to turn a cross-origin script into a valid Service Worker. The same-origin constraint still applies.
 
-## 3. Quy tắc matching của scope
+## 3. Scope matching rules
 
-Trình duyệt so khớp URL của client với scope URL. Về khái quát, việc matching dựa trên tiền tố của URL đã được serialize, và registration có scope khớp cụ thể nhất được ưu tiên nếu có nhiều registration phù hợp.
+The browser matches the client's URL against the scope URL. Broadly, matching is based on the prefix of the serialized URL, and the registration with the most specific matching scope takes precedence when multiple registrations match.
 
-Điều này khiến dấu gạch chéo cuối đường dẫn rất quan trọng.
+This makes the trailing slash in the path very important.
 
-### 3.1 Vì sao nên dùng dấu gạch chéo cuối?
+### 3.1 Why use a trailing slash?
 
-Giả sử scope là `https://example.test/app`. Vì matching theo tiền tố URL, scope này có thể khớp cả:
+Suppose the scope is `https://example.test/app`. Because matching is by URL prefix, this scope can match all of:
 
 - `https://example.test/app`
 - `https://example.test/app/home`
 - `https://example.test/application`
 
-Nếu mục tiêu là chỉ điều khiển khu vực `/app/`, hãy dùng scope `https://example.test/app/` để tránh khớp ngoài ý muốn với `/application`.
+If the goal is to control only the `/app/` section, use the scope `https://example.test/app/` to avoid unintentionally matching `/application`.
 
-Bảng ví dụ:
+Example table:
 
-| Scope | Client URL | Có khớp theo tiền tố? |
+| Scope | Client URL | Matches by prefix? |
 |---|---|---|
-| `/app/` | `/app/` | Có |
-| `/app/` | `/app/home` | Có |
-| `/app/` | `/application` | Không |
-| `/app` | `/application` | Có |
-| `/shop/` | `/shop/cart/` | Có |
-| `/shop/` | `/account/` | Không |
+| `/app/` | `/app/` | Yes |
+| `/app/` | `/app/home` | Yes |
+| `/app/` | `/application` | No |
+| `/app` | `/application` | Yes |
+| `/shop/` | `/shop/cart/` | Yes |
+| `/shop/` | `/account/` | No |
 
-Đây là quy tắc tiền tố URL, không phải kiểm tra ranh giới segment giống một phép so sánh thư mục của hệ điều hành. Hãy chọn scope có dấu gạch chéo phù hợp với ranh giới ứng dụng.
+This is a URL prefix rule, not a segment boundary check like an OS directory comparison. Choose a scope with a trailing slash that aligns with your application boundaries.
 
-### 3.2 Cùng origin vẫn là điều kiện bắt buộc
+### 3.2 Same-origin remains mandatory
 
-Scope không thể vượt sang origin khác. Một scope chỉ hợp lệ nếu cùng origin với trang đăng ký.
+A scope cannot cross to another origin. A scope is valid only if it is same-origin with the registering page.
 
-Ví dụ trang `https://example.test` không thể đặt scope thành `https://admin.example.test/` hoặc `https://example.test:8443/`.
+For example, the page `https://example.test` cannot set the scope to `https://admin.example.test/` or `https://example.test:8443/`.
 
-Khác scheme, hostname hoặc port là khác origin.
+A different scheme, hostname, or port means a different origin.
 
-### 3.3 Fragment không xác định registration riêng
+### 3.3 Fragments do not define separate registrations
 
-Fragment của scope URL không được lưu để nhận diện registration. Không dùng hash như `/app/#section` để tạo phạm vi Service Worker riêng.
+The fragment of a scope URL is not retained to identify a registration. Do not use a hash like `/app/#section` to create a separate Service Worker scope.
 
-Thiết kế scope bằng path URL ổn định. Tránh nhét trạng thái UI hoặc query parameter vào scope.
+Design scopes using stable URL paths. Avoid embedding UI state or query parameters in the scope.
 
-## 4. Service-Worker-Allowed: mở rộng scope tối đa
+## 4. Service-Worker-Allowed: expanding maximum scope
 
-Mặc định, một worker script chỉ được đăng ký với scope không rộng hơn thư mục chứa script. Nếu file script nằm trong `/shop/sw.js`, scope mặc định là `/shop/`.
+By default, a worker script can only be registered with a scope no broader than the directory containing the script. If the script file resides at `/shop/sw.js`, the default maximum scope is `/shop/`.
 
-Nếu muốn script này điều khiển cả website tại `/`, máy chủ phải trả response header `Service-Worker-Allowed` trên chính response của file worker.
+If you want this script to control the entire website at `/`, the server must return the `Service-Worker-Allowed` response header on the worker file's response itself.
 
-Ví dụ response:
+Example response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -185,7 +185,7 @@ Service-Worker-Allowed: /
 
 ~~~
 
-Sau đó trang có thể đăng ký:
+Then the page can register:
 
 ~~~js
 navigator.serviceWorker.register("/shop/sw.js", {
@@ -193,49 +193,49 @@ navigator.serviceWorker.register("/shop/sw.js", {
 });
 ~~~
 
-Nếu không có header cho phép mở rộng, yêu cầu scope rộng hơn giới hạn script path sẽ thất bại.
+Without the header permitting expansion, requesting a scope broader than the script path limit will fail.
 
-### 4.1 Header áp dụng ở response nào?
+### 4.1 Which response carries the header?
 
-`Service-Worker-Allowed` phải có trong response của Service Worker script. Đặt header này trên trang HTML đăng ký hoặc trên một API response khác không thay đổi giới hạn scope của script.
+`Service-Worker-Allowed` must be present on the Service Worker script response. Placing this header on the registering HTML page or on another API response does not alter the script's scope limit.
 
-Ví dụ với script `/shop/sw.js`:
+Example with script `/shop/sw.js`:
 
-- Response `/shop/sw.js` có `Service-Worker-Allowed: /`: cho phép yêu cầu scope root.
-- Response `/shop/index.html` có header đó nhưng response worker không có: không mở rộng giới hạn của worker.
-- Response worker có `Service-Worker-Allowed: /shop/`: không cho phép scope root `/`.
+- Response for `/shop/sw.js` has `Service-Worker-Allowed: /`: allows requesting the root scope.
+- Response for `/shop/index.html` has that header while the worker response does not: does not expand the worker's limit.
+- Worker response has `Service-Worker-Allowed: /shop/`: does not allow root scope `/`.
 
-Giá trị header xác định scope tối đa được cho phép. Nó không tự thay thế tùy chọn scope trong `register()`.
+The header value sets the maximum permitted scope. It does not replace the `scope` option in `register()`.
 
-### 4.2 Chỉ mở rộng khi có lý do rõ ràng
+### 4.2 Expand only with clear justification
 
-Một worker ở `/shop/sw.js` có thể được phép điều khiển toàn bộ origin nếu server trả `Service-Worker-Allowed: /`. Điều này rất mạnh vì worker có thể trở thành controller của các trang ngoài khu vực shop.
+A worker at `/shop/sw.js` can be permitted to control the entire origin if the server returns `Service-Worker-Allowed: /`. This is very powerful because the worker can become the controller for pages outside the shop area.
 
-Trước khi mở rộng, hãy xác định:
+Before expanding, determine:
 
-- Worker có thực sự cần điều khiển trang ngoài thư mục script không?
-- Worker có thể intercept navigation hoặc request từ những khu vực nào?
-- Các ứng dụng khác trên cùng origin có bị ảnh hưởng không?
-- Chính sách cache có phân biệt route và account không?
-- Đội vận hành có thể rollback registration nếu worker lỗi không?
+- Does the worker genuinely need to control pages outside the script directory?
+- Which areas' navigations or requests could the worker intercept?
+- Will other applications on the same origin be affected?
+- Does the cache policy distinguish routes and accounts?
+- Can the operations team roll back the registration if the worker has bugs?
 
-Không đặt header scope rộng chỉ để sửa nhanh lỗi đăng ký.
+Do not set a wide scope header just as a quick fix for a registration error.
 
-## 5. Scope điều khiển client, không phải allowlist URL fetch
+## 5. Scope controls the client, not a fetch URL allowlist
 
-Đây là khác biệt quan trọng khi thiết kế fetch handler.
+This is a critical distinction when designing a fetch handler.
 
-Giả sử một trang tại `/shop/checkout/` được điều khiển bởi worker scope `/shop/`. Trang này gọi:
+Suppose a page at `/shop/checkout/` is controlled by a worker with scope `/shop/`. This page calls:
 
 ~~~js
 fetch("/api/orders/current");
 ~~~
 
-Request URL là `/api/orders/current`, nằm ngoài path `/shop/`. Tuy nhiên, fetch event vẫn có thể được gửi đến Service Worker điều khiển client đã tạo request.
+The request URL is `/api/orders/current`, which is outside the `/shop/` path. Nevertheless, the fetch event can still be dispatched to the Service Worker controlling the client that initiated the request.
 
-Scope xác định client nào được điều khiển. Nó không đơn giản là một allowlist chỉ cho phép worker nhìn thấy các request có URL nằm dưới cùng path.
+Scope determines which clients are controlled. It is not simply an allowlist that only lets the worker see requests whose URLs sit under the same path.
 
-Nếu cần giới hạn cách worker xử lý request, hãy tự kiểm tra URL, method, mode và destination trong fetch handler:
+If you need to restrict how the worker handles requests, check the URL, method, mode, and destination yourself inside the fetch handler:
 
 ~~~js
 self.addEventListener("fetch", event => {
@@ -258,25 +258,25 @@ self.addEventListener("fetch", event => {
 });
 ~~~
 
-`handleShopAsset()` là hàm do ứng dụng định nghĩa. Ví dụ chỉ minh họa một allowlist xử lý cache cho GET cùng origin trong khu vực asset. Nó không thay đổi scope registration.
+`handleShopAsset()` is an application-defined function. The example only illustrates a cache-handling allowlist for same-origin GETs in the assets area. It does not change the registration scope.
 
-### 5.1 Scope và fetch handler là hai lớp khác nhau
+### 5.1 Scope and fetch handler are two separate layers
 
-| Thành phần | Quyết định điều gì? |
+| Component | What does it decide? |
 |---|---|
-| Registration scope | Client URL nào có thể được điều khiển |
-| Active worker | Worker nào đang hoạt động trong registration |
-| `navigator.serviceWorker.controller` | Worker hiện đang điều khiển tài liệu |
-| Fetch handler | Request được xử lý, bỏ qua hoặc phản hồi thế nào |
-| Cache strategy | Response nào được đọc/ghi trong Cache Storage |
+| Registration scope | Which client URLs can be controlled |
+| Active worker | Which worker is currently active in the registration |
+| `navigator.serviceWorker.controller` | The worker currently controlling the document |
+| Fetch handler | How requests are handled, ignored, or responded to |
+| Cache strategy | Which responses are read/written in Cache Storage |
 
-Một worker có thể điều khiển client trong `/shop/` nhưng chỉ cache một số tài nguyên trong `/shop/assets/`. Phạm vi cache do code quyết định, không tự động kế thừa từ scope.
+A worker can control clients under `/shop/` while only caching certain resources under `/shop/assets/`. The caching scope is decided by code, not automatically inherited from the registration scope.
 
-## 6. Nhiều Service Worker registration và scope chồng lấn
+## 6. Multiple Service Worker registrations and overlapping scopes
 
-Một origin có thể có nhiều registration nếu mỗi registration có scope URL khác nhau.
+An origin can have multiple registrations if each registration has a different scope URL.
 
-Ví dụ:
+Example:
 
 ~~~text
 https://example.test/
@@ -287,28 +287,28 @@ https://example.test/
     └── sw-admin.js  scope /admin/
 ~~~
 
-Nếu một client URL khớp nhiều scope, trình duyệt chọn registration có scope khớp cụ thể nhất, tức scope URL dài nhất trong các scope khớp.
+If a client URL matches multiple scopes, the browser selects the registration with the most specific matching scope—meaning the longest scope URL among the matches.
 
-Ví dụ:
+Example:
 
-| Client URL | Scope khớp | Registration được chọn |
+| Client URL | Matching scopes | Selected registration |
 |---|---|---|
 | `/home` | `/` | Root worker |
-| `/shop/cart` | `/` và `/shop/` | Shop worker |
-| `/admin/users` | `/` và `/admin/` | Admin worker |
+| `/shop/cart` | `/` and `/shop/` | Shop worker |
+| `/admin/users` | `/` and `/admin/` | Admin worker |
 | `/shop/admin/report` | `/`, `/shop/` | Shop worker |
 
-Hãy tránh tạo scope chồng lấn nếu không cần. Một root worker có thể ảnh hưởng đến ứng dụng con, trong khi một worker cụ thể hơn sẽ được chọn cho client trong khu vực con.
+Avoid creating overlapping scopes when unnecessary. A root worker can affect sub-applications, while a more specific worker will be selected for clients inside a sub-area.
 
-### 6.1 Đăng ký cùng scope
+### 6.1 Registering the same scope
 
-Một scope URL định danh registration trong storage key tương ứng. Nếu gọi `register()` với cùng scope, trình duyệt cập nhật registration hiện có theo script URL và tùy chọn mới, thay vì tạo một registration song song cho cùng scope.
+A scope URL identifies a registration within the corresponding storage key. If `register()` is called with the same scope, the browser updates the existing registration with the new script URL and options instead of creating a parallel registration for the same scope.
 
-Nếu cần thay đổi phạm vi, hãy thiết kế quá trình đăng ký scope mới và gỡ registration cũ khi không còn client phụ thuộc. Không giả định việc sửa chuỗi scope trong một registration đang tồn tại sẽ tự thay đổi registration key.
+If you need to change the scope, design a process to register the new scope and unregister the old registration once no clients depend on it. Do not assume editing the scope string for an existing registration will automatically change the registration key.
 
-### 6.2 Tách ứng dụng theo subpath
+### 6.2 Separating applications by subpath
 
-Giả sử một origin phục vụ hai ứng dụng:
+Suppose one origin serves two applications:
 
 ~~~text
 https://portal.example.test/
@@ -316,7 +316,7 @@ https://portal.example.test/
 └── staff/
 ~~~
 
-Có thể dùng:
+You can use:
 
 ~~~js
 navigator.serviceWorker.register("/customer/sw.js", {
@@ -328,15 +328,15 @@ navigator.serviceWorker.register("/staff/sw.js", {
 });
 ~~~
 
-Mỗi ứng dụng có worker riêng. Tuy vậy, chúng vẫn cùng origin, nên cookie, storage và các quyền cùng origin vẫn có thể được chia sẻ theo quy tắc trình duyệt.
+Each application has its own worker. However, they are still same-origin, so cookies, storage, and same-origin privileges may still be shared under browser rules.
 
-Nếu hai ứng dụng cần tách biệt bảo mật thực sự, dùng subdomain hoặc origin riêng và thiết kế xác thực, cookie cùng CORS phù hợp.
+If two applications require true security isolation, use separate subdomains or origins and design authentication, cookies, and CORS accordingly.
 
-## 7. Scope và vòng đời điều khiển trang
+## 7. Scope and the page control lifecycle
 
-Đăng ký thành công không đồng nghĩa trang hiện tại lập tức có controller.
+A successful registration does not mean the current page immediately has a controller.
 
-Các trạng thái worker thường đi qua:
+The states a worker typically goes through:
 
 ~~~text
 register()
@@ -354,36 +354,36 @@ activating
 activated
    |
    v
-controller của client phù hợp
+controller of matching clients
 ~~~
 
-Trang đã mở trước khi worker được cài đặt có thể chưa được điều khiển ngay. Thông thường, navigation tiếp theo vào URL trong scope sẽ được worker active điều khiển.
+A page already open before the worker is installed may not be controlled right away. Normally, the next navigation to a URL within scope will be controlled by the active worker.
 
-### 7.1 Kiểm tra controller
+### 7.1 Checking the controller
 
-Trong trang:
+In the page:
 
 ~~~js
 if (navigator.serviceWorker.controller) {
-  console.log("Trang đang được điều khiển");
+  console.log("Page is controlled");
 } else {
-  console.log("Trang chưa có controller");
+  console.log("Page does not have a controller yet");
 }
 ~~~
 
-Để theo dõi thay đổi controller:
+To listen for controller changes:
 
 ~~~js
 navigator.serviceWorker.addEventListener("controllerchange", () => {
-  console.log("Controller của trang đã thay đổi");
+  console.log("Page controller changed");
 });
 ~~~
 
-`navigator.serviceWorker.ready` trả về registration có active worker phù hợp với trang. Nó không có nghĩa mọi request trên trang đều được cache hoặc mọi API fetch đều thành công.
+`navigator.serviceWorker.ready` resolves to a registration with an active worker matching the page. It does not mean every request on the page is cached or every API fetch will succeed.
 
 ### 7.2 clients.claim()
 
-Worker active có thể gọi `clients.claim()` trong sự kiện activate để nhận quyền điều khiển các client hiện có trong scope phù hợp:
+An active worker can call `clients.claim()` in the activate event to take control of existing clients within the matching scope:
 
 ~~~js
 self.addEventListener("activate", event => {
@@ -391,32 +391,32 @@ self.addEventListener("activate", event => {
 });
 ~~~
 
-Điều này có thể khiến trang đang mở nhận controller mà không cần reload. Tuy nhiên, hãy kiểm thử cẩn thận vì trang hiện tại có thể chưa được thiết kế để hoạt động với phiên bản worker mới.
+This can cause already-open pages to receive a controller without reloading. However, test carefully because the current page may not be designed to work with the new worker version.
 
-### 7.3 skipWaiting và claim không thay đổi scope
+### 7.3 skipWaiting and claim do not change scope
 
-`skipWaiting()` ảnh hưởng thời điểm worker waiting được kích hoạt. `clients.claim()` ảnh hưởng các client phù hợp được worker active nhận điều khiển.
+`skipWaiting()` affects when a waiting worker is activated. `clients.claim()` affects which eligible clients are claimed by the active worker.
 
-Hai API này không mở rộng hoặc thu hẹp registration scope. Scope vẫn được quyết định bởi registration đã đăng ký.
+Neither API expands or narrows the registration scope. Scope remains determined by the registered registration.
 
-### 7.4 unregister không lập tức ngắt client hiện tại
+### 7.4 unregister does not immediately disconnect current clients
 
-`registration.unregister()` yêu cầu hủy đăng ký để các navigation tiếp theo không còn dùng registration đó. Các client đang được worker điều khiển có thể tiếp tục dùng worker cho đến khi chúng unload.
+`registration.unregister()` requests unregistration so that subsequent navigations no longer use that registration. Clients currently controlled by the worker may continue using it until they unload.
 
-Nếu cần gỡ worker trong ứng dụng đang chạy:
+If you need to remove a worker from a running application:
 
-1. Gọi unregister cho đúng registration.
-2. Xử lý cache do worker sở hữu nếu cần.
-3. Điều hướng hoặc reload client theo kế hoạch.
-4. Kiểm tra không còn registration cũ ngoài ý muốn.
+1. Call unregister on the right registration.
+2. Handle caches owned by the worker if needed.
+3. Navigate or reload clients according to plan.
+4. Verify no unintended old registrations remain.
 
-Không xóa mọi cache hoặc unregister tất cả registration trên origin nếu ứng dụng khác cùng origin còn phụ thuộc.
+Do not delete all caches or unregister every registration on the origin if other applications on the same origin depend on them.
 
-## 8. Thiết kế scope cho ứng dụng triển khai dưới subpath
+## 8. Designing scope for apps deployed under a subpath
 
-Ứng dụng có thể chạy ở root trong môi trường local nhưng được deploy dưới prefix như `/portal/` hoặc `/customer/app/`. Nếu hardcode scope `/`, worker có thể điều khiển rộng hơn dự kiến.
+An application may run at the root in local development but be deployed under a prefix such as `/portal/` or `/customer/app/`. If `/` is hardcoded as the scope, the worker could control more broadly than intended.
 
-Ví dụ:
+Example:
 
 ~~~text
 Local:
@@ -426,7 +426,7 @@ Production:
 https://example.test/portal/
 ~~~
 
-Nếu worker được phục vụ tại `/portal/sw.js`, hãy đăng ký:
+If the worker is served at `/portal/sw.js`, register it as:
 
 ~~~js
 navigator.serviceWorker.register("/portal/sw.js", {
@@ -434,73 +434,73 @@ navigator.serviceWorker.register("/portal/sw.js", {
 });
 ~~~
 
-Không dùng `scope: "/"` trừ khi ứng dụng thật sự sở hữu toàn bộ origin và server đã cho phép giới hạn tối đa tương ứng.
+Do not use `scope: "/"` unless the application genuinely owns the entire origin and the server permits the corresponding maximum scope.
 
-### 8.1 Reverse proxy và base path
+### 8.1 Reverse proxy and base path
 
-Khi deploy qua reverse proxy, hãy kiểm tra:
+When deploying behind a reverse proxy, verify:
 
-- URL public mà trình duyệt nhìn thấy.
-- URL script worker sau khi rewrite.
-- Scope mà `register()` yêu cầu.
-- Header `Service-Worker-Allowed` trên response script.
-- Redirect từ script URL.
-- SPA fallback có trả HTML thay vì JavaScript cho URL worker hay không.
+- The public URL seen by the browser.
+- The worker script URL after rewrites.
+- The scope requested by `register()`.
+- The `Service-Worker-Allowed` header on the script response.
+- Redirects from the script URL.
+- Whether SPA fallback returns HTML instead of JavaScript for the worker URL.
 
-Một server có thể trả `index.html` cho mọi route không tồn tại. Nếu `/portal/sw.js` bị fallback thành HTML, đăng ký worker sẽ thất bại do MIME type không đúng hoặc nội dung script không hợp lệ.
+A server might return `index.html` for any non-existent route. If `/portal/sw.js` falls back to HTML, worker registration will fail due to an incorrect MIME type or invalid script content.
 
-### 8.2 Build output và asset path
+### 8.2 Build output and asset path
 
-Build tool có thể đặt worker vào thư mục public, assets hoặc root. Đường dẫn script phải trỏ đến file thực sự được deploy.
+Build tools may place the worker in the public, assets, or root directory. The script path must point to the actual deployed file.
 
-Đừng chỉ kiểm tra mã nguồn. Hãy mở URL worker trên môi trường triển khai và xác minh:
+Do not inspect only the source code. Open the worker URL in the deployed environment and verify:
 
 - Response status.
-- Content-Type JavaScript.
+- JavaScript Content-Type.
 - Redirect chain.
-- Response header Service-Worker-Allowed.
-- Nội dung script đúng phiên bản.
+- Service-Worker-Allowed response header.
+- Correct version of the script contents.
 
-## 9. Bảo mật khi chọn scope
+## 9. Security when choosing scope
 
-Service Worker có thể intercept navigation và fetch từ các client nó điều khiển. Worker sai hoặc bị thay đổi có thể ảnh hưởng rộng đến ứng dụng.
+A Service Worker can intercept navigations and fetches from the clients it controls. A buggy or altered worker can broadly impact the application.
 
 ### 9.1 Least privilege
 
-Chọn scope nhỏ nhất đáp ứng chức năng. Ví dụ ứng dụng shop đặt dưới `/shop/` nên dùng `/shop/` nếu không cần điều khiển trang khác.
+Choose the smallest scope that satisfies functionality. For example, a shop app placed under `/shop/` should use `/shop/` if it does not need to control other pages.
 
-Scope root `/` có tác động toàn origin. Nếu website có admin, customer portal, legacy app và marketing site cùng origin, root worker có thể gây tương tác không mong muốn.
+A root scope `/` has origin-wide impact. If a website hosts an admin panel, customer portal, legacy app, and marketing site on the same origin, a root worker can cause unintended interactions.
 
-### 9.2 Kiểm soát script URL
+### 9.2 Controlling the script URL
 
-Không nhận URL worker từ query string, localStorage, API response hoặc input không tin cậy rồi truyền trực tiếp vào `register()`.
+Do not take the worker URL from a query string, localStorage, API response, or untrusted input and pass it directly into `register()`.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~js
 const scriptURL = new URLSearchParams(location.search).get("worker");
 navigator.serviceWorker.register(scriptURL);
 ~~~
 
-Kẻ tấn công có thể tìm cách khiến ứng dụng đăng ký script không mong muốn. Hãy cố định script URL trong code hoặc lấy từ cấu hình đã được kiểm soát.
+An attacker could try to make the application register an unwanted script. Hardcode the script URL in code or pull it from controlled configuration.
 
-CSP với directive `worker-src` giúp giới hạn nguồn worker. Nếu site thực thi Trusted Types, `register()` cũng là injection sink có thể yêu cầu `TrustedScriptURL` theo policy của trang.
+A CSP with the `worker-src` directive helps restrict worker sources. If the site enforces Trusted Types, `register()` is also an injection sink that may require a `TrustedScriptURL` per the page's policy.
 
-### 9.3 Scope không thay thế authorization
+### 9.3 Scope does not replace authorization
 
-Một worker scope chỉ quyết định client nào được điều khiển. Nó không cấp quyền đọc dữ liệu tài khoản, không xác thực user và không thay thế authorization ở server.
+A worker scope only decides which clients are controlled. It does not grant permission to read account data, authenticate users, or replace server-side authorization.
 
-Không dùng kiểm tra pathname trong worker như cơ chế phân quyền duy nhất. Server phải xác thực và phân quyền mọi request nhạy cảm.
+Do not use pathname checks inside the worker as the sole authorization mechanism. The server must authenticate and authorize every sensitive request.
 
-### 9.4 Tránh cache dữ liệu cá nhân ở scope rộng
+### 9.4 Avoid caching personal data in a broad scope
 
-Nếu worker root xử lý cả trang public và private, cần phân loại request cẩn thận. Không cache response tài khoản hoặc response chứa token chỉ vì request phát sinh từ client nằm trong scope.
+If a root worker handles both public and private pages, classify requests carefully. Do not cache account responses or responses containing tokens just because the request originated from an in-scope client.
 
-Scope rộng làm tăng số client và request mà worker có thể tác động. Điều này làm tăng độ phức tạp của cache invalidation, logout và account switching.
+A broad scope increases the number of clients and requests a worker can affect. This increases the complexity of cache invalidation, logout, and account switching.
 
-## 10. Kiểm tra scope bằng JavaScript
+## 10. Inspecting scope with JavaScript
 
-Có thể liệt kê các registration mà origin hiện tại nhìn thấy:
+You can list registrations visible to the current origin:
 
 ~~~js
 async function inspectRegistrations() {
@@ -521,7 +521,7 @@ async function inspectRegistrations() {
 inspectRegistrations().then(console.table);
 ~~~
 
-Có thể tìm registration phù hợp với một client URL:
+You can find the registration matching a client URL:
 
 ~~~js
 const registration =
@@ -530,9 +530,9 @@ const registration =
 console.log(registration?.scope ?? "No matching registration");
 ~~~
 
-Đây là công cụ quan sát registration. Đừng dùng nó để tự động xóa registration không rõ chủ sở hữu.
+This is an inspection tool for registrations. Do not use it to automatically delete registrations whose owner is unknown.
 
-### 10.1 Kiểm tra scope và controller
+### 10.1 Inspecting scope and controller
 
 ~~~js
 console.log({
@@ -547,224 +547,224 @@ navigator.serviceWorker.ready.then(registration => {
 });
 ~~~
 
-`registration.scope` cho biết scope của registration. `controller.scriptURL` cho biết script của worker đang điều khiển tài liệu hiện tại. Hai giá trị có vai trò khác nhau.
+`registration.scope` shows the registration's scope. `controller.scriptURL` shows the script of the worker currently controlling the document. The two values serve different roles.
 
-## 11. Kiểm thử bằng DevTools
+## 11. Testing with DevTools
 
-Trong Chrome hoặc Chromium-based browser, mở DevTools và tìm mục Application → Service Workers. Tùy trình duyệt, tên hoặc vị trí panel có thể khác.
+In Chrome or a Chromium-based browser, open DevTools and look for Application → Service Workers. Depending on the browser, panel names or locations may differ.
 
-Kiểm tra:
+Inspect:
 
 - Script URL.
 - Scope URL.
-- Trạng thái installing, waiting hoặc activated.
-- Trang hiện tại có controller không.
-- Registration có đang bị update hoặc blocked không.
-- Worker nào nhận fetch event.
-- Cache nào thuộc ứng dụng.
+- Installing, waiting, or activated state.
+- Whether the current page has a controller.
+- Whether the registration is updating or blocked.
+- Which worker receives fetch events.
+- Which caches belong to the application.
 
-Trong Network:
+In the Network panel:
 
-1. Bật Preserve log.
-2. Reload trang trong scope.
-3. Xem request document và subresources.
-4. Kiểm tra request được đánh dấu từ Service Worker nếu trình duyệt hỗ trợ.
-5. So sánh URL trang với scope.
-6. Kiểm tra script response và header Service-Worker-Allowed.
+1. Enable Preserve log.
+2. Reload the page within scope.
+3. Inspect the document and subresource requests.
+4. Check requests marked as served by the Service Worker if the browser supports it.
+5. Compare the page URL against the scope.
+6. Check the script response and Service-Worker-Allowed header.
 
-Trong Console:
+In the Console:
 
 ~~~js
 navigator.serviceWorker.controller?.scriptURL;
 ~~~
 
-và:
+and:
 
 ~~~js
 (await navigator.serviceWorker.getRegistrations())
   .map(registration => registration.scope);
 ~~~
 
-### 11.1 Ma trận kiểm thử tối thiểu
+### 11.1 Minimum test matrix
 
-| Client URL | Scope dự kiến | Kết quả cần thấy |
+| Client URL | Expected scope | Observed result needed |
 |---|---|---|
-| `/shop/` | `/shop/` | Được điều khiển sau activation/navigation phù hợp |
-| `/shop/cart` | `/shop/` | Được điều khiển |
-| `/shopper/` | `/shop/` | Không được điều khiển |
-| `/account/` | `/shop/` | Không được điều khiển |
-| `/shop/assets/app.js` | Client `/shop/` đang được điều khiển | Fetch event có thể được phát dù asset path là request URL riêng |
-| `/shop/` | Root và `/shop/` cùng khớp | Chọn scope cụ thể hơn `/shop/` |
+| `/shop/` | `/shop/` | Controlled after activation/appropriate navigation |
+| `/shop/cart` | `/shop/` | Controlled |
+| `/shopper/` | `/shop/` | Not controlled |
+| `/account/` | `/shop/` | Not controlled |
+| `/shop/assets/app.js` | Controlled `/shop/` client | Fetch event can fire even though the asset path is a separate request URL |
+| `/shop/` | Root and `/shop/` both match | More specific scope `/shop/` is selected |
 
-Không chỉ kiểm tra trang chủ. Hãy kiểm tra đường dẫn biên như `/shopper/` để phát hiện scope thiếu dấu gạch chéo.
+Do not test only the home page. Test boundary paths like `/shopper/` to catch a scope missing a trailing slash.
 
-## 12. Lỗi cấu hình thường gặp
+## 12. Common configuration errors
 
-### 12.1 Đặt scope rộng hơn vị trí script
+### 12.1 Setting scope broader than the script location
 
-Script ở `/assets/sw.js` nhưng đăng ký scope `/`. Nếu không có Service-Worker-Allowed phù hợp, đăng ký thất bại.
+Script is at `/assets/sw.js` but registers with scope `/`. Without an appropriate Service-Worker-Allowed header, registration fails.
 
-Sửa bằng cách đặt scope nhỏ hơn hoặc chuyển script đến vị trí phù hợp. Chỉ dùng header để mở rộng khi có nhu cầu đã được review.
+Fix by using a narrower scope or moving the script to a suitable location. Only use the header to widen scope when there is a reviewed requirement.
 
-### 12.2 Nhầm scope theo trang đăng ký
+### 12.2 Confusing scope with the registering page
 
-Trang `/shop/index.html` đăng ký `/assets/sw.js` rồi nghĩ worker mặc định điều khiển `/shop/`. Scope mặc định thực tế theo thư mục script `/assets/`.
+Page `/shop/index.html` registers `/assets/sw.js` and assumes the worker defaults to controlling `/shop/`. The actual default scope follows the script's directory `/assets/`.
 
-Hãy đặt scope tường minh và xác minh bằng `registration.scope`.
+Specify the scope explicitly and verify with `registration.scope`.
 
-### 12.3 Thiếu dấu gạch chéo cuối
+### 12.3 Missing trailing slash
 
-Scope `/app` có thể khớp cả `/application` do tiền tố URL. Dùng `/app/` nếu muốn giới hạn khu vực app.
+Scope `/app` can also match `/application` due to URL prefix matching. Use `/app/` if you want to restrict to the app area.
 
-### 12.4 Dùng root scope cho một ứng dụng con
+### 12.4 Using root scope for a sub-application
 
-Ứng dụng chỉ nằm dưới `/portal/` nhưng đăng ký `/`. Worker có thể điều khiển cả trang khác cùng origin.
+An app lives only under `/portal/` yet registers `/`. The worker can control other pages on the same origin.
 
-Hãy chọn scope `/portal/` và chỉ mở rộng khi có thiết kế toàn site.
+Choose scope `/portal/` and only expand when there is a site-wide design.
 
-### 12.5 Nghĩ scope lọc request URL
+### 12.5 Assuming scope filters request URLs
 
-Trang trong scope gọi API ngoài path scope vẫn có thể phát sinh fetch event cho worker đang điều khiển client. Nếu muốn giới hạn xử lý request, kiểm tra URL trong fetch handler.
+An in-scope page calling an API outside the scope path still triggers fetch events on the worker controlling the client. If you want to restrict request handling, check the URL in the fetch handler.
 
-### 12.6 Quên controller của trang hiện tại
+### 12.6 Forgetting the current page's controller
 
-Đăng ký đã thành công nhưng trang hiện tại vẫn chưa có controller. Hãy kiểm tra trạng thái active, điều hướng lại hoặc dùng clients.claim() khi thiết kế yêu cầu.
+Registration succeeded, yet the current page still has no controller. Check the active state, navigate again, or use clients.claim() when required by the design.
 
-### 12.7 Nhiều registration chồng lấn
+### 12.7 Multiple overlapping registrations
 
-Root worker và app worker cùng khớp có thể làm người phát triển khó hiểu worker nào điều khiển trang. Hãy liệt kê registration, chọn scope có chủ sở hữu rõ ràng và tránh overlap không cần thiết.
+A root worker and an app worker matching together can make it hard for developers to tell which worker controls a page. List registrations, pick scopes with clear ownership, and avoid unnecessary overlap.
 
-### 12.8 Header đặt sai response
+### 12.8 Header placed on the wrong response
 
-Service-Worker-Allowed phải nằm trên response của script worker. Đặt nó trên HTML page không mở rộng giới hạn.
+Service-Worker-Allowed must be on the worker script's response. Placing it on the HTML page does not widen the limit.
 
-### 12.9 Server fallback trả HTML cho file worker
+### 12.9 Server fallback returning HTML for the worker file
 
-URL worker trả status 200 nhưng body là HTML vẫn không phải script hợp lệ. Kiểm tra MIME type và response body trên production.
+A worker URL returning status 200 with an HTML body is still not a valid script. Check the MIME type and response body in production.
 
-### 12.10 Coi scope là ranh giới bảo mật giữa sub-app
+### 12.10 Treating scope as a security boundary between sub-apps
 
-Hai ứng dụng cùng origin vẫn chia sẻ nhiều quyền và dữ liệu theo origin. Dùng origin riêng nếu cần cách ly mạnh.
+Two applications on the same origin still share many origin-scoped permissions and data. Use separate origins if strong isolation is required.
 
-## 13. Quy trình triển khai Worker scope
+## 13. Worker scope deployment workflow
 
-Trước khi phát hành:
+Before releasing:
 
-1. Vẽ cấu trúc URL public của website.
-2. Xác định client/page nào cần được Service Worker điều khiển.
-3. Đặt file worker ở vị trí dễ hiểu và ổn định.
-4. Chọn scope nhỏ nhất đáp ứng yêu cầu.
-5. Dùng dấu gạch chéo cuối để thể hiện ranh giới path.
-6. Chỉ cấu hình Service-Worker-Allowed khi cần mở rộng hơn thư mục script.
-7. Kiểm tra script URL, MIME type, HTTPS và redirect.
-8. Kiểm tra registration.scope và controller trên các route biên.
-9. Kiểm tra fetch handler có lọc URL, method và destination phù hợp.
-10. Kiểm tra các registration chồng lấn trên cùng origin.
-11. Kiểm thử update, waiting worker, reload và rollback.
-12. Theo dõi lỗi sau triển khai và có cách unregister registration cũ.
+1. Map out the website's public URL structure.
+2. Identify which clients/pages need to be controlled by a Service Worker.
+3. Place the worker file in a clear, stable location.
+4. Choose the smallest scope that meets the requirements.
+5. Use a trailing slash to express path boundaries.
+6. Configure Service-Worker-Allowed only when widening beyond the script directory is necessary.
+7. Verify the script URL, MIME type, HTTPS, and redirects.
+8. Verify registration.scope and controller on boundary routes.
+9. Verify the fetch handler filters URLs, methods, and destinations appropriately.
+10. Check for overlapping registrations on the same origin.
+11. Test updates, waiting workers, reloads, and rollbacks.
+12. Monitor errors after deployment and maintain a way to unregister old registrations.
 
-Mỗi registration nên có một chủ sở hữu và một phạm vi được ghi rõ trong tài liệu triển khai.
+Each registration should have a single owner and a scope documented in deployment notes.
 
-## 14. Bài thực hành
+## 14. Practice exercises
 
-Thực hiện trên localhost hoặc HTTPS origin do bạn kiểm soát. Không đăng ký worker trên website bên thứ ba.
+Perform these on localhost or an HTTPS origin you control. Do not register workers on third-party websites.
 
-### Bài 1: Quan sát scope mặc định
+### Exercise 1: Observe the default scope
 
-Tạo worker ở `/lab/sw.js`. Đăng ký mà không truyền scope. Đọc `registration.scope` và giải thích vì sao kết quả là `/lab/`.
+Create a worker at `/lab/sw.js`. Register without passing a scope. Read `registration.scope` and explain why the result is `/lab/`.
 
-### Bài 2: Thu hẹp scope
+### Exercise 2: Narrow the scope
 
-Tạo worker ở `/sw.js` và đăng ký với scope `/lab/`. Kiểm tra trang `/lab/index.html` được điều khiển, còn trang `/account/index.html` không được điều khiển.
+Create a worker at `/sw.js` and register with scope `/lab/`. Verify that `/lab/index.html` is controlled while `/account/index.html` is not controlled.
 
-### Bài 3: Kiểm tra prefix và dấu gạch chéo
+### Exercise 3: Test prefix and trailing slash
 
-Đăng ký lần lượt scope `/app` và `/app/`. Kiểm tra các URL `/app/home` và `/application/home`. Ghi lại registration nào khớp.
+Register scope `/app` and then `/app/`. Test URLs `/app/home` and `/application/home`. Record which registration matches.
 
-### Bài 4: Mở rộng bằng Service-Worker-Allowed
+### Exercise 4: Expand with Service-Worker-Allowed
 
-Đặt script ở `/lab/sw.js` và yêu cầu scope `/`. Quan sát đăng ký thất bại khi thiếu header. Thêm `Service-Worker-Allowed: /` vào response worker script rồi thử lại.
+Place the script at `/lab/sw.js` and request scope `/`. Observe that registration fails when the header is missing. Add `Service-Worker-Allowed: /` to the worker script response and retry.
 
-### Bài 5: Nhiều registration chồng lấn
+### Exercise 5: Multiple overlapping registrations
 
-Tạo root scope `/` và scope `/shop/` với hai script khác nhau. Truy cập `/shop/cart` và `/about`. Xác định registration được chọn qua `controller.scriptURL`.
+Create a root scope `/` and a scope `/shop/` with two different scripts. Visit `/shop/cart` and `/about`. Identify the selected registration via `controller.scriptURL`.
 
-### Bài 6: Scope và fetch URL
+### Exercise 6: Scope and fetch URL
 
-Tạo trang `/shop/` do worker điều khiển. Từ trang đó fetch `/api/status`. Quan sát fetch event trong worker dù URL request nằm ngoài path `/shop/`. Sau đó tự giới hạn handler theo pathname.
+Create a `/shop/` page controlled by a worker. From that page, fetch `/api/status`. Observe the fetch event in the worker even though the request URL is outside `/shop/`. Then restrict the handler by pathname yourself.
 
-### Bài 7: Triển khai subpath
+### Exercise 7: Subpath deployment
 
-Build ứng dụng vào `/portal/`. Đăng ký worker ở `/portal/sw.js` với scope `/portal/`. Kiểm tra reverse proxy, MIME type, response header và trang ở ngoài `/portal/`.
+Build the app into `/portal/`. Register the worker at `/portal/sw.js` with scope `/portal/`. Verify the reverse proxy, MIME type, response headers, and pages outside `/portal/`.
 
-## 15. Checklist review Worker scope
+## 15. Worker scope review checklist
 
-- [ ] Đã liệt kê URL public mà worker cần điều khiển.
-- [ ] Script URL cùng origin với trang đăng ký.
-- [ ] Website chạy trong secure context.
-- [ ] Script response có JavaScript MIME type hợp lệ.
-- [ ] Scope được chỉ định tường minh khi ứng dụng deploy dưới subpath.
-- [ ] Scope mặc định được hiểu theo thư mục chứa script.
-- [ ] Scope dùng dấu gạch chéo cuối phù hợp với ranh giới path.
-- [ ] Không mở rộng scope hơn nhu cầu thực tế.
-- [ ] Service-Worker-Allowed được đặt trên response của script khi cần.
-- [ ] Giá trị header chỉ mở rộng đến mức được review.
-- [ ] Đã phân biệt scope client với URL request trong fetch handler.
-- [ ] Fetch handler có allowlist phù hợp về origin, method và path.
-- [ ] Đã kiểm tra registration chồng lấn và longest matching scope.
-- [ ] Đã kiểm tra controller, clients.claim và navigation sau activation.
-- [ ] Đã kiểm tra update, unregister và các tab đang mở.
-- [ ] Không coi scope là ranh giới bảo mật giữa ứng dụng cùng origin.
-- [ ] CSP worker-src và nguồn script được kiểm soát.
-- [ ] Đã kiểm thử trên production path, reverse proxy và CDN.
+- [ ] Listed public URLs the worker needs to control.
+- [ ] Script URL is same-origin with the registering page.
+- [ ] Website runs in a secure context.
+- [ ] Script response has a valid JavaScript MIME type.
+- [ ] Scope is explicitly specified when the app is deployed under a subpath.
+- [ ] Default scope is understood to follow the script's directory.
+- [ ] Scope uses a trailing slash aligned with path boundaries.
+- [ ] Scope is not broader than actually needed.
+- [ ] Service-Worker-Allowed is placed on the script response when needed.
+- [ ] Header value only widens up to the reviewed level.
+- [ ] Client scope is distinguished from request URLs inside the fetch handler.
+- [ ] Fetch handler has an appropriate allowlist for origin, method, and path.
+- [ ] Overlapping registrations and longest matching scope have been checked.
+- [ ] Controller, clients.claim, and post-activation navigation have been verified.
+- [ ] Updates, unregistration, and open tabs have been tested.
+- [ ] Scope is not treated as a security boundary between same-origin applications.
+- [ ] CSP worker-src and script sources are controlled.
+- [ ] Tested on production paths, reverse proxies, and CDNs.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**1. Worker scope là gì?**
+**1. What is worker scope?**
 
-Là URL scope gắn với registration, xác định những client URL nào có thể được Service Worker điều khiển.
+It is the scope URL bound to a registration, determining which client URLs a Service Worker can control.
 
-**2. Scope mặc định được xác định từ đâu?**
+**2. Where is the default scope derived from?**
 
-Từ thư mục chứa Service Worker script, không phải thư mục của trang gọi register().
+From the directory containing the Service Worker script, not the directory of the page calling register().
 
-**3. Script ở /shop/sw.js có scope mặc định là gì?**
+**3. What is the default scope of a script at /shop/sw.js?**
 
 `/shop/`.
 
-**4. Service-Worker-Allowed dùng để làm gì?**
+**4. What is Service-Worker-Allowed used for?**
 
-Cho phép server mở rộng giới hạn scope tối đa so với thư mục chứa script. Header phải nằm trong response của Service Worker script.
+It allows the server to expand the maximum scope limit beyond the directory containing the script. The header must be in the Service Worker script's response.
 
-**5. Vì sao nên dùng /app/ thay vì /app?**
+**5. Why use /app/ instead of /app?**
 
-Vì scope matching theo tiền tố URL; /app có thể khớp /application. Dấu gạch chéo cuối giúp thể hiện ranh giới path mong muốn.
+Because scope matching is by URL prefix; /app can match /application. A trailing slash helps represent the intended path boundary.
 
-**6. Scope có lọc mọi URL fetch theo path không?**
+**6. Does scope filter all fetch URLs by path?**
 
-Không. Scope xác định client được điều khiển. Fetch từ client đó có thể có request URL ngoài path scope; fetch handler phải tự lọc nếu cần.
+No. Scope determines which clients are controlled. Fetches from that client can have request URLs outside the scope path; the fetch handler must filter them itself if needed.
 
-**7. Nếu nhiều scope cùng khớp một client thì sao?**
+**7. What happens if multiple scopes match one client?**
 
-Trình duyệt chọn registration có scope khớp cụ thể nhất, tức URL scope dài nhất trong các scope khớp.
+The browser chooses the registration with the most specific matching scope, i.e., the longest scope URL among the matching scopes.
 
-**8. Đăng ký thành công có nghĩa trang hiện tại đã có controller không?**
+**8. Does a successful registration mean the current page already has a controller?**
 
-Không nhất thiết. Trang hiện tại có thể cần navigation/reload; worker active có thể dùng clients.claim() để nhận client phù hợp.
+Not necessarily. The current page may require a navigation/reload; an active worker can use clients.claim() to claim eligible clients.
 
-**9. Scope riêng có cô lập hai ứng dụng cùng origin không?**
+**9. Does a separate scope isolate two same-origin applications?**
 
-Không. Chúng vẫn cùng origin và có thể chia sẻ cookie, storage và các quyền cùng origin.
+No. They remain same-origin and can share cookies, storage, and same-origin privileges.
 
-**10. Khi nào cần Service-Worker-Allowed?**
+**10. When is Service-Worker-Allowed needed?**
 
-Khi script đặt trong thư mục con nhưng ứng dụng thật sự cần scope rộng hơn thư mục đó, và server đã cho phép phạm vi tối đa phù hợp.
+When the script resides in a subdirectory but the application genuinely needs a broader scope than that directory, and the server has permitted the appropriate maximum range.
 
-## Ghi nhớ
+## Remember
 
-Worker scope xác định client URL nào được điều khiển bởi một Service Worker registration. Scope mặc định theo thư mục chứa script; muốn mở rộng phải có Service-Worker-Allowed trong response của script. Matching dựa trên tiền tố URL nên cần chọn path và dấu gạch chéo cuối cẩn thận. Scope không phải allowlist cho mọi request fetch và cũng không tạo ranh giới bảo mật giữa ứng dụng cùng origin. Hãy chọn scope nhỏ nhất, kiểm tra registration chồng lấn và xác minh controller trên các URL thực tế.
+Worker scope determines which client URLs are controlled by a Service Worker registration. The default scope follows the directory containing the script; expanding it requires Service-Worker-Allowed on the script's response. Matching is based on URL prefixes, so choose paths and trailing slashes carefully. Scope is not an allowlist for all fetch requests and does not create a security boundary between same-origin applications. Choose the smallest scope, check for overlapping registrations, and verify the controller on actual URLs.
 
-## Tài liệu tham khảo
+## References
 
 - [MDN: ServiceWorkerContainer.register()](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerContainer/register)
 - [MDN: Using Service Workers](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API/Using_Service_Workers)

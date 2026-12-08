@@ -1,44 +1,44 @@
-# Checkpoint, lịch sử thao tác và đồng bộ shard
+# Checkpoints, Operation History, and Shard Synchronization
 
-Elasticsearch giữ các bản sao của mỗi shard đồng bộ bằng một lịch sử thao tác có thứ tự. Mỗi thao tác ghi trên primary được gán **sequence number**; **primary term** xác định thế hệ primary đã tạo thao tác. Trên từng shard copy, **local checkpoint** cho biết đến sequence number nào mọi thao tác trước đó đã được xử lý liên tục. **Global checkpoint** thể hiện ranh giới mà mọi shard copy đang thuộc nhóm in-sync đã xử lý xong. Những mốc này giúp Elasticsearch phát hiện bản sao bị chậm, chọn thao tác cần phát lại và tránh đưa một bản sao cũ thành primary.
+Elasticsearch keeps copies of each shard synchronized using an ordered history of operations. Every write operation on the primary is assigned a **sequence number**; the **primary term** identifies the primary generation that created it. On each shard copy, the **local checkpoint** indicates up to which sequence number all preceding operations have been processed contiguously. The **global checkpoint** represents the boundary processed by every shard copy currently in the in-sync set. Together, these markers enable Elasticsearch to detect lagging copies, select operations to replay, and prevent an outdated copy from becoming primary.
 
-Bài học thuộc chương **Tính đúng đắn** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung đi từ write path primary/replica, sequence number, primary term, local/global checkpoint đến translog, soft deletes, retention leases, peer recovery và optimistic concurrency control. Bài cũng phân biệt durability, refresh, flush và Lucene commit; đây là các khái niệm liên quan nhưng có mục tiêu khác nhau.
+This lesson belongs to the **Correctness** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. Its topics span the primary/replica write path, sequence numbers, primary terms, local/global checkpoints, translog, soft deletes, retention leases, peer recovery, and optimistic concurrency control. It also distinguishes durability, refresh, flush, and Lucene commit—related concepts with distinct purposes.
 
-Checkpoint được theo dõi **riêng cho từng shard**. Một index có nhiều primary shards thì mỗi shard có sequence number và checkpoint riêng. Không cộng hoặc so sánh checkpoint của hai shard khác nhau như thể chúng thuộc một bộ đếm toàn index.
+Checkpoints are tracked **per shard**. When an index has multiple primary shards, each shard maintains its own sequence numbers and checkpoints. Never add or compare checkpoints across two different shards as if they shared an index-wide counter.
 
-## 1. Vì sao cần lịch sử thao tác và checkpoint?
+## 1. Why Operation History and Checkpoints Are Needed
 
-Một Elasticsearch index được chia thành primary shards. Mỗi primary shard có thể có một hoặc nhiều replica copies. Các bản sao trong cùng replication group cần giữ cùng lịch sử ghi để bất kỳ bản sao in-sync nào được chọn phục vụ đọc hoặc được promote thành primary đều có dữ liệu nhất quán.
+An Elasticsearch index is divided into primary shards, each of which can have one or more replica copies. Copies in the same replication group must maintain identical write histories so any in-sync copy chosen to serve reads or promoted to primary has consistent data.
 
-Nếu chỉ so sánh số document hoặc dung lượng segment, Elasticsearch không thể biết chính xác bản sao đã xử lý thao tác nào. Ví dụ hai replica có cùng số document nhưng một bản sao thiếu thao tác cập nhật và bản sao kia thiếu thao tác xóa; số lượng document vẫn có thể bằng nhau nhưng nội dung khác nhau.
+Simply comparing document counts or segment sizes cannot tell Elasticsearch exactly which operations a copy has processed. For instance, two replicas could have the same document count while one is missing an update and the other is missing a delete; document counts match yet contents diverge.
 
-Elasticsearch dùng một số metadata để theo dõi lịch sử:
+Elasticsearch tracks history using metadata including:
 
-- `seq_no`: thứ tự thao tác trong lịch sử của một shard.
-- `primary_term`: thế hệ primary tạo thao tác.
-- `max_seq_no`: sequence number lớn nhất đã được cấp trên shard copy.
-- `local_checkpoint`: sequence number lớn nhất mà mọi thao tác từ đầu lịch sử đến mốc đó đã được xử lý trên shard copy.
-- `global_checkpoint`: sequence number lớn nhất đã được xử lý trên tất cả shard copies thuộc in-sync set.
-- `history_uuid`: định danh lịch sử thao tác của shard, giúp xác nhận các bản sao đang tham chiếu cùng một lịch sử.
+- `seq_no`: operation order within a single shard's history.
+- `primary_term`: primary generation that produced the operation.
+- `max_seq_no`: highest sequence number assigned on a shard copy.
+- `local_checkpoint`: highest sequence number for which all operations from the start of history through that point have been processed on the shard copy.
+- `global_checkpoint`: highest sequence number processed across all shard copies in the in-sync set.
+- `history_uuid`: identifier of the shard's operation history, confirming copies refer to the same history.
 
-Nhờ các mốc này, Elasticsearch có thể xác định replica nào đã theo kịp, phần lịch sử nào cần phát lại và khi nào cần thực hiện recovery bằng cách sao chép file dữ liệu.
+With these markers, Elasticsearch can identify which replicas are caught up, which portions of history need replaying, and when file-based recovery is required.
 
-## 2. Primary, replica và in-sync copies
+## 2. Primary, Replicas, and In-Sync Copies
 
-Mỗi shard replication group có một primary đang hoạt động và zero hoặc nhiều replica. Primary là nơi tiếp nhận và điều phối thao tác index/update/delete; replica giữ các bản sao dữ liệu để tăng khả năng chịu lỗi và hỗ trợ đọc.
+Each shard replication group has one active primary and zero or more replicas. The primary receives and coordinates index/update/delete operations; replicas maintain copies for fault tolerance and read scaling.
 
-### 2.1. Luồng ghi cơ bản
+### 2.1. Basic Write Flow
 
-Một thao tác index đi qua các bước:
+An index operation proceeds through these steps:
 
-1. Coordinating node xác định shard đích dựa trên routing, thường từ `_id`.
-2. Request được chuyển tới primary của shard.
-3. Primary xác thực và thực thi thao tác, gán sequence number.
-4. Primary gửi thao tác tới các replica thuộc **in-sync set**.
-5. Mỗi replica thực thi thao tác trên bản sao cục bộ và trả kết quả.
-6. Primary chỉ xác nhận thành công sau khi các in-sync copies đã xử lý thành công, hoặc một bản sao lỗi đã được loại khỏi in-sync set theo quy trình cluster coordination.
+1. The coordinating node determines the target shard via routing, usually from `_id`.
+2. The request is forwarded to the shard's primary.
+3. The primary validates and executes the operation, assigning a sequence number.
+4. The primary sends the operation to replicas in the **in-sync set**.
+5. Each replica executes the operation on its local copy and responds.
+6. The primary acknowledges success only after in-sync copies succeed, or after a failed copy is removed from the in-sync set via cluster coordination.
 
-Sơ đồ:
+Diagram:
 ~~~mermaid
 sequenceDiagram
     participant C as Client
@@ -60,50 +60,50 @@ sequenceDiagram
     N-->>C: Success response
 ~~~
 
-Primary không gửi thao tác cho mọi replica từng được tạo trong quá khứ. Nó gửi tới những shard copies đang được cluster xem là in-sync. Một replica bị mất kết nối có thể bị loại khỏi in-sync set sau khi cluster manager xác nhận thay đổi; sau đó Elasticsearch sẽ khởi tạo replica mới để khôi phục số bản sao mong muốn.
+The primary does not send operations to every replica that ever existed. It sends them to shard copies currently recognized as in-sync by the cluster. A disconnected replica can be removed from the in-sync set once the cluster manager confirms the change; Elasticsearch then initializes a replacement replica to restore the desired copy count.
 
-### 2.2. In-sync set là gì?
+### 2.2. What Is the In-Sync Set?
 
-In-sync set là danh sách allocation IDs của các shard copies được cluster công nhận là có thể tham gia lịch sử nhất quán. Primary phải duy trì bảo đảm rằng thao tác đã được xác nhận cho client đã được xử lý bởi mọi copy trong danh sách này.
+The in-sync set is the list of allocation IDs of shard copies recognized by the cluster as eligible to participate in a consistent history. The primary must maintain the guarantee that any operation acknowledged to the client has been processed by every copy in this list.
 
-Khi một replica không xử lý được thao tác, primary yêu cầu cluster manager loại copy đó khỏi in-sync set. Chỉ sau khi việc loại bỏ được xác nhận, primary mới có thể hoàn tất acknowledgement cho thao tác. Điều này ngăn Elasticsearch xác nhận một write trong khi một bản sao vẫn được coi là in-sync nhưng chưa nhận write.
+When a replica fails to process an operation, the primary asks the cluster manager to remove that copy from the in-sync set. Only after removal is confirmed can the primary complete the acknowledgement. This prevents Elasticsearch from acknowledging a write while a copy still considered in-sync lacks that write.
 
-### 2.3. Điều gì xảy ra khi primary lỗi?
+### 2.3. What Happens When the Primary Fails?
 
-Nếu primary lỗi, cluster manager có thể promote một replica in-sync thành primary mới. Replica được promote tiếp tục lịch sử shard với primary term mới. Replica cũ không được phép tiếp tục ghi như primary hợp lệ; các request đến từ primary đã bị demote sẽ bị từ chối.
+If the primary fails, the cluster manager can promote an in-sync replica to be the new primary. The promoted replica continues shard history under a new primary term. The old primary is barred from continuing writes as a valid primary; requests coming from a demoted primary are rejected.
 
-Nếu chỉ còn một primary copy và không có replica, cluster vẫn có thể tiếp tục nhận ghi. Tuy nhiên, dữ liệu chỉ còn một bản sao vật lý; hỏng ổ đĩa hoặc mất node có thể làm mất dữ liệu. Replica tăng khả năng chịu lỗi nhưng không thay thế snapshot backup.
+If only a primary copy remains with no replicas, the cluster can still accept writes. However, only one physical copy of the data exists; a disk failure or node loss can cause data loss. Replicas improve fault tolerance but do not replace snapshot backups.
 
-## 3. Sequence number và primary term
+## 3. Sequence Number and Primary Term
 
-Mỗi thao tác thay đổi dữ liệu trên một shard được primary gán sequence number. Sequence number tăng theo lịch sử của shard và giúp xác định thứ tự thao tác, kể cả khi các request được xử lý đồng thời hoặc replica nhận chúng không theo thứ tự.
+Every operation that modifies data on a shard is assigned a sequence number by the primary. Sequence numbers increment along the shard's history, establishing operation order even when requests execute concurrently or arrive at replicas out of order.
 
-Primary term là bộ đếm thế hệ primary. Khi primary mới được promote, term tăng. Kết hợp `seq_no` và `primary_term` giúp phân biệt thao tác trong các thế hệ primary khác nhau.
+The primary term is a generation counter for the primary. When a new primary is promoted, the term increments. Combining `seq_no` and `primary_term` distinguishes operations across different primary generations.
 
-### 3.1. Sequence number
+### 3.1. Sequence Number
 
-Ví dụ một shard nhận các thao tác:
+Example of a shard receiving operations:
 
-| Thao tác | Sequence number |
+| Operation | Sequence number |
 | --- | ---: |
-| Tạo document A | 40 |
-| Cập nhật document B | 41 |
-| Xóa document C | 42 |
-| Tạo document D | 43 |
+| Create document A | 40 |
+| Update document B | 41 |
+| Delete document C | 42 |
+| Create document D | 43 |
 
-Sequence number có phạm vi **một shard**, không phải một counter chung cho toàn cluster. Hai thao tác có `seq_no = 43` ở hai shard khác nhau không phải cùng một thao tác.
+Sequence numbers are scoped to **one shard**, not a cluster-wide counter. Two operations with `seq_no = 43` on two different shards are not the same operation.
 
-Sequence number được cấp trên primary. Replica áp dụng thao tác mang sequence number đó; replica không tự cấp một sequence number độc lập cho cùng thao tác.
+Sequence numbers are issued by the primary. Replicas apply operations carrying that sequence number rather than generating independent sequence numbers for the same operation.
 
-### 3.2. Primary term
+### 3.2. Primary Term
 
-Giả sử primary ban đầu hoạt động với term 5. Sau khi node primary lỗi, một replica in-sync được promote và term tăng lên 6. Các thao tác mới do primary mới tạo sẽ mang term 6.
+Suppose a primary initially operates under term 5. After the primary node fails, an in-sync replica is promoted and the term increments to 6. New operations coordinated by the new primary carry term 6.
 
-Term mới giúp phân biệt lịch sử của primary cũ và primary mới. Một primary cũ bị cô lập khỏi cluster có thể vẫn còn chạy trong thời gian ngắn, nhưng replica sẽ từ chối các thao tác đến từ primary đã bị demote.
+The new term separates the old primary's history from the new primary's history. An isolated old primary may briefly remain running, but replicas reject operations arriving from a demoted primary.
 
-### 3.3. Hai giá trị trong response
+### 3.3. Both Values in the Response
 
-Index API trả metadata tương tự:
+The Index API returns metadata such as:
 
 ~~~json
 {
@@ -121,204 +121,204 @@ Index API trả metadata tương tự:
 }
 ~~~
 
-- `_seq_no` xác định vị trí thao tác trong lịch sử shard.
-- `_primary_term` xác định thế hệ primary tạo thao tác.
-- `_version` là metadata versioning của document; không thay thế sequence number và primary term cho optimistic concurrency control.
-- `_shards` cho biết kết quả replication của request.
+- `_seq_no` identifies the operation's position in shard history.
+- `_primary_term` identifies the primary generation that created the operation.
+- `_version` is document-level versioning metadata; it does not replace sequence number and primary term for optimistic concurrency control.
+- `_shards` reports the replication result of the request.
 
-## 4. Local checkpoint
+## 4. Local Checkpoint
 
-Local checkpoint là sequence number lớn nhất mà shard copy đã xử lý **đầy đủ mọi thao tác từ đầu lịch sử cho đến sequence number đó**. Nó không đơn giản là sequence number lớn nhất copy từng nhìn thấy.
+The local checkpoint is the highest sequence number for which a shard copy has **completely processed every operation from the start of history up through that sequence number**. It is not simply the highest sequence number the copy has ever seen.
 
-### 4.1. Vì sao cần checkpoint liên tục?
+### 4.1. Why Must Checkpoints Be Contiguous?
 
-Replica có thể nhận các thao tác song song. Ví dụ replica đã xử lý sequence number 51, 52 và 54 nhưng chưa nhận hoặc chưa hoàn thành 53. `max_seq_no` có thể là 54, nhưng local checkpoint vẫn là 52 vì lịch sử còn một khoảng trống.
+A replica can receive operations concurrently. For example, a replica processes sequence numbers 51, 52, and 54, but has not yet received or completed 53. `max_seq_no` may be 54, yet `local_checkpoint` stays at 52 because a gap remains in history.
 
-Khi thao tác 53 hoàn tất, local checkpoint có thể nhảy từ 52 lên 54.
+Once operation 53 finishes, the local checkpoint jumps from 52 to 54.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Các seq_no đã xử lý | max_seq_no | local_checkpoint |
+| Time | Processed `seq_no`s | `max_seq_no` | `local_checkpoint` |
 | --- | --- | ---: | ---: |
 | T0 | 50, 51, 52 | 52 | 52 |
 | T1 | 50, 51, 52, 54 | 54 | 52 |
 | T2 | 50, 51, 52, 53, 54 | 54 | 54 |
 
-Local checkpoint biểu thị tính liên tục của lịch sử, không chỉ biểu thị thao tác mới nhất đã đến.
+Local checkpoint expresses continuity of history, not merely the latest operation that arrived.
 
-### 4.2. Ví dụ trên primary và replica
+### 4.2. Example Across Primary and Replicas
 
-Giả sử primary và hai replica có trạng thái:
+Suppose a primary and two replicas have the following state:
 
-| Shard copy | max_seq_no | local_checkpoint | Diễn giải |
+| Shard copy | `max_seq_no` | `local_checkpoint` | Interpretation |
 | --- | ---: | ---: | --- |
-| Primary | 108 | 108 | Đã xử lý liên tục đến 108 |
-| Replica A | 108 | 108 | Đã theo kịp primary |
-| Replica B | 108 | 106 | Đã nhìn thấy 108 nhưng còn thiếu thao tác 107 |
+| Primary | 108 | 108 | Contiguously processed through 108 |
+| Replica A | 108 | 108 | Caught up with primary |
+| Replica B | 108 | 106 | Has seen 108 but is still missing operation 107 |
 
-Replica B có `max_seq_no` bằng primary nhưng vẫn chưa theo kịp vì local checkpoint thấp hơn. Đây là lý do chỉ so sánh `max_seq_no` không đủ để đánh giá đồng bộ.
+Replica B has `max_seq_no` equal to the primary yet still lags behind because its local checkpoint is lower. This is why comparing `max_seq_no` alone is insufficient to assess synchronization.
 
-### 4.3. Checkpoint không phải refresh
+### 4.3. Checkpoints Are Not Refreshes
 
-Local checkpoint theo dõi thao tác đã được xử lý trong lịch sử shard. Nó không cho biết document đã searchable qua Search API hay chưa. Search visibility phụ thuộc refresh. Một thao tác có thể đã được xử lý và checkpoint tiến lên nhưng vẫn chưa xuất hiện trong search response cho đến lần refresh tiếp theo.
+Local checkpoints track operations processed in shard history. They do not indicate whether documents are searchable via the Search API. Search visibility depends on refresh. An operation can be processed and advance the checkpoint while still absent from search responses until the next refresh.
 
-## 5. Global checkpoint
+## 5. Global Checkpoint
 
-Global checkpoint là sequence number lớn nhất mà **mọi shard copy trong in-sync set** đã xử lý đầy đủ. Primary tính mốc này từ tiến độ local checkpoint của các in-sync copies và đồng bộ mốc tới replica.
+The global checkpoint is the highest sequence number that **every shard copy in the in-sync set** has completely processed. The primary computes this marker from the local checkpoints of in-sync copies and propagates it to replicas.
 
-Nếu local checkpoint của các in-sync copies lần lượt là 108, 108 và 106 thì global checkpoint không thể vượt quá 106.
+If the local checkpoints of in-sync copies are 108, 108, and 106, the global checkpoint cannot exceed 106.
 
-### 5.1. Ví dụ tính global checkpoint
+### 5.1. Global Checkpoint Calculation Example
 
-| Shard copy | local_checkpoint |
+| Shard copy | `local_checkpoint` |
 | --- | ---: |
 | Primary | 108 |
 | Replica A | 108 |
 | Replica B | 106 |
 | Global checkpoint | **106** |
 
-Khi Replica B xử lý hết các thao tác còn thiếu và local checkpoint lên 108, global checkpoint có thể tiến tới 108.
+Once Replica B finishes all missing operations and raises its local checkpoint to 108, the global checkpoint can advance to 108.
 
-### 5.2. Ý nghĩa của global checkpoint
+### 5.2. Significance of the Global Checkpoint
 
-Global checkpoint đánh dấu ranh giới mà mọi bản sao đang in-sync đều đã xử lý xong. Các thao tác sau mốc này có thể vẫn đang được replicate hoặc có thể cần kiểm tra khi xảy ra failover. Các thao tác ở hoặc dưới mốc đã được xử lý trên toàn bộ in-sync set tại thời điểm checkpoint được xác lập.
+The global checkpoint marks the boundary processed by all active in-sync copies. Operations past this boundary may still be replicating or may require inspection during failover. Operations at or below the boundary have been processed across the entire in-sync set at the time the checkpoint was established.
 
-Global checkpoint hỗ trợ:
+The global checkpoint helps:
 
-- Xác định phần lịch sử đã an toàn trên các in-sync copies.
-- Giới hạn lịch sử thao tác cần giữ cho replica recovery.
-- Xác định tiến độ đồng bộ giữa primary và replicas.
-- Hỗ trợ recovery và replication dựa trên sequence numbers.
+- Identify the portion of history confirmed safe across in-sync copies.
+- Bound the operation history needed for replica recovery.
+- Track synchronization progress between primary and replicas.
+- Support sequence-number-based recovery and replication.
 
-Global checkpoint **không phải** Lucene commit, refresh checkpoint hay snapshot backup. Nó nói về tiến độ xử lý lịch sử thao tác giữa shard copies.
+The global checkpoint is **not** a Lucene commit, a refresh checkpoint, or a snapshot backup. It reflects operation-history progress across shard copies.
 
-### 5.3. Khi replica bị loại khỏi in-sync set
+### 5.3. When a Replica Is Removed from the In-Sync Set
 
-Global checkpoint được tính dựa trên in-sync set hiện tại. Nếu một replica không thể theo kịp và được cluster manager loại khỏi in-sync set, nó không còn giữ global checkpoint lại. Elasticsearch sẽ cần tạo hoặc phục hồi replica để khôi phục số bản sao cấu hình.
+The global checkpoint is computed over the current in-sync set. If a replica cannot keep up and is removed from the in-sync set by the cluster manager, it no longer holds back the global checkpoint. Elasticsearch will then need to build or recover a replica to restore the configured copy count.
 
-Vì vậy, khi quan sát global checkpoint, hãy xem cùng trạng thái shard và allocation. Không kết luận dữ liệu mất chỉ vì một replica tạm thời unassigned; cần kiểm tra primary, in-sync copies và recovery state.
+Therefore, when examining global checkpoints, view them alongside shard status and allocation. Do not conclude data is lost solely because a replica is temporarily unassigned; check the primary, in-sync copies, and recovery state.
 
-## 6. Lịch sử thao tác, soft deletes và retention leases
+## 6. Operation History, Soft Deletes, and Retention Leases
 
-Elasticsearch cần giữ đủ lịch sử thao tác để replica bị chậm có thể bắt kịp mà không phải sao chép lại toàn bộ dữ liệu. Cơ chế này dựa trên sequence numbers, soft deletes và retention leases.
+Elasticsearch needs to retain enough operation history so a lagging replica can catch up without copying all shard data from scratch. This relies on sequence numbers, soft deletes, and retention leases.
 
-### 6.1. Operation history
+### 6.1. Operation History
 
-Operation history là chuỗi thao tác đã xảy ra trên shard: index, update, delete và các thao tác nội bộ cần thiết để duy trì lịch sử. Mỗi thao tác có sequence number và primary term.
+Operation history is the sequence of operations applied to a shard: index, update, delete, and internal operations needed to preserve history. Each operation carries a sequence number and primary term.
 
-Lịch sử không được giữ vô hạn. Khi thao tác đã an toàn và không còn consumer nào cần replay, Elasticsearch có thể dọn phần lịch sử cũ theo cơ chế retention và merge.
+History is not kept forever. Once operations are safe and no consumer still needs to replay them, Elasticsearch can prune older history via retention and merge policies.
 
-### 6.2. Soft deletes
+### 6.2. Soft Deletes
 
-Soft delete giữ dấu vết thao tác xóa/cập nhật trong lịch sử Lucene thay vì loại bỏ ngay mọi thông tin cần cho replication. Cơ chế này cho phép replica hoặc follower lấy lại các thao tác đã bỏ lỡ khi history vẫn còn.
+Soft deletes preserve tombstones of delete/update operations in Lucene history rather than immediately discarding all replication metadata. This lets replicas or followers retrieve missed operations while history remains retained.
 
-Trên các index mới của Elasticsearch hiện đại, soft deletes được bật mặc định. Đây là cơ chế nền tảng cho peer recovery dựa trên operation history và cross-cluster replication. Không tắt soft deletes nếu chưa hiểu rõ các tính năng phụ thuộc vào nó.
+In modern Elasticsearch, soft deletes are enabled by default on new indices. They underpin operation-history-based peer recovery and cross-cluster replication. Never disable soft deletes without understanding the features that depend on them.
 
-### 6.3. Retention leases
+### 6.3. Retention Leases
 
-Retention lease là cam kết giữ lịch sử thao tác từ một sequence number nhất định trong một khoảng thời gian để consumer có cơ hội đọc lại. Replica recovery và cross-cluster replication sử dụng retention lease để tránh merge xóa mất lịch sử cần thiết.
+A retention lease is a commitment to retain operation history from a given sequence number for a period so a consumer can catch up. Replica recovery and cross-cluster replication use retention leases to prevent merges from purging needed history.
 
-`index.soft_deletes.retention_lease.period` xác định thời gian tối đa một lease được giữ trước khi bị xem là hết hạn. Giá trị mặc định thường là 12 giờ. Đây là thời hạn của lease, không phải chính sách retention document hay thời gian lưu translog.
+`index.soft_deletes.retention_lease.period` sets the maximum lifetime of a lease before expiration, typically defaulting to 12 hours. This is a lease expiration period, not a document retention policy or translog lifetime.
 
-Nếu consumer offline quá lâu, lease hết hạn và lịch sử cũ có thể bị loại bỏ trong merge. Khi đó Elasticsearch có thể phải dùng file-based recovery thay vì chỉ replay operation history. Với cross-cluster replication, nếu leader không còn giữ các thao tác cần thiết, follower có thể phải được tạo lại theo hướng dẫn recovery.
+If a consumer stays offline too long, the lease expires and older history can be pruned during merges. Elasticsearch may then need to fall back to file-based recovery instead of replaying operation history. With cross-cluster replication, if the leader no longer retains needed operations, the follower may need to be recreated per recovery guidelines.
 
-### 6.4. Global checkpoint và retention không đồng nghĩa
+### 6.4. Global Checkpoints and Retention Are Distinct
 
-Global checkpoint giúp xác định thao tác đã được xử lý trên in-sync copies. Retention lease có thể yêu cầu giữ một phần lịch sử để replica/follower chậm vẫn đọc được. Do đó, một thao tác đã nằm dưới global checkpoint vẫn có thể được giữ trong soft deletes vì một retention lease còn hiệu lực.
+The global checkpoint identifies operations processed across in-sync copies. A retention lease can require retaining a segment of history so slow replicas or followers can still read it. Thus, an operation below the global checkpoint can still be retained via soft deletes because of an active retention lease.
 
-Đừng diễn giải global checkpoint là “mọi operation cũ đã bị xóa” hoặc retention lease là “mọi document được giữ lại”. Đây là metadata và cơ chế giữ lịch sử thao tác, không phải retention policy của dữ liệu nghiệp vụ.
+Do not interpret the global checkpoint as "all older operations have been purged" or retention leases as "all documents are preserved forever." These are operation-history metadata and retention controls, not business-data retention policies.
 
-## 7. Đồng bộ replica và shard recovery
+## 7. Replica Synchronization and Shard Recovery
 
-Khi replica mới được tạo, node quay lại cluster hoặc shard được relocate, Elasticsearch phải đưa shard copy đích về trạng thái nhất quán với primary.
+When a new replica is created, a node rejoins the cluster, or a shard relocates, Elasticsearch must bring the target shard copy into a consistent state with the primary.
 
-Có hai hướng recovery chính:
+There are two primary recovery paths:
 
-1. **Operation-based recovery**: phát lại các thao tác còn được giữ trong lịch sử từ điểm replica đã xử lý.
-2. **File-based recovery**: sao chép các segment/file dữ liệu cần thiết từ shard copy nguồn, sau đó bắt kịp các thao tác mới phát sinh.
+1. **Operation-based recovery**: replays operations retained in history starting from where the replica left off.
+2. **File-based recovery**: copies required segment/data files from the source shard copy, then catches up on newly arriving operations.
 
-### 7.1. Operation-based recovery
+### 7.1. Operation-Based Recovery
 
-Khi primary còn giữ history phù hợp và replica có thể xác định điểm tiếp tục, Elasticsearch có thể gửi các operation còn thiếu. Cách này thường giảm lượng dữ liệu phải truyền khi replica chỉ chậm một khoảng ngắn.
+When the primary still holds the needed history and the target can establish a continuation point, Elasticsearch sends only the missing operations. This typically transfers far less data when a replica is only briefly behind.
 
-### 7.2. File-based recovery
+### 7.2. File-Based Recovery
 
-Nếu history không còn đủ, Elasticsearch cần sao chép dữ liệu Lucene từ shard copy nguồn. Sau khi các file cần thiết được chuyển, recovery áp dụng những thao tác phát sinh trong lúc sao chép để bắt kịp.
+If history is no longer sufficient, Elasticsearch must copy Lucene files from the source shard copy. Once required files are transferred, recovery applies operations that occurred during copying to catch up.
 
-File-based recovery thường truyền nhiều dữ liệu hơn nhưng vẫn đưa shard copy về trạng thái đúng. Tốc độ phụ thuộc dung lượng shard, disk throughput, network, recovery throttling và tải cluster.
+File-based recovery generally transfers more data but still brings the shard copy to the correct state. Speed depends on shard size, disk throughput, network, recovery throttling, and cluster load.
 
-### 7.3. Recovery không chỉ là copy file
+### 7.3. Recovery Is More Than Copying Files
 
-Trong quá trình recovery, Elasticsearch cần giữ nhất quán giữa:
+During recovery, Elasticsearch must maintain consistency across:
 
-- Dữ liệu Lucene đã commit.
-- Các thao tác trong translog.
-- Sequence number và local checkpoint.
-- Global checkpoint.
-- History/retention lease nếu dùng operation-based recovery.
+- Committed Lucene data.
+- Operations in the translog.
+- Sequence numbers and local checkpoints.
+- Global checkpoints.
+- History/retention leases when using operation-based recovery.
 
-Sau khi recovery hoàn tất, shard copy mới chuyển sang trạng thái started và có thể phục vụ search/indexing theo vai trò được cấp phát.
+Once recovery completes, the new shard copy transitions to `started` and can serve search and indexing per its assigned role.
 
-## 8. Translog và durability
+## 8. Translog and Durability
 
-Translog là transaction log của mỗi shard copy. Các thao tác index/delete được ghi vào translog để có thể phục hồi sau khi process hoặc node gặp sự cố trước khi chúng được bao gồm trong một Lucene commit.
+The translog is the transaction log of each shard copy. Index and delete operations are written to the translog so they can be recovered if a process or node fails before they are included in a Lucene commit.
 
-### 8.1. Vì sao cần translog?
+### 8.1. Why Is the Translog Needed?
 
-Lucene commit là thao tác tương đối tốn kém. Elasticsearch không thực hiện một Lucene commit cho từng document. Translog ghi lại thao tác mới để nếu node restart, Elasticsearch có thể replay những thao tác đã được ghi log nhưng chưa nằm trong Lucene commit cuối cùng.
+Lucene commits are relatively expensive operations. Elasticsearch does not perform a Lucene commit for every individual document. The translog logs recent operations so that on node restart, Elasticsearch can replay logged operations not yet captured in the last Lucene commit.
 
-Translog và operation history có quan hệ nhưng không đồng nhất:
+Translog and operation history are related but distinct:
 
-- Translog là log phục hồi cục bộ cho shard copy.
-- Operation history/soft deletes phục vụ đồng bộ và recovery giữa các shard copies.
-- Lucene segments/commit là cấu trúc dữ liệu tìm kiếm đã được commit.
+- The translog is a local recovery log for a shard copy.
+- Operation history/soft deletes support synchronization and recovery across shard copies.
+- Lucene segments/commits are the committed search data structures.
 
-### 8.2. index.translog.durability
+### 8.2. `index.translog.durability`
 
-Mặc định, `index.translog.durability` là `request`:
+By default, `index.translog.durability` is `request`:
 
-- Elasticsearch fsync và commit translog cho request ghi.
-- Với replication, việc ghi translog được xác nhận trên primary và các replica được cấp phát/in-sync theo write path.
-- Request chỉ được xác nhận thành công sau khi điều kiện durability và replication tương ứng hoàn tất.
+- Elasticsearch fsyncs and commits the translog for write requests.
+- With replication, translog writes are confirmed on the primary and allocated/in-sync replicas along the write path.
+- A request is acknowledged only after the required durability and replication conditions finish.
 
-Nếu đặt `index.translog.durability: async`, translog được fsync theo chu kỳ `index.translog.sync_interval` thay vì sau mỗi request. Một số thao tác vừa được client nhận acknowledgement có thể mất nếu node hoặc hệ điều hành gặp sự cố trước lần sync tiếp theo.
+If set to `index.translog.durability: async`, the translog is fsynced periodically every `index.translog.sync_interval` rather than per request. Operations recently acknowledged to the client can be lost if the node or OS crashes before the next sync.
 
-`async` là đánh đổi durability để tăng throughput. Chỉ dùng khi nghiệp vụ chấp nhận mất một khoảng writes gần nhất và đã có cơ chế tái tạo dữ liệu từ nguồn khác.
+`async` trades durability for higher throughput. Use it only when the business accepts losing a window of recent writes and can rebuild data from another source.
 
-### 8.3. Translog settings
+### 8.3. Translog Settings
 
-Có thể xem cấu hình:
+Inspect configuration:
 
 ~~~http
 GET /orders/_settings?include_defaults=true&filter_path=*.settings.index.translog.*
 ~~~
 
-Các setting thường gặp:
+Common settings:
 
-| Setting | Vai trò |
+| Setting | Role |
 | --- | --- |
-| `index.translog.durability` | `request` hoặc `async` |
-| `index.translog.sync_interval` | Chu kỳ fsync khi dùng async; mặc định thường là 5 giây |
-| `index.translog.flush_threshold_size` | Ngưỡng translog khiến Elasticsearch thực hiện flush |
+| `index.translog.durability` | `request` or `async` |
+| `index.translog.sync_interval` | Fsync interval in `async` mode; typically defaults to 5 seconds |
+| `index.translog.flush_threshold_size` | Translog size threshold that triggers Elasticsearch to flush |
 
-Không tăng ngưỡng translog tùy tiện để “giữ lịch sử lâu hơn”. Translog lớn có thể làm thời gian recovery dài hơn; retention history và retention lease có cơ chế riêng.
+Do not arbitrarily raise translog thresholds to "retain history longer." Large translogs lengthen recovery times; operation history and retention leases have their own mechanisms.
 
-## 9. Refresh, flush, fsync và Lucene commit
+## 9. Refresh, Flush, Fsync, and Lucene Commit
 
-Các thao tác này thường bị nhầm lẫn vì đều liên quan đến dữ liệu mới được ghi. Chúng giải quyết các vấn đề khác nhau.
+These operations are frequently confused because all relate to newly written data. They solve different problems.
 
-| Cơ chế | Mục tiêu | Điều nó không bảo đảm |
+| Mechanism | Goal | What it does not guarantee |
 | --- | --- | --- |
-| Refresh | Làm thay đổi mới searchable qua Search API | Không phải Lucene commit hoặc snapshot |
-| Translog fsync | Đảm bảo translog được đẩy xuống storage theo durability setting | Không làm document xuất hiện ngay trong search |
-| Flush | Tạo Lucene commit và bắt đầu translog generation mới | Không thay thế refresh semantics |
-| Lucene commit | Ghi điểm commit của Lucene để phục hồi segment | Không đồng nghĩa snapshot backup |
+| Refresh | Makes new changes searchable via the Search API | Not a Lucene commit or snapshot |
+| Translog fsync | Ensures translog is persisted to storage per durability settings | Does not make documents appear immediately in search |
+| Flush | Creates a Lucene commit and starts a new translog generation | Does not replace refresh semantics |
+| Lucene commit | Writes a Lucene commit point for segment recovery | Does not equate to snapshot backup |
 
 ### 9.1. Refresh
 
-Refresh mở reader mới trên dữ liệu Lucene đã xử lý để Search API nhìn thấy document mới. Elasticsearch mặc định refresh định kỳ cho index đang được search; khoảng thời gian phụ thuộc cấu hình và điều kiện hoạt động.
+Refresh opens a new reader on processed Lucene data so the Search API sees new documents. Elasticsearch refreshes indices being searched periodically by default; the interval depends on settings and activity.
 
-Index request có thể dùng:
+An index request can use:
 
 ~~~http
 PUT /orders/_doc/100?refresh=wait_for
@@ -330,63 +330,63 @@ Content-Type: application/json
 }
 ~~~
 
-`refresh=wait_for` đợi refresh tiếp theo làm document searchable trước khi trả response. Nó không có nghĩa là client đang yêu cầu một Lucene commit sau từng request.
+`refresh=wait_for` waits for the next refresh to make the document searchable before returning the response. It does not mean the client is requesting a per-request Lucene commit.
 
 ### 9.2. Flush
 
-Flush tạo Lucene commit và bắt đầu translog generation mới. Elasticsearch tự flush theo heuristic để giới hạn kích thước translog và thời gian replay khi recovery. Manual flush API có tồn tại nhưng thường không cần gọi trong ứng dụng:
+Flush performs a Lucene commit and starts a new translog generation. Elasticsearch flushes automatically using heuristics to bound translog size and recovery replay time. A manual Flush API exists, though applications rarely need to call it:
 
 ~~~http
 POST /orders/_flush
 ~~~
 
-Không gọi flush sau từng document. Flush thường xuyên làm tăng chi phí I/O và commit mà không phải cách tối ưu để cải thiện search visibility.
+Do not call flush after every document. Frequent flushes add I/O and commit overhead without being an optimal way to improve search visibility.
 
-### 9.3. Fsync translog
+### 9.3. Fsync Translog
 
-Fsync yêu cầu hệ điều hành đẩy dữ liệu translog xuống storage theo durability policy. Với `request`, đây là một phần của write acknowledgement. Với `async`, thao tác fsync được gom theo chu kỳ, nên có cửa sổ mất dữ liệu khi sự cố xảy ra.
+Fsync instructs the OS to push translog data to storage according to the durability policy. With `request`, it is part of write acknowledgement. With `async`, fsyncs are batched periodically, creating a data-loss window on crashes.
 
-### 9.4. Ba câu hỏi độc lập
+### 9.4. Three Independent Questions
 
-Khi kiểm tra một write, hãy tách ba câu hỏi:
+When verifying a write, separate three questions:
 
-1. **Đã được acknowledge và durable chưa?** Kiểm tra translog durability và write response.
-2. **Đã searchable chưa?** Kiểm tra refresh semantics.
-3. **Các replica đã theo kịp chưa?** Kiểm tra in-sync copies, checkpoints và shard state.
+1. **Is it acknowledged and durable?** Check translog durability and the write response.
+2. **Is it searchable?** Check refresh semantics.
+3. **Have replicas caught up?** Check in-sync copies, checkpoints, and shard state.
 
-Một câu trả lời “yes” không tự động trả lời hai câu còn lại.
+A "yes" to one does not automatically imply "yes" to the other two.
 
-## 10. Đọc dữ liệu và tính nhất quán
+## 10. Reading Data and Consistency
 
-Elasticsearch dùng mô hình near-real-time search. Search request có thể được phục vụ bởi primary hoặc một replica đang active của mỗi shard. Trong điều kiện bình thường, các in-sync copies giữ lịch sử giống nhau, ngoại trừ thao tác đang bay trong quá trình replication.
+Elasticsearch follows a near-real-time search model. A search request can be served by either the primary or an active replica of each shard. Under normal operation, in-sync copies hold identical history aside from operations currently in flight during replication.
 
-### 10.1. Search có thể thấy write trước acknowledgement
+### 10.1. Search May See a Write Before Acknowledgement
 
-Primary thực thi thao tác trước rồi mới chờ replica. Một search đồng thời có thể đọc từ primary sau khi thao tác đã được áp dụng cục bộ nhưng trước khi write response được trả về client. Đây là hệ quả của xử lý đồng thời, không phải bằng chứng replica đã đồng bộ.
+The primary executes the operation locally before waiting on replicas. A concurrent search hitting the primary can read the document after local execution but before the write response reaches the client. This is a consequence of concurrency, not proof that replicas have synchronized.
 
-### 10.2. Search và GET by ID
+### 10.2. Search vs. GET by ID
 
-Search phụ thuộc refresh nên có thể chưa thấy document mới. GET by ID là realtime theo mặc định và có thể đọc thay đổi mới từ shard, kể cả khi chưa có refresh. Hai API có semantics visibility khác nhau.
+Search relies on refresh and may not yet show newly written documents. GET by ID is real-time by default and can read recent changes from the shard even before a refresh. The two APIs have different visibility semantics.
 
-### 10.3. Replica selection
+### 10.3. Replica Selection
 
-Coordinating node chọn một active shard copy cho từng shard liên quan đến search. Mặc định Elasticsearch dùng adaptive replica selection để chọn bản sao phù hợp dựa trên tải và độ trễ. Search không nhất thiết luôn đọc primary.
+The coordinating node selects one active shard copy for each shard involved in a search. By default, Elasticsearch uses adaptive replica selection to pick the best copy based on load and latency. Searches do not always hit the primary.
 
-### 10.4. Kiểm tra partial results
+### 10.4. Checking Partial Results
 
-Search có thể trả HTTP 200 dù một hoặc nhiều shard gặp lỗi và kết quả chỉ là partial. Hãy kiểm tra:
+Search can return HTTP 200 even when one or more shards failed and the result is only partial. Inspect:
 
 - `timed_out`.
 - `_shards.total`.
 - `_shards.successful`.
 - `_shards.failed`.
-- Mảng `_shards.failures` nếu có.
+- `_shards.failures` array, if present.
 
-Nếu ứng dụng yêu cầu kết quả đầy đủ, không được chỉ kiểm tra HTTP status. Cần xử lý shard failures theo chính sách nghiệp vụ.
+If an application requires complete results, checking only HTTP status is insufficient. Handle shard failures according to business policy.
 
-### 10.5. wait_for_active_shards
+### 10.5. `wait_for_active_shards`
 
-Tham số `wait_for_active_shards` quy định số shard copies phải active trước khi thao tác ghi bắt đầu:
+`wait_for_active_shards` specifies how many shard copies must be active before a write operation begins:
 
 ~~~http
 PUT /orders/_doc/100?wait_for_active_shards=all
@@ -397,41 +397,42 @@ Content-Type: application/json
 }
 ~~~
 
-Giá trị mặc định là `1`, tức primary phải active. `all` yêu cầu primary và toàn bộ replicas được cấu hình phải active trước khi bắt đầu ghi; request có thể timeout nếu replica chưa được cấp phát.
+The default is `1`, meaning the primary must be active. `all` requires the primary and all configured replicas to be active before starting the write; requests can time out if replicas are not yet allocated.
 
-Đây là điều kiện trước khi write chạy. Nó không thay thế replication acknowledgement, translog durability hoặc refresh. Kiểm tra active copies diễn ra trước khi thao tác bắt đầu; một replica vẫn có thể gặp sự cố ngay sau thời điểm kiểm tra, vì vậy setting này giảm rủi ro nhưng không loại bỏ hoàn toàn khả năng write chỉ còn ít bản sao hơn dự kiến. Nếu muốn search thấy document ngay sau write, cần thêm refresh semantics phù hợp.
+This is a precondition before writing runs. It does not replace replication acknowledgement, translog durability, or refresh. Active-copy checks occur before the operation begins; a replica can still fail immediately after that check, so this setting reduces risk without completely eliminating the chance of writing with fewer copies than expected. If search must see the document right after writing, add appropriate refresh semantics.
 
-### 10.6. Cluster health
+### 10.6. Cluster Health
 
-- `green`: tất cả primary và replica shards được cấp phát.
-- `yellow`: tất cả primary shards được cấp phát nhưng có replica chưa được cấp phát.
-- `red`: ít nhất một primary shard chưa được cấp phát.
+- `green`: all primary and replica shards are allocated.
+- `yellow`: all primary shards are allocated, but some replicas are unassigned.
+- `red`: at least one primary shard is unassigned.
 
-Yellow không tự động có nghĩa primary đang mất dữ liệu; nó cho biết cluster chưa có đủ shard copies theo cấu hình. Red có thể khiến một phần dữ liệu không khả dụng. Luôn kiểm tra allocation và recovery thay vì chỉ nhìn màu health.
-## 11. Optimistic concurrency control
+Yellow does not automatically mean the primary lost data; it indicates the cluster lacks all configured shard copies. Red can leave part of the data unavailable. Always inspect allocation and recovery rather than looking only at health color.
 
-Sequence number và primary term cũng được dùng để ngăn một client ghi đè thay đổi mới hơn của client khác. Cơ chế này gọi là **optimistic concurrency control (OCC)**.
+## 11. Optimistic Concurrency Control
 
-### 11.1. Vấn đề lost update
+Sequence numbers and primary terms are also used to prevent one client from overwriting another client's newer changes. This mechanism is called **optimistic concurrency control (OCC)**.
 
-Giả sử hai client đọc cùng một document ở trạng thái `pending`:
+### 11.1. The Lost Update Problem
 
-1. Client A đọc document và chuẩn bị chuyển status thành `paid`.
-2. Client B cũng đọc document và chuẩn bị chuyển status thành `cancelled`.
-3. A ghi trước.
-4. B ghi sau bằng dữ liệu cũ và vô tình ghi đè thay đổi của A.
+Suppose two clients read the same document in `pending` state:
 
-Nếu không kiểm tra phiên bản đọc, thao tác sau có thể xóa mất thay đổi của thao tác trước.
+1. Client A reads the document and prepares to change `status` to `paid`.
+2. Client B also reads the document and prepares to change `status` to `cancelled`.
+3. A writes first.
+4. B writes later with stale data and inadvertently overwrites A's change.
 
-### 11.2. Đọc sequence number và primary term
+Without checking the read version, the later operation can erase the earlier operation's changes.
 
-GET API trả về `_seq_no` và `_primary_term`:
+### 11.2. Reading Sequence Number and Primary Term
+
+The GET API returns `_seq_no` and `_primary_term`:
 
 ~~~http
 GET /orders/_doc/order-100
 ~~~
 
-Response ví dụ:
+Example response:
 
 ~~~json
 {
@@ -447,11 +448,11 @@ Response ví dụ:
 }
 ~~~
 
-Search API cũng có thể trả hai trường này cho mỗi hit bằng `seq_no_primary_term=true`.
+The Search API can also return these two fields on each hit using `seq_no_primary_term=true`.
 
-### 11.3. Ghi có điều kiện
+### 11.3. Conditional Writes
 
-Client chỉ cập nhật nếu document vẫn ở đúng sequence number và primary term đã đọc:
+The client updates only if the document is still at the sequence number and primary term it read:
 
 ~~~http
 POST /orders/_update/order-100?if_seq_no=43&if_primary_term=6
@@ -464,55 +465,55 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu một client khác đã cập nhật document trước đó, sequence number không còn khớp và Elasticsearch trả HTTP 409 version conflict. Client cần đọc lại dữ liệu, áp dụng lại logic nghiệp vụ trên trạng thái mới và thử lại theo giới hạn retry.
+If another client updated the document in the meantime, the sequence number no longer matches and Elasticsearch returns HTTP 409 version conflict. The client must re-read the data, reapply business logic to the new state, and retry within retry limits.
 
-### 11.4. OCC không phải replication checkpoint
+### 11.4. OCC Is Not a Replication Checkpoint
 
-- OCC kiểm soát xung đột khi nhiều client thay đổi cùng document.
-- Local/global checkpoint theo dõi tiến độ lịch sử giữa các shard copies.
-- Primary term bảo vệ lịch sử khi primary thay đổi.
-- Refresh quyết định khi nào Search API nhìn thấy thay đổi.
+- OCC controls conflicts when multiple clients modify the same document.
+- Local/global checkpoints track history progress across shard copies.
+- Primary terms protect history when primaries change.
+- Refresh determines when the Search API sees changes.
 
-Không dùng `_version` hoặc timestamp tự tạo để thay thế OCC bằng `if_seq_no` và `if_primary_term` khi cần bảo vệ thay đổi đồng thời.
+Do not use `_version` or custom timestamps instead of OCC with `if_seq_no` and `if_primary_term` when protecting concurrent updates.
 
-## 12. Quan sát checkpoint và trạng thái shard
+## 12. Observing Checkpoints and Shard State
 
-Elasticsearch cung cấp API để kiểm tra sequence numbers, shard state, recovery và translog. Khi điều tra replica chậm, nên xem nhiều nguồn cùng lúc thay vì dựa vào một con số.
+Elasticsearch provides APIs to inspect sequence numbers, shard state, recovery, and translog. When investigating a slow replica, examine multiple sources together rather than relying on a single number.
 
-### 12.1. CAT shards
+### 12.1. CAT Shards
 
-Để quan sát trạng thái từng shard copy:
+To inspect each shard copy's status:
 
 ~~~http
 GET /_cat/shards/orders?v&h=index,shard,prirep,state,node,seq_no.max,seq_no.local_checkpoint,seq_no.global_checkpoint
 ~~~
 
-Các cột chính:
+Key columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 | --- | --- |
-| `prirep` | `p` là primary, `r` là replica |
-| `state` | Trạng thái shard copy |
-| `node` | Node đang giữ shard copy |
-| `seq_no.max` | Sequence number lớn nhất đã được cấp/nhìn thấy |
-| `seq_no.local_checkpoint` | Mốc liên tục đã xử lý trên shard copy |
-| `seq_no.global_checkpoint` | Mốc toàn cục của replication group |
+| `prirep` | `p` for primary, `r` for replica |
+| `state` | Shard copy state |
+| `node` | Node holding the shard copy |
+| `seq_no.max` | Highest sequence number assigned/seen |
+| `seq_no.local_checkpoint` | Contiguous marker processed on the shard copy |
+| `seq_no.global_checkpoint` | Global marker of the replication group |
 
-CAT APIs được thiết kế cho người vận hành đọc trong terminal hoặc Kibana Dev Tools. Với ứng dụng cần dữ liệu có cấu trúc, dùng Stats/Recovery APIs thay vì parse CAT output.
+CAT APIs are designed for human operators in terminals or Kibana Dev Tools. For applications needing structured data, use the Stats/Recovery APIs instead of parsing CAT output.
 
-### 12.2. Index stats theo shard
+### 12.2. Per-Shard Index Stats
 
 ~~~http
 GET /orders/_stats?level=shards
 ~~~
 
-Response chứa thống kê theo index, primary/total và từng shard copy. Có thể thu hẹp output:
+The response includes statistics by index, primary/total, and individual shard copies. You can narrow the output:
 
 ~~~http
 GET /orders/_stats?level=shards&filter_path=indices.*.shards.*.seq_no,indices.*.shards.*.translog
 ~~~
 
-Đối chiếu `seq_no.max`, `local_checkpoint`, `global_checkpoint` giữa primary và replicas. Các giá trị có thể thay đổi trong lúc ghi; hãy đọc lại sau một khoảng ổn định nếu đang điều tra lag.
+Compare `seq_no.max`, `local_checkpoint`, and `global_checkpoint` between primary and replicas. Values can shift during active writes; sample again during a quiet window if investigating lag.
 
 ### 12.3. Recovery API
 
@@ -520,44 +521,44 @@ GET /orders/_stats?level=shards&filter_path=indices.*.shards.*.seq_no,indices.*.
 GET /orders/_recovery?human=true
 ~~~
 
-API cho biết recovery đang chạy hoặc recovery gần nhất của shard copies hiện tồn tại. Với data stream, API trả thông tin cho backing indices. Nó giúp quan sát:
+This API reports ongoing or most recent recoveries for currently existing shard copies. For data streams, it reports on backing indices. It lets you inspect:
 
-- Recovery type và source/target node.
-- File bytes đã phục hồi.
-- Translog operations đã phát lại.
-- Thời gian và trạng thái recovery.
+- Recovery type and source/target nodes.
+- File bytes recovered.
+- Translog operations replayed.
+- Recovery duration and status.
 
-Thông tin recovery không phải lịch sử vô hạn; API chỉ phản ánh các recovery được lưu trong cluster state và các shard copies hiện còn tồn tại.
+Recovery info is not an infinite history; the API reflects only recoveries tracked in cluster state for currently existing shard copies.
 
-### 12.4. CAT recovery
+### 12.4. CAT Recovery
 
 ~~~http
 GET /_cat/recovery/orders?v
 ~~~
 
-CAT recovery hữu ích để đọc nhanh tiến độ trong lúc vận hành. Với hệ thống giám sát hoặc ứng dụng, dùng Recovery API có cấu trúc.
+CAT recovery is convenient for quickly scanning progress during operations. For monitoring systems or applications, use the structured Recovery API.
 
-### 12.5. Translog stats
+### 12.5. Translog Stats
 
 ~~~http
 GET /_nodes/stats/indices/translog
 ~~~
 
-Hoặc xem stats của index:
+Or view index stats:
 
 ~~~http
 GET /orders/_stats?level=shards
 ~~~
 
-Theo dõi translog operations, size, uncommitted operations và thời gian sync. Một translog lớn có thể làm tăng công việc recovery; cần kiểm tra indexing rate, flush, disk và node pressure trước khi thay đổi setting.
+Monitor translog operations, size, uncommitted operations, and sync times. A large translog increases recovery work; check indexing rate, flushes, disk, and node pressure before adjusting settings.
 
-### 12.6. Cluster health và allocation
+### 12.6. Cluster Health and Allocation
 
 ~~~http
 GET /_cluster/health/orders?level=shards
 ~~~
 
-Nếu replica unassigned hoặc recovery không tiến triển, xem lý do allocation:
+If a replica is unassigned or recovery is stuck, inspect allocation reasons:
 
 ~~~http
 POST /_cluster/allocation/explain
@@ -570,61 +571,61 @@ Content-Type: application/json
 }
 ~~~
 
-Allocation explain giúp phân biệt thiếu node, disk watermark, allocation filter, awareness rule hoặc lỗi shard store. Không ép allocate một bản sao stale làm primary chỉ để chuyển cluster sang green.
+Allocation explain distinguishes missing nodes, disk watermarks, allocation filters, awareness rules, or shard store errors. Never force-allocate a stale copy as primary just to turn the cluster green.
 
-## 13. Phân tích các tình huống lỗi
+## 13. Analyzing Failure Scenarios
 
-### 13.1. Replica có max_seq_no bằng primary nhưng local checkpoint thấp hơn
+### 13.1. Replica Has `max_seq_no` Equal to Primary but Lower Local Checkpoint
 
-Điều này có thể xảy ra khi thao tác được nhận không theo thứ tự. Replica đã thấy sequence number mới nhất nhưng còn một sequence number ở giữa chưa hoàn thành. Local checkpoint chưa thể tiến qua khoảng trống.
+This happens when operations arrive out of order. The replica has seen the newest sequence number, yet an intermediate sequence number is still incomplete. The local checkpoint cannot advance past the gap.
 
-Hãy xem:
+Inspect:
 
-- Primary và replica local checkpoint.
+- Primary and replica local checkpoints.
 - Global checkpoint.
 - Recovery state.
-- Indexing/recovery thread pool và network/disk pressure.
+- Indexing/recovery thread pools and network/disk pressure.
 
-Đừng chỉ so sánh `max_seq_no`.
+Never compare only `max_seq_no`.
 
-### 13.2. Global checkpoint đứng yên
+### 13.2. Global Checkpoint Stalls
 
-Global checkpoint có thể đứng yên khi một in-sync copy chưa xử lý hết các thao tác trước đó. Kiểm tra replica có đang INITIALIZING, bị nghẽn I/O, gặp lỗi mapping/operation hay bị network partition không.
+The global checkpoint stalls when an in-sync copy has not finished processing earlier operations. Check whether the replica is `INITIALIZING`, I/O-bound, hitting mapping/operation errors, or experiencing a network partition.
 
-Nếu replica không thể phục hồi, Elasticsearch có thể cần loại nó khỏi in-sync set theo quy trình cluster coordination. Không tự sửa allocation metadata hoặc xóa shard data path để ép checkpoint tiến lên.
+If the replica cannot recover, Elasticsearch may need to remove it from the in-sync set per cluster coordination rules. Do not manually alter allocation metadata or delete shard data paths to force checkpoints forward.
 
-### 13.3. Replica unassigned và cluster yellow
+### 13.3. Unassigned Replica and Yellow Cluster
 
-Yellow thường nghĩa là primary hoạt động nhưng một hoặc nhiều replicas chưa được cấp phát. Kiểm tra:
+Yellow usually means primaries are active while one or more replicas are unallocated. Check:
 
 1. `GET /_cluster/health/orders?level=shards`.
 2. `GET /_cat/shards/orders?v`.
-3. `POST /_cluster/allocation/explain` cho shard unassigned.
-4. Disk watermarks, số node, allocation awareness và recovery logs.
+3. `POST /_cluster/allocation/explain` for the unassigned shard.
+4. Disk watermarks, node count, allocation awareness, and recovery logs.
 
-Nếu chỉ có một data node nhưng index có một replica, replica không thể được cấp phát cùng node với primary; yellow là trạng thái dự kiến cho cấu hình đó.
+If there is only one data node while an index has one replica, the replica cannot be allocated onto the same node as the primary; `yellow` is expected for that setup.
 
-### 13.4. Search trả HTTP 200 nhưng thiếu shard results
+### 13.4. Search Returns HTTP 200 Yet Misses Shard Results
 
-Search API có thể trả partial results. Kiểm tra `timed_out`, `_shards.failed` và `_shards.failures`. Nếu kết quả đầy đủ là yêu cầu nghiệp vụ, ứng dụng phải xem partial response là không hoàn chỉnh và có chính sách retry/fail phù hợp.
+The Search API can return partial results. Check `timed_out`, `_shards.failed`, and `_shards.failures`. If complete results are required by business logic, the application must treat partial responses as incomplete and apply an appropriate retry or failure policy.
 
-### 13.5. Write được acknowledge nhưng Search chưa tìm thấy document
+### 13.5. Write Acknowledged Yet Search Does Not Find the Document
 
-Đây thường là khác biệt giữa durability và visibility. Write có thể đã được xử lý và translog đã được sync, nhưng refresh chưa diễn ra. Dùng `refresh=wait_for` khi cần đợi search visibility; không dùng flush để thay thế refresh.
+This is typically the difference between durability and visibility. The write may have been processed and the translog synced, while a refresh has not occurred yet. Use `refresh=wait_for` when waiting for search visibility is required; do not use flush as a substitute for refresh.
 
-### 13.6. Replica recovery truyền nhiều dữ liệu
+### 13.6. Replica Recovery Transfers Large Volumes of Data
 
-Nếu history cần thiết không còn trong soft deletes/retention window, Elasticsearch có thể phải dùng file-based recovery. Kiểm tra recovery API, shard size, retention lease, disk throughput và network. Đừng tăng retention lease vô hạn mà không tính dung lượng và chi phí merge.
+If the needed history is no longer available within soft deletes/retention windows, Elasticsearch may fall back to file-based recovery. Inspect the recovery API, shard sizes, retention leases, disk throughput, and network. Do not increase retention leases indefinitely without accounting for disk usage and merge overhead.
 
-### 13.7. HTTP 409 khi dùng OCC
+### 13.7. HTTP 409 When Using OCC
 
-Một client khác đã thay đổi document sau lần đọc. Đọc lại document, kiểm tra thay đổi có ảnh hưởng logic hay không, sau đó áp dụng lại thao tác trên trạng thái mới. Không tự động retry cùng `if_seq_no` và `if_primary_term` cũ vì chúng vẫn không hợp lệ.
+Another client modified the document after your read. Re-read the document, check whether the change affects your logic, and re-apply the operation against the new state. Never automatically retry with the old `if_seq_no` and `if_primary_term`, as they remain invalid.
 
-## 14. Lab: quan sát sequence number và checkpoint
+## 14. Lab: Observing Sequence Numbers and Checkpoints
 
-Lab tạo index có một primary và một replica. Để quan sát hai shard copies trên hai node, cluster cần ít nhất hai data nodes có thể giữ hai bản sao. Nếu chỉ có một node, replica sẽ unassigned và cluster yellow; có thể đặt `number_of_replicas: 0` để thực hành primary trước.
+This lab creates an index with one primary and one replica. To observe two shard copies across two nodes, the cluster needs at least two data nodes capable of holding two copies. With only one node, the replica remains unassigned and the cluster stays `yellow`; you can set `number_of_replicas: 0` to practice with the primary first.
 
-### Bước 1. Tạo index
+### Step 1. Create the Index
 
 ~~~http
 PUT /checkpoint-lab
@@ -654,7 +655,7 @@ Content-Type: application/json
 }
 ~~~
 
-### Bước 2. Index một số document
+### Step 2. Index Several Documents
 
 ~~~http
 POST /checkpoint-lab/_bulk?refresh=wait_for
@@ -668,25 +669,25 @@ Content-Type: application/x-ndjson
 {"order_id":"order-3","status":"cancelled","amount":75000,"updated_at":"2026-11-29T10:02:00Z"}
 ~~~
 
-Lưu `_seq_no` và `_primary_term` từ response của từng item. Sequence number của ba document thuộc cùng shard vì lab chỉ có một primary shard.
+Record `_seq_no` and `_primary_term` from each item's response. Sequence numbers for all three documents belong to the same shard because the lab index has only one primary shard.
 
-### Bước 3. Quan sát primary và replica
+### Step 3. Observe Primary and Replica
 
 ~~~http
 GET /_cat/shards/checkpoint-lab?v&h=index,shard,prirep,state,node,seq_no.max,seq_no.local_checkpoint,seq_no.global_checkpoint
 ~~~
 
-Khi hai bản sao đã theo kịp, local checkpoint của primary và replica thường bằng nhau và global checkpoint không vượt quá mốc liên tục chung. Các request ghi mới có thể khiến số liệu thay đổi giữa hai lần quan sát.
+When both copies have caught up, the local checkpoints of primary and replica generally match, and the global checkpoint does not exceed their common contiguous boundary. New writes can cause metrics to shift between observations.
 
-### Bước 4. Kiểm tra index stats
+### Step 4. Inspect Index Stats
 
 ~~~http
 GET /checkpoint-lab/_stats?level=shards
 ~~~
 
-Tìm phần `seq_no` và `translog` cho từng shard copy. So sánh `max_seq_no`, `local_checkpoint` và `global_checkpoint`.
+Find the `seq_no` and `translog` sections for each shard copy. Compare `max_seq_no`, `local_checkpoint`, and `global_checkpoint`.
 
-### Bước 5. Search kèm metadata concurrency
+### Step 5. Search with Concurrency Metadata
 
 ~~~http
 GET /checkpoint-lab/_search?seq_no_primary_term=true
@@ -699,15 +700,15 @@ Content-Type: application/json
 }
 ~~~
 
-Mỗi hit có `_seq_no` và `_primary_term`. So sánh metadata với kết quả index request ở bước 2.
+Each hit includes `_seq_no` and `_primary_term`. Compare this metadata against the index results from Step 2.
 
-### Bước 6. So sánh realtime GET và Search
+### Step 6. Compare Realtime GET and Search
 
 ~~~http
 GET /checkpoint-lab/_doc/order-1
 ~~~
 
-Sau đó search:
+Then search:
 
 ~~~http
 GET /checkpoint-lab/_search
@@ -722,9 +723,9 @@ Content-Type: application/json
 }
 ~~~
 
-GET by ID là realtime; Search phụ thuộc refresh. Trong lab đã dùng `refresh=wait_for` nên document được làm searchable trước khi bulk request trả về.
+GET by ID is real-time; Search depends on refresh. Since the lab used `refresh=wait_for`, the documents were made searchable before the bulk request returned.
 
-### Bước 7. Quan sát recovery và translog
+### Step 7. Observe Recovery and Translog
 
 ~~~http
 GET /checkpoint-lab/_recovery?human=true
@@ -734,17 +735,17 @@ GET /checkpoint-lab/_recovery?human=true
 GET /checkpoint-lab/_settings?include_defaults=true&filter_path=*.settings.index.translog.*
 ~~~
 
-Ghi lại recovery type, translog size và durability setting. Không thay đổi durability chỉ để thử nghiệm trên cluster có dữ liệu quan trọng.
+Record recovery type, translog size, and durability setting. Do not alter durability merely for experimentation on clusters holding important data.
 
-### Bước 8. Thử OCC
+### Step 8. Test OCC
 
-Đọc document:
+Read the document:
 
 ~~~http
 GET /checkpoint-lab/_doc/order-1
 ~~~
 
-Lấy `_seq_no` và `_primary_term` từ response, rồi dùng hai giá trị đó trong update:
+Capture `_seq_no` and `_primary_term` from the response, then pass them in an update:
 
 ~~~http
 POST /checkpoint-lab/_update/order-1?if_seq_no=SEQ_NO&if_primary_term=PRIMARY_TERM
@@ -757,9 +758,9 @@ Content-Type: application/json
 }
 ~~~
 
-Thực hiện lại request cũ với cùng sequence number và primary term. Request thứ hai phải nhận version conflict vì document đã thay đổi. Đọc lại document, lấy metadata mới và quyết định thao tác tiếp theo.
+Send the old request again with the same sequence number and primary term. The second request must receive a version conflict because the document changed. Re-read the document, capture the new metadata, and decide the next operation.
 
-### Bước 9. Xem trạng thái shard sau các thao tác
+### Step 9. Check Shard State Afterward
 
 ~~~http
 GET /_cluster/health/checkpoint-lab?level=shards
@@ -769,132 +770,132 @@ GET /_cluster/health/checkpoint-lab?level=shards
 GET /_cat/shards/checkpoint-lab?v
 ~~~
 
-Nếu cluster có hai data nodes và replica đã active, health có thể green. Nếu chỉ có một node, replica unassigned và health yellow là đúng với cấu hình lab.
+If the cluster has two data nodes and the replica is active, health will be `green`. If only one node exists, the replica is unassigned and `yellow` is expected for this lab setup.
 
-## 15. Thực hành phân tích kịch bản đồng bộ
+## 15. Practice Analyzing Synchronization Scenarios
 
-Bảng dưới đây mô tả các giá trị giả định để luyện cách đọc checkpoint; đây không phải output cố định của Elasticsearch.
+The tables below show hypothetical values to practice reading checkpoints; they are not fixed Elasticsearch outputs.
 
-### Kịch bản A: replica xử lý đủ thứ tự
+### Scenario A: Replica Processes All Operations in Order
 
-| Copy | max_seq_no | local_checkpoint |
+| Copy | `max_seq_no` | `local_checkpoint` |
 | --- | ---: | ---: |
 | Primary | 200 | 200 |
 | Replica A | 200 | 200 |
 | Global checkpoint | — | **200** |
 
-Tất cả in-sync copies đã xử lý liên tục đến 200. Không còn khoảng trống lịch sử trong phạm vi đó.
+All in-sync copies have contiguously processed through 200. No history gaps exist within that range.
 
-### Kịch bản B: replica nhận thao tác lệch thứ tự
+### Scenario B: Replica Receives Operations Out of Order
 
-| Copy | max_seq_no | local_checkpoint |
+| Copy | `max_seq_no` | `local_checkpoint` |
 | --- | ---: | ---: |
 | Primary | 205 | 205 |
 | Replica A | 205 | 203 |
 | Global checkpoint | — | **203** |
 
-Replica A đã nhìn thấy sequence number 205 nhưng còn thiếu 204. Local checkpoint của replica giữ ở 203; global checkpoint không thể vượt quá 203.
+Replica A has seen sequence number 205 but is missing 204. The replica's local checkpoint stays at 203; the global checkpoint cannot exceed 203.
 
-### Kịch bản C: replica bị loại khỏi in-sync set
+### Scenario C: Replica Removed from the In-Sync Set
 
-| Copy | Trạng thái | local_checkpoint |
+| Copy | State | `local_checkpoint` |
 | --- | --- | ---: |
 | Primary | In-sync | 210 |
 | Replica A | In-sync | 210 |
-| Replica B | Đã bị loại khỏi in-sync set | 190 |
+| Replica B | Removed from in-sync set | 190 |
 | Global checkpoint | — | **210** |
 
-Global checkpoint được tính theo in-sync set hiện tại. Replica B không còn tham gia phép tính sau khi việc loại bỏ được cluster manager xác nhận. Replica này phải recovery trước khi trở lại trạng thái in-sync.
+The global checkpoint is computed over the current in-sync set. Replica B no longer participates once its removal is confirmed by the cluster manager. That replica must recover before returning to an in-sync state.
 
-### Kịch bản D: replica offline lâu, history không còn
+### Scenario D: Replica Offline Long Enough That History Is Gone
 
-Replica quay lại sau thời gian dài. Nếu retention lease hết hạn và các thao tác cần thiết đã bị merge khỏi history, operation-based recovery có thể không thực hiện được. Elasticsearch sẽ dùng file-based recovery để đồng bộ dữ liệu từ shard copy nguồn.
+The replica returns after a long outage. If its retention lease expired and needed operations were merged out of history, operation-based recovery may no longer be possible. Elasticsearch will use file-based recovery to sync data from the source shard copy.
 
-## 16. Nguyên tắc vận hành và tối ưu
+## 16. Operational and Optimization Principles
 
-- Giữ replica count phù hợp với yêu cầu availability và số data nodes.
-- Theo dõi cluster health, unassigned shards và recovery state; một replica chậm có thể làm tăng latency ghi vì primary phải chờ các in-sync copies xử lý thao tác.
-- Dùng translog durability mặc định `request` nếu chưa có yêu cầu rõ ràng về đánh đổi durability.
-- Chỉ dùng `async` khi nghiệp vụ chấp nhận cửa sổ mất writes và có thể tái tạo dữ liệu.
-- Không flush thủ công sau mỗi write; để Elasticsearch tự quản lý flush.
-- Dùng `refresh=wait_for` cho các luồng cần search visibility ngay, tránh ép refresh liên tục ở tải cao.
-- Theo dõi local/global checkpoints để phát hiện replica lag, nhưng đọc cùng shard state và recovery metrics.
-- Giữ mapping nhất quán giữa index generations để replica không gặp lỗi khi áp dụng operation.
-- Không thao tác trực tiếp lên data path của node hoặc chỉnh cluster metadata để “sửa” checkpoint.
-- Dùng snapshot repository để backup; replica và checkpoint không thay thế backup.
-- Dùng OCC cho các document bị nhiều client cập nhật đồng thời.
-- Với cross-cluster replication, theo dõi follower lag, retention leases và khả năng giữ operation history trên leader.
+- Keep replica counts aligned with availability requirements and data node count.
+- Monitor cluster health, unassigned shards, and recovery state; a slow replica raises write latency because the primary waits for in-sync copies to process operations.
+- Keep the default `request` translog durability unless there is an explicit trade-off requirement.
+- Use `async` only when the business accepts a write-loss window and can regenerate data.
+- Do not manually flush after every write; let Elasticsearch manage flushes.
+- Use `refresh=wait_for` for flows requiring immediate search visibility, avoiding forced refreshes under heavy load.
+- Monitor local/global checkpoints to spot replica lag, always reading them alongside shard state and recovery metrics.
+- Keep mappings consistent across index generations so replicas do not fail while applying operations.
+- Never directly modify node data paths or cluster metadata to "fix" checkpoints.
+- Use snapshot repositories for backups; replicas and checkpoints do not replace backups.
+- Use OCC for documents updated concurrently by multiple clients.
+- For cross-cluster replication, monitor follower lag, retention leases, and operation-history retention on the leader.
 
-## 17. Lỗi thường gặp
+## 17. Common Mistakes
 
-| Nhầm lẫn hoặc thao tác sai | Hậu quả | Cách hiểu/cách xử lý |
+| Misconception or bad practice | Consequence | Correct understanding / fix |
 | --- | --- | --- |
-| Coi `max_seq_no` là checkpoint liên tục | Bỏ sót sequence number bị thiếu | So sánh `local_checkpoint` |
-| Coi global checkpoint là max sequence number của primary | Đánh giá sai replication progress | Global checkpoint dựa trên mọi in-sync copies |
-| So sánh checkpoint giữa hai shard khác nhau | Kết luận sai vì mỗi shard có lịch sử riêng | So sánh primary/replicas trong cùng replication group |
-| Coi primary term là document version | Dùng sai metadata khi OCC | Kết hợp `if_seq_no` và `if_primary_term` |
-| Coi global checkpoint là Lucene commit | Hiểu sai durability và history retention | Phân biệt checkpoint với translog và commit |
-| Coi refresh là fsync | Search visibility bị nhầm với durability | Refresh mở reader; fsync đồng bộ translog xuống storage |
-| Gọi flush để làm document searchable ngay | Tăng chi phí mà không giải quyết đúng vấn đề | Dùng refresh semantics |
-| Coi HTTP 200 search là tất cả shard đều thành công | Chấp nhận partial results ngoài ý muốn | Kiểm tra `_shards.failed` và `timed_out` |
-| Coi `wait_for_active_shards=all` là read-after-write | Nhầm precondition với refresh | Dùng refresh nếu cần search visibility |
-| Tắt soft deletes để giảm dung lượng | Làm hỏng khả năng recovery/CCR phụ thuộc history | Giữ soft deletes mặc định |
-| Tăng retention lease vô hạn | Tăng chi phí giữ lịch sử và merge | Chọn thời hạn theo recovery/follower downtime thực tế |
-| Retry OCC với token cũ | Tiếp tục nhận 409 | Đọc lại và tạo thao tác mới dựa trên state mới |
-| Chỉ nhìn cluster health color | Bỏ qua nguyên nhân allocation | Dùng CAT shards và allocation explain |
-| Coi replica là backup | Mất cả primary và replica khi lỗi miền lưu trữ | Tạo và kiểm tra snapshot định kỳ |
+| Treating `max_seq_no` as a contiguous checkpoint | Misses missing intermediate sequence numbers | Compare `local_checkpoint` |
+| Treating global checkpoint as primary's `max_seq_no` | Misjudges replication progress | Global checkpoint depends on all in-sync copies |
+| Comparing checkpoints across two different shards | Wrong conclusions since each shard has its own history | Compare primary/replicas within the same replication group |
+| Treating primary term as document version | Uses wrong metadata for OCC | Pair `if_seq_no` and `if_primary_term` |
+| Treating global checkpoint as a Lucene commit | Misunderstands durability and history retention | Distinguish checkpoints from translog and commits |
+| Treating refresh as fsync | Confuses search visibility with durability | Refresh opens readers; fsync persists translog to storage |
+| Calling flush to make documents searchable immediately | Adds overhead without solving the right problem | Use refresh semantics |
+| Assuming HTTP 200 search means all shards succeeded | Silently accepts partial results | Check `_shards.failed` and `timed_out` |
+| Treating `wait_for_active_shards=all` as read-after-write | Confuses precondition with refresh | Use refresh when search visibility is needed |
+| Disabling soft deletes to save disk space | Breaks history-dependent recovery/CCR | Keep soft deletes enabled by default |
+| Increasing retention leases indefinitely | Increases history retention and merge overhead | Size periods according to realistic recovery/follower downtime |
+| Retrying OCC with the stale token | Keeps receiving 409 | Re-read and build a new operation from current state |
+| Looking only at cluster health color | Misses allocation root causes | Use CAT shards and allocation explain |
+| Treating replicas as backups | Loses both primary and replica on storage-domain failure | Create and test scheduled snapshots |
 
-## 18. Checklist kiểm tra tính đúng đắn
+## 18. Correctness Verification Checklist
 
-Khi thiết kế hoặc điều tra replication:
+When designing or investigating replication:
 
-- [ ] Đã xác định đúng primary shard và các replica thuộc cùng replication group.
-- [ ] Đã phân biệt `seq_no`, `primary_term`, `max_seq_no`, `local_checkpoint` và `global_checkpoint`.
-- [ ] Đã so sánh checkpoint trong cùng một shard, không so sánh chéo shard.
-- [ ] Đã kiểm tra in-sync set và trạng thái allocation.
-- [ ] Đã xem `_shards` trong write response và search response.
-- [ ] Đã kiểm tra `timed_out` và partial search failures.
-- [ ] Đã phân biệt refresh, translog fsync, flush và Lucene commit.
-- [ ] Đã hiểu tác động của `index.translog.durability`.
-- [ ] Đã kiểm tra soft deletes và retention lease khi recovery cần operation history.
-- [ ] Đã xem Recovery API nếu replica đang initializing hoặc recovering.
-- [ ] Đã dùng OCC cho cập nhật đồng thời khi cần.
-- [ ] Đã hiểu `wait_for_active_shards` là precondition trước write.
-- [ ] Đã dùng snapshot cho backup và khôi phục thảm họa.
-- [ ] Đã có cảnh báo cho unassigned shards, recovery duration và replica lag.
+- [ ] Identified the primary shard and replicas belonging to the same replication group.
+- [ ] Distinguished `seq_no`, `primary_term`, `max_seq_no`, `local_checkpoint`, and `global_checkpoint`.
+- [ ] Compared checkpoints only within the same shard, never across shards.
+- [ ] Checked the in-sync set and allocation state.
+- [ ] Inspected `_shards` in both write responses and search responses.
+- [ ] Checked `timed_out` and partial search failures.
+- [ ] Distinguished refresh, translog fsync, flush, and Lucene commits.
+- [ ] Understood the impact of `index.translog.durability`.
+- [ ] Checked soft deletes and retention leases when recovery requires operation history.
+- [ ] Checked the Recovery API if a replica is initializing or recovering.
+- [ ] Used OCC for concurrent updates where needed.
+- [ ] Understood `wait_for_active_shards` as a pre-write precondition.
+- [ ] Used snapshots for backups and disaster recovery.
+- [ ] Configured alerts for unassigned shards, recovery duration, and replica lag.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-1. Vì sao Elasticsearch cần sequence number thay vì chỉ dùng document count để kiểm tra replica?
-2. Sequence number có phạm vi toàn cluster hay từng shard?
-3. Primary term thay đổi trong tình huống nào?
-4. Local checkpoint khác `max_seq_no` thế nào?
-5. Vì sao replica đã nhận sequence number 54 nhưng còn thiếu 53 thì local checkpoint vẫn dừng ở 52?
-6. Global checkpoint được xác định dựa trên những shard copies nào?
-7. Khi một replica bị loại khỏi in-sync set, global checkpoint có thể thay đổi thế nào?
-8. Global checkpoint có đồng nghĩa với Lucene commit không?
-9. Soft deletes và retention leases hỗ trợ operation-based recovery ra sao?
-10. Khi nào Elasticsearch phải dùng file-based recovery?
-11. Translog phục vụ mục đích gì và khác operation history như thế nào?
-12. So sánh `index.translog.durability=request` và `async`.
-13. Phân biệt refresh, flush, fsync và Lucene commit.
-14. Vì sao Search API có thể chưa thấy document dù write đã được acknowledge?
-15. `wait_for_active_shards=all` bảo đảm điều gì và không bảo đảm điều gì?
-16. Vì sao search HTTP 200 vẫn có thể là partial result?
-17. Làm thế nào OCC ngăn lost update?
-18. Khi nhận HTTP 409 từ OCC, client nên xử lý ra sao?
-19. Một replica có `max_seq_no` bằng primary nhưng local checkpoint thấp hơn. Bạn sẽ kiểm tra những API nào?
-20. Thiết kế dashboard theo dõi checkpoint lag, shard recovery, translog và cluster health cho một index quan trọng.
+1. Why does Elasticsearch need sequence numbers rather than relying solely on document counts to check replicas?
+2. Are sequence numbers cluster-wide or per-shard?
+3. Under what circumstances does the primary term change?
+4. How does `local_checkpoint` differ from `max_seq_no`?
+5. Why does a replica's local checkpoint remain at 52 if it received sequence number 54 while still missing 53?
+6. Which shard copies determine the global checkpoint?
+7. When a replica is removed from the in-sync set, how can the global checkpoint change?
+8. Is the global checkpoint equivalent to a Lucene commit?
+9. How do soft deletes and retention leases support operation-based recovery?
+10. When must Elasticsearch use file-based recovery?
+11. What purpose does the translog serve, and how does it differ from operation history?
+12. Compare `index.translog.durability=request` vs. `async`.
+13. Distinguish refresh, flush, fsync, and Lucene commit.
+14. Why might the Search API miss a document even after the write was acknowledged?
+15. What does `wait_for_active_shards=all` guarantee and what does it not guarantee?
+16. Why can an HTTP 200 search still be a partial result?
+17. How does OCC prevent lost updates?
+18. When receiving HTTP 409 from OCC, how should a client respond?
+19. A replica has `max_seq_no` equal to the primary yet a lower local checkpoint. Which APIs would you inspect?
+20. Design a dashboard tracking checkpoint lag, shard recovery, translog, and cluster health for a critical index.
 
-## 20. Tổng kết
+## 20. Summary
 
-Elasticsearch duy trì tính đúng đắn giữa các shard copies bằng sequence number, primary term, in-sync set và checkpoint. Sequence number sắp thứ tự thao tác trong lịch sử của một shard; primary term nhận diện thế hệ primary. Local checkpoint đánh dấu mốc liên tục đã xử lý trên một shard copy, còn global checkpoint đánh dấu mốc đã được xử lý trên tất cả in-sync copies.
+Elasticsearch maintains correctness across shard copies using sequence numbers, primary terms, the in-sync set, and checkpoints. Sequence numbers order operations within a shard's history; primary terms identify primary generations. The local checkpoint marks the contiguous boundary processed on a single shard copy, while the global checkpoint marks the boundary processed across all in-sync copies.
 
-Operation history, soft deletes và retention leases cho phép replica bị chậm bắt kịp bằng cách replay thao tác khi lịch sử còn đủ. Nếu history không còn, Elasticsearch có thể phải sao chép file dữ liệu trong file-based recovery. Translog hỗ trợ phục hồi write cục bộ; durability `request` mặc định fsync translog trước acknowledgement. Refresh quyết định search visibility, flush tạo Lucene commit và translog generation mới, còn snapshot mới là cơ chế backup.
+Operation history, soft deletes, and retention leases let lagging replicas catch up by replaying operations when sufficient history remains. If history is gone, Elasticsearch falls back to copying data files via file-based recovery. The translog supports local write recovery; default `request` durability fsyncs the translog before acknowledgement. Refresh governs search visibility, flush creates Lucene commits and new translog generations, and snapshots provide true backups.
 
-Khi vận hành, hãy đọc checkpoint cùng trạng thái shard, recovery và cluster health; kiểm tra partial results; dùng OCC để tránh lost update; và không đánh đồng active shard precondition, durability, refresh với nhau. Nắm rõ các ranh giới này giúp chẩn đoán replica lag, failover và recovery mà không làm sai lệch lịch sử dữ liệu.
+In operations, always read checkpoints alongside shard status, recovery, and cluster health; inspect partial results; use OCC to prevent lost updates; and never conflate active-shard preconditions, durability, and refresh. Understanding these boundaries helps you diagnose replica lag, failover, and recovery without corrupting data history.
 
-### Tài liệu tham khảo
+### References
 
 - [Elasticsearch – Reading and writing documents](https://www.elastic.co/docs/deploy-manage/distributed-architecture/reading-and-writing-documents)
 - [Elasticsearch – Optimistic concurrency control](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/optimistic-concurrency-control)

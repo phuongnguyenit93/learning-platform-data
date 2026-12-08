@@ -1,131 +1,131 @@
-# Đánh giá thay đổi tương thích và thay đổi phá vỡ hợp đồng
+# Evaluating Compatible and Breaking Contract Changes
 
-Hợp đồng API mô tả cách một hệ thống cung cấp chức năng cho hệ thống khác: endpoint, phương thức, dữ liệu, kiểu, trạng thái, quy tắc xác thực, lỗi và hành vi được cam kết. Khi hợp đồng thay đổi, một phía có thể được cập nhật trước phía còn lại. Nếu thay đổi làm phía đang sử dụng không thể tiếp tục hoạt động theo cách đã cam kết, đó là thay đổi phá vỡ tương thích (breaking change).
+An API contract describes how one system provides capabilities to another system: endpoints, methods, data, types, statuses, validation rules, errors, and committed behavior. When a contract changes, one side may be updated before the other. If a change prevents an existing consumer from continuing to operate as committed, it is a breaking change.
 
-Đánh giá tương thích cần được thực hiện trước khi sửa API, schema sự kiện hoặc giao diện giữa các dịch vụ. Nhóm phải xác định ai là consumer, ai là provider, hợp đồng nào đang được sử dụng, phiên bản nào nằm trong phạm vi và cách triển khai diễn ra. Một thay đổi có vẻ nhỏ trong mã nguồn, chẳng hạn đổi tên trường hoặc siết điều kiện xác thực, vẫn có thể phá vỡ tích hợp đang chạy.
+Compatibility evaluation must be performed before modifying an API, event schema, or inter-service interface. Teams must identify who the consumers are, who the provider is, which contract is in use, which versions are in scope, and how deployment proceeds. A seemingly small source code change, such as renaming a field or tightening validation rules, can still break a running integration.
 
-Bài học này trình bày cách phân loại thay đổi, đánh giá tác động, xác minh bằng kiểm thử hợp đồng và tổ chức phát hành để các bên có thời gian chuyển đổi an toàn.
+This lesson presents how to classify changes, evaluate impact, verify via contract testing, and organize releases so parties have time for a safe transition.
 
-## 1. Hiểu hợp đồng và các chiều tương thích
+## 1. Understanding Contracts and Compatibility Dimensions
 
-Hợp đồng API là thỏa thuận về giao tiếp giữa bên cung cấp và bên sử dụng. Hợp đồng có thể được mô tả bằng OpenAPI, JSON Schema, AsyncAPI, protobuf, WSDL, tài liệu kỹ thuật hoặc quy ước được thống nhất giữa các nhóm. Dù được lưu ở đâu, hợp đồng cần phản ánh cả cấu trúc lẫn hành vi.
+An API contract is a communication agreement between a provider and a consumer. A contract may be described using OpenAPI, JSON Schema, AsyncAPI, protobuf, WSDL, technical documentation, or conventions agreed upon between teams. Wherever it is stored, the contract must reflect both structure and behavior.
 
-Một hợp đồng thường xác định:
+A contract typically specifies:
 
-- **Địa chỉ và giao thức:** base URL, path, HTTP method, RPC method, topic hoặc queue.
-- **Cấu trúc dữ liệu:** tên trường, kiểu, định dạng, giới hạn, trường bắt buộc và trường tùy chọn.
-- **Quy tắc yêu cầu:** header, tham số, xác thực, phân quyền, thứ tự và điều kiện hợp lệ.
-- **Quy tắc phản hồi:** mã trạng thái, schema, header, nội dung và cách biểu diễn kết quả.
-- **Hành vi lỗi:** loại lỗi, mã lỗi, retry, timeout và điều kiện có thể thử lại.
-- **Ngữ nghĩa nghiệp vụ:** ý nghĩa trường, đơn vị đo, trạng thái, thứ tự sự kiện và tác dụng của thao tác.
-- **Thuộc tính vận hành:** giới hạn tốc độ, kích thước payload, thời gian phản hồi và chính sách phiên bản.
+- **Address and protocol:** base URL, path, HTTP method, RPC method, topic, or queue.
+- **Data structure:** field names, types, formats, constraints, required fields, and optional fields.
+- **Request rules:** headers, parameters, authentication, authorization, ordering, and validity conditions.
+- **Response rules:** status codes, schemas, headers, body, and how results are represented.
+- **Error behavior:** error types, error codes, retries, timeouts, and retryable conditions.
+- **Business semantics:** field meanings, units of measurement, states, event ordering, and operation effects.
+- **Operational properties:** rate limits, payload sizes, response times, and versioning policy.
 
-Tương thích không chỉ có một nghĩa. Cần xác định phía nào cần tiếp tục hoạt động:
+Compatibility does not have just one meaning. You must specify which side needs to continue operating:
 
-- **Tương thích ngược (backward compatibility):** phiên bản provider mới vẫn đáp ứng các consumer cũ đang tuân theo hợp đồng trước đó.
-- **Tương thích tiến (forward compatibility):** consumer hiện tại có thể xử lý dữ liệu hoặc phản hồi được tạo bởi provider mới trong phạm vi đã dự kiến, ví dụ bỏ qua trường không nhận biết.
-- **Tương thích giữa các phiên bản (cross-version compatibility):** hai phiên bản khác nhau có thể giao tiếp trong một giai đoạn chuyển tiếp.
-- **Tương thích nguồn (source compatibility):** mã nguồn consumer có thể biên dịch hoặc được cập nhật mà không phải sửa cách gọi theo hợp đồng công khai.
-- **Tương thích nhị phân (binary compatibility):** chương trình đã biên dịch tiếp tục liên kết hoặc chạy với thư viện mới theo cam kết.
-- **Tương thích trên đường truyền (wire compatibility):** thông điệp được tuần tự hóa vẫn có thể được đọc và hiểu theo giao thức.
+- **Backward compatibility:** a new provider version still satisfies older consumers following the previous contract.
+- **Forward compatibility:** current consumers can handle data or responses produced by a new provider within expected bounds, such as ignoring unrecognized fields.
+- **Cross-version compatibility:** two different versions can communicate during a transition period.
+- **Source compatibility:** consumer source code can compile or update without modifying calls made under the public contract.
+- **Binary compatibility:** already-compiled programs continue linking or running with a new library as committed.
+- **Wire compatibility:** serialized messages can still be read and understood according to the protocol.
 
-Một API web có thể tương thích trên đường truyền nhưng vẫn phá vỡ ngữ nghĩa. Ví dụ, trường amount vẫn là số nhưng đơn vị thay đổi từ đồng sang nghìn đồng. Schema không đổi, nhưng consumer tính toán sai. Vì vậy, đánh giá phải xem xét cả cấu trúc, hành vi và ý nghĩa dữ liệu.
+A web API can be wire-compatible yet still break semantics. For example, an `amount` field remains a number, but the unit changes from dong to thousands of dong. The schema does not change, yet the consumer miscalculates. Therefore, evaluation must inspect structure, behavior, and data meaning together.
 
-## 2. Xác định consumer, provider và phạm vi sử dụng
+## 2. Identifying Consumers, Providers, and Usage Scope
 
-Trước khi phân loại thay đổi, hãy lập bản đồ những bên bị ảnh hưởng. Provider có thể có nhiều consumer: ứng dụng web, ứng dụng di động, dịch vụ nội bộ, đối tác, tác vụ batch, hệ thống báo cáo hoặc khách hàng tự tích hợp.
+Before classifying changes, map the affected parties. A provider may have multiple consumers: web apps, mobile apps, internal services, partners, batch jobs, reporting systems, or self-integrating customers.
 
-Cần trả lời:
+Answer:
 
-1. Ai đang gọi API hoặc tiêu thụ sự kiện?
-2. Consumer đang dùng phiên bản, endpoint, trường hoặc hành vi nào?
-3. Consumer có được cập nhật đồng thời với provider không?
-4. Có consumer bên ngoài tổ chức mà nhóm không kiểm soát lịch triển khai không?
-5. Có phiên bản ứng dụng cũ vẫn còn được sử dụng không?
-6. Hợp đồng có được dùng trong SDK, tài liệu công khai, ví dụ mã hoặc môi trường sandbox không?
-7. Có yêu cầu riêng theo khách hàng, khu vực hoặc gói dịch vụ không?
+1. Who is calling the API or consuming the events?
+2. Which versions, endpoints, fields, or behaviors are consumers using?
+3. Are consumers updated simultaneously with the provider?
+4. Are there external consumers whose deployment schedules the team does not control?
+5. Are older application versions still in active use?
+6. Is the contract used in SDKs, public documentation, code examples, or sandbox environments?
+7. Are there custom requirements by customer, region, or service tier?
 
-Không nên chỉ dựa vào log lưu lượng trong một khoảng thời gian ngắn để kết luận một API không còn consumer. Tác vụ định kỳ, tích hợp ít sử dụng, khách hàng tạm ngừng hoặc ứng dụng cũ có thể chỉ gọi theo mùa hoặc theo sự kiện.
+Do not rely solely on traffic logs over a short window to conclude an API has no consumers left. Scheduled jobs, low-frequency integrations, paused customers, or legacy apps may only call seasonally or on specific events.
 
-Có thể kết hợp nhiều nguồn:
+Combine multiple sources:
 
-- Danh mục API và chủ sở hữu.
-- Gateway log, telemetry và dữ liệu sử dụng theo client.
-- Danh sách SDK hoặc phiên bản ứng dụng đang hoạt động.
-- Hợp đồng, tài liệu tích hợp và thông tin khách hàng.
-- Mã nguồn consumer và cấu hình triển khai.
-- Consumer-driven contract test và lịch sử kiểm thử.
+- API catalog and ownership records.
+- Gateway logs, telemetry, and per-client usage data.
+- Lists of active SDKs or application versions.
+- Contracts, integration docs, and customer records.
+- Consumer source code and deployment configurations.
+- Consumer-driven contract tests and test history.
 
-Ghi lại phạm vi và thời điểm của bằng chứng. Nếu không thể xác định đầy đủ consumer, coi đây là một rủi ro của thay đổi và lên kế hoạch chuyển đổi có kiểm soát.
+Record the scope and timestamp of your evidence. If consumers cannot be fully identified, treat that as a change risk and plan a controlled transition.
 
-## 3. Phân biệt thay đổi tương thích và thay đổi phá vỡ
+## 3. Distinguishing Compatible and Breaking Changes
 
-Một thay đổi thường được xem là tương thích khi consumer hợp lệ hiện tại vẫn có thể gửi yêu cầu, đọc phản hồi và nhận hành vi đã cam kết. Tuy nhiên, kết luận phụ thuộc vào hợp đồng cụ thể và cách consumer sử dụng API.
+A change is generally considered compatible when valid existing consumers can continue sending requests, reading responses, and receiving committed behavior. However, the conclusion depends on the specific contract and how consumers use the API.
 
-### 3.1. Thay đổi thường có khả năng tương thích
+### 3.1. Typically Compatible Changes
 
-Một số thay đổi thường có thể tương thích nếu tuân thủ quy tắc của hợp đồng:
+Certain changes can usually be compatible if they follow the contract's rules:
 
-- Thêm một trường tùy chọn vào phản hồi, nếu consumer bỏ qua trường không nhận biết.
-- Thêm một endpoint hoặc operation mới mà không thay đổi endpoint cũ.
-- Thêm một giá trị mặc định có ý nghĩa tương đương với hành vi hiện tại.
-- Thêm một mã lỗi mới nếu consumer được thiết kế để xử lý mã chưa biết theo cách an toàn.
-- Tăng giới hạn mà consumer không dựa vào giới hạn cũ như một phần hành vi.
-- Bổ sung khả năng mới mà không thay đổi kết quả của yêu cầu hiện có.
+- Adding an optional field to a response, if consumers ignore unrecognized fields.
+- Adding a new endpoint or operation without modifying existing endpoints.
+- Adding a default value whose meaning matches current behavior.
+- Adding a new error code if consumers are designed to handle unknown codes safely.
+- Raising a limit when consumers do not rely on the old limit as part of behavior.
+- Adding new capabilities without changing the results of existing requests.
 
-Ngay cả các thay đổi này cũng cần xem xét cách sinh mã client, validator nghiêm ngặt và quy tắc schema. Một consumer được sinh từ schema có thể từ chối trường chưa biết, dù một client khác có thể bỏ qua trường đó.
+Even these changes require checking client code generation, strict validators, and schema rules. A consumer generated from a schema might reject unknown fields, even if another client ignores them.
 
-### 3.2. Thay đổi thường phá vỡ tương thích
+### 3.2. Typically Breaking Changes
 
-Các thay đổi sau thường có nguy cơ breaking:
+The following changes typically carry breaking risk:
 
-- Xóa hoặc đổi tên endpoint, operation, topic hay trường.
-- Đổi kiểu dữ liệu hoặc định dạng theo cách consumer không xử lý được.
-- Thêm trường bắt buộc vào request mà consumer cũ không gửi.
-- Làm trường phản hồi trước đây luôn có giá trị trở thành null hoặc vắng mặt.
-- Thay đổi mã trạng thái hoặc cấu trúc lỗi mà consumer dựa vào.
-- Siết validation, giới hạn kích thước hoặc quy tắc định dạng khiến request hợp lệ trước đây bị từ chối.
-- Thay đổi ngữ nghĩa, đơn vị, múi giờ, thứ tự hoặc ý nghĩa của trạng thái.
-- Thay đổi cơ chế xác thực, quyền hoặc phạm vi token.
-- Thay đổi thứ tự sự kiện hoặc bảo đảm giao nhận mà consumer phụ thuộc.
-- Giảm giới hạn tốc độ hoặc thời gian timeout đã cam kết.
+- Removing or renaming an endpoint, operation, topic, or field.
+- Changing a data type or format in a way consumers cannot process.
+- Adding a required field to a request that old consumers do not send.
+- Allowing a previously always-present response field to become null or absent.
+- Changing status codes or error structures that consumers rely on.
+- Tightening validation, size limits, or format rules so previously valid requests are rejected.
+- Changing semantics, units, time zones, ordering, or status meanings.
+- Changing authentication mechanisms, permissions, or token scopes.
+- Changing event ordering or delivery guarantees that consumers depend on.
+- Reducing committed rate limits or timeouts.
 
-Bảng sau cung cấp ví dụ phân loại ban đầu:
+The following table provides an initial classification example:
 
-| Thay đổi | Đánh giá sơ bộ | Điều cần xác minh |
+| Change | Preliminary Assessment | What to Verify |
 |---|---|---|
-| Thêm trường tùy chọn trong response | Thường tương thích | Consumer và SDK có bỏ qua trường lạ không? |
-| Xóa trường response | Thường phá vỡ | Có consumer nào đọc trường đó không? |
-| Thêm trường bắt buộc trong request | Phá vỡ với consumer cũ | Có giá trị mặc định hoặc giai đoạn chuyển tiếp không? |
-| Đổi string thành integer | Thường phá vỡ | Có chuyển đổi an toàn và thống nhất không? |
-| Thêm giá trị enum | Có điều kiện | Consumer có xử lý giá trị chưa biết không? |
-| Đổi mã lỗi 404 thành 200 với body khác | Có thể phá vỡ | Consumer có dựa vào status code và xử lý lỗi không? |
-| Siết giới hạn độ dài đầu vào | Có điều kiện hoặc phá vỡ | Dữ liệu hợp lệ hiện tại có vượt giới hạn mới không? |
-| Thay đổi đơn vị của trường số | Phá vỡ ngữ nghĩa | Consumer có thể nhận biết và chuyển đổi không? |
-| Thêm endpoint mới | Thường tương thích | Có ảnh hưởng routing, quyền hoặc giới hạn dùng chung không? |
+| Add optional response field | Usually compatible | Do consumers and SDKs ignore unknown fields? |
+| Remove response field | Usually breaking | Are any consumers reading that field? |
+| Add required request field | Breaking for old consumers | Is there a default value or transition period? |
+| Change string to integer | Usually breaking | Is there a safe, agreed migration? |
+| Add enum value | Conditional | Do consumers handle unknown values? |
+| Change error code 404 to 200 with a different body | Potentially breaking | Do consumers rely on status codes and error handling? |
+| Tighten input length limit | Conditional or breaking | Does current valid data exceed the new limit? |
+| Change unit of a numeric field | Semantically breaking | Can consumers recognize and convert it? |
+| Add new endpoint | Usually compatible | Does it affect routing, permissions, or shared limits? |
 
-Không nên gắn nhãn tương thích chỉ dựa trên việc schema vẫn hợp lệ. Cần đánh giá theo consumer thực tế và các cam kết hành vi.
+Do not label a change compatible merely because the schema still validates. Evaluate against actual consumers and behavioral commitments.
 
-## 4. Đánh giá thay đổi ở request và response
+## 4. Evaluating Request and Response Changes
 
-Request và response có hướng tương tác khác nhau. Một thay đổi được xem là an toàn với phía gửi chưa chắc an toàn với phía nhận.
+Requests and responses have opposite interaction directions. A change considered safe for the sender is not necessarily safe for the receiver.
 
-### 4.1. Thay đổi request
+### 4.1. Request Changes
 
-Provider nhận request từ consumer. Khi thêm trường bắt buộc, consumer cũ có thể không gửi trường đó và bị từ chối. Khi đổi tên trường, consumer tiếp tục gửi tên cũ nhưng provider không còn đọc được giá trị.
+The provider receives requests from consumers. When a required field is added, old consumers may omit that field and get rejected. When a field is renamed, consumers keep sending the old name, and the provider can no longer read the value.
 
-Các thay đổi cần xem xét:
+Changes to inspect:
 
-- Thêm trường optional có giá trị mặc định.
-- Chuyển optional thành required.
-- Thay đổi kiểu, định dạng, đơn vị hoặc giới hạn.
-- Thay đổi quy tắc validation.
-- Thay đổi ý nghĩa khi trường bị thiếu, null hoặc rỗng.
-- Thay đổi header, authentication hoặc idempotency key.
+- Adding an optional field with a default value.
+- Changing optional to required.
+- Changing types, formats, units, or limits.
+- Changing validation rules.
+- Changing the meaning of missing, null, or empty fields.
+- Changing headers, authentication, or idempotency keys.
 
-Một trường JSON có thể có ba trạng thái khác nhau: không xuất hiện, xuất hiện với null, hoặc xuất hiện với giá trị rỗng. Consumer và provider phải thống nhất ý nghĩa từng trạng thái.
+A JSON field can have three distinct states: omitted, present with null, or present with an empty value. Consumers and providers must agree on the meaning of each state.
 
-Ví dụ request trước đây:
+Previous request example:
 
 ~~~json
 {
@@ -134,7 +134,7 @@ Ví dụ request trước đây:
 }
 ~~~
 
-Phiên bản mới muốn yêu cầu currency:
+The new version wants to require currency:
 
 ~~~json
 {
@@ -144,13 +144,13 @@ Phiên bản mới muốn yêu cầu currency:
 }
 ~~~
 
-Nếu provider lập tức từ chối request thiếu currency, consumer cũ sẽ thất bại. Có thể triển khai chuyển tiếp bằng cách provider tạm thời dùng giá trị mặc định đã được thống nhất, theo dõi consumer còn thiếu trường, yêu cầu consumer cập nhật, rồi mới chuyển trường thành bắt buộc trong một phiên bản hợp đồng mới.
+If the provider immediately rejects requests missing currency, legacy consumers will fail. A transition can be deployed where the provider temporarily uses an agreed default value, tracks consumers still omitting the field, asks consumers to update, and only makes the field required in a new contract version.
 
-### 4.2. Thay đổi response
+### 4.2. Response Changes
 
-Consumer nhận response từ provider. Khi xóa trường, đổi kiểu hoặc thay đổi trạng thái null, mã client có thể lỗi hoặc xử lý sai dữ liệu.
+Consumers receive responses from the provider. When a field is removed, changes type, or changes nullability, client code may crash or misprocess data.
 
-Ví dụ response cũ:
+Old response example:
 
 ~~~json
 {
@@ -160,7 +160,7 @@ Ví dụ response cũ:
 }
 ~~~
 
-Nếu phiên bản mới đổi total thành một object:
+If the new version changes total into an object:
 
 ~~~json
 {
@@ -173,30 +173,30 @@ Nếu phiên bản mới đổi total thành một object:
 }
 ~~~
 
-Thay đổi này có thể hợp lý hơn về mô hình dữ liệu, nhưng consumer cũ đang kỳ vọng total là số sẽ không đọc được. Một phương án chuyển tiếp là thêm trường mới totalAmount hoặc money, duy trì trường cũ trong thời gian deprecation và công bố kế hoạch loại bỏ.
+This change may improve the data model, yet old consumers expecting total as a number will fail to read it. One transition option is to add a new field `totalAmount` or `money`, keep the old field during a deprecation window, and publish a removal plan.
 
-Khi thêm trường response, hãy kiểm tra consumer có parser nghiêm ngặt hay không. Khi thêm trường enum hoặc trạng thái, consumer cần có hành vi mặc định an toàn cho giá trị chưa biết, ví dụ ghi nhận và không thực hiện hành động nguy hiểm.
+When adding a response field, check whether consumers use strict parsers. When adding an enum or status field, consumers need safe default behavior for unknown values, such as logging them without taking risky actions.
 
-## 5. Đánh giá thay đổi schema và ngữ nghĩa dữ liệu
+## 5. Evaluating Schema and Data Semantic Changes
 
-Schema mô tả cấu trúc dữ liệu, nhưng hợp đồng còn chứa quy tắc về ý nghĩa và vòng đời dữ liệu.
+Schemas describe data structure, while contracts also contain rules about data meaning and lifecycle.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Trường có thay đổi tên, kiểu, độ dài hoặc định dạng không?
-- Trường có đổi từ required sang optional hoặc ngược lại không?
-- Giá trị null, rỗng và vắng mặt có cùng ý nghĩa không?
-- Đơn vị đo, múi giờ, độ chính xác hoặc quy tắc làm tròn có thay đổi không?
-- Giá trị enum có được thêm, bỏ hoặc đổi tên không?
-- Dữ liệu cũ có thể được đọc bởi phiên bản mới không?
-- Dữ liệu mới có thể được consumer cũ xử lý không?
-- Việc chuyển đổi có mất thông tin hoặc làm thay đổi ý nghĩa không?
+- Did the field name, type, length, or format change?
+- Did the field change from required to optional or vice versa?
+- Do null, empty, and absent values share the same meaning?
+- Did units, time zones, precision, or rounding rules change?
+- Were enum values added, removed, or renamed?
+- Can old data be read by the new version?
+- Can new data be processed by old consumers?
+- Does conversion lose information or alter meaning?
 
-### 5.1. Thay đổi enum
+### 5.1. Enum Changes
 
-Thêm một giá trị enum có thể phá vỡ consumer dùng switch exhaustive hoặc parser chỉ chấp nhận danh sách đã biết.
+Adding an enum value can break consumers that use exhaustive switch statements or parsers accepting only a known list.
 
-Ví dụ, trạng thái đơn hàng trước đây chỉ gồm:
+For example, order statuses previously included only:
 
 ~~~json
 {
@@ -204,76 +204,76 @@ Ví dụ, trạng thái đơn hàng trước đây chỉ gồm:
 }
 ~~~
 
-Sau đó provider thêm REFUND_PENDING. Consumer cũ có thể rơi vào nhánh mặc định không an toàn hoặc lỗi khi deserialize.
+Then the provider adds `REFUND_PENDING`. An old consumer may fall into an unsafe default branch or fail during deserialization.
 
-Nên thiết kế consumer với nhánh xử lý giá trị chưa biết, và cân nhắc thêm giá trị mới theo lộ trình có thông báo. Không được giả định rằng thêm enum luôn là thay đổi tương thích.
+Design consumers with a branch that handles unknown values, and consider introducing new values along an announced timeline. Never assume adding an enum value is always compatible.
 
-### 5.2. Thay đổi kiểu và định dạng
+### 5.2. Type and Format Changes
 
-Đổi số nguyên sang chuỗi, đổi timestamp sang ngày địa phương, thay precision số thập phân hoặc thay đơn vị tiền tệ đều có thể ảnh hưởng consumer. Cần định nghĩa định dạng chuẩn, múi giờ, đơn vị và quy tắc chuyển đổi.
+Changing integers to strings, timestamps to local dates, decimal precision, or currency units can all affect consumers. Define canonical formats, time zones, units, and conversion rules.
 
-Với timestamp, ưu tiên biểu diễn có múi giờ hoặc quy ước UTC rõ ràng. Với số tiền, tránh dựa vào số thực nhị phân nếu yêu cầu độ chính xác tài chính; hợp đồng cần chỉ rõ đơn vị và cách biểu diễn.
+For timestamps, prefer representations with explicit time zones or a clear UTC convention. For monetary amounts, avoid relying on binary floating-point numbers when financial precision is required; the contract must specify units and representation.
 
-### 5.3. Tương thích schema sự kiện
+### 5.3. Event Schema Compatibility
 
-Trong hệ thống event-driven, consumer có thể xử lý sự kiện được tạo từ phiên bản trước đó hoặc mới hơn. Cần xác định:
+In event-driven systems, consumers may process events generated by earlier or newer versions. Determine:
 
-- Consumer có bỏ qua trường chưa biết không?
-- Provider có giữ nguyên field number hoặc tag theo quy tắc serialization không?
-- Có tái sử dụng field number đã xóa không?
-- Consumer có xử lý sự kiện đến trễ hoặc sai thứ tự không?
-- Sự kiện có thể được phát lại sau khi schema đã thay đổi không?
-- Có registry và chính sách compatibility cho schema không?
+- Do consumers ignore unknown fields?
+- Does the provider preserve field numbers or tags per serialization rules?
+- Are deleted field numbers ever reused?
+- Do consumers handle late-arriving or out-of-order events?
+- Can events be replayed after the schema has changed?
+- Is there a schema registry and compatibility policy?
 
-Với Protocol Buffers, không tái sử dụng field number đã xóa; có thể dành riêng số và tên field đã bỏ để tránh xung đột khi schema tiến hóa. Với JSON Schema hoặc Avro, cách kiểm tra tương thích phụ thuộc dialect, reader/writer schema và cấu hình registry; cần dùng đúng quy tắc của hệ thống đang triển khai.
+With Protocol Buffers, do not reuse deleted field numbers; reserve removed field numbers and names to avoid conflicts as schemas evolve. With JSON Schema or Avro, compatibility checks depend on dialect, reader/writer schemas, and registry settings; apply the exact rules of the deployed system.
 
-## 6. Đánh giá thay đổi hành vi, lỗi và bảo mật
+## 6. Evaluating Behavior, Error, and Security Changes
 
-Một hợp đồng có thể giữ nguyên cấu trúc nhưng vẫn thay đổi hành vi theo cách phá vỡ consumer.
+A contract can preserve its structure while still changing behavior in a way that breaks consumers.
 
-Ví dụ:
+Examples:
 
-- Endpoint trước đây trả kết quả đồng bộ, nay trả 202 Accepted và yêu cầu polling.
-- API trước đây sắp xếp kết quả theo thời gian, nay không bảo đảm thứ tự.
-- Một thao tác trước đây idempotent, nay tạo tác dụng phụ khi gọi lại.
-- Lỗi validation trước đây trả 400, nay trả 422 hoặc đổi cấu trúc body.
-- Token trước đây có quyền đọc, nay yêu cầu thêm scope.
-- API trước đây cho phép lọc rộng, nay giới hạn trường truy vấn hoặc page size.
-- Webhook trước đây gửi một lần, nay có thể gửi lại nhiều lần hoặc thay đổi thời gian retry.
+- An endpoint that previously returned synchronously now returns `202 Accepted` and requires polling.
+- An API that previously sorted results chronologically no longer guarantees ordering.
+- An operation that was previously idempotent now creates side effects on retries.
+- Validation errors that previously returned `400` now return `422` or change the body structure.
+- A token that previously granted read access now requires an additional scope.
+- An API that previously allowed broad filtering now restricts query fields or page sizes.
+- A webhook that previously sent once may now redeliver multiple times or change retry intervals.
 
-Đánh giá tương thích phải xét cả điều kiện lỗi. Consumer có thể dựa vào status code, mã lỗi, thứ tự sự kiện hoặc thời gian phản hồi để điều khiển quy trình.
+Compatibility evaluation must examine error conditions as well. Consumers may rely on status codes, error codes, event ordering, or response timing to drive workflows.
 
-Thay đổi bảo mật cũng có thể là breaking change có chủ đích. Ví dụ, thu hồi cơ chế xác thực yếu hoặc siết quyền có thể làm consumer cũ ngừng hoạt động, nhưng vẫn cần thiết để giảm rủi ro. Khi đó, nhóm cần lập kế hoạch chuyển đổi credential, scope hoặc chứng chỉ, thông báo bên tích hợp và có mốc ngừng cơ chế cũ.
+Security changes can also be intentional breaking changes. For example, retiring weak authentication mechanisms or tightening permissions can stop legacy consumers from working, yet remain necessary to reduce risk. In such cases, teams must plan credential, scope, or certificate migrations, notify integrators, and establish a cutoff date for the old mechanism.
 
-Không nên duy trì một lỗ hổng chỉ để giữ tương thích. Hãy đánh giá rủi ro bảo mật, nghĩa vụ và phương án chuyển đổi, sau đó quyết định phát hành có điều kiện, phiên bản mới hoặc thời điểm ngừng hỗ trợ phù hợp.
+Never keep a vulnerability open solely to preserve compatibility. Assess security risk, obligations, and migration options, then decide on a conditional release, new version, or appropriate retirement date.
 
-## 7. Dùng kiểm thử hợp đồng để xác minh tương thích
+## 7. Using Contract Testing to Verify Compatibility
 
-Kiểm thử hợp đồng xác minh rằng provider và consumer tuân thủ các giả định giao tiếp đã thống nhất. Nó giúp phát hiện sai lệch ở ranh giới dịch vụ trước khi lỗi xuất hiện trong kiểm thử đầu cuối hoặc production.
+Contract testing verifies that providers and consumers adhere to agreed communication assumptions. It helps detect mismatches at service boundaries before defects appear in end-to-end tests or production.
 
-Có hai cách tiếp cận thường gặp:
+Two common approaches:
 
-- **Provider-driven contract:** provider công bố schema hoặc đặc tả làm nguồn chuẩn; kiểm thử xác minh implementation đáp ứng hợp đồng đó.
-- **Consumer-driven contract:** consumer ghi lại những tương tác và giả định mà nó thực sự cần; provider chạy kiểm thử để xác minh vẫn đáp ứng các consumer đã đăng ký.
+- **Provider-driven contract:** the provider publishes a schema or specification as the authoritative source; tests verify the implementation conforms to that contract.
+- **Consumer-driven contract:** the consumer records the interactions and assumptions it actually needs; the provider runs tests to verify it still satisfies registered consumers.
 
-Hai cách có thể phối hợp. Đặc tả công khai giúp các bên hiểu API; contract test của consumer giúp phát hiện những giả định thực tế chưa được mô tả đầy đủ.
+Both approaches can work together. A public specification helps teams understand the API; consumer contract tests uncover practical assumptions not fully captured in docs.
 
-Một quy trình kiểm thử hợp đồng có thể gồm:
+A contract testing workflow may include:
 
-1. Lưu hợp đồng hiện tại và xác định phiên bản baseline.
-2. Tạo thay đổi trên schema hoặc implementation.
-3. Chạy công cụ diff để phát hiện thay đổi cấu trúc.
-4. Phân loại thay đổi theo request, response, schema và hành vi.
-5. Chạy provider contract test.
-6. Chạy consumer contract test cho các consumer quan trọng.
-7. Kiểm tra các trường hợp lỗi, enum, null, trường tùy chọn và giới hạn.
-8. Lưu báo cáo diff, kết quả test và quyết định phê duyệt.
+1. Store the current contract and identify the baseline version.
+2. Make changes to the schema or implementation.
+3. Run diff tools to detect structural changes.
+4. Classify changes by request, response, schema, and behavior.
+5. Run provider contract tests.
+6. Run consumer contract tests for critical consumers.
+7. Test error cases, enums, nulls, optional fields, and boundaries.
+8. Save the diff report, test results, and approval decision.
 
-Ví dụ với OpenAPI, một công cụ diff có thể báo rằng một response field bị xóa hoặc một request field mới trở thành required. Kết quả này là tín hiệu để rà soát, không thay thế phân tích ngữ nghĩa. Công cụ không luôn biết consumer có phụ thuộc vào trường đó hoặc việc đổi đơn vị làm sai kết quả nghiệp vụ.
+For example, with OpenAPI, a diff tool may report that a response field was removed or a new request field became required. That output is a signal to review, not a substitute for semantic analysis. The tool does not always know whether a consumer depends on that field or whether a unit change corrupts business results.
 
-### 7.1. Ví dụ contract test cho consumer
+### 7.1. Consumer Contract Test Example
 
-Giả sử consumer đặt hàng cần nhận orderId, status và total. Hợp đồng tiêu dùng có thể mô tả phần tối thiểu mà consumer cần:
+Suppose an order consumer needs to receive `orderId`, `status`, and `total`. The consumer contract can describe the minimum the consumer needs:
 
 ~~~json
 {
@@ -283,126 +283,126 @@ Giả sử consumer đặt hàng cần nhận orderId, status và total. Hợp �
 }
 ~~~
 
-Contract test nên xác minh provider vẫn trả các trường cần thiết với kiểu và ngữ nghĩa đúng. Nếu provider thêm paymentMethod, consumer có thể bỏ qua trường mới. Nếu provider đổi total thành object, test sẽ thất bại và yêu cầu nhóm đánh giá thay đổi.
+The contract test should verify the provider still returns the required fields with the right types and semantics. If the provider adds `paymentMethod`, the consumer can ignore the new field. If the provider changes `total` into an object, the test fails and prompts the team to evaluate the change.
 
-### 7.2. Giới hạn của contract test
+### 7.2. Limitations of Contract Tests
 
-Contract test không chứng minh toàn bộ nghiệp vụ đầu cuối đúng. Nó có thể xác minh cấu trúc và tương tác được mô tả, nhưng không luôn phát hiện:
+Contract tests do not prove all end-to-end business logic is correct. They can verify described structures and interactions, yet do not always catch:
 
-- Công thức tính toán sai nhưng vẫn đúng schema.
-- Dữ liệu trả về thuộc nhầm khách hàng.
-- Hiệu năng không đáp ứng tải.
-- Thứ tự sự kiện sai nếu hợp đồng không mô tả.
-- Consumer chưa đăng ký hoặc chưa có contract test.
-- Hành vi thực tế khác môi trường kiểm thử.
+- Incorrect calculation formulas that remain schema-valid.
+- Data returned belonging to the wrong customer.
+- Performance failing under load.
+- Incorrect event ordering if omitted from the contract.
+- Unregistered consumers or consumers without contract tests.
+- Real-world behavior differing from the test environment.
 
-Vì vậy, cần kết hợp contract test với kiểm thử tích hợp, kiểm thử chức năng, bảo mật và giám sát phù hợp.
+Therefore, combine contract tests with integration tests, functional tests, security checks, and appropriate monitoring.
 
-## 8. Áp dụng chiến lược phiên bản và deprecation
+## 8. Applying Versioning and Deprecation Strategies
 
-Khi thay đổi phá vỡ không thể tránh, nhóm cần chọn cách quản lý phiên bản và chuyển đổi.
+When breaking changes cannot be avoided, teams must select how to manage versioning and transitions.
 
-### 8.1. Phiên bản API
+### 8.1. API Versioning
 
-Một số cách phổ biến:
+Common approaches:
 
-- **Phiên bản trong URL:** /v1/orders, /v2/orders.
-- **Phiên bản qua header:** client gửi header chỉ định phiên bản.
-- **Phiên bản qua media type:** dùng content negotiation để chọn biểu diễn.
-- **Tiến hóa không tạo phiên bản mới:** thêm trường và hành vi theo quy tắc tương thích đã công bố.
+- **URL versioning:** `/v1/orders`, `/v2/orders`.
+- **Header versioning:** the client sends a header specifying the version.
+- **Media type versioning:** using content negotiation to select the representation.
+- **Versionless evolution:** adding fields and behaviors according to published compatibility rules.
 
-Không có một cách duy nhất phù hợp cho mọi API. Phiên bản URL dễ quan sát và định tuyến; header hoặc media type có thể giữ URL ổn định nhưng cần công cụ và quy trình rõ. Điều quan trọng là định nghĩa cách chọn phiên bản, thời gian hỗ trợ, cách thông báo và chính sách bảo trì.
+No single approach suits every API. URL versioning is easy to observe and route; headers or media types keep URLs stable but require clear tooling and processes. What matters is defining how versions are chosen, support durations, notification procedures, and maintenance policies.
 
-Không nên tạo phiên bản mới cho mọi thay đổi nhỏ. Nếu mọi bổ sung đều tạo /v2, chi phí vận hành và số lượng phiên bản cần hỗ trợ sẽ tăng nhanh. Ngược lại, cố giữ một phiên bản duy nhất dù hợp đồng đã thay đổi phá vỡ có thể làm consumer hỏng bất ngờ.
+Do not create a new version for every minor change. If every addition spawns `/v2`, operational costs and the number of versions to support grow rapidly. Conversely, forcing a single version despite breaking contract changes can break consumers unexpectedly.
 
-### 8.2. Deprecation và sunset
+### 8.2. Deprecation and Sunset
 
-Deprecation là thông báo một phần API sẽ không còn được khuyến nghị hoặc sẽ bị loại bỏ trong tương lai. Sunset là mốc hoặc giai đoạn kết thúc cung cấp phần API đó theo chính sách đã công bố.
+Deprecation announces that part of an API is no longer recommended or will be removed in the future. Sunset is the milestone or date when that part of the API stops being served under published policy.
 
-Một kế hoạch deprecation nên có:
+A deprecation plan should include:
 
-- Thành phần hoặc hành vi bị deprecate.
-- Lý do và tác động.
-- API hoặc cách sử dụng thay thế.
-- Ngày bắt đầu thông báo.
-- Mốc kết thúc hỗ trợ hoặc sunset.
-- Hướng dẫn chuyển đổi và ví dụ mã.
-- Cách theo dõi consumer còn sử dụng.
-- Kênh hỗ trợ và người liên hệ.
-- Quy trình ngoại lệ cho consumer chưa thể chuyển đổi.
+- The deprecated element or behavior.
+- Reason and impact.
+- Replacement API or usage pattern.
+- Notice start date.
+- End-of-support or sunset milestone.
+- Migration guide and code examples.
+- How remaining consumer usage is tracked.
+- Support channels and points of contact.
+- Exception process for consumers unable to migrate in time.
 
-Có thể dùng cảnh báo trong tài liệu, response header hoặc dashboard tích hợp để thông báo. Nếu dùng header tiêu chuẩn như Deprecation hoặc Sunset, cần tuân theo định dạng và ý nghĩa được định nghĩa cho header đó.
+Notices can appear in documentation, response headers, or integration dashboards. If using standard headers such as `Deprecation` or `Sunset`, follow the format and semantics defined for those headers.
 
-### 8.3. Giai đoạn chuyển tiếp
+### 8.3. Transition Period
 
-Một lộ trình thường dùng:
+A common roadmap:
 
-1. Công bố hợp đồng mới và hướng dẫn chuyển đổi.
-2. Provider hỗ trợ song song cách cũ và mới.
-3. Consumer cập nhật và chạy contract test.
-4. Theo dõi telemetry để xác nhận consumer đã chuyển.
-5. Nhắc các consumer còn sử dụng phiên bản cũ.
-6. Ngừng nhận yêu cầu mới trên API cũ theo kế hoạch.
-7. Loại bỏ phiên bản cũ sau khi đáp ứng điều kiện sunset.
+1. Publish the new contract and migration guide.
+2. Provider supports old and new ways in parallel.
+3. Consumers update and run contract tests.
+4. Monitor telemetry to confirm consumers have migrated.
+5. Remind consumers still using the old version.
+6. Stop accepting new requests on the old API per plan.
+7. Remove the old version once sunset criteria are met.
 
-Không nên tắt API cũ chỉ vì phần lớn lưu lượng đã chuyển. Cần xác minh các consumer còn lại, nghĩa vụ hợp đồng và các tác vụ ít xảy ra. Với đối tác bên ngoài, có thể cần thời gian thông báo dài hơn và quy trình phê duyệt riêng.
+Do not shut down an old API just because most traffic has moved. Verify remaining consumers, contractual obligations, and infrequent jobs. External partners may require longer notice windows and separate sign-off processes.
 
-## 9. Triển khai thay đổi an toàn với chiến lược expand-and-contract
+## 9. Deploying Changes Safely with Expand-and-Contract
 
-Expand-and-contract là cách triển khai thay đổi schema hoặc API theo nhiều bước để phiên bản cũ và mới có thể cùng tồn tại trong giai đoạn chuyển tiếp.
+Expand-and-contract is a technique for deploying schema or API changes in multiple steps so old and new versions can coexist during a transition period.
 
-Ví dụ cần đổi trường customerName thành displayName:
+For example, renaming `customerName` to `displayName`:
 
-**Bước 1 – Expand:** thêm displayName và tiếp tục hỗ trợ customerName. Provider có thể đọc cả hai, xác định quy tắc ưu tiên rõ ràng và ghi dữ liệu theo cách giữ được khả năng tương thích.
+**Step 1 – Expand:** add `displayName` while continuing to support `customerName`. The provider can read both, define clear precedence rules, and write data in a way that preserves compatibility.
 
-**Bước 2 – Migrate:** cập nhật consumer để đọc displayName; chuyển dữ liệu hoặc ghi đồng thời nếu cần. Theo dõi consumer nào vẫn sử dụng trường cũ.
+**Step 2 – Migrate:** update consumers to read `displayName`; migrate data or dual-write if needed. Track which consumers still use the old field.
 
-**Bước 3 – Verify:** chạy contract test cho cả consumer cũ và mới, kiểm tra dữ liệu, log và telemetry. Xác nhận không còn phụ thuộc vào trường cũ trong phạm vi đã xác định.
+**Step 3 – Verify:** run contract tests for both old and new consumers; check data, logs, and telemetry. Confirm no dependencies remain on the old field within the defined scope.
 
-**Bước 4 – Contract:** sau thời gian chuyển tiếp và khi đủ điều kiện, loại bỏ customerName trong phiên bản hoặc mốc sunset đã công bố.
+**Step 4 – Contract:** after the transition period and once conditions are satisfied, remove `customerName` in the announced version or sunset milestone.
 
-Quy trình này cần được thiết kế cẩn thận nếu dữ liệu được ghi bởi nhiều phiên bản ứng dụng hoặc có migration không thể đảo ngược. Hãy xác định khả năng rollback, cách đồng bộ hai trường và nguồn dữ liệu chuẩn trong giai đoạn ghi kép.
+This process must be carefully designed if data is written by multiple application versions or involves irreversible migrations. Determine rollback feasibility, how both fields stay synchronized, and the authoritative source of truth during dual-write.
 
-## 10. Quản lý thay đổi phá vỡ ở hệ thống sự kiện và thư viện
+## 10. Managing Breaking Changes in Event Systems and Libraries
 
-API đồng bộ không phải loại hợp đồng duy nhất. Schema sự kiện, message queue, SDK và thư viện dùng chung cũng có consumer phụ thuộc.
+Synchronous APIs are not the only kind of contract. Event schemas, message queues, SDKs, and shared libraries also have dependent consumers.
 
-Với event-driven systems, hãy xem xét:
+For event-driven systems, consider:
 
-- Thêm trường optional có được consumer cũ bỏ qua không?
-- Consumer mới có đọc được sự kiện cũ không?
-- Producer cũ có tạo đủ dữ liệu cho consumer mới không?
-- Thay đổi enum hoặc thứ tự sự kiện có làm consumer lỗi không?
-- Có cần giữ schema cũ để replay sự kiện không?
-- Registry đang áp dụng chế độ backward, forward hay full compatibility?
+- Will old consumers ignore added optional fields?
+- Can new consumers read old events?
+- Can old producers supply enough data for new consumers?
+- Will enum or event-order changes break consumers?
+- Must old schemas be retained to replay events?
+- Is the registry enforcing backward, forward, or full compatibility?
 
-Với thư viện hoặc SDK, cần kiểm tra source và binary compatibility, thay đổi method signature, constructor, exception, visibility, dependency và hành vi mặc định. Thay đổi public method có thể yêu cầu major version theo chính sách Semantic Versioning của dự án, nhưng nhãn phiên bản không tự chứng minh rằng mọi consumer tương thích.
+For libraries or SDKs, check source and binary compatibility, method signature changes, constructors, exceptions, visibility, dependencies, and default behaviors. Changing a public method may require a major version bump under the project's Semantic Versioning policy, though a version label alone does not prove all consumers are compatible.
 
-Với database schema dùng chung, cân nhắc thứ tự triển khai giữa ứng dụng và schema. Ứng dụng cũ có thể tiếp tục đọc cột cũ trong khi ứng dụng mới ghi cột mới; vì vậy migration cần tương thích trong giai đoạn chuyển tiếp.
+For shared database schemas, consider deployment ordering between applications and schema migrations. Old application instances may keep reading old columns while new instances write new columns; migrations must therefore remain compatible during the transition.
 
-## 11. Đánh giá tác động và phê duyệt thay đổi
+## 11. Impact Assessment and Change Approval
 
-Trước khi phê duyệt thay đổi hợp đồng, hãy lập hồ sơ tác động. Hồ sơ cần cho biết thay đổi nào, ai bị ảnh hưởng, rủi ro nào tăng, bằng chứng nào đã có và kế hoạch chuyển đổi ra sao.
+Before approving a contract change, compile an impact profile. The profile should show what is changing, who is affected, which risks increase, what evidence exists, and what the migration plan is.
 
-Một ma trận đánh giá:
+An assessment matrix:
 
-| Hạng mục | Câu hỏi cần trả lời | Bằng chứng |
+| Item | Questions to Answer | Evidence |
 |---|---|---|
-| Cấu trúc | Trường, kiểu, endpoint, enum hoặc schema nào thay đổi? | Diff hợp đồng |
-| Ngữ nghĩa | Đơn vị, ý nghĩa, trạng thái hoặc quy tắc nghiệp vụ có đổi không? | Đặc tả và rà soát nghiệp vụ |
-| Consumer | Ai sử dụng phần bị thay đổi? | Danh mục consumer, telemetry và hợp đồng |
-| Tương thích | Consumer cũ và mới có tiếp tục hoạt động không? | Contract test và integration test |
-| Bảo mật | Quyền, token, scope hoặc dữ liệu nhạy cảm có thay đổi không? | Rà soát bảo mật và kiểm thử phân quyền |
-| Vận hành | Timeout, retry, rate limit hoặc thứ tự sự kiện có đổi không? | Kiểm thử lỗi, tải và tài liệu vận hành |
-| Triển khai | Có giai đoạn chạy song song, rollback hoặc migration không? | Kế hoạch rollout và kiểm thử chuyển đổi |
-| Truyền thông | Ai cần thông báo, trước bao lâu và qua kênh nào? | Kế hoạch deprecation và hướng dẫn |
-| Phê duyệt | Ai chấp nhận rủi ro và điều kiện phát hành? | Quyết định có người chịu trách nhiệm |
+| Structure | Which fields, types, endpoints, enums, or schemas change? | Contract diff |
+| Semantics | Do units, meanings, statuses, or business rules change? | Specifications and business review |
+| Consumers | Who uses the changed portion? | Consumer catalog, telemetry, and contracts |
+| Compatibility | Will old and new consumers continue working? | Contract tests and integration tests |
+| Security | Do permissions, tokens, scopes, or sensitive data change? | Security review and authorization tests |
+| Operations | Do timeouts, retries, rate limits, or event ordering change? | Error, load testing, and operational docs |
+| Deployment | Is there a parallel run, rollback, or migration phase? | Rollout plan and migration tests |
+| Communication | Who needs notice, how far in advance, and via which channels? | Deprecation plan and guides |
+| Approval | Who accepts the risk and release conditions? | Decision with accountable owner |
 
-Một thay đổi phá vỡ có thể được chấp nhận nếu có lý do rõ ràng, chẳng hạn sửa lỗi bảo mật, loại bỏ hành vi sai hoặc thay đổi nghiệp vụ đã được thống nhất. Tuy nhiên, quyết định phải xem xét thời gian chuyển đổi, khách hàng bị ảnh hưởng và chi phí duy trì phiên bản cũ.
+A breaking change can be acceptable with a clear justification, such as fixing a security vulnerability, removing incorrect behavior, or delivering an agreed business change. However, the decision must account for transition time, affected customers, and the cost of maintaining old versions.
 
-## 12. Ví dụ: đổi hợp đồng API của dịch vụ đơn hàng
+## 12. Example: Changing the Order Service API Contract
 
-Giả sử API GET /orders/{id} hiện trả về:
+Suppose `GET /orders/{id}` currently returns:
 
 ~~~json
 {
@@ -412,7 +412,7 @@ Giả sử API GET /orders/{id} hiện trả về:
 }
 ~~~
 
-Nhóm muốn cải thiện mô hình tiền tệ bằng cách trả total dưới dạng object:
+The team wants to improve the currency model by returning `total` as an object:
 
 ~~~json
 {
@@ -425,18 +425,18 @@ Nhóm muốn cải thiện mô hình tiền tệ bằng cách trả total dướ
 }
 ~~~
 
-Thay đổi này giúp biểu diễn tiền rõ hơn nhưng làm consumer cũ không thể đọc total như một số. Nhóm thực hiện đánh giá:
+This change represents money more clearly, yet breaks legacy consumers reading `total` as a number. The team conducts an assessment:
 
-1. Tìm các consumer đang đọc total, gồm ứng dụng web, mobile, báo cáo và đối tác.
-2. Kiểm tra SDK và contract test để xác định giả định về kiểu dữ liệu.
-3. Phân loại đây là thay đổi phá vỡ ở response schema.
-4. Quyết định tạo phiên bản API mới hoặc thêm trường mới trong giai đoạn chuyển tiếp.
-5. Cập nhật consumer theo từng nhóm và chạy contract test.
-6. Theo dõi telemetry để biết consumer cũ còn sử dụng không.
-7. Công bố thời điểm deprecation và sunset.
-8. Chỉ loại trường cũ sau khi đạt điều kiện chuyển đổi và được phê duyệt.
+1. Identify consumers reading `total`, including web apps, mobile apps, reporting, and partners.
+2. Inspect SDKs and contract tests to identify data-type assumptions.
+3. Classify this as a breaking change in the response schema.
+4. Decide to create a new API version or add a new field during a transition period.
+5. Update consumers group by group and run contract tests.
+6. Monitor telemetry to see whether legacy consumers are still using the old field.
+7. Publish deprecation and sunset dates.
+8. Remove the old field only after transition criteria are met and approved.
 
-Một response chuyển tiếp có thể là:
+A transitional response might look like:
 
 ~~~json
 {
@@ -450,45 +450,44 @@ Một response chuyển tiếp có thể là:
 }
 ~~~
 
-Trong giai đoạn này, hai trường phải có quy tắc nhất quán. Nhóm cần xác định trường nào là nguồn chuẩn, cách xử lý khi dữ liệu không khớp và thời điểm ngừng trả total. Nếu không kiểm soát điều đó, consumer có thể nhận hai giá trị khác nhau và đưa ra quyết định sai.
+During this phase, both fields must follow consistent rules. Teams need to define which field is authoritative, how mismatches are handled, and when `total` will stop being returned. Without that control, consumers could receive two conflicting values and make incorrect decisions.
 
-## 13. Checklist đánh giá tương thích hợp đồng
+## 13. Contract Compatibility Evaluation Checklist
 
-Trước khi merge hoặc phát hành thay đổi API, hãy kiểm tra:
+Before merging or releasing an API change, check:
 
-- Đã xác định provider, consumer và phiên bản đang được sử dụng chưa?
-- Hợp đồng nguồn có phiên bản và chủ sở hữu rõ ràng không?
-- Thay đổi đã được phân loại theo request, response, schema, hành vi và ngữ nghĩa chưa?
-- Trường required, optional, null, enum, kiểu, định dạng và giới hạn có thay đổi không?
-- Mã trạng thái, cấu trúc lỗi, xác thực, quyền, retry và timeout có thay đổi không?
-- Consumer có thể xử lý trường hoặc giá trị chưa biết không?
-- Có thay đổi đơn vị, múi giờ, thứ tự, idempotency hoặc semantics không?
-- Contract test của provider và consumer có bao phủ giả định quan trọng không?
-- Đã chạy integration test hoặc kiểm tra hành vi trên môi trường phù hợp chưa?
-- Có kế hoạch versioning, deprecation, sunset và hướng dẫn chuyển đổi không?
-- Giai đoạn chạy song song và cách rollback đã được kiểm thử chưa?
-- Telemetry có thể xác định consumer còn dùng hợp đồng cũ không?
-- Người chịu trách nhiệm và quyết định chấp nhận rủi ro đã được ghi lại chưa?
+- Have the provider, consumers, and active versions been identified?
+- Does the source contract have a clear version and owner?
+- Has the change been classified across request, response, schema, behavior, and semantics?
+- Did required, optional, null, enum, type, format, or constraint rules change?
+- Did status codes, error structures, authentication, permissions, retries, or timeouts change?
+- Can consumers handle unknown fields or values?
+- Did units, time zones, ordering, idempotency, or semantics change?
+- Do provider and consumer contract tests cover key assumptions?
+- Have integration tests or behavioral checks run in an appropriate environment?
+- Is there a versioning, deprecation, sunset, and migration guide plan?
+- Have parallel execution and rollback paths been tested?
+- Can telemetry identify consumers still using the old contract?
+- Have the accountable owner and risk acceptance decision been documented?
 
-Sơ đồ sau tóm tắt quy trình đánh giá và xử lý thay đổi hợp đồng:
+The following diagram summarizes the contract change evaluation and handling workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Đề xuất thay đổi API hoặc schema"] --> B["Xác định provider, consumer và baseline"]
-    B --> C["Phân tích cấu trúc, hành vi và ngữ nghĩa"]
-    C --> D["Chạy diff và contract test"]
-    D --> E{"Có phá vỡ tương thích?"}
-    E -->|Không| F["Xác minh hồi quy và phê duyệt"]
-    E -->|Có| G["Chọn versioning hoặc lộ trình chuyển đổi"]
-    G --> H["Expand: hỗ trợ cách cũ và mới"]
-    H --> I["Migrate consumer và theo dõi sử dụng"]
-    I --> J["Verify: kiểm tra hợp đồng và dữ liệu"]
-    J --> K{"Đủ điều kiện sunset?"}
-    K -->|Chưa| I
-    K -->|Có| L["Contract: loại bỏ hợp đồng cũ"]
-    F --> M["Phát hành và giám sát"]
+    A["Propose API or schema change"] --> B["Identify provider, consumers, and baseline"]
+    B --> C["Analyze structure, behavior, and semantics"]
+    C --> D["Run diff and contract tests"]
+    D --> E{"Breaking change?"}
+    E -->|No| F["Verify regression and approve"]
+    E -->|Yes| G["Choose versioning or transition path"]
+    G --> H["Expand: support old and new ways"]
+    H --> I["Migrate consumers and monitor usage"]
+    I --> J["Verify: check contracts and data"]
+    J --> K{"Sunset criteria met?"}
+    K -->|Not yet| I
+    K -->|Yes| L["Contract: remove old contract"]
+    F --> M["Release and monitor"]
     L --> M
 ~~~
 
-Đánh giá tương thích hợp đồng giúp nhóm dự đoán tác động trước khi consumer bị gián đoạn. Một thay đổi chỉ nên được xem là an toàn khi cấu trúc, hành vi và ngữ nghĩa vẫn đáp ứng các bên sử dụng trong phạm vi đã xác định. Khi thay đổi phá vỡ là cần thiết, versioning, deprecation, kiểm thử hợp đồng và lộ trình chuyển đổi giúp các bên cập nhật có kiểm soát, giữ được bằng chứng và giảm rủi ro trong quá trình phát hành.
-
+Contract compatibility evaluation helps teams predict impact before consumers are disrupted. A change should only be considered safe when structure, behavior, and semantics still satisfy consumers within the defined scope. When breaking changes are necessary, versioning, deprecation, contract testing, and a transition path enable controlled updates, preserve evidence, and reduce release risk.

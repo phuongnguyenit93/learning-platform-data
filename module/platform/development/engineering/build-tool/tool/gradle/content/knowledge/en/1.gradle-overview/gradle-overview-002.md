@@ -1,103 +1,103 @@
-# Vai trò của Gradle trong chuỗi biên dịch, kiểm thử, đóng gói và phát hành
+# Gradle's Role in the Compile, Test, Package, and Release Pipeline
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một dự án Java cần công cụ build và Gradle đảm nhiệm phần nào trong quy trình đưa mã nguồn thành sản phẩm có thể sử dụng.
-- Phân biệt **biên dịch**, **kiểm thử**, **đóng gói**, **phát hành artifact** và **triển khai ứng dụng**.
-- Đọc và chạy các task Gradle thông dụng; hiểu các task liên kết thành đồ thị phụ thuộc.
-- Tạo một ứng dụng Java nhỏ, chạy unit test, tạo JAR, đóng gói bản phân phối và xuất bản artifact vào Maven Local.
-- Nhận biết những lỗi thường gặp khi dùng Gradle trong máy cá nhân và CI/CD.
+- Explain why a Java project needs a build tool and what part Gradle handles in turning source code into a usable product.
+- Distinguish between **compilation**, **testing**, **packaging**, **artifact publishing**, and **application deployment**.
+- Read and run common Gradle tasks; understand how tasks connect into a dependency graph.
+- Create a small Java application, run unit tests, create a JAR, package a distribution, and publish an artifact to Maven Local.
+- Recognize common mistakes when using Gradle on personal machines and in CI/CD.
 
-## 2. Gradle là gì và đứng ở đâu trong quy trình?
+## 2. What Is Gradle and Where Does It Fit in the Pipeline?
 
-**Gradle** là công cụ tự động hóa build. Thay vì yêu cầu lập trình viên tự gọi trình biên dịch, gom thư viện, chạy từng bộ kiểm thử, tạo file phát hành và lặp lại các bước này trên máy chủ CI, Gradle mô tả công việc qua các **task** cùng quan hệ phụ thuộc của chúng và thực thi theo thứ tự phù hợp.
+**Gradle** is a build automation tool. Instead of requiring developers to manually invoke the compiler, gather libraries, run each test suite, create release files, and repeat those steps on a CI server, Gradle describes work through **tasks** along with their dependency relationships and executes them in the proper order.
 
-Gradle **điều phối** những công cụ chuyên trách: Java compiler của JDK biên dịch mã Java; test framework như JUnit cung cấp test; các plugin Gradle định nghĩa task đóng gói và xuất bản. Gradle không thay thế JDK, JUnit hay hạ tầng triển khai.
+Gradle **orchestrates** specialized tools: the JDK's Java compiler compiles Java code; test frameworks such as JUnit provide testing capabilities; Gradle plugins define packaging and publishing tasks. Gradle does not replace the JDK, JUnit, or deployment infrastructure.
 
-Một luồng phổ biến:
+A common flow:
 
 ~~~text
-Mã nguồn + cấu hình build + dependency
+Source code + build config + dependencies
                  |
                  v
-   Gradle xác định task và quan hệ phụ thuộc
+   Gradle determines tasks and dependencies
                  |
                  v
-       Biên dịch mã nguồn chính
+        Compile main source code
                  |
                  v
-    Biên dịch test -> chạy kiểm thử
+     Compile tests -> run tests
                  |
                  v
-       Đóng gói JAR / distribution
+       Package JAR / distribution
                  |
                  v
-       Xuất bản artifact vào repository
+     Publish artifact to repository
                  |
                  v
-       Pipeline triển khai đến môi trường chạy
+    Deployment pipeline to runtime environment
 ~~~
 
-Sơ đồ thể hiện thứ tự nghiệp vụ thường gặp. Trong một lần chạy thực tế, Gradle lập **task graph** dựa trên task được yêu cầu; một số bước có thể được bỏ qua vì không cần thiết, đã cập nhật hoặc lấy được từ cache. Gradle cũng có thể chạy độc lập bước đóng gói hoặc kiểm thử tùy lệnh, nên không phải lúc nào cũng thực hiện toàn bộ sơ đồ.
+The diagram shows a common logical sequence. In an actual run, Gradle constructs a **task graph** based on the requested task; some steps may be skipped because they are unnecessary, already up to date, or retrieved from cache. Gradle can also run packaging or testing independently depending on the command, so it does not always execute the entire diagram.
 
-## 3. Năm chặng: đầu vào, trách nhiệm và kết quả
+## 3. Five Stages: Inputs, Responsibilities, and Outputs
 
-| Chặng | Gradle làm gì? | Kết quả hoặc bằng chứng |
+| Stage | What Does Gradle Do? | Output or Evidence |
 | --- | --- | --- |
-| **1. Chuẩn bị build** | Đọc cấu hình, áp dụng plugin, xác định task và giải quyết các dependency cần thiết. | Task graph, classpath, cấu hình build. |
-| **2. Biên dịch** | Gọi công cụ biên dịch để chuyển mã nguồn thành bytecode và xử lý resource. | File class dưới thư mục build, resource đã xử lý. |
-| **3. Kiểm thử** | Biên dịch test, chuẩn bị test runtime và chạy test bằng cơ chế của plugin/test framework. | Kết quả PASS/FAIL, báo cáo HTML/XML, mã thoát của build. |
-| **4. Đóng gói** | Tập hợp đầu ra thành JAR, ZIP/TAR distribution hoặc định dạng khác theo plugin. | Artifact như JAR và gói phân phối trong build/. |
-| **5. Phát hành** | Đưa artifact và metadata tới kho artifact được cấu hình thông qua publishing plugin/task. | Gói có tọa độ group/artifact/version trong repository. |
+| **1. Build preparation** | Reads configuration, applies plugins, determines tasks, and resolves required dependencies. | Task graph, classpath, build configuration. |
+| **2. Compilation** | Invokes the compiler to turn source code into bytecode and processes resources. | `.class` files under the `build` directory, processed resources. |
+| **3. Testing** | Compiles tests, prepares the test runtime, and runs tests via plugin/test framework mechanisms. | PASS/FAIL results, HTML/XML reports, build exit code. |
+| **4. Packaging** | Assembles outputs into a JAR, ZIP/TAR distribution, or other format per plugin. | Artifacts such as JARs and distribution archives in `build/`. |
+| **5. Publishing** | Pushes artifacts and metadata to a configured artifact repository via publishing plugins/tasks. | Package with `group/artifact/version` coordinates in a repository. |
 
-**Phát hành khác triển khai:** phát hành là làm cho một artifact có phiên bản sẵn sàng để hệ thống khác lấy về; triển khai là cài/chạy artifact trên máy chủ, container hoặc nền tảng đích. Gradle có thể được tích hợp vào pipeline triển khai, nhưng **build** thành công tự nó không đồng nghĩa ứng dụng đã được triển khai.
+**Publishing is different from deploying:** publishing makes a versioned artifact available for other systems to fetch; deploying installs and runs the artifact on a server, container, or target platform. Gradle can be integrated into a deployment pipeline, but a successful **build** alone does not mean the application has been deployed.
 
-## 4. Gradle mô tả công việc bằng plugin, task và dependency
+## 4. Gradle Describes Work via Plugins, Tasks, and Dependencies
 
-### 4.1. Những file bạn sẽ gặp
+### 4.1. Files You Will Encounter
 
-- **settings.gradle**: đặt tên root project, khai báo project con trong multi-project build và một số cấu hình giải quyết plugin/dependency.
-- **build.gradle**: áp dụng plugin, khai báo dependencies, cấu hình Java/toolchain, task và publishing; đây là ví dụ dùng **Groovy DSL**. Dự án cũng có thể chọn **settings.gradle.kts** và **build.gradle.kts** với Kotlin DSL.
-- **gradlew**, **gradlew.bat**, **gradle/wrapper/**: Gradle Wrapper, giúp cả nhóm và CI chạy cùng bản Gradle mà dự án chỉ định.
-- **src/main/java**, **src/main/resources**: mã nguồn và tài nguyên chạy thật.
-- **src/test/java**, **src/test/resources**: mã và tài nguyên kiểm thử.
-- **build/**: thư mục đầu ra được tạo lại từ build; thông thường không commit vào Git.
+- **settings.gradle**: names the root project, declares subprojects in a multi-project build, and configures certain plugin/dependency resolution settings.
+- **build.gradle**: applies plugins, declares dependencies, configures Java/toolchains, tasks, and publishing; this example uses **Groovy DSL**. Projects may also choose **settings.gradle.kts** and **build.gradle.kts** with Kotlin DSL.
+- **gradlew**, **gradlew.bat**, **gradle/wrapper/**: Gradle Wrapper, ensuring the whole team and CI run the same Gradle version specified by the project.
+- **src/main/java**, **src/main/resources**: production source code and resources.
+- **src/test/java**, **src/test/resources**: test code and resources.
+- **build/**: output directory regenerated from builds; normally not committed to Git.
 
-### 4.2. Plugin cung cấp công việc
+### 4.2. Plugins Provide Capabilities
 
-Với dự án Java:
+For Java projects:
 
-- **java** cung cấp cơ chế biên dịch, kiểm thử và tạo JAR.
-- **application** cấu hình điểm vào main, thêm task chạy ứng dụng và đóng gói bản phân phối có script khởi động. Plugin này cũng áp dụng Java plugin.
-- **maven-publish** cho phép công bố artifact và metadata theo định dạng Maven.
+- **java** provides compilation, testing, and JAR creation mechanisms.
+- **application** configures the main entry point, adds a task to run the application, and packages distributions with startup scripts. This plugin also applies the Java plugin.
+- **maven-publish** enables publishing artifacts and metadata in Maven format.
 
-Gradle có ba giai đoạn chính: **initialization** (xác định các project tham gia), **configuration** (thiết lập project/task) và **execution** (chạy các task được chọn). Đây là các giai đoạn của một lần build, **khác** với năm chặng nghiệp vụ ở mục 3.
+Gradle has three main phases: **initialization** (determining participating projects), **configuration** (setting up projects/tasks), and **execution** (running selected tasks). These are the phases of a single build run, **distinct** from the five business stages in section 3.
 
-### 4.3. Task graph và các lệnh thường dùng
+### 4.3. Task Graph and Frequently Used Commands
 
-| Lệnh/task | Ý nghĩa |
+| Command/Task | Meaning |
 | --- | --- |
-| **compileJava** | Biên dịch mã nguồn Java chính. |
-| **compileTestJava** | Biên dịch mã test, phụ thuộc vào đầu ra/cấu hình cần thiết. |
-| **test** | Chạy test; tự yêu cầu những bước biên dịch liên quan. |
-| **jar** | Tạo JAR từ đầu ra của source set chính. |
-| **assemble** | Tập hợp các artifact của dự án; với application plugin thường gồm gói phân phối. |
-| **check** | Chạy những tác vụ kiểm tra được plugin nối vào lifecycle; với Java plugin có test. |
-| **build** | Lifecycle task phụ thuộc vào **assemble** và **check**. |
-| **run** | Chạy main class qua application plugin. |
-| **distZip** / **distTar** | Tạo ZIP/TAR phân phối ứng dụng cùng thư viện runtime và script. |
-| **publishToMavenLocal** | Đưa Maven publication vào kho Maven trên máy hiện tại. |
-| **clean** | Xóa đầu ra build do Gradle tạo, để xây dựng lại từ đầu. |
+| **compileJava** | Compiles main Java source code. |
+| **compileTestJava** | Compiles test code, depending on required outputs/configurations. |
+| **test** | Runs tests; automatically requires relevant compilation steps. |
+| **jar** | Creates a JAR from the main source set outputs. |
+| **assemble** | Assembles the project's artifacts; with the `application` plugin this usually includes distributions. |
+| **check** | Runs verification tasks wired into the lifecycle by plugins; with the Java plugin this includes `test`. |
+| **build** | Lifecycle task depending on **assemble** and **check**. |
+| **run** | Runs the main class via the `application` plugin. |
+| **distZip** / **distTar** | Creates a ZIP/TAR distribution of the application along with runtime libraries and scripts. |
+| **publishToMavenLocal** | Publishes Maven publications to the local Maven repository on the current machine. |
+| **clean** | Deletes build outputs generated by Gradle to rebuild from scratch. |
 
-Ví dụ, yêu cầu **build** khiến Gradle tự xét các bước cần thiết như **compileJava**, **jar**, **compileTestJava**, **test**, **distZip** và các task tổng hợp. Trình tự chính xác phụ thuộc cấu hình, plugin, phiên bản và task graph; không nên hiểu bảng trên như một danh sách luôn chạy tuần tự.
+For example, requesting **build** causes Gradle to evaluate required steps such as **compileJava**, **jar**, **compileTestJava**, **test**, **distZip**, and aggregate tasks. The exact order depends on configuration, plugins, versions, and the task graph; the table above should not be understood as a list that always runs strictly sequentially.
 
-## 5. Ví dụ thực hành: Java 17+, JUnit và Gradle
+## 5. Hands-On Example: Java 17+, JUnit, and Gradle
 
-Ví dụ sau là một dự án **độc lập, có thể chạy được**. Cần cài JDK phù hợp với Gradle được chọn, mạng để tải dependency lần đầu và bản Gradle cài sẵn **một lần** để tạo Wrapper. Những lần sau dùng Wrapper.
+The following example is a **standalone, runnable** project. It requires a JDK compatible with the chosen Gradle version, network access to download dependencies on the first run, and a pre-installed Gradle **once** to generate the Wrapper. Subsequent runs use the Wrapper.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory Structure
 
 ~~~text
 gradle-demo/
@@ -160,15 +160,15 @@ publishing {
 }
 ~~~
 
-Giải thích những phần cần hiểu:
+Explanation of key parts:
 
-1. **plugins** tạo các task và convention tương ứng.
-2. **group** và **version**, kết hợp tên project **gradle-demo**, tạo tọa độ artifact **com.example.learning:gradle-demo:1.0.0**.
-3. **repositories { mavenCentral() }** chỉ vị trí Gradle tìm dependency.
-4. **java.toolchain** yêu cầu trình biên dịch Java 17, giúp xác định JDK dùng biên dịch. Môi trường cần có toolchain phù hợp hoặc đã cấu hình cơ chế cung cấp toolchain.
-5. **testImplementation** thêm JUnit cho test; **testRuntimeOnly** cung cấp launcher khi chạy test; **useJUnitPlatform()** chọn JUnit Platform.
-6. **mainClass** cho task **run** và script chạy trong distribution biết điểm vào.
-7. **MavenPublication** lấy Java component, dùng để tạo artifact và metadata khi publish.
+1. **plugins** creates the corresponding tasks and conventions.
+2. **group** and **version**, combined with project name **gradle-demo**, form the artifact coordinates **com.example.learning:gradle-demo:1.0.0**.
+3. **repositories { mavenCentral() }** specifies where Gradle looks up dependencies.
+4. **java.toolchain** requests a Java 17 compiler, determining the JDK used for compilation. The environment must have a matching toolchain or a configured toolchain provisioning mechanism.
+5. **testImplementation** adds JUnit for tests; **testRuntimeOnly** provides the launcher when running tests; **useJUnitPlatform()** selects JUnit Platform.
+6. **mainClass** tells the **run** task and launch scripts in the distribution where the entry point is.
+7. **MavenPublication** takes the Java component to produce artifacts and metadata when publishing.
 
 **src/main/java/com/example/gradle/GreetingApp.java**
 
@@ -193,7 +193,7 @@ public final class GreetingApp {
 }
 ~~~
 
-Phương thức **greeting** chứa logic có thể kiểm thử riêng. **main** chỉ nhận đối số và in kết quả. **String.isBlank()** và **String.strip()** đều được Java 17 hỗ trợ.
+The **greeting** method holds logic that can be unit tested independently. **main** simply takes arguments and prints the result. Both **String.isBlank()** and **String.strip()** are supported in Java 17.
 
 **src/test/java/com/example/gradle/GreetingAppTest.java**
 
@@ -217,65 +217,65 @@ class GreetingAppTest {
 }
 ~~~
 
-Hai unit test lần lượt kiểm tra nhánh tên hợp lệ và nhánh tên trắng. Test dựa vào JUnit, nhưng **logic nghiệp vụ không phụ thuộc Gradle**; Gradle đảm nhiệm biên dịch, nạp thư viện test và khởi chạy test.
+The two unit tests verify the valid-name branch and the blank-name branch respectively. The tests rely on JUnit, while **the business logic does not depend on Gradle**; Gradle handles compilation, loading test libraries, and launching tests.
 
-### 5.2. Tạo và sử dụng Wrapper
+### 5.2. Creating and Using the Wrapper
 
-Tại thư mục **gradle-demo**, chạy lệnh sau nếu máy có Gradle CLI:
+In the **gradle-demo** directory, run the following command if Gradle CLI is installed on the machine:
 
 ~~~bash
 gradle wrapper
 ~~~
 
-Lệnh tạo **gradlew**, **gradlew.bat** và file trong **gradle/wrapper/**. Commit những file Wrapper cần thiết để các máy khác và CI dùng cùng bản Gradle đã được khai báo trong **gradle-wrapper.properties**. Khi thay đổi bản Gradle, cập nhật Wrapper có chủ đích và kiểm tra khả năng tương thích với JDK/plugin.
+The command creates **gradlew**, **gradlew.bat**, and files in **gradle/wrapper/**. Commit the necessary Wrapper files so other machines and CI use the same Gradle version declared in **gradle-wrapper.properties**. When changing the Gradle version, update the Wrapper intentionally and check compatibility with the JDK and plugins.
 
-Lệnh minh họa trên macOS/Linux dùng **./gradlew**; trên Windows PowerShell dùng **.\gradlew.bat** rồi cùng tên task/đối số. Ví dụ:
+Example commands on macOS/Linux use **./gradlew**; on Windows PowerShell use **.\gradlew.bat** followed by the same task name and arguments. For example:
 
 ~~~powershell
 .\gradlew.bat test
 ~~~
 
-### 5.3. Chạy từng chặng và quan sát đầu ra
+### 5.3. Running Each Stage and Observing Output
 
-**Bước 1 — Xem các task:**
+**Step 1 — Inspect tasks:**
 
 ~~~bash
 ./gradlew tasks
 ./gradlew build --dry-run
 ~~~
 
-**tasks** liệt kê các task có thể gọi; **--dry-run** cho biết các task dự kiến được thực thi mà không chạy phần hành động của task. Dùng để xem quan hệ phụ thuộc trước khi chạy build thật.
+**tasks** lists invokable tasks; **--dry-run** shows which tasks are planned for execution without running their task actions. Use this to inspect dependency relationships before running a real build.
 
-**Bước 2 — Biên dịch và kiểm thử:**
+**Step 2 — Compile and test:**
 
 ~~~bash
 ./gradlew compileJava
 ./gradlew test
 ~~~
 
-Nếu hai test đều đạt, Gradle báo **BUILD SUCCESSFUL**. Kiểm tra báo cáo HTML tại **build/reports/tests/test/index.html** và XML tại **build/test-results/test/**. Nếu một assertion sai, task test thất bại và quy trình build phụ thuộc vào test cũng thất bại.
+If both tests pass, Gradle reports **BUILD SUCCESSFUL**. Inspect the HTML report at **build/reports/tests/test/index.html** and XML files at **build/test-results/test/**. If an assertion fails, the `test` task fails and build workflows depending on `test` also fail.
 
-**Bước 3 — Chạy ứng dụng:**
+**Step 3 — Run the application:**
 
 ~~~bash
 ./gradlew run --args="Linh"
 ~~~
 
-Dòng stdout do ứng dụng in ra là:
+The stdout line printed by the application is:
 
 ~~~text
 Xin chào, Linh!
 ~~~
 
-Gradle còn in các dòng về task và kết quả build; chúng thay đổi theo phiên bản và trạng thái cache, nên không phải là stdout cố định của ứng dụng.
+Gradle also prints lines about tasks and build results; these vary by version and cache state, so they are not fixed application stdout.
 
-**Bước 4 — Build toàn bộ và tìm gói:**
+**Step 4 — Build everything and locate packages:**
 
 ~~~bash
 ./gradlew clean build
 ~~~
 
-Với cấu hình trên, đầu ra đáng chú ý gồm:
+With the configuration above, notable outputs include:
 
 ~~~text
 build/libs/gradle-demo-1.0.0.jar
@@ -284,138 +284,138 @@ build/distributions/gradle-demo-1.0.0.tar
 build/reports/tests/test/index.html
 ~~~
 
-- **JAR** chứa class/resource chính của project. JAR thông thường do Java plugin tạo **không tự động** là executable fat JAR, không tự mang mọi thư viện runtime và không mặc định có manifest Main-Class để chạy bằng **java -jar**.
-- **ZIP/TAR distribution** do application plugin tạo có JAR, thư viện runtime và script khởi động cho Unix/Windows; dùng khi muốn phân phối ứng dụng CLI.
-- **test report** là bằng chứng kiểm thử; chỉ nên phát hành bản build sau khi cổng chất lượng yêu cầu đã qua.
+- **JAR** contains the project's main classes and resources. A standard JAR produced by the Java plugin is **not automatically** an executable fat JAR, does not bundle all runtime libraries, and does not include a `Main-Class` manifest attribute by default to run via **java -jar**.
+- **ZIP/TAR distribution** created by the `application` plugin contains the JAR, runtime libraries, and startup scripts for Unix/Windows; use this when distributing a CLI application.
+- **test report** is test evidence; only release a build after required quality gates have passed.
 
-Để đóng gói distribution riêng hoặc tạo thư mục chạy giải nén sẵn:
+To package the distribution separately or create a pre-extracted runnable directory:
 
 ~~~bash
 ./gradlew distZip
 ./gradlew installDist
 ~~~
 
-Sau **installDist**, có thể chạy script trong **build/install/gradle-demo/bin/**. Việc tạo distribution không đồng nghĩa ứng dụng đã chạy trên production.
+After **installDist**, you can run the script in **build/install/gradle-demo/bin/**. Creating a distribution does not mean the application is already running in production.
 
-**Bước 5 — Xuất bản vào Maven Local:**
+**Step 5 — Publish to Maven Local:**
 
 ~~~bash
 ./gradlew publishToMavenLocal
 ~~~
 
-Gradle tạo Maven publication dựa trên Java component và đưa artifact cùng POM/metadata vào kho Maven cục bộ (thường dưới **~/.m2/repository/com/example/learning/gradle-demo/1.0.0/**). Bước này cho phép dự án khác trên cùng máy dùng artifact như một dependency, nhưng **không xuất bản ra Internet**.
+Gradle creates a Maven publication from the Java component and places the artifact along with its POM/metadata into the local Maven repository (typically under **~/.m2/repository/com/example/learning/gradle-demo/1.0.0/**). This step allows other projects on the same machine to consume the artifact as a dependency, but **does not publish to the Internet**.
 
-Để publish vào Nexus, Artifactory, GitHub Packages hoặc Maven-compatible repository khác, cần khai báo đích trong **publishing.repositories**, thiết lập thông tin xác thực phù hợp và chạy task publish tương ứng. **publish** chỉ gửi tới các repository đã cấu hình; **publishToMavenLocal** là đường riêng. Không đưa token hay mật khẩu vào file build được commit.
+To publish to Nexus, Artifactory, GitHub Packages, or another Maven-compatible repository, declare the target under **publishing.repositories**, set up appropriate credentials, and run the corresponding publish task. **publish** only sends to configured repositories; **publishToMavenLocal** is a separate path. Never place tokens or passwords in committed build files.
 
-## 6. Gradle giải quyết dependency và tối ưu tốc độ như thế nào?
+## 6. How Does Gradle Resolve Dependencies and Optimize Speed?
 
-### 6.1. Dependency và classpath
+### 6.1. Dependencies and Classpaths
 
-Thay vì tải JAR thủ công, Gradle giải quyết **tọa độ phụ thuộc + phiên bản + quan hệ phụ thuộc bắc cầu** từ repository. Các cấu hình thông dụng:
+Instead of downloading JARs manually, Gradle resolves **dependency coordinates + versions + transitive dependencies** from repositories. Common configurations:
 
-- **implementation**: thư viện dùng trong mã chính và thường cần ở runtime; không tự động phơi toàn bộ dependency như API công khai của thư viện.
-- **compileOnly**: có mặt khi biên dịch nhưng không được tự động đưa vào runtime.
-- **runtimeOnly**: chỉ cần lúc chạy.
-- **testImplementation**: dùng để biên dịch và chạy test.
-- **testRuntimeOnly**: chỉ cần ở runtime của test.
+- **implementation**: libraries used in main code and typically needed at runtime; does not automatically expose all dependencies as public API of a library.
+- **compileOnly**: present at compile time but not automatically placed onto the runtime classpath.
+- **runtimeOnly**: needed only at runtime.
+- **testImplementation**: used to compile and run tests.
+- **testRuntimeOnly**: needed only at test runtime.
 
-Gradle xây dựng các classpath tương ứng, không đơn thuần chép mọi JAR vào một thư mục. Có thể kiểm tra dependency đã chọn bằng:
+Gradle builds the corresponding classpaths rather than simply copying all JARs into one directory. You can inspect selected dependencies with:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency junit-jupiter --configuration testRuntimeClasspath
 ~~~
 
-Lệnh thứ hai hữu ích khi xuất hiện xung đột phiên bản hoặc muốn biết vì sao một dependency có mặt.
+The second command is helpful when version conflicts arise or when you want to see why a particular dependency is present.
 
-### 6.2. Incremental build, up-to-date và cache
+### 6.2. Incremental Builds, Up-to-Date Checks, and Caching
 
-Khi đầu vào và đầu ra của task cho thấy không có việc mới cần làm, Gradle có thể đánh dấu task **UP-TO-DATE**. Nếu đã cấu hình build cache và có kết quả phù hợp, Gradle có thể dùng **FROM-CACHE**. Những nhãn này khác với **NO-SOURCE**, tức task không có nguồn để xử lý.
+When a task's inputs and outputs show there is no new work to do, Gradle can mark the task **UP-TO-DATE**. If a build cache is configured and a matching result exists, Gradle can use **FROM-CACHE**. These labels differ from **NO-SOURCE**, which means the task has no source files to process.
 
-Ba loại dữ liệu thường bị nhầm lẫn:
+Three commonly confused caches/checks:
 
-1. **Dependency cache** lưu các thư viện/metadata đã tải để giảm số lần tải từ repository.
-2. **Up-to-date checks** tránh chạy lại task nếu đầu vào/đầu ra vẫn phù hợp.
-3. **Build cache** tái sử dụng đầu ra task đủ điều kiện từ các lần build trước hoặc từ cache dùng chung.
+1. **Dependency cache** stores downloaded libraries and metadata to reduce downloads from repositories.
+2. **Up-to-date checks** avoid rerunning a task if its inputs and outputs remain valid.
+3. **Build cache** reuses eligible task outputs from previous builds or a shared cache.
 
-Tăng tốc không làm biến mất trách nhiệm đảm bảo tính đúng đắn của task. Task custom phải khai báo input/output hợp lý để cơ chế cache hoạt động đáng tin. Dùng phiên bản dependency cố định, Gradle Wrapper, kiểm soát toolchain và cấu hình CI thống nhất sẽ giúp build dễ tái lập hơn; riêng Wrapper chưa bảo đảm build hoàn toàn reproducible.
+Speeding up builds does not remove the responsibility for task correctness. Custom tasks must properly declare inputs and outputs for caching mechanisms to work reliably. Using pinned dependency versions, the Gradle Wrapper, controlled toolchains, and consistent CI configuration helps make builds more reproducible; the Wrapper alone does not guarantee fully reproducible builds.
 
-## 7. Từ máy lập trình viên đến CI/CD và phát hành
+## 7. From Developer Machine to CI/CD and Release
 
-Một pipeline phổ biến có các cổng:
+A common pipeline has these gates:
 
 ~~~text
 Checkout source
     |
     v
-Cài/khởi tạo JDK phù hợp + chạy Gradle Wrapper
+Install/provision matching JDK + run Gradle Wrapper
     |
     v
 ./gradlew clean build
     |
-    +--> Biên dịch thành công?
-    +--> Unit/integration test và các quality check bắt buộc đạt?
+    +--> Compilation succeeded?
+    +--> Required unit/integration tests and quality checks passed?
     |
     v
-Lưu artifact + báo cáo test của build đã đạt
+Store artifacts + test reports of the passing build
     |
     v
-Gắn phiên bản / phê duyệt phát hành
+Assign version / release approval
     |
     v
-Publish artifact tới repository bằng quyền CI được cấp
+Publish artifact to repository using CI-granted credentials
     |
     v
-Pipeline triển khai lấy đúng artifact đã phát hành
+Deployment pipeline fetches the exact published artifact
     |
     v
-Smoke test / theo dõi / rollback nếu cần
+Smoke test / monitor / rollback if needed
 ~~~
 
-**Gradle xử lý phần build và publishing được cấu hình**. GitHub Actions, GitLab CI, Jenkins hay một hệ thống tương tự quyết định **khi nào** chạy các lệnh, cất giữ artifact, cấp credential, chặn phát hành khi kiểm thử không đạt và điều phối triển khai.
+**Gradle handles the configured build and publishing parts.** GitHub Actions, GitLab CI, Jenkins, or a similar system decides **when** to run commands, stores artifacts, provides credentials, blocks releases when tests fail, and orchestrates deployment.
 
-Các nguyên tắc thực hành:
+Practical principles:
 
-- Chạy bằng **Wrapper** trong local lẫn CI để hạn chế khác biệt phiên bản Gradle.
-- Dùng cùng target JDK/toolchain và phiên bản dependency đã quản lý.
-- Chọn rõ quality gate: **test** chỉ chạy test; **build** đi qua **assemble** và **check** trong lifecycle thông thường. Các quality plugin có thể nối thêm lint, static analysis hoặc integration test.
-- Đặt version artifact có ý nghĩa, gắn commit/tag nguồn và lưu báo cáo build; nếu có thể, publish **một artifact đã kiểm thử** qua các môi trường thay vì build lại tùy ý ở mỗi môi trường.
-- Cấp quyền publish/deploy trong CI qua secret manager hoặc biến môi trường an toàn; không commit credential.
-- Tách **build thành công**, **publish thành công** và **deploy thành công** thành ba trạng thái có thể quan sát riêng. Các bước sau có thể thất bại dù bước trước đã đạt.
+- Run via the **Wrapper** locally and in CI to minimize Gradle version differences.
+- Use the same target JDK/toolchain and managed dependency versions.
+- Choose clear quality gates: **test** only runs tests; **build** goes through **assemble** and **check** in the standard lifecycle. Quality plugins can attach linting, static analysis, or integration tests.
+- Assign meaningful artifact versions, tie them to source commits/tags, and archive build reports; when possible, promote **a single tested artifact** across environments rather than rebuilding arbitrarily per environment.
+- Grant publish/deploy permissions in CI through a secret manager or secure environment variables; never commit credentials.
+- Separate **build succeeded**, **publish succeeded**, and **deploy succeeded** into three separately observable states. Later steps can fail even when earlier steps succeeded.
 
-## 8. Các nhầm lẫn và lỗi thường gặp
+## 8. Common Misconceptions and Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | How to Handle |
 | --- | --- | --- |
-| **Task 'test' not found** | Chưa áp dụng plugin cung cấp test, đang ở nhầm project hoặc dùng sai tên task. | Kiểm tra **plugins**, chạy **./gradlew tasks --all** và xác định đúng project. |
-| **No matching toolchains found** | Không có JDK đáp ứng yêu cầu toolchain, hoặc chưa cấu hình tải JDK tự động. | Cài JDK phù hợp, kiểm tra **java -version** và cấu hình toolchain. |
-| **Could not resolve dependency** | Sai tọa độ, thiếu repository, mất mạng, vấn đề proxy hoặc credential. | Kiểm tra **repositories**, GAV/version, kết nối mạng và quyền truy cập repository. |
-| **Test thất bại dù compileJava thành công** | Compile chỉ kiểm tra cú pháp/kiểu; assertion hoặc setup test có lỗi. | Đọc test report và stack trace; sửa nguyên nhân rồi chạy lại **test**. |
-| **java -jar báo thiếu Main-Class hoặc ClassNotFoundException** | JAR thường không có manifest khởi động hoặc thiếu dependency runtime. | Chạy bằng **run** hoặc bản **application distribution**; chỉ dùng executable/fat JAR khi đã cấu hình đúng. |
-| **Chạy build lần hai thấy UP-TO-DATE** | Không có thay đổi liên quan tới đầu vào/đầu ra của task. | Đây thường là tối ưu hợp lệ; dùng **clean build** khi cần xây lại có chủ đích. |
-| **publish không đưa artifact lên server** | Chưa cấu hình publishing repository, publication hoặc credential. | Kiểm tra **publishing.publications**, **publishing.repositories** và task publish cụ thể. |
-| **Chạy được local nhưng hỏng trên CI** | Khác Gradle/JDK, biến môi trường, hệ điều hành, repository hoặc cấu hình test. | Dùng Wrapper, pin toolchain, kiểm tra log và quy trình CI có thể tái lập. |
+| **Task 'test' not found** | No plugin providing `test` was applied, running in the wrong project, or wrong task name. | Check **plugins**, run **./gradlew tasks --all**, and target the right project. |
+| **No matching toolchains found** | No JDK satisfies the toolchain requirement, or automatic JDK download is not configured. | Install a matching JDK, check **java -version**, and verify toolchain configuration. |
+| **Could not resolve dependency** | Wrong coordinates, missing repository, no network, proxy issues, or credential problems. | Check **repositories**, GAV/version, network connectivity, and repository access permissions. |
+| **Tests fail even though compileJava succeeded** | Compilation only checks syntax/types; assertions or test setup have bugs. | Read the test report and stack trace; fix the root cause and rerun **test**. |
+| **java -jar reports missing Main-Class or ClassNotFoundException** | A standard JAR lacks a startup manifest or runtime dependencies. | Run via **run** or the **application distribution**; only use an executable/fat JAR when configured properly. |
+| **Second build run shows UP-TO-DATE** | No changes affected the task's inputs or outputs. | This is usually a valid optimization; use **clean build** when intentionally rebuilding. |
+| **publish does not upload artifact to server** | Publishing repository, publication, or credentials are not configured. | Check **publishing.publications**, **publishing.repositories**, and the specific publish task. |
+| **Works locally but breaks on CI** | Different Gradle/JDK, environment variables, OS, repositories, or test setup. | Use the Wrapper, pin the toolchain, inspect logs, and keep CI workflows reproducible. |
 
-**Lưu ý về lệnh clean:** không cần chạy **clean** trước mọi build. Việc xóa đầu ra build làm mất lợi ích của up-to-date checks cho những đầu ra đó; dùng khi cần xác minh khả năng xây dựng lại hoặc xử lý vấn đề đầu ra cũ.
+**Note on `clean`:** you do not need to run **clean** before every build. Deleting build outputs forfeits the benefit of up-to-date checks for those outputs; use it when verifying a clean rebuild or troubleshooting stale outputs.
 
-## 9. Tự kiểm tra kiến thức
+## 9. Knowledge Self-Check
 
-1. Vì sao **./gradlew build** có thể chạy **test** dù người dùng không gọi trực tiếp task test?
-2. Sự khác nhau giữa file **build/libs/gradle-demo-1.0.0.jar** và **build/distributions/gradle-demo-1.0.0.zip** là gì?
-3. Nếu **compileJava** thành công nhưng unit test thất bại, pipeline có nên publish bản release đó không? Vì sao?
-4. **publishToMavenLocal** có làm cho artifact xuất hiện trên Maven Central hoặc server production không?
-5. Những yếu tố nào ngoài Gradle Wrapper cần được kiểm soát để build nhất quán trên máy cá nhân và CI?
+1. Why can **./gradlew build** run **test** even though the user did not invoke the `test` task directly?
+2. What is the difference between **build/libs/gradle-demo-1.0.0.jar** and **build/distributions/gradle-demo-1.0.0.zip**?
+3. If **compileJava** succeeds but unit tests fail, should the pipeline publish that release? Why?
+4. Does **publishToMavenLocal** make the artifact appear on Maven Central or a production server?
+5. What factors besides the Gradle Wrapper need to be controlled for consistent builds between personal machines and CI?
 
-**Đáp án gợi ý:** (1) task **build** phụ thuộc **check**, còn Java plugin nối **test** vào **check**; (2) JAR chính khác distribution có thư viện runtime và script; (3) không, khi test là quality gate bắt buộc; (4) không, chỉ vào Maven Local; (5) ít nhất là JDK/toolchain, dependency/repository, môi trường, cấu hình và input build.
+**Suggested answers:** (1) the **build** task depends on **check**, and the Java plugin wires **test** into **check**; (2) the main JAR differs from the distribution, which includes runtime libraries and launch scripts; (3) no, when tests are a mandatory quality gate; (4) no, it only publishes to Maven Local; (5) at least JDK/toolchain, dependencies/repositories, environment, configuration, and build inputs.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Gradle là **bộ điều phối chuỗi build**: nhận source và cấu hình, chọn và sắp xếp task, giải quyết dependency, dùng JDK để biên dịch, dùng test framework để kiểm thử, tạo artifact qua plugin rồi publish khi được yêu cầu. Hiểu ranh giới giữa **compile → test → package → publish → deploy** giúp bạn đọc log đúng, chọn lệnh phù hợp, đặt quality gate trong CI/CD và không nhầm một build thành công với một bản phát hành hoặc triển khai thành công.
+Gradle is a **build pipeline orchestrator**: it takes source code and configuration, selects and orders tasks, resolves dependencies, uses the JDK to compile, uses a test framework to test, creates artifacts via plugins, and publishes when requested. Understanding the boundaries between **compile → test → package → publish → deploy** helps you read logs accurately, pick the right commands, set quality gates in CI/CD, and avoid confusing a successful build with a successful release or deployment.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Gradle — Task Basics](https://docs.gradle.org/current/userguide/task_basics.html)
-- [Gradle — Base Plugin và lifecycle tasks](https://docs.gradle.org/current/userguide/base_plugin.html)
+- [Gradle — Base Plugin and lifecycle tasks](https://docs.gradle.org/current/userguide/base_plugin.html)
 - [Gradle — Java/JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html)
 - [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html)
 - [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html)

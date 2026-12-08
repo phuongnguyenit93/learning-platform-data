@@ -1,77 +1,77 @@
-# Lịch sử quyền sở hữu đối tượng (Ownership history)
+# Ownership history
 
-Một cột owner hiện tại giúp xác định ai đang sở hữu đối tượng, nhưng không đủ để giải thích đối tượng đã đi qua những ai hoặc vì sao một hành động trước đây được chấp nhận.
+A current owner column identifies who currently owns an object, yet it is insufficient to explain whom the object has passed through or why a past action was permitted.
 
-Ví dụ, A lập đơn mua hàng rồi chuyển cho B. Sau đó B chuyển tiếp cho C. Nếu hệ thống chỉ còn `ownerId=C`, việc điều tra hành động của A và B sẽ thiếu ngữ cảnh. Nếu hệ thống lại cho bất kỳ người từng sở hữu được sửa đơn, lịch sử trở thành một đường cấp quyền ngoài ý muốn.
+For example, A creates a purchase order and transfers it to B. Later, B transfers it onward to C. If the system retains only `ownerId=C`, investigating A's and B's actions lacks context. Conversely, if the system lets anyone who ever owned the order edit it, history becomes an unintended privilege path.
 
-Bài học thuộc chương **Object Ownership** trong bảo mật logic nghiệp vụ. Trọng tâm là ghi nhận, bảo vệ và sử dụng lịch sử ownership để giải thích thay đổi mà vẫn giữ đúng quyền hiện tại, tenant, state machine, phê duyệt và transaction.
+This lesson belongs to the **Object Ownership** chapter in business logic security. The focus is on recording, protecting, and using ownership history to explain changes while keeping current permissions, tenants, state machines, approvals, and transactions accurate.
 
-## 1. Phân biệt ownership hiện tại, lịch sử và nguồn gốc
+## 1. Distinguishing current ownership, history, and provenance
 
-| Dữ kiện | Câu hỏi nó trả lời |
+| Fact | Question it answers |
 |---|---|
-| Chủ sở hữu hiện tại | Ai đang sở hữu đối tượng theo nguồn có thẩm quyền? |
-| Lịch sử ownership | Quan hệ sở hữu đã thay đổi từ ai sang ai và theo căn cứ nào? |
-| Người tạo hoặc người lập | Ai thực sự tạo bản ghi hoặc chuẩn bị nội dung? |
-| Người được giao xử lý | Ai đang nhận một công việc cụ thể? |
-| Lịch sử quyết định | Ai đã gửi, duyệt, từ chối hoặc thực thi trên nội dung nào? |
+| Current owner | Who currently owns the object according to the authoritative source? |
+| Ownership history | How did ownership change from whom to whom, and on what basis? |
+| Creator or maker | Who actually created the record or prepared its content? |
+| Assignee | Who is currently assigned to a specific task? |
+| Decision history | Who submitted, approved, rejected, or executed on which content? |
 
-Các quan hệ có thể trùng nhưng không đồng nhất. Chuyển owner không được tự viết lại người tạo hoặc làm mất việc một người đã lập nội dung.
+These relationships can overlap without being identical. Transferring ownership must not automatically rewrite the creator or erase the fact that someone prepared the content.
 
-### 1.1. Ví dụ ba lần sở hữu
+### 1.1. Three-owner example
 
 ```text
-Giai đoạn 1: A sở hữu đơn, ownershipEpoch = 1
-Giai đoạn 2: B sở hữu đơn, ownershipEpoch = 2
-Giai đoạn 3: C sở hữu đơn, ownershipEpoch = 3
+Phase 1: A owns the order, ownershipEpoch = 1
+Phase 2: B owns the order, ownershipEpoch = 2
+Phase 3: C owns the order, ownershipEpoch = 3
 
-createdBy vẫn là A
+createdBy remains A
 ```
 
-A từng sở hữu không tự tạo quyền hiện tại. B từng được phép sửa cũng không chứng minh mọi thay đổi sau này của B hợp lệ.
+Having owned the order in the past does not grant A current permissions. Having been allowed to edit in the past also does not prove B's subsequent changes are valid.
 
-Khi xét một hành động quá khứ, cần nhìn ownership tại mốc liên quan cùng quyền, trạng thái, nội dung và chính sách đã được dùng. Lịch sử ownership là một nguồn dữ kiện, không phải toàn bộ quyết định phân quyền.
+When evaluating a past action, examine ownership at the relevant point in time alongside the permissions, state, content, and policy in effect then. Ownership history is one factual input, not the entire authorization decision.
 
-### 1.2. Giữ dấu vết phân tách nhiệm vụ
+### 1.2. Preserving separation-of-duties trails
 
-Nếu policy cấm người lập tự duyệt, chuyển owner từ A sang B không làm A trở thành người độc lập với nội dung do A lập.
+If policy prohibits the maker from self-approving, transferring ownership from A to B does not make A independent of content A prepared.
 
-Tương tự, chuyển lại cho A không xóa các hành động A đã làm trước đó. Các quy tắc liên quan cần dùng đúng chủ thể và lịch sử hành động, thay vì chỉ nhìn owner mới nhất.
+Similarly, transferring back to A does not erase A's earlier actions. Relevant rules must rely on exact principals and action history rather than looking only at the latest owner.
 
-Không coi việc thay owner như một cách đặt lại mọi phê duyệt, trách nhiệm hoặc quan hệ xung đột mà không có chính sách rõ.
+Never treat an owner change as a way to reset approvals, accountability, or conflict relationships without explicit policy.
 
-## 2. Các bất biến của lịch sử ownership
+## 2. Invariants of ownership history
 
-Một thiết kế cần bảo vệ:
+A design must protect:
 
-1. Mỗi thay đổi owner được chấp nhận có một bản ghi liên kết với đúng tenant và đối tượng.
-2. Owner trước của lần chuyển phải khớp trạng thái được bảo vệ tại lúc chuyển.
-3. Owner sau phải là chủ thể được phép nhận theo chính sách.
-4. Thứ tự thay đổi có thể xác định trong phạm vi đối tượng.
-5. Trạng thái owner hiện tại và bản ghi chuyển tương ứng được lưu nhất quán.
-6. Một lần chuyển không xóa hoặc viết lại những quan hệ đã xảy ra.
-7. Retry không tạo thêm một lần chuyển nghiệp vụ.
-8. Lịch sử không tự cấp quyền hiện tại cho người từng sở hữu.
-9. Người đọc, xuất hoặc sửa chữa lịch sử cần đúng thẩm quyền.
-10. Dữ liệu không biết không được tự điền thành một lịch sử có vẻ đầy đủ.
+1. Every accepted owner change has a record linked to the exact tenant and object.
+2. The prior owner of a transfer matches the protected state at transfer time.
+3. The new owner is a principal permitted to receive under policy.
+4. Change ordering is deterministic within the object's scope.
+5. Current owner state and the corresponding transfer record are saved consistently.
+6. A transfer never deletes or rewrites relationships that already occurred.
+7. Retries never create an additional business transfer.
+8. History never automatically grants current permissions to past owners.
+9. Readers, exporters, or editors repairing history require proper authority.
+10. Unknown data is never fabricated into a seemingly complete history.
 
-Với mô hình một owner tại một thời điểm, cần tránh hai owner cùng có hiệu lực cho cùng phạm vi. Nếu nghiệp vụ thật sự hỗ trợ nhiều owner, phải mô hình hóa tập quan hệ và quy tắc quyền tương ứng, không diễn giải đó là hai lần chuyển đơn lẻ mâu thuẫn.
+In a single-owner-at-a-time model, avoid having two owners active simultaneously for the same scope. If the business genuinely supports multiple concurrent owners, model the relationship set and corresponding permission rules rather than interpreting it as two conflicting single-owner transfers.
 
-### 2.1. Scope của ownership cần có kiểu
+### 2.1. Ownership scope must be typed
 
-Một quan hệ có thể gắn với:
+A relationship can be scoped by:
 
 ```text
 tenant + objectType + objectId + ownershipKind
 ```
 
-Ví dụ, chủ sở hữu nghiệp vụ và đơn vị chịu chi phí có thể là hai quan hệ khác nhau. Chuyển đơn vị chịu chi phí không mặc nhiên là chuyển mọi quyền sở hữu.
+For example, the business owner and the cost-center owner may be two separate relationships. Transferring the cost-center owner does not implicitly transfer all ownership rights.
 
-Owner cũng có thể là người hoặc nhóm. Nên lưu loại chủ thể cùng định danh theo nguồn có thẩm quyền, không trộn ID nhóm với ID người trong một chuỗi không rõ nghĩa.
+An owner may also be a person or a group. Store the principal kind alongside the identifier from an authoritative source instead of mixing group IDs and user IDs in an ambiguous string.
 
-## 3. Mô hình dữ liệu: trạng thái hiện tại và sự kiện chuyển
+## 3. Data model: current state and transfer events
 
-Một lựa chọn là giữ trạng thái hiện tại trên đối tượng và ghi sự kiện thay đổi trong cùng transaction.
+One option is keeping current state on the object and writing change events within the same transaction.
 
 ```text
 BusinessObject:
@@ -86,7 +86,7 @@ BusinessObject:
     createdBy
 ```
 
-Một sự kiện chuyển có thể gồm:
+A transfer event may include:
 
 ```text
 OwnershipChanged:
@@ -103,104 +103,104 @@ OwnershipChanged:
     toEpoch
     transferId
     actorId
-    representedSubjectId nếu có
+    representedSubjectId if applicable
     authorityContextRef
-    reasonCode hoặc tham chiếu lý do
-    effectiveAt theo quy ước
+    reasonCode or reason reference
+    effectiveAt per convention
     recordedAt
     policyVersion
     contentRevisionAtTransfer
 ```
 
-Không phải hệ thống nào cũng cần đúng schema này. Điều quan trọng là giữ được nguồn, thứ tự và mối liên hệ với quyết định chuyển.
+Not every system needs this exact schema. What matters is preserving provenance, ordering, and linkage to the transfer decision.
 
-### 3.1. Mỗi loại version có mục đích riêng
+### 3.1. Each version type has a distinct purpose
 
-| Giá trị | Mục đích |
+| Value | Purpose |
 |---|---|
-| rowVersion | Phát hiện lần ghi cạnh tranh trên đối tượng |
-| contentRevision | Nhận diện nội dung được xét duyệt hoặc thực thi |
-| ownershipEpoch | Phân biệt các thế hệ ownership, kể cả khi quay lại cùng owner |
-| policyVersion | Nhận diện quy tắc dùng cho một quyết định |
-| eventId | Nhận diện một sự kiện để truyền và khử trùng lặp |
+| rowVersion | Detects concurrent writes on the object |
+| contentRevision | Identifies content being reviewed or executed |
+| ownershipEpoch | Distinguishes ownership generations, even when returning to the same owner |
+| policyVersion | Identifies the rules applied to a decision |
+| eventId | Identifies an event for delivery and deduplication |
 
-Sửa mô tả có thể tăng rowVersion mà không đổi owner. Chuyển owner có thể tăng ownershipEpoch mà không đổi giá trị nội dung được duyệt, nếu chính sách cho phép.
+Editing a description can increment `rowVersion` without changing the owner. Transferring ownership can increment `ownershipEpoch` without changing the approved content value, if policy permits.
 
-Tuy nhiên, nếu owner ảnh hưởng kế hoạch hoặc thẩm quyền phê duyệt, việc chuyển phải xử lý các ảnh hưởng đó theo quy trình; các cột version riêng không tự làm bất biến đúng.
+However, if the owner affects plans or approval authority, the transfer must handle those impacts per workflow; separate version columns alone do not keep invariants intact.
 
-### 3.2. Khoảng sở hữu để truy vấn
+### 3.2. Ownership intervals for querying
 
-Từ nguồn sự kiện có thứ tự, có thể dựng các khoảng:
+From an ordered event stream, intervals can be derived:
 
-| Khoảng hiệu lực | Owner | Epoch |
+| Effective interval | Owner | Epoch |
 |---|---|---|
 | [t0, t1) | A | 1 |
 | [t1, t2) | B | 2 |
-| [t2, chưa có mốc kết thúc) | C | 3 |
+| [t2, open-ended) | C | 3 |
 
-Quy ước nửa mở giúp tại đúng t1 không đồng thời tính cả A và B là owner của quan hệ đơn.
+The half-open convention prevents counting both A and B as owners of a single-owner relationship at exact boundary `t1`.
 
-Nếu dùng bảng khoảng làm projection, việc đóng khoảng trước có thể là một cập nhật projection có kiểm soát. Điều đó khác với sửa tùy ý sự kiện nguồn đã ghi nhận. Cần phân biệt rõ nguồn lịch sử với biểu diễn dẫn xuất.
+If an interval table is used as a projection, closing the previous interval can be a controlled projection update. That differs from arbitrarily altering recorded source events. Clearly separate the historical source from derived representations.
 
-Khoảng trống, chồng lấn hoặc thiếu mốc khởi tạo phải được xử lý theo mô hình. Không tự chọn “owner gần nhất” khi dữ liệu không đủ chứng minh.
+Gaps, overlaps, or missing initialization boundaries must be handled per model. Never arbitrarily pick the "nearest owner" when data is insufficient to prove it.
 
-## 4. Thời gian hiệu lực và thời gian ghi nhận
+## 4. Effective time and recorded time
 
-Có hai câu hỏi khác nhau:
+There are two distinct questions:
 
 ```text
-Ai được mô hình xác định là owner tại thời điểm T?
+Who does the model define as owner at time T?
 
-Tại thời điểm K, hệ thống đã ghi nhận thông tin gì
-về owner ở thời điểm T?
+At time K, what had the system recorded
+regarding the owner at time T?
 ```
 
-Thời gian hiệu lực biểu thị quan hệ có ý nghĩa từ mốc nào. Thời gian ghi nhận cho biết thông tin được hệ thống tiếp nhận hoặc lưu lúc nào. Hai mốc có thể khác trong nhập liệu, sửa sai hoặc tích hợp đến muộn.
+Effective time indicates from when the relationship holds business meaning. Recorded time indicates when the system received or persisted the information. The two timestamps can differ during manual entry, corrections, or late-arriving integrations.
 
-### 4.1. Thứ tự transaction quan trọng hơn timestamp tùy ý
+### 4.1. Transaction order matters more than arbitrary timestamps
 
-Hai event có thể cùng timestamp theo độ phân giải lưu trữ hoặc được các node đóng dấu khác nhau. Nên dùng ownershipEpoch hoặc nguồn thứ tự có thẩm quyền để xác định diễn tiến của một đối tượng.
+Two events can share the same timestamp at storage resolution or carry clocks stamped by different nodes. Use `ownershipEpoch` or an authoritative ordering source to establish an object's progression.
 
-Một timestamp do ứng dụng lấy trước commit không tự chứng minh owner mới đã có thể được sử dụng tại mọi thời điểm trước khi commit. Nếu cần kết luận chính xác tới một mốc thời gian, cơ chế ghi và truy vấn phải cung cấp ngữ nghĩa đủ chặt.
+An application timestamp captured before commit does not by itself prove the new owner was usable at all times prior to commit. If exact point-in-time conclusions are required, write and query mechanisms must provide sufficiently strict semantics.
 
-Khi điều tra sát biên chuyển, cần liên kết hành động với epoch, version và mốc quyết định của transaction. Không kết luận vi phạm chỉ bằng cách so hai chuỗi giờ có độ chính xác hoặc nguồn khác nhau.
+When investigating near a transfer boundary, correlate actions with epoch, version, and transaction decision timestamps. Never conclude a violation solely by comparing two timestamp strings with different precisions or clock sources.
 
-### 4.2. Đề nghị chuyển trong tương lai chưa phải lịch sử đã chuyển
+### 4.2. A future transfer proposal is not completed history
 
-Một đề nghị được ghi lúc 09:00, dự kiến chuyển lúc 12:00 không tự chứng minh việc chuyển đã xảy ra.
+A proposal recorded at 09:00 scheduled to transfer at 12:00 does not prove the transfer occurred.
 
-Trong mô hình chuyển tức thời của bài, chỉ khi giao dịch chuyển được chấp nhận và commit thì trạng thái hiện tại mới đổi. Nếu tác vụ dự kiến chạy muộn, cần giữ mốc dự kiến riêng và ghi đúng mốc thực thi theo quy ước.
+In this lesson's immediate-transfer model, current state changes only when the transfer transaction is accepted and commits. If a scheduled task runs late, keep the scheduled time separate and record the actual execution time per convention.
 
-Nếu nghiệp vụ yêu cầu ownership tự có hiệu lực đúng một mốc lịch dù job chưa chạy, cần một mô hình thời gian có thể thực thi điều đó nhất quán ở mọi đường đọc và ghi. Không kết hợp một bảng hiện tại chưa đổi với một lịch sử nói đã đổi mà không có nguồn thẩm quyền rõ.
+If business rules require ownership to take effect at an exact calendar timestamp even if a job has not run, a temporal model capable of enforcing that consistently across all read and write paths is needed. Never combine an unchanged current-owner table with a history claiming it already changed without a clear authoritative source.
 
-### 4.3. Sửa thông tin quá khứ không tự cấp quyền hồi tố
+### 4.3. Retroactive corrections do not grant retroactive permissions
 
-Một chỉnh sửa nói rằng B đáng lẽ phải được ghi là owner từ hôm trước không chứng minh B đã có quyền trên hệ thống tại mọi thao tác hôm trước.
+A correction stating B should have been recorded as owner since yesterday does not prove B held system permissions during yesterday's operations.
 
-Cần giữ được thông tin trước chỉnh sửa, căn cứ, người sửa và cách hiểu lịch sử sau sửa. Đánh giá một quyết định quá khứ còn phụ thuộc những dữ kiện mà hệ thống thực sự dùng tại mốc quyết định đó.
+Preserve pre-correction values, justification, the correcting actor, and how history is interpreted post-correction. Evaluating a past decision also depends on the facts the system actually used at that decision moment.
 
-Không viết lại effectiveAt để hợp thức hóa một hành động đã bị chặn hoặc một lần duyệt sai thẩm quyền.
+Never rewrite `effectiveAt` to legitimize a previously blocked action or an unauthorized approval.
 
-## 5. Ghi thay đổi owner và lịch sử trong cùng transaction
+## 5. Writing owner changes and history in the same transaction
 
-Trong ví dụ đơn mua hàng, hành động chuyển chỉ được chấp nhận khi trạng thái cho phép, người gọi có quyền chuyển và người nhận đủ điều kiện trong tenant.
+In the purchase order example, a transfer is accepted only when state permits, the caller has transfer authority, and the recipient is eligible in the tenant.
 
-Luồng điển hình:
+Typical flow:
 
-1. Xác thực người gọi và tenant.
-2. Tải đối tượng theo đúng phạm vi, áp dụng kiểm soát cạnh tranh.
-3. Nhận diện retry theo hợp đồng và kiểm tra quyền đọc biên nhận nếu trả kết quả cũ.
-4. Với lệnh mới, kiểm tra quyền chuyển, trạng thái, version và epoch.
-5. Xác minh người nhận cùng các quyết định hoặc chấp nhận bắt buộc.
-6. Chụp owner trước, thực hiện thay đổi và tạo sự kiện từ dữ liệu máy chủ.
-7. Lưu đối tượng, sự kiện, kết quả lệnh và outbox trong cùng transaction cục bộ.
-8. Commit rồi mới công bố thành công.
+1. Authenticate caller and tenant.
+2. Load the object within scope, applying concurrency control.
+3. Recognize retries per contract and check receipt-read permission if returning a saved outcome.
+4. For a new command, check transfer permission, state, version, and epoch.
+5. Verify the recipient along with mandatory decisions or acceptances.
+6. Capture the prior owner, apply the change, and build the event from server data.
+7. Persist the object, event, command outcome, and outbox in the same local transaction.
+8. Commit before reporting success.
 
-Nếu ghi lịch sử thất bại, không được để owner đã đổi mà không có dấu vết theo hợp đồng. Nếu cập nhật owner thất bại, không được giữ một sự kiện báo đã chuyển thành công.
+If writing history fails, the owner must never remain changed without the contracted trail. If updating the owner fails, never retain an event claiming the transfer succeeded.
 
-### 5.1. Ví dụ Java
+### 5.1. Java example
 
-Đoạn mã là mã giả theo cú pháp Java. Các cổng transaction, phân quyền, lịch sử và idempotency cần triển khai theo hợp đồng thực tế.
+This snippet is Java-syntax pseudocode. Transaction, authorization, history, and idempotency ports must be implemented per actual contracts.
 
 ```java
 TransferReceipt transferOwnership(
@@ -273,31 +273,31 @@ TransferReceipt transferOwnership(
 }
 ```
 
-Các hợp đồng cần có:
+Required contracts:
 
-- `actor` từ ngữ cảnh xác thực và ánh xạ danh tính đáng tin cậy, không từ các trường tự khai.
-- Phân quyền mới dựa trên owner hiện tại và quyền chuyển cụ thể; không tự cho phép chỉ vì caller từng xuất hiện trong lịch sử.
-- `resolveEligiblePerson` kiểm tra người nhận theo tenant và chính sách, không chấp nhận một ID toàn cục chưa xác minh.
-- `transferIntentId`, nếu được yêu cầu, phải trỏ tới đề nghị và chấp nhận đúng đối tượng, owner nguồn, người nhận, epoch và phạm vi. Sự tồn tại của một đề nghị bất kỳ không đủ.
-- Snapshot trước là bất biến. Nó không giữ tham chiếu mutable có thể bị đổi cùng entity.
-- `saveOwnershipIfUnchanged` bảo vệ tenant, owner trước, epoch, version và trạng thái liên quan.
-- Đối tượng, sự kiện, outbox và command log dùng cùng transaction minh họa; kết quả chỉ trả sau commit.
-- Sự kiện được dựng từ thay đổi thực tế, gồm owner trước và sau, chủ thể thực hiện, căn cứ và phiên bản. Lý do người dùng nhập được lưu như lời giải thích, không như bằng chứng thẩm quyền.
-- Nguồn membership, chính sách hoặc người nhận bên ngoài cần cơ chế hiệu lực và nhất quán tương ứng. Khóa riêng đối tượng không tự khóa mọi nguồn đó.
+- `actor` comes from authenticated context and trusted identity mapping, not self-asserted fields.
+- Authorization checks the current owner and specific transfer permission; never allow solely because the caller appears in history.
+- `resolveEligiblePerson` verifies the recipient against the tenant and policy rather than accepting an unverified global ID.
+- `transferIntentId`, if required, must point to a proposal and acceptance for the exact object, source owner, recipient, epoch, and scope. The existence of just any proposal is insufficient.
+- The before-snapshot is immutable. It must not hold mutable references that change alongside the entity.
+- `saveOwnershipIfUnchanged` guards tenant, prior owner, epoch, version, and relevant state.
+- Object, event, outbox, and command log share the illustrative transaction; outcomes return only after commit.
+- The event is built from the actual change, including before/after owners, acting principal, basis, and versions. User-entered reasons are stored as explanation, not proof of authority.
+- External membership, policy, or recipient sources require corresponding validity and consistency mechanisms. Locking the object alone does not lock all those sources.
 
-Mã giả quy định chuyển sang cùng owner bằng một lệnh mới là không có thay đổi hợp lệ để ghi. Retry đúng lệnh đã hoàn tất được xử lý trước nhánh đó.
+The pseudocode defines transferring to the same owner via a new command as having no valid change to record. Retrying the exact completed command is handled prior to that branch.
 
-### 5.2. Biên nhận retry không mở quyền với toàn đối tượng
+### 5.2. Retry receipts do not grant access to the entire object
 
-A có thể mất ownership sau khi chuyển thành công cho B. Nếu A mất phản hồi, quyền xem biên nhận của chính lệnh chuyển cần được định nghĩa riêng.
+A may lose ownership after a successful transfer to B. If A loses the response, permission to read the receipt of that transfer command must be defined separately.
 
-Trong ví dụ, policy có thể cho người gửi đọc một biên nhận giới hạn với transferId và epoch kết quả. Điều đó không cho A tiếp tục đọc nội dung đơn hoặc các lần chuyển về sau.
+In this example, policy may let the sender read a limited receipt containing `transferId` and the resulting epoch. That does not allow A to continue reading order contents or subsequent transfers.
 
-Nếu tổ chức không cấp quyền đọc biên nhận trong một trường hợp, replay cũng phải tuân thủ chính sách đó. Idempotency key không tự trở thành thông tin xác thực.
+If the organization does not grant receipt-read access in a given case, replays must obey that policy as well. An idempotency key never becomes an authentication credential.
 
-### 5.3. Cập nhật có điều kiện
+### 5.3. Conditional update
 
-Một phép ghi phần hiện tại có thể có dạng:
+Updating the current state can take the form:
 
 ```sql
 UPDATE purchase_request
@@ -314,69 +314,69 @@ WHERE tenant_id = :authorized_tenant_id
   AND state = 'DRAFT';
 ```
 
-Các placeholder là tham số bind. Chỉ chấp nhận đúng một hàng được cập nhật; nếu không, rollback những thay đổi liên quan và xử lý xung đột theo hợp đồng.
+Placeholders are bound parameters. Accept only exactly one updated row; otherwise roll back related changes and handle the conflict per contract.
 
-Một ràng buộc duy nhất theo tenant, loại đối tượng, ID và `toEpoch` có thể ngăn hai sự kiện nguồn cùng chiếm một thế hệ ownership. Định danh event và lệnh vẫn cần ngữ nghĩa riêng.
+A unique constraint on tenant, object type, ID, and `toEpoch` can prevent two source events from claiming the same ownership generation. Event and command identifiers still require their own semantics.
 
-## 6. Dùng lịch sử đúng mục đích khi phân quyền
+## 6. Using history properly in authorization
 
-### 6.1. Quyền hiện tại dùng quan hệ hiện tại
+### 6.1. Current permissions use current relationships
 
-Một lỗi nguy hiểm:
+A dangerous bug:
 
 ```java
-// Người từng sở hữu có thể tiếp tục sửa mãi.
+// Any former owner can keep editing forever.
 if (history.existsOwner(resourceId, actor.subjectId())) {
     allowUpdate();
 }
 ```
 
-Trong mô hình một owner hiện tại, nhánh sửa của chủ sở hữu cần kiểm tra nguồn hiện tại:
+In a single-current-owner model, the owner's edit branch must check the current source:
 
 ```text
-đúng tenant
-AND currentOwner khớp subject
-AND action được phép
-AND trạng thái và điều kiện nghiệp vụ hợp lệ
-AND dữ liệu được bảo vệ trước cạnh tranh
+matching tenant
+AND currentOwner matches subject
+AND action permitted
+AND state and business conditions valid
+AND data protected against concurrency
 ```
 
-Nếu người từng sở hữu được giữ một quyền đọc lịch sử hoặc xem quyết định của họ, hãy mô hình hóa grant đó riêng, với hành động và phạm vi rõ. Không dùng nó để cho phép sửa hoặc chuyển tiếp.
+If a former owner retains permission to read history or view their own decisions, model that grant separately with explicit actions and scope. Never use it to allow editing or onward transfers.
 
-### 6.2. Owner tại thời điểm T chỉ là một dữ kiện
+### 6.2. Owner at time T is only one fact
 
-Khi xem một quyết định cũ, biết A sở hữu tại T chưa đủ để nói A được duyệt:
+When reviewing an old decision, knowing A owned it at T is insufficient to say A could approve:
 
-- Role và assignment có thể không cho phép action.
-- Hạn mức hoặc phạm vi đơn vị có thể không đạt.
-- A có thể là người lập nên vi phạm phân tách nhiệm vụ.
-- Đối tượng có thể ở trạng thái không cho phép hành động.
-- Quyết định có thể gắn với revision khác.
-- Có thể có một quyền đại diện hợp lệ cần xét riêng.
+- Roles and assignments may not have allowed the action.
+- Limits or unit scope may not have been satisfied.
+- A may have been the maker, violating separation of duties.
+- The object may have been in a state disallowing the action.
+- The decision may have bound to a different revision.
+- A valid delegation may need to be evaluated separately.
 
-Ngược lại, một người không phải owner vẫn có thể được giao duyệt theo chính sách. Không dùng lịch sử ownership làm thước đo duy nhất cho mọi hành động quá khứ.
+Conversely, a non-owner may still be assigned to approve under policy. Never use ownership history as the sole yardstick for every past action.
 
-### 6.3. Lịch sử nhóm không tự chứng minh lịch sử thành viên
+### 6.3. Group history does not prove membership history
 
-Nếu owner là nhóm G tại T, việc U là thành viên G hôm nay không chứng minh U là thành viên tại T.
+If group G was the owner at T, U being a member of G today does not prove U was a member at T.
 
-Để giải thích hành động cũ, cần bằng chứng membership hoặc quyết định phân quyền tương ứng với mốc đó nếu policy phụ thuộc nó. Không lấy danh sách thành viên mới nhất để tự lấp ngữ cảnh đã mất.
+To explain past actions, membership evidence or authorization decisions corresponding to that point in time are needed if policy depends on it. Never pull the latest member list to backfill lost context.
 
-Điều này cũng áp dụng cho vai trò, ủy quyền và quan hệ tổ chức. Cần lưu hoặc tham chiếu đủ dữ kiện lịch sử theo nhu cầu kiểm chứng đã xác định.
+The same applies to roles, delegations, and organizational relationships. Retain or reference sufficient historical facts per established verification needs.
 
-## 7. Cạnh tranh, thế hệ ownership và truyền sự kiện
+## 7. Concurrency, ownership generations, and event delivery
 
-### 7.1. Hai lần chuyển đồng thời
+### 7.1. Two concurrent transfers
 
-Nếu A chuyển cho B và một lệnh khác cùng lúc chuyển cho C, cả hai không được thành công từ cùng một owner và epoch nếu mô hình chỉ có một lần chuyển kế tiếp.
+If A transfers to B while another command simultaneously transfers to C, both cannot succeed from the same owner and epoch if the model allows only one next transfer.
 
-Khóa hoặc version phải làm chỉ một phép chuyển thắng. Lệnh còn lại đọc lại hoặc bị từ chối; không tự đổi owner nguồn của lệnh cũ thành owner mới để tiếp tục chuyển mà người dùng chưa xác nhận.
+Locks or versions must ensure only one transfer wins. The other command re-reads or is rejected; never silently rewrite the losing command's source owner to the new owner to carry out an unconfirmed onward transfer.
 
-Mọi đường ghi, gồm công cụ quản trị và tác vụ nhập dữ liệu, phải tuân thủ cùng giao thức. Handler an toàn không bảo vệ được một đường `UPDATE owner` bỏ qua lịch sử.
+Every write path, including admin tools and data-import jobs, must obey the same protocol. A safe handler cannot protect against an `UPDATE owner` path that bypasses history.
 
-### 7.2. Trường hợp A → B → A
+### 7.2. The A → B → A case
 
-Xét:
+Consider:
 
 ```text
 A, epoch 1
@@ -384,137 +384,137 @@ A, epoch 1
     → A, epoch 3
 ```
 
-Một lệnh, link có quyền hạn chế hoặc grant cũ gắn với epoch 1 không tự có hiệu lực lại ở epoch 3 chỉ vì ownerId lại là A.
+A command, restricted link, or old grant bound to epoch 1 does not automatically become valid again at epoch 3 merely because `ownerId` is A again.
 
-Đây là lý do cần thế hệ ownership khi chính sách ràng buộc quyền hoặc ý định với một lần sở hữu cụ thể. So sánh ownerId một mình không phân biệt được hai giai đoạn.
+This is why ownership generations are needed whenever policy binds permissions or intents to a specific tenure of ownership. Comparing `ownerId` alone cannot distinguish the two periods.
 
-ExpectedEpoch từ client là điều kiện phát hiện ngữ cảnh cũ, không phải bằng chứng quyền. Máy chủ vẫn lấy epoch hiện tại từ nguồn có thẩm quyền và kiểm tra đầy đủ các ranh giới.
+`ExpectedEpoch` from the client is a stale-context check, not proof of permission. The server still reads the current epoch from the authoritative source and enforces all boundaries.
 
-### 7.3. Event giao lại hoặc đến sai thứ tự
+### 7.3. Redelivered or out-of-order events
 
-Outbox có thể truyền cùng event nhiều lần. Consumer cần khử trùng lặp theo eventId và giữ thứ tự ownership theo mô hình.
+An outbox may deliver the same event multiple times. Consumers must deduplicate by `eventId` and preserve ownership ordering per model.
 
-Nếu projection đã ở epoch 5 mà nhận event cũ của epoch 3, không được đổi owner ngược lại. Nếu nhận epoch 7 khi mới có 5, cần chờ, lấy bổ sung hoặc tái dựng từ nguồn theo giao thức.
+If a projection is already at epoch 5 and receives an old epoch 3 event, it must not revert the owner backward. If it receives epoch 7 while only at 5, it must wait, fetch missing events, or rebuild from the source per protocol.
 
-Hai event khác nhau cùng tuyên bố một `toEpoch` không nên bị coi là hai bản sao bình thường. Cần phát hiện mâu thuẫn, thay vì chọn ngẫu nhiên owner cuối.
+Two different events claiming the same `toEpoch` must never be treated as normal duplicates. Detect the conflict rather than randomly choosing the last owner.
 
-Một projection đang trễ có thể phục vụ hiển thị với trạng thái phù hợp. Nó không tự là nguồn đủ mới để cấp quyền ghi nhạy cảm nếu hợp đồng yêu cầu quan hệ hiện tại chặt chẽ.
+A lagging projection may serve display views with appropriate status indicators. It is not automatically fresh enough to authorize sensitive writes if the contract requires strict current relationships.
 
-### 7.4. Retry không tạo một lần chuyển mới
+### 7.4. Retries must not create a new transfer
 
-Cùng scope, cùng idempotency key và fingerprint phải liên kết với cùng kết quả lệnh. Fingerprint cần bao phủ đối tượng, người nhận, version, epoch và những trường ảnh hưởng ý nghĩa.
+Same scope, idempotency key, and fingerprint must map to the same command result. The fingerprint must cover the object, recipient, version, epoch, and intent-defining fields.
 
-Cùng key nhưng đổi người nhận hoặc transferIntentId phải được phát hiện theo hợp đồng. Khóa khác vẫn phải chịu version, epoch và mọi điều kiện chuyển.
+Same key with a different recipient or `transferIntentId` must be detected per contract. A different key remains subject to version, epoch, and all transfer conditions.
 
-Nếu kết quả commit chưa rõ, đối soát trước khi thực hiện lại. Không ghi thêm một sự kiện đổi owner chỉ vì client chưa nhận được phản hồi.
+If a commit outcome is unknown, reconcile before retrying side effects. Never record an extra owner-change event merely because the client missed a response.
 
-## 8. Đối tượng con, nhóm và ảnh hưởng của việc chuyển
+## 8. Child objects, groups, and transfer side effects
 
-### 8.1. Ownership kế thừa từ parent
+### 8.1. Ownership inherited from a parent
 
-Một attachment có thể kế thừa quyền từ đơn mua hàng. Khi owner của đơn đổi, quyền hiện tại với attachment có thể đổi theo mà không cần giả rằng từng attachment đã được chuyển riêng.
+An attachment may inherit permissions from a purchase order. When the order's owner changes, current permissions on the attachment may change accordingly without pretending each attachment was transferred individually.
 
-Cần ghi rõ cơ chế kế thừa và giữ tham chiếu parent đủ tin cậy. Nếu attachment được chuyển sang parent khác, lịch sử quan hệ parent cũng ảnh hưởng việc trả lời ai có quyền tại thời điểm trước đó.
+Document the inheritance mechanism clearly and maintain reliable parent references. If an attachment is moved to another parent, parent-relationship history also affects answering who had permissions at an earlier time.
 
-Không dùng parent hiện tại để suy ra ownership của child ở mọi thời điểm quá khứ. Khi điều tra, có thể cần cả lịch sử liên kết và lịch sử owner của parent.
+Never use the current parent to infer child ownership at all past points in time. Investigations may need both parent-link history and parent-owner history.
 
-Nếu child có owner độc lập, chuyển root không được tự thay owner của child ngoài chính sách. Hai mô hình cần được phân biệt rõ trong schema và handler.
+If a child has an independent owner, transferring the root must not silently change the child's owner outside policy. Distinguish both models clearly in schemas and handlers.
 
-### 8.2. Owner là nhóm
+### 8.2. Group owners
 
-Chuyển đối tượng từ người A sang nhóm G không có nghĩa mọi thành viên G đều trở thành owner cá nhân trong lịch sử.
+Transferring an object from person A to group G does not mean every member of G becomes an individual owner in history.
 
-Lịch sử ownership nên ghi quan hệ tới G. Việc một thành viên được làm action nào thuộc chính sách thành viên và vai trò của nhóm tại mốc tương ứng.
+Ownership history should record the relationship to G. Which actions a member may perform depends on group membership and role policies at the relevant time.
 
-Nếu nhóm bị đổi tên, giải thể hoặc hợp nhất, cần giữ định danh và nguồn gốc đủ để giải thích quan hệ cũ. Không thay ID nhóm lịch sử bằng tên của một nhóm mới chỉ vì có cùng nhãn hiển thị.
+If a group is renamed, dissolved, or merged, preserve enough identifiers and provenance to explain historical relationships. Never replace historical group IDs with the name of a new group solely because they share a display label.
 
-### 8.3. Phê duyệt, phân công và quyền phụ thuộc
+### 8.3. Approvals, assignments, and dependent permissions
 
-Chuyển owner có thể ảnh hưởng:
+Transferring ownership can affect:
 
-| Thành phần | Câu hỏi cần quyết định |
+| Component | Question to decide |
 |---|---|
-| Quyết định phê duyệt đang có | Owner có phải thuộc tính ảnh hưởng ý nghĩa hoặc thẩm quyền của quyết định không? |
-| Người được giao xử lý | Giữ nguyên, giao lại hay yêu cầu xác nhận? |
-| Grant chia sẻ hoặc ủy quyền | Chúng gắn với đối tượng hay một epoch ownership cụ thể? |
-| Tài liệu và báo cáo đã tạo | Quyền hiện tại có còn cho phép chủ cũ nhận dữ liệu không? |
-| Execution đang chờ | Quyền được chấp nhận tại mốc trước hay cần kiểm tra lại? |
+| Existing approval decisions | Is owner an attribute affecting the meaning or authority of the decision? |
+| Assignee | Keep, reassign, or require confirmation? |
+| Sharing or delegation grants | Are they bound to the object or a specific ownership epoch? |
+| Generated documents and reports | Do current permissions still let the former owner receive data? |
+| Pending execution | Was authority accepted at the prior milestone or must it be re-checked? |
 
-Lịch sử phải ghi hoặc liên kết được các quyết định có ý nghĩa này. Không tự coi mọi quyền phụ thuộc đều còn hiệu lực, cũng không xóa mọi quyết định cũ như thể chúng chưa từng xảy ra.
+History must record or link these meaningful decisions. Neither assume all dependent permissions stay valid, nor erase prior decisions as if they never occurred.
 
-Một sự kiện transfer có thể là căn cứ để bắt đầu các công việc theo sau, nhưng audit cần phân biệt đã yêu cầu xử lý với đã xử lý xong. Outbox không tự chứng minh mọi cache hoặc hệ thống ngoài đã cập nhật.
+A transfer event can trigger follow-up tasks, yet audits must distinguish requested processing from completed processing. Outbox entries do not by themselves prove every cache or external system has updated.
 
-### 8.4. Chuyển xuyên tenant là luồng khác
+### 8.4. Cross-tenant transfer is a separate flow
 
-Đổi owner trong tenant không mặc nhiên cho phép chuyển dữ liệu sang tenant khác.
+Changing owners within a tenant does not implicitly permit transferring data to another tenant.
 
-Nếu nghiệp vụ hỗ trợ chuyển hoặc sao chép xuyên tenant, cần thẩm quyền, ánh xạ danh tính, liên kết nguồn và chính sách dữ liệu riêng. Lịch sử thuộc tenant nguồn cũng cần quyền truy cập phù hợp; không sao chép toàn bộ thông tin nhạy cảm cho tenant đích chỉ để giữ một nhãn nguồn gốc.
+If the business supports cross-tenant transfers or copying, dedicated authority, identity mapping, source links, and data policies are required. History belonging to the source tenant also needs appropriate access controls; never copy all sensitive details to the target tenant merely to preserve a provenance label.
 
-Một quan hệ lịch sử tại tenant A không cấp quyền sửa hoặc đọc đối tượng mới ở tenant B. Cần giữ scope trong mọi định danh và truy vấn.
+A historical relationship in tenant A never grants permission to edit or read a new object in tenant B. Maintain scope across all identifiers and queries.
 
-## 9. Bảo vệ và sửa chữa lịch sử
+## 9. Protecting and correcting history
 
-### 9.1. Không cho sửa lịch sử qua endpoint cập nhật thông thường
+### 9.1. Do not allow editing history via normal update endpoints
 
-DTO sửa bản nháp hoặc chuyển owner không nên nhận danh sách lịch sử do client cung cấp. Những trường như fromOwner, actorId, epoch và recordedAt cần do nguồn có thẩm quyền xác định.
+Draft-edit or owner-transfer DTOs must not accept client-supplied history lists. Fields like `fromOwner`, `actorId`, `epoch`, and `recordedAt` must be set by authoritative sources.
 
-Tài khoản ghi sự kiện không nên mặc nhiên có quyền chỉnh hoặc xóa mọi bản ghi cũ. Công cụ quản trị cần đường sửa chữa có phạm vi, căn cứ và audit riêng.
+Accounts that append events should not by default hold permissions to edit or delete old records. Administrative tools need scoped, justified, and separately audited remediation paths.
 
-Không thể khẳng định một bảng bất biến chỉ vì ứng dụng không có nút sửa. Quyền cơ sở dữ liệu, quyền vận hành, bản sao và khả năng kiểm chứng cần tương ứng với mô hình đe dọa.
+You cannot claim a table is immutable solely because the UI lacks an edit button. Database permissions, operational privileges, backups, and verifiability must match the threat model.
 
-### 9.2. Sửa sai bằng bản ghi có quan hệ rõ ràng
+### 9.2. Correcting errors with clearly linked records
 
-Một cách sửa là thêm sự kiện chỉ ra bản ghi hoặc khoảng nào sai, thông tin đề nghị sửa, căn cứ và người chấp nhận.
+One correction pattern is appending an event specifying which record or interval was wrong, proposed correction data, justification, and approver.
 
-Cần phân biệt:
+Distinguish between:
 
 ```text
-chuyển ownership mới trong hiện tại
+a new ownership transfer in the present
 
-với
+versus
 
-sửa cách ghi nhận một sự kiện quá khứ
+correcting how a past event was recorded
 ```
 
-Sự kiện sửa cần thứ tự và version theo mô hình, không được giả thành một lần chuyển đã thực sự xảy ra từ trước.
+Correction events require ordering and versioning per model and must never masquerade as a transfer that actually occurred earlier.
 
-Nếu chỉnh sửa ảnh hưởng owner hiện tại, phần thay đổi hiện tại vẫn phải qua thẩm quyền và giao thức nhất quán tương ứng. Không dùng một chức năng “sửa lịch sử” để âm thầm đổi quyền hiện tại.
+If a correction affects the current owner, the current-state change must still pass corresponding authority and consistency protocols. Never use a "fix history" feature to silently alter current permissions.
 
-Việc dựng lại view lịch sử sau sửa có thể cần biết cả mốc hiệu lực và mốc thông tin được ghi nhận. Không xóa dấu vết trước sửa rồi làm như hệ thống luôn biết dữ kiện mới.
+Rebuilding historical views after corrections may require knowing both effective time and when information was recorded. Never erase pre-correction trails and pretend the system always knew the corrected facts.
 
-### 9.3. Nhập dữ liệu và baseline
+### 9.3. Data import and baselines
 
-Khi chuyển dữ liệu từ hệ thống cũ, có thể chỉ biết owner hiện tại mà không có chuỗi thay đổi đầy đủ.
+When migrating from a legacy system, you may know only the current owner without the full change chain.
 
-Nên ghi một baseline có nguồn gốc rõ, ví dụ:
+Record a baseline with clear provenance, for example:
 
 ```text
 OWNERSHIP_BASELINE_IMPORTED
 
-Owner được xác nhận tại mốc nhập: B
-Nguồn: tham chiếu lô dữ liệu có thẩm quyền
-Lịch sử trước mốc này: chưa đủ dữ kiện
+Confirmed owner at import time: B
+Source: authoritative data batch reference
+History prior to this point: insufficient data
 ```
 
-Không tự sinh các lần chuyển từ A sang B nếu không có bằng chứng. Cũng không lấy ngày tạo bản ghi làm ngày B bắt đầu sở hữu chỉ vì đó là timestamp duy nhất còn lại.
+Never fabricate transfers from A to B without evidence. Nor should you treat the record creation date as the date B became owner merely because it is the only timestamp left.
 
-Nếu nhập được lịch sử đầy đủ, cần kiểm tra thứ tự, tenant, ánh xạ chủ thể, độ chính xác thời gian và các quan hệ chồng lấn. Dữ liệu mâu thuẫn phải được nhận diện, không tự chọn một owner theo tên sắp xếp.
+If full history can be imported, validate ordering, tenant, principal mapping, timestamp precision, and overlapping intervals. Conflicting records must be flagged rather than picking one owner alphabetically.
 
-### 9.4. Danh tính thay đổi hoặc bị xóa
+### 9.4. Changed or deleted identities
 
-Tên hiển thị có thể đổi, tài khoản có thể đóng và dữ liệu cá nhân có thể được xử lý theo chính sách lưu giữ.
+Display names can change, accounts can close, and personal data may be governed by retention policies.
 
-Cần giữ định danh hoặc tham chiếu ổn định phù hợp để không gán hành động cũ cho một người mới dùng lại username. Nhãn hiển thị không nên là khóa phân quyền.
+Retain appropriate stable identifiers or references so past actions are never attributed to a new user who reuses a username. Display labels must never serve as authorization keys.
 
-Việc giữ nhãn tại thời điểm trước hay tra nhãn hiện tại phải được quyết định theo nhu cầu và chính sách dữ liệu. Nếu một phần thông tin không còn được giữ, công cụ lịch sử cần phản ánh giới hạn đó thay vì tự điền một danh tính suy đoán.
+Whether to preserve historical labels or look up current labels must follow business needs and data policy. If some details are no longer retained, history tools must reflect that limitation instead of filling in a guessed identity.
 
-## 10. Truy vấn, hiển thị và đối soát lịch sử
+## 10. Querying, displaying, and reconciling history
 
-### 10.1. Quyền đọc lịch sử là một action riêng
+### 10.1. Reading history is a separate action
 
-Lịch sử có thể tiết lộ nhân sự, quan hệ tổ chức, lý do chuyển và hoạt động nội bộ. Người được đọc nội dung hiện tại chưa chắc được xem mọi trường lịch sử.
+History can reveal personnel, organizational relationships, transfer reasons, and internal operations. Someone permitted to read current content is not automatically allowed to view every historical field.
 
-Một truy vấn luồng chuyển có thể có dạng:
+A transfer-stream query may look like:
 
 ```sql
 SELECT event_id,
@@ -533,161 +533,161 @@ WHERE tenant_id = :authorized_tenant_id
 ORDER BY to_epoch;
 ```
 
-Các tham số có tiền tố authorized biểu thị phạm vi đã được kiểm tra phía máy chủ. Truy vấn không tự thay thế quyền xem lịch sử của đối tượng.
+Parameters prefixed with `authorized` represent server-verified scope. The query does not replace checking permission to view the object's history.
 
-Nếu có sự kiện sửa, baseline hoặc nhiều loại quan hệ, view lịch sử đầy đủ cần áp dụng ngữ nghĩa tương ứng. Chỉ ORDER BY timestamp hoặc chọn dòng cuối không tự giải quyết những trường hợp đó.
+If correction events, baselines, or multiple relationship kinds exist, full historical views must apply corresponding semantics. Simply doing `ORDER BY timestamp` or picking the last row does not resolve those cases.
 
-### 10.2. Không để giao diện làm mất ý nghĩa
+### 10.2. Do not let the UI obscure meaning
 
-Một timeline nên phân biệt:
+A timeline should distinguish:
 
-- Chuyển đã được chấp nhận.
-- Đề nghị đang chờ hoặc đã bị từ chối.
-- Mốc dự kiến và mốc thực thi.
-- Sửa thông tin lịch sử.
-- Baseline nhập dữ liệu.
-- Dữ liệu chưa đủ hoặc projection đang trễ.
+- Accepted transfers.
+- Pending or rejected proposals.
+- Scheduled milestones versus execution timestamps.
+- Historical record corrections.
+- Imported data baselines.
+- Insufficient data or lagging projections.
 
-Nếu hiển thị tên người hiện tại cho một định danh lịch sử, cần tránh khiến người đọc hiểu đó chắc chắn là nhãn được dùng tại thời điểm cũ.
+When displaying current user names for historical identifiers, avoid implying those were certainly the labels used at the earlier time.
 
-Không dùng biểu tượng “chủ sở hữu cũ” làm dấu hiệu có thể tiếp tục sửa. Các nút hành động phải dựa trên quyền hiện tại và vẫn được kiểm tra lại ở máy chủ.
+Never use a "former owner" badge as an indicator that editing remains available. Action buttons must rely on current permissions and still be re-verified server-side.
 
-### 10.3. Đối soát giữa trạng thái và nguồn lịch sử
+### 10.3. Reconciling current state against historical sources
 
-Có thể kiểm tra:
+Checks can verify:
 
-| Kiểm tra | Bất thường cần xem xét |
+| Check | Anomaly to investigate |
 |---|---|
-| Owner và epoch hiện tại khớp sự kiện chuyển đã áp dụng mới nhất | Có thể có đường cập nhật bỏ lịch sử |
-| fromOwner và fromEpoch khớp chuỗi trước | Chuyển dựa trên trạng thái cũ hoặc dữ liệu nguồn mâu thuẫn |
-| toEpoch duy nhất trong phạm vi | Event trùng nghĩa hoặc ghi cạnh tranh sai |
-| Tenant và quan hệ đối tượng nhất quán | Liên kết sai tenant hoặc sai loại đối tượng |
-| Các khoảng theo mô hình không chồng lấn trái phép | Sai thời gian hiệu lực hoặc sai dựng projection |
-| Quyết định chuyển có căn cứ tương ứng | Thiếu phê chuẩn hoặc chấp nhận mà policy yêu cầu |
-| Event truyền đi khớp nguồn | Mất event, chuyển chậm hoặc khác nội dung |
+| Current owner and epoch match latest applied transfer event | Possible update path bypassing history |
+| `fromOwner` and `fromEpoch` match prior link in chain | Transfer based on stale state or conflicting source data |
+| `toEpoch` is unique within scope | Semantically duplicate events or faulty concurrent writes |
+| Tenant and object references are consistent | Cross-tenant or wrong object-type linkage |
+| Modeled intervals do not illegally overlap | Incorrect effective times or projection build error |
+| Transfer decision has corresponding evidence | Missing approval or acceptance required by policy |
+| Emitted events match source | Lost events, delayed delivery, or content mismatch |
 
-Cần đối chiếu trên mốc dữ liệu nhất quán. Đọc trạng thái hiện tại trước một transfer rồi đọc lịch sử sau transfer có thể tạo cảnh báo giả.
+Reconcile against a consistent data snapshot. Reading current state before a transfer and reading history after it can raise false alarms.
 
-Một projection tập trung chưa nhận đủ event không tự chứng minh lịch sử nguồn bị xóa. Cần xét độ trễ và đối soát với nguồn có thẩm quyền.
+A centralized projection that has not yet received all events does not by itself prove source history was deleted. Account for lag and reconcile against the authoritative source.
 
-### 10.4. Tái dựng không thực thi lại
+### 10.4. Rebuilding without re-executing
 
-Công cụ dựng timeline hoặc rebuild projection chỉ nên tạo view theo hợp đồng. Nó không được chuyển owner thật, phát lại lời mời nhận hoặc thực hiện hành động tài chính chỉ vì đọc lại sự kiện cũ.
+Timeline builders or projection rebuild tools must only construct views per contract. They must never genuinely transfer owners, re-send acceptance invites, or execute financial actions merely from replaying past events.
 
-Nếu hệ thống dùng sự kiện cho cả projection và tác dụng nghiệp vụ, các consumer cần cơ chế khử trùng lặp và đường replay phù hợp. Mỗi sự kiện lịch sử không phải một lệnh mới có quyền hiện tại.
+If the system uses events for both projections and business side effects, consumers need deduplication and proper replay paths. A historical event is not a fresh command carrying current permissions.
 
-## 11. Cache, quyền phụ thuộc và dữ liệu xuất
+## 11. Caches, dependent permissions, and exported data
 
-Một quyết định quyền có thể được ràng buộc với ownershipEpoch. Khi owner đổi, các kết quả cho phép dựa trên epoch cũ cần được xử lý theo bảo đảm nhất quán đã chọn.
+Authorization decisions may bind to `ownershipEpoch`. When the owner changes, permitted outcomes relying on the old epoch must be handled under stated consistency guarantees.
 
-Khóa cache có epoch chỉ có ích nếu hệ thống biết epoch hiện tại từ nguồn đủ mới. Không lấy epoch cũ trong cache rồi dùng nó để tự xác nhận cache vẫn hợp lệ.
+Epoch-keyed caches help only if the system learns the current epoch from a sufficiently fresh source. Never read an old epoch out of the cache and use it to validate that same cache entry.
 
-Với tài nguyên con kế thừa quyền, cache cần biết sự phụ thuộc vào root hoặc có cơ chế vô hiệu tương ứng. Đổi owner ở root mà không ảnh hưởng cache child có thể giữ quyền cho chủ cũ.
+For child resources inheriting permissions, caches must track root dependencies or have corresponding invalidation mechanisms. Changing a root owner without invalidating child caches can preserve access for the former owner.
 
-Tệp lịch sử hoặc báo cáo cũng là dữ liệu cần phân quyền. Người từng sở hữu không tự được tải mọi bản xuất về đối tượng sau khi chuyển.
+History files or reports also require authorization. Former owners must not automatically be able to download every export about the object after transfer.
 
-Nếu một link hoặc quyền tải được ràng buộc với một epoch, cần thực thi ràng buộc tại đường truy cập theo hợp đồng. Chỉ ghi epoch trong tên tệp không làm link tự hết quyền.
+If a link or download right binds to an epoch, enforce that binding along the access path per contract. Simply putting the epoch in the filename does not expire the link.
 
-Audit việc đọc hoặc xuất lịch sử nhạy cảm nên ghi đủ đối tượng, tenant, người truy cập và phạm vi, nhưng không sao chép toàn bộ nội dung nhạy cảm vào log.
+Audits of reading or exporting sensitive history should record the object, tenant, accessor, and scope without copying all sensitive contents into logs.
 
-## 12. Kiểm thử tính đúng đắn của lịch sử ownership
+## 12. Testing ownership history correctness
 
-### 12.1. Dữ liệu kiểm thử cần có
+### 12.1. Required test data
 
-Chuẩn bị nhiều tenant, người và nhóm với các trường hợp:
+Prepare multiple tenants, users, and groups covering:
 
-- Người tạo vẫn là owner.
-- Người tạo đã chuyển cho người khác.
-- Một đối tượng chuyển qua nhiều owner.
-- Ownership quay lại cùng người nhưng epoch mới.
-- Nhóm đổi thành viên sau một hành động cũ.
-- Dữ liệu chỉ có baseline, không có lịch sử trước đó.
-- Cùng ID đối tượng cục bộ xuất hiện ở hai tenant.
+- Creator remains owner.
+- Creator transferred to someone else.
+- Object transferred through multiple owners.
+- Ownership returns to the same person under a new epoch.
+- Group changes members after a past action.
+- Baseline-only data without prior history.
+- Same local object ID appearing in two tenants.
 
-Nếu mọi dữ liệu test đều có createdBy bằng owner hiện tại, lỗi dùng nhầm quan hệ có thể không bị phát hiện.
+If all test fixtures have `createdBy` equal to the current owner, bugs that confuse the two relationships may go undetected.
 
-### 12.2. Ma trận tình huống
+### 12.2. Scenario matrix
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Outcome to verify |
 |---|---|
-| Chuyển hợp lệ A sang B | Trạng thái hiện tại và sự kiện khớp trước, sau, tenant và epoch |
-| Người không có quyền gửi lệnh chuyển | Không đổi owner hoặc tạo lịch sử thành công |
-| Client khai fromOwner hoặc actorId giả | Sự kiện dùng dữ liệu máy chủ và danh tính thực |
-| Người nhận thuộc tenant khác ngoài luồng được phép | Không tạo liên kết ownership sai phạm vi |
-| Chuyển sang cùng owner bằng lệnh mới | Không ghi một lần thay đổi giả theo hợp đồng ví dụ |
-| Retry cùng lệnh sau mất phản hồi | Cùng kết quả, không tăng epoch hoặc thêm transfer |
-| Cùng khóa nhưng đổi người nhận | Phát hiện dùng khóa cho lệnh khác |
-| A đã chuyển cho B rồi thử sửa | Không cho phép chỉ vì A từng sở hữu |
-| A → B → A, dùng grant hoặc lệnh epoch đầu | Không khôi phục quyền cũ chỉ vì ownerId trùng lại |
-| A là người lập rồi chuyển cho B | Quy tắc chống A tự duyệt vẫn giữ đúng nguồn gốc |
-| Nhóm G sở hữu tại T, U chỉ mới gia nhập G | Không dùng membership hiện tại để chứng minh quyền tại T |
-| Đề nghị chuyển đang chờ hoặc chưa tới mốc thực thi | Không hiển thị như thay đổi hiện tại đã hoàn tất |
-| Event cũ đến sau event mới | Projection không đổi owner ngược |
-| Hai event khác nhau chiếm cùng toEpoch | Nhận diện mâu thuẫn, không chọn ngẫu nhiên |
-| Thiếu lịch sử trước baseline | Hiển thị giới hạn dữ kiện, không tự bịa owner cũ |
-| Đọc lịch sử đối tượng tenant khác | Không trả nội dung hoặc metadata ngoài quyền |
-| Sửa thông tin quá khứ có thẩm quyền | Giữ căn cứ và dấu vết sửa, không giả thành quyền hồi tố |
-| Tái dựng projection | Không tạo lời mời nhận, transfer thật hoặc tác dụng ngoài ý muốn |
+| Valid transfer A to B | Current state and event match before, after, tenant, and epoch |
+| Unauthorized user sends transfer command | Does not change owner or create a success history record |
+| Client supplies spoofed `fromOwner` or `actorId` | Event uses server data and real identity |
+| Recipient belongs to another tenant outside allowed flows | Does not create out-of-scope ownership link |
+| Transfer to same owner via new command | Does not record a spurious change per example contract |
+| Retry same command after lost response | Same outcome; does not bump epoch or append extra transfer |
+| Same key with different recipient | Detects key reuse for a different command |
+| A transfers to B then tries to edit | Denied; past ownership grants no current edit right |
+| A → B → A, using grant or command from first epoch | Does not restore old permissions merely because `ownerId` matches again |
+| A is maker then transfers to B | Anti-self-approval rule preserves original provenance |
+| Group G owned at T, U joined G only recently | Does not use current membership to prove authority at T |
+| Pending or future-scheduled transfer proposal | Not displayed as an already completed current change |
+| Stale event arrives after newer event | Projection does not revert owner backward |
+| Two different events claim the same `toEpoch` | Conflict detected; never picks randomly |
+| Missing history prior to baseline | Displays data limitations rather than fabricating past owners |
+| Reading history of another tenant's object | Returns no unauthorized content or metadata |
+| Authorized correction of past records | Preserves justification and correction trail without faking retroactive rights |
+| Rebuilding projections | Does not issue invitations, real transfers, or unintended side effects |
 
-### 12.3. Cạnh tranh và điểm chèn lỗi
+### 12.3. Concurrency and fault injection
 
-Các ca tích hợp quan trọng:
+Key integration cases:
 
-1. Hai lệnh chuyển cùng xuất phát từ một owner và epoch.
-2. Chuyển owner đồng thời với sửa nội dung.
-3. Chuyển owner đồng thời với gửi hoặc quyết định phê duyệt theo phạm vi policy.
-4. Lỗi sau cập nhật owner nhưng trước append sự kiện.
-5. Lỗi sau append sự kiện nhưng trước ghi outbox hoặc command log.
-6. Commit thành công rồi mất phản hồi.
-7. Consumer nhận event giao lại, sai thứ tự hoặc thiếu một epoch.
-8. Đối soát trong lúc một transfer mới đang commit.
-9. Chuyển root trong khi tài nguyên con đang được truy cập bằng cache.
+1. Two transfer commands starting from the same owner and epoch.
+2. Owner transfer concurrent with content edits.
+3. Owner transfer concurrent with submission or approval decisions per policy scope.
+4. Failure after updating owner but before appending event.
+5. Failure after appending event but before writing outbox or command log.
+6. Successful commit followed by lost response.
+7. Consumer receives redelivered, out-of-order, or gap-epoch events.
+8. Reconciliation running while a new transfer is committing.
+9. Transferring root while child resources are accessed via cache.
 
-Với trường hợp transaction thất bại, trạng thái và lịch sử phải rollback cùng nhau theo mô hình. Với commit chưa rõ, đối soát trước khi lặp tác dụng.
+When a transaction fails, state and history must roll back together per model. When commit status is unclear, reconcile before repeating side effects.
 
-Kiểm thử khóa và transaction cần cơ sở dữ liệu có đặc tính tương ứng triển khai. Một mock luôn trả owner A không chứng minh được khả năng bảo vệ trước chuyển đồng thời.
+Lock and transaction tests require a database matching deployment characteristics. A mock always returning owner A cannot prove protection against concurrent transfers.
 
-### 12.4. Kiểm tra điều không được thay đổi khi từ chối
+### 12.4. Verify what must remain unchanged on denial
 
 ```text
-owner hiện tại và ownershipEpoch không đổi bởi lệnh thất bại
-rowVersion không tăng dở dang
-createdBy và nguồn gốc nội dung được giữ nguyên
-không append sự kiện báo đã chuyển thành công
-không phát outbox cho một transfer chưa được chấp nhận
-không thay quyền child ngoài chính sách
-không xóa quyết định hoặc lịch sử đã tồn tại
-không trả chi tiết lịch sử ngoài scope trong lỗi
+current owner and ownershipEpoch unchanged by failed command
+rowVersion does not partially increment
+createdBy and content provenance remain intact
+no success-transfer event appended
+no outbox emitted for an unaccepted transfer
+child permissions unchanged outside policy
+existing decisions or history not deleted
+no out-of-scope historical details leaked in errors
 ```
 
-Một dấu vết về lần thử bị chặn có thể được ghi riêng. Nó không được nhầm với một lần chuyển owner đã thành công.
+A trail of the blocked attempt may be logged separately. It must never be confused with a successful owner transfer.
 
-### 12.5. Kiểm chứng timeline và nguồn hiện tại
+### 12.5. Verifying timelines against current authoritative state
 
-Với cùng một ảnh chụp dữ liệu có thẩm quyền:
+Given the same authoritative snapshot:
 
-- Mỗi event chuyển kế tiếp khớp owner và epoch trước.
-- Epoch của lần sở hữu mới không bị dùng hai lần trong cùng phạm vi.
-- Owner hiện tại khớp đầu chuỗi đã áp dụng.
-- Truy vấn tại mốc biên tuân thủ quy ước khoảng.
-- View sau sửa vẫn phân biệt được điều đã được biết trước và sau chỉnh sửa.
-- Baseline không bị diễn giải thành lịch sử đầy đủ từ ngày tạo đối tượng.
-- Các query quyền hiện tại không dùng “từng sở hữu” thay cho “đang sở hữu”.
+- Each successive transfer event matches the prior owner and epoch.
+- New ownership epochs are never used twice within the same scope.
+- Current owner matches the head of the applied chain.
+- Boundary queries follow interval conventions.
+- Post-correction views distinguish what was known before and after correction.
+- Baselines are never interpreted as full history since object creation.
+- Current-permission queries never substitute "previously owned" for "currently owns."
 
-Nếu lịch sử có dữ kiện không đủ hoặc mâu thuẫn, công cụ cần thể hiện vấn đề thay vì tạo một timeline có vẻ chắc chắn.
+If history has insufficient or conflicting facts, tools must surface the issue rather than presenting a falsely certain timeline.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Thiết kế lịch sử ownership cho đơn mua hàng có thể chuyển giữa người và nhóm trong cùng tenant.
+Design ownership history for purchase orders transferable between users and groups within the same tenant.
 
-1. Xác định owner hiện tại, người tạo, người được giao và quan hệ nào cần lịch sử riêng.
-2. Thiết kế sự kiện chuyển cùng version và epoch cần dùng.
-3. Chọn quy ước thời gian hiệu lực, thời gian ghi nhận và cách xử lý mốc sát commit.
-4. Vẽ transaction cập nhật owner, ghi lịch sử, outbox và kết quả idempotency.
-5. Định nghĩa quyền đọc hiện tại, quyền đọc lịch sử và biên nhận của người chuyển cũ.
-6. Mô tả ảnh hưởng tới child, phê duyệt, grant, cache và execution.
-7. Xử lý baseline nhập dữ liệu, sửa sai và danh tính không còn hoạt động.
-8. Viết ca A → B → A, hai lần chuyển đồng thời và event cũ đến muộn.
-9. Chọn các kiểm tra đối soát giúp phát hiện một đường cập nhật owner bỏ qua lịch sử.
+1. Identify current owner, creator, assignee, and which relationships require separate histories.
+2. Design the transfer event alongside required versions and epochs.
+3. Choose conventions for effective time, recorded time, and handling timestamps near commit.
+4. Diagram the transaction updating owner, writing history, outbox, and idempotency outcome.
+5. Define current read permissions, history read permissions, and the former transferor's receipt.
+6. Describe impacts on child objects, approvals, grants, caches, and execution.
+7. Handle imported baselines, error corrections, and inactive identities.
+8. Write test cases for A → B → A, two concurrent transfers, and late old events.
+9. Select reconciliation checks that detect an owner update path bypassing history.
 
-Một lịch sử ownership đáng tin cần cho biết quan hệ đã thay đổi thế nào và căn cứ nào làm thay đổi đó được chấp nhận. Nó phải giúp giải thích quá khứ mà không tự mở quyền hiện tại, đồng thời giữ nguyên nguồn gốc, tenant và các bất biến của quy trình nghiệp vụ.
+A trustworthy ownership history shows how the relationship changed and what basis justified accepting that change. It must help explain the past without opening current permissions, while preserving provenance, tenant boundaries, and business workflow invariants.

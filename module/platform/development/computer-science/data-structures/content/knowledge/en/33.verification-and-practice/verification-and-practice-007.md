@@ -1,170 +1,170 @@
-# Đo hiệu năng với dữ liệu và tải thao tác đại diện
+# Measuring Performance with Representative Data and Operation Workloads
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, ta lựa chọn cấu trúc dữ liệu dựa trên bất biến, thao tác cần hỗ trợ và chi phí thời gian, bộ nhớ. Khi đã có một vài phương án như mảng, danh sách liên kết, bảng băm, cây tìm kiếm hoặc heap, phân tích Big-O giúp loại bỏ lựa chọn rõ ràng không phù hợp. Nhưng để quyết định trong một ứng dụng cụ thể, ta còn phải đo hiệu năng với **dữ liệu và tải thao tác đại diện**.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we choose data structures based on invariants, required operations, and time and memory costs. Once we have candidates such as an array, linked list, hash table, search tree, or heap, Big-O analysis helps rule out clearly unsuitable options. However, to decide for a specific application, we must also measure performance with **representative data and operation workloads**.
 
-Một benchmark có ích phải trả lời câu hỏi: cấu trúc nào hoạt động tốt hơn dưới workload mà hệ thống thực sự gặp? Nếu dữ liệu thử quá nhỏ, khóa quá dễ băm, mọi truy vấn chỉ lặp lại một phần tử hoặc chỉ đo một thao tác cô lập, kết quả có thể rất khác khi chạy trong sản phẩm.
+A useful benchmark must answer the question: which structure performs better under the workload the system actually encounters? If test data is too small, keys are too easy to hash, every query repeats a single element, or only an isolated operation is measured, results can differ drastically from production.
 
-## 1. Big-O không thay thế phép đo
+## 1. Big-O Does Not Replace Measurement
 
-Big-O mô tả cách số bước tăng theo kích thước đầu vào trong một mô hình trừu tượng. Nó giúp so sánh xu hướng tăng trưởng, nhưng không trực tiếp cho biết thời gian thực thi trên một máy cụ thể.
+Big-O describes how step counts grow with input size in an abstract model. It helps compare growth trends, but it does not directly tell us the execution time on a specific machine.
 
-Ví dụ:
+For example:
 
-- Mảng động có truy cập theo chỉ số O(1), nhưng chèn ở giữa cần dịch chuyển O(n) phần tử.
-- Danh sách liên kết đôi có chèn/xóa O(1) khi đã có nút, nhưng tìm nút theo giá trị cần O(n).
-- Bảng băm có tra cứu O(1) kỳ vọng, nhưng hiệu năng phụ thuộc chất lượng hàm băm, hệ số tải, va chạm và kích thước dữ liệu.
-- Cây tìm kiếm cân bằng có tìm kiếm O(log n), nhưng mỗi bước có thể đi theo con trỏ đến một vùng nhớ khác, gây cache miss.
-- Heap có lấy phần tử ưu tiên nhất O(1) và thêm/xóa đỉnh O(log n), nhưng không hỗ trợ tìm tùy ý theo khóa hiệu quả nếu không có chỉ mục bổ sung.
+- A dynamic array has O(1) indexed access, but inserting in the middle requires shifting O(n) elements.
+- A doubly linked list has O(1) insertion/deletion given a node, but finding a node by value takes O(n).
+- A hash table has expected O(1) lookup, but performance depends on hash function quality, load factor, collisions, and data size.
+- A balanced search tree has O(log n) search, but each step may follow a pointer to another memory region, causing cache misses.
+- A heap retrieves the highest-priority element in O(1) and inserts/removes the top in O(log n), but does not support efficient arbitrary key lookup without a secondary index.
 
-Trong thực tế, chi phí cấp phát bộ nhớ, độ liên tục của dữ liệu, cache CPU, bộ gom rác, khóa đồng bộ và hệ thống lưu trữ có thể ảnh hưởng mạnh đến thời gian chạy. Vì vậy, cần kết hợp phân tích lý thuyết với phép đo có kiểm soát.
+In practice, memory allocation cost, data contiguity, CPU caches, garbage collection, synchronization locks, and storage systems can strongly affect runtime. Therefore, theoretical analysis must be combined with controlled measurement.
 
-Không nên dùng một con số benchmark để phủ nhận Big-O. Một mảng có thể nhanh hơn danh sách liên kết ở nhiều kích thước vừa phải nhờ locality, nhưng khi thao tác chèn/xóa và cách truy cập thay đổi, kết quả có thể đảo chiều. Phép đo chỉ có ý nghĩa trong phạm vi workload, môi trường và cách triển khai đã thử.
+Do not use a single benchmark number to dismiss Big-O. An array may outperform a linked list at many moderate sizes due to locality, yet when insertion/deletion operations and access patterns change, the result can reverse. Measurements are only meaningful within the scope of the tested workload, environment, and implementation.
 
-## 2. Bắt đầu từ workload của ứng dụng
+## 2. Start from the Application Workload
 
-Workload là tập thao tác mà ứng dụng thực hiện cùng tần suất, thứ tự và dữ liệu đầu vào tương ứng. Trước khi viết benchmark, hãy mô tả workload bằng những câu hỏi cụ thể:
+A workload is the set of operations an application performs along with their frequencies, order, and corresponding inputs. Before writing a benchmark, describe the workload with concrete questions:
 
-1. Có bao nhiêu phần tử đang được lưu? Kích thước tăng theo thời gian hay ổn định?
-2. Tỷ lệ đọc, thêm, cập nhật và xóa là bao nhiêu?
-3. Truy cập theo khóa, theo chỉ số, theo thứ tự, theo khoảng hay theo ưu tiên?
-4. Có nhiều lần truy cập lặp lại cùng một nhóm phần tử không?
-5. Dữ liệu được thêm theo thứ tự tăng dần, giảm dần, ngẫu nhiên hay theo từng đợt?
-6. Có khóa trùng, va chạm hash, giá trị lớn hoặc phần tử có kích thước khác nhau không?
-7. Một hay nhiều luồng cùng truy cập? Mức tranh chấp dự kiến là bao nhiêu?
-8. Ứng dụng thường chạy với dữ liệu nằm trong cache CPU, RAM hay phải đọc từ thiết bị?
+1. How many elements are stored? Does the size grow over time or stay stable?
+2. What is the ratio of reads, inserts, updates, and deletes?
+3. Are accesses by key, index, order, range, or priority?
+4. Are there repeated accesses to the same group of elements?
+5. Is data inserted in ascending, descending, random, or batched order?
+6. Are there duplicate keys, hash collisions, large values, or variable-sized elements?
+7. Do one or multiple threads access it concurrently? What is the expected contention?
+8. Does the application typically run with data fitting in CPU cache, RAM, or read from storage devices?
 
-Một workload đơn giản có thể được mô tả như sau:
+A simple workload can be described as follows:
 
-| Thành phần | Ví dụ workload |
+| Component | Example Workload |
 |---|---|
-| Kích thước | 10.000, 100.000 và 1.000.000 phần tử |
-| Thao tác | 70% tra cứu, 20% cập nhật, 10% thêm/xóa |
-| Phân bố khóa | 80% truy cập vào 20% khóa nóng, phần còn lại phân bố đều |
-| Trật tự | Truy vấn theo thứ tự ngẫu nhiên |
-| Tải đồng thời | 1, 4 và 16 luồng |
-| Điều kiện cache | Chạy sau warm-up và chạy với working set lớn hơn cache dự kiến |
+| Size | 10,000, 100,000, and 1,000,000 elements |
+| Operations | 70% lookups, 20% updates, 10% inserts/deletes |
+| Key distribution | 80% of accesses hit 20% hot keys; the rest are uniformly distributed |
+| Order | Queries in random order |
+| Concurrency | 1, 4, and 16 threads |
+| Cache conditions | Run after warm-up and run with a working set larger than expected cache |
 
-Các tỷ lệ trên chỉ là ví dụ minh họa. Hãy lấy số liệu từ log, trace, telemetry hoặc phân tích luồng nghiệp vụ của ứng dụng nếu có. Nếu chưa có dữ liệu thực, ghi rõ giả định và tạo nhiều kịch bản để kiểm tra độ nhạy.
+The ratios above are illustrative examples. Pull figures from application logs, traces, telemetry, or business-flow analysis where available. If real data is not yet available, document assumptions clearly and create multiple scenarios to test sensitivity.
 
-## 3. Tạo dữ liệu thử đại diện
+## 3. Generate Representative Test Data
 
-Dữ liệu thử cần phản ánh các đặc điểm ảnh hưởng đến cấu trúc dữ liệu. Chỉ tăng số lượng phần tử mà giữ mọi yếu tố khác quá đơn giản có thể tạo ra một benchmark thiếu thực tế.
+Test data should reflect characteristics that affect the data structure. Simply increasing element count while keeping everything else overly simplistic can yield an unrealistic benchmark.
 
-### Kích thước và working set
+### Size and Working Set
 
-Thử nhiều quy mô, chẳng hạn:
+Test across multiple scales, for example:
 
-- Nhỏ hơn bộ nhớ đệm CPU dự kiến.
-- Lớn hơn cache CPU nhưng vẫn nằm trong RAM.
-- Đủ lớn để tạo áp lực lên bộ cấp phát hoặc bộ gom rác.
-- Nếu bài toán liên quan dữ liệu ngoài bộ nhớ, lớn hơn RAM và phải đo I/O riêng.
+- Smaller than the expected CPU cache.
+- Larger than the CPU cache but still fitting in RAM.
+- Large enough to put pressure on the allocator or garbage collector.
+- If the problem involves out-of-memory data, larger than RAM and measure I/O separately.
 
-Working set là tập dữ liệu được truy cập thường xuyên trong một khoảng thời gian. Hai workload cùng có một triệu phần tử có thể khác xa nhau nếu một workload liên tục truy cập 1.000 phần tử nóng, còn workload kia phân bố truy cập trên toàn bộ một triệu phần tử.
+The working set is the subset of data accessed frequently over a period of time. Two workloads with one million elements can behave very differently if one repeatedly accesses 1,000 hot elements while the other spreads accesses across all one million elements.
 
-### Phân bố và trật tự khóa
+### Key Distribution and Ordering
 
-Với bảng băm, cần kiểm tra cả phân bố hash tốt lẫn tình huống va chạm nhiều. Với cây tìm kiếm, cần thử dữ liệu được chèn ngẫu nhiên, tăng dần và giảm dần; một cây không tự cân bằng có thể suy biến khi đầu vào đã có thứ tự. Với heap, cần thử giá trị tăng dần, giảm dần và phân bố hỗn hợp vì chúng ảnh hưởng đến đường đi khi thêm hoặc lấy phần tử.
+For hash tables, test both well-distributed hashes and heavy-collision scenarios. For search trees, test randomly inserted, ascending, and descending data; a non-self-balancing tree can degenerate on sorted input. For heaps, test ascending, descending, and mixed distributions because they affect insertion and extraction paths.
 
-Với khóa dạng chuỗi, độ dài, tiền tố chung và cách so sánh cũng ảnh hưởng chi phí. Với khóa số, cần bao gồm cả giá trị nhỏ, lớn, âm và các vùng phân bố khác nhau nếu ứng dụng sử dụng chúng.
+For string keys, length, common prefixes, and comparison cost also matter. For numeric keys, include small, large, negative values, and different distribution ranges if the application uses them.
 
-### Truy cập đồng đều và truy cập lệch
+### Uniform vs. Skewed Access
 
-Phân bố đều (uniform) giả định mọi khóa có xác suất được truy cập gần như nhau. Workload thực tế thường có độ lệch: một số khóa nóng được đọc rất nhiều, còn phần lớn khóa chỉ được đọc ít lần.
+A uniform distribution assumes every key has roughly equal access probability. Real workloads are often skewed: a few hot keys are read heavily while most keys are read rarely.
 
-Có thể dùng phân bố Zipf hoặc một mô hình hot/cold đơn giản để tạo tải lệch. Mục tiêu không phải tạo dữ liệu phức tạp cho có, mà là kiểm tra locality và khả năng giữ phần tử nóng trong cache.
+You can use a Zipf distribution or a simple hot/cold model to generate skewed load. The goal is not complexity for its own sake, but testing locality and the ability to keep hot elements in cache.
 
-### Hit, miss và dữ liệu trùng
+### Hits, Misses, and Duplicates
 
-Nếu benchmark chỉ đo tra cứu thành công, nó không đại diện cho hệ thống có nhiều truy vấn không tìm thấy. Hãy tách các trường hợp:
+If a benchmark only measures successful lookups, it fails to represent systems with many missing queries. Separate these cases:
 
-- **Hit:** khóa tồn tại trong cấu trúc.
-- **Miss:** khóa không tồn tại.
-- **Duplicate/update:** khóa đã có và thao tác cập nhật giá trị.
-- **Insert:** khóa mới.
-- **Delete:** khóa đang tồn tại hoặc khóa không tồn tại.
+- **Hit:** the key exists in the structure.
+- **Miss:** the key does not exist.
+- **Duplicate/update:** the key already exists and the operation updates its value.
+- **Insert:** a new key.
+- **Delete:** an existing key or a missing key.
 
-Với cấu trúc cho phép phần tử trùng, hãy ghi rõ benchmark đo tìm một phần tử, tìm tất cả phần tử trùng hay loại bỏ một bản ghi cụ thể.
+For structures permitting duplicate elements, explicitly state whether the benchmark measures finding one element, finding all matching elements, or removing a specific record.
 
-## 4. Mô tả tải thao tác thay vì chỉ đo một lời gọi
+## 4. Model Operation Workloads Instead of Isolated Calls
 
-Một benchmark tra cứu riêng lẻ giúp hiểu chi phí cơ bản của get, nhưng ứng dụng thường thực hiện chuỗi thao tác. Ví dụ, một cache LRU có thể chạy get rồi cập nhật thứ tự danh sách, hoặc put rồi loại bỏ phần tử cũ nhất. Đo riêng HashMap không thể hiện toàn bộ chi phí đó.
+An isolated lookup benchmark helps understand the base cost of `get`, but applications typically execute sequences of operations. For example, an LRU cache may run `get` and then update list order, or `put` and then evict the oldest entry. Measuring `HashMap` alone does not capture that full cost.
 
-Nên xây dựng ít nhất hai cấp benchmark:
+Build at least two benchmark levels:
 
-- **Microbenchmark:** đo một thao tác hoặc một nhóm thao tác nhỏ, chẳng hạn tìm kiếm hit/miss, thêm vào heap, duyệt một mảng.
-- **Workload benchmark:** phát lại một chuỗi thao tác có tỷ lệ và thứ tự gần với ứng dụng, chẳng hạn 70% đọc, 20% cập nhật và 10% thêm/xóa.
+- **Microbenchmark:** measures a single operation or small operation group, such as hit/miss lookup, heap insertion, or array traversal.
+- **Workload benchmark:** replays an operation sequence whose ratios and order resemble the application, such as 70% reads, 20% updates, and 10% inserts/deletes.
 
-Ví dụ, với cache LRU, một workload đại diện có thể dùng danh sách khóa được tạo trước, trong đó phần lớn truy vấn thuộc tập khóa nóng. Khi chạy, mỗi truy vấn gọi get; một tỷ lệ nhỏ gọi put với khóa mới hoặc khóa đã có. Cần giữ nguyên chuỗi thao tác giữa các cấu trúc so sánh để kết quả công bằng.
+For instance, for an LRU cache, a representative workload could use a pre-generated key list where most queries belong to the hot key set. During execution, each query calls `get`; a small fraction calls `put` with a new or existing key. Keep the operation sequence identical across compared structures for a fair result.
 
-Đừng tạo toàn bộ dữ liệu ngẫu nhiên bên trong vùng đang đo nếu ứng dụng không làm như vậy. Việc tạo chuỗi truy vấn nên được thực hiện ở bước setup. Nếu chi phí sinh số ngẫu nhiên thực sự là một phần của ứng dụng, hãy đo riêng một kịch bản bao gồm nó.
+Do not generate all random data inside the measured region if the application does not do so. Query sequence generation belongs in setup. If random number generation cost is genuinely part of the application, measure a separate scenario that includes it.
 
-## 5. Chọn chỉ số đo phù hợp
+## 5. Choose Appropriate Metrics
 
-Không có một chỉ số duy nhất thể hiện toàn bộ hiệu năng.
+No single metric captures all aspects of performance.
 
-| Chỉ số | Ý nghĩa | Khi cần quan tâm |
+| Metric | Meaning | When It Matters |
 |---|---|---|
-| Throughput | Số thao tác hoàn thành mỗi giây | Hệ thống xử lý nhiều yêu cầu |
-| Latency | Thời gian hoàn thành một thao tác | API hoặc thao tác cần phản hồi nhanh |
-| p50 | Phân vị 50%, gần với trung vị | Trải nghiệm điển hình |
-| p95 / p99 | Phân vị 95% / 99% | Độ trễ đuôi, các yêu cầu chậm |
-| Allocation rate | Lượng bộ nhớ cấp phát theo thời gian hoặc mỗi thao tác | Ứng dụng chạy trên JVM hoặc runtime có GC |
-| GC time | Thời gian dành cho bộ gom rác | Ứng dụng có áp lực cấp phát |
-| Memory footprint | Bộ nhớ cấu trúc giữ lại | Cache, index hoặc collection sống lâu |
-| CPU utilization | Mức sử dụng CPU | Phân biệt giới hạn CPU và chờ đợi |
-| Lock contention | Thời gian chờ khóa hoặc mức tranh chấp | Tải nhiều luồng |
-| Cache hit/miss | Tỷ lệ truy cập thành công trong cache | Cache và cấu trúc nhiều tầng |
-| I/O count/bytes | Số lần và lượng dữ liệu đọc/ghi | Cấu trúc ngoài bộ nhớ |
+| Throughput | Operations completed per second | High-request-volume systems |
+| Latency | Time to complete a single operation | APIs or operations needing fast response |
+| p50 | 50th percentile, close to median | Typical experience |
+| p95 / p99 | 95th / 99th percentile | Tail latency, slow requests |
+| Allocation rate | Memory allocated over time or per operation | Applications on JVM or GC-managed runtimes |
+| GC time | Time spent in garbage collection | Allocation-heavy applications |
+| Memory footprint | Memory retained by the structure | Long-lived caches, indices, or collections |
+| CPU utilization | CPU usage level | Distinguishing CPU-bound work from waiting |
+| Lock contention | Lock wait time or contention level | Multi-threaded workloads |
+| Cache hit/miss | Ratio of successful cache accesses | Caches and multi-tier structures |
+| I/O count/bytes | Number and volume of reads/writes | External-memory structures |
 
-Throughput cao không đồng nghĩa latency thấp. Một hệ thống có thể xử lý nhiều yêu cầu mỗi giây nhưng một phần nhỏ yêu cầu vẫn có p99 rất cao. Với dịch vụ tương tác, nên báo cáo cả throughput và phân bố latency.
+High throughput does not guarantee low latency. A system may process many requests per second while a small fraction still suffers very high p99. For interactive services, report both throughput and latency distributions.
 
-Đối với phép đo thời gian trung bình, các outlier có thể bị che khuất. Nếu độ trễ đuôi quan trọng, hãy dùng công cụ có thể lấy mẫu phân vị và báo cáo p50, p95, p99 cùng số mẫu. Không lấy trung bình của các giá trị p99 từ nhiều lần chạy như thể đó là một p99 tổng hợp; hãy giữ dữ liệu mẫu hoặc dùng phương pháp tổng hợp phù hợp.
+In average-time measurements, outliers can be masked. If tail latency matters, use a tool capable of sampling percentiles and report p50, p95, p99 along with sample counts. Do not average p99 values across multiple runs as if that produced an aggregate p99; keep the raw samples or use a proper aggregation method.
 
-## 6. Kiểm soát môi trường đo
+## 6. Control the Measurement Environment
 
-Kết quả benchmark phụ thuộc phần cứng, hệ điều hành, runtime và trạng thái máy. Để so sánh công bằng:
+Benchmark results depend on hardware, OS, runtime, and machine state. For fair comparisons:
 
-- Chạy các phương án trên cùng máy, cùng phiên bản runtime và cùng cấu hình.
-- Tránh chạy tác vụ nền nặng trong lúc đo.
-- Ghi lại CPU, RAM, loại ổ đĩa, hệ điều hành, phiên bản JDK hoặc compiler.
-- Ghi lại cấu hình heap, garbage collector, số luồng và các cờ runtime quan trọng.
-- Dùng cùng dữ liệu đầu vào, cùng seed ngẫu nhiên và cùng chuỗi thao tác.
-- Chạy nhiều lần độc lập; đổi thứ tự các phương án nếu có thể để giảm thiên lệch do nhiệt độ hoặc trạng thái máy.
-- Tách thời gian khởi tạo dữ liệu khỏi thời gian thao tác nếu ứng dụng không tính khởi tạo vào đường đi nóng.
+- Run alternatives on the same machine, same runtime version, and same configuration.
+- Avoid running heavy background tasks during measurement.
+- Record CPU, RAM, storage type, OS, and JDK or compiler version.
+- Record heap configuration, garbage collector, thread count, and important runtime flags.
+- Use the same input data, random seed, and operation sequence.
+- Run multiple independent trials; alternate or randomize the order of alternatives if possible to reduce thermal or machine-state bias.
+- Separate data initialization time from operation time if the application does not count initialization on the hot path.
 
-Không nên chạy một phương án lúc máy nhàn rỗi rồi phương án còn lại lúc máy đang tải. Cũng không nên thay đổi nhiều yếu tố cùng lúc, vì khi kết quả đổi ta sẽ không biết nguyên nhân nằm ở đâu.
+Do not run one alternative while the machine is idle and another while it is under load. Nor should you change multiple variables at once, because when results change you will not know the cause.
 
-Một báo cáo có thể ghi:
+A report can record:
 
-| Trường | Giá trị cần lưu |
+| Field | Values to Save |
 |---|---|
-| Máy đo | CPU, số lõi, RAM, loại lưu trữ |
-| Phần mềm | OS, runtime/JDK, compiler, phiên bản thư viện |
-| Cấu hình | Heap, GC, số luồng, tham số benchmark |
-| Dữ liệu | Kích thước, phân bố, seed, working set |
-| Workload | Tỷ lệ thao tác, hit/miss, thứ tự truy cập |
-| Phương pháp | Warm-up, số vòng đo, số fork, thời lượng |
-| Kết quả | Throughput, latency, p95/p99, bộ nhớ, allocation |
-| Ghi chú | Outlier, lỗi, điều kiện bất thường |
+| Machine | CPU, core count, RAM, storage type |
+| Software | OS, runtime/JDK, compiler, library versions |
+| Configuration | Heap, GC, thread count, benchmark parameters |
+| Data | Size, distribution, seed, working set |
+| Workload | Operation ratios, hit/miss, access order |
+| Methodology | Warm-up, measurement iterations, forks, duration |
+| Results | Throughput, latency, p95/p99, memory, allocation |
+| Notes | Outliers, errors, unusual conditions |
 
-## 7. Warm-up, JIT và benchmark trên JVM
+## 7. Warm-Up, JIT, and Benchmarking on the JVM
 
-Trong Java, mã bytecode có thể được trình biên dịch JIT tối ưu sau khi chạy đủ lâu. Một phép đo ngay sau khi khởi động có thể bao gồm chi phí nạp lớp, biên dịch, khởi tạo cấu trúc và các đường chạy chưa được tối ưu.
+In Java, bytecode can be optimized by the JIT compiler after running long enough. Measurements taken immediately after startup can include class loading, compilation, structure initialization, and unoptimized code paths.
 
-Vì vậy, cần tách:
+Therefore, separate:
 
-- **Setup:** tạo collection, nạp dữ liệu và chuẩn bị chuỗi truy vấn.
-- **Warm-up:** chạy các thao tác để runtime ổn định và JIT có cơ hội tối ưu.
-- **Measurement:** thu thập số liệu sau warm-up.
-- **Fork:** chạy trong JVM tiến trình mới để giảm ảnh hưởng trạng thái tích lũy giữa các lượt thử.
+- **Setup:** create collections, load data, and prepare query sequences.
+- **Warm-up:** run operations so the runtime stabilizes and JIT has a chance to optimize.
+- **Measurement:** collect metrics after warm-up.
+- **Fork:** run in a fresh JVM process to reduce accumulated state effects across trials.
 
-JMH (*Java Microbenchmark Harness*) là công cụ phù hợp để đo microbenchmark trên JVM. Nó xử lý nhiều vấn đề khó như warm-up, fork, tiêu thụ kết quả và đồng bộ vòng đo. Tự dùng System.currentTimeMillis() hoặc một vòng System.nanoTime() duy nhất thường dễ tạo kết quả sai do JIT, dead-code elimination, constant folding hoặc overhead của bộ đo.
+JMH (*Java Microbenchmark Harness*) is the right tool for JVM microbenchmarks. It handles tricky issues like warm-up, forking, result consumption, and loop synchronization. Rolling your own `System.currentTimeMillis()` or a single `System.nanoTime()` loop easily produces misleading numbers due to JIT, dead-code elimination, constant folding, or harness overhead.
 
-JMH có các chế độ đo khác nhau: AverageTime đo thời gian trung bình mỗi thao tác; Throughput đo số thao tác trên một đơn vị thời gian; SampleTime lấy mẫu thời gian để xem phân bố và các phân vị. Ví dụ bên dưới dùng AverageTime, vì vậy nó không tự cung cấp p95/p99. Nếu cần phân vị latency, hãy chạy một benchmark SampleTime riêng và kiểm tra số lượng mẫu cùng độ ổn định của kết quả.
+JMH provides different modes: `AverageTime` measures average time per operation; `Throughput` measures operations per unit time; `SampleTime` samples operation times to inspect distributions and percentiles. The example below uses `AverageTime`, so it does not automatically provide p95/p99. If latency percentiles are needed, run a separate `SampleTime` benchmark and check sample counts and result stability.
 
-### Ví dụ JMH: so sánh HashMap và TreeMap
+### JMH Example: Comparing HashMap and TreeMap
 
-Ví dụ sau đo tra cứu thành công và không tìm thấy khóa trong HashMap và TreeMap. Kích thước được chọn là lũy thừa của hai để chuỗi truy vấn có thể quay vòng bằng mặt nạ bit. Mảng truy vấn được tạo và xáo trộn trước khi đo; khóa truy vấn có cùng giá trị nhưng là đối tượng Long riêng để tránh chỉ đo trường hợp cùng tham chiếu đối tượng.
+The following example measures lookup hits and misses in `HashMap` and `TreeMap`. Sizes are powers of two so the query sequence can wrap around with a bitmask. Query arrays are generated and shuffled before measurement; query keys have equal values but are distinct `Long` instances to avoid measuring only identical object references.
 
 ~~~java
 import java.util.HashMap;
@@ -208,7 +208,7 @@ public class MapLookupBenchmark {
             hashMap.put(storedKey, storedKey);
             treeMap.put(storedKey, storedKey);
 
-            // Tạo đối tượng truy vấn riêng nhưng bằng nhau theo giá trị.
+            // Create separate query objects that are equal by value.
             hitKeys[i] = Long.valueOf(i);
             missKeys[i] = Long.valueOf((long) size + i);
         }
@@ -237,7 +237,7 @@ public class MapLookupBenchmark {
         return treeMap.get(nextMissKey());
     }
 
-    // Ước lượng chi phí lấy khóa tiếp theo từ chuỗi truy vấn.
+    // Estimate the cost of fetching the next key from the query sequence.
     @Benchmark
     public Long querySequenceBaseline() {
         return nextHitKey();
@@ -263,102 +263,102 @@ public class MapLookupBenchmark {
 }
 ~~~
 
-Mỗi benchmark method trả về kết quả để JMH tiêu thụ, tránh trình biên dịch loại bỏ thao tác vì kết quả không được sử dụng. Scope.Thread tạo trạng thái riêng cho mỗi luồng benchmark; ví dụ này đo đường đọc không tranh chấp, không đo hiệu năng nhiều luồng trên cùng một map.
+Each benchmark method returns its result so JMH consumes it, preventing the compiler from eliminating unused computations. `Scope.Thread` creates separate state per benchmark thread; this example measures uncontended read paths, not multi-threaded performance on a shared map.
 
-Các kích thước trong ví dụ là tham số thử nghiệm, không phải khuyến nghị cho mọi ứng dụng. Với workload thật, hãy thay kiểu khóa, phân bố dữ liệu, tỷ lệ hit/miss và chuỗi truy vấn cho phù hợp. querySequenceBaseline giúp quan sát chi phí lấy phần tử tiếp theo từ mảng truy vấn; không nên trừ máy móc kết quả baseline khỏi các phép đo khác vì chi phí có thể tương tác với tối ưu hóa JIT và cache.
+The sizes in the example are test parameters, not recommendations for every application. For real workloads, adjust key types, data distribution, hit/miss ratios, and query sequences accordingly. `querySequenceBaseline` lets you observe the cost of fetching the next element from the query array; do not mechanically subtract baseline results from other measurements because that cost can interact with JIT optimizations and caching.
 
-Để đo tải nhiều luồng, cần thiết kế benchmark riêng với trạng thái chia sẻ phù hợp, số luồng rõ ràng và các thao tác đồng thời đúng với hợp đồng của cấu trúc. Một benchmark dùng Scope.Thread không thể đại diện cho tranh chấp trên một collection dùng chung.
+To measure multi-threaded load, design a separate benchmark with appropriate shared state, explicit thread counts, and concurrent operations matching the structure's contract. A `Scope.Thread` benchmark cannot represent contention on a shared collection.
 
-## 8. Tránh các lỗi benchmark phổ biến
+## 8. Avoid Common Benchmarking Pitfalls
 
-**Đo quá ít lần.** Một lần chạy có thể bị ảnh hưởng bởi lịch CPU, GC hoặc tác vụ nền. Hãy dùng nhiều vòng warm-up, measurement và fork phù hợp.
+**Too few runs.** A single run can be skewed by CPU scheduling, GC, or background tasks. Use adequate warm-up, measurement iterations, and forks.
 
-**Dùng dữ liệu quá nhỏ.** Nếu toàn bộ dữ liệu nằm trong cache CPU và lặp lại cùng vài khóa, benchmark có thể đo một trường hợp nóng không giống ứng dụng.
+**Data too small.** If all data fits in CPU cache and repeats the same few keys, the benchmark may measure a hot case unlike the application.
 
-**Dùng một khóa cố định.** Tra cứu cùng một khóa liên tục làm dữ liệu và đường đi rất dễ nằm trong cache. Hãy dùng chuỗi truy vấn thay đổi, có phân bố được kiểm soát.
+**Using a fixed key.** Looking up the exact same key repeatedly keeps data and code paths cached. Use a varying query sequence with a controlled distribution.
 
-**Tạo dữ liệu trong vùng đo ngoài ý muốn.** Nếu benchmark nhằm đo get, việc tạo khóa ngẫu nhiên, cấp phát chuỗi hoặc xây collection bên trong method sẽ làm sai câu hỏi. Đưa công việc chuẩn bị vào setup, trừ khi nó là phần của workload thật.
+**Unintentionally creating data inside the measured region.** If a benchmark aims to measure `get`, generating random keys, allocating strings, or building collections inside the method distorts the question. Move preparation into setup unless it is part of the real workload.
 
-**Không tiêu thụ kết quả.** Trình biên dịch có thể loại bỏ phép tính không ảnh hưởng kết quả chương trình. Hãy trả về kết quả hoặc dùng Blackhole của JMH.
+**Not consuming results.** Compilers can eliminate computations that have no observable effect. Return results or use JMH's `Blackhole`.
 
-**So sánh các thao tác không tương đương.** Ví dụ một cấu trúc đo tìm kiếm thành công còn cấu trúc khác đo tìm kiếm thất bại; hoặc một phương án cập nhật thứ tự LRU còn phương án kia chỉ đọc map. Hãy bảo đảm cùng ngữ nghĩa trước khi so thời gian.
+**Comparing non-equivalent operations.** For example, one structure measures hits while another measures misses; or one option updates LRU order while the other only reads a map. Ensure identical semantics before comparing timings.
 
-**Bỏ qua chi phí cấp phát.** Một cấu trúc có thể có thời gian thao tác nhỏ nhưng tạo nhiều đối tượng tạm, gây GC và tăng tail latency. Hãy đo allocation và GC nếu runtime có bộ gom rác.
+**Ignoring allocation cost.** A structure may have fast operation time yet create many temporary objects, triggering GC and increasing tail latency. Measure allocation and GC on managed runtimes.
 
-**Không kiểm tra kết quả.** Một cấu trúc chạy nhanh nhưng trả về sai dữ liệu không phải lựa chọn hợp lệ. Trước hoặc sau benchmark, xác minh các phương án tạo cùng kết quả trên bộ dữ liệu kiểm thử.
+**Skipping correctness checks.** A fast structure returning wrong data is not a valid option. Before or after benchmarking, verify that alternatives produce identical results on the test dataset.
 
-**Chỉ báo cáo con số tốt nhất.** Chọn lượt chạy nhanh nhất dễ che giấu biến động. Hãy báo cáo trung vị hoặc trung bình phù hợp, độ phân tán, số lần chạy và các phân vị latency cần thiết.
+**Reporting only the best number.** Picking the fastest run hides variance. Report an appropriate median or mean, dispersion, trial counts, and needed latency percentiles.
 
-## 9. Đo tải nhiều luồng
+## 9. Measuring Multi-Threaded Workloads
 
-Khi nhiều luồng cùng truy cập, kết quả không còn chỉ phụ thuộc cấu trúc dữ liệu. Khóa đồng bộ, false sharing, tranh chấp cache line, phân vùng dữ liệu và cách phân phối công việc đều có thể ảnh hưởng.
+When multiple threads access a structure concurrently, results no longer depend solely on the data structure. Synchronization locks, false sharing, cache line contention, data partitioning, and work distribution all come into play.
 
-Nên thử các mức tải như 1, 2, 4, 8 hoặc số luồng gần với số lõi vật lý của máy. Ghi rõ số luồng benchmark và số luồng ứng dụng. Không giả định throughput tăng tuyến tính theo số luồng; điểm bão hòa thường xuất hiện khi CPU, bộ nhớ hoặc khóa trở thành nút thắt.
+Test load levels such as 1, 2, 4, 8, or thread counts near the machine's physical cores. Document both benchmark thread count and application thread count. Do not assume throughput scales linearly with thread count; saturation often appears when CPU, memory, or locks become the bottleneck.
 
-Với mỗi cấu trúc, hãy phân biệt:
+For each structure, distinguish:
 
-- **Read-only:** nhiều luồng chỉ đọc dữ liệu không thay đổi.
-- **Read-heavy:** phần lớn thao tác đọc, một tỷ lệ nhỏ ghi.
-- **Write-heavy:** nhiều thao tác thêm, xóa hoặc cập nhật.
-- **Mixed workload:** đọc/ghi xen kẽ theo phân bố thực tế.
+- **Read-only:** multiple threads only read immutable or unchanged data.
+- **Read-heavy:** mostly reads with a small fraction of writes.
+- **Write-heavy:** many insertions, deletions, or updates.
+- **Mixed workload:** interleaved reads and writes matching realistic ratios.
 
-Nếu một thao tác logic cần nhiều bước để giữ bất biến, benchmark phải đo cả thao tác hoàn chỉnh. Ví dụ cache LRU cần đồng bộ HashMap và danh sách đôi trong cùng một vùng khóa. Đo riêng HashMap.get() sẽ bỏ qua chi phí chuyển nút và tranh chấp khóa.
+If a logical operation needs multiple steps to maintain invariants, the benchmark must measure the complete operation. For example, an LRU cache must synchronize the `HashMap` and doubly linked list under the same lock region. Measuring `HashMap.get()` alone omits node movement and lock contention.
 
-Cũng cần đo latency khi tải cao. Throughput tổng thể có thể tăng trong khi p99 xấu đi do các luồng phải chờ khóa lâu hơn.
+Also measure latency under heavy load. Aggregate throughput may rise while p99 worsens because threads wait longer on locks.
 
-## 10. Đọc và diễn giải kết quả
+## 10. Reading and Interpreting Results
 
-Khi có số liệu, đừng chỉ nhìn cột thời gian thấp nhất. Hãy đặt kết quả trong bối cảnh:
+Once you have numbers, do not look only at the lowest time column. Place results in context:
 
-- Cấu trúc nào thắng ở kích thước nhỏ, vừa và lớn?
-- Điểm giao nhau xuất hiện ở quy mô nào?
-- Phương án nào có throughput tốt nhưng p99 cao?
-- Chênh lệch có lớn hơn biến động giữa các lần chạy không?
-- Cấu trúc nào dùng nhiều bộ nhớ hoặc cấp phát nhiều hơn?
-- Kết quả có giữ nguyên khi đổi phân bố khóa hoặc tỷ lệ đọc/ghi không?
-- Cấu trúc nào phù hợp với chi phí cập nhật và yêu cầu nhất quán của ứng dụng?
+- Which structure wins at small, medium, and large sizes?
+- At what scale does the crossover point appear?
+- Which option has high throughput but high p99?
+- Is the difference larger than run-to-run variance?
+- Which structure uses more memory or allocates more?
+- Do results hold when changing key distribution or read/write ratios?
+- Which structure fits the application's update costs and consistency requirements?
 
-Ví dụ, nếu HashMap nhanh hơn TreeMap cho tra cứu bằng khóa nhưng ứng dụng cần duyệt theo thứ tự và truy vấn khoảng thường xuyên, chỉ số tra cứu đơn lẻ chưa đủ để quyết định. Cần benchmark cả workload tổng thể, gồm truy vấn khoảng, cập nhật và chi phí duy trì thứ tự.
+For example, if `HashMap` is faster than `TreeMap` for key lookups but the application frequently needs ordered iteration and range queries, single-lookup speed alone is insufficient for a decision. Benchmark the overall workload, including range queries, updates, and order-maintenance costs.
 
-Một bảng kết quả nên ghi rõ đơn vị và kịch bản:
+A results table should state units and scenarios clearly:
 
-| Cấu trúc | Kích thước | Workload | Throughput | p95 | p99 | Bộ nhớ / allocation |
+| Structure | Size | Workload | Throughput | p95 | p99 | Memory / Allocation |
 |---|---:|---|---:|---:|---:|---|
-| Phương án A | ... | ... | ... | ... | ... | ... |
-| Phương án B | ... | ... | ... | ... | ... | ... |
+| Option A | ... | ... | ... | ... | ... | ... |
+| Option B | ... | ... | ... | ... | ... | ... |
 
-Không điền số đo giả định vào báo cáo. Nếu dùng dữ liệu minh họa, hãy ghi rõ đó là dữ liệu mô phỏng, không phải kết quả đo trên máy.
+Never put fabricated numbers into reports. If using illustrative data, state clearly that it is simulated data, not actual machine measurements.
 
-## 11. Quy trình benchmark có thể lặp lại
+## 11. A Repeatable Benchmarking Process
 
-Một quy trình thực tế có thể thực hiện theo thứ tự:
+A practical workflow follows this sequence:
 
-1. **Nêu câu hỏi:** ví dụ “HashMap hay TreeMap phù hợp hơn cho tra cứu khóa và cập nhật ở workload này?”
-2. **Định nghĩa ngữ nghĩa:** xác nhận các phương án trả về cùng kết quả và hỗ trợ đúng thao tác cần đo.
-3. **Mô tả workload:** số phần tử, tỷ lệ thao tác, hit/miss, phân bố khóa, working set và mức đồng thời.
-4. **Chuẩn bị dữ liệu:** dùng seed cố định, tạo dữ liệu ngoài vùng đo và lưu lại cấu hình.
-5. **Chọn công cụ:** dùng JMH cho microbenchmark JVM; dùng benchmark tích hợp hoặc replay trace cho workload lớn hơn.
-6. **Warm-up và đo:** chạy nhiều iteration và fork; giữ cấu hình giống nhau giữa các phương án.
-7. **Thu thập nhiều chỉ số:** throughput, latency, phân vị, bộ nhớ, allocation, GC và mức tranh chấp nếu liên quan.
-8. **Lặp với kịch bản khác:** thay kích thước, phân bố, tỷ lệ thao tác và số luồng.
-9. **Kiểm tra tính đúng:** so sánh kết quả với mô hình tham chiếu hoặc bộ kiểm thử độc lập.
-10. **Lưu báo cáo:** ghi môi trường, dữ liệu, seed, tham số, kết quả thô và nhận xét.
+1. **State the question:** for example, "Is `HashMap` or `TreeMap` better for key lookups and updates under this workload?"
+2. **Define semantics:** confirm alternatives return identical results and support the exact operations being measured.
+3. **Describe the workload:** element count, operation ratios, hit/miss rates, key distribution, working set, and concurrency level.
+4. **Prepare data:** use fixed seeds, generate data outside the measured region, and save the configuration.
+5. **Choose tools:** use JMH for JVM microbenchmarks; use integrated benchmarks or trace replay for larger workloads.
+6. **Warm-up and measure:** run multiple iterations and forks; keep configurations identical across alternatives.
+7. **Collect multiple metrics:** throughput, latency, percentiles, memory, allocation, GC, and contention if relevant.
+8. **Repeat across scenarios:** vary size, distribution, operation ratios, and thread count.
+9. **Verify correctness:** compare outputs against a reference model or independent test suite.
+10. **Save the report:** record environment, data, seed, parameters, raw results, and observations.
 
-Khi benchmark được chạy lại sau một thay đổi code hoặc nâng cấp runtime, hãy dùng cùng bộ cấu hình để so sánh. Một báo cáo có thể tái tạo giúp phân biệt cải thiện thật với biến động môi trường.
+When re-running benchmarks after a code change or runtime upgrade, use the same configuration to compare. A reproducible report separates genuine improvements from environmental noise.
 
-## 12. Từ kết quả đo đến quyết định cấu trúc dữ liệu
+## 12. From Measurements to Data Structure Decisions
 
-Chọn cấu trúc dựa trên toàn bộ yêu cầu, không chỉ một thao tác:
+Choose structures based on all requirements, not a single operation:
 
-- Nếu cần truy cập theo chỉ số và duyệt tuần tự nhiều, mảng động thường có locality tốt.
-- Nếu cần thêm/xóa ở hai đầu thường xuyên, deque hoặc danh sách phù hợp hơn tùy cách truy cập.
-- Nếu cần tìm theo khóa và không cần thứ tự, bảng băm là ứng viên mạnh.
-- Nếu cần thứ tự khóa, truy vấn khoảng và tìm kiếm ổn định theo logarit, cây tìm kiếm cân bằng có thể phù hợp.
-- Nếu cần lấy phần tử ưu tiên nhất liên tục, heap thường phù hợp.
-- Nếu cần cache có giới hạn và loại mục theo độ gần đây, có thể kết hợp HashMap với danh sách đôi để xây LRU.
+- If frequent indexed access and sequential iteration are needed, dynamic arrays usually offer good locality.
+- If frequent insertions/removals at both ends are needed, a deque or list fits better depending on access patterns.
+- If key-based lookup without ordering is needed, hash tables are strong candidates.
+- If key ordering, range queries, and predictable logarithmic lookups are needed, balanced search trees may fit.
+- If repeatedly retrieving the highest-priority element is needed, a heap usually fits.
+- If a bounded cache evicting by recency is needed, combining a `HashMap` with a doubly linked list builds an LRU.
 
-Sau khi chọn được ứng viên, hãy kiểm tra thêm các yêu cầu ngoài hiệu năng: tính đúng đắn, khả năng cập nhật đồng thời, bộ nhớ tối đa, độ phức tạp triển khai, khả năng bảo trì và hành vi khi tải tăng đột biến.
+After selecting a candidate, check non-performance requirements as well: correctness, concurrent update capability, maximum memory, implementation complexity, maintainability, and behavior under traffic spikes.
 
-## Kết luận
+## Conclusion
 
-Đo hiệu năng có ý nghĩa khi dữ liệu, phân bố truy cập và chuỗi thao tác phản ánh ứng dụng cần phục vụ. Big-O cho biết xu hướng tăng trưởng; benchmark cho biết hành vi trên workload và môi trường cụ thể. Hãy chuẩn bị dữ liệu đại diện, tách setup khỏi vùng đo, warm-up runtime, dùng công cụ phù hợp như JMH, đo throughput cùng latency và bộ nhớ, lặp lại thử nghiệm và kiểm tra tính đúng đắn. Quyết định cuối cùng cần dựa trên workload tổng thể và các bất biến mà cấu trúc dữ liệu phải duy trì.
+Performance measurement is meaningful when data, access distributions, and operation sequences reflect the application being served. Big-O reveals growth trends; benchmarks reveal behavior on a concrete workload and environment. Prepare representative data, isolate setup from the measured region, warm up the runtime, use proper tools such as JMH, measure throughput alongside latency and memory, repeat trials, and verify correctness. The final decision should rest on the overall workload and the invariants the data structure must uphold.

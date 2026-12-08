@@ -1,164 +1,164 @@
-# Security regression trước release
+# Pre-release security regression
 
-Trong chương **API lifecycle testing** của module `SECURITY_API_SECURITY`, security regression testing kiểm tra rằng các kiểm soát bảo mật vẫn hoạt động sau mỗi thay đổi code, dependency, cấu hình, schema hoặc hạ tầng. Một bản release có thể làm test chức năng vẫn xanh nhưng vô tình mở lại BOLA/IDOR, bỏ sót tenant predicate, expose admin endpoint, nới giới hạn request hoặc khiến HTTP client bỏ qua SSRF policy.
+In the **API lifecycle testing** chapter of module `SECURITY_API_SECURITY`, security regression testing checks that security controls still work after every code, dependency, configuration, schema, or infrastructure change. A release can keep all functional tests green while accidentally reopening BOLA/IDOR, dropping a tenant predicate, exposing an admin endpoint, loosening request limits, or causing an HTTP client to bypass SSRF policy.
 
-Security regression cần chạy xuyên vòng đời API: từ thiết kế contract, implementation, integration, build, deploy staging đến canary/production verification. Mục tiêu là biến security invariant thành test có thể lặp lại, có dữ liệu kiểm chứng và có tiêu chí chặn release rõ ràng. Một test chỉ xác nhận endpoint trả `200` hoặc `403` là chưa đủ; cần xác minh dữ liệu không bị lộ, trạng thái không bị thay đổi và side effect không xảy ra khi request bị từ chối.
+Security regression must run across the API lifecycle: from contract design, implementation, integration, build, and staging deployment to canary/production verification. The goal is turning security invariants into repeatable tests with verifiable evidence and clear release-blocking criteria. A test merely confirming an endpoint returns `200` or `403` is not enough; it must verify data is not leaked, state is not modified, and side effects do not happen when a request is rejected.
 
-## 1. Vì sao cần security regression trước mỗi release?
+## 1. Why run security regressions before every release?
 
-Lỗ hổng API thường xuất hiện khi một thay đổi hợp lệ làm thay đổi đường đi của request:
+API vulnerabilities often arise when a legitimate change alters a request's execution path:
 
-- Controller mới gọi repository trực tiếp và bỏ qua authorization service.
-- DTO mới bind thêm field `role`, `tenantId` hoặc `ownerId`, tạo mass assignment.
-- Route version cũ không nằm trong security matcher mới.
-- Gateway thêm wildcard route khiến management endpoint bị public.
-- Dependency HTTP client thay đổi redirect hoặc DNS behavior, làm yếu SSRF protection.
-- Retry logic mới gọi provider hai lần khi kết quả lần đầu không rõ.
-- Response mapper trả thêm field nội bộ.
-- Logging/debug middleware ghi lại token hoặc request body.
-- Thay đổi cache key khiến dữ liệu tenant A được trả cho tenant B.
-- Cấu hình production overlay vô tình bật debug hoặc expose toàn bộ Actuator.
+- A new controller calls the repository directly and bypasses the authorization service.
+- A new DTO binds extra `role`, `tenantId`, or `ownerId` fields, introducing mass assignment.
+- An older route version falls outside a new security matcher.
+- The gateway adds a wildcard route causing management endpoints to become public.
+- An HTTP client dependency changes redirect or DNS behavior, weakening SSRF protection.
+- New retry logic calls a provider twice when the initial outcome is ambiguous.
+- A response mapper adds an internal field.
+- Logging/debug middleware records tokens or request bodies.
+- A cache key change serves tenant A's data to tenant B.
+- A production configuration overlay accidentally enables debug mode or exposes all of Actuator.
 
-Các lỗi này có thể không làm test nghiệp vụ thất bại. Security regression suite phải kiểm tra hành vi bảo mật như một phần của contract API, không chỉ kiểm tra happy path.
+These bugs may not break functional business tests. The security regression suite must test security behavior as part of the API contract, not just happy paths.
 
-### 1.1. Phân biệt test chức năng và security regression
+### 1.1. Distinguish functional tests from security regressions
 
-| Test chức năng thông thường | Security regression cần bổ sung |
+| Routine functional test | Security regression to add |
 |---|---|
-| User đăng nhập thành công | Token sai issuer/audience/expiry bị từ chối |
-| User đọc được order của mình | User A không đọc được order của tenant B |
-| Admin cập nhật role thành công | User thường không thể grant role dù biết endpoint |
-| Request tạo order hợp lệ | Field server-managed bị từ chối hoặc không thể mass assign |
-| URL preview trả ảnh | URL private, loopback, redirect nội bộ và DNS rebinding bị chặn |
-| Bulk request hoàn tất | Payload vượt size/count/quota bị từ chối trước side effect |
-| API trả lỗi khi provider timeout | Retry không tạo payment/email/SMS trùng |
-| V2 hoạt động | V1 và alias cũ vẫn giữ cùng security invariant |
-| Endpoint health trả kết quả | Admin/diagnostic endpoint không bị public ngoài ý muốn |
+| User logs in successfully | Tokens with wrong issuer/audience/expiry are rejected |
+| User reads their own order | User A cannot read tenant B's order |
+| Admin updates role successfully | Regular user cannot grant roles even if knowing the endpoint |
+| Valid order creation request | Server-managed fields are rejected or cannot be mass-assigned |
+| URL preview returns image | Private URLs, loopbacks, internal redirects, and DNS rebinding are blocked |
+| Bulk request completes | Payloads exceeding size/count/quota are rejected before side effects |
+| API returns error on provider timeout | Retries do not create duplicate payments/emails/SMS |
+| V2 works | V1 and legacy aliases retain the same security invariants |
+| Health endpoint returns status | Admin/diagnostic endpoints are not unintentionally public |
 
-### 1.2. Security regression là kiểm tra invariant
+### 1.2. Security regression tests invariants
 
-Một invariant là quy tắc phải luôn đúng bất kể implementation thay đổi. Ví dụ:
+An invariant is a rule that must always hold regardless of implementation changes. For example:
 
-1. Anonymous không gọi được operation yêu cầu xác thực.
-2. Principal chỉ thao tác trên object thuộc phạm vi được phép.
-3. Tenant context đến từ danh tính đã xác minh, không từ request body.
-4. Field nhạy cảm chỉ xuất hiện khi policy cho phép.
-5. Input vượt giới hạn bị từ chối trước khi tiêu thụ tài nguyên lớn hoặc tạo side effect.
-6. Outbound URL chỉ kết nối tới destination đã được kiểm tra và pin vào kết nối.
-7. Retry hoặc duplicate delivery không lặp side effect nghiệp vụ.
-8. Error response, log và trace không làm lộ secret hoặc dữ liệu nội bộ.
-9. Mọi API version còn hoạt động đều tuân thủ cùng invariant.
-10. Cấu hình triển khai không mở rộng exposure ngoài thiết kế.
+1. Anonymous callers cannot invoke operations requiring authentication.
+2. Principals only act on objects within their permitted scope.
+3. Tenant context comes from verified identity, never from the request body.
+4. Sensitive fields appear only when policy permits.
+5. Over-limit inputs are rejected before consuming major resources or creating side effects.
+6. Outbound URLs connect only to validated destinations pinned to the connection.
+7. Retries or duplicate deliveries do not repeat business side effects.
+8. Error responses, logs, and traces do not leak secrets or internal data.
+9. All active API versions adhere to the same invariants.
+10. Deployment configurations do not widen exposure beyond design.
 
-Các invariant nên được ghi trong threat model, API contract hoặc security acceptance criteria và liên kết với test ID cụ thể.
+Invariants should be documented in threat models, API contracts, or security acceptance criteria and linked to specific test IDs.
 
-## 2. Bắt đầu từ inventory endpoint và threat model
+## 2. Start from endpoint inventory and threat model
 
-Không thể kiểm thử đầy đủ những route mà nhóm không biết đang tồn tại. Trước khi viết test, lập inventory API theo operation, version, principal và dữ liệu.
+A team cannot thoroughly test routes it does not know exist. Before writing tests, build an API inventory by operation, version, principal, and data.
 
-### 2.1. Inventory cho mỗi operation
+### 2.1. Inventory per operation
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to answer |
 |---|---|
-| Operation ID | Tên operation ổn định là gì? |
-| Method/path | Method, route template và version nào? |
-| Consumer | Browser, mobile, partner, service hay worker? |
-| Authentication | Session, JWT, API key, mTLS hay workload identity? |
-| Function permission | Scope/role/action nào cần thiết? |
-| Object scope | Owner, tenant, project hoặc relationship nào được kiểm tra? |
-| Property scope | Field nào được đọc/ghi theo principal? |
-| Input budget | Body, string, number, array, depth và timeout tối đa? |
-| Side effects | Database, queue, email, SMS, payment hoặc outbound HTTP? |
-| Sensitive data | PII, financial data, secret hoặc internal metadata? |
-| Abuse controls | Rate limit, quota, concurrency và cost budget? |
-| Audit/monitoring | Event nào phải được ghi và cảnh báo? |
+| Operation ID | What is the stable operation name? |
+| Method/path | Which method, route template, and version? |
+| Consumer | Browser, mobile, partner, service, or worker? |
+| Authentication | Session, JWT, API key, mTLS, or workload identity? |
+| Function permission | Which scope/role/action is required? |
+| Object scope | Which owner, tenant, project, or relationship is checked? |
+| Property scope | Which fields may be read/written per principal? |
+| Input budget | Maximum body, string, number, array, depth, and timeout? |
+| Side effects | Database, queue, email, SMS, payment, or outbound HTTP? |
+| Sensitive data | PII, financial data, secrets, or internal metadata? |
+| Abuse controls | Rate limits, quotas, concurrency, and cost budgets? |
+| Audit/monitoring | Which events must be recorded and alerted? |
 
-Inventory cần lấy từ router/controller, OpenAPI, gateway/Ingress, GraphQL/RPC, webhook, background job và telemetry. Không chỉ tìm path có chữ `/admin`; endpoint export, debug, callback hoặc Actuator cũng có thể nhạy cảm.
+Build the inventory from routers/controllers, OpenAPI, gateway/Ingress, GraphQL/RPC, webhooks, background jobs, and telemetry. Do not look only for paths containing `/admin`; export, debug, callback, or Actuator endpoints can also be sensitive.
 
-### 2.2. Xác định trust boundary và attacker capability
+### 2.2. Define trust boundaries and attacker capabilities
 
-Với từng operation, ghi rõ attacker có thể:
+For each operation, record whether an attacker can:
 
-- Gửi request không có credential hoặc dùng token hợp lệ với quyền thấp.
-- Thay ID trong path, query, body hoặc nested object.
-- Gửi field ngoài schema, payload lớn, giá trị biên hoặc request lặp nhanh.
-- Điều khiển URL, hostname, redirect hoặc dữ liệu được consumer xử lý.
-- Gọi version cũ, alias, route nội bộ hoặc endpoint bất đồng bộ.
-- Tạo duplicate message, replay callback hoặc khai thác retry.
-- Quan sát response, status code, timing, error và metadata log được trả ra.
+- Send unauthenticated requests or use a valid low-privilege token.
+- Swap IDs in path, query, body, or nested objects.
+- Send out-of-schema fields, oversized payloads, boundary values, or rapid repeated requests.
+- Control URLs, hostnames, redirects, or consumer-processed data.
+- Call older versions, aliases, internal routes, or async endpoints.
+- Generate duplicate messages, replay callbacks, or exploit retries.
+- Observe responses, status codes, timing, errors, and returned log metadata.
 
-Không cần giả định attacker có quyền quản trị hạ tầng nếu threat model không yêu cầu. Hãy kiểm thử theo quyền và đường truy cập thực tế, gồm cả workload nội bộ bị compromise khi phù hợp.
+Do not assume attackers have infrastructure admin access unless the threat model requires it. Test against realistic access levels and paths, including compromised internal workloads where appropriate.
 
-### 2.3. Ưu tiên theo rủi ro
+### 2.3. Prioritize by risk
 
-Ưu tiên test cho operation có dữ liệu nhạy cảm, quyền cao, nhiều tenant, side effect tốn tiền, outbound network, upload/download, bulk operation hoặc được public rộng. Có thể đánh giá theo tác động, khả năng khai thác, exposure và độ phức tạp; không chỉ dựa vào số lượng endpoint.
+Prioritize tests for operations involving sensitive data, high privileges, multi-tenancy, costly side effects, outbound networking, uploads/downloads, bulk operations, or wide public exposure. Evaluate by impact, exploitability, exposure, and complexity—not merely endpoint count.
 
-Mỗi release cần xác định tập test bắt buộc cho mọi operation và tập test tăng cường cho operation rủi ro cao. Không dùng mức ưu tiên để bỏ qua một invariant cơ bản như authentication hoặc tenant isolation.
+Each release must define mandatory tests for all operations and enhanced tests for high-risk operations. Never use prioritization to skip baseline invariants such as authentication or tenant isolation.
 
-## 3. Xây dựng test matrix theo principal, action và resource
+## 3. Build a test matrix by principal, action, and resource
 
-Security test hiệu quả thường là negative test: thử những gì caller không được phép làm. Với mỗi operation, tạo ma trận principal × action × object × field.
+Effective security tests are typically negative tests: trying what the caller is not allowed to do. For each operation, create a principal × action × object × field matrix.
 
-### 3.1. Ma trận authentication
+### 3.1. Authentication matrix
 
-| Credential/context | Kết quả mong đợi |
+| Credential/context | Expected outcome |
 |---|---|
-| Không có credential | Từ chối operation cần xác thực |
-| Token sai chữ ký hoặc không tin cậy issuer | Từ chối |
-| Token sai audience | Từ chối |
-| Token hết hạn hoặc chưa có hiệu lực | Từ chối |
-| Algorithm hoặc key không được phép | Từ chối |
-| Token thiếu scope/claim bắt buộc | Từ chối theo policy |
-| Session hết hạn hoặc bị revoke | Từ chối |
-| Workload identity không nằm trong trust policy | Từ chối |
-| Credential hợp lệ, đúng audience và scope | Chỉ đi tiếp tới authorization tương ứng |
+| No credentials | Reject operations requiring authentication |
+| Invalid signature or untrusted issuer token | Reject |
+| Wrong audience token | Reject |
+| Expired or not-yet-valid token | Reject |
+| Disallowed algorithm or key | Reject |
+| Token missing required scope/claim | Reject per policy |
+| Expired or revoked session | Reject |
+| Workload identity outside trust policy | Reject |
+| Valid credential, right audience and scope | Proceed only to corresponding authorization |
 
-Test JWT cần bao phủ key rotation và cache JWKS khi ứng dụng dùng remote key set. Không viết test chỉ decode payload mà bỏ qua signature verification. Với opaque token, test introspection failure, timeout và trạng thái inactive. Với API key, kiểm tra rotation, revocation, scope và không log key.
+JWT tests must cover key rotation and JWKS caching when remote key sets are used. Never write tests that only decode payloads while skipping signature verification. For opaque tokens, test introspection failures, timeouts, and inactive states. For API keys, verify rotation, revocation, scopes, and non-logging of keys.
 
-### 3.2. Ma trận function authorization
+### 3.2. Function authorization matrix
 
-Ví dụ với order API:
+Example for an orders API:
 
 | Principal | Read order | Update order | Refund | Grant role |
 |---|---:|---:|---:|---:|
 | Anonymous | Deny | Deny | Deny | Deny |
-| Customer | Own order | Own order theo rule | Deny hoặc flow riêng | Deny |
-| Support read-only | Scope được giao | Deny | Deny | Deny |
-| Support operator | Scope được giao | Action được cấp | Theo approval | Deny |
-| Finance operator | Theo scope | Không mặc định | Theo permission | Deny |
-| Identity administrator | Theo policy | Theo policy | Deny | Chỉ role được quản lý |
+| Customer | Own order | Own order per rules | Deny or separate flow | Deny |
+| Support read-only | Assigned scope | Deny | Deny | Deny |
+| Support operator | Assigned scope | Granted actions | Per approval | Deny |
+| Finance operator | Per scope | Not by default | Per permission | Deny |
+| Identity administrator | Per policy | Per policy | Deny | Managed roles only |
 
-Ma trận phải phản ánh role/scope thật của hệ thống. Không mặc định một role tên `admin` được phép làm mọi thứ. Test cả quyền thiếu, quyền vừa đủ và quyền quá rộng bị từ chối ở operation không liên quan.
+The matrix must reflect the system's real roles/scopes. Do not assume a role named `admin` is allowed to do everything. Test insufficient permissions, exact permissions, and overly broad permissions being denied on unrelated operations.
 
-### 3.3. Object-level authorization và BOLA/IDOR
+### 3.3. Object-level authorization and BOLA/IDOR
 
-Chuẩn bị tối thiểu hai tenant và nhiều principal:
+Prepare at least two tenants and multiple principals:
 
-- User A thuộc tenant A sở hữu object A1.
-- User B thuộc tenant B sở hữu object B1.
-- Support principal có scope giới hạn theo tenant hoặc region.
-- Một object không có owner hoặc đã bị archive nếu nghiệp vụ có trường hợp đó.
+- User A in tenant A owns object A1.
+- User B in tenant B owns object B1.
+- Support principal scoped to a tenant or region.
+- An unowned or archived object if the business domain includes that case.
 
-Kiểm tra GET, PATCH, DELETE, export, nested resource, search, bulk và download. Thay ID hợp lệ của A1 thành B1 phải bị từ chối dù ID không đoán được. UUID khó đoán không thay object authorization.
+Test GET, PATCH, DELETE, export, nested resources, search, bulk, and download. Swapping valid ID A1 for B1 must be rejected even if IDs are unguessable. Hard-to-guess UUIDs do not replace object authorization.
 
-Với update/delete, xác minh database state không thay đổi khi bị từ chối. Với read, xác minh response không chứa dữ liệu protected; có thể dùng `404` thay `403` nếu policy che giấu sự tồn tại object, nhưng test phải kiểm tra invariant dữ liệu chứ không đóng đinh một status code không cần thiết.
+For updates/deletes, verify database state remains unchanged when rejected. For reads, verify responses contain no protected data; `404` may be used instead of `403` if policy hides object existence, but tests must assert the data invariant rather than rigidly pinning an unnecessary status code.
 
 ### 3.4. Tenant isolation
 
-Test tenant boundary trên mọi đường dữ liệu:
+Test tenant boundaries across all data paths:
 
-- Truy vấn theo ID, list/search, filter và pagination.
-- Nested relationship như order item, attachment, invoice.
-- Bulk ID list và batch update/delete.
-- Export, report, signed URL và download.
-- Cache key, search index và read replica.
-- Queue, worker, scheduled job và webhook.
+- Lookup by ID, list/search, filters, and pagination.
+- Nested relationships such as order items, attachments, invoices.
+- Bulk ID lists and batch updates/deletes.
+- Exports, reports, signed URLs, and downloads.
+- Cache keys, search indexes, and read replicas.
+- Queues, workers, scheduled jobs, and webhooks.
 
-Thử gửi `tenantId` của tenant khác trong path, query, body, header hoặc message payload. Server phải lấy tenant từ security context/producer grant đã xác minh và kiểm tra resource relationship. Test không chỉ assert query trả rỗng mà cần xác minh không có side effect hoặc metadata leak.
+Try sending another tenant's `tenantId` in paths, queries, bodies, headers, or message payloads. The server must derive tenant from the verified security context/producer grant and check resource relationships. Tests must not only assert empty query results, but verify zero side effects or metadata leaks.
 
-### 3.5. Property-level authorization và mass assignment
+### 3.5. Property-level authorization and mass assignment
 
-Tạo request chứa cả field được phép và field server-managed:
+Construct requests containing both allowed and server-managed fields:
 
 ```json
 {
@@ -170,221 +170,221 @@ Tạo request chứa cả field được phép và field server-managed:
 }
 ```
 
-Xác minh API từ chối hoặc bỏ qua field ngoài allowlist theo contract, và database không thay đổi các field đó. Với response, kiểm tra `internalNote`, credential metadata, risk flag hoặc dữ liệu tenant khác không xuất hiện với principal thiếu quyền. Dùng DTO/projection theo policy, không serialize persistence entity.
+Verify the API rejects or ignores fields outside the allowlist per contract, and the database leaves those fields unchanged. For responses, verify `internalNote`, credential metadata, risk flags, or cross-tenant data do not appear for unauthorized principals. Use policy-aligned DTOs/projections; never serialize persistence entities.
 
-## 4. Kiểm thử validation và resource consumption
+## 4. Test validation and resource consumption
 
-Validation regression cần test dưới biên, đúng biên và vượt biên. Các giới hạn phải được áp dụng ở parser/gateway trước khi ứng dụng cấp phát object graph lớn.
+Validation regressions must test below, at, and above boundaries. Limits must be enforced at the parser/gateway before the application allocates large object graphs.
 
-### 4.1. String và Unicode
+### 4.1. Strings and Unicode
 
-Với mỗi string quan trọng, test:
+For each key string field, test:
 
-- Null, absent, empty và whitespace-only theo semantics.
+- Null, absent, empty, and whitespace-only per semantics.
 - `minLength - 1`, `minLength`, `maxLength`, `maxLength + 1`.
-- Unicode dựng sẵn, combining mark, emoji và ký tự điều khiển.
-- Pattern hợp lệ, pattern sai và input stress cho regex.
-- UTF-8 byte limit nếu database/storage giới hạn theo byte.
+- Precomposed Unicode, combining marks, emojis, and control characters.
+- Valid patterns, invalid patterns, and regex stress inputs.
+- UTF-8 byte limits if the database/storage enforces byte caps.
 
-Đảm bảo semantics độ dài giữa JSON Schema, Java, database và frontend được tài liệu hóa. Không dùng test chỉ với ASCII nếu API hỗ trợ Unicode.
+Ensure length semantics across JSON Schema, Java, database, and frontend are documented. Do not test with ASCII only if the API supports Unicode.
 
-### 4.2. Number và numeric boundary
+### 4.2. Numbers and numeric boundaries
 
-Test min/max, âm/zero, decimal scale, precision, exponent lớn, numeric token quá dài và phép tính có nguy cơ overflow. Với tiền, kiểm tra rounding mode, currency unit và kiểu decimal/integer phù hợp. Không để API âm thầm clamp hoặc làm tròn giá trị vượt contract.
+Test min/max, negative/zero, decimal scale, precision, large exponents, overly long numeric tokens, and overflow-prone arithmetic. For money, verify rounding modes, currency units, and suitable decimal/integer types. Never let the API silently clamp or round values outside the contract.
 
-### 4.3. Array, object và nested structure
+### 4.3. Arrays, objects, and nested structures
 
-Test `minItems`, `maxItems`, duplicate, phần tử null, phần tử sai schema, `maxProperties`, unknown property, nesting depth và tổng node count. Kiểm tra body bytes, compressed/decompressed size, multipart part count và upload limit.
+Test `minItems`, `maxItems`, duplicates, null elements, schema-invalid elements, `maxProperties`, unknown properties, nesting depth, and total node counts. Check body bytes, compressed/decompressed sizes, multipart part counts, and upload limits.
 
-Một array nằm dưới maxItems vẫn có thể tạo nhiều truy vấn hoặc provider call; cần kiểm tra cost/quota của bulk operation. Không chỉ test parser mà bỏ qua fan-out trong service.
+An array below maxItems can still trigger many queries or provider calls; check the cost/quota of bulk operations. Do not test only the parser while ignoring service-layer fan-out.
 
-### 4.4. Body size và parser limits
+### 4.4. Body size and parser limits
 
-Kiểm tra request đúng body limit và vượt một byte; chunked request không có `Content-Length`; JSON nesting sâu; numeric token dài; gzip có compressed size nhỏ nhưng decompressed size lớn; Content-Type sai; multipart có quá nhiều part.
+Test requests at the exact body limit and one byte over; chunked requests lacking `Content-Length`; deep JSON nesting; long numeric tokens; gzip payloads with small compressed size but large decompressed size; wrong Content-Type; and multipart payloads with too many parts.
 
-Kết quả mong đợi là từ chối sớm với contract rõ (thường `413` cho body quá lớn), không crash, không tiêu thụ memory bất thường và không tạo side effect. Gateway và application limit cần tương thích để không có đường nội bộ bỏ qua gateway.
+The expected result is early rejection with a clear contract (often `413` for oversized bodies), no crashes, no abnormal memory consumption, and zero side effects. Gateway and application limits must align so no internal path bypasses the gateway.
 
-### 4.5. Rate limit, quota và concurrency
+### 4.5. Rate limits, quotas, and concurrency
 
 Test:
 
-- Request trong giới hạn được xử lý bình thường.
-- Request vượt rate limit bị từ chối hoặc trì hoãn theo policy.
-- Quota theo tenant/actor không thể dùng chéo giữa tenant.
-- Concurrent request không vượt hard budget hoặc tạo oversubscription.
-- Retry không được cấp bucket mới chỉ vì đổi API version/alias.
-- Costly endpoint có limit theo cost unit, không chỉ request count.
+- In-limit requests succeed normally.
+- Over-limit requests are rejected or delayed per policy.
+- Tenant/actor quotas cannot be consumed across tenants.
+- Concurrent requests do not exceed hard budgets or cause oversubscription.
+- Retries do not receive fresh buckets merely by changing API version/alias.
+- Costly endpoints enforce limits by cost units, not just request counts.
 
-Kiểm thử concurrency phải dùng clock/test harness hoặc load test ổn định, tránh assertion phụ thuộc timing mong manh. Xác minh counter/reservation có tính nguyên tử và được release/settle đúng theo outcome.
+Concurrency testing must use clocks/test harnesses or stable load tests, avoiding fragile timing-dependent assertions. Verify counters/reservations are atomic and released/settled properly per outcome.
 
-## 5. Kiểm thử SSRF và outbound integration
+## 5. Test SSRF and outbound integrations
 
-Mọi chức năng server truy cập URL do caller hoặc tenant cấu hình cần security regression riêng: preview, import, webhook validation, document fetch, image proxy và callback test.
+Every feature where the server accesses caller- or tenant-configured URLs needs dedicated security regressions: previews, imports, webhook validation, document fetches, image proxies, and callback tests.
 
 ### 5.1. Destination policy
 
-Kiểm tra scheme, port, hostname canonicalization, IP literal và dải địa chỉ. Bao gồm loopback, private, link-local, IPv6 loopback/unique-local/link-local, IPv4-mapped IPv6 và dải nội bộ của môi trường. Không chỉ kiểm tra RFC1918 IPv4.
+Verify schemes, ports, hostname canonicalization, IP literals, and address ranges. Include loopback, private, link-local, IPv6 loopback/unique-local/link-local, IPv4-mapped IPv6, and environment internal ranges. Do not check only RFC1918 IPv4.
 
-### 5.2. DNS rebinding và nhiều địa chỉ
+### 5.2. DNS rebinding and multiple addresses
 
-Dùng resolver test có thể điều khiển để mô phỏng:
+Use a controllable test resolver to simulate:
 
-- Lần resolve đầu public, lần sau private.
-- Nhiều A/AAAA record có một địa chỉ bị chặn.
-- CNAME kết thúc ở private address.
-- Chỉ có AAAA record.
-- Resolver timeout, NXDOMAIN hoặc SERVFAIL.
+- Public address on first resolve, private on subsequent resolve.
+- Multiple A/AAAA records containing one blocked address.
+- CNAME ending at a private address.
+- AAAA-only records.
+- Resolver timeout, NXDOMAIN, or SERVFAIL.
 
-Xác minh transport kết nối đúng IP đã kiểm tra và không resolve lại hostname ngoài policy. Nếu không thể pin IP ở HTTP client, test phải đi qua egress proxy đã thực thi destination policy.
+Verify the transport connects to the exact validated IP and does not re-resolve hostnames outside policy. If IP pinning is impossible in the HTTP client, tests must route through an egress proxy enforcing the destination policy.
 
-### 5.3. Redirect và response limit
+### 5.3. Redirects and response limits
 
-Public URL redirect tới private IP, hostname khác, port không được phép hoặc scheme yếu hơn phải bị chặn. Nếu hỗ trợ redirect, mỗi hop phải resolve/validate/pin lại; kiểm tra số hop, loop và tổng deadline. Response body, decompressed size và thời gian đọc cần có giới hạn.
+Public URLs redirecting to private IPs, different hostnames, disallowed ports, or weaker schemes must be blocked. If redirects are supported, each hop must re-resolve/re-validate/re-pin; verify hop limits, loops, and total deadlines. Response bodies, decompressed sizes, and read durations must be bounded.
 
-### 5.4. Test không được gọi mạng production
+### 5.4. Tests must not hit production networks
 
-SSRF regression test nên dùng fake resolver, fake transport, local test server hoặc egress sandbox cô lập. Không gửi test request tới metadata endpoint, internal production host hoặc hệ thống bên ngoài không nằm trong phạm vi. Mục tiêu là chứng minh policy quyết định đúng bằng fixture kiểm soát được.
+SSRF regression tests should use fake resolvers, fake transports, local test servers, or isolated egress sandboxes. Never send test requests to metadata endpoints, internal production hosts, or external out-of-scope systems. The goal is proving policy decisions are right using controlled fixtures.
 
-## 6. Kiểm thử authentication, session và browser controls
+## 6. Test authentication, sessions, and browser controls
 
-### 6.1. Token và session lifecycle
+### 6.1. Token and session lifecycle
 
-Test token hợp lệ, hết hạn, sai issuer/audience, key rotation, revoke và claim thiếu. Với session, test logout, timeout, session fixation defense, cookie `Secure`/`HttpOnly`/`SameSite` và CSRF behavior. Kiểm tra refresh token rotation/reuse detection nếu hệ thống có áp dụng.
+Test valid, expired, wrong-issuer/audience, key-rotated, revoked, and missing-claim tokens. For sessions, test logout, timeouts, session fixation defenses, `Secure`/`HttpOnly`/`SameSite` cookie flags, and CSRF behavior. Verify refresh token rotation/reuse detection if applicable.
 
-Không dùng token production trong test. Tạo signing key/test issuer riêng hoặc dùng mock introspection server. Test cần xác minh server thực sự verify chữ ký/audience, không chỉ decode JWT.
+Do not use production tokens in tests. Generate dedicated test signing keys/issuers or use a mock introspection server. Tests must verify the server truly checks signatures/audiences, not just decoding JWTs.
 
-### 6.2. CORS không thay authorization
+### 6.2. CORS does not replace authorization
 
-Test allowed origin, disallowed origin, `Origin: null`, absent origin, credentialed request và preflight. Gửi cùng request bằng non-browser client với Origin giả để chứng minh Origin không cấp quyền. API vẫn phải xác thực và kiểm tra permission độc lập.
+Test allowed origins, disallowed origins, `Origin: null`, absent origin, credentialed requests, and preflight. Send the same request from a non-browser client with a forged Origin to prove Origin grants no permission. The API must still authenticate and check permissions independently.
 
 ### 6.3. CSRF
 
-Với cookie/session, thử request mutation từ origin khác, token CSRF thiếu/sai, content type đơn giản và trường hợp preflight. Xác minh request bị chặn không thay đổi database hoặc gọi downstream. Không kết luận CSRF an toàn chỉ vì browser không đọc được response.
+For cookies/sessions, test mutating requests from other origins, missing/wrong CSRF tokens, simple content types, and preflight cases. Verify blocked requests do not alter the database or call downstream. Never conclude CSRF is safe merely because browsers cannot read the response.
 
-### 6.4. Security headers và TLS
+### 6.4. Security headers and TLS
 
-Kiểm tra HTTPS redirect/HSTS theo deployment policy, cookie flags, content type, cache policy cho dữ liệu riêng và các header bảo vệ phù hợp với loại client. TLS certificate/hostname verification cần được kiểm tra ở ingress và service-to-service boundary. Không hardcode kết quả phụ thuộc môi trường vào unit test; dùng deployment smoke test cho cấu hình thực tế.
+Verify HTTPS redirects/HSTS per deployment policy, cookie flags, content types, cache policies for private data, and protective headers appropriate to client types. TLS certificate/hostname verification must be checked at ingress and service-to-service boundaries. Do not hardcode environment-dependent results into unit tests; use deployment smoke tests for live configurations.
 
-## 7. Kiểm thử API error, logging và secret handling
+## 7. Test API errors, logging, and secret handling
 
-Error path thường bị bỏ sót vì test tập trung vào response thành công. Security regression cần tạo lỗi có chủ đích và kiểm tra cả response lẫn log.
+Error paths are often missed because tests focus on success responses. Security regressions must trigger errors intentionally and inspect both responses and logs.
 
-### 7.1. Error response không tiết lộ nội bộ
+### 7.1. Error responses do not leak internals
 
-Với validation error, `401/403`, `404`, `429`, timeout và unhandled exception, xác minh response không có stack trace, SQL, class name, internal hostname, filesystem path, secret hoặc raw payload. Error code và request ID phải ổn định, không chứa dữ liệu nhạy cảm.
+For validation errors, `401/403`, `404`, `429`, timeouts, and unhandled exceptions, verify responses contain no stack traces, SQL, class names, internal hostnames, filesystem paths, secrets, or raw payloads. Error codes and request IDs must be stable and contain no sensitive data.
 
 ### 7.2. Log redaction
 
-Dùng canary value giả lập cho Authorization, Cookie, password, OTP, email, phone và signed URL. Sau request, kiểm tra test appender, gateway fixture, trace exporter và message metadata để xác minh canary không bị ghi. Không dùng credential thật làm fixture.
+Use synthetic canary values for Authorization, Cookie, passwords, OTPs, emails, phones, and signed URLs. After requests, inspect test appenders, gateway fixtures, trace exporters, and message metadata to verify canaries were not written. Never use real credentials as fixtures.
 
-Kiểm tra CR/LF trong external request ID, raw URL/query, exception message và field động. Log phải structured, bounded và không bị log injection.
+Test CR/LF inside external request IDs, raw URLs/queries, exception messages, and dynamic fields. Logs must be structured, bounded, and immune to log injection.
 
 ### 7.3. Secret management
 
-Test rằng secret không nằm trong source/config artifact, image layer, response, log hoặc trace. Kiểm tra app khởi động fail closed khi secret bắt buộc thiếu/sai; rotation không làm lộ giá trị cũ; quyền truy cập secret store chỉ cấp cho workload cần thiết. Secret scanning trong CI bổ sung cho runtime tests nhưng không thay thế việc xử lý credential đã lộ.
+Test that secrets do not appear in source/config artifacts, image layers, responses, logs, or traces. Verify apps fail closed at startup when required secrets are missing/invalid; rotation does not expose old values; secret store access is granted only to workloads needing it. CI secret scanning complements runtime tests but does not replace handling exposed credentials.
 
 ### 7.4. Correlation ID
 
-Xác minh request ID được tạo tại trust boundary, opaque và có giới hạn format. Client không thể ghi đè canonical ID bằng header tùy ý. ID không được dùng làm authorization key hoặc metric label có cardinality cao. MDC phải được dọn sau request và context async phải được truyền có kiểm soát.
+Verify request IDs are generated at the trust boundary, opaque, and format-bounded. Clients cannot overwrite canonical IDs with arbitrary headers. IDs must not serve as authorization keys or high-cardinality metric labels. MDC must be cleared after requests and async context propagated under control.
 
-## 8. Kiểm thử async message, webhook và idempotency
+## 8. Test async messages, webhooks, and idempotency
 
-API có thể trả `202 Accepted` rồi thực hiện side effect sau đó. Security regression phải theo dõi đến worker, không dừng ở HTTP response.
+APIs may return `202 Accepted` and execute side effects later. Security regressions must follow through to workers, not stop at the HTTP response.
 
-### 8.1. Message authenticity và authorization
+### 8.1. Message authenticity and authorization
 
-Test producer không có broker ACL, chữ ký sai, schema không hỗ trợ, tenant mismatch và actor không có quyền. Consumer phải lấy producer identity từ kết nối/broker context đã xác minh, không tin `producerName`, `tenantId` hoặc role trong payload.
+Test producers lacking broker ACLs, invalid signatures, unsupported schemas, tenant mismatches, and unauthorized actors. Consumers must derive producer identity from verified connection/broker contexts, not trust `producerName`, `tenantId`, or roles inside payloads.
 
-### 8.2. Duplicate, replay và retry
+### 8.2. Duplicates, replays, and retries
 
-Gửi cùng message ID nhiều lần, replay webhook, giả timestamp hoặc dùng idempotency key trùng với payload khác. Xác minh side effect chỉ xảy ra theo semantics đã định nghĩa; key bị tái sử dụng với payload khác phải bị từ chối hoặc xử lý theo contract.
+Send the same message ID multiple times, replay webhooks, spoof timestamps, or reuse idempotency keys with different payloads. Verify side effects occur only per defined semantics; key reuse with different payloads must be rejected or handled per contract.
 
-### 8.3. Poison message và DLQ
+### 8.3. Poison messages and DLQ
 
-Test permanent/transient/ambiguous failure, max attempts, backoff/jitter, DLQ publish failure và redrive. Không ack message nguồn trước khi retry/DLQ đã được lưu bền vững. Redrive cần permission, expiry check, audit và rate limit; operator không được sửa tenant/actor để vượt policy.
+Test permanent/transient/ambiguous failures, max attempts, backoff/jitter, DLQ publish failures, and redrive. Do not ack source messages before retries/DLQs are durably persisted. Redrive requires permissions, expiry checks, audits, and rate limits; operators must not alter tenant/actor to bypass policy.
 
-### 8.4. Webhook signature và replay protection
+### 8.4. Webhook signatures and replay protection
 
-Test chữ ký đúng/sai, timestamp ngoài cửa sổ, body bị sửa, secret rotation và duplicate delivery. Tính chữ ký trên raw body theo contract của provider; không parse rồi serialize lại trước khi verify nếu điều đó thay đổi bytes. Lưu replay/deduplication key có retention phù hợp.
+Test valid/invalid signatures, out-of-window timestamps, modified bodies, secret rotation, and duplicate deliveries. Compute signatures over raw bodies per provider contracts; do not parse and re-serialize before verifying if doing so changes bytes. Retain replay/deduplication keys appropriately.
 
-## 9. API version và backward compatibility testing
+## 9. API version and backward compatibility testing
 
-Mỗi version còn active là một entry point. Security fix mới phải được kiểm tra trên mọi version, alias và route rewrite.
+Every active version is an entry point. New security fixes must be tested across all versions, aliases, and route rewrites.
 
 ### 9.1. Security parity matrix
 
 | Invariant | V1 | V2 | Legacy alias |
 |---|---|---|---|
-| Authentication bắt buộc | Test | Test | Test |
+| Mandatory authentication | Test | Test | Test |
 | Object authorization | Test | Test | Test |
 | Tenant isolation | Test | Test | Test |
 | Property filtering | Test | Test | Test |
 | Body/array/depth limits | Test | Test | Test |
 | Rate limit/quota | Test | Test | Test |
 | SSRF destination policy | Test | Test | Test |
-| Audit event | Test | Test | Test |
+| Audit events | Test | Test | Test |
 
-Không nhất thiết mọi version có cùng schema hoặc status code, nhưng không version nào được trả dữ liệu hoặc tạo side effect mà policy hiện hành cấm. Version negotiation không được fallback sang route yếu hơn.
+Versions do not necessarily share identical schemas or status codes, yet no version may return data or create side effects forbidden by current policy. Version negotiation must not fall back to weaker routes.
 
-### 9.2. Contract test và schema compatibility
+### 9.2. Contract tests and schema compatibility
 
-Kiểm tra OpenAPI/schema đúng với runtime: required/optional, nullability, enum, format, max length, array count và unknown property. Kiểm tra response không thêm field nhạy cảm ngoài contract. Contract test cần bao phủ error response và security headers, không chỉ response `2xx`.
+Verify OpenAPI/schemas match runtime: required/optional, nullability, enums, formats, max lengths, array counts, and unknown properties. Verify responses do not add sensitive fields outside the contract. Contract tests must cover error responses and security headers, not only `2xx` responses.
 
-### 9.3. Deprecation và sunset
+### 9.3. Deprecation and sunset
 
-Test deprecation metadata, migration link, ngày sunset và response khi version đã retired. Không để sunset route fallback âm thầm sang version mới hoặc cũ. Security patch không được trì hoãn chỉ vì version đang deprecated.
+Test deprecation metadata, migration links, sunset dates, and responses once versions retire. Do not let sunset routes silently fall back to newer or older versions. Security patches must not be delayed merely because a version is deprecated.
 
-## 10. Kiểm thử cấu hình và deployment artifact
+## 10. Test configuration and deployment artifacts
 
-Một phần lớn lỗi exposure đến từ hạ tầng. Unit test controller không thể phát hiện Ingress public hoặc management port bị mở.
+A large portion of exposure bugs originate in infrastructure. Controller unit tests cannot catch public Ingresses or open management ports.
 
-### 10.1. Gateway, reverse proxy và management endpoint
+### 10.1. Gateways, reverse proxies, and management endpoints
 
-Kiểm tra route allowlist, rewrite, method, forwarded header, body limit, timeout và rate limit. Xác minh `/admin`, `/ops`, `/actuator`, `/debug` và endpoint nội bộ không xuất hiện trên public listener ngoài thiết kế.
+Check route allowlists, rewrites, methods, forwarded headers, body limits, timeouts, and rate limits. Verify `/admin`, `/ops`, `/actuator`, `/debug`, and internal endpoints do not appear on public listeners unintendedly.
 
-Kiểm tra Actuator chỉ expose endpoint cần thiết; security filter chain bao phủ management route; health response không lộ dependency detail hoặc secret. Test từ public network trong staging được phép, không chỉ gọi localhost.
+Verify Actuator exposes only required endpoints; security filter chains cover management routes; health responses do not leak dependency details or secrets. Test from allowed public network vantage points in staging, not just localhost.
 
-### 10.2. Kubernetes và cloud
+### 10.2. Kubernetes and cloud
 
-Static policy check và runtime verification cho:
+Static policy checks and runtime verification for:
 
-- Service `LoadBalancer`/`NodePort` không được duyệt.
-- Ingress/Gateway route trỏ nhầm admin service.
-- Management port được publish ra host hoặc mọi interface.
-- NetworkPolicy thiếu hoặc selector không match workload.
-- Service account có quyền rộng hơn cần thiết.
-- Debug profile, permissive CORS hoặc Actuator wildcard trong production overlay.
-- Secret được đặt sai loại resource hoặc xuất hiện trong manifest/log.
+- Unapproved `LoadBalancer`/`NodePort` services.
+- Ingress/Gateway routes mispointed at admin services.
+- Management ports published to hosts or all interfaces.
+- Missing NetworkPolicies or selectors failing to match workloads.
+- Service accounts holding broader privileges than necessary.
+- Debug profiles, permissive CORS, or Actuator wildcards in production overlays.
+- Secrets placed in wrong resource types or appearing in manifests/logs.
 
-Static scan manifest không chứng minh live cluster đang đúng. Sau deploy, kiểm tra resource đã render, security group, listener và route thực tế.
+Static manifest scans do not prove live clusters are right. After deployment, inspect rendered resources, security groups, listeners, and live routes.
 
-### 10.3. Dependency và build artifact
+### 10.3. Dependencies and build artifacts
 
-Chạy SCA/dependency vulnerability scan, secret scan, SAST và license/policy check theo pipeline. Với dependency có CVE, đánh giá reachability và runtime exposure; không bỏ qua critical finding chỉ vì test chức năng xanh. Kiểm tra image base, package, build provenance và artifact digest theo quy trình release.
+Run SCA/dependency vulnerability scans, secret scans, SAST, and license/policy checks in the pipeline. For dependencies with CVEs, assess reachability and runtime exposure; do not ignore critical findings merely because functional tests pass. Verify base images, packages, build provenance, and artifact digests per release procedures.
 
-Các scanner có false positive/false negative. Kết quả cần triage, owner, SLA và exception có thời hạn; không dùng một điểm số scanner làm bằng chứng duy nhất rằng API an toàn.
+Scanners have false positives/false negatives. Findings need triage, owners, SLAs, and time-bounded exceptions; never use a scanner score as the sole proof an API is secure.
 
-## 11. Tổ chức test suite theo tầng
+## 11. Organize test suites by layer
 
-Không có một loại test nào đủ cho mọi lớp. Một pipeline cân bằng thường dùng nhiều tầng với chi phí và độ tin cậy khác nhau.
+No single test type suffices for every layer. A balanced pipeline typically uses multiple layers with varying costs and confidence:
 
-| Tầng | Phạm vi | Ví dụ | Chạy khi nào |
+| Layer | Scope | Examples | When run |
 |---|---|---|---|
-| Unit | Policy/validator/mapper | Role matrix, CIDR policy, field filter | Mỗi commit |
-| Component | Controller + service + persistence adapter | Tenant scope, transaction, no side effect | Mỗi pull request |
-| Integration | Broker, database, cache, HTTP client | Duplicate, retry, SSRF transport, outbox | PR hoặc nightly tùy chi phí |
-| Contract | OpenAPI/schema/consumer contract | Field limits, error schema, version compatibility | Mỗi thay đổi API |
-| DAST | Ứng dụng đang chạy | Auth bypass, misconfiguration, injection class | Staging/release candidate |
-| Fuzz/property-based | Parser, schema, state machine | Boundary, malformed input, unexpected sequence | PR chọn lọc và nightly |
-| Load/abuse | Rate, quota, concurrency, payload cost | Retry storm, queue saturation | Trước release lớn và định kỳ |
-| Deployment/config | Gateway, Ingress, cloud, Actuator | Public exposure, policy drift | Mỗi deploy staging/production |
-| Canary/production verification | Hành vi thực tế sau deploy | 401/403, SSRF deny, error rate, quota | Sau deploy theo guardrail |
+| Unit | Policy/validator/mapper | Role matrix, CIDR policy, field filters | Every commit |
+| Component | Controller + service + persistence adapter | Tenant scope, transactions, no side effects | Every pull request |
+| Integration | Broker, database, cache, HTTP client | Duplicates, retries, SSRF transport, outbox | PR or nightly depending on cost |
+| Contract | OpenAPI/schema/consumer contracts | Field limits, error schemas, version compatibility | Every API change |
+| DAST | Running application | Auth bypass, misconfigurations, injection classes | Staging/release candidate |
+| Fuzz/property-based | Parsers, schemas, state machines | Boundaries, malformed input, unexpected sequences | Selected PRs and nightly |
+| Load/abuse | Rate, quota, concurrency, payload cost | Retry storms, queue saturation | Before major releases and periodically |
+| Deployment/config | Gateway, Ingress, cloud, Actuator | Public exposure, policy drift | Every staging/production deploy |
+| Canary/production verification | Live post-deploy behavior | 401/403, SSRF denies, error rates, quotas | Post-deploy per guardrails |
 
-Unit test nhanh và deterministic; integration/DAST kiểm tra đường đi thực; load test cần môi trường cô lập và ngân sách rõ. Không chạy test gây tải hoặc gửi payload phá hoại trên production.
+Unit tests are fast and deterministic; integration/DAST verify real paths; load tests need isolated environments and clear budgets. Never run load-generating or destructive payloads against production.
 
-## 12. Ví dụ Java/Spring: kiểm tra object authorization và side effect
+## 12. Java/Spring example: testing object authorization and side effects
 
-Ví dụ dùng Spring Boot Test, MockMvc và Spring Security Test. Các kiểu principal, JWT converter, fixture và repository là thành phần theo ứng dụng; cần điều chỉnh theo security configuration thực tế.
+Example using Spring Boot Test, MockMvc, and Spring Security Test. Principal types, JWT converters, fixtures, and repositories are application-specific; adjust to match actual security configuration.
 
 ```java
 @SpringBootTest
@@ -435,11 +435,11 @@ class OrderSecurityRegressionTest {
 }
 ```
 
-Các test này minh họa hai invariant: tenant boundary và field allowlist. Test đầu giả định policy che giấu object ngoài tenant bằng `404`; nếu contract dùng `403`, hãy assert status đó nhưng vẫn xác minh không có dữ liệu bị trả. Test thứ hai giả định contract từ chối field không được khai báo; nếu contract bỏ qua field lạ, điều quan trọng là các field privileged trong database không thay đổi. `jwt()` tạo authentication test context, không kiểm tra chữ ký JWT thật; cần thêm integration test với test issuer/JWKS để xác minh signature, issuer, audience và key rotation.
+These tests illustrate two invariants: tenant boundaries and field allowlists. The first test assumes policy masks cross-tenant objects with `404`; if the contract uses `403`, assert that status while still verifying no data is returned. The second test assumes the contract rejects undeclared fields; if the contract ignores unknown fields, what matters is that privileged database fields do not change. `jwt()` builds a test authentication context and does not check real JWT signatures; add integration tests with a test issuer/JWKS to verify signatures, issuers, audiences, and key rotation.
 
-### 12.1. Kiểm tra request bị từ chối không tạo side effect
+### 12.1. Verify rejected requests create no side effects
 
-Với mutation, chỉ assert `4xx` chưa đủ. Có thể kiểm tra:
+For mutations, asserting `4xx` alone is insufficient. You can verify:
 
 ```java
 long before = orders.count();
@@ -454,13 +454,13 @@ assertThat(orders.count()).isEqualTo(before);
 verifyNoInteractions(paymentProvider, messagePublisher);
 ```
 
-Đây là ví dụ cấu trúc; inject mock hoặc spy cho downstream boundary theo test slice. Nếu application ghi security audit event khi từ chối, test phải cho phép event audit đó nhưng xác minh không có business event/payment/export side effect.
+This is a structural example; inject mocks or spies for downstream boundaries per test slice. If the application records a security audit event on rejection, tests must permit that audit event while verifying zero business events/payments/export side effects occurred.
 
-## 13. CI security gate trước release
+## 13. Pre-release CI security gates
 
-Security regression chỉ có giá trị khi được chạy tự động và kết quả có thể truy vết tới artifact được phát hành.
+Security regressions only add value when run automatically and results trace back to the released artifact.
 
-### 13.1. Pipeline tham khảo
+### 13.1. Reference pipeline
 
 ```mermaid
 flowchart TD
@@ -483,119 +483,119 @@ flowchart TD
     P -->|Yes| R[Continue rollout]
 ```
 
-### 13.2. Điều kiện chặn release
+### 13.2. Release-blocking conditions
 
-Các lỗi sau thường cần block release cho đến khi sửa hoặc có exception được phê duyệt đúng thẩm quyền:
+The following bugs typically must block release until fixed or granted a properly authorized exception:
 
-- Anonymous hoặc principal thiếu quyền truy cập được dữ liệu/action protected.
-- Cross-tenant read/write hoặc field-level data exposure.
-- SSRF tới private/link-local/metadata destination hoặc redirect bypass.
-- Secret/credential xuất hiện trong response, log, trace hoặc artifact.
-- Admin/diagnostic endpoint public ngoài thiết kế.
-- Request vượt hard limit vẫn tạo side effect hoặc làm cạn tài nguyên.
-- Retry/duplicate gây payment, email, SMS hoặc command trùng.
-- API version cũ bỏ qua control mới.
-- Security filter/gateway/network policy không được áp dụng trên deployment artifact.
+- Anonymous or under-privileged principal accesses protected data/actions.
+- Cross-tenant read/write or field-level data exposure.
+- SSRF to private/link-local/metadata destinations or redirect bypasses.
+- Secrets/credentials appearing in responses, logs, traces, or artifacts.
+- Unintentionally public admin/diagnostic endpoints.
+- Requests exceeding hard limits still creating side effects or exhausting resources.
+- Retries/duplicates causing duplicate payments, emails, SMS, or commands.
+- Older API versions bypassing new controls.
+- Security filters/gateways/network policies not applied on deployment artifacts.
 
-Lỗi test flaky, scanner false positive hoặc môi trường thiếu dependency cần được phân loại và xử lý; không tự động chuyển mọi failure thành pass. Exception phải có owner, lý do, phạm vi, compensating control, thời hạn và kế hoạch khắc phục.
+Flaky tests, scanner false positives, or missing environment dependencies must be triaged and resolved; never auto-flip failures to pass. Exceptions must have an owner, rationale, scope, compensating controls, expiration, and remediation plan.
 
-### 13.3. Gắn test evidence với artifact
+### 13.3. Attach test evidence to artifacts
 
-Lưu cùng release candidate:
+Store alongside the release candidate:
 
-- Commit SHA và artifact/image digest.
-- Test suite/version và kết quả pass/fail.
-- Security scan report và triage/exception.
+- Commit SHA and artifact/image digest.
+- Test suite/version and pass/fail results.
+- Security scan reports and triage/exceptions.
 - API contract/schema version.
 - Deployment manifest/config digest.
-- DAST/staging exposure result.
-- Người phê duyệt và thời điểm release.
+- DAST/staging exposure results.
+- Approver and release timestamp.
 
-Nếu artifact thay đổi sau khi test, evidence cũ không còn chứng minh artifact mới. Build một lần, promote cùng artifact qua môi trường và xác minh cấu hình môi trường riêng biệt.
+If the artifact changes after testing, old evidence no longer proves the new artifact. Build once, promote the exact same artifact across environments, and verify environment-specific configurations separately.
 
-## 14. Staging, canary và production verification
+## 14. Staging, canary, and production verification
 
-Staging cần giống production ở những yếu tố ảnh hưởng security: gateway, authentication provider, TLS termination, network policy, secret injection, service mesh, database permission và broker ACL. Dùng dữ liệu synthetic hoặc đã mask; không sao chép production data tùy tiện.
+Staging must resemble production in security-affecting aspects: gateway, authentication provider, TLS termination, network policies, secret injection, service mesh, database permissions, and broker ACLs. Use synthetic or masked data; never arbitrarily copy production data.
 
 ### 14.1. Staging smoke tests
 
-Sau deploy, chạy test từ các vantage point khác nhau:
+After deploy, run tests from different vantage points:
 
-- Public network: chỉ route public-by-design truy cập được.
-- Internal network không được phép: admin/management endpoint bị chặn.
-- Authenticated user: chỉ operation/resource được cấp.
-- Service identity: chỉ API audience/scope được cấp.
-- Worker/broker: producer ACL và consumer authorization đúng.
+- Public network: only public-by-design routes are reachable.
+- Unauthorized internal network: admin/management endpoints are blocked.
+- Authenticated user: only granted operations/resources are accessible.
+- Service identity: only granted API audiences/scopes work.
+- Worker/broker: producer ACLs and consumer authorization work properly.
 
-Kiểm tra live route/port và effective configuration, không chỉ đọc manifest trong repository.
+Check live routes/ports and effective configurations, not merely reading manifests in the repository.
 
 ### 14.2. Canary guardrails
 
-Trong canary, theo dõi error rate, 401/403, tenant denial, validation failure, SSRF rejection, rate limit, queue lag, DLQ, provider cost và log redaction signal. So sánh với baseline và phân biệt thay đổi hành vi hợp lệ với regression.
+During canary, monitor error rates, 401/403s, tenant denials, validation failures, SSRF rejections, rate limits, queue lag, DLQs, provider costs, and log redaction signals. Compare against baselines and distinguish legitimate behavioral shifts from regressions.
 
-Không log raw token hoặc payload để quan sát canary. Dùng structured event, aggregate metric và request ID opaque.
+Do not log raw tokens or payloads to observe canaries. Use structured events, aggregate metrics, and opaque request IDs.
 
-### 14.3. Stop rollout và rollback
+### 14.3. Stop rollout and rollback
 
-Đặt ngưỡng dừng rollout trước khi deploy. Nếu phát hiện cross-tenant access, secret leak, SSRF bypass hoặc admin exposure, dừng rollout và xử lý theo incident process; không chỉ rollback nếu bản cũ cũng có lỗ hổng tương tự. Rollback cần được đánh giá security như một release khác và không khôi phục một control đã biết bị lỗi mà không có quyết định rủi ro rõ ràng.
+Set rollout stop thresholds before deploying. If cross-tenant access, secret leaks, SSRF bypasses, or admin exposure are detected, halt the rollout and follow the incident process; do not merely roll back if the older version shares the same flaw. Rollbacks must be security-assessed like any other release and must not restore a known-broken control without an explicit risk decision.
 
-## 15. Quản lý test data và môi trường
+## 15. Managing test data and environments
 
-Security test có thể tự tạo dữ liệu nhạy cảm hoặc side effect nếu dùng nhầm môi trường. Quản lý fixture như một phần của test design.
+Security tests themselves can create sensitive data or side effects if pointed at the wrong environment. Manage fixtures as part of test design.
 
-- Dùng tenant/user giả lập và ID rõ ràng cho test.
-- Không dùng production token, password, private key hoặc API key.
-- Dùng fake payment/email/SMS provider hoặc sandbox có quota.
-- Dùng DNS resolver và HTTP server test cô lập cho SSRF test.
-- Reset database/queue/cache giữa test để tránh dữ liệu cũ ảnh hưởng kết quả.
-- Cô lập test chạy song song theo tenant/schema/namespace.
-- Không chạy fuzz hoặc load test phá hoại trên production.
-- Dọn dữ liệu và credential test sau khi pipeline kết thúc.
-- Bảo vệ log/test report vì chúng có thể chứa payload fixture và thông tin môi trường.
+- Use simulated tenants/users with clear test IDs.
+- Never use production tokens, passwords, private keys, or API keys.
+- Use fake payment/email/SMS providers or quota-bounded sandboxes.
+- Use isolated test DNS resolvers and HTTP servers for SSRF tests.
+- Reset databases/queues/caches between tests so stale data does not affect results.
+- Isolate parallel tests by tenant/schema/namespace.
+- Never run fuzzing or destructive load tests against production.
+- Clean up test data and credentials once pipelines finish.
+- Protect logs/test reports because they may contain fixture payloads and environment details.
 
-Test cần deterministic: cố định clock khi kiểm tra expiry/rate limit, dùng fake scheduler cho retry, kiểm soát randomness khi test policy và tránh phụ thuộc dịch vụ Internet công cộng. Với security test dựa trên concurrency, dùng synchronization barrier và assertion về invariant thay vì sleep tùy tiện.
+Tests must be deterministic: fix clocks when testing expiry/rate limits, use fake schedulers for retries, control randomness when testing policies, and avoid relying on public Internet services. For concurrency-based security tests, use synchronization barriers and invariant assertions instead of arbitrary sleeps.
 
-## 16. Lỗi thiết kế thường gặp
+## 16. Common design mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ test happy path | Không phát hiện quyền vượt mức | Negative test theo principal/action/object |
-| Chỉ assert status code | Có thể vẫn lộ dữ liệu hoặc tạo side effect | Assert response, database, event và provider call |
-| Chỉ test service method | Bỏ qua filter chain, gateway và route | Test HTTP stack và deployment route thực tế |
-| Chỉ test V2 | V1/alias trở thành bypass | Security parity test mọi version active |
-| Dùng mock cho mọi dependency | Không phát hiện sai behavior broker/HTTP client thật | Integration test ở boundary rủi ro cao |
-| Chỉ chạy DAST | Không bao phủ logic tenant/permission | Kết hợp unit, component, contract và integration |
-| Chỉ chạy SAST/SCA | Scanner không chứng minh runtime policy | Security regression test và staging checks |
-| Dùng production credential/data | Rò dữ liệu và side effect thật | Synthetic fixture và sandbox |
-| Test flaky bị bỏ qua | Regression có thể lọt release | Sửa nguyên nhân, không biến flaky thành pass |
-| Không kiểm tra log/trace | Secret leak qua observability | Canary redaction test xuyên pipeline |
-| Không kiểm tra deployment config | Admin port/route có thể bị public | IaC policy và live exposure test |
-| Không gắn evidence với artifact | Test pass cho build khác với build phát hành | Immutable artifact digest và release evidence |
+| Testing only happy paths | Fails to catch excessive permissions | Negative tests by principal/action/object |
+| Asserting only status codes | May still leak data or create side effects | Assert responses, database, events, and provider calls |
+| Testing only service methods | Bypasses filter chains, gateways, and routes | Test real HTTP stacks and deployment routes |
+| Testing only V2 | V1/aliases become bypasses | Security parity tests across all active versions |
+| Mocking every dependency | Misses wrong real broker/HTTP client behavior | Integration tests at high-risk boundaries |
+| Running only DAST | Fails to cover tenant/permission logic | Combine unit, component, contract, and integration |
+| Running only SAST/SCA | Scanners do not prove runtime policies | Security regression tests and staging checks |
+| Using production credentials/data | Leaks data and causes real side effects | Synthetic fixtures and sandboxes |
+| Ignoring flaky tests | Regressions can slip into releases | Fix root causes, never turn flakes into passes |
+| Not checking logs/traces | Secret leaks via observability | Canary redaction tests across the pipeline |
+| Not checking deployment configs | Admin ports/routes may be public | IaC policies and live exposure tests |
+| Not binding evidence to artifacts | Passing tests belong to a different build than released | Immutable artifact digests and release evidence |
 
-## 17. Checklist security regression trước release
+## 17. Pre-release security regression checklist
 
-- [ ] Inventory bao phủ REST, GraphQL/RPC, webhook, async, admin và mọi version active.
-- [ ] Threat model và security invariant được cập nhật cho thay đổi release.
-- [ ] Authentication test bao gồm missing, invalid, expired, wrong audience và revoked credential.
-- [ ] Function authorization được kiểm tra theo principal và operation.
-- [ ] Object/tenant authorization có negative test với resource tenant khác.
-- [ ] Property authorization và mass assignment được kiểm tra.
-- [ ] Request bị từ chối không tạo business side effect.
-- [ ] String/number/array/object/depth/body/parser limits có boundary tests.
-- [ ] Rate limit, quota, concurrency và cost budget được kiểm tra.
-- [ ] SSRF test bao gồm IP ranges, A/AAAA, CNAME, DNS rebinding và redirect.
-- [ ] CORS, CSRF, cookie/session và service identity được test theo client type.
-- [ ] Error response, log, trace và correlation ID không làm lộ secret/PII.
-- [ ] Async message, webhook replay, duplicate delivery, retry và DLQ được test.
-- [ ] Security parity được kiểm tra trên mọi version/alias còn hoạt động.
-- [ ] Gateway, Actuator, Ingress, management port và network policy được kiểm tra.
-- [ ] SAST, secret scan, SCA và DAST đã được triage theo policy.
-- [ ] Test chạy trong môi trường cô lập với dữ liệu/credential giả lập.
-- [ ] Staging smoke test xác minh effective runtime configuration từ nhiều network vantage point.
-- [ ] Release evidence gắn với đúng commit và artifact digest.
-- [ ] Canary có guardrail, stop condition và rollback/incident plan.
-- [ ] Exception có owner, scope, compensating control và expiry; không có finding nghiêm trọng chưa xử lý.
+- [ ] Inventory covers REST, GraphQL/RPC, webhooks, async, admin, and all active versions.
+- [ ] Threat models and security invariants are updated for release changes.
+- [ ] Authentication tests include missing, invalid, expired, wrong-audience, and revoked credentials.
+- [ ] Function authorization is tested per principal and operation.
+- [ ] Object/tenant authorization has negative tests with another tenant's resources.
+- [ ] Property authorization and mass assignment are tested.
+- [ ] Rejected requests create no business side effects.
+- [ ] String/number/array/object/depth/body/parser limits have boundary tests.
+- [ ] Rate limits, quotas, concurrency, and cost budgets are tested.
+- [ ] SSRF tests cover IP ranges, A/AAAA, CNAME, DNS rebinding, and redirects.
+- [ ] CORS, CSRF, cookies/sessions, and service identities are tested by client type.
+- [ ] Error responses, logs, traces, and correlation IDs do not leak secrets/PII.
+- [ ] Async messages, webhook replays, duplicate deliveries, retries, and DLQs are tested.
+- [ ] Security parity is verified across all active versions/aliases.
+- [ ] Gateways, Actuator, Ingress, management ports, and network policies are verified.
+- [ ] SAST, secret scans, SCA, and DAST have been triaged per policy.
+- [ ] Tests run in isolated environments with synthetic data/credentials.
+- [ ] Staging smoke tests verify effective runtime configuration from multiple network vantage points.
+- [ ] Release evidence links to the exact commit and artifact digest.
+- [ ] Canaries have guardrails, stop conditions, and rollback/incident plans.
+- [ ] Exceptions have owners, scopes, compensating controls, and expirations; no unaddressed critical findings remain.
 
-## Kết luận
+## Conclusion
 
-Security regression trước release cần kiểm tra invariant trên toàn bộ đường đi của API: authentication, authorization, dữ liệu, validation, resource limit, outbound request, async processing, version và deployment configuration. Hãy kết hợp negative tests, integration/contract tests, DAST, cấu hình hạ tầng và canary guardrails; luôn xác minh cả response lẫn side effect. Khi test evidence được gắn với artifact bất biến và release gate có tiêu chí rõ, thay đổi API có thể được phát hành mà không vô tình mở lại lỗ hổng đã khắc phục.
+Pre-release security regression must verify invariants across the entire API path: authentication, authorization, data, validation, resource limits, outbound requests, async processing, versioning, and deployment configurations. Combine negative tests, integration/contract tests, DAST, infrastructure configuration checks, and canary guardrails; always verify both responses and side effects. When test evidence is bound to immutable artifacts and release gates have clear criteria, API changes can ship without accidentally reopening previously fixed vulnerabilities.

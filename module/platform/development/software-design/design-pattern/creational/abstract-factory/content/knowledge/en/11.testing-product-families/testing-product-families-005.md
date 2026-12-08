@@ -1,14 +1,14 @@
-# Kiểm thử tích hợp cho các cặp sản phẩm cần tương thích về ngữ nghĩa
+# Integration Testing for Product Pairs Requiring Semantic Compatibility
 
-Trong **Abstract Factory**, mỗi concrete factory tạo một **họ sản phẩm** được thiết kế để cộng tác. Tuy nhiên, việc factory trả về các đối tượng có đúng interface chưa chứng minh rằng chúng **hiểu cùng định dạng, đơn vị, phiên bản, trạng thái hoặc ngữ cảnh nghiệp vụ**. Một cặp sản phẩm có thể biên dịch được nhưng trao đổi dữ liệu sai, trả kết quả không đúng hoặc chỉ thất bại khi đã chạy qua nhiều bước.
+In **Abstract Factory**, each concrete factory creates a **family of products** designed to collaborate. However, the fact that a factory returns objects with the right interfaces does not prove that they **agree on format, units, version, state, or business context**. A pair of products can compile cleanly yet exchange data incorrectly, return wrong results, or fail only after several steps have executed.
 
-Vì vậy, phần **Kiểm thử** của chủ đề Abstract Factory cần có **kiểm thử tích hợp cho các cặp sản phẩm cần tương thích về ngữ nghĩa** (*semantic compatibility*). Mục tiêu là khởi tạo các sản phẩm thật qua concrete factory, cho chúng **tương tác qua một ranh giới thực tế** rồi xác minh kết quả, dữ liệu trung gian và các tình huống lỗi theo một hợp đồng thống nhất.
+Therefore, the **Testing** section of the Abstract Factory topic needs **integration testing for product pairs requiring semantic compatibility**. The goal is to instantiate real products through a concrete factory, let them **interact across a real boundary**, and verify outcomes, intermediate data, and error scenarios against a unified contract.
 
-Bài này dùng ví dụ hai cặp `ReceiptWriter` và `ReceiptReader` của giao thức V1/V2. Chúng ghi và đọc biên lai qua **file thật**; kiểm thử sử dụng JUnit 5 và thư mục tạm do JUnit quản lý. Từ ví dụ này có thể áp dụng cùng tư duy cho adapter thanh toán, truy cập dữ liệu, giao diện hoặc các bộ sản phẩm khác.
+This lesson uses the example of two `ReceiptWriter` and `ReceiptReader` pairs for the V1/V2 protocol. They write and read receipts via **real files**; tests use JUnit 5 and a temporary directory managed by JUnit. From this example, the same mindset applies to payment adapters, data access layers, UI components, or other product suites.
 
-## 1. Vì sao kiểm thử từng sản phẩm riêng lẻ chưa đủ?
+## 1. Why Is Testing Each Product Individually Not Enough?
 
-Giả sử hệ thống có hai interface:
+Suppose the system has two interfaces:
 
 ```java
 interface ReceiptWriter {
@@ -20,75 +20,75 @@ interface ReceiptReader {
 }
 ```
 
-Nếu `V1Writer` tạo file và `V1Reader` đọc lại file đó, chúng phải **đồng ý về định dạng** và **giữ nguyên ý nghĩa dữ liệu**. Ví dụ, giá trị `amountMinor = 125075` phải được hiểu là **125.075 đơn vị nhỏ nhất của đồng tiền**, không phải một số tiền đã bị nhân hoặc chia thêm.
+If `V1Writer` writes a file and `V1Reader` reads that file back, they must **agree on the format** and **preserve data meaning**. For example, the value `amountMinor = 125075` must be interpreted as **125,075 minor units of the currency**, not an amount that has been scaled up or down.
 
-Kiểm thử đơn vị độc lập có thể chứng minh `V1Writer` gọi được `write(...)` và `V1Reader` gọi được `read(...)` với dữ liệu giả. Nhưng khi tích hợp, hai sản phẩm còn phải đáp ứng một hợp đồng chung:
+Independent unit tests can prove that `V1Writer` can invoke `write(...)` and `V1Reader` can invoke `read(...)` with mocked data. Yet when integrated, the two products must also satisfy a shared contract:
 
-| Tầng cần kiểm tra | Ví dụ | Cách phát hiện |
+| Layer to Verify | Example | How to Catch Issues |
 | --- | --- | --- |
-| **Tương thích kiểu** | `write(Path, Receipt)` và `read(Path)` đúng chữ ký | Compiler, kiểm tra interface |
-| **Tương thích định dạng** | Reader nhận biết phiên bản và thứ tự các trường mà Writer đã ghi | Kiểm thử qua file/dữ liệu truyền thực |
-| **Tương thích ngữ nghĩa** | ID, số tiền theo đơn vị nhỏ nhất và mã tiền tệ được giữ đúng ý nghĩa | Đối chiếu với giá trị kỳ vọng độc lập |
-| **Hợp đồng lỗi** | Reader từ chối file sai phiên bản, thiếu dữ liệu hoặc dư dữ liệu | Kiểm thử âm (*negative test*) |
-| **Tương thích theo họ** | Hai sản phẩm tạo từ cùng factory thực sự phối hợp được | Chạy cùng một bộ kiểm thử cho **mọi concrete factory** |
+| **Type compatibility** | `write(Path, Receipt)` and `read(Path)` have matching signatures | Compiler, interface checks |
+| **Format compatibility** | Reader recognizes the version and field order written by Writer | Testing over real files/transmitted data |
+| **Semantic compatibility** | ID, minor-unit amount, and currency code retain their exact meaning | Comparing against independent expected values |
+| **Error contract** | Reader rejects wrong-version, truncated, or trailing-data files | Negative testing |
+| **Per-family compatibility** | Two products created from the same factory actually collaborate | Running the same test suite for **every concrete factory** |
 
-Trong Abstract Factory, **factory là điểm lựa chọn họ**, còn **kiểm thử tích hợp là nơi xác nhận các sản phẩm của họ đó thật sự cộng tác đúng**. Cần kiểm tra hành vi qua các interface trừu tượng mà client sử dụng, không chỉ kiểm tra tên lớp cụ thể.
+In Abstract Factory, **the factory is the family selection point**, while **integration testing is where we verify that products of that family truly collaborate properly**. Behavior must be tested through the abstract interfaces used by the client, not solely by checking concrete class names.
 
-## 2. Thiết lập hợp đồng tích hợp và ma trận cặp sản phẩm
+## 2. Defining the Integration Contract and Product-Pair Matrix
 
-Giả sử hệ thống lưu biên lai với ba trường:
+Suppose the system stores receipts with three fields:
 
-- `id`: mã biên lai, có thể chứa ký tự Unicode.
-- `amountMinor`: số tiền **nguyên theo đơn vị nhỏ nhất** (không phải số thực).
-- `currency`: mã tiền tệ gồm ba chữ cái viết hoa, ví dụ `VND`.
+- `id`: receipt identifier, which may contain Unicode characters.
+- `amountMinor`: **integer amount in minor units** (not floating-point).
+- `currency`: three-uppercase-letter currency code, e.g., `VND`.
 
-Cả V1 và V2 đều phải phục hồi **đúng ba giá trị này**. Điểm khác nhau nằm ở cấu trúc file:
+Both V1 and V2 must recover **these exact three values**. The difference lies in the file layout:
 
-| Thuộc tính | Họ V1 | Họ V2 |
+| Attribute | V1 Family | V2 Family |
 | --- | --- | --- |
-| Dấu nhận diện | Số nguyên `0x52563121` (tương ứng “RV1!” theo byte ASCII) | `0x52563221` (“RV2!”) |
-| Thứ tự trường | `id` → `amountMinor` → `currency` | `currency` → `id` → `amountMinor` |
-| Mã hóa chuỗi trong ví dụ Java | `DataOutputStream.writeUTF` | `DataOutputStream.writeUTF` |
-| Sản phẩm tạo từ factory | `V1ReceiptWriter` + `V1ReceiptReader` | `V2ReceiptWriter` + `V2ReceiptReader` |
-| Hợp đồng đọc sai phiên bản | Từ chối file V2 | Từ chối file V1 |
+| Magic identifier | Integer `0x52563121` (corresponding to "RV1!" in ASCII bytes) | `0x52563221` ("RV2!") |
+| Field order | `id` → `amountMinor` → `currency` | `currency` → `id` → `amountMinor` |
+| String encoding in Java example | `DataOutputStream.writeUTF` | `DataOutputStream.writeUTF` |
+| Products created by factory | `V1ReceiptWriter` + `V1ReceiptReader` | `V2ReceiptWriter` + `V2ReceiptReader` |
+| Wrong-version read contract | Rejects V2 files | Rejects V1 files |
 
-**Lưu ý về mã hóa:** `writeUTF` của `DataOutputStream` sử dụng dạng **modified UTF-8** riêng của Java, có tiền tố độ dài, chứ không phải file văn bản UTF-8 thông thường. Trong ví dụ, cả hai phía dùng đúng định dạng này. Hệ thống liên thông với ngôn ngữ khác cần đặc tả chuẩn truyền dữ liệu rõ ràng hơn.
+**Encoding note:** `DataOutputStream.writeUTF` uses Java's own **modified UTF-8** with a length prefix, rather than a standard plain UTF-8 text file. In the example, both sides use this exact format. Systems interoperating with other languages need a more explicitly specified data-interchange standard.
 
-Từ hợp đồng trên, lập **ma trận kiểm thử tương thích**:
+From the contract above, build a **compatibility test matrix**:
 
 | Writer ↓ / Reader → | Reader V1 | Reader V2 |
 | --- | --- | --- |
-| Writer V1 | **Thành công:** giữ nguyên biên lai | **Từ chối:** sai phiên bản |
-| Writer V2 | **Từ chối:** sai phiên bản | **Thành công:** giữ nguyên biên lai |
+| Writer V1 | **Succeeds:** preserves receipt | **Rejects:** wrong version |
+| Writer V2 | **Rejects:** wrong version | **Succeeds:** preserves receipt |
 
-Ma trận này có ý nghĩa **vì hợp đồng của ví dụ cố ý không cho phép tương thích chéo**. Với một giao thức có chính sách tương thích ngược, ô `Writer V1 → Reader V2` có thể phải **thành công**; khi đó kiểm thử phải diễn đạt chính sách tương thích ngược ấy. Không nên mặc định “khác họ là phải thất bại” trong mọi hệ thống.
+This matrix makes sense **because the example's contract intentionally disallows cross-version compatibility**. For a protocol with a backward-compatibility policy, the `Writer V1 → Reader V2` cell might need to **succeed**; in that case, tests must express that backward-compatibility policy. Do not assume "different families must fail" in every system.
 
 ```mermaid
 flowchart TB
-    F[Chọn ReceiptFactory] --> W[createWriter]
+    F[Select ReceiptFactory] --> W[createWriter]
     F --> R[createReader]
-    W --> IO[(File thật trong thư mục tạm)]
+    W --> IO[(Real file in temp directory)]
     IO --> R
-    R --> A{So kết quả với hợp đồng}
-    A -->|Cùng họ và đúng dữ liệu| P[PASS]
-    A -->|Sai nội dung hoặc không từ chối sai phiên bản| X[FAIL]
+    R --> A{Compare result with contract}
+    A -->|Same family and accurate data| P[PASS]
+    A -->|Wrong content or fails to reject wrong version| X[FAIL]
 ```
 
-## 3. Các bất biến ngữ nghĩa phải được phát biểu trước khi viết test
+## 3. Semantic Invariants Must Be Stated Before Writing Tests
 
-Đừng chỉ viết `assertNotNull(reader.read(file))` hay `assertInstanceOf(...)`. Trước khi kiểm thử, cần có những **khẳng định nghiệp vụ có thể quan sát được**:
+Do not just write `assertNotNull(reader.read(file))` or `assertInstanceOf(...)`. Before testing, you need **observable business assertions**:
 
-1. **Bảo toàn dữ liệu:** Với biên lai hợp lệ `r`, đọc lại file do writer **cùng họ** ghi phải cho ra biên lai có `id`, `amountMinor` và `currency` bằng `r`.
-2. **Bảo toàn đơn vị:** `amountMinor` không bị chuyển từ đơn vị nhỏ nhất sang đơn vị chính, làm tròn hoặc chuyển sang kiểu số thực ngoài hợp đồng.
-3. **Nhận diện định dạng:** Mỗi reader chấp nhận file theo phiên bản được hỗ trợ và từ chối dữ liệu không thuộc phiên bản đó.
-4. **Đầy đủ dữ liệu:** Thiếu trường hoặc có byte ngoài cấu trúc quy định phải bị báo lỗi, nếu hợp đồng yêu cầu từ chối.
-5. **Không rò rỉ tài nguyên:** Writer và Reader đóng luồng file kể cả khi gặp lỗi. Kiểm thử dùng file tạm độc lập để kiểm soát trạng thái giữa các lần chạy.
-6. **Thay thế factory:** Cùng một phép thử hợp đồng có thể chạy cho `V1ReceiptFactory` và `V2ReceiptFactory` mà không sửa logic kiểm thử.
+1. **Data preservation:** For any valid receipt `r`, reading back a file written by a **same-family** writer must yield a receipt whose `id`, `amountMinor`, and `currency` equal `r`.
+2. **Unit preservation:** `amountMinor` is not converted from minor units to major units, rounded, or converted to a floating-point type outside the contract.
+3. **Format recognition:** Each reader accepts files of its supported version and rejects data not belonging to that version.
+4. **Data completeness:** Missing fields or extra bytes outside the specified layout must raise an error, if the contract requires rejection.
+5. **No resource leaks:** Writer and Reader close file streams even when errors occur. Tests use independent temporary files to control state across runs.
+6. **Factory substitutability:** The same contract checks can run for both `V1ReceiptFactory` and `V2ReceiptFactory` without changing test logic.
 
-Một hợp đồng thử nghiệm đơn giản có thể viết như sau:
+A simple contract check can be expressed as:
 
 ```text
-Với mọi concrete factory F và biên lai hợp lệ r:
+For every concrete factory F and valid receipt r:
   F.createWriter().write(file, r)
   actual = F.createReader().read(file)
   actual.id == r.id
@@ -96,13 +96,13 @@ Với mọi concrete factory F và biên lai hợp lệ r:
   actual.currency == r.currency
 ```
 
-**Hạn chế của phép thử vòng đi rồi quay lại (*round-trip*):** Writer và Reader có thể mắc **cùng một lỗi đối xứng** mà phép thử vẫn pass. Ví dụ, Writer nhân số tiền lên 100 còn Reader chia 100 thì kết quả cuối bằng ban đầu, nhưng file không tuân thủ hợp đồng liên thông. Vì vậy, cần thêm **kiểm tra cấu trúc file theo một chuẩn kỳ vọng độc lập** hoặc **golden fixture** được tạo từ một hệ thống/đặc tả đáng tin cậy.
+**Limitation of round-trip tests:** Writer and Reader can suffer from **the exact same symmetric bug** while the test still passes. For instance, if Writer multiplies the amount by 100 and Reader divides by 100, the final result matches the original, yet the file violates the interoperability contract. Therefore, you also need **independent file-structure verification against a published spec** or a **golden fixture** produced by a trusted system/spec.
 
-## 4. Ví dụ Java: bộ sản phẩm thật để kiểm thử tích hợp
+## 4. Java Example: Real Product Suite for Integration Testing
 
-Mã dưới đây định nghĩa hai họ sản phẩm, các interface, dữ liệu mẫu và bài kiểm thử JUnit 5 trong cùng một tệp `ReceiptFamilyIntegrationTest.java`. Việc đặt lớp phụ trợ ngay trong test giúp ví dụ **tự chứa**; trong dự án thật, các implementation nên nằm ở mã sản phẩm và bài test chỉ import chúng.
+The code below defines two product families, the interfaces, sample data, and JUnit 5 tests in a single file `ReceiptFamilyIntegrationTest.java`. Keeping helper classes inside the test makes the example **self-contained**; in a real project, implementations belong in production code and tests simply import them.
 
-Các sản phẩm ghi/đọc qua `java.nio.file.Files` và `DataInputStream`/`DataOutputStream` thật, không mock các thao tác I/O. Do đó bài test quan sát được **quá trình writer → file → reader**, một ranh giới tích hợp cụ thể. Một bài test trên file hệ thống cục bộ vẫn chưa chứng minh tích hợp với server, cloud storage, database hay đối tác bên ngoài.
+The products read/write via real `java.nio.file.Files` and `DataInputStream`/`DataOutputStream`, without mocking I/O operations. Consequently, the tests observe the **writer → file → reader flow**, a concrete integration boundary. A test on the local filesystem still does not prove integration with remote servers, cloud storage, databases, or external partners.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -129,7 +129,7 @@ class ReceiptFamilyIntegrationTest {
     static final int V1_MAGIC = 0x52563121;
     static final int V2_MAGIC = 0x52563221;
 
-    // Dữ liệu nghiệp vụ: số tiền luôn ở đơn vị nhỏ nhất.
+    // Business data: amount is always in minor units.
     static final class Receipt {
         final String id;
         final long amountMinor;
@@ -137,13 +137,13 @@ class ReceiptFamilyIntegrationTest {
 
         Receipt(String id, long amountMinor, String currency) {
             if (id == null || id.trim().isEmpty()) {
-                throw new IllegalArgumentException("ID không hợp lệ");
+                throw new IllegalArgumentException("Invalid ID");
             }
             if (amountMinor < 0) {
-                throw new IllegalArgumentException("Số tiền âm");
+                throw new IllegalArgumentException("Negative amount");
             }
             if (currency == null || !currency.matches("[A-Z]{3}")) {
-                throw new IllegalArgumentException("Mã tiền tệ không hợp lệ");
+                throw new IllegalArgumentException("Invalid currency code");
             }
             this.id = id;
             this.amountMinor = amountMinor;
@@ -166,7 +166,7 @@ class ReceiptFamilyIntegrationTest {
         }
     }
 
-    // Abstract products và Abstract Factory.
+    // Abstract products and Abstract Factory.
     interface ReceiptWriter {
         void write(Path file, Receipt receipt) throws IOException;
     }
@@ -251,13 +251,13 @@ class ReceiptFamilyIntegrationTest {
 
     static void requireVersion(int actual, int expected) throws IOException {
         if (actual != expected) {
-            throw new IOException("Sai phiên bản định dạng biên lai");
+            throw new IOException("Invalid receipt format version");
         }
     }
 
     static void requireEndOfFile(DataInputStream in) throws IOException {
         if (in.read() != -1) {
-            throw new IOException("Dữ liệu thừa sau biên lai");
+            throw new IOException("Trailing data after receipt");
         }
     }
 
@@ -266,7 +266,7 @@ class ReceiptFamilyIntegrationTest {
         try {
             return new Receipt(id, amountMinor, currency);
         } catch (IllegalArgumentException error) {
-            throw new IOException("Dữ liệu biên lai không hợp lệ", error);
+            throw new IOException("Invalid receipt data", error);
         }
     }
 
@@ -276,7 +276,7 @@ class ReceiptFamilyIntegrationTest {
                 new V2ReceiptFactory());
     }
 
-    // Test 1: tích hợp writer -> file thật -> reader cùng họ.
+    // Test 1: writer -> real file -> same-family reader integration.
     @Test
     void allFamiliesPreserveReceiptSemantics() throws IOException {
         List<Receipt> samples = Arrays.asList(
@@ -301,7 +301,7 @@ class ReceiptFamilyIntegrationTest {
         }
     }
 
-    // Test 2: kiểm tra độc lập schema trên đĩa của V1.
+    // Test 2: independent check of V1 on-disk schema.
     @Test
     void v1WriterFollowsPublishedWireContract() throws IOException {
         Path file = directory.resolve("v1-contract.bin");
@@ -318,7 +318,7 @@ class ReceiptFamilyIntegrationTest {
         }
     }
 
-    // Test 3: kiểm tra độc lập schema trên đĩa của V2.
+    // Test 3: independent check of V2 on-disk schema.
     @Test
     void v2WriterFollowsPublishedWireContract() throws IOException {
         Path file = directory.resolve("v2-contract.bin");
@@ -335,7 +335,7 @@ class ReceiptFamilyIntegrationTest {
         }
     }
 
-    // Test 4: không được chấp nhận ghép cặp sai phiên bản.
+    // Test 4: must reject cross-version pairing.
     @Test
     void crossFamilyReadersRejectUnsupportedFiles() throws IOException {
         Receipt sample = new Receipt("HD-001", 125075L, "VND");
@@ -353,13 +353,13 @@ class ReceiptFamilyIntegrationTest {
                 () -> v1.createReader().read(v2File));
     }
 
-    // Test 5: từ chối file bị cắt và file có dữ liệu thừa.
+    // Test 5: reject truncated files and files with trailing data.
     @Test
     void damagedWireDataDoesNotBecomeValidReceipt() throws IOException {
         Path truncated = directory.resolve("truncated.bin");
         try (DataOutputStream out = new DataOutputStream(
                 Files.newOutputStream(truncated))) {
-            out.writeInt(V1_MAGIC); // Thiếu id, số tiền, tiền tệ.
+            out.writeInt(V1_MAGIC); // Missing id, amount, currency.
         }
         assertThrows(IOException.class,
                 () -> new V1ReceiptReader().read(truncated));
@@ -374,171 +374,171 @@ class ReceiptFamilyIntegrationTest {
 }
 ```
 
-Đặt file trong `src/test/java/` của một dự án Java đã cấu hình **JUnit Jupiter (JUnit 5)**. Với Maven và plugin chạy JUnit 5 được cấu hình, có thể chạy riêng bài kiểm thử bằng:
+Place the file in `src/test/java/` of a Java project configured with **JUnit Jupiter (JUnit 5)**. With Maven and a configured JUnit 5 runner plugin, you can run this test class alone using:
 
 ```bash
 mvn -Dtest=ReceiptFamilyIntegrationTest test
 ```
 
-Ví dụ sử dụng các API Java có trong Java 8 trở lên; cấu hình JUnit Jupiter, công cụ build và phiên bản JDK cần phù hợp với dự án. Không cần tạo file mẫu bằng tay vì `@TempDir` cung cấp thư mục riêng cho từng lần chạy test theo vòng đời do JUnit quản lý.
+The example uses Java APIs available in Java 8 and later; JUnit Jupiter configuration, build tools, and the JDK version must match your project. There is no need to create sample files manually because `@TempDir` provides a dedicated directory for each test run managed by JUnit's lifecycle.
 
-**Điểm cốt lõi của test tích hợp này:** mỗi concrete factory tạo **hai sản phẩm thật**; writer ghi dữ liệu ra **file thật**, reader đọc lại; test kiểm tra **giá trị nghiệp vụ**, **schema trên đĩa** và **khả năng từ chối dữ liệu sai hợp đồng**. Việc cả hai cùng implement interface chưa đủ để làm những test trên pass.
+**Core takeaway of this integration test:** each concrete factory creates **two real products**; the writer writes data to a **real file**, and the reader reads it back; tests verify **business values**, **on-disk schema**, and **rejection of contract-violating data**. Implementing the interfaces alone is not enough to make these tests pass.
 
-## 5. Đừng bỏ qua kiểm tra dựa trên một nguồn kỳ vọng độc lập
+## 5. Do Not Skip Checks Based on an Independent Expectation Source
 
-Một lỗi đáng chú ý khi kiểm thử cặp writer/reader là **hai sản phẩm đồng thời hiểu sai hợp đồng theo cùng một cách**. Ví dụ:
+A notable bug when testing writer/reader pairs is when **both products misinterpret the contract in the exact same way**. For example:
 
 ```text
-Hợp đồng: amountMinor = 125075 phải được ghi trực tiếp.
-Writer lỗi: ghi 125075 * 100.
-Reader lỗi: đọc dữ liệu rồi chia 100.
-Round-trip: vẫn trả 125075 nên test chỉ so đầu ra có thể PASS.
-File thực tế: không đúng định dạng đã thỏa thuận.
+Contract: amountMinor = 125075 must be written directly.
+Buggy Writer: writes 125075 * 100.
+Buggy Reader: reads the data then divides by 100.
+Round-trip: still returns 125075, so a test checking only output can PASS.
+Actual file: does not conform to the agreed format.
 ```
 
-Do đó, **Test 2 và Test 3** không đọc file bằng chính reader đang được kiểm tra; chúng dùng `DataInputStream` để so từng trường theo định dạng đã công bố. Đây là một dạng **oracle độc lập ở mức cấu trúc**, giúp giảm nguy cơ hai bên cùng sai rồi “tự xác nhận” lẫn nhau.
+Therefore, **Test 2 and Test 3** do not read the file with the reader under test; they use `DataInputStream` to check each field against the published format. This is a form of **independent structural oracle**, reducing the risk that both sides are wrong and "confirm" each other.
 
-Khi tích hợp với hệ thống khác, có thể dùng:
+When integrating with other systems, you can use:
 
-| Loại oracle | Nguồn kỳ vọng | Dùng khi nào? |
+| Oracle Type | Expectation Source | When to Use? |
 | --- | --- | --- |
-| **Golden fixture** | File chuẩn được xác nhận từ tài liệu giao thức hoặc phía đối tác | Có đặc tả byte/JSON/schema ổn định |
-| **Đối chiếu trường** | Bảng dữ liệu nghiệp vụ gốc và kết quả được đọc | Cần kiểm tra mã, đơn vị, trạng thái, định danh |
-| **Triển khai tham chiếu** | Bộ đọc/ghi độc lập đã được kiểm chứng | Có nhiều implementation phải liên thông |
-| **Kiểm thử hợp đồng bên ngoài** | Sandbox hoặc dịch vụ thật của đối tác | Hệ thống phụ thuộc API, auth, trạng thái từ bên ngoài |
-| **Bất biến xuyên suốt** | Quy tắc nghiệp vụ có thể kiểm chứng, như không tăng tổng tiền khi hoàn tiền | Luồng gồm nhiều thao tác liên quan |
+| **Golden fixture** | Reference file verified from protocol docs or partner side | When a stable byte/JSON/schema spec exists |
+| **Field comparison** | Original business data table vs. parsed result | When codes, units, statuses, and identifiers must be checked |
+| **Reference implementation** | Independently verified reader/writer | When multiple implementations must interoperate |
+| **External contract testing** | Partner sandbox or real service | When the system depends on external APIs, auth, or state |
+| **End-to-end invariant** | Verifiable business rule, e.g., total amount never increases on refund | Flows spanning multiple related operations |
 
-Oracle càng phụ thuộc vào **cùng một đoạn mã** của cả writer lẫn reader thì nguy cơ “cùng sai mà vẫn pass” càng cao. Một test có ý nghĩa cần xác nhận dữ liệu trung gian và kết quả theo hợp đồng được thống nhất **ngoài hai implementation đang kiểm thử**.
+The more an oracle depends on **the exact same code** shared by both writer and reader, the higher the risk of "both wrong yet passing." A meaningful test must verify intermediate data and results against a contract agreed upon **outside the two implementations under test**.
 
-## 6. Thiết kế một bộ contract test dùng lại cho mọi họ sản phẩm
+## 6. Designing a Reusable Contract Test Suite for All Product Families
 
-Thêm concrete factory mới không nên đồng nghĩa với viết lại tất cả bài kiểm thử. Ví dụ ở phần 4 sử dụng vòng lặp qua `allFactories()`, lấy từng cặp sản phẩm qua **`ReceiptFactory`** để kiểm tra cùng một hợp đồng.
+Adding a new concrete factory should not mean rewriting every test. The example in section 4 loops over `allFactories()`, obtaining each pair of products via **`ReceiptFactory`** to verify the same contract.
 
-Khi dự án có nhiều họ, có thể tổ chức test thành hai lớp:
+When a project has multiple families, tests can be organized into two layers:
 
-1. **Contract suite chung:** kiểm tra mọi factory đều cung cấp đúng cặp sản phẩm, giữ nguyên dữ liệu nghiệp vụ, xử lý dữ liệu hợp lệ và báo lỗi cho những trường hợp bắt buộc.
-2. **Bài test riêng theo biến thể:** kiểm tra định dạng, chức năng, cấu hình hoặc lỗi đặc thù của một nhà cung cấp/phiên bản.
+1. **Shared contract suite:** verifies every factory provides the right pair of products, preserves business data, handles valid input, and reports required errors.
+2. **Variant-specific tests:** verify format, features, configuration, or errors unique to a specific provider/version.
 
-Ví dụ, khi thêm `V3ReceiptFactory`, hãy đưa nó vào danh sách nhà cung cấp factory và bổ sung những oracle về schema V3. Nếu V3 được yêu cầu đọc cả V2, hãy sửa **ma trận tương thích** để thể hiện ô V2 → V3 là thành công, rồi bổ sung trường hợp kiểm thử đó.
+For example, when adding `V3ReceiptFactory`, add it to the factory provider list and add oracles for the V3 schema. If V3 is required to read V2 as well, update the **compatibility matrix** to show V2 → V3 succeeding, and add that test case.
 
-Một số dự án sử dụng `@ParameterizedTest` hoặc `@TestFactory` của JUnit 5 để tạo báo cáo độc lập theo từng biến thể. Đó là cách tổ chức test; **giá trị thật của test vẫn nằm ở các bất biến ngữ nghĩa**, dữ liệu thực, điều kiện lỗi và oracle kiểm tra.
+Some projects use `@ParameterizedTest` or `@TestFactory` in JUnit 5 to produce independent reports per variant. That is a way of structuring tests; **the real value of tests still lies in semantic invariants**, real data, error conditions, and verification oracles.
 
 ```mermaid
 flowchart LR
     C[Contract suite] --> F1[V1ReceiptFactory]
     C --> F2[V2ReceiptFactory]
-    C --> F3[Factory mới]
-    F1 --> R1[Chạy qua writer và reader thật]
-    F2 --> R2[Chạy qua writer và reader thật]
-    F3 --> R3[Chạy qua writer và reader thật]
-    R1 --> O[So với hợp đồng nghiệp vụ]
+    C --> F3[New factory]
+    F1 --> R1[Run via real writer and reader]
+    F2 --> R2[Run via real writer and reader]
+    F3 --> R3[Run via real writer and reader]
+    R1 --> O[Compare against business contract]
     R2 --> O
     R3 --> O
 ```
 
-### Trường hợp chỉ có một interface nhưng nhiều lớp
+### When There Is Only One Interface with Multiple Classes
 
-Nếu ứng dụng chỉ cần một `ReceiptWriter` và không có sản phẩm khác phải phối hợp, Simple Factory hoặc dependency injection có thể đủ. **Kiểm thử cặp sản phẩm** trở nên quan trọng khi có ít nhất hai loại sản phẩm mà hành vi của sản phẩm này là đầu vào, trạng thái hoặc điều kiện sử dụng của sản phẩm kia.
+If an application only needs a `ReceiptWriter` and has no other product to coordinate with, Simple Factory or dependency injection may suffice. **Product-pair testing** becomes essential when there are at least two product types where the behavior of one serves as input, state, or a precondition for the other.
 
-## 7. Các tình huống tích hợp thực tế cần kiểm thử thêm
+## 7. Real-World Integration Scenarios Requiring Additional Testing
 
-Đối với cặp sản phẩm làm việc với database, message broker, REST API hoặc giao dịch, hợp đồng còn rộng hơn việc đọc lại dữ liệu:
+For product pairs working with databases, message brokers, REST APIs, or transactions, the contract extends beyond reading data back:
 
-| Cặp sản phẩm | Bất biến ngữ nghĩa cần xác minh | Ranh giới tích hợp phù hợp |
+| Product Pair | Semantic Invariants to Verify | Appropriate Integration Boundary |
 | --- | --- | --- |
-| `ChargeGateway` + `RefundGateway` | Hoàn tiền đúng giao dịch, currency, số tiền, merchant và trạng thái; không hoàn vượt số tiền cho phép | Sandbox nhà cung cấp hoặc hệ thống kiểm thử tích hợp hỗ trợ trạng thái thật |
-| `DataWriter` + `DataReader` | Schema, timezone, encoding, precision và transaction visibility nhất quán | Database/driver thực trong môi trường test |
-| `EventPublisher` + `EventConsumer` | Event type, schema version, ordering, idempotency và correlation ID phù hợp | Broker và serializer/consumer thật |
-| `UiButton` + `UiDialog` | Theme, trạng thái disabled, focus, accessibility và hành vi tương tác phù hợp | Component/integration test trong môi trường UI |
-| `RequestSigner` + `RequestVerifier` | Quy ước canonicalization, thuật toán, key ID, timestamp và phạm vi xác thực phù hợp | Luồng ký và xác minh thật với khóa kiểm thử |
+| `ChargeGateway` + `RefundGateway` | Refunds the right transaction, currency, amount, merchant, and status; never exceeds allowed amount | Provider sandbox or integration test environment supporting real state |
+| `DataWriter` + `DataReader` | Schema, timezone, encoding, precision, and transaction visibility remain consistent | Real database/driver in test environment |
+| `EventPublisher` + `EventConsumer` | Event type, schema version, ordering, idempotency, and correlation ID match | Real broker and serializer/consumer |
+| `UiButton` + `UiDialog` | Theme, disabled state, focus, accessibility, and interaction behavior match | Component/integration test in UI environment |
+| `RequestSigner` + `RequestVerifier` | Canonicalization rules, algorithm, key ID, timestamp, and signing scope match | Real signing and verification flow with test keys |
 
-Với **adapter thanh toán**, ví dụ, chỉ khẳng định `refund(transactionId)` trả thành công là chưa đủ. Cần dùng một charge được tạo qua đúng cặp sản phẩm, xác nhận currency/amount/account và đối chiếu trạng thái với sandbox hoặc nguồn dữ liệu tham chiếu. Những trạng thái như lỗi mạng, timeout, retry và duplicate request phải có quy tắc kiểm thử riêng.
+For **payment adapters**, for example, merely asserting that `refund(transactionId)` returns success is insufficient. You must use a charge created through the matching product pair, verify currency/amount/account, and reconcile state against the sandbox or reference data source. Conditions such as network failures, timeouts, retries, and duplicate requests must have their own test rules.
 
-Với **hệ thống bất đồng bộ**, không nên dùng `Thread.sleep(...)` dài và hy vọng event xuất hiện. Dùng công cụ đồng bộ, polling có timeout và điều kiện hoàn thành rõ ràng. Test cần kiểm tra **trạng thái cuối** và bất biến nghiệp vụ, không chỉ việc API đã nhận một yêu cầu.
+For **asynchronous systems**, avoid long `Thread.sleep(...)` calls hoping an event appears. Use synchronization utilities, bounded polling with timeouts, and clear completion conditions. Tests must verify **final state** and business invariants, not just that an API accepted a request.
 
-## 8. Tách bạch kiểm thử đơn vị, kiểm thử tích hợp và end-to-end
+## 8. Separating Unit, Integration, and End-to-End Tests
 
-| Mức kiểm thử | Cái gì được chạy thật? | Nó trả lời câu hỏi nào? |
+| Test Level | What Runs for Real? | What Question Does It Answer? |
 | --- | --- | --- |
-| Unit test | Một writer, reader hoặc factory riêng lẻ; dependency có thể được giả lập | Logic cục bộ của một sản phẩm có đúng không? |
-| **Integration test** | **Hai hoặc nhiều sản phẩm thật** cùng làm việc qua file, database, broker, API hoặc ranh giới quan sát được | Các sản phẩm có cộng tác đúng theo hợp đồng ngữ nghĩa không? |
-| End-to-end test | Luồng nghiệp vụ từ điểm vào đến các đầu ra chính của hệ thống | Toàn bộ hệ thống có đáp ứng yêu cầu người dùng không? |
+| Unit test | A single writer, reader, or factory; dependencies may be mocked | Is the local logic of a single product right? |
+| **Integration test** | **Two or more real products** working together across file, database, broker, API, or observable boundary | Do the products collaborate properly according to the semantic contract? |
+| End-to-end test | Business flow from entry point to key system outputs | Does the entire system meet user requirements? |
 
-Ví dụ JUnit ở phần 4 là **kiểm thử tích hợp trong phạm vi file I/O cục bộ**. Nó không phải end-to-end test cho một hệ thống xuất biên lai hoàn chỉnh và cũng không thay thế kiểm thử tương tác với đối tác thật.
+The JUnit example in section 4 is an **integration test scoped to local file I/O**. It is not an end-to-end test for a complete receipt-issuing system, nor does it replace testing interactions with real partners.
 
-Nếu thay cả writer lẫn reader bằng mock trả về sẵn kết quả theo kịch bản, test chỉ chứng minh **cách client gọi mock**, chưa chứng minh hai implementation thực sự tương thích. Có thể dùng mock cho những dependency **không liên quan** đến tương tác đang được đánh giá, như telemetry hay gửi email, để test vẫn tập trung và chạy ổn định.
+If you replace both writer and reader with mocks returning scripted results, the test only proves **how the client calls the mocks**, not that the two implementations are actually compatible. You may mock dependencies **unrelated** to the interaction under evaluation, such as telemetry or sending emails, to keep tests focused and reliable.
 
-## 9. Tính ổn định, dữ liệu và dọn dẹp môi trường kiểm thử
+## 9. Stability, Test Data, and Environment Cleanup
 
-Kiểm thử tích hợp thường dễ thất bại không ổn định (*flaky*) nếu chia sẻ trạng thái, phụ thuộc thời gian hoặc tài nguyên ngoài. Một số nguyên tắc:
+Integration tests easily become *flaky* if they share state, depend on timing, or rely on external resources. Key principles:
 
-- **Cô lập dữ liệu:** dùng thư mục tạm, schema/database test riêng hoặc ID duy nhất; không dùng chung một giao dịch đang được test khác sửa.
-- **Chọn fixture đại diện:** ngoài dữ liệu bình thường, kiểm tra Unicode, giá trị rỗng hợp lệ, tiền lớn, định dạng lỗi và các giới hạn được đặc tả. Với số tiền, dùng kiểu số nguyên theo đơn vị nhỏ nhất khi hợp đồng quy định như vậy.
-- **Kiểm soát vòng đời:** dùng `try-with-resources` để đóng stream, connection, session; dùng fixture/teardown để thu hồi tài nguyên theo đúng quyền sở hữu.
-- **Không phụ thuộc thứ tự:** mỗi test tự thiết lập trạng thái của nó, không chờ test khác chạy trước.
-- **Timeout rõ ràng:** với hệ thống mạng/bất đồng bộ, chờ có giới hạn và thông báo lỗi đủ thông tin để chẩn đoán.
-- **Phân biệt lỗi sản phẩm với lỗi môi trường:** sự cố sandbox, chứng chỉ, DNS hoặc quyền truy cập phải có log và điều kiện kiểm tra phù hợp; không bỏ qua mọi lỗi dưới danh nghĩa test không ổn định.
+- **Isolate data:** use temporary directories, dedicated test schemas/databases, or unique IDs; never share a transaction being modified by another test.
+- **Choose representative fixtures:** besides normal data, test Unicode, valid empty values, large monetary amounts, malformed formats, and specified limits. For money, use integer minor units whenever the contract specifies so.
+- **Control lifecycles:** use `try-with-resources` to close streams, connections, and sessions; use fixtures/teardown to reclaim resources according to ownership.
+- **Avoid order dependencies:** each test sets up its own state without waiting for another test to run first.
+- **Explicit timeouts:** for network/async systems, wait with bounded timeouts and diagnostic error messages.
+- **Distinguish product bugs from environment failures:** sandbox outages, certificates, DNS, or permission errors should be logged with proper checks; do not ignore every failure as "flaky tests."
 
-Trong mã ví dụ, `@TempDir` tránh để các file test từ lần chạy trước ảnh hưởng lần chạy sau. Đối với database hoặc broker thực, chiến lược tương ứng có thể là tạo schema/topic riêng, dùng container test và dọn dẹp sau khi test. Những thao tác này phải có giới hạn để không đụng vào dữ liệu thật.
+In the sample code, `@TempDir` prevents test files from an earlier run from affecting subsequent runs. For real databases or brokers, the equivalent strategy is creating separate schemas/topics, using test containers, and cleaning up afterward. These cleanup operations must be scoped so they never touch production data.
 
-## 10. Sai lầm thường gặp khi kiểm thử tương thích ngữ nghĩa
+## 10. Common Mistakes When Testing Semantic Compatibility
 
-### Chỉ khẳng định lớp trả về là đúng kiểu
+### Asserting Only That Returned Classes Match the Type
 
-`assertTrue(factory.createReader() instanceof ReceiptReader)` chỉ kiểm tra interface. Nó không chứng minh reader hiểu file mà writer cùng factory tạo ra. Cần chạy **luồng cộng tác** và so kết quả theo hợp đồng.
+`assertTrue(factory.createReader() instanceof ReceiptReader)` checks only the interface. It does not prove the reader understands files created by the writer from the same factory. You must execute the **collaboration flow** and verify outcomes against the contract.
 
-### Chỉ thực hiện round-trip rồi kết luận đã đúng chuẩn
+### Running Only a Round-Trip and Concluding Standard Compliance
 
-Hai sản phẩm cùng lỗi có thể phục hồi đúng dữ liệu nội bộ nhưng không liên thông với hệ thống khác. Cần thêm golden fixture, oracle theo schema và kiểm chứng với triển khai tham chiếu nếu có.
+Two buggy products can recover internal data yet fail to interoperate with external systems. Add golden fixtures, schema-level oracles, and verification against a reference implementation if available.
 
-### Dùng toàn mock cho cặp sản phẩm đang kiểm tra
+### Mocking the Entire Product Pair Under Test
 
-Mock `ReceiptWriter` và `ReceiptReader` giúp kiểm thử logic điều phối của client, nhưng không kiểm tra định dạng hay việc truyền dữ liệu thực. Trong integration test, hãy giữ **các sản phẩm thuộc cặp đang đánh giá là implementation thật**.
+Mocking `ReceiptWriter` and `ReceiptReader` tests client orchestration logic, not format compatibility or real data transfer. In integration tests, keep **the products in the pair under evaluation as real implementations**.
 
-### Mặc định mọi cặp khác họ đều phải lỗi
+### Assuming Every Cross-Family Pair Must Fail
 
-Một số giao thức có yêu cầu backward compatibility; cặp từ hai phiên bản khác nhau vẫn có thể hợp lệ. Cần định nghĩa chính sách tương thích rồi lập ma trận expected PASS/REJECT. Không mã hóa kết luận dựa trên tên lớp.
+Some protocols require backward compatibility; pairs from different versions may still be valid. Define the compatibility policy first, then build the expected PASS/REJECT matrix. Do not hardcode conclusions based on class names.
 
-### Không kiểm tra trường hợp thất bại
+### Skipping Failure Cases
 
-Một cặp sản phẩm có thể hoạt động khi dữ liệu hợp lệ nhưng âm thầm bỏ qua dữ liệu thừa, giải mã sai ký tự hoặc trả kết quả thiếu trường. Kiểm thử negative paths phải dựa trên yêu cầu rõ ràng và xác nhận loại lỗi có thể sử dụng để chẩn đoán.
+A product pair might work on valid input yet silently ignore trailing data, misdecode characters, or return objects missing fields. Negative-path tests must follow explicit requirements and verify error types useful for diagnostics.
 
-### Test phụ thuộc hạ tầng dùng chung mà không quản lý trạng thái
+### Relying on Shared Infrastructure Without Managing State
 
-Dữ liệu từ những lần chạy trước, đồng hồ hệ thống, cơ chế retry hoặc môi trường bên ngoài có thể tạo kết quả thất thường. Thiết kế test theo phạm vi độc lập, có dọn dẹp và dùng điều kiện chờ rõ ràng.
+Leftover data from previous runs, system clocks, retries, or external environments can yield erratic results. Scope tests independently, clean up thoroughly, and use deterministic wait conditions.
 
-## 11. Bài tập vận dụng: cặp thu tiền và hoàn tiền
+## 11. Applied Exercise: Charge and Refund Pair
 
-Một nền tảng thương mại điện tử hỗ trợ hai nhà cung cấp **Provider A** và **Provider B**. Mỗi concrete `PaymentFactory` tạo:
+An e-commerce platform supports two providers: **Provider A** and **Provider B**. Each concrete `PaymentFactory` creates:
 
-- `ChargeGateway`: tạo giao dịch thu tiền.
-- `RefundGateway`: hoàn tiền cho một giao dịch đã thu.
+- `ChargeGateway`: creates a charge transaction.
+- `RefundGateway`: refunds a previously captured charge.
 
-Các interface đều nhận mã giao dịch kiểu `String` và số tiền kiểu `long`, nhưng giao dịch của A **không được** hoàn qua B. Số tiền trong hợp đồng là **đơn vị nhỏ nhất**, và mỗi giao dịch gắn với một **merchant account** cùng **môi trường**.
+Both interfaces take a `String` transaction ID and a `long` amount, yet transactions from A **must not** be refunded through B. Amounts in the contract are in **minor units**, and every transaction is tied to a **merchant account** and an **environment**.
 
-Hãy thiết kế một bộ kiểm thử tích hợp có các trường hợp:
+Design an integration test suite covering these scenarios:
 
-1. Dùng cùng một factory để thu tiền rồi hoàn một phần; xác minh giao dịch, số tiền còn lại, currency và merchant account.
-2. Thử dùng `ChargeGateway` của A với `RefundGateway` của B; xác minh cơ chế từ chối theo chính sách nghiệp vụ.
-3. Thử hoàn hai lần cùng một request ID; xác minh **quy tắc idempotency** của provider (nếu được hỗ trợ) thay vì tự giả định một hành vi.
-4. Thử timeout/response không rõ kết quả; kiểm tra cơ chế truy vấn trạng thái và tránh hoàn trùng ngoài ý muốn.
-5. Kiểm tra đối chiếu số tiền bằng **nguồn trạng thái đáng tin cậy** từ sandbox, không chỉ dựa vào hai adapter có thể cùng sai đơn vị.
+1. Use the same factory to charge and then issue a partial refund; verify the transaction, remaining amount, currency, and merchant account.
+2. Attempt using A's `ChargeGateway` with B's `RefundGateway`; verify rejection according to business policy.
+3. Attempt refunding twice with the same request ID; verify the provider's **idempotency rule** (if supported) rather than assuming a behavior.
+4. Simulate timeout/ambiguous responses; test status-query mechanisms and prevention of accidental duplicate refunds.
+5. Reconcile amounts against a **trusted source of truth** from the sandbox, rather than relying solely on two adapters that might both use wrong units.
 
-**Hướng giải:** tạo giao dịch test qua `PaymentFactory` của A hoặc B, cho các gateway thật tương tác trong sandbox có thể kiểm tra trạng thái, ghi lại ID/amount/currency/merchant, đối chiếu sau mỗi thao tác và dọn dẹp dữ liệu theo chính sách sandbox. Dùng chung contract suite cho cả hai concrete factory; bổ sung các bài test đặc thù cho quy tắc từng provider. Cách làm này kiểm tra **hành vi cộng tác** chứ không chỉ khả năng thay thế kiểu dữ liệu.
+**Solution guide:** create test transactions through A's or B's `PaymentFactory`, let real gateways interact in a sandbox where state can be inspected, record ID/amount/currency/merchant, reconcile after each operation, and clean up data per sandbox policy. Reuse a shared contract suite for both concrete factories; add dedicated tests for provider-specific rules. This approach tests **collaborative behavior**, not just type substitutability.
 
-## 12. Checklist trước khi hoàn thành bài kiểm thử tích hợp
+## 12. Checklist Before Finishing Integration Tests
 
-1. Có xác định **cặp hoặc nhóm sản phẩm phải cộng tác** và **phạm vi họ** được lựa chọn hay chưa?
-2. Có mô tả rõ **đơn vị dữ liệu, định dạng, phiên bản, trạng thái, ngữ cảnh và lỗi** được cam kết hay chưa?
-3. Test có tạo **sản phẩm thật qua concrete factory**, thay vì chỉ xác minh mock hoặc tên lớp không?
-4. Test có đi qua **ranh giới tích hợp thật** của tác vụ (file, database, broker, API, UI) không?
-5. Có xác nhận **kết quả nghiệp vụ cuối cùng** và **dữ liệu trung gian** bằng oracle độc lập không?
-6. Có test trường hợp sai họ, dữ liệu hỏng, trạng thái sai, timeout/retry **theo đúng chính sách hỗ trợ** không?
-7. Có cùng một **contract suite** áp dụng cho mọi factory và bài test riêng khi biến thể yêu cầu không?
-8. Có cô lập fixture, quản lý tài nguyên và dọn dẹp để test lặp lại đáng tin cậy không?
+1. Have you identified the **product pair or group that must collaborate** and the **family scope** chosen?
+2. Have you clearly documented the promised **data units, format, version, state, context, and error contract**?
+3. Do tests create **real products via the concrete factory**, rather than verifying only mocks or class names?
+4. Do tests cross the **real integration boundary** of the task (file, database, broker, API, UI)?
+5. Are both **final business outcomes** and **intermediate data** verified with an independent oracle?
+6. Do tests cover wrong-family pairings, corrupted data, invalid states, and timeouts/retries **per supported policy**?
+7. Does a single **contract suite** apply to every factory alongside dedicated tests when variants require them?
+8. Are fixtures isolated, resources managed, and cleanup handled so tests repeat reliably?
 
-## Tổng kết
+## Summary
 
-Trong Abstract Factory, các sản phẩm **cùng kiểu** có thể không **cùng ngữ nghĩa**. Kiểm thử tích hợp phải cho các sản phẩm thật do factory tạo ra **trao đổi dữ liệu hoặc trạng thái qua ranh giới thực**, rồi đối chiếu với hợp đồng nghiệp vụ và định dạng.
+In Abstract Factory, products of the **same type** may not share the **same semantics**. Integration tests must have real products created by a factory **exchange data or state across a real boundary**, then compare results against both the business and format contracts.
 
-Một bộ test vững chắc gồm **round-trip hoặc luồng cộng tác thành công**, **oracle độc lập** để phát hiện lỗi hai chiều, **ma trận tương thích** cho cặp cùng/khác họ, và **kiểm thử tình huống lỗi**. Khi giữ các bài test này như một hợp đồng chung cho mọi concrete factory, việc thêm họ sản phẩm mới trở nên an toàn hơn: client có thể thay factory trong khi vẫn có bằng chứng thực nghiệm rằng các sản phẩm của họ mới phối hợp đúng.
+A solid test suite combines **successful round-trips or collaboration flows**, **independent oracles** to catch two-sided symmetric bugs, a **compatibility matrix** for same/cross-family pairs, and **failure-case tests**. Keeping these tests as a shared contract across every concrete factory makes adding new product families safer: clients can swap factories with empirical evidence that products in the new family collaborate properly.

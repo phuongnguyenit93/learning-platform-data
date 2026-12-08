@@ -1,48 +1,48 @@
-# Tạo pipeline xử lý tệp bằng OSS, EventBridge và Function Compute
+# Building a File Processing Pipeline with OSS, EventBridge, and Function Compute
 
-> **Chương:** Dự án thực hành tổng hợp  
+> **Chapter:** Capstone Projects  
 > **Module:** CLOUD_PROVIDERS_ALIBABA  
-> **Mục tiêu:** Xây dựng một pipeline hướng sự kiện trên Alibaba Cloud: khi tệp CSV được tải lên Object Storage Service (OSS), EventBridge lọc và chuyển sự kiện tới Function Compute (FC); function kiểm tra, xử lý và ghi kết quả trở lại OSS. Dự án tích hợp phân quyền RAM, tính nhất quán, retry/DLQ, giám sát, bảo mật, CI/CD và kiểm soát chi phí.
+> **Objective:** Build an event-driven pipeline on Alibaba Cloud: when a CSV file is uploaded to Object Storage Service (OSS), EventBridge filters and routes the event to Function Compute (FC); the function validates, processes, and writes results back to OSS. The project integrates RAM permissions, consistency, retries/DLQ, monitoring, security, CI/CD, and cost control.
 >
-> **Phạm vi thực hành:** Chỉ dùng bucket, tài khoản và dữ liệu **lab** được cấp quyền. Các tên miền, ARN, bucket, function, account và region trong tài liệu là ví dụ; thay bằng thông tin thực tế từ console khi triển khai. Không upload dữ liệu khách hàng, mật khẩu hoặc tệp độc hại để thử nghiệm.
+> **Lab scope:** Use only authorized **lab** buckets, accounts, and data. Domains, ARNs, buckets, functions, accounts, and regions in this document are examples; replace them with real console values when deploying. Never upload real customer data, passwords, or malicious files for testing.
 
-## 1. Bài toán thực tế và sản phẩm đầu ra
+## 1. Real-World Problem Statement and Expected Outputs
 
-Một hệ thống bán hàng có ứng dụng Java/Spring Boot nhận hàng trăm tệp CSV theo ngày: báo cáo đơn hàng từ cửa hàng, tệp tổng hợp doanh thu hoặc bảng phân loại sản phẩm. Nếu API phải đợi kiểm tra và tính tổng toàn bộ tệp ngay trong request upload, thời gian phản hồi tăng; khi upload nhiều tệp cùng lúc, server có nguy cơ quá tải.
+A retail system has a Java/Spring Boot application receiving hundreds of CSV files daily: store order reports, revenue summaries, or product classification tables. If the API waited to validate and aggregate the entire file synchronously inside the upload request, response latency would spike and concurrent uploads could overload the server.
 
-Thay vì để ứng dụng Java kiểm tra bucket liên tục, ta muốn:
+Instead of having the Java application poll the bucket continuously, we want:
 
-1. Người dùng hợp lệ tải tệp lên vùng **incoming/** của OSS.
-2. OSS phát sinh sự kiện khi object đã được tạo thành công.
-3. **EventBridge** tiếp nhận, lọc các sự kiện upload CSV đúng bucket/prefix.
-4. **Function Compute** được kích hoạt theo sự kiện; không cần duy trì ECS chạy 24/7.
-5. Function kiểm tra dữ liệu, tổng hợp số bản ghi và số tiền theo category.
-6. Kết quả được ghi thành JSON ở **processed/**.
-7. Nếu xử lý thất bại, logs/metrics và cơ chế retry/DLQ cung cấp đường điều tra, khôi phục.
-8. Người vận hành có thể xem kết quả, thời gian xử lý, lỗi, chi phí và trạng thái bài lab.
+1. Authorized users upload files to the **`incoming/`** prefix in OSS.
+2. OSS emits an event once the object has been created.
+3. **EventBridge** ingests and filters CSV upload events matching the target bucket and prefix.
+4. **Function Compute** is triggered by the event, eliminating the need to keep an ECS instance running 24/7.
+5. The function validates the data and aggregates record counts and amounts by category.
+6. Results are written as JSON under **`processed/`**.
+7. If processing fails, logs/metrics and retry/DLQ mechanisms provide a path for investigation and recovery.
+8. Operators can inspect results, processing latency, errors, costs, and lab status.
 
-Đây là **capstone** nên yêu cầu không dừng ở “upload thì function chạy”. Học viên phải chứng minh pipeline hoạt động đúng, chịu được sự kiện gửi lại, không bị vòng lặp tự kích hoạt và có quy trình xử lý lỗi.
+Because this is a **capstone**, requirements do not stop at "uploading triggers the function." Learners must prove the pipeline computes accurately, tolerates redelivered events, avoids self-triggering infinite loops, and includes structured error handling.
 
-### 1.1. Tiêu chí thành công
+### 1.1. Success Criteria
 
-| Kết quả | Cách xác minh |
-|---|---|
-| Upload CSV hợp lệ vào incoming/ | Một CloudEvent được ghi nhận bởi EventBridge/FC |
-| Bộ lọc đúng | File ngoài prefix hoặc ngoài loại sự kiện không tạo kết quả |
-| Function xử lý chính xác | JSON tổng hợp có row count và totals đúng |
-| Không lặp vô hạn | Object ở processed/ không kích hoạt lại cùng rule |
-| Xử lý sự kiện lặp | Kết quả cuối giống nhau, không nhân đôi tác động nghiệp vụ |
-| Tệp lỗi được kiểm soát | Có log, trạng thái failure và đường xử lý lại/DLQ |
-| Phân quyền tối thiểu | FC chỉ có quyền đọc input và ghi output cần thiết |
-| Sự cố được quan sát | Có request ID, event ID, source key, latency, lỗi |
-| Chi phí có thể giải thích | Theo dõi OSS requests/storage, EventBridge, FC và logs |
-| Có phương án dọn lab | Hủy rule/trigger, xóa dữ liệu lab đúng quy trình |
+| Outcome | Verification Method |
+| --- | --- |
+| Valid CSV uploaded to `incoming/` | A CloudEvent is recorded by EventBridge/FC |
+| Accurate filtering | Files outside the prefix or other event types produce no output |
+| Accurate function processing | Summary JSON reports exact row counts and totals |
+| No infinite loops | Objects written to `processed/` do not re-trigger the same rule |
+| Duplicate event handling | Final state stays identical with no doubled business effects |
+| Controlled handling of bad files | Logged errors, failure status, and replay/DLQ path |
+| Least privilege | FC only holds read permission for input and write permission for required output |
+| Observable incidents | Request ID, event ID, source key, latency, and errors captured |
+| Explainable costs | Tracked across OSS requests/storage, EventBridge, FC, and logs |
+| Safe lab cleanup plan | Rules/triggers disabled and lab data deleted cleanly |
 
-## 2. Kiến trúc tham chiếu
+## 2. Reference Architecture
 
 ~~~mermaid
 flowchart LR
-    USER["Uploader / Spring Boot API"] -->|"PUT qua SDK hoặc signed URL"| IN[("OSS bucket: incoming/")]
+    USER["Uploader / Spring Boot API"] -->|"PUT via SDK or signed URL"| IN[("OSS bucket: incoming/")]
     IN -->|"ObjectCreated event"| EB["EventBridge default event bus"]
     EB -->|"Rule: bucket + incoming/ + .csv"| FC["Function Compute event function"]
     FC -->|"GetObject"| IN
@@ -50,98 +50,98 @@ flowchart LR
     FC -->|"Execution logs"| SLS["Simple Log Service"]
     EB -. "Delivery failure" .-> DLQ["DLQ / retry path"]
     FC -. "Invocation / execution errors" .-> ALERT["Monitoring + alert"]
-    OUT --> READ["Spring Boot / dashboard đọc kết quả"]
+    OUT --> READ["Spring Boot / dashboard reads results"]
 ~~~
 
-**Luồng dữ liệu** và **luồng sự kiện** là hai đường riêng:
+**The data path** and **the event path** are separate:
 
-- OSS giữ **nội dung tệp**. EventBridge không chuyển toàn bộ bytes của CSV cho function.
-- EventBridge chuyển **metadata của sự kiện** như bucket, object key, event type, thời gian và event ID.
-- Function dùng **OSS SDK** để tải nội dung tệp khi xử lý và lưu artifact kết quả.
+- OSS holds the **file contents**. EventBridge does not forward all CSV bytes to the function.
+- EventBridge delivers **event metadata** such as bucket, object key, event type, timestamp, and event ID.
+- The function uses the **OSS SDK** to read file bytes during processing and save the output artifact.
 
-Không đặt toàn bộ nội dung tệp vào một event để tiết kiệm bước GetObject: event bus không được thiết kế làm kho file, có giới hạn kích thước payload và cơ chế xử lý khác object storage.
+Never stuff entire file contents into an event just to save a `GetObject` call: event buses are not designed as file stores, enforce payload size limits, and follow different semantics from object storage.
 
-### 2.1. Tên tài nguyên trong ví dụ
+### 2.1. Resource Names in Examples
 
-| Thành phần | Tên mô tả | Vai trò |
-|---|---|---|
-| Alibaba Cloud region | Singapore, nếu các tính năng cần dùng hỗ trợ | Tập trung tài nguyên lab |
-| OSS bucket | capstone-file-lab-unique | Chứa input/output |
-| Input prefix | incoming/ | Chỉ object CSV được phép kích hoạt |
-| Output prefix | processed/v1/ | Kết quả JSON theo bản nội dung |
-| Function | csv-summary-handler | Xử lý một hoặc nhiều CloudEvents |
-| EventBridge rule/trigger | oss-csv-upload-event | Chỉ khớp upload .csv vào input |
-| FC execution role | role-fc-oss-csv-lab | Đọc/ghi đúng phạm vi OSS |
-| SLS log project | capstone-file-logs | Logs, điều tra và thống kê |
-| DLQ | queue dành cho events lỗi | Điều tra và replay theo quy trình |
+| Component | Illustrative Name | Role |
+| --- | --- | --- |
+| Alibaba Cloud region | Singapore, if required features are supported | Co-locates lab resources |
+| OSS bucket | `capstone-file-lab-unique` | Stores input and output |
+| Input prefix | `incoming/` | Only CSV objects here trigger the pipeline |
+| Output prefix | `processed/v1/` | JSON summaries versioned by pipeline |
+| Function | `csv-summary-handler` | Processes one or more CloudEvents |
+| EventBridge rule/trigger | `oss-csv-upload-event` | Matches only `.csv` uploads to input |
+| FC execution role | `role-fc-oss-csv-lab` | Scoped OSS read/write permissions |
+| SLS log project | `capstone-file-logs` | Logs, investigation, and metrics |
+| DLQ | Queue for failed events | Investigation and controlled replay |
 
-Bucket name phải **duy nhất** theo quy tắc OSS, không được dùng nguyên tên mẫu nếu đã tồn tại. Các dịch vụ có thể khác nhau về khả năng hỗ trợ theo region và edition; hãy xác nhận trong console trước khi tạo.
+Bucket names must be **globally unique** per OSS rules; do not reuse sample names that already exist. Feature availability varies by region and edition—verify in the console before provisioning.
 
-### 2.2. Cùng bucket hay tách hai bucket?
+### 2.2. Single Bucket or Two Separate Buckets?
 
-**Lab đơn giản:** một bucket, tách prefix incoming/ và processed/.
+**Simple lab:** one bucket separating `incoming/` and `processed/` prefixes.
 
-**Production cân nhắc:** hai buckets riêng để cô lập quyền, lifecycle và blast radius. Khi dùng cùng bucket, bắt buộc lọc input prefix; nếu rule nghe toàn bộ ObjectCreated thì mỗi PutObject ở processed/ lại kích hoạt function và có thể dẫn tới **infinite event loop** cùng chi phí tăng.
+**Production consideration:** two separate buckets to isolate permissions, lifecycles, and blast radius. When sharing one bucket, filtering the input prefix is mandatory; if a rule listens to all `ObjectCreated` events, every `PutObject` into `processed/` re-triggers the function, risking an **infinite event loop** and runaway bills.
 
-## 3. Kiến thức nền: OSS, EventBridge và Function Compute
+## 3. Background Concepts: OSS, EventBridge, and Function Compute
 
 ### 3.1. Object Storage Service (OSS)
 
-OSS là dịch vụ object storage. Một object có:
+OSS is an object storage service. An object has:
 
-- Bucket, object key, size và metadata.
-- ETag (không được mặc định coi luôn là MD5 của toàn tệp, nhất là multipart/encryption).
-- Optional version ID nếu bật versioning.
-- Access policy, encryption và storage class.
+- Bucket, object key, size, and metadata.
+- ETag (not guaranteed to equal the full-file MD5, especially for multipart or encrypted uploads).
+- Optional version ID when versioning is enabled.
+- Access policy, encryption, and storage class.
 
-Ví dụ:
+Examples:
 
 ~~~text
 oss://capstone-file-lab-unique/incoming/batch-2026-11-29.csv
 oss://capstone-file-lab-unique/processed/v1/ab12.../cd34....json
 ~~~
 
-Phân biệt **object key** với đường dẫn filesystem. OSS là namespace key phẳng có quy ước dấu gạch chéo làm prefix; không phải mọi prefix đều là thư mục thật.
+Distinguish an **object key** from a filesystem path. OSS is a flat key namespace using slashes by convention as prefixes; prefixes are not necessarily real directories.
 
 ### 3.2. EventBridge
 
-EventBridge hoạt động như event hub: nhận sự kiện từ **Alibaba Cloud service event sources** và chọn **event rules** để gửi đến một hoặc nhiều targets. OSS hỗ trợ event types tạo, xóa, sao chép và các sự kiện khác; cần chọn đúng event type và điều kiện lọc.
+EventBridge acts as an event hub: receiving events from **Alibaba Cloud service event sources** and using **event rules** to route them to one or more targets. OSS emits events for object creation, deletion, copying, and more; select the exact event types and filters needed.
 
-Không mặc định mọi region đều phát sự kiện OSS tới EventBridge giống nhau. Tài liệu OSS events của EventBridge có danh sách region hỗ trợ; phải kiểm tra ở thời điểm triển khai.
+Do not assume every region delivers OSS events to EventBridge identically. EventBridge's OSS events documentation lists supported regions; verify at deployment time.
 
-Tài liệu: [OSS events trên EventBridge](https://www.alibabacloud.com/help/en/eventbridge/user-guide/oss-events).
+Reference: [OSS events on EventBridge](https://www.alibabacloud.com/help/en/eventbridge/user-guide/oss-events).
 
 ### 3.3. Function Compute
 
-Function Compute chạy handler theo event, tự quản lý runtime/scaling và tính phí theo tài nguyên/thời gian sử dụng với các thành phần tính phí tương ứng. Event function khác HTTP function: input là **payload sự kiện**, không phải HTTP request của người tải tệp.
+Function Compute runs event handlers, managing runtime provisioning, scaling, and billing by resource consumption and duration. Event functions differ from HTTP functions: the input is an **event payload**, not the uploader's HTTP request.
 
-FC execution role được dùng để truy cập OSS/Cloud services qua temporary credentials. **Không nhúng AccessKey của account vào code hoặc Docker image.**
+The FC execution role obtains temporary credentials to call OSS/cloud services. **Never embed account AccessKeys into source code or Docker images.**
 
-Tài liệu: [Create an event-triggered function](https://www.alibabacloud.com/help/en/functioncompute/creating-an-event-function), [Python handlers](https://www.alibabacloud.com/help/en/functioncompute/event-handlers-1-1).
+References: [Create an event-triggered function](https://www.alibabacloud.com/help/en/functioncompute/creating-an-event-function), [Python handlers](https://www.alibabacloud.com/help/en/functioncompute/event-handlers-1-1).
 
-## 4. Native OSS trigger hay EventBridge-based OSS trigger?
+## 4. Native OSS Trigger vs. EventBridge-Based OSS Trigger?
 
-Function Compute có hai cách thông dụng để xử lý sự kiện OSS.
+Function Compute offers two common ways to react to OSS events.
 
-| Lựa chọn | Hành vi | Khi nên dùng |
-|---|---|---|
-| Native OSS trigger | Tích hợp trực tiếp theo định dạng event OSS riêng | Use case đơn giản, ít điều kiện |
-| **EventBridge-based OSS trigger** | OSS → EventBridge → FC, dùng CloudEvents, lọc prefix/suffix linh hoạt | Bài capstone và hệ thống cần event governance |
-| Rule tạo trực tiếp ở EventBridge | Chọn service event source, pattern và FC target | Khi muốn quản lý routing tập trung qua EventBridge |
+| Option | Behavior | When to Use |
+| --- | --- | --- |
+| Native OSS trigger | Direct integration using OSS-specific event format | Simple use cases with minimal filtering |
+| **EventBridge-based OSS trigger** | OSS → EventBridge → FC using CloudEvents, flexible prefix/suffix filtering | This capstone and architectures needing event governance |
+| Rule created directly in EventBridge | Pick service event source, pattern, and FC target | Centralized routing management in EventBridge |
 
-**Bài này chọn EventBridge-based OSS trigger**, không chọn native trigger. Điều này quan trọng vì **event payload khác nhau**: EventBridge có CloudEvents envelope chứa trường **source**, **type**, **id**, **time**, **data**; native OSS trigger có cấu trúc OSSEvents khác.
+**This lesson chooses the EventBridge-based OSS trigger**, not the native trigger. This distinction matters because **event payloads differ**: EventBridge delivers a CloudEvents envelope with **`source`**, **`type`**, **`id`**, **`time`**, and **`data`**; native OSS triggers use a different `OSSEvents` structure.
 
-Theo tài liệu FC cập nhật 2026, EventBridge-based OSS trigger cho phép nhiều prefix/suffix và có giới hạn khác native trigger; sau khi tạo có thể mất khoảng 30 giây để trigger có hiệu lực. Không cần tự viết trình polling bucket. [Configure EventBridge OSS trigger](https://www.alibabacloud.com/help/en/functioncompute/configure-an-eventbridge-based-oss-trigger).
+Per 2026 FC documentation, EventBridge-based OSS triggers support multiple prefixes/suffixes with different limits from native triggers, and take roughly 30 seconds after creation to become active. No custom bucket polling is needed. [Configure EventBridge OSS trigger](https://www.alibabacloud.com/help/en/functioncompute/configure-an-eventbridge-based-oss-trigger).
 
-### 4.1. Tránh tạo hai đường trigger trùng nhau
+### 4.1. Avoiding Duplicate Trigger Paths
 
-Nếu vừa cấu hình một EventBridge OSS trigger trên FC Console, vừa tạo thêm rule tương đương trên EventBridge Console, **một upload có thể dẫn đến hai invocations độc lập**. Phải chọn một cách quản lý chính và kiểm danh sách rules/targets trước khi phát thử.
+If you configure an EventBridge OSS trigger in the FC Console and also manually add an equivalent rule in the EventBridge Console, **a single upload can fire two independent invocations**. Choose one primary management path and inspect existing rules/targets before testing.
 
-## 5. Thiết kế hợp đồng đầu vào và đầu ra
+## 5. Input and Output Contract Design
 
-### 5.1. Contract CSV
+### 5.1. CSV Contract
 
-Một file hợp lệ:
+A valid input file:
 
 ~~~csv
 record_id,category,amount
@@ -150,22 +150,22 @@ r002,books,2.25
 r003,stationery,3.00
 ~~~
 
-Quy tắc lab:
+Lab rules:
 
-- Encoding UTF-8, có thể có UTF-8 BOM.
-- Header bắt buộc: **record_id**, **category**, **amount**.
-- record_id duy nhất trong một file, không chứa PII.
-- category chỉ gồm chữ Latin, số, dấu gạch ngang hoặc gạch dưới, tối đa 32 ký tự.
-- amount là số thập phân không âm, tối đa hai chữ số sau dấu phẩy thập phân và có hạn mức.
-- File tối đa **2 MiB** và **10.000 dòng dữ liệu** trong demo.
-- Không chấp nhận tệp rỗng hoặc chỉ chứa header, nếu contract yêu cầu dữ liệu.
-- Tên file phải nằm trong **incoming/** và kết thúc bằng **.csv**.
+- UTF-8 encoding, optionally with UTF-8 BOM.
+- Required headers: **`record_id`**, **`category`**, **`amount`**.
+- `record_id` unique within a file, containing no PII.
+- `category` consists only of Latin letters, digits, hyphens, or underscores, up to 32 characters.
+- `amount` is a non-negative decimal with at most two decimal places and an upper bound.
+- Maximum **2 MiB** and **10,000 data rows** per file in the demo.
+- Reject empty files or header-only files if the contract requires data rows.
+- Object key must sit under **`incoming/`** and end with **`.csv`**.
 
-**Đừng tin riêng phần mở rộng file** để đánh giá an toàn. Function phải kiểm schema/encoding/nội dung và giới hạn kích thước.
+**Never rely on file extensions alone** for safety. The function must validate schema, encoding, contents, and size limits.
 
-### 5.2. Contract JSON đầu ra
+### 5.2. Output JSON Contract
 
-Một kết quả mong muốn:
+Desired output:
 
 ~~~json
 {
@@ -188,47 +188,47 @@ Một kết quả mong muốn:
 }
 ~~~
 
-**sourceSha256 là placeholder mô tả**; code mẫu bên dưới tạo giá trị hash 64 ký tự thật từ bytes đã tải. Để tiền dưới dạng chuỗi Decimal tránh sai số float. Không ghi raw rows, tên khách hàng hay secrets vào output.
+**`sourceSha256` above is a descriptive placeholder**; the sample code below computes the real 64-character hex digest from downloaded bytes. Serialize money as Decimal strings to avoid floating-point rounding errors. Never write raw rows, customer names, or secrets into output JSON.
 
-### 5.3. Version của pipeline
+### 5.3. Pipeline Versioning
 
-Khi cập nhật logic xử lý, đổi **schemaVersion/pipelineVersion** như v1 → v2 và ghi output vào prefix tương ứng. Điều đó giúp:
+When updating processing logic, bump **`schemaVersion`/`pipelineVersion`** (e.g., `v1 → v2`) and write outputs to the matching prefix. That enables:
 
-- Reprocess dữ liệu theo logic mới mà không ghi đè output cũ.
-- So sánh kết quả giữa các phiên bản.
-- Rollback function version/alias mà không làm mất artifact.
-- Xác định dependency của downstream consumer.
+- Reprocessing inputs under new logic without overwriting legacy outputs.
+- Comparing results side-by-side across versions.
+- Rolling back function versions/aliases without losing artifacts.
+- Tracking downstream consumer dependencies.
 
-Không cho phép function mới âm thầm thay đổi schema của cùng output key mà consumer chưa được nâng cấp.
+Never let a new function silently change the schema of the same output key before downstream consumers are upgraded.
 
-## 6. Luồng sự kiện OSS cần lắng nghe
+## 6. OSS Event Types to Subscribe To
 
-Trong demo, chọn các sự kiện object đã hoàn tất:
+In the demo, subscribe only to completed object creation events:
 
-| Event type | Khi phát sinh | Có nên xử lý? |
-|---|---|---|
-| oss:ObjectCreated:PutObject | Upload một object qua PutObject | Có |
-| oss:ObjectCreated:PostObject | Upload qua HTML form | Có nếu ứng dụng dùng phương thức này |
-| oss:ObjectCreated:CompleteMultipartUpload | Hoàn tất multipart upload | Có |
-| oss:ObjectCreated:CopyObject | Copy object thành object mới | Chỉ nếu nghiệp vụ cần |
-| oss:ObjectCreated:InitiateMultipartUpload | Bắt đầu multipart, chưa hoàn tất object | **Không** |
-| oss:ObjectCreated:UploadPart | Một part được upload | **Không** |
-| oss:ObjectRemoved:DeleteObject | Xóa object | **Không** trong pipeline tạo summary |
-| oss:ObjectRestore:FinishRestore | Restore một object lạnh | Không phải upload mới |
+| Event Type | When Emitted | Process? |
+| --- | --- | --- |
+| `oss:ObjectCreated:PutObject` | Single-request `PutObject` upload | Yes |
+| `oss:ObjectCreated:PostObject` | HTML form upload | Yes if the app uses this method |
+| `oss:ObjectCreated:CompleteMultipartUpload` | Multipart upload finishes | Yes |
+| `oss:ObjectCreated:CopyObject` | Object copied to a new key | Only if business logic needs it |
+| `oss:ObjectCreated:InitiateMultipartUpload` | Multipart started, object incomplete | **No** |
+| `oss:ObjectCreated:UploadPart` | Individual part uploaded | **No** |
+| `oss:ObjectRemoved:DeleteObject` | Object deleted | **No** in a summary-generation pipeline |
+| `oss:ObjectRestore:FinishRestore` | Cold object restored | Not a new upload |
 
-Trong lab chọn **PutObject** và **CompleteMultipartUpload**; thêm PostObject nếu luồng upload thật cần. Bộ lọc EventBridge cần đồng thời kiểm:
+In the lab, select **`PutObject`** and **`CompleteMultipartUpload`**, adding `PostObject` if real uploads use it. The EventBridge filter must simultaneously enforce:
 
-- Source **acs.oss**.
-- Bucket đúng.
-- Object prefix **incoming/**.
-- Object suffix **.csv**.
-- Event types được duyệt.
+- Source **`acs.oss`**.
+- Exact bucket.
+- Object prefix **`incoming/`**.
+- Object suffix **`.csv`**.
+- Approved event types.
 
-**Không dùng chỉ filter .csv** nếu processed/ cũng có file CSV: kết quả do function tạo ra có thể tự kích hoạt lại.
+**Never filter solely by `.csv`** if `processed/` could ever contain CSV files: function outputs could re-trigger the pipeline.
 
-## 7. CloudEvents: đọc đúng thông tin, không đoán payload
+## 7. CloudEvents: Reading Fields Accurately Without Guessing Payloads
 
-Một EventBridge-based OSS trigger có thể đẩy CloudEvents như sau (giản lược các trường để dễ đọc):
+An EventBridge-based OSS trigger delivers a CloudEvent similar to this (abbreviated for readability):
 
 ~~~json
 {
@@ -253,116 +253,116 @@ Một EventBridge-based OSS trigger có thể đẩy CloudEvents như sau (giả
 }
 ~~~
 
-Các trường thêm như **aliyunaccountid**, **subject**, **eTag**, **responseElements** có thể hiện diện tùy loại event. **Đây là payload mô phỏng**; thay bucket/region/object bằng dữ liệu thật khi dùng Test Function.
+Additional fields such as **`aliyunaccountid`**, **`subject`**, **`eTag`**, and **`responseElements`** may appear depending on event type. **This is a simulated payload**; substitute your real bucket, region, and object key when running Test Function.
 
-### 7.1. Những field dùng trong handler
+### 7.1. Fields Used in the Handler
 
-| Field | Ý nghĩa |
-|---|---|
-| source | Loại nguồn event, ví dụ acs.oss |
-| type | OSS event type chuẩn hóa |
-| id | Event ID để tracing, không đủ làm business dedup key |
-| time | Thời điểm sự kiện |
-| data.region | Region của OSS event |
-| data.oss.bucket.name | Bucket nguồn |
-| data.oss.object.key | Object key |
-| data.oss.object.size | Kích thước được báo trong event |
-| data.oss.object.eTag | ETag nếu được cung cấp |
+| Field | Meaning |
+| --- | --- |
+| `source` | Event source, e.g., `acs.oss` |
+| `type` | Standardized OSS event type |
+| `id` | Event ID for tracing; insufficient as a business dedup key |
+| `time` | Event timestamp |
+| `data.region` | Region of the OSS event |
+| `data.oss.bucket.name` | Source bucket |
+| `data.oss.object.key` | Object key |
+| `data.oss.object.size` | Size reported in the event |
+| `data.oss.object.eTag` | ETag if provided |
 
-**Không tin event là toàn bộ nguồn dữ liệu sự thật.** File có thể bị xóa/ghi đè sau event. Handler phải kiểm bucket/prefix/size, đọc lại metadata bằng OSS API và thiết kế cho stale event.
+**Never treat the event as the complete source of truth.** Files can be deleted or overwritten after the event fires. Handlers must verify bucket/prefix/size, re-read metadata via OSS APIs, and tolerate stale events.
 
-### 7.2. Object và ObjectList
+### 7.2. Object vs. ObjectList
 
-Tùy EventBridge target delivery settings, event có thể được giao là **một object** hoặc **mảng object**. Bài chọn **CloudEvents / Object / Complete Event** để dễ kiểm thử; code vẫn chấp nhận mảng để không thất bại khi cấu hình đổi.
+Depending on EventBridge target delivery settings, events may arrive as a **single object** or an **array of objects**. This lesson selects **CloudEvents / Object / Complete Event** for straightforward testing, while the code accepts arrays too so changing delivery settings will not break it.
 
-Nếu dùng **event transformation** để chỉ gửi một phần thông tin, schema đầu vào sẽ khác. Phải cập nhật contract và test trước deploy, không chỉ sửa rule UI rồi kỳ vọng handler tự hiểu.
+If using **event transformation** to extract partial fields, the input schema changes. Update contracts and tests before deploying—never edit rules in the UI expecting the handler to adapt magically.
 
-## 8. Trước khi tạo tài nguyên: preflight kỹ thuật
+## 8. Before Creating Resources: Technical Preflight
 
-### 8.1. Xác nhận region và quyền
+### 8.1. Confirming Regions and Permissions
 
-Kiểm:
+Verify:
 
-1. OSS, EventBridge và Function Compute hoạt động ở region muốn dùng.
-2. OSS event source có hỗ trợ region theo tài liệu EventBridge hiện hành.
-3. Bucket và Function Compute target nằm ở region/quan hệ vùng được tính năng hỗ trợ.
-4. Tài khoản có quyền tạo bucket, function, trigger/rule, RAM role và log project.
-5. Có hạn mức concurrency, storage, vCPU/memory và ngân sách lab.
-6. Có thể tạo execution role và event-source authorization theo hướng dẫn.
-7. Function có đường mạng tới OSS endpoint nội bộ nếu chọn private/internal access.
-8. Có chính sách cấm public bucket và ngăn log nội dung nhạy cảm.
-9. Đã có owner và thời điểm dọn dẹp sau capstone.
+1. OSS, EventBridge, and Function Compute are all active in your chosen region.
+2. The OSS event source supports that region per current EventBridge docs.
+3. The bucket and Function Compute target sit in a supported region pairing.
+4. Your account can create buckets, functions, triggers/rules, RAM roles, and log projects.
+5. Quotas cover concurrency, storage, vCPU/memory, and lab budget.
+6. Execution roles and event-source invocations can be authorized per docs.
+7. The function has network reachability to internal OSS endpoints if using private/internal access.
+8. Policies forbid public buckets and logging sensitive content.
+9. An owner and post-capstone cleanup date are assigned.
 
-### 8.2. Bảng tài nguyên
+### 8.2. Resource Table
 
-| Resource | Mục đích | Chi phí có thể phát sinh |
-|---|---|---|
-| OSS bucket | Lưu file gốc và summary | Storage, PUT/GET/HEAD, transfer |
-| EventBridge rule/trigger | Lọc và route event | Event processing/delivery theo giá hiện hành |
-| FC function | Compute xử lý CSV | Invocations, CPU/memory/duration, disk |
-| RAM role/policy | Quyền truy cập | Chi phí trực tiếp thường không phải trọng tâm |
-| SLS | Logs/traces | Ingest, storage, query và retention |
-| DLQ (nếu bật) | Giữ event lỗi | Queue/retention/operations |
-| Monitoring/alert | Phát hiện lỗi | Metric/notification theo gói |
+| Resource | Purpose | Potential Costs |
+| --- | --- | --- |
+| OSS bucket | Store raw files and summaries | Storage, PUT/GET/HEAD, data transfer |
+| EventBridge rule/trigger | Filter and route events | Event processing/delivery per current pricing |
+| FC function | Compute to process CSVs | Invocations, CPU/memory/duration, disk |
+| RAM role/policy | Access permissions | Direct cost typically negligible |
+| SLS | Logs/traces | Ingestion, storage, queries, retention |
+| DLQ (if enabled) | Retain failed events | Queue/retention/operations |
+| Monitoring/alerts | Detect failures | Metrics/notifications per tier |
 
-**Không đưa giá cố định** vì region, edition và thời điểm có thể khác. Dùng Alibaba Cloud Billing và pricing calculator để ước lượng.
+**No fixed prices are listed** because region, edition, and pricing change over time. Use Alibaba Cloud Billing and the pricing calculator to estimate.
 
-## 9. Tạo OSS bucket và key prefixes
+## 9. Creating the OSS Bucket and Key Prefixes
 
-### 9.1. Cấu hình bucket
+### 9.1. Bucket Setup
 
-Trên OSS Console của tài khoản lab:
+In the lab account's OSS Console:
 
-1. Chọn region đã xác minh.
-2. Tạo bucket với tên duy nhất.
-3. Đặt **ACL private**, không dùng public-read/public-read-write.
-4. Chọn redundancy theo yêu cầu lab và chi phí.
-5. Bật server-side encryption nếu yêu cầu chính sách.
-6. Chỉ cho phép uploader được duyệt PUT vào prefix incoming/.
-7. Không cấp quyền xóa/tạo policy cho function.
-8. Kiểm tra lifecycle và versioning trước khi bật rule xóa.
+1. Select the verified region.
+2. Create a bucket with a globally unique name.
+3. Set **Private ACL**; never use `public-read` or `public-read-write`.
+4. Choose redundancy per lab needs and budget.
+5. Enable server-side encryption if policy requires.
+6. Allow only authorized uploaders to PUT under `incoming/`.
+7. Do not grant delete or bucket-policy permissions to the function.
+8. Review lifecycle and versioning rules before enabling automated deletion.
 
-Không cần tạo thư mục vật lý. Các prefix incoming/ và processed/ được hình thành từ object key.
+No physical folders need to be created; `incoming/` and `processed/` prefixes arise from object keys.
 
-### 9.2. Quy ước key an toàn
+### 9.2. Safe Key Naming Conventions
 
 ~~~text
 incoming/<batch-id>/<unique-upload-id>.csv
 processed/v1/<key-hash>/<content-hash>.json
-invalid/<batch-id>/<object-id>.json      (chỉ khi mở rộng)
-archive/<year>/<batch-id>.csv             (chỉ khi có retention policy)
+invalid/<batch-id>/<object-id>.json      (extension only)
+archive/<year>/<batch-id>.csv             (only with retention policy)
 ~~~
 
-Trong thực tế, tránh sử dụng raw filename do khách cung cấp làm key không kiểm soát vì có nguy cơ overwrite, lộ PII, ký tự bất thường hoặc khó đối soát.
+In practice, avoid using unchecked client-supplied filenames as keys due to overwrite risks, PII leaks, invalid characters, and reconciliation difficulties.
 
-### 9.3. Một input, một generation
+### 9.3. One Input, One Generation
 
-Nếu client upload đè cùng một key, một event cũ có thể đến sau event mới. Capstone dùng **input key bất biến** (UUID/batch ID) và so sánh ETag khi có; không cho phép overwrite cùng key trong luồng chuẩn.
+If a client overwrites the same key, an older event can arrive after a newer one. The capstone uses **immutable input keys** (UUID/batch ID) and checks ETags when present, disallowing overwrites on the standard path.
 
-Nếu nghiệp vụ cần versioning, hãy dùng **version ID** của OSS khi được hỗ trợ trong event/API và xác minh đọc đúng generation. Không coi key đơn lẻ là định danh đủ khi dữ liệu có thể thay đổi.
+If your domain requires overwriting keys, enable OSS **versioning**, use version IDs in events/APIs where supported, and fetch the exact object generation. Never treat a bare key as sufficient identity when contents can change.
 
-## 10. Phân quyền RAM theo nguyên tắc tối thiểu
+## 10. Least-Privilege RAM Authorization
 
-Đường quyền được tách làm hai:
+Permissions split along two paths:
 
-1. **Event source → Function Compute:** EventBridge/trigger có quyền invoke function theo quan hệ tin cậy của dịch vụ.
-2. **Function Compute → OSS:** execution role có quyền đọc incoming/ và ghi processed/.
+1. **Event source → Function Compute:** EventBridge/trigger holds service-trust permission to invoke the function.
+2. **Function Compute → OSS:** the execution role holds permission to read `incoming/` and write `processed/`.
 
-**Hai quyền này không phải một.** Cho EventBridge invoke function không tự cấp cho function quyền đọc bucket; và cho function quyền đọc OSS không tự khiến EventBridge gửi đúng sự kiện.
+**These two permissions are separate.** Allowing EventBridge to invoke the function does not let the function read the bucket; granting the function OSS read permissions does not cause EventBridge to deliver events.
 
-### 10.1. Quyền FC cần
+### 10.1. Permissions Needed by FC
 
-| Thao tác | Scope |
-|---|---|
-| Read/Head source object | Bucket lab / incoming/* |
-| Put summary JSON | Bucket lab / processed/v1/* |
-| Read output metadata (nếu kiểm duplicate) | Bucket lab / processed/v1/* |
-| Publish logs qua tích hợp SLS | Theo log integration/role được cấu hình |
-| Không cần DeleteObject | Không cấp |
-| Không cần PutBucketPolicy/PutBucketLifecycle | Không cấp |
-| Không cần oss:* toàn account | Không cấp |
+| Operation | Scope |
+| --- | --- |
+| Read/Head source object | Lab bucket / `incoming/*` |
+| Put summary JSON | Lab bucket / `processed/v1/*` |
+| Read output metadata (if checking duplicates) | Lab bucket / `processed/v1/*` |
+| Publish logs via SLS integration | Per configured log integration/role |
+| No `DeleteObject` needed | Do not grant |
+| No `PutBucketPolicy`/`PutBucketLifecycle` needed | Do not grant |
+| No account-wide `oss:*` needed | Do not grant |
 
-Một policy RAM **phác thảo**:
+**Draft** RAM policy:
 
 ~~~json
 {
@@ -382,11 +382,11 @@ Một policy RAM **phác thảo**:
 }
 ~~~
 
-**Cần rà soát theo tài liệu RAM/OSS và tài khoản thật trước khi dùng.** Tên action cho các API HEAD/metadata, wildcard ARN, access của source event và resource scope có thể cần quyền bổ sung theo tích hợp. Sửa dựa trên AccessDenied logs và kiểm tra permission simulation; không giải quyết bằng AdministratorAccess.
+**Verify against RAM/OSS documentation and your real account before use.** Action names for HEAD/metadata calls, ARN wildcards, event source permissions, and resource scopes may require adjustments depending on integration details. Troubleshoot with `AccessDenied` logs and policy simulation rather than falling back to `AdministratorAccess`.
 
-### 10.2. Function runtime credentials
+### 10.2. Function Runtime Credentials
 
-Với **Python 3.12 Function Compute**, tài liệu chính thức cho biết context.credentials không còn được expose như các runtime Python cũ; dùng temporary STS credentials được cung cấp qua các biến môi trường runtime:
+For **Python 3.12 Function Compute**, official documentation notes `context.credentials` is no longer exposed as in older Python runtimes; instead, retrieve temporary STS credentials from runtime environment variables:
 
 ~~~text
 ALIBABA_CLOUD_ACCESS_KEY_ID
@@ -394,36 +394,36 @@ ALIBABA_CLOUD_ACCESS_KEY_SECRET
 ALIBABA_CLOUD_SECURITY_TOKEN
 ~~~
 
-**Không tự tạo hoặc nhập static AccessKey vào các biến này.** Gán đúng function execution role để Function Compute cung cấp thông tin xác thực tạm thời theo runtime.
+**Never manually create or paste static AccessKeys into these variables.** Attach the execution role to the function so Function Compute injects temporary runtime credentials automatically.
 
-Với Python 3.10 cũ, tài liệu còn hướng dẫn **context.credentials**. Hai cách không nên trộn bừa giữa runtime versions. [Python handlers](https://www.alibabacloud.com/help/en/functioncompute/event-handlers-1-1).
+In older Python 3.10 runtimes, documentation still references **`context.credentials`**. Do not mix the two approaches across runtime versions. [Python handlers](https://www.alibabacloud.com/help/en/functioncompute/event-handlers-1-1).
 
-## 11. Thiết lập Function Compute
+## 11. Configuring Function Compute
 
-### 11.1. Tham số cơ bản
+### 11.1. Core Parameters
 
-Vào Function Compute Console → Functions → Create Function:
+Go to Function Compute Console → Functions → Create Function:
 
-| Trường | Ví dụ lab | Ghi chú |
-|---|---|---|
-| Function name | csv-summary-handler | Một function, trách nhiệm rõ |
-| Function type | Event Function | Không dùng HTTP trigger cho workflow này |
-| Runtime | Python 3.12 (nếu region hỗ trợ) | Code mẫu dùng runtime này |
-| Handler | index.handler | File index.py, hàm handler |
-| Memory | 512 MB | Điều chỉnh theo workload đo được |
-| Timeout | 60 giây | File demo tối đa 2 MiB |
-| Concurrency | Giới hạn phù hợp | Không để burst làm cạn quota/OSS |
-| Execution role | role-fc-oss-csv-lab | Quyền OSS tối thiểu |
-| Logs | SLS log project/Logstore đã cấu hình | Redact PII/secrets |
-| Environment | INPUT_BUCKET, OUTPUT_BUCKET, OSS_REGION | Không chứa static credentials |
+| Field | Lab Example | Notes |
+| --- | --- | --- |
+| Function name | `csv-summary-handler` | Single function, clear responsibility |
+| Function type | Event Function | Do not use HTTP trigger for this workflow |
+| Runtime | Python 3.12 (if supported in region) | Sample code targets this runtime |
+| Handler | `index.handler` | File `index.py`, function `handler` |
+| Memory | 512 MB | Tune to measured workload |
+| Timeout | 60 seconds | Demo files capped at 2 MiB |
+| Concurrency | Appropriate cap | Prevent bursts from exhausting quotas/OSS |
+| Execution role | `role-fc-oss-csv-lab` | Least-privilege OSS access |
+| Logs | Configured SLS log project/Logstore | Redact PII/secrets |
+| Environment | `INPUT_BUCKET`, `OUTPUT_BUCKET`, `OSS_REGION` | Never store static credentials |
 
-Nếu dùng OSS internal endpoint, phải kiểm FC networking và endpoint đúng region. Tài liệu khuyến nghị internal OSS endpoint khi function và bucket cùng region để tránh Internet egress không cần thiết.
+When using an internal OSS endpoint, verify FC networking and region alignment. Docs recommend internal OSS endpoints when the function and bucket share a region to avoid unnecessary Internet egress.
 
-### 11.2. Vì sao dùng Python cho capstone?
+### 11.2. Why Use Python in This Capstone?
 
-Module học có nhiều phần về Java/Spring Boot; ở capstone này **Spring Boot đóng vai trò uploader/consumer**, còn FC handler Python được chọn cho đoạn minh họa gọn và kiểm thử CSV dễ. Có thể viết FC handler bằng Java nếu tổ chức yêu cầu thống nhất ngôn ngữ, nhưng phải dùng đúng runtime/handler signature, SDK và dependency packaging cho Java.
+While the module emphasizes Java/Spring Boot, here **Spring Boot acts as the uploader/consumer**, and a Python FC handler keeps the CSV aggregation sample concise and easy to test. You may implement the FC handler in Java if your organization standardizes on one language, provided you use the matching Java runtime/handler signature, SDK, and packaging.
 
-### 11.3. Các biến môi trường
+### 11.3. Environment Variables
 
 ~~~text
 INPUT_BUCKET=capstone-file-lab-unique
@@ -433,26 +433,26 @@ MAX_INPUT_BYTES=2097152
 MAX_ROWS=10000
 ~~~
 
-Bucket trong ví dụ đầu vào/đầu ra là một bucket; khi tách, chỉ thay OUTPUT_BUCKET và IAM/output policies. Region phải hợp lệ cho OSS endpoint và FC deployment. Không lưu dữ liệu nhạy cảm ở environment variables không cần thiết.
+Input and output share one bucket in this example; when splitting into two buckets, update `OUTPUT_BUCKET` and IAM/output policies. Region must match the OSS endpoint and FC deployment. Never put sensitive data in environment variables unnecessarily.
 
-## 12. Code handler mẫu: đọc và tổng hợp CSV
+## 12. Sample Handler Code: Reading and Aggregating CSV
 
-Code dưới đây minh họa một pipeline đầy đủ với các lựa chọn an toàn:
+The code below illustrates a full pipeline with safe defaults:
 
-- Chỉ xử lý CloudEvents của OSS và event types được cho phép.
-- Kiểm bucket, key, prefix, suffix và giới hạn kích thước.
-- HEAD object trước khi GET để kiểm size và ETag.
-- GET với If-Match để tránh đọc một nội dung đã thay đổi giữa hai thao tác.
-- Phân tích UTF-8 CSV bằng Decimal, kiểm row count và record ID.
-- Tạo output key và JSON **deterministic** theo input key + SHA-256 nội dung + pipeline version.
-- Ghi kết quả vào processed/v1/, không vào incoming/.
-- Log metadata vừa đủ; không in file content hoặc temporary credentials.
-- Cho phép event object hoặc list (theo delivery format).
-- Ném lỗi khi không thể xử lý để trigger/FC có thể ghi nhận failure theo cấu hình retry.
+- Processes only OSS CloudEvents with permitted event types.
+- Validates bucket, key, prefix, suffix, and size limits.
+- Calls HEAD before GET to verify size and ETag.
+- Issues GET with `If-Match` to avoid reading content altered between calls.
+- Parses UTF-8 CSV with `Decimal`, validating row counts and record IDs.
+- Builds a **deterministic** output key and JSON from input key + content SHA-256 + pipeline version.
+- Writes output under `processed/v1/`, never `incoming/`.
+- Logs minimal metadata without printing file content or temporary credentials.
+- Handles either single event objects or event lists (per delivery format).
+- Raises exceptions on failures so triggers/FC record failures according to retry settings.
 
-**Giới hạn:** ví dụ xử lý file nhỏ trong bộ nhớ (2 MiB), không phải kiến trúc streaming cho file nhiều GB. Trước production cần bổ sung chống overwrite/race nâng cao, phân loại lỗi vĩnh viễn, audit/quarantine và thử runtime/SDK thật.
+**Limitation:** loads small files (up to 2 MiB) into memory, not a streaming architecture for multi-GB files. Before production, add stronger overwrite/race protection, permanent error classification, audit/quarantine workflows, and live runtime/SDK testing.
 
-### 12.1. File index.py
+### 12.1. `index.py`
 
 ~~~python
 import csv
@@ -667,33 +667,33 @@ def handler(event, context):
     return responses
 ~~~
 
-### 12.2. Những điểm cần xem trước khi dùng trong production
+### 12.2. Points to Review Before Production Use
 
-- **Runtime:** code lấy temporary credentials từ environment của **Python 3.12**. Với Python 3.10 phải điều chỉnh theo context.credentials/tài liệu đúng version.
-- **Dependency:** cần đóng gói **oss2** cùng code hoặc dùng dependency layer tương thích, không giả định runtime cài sẵn mọi version.
-- **Memory:** mẫu đọc toàn bộ input vào RAM; đã giới hạn 2 MiB cho lab.
-- **If-Match:** giảm nguy cơ đọc nhầm generation khi key bị overwrite; **không thay thế** thiết kế immutable input key hoặc version-specific read trong pipeline production.
-- **ETag:** là opaque identifier, không dùng thay cho SHA-256 nội dung.
-- **Duplicates:** hai invocations đồng thời có thể cùng PUT một output key; vì payload deterministic nên trạng thái cuối giống nhau. Không có nghĩa **exactly-once execution** hoặc **exactly-once billing**.
-- **Error handling:** input CSV không hợp lệ gây failure; nếu retry được bật, event có thể bị thử lại rồi tới DLQ. Production nên phân loại lỗi vĩnh viễn để quarantine có kiểm soát.
-- **Security:** code chưa có antivirus, MIME sniffing, parser sandbox hay policy kiểm dữ liệu khách hàng; không dùng để xử lý upload công khai không tin cậy trước khi có các lớp bảo vệ.
-- **Concurrency:** kết quả không có atomic compare-and-swap cho output. Nếu sau này có nhiều writers hoặc side effects ngoài OSS, cần dedup store/conditional write/transaction có kiểm chứng.
+- **Runtime:** code reads temporary credentials from **Python 3.12** environment variables. For Python 3.10, adapt to `context.credentials` per version docs.
+- **Dependencies:** package **`oss2`** with your code or attach a compatible dependency layer—do not assume every version is pre-installed.
+- **Memory:** loads the entire input into RAM, capped at 2 MiB for the lab.
+- **`If-Match`:** reduces the chance of reading a different generation if overwritten, **not a substitute** for immutable input keys or version-specific reads in production pipelines.
+- **ETag:** an opaque identifier, not a replacement for content SHA-256.
+- **Duplicates:** concurrent invocations can PUT the same output key; deterministic payloads yield the same final state, though this does not mean **exactly-once execution** or **exactly-once billing**.
+- **Error handling:** invalid CSV raises an error; if retries are active, the event retries until reaching the DLQ. Production should classify permanent errors for controlled quarantine.
+- **Security:** lacks antivirus, MIME sniffing, parser sandboxing, and customer-data policies; do not expose to untrusted public uploads without those layers.
+- **Concurrency:** no atomic compare-and-swap on outputs. If adding multiple writers or external side effects later, use a dedup store, conditional writes, or verified transactions.
 
-## 13. Đóng gói dependency cho FC
+## 13. Packaging Dependencies for FC
 
-### 13.1. requirements.txt minh họa
+### 13.1. Illustrative `requirements.txt`
 
 ~~~text
 oss2
 ~~~
 
-Trong một dự án thật phải **pin version phù hợp** của oss2 và kiểm CVEs/compatibility với Python runtime. Bài học dùng tên package để dễ minh họa, không có chủ ý chọn bản mới nhất tại mọi thời điểm.
+In a real project, **pin a tested version** of `oss2` and check CVEs and Python runtime compatibility. This lesson omits a pinned version purely for illustration rather than endorsing whatever version happens to be latest.
 
-### 13.2. Packaging minh họa
+### 13.2. Illustrative Packaging
 
 ~~~bash
-# Lệnh chỉ minh họa, thực hiện trong workspace lab cục bộ,
-# không chạy trên cluster/tài khoản production.
+# Illustrative commands, run in a local lab workspace,
+# never on production clusters or accounts.
 mkdir -p package
 python -m pip install -r requirements.txt -t package
 cp index.py package/
@@ -701,51 +701,51 @@ cd package
 zip -r ../csv-summary-fc.zip .
 ~~~
 
-**Lưu ý Windows:** cp/zip là lệnh shell kiểu Unix; nếu đang dùng PowerShell, dùng công cụ nén tương đương hoặc upload folder/ZIP qua FC Console. Có thể build bằng pipeline CI thay vì máy cá nhân.
+**Windows note:** `cp`/`zip` are Unix shell commands; on PowerShell, use equivalent compression cmdlets or upload the folder/ZIP via the FC Console. You can also build in a CI pipeline instead of a personal laptop.
 
-Dùng cơ chế **Upload ZIP/Folder** của FC runtime tương ứng và đặt Handler **index.handler**. Nếu dùng build architecture có native wheels thì phải bảo đảm tương thích môi trường Linux runtime. Với oss2 thuần Python và dependency đi kèm, vẫn cần kiểm packaging/SSL/SDK thực tế.
+Use the FC runtime's **Upload ZIP/Folder** flow and set Handler **`index.handler`**. If building packages containing native wheels, ensure compatibility with the Linux FC runtime. Even for pure-Python `oss2` and its dependencies, verify packaging, SSL, and SDK imports live.
 
-### 13.3. Xác nhận deploy
+### 13.3. Deployment Verification
 
-Kiểm trên FC console:
+Verify in the FC Console:
 
-- Runtime và handler name đúng.
-- Dependency oss2 import thành công.
-- Execution role được gán.
-- INPUT_BUCKET/OUTPUT_BUCKET/OSS_REGION đúng.
-- Chức năng log tới SLS đã bật và có quyền.
-- Memory/timeout không thấp hơn nhu cầu demo.
-- Chưa có trigger trùng tạo double invocations.
+- Runtime and handler name match.
+- `oss2` imports cleanly.
+- Execution role is attached.
+- `INPUT_BUCKET`, `OUTPUT_BUCKET`, and `OSS_REGION` are accurate.
+- SLS logging is enabled with valid permissions.
+- Memory and timeout meet demo requirements.
+- No duplicate triggers cause double invocations.
 
-## 14. Cấu hình EventBridge-based OSS trigger
+## 14. Configuring the EventBridge-Based OSS Trigger
 
-Trên Function Compute Console, chọn **csv-summary-handler** → **Triggers** → Create Trigger → **Object Storage Service (OSS)** thuộc nhóm cloud product events/EventBridge-based.
+In the Function Compute Console, select **`csv-summary-handler` → Triggers → Create Trigger → Object Storage Service (OSS)** under EventBridge-based cloud product events.
 
-Thiết lập:
+Configuration:
 
-| Trường | Giá trị minh họa |
-|---|---|
-| Trigger name | oss-csv-upload-event |
-| Bucket | capstone-file-lab-unique |
-| Object Prefix | incoming/ |
-| Object Suffix | .csv |
-| Event Types | PutObject; CompleteMultipartUpload |
-| Push Format | **CloudEvents**, không phải RawData |
-| Event transformation | Complete Event, không cắt mất metadata |
-| Target | csv-summary-handler |
-| Version/Alias | Version/alias lab được duyệt |
-| Invocation mode | Xác định sync hoặc async theo yêu cầu |
-| Retry/DLQ | Bật/đặt ngưỡng theo hướng dẫn tương ứng |
+| Field | Illustrative Value |
+| --- | --- |
+| Trigger name | `oss-csv-upload-event` |
+| Bucket | `capstone-file-lab-unique` |
+| Object Prefix | `incoming/` |
+| Object Suffix | `.csv` |
+| Event Types | `PutObject`; `CompleteMultipartUpload` |
+| Push Format | **CloudEvents**, not RawData |
+| Event transformation | Complete Event, without stripping metadata |
+| Target | `csv-summary-handler` |
+| Version/Alias | Approved lab version/alias |
+| Invocation mode | Choose sync or async as required |
+| Retry/DLQ | Enable/configure thresholds per docs |
 
-Không gõ object prefix bắt đầu bằng **/**. Prefix/suffix là chuỗi khớp, không phải glob hoặc regular expression: ví dụ **incoming/** khác **/incoming/**.
+Do not start the object prefix with **`/`**. Prefix and suffix are literal string matches, not globs or regexes: **`incoming/`** differs from **`/incoming/`**.
 
-Tài liệu cho biết EventBridge-based OSS trigger có thể mất khoảng **30 giây** sau khi tạo mới phát event đến function. Vì vậy không test kết luận lỗi ngay trong vài mili giây sau khi nhấn Create. [Configure an EventBridge OSS trigger](https://www.alibabacloud.com/help/en/functioncompute/configure-an-eventbridge-based-oss-trigger).
+Documentation notes EventBridge-based OSS triggers can take around **30 seconds** after creation to start delivering events. Do not immediately declare failure milliseconds after clicking Create. [Configure an EventBridge OSS trigger](https://www.alibabacloud.com/help/en/functioncompute/configure-an-eventbridge-based-oss-trigger).
 
-### 14.1. Pattern tự sinh
+### 14.1. Auto-Generated Pattern
 
-FC Console có thể tự tạo EventBridge rule/pattern từ bucket, event type, prefix và suffix đã chọn. **Ưu tiên kiểm tra rule do console sinh**, không tự sửa raw JSON pattern nếu chưa hiểu biểu thức.
+The FC Console can automatically generate the EventBridge rule/pattern from your chosen bucket, event types, prefix, and suffix. **Prefer inspecting the console-generated rule** rather than hand-editing raw JSON patterns without understanding the expressions.
 
-Một pattern minh họa cấp cao:
+High-level illustrative pattern:
 
 ~~~json
 {
@@ -757,17 +757,17 @@ Một pattern minh họa cấp cao:
 }
 ~~~
 
-**Đây không phải toàn bộ rule an toàn để triển khai.** Nó chưa lọc bucket/prefix/suffix. Phải giữ các điều kiện tương ứng trong rule/trigger config, nếu không một event OSS khác có thể kích hoạt function ngoài dự tính.
+**This is not a complete safe rule for deployment.** It omits bucket, prefix, and suffix filters. Keep all filter conditions in the rule/trigger configuration so unrelated OSS events do not invoke your function unexpectedly.
 
-### 14.2. Chỉ dùng một nơi quản lý
+### 14.2. Manage from a Single Place
 
-Nếu dùng FC Console tạo EventBridge OSS trigger, đối chiếu rule sinh ra trên EventBridge Console. Nếu dùng IaC/ROS/Terraform về sau, quyết định **source of truth** và tránh người vận hành chỉnh trực tiếp ở cả hai nơi.
+If you create the EventBridge OSS trigger in the FC Console, verify the resulting rule in the EventBridge Console. If using IaC/ROS/Terraform later, pick one **source of truth** so operators do not edit both places independently.
 
-## 15. Kiểm thử handler trước khi kết nối OSS thật
+## 15. Testing the Handler Before Connecting Real OSS
 
-### 15.1. Test parse_csv ở mức unit
+### 15.1. Unit Testing `parse_csv`
 
-Một đoạn test minh họa:
+Illustrative test snippet:
 
 ~~~python
 from index import parse_csv
@@ -786,35 +786,35 @@ assert result["byCategory"]["books"]["totalAmount"] == "12.75"
 assert result["byCategory"]["stationery"]["rowCount"] == 1
 ~~~
 
-Lệnh test dùng import module nên cần dependency oss2 cài trong môi trường local. Worker không chạy mã trong quá trình biên soạn bài; người học chạy trên lab của mình.
+Importing the module requires `oss2` installed in the local test environment. These tests are not executed during lesson authoring; learners run them in their own lab.
 
-### 15.2. Test âm tính
+### 15.2. Negative Tests
 
-| Input | Kỳ vọng |
-|---|---|
-| CSV không có cột amount | Validation error |
-| Một record_id lặp | Validation error |
-| amount = abc | Validation error |
-| amount = NaN / Infinity | Validation error |
-| amount âm | Validation error theo contract lab |
-| Số có quá 2 chữ số thập phân | Validation error |
-| File lớn hơn 2 MiB | Rejected trước khi tải toàn bộ |
-| Tệp không UTF-8 | Validation error |
-| Event sai bucket | Rejected |
-| Event không thuộc incoming/ | Ignored |
-| Event sai source/type | Ignored |
+| Input | Expected |
+| --- | --- |
+| CSV missing `amount` column | Validation error |
+| Duplicate `record_id` | Validation error |
+| `amount = abc` | Validation error |
+| `amount = NaN` / `Infinity` | Validation error |
+| Negative `amount` | Validation error per lab contract |
+| Number with > 2 decimal places | Validation error |
+| File > 2 MiB | Rejected before downloading full body |
+| Non-UTF-8 file | Validation error |
+| Event from wrong bucket | Rejected |
+| Event outside `incoming/` | Ignored |
+| Event with wrong source/type | Ignored |
 
-**Không thử file độc hại/PII/secret thật** để minh họa parser; dùng dữ liệu giả an toàn.
+**Never test with real malware, PII, or secrets** to exercise the parser; use safe synthetic fixtures.
 
-### 15.3. Test với CloudEvent mẫu
+### 15.3. Testing with a Sample CloudEvent
 
-Trên Function Compute Console → Test Function → Configure Test Parameters, nhập CloudEvent mô phỏng ở phần 7, sửa region/bucket/key để trỏ tới **object lab đã tồn tại**. Nếu object chưa có, handler sẽ thất bại tại HeadObject, đó không phải lỗi EventBridge.
+In Function Compute Console → Test Function → Configure Test Parameters, paste the simulated CloudEvent from Section 7, updating region, bucket, and key to point to an **existing lab object**. If the object does not exist, the handler fails at `HeadObject`, which is not an EventBridge bug.
 
-## 16. Kiểm thử end-to-end bằng upload tệp OSS
+## 16. End-to-End Testing by Uploading an OSS File
 
-### 16.1. Upload thử
+### 16.1. Test Upload
 
-Tạo CSV hợp lệ **như phần 5** và tải lên:
+Create a valid CSV **per Section 5** and upload it:
 
 ~~~text
 Bucket: capstone-file-lab-unique
@@ -822,9 +822,9 @@ Object key: incoming/test-batch-001.csv
 Content-Type: text/csv
 ~~~
 
-Có thể dùng OSS Console, OSS SDK hoặc signed URL có scope và thời hạn ngắn. Với app Spring Boot, nên để backend cấp STS/signed URL hợp lệ sau khi xác thực, thay vì chuyển permanent AccessKey cho browser.
+You can use the OSS Console, OSS SDK, or a scoped, short-lived signed URL. With a Spring Boot app, have the backend issue short-lived STS/signed URLs after authentication instead of sending permanent AccessKeys to browsers.
 
-### 16.2. Đường đi mong đợi
+### 16.2. Expected Path
 
 ~~~mermaid
 sequenceDiagram
@@ -834,181 +834,181 @@ sequenceDiagram
     participant F as Function Compute
     participant L as SLS
     U->>O: PUT incoming/test-batch-001.csv
-    O-->>U: Upload thành công
+    O-->>U: Upload succeeded
     O->>E: ObjectCreated event
     E->>E: Match bucket, prefix, suffix, type
-    E->>F: Invoke với CloudEvents metadata
+    E->>F: Invoke with CloudEvents metadata
     F->>O: HEAD + conditional GET input
     O-->>F: CSV bytes
-    F->>F: Validate và aggregate
+    F->>F: Validate and aggregate
     F->>O: PUT processed/v1/...json
     F->>L: Structured log
     F-->>E: Handler result
-    U->>O: GET processed result khi sẵn sàng
+    U->>O: GET processed result when ready
 ~~~
 
-### 16.3. Bằng chứng tối thiểu
+### 16.3. Minimum Evidence
 
-- OSS Console: tệp incoming/ tồn tại với đúng size, metadata.
-- EventBridge: rule enabled, event matching và delivery thành công hoặc trace tương ứng.
-- FC: invocation log có event ID và output key.
-- OSS: JSON output tồn tại ở processed/v1/.
-- Nội dung JSON có rowCount=3, totalAmount=15.75, book 12.75, stationery 3.00.
-- Không có event-loop hoặc invocation tăng không giới hạn.
-- Chi phí/usage không vượt ngưỡng lab.
+- OSS Console: file exists under `incoming/` with expected size and metadata.
+- EventBridge: rule enabled, event matched, and delivery succeeded (or matching trace).
+- FC: invocation log records event ID and output key.
+- OSS: output JSON exists under `processed/v1/`.
+- JSON content reports `rowCount=3`, `totalAmount=15.75`, `books` 12.75, `stationery` 3.00.
+- Zero event loops or unbounded invocation spikes.
+- Costs/usage remain within lab thresholds.
 
-Đừng coi việc PutObject trả HTTP 200 là bằng chứng function đã xử lý xong. **Upload thường chỉ xác nhận object đã lưu**, còn downstream là xử lý bất đồng bộ theo event.
+Never treat an HTTP 200 `PutObject` response as proof the function finished processing. **Upload only confirms the object was stored**; downstream processing runs asynchronously on events.
 
-## 17. Idempotency: nền tảng không đảm bảo exactly-once cho nghiệp vụ
+## 17. Idempotency: The Platform Does Not Guarantee Business Exactly-Once
 
-Sự kiện có thể được gửi lại do retry, timeout hoặc quá trình replay. Đội phát triển cần thiết kế xử lý lặp để kết quả không bị nhân đôi.
+Events can be redelivered due to retries, timeouts, or replays. Developers must design handlers so repeated deliveries do not duplicate outcomes.
 
-### 17.1. Vì sao event ID chưa đủ?
+### 17.1. Why Event ID Alone Is Not Enough
 
-EventBridge CloudEvent có field **id**, nhưng một object có thể có nhiều event hợp lệ, hoặc người vận hành replay với event ID khác. Nếu downstream tính một khoản tiền mỗi lần nhận event, việc dựa vào event ID đơn lẻ có thể gây trùng.
+An EventBridge CloudEvent has an **`id`** field, yet a single object can trigger multiple valid events or be replayed by operators with a new event ID. If downstream logic charges money on every event, deduplicating solely by event ID can cause duplicates.
 
-Định danh xử lý nên gắn với:
+Processing identity should tie to:
 
 \[
 (\mathrm{bucket},\ \mathrm{objectKey},\ \mathrm{generation/contentHash},\ \mathrm{processorVersion})
 \]
 
-Với ví dụ, key output deterministic dùng:
+In the example, deterministic output keys combine:
 
-- SHA-256 của object key.
-- SHA-256 của bytes nội dung.
-- Prefix processor version.
+- SHA-256 of the object key.
+- SHA-256 of the content bytes.
+- The processor version prefix.
 
-Cùng nội dung, cùng key và cùng version dẫn đến **cùng output key**.
+Identical content, key, and version always produce the **same output key**.
 
-### 17.2. Giới hạn của mẫu code
+### 17.2. Limitations of the Sample Code
 
-Hai invocations đồng thời vẫn có thể cùng:
+Two concurrent invocations can still both:
 
-1. HEAD và GET input.
-2. Tính kết quả.
-3. PUT cùng output key.
+1. HEAD and GET the input.
+2. Compute the summary.
+3. PUT to the same output key.
 
-Vì serialized JSON giống nhau, **trạng thái cuối** giống nhau, nhưng tốn thêm compute/OSS requests. Nếu pipeline về sau gửi email, ghi database hoặc trừ tiền, **ghi đè deterministic JSON không đủ**. Cần ledger/idempotency store có conditional write hoặc transaction, ví dụ một bảng trạng thái xử lý với unique key và atomic claim, cùng chiến lược retry.
+Because the serialized JSON is identical, the **final state** matches, though extra compute and OSS requests are spent. If the pipeline later sends emails, updates databases, or charges accounts, **overwriting deterministic JSON is insufficient**. You need a ledger/idempotency store with conditional writes or transactions—such as a processing-state table with unique keys, atomic claims, and a retry strategy.
 
-### 17.3. Object bị overwrite sau event
+### 17.3. Object Overwritten After Event Emission
 
-Nếu event cũ đến khi key đã được ghi đè, xử lý key hiện tại có thể tạo nhầm summary. Code so sánh ETag khi event có và dùng If-Match khi GET. Nhưng ETag không thay version ID và không bao phủ mọi race/process generation.
+If a delayed event arrives after its key was overwritten, reading the current key could produce a mismatched summary. The code checks ETag when available and passes `If-Match` on GET. However, ETag does not replace version IDs and does not cover every generation race.
 
-Khuyến nghị production: **immutable input key**, bật versioning khi có yêu cầu và dùng version-specific retrieval khi hỗ trợ. Chỉ xóa/expire input sau khi đã có chính sách replay/retention hợp lệ.
+Production recommendation: **immutable input keys**, enable bucket versioning when needed, and read specific versions where supported. Delete/expire inputs only per approved replay and retention policies.
 
-## 18. Chống vòng lặp trigger
+## 18. Preventing Trigger Loops
 
-Đây là một trong những lỗi nguy hiểm nhất của event-driven pipeline.
+This is one of the most dangerous bugs in event-driven pipelines.
 
-### 18.1. Anti-pattern
+### 18.1. Anti-Pattern
 
 ~~~mermaid
 flowchart LR
-    IN["PUT bất kỳ object trong bucket"] --> FC["Function"]
-    FC --> OUT["PUT kết quả vào cùng bucket"]
+    IN["PUT any object in bucket"] --> FC["Function"]
+    FC --> OUT["PUT result into same bucket"]
     OUT --> IN
 ~~~
 
-Nếu rule nghe tất cả ObjectCreated và output cũng tạo object, mỗi lần chạy lại sinh event mới. Đây là **feedback loop**, có thể làm tăng số invocations và hóa đơn ngoài dự kiến.
+If a rule listens to all `ObjectCreated` events and outputs write back into the same bucket, every run emits a new event. That creates a **feedback loop** capable of spiking invocations and bills unexpectedly.
 
-### 18.2. Những lớp ngăn chặn
+### 18.2. Defense Layers
 
-1. Rule chỉ lắng nghe **incoming/** và suffix **.csv**.
-2. Function **tự kiểm lại** bucket/prefix/suffix/type.
-3. Output ghi vào **processed/v1/**, không thuộc input prefix.
-4. Nếu có thể, tách input/output buckets và IAM permissions.
-5. Đặt **concurrency cap** và budget alerts như guardrails bổ sung.
-6. Giám sát invocation rate, output/object count và tỷ lệ event match.
-7. Bảo đảm retry/DLQ không replay vô hạn cùng lỗi.
+1. Rule filters strictly on **`incoming/`** and suffix **`.csv`**.
+2. Function **re-validates** bucket, prefix, suffix, and type.
+3. Outputs write to **`processed/v1/`**, outside the input prefix.
+4. Where possible, separate input and output buckets and IAM permissions.
+5. Configure **concurrency caps** and budget alerts as secondary guardrails.
+6. Monitor invocation rates, output/object counts, and event match ratios.
+7. Ensure retries/DLQs cannot endlessly replay the same failure.
 
-**Không dùng chỉ một if trong code** thay cho event filter. Filter ở EventBridge giảm invocations không cần thiết; guard trong code phòng sai cấu hình/routing.
+**Never rely solely on an `if` statement in code** instead of event filtering. Filtering at EventBridge avoids wasted invocations; the code guard backs up against misconfigured rules/routing.
 
-## 19. Retry, dead-letter queue và phân loại lỗi
+## 19. Retries, Dead-Letter Queues, and Error Classification
 
-### 19.1. Hai tầng có thể retry
+### 19.1. Two Retry Layers
 
-Cần phân biệt:
+Distinguish between:
 
-- **EventBridge delivery retry:** EventBridge không giao được event cho target hoặc lỗi được coi là delivery failure theo invocation method.
-- **Function Compute async invocation retry:** sau khi FC nhận event, execution có thể thất bại và được FC retry theo cấu hình async task.
+- **EventBridge delivery retries:** EventBridge fails to deliver the event to the target or treats the response as a delivery failure per invocation mode.
+- **Function Compute async invocation retries:** once FC accepts the event, execution may fail and be retried by FC per async task config.
 
-Với **synchronous invocation**, phản hồi lỗi có thể khiến EventBridge xem là không giao thành công theo chính sách. Với **asynchronous invocation**, EventBridge có thể nhận acknowledgement nhanh còn function xử lý thất bại sau đó; cần quan sát **cả hai tầng**, không coi EventBridge delivery success là business processing success.
+With **synchronous invocation**, error responses can trigger EventBridge delivery retries per policy. With **asynchronous invocation**, EventBridge receives a quick acceptance while execution may fail afterward; monitor **both layers**, never treating EventBridge delivery success as business processing success.
 
-Tài liệu EventBridge có [retry và dead-letter queue](https://www.alibabacloud.com/help/en/eventbridge/user-guide/retry-and-dead-letter). Tài liệu FC có [asynchronous invocation](https://www.alibabacloud.com/help/en/functioncompute/async-invocation-overview).
+EventBridge docs cover [retries and dead-letter queues](https://www.alibabacloud.com/help/en/eventbridge/user-guide/retry-and-dead-letter). FC docs cover [asynchronous invocation](https://www.alibabacloud.com/help/en/functioncompute/async-invocation-overview).
 
-### 19.2. Lỗi tạm thời và lỗi vĩnh viễn
+### 19.2. Transient vs. Permanent Errors
 
-| Lỗi | Phân loại ban đầu | Cách xử lý |
-|---|---|---|
-| OSS trả 5xx hoặc timeout | Transient | Backoff retry có giới hạn |
-| FC hết thời gian do quá tải | Có thể transient | Giảm concurrency, tối ưu/mở rộng |
-| OSS HeadObject 404 | Có thể object bị xóa/stale | Kiểm age/version, quarantine hoặc skip |
-| Sai role/AccessDenied | Configuration/permanent tới khi sửa | Fix IAM, không retry vô hạn |
-| CSV thiếu cột | Permanent bad input | Quarantine/record failure, không lặp mãi |
-| CSV quá lớn | Permanent theo contract hiện tại | Từ chối và hướng dẫn upload đúng |
-| Invalid UTF-8 | Permanent | Ghi lỗi không chứa nội dung nhạy cảm |
-| Event sai bucket/region | Untrusted/misrouted | Reject/alert, điều tra rule |
-| Tạm mất network tới OSS | Transient | Retry và giám sát |
-| Output bị policy từ chối | Configuration | Fix quyền/policy, replay có kiểm soát |
+| Error | Initial Classification | Handling |
+| --- | --- | --- |
+| OSS returns 5xx or timeout | Transient | Bounded backoff retries |
+| FC times out under load | Potentially transient | Cap concurrency, optimize/scale |
+| OSS `HeadObject` 404 | Deleted or stale object | Check age/version; quarantine or skip |
+| Wrong role / `AccessDenied` | Configuration/permanent until fixed | Fix IAM; do not retry forever |
+| CSV missing column | Permanent bad input | Quarantine/record failure; do not loop |
+| Oversized CSV | Permanent under current contract | Reject and guide valid upload |
+| Invalid UTF-8 | Permanent | Log error without sensitive content |
+| Wrong bucket/region event | Untrusted/misrouted | Reject/alert and inspect rule |
+| Brief network loss to OSS | Transient | Retry and monitor |
+| Output blocked by policy | Configuration | Fix policy/permissions and replay cleanly |
 
-Trong capstone, code mẫu ném ValueError cho input invalid. Nếu bật retry, các invalid events có thể bị lặp lại cho tới khi hết lần và đi DLQ. Production nên bổ sung **failure classification**: lỗi input vĩnh viễn có thể ghi một **quarantine record** có owner và trả success; lỗi tạm thời mới throw để retry. Không đưa raw nội dung PII vào DLQ không cần thiết.
+In the sample capstone code, invalid inputs raise `ValueError`. With retries enabled, invalid events repeat until reaching the DLQ. Production should add **failure classification**: permanent bad inputs can write an owned **quarantine record** and return success, throwing only on transient failures to retry. Avoid dumping raw PII into DLQs unnecessarily.
 
-### 19.3. DLQ không phải backup tệp
+### 19.3. A DLQ Is Not a File Backup
 
-DLQ chứa **event metadata**, không nhất thiết chứa toàn bộ bytes của object; nếu input đã bị xóa, replay event không thể khôi phục file. Giữ input theo retention hợp lệ hoặc có backup/versioning trước khi xóa.
+DLQs hold **event metadata**, not full object bytes; if the input object was deleted, replaying the event cannot recover the file. Retain inputs per valid policies or enable backups/versioning before deletion.
 
-Khi replay DLQ:
+When replaying a DLQ:
 
-1. Xác minh event source, bucket/key và quyền.
-2. Kiểm input object/generation còn tồn tại.
-3. Phân loại lỗi, sửa root cause.
-4. Đặt rate limit cho reprocessing.
-5. Ghi correlation ID/replay attempt.
-6. Kiểm output deterministic, không duplicate side effects.
-7. Ghi nhận event đã được xử lý hoặc còn lỗi.
+1. Verify event source, bucket/key, and permissions.
+2. Confirm the input object/generation still exists.
+3. Classify the error and fix the root cause.
+4. Rate-limit reprocessing.
+5. Record correlation IDs and replay attempts.
+6. Confirm deterministic outputs and zero duplicate side effects.
+7. Record whether each event succeeded or still failed.
 
-## 20. Event ordering và consistency
+## 20. Event Ordering and Consistency
 
-Đừng giả định EventBridge luôn gửi các events cùng bucket **đúng thứ tự tuyệt đối** mà không có tài liệu bảo đảm và cấu hình hỗ trợ. Hai sự kiện tạo/ghi đè cùng key có thể được quan sát lệch thứ tự hoặc một event tới muộn.
+Never assume EventBridge delivers events for the same bucket in **strict global order** without explicit documentation and configuration guarantees. Two create/overwrite events on the same key can arrive out of order or delayed.
 
-Cách thiết kế:
+Design principles:
 
-- Một upload gắn **unique immutable key**.
-- Chỉ xử lý object đã hoàn tất; không nghe InitiateMultipartUpload/UploadPart.
-- Không dùng thứ tự event để quyết định “file cuối cùng”.
-- Khi cần trạng thái tổng hợp theo batch, dùng DB/ledger có idempotency và version rules.
-- Metadata sự kiện là chỉ dẫn tới dữ liệu; HEAD/GET có điều kiện để xác nhận dữ liệu hiện tại.
-- Downstream consumer đọc JSON output theo **schemaVersion** và **sourceSha256**, không suy đoán từ timestamp.
+- Assign each upload a **unique immutable key**.
+- Process only completed objects; ignore `InitiateMultipartUpload`/`UploadPart`.
+- Never use event arrival order to determine the "latest file."
+- When batch aggregation state is needed, use a DB/ledger with idempotency and version checks.
+- Event metadata is a pointer to data; perform conditional HEAD/GET to verify current state.
+- Downstream consumers read output JSON by **`schemaVersion`** and **`sourceSha256`**, not guesses from timestamps.
 
-Nếu mục tiêu thay vì summary file là cập nhật đơn hàng thực, cần thiết kế transaction, concurrency control và reconciliation riêng; capstone hiện tại cố ý giới hạn side effect ở OSS output.
+If the goal were updating live orders instead of summarizing files, dedicated transaction, concurrency, and reconciliation designs would be required; this capstone intentionally confines side effects to OSS outputs.
 
-## 21. Kỹ thuật cho file lớn và burst traffic
+## 21. Techniques for Large Files and Burst Traffic
 
-Ví dụ đọc 2 MiB vào bộ nhớ phù hợp demo; với file hàng GB hoặc hàng trăm nghìn uploads/giây, cần thiết kế khác.
+Reading 2 MiB in memory suits the demo; multi-GB files or hundreds of thousands of uploads/second require different architectures.
 
-### 21.1. Streaming và chia việc
+### 21.1. Streaming and Work Splitting
 
-- Dùng OSS range GET/streaming parser khi có format phù hợp.
-- Giới hạn số dòng và kích thước từng record, không chỉ kích thước toàn file.
-- Chia input theo chunks/partitions trước khi xử lý nếu thuật toán cho phép.
-- Dùng producer/consumer queue hoặc batch processing cho khối lượng lớn.
-- Cân nhắc các dịch vụ dữ liệu chuyên dụng khi cần ETL, SQL phân tán hoặc video/image processing nặng.
-- Giữ trạng thái tiến trình ở storage bền vững; local FC disk là tạm thời.
+- Use OSS range GETs and streaming parsers where supported by the file format.
+- Enforce per-row and record-size limits, not just whole-file size.
+- Split inputs into chunks/partitions before processing when the algorithm allows.
+- Introduce producer/consumer queues or batch processing for high volume.
+- Consider dedicated data services for heavy ETL, distributed SQL, or video/image transcoding.
+- Persist progress state durably; FC local disk is ephemeral.
 
-### 21.2. Concurrency và quotas
+### 21.2. Concurrency and Quotas
 
-Nếu một upload tạo một invocation, 10.000 uploads đồng thời có thể tạo burst lớn. Đừng chỉ tăng FC concurrency vô hạn:
+If one upload triggers one invocation, 10,000 simultaneous uploads create a massive burst. Do not simply raise FC concurrency indefinitely:
 
-- OSS request rate/bandwidth có thể bị throttling.
-- RAM/KMS và network access có giới hạn.
-- Downstream database không chịu được 10.000 kết nối.
-- Logs và Function Compute charges tăng nhanh.
-- Retry amplification khiến lỗi tạm thành storm.
+- OSS request rates and bandwidth may be throttled.
+- RAM/KMS and network capacity have limits.
+- Downstream databases cannot handle 10,000 open connections.
+- Log and Function Compute charges escalate rapidly.
+- Retry amplification turns brief blips into storms.
 
-Có thể dùng **reserved concurrency**, event filtering, batching/queue và backpressure theo khả năng sản phẩm. Test ở staging và tăng tải dần trong guardrail.
+Use **reserved concurrency**, event filtering, batching/queues, and backpressure within product limits. Test in staging and ramp load within guardrails.
 
-### 21.3. Độ trễ end-to-end
+### 21.3. End-to-End Latency
 
 \[
 T_{\mathrm{total}} =
@@ -1027,13 +1027,13 @@ T_{\mathrm{process}}
 T_{\mathrm{OSS\ write}}
 \]
 
-Sự kiện có thể bị delay ở bus; **không dùng một timeout HTTP upload để kết luận pipeline đã hoàn thành**. Tài liệu OSS events lưu ý một số events trên default event bus có thể bị trễ, cần theo dõi Event Tracing. Đặt SLO xử lý tệp có phân phối p95/p99 và thước đo tuổi sự kiện.
+Events can experience bus delivery delays; **never infer pipeline completion from an HTTP upload timeout**. OSS events docs note some default-bus events can lag; monitor Event Tracing. Define file-processing SLOs using p95/p99 distributions and event-age metrics.
 
-## 22. Observability: log, metric, trace
+## 22. Observability: Logs, Metrics, Traces
 
-### 22.1. Structured log an toàn
+### 22.1. Safe Structured Logs
 
-Một bản log mong muốn:
+Desired log entry:
 
 ~~~json
 {
@@ -1050,80 +1050,80 @@ Một bản log mong muốn:
 }
 ~~~
 
-**Không in toàn bộ CSV**, dữ liệu tài chính nhạy cảm, AccessKey/STS token, bucket policy hoặc mọi environment variables. Nếu object key có thể chứa PII, log hash hoặc mã nội bộ thay vì raw key.
+**Never print entire CSV files**, sensitive financial figures, AccessKeys/STS tokens, bucket policies, or all environment variables. If object keys might embed PII, log hashes or internal IDs rather than raw keys.
 
-### 22.2. Chỉ số nên theo dõi
+### 22.2. Metrics to Track
 
-| Metric | Câu hỏi |
-|---|---|
-| OSS upload count | Có bao nhiêu input đã được tạo? |
-| EventBridge matched/delivered/failed | Events có vào đúng rule và tới FC? |
-| FC invocation count | Có trigger loop hoặc thiếu invocation? |
-| FC error count/rate | Hàm thất bại nhiều không? |
-| FC duration p50/p95/p99 | Tốc độ xử lý khi tải tăng? |
-| FC throttle/concurrency | Có bị giới hạn tài nguyên? |
-| Input object age chưa xử lý | Pipeline backlog có tăng? |
-| DLQ depth/oldest message age | Lỗi tồn đọng bao lâu? |
-| Processed output count | Có đúng số input hợp lệ đã xử lý? |
-| OSS 4xx/5xx | Lỗi quyền, object không tồn tại hoặc network? |
-| SLS ingestion/error | Logs có đầy đủ và đúng retention? |
-| Cost per processed file | Pipeline có vượt ngân sách? |
+| Metric | Question Answered |
+| --- | --- |
+| OSS upload count | How many inputs arrived? |
+| EventBridge matched/delivered/failed | Did events match the rule and reach FC? |
+| FC invocation count | Are there trigger loops or missing runs? |
+| FC error count/rate | How often does the function fail? |
+| FC duration p50/p95/p99 | How does latency scale under load? |
+| FC throttles/concurrency | Are resource caps being hit? |
+| Unprocessed input object age | Is pipeline backlog growing? |
+| DLQ depth/oldest message age | How old are unresolved failures? |
+| Processed output count | Did all valid inputs produce outputs? |
+| OSS 4xx/5xx | Permission, missing-object, or network errors? |
+| SLS ingestion/errors | Are logs complete and within retention? |
+| Cost per processed file | Is the pipeline within budget? |
 
-Không coi missing metrics là zero errors. Khi telemetry mất, trạng thái phải là **UNKNOWN/NO DATA**, cần external synthetic tests.
+Never mistake missing metrics for zero errors. When telemetry drops out, status must read **UNKNOWN / NO DATA**, backed by external synthetic probes.
 
-### 22.3. Alert gợi ý
+### 22.3. Suggested Alerts
 
-- FC error ratio vượt ngưỡng trong cửa sổ 5–15 phút.
-- DLQ có message mới hoặc oldest message age vượt ngưỡng.
-- Upload count tăng nhưng output count không tăng tương ứng theo lag cho phép.
-- Invocation rate vượt kỳ vọng (nghi trigger loop).
-- Function duration sát timeout.
-- OSS AccessDenied hoặc KMS failures tăng.
-- Cost anomaly hoặc số lượng output tăng đột biến.
+- FC error ratio above threshold over a 5–15 minute window.
+- New messages in DLQ or oldest DLQ message age exceeding threshold.
+- Upload count rising while output count lags beyond acceptable latency.
+- Invocation rate far above upload rate (suspected trigger loop).
+- Function duration approaching timeout.
+- Spike in OSS `AccessDenied` or KMS failures.
+- Cost anomalies or sudden output volume spikes.
 
-Đặt ngưỡng theo baseline và lượng dữ liệu thật; ví dụ lab ít traffic không nên tạo page mỗi lần không có invocation.
+Tune thresholds against baselines and real traffic; a low-traffic lab should not page whenever there are zero invocations.
 
-## 23. Security: bảo vệ toàn bộ đường upload
+## 23. Security: Protecting the Entire Upload Path
 
-### 23.1. Threat model
+### 23.1. Threat Model
 
-| Nguy cơ | Kiểm soát |
-|---|---|
-| Người lạ upload dữ liệu | OSS bucket private, signed URL/STS ngắn hạn, authenticated API |
-| Kẻ xấu upload file rất lớn | Upload-size policy, FC size guard, quotas, lifecycle |
-| Tệp giả CSV/invalid encoding | Schema/content validation, parser limits |
-| Upload trùng hoặc overwrite | Immutable keys, idempotency và versioning |
-| Function bị cấp quyền quá rộng | RAM role Get incoming, Put processed, không Delete |
-| Secret lộ trong logs | Structured logs đã redact, SLS access control |
-| Object output bị truy cập công khai | Private bucket và scoped read permissions |
-| Replay làm tăng chi phí | Retry cap, DLQ, dedup, budget alerts |
-| Malicious file exploit parser | Runtime patching, dependency scan, sandbox, content scanning |
-| OSS event giả/route sai | Validate source/type/bucket/region/key, IAM trigger permissions |
-| Mã hóa làm function mất quyền | KMS role/decrypt access theo policy |
-| Data residency | Chọn region và đường sao chép hợp pháp |
+| Threat | Control |
+| --- | --- |
+| Unauthorized uploads | Private OSS bucket, short-lived signed URL/STS, authenticated API |
+| Oversized uploads | Upload-size policy, FC size guard, quotas, lifecycle |
+| Spoofed CSV / invalid encoding | Schema/content validation, parser limits |
+| Duplicate uploads or overwrites | Immutable keys, idempotency, versioning |
+| Over-privileged function | RAM role limited to Get `incoming`, Put `processed`, no Delete |
+| Secrets leaked in logs | Redacted structured logs, SLS access control |
+| Publicly accessible outputs | Private bucket and scoped read permissions |
+| Replay inflating costs | Retry caps, DLQ, dedup, budget alerts |
+| Malicious file exploiting parser | Runtime patching, dependency scans, sandboxing, content scanning |
+| Spoofed/misrouted OSS events | Validate source/type/bucket/region/key; IAM trigger permissions |
+| Encryption breaking function access | KMS role/decrypt access per policy |
+| Data residency | Compliant region selection and copy paths |
 
-### 23.2. Signed URL không thay phân quyền
+### 23.2. Signed URLs Do Not Replace Authorization
 
-Spring Boot có thể cấp presigned URL để client PUT trực tiếp lên OSS, nhưng backend phải kiểm:
+Spring Boot can issue presigned URLs for direct client PUTs to OSS, yet the backend must verify:
 
-- Người dùng có quyền upload không?
-- URL chỉ cho một key được tạo sẵn hay cho phép sửa key?
-- Thời hạn ngắn, content length/type phù hợp, chống overwrite.
-- Có giới hạn số lần upload và quota theo tenant?
-- Sau upload, quyền đọc processed result có kiểm theo tenant không?
-- Có chống truy cập chéo qua object key đoán được không?
+- Is the user authorized to upload?
+- Is the URL bound to one server-generated key, preventing key tampering?
+- Are expiry, content length/type, and overwrite protections enforced?
+- Are per-tenant upload counts and quotas enforced?
+- After upload, are processed output downloads tenant-checked?
+- Are cross-tenant guesses prevented despite UUID keys?
 
-Không cho browser permanent AccessKey của RAM user, đặc biệt không dùng root credentials.
+Never give browsers permanent RAM user AccessKeys, and never use root credentials.
 
-### 23.3. Quarantine và retention
+### 23.3. Quarantine and Retention
 
-Với dữ liệu nhạy cảm hoặc input không tin cậy, tách **quarantine/** với quyền chặt. Không tự động xóa input ngay sau khi có processed/ nếu chưa có retention/replay policy được phê duyệt.
+For sensitive data or untrusted inputs, isolate **`quarantine/`** with strict permissions. Never auto-delete inputs right after writing `processed/` without an approved retention/replay policy.
 
-Đối với tệp chứa malware, cần quy trình kiểm tra an toàn của security team; capstone không cung cấp malware scanning production.
+Malware files require your security team's vetted scanning pipeline; this capstone does not supply production antivirus scanning.
 
-## 24. Cost model và guardrails
+## 24. Cost Model and Guardrails
 
-### 24.1. Các hạng mục chính
+### 24.1. Core Cost Components
 
 \[
 C_{\mathrm{pipeline}} =
@@ -1135,48 +1135,48 @@ C_{\mathrm{logs}} +
 C_{\mathrm{network}}
 \]
 
-Nếu mở DLQ hoặc queue trung gian, thêm chi phí tương ứng. Nếu dùng RDS/Tablestore cho dedup ledger, tính riêng storage và requests.
+If enabling a DLQ or intermediate queue, include its charges. If using RDS/Tablestore as a dedup ledger, add their storage and request charges.
 
-### 24.2. Mô hình giả định
+### 24.2. Hypothetical Model
 
-Giả sử:
+Assume:
 
-- 100.000 file/tháng.
-- 500 KiB/file đầu vào.
-- Mỗi file tạo 1 event, 1 invocation, 1 GET, 1 HEAD và 1 PUT output.
-- Không có retry/duplicate trong mô hình lý tưởng.
-- Output trung bình 1 KiB/file.
-- Function mất 200 ms mỗi invocation.
+- 100,000 files/month.
+- 500 KiB per input file.
+- Each file produces 1 event, 1 invocation, 1 GET, 1 HEAD, and 1 output PUT.
+- Zero retries or duplicates in the ideal baseline.
+- Average output size 1 KiB/file.
+- Function takes 200 ms per invocation.
 
-Khi đó:
+Then:
 
-- Input storage mới khoảng **47,7 GiB/tháng** trước lifecycle/versioning.
-- Output khoảng **0,095 GiB/tháng**.
-- FC tổng compute wall-time khoảng **20.000 giây/tháng**; phí phụ thuộc memory/vCPU/concurrency model.
-- OSS operations tối thiểu khoảng **300.000 HEAD/GET/PUT requests**, chưa tính upload requests, EventBridge và query.
-- EventBridge được dùng ít nhất cho **100.000 events** phù hợp filter, nhưng billable event count theo pricing model cần xác minh.
+- Monthly new input storage is about **47.7 GiB/month** before lifecycle/versioning.
+- Monthly output is about **0.095 GiB/month**.
+- Total FC compute wall-time is about **20,000 seconds/month**; charges depend on memory/vCPU/concurrency model.
+- Minimum OSS operations are about **300,000 HEAD/GET/PUT requests**, excluding initial upload requests, EventBridge, and result reads.
+- EventBridge processes at least **100,000 matched events**, though billable event counts depend on the pricing model.
 
-**Các số trên là mô hình minh họa, không phải hóa đơn hay báo giá Alibaba Cloud.** Cần điền unit prices của region/edition rồi so với billing thực.
+**These figures illustrate the model, not an invoice or Alibaba Cloud quote.** Plug in unit prices for your region and edition and compare against actual billing.
 
 ### 24.3. Guardrails
 
 - Function concurrency cap.
-- Memory/timeout tối ưu theo p95/p99.
-- Bucket prefix filter tránh loop.
-- Upload size limit và object count/quota.
-- SLS retention/sampling đúng mục đích.
-- OSS lifecycle theo data owner; không xóa input đang cần replay.
-- DLQ retention đủ xử lý nhưng không giữ vô hạn.
-- Budget alert và cost anomaly alert.
-- Dọn resource lab khi kết thúc.
+- Memory/timeout sized to p95/p99.
+- Bucket prefix filter preventing loops.
+- Upload size limits and object count/quotas.
+- Purposeful SLS retention/sampling.
+- OSS lifecycle aligned with data owners; never purge inputs still needed for replay.
+- Sufficient DLQ retention without keeping failed events forever.
+- Budget and cost-anomaly alerts.
+- Clean up lab resources upon completion.
 
-Nếu phát hiện invocation rate tăng gấp nhiều lần kỳ vọng, **tạm disable trigger/rule theo runbook có quyền** và kiểm output prefix trước khi tiếp tục. Đừng vội xóa bucket hoặc function khi chưa lưu bằng chứng.
+If invocation rates jump multiples above expectations, **temporarily disable the trigger/rule per authorized runbook** and inspect the output prefix before proceeding. Do not hastily delete the bucket or function before preserving evidence.
 
-## 25. Tích hợp với ứng dụng Java/Spring Boot
+## 25. Integrating with a Java/Spring Boot Application
 
-Capstone lấy event-driven serverless làm trọng tâm; ứng dụng Java có thể đóng vai trò giao diện upload và tra kết quả.
+While the capstone centers on event-driven serverless processing, the Java app can serve as the upload and result-query frontend/API.
 
-### 25.1. Upload flow đề xuất
+### 25.1. Recommended Upload Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -1197,27 +1197,27 @@ sequenceDiagram
     API-->>B: PENDING / PROCESSED / FAILED
 ~~~
 
-### 25.2. Vì sao status endpoint cần ledger?
+### 25.2. Why Does the Status Endpoint Need a Ledger?
 
-Handler lưu deterministic output key có hash nội dung, nhưng Spring Boot ban đầu có thể chỉ biết upload ID/key, chưa biết SHA-256 của bytes. Để tra status hiệu quả, production nên có:
+The handler writes deterministic output keys containing the content SHA-256, whereas Spring Boot initially knows only the upload ID/input key, not the content hash. For reliable status tracking, production should maintain:
 
-- Một metadata record **uploadId → key/status/outputKey** ở database/Tablestore.
-- Một event/function cập nhật trạng thái bằng conditional write.
-- Endpoint chỉ trả kết quả cho user/tenant được phép.
-- Trạng thái rõ: PENDING, PROCESSING, SUCCEEDED, INVALID, FAILED.
-- Timeout/expired status và reprocessing semantics.
+- A metadata record **`uploadId → key/status/outputKey`** in a database/Tablestore.
+- An event/function updating status via conditional writes.
+- Endpoint authorization restricted to permitted users/tenants.
+- Explicit statuses: `PENDING`, `PROCESSING`, `SUCCEEDED`, `INVALID`, `FAILED`.
+- Timeout/expiration states and reprocessing semantics.
 
-Capstone có thể kiểm output qua OSS Console thay cho API status; việc triển khai ledger là phần nâng cao.
+In the capstone, checking outputs directly in the OSS Console can substitute for a status API; implementing the ledger is an advanced extension.
 
-### 25.3. Không để API chờ đồng bộ
+### 25.3. Never Make the Upload API Wait Synchronously
 
-API upload trả về **202 Accepted** hoặc kết quả tương đương khi object đã được nhận nhưng chưa xử lý xong, kèm uploadId và status URL. Chỉ trả “processed successfully” khi đã có bằng chứng function hoàn thành và kết quả được kiểm tra.
+The upload API returns **202 Accepted** (or equivalent) once the object is accepted for asynchronous processing, along with `uploadId` and `statusUrl`. Return "processed successfully" only after confirmed function completion and verified outputs.
 
-## 26. CI/CD, IaC và vận hành phiên bản
+## 26. CI/CD, IaC, and Version Operations
 
-### 26.1. Source of truth
+### 26.1. Source of Truth
 
-Đặt trong Git:
+Store in Git:
 
 ~~~text
 capstone-file-pipeline/
@@ -1236,129 +1236,129 @@ capstone-file-pipeline/
     cost-estimate.md
 ~~~
 
-Đây là **cấu trúc dự án minh họa** để học viên tự tạo, không yêu cầu worker sinh những file này trong repository của khóa học.
+This is an **illustrative project structure** for learners to build themselves, not files generated in the course repository.
 
-### 26.2. Pipeline release
+### 26.2. Release Pipeline
 
-1. Lint và unit test parse_csv.
-2. Security/dependency scan cho oss2/runtime.
-3. Build ZIP artifact reproducible.
-4. Deploy FC version mới với role và env từ IaC.
-5. Test function bằng CloudEvent fixture và object lab.
-6. Promote version/alias sau khi smoke tests PASS.
-7. Confirm trigger target version/alias và retry/DLQ settings.
-8. Monitor errors/latency, rollback alias khi lỗi.
+1. Lint and run unit tests on `parse_csv`.
+2. Run security/dependency scans on `oss2`/runtime.
+3. Build a reproducible ZIP artifact.
+4. Deploy a new FC version with IaC-managed role and environment variables.
+5. Test the function with a CloudEvent fixture and lab object.
+6. Promote version/alias after smoke tests PASS.
+7. Confirm trigger target version/alias and retry/DLQ settings.
+8. Monitor errors/latency; roll back the alias on failure.
 
-### 26.3. Rollback cần xét output schema
+### 26.3. Rollback Must Account for Output Schemas
 
-Khi chuyển v1 → v2, schema output có thể đổi. Rollback function không tự xóa output v2, và reprocess events có thể tạo output mới. Lập chính sách schemaVersion/consumer compatibility và không xóa artifacts phục vụ audit ngoài retention.
+Moving `v1 → v2` may change output schemas. Rolling back the function does not erase v2 outputs, and replaying events can generate new outputs. Define `schemaVersion`/consumer compatibility rules and never delete audit artifacts outside retention policies.
 
-## 27. Troubleshooting theo dấu hiệu
+## 27. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
-|---|---|---|
-| Upload OSS thành công nhưng không có FC logs | Rule/trigger disabled, region không hỗ trợ, event type sai | EventBridge Event Tracing, FC triggers |
-| EventBridge có event nhưng không deliver | Target role/permission/region/target version sai | Rule target/delivery error |
-| Upload xong ngay mà không thấy trigger | Trigger chưa active hoặc event delay | Chờ theo tài liệu, kiểm trace |
-| Output tự sinh vô hạn | Rule nghe cả processed/ | Prefix filter + code guard, tạm disable |
-| FC lỗi import oss2 | Dependency thiếu hoặc package sai | Build ZIP/layer/runtime |
-| FC AccessDenied khi đọc input | Execution role scope sai, KMS policy | RAM/OSS audit, validate region |
-| FC 404 input | Key sai, object bị xóa/overwrite | CloudEvent key, HEAD/versions |
-| FC lỗi UTF-8/CSV | Invalid input | Parser log, quarantine |
-| FC timeout | File quá lớn, IO chậm, concurrency | Size/time metrics, memory |
-| JSON sai tổng tiền | Dùng float/locale, duplicate row | Decimal tests, schema |
-| FC nhận event nhiều lần | Retry/replay hoặc rules trùng | Event ID, outputKey, rule list |
-| Output bị ghi đè ngoài ý muốn | Dùng output name thiếu hash/generation | Deterministic key + immutable input |
-| SLS không có log | Log project/role/config/region sai | FC logging integration |
-| DLQ đầy | Lỗi lặp, chưa có owner xử lý | Retry logs, replay runbook |
-| CSV .CSV không trigger | Suffix filter .csv có phân biệt chữ hoa | Chuẩn hóa naming contract |
-| Upload bằng multipart không trigger | Chọn event Initiate/UploadPart thay vì Complete | Event types và logs |
-| Target FC chạy nhưng EventBridge báo delivered | Async invoke đã nhận, execution sau đó thất bại | Kiểm FC async task/metrics |
-| Processed JSON được public | Bucket ACL/authorization sai | Kiểm OSS policy và signed download |
-| Chi phí bất thường | Loop, retries, quá nhiều logs, multipart parts | Billing/EventBridge/FC/OSS metrics |
+| Symptom | Possible Cause | What to Check |
+| --- | --- | --- |
+| OSS upload succeeds, no FC logs | Trigger/rule disabled, unsupported region, wrong event type | EventBridge Event Tracing, FC triggers |
+| EventBridge sees event, fails delivery | Wrong target role/permission/region/target version | Rule target/delivery errors |
+| No trigger immediately after upload | Trigger activating or event latency | Wait per docs; inspect traces |
+| Infinite output generation | Rule listens to `processed/` too | Prefix filter + code guard; disable temporarily |
+| FC `oss2` import error | Missing dependency or bad package | ZIP/layer/runtime build |
+| FC `AccessDenied` reading input | Wrong execution role scope or KMS policy | RAM/OSS audits, region validation |
+| FC 404 on input | Wrong key, object deleted/overwritten | CloudEvent key, HEAD/versions |
+| FC UTF-8/CSV error | Invalid input | Parser logs, quarantine |
+| FC timeout | Oversized file, slow I/O, concurrency | Size/duration metrics, memory |
+| Wrong JSON totals | Float/locale usage, duplicate rows | Decimal tests, schema |
+| FC invoked multiple times | Retries/replays or duplicate rules | Event ID, `outputKey`, rule list |
+| Unintended output overwrites | Output name lacks hash/generation | Deterministic keys + immutable inputs |
+| Missing SLS logs | Wrong log project/role/config/region | FC logging integration |
+| DLQ filling up | Repeated errors, no owner handling | Retry logs, replay runbook |
+| `.CSV` uppercase fails to trigger | Case-sensitive `.csv` suffix filter | Standardize naming contract |
+| Multipart upload fails to trigger | Subscribed to `Initiate`/`UploadPart` instead of `Complete` | Event types and logs |
+| EventBridge shows delivered, FC fails | Async invocation accepted, execution failed afterward | FC async task/metrics |
+| Processed JSON publicly readable | Misconfigured bucket ACL/authz | OSS policies and signed downloads |
+| Unusual costs | Loop, retries, excessive logs, lingering multipart parts | Billing/EventBridge/FC/OSS metrics |
 
-Khi xử lý incident: **quan sát → phân loại → xác minh nguyên nhân → thay đổi tối thiểu → thử lại bằng event thật → kiểm business result**.
+Incident workflow: **observe → classify → verify root cause → minimal change → retest with real event → check business result**.
 
-## 28. Bài lab có hướng dẫn từng bước
+## 28. Step-by-Step Guided Lab
 
-### Pha A — Khởi tạo
+### Phase A — Initialization
 
-1. Chọn region hỗ trợ đủ OSS, EventBridge, FC theo console/tài liệu.
-2. Tạo private bucket lab.
-3. Chọn naming convention incoming/ và processed/v1/.
-4. Tạo RAM execution role với quyền tối thiểu.
-5. Tạo Function Compute Python 3.12 Event Function.
-6. Gắn log SLS và environment variables.
-7. Deploy index.py và package oss2.
-8. Test handler parser bằng dữ liệu CSV hợp lệ.
+1. Pick a region supporting OSS, EventBridge, and FC per console/docs.
+2. Create a private lab bucket.
+3. Establish `incoming/` and `processed/v1/` naming conventions.
+4. Create a least-privilege RAM execution role.
+5. Create a Function Compute Python 3.12 Event Function.
+6. Attach SLS logging and environment variables.
+7. Deploy `index.py` and the `oss2` package.
+8. Unit-test the CSV parser with valid input.
 
-**Điều kiện qua pha:** Function được deploy, import SDK thành công, không có static keys, IAM review PASS.
+**Phase gate:** Function deployed, SDK imports cleanly, zero static keys, IAM review PASS.
 
-### Pha B — Nối sự kiện
+### Phase B — Wiring Events
 
-1. Tạo **EventBridge-based OSS trigger**, không phải native OSS trigger.
-2. Chọn bucket lab, prefix incoming/, suffix .csv.
-3. Chọn PutObject và CompleteMultipartUpload.
-4. Chọn CloudEvents + Complete Event, object format tương thích handler.
-5. Kiểm target FC và version/alias.
-6. Kiểm event rule sinh ra, không có rule trùng.
-7. Cấu hình retry/DLQ trong khả năng giao diện sản phẩm.
-8. Kiểm trigger enabled và đã qua thời gian activation.
+1. Create an **EventBridge-based OSS trigger** (not a native OSS trigger).
+2. Configure lab bucket, prefix `incoming/`, suffix `.csv`.
+3. Select `PutObject` and `CompleteMultipartUpload`.
+4. Select CloudEvents + Complete Event in an object format matching the handler.
+5. Verify target FC and version/alias.
+6. Verify the generated event rule with no duplicates.
+7. Configure retries/DLQ as supported in the console.
+8. Confirm the trigger is enabled and past activation delay.
 
-**Điều kiện qua pha:** Rule filter đúng và không có đường trigger output → input.
+**Phase gate:** Rule filters accurately and no output → input trigger loop exists.
 
-### Pha C — Happy path
+### Phase C — Happy Path
 
-1. Upload CSV 3 dòng như phần 5.
-2. Ghi thời gian upload và object key.
-3. Kiểm EventBridge matched event và FC invocation.
-4. Xác minh JSON ở processed/v1/.
-5. Kiểm rowCount=3, totalAmount=15.75, books=12.75, stationery=3.00.
-6. Ghi latency từ upload đến output sẵn sàng.
-7. Kiểm không sinh invocation lặp do output.
-8. Lưu log metadata đã redact và screenshot evidence.
+1. Upload the 3-row CSV from Section 5.
+2. Record upload timestamp and object key.
+3. Verify EventBridge matched event and FC invocation.
+4. Verify JSON output under `processed/v1/`.
+5. Confirm `rowCount=3`, `totalAmount=15.75`, `books=12.75`, `stationery=3.00`.
+6. Record end-to-end latency from upload to output readiness.
+7. Confirm zero loop invocations triggered by the output.
+8. Save redacted log metadata and screenshots as evidence.
 
-**Điều kiện qua pha:** Output chính xác, không có lỗi security hoặc loop.
+**Phase gate:** Accurate output, zero security gaps or loops.
 
-### Pha D — Negative tests
+### Phase D — Negative Tests
 
-| Test case | Cách thử an toàn | Kỳ vọng |
-|---|---|---|
-| Tệp .txt | Upload incoming/demo.txt | Rule không kích hoạt |
-| Tệp .csv ở output prefix | Upload processed/demo.csv | Không kích hoạt |
-| Wrong bucket | Upload bucket test khác được phép | Không kích hoạt |
-| CSV thiếu amount | Upload incoming/invalid.csv | Function validation fail, retry/DLQ theo config |
-| Duplicate row ID | File test lặp ID | Không tạo kết quả sai |
-| Oversized file | File giả lớn hơn 2 MiB trong lab | Bị từ chối bởi code |
-| Duplicate event | Test Function cùng CloudEvent 2 lần | Cùng output key, không double business effect |
-| Multipart complete | Upload mẫu qua multipart SDK đã cho phép | Trigger đúng CompleteMultipartUpload |
-| Network/permission error | Môi trường lab chuyên biệt, không đổi production role | Error được ghi và alert |
-| Backlog | Burst có rate limit/guardrail | Không mất events, không vượt quota |
+| Test Case | Safe Execution | Expected Result |
+| --- | --- | --- |
+| `.txt` file | Upload `incoming/demo.txt` | Rule does not fire |
+| `.csv` under output prefix | Upload `processed/demo.csv` | Does not fire |
+| Wrong bucket | Upload to another authorized test bucket | Does not fire |
+| CSV missing `amount` | Upload `incoming/invalid.csv` | Validation fails; retry/DLQ per config |
+| Duplicate row ID | Test file with duplicate ID | Produces no invalid output |
+| Oversized file | Synthetic file > 2 MiB in lab | Rejected by code |
+| Duplicate event | Run Test Function twice with same CloudEvent | Same output key; no doubled business effect |
+| Multipart complete | Authorized multipart SDK test upload | Triggers properly on `CompleteMultipartUpload` |
+| Network/permission error | Isolated lab environment; never break shared prod roles | Error logged and alerted |
+| Backlog | Rate-limited burst within guardrails | Zero dropped events; stays within quotas |
 
-Không cố tình làm hỏng RAM role/registry của tài khoản chung để thử negative test. Với lỗi network/permission, có thể dùng mock hoặc lab isolate.
+Never deliberately break shared RAM roles or registries just to run negative tests. Use mocks or isolated labs for network/permission errors.
 
-### Pha E — Resilience
+### Phase E — Resilience
 
-1. Tái gửi cùng CloudEvent và so sánh output.
-2. Quan sát total invocations và số lần PUT bị lặp.
-3. Thử một CSV invalid và kiểm trạng thái retry/DLQ.
-4. Sửa lỗi hoặc sửa file bằng **key mới** rồi reprocess.
-5. Kiểm output schemaVersion và sourceSha256.
-6. Giả lập burst 50–100 file theo budget lab, quan sát p95 duration.
-7. Bảo đảm concurrency/timeout nằm trong guardrails.
-8. Báo cáo race/idempotency gaps và phương án hoàn thiện.
+1. Resend the same CloudEvent and compare outputs.
+2. Observe total invocations and repeated PUT counts.
+3. Upload an invalid CSV and observe retry/DLQ state.
+4. Fix the error or upload a corrected file under a **new key** and reprocess.
+5. Check output `schemaVersion` and `sourceSha256`.
+6. Simulate a 50–100 file burst within lab budget and measure p95 duration.
+7. Confirm concurrency and timeouts remain within guardrails.
+8. Report race/idempotency gaps and hardening plans.
 
-### Pha F — Cost và cleanup
+### Phase F — Cost and Cleanup
 
-1. Xem usage/billing theo OSS, EventBridge, FC, SLS/DLQ.
-2. Ước lượng cost per valid processed file.
-3. Xác định TTL của input, output và logs theo policy.
-4. Export evidence không chứa data nhạy cảm.
-5. Disable trigger/rule trước khi dọn nếu cần tránh invocations mới.
-6. Dọn **chỉ** tài nguyên lab do nhóm tạo, sau khi owner xác nhận.
-7. Xác minh không còn tính phí resource lab không cần thiết.
+1. Inspect usage/billing across OSS, EventBridge, FC, and SLS/DLQ.
+2. Estimate cost per valid processed file.
+3. Define TTLs for inputs, outputs, and logs per policy.
+4. Export evidence free of sensitive data.
+5. Disable triggers/rules before cleanup if needed to avoid stray invocations.
+6. Delete **only** team-created lab resources after owner confirmation.
+7. Verify unneeded lab resources stop accruing fees.
 
-## 29. Mẫu acceptance report
+## 29. Acceptance Report Template
 
 ~~~yaml
 capstone:
@@ -1390,72 +1390,72 @@ capstone:
     failedEvents: null
     p95ProcessingMs: null
     averageCostPerFile: null
-  notes: "Mẫu đề bài, không phải kết quả chạy cloud thực tế"
+  notes: "Prompt template, NOT actual cloud run results"
   owner: capstone-team
   decision: NOT_YET_VERIFIED
 ~~~
 
-Chỉ chuyển decision sang PASS khi các phép thử đã được thực hiện và có bằng chứng. **Không gán số giả** cho measured để tạo cảm giác đã triển khai.
+Switch `decision` to `PASS` only after tests run with verified evidence. **Never enter fake numbers** under `measured` to simulate deployment.
 
-## 30. Rubric chấm capstone
+## 30. Capstone Grading Rubric
 
-| Tiêu chí | Trọng số | Đạt điểm tối đa khi |
-|---|---:|---|
-| Kiến trúc và event flow | 15% | Giải thích đúng OSS EventBridge FC, serving/data path và anti-loop |
-| Cấu hình OSS + EventBridge | 15% | Filter bucket/prefix/suffix/type chính xác, tránh duplicate rules |
-| Function và xử lý dữ liệu | 20% | Parser/Decimal/schema/size guard đúng, output deterministic |
-| Bảo mật RAM/OSS | 15% | Không static keys, private bucket, scoped execution role |
-| Idempotency, retry, DLQ | 15% | Test trùng và lỗi, có phân biệt lỗi vĩnh viễn/tạm |
-| Quan sát và xử lý sự cố | 10% | Event tracing, FC logs, SLI và runbook |
-| Chi phí và vận hành | 5% | Cost drivers, budget, concurrency, retention |
-| Báo cáo/bằng chứng | 5% | Mô tả test thật, gaps, điều kiện PASS/FAIL rõ |
+| Criterion | Weight | Full Marks Criteria |
+| --- | ---: | --- |
+| Architecture and event flow | 15% | Accurate explanation of OSS/EventBridge/FC, serving/data paths, anti-loop |
+| OSS + EventBridge setup | 15% | Exact bucket/prefix/suffix/type filters; no duplicate rules |
+| Function and data processing | 20% | Valid parser/Decimal/schema/size guards; deterministic output |
+| RAM/OSS security | 15% | No static keys, private bucket, scoped execution role |
+| Idempotency, retries, DLQ | 15% | Duplicate and failure tests; distinguishes permanent vs. transient errors |
+| Observability and triage | 10% | Event tracing, FC logs, SLIs, and runbook |
+| Cost and operations | 5% | Cost drivers, budget, concurrency, retention |
+| Report / evidence | 5% | Real test records, gaps, clear PASS/FAIL criteria |
 
-**Tổng: 100%.** Có thể chấm mức hoàn thành cơ bản khi pipeline chạy đúng, nhưng để đạt mức tốt phải có bảo mật, khả năng replay và chứng cứ độ tin cậy. Những lỗi nghiêm trọng như public bucket không cần thiết, static root AccessKey hoặc trigger loop không kiểm soát là lỗi blocker dù code parser cho ra số đúng.
+**Total: 100%.** Basic functionality earns partial credit, while high marks require security, replayability, and reliability evidence. Critical failures—unnecessary public buckets, static root AccessKeys, or uncontrolled trigger loops—block passing regardless of parser output accuracy.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-1. EventBridge truyền toàn bộ file CSV hay chỉ metadata sự kiện?
-2. Vì sao phải tạo prefix incoming/ và processed/ riêng?
-3. Native OSS trigger khác EventBridge-based OSS trigger ở đâu?
-4. CloudEvents có những field nào giúp trace?
-5. Tại sao không nghe InitiateMultipartUpload khi chỉ muốn xử lý file hoàn chỉnh?
-6. Khi dùng multipart upload, event type hoàn tất là gì?
-7. Vì sao bật trigger không đảm bảo event tới FC ngay cùng mili giây?
-8. Nếu FC ghi output vào cùng bucket, cơ chế nào ngăn vòng lặp?
-9. Tại sao event ID chưa đủ làm idempotency key nghiệp vụ?
-10. ETag có luôn bằng MD5 của toàn object không?
-11. Khi một object key bị overwrite giữa HEAD và GET, cơ chế If-Match giúp gì?
-12. Nếu một event cũ đến sau overwrite, còn có rủi ro nào?
-13. Vì sao immutable input key là một nguyên tắc quan trọng?
-14. Python 3.12 FC lấy temporary STS credentials ở đâu theo tài liệu?
-15. Quyền EventBridge invoke khác quyền function đọc OSS như thế nào?
-16. Vì sao không cấp oss:* cho function?
-17. Tại sao Decimal tốt hơn float khi tổng hợp tiền?
-18. Giới hạn 2 MiB trong code mẫu giải quyết rủi ro gì, chưa giải quyết rủi ro gì?
-19. Nếu function async được acknowledge nhưng execution thất bại, phải kiểm log/queue nào?
-20. DLQ có tự chứa toàn bộ nội dung CSV để restore không?
-21. Vì sao retry mãi một CSV thiếu cột là vô ích?
-22. Một file hợp lệ xử lý hai lần có thể gây ra loại chi phí nào?
-23. Nếu cần gửi email từ output, cần bổ sung gì để tránh email trùng?
-24. Vì sao không ghi raw CSV vào SLS logs?
-25. Nếu output count giảm nhưng OSS upload count vẫn tăng, phải xem những lớp nào?
-26. Lưu một triệu object nhỏ có thể gây vấn đề chi phí gì?
-27. Spring Boot nên trả kết quả upload ra sao nếu pipeline còn chạy bất đồng bộ?
-28. Vì sao cần version schema khi nâng cấp logic xử lý?
-29. Khi nào nên dùng queue trung gian hoặc hệ thống ETL thay cho FC đọc toàn file?
-30. Những bằng chứng tối thiểu nào chứng minh capstone đã hoàn thành?
+1. Does EventBridge pass the entire CSV file or only event metadata?
+2. Why must separate `incoming/` and `processed/` prefixes be used?
+3. How does a native OSS trigger differ from an EventBridge-based OSS trigger?
+4. Which CloudEvents fields assist with tracing?
+5. Why shouldn't you subscribe to `InitiateMultipartUpload` when processing only completed files?
+6. For multipart uploads, which event type signals completion?
+7. Why doesn't enabling a trigger guarantee events reach FC within the exact same millisecond?
+8. When FC writes outputs into the same bucket, what prevents an infinite loop?
+9. Why is event ID alone insufficient as a business idempotency key?
+10. Does ETag always equal the MD5 of the entire object?
+11. When an object key is overwritten between HEAD and GET, how does `If-Match` help?
+12. If a stale event arrives after an overwrite, what risks remain?
+13. Why is immutable input key naming an important design principle?
+14. Where does Python 3.12 FC obtain temporary STS credentials per official docs?
+15. How does EventBridge invocation permission differ from function OSS read permission?
+16. Why shouldn't you grant `oss:*` to the function?
+17. Why is `Decimal` better than `float` when summing currency?
+18. Which risks does the 2 MiB limit in sample code mitigate, and which remain unsolved?
+19. If an async invocation is acknowledged yet execution fails later, which logs/queues must you check?
+20. Does a DLQ automatically store the full CSV body for restoration?
+21. Why is endlessly retrying a CSV missing a column pointless?
+22. What costs can processing the same valid file twice incur?
+23. If sending emails from outputs, what extra mechanism prevents duplicate emails?
+24. Why should raw CSV contents never be printed into SLS logs?
+25. If output counts drop while OSS upload counts keep rising, which layers should you inspect?
+26. What cost problems can storing one million tiny objects cause?
+27. How should Spring Boot respond to uploads when the pipeline runs asynchronously?
+28. Why is schema versioning needed when upgrading processing logic?
+29. When should you use an intermediate queue or ETL engine instead of reading entire files in FC?
+30. What minimum evidence proves the capstone is complete?
 
-## 32. Mở rộng dự án sau khi hoàn thành
+## 32. Extending the Project After Completion
 
-### 32.1. Tách thành hai Functions
+### 32.1. Splitting into Two Functions
 
-- Function 1: metadata validation, antivirus/safe content scan theo công cụ phê duyệt.
-- Function 2: aggregate/transform, ghi output.
-- Dùng EventBridge rules hoặc queue để phối hợp và tránh pipeline quá tải.
+- Function 1: metadata validation and antivirus/safe-content scanning via approved tooling.
+- Function 2: aggregation/transformation and output writing.
+- Coordinate via EventBridge rules or queues to avoid overloading the pipeline.
 
-### 32.2. Lưu trạng thái vào database
+### 32.2. Persisting State in a Database
 
-Thêm Tablestore/RDS metadata:
+Add Tablestore/RDS metadata:
 
 ~~~text
 upload_id
@@ -1470,72 +1470,72 @@ created_at
 updated_at
 ~~~
 
-Thiết kế atomic claim/conditional update để không duplicate side effects. Đây là một bài toán khác với chỉ lưu JSON deterministic.
+Design atomic claims and conditional updates to prevent duplicate side effects—a harder problem than saving deterministic JSON alone.
 
-### 32.3. Chuyển đổi ảnh hoặc PDF
+### 32.3. Image or PDF Transformations
 
-Thay CSV parser bằng chuyển ảnh thumbnail, trích metadata PDF hoặc virus scan, nhưng phải quản lý memory/timeouts, phần mềm xử lý file độc hại và sandbox. Không chạy thư viện xử lý file không tin cậy với quyền rộng.
+Swap the CSV parser for thumbnail generation, PDF metadata extraction, or virus scanning while managing memory, timeouts, malicious-file handling, and sandboxing. Never run untrusted file parsers with broad privileges.
 
-### 32.4. GitOps/ROS/Terraform
+### 32.4. GitOps / ROS / Terraform
 
-Quản lý OSS bucket, RAM role, FC function, EventBridge rule, SLS và alerts bằng IaC. Chọn rõ nguồn quản lý trigger để không tạo duplicate rule khi triển khai lại.
+Manage OSS buckets, RAM roles, FC functions, EventBridge rules, SLS, and alerts via IaC. Pick one source of truth for triggers to avoid creating duplicate rules on redeploys.
 
-### 32.5. Batch replay
+### 32.5. Batch Replay
 
-Dùng inventory object + job queue thay vì bắn hàng triệu Test Function invocations đồng thời. Cần checkpoint, rate limiting, manifest xử lý và dedup state.
+Use object inventories + job queues rather than firing millions of `Test Function` calls at once. Implement checkpoints, rate limiting, processing manifests, and deduplication state.
 
-## 33. Checklist bàn giao vận hành
+## 33. Operational Handover Checklist
 
-| Nhóm | Bằng chứng cần có |
-|---|---|
-| Architecture | Sơ đồ OSS → EventBridge → FC → OSS |
-| Region | Đã kiểm đúng hỗ trợ OSS EventBridge, FC |
-| Bucket | Private, naming/retention, input/output prefix |
-| Event rules | Đúng type/prefix/suffix, không duplicate |
-| Function | Handler/runtime/dependencies/env đúng |
-| RAM | Execution role chỉ có scoped Get/Put |
-| Temporary credentials | Không có static AccessKey |
-| Input validation | Schema, bytes, rows, money, key |
-| Idempotency | Duplicate/stale event test |
-| Anti-loop | processed/ không kích hoạt rule |
-| Retry/DLQ | Lỗi được phát hiện và có đường reprocess |
+| Area | Required Evidence |
+| --- | --- |
+| Architecture | OSS → EventBridge → FC → OSS diagram |
+| Region | Verified OSS, EventBridge, and FC support |
+| Bucket | Private, naming/retention, input/output prefixes |
+| Event rules | Exact type/prefix/suffix, no duplicates |
+| Function | Correct handler/runtime/dependencies/env |
+| RAM | Execution role scoped to Get/Put only |
+| Temporary credentials | Zero static AccessKeys |
+| Input validation | Schema, bytes, rows, currency, key checks |
+| Idempotency | Duplicate and stale event tests |
+| Anti-loop | `processed/` does not trigger rule |
+| Retry/DLQ | Failures detected with a reprocessing path |
 | Observability | Event tracing, FC logs, alerts |
-| Cost | Storage/operations/compute/logs và budget |
-| CI/CD | Test, release version/alias, rollback |
-| Security | No PII/secrets in logs/output công khai |
-| Operations | Runbook, owner, RTO/SLO xử lý |
-| Evidence | Báo cáo đo thực tế và video/screenshots đã redact |
-| Cleanup | Kế hoạch dọn tài nguyên lab an toàn |
+| Cost | Storage/operations/compute/logs and budget |
+| CI/CD | Tests, release version/alias, rollback |
+| Security | No PII/secrets in logs or public outputs |
+| Operations | Runbook, owner, processing RTO/SLO |
+| Evidence | Measured test report and redacted video/screenshots |
+| Cleanup | Safe lab resource teardown plan |
 
-## 34. Kết luận
+## 34. Conclusion
 
-Capstone **“Tạo pipeline xử lý tệp bằng OSS, EventBridge và Function Compute”** kết nối ba thành phần chủ đạo của một kiến trúc event-driven trên Alibaba Cloud:
+The **"Building a File Processing Pipeline with OSS, EventBridge, and Function Compute"** capstone connects three core pillars of event-driven architecture on Alibaba Cloud:
 
-- **OSS** làm kho lưu trữ tệp và nguồn sự kiện.
-- **EventBridge** định tuyến theo event pattern, đưa các upload phù hợp tới target.
-- **Function Compute** thực hiện xử lý theo nhu cầu và tạo artifact có thể truy xuất.
+- **OSS** as both file repository and event source.
+- **EventBridge** routing matching uploads to targets via event patterns.
+- **Function Compute** executing on-demand processing and generating retrievable artifacts.
 
-Một pipeline đạt chất lượng không chỉ có output JSON đúng. Nó còn phải **lọc sự kiện đúng, tránh vòng lặp, bảo vệ credentials/dữ liệu, chịu được duplicate/retry, có cách xử lý lỗi, quan sát được latency và kiểm soát chi phí**.
+A quality pipeline goes beyond producing correct JSON outputs: it must **filter events cleanly, prevent loops, protect credentials and data, tolerate duplicates and retries, handle errors gracefully, observe latency, and control costs**.
 
-Sau khi thực hành, học viên phải có kiến trúc, source handler, rule/trigger configuration, test cases, kết quả thật, runbook và cost report. Những yêu cầu này tạo nền tảng để mở rộng sang xử lý ảnh, tài liệu, ETL batch hoặc tích hợp ứng dụng Spring Boot theo kiến trúc serverless an toàn.
+After completing the lab, learners must deliver the architecture, handler code, rule/trigger configs, test cases, real results, runbooks, and a cost report—building a foundation for image processing, document pipelines, batch ETL, or secure serverless Spring Boot integration.
 
-## Tài liệu tham khảo
+## References
 
-1. [Alibaba Cloud EventBridge — OSS events](https://www.alibabacloud.com/help/en/eventbridge/user-guide/oss-events): loại event, schema và danh sách region hỗ trợ.
-2. [Alibaba Cloud Function Compute — Configure EventBridge-based OSS trigger](https://www.alibabacloud.com/help/en/functioncompute/configure-an-eventbridge-based-oss-trigger): filter prefix/suffix, CloudEvents, chống vòng lặp.
-3. [Alibaba Cloud Function Compute — Overview of cloud product event triggers](https://www.alibabacloud.com/help/en/functioncompute/cloud-product-event-triggers-overview): cloud event triggers và EventBridge.
-4. [Alibaba Cloud EventBridge — Event targets overview](https://www.alibabacloud.com/help/en/eventbridge/user-guide/event-target-overview): Function Compute và các targets khác.
-5. [Alibaba Cloud EventBridge — Manage event rules](https://www.alibabacloud.com/help/en/eventbridge/user-guide/manage-event-rules): tạo filter/routing rules.
-6. [Alibaba Cloud EventBridge — Route events to Function Compute](https://www.alibabacloud.com/help/en/eventbridge/user-guide/route-events-to-function-compute): Object/ObjectList, sync/async invocation và transformation.
-7. [Alibaba Cloud EventBridge — Retry policies and dead-letter queues](https://www.alibabacloud.com/help/en/eventbridge/user-guide/retry-and-dead-letter): delivery retry và DLQ.
-8. [Alibaba Cloud Function Compute — Create an event-triggered function](https://www.alibabacloud.com/help/en/functioncompute/creating-an-event-function): runtime, role, config.
-9. [Alibaba Cloud Function Compute — Python handlers](https://www.alibabacloud.com/help/en/functioncompute/event-handlers-1-1): handler signature và Python 3.12 temporary credentials.
-10. [Alibaba Cloud Function Compute — Context](https://www.alibabacloud.com/help/en/functioncompute/contexts): request ID, runtime differences.
-11. [Alibaba Cloud Function Compute — Process OSS upload events](https://www.alibabacloud.com/help/en/functioncompute/use-event-functions-to-handle-oss-file-upload-events): end-to-end sample.
+1. [Alibaba Cloud EventBridge — OSS events](https://www.alibabacloud.com/help/en/eventbridge/user-guide/oss-events): event types, schemas, and supported regions.
+2. [Alibaba Cloud Function Compute — Configure EventBridge-based OSS trigger](https://www.alibabacloud.com/help/en/functioncompute/configure-an-eventbridge-based-oss-trigger): prefix/suffix filters, CloudEvents, anti-looping.
+3. [Alibaba Cloud Function Compute — Overview of cloud product event triggers](https://www.alibabacloud.com/help/en/functioncompute/cloud-product-event-triggers-overview): cloud event triggers and EventBridge.
+4. [Alibaba Cloud EventBridge — Event targets overview](https://www.alibabacloud.com/help/en/eventbridge/user-guide/event-target-overview): Function Compute and other targets.
+5. [Alibaba Cloud EventBridge — Manage event rules](https://www.alibabacloud.com/help/en/eventbridge/user-guide/manage-event-rules): creating filter and routing rules.
+6. [Alibaba Cloud EventBridge — Route events to Function Compute](https://www.alibabacloud.com/help/en/eventbridge/user-guide/route-events-to-function-compute): Object/ObjectList, sync/async invocation, and transformation.
+7. [Alibaba Cloud EventBridge — Retry policies and dead-letter queues](https://www.alibabacloud.com/help/en/eventbridge/user-guide/retry-and-dead-letter): delivery retries and DLQs.
+8. [Alibaba Cloud Function Compute — Create an event-triggered function](https://www.alibabacloud.com/help/en/functioncompute/creating-an-event-function): runtimes, roles, configuration.
+9. [Alibaba Cloud Function Compute — Python handlers](https://www.alibabacloud.com/help/en/functioncompute/event-handlers-1-1): handler signatures and Python 3.12 temporary credentials.
+10. [Alibaba Cloud Function Compute — Context](https://www.alibabacloud.com/help/en/functioncompute/contexts): request IDs and runtime differences.
+11. [Alibaba Cloud Function Compute — Process OSS upload events](https://www.alibabacloud.com/help/en/functioncompute/use-event-functions-to-handle-oss-file-upload-events): end-to-end example.
 12. [Alibaba Cloud Function Compute — Grant event source permissions](https://www.alibabacloud.com/help/en/functioncompute/grant-an-event-source-permissions-to-access-function-compute-1): invocation authorization.
-13. [Alibaba Cloud Function Compute — Async invocation overview](https://www.alibabacloud.com/help/en/functioncompute/async-invocation-overview): retry/result/async execution considerations.
-14. [Alibaba Cloud OSS — API reference](https://www.alibabacloud.com/help/en/oss/developer-reference/api-overview): object lifecycle, GetObject, PutObject và HEAD.
-15. [Alibaba Cloud OSS — Regions and endpoints](https://www.alibabacloud.com/help/en/oss/user-guide/regions-and-endpoints): endpoint nội bộ theo region.
-16. [Alibaba Cloud RAM — Overview](https://www.alibabacloud.com/help/en/ram/product-overview/what-is-ram): scoped roles/policies và principle of least privilege.
-17. [Alibaba Cloud Simple Log Service](https://www.alibabacloud.com/help/en/sls/): lưu và phân tích logs.
-18. [CloudEvents Specification](https://github.com/cloudevents/spec): khái niệm source/type/id/data và event envelope.
+13. [Alibaba Cloud Function Compute — Async invocation overview](https://www.alibabacloud.com/help/en/functioncompute/async-invocation-overview): retries, results, and async execution considerations.
+14. [Alibaba Cloud OSS — API reference](https://www.alibabacloud.com/help/en/oss/developer-reference/api-overview): object lifecycle, `GetObject`, `PutObject`, and `HEAD`.
+15. [Alibaba Cloud OSS — Regions and endpoints](https://www.alibabacloud.com/help/en/oss/user-guide/regions-and-endpoints): internal endpoints by region.
+16. [Alibaba Cloud RAM — Overview](https://www.alibabacloud.com/help/en/ram/product-overview/what-is-ram): scoped roles/policies and least privilege.
+17. [Alibaba Cloud Simple Log Service](https://www.alibabacloud.com/help/en/sls/): storing and analyzing logs.
+18. [CloudEvents Specification](https://github.com/cloudevents/spec): `source`/`type`/`id`/`data` concepts and event envelopes.

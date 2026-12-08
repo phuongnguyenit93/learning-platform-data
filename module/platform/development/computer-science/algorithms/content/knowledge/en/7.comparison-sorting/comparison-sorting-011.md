@@ -1,139 +1,139 @@
-# Introsort và cách kết hợp nhiều chiến lược sắp xếp
+# Introsort and Combining Multiple Sorting Strategies
 
-Một thuật toán sắp xếp thường có ưu điểm trong một số tình huống và nhược điểm trong những tình huống khác. **Quicksort** thường nhanh trong thực tế nhờ phân hoạch tại chỗ, nhưng có thể chậm tới bậc `O(n²)` nếu liên tục chọn điểm chia lệch. **Heapsort** bảo đảm `O(n log n)` ở trường hợp xấu nhất nhưng thường có cách truy cập bộ nhớ kém thuận lợi hơn. **Insertion sort** có bậc `O(n²)` trên đoạn dài, song rất đơn giản và có chi phí cố định thấp khi đoạn còn ít phần tử.
+Every sorting algorithm typically has strengths in some situations and weaknesses in others. **Quicksort** is often fast in practice thanks to in-place partitioning, yet can slow down to `O(n²)` if it repeatedly picks skewed pivots. **Heapsort** guarantees `O(n log n)` in the worst case yet generally has less favorable memory access patterns. **Insertion sort** is `O(n²)` on long ranges, yet very simple with low fixed overhead when a range has few elements.
 
-**Introsort (introspective sort)** kết hợp ưu điểm của các chiến lược này:
+**Introsort (introspective sort)** combines the strengths of these strategies:
 
-1. **Bắt đầu bằng phân hoạch kiểu Quicksort** để tận dụng tốc độ thường tốt.
-2. **Theo dõi ngân sách độ sâu phân hoạch**. Nếu đã phân hoạch quá sâu mà đoạn còn lớn, **chuyển sang Heapsort** để bảo vệ giới hạn thời gian xấu nhất.
-3. **Dùng Insertion sort cho các đoạn nhỏ**, nơi một thuật toán đơn giản thường tiết kiệm chi phí hơn việc tiếp tục chia nhỏ.
+1. **Start with Quicksort-style partitioning** to take advantage of its typical speed.
+2. **Track a partition depth budget.** If partitioning goes too deep while the range is still large, **switch to Heapsort** to protect the worst-case time bound.
+3. **Use Insertion sort for small ranges**, where a simple algorithm usually saves overhead compared to continuing to subdivide.
 
-Đây là một ví dụ về **thiết kế thuật toán lai (hybrid algorithm)**: chọn chiến lược theo trạng thái của bài toán thay vì bắt một thuật toán đơn lẻ giải quyết mọi kích thước và phân bố dữ liệu. Việc thay đổi chiến lược phải giữ nguyên hợp đồng sắp xếp: kết quả cuối cùng **không giảm**, gồm **đúng các phần tử đầu vào**, kể cả các bản sao.
+This is an example of **hybrid algorithm design**: choosing a strategy based on the problem's state rather than forcing a single algorithm to handle all sizes and data distributions. Switching strategies must uphold the sorting contract: the final result is **non-decreasing** and contains **the exact input elements**, including duplicates.
 
-## 1. So sánh vai trò của ba thuật toán
+## 1. Comparing the Roles of the Three Algorithms
 
-| Chiến lược | Ý tưởng cốt lõi | Thời gian thường quan tâm | Điểm mạnh và giới hạn |
+| Strategy | Core Idea | Time Typically of Interest | Strengths and Limitations |
 |---|---|---|---|
-| Quicksort | Chọn một giá trị chốt `pivot`, chia phần tử nhỏ/lớn hơn chốt, rồi xử lý các đoạn con | `O(n log n)` trong tình huống phân hoạch đủ cân đối; xấu nhất `O(n²)` nếu không có cơ chế cứu | Phân hoạch tại chỗ, thuận lợi trong nhiều dữ liệu thực tế; dễ suy thoái vì điểm chia lệch |
-| Heapsort | Xây **max-heap**, liên tiếp đưa phần tử lớn nhất về cuối vùng cần sắp | `Θ(n log n)` ở trường hợp xấu nhất | Có chặn trên chặt chẽ và bộ nhớ phụ `O(1)` với bản lặp; truy cập bộ nhớ thường kém liền mạch hơn |
-| Insertion sort | Chèn từng phần tử vào tiền tố đã có thứ tự | `O(k²)` trên đoạn dài `k`; `O(k)` nếu đã sắp | Cấu trúc nhỏ gọn, phù hợp đoạn rất ngắn hoặc gần có thứ tự |
-| **Introsort** | Quicksort trước, Heapsort khi cạn ngân sách sâu, Insertion sort cho đoạn ngắn | **`O(n log n)` xấu nhất** cho `n≥2` | Kết hợp hiệu quả thực tế và bảo đảm lý thuyết; cần cài đặt ranh giới và chuyển chiến lược đúng |
+| Quicksort | Pick a `pivot` value, separate elements smaller/larger than the pivot, then process subranges | `O(n log n)` with reasonably balanced splits; worst `O(n²)` without a safeguard | In-place partitioning, favorable on many real datasets; vulnerable to skewed splits |
+| Heapsort | Build a **max-heap**, repeatedly move the largest element to the end of the active range | `Θ(n log n)` in the worst case | Tight upper bound and `O(1)` auxiliary space iteratively; memory access is typically less contiguous |
+| Insertion sort | Insert each element into an already sorted prefix | `O(k²)` on a range of length `k`; `O(k)` if already sorted | Compact structure, well-suited to very short or nearly sorted ranges |
+| **Introsort** | Quicksort first, Heapsort when depth budget runs out, Insertion sort for short ranges | **`O(n log n)` worst case** for `n≥2` | Combines practical efficiency with theoretical guarantee; requires careful bounds and strategy switching |
 
-Bậc tiệm cận chỉ cho biết tốc độ tăng khi đầu vào lớn. Các ngưỡng cắt cụ thể chịu ảnh hưởng bởi bộ xử lý, bộ nhớ đệm, cách chọn `pivot`, kiểu dữ liệu và chi phí so sánh. Chẳng hạn `16` hay `24` phần tử là lựa chọn triển khai có thể đo đạc và điều chỉnh, **không phải hằng số bắt buộc của định nghĩa Introsort**.
+Asymptotics only describe growth rates as input gets large. Specific cutoff thresholds depend on CPU, caches, `pivot` selection, data types, and comparison costs. For instance, `16` or `24` elements are tunable implementation choices to benchmark, **not mandatory constants in Introsort's definition**.
 
-### Vì sao không chỉ dùng Quicksort?
+### Why Not Use Quicksort Alone?
 
-Giả sử một kiểu chọn chốt liên tục tạo phân hoạch kích thước `0` và `n-1`. Số công việc có dạng:
+Suppose a pivot rule repeatedly creates partitions of size `0` and `n-1`. Work follows:
 
 \[
 T(n)=T(n-1)+\Theta(n),
 \]
 
-nên `T(n)=Θ(n²)`. Chọn chốt ngẫu nhiên hoặc lấy trung vị của ba mẫu có thể cải thiện hành vi thường gặp, nhưng **không tự bảo đảm giới hạn xấu nhất `O(n log n)`** cho mọi đầu vào. Introsort kiểm soát rủi ro đó bằng một thuật toán dự phòng có bảo đảm: Heapsort.
+giving `T(n)=Θ(n²)`. Random pivots or median-of-three sampling can improve typical behavior, yet **do not by themselves guarantee an `O(n log n)` worst-case bound** across all inputs. Introsort controls that risk with a fallback algorithm carrying a hard guarantee: Heapsort.
 
-### Vì sao Insertion sort lại có mặt trong một thuật toán `O(n log n)`?
+### Why Is Insertion Sort Inside an `O(n log n)` Algorithm?
 
-Với một đoạn chỉ khoảng vài phần tử, việc chọn chốt, phân hoạch và quản lý lời gọi có thể tốn chi phí cố định không nhỏ. Insertion sort chỉ cần các thao tác so sánh và dịch chuyển đơn giản. Nếu giới hạn độ dài các đoạn xử lý bằng Insertion sort là một hằng số `K`, tổng thời gian của toàn bộ các đoạn nhỏ vẫn bị chặn bởi `O(nK)=O(n)`, nên không làm hỏng bảo đảm `O(n log n)` của Introsort.
+For a range of just a handful of elements, choosing a pivot, partitioning, and managing calls can incur non-trivial fixed overhead. Insertion sort needs only simple comparisons and shifts. If the length limit for Insertion sort ranges is a constant `K`, total work across all small ranges is bounded by `O(nK)=O(n)`, preserving Introsort's `O(n log n)` guarantee.
 
-## 2. Luồng điều phối của Introsort
+## 2. Introsort Dispatch Flow
 
-Một phiên bản tiêu biểu áp dụng cho dãy `a[0..n-1]`:
+A typical version applied to sequence `a[0..n-1]`:
 
 ```text
 introSort(a):
-    nếu n < 2: kết thúc
+    if n < 2: return
     depthLimit = 2 * floor(log2(n))
     sortRange(a, 0, n, depthLimit)
 
 sortRange(a, from, to, depthLimit):
-    nếu đoạn còn rất ngắn:
+    if range is very short:
         insertionSort(a, from, to)
-        kết thúc
+        return
 
-    nếu depthLimit == 0:
+    if depthLimit == 0:
         heapSort(a, from, to)
-        kết thúc
+        return
 
-    chọn pivot và phân hoạch đoạn
-    gọi sortRange trên các phần cần sắp tiếp
-        với depthLimit - 1
+    pick pivot and partition range
+    call sortRange on remaining subranges
+        with depthLimit - 1
 ```
 
-Ta dùng **khoảng nửa mở `[from,to)`**: chỉ số `from` được lấy, chỉ số `to` không được lấy. Độ dài đoạn bằng `to-from`. Một đoạn rỗng có `from==to`. Thống nhất quy ước giúp tránh lỗi bỏ sót phần tử đầu/cuối.
+We use **half-open intervals `[from,to)`**: index `from` is inclusive, index `to` is exclusive. Segment length equals `to-from`. An empty range has `from==to`. Keeping one convention prevents off-by-one bugs at endpoints.
 
-**Thứ tự ưu tiên:** nếu đoạn đã ngắn, Insertion sort là đủ; nếu đoạn vẫn dài và ngân sách độ sâu đã hết, dùng Heapsort; nếu chưa chạm hai điều kiện đó, tiếp tục phân hoạch kiểu Quicksort.
+**Priority order:** if the range is already short, Insertion sort suffices; if the range is still long and the depth budget is exhausted, use Heapsort; if neither condition triggers, continue Quicksort partitioning.
 
-Ngân sách phổ biến là `2⌊log₂n⌋`. Đây là **số lần phân hoạch được phép dọc một đường xử lý**, không phải kích thước mảng và không phải bộ đếm số lần so sánh. Khi gọi các nhánh con, ngân sách giảm. Nếu chỉ một nhánh bị lệch liên tiếp, nhánh đó sớm hết ngân sách và được xử lý bằng Heapsort. Các đoạn con không nhất thiết chuyển chiến lược cùng lúc.
+A common budget is `2⌊log₂n⌋`. This is **the allowed number of partition levels along one execution path**, not the array size and not a comparison counter. When recursing into child branches, the budget decreases. If only one branch keeps skewing, that branch quickly runs out of budget and switches to Heapsort. Subranges do not necessarily switch strategies at the same time.
 
-Một số triển khai công nghiệp có cách tối ưu khác: ngưỡng Insertion sort, chọn `pivot` và quản lý ngăn xếp đều có thể thay đổi. Điều định nghĩa ý tưởng Introsort là **bắt đầu với thuật toán thực dụng và chuyển sang phương án có chặn xấu nhất khi dấu hiệu suy thoái xuất hiện**.
+Industrial implementations may apply further optimizations: Insertion sort thresholds, `pivot` selection, and stack management can all vary. What defines Introsort is **starting with a practical fast-path algorithm and falling back to a worst-case-bounded algorithm when signs of degeneration appear**.
 
-## 3. Phân hoạch ba vùng để xử lý phần tử trùng
+## 3. Three-Way Partitioning for Duplicate Elements
 
-Quicksort cơ bản thường phân hoạch thành hai phía so với `pivot`. Khi nhiều giá trị bằng nhau, việc liên tục xử lý lại các phần tử trùng có thể gây công việc không cần thiết. Bản minh họa trong bài dùng **phân hoạch ba vùng (three-way partition)**:
+Basic Quicksort typically partitions into two sides relative to `pivot`. When many values are equal, repeatedly reprocessing duplicate elements wastes work. The implementation in this lesson uses **three-way partitioning**:
 
-- `[from,lt)` chứa các giá trị **nhỏ hơn** `pivot`.
-- `[lt,gt+1)` chứa các giá trị **bằng** `pivot` sau khi phân hoạch xong.
-- `[gt+1,to)` chứa các giá trị **lớn hơn** `pivot`.
+- `[from,lt)` holds values **less than** `pivot`.
+- `[lt,gt+1)` holds values **equal to** `pivot` once partitioning finishes.
+- `[gt+1,to)` holds values **greater than** `pivot`.
 
-Trong lúc quét, thêm con trỏ `i` để duy trì bất biến:
+During scanning, an extra pointer `i` maintains the invariant:
 
 ```text
 [from ... lt)   [lt ... i)    [i ... gt]    (gt ... to)
-   < pivot       = pivot       chưa xét       > pivot
+   < pivot       = pivot       unexamined     > pivot
 ```
 
-Ban đầu `lt=i=from` và `gt=to-1`. Khi `i<=gt`:
+Initially `lt=i=from` and `gt=to-1`. While `i<=gt`:
 
-1. Nếu `a[i]<pivot`, đổi chỗ `a[i]` với `a[lt]`, rồi tăng cả `lt` và `i`.
-2. Nếu `a[i]==pivot`, chỉ tăng `i`.
-3. Nếu `a[i]>pivot`, đổi chỗ `a[i]` với `a[gt]` rồi giảm `gt`; **không tăng `i`**, bởi phần tử vừa đổi từ cuối sang chưa được phân loại.
+1. If `a[i]<pivot`, swap `a[i]` with `a[lt]`, then increment both `lt` and `i`.
+2. If `a[i]==pivot`, increment only `i`.
+3. If `a[i]>pivot`, swap `a[i]` with `a[gt]` and decrement `gt`; **do not increment `i`**, because the element swapped from the back has not been classified yet.
 
-Ví dụ, với `pivot=4`, phân hoạch dãy `[4,2,4,7,1,4,9]` có thể tạo các vùng tương đương với:
+For example, with `pivot=4`, partitioning `[4,2,4,7,1,4,9]` can yield regions equivalent to:
 
 ```text
 [2, 1] | [4, 4, 4] | [9, 7]
  < 4   |    = 4    |  > 4
 ```
 
-Sau phân hoạch, **không cần sắp lại vùng bằng chốt** vì mọi giá trị ở đó đã bằng nhau. Chỉ hai vùng nhỏ hơn và lớn hơn cần xử lý tiếp. Nếu toàn bộ đoạn đều bằng `pivot`, vòng phân hoạch duyệt đoạn một lần rồi cả hai vùng con đều rỗng. Điều này rất hữu ích cho dãy chứa nhiều bản sao.
+After partitioning, **the equal-to-pivot region needs no further sorting** since all values in it are identical. Only the smaller and larger regions need further work. If the whole segment equals `pivot`, partitioning scans it once and both child regions are empty. This is very helpful for sequences with many duplicates.
 
-Trong mã, `pivot` được chọn bằng **giá trị trung vị của ba mẫu**: phần tử đầu, phần tử giữa và phần tử cuối của đoạn. Đây là một cách chọn chốt thường được dùng để giảm nguy cơ chọn một cực trị quá hiển nhiên; nó **không bảo đảm** phân hoạch luôn cân đối. Tính đúng đến từ việc mỗi phần tử được đặt đúng vùng, còn bảo đảm thời gian xấu nhất đến từ Heapsort dự phòng.
+In the code, `pivot` is selected via **median-of-three sampling**: the first, middle, and last elements of the range. This is a common heuristic to reduce the chance of picking an obvious extremum; it **does not guarantee** balanced partitions. Correctness comes from placing every element into its right region, while the worst-case time guarantee comes from the Heapsort fallback.
 
-## 4. Heapsort dự phòng và Insertion sort trên đoạn con
+## 4. Fallback Heapsort and Subrange Insertion Sort
 
-### Heapsort cho đoạn `[from,to)`
+### Heapsort for Range `[from,to)`
 
-Nếu ngân sách độ sâu về `0` trong khi đoạn vẫn lớn, ta sắp **chỉ đoạn con đó** bằng Heapsort. Không được vô tình sắp toàn bộ mảng lại từ đầu hoặc thay đổi các phần tử nằm ngoài khoảng được giao.
+If the depth budget reaches `0` while the range is still large, we sort **only that subrange** with Heapsort. Never accidentally re-sort the entire array from index 0 or modify elements outside the assigned bounds.
 
-Max-heap được biểu diễn bằng chỉ số **tương đối** với `from`:
+The max-heap uses indices **relative** to `from`:
 
-- Nút tương đối `r` có con trái `2r+1` và con phải `2r+2` nếu những vị trí đó nhỏ hơn kích thước heap.
-- Giá trị thực trong mảng là `a[from+r]`.
-- Sau khi xây heap, `a[from]` là giá trị lớn nhất còn lại trong vùng heap.
-- Đổi gốc với vị trí cuối của heap rồi giảm kích thước heap và vun lại để đưa giá trị lớn tiếp theo về đúng vị trí.
+- Relative node `r` has left child `2r+1` and right child `2r+2` when those indices are less than the heap size.
+- The actual array element is `a[from+r]`.
+- After building the heap, `a[from]` holds the largest remaining value in the heap region.
+- Swap the root with the last heap slot, shrink heap size, and sift down to place the next largest value.
 
-Bước xây heap mất `O(k)` cho đoạn dài `k`, và các lần lấy cực đại có tổng `O(k log k)`. Bản cài đặt dưới đây thực hiện `siftDown` bằng vòng lặp, nên bộ nhớ phụ của Heapsort là `O(1)`.
+Heap construction takes `O(k)` for a range of length `k`, and extractions take `O(k log k)` total. The implementation below writes `siftDown` iteratively, giving Heapsort `O(1)` auxiliary space.
 
-### Insertion sort khi đoạn nhỏ
+### Insertion Sort on Small Ranges
 
-Với đoạn dài không quá `16` phần tử, ta duyệt từ trái sang phải, giữ một tiền tố đã sắp và chèn phần tử mới vào đúng vị trí bằng cách dịch những giá trị lớn hơn sang phải.
+For ranges of at most `16` elements, scan left to right, keeping a sorted prefix and inserting each new element into its proper spot by shifting larger values right.
 
-Bất biến của Insertion sort: trước mỗi vòng xử lý `i`, tiền tố `a[from..i-1]` đã có thứ tự không giảm và chứa đúng các phần tử ban đầu của tiền tố đó. Sau khi dịch các phần tử lớn hơn và chèn `a[i]` cũ, tiền tố tăng thêm một phần tử mà vẫn có thứ tự.
+Insertion sort invariant: before iteration `i`, prefix `a[from..i-1]` is non-decreasing and contains the exact original elements of that prefix. After shifting larger elements and inserting old `a[i]`, the prefix grows by one element while remaining ordered.
 
-Mặc dù riêng một đoạn dài `k` có thể tốn `Θ(k²)`, việc cố định `k<=16` khiến mỗi đoạn tốn công việc bị chặn bằng một hằng số. Tổng chi phí trên các đoạn nhỏ vì vậy tỷ lệ tuyến tính với số phần tử.
+Although a single range of length `k` can take `Θ(k²)`, capping `k<=16` bounds each range's work by a constant. Total cost across all small ranges is therefore linear in the number of elements.
 
-## 5. Chương trình Java 17+ hoàn chỉnh
+## 5. Complete Java 17+ Program
 
-Mã sau là **một bản Introsort minh họa**, không phụ thuộc thư viện sắp xếp. Nó kết hợp:
+The code below is **an illustrative Introsort implementation** independent of library sorting routines. It combines:
 
-- Quicksort với **trung vị ba mẫu** và **phân hoạch ba vùng**.
-- Heapsort khi hết ngân sách độ sâu.
-- Insertion sort cho đoạn có không quá `16` phần tử.
-- Đệ quy **chỉ trên đoạn nhỏ hơn** và vòng lặp để xử lý đoạn lớn hơn nhằm giới hạn số khung lời gọi.
+- Quicksort with **median-of-three** and **three-way partitioning**.
+- Heapsort when the depth budget is exhausted.
+- Insertion sort for ranges of at most `16` elements.
+- Recursing **only on the smaller segment** and looping over the larger segment to bound call-stack frames.
 
-Kết quả sắp xếp tăng dần, **ngay trên mảng đầu vào**. Hàm công khai quy định `null` là đầu vào không hợp lệ và ném `IllegalArgumentException`. Mảng rỗng hoặc một phần tử hợp lệ và không cần xử lý.
+Results are sorted ascending **directly in the input array**. The public method treats `null` as invalid input and throws `IllegalArgumentException`. Empty and single-element arrays are valid and require no work.
 
-Lưu dưới tên **`IntroSortDemo.java`**:
+Save as **`IntroSortDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -152,13 +152,13 @@ public final class IntroSortDemo {
             return;
         }
 
-        // floor(log2(n)) cho n >= 2; không dùng log số thực.
+        // floor(log2(n)) for n >= 2; avoids floating-point log.
         int floorLog2 = 31 - Integer.numberOfLeadingZeros(a.length);
         int depthLimit = 2 * floorLog2;
         sortRange(a, 0, a.length, depthLimit);
     }
 
-    // Xử lý khoảng nửa mở [from, to).
+    // Processes half-open range [from, to).
     private static void sortRange(
             int[] a, int from, int to, int depthLimit) {
         while (to - from > INSERTION_THRESHOLD) {
@@ -177,7 +177,7 @@ public final class IntroSortDemo {
 
             // [from,lt): < pivot
             // [lt,i): == pivot
-            // [i,gt]: chưa xét
+            // [i,gt]: unexamined
             // (gt,to): > pivot
             while (i <= gt) {
                 if (a[i] < pivot) {
@@ -187,17 +187,17 @@ public final class IntroSortDemo {
                 } else if (a[i] > pivot) {
                     swap(a, i, gt);
                     gt--;
-                    // Chưa tăng i: giá trị đổi từ cuối chưa xét.
+                    // Do not increment i: value swapped from end is unexamined.
                 } else {
                     i++;
                 }
             }
 
-            // [lt,gt+1) đã bằng pivot, không cần sắp nữa.
+            // [lt,gt+1) equals pivot and needs no further sorting.
             int leftLength = lt - from;
             int rightLength = to - (gt + 1);
 
-            // Chỉ đệ quy vào đoạn nhỏ hơn.
+            // Recurse only on the smaller segment.
             if (leftLength < rightLength) {
                 sortRange(a, from, lt, depthLimit);
                 from = gt + 1;
@@ -205,7 +205,7 @@ public final class IntroSortDemo {
                 sortRange(a, gt + 1, to, depthLimit);
                 to = lt;
             }
-            // Vòng while tiếp tục xử lý đoạn lớn hơn.
+            // The while loop continues processing the larger segment.
         }
 
         insertionSort(a, from, to);
@@ -239,11 +239,11 @@ public final class IntroSortDemo {
         }
     }
 
-    // Heapsort chỉ trong [from,to), chỉ số heap là tương đối.
+    // Heapsort only within [from,to); heap indices are relative.
     private static void heapSort(int[] a, int from, int to) {
         int length = to - from;
 
-        // Xây max-heap từ các nút cha, đi từ dưới lên.
+        // Build max-heap bottom-up from parent nodes.
         for (int root = length / 2 - 1; root >= 0; root--) {
             siftDown(a, from, root, length);
         }
@@ -256,8 +256,8 @@ public final class IntroSortDemo {
 
     private static void siftDown(
             int[] a, int base, int root, int heapSize) {
-        // Nút ở nửa sau không có con; điều kiện này cũng
-        // tránh tính 2*root+1 khi root quá lớn.
+        // Nodes in the second half have no children; this check also
+        // avoids computing 2*root+1 when root is large.
         while (root < heapSize / 2) {
             int child = 2 * root + 1;
             if (child + 1 < heapSize
@@ -286,8 +286,8 @@ public final class IntroSortDemo {
         introSort(mixed);
         System.out.println("Mixed: " + Arrays.toString(mixed));
 
-        // Chủ động đặt độ sâu bằng 0 để kiểm tra nhánh cứu
-        // bằng Heapsort; đây là kiểm thử hàm nội bộ.
+        // Intentionally pass depth 0 to test the Heapsort fallback
+        // branch; this tests an internal helper method directly.
         int[] forcedHeap = {
             19, 8, 14, 3, 0, 11, 5, 18, 7, 12,
             4, 16, 1, 10, 6, 17, 2, 13, 9, 15
@@ -332,14 +332,14 @@ public final class IntroSortDemo {
 }
 ```
 
-Dùng JDK 17 trở lên:
+Use JDK 17 or later:
 
 ```bash
 javac IntroSortDemo.java
 java IntroSortDemo
 ```
 
-Kết quả chuẩn:
+Exact output:
 
 ```text
 Mixed: [-2, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 5, 6, 7, 7, 8, 9, 9, 10, 11, 12]
@@ -351,144 +351,144 @@ Empty length: 0
 One: [42]
 ```
 
-**Cách đọc ví dụ:**
+**Reading the example:**
 
-- `mixed` có số âm, số dương và nhiều bản sao. Kết quả vẫn giữ nguyên **tần suất** từng giá trị và có thứ tự không giảm.
-- `forcedHeap` có `20 > 16` phần tử và gọi `sortRange` với ngân sách `0`, vì vậy thực sự đi qua nhánh **Heapsort dự phòng**. Đây là kiểm thử chủ động đường xử lý nội bộ, không phải lời gọi API thông thường.
-- `allEqual` kiểm tra dãy có nhiều giá trị trùng. Phân hoạch ba vùng loại cả đoạn bằng chốt mà không phải chia lại từng bản sao.
-- `reverse` kiểm tra dữ liệu ban đầu giảm dần; `already` kiểm tra dữ liệu đã tăng; `empty` và `one` xác nhận các trường hợp biên.
+- `mixed` contains negatives, positives, and duplicates. The output preserves the **frequency** of each value and is non-decreasing.
+- `forcedHeap` has `20 > 16` elements and invokes `sortRange` with budget `0`, thus exercising the **Heapsort fallback** branch. This deliberately tests an internal code path, not a typical API call.
+- `allEqual` checks a sequence full of identical values. Three-way partitioning eliminates the entire equal block without re-splitting each copy.
+- `reverse` tests initially descending data; `already` tests already ascending data; `empty` and `one` verify boundary cases.
 
-### Tại sao mã chỉ đệ quy vào một phía?
+### Why Does the Code Recurse Only on One Side?
 
-Sau phân hoạch, hai phía `< pivot` và `> pivot` độc lập. Thay vì gọi đệ quy cả hai phía, `sortRange` **gọi đệ quy cho phía nhỏ hơn** rồi thay `from` hoặc `to` để xử lý phía lớn hơn ngay trong vòng `while` hiện tại.
+After partitioning, the `< pivot` and `> pivot` sides are independent. Instead of recursing on both sides, `sortRange` **recurses on the smaller side** and updates `from` or `to` to handle the larger side inside the active `while` loop.
 
-Vì phía được đệ quy có kích thước không quá một nửa đoạn đang xử lý, **số khung đệ quy đồng thời** bị chặn bởi `O(log n)`. Kỹ thuật này làm giảm rủi ro ngăn xếp sâu ngay cả trước khi tính đến ngân sách độ sâu. Toàn bộ chương trình vẫn có bộ nhớ phụ `O(log n)` do ngăn xếp, mặc dù các thao tác phân hoạch, Heap và Insertion không cấp thêm mảng.
+Because the recursed side has size at most half the active range, **concurrent recursion frames** are bounded by `O(log n)`. This limits deep-stack risk even before accounting for the depth budget. The full program still uses `O(log n)` auxiliary stack space, even though partitioning, Heapsort, and Insertion sort allocate no extra arrays.
 
-## 6. Phân tích tính đúng
+## 6. Correctness Analysis
 
-Để chứng minh Introsort đúng, cần kiểm tra từng thành phần và việc chuyển đổi giữa chúng.
+To prove Introsort correct, verify each component and the transitions between them.
 
-**(1) Phân hoạch giữ nguyên tập phần tử.** Mỗi bước phân hoạch chỉ hoán đổi phần tử trong `[from,to)`, nên không thêm hoặc làm mất giá trị. Bất biến bốn vùng bảo đảm khi `i>gt`, mọi phần tử bên trái nhỏ hơn chốt, ở giữa bằng chốt và bên phải lớn hơn chốt. Vì thế, nếu sắp hai vùng ngoài thì toàn bộ đoạn đã sắp.
+**(1) Partitioning preserves the element multiset.** Each partition step only swaps elements within `[from,to)`, neither adding nor dropping values. The four-region invariant ensures that when `i>gt`, all left elements are smaller than the pivot, middle elements equal the pivot, and right elements exceed the pivot. Thus sorting both outer regions sorts the entire range.
 
-**(2) Phân hoạch không mắc kẹt.** Mỗi lượt xử lý hoặc tăng `i` hoặc giảm `gt`, nên số phần tử chưa xét `gt-i+1` giảm sau mỗi lượt. Kết thúc có ít nhất một phần tử ở vùng bằng chốt vì giá trị `pivot` được chọn từ chính đoạn. Các lời gọi tiếp theo xử lý đoạn nhỏ hơn đoạn ban đầu, hoặc gặp điều kiện dừng.
+**(2) Partitioning never stalls.** Each step either increments `i` or decrements `gt`, so unexamined elements `gt-i+1` decrease every iteration. Upon completion, at least one element sits in the equal region because `pivot` was drawn from the range itself. Subsequent calls handle strictly smaller ranges or hit a stopping condition.
 
-**(3) Insertion sort đúng trên đoạn nhỏ.** Bất biến tiền tố đã sắp và thao tác chèn đúng vị trí bảo đảm đoạn `[from,to)` có thứ tự sau khi thuật toán kết thúc. Nó chỉ dịch chuyển và chèn lại các phần tử đã có trong chính đoạn, nên bảo toàn đa tập giá trị.
+**(3) Insertion sort is correct on small ranges.** The sorted-prefix invariant and right-slot insertion guarantee `[from,to)` is ordered upon completion. It only shifts and reinserts existing elements within the range, preserving the value multiset.
 
-**(4) Heapsort đúng trên đoạn được giao.** Max-heap có phần tử lớn nhất ở gốc. Mỗi lần đổi gốc với vị trí cuối của heap, một phần tử lớn nhất được đưa vào cuối vùng chưa sắp; sau khi giảm `end` và vun lại, phần đuôi đã sắp tiếp tục được mở rộng. Kết thúc cả đoạn có thứ tự và mọi hoán đổi đều nằm trong giới hạn `[from,to)`.
+**(4) Heapsort is correct on the assigned subrange.** The max-heap holds the largest element at its root. Each swap with the heap's end moves a maximum to the back of the unsorted region; shrinking `end` and sifting down extends the sorted suffix. When done, the whole range is ordered and all swaps stay strictly within `[from,to)`.
 
-**(5) Chuyển chiến lược không phá bất biến.** Ở mọi lần gọi `sortRange`, các phần tử ngoài đoạn đã được đặt vào những vùng đúng theo các phân hoạch tổ tiên. Việc thay thuật toán xử lý **phần còn lại của cùng đoạn** chỉ hoán vị những phần tử trong đoạn ấy. Dù chọn Insertion sort, Heapsort hay tiếp tục Quicksort, kết quả hợp đồng cuối cùng vẫn đúng.
+**(5) Strategy switching preserves invariants.** At any call to `sortRange`, elements outside the range are already placed in valid regions by ancestor partitions. Switching algorithms for **the remainder of that same range** only permutes elements inside it. Whether Insertion sort, Heapsort, or continued Quicksort runs, the final contract remains satisfied.
 
-**(6) Thuật toán kết thúc.** Phân hoạch giảm kích thước đoạn hoặc giảm ngân sách độ sâu. Khi đoạn đủ nhỏ, Insertion sort xử lý hữu hạn bước; khi ngân sách bằng `0`, Heapsort kết thúc sau các vòng lặp hữu hạn. Vì vậy không có đường xử lý nào kéo dài vô hạn trên đầu vào hữu hạn hợp lệ.
+**(6) The algorithm terminates.** Partitioning shrinks segment size or decrements the depth budget. Once small enough, Insertion sort finishes in finite steps; once the budget hits `0`, Heapsort finishes in finite loops. Hence no execution path can run indefinitely on valid finite inputs.
 
-**Giới hạn phạm vi của khẳng định:** đây là sắp xếp `int[]` theo thứ tự số tự nhiên. Nếu thay thành sắp xếp đối tượng với bộ so sánh tùy chọn, cần bộ so sánh **nhất quán** với quan hệ thứ tự (đặc biệt tính bắc cầu); bộ so sánh tự mâu thuẫn làm mất cơ sở chứng minh.
+**Scope of the claim:** this sorts `int[]` in natural numerical order. If adapted to sort objects with a custom comparator, the comparator must be **consistent** with an ordering relation (especially transitive); a self-contradictory comparator breaks the proof.
 
-## 7. Tại sao Introsort có chặn xấu nhất `O(n log n)`?
+## 7. Why Does Introsort Have an `O(n log n)` Worst-Case Bound?
 
-Đặt `n` là số phần tử, `K=16` là ngưỡng đoạn nhỏ và `D=2⌊log₂n⌋` là ngân sách phân hoạch ban đầu.
+Let `n` be the number of elements, `K=16` the small-range threshold, and `D=2⌊log₂n⌋` the initial partition budget.
 
-**Giai đoạn Quicksort.** Mỗi lần phân hoạch một đoạn dài `m` chỉ duyệt đoạn đó số lần tỷ lệ với `m`, tức `O(m)`. Trên một mức phân hoạch, các đoạn được xử lý không chồng lặp, nên tổng số phần tử được quét tối đa `n`. Trên bất kỳ nhánh nào, số mức phân hoạch không vượt `D=O(log n)`. Do đó tổng chi phí phân hoạch bị chặn bởi **`O(n log n)`**, kể cả nếu các điểm chia rất lệch.
+**Quicksort phase.** Partitioning a range of length `m` scans it a number of times proportional to `m`, i.e., `O(m)`. At any partition level, active subranges are disjoint, so at most `n` total elements are scanned per level. Along any branch, partition depth never exceeds `D=O(log n)`. Total partitioning work is therefore bounded by **`O(n log n)`**, even if splits are severely skewed.
 
-**Giai đoạn Heapsort.** Những đoạn được chuyển sang Heap là các đoạn **rời nhau** còn sót lại sau phân hoạch. Một đoạn dài `m` được Heapsort sắp trong `O(m log m)`. Tổng qua mọi đoạn Heap không vượt bậc `O(n log n)` vì tổng độ dài các đoạn này không lớn hơn `n`.
+**Heapsort phase.** Ranges handed off to Heapsort are **disjoint** subranges left over after partitioning. A range of length `m` is sorted by Heapsort in `O(m log m)`. Summing across all Heapsort ranges cannot exceed `O(n log n)` because their total length is at most `n`.
 
-**Giai đoạn Insertion sort.** Những đoạn còn lại có nhiều nhất `K` phần tử mỗi đoạn. Mỗi đoạn độ dài `m<=K` tốn `O(mK)`; cộng lại không vượt `O(nK)`. Khi `K` là hằng số, phần này là `O(n)`.
+**Insertion sort phase.** Remaining ranges each have at most `K` elements. A range of length `m<=K` takes `O(mK)`; summing over all gives at most `O(nK)`. Since `K` is constant, this phase is `O(n)`.
 
-Cộng ba loại công việc cho giới hạn xấu nhất **`O(n log n)`** khi `n>=2`. Trường hợp thường gặp với phân hoạch khá cân đối cũng có bậc `O(n log n)`. Với toàn bộ phần tử bằng nhau, phân hoạch ba vùng có thể xử lý toàn đoạn trong `O(n)` ở bản minh họa này; đó là tình huống thuận lợi, không thay đổi chặn xấu nhất.
+Adding all three phases yields the worst-case bound **`O(n log n)`** for `n>=2`. Typical cases with balanced splits are also `O(n log n)`. When all elements are equal, three-way partitioning can finish the whole range in `O(n)` in this implementation; that is a favorable case and does not change the worst-case bound.
 
-| Tiêu chí | Với bản Introsort ở trên |
+| Criterion | For the Introsort Implementation Above |
 |---|---|
-| Thời gian xấu nhất | `O(n log n)` với `n>=2` |
-| Thời gian thường gặp | Gần `O(n log n)`, phụ thuộc dữ liệu và chi phí thao tác |
-| Phân hoạch trên dãy toàn phần tử bằng nhau | `O(n)` khi đoạn đủ dài để dùng ba vùng |
-| Bộ nhớ phụ | `O(log n)` ngăn xếp; không có mảng phụ tỷ lệ với `n` |
-| Sắp xếp tại chỗ | **Có**, trong nghĩa không cần mảng phụ kích thước `Θ(n)` |
-| Ổn định (stable) | **Không bảo đảm** |
-| Bảo đảm số phần tử và tần suất | **Có**, vì chỉ hoán đổi/dịch chuyển trong mảng |
+| Worst-case time | `O(n log n)` for `n>=2` |
+| Typical time | Near `O(n log n)`, depending on data and operation costs |
+| Partitioning on all-equal sequence | `O(n)` when range is long enough for three-way partitioning |
+| Auxiliary memory | `O(log n)` stack; no auxiliary array proportional to `n` |
+| In-place | **Yes**, in the sense of requiring no `Θ(n)` auxiliary array |
+| Stable | **Not guaranteed** |
+| Element count & multiplicity preservation | **Yes**, because it only swaps/shifts inside the array |
 
-### Tại chỗ khác với ổn định
+### In-Place vs. Stable
 
-**Tại chỗ (in-place)** nói về bộ nhớ; **ổn định (stable)** nói về thứ tự tương đối giữa các phần tử có khóa bằng nhau. Introsort thường không ổn định vì các phép hoán đổi trong phân hoạch và Heapsort có thể đảo vị trí các bản ghi có khóa bằng nhau.
+**In-place** concerns memory; **stable** concerns relative order among elements sharing equal keys. Introsort is generally unstable because swaps during partitioning and Heapsort can reorder equal-key records.
 
-Ví dụ, hai bản ghi `(điểm=8, tên=A)` và `(điểm=8, tên=B)` ban đầu theo thứ tự A rồi B. Một thuật toán ổn định bắt buộc giữ A trước B sau khi sắp theo điểm; bản Introsort minh họa **không hứa** điều đó. Với mảng `int[]`, các bản sao bằng nhau trông giống hệt nhau nên không thể quan sát vấn đề ổn định từ giá trị số đơn thuần.
+For instance, two records `(score=8, name=A)` and `(score=8, name=B)` originally appear as A then B. A stable sort must keep A before B when sorting by score; the illustrated Introsort **makes no such promise**. On `int[]`, equal copies look identical so stability cannot be observed from plain numeric values.
 
-Nếu đề bài cần tính ổn định, nên chọn cách sắp xếp có hợp đồng ổn định hoặc đưa chỉ số xuất hiện ban đầu vào khóa so sánh một cách có chủ đích. Điều đó có thể thay đổi chi phí bộ nhớ và cấu trúc dữ liệu.
+If stability is required, choose a sorting method with a stability contract or intentionally include the original index in the sort key. That may affect memory cost and data structures.
 
-## 8. Khi nào nên dùng và điều gì cần cân nhắc?
+## 8. When to Use Introsort and What to Consider
 
-**Phù hợp với Introsort khi:**
+**Introsort fits well when:**
 
-- Cần **sắp xếp so sánh trên dữ liệu tổng quát** với giới hạn xấu nhất chặt chẽ.
-- Muốn tận dụng đặc tính thực dụng của Quicksort nhưng không chấp nhận một chuỗi phân hoạch lệch làm chi phí tăng tới `Θ(n²)`.
-- Có thể sắp xếp tại chỗ và không bắt buộc ổn định.
-- Dữ liệu có kích thước rất khác nhau; đoạn nhỏ đáng được xử lý bằng chiến lược riêng.
+- You need **general-purpose comparison sorting** with a strict worst-case bound.
+- You want Quicksort's practical speed without risking skewed splits degrading cost to `Θ(n²)`.
+- In-place sorting is acceptable and stability is not required.
+- Data spans many sizes; short segments benefit from a dedicated small-range strategy.
 
-**Không tự động là lựa chọn tốt nhất khi:**
+**Not automatically the best choice when:**
 
-- Cần **stable sort** cho bản ghi có khóa bằng nhau; phải xác định hợp đồng này trước.
-- Dữ liệu có đặc điểm cho phép sắp xếp không dựa trên so sánh, ví dụ các khóa nguyên trong miền nhỏ: Counting sort hoặc Radix sort có thể phù hợp hơn khi xét cả giới hạn bộ nhớ.
-- Dữ liệu đã có nhiều đoạn có thứ tự sẵn và thuật toán thích nghi khai thác được những đoạn đó; một giải pháp kiểu trộn có nhận diện run có thể có lợi.
-- Dữ liệu lớn hơn RAM và chi phí đọc/ghi trở thành yếu tố chính; cần tính tới sắp xếp ngoài bộ nhớ.
-- Thư viện chuẩn đã cung cấp sắp xếp đúng hợp đồng; trong phần mềm thực tế, thường ưu tiên thư viện đã được kiểm thử và tối ưu kỹ, rồi mới tự viết một bản Introsort khi cần kiểm soát cụ thể.
+- You need a **stable sort** for equal-key records; settle that contract first.
+- Data permits non-comparison sorting, such as integer keys in a small range: Counting sort or Radix sort may fit better once memory bounds are checked.
+- Data already has many sorted runs and an adaptive algorithm can exploit them; a run-aware merge approach may perform better.
+- Data exceeds RAM and disk I/O dominates; consider external sorting.
+- The standard library already provides a sort matching your contract; in production code, prefer well-tested, tuned library routines first, and write a custom Introsort only when specific control is needed.
 
-**Không suy diễn thuật toán thư viện từ ví dụ:** chương trình Java này là một cài đặt minh họa tự viết. Sự tồn tại của `Arrays.sort` không có nghĩa mọi kiểu mảng/đối tượng và mọi phiên bản Java đều dùng chính ba chiến lược hoặc ngưỡng `16` như mã trên.
+**Do not infer library internals from this example:** this Java program is a custom educational implementation. The existence of `Arrays.sort` does not mean every array/object type or every JDK version uses these exact three strategies or threshold `16`.
 
-## 9. Lỗi phổ biến khi kết hợp thuật toán
+## 9. Common Mistakes When Combining Algorithms
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ chọn `pivot` tốt hơn rồi tuyên bố xấu nhất `O(n log n)` | Đầu vào đối kháng vẫn có thể làm Quicksort lệch liên tục | Theo dõi độ sâu và dùng thuật toán dự phòng có chặn thực sự |
-| Quên giảm `depthLimit` sau phân hoạch | Không kích hoạt Heap đúng lúc | Giảm ngân sách cho mỗi mức phân hoạch |
-| Chuyển sang Heap nhưng sắp toàn mảng | Phá phân tách đoạn của những nhánh khác, gây công việc dư hoặc lỗi | Truyền đúng `[from,to)` và chỉ thao tác trong đoạn |
-| Đổi phần tử `> pivot` nhưng tăng ngay `i` | Bỏ qua phần tử chưa xét vừa đổi từ cuối | Giảm `gt` và kiểm tra lại `a[i]` |
-| Quên vùng `== pivot` | Sắp lại nhiều bản sao vô ích | Phân hoạch ba vùng, chỉ xử lý hai vùng khác chốt |
-| Không thống nhất khoảng `[from,to)` | Lệch chỉ số, bỏ phần tử cuối hoặc truy cập ngoài mảng | Dùng `to-from`, `to-1` nhất quán |
-| Tính chỉ số giữa bằng `(from+to)/2` | Tổng hai chỉ số có thể tràn `int` | Dùng `from+(to-from)/2` |
-| Tính con heap bằng `2*root+1` khi `root` bất kỳ | Có thể tràn số hoặc truy cập vượt vùng heap | Kiểm tra còn con trước; dùng chỉ số tương đối với `from` |
-| Dùng Insertion sort cho đoạn quá lớn | Chi phí `O(k²)` bắt đầu chi phối | Giữ ngưỡng nhỏ, đo thực tế nếu cần điều chỉnh |
-| Tuyên bố bản Introsort ổn định | Các bản ghi bằng khóa có thể bị đảo thứ tự | Kiểm tra hợp đồng stable và đổi giải pháp nếu cần |
-| Bỏ qua kiểm thử nhiều giá trị bằng nhau | Có thể lặp phân hoạch vô ích hoặc sai logic ba vùng | Thử dãy toàn trùng và dãy có rất nhiều bản sao |
-| Chỉ kiểm tra dữ liệu ngẫu nhiên | Không phát hiện đường dự phòng ít khi được kích hoạt | Thử nhánh Heapsort chủ động và các dạng dữ liệu biên |
+| Picking a better `pivot` and claiming `O(n log n)` worst case | Adversarial inputs can still skew Quicksort repeatedly | Track depth and fall back to a truly bounded algorithm |
+| Forgetting to decrement `depthLimit` after partitioning | Heapsort fallback fails to trigger in time | Decrement the budget at each partition level |
+| Switching to Heapsort yet sorting the whole array | Corrupts ancestor partition boundaries, causing extra work or errors | Pass `[from,to)` strictly and operate only inside that range |
+| Swapping an element `> pivot` and immediately incrementing `i` | Skips the unexamined element swapped from the end | Decrement `gt` and re-inspect `a[i]` |
+| Forgetting the `== pivot` region | Pointlessly re-sorts duplicate copies | Use three-way partitioning and skip the equal region |
+| Inconsistent `[from,to)` bounds | Off-by-one bugs, missing last element or out-of-bounds access | Consistently use `to-from` and `to-1` |
+| Computing midpoint as `(from+to)/2` | Sum of two indices can overflow `int` | Use `from+(to-from)/2` |
+| Computing heap children as `2*root+1` for arbitrary `root` | Can overflow or access past heap bounds | Check child existence first; index relative to `from` |
+| Using Insertion sort on too large a range | `O(k²)` cost starts dominating | Keep the threshold small; benchmark if tuning |
+| Claiming Introsort is stable | Equal-key records can be reordered | Check the stability contract and switch solutions if needed |
+| Skipping tests with many equal values | Can loop inefficiently or expose three-way logic bugs | Test all-equal and heavy-duplicate sequences |
+| Testing only random data | Misses rarely triggered fallback paths | Explicitly exercise the Heapsort branch and boundary shapes |
 
-### Kiểm thử có ý nghĩa
+### Meaningful Testing
 
-Vì Introsort là thuật toán lai, kiểm thử nên bao quát **các đường xử lý**, không chỉ một vài đầu vào:
+Because Introsort is hybrid, tests should cover **all execution paths**, not just a few random inputs:
 
-1. **Rỗng và một phần tử:** không truy cập ngoài giới hạn.
-2. **Đoạn nhỏ:** đảm bảo Insertion sort giữ thứ tự và tần suất.
-3. **Đoạn lớn nhiều bản sao:** đảm bảo phân hoạch ba vùng xử lý đúng.
-4. **Mảng tăng dần, giảm dần, gần sắp xếp, toàn bằng nhau:** phát hiện thiên lệch của `pivot` và lỗi ranh giới.
-5. **Có số âm, `Integer.MIN_VALUE`, `Integer.MAX_VALUE`:** kiểm tra so sánh không dùng phép trừ hai giá trị có thể tràn.
-6. **Heapsort trên đoạn con có `from>0`:** bảo đảm các phần tử nằm ngoài đoạn không bị thay đổi.
-7. **Cạn ngân sách độ sâu:** gọi đường Heap một cách có kiểm soát như ví dụ, xác nhận chiến lược dự phòng hoạt động.
-8. **Đối chiếu nhiều mảng ngẫu nhiên:** so kết quả với một trình sắp xếp đáng tin và kiểm tra cả **thứ tự** lẫn **đa tập giá trị**.
+1. **Empty and singleton:** no out-of-bounds access.
+2. **Small ranges:** verify Insertion sort preserves order and frequencies.
+3. **Large ranges with heavy duplicates:** verify three-way partitioning handles them properly.
+4. **Ascending, descending, nearly sorted, all-equal arrays:** expose `pivot` bias and boundary bugs.
+5. **Negatives, `Integer.MIN_VALUE`, `Integer.MAX_VALUE`:** verify comparisons never use overflow-prone subtraction.
+6. **Subrange Heapsort with `from>0`:** verify elements outside the range remain untouched.
+7. **Exhausted depth budget:** invoke the Heap path explicitly like the example to confirm the fallback works.
+8. **Cross-check many random arrays:** compare against a trusted sort and verify both **ordering** and **value multiset**.
 
-Chỉ kiểm tra `a[i]<=a[i+1]` là chưa đủ: một chương trình làm mất hoặc nhân đôi phần tử vẫn có thể cho mảng có thứ tự. Đối chiếu với một bản sắp chuẩn hoặc kiểm tra tần suất giá trị giúp phát hiện lỗi bảo toàn dữ liệu.
+Checking only `a[i]<=a[i+1]` is insufficient: a buggy routine that drops or duplicates elements can still output an ordered array. Comparing against a reference sort or checking value frequencies catches data-preservation bugs.
 
-## 10. Bài tập tự luyện
+## 10. Practice Exercises
 
-**Bài 1 — Lựa chọn chiến lược.** Với `n=64` và ngưỡng `K=16`, ngân sách ban đầu `2⌊log₂64⌋` là bao nhiêu? Nếu một nhánh vẫn dài hơn `16` sau khi dùng hết ngân sách, bước tiếp theo là gì?
+**Exercise 1 — Strategy selection.** With `n=64` and threshold `K=16`, what is the initial budget `2⌊log₂64⌋`? If a branch is still longer than `16` after exhausting its budget, what happens next?
 
-*Đáp án đối chiếu:* ngân sách `12`; nhánh còn lớn chuyển sang Heapsort, không tiếp tục phân hoạch Quicksort.
+*Check answer:* budget is `12`; the still-large branch switches to Heapsort instead of continuing Quicksort partitioning.
 
-**Bài 2 — Bất biến ba vùng.** Giả sử `pivot=5` và một vị trí `a[i]>5`. Vì sao sau khi đổi `a[i]` với `a[gt]` ta được phép giảm `gt` nhưng **không** tăng ngay `i`?
+**Exercise 2 — Three-way invariant.** Suppose `pivot=5` and `a[i]>5`. Why is it valid to decrement `gt` after swapping `a[i]` with `a[gt]` while **not** incrementing `i` right away?
 
-*Gợi ý:* giá trị vừa chuyển từ `gt` sang `i` chưa được phân loại; nếu tăng `i` sẽ có nguy cơ bỏ sót nó.
+*Hint:* the value just moved from `gt` to `i` is unclassified; incrementing `i` risks skipping it.
 
-**Bài 3 — Tính đúng của dự phòng.** Tại sao dùng Heapsort để sắp một đoạn con không làm mất những bảo đảm đã đạt được qua các lần phân hoạch ở phía trên?
+**Exercise 3 — Fallback correctness.** Why does sorting a subrange with Heapsort not break the guarantees established by higher-level partitions?
 
-*Gợi ý:* đoạn con chỉ chứa những giá trị thuộc vùng `< pivot` hoặc `> pivot` theo các bất biến tổ tiên; Heapsort hoán đổi **bên trong đoạn ấy**, nên không thay đổi các quan hệ giữa những vùng đã phân chia.
+*Hint:* the subrange holds only values belonging to `< pivot` or `> pivot` per ancestor invariants; Heapsort swaps **strictly inside that range**, leaving cross-partition relations intact.
 
-**Bài 4 — Tổng chi phí.** Nếu có rất nhiều đoạn nhỏ, mỗi đoạn dài tối đa `K` và được sắp bằng Insertion sort `O(K²)`, vì sao tổng chi phí không tự biến thành `O(n²)`?
+**Exercise 4 — Total cost.** If there are many small ranges, each of length at most `K` and sorted by `O(K²)` Insertion sort, why does total cost not become `O(n²)`?
 
-*Gợi ý:* tổng độ dài các đoạn không vượt `n`. Mỗi đoạn dài `m<=K` tốn `O(mK)`, nên tổng là `O(nK)`; khi `K` cố định thì `O(n)`.
+*Hint:* total length across all ranges cannot exceed `n`. A range of length `m<=K` takes `O(mK)`, so the sum is `O(nK)`; for fixed `K`, that is `O(n)`.
 
-**Bài 5 — Ổn định.** Cho các bản ghi `(8,A)`, `(3,C)`, `(8,B)` và sắp tăng theo khóa số. Một kết quả nào chứng minh thuật toán không ổn định?
+**Exercise 5 — Stability.** Given records `(8,A)`, `(3,C)`, `(8,B)` sorted ascending by numeric key, which result proves the algorithm is unstable?
 
-*Đáp án:* `(3,C),(8,B),(8,A)` vẫn có thứ tự theo khóa nhưng đã đảo hai bản ghi khóa `8` so với đầu vào.
+*Answer:* `(3,C),(8,B),(8,A)` is sorted by key yet reverses the two key-`8` records relative to the input.
 
-**Bài 6 — Kiểm thử đoạn Heap.** Hãy tạo mảng có các giá trị đánh dấu cố định ở ngoài `[from,to)`, gọi riêng Heapsort trên đoạn giữa và kiểm tra rằng hai vùng ngoài không bị chỉnh sửa.
+**Exercise 6 — Testing the Heap segment.** Create an array with distinct sentinel values outside `[from,to)`, call Heapsort directly on the middle range, and verify that both outer regions remain unmodified.
 
-*Gợi ý:* dùng mảng có đầu/cuối là những giá trị dễ nhận biết, chọn `from>0`, `to<a.length`, rồi kiểm tra toàn bộ vùng ngoài đoạn trước và sau khi sắp.
+*Hint:* put recognizable sentinel values at start/end, pick `from>0`, `to<a.length`, and assert the outer regions before and after sorting.
 
-## Ghi nhớ
+## Remember
 
-**Introsort là một cơ chế điều phối các chiến lược theo tình huống:** dùng Quicksort để phân hoạch hiệu quả, chuyển sang Heapsort nếu nhánh phân hoạch quá sâu, và dùng Insertion sort cho đoạn ngắn. Cần hiểu đồng thời **bất biến phân hoạch, ngân sách độ sâu, ranh giới đoạn con và hợp đồng sắp xếp**. Sự kết hợp đúng giúp có **`O(n log n)` trong trường hợp xấu nhất**, bộ nhớ ngăn xếp `O(log n)` và hành vi thực tế tốt trên nhiều kiểu dữ liệu, dù thuật toán không mặc nhiên ổn định.
+**Introsort is a situation-aware strategy dispatcher:** use Quicksort for fast partitioning, switch to Heapsort if a partition branch goes too deep, and use Insertion sort for short segments. You must understand **partition invariants, the depth budget, subrange boundaries, and the sorting contract** together. The right combination delivers **`O(n log n)` worst-case time**, `O(log n)` stack space, and strong practical speed across diverse inputs, though it is not stable by default.

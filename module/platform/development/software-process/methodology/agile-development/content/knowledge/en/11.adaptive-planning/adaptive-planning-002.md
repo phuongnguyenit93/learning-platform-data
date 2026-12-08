@@ -1,256 +1,256 @@
-# Lập kế hoạch cuốn chiếu theo mức độ hiểu biết
+# Rolling-Wave Planning by Level of Understanding
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **lập kế hoạch cuốn chiếu** (*rolling-wave planning*) và lý do mức chi tiết nên tăng khi công việc tiến gần thời điểm thực hiện.
-2. Phân biệt mục tiêu dài hạn, định hướng phát hành, Product Backlog, kế hoạch Sprint và kế hoạch hằng ngày; nhận diện những quyết định cần thiết ở mỗi chân trời.
-3. Chuyển giả định và mức bất định thành kế hoạch có điều kiện, làm rõ **dự báo** khác **cam kết** và biết khi nào nên lập kế hoạch lại.
-4. Dùng phản hồi khách hàng, increment, dữ liệu dòng công việc và khả năng thực hiện thực tế để điều chỉnh thứ tự ưu tiên và phạm vi.
-5. Thực hành xây dựng một kế hoạch cuốn chiếu cho dự án phần mềm, kết hợp Scrum, Kanban và các thực hành XP phù hợp, có quản lý rủi ro và tiêu chuẩn chất lượng.
+1. Explain **rolling-wave planning** and why the level of detail should increase as work gets closer to execution.
+2. Distinguish long-term goals, release direction, Product Backlog, Sprint plans, and daily plans; identify the decisions needed at each horizon.
+3. Turn assumptions and uncertainty into conditional plans, clarify how **forecasts** differ from **commitments**, and know when to replan.
+4. Use customer feedback, increments, workflow data, and actual delivery capability to adjust priorities and scope.
+5. Practice building a rolling-wave plan for a software project, combining Scrum, Kanban, and appropriate XP practices with risk management and quality standards.
 
-## 1. Kế hoạch cuốn chiếu là gì?
+## 1. What Is Rolling-Wave Planning?
 
-Trong phát triển phần mềm, nhóm thường biết tương đối rõ **mục tiêu muốn đạt**, nhưng chưa biết chính xác tất cả tính năng, thiết kế, phụ thuộc và chi phí để đi đến mục tiêu đó. Người dùng có thể thay đổi ưu tiên sau khi trải nghiệm sản phẩm; đội kỹ thuật có thể phát hiện ràng buộc mới khi tích hợp hoặc kiểm thử.
+In software development, a team often knows relatively clearly **the goal it wants to achieve**, yet does not know all exact features, designs, dependencies, and costs to reach that goal. Users may change priorities after experiencing the product; engineers may uncover new constraints during integration or testing.
 
-**Lập kế hoạch cuốn chiếu** là cách lập kế hoạch theo nhiều khoảng thời gian: **công việc sắp thực hiện được làm rõ ở mức đủ chi tiết**, còn công việc xa hơn giữ ở mức định hướng, giả thuyết, mục tiêu hoặc nhóm hạng mục; khi đến gần, nhóm cập nhật bằng thông tin mới và triển khai kế hoạch chi tiết hơn.
+**Rolling-wave planning** is an approach to planning across multiple time horizons: **imminent work is clarified to sufficient detail**, while work further out stays at the level of direction, hypotheses, goals, or item groups; as distant work draws nearer, the team updates it with new information and elaborates more detailed plans.
 
-Đây không phải cách “làm đến đâu tính đến đó”. Nhóm vẫn cần mục tiêu, ưu tiên, giới hạn ngân sách, nghĩa vụ, cột mốc quan trọng và cách đo tiến triển. Điểm khác là **không đối xử với mọi dự đoán tương lai như thể chắc chắn ngang nhau**.
+This is not "winging it." The team still needs goals, priorities, budget limits, obligations, major milestones, and ways to measure progress. The difference is **not treating every future prediction as equally certain**.
 
-Một mô hình dễ hình dung:
+An easy-to-picture model:
 
-| Chân trời | Mức hiểu biết thường có | Độ chi tiết kế hoạch phù hợp |
+| Horizon | Typical Level of Understanding | Appropriate Plan Detail |
 | --- | --- | --- |
-| **Xa** — hướng sản phẩm vài quý tới | Hiểu vấn đề lớn, cơ hội và ràng buộc; giải pháp còn có thể thay đổi | Product Goal, outcome, nhóm sáng kiến, mốc bắt buộc, rủi ro và giả định lớn |
-| **Trung hạn** — một hoặc vài đợt giao tiếp theo | Biết những nhu cầu ưu tiên và phụ thuộc quan trọng; một số phương án cần kiểm chứng | Thứ tự backlog, phạm vi tối thiểu, kế hoạch phụ thuộc, dự báo có điều kiện |
-| **Gần** — Sprint hoặc các hạng mục chuẩn bị kéo vào dòng việc | Có ví dụ người dùng, tiêu chí chấp nhận, lựa chọn kỹ thuật, năng lực và trở ngại rõ hơn | Lát cắt giá trị, Sprint Goal hoặc mục tiêu dòng việc, kế hoạch thực hiện, kiểm thử và chất lượng |
-| **Ngay hiện tại** — trong ngày/đang xử lý | Có kết quả build, test, phản hồi và tình trạng công việc mới nhất | Phối hợp hoàn thành việc đang làm, gỡ chặn, điều chỉnh cách triển khai |
+| **Long-term** — product direction over the next few quarters | Understand major problems, opportunities, and constraints; solutions may still change | Product Goal, outcomes, initiative groups, mandatory milestones, major risks and assumptions |
+| **Medium-term** — the next one or few delivery waves | Know priority needs and key dependencies; some options need validation | Backlog order, minimum scope, dependency plan, conditional forecasts |
+| **Near-term** — Sprint or items about to enter the workflow | Have user examples, acceptance criteria, technical options, clearer capacity and blockers | Value slices, Sprint Goal or flow goal, execution plan, testing and quality |
+| **Immediate** — today / in progress | Have latest build, test, feedback, and work status results | Coordinate to finish in-progress work, unblock items, adjust implementation |
 
-Các khoảng thời gian ở đây chỉ minh họa. Chân trời thực tế phụ thuộc vòng đời sản phẩm, tốc độ phản hồi, mức rủi ro và nghĩa vụ bên ngoài. Một hệ thống cần chứng nhận có thể phải làm rõ yêu cầu pháp lý từ sớm dù việc xây dựng cụ thể còn ở phía trước.
+The timeframes here are illustrative. Actual horizons depend on product lifecycle, feedback speed, risk level, and external obligations. A system requiring certification may need regulatory requirements clarified early even though concrete implementation lies ahead.
 
-### Ví dụ xuyên suốt
+### End-to-End Example
 
-Đội phát triển nền tảng học trực tuyến có **Product Goal** là “Học viên có thể bắt đầu và tiếp tục khóa học thuận tiện, đáng tin cậy trên thiết bị thường dùng”. Ban đầu, họ nghĩ cần tải toàn bộ khóa học để xem offline. Sau khi quan sát người dùng, họ phát hiện vấn đề lớn hơn là khó tìm lại bài đang học.
+An online learning platform team has the **Product Goal**: "Learners can start and continue courses conveniently and reliably on their everyday devices." Initially, they think they need full course downloads for offline viewing. After observing users, they discover the bigger problem is difficulty finding the lesson currently in progress.
 
-Nếu đã đặc tả đầy đủ và cam kết toàn bộ chức năng offline từ đầu, nhóm sẽ mất nhiều chi phí để đổi hướng. Với lập kế hoạch cuốn chiếu, nhóm giữ mục tiêu học tập ở tầm dài hạn nhưng **điều chỉnh các lát cắt gần**: trước mắt thử nút “Tiếp tục học”, kiểm tra tiến độ liên thiết bị và đo tỷ lệ quay lại; việc tải offline tiếp tục được nghiên cứu khi có bằng chứng về nhu cầu.
+If they had fully specified and committed to the entire offline feature upfront, pivoting would have been expensive. With rolling-wave planning, the team keeps the long-term learning goal while **adjusting near-term slices**: first test a "Continue learning" button, verify cross-device progress, and measure return rates; offline downloading remains under exploration until demand evidence is gathered.
 
-## 2. Vì sao kế hoạch cần phản ánh mức độ hiểu biết?
+## 2. Why Should Plans Reflect the Level of Understanding?
 
-Kế hoạch đưa ra ở các thời điểm khác nhau có độ tin cậy khác nhau. Dữ liệu mới có thể xuất hiện qua phỏng vấn người dùng, phân tích hành vi, spike kỹ thuật, kiểm thử tích hợp hoặc vận hành sản phẩm thật.
+Plans made at different points in time carry different reliability. New data can emerge from user interviews, behavioral analytics, technical spikes, integration testing, or real production operations.
 
-### 2.1. Bốn loại thông tin cần tách bạch
+### 2.1. Four Types of Information to Separate
 
-| Loại | Cách hiểu | Ví dụ |
+| Type | Meaning | Example |
 | --- | --- | --- |
-| **Dữ kiện quan sát** | Điều đã xảy ra, có nguồn và phạm vi rõ | “Trong sáu tuần vừa qua, throughput theo tuần của nhóm là 3, 4, 4, 5, 3, 5 hạng mục theo cùng quy ước đếm.” |
-| **Giả định** | Điều chưa xác minh đang được dùng để lập kế hoạch | “API tiến độ của đối tác sẽ hỗ trợ phát hiện cập nhật trùng.” |
-| **Dự báo** | Ước lượng kết quả tương lai dựa trên dữ liệu và điều kiện | “Nếu các hạng mục tương đương và không có phụ thuộc mới, 12 hạng mục có thể cần khoảng 3–4 tuần ở nhịp gần đây.” |
-| **Cam kết** | Quyết định hoặc nghĩa vụ đã được người có thẩm quyền xác nhận | “Nhóm sẽ kiểm thử quyền truy cập trước khi đề xuất phát hành.” |
+| **Observed facts** | What has already happened, with clear source and scope | "Over the past six weeks, team weekly throughput was 3, 4, 4, 5, 3, 5 items under the same counting rule." |
+| **Assumptions** | Unverified conditions currently used for planning | "The partner's progress API will support duplicate update detection." |
+| **Forecasts** | Estimates of future outcomes based on data and conditions | "If items are similar and no new dependencies appear, 12 items may take roughly 3–4 weeks at recent pace." |
+| **Commitments** | Decisions or obligations confirmed by accountable authorities | "The team will test access permissions before proposing a release." |
 
-Dự báo không phải lời hứa tuyệt đối. Một kế hoạch đáng tin cậy nêu rõ **điều kiện có thể làm dự báo thay đổi** và người có quyền điều chỉnh phạm vi hoặc mốc giao.
+A forecast is not an absolute promise. A trustworthy plan explicitly states **conditions that could change the forecast** and who holds authority to adjust scope or delivery milestones.
 
-### 2.2. Những điều có thể thay đổi
+### 2.2. Things That Can Change
 
-- **Hiểu biết về nhu cầu:** Người dùng cần một kết quả khác với giả định ban đầu.
-- **Kiến thức kỹ thuật:** Khả năng của API, độ phức tạp đồng bộ hoặc ràng buộc dữ liệu chỉ lộ ra sau thử nghiệm.
-- **Năng lực thực hiện:** Có thành viên tham gia xử lý sự cố, nghỉ phép hoặc phụ thuộc đội khác.
-- **Điều kiện thị trường và tổ chức:** Mốc hợp đồng, yêu cầu pháp lý hay cơ hội kinh doanh mới.
-- **Chất lượng và vận hành:** Lỗi hồi quy, hiệu năng, bảo mật hoặc tình trạng tải làm thay đổi mức rủi ro.
+- **Understanding of needs:** Users need a different result than initially assumed.
+- **Technical knowledge:** API capabilities, sync complexity, or data constraints only surface after testing.
+- **Execution capacity:** Team members handle incidents, take leave, or face cross-team dependencies.
+- **Market and organizational conditions:** Contract milestones, regulatory demands, or new business opportunities.
+- **Quality and operations:** Regression bugs, performance, security, or load conditions alter risk levels.
 
-**Lập kế hoạch chi tiết sớm không làm các bất định này biến mất.** Nó chỉ có thể khiến nhóm nhầm phần chưa biết thành phần đã chốt.
+**Detailed early planning does not make these uncertainties disappear.** It can only cause the team to mistake the unknown for the finalized.
 
-### 2.3. Khi nào cần chuẩn bị sớm hơn?
+### 2.3. When Is Earlier Preparation Needed?
 
-Không phải mọi quyết định đều nên chờ. Những việc khó đảo ngược hoặc có lịch ngoài dự án cần được nghiên cứu trước:
+Not every decision should wait. Decisions that are hard to reverse or tied to external schedules must be investigated early:
 
-- Ký hợp đồng, chuẩn bị hồ sơ kiểm định hoặc xin cấp phép.
-- Chuyển đổi dữ liệu lớn và các thay đổi kiến trúc khó rollback.
-- Đặt môi trường thử nghiệm với đối tác hoặc mua thiết bị có thời gian cung ứng dài.
-- Các nghĩa vụ về bảo mật, dữ liệu cá nhân, an toàn và khả năng khôi phục.
+- Signing contracts, preparing certification dossiers, or obtaining licenses.
+- Large data migrations and architectural changes that are difficult to roll back.
+- Securing partner test environments or procuring hardware with long lead times.
+- Obligations regarding security, personal data, safety, and recoverability.
 
-Lập kế hoạch cuốn chiếu có nghĩa là **đặt đúng mức chi tiết đúng lúc**, không trì hoãn thông tin quan trọng chỉ vì công việc còn xa.
+Rolling-wave planning means **putting the right level of detail at the right time**, not delaying critical information just because execution is far out.
 
-## 3. Các tầng lập kế hoạch trong một sản phẩm Agile
+## 3. Planning Layers in an Agile Product
 
-Các tầng kế hoạch bổ sung nhau, nhưng không nhất thiết tạo thành một hệ thống giấy tờ phức tạp.
+Planning layers complement one another without needing to form a heavy paperwork system.
 
-### 3.1. Tầng chiến lược: mục tiêu sản phẩm và giới hạn
+### 3.1. Strategic Layer: Product Goal and Boundaries
 
-Trước hết cần thống nhất **vấn đề**, **người dùng**, **kết quả mong muốn** và **ranh giới**:
+First, align on **problem**, **users**, **desired outcome**, and **boundaries**:
 
-> **Product Goal:** Trong định hướng phát triển tiếp theo, học viên có thể tiếp tục bài đang học từ thiết bị thường dùng một cách đáng tin cậy.
+> **Product Goal:** In the next development direction, learners can reliably resume their active lesson from their everyday devices.
 
-Kết quả có thể theo dõi là tỷ lệ học viên mở lại đúng bài, thời gian tìm lại bài và những lỗi mất tiến độ. Ranh giới có thể gồm bảo vệ dữ liệu cá nhân, nghĩa vụ hợp đồng và ngân sách vận hành.
+Observable results may include the rate at which learners reopen the right lesson, time to locate the lesson, and progress-loss errors. Boundaries may include personal data protection, contractual obligations, and operational budget.
 
-Không cần định nghĩa tất cả màn hình và endpoint ở tầng này. Tuy nhiên, mục tiêu phải đủ rõ để dùng khi so sánh những cơ hội cạnh tranh nguồn lực.
+Not all screens and endpoints need to be defined at this layer. However, the goal must be clear enough to use when comparing competing resource opportunities.
 
-### 3.2. Tầng định hướng phát hành: các kết quả và lựa chọn
+### 3.2. Release Direction Layer: Outcomes and Options
 
-Một **release plan/roadmap** có thể mô tả những khả năng dự kiến cung cấp theo đợt, thứ tự phụ thuộc và cột mốc bên ngoài. Roadmap nên cho thấy **ý định và mức chắc chắn**, thay vì vẽ một lịch cố định cho mọi tính năng chưa được nghiên cứu.
+A **release plan/roadmap** can describe capabilities expected across waves, dependency order, and external milestones. A roadmap should show **intent and confidence levels**, rather than drawing a fixed schedule for every unexamined feature.
 
-Ví dụ:
+Example:
 
-| Đợt dự kiến | Kết quả hướng đến | Phạm vi có thể cân nhắc | Điểm chưa chắc chắn |
+| Planned Wave | Target Outcome | Scope Under Consideration | Uncertainties |
 | --- | --- | --- | --- |
-| Đợt gần nhất | Giảm việc tìm lại bài đã học | Nút “Tiếp tục học” và dữ liệu bài gần nhất | Hành vi trên điện thoại, quyền truy cập vào khóa cũ |
-| Đợt tiếp theo | Tiến độ nhất quán khi chuyển thiết bị | Đồng bộ, xử lý gửi lặp và lỗi mạng | Quy tắc xung đột, khả năng API hiện tại |
-| Đợt xa hơn | Hỗ trợ học trong điều kiện mạng yếu | Một loại nội dung offline được phép | Nhu cầu, bản quyền, bảo mật, chi phí lưu trữ |
+| Nearest wave | Reduce effort to relocate studied lessons | "Continue learning" button and latest-lesson data | Mobile behavior, access permissions to legacy courses |
+| Next wave | Consistent progress when switching devices | Syncing, duplicate-submit handling, and network errors | Conflict rules, current API capabilities |
+| Further wave | Support studying under weak connectivity | One permitted offline content type | Demand, licensing, security, storage cost |
 
-“Đợt xa hơn” có thể bị thay thế nếu dữ liệu cho thấy cơ hội khác đem lại giá trị cao hơn. Ngược lại, mốc kiểm định hoặc phát hành theo hợp đồng cần được ghi như **ràng buộc**, không được âm thầm thay đổi.
+"Further wave" can be replaced if data shows another opportunity yields higher value. Conversely, certification or contractual release milestones must be recorded as **constraints**, not quietly altered.
 
-### 3.3. Tầng Product Backlog: chọn điều đáng làm tiếp
+### 3.3. Product Backlog Layer: Choosing What Is Worth Doing Next
 
-Trong Scrum, **Product Backlog** là danh sách có thứ tự, phát triển liên tục chứa những việc cần để cải tiến sản phẩm; **Product Owner** chịu trách nhiệm quản lý Product Backlog và tối đa hóa giá trị. Các hạng mục gần thực hiện thường được làm rõ kỹ hơn.
+In Scrum, the **Product Backlog** is an ordered, continuously evolving list of what is needed to improve the product; the **Product Owner** is accountable for managing the Product Backlog and maximizing value. Items near execution are typically clarified more thoroughly.
 
-Ví dụ:
+Example:
 
-| Thứ tự hiện tại | Product Backlog Item | Loại bằng chứng | Mức chuẩn bị |
+| Current Order | Product Backlog Item | Evidence Type | Readiness |
 | --- | --- | --- | --- |
-| 1 | Sửa lỗi tiến độ bị ghi sai khi gửi lại request | Lỗi đã tái hiện, ảnh hưởng trực tiếp giá trị | Đủ ví dụ, tiêu chí chấp nhận và phương án test để bắt đầu |
-| 2 | Nút “Tiếp tục học” trên trang chủ | Có phản hồi người dùng; phạm vi có thể chia nhỏ | Cần chốt một số ví dụ UI và quyền truy cập |
-| 3 | Đồng bộ khi hai thiết bị cập nhật đồng thời | Rủi ro được nhận diện, quy tắc chưa thống nhất | Cần trao đổi nghiệp vụ và thử nghiệm kỹ thuật |
-| 4 | Tải video offline | Giả thuyết về nhu cầu; chi phí chưa rõ | Chỉ giữ mức ý tưởng và kế hoạch khám phá |
+| 1 | Fix bug causing progress overwrite on retried requests | Reproducible bug directly hurting value | Sufficient examples, acceptance criteria, and test plan to start |
+| 2 | "Continue learning" button on home page | User feedback available; scope can be sliced | Need to finalize a few UI examples and access permissions |
+| 3 | Sync when two devices update concurrently | Identified risk, rules not yet aligned | Needs business discussion and technical experiment |
+| 4 | Offline video download | Demand hypothesis; cost unclear | Keep only at idea and discovery-plan level |
 
-Đây là **thứ tự minh họa**, không phải quy tắc ưu tiên phổ quát. Nếu lỗi sản xuất nghiêm trọng hoặc hạn bắt buộc mới xuất hiện, Product Backlog và kế hoạch liên quan cần được xem lại.
+This is an **illustrative ordering**, not a universal prioritization rule. If a severe production defect or new mandatory deadline appears, the Product Backlog and related plans must be revisited.
 
-### 3.4. Tầng Sprint: mục tiêu ngắn hạn và kế hoạch thực hiện
+### 3.4. Sprint Layer: Short-Term Goal and Execution Plan
 
-Trong Scrum, **Sprint Planning** tạo ra Sprint Goal và kế hoạch ban đầu hướng tới mục tiêu đó. **Sprint Backlog** bao gồm Sprint Goal, các Product Backlog Item được chọn và kế hoạch để giao Increment; **Developers** điều chỉnh kế hoạch khi có kiến thức mới.
+In Scrum, **Sprint Planning** creates the Sprint Goal and an initial plan toward it. The **Sprint Backlog** comprises the Sprint Goal, the selected Product Backlog Items, and an actionable plan for delivering the Increment; **Developers** adapt the plan as new knowledge emerges.
 
-Ví dụ Sprint Goal:
+Example Sprint Goal:
 
-> “Học viên đã có tiến độ hợp lệ có thể mở lại đúng bài gần nhất trên thiết bị khác.”
+> "Learners with valid progress can reopen the right latest lesson on another device."
 
-Đội có thể chọn lát cắt, tiêu chí chấp nhận, hoạt động kiểm thử, phụ thuộc cần gỡ và cách phối hợp để đạt mục tiêu. Không nhất thiết hoàn tất toàn bộ backlog hoặc cố nhồi thêm tính năng khi đã thấy rủi ro vượt năng lực.
+The team can select slices, acceptance criteria, testing activities, dependencies to resolve, and collaboration methods to achieve the goal. It is unnecessary to finish the entire backlog or cram in extra features when risks exceed capacity.
 
-**Sprint Goal là điểm tựa cho việc thích nghi trong Sprint.** Các chi tiết có thể được làm rõ và thương lượng với Product Owner khi học được điều mới miễn là không gây nguy hiểm cho mục tiêu. Một yêu cầu mới không liên quan thường nên được đánh giá trong Product Backlog thay vì tự động chen vào giữa Sprint.
+**The Sprint Goal is the anchor for adaptation within a Sprint.** Details can be clarified and negotiated with the Product Owner as new things are learned, provided the goal is not endangered. An unrelated new request should usually be evaluated in the Product Backlog rather than automatically inserted mid-Sprint.
 
-### 3.5. Tầng hằng ngày: điều chỉnh cách làm từ trạng thái thực
+### 3.5. Daily Layer: Adjusting Execution from Real Status
 
-Đội thường xuyên kiểm tra:
+The team regularly inspects:
 
-- Việc nào đang chờ review, kiểm thử hoặc quyết định?
-- Có lỗi mới làm thay đổi thứ tự thực hiện không?
-- Phụ thuộc nào phải liên hệ ngay để không chặn mục tiêu?
-- Có thể giúp hoàn thành việc đang làm trước khi bắt đầu việc mới không?
+- Which work is waiting on review, testing, or decisions?
+- Are there new defects that alter execution order?
+- Which dependencies must be followed up immediately so they do not block the goal?
+- Can we help finish in-progress work before starting something new?
 
-Trong Scrum, **Daily Scrum** giúp Developers kiểm tra tiến độ hướng Sprint Goal và điều chỉnh Sprint Backlog khi cần. Với Kanban, việc quan sát dòng công việc và giới hạn WIP giúp thấy điểm nghẽn, có thể phối hợp theo nhịp phù hợp mà không nhất thiết có Sprint.
+In Scrum, the **Daily Scrum** helps Developers inspect progress toward the Sprint Goal and adapt the Sprint Backlog as needed. With Kanban, observing workflow and WIP limits exposes bottlenecks, allowing coordination at a suitable cadence without necessarily having Sprints.
 
-## 4. Mức chi tiết tăng dần: làm rõ việc nào trước?
+## 4. Progressive Detail: What to Clarify First?
 
-Một cách để lập kế hoạch hiệu quả là chia hạng mục theo **độ gần** và **rủi ro**.
+One way to plan effectively is to categorize items by **proximity** and **risk**.
 
-| Loại hạng mục | Nội dung làm rõ nên có | Chưa cần cố định |
+| Item Category | Clarification Needed | Not Yet Needed to Lock Down |
 | --- | --- | --- |
-| Ý tưởng dài hạn | Người dùng, vấn đề, giả thuyết giá trị, nghĩa vụ lớn, cách học thêm | Mọi bước thao tác và thiết kế màn hình |
-| Hạng mục đang xét ưu tiên | Giá trị, độ khẩn, kích thước tương đối, phụ thuộc lớn, độ chắc chắn | Chi tiết kỹ thuật nhỏ chưa ảnh hưởng quyết định |
-| Hạng mục sắp bắt đầu | User story hoặc mô tả tương đương, ví dụ nghiệp vụ, tiêu chí chấp nhận, rủi ro quan trọng, người xác nhận | Chi tiết của phần việc khác chưa làm |
-| Hạng mục đang thực hiện | Quy tắc và ngoại lệ liên quan, thiết kế, test, tích hợp, trở ngại, phương án an toàn | Những cải tiến ngoài Sprint Goal/phạm vi đã chọn |
-| Hạng mục chuẩn bị phát hành | Chất lượng, bằng chứng kiểm thử, giám sát/khôi phục, hồ sơ và phê duyệt bắt buộc | Các ý tưởng dự kiến cho bản sau |
+| Long-term ideas | Users, problem, value hypothesis, major obligations, how to learn more | Every interaction step and screen layout |
+| Items under prioritization | Value, urgency, relative size, major dependencies, confidence | Minor technical details not affecting decisions |
+| Items about to start | User story or equivalent description, business examples, acceptance criteria, key risks, validator | Details of unrelated unstarted work |
+| Items in progress | Relevant rules and exceptions, design, tests, integration, impediments, safety fallbacks | Enhancements outside the selected Sprint Goal/scope |
+| Items preparing for release | Quality, test evidence, monitoring/rollback, required records and approvals | Ideas planned for subsequent releases |
 
-**Product Backlog refinement** là hoạt động liên tục để làm rõ và phân rã hạng mục khi cần. Scrum không quy định refinement là một sự kiện bắt buộc với thời lượng cố định. Đội có thể dùng trao đổi giữa Product Owner, Developers, Tester và những người liên quan, tạo ví dụ cụ thể hoặc tổ chức technical spike để xử lý điều chưa biết.
+**Product Backlog refinement** is an ongoing activity to clarify and break down items as needed. Scrum does not prescribe refinement as a mandatory event with a fixed duration. Teams can use conversations among Product Owner, Developers, Testers, and stakeholders, create concrete examples, or run technical spikes to address unknowns.
 
-### Ví dụ thay đổi mức làm rõ
+### Example of Evolving Clarification
 
-Ý tưởng đầu: “Cho phép học viên tiếp tục bài cũ”.
+Initial idea: "Allow learners to continue previous lessons."
 
-Sau một vòng trao đổi: “Học viên cần nhìn thấy bài gần nhất còn quyền truy cập”.
+After one round of discussion: "Learners need to see the most recent lesson they still have access to."
 
-Trước Sprint: “Khi tài khoản A có tiến độ bài 2 và bài 4, hệ thống chọn bài hợp lệ mới nhất theo quy tắc đã chốt; tài khoản B không thấy dữ liệu A.”
+Before Sprint: "When account A has progress in lesson 2 and lesson 4, the system selects the newest valid lesson per agreed rules; account B cannot see A's data."
 
-Trong lúc thực hiện: “Nếu API không xác nhận lưu thành công, giao diện phải hiển thị trạng thái chưa lưu và áp dụng cách thử lại đã thống nhất.”
+During execution: "If the API does not confirm a successful save, the UI must show an unsaved state and apply the agreed retry behavior."
 
-Trước phát hành: “Kịch bản trên đã qua test, không có lỗi phân quyền đã biết, đạt Definition of Done và các yêu cầu vận hành áp dụng.”
+Before release: "The scenario above passed tests, has no known authorization bugs, meets the Definition of Done, and satisfies applicable operational requirements."
 
-Mỗi vòng bổ sung **thông tin cần cho quyết định kế tiếp**. Nếu một quy tắc bảo mật là điều kiện sống còn, cần làm rõ ngay trước khi triển khai phần có rủi ro; không chờ đến sát ngày phát hành.
+Each round adds **information needed for the next decision**. If a security rule is vital, clarify it right before implementing the risky part; do not wait until just before release day.
 
-## 5. Một vòng lặp lập kế hoạch cuốn chiếu
+## 5. A Rolling-Wave Planning Loop
 
-Lập kế hoạch thích ứng có thể thực hiện theo vòng:
+Adaptive planning can operate in a loop:
 
 ~~~mermaid
 flowchart TD
-    A["Xác định Product Goal, kết quả và ranh giới"] --> B["Xem bằng chứng, ưu tiên, phụ thuộc và năng lực"]
-    B --> C["Chọn chân trời cần quyết định và lát cắt gần nhất"]
-    C --> D["Làm rõ vừa đủ, xác định tiêu chí và rủi ro"]
-    D --> E["Thực hiện, tích hợp và kiểm thử"]
-    E --> F["Xem Increment, phản hồi và dữ liệu dòng việc"]
-    F --> G{"Giả định hay điều kiện kế hoạch thay đổi?"}
-    G -- "Có" --> H["Điều chỉnh thứ tự, phạm vi, dự báo và cách làm"]
-    G -- "Chưa" --> I["Giữ định hướng, cập nhật tình trạng và tiến triển"]
+    A["Define Product Goal, outcomes, and boundaries"] --> B["Review evidence, priorities, dependencies, and capacity"]
+    B --> C["Choose horizon for decision and nearest slice"]
+    C --> D["Clarify just enough, define criteria and risks"]
+    D --> E["Execute, integrate, and test"]
+    E --> F["Inspect Increment, feedback, and workflow data"]
+    F --> G{"Have plan assumptions or conditions changed?"}
+    G -- "Yes" --> H["Adjust order, scope, forecast, and approach"]
+    G -- "No" --> I["Keep direction, update status and progress"]
     H --> B
     I --> B
 ~~~
 
-Để vòng lặp không trở thành họp hành hình thức, mỗi lần xem lại kế hoạch nên có **quyết định cụ thể**: giữ mục tiêu, đổi thứ tự, sửa phạm vi, gỡ phụ thuộc, tăng kiểm thử, hoãn phát hành hay mở rộng thử nghiệm.
+To keep the loop from becoming ceremonial meetings, each plan review should yield **concrete decisions**: keep the goal, reorder items, adjust scope, remove dependencies, increase testing, delay release, or expand experiments.
 
-### Bảy bước thực tế
+### Seven Practical Steps
 
-1. **Đặt mục tiêu:** Thống nhất outcome của sản phẩm và ranh giới không thể vi phạm.
-2. **Thu thập bằng chứng:** Phản hồi người dùng, Increment hiện có, xu hướng lỗi, năng lực, phụ thuộc và nghĩa vụ.
-3. **Xếp ưu tiên theo giá trị và rủi ro:** Chọn hạng mục gần nhất giúp học hoặc giao giá trị; xử lý việc bắt buộc trước khi nó chặn cả kế hoạch.
-4. **Chia nhỏ và làm rõ vừa đủ:** Chọn user story/lát cắt có thể kiểm chứng; làm rõ tiêu chí chấp nhận và Definition of Done.
-5. **Lập dự báo có điều kiện:** Nêu phạm vi, dữ liệu sử dụng, năng lực dự kiến và những điều có thể thay đổi.
-6. **Thực hiện và lấy phản hồi:** Tích hợp, kiểm thử, trình diễn kết quả thực chất; đo giá trị và chất lượng.
-7. **Quyết định lại:** Cập nhật Product Backlog, Sprint Backlog hoặc dự báo theo quyền và thời điểm thích hợp; ghi lý do thay đổi.
+1. **Set the goal:** Align on the product outcome and non-negotiable boundaries.
+2. **Gather evidence:** User feedback, current Increment, defect trends, capacity, dependencies, and obligations.
+3. **Prioritize by value and risk:** Pick the nearest items that enable learning or deliver value; address mandatory items before they block the entire plan.
+4. **Split and clarify just enough:** Choose verifiable user stories/slices; clarify acceptance criteria and the Definition of Done.
+5. **Create conditional forecasts:** State scope, data used, expected capacity, and what could change.
+6. **Execute and gather feedback:** Integrate, test, demonstrate real results; measure value and quality.
+7. **Re-decide:** Update the Product Backlog, Sprint Backlog, or forecast per appropriate authority and timing; record reasons for changes.
 
-Một vòng lặp tốt vừa có **nhịp kiểm tra thường xuyên** vừa tránh đổi thứ tự liên tục theo cảm tính. Các yêu cầu khẩn như mất dữ liệu hoặc lỗ hổng bảo mật cần cơ chế xử lý phù hợp, kể cả phải thay đổi kế hoạch đã lập.
+A good loop balances **regular inspection cadence** with avoiding constant impulsive reprioritization. Urgent demands like data loss or security vulnerabilities need proper handling mechanisms, even if that requires changing the current plan.
 
-## 6. Lập kế hoạch theo giá trị thay vì chỉ theo danh sách tính năng
+## 6. Planning by Value Instead of Only by Feature Lists
 
-Một roadmap chứa đầy tên tính năng và ngày dự kiến có thể khiến mọi người hiểu rằng chỉ cần hoàn thành đủ mục là đã đạt mục tiêu. Agile nhấn mạnh **phản hồi sớm và sản phẩm tăng dần**, vì việc hoàn tất một chức năng chưa chứng minh người dùng được cải thiện.
+A roadmap full of feature names and target dates can lead people to assume that completing the checklist means achieving the goal. Agile emphasizes **early feedback and incremental products**, because finishing a feature does not prove users improved.
 
-### Từ output sang outcome
+### From Output to Outcome
 
-| Mức | Ví dụ | Cách kiểm tra |
+| Level | Example | How to Check |
 | --- | --- | --- |
-| **Output** — thứ được giao | Nút “Tiếp tục học” xuất hiện trên trang chủ | Có chức năng chạy được và thỏa tiêu chí chấp nhận |
-| **Outcome** — kết quả người dùng | Học viên tìm lại bài nhanh hơn | Đo thao tác, mức thành công, phản hồi và dữ liệu phù hợp |
-| **Impact** — tác động dài hạn | Nhiều học viên hoàn thành khóa học | Theo dõi trong thời gian đủ dài, xét những yếu tố gây nhiễu khác |
+| **Output** — what is delivered | "Continue learning" button appears on home page | Working functionality meeting acceptance criteria |
+| **Outcome** — user result | Learners relocate lessons faster | Measure actions, success rate, feedback, and appropriate data |
+| **Impact** — long-term effect | More learners complete courses | Track over a sufficiently long window, accounting for confounding factors |
 
-Thay vì cam kết ngay “thêm offline, gamification và báo cáo” trong một quý, đội có thể đặt mục tiêu “giảm khó khăn khi tiếp tục việc học” rồi dùng các thử nghiệm nhỏ để tìm ra cách tạo kết quả đó.
+Instead of immediately committing to "add offline, gamification, and reporting" in one quarter, the team can set the goal "reduce friction in continuing study" and use small experiments to discover how to produce that result.
 
-### Lập kế hoạch cho cả hoạt động học hỏi
+### Planning Learning Activities Too
 
-Không phải mọi việc gần nhất đều là lập trình tính năng. Có thể cần:
+Not all near-term work is feature coding. It may require:
 
-- Phỏng vấn học viên để xác định nguyên nhân bỏ dở.
-- Prototype luồng trên điện thoại và thử khả năng nhận biết nút.
-- Technical spike để kiểm tra đồng bộ và giải quyết xung đột API.
-- Thử tải để biết độ trễ và giới hạn trước mốc sử dụng đông.
-- Kiểm thử tự động hoặc cải thiện pipeline để giảm thời gian nhận phản hồi kỹ thuật.
+- Interviewing learners to identify drop-off causes.
+- Prototyping mobile flows and testing button discoverability.
+- Running a technical spike to check sync and API conflict resolution.
+- Load testing to know latency and limits before peak usage milestones.
+- Automating tests or improving pipelines to shorten technical feedback loops.
 
-Các hoạt động học hỏi cần có **câu hỏi, giới hạn thời gian hợp lý và quyết định sau kết quả**; nếu không, chúng dễ trở thành nghiên cứu không có điểm dừng.
+Learning activities need **a clear question, a reasonable timebox, and a post-result decision**; otherwise, they easily turn into open-ended research.
 
-### Ví dụ một giả thuyết có thể kiểm chứng
+### Example of a Testable Hypothesis
 
-> “Nếu đặt nút ‘Tiếp tục học’ ở vùng dễ thấy trên trang chủ, học viên dùng điện thoại sẽ tìm lại bài nhanh hơn; nhóm sẽ theo dõi tỷ lệ tìm được đúng bài và thời gian thao tác trong thử nghiệm, đồng thời kiểm tra lỗi phân quyền và hiệu năng.”
+> "If we place the 'Continue learning' button in a prominent area on the home page, mobile learners will relocate their lessons faster; the team will track right-lesson find rates and interaction times in a trial while checking authorization bugs and performance."
 
-Kết quả thử nghiệm có thể khiến nhóm mở rộng, điều chỉnh hoặc bỏ giải pháp. **Đó là thông tin làm kế hoạch tốt hơn**, không phải sự “phá vỡ kế hoạch” theo nghĩa tiêu cực.
+Experiment results may lead the team to expand, adjust, or drop the solution. **That is information that makes the plan better**, not "breaking the plan" in a negative sense.
 
-## 7. Dự báo với dữ liệu thực thay vì ngày hoàn thành chắc chắn giả
+## 7. Forecasting with Real Data Instead of Artificial Certainty on Dates
 
-Lập kế hoạch cuốn chiếu vẫn cần trả lời câu hỏi **“Bao lâu nữa có thể giao?”**. Câu trả lời nên dựa trên năng lực gần đây và những điều kiện có thể ảnh hưởng dự báo, kèm mức bất định phù hợp.
+Rolling-wave planning still needs to answer **"How soon can we deliver?"** The answer should rely on recent capability and conditions that could affect the forecast, along with an appropriate uncertainty range.
 
-### 7.1. Các tín hiệu từ dòng công việc
+### 7.1. Signals from the Workflow
 
-| Tín hiệu | Ý nghĩa | Điểm cần lưu ý |
+| Signal | Meaning | Notes |
 | --- | --- | --- |
-| **Throughput** | Số hạng mục hoàn tất trong một khoảng thời gian | Phải có quy tắc đếm và loại hạng mục tương đối nhất quán. |
-| **Cycle time** | Thời gian từ lúc bắt đầu thực hiện đến khi hoàn thành theo mốc của đội | Xem phân bố và ngoại lệ, không chỉ trung bình. |
-| **Lead time** | Thời gian từ lúc yêu cầu được ghi nhận theo quy ước đến khi giao xong | Nêu rõ điểm bắt đầu/kết thúc; thường gồm thời gian chờ trước thực hiện. |
-| **Work in Progress (WIP)** | Số hạng mục đã bắt đầu nhưng chưa xong | WIP quá cao có thể làm tăng chuyển ngữ cảnh và thời gian chờ. |
-| **Work item age** | Tuổi của một việc vẫn đang được thực hiện | Giúp phát hiện công việc mắc kẹt trước khi nó hoàn tất. |
-| **Velocity** | Story point hoàn thành trong Sprint theo cách ước lượng của riêng đội | Hữu ích cho một số dự báo nội bộ; không dùng so sánh năng suất giữa các đội. |
+| **Throughput** | Number of items completed in a time period | Requires relatively consistent counting rules and item types. |
+| **Cycle time** | Time from starting work to completion per team milestones | Look at distribution and outliers, not only averages. |
+| **Lead time** | Time from when a request is logged per convention until delivery | State start/end points explicitly; often includes pre-work wait time. |
+| **Work in Progress (WIP)** | Number of items started but not yet finished | Excessive WIP can increase context switching and wait times. |
+| **Work item age** | Age of an item still in progress | Helps detect stuck work before it completes. |
+| **Velocity** | Story points completed in a Sprint per the team's own estimation | Useful for some internal forecasts; do not use to compare team productivity. |
 
-Các tín hiệu này hỗ trợ dự báo **khả năng giao**, không đo trực tiếp giá trị sản phẩm. Cần theo dõi song song lỗi, chất lượng và kết quả người dùng.
+These signals support **delivery capability** forecasting; they do not directly measure product value. Defects, quality, and user outcomes must be tracked in parallel.
 
-### 7.2. Ví dụ tính throughput đơn giản
+### 7.2. Simple Throughput Example
 
-Giả sử một nhóm có dữ liệu sáu tuần liên tiếp (minh họa, không phải dự án có thật):
+Suppose a team has six consecutive weeks of data (illustrative, not a real project):
 
-| Tuần | Số hạng mục hoàn thành |
+| Week | Completed Items |
 | --- | ---: |
 | 1 | 3 |
 | 2 | 4 |
@@ -258,359 +258,359 @@ Giả sử một nhóm có dữ liệu sáu tuần liên tiếp (minh họa, kh�
 | 4 | 5 |
 | 5 | 3 |
 | 6 | 5 |
-| **Tổng** | **24** |
+| **Total** | **24** |
 
-Throughput trung bình bằng **24 / 6 = 4 hạng mục/tuần**, nhưng các tuần thực tế dao động **3–5**. Nếu còn 12 hạng mục có kích thước và loại tương tự, ước lượng sơ bộ theo các nhịp này là:
+Average throughput equals **24 / 6 = 4 items/week**, while actual weeks ranged **3–5**. If 12 items of similar size and type remain, rough estimates at these paces are:
 
-- Ở nhịp **4 hạng mục/tuần**: khoảng **3 tuần**.
-- Ở nhịp **3 hạng mục/tuần**: khoảng **4 tuần**.
-- Ở nhịp **5 hạng mục/tuần**: khoảng **2,4 tuần**, thực tế cần xét lịch hoàn tất theo ngày hoặc tuần.
+- At **4 items/week**: about **3 weeks**.
+- At **3 items/week**: about **4 weeks**.
+- At **5 items/week**: about **2.4 weeks**, in practice accounting for completion schedules by day or week.
 
-Khoảng này chỉ là **kịch bản minh họa**, không phải khoảng tin cậy thống kê hay lời hứa hoàn thành. Dự báo sẽ sai nếu backlog đổi mạnh, các hạng mục còn lại lớn hơn, năng lực đội thay đổi, xuất hiện lỗi hoặc có công việc bị chặn.
+This range is only an **illustrative scenario**, not a statistical confidence interval or a completion promise. Forecasts will miss if the backlog shifts sharply, remaining items are larger, team capacity changes, defects arise, or items become blocked.
 
-Nếu có nhiều dữ liệu lịch sử phù hợp, nhóm có thể xem **phân vị cycle time** hoặc thử mô phỏng theo phân bố throughput để thảo luận xác suất hoàn thành trước một mốc. Những phương pháp đó chỉ hữu ích khi công khai giả định, độ phù hợp của dữ liệu và giới hạn mô hình.
+With sufficient suitable historical data, teams can examine **cycle time percentiles** or try simulating from throughput distributions to discuss probabilities of finishing before a milestone. Such methods are only useful when assumptions, data suitability, and model limits are openly shared.
 
-### 7.3. Forecast khác commitment
+### 7.3. Forecast Differs from Commitment
 
-| Phát biểu | Loại | Cách cải thiện |
+| Statement | Type | How to Improve |
 | --- | --- | --- |
-| “Chắc chắn giao hết 12 story vào thứ Sáu sau ba tuần.” | Cam kết cứng thiếu căn cứ nếu còn bất định | Làm rõ điều kiện và phần phạm vi tối thiểu thực sự quan trọng. |
-| “Nếu throughput gần đây giữ ổn định và các việc tương tự, đội ước tính cần khoảng ba tuần.” | Dự báo có điều kiện | Nêu phụ thuộc, rủi ro và thời điểm cập nhật lại. |
-| “Đội cam kết kiểm thử luồng phân quyền và không phát hành khi chưa đạt tiêu chí an toàn.” | Cam kết hành động/chất lượng | Gắn với Definition of Done và quyền quyết định phát hành. |
-| “Ngày 30/6 là mốc pháp lý bắt buộc.” | Ràng buộc ngoài dự án | Lập phương án phạm vi, dự phòng và các cổng phê duyệt đáp ứng mốc đó. |
+| "Definitely delivering all 12 stories on Friday in three weeks." | Unfounded hard commitment when uncertainty remains | Clarify conditions and the truly critical minimum scope. |
+| "If recent throughput holds steady and items are similar, the team estimates roughly three weeks." | Conditional forecast | State dependencies, risks, and when it will be updated. |
+| "The team commits to testing the authorization flow and not releasing until safety criteria pass." | Action/quality commitment | Tie to Definition of Done and release decision authority. |
+| "June 30 is a mandatory regulatory deadline." | External constraint | Plan scope, contingencies, and approval gates to meet that milestone. |
 
-Người quản lý có thể cần mốc giao để phối hợp đối tác; đội có trách nhiệm cung cấp **dự báo minh bạch** và lựa chọn đánh đổi, không thay ngày đã dự báo một cách tùy hứng hoặc tạo con số chính xác hơn dữ liệu cho phép.
+Managers may need delivery milestones to coordinate partners; the team is responsible for providing **transparent forecasts** and trade-off options, not arbitrarily shifting forecast dates or inventing numbers more precise than the data allows.
 
-## 8. Giữ ngày, phạm vi và chất lượng trong một kế hoạch thực tế
+## 8. Balancing Dates, Scope, and Quality in a Realistic Plan
 
-Khi thời gian, ngân sách và phạm vi đều bị giới hạn, đội phải thể hiện cách xử lý rủi ro.
+When time, budget, and scope are all constrained, teams must show how risk is handled.
 
-### 8.1. Mốc giao cố định, phạm vi có thể điều chỉnh
+### 8.1. Fixed Milestone, Adjustable Scope
 
-Ví dụ một đối tác cần thử nền tảng học vào cuối tháng. Nhóm có thể thỏa thuận **phạm vi tối thiểu**:
+Suppose a partner needs to pilot the learning platform at month-end. The team can agree on a **minimum scope**:
 
-1. Học viên đăng nhập và mở lại đúng bài đã lưu.
-2. Dữ liệu tiến độ và quyền truy cập được bảo vệ.
-3. Có cách phát hiện lỗi và khôi phục khi phát hành.
+1. Learners sign in and reopen the right saved lesson.
+2. Progress data and access permissions are protected.
+3. Error detection and recovery mechanisms exist at release.
 
-Các tính năng như gợi ý khóa học thông minh hoặc hoạt ảnh có thể chuyển sang đợt sau nếu không trực tiếp phục vụ mục tiêu. Chất lượng cốt lõi vẫn là **điều kiện**, không phải phần có thể cắt chỉ để giữ ngày.
+Features like smart course recommendations or animations can move to a later wave if they do not directly serve the goal. Core quality remains a **condition**, not something to cut just to hold a date.
 
-### 8.2. Phạm vi bắt buộc hoặc nghĩa vụ cố định
+### 8.2. Mandatory Scope or Fixed Obligations
 
-Khi các yêu cầu là bắt buộc theo hợp đồng, an toàn hoặc quy định, nhóm cần phân tích sớm, nhận diện phụ thuộc, chuẩn bị bằng chứng và bàn về thời gian, nguồn lực hoặc phương án chuyển đổi. Scrum/Kanban vẫn có thể dùng để làm rõ dòng việc và nhận phản hồi nội bộ, nhưng không thay thế những cổng kiểm định bắt buộc.
+When requirements are mandatory due to contracts, safety, or regulations, the team must analyze early, identify dependencies, prepare evidence, and discuss time, resources, or transition options. Scrum/Kanban can still clarify workflow and gather internal feedback, but they do not replace mandatory verification gates.
 
-### 8.3. Chất lượng là giới hạn của sự thích ứng
+### 8.3. Quality Is the Boundary of Adaptation
 
-Nếu bản chạy được chưa đạt **Definition of Done** hoặc yêu cầu an toàn, nó chưa thể được xem là increment hoàn thành trong Scrum. Trong thực tế, nhóm có thể demo một nguyên mẫu để học hỏi, nhưng cần nói rõ **nguyên mẫu** khác với **phần mềm đủ điều kiện phát hành**.
+If running software does not meet the **Definition of Done** or safety requirements, it cannot be considered a completed Increment in Scrum. In practice, a team can demo a prototype to learn, but must state clearly that a **prototype** differs from **releasable software**.
 
-Các thực hành XP như kiểm thử tự động, tích hợp liên tục, refactor và pair programming giúp rút ngắn phản hồi kỹ thuật, giữ chi phí thay đổi ở mức có thể kiểm soát.
+XP practices like automated testing, continuous integration, refactoring, and pair programming shorten technical feedback loops and keep the cost of change under control.
 
-### Minh họa “tam giác” quyết định
+### Illustrating the Decision "Triangle"
 
-| Điều kiện cứng | Điều có thể điều chỉnh | Cách diễn đạt với bên liên quan |
+| Hard Constraint | Adjustable Element | How to Phrase to Stakeholders |
 | --- | --- | --- |
-| Ngày sự kiện cố định và tiêu chuẩn an toàn bắt buộc | Phạm vi tính năng tùy chọn | “Sẽ ưu tiên luồng cốt lõi trước, tính năng chưa thiết yếu chuyển đợt sau.” |
-| Phạm vi tuân thủ phải đủ | Ngày đưa vào dùng hoặc nguồn lực, trong giới hạn được duyệt | “Cần xác minh phụ thuộc và đánh giá lại mốc; không bỏ bước kiểm định.” |
-| Ngân sách không tăng | Phạm vi hoặc thời gian, sau khi đánh giá hợp đồng và chi phí cơ hội | “Chọn giá trị cao nhất trong nguồn lực đã cấp; nêu rõ phần chưa thể giao.” |
+| Fixed event date and mandatory safety standards | Optional feature scope | "We will prioritize core flows first; non-essential features move to the next wave." |
+| Compliance scope must be complete | Go-live date or resources, within approved limits | "We need to verify dependencies and reassess milestones; verification steps will not be skipped." |
+| Budget cannot increase | Scope or timeline, after assessing contracts and opportunity cost | "Select the highest value within allocated resources; state clearly what cannot be delivered yet." |
 
-Đừng tự động giả định tăng nhân lực sẽ làm thời gian giảm tỷ lệ thuận. Thời gian hướng dẫn, phụ thuộc và chi phí phối hợp cũng cần được tính.
+Do not automatically assume adding headcount reduces duration proportionally. Onboarding time, dependencies, and coordination overhead must also be factored in.
 
-## 9. Quản lý rủi ro và phụ thuộc trong từng làn kế hoạch
+## 9. Managing Risks and Dependencies in Every Planning Horizon
 
-Một kế hoạch chỉ gồm tên tính năng và ngày bắt đầu/kết thúc dễ bỏ sót các điểm cản trở chính. Hãy làm rõ **điều kiện thành công** và **tín hiệu cho thấy cần điều chỉnh**.
+A plan listing only feature names and start/end dates easily misses key obstacles. Make **success conditions** and **adjustment triggers** explicit.
 
-### Ví dụ risk/assumption log tối giản
+### Minimal Risk/Assumption Log Example
 
-| Vấn đề | Loại | Tác động nếu sai | Hành động trước mắt | Điểm kiểm tra |
+| Issue | Type | Impact If Wrong | Immediate Action | Check Point |
 | --- | --- | --- | --- | --- |
-| API của đối tác có cơ chế phát hiện request trùng | Giả định kỹ thuật | Có thể ghi tiến độ không nhất quán | Contract test và trao đổi với đội API | Trước khi chọn story đồng bộ |
-| Học viên thực sự cần xem offline | Giả thuyết giá trị | Đầu tư nhiều nhưng ít sử dụng | Phỏng vấn và thử một loại nội dung | Trước khi mở rộng phạm vi offline |
-| Hệ thống chịu được tải giờ cao điểm | Rủi ro vận hành | Ảnh hưởng trải nghiệm và nghĩa vụ với đối tác | Kiểm thử tải theo kịch bản phù hợp | Trước đợt dùng đông |
-| Hồ sơ phê duyệt phải có trước phát hành | Ràng buộc bắt buộc | Không thể phát hành đúng mốc | Làm rõ hồ sơ, trách nhiệm và lịch duyệt | Tại các mốc kiểm soát đã thống nhất |
+| Partner API has duplicate request detection | Technical assumption | Progress could be recorded inconsistently | Contract test and discuss with API team | Before selecting sync stories |
+| Learners actually need offline viewing | Value hypothesis | Heavy investment with low usage | Interview and trial one content type | Before expanding offline scope |
+| System handles peak-hour load | Operational risk | Affects user experience and partner obligations | Load test with appropriate scenarios | Before high-traffic wave |
+| Approval dossier ready prior to release | Mandatory constraint | Cannot release on milestone | Clarify dossier, ownership, and review schedule | At agreed control gates |
 
-Một bản ghi hữu ích cần có **người chịu trách nhiệm, điều cần xác minh và thời điểm quyết định**. Rủi ro xa có tác động cao cần được điều tra sớm; vấn đề nhỏ dễ đảo ngược có thể đợi đến gần thời điểm triển khai.
+A useful log needs **an owner, what must be verified, and a decision timing**. Distant high-impact risks require early investigation; small easily reversible issues can wait until closer to implementation.
 
-### Không đợi đến Sprint cuối mới phát hiện phụ thuộc
+### Do Not Wait Until the Final Sprint to Discover Dependencies
 
-Nếu chức năng tích hợp cần API đối tác, môi trường kiểm thử và phê duyệt bảo mật, đội có thể lập kế hoạch thử tích hợp một lát cắt từ sớm. Mốc nhận API có thể xuất hiện trong định hướng phát hành dù giao diện cụ thể chưa được chốt.
+If an integration feature needs a partner API, test environment, and security approval, the team can plan to test integrating a slice early. The API delivery milestone can appear in release direction even if exact schemas are not yet finalized.
 
-**Lập kế hoạch cuốn chiếu không loại bỏ kế hoạch phụ thuộc**. Nó chỉ tránh đặc tả quá chi tiết những phần còn chưa cần quyết định.
+**Rolling-wave planning does not eliminate dependency planning.** It only avoids over-specifying parts that do not yet require decisions.
 
-## 10. Khi nào cần lập kế hoạch lại?
+## 10. When Should You Replan?
 
-Một đội Agile không cần xáo trộn kế hoạch mỗi khi có ý tưởng mới. Hãy phân biệt **thông tin mới có tác động thực** với **nhiễu ưu tiên**.
+An Agile team does not need to scramble the plan on every new idea. Distinguish **new information with real impact** from **priority noise**.
 
-### Các tín hiệu nên kiểm tra lại
+### Signals Worth Re-examining
 
-- Giả thuyết về giá trị bị phản hồi thực tế bác bỏ.
-- Lỗi nghiêm trọng hoặc rủi ro bảo mật làm thay đổi khả năng phát hành.
-- Một phụ thuộc quan trọng bị trễ hoặc có thay đổi kỹ thuật khó đảo ngược.
-- Throughput/cycle time lệch đáng kể khỏi dự báo trong nhiều chu kỳ.
-- Mục tiêu tổ chức, hợp đồng hoặc thời hạn bắt buộc thực sự thay đổi.
-- Nhóm phát hiện hạng mục lớn hơn nhiều so với hiểu biết ban đầu.
-- Việc kiểm tra Increment cho thấy cần điều chỉnh giải pháp hoặc phạm vi.
+- A value hypothesis is disproven by real feedback.
+- A severe bug or security risk changes releasability.
+- A key dependency is delayed or a hard-to-reverse technical change occurs.
+- Throughput/cycle time deviates significantly from forecasts over multiple cycles.
+- Organizational goals, contracts, or mandatory deadlines genuinely change.
+- The team discovers an item is much larger than initially understood.
+- Inspecting the Increment reveals the solution or scope needs adjustment.
 
-### Quy trình xử lý thay đổi
+### Change Handling Process
 
-1. **Nêu dữ kiện mới** cùng nguồn, thời điểm và tác động.
-2. **Xác định mục tiêu nào bị ảnh hưởng** và điều kiện nào vẫn phải giữ.
-3. **Đưa ra lựa chọn**: đổi thứ tự, chia nhỏ, giảm phạm vi, tăng hỗ trợ, lùi mốc hoặc xử lý khẩn.
-4. **Làm rõ người có quyền quyết định** về Product Backlog, phát hành, ngân sách và rủi ro.
-5. **Cập nhật dự báo và thông tin cho các bên liên quan**; không âm thầm thay cam kết.
-6. **Xác định lần kiểm tra tiếp theo** để xem thay đổi có hiệu quả không.
+1. **State the new fact** with source, timing, and impact.
+2. **Identify which goals are affected** and which conditions must still hold.
+3. **Propose options:** reorder, split, reduce scope, add support, shift milestone, or handle as urgent.
+4. **Clarify decision authority** for Product Backlog, release, budget, and risk.
+5. **Update forecasts and inform stakeholders**; never silently change commitments.
+6. **Set the next checkpoint** to verify whether the adjustment works.
 
-Nếu công việc thuộc một Sprint đang chạy, cần bảo vệ Sprint Goal và tuân thủ cơ chế minh bạch của Scrum. Đối với Kanban, nhóm có thể dùng chính sách chọn việc và mức độ khẩn rõ ràng để điều chỉnh dòng việc mà không cần chờ ranh giới Sprint.
+If the work belongs to an active Sprint, protect the Sprint Goal and follow Scrum's transparency mechanisms. For Kanban, teams can use pull policies and explicit urgency classes to adjust workflow without waiting for Sprint boundaries.
 
-### Ví dụ: phản hồi mới giữa Sprint
+### Example: New Feedback Mid-Sprint
 
-Sprint Goal là “Học viên mở được bài gần nhất đã lưu”. Giữa Sprint, đội kinh doanh muốn thêm biểu đồ huy hiệu thành tích. Thông tin này đáng ghi vào Product Backlog, nhưng chưa đủ lý do để ngắt công việc hướng Sprint Goal.
+The Sprint Goal is "Learners can reopen the latest saved lesson." Mid-Sprint, the business team wants to add an achievement badge chart. That input is worth capturing in the Product Backlog, but not enough reason to disrupt work toward the Sprint Goal.
 
-Ngược lại, nếu phát hiện tài khoản B có thể xem tiến độ của A, đội phải xử lý lỗi phân quyền theo mức rủi ro thực tế và trao đổi ngay về tác động kế hoạch. **Không giữ kế hoạch bằng cách bỏ qua điều kiện an toàn.**
+Conversely, if it is discovered that account B can view account A's progress, the team must address the authorization bug per actual risk and immediately discuss plan impact. **Do not keep a plan intact by ignoring safety conditions.**
 
-## 11. Kết hợp Scrum, Kanban và XP cho lập kế hoạch cuốn chiếu
+## 11. Combining Scrum, Kanban, and XP for Rolling-Wave Planning
 
-Agile là hệ giá trị và nguyên tắc thích ứng; Scrum, Kanban và XP hỗ trợ những phần khác nhau của công việc lập kế hoạch.
+Agile is a system of adaptive values and principles; Scrum, Kanban, and XP support different parts of planning work.
 
-| Cách tiếp cận | Vai trò trong lập kế hoạch cuốn chiếu | Khi cần lưu ý |
+| Approach | Role in Rolling-Wave Planning | Things to Watch |
 | --- | --- | --- |
-| **Scrum** | Product Goal định hướng dài hạn; Product Backlog làm rõ theo thứ tự; Sprint Planning lập mục tiêu và kế hoạch gần; Sprint Review và Retrospective giúp điều chỉnh | Sprint Goal giúp giữ tập trung; Sprint không phải cam kết giao cố định mọi item được dự đoán đầu kỳ. |
-| **Kanban** | Nhìn thấy trạng thái dòng việc, chính sách kéo việc, WIP, thời gian chờ và throughput; bổ sung dữ liệu để điều chỉnh cam kết/dự báo | Không cố dùng throughput của công việc quá khác nhau như thước đo chắc chắn; làm rõ quy tắc đếm. |
-| **XP** | Kiểm thử tự động, CI, refactor và lập trình cặp giúp phản hồi kỹ thuật sớm, hỗ trợ giảm chi phí đổi kế hoạch | Không coi tăng tốc code là đủ nếu thiếu phản hồi giá trị từ người dùng. |
+| **Scrum** | Product Goal sets long-term direction; Product Backlog clarified in order; Sprint Planning sets near-term goal and plan; Sprint Review and Retrospective drive adaptation | Sprint Goal maintains focus; a Sprint is not a fixed delivery commitment for every item predicted upfront. |
+| **Kanban** | Makes workflow state visible; pull policies, WIP, wait time, and throughput provide data to adjust commitments/forecasts | Avoid using throughput across wildly different work as a firm measure; clarify counting rules. |
+| **XP** | Automated tests, CI, refactoring, and pair programming speed up technical feedback, lowering the cost of changing plans | Do not treat coding speed as sufficient without user value feedback. |
 
-### Một cách phối hợp thực tế
+### A Practical Combination
 
-Một đội dùng Scrum để tập trung vào Sprint Goal cho luồng học tiếp; theo dõi bảng Kanban và WIP để thấy ticket chờ review; dùng CI và test tự động để tạo increment đáng tin. Sau Sprint Review, Product Owner điều chỉnh thứ tự backlog theo phản hồi. Ở mức xa hơn, nhóm cập nhật dự báo cho đợt phát hành khi có thêm dữ liệu thực hiện.
+A team uses Scrum to focus on a Sprint Goal for the continue-learning flow; tracks a Kanban board and WIP to spot tickets stuck in review; and uses CI and automated tests to build reliable increments. After Sprint Review, the Product Owner reorders the backlog based on feedback. At a broader horizon, the team updates release forecasts as more execution data arrives.
 
-Nếu đội vận hành nhận yêu cầu liên tục, có thể dùng **Kanban như cách chính** để dự báo công việc theo năng lực và tuổi hạng mục. Không cần đưa mọi việc vào Sprint giả tạo chỉ để gọi đó là Agile.
+If an operations team receives continuous requests, it can use **Kanban as its primary approach** to forecast work using capacity and item age. There is no need to force everything into artificial Sprints just to call it Agile.
 
-### Kế hoạch có thể thay đổi nhưng tiêu chuẩn chất lượng nhất quán
+### Plans May Change, Quality Standards Stay Consistent
 
-Khi điều chỉnh phạm vi, nhóm cần rà lại tác động lên:
+When adjusting scope, the team must review impacts on:
 
-- Tiêu chí chấp nhận của user story và Definition of Done.
-- Các bài kiểm thử hồi quy, tính toàn vẹn dữ liệu và bảo mật.
-- Phương án triển khai, monitoring, hỗ trợ và rollback khi áp dụng.
-- Hợp đồng, phê duyệt hoặc tài liệu bắt buộc.
+- User story acceptance criteria and the Definition of Done.
+- Regression tests, data integrity, and security.
+- Deployment plan, monitoring, support, and rollback where applicable.
+- Mandatory contracts, approvals, or documentation.
 
-Khả năng thay đổi an toàn phụ thuộc vào năng lực kỹ thuật và sự minh bạch, không phải chỉ ở việc đổi lịch Sprint Planning.
+Safe adaptability depends on technical capability and transparency, not merely rescheduling Sprint Planning.
 
-## 12. Tình huống đầy đủ: từ định hướng một quý đến hai Sprint tiếp theo
+## 12. Full Scenario: From a Quarterly Direction to the Next Two Sprints
 
-### 12.1. Bối cảnh giả định
+### 12.1. Hypothetical Context
 
-Một đội phát triển nền tảng học trực tuyến có mục tiêu trong quý: “Giảm khó khăn khi học viên quay lại và hoàn thành bài học trên thiết bị thường dùng”. Có giới hạn nhân lực và một mốc review với đối tác ở cuối giai đoạn. Trong buổi lập kế hoạch đầu quý, các đề xuất gồm:
+An online learning platform team has a quarterly goal: "Reduce friction when learners return and complete lessons on everyday devices." There are staffing limits and a partner review milestone at period end. During early-quarter planning, proposals include:
 
-- Tính năng “Tiếp tục học” từ trang chủ.
-- Đồng bộ vị trí học trên hai thiết bị.
-- Tải video offline.
-- Báo cáo tiến độ cho quản trị viên doanh nghiệp.
-- Cải thiện độ trễ trang học vào giờ cao điểm.
+- "Continue learning" feature from the home page.
+- Lesson position sync across two devices.
+- Offline video download.
+- Progress reports for enterprise admins.
+- Improving lesson page latency during peak hours.
 
-Các đề xuất chưa có mức hiểu biết như nhau. Nhóm biết nhiều học viên khó tìm lại bài, nhưng chưa rõ tỷ lệ cần offline; hệ thống có dấu hiệu chậm, song nút thắt chưa xác định.
+Proposals do not share the same level of understanding. The team knows many learners struggle to find lessons again, but does not know the true demand for offline; the system shows slowness, yet bottlenecks are unidentified.
 
-### 12.2. Kế hoạch xa: xác định outcome và rủi ro
+### 12.2. Long-Term Plan: Defining Outcomes and Risks
 
-| Nội dung | Quyết định ban đầu |
+| Element | Initial Decision |
 | --- | --- |
-| Product Goal | Học viên có thể trở lại bài đã học một cách đơn giản, tin cậy |
-| Outcome cần theo dõi | Tỷ lệ học viên mở lại đúng bài; thời gian tìm bài; dấu hiệu hoàn thành học phần |
-| Guardrail | Không tăng lỗi mất tiến độ, phân quyền sai hoặc độ trễ vượt mức chấp nhận |
-| Mốc bên ngoài | Review với đối tác cuối giai đoạn; giới hạn nội dung phải trình diễn và quyền dữ liệu |
-| Giả định cần kiểm chứng | Nhu cầu offline có đáng đầu tư; API tiến độ hỗ trợ đồng bộ an toàn |
-| Chưa quyết định | Toàn bộ giao diện cuối cùng, công nghệ lưu offline và số lượng tính năng cố định |
+| Product Goal | Learners can return to studied lessons simply and reliably |
+| Outcomes to monitor | Right-lesson reopen rate; time to locate lesson; module completion signals |
+| Guardrails | Do not increase progress-loss errors, mis-authorization, or latency beyond acceptable bounds |
+| External milestone | Partner review at period end; limits on content to demonstrate and data permissions |
+| Assumptions to test | Whether offline demand justifies investment; whether progress API supports safe syncing |
+| Undecided | Final full UI, offline storage technology, and fixed feature count |
 
-**Mục tiêu và ranh giới rõ**, nhưng các giải pháp xa được giữ mở để học hỏi.
+**Goals and boundaries are clear**, while distant solutions remain open for learning.
 
-### 12.3. Kế hoạch gần: chọn lát cắt đầu
+### 12.3. Near-Term Plan: Selecting the First Slice
 
-Sau khi trao đổi với học viên, nhóm chọn thử lát cắt:
+After talking with learners, the team chooses to test a slice:
 
-> **User story:** Là học viên đã đăng nhập, tôi muốn nhìn thấy bài học gần nhất đã lưu trên trang chủ để mở lại bài mà không phải tìm kiếm.
+> **User story:** As a logged-in learner, I want to see my most recently saved lesson on the home page so I can reopen it without searching.
 
-Tiêu chí chấp nhận ban đầu:
+Initial acceptance criteria:
 
-1. Nếu có tiến độ hợp lệ, hệ thống hiển thị đúng bài gần nhất theo quy tắc đã xác nhận.
-2. Học viên chỉ xem được tiến độ và nội dung mình có quyền truy cập.
-3. Khi không có tiến độ hợp lệ, giao diện không hiển thị bài giả.
-4. Nếu dịch vụ đọc tiến độ lỗi, giao diện thông báo phù hợp, không khẳng định dữ liệu không tồn tại.
+1. If valid progress exists, the system shows the right most recent lesson per confirmed rules.
+2. Learners can view only progress and content they have permission to access.
+3. When no valid progress exists, the UI does not show a fake lesson.
+4. If the progress-reading service fails, the UI displays an appropriate notice rather than claiming data does not exist.
 
-Nhóm xác định Sprint Goal xoay quanh **khả năng mở lại đúng bài**, còn hai câu hỏi kỹ thuật về xung đột đồng bộ được ghi để tìm hiểu sớm trước khi nhận story đồng bộ chi tiết.
+The team frames the Sprint Goal around **reopening the right lesson**, while logging two technical questions on sync conflicts for early investigation before pulling detailed sync stories.
 
-### 12.4. Phản hồi sau Sprint đầu
+### 12.4. Feedback After the First Sprint
 
-Trong Sprint Review, người dùng thử nhận biết nút tốt hơn nhưng một số người trên điện thoại muốn mở đúng vị trí video đã dừng. Cùng lúc, kiểm thử tích hợp phát hiện request cập nhật tiến độ gửi lặp có thể tạo thứ tự không nhất quán.
+In the Sprint Review, trial users spot the button easily, but some mobile users want to resume at the exact paused video timestamp. Meanwhile, integration testing reveals retried progress-update requests can create out-of-order states.
 
-Nhóm có hai loại thông tin mới:
+The team gains two types of new information:
 
-- **Phản hồi sản phẩm:** Có nhu cầu cần khảo sát thêm về vị trí video, chưa chắc phải đồng bộ từng giây.
-- **Rủi ro kỹ thuật:** Cần giải quyết tính nhất quán trước khi mở rộng đồng bộ.
+- **Product feedback:** There is a need to investigate video position further, though second-by-second sync may not be required.
+- **Technical risk:** Consistency must be resolved before expanding synchronization.
 
-Kế hoạch cuốn chiếu cho phép Product Owner điều chỉnh ưu tiên: xử lý an toàn dữ liệu và thử một lát cắt mở đúng vị trí đã được xác nhận; đề xuất video offline vẫn ở mức khám phá.
+Rolling-wave planning allows the Product Owner to adjust priorities: fix data safety and test a confirmed position-resume slice; offline video remains in exploration.
 
-### 12.5. Kế hoạch Sprint tiếp theo
+### 12.5. Plan for the Next Sprint
 
-| Ưu tiên gần | Việc dự kiến | Điều kiện để nhận/giao | Cách kiểm chứng |
+| Near-Term Priority | Planned Work | Conditions to Pull/Deliver | Verification Method |
 | --- | --- | --- | --- |
-| 1 | Sửa xử lý yêu cầu cập nhật tiến độ gửi lại | Thống nhất quy tắc phiên bản và dữ liệu | Test tích hợp gửi lặp và trường hợp đồng thời |
-| 2 | Mở vị trí đã lưu trên một luồng video có mạng | Chốt hành vi khi dữ liệu không hợp lệ, quyền truy cập | Test luồng người dùng và phỏng vấn ngắn |
-| 3 | Thử prototype học khi mất mạng | Giới hạn ở học hỏi, chưa hứa phát hành | Quan sát nhu cầu và chi phí/rủi ro dự kiến |
+| 1 | Fix handling of retried progress-update requests | Agree on versioning and data rules | Integration tests for retries and concurrency |
+| 2 | Resume saved position on an online video stream | Finalize invalid-data behavior and permissions | User flow tests and short interviews |
+| 3 | Prototype learning when connectivity drops | Limited to learning; no release promise | Observe demand and projected cost/risk |
 
-Đây là **dự kiến về thứ tự**, còn Sprint Goal cụ thể và kế hoạch sẽ được tạo khi Sprint Planning dựa trên năng lực và tình trạng thực tế. Không phải tất cả ba việc nhất thiết được đưa vào cùng Sprint.
+This is a **priority expectation**; the exact Sprint Goal and plan will be created during Sprint Planning based on actual capacity and state. Not all three items necessarily fit in the same Sprint.
 
-### 12.6. Giao tiếp với đối tác
+### 12.6. Communicating with Partners
 
-Một cập nhật phù hợp:
+An appropriate update:
 
-> “Mục tiêu của đợt review vẫn là cho học viên tiếp tục bài đang học thuận tiện và an toàn. Hiện luồng mở đúng bài đã hoạt động trong bản thử, còn đồng bộ tiến độ có một rủi ro nhất quán dữ liệu cần xử lý trước khi mở rộng. Nhóm ưu tiên khắc phục rủi ro và kiểm chứng nhu cầu mở đúng vị trí video. Tải offline đang ở giai đoạn nghiên cứu, chưa nằm trong phạm vi cam kết phát hành. Chúng tôi sẽ cập nhật dự báo sau lần kiểm thử tích hợp kế tiếp.”
+> "The review-wave goal remains letting learners resume active lessons conveniently and safely. Currently, reopening the right lesson works in the trial build, while progress sync has a data-consistency risk that must be addressed before expanding. The team is prioritizing fixing that risk and validating video-position resume demand. Offline download is in research and not in committed release scope. We will update the forecast after the next integration tests."
 
-Thông điệp nêu được **kết quả đã quan sát**, **điều chưa chắc**, **quyết định ưu tiên** và **điểm kiểm tra lại**, giúp đối tác hiểu thực tế thay vì tưởng roadmap cũ là lời hứa không thay đổi.
+The message states **observed results**, **uncertainties**, **priority decisions**, and **next checkpoint**, helping partners see reality instead of treating an old roadmap as an unchangeable promise.
 
-## 13. Phản ví dụ: khi kế hoạch cuốn chiếu bị hiểu sai
+## 13. Counterexamples: When Rolling-Wave Planning Is Misunderstood
 
-### Trường hợp A — “Không cần kế hoạch dài hạn”
+### Case A — "No Long-Term Plan Needed"
 
-Đội chỉ chọn ticket nóng nhất trong ngày, không có Product Goal hoặc chuẩn ưu tiên. Kết quả có thể là nhiều việc ngắn hạn đã xong nhưng sản phẩm thiếu định hướng.
+The team only picks the hottest ticket of the day without a Product Goal or prioritization criteria. The result may be many short-term tasks finished while the product lacks direction.
 
-**Cách cải thiện:** Giữ mục tiêu sản phẩm, giới hạn và các mốc lớn; cho phép thay đổi chi tiết thực hiện khi có dữ liệu mới.
+**How to improve:** Maintain a product goal, boundaries, and major milestones; allow execution details to change as new data arrives.
 
-### Trường hợp B — “Thay kế hoạch liên tục mới là Agile”
+### Case B — "Changing Plans Constantly Is Agile"
 
-Mỗi ý kiến mới của người quản lý lập tức thay công việc đang làm. Đội tăng WIP, chuyển ngữ cảnh nhiều và hiếm khi hoàn thành một lát cắt.
+Every new opinion from a manager immediately swaps out in-progress work. The team increases WIP, switches context often, and rarely finishes a slice.
 
-**Cách cải thiện:** Thiết lập quyền quyết định backlog, tiêu chí mức khẩn, giới hạn WIP và nhịp xem xét. Trong Scrum, dùng Sprint Goal làm điểm tựa; trong Kanban, dùng chính sách kéo việc và xử lý khẩn minh bạch.
+**How to improve:** Establish backlog decision authority, urgency criteria, WIP limits, and review cadences. In Scrum, use the Sprint Goal as an anchor; in Kanban, use transparent pull and expedite policies.
 
-### Trường hợp C — “Mọi thứ xa đều mơ hồ, kể cả nghĩa vụ bắt buộc”
+### Case C — "Everything Distant Is Vague, Even Mandatory Obligations"
 
-Dự án cần kiểm thử bảo mật và phê duyệt pháp lý trước ngày công bố nhưng chỉ chuẩn bị hồ sơ ở tuần cuối.
+The project requires security testing and regulatory approval before launch, yet documentation is only prepared in the final week.
 
-**Cách cải thiện:** Xác định cổng phê duyệt, dữ liệu, phụ thuộc và thời gian kiểm định từ sớm; cập nhật kế hoạch chi tiết cho phần phát triển theo từng đợt.
+**How to improve:** Identify approval gates, data, dependencies, and certification lead times early; update detailed development plans wave by wave.
 
-### Trường hợp D — “Ước lượng càng chi tiết càng chính xác”
+### Case D — "More Detailed Estimates Mean Higher Accuracy"
 
-Đội chia mọi việc xa thành hàng trăm task, gán ngày cố định nhưng không kiểm chứng nhu cầu hoặc rủi ro tích hợp. Khi xuất hiện thay đổi, phải sửa toàn bộ kế hoạch.
+The team breaks all distant work into hundreds of tasks with fixed dates without validating demand or integration risks. Whenever change arrives, the whole plan must be reworked.
 
-**Cách cải thiện:** Phân biệt độ gần và độ chắc chắn. Ở mức xa, dùng outcome, giả thuyết và khoảng dự báo; ở mức gần, làm rõ lát cắt và tiêu chí cụ thể.
+**How to improve:** Separate proximity from certainty. At distant horizons, use outcomes, hypotheses, and forecast ranges; at near horizons, clarify concrete slices and criteria.
 
-### Trường hợp E — “Giảm phạm vi đồng nghĩa giảm chất lượng”
+### Case E — "Reducing Scope Means Reducing Quality"
 
-Để giữ ngày giao, đội bỏ test phân quyền hoặc ghi nhãn “Done” khi chưa đáp ứng Definition of Done.
+To keep a delivery date, the team skips permission testing or marks items "Done" before meeting the Definition of Done.
 
-**Cách cải thiện:** Cắt tính năng tùy chọn hoặc thương lượng mốc, giữ yêu cầu an toàn và chất lượng bắt buộc. Một bản demo chưa đạt điều kiện sử dụng cần được gọi đúng là bản thử.
+**How to improve:** Cut optional features or negotiate milestones while preserving mandatory safety and quality requirements. A demo not yet fit for use must be called a prototype.
 
-## 14. Mẫu kế hoạch cuốn chiếu có thể dùng ngay
+## 14. A Ready-to-Use Rolling-Wave Plan Template
 
-Không cần tạo một bộ tài liệu đồ sộ. Một bản ghi gọn có thể là:
+There is no need for a massive document suite. A concise record can look like:
 
 ~~~text
 PRODUCT GOAL:
-  Học viên mở lại bài đang học thuận tiện, dữ liệu tiến độ đáng tin cậy.
+  Learners reopen active lessons conveniently with reliable progress data.
 
-KẾT QUẢ CẦN ĐO:
-  Tỷ lệ mở lại đúng bài; thời gian tìm lại bài; lỗi mất tiến độ.
+OUTCOMES TO MEASURE:
+  Right-lesson reopen rate; time to relocate lesson; progress-loss errors.
 
-GIỚI HẠN:
-  Quyền truy cập dữ liệu; Definition of Done; mốc review với đối tác.
+BOUNDARIES:
+  Data access permissions; Definition of Done; partner review milestone.
 
-CHÂN TRỜI XA (ý định, giả thuyết):
-  Đồng bộ tiến độ, học trong điều kiện mạng yếu.
-  Chưa chốt toàn bộ giải pháp hoặc ngày giao từng tính năng.
+FAR HORIZON (intent, hypotheses):
+  Progress sync, studying under weak connectivity.
+  Not locking full solutions or per-feature delivery dates.
 
-CHÂN TRỜI GẦN (ưu tiên, sẵn sàng):
-  1. Sửa lỗi ghi tiến độ trùng.
-  2. Mở lại đúng bài trên thiết bị khác.
-  3. Thử prototype vị trí nút trên điện thoại.
+NEAR HORIZON (priorities, readiness):
+  1. Fix duplicate progress-write bug.
+  2. Reopen right lesson on another device.
+  3. Prototype button placement on mobile.
 
-KẾ HOẠCH HIỆN TẠI:
-  Sprint Goal hoặc mục tiêu dòng việc; lát cắt; tiêu chí chấp nhận;
-  các phụ thuộc, người phụ trách, kiểm thử và cách phát hành an toàn.
+CURRENT PLAN:
+  Sprint Goal or flow goal; slices; acceptance criteria;
+  dependencies, owners, tests, and safe release approach.
 
-GIẢ ĐỊNH/RỦI RO:
-  API đối tác hỗ trợ phát hiện cập nhật trùng -> cần contract test.
-  Nhu cầu offline chưa rõ -> cần quan sát nhóm người học mạng yếu.
+ASSUMPTIONS / RISKS:
+  Partner API supports duplicate update detection -> needs contract test.
+  Offline demand unclear -> needs observation of low-connectivity learners.
 
-DỰ BÁO:
-  Khoảng thời gian và điều kiện dựa trên dữ liệu thực hiện gần đây;
-  không chuyển dự báo thành cam kết tuyệt đối khi chưa đủ căn cứ.
+FORECAST:
+  Time range and conditions based on recent execution data;
+  do not turn forecast into an absolute commitment without sufficient basis.
 
-ĐIỂM KIỂM TRA TIẾP:
-  Sau buổi review increment và kết quả test đồng bộ.
+NEXT CHECKPOINT:
+  After increment review and sync test results.
 
-QUYỀN QUYẾT ĐỊNH:
-  Product Owner quyết định thứ tự Product Backlog;
-  Developers xây và điều chỉnh kế hoạch thực hiện trong Scrum;
-  người có thẩm quyền xử lý phát hành, hợp đồng và rủi ro bắt buộc.
+DECISION AUTHORITY:
+  Product Owner decides Product Backlog order;
+  Developers build and adapt the execution plan in Scrum;
+  accountable roles handle releases, contracts, and mandatory risks.
 ~~~
 
-Mẫu này chỉ hữu ích nếu được cập nhật theo bằng chứng và dẫn đến quyết định thực tế; không nên điền cho đủ mục mà bỏ qua các vấn đề người dùng đang gặp.
+This template is useful only if updated with evidence and leading to real decisions; do not fill fields for compliance while ignoring problems users are facing.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài tập 1 — Chọn mức chi tiết ở từng chân trời
+### Exercise 1 — Choosing Detail Level per Horizon
 
-Đội có một Product Goal: “Học viên hoàn thành khóa học thuận tiện trên nhiều thiết bị”. Các ý tưởng gồm: tiếp tục học, đồng bộ tiến độ, tải offline, gợi ý bài học và huy hiệu thành tích.
+A team has a Product Goal: "Learners complete courses conveniently across multiple devices." Ideas include: continue learning, progress sync, offline download, lesson recommendations, and achievement badges.
 
-**Yêu cầu:** Chia thông tin thành ba chân trời: định hướng xa, backlog chuẩn bị trong vài tuần tới, và hạng mục bắt đầu ngay. Cho mỗi chân trời, viết thông tin **phải biết**, **có thể chưa biết** và **bằng chứng cần lấy tiếp**.
+**Task:** Divide the information into three horizons: long-term direction, backlog prepared for the next few weeks, and items starting immediately. For each horizon, list what **must be known**, what **can stay unknown**, and what **evidence to gather next**.
 
-**Gợi ý:** Đừng viết API chi tiết cho cả năm tính năng khi chưa rõ tính năng nào mang giá trị. Với hạng mục sắp làm, cần ví dụ nghiệp vụ, rủi ro phân quyền và tiêu chí chấp nhận.
+**Hint:** Do not specify detailed APIs for all five features before knowing which bring value. For imminent items, you need business examples, authorization risks, and acceptance criteria.
 
-### Bài tập 2 — Dự báo với throughput
+### Exercise 2 — Forecasting with Throughput
 
-Một nhóm hoàn tất số hạng mục theo tuần: 4, 3, 5, 4, 2, 6. Có 16 hạng mục tương đối tương tự còn lại.
+A team completed weekly item counts of: 4, 3, 5, 4, 2, 6. There are 16 relatively similar items remaining.
 
-**Yêu cầu:** Tính throughput trung bình; cho một dự báo sơ bộ có điều kiện; liệt kê ít nhất bốn yếu tố có thể làm dự báo thay đổi. Giải thích vì sao không được ghi ngày chắc chắn chỉ dựa trên trung bình.
+**Task:** Calculate average throughput; give a rough conditional forecast; list at least four factors that could change the forecast. Explain why you should not state a guaranteed date based solely on the average.
 
-**Gợi ý đáp án:** Tổng 24 hạng mục trong sáu tuần, trung bình **4 hạng mục/tuần**; 16 hạng mục tương tự có thể tương ứng khoảng **4 tuần** ở nhịp trung bình đó. Các yếu tố gồm thay đổi phạm vi, lỗi sản xuất, kích thước hạng mục, nghỉ phép, phụ thuộc và chất lượng dữ liệu lịch sử. Đây là phép tính minh họa, không phải xác suất hoàn thành.
+**Suggested answer:** Total 24 items in six weeks, averaging **4 items/week**; 16 similar items may correspond to roughly **4 weeks** at that average pace. Factors include scope changes, production bugs, item size, leave, dependencies, and historical data quality. This is an illustrative calculation, not a completion probability.
 
-### Bài tập 3 — Một yêu cầu mới giữa Sprint
+### Exercise 3 — A New Request Mid-Sprint
 
-Sprint Goal của nhóm là “Học viên mở lại đúng bài gần nhất”. Sau ba ngày, người đại diện kinh doanh đề nghị làm thêm chatbot hỗ trợ, trong khi Tester phát hiện lỗi truy cập dữ liệu của tài khoản khác.
+The team's Sprint Goal is "Learners reopen the right latest lesson." After three days, a business representative asks to add a support chatbot, while a Tester discovers a bug exposing another account's data.
 
-**Yêu cầu:** Nêu cách xử lý từng thông tin: ai quyết định, điều gì phải minh bạch, kế hoạch nào cần cập nhật và cần kiểm chứng gì trước khi giao Increment.
+**Task:** Describe how to handle each piece of information: who decides, what must be transparent, which plan needs updating, and what must be verified before delivering an Increment.
 
-**Gợi ý:** Chatbot có thể được Product Owner đánh giá trong Product Backlog; lỗi quyền truy cập cần xử lý theo rủi ro thực tế và tiêu chuẩn chất lượng. Không tự nhận cả hai vào Sprint và bỏ qua Sprint Goal.
+**Hint:** The chatbot can be evaluated by the Product Owner in the Product Backlog; the access-permission bug must be handled per actual risk and quality standards. Do not pull both into the Sprint and ignore the Sprint Goal.
 
-### Bài tập 4 — Xây dựng kế hoạch cho mốc cố định
+### Exercise 4 — Building a Plan for a Fixed Milestone
 
-Một tổ chức cần chạy kỳ thi trực tuyến sau sáu tuần. Phần mềm phải bảo vệ bài nộp và đáp ứng số người dự thi dự kiến; đội còn muốn bổ sung giao diện báo cáo đẹp.
+An organization must run an online exam in six weeks. The software must protect exam submissions and handle expected candidate volume; the team also wants a polished reporting UI.
 
-**Yêu cầu:** Thiết kế kế hoạch cuốn chiếu cho sáu tuần: mốc phụ thuộc và kiểm thử nào phải chuẩn bị ngay, phạm vi tối thiểu nào cần trước ngày thi, phần nào có thể lùi, và trigger nào buộc xem lại dự báo.
+**Task:** Design a six-week rolling-wave plan: which dependency milestones and tests must start immediately, what minimum scope is needed before exam day, what can be deferred, and what triggers force a forecast review.
 
-**Gợi ý:** Đề xuất test tải, thử luồng nộp bài và khôi phục dữ liệu sớm; không chờ tuần cuối. Báo cáo trang trí có thể xếp sau nếu không thuộc nghĩa vụ bắt buộc. Không rút gọn kiểm thử an toàn chỉ vì ngày cố định.
+**Hint:** Propose load testing, submission flow trials, and data recovery early; do not wait until the final week. Decorative reports can wait if not mandatory obligations. Never cut safety testing just because the date is fixed.
 
-### Bài tập 5 — Chọn Scrum, Kanban và XP phù hợp
+### Exercise 5 — Choosing Scrum, Kanban, and XP Appropriately
 
-Một nhóm vừa phát triển tính năng mới theo mục tiêu quý, vừa nhận nhiều yêu cầu hỗ trợ và lỗi gấp. Các lần tích hợp thường xuyên gây lỗi hồi quy.
+A team builds new features toward quarterly goals while receiving many support requests and urgent bugs. Integrations frequently cause regression defects.
 
-**Yêu cầu:** Đề xuất một cách phối hợp Scrum, Kanban và thực hành XP. Giải thích cách duy trì mục tiêu, giới hạn WIP, nhận công việc khẩn và cải thiện kiểm thử. Chọn hai chỉ số dòng việc, một chỉ số chất lượng và một outcome để đánh giá sau vài tuần.
+**Task:** Propose a combination of Scrum, Kanban, and XP practices. Explain how to maintain goals, limit WIP, accept urgent work, and improve testing. Choose two flow metrics, one quality metric, and one outcome to evaluate after several weeks.
 
-**Gợi ý:** Không chỉ tăng số cuộc họp. Xác định chính sách ưu tiên, năng lực thực tế, CI/test và cách phản hồi người dùng. Kiểm tra xem thay đổi có giảm thời gian chờ hoặc lỗi mà vẫn tạo giá trị không.
+**Hint:** Do not just add more meetings. Define prioritization policies, realistic capacity, CI/testing, and user feedback mechanisms. Check whether changes reduce wait times or defects while still creating value.
 
-## 16. Checklist kiểm tra kế hoạch thích ứng
+## 16. Adaptive Planning Verification Checklist
 
-Trước một lần lập kế hoạch hoặc cập nhật dự báo, nhóm có thể tự hỏi:
+Before a planning session or forecast update, the team can ask:
 
-- [ ] **Product Goal và outcome** cần đạt đã rõ, có người chịu trách nhiệm?
-- [ ] Có phân biệt mốc bắt buộc, cam kết và dự báo có điều kiện?
-- [ ] Công việc gần được làm rõ đủ để triển khai an toàn; việc xa không bị đặc tả quá mức?
-- [ ] Các giả định quan trọng và rủi ro khó đảo ngược đã có cách kiểm chứng sớm?
-- [ ] Product Backlog phản ánh giá trị, phụ thuộc, rủi ro và thông tin mới nhất?
-- [ ] Đội đã tính đến năng lực thực tế, công việc vận hành, nghỉ phép và trở ngại?
-- [ ] Có sử dụng dữ liệu throughput/cycle time hoặc bằng chứng khác với định nghĩa và giới hạn rõ?
-- [ ] Các lát cắt có thể giao tăng dần, kiểm thử và nhận phản hồi?
-- [ ] Definition of Done, bảo mật, dữ liệu và nghĩa vụ chất lượng vẫn được giữ?
-- [ ] Có quy tắc xem lại và thay đổi kế hoạch khi xuất hiện tín hiệu đủ mạnh?
-- [ ] Ai có quyền quyết định phạm vi, thứ tự backlog, mốc phát hành và xử lý rủi ro đã rõ?
-- [ ] Sau kỳ kiểm tra tiếp theo, nhóm có biết sẽ **giữ, sửa hay loại** giả thuyết nào không?
+- [ ] Are the **Product Goal and desired outcomes** clear, with accountable ownership?
+- [ ] Are mandatory milestones, commitments, and conditional forecasts clearly distinguished?
+- [ ] Is near-term work clarified enough for safe implementation, without over-specifying distant work?
+- [ ] Do critical assumptions and hard-to-reverse risks have early validation plans?
+- [ ] Does the Product Backlog reflect value, dependencies, risks, and the latest information?
+- [ ] Has the team accounted for realistic capacity, operational work, leave, and impediments?
+- [ ] Are throughput/cycle time or other evidence used with clear definitions and stated limits?
+- [ ] Can slices be delivered incrementally, tested, and used to gather feedback?
+- [ ] Are Definition of Done, security, data, and quality obligations upheld?
+- [ ] Are there rules to revisit and change the plan when sufficiently strong signals appear?
+- [ ] Is it clear who holds authority over scope, backlog order, release milestones, and risk handling?
+- [ ] After the next inspection point, will the team know which hypothesis to **keep, revise, or drop**?
 
-Không cần dùng checklist như cổng phê duyệt cứng cho mọi ticket. Nó hữu ích nhất khi phải cân nhắc giữa một dự báo đẹp trên giấy và tình hình thực tế.
+Do not use the checklist as a rigid approval gate for every ticket. It is most valuable when weighing a pretty forecast on paper against real-world conditions.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Lập kế hoạch cuốn chiếu** là làm rõ phần gần theo mức cần thiết, giữ phần xa ở mức mục tiêu và giả thuyết, rồi tiếp tục bổ sung chi tiết từ bằng chứng mới.
-- **Có định hướng không đồng nghĩa có đặc tả cố định:** Product Goal và ranh giới giúp nhóm tập trung, còn Product Backlog và phương án thực hiện có thể điều chỉnh.
-- **Dự báo khác cam kết:** Hãy công khai dữ liệu, điều kiện, độ bất định và thời điểm xem lại; đừng trình bày phép tính trung bình như lời hứa chắc chắn.
-- **Phản hồi và Increment tạo thông tin mới:** Scrum giúp kiểm tra mục tiêu và điều chỉnh backlog, Kanban giúp thấy dòng công việc, các thực hành XP giúp thay đổi phần mềm an toàn hơn.
-- **Đầu tư sớm cho rủi ro khó đảo ngược:** Phụ thuộc, an toàn dữ liệu, bảo mật, kiểm định và mốc ngoài dự án vẫn cần kế hoạch từ sớm.
-- **Thích nghi có kỷ luật:** Chỉ điều chỉnh khi có căn cứ, quyền quyết định và hành động tiếp theo; bảo vệ chất lượng dù phạm vi hay thứ tự thay đổi.
+- **Rolling-wave planning** means clarifying near-term work as needed, keeping distant work at goal and hypothesis level, and adding detail from new evidence.
+- **Having direction does not mean having fixed specifications:** the Product Goal and boundaries keep the team focused, while the Product Backlog and execution approach can adapt.
+- **Forecasts differ from commitments:** disclose data, conditions, uncertainty, and review timing; never present averages as guaranteed promises.
+- **Feedback and Increments generate new information:** Scrum helps inspect goals and adapt the backlog, Kanban makes workflow visible, and XP practices make software changes safer.
+- **Invest early in hard-to-reverse risks:** dependencies, data safety, security, certification, and external milestones still need early planning.
+- **Disciplined adaptation:** adjust only with evidence, clear decision authority, and follow-up actions; protect quality even when scope or order changes.
 
-Khi lập kế hoạch cho một dự án Agile, hãy hỏi: **“Chúng ta cần quyết định điều gì ngay bây giờ, đã biết chắc điều gì, còn giả định nào cần kiểm chứng và khi nào kế hoạch phải được cập nhật từ thực tế?”**
+When planning an Agile project, ask: **"What do we need to decide right now, what do we already know for sure, what assumptions still need testing, and when must the plan be updated from reality?"**

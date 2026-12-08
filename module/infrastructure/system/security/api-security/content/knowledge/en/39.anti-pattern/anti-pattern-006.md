@@ -1,100 +1,100 @@
-# Tin input nội bộ hoặc response third-party mặc định
+# Trusting Internal Inputs or Third-Party Responses by Default
 
-## 1. Vì sao “nội bộ” và “đến từ đối tác” không đồng nghĩa với đáng tin?
+## 1. Why do "internal" and "from a partner" not equal trustworthy?
 
-Một API thường nhận dữ liệu từ nhiều nguồn: browser, mobile app, service nội bộ, message queue, batch job, webhook, hệ thống đối tác và SaaS provider. Một anti-pattern nguy hiểm là áp dụng mức tin cậy chỉ dựa trên vị trí mạng hoặc tên hệ thống gửi dữ liệu:
+An API commonly receives data from many sources: browsers, mobile apps, internal services, message queues, batch jobs, webhooks, partner systems, and SaaS providers. A dangerous anti-pattern is assigning trust purely based on network location or the name of the sending system:
 
-- Request đến từ private network thì được coi là hợp lệ.
-- Header do API gateway hoặc service khác chuyển tiếp thì được coi là identity đã xác minh.
-- Message trong queue nội bộ thì được coi là event đúng schema và đúng tenant.
-- Response từ payment, identity, shipping hoặc data provider thì được coi là dữ liệu nghiệp vụ chính xác.
-- JSON/XML do đối tác trả về thì được parse và dùng trực tiếp cho database, workflow hoặc lệnh gọi service tiếp theo.
+- Requests arriving from a private network are treated as valid.
+- Headers forwarded by an API gateway or another service are treated as verified identities.
+- Messages in an internal queue are treated as schema-compliant events belonging to the right tenant.
+- Responses from payment, identity, shipping, or data providers are treated as accurate business data.
+- JSON/XML returned by a partner is parsed and passed directly to databases, workflows, or downstream service calls.
 
-Những giả định này tạo ra một trust boundary quá rộng. Service nội bộ có thể bị compromise, cấu hình route có thể sai, workload identity có thể bị cấp quyền quá mức, message có thể bị giả mạo hoặc phát lại. Đối tác có thể gặp lỗi, bị tấn công, trả dữ liệu cũ, sai schema hoặc bị lợi dụng để đưa nội dung độc hại vào hệ thống của bạn.
+These assumptions create an overly broad trust boundary. An internal service can be compromised, routing can be misconfigured, workload identities can be over-privileged, and messages can be spoofed or replayed. A partner can experience bugs, suffer breaches, return stale data, break schemas, or be abused to inject malicious payloads into your system.
 
-Trong API security, mọi dữ liệu đi qua ranh giới process, network, queue, storage hoặc tổ chức đều cần được xác định nguồn, xác thực khi cần, kiểm tra schema và ngữ nghĩa, giới hạn tài nguyên, rồi mới được dùng cho quyết định nghiệp vụ. “Internal” và “third-party” là mô tả nguồn; chúng không phải kết quả của một quyết định authorization.
+In API security, all data crossing a process, network, queue, storage, or organizational boundary must have its origin established, be authenticated when required, pass schema and semantic validation, have resource limits enforced, and only then be used for business decisions. "Internal" and "third-party" describe provenance; they are not the outcome of an authorization decision.
 
-## 2. Phân biệt authenticity, integrity, validity và authorization
+## 2. Distinguishing authenticity, integrity, validity, and authorization
 
-Một dữ liệu có thể đến từ đúng hệ thống nhưng vẫn không hợp lệ hoặc không được phép dùng trong ngữ cảnh hiện tại.
+Data can originate from the right system yet still be invalid or unauthorized for use in the current context.
 
-| Thuộc tính | Câu hỏi cần trả lời | Ví dụ |
+| Property | Question to answer | Example |
 |---|---|---|
-| Provenance | Dữ liệu đến từ đâu và qua những hop nào? | Event được phát bởi `billing-service` hay client giả danh service đó? |
-| Authenticity | Có bằng chứng caller/source là identity đã được xác minh không? | mTLS hoặc access token có issuer/audience đúng. |
-| Integrity | Dữ liệu có bị sửa trong quá trình truyền hoặc lưu không? | TLS, signature hoặc MAC hợp lệ theo contract. |
-| Freshness | Dữ liệu có còn mới, chưa hết hạn hoặc chưa bị replay không? | `issuedAt`, sequence/version, nonce hoặc event ID. |
-| Schema validity | Dữ liệu có đúng cấu trúc và miền giá trị không? | `amount` là số dương, `currency` thuộc allowlist. |
-| Semantic validity | Dữ liệu có hợp lý với trạng thái nghiệp vụ hiện tại không? | Payment thuộc đúng order và số tiền khớp invoice. |
-| Authorization | Principal này có được phép thực hiện action trên object/tenant này không? | `shipping-service` được cập nhật shipment được giao, không được hoàn tiền. |
-| Resource safety | Việc đọc/parse/xử lý có nằm trong giới hạn không? | Response nhỏ hơn byte limit và parser depth limit. |
+| Provenance | Where did the data come from and through which hops? | Was the event emitted by `billing-service` or a client spoofing that service? |
+| Authenticity | Is there proof the caller/source is a verified identity? | mTLS or an access token with the expected issuer/audience. |
+| Integrity | Was the data altered in transit or at rest? | Valid TLS, signature, or MAC per contract. |
+| Freshness | Is the data still fresh, unexpired, and un-replayed? | `issuedAt`, sequence/version, nonce, or event ID. |
+| Schema validity | Does the data match the expected structure and value domain? | `amount` is positive, `currency` is in the allowlist. |
+| Semantic validity | Does the data make sense against current business state? | Payment belongs to the right order and amount matches the invoice. |
+| Authorization | Is this principal allowed to perform this action on this object/tenant? | `shipping-service` may update assigned shipments, not issue refunds. |
+| Resource safety | Are reading/parsing/processing within bounds? | Response is under the byte limit and parser depth limit. |
 
-TLS giúp xác thực endpoint và bảo vệ dữ liệu trên đường truyền theo trust store đã cấu hình; nó không chứng minh response đúng nghiệp vụ. Chữ ký hợp lệ chứng minh dữ liệu được ký bởi key tương ứng và chưa bị thay đổi theo cơ chế ký; nó cũng không chứng minh event còn mới, đúng tenant hoặc được phép thực hiện action.
+TLS authenticates the endpoint and protects data in transit according to the configured trust store; it does not prove a response is business-valid. A valid signature proves the data was signed by the corresponding key and unaltered under that signing scheme; it also does not prove an event is fresh, belongs to the right tenant, or is authorized to perform an action.
 
-Hãy coi các thuộc tính này là những kiểm tra riêng. Một response chỉ được dùng khi các kiểm tra cần thiết cho use case đều đạt.
+Treat these properties as distinct checks. A response should only be used once all checks required for the use case pass.
 
-## 3. Threat model cho input nội bộ
+## 3. Threat model for internal inputs
 
-“Nội bộ” có thể là traffic từ VPC, Kubernetes cluster, service mesh, private DNS, VPN hoặc message broker. Các môi trường này vẫn có những rủi ro:
+"Internal" can mean traffic from a VPC, Kubernetes cluster, service mesh, private DNS, VPN, or message broker. These environments still carry risks:
 
-- Một service bị chiếm quyền có thể gọi service khác bằng workload identity hợp lệ nhưng vượt mục đích ban đầu.
-- SSRF ở một service có thể trở thành pivot vào endpoint nội bộ hoặc metadata service.
-- Một route cũ, internal ingress hoặc management port có thể bị expose nhầm.
-- Header `X-User-ID`, `X-Tenant-ID`, `X-Authenticated-User` hoặc `X-Forwarded-For` có thể bị caller tự gửi nếu proxy không strip/overwrite.
-- Token service-to-service có thể có audience quá rộng, thời hạn dài hoặc scope lớn hơn nhu cầu.
-- Message queue có thể nhận event từ producer không đúng, event cũ được replay hoặc consumer xử lý cùng event nhiều lần.
-- Dữ liệu từ database, cache, file import hoặc batch job có thể đã được ghi bởi nguồn không đáng tin ở bước trước.
-- Service account dùng chung làm mất khả năng xác định workload thực sự đã thực hiện request.
+- A compromised service can call another service using a valid workload identity beyond its original intent.
+- SSRF in one service can pivot into internal endpoints or metadata services.
+- A legacy route, internal ingress, or management port can be accidentally exposed.
+- Headers such as `X-User-ID`, `X-Tenant-ID`, `X-Authenticated-User`, or `X-Forwarded-For` can be sent by callers if proxies fail to strip/overwrite them.
+- Service-to-service tokens can have overly broad audiences, long lifetimes, or excessive scopes.
+- Message queues can receive events from wrong producers, replayed stale events, or duplicate deliveries to consumers.
+- Data read from databases, caches, file imports, or batch jobs may have been written by an untrusted source in an earlier step.
+- Shared service accounts destroy the ability to attribute which workload actually made a request.
 
-Vì vậy, network segmentation là một lớp giảm bề mặt tấn công, không phải bằng chứng duy nhất về identity hoặc quyền. Mỗi service nên có identity riêng, quyền tối thiểu và authorization ở ranh giới dữ liệu.
+Therefore, network segmentation reduces attack surface, not the need to prove identity or authorization. Each service should have its own identity, least privilege, and authorization at data boundaries.
 
-## 4. Threat model cho response third-party
+## 4. Threat model for third-party responses
 
-Response từ đối tác có thể bị lỗi hoặc độc hại ngay cả khi request được gửi qua HTTPS tới hostname đúng:
+Partner responses can be faulty or malicious even when requests go over HTTPS to the exact expected hostname:
 
-- Schema thay đổi, field bị thiếu, field có kiểu dữ liệu khác hoặc giá trị vượt miền.
-- Response chứa ID, tenant, amount, currency hoặc trạng thái không khớp request ban đầu.
-- Nội dung có HTML/JavaScript, URL, filename, XML entity hoặc chuỗi được dùng ở SQL/shell/template.
-- Redirect dẫn tới hostname khác, địa chỉ private, loopback, link-local hoặc cloud metadata endpoint.
-- DNS record thay đổi giữa lúc validate và lúc kết nối (DNS rebinding).
-- Body rất lớn, JSON nesting sâu, XML entity expansion, archive bomb hoặc compressed response phình lớn.
-- Response cũ, duplicate, replay hoặc sai thứ tự làm rollback trạng thái nghiệp vụ.
-- Provider timeout sau khi đã thực hiện side effect, khiến retry tạo thao tác trùng.
-- API key hoặc bearer token bị gửi tới redirect host hoặc xuất hiện trong log/error message.
-- Đối tác bị compromise hoặc tài khoản integration bị cấp quyền quá rộng.
+- Schema changes, missing fields, mismatched types, or out-of-range values.
+- Responses containing IDs, tenants, amounts, currencies, or statuses that do not match the original request.
+- Payloads containing HTML/JavaScript, URLs, filenames, XML entities, or strings passed into SQL/shells/templates.
+- Redirects pointing to another hostname, private IP, loopback, link-local, or cloud metadata endpoint.
+- DNS records changing between validation time and connection time (DNS rebinding).
+- Oversized bodies, deeply nested JSON, XML entity expansion, archive bombs, or compressed responses expanding hugely.
+- Stale, duplicate, replayed, or out-of-order responses rolling back business state.
+- Provider timeouts after completing side effects, causing retries to duplicate operations.
+- API keys or bearer tokens leaked to redirect hosts or exposed in logs/error messages.
+- Compromised partners or over-privileged integration accounts.
 
-Một response `200 OK` chỉ nói rằng HTTP exchange đã thành công theo protocol; nó không có nghĩa dữ liệu bên trong được phép tin hoặc có thể ghi thẳng vào domain model.
+A `200 OK` response only states that the HTTP exchange succeeded at the protocol level; it does not mean the inner data can be trusted or written directly into domain models.
 
-## 5. Lập trust boundary và inventory nguồn dữ liệu
+## 5. Establishing trust boundaries and data source inventory
 
-Với mỗi nguồn, ghi lại identity, đường truyền, schema, quyền và cách xử lý khi lỗi.
+For each source, document identity, transport, schema, permissions, and error handling.
 
-| Nguồn | Bằng chứng nguồn | Kiểm tra bắt buộc trước khi sử dụng |
+| Source | Proof of origin | Mandatory checks before use |
 |---|---|---|
-| Browser/mobile client | User authentication, session hoặc access token. | DTO validation, authorization theo object/tenant/property, size/rate limit. |
-| Internal service | Workload identity, mTLS, OAuth client credentials hoặc service mesh identity. | Token issuer/audience/expiry/scope, schema, tenant/object authorization và request budget. |
-| Message queue | Broker ACL, producer identity, topic/consumer policy. | Schema version, event ID, signature nếu contract yêu cầu, freshness, idempotency và tenant binding. |
-| Third-party REST API | TLS hostname validation, credential riêng, response signature nếu có. | Status/content type, body limit, schema, semantic checks, timeout, redirect/SSRF policy. |
-| Webhook | Signature/MAC theo provider contract và timestamp. | Raw-body signature, replay window, event ID, schema, tenant binding, idempotency. |
-| File/import/batch | Upload identity, source metadata và storage provenance. | File type/content checks, parser limits, schema, row-level authorization và quarantine. |
-| Database/cache | Service/database identity và quyền truy cập. | Data ownership, migration/version, tenant scope, integrity và freshness. |
+| Browser/mobile client | User authentication, session, or access token. | DTO validation, object/tenant/property authorization, size/rate limits. |
+| Internal service | Workload identity, mTLS, OAuth client credentials, or service mesh identity. | Token issuer/audience/expiry/scope, schema, tenant/object authorization, and request budgets. |
+| Message queue | Broker ACL, producer identity, topic/consumer policy. | Schema version, event ID, signature if required by contract, freshness, idempotency, and tenant binding. |
+| Third-party REST API | TLS hostname validation, dedicated credentials, response signature if available. | Status/content type, body limits, schema, semantic checks, timeouts, redirect/SSRF policies. |
+| Webhook | Signature/MAC per provider contract and timestamp. | Raw-body signature, replay window, event ID, schema, tenant binding, idempotency. |
+| File/import/batch | Upload identity, source metadata, and storage provenance. | File type/content checks, parser limits, schema, row-level authorization, and quarantine. |
+| Database/cache | Service/database identity and access privileges. | Data ownership, migration/version, tenant scope, integrity, and freshness. |
 
-Không chỉ phân loại theo tên hệ thống. Một integration có thể nhận cả request đã xác thực và dữ liệu do người dùng cuối kiểm soát; cần biết chính xác field nào do ai tạo. Ví dụ, `partnerAccountId` có thể được provider xác thực nhưng `displayName` bên trong payload vẫn là nội dung do khách hàng của provider nhập.
+Do not classify solely by system name. One integration can carry both authenticated metadata and end-user-controlled data; know exactly which fields originate from whom. For instance, `partnerAccountId` may be authenticated by the provider while `displayName` inside the payload remains content entered by the provider's customer.
 
-## 6. Xác thực service-to-service đúng cách
+## 6. Authenticating service-to-service properly
 
-Không dùng private IP, DNS suffix `.internal`, Kubernetes namespace hoặc một header tên `X-Internal-Request: true` làm bằng chứng authentication.
+Never use private IPs, `.internal` DNS suffixes, Kubernetes namespaces, or a header named `X-Internal-Request: true` as proof of authentication.
 
-Các lựa chọn thường dùng:
+Common options:
 
-- **mTLS/workload identity:** xác minh client certificate hoặc identity do service mesh/platform cấp; ánh xạ SAN/workload identity vào service cụ thể.
-- **OAuth 2.0 client credentials:** service lấy access token có thời hạn ngắn, audience đúng resource server và scope tối thiểu.
-- **Signed request:** dùng khi protocol/integration yêu cầu signature, timestamp và replay protection.
-- **Broker identity/ACL:** giới hạn producer được publish topic nào và consumer được subscribe queue nào.
+- **mTLS/workload identity:** verify client certificates or identities issued by the service mesh/platform; map SAN/workload identities to specific services.
+- **OAuth 2.0 client credentials:** services obtain short-lived access tokens with the exact resource server audience and minimal scopes.
+- **Signed requests:** used when protocols/integrations require signatures, timestamps, and replay protection.
+- **Broker identity/ACLs:** restrict which producers can publish to which topics and which consumers can subscribe to which queues.
 
-Khi xác minh JWT từ service khác, kiểm tra signature bằng key thuộc issuer được tin cậy, thuật toán được allowlist, `iss`, `aud`, `exp`, `nbf` và token type theo contract. Không chỉ decode Base64 rồi tin claims. Không chấp nhận audience chung chung như `internal` nếu token có thể dùng cho nhiều service không liên quan.
+When verifying JWTs from another service, validate signatures using trusted issuer keys, allowlisted algorithms, `iss`, `aud`, `exp`, `nbf`, and token type per contract. Never merely Base64-decode and trust claims. Never accept generic audiences like `internal` if tokens can be reused across unrelated services.
 
-Ví dụ policy:
+Policy example:
 
 ```text
 Caller workload: shipping-service
@@ -105,207 +105,207 @@ Denied scope: order:refund order:admin
 Token lifetime: short-lived
 ```
 
-Mỗi workload nên có identity riêng. Tránh dùng một service account chung cho toàn bộ microservice; nếu một service bị compromise, shared credential làm tăng blast radius và khó điều tra.
+Every workload should have a distinct identity. Avoid sharing one service account across all microservices; if one service is compromised, shared credentials widen the blast radius and hinder investigations.
 
-## 7. Identity của service không tự động là identity của user
+## 7. Service identity does not automatically equal user identity
 
-Khi `gateway-service` gọi `orders-api`, service đích cần biết request được thực hiện bởi gateway nào. Nếu gateway đang thay mặt Alice, cần phân biệt:
+When `gateway-service` calls `orders-api`, the target service needs to know which gateway made the call. If the gateway is acting on behalf of Alice, distinguish:
 
-- **Actor/workload:** service nào thực sự gửi request?
-- **Subject/end user:** user nào khởi tạo hành động?
-- **Delegation:** service có được phép hành động thay user đó không, trên audience/resource nào?
-- **Tenant context:** user và resource thuộc tenant nào theo mapping đã xác minh?
+- **Actor/workload:** which service actually sent the request?
+- **Subject/end user:** which user initiated the action?
+- **Delegation:** is the service permitted to act on that user's behalf, for which audience/resources?
+- **Tenant context:** which tenant do the user and resource belong to per verified mapping?
 
-Không tin `X-User-ID` hoặc `X-Tenant-ID` do service gọi tự đặt nếu các header không được ràng buộc với authenticated workload/delegation. Dùng token delegation hoặc cơ chế context propagation được ký/xác minh, có audience và thời hạn phù hợp. Giữ cả actor và subject trong audit log.
+Never trust `X-User-ID` or `X-Tenant-ID` set by a calling service unless those headers are bound to authenticated workload/delegation context. Use token delegation or signed/verified context propagation with an appropriate audience and lifetime. Record both actor and subject in audit logs.
 
-Ngay cả khi service identity hợp lệ, API vẫn phải kiểm tra quyền trên object cụ thể. `shipping-service` có thể cập nhật trạng thái shipment được giao nhưng không được truy cập toàn bộ customer profile hoặc thực hiện refund chỉ vì nó nằm trong private network.
+Even when service identity is valid, the API must still check permissions on specific objects. `shipping-service` can update the status of assigned shipments, yet must not access full customer profiles or process refunds simply because it runs inside the private network.
 
-## 8. Validate input nội bộ như dữ liệu qua trust boundary
+## 8. Validate internal inputs as data crossing a trust boundary
 
-Áp dụng cùng nguyên tắc validation cho internal API và public API, điều chỉnh schema theo contract:
+Apply the same validation principles to internal APIs and public APIs, tailored to each contract's schema:
 
-- Dùng request DTO có field allowlist; không bind trực tiếp request vào JPA entity/domain entity.
-- Kiểm tra required, type, length, numeric range, enum, format và nested collection.
-- Giới hạn body bytes, header size, list/batch count, JSON depth và processing cost.
-- Xác minh quan hệ giữa object ID, owner, tenant và caller identity.
-- Không nhận tenant/owner/role/permission từ input nếu các giá trị đó phải do server xác định.
-- Kiểm tra business state và transition trong service/domain layer.
-- Dùng parameterized SQL, safe template/output encoding và allowlist cho command/path theo đúng ngữ cảnh.
-- Chuẩn hóa dữ liệu một lần theo contract; tránh nhiều tầng normalize khác nhau làm thay đổi ý nghĩa.
+- Use allowlisted request DTOs; never bind requests directly to JPA/domain entities.
+- Validate required fields, types, lengths, numeric ranges, enums, formats, and nested collections.
+- Limit body bytes, header sizes, list/batch counts, JSON depth, and processing cost.
+- Verify relationships between object IDs, owners, tenants, and caller identity.
+- Never accept tenant/owner/role/permission from input when those values must be determined server-side.
+- Check business state and transitions in the service/domain layer.
+- Use parameterized SQL, safe template/output encoding, and allowlists for commands/paths per context.
+- Canonicalize/normalize data once per contract; avoid differing normalization layers altering meaning.
 
-Internal caller không được miễn validation chỉ vì “đội mình viết”. Một service có thể có bug, phiên bản cũ hoặc dữ liệu upstream sai. Validation nhất quán giúp giới hạn lỗi lan truyền giữa các service.
+Internal callers are not exempt from validation just because "our team wrote them." Services can have bugs, stale versions, or bad upstream data. Consistent validation contains fault propagation across services.
 
-## 9. Không tin header nội bộ nếu chưa xác minh proxy
+## 9. Do not trust internal headers without verifying the proxy
 
-Các header như `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Authenticated-User`, `X-Client-ID`, `X-Tenant-ID` và `X-Internal-Role` thường được proxy hoặc gateway thêm vào. Chúng chỉ đáng tin khi đường truyền và hop tạo header đã được xác thực.
+Headers like `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Authenticated-User`, `X-Client-ID`, `X-Tenant-ID`, and `X-Internal-Role` are typically injected by proxies or gateways. They are trustworthy only when the transport path and header-emitting hop are authenticated.
 
-Gateway/reverse proxy cần:
+Gateways/reverse proxies must:
 
-1. Xóa hoặc ghi đè header cùng tên do caller bên ngoài gửi.
-2. Thêm giá trị từ authentication context đã xác minh, không sao chép mù từ request.
-3. Chỉ forward qua upstream đã được xác thực bằng network policy/mTLS.
-4. Backend chỉ tin header từ proxy/workload cụ thể trong trust configuration.
-5. Từ chối hoặc bỏ qua header identity khi request đến qua đường không tin cậy.
+1. Strip or overwrite same-named headers sent by external callers.
+2. Populate values from verified authentication context rather than copying blindly from the request.
+3. Forward only to upstreams authenticated via network policy/mTLS.
+4. Ensure backends trust headers only from specific proxies/workloads in trust config.
+5. Reject or ignore identity headers arriving over untrusted paths.
 
-Nếu backend có thể được gọi trực tiếp, không được giả định header do gateway thêm luôn hiện diện hoặc không thể giả mạo. Cần bảo vệ origin và xác thực service-to-service ở backend.
+If a backend can be called directly, never assume gateway-added headers are always present or unforgeable. Protect origin access and authenticate service-to-service calls at the backend.
 
-## 10. Xác minh response third-party trước khi dùng
+## 10. Verify third-party responses before use
 
-Một response từ đối tác nên đi qua các bước:
+A partner response should pass through these steps:
 
-1. Kết nối tới endpoint đã được cấu hình/allowlist, xác minh TLS certificate và hostname.
-2. Dùng credential riêng cho integration, gửi đúng audience/scope và không forward credential tới host khác.
-3. Kiểm tra HTTP status, content type, content encoding và response headers cần thiết.
-4. Áp timeout, response byte limit, connection limit và redirect policy.
-5. Parse bằng thư viện an toàn với schema/version đã xác định.
-6. Validate từng field, collection size, nested depth và các miền giá trị.
-7. Kiểm tra ngữ nghĩa với request gốc và domain state hiện tại.
-8. Kiểm tra freshness, sequence/version, signature hoặc event identity theo contract.
-9. Chỉ map field được phép vào domain command/model; giữ provenance nếu dữ liệu được lưu.
-10. Ghi nhận lỗi có cấu trúc, không log secret hoặc toàn bộ payload nhạy cảm.
+1. Connect to configured/allowlisted endpoints, verifying TLS certificates and hostnames.
+2. Use dedicated integration credentials, send appropriate audiences/scopes, and never forward credentials to other hosts.
+3. Check HTTP status, content type, content encoding, and required response headers.
+4. Enforce timeouts, response byte limits, connection limits, and redirect policies.
+5. Parse safely against the defined schema/version.
+6. Validate every field, collection size, nesting depth, and value domain.
+7. Check semantics against the original request and current domain state.
+8. Verify freshness, sequence/version, signature, or event identity per contract.
+9. Map only permitted fields into domain commands/models; keep provenance if persisted.
+10. Record structured errors without logging secrets or full sensitive payloads.
 
-Không cập nhật domain entity bằng cách deserialize response trực tiếp rồi `repository.save(entity)`. Hãy map qua một adapter/anti-corruption layer có schema và policy riêng cho provider.
+Never update domain entities by deserializing a response directly and calling `repository.save(entity)`. Map through an adapter/anti-corruption layer with provider-specific schemas and policies.
 
-## 11. Kiểm tra ngữ nghĩa, không chỉ schema
+## 11. Check semantics, not just schema
 
-Một response có thể đúng JSON schema nhưng sai về nghiệp vụ. Ví dụ:
+A response can conform to JSON schema while violating business truth. Examples:
 
-- Payment provider trả `status=PAID` nhưng `paymentId` không thuộc order đang xử lý.
-- `amount` khác invoice hoặc `currency` không khớp contract.
-- Identity provider trả user ID hợp lệ nhưng tenant mapping không thuộc organization hiện tại.
-- Shipping provider trả `delivered=true` cho shipment đã bị hủy hoặc ID không khớp.
-- Inventory service trả số lượng âm hoặc version cũ hơn trạng thái đã lưu.
-- Partner trả callback URL/redirect URL trỏ tới host không được phép.
+- A payment provider returns `status=PAID`, yet `paymentId` does not belong to the order being processed.
+- `amount` differs from the invoice or `currency` violates the contract.
+- An identity provider returns a valid user ID, yet the tenant mapping does not belong to the current organization.
+- A shipping provider returns `delivered=true` for a canceled shipment or mismatched ID.
+- An inventory service returns a negative quantity or a version older than persisted state.
+- A partner returns a callback/redirect URL pointing to a disallowed host.
 
-Các invariant nên được kiểm tra ở service/domain boundary:
+Enforce invariants at the service/domain boundary:
 
-| Field/condition | Kiểm tra |
+| Field/condition | Verification |
 |---|---|
-| Object identity | ID trong response phải khớp request hoặc mapping đã lưu. |
-| Tenant/account | Account/tenant phải được liên kết với integration đã xác thực. |
-| Amount/currency | Giá trị và đơn vị phải khớp transaction/invoice theo contract. |
-| Status transition | Chỉ transition hợp lệ mới được áp dụng; status không biết không được map thành success. |
-| Version/sequence | Event cũ không được ghi đè state mới hơn. |
-| Timestamp/expiry | Dữ liệu nằm trong freshness window; clock skew được xử lý rõ. |
-| Relationship | Child/resource phải thuộc parent và tenant được yêu cầu. |
-| Quantity/limit | Số lượng và giá trị nằm trong miền nghiệp vụ. |
+| Object identity | IDs in the response must match the request or stored mapping. |
+| Tenant/account | Account/tenant must be bound to the authenticated integration. |
+| Amount/currency | Values and units must match the transaction/invoice per contract. |
+| Status transition | Apply only valid transitions; unknown statuses must never map to success. |
+| Version/sequence | Stale events must not overwrite newer state. |
+| Timestamp/expiry | Data falls within freshness window; handle clock skew explicitly. |
+| Relationship | Child/resource must belong to the requested parent and tenant. |
+| Quantity/limit | Counts and values fall within business bounds. |
 
-Không tự động biến giá trị không biết thành default thuận lợi như `APPROVED`, `ACTIVE`, `PAID`, `isAdmin=true` hoặc `risk=0`. Với trạng thái không nhận diện, từ chối/quarantine và yêu cầu xử lý tương thích có chủ đích.
+Never automatically map unknown values into favorable defaults like `APPROVED`, `ACTIVE`, `PAID`, `isAdmin=true`, or `risk=0`. For unrecognized states, reject/quarantine and trigger deliberate reconciliation handling.
 
-## 12. Bảo vệ outbound request khỏi SSRF và redirect abuse
+## 12. Protect outbound requests from SSRF and redirect abuse
 
-Response third-party thường được lấy từ URL cấu hình hoặc URL xuất hiện trong payload. Nếu caller có thể điều khiển URL, hoặc service tự follow redirect không giới hạn, một integration có thể trở thành SSRF proxy.
+Third-party responses often fetch from configured URLs or URLs found inside payloads. If callers control URLs, or services follow redirects unrestrictedly, integrations can become SSRF proxies.
 
-Nguyên tắc:
+Principles:
 
-- Dùng base URL cố định do operator cấu hình cho mỗi integration; không ghép hostname từ input người dùng.
-- Chỉ cho phép scheme cần thiết, thường là HTTPS; từ chối `file:`, `ftp:`, `gopher:` và scheme không được hỗ trợ.
-- Allowlist hostname và port theo integration; không cho phép URL tùy ý chỉ vì nó có cú pháp hợp lệ.
-- Tắt automatic redirects hoặc kiểm tra từng redirect target trước khi follow; không chuyển Authorization/API key sang host khác.
-- Chặn loopback, link-local, private, multicast, reserved và metadata IP theo IPv4 lẫn IPv6 khi use case yêu cầu public destination.
-- Xử lý DNS rebinding: kiểm tra kết quả A/AAAA ở thời điểm kết nối, tránh validate một IP rồi resolver lại sang IP khác; cân nhắc egress proxy kiểm soát DNS/địa chỉ đích.
-- Đặt egress firewall để service chỉ kết nối tới dependency cần thiết.
-- Không coi hostname thuộc suffix nội bộ hoặc URL HTTPS là an toàn mặc định.
+- Use operator-configured fixed base URLs for each integration; never build hostnames from user input.
+- Allow only necessary schemes, typically HTTPS; reject `file:`, `ftp:`, `gopher:`, and unsupported schemes.
+- Allowlist hostnames and ports per integration; never permit arbitrary URLs merely because syntax is valid.
+- Disable automatic redirects or validate each redirect target before following; never leak Authorization/API keys to other hosts.
+- Block loopback, link-local, private, multicast, reserved, and metadata IPs across both IPv4 and IPv6 when public destinations are expected.
+- Mitigate DNS rebinding: check resolved A/AAAA records at connection time rather than validating one IP and letting the resolver switch to another; consider egress proxies enforcing DNS/destination controls.
+- Apply egress firewalls so services connect only to necessary dependencies.
+- Never treat internal-suffix hostnames or HTTPS URLs as inherently safe.
 
-Nếu tích hợp bắt buộc gọi tới private partner endpoint, định nghĩa endpoint đó trong allowlist hạ tầng có owner, port, certificate và route cụ thể; không mở toàn bộ private address space.
+If an integration must reach a private partner endpoint, register that endpoint in an infrastructure allowlist with explicit owner, port, certificate, and route; never open the entire private address space.
 
-## 13. Giới hạn response size, timeout và tài nguyên parse
+## 13. Limit response sizes, timeouts, and parsing resources
 
-Response từ provider có thể quá lớn hoặc mất quá nhiều thời gian. Cần kiểm soát:
+Provider responses can be oversized or hang indefinitely. Enforce:
 
-- Connection timeout, response/read timeout và overall deadline.
-- Maximum response bytes, kể cả khi `Content-Length` thiếu hoặc không đáng tin.
-- Maximum header size và số lượng header.
-- Compressed bytes và expanded/decompressed bytes.
-- JSON nesting depth, string length, number length, array/map count và parser token count nếu thư viện hỗ trợ.
-- XML DTD/external entity, entity expansion và external schema access.
-- Archive entry count, extraction size, path và recursion depth nếu response chứa file/archive.
-- Retry count, concurrency, queue backlog và downstream calls.
+- Connection timeouts, response/read timeouts, and overall deadlines.
+- Maximum response bytes, even when `Content-Length` is absent or untrusted.
+- Maximum header size and header count.
+- Compressed bytes and expanded/decompressed bytes.
+- JSON nesting depth, string length, number length, array/map counts, and parser token limits where supported.
+- XML DTD/external entities, entity expansion, and external schema resolution.
+- Archive entry counts, extracted sizes, paths, and recursion depth if responses carry files/archives.
+- Retry counts, concurrency, queue backlogs, and downstream calls.
 
-Không chỉ dựa vào `Content-Length`: response chunked/streaming có thể không khai báo trước. Codec/stream reader cần dừng khi bytes thực tế vượt limit. Nếu response lớn hợp lệ, dùng streaming parser và xử lý từng phần có giới hạn thay vì buffer toàn bộ vào heap.
+Do not rely solely on `Content-Length`: chunked/streaming responses may omit it. Codecs/stream readers must abort when actual bytes exceed limits. For legitimately large responses, use streaming parsers with bounded chunk processing rather than buffering entire payloads on the heap.
 
-## 14. Parse và deserialize dữ liệu đối tác an toàn
+## 14. Parse and deserialize partner data safely
 
 ### JSON
 
-- Dùng DTO/schema cụ thể, giới hạn field và collection.
-- Tránh polymorphic deserialization từ type/class name do payload điều khiển.
-- Không bật Jackson default typing cho dữ liệu không tin cậy nếu không có allowlist subtype an toàn.
-- Quy định rõ unknown field: reject nếu contract cần strict versioning, hoặc ignore nhưng tuyệt đối không bind vào domain field ngoài allowlist.
-- Kiểm tra trailing tokens, duplicate keys và parser limits theo thư viện/phiên bản.
-- Không gọi `toString()` hoặc log toàn bộ object response vì có thể chứa PII/secret.
+- Use concrete DTOs/schemas bounding fields and collections.
+- Avoid polymorphic deserialization driven by payload-controlled type/class names.
+- Never enable Jackson default typing for untrusted data without a safe subtype allowlist.
+- Define unknown-field policy explicitly: reject if the contract mandates strict versioning, or ignore while never binding to domain fields outside allowlists.
+- Check trailing tokens, duplicate keys, and parser limits per library/version.
+- Never call `toString()` or log full response objects that may contain PII/secrets.
 
 ### XML
 
-- Tắt DTD và external entities (XXE).
-- Không tải external schema/resource tùy ý trong lúc parse.
-- Giới hạn entity expansion, document size, depth và thời gian parse.
+- Disable DTDs and external entities (XXE).
+- Disallow loading arbitrary external schemas/resources during parsing.
+- Limit entity expansion, document size, depth, and parsing duration.
 
-### HTML, Markdown và rich text
+### HTML, Markdown, and rich text
 
-- Không render response trực tiếp bằng `innerHTML` hoặc template không escape.
-- Encode theo output context; nếu cần HTML rich text, sanitize bằng allowlist parser đã được duy trì.
-- Cân nhắc phục vụ nội dung không tin cậy từ origin riêng, cookie isolation và Content Security Policy.
+- Never render responses directly via `innerHTML` or unescaped templates.
+- Encode per output context; if HTML rich text is required, sanitize using a maintained allowlist parser.
+- Consider serving untrusted content from an isolated origin with cookie isolation and Content Security Policy.
 
-### File, archive và binary
+### Files, archives, and binaries
 
-- Không tin filename, extension hoặc MIME type do provider khai báo.
-- Kiểm tra signature/content, size và checksum; quarantine/scan theo use case.
-- Giới hạn decompression ratio, số entry và extraction path.
-- Không ghi file vào webroot hoặc path được tạo từ filename response.
+- Never trust filenames, extensions, or MIME types declared by providers.
+- Inspect signatures/content, sizes, and checksums; quarantine/scan per use case.
+- Limit decompression ratios, entry counts, and extraction paths.
+- Never write files into webroots or paths derived from response filenames.
 
-## 15. Dùng response trong SQL, shell, template và URL
+## 15. Using responses in SQL, shells, templates, and URLs
 
-Sau khi validate schema, field vẫn là dữ liệu không tin cậy khi đi vào một output context khác:
+Even after schema validation, fields remain untrusted data when entering another output context:
 
-- **SQL:** dùng parameterized query/ORM binding; không nối chuỗi SQL từ response.
-- **Shell/process:** tránh shell interpolation; dùng process API với argument array và allowlist command/argument.
-- **HTML/template:** output encode hoặc sanitize theo context; không coi JSON string là HTML an toàn.
-- **URL/redirect:** parse URI, kiểm tra scheme/host/port/path theo allowlist; không redirect browser tới URL đối tác tùy ý.
-- **Filesystem:** dùng storage key do server tạo; không dùng filename/path do response quyết định.
-- **Log:** structured logging, giới hạn length và redaction; không log token, cookie, signature hoặc payload đầy đủ.
-- **Authorization:** không dùng field `role`, `tenantId`, `isAdmin` trong response đối tác làm quyền nội bộ nếu chưa có trust mapping và policy riêng.
+- **SQL:** use parameterized queries/ORM bindings; never concatenate SQL strings from responses.
+- **Shell/processes:** avoid shell interpolation; use process APIs with argument arrays and allowlisted commands/arguments.
+- **HTML/templates:** output-encode or sanitize per context; never assume a JSON string is safe HTML.
+- **URLs/redirects:** parse URIs and check scheme/host/port/path against allowlists; never redirect browsers to arbitrary partner URLs.
+- **Filesystem:** use server-generated storage keys; never use filenames/paths dictated by responses.
+- **Logs:** use structured logging, length limits, and redaction; never log tokens, cookies, signatures, or full payloads.
+- **Authorization:** never use `role`, `tenantId`, or `isAdmin` fields from partner responses as internal permissions without dedicated trust mappings and policies.
 
-Validation là kiểm tra dữ liệu theo contract; encoding/safe API là biện pháp bảo vệ theo ngữ cảnh sử dụng. Một chuỗi có thể hợp lệ như tên hiển thị nhưng không an toàn để ghép vào HTML, SQL hoặc shell.
+Validation checks data against a contract; encoding/safe APIs protect the target execution context. A string can be valid as a display name yet unsafe when interpolated into HTML, SQL, or a shell.
 
-## 16. Webhook và message: xác minh nguồn, freshness và idempotency
+## 16. Webhooks and messages: verifying origin, freshness, and idempotency
 
-Webhook inbound và message queue là các trust boundary riêng. Với webhook:
+Inbound webhooks and message queues are separate trust boundaries. For webhooks:
 
-- Xác minh signature trên raw body đúng theo provider contract.
-- Kiểm tra timestamp/replay window và key rotation.
-- Ràng buộc provider account/integration với endpoint đang nhận.
-- Dùng event ID ổn định và durable deduplication để chống delivery lặp.
-- Validate schema và semantic relationship trước khi cập nhật domain state.
-- Chỉ acknowledge sau khi event đã được lưu bền vững hoặc xử lý đồng bộ thành công.
+- Verify signatures over the raw body strictly per the provider contract.
+- Check timestamps/replay windows and support key rotation.
+- Bind the provider account/integration to the receiving endpoint.
+- Use stable event IDs and durable deduplication to prevent duplicate delivery processing.
+- Validate schema and semantic relationships before updating domain state.
+- Acknowledge only after the event is durably persisted or processed synchronously without error.
 
-Với message queue:
+For message queues:
 
-- Broker ACL xác định workload nào được publish/consume topic.
-- Consumer xác minh event type/version, producer context và tenant binding.
-- Kiểm tra event ID, sequence/version, freshness và idempotency.
-- Không tin actor/tenant trong payload nếu không được ràng buộc với authenticated producer.
-- Dùng DLQ/quarantine cho event sai schema hoặc không thể xử lý; không bỏ qua validation để giữ queue chạy.
+- Broker ACLs govern which workloads may publish/consume topics.
+- Consumers verify event type/version, producer context, and tenant binding.
+- Check event ID, sequence/version, freshness, and idempotency.
+- Never trust actor/tenant in payloads unless bound to an authenticated producer.
+- Route malformed or unprocessable events to a DLQ/quarantine; never skip validation just to keep queues draining.
 
-Một message nằm trong broker nội bộ vẫn có thể là dữ liệu do upstream không tin cậy tạo ra. Broker authentication không tự xác minh tính đúng đắn của từng field.
+A message sitting inside an internal broker can still carry data created by an untrusted upstream. Broker authentication alone does not verify every field inside the payload.
 
-## 17. Failure handling: không chuyển lỗi thành quyền hoặc trạng thái mặc định
+## 17. Failure handling: never turn errors into permissions or default states
 
-Khi internal dependency hoặc third-party provider lỗi, fallback phải bảo toàn security invariant.
+When internal dependencies or third-party providers fail, fallbacks must preserve security invariants.
 
-- Nếu authentication/authorization service không thể xác minh identity, không mặc định allow.
-- Nếu tenant mapping không tìm thấy, không gán tenant mặc định hoặc tenant đầu tiên.
-- Nếu provider trả status không biết, không map thành `SUCCESS`/`APPROVED`.
-- Nếu response thiếu amount/currency/identity bắt buộc, không tự điền giá trị có lợi cho giao dịch.
-- Nếu signature không hợp lệ, không đưa event vào luồng xử lý bình thường.
-- Nếu timeout sau một thao tác có side effect, kiểm tra trạng thái hoặc dùng idempotency key trước khi retry.
-- Nếu dữ liệu nghi ngờ, quarantine và yêu cầu reconciliation/manual review theo quy trình.
+- If authentication/authorization services cannot verify identity, never default to allow.
+- If tenant mapping is missing, never assign a default tenant or the first tenant.
+- If a provider returns an unknown status, never map it to `SUCCESS`/`APPROVED`.
+- If a response omits mandatory amount/currency/identity, never fill in favorable transaction values.
+- If signature verification fails, never admit the event to normal processing.
+- If a side-effecting call times out, inspect status or use an idempotency key before retrying.
+- If data is suspicious, quarantine it and require reconciliation/manual review per procedure.
 
-Có thể dùng circuit breaker, retry với exponential backoff/jitter, timeout, bulkhead và queue để bảo vệ availability. Chỉ retry lỗi tạm thời theo contract; không retry vô hạn lỗi validation, signature hoặc authorization. Khi degraded mode, chỉ cho phép thao tác an toàn đã được xác định trước, ví dụ đọc cache có freshness policy; không tự mở rộng quyền ghi.
+Use circuit breakers, retries with exponential backoff/jitter, timeouts, bulkheads, and queues to protect availability. Retry only transient errors per contract; never retry validation, signature, or authorization errors indefinitely. In degraded mode, allow only pre-approved safe operations such as cache reads with freshness policies; never widen write privileges.
 
-## 18. Ví dụ Spring WebClient gọi partner API có giới hạn
+## 18. Spring WebClient example calling a partner API with limits
 
-Ví dụ dưới đây minh họa fixed base URL, không follow redirect tự động, response timeout và codec memory limit. Endpoint không lấy URL từ user input:
+The example below illustrates a fixed base URL, disabled automatic redirects, response timeouts, and codec memory limits. The endpoint never takes URLs from user input:
 
 ```java
 @Configuration
@@ -326,9 +326,9 @@ public class PartnerClientConfig {
 }
 ```
 
-`maxInMemorySize` giới hạn dữ liệu codec buffer trong các trường hợp áp dụng; nó không thay thế egress firewall, timeout tổng thể hoặc giới hạn cho streaming path. Cần kiểm thử với đúng connector/codec và phiên bản Spring/Reactor Netty đang dùng.
+`maxInMemorySize` caps buffered codec payloads where applicable; it does not replace egress firewalls, overall timeouts, or streaming-path limits. Test with your exact connector/codec and Spring/Reactor Netty version.
 
-DTO response cần giới hạn field và giá trị:
+Response DTOs must constrain fields and values:
 
 ```java
 public record PartnerQuote(
@@ -340,7 +340,7 @@ public record PartnerQuote(
 ) {}
 ```
 
-Sau khi parse, chạy Bean Validation và kiểm tra quan hệ với request/domain:
+After parsing, run Bean Validation and verify relationships with the request/domain:
 
 ```java
 private PartnerQuote validatePartnerQuote(
@@ -363,7 +363,7 @@ private PartnerQuote validatePartnerQuote(
 }
 ```
 
-Gọi client với deadline tổng thể:
+Invoke the client with an overall deadline:
 
 ```java
 Mono<PartnerQuote> getQuote(String quoteId, String currency) {
@@ -378,87 +378,87 @@ Mono<PartnerQuote> getQuote(String quoteId, String currency) {
 }
 ```
 
-Ví dụ rút gọn, cần inject `WebClient` và Jakarta `Validator`, xử lý HTTP status/error theo contract, xác minh TLS mặc định của client, giới hạn response headers và đảm bảo codec mapper có policy unknown-field phù hợp. Với integration yêu cầu strict JSON schema, cấu hình dedicated `ObjectMapper`/codec để reject unknown fields và trailing tokens; không bật polymorphic default typing cho response không tin cậy. `Instant.now()` trong code minh họa nên được thay bằng `Clock` có thể kiểm thử.
+This is a condensed example; inject `WebClient` and Jakarta `Validator`, handle HTTP statuses/errors per contract, verify client TLS defaults, cap response headers, and configure codec mappers with proper unknown-field policies. For integrations requiring strict JSON schemas, configure a dedicated `ObjectMapper`/codec to reject unknown fields and trailing tokens; never enable polymorphic default typing for untrusted responses. Replace `Instant.now()` in production code with an injectable, testable `Clock`.
 
-Không log raw response hoặc exception body từ provider. Chỉ ghi provider ID, request/correlation ID, response status, error code đã chuẩn hóa và fingerprint cần thiết.
+Never log raw responses or exception bodies from providers. Log only provider ID, request/correlation ID, response status, normalized error code, and safe fingerprints.
 
-## 19. Kiểm thử internal input và third-party response
+## 19. Testing internal inputs and third-party responses
 
-Test cần bao gồm cả nguồn đúng identity nhưng payload sai, và payload đúng schema nhưng sai ngữ nghĩa.
+Tests must cover both valid identities sending malformed payloads and schema-valid payloads containing semantic mismatches.
 
-| Ca kiểm thử | Input/response giả lập | Kết quả mong đợi |
+| Test case | Simulated input/response | Expected result |
 |---|---|---|
-| Internal caller identity | Request từ workload không có certificate/token hợp lệ. | Bị từ chối trước business handler. |
-| Wrong audience | Token service hợp lệ nhưng audience dành cho service khác. | Resource server từ chối. |
-| Spoofed identity header | Client gửi `X-Authenticated-User`/`X-Tenant-ID` giả. | Proxy strip/overwrite; backend không tin giá trị giả. |
-| Overprivileged service | Service có scope read thử gọi refund/admin action. | Authorization deny. |
-| Internal schema invalid | Service gửi field sai kiểu, thiếu required hoặc batch quá lớn. | Validation/limit từ chối, không có side effect. |
-| Cross-tenant input | Token tenant A gửi resource/tenant B. | Bị từ chối ở object/tenant authorization. |
-| Queue replay/duplicate | Phát lại event ID cũ hoặc gửi cùng event nhiều lần. | Replay/freshness policy và idempotency ngăn xử lý trùng. |
-| Partner TLS failure | Certificate hết hạn/sai hostname trong test environment. | Request fail; không tắt TLS verification để tiếp tục. |
-| Partner redirect | Provider trả redirect tới host khác hoặc private IP. | Không follow hoặc redirect target bị kiểm tra và từ chối. |
-| SSRF/DNS rebinding | Host resolve từ public IP sang private/metadata IP trong test harness. | Egress policy chặn; không kết nối tới địa chỉ cấm. |
-| Oversized response | `Content-Length` lớn, chunked body hoặc response nén phình lớn. | Reader/codec dừng ở limit, không cạn memory. |
-| Malformed JSON/XML | Unknown field, wrong type, deep nesting, XXE hoặc trailing token. | Parse/validation fail an toàn, không truy cập external entity. |
-| Semantic mismatch | Quote ID, tenant, amount, currency hoặc status không khớp request. | Quarantine/fail; domain state không đổi. |
-| Stale/out-of-order event | Version cũ đến sau version mới. | Không rollback trạng thái mới. |
-| Unsafe content | HTML/filename/URL chứa payload độc hại. | Encode/sanitize/allowlist theo output context; không thực thi. |
-| Timeout after side effect | Provider đã xử lý nhưng response timeout. | Kiểm tra trạng thái/idempotency trước retry. |
-| Log redaction | Response chứa token/PII hoặc secret test. | Không xuất hiện trong log, trace hoặc error response. |
+| Internal caller identity | Request from workload lacking valid cert/token. | Rejected before business handler. |
+| Wrong audience | Valid service token with audience for another service. | Rejected by resource server. |
+| Spoofed identity header | Client sends forged `X-Authenticated-User`/`X-Tenant-ID`. | Proxy strips/overwrites; backend ignores forged values. |
+| Overprivileged service | Read-scoped service attempts refund/admin action. | Authorization denial. |
+| Invalid internal schema | Service sends wrong type, missing required field, or oversized batch. | Validation/limit rejects with no side effects. |
+| Cross-tenant input | Tenant A token sends tenant B resource/tenant. | Rejected by object/tenant authorization. |
+| Queue replay/duplicate | Replay old event ID or deliver identical event twice. | Replay/freshness policy and idempotency block duplicate processing. |
+| Partner TLS failure | Expired cert/hostname mismatch in test environment. | Request fails; never disable TLS verification to proceed. |
+| Partner redirect | Provider returns redirect to another host or private IP. | Redirect not followed or target validated and rejected. |
+| SSRF/DNS rebinding | Host resolves from public IP to private/metadata IP in test harness. | Egress policy blocks; no connection to forbidden address. |
+| Oversized response | Large `Content-Length`, chunked body, or compression bomb. | Reader/codec aborts at limit without exhausting memory. |
+| Malformed JSON/XML | Unknown fields, wrong types, deep nesting, XXE, or trailing tokens. | Parsing/validation fails safely without resolving external entities. |
+| Semantic mismatch | Quote ID, tenant, amount, currency, or status mismatches request. | Quarantined/failed; domain state unchanged. |
+| Stale/out-of-order event | Older version arrives after newer version. | Does not roll back newer state. |
+| Unsafe content | HTML/filename/URL contains malicious payload. | Encoded/sanitized/allowlisted per output context; not executed. |
+| Timeout after side effect | Provider processed action but response timed out. | Status check/idempotency runs before retry. |
+| Log redaction | Response contains token/PII or test secret. | Absent from logs, traces, and error responses. |
 
-Ngoài status code, kiểm tra database, outbox, queue, email, payment sandbox và downstream call count. Với lỗi bị từ chối, xác minh không có partial update. Dùng mock server/test container để mô phỏng redirect, chunked response, malformed payload và timeout; không phụ thuộc provider production để tạo tình huống lỗi.
+Beyond status codes, assert database state, outbox tables, queues, emails, payment sandboxes, and downstream call counts. For rejected requests, verify zero partial updates. Use mock servers/testcontainers to simulate redirects, chunked streams, malformed payloads, and timeouts rather than relying on production providers to trigger failure modes.
 
-## 20. Giám sát và lưu provenance
+## 20. Monitoring and recording provenance
 
-Khi dữ liệu được nhận từ service hoặc provider, giữ metadata đủ để điều tra mà không sao chép toàn bộ payload:
+When data arrives from services or providers, retain enough metadata for investigation without copying entire payloads:
 
-- Source/workload/provider ID đã xác minh.
-- Integration/config version và endpoint logical name.
+- Verified source/workload/provider ID.
+- Integration/config version and logical endpoint name.
 - Request ID, trace ID, provider request/event ID.
-- Schema version, event type và content type.
-- Validation result, semantic decision và policy ID.
-- Received/issued/expiry timestamp và sequence/version nếu có.
-- Response status, duration, byte count và retry count.
-- Quarantine reason hoặc normalized error code.
+- Schema version, event type, and content type.
+- Validation result, semantic decision, and policy ID.
+- Received/issued/expiry timestamps and sequence/version if present.
+- Response status, duration, byte count, and retry count.
+- Quarantine reason or normalized error code.
 
-Theo dõi tỷ lệ schema mismatch, unknown status, invalid signature, wrong audience, redirect reject, SSRF egress deny, oversized response, timeout, retry, DLQ và semantic mismatch. Alert khi một provider thay đổi schema bất thường, một service gọi endpoint ngoài scope hoặc một tenant nhận dữ liệu không khớp.
+Monitor rates of schema mismatches, unknown statuses, invalid signatures, wrong audiences, rejected redirects, SSRF egress denials, oversized responses, timeouts, retries, DLQ arrivals, and semantic mismatches. Alert when a provider unexpectedly changes schema, a service calls out-of-scope endpoints, or a tenant receives mismatched data.
 
-Không log access token, API key, client secret, private key, cookie, signature đầy đủ hoặc raw body nhạy cảm. Nếu cần lưu payload để điều tra, dùng quarantine store riêng với encryption, access control, retention và redaction phù hợp.
+Never log access tokens, API keys, client secrets, private keys, cookies, full signatures, or raw sensitive bodies. If payload retention is needed for debugging, use an isolated quarantine store with encryption, access controls, retention limits, and redaction.
 
-## 21. Anti-pattern và cách thay thế
+## 21. Anti-patterns and alternatives
 
-| Anti-pattern | Rủi ro | Cách thay thế |
+| Anti-pattern | Risk | Alternative |
 |---|---|---|
-| Tin request vì đến từ private IP | Workload bị compromise hoặc route sai vẫn có thể gọi. | Workload identity, mTLS/token và authorization. |
-| Dùng một shared service account | Blast radius lớn, khó quy trách nhiệm. | Identity riêng và scope tối thiểu cho từng workload. |
-| Tin `X-User-ID`/`X-Tenant-ID` do caller gửi | Giả mạo principal hoặc cross-tenant access. | Proxy strip/overwrite, signed delegation và tenant mapping. |
-| Gateway đã auth nên backend bỏ qua authz | Direct path hoặc route drift bypass gateway. | Backend xác minh identity/delegation và object policy. |
-| Parse JWT mà không verify | Claims giả có thể được tin. | Verify signature, issuer, audience, time và token type. |
-| Tin JSON từ provider vì HTTPS | Dữ liệu có thể sai schema, cũ hoặc bị provider compromise. | Schema + semantic validation và provenance. |
-| Deserialize response thẳng vào entity | Mass assignment và field ngoài contract. | External DTO/adapter rồi map field allowlist. |
-| Follow mọi redirect | Credential leak hoặc SSRF tới private endpoint. | Tắt redirect hoặc validate từng target; egress control. |
-| Không giới hạn response size | Memory/CPU exhaustion và parser abuse. | Byte, depth, count, timeout và decompression limits. |
-| Status không biết được map thành success | Workflow có thể approve/settle sai. | Unknown state fail closed/quarantine. |
-| Retry vô hạn sau timeout | Duplicate payment/action và retry storm. | Idempotency, retry budget, backoff và reconciliation. |
-| Log toàn bộ payload đối tác | Lộ PII/secret và tăng dữ liệu lưu giữ. | Structured metadata, redaction và quarantine có kiểm soát. |
+| Trusting requests because they come from a private IP | Compromised workloads or misroutes can still call. | Workload identity, mTLS/tokens, and authorization. |
+| Sharing one service account | Large blast radius, poor attribution. | Distinct identity and least-privilege scopes per workload. |
+| Trusting caller-sent `X-User-ID`/`X-Tenant-ID` | Principal spoofing or cross-tenant access. | Proxy strip/overwrite, signed delegation, and tenant mapping. |
+| Skipping backend authz because gateway authenticated | Direct paths or route drift bypass gateway. | Backend verifies identity/delegation and object policies. |
+| Parsing JWTs without verification | Forged claims can be trusted. | Verify signature, issuer, audience, timestamps, and token type. |
+| Trusting provider JSON because of HTTPS | Data can break schema, be stale, or come from compromised provider. | Schema + semantic validation and provenance. |
+| Deserializing responses directly into entities | Mass assignment and out-of-contract fields. | External DTOs/adapters mapping allowlisted fields. |
+| Following all redirects | Credential leaks or SSRF to private endpoints. | Disable redirects or validate each target; egress controls. |
+| No response size limits | Memory/CPU exhaustion and parser abuse. | Byte, depth, count, timeout, and decompression limits. |
+| Mapping unknown statuses to success | Workflows can falsely approve/settle. | Fail closed/quarantine unknown states. |
+| Infinite retries after timeouts | Duplicate payments/actions and retry storms. | Idempotency, retry budgets, backoff, and reconciliation. |
+| Logging full partner payloads | PII/secret exposure and excessive retention. | Structured metadata, redaction, and controlled quarantine. |
 
-## 22. Checklist trước khi tin dữ liệu từ nguồn khác
+## 22. Checklist before trusting data from external sources
 
-- [ ] Đã xác định chính xác source, owner, data provenance và các hop trung gian?
-- [ ] Internal caller có workload identity riêng, mTLS/token và scope/audience phù hợp?
-- [ ] Gateway/proxy strip hoặc overwrite identity/forwarded headers do client gửi?
-- [ ] Service identity và end-user delegation được phân biệt?
-- [ ] Authorization được kiểm tra theo action, object, tenant và property?
-- [ ] Input nội bộ có DTO/schema, semantic validation và resource limits?
-- [ ] Third-party TLS hostname/certificate được xác minh; không tắt verification?
-- [ ] URL/redirect được allowlist và egress policy ngăn SSRF tới private/metadata endpoints?
-- [ ] Response có timeout, byte limit, header limit, parser depth và decompression limit?
-- [ ] JSON/XML/file được parse an toàn; không bật unsafe polymorphic deserialization hoặc XXE?
-- [ ] ID, tenant, amount, currency, status, version và timestamp khớp nghiệp vụ?
-- [ ] Unknown/missing value không tự chuyển thành allow/success/default đặc quyền?
-- [ ] Webhook/message có signature hoặc producer authentication, replay protection và idempotency khi cần?
-- [ ] Retry, circuit breaker, quarantine và reconciliation có policy rõ?
-- [ ] Log giữ source/request/schema/decision metadata nhưng không chứa secret hoặc raw payload nhạy cảm?
-- [ ] Có test identity giả, wrong audience, cross-tenant, malformed/oversized response, redirect, timeout và semantic mismatch?
+- [ ] Are exact source, owner, data provenance, and intermediate hops identified?
+- [ ] Do internal callers have distinct workload identities, mTLS/tokens, and proper scopes/audiences?
+- [ ] Do gateways/proxies strip or overwrite client-sent identity/forwarded headers?
+- [ ] Are service identities and end-user delegations clearly distinguished?
+- [ ] Is authorization enforced by action, object, tenant, and property?
+- [ ] Do internal inputs enforce DTO/schema validation, semantic validation, and resource limits?
+- [ ] Are third-party TLS hostnames/certificates verified with verification never disabled?
+- [ ] Are URLs/redirects allowlisted and do egress policies block SSRF to private/metadata endpoints?
+- [ ] Do responses enforce timeouts, byte limits, header limits, parser depth limits, and decompression limits?
+- [ ] Are JSON/XML/files parsed safely without unsafe polymorphic deserialization or XXE?
+- [ ] Do IDs, tenants, amounts, currencies, statuses, versions, and timestamps match business rules?
+- [ ] Are unknown/missing values prevented from defaulting to allow/success/privileged values?
+- [ ] Do webhooks/messages enforce signatures or producer authentication, replay protection, and idempotency when required?
+- [ ] Are retry, circuit breaker, quarantine, and reconciliation policies explicitly defined?
+- [ ] Do logs keep source/request/schema/decision metadata without secrets or raw sensitive payloads?
+- [ ] Do tests cover spoofed identities, wrong audiences, cross-tenant inputs, malformed/oversized responses, redirects, timeouts, and semantic mismatches?
 
-Input nội bộ và response third-party đều là dữ liệu đi qua trust boundary. Hãy xác minh nguồn và identity, kiểm tra schema lẫn ngữ nghĩa, áp authorization trên object/tenant/property, giới hạn tài nguyên và xử lý lỗi theo hướng không tự mở quyền hoặc tự xác nhận nghiệp vụ. Một service đáng tin có thể gửi dữ liệu sai; một provider hợp lệ có thể trả response không an toàn. Chỉ sử dụng dữ liệu sau khi các kiểm tra phù hợp với rủi ro của endpoint và luồng nghiệp vụ đã hoàn tất.
+Both internal inputs and third-party responses are data crossing trust boundaries. Verify origin and identity, check both schema and semantics, enforce authorization across objects, tenants, and properties, bound resource usage, and handle failures without opening permissions or confirming business actions by default. A trusted service can still emit bad data; a legitimate provider can still return unsafe responses. Consume external data only after checks matched to the risk of the endpoint and business flow have succeeded.

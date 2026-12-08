@@ -1,35 +1,35 @@
-# Kiểm thử ca sử dụng với các cổng hạ tầng được thay thế
+# Testing Use Cases with Replaced Infrastructure Ports
 
-Trong Domain-Driven Design (DDD), ca sử dụng (use case) điều phối hành vi của mô hình miền và các cộng tác viên cần thiết để hoàn thành một mục tiêu của người dùng. Những cộng tác viên này thường bao gồm repository, cổng gọi dịch vụ bên ngoài, đồng hồ hệ thống, message publisher hoặc đơn vị công việc (Unit of Work).
+In Domain-Driven Design (DDD), a use case orchestrates domain model behavior and the collaborators needed to fulfill a user goal. These collaborators typically include repositories, external service gateways, system clocks, message publishers, or Units of Work.
 
-Nếu kiểm thử ca sử dụng bằng database thật, message broker thật và HTTP service thật trong mọi trường hợp, test sẽ chậm, khó tái lập và dễ thất bại vì môi trường. Một cách tiếp cận hiệu quả là **thay thế các cổng hạ tầng bằng test double**: fake, stub hoặc spy có hành vi được kiểm soát trong bộ nhớ. Nhờ vậy, test tập trung vào quyết định và kết quả của use case, trong khi adapter thật được kiểm thử riêng ở tầng tích hợp.
+If every use case test runs against a real database, real message broker, and real HTTP service, tests become slow, hard to reproduce, and brittle due to environment issues. An effective approach is **replacing infrastructure ports with test doubles**: fakes, stubs, or spies with controlled in-memory behavior. This keeps tests focused on use case decisions and outcomes, while real adapters are tested separately at the integration layer.
 
-Bài học này giải thích cách thiết kế port để thay thế được, cách tạo test double có ý nghĩa, cách kiểm thử nhánh thành công và thất bại, cách kiểm soát thời gian và cách xác định phần nào vẫn cần integration test.
+This lesson explains how to design replaceable ports, build meaningful test doubles, test success and failure branches, control time, and determine what still requires integration testing.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao use case nên phụ thuộc vào port thay vì lớp hạ tầng cụ thể.
-- Phân biệt fake, stub, spy, mock và dummy.
-- Viết test cho application service bằng repository và gateway giả lập.
-- Kiểm soát thời gian bằng Clock cố định để test ổn định.
-- Kiểm tra kết quả nghiệp vụ, trạng thái aggregate và các yêu cầu gửi ra port.
-- Tránh mock quá mức và tránh test phụ thuộc vào chi tiết triển khai.
-- Phân biệt use case test với domain unit test, adapter integration test và end-to-end test.
-- Xác định giới hạn của fake và phần cần xác minh với database, broker hoặc hệ thống bên ngoài thật.
+- Explain why use cases should depend on ports rather than concrete infrastructure classes.
+- Distinguish fakes, stubs, spies, mocks, and dummies.
+- Write tests for application services using in-memory repositories and gateways.
+- Control time with a fixed `Clock` for deterministic tests.
+- Verify business outcomes, aggregate states, and requests sent to ports.
+- Avoid over-mocking and tests coupled to implementation details.
+- Distinguish use case tests from domain unit tests, adapter integration tests, and end-to-end tests.
+- Identify the limits of fakes and what must be verified against real databases, brokers, or external systems.
 
-## 1. Vì sao cần thay thế cổng hạ tầng khi kiểm thử use case?
+## 1. Why Replace Infrastructure Ports When Testing Use Cases?
 
-Một use case thường phối hợp nhiều thành phần. Ví dụ, khi nhân viên xem các hóa đơn quá hạn, application service có thể:
+A use case often coordinates multiple components. For instance, when staff view overdue invoices, an application service might:
 
-1. Tải hóa đơn của khách hàng từ Invoice Repository.
-2. Xác định ngày nghiệp vụ hiện tại.
-3. Hỏi Payment Context những hóa đơn nào đã được thanh toán.
-4. Loại các hóa đơn đã thanh toán.
-5. Trả về danh sách hóa đơn quá hạn cho màn hình.
+1. Load customer invoices from the Invoice Repository.
+2. Determine the current business date.
+3. Ask the Payment Context which invoices have already been paid.
+4. Exclude paid invoices.
+5. Return the list of overdue invoices to the screen.
 
-Nếu test gọi database và Payment API thật, nó đang kiểm tra đồng thời logic use case, câu SQL, mapping ORM, network, authentication và trạng thái của hệ thống bên ngoài. Khi test thất bại, khó biết lỗi nằm ở đâu.
+If a test hits a real database and real Payment API, it simultaneously tests use case logic, SQL queries, ORM mapping, networking, authentication, and external system state. When it fails, it is hard to tell where the fault lies.
 
-Thay các cổng bằng implementation trong bộ nhớ giúp test cô lập phần điều phối:
+Replacing ports with in-memory implementations isolates the orchestration logic:
 
 ~~~text
              Use Case Test
@@ -47,27 +47,27 @@ Thay các cổng bằng implementation trong bộ nhớ giúp test cô lập ph�
    invoices      status result
 ~~~
 
-Use case vẫn chạy qua các interface mà production sử dụng. Chỉ các implementation ở phía ngoài được thay bằng test double. Đây là cách kiểm tra application layer mà không cần khởi động toàn bộ hệ thống.
+The use case still executes through the exact interfaces used in production. Only the outer implementations are swapped for test doubles. This allows testing the application layer without booting the entire system.
 
-### Test cần chứng minh điều gì?
+### What Should Tests Prove?
 
-Một use case test nên trả lời được:
+A use case test should answer:
 
-- Với dữ liệu đầu vào và trạng thái ban đầu này, kết quả có đúng không?
-- Quy tắc nghiệp vụ nào được áp dụng?
-- Khi port trả về kết quả khác hoặc lỗi, use case phản ứng thế nào?
-- Dữ liệu có được lưu hoặc yêu cầu bên ngoài có được gửi đúng theo hợp đồng không?
-- Những nhánh quan trọng có được xử lý an toàn không?
+- Given these inputs and initial state, is the outcome right?
+- Which business rules were applied?
+- When a port returns a different outcome or error, how does the use case react?
+- Is data saved or are external requests sent according to contract?
+- Are critical branches handled safely?
 
-Test không cần chứng minh rằng một câu SQL cụ thể đã chạy hoặc một HTTP client đã gọi đúng thư viện. Đó là trách nhiệm của adapter test.
+Tests do not need to prove that a specific SQL query ran or an HTTP client called a specific library. Those are adapter test responsibilities.
 
-## 2. Port là ranh giới giúp thay thế hạ tầng
+## 2. Ports as Boundaries for Infrastructure Replacement
 
-### Use case phụ thuộc vào interface có ý nghĩa
+### Use Cases Depend on Meaningful Interfaces
 
-Trong kiến trúc hướng cổng và bộ chuyển đổi (Ports and Adapters), application layer định nghĩa những khả năng mà use case cần. Adapter ở infrastructure layer triển khai các interface đó.
+In Ports and Adapters architecture, the application layer defines the capabilities a use case requires. Adapters in the infrastructure layer implement those interfaces.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface InvoiceRepository {
@@ -79,15 +79,15 @@ public interface PaymentStatusPort {
 }
 ~~~
 
-Use case biết rằng nó có thể tìm hóa đơn và hỏi trạng thái thanh toán. Nó không cần biết dữ liệu đến từ PostgreSQL, REST API, message projection hay một fake trong test.
+The use case knows it can look up invoices and query payment status. It does not need to know whether data comes from PostgreSQL, a REST API, a message projection, or a test fake.
 
-Một adapter production có thể là JpaInvoiceRepository và HttpPaymentStatusAdapter. Trong test, có thể dùng InMemoryInvoiceRepository và FakePaymentStatusPort.
+Production adapters might be `JpaInvoiceRepository` and `HttpPaymentStatusAdapter`. In tests, `InMemoryInvoiceRepository` and `FakePaymentStatusPort` can be used.
 
-### Đặt port ở phía sở hữu nhu cầu
+### Place Ports on the Side That Owns the Need
 
-Tên và kiểu dữ liệu của port nên phản ánh ngôn ngữ của use case hoặc domain. Tránh để application layer phụ thuộc vào kiểu của framework như EntityManager, JpaRepository, RestTemplate hoặc KafkaTemplate.
+Port names and data types should reflect the use case or domain language. Avoid letting the application layer depend on framework types like `EntityManager`, `JpaRepository`, `RestTemplate`, or `KafkaTemplate`.
 
-Không nên để use case nhận trực tiếp:
+Do not let a use case take these directly:
 
 ~~~java
 public class FindOverdueInvoicesHandler {
@@ -96,7 +96,7 @@ public class FindOverdueInvoicesHandler {
 }
 ~~~
 
-Thay vào đó, use case nhận các interface có ý nghĩa:
+Instead, the use case accepts meaningful interfaces:
 
 ~~~java
 public class FindOverdueInvoicesHandler {
@@ -105,57 +105,57 @@ public class FindOverdueInvoicesHandler {
 }
 ~~~
 
-Adapter chịu trách nhiệm chuyển đổi giữa hợp đồng của port và giao thức kỹ thuật. Cách này giúp domain/application code có thể được kiểm thử độc lập với framework.
+Adapters translate between the port contract and technical protocols. This keeps domain/application code testable independently of frameworks.
 
-### Không tạo port chỉ để bọc một thư viện
+### Do Not Create Ports Just to Wrap a Library
 
-Port hữu ích khi nó thể hiện một nhu cầu của use case hoặc một ranh giới cần thay thế. Không cần tạo interface cho mọi class hoặc mọi hàm nội bộ. Quá nhiều abstraction không có ý nghĩa làm code khó điều hướng mà không tăng khả năng kiểm thử.
+Ports are valuable when they express a use case capability or a replaceable boundary. Do not create interfaces for every class or internal function. Too many meaningless abstractions make code harder to navigate without improving testability.
 
-## 3. Phân biệt các loại Test Double
+## 3. Distinguishing Types of Test Doubles
 
-Test double là một đối tượng thay thế cộng tác viên thật trong test. Các loại phổ biến có mục đích khác nhau:
+A test double is an object replacing a real collaborator in a test. Common types serve different purposes:
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 |---|---|---|
-| Dummy | Được truyền vào nhưng không được sử dụng | Một actor ID không liên quan đến nhánh đang test |
-| Stub | Trả về kết quả đã định trước | Payment port trả về tập invoice đã thanh toán |
-| Fake | Implementation đơn giản nhưng có hành vi thực | Repository lưu entity trong Map |
-| Spy | Ghi nhận lời gọi để test có thể quan sát | Publisher lưu các event đã nhận |
-| Mock | Thiết lập kỳ vọng và xác minh tương tác | Xác nhận port được gọi với đúng command |
+| Dummy | Passed in but unused | An actor ID irrelevant to the branch under test |
+| Stub | Returns predefined results | Payment port returns a set of settled invoices |
+| Fake | Simple working implementation with real behavior | Repository storing entities in a Map |
+| Spy | Records calls so tests can observe them | Publisher storing received events |
+| Mock | Sets expectations and verifies interactions | Verifying port was called with the right command |
 
-### Fake thường hữu ích cho use case test
+### Fakes Are Often Valuable for Use Case Tests
 
-Fake có logic đủ để hoạt động giống một phiên bản nhỏ của port, nhưng không có hạ tầng thật. Ví dụ, repository trong bộ nhớ có thể lưu Invoice theo ID, tìm theo CustomerId và trả về bản sao danh sách.
+A fake has enough logic to behave like a miniature version of the port without real infrastructure. For example, an in-memory repository can store Invoices by ID, query by `CustomerId`, and return list copies.
 
-Fake giúp test dễ đọc vì dữ liệu đầu vào và trạng thái sau xử lý có thể được quan sát trực tiếp.
+Fakes make tests readable because input data and post-processing state can be observed directly.
 
-### Stub phù hợp khi chỉ cần kiểm soát câu trả lời
+### Stubs Fit When Only Controlling Answers Is Needed
 
-Nếu use case chỉ cần biết Payment Context trả về những invoice nào đã thanh toán, một stub đơn giản có thể trả về tập ID đã cấu hình. Không cần xây một mô hình Payment đầy đủ.
+If a use case only needs to know which invoices Payment Context reports as paid, a simple stub can return a configured ID set. There is no need to build a full Payment model.
 
-### Spy dùng khi kết quả không đủ để xác nhận hành vi
+### Spies Are Used When Outcomes Alone Cannot Confirm Behavior
 
-Ví dụ use case phải yêu cầu lưu một aggregate hoặc phát một thông báo. Recording spy có thể lưu các lệnh đã nhận để test kiểm tra payload. Tuy nhiên, nếu trạng thái lưu có thể quan sát qua fake repository thì không cần thêm spy cho cùng mục đích.
+Suppose a use case must request saving an aggregate or publishing a notification. A recording spy can capture received commands so tests can inspect payloads. However, if saved state can be observed via a fake repository, adding a spy for the same purpose is unnecessary.
 
-### Mock không nên trở thành bản sao của implementation
+### Mocks Should Not Mirror Implementation
 
-Mock hữu ích khi cần xác nhận một tương tác là một phần hợp đồng, ví dụ không được gửi lệnh thu tiền nếu đơn chưa hợp lệ. Nhưng test chỉ xác minh chuỗi gọi hàm nội bộ sẽ dễ vỡ khi refactor.
+Mocks are helpful when verifying an interaction is part of the contract—for example, never sending a charge command if the order is invalid. Yet tests that merely verify internal call sequences become brittle when refactoring.
 
-Ưu tiên kiểm tra kết quả quan sát được và trạng thái có ý nghĩa. Chỉ xác minh tương tác khi tương tác đó có ý nghĩa nghiệp vụ hoặc là cam kết của port.
+Prefer checking observable outcomes and meaningful state. Verify interactions only when the interaction itself carries business significance or is a port commitment.
 
-## 4. Ví dụ xuyên suốt: tìm hóa đơn quá hạn
+## 4. Running Example: Finding Overdue Invoices
 
-Ta xây dựng use case cho Accounts Receivable Context. Mục tiêu là liệt kê các hóa đơn đang mở, đã quá hạn theo ngày nghiệp vụ hiện tại và chưa được Payment Context xác nhận thanh toán.
+Let us build a use case for the Accounts Receivable Context. The goal is listing open invoices that are overdue as of the current business date and have not yet been confirmed as paid by the Payment Context.
 
-Use case cần ba cộng tác viên:
+The use case needs three collaborators:
 
-- InvoiceRepository: tải hóa đơn của khách hàng.
-- PaymentStatusPort: hỏi Payment Context về các hóa đơn đã quyết toán.
-- Clock: cung cấp thời điểm hiện tại có thể kiểm soát trong test.
+- `InvoiceRepository`: loads the customer's invoices.
+- `PaymentStatusPort`: queries Payment Context for settled invoices.
+- `Clock`: provides a test-controllable current instant.
 
-Ngày nghiệp vụ được tính theo ZoneId của tổ chức. Ví dụ dùng Asia/Ho_Chi_Minh để thể hiện rằng ngày ở Việt Nam có thể khác ngày UTC tại cùng một Instant.
+The business date is computed in the organization's `ZoneId`. This example uses `Asia/Ho_Chi_Minh` to demonstrate that the calendar date in Vietnam can differ from the UTC date at the exact same `Instant`.
 
-### Các kiểu miền tối thiểu
+### Minimal Domain Types
 
 ~~~java
 import java.time.LocalDate;
@@ -186,9 +186,9 @@ public record Invoice(
 }
 ~~~
 
-Trong ví dụ, dueDate là LocalDate vì hạn thanh toán được quy định theo ngày lịch nghiệp vụ, không phải một thời điểm UTC. Hóa đơn đến hạn đúng ngày hôm nay chưa được xem là quá hạn; điều kiện dùng isBefore thay vì isBefore hoặc isEqual.
+In this example, `dueDate` is a `LocalDate` because payment due dates are defined by business calendar date, not a UTC instant. An invoice due today is not yet considered overdue; the condition uses `isBefore` rather than `isBefore` or `isEqual`.
 
-### Các port của use case
+### Use Case Ports
 
 ~~~java
 import java.util.List;
@@ -206,9 +206,9 @@ public interface PaymentStatusPort {
 }
 ~~~
 
-PaymentStatusPort chỉ trả về những ID đã được xác nhận quyết toán trong phạm vi các ID được yêu cầu. Nó không trả về Payment entity hoặc kiểu của HTTP client. Nếu Payment Context không sẵn sàng, adapter có thể ném một exception có ý nghĩa như PaymentStatusUnavailable; use case không nên tự giả định rằng không có khoản thanh toán.
+`PaymentStatusPort` returns only IDs confirmed settled within the requested ID set. It does not return Payment entities or HTTP client types. If Payment Context is unavailable, the adapter may throw a meaningful exception like `PaymentStatusUnavailable`; the use case should not assume zero payments occurred.
 
-### Query và kết quả
+### Query and Result
 
 ~~~java
 import java.util.UUID;
@@ -224,9 +224,9 @@ public record OverdueInvoiceSummary(
 }
 ~~~
 
-Kết quả chỉ chứa dữ liệu màn hình cần. Không trả toàn bộ aggregate nếu use case chỉ cần mã hóa đơn, ngày đến hạn và số ngày quá hạn.
+The result holds only the data needed by the screen. Do not return the entire aggregate if the use case only needs invoice ID, due date, and days overdue.
 
-### Application service
+### Application Service
 
 ~~~java
 import java.time.Clock;
@@ -293,15 +293,15 @@ public final class FindOverdueInvoicesHandler {
 }
 ~~~
 
-Handler phối hợp hai port và dùng Clock để tính ngày nghiệp vụ. Nó lọc các hóa đơn quá hạn trước khi hỏi Payment Context, do đó chỉ gửi những ID thực sự cần kiểm tra. Nếu không có ứng viên, nó trả danh sách rỗng mà không gọi Payment port.
+The handler coordinates two ports and uses `Clock` to compute the business date. It filters overdue invoices before querying Payment Context, so only IDs actually needing verification are sent. If there are no candidates, it returns an empty list without calling the Payment port.
 
-Nếu Payment port thất bại, exception được truyền lên để caller xử lý như lỗi phụ thuộc. Handler không được trả danh sách “chưa thanh toán” bằng cách giả định tất cả invoice đều chưa được trả tiền; làm vậy có thể đưa ra thông tin sai.
+If the Payment port fails, the exception propagates for the caller to handle as a dependency error. The handler must not return an "unpaid" list by assuming all invoices are unpaid; doing so could surface false data.
 
-Đây là ví dụ minh họa một query use case. Một hệ thống thực tế có thể dùng read model đã đồng bộ trạng thái thanh toán thay vì gọi Payment Context mỗi lần. Lựa chọn đó phụ thuộc freshness requirement; logic use case và test double vẫn có thể được tổ chức tương tự.
+This illustrates a query use case. A real system might use a read model with already synchronized payment status instead of querying Payment Context every time. That choice depends on freshness requirements; use case logic and test doubles can still be organized similarly.
 
-## 5. Tạo Fake Repository trong bộ nhớ
+## 5. Building an In-Memory Fake Repository
 
-Fake repository nên đủ đơn giản để người đọc hiểu ngay cách nó hoạt động. Không cần mô phỏng transaction engine hoặc tối ưu truy vấn như database thật.
+A fake repository should be simple enough that readers immediately grasp how it works. There is no need to simulate a transaction engine or optimize queries like a real database.
 
 ~~~java
 import java.util.ArrayList;
@@ -330,11 +330,11 @@ final class InMemoryInvoiceRepository implements InvoiceRepository {
 }
 ~~~
 
-Fake này cho phép test thêm dữ liệu bằng add, gọi use case và kiểm tra kết quả. findCalls chỉ cần thiết nếu test có một yêu cầu hợp đồng cụ thể về việc không truy vấn khi không cần. Nếu không có yêu cầu đó, có thể bỏ bộ đếm để fake đơn giản hơn.
+This fake lets tests populate data via `add`, invoke the use case, and check outcomes. `findCalls` is needed only if tests have a specific contract requirement about avoiding unnecessary queries. Without such a requirement, remove the counter to keep the fake simpler.
 
-## 6. Tạo Fake Payment Port
+## 6. Building a Fake Payment Port
 
-Payment port cần trả về tập ID đã thanh toán. Fake có thể cấu hình trước kết quả và ghi lại tập ID nhận được:
+The Payment port needs to return a set of settled IDs. The fake can preconfigure results and record received IDs:
 
 ~~~java
 import java.util.HashSet;
@@ -374,11 +374,11 @@ final class FakePaymentStatusPort implements PaymentStatusPort {
 }
 ~~~
 
-Fake mô phỏng đúng phần hợp đồng mà use case cần: nhận danh sách ID, trả về tập con đã quyết toán hoặc phát sinh lỗi đã cấu hình. Nó không mô phỏng HTTP status, JSON serialization hay retry của client. Những chi tiết đó thuộc adapter integration test.
+The fake simulates precisely the contract slice the use case needs: accepting an ID set and returning the settled subset or throwing a configured error. It does not simulate HTTP status codes, JSON serialization, or client retries. Those details belong in adapter integration tests.
 
-## 7. Dùng Clock cố định để test thời gian
+## 7. Using a Fixed Clock to Test Time
 
-Test thời gian không nên phụ thuộc ngày thật lúc chạy. Không dùng Thread.sleep để đợi qua ngày hoặc sửa system clock của máy.
+Time tests should never depend on the actual date at run time. Do not use `Thread.sleep` to wait for midnight or mutate the machine's system clock.
 
 ~~~java
 import java.time.Clock;
@@ -393,7 +393,7 @@ Clock fixedClock = Clock.fixed(
 ZoneId businessZone = ZoneId.of("Asia/Ho_Chi_Minh");
 ~~~
 
-Instant trên tương ứng 07:30 ngày 18/11/2026 tại TP. Hồ Chí Minh, trong khi ngày UTC vẫn là 18/11 ở thời điểm này. Để thể hiện khác biệt ngày, hãy chọn một Instant gần ranh giới UTC:
+That instant corresponds to 07:30 on 2026-11-18 in Ho Chi Minh City, while the UTC date is still 2026-11-18 at that hour. To demonstrate a date boundary difference, pick an `Instant` near the UTC boundary:
 
 ~~~java
 Clock fixedClock = Clock.fixed(
@@ -401,14 +401,14 @@ Clock fixedClock = Clock.fixed(
         ZoneId.of("UTC")
 );
 
-// Tại Asia/Ho_Chi_Minh, thời điểm này là 2026-11-18 01:00.
+// In Asia/Ho_Chi_Minh, this instant is 2026-11-18 01:00.
 ~~~
 
-Test có thể khẳng định một hóa đơn đến hạn ngày 17/11 đã quá hạn theo ngày nghiệp vụ 18/11, dù ngày UTC của cùng Instant vẫn là 17/11. Điều này giúp phát hiện lỗi dùng LocalDate.now() theo múi giờ mặc định của máy.
+The test can verify that an invoice due on Nov 17 is already overdue on business date Nov 18, even though the UTC date for the same `Instant` is still Nov 17. This catches bugs using `LocalDate.now()` with the machine's default timezone.
 
-## 8. Viết test cho use case
+## 8. Writing Use Case Tests
 
-Ví dụ dùng JUnit 5. Mỗi test tạo fake mới để trạng thái không rò rỉ sang test khác.
+Example using JUnit 5. Each test creates fresh fakes so state does not leak across tests.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -545,7 +545,7 @@ class FindOverdueInvoicesHandlerTest {
 }
 ~~~
 
-Exception dùng trong test:
+Exception used in tests:
 
 ~~~java
 public final class PaymentStatusUnavailable extends RuntimeException {
@@ -555,52 +555,52 @@ public final class PaymentStatusUnavailable extends RuntimeException {
 }
 ~~~
 
-Test đầu tiên xác nhận cả kết quả lẫn dữ liệu gửi qua Payment port. Nó chứng minh hóa đơn đến hạn hôm nay và hóa đơn tương lai không được coi là quá hạn; hóa đơn đã thanh toán bị loại dù bản ghi Invoice vẫn ở trạng thái OPEN do dữ liệu giữa context có thể cập nhật trễ.
+The first test verifies both the result and the data sent to the Payment port. It proves invoices due today and future invoices are not treated as overdue; settled invoices are filtered out even if the Invoice record still reads `OPEN` due to eventual consistency between contexts.
 
-Test thứ hai xác nhận ngày nghiệp vụ được tính theo ZoneId được cấu hình. Test thứ ba kiểm tra tối ưu điều phối: không cần gọi Payment khi không có ứng viên. Test cuối xác nhận lỗi từ context thanh toán không bị biến thành kết quả sai.
+The second test confirms the business date uses the configured `ZoneId`. The third test checks orchestration optimization: no Payment call is needed when there are no candidates. The last test confirms failures from the payment context are not turned into false results.
 
-## 9. Kiểm tra kết quả trước, tương tác sau
+## 9. Check Outcomes First, Interactions Second
 
-Một test thường tốt hơn khi diễn đạt theo Given–When–Then:
+A test is generally clearer when structured with Given–When–Then:
 
-- **Given:** các hóa đơn ban đầu, trạng thái thanh toán giả lập và thời điểm cố định.
-- **When:** gọi use case với customer ID.
-- **Then:** nhận danh sách đúng, theo thứ tự đúng và không chứa hóa đơn đã thanh toán.
+- **Given:** initial invoices, simulated payment status, and a fixed instant.
+- **When:** invoke the use case with a customer ID.
+- **Then:** receive the expected list, in the right order, excluding settled invoices.
 
-Có thể kiểm tra tương tác với port khi nó là một phần hợp đồng. Ví dụ PaymentStatusPort chỉ nên nhận các invoice ID đã quá hạn; không cần kiểm tra use case gọi một private helper bao nhiêu lần.
+Port interactions can be checked when part of the contract. For example, `PaymentStatusPort` should receive only overdue invoice IDs; there is no need to assert how many times the use case called a private helper.
 
-Một số câu hỏi để đánh giá assertion:
+Questions to evaluate assertions:
 
-- Nếu đổi tên một method nội bộ nhưng kết quả và hành vi công khai không đổi, test có còn pass không?
-- Assertion đang kiểm tra yêu cầu nghiệp vụ hay đang khóa chặt cấu trúc code?
-- Có thể quan sát trạng thái qua fake repository thay vì verify từng lệnh mock không?
-- Việc gọi port có side effect hoặc chi phí quan trọng cần được bảo vệ không?
+- If an internal method is renamed without changing public outcomes or behavior, does the test still pass?
+- Is the assertion testing a business requirement or locking down code structure?
+- Can state be observed through a fake repository instead of verifying every mock call?
+- Does calling the port carry a significant side effect or cost that must be guarded?
 
-Test càng phụ thuộc vào chi tiết nội bộ, refactor càng dễ tạo ra lỗi giả.
+The more a test relies on internal details, the more easily refactoring produces false failures.
 
-## 10. Thay thế từng loại cổng hạ tầng
+## 10. Replacing Each Type of Infrastructure Port
 
-Không phải mọi port đều cần cùng loại test double.
+Not every port needs the same kind of test double.
 
-| Port | Test double thường phù hợp | Điều cần xác minh |
+| Port | Usually Suitable Test Double | What to Verify |
 |---|---|---|
-| Repository | Fake trong bộ nhớ | Dữ liệu được truy xuất/lưu theo hợp đồng |
-| External query API | Stub hoặc fake | Kết quả, lỗi và timeout được use case xử lý đúng |
-| Command gateway | Spy/fake | Command gửi đúng dữ liệu và chỉ gửi ở nhánh hợp lệ |
-| Clock | Clock.fixed | Boundary thời gian và ngày nghiệp vụ |
-| ID generator | Generator xác định | ID không làm test ngẫu nhiên khó đọc |
-| Event publisher | Recording fake | Event đúng loại, payload và correlation |
-| Unit of Work | Fake hoặc transaction test | Điều phối use case; atomicity cần kiểm tra với adapter thật |
-| File/object storage | Fake storage | Key, metadata và nội dung được yêu cầu đúng |
-| Email/SMS sender | Recording fake | Recipient, template và nội dung yêu cầu |
+| Repository | In-memory fake | Data retrieved/saved per contract |
+| External query API | Stub or fake | Results, errors, and timeouts handled properly by use case |
+| Command gateway | Spy/fake | Command sent with right data and only on valid branches |
+| Clock | `Clock.fixed` | Time boundaries and business dates |
+| ID generator | Deterministic generator | IDs do not make tests random and hard to read |
+| Event publisher | Recording fake | Event has right type, payload, and correlation |
+| Unit of Work | Fake or transaction test | Use case orchestration; atomicity must be checked with real adapter |
+| File/object storage | Fake storage | Key, metadata, and content requested accurately |
+| Email/SMS sender | Recording fake | Recipient, template, and requested content |
 
-### Repository fake
+### Repository Fake
 
-Fake repository phù hợp khi cần chuẩn bị dữ liệu và quan sát trạng thái sau use case. Với repository phức tạp có nhiều query, fake có thể nhanh chóng trở thành một database giả khó duy trì. Khi đó, hãy giữ fake ở mức tối thiểu cho hợp đồng use case và kiểm thử adapter thật riêng.
+Fake repositories work well when preparing data and observing post-use-case state. For complex repositories with many queries, a fake can quickly grow into a miniature database hard to maintain. Keep fakes minimal to the use case contract and test real adapters separately.
 
-### Event publisher fake
+### Event Publisher Fake
 
-Một recording fake có thể ghi event:
+A recording fake can capture events:
 
 ~~~java
 import java.util.ArrayList;
@@ -620,11 +620,11 @@ final class RecordingEventPublisher implements EventPublisher {
 }
 ~~~
 
-Test có thể kiểm tra event được phát sau hành vi thành công và không phát khi aggregate từ chối thao tác. Nếu production dùng Transactional Outbox, fake này chỉ kiểm tra use case tạo yêu cầu ghi event; nó không chứng minh outbox và aggregate commit nguyên tử. Cần integration test cho transaction đó.
+Tests can verify events are published after valid behaviors and not published when the aggregate rejects an operation. If production uses a Transactional Outbox, this fake only verifies the use case requested writing events; it does not prove outbox and aggregate commit atomically. Integration tests are needed for that transaction.
 
-### Unit of Work fake
+### Unit of Work Fake
 
-Nếu use case phụ thuộc UnitOfWork, một fake đơn giản có thể thực thi callback ngay lập tức. Điều này kiểm tra điều phối nhưng không mô phỏng rollback thật:
+If a use case depends on `UnitOfWork`, a simple fake can execute the callback immediately. This verifies orchestration without simulating real rollbacks:
 
 ~~~java
 import java.util.function.Supplier;
@@ -637,30 +637,30 @@ final class DirectUnitOfWork implements UnitOfWork {
 }
 ~~~
 
-Không dùng fake này để kết luận transaction production bảo đảm atomicity. Nó chỉ thay thế ranh giới để test logic use case.
+Do not use this fake to conclude production transactions guarantee atomicity. It only replaces the boundary to test use case logic.
 
-## 11. Kiểm thử command use case và thay đổi Aggregate
+## 11. Testing Command Use Cases and Aggregate Mutations
 
-Ví dụ trên là query use case. Với command use case, test thường cần kiểm tra cả trạng thái aggregate sau hành vi và các yêu cầu ghi ra port.
+The example above is a query use case. For command use cases, tests typically verify both aggregate state after the behavior and write requests sent to ports.
 
-Giả sử CancelOrderHandler tải Order, gọi hành vi order.cancel(reason, actor, now), rồi lưu aggregate và ghi domain event qua OutboxPort.
+Suppose `CancelOrderHandler` loads an Order, invokes `order.cancel(reason, actor, now)`, saves the aggregate, and records a domain event via `OutboxPort`.
 
-Một test tốt có thể xác nhận:
+A good test can verify:
 
-- Đơn ở trạng thái cho phép hủy được chuyển sang CANCELLED.
-- Lý do và actor được ghi đúng theo mô hình.
-- Repository nhận aggregate đã thay đổi.
-- Domain event OrderCancelled được đưa vào outbox.
-- Đơn đã giao không bị hủy.
-- Khi hành vi miền từ chối, không có yêu cầu lưu hoặc phát event.
+- An order in a cancellable status transitions to `CANCELLED`.
+- Reason and actor are recorded accurately per model.
+- The repository receives the modified aggregate.
+- The `OrderCancelled` domain event is written to the outbox.
+- A delivered order is not cancelled.
+- When domain behavior rejects, no save or event publish request occurs.
 
-Không nên test bằng cách gọi trực tiếp setter của Order để chuẩn bị trạng thái nếu setter đó không thuộc API miền. Hãy dùng factory hoặc hành vi công khai để tạo fixture hợp lệ.
+Do not set up state by calling `Order` setters directly if those setters are not part of the domain API. Use factories or public behaviors to create valid fixtures.
 
-Nếu command gọi một dịch vụ ngoài có side effect, cần làm rõ transaction boundary và idempotency. Fake có thể xác minh command được gửi đúng; integration/contract test phải xác minh adapter gửi request đúng giao thức và xử lý retry an toàn.
+If a command invokes an external service with side effects, clarify transaction boundaries and idempotency. Fakes can verify the command was dispatched properly; integration/contract tests must verify the adapter sends protocol-compliant requests and handles retries safely.
 
-## 12. Test fixture và dữ liệu dễ đọc
+## 12. Test Fixtures and Readable Data
 
-Fixture tốt làm nổi bật điều kiện nghiệp vụ. Có thể dùng factory:
+Good fixtures highlight business conditions. Factories can be used:
 
 ~~~java
 final class InvoiceFixtures {
@@ -678,7 +678,7 @@ final class InvoiceFixtures {
 }
 ~~~
 
-Hoặc builder khi đối tượng có nhiều thuộc tính:
+Or builders when objects have many attributes:
 
 ~~~java
 Invoice invoice = anInvoice()
@@ -688,41 +688,41 @@ Invoice invoice = anInvoice()
         .build();
 ~~~
 
-Không cần tạo một builder tổng quát cho mọi entity. Nếu factory khiến test khó hiểu hơn việc gọi constructor, hãy dùng constructor.
+Do not build a universal builder for every entity. If a factory makes tests harder to read than calling a constructor, use the constructor.
 
-Dữ liệu nên thể hiện ý nghĩa: dueToday, overduePaid, overdueUnpaid dễ đọc hơn invoice1, invoice2. Dùng ID cố định trong test khi cần so sánh chính xác; dùng UUID ngẫu nhiên vẫn ổn nếu ID không ảnh hưởng kết quả và test không phụ thuộc thứ tự ngẫu nhiên.
+Data should convey meaning: `dueToday`, `overduePaid`, and `overdueUnpaid` read far better than `invoice1`, `invoice2`. Use fixed IDs in tests when exact comparisons are needed; random UUIDs are fine when IDs do not affect outcomes and tests do not rely on random ordering.
 
-## 13. Kiểm thử lỗi của port và hành vi fail-safe
+## 13. Testing Port Failures and Fail-Safe Behavior
 
-Cổng hạ tầng có thể thất bại vì timeout, mất kết nối, từ chối quyền hoặc phản hồi không hợp lệ. Use case cần quyết định cách phản ứng dựa trên mức độ quan trọng của dữ liệu.
+Infrastructure ports can fail due to timeouts, dropped connections, permission denials, or invalid responses. The use case must decide how to react based on data criticality.
 
-Một số lựa chọn:
+Options include:
 
-- Truyền lỗi có ý nghĩa lên application boundary để API trả lỗi phù hợp.
-- Trả trạng thái PENDING khi nghiệp vụ cho phép xử lý tiếp sau.
-- Dùng dữ liệu cache nếu freshness budget còn hợp lệ.
-- Từ chối quyết định nếu không thể xác nhận điều kiện bắt buộc.
-- Chuyển sang manual review khi rủi ro cao.
+- Propagating a meaningful error to the application boundary so the API returns a suitable error.
+- Returning a `PENDING` status when business allows continuing later.
+- Using cached data if within the freshness budget.
+- Rejecting the decision if a mandatory condition cannot be confirmed.
+- Routing to manual review when risk is high.
 
-Không nên mặc định mọi lỗi đều trả danh sách rỗng hoặc dùng giá trị mặc định. Ví dụ Payment Context không trả lời không có nghĩa invoice chưa thanh toán. Đây là khác biệt giữa “không có dữ liệu” và “không thể xác minh dữ liệu”.
+Do not default every failure to returning an empty list or fallback value. For example, Payment Context failing to respond does not mean an invoice is unpaid. There is a clear difference between "no data exists" and "data cannot be verified".
 
-Test nên có ít nhất:
+Tests should cover at least:
 
-- Kết quả thành công.
-- Kết quả rỗng hoặc không tìm thấy.
-- Dữ liệu biên.
-- Port trả kết quả nghiệp vụ từ chối.
-- Port không sẵn sàng hoặc timeout.
-- Dữ liệu trả về không hợp lệ theo hợp đồng.
-- Retry hoặc xử lý lặp nếu use case có chính sách đó.
+- Successful result.
+- Empty or not-found result.
+- Boundary data.
+- Port returning a business rejection.
+- Port unavailable or timed out.
+- Returned data violating the contract.
+- Retries or duplicate handling if the use case defines such policies.
 
-Không cần viết mọi tổ hợp có thể có. Ưu tiên các nhánh ảnh hưởng đến quyết định và dữ liệu.
+Do not try to write every possible combination. Prioritize branches affecting decisions and data.
 
-## 14. Contract test cho adapter và fake
+## 14. Contract Tests for Adapters and Fakes
 
-Fake được viết bởi nhóm phát triển có thể vô tình không giống adapter production. Ví dụ fake repository trả về mọi bản ghi đúng như mong đợi nhưng SQL adapter lọc sai trạng thái hoặc xử lý null khác.
+Fakes written by the development team can accidentally diverge from production adapters. For example, a fake repository returns all expected records, while the SQL adapter filters statuses wrongly or handles nulls differently.
 
-Khi port có semantics đáng kể, có thể dùng một contract test suite chạy trên nhiều implementation:
+When a port has significant semantics, a shared contract test suite can run against multiple implementations:
 
 ~~~text
 InvoiceRepositoryContract
@@ -732,89 +732,88 @@ InvoiceRepositoryContract
     +-- JpaInvoiceRepository
 ~~~
 
-Các test hợp đồng có thể xác nhận:
+Contract tests can verify:
 
-- Tìm theo customer không trả bản ghi của customer khác.
-- Kết quả tuân theo quy tắc status.
-- Thứ tự và pagination nhất quán nếu là một phần hợp đồng.
-- Save rồi load lại giữ được các giá trị miền.
-- Xử lý ID không tồn tại đúng quy định.
+- Querying by customer does not return another customer's records.
+- Results comply with status rules.
+- Sorting and pagination are consistent if part of the contract.
+- Saving and reloading preserves domain values.
+- Missing IDs are handled as specified.
 
-Fake có thể chạy suite nhanh trong unit test; JPA adapter chạy cùng suite trên database kiểm thử. Không phải port nào cũng cần contract suite, nhưng nó hữu ích khi nhiều adapter phải tuân thủ một hợp đồng chung.
+The fake can run the fast suite in unit tests; the JPA adapter runs the same suite against a test database. Not every port needs a contract suite, but it is valuable when multiple adapters must adhere to a shared contract.
 
-## 15. Phần nào vẫn cần Integration Test?
+## 15. Which Parts Still Need Integration Tests?
 
-Thay thế port trong use case test không chứng minh adapter thật hoạt động đúng. Cần các test riêng:
+Replacing ports in use case tests does not prove real adapters work correctly. Dedicated tests are needed:
 
-| Lớp kiểm thử | Thành phần thật | Mục tiêu |
+| Test Layer | Real Components | Goal |
 |---|---|---|
-| Domain unit test | Entity/Value Object thật | Invariant và hành vi miền |
-| Use case test | Handler thật, test double cho port | Điều phối và kết quả use case |
-| Adapter integration test | Repository/HTTP/broker adapter thật cùng môi trường test | SQL, mapping, serialization, protocol |
-| Contract test | Provider/consumer contract hoặc port adapter | Tương thích schema và semantics |
-| End-to-end test | Một luồng hệ thống thật hoặc gần thật | Xác nhận các thành phần phối hợp |
+| Domain unit test | Real Entity/Value Object | Invariants and domain behavior |
+| Use case test | Real handler, test doubles for ports | Orchestration and use case outcomes |
+| Adapter integration test | Real repository/HTTP/broker adapter with test environment | SQL, mapping, serialization, protocol |
+| Contract test | Provider/consumer contracts or port adapters | Schema and semantics compatibility |
+| End-to-end test | Real or near-real system flow | Verify components collaborate end to end |
 
-Ví dụ, use case test không thể chứng minh:
+For example, use case tests cannot prove:
 
-- JPA mapping lưu đúng enum và Value Object.
-- Database transaction rollback khi outbox insert thất bại.
-- SQL query dùng đúng index hoặc xử lý null chính xác.
-- HTTP adapter gửi đúng header, timeout và deserialize lỗi.
-- Broker giữ đúng partition key hoặc consumer ack message đúng thời điểm.
-- Schema event tương thích với consumer đang chạy.
+- JPA mapping saves enums and Value Objects properly.
+- Database transactions roll back when outbox insertion fails.
+- SQL queries use proper indexes or handle nulls accurately.
+- HTTP adapters send proper headers, timeouts, and deserialize errors.
+- Brokers preserve partition keys or consumers ack messages at the right time.
+- Event schemas remain compatible with running consumers.
 
-Các nội dung đó cần integration hoặc contract test có môi trường phù hợp. Không cần biến mọi test thành end-to-end; hãy chọn lớp test theo rủi ro cần xác minh.
+Those aspects require integration or contract tests with appropriate environments. Do not turn every test into an end-to-end test; pick test layers based on the risks needing verification.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng database thật cho mọi use case test | Test chậm và phụ thuộc môi trường | Fake repository cho logic điều phối; integration test cho adapter |
-| Mock mọi method của mọi dependency | Test khóa chặt implementation và khó đọc | Ưu tiên fake/stub, mock khi tương tác là hợp đồng |
-| Fake mô phỏng cả database engine | Fake phức tạp và khác hành vi production | Chỉ mô phỏng phần semantics mà use case cần |
-| Dùng Clock.systemDefaultZone trong test | Kết quả phụ thuộc máy và ngày chạy | Dùng Clock.fixed và ZoneId tường minh |
-| Dùng sleep để kiểm tra thời gian | Test chậm, không ổn định | Điều khiển Clock |
-| Verify mọi lời gọi private/helper | Refactor tạo lỗi test giả | Assert kết quả và side effect có ý nghĩa |
-| Coi fake pass là adapter production đúng | SQL, mapping hoặc protocol vẫn có thể lỗi | Integration/contract test adapter |
-| Bỏ qua lỗi của port | Use case có thể giả định dữ liệu chưa xác minh | Test timeout, unavailable và fail-safe |
-| Test chỉ happy path | Không thấy lỗi ở boundary và trạng thái bất hợp lệ | Bao phủ nhánh quan trọng và biên |
-| Dùng fixture không hợp lệ | Test không phản ánh trạng thái miền thật | Tạo dữ liệu qua factory/hành vi hợp lệ |
-| Fake có state dùng chung giữa test | Test phụ thuộc thứ tự chạy | Tạo fake mới cho mỗi test |
-| Kiểm tra transaction bằng DirectUnitOfWork | Nhầm điều phối với atomicity thật | Test transaction trên adapter thật |
+| Using a real DB for every use case test | Slow tests dependent on environment | Fake repositories for orchestration; integration tests for adapters |
+| Mocking every method of every dependency | Tests tightly coupled to implementation and hard to read | Prefer fakes/stubs; mock only when interaction is contractual |
+| Fake simulating a full database engine | Complex fake diverging from production behavior | Simulate only the semantics the use case needs |
+| Using `Clock.systemDefaultZone` in tests | Results depend on machine and run date | Use `Clock.fixed` and explicit `ZoneId` |
+| Using `sleep` to test time | Slow, flaky tests | Control `Clock` |
+| Verifying every private/helper call | Refactors cause false test failures | Assert meaningful outcomes and side effects |
+| Treating passing fakes as proof of production adapters | SQL, mapping, or protocols can still fail | Integration/contract test adapters |
+| Ignoring port errors | Use case may assume unverified data | Test timeouts, unavailability, and fail-safes |
+| Testing only the happy path | Misses boundary and invalid-state bugs | Cover critical branches and boundaries |
+| Using invalid fixtures | Tests fail to reflect real domain states | Create data via valid factories/behaviors |
+| Fakes sharing state across tests | Tests depend on run order | Instantiate fresh fakes per test |
+| Verifying transactions via `DirectUnitOfWork` | Confuses orchestration with real atomicity | Test transactions on real adapters |
 
-## 17. Quy trình viết use case test
+## 17. Process for Writing Use Case Tests
 
-1. **Đọc hợp đồng use case:** xác định input, output, lỗi và side effect có ý nghĩa.
-2. **Liệt kê port được sử dụng:** repository, gateway, clock, publisher, unit of work.
-3. **Chọn test double tối thiểu:** fake cho state, stub cho kết quả, spy cho output cần quan sát.
-4. **Tạo fixture hợp lệ:** dùng factory hoặc builder có tên theo ngữ nghĩa.
-5. **Cố định thời gian và ID khi cần:** tránh phụ thuộc môi trường.
-6. **Viết Given–When–Then:** mỗi test tập trung vào một quyết định hoặc một nhánh.
-7. **Kiểm tra kết quả và trạng thái:** xác nhận dữ liệu trả về, aggregate được lưu hoặc event được yêu cầu.
-8. **Kiểm tra lỗi và boundary:** không tìm thấy, từ chối, timeout, stale data hoặc dữ liệu không hợp lệ.
-9. **Rà soát assertion:** loại bỏ verify chi tiết nội bộ không thuộc hợp đồng.
-10. **Bổ sung adapter test:** xác minh SQL, mapping, protocol và transaction bằng implementation thật.
+1. **Read the use case contract:** identify inputs, outputs, errors, and meaningful side effects.
+2. **List used ports:** repositories, gateways, clock, publishers, unit of work.
+3. **Select minimal test doubles:** fakes for state, stubs for results, spies for observable outputs.
+4. **Build valid fixtures:** use factories or semantically named builders.
+5. **Fix time and IDs when needed:** avoid environment dependencies.
+6. **Write Given–When–Then:** focus each test on one decision or branch.
+7. **Check outcomes and state:** verify returned data, persisted aggregates, or requested events.
+8. **Check errors and boundaries:** not found, rejections, timeouts, stale data, or invalid inputs.
+9. **Review assertions:** remove verifications of internal details outside the contract.
+10. **Add adapter tests:** verify SQL, mapping, protocols, and transactions with real implementations.
 
-## 18. Checklist rà soát
+## 18. Review Checklist
 
-- [ ] Use case phụ thuộc vào port có ý nghĩa, không phụ thuộc framework hạ tầng.
-- [ ] Port được đặt ở phía application/domain cần khả năng đó.
-- [ ] Test double chỉ mô phỏng phần hợp đồng mà use case cần.
-- [ ] Fake repository có trạng thái riêng cho từng test.
-- [ ] Stub/fake external gateway có thể cấu hình cả kết quả và lỗi.
-- [ ] Clock được cố định; ZoneId nghiệp vụ được chỉ định rõ.
-- [ ] Test có happy path, empty/not-found, boundary và lỗi quan trọng.
-- [ ] Assertion tập trung vào kết quả và side effect có ý nghĩa.
-- [ ] Không verify private method hoặc thứ tự gọi không phải hợp đồng.
-- [ ] Aggregate được chuẩn bị qua factory/hành vi hợp lệ.
-- [ ] Event hoặc command được ghi nhận đúng khi use case thành công.
-- [ ] Không phát side effect khi domain từ chối thao tác.
-- [ ] Lỗi port không bị diễn giải thành dữ liệu hợp lệ mặc định.
-- [ ] Fake không bị dùng để kết luận SQL, mapping, protocol hoặc atomicity thật.
-- [ ] Adapter có integration/contract test phù hợp với rủi ro.
-- [ ] Transactional Outbox và rollback được kiểm thử với hạ tầng thật khi cần.
+- [ ] Use cases depend on meaningful ports, not infrastructure frameworks.
+- [ ] Ports sit on the application/domain side needing those capabilities.
+- [ ] Test doubles simulate only the contract slice the use case requires.
+- [ ] Fake repositories maintain isolated state per test.
+- [ ] Stub/fake external gateways can simulate both results and failures.
+- [ ] `Clock` is fixed; business `ZoneId` is explicitly specified.
+- [ ] Tests cover happy paths, empty/not-found, boundaries, and key errors.
+- [ ] Assertions focus on meaningful outcomes and side effects.
+- [ ] No verification of private methods or non-contract call orders.
+- [ ] Aggregates are prepared via valid factories/behaviors.
+- [ ] Events or commands are recorded properly upon use case success.
+- [ ] No side effects emitted when the domain rejects the operation.
+- [ ] Port errors are not interpreted as valid default data.
+- [ ] Fakes are not used to conclude SQL, mapping, protocol, or real atomicity.
+- [ ] Adapters have integration/contract tests matching their risk.
+- [ ] Transactional Outbox and rollbacks are tested against real infrastructure when needed.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử ca sử dụng với các cổng hạ tầng được thay thế giúp xác minh logic điều phối của application layer nhanh và ổn định. Use case phụ thuộc vào port có ý nghĩa; test cung cấp fake repository, stub gateway, recording spy và Clock cố định để điều khiển đầu vào, thời gian và kết quả bên ngoài. Test nên tập trung vào quyết định, trạng thái và side effect thuộc hợp đồng. Fake không thay thế integration test: SQL, ORM mapping, HTTP, broker, transaction và outbox vẫn cần được kiểm tra với adapter thật. Khi phân chia rõ hai trách nhiệm, test use case vừa dễ đọc, vừa hỗ trợ refactor mà vẫn giữ được bằng chứng cho các ranh giới hạ tầng.
-
+Testing use cases with replaced infrastructure ports verifies application layer orchestration logic quickly and reliably. Use cases depend on meaningful ports; tests supply fake repositories, stub gateways, recording spies, and a fixed `Clock` to control inputs, time, and external responses. Tests should focus on decisions, state, and contractual side effects. Fakes do not replace integration tests: SQL, ORM mapping, HTTP, brokers, transactions, and outboxes still require verification against real adapters. When both responsibilities are separated clearly, use case tests stay readable and support refactoring while preserving evidence for infrastructure boundaries.

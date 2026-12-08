@@ -1,12 +1,12 @@
-# Con trỏ đầu, con trỏ cuối và bất biến của danh sách rỗng
+# Head Pointer, Tail Pointer, and Empty List Invariants
 
-Một danh sách liên kết thường được mô tả bằng các nút nối nhau qua trường `next`. Tuy nhiên, nhiều lỗi xảy ra ở **hai con trỏ quản lý toàn bộ danh sách**: `head` (đầu danh sách) và `tail` (cuối danh sách), đặc biệt khi danh sách đang rỗng hoặc vừa còn đúng một nút. Ví dụ, sau khi lấy phần tử cuối cùng khỏi hàng đợi, nếu chỉ đặt `head = null` mà quên đặt `tail = null`, lần thêm tiếp theo có thể truy cập con trỏ cuối không hợp lệ hoặc khiến nút mới không thể tìm thấy từ đầu danh sách.
+A linked list is often described by nodes connected through a `next` field. However, many bugs occur in the **two pointers managing the entire list**: `head` (start of the list) and `tail` (end of the list), especially when the list is empty or has just been reduced to a single node. For example, after removing the last element from a queue, if you only set `head = null` and forget to set `tail = null`, the next insertion might access an invalid tail pointer or make the new node unreachable from the front of the list.
 
-Bài học thuộc chương **Danh sách liên kết** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Trong phạm vi xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, ta sẽ mô tả **bất biến**, thực hiện đúng các thao tác trên danh sách đơn và đôi, đồng thời phân tích chi phí **thời gian và bộ nhớ**. Trọng tâm là câu hỏi: ở mỗi trạng thái, `head` và `tail` phải trỏ đến đâu, và cập nhật chúng theo thứ tự nào để không làm mất nút?
+This lesson belongs to the **Linked Lists** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. Within the scope of building foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, we will describe **invariants**, correctly implement operations on singly and doubly linked lists, and analyze **time and memory** costs. The focus is on the question: in each state, where must `head` and `tail` point, and in what order should they be updated so no nodes are lost?
 
-## 1. Nút, đầu danh sách và cuối danh sách
+## 1. Nodes, List Head, and List Tail
 
-Trong **danh sách liên kết đơn** (*singly linked list*), mỗi nút chứa dữ liệu và tham chiếu đến nút tiếp theo:
+In a **singly linked list**, each node contains data and a reference to the next node:
 
 ```text
              ┌────────────┐     ┌────────────┐     ┌────────────┐
@@ -16,27 +16,27 @@ head ──────► │ A | next ──┼────►│ B | next ─
 tail ──────────────────────────────────────────────┘
 ```
 
-- **`head`:** tham chiếu tới **nút đầu tiên**, nơi bắt đầu duyệt danh sách.
-- **`tail`:** tham chiếu tới **nút cuối cùng**, thuận tiện cho thao tác thêm vào cuối.
-- **`next`:** liên kết từ một nút sang nút đứng ngay sau. Với danh sách đơn **không vòng**, `tail.next = null`.
-- **`size` hoặc `length` (nếu lưu):** số nút thực sự thuộc danh sách.
+- **`head`:** reference to the **first node**, where list traversal begins.
+- **`tail`:** reference to the **last node**, convenient for appending at the end.
+- **`next`:** link from a node to the node immediately following it. For an **acyclic (non-circular)** singly linked list, `tail.next = null`.
+- **`size` or `length` (if stored):** the number of nodes actually belonging to the list.
 
-Một đối tượng danh sách chỉ cần lưu `head` để duyệt được mọi nút. Lưu thêm `tail` là một **chỉ mục phụ đến cuối danh sách**: đổi thêm một tham chiếu bộ nhớ lấy khả năng nối nút ở cuối trong `O(1)`, miễn `tail` luôn đúng.
+A list object only needs to store `head` to traverse all nodes. Also storing `tail` acts as an **auxiliary index to the end of the list**: trading one extra reference in memory for the ability to append a node at the end in `O(1)`, provided `tail` is always accurate.
 
-Các nút không cần nằm liên tiếp trong bộ nhớ như các phần tử của mảng. Việc truy cập `node.next` đi theo **tham chiếu**, không cho phép tính trực tiếp địa chỉ nút thứ `i` từ `head`.
+Nodes do not need to reside contiguously in memory like elements of an array. Accessing `node.next` follows a **reference**, making it impossible to directly compute the address of the `i`-th node from `head`.
 
-### 1.1. Tập các nút nào thực sự thuộc danh sách?
+### 1.1. Which Nodes Actually Belong to the List?
 
-Trong mô hình danh sách đơn **không nút lính canh**, ta quy ước: các nút thuộc danh sách là những nút truy cập được bằng cách bắt đầu từ `head` rồi đi theo `next` cho đến `null`. Một nút do chương trình cấp phát nhưng chưa được nối từ `head` **chưa thuộc danh sách**, dù nó có thể đang nằm trong một biến tạm.
+In a singly linked list model **without sentinel nodes**, we adopt the convention: the nodes belonging to the list are those reachable by starting at `head` and following `next` until `null`. A node allocated by the program that has not yet been linked from `head` **does not yet belong to the list**, even though it may be held in a temporary variable.
 
-Điều này dẫn đến hai yêu cầu cùng lúc:
+This leads to two simultaneous requirements:
 
-1. Mọi nút dự kiến thuộc danh sách đều nằm trên đúng một chuỗi liên kết bắt đầu từ `head`.
-2. `tail` phải chính là nút cuối **của chuỗi đó**. Không đủ để `tail` trỏ đến “một nút có `next = null`” nhưng nút ấy không truy cập được từ `head`.
+1. Every node intended to belong to the list lies on a single linked chain starting from `head`.
+2. `tail` must be the exact last node **of that chain**. It is not enough for `tail` to point to "some node with `next = null`" if that node is unreachable from `head`.
 
-## 2. Bất biến của danh sách rỗng
+## 2. Invariants of an Empty List
 
-Với danh sách đơn **không sử dụng nút giả (*sentinel*)**, biểu diễn chuẩn cho danh sách rỗng là:
+For a singly linked list **without a sentinel node**, the standard representation for an empty list is:
 
 ```text
 head ──► null
@@ -44,7 +44,7 @@ tail ──► null
 size = 0
 ```
 
-**Bất biến rỗng:**
+**Empty invariant:**
 
 \[
 size = 0
@@ -52,15 +52,15 @@ size = 0
 \iff tail = null.
 \]
 
-Nói theo chiều kiểm tra thực tế:
+Stated in terms of practical checks:
 
-- Nếu `size == 0` thì **cả `head` và `tail` đều phải là `null`**.
-- Nếu `head == null` thì **`tail == null` và `size == 0`**.
-- Nếu `tail == null` thì **`head == null` và `size == 0`**.
+- If `size == 0`, then **both `head` and `tail` must be `null`**.
+- If `head == null`, then **`tail == null` and `size == 0`**.
+- If `tail == null`, then **`head == null` and `size == 0`**.
 
-Ở trạng thái rỗng, không được dereference `head.next`, `tail.next`, `head.value` hoặc `tail.value`: các tham chiếu này không trỏ đến nút nào.
+In the empty state, you must not dereference `head.next`, `tail.next`, `head.value`, or `tail.value`: these references do not point to any node.
 
-### 2.1. Danh sách có đúng một nút
+### 2.1. A List with Exactly One Node
 
 ```text
 head ──┐
@@ -74,9 +74,9 @@ tail ──┘
 size = 1
 ```
 
-Khi chỉ có một nút, **`head is tail`** (hai con trỏ trỏ tới cùng một đối tượng nút), và `head.next == null`. Đây là ranh giới quan trọng: thao tác xóa đầu cũng chính là xóa cuối, và thao tác thêm đầu cũng chính là thêm cuối.
+When there is only one node, **`head is tail`** (both pointers refer to the same node object), and `head.next == null`. This is an important boundary: removing from the front is also removing from the back, and inserting at the front is also inserting at the back.
 
-### 2.2. Danh sách có từ hai nút trở lên
+### 2.2. A List with Two or More Nodes
 
 ```text
 head → [A] → [B] → [C] → null
@@ -86,112 +86,112 @@ head → [A] → [B] → [C] → null
 size = 3
 ```
 
-Với danh sách đơn tuyến tính bình thường, `head` và `tail` là hai nút khác nhau nếu `size >= 2`. Từ `head` phải đi đến được `tail` theo liên kết `next`.
+In a normal linear singly linked list, `head` and `tail` are two distinct nodes if `size >= 2`. Starting from `head`, it must be possible to reach `tail` by following `next` links.
 
-### 2.3. Bộ bất biến hoàn chỉnh
+### 2.3. Complete Set of Invariants
 
-| Bất biến | Ý nghĩa | Ví dụ vi phạm |
+| Invariant | Meaning | Violation example |
 | --- | --- | --- |
-| `size >= 0` | Số lượng nút logic không âm | Xóa rỗng nhưng vẫn giảm `size` |
-| `size == 0 ⇔ (head == null và tail == null)` | Không giữ con trỏ đầu/cuối “ma” ở trạng thái rỗng | `head = null`, `tail` vẫn trỏ nút cũ |
-| `size > 0 ⇒ head != null, tail != null` | Danh sách không rỗng phải có đầu và cuối | Có `size = 1` nhưng `tail = null` |
-| `size == 1 ⇒ head is tail` | Hai đầu trỏ cùng một nút | `tail` trỏ nút không thuộc danh sách |
-| `tail.next == null` khi không rỗng | Kết thúc đúng chuỗi, không tạo vòng | Quên đặt `next` của nút mới thành `null` |
-| Duyệt `next` từ `head` gặp đúng `size` nút và cuối cùng là `tail` | Không mất nút, không gắn nút ngoài danh sách, không có chu trình | Nối thiếu liên kết hoặc `size` lệch |
+| `size >= 0` | Logical node count is non-negative | List becomes empty yet `size` is still decremented |
+| `size == 0 ⇔ (head == null and tail == null)` | No "ghost" head/tail pointers kept in the empty state | `head = null`, `tail` still points to old node |
+| `size > 0 ⇒ head != null, tail != null` | Non-empty list must have a front and a back | `size = 1` but `tail = null` |
+| `size == 1 ⇒ head is tail` | Both ends point to the same node | `tail` points to a node outside the list |
+| `tail.next == null` when non-empty | Chain terminates properly without forming a loop | Forgetting to set `next` of the new node to `null` |
+| Traversing `next` from `head` visits exactly `size` nodes ending at `tail` | No lost nodes, no external nodes attached, no cycles | Missing link connection or mismatched `size` |
 
-**Lưu ý phạm vi:** các bất biến trên là cho **danh sách đơn không vòng, không sentinel**. Danh sách vòng hoặc danh sách có nút lính canh có biểu diễn rỗng khác, sẽ xét ở phần 8. Không đem máy móc điều kiện `head == null` áp cho mọi biến thể.
+**Scope note:** the invariants above apply to a **non-circular singly linked list without sentinels**. Circular lists or lists with sentinel nodes have different empty representations, which will be examined in section 8. Do not mechanically apply the `head == null` condition to every variant.
 
-## 3. Chuyển trạng thái rỗng, một nút, nhiều nút
+## 3. State Transitions: Empty, Single-Node, Multi-Node
 
-Để tránh bỏ sót trường hợp biên, chia thao tác thành các trường hợp theo **số nút trước khi sửa**.
+To avoid missing edge cases, divide operations into cases based on the **number of nodes before modification**.
 
-| Thao tác | Trước thao tác | Sau thao tác | Điều phải cập nhật |
+| Operation | Before operation | After operation | What must be updated |
 | --- | --- | --- | --- |
-| `append(A)` | Rỗng | 1 nút | `head = tail = A` |
-| `append(B)` | 1 nút `A` | `A → B` | `A.next = B`, sau đó `tail = B` |
+| `append(A)` | Empty | 1 node | `head = tail = A` |
+| `append(B)` | 1 node `A` | `A → B` | `A.next = B`, then `tail = B` |
 | `prepend(C)` | `A → B` | `C → A → B` | `C.next = head`, `head = C` |
-| `pop_front()` | `C → A → B` | `A → B` | `head = C.next`; `tail` giữ nguyên |
-| `pop_front()` | 1 nút `B` | Rỗng | `head = tail = null` |
-| `clear()` | Bất kỳ | Rỗng | Vô hiệu hóa/giải phóng nút theo mô hình sở hữu; đặt `head = tail = null`, `size = 0` |
+| `pop_front()` | `C → A → B` | `A → B` | `head = C.next`; `tail` unchanged |
+| `pop_front()` | 1 node `B` | Empty | `head = tail = null` |
+| `clear()` | Any | Empty | Invalidate/free nodes per ownership model; set `head = tail = null`, `size = 0` |
 
-Một mô tả trực quan:
+A visual illustration:
 
 ```text
-[rỗng] ──append(A)──► [A] ──append(B)──► [A] → [B]
-   ▲                  │                    │
-   └──pop_front()─────┘                    │ pop_front() lấy A
-                                         ▼
-                                        [B]
-                                         │ pop_front() lấy B
-                                         ▼
-                                       [rỗng]
+[empty] ──append(A)──► [A] ──append(B)──► [A] → [B]
+   ▲                    │                    │
+   └──pop_front()───────┘                    │ pop_front() removes A
+                                             ▼
+                                            [B]
+                                             │ pop_front() removes B
+                                             ▼
+                                          [empty]
 ```
 
-Thêm vào cuối khi rỗng là một nhánh riêng: **không thể gọi `tail.next = newNode` nếu `tail == null`**. Tương tự, khi xóa nút cuối, phải đưa **cả hai con trỏ** về trạng thái rỗng.
+Appending when empty is a separate branch: **you cannot call `tail.next = newNode` if `tail == null`**. Similarly, when removing the last remaining node, you must reset **both pointers** to the empty state.
 
-## 4. Thuật toán thao tác với `head` và `tail`
+## 4. Algorithms for Operations with `head` and `tail`
 
-Đặt `newNode.next = null` trước khi nối khi thêm cuối. Các giả mã dưới đây sử dụng `null` theo nghĩa “không có nút” và chỉ xét danh sách đơn tuyến tính.
+Set `newNode.next = null` before linking when appending at the end. The pseudocode below uses `null` to mean "no node" and only considers a linear singly linked list.
 
-### 4.1. Thêm cuối: `append(value)`
+### 4.1. Append: `append(value)`
 
 ```text
 newNode = Node(value, next=null)
 
-if head == null:          # Danh sách đang rỗng
+if head == null:          # List is currently empty
     head = newNode
     tail = newNode
 else:
-    tail.next = newNode   # Nối sau cuối cũ
-    tail = newNode        # Cập nhật cuối mới
+    tail.next = newNode   # Link after the old tail
+    tail = newNode        # Update the new tail
 
 size = size + 1
 ```
 
-**Thứ tự nối rất quan trọng.** Trong nhánh không rỗng, cần lưu đường từ `tail` cũ sang nút mới **trước khi đổi `tail`**. Nếu gán `tail = newNode` rồi mới thực hiện `tail.next = newNode`, sẽ tạo tự vòng `newNode.next = newNode` và làm mất đường nối từ danh sách cũ.
+**Linking order is critical.** In the non-empty branch, you must record the link from the old `tail` to the new node **before changing `tail`**. If you assign `tail = newNode` first and then execute `tail.next = newNode`, you will create a self-loop `newNode.next = newNode` and lose the connection from the old list.
 
-Thời gian: **`O(1)`** cho mỗi lần nối nếu đã có `tail` hợp lệ; một nút mới cần `O(1)` bộ nhớ. Chi phí cấp phát có thể phụ thuộc bộ cấp phát thực tế, nhưng trong mô hình cấu trúc dữ liệu cơ bản thường tính như một thao tác hằng số.
+Time complexity: **`O(1)`** per append when a valid `tail` is already maintained; one new node requires `O(1)` memory. Allocation cost may depend on the actual allocator, but in standard data structures models it is counted as a constant-time operation.
 
-### 4.2. Thêm đầu: `prepend(value)`
+### 4.2. Prepend: `prepend(value)`
 
 ```text
 newNode = Node(value, next=head)
 
 if head == null:
-    tail = newNode      # Trường hợp rỗng: nút mới cũng là cuối
+    tail = newNode      # Empty case: new node is also the tail
 
 head = newNode
 size = size + 1
 ```
 
-Thao tác chỉ sửa một số tham chiếu nên **`O(1)`**. Khi danh sách đã có nút, `tail` **không đổi**; khi danh sách rỗng, phải cập nhật `tail` vì từ đây nó có một nút.
+The operation only updates a few references, so it is **`O(1)`**. When the list already has nodes, `tail` **does not change**; when the list is empty, `tail` must be updated because it now has one node.
 
-### 4.3. Xóa đầu: `pop_front()`
+### 4.3. Remove from Front: `pop_front()`
 
 ```text
 if head == null:
-    báo lỗi danh sách rỗng
+    report empty list error
 
 oldHead = head
 head = oldHead.next
 size = size - 1
 
 if head == null:
-    tail = null         # Vừa xóa nút duy nhất
+    tail = null         # Just removed the only node
 
-tách oldHead khỏi phần còn lại và xử lý vòng đời nếu cần
-trả oldHead.value
+detach oldHead from the rest and handle lifecycle if needed
+return oldHead.value
 ```
 
-Xóa đầu là **`O(1)`**. Nếu quên nhánh `if head == null: tail = null`, sau khi xóa nút cuối, `tail` có thể vẫn trỏ một nút không còn thuộc danh sách. Trong ngôn ngữ quản lý bộ nhớ thủ công, con trỏ đó còn có thể **treo** nếu nút đã bị giải phóng.
+Removing from the front is **`O(1)`**. If you forget the `if head == null: tail = null` branch, after removing the last node, `tail` may still point to a node no longer in the list. In languages with manual memory management, that pointer can also become **dangling** if the node has been freed.
 
-### 4.4. Xóa cuối: `pop_back()` trên danh sách đơn
+### 4.4. Remove from Back: `pop_back()` on a Singly Linked List
 
 ```text
 if head == null:
-    báo lỗi danh sách rỗng
+    report empty list error
 
-if head == tail:         # Chỉ một nút
+if head == tail:         # Only one node
     oldTail = tail
     head = null
     tail = null
@@ -205,21 +205,21 @@ else:
     tail = previous
 
 size = size - 1
-xử lý vòng đời oldTail
-trả oldTail.value
+handle oldTail lifecycle
+return oldTail.value
 ```
 
-Trong danh sách đơn, dù có `tail`, ta **không biết ngay nút đứng trước `tail`**. Do đó xóa cuối ở danh sách nhiều nút phải duyệt từ `head` để tìm `previous`: **`O(n)`** trong trường hợp tổng quát. Có `tail` giúp **thêm cuối** nhanh, nhưng **không tự giúp xóa cuối** nhanh.
+In a singly linked list, even with `tail`, we **do not immediately know the node preceding `tail`**. Therefore, removing from the back of a multi-node list must traverse from `head` to find `previous`: **`O(n)`** in the general case. Having `tail` makes **appending** fast, but **does not automatically make removing from the back** fast.
 
-### 4.5. Đừng quên xóa nút theo giá trị
+### 4.5. Do Not Forget Value-Based Deletion
 
-Khi xóa một nút ở giữa, cần nối `previous.next = current.next`. Nếu `current` là **nút cuối**, phải cập nhật thêm `tail = previous`. Nếu `current` cũng là `head`, đó là nhánh xóa đầu; nếu chỉ một nút, cả hai đầu thành `null`.
+When removing a node in the middle, we link `previous.next = current.next`. If `current` is the **last node**, we must also update `tail = previous`. If `current` is also `head`, that is the front-deletion branch; if there is only one node, both ends become `null`.
 
-Không được chỉ sửa liên kết trước–sau rồi bỏ `tail` cũ ở ngoài danh sách. Sau mỗi phép xóa, hãy xác nhận **`tail` còn truy cập được từ `head`**.
+Never modify only the predecessor/successor link and leave the old `tail` dangling outside the list. After every deletion, verify that **`tail` is still reachable from `head`**.
 
-## 5. Cài đặt minh họa bằng Python
+## 5. Illustrative Python Implementation
 
-Ví dụ sau cài đặt một danh sách liên kết đơn với cả `head` và `tail`. Trong Python, `None` là giá trị tương ứng `null`. Các hàm công khai giữ các bất biến sau khi kết thúc; hàm `validate()` có thể được gọi trong lúc phát triển để kiểm tra toàn bộ chuỗi.
+The following example implements a singly linked list with both `head` and `tail`. In Python, `None` is the value corresponding to `null`. Public methods preserve the invariants upon completion; `validate()` can be called during development to check the entire chain.
 
 ```python
 class Node:
@@ -253,7 +253,7 @@ class SinglyLinkedList:
 
     def pop_front(self):
         if self.head is None:
-            raise IndexError("danh sách rỗng")
+            raise IndexError("empty list")
 
         old_head = self.head
         self.head = old_head.next
@@ -262,12 +262,12 @@ class SinglyLinkedList:
         if self.head is None:
             self.tail = None
 
-        old_head.next = None  # Tách nút cũ khỏi chuỗi còn lại
+        old_head.next = None  # Detach the old node from the remaining chain
         return old_head.value
 
     def pop_back(self):
         if self.head is None:
-            raise IndexError("danh sách rỗng")
+            raise IndexError("empty list")
 
         if self.head is self.tail:
             value = self.head.value
@@ -295,7 +295,7 @@ class SinglyLinkedList:
         return values
 
     def validate(self):
-        """Kiểm tra bất biến, O(n); không gọi trong đường chạy nóng."""
+        """Check invariants, O(n); do not call on the hot path."""
         if self.size == 0:
             assert self.head is None and self.tail is None
             return True
@@ -309,7 +309,7 @@ class SinglyLinkedList:
         current = self.head
         while current is not None:
             count += 1
-            assert count <= self.size, "sai size hoặc có chu trình"
+            assert count <= self.size, "incorrect size or cycle detected"
             last = current
             current = current.next
 
@@ -320,10 +320,10 @@ class SinglyLinkedList:
 
 
 items = SinglyLinkedList()
-assert items.validate()                # Rỗng
+assert items.validate()                # Empty
 
 items.append("A")
-assert items.head is items.tail        # Một nút
+assert items.head is items.tail        # Single node
 assert items.validate()
 
 items.append("B")
@@ -336,54 +336,54 @@ assert items.pop_back() == "B"
 assert items.pop_front() == "A"
 assert items.head is None and items.tail is None
 assert items.size == 0
-assert items.validate()                # Trở lại trạng thái rỗng
+assert items.validate()                # Back to empty state
 ```
 
-Trong code trên, `append`/`prepend`/`pop_front` cập nhật số lượng con trỏ cố định, nên phần thao tác liên kết là `O(1)`. `pop_back` cần quét đến nút áp cuối nên là `O(n)` khi có nhiều nút; `to_list` và `validate` đều `O(n)`. Hàm `validate` là công cụ kiểm tra khi phát triển; nếu gọi sau **mọi** lần `append`, tổng thời gian một chuỗi thêm có thể thành `O(n^2)` vì mỗi lần đều phải duyệt để xác minh.
+In the code above, `append`/`prepend`/`pop_front` update a fixed number of pointers, so the link-manipulation part is `O(1)`. `pop_back` needs to scan to the second-to-last node, so it is `O(n)` when there are multiple nodes; `to_list` and `validate` are both `O(n)`. `validate` is a development-time check tool; if called after **every** `append`, the total time for a sequence of insertions could become `O(n^2)` because each call must traverse to verify.
 
-**Về đóng gói:** đoạn minh họa để `head`, `tail`, `next` có thể truy cập trực tiếp để quan sát. Với API thực tế, nên hạn chế việc bên ngoài tự sửa liên kết; mọi sửa đổi phải đi qua các phương thức duy trì bất biến.
+**On encapsulation:** the example exposes `head`, `tail`, and `next` for direct observation. In a real API, external code should be restricted from modifying links directly; all modifications must go through methods that preserve invariants.
 
-## 6. Chứng minh tính đúng đắn bằng bất biến
+## 6. Proving Correctness Using Invariants
 
-Có thể chứng minh cấu trúc luôn hợp lệ bằng **quy nạp theo số thao tác**.
+The structure can be proven always valid by **induction on the number of operations**.
 
-**Cơ sở:** khi khởi tạo, `head = tail = None` và `size = 0`; mọi bất biến của danh sách rỗng đều đúng.
+**Base case:** upon initialization, `head = tail = None` and `size = 0`; all empty-list invariants hold.
 
-**Bước quy nạp:** giả sử danh sách hợp lệ trước thao tác.
+**Inductive step:** assume the list is valid prior to the operation.
 
-1. **`append` khi rỗng:** nút mới có `next = null`; gán cả `head` và `tail` tới nút ấy và tăng `size` lên một. Trạng thái một nút hợp lệ.
-2. **`append` khi không rỗng:** `tail` cũ là nút cuối và `tail.next = null`. Gắn `tail.next = newNode`, cập nhật `tail` tới nút mới có `next = null`, tăng số nút một. Chuỗi từ `head` giờ có đúng một nút thêm ở cuối.
-3. **`prepend`:** nút mới trỏ tới `head` cũ; sau khi thay `head`, mọi nút cũ vẫn truy cập được. Nếu trước đó rỗng, đặt `tail` tới nút mới; nếu không rỗng, `tail` cũ vẫn là cuối.
-4. **`pop_front`:** dịch `head` tới nút kế tiếp; số nút giảm một. Nếu hết nút, đặt `tail = null`; nếu còn nút, `tail` cũ vẫn nằm trên chuỗi.
-5. **`pop_back`:** với một nút, đặt cả hai con trỏ rỗng; với nhiều nút, tìm nút áp cuối, đặt `previous.next = null` và `tail = previous`.
+1. **`append` when empty:** the new node has `next = null`; both `head` and `tail` are set to that node and `size` is incremented by one. Valid single-node state.
+2. **`append` when non-empty:** the old `tail` is the last node and `tail.next = null`. Setting `tail.next = newNode`, updating `tail` to the new node with `next = null`, and incrementing count by one yields a chain from `head` with one added node at the end.
+3. **`prepend`:** the new node points to the old `head`; after updating `head`, all old nodes remain reachable. If previously empty, `tail` is set to the new node; if non-empty, the old `tail` remains the end.
+4. **`pop_front`:** advances `head` to the next node; count decreases by one. If no nodes remain, `tail = null`; if nodes remain, the old `tail` stays on the chain.
+5. **`pop_back`:** with one node, sets both pointers to null; with multiple nodes, finds the second-to-last node, sets `previous.next = null`, and `tail = previous`.
 
-Mỗi trường hợp giữ nguyên bộ bất biến, vì vậy theo quy nạp, sau **mọi chuỗi thao tác hợp lệ**, danh sách không rơi vào trạng thái nửa rỗng hoặc mất nút.
+Each case preserves the set of invariants; therefore by induction, after **any valid sequence of operations**, the list never enters a half-empty state or loses nodes.
 
-Giải thích này giả định các phương thức thao tác đơn luồng hoặc được đồng bộ, và mỗi bước cấp phát thành công hoặc báo lỗi trước khi làm thay đổi cấu trúc. Nếu đa luồng hoặc có ngoại lệ ở giữa nhiều bước cập nhật, cần thêm quy tắc đồng bộ và bảo đảm khôi phục trạng thái.
+This explanation assumes operations are single-threaded or synchronized, and each allocation succeeds or raises an error before mutating the structure. If multi-threaded or if exceptions occur mid-update across multiple steps, synchronization rules and state recovery guarantees must be added.
 
-## 7. So sánh lưu một đầu và lưu cả hai đầu
+## 7. Comparing Storing One End vs. Both Ends
 
-| Thao tác | Chỉ lưu `head` | Lưu `head` + `tail` | Ghi chú |
+| Operation | Storing `head` only | Storing `head` + `tail` | Notes |
 | --- | --- | --- | --- |
-| Kiểm tra rỗng | `O(1)` | `O(1)` | `head == null` |
-| Xem nút đầu | `O(1)` | `O(1)` | Chỉ hợp lệ khi không rỗng |
-| Xem nút cuối | `O(n)` nếu phải tìm | `O(1)` | `tail` là chỉ mục tới cuối |
-| Thêm đầu | `O(1)` | `O(1)` | Cập nhật `tail` nếu trước đó rỗng |
-| Thêm cuối | `O(n)` khi phải duyệt | `O(1)` | Điều kiện: `tail` chính xác |
-| Xóa đầu | `O(1)` | `O(1)` | Cập nhật `tail = null` khi xóa nút cuối |
-| Xóa cuối | `O(n)` | `O(n)` | Danh sách đơn thiếu liên kết ngược tới nút áp cuối |
-| Tìm theo giá trị | `O(n)` | `O(n)` | `tail` không thay thế bảng băm/chỉ mục tìm kiếm |
-| Bộ nhớ metadata | `O(1)` | `O(1)` | Thêm một tham chiếu `tail`; `n` nút vẫn tốn `O(n)` |
+| Check empty | `O(1)` | `O(1)` | `head == null` |
+| Peek first node | `O(1)` | `O(1)` | Valid only when non-empty |
+| Peek last node | `O(n)` if searching needed | `O(1)` | `tail` is an index to the end |
+| Insert at front | `O(1)` | `O(1)` | Update `tail` if previously empty |
+| Insert at back | `O(n)` when traversal needed | `O(1)` | Condition: `tail` is accurate |
+| Remove from front | `O(1)` | `O(1)` | Set `tail = null` when removing last node |
+| Remove from back | `O(n)` | `O(n)` | Singly linked list lacks backward link to penultimate node |
+| Search by value | `O(n)` | `O(n)` | `tail` does not replace a hash table/search index |
+| Metadata memory | `O(1)` | `O(1)` | Adds one `tail` reference; `n` nodes still cost `O(n)` |
 
-Lưu `tail` đặc biệt hữu ích khi cấu trúc được dùng làm **queue**: thêm cuối (*enqueue*) và lấy đầu (*dequeue*) đều `O(1)` trong mô hình liên kết đơn có cấp phát nút hằng số. Ngược lại, **stack** chỉ thêm và lấy ở đầu (LIFO) thường không cần `tail`; chỉ `head` đã đủ để `push/pop` trong `O(1)`.
+Storing `tail` is especially useful when the structure is used as a **queue**: appending at the back (*enqueue*) and removing from the front (*dequeue*) are both `O(1)` in a singly linked model with constant-time node allocation. Conversely, a **stack** that only pushes and pops at the front (LIFO) typically does not need `tail`; `head` alone suffices for `O(1)` `push/pop`.
 
-## 8. Danh sách liên kết đôi, danh sách vòng và sentinel
+## 8. Doubly Linked Lists, Circular Lists, and Sentinels
 
-Không có một biểu diễn “rỗng” duy nhất áp dụng cho mọi biến thể. Khi đổi mô hình, cần **định nghĩa lại bất biến** tương ứng.
+There is no single "empty" representation applicable to every variant. When changing the model, you must **redefine the invariants** accordingly.
 
-### 8.1. Danh sách liên kết đôi (*doubly linked list*)
+### 8.1. Doubly Linked List
 
-Mỗi nút có cả `prev` và `next`:
+Each node has both `prev` and `next`:
 
 ```text
 null ← [A] ⇄ [B] ⇄ [C] → null
@@ -391,24 +391,24 @@ null ← [A] ⇄ [B] ⇄ [C] → null
         head          tail
 ```
 
-Bất biến của danh sách đôi tuyến tính không sentinel:
+Invariants of a linear doubly linked list without sentinels:
 
-- Rỗng: `head = tail = null`, `size = 0`.
-- Một nút: `head is tail`, đồng thời `head.prev = null` và `tail.next = null`.
-- Không rỗng: `head.prev = null`, `tail.next = null`.
-- Với mọi cặp nút kề `u, v`, nếu `u.next is v` thì `v.prev is u`, và ngược lại.
+- Empty: `head = tail = null`, `size = 0`.
+- Single node: `head is tail`, with `head.prev = null` and `tail.next = null`.
+- Non-empty: `head.prev = null`, `tail.next = null`.
+- For every adjacent pair of nodes `u, v`, if `u.next is v` then `v.prev is u`, and vice versa.
 
-Nhờ `tail.prev`, có thể xóa cuối trong **`O(1)`**:
+Thanks to `tail.prev`, removing from the back can be done in **`O(1)`**:
 
 ```text
 if tail == null:
-    báo lỗi danh sách rỗng
+    report empty list error
 
 oldTail = tail
 tail = oldTail.prev
 
 if tail == null:
-    head = null               # Vừa xóa nút duy nhất
+    head = null               # Just removed the only node
 else:
     tail.next = null
 
@@ -417,11 +417,11 @@ oldTail.next = null
 size = size - 1
 ```
 
-Đổi lại, mỗi nút cần thêm tham chiếu `prev`, và các thao tác chèn/xóa giữa danh sách phải cập nhật **cả hai hướng**. Trong cách đếm độ phức tạp, đây vẫn là `O(n)` bộ nhớ cho `n` nút, nhưng hằng số bộ nhớ lớn hơn danh sách đơn.
+In return, each node needs an additional `prev` reference, and mid-list insertions/deletions must update **both directions**. In complexity terms, this is still `O(n)` memory for `n` nodes, though with a larger memory constant than a singly linked list.
 
-### 8.2. Danh sách vòng (*circular linked list*)
+### 8.2. Circular Linked List
 
-Trong một **danh sách vòng đơn không sentinel**, nút cuối trỏ ngược về đầu:
+In a **circular singly linked list without sentinels**, the last node points back to the first:
 
 ```text
 head → [A] → [B] → [C]
@@ -430,102 +430,102 @@ head → [A] → [B] → [C]
                      tail
 ```
 
-Nếu không có nút, ta vẫn có thể quy ước `head = tail = null`. Nhưng **khi không rỗng**, bất biến phải là `tail.next is head`, **không phải** `tail.next == null`. Với một nút, `head is tail` và `head.next is head`.
+If there are no nodes, we can still adopt the convention `head = tail = null`. However, **when non-empty**, the invariant must be `tail.next is head`, **not** `tail.next == null`. With a single node, `head is tail` and `head.next is head`.
 
-Vì duyệt theo `next` không bao giờ gặp `null`, vòng lặp duyệt phải dừng khi trở lại `head` hoặc khi đã đếm đủ `size` nút. Dùng vòng `while current != null` của danh sách tuyến tính ở đây sẽ lặp vô hạn nếu danh sách hợp lệ nhưng có vòng.
+Because following `next` never encounters `null`, traversal loops must stop upon returning to `head` or after counting `size` nodes. Using a linear list's `while current != null` loop here will loop infinitely on a valid circular list.
 
-### 8.3. Nút lính canh (*sentinel/dummy node*)
+### 8.3. Sentinel / Dummy Node
 
-Một số cài đặt giữ **một nút giả ở đầu** dù danh sách rỗng. Với mô hình danh sách đơn dùng sentinel đầu và con trỏ cuối:
+Some implementations keep **a dummy node at the front** even when the list is empty. In a singly linked list model using a head sentinel and a tail pointer:
 
 ```text
-Rỗng:
+Empty:
 head ──► [SENTINEL | next=null]
 tail ───────────────────┘  (tail is head)
 size = 0
 ```
 
-Ở đây `head` không bao giờ là `null`. Bất biến rỗng **trở thành** `head.next == null`, `tail is head` và `size == 0`. Khi có phần tử, `head` vẫn trỏ sentinel, `head.next` trỏ **nút dữ liệu đầu tiên**, còn `tail` trỏ nút dữ liệu cuối cùng.
+Here `head` is never `null`. The empty invariant **becomes** `head.next == null`, `tail is head`, and `size == 0`. When elements exist, `head` still points to the sentinel, `head.next` points to the **first data node**, and `tail` points to the last data node.
 
-Một mô hình danh sách đôi khác dùng **hai sentinel đầu và cuối**, sao cho khi rỗng, `head.next is tail` và `tail.prev is head`. Các sentinel giúp giảm nhánh xử lý biên trong một số phép chèn/xóa, nhưng không thể áp trực tiếp quy tắc `head == null` hay `head is tail` của mô hình không sentinel.
+Another doubly linked list design uses **two sentinels (head and tail)**, such that when empty, `head.next is tail` and `tail.prev is head`. Sentinels reduce boundary branches in certain insertions/deletions, but you cannot directly apply the `head == null` or `head is tail` rules of a sentinel-free model.
 
-**Trước khi viết code, hãy chọn một mô hình và giữ nhất quán.** Pha trộn bất biến danh sách có sentinel với thuật toán viết cho danh sách không sentinel sẽ tạo lỗi ngay ở trường hợp rỗng.
+**Before writing code, choose one model and stay consistent.** Mixing sentinel-list invariants with algorithms written for sentinel-free lists immediately causes bugs in the empty case.
 
-## 9. Lỗi phổ biến và cách nhận diện
+## 9. Common Bugs and How to Spot Them
 
-### 9.1. Quên cập nhật `tail` sau khi xóa nút duy nhất
+### 9.1. Forgetting to Update `tail` After Removing the Only Node
 
 ```text
-Trước: head ─► [A | null] ◄─ tail, size=1
-Sai:   head = null; size=0; tail vẫn trỏ A
-Đúng:  head = null; tail = null; size=0
+Before: head ─► [A | null] ◄─ tail, size=1
+Wrong:  head = null; size=0; tail still points to A
+Right:  head = null; tail = null; size=0
 ```
 
-Nếu lần thêm sau chỉ kiểm tra `tail != null` rồi nối `tail.next = B`, `B` sẽ không thể đi tới được từ `head`. Trong hệ quản lý bộ nhớ thủ công, nếu `A` đã được giải phóng thì `tail` có thể trở thành con trỏ treo (*dangling pointer*).
+If a subsequent insertion only checks `tail != null` and links `tail.next = B`, `B` will be unreachable from `head`. In manual memory management systems, if `A` has been freed, `tail` can become a *dangling pointer*.
 
-### 9.2. Đổi `tail` quá sớm khi thêm cuối
+### 9.2. Updating `tail` Too Early When Appending
 
 ```text
-Sai:
+Wrong:
     tail = newNode
-    tail.next = newNode  # Tự vòng, không nối từ cuối cũ
+    tail.next = newNode  # Self-loop, not linked from old tail
 
-Đúng:
+Right:
     oldTail.next = newNode
     tail = newNode
 ```
 
-Trong nhánh danh sách rỗng, phải gán đồng thời ý nghĩa đầu và cuối cho nút mới. Trong nhánh không rỗng, không được làm mất tham chiếu tới cuối cũ trước khi nối.
+In the empty-list branch, both head and tail roles must be assigned to the new node. In the non-empty branch, the reference to the old tail must not be lost before linking.
 
-### 9.3. Xóa cuối nhưng giữ `tail` trỏ nút đã bị tách
+### 9.3. Removing the Last Element While Keeping `tail` Pointing to the Detached Node
 
-Nếu xóa phần tử cuối bằng cách gán `previous.next = null` nhưng không cập nhật `tail = previous`, từ `head` không còn đi tới được `tail`. Kiểm tra `tail.next == null` **không đủ** để phát hiện lỗi này; phải duyệt từ `head` và xác nhận nút cuối gặp được chính là `tail`.
+If you delete the last element by setting `previous.next = null` without updating `tail = previous`, `tail` is no longer reachable from `head`. Checking `tail.next == null` is **not sufficient** to catch this bug; you must traverse from `head` and verify that the last node encountered is `tail`.
 
-### 9.4. Nhầm hai phép so sánh
+### 9.4. Confusing Two Types of Comparison
 
-- `head is tail` hoặc so sánh **danh tính nút/con trỏ**: có thể dùng để biết danh sách đang có đúng một nút trong mô hình không sentinel, không vòng.
-- `head.value == tail.value`: chỉ so sánh **giá trị dữ liệu**, không nói lên số nút. Hai nút khác nhau có thể cùng chứa một giá trị.
+- `head is tail` or comparing **node/pointer identity**: can be used to tell whether a sentinel-free, non-circular list has exactly one node.
+- `head.value == tail.value`: only compares **data values**, saying nothing about the node count. Two distinct nodes can hold the same value.
 
-Chẳng hạn danh sách `[5] → [5]` có `head.value == tail.value` nhưng `head` và `tail` là hai nút khác nhau.
+For instance, the list `[5] → [5]` has `head.value == tail.value`, yet `head` and `tail` are two different nodes.
 
-### 9.5. Dùng liên kết của nút đã được xóa
+### 9.5. Using Links of a Removed Node
 
-Sau khi tách nút khỏi danh sách, các tham chiếu ngoài cấu trúc có thể vẫn giữ nút đó. Với ngôn ngữ có garbage collector, nút chưa nhất thiết được thu hồi nếu còn tham chiếu khác; với C/C++, truy cập con trỏ tới vùng nhớ đã `free/delete` có thể gây *use-after-free*. Quy tắc giải phóng phải phù hợp quyền sở hữu và vòng đời, không chỉ dựa vào việc `size` đã giảm.
+After detaching a node from the list, external references may still hold that node. In garbage-collected languages, the node is not necessarily reclaimed while other references remain; in C/C++, accessing a pointer to `free/delete`d memory can cause *use-after-free*. Deallocation rules must match ownership and lifetime, rather than relying solely on `size` having decreased.
 
-### 9.6. Cập nhật ở giữa thao tác trong môi trường đa luồng
+### 9.6. Mid-Operation Updates in Multi-Threaded Environments
 
-Ví dụ, `append` trên danh sách không rỗng cần hai bước `oldTail.next = newNode` và `tail = newNode`. Nếu luồng khác quan sát danh sách ở giữa hai bước mà không có đồng bộ, nó có thể thấy trạng thái tạm thời không thỏa bất biến. Danh sách đơn giản ở bài này **không an toàn đa luồng** nếu nhiều luồng đọc/ghi đồng thời; cần khóa hoặc thuật toán đồng thời được chứng minh riêng.
+For example, `append` on a non-empty list requires two steps: `oldTail.next = newNode` and `tail = newNode`. If another thread observes the list between those two steps without synchronization, it may see a transient state violating invariants. The simple list in this lesson is **not thread-safe** if multiple threads read/write concurrently; locks or dedicated verified concurrent algorithms are required.
 
-## 10. Kiểm tra và đánh giá bộ nhớ
+## 10. Verification and Memory Evaluation
 
-Một hàm xác minh bất biến có thể dùng trong giai đoạn phát triển:
+An invariant verification function for use during development:
 
-1. Nếu `size == 0`, xác minh cả `head` và `tail` bằng `null`.
-2. Nếu `size > 0`, xác minh hai con trỏ khác `null` và `tail.next == null`.
-3. Duyệt từ `head`, đếm số nút, bảo đảm số nút duyệt không vượt `size` (để phát hiện vòng hoặc lệch đếm sớm).
-4. Đảm bảo cuối quá trình đã gặp **đúng `size` nút** và nút cuối đúng là `tail`.
-5. Nếu `size == 1`, xác minh `head is tail`; nếu `size >= 2`, xác minh chúng khác nhau.
+1. If `size == 0`, verify both `head` and `tail` equal `null`.
+2. If `size > 0`, verify both pointers are non-`null` and `tail.next == null`.
+3. Traverse from `head`, counting nodes, ensuring the visited count does not exceed `size` (to detect cycles or count mismatches early).
+4. Ensure the traversal meets **exactly `size` nodes** and the final node is `tail`.
+5. If `size == 1`, verify `head is tail`; if `size >= 2`, verify they are distinct.
 
-Chi phí kiểm tra đầy đủ là **`O(n)` thời gian, `O(1)` bộ nhớ phụ** nếu chỉ dùng biến đếm và con trỏ duyệt. Không đưa nó vào đường chạy nóng nếu muốn giữ `append` có chi phí `O(1)`.
+The cost of a full check is **`O(n)` time, `O(1)` auxiliary memory** if using only a counter and a traversal pointer. Do not put it on the hot path if you want to keep `append` at `O(1)`.
 
-### 10.1. Chi phí bộ nhớ của `head` và `tail`
+### 10.1. Memory Cost of `head` and `tail`
 
-Giả sử mỗi nút chứa giá trị và một tham chiếu `next`; danh sách thêm hai tham chiếu `head` và `tail`, một số đếm `size`. Với `n` nút:
+Assume each node holds a value and a `next` reference; the list adds two references `head` and `tail`, and a `size` counter. For `n` nodes:
 
-- Metadata của đối tượng danh sách: **`O(1)`**.
-- Tổng vùng lưu các nút và tham chiếu: **`O(n)`**.
-- Thêm `tail` chỉ làm tăng hằng số của metadata, không đổi độ phức tạp tổng.
+- List object metadata: **`O(1)`**.
+- Total space storing nodes and references: **`O(n)`**.
+- Adding `tail` only increases the metadata constant, without changing overall asymptotic complexity.
 
-Trong ngôn ngữ có GC như Python, khi `head` được đặt thành `None` và không còn tham chiếu mạnh nào đến các nút, chúng có thể trở thành đối tượng đủ điều kiện thu hồi. Trong C/C++ cấp phát thủ công, đặt `head = tail = nullptr` **không tự `delete` các nút**: nếu làm mất đường đến chúng trước khi giải phóng, có thể gây rò rỉ. Khi `clear` trên danh sách sở hữu các nút native, phải duyệt và giải phóng từng nút hoặc dùng cơ chế sở hữu/RAII phù hợp; công việc giải phóng có thể cần **`O(n)`**.
+In GC languages like Python, when `head` is set to `None` and no strong references to the nodes remain, they become eligible for collection. In manually allocated C/C++, setting `head = tail = nullptr` **does not automatically `delete` the nodes**: losing the path to them before freeing can cause memory leaks. When calling `clear` on a list owning native nodes, you must traverse and free each node or use appropriate ownership/RAII mechanisms; the cleanup work may take **`O(n)`**.
 
-Ngay cả ở runtime có GC, gán hai con trỏ `None` là `O(1)` về số lần cập nhật tham chiếu của cấu trúc, nhưng **không nên suy ra tổng chi phí thu hồi tài nguyên luôn `O(1)`**; công việc giải phóng đối tượng có thể xảy ra ngay hoặc về sau tùy runtime.
+Even in GC runtimes, setting two pointers to `None` is `O(1)` in terms of structure reference updates, but **you should not conclude that the total cost of resource reclamation is always `O(1)`**; object reclamation work may happen immediately or later depending on the runtime.
 
-## 11. Ứng dụng: queue, stack và hàng chờ tác vụ
+## 11. Applications: Queues, Stacks, and Task Queues
 
-Giả sử một nền tảng học tập dùng queue liên kết đơn để xử lý yêu cầu chấm bài theo thứ tự đến:
+Suppose a learning platform uses a singly linked queue to process grading requests in arrival order:
 
 ```text
-Ban đầu:
+Initially:
 head = tail = null
 
 enqueue(job-A):
@@ -545,45 +545,45 @@ dequeue():
 head = tail = null
 ```
 
-Ở đây `enqueue` nối sau `tail` và `dequeue` lấy `head`. Hai thao tác đều **`O(1)`** với danh sách đơn lưu đủ `head` và `tail`. Trường hợp hàng chờ chuyển từ một công việc về rỗng là điều kiện biên quan trọng nhất của `dequeue`.
+Here `enqueue` appends after `tail` and `dequeue` removes from `head`. Both operations are **`O(1)`** with a singly linked list storing both `head` and `tail`. The transition from one task down to empty is the most critical boundary condition of `dequeue`.
 
-Trong stack, quy tắc là vào sau ra trước: `push` thêm ở **đầu** và `pop` lấy ở **đầu**. Không cần `tail` cho hai thao tác chính; nếu vẫn duy trì `tail`, phải cập nhật nó ở trạng thái rỗng/một nút theo cùng bất biến.
+In a stack, the rule is last-in, first-out: `push` inserts at the **head** and `pop` removes from the **head**. `tail` is not needed for these two primary operations; if `tail` is still maintained, it must be updated in the empty/single-node states according to the same invariants.
 
-Khi hệ thống cần tra công việc nhanh theo ID, danh sách liên kết chỉ tìm tuyến tính `O(n)`. Có thể kết hợp thêm **bảng băm** `id → node`, nhưng lúc đó thao tác xóa phải cập nhật cả bảng băm lẫn danh sách. Đây là một bất biến phụ khác, không giải quyết được chỉ bằng việc có `head` và `tail`.
+When a system needs fast task lookup by ID, a linked list only offers `O(n)` linear search. You can combine it with a **hash map** `id → node`, though then deletions must update both the hash map and the list. That is another secondary invariant, not solved merely by having `head` and `tail`.
 
-## 12. Bài tập tự luyện có gợi ý
+## 12. Practice Exercises with Hints
 
-**Bài 1.** Danh sách ban đầu rỗng. Lần lượt `append(10)`, `append(20)`, `prepend(5)`, `pop_front()`, `pop_front()`, `pop_front()`. Sau mỗi bước hãy ghi `head`, `tail` và `size`.
+**Exercise 1.** A list is initially empty. Perform `append(10)`, `append(20)`, `prepend(5)`, `pop_front()`, `pop_front()`, `pop_front()` in sequence. After each step, write down `head`, `tail`, and `size`.
 
-*Gợi ý:* `[] → [10] → [10,20] → [5,10,20] → [10,20] → [20] → []`. Khi chỉ còn `[20]`, `head is tail`; sau lần xóa cuối, cả hai bằng `null`.
+*Hint:* `[] → [10] → [10,20] → [5,10,20] → [10,20] → [20] → []`. When only `[20]` remains, `head is tail`; after the last removal, both are `null`.
 
-**Bài 2.** Vì sao đoạn mã `tail = node; tail.next = node` không phải là cách nối nút mới vào cuối một danh sách đang có phần tử?
+**Exercise 2.** Why is `tail = node; tail.next = node` not a valid way to append a new node to a non-empty list?
 
-*Gợi ý:* Nó không cập nhật `next` của **nút cuối cũ** và còn tạo tự vòng trên nút mới. Phải nối từ cuối cũ trước, sau đó cập nhật `tail`.
+*Hint:* It fails to update `next` of the **old last node** and also creates a self-loop on the new node. You must link from the old tail first, then update `tail`.
 
-**Bài 3.** Có `head` và `tail` trên danh sách liên kết đơn thì `pop_back` có chắc chắn `O(1)` không?
+**Exercise 3.** If a singly linked list has both `head` and `tail`, is `pop_back` guaranteed to be `O(1)`?
 
-*Gợi ý:* Không. Muốn thay `tail`, phải biết nút áp cuối. Danh sách đơn không lưu `prev`, nên thường cần đi từ `head`, mất `O(n)`.
+*Hint:* No. To update `tail`, you need the second-to-last node. A singly linked list does not store `prev`, so you usually have to walk from `head`, taking `O(n)`.
 
-**Bài 4.** Một queue vừa lấy phần tử duy nhất ra: `head = null`, `size = 0` nhưng `tail` vẫn trỏ nút cũ. Chỉ ra các bất biến bị phá và một lỗi có thể xảy ra ở lần `enqueue` tiếp theo.
+**Exercise 4.** A queue just removed its only element: `head = null`, `size = 0`, yet `tail` still points to the old node. Identify the broken invariants and a bug that could occur on the next `enqueue`.
 
-*Gợi ý:* Bất biến rỗng và tính truy cập được của `tail` đều sai. Nếu code nối theo `tail.next`, nút mới có thể không truy cập từ `head`, hoặc truy cập con trỏ treo nếu nút cũ đã bị giải phóng.
+*Hint:* Both the empty invariant and `tail` reachability are broken. If the code links via `tail.next`, the new node becomes unreachable from `head`, or accesses a dangling pointer if the old node was freed.
 
-**Bài 5.** So sánh điều kiện rỗng của (a) danh sách đơn không sentinel, (b) danh sách đơn có sentinel đầu và `tail=head` khi rỗng, (c) danh sách vòng đơn không sentinel.
+**Exercise 5.** Compare the empty conditions of (a) a sentinel-free singly linked list, (b) a singly linked list with a head sentinel and `tail=head` when empty, and (c) a sentinel-free circular singly linked list.
 
-*Gợi ý:* (a) `head=tail=null`; (b) `head` trỏ sentinel, `head.next=null`, `tail=head`; (c) có thể `head=tail=null` khi rỗng, nhưng khi có nút thì `tail.next=head`.
+*Hint:* (a) `head=tail=null`; (b) `head` points to the sentinel, `head.next=null`, `tail=head`; (c) can be `head=tail=null` when empty, but when non-empty `tail.next=head`.
 
-**Bài 6.** Viết một hàm `validate()` cho danh sách đơn dùng `head, tail, size`. Vì sao hàm cần xác nhận **nút cuối duyệt được chính là `tail`**, thay vì chỉ kiểm tra `tail.next == null`?
+**Exercise 6.** Write a `validate()` method for a singly linked list using `head, tail, size`. Why must the method verify that **the last node reached by traversal is `tail`**, rather than just checking `tail.next == null`?
 
-*Gợi ý:* Một `tail` sai vẫn có thể là nút độc lập với `next == null`. Duyệt từ `head` giúp phát hiện `tail` không thuộc chuỗi, phát hiện mất nút và chênh lệch `size`.
+*Hint:* A wrong `tail` could still be an isolated node with `next == null`. Traversing from `head` detects a `tail` not on the chain, lost nodes, and `size` mismatches.
 
-## 13. Ghi nhớ trọng tâm
+## 13. Key Takeaways
 
-- Với **danh sách đơn không vòng, không sentinel**, trạng thái rỗng có `head = tail = null` và `size = 0`; trạng thái một nút có `head is tail` và `tail.next = null`.
-- `head` là **đầu đường duyệt**; `tail` là **chỉ mục đến nút cuối**. Khi không rỗng, nút cuối truy cập được từ `head` phải chính là `tail`.
-- **`append`** nối từ `tail` cũ rồi mới cập nhật `tail`; khi rỗng, gán cả `head` và `tail` tới nút mới.
-- **`pop_front`** phải đưa `tail` về `null` nếu nút đầu bị xóa là nút cuối.
-- Lưu `tail` giúp thêm cuối trong **`O(1)`**, nhưng **không giúp xóa cuối trong `O(1)`** ở danh sách đơn; danh sách đôi có `prev` mới làm được điều đó.
-- **Sentinel và danh sách vòng có bất biến rỗng và kết thúc khác**; luôn xác định biến thể trước khi áp dụng điều kiện `null`.
+- For a **non-circular, sentinel-free singly linked list**, the empty state has `head = tail = null` and `size = 0`; the single-node state has `head is tail` and `tail.next = null`.
+- `head` is the **start of the traversal path**; `tail` is an **index to the last node**. When non-empty, the last node reachable from `head` must be `tail`.
+- **`append`** links from the old `tail` before updating `tail`; when empty, sets both `head` and `tail` to the new node.
+- **`pop_front`** must reset `tail` to `null` if the removed front node was the last node.
+- Storing `tail` enables **`O(1)`** appending, but **does not enable `O(1)` tail removal** in a singly linked list; a doubly linked list with `prev` is needed for that.
+- **Sentinels and circular lists have different empty and termination invariants**; always determine the variant before applying `null` conditions.
 
-Khi viết bất kỳ thao tác nào trên danh sách liên kết, hãy thử ba trường hợp **rỗng**, **một nút** và **nhiều nút**, rồi kiểm tra `head`, `tail`, đường liên kết từ đầu đến cuối và `size` cùng lúc. Đây là cách thiết kế bất biến đơn giản nhưng hiệu quả để giữ danh sách đúng, tránh mất nút và làm rõ chi phí của từng thao tác.
+Whenever writing any linked list operation, test the three cases—**empty**, **single-node**, and **multi-node**—and check `head`, `tail`, the link chain from start to end, and `size` simultaneously. This is a simple yet effective invariant-based approach to keep lists correct, avoid losing nodes, and clarify the cost of each operation.

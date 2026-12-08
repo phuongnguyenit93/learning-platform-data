@@ -1,57 +1,57 @@
-# Thiết kế health endpoint và chiến lược rollback bản Java
+# Designing Health Endpoints and Java Rollback Strategies
 
-> **Chương:** Triển khai và tối ưu ứng dụng Java  
-> **Phạm vi:** Ứng dụng Java/Spring Boot triển khai trên Alibaba Cloud qua ECS và Application Load Balancer (ALB), hoặc container trên Container Service for Kubernetes (ACK). Ví dụ dùng dịch vụ giả định `orders-api`; thông số phải được kiểm thử với tải, thời gian khởi động và kiến trúc thực tế.
+> **Chapter:** Java Deployment and Optimization  
+> **Scope:** Java/Spring Boot applications deployed on Alibaba Cloud via ECS and Application Load Balancer (ALB), or containerized on Container Service for Kubernetes (ACK). Examples use the hypothetical `orders-api` service; parameters must be tested against real load, startup times, and architecture.
 
-Một bản Java có thể khởi động thành công nhưng vẫn chưa nhận được kết nối, chưa nạp xong dữ liệu hoặc chưa sẵn sàng phục vụ giao dịch. Ngược lại, một bản mới có thể vượt qua health check nhưng làm tăng tỷ lệ lỗi nghiệp vụ sau khi nhận lưu lượng. Vì vậy, thiết kế **health endpoint** phải đi cùng một **chiến lược phát hành, giám sát và quay lại phiên bản ổn định (rollback)**. Trong phạm vi Alibaba Cloud, ba lớp cần phối hợp là ứng dụng Spring Boot, bộ điều phối/nhóm máy chủ và bộ cân bằng tải.
+A Java release can start up successfully yet still fail to accept connections, finish loading data, or safely serve transactions. Conversely, a new release may pass health checks while elevating business error rates after receiving traffic. Therefore, **health endpoint design** must go hand in hand with a **release, monitoring, and rollback strategy**. Within Alibaba Cloud, the three layers that must coordinate are the Spring Boot application, the orchestrator/host group, and the load balancer.
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Real-World Scenario
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt `liveness`, `readiness`, `startup` và một phép kiểm tra nghiệp vụ; chọn đúng tín hiệu cho Kubernetes và load balancer.
-2. Cấu hình Spring Boot Actuator để phát HTTP status phù hợp, hạn chế lộ thông tin và vận hành được với graceful shutdown.
-3. Cấu hình rolling update trên ACK với các probe, giới hạn số replica không sẵn sàng, kiểm tra tiến độ và kết nối ALB.
-4. Xác định điều kiện dừng phát hành, thực hiện rollback ứng dụng và biết khi nào rollback riêng ứng dụng là chưa đủ.
-5. Viết runbook có bằng chứng từ metric, log, trạng thái backend và kiểm thử sau rollback.
+1. Distinguish `liveness`, `readiness`, `startup`, and synthetic business checks; select the right signal for Kubernetes and load balancers.
+2. Configure Spring Boot Actuator to return appropriate HTTP status codes, restrict information exposure, and cooperate with graceful shutdown.
+3. Configure ACK rolling updates with probes, unavailable replica bounds, progress checks, and ALB integration.
+4. Define rollout halt conditions, perform application rollbacks, and know when rolling back the application alone is insufficient.
+5. Write a runbook backed by evidence from metrics, logs, backend status, and post-rollback verification.
 
-**Bối cảnh ví dụ:** `orders-api` chạy Java 21 và Spring Boot, có 3 replica trong ACK, sử dụng cơ sở dữ liệu đặt trong VPC và nhận request qua ALB. Phiên bản `1.4.2` bổ sung API đặt hàng. Lúc triển khai, JVM cần thời gian khởi động và làm nóng cache; sau khi triển khai, lỗi truy vấn SQL có thể làm API trả HTTP 500 dù tiến trình còn sống. Hệ thống cần tránh gửi traffic vào Pod chưa sẵn sàng, đồng thời có cách đưa `1.4.1` trở lại nhanh chóng.
+**Example context:** `orders-api` runs Java 21 and Spring Boot with 3 replicas in ACK, uses a VPC-hosted database, and receives requests through ALB. Release `1.4.2` adds an order-placement API. During deployment, the JVM needs time to start and warm caches; after deployment, a SQL query bug could cause the API to return HTTP 500 even while the process remains alive. The system must prevent traffic from reaching unready Pods while providing a fast way to restore `1.4.1`.
 
-## 2. Hợp đồng health endpoint
+## 2. Health Endpoint Contract
 
-Không nên dùng một endpoint duy nhất để trả lời mọi câu hỏi về tình trạng hệ thống. Mỗi loại probe phục vụ một quyết định vận hành khác nhau:
+Do not use a single endpoint to answer every question about system health. Each probe serves a distinct operational decision:
 
-| Loại tín hiệu | Câu hỏi cần trả lời | Hành động khi thất bại | Có nên phụ thuộc DB/API bên ngoài? |
+| Signal Type | Question Answered | Action on Failure | Should It Depend on External DB/APIs? |
 | --- | --- | --- | --- |
-| **Liveness** | Tiến trình còn hoạt động đúng để tiếp tục chạy không? | Kubelet có thể khởi động lại container | **Không.** Sự cố DB chung không nên khiến mọi replica bị restart |
-| **Readiness** | Replica này đã đủ điều kiện nhận request mới chưa? | Loại replica khỏi danh sách đích sẵn sàng của Service | Chỉ khi phụ thuộc đó thực sự quyết định khả năng phục vụ của *replica này* |
-| **Startup** | Ứng dụng đã qua pha khởi động ban đầu chưa? | Chưa cho liveness/readiness hoạt động; quá ngưỡng thì restart | Không nên thực hiện kiểm tra nghiệp vụ nặng |
-| **Synthetic/business check** | Đặt hàng, đăng nhập hoặc luồng nghiệp vụ còn chạy đúng không? | Cảnh báo, chặn mở rộng rollout hoặc kích hoạt quy trình ứng phó | Có, theo luồng cần kiểm chứng; chạy ngoài đường đi của liveness |
+| **Liveness** | Is the process healthy enough to keep running? | Kubelet may restart the container | **No.** A shared DB outage should not restart all replicas |
+| **Readiness** | Is this replica eligible to receive new requests? | Removes the replica from Service ready endpoints | Only if that dependency strictly determines *this replica's* ability to serve |
+| **Startup** | Has the application completed initial startup? | Holds off liveness/readiness; restarts if threshold exceeded | Should not execute heavy business checks |
+| **Synthetic/business check** | Are ordering, login, or core flows working properly? | Alerts, halts rollout expansion, or triggers incident response | Yes, covering critical flows; runs outside the liveness path |
 
-Phân biệt hai tình huống sau:
+Distinguish these two scenarios:
 
-- **DB chung bị mất kết nối:** Nếu liveness gọi DB, tất cả Pod có thể đồng loạt bị restart nhưng việc restart không sửa được DB. Nếu readiness cũng đánh dấu toàn bộ Pod không sẵn sàng, Service có thể không còn backend phục vụ. Cần lựa chọn theo thiết kế dự phòng, khả năng xử lý lỗi và tính thiết yếu của DB.
-- **Một replica chưa nạp xong cấu hình cục bộ:** Readiness nên trả lỗi tạm thời để replica đó chưa nhận traffic, trong khi các replica cũ tiếp tục phục vụ. Khi hoàn tất, readiness chuyển sang thành công.
+- **Shared DB loses connectivity:** If liveness queries the DB, all Pods may restart simultaneously, which cannot fix the DB. If readiness also marks all Pods unready, the Service may lose all backends. Choose behavior based on failover design, error handling, and how critical the DB is to all endpoints.
+- **One replica has not finished loading local config:** Readiness should return a temporary failure so that replica stays out of traffic while old replicas continue serving. Once loading finishes, readiness flips to healthy.
 
-### Quy ước HTTP
+### HTTP Conventions
 
-Với probe kiểu HTTP, nên có đường dẫn ngắn, ổn định và chi phí thấp:
+For HTTP probes, keep paths short, stable, and low-cost:
 
-| Endpoint ví dụ | Kết quả khỏe | Kết quả không khỏe | Bên gọi chính |
+| Example Endpoint | Healthy Result | Unhealthy Result | Primary Caller |
 | --- | --- | --- | --- |
-| `GET /livez` | `200` và trạng thái `UP` | `503`, chẳng hạn trạng thái `DOWN` | Kubelet liveness/startup |
-| `GET /readyz` | `200` và trạng thái `UP` | `503`, chẳng hạn `OUT_OF_SERVICE` | Kubelet readiness, health check backend nếu phù hợp |
-| `GET /actuator/health` | Trạng thái tổng hợp theo policy riêng | Tùy từng HealthIndicator | Công cụ quản trị/quan sát được phân quyền |
+| `GET /livez` | `200` with status `UP` | `503`, e.g., status `DOWN` | Kubelet liveness/startup |
+| `GET /readyz` | `200` with status `UP` | `503`, e.g., `OUT_OF_SERVICE` | Kubelet readiness, backend health check if suitable |
+| `GET /actuator/health` | Aggregate status per custom policy | Varies by `HealthIndicator` | Authorized admin/observability tools |
 
-Cơ chế tiêu chuẩn của Spring Boot Actuator ánh xạ các trạng thái `DOWN` và `OUT_OF_SERVICE` thành HTTP 503; `UP` thành HTTP 200. Health endpoint **không** nên trả 200 cho mọi trường hợp và chỉ viết `"healthy": false` trong body, vì nhiều bộ kiểm tra quyết định dựa trên HTTP code.
+Standard Spring Boot Actuator maps `DOWN` and `OUT_OF_SERVICE` to HTTP 503, and `UP` to HTTP 200. Health endpoints must **not** return 200 in all cases with only `"healthy": false` in the body, because many checkers rely on HTTP status codes.
 
-Hợp đồng kỹ thuật nên được ghi rõ: đường dẫn, cổng, timeout, ngưỡng thất bại, ý nghĩa HTTP code, mức chi tiết dữ liệu, người được phép truy cập và trách nhiệm phản ứng. Một yêu cầu kiểm tra cần hoàn thành nhanh hơn timeout của probe. Tránh gọi query lớn, API đối tác hoặc công việc có side effect mỗi vài giây.
+The technical contract should be documented explicitly: path, port, timeout, failure threshold, HTTP status semantics, detail verbosity, authorized callers, and escalation ownership. A check request must complete faster than the probe timeout. Avoid running large queries, partner API calls, or side-effecting work every few seconds.
 
-## 3. Hiện thực Spring Boot Actuator
+## 3. Spring Boot Actuator Implementation
 
-### 3.1. Khai báo dependency và cấu hình
+### 3.1. Dependency and Configuration
 
-Ví dụ Maven dùng cơ chế quản lý version dependency của dự án Spring Boot:
+Maven example relying on the Spring Boot project's dependency management:
 
 ~~~xml
 <dependency>
@@ -60,7 +60,7 @@ Ví dụ Maven dùng cơ chế quản lý version dependency của dự án Spri
 </dependency>
 ~~~
 
-Trong `application.yml`:
+In `application.yml`:
 
 ~~~yaml
 server:
@@ -84,14 +84,14 @@ management:
         add-additional-paths: true
 ~~~
 
-Ý nghĩa các thuộc tính:
+Meaning of properties:
 
-- `management.endpoint.health.probes.enabled=true` cho phép sử dụng nhóm liveness/readiness một cách rõ ràng, kể cả khi kiểm thử ngoài môi trường Kubernetes. Spring Boot có thể tự bật các probe khi nhận diện môi trường Kubernetes.
-- `add-additional-paths=true` bổ sung `/livez` và `/readyz` ngay trên **cổng web chính**. Nếu dùng cổng quản trị riêng, việc kiểm tra trên cổng chính giúp phát hiện trường hợp cổng quản trị hoạt động nhưng HTTP server của ứng dụng không phục vụ được.
-- `show-details=never` giúp phản hồi probe không lộ danh sách thành phần hạ tầng. Khi cần chẩn đoán sâu, dùng công cụ quan sát có xác thực và phân quyền.
-- `server.shutdown=graceful` kết hợp thời hạn shutdown giúp ứng dụng có cơ hội hoàn tất các request đang chạy sau tín hiệu dừng. Thời hạn của Kubernetes/load balancer phải được cấu hình tương ứng.
+- `management.endpoint.health.probes.enabled=true` explicitly enables the liveness and readiness groups even when testing outside Kubernetes. Spring Boot can auto-enable probes when it detects a Kubernetes environment.
+- `add-additional-paths=true` exposes `/livez` and `/readyz` directly on the **main web port**. If a separate management port is configured, probing the main port catches cases where the management port responds while the application HTTP server cannot serve requests.
+- `show-details=never` prevents probe responses from leaking internal infrastructure components. For deeper diagnostics, use authenticated and authorized observability tools.
+- `server.shutdown=graceful` paired with a shutdown phase timeout lets the application finish in-flight requests upon receiving a stop signal. Kubernetes and load balancer timeouts must align accordingly.
 
-Ví dụ kết quả khi ứng dụng sẵn sàng:
+Example response when ready:
 
 ~~~http
 GET /readyz HTTP/1.1
@@ -103,7 +103,7 @@ Content-Type: application/vnd.spring-boot.actuator.v3+json
 {"status":"UP"}
 ~~~
 
-Khi Spring Boot báo trạng thái từ chối traffic, readiness có thể phản hồi:
+When Spring Boot reports refusing traffic, readiness may respond:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -111,16 +111,16 @@ HTTP/1.1 503 Service Unavailable
 {"status":"OUT_OF_SERVICE"}
 ~~~
 
-`ApplicationAvailability` trong Spring Boot quản lý liveness/readiness theo vòng đời ứng dụng. Trong lúc khởi động, trạng thái readiness chưa chấp nhận traffic; sau khi ứng dụng sẵn sàng, trạng thái chuyển sang `ACCEPTING_TRAFFIC`. Khi dừng có kiểm soát, ứng dụng chuyển sang từ chối traffic trước khi thoát. Không cần tự tạo endpoint chỉ trả HTTP 200 bằng một controller tĩnh.
+`ApplicationAvailability` in Spring Boot manages liveness/readiness across the application lifecycle. During startup, readiness refuses traffic; once ready, it transitions to `ACCEPTING_TRAFFIC`. During graceful shutdown, it shifts back to refusing traffic before exiting. There is no need to write a static controller returning HTTP 200.
 
-### 3.2. Chọn HealthIndicator cho readiness
+### 3.2. Selecting `HealthIndicator`s for Readiness
 
-Mặc định các nhóm probe liveness/readiness **không tự thêm toàn bộ kiểm tra DB, Redis hoặc API bên ngoài**. Đây là chủ đích để ngăn sự cố dùng chung lan rộng thành làn sóng restart hoặc loại toàn bộ Pod khỏi Service.
+By default, the liveness/readiness probe groups **do not include all DB, Redis, or external API checks**. This is intentional to prevent shared outages from cascading into restart storms or removing all Pods from a Service.
 
-Nếu có thành phần riêng biệt mà replica phải có để phục vụ, có thể thêm HealthIndicator vào readiness:
+If a specific component is strictly required for a replica to serve, you can add its `HealthIndicator` to readiness:
 
 ~~~yaml
-# Chỉ là ví dụ tùy chọn: cần đánh giá tác động trước khi áp dụng.
+# Optional example only: evaluate impact before applying.
 management:
   endpoint:
     health:
@@ -129,13 +129,13 @@ management:
           include: "readinessState,db"
 ~~~
 
-Cấu hình trên có thể khiến readiness thất bại khi DB bị lỗi. Với DB dùng chung cho mọi replica, quyết định này cần xét khả năng tiếp tục phục vụ có giới hạn, circuit breaker, fallback và hậu quả khi mọi Pod cùng bị `NotReady`. **Không thêm `db` vào liveness.**
+This configuration can cause readiness to fail when the DB errors. For a DB shared across all replicas, weigh degraded serving capabilities, circuit breakers, fallbacks, and the impact of all Pods turning `NotReady` simultaneously. **Never add `db` to liveness.**
 
-Với dịch vụ xử lý sự kiện hoặc queue consumer, HTTP server còn hoạt động chưa có nghĩa worker vẫn tiêu thụ thông điệp. Theo dõi thêm độ trễ hàng đợi, lượng thông điệp lỗi và tiến độ xử lý; chỉ biến thành health signal nếu xác định rõ hành động khôi phục hiệu quả. Tránh lấy metric nghiệp vụ biến động làm nguyên nhân restart vô hạn.
+For event-processing or queue-consumer services, an active HTTP server does not guarantee workers are still consuming messages. Track queue lag, error counts, and processing progress; promote them to health signals only when clear, effective recovery actions exist. Avoid turning fluctuating business metrics into infinite restart loops.
 
-### 3.3. Kiểm thử local
+### 3.3. Local Testing
 
-Khởi chạy ứng dụng và kiểm tra mã HTTP bằng lệnh sau:
+Start the application and verify HTTP codes with:
 
 ~~~bash
 curl -i http://localhost:8080/livez
@@ -144,13 +144,13 @@ curl -i http://localhost:8080/actuator/health/liveness
 curl -i http://localhost:8080/actuator/health/readiness
 ~~~
 
-Trong kiểm thử tích hợp, cần tạo các trạng thái **đang khởi động**, **đã sẵn sàng**, **đang dừng** và **mất một phụ thuộc được cấu hình trong readiness**. Xác minh cả mã HTTP, thời gian phản hồi và trạng thái router. Một endpoint trả 200 nhanh chưa thay thế được kiểm thử đặt hàng thật hoặc tải giả lập.
+In integration testing, exercise **starting**, **ready**, **stopping**, and **loss of a readiness-configured dependency**. Verify HTTP status codes, response times, and router behavior. An endpoint returning 200 quickly does not replace real order placement tests or simulated load.
 
-## 4. Kết nối với ACK và Kubernetes
+## 4. Integrating with ACK and Kubernetes
 
-### 4.1. Ví dụ Deployment với rolling update
+### 4.1. Deployment Example with Rolling Update
 
-Manifest minh họa một Deployment trên Alibaba Cloud ACK; tên registry, namespace, resource limit và timeout là giá trị ví dụ:
+This manifest illustrates an Alibaba Cloud ACK Deployment; registry names, namespaces, resource limits, and timeouts are example values:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -214,21 +214,21 @@ spec:
               memory: 1Gi
 ~~~
 
-Phân tích các quyết định:
+Analysis of the decisions:
 
-1. **Startup:** Kiểm tra sau mỗi 5 giây, tối đa 36 lần thất bại, cho cửa sổ khởi động khoảng 180 giây. Trong khi startup probe chưa thành công, Kubernetes chưa chạy liveness/readiness probe. Giá trị thực tế cần lấy từ phân bố thời gian khởi động khi có tải và cấu hình JVM.
-2. **Readiness:** Hai lần lỗi liên tiếp khiến Pod không còn `Ready`; cần hai lần thành công liên tiếp trước khi được xem là sẵn sàng trở lại. Chọn ngưỡng đủ ổn định để tránh chuyển trạng thái liên tục.
-3. **Liveness:** Ba lần kiểm tra lỗi liên tiếp có thể dẫn đến restart. Không dùng liveness để chữa lỗi của DB hoặc hệ thống khác.
-4. **Rolling update:** `maxUnavailable: 0` giữ nguyên mục tiêu số replica sẵn sàng, `maxSurge: 1` cho phép thêm một Pod khi thay phiên bản. Điều này đòi hỏi cluster còn tài nguyên đủ cho Pod mới; chỉ cấu hình này chưa bảo đảm zero downtime.
-5. **Min-ready và lịch sử:** `minReadySeconds` yêu cầu Pod duy trì trạng thái sẵn sàng tối thiểu trước khi được tính là `Available`; `revisionHistoryLimit` giữ ReplicaSet cũ cho khả năng rollback.
-6. **Shutdown:** `terminationGracePeriodSeconds: 45` cần đủ cho graceful shutdown 30 giây và phần chênh để dừng nhận traffic. Nếu request dài, connection draining và thời gian đồng bộ backend cần được kiểm tra riêng.
+1. **Startup:** checks every 5 seconds up to 36 failures, giving roughly a 180-second startup window. Until the startup probe succeeds, Kubernetes does not run liveness/readiness probes. Actual values should derive from startup time distributions under load and JVM settings.
+2. **Readiness:** two consecutive failures mark the Pod unready; two consecutive successes are required before it is considered ready again. Choose stable thresholds to prevent flapping.
+3. **Liveness:** three consecutive failures can trigger a restart. Do not use liveness to fix DB or external system failures.
+4. **Rolling update:** `maxUnavailable: 0` preserves the target count of ready replicas; `maxSurge: 1` allows one extra Pod during replacement. This requires cluster capacity for the extra Pod; this setting alone does not guarantee zero downtime.
+5. **Min-ready and history:** `minReadySeconds` requires a Pod to remain ready for a minimum duration before counting as `Available`; `revisionHistoryLimit` retains old ReplicaSets for rollback.
+6. **Shutdown:** `terminationGracePeriodSeconds: 45` must accommodate the 30-second graceful shutdown plus headroom to stop receiving traffic. For long requests, test connection draining and backend synchronization timing separately.
 
-Đường đi điển hình:
+Typical traffic path:
 
 ~~~mermaid
 flowchart LR
     A["Client"] --> B["Alibaba Cloud ALB"]
-    B --> C["Ingress / Service trên ACK"]
+    B --> C["Ingress / Service on ACK"]
     C --> D["orders-api Pod A"]
     C --> E["orders-api Pod B"]
     C --> F["orders-api Pod C"]
@@ -237,13 +237,13 @@ flowchart LR
     K -- "probes" --> F
 ~~~
 
-**Các giai đoạn khi cập nhật `1.4.1 → 1.4.2`:**
+**Stages during the `1.4.1 → 1.4.2` update:**
 
-- Scheduler tạo Pod `1.4.2` mới. `startupProbe` cho phép JVM khởi động; `readinessProbe` giữ Pod khỏi đường đi request cho đến khi đủ điều kiện.
-- Sau khi Pod mới ổn định, Deployment có thể dần dừng Pod cũ. Pod cũ cần dừng nhận request mới và hoàn tất request đang thực hiện.
-- Đợt cập nhật tiếp tục cho đến khi tất cả replica mong muốn dùng `1.4.2` hoặc controller đánh dấu không tiến triển. `progressDeadlineSeconds` **chỉ báo rollout bị đình trệ**, Kubernetes Deployment **không tự rollback** khi quá deadline.
+- Scheduler creates new `1.4.2` Pods. `startupProbe` allows the JVM to initialize; `readinessProbe` keeps the Pod out of the request path until eligible.
+- Once the new Pod stabilizes, the Deployment gradually terminates old Pods. Old Pods must stop accepting new requests and finish in-flight ones.
+- The rollout proceeds until all desired replicas run `1.4.2` or the controller marks progress stalled. `progressDeadlineSeconds` **only reports a stalled rollout**; Kubernetes Deployments do **not automatically roll back** when the deadline passes.
 
-Lệnh kiểm tra trong namespace giả định:
+Verification commands in the assumed namespace:
 
 ~~~bash
 kubectl -n prod get deployment orders-api
@@ -253,13 +253,13 @@ kubectl -n prod rollout status deployment/orders-api --timeout=15m
 kubectl -n prod rollout history deployment/orders-api
 ~~~
 
-Nếu readiness không thành công, kiểm tra Pod events, thời gian startup, log ứng dụng và cổng/đường dẫn probe trước khi thay các ngưỡng. Nếu `maxUnavailable: 0` làm rollout đứng yên vì thiếu khả năng tạo Pod mới, cần giải quyết capacity/Quota thay vì ép Pod chưa sẵn sàng vào nhận traffic.
+If readiness fails, inspect Pod events, startup duration, application logs, and probe port/path before altering thresholds. If `maxUnavailable: 0` stalls a rollout due to inability to schedule a new Pod, resolve capacity/quota issues rather than forcing unready Pods into traffic.
 
-### 4.2. Health check của ALB khác readiness của Kubernetes
+### 4.2. ALB Health Checks Differ from Kubernetes Readiness
 
-ACK `Service` dựa trên trạng thái Pod `Ready` để điều phối EndpointSlice. ALB có health check **riêng** đối với các backend trong server group, vì vậy có thể tồn tại khoảng trễ giữa thời điểm Pod đạt `Ready` và thời điểm ALB đăng ký, xác nhận backend đủ khỏe.
+ACK `Service` relies on Pod `Ready` status to manage EndpointSlices. ALB runs **separate** health checks against backends in its server group, so there may be a delay between a Pod becoming `Ready` and ALB registering and confirming it healthy.
 
-Nếu dùng **ALB Ingress Controller** và cần tùy chỉnh kiểm tra HTTP, tham khảo nhóm annotation tương ứng với version controller; ví dụ:
+When using the **ALB Ingress Controller** and customizing HTTP checks, consult the annotations matching your controller version; for example:
 
 ~~~yaml
 metadata:
@@ -271,70 +271,70 @@ metadata:
     alb.ingress.kubernetes.io/healthcheck-httpcode: "http_2xx"
 ~~~
 
-Đây là phần `metadata.annotations` của tài nguyên Ingress, không phải một manifest Ingress hoàn chỉnh. Kiểm tra lại cách controller tạo backend và cấu hình ALB thực tế. HTTP path, cổng backend, network policy và dải status code phải thống nhất; không cho phép toàn bộ `5xx` được coi là khỏe.
+This is only the `metadata.annotations` section of an Ingress resource, not a complete Ingress manifest. Verify how the controller creates backends and configures the actual ALB. The HTTP path, backend port, network policies, and status code range must align; never treat `5xx` codes as healthy.
 
-Với ACK dùng ALB Ingress hoặc `Service type=LoadBalancer`, cân nhắc **readiness gates** theo tài liệu và phiên bản controller đang sử dụng: chúng giúp đồng bộ trạng thái Pod sẵn sàng với việc backend đã đăng ký/được xác thực bởi load balancer. Không tự suy ra rằng `readinessProbe` của Kubernetes đã xử lý xong thời gian cập nhật ALB. Ngoài ra, cấu hình **connection draining** và kiểm thử long-lived connections để tránh cắt request đang thực hiện.
+For ACK using ALB Ingress or `Service type=LoadBalancer`, consider **readiness gates** per your controller's documentation and version: they synchronize Pod readiness with load balancer backend registration and health confirmation. Do not assume Kubernetes `readinessProbe` covers ALB update propagation time. Additionally, configure **connection draining** and test long-lived connections to avoid dropping active requests.
 
-Lưu ý: Một số cấu hình ALB có cơ chế tiếp tục chuyển traffic khi toàn bộ backend bị coi là không khỏe (*fail-open*). Do đó, tuyệt đối không dùng trạng thái ALB đơn lẻ làm bằng chứng rằng toàn bộ người dùng đều không còn nhận traffic.
+Note: Some ALB configurations support falling back to forwarding traffic when all backends are marked unhealthy (*fail-open*). Therefore, never rely solely on ALB status as proof that no users are receiving traffic.
 
-### 4.3. Nếu triển khai Java trên ECS thay vì ACK
+### 4.3. Deploying Java on ECS Instead of ACK
 
-Với nhóm ECS chạy file JAR hoặc container sau ALB, không có Kubernetes readiness để tự loại replica khỏi Service. Cần:
+With ECS instances running JARs or containers behind ALB, there is no Kubernetes readiness to remove replicas from a Service automatically. You must:
 
-1. Ánh xạ health check HTTP của backend server group tới endpoint thể hiện khả năng nhận traffic (chẳng hạn `/readyz`) và cổng thật của ứng dụng.
-2. Khởi động phiên bản mới trên nhóm instance hoặc target group riêng, chờ các backend mới đạt healthy trước khi chuyển tỷ trọng traffic.
-3. Khi quay về bản cũ, chuyển traffic về nhóm backend cũ đã xác minh còn khỏe, đồng thời bật draining cho kết nối đang chạy.
-4. Giữ bản phát hành/ảnh máy/launch template và cấu hình có định danh rõ để dựng lại bản cũ khi cần.
+1. Point the backend server group's HTTP health check to an endpoint representing serving readiness (such as `/readyz`) on the application's actual port.
+2. Start the new version on a separate instance group or target group, wait for new backends to become healthy before shifting traffic weights.
+3. To roll back, shift traffic back to the verified healthy old backend group while enabling connection draining for active requests.
+4. Keep releases/machine images/launch templates and configurations uniquely identified so the old version can be rebuilt if needed.
 
-Tên và thao tác chi tiết của health check, backend group và traffic shifting phụ thuộc loại ALB/SLB, kiểu triển khai ECS và công cụ CI/CD. Với môi trường serverless hoặc nền tảng quản lý ứng dụng như SAE, cần ánh xạ cùng các nguyên tắc này vào cơ chế triển khai và rollback mà dịch vụ hỗ trợ.
+Exact names and procedures for health checks, backend groups, and traffic shifting depend on the ALB/SLB type, ECS deployment model, and CI/CD tooling. For serverless or managed app platforms like SAE, map these same principles onto the platform's supported deployment and rollback mechanisms.
 
-## 5. Chiến lược phát hành có thể đảo ngược
+## 5. Reversible Release Strategy
 
-Rollback là việc **đưa traffic và hành vi hệ thống trở lại trạng thái ổn định đã biết**. Muốn thực hiện nhanh, phải chuẩn bị trước khi phát hành.
+Rollback means **returning traffic and system behavior to a known stable state**. To execute it quickly, prepare before releasing.
 
-### 5.1. Lưu dấu vết bản phát hành
+### 5.1. Recording Release Provenance
 
-Mỗi release cần được gắn với:
+Every release should be tied to:
 
-- **Artifact bất biến:** image digest hoặc JAR có checksum; dùng tag duy nhất theo release, không dùng `latest` làm căn cứ rollback.
-- **Cấu hình tương ứng:** biến môi trường, ConfigMap, Secret reference, flags, kích thước JVM/CPU/memory, resource quota.
-- **Schema và phụ thuộc:** phiên bản DB, message contract, cache format, event schema và khả năng tương thích với bản cũ.
-- **Lưu lượng và tín hiệu:** deployment revision, thời điểm triển khai, người điều phối, p95/p99, tỷ lệ HTTP 5xx, tốc độ request, saturation và các phép thử nghiệp vụ.
-- **Đường đảo ngược:** lệnh quay lại version nào, tiêu chí chấp nhận, thời gian quan sát và người được phép phê duyệt khi hệ thống vận hành yêu cầu.
+- **Immutable artifact:** image digest or checksummed JAR; use unique release tags, never rely on `latest` for rollbacks.
+- **Corresponding configuration:** environment variables, ConfigMaps, Secret references, flags, JVM/CPU/memory sizing, resource quotas.
+- **Schema and dependencies:** DB version, message contracts, cache formats, event schemas, and backward compatibility with the prior release.
+- **Traffic and signals:** deployment revision, deploy timestamp, operator, p95/p99, HTTP 5xx rate, request rate, saturation, and business tests.
+- **Reversal path:** exact command/target version, acceptance criteria, observation window, and authorized approvers when required by operations.
 
-Dùng Alibaba Cloud Container Registry (ACR) hoặc kho artifact phù hợp để giữ các bản đủ lâu theo chính sách retention. Với Kubernetes, bản cũ chỉ rollback được bằng `kubectl rollout undo` nếu ReplicaSet revision còn tồn tại và image tương ứng vẫn kéo được.
+Use Alibaba Cloud Container Registry (ACR) or an appropriate artifact repository to retain releases long enough under retention policies. In Kubernetes, `kubectl rollout undo` can revert only if the old ReplicaSet revision still exists and its image can still be pulled.
 
-### 5.2. Chọn kỹ thuật phát hành
+### 5.2. Choosing a Release Technique
 
-| Kỹ thuật | Cách hoạt động | Điểm mạnh | Rủi ro/đòi hỏi |
+| Technique | How It Works | Strengths | Risks / Requirements |
 | --- | --- | --- | --- |
-| Rolling update | Thay dần Pod trong cùng Deployment | Dễ thiết lập với ACK, phù hợp thay đổi tương thích | Lưu lượng lẫn bản cũ/mới, rollback phụ thuộc revision và thời gian khởi động |
-| Blue/green | Giữ hai nhóm chạy song song, đổi tuyến backend | Có thể đổi về nhóm cũ nhanh | Tốn công suất kép; phải đảm bảo state/schema tương thích |
-| Canary | Chỉ chuyển tỷ lệ nhỏ traffic sang bản mới, tăng dần khi đạt tiêu chí | Giảm phạm vi ảnh hưởng, đo chất lượng thực | Cần cơ chế tách traffic và gán metric theo version; rolling update đơn thuần không phải canary có tỷ trọng cố định |
+| Rolling update | Gradually replaces Pods within the same Deployment | Easy on ACK, suited for compatible changes | Mixed old/new traffic; rollback depends on revision history and startup time |
+| Blue/green | Runs two groups in parallel, switches backend routing | Fast switch back to the old group | Double capacity cost; requires state/schema compatibility |
+| Canary | Shifts a small fraction of traffic to the new version, scaling up when criteria pass | Limits blast radius, measures real quality | Requires traffic splitting and per-version metrics; plain rolling update is not fixed-percentage canary |
 
-Trong môi trường có nhiều dependency hoặc thay đổi hành vi rủi ro cao, nên chọn canary/blue-green có quan sát chất lượng sau khi nhận traffic. Với thay đổi nhỏ và đã xác nhận tính tương thích, rolling update kèm gating vẫn là điểm khởi đầu hợp lý.
+In environments with many dependencies or high-risk behavioral changes, prefer canary or blue/green with post-traffic quality checks. For small, verified-compatible changes, rolling updates with gating remain a reasonable starting point.
 
-### 5.3. Đặt điều kiện tiếp tục, dừng và rollback
+### 5.3. Setting Continue, Halt, and Rollback Conditions
 
-Ví dụ ngưỡng **minh họa**, phải hiệu chỉnh theo baseline/SLO và số lượng request đủ tin cậy:
+**Illustrative** thresholds below; calibrate against baselines, SLOs, and statistically sufficient request volume:
 
-| Tín hiệu trong 5–10 phút sau phát hành | Quyết định gợi ý |
+| Signal Within 5–10 Minutes Post-Release | Suggested Decision |
 | --- | --- |
-| Rollout không tiến triển, Pod `CrashLoopBackOff` hoặc không có replica mới sẵn sàng | Dừng quảng bá bản mới, điều tra startup/probe; rollback khi lỗi do release |
-| HTTP 5xx tăng trên 2% trong 5 phút, cao hơn rõ rệt so với bản cũ | Chặn tăng traffic, đối chiếu metric theo version, rollback nếu quy về bản mới |
-| p95 vượt giới hạn SLO liên tục hoặc lỗi thanh toán/đặt hàng vượt ngưỡng nghiệp vụ | Đóng băng phát hành, kiểm tra tracing và synthetic transaction, rollback nếu nguyên nhân thuộc bản mới |
-| Lỗi DB hoặc ALB xảy ra đồng thời ở cả bản cũ và mới | Xử lý sự cố chung trước; rollback ứng dụng có thể không giải quyết được |
-| Ứng dụng khỏe nhưng schema/migration làm dữ liệu mất tương thích | Không chạy rollback mù; thực hiện kế hoạch tương thích/khôi phục dữ liệu đã chuẩn bị |
+| Rollout stalls, Pods in `CrashLoopBackOff`, or no new replicas become ready | Halt promotion, investigate startup/probes; roll back if caused by the release |
+| HTTP 5xx rises above 2% for 5 minutes, clearly higher than the old version | Block traffic expansion, compare per-version metrics, roll back if attributed to the new version |
+| p95 continuously breaches SLO or checkout/order errors exceed business thresholds | Freeze release, inspect tracing and synthetic transactions, roll back if caused by the new release |
+| DB or ALB errors occur simultaneously on both old and new versions | Mitigate shared outage first; rolling back the app may not resolve it |
+| App is healthy, yet schema/migration broke data compatibility | Do not blindly roll back; execute the prepared compatibility/data recovery plan |
 
-**Không lấy HTTP `/livez` = 200 làm tiêu chí chấp nhận release.** Nó chỉ chứng minh tiến trình đang ở trạng thái liveness tốt. Chất lượng release cần bằng chứng từ readiness, metric người dùng thực, business check và luồng dữ liệu.
+**Do not use HTTP `/livez` = 200 as release acceptance criteria.** It only proves the process passes liveness. Release quality requires evidence from readiness, real user metrics, business checks, and data flows.
 
-## 6. Runbook rollback cho ACK
+## 6. ACK Rollback Runbook
 
-Giả sử bản `1.4.2` vừa phát hành, đã xác minh lỗi do thay đổi code và `1.4.1` là bản gần nhất đã ổn định.
+Assume `1.4.2` was just released, a code regression was confirmed, and `1.4.1` is the latest known-good version.
 
-**Bước 1 – Đóng băng tiến trình quảng bá** trong CI/CD hoặc GitOps và ghi lại release, timestamp, ảnh hưởng người dùng. Nếu hệ thống đồng bộ manifest tự động (GitOps/Helm), đảm bảo thay đổi ở nguồn cấu hình để tránh controller ngay lập tức triển khai lại `1.4.2`.
+**Step 1 – Freeze promotion** in CI/CD or GitOps and record the release, timestamp, and user impact. If manifests sync automatically (GitOps/Helm), revert at the configuration source so controllers do not immediately re-deploy `1.4.2`.
 
-**Bước 2 – Thu thập bằng chứng trước khi đổi**:
+**Step 2 – Gather evidence before changing state:**
 
 ~~~bash
 kubectl -n prod rollout history deployment/orders-api
@@ -344,82 +344,82 @@ kubectl -n prod get events --sort-by=.lastTimestamp
 kubectl -n prod logs deployment/orders-api --tail=100
 ~~~
 
-Đối chiếu dashboard lỗi 5xx, độ trễ, lượng request, trạng thái ALB backend, kết quả `/readyz` và log từ thời điểm release. Cố gắng phân biệt lỗi xảy ra trên các Pod version mới với lỗi toàn hạ tầng.
+Cross-check dashboards for 5xx errors, latency, request rate, ALB backend status, `/readyz` results, and logs since the release timestamp. Separate errors isolated to new-version Pods from cluster-wide infrastructure issues.
 
-**Bước 3 – Quay lại revision đã xác minh** (dùng khi Deployment được quản lý trực tiếp bởi Kubernetes và không có GitOps/Helm ghi đè):
+**Step 3 – Revert to a verified revision** (when the Deployment is managed directly by Kubernetes without GitOps/Helm overwriting it):
 
 ~~~bash
-# Xem danh sách revision; xác định revision ổn định.
+# List revisions; identify the stable revision.
 kubectl -n prod rollout history deployment/orders-api
 
-# Quay về revision liền trước:
+# Revert to the immediately preceding revision:
 kubectl -n prod rollout undo deployment/orders-api
 
-# Hoặc chỉ đích danh revision đã xác minh:
+# Or target a specific verified revision:
 kubectl -n prod rollout undo deployment/orders-api --to-revision=12
 
-# Chờ rollout phục hồi hoàn tất:
+# Wait for recovery rollout to complete:
 kubectl -n prod rollout status deployment/orders-api --timeout=15m
 ~~~
 
-`--to-revision=12` chỉ là ví dụ; revision đúng phải đọc từ cluster hiện tại. `undo` khôi phục Pod template của revision trước, **không** tự hoàn nguyên mọi thay đổi ConfigMap, Secret, schema DB hoặc hạ tầng bên ngoài. Với release quản lý bằng Helm, xem `helm history` rồi dùng `helm rollback` theo revision của **Helm**; với GitOps, hoàn nguyên thay đổi tương ứng trong repository cấu hình theo quy trình quản lý của tổ chức.
+`--to-revision=12` is only an example; read the actual revision from the live cluster. `undo` restores the prior Pod template, **not** ConfigMap, Secret, DB schema, or external infrastructure changes. For Helm-managed releases, inspect `helm history` and use `helm rollback` with the **Helm** revision; for GitOps, revert the change in the configuration repository per organizational procedure.
 
-**Bước 4 – Kiểm chứng sau rollback:** đủ replica `Ready/Available`; ALB backend nhận traffic ổn định; smoke test API đặt hàng và truy xuất dữ liệu thành công; tỷ lệ lỗi/độ trễ trở về baseline; không còn backlog hoặc lỗi dữ liệu tăng. Giám sát trong khoảng thời gian đã xác định, kể cả khi lệnh `rollout status` đã thành công.
+**Step 4 – Verify after rollback:** required replicas are `Ready/Available`; ALB backends receive stable traffic; order placement and retrieval smoke tests pass; error rates and latency return to baseline; no growing backlog or data errors. Monitor for the designated observation window even after `rollout status` reports success.
 
-**Bước 5 – Khóa lỗi và ghi nhận:** lưu release id, revision trước/sau, trigger, metric, nguyên nhân sơ bộ và hành động phòng ngừa. Chặn pipeline triển khai lại artifact lỗi trước khi sửa.
+**Step 5 – Lock down the defect and document:** record release ID, before/after revisions, trigger, metrics, preliminary root cause, and preventive actions. Block the pipeline from redeploying the defective artifact until fixed.
 
-### Những trường hợp cần xử lý khác
+### Cases Requiring Different Handling
 
-- **Thay đổi DB không tương thích:** Bản cũ có thể không đọc được schema sau migration. Dùng cách *expand–migrate–contract*: phát hành schema tương thích trước, cho cả hai bản cùng chạy, chuyển dữ liệu, chỉ loại cấu trúc cũ khi đã qua cửa sổ rollback. Phân biệt rollback ứng dụng với phục hồi dữ liệu từ backup/PITR.
-- **Message/event schema thay đổi:** Consumer cũ phải đọc được event mới hoặc có cơ chế versioning; kiểm tra hàng đợi và thông điệp đang xử lý trước khi chuyển về bản cũ.
-- **Cấu hình/Secret lỗi:** Sửa đúng nguồn cấu hình; nếu Secret đã xoay vòng hoặc cấp quyền RAM/VPC thay đổi, rollback image không khôi phục môi trường.
-- **Nhiều lượt triển khai liên tiếp:** Trước khi undo, đọc lịch sử và xác minh revision đích. Việc quay về “ngay trước” có thể quay về một bản cũng lỗi.
-- **Không đủ capacity hoặc image cũ đã bị xóa:** Rollback vẫn có thể thất bại. Cần giữ ngân sách dung lượng để tạo replica mới và retention của image/JAR cần thiết.
+- **Incompatible DB changes:** The old version may fail to read the post-migration schema. Use *expand–migrate–contract*: ship a compatible schema first, run both versions against it, migrate data, and drop old structures only after the rollback window closes. Distinguish application rollback from data recovery via backup/PITR.
+- **Message/event schema changes:** Old consumers must understand new events or use schema versioning; inspect queues and in-flight messages before reverting.
+- **Config/Secret errors:** Fix the configuration source; if a Secret was rotated or RAM/VPC permissions changed, rolling back the image will not restore the environment.
+- **Multiple consecutive deployments:** Before running undo, read the history and verify the target revision. Reverting "one step back" might land on another broken release.
+- **Insufficient capacity or deleted old image:** Rollback can still fail. Maintain capacity headroom to spin up replacement replicas and retain required images/JARs.
 
-## 7. Quan sát và bảo vệ endpoint trong môi trường production
+## 7. Observing and Protecting Endpoints in Production
 
-Health probe, monitoring và rollback cần dữ liệu bổ trợ nhau:
+Health probes, monitoring, and rollbacks rely on complementary data:
 
-| Lớp | Theo dõi gì | Công cụ/cách thu thập gợi ý |
+| Layer | What to Monitor | Suggested Tools / Collection |
 | --- | --- | --- |
-| Ứng dụng | HTTP 4xx/5xx, latency p95/p99, JVM heap/GC, thread pool, JDBC pool, lỗi nghiệp vụ | Spring Boot metrics, OpenTelemetry, log và tracing |
-| Điều phối ACK | Desired/updated/ready/available replicas, restart count, startup/readiness failures, Deployment conditions | `kubectl`, dashboard/quan sát ACK |
-| Mạng & cân bằng tải | Healthy backend count, 5xx tại ALB, connection errors, drain time, target registration delay | Metric/log của Alibaba Cloud ALB |
-| Dữ liệu & phụ thuộc | DB CPU/connections/latency, queue lag, timeout, circuit breaker | Công cụ quan sát RDS/DB, queue và phụ thuộc tương ứng |
-| Phát hành | Digest, revision, thời điểm, người/công cụ triển khai, trạng thái canary | CI/CD, change log và dashboard đối chiếu version |
+| Application | HTTP 4xx/5xx, p95/p99 latency, JVM heap/GC, thread pools, JDBC pools, business errors | Spring Boot metrics, OpenTelemetry, logs, and tracing |
+| ACK orchestration | Desired/updated/ready/available replicas, restart count, startup/readiness failures, Deployment conditions | `kubectl`, ACK monitoring dashboards |
+| Network & load balancing | Healthy backend count, ALB 5xx, connection errors, drain time, target registration delay | Alibaba Cloud ALB metrics/logs |
+| Data & dependencies | DB CPU/connections/latency, queue lag, timeouts, circuit breakers | RDS/DB, queue, and dependency observability tools |
+| Release | Digest, revision, timestamp, deployer/tool, canary status | CI/CD, change logs, and version comparison dashboards |
 
-Nguyên tắc bảo mật:
+Security principles:
 
-- Chỉ công khai các health path thật sự cần cho kubelet/ALB; giới hạn mạng và quyền truy cập. Với endpoint quản trị khác, đặt xác thực/phân quyền phù hợp; không mở công khai `/env`, `/configprops` hoặc thông tin nhạy cảm.
-- Response health không chứa thông tin đăng nhập DB, URL nội bộ, tên Secret hay stack trace. Ghi log lỗi chi tiết ở kênh được bảo vệ thay vì body endpoint.
-- Tách quyền xem metric và quyền rollback. Tài khoản thực thi cần quyền tối thiểu đối với namespace, registry, ALB và pipeline liên quan.
-- Đặt timeout và tần suất kiểm tra vừa đủ để health endpoint không biến thành nguồn tải mới. Tránh dùng phép thử tạo/xóa dữ liệu thật làm liveness.
-- Tính cả chi phí giữ công suất dự phòng, registry retention và giám sát vào kế hoạch; phải có đủ headroom cho `maxSurge`/blue-green khi sự cố xảy ra.
+- Expose only the health paths actually needed by kubelet/ALB; enforce network and access controls. For other management endpoints, require authentication/authorization; never expose `/env`, `/configprops`, or sensitive data publicly.
+- Health responses must not contain DB credentials, internal URLs, Secret names, or stack traces. Log detailed errors in secured channels rather than in endpoint bodies.
+- Separate read-only metrics permissions from rollback execution permissions. Execution accounts need least-privilege access to relevant namespaces, registries, ALB, and pipelines.
+- Set probe timeouts and intervals reasonably so health endpoints do not become a new load source. Never create or delete real data inside liveness checks.
+- Factor standby capacity, registry retention, and monitoring costs into planning; retain headroom for `maxSurge`/blue-green during incidents.
 
-## 8. Bài thực hành có tiêu chí nghiệm thu
+## 8. Hands-On Exercise with Acceptance Criteria
 
-**Yêu cầu:** Dựng `orders-api` mẫu với Actuator trong môi trường thử nghiệm ACK hoặc một Kubernetes cluster tương đương. Giả lập thời gian khởi động 60–90 giây; thực hiện rolling update từ `1.4.1` lên `1.4.2` rồi mô phỏng lỗi ứng dụng chỉ xuất hiện sau khi nhận request. Nếu không có ACK, có thể áp dụng phần ứng dụng/Kubernetes trên cluster local và thiết kế phần ALB trên giấy.
+**Requirement:** set up a sample `orders-api` with Actuator in an ACK test environment or equivalent Kubernetes cluster. Simulate a 60–90 second startup time; perform a rolling update from `1.4.1` to `1.4.2`, then simulate an application bug that appears only when handling requests. Without ACK, run the app/Kubernetes portion locally and design the ALB portion on paper.
 
-1. Bật `/livez`, `/readyz`, kiểm tra HTTP 200 khi đã sẵn sàng; quan sát readiness trong pha startup và graceful shutdown.
-2. Dùng 3 replica, `maxSurge: 1`, `maxUnavailable: 0`; đo số Pod `Ready` theo thời gian và xác nhận tài nguyên đủ để tạo Pod mới.
-3. Cấu hình health check backend ALB hoặc mô phỏng điều kiện đăng ký backend chậm; kiểm tra liệu chỉ dựa vào readiness của Pod đã đủ tránh mất request hay chưa.
-4. Đưa lỗi giả lập (ví dụ, API trả HTTP 500 với một tỷ lệ request) vào bản mới. Đối chiếu: liveness có thể vẫn trả 200, nhưng synthetic check và metric báo lỗi.
-5. Kích hoạt rollback theo runbook, xác minh revision thực sự trở về artifact mong muốn, smoke test thành công và chỉ số phục hồi.
-6. Viết kế hoạch cho một migration DB tương thích cả hai bản; xác định điều kiện có thể/không thể rollback an toàn.
+1. Enable `/livez` and `/readyz`, verify HTTP 200 when ready; observe readiness during startup and graceful shutdown.
+2. Use 3 replicas, `maxSurge: 1`, `maxUnavailable: 0`; track `Ready` Pod counts over time and verify sufficient cluster resources for new Pods.
+3. Configure ALB backend health checks or simulate slow backend registration; verify whether Pod readiness alone prevents dropped requests.
+4. Inject a simulated error (e.g., API returning HTTP 500 for a percentage of requests) into the new release. Observe that liveness may still return 200 while synthetic checks and metrics flag errors.
+5. Trigger rollback per the runbook, verify the revision returns to the intended artifact, smoke tests pass, and metrics recover.
+6. Draft a plan for a DB migration compatible with both releases; identify conditions under which rollback is or is not safe.
 
-**Tiêu chí đạt:**
+**Acceptance criteria:**
 
-- Health endpoint trả đúng mã HTTP theo trạng thái, phản hồi nhanh và không tiết lộ thông tin nội bộ.
-- Pod chưa sẵn sàng không bị đưa vào nhận traffic; bản cũ duy trì khả năng phục vụ trong rolling update theo capacity đã dự trù.
-- Có số liệu độc lập với health check để phát hiện regression của bản mới.
-- Rollback đưa ứng dụng về đúng version và hoạt động nghiệp vụ được xác nhận sau khi phục hồi.
-- Runbook ghi rõ xử lý database/config/traffic và chủ thể quản lý release, không mặc định rằng `rollout undo` hoàn nguyên mọi thay đổi.
+- Health endpoints return accurate HTTP codes for each state, respond quickly, and disclose no internal details.
+- Unready Pods receive no traffic; old releases maintain serving capacity during rolling updates within planned headroom.
+- Independent metrics beyond health checks detect regressions in new releases.
+- Rollback restores the intended version and business functionality is verified post-recovery.
+- The runbook explicitly covers database/config/traffic handling and release ownership rather than assuming `rollout undo` reverts everything.
 
-## 9. Tài liệu đối chiếu
+## 9. References
 
-- [Spring Boot Reference – Actuator endpoints và Kubernetes probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): các health group, readiness/liveness, trạng thái ứng dụng, additional paths và lưu ý khi kiểm tra phụ thuộc.
-- [Kubernetes – Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): RollingUpdate, progress deadline, lịch sử ReplicaSet và giới hạn của điều kiện rollout.
-- [Kubernetes – Update a Deployment Without Downtime](https://kubernetes.io/docs/tasks/run-application/update-deployment-rolling/): giám sát rollout, xem revision và sử dụng `kubectl rollout undo`.
-- [Alibaba Cloud ACK – Achieve zero-downtime rolling updates with graceful shutdown](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/achieve-zero-downtime-rolling-deployments): readiness gates, vòng đời Pod, preStop/graceful shutdown và connection draining.
-- [Alibaba Cloud ACK – ALB Ingress configuration](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/alb-ingress-configuration-dictionary): annotation health check của ALB Ingress.
-- [Alibaba Cloud – ALB health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check): cơ chế đánh giá backend khỏe/không khỏe và những lưu ý định tuyến.
+- [Spring Boot Reference – Actuator Endpoints and Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): health groups, readiness/liveness, availability states, additional paths, and dependency check caveats.
+- [Kubernetes – Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): RollingUpdate, progress deadlines, ReplicaSet history, and rollout condition limits.
+- [Kubernetes – Update a Deployment Without Downtime](https://kubernetes.io/docs/tasks/run-application/update-deployment-rolling/): monitoring rollouts, inspecting revisions, and using `kubectl rollout undo`.
+- [Alibaba Cloud ACK – Achieve Zero-Downtime Rolling Updates with Graceful Shutdown](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/achieve-zero-downtime-rolling-deployments): readiness gates, Pod lifecycle, preStop/graceful shutdown, and connection draining.
+- [Alibaba Cloud ACK – ALB Ingress Configuration](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/alb-ingress-configuration-dictionary): ALB Ingress health check annotations.
+- [Alibaba Cloud – ALB Health Checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check): backend health evaluation mechanisms and routing notes.

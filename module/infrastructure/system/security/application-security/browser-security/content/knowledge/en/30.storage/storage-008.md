@@ -1,100 +1,100 @@
-# Xóa dữ liệu storage: kiểm soát phạm vi, quota và khả năng khôi phục
+# Deleting storage data: controlling scope, quota, and recoverability
 
-Ứng dụng web lưu dữ liệu ở nhiều nơi trong trình duyệt: localStorage, sessionStorage, IndexedDB, Cache Storage, cookie, service worker và Origin Private File System (OPFS). Khi người dùng đăng xuất, yêu cầu xóa tài khoản, đổi môi trường hoặc cần xử lý dữ liệu lỗi, thao tác xóa phải nhắm đúng loại dữ liệu và đúng phạm vi. Xóa localStorage không tự xóa cookie, IndexedDB hay cache; xóa cache cũng không bảo đảm service worker đã bị gỡ.
+Web applications store data in many places inside the browser: `localStorage`, `sessionStorage`, IndexedDB, Cache Storage, cookies, service workers, and the Origin Private File System (OPFS). When users log out, request account deletion, switch environments, or need corrupted data resolved, deletion must target the right data types and the right scope. Clearing `localStorage` does not automatically delete cookies, IndexedDB, or caches; deleting caches also does not guarantee a service worker has been unregistered.
 
-Bài học tập trung vào việc kiểm kê và xóa dữ liệu storage một cách có kiểm soát. Người học sẽ thực hành kiểm tra dữ liệu bằng DevTools, đo quota, yêu cầu persistence, mô phỏng lỗi ghi và xây dựng quy trình backup/recovery. Các API xóa phía client chỉ xóa dữ liệu trong phạm vi origin/quyền mà browser cho phép; chúng không phải cam kết xóa vật lý an toàn trên thiết bị.
+This lesson focuses on inventorying and deleting storage data in a controlled manner. Learners will practice inspecting data via DevTools, measuring quotas, requesting persistence, simulating write errors, and building backup/recovery procedures. Client-side deletion APIs only remove data within the origin/permission scope allowed by the browser; they are not a guarantee of physically secure erasure on the device.
 
-Bài học thuộc chương **Storage**, theo đề bài **Xóa dữ liệu storage**, trong phạm vi **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**: phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+This lesson belongs to the **Storage** chapter, under the topic **Deleting storage data**, within the scope of **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**: analyzing security boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; practicing XSS, CSRF, and clickjacking defenses using CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Liệt kê các nơi ứng dụng web có thể lưu dữ liệu và xác định API xóa tương ứng.
-2. Phân biệt xóa một key, xóa một database, xóa Cache Storage, xóa cookie và xóa toàn bộ site data.
-3. Dùng DevTools để xem dung lượng, database, cache, cookie và service worker.
-4. Đọc quota/usage bằng Storage API và xử lý QuotaExceededError.
-5. Hiểu persist()/persisted() và giới hạn của persistent storage.
-6. Xử lý database đang mở khiến thao tác xóa IndexedDB bị blocked.
-7. Thiết kế backup, migration và recovery trước khi xóa hoặc nâng schema.
-8. Dùng Clear-Site-Data đúng phạm vi và hiểu tác động lên subdomain.
-9. Xây dựng quy trình xóa dữ liệu khi logout hoặc xóa tài khoản mà không dựa hoàn toàn vào JavaScript phía client.
+1. List where web applications can store data and identify the corresponding deletion APIs.
+2. Distinguish deleting a single key, deleting a database, deleting Cache Storage, deleting cookies, and clearing all site data.
+3. Use DevTools to inspect usage, databases, caches, cookies, and service workers.
+4. Read quota/usage via the Storage API and handle `QuotaExceededError`.
+5. Understand `persist()`/`persisted()` and the limitations of persistent storage.
+6. Handle open databases causing IndexedDB deletion to become blocked.
+7. Design backups, migrations, and recovery before deleting data or upgrading schemas.
+8. Use `Clear-Site-Data` with the right scope and understand its impact on subdomains.
+9. Build deletion workflows for logout or account deletion without relying solely on client-side JavaScript.
 
-## 2. Bản đồ các loại dữ liệu trong browser
+## 2. Map of data types in the browser
 
-Trước khi xóa, phải xác định dữ liệu đang nằm ở đâu. Các API có vòng đời và phạm vi khác nhau:
+Before deleting, you must determine where data lives. APIs have different lifecycles and scopes:
 
-| Nơi lưu | API/công cụ | Ví dụ dữ liệu | Cách xóa |
+| Storage location | API/tool | Example data | How to delete |
 | --- | --- | --- | --- |
-| Local Storage | localStorage | Tùy chọn giao diện, cờ trạng thái, dữ liệu nhỏ dạng chuỗi | removeItem() hoặc clear() |
-| Session Storage | sessionStorage | Trạng thái tạm theo tab/browsing context | removeItem() hoặc clear() |
-| IndexedDB | indexedDB | Bản ghi, dữ liệu offline, hàng đợi đồng bộ | deleteDatabase() hoặc xóa record/object store |
-| Cache Storage | caches | Response do ứng dụng/service worker cache | caches.delete() hoặc xóa cache cụ thể |
-| Cookies | document.cookie, Set-Cookie | Session ID, tùy chọn server-side | Expire cookie đúng name/path/domain; HttpOnly phải xử lý từ server |
-| Service worker registration | navigator.serviceWorker | Worker điều khiển trang và xử lý offline | registration.unregister() |
-| OPFS | navigator.storage.getDirectory() | File dữ liệu riêng của origin | removeEntry() hoặc xóa file/thư mục do ứng dụng quản lý |
-| HTTP cache | Browser/network cache | Tài nguyên HTTP cacheable | Browser controls hoặc Clear-Site-Data cache |
+| Local Storage | `localStorage` | UI preferences, status flags, small string data | `removeItem()` or `clear()` |
+| Session Storage | `sessionStorage` | Temporary per-tab/browsing-context state | `removeItem()` or `clear()` |
+| IndexedDB | `indexedDB` | Records, offline data, sync queues | `deleteDatabase()` or delete records/object stores |
+| Cache Storage | `caches` | Responses cached by app/service worker | `caches.delete()` or delete specific cache |
+| Cookies | `document.cookie`, `Set-Cookie` | Session IDs, server-side preferences | Expire cookie with matching name/path/domain; `HttpOnly` must be handled by server |
+| Service worker registration | `navigator.serviceWorker` | Worker controlling pages and handling offline | `registration.unregister()` |
+| OPFS | `navigator.storage.getDirectory()` | Origin-private data files | `removeEntry()` or delete app-managed files/directories |
+| HTTP cache | Browser/network cache | Cacheable HTTP resources | Browser controls or `Clear-Site-Data` `cache` |
 
-Những nơi này không phải một kho duy nhất. Ví dụ:
+These locations are not a single store. For example:
 
-- localStorage.clear() không xóa IndexedDB.
-- caches.delete() không xóa HTTP cache của browser.
-- Xóa Cache Storage không tự động unregister service worker.
-- document.cookie không thể xóa cookie có thuộc tính HttpOnly.
-- Xóa dữ liệu phía client không vô hiệu hóa session ở server.
+- `localStorage.clear()` does not delete IndexedDB.
+- `caches.delete()` does not clear the browser's HTTP cache.
+- Deleting Cache Storage does not automatically unregister service workers.
+- `document.cookie` cannot delete cookies with the `HttpOnly` attribute.
+- Deleting client-side data does not invalidate server-side sessions.
 
-**Nguyên tắc:** kiểm kê dữ liệu theo chức năng và chủ sở hữu trước khi gọi API xóa. Không dùng một lệnh tổng quát khi ứng dụng chỉ cần xóa một nhóm dữ liệu.
+**Principle:** inventory data by feature and owner before calling deletion APIs. Do not use a sweeping command when the application only needs to remove a single data group.
 
-## 3. Phạm vi xóa: key, origin, site và profile
+## 3. Deletion scope: key, origin, site, and profile
 
-### Xóa một key
+### Deleting a single key
 
-Khi chỉ một thiết lập hoặc một mục dữ liệu không còn hợp lệ, xóa đúng key:
+When only one setting or data item is no longer valid, delete that exact key:
 
 ```js
 localStorage.removeItem('ui.theme');
 sessionStorage.removeItem('checkout.draft');
 ```
 
-Đây là lựa chọn phù hợp khi dữ liệu khác trong cùng storage vẫn cần được giữ.
+This is the right choice when other data in the same storage must be preserved.
 
-### Xóa toàn bộ một storage area
+### Deleting an entire storage area
 
 ```js
 localStorage.clear();
 sessionStorage.clear();
 ```
 
-clear() xóa tất cả key trong storage area của origin hiện tại (và session storage context hiện tại đối với sessionStorage). Không gọi clear() nếu ứng dụng có nhiều tính năng cùng dùng một storage area mà không có quy ước namespace.
+`clear()` deletes every key in the current origin's storage area (and the current session storage context for `sessionStorage`). Do not call `clear()` if the application has multiple features sharing a storage area without namespacing conventions.
 
-### Xóa dữ liệu của origin
+### Deleting origin data
 
-Browser DevTools và Clear-Site-Data có thể xóa nhiều loại dữ liệu gắn với origin. Phạm vi cụ thể phụ thuộc browser và directive. Cần phân biệt origin với site: hai subdomain có thể cùng site nhưng là hai origin khác nhau.
+Browser DevTools and `Clear-Site-Data` can clear multiple data types attached to an origin. Exact scope depends on the browser and directives. Distinguish origin from site: two subdomains can be same-site yet remain two different origins.
 
-### Xóa dữ liệu trong profile browser
+### Deleting data in the browser profile
 
-Người dùng có thể xóa site data từ cài đặt browser. Đây là thao tác do người dùng điều khiển, có thể ảnh hưởng nhiều ứng dụng đang dùng cùng hostname hoặc cookie domain. Hướng dẫn người dùng chọn đúng site và phạm vi, tránh yêu cầu xóa toàn bộ lịch sử/profile nếu không cần.
+Users can clear site data from browser settings. This is a user-controlled operation that can affect multiple applications sharing the same hostname or cookie domain. Guide users to select the right site and scope, avoiding telling them to wipe all history/profiles when unnecessary.
 
-## 4. Xóa Local Storage và Session Storage
+## 4. Deleting Local Storage and Session Storage
 
-Web Storage chỉ lưu chuỗi key/value. JSON object thường được serialize trước khi lưu và parse khi đọc.
+Web Storage only stores string key/value pairs. JSON objects are normally serialized before storing and parsed when reading.
 
-### Xóa một mục hoặc toàn bộ dữ liệu
+### Deleting one item or all data
 
 ```js
-// Xóa đúng một key
+// Delete a single key
 localStorage.removeItem('profile.cache');
 
-// Xóa toàn bộ localStorage của origin hiện tại
+// Delete all localStorage for the current origin
 localStorage.clear();
 
-// Xóa sessionStorage của browsing context hiện tại
+// Delete sessionStorage for the current browsing context
 sessionStorage.clear();
 ```
 
-### Dùng namespace để tránh xóa nhầm
+### Using namespaces to avoid accidental deletion
 
-Nếu nhiều module cùng dùng localStorage, quy ước prefix:
+If multiple modules share `localStorage`, establish a prefix convention:
 
 ```js
 const APP_PREFIX = 'browser-security:';
@@ -115,23 +115,23 @@ function removeAppLocalStorage() {
 }
 ```
 
-Thu thập danh sách key trước khi xóa giúp tránh thay đổi chỉ số trong lúc duyệt storage. Prefix cũng giúp module chỉ xóa dữ liệu do chính nó sở hữu.
+Collecting the key list before deleting avoids index shifts while iterating storage. Prefixes also ensure a module only deletes data it owns.
 
-### Giới hạn bảo mật
+### Security limitations
 
-Local Storage và Session Storage không phải kho bí mật. JavaScript cùng origin, bao gồm script bị chèn qua XSS, có thể đọc dữ liệu trong đó. Không lưu session token hoặc dữ liệu xác thực có giá trị cao trong localStorage nếu kiến trúc có thể dùng cookie HttpOnly phù hợp.
+Local Storage and Session Storage are not secret vaults. Same-origin JavaScript, including scripts injected via XSS, can read data inside them. Do not store session tokens or high-value authentication data in `localStorage` if the architecture can use appropriate `HttpOnly` cookies.
 
-Xóa localStorage không thu hồi token đã bị sao chép trước đó. Server phải có cơ chế revoke session/token và kiểm tra trạng thái ở các request tiếp theo.
+Deleting `localStorage` does not revoke tokens that were already copied earlier. The server must have mechanisms to revoke sessions/tokens and verify status on subsequent requests.
 
-## 5. Xóa IndexedDB
+## 5. Deleting IndexedDB
 
-IndexedDB là database bất đồng bộ, có thể chứa nhiều object store và index. Cần phân biệt:
+IndexedDB is an asynchronous database that can contain multiple object stores and indexes. Distinguish:
 
-- Xóa một record bằng objectStore.delete(key).
-- Xóa object store trong transaction/version upgrade.
-- Xóa toàn bộ database bằng indexedDB.deleteDatabase(name).
+- Deleting a single record with `objectStore.delete(key)`.
+- Deleting an object store inside a transaction/version upgrade.
+- Deleting an entire database with `indexedDB.deleteDatabase(name)`.
 
-### Xóa một database
+### Deleting a database
 
 ```js
 function deleteDatabase(databaseName) {
@@ -141,19 +141,19 @@ function deleteDatabase(databaseName) {
     request.onsuccess = () => resolve();
     request.onerror = () => reject(request.error);
     request.onblocked = () => {
-      console.warn('Database đang được một tab hoặc context khác mở.');
+      console.warn('Database is currently open in another tab or context.');
     };
   });
 }
 
 deleteDatabase('browser-security-cache')
-  .then(() => console.log('Database đã được xóa'))
-  .catch((error) => console.error('Không thể xóa database:', error));
+  .then(() => console.log('Database deleted'))
+  .catch((error) => console.error('Unable to delete database:', error));
 ```
 
-### Vì sao deleteDatabase có thể bị blocked?
+### Why can deleteDatabase become blocked?
 
-Nếu một tab, worker hoặc context khác vẫn giữ kết nối database, thao tác xóa có thể phát blocked và chờ các kết nối đó đóng. Ứng dụng nên xử lý versionchange trên mọi kết nối:
+If another tab, worker, or context still holds an open database connection, deletion may emit `blocked` and wait for those connections to close. Applications should handle `versionchange` on every connection:
 
 ```js
 const openRequest = indexedDB.open('browser-security-cache', 1);
@@ -163,39 +163,39 @@ openRequest.onsuccess = () => {
 
   db.onversionchange = () => {
     db.close();
-    console.log('Đã đóng kết nối để nhường migration/xóa database.');
+    console.log('Closed connection to allow database migration/deletion.');
   };
 };
 ```
 
-Khi nhận versionchange, tab đang mở nên đóng connection và thông báo nếu cần reload. Nếu bỏ qua, một tab cũ có thể giữ database ở trạng thái khiến tab khác không nâng version hoặc xóa được.
+Upon receiving `versionchange`, an open tab should close its connection and notify the user if a reload is needed. Ignoring it allows an old tab to hold the database in a state that prevents other tabs from upgrading versions or deleting it.
 
-onblocked là tín hiệu để cập nhật UI và chờ context khác đóng kết nối. Không nên giả định callback onsuccess sẽ chạy ngay sau khi gọi deleteDatabase().
+`onblocked` is a signal to update the UI and wait for other contexts to close connections. Do not assume `onsuccess` runs immediately after calling `deleteDatabase()`.
 
-### Liệt kê database để kiểm tra
+### Listing databases for inspection
 
-Một số browser hỗ trợ indexedDB.databases():
+Some browsers support `indexedDB.databases()`:
 
 ```js
 if (typeof indexedDB.databases === 'function') {
   const databases = await indexedDB.databases();
   console.table(databases);
 } else {
-  console.log('Browser không hỗ trợ liệt kê IndexedDB databases.');
+  console.log('Browser does not support listing IndexedDB databases.');
 }
 ```
 
-Đây là API không nên coi là khả dụng ở mọi browser/webview. Ứng dụng nên biết tên database do mình tạo thay vì phụ thuộc vào khả năng liệt kê để xóa tất cả.
+Do not assume this API is available across every browser/webview. Applications should know the database names they created rather than depending on enumeration to delete everything.
 
-### Xóa record thay vì database
+### Deleting records instead of the database
 
-Nếu chỉ cần xóa dữ liệu của một người dùng hoặc một nhóm record, hãy dùng transaction và object store cụ thể. Xóa toàn bộ database có thể làm mất dữ liệu offline, hàng đợi chưa đồng bộ hoặc trạng thái migration mà tính năng khác cần.
+If you only need to delete one user's data or a group of records, use transactions and specific object stores. Deleting the entire database can destroy offline data, unsynced queues, or migration state needed by other features.
 
-## 6. Xóa Cache Storage và service worker
+## 6. Deleting Cache Storage and service workers
 
-Cache Storage lưu các Request/Response do ứng dụng tạo, thường dùng cho offline và service worker.
+Cache Storage holds application-created Request/Response pairs, commonly used for offline support and service workers.
 
-### Liệt kê và xóa cache
+### Listing and deleting caches
 
 ```js
 async function listCacheNames() {
@@ -220,11 +220,11 @@ async function deleteAppCaches(prefix) {
 }
 ```
 
-caches.delete(name) trả về boolean cho biết cache có được xóa hay không. Chỉ xóa cache do ứng dụng quản lý; prefix/version giúp tránh xóa cache của module khác trên cùng origin.
+`caches.delete(name)` returns a boolean indicating whether the cache was deleted. Only delete caches managed by your application; prefixes/versions help avoid deleting caches of other same-origin modules.
 
-### Xóa cache không đồng nghĩa gỡ service worker
+### Deleting cache does not unregister the service worker
 
-Service worker registration là một tài nguyên riêng:
+A service worker registration is a separate resource:
 
 ```js
 async function unregisterAppWorkers() {
@@ -239,68 +239,68 @@ async function unregisterAppWorkers() {
 }
 ```
 
-unregister() yêu cầu gỡ registration; worker đang chạy hoặc đang kiểm soát client có thể còn tồn tại cho tới khi các client liên quan đóng/điều hướng. Ngoài ra, service worker có thể đăng ký lại nếu ứng dụng vẫn chạy mã đăng ký.
+`unregister()` requests removing the registration; running workers or workers currently controlling clients can persist until associated clients close or navigate away. Furthermore, a service worker can re-register if the app still executes registration code.
 
-Nếu cần xóa dữ liệu offline, hãy phối hợp:
+When offline data needs removal, coordinate:
 
-1. Ngừng luồng tạo cache mới hoặc đặt phiên bản ứng dụng vào trạng thái cleanup.
-2. Xóa đúng Cache Storage namespace.
-3. Unregister worker nếu tính năng không còn cần.
-4. Đóng tab/reload theo hướng dẫn khi worker cũ còn kiểm soát trang.
-5. Kiểm tra lại sau khi tải trang để xác nhận dữ liệu không bị tạo lại.
+1. Stop flows that create new caches or switch the application into cleanup mode.
+2. Delete the right Cache Storage namespace.
+3. Unregister the worker if the feature is no longer needed.
+4. Close tabs/reload as guided if an old worker still controls the page.
+5. Re-verify after page load to confirm data is not recreated.
 
-### HTTP cache khác Cache Storage
+### HTTP cache differs from Cache Storage
 
-Cache Storage do ứng dụng truy cập qua Cache API. HTTP cache do browser quản lý dựa trên header HTTP và chính sách cache. Xóa cache bằng caches.delete() không xóa HTTP cache. Muốn kiểm tra HTTP cache, dùng DevTools Network hoặc browser controls; server có thể dùng Cache-Control để điều khiển freshness/revalidation.
+Cache Storage is accessed by the application via the Cache API. The HTTP cache is managed by the browser based on HTTP headers and caching policies. Deleting caches with `caches.delete()` does not clear the HTTP cache. To inspect the HTTP cache, use DevTools Network or browser controls; servers can use `Cache-Control` to control freshness/revalidation.
 
-## 7. Xóa cookie
+## 7. Deleting cookies
 
-Cookie được browser quản lý theo các thuộc tính như name, domain, path, expiry, Secure, SameSite và có thể có partitioning. Xóa cookie cần khớp phạm vi cookie đã tạo.
+Cookies are managed by the browser via attributes such as `name`, `domain`, `path`, expiry, `Secure`, `SameSite`, and potentially partitioning. Deleting a cookie requires matching the scope in which it was created.
 
-### Cookie không phải localStorage
+### Cookies are not localStorage
 
-document.cookie chỉ cho JavaScript đọc/ghi những cookie không bị HttpOnly và được phép theo context hiện tại. Nó không thể đọc hoặc xóa cookie HttpOnly.
+`document.cookie` only lets JavaScript read/write cookies that are not `HttpOnly` and are permitted in the current context. It cannot read or delete `HttpOnly` cookies.
 
-### Expire cookie phía client
+### Expiring cookies on the client
 
-Ví dụ cookie được tạo với Path=/:
+Example for a cookie created with `Path=/`:
 
 ```js
 document.cookie =
   'ui-preference=; Max-Age=0; Path=/; SameSite=Lax; Secure';
 ```
 
-Nếu cookie ban đầu có Domain cụ thể, Path khác hoặc thuộc tính Partitioned, cần xóa đúng phạm vi tương ứng. Cookie cùng tên nhưng khác Path/Domain có thể là những cookie khác nhau.
+If the original cookie had a specific `Domain`, a different `Path`, or a `Partitioned` attribute, delete it with the matching scope. Cookies with the same name but different `Path`/`Domain` can be distinct cookies.
 
-Không đặt Domain tùy tiện khi xóa. Cookie host-only và cookie Domain có phạm vi khác nhau.
+Do not specify `Domain` arbitrarily when deleting. Host-only cookies and `Domain` cookies have different scopes.
 
-### HttpOnly cookie phải được server thu hồi
+### HttpOnly cookies must be revoked by the server
 
-Để xóa cookie phiên HttpOnly, server gửi một Set-Cookie mới với cùng name và scope, đặt thời hạn hết hạn:
+To delete an `HttpOnly` session cookie, the server sends a new `Set-Cookie` with the same name and scope, setting an expired lifetime:
 
 ```http
 Set-Cookie: session=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Tên cookie, Path và Domain phải khớp cookie ban đầu. Đồng thời server cần invalidate session tương ứng; expire cookie ở browser không tự thu hồi session phía server nếu token/session ID đã bị sao chép.
+Cookie name, `Path`, and `Domain` must match the original cookie. At the same time, the server must invalidate the corresponding session; expiring the cookie in the browser does not revoke the server-side session if a token/session ID was already copied.
 
-### Logout đúng thứ tự
+### Logout in the proper order
 
-Một quy trình logout an toàn thường:
+A secure logout workflow typically:
 
-1. Server xác thực yêu cầu logout và invalidate session/token phía server.
-2. Server gửi cookie hết hạn với scope khớp cookie phiên.
-3. Ứng dụng xóa dữ liệu client thuộc phiên hiện tại theo namespace.
-4. Xóa cache chứa dữ liệu riêng tư và xử lý service worker theo thiết kế.
-5. Điều hướng tới trang đã đăng xuất và xác minh back/forward cache không làm lộ giao diện phiên cũ.
+1. Server authenticates the logout request and invalidates the session/token server-side.
+2. Server sends expired cookies with scopes matching the session cookies.
+3. Application deletes client-side data belonging to the current session by namespace.
+4. Deletes caches containing private data and handles service workers as designed.
+5. Navigates to the logged-out page and verifies back/forward cache does not expose old session UI.
 
-Không coi việc gọi localStorage.clear() là logout hoàn chỉnh.
+Never treat calling `localStorage.clear()` as a complete logout.
 
-## 8. Xóa dữ liệu OPFS
+## 8. Deleting OPFS data
 
-Origin Private File System (OPFS) cung cấp vùng file riêng cho origin thông qua Storage API. Nếu ứng dụng dùng OPFS, phải đưa nó vào inventory và cleanup riêng.
+Origin Private File System (OPFS) provides an origin-private file area via the Storage API. If an application uses OPFS, include it in your inventory and dedicated cleanup.
 
-Ví dụ xóa một file trong thư mục gốc:
+Example deleting a file in the root directory:
 
 ```js
 async function deleteOpfsFile(fileName) {
@@ -309,7 +309,7 @@ async function deleteOpfsFile(fileName) {
 }
 ```
 
-Xóa thư mục con và nội dung bên trong:
+Deleting a subdirectory and its contents:
 
 ```js
 async function deleteOpfsDirectory(directoryName) {
@@ -318,46 +318,46 @@ async function deleteOpfsDirectory(directoryName) {
 }
 ```
 
-API OPFS và hỗ trợ đồng đều cần được kiểm tra trên browser mục tiêu. Chỉ xóa file/thư mục thuộc namespace của ứng dụng; không xóa toàn bộ root nếu ứng dụng hoặc module khác đang lưu dữ liệu cần giữ.
+OPFS APIs and uniform support must be verified on target browsers. Only delete files/directories belonging to your application's namespace; do not wipe the entire root if other apps or modules store data that must be retained.
 
-## 9. Clear-Site-Data: yêu cầu browser xóa dữ liệu qua response
+## 9. Clear-Site-Data: asking the browser to delete data via response
 
-Header Clear-Site-Data cho phép server yêu cầu browser xóa một số loại dữ liệu liên quan tới origin trả response. Header này thường hữu ích cho logout, sự cố bảo mật hoặc quy trình reset ứng dụng.
+The `Clear-Site-Data` header allows the server to ask the browser to clear specific types of data associated with the origin returning the response. This header is often useful for logout, security incidents, or application reset workflows.
 
-Ví dụ:
+Example:
 
 ```http
 Clear-Site-Data: "cache", "cookies", "storage"
 ```
 
-Các directive thường gặp:
+Common directives:
 
-| Directive | Phạm vi khái quát |
+| Directive | General scope |
 | --- | --- |
-| "cache" | Yêu cầu xóa cache HTTP liên quan tới origin theo hỗ trợ của browser. |
-| "cookies" | Xóa cookie trong phạm vi domain liên quan; có thể ảnh hưởng các subdomain và ứng dụng khác cùng registered domain. |
-| "storage" | Xóa dữ liệu storage của origin như DOM storage, IndexedDB, Cache Storage và các loại được browser hỗ trợ. |
-| "*" | Yêu cầu xóa tất cả nhóm dữ liệu mà browser hỗ trợ trong cơ chế này. |
+| "cache" | Requests clearing HTTP caches related to the origin per browser support. |
+| "cookies" | Clears cookies within the related domain scope; can affect subdomains and other apps sharing the registered domain. |
+| "storage" | Clears origin storage data such as DOM storage, IndexedDB, Cache Storage, and browser-supported types. |
+| "*" | Requests clearing all data categories supported by the browser in this mechanism. |
 
-Hỗ trợ và phạm vi chi tiết có thể khác giữa browser. Header phải được gửi từ secure context/HTTPS để browser xử lý theo yêu cầu của chuẩn. Kiểm tra tài liệu browser mục tiêu và thử nghiệm trên staging trước khi bật rộng.
+Support and exact scope may vary across browsers. The header must be sent from a secure context/HTTPS for the browser to process it per specification. Check target browser documentation and test in staging before enabling broadly.
 
-### Cẩn trọng với cookies directive
+### Be cautious with the cookies directive
 
-"cookies" có thể tác động tới cookie thuộc registered domain và subdomain, không chỉ một ứng dụng ở một origin. Nếu app.example.com, auth.example.com và shop.example.com dùng chung domain cookie hoặc có cookie liên quan, xóa cookie có thể đăng xuất nhiều dịch vụ.
+`"cookies"` can affect cookies belonging to the registered domain and subdomains, not just a single app on one origin. If `app.example.com`, `auth.example.com`, and `shop.example.com` share domain cookies or have related cookies, clearing cookies can log users out of multiple services.
 
-Chỉ dùng directive này khi đã đánh giá tác động trên toàn domain. Nếu cần logout một ứng dụng, server có thể expire đúng cookie phiên theo scope thay vì xóa cookie diện rộng.
+Only use this directive after evaluating domain-wide impact. If logging out a single app, the server can expire the exact session cookie by scope instead of clearing cookies broadly.
 
-### Clear-Site-Data không thay thế xóa phía server
+### Clear-Site-Data does not replace server-side deletion
 
-Header yêu cầu browser dọn dữ liệu local. Nó không tự xóa bản ghi trong database server, không revoke session trong backend và không bảo đảm xóa bản sao đã export hoặc đồng bộ sang thiết bị khác.
+The header asks the browser to clean up local data. It does not automatically delete records in server databases, revoke sessions in the backend, or guarantee deletion of copies exported or synced to other devices.
 
-Nếu cần xóa tài khoản, server phải thực hiện quy trình xóa dữ liệu phía backend theo chính sách sản phẩm và pháp lý; Clear-Site-Data chỉ xử lý phần dữ liệu browser trong phạm vi được hỗ trợ.
+If account deletion is needed, the server must perform backend data deletion workflows per product and legal policies; `Clear-Site-Data` only handles browser data within supported scope.
 
-## 10. Kiểm tra quota và usage bằng Storage API
+## 10. Checking quota and usage via the Storage API
 
-Browser cấp dung lượng storage theo chính sách riêng. Không có một quota cố định áp dụng cho mọi browser, thiết bị, profile hoặc origin.
+Browsers allocate storage capacity under their own policies. There is no fixed quota applicable to every browser, device, profile, or origin.
 
-navigator.storage.estimate() trả về ước lượng usage và quota:
+`navigator.storage.estimate()` returns estimated usage and quota:
 
 ```js
 async function inspectStorageUsage() {
@@ -378,15 +378,15 @@ async function inspectStorageUsage() {
 console.log(await inspectStorageUsage());
 ```
 
-Ý nghĩa:
+Meaning:
 
-- usage: dung lượng ước tính đang được sử dụng.
-- quota: giới hạn ước tính browser hiện cấp cho origin/storage bucket.
-- usageDetails: breakdown theo loại storage nếu browser cung cấp; có thể không có hoặc không đầy đủ.
+- `usage`: estimated storage currently used.
+- `quota`: estimated limit currently allocated by the browser to the origin/storage bucket.
+- `usageDetails`: breakdown by storage type if provided by the browser; may be absent or incomplete.
 
-Đây là số liệu ước lượng. Browser có thể tính thêm overhead, làm tròn hoặc thay đổi quota theo dung lượng thiết bị và chính sách quản lý.
+These are estimated metrics. Browsers may include overhead, round values, or adjust quotas based on device disk space and management policies.
 
-### Tính tỷ lệ sử dụng
+### Calculating usage ratio
 
 ```js
 async function getStorageRatio() {
@@ -401,13 +401,13 @@ async function getStorageRatio() {
 }
 ```
 
-Không hiển thị tỷ lệ như cam kết chính xác còn bao nhiêu byte. Hãy dùng nó để cảnh báo sớm và chuẩn bị cleanup, không thay thế xử lý lỗi khi ghi.
+Do not display the ratio as an exact guarantee of remaining bytes. Use it for early warnings and preparing cleanup, not as a replacement for error handling when writing.
 
-## 11. QuotaExceededError và chiến lược ghi an toàn
+## 11. QuotaExceededError and safe write strategies
 
-Khi storage đầy hoặc browser không cấp thêm dung lượng, thao tác ghi có thể thất bại. Tên lỗi thường gặp là QuotaExceededError, nhưng API cụ thể có thể biểu diễn lỗi qua exception, request error hoặc transaction abort.
+When storage is full or the browser refuses additional capacity, write operations can fail. A common error name is `QuotaExceededError`, though specific APIs may surface errors via exceptions, request errors, or transaction aborts.
 
-Ví dụ với localStorage:
+Example with `localStorage`:
 
 ```js
 function saveDraft(key, value) {
@@ -424,29 +424,29 @@ function saveDraft(key, value) {
 }
 ```
 
-Với IndexedDB, cần lắng nghe error/abort trên request và transaction. Không chỉ kiểm tra promise wrapper của ứng dụng nếu wrapper có thể che mất lỗi transaction.
+With IndexedDB, listen to `error`/`abort` on both requests and transactions. Do not rely solely on an application promise wrapper if that wrapper could mask transaction errors.
 
-### Khi gần hết quota
+### When approaching quota limits
 
-Một chiến lược phù hợp:
+An appropriate strategy:
 
-1. Xác định dữ liệu nào là cache có thể tái tạo và dữ liệu nào là dữ liệu người dùng.
-2. Xóa cache cũ hoặc cache version không còn dùng.
-3. Nén/giảm kích thước dữ liệu nếu phù hợp.
-4. Chia ghi thành transaction nhỏ có thể retry an toàn.
-5. Giữ bản nháp hoặc bản backup trước khi thay thế dữ liệu quan trọng.
-6. Thông báo rõ nếu người dùng cần giải phóng dung lượng hoặc xuất dữ liệu.
+1. Distinguish rebuildable cache data from user data.
+2. Delete old caches or unused cache versions.
+3. Compress/reduce data size if appropriate.
+4. Split writes into small transactions that can retry safely.
+5. Keep drafts or backups before replacing critical data.
+6. Clearly inform users if they need to free space or export data.
 
-Không tự động xóa dữ liệu người dùng để giải phóng quota khi chưa có chính sách và xác nhận phù hợp. Cache thường có thể tái tạo; bản ghi offline chưa đồng bộ có thể không thể phục hồi.
+Do not automatically delete user data to free quota without an appropriate policy and confirmation. Caches are usually rebuildable; unsynced offline records may be unrecoverable.
 
-## 12. Persistence: yêu cầu lưu trữ bền vững
+## 12. Persistence: requesting durable storage
 
-Storage API có hai phương thức quan trọng:
+The Storage API has two key methods:
 
-- navigator.storage.persisted() kiểm tra origin/storage bucket hiện có được đánh dấu persistent hay chưa.
-- navigator.storage.persist() yêu cầu browser cấp persistent storage.
+- `navigator.storage.persisted()` checks whether the origin/storage bucket is currently marked persistent.
+- `navigator.storage.persist()` asks the browser to grant persistent storage.
 
-Ví dụ:
+Example:
 
 ```js
 async function requestPersistentStorage() {
@@ -470,108 +470,108 @@ async function requestPersistentStorage() {
 console.log(await requestPersistentStorage());
 ```
 
-Browser có thể tự quyết định dựa trên mức độ người dùng tương tác, cài đặt, dung lượng thiết bị và chính sách riêng. persist() có thể trả về false; ứng dụng không thể ép browser cấp persistent storage.
+Browsers decide automatically based on user engagement, settings, device space, and internal policies. `persist()` may return `false`; applications cannot force the browser to grant persistent storage.
 
-### Persistent không có nghĩa là không thể bị xóa
+### Persistent does not mean undeletable
 
-Persistent storage chủ yếu bảo vệ dữ liệu khỏi cơ chế tự động eviction do áp lực dung lượng. Nó không ngăn:
+Persistent storage primarily protects data from automatic eviction due to disk pressure. It does not prevent:
 
-- Người dùng xóa site data trong cài đặt browser.
-- Người dùng xóa dữ liệu qua DevTools.
-- Ứng dụng gọi API xóa.
-- Profile browser bị xóa hoặc thiết bị được reset.
-- Dữ liệu bị mất do lỗi thiết bị, lỗi phần mềm hoặc đồng bộ thất bại.
+- Users clearing site data in browser settings.
+- Users deleting data via DevTools.
+- Applications calling deletion APIs.
+- Browser profiles being deleted or devices reset.
+- Data loss due to hardware failure, software bugs, or failed synchronization.
 
-Vì vậy, persistence không thay thế backup, export hoặc đồng bộ dữ liệu quan trọng.
+Therefore, persistence does not replace backups, exports, or synchronization of critical data.
 
-## 13. Eviction và recovery
+## 13. Eviction and recovery
 
-Browser có thể thu hồi dữ liệu storage của origin để giải phóng dung lượng, đặc biệt với storage không persistent. Điều kiện và thuật toán phụ thuộc browser, hệ điều hành, dung lượng còn lại, mức độ sử dụng và trạng thái persistence.
+Browsers may reclaim an origin's storage data to free disk space, especially for non-persistent storage. Conditions and algorithms depend on the browser, OS, remaining disk space, usage frequency, and persistence status.
 
-### Phân loại dữ liệu trước khi lưu
+### Classify data before storing
 
-| Loại dữ liệu | Ví dụ | Cách phục hồi |
+| Data type | Example | Recovery method |
 | --- | --- | --- |
-| Cache có thể tái tạo | Ảnh, response API công khai, bundle | Tải lại từ server/CDN. |
-| Dữ liệu tạm | Search history tạm, filter UI | Khởi tạo lại hoặc yêu cầu người dùng nhập. |
-| Dữ liệu người dùng chưa đồng bộ | Bản nháp, hàng đợi offline | Backup/export hoặc đồng bộ server; cần cảnh báo rõ. |
-| Dữ liệu authoritative | Hồ sơ, đơn hàng, quyền tài khoản | Lấy lại từ backend sau xác thực. |
-| Credential/session | Session cookie, token | Khôi phục bằng luồng đăng nhập/refresh an toàn, không backup credential tùy tiện. |
+| Rebuildable cache | Images, public API responses, bundles | Re-download from server/CDN. |
+| Temporary data | Temporary search history, UI filters | Re-initialize or ask user to re-enter. |
+| Unsynced user data | Drafts, offline queues | Backup/export or server sync; clear warnings needed. |
+| Authoritative data | Profiles, orders, account permissions | Fetch again from backend after authentication. |
+| Credentials/sessions | Session cookies, tokens | Recover via secure login/refresh flows; never arbitrarily back up credentials. |
 
-### Recovery không bắt đầu bằng cách xóa mọi thứ
+### Recovery does not start by deleting everything
 
-Khi ứng dụng phát hiện dữ liệu lỗi:
+When an application detects corrupted data:
 
-1. Xác định loại storage và phiên bản schema.
-2. Kiểm tra xem dữ liệu có thể đọc hoặc export được không.
-3. Sao lưu phần còn đọc được trước khi destructive reset.
-4. Chỉ xóa namespace/database/cache bị lỗi.
-5. Khởi tạo schema/cache mới.
-6. Đồng bộ lại từ server hoặc import backup.
-7. Ghi nhận trạng thái recovery mà không log dữ liệu nhạy cảm.
+1. Identify the storage type and schema version.
+2. Check whether data can be read or exported.
+3. Back up readable portions before a destructive reset.
+4. Delete only the corrupted namespace/database/cache.
+5. Re-initialize the new schema/cache.
+6. Re-sync from server or import the backup.
+7. Log recovery status without logging sensitive data.
 
-Nếu IndexedDB migration thất bại, không lập tức xóa database chứa dữ liệu offline chưa đồng bộ. Cần có đường phục hồi hoặc yêu cầu người dùng export trước.
+If an IndexedDB migration fails, do not immediately delete a database containing unsynced offline data. Provide a recovery path or prompt the user to export first.
 
-### Thiết kế dữ liệu có thể tái tạo
+### Design rebuildable data
 
-- Dùng versioned cache name để xóa cache cũ sau khi cache mới hoạt động.
-- Giữ dữ liệu quan trọng trong backend có backup phù hợp.
-- Có export/import cho dữ liệu người dùng tạo offline nếu sản phẩm cần.
-- Dùng transaction để cập nhật nhất quán.
-- Thiết kế retry idempotent cho đồng bộ.
-- Không xem browser storage là bản lưu duy nhất của dữ liệu quan trọng.
+- Use versioned cache names to delete old caches after new caches work.
+- Keep critical data in a backend with proper backups.
+- Provide export/import for user-created offline data if the product needs it.
+- Use transactions for consistent updates.
+- Design idempotent retries for synchronization.
+- Do not treat browser storage as the sole copy of critical data.
 
-## 14. Kiểm tra và xóa dữ liệu bằng DevTools
+## 14. Inspecting and deleting data with DevTools
 
-DevTools giúp xác định dữ liệu nào đang tồn tại và kiểm tra thao tác xóa. Tên tab có thể khác theo browser; hướng dẫn dưới đây mô tả Chromium DevTools phổ biến.
+DevTools helps identify which data exists and verify deletion operations. Tab names vary by browser; the instructions below describe common Chromium DevTools.
 
-### Application → Storage
+### Application -> Storage
 
-Mở DevTools → **Application** → **Storage**:
+Open DevTools -> **Application** -> **Storage**:
 
-- Xem loại storage được browser quản lý cho origin.
-- Dùng phần usage/quota nếu phiên bản DevTools cung cấp.
-- Chọn **Clear site data** để xóa nhóm dữ liệu được hỗ trợ.
-- Kiểm tra các checkbox trước khi xác nhận, vì thao tác có thể xóa IndexedDB, Local and session storage, Cache Storage, cookies hoặc service workers tùy browser/phiên bản.
+- Inspect storage types managed by the browser for the origin.
+- Check the usage/quota section if provided by the DevTools version.
+- Select **Clear site data** to delete supported data categories.
+- Verify checkboxes before confirming, as the operation may delete IndexedDB, Local and session storage, Cache Storage, cookies, or service workers depending on browser/version.
 
-Clear site data là thao tác destructive. Trong lab, dùng origin thử nghiệm. Trong production, không hướng dẫn người dùng xóa toàn bộ site data nếu chỉ cần xóa một mục.
+**Clear site data** is destructive. In labs, use a test origin. In production, do not tell users to clear all site data if only one item needs clearing.
 
-### Kiểm tra từng storage area
+### Checking each storage area
 
-| DevTools panel | Việc cần kiểm tra |
+| DevTools panel | What to check |
 | --- | --- |
-| Local Storage | Key/value, origin, dữ liệu còn sót sau logout. |
-| Session Storage | Dữ liệu theo tab/browsing context. |
-| IndexedDB | Database, object store, record và schema version. |
-| Cache Storage | Cache name, request/response được lưu. |
+| Local Storage | Key/value, origin, leftover data after logout. |
+| Session Storage | Per-tab/browsing-context data. |
+| IndexedDB | Databases, object stores, records, and schema version. |
+| Cache Storage | Cache names, stored requests/responses. |
 | Cookies | Name, Domain, Path, Expires, Secure, HttpOnly, SameSite. |
-| Service Workers | Registration, scope, status, client đang được worker kiểm soát. |
-| Storage/Quota | Usage, quota và persistence nếu browser hiển thị. |
+| Service Workers | Registrations, scopes, statuses, clients controlled by workers. |
+| Storage/Quota | Usage, quota, and persistence if displayed by browser. |
 
 ### Network
 
-Mở Network và kiểm tra:
+Open Network and inspect:
 
-- Response Set-Cookie khi logout.
-- Header Clear-Site-Data nếu server sử dụng.
-- Request/response sau khi xóa để phát hiện service worker hoặc ứng dụng tạo lại dữ liệu.
-- Cache status và response header để phân biệt HTTP cache với Cache Storage.
+- `Set-Cookie` responses on logout.
+- `Clear-Site-Data` header if used by the server.
+- Requests/responses after deletion to detect whether a service worker or the app recreates data.
+- Cache status and response headers to distinguish HTTP cache from Cache Storage.
 
-### Application → Service Workers
+### Application -> Service Workers
 
-Kiểm tra worker có registration nào còn hoạt động. Thử unregister trong lab, reload trang và quan sát ứng dụng có đăng ký lại worker hay không. Nếu có, tìm mã bootstrap đăng ký worker và điều kiện kích hoạt.
+Check whether any worker has an active registration. Try unregistering in the lab, reload the page, and observe whether the app re-registers the worker. If it does, locate the worker registration bootstrap code and trigger conditions.
 
-### Xác nhận sau khi xóa
+### Verify after deletion
 
-Không dừng ở việc nút Clear báo thành công. Hãy reload trang, kiểm tra lại từng storage area và quan sát request mạng. Dữ liệu có thể được tạo lại bởi ứng dụng, worker hoặc API sau lần tải tiếp theo.
+Do not stop just because a Clear button reports success. Reload the page, re-check every storage area, and observe network requests. Data can be recreated by the app, worker, or APIs on the next load.
 
-## 15. Thực hành tổng hợp: quota, persistence, xóa và recovery
+## 15. Comprehensive lab: quota, persistence, deletion, and recovery
 
-Thực hành trên origin local/HTTPS do người học kiểm soát. Chỉ dùng dữ liệu giả; không thử xóa site data của tài khoản hoặc website production.
+Practice on a local/HTTPS origin you control. Use mock data only; never test clearing site data on production accounts or websites.
 
-### 15.1. Tạo dữ liệu mẫu
+### 15.1. Create sample data
 
-Mở Console:
+Open the Console:
 
 ```js
 localStorage.setItem('lab.preference', 'dark');
@@ -591,7 +591,7 @@ await new Promise((resolve, reject) => {
     const transaction = db.transaction('notes', 'readwrite');
     transaction.objectStore('notes').put({
       id: 'note-1',
-      text: 'Dữ liệu thử nghiệm'
+      text: 'Test data'
     });
     transaction.oncomplete = () => {
       db.close();
@@ -610,9 +610,9 @@ await cache.put(
 );
 ```
 
-Mở Application panel và xác nhận các mục đã xuất hiện trong Local Storage, Session Storage, IndexedDB và Cache Storage.
+Open the Application panel and confirm entries appear in Local Storage, Session Storage, IndexedDB, and Cache Storage.
 
-### 15.2. Đo quota và persistence
+### 15.2. Measure quota and persistence
 
 ```js
 const estimate = await navigator.storage.estimate();
@@ -628,7 +628,7 @@ console.log({
 });
 ```
 
-Ghi lại số liệu quan sát được. Thử yêu cầu persistence:
+Record the observed metrics. Try requesting persistence:
 
 ```js
 const persistResult = navigator.storage.persist
@@ -637,9 +637,9 @@ const persistResult = navigator.storage.persist
 console.log({ persistResult });
 ```
 
-Kết quả false không phải lỗi lập trình; browser có quyền từ chối yêu cầu.
+A `false` result is not a programming error; the browser has the right to deny the request.
 
-### 15.3. Xóa theo namespace
+### 15.3. Delete by namespace
 
 ```js
 localStorage.removeItem('lab.preference');
@@ -647,11 +647,11 @@ sessionStorage.removeItem('lab.tab-state');
 await caches.delete('storage-lab-v1');
 ```
 
-Kiểm tra các key và cache đã biến mất. Database storage-lab vẫn còn vì chưa gọi API xóa IndexedDB.
+Verify the keys and cache have disappeared. The `storage-lab` database still remains because the IndexedDB deletion API has not been called yet.
 
-### 15.4. Xóa IndexedDB và quan sát blocked
+### 15.4. Delete IndexedDB and observe blocked
 
-Đóng tất cả connection của database rồi chạy:
+Close all database connections and run:
 
 ```js
 await new Promise((resolve, reject) => {
@@ -660,14 +660,14 @@ await new Promise((resolve, reject) => {
   request.onsuccess = () => resolve();
   request.onerror = () => reject(request.error);
   request.onblocked = () => {
-    console.warn('Hãy đóng các tab/context đang giữ database.');
+    console.warn('Please close tabs/contexts holding the database.');
   };
 });
 ```
 
-Thử mở database ở tab thứ hai trước khi xóa để quan sát sự kiện blocked. Sau đó đóng connection ở tab thứ hai và xác nhận thao tác xóa hoàn tất.
+Try opening the database in a second tab before deleting to observe the `blocked` event. Then close the connection in the second tab and confirm deletion completes.
 
-### 15.5. Xóa service worker nếu lab có đăng ký
+### 15.5. Delete service workers if registered in the lab
 
 ```js
 const registrations =
@@ -680,79 +680,79 @@ console.table(
 );
 ```
 
-Trong lab, thử unregister registration thuộc ứng dụng rồi reload. Xác nhận worker không tự đăng ký lại nếu ứng dụng đã tắt chức năng đó.
+In the lab, try unregistering the application's registration and reloading. Confirm the worker does not re-register automatically if the app has disabled that feature.
 
-### 15.6. Thử Clear-Site-Data
+### 15.6. Test Clear-Site-Data
 
-Trên response HTTPS của route reset thử nghiệm, server gửi:
+On an HTTPS response for a test reset route, the server sends:
 
 ```http
 Clear-Site-Data: "cache", "storage"
 ```
 
-Tải route bằng browser profile thử nghiệm, sau đó kiểm tra Application panel. Nếu thử cookies, chỉ dùng domain lab không chia sẻ cookie với ứng dụng khác và ghi nhận phạm vi subdomain theo browser.
+Load the route using a test browser profile, then inspect the Application panel. If testing cookies, use only a lab domain that does not share cookies with other apps and note subdomain scope per browser.
 
-### 15.7. Mô phỏng recovery
+### 15.7. Simulate recovery
 
-Trước khi xóa database mẫu, export record ra một object/JSON trong bộ nhớ hoặc file thử nghiệm. Xóa database, tạo lại schema rồi import record. Xác minh dữ liệu khôi phục đúng và transaction hoàn tất.
+Before deleting the sample database, export records to an in-memory object/JSON or test file. Delete the database, recreate the schema, and import the records. Verify data restores properly and the transaction completes.
 
-Không dùng bản export chứa token/session hoặc dữ liệu cá nhân thật. Trong ứng dụng thực tế, backup cần kiểm soát quyền truy cập và vòng đời riêng.
+Do not use exports containing real tokens/sessions or personal data. In real applications, backups require separate access controls and lifecycles.
 
-### 15.8. Bằng chứng cần lưu
+### 15.8. Evidence to record
 
-| Bằng chứng | Điều cần xác nhận |
+| Evidence | What to verify |
 | --- | --- |
-| Application panel trước xóa | Dữ liệu mẫu có trong các storage area đã tạo. |
-| Storage estimate | Có usage/quota và persistence state nếu browser hỗ trợ. |
-| Xóa namespace | Chỉ key/cache thuộc lab bị xóa. |
-| IndexedDB blocked | Connection mở ở context khác có thể trì hoãn deleteDatabase. |
-| Service worker | Unregister và cache deletion là hai thao tác riêng. |
-| Clear-Site-Data | Browser xử lý directive theo phạm vi hỗ trợ. |
-| Recovery | Dữ liệu mẫu được export, database tạo lại và record import thành công. |
+| Application panel before deletion | Sample data exists in the created storage areas. |
+| Storage estimate | Shows usage/quota and persistence state if supported by browser. |
+| Namespace deletion | Only lab keys/caches were deleted. |
+| IndexedDB blocked | An open connection in another context can delay `deleteDatabase`. |
+| Service worker | Unregistering and cache deletion are two separate operations. |
+| Clear-Site-Data | Browser processes directives within supported scope. |
+| Recovery | Sample data was exported, database recreated, and records imported successfully. |
 
-## 16. Những lỗi thường gặp
+## 16. Common mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to inspect |
 | --- | --- | --- |
-| localStorage.clear() nhưng dữ liệu vẫn còn | Dữ liệu nằm trong IndexedDB, cookie hoặc Cache Storage | Kiểm tra từng storage area trong Application. |
-| Xóa cache nhưng offline vẫn hoạt động | Service worker còn chạy hoặc HTTP cache còn dữ liệu | Kiểm tra Service Workers và Network cache. |
-| deleteDatabase() bị blocked | Tab/worker khác vẫn mở connection | Xử lý versionchange, đóng mọi connection và thử lại. |
-| Cookie vẫn tồn tại | Sai Path/Domain hoặc cookie HttpOnly | Kiểm tra cookie attributes và expire từ server. |
-| Storage usage không giảm ngay | Browser cập nhật số liệu bất đồng bộ, dữ liệu khác vẫn còn hoặc overhead | Reload/đo lại và kiểm tra từng loại storage. |
-| persist() trả false | Browser không cấp persistent storage theo policy | Xử lý như storage có thể bị eviction; duy trì backup. |
-| Ghi dữ liệu lỗi | Quota đầy hoặc storage bị giới hạn | Bắt QuotaExceededError/transaction abort và cleanup có chọn lọc. |
-| Dữ liệu xuất hiện lại sau Clear-Site-Data | Ứng dụng/worker/API tạo lại dữ liệu sau reload | Theo dõi Network, service worker và luồng bootstrap. |
-| Xóa toàn site làm mất dữ liệu module khác | Nhiều tính năng cùng dùng một origin | Dùng namespace và xóa theo owner khi có thể. |
+| `localStorage.clear()` called yet data remains | Data resides in IndexedDB, cookies, or Cache Storage | Inspect each storage area in Application. |
+| Cache deleted yet offline still works | Service worker still running or HTTP cache still holds data | Check Service Workers and Network cache. |
+| `deleteDatabase()` is blocked | Another tab/worker still holds an open connection | Handle `versionchange`, close all connections, and retry. |
+| Cookie still exists | Wrong `Path`/`Domain` or `HttpOnly` cookie | Inspect cookie attributes and expire from server. |
+| Storage usage does not drop immediately | Browser updates metrics asynchronously, other data remains, or overhead | Reload/re-measure and inspect each storage type. |
+| `persist()` returns false | Browser denied persistent storage per policy | Treat as evictable storage; maintain backups. |
+| Data write fails | Quota full or storage restricted | Catch `QuotaExceededError`/transaction abort and perform selective cleanup. |
+| Data reappears after Clear-Site-Data | App/worker/API recreates data after reload | Monitor Network, service workers, and bootstrap flow. |
+| Clearing whole site loses another module's data | Multiple features share one origin | Use namespaces and delete by owner where possible. |
 
-## 17. Checklist production
+## 17. Production checklist
 
-| Hạng mục | Câu hỏi rà soát | Kết quả mong đợi |
+| Item | Review question | Expected outcome |
 | --- | --- | --- |
-| Inventory | Đã liệt kê local/session storage, IDB, Cache API, cookies, worker và OPFS chưa? | Có owner và chính sách retention cho từng nhóm. |
-| Scope | Thao tác xóa nhắm key, database, cache, cookie hay toàn origin? | Phạm vi tối thiểu đáp ứng yêu cầu. |
-| Namespace | Nhiều module có dùng chung origin/storage area không? | Prefix và tên database/cache có quy ước rõ. |
-| IndexedDB | Có xử lý versionchange, blocked, error và transaction abort không? | Không giữ connection cũ làm kẹt migration/xóa. |
-| Service worker | Có phân biệt cache deletion với unregister không? | Cleanup xử lý cả hai theo vòng đời ứng dụng. |
-| Cookies | Có expire đúng name, Path, Domain và xử lý HttpOnly phía server không? | Cookie phiên được thu hồi đúng scope. |
-| Server session | Logout có invalidate session/token ở backend không? | Credential bị revoke phía server. |
-| Quota | Có đo usage/quota và bắt lỗi khi ghi không? | Có cleanup cache và xử lý quota có kiểm soát. |
-| Persistence | Có giả định dữ liệu persistent không bao giờ mất không? | Luôn có backup/recovery cho dữ liệu quan trọng. |
-| Recovery | Có export, migration, retry và restore path không? | Có thể khôi phục dữ liệu chưa đồng bộ. |
-| Clear-Site-Data | Directive có ảnh hưởng cookie/subdomain khác không? | Đánh giá domain scope và browser support trước khi bật. |
-| DevTools | Đã xác minh trước/sau xóa trên browser mục tiêu chưa? | Có bằng chứng Application, Network và Service Workers. |
-| Privacy | Có lưu credential hoặc dữ liệu nhạy cảm quá mức trong browser storage không? | Thu thập tối thiểu, mã hóa phù hợp và server-side controls. |
+| Inventory | Have local/session storage, IDB, Cache API, cookies, workers, and OPFS been listed? | Clear owner and retention policy for each group. |
+| Scope | Does deletion target a key, database, cache, cookie, or whole origin? | Minimum scope satisfying requirements. |
+| Namespace | Do multiple modules share an origin/storage area? | Prefixes and database/cache names follow clear conventions. |
+| IndexedDB | Are `versionchange`, `blocked`, `error`, and transaction `abort` handled? | Old connections do not stall migrations/deletions. |
+| Service worker | Are cache deletion and unregistering distinguished? | Cleanup handles both per application lifecycle. |
+| Cookies | Are cookies expired with exact name, `Path`, `Domain`, and `HttpOnly` handled server-side? | Session cookies revoked with matching scope. |
+| Server session | Does logout invalidate sessions/tokens on the backend? | Credentials revoked server-side. |
+| Quota | Are usage/quota measured and write errors caught? | Cache cleanup and controlled quota handling exist. |
+| Persistence | Is persistent data assumed never to be lost? | Always have backup/recovery for critical data. |
+| Recovery | Are export, migration, retry, and restore paths present? | Unsynced data can be recovered. |
+| Clear-Site-Data | Do directives affect other cookies/subdomains? | Evaluate domain scope and browser support before enabling. |
+| DevTools | Verified before/after deletion on target browsers? | Evidence from Application, Network, and Service Workers. |
+| Privacy | Are credentials or excessive sensitive data stored in browser storage? | Minimal collection, proper encryption, and server-side controls. |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. Vì sao localStorage.clear() không xóa toàn bộ dữ liệu mà website đã lưu?
-2. Khác biệt giữa xóa một key, xóa một IndexedDB database và Clear-Site-Data là gì?
-3. Vì sao deleteDatabase() có thể bị blocked và ứng dụng nên xử lý versionchange ra sao?
-4. Cache Storage khác HTTP cache như thế nào?
-5. Vì sao xóa Cache Storage không đồng nghĩa unregister service worker?
-6. Tại sao JavaScript không thể xóa cookie HttpOnly và server cần làm gì khi logout?
-7. navigator.storage.estimate() cung cấp usage/quota với giới hạn nào?
-8. persist() có bảo đảm dữ liệu không bao giờ bị xóa không?
-9. Khi gặp QuotaExceededError, vì sao phải phân biệt cache tái tạo với dữ liệu offline chưa đồng bộ?
-10. Làm thế nào kiểm tra bằng DevTools rằng dữ liệu đã bị xóa và không bị service worker/app tạo lại?
+1. Why does `localStorage.clear()` not delete all data saved by a website?
+2. What is the difference between deleting a key, deleting an IndexedDB database, and `Clear-Site-Data`?
+3. Why can `deleteDatabase()` be blocked and how should applications handle `versionchange`?
+4. How does Cache Storage differ from the HTTP cache?
+5. Why does deleting Cache Storage not equate to unregistering a service worker?
+6. Why can JavaScript not delete `HttpOnly` cookies and what must the server do on logout?
+7. What limitations apply to the usage/quota provided by `navigator.storage.estimate()`?
+8. Does `persist()` guarantee data will never be deleted?
+9. When encountering `QuotaExceededError`, why distinguish rebuildable caches from unsynced offline data?
+10. How do you verify in DevTools that data was deleted and not recreated by a service worker or app?
 
-**Tiêu chí hoàn thành:** người học có thể kiểm kê đúng các storage area, xóa dữ liệu theo phạm vi nhỏ nhất, xác minh quota và persistence, xử lý IndexedDB blocked và cookie HttpOnly đúng cách, dùng DevTools để kiểm tra trước/sau, đồng thời có backup/recovery cho dữ liệu quan trọng trước khi thực hiện thao tác destructive.
+**Completion criteria:** learners can accurately inventory storage areas, delete data at the smallest necessary scope, verify quota and persistence, properly handle IndexedDB `blocked` and `HttpOnly` cookies, use DevTools to verify before/after states, and provide backup/recovery for critical data before destructive operations.

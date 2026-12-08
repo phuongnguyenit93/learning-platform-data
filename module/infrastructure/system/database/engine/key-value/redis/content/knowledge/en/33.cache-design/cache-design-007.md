@@ -1,173 +1,173 @@
-# Cache penetration, negative caching và bộ lọc thành viên
+# Cache Penetration, Negative Caching, and Membership Filters
 
-## 1. Vấn đề: truy vấn một khóa không tồn tại
+## 1. The Problem: Querying Non-Existent Keys
 
-Trong một hệ thống dùng Redis làm cache trước cơ sở dữ liệu, luồng đọc thông thường là **cache-aside**: ứng dụng tìm dữ liệu trong Redis, nếu không thấy thì truy vấn cơ sở dữ liệu (DB), sau đó lưu kết quả vào Redis để phục vụ lần đọc tiếp theo. Cách này hoạt động tốt với khóa có dữ liệu. Tuy nhiên, nếu một mã sản phẩm không tồn tại, cả Redis lẫn DB đều không có bản ghi tương ứng. Những lần yêu cầu kế tiếp lại tiếp tục đi tới DB.
+In a system using Redis as a cache in front of a database, the standard read flow is **cache-aside**: the application checks Redis, queries the database (DB) on a miss, and caches the result for subsequent reads. This works well for keys that exist. However, if a product ID does not exist, neither Redis nor the DB holds a record. Every subsequent request goes straight to the DB again.
 
-Hiện tượng **cache penetration** xảy ra khi các yêu cầu dành cho dữ liệu không tồn tại xuyên qua lớp cache và liên tục chạm tới hệ thống lưu trữ phía sau. Nó có thể phát sinh tự nhiên từ liên kết cũ, ID nhập sai, bot quét ID, hoặc từ một đợt tấn công gửi nhiều khóa không hợp lệ. Tăng dung lượng Redis hay kéo dài TTL của các bản ghi *đang tồn tại* không giải quyết được các khóa *chưa từng có*.
+**Cache penetration** occurs when requests for non-existent data bypass the cache layer and repeatedly hit the backing storage. It can happen organically from dead links, mistyped IDs, or ID-scanning bots, or maliciously during an attack sending invalid keys. Adding Redis RAM or extending TTLs on *existing* records does nothing for keys that *never existed*.
 
-Ví dụ: API `GET /products/p-999999` tìm một sản phẩm không có trong hệ thống. Nếu mỗi phút có 50.000 yêu cầu truy cập sản phẩm này thì, khi không cache kết quả vắng mặt, DB có thể nhận gần 50.000 lượt truy vấn mỗi phút dù kết quả luôn là “không tìm thấy”. Nếu các yêu cầu lần lượt dùng 50.000 ID ngẫu nhiên khác nhau, chỉ cache một ID không đủ bảo vệ DB.
+Example: `GET /products/p-999999` looks up a non-existent product. At 50,000 requests/minute without caching absent outcomes, the DB absorbs nearly 50,000 queries/minute that all return "not found". If requests cycle through 50,000 distinct random IDs, caching a single ID will not shield the DB either.
 
-Mục tiêu của bài học trong phần **Thiết kế bộ nhớ đệm** của module Redis là nhận diện hai kiểu truy vấn vắng mặt, lựa chọn **negative caching** hoặc **bộ lọc thành viên (membership filter)**, và kết hợp chúng với Redis, TTL, giới hạn lưu lượng cùng quy trình cập nhật dữ liệu. Các cơ chế này cũng cần xử lý chính xác lỗi DB, thay đổi dữ liệu và phân quyền truy cập.
+This lesson in the Redis **Cache Design** chapter covers identifying both absent-query patterns, choosing **negative caching** or **membership filters**, and integrating them with Redis, TTLs, rate limiting, and update pipelines—while properly handling DB errors, mutations, and authorization.
 
-### Phân biệt với các sự cố cache khác
+### Distinguishing Other Cache Incidents
 
-| Hiện tượng | Đặc điểm | Biện pháp trọng tâm |
+| Phenomenon | Characteristics | Core Mitigation |
 | --- | --- | --- |
-| **Cache penetration** | Truy vấn lặp lại ID không tồn tại; Redis miss, DB trả không có bản ghi | Negative caching, kiểm tra đầu vào, bộ lọc thành viên, rate limit |
-| **Cache breakdown / hot-key expiration** | Một khóa **có tồn tại**, rất nóng, hết hạn và nhiều request cùng truy vấn DB | Single-flight, mutex ngắn, gia hạn hoặc làm mới bất đồng bộ |
-| **Cache stampede** | Nhiều request đồng thời cùng tái tạo dữ liệu sau cache miss | Gộp yêu cầu đồng thời, khóa tải lại, stale-while-revalidate khi phù hợp |
-| **Cache avalanche** | Nhiều khóa cùng hết hạn hoặc Redis mất khả dụng, lưu lượng dồn xuống DB | TTL có jitter, phân tán thời gian làm mới, bảo vệ DB và dự phòng Redis |
+| **Cache penetration** | Repeated queries for non-existent IDs; Redis misses, DB has no row | Negative caching, input validation, membership filter, rate limiting |
+| **Cache breakdown / hot-key expiration** | An **existing**, very hot key expires and concurrent requests hit DB | Single-flight, short mutex, proactive or async refresh |
+| **Cache stampede** | Many concurrent requests rebuild data simultaneously after a miss | Request coalescing, reload locking, stale-while-revalidate when allowed |
+| **Cache avalanche** | Many keys expire together or Redis goes down, flooding DB | TTL jitter, staggered refreshes, DB protection and Redis redundancy |
 
-Các hiện tượng có thể chồng lấn: một ID không tồn tại bị truy vấn đồng thời lần đầu có thể gây cả penetration và tải trùng lặp. Vì vậy negative caching giúp **các lần sau**, còn single-flight có thể giúp **đợt truy vấn đồng thời đầu tiên**.
+These issues can overlap: concurrent first-time queries for a missing ID cause both penetration and duplicate load. Thus negative caching protects **subsequent requests**, while single-flight protects the **initial concurrent burst**.
 
-## 2. Negative caching: cache cả kết quả “không tìm thấy”
+## 2. Negative Caching: Caching "Not Found" Outcomes
 
-**Negative caching** là lưu kết quả truy vấn vắng mặt với một giá trị đánh dấu (sentinel) và TTL ngắn. Nhờ đó, yêu cầu tiếp theo có cùng khóa không phải truy vấn lại DB ngay.
+**Negative caching** stores the absent lookup outcome with a sentinel marker and a short TTL. Subsequent requests for that same key avoid hitting the DB immediately.
 
-Ví dụ, trong Redis ta dành một namespace cho sản phẩm của tenant `t42`:
+For example, reserving a Redis namespace for tenant `t42` products:
 
 ```redis
-# Chỉ minh họa một khóa được DB xác nhận là không tồn tại.
+# Illustrates a key confirmed absent by the DB.
 SET cache:product:t42:p999 "__NOT_FOUND__" EX 45 NX
 GET cache:product:t42:p999
 # "__NOT_FOUND__"
 TTL cache:product:t42:p999
 ```
 
-`EX 45` đặt TTL 45 giây; `NX` chỉ tạo sentinel nếu khóa chưa tồn tại, giúp hạn chế thao tác ghi vắng mặt đè lên một kết quả dương tính đã được cache. Trong code, cần phân biệt ba trạng thái Redis:
+`EX 45` sets a 45-second TTL; `NX` writes the sentinel only if the key is absent, helping avoid overwriting an already-cached positive entry. Application code must distinguish three Redis states:
 
-| Kết quả `GET` | Ý nghĩa | Hành động |
+| `GET` Result | Meaning | Action |
 | --- | --- | --- |
-| Không có khóa (`nil`) | Cache miss, chưa biết dữ liệu có tồn tại hay không | Đi qua bộ lọc hoặc truy vấn DB |
-| `__NOT_FOUND__` | DB đã xác nhận không tồn tại trong lần truy vấn trước | Trả kết quả không tìm thấy, chưa cần truy vấn DB |
-| Dữ liệu sản phẩm được mã hóa | Positive cache hit | Giải mã và trả kết quả theo chính sách phân quyền |
+| Key absent (`nil`) | Cache miss; existence unknown | Check membership filter or query DB |
+| `__NOT_FOUND__` | DB confirmed absence during a prior lookup | Return not-found without querying DB |
+| Serialized product data | Positive cache hit | Deserialize and return per authorization policy |
 
-**Không được dùng `nil` để biểu diễn đồng thời “cache miss” và “DB không có bản ghi”.** Cần sentinel riêng hoặc một cấu trúc biểu diễn kết quả có kiểu, ví dụ `{ "kind": "NOT_FOUND" }`. Sentinel không được trùng với dữ liệu hợp lệ. Một giá trị JSON `null` hợp lệ cũng cần được phân biệt với lỗi và cache miss.
+**Never overload `nil` to represent both "cache miss" and "DB has no record."** Use a distinct sentinel or typed wrapper such as `{ "kind": "NOT_FOUND" }`. Sentinels must never collide with valid payloads. A valid JSON `null` value must also be separated from errors and misses.
 
-### TTL và tính mới của dữ liệu
+### TTL and Data Freshness
 
-Negative cache luôn mang rủi ro một sản phẩm vừa được tạo mới vẫn bị trả về “không tìm thấy” cho tới khi sentinel hết hạn. Vì vậy:
+Negative caching always risks returning "not found" briefly after a new product is created until the sentinel expires. Therefore:
 
-- Chỉ ghi negative cache khi nguồn dữ liệu có thẩm quyền đã xác nhận **không tồn tại** (chẳng hạn DB trả không có bản ghi). Không ghi sentinel khi DB timeout, Redis lỗi, mạng đứt, hay hệ thống đang trả `5xx`.
-- Dùng TTL ngắn theo nhu cầu nhất quán, ví dụ **30–60 giây** cho sản phẩm có thể được tạo bất kỳ lúc nào. Đây là cấu hình minh họa, không phải giá trị chuẩn cho mọi ứng dụng. Positive cache có thể dùng TTL dài hơn, ví dụ 5–15 phút.
-- Thêm **jitter** nhỏ vào TTL nhằm giảm khả năng nhiều khóa hết hạn đồng thời. Ví dụ TTL âm tính ngẫu nhiên trong khoảng 30–60 giây.
-- Khi tạo mới hoặc khôi phục sản phẩm, cần **xóa sentinel** của khóa tương ứng sau khi dữ liệu đã được ghi thành công; nếu đòi hỏi nhất quán chặt hơn, cần cơ chế điều phối ghi cache hoặc khóa theo phiên bản để tránh request cũ ghi lại sentinel sau khi xóa.
-- Không cache nguyên nhân lỗi nhạy cảm: “không tồn tại”, “không được phép xem” và “DB lỗi” là ba kết quả khác nhau. Chỉ cache `404` khi ứng dụng thực sự kết luận nguồn dữ liệu không có bản ghi, đồng thời vẫn áp dụng kiểm tra quyền truy cập.
+- Write negative cache entries only when the authoritative source confirms **absence** (DB returned no row). Never cache sentinels on DB timeouts, Redis errors, network failures, or `5xx` responses.
+- Keep TTL short per consistency needs, e.g., **30–60 seconds** when records may be created anytime. This range is illustrative, not universal. Positive entries can use longer TTLs, such as 5–15 minutes.
+- Add small **jitter** to spread expirations (e.g., randomized 30–60s negative TTL).
+- When creating or restoring a product, **delete the sentinel** for that key after the DB write succeeds; for stricter consistency, coordinate cache writes or use versioned keys so stale readers cannot re-write the sentinel post-deletion.
+- Never conflate error causes: "does not exist," "forbidden," and "DB failed" are distinct outcomes. Only negative-cache `404` when the app confirms record absence, while still enforcing authorization checks.
 
-Negative caching phù hợp khi một số khóa sai bị lặp lại thường xuyên. Nếu bot gửi hàng triệu ID ngẫu nhiên không trùng nhau, mỗi request vẫn có thể đi tới DB trước khi được cache và Redis có thể tích lũy hàng triệu sentinel. Trường hợp đó cần thêm **lọc đầu vào, bộ lọc thành viên và rate limit**.
+Negative caching excels when a small set of missing keys is queried repeatedly. If bots send millions of unique random IDs, each first request still reaches the DB and Redis accumulates millions of sentinel keys. That scenario calls for **input filtering, membership filters, and rate limiting**.
 
-## 3. Bộ lọc thành viên: hỏi “ID này có thể tồn tại không?”
+## 3. Membership Filters: Asking "Could This ID Exist?"
 
-Bộ lọc thành viên là cấu trúc dữ liệu gọn nhẹ giúp trả lời câu hỏi một phần tử **có thể thuộc tập hợp** hay **chắc chắn không thuộc tập hợp**. Với Redis, ta thường gặp **Bloom filter** và **Cuckoo filter**.
+A membership filter is a compact data structure answering whether an element **might belong to a set** or **definitely does not belong**. With Redis, the common choices are **Bloom filters** and **Cuckoo filters**.
 
-Đặt bộ lọc giữa Redis cache và DB. Với bộ lọc Bloom được xây dựng, cập nhật và kiểm soát đúng cách:
+Place the filter between Redis cache and the DB. For a properly built, updated, and verified Bloom filter:
 
-- `mightContain(id) = false`: ID chắc chắn không có trong tập được bộ lọc đại diện; có thể bỏ qua DB.
-- `mightContain(id) = true`: ID **có thể** tồn tại; vẫn phải kiểm tra cache/DB để có dữ liệu thực tế. Đây có thể là **false positive** (bộ lọc báo “có thể”, DB báo không tồn tại).
+- `mightContain(id) = false`: the ID is definitely absent from the indexed set; skip the DB.
+- `mightContain(id) = true`: the ID **might** exist; still check cache/DB for actual data. This can be a **false positive** (filter says "maybe," DB says absent).
 
-Bloom filter tiêu chuẩn **không tạo false negative do thuật toán** đối với một ID đã được thêm vào bộ lọc và chưa bị xử lý sai. Tuy nhiên, hệ thống thực có thể trả sai “không tồn tại” nếu thiếu dữ liệu khi dựng filter, thêm bản ghi vào DB mà chưa cập nhật filter, dùng sai namespace/thuật toán băm, hoặc chuyển filter giữa các phiên bản không đồng bộ. Vì vậy, chỉ dùng kết quả phủ định để chặn DB khi filter đã sẵn sàng và **đầy đủ** cho tập dữ liệu đang phục vụ. Nếu tính đầy đủ không được đảm bảo, phải cho truy vấn đi tiếp tới DB (*fail open*).
+A standard Bloom filter **has zero algorithmic false negatives** for IDs properly inserted and unmodified. However, real systems can still return false "not found" results if the initial build missed rows, DB inserts did not update the filter, namespaces/hashes mismatched, or filters swapped out of sync. Therefore, only use negative filter results to skip the DB once the filter is ready and **complete** for the active dataset. Otherwise, let queries proceed to the DB (*fail open*).
 
-### Luồng đọc kết hợp
+### Combined Read Flow
 
 ```mermaid
 flowchart TD
-    A["Request đọc theo ID"] --> B{"Đầu vào hợp lệ?"}
-    B -- "Không" --> X["Trả lỗi đầu vào hoặc chặn theo chính sách"]
-    B -- "Có" --> C{"Redis có cache?"}
-    C -- "Dữ liệu" --> P["Trả dữ liệu sau kiểm tra quyền"]
-    C -- "Sentinel âm tính" --> N["Trả không tìm thấy"]
-    C -- "Cache miss / Redis lỗi" --> D{"Filter đã sẵn sàng và tin cậy?"}
-    D -- "Có" --> E{"Filter: có thể tồn tại?"}
-    E -- "Không" --> N
-    E -- "Có" --> F["Truy vấn DB"]
-    D -- "Không" --> F
-    F --> G{"DB có bản ghi?"}
-    G -- "Có" --> H["Ghi positive cache với TTL"]
+    A["ID read request"] --> B{"Valid input?"}
+    B -- "No" --> X["Return input error or block per policy"]
+    B -- "Yes" --> C{"Redis cache entry?"}
+    C -- "Data" --> P["Return data after auth check"]
+    C -- "Negative sentinel" --> N["Return not found"]
+    C -- "Cache miss / Redis error" --> D{"Filter ready and trusted?"}
+    D -- "Yes" --> E{"Filter: might exist?"}
+    E -- "No" --> N
+    E -- "Yes" --> F["Query DB"]
+    D -- "No" --> F
+    F --> G{"DB has record?"}
+    G -- "Yes" --> H["Write positive cache with TTL"]
     H --> P
-    G -- "Không" --> I["Ghi negative cache với TTL ngắn"]
+    G -- "No" --> I["Write negative cache with short TTL"]
     I --> N
-    F -- "Lỗi" --> J["Trả lỗi / áp dụng fallback được thiết kế"]
+    F -- "Error" --> J["Return error / run designed fallback"]
 ```
 
-Filter có thể được kiểm tra trước cache để giảm truy cập Redis ở các khóa hoàn toàn vô lý, nhưng trong kiến trúc này ta kiểm tra **cache trước** để hỗ trợ dữ liệu nóng và sentinel đã có. Thứ tự chính xác phụ thuộc độ trễ và chi phí vận hành; điều không đổi là **không được hiểu “có thể tồn tại” là bản ghi thật**, và không dùng filter chưa sẵn sàng để quyết định `404`.
+You can check the filter before the cache to shield Redis from nonsensical keys, though this architecture checks **cache first** to serve hot items and existing sentinels rapidly. Exact ordering depends on latency and operational cost; invariant rules are **never treat "might exist" as proof of existence**, and never let an unready filter return `404`.
 
-## 4. Bloom filter hoạt động như thế nào?
+## 4. How Does a Bloom Filter Work?
 
-Bloom filter lưu trạng thái trong **mảng bit** gồm `m` bit cùng `k` hàm băm. Khi thêm một ID, thuật toán băm ID thành `k` vị trí và đặt các bit đó thành `1`. Khi kiểm tra ID, nếu **bất kỳ bit cần thiết nào là `0`**, ID chắc chắn chưa được thêm; nếu **mọi bit đều là `1`**, ID có thể đã được thêm hoặc các bit đã bị những ID khác chiếm trước.
+A Bloom filter maintains an `m`-bit **bit array** with `k` hash functions. On insertion, the ID hashes to `k` positions and sets those bits to `1`. On lookup, if **any required bit is `0`**, the ID was definitely never added; if **all bits are `1`**, the ID might have been added—or those bits were set by other IDs.
 
-Không thể liệt kê các ID gốc chỉ từ Bloom filter tiêu chuẩn. Nó không lưu giá trị sản phẩm, không thay thế DB, và **không hỗ trợ xóa phần tử an toàn bằng cách tự đặt bit về `0`** vì nhiều phần tử có thể chia sẻ bit.
+You cannot enumerate original IDs from a standard Bloom filter. It stores no product payloads, cannot replace the DB, and **does not support safe deletion by clearing bits to `0`** because multiple elements share bit positions.
 
-Với `n` phần tử dự kiến và xác suất false positive mục tiêu `p`, tham số xấp xỉ tối ưu là:
+For `n` expected elements and target false-positive probability `p`, approximate optimal sizing is:
 
 \[
 m = -\frac{n \ln p}{(\ln 2)^2}, \qquad k = \frac{m}{n}\ln 2
 \]
 
-Ví dụ cần lưu **1.000.000** ID với tỷ lệ false positive mục tiêu **1%**:
+For **1,000,000** IDs at a **1%** target false-positive rate:
 
-- `m` xấp xỉ **9,6 triệu bit**, tức **1,2 MB** phần bit (chưa tính metadata, overhead của Redis và cấp phát thực tế).
-- `k` xấp xỉ **7** phép băm cho một ID.
-- Khi số phần tử vượt quá mức thiết kế, tỷ lệ false positive sẽ tăng. Cần theo dõi quy mô, hoặc dùng Bloom có khả năng mở rộng phù hợp với công nghệ đã chọn.
+- `m` is roughly **9.6 million bits**, or **1.2 MB** for the raw bit array (excluding metadata, Redis overhead, and allocator padding).
+- `k` is roughly **7** hash functions per ID.
+- Exceeding design capacity drives the false-positive rate up. Monitor fill count or use a scalable filter variant supported by your stack.
 
-False positive có **chi phí hiệu năng**, không trực tiếp làm mất dữ liệu: request bị chuyển tới DB dù ID vắng mặt. Trong khi đó, false negative do filter không đồng bộ là **lỗi tính đúng đắn**: ứng dụng có thể trả `404` cho một bản ghi thực sự tồn tại.
+False positives carry a **performance cost**, not data loss: requests reach the DB even though the ID is absent. By contrast, false negatives caused by an out-of-sync filter are a **correctness bug**: the app returns `404` for an existing record.
 
-### Thử với RedisBloom
+### Trying RedisBloom
 
-Nếu môi trường Redis có hỗ trợ các lệnh **RedisBloom** (qua module hoặc bản phân phối/tính năng tương ứng), có thể thực hành:
+If your Redis deployment supports **RedisBloom** commands (via module or compatible distribution):
 
 ```redis
-# error_rate = 0.01; capacity = 1000000 ID.
+# error_rate = 0.01; capacity = 1000000 IDs.
 BF.RESERVE filter:product:t42 0.01 1000000
 
-# Thêm ID đã được tính vào tập thành viên.
+# Add IDs confirmed in the membership set.
 BF.ADD filter:product:t42 p100
 BF.ADD filter:product:t42 p101
 
-# 1 = có thể thuộc tập; 0 = chắc chắn chưa thuộc tập đã thêm.
+# 1 = might belong to set; 0 = definitely not added.
 BF.EXISTS filter:product:t42 p100
 BF.EXISTS filter:product:t42 p999
 ```
 
-`BF.RESERVE` tạo filter mới, nên khi chạy lại có thể báo khóa đã tồn tại; thực tế cần quản lý tên phiên bản và quy trình khởi tạo. Các lệnh `BF.*` **không có sẵn ở mọi bản cài Redis**; phải kiểm tra tính năng trước khi thiết kế phụ thuộc vào chúng. Một filter nạp thiếu ID không được phép dùng để loại bỏ request dựa trên kết quả `0`.
+`BF.RESERVE` creates a new filter and errors if the key exists; manage versioned names and initialization cleanly. `BF.*` commands are **not available in every Redis installation**; verify availability before depending on them. Never use an incompletely populated filter to reject requests on `0`.
 
-## 5. Cuckoo filter và lúc nào nên cân nhắc
+## 5. Cuckoo Filters and When to Consider Them
 
-**Cuckoo filter** lưu dấu vân tay (fingerprint) của phần tử trong các bucket; nó cũng có false positive và có thể hỗ trợ xóa phần tử, phù hợp với tập thành viên biến động. Đổi lại, quá trình chèn, mở rộng và quản lý dung lượng khác Bloom filter; việc chèn có thể thất bại hoặc cần tăng dung lượng theo cấu hình.
+A **Cuckoo filter** stores element fingerprints inside buckets; it also has false positives and supports element deletion, suiting dynamic membership sets. In return, insertion, expansion, and capacity management differ from Bloom filters; insertions can fail or require configured resizing.
 
 ```redis
-# Yêu cầu hỗ trợ RedisBloom Cuckoo commands.
+# Requires RedisBloom Cuckoo command support.
 CF.RESERVE filter:active-product:t42 100000
 CF.ADD filter:active-product:t42 p100
 CF.EXISTS filter:active-product:t42 p100
 CF.DEL filter:active-product:t42 p100
 ```
 
-**Chỉ xóa khi biết chắc phần tử thực sự đã được chèn vào filter.** Không nên gọi `CF.DEL` đơn thuần vì `CF.EXISTS` trả `1`: đó có thể là false positive và một lần xóa nhầm fingerprint có thể ảnh hưởng tới phần tử khác. Hệ thống phải có trạng thái thành viên đáng tin cậy, quản lý thao tác thêm/xóa và cả lỗi chèn.
+**Delete only when certain the element was actually inserted.** Never call `CF.DEL` solely because `CF.EXISTS` returned `1`: that could be a false positive, and deleting another item's colliding fingerprint introduces false negatives. You need reliable membership state tracking additions, deletions, and insertion failures.
 
-| Tiêu chí | Bloom filter | Cuckoo filter |
+| Criterion | Bloom Filter | Cuckoo Filter |
 | --- | --- | --- |
-| Trả lời nhanh phần tử “chắc chắn không” / “có thể có” | Có | Có |
-| False positive | Có | Có |
-| Xóa từng phần tử | Bloom thông thường không hỗ trợ an toàn | Có hỗ trợ, nhưng cần biết thành viên thực và kiểm soát xóa |
-| Phù hợp | Tập ID lớn, chủ yếu thêm, ít xóa; xây dựng lại theo phiên bản | Tập ID thay đổi thường xuyên, cần cập nhật cả thêm và xóa |
-| Vận hành | Dễ ước lượng mảng bit; cần theo dõi số phần tử | Cần theo dõi sức chứa, chèn/xóa và mở rộng |
+| Fast "definitely not" / "maybe" check | Yes | Yes |
+| False positives | Yes | Yes |
+| Per-item deletion | Standard Bloom does not support safely | Supported, provided real membership is tracked and deletions controlled |
+| Best fit | Large, mostly append-only ID sets; versioned rebuilds | Frequently changing sets needing both additions and removals |
+| Operations | Easy bit-array sizing; monitor item count | Monitor load factor, insert/delete failures, and resizing |
 
-Lựa chọn dựa trên tần suất cập nhật, mức chấp nhận false positive, yêu cầu bộ nhớ, cơ chế đồng bộ và tính năng mà cụm Redis đang có. Không nên chọn chỉ dựa trên tên thuật toán.
+Choose based on churn rate, false-positive tolerance, memory limits, sync pipelines, and features available in your Redis cluster—not algorithm hype.
 
-## 6. Phác thảo triển khai ở tầng Java
+## 6. Java Implementation Sketch
 
-Ví dụ dưới đây là **mã giả Java** nhằm minh họa phân nhánh và thứ tự gọi; các interface `cache`, `filter`, `repository` và hàm `encode/decode` cần được cài bằng Redis client (ví dụ Lettuce hoặc Spring Data Redis), kết nối DB và cơ chế serialize thống nhất của hệ thống.
+Below is **Java pseudocode** illustrating branching and call ordering; `cache`, `filter`, `repository`, and `encode/decode` map to your Redis client (e.g., Lettuce or Spring Data Redis), DB layer, and serialization logic.
 
 ```java
 Optional<Product> getProduct(String tenantIdFromAuth, String productId) {
-    // Chỉ cho phép ID theo định dạng chuẩn; tenant lấy từ ngữ cảnh xác thực.
+    // Allow only canonical ID format; derive tenant from auth context.
     if (!productId.matches("[A-Za-z0-9_-]{1,64}")) {
-        return Optional.empty(); // API có thể chọn HTTP 400 thay vì 404.
+        return Optional.empty(); // API may return HTTP 400 instead of 404.
     }
 
     String key = "cache:product:" + tenantIdFromAuth + ":" + productId;
-    String cached = cache.tryGet(key); // null nếu cache miss/lỗi Redis.
+    String cached = cache.tryGet(key); // null on cache miss or Redis error.
 
     if ("__NOT_FOUND__".equals(cached)) {
         return Optional.empty();
@@ -176,12 +176,12 @@ Optional<Product> getProduct(String tenantIdFromAuth, String productId) {
         return Optional.of(decodeProduct(cached));
     }
 
-    // ready chỉ true khi filter đầy đủ và đang đồng bộ với DB.
+    // ready is true only when filter is complete and synced with DB.
     if (filter.isTrustedFor(tenantIdFromAuth)) {
         Optional<Boolean> maybeExists = filter.tryMightContain(
             tenantIdFromAuth, productId
         );
-        // Optional.empty() nghĩa là filter lỗi: tiếp tục DB.
+        // Optional.empty() indicates filter error: continue to DB.
         if (maybeExists.isPresent() && !maybeExists.get()) {
             return Optional.empty();
         }
@@ -193,84 +193,84 @@ Optional<Product> getProduct(String tenantIdFromAuth, String productId) {
     if (dbResult.isPresent()) {
         cache.trySet(key, encodeProduct(dbResult.get()), positiveTtlWithJitter());
     } else {
-        // Đảm bảo truy vấn DB kết thúc bình thường với kết luận NOT_FOUND.
+        // Confirm DB query succeeded cleanly with NOT_FOUND before caching.
         cache.trySetIfAbsent(key, "__NOT_FOUND__", negativeTtlWithJitter());
     }
     return dbResult;
 }
 ```
 
-Trong ví dụ này, `tryGet`, `trySet`, `trySetIfAbsent` và `tryMightContain` được thiết kế **fail open** khi thành phần cache/filter gặp lỗi: tiếp tục đường truy vấn DB thay vì tự kết luận dữ liệu vắng mặt. Lỗi DB phải được truyền thành lỗi thực sự, không được biến thành `Optional.empty()`. Quyền truy cập dữ liệu vẫn cần được kiểm tra ở lớp thích hợp ngay cả khi Redis trả positive hit.
+Here `tryGet`, `trySet`, `trySetIfAbsent`, and `tryMightContain` **fail open** when cache or filter components err: fall through to the DB instead of fabricating absence. Propagate genuine DB errors rather than turning them into `Optional.empty()`. Always enforce authorization at the appropriate tier even on positive Redis hits.
 
-Mỗi tenant cần namespace khóa và filter độc lập, hoặc một cách mã hóa khóa gộp tenant với ID an toàn. Dữ liệu được cache chung giữa các người dùng chỉ khi chính sách truy cập cho phép; tuyệt đối không xem kết quả filter là bằng chứng người gọi được phép xem tài nguyên.
+Each tenant needs isolated key and filter namespaces, or safe composite tenant+ID encoding. Share cached entries across users only when access policies allow; never treat filter membership as proof the caller is authorized to view a resource.
 
-### Đọc và ghi đồng thời
+### Concurrent Reads and Writes
 
-Giả sử request A truy vấn DB và thấy sản phẩm chưa tồn tại, trong khi request B vừa tạo sản phẩm đó. Nếu A đến bước `SET` sentinel sau khi B xóa cache, kết quả vắng mặt có thể được ghi lại. `SET ... NX` chỉ tránh ghi đè **khóa còn tồn tại tại thời điểm SET**; nó không giải quyết hoàn toàn cuộc đua khi khóa đã được xóa. Với hệ thống yêu cầu nhất quán mạnh, cần đồng bộ theo khóa, key có phiên bản hoặc kiểm tra version trước khi chấp nhận ghi cache. Với ứng dụng chấp nhận nhất quán cuối cùng, TTL âm tính ngắn và sự kiện vô hiệu hóa là cách giảm thời gian hiển thị sai.
+Suppose Request A queries the DB and sees a product absent while Request B just created it. If A reaches sentinel `SET` after B deletes the cache, absence can be written back. `SET ... NX` only prevents overwriting a **key still present at SET time**; it cannot prevent writing into a deleted slot. Systems requiring strong consistency need per-key synchronization, versioned keys, or version checks before cache writes. When eventual consistency suffices, short negative TTLs and invalidation events bound stale exposure.
 
-## 7. Đồng bộ filter với thay đổi dữ liệu
+## 7. Keeping the Filter Synced with Data Changes
 
-Đây là điều kiện quyết định độ an toàn của việc dùng filter để **từ chối truy vấn DB**.
+This governs whether rejecting DB queries via the filter is safe.
 
-**Khởi tạo từ dữ liệu hiện có:** quét toàn bộ ID hiện hợp lệ trong DB theo một snapshot/ranh giới dữ liệu xác định; thêm vào một filter mới theo phiên bản, ví dụ `filter:product:t42:v5`. Trong lúc xây dựng, áp dụng các thay đổi phát sinh hoặc dùng nguồn sự kiện có thể phát lại. Chỉ chuyển `activeFilterVersion` sang `v5` khi đã chứng minh dữ liệu đầy đủ và đã bắt kịp thay đổi. Trước đó, các truy vấn phải đi qua DB khi cache miss.
+**Initial build from existing data:** scan all valid IDs from a consistent DB snapshot/watermark into a new versioned filter, e.g., `filter:product:t42:v5`. Apply concurrent changes from a replayable stream while building. Flip `activeFilterVersion` to `v5` only after proving completeness and catch-up. Until then, cache misses must pass through to the DB.
 
-**Khi tạo mới:** phải bảo đảm ID mới đã được thêm vào filter trước thời điểm hệ thống cho phép dùng kết quả phủ định của filter để chặn đọc ID đó. Có thể bổ sung ID vào filter trước khi bản ghi được công khai (nếu thao tác DB sau đó thất bại thì chỉ gây false positive tạm thời), hoặc dùng cơ chế phát sự kiện giao dịch và **tạm bỏ qua kết quả phủ định** trong cửa sổ đồng bộ. Chỉ đẩy sự kiện sau khi commit DB mà vẫn cho filter cũ chặn đọc có thể gây false negative về mặt hệ thống.
+**On creation:** ensure the new ID enters the filter before negative filter checks are allowed to block reads for that ID. Either insert into the filter before publishing the record (if the DB insert later rolls back, it causes only a temporary false positive), or use transactional event streaming and **temporarily bypass negative rejections** during the sync lag window. Emitting post-commit events while letting the old filter reject reads causes system-level false negatives.
 
-**Khi xóa:** Bloom filter thường giữ ID cũ, làm tăng false positive nhưng không tạo sai lầm “chắc chắn không” cho phần tử còn tồn tại. Có thể xây lại filter định kỳ. Cuckoo filter có thể xóa, song phải bảo đảm sự kiện xóa đúng và không xóa nhầm phần tử vẫn đang tồn tại. Đồng thời vô hiệu hóa positive/negative cache liên quan đến ID.
+**On deletion:** Bloom filters retain deleted IDs, raising false positives without causing false negatives for live items; rebuild periodically to reclaim space. Cuckoo filters can delete, provided deletion events are accurate and never remove IDs that still exist. Invalidate both positive and negative caches for deleted IDs.
 
-**Khi filter lỗi, bị mất, đang rebuild hoặc tụt hậu:** chuyển sang chế độ không tin cậy; request cache miss đi tiếp DB và được bảo vệ bằng rate limit/single-flight/circuit breaker theo chính sách hệ thống. Giữ khả năng quan sát trạng thái đồng bộ, và đừng đặt cờ “ready” chỉ vì lệnh `BF.EXISTS` đã chạy được.
+**When the filter errors, is lost, rebuilding, or lagging:** mark it untrusted; route cache misses to the DB shielded by rate limiting, single-flight, and circuit breakers. Monitor sync lag continuously, and never mark a filter "ready" merely because `BF.EXISTS` succeeds.
 
-## 8. Bảo vệ thực tế ngoài cache và filter
+## 8. Practical Defenses Beyond Cache and Filters
 
-Negative caching và membership filter không giải quyết toàn bộ chi phí của request bất thường:
+Negative caching and membership filters alone do not neutralize all abusive or malformed traffic costs:
 
-| Lớp bảo vệ | Tác dụng | Giới hạn cần nhớ |
+| Defense Layer | Effect | Key Limitation |
 | --- | --- | --- |
-| Kiểm tra schema/định dạng ID | Loại request sai cấu trúc trước khi chạm Redis/DB | Một ID hợp lệ về cú pháp vẫn có thể không tồn tại |
-| Rate limit theo danh tính, IP, tenant hoặc hành vi | Giới hạn quét ID và lưu lượng độc hại | Phải tránh chặn nhầm người dùng hợp lệ; cân nhắc proxy và NAT |
-| Negative cache TTL ngắn | Chặn truy vấn lặp lại cùng ID không tồn tại | Gặp ID ngẫu nhiên liên tục sẽ tốn nhiều khóa và vẫn miss lần đầu |
-| Bloom/Cuckoo filter đầy đủ | Loại nhiều ID chưa có trước khi truy vấn DB | False positive tốn DB; thiếu đồng bộ có thể gây từ chối sai |
-| Single-flight cho cache miss | Gộp truy vấn đồng thời cùng một ID | Không chặn được dòng request có ID khác nhau |
-| Giới hạn kết nối, timeout, backpressure của DB | Giảm nguy cơ quá tải dây chuyền | Có thể làm tăng lỗi có kiểm soát khi quá tải |
+| Input schema / ID format checks | Rejects malformed IDs before touching Redis or DB | Syntactically valid IDs can still be absent |
+| Rate limits by identity, IP, tenant, or behavior | Curbs ID enumeration and abusive bursts | Must avoid blocking legitimate users behind proxies/NAT |
+| Short-TTL negative cache | Blocks repeated lookups for the same absent ID | Continuous random IDs fill memory and still miss once |
+| Complete Bloom/Cuckoo filter | Filters out most missing IDs pre-DB | False positives hit DB; sync lag causes false rejections |
+| Single-flight on misses | Coalesces concurrent misses for one ID | Does not stop floods of distinct IDs |
+| DB connection caps, timeouts, backpressure | Prevents cascading overload | Increases controlled failures under heavy load |
 
-Với API đa tenant hoặc tài nguyên nhạy cảm, thiết kế cache key và filter phải gắn đúng tenant. Không đưa ID, email hoặc dữ liệu cá nhân nguyên dạng vào log trừ khi thực sự cần và được phép; thay vào đó ưu tiên thống kê tổng hợp và thông tin nhận diện được làm mờ.
+For multi-tenant APIs or sensitive resources, bind cache keys and filters strictly to tenant. Avoid logging raw IDs, emails, or personal data unless authorized and necessary; prefer aggregated metrics and obfuscated identifiers.
 
-## 9. Tính hiệu quả bằng một tình huống cụ thể
+## 9. Estimating Effectiveness on a Concrete Scenario
 
-Giả sử một dịch vụ đọc sản phẩm nhận **100.000 request/phút** dành cho ID không tồn tại, phần lớn là ID khác nhau; Redis chưa chứa sentinel cho các ID đó.
+Suppose a product read service receives **100,000 requests/minute** for non-existent IDs, mostly distinct; Redis holds no sentinels for them yet.
 
-| Thiết kế | Lượt truy vấn DB cho nhóm request này, về lý thuyết |
+| Design | Theoretical DB Queries for This Traffic |
 | --- | --- |
-| Chỉ cache sản phẩm có thật | Gần 100.000/phút |
-| Thêm negative cache, nhưng mỗi ID chỉ xuất hiện một lần | Vẫn gần 100.000/phút ở lượt đầu; còn tạo nhiều khóa TTL ngắn |
-| Thêm filter đầy đủ, false positive mục tiêu 1% | Khoảng 1.000/phút nếu xác suất thực tế gần 1%; các trường hợp filter phủ định bỏ qua DB |
+| Cache only existing products | Nearly 100,000/min |
+| Add negative cache, but each ID appears once | Still nearly 100,000/min on first hit, plus many short-TTL keys |
+| Add complete filter, 1% target false positive | ~1,000/min if observed FP tracks ~1%; negatives skip DB |
 
-Ước lượng trên cố ý đơn giản hóa: chưa tính lỗi, độ phân bố ID, request trùng, tỷ lệ false positive thay đổi theo dung lượng, chi phí chính filter và các cơ chế bảo vệ khác. Tỷ lệ 1% là **mục tiêu thống kê khi thiết kế filter**, không phải cam kết chính xác cho từng phút. Nếu các ID sai lặp lại nhiều lần, negative cache càng có lợi. Nếu phần lớn khóa là ID ngẫu nhiên, membership filter thường đem lại hiệu quả lớn hơn.
+These estimates intentionally omit errors, ID skew, duplicate arrivals, capacity-induced FP drift, filter overhead, and other safeguards. The 1% rate is a **statistical design target**, not a per-minute guarantee. If invalid IDs repeat heavily, negative caching shines; if most missing keys are random one-offs, membership filters deliver much larger gains.
 
-### Chỉ số nên theo dõi
+### Metrics to Monitor
 
-Theo dõi riêng `positive_cache_hit`, `negative_cache_hit`, `cache_miss`, `filter_reject`, `filter_maybe`, số lượt query DB, độ trễ P95/P99, tỷ lệ DB không tìm thấy, số khóa sentinel đang tồn tại và mức sử dụng bộ nhớ Redis. Với filter, cần đo số phần tử đã thêm, dung lượng, tỷ lệ false positive quan sát được trên tập request đã được xác minh bởi DB, thời gian trễ đồng bộ và trạng thái `ready`.
+Track `positive_cache_hit`, `negative_cache_hit`, `cache_miss`, `filter_reject`, `filter_maybe`, DB query count, P95/P99 latency, DB not-found rate, active sentinel count, and Redis memory usage separately. For the filter, track inserted item count, capacity, observed false-positive rate verified against DB outcomes, sync lag, and `ready` state.
 
-Đặt cảnh báo khi **DB not-found tăng đột biến**, bộ lọc vượt sức chứa, tỷ lệ false positive tăng, hoặc không thể đồng bộ thay đổi. Tỷ lệ `404` cao không tự chứng minh có tấn công; cần kết hợp kiểu ID, tốc độ, tenant, nguồn lưu lượng và bối cảnh sản phẩm.
+Alert on **DB not-found spikes**, filter over-capacity, rising false-positive rates, or stalled change sync. High `404` volume alone does not prove an attack; correlate ID patterns, rate, tenant, traffic source, and product context.
 
-## 10. Các trường hợp phải thử trước khi đưa vào vận hành
+## 10. Cases to Test Before Production
 
-| Kịch bản | Kết quả đúng mong đợi |
+| Scenario | Expected Correct Behavior |
 | --- | --- |
-| ID hợp lệ và đang có trong DB | Lần đầu có thể miss, DB trả bản ghi; lần sau positive cache hit |
-| ID hợp lệ nhưng không có trong DB | Filter đầy đủ có thể bác bỏ trực tiếp; hoặc DB trả not-found rồi ghi sentinel |
-| Một ID vắng mặt bị gọi lặp lại | Sau lượt đầu, negative cache hit; DB không bị truy vấn lại cho tới hết TTL |
-| Request dùng nhiều ID ngẫu nhiên | Lưu lượng DB được giới hạn nhờ filter, kiểm tra đầu vào và rate limit; Redis không phình vô hạn vì sentinel |
-| Tạo bản ghi mới trùng ID từng không tồn tại | Xóa/đổi phiên bản negative cache; filter thấy ID mới trước khi sử dụng kết quả phủ định để chặn đọc |
-| DB timeout hoặc lỗi kết nối | Trả lỗi hoặc fallback phù hợp; không tạo sentinel `NOT_FOUND` |
-| Redis/filter không sẵn sàng hoặc filter chưa xây xong | Đi theo đường DB được giới hạn lưu lượng; không trả `404` chỉ vì filter không có ID |
-| Hai request đọc/ghi cùng ID chạy đồng thời | Không ghi sentinel đè lên dữ liệu mới; nếu cho phép nhất quán cuối cùng thì thời gian sai lệch phải nằm trong mức chấp nhận |
-| Cùng productId thuộc hai tenant khác nhau | Kết quả cache/filter được cách ly; không dùng filter làm kiểm tra phân quyền |
+| Valid ID present in DB | First call may miss and load DB; subsequent calls get positive cache hit |
+| Valid ID absent in DB | Complete filter rejects directly; or DB returns not-found and writes sentinel |
+| Same absent ID called repeatedly | After first miss, negative cache hit; DB untouched until TTL expires |
+| Flood of random IDs | DB shielded by filter, input checks, and rate limits; Redis avoids unbounded sentinel bloat |
+| New record created with previously missing ID | Negative cache cleared/versioned; filter includes ID before rejecting reads |
+| DB timeout or connection error | Returns error or fallback; never creates `NOT_FOUND` sentinel |
+| Redis/filter unavailable or rebuilding | Falls back to rate-limited DB path; never returns `404` just because filter lacks the ID |
+| Concurrent read and write on same ID | Sentinel never overwrites new data; eventual consistency stays within bound |
+| Same `productId` across two tenants | Cache and filter strictly isolated; filter never substitutes for auth checks |
 
-Đặc biệt, test cập nhật dữ liệu **trong khi rebuild filter** và test thao tác tạo mới xảy ra giữa DB miss và ghi sentinel. Đó là hai tình huống dễ bị bỏ sót khi chỉ thử các lệnh Redis trên một luồng.
+Specifically test data mutations **during filter rebuilds** and record creation occurring between a DB miss and sentinel write—two edge cases easily missed by single-threaded Redis tests.
 
-## 11. Nguyên tắc chọn giải pháp
+## 11. Decision Guidelines
 
-Nếu ID sai thường **lặp lại**, bắt đầu bằng negative caching với TTL ngắn, invalidation khi ghi dữ liệu và theo dõi số lượng khóa. Nếu ID sai có **độ phân tán rất lớn**, thêm bộ lọc thành viên với quy trình nạp đủ ID và đồng bộ đáng tin cậy; đồng thời kiểm tra đầu vào và giới hạn lưu lượng. Nếu dữ liệu thay đổi thường xuyên, cân nhắc Cuckoo filter hoặc thiết kế đồng bộ có kiểm soát, và chấp nhận bypass filter khi trạng thái không chắc chắn. Nếu yêu cầu nhất quán mạnh ngay sau khi tạo mới, giải quyết cuộc đua giữa DB, filter và cache trước khi cho phép filter quyết định từ chối truy vấn.
+When invalid IDs **repeat frequently**, start with short-TTL negative caching, write-time invalidation, and key-count monitoring. When invalid IDs have **high cardinality/randomness**, add a membership filter backed by complete initialization and reliable sync, plus input validation and rate limiting. For high-churn sets, consider a Cuckoo filter or carefully controlled sync, failing open whenever state is uncertain. Where immediate consistency post-creation is mandatory, resolve DB–filter–cache races before letting filters reject queries.
 
-Điểm cốt lõi: **negative caching ghi nhớ kết quả không tồn tại đã được xác minh; membership filter sàng lọc ID có khả năng tồn tại trước khi tiêu tốn truy vấn DB**. Dùng cả hai chỉ an toàn khi phân biệt được cache miss với not-found, xử lý lỗi đúng nghĩa và bảo đảm filter không bỏ sót dữ liệu đang được phục vụ.
+Core principle: **negative caching remembers confirmed absences; membership filters screen likely candidates before spending DB queries**. Pairing both is safe only when cache misses stay distinct from not-found outcomes, errors fail open properly, and filters never omit live records.

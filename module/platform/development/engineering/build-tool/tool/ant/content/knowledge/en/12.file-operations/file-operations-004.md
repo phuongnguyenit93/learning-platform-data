@@ -1,14 +1,14 @@
-# Đồng bộ cây thư mục bằng sync và bảo vệ tệp cần giữ
+# Synchronizing Directory Trees with `sync` and Protecting Preserved Files
 
-Trong Apache Ant, task `<sync>` dùng để đồng bộ nội dung từ một hoặc nhiều tập nguồn vào một thư mục đích. Nó thực hiện hai nhóm công việc: sao chép các file được chọn từ nguồn sang đích theo quy tắc copy của Ant, sau đó loại khỏi thư mục đích những file không còn thuộc tập nội dung cần đồng bộ.
+In Apache Ant, the `<sync>` task is used to synchronize contents from one or more source sets into a destination directory. It performs two groups of tasks: copying selected files from the source to the destination according to Ant's copy rules, and then removing from the destination directory any files that no longer belong to the set of content to be synchronized.
 
-Điểm thứ hai khiến `sync` khác đáng kể với `<copy>`. Copy đưa file mới hoặc file cần cập nhật tới đích, nhưng không tự dọn những file cũ không còn trong nguồn. Sync có thể dọn phần dư để cây thư mục đích phản ánh tập file hiện tại của nguồn. Vì vậy, nếu thư mục đích có cấu hình theo môi trường, log, file upload hoặc dữ liệu do người vận hành tạo, cần khai báo rõ những file phải được giữ lại.
+The second point makes `sync` significantly different from `<copy>`. Copy delivers new or updated files to the destination, but does not automatically clean up old files that are no longer in the source. Sync can remove surplus files so that the destination directory tree reflects the current set of source files. Therefore, if the destination directory contains environment-specific configurations, logs, uploaded files, or operator-created data, you must explicitly declare which files must be kept.
 
-Task `<sync>` hỗ trợ nested element `<preserveintarget>` để mô tả các pattern của file trong thư mục đích cần bảo vệ khỏi bước xóa phần dư. Khi dùng đúng, build có thể cập nhật ứng dụng mà vẫn giữ cấu hình cục bộ hoặc dữ liệu vận hành cần thiết.
+The `<sync>` task supports the nested `<preserveintarget>` element to describe patterns of files in the destination directory to protect from the surplus-removal step. When used properly, the build can update the application while keeping local configurations or required operational data intact.
 
-## 1. Phân biệt copy và sync
+## 1. Distinguishing `copy` and `sync`
 
-Giả sử thư mục build chứa phiên bản mới của ứng dụng:
+Suppose the build directory contains the new version of the application:
 
 ~~~text
 build/distribution/
@@ -20,7 +20,7 @@ build/distribution/
     └── application.properties
 ~~~
 
-Thư mục triển khai hiện tại có thể chứa file cũ:
+The current deployment directory may contain old files:
 
 ~~~text
 deploy/app/
@@ -36,23 +36,23 @@ deploy/app/
     └── previous-run.log
 ~~~
 
-Nếu chỉ dùng `<copy>`, Ant có thể cập nhật `app.jar`, `core.jar`, `json.jar` và các file nguồn khác, nhưng `old-plugin.jar` vẫn còn ở đích vì copy không có nhiệm vụ xóa file không còn trong nguồn.
+If you only use `<copy>`, Ant can update `app.jar`, `core.jar`, `json.jar`, and other source files, but `old-plugin.jar` remains at the destination because copy has no responsibility to delete files no longer in the source.
 
-Nếu dùng `<sync>` với toàn bộ nội dung `build/distribution` làm nguồn, Ant sẽ cập nhật file nguồn và xóa các file đích không thuộc tập nguồn. Khi đó `old-plugin.jar`, `local-overrides.properties` và `previous-run.log` có thể bị xóa nếu không có quy tắc bảo vệ phù hợp.
+If you use `<sync>` with the entire `build/distribution` contents as the source, Ant updates source files and deletes destination files that do not belong to the source set. In that case, `old-plugin.jar`, `local-overrides.properties`, and `previous-run.log` can be deleted unless appropriate protection rules are configured.
 
-| Đặc điểm | `<copy>` | `<sync>` |
+| Feature | `<copy>` | `<sync>` |
 |---|---|---|
-| Sao chép file mới | Có | Có |
-| Cập nhật file đích theo quy tắc copy | Có | Có |
-| Xóa file đích không còn trong nguồn | Không | Có |
-| Bảo vệ file đích được chỉ định | Không có cơ chế đồng bộ tương đương | Có thể dùng `<preserveintarget>` |
-| Mục đích thường gặp | Bổ sung hoặc cập nhật file | Làm cho cây đích khớp với tập nguồn đã chọn |
+| Copies new files | Yes | Yes |
+| Updates destination files per copy rules | Yes | Yes |
+| Deletes destination files no longer in source | No | Yes |
+| Protects specified destination files | No equivalent sync mechanism | Supports `<preserveintarget>` |
+| Common purpose | Add or update files | Make the destination tree match the selected source set |
 
-Hãy dùng copy khi chỉ cần đưa thêm hoặc cập nhật file. Dùng sync khi muốn thư mục đích được quản lý như một bản phản chiếu của tập nguồn và đã xác định rõ dữ liệu nào cần được giữ lại.
+Use `copy` when you only need to add or update files. Use `sync` when you want the destination directory managed as a mirror of the source set and have clearly identified which data must be preserved.
 
-## 2. Cú pháp cơ bản của `<sync>`
+## 2. Basic Syntax of `<sync>`
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ~~~xml
 <property name="dist.dir" location="build/distribution"/>
@@ -65,38 +65,38 @@ Ví dụ tối thiểu:
 </target>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `todir` là thư mục đích cần đồng bộ.
-- `<fileset dir="..."/>` xác định tập file nguồn.
-- Ant sao chép các file thuộc FileSet sang thư mục đích.
-- Các file hiện có trong thư mục đích nhưng không thuộc kết quả đồng bộ sẽ bị loại bỏ, trừ khi được bảo vệ.
+- `todir` is the destination directory to synchronize.
+- `<fileset dir="..."/>` defines the source file set.
+- Ant copies files belonging to the FileSet to the destination directory.
+- Existing files in the destination directory that do not belong to the synchronized result are removed, unless protected.
 
-Nếu FileSet không khai báo include hoặc exclude, tất cả file phù hợp bên dưới thư mục gốc của FileSet sẽ là ứng viên, ngoại trừ những file bị loại bởi default excludes. Khi dùng nhiều FileSet, tập nội dung được đồng bộ được hình thành từ các file nguồn mà các FileSet đó chọn.
+If the FileSet does not declare includes or excludes, all eligible files beneath the FileSet's root directory are candidates, except those excluded by default excludes. When using multiple FileSets, the synchronized content set is formed from the source files selected by those FileSets.
 
-`dir` và `todir` cần được xác định chính xác. Pattern trong FileSet được so khớp tương đối với `dir`; cấu trúc đường dẫn tương đối được duy trì khi file được đưa vào `todir`, trừ khi build cấu hình mapper thay đổi tên hoặc vị trí đầu ra.
+`dir` and `todir` must be specified accurately. Patterns in a FileSet are matched relative to `dir`; relative path structure is maintained when files are placed into `todir`, unless the build configures a mapper that changes output names or locations.
 
-## 3. Sync xóa những file nào ở đích?
+## 3. Which Files Does `sync` Delete at the Destination?
 
-Có thể hiểu quy tắc tổng quát của sync như sau:
+The general rule of `sync` can be understood as follows:
 
 ~~~text
-Tập file được chọn từ nguồn
+File set selected from source
           |
           v
-Copy file mới hoặc file cần cập nhật
+Copy new or updated files
           |
           v
-So sánh nội dung dự kiến với cây thư mục đích
+Compare expected contents with destination directory tree
           |
           v
-Loại file đích không có trong tập nguồn
+Remove destination files absent from source set
           |
           v
-Giữ lại file đích được preserveintarget bảo vệ
+Keep destination files protected by preserveintarget
 ~~~
 
-Ví dụ, nguồn có:
+For example, the source contains:
 
 ~~~text
 release/
@@ -105,7 +105,7 @@ release/
     └── core.jar
 ~~~
 
-Đích ban đầu có:
+The destination initially contains:
 
 ~~~text
 deploy/
@@ -118,7 +118,7 @@ deploy/
     └── debug.txt
 ~~~
 
-Sau khi đồng bộ toàn bộ FileSet nguồn, cây đích dự kiến còn:
+After synchronizing the entire source FileSet, the expected destination tree retains:
 
 ~~~text
 deploy/
@@ -127,15 +127,15 @@ deploy/
     └── core.jar
 ~~~
 
-Các file `old-app.jar`, `lib/unused.jar` và `temp/debug.txt` không còn thuộc tập nguồn nên bị dọn. Đây là hành vi hữu ích khi triển khai phiên bản mới, vì file JAR cũ có thể gây xung đột classpath hoặc khiến ứng dụng nạp nhầm plugin.
+The files `old-app.jar`, `lib/unused.jar`, and `temp/debug.txt` are no longer in the source set and are cleaned up. This behavior is useful when deploying a new version, as old JAR files can cause classpath conflicts or cause the application to load unintended plugins.
 
-Tuy nhiên, nếu thư mục đích còn chứa cấu hình theo môi trường hoặc dữ liệu do ứng dụng tạo ra, quy tắc này có thể gây mất dữ liệu. Không nên trỏ `todir` tới một thư mục dùng chung chưa được phân định rõ nội dung do build quản lý và nội dung cần giữ.
+However, if the destination directory also contains environment-specific configurations or application-generated data, this rule can cause data loss. Do not point `todir` at a shared directory where build-managed content and data to be preserved have not been clearly separated.
 
-## 4. Bảo vệ file đích bằng `<preserveintarget>`
+## 4. Protecting Destination Files with `<preserveintarget>`
 
-Nested element `<preserveintarget>` cho phép khai báo các pattern tương đối với thư mục đích để giữ lại file trong quá trình dọn phần dư.
+The nested `<preserveintarget>` element lets you declare patterns relative to the destination directory to keep files during surplus cleanup.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <sync todir="${deploy.dir}">
@@ -149,11 +149,11 @@ Ví dụ:
 </sync>
 ~~~
 
-Trong ví dụ, Ant vẫn đồng bộ các file thuộc nguồn. Khi dọn những file đích không có trong nguồn, các file khớp với pattern được khai báo trong `preserveintarget` sẽ được giữ lại.
+In this example, Ant still synchronizes the source files. When cleaning up destination files absent from the source, files matching the patterns declared in `preserveintarget` are kept.
 
-Các pattern ở đây mô tả đường dẫn dưới `todir`, không phải đường dẫn dưới thư mục nguồn. Ví dụ `logs/**` bảo vệ nội dung dưới `deploy.dir/logs`; nó không có nghĩa là chọn thư mục `logs` từ source.
+The patterns here describe paths under `todir`, not paths under the source directory. For instance, `logs/**` protects contents under `deploy.dir/logs`; it does not mean selecting a `logs` directory from the source.
 
-Có thể bảo vệ một file cụ thể:
+You can protect a specific file:
 
 ~~~xml
 <preserveintarget>
@@ -161,7 +161,7 @@ Có thể bảo vệ một file cụ thể:
 </preserveintarget>
 ~~~
 
-Hoặc bảo vệ cả một nhóm đường dẫn:
+Or protect an entire group of paths:
 
 ~~~xml
 <preserveintarget>
@@ -170,13 +170,13 @@ Hoặc bảo vệ cả một nhóm đường dẫn:
 </preserveintarget>
 ~~~
 
-Chỉ nên bảo vệ những dữ liệu thực sự cần tồn tại qua các lần triển khai. Nếu đưa pattern quá rộng như `**`, gần như toàn bộ file đích có thể được giữ lại; các file cũ không còn thuộc release cũng sẽ không được dọn. Điều đó làm giảm ý nghĩa đồng bộ và có thể để lại thư viện hoặc class cũ gây lỗi.
+Only protect data that truly needs to persist across deployments. Using an overly broad pattern like `**` can keep almost every destination file; old files no longer belonging to the release will not be cleaned up. That undermines the purpose of synchronization and can leave behind stale libraries or classes that cause errors.
 
-## 5. Kết hợp include/exclude của nguồn với preserveintarget
+## 5. Combining Source include/exclude with `preserveintarget`
 
-`include` và `exclude` trong FileSet quyết định file nào thuộc tập nguồn. `preserveintarget` quyết định file nào trong đích được giữ lại khi dọn phần dư. Hai cơ chế có phạm vi khác nhau.
+`include` and `exclude` in a FileSet determine which files belong to the source set. `preserveintarget` determines which files at the destination are kept during surplus cleanup. The two mechanisms have different scopes.
 
-Ví dụ, gói phát hành có cấu hình mặc định:
+For example, a release package includes a default configuration:
 
 ~~~text
 build/distribution/
@@ -187,7 +187,7 @@ build/distribution/
     └── application.properties
 ~~~
 
-Mỗi máy triển khai có file cấu hình riêng tại `deploy/app/config/application.properties`. Muốn cập nhật ứng dụng nhưng giữ cấu hình local, cần loại file cấu hình mặc định khỏi tập nguồn đồng bộ và bảo vệ file đích tương ứng:
+Each deployment machine has its own configuration file at `deploy/app/config/application.properties`. To update the application while keeping the local configuration, you must exclude the default configuration file from the synchronized source set and protect the corresponding destination file:
 
 ~~~xml
 <sync todir="${deploy.dir}">
@@ -201,19 +201,19 @@ Mỗi máy triển khai có file cấu hình riêng tại `deploy/app/config/app
 </sync>
 ~~~
 
-Việc exclude cấu hình khỏi FileSet nguồn rất quan trọng. `preserveintarget` là cơ chế giữ file trong bước dọn phần dư; không nên xem nó như một chính sách merge hoặc một bảo đảm rằng file cùng đường dẫn trong nguồn sẽ không được copy đè. Nếu cấu hình local cần được giữ nguyên, hãy không đưa bản cấu hình mặc định vào tập file đồng bộ.
+Excluding the configuration from the source FileSet is crucial. `preserveintarget` is a mechanism for retaining files during the surplus-cleanup step; it should not be treated as a merge policy or a guarantee that a file at the same path in the source will not overwrite the destination. If the local configuration must remain untouched, omit the default configuration from the synchronized file set.
 
-Kết quả mong muốn:
+Desired result:
 
-- `app.jar` và các thư viện được cập nhật từ release.
-- File cấu hình local ở đích vẫn tồn tại.
-- Những file đích khác không có trong release hoặc trong danh sách bảo vệ được dọn.
+- `app.jar` and libraries are updated from the release.
+- The local configuration file at the destination remains intact.
+- Other destination files not in the release or the protected list are cleaned up.
 
-Nếu file cấu hình local không tồn tại ở lần triển khai đầu tiên, việc exclude file khỏi source có nghĩa sync không tự tạo file đó. Cần có bước cài đặt cấu hình mặc định riêng trước khi đồng bộ.
+If the local configuration file does not exist on the first deployment, excluding it from the source means `sync` will not create it automatically. A separate step is needed to install the default configuration beforehand.
 
-## 6. Cài cấu hình mặc định một lần rồi giữ cấu hình local
+## 6. Installing Default Configuration Once and Preserving Local Configuration
 
-Một mẫu thường gặp là: lần đầu triển khai, copy file cấu hình mẫu nếu đích chưa có; các lần sau, giữ cấu hình local và không copy đè nó.
+A common pattern is: on initial deployment, copy the sample configuration file if the destination does not have one yet; on subsequent runs, keep the local configuration and do not overwrite it.
 
 ~~~xml
 <property name="dist.dir" location="build/distribution"/>
@@ -244,22 +244,22 @@ Một mẫu thường gặp là: lần đầu triển khai, copy file cấu hìn
 </target>
 ~~~
 
-Luồng chạy:
+Execution flow:
 
-1. `check-local-config` kiểm tra file cấu hình ở thư mục đích bằng `<available>`.
-2. Nếu file chưa tồn tại, `install-default-config` chạy và copy cấu hình mặc định từ release.
-3. Nếu file đã tồn tại, property `local.config.exists` được đặt; do `unless`, phần copy mặc định bị bỏ qua.
-4. `deploy` chạy sau bước cài đặt cấu hình.
-5. Sync loại file cấu hình khỏi tập nguồn và bảo vệ đường dẫn cấu hình ở đích, nên cấu hình local được giữ qua các lần đồng bộ.
-6. Nội dung `logs/**` ở đích cũng được giữ, kể cả khi release không chứa các file log đó.
+1. `check-local-config` checks for the configuration file in the destination directory using `<available>`.
+2. If the file does not exist yet, `install-default-config` runs and copies the default configuration from the release.
+3. If the file already exists, the `local.config.exists` property is set; because of `unless`, the default copy is skipped.
+4. `deploy` runs after the configuration installation step.
+5. Sync excludes the configuration file from the source set and protects the configuration path at the destination, so the local configuration is preserved across sync runs.
+6. Contents of `logs/**` at the destination are also kept, even though the release does not contain those log files.
 
-Mẫu này dựa trên quy tắc property tồn tại của Ant: `unless="local.config.exists"` kiểm tra property có được đặt hay không. Giá trị `false` dạng chuỗi vẫn được xem là property đã tồn tại, nên không dùng cách đặt `local.config.exists=false` để biểu diễn file không tồn tại.
+This pattern relies on Ant's property-existence rule: `unless="local.config.exists"` checks whether the property is set. Even the string value `"false"` is still considered a set property, so never set `local.config.exists=false` to represent a missing file.
 
-Trong môi trường thực tế, có thể cần tạo thư mục cấu hình trước, kiểm tra quyền ghi và xác định cách backup file local trước khi triển khai. Ví dụ trên giả định file cấu hình mặc định có trong `${dist.dir}` và thư mục cha có thể được tạo bởi task copy.
+In a real-world environment, you may need to create the configuration directory beforehand, verify write permissions, and define how local files are backed up prior to deployment. The example above assumes the default configuration exists in `${dist.dir}` and parent directories can be created by the copy task.
 
-## 7. Nhiều FileSet nguồn trong một lần sync
+## 7. Multiple Source FileSets in a Single `sync`
 
-Một thư mục triển khai có thể được tạo từ nhiều nguồn khác nhau, ví dụ artifact chính, tài nguyên tĩnh và file script vận hành:
+A deployment directory can be assembled from multiple sources, such as the main artifact, static resources, and operational scripts:
 
 ~~~xml
 <sync todir="${deploy.dir}">
@@ -284,22 +284,22 @@ Một thư mục triển khai có thể được tạo từ nhiều nguồn khá
 </sync>
 ~~~
 
-Các FileSet tạo thành tập nội dung nguồn của lần đồng bộ. File ở đích không thuộc tập kết quả của bất kỳ FileSet nào sẽ được xem là phần dư và có thể bị xóa, trừ khi được bảo vệ.
+The FileSets form the source content set for that synchronization run. Files at the destination not belonging to the result set of any FileSet are treated as surplus and may be deleted, unless protected.
 
-Khi dùng nhiều FileSet, hãy kiểm tra chúng có tạo ra các đường dẫn đích trùng nhau hay không. Nếu hai nguồn cùng đưa một file đến cùng một đường dẫn, kết quả phụ thuộc vào thứ tự và quy tắc copy; đây thường là cấu hình khó hiểu và nên được tránh bằng cách phân vùng đường dẫn rõ ràng.
+When using multiple FileSets, check whether they produce overlapping destination paths. If two sources place a file at the same destination path, the result depends on ordering and copy rules; this is usually a confusing setup and should be avoided by partitioning paths clearly.
 
-Cũng cần cẩn thận với exclude. Khi loại một file khỏi FileSet, file tương ứng ở đích không còn được xem là thành phần của tập nguồn. Nếu muốn file đó vẫn tồn tại ở đích, phải bảo vệ bằng `preserveintarget` hoặc đặt nó ngoài cây thư mục do sync quản lý.
+Also be careful with excludes. When excluding a file from a FileSet, the corresponding file at the destination is no longer considered part of the source set. If you want that file to remain at the destination, protect it with `preserveintarget` or place it outside the directory tree managed by `sync`.
 
-## 8. Quy tắc copy và thuộc tính liên quan
+## 8. Copy Rules and Related Attributes
 
-`<sync>` dùng cơ chế sao chép của Ant cho những file được chọn. Vì vậy, các quy tắc copy vẫn có ý nghĩa:
+`<sync>` uses Ant's copying mechanism for selected files. Therefore, copy rules still apply:
 
-- File chưa tồn tại ở đích sẽ được tạo.
-- File nguồn mới hơn file đích thường được copy để cập nhật.
-- Có thể dùng `overwrite="true"` khi cần ép copy các file được chọn, kể cả khi timestamp cho thấy file đích mới hơn.
-- Các thuộc tính copy như filtering hoặc mapper có thể ảnh hưởng nội dung hoặc vị trí file đầu ra nếu task và cấu hình hỗ trợ.
+- Files not yet at the destination are created.
+- Source files newer than destination files are typically copied to update them.
+- `overwrite="true"` can be used to force copying selected files even when timestamps indicate the destination file is newer.
+- Copy attributes such as filtering or mappers can affect output content or file locations if supported by the task and configuration.
 
-Ví dụ ép cập nhật các file nguồn được chọn:
+Example forcing updates for selected source files:
 
 ~~~xml
 <sync todir="${deploy.dir}" overwrite="true">
@@ -307,30 +307,30 @@ Ví dụ ép cập nhật các file nguồn được chọn:
 </sync>
 ~~~
 
-`overwrite="true"` không có nghĩa là bảo vệ file local. Nó buộc các file nguồn được chọn được copy đè theo cấu hình copy. Nếu một file cấu hình local có cùng đường dẫn với file nguồn và không được exclude, nó vẫn có thể bị thay thế. Hãy loại file local khỏi tập nguồn và dùng `preserveintarget` cho bước dọn phần dư.
+`overwrite="true"` does not mean protecting local files. It forces selected source files to overwrite per copy configuration. If a local configuration file shares a path with a source file and is not excluded, it can still be replaced. Exclude local files from the source set and use `preserveintarget` for the surplus-cleanup step.
 
-Đừng nhầm `overwrite` với việc xóa file thừa. `overwrite` quyết định việc copy file đã tồn tại ở đích; hành vi dọn file không thuộc nguồn là đặc trưng của sync.
+Do not confuse `overwrite` with deleting extra files. `overwrite` governs copying files that already exist at the destination; cleaning up files not in the source is the defining behavior of `sync`.
 
-## 9. Bảo vệ dữ liệu theo kiến trúc thư mục
+## 9. Protecting Data Through Directory Architecture
 
-Cách an toàn nhất thường là tách nội dung do build quản lý khỏi nội dung do môi trường vận hành quản lý.
+The safest approach is usually to separate build-managed content from runtime-managed content.
 
-Ví dụ:
+Example:
 
 ~~~text
 deploy/app/
-├── app/                 # Nội dung do release đồng bộ
+├── app/                 # Content synchronized by release
 │   ├── app.jar
 │   └── lib/
-├── config/              # Cấu hình theo môi trường
+├── config/              # Environment-specific configuration
 │   └── application.properties
-├── data/                # Dữ liệu do ứng dụng hoặc vận hành tạo
-└── logs/                # Log runtime
+├── data/                # Application- or operator-generated data
+└── logs/                # Runtime logs
 ~~~
 
-Có thể chỉ sync vào `deploy/app/app`, còn `config`, `data` và `logs` nằm ngoài `todir`. Khi đó sync không có quyền dọn những khu vực đó vì chúng không nằm trong cây đích của task.
+You can synchronize only into `deploy/app/app`, keeping `config`, `data`, and `logs` outside `todir`. Then `sync` has no authority to clean up those areas because they lie outside the task's destination tree.
 
-Nếu vì lý do tương thích cần đặt cấu hình và dữ liệu dưới cùng thư mục đích, hãy khai báo pattern bảo vệ thật cụ thể:
+If compatibility requires placing configuration and data under the same destination directory, declare very specific protection patterns:
 
 ~~~xml
 <preserveintarget>
@@ -341,19 +341,19 @@ Nếu vì lý do tương thích cần đặt cấu hình và dữ liệu dưới
 </preserveintarget>
 ~~~
 
-Không nên bảo vệ toàn bộ `config/**` nếu release cần cập nhật một số file cấu hình dùng chung trong thư mục đó. Hãy liệt kê đúng file local cần giữ, hoặc chia thư mục thành `config/defaults` do release quản lý và `config/local` do môi trường quản lý.
+Do not protect all of `config/**` if the release needs to update shared configuration files in that directory. List the exact local files to keep, or split the directory into `config/defaults` managed by the release and `config/local` managed by the environment.
 
-## 10. Rủi ro và biện pháp triển khai an toàn
+## 10. Risks and Safe Deployment Practices
 
-Sync có thể xóa file đích, vì vậy cần xác định rõ phạm vi trước khi chạy trên môi trường quan trọng.
+Sync can delete destination files, so clearly define the scope before running on critical environments.
 
-### 10.1. Chọn đúng thư mục đích
+### 10.1. Choosing the Right Destination Directory
 
-Không đặt `todir` là thư mục gốc repository, thư mục home hoặc thư mục dùng chung chứa dữ liệu ngoài ứng dụng. Nên đồng bộ vào một thư mục staging/deploy dành riêng cho ứng dụng.
+Do not set `todir` to a repository root, home directory, or shared directory containing unrelated data. Synchronize into a dedicated staging/deploy directory for the application.
 
-### 10.2. Kiểm tra nguồn trước khi sync
+### 10.2. Verifying the Source Before Syncing
 
-Nếu source directory rỗng do build trước đó thất bại hoặc sai đường dẫn, sync có thể khiến thư mục đích bị dọn mạnh hơn dự kiến. Trước khi đồng bộ, bảo đảm target build đã tạo artifact và source directory đúng.
+If the source directory is empty due to a failed prior build or a wrong path, `sync` may clean up the destination directory much more aggressively than intended. Before syncing, ensure the build target produced artifacts and the source directory is valid.
 
 ~~~xml
 <target name="verify-distribution">
@@ -370,48 +370,48 @@ Nếu source directory rỗng do build trước đó thất bại hoặc sai đ�
 </target>
 ~~~
 
-Target `verify-distribution` đặt property nếu artifact chính tồn tại; task `<fail>` dừng build nếu không có artifact. `deploy` chỉ được thực hiện sau khi kiểm tra thành công. Trong dự án thực tế, có thể kiểm tra thêm các thư viện, manifest hoặc file bắt buộc khác.
+The `verify-distribution` target sets a property if the main artifact exists; the `<fail>` task halts the build if the artifact is missing. `deploy` only runs after the check succeeds. In real projects, you can additionally verify libraries, manifests, or other required files.
 
-### 10.3. Thử trên staging trước
+### 10.3. Testing on Staging First
 
-Trước khi chạy sync trên production, hãy đồng bộ vào một thư mục staging có cấu trúc tương tự. Kiểm tra file được copy, file bị xóa và file được giữ lại. Sau khi kết quả đúng mới áp dụng cùng cấu hình lên đích chính thức.
+Before running `sync` in production, synchronize into a staging directory with a similar structure. Check which files are copied, deleted, and preserved. Only after verifying the result should you apply the same configuration to the official target.
 
-### 10.4. Backup cấu hình và dữ liệu local
+### 10.4. Backing Up Local Configuration and Data
 
-Các file được preserve vẫn có thể bị mất do lỗi khác, thao tác thủ công hoặc thay đổi pattern. Cấu hình quan trọng và dữ liệu vận hành cần có chính sách backup riêng. `preserveintarget` không phải hệ thống backup và không cung cấp lịch sử phiên bản.
+Preserved files can still be lost due to other errors, manual operations, or pattern changes. Critical configurations and operational data need an independent backup policy. `preserveintarget` is not a backup system and does not provide version history.
 
-### 10.5. Tách đồng bộ khỏi restart hoặc deploy service
+### 10.5. Separating Synchronization from Service Restart or Deployment
 
-Sync chỉ cập nhật cây file. Nó không tự bảo đảm ứng dụng đã nạp cấu hình mới, restart service, kiểm tra health hoặc rollback. Hãy tách các bước đồng bộ, kiểm tra, phê duyệt, restart và xác minh sau triển khai thành các target hoặc stage rõ ràng.
+Sync only updates the file tree. It does not ensure the application has reloaded the new configuration, restarted the service, passed health checks, or performed a rollback. Separate synchronization, validation, approval, restart, and post-deployment verification into clear targets or stages.
 
-## 11. Các lỗi thường gặp
+## 11. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| File cũ vẫn còn ở đích | Đang dùng `<copy>` thay vì `<sync>`, hoặc file được preserve | Kiểm tra task và pattern `preserveintarget` |
-| File local bị xóa sau deploy | File không có trong source và chưa được preserve | Thêm pattern bảo vệ hoặc chuyển dữ liệu ra ngoài `todir` |
-| Cấu hình local bị ghi đè | File cấu hình vẫn được chọn trong FileSet nguồn | Exclude file đó khỏi source; preserveintarget chỉ xử lý việc giữ file đích khi dọn |
-| File mới không xuất hiện | Source FileSet không chọn file hoặc sai `dir` | In/kiểm tra base directory và include pattern |
-| Thư viện cũ vẫn tồn tại | Pattern preserve quá rộng hoặc file vẫn được chọn từ một FileSet khác | Thu hẹp preserve và rà soát toàn bộ tập nguồn |
-| Nhiều file cùng ghi vào một đường dẫn | Các FileSet hoặc mapper chồng lấn | Phân chia destination path rõ ràng |
-| Đích bị dọn gần như toàn bộ | Source sai hoặc rỗng, `todir` trỏ nhầm nơi | Kiểm tra artifact và đường dẫn; thêm target verify trước sync |
-| File không được copy dù source thay đổi | Quy tắc timestamp của copy không kích hoạt | Kiểm tra Last Modified hoặc cân nhắc `overwrite="true"` |
-| Cấu hình mặc định không được tạo lần đầu | File đã bị exclude nhưng chưa có bước cài đặt ban đầu | Thêm target kiểm tra và copy default nếu đích chưa tồn tại |
+| Old files remain at the destination | `<copy>` is used instead of `<sync>`, or files are preserved | Check the task and `preserveintarget` patterns |
+| Local files deleted after deploy | Files are absent from source and not preserved | Add protection patterns or move data outside `todir` |
+| Local configuration overwritten | Configuration file is still selected in the source FileSet | Exclude that file from source; `preserveintarget` only keeps destination files during cleanup |
+| New files do not appear | Source FileSet does not select the files or `dir` is wrong | Print/verify base directory and include patterns |
+| Old libraries still exist | Preserve pattern is too broad or files are still selected from another FileSet | Narrow preserve patterns and audit the entire source set |
+| Multiple files write to the same path | Overlapping FileSets or mappers | Partition destination paths clearly |
+| Almost the entire destination is wiped | Source is wrong or empty, `todir` points to the wrong location | Verify artifacts and paths; add a verify target before sync |
+| Files not copied even though source changed | Copy timestamp rule did not trigger | Check Last Modified timestamps or consider `overwrite="true"` |
+| Default configuration not created on first run | File was excluded without an initial setup step | Add a target to check and copy default config if missing at destination |
 
-## 12. Quy trình thiết kế một target sync
+## 12. Process for Designing a `sync` Target
 
-Khi xây dựng target đồng bộ, hãy xác định lần lượt:
+When building a synchronization target, determine the following in order:
 
-1. Thư mục nguồn nào tạo nên bản phát hành?
-2. FileSet nào được chọn và file nào bị exclude?
-3. `todir` là thư mục riêng do build quản lý hay có chứa dữ liệu khác?
-4. File nào phải được giữ lại dù không còn trong source?
-5. File local có bị trùng đường dẫn với file nguồn không? Nếu có, cần exclude khỏi source để tránh copy đè.
-6. Cần cài cấu hình mặc định ở lần đầu hay không?
-7. Có kiểm tra artifact bắt buộc trước sync không?
-8. Có staging, backup và bước xác minh sau sync không?
+1. Which source directories form the release?
+2. Which FileSets are selected and which files are excluded?
+3. Is `todir` a dedicated directory managed by the build, or does it contain other data?
+4. Which files must be kept even when absent from the source?
+5. Do local files share paths with source files? If so, exclude them from the source to avoid overwriting.
+6. Is a default configuration installation needed on the first run?
+7. Are required artifacts verified before syncing?
+8. Are staging, backups, and post-sync verification steps in place?
 
-Một luồng triển khai có thể được tổ chức như sau:
+A deployment workflow can be structured as follows:
 
 ~~~text
 compile / package
@@ -432,11 +432,11 @@ preserve local config and runtime data
 verify deployed tree
        |
        v
-restart / health check (nếu pipeline yêu cầu)
+restart / health check (if pipeline requires)
 ~~~
 
-Mỗi bước nên có target riêng nếu cần gọi hoặc kiểm tra độc lập. `depends` thể hiện thứ tự bắt buộc giữa các target; `<sync>` đảm nhiệm việc cập nhật và dọn cây file; `<preserveintarget>` mô tả những file đích không được xóa trong quá trình dọn.
+Each step should have its own target if it needs to be invoked or tested independently. `depends` expresses the required order between targets; `<sync>` handles updating and cleaning the file tree; `<preserveintarget>` specifies destination files that must not be deleted during cleanup.
 
-## Kết luận
+## Conclusion
 
-`<sync>` đồng bộ tập file được chọn từ nguồn sang thư mục đích và loại bỏ file đích không còn thuộc tập nguồn. Đây là cách hữu ích để triển khai release sạch, nhưng có thể xóa cấu hình hoặc dữ liệu local nếu chúng không được bảo vệ. Dùng `<preserveintarget>` với pattern tương đối dưới `todir` để giữ file đích cần thiết; đồng thời exclude file cấu hình local khỏi FileSet nguồn nếu không muốn bản release copy đè nó. Luôn chọn thư mục đích chuyên biệt, xác minh nguồn trước khi sync, thử trên staging và backup dữ liệu quan trọng trước khi áp dụng vào môi trường vận hành.
+`<sync>` synchronizes a selected set of source files into a destination directory and removes destination files no longer belonging to the source set. This is a useful way to deploy a clean release, but it can delete local configurations or data if they are not protected. Use `<preserveintarget>` with relative patterns under `todir` to retain necessary destination files, and exclude local configuration files from the source FileSet if you do not want the release to overwrite them. Always choose a dedicated destination directory, verify sources before syncing, test on staging, and back up critical data before applying to an operational environment.

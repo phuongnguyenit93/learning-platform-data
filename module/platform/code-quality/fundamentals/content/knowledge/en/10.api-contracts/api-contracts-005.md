@@ -1,59 +1,59 @@
-# Quy ước null, Optional và collection rỗng
+# Conventions for null, Optional, and Empty Collections
 
-Một phương thức tìm khách hàng trả về `null`. Phương thức tìm đơn hàng lại trả về danh sách rỗng. Một phương thức khác trả về `Optional<Customer>`. Cả ba đều có thể biểu diễn tình huống không tìm thấy dữ liệu, nhưng mỗi kiểu khiến người gọi phải xử lý khác nhau. Nếu dự án không thống nhất quy ước, những dòng mã tưởng đơn giản có thể dẫn tới `NullPointerException`, bỏ qua lỗi hệ thống hoặc diễn giải sai dữ liệu nghiệp vụ.
+One customer-lookup method returns `null`. An order-lookup method returns an empty list. Another method returns `Optional<Customer>`. All three can represent not finding data, yet each forces callers to handle it differently. Without consistent project conventions, seemingly simple lines of code can lead to `NullPointerException`, swallowed system errors, or misinterpretation of business data.
 
-Trong chương **Hợp đồng API** của module `CODE_QUALITY_FUNDAMENTALS`, chất lượng mã nguồn gắn với việc mã **đáng tin cậy, dễ hiểu và dễ thay đổi**. Hợp đồng API tốt trả lời rõ: dữ liệu nào có thể vắng mặt, khi vắng mặt có nghĩa gì, khi nào đó là lỗi và người gọi phải kiểm tra điều gì. `null`, `Optional` và collection rỗng đều là công cụ hợp lệ, nhưng chúng không có cùng ý nghĩa.
+In the **API Contracts** chapter of the `CODE_QUALITY_FUNDAMENTALS` module, code quality ties closely to code being **reliable, understandable, and easy to change**. A good API contract answers clearly: which data may be absent, what absence means, when it is an error, and what callers must check. `null`, `Optional`, and empty collections are all valid tools, but they do not carry the same meaning.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt “không có một kết quả”, “không có phần tử nào”, “chưa được cung cấp” và “không truy xuất được vì lỗi”.
-- Chọn kiểu trả về phù hợp giữa `T`, `Optional<T>`, `List<T>`, `Map<K, V>` và kiểu kết quả nghiệp vụ riêng.
-- Xác định rõ khi nào tham số, phần tử collection và giá trị trả về được phép là `null`.
-- Sử dụng `Optional` đúng cách với `ofNullable`, `map`, `flatMap`, `orElse` và `orElseGet`.
-- Thiết kế collection rỗng, quyền chỉnh sửa và bản sao dữ liệu theo hợp đồng.
-- Viết kiểm thử cho các nhánh vắng mặt, lỗi, dữ liệu rỗng và khả năng tương thích khi đổi API.
+- Distinguish "no single result," "zero elements," "not yet provided," and "unable to retrieve due to error."
+- Choose suitable return types among `T`, `Optional<T>`, `List<T>`, `Map<K, V>`, and dedicated domain result types.
+- Define clearly when parameters, collection elements, and return values are permitted to be `null`.
+- Use `Optional` properly with `ofNullable`, `map`, `flatMap`, `orElse`, and `orElseGet`.
+- Design empty collections, modification rights, and data copies according to the contract.
+- Write tests for absence, error, empty-data, and API-change compatibility branches.
 
-## 1. Hợp đồng API phải nói rõ “không có” nghĩa là gì
+## 1. An API Contract Must Clarify What "Absent" Means
 
-So sánh bốn tình huống trong hệ thống bán hàng:
+Compare four situations in a sales system:
 
-1. Không tìm thấy khách hàng có mã `C-123`.
-2. Khách hàng `C-123` tồn tại nhưng chưa có đơn hàng.
-3. Hệ thống chưa thực hiện bước lấy lịch sử đơn hàng.
-4. Database lịch sử đơn hàng đang lỗi nên không thể trả kết quả.
+1. No customer found with ID `C-123`.
+2. Customer `C-123` exists but has no orders yet.
+3. The system has not yet executed the step to fetch order history.
+4. The order history database is down and cannot return results.
 
-Bốn tình huống này khác nhau:
+These four situations are distinct:
 
-| Tình huống | Ý nghĩa | Cách biểu diễn thường hợp lý |
+| Situation | Meaning | Typically Appropriate Representation |
 | --- | --- | --- |
-| Tìm một khách hàng theo ID nhưng không thấy | Không có đối tượng phù hợp | `Optional<Customer>.empty()` ở API tra cứu |
-| Tìm các đơn hàng của một khách hàng nhưng có 0 đơn | Truy vấn thành công, có 0 phần tử | `List<Order>` rỗng |
-| Chưa chạy truy vấn | Kết quả chưa được xác định | Trạng thái chưa tải, kiểu kết quả riêng hoặc cơ chế thực thi bất đồng bộ |
-| Truy vấn không thành công do lỗi | Không biết kết quả thực tế | Exception hoặc kiểu lỗi rõ ràng; không giả vờ trả danh sách rỗng |
+| Look up one customer by ID and none exists | No matching entity | `Optional<Customer>.empty()` on lookup APIs |
+| Find orders for a customer and there are 0 orders | Query succeeded, 0 elements | Empty `List<Order>` |
+| Query has not run yet | Result is not yet determined | Unloaded state, dedicated result type, or async execution mechanism |
+| Query failed due to error | Actual outcome unknown | Explicit exception or error type; never pretend by returning an empty list |
 
-Nếu mọi trường hợp đều trở thành `null`, người gọi buộc phải đoán nguyên nhân. Nếu lỗi database lại được đổi thành `List.of()`, màn hình có thể hiển thị “Khách chưa có đơn” dù dữ liệu thực tế chưa lấy được.
+If every case turns into `null`, callers are forced to guess the cause. If a database error is converted to `List.of()`, the UI might display "Customer has no orders" even though the data could not be retrieved.
 
-**Nguyên tắc:** trước khi chọn kiểu trả về, hãy phân biệt **kết quả hợp lệ nhưng vắng mặt** với **không thực hiện được thao tác**. Đó là khác biệt nghiệp vụ, không chỉ khác biệt cú pháp.
+**Principle:** before choosing a return type, distinguish **a valid but absent result** from **inability to perform the operation**. That is a business difference, not merely a syntactic difference.
 
-## 2. Vì sao null dễ tạo hợp đồng ngầm?
+## 2. Why Does `null` Easily Create Implicit Contracts?
 
-`null` là giá trị đặc biệt của kiểu tham chiếu trong Java, biểu diễn việc không có đối tượng tham chiếu tại vị trí đó. Nó không tự nói “không tìm thấy”, “chưa nhập”, “đã xóa” hay “bị lỗi”.
+`null` is a special reference-type value in Java representing the absence of a referenced object at that location. By itself, it does not say "not found," "not entered," "deleted," or "errored."
 
-Ví dụ API chưa xác định rõ:
+Example of an underspecified API:
 
 ```java
 Customer findCustomer(String customerId);
 ```
 
-Một người gọi có thể viết:
+A caller might write:
 
 ```java
 String name = repository.findCustomer("C-123").name();
 ```
 
-Nếu phương thức trả `null` khi không tìm thấy, `name()` gây `NullPointerException`. Người gọi cần đọc tài liệu hoặc mã triển khai để biết có phải kiểm tra `null` hay không.
+If the method returns `null` when not found, `name()` causes a `NullPointerException`. Callers have to read documentation or implementation code to know whether they must check for `null`.
 
-Việc có `null` trong API cũng làm những điểm gọi phải bổ sung logic phòng vệ, thường là:
+Having `null` in an API also forces call sites to add defensive logic, typically:
 
 ```java
 Customer customer = repository.findCustomer("C-123");
@@ -62,31 +62,31 @@ if (customer != null) {
 }
 ```
 
-Cách này không sai khi **hợp đồng quy định rõ** rằng giá trị có thể null. Vấn đề là thiếu quy ước nhất quán, khiến người gọi quên kiểm tra hoặc tự suy diễn về ý nghĩa.
+This pattern is fine when **the contract clearly specifies** that the value can be null. The problem is lacking consistent conventions, causing callers to forget checks or guess meanings.
 
-### null vẫn có trường hợp dùng hợp lý
+### `null` Still Has Legitimate Uses
 
-Không cần cấm tuyệt đối `null`. Nó có thể xuất hiện ở ranh giới với thư viện cũ, JavaBeans, JDBC, JSON hoặc framework mà hợp đồng cho phép. Một tham số tùy chọn của API bên ngoài cũng có thể dùng null theo quy ước đã xác định.
+There is no need to ban `null` outright. It can appear at boundaries with legacy libraries, JavaBeans, JDBC, JSON, or frameworks whose contracts permit it. An optional parameter in an external API can also use `null` under a defined convention.
 
-Tuy nhiên, tại API do nhóm tự thiết kế, hãy tự hỏi: **người gọi có thể nhận ra sự vắng mặt từ chữ ký, kiểu trả về hoặc tài liệu ngay tại nơi dùng không?** Nếu không, cân nhắc mô hình rõ nghĩa hơn.
+However, in APIs your team designs, ask yourself: **can callers tell whether absence is possible directly from the signature, return type, or docs at the call site?** If not, consider a more explicit model.
 
-Trong Java, `Objects.requireNonNull(value, "value")` giúp từ chối đầu vào không được phép null ngay tại ranh giới, thay vì để lỗi xuất hiện xa nơi nhận dữ liệu.
+In Java, `Objects.requireNonNull(value, "value")` helps reject forbidden `null` inputs right at the boundary, rather than letting failures surface far from where the data entered.
 
-## 3. Chọn T, Optional<T> hay collection dựa trên lực lượng kết quả
+## 3. Choosing `T`, `Optional<T>`, or Collections Based on Result Cardinality
 
-Một cách phân loại hữu ích là xem thao tác có thể trả về **bao nhiêu giá trị**:
+A helpful classification is checking **how many values** an operation can return:
 
-| Kiểu trả về | Hợp đồng thường biểu diễn | Ví dụ |
+| Return Type | Typical Contract Meaning | Example |
 | --- | --- | --- |
-| `Customer` | Phải có đúng một đối tượng khi trả về bình thường | Tạo khách hàng thành công |
-| `Optional<Customer>` | Có thể có 0 hoặc 1 đối tượng | Tra cứu theo ID |
-| `List<Order>` | Có thể có 0, 1 hoặc nhiều phần tử | Liệt kê đơn hàng |
-| `Map<String, Price>` | Có thể có 0 hoặc nhiều cặp khóa–giá trị | Bảng giá theo mã sản phẩm |
-| Kiểu kết quả riêng | Nhiều trạng thái cần phân biệt hơn có/không | Đã tải, chưa tải, không đủ quyền, lỗi tạm thời |
+| `Customer` | Must have exactly one object on normal return | Creating a customer succeeds |
+| `Optional<Customer>` | May have 0 or 1 object | Lookup by ID |
+| `List<Order>` | May have 0, 1, or many elements | Listing orders |
+| `Map<String, Price>` | May have 0 or many key–value pairs | Price table by product code |
+| Dedicated result type | More states to distinguish than present/absent | Loaded, not loaded, unauthorized, transient error |
 
-Quy tắc này là điểm xuất phát, không phải luật tuyệt đối. Ví dụ, `Optional<List<Order>>` đôi khi có ý nghĩa nếu “chưa có danh sách” thật sự khác “danh sách đã có nhưng rỗng”. Nhưng nếu phương thức luôn thực hiện truy vấn và trả 0 hoặc nhiều kết quả, `List<Order>` thường đơn giản và rõ hơn.
+This rule is a starting point, not an absolute law. For example, `Optional<List<Order>>` sometimes makes sense if "list does not exist yet" truly differs from "list exists but is empty." Yet if a method always runs a query and returns 0 or more results, `List<Order>` is usually simpler and clearer.
 
-### Chữ ký cho hai kiểu câu hỏi khác nhau
+### Signatures for Two Different Questions
 
 ```java
 interface CustomerRepository {
@@ -96,22 +96,22 @@ interface CustomerRepository {
 }
 ```
 
-`findById` trả 0 hoặc 1 khách hàng. `findByCity` có thể tìm thấy 0, 1 hoặc nhiều người. Người gọi được hướng dẫn bằng chính kiểu dữ liệu:
+`findById` returns 0 or 1 customer. `findByCity` can find 0, 1, or many people. Callers are guided directly by the types:
 
 ```java
 Optional<Customer> maybeCustomer = repository.findById(id);
 
-List<Customer> customersInCity = repository.findByCity("Đà Nẵng");
+List<Customer> customersInCity = repository.findByCity("Da Nang");
 for (Customer customer : customersInCity) {
     showCustomer(customer);
 }
 ```
 
-Vòng `for` chạy 0 lần khi danh sách rỗng, không cần kiểm tra null trước. Còn `Optional` buộc người gọi cân nhắc trường hợp vắng mặt khi cần sử dụng đối tượng.
+The `for` loop executes 0 times when the list is empty, with no prior null check needed. Meanwhile, `Optional` prompts callers to consider the absence case before accessing the object.
 
-## 4. Ví dụ Java: hợp đồng nhất quán trong một repository
+## 4. Java Example: Consistent Contracts in a Repository
 
-Giả sử dùng Java 17 với dữ liệu khách hàng đơn giản:
+Suppose Java 17 is used with simple customer data:
 
 ```java
 import java.util.List;
@@ -163,67 +163,67 @@ final class InMemoryCustomerRepository implements CustomerRepository {
 }
 ```
 
-Hợp đồng của ví dụ:
+Contract of this example:
 
-- `findById` **không trả null**: không có ID phù hợp thì nhận `Optional.empty()`.
-- `findByCity` **không trả null**: không có người ở thành phố đó thì nhận `List` rỗng.
-- Tham số `id` và `city` không được null; `Objects.requireNonNull` từ chối sớm bằng `NullPointerException` có thông tin tham số.
-- `Map.copyOf` tạo map không thể sửa qua API map và từ chối key/value null; các record ở ví dụ không cho phép các trường thành phần null.
-- `Stream.toList()` trong Java 17 trả danh sách không thể chỉnh sửa qua các thao tác như `add`; `List` có thể rỗng.
+- `findById` **never returns null**: if no matching ID exists, it returns `Optional.empty()`.
+- `findByCity` **never returns null**: if no customer lives in that city, it returns an empty `List`.
+- Parameters `id` and `city` must not be null; `Objects.requireNonNull` rejects early with a `NullPointerException` identifying the parameter.
+- `Map.copyOf` creates a map unmodifiable via the Map API and rejects null keys/values; the records in this example forbid null component fields.
+- `Stream.toList()` in Java 17 returns a list unmodifiable via operations like `add`; the `List` may be empty.
 
-Ví dụ minh họa hợp đồng **trong bộ nhớ**. Một repository thật còn cần xử lý lỗi kết nối, timeout, phân trang và tính nhất quán của dữ liệu. Nếu database thất bại, nó không nên tự chuyển lỗi thành `Optional.empty()` hoặc `List.of()` vì khi đó người gọi không thể phân biệt “không có dữ liệu” và “không lấy được dữ liệu”.
+The example illustrates an **in-memory** contract. A real repository also needs to handle connection errors, timeouts, pagination, and data consistency. If the database fails, it must not silently turn the error into `Optional.empty()` or `List.of()`, because callers would then be unable to distinguish "no data" from "could not fetch data."
 
-## 5. Optional: vắng mặt là một nhánh hợp lệ của kết quả
+## 5. `Optional`: Absence Is a Valid Branch of the Result
 
-`Optional<T>` là một container có thể chứa **một đối tượng không null** hoặc không chứa giá trị nào. Nó đặc biệt hữu ích cho kiểu tra cứu 0 hoặc 1 kết quả:
+`Optional<T>` is a container that can hold **one non-null object** or hold no value. It is especially useful for 0-or-1 lookup patterns:
 
 ```java
 Optional<Customer> customer = repository.findById(customerId);
 ```
 
-Điều quan trọng không phải là “bọc giá trị cho có”, mà là **làm trường hợp vắng mặt trở nên hiển thị** ở chữ ký.
+What matters is not "wrapping a value for the sake of it," but **making the absence case visible** in the signature.
 
-### Các cách tạo Optional
+### Ways to Create `Optional`
 
 ```java
-Optional<String> name = Optional.of("Mai");       // Có giá trị.
-Optional<String> missing = Optional.empty();       // Không có giá trị.
+Optional<String> name = Optional.of("Mai");       // Has value.
+Optional<String> missing = Optional.empty();       // No value.
 Optional<String> fromApi = Optional.ofNullable(rawName);
 ```
 
-- `Optional.of(value)` yêu cầu `value` khác null; truyền null gây `NullPointerException`.
-- `Optional.ofNullable(value)` trả `Optional.empty()` khi `value == null`.
-- `Optional.empty()` biểu diễn có chủ đích trường hợp không có giá trị.
+- `Optional.of(value)` requires `value` to be non-null; passing null causes `NullPointerException`.
+- `Optional.ofNullable(value)` returns `Optional.empty()` when `value == null`.
+- `Optional.empty()` intentionally represents the absence of a value.
 
-Đừng viết một phương thức khai báo trả `Optional<Customer>` nhưng đôi khi `return null`. Làm vậy phá vỡ chính hợp đồng mà `Optional` muốn biểu diễn:
+Never write a method declared to return `Optional<Customer>` that sometimes `return null`. Doing so breaks the very contract `Optional` exists to express:
 
 ```java
-// Sai hợp đồng: kết quả Optional vẫn có thể là null.
+// Contract violation: Optional return value can still be null.
 Optional<Customer> findById(CustomerId id) {
     return null;
 }
 ```
 
-Người gọi có thể bị `NullPointerException` ngay ở lời gọi `findById(id).map(...)`, dù đã tin rằng vắng mặt được biểu diễn bằng `Optional.empty()`.
+Callers can hit a `NullPointerException` right at `findById(id).map(...)`, even when trusting that absence is represented by `Optional.empty()`.
 
-### Dùng Optional theo ý định của người gọi
+### Using `Optional` According to the Caller's Intent
 
-Khi vắng mặt là bình thường, có thể dùng:
+When absence is normal, you can use:
 
 ```java
 repository.findById(id)
         .ifPresent(this::showCustomer);
 ```
 
-Khi cần giá trị mặc định:
+When a default value is needed:
 
 ```java
 String displayName = repository.findById(id)
         .map(Customer::name)
-        .orElse("Khách không xác định");
+        .orElse("Unknown customer");
 ```
 
-Khi bắt buộc phải có đối tượng:
+When the object is required:
 
 ```java
 Customer customer = repository.findById(id)
@@ -231,13 +231,13 @@ Customer customer = repository.findById(id)
                 "Customer not found: " + id.value()));
 ```
 
-Ví dụ cuối cho thấy **chính sách của người gọi** quyết định việc không tìm thấy có phải lỗi trong ngữ cảnh đang xử lý hay không. Tầng repository mô tả sự thật “0 hoặc 1 kết quả”; tầng nghiệp vụ quyết định có từ chối thao tác khi không có kết quả hay không.
+The last example shows that **caller policy** decides whether "not found" is an error in the current context. The repository layer describes the fact of "0 or 1 result"; the business layer decides whether to reject the operation when no result exists.
 
-Không nên dùng `optional.get()` mà chưa bảo đảm có giá trị; khi rỗng, `get()` ném `NoSuchElementException`. Trong phần lớn trường hợp, `map`, `ifPresent`, `orElse`, `orElseGet` hoặc `orElseThrow` diễn đạt ý định rõ hơn.
+Do not call `optional.get()` without ensuring a value is present; when empty, `get()` throws `NoSuchElementException`. In most cases, `map`, `ifPresent`, `orElse`, `orElseGet`, or `orElseThrow` expresses intent more clearly.
 
-## 6. map, flatMap và điểm dễ nhầm khi xử lý Optional
+## 6. `map`, `flatMap`, and Common Pitfalls When Handling `Optional`
 
-Giả sử `Customer` có tên không null và cần chuyển sang chữ hoa:
+Suppose `Customer` has a non-null name that needs converting to uppercase:
 
 ```java
 Optional<String> upperName = repository.findById(id)
@@ -245,9 +245,9 @@ Optional<String> upperName = repository.findById(id)
         .map(String::toUpperCase);
 ```
 
-Nếu không tìm thấy khách hàng, kết quả cuối là `Optional.empty()`; các phép biến đổi không chạy. Nếu `map` trả về null, `Optional.map` chuyển kết quả đó thành `Optional.empty()` theo hợp đồng Java. Vì vậy, **đừng dựa vào một mapper trả null để báo lỗi hệ thống**: lỗi có thể bị hiểu thành vắng mặt bình thường.
+If no customer is found, the final result is `Optional.empty()`; the transformations do not run. If `map` returns null, `Optional.map` converts that result into `Optional.empty()` per Java's contract. Therefore, **do not rely on a mapper returning null to signal a system error**: the error can be mistaken for normal absence.
 
-Khi hàm biến đổi **đã trả về Optional**, dùng `flatMap` để tránh container lồng nhau:
+When a transforming function **already returns an `Optional`**, use `flatMap` to avoid nested containers:
 
 ```java
 Optional<String> preferredName(Customer customer) {
@@ -259,39 +259,39 @@ Optional<String> name = repository.findById(id)
         .flatMap(this::preferredName);
 ```
 
-`map(this::preferredName)` sẽ tạo `Optional<Optional<String>>`. `flatMap` kết hợp hai bước vắng mặt thành một `Optional<String>`.
+`map(this::preferredName)` would produce `Optional<Optional<String>>`. `flatMap` flattens the two absence steps into a single `Optional<String>`.
 
-Lưu ý: với `flatMap`, hàm ánh xạ phải **trả về một Optional khác null**. Nếu mapper trả null, phương thức ném `NullPointerException`. Cách biểu diễn rõ về vắng mặt giúp tránh các quy ước ngầm giữa các hàm.
+Note: with `flatMap`, the mapping function must **return a non-null `Optional`**. If the mapper returns null, the method throws `NullPointerException`. Explicit representation of absence avoids implicit conventions between functions.
 
-### orElse khác orElseGet ở thời điểm tính mặc định
+### `orElse` Differs From `orElseGet` in When the Default Is Evaluated
 
 ```java
 Customer customer = repository.findById(id)
         .orElse(createGuestCustomer());
 ```
 
-Đối số `createGuestCustomer()` **được tính trước** khi `orElse` chạy, kể cả khi đã tìm thấy khách. Nếu việc tạo khách tạm tốn tài nguyên hoặc có tác dụng phụ, kết quả có thể bất ngờ.
+The argument `createGuestCustomer()` **is evaluated before** `orElse` runs, even when the customer was found. If creating a guest customer consumes resources or has side effects, the outcome can be surprising.
 
-Khi muốn chỉ tạo mặc định nếu thật sự rỗng:
+When you want to create the default only if actually empty:
 
 ```java
 Customer customer = repository.findById(id)
         .orElseGet(this::createGuestCustomer);
 ```
 
-`orElseGet` nhận một `Supplier` và chỉ gọi nó khi không có giá trị. Hai lựa chọn có thể cho ra cùng dữ liệu khi mặc định là hằng số rẻ, nhưng **khác nhau về thời điểm và chi phí tính toán**.
+`orElseGet` accepts a `Supplier` and invokes it only when no value is present. Both options yield the same data when the default is a cheap constant, yet **differ in evaluation timing and computational cost**.
 
-## 7. Optional có giới hạn: không dùng để che lỗi và trạng thái khác nhau
+## 7. `Optional` Has Limits: Do Not Use It to Hide Errors and Distinct States
 
-`Optional.empty()` chỉ biểu diễn “không có giá trị”; nó không nói nguyên nhân. Xét ba kết quả của một yêu cầu lấy báo giá:
+`Optional.empty()` only expresses "no value"; it does not state the reason. Consider three outcomes of a shipping-quote request:
 
-- Chưa tính vì người dùng chưa nhập địa chỉ.
-- Địa chỉ không nằm trong vùng hỗ trợ.
-- Dịch vụ hãng vận chuyển đang lỗi.
+- Not computed yet because the user has not entered an address.
+- Address is outside supported regions.
+- Carrier service is currently failing.
 
-Nếu cả ba thành `Optional.empty()`, giao diện không biết nên yêu cầu nhập địa chỉ, báo không hỗ trợ hay đề nghị thử lại.
+If all three become `Optional.empty()`, the UI cannot tell whether to ask for an address, report unsupported region, or suggest retrying.
 
-Có thể dùng một kiểu kết quả riêng khi các trạng thái này là một phần của hợp đồng:
+You can use a dedicated result type when these states are part of the contract:
 
 ```java
 sealed interface QuoteResult
@@ -316,13 +316,13 @@ record UnsupportedRegion(String region) implements QuoteResult {
 }
 ```
 
-Người gọi có thể phân biệt ba kết quả nghiệp vụ. Một lỗi hạ tầng như timeout có thể được báo qua exception hoặc một biến thể lỗi riêng nếu hợp đồng yêu cầu phục hồi theo kiểu kết quả. **Không nên tự thêm `QuoteAvailable(0)` cho lỗi mạng**: phí bằng 0 có thể là báo giá thật, khác hoàn toàn với việc chưa lấy được báo giá.
+Callers can distinguish the three business outcomes. An infrastructure failure like a timeout can be reported via an exception or a dedicated error variant if the contract requires result-type recovery. **Never substitute `QuoteAvailable(0)` for a network error**: a fee of 0 can be a real quote, completely different from failing to retrieve a quote.
 
-Cũng không cần tạo sealed hierarchy cho mọi thao tác đơn giản. Nếu chỉ có “tìm thấy/không thấy”, `Optional<T>` đã là biểu đạt gọn và đủ nghĩa.
+Nor do you need a sealed hierarchy for every simple operation. If there is only "found / not found," `Optional<T>` is already concise and sufficiently expressive.
 
-## 8. Vì sao collection rỗng thường tốt hơn null?
+## 8. Why Are Empty Collections Usually Better Than `null`?
 
-Một API trả về nhiều phần tử nên cho phép người gọi lặp trực tiếp trên kết quả:
+An API returning multiple elements should allow callers to iterate directly over the result:
 
 ```java
 List<Order> orders = orderRepository.findByCustomer(customerId);
@@ -332,7 +332,7 @@ for (Order order : orders) {
 }
 ```
 
-Khi không có đơn hàng, `orders` là danh sách rỗng; vòng lặp tự chạy 0 lần. Nếu API trả `null`, tất cả người gọi phải kiểm tra trước:
+When there are no orders, `orders` is an empty list; the loop naturally executes 0 times. If the API returned `null`, every caller would have to check first:
 
 ```java
 if (orders != null) {
@@ -342,42 +342,42 @@ if (orders != null) {
 }
 ```
 
-Kiểm tra null lặp lại làm code dài và mở ra nguy cơ quên kiểm tra. Nó còn khiến `null` trở thành một trạng thái mà phần lớn người gọi không cần phân biệt với 0 phần tử.
+Repeated null checks lengthen code and open the door to forgotten checks. They also turn `null` into a state that most callers do not need to distinguish from zero elements.
 
-Một hợp đồng hữu ích cho phương thức tìm nhiều kết quả:
+A useful contract for methods returning multiple results:
 
-> Trả một collection không null. Nếu truy vấn thành công mà không có phần tử, trả collection rỗng. Nếu không thể thực hiện truy vấn, báo lỗi theo hợp đồng riêng.
+> Return a non-null collection. If the query succeeds with zero elements, return an empty collection. If the query cannot be executed, report an error per a separate contract.
 
-### Optional<List<T>> có cần thiết không?
+### Is `Optional<List<T>>` Necessary?
 
-Với phương thức `findOrdersByCustomer` luôn thực hiện truy vấn, `Optional<List<Order>>` thường thêm một nhánh không cần thiết:
+For a method like `findOrdersByCustomer` that always performs a query, `Optional<List<Order>>` usually adds an unnecessary branch:
 
 ```java
 Optional<List<Order>> findOrdersByCustomer(CustomerId id);
 ```
 
-Người gọi phải hỏi cả “có danh sách không?” lẫn “danh sách có phần tử không?”, trong khi một danh sách rỗng có thể đã biểu diễn đúng 0 đơn.
+Callers must ask both "is there a list?" and "does the list have elements?", whereas an empty list already accurately represents zero orders.
 
-Tuy nhiên, `Optional<List<Order>>` có thể có nghĩa khi **thực sự có hai trạng thái cần phân biệt**: chưa truy vấn và đã truy vấn nhưng rỗng. Hãy ghi rõ ý nghĩa đó; với API công khai lâu dài, một kiểu trạng thái như `NotLoaded`/`Loaded(List<Order>)` có thể diễn đạt dễ hiểu hơn.
+However, `Optional<List<Order>>` can make sense when **there truly are two states to distinguish**: not yet queried versus queried and empty. Document that meaning clearly; for long-lived public APIs, explicit state types like `NotLoaded`/`Loaded(List<Order>)` can express this more clearly.
 
-Một biểu đồ chọn kiểu:
+A decision tree for choosing return types:
 
 ```text
-Kết quả thành công có bao nhiêu phần tử?
+How many elements does a successful result have?
         |
-        +-- Đúng 1 --------------> T (hoặc lỗi nếu không thể có)
+        +-- Exactly 1 -----------> T (or error if impossible)
         |
-        +-- 0 hoặc 1 ------------> Optional<T>
+        +-- 0 or 1 --------------> Optional<T>
         |
-        +-- 0 đến nhiều ---------> Collection<T> không null
+        +-- 0 to many -----------> Non-null Collection<T>
         |
-        +-- Có nhiều trạng thái
-            ngoài số lượng ------> Kiểu kết quả miền rõ nghĩa
+        +-- Multiple states
+            beyond count --------> Explicit domain result type
 ```
 
-## 9. Collection rỗng: cùng nội dung, khác hợp đồng về khả năng sửa
+## 9. Empty Collections: Same Contents, Different Mutability Contracts
 
-Trong Java, nhiều cách tạo danh sách rỗng cho cùng một nội dung nhưng có hành vi khác nhau:
+In Java, several ways of creating an empty list share the same contents yet have different behaviors:
 
 ```java
 import java.util.ArrayList;
@@ -389,29 +389,29 @@ List<String> b = Collections.emptyList();
 List<String> c = new ArrayList<>();
 ```
 
-| Cách tạo | Có thể thêm phần tử qua API danh sách? | Phù hợp khi |
+| Creation Method | Can Elements Be Added via List API? | Suitable When |
 | --- | --- | --- |
-| `List.of()` | Không | Trả kết quả rỗng không cho người gọi chỉnh sửa |
-| `Collections.emptyList()` | Không | Trả collection rỗng, hỗ trợ API Java lâu đời |
-| `new ArrayList<>()` | Có | Người gọi cần chủ động xây dựng hoặc sửa danh sách |
+| `List.of()` | No | Returning an empty result callers may not modify |
+| `Collections.emptyList()` | No | Returning an empty collection, supporting older Java APIs |
+| `new ArrayList<>()` | Yes | Callers need to actively build or modify the list |
 
-`List.of()` và `Collections.emptyList()` tạo danh sách rỗng không thể chỉnh sửa; một lời gọi `add` sẽ ném `UnsupportedOperationException`. `new ArrayList<>()` là danh sách có thể thay đổi. Nếu API không cho người gọi sửa dữ liệu nội bộ, trả một danh sách không thể chỉnh sửa thường là lựa chọn an toàn hơn.
+`List.of()` and `Collections.emptyList()` create unmodifiable empty lists; an `add` call throws `UnsupportedOperationException`. `new ArrayList<>()` is a mutable list. If an API does not let callers modify internal data, returning an unmodifiable list is usually the safer choice.
 
-### Tránh để người gọi sửa trạng thái của đối tượng sở hữu
+### Avoid Letting Callers Mutate the Owner's State
 
-Xét lớp giữ danh sách đơn:
+Consider a class holding a list of orders:
 
 ```java
 final class OrderHistory {
     private final List<Order> orders = new ArrayList<>();
 
     List<Order> getOrders() {
-        return orders; // Rò rỉ danh sách nội bộ có thể sửa.
+        return orders; // Leaks mutable internal list.
     }
 }
 ```
 
-Người gọi có thể `getOrders().clear()` và xóa dữ liệu bên trong đối tượng mà không đi qua quy tắc nghiệp vụ. Nếu muốn chỉ cung cấp một bản chụp danh sách:
+Callers could call `getOrders().clear()` and wipe data inside the object without going through business rules. If you only want to provide a snapshot of the list:
 
 ```java
 final class OrderHistory {
@@ -423,13 +423,13 @@ final class OrderHistory {
 }
 ```
 
-`List.copyOf` trả danh sách không thể sửa qua API và loại bỏ khả năng người gọi thay đổi cấu trúc danh sách nguồn thông qua kết quả trả về. Nó cũng **từ chối phần tử null**. Đây là bản sao nông: nếu bản thân các `Order` có trạng thái mutable, người gọi vẫn có thể tác động vào từng đối tượng bên trong nếu API của chúng cho phép.
+`List.copyOf` returns a list unmodifiable via its API and removes the caller's ability to alter the source list's structure through the returned result. It also **rejects null elements**. This is a shallow copy: if the `Order` objects themselves have mutable state, callers can still mutate individual objects inside if their API permits it.
 
-Nếu hợp đồng cần một **view sống** phản ánh thay đổi của danh sách gốc, hoặc người gọi được phép chỉnh sửa, đó là thiết kế khác và phải được tài liệu hóa. Không nên mặc định “List là mutable” hay “List luôn immutable” chỉ nhìn vào kiểu `List<T>`.
+If the contract needs a **live view** reflecting changes in the original list, or callers are allowed to modify it, that is a different design and must be documented. Never assume "List is mutable" or "List is always immutable" solely from the `List<T>` type.
 
-## 10. Collection chứa null: ranh giới dễ bị bỏ quên
+## 10. Collections Containing `null`: An Easily Forgotten Boundary
 
-Việc trả về một danh sách không null **không có nghĩa phần tử bên trong đều không null**:
+Returning a non-null list **does not mean its elements are all non-null**:
 
 ```java
 List<String> names = new ArrayList<>();
@@ -437,7 +437,7 @@ names.add("An");
 names.add(null);
 ```
 
-Người gọi:
+A caller:
 
 ```java
 for (String name : names) {
@@ -445,20 +445,20 @@ for (String name : names) {
 }
 ```
 
-sẽ gặp `NullPointerException` ở phần tử null.
+will hit a `NullPointerException` on the null element.
 
-Hợp đồng cần phân biệt hai tầng:
+The contract must distinguish two levels:
 
-1. **Collection có thể null không?**
-2. **Phần tử trong collection có thể null không?**
+1. **Can the collection itself be null?**
+2. **Can elements inside the collection be null?**
 
-Nếu danh sách không cho phép phần tử null, hãy thực thi quy ước ở nơi tạo dữ liệu, chẳng hạn dùng `List.of` hoặc `List.copyOf`, cả hai đều từ chối phần tử null. Nếu nullable element thật sự có ý nghĩa, hãy làm rõ cách người gọi xử lý hoặc cân nhắc kiểu phần tử biểu diễn ý nghĩa vắng mặt.
+If the list forbids null elements, enforce the rule where the data is built, such as using `List.of` or `List.copyOf`, both of which reject null elements. If nullable elements truly have meaning, clarify how callers handle them or consider an element type representing absence.
 
-Tương tự, `Map<K,V>` cần quy ước cho key và value null. `Map.of` và `Map.copyOf` từ chối key/value null. Không nên giả định mọi `Map` đều có quy tắc giống vậy: `HashMap` có thể chứa key và value null.
+Similarly, `Map<K,V>` needs conventions for null keys and values. `Map.of` and `Map.copyOf` reject null keys/values. Do not assume every `Map` shares those rules: `HashMap` can contain null keys and values.
 
-### Map.get và sự mơ hồ giữa key không tồn tại với value null
+### `Map.get` and the Ambiguity Between Missing Keys and Null Values
 
-`Map.get(key)` trả null khi không có ánh xạ, nhưng với map cho phép value null, nó cũng trả null khi key **có tồn tại và được gán null**:
+`Map.get(key)` returns null when there is no mapping, yet in maps permitting null values, it also returns null when the key **exists and is mapped to null**:
 
 ```java
 Map<String, String> profile = new java.util.HashMap<>();
@@ -468,40 +468,40 @@ System.out.println(profile.get("phone")); // null
 System.out.println(profile.get("email")); // null
 ```
 
-Nếu cần phân biệt, sử dụng `containsKey`:
+If you need to distinguish them, use `containsKey`:
 
 ```java
 boolean phoneProvided = profile.containsKey("phone"); // true
 boolean emailProvided = profile.containsKey("email"); // false
 ```
 
-Ngoài ra, `Map.getOrDefault` chỉ dùng giá trị mặc định khi key **không có ánh xạ**; nếu key hiện diện và được ánh xạ tới null, nó có thể trả null. Khi dự án không cho phép value null, tránh đưa tình huống mơ hồ vào cấu trúc dữ liệu ngay từ đầu.
+Additionally, `Map.getOrDefault` only uses the default value when the key **has no mapping**; if the key is present and mapped to null, it can return null. When a project forbids null values, avoid introducing this ambiguity into data structures in the first place.
 
-## 11. Quy ước null cho tham số đầu vào
+## 11. Null Conventions for Input Parameters
 
-Một tham số có được null hay không nên là một phần của API. So sánh:
+Whether a parameter may be null should be part of the API. Compare:
 
 ```java
 void updatePhone(CustomerId id, String phone);
 ```
 
-Nếu `phone == null`, API dự định làm gì?
+If `phone == null`, what does the API intend to do?
 
-- Xóa số điện thoại hiện có?
-- Không cập nhật trường này?
-- Trả lỗi đầu vào?
-- Đặt số điện thoại thành trạng thái chưa biết?
+- Clear the existing phone number?
+- Leave this field unchanged?
+- Return an input error?
+- Set the phone number to an unknown state?
 
-Bốn hành vi khác nhau không nên bị gộp vào một quy ước ngầm. Một API có thể tách thao tác:
+Four different behaviors should not be collapsed into an implicit convention. An API can separate operations:
 
 ```java
 void changePhone(CustomerId id, String newPhone);
 void clearPhone(CustomerId id);
 ```
 
-Chữ ký `clearPhone` diễn đạt trực tiếp ý định xóa; `changePhone` có thể yêu cầu `newPhone` khác null và phù hợp định dạng nghiệp vụ.
+The `clearPhone` signature directly expresses the intent to delete; `changePhone` can require `newPhone` to be non-null and match business formatting.
 
-Khi API cần gộp thao tác, có thể định nghĩa kiểu biểu diễn hành động, thay vì dùng null để chứa cả “giữ nguyên” và “xóa”:
+When an API needs to combine operations, you can define a type representing the action rather than using `null` to mean both "keep" and "clear":
 
 ```java
 sealed interface PhoneChange
@@ -520,19 +520,19 @@ record SetPhone(String value) implements PhoneChange {
 }
 ```
 
-Bây giờ, `KeepPhone`, `ClearPhone` và `SetPhone` là ba yêu cầu phân biệt được bằng kiểu. Cấu trúc này hợp lý nếu phân biệt ba trạng thái là yêu cầu thực; với một API chỉ thay số điện thoại đơn giản, hai phương thức có tên rõ có thể dễ hiểu hơn.
+Now `KeepPhone`, `ClearPhone`, and `SetPhone` are three type-distinguishable requests. This structure makes sense if distinguishing three states is a genuine requirement; for an API that only changes a phone number simply, two clearly named methods may be easier to understand.
 
-### Optional có nên là tham số không?
+### Should `Optional` Be Used as a Parameter?
 
-Có thể viết `updatePhone(id, Optional<String> phone)`, nhưng người gọi phải tạo `Optional` ở từng nơi, và bản thân tham số kiểu `Optional` vẫn có thể bị truyền `null`. Theo thực hành phổ biến trong Java, `Optional` phù hợp nhất cho **kết quả trả về 0 hoặc 1**; với tham số, overload, phương thức có tên rõ hoặc kiểu yêu cầu chuyên biệt thường dễ dùng hơn.
+You can write `updatePhone(id, Optional<String> phone)`, yet callers have to wrap `Optional` at every call site, and the `Optional`-typed parameter itself can still be passed `null`. By common Java practice, `Optional` fits best for **0-or-1 return values**; for parameters, overloads, clearly named methods, or dedicated request types are usually easier to use.
 
-Đó là hướng dẫn thiết kế, không phải quy định ngôn ngữ. Nếu API đã xác định rõ lợi ích của `Optional` làm tham số, vẫn cần ghi rõ nó không được null và ý nghĩa của `Optional.empty()`.
+That is a design guideline, not a language rule. If an API establishes a clear benefit to using `Optional` as a parameter, it must still document that the `Optional` itself cannot be null and what `Optional.empty()` means.
 
-## 12. Nullable annotation, tài liệu và kiểm tra ranh giới
+## 12. Nullable Annotations, Documentation, and Boundary Checks
 
-Hệ kiểu Java thông thường không phân biệt `String` với “`String` chắc chắn không null” ở cấp ngôn ngữ. Những công cụ phân tích tĩnh có thể sử dụng annotation nullability, nhưng **tên annotation và mức thực thi tùy thư viện/công cụ**.
+Java's standard type system does not distinguish `String` from "guaranteed non-null `String`" at the language level. Static analysis tools can use nullability annotations, though **annotation names and enforcement levels depend on the library/tool**.
 
-Ví dụ mô tả ý định ở mức tài liệu:
+Example documenting intent at the documentation level:
 
 ```java
 /**
@@ -545,9 +545,9 @@ Ví dụ mô tả ý định ở mức tài liệu:
 Optional<Customer> findById(CustomerId id);
 ```
 
-Một dự án có thể áp dụng hệ annotation như `@Nullable`, `@NonNull` hoặc công cụ tương ứng để kiểm tra tĩnh. Nhưng đừng ngầm cho rằng thêm annotation là JVM tự chặn null ở runtime. Để bảo vệ ranh giới khi chạy, dùng validation có chủ đích và thông báo phù hợp.
+A project may adopt an annotation system like `@Nullable`, `@NonNull`, or equivalent tools for static checking. But do not assume adding an annotation makes the JVM block null at runtime. To guard boundaries at runtime, use intentional validation with appropriate messages.
 
-### Fail fast đúng vị trí
+### Fail Fast in the Right Place
 
 ```java
 Customer getRequiredCustomer(CustomerId id) {
@@ -558,18 +558,18 @@ Customer getRequiredCustomer(CustomerId id) {
 }
 ```
 
-Ví dụ này phân biệt hai loại sai:
+This example distinguishes two kinds of failure:
 
-- `id == null`: vi phạm tiền điều kiện của API, bị từ chối ngay.
-- `id` hợp lệ nhưng không tìm thấy khách: không thỏa yêu cầu nghiệp vụ “phải có khách”.
+- `id == null`: violates the API's precondition, rejected immediately.
+- `id` is valid yet no customer is found: fails the business requirement "customer must exist."
 
-Trong hệ thống web, tầng HTTP có thể chuyển trường hợp thứ hai thành phản hồi phù hợp, chẳng hạn 404 tùy chính sách và yêu cầu bảo mật. Không nên để mỗi lớp tự suy ra và biến mọi lỗi thành null.
+In a web system, the HTTP layer can translate the second case into an appropriate response, such as 404 depending on policy and security requirements. Avoid letting every layer guess and turn every error into `null`.
 
-Nếu một trường nullable là hợp lệ, hãy ghi rõ ý nghĩa và kiểm thử nhánh đó; “fail fast” không có nghĩa là cấm tất cả giá trị vắng mặt.
+If a nullable field is valid, document its meaning and test that branch; "fail fast" does not mean forbidding all absent values.
 
-## 13. Ranh giới JSON và HTTP: thiếu trường khác trường null và mảng rỗng
+## 13. JSON and HTTP Boundaries: Omitted Fields Differ From Null Fields and Empty Arrays
 
-Hợp đồng trả về đối tượng Java và hợp đồng của JSON/HTTP có thể có quy ước khác nhau. Xét ba JSON:
+Contracts for returning Java objects and contracts for JSON/HTTP can follow different conventions. Consider three JSON payloads:
 
 ```json
 {}
@@ -583,52 +583,52 @@ Hợp đồng trả về đối tượng Java và hợp đồng của JSON/HTTP 
 {"phone": ""}
 ```
 
-Đối với yêu cầu cập nhật một phần (PATCH), nhiều API cần phân biệt:
+For partial update requests (`PATCH`), many APIs need to distinguish:
 
-- Không có trường `phone`: giữ nguyên giá trị hiện tại.
-- Có `"phone": null`: yêu cầu xóa, nếu hợp đồng cho phép.
-- Có `"phone": ""`: chuỗi rỗng; có thể bị từ chối hoặc có ý nghĩa riêng.
+- Field `phone` omitted: keep current value.
+- `"phone": null`: request deletion, if the contract allows it.
+- `"phone": ""`: empty string; may be rejected or carry a specific meaning.
 
-Không nên mặc định mọi thư viện deserialize ba dạng này thành các ý nghĩa được giữ nguyên. Một DTO chỉ có `String phone` có thể khiến “thiếu trường” và “có trường null” đều trở thành Java `null`, nếu không cấu hình hoặc mô hình thêm trạng thái hiện diện.
+Do not assume every deserialization library preserves these three meanings automatically. A DTO with just `String phone` can make both "omitted field" and "null field" become Java `null`, unless configured or modeled with explicit presence state.
 
-Trong JSON, `[]` cũng khác `null`:
+In JSON, `[]` also differs from `null`:
 
 ```json
 {"orders": []}
 ```
 
-biểu diễn danh sách có 0 phần tử, trong khi:
+represents a list with 0 elements, whereas:
 
 ```json
 {"orders": null}
 ```
 
-không tự nói danh sách đã được truy vấn hay chưa. Hợp đồng API cần chọn một ý nghĩa nhất quán, đồng thời quy định khi nào trường có thể bị bỏ qua hoàn toàn.
+does not by itself state whether the list was queried or not. The API contract must choose a consistent meaning, while also specifying when a field may be omitted altogether.
 
-### Ví dụ HTTP thông dụng
+### Common HTTP Examples
 
-- `GET /customers/C-123` không tìm thấy: thường trả 404 theo hợp đồng tài nguyên.
-- `GET /customers?city=Hue` truy vấn thành công nhưng không có kết quả: thường trả 200 với `[]`.
-- Truy vấn thất bại vì dịch vụ backend không khả dụng: báo lỗi phù hợp, không trả 200 với `[]` để giả vờ không có dữ liệu.
+- `GET /customers/C-123` not found: commonly returns 404 under resource contracts.
+- `GET /customers?city=Hue` query succeeded with no matches: commonly returns 200 with `[]`.
+- Query failed because backend service is unavailable: report an appropriate error; do not return 200 with `[]` to pretend there is no data.
 
-Đây là những quy ước thiết kế phổ biến, **không phải** một kết quả HTTP bắt buộc duy nhất cho mọi hệ thống. Tài liệu OpenAPI/schema và kiểm thử hợp đồng phải thống nhất với khách hàng sử dụng API.
+These are common design conventions, **not** the single mandatory HTTP outcome for every system. OpenAPI/schema documentation and contract tests must align with API consumers.
 
-## 14. Kiểm thử hợp đồng cho vắng mặt, rỗng và lỗi
+## 14. Testing Contracts for Absence, Emptiness, and Errors
 
-Một API có thể chạy đúng trong trường hợp có dữ liệu mà vẫn sai khi không có dữ liệu. Vì vậy, cần kiểm thử các nhánh đặc biệt:
+An API can work properly when data is present yet fail when data is absent. Therefore, special branches must be tested:
 
-| Tình huống | Hợp đồng mong đợi |
+| Situation | Expected Contract |
 | --- | --- |
-| Tìm ID hiện có | `Optional.of(customer)` |
-| Tìm ID không tồn tại | `Optional.empty()`; không null |
-| Tra danh sách có phần tử | Collection chứa những phần tử hợp lệ |
-| Tra danh sách không có phần tử | Collection rỗng; không null |
-| Truyền tham số null vào nơi cấm | Từ chối ngay, lỗi được xác định |
-| Kết quả có phần tử null ở nơi cấm | Bị chặn trước khi trả về hoặc khi xây collection |
-| Backend hỏng | Phát tín hiệu lỗi; không giả vờ kết quả rỗng |
-| Người gọi tìm cách sửa danh sách chỉ đọc | Không thay đổi dữ liệu của bên sở hữu |
+| Look up existing ID | `Optional.of(customer)` |
+| Look up non-existent ID | `Optional.empty()`; not null |
+| Query list with elements | Collection containing valid elements |
+| Query list with no elements | Empty collection; not null |
+| Pass null parameter where forbidden | Rejected immediately, defined error |
+| Result contains null element where forbidden | Blocked before returning or when building the collection |
+| Broken backend | Signals error; does not pretend empty result |
+| Caller attempts to mutate read-only list | Does not alter owner's data |
 
-Ví dụ JUnit 5 kiểm tra repository trong bộ nhớ ở mục 4:
+JUnit 5 example testing the in-memory repository from section 4:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -639,7 +639,7 @@ import java.util.Map;
 class CustomerRepositoryContractTest {
     private final CustomerId knownId = new CustomerId("C-1");
     private final Customer known =
-            new Customer(knownId, "Lan", "Hà Nội");
+            new Customer(knownId, "Lan", "Hanoi");
 
     private final CustomerRepository repository =
             new InMemoryCustomerRepository(Map.of(knownId, known));
@@ -652,7 +652,7 @@ class CustomerRepositoryContractTest {
 
     @Test
     void returnsNonNullEmptyListWhenNoCustomerMatches() {
-        List<Customer> result = repository.findByCity("Huế");
+        List<Customer> result = repository.findByCity("Hue");
         assertNotNull(result);
         assertTrue(result.isEmpty());
     }
@@ -665,34 +665,34 @@ class CustomerRepositoryContractTest {
 
     @Test
     void returnedListIsNotModifiable() {
-        List<Customer> result = repository.findByCity("Hà Nội");
+        List<Customer> result = repository.findByCity("Hanoi");
         assertThrows(UnsupportedOperationException.class,
                 () -> result.add(known));
     }
 }
 ```
 
-Những test này xác minh một số hợp đồng quan sát được: vắng mặt, rỗng, tiền điều kiện và khả năng sửa của collection. Ví dụ này không giả lập sự cố database; với repository dùng I/O thật, cần test tích hợp hoặc test tại ranh giới lỗi để xác nhận backend thất bại được báo đúng.
+These tests verify several observable contracts: absence, emptiness, preconditions, and collection mutability. This example does not simulate a database outage; for repositories using real I/O, integration tests or error-boundary tests are needed to confirm backend failures are properly reported.
 
-Không nên chỉ kiểm thử `result != null`. Một `Optional.empty()` có thể đúng, còn `List.of()` cũng có thể đúng, nhưng cần xác nhận ngữ nghĩa cho từng phương thức.
+Do not merely test `result != null`. An `Optional.empty()` may be right, and `List.of()` may be right, yet the exact semantics for each method must be verified.
 
-## 15. Thay đổi API: giữ tương thích và tránh chuyển nghĩa dữ liệu
+## 15. Changing APIs: Preserving Compatibility and Avoiding Semantic Drift
 
-Giả sử phương thức cũ:
+Suppose the legacy method is:
 
 ```java
-Customer findById(CustomerId id); // Trả null nếu không thấy.
+Customer findById(CustomerId id); // Returns null if not found.
 ```
 
-Muốn đổi thành:
+You want to change it to:
 
 ```java
 Optional<Customer> findById(CustomerId id);
 ```
 
-Đây là **thay đổi chữ ký nguồn**: những điểm gọi đang gán kết quả vào `Customer` sẽ không biên dịch. Trong các thư viện Java đã phát hành, thay đổi kiểu trả về của phương thức cũng có thể phá tương thích nhị phân với mã client đã biên dịch, vì method descriptor ở bytecode chứa kiểu trả về.
+This is a **source signature change**: call sites assigning the result to `Customer` will no longer compile. In published Java libraries, changing a method's return type can also break binary compatibility with compiled client code, because the bytecode method descriptor includes the return type.
 
-Một cách chuyển đổi có kiểm soát là thêm API mới rõ nghĩa, rồi dời các điểm gọi theo kế hoạch:
+A controlled migration approach is to add a clearly named new API, then move call sites on a plan:
 
 ```java
 Optional<Customer> findOptionalById(CustomerId id) {
@@ -707,82 +707,81 @@ Customer findLegacyById(CustomerId id) {
 }
 ```
 
-Đoạn trên minh họa **lớp chuyển tiếp**: cần giữ hành vi cũ và chỉ thay từng nơi sử dụng. Trong triển khai thật, hàm `legacyLookup` và các adapter phải được xác định rõ; không tạo vòng gọi giữa hai phương thức. Sau khi client đã chuyển đổi, có thể lên kế hoạch bỏ API cũ theo chính sách phiên bản.
+This snippet illustrates a **transition layer**: preserve old behavior and migrate call sites gradually. In a real implementation, `legacyLookup` and adapters must be clearly defined; avoid creating a circular call between the two methods. Once clients have migrated, removal of the old API can be scheduled per versioning policy.
 
-Đối với API trả collection, việc đổi từ `null` sang rỗng giúp người gọi đơn giản hơn nhưng **vẫn có thể thay đổi hành vi** của client vốn dùng null để biểu diễn “chưa tải”. Trước khi đổi phải xác định lý do null từng tồn tại và bổ sung trạng thái rõ nếu cần.
+For collection-returning APIs, switching from `null` to empty makes callers simpler yet **can still alter behavior** for clients that used `null` to represent "not loaded." Before changing, verify why `null` existed and introduce an explicit state if needed.
 
-### Hợp đồng cần nhất quán xuyên các tầng
+### Contracts Should Stay Consistent Across Layers
 
-Nếu repository trả `Optional.empty()` cho “không thấy”, service trả 404 cho thao tác bắt buộc có dữ liệu, còn controller trả JSON `null` trong một ngữ cảnh khác, những chuyển đổi ấy có thể hợp lý nếu mỗi tầng có hợp đồng rõ.
+If the repository returns `Optional.empty()` for "not found," the service returns 404 for a required-data operation, and the controller returns JSON `null` in another context, those translations can make sense when each layer has a clear contract.
 
-Nguy hiểm xuất hiện khi cùng một ý nghĩa bị chuyển tùy tiện, chẳng hạn lỗi SQL thành empty, empty thành phí giao hàng 0 rồi phí 0 thành thông báo “miễn phí”. Tại mỗi ranh giới, hãy xác định chuyển đổi có giữ lại thông tin nghiệp vụ cần thiết không.
+Danger arises when the same meaning gets arbitrarily converted, such as an SQL error into empty, empty into a shipping fee of 0, and 0 into a "free shipping" message. At each boundary, verify whether the translation preserves the essential business information.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-**Trả null cho một phương thức khai báo `Optional<T>`.** Điều này phá hợp đồng và gây lỗi ở điểm gọi.
+**Returning null from a method declared `Optional<T>`.** This breaks the contract and causes failures at call sites.
 
-**Dùng `Optional.of(value)` khi `value` có thể null.** Phương thức sẽ ném `NullPointerException`; dùng `ofNullable` nếu null thật sự có nghĩa là không có kết quả.
+**Using `Optional.of(value)` when `value` can be null.** It will throw `NullPointerException`; use `ofNullable` if null genuinely means no result.
 
-**Gọi `get()` vô điều kiện trên Optional.** Khi rỗng sẽ ném `NoSuchElementException`; ưu tiên cách xử lý diễn đạt ý định rõ.
+**Calling `get()` unconditionally on an Optional.** When empty it throws `NoSuchElementException`; prefer handling styles that express intent clearly.
 
-**Lạm dụng `Optional<List<T>>`.** Nếu truy vấn đã hoàn tất và chỉ có 0..n phần tử, collection rỗng thường đã diễn đạt đầy đủ.
+**Overusing `Optional<List<T>>`.** If the query completed and simply has 0..n elements, an empty collection usually expresses that completely.
 
-**Trả `null` thay vì collection rỗng.** Điều này bắt mọi người gọi thêm nhánh kiểm tra, trừ khi null mang ý nghĩa riêng được định nghĩa rõ.
+**Returning `null` instead of an empty collection.** This forces every caller to add a check branch, unless null carries a distinct, clearly defined meaning.
 
-**Trả collection mutable nội bộ.** Người gọi có thể thay đổi trạng thái của bên sở hữu mà không qua kiểm tra nghiệp vụ.
+**Returning internal mutable collections.** Callers can mutate the owner's state without passing business checks.
 
-**Cho phép phần tử null nhưng không nói rõ.** Collection không null vẫn có thể chứa null và gây lỗi khi lặp.
+**Allowing null elements without documenting it.** A non-null collection can still contain null and crash during iteration.
 
-**Dùng `Optional.empty()` hoặc `List.of()` để che lỗi.** Không tìm thấy hợp lệ khác với không thể truy xuất; cần giữ thông tin về lỗi.
+**Using `Optional.empty()` or `List.of()` to mask errors.** Legitimately not found differs from unable to retrieve; preserve error information.
 
-**Dùng null để gộp “không gửi” và “xóa”.** Với cập nhật một phần, phải phân biệt trường không có mặt với trường được gửi null nếu nghiệp vụ cần.
+**Using null to combine "omitted" and "clear."** For partial updates, distinguish an absent field from an explicitly sent null if business logic requires it.
 
-**Tin rằng Optional hoặc annotation tự xử lý nhất quán dữ liệu.** Chúng không thay thế transaction, kiểm soát đồng thời, validation nghiệp vụ hay hợp đồng lỗi giữa các hệ thống.
+**Believing Optional or annotations automatically enforce data consistency.** They do not replace transactions, concurrency control, business validation, or cross-system error contracts.
 
-## 17. Bài tập tình huống
+## 17. Practice Scenarios
 
-### Tình huống A: danh sách lịch sử đơn hàng
+### Scenario A: Order History List
 
-Một API trả `null` khi khách chưa mua gì, còn trả `List<Order>` khi có đơn. Màn hình đang kiểm tra `null` để hiển thị “Chưa có đơn hàng”.
+An API returns `null` when a customer has bought nothing, and `List<Order>` when they have orders. The UI checks for `null` to display "No orders yet."
 
-Bạn sẽ sửa hợp đồng thành `List<Order>` luôn không null hay giữ null với ý nghĩa riêng? Hãy mô tả nơi phải sửa, các test cho danh sách rỗng và cách phân biệt nếu truy vấn database thất bại.
+Would you change the contract to always return non-null `List<Order>`, or keep `null` with a dedicated meaning? Describe what must change, tests for empty lists, and how to distinguish a failed database query.
 
-### Tình huống B: tìm số điện thoại
+### Scenario B: Looking Up a Phone Number
 
-Hàm `findPhone(CustomerId id)` có thể gặp ba trường hợp: có số, khách tồn tại nhưng không có số và khách không tồn tại.
+`findPhone(CustomerId id)` can encounter three cases: has a number, customer exists without a number, and customer does not exist.
 
-`Optional<String>` có biểu diễn đủ thông tin nếu người gọi cần phân biệt hai trường hợp cuối không? Hãy đề xuất một kiểu kết quả hoặc cách tra cứu gồm hai bước, và nêu rủi ro khi dùng `null` cho cả hai.
+Does `Optional<String>` convey enough information if callers must distinguish the last two cases? Propose a result type or a two-step lookup, and state the risks of using `null` for both.
 
-### Tình huống C: đồng bộ hồ sơ
+### Scenario C: Profile Sync
 
-Yêu cầu JSON gửi `{"phone": null}` để xóa số điện thoại; bỏ hẳn trường `phone` để giữ nguyên. Nhưng DTO dùng `String phone` nên hai yêu cầu đều thành `null`.
+A JSON request sends `{"phone": null}` to clear the phone number; omitting the `phone` field keeps it unchanged. Yet the DTO uses `String phone`, so both requests become `null`.
 
-Hãy xác định thông tin nào bị mất ở bước deserialize. Đề xuất cách giữ trạng thái có mặt/vắng mặt và kiểm thử cả JSON rỗng, trường null, trường có chuỗi.
+Identify what information was lost during deserialization. Propose how to preserve present/absent state and test empty JSON, null field, and string field cases.
 
-### Tình huống D: danh sách không thể sửa
+### Scenario D: Unmodifiable Lists
 
-Một phương thức trả trực tiếp `ArrayList<Order>` nội bộ. Một client gọi `clear()` để dọn dữ liệu hiển thị và vô tình xóa lịch sử bên trong service.
+A method directly returns its internal `ArrayList<Order>`. A client calls `clear()` to reset display data and inadvertently deletes history inside the service.
 
-Hãy đề xuất cách trả kết quả phù hợp và giải thích giới hạn của bản sao nông nếu `Order` là đối tượng mutable.
+Propose a suitable return approach and explain the limits of shallow copying if `Order` is a mutable object.
 
-### Tình huống E: lỗi ẩn dưới kết quả rỗng
+### Scenario E: Errors Hidden Under Empty Results
 
-Một repository bắt mọi `SQLException` rồi trả `Optional.empty()`. Nhờ đó controller hiếm khi trả lỗi, nhưng nhiều khách hàng bị hiển thị “không tồn tại” khi database mất kết nối.
+A repository catches all `SQLException`s and returns `Optional.empty()`. Consequently, the controller rarely returns errors, yet many customers are shown as "does not exist" when the database loses connection.
 
-Hãy xác định hợp đồng bị vi phạm, cách phân biệt trạng thái không tìm thấy với lỗi hạ tầng và test cần bổ sung.
+Identify the violated contract, how to distinguish not-found from infrastructure errors, and tests to add.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Một quy ước tốt giúp người sử dụng API phân biệt được **dữ liệu có mặt hay không**, **có bao nhiêu phần tử**, **vì sao thao tác thất bại** và **ai được phép chỉnh sửa kết quả**.
+A good convention helps API consumers tell **whether data is present**, **how many elements there are**, **why an operation failed**, and **who is permitted to modify the result**.
 
-- `T` thường phù hợp khi thao tác thành công luôn có một giá trị.
-- `Optional<T>` phù hợp khi 0 hoặc 1 kết quả là tình huống hợp lệ; bản thân Optional không được null.
-- Collection thường nên không null và trả rỗng khi truy vấn thành công với 0 phần tử.
-- Cần làm rõ cả collection có null hay không, phần tử có null hay không và collection có thể sửa hay không.
-- `null` có thể là quy ước hợp lệ tại một số ranh giới, nhưng phải có ý nghĩa rõ; tránh dùng nó để gộp thiếu dữ liệu, chưa tải và lỗi.
-- `Optional.empty()` và collection rỗng không được dùng để che lỗi truy xuất.
-- Những trạng thái nghiệp vụ khác nhau cần kiểu, hợp đồng hoặc giao thức phân biệt được; đặc biệt với PATCH và hệ thống phân tán.
-- Khi thay đổi API, kiểm tra các điểm gọi và hành vi client trước khi loại bỏ quy ước cũ.
+- `T` usually fits when a successful operation always yields one value.
+- `Optional<T>` fits when 0 or 1 result is a valid situation; the `Optional` itself must never be null.
+- Collections should normally be non-null and return empty when a query succeeds with 0 elements.
+- Clarify whether the collection can be null, whether elements can be null, and whether the collection is modifiable.
+- `null` can be a valid convention at certain boundaries, yet must have clear meaning; avoid using it to conflate missing data, unloaded state, and errors.
+- `Optional.empty()` and empty collections must not be used to hide retrieval errors.
+- Distinct business states need distinguishable types, contracts, or protocols; especially with `PATCH` and distributed systems.
+- When changing APIs, check call sites and client behavior before removing legacy conventions.
 
-Mã nguồn dễ hiểu và đáng tin cậy bắt đầu từ một cam kết nhỏ: **người gọi biết chắc kiểu dữ liệu trả về có ý nghĩa gì và phải xử lý trường hợp vắng mặt ra sao**.
-
+Understandable and reliable source code begins with a small commitment: **callers know for sure what a return type means and how to handle absence**.

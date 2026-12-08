@@ -1,71 +1,71 @@
-# Conditional uniqueness: tính duy nhất theo điều kiện nghiệp vụ
+# Conditional uniqueness: uniqueness under business conditions
 
-## 1. Bài toán không phải lúc nào cũng là “không được trùng”
+## 1. The problem is not always "never duplicate"
 
-Trong chương **Database Constraints**, conditional uniqueness là quy tắc một khóa nghiệp vụ chỉ được xuất hiện tối đa một lần trong tập bản ghi thỏa một điều kiện. Những bản ghi ngoài tập đó vẫn có thể cùng mang khóa này để lưu lịch sử.
+In the **Database Constraints** chapter, conditional uniqueness is the rule that a business key may appear at most once among the subset of records satisfying a condition. Records outside that subset can still share the key to preserve history.
 
-Ví dụ: với mỗi tenant, đối tượng và loại thao tác, chỉ có một yêu cầu phê duyệt đang hoạt động. Sau khi yêu cầu bị từ chối hoặc đã thực hiện xong, hệ thống vẫn giữ bản ghi lịch sử và cho phép tạo yêu cầu mới.
+For example, for each tenant, resource, and action type, there may be at most one active approval request. Once a request is rejected or completed, the system retains the historical record and allows a new request to be created.
 
-Trong phạm vi module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, quy tắc này giúp ngăn nhiều yêu cầu cạnh tranh cùng chiếm một quyền nghiệp vụ, chẳng hạn hai luồng sửa giá cùng chờ duyệt trên một sản phẩm. Nó bổ sung cho quyền theo đối tượng, state machine, transaction và idempotency; mỗi cơ chế bảo vệ một điều kiện khác nhau.
+Within module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, this rule prevents multiple concurrent requests from claiming the same business right—such as two price-change flows awaiting approval for the same product. It complements object-level authorization, state machines, transactions, and idempotency; each mechanism protects a different condition.
 
-Các ví dụ partial unique index trong bài dùng cú pháp PostgreSQL 18. Câu SQL có tham số `:name` là cách trình bày để tầng truy cập dữ liệu bind giá trị, không phải nội suy chuỗi. Phần bảng giữ chỗ trình bày một mô hình thay thế khi cần tránh phụ thuộc vào partial index của một engine cụ thể.
+The partial unique index examples in this article use PostgreSQL 18 syntax. SQL statements with `:name` parameters illustrate bind values for the data-access layer, not string interpolation. The reservation-table section presents an alternative pattern when avoiding dependence on a specific engine's partial indexes.
 
-## 2. Tình huống lạm dụng: hai yêu cầu đang hoạt động cho cùng đối tượng
+## 2. Abuse scenario: two active requests for the same object
 
-Giả sử người dùng gửi hai yêu cầu thay đổi giá cho sản phẩm `PRODUCT-42`. Dịch vụ chỉ kiểm tra trước khi insert:
+Suppose a user submits two price-change requests for product `PRODUCT-42`. The service only checks before inserting:
 
 ```text
 if not exists_live_request(tenant, product, CHANGE_PRICE):
     insert_request(status = PENDING)
 ```
 
-Hai instance có thể cùng thấy chưa tồn tại rồi đều insert:
+Two instances can both observe none exists and both insert:
 
-| Thứ tự | Request A | Request B |
+| Order | Request A | Request B |
 | --- | --- | --- |
-| 1 | Kiểm tra: chưa có yêu cầu đang hoạt động | |
-| 2 | | Kiểm tra: chưa có yêu cầu đang hoạt động |
-| 3 | Insert yêu cầu A | |
-| 4 | | Insert yêu cầu B |
+| 1 | Check: no active request exists | |
+| 2 | | Check: no active request exists |
+| 3 | Insert request A | |
+| 4 | | Insert request B |
 
-Sau đó một người duyệt A, người khác duyệt B; worker có thể áp dụng giá theo thứ tự bất ngờ hoặc dùng một quyết định duyệt đã không còn khớp dữ liệu hiện tại. Gửi request đồng thời biến một thiếu sót về tính toàn vẹn thành cửa lạm dụng logic.
+Later one person approves A, another approves B; workers may apply prices in an unexpected order or act on an approval decision that no longer matches current data. Concurrent requests turn an integrity gap into a logic-abuse vector.
 
-Transaction bao quanh một lần đọc thường và một lần insert không tự tạo ra quy tắc duy nhất giữa các giao dịch. Kiểm tra trước có ích cho phản hồi sớm, nhưng chốt cuối phải là một cơ chế giành quyền có thể chịu cạnh tranh.
+Wrapping a plain read and insert in a transaction does not by itself create uniqueness across transactions. Pre-checks help with early feedback, but the final gate must be a contention-safe claim mechanism.
 
-## 3. Viết rõ khóa và tập trạng thái được bảo vệ
+## 3. Explicitly state the key and protected state set
 
-Quy tắc của ví dụ:
+The example's rule:
 
 ```text
 key = (tenant_id, resource_id, action_code)
-live = status thuộc {PENDING, APPROVED, EXECUTING}
+live = status in {PENDING, APPROVED, EXECUTING}
 
-Với mọi key:
-  số bản ghi cùng key và live = true không vượt quá 1
+For every key:
+  count of records with the same key and live = true does not exceed 1
 ```
 
-Đây là yêu cầu **tối đa một**, không phải **luôn có đúng một**. Nó không bảo đảm hệ thống đã tạo yêu cầu khi cần, cũng không bảo đảm yêu cầu sẽ được xử lý đến kết thúc.
+This is an **at-most-one** requirement, not **always-exactly-one**. It neither guarantees the system created a request when needed nor guarantees a request will run to completion.
 
-| Trạng thái | Thuộc tập live? | Lý do |
+| Status | In the live set? | Reason |
 | --- | --- | --- |
-| `DRAFT` | Không | Chưa chiếm quyền xử lý; ví dụ cho phép nhiều bản nháp |
-| `PENDING` | Có | Đang chờ duyệt cho thao tác này |
-| `APPROVED` | Có | Đã duyệt nhưng quyền thực hiện vẫn đang được giữ |
-| `EXECUTING` | Có | Tác động đang thực hiện hoặc cần phân giải kết quả |
-| `EXECUTED` | Không | Tác động đã hoàn tất theo hợp đồng |
-| `REJECTED` | Không | Đã kết thúc bằng từ chối |
-| `CANCELLED` | Không | Đã hủy hợp lệ và không còn quyền thực hiện |
-| `EXPIRED` | Không | Quyền đã được kết thúc theo quy trình hết hạn |
+| `DRAFT` | No | Has not claimed processing rights; example allows multiple drafts |
+| `PENDING` | Yes | Awaiting approval for this operation |
+| `APPROVED` | Yes | Approved, and execution rights are still held |
+| `EXECUTING` | Yes | Side effect is running or its outcome needs resolution |
+| `EXECUTED` | No | Side effect completed per contract |
+| `REJECTED` | No | Terminated by rejection |
+| `CANCELLED` | No | Validly cancelled and no longer holds execution rights |
+| `EXPIRED` | No | Rights terminated under expiration flow |
 
-Nếu chỉ đưa `PENDING` vào điều kiện, một yêu cầu chuyển sang `APPROVED` sẽ nhả chỗ quá sớm. Yêu cầu thứ hai được tạo trong khi yêu cầu đầu vẫn có quyền thực hiện.
+If only `PENDING` were included in the condition, a request transitioning to `APPROVED` would release the slot too early. A second request could be created while the first still holds execution rights.
 
-Không thêm `requested_by` vào khóa nếu quy tắc áp dụng cho toàn đối tượng: hai người dùng khác nhau vẫn tranh cùng một quyền sửa giá. Không thêm `target_version` chỉ để tránh xung đột nếu các yêu cầu ở hai phiên bản vẫn không được phép xử lý đồng thời.
+Do not add `requested_by` to the key if the rule applies to the whole object: two different users still contend for the same price-edit right. Do not add `target_version` just to avoid conflicts if requests on two versions still must not run concurrently.
 
-`action_code` chỉ nên chia khóa khi các loại thao tác thật sự có quyền cùng tồn tại. Nếu mọi thao tác trên một đối tượng phải loại trừ nhau, bỏ cột này khỏi khóa duy nhất. Giá trị action phải do tuyến nghiệp vụ có thẩm quyền xác định, không để client tùy đặt một mã mới nhằm tránh khóa.
+`action_code` should split the key only when distinct action types are genuinely allowed to coexist. If all actions on an object must be mutually exclusive, omit that column from the unique key. Action values must be determined by authoritative business routes, not let clients supply arbitrary new codes to evade the key.
 
-## 4. Mô hình PostgreSQL với partial unique index
+## 4. PostgreSQL model with partial unique index
 
-### 4.1. Schema minh họa
+### 4.1. Illustrative schema
 
 ```sql
 CREATE TABLE business_resource (
@@ -116,76 +116,76 @@ ON approval_request (tenant_id, resource_id, action_code)
 WHERE status IN ('PENDING', 'APPROVED', 'EXECUTING');
 ```
 
-Index chỉ giới hạn các dòng thỏa predicate, nên nhiều dòng lịch sử `REJECTED` hoặc `EXECUTED` vẫn được phép. Đây là cách PostgreSQL biểu diễn tính duy nhất trên một tập con. [PostgreSQL 18: Partial Indexes](https://www.postgresql.org/docs/18/indexes-partial.html).
+The index restricts only rows matching the predicate, so multiple `REJECTED` or `EXECUTED` historical rows remain permitted. This is how PostgreSQL expresses uniqueness over a subset. [PostgreSQL 18: Partial Indexes](https://www.postgresql.org/docs/18/indexes-partial.html).
 
-`proposed_payload` là nội dung đề xuất đã được máy chủ xác thực và chuẩn hóa; `payload_hash` được tính theo quy tắc của ứng dụng. Bài không coi một chuỗi hash là bằng chứng nội dung an toàn. Trước khi thực hiện, worker phải dùng đúng payload đã duyệt và kiểm tra phiên bản đối tượng.
+`proposed_payload` is the proposed content already validated and normalized by the server; `payload_hash` is computed under application rules. This article does not treat a hash string as proof of safe content. Before execution, the worker must use the exact approved payload and verify the object's version.
 
-Điều kiện `approved_by` minh họa yêu cầu có người duyệt khác người đề nghị ở các trạng thái đã duyệt. DB chỉ kiểm tra quan hệ giữa các giá trị lưu; ứng dụng vẫn phải chứng minh danh tính và quyền người duyệt. Cho client tự gửi một `approved_by` khác không đáp ứng quy tắc phê duyệt.
+The `approved_by` condition illustrates requiring an approver distinct from the requester in approved states. The DB only checks relationships among stored values; the application must still prove the approver's identity and authority. Letting a client send a different `approved_by` does not satisfy approval rules.
 
-### 4.2. Những lớp bảo vệ có vai trò khác nhau
+### 4.2. Defense layers with distinct roles
 
-| Thành phần | Bảo vệ điều gì? |
+| Component | What does it protect? |
 | --- | --- |
-| `NOT NULL` trên khóa và trạng thái | Không cho giá trị thiếu làm thay đổi phạm vi so sánh hoặc rơi khỏi predicate |
-| `CHECK` tập trạng thái/action | Không nhận mã ngoài miền nghiệp vụ đã định nghĩa |
-| Foreign key có tenant | Không liên kết yêu cầu với đối tượng của tenant khác chỉ vì trùng resource ID |
-| `uq_approval_request_live` | Tối đa một yêu cầu trong toàn tập trạng thái live cho cùng khóa |
-| `uq_approval_idempotency` | Một key của người gọi không được tạo nhiều yêu cầu, kể cả sau khi yêu cầu cũ kết thúc |
-| Kiểm tra quyền và chuyển trạng thái | Chỉ chủ thể được phép mới tạo, duyệt hoặc thực hiện hành động hợp lệ |
+| `NOT NULL` on key and status | Prevents missing values from altering comparison scope or falling outside the predicate |
+| `CHECK` on status/action sets | Rejects codes outside the defined business domain |
+| Tenant-scoped foreign key | Prevents linking requests to another tenant's object due to colliding resource IDs |
+| `uq_approval_request_live` | At most one request across the entire live state set for the same key |
+| `uq_approval_idempotency` | One caller key cannot create multiple requests, even after the old request ends |
+| Authorization and state transitions | Only permitted principals can create, approve, or execute valid actions |
 
-Các cột quan trọng không nên dựa riêng vào `CHECK` để loại `NULL`: trong PostgreSQL, biểu thức check cho kết quả null không bị coi là vi phạm. Dùng `NOT NULL` hoặc nhánh kiểm tra tường minh phù hợp. [PostgreSQL: Check Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-CHECK-CONSTRAINTS).
+Important columns should not rely on `CHECK` alone to reject `NULL`: in PostgreSQL, a check expression evaluating to null is not treated as a violation. Use `NOT NULL` or an explicit check branch as appropriate. [PostgreSQL: Check Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-CHECK-CONSTRAINTS).
 
-## 5. Những thiết kế trông tương đương nhưng sai quy tắc
+## 5. Designs that look equivalent but violate the rule
 
-| Thiết kế | Sai khác so với yêu cầu |
+| Design | Deviation from requirement |
 | --- | --- |
-| `UNIQUE (tenant_id, resource_id, action_code)` cho mọi dòng | Chặn cả việc lưu nhiều lần xử lý lịch sử |
-| `UNIQUE (..., status)` | Cho phép một dòng `PENDING` và một dòng `APPROVED` cùng lúc |
-| Ba unique index riêng cho ba trạng thái | Mỗi trạng thái có thể có một dòng, tổng cộng vẫn có ba dòng live |
-| `UNIQUE (..., is_active)` với boolean không null | Đồng thời giới hạn nhóm `false`, khiến nhiều bản ghi lịch sử cũng bị chặn |
-| Predicate chỉ có `status = 'PENDING'` | Nhả quyền khi duyệt, dù tác động chưa hoàn tất |
-| Khóa chứa `requested_by` ngoài ý nghĩa nghiệp vụ | Mỗi người tạo được một yêu cầu live cho cùng đối tượng |
-| Chỉ kiểm tra `NOT EXISTS` trong ứng dụng | Hai transaction có thể cùng vượt kiểm tra |
+| `UNIQUE (tenant_id, resource_id, action_code)` across all rows | Also blocks storing multiple historical runs |
+| `UNIQUE (..., status)` | Allows one `PENDING` row and one `APPROVED` row simultaneously |
+| Three separate unique indexes for three states | Each state can have a row, totaling three live rows |
+| `UNIQUE (..., is_active)` with non-null boolean | Also restricts the `false` group, blocking multiple historical records |
+| Predicate containing only `status = 'PENDING'` | Releases the slot upon approval even though the side effect isn't finished |
+| Key containing `requested_by` without business justification | Each user can create a live request for the same object |
+| Checking `NOT EXISTS` in application only | Two transactions can pass the check concurrently |
 
-Một kỹ thuật khác là dùng marker có giá trị ở dòng live và `NULL` ở dòng lịch sử. Cách này phụ thuộc semantics `NULL`, kiểu index và cấu hình engine; không phải công thức di động mặc định. Ví dụ đang xét dùng cột khóa không null và predicate tường minh để tránh dựa vào mẹo đó.
+Another technique uses a marker that is non-null on live rows and `NULL` on historical rows. That approach depends on `NULL` semantics, index type, and engine settings; it is not a portable default recipe. The example here uses non-null key columns and an explicit predicate to avoid relying on that trick.
 
-Conditional uniqueness cũng không biểu diễn giới hạn “tối đa hai người đang giữ” hoặc “tổng lượng không vượt 100”. Những quy tắc đó cần bộ đếm, phân bổ quyền, mô hình slot hoặc giao thức khác phù hợp; không thể đổi tên một unique index để có hạn mức tùy ý.
+Conditional uniqueness also cannot express limits such as "at most two holders" or "total quantity not exceeding 100". Those rules require counters, quota allocations, slot models, or other suitable protocols; a unique index cannot be renamed into an arbitrary quota.
 
-## 6. Constraint bảo vệ cả insert lẫn chuyển trạng thái
+## 6. Constraints protect both inserts and state transitions
 
-### 6.1. Tạo yêu cầu đang hoạt động
+### 6.1. Creating an active request
 
-Một luồng tạo `PENDING` có thể tổ chức như sau:
+A flow to create `PENDING` can be structured as:
 
 ```text
-xác thực người gọi, xác định tenant và action từ tuyến nghiệp vụ
-kiểm tra hình dạng request, chuẩn hóa payload và tính fingerprint
+authenticate caller, determine tenant and action from business route
+validate request shape, normalize payload, and compute fingerprint
 
 BEGIN TRANSACTION
-  khóa/đọc business_resource theo tenant và resource
-  kiểm tra quyền tạo yêu cầu trên đối tượng
+  lock/read business_resource by tenant and resource
+  check permission to create request on the object
 
-  tìm yêu cầu cũ theo key idempotency của người gọi
-  nếu có:
-      xác minh cùng fingerprint và quyền đọc kết quả
-      kết thúc đường đọc, trả yêu cầu đã lưu
+  look up existing request by caller's idempotency key
+  if found:
+      verify same fingerprint and permission to read result
+      end on read path, return stored request
 
-  kiểm tra target_version khớp current_version
-  kiểm tra điều kiện của nội dung đề xuất
-  INSERT approval_request với status = PENDING
-  ghi audit/outbox nếu cần
+  check target_version matches current_version
+  validate conditions on proposed payload
+  INSERT approval_request with status = PENDING
+  write audit/outbox if needed
 COMMIT
 
-trả yêu cầu đã commit
+return committed request
 ```
 
-Khóa đối tượng cha là một cách giữ ổn định phiên bản và một phần dữ liệu kiểm tra trong giao dịch. Mọi luồng sửa nội dung liên quan cần phối hợp theo cùng cơ chế hoặc dùng cập nhật có phiên bản tương đương. Unique index vẫn cần thiết để bảo vệ tập yêu cầu trước cạnh tranh và các đường ghi khác.
+Locking the parent object is one way to keep the version and part of the validation data stable during the transaction. Any flow editing related content must coordinate under the same mechanism or use equivalent versioned updates. The unique index remains necessary to protect the request set against races and other write paths.
 
-Nếu insert vi phạm `uq_approval_request_live`, rollback transaction rồi trả xung đột nghiệp vụ hoặc đọc lại kết quả hợp lệ theo quyền. Không commit audit/outbox mô tả một yêu cầu mới thành công trong khi yêu cầu đó chưa được tạo.
+If the insert violates `uq_approval_request_live`, roll back the transaction and return a business conflict or read back a valid result per permissions. Never commit audit/outbox records describing a new request as successful when that request was not created.
 
-### 6.2. Đưa bản nháp vào tập live
+### 6.2. Moving a draft into the live set
 
-Nhiều bản nháp có thể cùng tồn tại, nhưng chỉ một bản được vào tập live:
+Multiple drafts may coexist, but only one may enter the live set:
 
 ```sql
 UPDATE approval_request
@@ -196,50 +196,50 @@ WHERE tenant_id = :tenant_id
   AND status = 'DRAFT';
 ```
 
-Ví dụ này là bước cập nhật trong transaction đã kiểm tra quyền, phiên bản và payload. Nếu có một yêu cầu live khác cùng khóa, unique index chặn chính lần cập nhật. Không chỉ kiểm thử đường insert rồi mặc định mọi đường update đều an toàn.
+This example is an update step within a transaction that has already checked authorization, version, and payload. If another live request shares the same key, the unique index blocks the update itself. Do not test only the insert path and assume every update path is safe.
 
-Các thay đổi `resource_id`, `action_code` hoặc tenant của dòng đang live cũng có thể tạo xung đột. Với mô hình này, danh tính đối tượng và action nên được giữ bất biến sau khi gửi, thay vì cung cấp một API đổi khóa để né quy tắc.
+Changes to `resource_id`, `action_code`, or tenant on a live row can also create conflicts. In this model, object identity and action should remain immutable after submission rather than offering an API to mutate the key and bypass the rule.
 
-### 6.3. Giữ quyền đến đúng điểm kết thúc
+### 6.3. Hold the right until the true terminal point
 
 ```mermaid
 stateDiagram-v2
-    DRAFT --> PENDING: Gửi hợp lệ và giành được quyền
-    PENDING --> APPROVED: Duyệt hợp lệ
-    PENDING --> REJECTED: Từ chối
-    PENDING --> CANCELLED: Hủy hợp lệ
-    PENDING --> EXPIRED: Hết hạn được xử lý
-    APPROVED --> EXECUTING: Giành quyền thực hiện
-    APPROVED --> CANCELLED: Hủy trước thực hiện
-    APPROVED --> EXPIRED: Hết hạn trước thực hiện
-    EXECUTING --> EXECUTED: Xác định đã hoàn tất
+    DRAFT --> PENDING: Valid submit and slot claimed
+    PENDING --> APPROVED: Valid approval
+    PENDING --> REJECTED: Rejected
+    PENDING --> CANCELLED: Valid cancellation
+    PENDING --> EXPIRED: Expiration processed
+    APPROVED --> EXECUTING: Execution claimed
+    APPROVED --> CANCELLED: Cancelled before execution
+    APPROVED --> EXPIRED: Expired before execution
+    EXECUTING --> EXECUTED: Confirmed completed
 ```
 
-`PENDING -> APPROVED -> EXECUTING` vẫn nằm trong cùng tập duy nhất. Chỉ một chuyển trạng thái kết thúc hợp lệ mới nhả quyền cho yêu cầu khác. Không chuyển tạm sang `DRAFT`, xóa dòng hoặc đổi action để nhường chỗ khi tác động cũ vẫn đang thực hiện.
+`PENDING -> APPROVED -> EXECUTING` remains inside the same uniqueness set. Only a valid terminal transition releases the slot for another request. Never temporarily revert to `DRAFT`, delete the row, or change the action to make room while the old side effect is still running.
 
-Nhả quyền và tạo yêu cầu thay thế nếu được phép nên nằm trong cùng transaction với các kiểm tra cần thiết. Transaction khác không được dựa vào thay đổi chưa commit; nếu giao dịch thay thế rollback, yêu cầu cũ vẫn giữ trạng thái đã commit trước đó.
+Releasing the slot and creating a replacement request, if permitted, should occur in the same transaction with required checks. Other transactions must not rely on uncommitted changes; if the replacement transaction rolls back, the old request retains its previously committed state.
 
-## 7. Xử lý conflict có chủ đích
+## 7. Handle conflicts intentionally
 
-### 7.1. Không coi mọi lỗi DB là “đã có yêu cầu”
+### 7.1. Do not treat every DB error as "request already exists"
 
-Tầng truy cập dữ liệu cần phân biệt:
+The data-access layer must distinguish:
 
-| Kết quả | Cách xử lý |
+| Outcome | Handling |
 | --- | --- |
-| Xung đột đúng `uq_approval_request_live` | Không tạo quyền thứ hai; trả hoặc phân giải xung đột đang xử lý |
-| Xung đột `uq_approval_idempotency` | Đọc lại trong transaction mới, kiểm tra fingerprint và quyền |
-| Vi phạm check hoặc foreign key | Lỗi dữ liệu/miền giá trị/quan hệ; không trả thành công giả |
-| Deadlock hoặc serialization failure | Rollback, retry toàn transaction nếu chính sách cho phép |
-| Lỗi kết nối hoặc kết quả commit chưa rõ | Tra cứu cùng danh tính thao tác, không suy là chưa từng ghi |
+| Conflict on exact `uq_approval_request_live` | Do not grant a second slot; return or resolve the in-progress conflict |
+| Conflict on `uq_approval_idempotency` | Read back in a new transaction; verify fingerprint and authorization |
+| Check or foreign key violation | Invalid data/domain/relationship error; never return fake success |
+| Deadlock or serialization failure | Roll back and retry entire transaction if policy permits |
+| Connection error or uncertain commit | Look up by operation identity; never assume nothing was written |
 
-Trong PostgreSQL, sau lỗi làm transaction rơi vào trạng thái lỗi, không tiếp tục xử lý như thể insert chỉ trả `false`. Luồng minh họa dùng rollback toàn transaction rồi đọc lại bằng transaction mới. Chỉ nhận diện lỗi theo loại và tên constraint/index dự kiến; không bắt mọi `SQLException` rồi trả “duplicate”.
+In PostgreSQL, after an error puts the transaction into an aborted state, do not continue as if insert simply returned `false`. The illustrative flow rolls back the entire transaction and reads back in a new transaction. Identify errors strictly by type and expected constraint/index name; never catch every `SQLException` and return "duplicate".
 
-Không lộ request ID, nội dung đề xuất hoặc người duyệt của một yêu cầu khác nếu người gọi không có quyền đọc. Phản hồi “đã có yêu cầu đang xử lý” không bắt buộc phải kèm toàn bộ bản ghi gây xung đột.
+Do not expose the request ID, proposed payload, or approver of another request if the caller lacks read permission. A response indicating "an active request already exists" does not need to include the full conflicting record.
 
-### 7.2. `ON CONFLICT` với predicate tương ứng
+### 7.2. `ON CONFLICT` with matching predicate
 
-Có thể dùng PostgreSQL `ON CONFLICT` để không insert khi chạm khóa live:
+PostgreSQL `ON CONFLICT` can skip inserting when hitting the live key:
 
 ```sql
 INSERT INTO approval_request (
@@ -260,52 +260,52 @@ DO NOTHING
 RETURNING request_id;
 ```
 
-Predicate ở conflict target phục vụ suy luận index, không phải lệnh duyệt hoặc kiểm tra quyền. Có dòng `RETURNING` mới chứng minh câu lệnh này đã insert. Không có dòng nghĩa là chưa tạo bản ghi mới theo nhánh đó; chưa thể kết luận đó là replay cùng nội dung. [PostgreSQL 18: INSERT và ON CONFLICT](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT).
+The predicate in the conflict target serves index inference, not approval or authorization checks. A row from `RETURNING` proves this statement performed the insert. No row means no new record was created by this branch; it cannot yet be concluded to be a replay with identical content. [PostgreSQL 18: INSERT and ON CONFLICT](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT).
 
-`uq_approval_request_live` là tên của index được tạo bằng `CREATE UNIQUE INDEX`; không mặc định dùng tên đó ở `ON CONFLICT ON CONSTRAINT`. Ví dụ chỉ rõ cột và predicate để suy luận partial index. Những xung đột khác, gồm key idempotency hoặc request ID, vẫn cần xử lý phù hợp.
+`uq_approval_request_live` is an index name created with `CREATE UNIQUE INDEX`; do not default to using that name in `ON CONFLICT ON CONSTRAINT`. The example specifies columns and predicate explicitly to infer the partial index. Other conflicts, including idempotency key or request ID, still require proper handling.
 
-Sau `DO NOTHING`, việc tra bản ghi đang live là một bước đọc riêng và vẫn có thể gặp cạnh tranh: bản ghi thắng có thể vừa kết thúc hoặc snapshot đọc chưa phù hợp. Nếu không thấy, không trả một request ID do mình chưa insert. Đọc lại hoặc retry có giới hạn bằng transaction thích hợp và kiểm chứng lại điều kiện.
+After `DO NOTHING`, looking up the live record is a separate read step and can still face races: the winning record might just have finished or the read snapshot might not see it cleanly. If not found, never return a request ID this branch did not insert. Re-read or perform bounded retries in an appropriate transaction and re-verify conditions.
 
-Tránh `DO UPDATE` để tự thay payload, người đề nghị hoặc người duyệt của dòng đang chiếm quyền. Điều đó có thể biến một yêu cầu gây xung đột thành sửa trái phép nội dung đã duyệt. Unique conflict không cấp quyền ghi đè bản ghi thắng.
+Avoid `DO UPDATE` to mutate the payload, requester, or approver of the currently occupying row. Doing so can turn a conflicting request into an unauthorized modification of already-approved content. A unique conflict does not grant permission to overwrite the winning record.
 
-## 8. Conditional uniqueness và idempotency khác nhau
+## 8. Conditional uniqueness and idempotency are distinct
 
-Partial index trả lời: “hiện có yêu cầu nào đang chiếm quyền cho đối tượng và action này không?”. Key idempotency trả lời: “người gọi đã tạo yêu cầu nào cho lần gửi logic này chưa?”.
+The partial index answers: "Is there currently a request holding rights for this object and action?" The idempotency key answers: "Has the caller already created a request for this logical submission?"
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected behavior |
 | --- | --- |
-| Cùng key, cùng nội dung, yêu cầu vẫn live | Trả yêu cầu cũ, không tạo mới |
-| Cùng key, cùng nội dung, yêu cầu đã `EXECUTED` | Vẫn nhận diện yêu cầu cũ; không tạo yêu cầu mới chỉ vì index live đã nhả |
-| Cùng key, khác nội dung | Từ chối xung đột danh tính yêu cầu |
-| Key mới, cùng đối tượng/action đang live | Bị chặn bởi unique có điều kiện |
-| Key mới sau khi yêu cầu cũ kết thúc hợp lệ | Có thể tạo vòng đời mới nếu quyền, phiên bản và chính sách cho phép |
+| Same key, same content, request still live | Return existing request, do not create a new one |
+| Same key, same content, request already `EXECUTED` | Still recognize old request; do not create a new one just because the live index released |
+| Same key, different content | Reject request identity conflict |
+| New key, same object/action currently live | Blocked by conditional uniqueness |
+| New key after old request validly terminated | May start a new lifecycle if authorization, version, and policy allow |
 
-Key trong schema thuộc thao tác tạo yêu cầu. Các thao tác duyệt hoặc thực hiện có state machine và danh tính thao tác riêng khi cần; không mặc định một key tạo yêu cầu điều khiển mọi lần chuyển trạng thái.
+The key in the schema belongs to creating the request. Approval or execution operations have their own state machine and operation identities when needed; do not assume one creation key governs every state transition.
 
-Unique live cũng không bảo đảm “mỗi request chỉ áp dụng tác động một lần”. Khi đã sang `EXECUTED`, dòng không còn ở index live; một callback cũ vẫn phải bị chặn bởi điều kiện trạng thái và một receipt thực thi có khóa duy nhất theo request nếu nghiệp vụ cần.
+Live uniqueness also does not guarantee "each request applies its side effect only once". Once `EXECUTED`, the row leaves the live index; a stale callback must still be blocked by state conditions and an execution receipt keyed uniquely by request if the business requires it.
 
-Với tác động cục bộ, cập nhật đối tượng theo `target_version`, receipt thực thi, trạng thái kết thúc và outbox cần cùng transaction. Với dịch vụ ngoài, không ghi `EXECUTED` chỉ vì đã gửi request qua mạng; cần xử lý kết quả chưa rõ và retry bằng cùng mã tác động. Nhả quyền quá sớm có thể cho tác động mới cạnh tranh với tác động cũ chưa biết kết quả.
+For local effects, updating the resource at `target_version`, the execution receipt, the terminal state, and the outbox must share the same transaction. For external services, do not mark `EXECUTED` merely for sending a network request; handle unknown outcomes and retry using the same operation code. Releasing the slot too early can let a new effect race with an old one whose outcome is still unknown.
 
-## 9. Hết hạn, xóa mềm và predicate thay đổi theo thời gian
+## 9. Expiration, soft delete, and time-varying predicates
 
-### 9.1. Không dùng đồng hồ chạy trong predicate
+### 9.1. Do not use a moving clock inside the predicate
 
-Thiết kế sau không phù hợp và không được PostgreSQL chấp nhận như một predicate index hợp lệ:
+The following design is invalid and will not be accepted by PostgreSQL as a valid index predicate:
 
 ```sql
--- Ví dụ sai: không dùng cho thiết kế này.
+-- Wrong example: do not use in this design.
 CREATE UNIQUE INDEX uq_request_not_expired
 ON approval_request (tenant_id, resource_id, action_code)
 WHERE expires_at > now();
 ```
 
-PostgreSQL yêu cầu hàm trong định nghĩa index là immutable; thời gian hiện tại không đáp ứng điều kiện đó. Predicate cũng không được tùy đọc bảng khác hoặc dùng truy vấn con. [PostgreSQL 18: CREATE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html).
+PostgreSQL requires functions in index definitions to be immutable; current time does not satisfy that requirement. Predicates also cannot arbitrarily read other tables or use subqueries. [PostgreSQL 18: CREATE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html).
 
-Quan trọng về mô hình: thời gian trôi qua không phải một giao dịch đổi trạng thái nghiệp vụ. Cần chuyển trạng thái qua một bước được kiểm soát, thay vì mong index tự nhả quyền theo đồng hồ.
+Crucially for the model: the passage of time is not a business state-transition transaction. State transitions must happen through a controlled step rather than expecting an index to release rights by the clock.
 
-### 9.2. Chuyển sang `EXPIRED` một cách tường minh
+### 9.2. Transition to `EXPIRED` explicitly
 
-Ví dụ xử lý những yêu cầu chưa bắt đầu thực hiện:
+Example for requests that have not started executing:
 
 ```sql
 UPDATE approval_request
@@ -316,23 +316,23 @@ WHERE tenant_id = :tenant_id
   AND expires_at <= :db_now;
 ```
 
-`:db_now` là thời điểm có thẩm quyền theo chính sách và semantics thời gian của DB. Luồng nhận thực hiện phải cạnh tranh bằng chuyển `APPROVED -> EXECUTING` có điều kiện trạng thái và hạn. Chỉ bên chuyển thành công mới được tiếp tục tác động tương ứng.
+`:db_now` is the authoritative timestamp under policy and DB time semantics. An execution worker must compete via an `APPROVED -> EXECUTING` transition conditioned on status and expiration. Only the party winning that transition may proceed with the corresponding side effect.
 
-Một yêu cầu đã quá hạn nhưng còn mang trạng thái live vẫn chiếm quyền cho đến khi giao dịch hết hạn commit. Nếu worker hết hạn chậm, hệ thống có thể chậm nhận yêu cầu mới; không giải quyết bằng cách bỏ index hoặc bỏ qua xung đột.
+An expired request that still carries a live status continues holding the slot until the expiration transaction commits. If expiration workers lag, accepting new requests may be delayed; do not solve this by dropping the index or ignoring conflicts.
 
-Không tự kết thúc `EXECUTING` chỉ vì một timer đã qua nếu tác động ngoài hệ thống còn chưa rõ. Cần phân giải, hủy có phối hợp hoặc bù theo state machine trước khi cho phép một vòng đời mới.
+Never automatically terminate `EXECUTING` merely because a timer elapsed if an external side effect remains uncertain. Resolve, coordinate cancellation, or compensate via the state machine before permitting a new lifecycle.
 
-### 9.3. Xóa mềm không thay thế kết thúc nghiệp vụ
+### 9.3. Soft delete does not replace business termination
 
-Nếu thêm predicate `deleted_at IS NULL`, việc đánh dấu xóa có thể nhả quyền dù tác động vẫn đang chạy. Chỉ dùng quy tắc đó khi “xóa” thật sự làm hết quyền và mọi worker cũ bị chặn theo hợp đồng.
+If a `deleted_at IS NULL` predicate is added, marking a record deleted could release the slot while a side effect is still running. Use that rule only if "deletion" truly terminates rights and all stale workers are blocked by contract.
 
-Tương tự, không đổi status từ `EXECUTING` về `DRAFT` để ẩn một yêu cầu lỗi. UI có thể không hiển thị nhưng quyền nghiệp vụ và tác động đang chờ phải tiếp tục được quản lý rõ ràng.
+Similarly, never flip status from `EXECUTING` back to `DRAFT` to hide a failed request. The UI might hide it, but business rights and pending side effects must continue to be managed explicitly.
 
-## 10. Phương án thay thế: bảng giữ chỗ có khóa chính
+## 10. Alternative approach: reservation table with primary key
 
-Khi không dùng partial unique index, có thể biểu diễn quyền đang được chiếm thành một dòng riêng. Đây là phương án thay thế cho `uq_approval_request_live`, không phải yêu cầu cài cả hai mô hình cùng lúc.
+When not using a partial unique index, an occupied right can be represented as a separate row. This is an alternative to `uq_approval_request_live`, not a requirement to implement both models simultaneously.
 
-Giữ bảng lịch sử `approval_request`, bổ sung khóa tham chiếu và bảng slot:
+Keep the history table `approval_request`, adding a reference key and a slot table:
 
 ```sql
 ALTER TABLE approval_request
@@ -353,41 +353,41 @@ CREATE TABLE live_approval_slot (
 );
 ```
 
-Khóa chính của slot bảo vệ tối đa một chủ thể giữ quyền theo khóa nghiệp vụ. Foreign key ghép bảo đảm slot tham chiếu đúng yêu cầu thuộc cùng tenant, đối tượng và action, không chỉ một request ID có tồn tại.
+The slot table's primary key enforces at most one holder per business key. The composite foreign key ensures the slot references an exact request belonging to the same tenant, object, and action—not merely any existing request ID.
 
-Quy trình tạo quyền:
-
-```text
-BEGIN TRANSACTION
-  kiểm tra quyền, đối tượng và phiên bản
-  tạo yêu cầu hoặc chuyển bản nháp sang PENDING
-  INSERT live_approval_slot cho request đó
-  nếu slot xung đột: rollback toàn bộ
-COMMIT
-```
-
-Quy trình kết thúc:
+Slot acquisition flow:
 
 ```text
 BEGIN TRANSACTION
-  kiểm tra và chuyển request sang trạng thái kết thúc hợp lệ
-  DELETE slot WHERE tenant/resource/action khớp
-                    AND request_id = request đang kết thúc
-  kiểm tra kết quả theo giao thức
+  verify authorization, object, and version
+  create request or transition draft to PENDING
+  INSERT live_approval_slot for that request
+  if slot conflicts: roll back entire transaction
 COMMIT
 ```
 
-Điều kiện `request_id` khi xóa rất quan trọng. Một callback cũ không được xóa slot chỉ theo đối tượng/action, vì slot đó có thể đã thuộc yêu cầu mới. Không xóa được dòng không tự cấp quyền xóa một chủ sở hữu khác.
+Termination flow:
 
-Bảng slot không tự tạo đẳng thức “mọi request live đều có đúng một slot tương ứng”. Cần tất cả đường ghi tuân thủ transaction, hạn chế cập nhật trực tiếp, và kiểm tra slot khi giành quyền thực hiện. Foreign key cũng không tự chứng minh trạng thái request đang live. Vì vậy đây là một mô hình sở hữu cần giao thức đầy đủ, không phải cách chuyển toàn bộ logic sang một primary key.
+```text
+BEGIN TRANSACTION
+  verify and transition request to a valid terminal status
+  DELETE slot WHERE tenant/resource/action match
+                    AND request_id = terminating request
+  verify result per protocol
+COMMIT
+```
 
-Nếu dùng cột sinh, index biểu thức hoặc filtered index của engine khác, phải kiểm tra khả năng predicate, semantics null, collation và cách xử lý cạnh tranh của chính engine đó. Không sao chép cú pháp `CREATE INDEX ... WHERE` rồi giả định mọi DB đều thực thi cùng nghĩa.
+The `request_id` condition during deletion is critical. A stale callback must never delete a slot solely by object/action, because that slot may already belong to a new request. Deleting zero rows does not grant authority to delete another holder's slot.
 
-## 11. Thêm constraint vào dữ liệu đang chạy
+A slot table does not automatically guarantee the equivalence "every live request has exactly one corresponding slot". All write paths must obey transactions, direct updates must be restricted, and slots must be verified when claiming execution. The foreign key also does not prove the request is in a live status. Hence this is an ownership model requiring a full protocol, not a way to offload all logic onto a primary key.
 
-### 11.1. Kiểm kê vi phạm trước khi tạo index
+If using generated columns, expression indexes, or filtered indexes on another engine, verify predicate capabilities, null semantics, collation, and concurrency behavior for that specific engine. Do not copy `CREATE INDEX ... WHERE` syntax assuming every DB executes it with the same meaning.
 
-Một truy vấn tìm khóa đang có nhiều dòng live:
+## 11. Adding constraints to running data
+
+### 11.1. Inventory violations before creating the index
+
+A query finding keys with multiple live rows:
 
 ```sql
 SELECT tenant_id, resource_id, action_code, COUNT(*) AS live_count
@@ -397,117 +397,117 @@ GROUP BY tenant_id, resource_id, action_code
 HAVING COUNT(*) > 1;
 ```
 
-Ngoài dòng trùng, cần kiểm tra null ở khóa, mã action khác cách viết, trạng thái ngoài miền và yêu cầu `EXECUTING` chưa biết kết quả. Không sửa bằng cách giữ tùy ý dòng có thời gian mới nhất rồi xóa phần còn lại; một dòng cũ có thể đã được duyệt hoặc đã tạo tác động bên ngoài.
+Besides duplicate rows, check for nulls in key fields, inconsistent action code spellings, out-of-domain statuses, and `EXECUTING` requests with unknown outcomes. Do not fix conflicts by arbitrarily keeping the newest row and deleting the rest; an older row may already have been approved or produced external side effects.
 
-Mỗi xung đột cần được xác định chủ sở hữu quyền thực sự và xử lý các yêu cầu còn lại theo state machine, audit và quy tắc bù nếu cần.
+Each conflict needs its true rightful holder identified and remaining requests handled per state machine, audit, and compensation rules as needed.
 
-### 11.2. Đóng cửa sổ tạo vi phạm mới
+### 11.2. Close the window for new violations
 
-Một lần kiểm kê cho kết quả rỗng chưa ngăn writer tạo thêm dòng trùng ngay sau đó. Kế hoạch migration cần kiểm soát writer và cách build index phù hợp với môi trường. Cần đánh giá khả năng khóa ghi, lỗi build và cách xác minh index hoạt động trước khi coi bất biến đã được bảo vệ.
+An empty inventory scan does not prevent writers from creating duplicates right afterward. The migration plan must control writers and choose an index-building method suitable for the environment. Evaluate write locking, build failures, and index validity verification before treating the invariant as protected.
 
-Không dùng việc index có đúng tên làm bằng chứng định nghĩa đúng: PostgreSQL lưu ý `IF NOT EXISTS` không chứng minh index sẵn có tương đương với index muốn tạo. Cần kiểm tra khóa, predicate và trạng thái hợp lệ của index. [PostgreSQL 18: CREATE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html).
+Do not use an index having the expected name as proof of a correct definition: PostgreSQL notes that `IF NOT EXISTS` does not verify an existing index matches the desired definition. Inspect key columns, predicate, and index validity status. [PostgreSQL 18: CREATE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html).
 
-Đồng thời triển khai cách xử lý unique conflict ở API, worker, import, job sửa dữ liệu và các đường quản trị. Một đường ghi quên xử lý lỗi có thể làm thao tác thất bại; một đường ghi có quyền tắt hoặc bỏ constraint có thể làm mất bảo đảm.
+Simultaneously deploy unique-conflict handling across APIs, workers, imports, data-fix jobs, and admin paths. A write path forgetting error handling can fail operations; a write path privileged to disable or drop constraints can break guarantees.
 
-### 11.3. Thay đổi tập live là thay đổi chính sách
+### 11.3. Changing the live set is a policy change
 
-Nếu thêm trạng thái như `WAITING_EXTERNAL`, phải quyết định nó có tiếp tục giữ quyền hay không. Nếu có, index và các luồng xử lý phải được mở rộng an toàn trước khi writer sử dụng trạng thái đó. Không thêm một trạng thái vào code rồi quên rằng DB đang xem nó là ngoài tập được bảo vệ.
+If adding a state such as `WAITING_EXTERNAL`, decide whether it continues holding rights. If yes, the index and processing flows must be safely extended before any writer uses that state. Do not add a state in code and forget that the DB treats it as outside the protected set.
 
-Với schema thay đổi qua nhiều phiên bản ứng dụng, giữ bảo vệ liên tục trong suốt rollout. Không drop index cũ trước rồi để một khoảng thời gian không có cơ chế bảo vệ tương đương.
+For schema changes spanning multiple application versions, maintain continuous protection throughout rollout. Do not drop the old index first and leave a window without equivalent protection.
 
-Unique trong một DB hoặc một phạm vi phân vùng không tự là unique xuyên mọi shard và vùng độc lập. Nếu cùng khóa nghiệp vụ có thể được ghi tại nhiều nơi, cần một chủ sở hữu hoặc giao thức điều phối phù hợp. Với bảng partitioned, kiểm tra các hạn chế cụ thể của engine khi thiết kế khóa và phạm vi index.
+Uniqueness within one DB or partition scope is not automatically uniqueness across all shards and independent regions. If the same business key can be written in multiple places, an authoritative owner or appropriate coordination protocol is required. With partitioned tables, inspect engine-specific limitations when designing keys and index scope.
 
-## 12. Kiểm thử theo trạng thái và cạnh tranh
+## 12. Testing by state and concurrency
 
-### 12.1. Ma trận tình huống
+### 12.1. Scenario matrix
 
-| Tình huống | Thiết lập | Kết quả mong đợi |
+| Scenario | Setup | Expected outcome |
 | --- | --- | --- |
-| Hai insert cùng khóa | Hai transaction cùng tạo `PENDING` | Tối đa một yêu cầu live commit |
-| Khác người đề nghị | Hai actor cùng đối tượng/action | Vẫn chỉ một yêu cầu live |
-| Trạng thái live khác nhau | Có `APPROVED`, thử tạo `PENDING` | Bị chặn dù status không giống nhau |
-| Đang thực hiện | Có `EXECUTING`, thử tạo yêu cầu mới | Bị chặn cho đến khi tác động cũ kết thúc hợp lệ |
-| Nhiều lịch sử | Tạo nhiều dòng `REJECTED` hoặc `EXECUTED` hợp lệ | Được phép, không bị giới hạn thành một dòng lịch sử |
-| Bản nháp gửi đồng thời | Hai `DRAFT` cùng chuyển sang `PENDING` | Chỉ một dòng vào tập live |
-| Đổi khóa của dòng live | Thử chuyển sang khóa đã bị chiếm | Constraint chặn; API còn phải áp dụng quy tắc bất biến danh tính |
-| Thiếu tenant/action/status | Gửi null hoặc giá trị không được phép | Bị từ chối, không đi vòng predicate |
-| Khác tenant hợp lệ | Cùng resource ID/action trong hai tenant riêng | Không xung đột ngoài phạm vi; không cho tham chiếu chéo tenant |
-| Replay cùng key | Cùng actor, key và fingerprint | Trả request đã lưu, không tạo vòng đời mới |
-| Key cũ sau kết thúc | Yêu cầu cũ đã `EXECUTED`, gửi lại cùng key | Vẫn nhận diện request cũ |
-| Key mới khi đang live | Đổi key nhưng giữ đối tượng/action | Bị unique live chặn |
-| Cùng key, nội dung khác | Đổi payload hoặc target version | Bị từ chối xung đột |
-| Quá hạn chưa xử lý | `expires_at` đã qua nhưng status vẫn live | Vẫn giữ quyền theo mô hình |
-| Hết hạn đua với thực hiện | Hai transaction tranh `APPROVED` | Chỉ một chuyển trạng thái hợp lệ thắng |
-| Rollback khi nhả quyền | Đổi trạng thái kết thúc rồi gây lỗi trước commit | Quyền cũ vẫn được giữ sau rollback |
-| Mất phản hồi sau commit | Commit tạo request thành công rồi ngắt response | Retry cùng key tìm request cũ |
-| Callback cũ trong mô hình slot | Slot đã thuộc request mới, callback cũ nhả | Không xóa slot của request mới |
+| Two inserts with same key | Two transactions both create `PENDING` | At most one live request commits |
+| Different requesters | Two actors for same object/action | Still only one live request |
+| Different live statuses | `APPROVED` exists, attempt creating `PENDING` | Blocked even though statuses differ |
+| Currently executing | `EXECUTING` exists, attempt new request | Blocked until old side effect terminates validly |
+| Multiple historical rows | Create multiple valid `REJECTED` or `EXECUTED` rows | Allowed; not restricted to one historical row |
+| Concurrent draft submissions | Two `DRAFT` rows transition to `PENDING` together | Only one row enters the live set |
+| Mutating key of live row | Attempt changing to an occupied key | Constraint blocks; API must also enforce identity immutability |
+| Missing tenant/action/status | Send null or disallowed value | Rejected; cannot bypass predicate |
+| Different valid tenants | Same resource ID/action in two separate tenants | No cross-scope conflict; no cross-tenant references allowed |
+| Replay same key | Same actor, key, and fingerprint | Return stored request; do not start a new lifecycle |
+| Old key after termination | Old request is `EXECUTED`, resend same key | Still recognizes old request |
+| New key while live | Change key while keeping object/action | Blocked by live uniqueness |
+| Same key, different content | Change payload or target version | Rejected as conflict |
+| Expired not yet processed | `expires_at` passed while status stays live | Still holds rights per model |
+| Expiration racing execution | Two transactions contend for `APPROVED` | Only one valid transition wins |
+| Rollback on slot release | Transition to terminal state then fail before commit | Old slot remains held after rollback |
+| Lost response after commit | Commit request creation then drop response | Retry with same key finds existing request |
+| Stale callback in slot model | Slot belongs to new request, stale callback releases | Does not delete the new request's slot |
 
-Khi kiểm tra xung đột giữa các trạng thái, các giá trị khác phải hợp lệ, gồm `approved_by` cho trạng thái đã duyệt. Một test thất bại vì check người duyệt không chứng minh unique live đang hoạt động.
+When testing conflicts across states, all other values must be valid, including `approved_by` for approved states. A test failing due to an approver check does not prove live uniqueness works.
 
-### 12.2. Ép hai transaction cùng tranh quyền
+### 12.2. Force two transactions to contend for the slot
 
-Dùng hai connection độc lập và barrier ngay trước insert hoặc cập nhật vào tập live. Không để pool một connection biến bài kiểm thử thành tuần tự.
+Use two independent connections and a barrier right before inserting or updating into the live set. Do not let a single-connection pool serialize the test.
 
 ```text
-chuẩn bị resource hợp lệ và chưa có yêu cầu live
-commit dữ liệu chuẩn bị
+prepare a valid resource with no live request
+commit setup data
 
-worker A: chuẩn bị request A với key riêng, chờ barrier
-worker B: chuẩn bị request B với key riêng, chờ barrier
-mở barrier
-chờ cả hai transaction commit, rollback hoặc retry theo chính sách
+worker A: prepare request A with its own key, wait at barrier
+worker B: prepare request B with its own key, wait at barrier
+release barrier
+wait for both transactions to commit, roll back, or retry per policy
 
-assert COUNT(live requests cho cùng key nghiệp vụ) = 1
-assert không có outbox/audit thành công cho request đã rollback
-assert phản hồi của bên không tạo được request không nhận ID giả
+assert COUNT(live requests for the same business key) = 1
+assert no success outbox/audit for rolled-back request
+assert response to non-inserting caller receives no fake ID
 ```
 
-Dùng key riêng để kiểm tra unique nghiệp vụ, rồi có bài riêng với cùng key để kiểm tra idempotency. Hai bài tranh chấp ở hai ràng buộc khác nhau.
+Use distinct keys to test business uniqueness, then run a separate test with the same key to test idempotency. Those two tests contend on two different constraints.
 
-Nên có bài kiểm tra trực tiếp insert/update qua hai transaction DB, ngoài bài đi qua service. Một khóa đối tượng cha trong service có thể tuần tự hóa các thao tác và che việc migration đã thiếu partial unique index.
+Include direct DB insert/update tests across two transactions in addition to tests through the service layer. A parent-object lock in the service could serialize operations and mask a migration that missed the partial unique index.
 
-### 12.3. Kiểm tra cả điều được phép
+### 12.3. Verify allowed behaviors too
 
-Không chỉ assertion yêu cầu sai bị từ chối. Cần chứng minh có thể lưu nhiều lịch sử, có thể tạo yêu cầu mới sau khi kết thúc hợp lệ, và một request chuyển `PENDING -> APPROVED -> EXECUTING` không tự đánh mất quyền.
+Do not assert only that bad requests are rejected. Prove that multiple historical rows can be stored, that a new request can be created after valid termination, and that a request transitioning `PENDING -> APPROVED -> EXECUTING` does not lose its own slot.
 
-Đặc biệt, một request `EXECUTED` không được quay lại `EXECUTING` chỉ vì hiện không còn dòng live khác. Partial index có thể không tạo xung đột trong trường hợp đó; state machine vẫn phải từ chối.
+Specifically, an `EXECUTED` request must not revert to `EXECUTING` merely because no other live row currently exists. The partial index might not trigger a conflict in that case; the state machine must still reject it.
 
-Kiểm thử bằng engine mục tiêu để bao phủ predicate, null, khóa và metadata lỗi thực tế. Một DB thay thế hoặc mock chỉ có thể chứng minh một phần luồng ứng dụng, chưa chứng minh constraint sản xuất đã đúng.
+Test against the target engine to cover predicates, nulls, locks, and actual error metadata. A substitute DB or mock proves only part of the application flow, not that production constraints are right.
 
-## 13. Theo dõi và vận hành
+## 13. Monitoring and operations
 
-Nhật ký nên liên kết tenant, đối tượng, action, request ID, actor đã xác thực, trạng thái cũ/mới, target version và tên constraint gặp xung đột. Không cần ghi nguyên nội dung nhạy cảm hoặc token để giải thích một unique conflict.
+Logs should correlate tenant, object, action, request ID, authenticated actor, old/new status, target version, and conflicting constraint name. There is no need to log full sensitive payloads or tokens to explain a unique conflict.
 
-Theo dõi riêng:
+Monitor separately:
 
-- Xung đột live do request cạnh tranh, tách khỏi replay cùng key.
-- Xung đột key nhưng fingerprint khác.
-- Yêu cầu live quá hạn chưa được xử lý.
-- Yêu cầu `EXECUTING` chưa xác định được kết quả trong thời gian dự kiến.
-- Lỗi chuyển trạng thái, lỗi phiên bản đối tượng và lỗi quyền theo đối tượng.
-- Với mô hình slot, dòng live thiếu slot hoặc slot giữ bởi request không còn hợp lệ.
+- Live conflicts from contending requests, distinct from same-key replays.
+- Key conflicts with mismatched fingerprints.
+- Overdue live requests not yet processed.
+- `EXECUTING` requests without confirmed outcomes within expected time.
+- State transition errors, object version errors, and object-level authorization errors.
+- With the slot model, live rows missing a slot or slots held by requests no longer valid.
 
-Một unique conflict dự kiến không phải lý do tắt constraint. Nó cho biết hai luồng đang tranh cùng quyền hoặc có một yêu cầu chưa được kết thúc. Cần trả kết quả phù hợp và điều tra tình trạng kẹt nếu có, thay vì tự hủy bản ghi thắng.
+An expected unique conflict is not a reason to disable the constraint. It indicates two flows are contending for the same right or an existing request has not terminated. Return an appropriate result and investigate stuck requests rather than deleting the winning record.
 
-Truy vấn kiểm kê số dòng live có thể dùng trong migration và đối soát. Nếu phát hiện nhiều dòng vi phạm ở nguồn được cho là đã có index hợp lệ, kiểm tra đúng DB/schema, định nghĩa predicate, trạng thái index và phạm vi shard. Bất biến không nên phụ thuộc vào việc một job đối soát sẽ xóa bớt dòng sau này.
+The live-row inventory query can be used in migrations and reconciliations. If multiple violating rows appear in a source presumed to have a valid index, verify the right DB/schema, predicate definition, index status, and shard scope. The invariant must not rely on a reconciliation job deleting extra rows later.
 
-Tài khoản ứng dụng và các công cụ quản trị cần quyền phù hợp với vai trò. Constraint không bảo vệ được trước một đường vận hành có thể tùy ý gỡ index hoặc thay đổi dữ liệu điều khiển mà không theo quy trình nghiệp vụ.
+Application accounts and admin tools need privileges aligned with their roles. Constraints cannot protect against an operational path that can arbitrarily drop indexes or mutate control data outside business workflows.
 
-## 14. Checklist áp dụng
+## 14. Adoption checklist
 
-- [ ] Đã diễn đạt quy tắc “tối đa một” cùng phạm vi khóa nghiệp vụ cụ thể.
-- [ ] Tenant, đối tượng và action phản ánh đúng miền tranh quyền, không chứa trường làm tách khóa ngoài ý muốn.
-- [ ] Tập live bao gồm mọi trạng thái vẫn giữ quyền, kể cả đã duyệt hoặc đang thực hiện.
-- [ ] Các cột khóa và predicate có nullability cùng miền giá trị rõ ràng.
-- [ ] Có cơ chế DB thực sự cưỡng chế cạnh tranh, không chỉ `NOT EXISTS` trong code.
-- [ ] Đã kiểm thử cả insert, update vào tập live và đổi khóa.
-- [ ] Unique conflict được phân loại đúng; không biến mọi lỗi SQL thành replay thành công.
-- [ ] Idempotency của tạo yêu cầu độc lập với thời gian yêu cầu nằm trong tập live.
-- [ ] Quyền theo đối tượng, phiên bản nội dung và state machine vẫn được kiểm tra tại điểm có hiệu lực.
-- [ ] Hết hạn và xóa không nhả quyền khi tác động cũ còn chưa rõ.
-- [ ] Mô hình slot nếu dùng có giao thức giành/nhả nguyên tử và kiểm tra đúng request sở hữu.
-- [ ] Migration kiểm tra dữ liệu cũ, writer cạnh tranh và định nghĩa index thực tế.
-- [ ] Phạm vi partition/shard không làm mất tính duy nhất mà nghiệp vụ yêu cầu.
-- [ ] Có theo dõi xung đột, yêu cầu kẹt và các đường vận hành có thể thay đổi bảo vệ.
+- [ ] Stated the "at most one" rule with a specific business key scope.
+- [ ] Tenant, object, and action reflect the true contention domain without fields that unintentionally split the key.
+- [ ] Live set includes every state that still holds rights, including approved and executing states.
+- [ ] Key and predicate columns have explicit nullability and value domains.
+- [ ] Real DB concurrency enforcement exists, not just `NOT EXISTS` in code.
+- [ ] Tested inserts, updates into the live set, and key mutations.
+- [ ] Unique conflicts are properly classified; SQL errors are never turned into fake replay successes.
+- [ ] Request-creation idempotency is independent of how long the request stays in the live set.
+- [ ] Object-level authorization, content version, and state machine are still checked at effective points.
+- [ ] Expiration and deletion do not release rights while prior side effects remain uncertain.
+- [ ] Slot model, if used, has atomic acquire/release protocols and checks the owning request.
+- [ ] Migration inspects legacy data, concurrent writers, and actual index definitions.
+- [ ] Partition/shard boundaries do not break system-wide uniqueness promises.
+- [ ] Monitoring covers conflicts, stuck requests, and operational paths that could alter protections.
 
-Conditional uniqueness biến một quyền nghiệp vụ có điều kiện thành giới hạn dữ liệu chịu được cạnh tranh. Chọn đúng khóa, đúng tập trạng thái và đúng điểm nhả quyền giúp giữ lịch sử đầy đủ mà vẫn ngăn nhiều luồng cùng chiếm một quyền đang có hiệu lực.
+Conditional uniqueness turns a conditional business right into a concurrency-safe data boundary. Choosing the right key, the right state set, and the right release point preserves full history while preventing multiple flows from occupying a single active entitlement simultaneously.

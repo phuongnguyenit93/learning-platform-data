@@ -1,22 +1,22 @@
-# Hàm Z và cách so khớp bằng chuỗi ghép
+# Z-Function and Pattern Matching via Concatenated Strings
 
-**Hàm Z** (*Z-function, Z-array*) là một kỹ thuật tiền xử lý chuỗi cho biết, tại mỗi vị trí, bao nhiêu ký tự đầu của chuỗi **trùng với đoạn bắt đầu tại vị trí đó**. Khi tính Z bằng cách duy trì một đoạn khớp đã biết, ta đạt thời gian **O(n)**. Một ứng dụng quan trọng là tìm **tất cả vị trí xuất hiện của mẫu P trong văn bản T** bằng cách tính Z trên **chuỗi ghép P + dấu phân cách + T**.
+The **Z-function** (*Z-array*) is a string preprocessing technique that tells us, at each position, how many leading characters of the string **match the segment starting at that position**. By maintaining a known matching segment when computing Z, we achieve **O(n)** time. An important application is finding **all occurrence positions of pattern P in text T** by computing Z on the **concatenated string P + separator + T**.
 
-Bài thuộc nhóm **Tìm kiếm chuỗi** trong Computer Science Algorithms. Ta đi từ định nghĩa chính xác, cách giữ cửa sổ `[L,R)`, chứng minh vì sao thuật toán tuyến tính, chuyển chỉ số trong chuỗi ghép, ví dụ nhiều lần khớp có chồng lấn, các trường hợp biên, đến chương trình **Java 17** dùng Unicode code point và bộ kiểm thử so sánh với cách duyệt trực tiếp.
+This lesson belongs to **String Searching** in Computer Science Algorithms. We go from the exact definition, maintaining the `[L,R)` window, proving why the algorithm is linear, converting indices in the concatenated string, overlapping multi-match examples, edge cases, to a **Java 17** program using Unicode code points and a test suite cross-checking against direct search.
 
-Điều cần nắm là **ý nghĩa của Z[i]** và **vì sao phép kiểm tra Z[i] ≥ độ dài mẫu** tương đương với một lần khớp. Đừng chỉ học thuộc hai vòng lặp hoặc công thức trừ vị trí.
+What you need to grasp is **the meaning of Z[i]** and **why the check Z[i] ≥ pattern length** is equivalent to a match. Do not merely memorize the two loops or the index-subtraction formula.
 
-## 1. Định nghĩa Z[i]
+## 1. Definition of Z[i]
 
-Cho chuỗi `S` dài `n`, đánh số từ 0 đến n−1. Định nghĩa với `i>0`:
+Given string `S` of length `n`, indexed from 0 to n−1. Define for `i>0`:
 
 \[
 Z[i]=\max\{k\mid 0\le k\le n-i,\ S[0..k-1]=S[i..i+k-1]\}.
 \]
 
-Nói bằng lời: **Z[i] là độ dài tiền tố dài nhất của S trùng với tiền tố của hậu tố S bắt đầu ở i**. Ta gọi một chuỗi bắt đầu ở i là một hậu tố; `Z[i]` so tiền tố của hậu tố đó với tiền tố của **toàn chuỗi**.
+In words: **Z[i] is the length of the longest prefix of S that matches a prefix of the suffix of S starting at i**. A substring starting at `i` is a suffix; `Z[i]` compares a prefix of that suffix with a prefix of the **whole string**.
 
-Ví dụ với `S="aabcaabxaaaz"`:
+Example with `S="aabcaabxaaaz"`:
 
 ~~~text
 S index: 0 1 2 3 4 5 6 7 8 9 10 11
@@ -24,25 +24,25 @@ S char:  a a b c a a b x a a  a  z
 Z:       0 1 0 0 3 1 0 0 2 2  1  0
 ~~~
 
-Ta có:
-- `Z[1]=1`: chuỗi bắt đầu tại 1 mở đầu bằng a, nhưng ký tự kế tiếp là b khác a của tiền tố.
-- `Z[4]=3`: `S[4..6]="aab"` trùng `S[0..2]="aab"`; ký tự sau đó x khác c.
-- `Z[8]=2`: đoạn `"aa"` trùng hai ký tự đầu, tiếp theo a khác b.
-- `Z[0]` được đặt bằng **0 theo quy ước của bài**. Một số tài liệu đặt `Z[0]=n`; hai lựa chọn không làm thay đổi `Z[i]` cho i>0. Phải biết chương trình dùng quy ước nào.
+We have:
+- `Z[1]=1`: the suffix starting at 1 begins with `a`, but the next character `b` differs from `a` in the prefix.
+- `Z[4]=3`: `S[4..6]="aab"` matches `S[0..2]="aab"`; the following `x` differs from `c`.
+- `Z[8]=2`: `"aa"` matches the first two characters, followed by `a` differing from `b`.
+- `Z[0]` is set to **0 by this lesson's convention**. Some references set `Z[0]=n`; either choice does not change `Z[i]` for `i>0`. Always know which convention a program uses.
 
-**Giới hạn:** với i>0 luôn có `0 ≤ Z[i] ≤ n−i`. Chuỗi có ký tự trùng lặp như `"aaaa"` sẽ có Z lớn: với quy ước Z[0]=0, Z là `[0,3,2,1]`.
+**Bounds:** for `i>0`, `0 ≤ Z[i] ≤ n−i` always holds. Strings with repeated characters like `"aaaa"` have large Z values: under the `Z[0]=0` convention, Z is `[0,3,2,1]`.
 
-### Z không phải độ dài khớp với ký tự ngay trước
+### Z Is Not the Match Length with the Immediately Preceding Character
 
-Nếu ta xét `S="ababa"`, `Z[2]=3` vì `"aba"` ở vị trí 2 trùng ba ký tự đầu, dù ký tự ở vị trí 1 là b. Z luôn so với **tiền tố bắt đầu ở 0**, không so với tiền tố ở vị trí i−1.
+Consider `S="ababa"`: `Z[2]=3` because `"aba"` at position 2 matches the first three characters, even though position 1 is `b`. Z always compares against the **prefix starting at 0**, not against a prefix at `i−1`.
 
-### Tính Z khác với tìm một mẫu
+### Computing Z Differs from Finding One Pattern
 
-Hàm Z nhận **một chuỗi duy nhất** và trả mảng cùng độ dài. Để dùng cho bài tìm mẫu P trong văn bản T, ta biến đổi bài toán thành tính Z của **một chuỗi kết hợp**; các vị trí trong phần văn bản sẽ phản ánh độ dài khớp với P.
+The Z-function takes **a single string** and returns an array of the same length. To apply it to finding pattern `P` in text `T`, we transform the problem into computing Z of a **combined string**; positions in the text portion then reflect match lengths against `P`.
 
-## 2. Thuật toán Z cơ bản O(n²) và vấn đề tính lại
+## 2. Basic O(n²) Z Algorithm and the Re-Comparison Problem
 
-Một cách đúng nhưng có thể chậm:
+A correct but potentially slow way:
 
 ~~~text
 for i = 1 .. n-1:
@@ -52,25 +52,25 @@ for i = 1 .. n-1:
     Z[i] = k
 ~~~
 
-Với `S="aaaaaaaa..."`, tại mỗi i ta so nhiều ký tự giống nhau. Tổng số lần so sánh có thể khoảng `(n−1)+(n−2)+...+1 = Θ(n²)`. Nếu phải tìm mẫu trong văn bản hàng triệu ký tự, cách này lãng phí.
+For `S="aaaaaaaa..."`, at every `i` we compare many identical characters. Total comparisons can be around `(n−1)+(n−2)+...+1 = Θ(n²)`. Searching a multi-million-character text this way is wasteful.
 
-Thuật toán tuyến tính dùng kết quả khớp trước đó để **không so lại những phần chắc chắn bằng nhau**.
+The linear algorithm reuses earlier match results to **avoid re-comparing segments already guaranteed equal**.
 
-## 3. Cửa sổ [L,R) trong thuật toán Z tuyến tính
+## 3. The [L,R) Window in the Linear Z Algorithm
 
-Duy trì đoạn `[L,R)`, còn gọi là *Z-box*, sao cho:
+Maintain an interval `[L,R)`, also called a *Z-box*, such that:
 
 \[
 S[L..R-1]=S[0..R-L-1].
 \]
 
-Nghĩa là đoạn hiện tại **khớp với tiền tố S**, và `R` là biên phải **loại trừ**. Ta thường duy trì box có **biên phải xa nhất** đã xác nhận trong quá trình duyệt từ trái sang phải.
+That means the current interval **matches a prefix of S**, and `R` is the **exclusive** right endpoint. While scanning left to right, we maintain the box with the **rightmost boundary** confirmed so far.
 
-Ban đầu `L=R=0`. Với mỗi `i` từ 1 tới n−1, xét hai trường hợp.
+Initially `L=R=0`. For each `i` from 1 to `n−1`, consider two cases.
 
-### Trường hợp A — i nằm ngoài box: i ≥ R
+### Case A — `i` Lies Outside the Box: `i ≥ R`
 
-Ta chưa biết một đoạn nào bắt đầu ở i khớp với tiền tố. Bắt đầu `Z[i]=0`, so trực tiếp:
+We have no prior knowledge of a prefix match starting at `i`. Start with `Z[i]=0` and compare directly:
 
 ~~~text
 while i + Z[i] < n
@@ -78,28 +78,28 @@ while i + Z[i] < n
     Z[i]++
 ~~~
 
-Nếu đạt biên phải mới xa hơn R, cập nhật:
+If a new right boundary farther than `R` is reached, update:
 
 ~~~text
 L = i
 R = i + Z[i]
 ~~~
 
-### Trường hợp B — i nằm trong box: i < R
+### Case B — `i` Lies Inside the Box: `i < R`
 
-Vì `[L,R)` đã biết trùng với tiền tố, phần ở vị trí `i` ứng với vị trí `k=i−L` trong tiền tố. Ta đã tính `Z[k]` trước đó vì `k<i`. Có thể khởi tạo:
+Because `[L,R)` is known to match the prefix, the portion at `i` corresponds to position `k=i−L` in the prefix. We already computed `Z[k]` earlier since `k<i`. We can initialize:
 
 \[
 \boxed{Z[i]=\min(R-i,\ Z[i-L]).}
 \]
 
-Ý nghĩa của hai giá trị:
-- `Z[i-L]`: độ dài trùng đã biết ở vị trí tương ứng bên trong tiền tố.
-- `R−i`: lượng ký tự còn lại **bên trong box đã chứng minh khớp**.
+Meaning of the two terms:
+- `Z[i-L]`: the known match length at the corresponding position inside the prefix.
+- `R−i`: the number of characters remaining **inside the already-proven matching box**.
 
-Ta không được tự gán vượt `R-i` vì các ký tự sau R chưa có bảo đảm. Sau khởi tạo, tiếp tục so trực tiếp nếu có khả năng mở rộng ngoài box, rồi cập nhật `L=i, R=i+Z[i]` nếu biên phải được đẩy xa hơn.
+We must not initialize beyond `R-i`, because characters at or past `R` have no guarantee. After initializing, continue direct comparisons in case the match extends past the box, then update `L=i, R=i+Z[i]` if the right boundary advances farther.
 
-### Giả mã chuẩn với đoạn nửa mở
+### Standard Pseudocode with Half-Open Interval
 
 ~~~text
 zFunction(S):
@@ -123,98 +123,98 @@ zFunction(S):
     return Z
 ~~~
 
-**Lưu ý:** đây là quy ước `[L,R)`. Một số tài liệu dùng đoạn **đóng** `[L,R]`; khi đó công thức thường xuất hiện dưới dạng `R−i+1`. Không được trộn hai biến thể.
+**Note:** this uses the `[L,R)` convention. Some texts use a **closed** interval `[L,R]`; in that case the formula appears as `R−i+1`. Do not mix the two variants.
 
-Trong mã Java phía dưới, vòng lặp của Z làm việc trên mảng `int[]` (Unicode code point và sentinel) nhưng logic khớp hoàn toàn giống trên chuỗi ký tự.
+In the Java code below, the Z loop operates on an `int[]` array (Unicode code points and sentinel), but the matching logic is identical to character strings.
 
-## 4. Tại sao công thức trong Z-box đúng?
+## 4. Why Is the Z-Box Formula Correct?
 
-Giả sử i nằm trong `[L,R)`. Ta đã biết:
+Suppose `i` lies inside `[L,R)`. We already know:
 
 \[
-S[L+t]=S[t]\quad\text{với mọi }0\le t<R-L.
+S[L+t]=S[t]\quad\text{for all }0\le t<R-L.
 \]
 
-Đặt `k=i−L`. Với mỗi `t` sao cho `0≤t<R−i`, từ đẳng thức của box ta có:
+Let `k=i−L`. For every `t` with `0≤t<R−i`, from the box equality we obtain:
 
 \[
 S[i+t]=S[k+t].
 \]
 
-Vì `Z[k]` là độ dài tiền tố khớp với hậu tố ở k, trong phạm vi cả hai còn ở box, số ký tự đầu chắc chắn khớp là:
+Since `Z[k]` is the prefix-match length of the suffix at `k`, within the range where both remain inside the box, the number of leading characters guaranteed to match is:
 
 \[
 \min(Z[k],R-i).
 \]
 
-Nếu `Z[k]<R−i`, ta biết ngay ký tự sau đoạn này khác nhau **ở trong box**, nên Z[i] có thể dừng ở đó. Nếu `Z[k]≥R−i`, ta chỉ biết chắc khớp tới R−1, phải so thêm từ biên R. Vòng while mở rộng đúng phần chưa được chứng minh.
+If `Z[k]<R−i`, we immediately know the character right after this segment mismatches **inside the box**, so `Z[i]` can stop there. If `Z[k]≥R−i`, we only know the match holds up to `R−1`, and must compare further starting at boundary `R`. The `while` loop extends exactly the unproven portion.
 
-Vì thế việc dùng box **không tạo ra độ dài Z lớn giả**, và phần so thêm vẫn đi đến độ dài khớp lớn nhất có thể tại i.
+Thus using the box **never creates an artificially large Z value**, and extra comparisons still reach the largest possible match length at `i`.
 
-### Vì sao tổng thời gian là O(n)?
+### Why Is Total Time O(n)?
 
-Vòng for đi qua n−1 vị trí, mỗi lượt có O(1) phép khởi tạo bằng min. Trong vòng while, những lần so khớp **thành công để mở rộng ra ngoài box** sẽ đẩy biên phải `R` đi lên. Biên phải không giảm và không vượt n, nên tổng số lần mở rộng mới **O(n)**. Mỗi i có nhiều nhất một phép so thất bại kết thúc việc mở rộng. Do đó toàn bộ vòng while cũng có tổng O(n), thay vì O(n²).
+The `for` loop runs over `n−1` positions, each doing O(1) initialization via `min`. Inside the `while` loop, every **successful comparison extending beyond the box** pushes the right boundary `R` forward. Since `R` is non-decreasing and bounded by `n`, total successful extensions are at most `O(n)`. Each `i` incurs at most one failing comparison ending its extension. Hence the entire `while` loop runs in `O(n)` total time, rather than `O(n²)`.
 
-Độ phức tạp:
+Complexity:
 
 \[
-\boxed{\text{Z-function: }O(n)\text{ thời gian, }O(n)\text{ bộ nhớ cho mảng Z}.}
+\boxed{\text{Z-function: }O(n)\text{ time, }O(n)\text{ space for array Z}.}
 \]
 
-Ngoài mảng Z, thuật toán chỉ cần vài biến chỉ số O(1); nếu đầu vào được giữ sẵn dưới dạng mảng thì không cần mảng sao chép riêng để tính Z.
+Aside from array Z, the algorithm only needs O(1) index variables; if the input is already an array, no separate copy is needed to compute Z.
 
-## 5. Từ so khớp mẫu sang chuỗi ghép
+## 5. From Pattern Matching to Concatenated Strings
 
-Giả sử cần tìm **mọi vị trí bắt đầu** mà mẫu `P` (độ dài m) xuất hiện trong văn bản `T` (độ dài n). Ta tạo:
+Suppose we want **all starting positions** where pattern `P` (length `m`) occurs in text `T` (length `n`). Construct:
 
 \[
 \boxed{S=P+\# +T,}
 \]
 
-trong đó `#` là một ký hiệu phân cách được chọn **không xuất hiện trong P hoặc T** theo cách trình bày tiêu chuẩn.
+where `#` is a separator symbol chosen **not to appear in `P` or `T`** in the standard presentation.
 
-Chuỗi ghép dài `m+1+n`. Vị trí:
-- `[0,m)` là mẫu P;
-- `m` là ký hiệu ngăn cách;
-- `[m+1,m+1+n)` là văn bản T.
+The concatenated string has length `m+1+n`. Positions:
+- `[0,m)` is pattern `P`;
+- `m` is the separator symbol;
+- `[m+1,m+1+n)` is text `T`.
 
-Tại vị trí `i=m+1+j`, phần hậu tố của S bắt đầu ở **vị trí j của văn bản**. Tiền tố của S bắt đầu bằng P. Do đó:
+At index `i=m+1+j`, the suffix of `S` starts at **position `j` of the text**. The prefix of `S` begins with `P`. Therefore:
 
 \[
-\boxed{P\text{ khớp tại }T[j]\iff Z[m+1+j]\ge m.}
+\boxed{P\text{ matches at }T[j]\iff Z[m+1+j]\ge m.}
 \]
 
-Và khi tìm thấy một `i` trong phần văn bản có `Z[i]\ge m`, chuyển ngược về chỉ số văn bản:
+And when an `i` in the text region satisfies `Z[i]\ge m`, converting back to the text index gives:
 
 \[
 \boxed{j=i-(m+1).}
 \]
 
-Điều kiện khớp đúng khi đoạn văn bản từ j có ít nhất m ký tự trùng toàn bộ mẫu P.
+The match condition holds exactly when the text segment starting at `j` has at least `m` characters matching all of `P`.
 
-### Vì sao nên dùng dấu phân cách không nằm trong hai chuỗi?
+### Why Use a Separator Absent from Both Strings?
 
-Nếu `#` không có trong P/T, sau khi khớp hết m ký tự của P, tiền tố S sẽ gặp `#` trong khi phần tiếp theo của văn bản không có `#`. Nhờ đó với một vị trí i bắt đầu trong T, `Z[i]≤m`, công thức trên thường được viết `Z[i]=m`.
+If `#` does not occur in `P` or `T`, after matching all `m` characters of `P`, the prefix of `S` hits `#` while the continuing part of the text contains no `#`. Thus for any `i` starting inside `T`, `Z[i]≤m`, so the condition is often written `Z[i]=m`.
 
-Nếu ký hiệu phân cách tình cờ cũng có trong dữ liệu, Z có thể dài **vượt qua biên mẫu** và dễ gây hiểu lầm khi phân tích giá trị; tuy vậy điều kiện **Z[i]≥m ở các vị trí thuộc phần T** vẫn kiểm tra đủ m ký tự đầu của mẫu. Để giữ bất biến sạch, cách cài đặt thông dụng chọn ký hiệu **không có trong cả hai chuỗi**.
+If the separator happens to appear in the data, Z can extend **past the pattern boundary**, which can mislead value inspection; nevertheless, **`Z[i]≥m` at positions inside `T`** still checks all `m` characters of the pattern. To keep invariants clean, typical implementations choose a symbol **absent from both strings**.
 
-Nếu không tìm được một ký tự có thể bảo đảm vắng mặt, **không nên mặc định rằng '#' là an toàn**. Chương trình Java dùng một sentinel **số nguyên −1** đặt giữa hai mảng Unicode code point; code point của chuỗi Java không âm, nên −1 chắc chắn phân biệt được với mọi phần tử thực, kể cả dấu #, emoji và chữ tiếng Việt.
+If no character can be guaranteed absent, **do not assume `'#'` is safe**. The Java program places an **integer sentinel `-1`** between two Unicode code-point arrays; Java string code points are non-negative, so `-1` is guaranteed distinct from every real element, including `#`, emoji, and Vietnamese letters.
 
-### Mẫu dài hơn văn bản
+### Pattern Longer Than Text
 
-Nếu `m>n` thì không thể có khớp đầy đủ; trả danh sách rỗng. Nếu `m≤n`, chỉ những j thỏa `0≤j≤n−m` mới có thể khớp; ta có thể xét mọi j trong phần T và kiểm tra `Z[m+1+j]≥m` vì j quá gần cuối sẽ tự có Z nhỏ hơn m.
+If `m>n`, no full match is possible; return an empty list. If `m≤n`, only `j` with `0≤j≤n−m` can match; checking `Z[m+1+j]≥m` over all `j` in `T` is still safe because values of `j` too close to the end automatically have Z smaller than `m`.
 
-### Các lần xuất hiện chồng lấn
+### Overlapping Occurrences
 
-Không được nhảy j thêm m sau khi tìm thấy một lần khớp. Ví dụ:
+Do not advance `j` by `m` after finding a match. For example:
 - `P="aa"`,
 - `T="aaaa"`.
 
-Có **ba** vị trí khớp **0,1,2**, chứ không phải hai. Thuật toán Z duyệt từng vị trí trong phần T nên giữ được các lần khớp chồng lấn.
+There are **three** matching positions **0,1,2**, not two. The Z algorithm checks every position in `T` and therefore preserves overlapping occurrences.
 
-## 6. Ví dụ tính tay: P="aba", T="ababaaba"
+## 6. Hand-Worked Example: P="aba", T="ababaaba"
 
-Mẫu dài m=3; văn bản dài n=8. Ghép với `#` (không nằm trong hai chuỗi):
+Pattern length `m=3`; text length `n=8`. Concatenate with `#` (absent from both strings):
 
 ~~~text
 S = "aba#ababaaba"
@@ -224,97 +224,97 @@ S[i]:   a b a # a b a b a a  b  a
 Z[i]:   0 0 1 0 3 0 3 0 1 3  0  1
 ~~~
 
-Mẫu `P="aba"` ở vị trí 0..2 của S. Dấu phân cách ở vị trí 3. Văn bản T bắt đầu tại vị trí 4 của S. Ta chỉ kiểm tra các i từ 4 tới 11.
+Pattern `P="aba"` occupies indices `0..2` of `S`. The separator is at index `3`. Text `T` begins at index `4` of `S`. We only inspect `i` from `4` to `11`.
 
-| i trong S | j=i−4 trong T | Z[i] | Có khớp P dài 3? |
+| `i` in `S` | `j=i−4` in `T` | `Z[i]` | Matches `P` of length 3? |
 | ---: | ---: | ---: | --- |
-| 4 | 0 | 3 | Có |
-| 5 | 1 | 0 | Không |
-| 6 | 2 | 3 | Có |
-| 7 | 3 | 0 | Không |
-| 8 | 4 | 1 | Không |
-| 9 | 5 | 3 | Có |
-| 10 | 6 | 0 | Không |
-| 11 | 7 | 1 | Không |
+| 4 | 0 | 3 | Yes |
+| 5 | 1 | 0 | No |
+| 6 | 2 | 3 | Yes |
+| 7 | 3 | 0 | No |
+| 8 | 4 | 1 | No |
+| 9 | 5 | 3 | Yes |
+| 10 | 6 | 0 | No |
+| 11 | 7 | 1 | No |
 
-Kết luận:
-
-\[
-\boxed{\text{Vị trí khớp trong T}=[0,2,5].}
-\]
-
-Tại j=0, T[0..2] là `"aba"`. Tại j=2, T[2..4] cũng là `"aba"`, chồng lấn với lần đầu. Tại j=5, T[5..7] là `"aba"`.
-
-**Lỗi chỉ số rất dễ gặp:** nếu lấy ngay i=4,6,9 làm vị trí trả về sẽ **sai**: đây là vị trí trong **chuỗi ghép**. Phải trừ đúng `m+1=4`, không phải trừ m, cũng không phải trả chỉ số bắt đầu từ 1 nếu đề yêu cầu 0-based.
-
-### Ví dụ khác: P="ana", T="bananana"
-
-Các lần xuất hiện tại **[1,3,5]**; chúng chồng lấn. Ví dụ này hữu ích để kiểm tra thuật toán thực sự trả **tất cả** vị trí, không chỉ vị trí đầu tiên.
-
-## 7. Độ phức tạp của toàn phép so khớp
-
-Với mẫu dài m và văn bản dài n:
-1. Chuyển/ghép mẫu, dấu phân cách và văn bản: O(m+n).
-2. Tính Z trên chuỗi ghép độ dài m+1+n: O(m+n).
-3. Duyệt từng vị trí văn bản, lấy các j có Z đủ m: O(n).
-
-Tổng:
+Conclusion:
 
 \[
-\boxed{O(m+n)\text{ thời gian, }O(m+n)\text{ bộ nhớ}.}
+\boxed{\text{Match positions in T}=[0,2,5].}
 \]
 
-Danh sách kết quả cần thêm O(k) phần tử với k là số lần khớp; `k≤n−m+1` nếu m>0. Vì Z vốn giữ m+1+n số nguyên nên bộ nhớ toàn lời giải là O(m+n), chưa tính chi phí đối tượng của danh sách boxing trong Java.
+At `j=0`, `T[0..2]` is `"aba"`. At `j=2`, `T[2..4]` is also `"aba"`, overlapping the first match. At `j=5`, `T[5..7]` is `"aba"`.
 
-**Không nhầm với so khớp ngây thơ** O(mn) trong trường hợp xấu khi thử m ký tự tại từng vị trí. Z đạt tuyến tính cho **một mẫu**, tương tự KMP ở độ phức tạp tổng thể.
+**A very common indexing bug:** returning `i=4,6,9` directly is **wrong**: those are indices in the **concatenated string**. You must subtract `m+1=4`, not `m`, and do not return 1-based indices if 0-based indices are required.
 
-Nếu cần kiểm tra nhiều mẫu độc lập trên cùng T, cách trực tiếp chạy riêng mỗi mẫu sẽ tốn tổng độ dài các chuỗi ghép và các lượt quét văn bản; muốn xử lý hàng nghìn mẫu đồng thời cần cân nhắc Aho–Corasick, suffix array/automaton hoặc cấu trúc chuyên biệt thay vì tự gọi Z vô hạn lần.
+### Another Example: P="ana", T="bananana"
 
-## 8. Unicode, chỉ số code point và UTF-16 trong Java
+Occurrences are at **[1,3,5]**; they overlap. This example is useful for checking that an algorithm truly returns **all** positions, not just the first.
 
-Java `String` dùng chỉ số dựa trên **UTF-16 code unit**, còn người dùng thường nghĩ theo Unicode **code point**. Ký tự ngoài BMP, ví dụ emoji `"🍎"`, chiếm **hai char** UTF-16 nhưng một Unicode code point.
+## 7. Complexity of the Full Matching Procedure
 
-Bài chọn rõ ngữ nghĩa:
-- Hàm `findCodePointPositions` trả vị trí **0-based theo code point**.
-- Hàm `toUtf16Offsets` đổi mỗi vị trí ấy sang offset **0-based theo Java String/UTF-16**.
-- Dữ liệu so sánh được lấy bằng `String.codePoints().toArray()`; một mảng int biểu diễn các điểm mã Unicode theo thứ tự.
+Given pattern length `m` and text length `n`:
+1. Convert/concatenate pattern, separator, and text: O(m+n).
+2. Compute Z on the concatenated string of length `m+1+n`: O(m+n).
+3. Scan each text position, collecting `j` with `Z` at least `m`: O(n).
 
-Ví dụ:
+Total:
+
+\[
+\boxed{O(m+n)\text{ time, }O(m+n)\text{ space}.}
+\]
+
+The output list takes an additional O(k) elements where `k` is the match count; `k≤n−m+1` when `m>0`. Because Z holds `m+1+n` integers, total space for the entire solution is O(m+n), aside from Java boxed-list object overhead.
+
+**Do not confuse this with naive matching's** O(mn) worst case when checking `m` characters at every position. Z achieves linear time for a **single pattern**, matching KMP in overall complexity.
+
+If many independent patterns must be tested against the same `T`, running Z separately per pattern costs the sum of concatenated lengths and repeated text scans; to handle thousands of patterns simultaneously, consider Aho–Corasick, a suffix array/automaton, or a specialized multi-pattern structure instead of invoking Z endlessly.
+
+## 8. Unicode, Code-Point Indices, and UTF-16 in Java
+
+Java `String` uses **UTF-16 code unit** indices, while users typically think in Unicode **code points**. A non-BMP character such as emoji `"🍎"` takes **two UTF-16 chars** yet one Unicode code point.
+
+This lesson chooses clear semantics:
+- `findCodePointPositions` returns **0-based code-point** positions.
+- `toUtf16Offsets` converts each position to a **0-based Java String/UTF-16** offset.
+- Comparison data is extracted via `String.codePoints().toArray()`; an `int` array representing Unicode code points in sequence.
+
+Example:
 
 ~~~text
 P = "🍎a"
 T = "🍎a🍎a"
 
-Code point của T: [🍎, a, 🍎, a]
-Vị trí khớp theo code point: [0, 2]
-Vị trí khớp theo UTF-16 char:  [0, 3]
+Code points of T: [🍎, a, 🍎, a]
+Match positions by code point: [0, 2]
+Match positions by UTF-16 char: [0, 3]
 ~~~
 
-Chỉ số 2 theo code point tương ứng offset 3 trong String vì emoji đầu chiếm 2 đơn vị UTF-16. Không được nhầm hai hệ chỉ số nếu lấy kết quả dùng trực tiếp với `substring` hoặc API Java dựa trên char offset.
+Code-point index 2 corresponds to offset 3 in the `String` because the first emoji takes 2 UTF-16 units. Never confuse the two index systems when passing results to `substring` or char-offset Java APIs.
 
-**Giới hạn ngữ nghĩa:** Unicode code point không đồng nhất với “ký tự hiển thị” (*grapheme cluster*). Các chuỗi có chữ có dấu dựng sẵn và chữ cơ sở kết hợp dấu có thể có chuỗi code point khác dù nhìn giống nhau. Bài tìm **đúng dãy code point**, không tự chuẩn hóa, không tự bỏ dấu, không tự so không phân biệt hoa–thường. Nếu đề yêu cầu chuẩn hóa như NFC hoặc case folding, phải xử lý **cả P và T nhất quán** và xác định vị trí trả về thuộc văn bản gốc hay đã chuẩn hóa.
+**Semantic limitation:** a Unicode code point is not identical to a “visible character” (*grapheme cluster*). A precomposed accented letter and a base letter plus combining mark have different code-point sequences even though they look alike. This lesson finds **exact code-point sequences** without automatic normalization, accent stripping, or case-insensitive folding. If a problem requires normalization such as NFC or case folding, apply it **consistently to both `P` and `T`** and specify whether returned positions belong to the original or normalized text.
 
-### Vì sao dùng dấu phân cách số nguyên −1?
+### Why Use Integer Sentinel −1?
 
-Mảng code point chứa các số nguyên không âm. Đặt sentinel `-1` giữa mẫu và văn bản tạo:
+A code-point array contains non-negative integers. Placing sentinel `-1` between pattern and text yields:
 
 ~~~text
-[int code points của P] [-1] [int code points của T]
+[int code points of P] [-1] [int code points of T]
 ~~~
 
-Sentinel không thể trùng một code point thực nào. Như vậy không cần quét tìm một dấu phân cách hiếm, không phụ thuộc việc mẫu/văn bản có dấu `#`, `$` hay emoji.
+The sentinel cannot collide with any real code point. Thus there is no need to scan for a rare delimiter, and it never depends on whether the pattern/text contains `#`, `$`, or emoji.
 
-Đây vẫn là **cùng thuật toán Z trên chuỗi ghép**, chỉ thay chuỗi kết hợp bằng một dãy số nguyên để bảo đảm phân cách chính xác.
+This is still the **exact same Z algorithm on a concatenated string**, merely representing the combined string as an integer sequence to guarantee clean separation.
 
-## 9. Chương trình Java 17 độc lập
+## 9. Standalone Java 17 Program
 
-Mã gồm:
-- `zValues(int[])` tính Z tuyến tính với box `[left,right)`, `Z[0]=0`.
-- `findCodePointPositions(pattern,text)` xây dãy `P + [-1] + T` và thu các j có `Z[m+1+j]≥m`.
-- `toUtf16Offsets` đổi vị trí code point sang offset UTF-16 trong Java String.
-- `naiveMatches` là thuật toán tham chiếu O(mn), **độc lập với Z**, để so kiểm.
-- `verifyZArrays` so hàm Z tuyến tính với cách so trực tiếp trên **3.280 chuỗi ngắn**.
-- `verifyMatching` so Z-matching với naive trên **32.125 cặp mẫu–văn bản**, bao gồm Unicode, mẫu/văn bản rỗng và ký tự giống dấu phân cách thông dụng.
+The code includes:
+- `zValues(int[])` computing Z in linear time with half-open box `[left,right)`, `Z[0]=0`.
+- `findCodePointPositions(pattern,text)` constructing `P + [-1] + T` and collecting `j` where `Z[m+1+j]≥m`.
+- `toUtf16Offsets` converting code-point positions to UTF-16 offsets in a Java `String`.
+- `naiveMatches`, an O(mn) reference **independent of Z**, for verification.
+- `verifyZArrays` comparing linear Z against direct comparison over **3,280 short strings**.
+- `verifyMatching` comparing Z-matching against naive over **32,125 pattern–text pairs**, including Unicode, empty pattern/text, and characters resembling common delimiters.
 
 ~~~java
 import java.util.ArrayList;
@@ -323,7 +323,7 @@ import java.util.List;
 import java.util.Objects;
 
 public class ZFunctionMatchingDemo {
-    // Quy uoc: Z[0]=0; box [left,right) nua mo.
+    // Convention: Z[0]=0; half-open box [left,right).
     static int[] zValues(int[] a) {
         Objects.requireNonNull(a, "sequence");
         int n = a.length;
@@ -346,7 +346,7 @@ public class ZFunctionMatchingDemo {
         return z;
     }
 
-    // Ket qua: offset 0-based theo UNICODE CODE POINT.
+    // Result: 0-based UNICODE CODE POINT offsets.
     static List<Integer> findCodePointPositions(
             String pattern, String text) {
         Objects.requireNonNull(pattern, "pattern");
@@ -356,7 +356,7 @@ public class ZFunctionMatchingDemo {
         int m = p.length, n = t.length;
         List<Integer> matches = new ArrayList<>();
 
-        // Quy uoc: mau rong khop o n+1 ranh gioi.
+        // Convention: empty pattern matches at n+1 boundaries.
         if (m == 0) {
             for (int j = 0; j <= n; j++) {
                 matches.add(j);
@@ -365,7 +365,7 @@ public class ZFunctionMatchingDemo {
         }
         if (m > n) return matches;
 
-        // -1 khong the trung mot Java Unicode code point.
+        // -1 cannot match any Java Unicode code point.
         int[] joined = new int[m + 1 + n];
         System.arraycopy(p, 0, joined, 0, m);
         joined[m] = -1;
@@ -381,7 +381,7 @@ public class ZFunctionMatchingDemo {
         return matches;
     }
 
-    // Doi code point offset sang Java String UTF-16 offset.
+    // Convert code-point offsets to Java String UTF-16 offsets.
     static List<Integer> toUtf16Offsets(
             String text, List<Integer> codePointPositions) {
         Objects.requireNonNull(text, "text");
@@ -405,7 +405,7 @@ public class ZFunctionMatchingDemo {
         return result;
     }
 
-    // Oracle so khop NGAY THO, khong dung Z.
+    // NAIVE matching oracle, without Z.
     static List<Integer> naiveMatches(
             String pattern, String text) {
         int[] p = pattern.codePoints().toArray();
@@ -427,7 +427,7 @@ public class ZFunctionMatchingDemo {
         return answer;
     }
 
-    // Oracle Z[i] O(n^2) bang so sanh truc tiep.
+    // O(n^2) Z[i] oracle using direct comparison.
     static int[] slowZ(int[] a) {
         int[] z = new int[a.length];
         for (int i = 1; i < a.length; i++) {
@@ -471,7 +471,7 @@ public class ZFunctionMatchingDemo {
                     + " oracle=" + oracle);
         }
 
-        // Kiem tra offset UTF-16 danh cho String API.
+        // Verify UTF-16 offsets for Java String API.
         List<Integer> charOffsets = toUtf16Offsets(t, actual);
         for (int offset : charOffsets) {
             if (!t.startsWith(p, offset)) {
@@ -498,7 +498,7 @@ public class ZFunctionMatchingDemo {
 
     static int randomState = 3692026;
 
-    // Bo sinh so 32-bit xac dinh, dung gia tri unsigned.
+    // Deterministic 32-bit PRNG using unsigned value.
     static int randomInt(int bound) {
         randomState = randomState * 1664525
                 + 1013904223;
@@ -600,14 +600,14 @@ public class ZFunctionMatchingDemo {
 }
 ~~~
 
-Lưu mã vào **ZFunctionMatchingDemo.java**, chạy bằng JDK 17 trở lên:
+Save into **ZFunctionMatchingDemo.java**, and run with JDK 17 or later:
 
 ~~~bash
 javac ZFunctionMatchingDemo.java
 java ZFunctionMatchingDemo
 ~~~
 
-**Đầu ra dự kiến, với danh sách vị trí 0-based:**
+**Expected output, with 0-based position lists:**
 
 ~~~text
 Z(aabcaabxaaaz)=[0, 1, 0, 0, 3, 1, 0, 0, 2, 2, 1, 0]
@@ -628,160 +628,160 @@ verifiedZStrings=3280
 verifiedPatternTextPairs=32125
 ~~~
 
-### Cách đọc chương trình
+### Reading the Program
 
-Hàm `zValues` dùng cửa sổ **[left,right)**. Với mỗi i:
-- Nếu `i<right`, dùng `min(right-i,z[i-left])` để tận dụng phần chắc chắn đã khớp.
-- Vòng `while` chỉ so thêm khi cần.
-- Nếu `i+z[i]>right`, đặt box mới từ i đến `i+z[i]`.
+`zValues` uses the **[left,right)** window. For each `i`:
+- If `i<right`, use `min(right-i,z[i-left])` to reuse the guaranteed matching portion.
+- The `while` loop performs extra comparisons only when needed.
+- If `i+z[i]>right`, set the new box from `i` to `i+z[i]`.
 
-Hàm `findCodePointPositions` chuyển P và T sang `int[]` Unicode code point, chèn sentinel `-1`, rồi xét **chỉ phần văn bản**: với j trong T, kiểm tra `z[m+1+j]≥m`. Hàm trả **j**, không trả `m+1+j`.
+`findCodePointPositions` converts `P` and `T` into `int[]` Unicode code points, inserts sentinel `-1`, and inspects **only the text region**: for `j` in `T`, check `z[m+1+j]≥m`. It returns **`j`**, not `m+1+j`.
 
-**Mẫu rỗng** được xử lý riêng: với T có n code point, mẫu rỗng xuất hiện tại **n+1 ranh giới** `[0,1,...,n]`. Đây là quy ước được chọn rõ cho chương trình; một số bài thi quy định khác, vì vậy cần tuân thủ đề. Với cả P và T rỗng, kết quả là `[0]`. Với P không rỗng, T rỗng, kết quả `[]`.
+**Empty patterns** are handled separately: for `T` with `n` code points, an empty pattern matches at **`n+1` boundaries** `[0,1,...,n]`. This is an explicit convention chosen for the program; some exams specify differently, so follow the problem statement. When both `P` and `T` are empty, the result is `[0]`. When `P` is non-empty and `T` is empty, the result is `[]`.
 
-**Không dùng String.length() làm số code point.** Ví dụ T có emoji, Java String.length() đếm UTF-16 char code units. Chương trình trả vị trí theo code point trước rồi đổi sang offset Java khi cần.
+**Do not use `String.length()` as the code-point count.** When `T` contains emoji, Java `String.length()` counts UTF-16 char code units. The program returns code-point positions first and converts to Java offsets when needed.
 
-### Một chú ý về dữ liệu lớn
+### A Note on Large Data
 
-Mảng `int[] joined` cần `m+1+n` phần tử và mảng Z có kích thước tương đương. Trong bài thực tế, cần bảo đảm tổng độ dài đủ nhỏ để cấp phát và không tràn phép cộng độ dài kiểu `int`. Hàm minh họa giả định đầu vào có thể chứa trong mảng Java, không xử lý chuỗi dài vượt giới hạn mảng.
+The `int[] joined` array requires `m+1+n` elements and the `Z` array has the same size. In practice, ensure the combined length fits in memory and does not overflow `int` length addition. The demo function assumes inputs fit in Java arrays and does not handle strings exceeding array limits.
 
-Bộ kiểm thử được tách khỏi thuật toán: `verifyZArrays` và `verifyMatching` chỉ chạy khi gọi trong `main` để học/kiểm chứng, không phải những bước cần thiết mỗi khi tìm một mẫu trong chương trình sản phẩm.
+The test suite is separate from the algorithm: `verifyZArrays` and `verifyMatching` only run when invoked in `main` for learning/verification, not during normal pattern lookup in production code.
 
-## 10. Kiểm thử độc lập thay vì chỉ nhìn ví dụ
+## 10. Independent Testing Instead of Relying Only on Examples
 
-Để kiểm tra **bản chất của Z**, `verifyZArrays` tạo mọi chuỗi trên bảng chữ cái `{a,b,c}` có độ dài 0..7. Số chuỗi:
+To test the **core Z-function**, `verifyZArrays` generates every string over alphabet `{a,b,c}` of lengths `0..7`. Total strings:
 
 \[
 1+3+3^2+...+3^7=\boxed{3280}.
 \]
 
-Với từng chuỗi, so toàn bộ mảng Z tuyến tính với mảng Z tính bằng **so sánh ký tự trực tiếp** O(n²). Phép đối chiếu này bắt được lỗi khởi tạo `Z[i]`, lỗi biên box và lỗi cập nhật `right`.
+For each string, the linear Z array is compared with an O(n²) Z array computed by **direct character comparison**. This catches `Z[i]` initialization bugs, box boundary errors, and `right` update errors.
 
-Để kiểm tra **so khớp bằng chuỗi ghép**, `verifyMatching` dùng oracle khác: với từng vị trí bắt đầu j của T, so trực tiếp từng code point của P và T để xây danh sách khớp.
+To test **matching via concatenation**, `verifyMatching` uses another oracle: at every start position `j` of `T`, directly compare every code point of `P` and `T` to build the match list.
 
-| Nhóm | Số mẫu P | Số văn bản T | Số phép đối chiếu |
+| Group | Patterns `P` | Texts `T` | Pairs Checked |
 | --- | ---: | ---: | ---: |
-| Chữ cái {a,b}, P dài 0..5, T dài 0..7 | 63 | 255 | 16.065 |
-| Chữ cái {a,b,c}, P dài 0..3, T dài 0..5 | 40 | 364 | 14.560 |
-| Cặp Unicode sinh xác định, bao gồm # và emoji | — | — | 1.500 |
-| **Tổng** | | | **32.125** |
+| Alphabet `{a,b}`, `P` len 0..5, `T` len 0..7 | 63 | 255 | 16,065 |
+| Alphabet `{a,b,c}`, `P` len 0..3, `T` len 0..5 | 40 | 364 | 14,560 |
+| Deterministically generated Unicode pairs, incl. `#` and emoji | — | — | 1,500 |
+| **Total** | | | **32,125** |
 
-Nhóm Unicode bổ sung gồm ký tự ASCII, dấu #, các chữ có dấu như `é, ắ`, emoji và ký tự ngoài BMP. Trên tất cả các cặp, danh sách kết quả của Z phải **bằng đúng** danh sách của oracle, bao gồm thứ tự và số lần khớp chồng lấn. Mỗi vị trí code point được chuyển sang UTF-16 offset, kiểm tra `text.startsWith(pattern, offset)`.
+The additional Unicode group includes ASCII characters, `#`, accented letters like `é, ắ`, emoji, and non-BMP characters. Across all pairs, Z's output list must **exactly equal** the oracle's list, including order and overlapping match count. Every code-point position is converted to a UTF-16 offset and checked with `text.startsWith(pattern, offset)`.
 
-Các tập kiểm thử bao gồm **P rỗng, T rỗng, P dài hơn T, mẫu trùng lặp, chuỗi cùng ký tự, Unicode nhiều đơn vị UTF-16 và ký hiệu giống dấu phân cách**. Đây là kiểm thử hữu hạn; tính đúng tổng quát vẫn dựa vào chứng minh Z-box và điều kiện `Z[m+1+j]≥m`.
+Test sets cover **empty `P`, empty `T`, `P` longer than `T`, overlapping patterns, single-character repeats, multi-unit UTF-16 Unicode, and delimiter-like symbols**. Exhaustive finite testing is not a substitute for general correctness, which rests on the Z-box proof and the `Z[m+1+j]≥m` condition.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách đúng |
+| Mistake | Why It Is Wrong | Correct Approach |
 | --- | --- | --- |
-| Nhầm Z[i] với prefix-function pi[i] | Z so tiền tố với hậu tố bắt đầu ở i; pi đo border của tiền tố kết thúc ở i | Xác định đúng định nghĩa của mảng |
-| Dùng Z[0]=n ở nơi yêu cầu 0 | Quy ước khác, dễ sai khi in/test | Chốt trước Z[0]=0 hoặc n |
-| Nhầm [L,R) thành [L,R] | Sai độ dài R−i và lệch một biên | Dùng nhất quán nửa mở |
-| Gán `Z[i]=Z[i-L]` mà quên min | Có thể vượt biên box đã chứng minh | Dùng `min(R-i,Z[i-L])` |
-| Không so thêm khi i gần R | Bỏ mất khớp vượt box | Dùng vòng while mở rộng |
-| Không cập nhật R khi mở rộng xa hơn | Mất lợi ích tuyến tính | Khi `i+Z[i]>R`, cập nhật L,R |
-| Dùng dấu phân cách không phân biệt dữ liệu nhưng tưởng Z≤m | Có thể kéo Z qua biên mẫu | Chọn sentinel độc nhất như −1 |
-| Kiểm tra Z trong vùng P | Đếm cả tiền tố bên trong mẫu là kết quả T | Chỉ xét i≥m+1 |
-| Trả i thay vì i−m−1 | Kết quả lệch theo vị trí chuỗi ghép | Đổi về chỉ số văn bản j |
-| Dùng `Z[i]>m` | Bỏ những khớp dài đúng m | Dùng `Z[i]≥m` |
-| Dừng sau khớp đầu | Bỏ kết quả khác và chồng lấn | Duyệt mọi j hợp lệ |
-| Dùng `String.length()` làm số code point | Emoji chiếm hai char | Chọn và công bố hệ chỉ số |
-| Không định nghĩa mẫu rỗng | Kết quả khác nhau theo quy ước | Bài này trả mọi ranh giới |
-| So khớp không phân biệt hoa thường dù code dùng so đúng | Hai ngữ nghĩa khác nhau | Chuẩn hóa trước nếu đề yêu cầu |
-| Xem thời gian O(1) mỗi i vì Z[i] có thể dài | Bỏ qua tổng while | Dùng lập luận biên R tăng O(n) |
-| Chia/dịch kết quả thành 1-based tùy tiện | Sai hợp đồng đầu ra | Bài trả 0-based; chỉ cộng 1 nếu đề yêu cầu |
+| Confusing `Z[i]` with prefix function `pi[i]` | Z compares prefix with suffix starting at `i`; `pi` measures border of prefix ending at `i` | Keep each array's definition straight |
+| Using `Z[0]=n` where `0` is expected | Different convention, easy mismatch when printing/testing | Decide `Z[0]=0` or `n` upfront |
+| Confusing `[L,R)` with `[L,R]` | Wrong `R−i` length and off-by-one boundary | Use half-open consistently |
+| Assigning `Z[i]=Z[i-L]` without `min` | Can exceed the proven box boundary | Use `min(R-i,Z[i-L])` |
+| Not extending when `i` is near `R` | Misses matches extending past the box | Run the extending `while` loop |
+| Not updating `R` when extending farther | Loses linear-time guarantee | Update `L,R` whenever `i+Z[i]>R` |
+| Using a delimiter present in data while assuming `Z≤m` | Z can cross past the pattern boundary | Choose a unique sentinel like `-1` |
+| Checking Z inside the `P` region | Counts internal pattern prefixes as results in `T` | Inspect only `i≥m+1` |
+| Returning `i` instead of `i−m−1` | Offsets shifted by concatenated prefix | Convert back to text index `j` |
+| Checking `Z[i]>m` | Misses matches of exact length `m` | Check `Z[i]≥m` |
+| Stopping after the first match | Misses other and overlapping matches | Check all valid `j` |
+| Using `String.length()` as code-point count | Emoji occupy two `char`s | Choose and document the index system |
+| Leaving empty pattern undefined | Behavior varies by convention | This lesson returns all boundaries |
+| Doing case-insensitive matching while code does exact matching | Two different semantics | Normalize upfront if required |
+| Thinking each `i` takes O(1) individually because `Z[i]` can be long | Ignores total `while` cost | Use the O(n) right-boundary `R` argument |
+| Arbitrarily shifting results to 1-based | Violates output contract | Lesson returns 0-based; add 1 only if required |
 
-### So sánh nhanh với KMP và tiền tố–hậu tố
+### Quick Comparison with KMP and Prefix–Suffix
 
-**KMP** sử dụng *prefix function* hoặc bảng thất bại để không so lại những phần đã biết; có thể xử lý luồng văn bản theo ký tự và không cần lưu trọn `P + dấu + T` như bản Z xây mảng.
+**KMP** uses a *prefix function* or failure table to avoid re-comparing known segments; it can process a text stream character by character without storing `P + sep + T` as array-based Z does.
 
-**Z** đo độ dài tiền tố trùng trực tiếp tại **mọi vị trí**, thích hợp để giải thích tiền tố khớp, tìm các lần xuất hiện, phát hiện chu kỳ hoặc bài toán trên chuỗi ghép. Hai kỹ thuật đều có thể giải một bài tìm mẫu với thời gian O(m+n), nhưng **định nghĩa mảng và cách cập nhật khác nhau**.
+**Z** directly measures prefix match length at **every position**, well suited for explaining prefix matches, finding occurrences, detecting periods, or concatenated-string problems. Both techniques solve single-pattern search in O(m+n) time, yet **their array definitions and update mechanics differ**.
 
-Nếu bài cần tất cả mẫu xuất hiện đồng thời trong văn bản, dùng riêng KMP/Z cho mỗi mẫu có thể không tối ưu tổng thể; nên xem xét Aho–Corasick hoặc những cấu trúc cho đa mẫu.
+If a problem needs all occurrences of many patterns simultaneously in a text, running KMP/Z separately per pattern may not be optimal overall; consider Aho–Corasick or multi-pattern structures.
 
-## 12. Bài tập tự luyện có đáp án
+## 12. Self-Practice Exercises with Answers
 
-**Bài 1 — định nghĩa.** Với `S="aaaa"` và quy ước Z[0]=0, mảng Z là gì?
+**Exercise 1 — Definition.** For `S="aaaa"` and convention `Z[0]=0`, what is the Z array?
 
-*Đáp án:* `[0,3,2,1]`. Từ i=1 còn ba ký tự a khớp, từ i=2 còn hai, từ i=3 còn một.
+*Answer:* `[0,3,2,1]`. From `i=1` three `a` characters match, from `i=2` two, from `i=3` one.
 
-**Bài 2 — Z tại một vị trí.** Với `S="ababa"`, Z[2] bằng mấy?
+**Exercise 2 — Z at a position.** For `S="ababa"`, what is `Z[2]`?
 
-*Đáp án:* 3, vì đoạn bắt đầu vị trí 2 là `"aba"` trùng ba ký tự đầu của S.
+*Answer:* 3, because the segment starting at position 2 is `"aba"`, matching the first three characters of `S`.
 
-**Bài 3 — cửa sổ.** Nếu `[L,R)=[3,9)` và `i=6`, phần chắc chắn nằm trong box còn bao nhiêu ký tự?
+**Exercise 3 — Window.** If `[L,R)=[3,9)` and `i=6`, how many characters are guaranteed inside the box?
 
-*Đáp án:* `R−i=3`. Ta khởi tạo `Z[6]=min(3,Z[6−3])=min(3,Z[3])` rồi thử mở rộng.
+*Answer:* `R−i=3`. Initialize `Z[6]=min(3,Z[6−3])=min(3,Z[3])` and then try extending.
 
-**Bài 4 — đoạn nửa mở.** Tại sao công thức dùng `R−i` chứ không dùng `R−i+1`?
+**Exercise 4 — Half-open interval.** Why does the formula use `R−i` rather than `R−i+1`?
 
-*Đáp án:* Vì R là vị trí **ngay sau** ký tự cuối của box; số phần tử từ i tới R−1 bằng R−i.
+*Answer:* Because `R` is the index **immediately after** the last character of the box; the number of elements from `i` to `R−1` is `R−i`.
 
-**Bài 5 — chuỗi ghép.** Với P dài 4, phần T bắt đầu ở vị trí nào của `P + # + T`?
+**Exercise 5 — Concatenated string.** If `P` has length 4, at what index of `P + # + T` does `T` begin?
 
-*Đáp án:* 5 (=m+1).
+*Answer:* 5 (`=m+1`).
 
-**Bài 6 — đổi chỉ số.** P dài 4, thấy Z[12]≥4 tại một vị trí của phần văn bản. Vị trí trong T là gì?
+**Exercise 6 — Index conversion.** `P` has length 4, and `Z[12]≥4` at a position in the text portion. What is the position in `T`?
 
-*Đáp án:* `12−(4+1)=7`.
+*Answer:* `12−(4+1)=7`.
 
-**Bài 7 — nhiều khớp.** Với P="aba", T="ababaaba", các vị trí khớp?
+**Exercise 7 — Multiple matches.** For `P="aba"`, `T="ababaaba"`, what are the matching positions?
 
-*Đáp án:* `[0,2,5]`, gồm một lần khớp chồng lấn.
+*Answer:* `[0,2,5]`, including one overlapping match.
 
-**Bài 8 — khớp chồng lấn.** Với P="aa", T="aaaa", có mấy lần xuất hiện và ở đâu?
+**Exercise 8 — Overlapping matches.** For `P="aa"`, `T="aaaa"`, how many occurrences and where?
 
-*Đáp án:* Ba lần: `[0,1,2]`.
+*Answer:* Three times: `[0,1,2]`.
 
-**Bài 9 — dài hơn.** P="abcdef", T="abc" cho gì?
+**Exercise 9 — Longer pattern.** What do `P="abcdef"`, `T="abc"` return?
 
-*Đáp án:* Danh sách rỗng vì mẫu dài hơn văn bản.
+*Answer:* An empty list because the pattern is longer than the text.
 
-**Bài 10 — mẫu rỗng.** P="" và T="abc" trả gì theo quy ước bài?
+**Exercise 10 — Empty pattern.** What do `P=""` and `T="abc"` return under this lesson's convention?
 
-*Đáp án:* `[0,1,2,3]`, bốn ranh giới của ba code point.
+*Answer:* `[0,1,2,3]`, the four boundaries of three code points.
 
-**Bài 11 — cả hai rỗng.** P="" và T="" trả gì?
+**Exercise 11 — Both empty.** What do `P=""` and `T=""` return?
 
-*Đáp án:* `[0]`, vị trí ranh giới duy nhất.
+*Answer:* `[0]`, the single boundary position.
 
-**Bài 12 — Unicode.** P="🍎a", T="🍎a🍎a", offset theo code point và UTF-16 là gì?
+**Exercise 12 — Unicode.** `P="🍎a"`, `T="🍎a🍎a"`, what are the offsets in code points and UTF-16?
 
-*Đáp án:* Code point `[0,2]`, UTF-16 `[0,3]`.
+*Answer:* Code points `[0,2]`, UTF-16 `[0,3]`.
 
-**Bài 13 — dấu phân cách.** Vì sao mảng int code points với sentinel −1 mạnh hơn dùng ký tự '#' cố định?
+**Exercise 13 — Separator.** Why is an `int` code-point array with sentinel `-1` stronger than using a fixed `'#'` character?
 
-*Đáp án:* −1 không thể bằng bất cứ code point thực nào; '#' có thể xuất hiện trong dữ liệu, khiến những diễn giải Z bị vượt biên mẫu.
+*Answer:* `-1` can never equal any real code point; `'#'` might appear in the data, causing Z interpretations to cross the pattern boundary.
 
-**Bài 14 — độ phức tạp.** P dài m, T dài n. Thời gian tính một lần tất cả vị trí khớp bằng Z là gì?
+**Exercise 14 — Complexity.** `P` has length `m`, `T` has length `n`. What is the complexity of finding all occurrences once using Z?
 
-*Đáp án:* O(m+n) cho ghép, tính Z và quét kết quả. Bộ nhớ O(m+n).
+*Answer:* O(m+n) time for concatenation, computing Z, and scanning results. O(m+n) space.
 
-**Bài 15 — giải thích tối ưu.** Vì sao vòng while trong thuật toán Z không tự làm thời gian thành O(n²)?
+**Exercise 15 — Explaining the optimization.** Why doesn't the `while` loop in the Z algorithm make the runtime O(n²)?
 
-*Đáp án:* Những lần mở rộng thành công ra ngoài box tăng biên phải R; R tăng tối đa n lần, cộng tối đa một phép so thất bại mỗi lượt i. Tổng so sánh O(n).
+*Answer:* Successful extensions past the box advance right boundary `R`; `R` increases at most `n` times, plus at most one failing comparison per `i`. Total comparisons are O(n).
 
-**Bài 16 — so quy ước.** Một thư viện đặt Z[0]=n nhưng chương trình bài đặt Z[0]=0. Có làm thay đổi vị trí khớp khi quét phần T hay không?
+**Exercise 16 — Comparing conventions.** A library sets `Z[0]=n` while our program sets `Z[0]=0`. Does this change match positions when scanning `T`?
 
-*Đáp án:* Không, nếu các Z[i] với i>0 được tính nhất quán; hai chương trình khác riêng giá trị Z[0], không ảnh hưởng kiểm tra các vị trí trong văn bản của chuỗi ghép.
+*Answer:* No, provided `Z[i]` for `i>0` is computed consistently; the two programs differ only at `Z[0]`, which does not affect checking positions in the text portion of the concatenated string.
 
-## 13. Checklist khi triển khai
+## 13. Implementation Checklist
 
-1. Xác định chuỗi nào là **mẫu P**, chuỗi nào là **văn bản T**, các chỉ số 0-based hay 1-based.
-2. Hiểu `Z[i]` là độ dài tiền tố khớp bắt đầu ở i; ghi rõ `Z[0]`.
-3. Dùng cửa sổ `[L,R)` nhất quán với `min(R-i,Z[i-L])`, chỉ mở rộng vượt phần đã biết.
-4. Chuỗi ghép phải có dạng **P + sentinel + T**, không đảo P/T.
-5. Chọn dấu phân cách chắc chắn phân biệt với dữ liệu; với Unicode code points có thể dùng int −1.
-6. Chỉ xét Z ở **phần T** và trả đúng `j=i−m−1`.
-7. Dùng `Z[i]≥m`, không đòi lớn hơn m.
-8. Duyệt mọi vị trí để nhận cả những lần khớp **chồng lấn**.
-9. Xử lý P rỗng, T rỗng, P dài hơn T, ký tự lặp và dữ liệu Unicode.
-10. Không nhầm Java UTF-16 offset với code point offset; công bố quy ước kết quả.
-11. Kiểm tra kích thước m+n+1 trước khi cấp phát mảng lớn.
-12. Đối chiếu Z và vị trí mẫu với thuật toán ngây thơ trên chuỗi nhỏ và với dữ liệu bất kỳ.
+1. Identify which string is **pattern P**, which is **text T**, and whether indices are 0-based or 1-based.
+2. Understand `Z[i]` as the matching prefix length starting at `i`; document `Z[0]`.
+3. Use window `[L,R)` consistently with `min(R-i,Z[i-L])`, extending only past the known region.
+4. Concatenated string must be **P + sentinel + T**, without swapping `P` and `T`.
+5. Choose a separator guaranteed distinct from data; for Unicode code points `int -1` works.
+6. Inspect Z only in the **T region** and return `j=i−m−1`.
+7. Check `Z[i]≥m`, not strictly greater than `m`.
+8. Check every position to capture **overlapping** matches.
+9. Handle empty `P`, empty `T`, `P` longer than `T`, repeated characters, and Unicode data.
+10. Do not confuse Java UTF-16 offsets with code-point offsets; document the output convention.
+11. Check size `m+n+1` before allocating large arrays.
+12. Cross-check Z and pattern positions against a naive algorithm on small strings and arbitrary inputs.
 
-## Tổng kết
+## Summary
 
-**Hàm Z** biến câu hỏi “tiền tố của chuỗi khớp bao xa tại vị trí i?” thành một mảng tính được **O(n)** nhờ box `[L,R)`. Với bài tìm mẫu, dựng chuỗi ghép **P + dấu phân cách + T**. Khi `m=|P|`, mọi j thỏa `Z[m+1+j]≥m` là một vị trí xuất hiện của P trong T.
+The **Z-function** turns the question “how far does the string's prefix match at position `i`?” into an array computable in **O(n)** via the `[L,R)` box. For pattern matching, build the concatenated string **P + separator + T**. With `m=|P|`, every `j` satisfying `Z[m+1+j]≥m` is an occurrence of `P` in `T`.
 
-Thuật toán tìm tất cả vị trí, kể cả **khớp chồng lấn**, trong **O(m+n)** thời gian và bộ nhớ. Cài đặt Java 17 bằng **Unicode code points và sentinel −1** làm rõ dấu phân cách, đồng thời tránh nhầm chỉ số UTF-16. Với mẫu rỗng, bài dùng quy ước trả mọi ranh giới code point. Bộ kiểm thử đối chiếu độc lập **3.280 mảng Z** và **32.125 cặp mẫu–văn bản** giúp phát hiện lỗi biên, khóa phân cách và chuyển đổi chỉ số.
+The algorithm finds all positions, including **overlapping matches**, in **O(m+n)** time and space. The Java 17 implementation using **Unicode code points and sentinel `-1`** ensures unambiguous separation while avoiding UTF-16 index confusion. For empty patterns, this lesson adopts the convention returning all code-point boundaries. Independent cross-checking across **3,280 Z arrays** and **32,125 pattern–text pairs** catches boundary bugs, delimiter collisions, and index-conversion errors.

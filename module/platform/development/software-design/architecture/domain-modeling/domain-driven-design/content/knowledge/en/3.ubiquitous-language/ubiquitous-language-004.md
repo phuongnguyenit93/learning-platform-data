@@ -1,236 +1,236 @@
-# Diễn đạt hành vi bằng động từ và quy tắc bằng ví dụ rõ ràng
+# Expressing Behavior with Verbs and Rules with Clear Examples
 
-Trong Domain-Driven Design (DDD), Ubiquitous Language là ngôn ngữ chung mà chuyên gia nghiệp vụ và đội phát triển cùng sử dụng trong một Bounded Context. Ngôn ngữ này cần diễn đạt được cả **đối tượng nghiệp vụ**, **hành động** và **quy tắc quyết định**. Một danh sách danh từ như `Order`, `Customer`, `Payment` hay `Product` mới chỉ cho biết hệ thống nói về điều gì; động từ và ví dụ mới làm rõ hệ thống thực hiện điều gì, trong điều kiện nào và kết quả ra sao.
+In Domain-Driven Design (DDD), Ubiquitous Language is the shared language used by domain experts and the development team within a Bounded Context. This language must express **business objects**, **actions**, and **decision rules**. A list of nouns such as `Order`, `Customer`, `Payment`, or `Product` only tells what the system talks about; verbs and examples clarify what the system does, under what conditions, and with what outcome.
 
-Ví dụ, câu “xử lý đơn hàng” quá rộng. Nó có thể có nghĩa là kiểm tra đơn, xác nhận đơn, giữ hàng, thu tiền hoặc giao hàng. Khi chuyên gia nghiệp vụ nói “đặt đơn”, “xác nhận thanh toán” hay “hủy đơn”, mỗi động từ gợi ra một hành vi và một thời điểm nghiệp vụ riêng. Nếu đội phát triển giữ được sự phân biệt đó trong mô hình và mã nguồn, các quy tắc sẽ dễ trao đổi, kiểm thử và thay đổi hơn.
+For example, the phrase "process order" is too broad. It could mean checking the order, confirming the order, reserving stock, collecting payment, or shipping goods. When domain experts say "place order", "confirm payment", or "cancel order", each verb points to a distinct behavior and business moment. If the development team preserves that distinction in the model and source code, rules become easier to discuss, test, and change.
 
-Bài học này tập trung vào cách chọn động từ chính xác để diễn đạt hành vi và cách dùng ví dụ cụ thể để làm rõ quy tắc. Đây là một kỹ năng thực hành của Ubiquitous Language trong DDD, không phải bài tập đặt tên cho đẹp.
+This lesson focuses on choosing precise verbs to express behavior and using concrete examples to clarify rules. This is a practical skill of Ubiquitous Language in DDD, not an exercise in picking pretty names.
 
-## 1. Vì sao động từ quan trọng trong mô hình nghiệp vụ?
+## 1. Why Do Verbs Matter in a Business Model?
 
-Danh từ giúp nhận diện những khái niệm mà domain quan tâm. Động từ mô tả mối quan hệ và hành vi giữa các khái niệm đó.
+Nouns help identify the concepts the domain cares about. Verbs describe relationships and behaviors among those concepts.
 
-Xét một hệ thống bán hàng:
+Consider a sales system:
 
-- `Order` là đơn hàng.
-- `Customer` là khách hàng.
-- `Payment` là khoản thanh toán.
-- `Product` là sản phẩm.
+- `Order` is an order.
+- `Customer` is a customer.
+- `Payment` is a payment.
+- `Product` is a product.
 
-Chỉ có các danh từ trên, ta chưa biết khách hàng có thể làm gì với đơn hàng, khi nào đơn được coi là đã đặt, ai xác nhận thanh toán hay điều kiện nào cho phép hủy. Hãy bổ sung các hành vi:
+With only the nouns above, we do not yet know what the customer can do with an order, when an order is considered placed, who confirms payment, or what conditions allow cancellation. Let us add behaviors:
 
-- Khách hàng **tạo** đơn hàng.
-- Khách hàng **gửi** đơn hàng để đặt.
-- Hệ thống **xác nhận** đơn hàng sau khi kiểm tra điều kiện.
-- Cổng thanh toán **ủy quyền** khoản thanh toán.
-- Nhân viên kho **giữ** hàng cho đơn đã được chấp nhận.
-- Khách hàng **yêu cầu hủy** đơn.
-- Hệ thống **hoàn tiền** khi thỏa chính sách hoàn trả.
+- Customer **creates** an order.
+- Customer **submits** an order to place it.
+- System **confirms** the order after verifying conditions.
+- Payment gateway **authorizes** the payment.
+- Warehouse staff **reserves** stock for an accepted order.
+- Customer **requests cancellation** of an order.
+- System **refunds** money when return policy is met.
 
-Những động từ này không thể tùy ý thay thế cho nhau. “Ủy quyền thanh toán” có thể chỉ xác nhận rằng số tiền có thể được thu; “thu tiền” mới là thao tác chuyển tiền theo hợp đồng với nhà cung cấp thanh toán. “Yêu cầu hủy” cũng chưa chắc đồng nghĩa với “đã hủy”: hệ thống có thể cần kiểm tra đơn đã được giao hay chưa.
+These verbs cannot be swapped arbitrarily. "Authorize payment" might only confirm that the amount can be collected; "capture payment" is the operation that transfers money according to the payment provider contract. "Request cancellation" is also not necessarily synonymous with "cancelled": the system may need to check whether the order has already shipped.
 
-Động từ chính xác giúp đội ngũ phát hiện những khác biệt nghiệp vụ mà một mô hình chỉ có dữ liệu thường che khuất. Nó còn gợi ý nơi đặt hành vi: hành vi nào thuộc về Aggregate, hành vi nào thuộc quy trình ứng dụng và hành vi nào là trách nhiệm của một hệ thống bên ngoài.
+Precise verbs help the team spot business differences that a data-only model often hides. They also suggest where behavior belongs: which behaviors belong on an Aggregate, which belong in an application workflow, and which are the responsibility of an external system.
 
-## 2. Chọn động từ phản ánh đúng ý nghĩa nghiệp vụ
+## 2. Choosing Verbs That Reflect True Business Meaning
 
-### 2.1. Dùng từ mà chuyên gia nghiệp vụ thực sự sử dụng
+### 2.1. Use Words Domain Experts Actually Use
 
-Hãy bắt đầu bằng cách lắng nghe cách chuyên gia mô tả công việc. Khi một nhân viên nói “chốt đơn”, “giữ chỗ”, “đối soát” hoặc “ghi nhận hoàn tiền”, đừng vội thay bằng một từ kỹ thuật chung chung. Hãy hỏi họ hành động đó bắt đầu khi nào, kết thúc khi nào, ai thực hiện và điều kiện nào phải đúng.
+Start by listening to how experts describe their work. When a staff member says "close the deal", "hold stock", "reconcile", or "record a refund", do not rush to replace it with a generic technical word. Ask them when that action starts, when it ends, who performs it, and what conditions must hold true.
 
-Ví dụ, một cửa hàng có thể dùng từ “xác nhận đơn” để chỉ hai việc khác nhau:
+For instance, a store might use the phrase "confirm order" to mean two different things:
 
-- Nhân viên kiểm tra địa chỉ và xác nhận đơn có thể được tiếp nhận.
-- Hệ thống xác nhận đơn sau khi cổng thanh toán ủy quyền thành công.
+- Staff checks the address and confirms the order can be accepted.
+- System confirms the order after the payment gateway succeeds in authorization.
 
-Nếu hai hành động khác nhau về người thực hiện, điều kiện và kết quả, cần tìm cách diễn đạt riêng. Nếu chúng thực sự là cùng một hành vi, đội ngũ có thể thống nhất một thuật ngữ.
+If the two actions differ in actor, conditions, and outcomes, find separate phrasing for each. If they truly are the same behavior, the team can agree on one term.
 
-Ubiquitous Language không yêu cầu mọi context phải dùng cùng một từ cho mọi khái niệm. Nó yêu cầu từ ngữ rõ ràng và nhất quán **bên trong Bounded Context**. Chẳng hạn, `Customer` trong Sales có thể khác hồ sơ `Customer` trong Support. Khi trao đổi qua ranh giới, cần làm rõ cách chuyển đổi ý nghĩa.
+Ubiquitous Language does not require every context to use the same word for every concept. It requires clear and consistent wording **inside a Bounded Context**. For example, `Customer` in Sales may differ from the `Customer` profile in Support. When communicating across boundaries, clarify how meanings translate.
 
-### 2.2. Ưu tiên động từ cụ thể thay cho động từ bao quát
+### 2.2. Prefer Specific Verbs Over Broad Verbs
 
-Các động từ như `process`, `handle`, `manage`, `execute` hoặc `update` thường quá rộng nếu đứng một mình. Chúng không nói rõ điều gì xảy ra với đối tượng nghiệp vụ.
+Verbs like `process`, `handle`, `manage`, `execute`, or `update` are usually too broad on their own. They do not say what happens to the business object.
 
-| Cách gọi mơ hồ | Cách gọi diễn đạt rõ hành vi hơn | Điều cần làm rõ |
+| Ambiguous Phrasing | Clearer Behavior Phrasing | What Needs Clarification |
 |---|---|---|
-| `processOrder` | `placeOrder`, `confirmOrder`, `cancelOrder` | Đơn đang được đặt, xác nhận hay hủy? |
-| `updatePayment` | `authorizePayment`, `capturePayment`, `refundPayment` | Tiền được ủy quyền, thu hay hoàn? |
-| `handleReservation` | `reserveStock`, `releaseReservation`, `expireReservation` | Tồn kho được giữ, giải phóng hay hết hạn? |
-| `updateAccount` | `suspendAccount`, `reactivateAccount`, `changeBillingAddress` | Trạng thái hay dữ liệu nào thay đổi? |
-| `processReturn` | `requestReturn`, `approveReturn`, `receiveReturnedItem` | Khách yêu cầu, doanh nghiệp duyệt hay kho nhận hàng? |
+| `processOrder` | `placeOrder`, `confirmOrder`, `cancelOrder` | Is the order being placed, confirmed, or cancelled? |
+| `updatePayment` | `authorizePayment`, `capturePayment`, `refundPayment` | Is money being authorized, captured, or refunded? |
+| `handleReservation` | `reserveStock`, `releaseReservation`, `expireReservation` | Is stock being held, released, or expired? |
+| `updateAccount` | `suspendAccount`, `reactivateAccount`, `changeBillingAddress` | Which status or data is changing? |
+| `processReturn` | `requestReturn`, `approveReturn`, `receiveReturnedItem` | Is the customer requesting, business approving, or warehouse receiving? |
 
-Không phải lúc nào cũng cần một động từ dài. Điều quan trọng là tên gọi phân biệt được các hành vi có quy tắc khác nhau. Nếu `updateStatus` thực sự là một hành vi nghiệp vụ, hãy cân nhắc đặt tên theo ý nghĩa của chuyển trạng thái, chẳng hạn `approveApplication` hoặc `rejectApplication`.
+A long verb is not always needed. What matters is that the name distinguishes behaviors with different rules. If `updateStatus` is actually a business behavior, consider naming it after the meaning of the state transition, such as `approveApplication` or `rejectApplication`.
 
-### 2.3. Phân biệt hành động, yêu cầu và kết quả
+### 2.3. Distinguish Actions, Requests, and Outcomes
 
-Trong nghiệp vụ, một người có thể yêu cầu một hành động nhưng hệ thống chưa chắc chấp nhận. Vì vậy, cần phân biệt:
+In business, someone can request an action yet the system may not accept it. Therefore, distinguish:
 
-- **Yêu cầu:** một chủ thể đề nghị điều gì đó, ví dụ `RequestCancellation`.
-- **Lệnh:** yêu cầu hệ thống thử thực hiện hành vi, ví dụ `CancelOrder`; lệnh vẫn có thể bị từ chối.
-- **Sự kiện kết quả:** sự việc đã xảy ra, ví dụ `OrderCancelled`.
+- **Request:** an actor proposes something, e.g., `RequestCancellation`.
+- **Command:** asks the system to attempt performing a behavior, e.g., `CancelOrder`; a command can still be rejected.
+- **Outcome Event:** a fact that has happened, e.g., `OrderCancelled`.
 
-Ba cách gọi này thể hiện ba thời điểm khác nhau. Một yêu cầu hủy có thể bị từ chối vì đơn đã được giao. Nếu đặt tên tất cả là `CancelOrder`, người đọc khó biết hệ thống đang tiếp nhận yêu cầu hay đã hoàn tất việc hủy.
+These three forms represent three different points in time. A cancellation request may be rejected because the order has already shipped. If everything is named `CancelOrder`, readers struggle to know whether the system is receiving a request or has finished cancelling.
 
-Ví dụ luồng:
+Flow example:
 
 ```mermaid
 flowchart TD
-    A["Khách yêu cầu hủy đơn"] --> B["Kiểm tra chính sách hủy"]
-    B --> C{"Đơn còn đủ điều kiện?"}
-    C -->|Có| D["Hủy đơn"]
+    A["Customer requests order cancellation"] --> B["Check cancellation policy"]
+    B --> C{"Order still eligible?"}
+    C -->|Yes| D["Cancel order"]
     D --> E["OrderCancelled"]
-    C -->|Không| F["Từ chối yêu cầu"]
+    C -->|No| F["Reject request"]
     F --> G["CancellationRejected"]
 ```
 
-Tên sự kiện thường diễn đạt sự việc đã xảy ra bằng thì quá khứ hoặc một cụm từ có nghĩa tương đương: `OrderPlaced`, `PaymentAuthorized`, `ReservationExpired`. Tên lệnh thường diễn đạt ý định hoặc yêu cầu: `PlaceOrder`, `AuthorizePayment`, `ExpireReservation`. Một lệnh có thể thất bại; một sự kiện chỉ được phát ra khi sự việc tương ứng thực sự đã xảy ra.
+Event names usually express something that has happened using past tense or an equivalent phrase: `OrderPlaced`, `PaymentAuthorized`, `ReservationExpired`. Command names usually express intent or request: `PlaceOrder`, `AuthorizePayment`, `ExpireReservation`. A command can fail; an event is only emitted when the corresponding occurrence has actually happened.
 
-### 2.4. Không nhầm hành vi với trạng thái
+### 2.4. Do Not Confuse Behavior with State
 
-Trạng thái trả lời câu hỏi “đối tượng hiện đang ở tình trạng nào?”. Hành vi trả lời “đối tượng có thể thực hiện chuyển đổi nào?”.
+State answers the question "what condition is the object currently in?". Behavior answers "what transition can the object perform?".
 
-Ví dụ:
+For example:
 
-| Trạng thái | Hành vi chuyển trạng thái | Kết quả |
+| State | Transition Behavior | Outcome |
 |---|---|---|
 | Draft | `place()` | Placed |
 | Placed | `confirm()` | Confirmed |
 | Placed | `cancel()` | Cancelled |
 | Shipped | `deliver()` | Delivered |
 
-Không nên tạo một phương thức `setStatus(DELIVERED)` cho phép bất kỳ nơi gọi nào thay đổi trạng thái tùy ý nếu nghiệp vụ yêu cầu chỉ được giao hàng sau khi lô hàng đã xuất kho. Phương thức `deliver()` có thể kiểm tra điều kiện và ghi nhận thông tin giao hàng trước khi chuyển trạng thái.
+Do not create a `setStatus(DELIVERED)` method allowing any caller to change status arbitrarily if the business requires delivery only after a shipment has left the warehouse. The `deliver()` method can check conditions and record delivery details before transitioning state.
 
-Đặt tên theo hành vi giúp quy tắc nằm gần nơi thay đổi trạng thái. Nó cũng giúp người đọc hiểu vì sao chuyển trạng thái đó được phép.
+Naming after behavior keeps rules close to where state changes. It also helps readers understand why that state transition is allowed.
 
-## 3. Diễn đạt quy tắc bằng cấu trúc rõ ràng
+## 3. Expressing Rules with Clear Structure
 
-Một quy tắc nghiệp vụ cần cho biết điều kiện và kết quả. Câu “đơn hợp lệ mới được đặt” có vẻ rõ nhưng vẫn để ngỏ nhiều câu hỏi: hợp lệ nghĩa là gì, kiểm tra ở thời điểm nào, có ngoại lệ không và ai chịu trách nhiệm xác nhận?
+A business rule needs to state conditions and outcomes. The sentence "only valid orders can be placed" sounds clear yet leaves many questions open: what does valid mean, when is it checked, are there exceptions, and who is responsible for confirming?
 
-Một cách diễn đạt có ích là mô tả quy tắc theo cấu trúc:
+A helpful way to phrase a rule is by structuring it as:
 
-**Khi** một sự kiện hoặc hành động xảy ra, **nếu** các điều kiện được thỏa mãn, **thì** hệ thống thực hiện kết quả; **ngược lại** hệ thống từ chối hoặc đi theo nhánh ngoại lệ đã xác định.
+**When** an event or action occurs, **if** conditions are satisfied, **then** the system produces the outcome; **otherwise** the system rejects or follows a defined exception branch.
 
-Ví dụ:
+For example:
 
-> Khi khách hàng gửi yêu cầu đặt đơn, nếu đơn có ít nhất một dòng hàng, mọi dòng hàng có số lượng lớn hơn 0 và địa chỉ giao hàng hợp lệ, hệ thống chuyển đơn từ Draft sang Placed. Nếu thiếu dòng hàng hoặc địa chỉ không hợp lệ, hệ thống giữ đơn ở Draft và trả về lý do tương ứng.
+> When a customer submits an order placement request, if the order has at least one order line, every line has quantity greater than 0, and the shipping address is valid, the system transitions the order from Draft to Placed. If order lines are missing or the address is invalid, the system keeps the order in Draft and returns the corresponding reason.
 
-Câu này làm rõ:
+This sentence clarifies:
 
-- Tác nhân và hành động khởi phát.
-- Điều kiện cần được kiểm tra.
-- Trạng thái trước và sau.
-- Hành vi khi điều kiện không thỏa mãn.
+- The actor and triggering action.
+- Conditions that must be checked.
+- Before and after states.
+- Behavior when conditions are not met.
 
-Không phải quy tắc nào cũng cần đủ các thành phần này. Tuy nhiên, nếu một quy tắc ảnh hưởng đến tiền, quyền truy cập, trạng thái hoặc nghĩa vụ pháp lý, hãy tránh những câu mô tả mơ hồ như “hệ thống xử lý phù hợp”.
+Not every rule needs all these components. However, if a rule affects money, access permissions, state, or legal obligations, avoid vague descriptions like "the system handles it appropriately".
 
-### 3.1. Tách điều kiện, quyết định và hệ quả
+### 3.1. Separate Conditions, Decisions, and Consequences
 
-Một quy tắc thường gồm ba phần:
+A rule typically has three parts:
 
-1. **Điều kiện:** dữ liệu hoặc trạng thái nào cần đúng?
-2. **Quyết định:** hệ thống chấp nhận, từ chối hay chọn một chính sách?
-3. **Hệ quả:** trạng thái, khoản tiền hoặc thông báo nào thay đổi?
+1. **Condition:** what data or state must be true?
+2. **Decision:** does the system accept, reject, or select a policy?
+3. **Consequence:** what state, monetary amount, or notification changes?
 
-Ví dụ về chính sách miễn phí giao hàng:
+Example of a free-shipping policy:
 
-- Điều kiện: tổng giá trị hàng hóa sau giảm giá đạt ngưỡng 500.000 đồng.
-- Quyết định: đơn đủ điều kiện miễn phí giao hàng.
-- Hệ quả: phí giao hàng của đơn bằng 0 đồng.
+- Condition: total goods value after discounts reaches the threshold of 500,000 VND.
+- Decision: the order qualifies for free shipping.
+- Consequence: the order's shipping fee equals 0 VND.
 
-Cần hỏi thêm: tổng giá trị có bao gồm thuế không? Có tính phí dịch vụ không? Đơn có mã giảm giá thì tính trước hay sau giảm giá? Quy tắc áp dụng theo từng khu vực giao hàng hay toàn quốc? Các câu hỏi này biến một câu chính sách tưởng như đơn giản thành một mô tả có thể triển khai và kiểm thử.
+Follow-up questions should be asked: does the total value include tax? Are service fees counted? For orders with promo codes, is it calculated before or after discount? Does the rule apply per delivery zone or nationwide? These questions turn a seemingly simple policy sentence into a description ready to implement and test.
 
-### 3.2. Dùng ví dụ cụ thể để tìm ra phần còn mơ hồ
+### 3.2. Use Concrete Examples to Uncover Ambiguity
 
-Ví dụ giúp chuyên gia và lập trình viên cùng nhìn vào một tình huống thay vì diễn giải một câu trừu tượng theo những cách khác nhau.
+Examples help experts and developers look at the same situation instead of interpreting an abstract sentence in different ways.
 
-Giả sử chính sách đặt hàng quy định:
+Suppose an ordering policy states:
 
-- Đơn phải có ít nhất một sản phẩm.
-- Số lượng mỗi sản phẩm phải lớn hơn 0.
-- Đơn chỉ được đặt khi địa chỉ giao hàng đã được xác nhận.
+- An order must have at least one product.
+- The quantity of each product must be greater than 0.
+- An order can only be placed when the shipping address is confirmed.
 
-Ta có thể minh họa:
+We can illustrate:
 
-| Tình huống | Số dòng hàng | Số lượng | Địa chỉ đã xác nhận? | Kết quả mong đợi |
+| Scenario | Number of Lines | Quantity | Address Confirmed? | Expected Outcome |
 |---|---:|---:|---|---|
-| A | 1 | 1 | Có | Cho phép đặt |
-| B | 0 | — | Có | Từ chối: đơn chưa có sản phẩm |
-| C | 1 | 0 | Có | Từ chối: số lượng không hợp lệ |
-| D | 2 | 1 và 3 | Không | Từ chối: địa chỉ chưa xác nhận |
-| E | 2 | 1 và 3 | Có | Cho phép đặt |
+| A | 1 | 1 | Yes | Allow placement |
+| B | 0 | — | Yes | Reject: order has no products |
+| C | 1 | 0 | Yes | Reject: invalid quantity |
+| D | 2 | 1 and 3 | No | Reject: shipping address unconfirmed |
+| E | 2 | 1 and 3 | Yes | Allow placement |
 
-Ví dụ A và E cho thấy đơn có thể chứa một hoặc nhiều dòng hàng. B, C và D giúp xác định từng lý do từ chối. Nếu chuyên gia không đồng ý với kết quả ở một hàng, đó là dấu hiệu quy tắc cần được làm rõ trước khi viết mã.
+Examples A and E show an order can contain one or more lines. B, C, and D help identify each rejection reason. If an expert disagrees with the outcome in a row, that signals a rule needs clarification before writing code.
 
-Ví dụ không chỉ để minh họa sau khi đã có quy tắc. Chúng còn là công cụ khám phá quy tắc: đưa ra một trường hợp biên, hỏi chuyên gia hệ thống phải làm gì, rồi cập nhật mô tả cho đến khi hai bên thống nhất.
+Examples are not just for illustrating after a rule already exists. They are also a rule-discovery tool: present an edge case, ask the expert what the system should do, and update the description until both sides agree.
 
-## 4. Chuyển ví dụ thành kịch bản có thể kiểm chứng
+## 4. Turning Examples into Verifiable Scenarios
 
-Một cách trao đổi phổ biến là cấu trúc Given–When–Then:
+A popular way to communicate is the Given–When–Then structure:
 
-- **Given:** bối cảnh và trạng thái ban đầu.
-- **When:** hành động hoặc sự kiện xảy ra.
-- **Then:** kết quả quan sát được.
+- **Given:** initial context and state.
+- **When:** action or event occurs.
+- **Then:** observable outcome.
 
-Ví dụ:
+Example:
 
 ```gherkin
-Feature: Đặt đơn hàng
+Feature: Place order
 
-  Scenario: Đặt đơn khi có sản phẩm và địa chỉ hợp lệ
-    Given đơn hàng đang ở trạng thái Draft
-    And đơn hàng có ít nhất một dòng sản phẩm
-    And mọi dòng sản phẩm có số lượng lớn hơn 0
-    And địa chỉ giao hàng đã được xác nhận
-    When khách hàng gửi yêu cầu đặt đơn
-    Then đơn hàng chuyển sang trạng thái Placed
+  Scenario: Place order with valid products and address
+    Given the order is in Draft state
+    And the order has at least one product line
+    And every product line has quantity greater than 0
+    And the shipping address is confirmed
+    When the customer submits an order placement request
+    Then the order transitions to Placed state
 
-  Scenario: Không đặt đơn khi chưa có sản phẩm
-    Given đơn hàng đang ở trạng thái Draft
-    And đơn hàng không có dòng sản phẩm nào
-    When khách hàng gửi yêu cầu đặt đơn
-    Then đơn hàng vẫn ở trạng thái Draft
-    And hệ thống trả về lý do "Đơn hàng chưa có sản phẩm"
+  Scenario: Do not place order without products
+    Given the order is in Draft state
+    And the order has no product lines
+    When the customer submits an order placement request
+    Then the order remains in Draft state
+    And the system returns the reason "Order has no products"
 ```
 
-Kịch bản này là cách ghi lại thỏa thuận nghiệp vụ. Đội phát triển có thể dùng nó làm tiêu chí chấp nhận hoặc chuyển thành kiểm thử tự động. Khi quy tắc thay đổi, chuyên gia nghiệp vụ và lập trình viên có thể cùng xem lại kịch bản để xác định hành vi mới.
+This scenario records a business agreement. The development team can use it as acceptance criteria or turn it into automated tests. When a rule changes, domain experts and developers can review the scenario together to define the new behavior.
 
-Không nên biến mọi cuộc trao đổi thành một bộ kịch bản dài. Hãy ưu tiên ví dụ cho quy tắc quan trọng, trường hợp biên, nhánh từ chối và những điểm mà hai bên từng hiểu khác nhau.
+Do not turn every conversation into a lengthy suite of scenarios. Prioritize examples for important rules, edge cases, rejection branches, and points where the two sides once understood things differently.
 
-### 4.1. Bảng quyết định cho nhiều điều kiện
+### 4.1. Decision Tables for Multiple Conditions
 
-Khi một quyết định phụ thuộc nhiều điều kiện, bảng quyết định giúp phát hiện tổ hợp chưa được mô tả.
+When a decision depends on multiple conditions, a decision table helps uncover undescribed combinations.
 
-Ví dụ, một đơn được miễn phí giao hàng khi khách thuộc chương trình thành viên hoặc tổng tiền hàng đạt ngưỡng, nhưng khu vực giao hàng vẫn phải nằm trong phạm vi hỗ trợ:
+For example, an order gets free shipping if the customer belongs to a membership program or the order subtotal meets a threshold, provided the delivery zone is within the supported area:
 
-| Là thành viên? | Tổng tiền hàng từ 500.000đ? | Khu vực được hỗ trợ? | Miễn phí giao hàng? |
+| Is Member? | Subtotal >= 500,000 VND? | Supported Zone? | Free Shipping? |
 |---|---|---|---|
-| Có | Không | Có | Có |
-| Có | Có | Có | Có |
-| Không | Có | Có | Có |
-| Không | Không | Có | Không |
-| Có | Không | Không | Không |
-| Có | Có | Không | Không |
-| Không | Có | Không | Không |
-| Không | Không | Không | Không |
+| Yes | No | Yes | Yes |
+| Yes | Yes | Yes | Yes |
+| No | Yes | Yes | Yes |
+| No | No | Yes | No |
+| Yes | No | No | No |
+| Yes | Yes | No | No |
+| No | Yes | No | No |
+| No | No | No | No |
 
-Bảng này cho thấy điều kiện khu vực là điều kiện bắt buộc, trong khi tư cách thành viên và ngưỡng tiền là hai cách thay thế nhau để đủ điều kiện. Nếu quy tắc thực tế khác, hãy sửa bảng cùng chuyên gia trước khi chuyển thành mã.
+This table shows that the zone condition is mandatory, while membership status and subtotal threshold are two alternative ways to qualify. If the actual rule differs, fix the table with experts before turning it into code.
 
-Với bảng quyết định, cần xác định rõ giá trị “không quan trọng” hoặc “không áp dụng” nếu có; tránh để ô trống khiến người đọc tự suy diễn. Cũng cần kiểm tra rằng các hàng bao phủ những tổ hợp có thể xảy ra và không tạo ra hai kết quả mâu thuẫn cho cùng một đầu vào.
+With decision tables, explicitly mark "don't care" or "not applicable" values if any exist; avoid leaving blank cells that force readers to guess. Also verify that rows cover all possible combinations and do not produce conflicting outcomes for the same input.
 
-### 4.2. Phân biệt quy tắc nghiệp vụ với chi tiết triển khai
+### 4.2. Distinguish Business Rules from Implementation Details
 
-Một quy tắc nghiệp vụ nên mô tả điều doanh nghiệp muốn bảo đảm. Ví dụ:
+A business rule should describe what the business wants to guarantee. For example:
 
-> Một đơn hàng đã được giao không thể bị hủy theo quy trình hủy đơn thông thường.
+> A delivered order cannot be cancelled through the standard order cancellation workflow.
 
-Đây là quy tắc nghiệp vụ. Cách lưu trạng thái bằng cột `status`, cách kiểm tra bằng Java hay cách trả lỗi HTTP 409 là quyết định triển khai. Những chi tiết này có thể thay đổi mà ý nghĩa nghiệp vụ vẫn giữ nguyên.
+This is a business rule. How state is stored in a `status` column, how it is checked in Java, or returning an HTTP 409 error are implementation decisions. These details can change while the business meaning remains intact.
 
-Khi viết ví dụ, hãy dùng ngôn ngữ của domain trước. Chỉ đưa chi tiết kỹ thuật vào khi chúng cần thiết để giải thích hợp đồng giữa các thành phần hoặc hành vi mà người dùng hệ thống quan sát được.
+When writing examples, use the domain's language first. Only include technical details when they are necessary to explain contracts between components or behaviors observed by system users.
 
-## 5. Đưa động từ và quy tắc vào mã nguồn
+## 5. Bringing Verbs and Rules into Source Code
 
-Mã nguồn là một nơi thể hiện Ubiquitous Language. Tên lớp, phương thức, lệnh và sự kiện nên phản ánh những thuật ngữ đã thống nhất với chuyên gia nghiệp vụ.
+Source code is a place where Ubiquitous Language lives. Class, method, command, and event names should reflect the terms agreed upon with domain experts.
 
-Ví dụ về một Aggregate Root:
+Example of an Aggregate Root:
 
 ```java
 public class Order {
@@ -274,9 +274,9 @@ public class Order {
 }
 ```
 
-Đoạn mã chỉ minh họa cách biểu đạt: phương thức `place()` nêu hành vi nghiệp vụ, còn các hàm kiểm tra diễn đạt điều kiện để hành vi được phép. Trong hệ thống thực tế, cách biểu diễn lỗi, kiểu dữ liệu số lượng và việc ghi nhận Domain Event cần theo quy ước của domain.
+The snippet merely illustrates expression: the `place()` method states the business behavior, while check helpers express the conditions required for the behavior to be permitted. In a real system, error representation, quantity data types, and Domain Event recording should follow the domain's conventions.
 
-So sánh với cách viết:
+Compare with writing:
 
 ```java
 public void process() {
@@ -284,96 +284,95 @@ public void process() {
 }
 ```
 
-Tên `process()` không cho biết mục đích, còn việc gán trạng thái trực tiếp bỏ qua điều kiện. Người đọc phải tìm nơi gọi hoặc lần theo tài liệu để biết hành vi thật sự. Khi phương thức có tên `place()`, ý nghĩa rõ hơn và Aggregate có thể bảo vệ quy tắc ngay tại điểm thay đổi.
+The name `process()` does not state the purpose, and assigning state directly bypasses conditions. Readers must inspect callers or trace documentation to find out the real behavior. When the method is named `place()`, meaning is clearer and the Aggregate can enforce rules right at the point of change.
 
-### 5.1. Tên lệnh, truy vấn và sự kiện
+### 5.1. Naming Commands, Queries, and Events
 
-Một quy ước hữu ích là đặt tên theo vai trò của thông điệp:
+A useful convention is naming according to the message's role:
 
-| Loại | Ý nghĩa | Ví dụ |
+| Type | Meaning | Examples |
 |---|---|---|
-| Command | Yêu cầu thực hiện một hành động | `PlaceOrder`, `CancelOrder`, `ReserveStock` |
-| Query | Yêu cầu đọc thông tin | `GetOrderDetails`, `FindAvailableStock` |
-| Domain Event | Ghi nhận sự việc đã xảy ra trong domain | `OrderPlaced`, `OrderCancelled`, `StockReserved` |
+| Command | Request to perform an action | `PlaceOrder`, `CancelOrder`, `ReserveStock` |
+| Query | Request to read information | `GetOrderDetails`, `FindAvailableStock` |
+| Domain Event | Record of something that happened in the domain | `OrderPlaced`, `OrderCancelled`, `StockReserved` |
 
-Command nên diễn đạt ý định cụ thể. Query nên nói rõ dữ liệu cần tìm. Domain Event nên nói về sự việc đã xảy ra, thường có dữ liệu đủ để consumer hiểu sự kiện trong ngữ cảnh của nó.
+A Command should express specific intent. A Query should specify the data being sought. A Domain Event should describe a fact that has occurred, typically containing enough data for consumers to understand the event in their context.
 
-Đừng đặt tên sự kiện theo câu lệnh chưa được thực hiện. `CancelOrderRequested` có thể là sự kiện yêu cầu hủy đã được tiếp nhận; `OrderCancelled` chỉ nên xuất hiện sau khi đơn thực sự được hủy. Sự khác biệt này đặc biệt quan trọng khi nhiều Bounded Context trao đổi thông tin qua Integration Event.
+Do not name an event after a command that has not yet been carried out. `CancelOrderRequested` can be an event that a cancellation request was received; `OrderCancelled` should only appear after the order is actually cancelled. This distinction is especially crucial when multiple Bounded Contexts exchange information via Integration Events.
 
-### 5.2. Giữ ngôn ngữ nhất quán qua các lớp
+### 5.2. Keep Language Consistent Across Layers
 
-Một hành vi có thể đi qua API, application service, domain model và persistence. Tên gọi không nhất thiết phải giống hệt ở mọi tầng, nhưng ý nghĩa phải được giữ nguyên.
+A behavior can travel across an API, application service, domain model, and persistence. Names do not have to be identical in every layer, but the meaning must be preserved.
 
-Ví dụ:
+For example:
 
-- API nhận yêu cầu `POST /orders/{id}/cancellation`.
-- Application Service điều phối `RequestOrderCancellation`.
-- Aggregate kiểm tra và thực hiện `cancel(reason)`.
-- Domain ghi nhận `OrderCancelled`.
-- Integration layer chuyển sự kiện nội bộ thành thông điệp công bố cho context khác.
+- The API receives request `POST /orders/{id}/cancellation`.
+- The Application Service coordinates `RequestOrderCancellation`.
+- The Aggregate validates and executes `cancel(reason)`.
+- The Domain records `OrderCancelled`.
+- The Integration layer translates the internal event into a message published for other contexts.
 
-Tên endpoint là hợp đồng giao tiếp kỹ thuật; tên hành vi trong domain nên phản ánh ngôn ngữ nghiệp vụ. Nếu API nhận yêu cầu nhưng domain từ chối, phản hồi phải thể hiện rõ việc hủy chưa xảy ra.
+Endpoint names are technical communication contracts; behavior names in the domain should reflect business language. If the API accepts a request yet the domain rejects it, the response must clearly indicate that cancellation did not occur.
 
-## 6. Cùng chuyên gia nghiệp vụ khám phá hành vi và ví dụ
+## 6. Collaborating with Domain Experts to Discover Behaviors and Examples
 
-Để xây dựng ngôn ngữ chung, đội phát triển không nên chỉ gửi danh sách tên lớp cho chuyên gia duyệt. Hãy trao đổi bằng tình huống cụ thể.
+To build Ubiquitous Language, the development team should not merely send a list of class names for experts to approve. Discuss through concrete scenarios.
 
-Một buổi khám phá hành vi có thể diễn ra như sau:
+A behavior discovery session can run as follows:
 
-1. **Chọn một quy trình có thật.** Ví dụ khách đặt đơn, nhân viên duyệt hoàn tiền hoặc kho giữ sản phẩm.
-2. **Yêu cầu chuyên gia kể lại một trường hợp gần đây.** Ghi lại đúng động từ họ sử dụng và thứ tự các bước.
-3. **Hỏi về điều kiện và ngoại lệ.** Điều gì khiến hành động được chấp nhận? Khi nào bị từ chối? Ai có quyền thực hiện?
-4. **Đưa ra ví dụ biên.** Đơn có nhiều sản phẩm nhưng một sản phẩm hết hàng thì sao? Khách yêu cầu hủy sau khi đã xuất kho thì sao?
-5. **Thống nhất thuật ngữ.** Phân biệt những động từ đang bị dùng thay thế cho nhau và ghi nhận định nghĩa trong phạm vi context.
-6. **Chuyển thỏa thuận thành kịch bản.** Dùng Given–When–Then hoặc bảng quyết định cho những quy tắc cần kiểm chứng.
-7. **Đối chiếu với mã nguồn.** Kiểm tra tên phương thức, trạng thái và sự kiện có thể hiện đúng điều đã thống nhất không.
+1. **Pick a real workflow.** For example, customer places an order, staff approves a refund, or warehouse reserves products.
+2. **Ask experts to recount a recent case.** Record the exact verbs they use and the sequence of steps.
+3. **Ask about conditions and exceptions.** What makes the action accepted? When is it rejected? Who is authorized to perform it?
+4. **Present edge cases.** What if an order has multiple products and one is out of stock? What if the customer requests cancellation after goods have left the warehouse?
+5. **Agree on terms.** Distinguish verbs currently used interchangeably and record definitions within the context scope.
+6. **Turn agreements into scenarios.** Use Given–When–Then or decision tables for rules requiring verification.
+7. **Cross-check with source code.** Verify whether method names, states, and events express what was agreed.
 
-Ví dụ, trong buổi trao đổi về hoàn tiền, chuyên gia nói: “Khi đơn trả về kho và nhân viên kiểm tra đạt yêu cầu, chúng tôi duyệt hoàn tiền.” Đội phát triển cần hỏi:
+For example, in a discussion about refunds, an expert says: "When the returned order arrives at the warehouse and staff passes inspection, we approve the refund." The development team should ask:
 
-- “Duyệt hoàn tiền” có làm tiền được chuyển ngay không?
-- Ai có quyền duyệt?
-- Nếu cổng thanh toán lỗi thì trạng thái nghiệp vụ là gì?
-- Có hoàn toàn bộ tiền hay trừ phí vận chuyển?
-- Nếu sản phẩm chỉ được chấp nhận một phần thì sao?
+- Does "approve refund" cause money to be transferred immediately?
+- Who has authority to approve?
+- If the payment gateway fails, what is the business state?
+- Is the full amount refunded or is shipping deducted?
+- What if only part of the products are accepted?
 
-Sau trao đổi, đội có thể thống nhất các hành vi riêng: `ApproveRefund`, `SubmitRefund` và sự kiện `RefundCompleted`. Cách gọi cuối cùng phải dựa trên thuật ngữ mà doanh nghiệp thực sự sử dụng và sự phân biệt mà quy trình yêu cầu.
+After discussion, the team may agree on separate behaviors: `ApproveRefund`, `SubmitRefund`, and event `RefundCompleted`. Final naming must rely on terms the business actually uses and the distinctions the workflow requires.
 
-## 7. Những dấu hiệu cho thấy ngôn ngữ đang có vấn đề
+## 7. Signs That the Language Has Problems
 
-**Một động từ được dùng cho nhiều hành vi khác nhau.** Nếu `process()` có thể vừa đặt đơn, vừa xác nhận thanh toán, vừa gửi hàng, tên gọi đang che giấu nhiều trách nhiệm. Hãy tách hành vi theo kết quả và quy tắc của chúng.
+**One verb used for multiple different behaviors.** If `process()` can place an order, confirm payment, or ship goods, the name is hiding multiple responsibilities. Split behaviors by their outcomes and rules.
 
-**Các nhóm dùng những từ khác nhau cho cùng một hành vi.** Sales gọi là “xác nhận”, vận hành gọi là “duyệt”, còn mã nguồn gọi là “approve”. Hãy kiểm tra xem chúng có thực sự là một khái niệm hay là các bước khác nhau. Nếu cùng một hành vi, thống nhất thuật ngữ trong context; nếu khác, giữ riêng và mô tả quan hệ.
+**Teams use different words for the same behavior.** Sales calls it "confirm", operations calls it "approve", and code calls it `approve`. Check whether they truly are one concept or different steps. If the same behavior, unify the term in the context; if different, keep them separate and describe their relationship.
 
-**Một từ có nghĩa khác nhau nhưng không có ranh giới.** “Khách hàng” có thể là người mua, người nhận hóa đơn hoặc người nhận hàng. Nếu các vai trò có quy tắc riêng, hãy đặt tên cụ thể như `Buyer`, `BillToParty` và `Recipient` trong mô hình phù hợp.
+**One word has different meanings without boundaries.** "Customer" can mean the buyer, invoice recipient, or delivery recipient. If those roles have distinct rules, use specific names like `Buyer`, `BillToParty`, and `Recipient` in the appropriate model.
 
-**Quy tắc chỉ được mô tả bằng tính từ chung chung.** Những câu như “đơn hợp lệ”, “khách hàng tốt”, “giao hàng nhanh” hoặc “hoàn tiền hợp lý” chưa thể kiểm thử. Hãy hỏi điều kiện đo được hoặc quyết định nghiệp vụ nào tạo nên khái niệm đó.
+**Rules described only with vague adjectives.** Phrases like "valid order", "good customer", "fast delivery", or "reasonable refund" cannot be tested yet. Ask what measurable conditions or business decisions constitute that concept.
 
-**Tên phương thức chỉ mô tả thao tác dữ liệu.** `setStatus`, `updateFlag` hoặc `saveData` có thể bỏ qua ý nghĩa nghiệp vụ. Nếu thao tác thể hiện một quyết định, hãy đặt tên theo quyết định đó và bảo vệ điều kiện ngay trong mô hình.
+**Method names only describe data operations.** `setStatus`, `updateFlag`, or `saveData` can omit business meaning. If an operation represents a decision, name it after that decision and guard conditions inside the model.
 
-**Ví dụ không bao gồm trường hợp từ chối.** Chỉ có ví dụ thành công sẽ bỏ sót quy tắc quan trọng. Hãy bổ sung trường hợp biên, dữ liệu thiếu, trạng thái không hợp lệ và hành động lặp lại.
+**Examples exclude rejection cases.** Having only happy-path examples misses critical rules. Add edge cases, missing data, invalid states, and repeated actions.
 
-**Từ ngữ trong tài liệu, kiểm thử và mã nguồn lệch nhau.** Khi tài liệu nói “đặt đơn”, kiểm thử nói “xác nhận đơn” còn code gọi `submit()`, người đọc không biết chúng có cùng ý nghĩa không. Hãy đồng bộ thuật ngữ hoặc giải thích rõ các bước khác nhau.
+**Wording in docs, tests, and code diverges.** When docs say "place order", tests say "confirm order", and code calls `submit()`, readers do not know if they mean the same thing. Synchronize terms or explicitly explain the different steps.
 
-## 8. Quy trình kiểm tra một hành vi trước khi đưa vào mô hình
+## 8. Checklist for Reviewing a Behavior Before Putting It into the Model
 
-Với mỗi hành vi quan trọng, có thể kiểm tra theo danh sách sau:
+For each important behavior, review using the following list:
 
-- Động từ có phải là từ chuyên gia nghiệp vụ dùng trong context này không?
-- Tên gọi có phân biệt được hành vi với các hành vi gần nghĩa không?
-- Đã xác định ai hoặc thành phần nào khởi phát hành vi chưa?
-- Đã biết trạng thái ban đầu và trạng thái kết quả chưa?
-- Các điều kiện chấp nhận có được diễn đạt cụ thể không?
-- Khi điều kiện không thỏa mãn, kết quả và lý do từ chối có rõ không?
-- Đã có ví dụ cho trường hợp bình thường và trường hợp biên chưa?
-- Command, Query và Event có được phân biệt theo đúng vai trò không?
-- Tên trong tài liệu, kịch bản kiểm thử và mã nguồn có nhất quán không?
-- Các thuật ngữ có nằm đúng trong ranh giới Bounded Context không?
+- Is the verb a word domain experts actually use in this context?
+- Does the name distinguish the behavior from closely related behaviors?
+- Have we identified who or which component triggers the behavior?
+- Are the initial state and resulting state known?
+- Are acceptance conditions expressed concretely?
+- When conditions are not met, are the outcome and rejection reason clear?
+- Are there examples for both normal cases and edge cases?
+- Are Command, Query, and Event distinguished by their proper roles?
+- Are names across documentation, test scenarios, and source code consistent?
+- Do the terms stay properly inside Bounded Context boundaries?
 
-Nếu một câu hỏi chưa trả lời được, hãy tiếp tục trao đổi với chuyên gia trước khi cố định mô hình. Không cần làm rõ mọi chi tiết của toàn hệ thống ngay lập tức; ưu tiên hành vi đang được xây dựng và những quy tắc có thể gây sai lệch nghiệp vụ lớn.
+If a question cannot be answered yet, continue discussing with experts before locking down the model. You do not need to clarify every detail of the entire system at once; prioritize behaviors currently being built and rules capable of causing major business discrepancies.
 
-## 9. Kết luận
+## 9. Conclusion
 
-Động từ làm rõ phần mềm đang thực hiện hành vi nghiệp vụ nào. Ví dụ cụ thể làm rõ hành vi đó được phép trong điều kiện nào và kết quả phải ra sao. Khi chuyên gia nghiệp vụ và đội phát triển cùng thống nhất hai phần này, Ubiquitous Language trở thành công cụ thiết kế: nó định hướng tên gọi trong mô hình, vị trí đặt quy tắc, kịch bản kiểm thử và hợp đồng giữa các thành phần.
+Verbs clarify which business behavior the software is performing. Concrete examples clarify under what conditions that behavior is allowed and what the outcome must be. When domain experts and the development team agree on both, Ubiquitous Language becomes a design tool: it guides naming in the model, rule placement, test scenarios, and contracts between components.
 
-Hãy bắt đầu từ cách chuyên gia kể về công việc thật, chọn động từ thể hiện đúng quyết định, rồi dùng ví dụ thành công và thất bại để kiểm tra cách hiểu. Mỗi khi một từ còn mơ hồ, hãy tìm tình huống làm lộ ra sự khác biệt và cùng thống nhất lại ngôn ngữ trong Bounded Context.
-
+Start from how experts recount real work, choose verbs expressing exact decisions, and use success and failure examples to verify understanding. Whenever a word remains ambiguous, find a scenario that exposes the difference and re-align the language within the Bounded Context.

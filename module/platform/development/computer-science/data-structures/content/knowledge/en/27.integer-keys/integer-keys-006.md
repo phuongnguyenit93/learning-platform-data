@@ -1,55 +1,55 @@
-# Trie nhị phân và đường đi theo các bit của khóa
+# Binary Trie and Traversal Along Key Bits
 
-Khi khóa là số nguyên, ta có thể khai thác trực tiếp biểu diễn nhị phân thay vì so sánh toàn bộ khóa như trong cây tìm kiếm nhị phân. **Trie nhị phân (binary trie)** lưu mỗi bit của khóa trên một nhánh: bit 0 đi sang con trái, bit 1 đi sang con phải. Một khóa có độ rộng cố định W bit tương ứng với một đường đi dài W cạnh từ gốc tới lá.
+When keys are integers, we can directly exploit their binary representation instead of comparing whole keys as in a binary search tree. A **binary trie** stores each bit of a key along a branch: bit 0 goes to the left child, and bit 1 goes to the right child. A fixed-width W-bit key corresponds to a path of length W edges from the root to a leaf.
 
-Ví dụ, với khóa 8 bit là 10110010, đường đi lần lượt chọn nhánh 1, 0, 1, 1, 0, 0, 1, 0. Các khóa có chung tiền tố bit sẽ dùng chung phần đường đi đó. Cách tổ chức này hỗ trợ tìm kiếm, chèn và xóa trong O(W), độc lập với số khóa đang lưu; đồng thời tạo nền tảng cho truy vấn tiền tố và bài toán tìm khóa có XOR lớn nhất.
+For example, with the 8-bit key `10110010`, the path sequentially takes branches 1, 0, 1, 1, 0, 0, 1, 0. Keys sharing a bit prefix share that prefix's path. This organization supports search, insertion, and deletion in O(W), independent of the number of stored keys; it also provides the foundation for prefix queries and finding the key that maximizes XOR.
 
-Bài thuộc chương **Khóa số nguyên** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **trie nhị phân và đường đi theo các bit của khóa**, gồm cách biểu diễn khóa độ rộng cố định, bất biến cây, thao tác cơ bản, xử lý số nguyên có dấu và phân tích chi phí.
+This lesson belongs to the **Integer Keys** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course builds data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while teaching invariants, operations, and time/space complexity for selecting appropriate structures. This lesson focuses on **binary tries and paths along key bits**, covering fixed-width key representation, tree invariants, core operations, signed integer handling, and cost analysis.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cách trie nhị phân biểu diễn một khóa số nguyên bằng đường đi các bit.
-2. Phân biệt trie nhị phân với BST và hash table.
-3. Xác định vai trò của độ rộng W và thứ tự duyệt bit.
-4. Mô tả bất biến của node, lá và bộ đếm số khóa trong subtree.
-5. Thực hiện tìm kiếm, chèn, xóa và thu gọn các nhánh không còn khóa.
-6. Truy vấn số khóa có chung một tiền tố bit.
-7. Tìm khóa nhỏ nhất, lớn nhất hoặc khóa làm XOR với query đạt giá trị lớn nhất.
-8. Chuyển đổi số nguyên có dấu thành thứ tự bit phù hợp để so sánh.
-9. Phân tích thời gian O(W) và bộ nhớ O(UW), với U là số khóa phân biệt.
-10. Nhận diện khi nào nên dùng Patricia trie hoặc cấu trúc khác.
+1. Explain how a binary trie represents an integer key as a path of bits.
+2. Distinguish a binary trie from a BST and a hash table.
+3. Identify the roles of bit width W and bit-traversal order.
+4. Describe invariants of nodes, leaves, and subtree key counts.
+5. Perform search, insertion, deletion, and pruning of empty branches.
+6. Query the number of keys sharing a given bit prefix.
+7. Find the minimum key, maximum key, or the key maximizing XOR with a query.
+8. Convert signed integers into a bit ordering suitable for comparison.
+9. Analyze O(W) time and O(UW) space, where U is the number of distinct keys.
+10. Recognize when to use a Patricia trie or an alternative structure.
 
-## 2. Từ số nguyên đến chuỗi bit
+## 2. From Integers to Bit Strings
 
-Một số nguyên không âm có thể được biểu diễn bằng nhị phân. Ví dụ:
+A non-negative integer can be represented in binary. For example:
 
-| Số thập phân | Nhị phân 8 bit |
+| Decimal | 8-Bit Binary |
 |---:|---|
 | 3 | 00000011 |
 | 16 | 00010000 |
 | 42 | 00101010 |
 | 178 | 10110010 |
 
-Với độ rộng cố định W, miền khóa không dấu là:
+With fixed width W, the unsigned key range is:
 
 \[
 0\le x<2^W.
 \]
 
-Mọi khóa đều được viết bằng đúng W bit, kể cả khi cần thêm các bit 0 ở đầu. Vì vậy, khóa 3 trong miền 8 bit là 00000011, không phải một chuỗi có độ dài 2 bit.
+Every key is written using exactly W bits, even if leading zero bits are required. Hence key 3 in an 8-bit universe is `00000011`, not a 2-bit string.
 
-Độ rộng cố định rất quan trọng. Nếu bỏ qua các bit 0 đầu, biểu diễn 0011 và 11 trở thành cùng chuỗi, dù một hệ thống có thể muốn phân biệt độ rộng hoặc định dạng của khóa.
+Fixed width is essential. If leading zero bits were omitted, `0011` and `11` would become the same string, even though a system may need to distinguish key width or formatting.
 
-## 3. Trie nhị phân lưu khóa như thế nào?
+## 3. How Does a Binary Trie Store Keys?
 
-Mỗi node có tối đa hai con:
+Each node has at most two children:
 
-- Nhánh 0 đại diện cho bit hiện tại bằng 0.
-- Nhánh 1 đại diện cho bit hiện tại bằng 1.
+- Branch 0 represents a current bit of 0.
+- Branch 1 represents a current bit of 1.
 
-Ta đọc bit từ quan trọng nhất (MSB) đến ít quan trọng nhất (LSB). Với W=4 và các khóa 0010, 0011, 1010, trie có cấu trúc khái niệm:
+We read bits from most significant (MSB) to least significant (LSB). With W=4 and keys `0010`, `0011`, `1010`, the trie has the conceptual structure:
 
 ```text
                          root
@@ -64,93 +64,93 @@ Ta đọc bit từ quan trọng nhất (MSB) đến ít quan trọng nhất (LSB
                [0010]  [0011]     [1010]
 ```
 
-Sơ đồ rút gọn các node không có nhánh rẽ để dễ nhìn. Trong trie đầy đủ, mỗi mức tương ứng với một vị trí bit; các node trung gian có thể chỉ có một con.
+The diagram omits unbranched nodes for readability. In a full trie, each level corresponds to one bit position; intermediate nodes may have only one child.
 
-Các khóa 0010 và 0011 dùng chung ba bit đầu 001. Khóa 1010 tách khỏi hai khóa kia ngay tại bit đầu tiên.
+Keys `0010` and `0011` share the first three bits `001`. Key `1010` splits from those two keys right at the first bit.
 
-## 4. Đường đi có thứ tự bit cố định
+## 4. Fixed-Bit-Order Paths
 
-Với khóa x và độ rộng W, bit ở vị trí i (đánh số từ 0 ở LSB) được lấy bằng:
+For key x and width W, the bit at position i (0-indexed from LSB) is extracted by:
 
 \[
 bit_i(x)=(x\gg i)\mathbin{\&}1.
 \]
 
-Nếu duyệt từ MSB tới LSB, thứ tự bit là:
+When traversing from MSB to LSB, the bit sequence is:
 
 \[
 bit_{W-1}(x),bit_{W-2}(x),\ldots,bit_0(x).
 \]
 
-Ví dụ với W=8 và x=178:
+Example with W=8 and x=178:
 
 ```text
 x = 10110010
     ||||||||
-    76543210  (chỉ số bit)
+    76543210  (bit index)
 
-Đường đi:
+Path:
 root -> 1 -> 0 -> 1 -> 1 -> 0 -> 0 -> 1 -> 0
 ```
 
-Thứ tự MSB-first làm cho thứ tự từ điển của các đường đi lá tương ứng với thứ tự số nguyên không dấu. Nếu duyệt nhánh 0 trước nhánh 1, các khóa được liệt kê theo thứ tự tăng dần.
+MSB-first order makes the lexicographical order of leaf paths match the unsigned integer order. Traversing branch 0 before branch 1 enumerates keys in ascending order.
 
-## 5. Bất biến của trie nhị phân
+## 5. Invariants of a Binary Trie
 
-Một trie nhị phân độ rộng cố định duy trì các điều kiện:
+A fixed-width binary trie maintains these conditions:
 
-1. Mỗi cạnh mang nhãn 0 hoặc 1.
-2. Mỗi mức sâu tương ứng với đúng một vị trí bit, bắt đầu từ MSB.
-3. Một khóa chỉ được đánh dấu kết thúc tại độ sâu W.
-4. Đường đi từ root tới node kết thúc phải ghép thành đúng biểu diễn W bit của khóa.
-5. Node không có khóa kết thúc và không có con là node rỗng, có thể loại bỏ.
-6. Nếu lưu subtree_keys, giá trị này bằng số khóa phân biệt kết thúc trong subtree, kể cả khóa kết thúc ngay tại node.
+1. Every edge is labeled 0 or 1.
+2. Each depth level corresponds to exactly one bit position, starting from MSB.
+3. A key is marked terminal only at depth W.
+4. The path from `root` to a terminal node must concatenate to the exact W-bit representation of the key.
+5. A node with no terminal key and no children is empty and can be pruned.
+6. If `subtree_keys` is maintained, it equals the number of distinct keys terminating in that subtree, including any key terminating at the node itself.
 
-Với fixed-width trie, mọi khóa có cùng độ sâu W. Cờ terminal vẫn hữu ích để xác định khóa tồn tại và hỗ trợ biến thể có tiền tố kết thúc sớm hoặc khóa độ dài thay đổi.
+In a fixed-width trie, every key terminates at the same depth W. A `terminal` flag remains useful for indicating key presence and supporting variants with early-terminating prefixes or variable-length keys.
 
-## 6. Trie khác BST và hash table ở điểm nào?
+## 6. How Does a Trie Differ from a BST and a Hash Table?
 
-| Cấu trúc | Cách định vị khóa | Tìm kiếm điển hình | Điểm mạnh |
+| Structure | Key Lookup Mechanism | Typical Search | Strengths |
 |---|---|---:|---|
-| BST cân bằng | So sánh toàn bộ khóa tại mỗi node | O(log U) | Hỗ trợ thứ tự, predecessor và successor |
-| Hash table | Hash toàn bộ khóa vào bucket | O(1) kỳ vọng | Membership và tra cứu chính xác nhanh |
-| Binary trie | Đi theo từng bit của khóa | O(W) | Chi phí phụ thuộc độ rộng khóa; hỗ trợ tiền tố bit và XOR |
-| Patricia trie | Trie nén các đường một nhánh | O(W) theo số bit kiểm tra | Giảm node và con trỏ trên đường dài |
+| Balanced BST | Compares full keys at each node | O(log U) | Supports ordering, predecessor, and successor |
+| Hash table | Hashes full key into a bucket | O(1) expected | Fast membership and exact lookup |
+| Binary trie | Follows key bit by bit | O(W) | Cost depends on key width; supports bit prefixes and XOR |
+| Patricia trie | Trie compressing single-child paths | O(W) in checked bits | Reduces nodes and pointers along long paths |
 
-U là số khóa phân biệt. O(W) không nhất thiết nhanh hơn O(log U): với khóa 64 bit và tập dữ liệu nhỏ, BST cân bằng có thể cần ít bước hơn. Binary trie đặc biệt hữu ích khi W cố định, cần thao tác theo bit, hoặc cần truy vấn XOR.
+U is the number of distinct keys. O(W) is not necessarily faster than O(log U): with 64-bit keys and a small dataset, a balanced BST may take fewer steps. A binary trie is especially useful when W is fixed, bit-level operations are needed, or XOR queries are required.
 
-## 7. Chọn độ rộng W
+## 7. Choosing Width W
 
-Độ rộng W xác định miền khóa và chiều sâu tối đa:
+Width W determines the key range and maximum depth:
 
 \[
 0\le x\le 2^W-1.
 \]
 
-Ví dụ:
+Examples:
 
-| W | Miền số nguyên không dấu |
+| W | Unsigned Integer Range |
 |---:|---|
-| 8 | 0 đến 255 |
-| 16 | 0 đến 65,535 |
-| 32 | 0 đến 4,294,967,295 |
-| 64 | 0 đến 18,446,744,073,709,551,615 |
+| 8 | 0 to 255 |
+| 16 | 0 to 65,535 |
+| 32 | 0 to 4,294,967,295 |
+| 64 | 0 to 18,446,744,073,709,551,615 |
 
-Nếu W quá nhỏ, một số khóa không thể biểu diễn. Nếu W lớn hơn nhiều so với miền dữ liệu, đường đi có thêm nhiều mức nhưng những bit đầu thường giống nhau, tạo nhiều node một con.
+If W is too small, some keys cannot be represented. If W is much larger than the data range, paths have extra levels whose leading bits are identical, creating chains of single-child nodes.
 
-Trong hệ thống thực tế, W thường đến từ kiểu dữ liệu hoặc giao thức: uint32, uint64, địa chỉ IP, ID đã mã hóa. Không nên tự thay đổi W theo từng khóa mà không xây lại trie hoặc có quy tắc mã hóa thống nhất.
+In real systems, W usually comes from data types or protocols: `uint32`, `uint64`, IP addresses, or encoded IDs. Never vary W per key without rebuilding the trie or using a consistent encoding rule.
 
-## 8. Tìm kiếm một khóa
+## 8. Searching for a Key
 
-Để kiểm tra khóa x:
+To test key x:
 
-1. Bắt đầu ở root.
-2. Đọc bit từ MSB tới LSB.
-3. Ở mỗi mức, đi theo con 0 hoặc con 1 tương ứng.
-4. Nếu con cần đi không tồn tại, khóa chắc chắn không có.
-5. Sau W bước, trả về trạng thái terminal của node.
+1. Start at `root`.
+2. Read bits from MSB to LSB.
+3. At each level, follow child 0 or child 1 accordingly.
+4. If the required child does not exist, the key is definitely absent.
+5. After W steps, return the node's `terminal` status.
 
-Mã giả:
+Pseudocode:
 
 ```text
 CONTAINS(x):
@@ -163,22 +163,22 @@ CONTAINS(x):
     return node.terminal
 ```
 
-Tìm kiếm tốn O(W) thời gian và O(1) bộ nhớ phụ nếu chỉ giữ node hiện tại.
+Searching takes O(W) time and O(1) auxiliary space when keeping only the current node.
 
-## 9. Chèn một khóa
+## 9. Inserting a Key
 
-Để chèn x:
+To insert x:
 
-1. Xác thực x nằm trong miền W bit.
-2. Bắt đầu từ root.
-3. Với từng bit từ MSB tới LSB, tạo node con nếu chưa có.
-4. Đi theo nhánh tương ứng.
-5. Tại độ sâu W, đánh dấu terminal.
-6. Nếu khóa mới, tăng subtree_keys trên toàn bộ đường đi.
+1. Validate that x fits in W bits.
+2. Start from `root`.
+3. For each bit from MSB to LSB, create the child node if missing.
+4. Follow the corresponding branch.
+5. At depth W, mark `terminal`.
+6. If the key is new, increment `subtree_keys` along the entire path.
 
-Nếu trie biểu diễn một tập hợp, chèn lại khóa đã tồn tại không làm tăng số khóa phân biệt. Nếu ứng dụng cần multiset, phải lưu multiplicity riêng thay vì chỉ dùng cờ terminal.
+If the trie represents a set, re-inserting an existing key does not increase the distinct key count. If an application needs a multiset, store multiplicity separately rather than relying solely on the `terminal` flag.
 
-Mã giả:
+Pseudocode:
 
 ```text
 INSERT(x):
@@ -202,93 +202,93 @@ INSERT(x):
     return INSERTED
 ```
 
-Chèn tốn O(W) thời gian. Trong trường hợp xấu nhất, một khóa mới có thể tạo W node.
+Insertion takes O(W) time. In the worst case, a new key creates W nodes.
 
-## 10. Xóa một khóa và thu gọn nhánh
+## 10. Deleting a Key and Pruning Branches
 
-Xóa cần bảo toàn các nhánh còn được khóa khác sử dụng:
+Deletion must preserve branches still used by other keys:
 
-1. Đi theo đường bit của khóa và lưu đường đi.
-2. Nếu gặp nhánh không tồn tại hoặc node cuối không terminal, trả về không tìm thấy.
-3. Bỏ cờ terminal tại node cuối.
-4. Giảm subtree_keys trên đường đi một đơn vị.
-5. Đi ngược từ lá lên root; xóa node con khi subtree_keys bằng 0.
-6. Dừng khi gặp node còn chứa khóa hoặc còn subtree khác.
+1. Follow the key's bit path and record the path.
+2. If a branch is missing or the final node is not terminal, return not found.
+3. Clear the `terminal` flag on the final node.
+4. Decrement `subtree_keys` by one along the path.
+5. Walk backward from the leaf toward `root`; unlink any child whose `subtree_keys` reaches 0.
+6. Stop upon reaching a node that still holds a key or has another subtree.
 
-Ví dụ, hai khóa 1010 và 1011 chia sẻ ba bit đầu. Xóa 1010 chỉ xóa lá tương ứng; các node chung vẫn phải giữ vì 1011 còn cần chúng.
+For example, keys `1010` and `1011` share the first three bits. Deleting `1010` removes only its leaf; the shared nodes must remain because `1011` still depends on them.
 
-Mã giả:
+Pseudocode:
 
 ```text
 DELETE(x):
-    tìm node cuối và lưu path + các cạnh đã đi
-    nếu không tồn tại hoặc node cuối không terminal:
+    locate final node and save path + traversed edges
+    if missing or final node is not terminal:
         return NOT_FOUND
 
-    node cuối.terminal = false
-    giảm subtree_keys trên mọi node trong path
+    final_node.terminal = false
+    decrement subtree_keys on every node in path
 
-    duyệt các cạnh từ cuối về đầu:
-        nếu node con có subtree_keys = 0:
-            bỏ liên kết từ cha tới node con
-        ngược lại:
-            dừng
+    iterate edges in reverse:
+        if child.subtree_keys == 0:
+            unlink child from parent
+        else:
+            stop
     return DELETED
 ```
 
-Xóa tốn O(W) thời gian và O(W) bộ nhớ phụ để lưu đường đi. Nếu không lưu subtree_keys, vẫn có thể đếm node terminal trong subtree nhưng việc xác định nhánh rỗng sẽ tốn thêm thời gian.
+Deletion takes O(W) time and O(W) auxiliary space to store the path. Without `subtree_keys`, one could still check for terminal nodes in subtrees, but detecting empty branches would take extra time.
 
-## 11. Truy vấn tiền tố bit
+## 11. Bit Prefix Queries
 
-Một tiền tố bit mô tả một vùng khóa có chung một số bit đầu. Ví dụ tiền tố 101 với độ dài 3 đại diện cho mọi khóa 8 bit có dạng:
+A bit prefix describes a region of keys sharing some leading bits. For instance, prefix `101` of length 3 represents all 8-bit keys of the form:
 
 ```text
 101xxxxx
 ```
 
-Trong đó mỗi x có thể là 0 hoặc 1.
+where each `x` can be 0 or 1.
 
-Để đếm số khóa có tiền tố:
+To count keys matching a prefix:
 
-1. Đi từ root theo các bit của tiền tố.
-2. Nếu nhánh không tồn tại, kết quả bằng 0.
-3. Nếu tới node tiền tố, subtree_keys của node là số khóa có tiền tố đó.
+1. Walk from `root` along the prefix bits.
+2. If a branch is missing, the count is 0.
+3. Upon reaching the prefix node, its `subtree_keys` is the number of keys with that prefix.
 
-Nếu tiền tố dài L bit, truy vấn tốn O(L). Khi L=0, node root đại diện cho toàn bộ tập khóa.
+For a prefix of length L bits, the query takes O(L). When L=0, `root` represents the entire key set.
 
-Tiền tố bit không đồng nghĩa với tiền tố chuỗi thập phân. Ví dụ các số 12 và 13 cùng tiền tố nhị phân 0000110 ở một số độ rộng, nhưng quy tắc tiền tố phụ thuộc W và vị trí bit, không phụ thuộc cách viết số thập phân.
+A bit prefix is not the same as a decimal string prefix. For example, numbers 12 and 13 share the binary prefix `0000110` at certain widths, yet prefix matching depends on W and bit positions, not decimal digits.
 
-## 12. Tìm khóa nhỏ nhất và lớn nhất
+## 12. Finding the Minimum and Maximum Keys
 
-Với trie MSB-first, thứ tự nhánh quyết định thứ tự số nguyên không dấu:
+In an MSB-first trie, branch order determines unsigned integer order:
 
-- Muốn tìm khóa nhỏ nhất, ưu tiên nhánh 0 ở mỗi mức nếu nhánh đó chứa khóa.
-- Nếu nhánh 0 không có khóa, đi nhánh 1.
-- Muốn tìm khóa lớn nhất, làm ngược lại: ưu tiên nhánh 1.
+- To find the minimum key, prefer branch 0 at every level if it contains keys.
+- If branch 0 has no keys, take branch 1.
+- To find the maximum key, do the opposite: prefer branch 1.
 
-Nếu node lưu subtree_keys, kiểm tra nhánh có khóa trong O(1). Sau W mức, ta có khóa nhỏ nhất hoặc lớn nhất.
+If nodes store `subtree_keys`, checking whether a branch holds keys takes O(1). After W levels, we obtain the minimum or maximum key.
 
-Mỗi truy vấn tốn O(W). Nếu trie rỗng, trả về không có kết quả.
+Each query takes O(W). If the trie is empty, return no result.
 
-## 13. Tìm khóa có XOR lớn nhất
+## 13. Finding the Key Maximizing XOR
 
-Một ứng dụng đặc trưng của binary trie là tìm khóa y trong tập sao cho:
+A signature application of a binary trie is finding a key y in the set such that:
 
 \[
 y\oplus x
 \]
 
-lớn nhất, với x là khóa truy vấn và XOR được áp dụng theo W bit.
+is maximized, where x is a query key and XOR is applied across W bits.
 
-Ở mỗi vị trí bit, ta muốn bit của kết quả XOR bằng 1. Vì vậy:
+At each bit position, we want the XOR result bit to be 1. Therefore:
 
-- Nếu bit hiện tại của x là 0, ưu tiên nhánh 1.
-- Nếu bit hiện tại của x là 1, ưu tiên nhánh 0.
-- Nếu nhánh đối lập không chứa khóa, buộc phải đi nhánh cùng bit.
+- If the current bit of x is 0, prefer branch 1.
+- If the current bit of x is 1, prefer branch 0.
+- If the opposite branch has no keys, we are forced to take the matching-bit branch.
 
-Ta đi tham lam từ MSB xuống LSB. Quyết định tại bit quan trọng hơn không thể bị các bit thấp hơn đảo ngược, vì giá trị của bit cao hơn lớn hơn tổng mọi bit thấp hơn.
+We descend greedily from MSB to LSB. A choice at a more significant bit can never be overturned by lower bits, because the value of a higher bit exceeds the sum of all lower bits.
 
-Mã giả:
+Pseudocode:
 
 ```text
 MAX_XOR(x):
@@ -310,21 +310,21 @@ MAX_XOR(x):
     return chosen_key, chosen_key XOR x
 ```
 
-Truy vấn tốn O(W). Nếu tập rỗng, không có khóa phù hợp.
+The query takes O(W). If the set is empty, there is no matching key.
 
-## 14. Vì sao greedy XOR là đúng?
+## 14. Why Is Greedy XOR Correct?
 
-Xét hai kết quả XOR có bit đầu tiên khác nhau tại vị trí j tính từ MSB. Kết quả có bit 1 tại j lớn hơn kết quả có bit 0 tại j, bất kể các bit phía sau là gì, vì:
+Consider two XOR results whose first differing bit from MSB is at position j. The result with bit 1 at j is strictly greater than the result with bit 0 at j, regardless of all trailing bits, because:
 
 \[
 2^j>\sum_{i=0}^{j-1}2^i=2^j-1.
 \]
 
-Do đó, ở mỗi mức, chọn nhánh tạo bit XOR bằng 1 nếu nhánh đó có ít nhất một khóa hợp lệ là lựa chọn tối ưu. Sau khi cố định bit này, ta tiếp tục tối ưu phần hậu tố. Lặp lại từ MSB đến LSB tạo ra kết quả XOR lớn nhất.
+Hence, at each level, picking the branch that yields XOR bit 1 whenever that branch contains at least one valid key is optimal. After fixing that bit, we proceed to optimize the suffix. Repeating from MSB to LSB produces the maximum XOR value.
 
-## 15. Số nguyên có dấu và thứ tự bit
+## 15. Signed Integers and Bit Ordering
 
-Trie cơ bản trong bài dùng khóa không dấu. Nếu đưa trực tiếp biểu diễn bù hai của số âm vào trie, thứ tự từ điển bit không tương ứng thứ tự số nguyên có dấu:
+The basic trie in this lesson uses unsigned keys. If raw two's complement representations of negative numbers are inserted directly into the trie, lexicographical bit order does not match signed integer order:
 
 ```text
 8-bit two's complement:
@@ -334,44 +334,44 @@ Trie cơ bản trong bài dùng khóa không dấu. Nếu đưa trực tiếp bi
  127 = 01111111
 ```
 
-Theo thứ tự bit không dấu, các số âm sẽ nằm sau các số không âm. Nếu cần thứ tự tăng dần theo giá trị signed, ta có thể biến đổi khóa bằng cách đảo bit dấu (XOR với sign bit):
+Under unsigned bit order, negative numbers would follow non-negative numbers. If ascending order by signed value is required, transform keys by flipping the sign bit (XOR with the sign bit):
 
 \[
 encoded=(raw\_bits)\oplus 2^{W-1}.
 \]
 
-Tương đương với miền signed W bit:
+Equivalently for the W-bit signed range:
 
 \[
 encoded=x+2^{W-1}.
 \]
 
-Ánh xạ này đưa miền:
+This mapping transforms the range:
 
 \[
 [-2^{W-1},2^{W-1}-1]
 \]
 
-thành miền không dấu:
+into the unsigned range:
 
 \[
 [0,2^W-1]
 \]
 
-và bảo toàn thứ tự tăng dần. Ví dụ W=8: -128 thành 00000000, -1 thành 01111111, 0 thành 10000000, 127 thành 11111111.
+and preserves ascending order. For example, with W=8: -128 becomes `00000000`, -1 becomes `01111111`, 0 becomes `10000000`, and 127 becomes `11111111`.
 
-Nếu chỉ cần tìm XOR trên bit pattern bù hai, không nhất thiết phải đảo bit dấu; hãy xác định rõ ứng dụng muốn so sánh giá trị signed hay muốn tối đa XOR theo biểu diễn bit.
+If you only need to maximize XOR on two's complement bit patterns, flipping the sign bit may be unnecessary; make sure to clarify whether the application wants signed numeric comparisons or raw bit-pattern XOR maximization.
 
-## 16. Cài đặt Python: node và trie cố định độ rộng
+## 16. Python Implementation: Fixed-Width Node and Trie
 
-Ví dụ dưới đây biểu diễn một tập hợp khóa không dấu. Mỗi node lưu hai con, cờ terminal và số khóa phân biệt trong subtree. Cài đặt hỗ trợ:
+The example below represents a set of unsigned keys. Each node stores two children, a `terminal` flag, and the count of distinct keys in its subtree. The implementation supports:
 
-- insert và contains.
-- delete có thu gọn nhánh rỗng.
-- count_prefix theo tiền tố MSB.
-- min_key và max_key.
-- max_xor trả về cả khóa tìm được lẫn giá trị XOR.
-- iter_keys duyệt khóa theo thứ tự tăng dần.
+- `insert` and `contains`.
+- `delete` with pruning of empty branches.
+- `count_prefix` by MSB prefix.
+- `min_key` and `max_key`.
+- `max_xor` returning both the chosen key and the XOR value.
+- `iter_keys` iterating over keys in ascending order.
 
 ```python
 class _TrieNode:
@@ -540,7 +540,7 @@ class BinaryTrie:
                 stack.append((zero, depth + 1, prefix << 1))
 ```
 
-## 17. Ví dụ sử dụng
+## 17. Usage Example
 
 ```python
 trie = BinaryTrie(width=8)
@@ -548,7 +548,7 @@ trie = BinaryTrie(width=8)
 trie.insert(0b10110000)
 trie.insert(0b10110101)
 trie.insert(0b00110000)
-trie.insert(0b10110000)  # khóa trùng, không tăng số lượng
+trie.insert(0b10110000)  # duplicate key, does not increase count
 
 print(len(trie))
 # 3
@@ -577,11 +577,11 @@ print(trie.count_prefix(0b101, 3))
 # 1
 ```
 
-Trong ví dụ, các khóa có tiền tố 101 là 176 và 181. Truy vấn XOR với 178 chọn khóa 48 vì 48 XOR 178 bằng 130, lớn hơn XOR với hai khóa còn lại.
+In this example, the keys with prefix `101` are 176 and 181. Querying XOR against 178 chooses key 48 because 48 XOR 178 equals 130, larger than XOR with the other two keys.
 
-## 18. Chuyển đổi số nguyên có dấu
+## 18. Converting Signed Integers
 
-Nếu ứng dụng lưu số nguyên signed W bit nhưng cần trie có thứ tự tăng dần theo giá trị, hãy chuyển đổi trước khi insert và đảo ngược sau khi truy vấn:
+If an application stores W-bit signed integers yet needs the trie to order them by signed value, convert before inserting and reverse after querying:
 
 ```python
 def encode_signed(value, width):
@@ -623,166 +623,166 @@ print(ordered_signed)
 # [-128, -1, 0, 42, 127]
 ```
 
-Phép biến đổi này chỉ dùng cho miền signed cố định W bit. Với số nguyên độ dài tùy ý, cần chọn miền và quy tắc mã hóa rõ ràng trước khi xây trie.
+This transformation applies only to fixed W-bit signed ranges. For arbitrary-length integers, establish a clear range and encoding rule before building the trie.
 
-## 19. Độ phức tạp thời gian
+## 19. Time Complexity
 
-Đặt:
+Let:
 
-- W: số bit cố định của mỗi khóa.
-- U: số khóa phân biệt đang lưu.
-- L: độ dài tiền tố cần truy vấn.
+- W: fixed number of bits per key.
+- U: number of distinct stored keys.
+- L: prefix length for queries.
 
-| Thao tác | Thời gian |
+| Operation | Time |
 |---|---:|
 | contains | O(W) |
 | insert | O(W) |
-| delete và prune | O(W) |
+| delete and prune | O(W) |
 | count_prefix | O(L) |
 | min_key / max_key | O(W) |
 | max_xor | O(W) |
-| Duyệt toàn bộ khóa | O(S), với S là số node được duyệt |
+| Iterate all keys | O(S), where S is the number of visited nodes |
 
-Mỗi thao tác đường đi kiểm tra tối đa W bit. Vì vậy, độ phức tạp không phụ thuộc trực tiếp U khi W cố định. Tuy nhiên, W có thể là 32, 64 hoặc lớn hơn; đây vẫn là chi phí phải tính khi so sánh với hash table hoặc BST.
+Each path operation inspects at most W bits. Thus complexity does not depend directly on U when W is fixed. However, W can be 32, 64, or larger; that cost must still be weighed against hash tables or BSTs.
 
-## 20. Độ phức tạp bộ nhớ
+## 20. Space Complexity
 
-Mỗi node có tối đa hai tham chiếu con, một cờ terminal và metadata tùy chọn. Trong trường hợp xấu nhất, mỗi khóa mới có thể tạo W node:
+Each node has at most two child references, a `terminal` flag, and optional metadata. In the worst case, each new key can create W nodes:
 
 \[
 S=O(UW).
 \]
 
-S cũng bị chặn bởi số node của cây nhị phân đầy đủ độ sâu W:
+S is also bounded by the node count of a full binary tree of depth W:
 
 \[
 S\le 2^{W+1}-1.
 \]
 
-Trong thực tế, các khóa chia sẻ tiền tố sẽ chia sẻ node, nhưng những tập khóa phân tán đều trên miền bit có thể tạo nhiều nhánh và node một con. Metadata subtree_keys giúp truy vấn nhanh hơn nhưng chiếm thêm bộ nhớ mỗi node.
+In practice, keys sharing prefixes share nodes, yet key sets spread across the bit space can create many branches and single-child nodes. The `subtree_keys` metadata speeds up queries at the cost of extra memory per node.
 
-Trie nhị phân thường tốn bộ nhớ nhiều hơn hash table lưu khóa trong bucket hoặc mảng compact. Nó đổi bộ nhớ lấy đường đi theo bit có độ dài cố định và các truy vấn chuyên biệt.
+A binary trie typically consumes more memory than a hash table storing keys in buckets or a compact array. It trades memory for fixed-length bit paths and specialized queries.
 
-## 21. Nén đường đi: Patricia trie
+## 21. Path Compression: Patricia Trie
 
-Nếu nhiều node chỉ có một con, có thể nén các đoạn đường đi không có nhánh rẽ. **Patricia trie** (radix trie nén) lưu vị trí bit phân nhánh thay vì tạo một node cho từng bit.
+When many nodes have only a single child, unbranched path segments can be compressed. A **Patricia trie** (compressed radix trie) stores branching bit positions instead of creating one node per bit.
 
-Ví dụ:
+Example:
 
 ```text
 Binary trie:
 root -> 1 -> 0 -> 1 -> 1 -> 0 -> 0 -> ...
 
 Compressed trie:
-root -- kiểm tra bit 7, bit 4, bit 1 --> leaf
+root -- check bit 7, bit 4, bit 1 --> leaf
 ```
 
-Patricia trie giảm đáng kể số node trong dữ liệu thưa hoặc các khóa có tiền tố dài giống nhau. Đổi lại, node cần lưu chỉ số bit cần kiểm tra và thao tác phải xác minh các bit bỏ qua để tránh nhận nhầm khóa.
+A Patricia trie significantly reduces node count on sparse data or keys with long shared prefixes. In return, nodes must store which bit index to inspect, and operations must verify skipped bits to avoid false matches.
 
-Trie đầy đủ đơn giản hơn để học và cài đặt; Patricia trie thường đáng cân nhắc khi overhead con trỏ chiếm nhiều bộ nhớ.
+A full trie is simpler to learn and implement; a Patricia trie is worth considering when pointer overhead dominates memory.
 
-## 22. Ứng dụng thực tế
+## 22. Practical Applications
 
-**Tìm tiền tố địa chỉ mạng:** địa chỉ IPv4 là khóa 32 bit, IPv6 là 128 bit. Trie theo bit có thể biểu diễn prefix và hỗ trợ longest-prefix match. Bài toán routing thường cần tìm tiền tố dài nhất khớp địa chỉ đích, có thể đánh dấu route ở node kết thúc tiền tố thay vì chỉ ở độ sâu W.
+**Network address prefix matching:** IPv4 addresses are 32-bit keys, IPv6 are 128-bit. A bitwise trie represents prefixes and supports longest-prefix match. Routing problems often look for the longest prefix matching a destination address, marking routes at prefix-terminating nodes rather than only at depth W.
 
-**Tìm cặp có XOR lớn:** trong bài toán số nguyên, trie cho phép tìm khóa tạo XOR lớn nhất với query trong O(W), hữu ích cho các bài toán tối ưu XOR trên tập.
+**Maximum-XOR pairs:** in integer problems, a trie finds the key producing the largest XOR with a query in O(W), useful for XOR optimization problems on sets.
 
-**Lưu ID nhị phân:** các ID có độ rộng cố định có thể chia sẻ tiền tố và hỗ trợ truy vấn theo prefix.
+**Storing binary IDs:** fixed-width IDs can share prefixes and support prefix queries.
 
-**Tách không gian khóa:** các nhánh đầu tiên phân hoạch miền số thành các khoảng nhị phân, hữu ích khi xử lý theo shard hoặc vùng.
+**Partitioning key spaces:** top-level branches partition the integer range into binary intervals, useful for sharded or range-based processing.
 
-## 23. Những lỗi thường gặp
+## 23. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct Approach |
 |---|---|---|
-| Không cố định W | Cùng số có biểu diễn bit khác độ dài | Chọn width theo kiểu khóa hoặc giao thức |
-| Duyệt LSB-first nhưng diễn giải như MSB-first | Thứ tự số và prefix bị đảo | Ghi rõ thứ tự bit và dùng nhất quán |
-| Quên kiểm tra miền khóa | Bit vượt width hoặc key âm đi vào trie | Validate trước mọi thao tác |
-| Dùng bool như integer | True/False bị nhận thành 1/0 ngoài ý muốn | Từ chối bool nếu API chỉ nhận số nguyên |
-| Chèn khóa trùng rồi tăng count | Đếm số lần insert thay vì số khóa phân biệt | Chỉ tăng subtree count khi terminal chuyển false sang true |
-| Xóa node chung của nhiều khóa | Các khóa còn lại mất đường đi | Chỉ prune subtree có count bằng 0 |
-| Không giảm subtree_keys khi xóa | Prefix count và nhánh hợp lệ sai | Cập nhật toàn bộ đường đi |
-| Dùng prefix thập phân thay prefix bit | Truy vấn sai miền khóa | Định nghĩa prefix theo bit và W |
-| Dùng thứ tự unsigned cho khóa signed | Số âm nằm sau số không âm | Đảo sign bit hoặc cộng bias |
-| Nhầm XOR lớn nhất với số lớn nhất | Chọn sai nhánh | Ưu tiên bit XOR bằng 1 từ MSB |
-| Cho rằng O(W) luôn nhanh hơn O(log U) | Chọn cấu trúc không phù hợp | So sánh W thực tế, U và workload |
-| Bỏ qua overhead node | Bộ nhớ tăng mạnh | Cân nhắc Patricia trie hoặc layout compact |
+| Failing to fix W | Same number has bit representations of different lengths | Choose width by key type or protocol |
+| Traversing LSB-first while interpreting as MSB-first | Numeric and prefix order is reversed | State bit order explicitly and use it consistently |
+| Skipping key-bounds validation | Bits exceed width or negative keys enter the trie | Validate before every operation |
+| Treating `bool` as `int` | `True`/`False` silently accepted as `1`/`0` | Reject `bool` when the API expects integers |
+| Incrementing count on duplicate insert | Counts insert calls instead of distinct keys | Increment subtree counts only when `terminal` flips from false to true |
+| Deleting shared nodes used by other keys | Remaining keys lose their path | Prune a subtree only when its count is 0 |
+| Failing to decrement `subtree_keys` on deletion | Prefix counts and branch checks go stale | Update the entire path |
+| Confusing decimal prefixes with bit prefixes | Queries target wrong key ranges | Define prefixes strictly in bits and W |
+| Using unsigned order for signed keys | Negative numbers sort after non-negative numbers | Flip the sign bit or add a bias |
+| Confusing maximum XOR with maximum key | Picks the wrong branch | Prefer the bit yielding XOR = 1 from MSB down |
+| Assuming O(W) is always faster than O(log U) | Chooses a suboptimal structure | Compare actual W, U, and workload |
+| Ignoring node overhead | Memory grows rapidly | Consider a Patricia trie or compact layout |
 
-## 24. Bài tập vận dụng
+## 24. Practice Exercises
 
-**Bài 1 — Đường đi.** Với W=8 và khóa 10100110, hãy ghi thứ tự nhánh từ root tới lá.
+**Exercise 1 — Path.** With W=8 and key `10100110`, write the branch sequence from root to leaf.
 
-**Gợi ý:** Đi theo các bit từ trái sang phải, tức MSB tới LSB.
+**Hint:** Follow bits from left to right, i.e., MSB to LSB.
 
-**Bài 2 — Miền khóa.** Trie có W=12 lưu được các khóa không dấu trong khoảng nào?
+**Exercise 2 — Key Universe.** What range of unsigned keys can a trie with W=12 store?
 
-**Gợi ý:** Từ 0 đến 2^12-1.
+**Hint:** From 0 to 2^12-1.
 
-**Bài 3 — Prefix.** Tiền tố 101 với độ dài 3 đại diện cho bao nhiêu hậu tố bit trong trie W=8?
+**Exercise 3 — Prefix.** How many bit suffixes does a 3-bit prefix `101` represent in a W=8 trie?
 
-**Gợi ý:** Có 5 bit tự do, tức 2^5 mẫu bit.
+**Hint:** There are 5 free bits, i.e., 2^5 bit patterns.
 
-**Bài 4 — Bất biến.** Vì sao một khóa fixed-width chỉ kết thúc ở độ sâu W?
+**Exercise 4 — Invariant.** Why does a fixed-width key terminate only at depth W?
 
-**Gợi ý:** Mỗi mức tiêu thụ đúng một bit và mọi khóa có cùng độ rộng.
+**Hint:** Each level consumes one bit and every key has the same width.
 
-**Bài 5 — Duplicate.** Điều gì xảy ra khi insert cùng một khóa hai lần trong set trie?
+**Exercise 5 — Duplicate.** What happens when inserting the same key twice into a set trie?
 
-**Gợi ý:** Lần hai không tạo khóa mới và không tăng subtree_keys.
+**Hint:** The second insert creates no new key and does not increment `subtree_keys`.
 
-**Bài 6 — Delete.** Khi xóa một khóa, khi nào một node trên đường đi có thể được prune?
+**Exercise 6 — Delete.** When deleting a key, when can a node along the path be pruned?
 
-**Gợi ý:** Khi subtree_keys của node bằng 0.
+**Hint:** When the node's `subtree_keys` equals 0.
 
-**Bài 7 — Prefix count.** Vì sao subtree_keys tại node tiền tố cho biết số khóa khớp tiền tố?
+**Exercise 7 — Prefix count.** Why does `subtree_keys` at a prefix node give the number of keys matching that prefix?
 
-**Gợi ý:** Mọi khóa trong subtree đều có chung các bit trên đường đi tới node đó.
+**Hint:** Every key in the subtree shares all bits on the path to that node.
 
-**Bài 8 — XOR.** Nếu query bit hiện tại là 0, nhánh nào được ưu tiên để tối đa XOR?
+**Exercise 8 — XOR.** If the current query bit is 0, which branch is preferred to maximize XOR?
 
-**Gợi ý:** Nhánh 1, nếu nhánh đó có khóa.
+**Hint:** Branch 1, if that branch contains at least one key.
 
-**Bài 9 — Greedy.** Vì sao không thể để bit thấp hơn bù lại một bit XOR cao hơn bị mất?
+**Exercise 9 — Greedy.** Why can't lower bits compensate for losing a higher XOR bit?
 
-**Gợi ý:** Giá trị của bit j lớn hơn tổng tất cả bit thấp hơn.
+**Hint:** The value of bit j exceeds the sum of all lower bits.
 
-**Bài 10 — Signed.** Với W=8, phép đổi signed sang unsigned đưa -1 thành giá trị nào?
+**Exercise 10 — Signed.** With W=8, what value does the signed-to-unsigned encoding map -1 to?
 
-**Gợi ý:** -1 + 128 = 127.
+**Hint:** -1 + 128 = 127.
 
-**Bài 11 — Complexity.** Trie 64 bit tìm kiếm một khóa trong bao nhiêu bước tối đa?
+**Exercise 11 — Complexity.** At most how many bit steps does a 64-bit trie take to search for a key?
 
-**Gợi ý:** 64 bước theo bit, tức O(W).
+**Hint:** 64 bit steps, i.e., O(W).
 
-**Bài 12 — Compression.** Patricia trie giảm loại overhead nào của binary trie đầy đủ?
+**Exercise 12 — Compression.** Which type of overhead in a full binary trie does a Patricia trie reduce?
 
-**Gợi ý:** Các node một con trên đoạn không có điểm phân nhánh.
+**Hint:** Single-child nodes along unbranched path segments.
 
-## 25. Checklist thiết kế binary trie
+## 25. Binary Trie Design Checklist
 
-Trước khi triển khai, hãy xác định:
+Before implementing, determine:
 
-1. **Key domain:** khóa không dấu hay signed?
-2. **Width:** số bit W có cố định không?
-3. **Bit order:** đi từ MSB hay LSB?
-4. **Encoding:** số âm có cần đảo sign bit để giữ thứ tự không?
-5. **Terminal:** node nào đánh dấu khóa tồn tại?
-6. **Duplicates:** cấu trúc biểu diễn set hay multiset?
-7. **Metadata:** có cần subtree_keys cho prefix count/pruning?
-8. **Insert:** khóa trùng có làm count tăng không?
-9. **Delete:** nhánh rỗng được prune đúng cách?
-10. **Prefix:** prefix_length và quy tắc căn bit đã rõ?
-11. **XOR:** greedy có ưu tiên nhánh đối lập từ MSB?
-12. **Bounds:** mọi thao tác có validate miền khóa?
-13. **Complexity:** W có đủ nhỏ để O(W) phù hợp?
-14. **Memory:** số node và overhead con trỏ có chấp nhận được?
-15. **Compression:** có nên dùng Patricia trie?
-16. **Alternatives:** hash table, BST cân bằng hoặc mảng có phù hợp hơn?
+1. **Key domain:** are keys unsigned or signed?
+2. **Width:** is bit width W fixed?
+3. **Bit order:** traverse from MSB or LSB?
+4. **Encoding:** do negative numbers need sign-bit flipping to preserve order?
+5. **Terminal:** which nodes mark key presence?
+6. **Duplicates:** does the structure represent a set or a multiset?
+7. **Metadata:** is `subtree_keys` needed for prefix counts and pruning?
+8. **Insert:** do duplicate keys keep counts unchanged?
+9. **Delete:** are empty branches pruned properly?
+10. **Prefix:** are `prefix_length` and bit alignment clearly specified?
+11. **XOR:** does greedy traversal prefer the opposite branch from MSB down?
+12. **Bounds:** do all operations validate key ranges?
+13. **Complexity:** is W small enough for O(W) to be practical?
+14. **Memory:** are node count and pointer overhead acceptable?
+15. **Compression:** should a Patricia trie be used?
+16. **Alternatives:** would a hash table, balanced BST, or array be a better fit?
 
-## 26. Tổng kết
+## 26. Summary
 
-**Trie nhị phân biểu diễn mỗi khóa số nguyên bằng một đường đi qua W nhánh bit.** Các khóa có chung tiền tố chia sẻ node; tìm kiếm, chèn và xóa đều đi tối đa W mức. Với MSB-first, duyệt nhánh 0 trước nhánh 1 tạo thứ tự tăng dần cho khóa không dấu. Metadata subtree_keys hỗ trợ đếm khóa theo tiền tố và xác định nhánh còn dữ liệu khi xóa.
+**A binary trie represents each integer key as a path through W bit branches.** Keys sharing a prefix share nodes; search, insertion, and deletion each traverse at most W levels. With MSB-first ordering, visiting branch 0 before branch 1 yields ascending order for unsigned keys. `subtree_keys` metadata supports prefix counting and identifies non-empty branches during deletion.
 
-Trie còn hỗ trợ truy vấn chuyên biệt như tìm khóa nhỏ nhất, lớn nhất và khóa tạo XOR lớn nhất với query. Để giữ thứ tự số nguyên có dấu, có thể đảo sign bit hoặc cộng bias trước khi lưu. Chi phí thời gian là O(W), còn bộ nhớ xấu nhất O(UW); Patricia trie có thể nén các đường một nhánh để giảm số node.
+A trie also supports specialized queries such as finding the minimum key, maximum key, and the key maximizing XOR with a query. To preserve signed integer order, flip the sign bit or add a bias before storing. Time cost is O(W), and worst-case space is O(UW); a Patricia trie can compress single-child paths to reduce node count.
 
-Khi thiết kế, hãy xác định miền khóa, độ rộng, thứ tự bit và semantics duplicate ngay từ đầu. **Đường đi bit chỉ có ý nghĩa khi mọi worker và mọi thao tác dùng cùng một quy ước biểu diễn khóa.**
+When designing one, specify the key domain, width, bit order, and duplicate semantics upfront. **Bit paths are meaningful only when every worker and every operation uses the same key-representation convention.**

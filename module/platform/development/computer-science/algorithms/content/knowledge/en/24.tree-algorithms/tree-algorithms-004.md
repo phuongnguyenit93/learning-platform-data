@@ -1,35 +1,35 @@
-# Tổ tiên nhảy bậc bằng binary lifting
+# K-th Ancestor via Binary Lifting
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**Binary lifting** (*nhảy bậc nhị phân*, *doubling*) là kỹ thuật tiền xử lý trong nhóm **Thuật toán trên cây**, dùng để trả lời nhanh câu hỏi:
+**Binary lifting** (*doubling*) is a preprocessing technique in **Tree Algorithms** used to quickly answer the question:
 
-> “Đỉnh nào là **tổ tiên bậc k** của đỉnh v?”
+> “Which vertex is the **k-th ancestor** of vertex v?”
 
-Thay vì đi từng cạnh cha từ v lên trên k lần, ta chuẩn bị trước tổ tiên cách v **1, 2, 4, 8, 16, ... cạnh**, rồi tách k thành tổng những lũy thừa của 2. Cách này thường có **tiền xử lý O(n log n)**, **bộ nhớ O(n log n)** và mỗi truy vấn **O(log n)** trong trường hợp xấu nhất, với n là số đỉnh. Nó đặc biệt hữu ích khi có rất nhiều truy vấn trên cùng một cây hoặc một rừng cố định.
+Instead of walking up parent edges one by one from v k times, we precompute ancestors at distances **1, 2, 4, 8, 16, ... edges** above v, then decompose k into a sum of powers of 2. This approach typically achieves **O(n log n) preprocessing**, **O(n log n) memory**, and **O(log n) worst-case time per query**, where n is the number of vertices. It is especially effective when many queries are asked on the same static tree or forest.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **cha trực tiếp**, **tổ tiên**, **tổ tiên bậc k**, **độ sâu**, **gốc** và **tổ tiên chung gần nhất** (*lowest common ancestor — LCA*).
-2. Biểu diễn cây có gốc bằng `parent[v]`, hiểu điều kiện không chu trình và mỗi đỉnh chỉ có tối đa một cha.
-3. Xây bảng `up[j][v]` là tổ tiên cách v `2^j` cạnh theo công thức **doubling**.
-4. Trả lời truy vấn tổ tiên bậc k bằng **phân tích bit của k**, xử lý k=0, k lớn hơn độ sâu và tổ tiên không tồn tại.
-5. Tiền xử lý cây bằng DFS/BFS **không đệ quy**, tránh lỗi tràn call stack khi cây là một đường rất sâu.
-6. Mở rộng sang rừng có nhiều gốc, phát hiện parent input lỗi, self-parent hoặc chu trình.
-7. Hiểu cách **nâng hai đỉnh lên cùng độ sâu** và tìm **LCA trong O(log n)** bằng cùng bảng nhảy.
-8. Viết chương trình **Java 17+** hoàn chỉnh, có kiểm tra dữ liệu, các truy vấn xác định và stdout có thể kiểm chứng.
-9. Chứng minh tính đúng, phân tích độ phức tạp, tránh tràn khi dịch bit và nhận ra trường hợp thuật toán không phù hợp.
-10. Vận dụng cho khoảng cách theo số cạnh, kiểm tra quan hệ tổ tiên và các bài toán truy vấn tĩnh trên cây.
+1. Distinguish **direct parent**, **ancestor**, **k-th ancestor**, **depth**, **root**, and **lowest common ancestor** (*LCA*).
+2. Represent a rooted tree using `parent[v]`, understanding acyclicity and the at-most-one-parent condition.
+3. Build the table `up[j][v]`, the ancestor `2^j` edges above v, via the **doubling** recurrence.
+4. Answer k-th ancestor queries using **bit decomposition of k**, handling k=0, k larger than depth, and nonexistent ancestors.
+5. Preprocess a tree using **non-recursive** DFS/BFS, avoiding call-stack overflow on deep path trees.
+6. Extend to forests with multiple roots and detect invalid parent inputs, self-parents, or cycles.
+7. Understand how to **lift two vertices to the same depth** and find **LCA in O(log n)** using the same jump table.
+8. Write a complete **Java 17+** program with input validation, deterministic queries, and verifiable stdout.
+9. Prove correctness, analyze complexity, avoid overflow during bit shifts, and recognize when the algorithm is inappropriate.
+10. Apply it to edge-count distances, ancestor checks, and static tree query problems.
 
 ---
 
-## 1. Mô hình cây có gốc
+## 1. Rooted Tree Model
 
-### 1.1. Từ cây vô hướng đến cây có gốc
+### 1.1. From an Undirected Tree to a Rooted Tree
 
-Một **cây** là đồ thị vô hướng liên thông và không có chu trình. Với n đỉnh, cây có đúng n−1 cạnh (n≥1). Khi ta **chọn một đỉnh r làm gốc**, mọi đỉnh còn lại có một **cha trực tiếp** (*parent*) duy nhất: hàng xóm đi về phía r trên đường đi đơn duy nhất.
+A **tree** is a connected, acyclic undirected graph. With n vertices, a tree has exactly n−1 edges (n≥1). Once we **choose a vertex r as the root**, every remaining vertex has a unique **direct parent**: the neighbor toward r along the unique simple path.
 
-Ví dụ:
+Example:
 
 ```text
            0
@@ -41,7 +41,7 @@ Ví dụ:
     7   8   9  10
 ```
 
-Đây là cây đã chọn gốc 0, có 11 đỉnh. Ta có:
+This tree is rooted at 0 and has 11 vertices. We have:
 
 ```text
 parent[0] = -1
@@ -52,16 +52,16 @@ parent[7] = 3, parent[8] = 3
 parent[9] = 5, parent[10] = 6
 ```
 
-Quy ước `-1` nghĩa là **không có cha**; nó không phải một đỉnh thật. Nếu cây được đánh số 1-based, nhiều bài dùng 0 làm sentinel; cần chọn đúng một quy ước và nhất quán.
+The convention `-1` means **no parent**; it is not a real vertex. If vertices are 1-based, many problems use 0 as the sentinel; choose one convention and stick to it consistently.
 
-### 1.2. Cha và tổ tiên
+### 1.2. Parents and Ancestors
 
-- **Cha trực tiếp** của v là đỉnh có cạnh đi lên một bước.
-- **Ông/bà** là tổ tiên bậc 2: cha của cha.
-- **Tổ tiên bậc k** là đỉnh đạt được sau đúng k lần chuyển từ đỉnh hiện tại lên cha.
-- **Gốc** không có cha; đi lên quá gốc cho kết quả không tồn tại.
+- The **direct parent** of v is the vertex one step upward.
+- The **grandparent** is the 2nd ancestor: the parent of the parent.
+- The **k-th ancestor** is the vertex reached after exactly k steps from the current vertex to its parent.
+- The **root** has no parent; stepping past the root yields nonexistent.
 
-Định nghĩa chính xác:
+Exact definition:
 
 \[
 ancestor(v,0)=v,
@@ -72,20 +72,20 @@ ancestor(v,k)=parent(ancestor(v,k-1))
 \quad(k\ge1),
 \]
 
-trong đó nếu một bước trước đã không có đỉnh thì kết quả tiếp tục là **không tồn tại**.
+where if an earlier step already has no vertex, the result remains **nonexistent**.
 
-**Quy ước k=0 quan trọng:** tổ tiên bậc 0 của v là **chính v**. Một số đề dùng cách đếm khác, nên luôn đọc định nghĩa bài toán trước khi áp dụng công thức.
+**Important k=0 convention:** the 0-th ancestor of v is **v itself**. Some problems count differently, so always read the problem definition before applying formulas.
 
-### 1.3. Độ sâu
+### 1.3. Depth
 
-`depth[v]` là **số cạnh** từ gốc của cây tới v:
+`depth[v]` is the **number of edges** from the tree's root to v:
 
 \[
 depth[root]=0,\qquad
 depth[child]=depth[parent]+1.
 \]
 
-Với cây trên:
+For the tree above:
 
 ```text
 depth[0] = 0
@@ -94,17 +94,17 @@ depth[3] = depth[4] = depth[5] = depth[6] = 2
 depth[7] = depth[8] = depth[9] = depth[10] = 3
 ```
 
-Đi tới tổ tiên bậc k làm độ sâu giảm đúng k nếu tổ tiên ấy tồn tại. Vì vậy:
+Moving to the k-th ancestor decreases depth by exactly k if that ancestor exists. Thus:
 
 \[
 k>depth[v]\implies ancestor(v,k)=-1.
 \]
 
-Đây là cách kiểm tra biên rất hiệu quả trước khi đọc bất kỳ phần tử bảng nhảy nào.
+This is a very effective boundary check before reading any entry of the jump table.
 
-### 1.4. Khi nào dùng “rừng”?
+### 1.4. When Do We Use a “Forest”?
 
-Một **rừng có gốc** (*rooted forest*) gồm nhiều cây rời nhau, mỗi cây có một gốc. Ví dụ bổ sung:
+A **rooted forest** consists of multiple disjoint trees, each with its own root. Additional example:
 
 ```text
     11
@@ -112,42 +112,42 @@ Một **rừng có gốc** (*rooted forest*) gồm nhiều cây rời nhau, mỗ
     12
 ```
 
-Khi ấy ta có **13 đỉnh**, hai cây riêng:
+Then we have **13 vertices** in two separate trees:
 
-- Cây thứ nhất có gốc 0, chứa 0 đến 10.
-- Cây thứ hai có gốc 11, chứa 11 và 12.
+- The first tree is rooted at 0, containing 0 through 10.
+- The second tree is rooted at 11, containing 11 and 12.
 
-Binary lifting vẫn hoạt động **riêng trên mỗi cây**. Tổ tiên của v không thể nhảy sang cây khác. Nếu hỏi LCA của hai đỉnh thuộc hai cây khác nhau, câu trả lời phải là **không tồn tại**.
+Binary lifting still works **independently on each tree**. An ancestor of v can never jump into another tree. When querying the LCA of two vertices in different trees, the answer must be **nonexistent**.
 
-### 1.5. Không phải đồ thị nào cũng là cây cha
+### 1.5. Not Every Graph Is a Parent Tree
 
-Một đồ thị tổng quát có chu trình hoặc một đỉnh có nhiều cha không tạo ngay được định nghĩa `parent[v]` nhất quán cho binary lifting. Nếu đầu vào là **đồ thị vô hướng**, phải xác định nó là cây/rừng và **chọn gốc** rồi duyệt để xây parent.
+A general graph with cycles or a vertex with multiple parents does not immediately yield a consistent `parent[v]` definition for binary lifting. If the input is an **undirected graph**, you must verify it is a tree/forest and **choose roots** and traverse to construct `parent`.
 
-Nếu đầu vào là **DAG** có nhiều đường đi tới cùng một đỉnh, khái niệm “tổ tiên bậc k” dựa trên **một cha duy nhất** không tự xác định. Binary lifting dùng ở đây giả sử ta đã có **một quan hệ cha tạo rừng**, không phải tùy tiện lấy một hàng xóm làm cha ở một graph bất kỳ.
+If the input is a **DAG** with multiple paths to the same vertex, the notion of “k-th ancestor” based on a **unique parent** is not naturally defined. Binary lifting here assumes we already have a **parent relation forming a forest**, rather than arbitrarily picking one neighbor as parent in an arbitrary graph.
 
 ---
 
-## 2. Giải pháp đơn giản: đi lên k lần
+## 2. Naive Solution: Walk Up k Times
 
-Nếu đã có mảng `parent[]`, cách trực tiếp là:
+Once you have the `parent[]` array, the direct approach is:
 
 ```text
 kthAncestorNaive(v,k):
-    if k < 0: báo lỗi
-    repeat k lần:
+    if k < 0: report error
+    repeat k times:
         if v == -1:
             return -1
         v = parent[v]
     return v
 ```
 
-Ví dụ với đỉnh 8:
+Example for vertex 8:
 
 ```text
 8 -> 3 -> 1 -> 0 -> -1
 ```
 
-Suy ra:
+Hence:
 
 ```text
 ancestor(8,0) = 8
@@ -157,61 +157,61 @@ ancestor(8,3) = 0
 ancestor(8,4) = -1
 ```
 
-### 2.1. Độ phức tạp
+### 2.1. Complexity
 
-Một truy vấn mất `O(k)` phép nhảy cha trong trường hợp tổ tiên bậc k tồn tại, hoặc tối đa `O(depth[v]+1)` nếu ta dừng khi lên quá gốc. Nếu có q truy vấn cùng trên một cây dài n, cách trực tiếp có thể mất tới `O(qn)`.
+A single query takes `O(k)` parent steps when the k-th ancestor exists, or at most `O(depth[v]+1)` if we stop once stepping past the root. With q queries on a path tree of length n, the naive approach can take up to `O(qn)`.
 
-Ví dụ cây là một đường có 100.000 đỉnh và có 100.000 câu hỏi tổ tiên bậc 80.000: việc nhảy từng bước dẫn tới hàng tỷ phép đọc mảng, không hiệu quả.
+For example, on a path tree of 100,000 vertices with 100,000 queries for the 80,000-th ancestor: stepping one by one performs billions of array reads, which is too slow.
 
-### 2.2. Khi nào cách đơn giản vẫn hợp lý?
+### 2.2. When Is the Naive Approach Still Reasonable?
 
-Nếu chỉ có một vài truy vấn với k nhỏ, cách đi từng cha rất dễ viết, không cần bảng lớn. Binary lifting có chi phí tiền xử lý và bộ nhớ cao hơn, nên nó đặc biệt có lợi khi:
+If there are only a few queries with small k, walking parent links is very easy to write and needs no large table. Binary lifting has higher preprocessing and memory cost, so it pays off specifically when:
 
-- Cây/rừng **ít thay đổi**.
-- Có **nhiều truy vấn**.
-- k có thể rất lớn.
-- Cần thêm các phép toán như LCA, khoảng cách, hoặc tổng/min trên đường đi.
+- The tree/forest **rarely changes**.
+- There are **many queries**.
+- k can be very large.
+- Additional operations like LCA, distance, or path sum/min are needed.
 
-Không nên tự động dùng O(n log n) bộ nhớ nếu bài chỉ cần một phép hỏi k=1.
+Do not blindly allocate O(n log n) memory if a problem only asks a single k=1 lookup.
 
 ---
 
-## 3. Ý tưởng doubling: từ 1 bước đến 2, 4, 8, ...
+## 3. Doubling Idea: From 1 Step to 2, 4, 8, ...
 
-Thay vì chỉ lưu cha trực tiếp, ta lưu các **cú nhảy lũy thừa của 2**.
+Instead of storing only the direct parent, we store **power-of-two jumps**.
 
-Định nghĩa:
+Define:
 
 \[
-up[j][v]=\text{tổ tiên của }v\text{ cách }2^j\text{ cạnh}.
+up[j][v]=\text{ancestor of }v\text{ at distance }2^j\text{ edges}.
 \]
 
-Các mức:
+Levels:
 
-| j | Độ dài bước nhảy | Ý nghĩa của `up[j][v]` |
+| j | Jump Length | Meaning of `up[j][v]` |
 | ---: | ---: | --- |
-| 0 | 1 | Cha trực tiếp |
-| 1 | 2 | Cha của cha |
-| 2 | 4 | Tổ tiên cách 4 cạnh |
-| 3 | 8 | Tổ tiên cách 8 cạnh |
-| 4 | 16 | Tổ tiên cách 16 cạnh |
-| j | `2^j` | Tổ tiên cách `2^j` cạnh |
+| 0 | 1 | Direct parent |
+| 1 | 2 | Parent of parent |
+| 2 | 4 | Ancestor 4 edges up |
+| 3 | 8 | Ancestor 8 edges up |
+| 4 | 16 | Ancestor 16 edges up |
+| j | `2^j` | Ancestor `2^j` edges up |
 
-Nếu tổ tiên ấy không tồn tại, ghi `-1`.
+If that ancestor does not exist, store `-1`.
 
-### 3.1. Cơ sở
+### 3.1. Base Case
 
-Cấp 0 chính là mảng cha:
+Level 0 is simply the parent array:
 
 \[
 \boxed{up[0][v]=parent[v].}
 \]
 
-Với gốc r, `up[0][r]=-1`.
+For a root r, `up[0][r]=-1`.
 
-### 3.2. Công thức quy hoạch động
+### 3.2. Dynamic Programming Recurrence
 
-Để nhảy `2^j` bước, thực hiện **hai lần nhảy `2^{j-1}` bước**:
+To jump `2^j` steps, perform **two jumps of `2^{j-1}` steps**:
 
 \[
 \boxed{
@@ -220,13 +220,13 @@ up[j][v]
 }
 \]
 
-Chỉ áp dụng biểu thức bên phải khi `up[j-1][v]\ne-1`. Nếu bước thứ nhất không tồn tại thì:
+Apply the right-hand side only when `up[j-1][v]\ne-1`. If the first step does not exist, then:
 
 \[
 up[j][v]=-1.
 \]
 
-Giả mã:
+Pseudocode:
 
 ```text
 for v = 0..n-1:
@@ -241,38 +241,38 @@ for j = 1..LOG-1:
             up[j][v] = up[j-1][mid]
 ```
 
-Đừng đọc `up[j-1][-1]`. Giá trị `-1` là **sentinel**, không phải chỉ số mảng.
+Never read `up[j-1][-1]`. The value `-1` is a **sentinel**, not an array index.
 
-### 3.3. Tại sao công thức đúng?
+### 3.3. Why Is the Recurrence Correct?
 
-Chứng minh bằng quy nạp theo j:
+Proof by induction on j:
 
-- j=0: `up[0][v]` là cha trực tiếp, đúng 1 bước.
-- Giả sử `up[j-1][v]` là tổ tiên cách `2^{j-1}` bước.
-- Nếu tổ tiên trung gian mid tồn tại, từ mid nhảy tiếp `2^{j-1}` bước đưa tới tổ tiên cách:
+- j=0: `up[0][v]` is the direct parent, accurately 1 step.
+- Assume `up[j-1][v]` is the ancestor `2^{j-1}` steps away.
+- If the intermediate ancestor `mid` exists, jumping another `2^{j-1}` steps from `mid` reaches the ancestor at distance:
 
 \[
 2^{j-1}+2^{j-1}=2^j
 \]
 
-bước từ v.
+steps from v.
 
-Nếu mid không tồn tại, không thể có tổ tiên xa hơn. Vì vậy công thức đúng cho mọi j.
+If `mid` does not exist, no farther ancestor can exist. Therefore the recurrence holds for all j.
 
-Đây chính là cơ chế **binary lifting**: dùng kết quả của bước ngắn hơn để xây trước bước dài hơn.
+This is the core mechanism of **binary lifting**: using shorter jumps to precompute longer jumps.
 
 ---
 
-## 4. Bảng nhảy trên cây 13 đỉnh
+## 4. Jump Table on the 13-Vertex Forest
 
-Ta dùng rừng cố định có mảng cha:
+We use a fixed forest with the parent array:
 
 ```text
 Index:   0   1  2  3  4  5  6  7  8  9 10 11 12
 Parent: -1   0  0  1  1  2  2  3  3  5  6 -1 11
 ```
 
-Hình cây:
+Tree diagram:
 
 ```text
                  0                 11
@@ -284,13 +284,13 @@ Hình cây:
         7   8     9    10
 ```
 
-Các mức lên gốc của đỉnh 8:
+Path upward from vertex 8 to the root:
 
 ```text
 8 -> 3 -> 1 -> 0 -> -1
 ```
 
-Bảng theo j cho một số đỉnh:
+Table by j for the vertices:
 
 | v | `depth[v]` | `up[0][v]` (1) | `up[1][v]` (2) | `up[2][v]` (4) |
 | ---: | ---: | ---: | ---: | ---: |
@@ -308,11 +308,11 @@ Bảng theo j cho một số đỉnh:
 | 11 | 0 | -1 | -1 | -1 |
 | 12 | 1 | 11 | -1 | -1 |
 
-Đỉnh sâu nhất chỉ sâu 3, nên tất cả `up[2][v]` (nhảy 4 cạnh) đều là `-1`. Ta vẫn có thể **cấp phát mức này**; nó hữu ích khi dùng một bảng kích thước dựa trên số đỉnh chứ không phải độ sâu thực tế.
+The deepest vertex has depth only 3, so all `up[2][v]` (4-edge jumps) are `-1`. We can still **allocate this level**; it is cleaner to size the table from the number of vertices rather than actual depth.
 
-### 4.1. Ví dụ tự tính ô bảng
+### 4.1. Hand-Computing Table Entries
 
-Với v=8:
+For v=8:
 
 \[
 up[0][8]=parent[8]=3,
@@ -328,28 +328,28 @@ up[2][8]=up[1][up[1][8]]
 =up[1][1]=-1.
 \]
 
-Với v=9:
+For v=9:
 
 \[
 up[0][9]=5,\quad
 up[1][9]=parent[5]=2.
 \]
 
-Với v=12 thuộc cây gốc 11:
+For v=12 in the tree rooted at 11:
 
 \[
 up[0][12]=11,\quad up[1][12]=-1.
 \]
 
-Cần đặc biệt nhớ `up[1][9]=2`, **không phải 0**: mức j=1 nghĩa là **2 cạnh**, còn từ 9 lên 0 cần 3 cạnh.
+Note specifically that `up[1][9]=2`, **not 0**: level j=1 means **2 edges**, whereas reaching 0 from 9 takes 3 edges.
 
 ---
 
-## 5. Chọn số mức LOG như thế nào?
+## 5. How to Choose the Number of Levels `LOG`?
 
-Với n đỉnh, một cây có gốc sâu nhất không quá n−1. Tổ tiên xa nhất từ một đỉnh cũng chỉ cách tối đa n−1 cạnh.
+With n vertices, a rooted tree has depth at most n−1. The farthest ancestor from any vertex is at most n−1 edges away.
 
-Ta cần đủ các bit để biểu diễn mọi k hợp lệ (≤n−1). Một lựa chọn dễ cài:
+We need enough bits to represent every valid k (≤n−1). An easy-to-implement choice is:
 
 ```text
 LOG = 1
@@ -357,30 +357,30 @@ while 2^LOG <= n:
     LOG++
 ```
 
-Bảng có các mức `0..LOG-1`.
+The table has levels `0..LOG-1`.
 
-Ví dụ:
+Examples:
 
-- n=1: LOG=1, có mức j=0.
-- n=2: LOG=2, có j=0,1 (thêm một mức không gây hại).
-- n=13: LOG=4, có j=0,1,2,3.
-- n=100000: LOG=17, có j=0 đến 16 (vì `2^{16}=65536`, `2^{17}=131072`).
+- n=1: LOG=1, level j=0.
+- n=2: LOG=2, levels j=0,1 (one extra level causes no harm).
+- n=13: LOG=4, levels j=0,1,2,3.
+- n=100000: LOG=17, levels j=0 to 16 (since `2^{16}=65536`, `2^{17}=131072`).
 
-Một số cài đặt dùng `LOG=ceil(log2(n))+1` để dư thêm một mức. Cách nào cũng đúng nếu bảng đủ bit và không truy cập vượt chỉ số.
+Some implementations use `LOG=ceil(log2(n))+1` to leave an extra level. Any formula is valid as long as the table has enough bits and never indexes out of bounds.
 
-### 5.1. Không dùng dịch bit int tùy tiện
+### 5.1. Do Not Shift `int` Bits Carelessly
 
-Trong Java, `1<<j` dùng kiểu `int`. Với j lớn, kết quả có thể tràn dấu hoặc hành vi dịch không tương ứng trực giác về lũy thừa cần tính.
+In Java, `1<<j` uses `int`. For large j, the result can overflow the sign bit or shift behavior may not match the intended power of two.
 
-Dùng:
+Use:
 
 ```java
 long step = 1L << j;
 ```
 
-và giới hạn j hợp lý. Với số đỉnh của mảng Java là một `int` không âm, `LOG` thường không vượt khoảng 31; `1L<<LOG` an toàn trong miền này.
+and keep j in a reasonable range. Since Java array sizes are nonnegative `int` values, `LOG` normally does not exceed ~31; `1L<<LOG` is safe within this range.
 
-Trong chương trình mẫu, điều kiện xác định mức là:
+In the sample program, the condition determining the number of levels is:
 
 ```java
 int levels = 1;
@@ -389,31 +389,31 @@ while ((1L << levels) <= n) {
 }
 ```
 
-Trường hợp n=0 vẫn cấp một mức nhưng bảng có **0 cột** và không cho phép truy vấn đỉnh; điều này làm API rừng rỗng rõ ràng.
+For n=0, one level is still allocated, though the table has **0 columns** and no vertex queries are permitted; this keeps the empty-forest API clean.
 
-### 5.2. LOG không phải số lần được phép đi lên
+### 5.2. `LOG` Is Not the Maximum Number of Jumps Allowed
 
-Có LOG=4 không nghĩa chỉ được nhảy tối đa 4 cạnh. Nó nghĩa có các **bước nhảy độ dài 1,2,4,8**; kết hợp các bước cho một k lớn hơn, chẳng hạn 13=8+4+1 nếu độ sâu cây đủ.
+Having `LOG=4` does not mean you can jump at most 4 edges. It means you have **jump sizes 1, 2, 4, 8**; combining them handles larger k, such as `13=8+4+1`, whenever the tree is deep enough.
 
 ---
 
-## 6. Truy vấn tổ tiên bậc k bằng bit của k
+## 6. Querying the k-th Ancestor via Bits of k
 
-Mọi số nguyên không âm k biểu diễn được dưới dạng tổng lũy thừa của 2:
+Every nonnegative integer k has a unique binary representation as a sum of powers of 2:
 
 \[
 k=\sum_{j\ge0}b_j2^j,\quad b_j\in\{0,1\}.
 \]
 
-Nếu bit j của k là 1, ta thực hiện một bước nhảy `2^j` bằng `up[j][v]`.
+If bit j of k is 1, we execute a jump of size `2^j` via `up[j][v]`.
 
-### 6.1. Giả mã
+### 6.1. Pseudocode
 
 ```text
 kthAncestor(v,k):
-    nếu v ngoài [0,n): báo lỗi
-    nếu k < 0: báo lỗi
-    nếu k > depth[v]: return -1
+    if v outside [0,n): report error
+    if k < 0: report error
+    if k > depth[v]: return -1
 
     bit = 0
     while k > 0:
@@ -426,40 +426,40 @@ kthAncestor(v,k):
     return v
 ```
 
-Điều kiện `k>depth[v]` bảo đảm ta không cần truy cập bit vượt bảng và không cố nhảy quá gốc.
+The check `k>depth[v]` ensures we never access bits beyond the table and never try to jump past the root.
 
-### 6.2. Ví dụ với k=3
+### 6.2. Example with k=3
 
-`3` trong nhị phân là `11₂`:
+`3` in binary is `11₂`:
 
 \[
 3=2^1+2^0.
 \]
 
-Để hỏi `ancestor(8,3)`:
+To query `ancestor(8,3)`:
 
-1. Bit 0 bằng 1: từ 8 nhảy 1 cạnh tới 3.
-2. Bit 1 bằng 1: từ 3 nhảy 2 cạnh tới 0.
-3. Kết quả 0.
+1. Bit 0 is 1: jump 1 edge from 8 to 3.
+2. Bit 1 is 1: jump 2 edges from 3 to 0.
+3. Result: 0.
 
-Tương đương nhìn đường cha:
+Equivalently along the parent path:
 
 ```text
 8 -> 3 -> 1 -> 0
-  1 bước   2 bước từ 3
+  1 step   2 steps from 3
 ```
 
-### 6.3. Ví dụ với k=13
+### 6.3. Example with k=13
 
-`13=8+4+1=1101₂`. Nếu ở một cây đủ sâu, ta có thể:
+`13=8+4+1=1101₂`. On a sufficiently deep tree, we:
 
-- Nhảy `2^0=1` cạnh.
-- Nhảy `2^2=4` cạnh.
-- Nhảy `2^3=8` cạnh.
+- Jump `2^0=1` edge.
+- Jump `2^2=4` edges.
+- Jump `2^3=8` edges.
 
-Tổng là 13 cạnh; số lần truy cập bảng chỉ là **3**, thay vì 13 lần đọc cha. Thứ tự thực hiện các bước không ảnh hưởng tổ tiên cuối cùng vì mỗi thao tác chỉ đi lên đường cha duy nhất.
+Total is 13 edges; table lookups total only **3**, instead of 13 parent reads. The order in which the jumps are applied does not affect the final ancestor because every jump moves along the unique parent path.
 
-### 6.4. Kết quả cho đỉnh 8
+### 6.4. Results for Vertex 8
 
 ```text
 ancestor(8,0) = 8
@@ -469,35 +469,35 @@ ancestor(8,3) = 0
 ancestor(8,4) = -1
 ```
 
-Đỉnh 8 sâu 3; k=4 vượt độ sâu, nên trả `-1` ngay không cần đọc bảng.
+Vertex 8 has depth 3; k=4 exceeds depth, so `-1` is returned immediately without reading the table.
 
-### 6.5. Truy vấn k cực lớn
+### 6.5. Very Large k Queries
 
-Một số bài cho k đến `10^18` hoặc nhập bằng kiểu `long`, trong khi cây chỉ có 100.000 đỉnh. Ta không cần xây bảng tới bit 60 nếu truy vấn là **tổ tiên trong cây hữu hạn**:
+Some problems give k up to `10^18` or as a `long`, while the tree has only 100,000 vertices. You do not need to build the table up to bit 60 if the query is **ancestors in a finite tree**:
 
 \[
 k>depth[v]\Longrightarrow -1.
 \]
 
-Do đó ta có thể loại k quá lớn **trước khi xử lý bit**, giúp số mức chỉ phụ thuộc n, không phụ thuộc giá trị k tối đa trong truy vấn.
+Thus you can reject overly large k **before processing bits**, keeping the table height dependent only on n, not on the maximum query value of k.
 
-Nếu bài không có độ sâu hoặc đang xét một **đồ thị hàm** (*functional graph*) với chu trình, không được dùng trực tiếp kết luận này: đi theo ánh xạ “cha” có thể quay vòng mãi. Đó là một bài toán khác và có thể cần mức nhảy tới 60 bit.
+If the problem has no depth or deals with a **functional graph** with cycles, you must not apply this shortcut: following “parent” links can cycle forever. That is a different problem and may require jump levels up to 60 bits.
 
 ---
 
-## 7. Xây parent, depth và bảng up không đệ quy
+## 7. Building `parent`, `depth`, and `up` Non-Recursively
 
-Nếu đầu vào đã có mảng `parent[]` hợp lệ, có thể dùng mảng ấy dựng các danh sách **con** của mỗi đỉnh:
+If the input already provides a valid `parent[]` array, use it to build the **children** lists of each vertex:
 
 ```text
-for v trong [0,n):
+for v in [0,n):
     if parent[v] != -1:
         children[parent[v]].add(v)
 ```
 
-Sau đó thực hiện BFS từ **mọi gốc** để tính depth và xác định mỗi đỉnh thuộc cây nào.
+Then run BFS from **all roots** to compute depths and identify which tree each vertex belongs to.
 
-### 7.1. Xây depth bằng BFS
+### 7.1. Computing Depth with BFS
 
 ```text
 queue = empty
@@ -508,73 +508,73 @@ for v = 0..n-1:
         componentRoot[v] = v
         queue.pushBack(v)
 
-while queue không rỗng:
+while queue not empty:
     v = queue.popFront()
 
-    for child trong children[v]:
+    for child in children[v]:
         depth[child] = depth[v] + 1
         componentRoot[child] = componentRoot[v]
         queue.pushBack(child)
 ```
 
-Trong một **rừng cha hợp lệ**, mỗi đỉnh xuất hiện đúng một lần trong một danh sách con (trừ các gốc). BFS đi từ các gốc sẽ gặp **mọi đỉnh** đúng một lần.
+In a **valid parent forest**, each vertex appears exactly once in one child list (except roots). BFS starting from all roots reaches **every vertex** exactly once.
 
-### 7.2. Phát hiện parent input có chu trình
+### 7.2. Detecting Cycles in Parent Input
 
-Đầu vào cần thỏa:
+Input must satisfy:
 
-- Mỗi `parent[v]` hoặc là `-1`, hoặc là id đỉnh hợp lệ `0..n−1`.
-- Không có `parent[v]=v`.
-- Mọi chuỗi cha cuối cùng phải tới một gốc `-1`; không có chu trình.
+- Each `parent[v]` is either `-1` or a valid vertex ID `0..n−1`.
+- Never `parent[v]=v`.
+- Every parent chain eventually reaches a root `-1`; no cycles.
 
-Với quan hệ **mỗi đỉnh có tối đa một cha**, mọi đỉnh trên chu trình đều **không thể** đi về một gốc qua các liên kết cha. Do đó sau BFS từ mọi gốc, nếu số đỉnh đã thăm **nhỏ hơn n**, input chứa một hoặc nhiều chu trình cha (sau khi đã kiểm tra phạm vi parent).
+When **each vertex has at most one parent**, no vertex on a cycle can ever reach a root by following parent links. Therefore, after BFS from all roots, if the number of visited vertices is **less than n**, the input contains one or more parent cycles (once parent bounds have been checked).
 
-Ví dụ sai:
+Invalid example:
 
 ```text
 parent = [1,2,0]
 ```
 
-Lúc này:
+Here:
 
 ```text
 0 -> parent 1 -> parent 2 -> parent 0
 ```
 
-Không có gốc. BFS từ gốc không thăm được đỉnh nào, nên phải **từ chối**, không nên tiền xử lý bảng up cho cấu trúc ấy rồi coi là cây.
+There is no root. BFS from roots visits zero vertices, so it must be **rejected** rather than building an `up` table and treating it as a tree.
 
-### 7.3. Tại sao tránh DFS đệ quy để xây depth?
+### 7.3. Why Avoid Recursive DFS When Computing Depth?
 
-Nếu cây là một đường có 200.000 đỉnh, gọi DFS đệ quy đi sâu theo đường ấy có thể gây `StackOverflowError` trên JVM do giới hạn thread stack.
+If a tree is a path of 200,000 vertices, recursive DFS descending along it can trigger `StackOverflowError` on the JVM due to thread stack limits.
 
-BFS bằng `ArrayDeque<Integer>` hoặc DFS bằng stack tường minh tránh phụ thuộc vào độ sâu call stack. Tổng thời gian dựng danh sách con và depth là `O(n)` với parent input hợp lệ.
+BFS with `ArrayDeque<Integer>` or DFS with an explicit stack avoids call-stack depth dependence. Total time to build child lists and depths is `O(n)` for valid parent inputs.
 
-### 7.4. Từ adjacency vô hướng đến parent
+### 7.4. From Undirected Adjacency to `parent`
 
-Nếu đề cho n đỉnh và n−1 cạnh vô hướng, phải:
+If a problem gives n vertices and n−1 undirected edges, you must:
 
-1. Kiểm tra graph thật sự liên thông và không chu trình, hoặc xác định nó là rừng theo yêu cầu.
-2. Chọn gốc r.
-3. Duyệt BFS/DFS từ r, gán `parent[r]=-1` và `parent[child]=v` chỉ khi child chưa thăm.
-4. Tính depth và dựng bảng up.
+1. Verify the graph is truly connected and acyclic (or a forest as specified).
+2. Choose a root r.
+3. Run BFS/DFS from r, setting `parent[r]=-1` and `parent[child]=v` only when `child` is unvisited.
+4. Compute depths and build the `up` table.
 
-Đừng lầm danh sách hàng xóm của một đỉnh với danh sách **cha**: trên cây vô hướng, mỗi cạnh được lưu hai chiều; một hàng xóm có thể là con **hoặc** cha tùy gốc.
+Do not confuse a vertex's neighbor list with its **parent** list: in an undirected tree, each edge is stored in both directions; a neighbor may be a child **or** the parent depending on the root.
 
 ---
 
-## 8. Java 17+ — triển khai đầy đủ và đầu ra xác định
+## 8. Java 17+ — Full Implementation with Deterministic Output
 
-Ví dụ sau nhận **mảng parent của rừng có gốc**. Nó:
+The following example takes a **parent array of a rooted forest**. It:
 
-1. Kiểm tra id cha không hợp lệ, tự làm cha và chu trình.
-2. Tạo danh sách con, dùng BFS từ mọi gốc để tính độ sâu và id gốc thành phần.
-3. Tính `up[j][v]` bằng doubling.
-4. Trả lời `kthAncestor(v,k)` với k kiểu `long`; k=0 trả v, k quá độ sâu trả -1.
-5. Hỗ trợ `lca(a,b)` và số cạnh trên đường đi `distanceEdges(a,b)`.
-6. Có thể đọc một phần tử bảng bằng `powerAncestor(v,j)`.
-7. Trả bản sao của các mảng khi in để tránh người gọi vô tình sửa cấu trúc bên trong.
+1. Validates against invalid parent IDs, self-parents, and cycles.
+2. Builds child lists, runs BFS from every root to compute depths and component roots.
+3. Computes `up[j][v]` via doubling.
+4. Answers `kthAncestor(v,k)` with `long k`; k=0 returns v, and k exceeding depth returns `-1`.
+5. Supports `lca(a,b)` and edge distance `distanceEdges(a,b)`.
+6. Allows inspecting a table entry with `powerAncestor(v,j)`.
+7. Returns array copies when printing/exposing getters so callers cannot accidentally mutate internal state.
 
-Tệp: **`BinaryLiftingAncestorsDemo.java`**.
+File: **`BinaryLiftingAncestorsDemo.java`**.
 
 ```java
 import java.util.ArrayDeque;
@@ -882,14 +882,14 @@ public class BinaryLiftingAncestorsDemo {
 }
 ```
 
-Biên dịch và chạy trên **JDK 17 trở lên**:
+Compile and run on **JDK 17 or later**:
 
 ```bash
 javac BinaryLiftingAncestorsDemo.java
 java BinaryLiftingAncestorsDemo
 ```
 
-**Đầu ra chuẩn:**
+**Exact output:**
 
 ```text
 Parents: [-1, 0, 0, 1, 1, 2, 2, 3, 3, 5, 6, -1, 11]
@@ -922,53 +922,53 @@ Cycle rejected: true
 Self-parent rejected: true
 ```
 
-### 8.1. Giải thích kết quả
+### 8.1. Explanation of Results
 
-- `componentRoot[0..10]=0` vì các đỉnh ấy thuộc cùng cây gốc 0; `componentRoot[11]=componentRoot[12]=11` thuộc cây khác.
-- `up[0][8]=3` là cha trực tiếp; `up[1][8]=1` cách hai cạnh; `up[2][8]=-1` vì không có tổ tiên cách bốn cạnh.
-- Đỉnh 8 sâu 3, nên tổ tiên bậc 4 và bậc `10^{12}` đều không tồn tại.
-- `lca(7,8)=3` vì 7 và 8 cùng có cha 3.
-- `lca(9,10)=2` vì đường đi từ 9 và 10 lên gốc gặp nhau ở 2.
-- `lca(7,10)=0` vì hai nhánh lớn chỉ có gốc 0 chung.
-- `lca(8,12)=-1` vì 8 và 12 thuộc hai cây khác nhau.
-- `distanceEdges(7,10)=6` vì đường 7→3→1→0→2→6→10 có 6 cạnh.
-- Input `[1,2,0]` tạo chu trình cha nên bị từ chối. Input `[0]` có đỉnh tự làm cha nên cũng bị từ chối.
+- `componentRoot[0..10]=0` because those vertices belong to the tree rooted at 0; `componentRoot[11]=componentRoot[12]=11` belong to the other tree.
+- `up[0][8]=3` is the direct parent; `up[1][8]=1` is two edges up; `up[2][8]=-1` because no ancestor exists 4 edges up.
+- Vertex 8 has depth 3, so both its 4-th and `10^{12}`-th ancestors do not exist.
+- `lca(7,8)=3` because 7 and 8 share parent 3.
+- `lca(9,10)=2` because the paths from 9 and 10 toward the root meet at 2.
+- `lca(7,10)=0` because the two large branches share only root 0.
+- `lca(8,12)=-1` because 8 and 12 belong to different trees.
+- `distanceEdges(7,10)=6` because the path 7→3→1→0→2→6→10 has 6 edges.
+- Input `[1,2,0]` forms a parent cycle and is rejected. Input `[0]` has a self-parent and is also rejected.
 
-### 8.2. Vì sao không dùng đệ quy khi xây bảng?
+### 8.2. Why Avoid Recursion When Building the Table?
 
-Constructor dựng danh sách `children`, đưa mọi gốc vào `ArrayDeque` và BFS tới tất cả đỉnh. Chiều sâu một cây dạng dây có thể rất lớn nhưng **không tạo chuỗi lời gọi đệ quy dài**.
+The constructor builds `children` lists, puts all roots into `ArrayDeque`, and runs BFS to all vertices. The depth of a path tree can be huge, yet it **creates no long recursive call chain**.
 
-Với mỗi đỉnh, `parent[v]` đã được kiểm tra phạm vi. Nếu sau BFS từ mọi gốc còn đỉnh chưa thăm, quan hệ cha không phải rừng hợp lệ; constructor từ chối trước khi dùng bảng.
+For each vertex, `parent[v]` is already bounds-checked. If any vertices remain unvisited after BFS from all roots, the parent relation is not a valid forest; the constructor rejects it before using the table.
 
-### 8.3. Vì sao mảng được clone?
+### 8.3. Why Clone Arrays?
 
-Constructor sao chép `parentInput`, tránh tình huống người gọi thay mảng cha sau khi bảng up đã được tính. Các getter `parents()`, `depths()`, `componentRoots()` cũng trả bản sao, không đưa tham chiếu mảng nội bộ để bên ngoài sửa.
+The constructor clones `parentInput`, preventing callers from mutating the parent array after the `up` table is built. Getters `parents()`, `depths()`, and `componentRoots()` also return clones rather than exposing internal arrays for external modification.
 
-Bảng `up` chỉ được xây một lần, rồi dùng cho nhiều truy vấn. Nếu dữ liệu cây thay đổi, phải **xây lại** hoặc dùng cấu trúc dữ liệu động phù hợp; không được sửa `parent[]` sau tiền xử lý rồi kỳ vọng bảng cũ vẫn đúng.
+The `up` table is built once and used across many queries. If the tree changes, you must **rebuild** or use a dynamic tree structure; never mutate `parent[]` after preprocessing and expect the old table to stay valid.
 
-### 8.4. Tại sao dùng long cho k?
+### 8.4. Why Use `long` for k?
 
-Một truy vấn có thể có k rất lớn, vượt `Integer.MAX_VALUE`. Code nhận `long` để biểu diễn những giá trị đó; nhờ so sánh `k>depth[v]`, truy vấn vượt độ sâu trả `-1` ngay mà không cần một bảng hàng chục mức.
+A query may supply a huge k exceeding `Integer.MAX_VALUE`. The code accepts `long` to represent such values; thanks to checking `k>depth[v]`, out-of-depth queries return `-1` immediately without needing dozens of table levels.
 
-`k<0` không có nghĩa là “đi xuống” và bị từ chối vì đặc tả của `kthAncestor` chỉ chấp nhận số bước **không âm**.
+`k<0` does not mean “go downward” and is rejected because the specification of `kthAncestor` accepts only **nonnegative** step counts.
 
-### 8.5. Vì sao BFS đếm reached phát hiện chu trình cha?
+### 8.5. Why Does BFS Counting `reached` Detect Parent Cycles?
 
-Mỗi đỉnh có **tối đa một cha**. Nếu mọi chuỗi cha kết thúc ở một đỉnh `parent=-1`, thì từ các gốc BFS qua danh sách con sẽ thăm được mọi đỉnh đúng một lần.
+Each vertex has **at most one parent**. If every parent chain terminates at a vertex with `parent=-1`, then BFS from the roots across child lists visits every vertex once.
 
-Nếu có một chu trình cha, các đỉnh trong chu trình không thể có đường cha kết thúc ở root. Vì thế chúng không nằm trong bất kỳ cây con mọc ra từ root nào, làm `reached<n`. Cách kiểm tra này đúng cho mô hình mảng cha khi đã loại parent ngoài phạm vi và self-parent.
+If there is a parent cycle, vertices on the cycle cannot have a parent chain ending at a root. Hence they cannot belong to any subtree grown from a root, making `reached<n`. This check is exact for the parent-array model once out-of-range parents and self-parents are excluded.
 
-### 8.6. LCA và distance chỉ là phần mở rộng
+### 8.6. LCA and Distance Are Only Extensions
 
-Trọng tâm của bài là **tổ tiên nhảy bậc**. Hai hàm `lca` và `distanceEdges` được thêm để minh họa rằng cùng bảng nhảy có thể trả lời những truy vấn cây khác mà **không cần tiền xử lý một lần nữa**. Phần LCA được giải thích kỹ ở mục tiếp theo.
+The main focus of this lesson is **k-th ancestor via binary lifting**. The `lca` and `distanceEdges` methods are included to illustrate how the same jump table answers other tree queries **without reprocessing**. LCA is explained in detail in the next section.
 
 ---
 
-## 9. Tổ tiên chung gần nhất (LCA) bằng binary lifting
+## 9. Lowest Common Ancestor (LCA) via Binary Lifting
 
-**LCA(a,b)** là đỉnh **sâu nhất** đồng thời là tổ tiên của a và b trong cùng một cây có gốc. Nếu hai đỉnh ở hai cây khác nhau, LCA không tồn tại.
+**LCA(a,b)** is the **deepest** vertex that is an ancestor of both a and b in the same rooted tree. If the two vertices lie in different trees, no LCA exists.
 
-Ví dụ:
+Examples:
 
 ```text
 lca(7,8) = 3
@@ -978,38 +978,38 @@ lca(7,10) = 0
 lca(8,12) = -1
 ```
 
-Nếu một đỉnh là tổ tiên của đỉnh kia thì LCA chính là **đỉnh tổ tiên ấy**, ví dụ `lca(5,9)=5`.
+If one vertex is an ancestor of the other, the LCA is **that ancestor vertex**, e.g., `lca(5,9)=5`.
 
-### 9.1. Bước 1: kiểm tra cùng cây
+### 9.1. Step 1: Check Same Tree
 
-Trong rừng, nếu:
+In a forest, if:
 
 ```text
 componentRoot[a] != componentRoot[b]
 ```
 
-thì trả `-1`. Không được cố đưa hai đỉnh lên bằng độ sâu rồi coi hai giá trị `-1` là một tổ tiên chung có thật.
+return `-1`. Do not lift both vertices past their roots and treat two `-1` values as a real common ancestor.
 
-### 9.2. Bước 2: cân bằng độ sâu
+### 9.2. Step 2: Equalize Depths
 
-Giả sử `depth[a]≥depth[b]`; nếu không thì đổi a và b.
+Assume `depth[a]≥depth[b]`; otherwise swap a and b.
 
-Nhảy a lên:
+Lift a by:
 
 \[
 depth[a]-depth[b]
 \]
 
-cạnh bằng chính `kthAncestor`. Sau bước này hai đỉnh có **độ sâu bằng nhau**.
+edges using `kthAncestor` itself. After this step, both vertices have **the same depth**.
 
-Nếu chúng trở thành cùng một đỉnh, đỉnh đó chính là LCA; có thể trả ngay.
+If they become the same vertex, that vertex is the LCA and can be returned immediately.
 
-### 9.3. Bước 3: nhảy song song từ bit lớn xuống nhỏ
+### 9.3. Step 3: Simultaneous Lifting from Largest Bit to Smallest
 
-Khi hai đỉnh có cùng độ sâu nhưng khác nhau:
+When both vertices are at the same depth and still distinct:
 
 ```text
-for j = LOG-1 xuống 0:
+for j = LOG-1 down to 0:
     if up[j][a] != up[j][b]:
         a = up[j][a]
         b = up[j][b]
@@ -1017,652 +1017,652 @@ for j = LOG-1 xuống 0:
 return up[0][a]
 ```
 
-Trực giác: với mỗi mức lớn nhất có thể, thử nhảy **cả hai đỉnh** lên `2^j` bước. Chỉ thực hiện khi hai tổ tiên sau nhảy **vẫn khác nhau**, nghĩa là chưa nhảy tới hoặc qua LCA chung. Khi không thể tiếp tục nhảy mà vẫn tách biệt, chúng là hai đỉnh nằm ngay dưới LCA; cha chung là đáp án.
+Intuition: at each level from largest to smallest, try lifting **both vertices** by `2^j` steps. Only lift if their jumped ancestors **still differ**, meaning we have not reached or passed the LCA. Once no jump keeps them distinct, they sit immediately below the LCA; their common parent is the answer.
 
-### 9.4. Vì sao không nhảy qua LCA?
+### 9.4. Why Doesn't This Overshoot the LCA?
 
-Sau khi cân bằng độ sâu, hai đỉnh nằm trong **cùng một cây**, cùng độ sâu. Nếu một bước nhảy của cả hai lên độ sâu bằng nhau làm hai đỉnh trùng nhau, ta đã tới **một tổ tiên chung**; không nên đi xa hơn khi muốn tìm tổ tiên chung **gần nhất**.
+After equalizing depths, the two vertices are in the **same tree** at the same depth. If a simultaneous jump to equal depth makes them collide, we have reached **some common ancestor**; we must not jump that far when looking for the **lowest** common ancestor.
 
-Khi `up[j][a]!=up[j][b]`, bước nhảy này vẫn để hai đỉnh phân biệt; vì chúng cùng độ sâu và cùng cây, bước đó không thể vượt qua tổ tiên chung gần nhất. Thuật toán hạ dần j để tìm cặp đỉnh cao nhất còn nằm hai phía ngay dưới LCA.
+When `up[j][a]!=up[j][b]`, the jump keeps the two vertices distinct; since they share depth and tree, that jump cannot overshoot the lowest common ancestor. Decreasing j locates the highest pair of distinct ancestors immediately beneath the LCA.
 
-### 9.5. Độ phức tạp LCA
+### 9.5. LCA Complexity
 
-- Kiểm tra gốc thành phần: `O(1)`.
-- Nâng độ sâu: `O(log n)`.
-- Vòng j giảm dần: `O(log n)`.
+- Component-root check: `O(1)`.
+- Depth lifting: `O(log n)`.
+- Decreasing j loop: `O(log n)`.
 
-Tổng mỗi truy vấn LCA là:
+Total time per LCA query is:
 
 \[
 \boxed{O(\log n)}
 \]
 
-sau khi đã tiền xử lý bảng up O(n log n).
+after O(n log n) preprocessing of the `up` table.
 
-### 9.6. LCA khi cùng một đỉnh
+### 9.6. LCA of a Vertex with Itself
 
-Theo quy ước **một đỉnh cũng là tổ tiên của chính nó**, nên:
+Under the convention that **a vertex is an ancestor of itself**:
 
 ```text
 lca(v,v) = v
 ```
 
-Nếu cần câu hỏi “tổ tiên chung **nghiêm ngặt**” (không tính chính đỉnh), đề đã thay đổi định nghĩa; kết quả có thể là cha của v hoặc một cấu trúc khác.
+If you need a “**strict** common ancestor” (excluding the vertex itself), the problem has changed the definition; the result could be v's parent or another convention.
 
 ---
 
-## 10. Khoảng cách theo số cạnh từ LCA
+## 10. Edge-Count Distance from LCA
 
-Trên một cây không xét trọng số cạnh, giữa hai đỉnh u và v có một đường đi đơn duy nhất. Đường đó đi từ u lên LCA rồi đi xuống v.
+In a tree without edge weights, there is a unique simple path between u and v. That path goes up from u to the LCA and then down to v.
 
-Nếu `c=lca(u,v)` thì:
+If `c=lca(u,v)`, then:
 
 \[
 \operatorname{distanceEdges}(u,v)
 =depth[u]+depth[v]-2\cdot depth[c].
 \]
 
-Ví dụ `u=7`, `v=10`:
+Example `u=7`, `v=10`:
 
 ```text
 7 -> 3 -> 1 -> 0 -> 2 -> 6 -> 10
 ```
 
-Đường có 6 cạnh, và `depth[7]=3`, `depth[10]=3`, `depth[0]=0`:
+The path has 6 edges, and `depth[7]=3`, `depth[10]=3`, `depth[0]=0`:
 
 \[
 3+3-2\cdot0=6.
 \]
 
-Nếu hai đỉnh ở hai cây khác nhau, không có đường nối trong rừng; ví dụ Java trả `-1`.
+If the two vertices lie in different trees, there is no path in the forest; the Java example returns `-1`.
 
-### 10.1. Khoảng cách trọng số khác khoảng cách số cạnh
+### 10.1. Weighted Distance Differs from Edge-Count Distance
 
-Nếu mỗi cạnh trong cây có trọng số khác nhau, biểu thức độ sâu trên **chỉ đếm số cạnh**, không cho tổng trọng số.
+If edges carry varying weights, the depth expression above **only counts edges**, not total weight.
 
-Muốn khoảng cách có trọng số, có thể tính `sumFromRoot[v]` — tổng trọng số theo đường từ gốc tới v — rồi:
+For weighted distance, you can compute `sumFromRoot[v]` — the sum of weights along the path from the root to v — and then:
 
 \[
 dist_w(u,v)
 =sumFromRoot[u]+sumFromRoot[v]-2sumFromRoot[lca(u,v)].
 \]
 
-Cần chú ý tràn số khi cộng tổng trọng số, và chỉ áp dụng trong **cùng cây** có đường đi đơn. Đây là một mở rộng của mô hình cây có gốc; `depth[]` thông thường vẫn là số cạnh để binary lifting cân bằng mức.
+Watch for overflow when summing weights, and apply only within the **same tree** with unique simple paths. This is an extension of the rooted tree model; `depth[]` ordinarily remains edge count so binary lifting can equalize levels.
 
 ---
 
-## 11. Chứng minh tính đúng của truy vấn k-th ancestor
+## 11. Proof of Correctness for k-th Ancestor Queries
 
-### 11.1. Bất biến bảng nhảy
+### 11.1. Jump Table Invariant
 
-Sau bước tiền xử lý, với mọi j và v:
+After preprocessing, for all j and v:
 
 \[
 up[j][v]=ancestor(v,2^j)
 \]
 
-khi tổ tiên tồn tại, ngược lại bằng `-1`. Đã chứng minh bằng quy nạp ở mục 3.
+when that ancestor exists, and `-1` otherwise. Proved by induction in Section 3.
 
-### 11.2. Bất biến trong vòng xét bit
+### 11.2. Bit-Loop Invariant
 
-Gọi k ban đầu là K. Sau khi đã xử lý các bit thấp từ 0 tới j−1, biến v hiện tại là tổ tiên của đỉnh gốc truy vấn cách:
+Let the initial k be K. After processing low bits 0 through j−1, the current vertex v is the ancestor of the queried vertex at distance:
 
 \[
 \sum_{i=0}^{j-1}b_i2^i
 \]
 
-cạnh.
+edges.
 
-- Ban đầu chưa xử lý bit, tổng bằng 0 và v là chính đỉnh đầu vào.
-- Nếu bit j=0, không nhảy; tổng số cạnh đã đi không đổi.
-- Nếu bit j=1, truy cập `up[j][v]` sẽ đi thêm đúng `2^j` cạnh theo bất biến bảng.
-- Khi mọi bit của k đã xét, tổng số cạnh đã nhảy chính là K.
+- Initially, no bits have been processed, the sum is 0, and v is the input vertex itself.
+- If bit j=0, we do not jump; total edges traversed stays unchanged.
+- If bit j=1, reading `up[j][v]` moves up exactly `2^j` more edges by the table invariant.
+- Once all bits of k are processed, the total edges jumped equals K.
 
-Vì đã kiểm tra `K≤depth[v_{\mathrm{original}}]`, tổ tiên cần tìm chắc chắn nằm trên đường từ đỉnh đó tới gốc, nên từng bước nhảy trong truy vấn đều tồn tại và không truy cập `-1`.
+Since we already checked `K≤depth[v_{\mathrm{original}}]`, the target ancestor definitely lies on the path from that vertex to the root, so every jump during the query exists and never reads `-1`.
 
-Kết quả trả về vì thế là **tổ tiên bậc K**.
+The returned vertex is therefore the **K-th ancestor**.
 
-### 11.3. Khi k vượt độ sâu
+### 11.3. When k Exceeds Depth
 
-Nếu `K>depth[v]`, đường từ v tới gốc chỉ có `depth[v]` cạnh. Không có tổ tiên xa hơn gốc trong cây, nên trả `-1` là chính xác.
+If `K>depth[v]`, the path from v to the root has only `depth[v]` edges. No ancestor exists beyond the root in the tree, so returning `-1` is exact.
 
-Điều kiện này cũng loại k cực lớn từ đầu, tránh cần bảng nhảy theo bit 60 khi graph chỉ có n đỉnh.
+This check also filters out huge k upfront, avoiding a 60-bit jump table when the graph has only n vertices.
 
-### 11.4. Tính dừng
+### 11.4. Termination
 
-Vòng xét bit thực hiện `k >>>= 1` trên số nguyên `long` không âm. Sau hữu hạn bước, k trở về 0. Nếu k≤n−1, số bước không quá `O(log n)`.
+The bit loop executes `k >>>= 1` on a nonnegative `long`. After finitely many steps, k reaches 0. When k≤n−1, the step count is at most `O(log n)`.
 
-### 11.5. Tính đúng với rừng
+### 11.5. Correctness on Forests
 
-Bảng up chỉ dùng **cạnh cha của chính mỗi cây**; không có cạnh cha nào nối hai gốc khác nhau. Bởi vậy một truy vấn tổ tiên của v không thể rời khỏi cây có gốc `componentRoot[v]`. LCA cũng chỉ trả giá trị khi hai đỉnh có cùng gốc thành phần.
+The `up` table uses only **parent edges within each tree**; no parent edge connects two different roots. Thus an ancestor query on v can never leave the tree rooted at `componentRoot[v]`. LCA likewise returns a vertex only when both vertices share the same component root.
 
 ---
 
-## 12. Phân tích độ phức tạp chi tiết
+## 12. Detailed Complexity Analysis
 
-Đặt n là số đỉnh, q là số truy vấn.
+Let n be the number of vertices and q the number of queries.
 
-### 12.1. Tiền xử lý
+### 12.1. Preprocessing
 
-- Sao chép parent: `O(n)`.
-- Kiểm tra id cha, xây children: `O(n)`.
-- BFS qua tất cả cây: `O(n)` (mỗi đỉnh có tối đa một cha nên tổng cạnh con đúng `n-c` với c gốc).
-- Tính LOG: `O(log n)`.
-- Bảng up có n cột và LOG hàng, mỗi ô tính O(1): `O(n log n)`.
+- Copy `parent`: `O(n)`.
+- Validate parent IDs and build `children`: `O(n)`.
+- BFS across all trees: `O(n)` (each vertex has at most one parent, so total child edges equal `n-c` for c roots).
+- Compute `LOG`: `O(log n)`.
+- The `up` table has n columns and `LOG` rows, each cell computed in O(1): `O(n log n)`.
 
-Vậy:
+Thus:
 
 \[
 \boxed{T_{\text{preprocess}}=O(n\log n)}
 \]
 
-với n≥2. Có thể viết cận chính xác cho mọi n là `O(n(1+\log n))` nếu quy ước log n ở n=1.
+for n≥2. The exact bound for all n can be written `O(n(1+\log n))` depending on how `log n` is treated at n=1.
 
-### 12.2. Một truy vấn tổ tiên bậc k
+### 12.2. Single k-th Ancestor Query
 
-- Kiểm tra đỉnh, k âm, k>depth: `O(1)`.
-- Nếu k=0, trả ngay: `O(1)`.
-- Nếu k hợp lệ, số lần lặp bằng số bit cần đọc: `O(1+\log k)`; mỗi bit chỉ đọc nhiều nhất một ô bảng.
-- Vì k≤depth[v]<n, cận trên là `O(log n)`.
+- Check vertex, negative k, `k>depth`: `O(1)`.
+- If k=0, return immediately: `O(1)`.
+- If k is valid, loop iterations equal the number of bits inspected: `O(1+\log k)`; each bit reads at most one table cell.
+- Since `k≤depth[v]<n`, the upper bound is `O(log n)`.
 
-Do đó:
+Hence:
 
 \[
 \boxed{T_{\text{query}}=O(\log n)}
 \]
 
-trong trường hợp xấu nhất, thậm chí `O(1)` cho k=0 hoặc k vượt độ sâu nếu code kiểm tra sớm.
+in the worst case, and `O(1)` for k=0 or k exceeding depth when checked early.
 
-### 12.3. Nhiều truy vấn
+### 12.3. Multiple Queries
 
-Nếu có q câu hỏi độc lập trên một rừng không thay đổi:
+With q independent queries on an unchanging forest:
 
 \[
 \boxed{O(n\log n+q\log n)}
 \]
 
-thời gian tổng, ngoài chi phí đọc input/in output.
+total time, excluding input/output parsing.
 
-So với phương pháp đi cha từng bước có thể tốn `O(qn)` trong trường hợp xấu nhất, binary lifting thường thắng khi q lớn và nhiều k dài.
+Compared to walking parent links one by one, which can take `O(qn)` in the worst case, binary lifting wins whenever q is large and many k are long.
 
-### 12.4. Bộ nhớ
+### 12.4. Memory
 
-- Bảng up: `n\times LOG=O(n\log n)` số nguyên.
-- Parent, depth, componentRoot: `O(n)`.
-- Danh sách con: `O(n)` phần tử cạnh và các list.
-- Queue BFS tối đa `O(n)`.
-- Mỗi truy vấn chỉ dùng O(1) biến phụ ngoài bảng.
+- `up` table: `n\times LOG=O(n\log n)` integers.
+- `parent`, `depth`, `componentRoot`: `O(n)`.
+- Child lists: `O(n)` edge elements and lists.
+- BFS queue: at most `O(n)`.
+- Each query uses O(1) extra variables beyond the table.
 
-Tổng:
+Total:
 
 \[
 \boxed{O(n\log n)}
 \]
 
-bộ nhớ thêm cho chỉ mục binary lifting; nếu input là parent[] thì cả cấu trúc cũng dùng cùng bậc.
+auxiliary memory for the binary lifting index; if the input is `parent[]`, the entire structure uses the same order.
 
-### 12.5. Ước lượng RAM thực tế
+### 12.5. Practical RAM Estimate
 
-Một bảng `int[LOG][n]` trong Java dùng khoảng `4n\cdot LOG` byte **chỉ cho dữ liệu phần tử int**, chưa kể header của từng mảng, các mảng phụ, danh sách con, queue và runtime.
+An `int[LOG][n]` table in Java uses roughly `4n\cdot LOG` bytes **just for the `int` payloads**, excluding array headers, auxiliary arrays, child lists, queue, and runtime overhead.
 
-Ví dụ n=100.000, LOG≈17:
+For n=100,000, LOG≈17:
 
 \[
-100000\times17\times4=6{,}800{,}000\text{ byte}
+100000\times17\times4=6{,}800{,}000\text{ bytes}
 \]
 
-khoảng **6,5 MiB** cho phần tử bảng up. RAM thực tế cao hơn do các đối tượng phụ, đặc biệt `ArrayList` cho mỗi đỉnh trong bản dễ đọc này.
+about **6.5 MiB** for the `up` table elements. Actual RAM is higher due to auxiliary objects, especially an `ArrayList` per vertex in this readable version.
 
-Nếu n vài triệu, nên tính bộ nhớ trước; có thể dùng cấu trúc mảng phẳng, CSR hoặc cách tiền xử lý gọn hơn để tiết kiệm overhead.
+If n is in the millions, calculate memory beforehand; you can use flat arrays, CSR, or more compact preprocessing to save overhead.
 
 ---
 
-## 13. Những lỗi phổ biến khi xây bảng
+## 13. Common Mistakes When Building the Table
 
-### 13.1. Nhầm chỉ số j với số bước
+### 13.1. Confusing Index j with Step Count
 
-`up[3][v]` không có nghĩa là tổ tiên bậc **3**. Nó là tổ tiên cách:
+`up[3][v]` does not mean the **3rd** ancestor. It is the ancestor at distance:
 
 \[
 2^3=8
 \]
 
-cạnh.
+edges.
 
-Tổ tiên bậc 3 phải nhảy theo `3=2+1`, tức kết hợp hai mức j=1 và j=0.
+The 3rd ancestor must jump `3=2+1`, combining levels j=1 and j=0.
 
-### 13.2. Sai thứ tự tính j
+### 13.2. Wrong Loop Order for j
 
-Không thể tính `up[j][v]` trước khi các giá trị `up[j-1][*]` đã có. Phải duyệt **j tăng dần** từ 1 tới LOG−1.
+You cannot compute `up[j][v]` before `up[j-1][*]` are ready. You must iterate **j increasing** from 1 to LOG−1.
 
-Duyệt v theo thứ tự bất kỳ **ở cùng j** vẫn được vì mỗi ô cấp j chỉ phụ thuộc cấp j−1 đã hoàn tất.
+Iterating v in any order **within the same j** is valid because every cell at level j depends only on the completed level j−1.
 
-### 13.3. Không kiểm tra sentinel -1
+### 13.3. Forgetting to Check Sentinel `-1`
 
-Công thức:
+Writing:
 
 ```java
 up[j][v] = up[j - 1][up[j - 1][v]];
 ```
 
-sẽ gây truy cập mảng tại -1 nếu v không có tổ tiên đủ xa. Cần tách:
+will index an array at `-1` if v lacks a sufficiently high ancestor. Split it as:
 
 ```java
 int mid = up[j - 1][v];
 up[j][v] = (mid == -1) ? -1 : up[j - 1][mid];
 ```
 
-### 13.4. Không xây đủ mức
+### 13.4. Not Allocating Enough Levels
 
-Nếu bảng thiếu bit cao nhất của một k hợp lệ, code có thể trả sai hoặc đọc vượt mảng. Hãy chọn LOG từ n hoặc độ sâu lớn nhất sau khi đã tiền xử lý.
+If the table lacks the highest bit of a valid k, the code may return the wrong answer or read out of bounds. Choose `LOG` from n or from maximum depth after preprocessing.
 
-### 13.5. K lớn hơn độ sâu
+### 13.5. k Larger Than Depth
 
-Với v sâu 3, k=10^12 không có tổ tiên. Nếu chỉ duyệt các bit có trong bảng ngắn mà bỏ qua bit cao, code có thể trả một đỉnh sai. Kiểm tra `k>depth[v]` ngay đầu truy vấn là cách gọn và chắc chắn cho **rừng có gốc**.
+For v at depth 3, `k=10^12` has no ancestor. If you only loop over bits present in a short table and ignore high bits, the code can return a bogus vertex. Checking `k>depth[v]` at the start of the query is clean and foolproof for **rooted forests**.
 
-### 13.6. Dịch bit int bị tràn
+### 13.6. Overflowing `int` Bit Shifts
 
-Dùng `1<<j` cho j lớn có thể tạo số âm hoặc sai phạm vi. Dùng `1L<<j` khi tính độ dài nhảy và đừng mở rộng j vượt miền bit của kiểu long.
+Using `1<<j` for large j can produce negative numbers or wrap. Use `1L<<j` when computing jump lengths and never let j exceed `long`'s bit width.
 
-### 13.7. Sai quy ước k=0
+### 13.7. Wrong k=0 Convention
 
-Theo bài này, `ancestor(v,0)=v`. Nếu chương trình trả parent[v] cho k=0, mọi truy vấn sẽ lệch một bậc.
+In this lesson, `ancestor(v,0)=v`. If a program returns `parent[v]` for k=0, every query is off by one step.
 
-### 13.8. Nhầm n và n−1
+### 13.8. Confusing n and n−1
 
-Một cây n đỉnh có độ sâu tối đa n−1, không phải n; độ sâu của gốc là 0. Với cây đường dài 5 đỉnh, đỉnh cuối sâu 4. Độ dài nhảy hợp lệ tới gốc của nó là 4; 5 bước cho -1.
+An n-vertex tree has maximum depth n−1, not n; the root has depth 0. In a 5-vertex path tree, the last vertex has depth 4. The valid jump length to its root is 4; 5 steps returns `-1`.
 
-### 13.9. Không phát hiện chu trình parent
+### 13.9. Failing to Detect Parent Cycles
 
-Mảng `parent=[1,2,0]` không phải cây/rừng. Nếu cố nâng “tổ tiên” trên đó, kết quả quay vòng và không có gốc rõ ràng; `depth` không xác định như cây. Hãy kiểm tra đầu vào.
+`parent=[1,2,0]` is not a tree or forest. Trying to climb “ancestors” on it loops endlessly and has no well-defined root; `depth` is undefined as a tree. Validate inputs.
 
-### 13.10. Nhầm cây gốc của các đỉnh
+### 13.10. Mixing Component Roots in LCA
 
-Hai đỉnh thuộc **hai cây khác nhau** không có LCA. Nếu code cứ đưa cả hai tới `-1` rồi coi -1 như một gốc chung, kết quả bị sai về ngữ nghĩa.
+Two vertices in **different trees** have no LCA. If code lifts both to `-1` and treats `-1` as a common root, the result is semantically wrong.
 
 ---
 
-## 14. Mở rộng: các phép truy vấn trên đường đi
+## 14. Extensions: Path Queries
 
-Bảng up không chỉ lưu **đỉnh tổ tiên**. Khi các cạnh đi lên chứa thêm thông tin, ta có thể tiền xử lý các phép **gộp (aggregate)** tương ứng.
+The `up` table does not have to store only the **ancestor vertex**. When upward edges carry extra information, you can precompute corresponding **aggregates**.
 
-### 14.1. Tổng trọng số khi đi lên
+### 14.1. Sum of Weights Going Up
 
-Giả sử cạnh nối v với parent[v] có trọng số `wToParent[v]`.
+Suppose the edge connecting v to `parent[v]` has weight `wToParent[v]`.
 
-Định nghĩa `sumUp[j][v]` là **tổng trọng số** của `2^j` cạnh đi lên từ v, nếu đoạn đường đó tồn tại.
+Define `sumUp[j][v]` as the **sum of weights** of the `2^j` upward edges from v, when that path segment exists.
 
-Cơ sở:
+Base case:
 
 ```text
-sumUp[0][v] = wToParent[v] nếu v không phải gốc
+sumUp[0][v] = wToParent[v] if v is not a root
 ```
 
-Bước quy nạp (nếu mid tồn tại):
+Inductive step (when `mid` exists):
 
 \[
 sumUp[j][v]
 =sumUp[j-1][v]+sumUp[j-1][mid],
 \]
 
-với `mid=up[j-1][v]`.
+where `mid=up[j-1][v]`.
 
-Khi hỏi tổng trên k cạnh từ v đi lên, ta cộng `sumUp[j][current]` cho từng bit 1 của k, song song với việc cập nhật current bằng `up[j][current]`.
+When querying the sum over k edges upward from v, add `sumUp[j][current]` for each set bit of k while updating `current` with `up[j][current]`.
 
-### 14.2. Min/max trên đường đi
+### 14.2. Min/Max on a Path
 
-Tương tự:
+Similarly:
 
 \[
 maxUp[j][v]
 =\max(maxUp[j-1][v],maxUp[j-1][mid]).
 \]
 
-Hoặc thay max bằng min. Nếu cần tìm **cạnh lớn nhất** trên đường từ u tới v, trước tiên tìm LCA, rồi tính max của hai đoạn từ u và v lên LCA.
+Or replace `max` with `min`. To find the **heaviest edge** on the path from u to v, first find the LCA, then take the max over the two upward segments from u and v to the LCA.
 
-Phải có quy ước rõ với đường dài 0 cạnh: giá trị trung hòa cho phép max thường là một giá trị rất nhỏ (chẳng hạn `Long.MIN_VALUE`), nhưng có thể cần API phân biệt “không có cạnh”.
+Define a clear convention for 0-edge paths: the identity for `max` is typically a very small value (such as `Long.MIN_VALUE`), though an API may need to distinguish “no edges.”
 
-### 14.3. Điều kiện để aggregate ghép được
+### 14.3. Requirement for Composable Aggregates
 
-Phép gộp cần có tính **kết hợp** (*associative*) để chia đoạn theo lũy thừa của 2 mà không đổi kết quả:
+The aggregation operator must be **associative** so splitting paths into powers of 2 does not change the result:
 
 \[
 (a\star b)\star c=a\star(b\star c).
 \]
 
-Sum, min, max là các ví dụ thường dùng. Nếu phép gộp **không giao hoán**, thứ tự ghép các đoạn đường có thể rất quan trọng: cần lưu hướng và ghép theo thứ tự đường đi phù hợp, không tùy tiện đổi vị trí hai đoạn.
+Sum, min, and max are common examples. If the operator is **non-commutative**, the order in which path segments are combined matters: store directionality and compose in path order rather than arbitrarily swapping two segments.
 
-### 14.4. Kiểm tra quan hệ tổ tiên
+### 14.4. Checking Ancestor Relationship
 
-Với hai đỉnh u,v trong cùng cây, u là tổ tiên của v **kể cả u=v** nếu:
+For two vertices u,v in the same tree, u is an ancestor of v **including u=v** if:
 
 \[
 depth[u]\le depth[v]
 \]
 
-và:
+and:
 
 \[
 ancestor(v,depth[v]-depth[u])=u.
 \]
 
-Bằng bảng nhảy, kiểm tra trong `O(log n)`. Nếu đã có `tin/tout` từ DFS chuẩn, cũng có thể kiểm tra quan hệ tổ tiên trong `O(1)` sau tiền xử lý O(n), nhưng hai mô hình lưu thông tin khác nhau.
+With the jump table, this check runs in `O(log n)`. If you already have `tin/tout` from standard DFS, ancestry can also be checked in `O(1)` after O(n) preprocessing, though the two models store different information.
 
-### 14.5. Tìm đỉnh nằm trên đường giữa u và v
+### 14.5. Finding the k-th Vertex on the Path Between u and v
 
-Biết `c=lca(u,v)`, khoảng cách theo cạnh giữa u và v là:
+Knowing `c=lca(u,v)`, the edge distance between u and v is:
 
 \[
 d=depth[u]+depth[v]-2depth[c].
 \]
 
-Muốn tìm đỉnh cách u đúng k cạnh trên đường u→v:
+To find the vertex exactly k edges from u along the path u→v:
 
-- Nếu k vượt d hoặc k âm, không tồn tại.
-- Nếu k≤`depth[u]-depth[c]`, đó là `ancestor(u,k)`.
-- Ngược lại, đi từ v lên `d-k` cạnh: `ancestor(v,d-k)`.
+- If k exceeds d or k is negative, it does not exist.
+- If `k≤depth[u]-depth[c]`, it is `ancestor(u,k)`.
+- Otherwise, walk up `d-k` edges from v: `ancestor(v,d-k)`.
 
-Cả hai trường hợp dùng binary lifting trong O(log n), sau một lần LCA O(log n). Đây là ứng dụng trực tiếp của tổ tiên bậc k, không cần lưu đường đi đầy đủ.
+Both cases use binary lifting in O(log n) after one O(log n) LCA call. This is a direct application of k-th ancestor queries without storing the entire path.
 
 ---
 
-## 15. Binary lifting khác những kỹ thuật cây khác như thế nào?
+## 15. How Binary Lifting Differs from Other Tree Techniques
 
-### 15.1. BFS/DFS thuần túy
+### 15.1. Plain BFS/DFS
 
-BFS hoặc DFS giúp dựng parent và depth trong O(n). Nếu sau đó chỉ đi từng cha để tìm tổ tiên bậc k, truy vấn vẫn O(k). Binary lifting **dùng thêm O(n log n) tiền xử lý/bộ nhớ** để đổi sang O(log n) mỗi truy vấn.
+BFS or DFS builds `parent` and `depth` in O(n). If you then walk parent links step by step for k-th ancestor queries, each query remains O(k). Binary lifting **trades O(n log n) extra preprocessing/memory** for O(log n) per query.
 
-### 15.2. Euler Tour + RMQ cho LCA
+### 15.2. Euler Tour + RMQ for LCA
 
-Một cách tìm LCA khác là tạo Euler tour của cây và dùng cấu trúc **range minimum query** trên độ sâu. Tùy thiết kế RMQ, LCA có thể đạt truy vấn O(1) hoặc O(log n) sau tiền xử lý.
+Another way to find LCA is building an Euler tour of the tree and applying a **range minimum query** over depths. Depending on the RMQ structure, LCA can run in O(1) or O(log n) after preprocessing.
 
-Nhưng nếu câu hỏi chính là **tổ tiên bậc k**, bảng doubling xử lý trực tiếp và thường đơn giản hơn. Euler tour thông thường không tự trả ancestor(v,k) nhanh nếu chưa có cấu trúc bổ sung.
+However, if the primary query is **k-th ancestor**, the doubling table handles it directly and is usually simpler. A plain Euler tour does not answer `ancestor(v,k)` quickly without additional structures.
 
 ### 15.3. Heavy-Light Decomposition (HLD)
 
-HLD chia cây thành các đường nặng/nhẹ để trả lời truy vấn đường đi, thường kết hợp segment tree. Nó mạnh khi cần **cập nhật trọng số cạnh/đỉnh** và truy vấn tổng/min/max trên đường, nhưng phức tạp hơn binary lifting cơ bản.
+HLD decomposes a tree into heavy/light chains to answer path queries, typically paired with a segment tree. It excels when you need to **update edge/vertex weights** and query path sum/min/max, but it is more complex than basic binary lifting.
 
-Khi bài chỉ hỏi **tổ tiên bậc k** hoặc **LCA trên cây tĩnh**, binary lifting là lựa chọn dễ triển khai và chứng minh.
+When a problem only asks for **k-th ancestor** or **LCA on a static tree**, binary lifting is easier to implement and prove.
 
-### 15.4. Cây động
+### 15.4. Dynamic Trees
 
-Nếu thay đổi parent hoặc cắt/nối cạnh giữa các truy vấn, bảng up cũ có thể trở nên **sai**. Cần tính lại những phần bị ảnh hưởng hoặc dùng cấu trúc dữ liệu cho cây động như link-cut tree tùy bài toán.
+If parents change or edges are cut/linked between queries, the old `up` table can become **stale**. You must recompute affected parts or use a dynamic tree structure such as a link-cut tree depending on the problem.
 
-Trường hợp đặc biệt **chỉ thêm lá mới** vào rừng hiện có có thể cập nhật các mức up cho lá mới từ cha của nó trong O(log n), nếu có đủ bảng mức và ràng buộc gốc không đổi. Nhưng thay cha của một đỉnh nội bộ có thể ảnh hưởng **toàn bộ các hậu duệ**, không thể coi như cập nhật một ô parent đơn giản.
+As a special case, **only adding new leaves** to an existing forest can update the `up` levels for the new leaf from its parent in O(log n), provided enough levels are allocated and roots do not change. Changing the parent of an internal vertex, however, can affect **all of its descendants** and cannot be handled like a simple single-entry parent update.
 
-### 15.5. Functional graph
+### 15.5. Functional Graphs
 
-Một **functional graph** có mỗi đỉnh trỏ tới đúng một đỉnh kế tiếp, nhưng có thể có chu trình. Doubling `next[j][v]` vẫn hữu ích để đi đúng k lần theo hàm kế tiếp với k tới 10^18. Tuy nhiên:
+A **functional graph** has each vertex pointing to exactly one next vertex, but it may contain cycles. Doubling `next[j][v]` is still useful for taking k steps along the successor map for k up to `10^18`. However:
 
-- Không có khái niệm “độ sâu tới gốc -1” chung cho mọi đỉnh.
-- Đi k lớn không nhất thiết trả -1 vì có thể quay vòng.
-- Bảng cần đủ mức theo **số bit của k tối đa**, không chỉ theo n.
+- There is no global “depth to root `-1`” for all vertices.
+- Stepping large k does not necessarily return `-1`, because walks can cycle.
+- The table needs enough levels for the **bit length of maximum k**, not just n.
 
-Đây là điểm phân biệt quan trọng: **binary lifting là kỹ thuật nhảy nhị phân tổng quát**, còn bài tổ tiên bậc k trên cây được đơn giản hóa bởi **rừng có gốc và độ sâu hữu hạn**.
+This is a key distinction: **binary lifting is a general binary-jumping technique**, whereas the tree k-th ancestor problem is simplified by **rooted forests and finite depth**.
 
 ---
 
-## 16. Kiểm thử đầy đủ
+## 16. Thorough Testing
 
-### 16.1. Các bộ test gợi ý
+### 16.1. Suggested Test Cases
 
-| Đầu vào | Mong đợi |
+| Input | Expected |
 | --- | --- |
-| Một đỉnh gốc `[-1]` | `ancestor(0,0)=0`, `ancestor(0,1)=-1` |
-| Chuỗi 5 đỉnh `[-1,0,1,2,3]` | `ancestor(4,4)=0`, k=5 trả -1 |
-| Cây sao `[-1,0,0,0]` | Mọi lá có cha 0, tổ tiên bậc 2 không tồn tại |
-| Rừng hai gốc | Query không nhảy giữa các cây; LCA khác cây trả -1 |
-| Đồ thị 13 đỉnh ở mục 4 | `ancestor(8,3)=0`, `lca(9,10)=2` |
-| k=0 | Trả chính v |
-| k rất lớn kiểu long | Trả -1 nếu vượt depth |
-| k âm | Báo lỗi đầu vào |
-| id v âm hoặc v≥n | Báo lỗi đầu vào |
-| Parent bằng -2 | Báo lỗi đầu vào |
-| Parent v trỏ tới v | Báo lỗi |
-| Chu trình `[1,2,0]` | Báo lỗi |
-| Cây đường rất sâu | Tiền xử lý lặp không tràn call stack |
-| Rừng rỗng n=0 | Có thể tạo index rỗng, truy vấn đỉnh phải báo lỗi |
+| Single root vertex `[-1]` | `ancestor(0,0)=0`, `ancestor(0,1)=-1` |
+| 5-vertex path `[-1,0,1,2,3]` | `ancestor(4,4)=0`, k=5 returns `-1` |
+| Star tree `[-1,0,0,0]` | All leaves have parent 0; 2nd ancestor nonexistent |
+| Two-root forest | Queries never jump across trees; cross-tree LCA returns `-1` |
+| 13-vertex graph from Section 4 | `ancestor(8,3)=0`, `lca(9,10)=2` |
+| k=0 | Returns v itself |
+| Very large `long` k | Returns `-1` if beyond depth |
+| Negative k | Input error |
+| Negative v or v≥n | Input error |
+| Parent equal to `-2` | Input error |
+| Parent of v points to v | Error |
+| Cycle `[1,2,0]` | Error |
+| Very deep path tree | Iterative preprocessing does not overflow call stack |
+| Empty forest n=0 | Empty index can be constructed; vertex query errors |
 
-### 16.2. Thuộc tính cần đúng với mọi rừng hợp lệ
+### 16.2. Properties That Must Hold for Every Valid Forest
 
 1. `ancestor(v,0)=v`.
 2. `ancestor(v,1)=parent[v]`.
 3. `ancestor(v,depth[v])=componentRoot[v]`.
 4. `ancestor(v,depth[v]+1)=-1`.
-5. Nếu `a=ancestor(v,k)` tồn tại thì `depth[a]=depth[v]-k`.
-6. Với a,b không âm và tổng không vượt depth[v]:
+5. If `a=ancestor(v,k)` exists, then `depth[a]=depth[v]-k`.
+6. For nonnegative a,b whose sum does not exceed `depth[v]`:
 
 \[
 ancestor(v,a+b)
 =ancestor(ancestor(v,a),b).
 \]
 
-7. Với mọi j, nếu `up[j][v]` tồn tại thì depth của nó bằng `depth[v]-2^j`.
-8. Nếu `componentRoot[u]\ne componentRoot[v]` thì `lca(u,v)=-1`.
-9. Nếu `c=lca(u,v)` tồn tại, c là tổ tiên của cả u,v.
-10. Không có tổ tiên chung nào của u,v sâu hơn c.
+7. For all j, if `up[j][v]` exists, its depth equals `depth[v]-2^j`.
+8. If `componentRoot[u]\ne componentRoot[v]`, then `lca(u,v)=-1`.
+9. If `c=lca(u,v)` exists, c is an ancestor of both u and v.
+10. No common ancestor of u,v is deeper than c.
 11. `distanceEdges(v,v)=0`.
-12. Khoảng cách trên cây theo số cạnh đối xứng:
+12. Edge distance on a tree is symmetric:
 
 \[
 distanceEdges(u,v)=distanceEdges(v,u)
 \]
 
-khi u,v cùng cây.
+when u,v are in the same tree.
 
-### 16.3. Oracle chậm nhưng đơn giản
+### 16.3. Slow but Simple Oracle
 
-Với n nhỏ, có thể dựng một hàm tham chiếu **đi từng cha**:
+For small n, build a reference function that **walks parent links one by one**:
 
 ```text
 slowAncestor(v,k):
-    repeat k lần:
+    repeat k times:
         if v == -1: return -1
         v = parent[v]
     return v
 ```
 
-Sinh nhiều truy vấn ngẫu nhiên v,k, so `slowAncestor` với `kthAncestor`. Lấy k từ 0 tới depth[v]+3, thêm vài giá trị long rất lớn.
+Generate many random `(v,k)` queries and compare `slowAncestor` against `kthAncestor`. Test k from 0 up to `depth[v]+3`, plus several very large `long` values.
 
-Đây là một oracle độc lập về **cách tính**, nên có thể phát hiện lỗi công thức doubling, xử lý bit hoặc giới hạn LOG.
+This is an independent oracle in **computation method**, so it catches doubling recurrence bugs, bit-masking errors, or `LOG` boundary bugs.
 
-### 16.4. Oracle LCA chậm
+### 16.4. Slow LCA Oracle
 
-Với hai đỉnh cùng cây:
+For two vertices in the same tree:
 
-1. Ghi tất cả tổ tiên của u (kể cả u) vào một tập.
-2. Đi từ v lên cha, gặp đỉnh đầu tiên nằm trong tập thì đó là LCA.
-3. Nếu hai cây khác nhau, trả -1.
+1. Record all ancestors of u (including u) in a set.
+2. Walk up from v via parent links; the first vertex found in the set is the LCA.
+3. If in different trees, return `-1`.
 
-So với hàm LCA dùng bảng up cho tất cả cặp đỉnh trên những rừng nhỏ. Có thể thử mọi cặp n≤20, vừa dễ kiểm chứng vừa không tốn nhiều tài nguyên.
+Compare against the jump-table `lca` for all vertex pairs on small forests. Testing all pairs for n≤20 is easy to verify and inexpensive.
 
-### 16.5. Kiểm tra công thức khoảng cách
+### 16.5. Checking the Distance Formula
 
-Nếu cùng cây, lấy chuỗi đường từ u lên c và v lên c, đếm số cạnh. Kết quả phải bằng:
+If in the same tree, collect the paths from u up to c and from v up to c and count edges. The result must equal:
 
 `depth[u]+depth[v]-2*depth[c]`.
 
-Với đường đi dài, dùng `long` ở phép cộng/trừ nếu muốn tránh tràn `int` ở trường hợp biên rất lớn.
+For long paths, use `long` in the addition/subtraction to avoid `int` overflow at extreme limits.
 
 ---
 
-## 17. Những sai lầm thường gặp
+## 17. Common Pitfalls
 
-1. **Đếm tổ tiên bậc 0 là cha trực tiếp**, gây lệch một bậc toàn bộ truy vấn.
-2. **Nhầm up[j][v] là tổ tiên bậc j** thay vì bậc `2^j`.
-3. **Không dùng sentinel -1**, làm gốc tự trỏ về chính nó và các truy vấn vượt gốc trả sai.
-4. **Đọc up[j-1][-1]** khi tổ tiên trung gian không tồn tại.
-5. **Tính bảng theo j giảm** hoặc cập nhật cùng mức sai phụ thuộc.
-6. **Chỉ cấp LOG=log2(n) làm tròn xuống mà quên bit cao nhất** của k hợp lệ.
-7. **Dùng `1<<j` kiểu int** rồi bị tràn khi j lớn.
-8. **Không kiểm tra k>depth[v]**, sau đó truy cập bit vượt bảng hoặc trả một tổ tiên giả.
-9. **Dùng k kiểu int** khi input có thể tới 10^12 hoặc 10^18.
-10. **Nhầm depth tính số đỉnh với số cạnh** trên đường từ gốc tới v.
-11. **Giả định parent[v] luôn hợp lệ**, không kiểm tra id âm/ngoài phạm vi.
-12. **Chấp nhận parent[v]=v** hay một chu trình cha, dù không phải rừng có gốc.
-13. **Không xử lý rừng có nhiều gốc**, suy ra LCA giả giữa hai cây.
-14. **Dùng parent[] từ graph vô hướng nhưng chưa chọn root**, khiến ý nghĩa cha không xác định.
-15. **Dùng DFS đệ quy để tiền xử lý cây dạng đường quá dài**, gây StackOverflowError.
-16. **Nhầm index 0-based với 1-based**, quên chuyển từ id đề bài sang id mảng.
-17. **Coi một đồ thị có nhiều cha là cây**, áp dụng ancestor mà không có quy tắc chọn cha hợp lệ.
-18. **LCA không cân bằng độ sâu trước**, có thể nhảy sai.
-19. **LCA nhảy cả hai đỉnh dù up[j] đã trùng nhau**, bỏ qua tổ tiên chung gần nhất.
-20. **Không kiểm tra hai đỉnh ở cùng cây khi hỏi LCA**, rồi trả -1 như một đỉnh hợp lệ.
-21. **Gọi công thức depth là khoảng cách trọng số**, dù depth chỉ đếm cạnh.
-22. **Sửa parent sau khi build bảng mà không rebuild**, khiến up và depth không nhất quán.
-23. **Lãng phí O(n log n) RAM khi chỉ có một truy vấn k=1**, trong khi đọc parent trực tiếp đủ.
-24. **Cho rằng functional graph có chu trình cũng có độ sâu hữu hạn tới -1**, dẫn tới cắt mất truy vấn k lớn hợp lệ.
-25. **Không bảo vệ mảng nội bộ trong API**, khiến bên ngoài sửa depth/up làm dữ liệu không nhất quán.
-26. **Chỉ kiểm tra vài ví dụ cân đối**, bỏ qua cây đường, cây sao, rừng rỗng và truy vấn vượt root.
-27. **Nhầm n và số cạnh** để chọn LOG; nếu input là rừng có c cây, số cạnh là n−c nhưng độ sâu có thể tới n−1 trong một cây.
-28. **Dùng vòng đi cha O(k) bên trong mỗi truy vấn LCA**, làm mất ý nghĩa tiền xử lý.
-29. **Không giữ thứ tự đoạn khi dùng aggregate không giao hoán**, khiến tổng hợp trên đường sai.
-30. **Không xử lý biên n=0**, cố tra up[0][0] dù bảng không có cột.
+1. **Treating the 0-th ancestor as the direct parent**, shifting every query off by one.
+2. **Confusing `up[j][v]` with the j-th ancestor** instead of the `2^j`-th ancestor.
+3. **Not using sentinel `-1`**, making the root point to itself and returning wrong answers when stepping past the root.
+4. **Reading `up[j-1][-1]`** when the intermediate ancestor does not exist.
+5. **Computing the table with j decreasing** or updating with broken level dependencies.
+6. **Allocating only `floor(log2(n))` levels and missing the highest bit** of valid k.
+7. **Using `int` shift `1<<j`** which overflows when j is large.
+8. **Not checking `k>depth[v]`**, then reading past the table or returning a spurious ancestor.
+9. **Using `int` for k** when inputs can reach `10^12` or `10^18`.
+10. **Confusing vertex-count depth with edge-count depth** from the root to v.
+11. **Assuming `parent[v]` is always valid**, failing to check negative or out-of-range IDs.
+12. **Accepting `parent[v]=v`** or a parent cycle, which is not a rooted forest.
+13. **Failing to handle multi-root forests**, returning a bogus LCA across two trees.
+14. **Using `parent[]` from an undirected graph before choosing a root**, leaving parent direction undefined.
+15. **Using recursive DFS to preprocess very long path trees**, triggering `StackOverflowError`.
+16. **Mixing 0-based and 1-based indices**, forgetting to convert problem IDs to array indices.
+17. **Treating a multi-parent graph as a tree**, applying ancestor queries without a valid parent-selection rule.
+18. **Not equalizing depths before lifting in LCA**, causing incorrect jumps.
+19. **Lifting both vertices in LCA even when `up[j]` already match**, overshooting the lowest common ancestor.
+20. **Not checking whether two vertices belong to the same tree in LCA**, returning `-1` as if it were a valid vertex.
+21. **Calling the depth formula a weighted distance**, even though depth only counts edges.
+22. **Mutating `parent` after building the table without rebuilding**, making `up` and `depth` inconsistent.
+23. **Wasting O(n log n) RAM when there is only one k=1 query**, where reading `parent` directly suffices.
+24. **Assuming a functional graph with cycles has finite depth to `-1`**, wrongly truncating valid large-k queries.
+25. **Failing to protect internal arrays in the API**, allowing callers to mutate `depth/up` into an inconsistent state.
+26. **Testing only balanced examples**, missing path trees, star trees, empty forests, and queries past the root.
+27. **Confusing n with edge count when sizing `LOG`**; a forest of c trees has `n−c` edges, yet depth can still reach `n−1` in one tree.
+28. **Using an O(k) parent loop inside each LCA query**, defeating the purpose of preprocessing.
+29. **Failing to preserve segment order with non-commutative aggregates**, producing wrong path aggregations.
+30. **Not handling the `n=0` boundary**, attempting to index `up[0][0]` when the table has zero columns.
 
 ---
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-### Bài 1 — Khái niệm
+### Exercise 1 — Concepts
 
-Thế nào là tổ tiên bậc 0, 1, 2 của v? Nếu v là gốc, tổ tiên bậc 1 của nó là gì?
+What are the 0-th, 1st, and 2nd ancestors of v? If v is the root, what is its 1st ancestor?
 
-### Bài 2 — Đường lên gốc
+### Exercise 2 — Path to Root
 
-Cây có `parent[8]=3`, `parent[3]=1`, `parent[1]=0` và `parent[0]=-1`. Tính `ancestor(8,k)` cho k từ 0 tới 5.
+A tree has `parent[8]=3`, `parent[3]=1`, `parent[1]=0`, and `parent[0]=-1`. Compute `ancestor(8,k)` for k from 0 to 5.
 
-### Bài 3 — Công thức bảng
+### Exercise 3 — Table Formula
 
-Viết công thức `up[j][v]` theo hai ô cấp j−1. Vì sao phải kiểm tra sentinel trước khi truy cập mảng lần thứ hai?
+Write the formula for `up[j][v]` in terms of two level-(j−1) entries. Why must you check the sentinel before the second array lookup?
 
-### Bài 4 — Bảng mức
+### Exercise 4 — Table Levels
 
-Với cây 13 đỉnh của mục 4, tìm `up[0][9]`, `up[1][9]`, `up[2][9]`.
+In the 13-vertex forest from Section 4, find `up[0][9]`, `up[1][9]`, and `up[2][9]`.
 
-### Bài 5 — Phân tích bit
+### Exercise 5 — Bit Decomposition
 
-Viết 13 dưới dạng tổng lũy thừa của 2. Nếu một đỉnh đủ sâu, truy vấn tổ tiên bậc 13 cần những mức nào của bảng?
+Write 13 as a sum of powers of 2. If a vertex is deep enough, which table levels are used to query the 13-th ancestor?
 
-### Bài 6 — K lớn
+### Exercise 6 — Large k
 
-Cây có n=100.000 và `depth[v]=37`. Truy vấn `ancestor(v,10^{12})` trả gì? Có cần xây bảng tới bit 40 không?
+A tree has n=100,000 and `depth[v]=37`. What does `ancestor(v,10^{12})` return? Do we need to build the table up to bit 40?
 
-### Bài 7 — Trường hợp k=0
+### Exercise 7 — Case k=0
 
-Nếu k=0 và v hợp lệ, hàm phải trả gì? Tại sao đây là một cách kiểm tra lỗi lệch chỉ số?
+If k=0 and v is valid, what must the function return? Why is this a useful check for off-by-one bugs?
 
-### Bài 8 — Cây đường
+### Exercise 8 — Path Tree
 
-Mảng parent `[-1,0,1,2,3]` tạo cây như thế nào? Tổ tiên bậc 3 và bậc 5 của đỉnh 4 là gì?
+What tree does the parent array `[-1,0,1,2,3]` form? What are the 3rd and 5th ancestors of vertex 4?
 
-### Bài 9 — Cây sao
+### Exercise 9 — Star Tree
 
-Với parent `[-1,0,0,0,0]`, depth của các lá là bao nhiêu? Có đỉnh nào có tổ tiên bậc 2 không?
+With `parent=[-1,0,0,0,0]`, what is the depth of the leaves? Does any vertex have a 2nd ancestor?
 
-### Bài 10 — LCA cùng nhánh
+### Exercise 10 — LCA in the Same Branch
 
-Trên cây mục 4, tính `lca(7,8)`, `lca(7,4)` và `lca(5,9)`.
+On the tree in Section 4, compute `lca(7,8)`, `lca(7,4)`, and `lca(5,9)`.
 
-### Bài 11 — LCA khác nhánh
+### Exercise 11 — LCA in Different Branches
 
-Tính `lca(9,10)` và `lca(7,10)` trên cây gốc 0.
+Compute `lca(9,10)` and `lca(7,10)` in the tree rooted at 0.
 
-### Bài 12 — LCA khác cây
+### Exercise 12 — LCA in Different Trees
 
-Với rừng gốc 0 và 11, `lca(8,12)` là gì? Tại sao không được trả 0 hay 11?
+In the forest rooted at 0 and 11, what is `lca(8,12)`? Why must it not return 0 or 11?
 
-### Bài 13 — Khoảng cách
+### Exercise 13 — Distance
 
-Tính khoảng cách **theo số cạnh** giữa 7 và 10 bằng depth và LCA; liệt kê đường đi.
+Compute the **edge-count** distance between 7 and 10 using depth and LCA; list the path.
 
-### Bài 14 — Tính đúng
+### Exercise 14 — Correctness
 
-Nêu bất biến của bảng `up[j][v]`. Chứng minh truy vấn bit của k đi lên tổng đúng k cạnh.
+State the invariant of the `up[j][v]` table. Prove that iterating over set bits of k climbs exactly k edges.
 
-### Bài 15 — Độ phức tạp
+### Exercise 15 — Complexity
 
-Với n đỉnh, q truy vấn, tiền xử lý binary lifting và trả lời q truy vấn cần thời gian và bộ nhớ bao nhiêu? So với q truy vấn đi cha từng bước.
+With n vertices and q queries, how much time and memory do binary lifting preprocessing and q queries take? Compare with q step-by-step parent queries.
 
-### Bài 16 — Parent lỗi
+### Exercise 16 — Invalid Parent
 
-Mảng parent `[1,2,0]` có phải một rừng hợp lệ không? Một chương trình tiền xử lý nên làm gì?
+Is `parent=[1,2,0]` a valid forest? What should a preprocessing routine do?
 
-### Bài 17 — Id không hợp lệ
+### Exercise 17 — Invalid ID
 
-Nếu n=5 nhưng `parent[3]=8` hoặc `parent[4]=-2`, cần xử lý ra sao? Vì sao không được đọc children[8]?
+If n=5 but `parent[3]=8` or `parent[4]=-2`, how should it be handled? Why must we not access `children[8]`?
 
-### Bài 18 — Đồ thị chưa chọn gốc
+### Exercise 18 — Unrooted Graph
 
-Bạn nhận danh sách cạnh vô hướng của một cây. Muốn áp dụng binary lifting, cần làm gì trước khi điền bảng up?
+You receive an undirected edge list of a tree. Before filling the `up` table for binary lifting, what must you do?
 
-### Bài 19 — Nâng hai đỉnh để tìm LCA
+### Exercise 19 — Lifting Two Vertices for LCA
 
-Hai đỉnh a,b có depth khác nhau 5. Nêu bước cân bằng độ sâu. Sau khi cân bằng mà a=b thì kết luận gì?
+Two vertices a,b differ in depth by 5. State the depth-equalization step. If a=b right after equalizing, what do you conclude?
 
-### Bài 20 — Tính đúng của bước nhảy LCA
+### Exercise 20 — Correctness of the LCA Jump
 
-Tại sao khi `up[j][a]==up[j][b]`, không nên nhảy cả hai đỉnh lên mức j trong vòng tìm LCA từ cao xuống thấp?
+Why must you not lift both vertices at level j when `up[j][a]==up[j][b]` in the top-down LCA loop?
 
-### Bài 21 — Kiểm tra tổ tiên
+### Exercise 21 — Ancestry Check
 
-Cho hai đỉnh u,v cùng cây. Viết một điều kiện dùng `depth` và `kthAncestor` để biết u là tổ tiên của v, cho phép u=v.
+Given two vertices u,v in the same tree, write a condition using `depth` and `kthAncestor` to test whether u is an ancestor of v, allowing u=v.
 
-### Bài 22 — Điểm thứ k trên đường đi
+### Exercise 22 — k-th Vertex on a Path
 
-Với u,v cùng cây và c=LCA(u,v), hãy viết cách tìm đỉnh nằm cách u đúng k cạnh trên đường u→v.
+Given u,v in the same tree and c=LCA(u,v), describe how to find the vertex exactly k edges from u along the path u→v.
 
-### Bài 23 — Cây động
+### Exercise 23 — Dynamic Trees
 
-Nếu một cạnh cha của đỉnh nội bộ bị thay đổi sau tiền xử lý, tại sao chỉ sửa `parent[v]` là chưa đủ? Khi nào cập nhật riêng một lá có thể dễ hơn?
+If the parent edge of an internal vertex changes after preprocessing, why is updating `parent[v]` alone insufficient? When is updating just a single leaf easier?
 
-### Bài 24 — Weighted aggregate
+### Exercise 24 — Weighted Aggregate
 
-Muốn tính tổng trọng số trên đoạn k cạnh đi lên từ v, ngoài `up` cần bảng nào? Công thức doubling cho bảng tổng là gì?
+To compute the sum of weights along k upward edges from v, what extra table besides `up` is needed? What is the doubling formula for that sum table?
 
-### Bài 25 — Phân biệt functional graph
+### Exercise 25 — Distinguishing Functional Graphs
 
-Trong một đồ thị hàm có chu trình, k có thể bằng `10^{18}`. Vì sao điều kiện “k>depth thì -1” không áp dụng, và bảng nhảy cần đủ những bit nào?
+In a functional graph with cycles, k can be `10^{18}`. Why does the shortcut “if `k>depth` return `-1`” not apply, and which bits must the jump table cover?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Bậc 0 là chính v; bậc 1 là cha; bậc 2 là cha của cha. Gốc không có cha nên bậc 1 là -1.
-2. `[8,3,1,0,-1,-1]` cho k=0..5.
-3. `mid=up[j-1][v]`; nếu mid=-1 thì `up[j][v]=-1`, ngược lại `up[j][v]=up[j-1][mid]`. Không được truy cập chỉ số -1.
+1. 0-th is v itself; 1st is the parent; 2nd is the parent of the parent. The root has no parent, so its 1st ancestor is `-1`.
+2. `[8,3,1,0,-1,-1]` for k=0..5.
+3. `mid=up[j-1][v]`; if `mid=-1` then `up[j][v]=-1`, else `up[j][v]=up[j-1][mid]`. Never index at `-1`.
 4. `up[0][9]=5`, `up[1][9]=2`, `up[2][9]=-1`.
-5. `13=8+4+1`, cần j=3,2,0; chỉ ba lần nhảy bảng.
-6. Trả -1 ngay vì `10^{12}>37`; không cần bảng có bit 40 cho rừng có gốc.
-7. Trả chính v. Nếu trả cha thì chương trình đã lệch một bậc.
-8. Đường `0→1→2→3→4`. Tổ tiên bậc 3 của 4 là 1; bậc 5 là -1.
-9. Mọi lá có depth=1, gốc depth=0. Không đỉnh nào có tổ tiên bậc 2.
+5. `13=8+4+1`, needing j=3,2,0; only three table jumps.
+6. Returns `-1` immediately because `10^{12}>37`; no bit-40 table is needed for a rooted forest.
+7. Returns v itself. Returning the parent indicates an off-by-one shift.
+8. Path `0→1→2→3→4`. The 3rd ancestor of 4 is 1; the 5th is `-1`.
+9. Every leaf has depth=1, root has depth=0. No vertex has a 2nd ancestor.
 10. `lca(7,8)=3`, `lca(7,4)=1`, `lca(5,9)=5`.
 11. `lca(9,10)=2`, `lca(7,10)=0`.
-12. Trả -1 vì hai đỉnh ở hai cây khác nhau và không có tổ tiên chung.
-13. `depth[7]=3`, `depth[10]=3`, c=0, nên `3+3-0=6`. Đường `7→3→1→0→2→6→10`.
-14. `up[j][v]` là tổ tiên cách `2^j` cạnh, hoặc -1. Truy vấn duyệt từng bit 1 của k, mỗi bit cộng đúng `2^j` bước; tổng bằng k.
-15. Tiền xử lý `O(n log n)`, q truy vấn `O(q log n)`, bộ nhớ `O(n log n)`. Đi cha từng bước có thể `O(qn)`.
-16. Không hợp lệ: 0→1→2→0 là chu trình. Phải từ chối input, không coi là cây có gốc.
-17. Báo input không hợp lệ trước khi dựng children. Các id 8 và -2 không thuộc tập cha hợp lệ `{-1,0,...,4}`.
-18. Chọn gốc, BFS/DFS để xây parent và depth (đồng thời kiểm tra rừng/cây nếu chưa chắc dữ liệu), rồi điền bảng up.
-19. Dùng `kthAncestor` nâng đỉnh sâu hơn lên 5 cạnh. Nếu hai đỉnh trùng nhau sau đó thì chính đỉnh ấy là LCA.
-20. Nếu nhảy khiến chúng trùng nhau, có thể đã đi tới hoặc vượt qua LCA; thuật toán cần giữ hai nhánh phân biệt đến ngay dưới LCA rồi trả cha chung.
-21. `depth[u]≤depth[v]` và `kthAncestor(v,depth[v]-depth[u])==u`, sau khi biết cùng cây.
-22. Đặt `d=depth[u]+depth[v]-2depth[c]`. Nếu k<0 hoặc k>d, không tồn tại. Nếu `k≤depth[u]-depth[c]`, trả `ancestor(u,k)`; ngược lại trả `ancestor(v,d-k)`.
-23. Bảng up/depth của v và nhiều hậu duệ có thể đổi, nên phải rebuild hoặc dùng cấu trúc động. Nếu chỉ thêm lá với cha đã biết và gốc không đổi, có thể tính các mức up của lá trong O(log n).
-24. Dùng `sumUp[j][v]` với `sumUp[0][v]=wToParent[v]` và `sumUp[j][v]=sumUp[j-1][v]+sumUp[j-1][mid]` khi mid hợp lệ.
-25. Trong functional graph, đi theo ánh xạ kế tiếp có thể quay vòng thay vì kết thúc ở -1; cần đủ mức để biểu diễn k tối đa, chẳng hạn bit 0..59 cho số k dưới `2^{60}`.
+12. Returns `-1` because the two vertices are in different trees and have no common ancestor.
+13. `depth[7]=3`, `depth[10]=3`, c=0, so `3+3-0=6`. Path `7→3→1→0→2→6→10`.
+14. `up[j][v]` is the ancestor `2^j` edges up, or `-1`. Each set bit of k adds `2^j` steps; their sum equals k.
+15. Preprocessing `O(n log n)`, q queries `O(q log n)`, memory `O(n log n)`. Naive parent stepping can take `O(qn)`.
+16. Invalid: `0→1→2→0` is a cycle. Must reject input instead of treating it as a rooted tree.
+17. Report invalid input before building `children`. IDs 8 and `-2` are outside valid parent values `{-1,0,...,4}`.
+18. Choose a root, run BFS/DFS to build `parent` and `depth` (while validating tree/forest if unverified), then fill the `up` table.
+19. Use `kthAncestor` to lift the deeper vertex by 5 edges. If they meet afterward, that vertex itself is the LCA.
+20. If jumping makes them equal, we may have reached or passed the LCA; the algorithm must keep the two branches distinct immediately below the LCA and then return their common parent.
+21. `depth[u]≤depth[v]` and `kthAncestor(v,depth[v]-depth[u])==u`, after confirming they are in the same tree.
+22. Let `d=depth[u]+depth[v]-2depth[c]`. If k<0 or k>d, nonexistent. If `k≤depth[u]-depth[c]`, return `ancestor(u,k)`; otherwise return `ancestor(v,d-k)`.
+23. `up/depth` of v and many descendants can change, requiring a rebuild or dynamic structure. Adding only a leaf with a known parent and unchanged root allows computing the leaf's `up` levels in O(log n).
+24. Use `sumUp[j][v]` with `sumUp[0][v]=wToParent[v]` and `sumUp[j][v]=sumUp[j-1][v]+sumUp[j-1][mid]` when `mid` is valid.
+25. In a functional graph, following the successor mapping can cycle instead of terminating at `-1`; you need enough levels to represent the maximum k, e.g., bits `0..59` for k below `2^{60}`.
 
 ---
 
-## Ghi nhớ
+## Summary
 
-**Binary lifting** biến chuỗi k lần đi lên cha thành những bước nhảy **1,2,4,8,...**. Tiền xử lý `up[0][v]=parent[v]` và:
+**Binary lifting** turns a chain of k parent steps into jumps of sizes **1,2,4,8,...**. Preprocess `up[0][v]=parent[v]` and:
 
 \[
 up[j][v]
 =\begin{cases}
 -1, & up[j-1][v]=-1,\\
-up[j-1][up[j-1][v]], & \text{ngược lại}.
+up[j-1][up[j-1][v]], & \text{otherwise}.
 \end{cases}
 \]
 
-Tách k theo bit để nhảy, vì thế **một truy vấn tổ tiên bậc k tốn O(log n)** sau khi tiền xử lý **O(n log n)** và lưu bảng **O(n log n)**. Trong cây có gốc, `ancestor(v,0)=v`, còn `k>depth[v]` phải trả **không tồn tại**; `-1` luôn là sentinel, không được đọc như chỉ số mảng. Cùng bảng nhảy còn giúp tìm **LCA** và khoảng cách theo số cạnh. Luôn phân biệt **cây/rừng có gốc** với đồ thị tổng quát hoặc functional graph có chu trình, và xây lại bảng nếu quan hệ cha thay đổi.
+Decompose k by bits to jump, so **a k-th ancestor query takes O(log n)** after **O(n log n)** preprocessing and **O(n log n)** table memory. In a rooted tree, `ancestor(v,0)=v`, and `k>depth[v]` must return **nonexistent**; `-1` is always a sentinel and must never be used as an array index. The same jump table also computes **LCA** and edge-count distance. Always distinguish **rooted trees/forests** from general graphs or cyclic functional graphs, and rebuild the table if parent relations change.

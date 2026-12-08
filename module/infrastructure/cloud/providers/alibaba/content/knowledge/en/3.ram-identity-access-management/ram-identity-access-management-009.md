@@ -1,113 +1,113 @@
-# Đăng nhập liên kết và tích hợp nhà cung cấp danh tính trên Alibaba Cloud
+# Identity federation and identity provider integration on Alibaba Cloud
 
-Trong doanh nghiệp, kỹ sư có thể đã đăng nhập vào hệ thống danh tính chung, nhưng vẫn cần truy cập Alibaba Cloud để quản trị VPC, ECS, OSS, cơ sở dữ liệu, container, serverless và các dịch vụ tích hợp sự kiện. Nếu mỗi người phải tự quản lý thêm một mật khẩu hoặc AccessKey riêng trên đám mây, việc cấp quyền, thu hồi khi nghỉ việc và kiểm toán hoạt động sẽ trở nên khó khăn.
+In an enterprise, engineers may already sign in to a shared corporate identity system, yet still need to access Alibaba Cloud to administer VPC, ECS, OSS, databases, containers, serverless, and event integration services. If every person must manage an additional separate password or AccessKey on the cloud, provisioning permissions, revoking access upon offboarding, and auditing activity become difficult.
 
-**Đăng nhập liên kết** (*identity federation*) cho phép Alibaba Cloud **tin cậy kết quả xác thực** từ một nhà cung cấp danh tính bên ngoài (*Identity Provider — IdP*), sau đó cấp phiên truy cập với quyền do Alibaba Cloud kiểm soát. Khi triển khai đúng, tổ chức có thể quản lý nhân sự tập trung, áp dụng MFA/conditional access tại IdP và sử dụng **quyền tạm thời** thay vì phát AccessKey dài hạn.
+**Identity federation** allows Alibaba Cloud to **trust authentication results** from an external identity provider (*Identity Provider — IdP*), then issue access sessions with permissions controlled by Alibaba Cloud. When implemented properly, an organization can manage personnel centrally, enforce MFA/conditional access at the IdP, and use **temporary permissions** instead of issuing long-term AccessKeys.
 
-Bài thuộc chương **Danh tính và phân quyền RAM**, mô-đun **CLOUD_PROVIDERS_ALIBABA**. Nội dung tập trung vào tích hợp RAM với IdP doanh nghiệp bằng **SAML 2.0** và **OpenID Connect (OIDC)**, cách lựa chọn mô hình đăng nhập, cấu hình quan hệ tin cậy và xử lý sự cố. Đây là năng lực nền tảng để vận hành hệ thống Alibaba Cloud an toàn, có khả năng mở rộng và kiểm soát hoạt động, chi phí theo tài khoản/dự án.
+This lesson belongs to the **RAM Identity and Access Management** chapter, module **CLOUD_PROVIDERS_ALIBABA**. Content focuses on integrating RAM with an enterprise IdP using **SAML 2.0** and **OpenID Connect (OIDC)**, selecting a sign-in model, configuring trust relationships, and troubleshooting. This is a foundational capability for operating Alibaba Cloud systems securely, scalably, and with activity and cost control per account/project.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vai trò của **IdP**, **Service Provider (SP)**, **RAM user**, **RAM role** và **Security Token Service (STS)** trong đăng nhập liên kết.
-2. So sánh **SAML user-based SSO**, **SAML role-based SSO** và **OIDC role-based federation**.
-3. Mô tả và thiết lập các bước tích hợp một IdP doanh nghiệp như Microsoft Entra ID, Okta hoặc IdP tương thích SAML vào RAM.
-4. Đọc và đối chiếu SAML role claims, SAML metadata, ARN, trust policy và permission policy.
-5. Nhận biết khi nào sử dụng **CloudSSO** để quản trị tập trung nhiều tài khoản trong Resource Directory.
-6. Kiểm thử truy cập thực tế, đặt giới hạn quyền và chẩn đoán lỗi xác thực mà không để lộ assertion/token.
+1. Explain the roles of **IdP**, **Service Provider (SP)**, **RAM user**, **RAM role**, and **Security Token Service (STS)** in identity federation.
+2. Compare **SAML user-based SSO**, **SAML role-based SSO**, and **OIDC role-based federation**.
+3. Describe and execute steps to integrate an enterprise IdP such as Microsoft Entra ID, Okta, or a SAML-compatible IdP into RAM.
+4. Read and cross-check SAML role claims, SAML metadata, ARNs, trust policies, and permission policies.
+5. Recognize when to use **CloudSSO** for centralized management across multiple accounts in a Resource Directory.
+6. Test real access, set permission boundaries, and diagnose authentication errors without exposing assertions/tokens.
 
-## 2. Những thành phần tham gia
+## 2. Participating components
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Người dùng hoặc workload** | Đối tượng cần truy cập tài nguyên Alibaba Cloud | Kỹ sư vận hành, pipeline CI/CD, dịch vụ nội bộ |
-| **IdP (Identity Provider)** | Xác thực danh tính; cấp SAML assertion hoặc OIDC token | Microsoft Entra ID, Okta, Shibboleth, IdP doanh nghiệp |
-| **SP / Relying Party** | Dịch vụ tin cậy assertion hoặc token của IdP | Alibaba Cloud là SP trong luồng SAML SSO |
-| **Alibaba Cloud RAM** | Quản lý danh tính cloud, IdP được tin cậy, role và chính sách | RAM role `OrdersReadOnly` |
-| **RAM role trust policy** | Quy định **ai được phép assume role** và theo điều kiện nào | Tin cậy một SAML IdP ARN, ràng buộc `saml:recipient` |
-| **RAM role permission policy** | Quy định **được làm gì** sau khi assume role | Chỉ xem tài nguyên hoặc chỉ đọc object OSS |
-| **STS (Security Token Service)** | Phát **temporary credentials** sau khi xác thực liên kết hợp lệ | `AccessKeyId`, `AccessKeySecret`, `SecurityToken`, hạn dùng |
-| **CloudSSO** | Quản trị danh tính và cấp quyền tập trung trên nhiều tài khoản trong Resource Directory | Kết nối IdP và quản lý truy cập tổ chức |
-| **ActionTrail** | Ghi nhận hoạt động API phục vụ truy vết, kiểm toán | Tìm sự kiện theo role session và thời điểm |
+| **User or workload** | Entity needing access to Alibaba Cloud resources | Operations engineer, CI/CD pipeline, internal service |
+| **IdP (Identity Provider)** | Authenticates identity; issues SAML assertion or OIDC token | Microsoft Entra ID, Okta, Shibboleth, enterprise IdP |
+| **SP / Relying Party** | Service trusting the IdP's assertion or token | Alibaba Cloud acts as SP in SAML SSO flows |
+| **Alibaba Cloud RAM** | Manages cloud identities, trusted IdPs, roles, and policies | RAM role `OrdersReadOnly` |
+| **RAM role trust policy** | Defines **who is allowed to assume the role** and under what conditions | Trusts a SAML IdP ARN, constrains `saml:recipient` |
+| **RAM role permission policy** | Defines **what can be done** after assuming the role | View-only resources or read-only OSS objects |
+| **STS (Security Token Service)** | Issues **temporary credentials** after valid federated authentication | `AccessKeyId`, `AccessKeySecret`, `SecurityToken`, expiration |
+| **CloudSSO** | Centralized identity governance and authorization across multiple accounts in Resource Directory | Connects IdP and manages organizational access |
+| **ActionTrail** | Records API activity for traceability and auditing | Looks up events by role session and timestamp |
 
-**Xác thực** (*authentication*) chứng minh người hoặc ứng dụng là ai; **ủy quyền** (*authorization*) quyết định hành động nào được phép. IdP có thể xác thực thành công nhưng người dùng vẫn nhận lỗi `AccessDenied` nếu RAM role không có quyền cần thiết. Ngược lại, role có nhiều quyền cũng không thể được sử dụng nếu IdP chưa được tin cậy hoặc assertion sai.
+**Authentication** proves who a person or application is; **authorization** decides which actions are permitted. An IdP can authenticate successfully yet the user still receives `AccessDenied` if the RAM role lacks required permissions. Conversely, a role with extensive permissions cannot be used if the IdP is not trusted or the assertion is invalid.
 
-### RAM user và RAM role trong liên kết
+### RAM user and RAM role in federation
 
-- **RAM user** là danh tính tồn tại trong tài khoản Alibaba Cloud; có thể có thông tin đăng nhập tùy cấu hình. Mô hình **user-based SSO** ánh xạ người dùng bên ngoài tới RAM user tương ứng.
-- **RAM role** là danh tính được **assume tạm thời**. Người dùng liên kết không cần một RAM user riêng trong mô hình **role-based SSO**; họ nhận quyền của role trong thời hạn phiên.
-- **Trust policy** và **permission policy** là hai cửa kiểm soát độc lập. Tin cậy IdP không tự cấp quyền trên ECS/OSS. Gắn permission policy vào role không làm một IdP bất kỳ có thể assume role.
+- A **RAM user** is an identity existing inside an Alibaba Cloud account; it can hold sign-in credentials depending on configuration. The **user-based SSO** model maps external users to corresponding RAM users.
+- A **RAM role** is an identity **temporarily assumed**. Federated users do not need an individual RAM user in the **role-based SSO** model; they receive the role's permissions for the session duration.
+- **Trust policy** and **permission policy** are two independent control gates. Trusting an IdP does not grant permissions on ECS/OSS by itself. Attaching a permission policy to a role does not allow an arbitrary IdP to assume the role.
 
-## 3. Lựa chọn mô hình SSO phù hợp
+## 3. Choosing the right SSO model
 
-| Mô hình | Giao thức | Danh tính đích | Luồng điển hình | Phù hợp |
+| Model | Protocol | Target identity | Typical flow | Best suited for |
 | --- | --- | --- | --- | --- |
-| **RAM role-based SSO (SAML)** | SAML 2.0 | RAM role | Nhân viên mở ứng dụng Alibaba Cloud từ cổng IdP rồi vào console | Người vận hành, quản trị dự án, truy cập theo vai trò |
-| **RAM user-based SSO (SAML)** | SAML 2.0 | RAM user có sẵn | SAML `NameID` khớp user trong tài khoản | Hệ thống đã dùng ánh xạ RAM user, cần duy trì tương thích |
-| **RAM role-based federation (OIDC)** | OpenID Connect | RAM role + STS token | Ứng dụng nhận OIDC token rồi gọi `AssumeRoleWithOIDC` | Ứng dụng/web/backend hoặc CI/CD có IdP OIDC |
-| **CloudSSO** | Tích hợp IdP doanh nghiệp và tính năng quản lý người dùng | Phân quyền trên các tài khoản trong Resource Directory | Nhân viên vào cổng truy cập tập trung, được phân quyền nhiều account | Tổ chức dùng nhiều tài khoản Alibaba Cloud |
+| **RAM role-based SSO (SAML)** | SAML 2.0 | RAM role | Staff open the Alibaba Cloud app from the IdP portal and enter the console | Operators, project admins, role-based access |
+| **RAM user-based SSO (SAML)** | SAML 2.0 | Existing RAM user | SAML `NameID` matches a user in the account | Systems already mapping RAM users needing compatibility |
+| **RAM role-based federation (OIDC)** | OpenID Connect | RAM role + STS token | App obtains an OIDC token then calls `AssumeRoleWithOIDC` | Web/backend apps or CI/CD with an OIDC IdP |
+| **CloudSSO** | Enterprise IdP integration and user management | Authorization across accounts in Resource Directory | Staff enter a centralized portal, authorized across multiple accounts | Organizations using multiple Alibaba Cloud accounts |
 
-Theo tài liệu RAM, **role-based SSO là lựa chọn linh hoạt được khuyến nghị cho triển khai mới**; user-based SSO cần ánh xạ một-một IdP user với RAM user. Đừng nhầm **OIDC federation cấp STS credentials cho ứng dụng** với một nút đăng nhập OIDC trực tiếp vào Alibaba Cloud console: trong ngữ cảnh RAM, luồng console phổ biến dùng **SAML role-based SSO**.
+Per RAM documentation, **role-based SSO is the flexible choice recommended for new deployments**; user-based SSO requires one-to-one mapping between IdP users and RAM users. Do not confuse **OIDC federation issuing STS credentials for applications** with a direct OIDC login button for the Alibaba Cloud console: in RAM, common console flows use **SAML role-based SSO**.
 
-**Quy tắc chọn nhanh:** nhân viên vào **console** qua IdP → ưu tiên **SAML + RAM role**; ứng dụng cần **gọi API** với danh tính bên ngoài → cân nhắc **OIDC + STS**; quản trị **nhiều tài khoản thuộc Resource Directory** → đánh giá **CloudSSO**. Khi chỉ có một workload ECS cần quyền OSS, có thể dùng **instance RAM role** của ECS mà không cần tích hợp IdP ngoài; lựa chọn phải theo nguồn danh tính thực tế.
+**Quick selection rule:** staff entering the **console** via IdP → prefer **SAML + RAM role**; applications needing to **call APIs** with an external identity → consider **OIDC + STS**; managing **multiple accounts in a Resource Directory** → evaluate **CloudSSO**. When only an ECS workload needs OSS permissions, an ECS **instance RAM role** can be used without external IdP integration; choices must follow the actual identity source.
 
-## 4. Luồng SAML 2.0: nhân viên đăng nhập console bằng RAM role
+## 4. SAML 2.0 flow: staff signing into the console using a RAM role
 
-SAML 2.0 trao đổi thông tin xác thực giữa **IdP** và **SP** dưới dạng **SAML assertion** được ký. Alibaba Cloud xác minh nguồn phát hành và các điều kiện của assertion, sau đó cho phép người dùng assume một RAM role mà IdP chỉ định.
+SAML 2.0 exchanges authentication claims between **IdP** and **SP** as a signed **SAML assertion**. Alibaba Cloud verifies the issuer and assertion conditions, then allows the user to assume a RAM role specified by the IdP.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor User as Nhân viên
-    participant IdP as IdP doanh nghiệp
+    actor User as Employee
+    participant IdP as Enterprise IdP
     participant SP as Alibaba Cloud SAML SP
     participant RAM as RAM + STS
     participant Console as Alibaba Cloud Console
-    User->>IdP: Truy cập cổng ứng dụng
-    IdP->>User: Đăng nhập doanh nghiệp + MFA
-    User->>IdP: Chọn ứng dụng Alibaba Cloud
-    IdP-->>User: SAML Response đã ký (qua trình duyệt)
-    User->>SP: POST SAML Response đến ACS
-    SP->>SP: Kiểm chữ ký, issuer, audience, thời hạn
-    SP->>RAM: Đối chiếu SAML IdP, role, trust policy
-    RAM-->>SP: Phiên assume role tạm thời nếu hợp lệ
-    SP-->>User: Chuyển đến console
-    User->>Console: Thao tác trong giới hạn quyền RAM role
+    User->>IdP: Access application portal
+    IdP->>User: Enterprise login + MFA
+    User->>IdP: Select Alibaba Cloud app
+    IdP-->>User: Signed SAML Response (via browser)
+    User->>SP: POST SAML Response to ACS
+    SP->>SP: Verify signature, issuer, audience, validity window
+    SP->>RAM: Match SAML IdP, role, trust policy
+    RAM-->>SP: Temporary assume-role session if valid
+    SP-->>User: Redirect to console
+    User->>Console: Operate within RAM role permission limits
 ~~~
 
-**Role-based SSO dùng luồng IdP-initiated**: người dùng bắt đầu từ cổng IdP. Với một role được ủy quyền, người dùng vào console theo quyền role; nếu assertion cho phép nhiều role, giao diện có thể cho chọn role. Đăng nhập thành công không đồng nghĩa truy cập được mọi tài nguyên.
+**Role-based SSO uses an IdP-initiated flow**: users start from the IdP portal. With one authorized role, the user enters the console under that role's permissions; if the assertion permits multiple roles, the UI can let them choose a role. Successful login does not imply access to all resources.
 
-### 4.1 Metadata, Entity ID và ACS là gì?
+### 4.1 What are Metadata, Entity ID, and ACS?
 
-Hai bên trao đổi metadata để xác lập sự tin cậy:
+Both parties exchange metadata to establish trust:
 
-- **IdP metadata XML:** IdP cung cấp `entityID`, SSO URL và chứng thư công khai dùng xác minh chữ ký SAML.
-- **SP metadata XML:** mô tả Alibaba Cloud như một SP, gồm `entityID` và địa chỉ tiếp nhận assertion (*Assertion Consumer Service — ACS*).
-- **Audience:** giới hạn assertion dành cho SP nào; không nên dùng một assertion sinh cho ứng dụng khác để đăng nhập Alibaba Cloud.
-- **Recipient:** điểm nhận assertion được SP yêu cầu; trong trust policy SAML role-based tại Alibaba Cloud dùng điều kiện `saml:recipient`.
+- **IdP metadata XML:** the IdP provides `entityID`, SSO URL, and public certificates used to verify SAML signatures.
+- **SP metadata XML:** describes Alibaba Cloud as an SP, including `entityID` and the endpoint receiving assertions (*Assertion Consumer Service — ACS*).
+- **Audience:** restricts which SP the assertion is intended for; an assertion issued for another application must not be accepted to log into Alibaba Cloud.
+- **Recipient:** the assertion destination required by the SP; SAML role-based trust policies on Alibaba Cloud use condition `saml:recipient`.
 
-Đối với **RAM role-based SSO trên Alibaba Cloud quốc tế**, SP metadata và các giá trị quan trọng được tài liệu chính thức công bố:
+For **RAM role-based SSO on Alibaba Cloud International**, SP metadata and key values are published in official documentation:
 
-| Trường | Giá trị |
+| Field | Value |
 | --- | --- |
 | SP metadata URL | `https://signin.alibabacloud.com/saml-role/sp-metadata.xml` |
 | Entity ID (audience) | `urn:alibaba:cloudcomputing:international` |
 | ACS / SAML role SSO URL | `https://signin.alibabacloud.com/saml-role/sso` |
 
-Nên **nhập SP metadata** vào cấu hình ứng dụng SAML của IdP để hệ thống tự điền các trường; nếu phải nhập tay, đối chiếu lại với metadata và tài liệu đang áp dụng. URL/Entity ID của **user-based SSO** có thể khác theo account, không sao chép trực tiếp cấu hình role-based vào user-based.
+**Import the SP metadata** into the IdP's SAML application settings so the system populates fields automatically; if entering manually, verify against metadata and current documentation. URLs/Entity IDs for **user-based SSO** can vary by account; never copy role-based settings directly into user-based SSO.
 
-### 4.2 Các trường SAML claim bắt buộc
+### 4.2 Required SAML claim fields
 
-Đối với role-based SSO, assertion cần có hai attribute Alibaba Cloud quan trọng:
+For role-based SSO, the assertion needs two critical Alibaba Cloud attributes:
 
-| Attribute Name | Ý nghĩa | Quy tắc |
+| Attribute Name | Meaning | Rules |
 | --- | --- | --- |
-| `https://www.aliyun.com/SAML-Role/Attributes/Role` | Danh sách role có thể assume | Mỗi giá trị có dạng `<role-arn>,<idp-arn>`, **role ARN đứng trước** |
-| `https://www.aliyun.com/SAML-Role/Attributes/RoleSessionName` | Tên phiên để xác định người thao tác | Một giá trị, 2–64 ký tự; nên ánh xạ tới định danh nhân sự duy nhất |
-| `https://www.aliyun.com/SAML-Role/Attributes/SessionDuration` | Thời lượng đăng nhập được yêu cầu | Tùy chọn, tính bằng giây; chịu ràng buộc bởi thời lượng tối đa của role |
+| `https://www.aliyun.com/SAML-Role/Attributes/Role` | List of assumable roles | Each value has form `<role-arn>,<idp-arn>`, **role ARN first** |
+| `https://www.aliyun.com/SAML-Role/Attributes/RoleSessionName` | Session name identifying the actor | Single value, 2–64 characters; should map to a unique employee identifier |
+| `https://www.aliyun.com/SAML-Role/Attributes/SessionDuration` | Requested login duration | Optional, in seconds; bounded by the role's maximum duration |
 
-Ví dụ **đoạn attribute minh họa**, chưa phải một SAML Response hoàn chỉnh hay được ký:
+Example **illustrative attribute snippet**, not a complete or signed SAML Response:
 
 ~~~xml
 <saml:Attribute Name="https://www.aliyun.com/SAML-Role/Attributes/Role">
@@ -120,50 +120,50 @@ Ví dụ **đoạn attribute minh họa**, chưa phải một SAML Response hoà
 </saml:Attribute>
 ~~~
 
-Hai ARN dùng account ID giả định `1234567890123456`; khi thiết lập thật, **sao chép chính xác ARN của role và SAML IdP từ RAM console**, không tự ghép theo tên. `RoleSessionName` nên đủ ổn định để phục vụ điều tra ActionTrail nhưng không chứa thông tin nhạy cảm quá mức. Ngoài các attribute, assertion còn phải đáp ứng cấu trúc, chữ ký, `AudienceRestriction`, xác thực và thời gian hiệu lực theo đặc tả.
+Both ARNs use fictional account ID `1234567890123456`; in real setup, **copy the exact ARNs of the role and SAML IdP from the RAM console**, do not manually concatenate names. `RoleSessionName` should be stable enough to aid ActionTrail investigations without exposing overly sensitive data. Beyond attributes, assertions must satisfy structure, signatures, `AudienceRestriction`, authentication, and validity window per spec.
 
-## 5. Thực hành cấu hình SAML role-based SSO với IdP doanh nghiệp
+## 5. Hands-on configuration of SAML role-based SSO with an enterprise IdP
 
-**Tình huống:** bộ phận Platform dùng Microsoft Entra ID làm IdP, muốn người thuộc nhóm `cloud-orders-readers` vào Alibaba Cloud console để xem thông tin hạ tầng của hệ thống đơn hàng. Các bước cũng áp dụng về nguyên lý cho Okta, Shibboleth hoặc IdP hỗ trợ SAML 2.0.
+**Scenario:** the Platform team uses Microsoft Entra ID as its IdP and wants members of group `cloud-orders-readers` to enter the Alibaba Cloud console to view infrastructure status for the orders system. The steps also apply in principle to Okta, Shibboleth, or SAML 2.0-capable IdPs.
 
-### Bước 1 — Chuẩn bị quyền quản trị và mô hình truy cập
+### Step 1 — Prepare administrative rights and access model
 
-1. Có tài khoản thực hành Alibaba Cloud và quyền RAM phù hợp để tạo **SAML IdP**, **RAM role**, gắn access policy và xem ActionTrail (nếu được cấp).
-2. Có quyền quản trị ứng dụng SAML trong IdP doanh nghiệp và một **người dùng thử nghiệm** được cấp ứng dụng.
-3. Chọn **account đích** và **role** trong account đó: ví dụ `OrdersReadOnly`; làm rõ quyền cần trên ECS, OSS, VPC hoặc RDS trước khi gắn policy.
-4. Xác định cách duy trì quyền truy cập dự phòng cho quản trị viên được ủy quyền và lịch thay đổi cấu hình SSO, đặc biệt nếu tổ chức đang có đăng nhập khác.
+1. Have an Alibaba Cloud practice account and appropriate RAM permissions to create a **SAML IdP**, **RAM role**, attach access policies, and view ActionTrail (if granted).
+2. Have SAML application administration rights in the enterprise IdP and a **test user** assigned to the app.
+3. Choose the **target account** and **role** in that account: e.g., `OrdersReadOnly`; clarify required permissions on ECS, OSS, VPC, or RDS before attaching policies.
+4. Define how to maintain fallback access for authorized admins and the change schedule for SSO settings, especially if the organization already has active logins.
 
-**Không dùng tài khoản gốc của Alibaba Cloud như danh tính hằng ngày**. Dành tài khoản gốc cho các trường hợp quản trị thiết yếu theo chính sách doanh nghiệp.
+**Never use the Alibaba Cloud root account as a daily identity.** Reserve the root account for essential administrative cases per corporate policy.
 
-### Bước 2 — Đăng ký Alibaba Cloud là SP trong IdP
+### Step 2 — Register Alibaba Cloud as an SP in the IdP
 
-Trong IdP, tạo ứng dụng **Alibaba Cloud Service (Role-based SSO)** hoặc ứng dụng SAML tương thích. Import:
+In the IdP, create an **Alibaba Cloud Service (Role-based SSO)** application or compatible SAML app. Import:
 
 ~~~text
 https://signin.alibabacloud.com/saml-role/sp-metadata.xml
 ~~~
 
-Đối chiếu Entity ID, ACS URL với bảng ở mục 4.1. Tạo nhóm thử nghiệm và dự kiến ánh xạ nhóm sang `OrdersReadOnly`. Sau đó tải **Federation Metadata XML** của **IdP**; tài liệu này được dùng ở phía Alibaba Cloud để xác thực assertion do IdP ký.
+Cross-check Entity ID and ACS URL against the table in section 4.1. Create a test group and plan mapping that group to `OrdersReadOnly`. Then download the **IdP's Federation Metadata XML**; this document is used on Alibaba Cloud to verify assertions signed by the IdP.
 
-### Bước 3 — Tạo SAML IdP trong RAM
+### Step 3 — Create the SAML IdP in RAM
 
-Vào **RAM console → Integrations → SSO → Role-based SSO → SAML → Create IdP**. Đặt tên, ví dụ `CorpIdP`, rồi upload metadata XML tải ở Bước 2. Sau khi lưu, lấy **SAML IdP ARN**:
+Go to **RAM console → Integrations → SSO → Role-based SSO → SAML → Create IdP**. Name it, e.g., `CorpIdP`, then upload the metadata XML downloaded in Step 2. After saving, copy the **SAML IdP ARN**:
 
 ~~~text
 acs:ram::<account-id>:saml-provider/<provider-name>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 acs:ram::1234567890123456:saml-provider/CorpIdP
 ~~~
 
-Đây là ARN nhận diện **IdP mà RAM tin cậy**, chưa phải quyền truy cập OSS/ECS. Không đưa private key của IdP vào RAM; RAM sử dụng chứng thư công khai trong metadata để xác minh chữ ký.
+This ARN identifies the **IdP trusted by RAM**; it is not yet permission to access OSS/ECS. Never put the IdP's private key into RAM; RAM uses the public certificate inside metadata to verify signatures.
 
-### Bước 4 — Tạo RAM role tin cậy SAML IdP
+### Step 4 — Create a RAM role trusting the SAML IdP
 
-Tại **RAM → Identities → Roles → Create Role**, chọn principal là **Identity Provider** và IdP vừa tạo. Trong phần trust policy, cấu trúc tương đương ví dụ sau:
+In **RAM → Identities → Roles → Create Role**, select principal **Identity Provider** and the IdP just created. In the trust policy, the structure corresponds to the following example:
 
 ~~~json
 {
@@ -185,95 +185,95 @@ Tại **RAM → Identities → Roles → Create Role**, chọn principal là **I
 }
 ~~~
 
-**Đây là trust policy của role**, không phải permission policy cho tài nguyên. Role vẫn **không có quyền thao tác dữ liệu theo mặc định** cho đến khi được gắn quyền. Với người dùng cần xem cấu hình hạ tầng, áp dụng permission policy chỉ đọc, giới hạn đến các service/resource cần thiết; tránh gán `AdministratorAccess` hoặc quyền rộng cho toàn bộ người dùng chỉ để vượt lỗi thử nghiệm.
+**This is the role's trust policy**, not a resource permission policy. The role still **has no data operation permissions by default** until permissions are attached. For users needing to inspect infrastructure configurations, apply a read-only permission policy restricted to needed services/resources; avoid attaching `AdministratorAccess` or broad permissions for all users just to bypass test errors.
 
-Lấy **RAM role ARN**:
+Copy the **RAM role ARN**:
 
 ~~~text
 acs:ram::1234567890123456:role/OrdersReadOnly
 ~~~
 
-### Bước 5 — Ánh xạ người dùng/nhóm IdP sang role ARN
+### Step 5 — Map IdP users/groups to the role ARN
 
-Quay lại IdP, khai báo SAML attribute `Role` với giá trị:
+Back in the IdP, declare SAML attribute `Role` with value:
 
 ~~~text
 acs:ram::1234567890123456:role/OrdersReadOnly,acs:ram::1234567890123456:saml-provider/CorpIdP
 ~~~
 
-Ánh xạ `RoleSessionName` vào một thuộc tính luôn có giá trị và đủ phân biệt, ví dụ mã nhân viên hoặc UPN hợp lệ. Cấp quyền sử dụng ứng dụng Alibaba Cloud cho **nhóm thử nghiệm**. Một số IdP hỗ trợ ánh xạ app role/claim từ nhóm, một số cần rule hoặc transform; thao tác chi tiết phụ thuộc nhà cung cấp.
+Map `RoleSessionName` to an attribute that always has a value and is sufficiently distinct, such as employee ID or valid UPN. Grant access to the Alibaba Cloud app to the **test group**. Some IdPs support mapping app roles/claims from groups, while others require rules or transforms; exact steps depend on the provider.
 
-### Bước 6 — Kiểm thử bằng tài khoản không phải quản trị
+### Step 6 — Test using a non-administrative account
 
-1. Đăng nhập portal của IdP bằng người dùng thử nghiệm, hoàn tất MFA, mở ứng dụng Alibaba Cloud.
-2. Xác minh vào đúng account và role `OrdersReadOnly`; nếu có nhiều role, xác minh người dùng chỉ thấy các role được gán.
-3. Thực hiện thao tác **được phép**, ví dụ xem danh sách ECS hoặc đối tượng OSS theo phạm vi policy.
-4. Thử một thao tác **không được phép** trong môi trường lab, ví dụ truy cập tài nguyên ngoài phạm vi hoặc yêu cầu quyền ghi; hệ thống phải từ chối.
-5. Xem log đăng nhập tại IdP và bản ghi hoạt động tương ứng trong ActionTrail, đối chiếu role và `RoleSessionName` mà không xuất raw assertion ra log.
+1. Log into the IdP portal with the test user, complete MFA, and launch the Alibaba Cloud app.
+2. Verify entry into the right account and role `OrdersReadOnly`; if multiple roles exist, confirm the user sees only assigned roles.
+3. Perform an **allowed** operation, e.g., viewing the ECS list or OSS objects within policy scope.
+4. Attempt a **disallowed** operation in the lab environment, e.g., accessing out-of-scope resources or requesting a write action; the system must deny it.
+5. Inspect sign-in logs at the IdP and corresponding activity records in ActionTrail, matching role and `RoleSessionName` without printing raw assertions to logs.
 
-Với Microsoft Entra ID, tài liệu Alibaba Cloud có quy trình mẫu từ tạo *Enterprise application*, cấu hình SAML, tạo SAML IdP và RAM role, định nghĩa app role, gán người dùng đến kiểm thử đăng nhập. Ưu tiên đối chiếu các bước giao diện với tài liệu chính thức vì nhãn điều hướng của IdP có thể thay đổi.
+For Microsoft Entra ID, Alibaba Cloud documentation provides an end-to-end sample workflow from creating an *Enterprise application*, configuring SAML, creating the SAML IdP and RAM role, defining app roles, and assigning users to testing login. Prefer verifying UI steps against official documentation because IdP navigation labels may change.
 
-## 6. Khi nào dùng user-based SSO?
+## 6. When to use user-based SSO?
 
-RAM còn hỗ trợ **SAML user-based SSO**. Thay vì nhận quyền qua RAM role, IdP gửi SAML `NameID` tương ứng với **User Principal Name (UPN)** của một RAM user đã có trong Alibaba Cloud. RAM tìm user theo `NameID`, sau đó áp dụng quyền của user ấy.
+RAM also supports **SAML user-based SSO**. Instead of receiving permissions through a RAM role, the IdP sends a SAML `NameID` corresponding to the **User Principal Name (UPN)** of an existing RAM user in Alibaba Cloud. RAM looks up the user by `NameID`, then applies that user's permissions.
 
 ~~~mermaid
 flowchart LR
-  A[Người dùng] --> B[IdP xác thực]
+  A[User] --> B[IdP authenticates]
   B --> C[SAML NameID]
   C --> D[Alibaba Cloud user-based SSO]
-  D --> E[RAM user tương ứng]
-  E --> F[Quyền RAM user]
+  D --> E[Corresponding RAM user]
+  E --> F[RAM user permissions]
 ~~~
 
-Mô hình này đòi hỏi duy trì tài khoản **RAM user tương ứng** với nhân sự tại IdP. `NameID` phải đúng định dạng `<username>@<logon-suffix>`, xét theo default/custom logon suffix hoặc auxiliary domain của tài khoản. Đừng giả định email công ty luôn trùng với UPN mà RAM mong đợi.
+This model requires maintaining **matching RAM user** accounts for personnel in the IdP. `NameID` must follow the exact `<username>@<logon-suffix>` format, accounting for the account's default/custom logon suffix or auxiliary domain. Do not assume corporate email always matches the UPN RAM expects.
 
-**Lưu ý có ảnh hưởng lớn đến vận hành:** khi **bật user-based SSO** trong một Alibaba Cloud account, thiết lập có phạm vi **toàn cục đối với RAM user của account**. Theo tài liệu RAM, tất cả RAM user phải đăng nhập bằng SSO và đăng nhập bằng mật khẩu RAM user bị vô hiệu hóa; điều này **không thay đổi** cách đăng nhập tài khoản gốc hay các API call đang dùng AccessKey. Phải lên phương án kiểm thử và khôi phục trước khi kích hoạt cho tài khoản có người dùng đang vận hành.
+**Note with major operational impact:** when **enabling user-based SSO** in an Alibaba Cloud account, the setting applies **globally to RAM users in the account**. Per RAM documentation, all RAM users must sign in via SSO and RAM user password login is disabled; this **does not alter** root account login or API calls using AccessKeys. A test and recovery plan must be prepared before enabling it on an account with active operators.
 
-Với hệ thống mới, nên cân nhắc **SAML role-based SSO** trước vì không phải duy trì ánh xạ người dùng một-một; chỉ chọn user-based khi có lý do nghiệp vụ và kế hoạch vận hành rõ ràng.
+For new systems, evaluate **SAML role-based SSO** first since it avoids maintaining one-to-one user mappings; choose user-based SSO only with a clear business rationale and operational plan.
 
-## 7. OIDC federation: nhận STS token cho ứng dụng hoặc CI/CD
+## 7. OIDC federation: obtaining STS tokens for applications or CI/CD
 
-**OpenID Connect (OIDC)** là lớp xác thực danh tính trên OAuth 2.0. Một IdP tương thích OIDC phát hành token chứa các claim như:
+**OpenID Connect (OIDC)** is an identity layer built on OAuth 2.0. An OIDC-compatible IdP issues tokens containing claims such as:
 
-| Claim | Mục đích khi liên kết |
+| Claim | Purpose in federation |
 | --- | --- |
-| `iss` (issuer) | Xác định nơi phát hành token; phải khớp IdP được tin cậy |
-| `aud` (audience) | Xác định ứng dụng/client ID được cấp token |
-| `sub` (subject) | Danh tính người hoặc workload được IdP xác nhận |
-| `exp`, `iat` | Kiểm soát thời điểm token hết hạn và phát hành |
+| `iss` (issuer) | Identifies the token issuer; must match the trusted IdP |
+| `aud` (audience) | Identifies the application/client ID issued the token |
+| `sub` (subject) | User or workload identity verified by the IdP |
+| `exp`, `iat` | Controls token expiration and issuance timestamps |
 
-Trong OIDC role-based federation của RAM, ứng dụng nhận **OIDC token hợp lệ** rồi gọi **STS `AssumeRoleWithOIDC`** để lấy temporary credentials. Đây là cách tránh lưu AccessKey dài hạn của tài khoản Alibaba Cloud trong ứng dụng.
+In RAM OIDC role-based federation, an application obtains a **valid OIDC token** then calls **STS `AssumeRoleWithOIDC`** to retrieve temporary credentials. This avoids storing long-term Alibaba Cloud account AccessKeys inside applications.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    participant App as Ứng dụng / CI
+    participant App as App / CI
     participant IdP as OIDC IdP
     participant STS as Alibaba Cloud STS
     participant OSS as Alibaba Cloud OSS
-    App->>IdP: Xác thực / xin OIDC token
+    App->>IdP: Authenticate / request OIDC token
     IdP-->>App: OIDC token (iss, aud, sub, exp)
     App->>STS: AssumeRoleWithOIDC + RoleArn + OIDCToken
-    STS->>STS: Kiểm issuer, audience, chữ ký, trust policy
+    STS->>STS: Verify issuer, audience, signature, trust policy
     STS-->>App: Temporary AccessKey ID/secret + SecurityToken
-    App->>OSS: Gọi API đã ký với temporary credentials
-    OSS-->>App: Chỉ dữ liệu trong phạm vi role policy
+    App->>OSS: Call signed API using temporary credentials
+    OSS-->>App: Only data within role policy scope
 ~~~
 
-### 7.1 Đăng ký OIDC IdP
+### 7.1 Register the OIDC IdP
 
-Tại **RAM console → Integrations → SSO → Role-based SSO → OIDC → Create IdP**, cấu hình:
+In **RAM console → Integrations → SSO → Role-based SSO → OIDC → Create IdP**, configure:
 
-- **Issuer URL:** HTTPS endpoint do IdP cung cấp, trùng với claim `iss`; không có query/fragment.
-- **Client ID:** nhận từ ứng dụng đã đăng ký ở IdP và trùng với `aud` của token.
-- **Fingerprint/thumbprint:** dấu vân tay chứng thư CA dùng xác minh HTTPS khi truy xuất khóa công khai của IdP. Nên so khớp với giá trị tự xác minh qua nguồn tin cậy.
-- **IdP Name:** tên duy nhất trong tài khoản; sau tạo lấy ARN `acs:ram::<account-id>:oidc-provider/<provider-name>`.
-- **Earliest issuance time allowed:** giới hạn token được phát hành quá lâu; cấu hình theo yêu cầu an ninh.
+- **Issuer URL:** HTTPS endpoint provided by the IdP, matching the `iss` claim; no query/fragment.
+- **Client ID:** obtained from the app registered in the IdP and matching the token's `aud`.
+- **Fingerprint/thumbprint:** CA certificate fingerprint used to verify HTTPS when fetching the IdP's public keys. Match against a value independently verified from a trusted source.
+- **IdP Name:** unique name in the account; after creation obtain ARN `acs:ram::<account-id>:oidc-provider/<provider-name>`.
+- **Earliest issuance time allowed:** rejects tokens issued too far in the past; configure per security requirements.
 
-### 7.2 Tạo role tin cậy OIDC IdP
+### 7.2 Create a role trusting the OIDC IdP
 
-Trust policy OIDC thường dùng `oidc:iss` và `oidc:aud`; có thể ràng buộc thêm `oidc:sub` khi chỉ một chủ thể/workload cụ thể được cấp quyền.
+OIDC trust policies typically check `oidc:iss` and `oidc:aud`; `oidc:sub` can also be constrained when only a specific subject/workload should be authorized.
 
 ~~~json
 {
@@ -296,22 +296,22 @@ Trust policy OIDC thường dùng `oidc:iss` và `oidc:aud`; có thể ràng bu�
 }
 ~~~
 
-`https://idp.example.org` và `orders-ci-client` là **giá trị giả định**; khi triển khai thật phải lấy chính xác issuer và client ID của IdP, không dùng nguyên ví dụ. Nếu cần khóa quyền cho một workload, bổ sung điều kiện `oidc:sub` với subject thực tế đã kiểm chứng.
+`https://idp.example.org` and `orders-ci-client` are **fictional values**; in real deployment, take the exact issuer and client ID from your IdP rather than copying the example directly. If locking permissions down to one workload, add an `oidc:sub` condition with the verified real subject.
 
-### 7.3 Đổi token và sử dụng credentials
+### 7.3 Exchange token and use credentials
 
-Lời gọi STS có các tham số chính:
+The STS call uses these main parameters:
 
 ~~~text
 API: AssumeRoleWithOIDC
 OIDCProviderArn = <OIDC IdP ARN>
 RoleArn         = <RAM role ARN>
-OIDCToken       = <OIDC token thực tế từ IdP>
+OIDCToken       = <Actual OIDC token from IdP>
 RoleSessionName = orders-ci-run-042
 DurationSeconds = 3600
 ~~~
 
-Phản hồi hợp lệ chứa thông tin tài khoản tạm thời:
+A valid response returns temporary account credentials:
 
 ~~~json
 {
@@ -324,87 +324,87 @@ Phản hồi hợp lệ chứa thông tin tài khoản tạm thời:
 }
 ~~~
 
-Ví dụ phản hồi trên đã **lược bỏ các trường khác** và chỉ minh họa cấu trúc; không phải credentials thật. Khi gọi OSS/ECS qua SDK, phải cung cấp **đủ ba thành phần** `AccessKeyId`, `AccessKeySecret`, `SecurityToken`, xử lý hết hạn và xin token mới. **Không ghi token, assertion, AccessKeySecret hoặc SecurityToken vào log, commit, artifact CI hoặc hệ thống phân tích**. Theo tài liệu STS, thời lượng mặc định thường là 3.600 giây và tối thiểu 900 giây, song luôn bị giới hạn bởi thiết lập role và điều kiện token.
+The response example above **omits other fields** and illustrates structure only; these are not real credentials. When calling OSS/ECS via the SDK, pass **all three components** `AccessKeyId`, `AccessKeySecret`, and `SecurityToken`, handle expiration, and request new tokens. **Never write tokens, assertions, AccessKeySecrets, or SecurityTokens to logs, commits, CI artifacts, or analytics systems.** Per STS documentation, default duration is typically 3,600 seconds and minimum is 900 seconds, though always bounded by role settings and token conditions.
 
-## 8. CloudSSO, SCIM và bài toán đa tài khoản
+## 8. CloudSSO, SCIM, and the multi-account challenge
 
-Nếu tổ chức dùng **Alibaba Cloud Resource Directory** với nhiều account tách biệt cho sản phẩm, môi trường hoặc bộ phận, duy trì IdP, role và mapping riêng trong từng account có thể phức tạp. **CloudSSO** cung cấp khả năng quản lý tập trung người dùng, nhóm và quyền truy cập nhiều tài khoản trong Resource Directory.
+If an organization uses **Alibaba Cloud Resource Directory** with multiple accounts separated by product, environment, or department, maintaining separate IdPs, roles, and mappings in each account can become complex. **CloudSSO** provides centralized management of users, groups, and access permissions across multiple accounts in a Resource Directory.
 
-Phân biệt hai khái niệm hay bị trộn:
+Distinguish two commonly conflated concepts:
 
-- **SSO/federation**: xác thực và chuyển quyền đăng nhập giữa IdP với Alibaba Cloud.
-- **SCIM provisioning**: đồng bộ vòng đời tài khoản và nhóm từ IdP vào thư mục CloudSSO; SCIM **không tự thay thế** cơ chế xác thực SSO.
+- **SSO/federation**: authenticating and passing login authorization between an IdP and Alibaba Cloud.
+- **SCIM provisioning**: synchronizing user and group lifecycles from an IdP into the CloudSSO directory; SCIM **does not replace** the SSO authentication mechanism itself.
 
-Ví dụ: bộ phận IT thêm kỹ sư vào nhóm `platform-oncall` ở IdP, hệ thống đồng bộ nhóm sang CloudSSO bằng SCIM, rồi chính sách cấp quyền liên kết nhóm ấy với tài khoản `prod` thông qua cấu hình của CloudSSO. Khi nhân viên rời nhóm hoặc nghỉ việc, quy trình thu hồi quyền cần kiểm tra cả **IdP**, **đồng bộ thư mục**, **phân quyền cloud** và **phiên tạm thời chưa hết hạn**.
+Example: IT adds an engineer to group `platform-oncall` in the IdP, the system syncs the group to CloudSSO via SCIM, and an access policy links that group to the `prod` account through CloudSSO configuration. When an employee leaves the group or company, offboarding checks must cover the **IdP**, **directory sync**, **cloud authorization**, and **not-yet-expired temporary sessions**.
 
-RAM role-based SSO vẫn phù hợp với một số tình huống liên kết trực tiếp hoặc cần phân quyền hẹp; CloudSSO phù hợp hơn khi doanh nghiệp muốn vận hành mô hình truy cập **tập trung theo Resource Directory**. Chọn một mô hình quản trị có chủ đích để tránh nhóm quyền bị nhân đôi, không rõ nguồn sự thật.
+RAM role-based SSO remains suitable for direct federation cases or narrow permission needs; CloudSSO fits better when an enterprise wants to operate access governance **centrally across Resource Directory**. Deliberately pick one governance model to prevent duplicated permission groups and unclear sources of truth.
 
-## 9. Bảo mật và vận hành lâu dài
+## 9. Security and long-term operations
 
-1. **Thực thi MFA và điều kiện truy cập ở IdP.** Có thể bổ sung chính sách theo thiết bị, vị trí hoặc rủi ro nếu IdP hỗ trợ. Đây là nơi xác thực người dùng trước khi Alibaba Cloud chấp nhận assertion/token.
-2. **Phân quyền tối thiểu.** Tách role xem trạng thái, vận hành và quản trị. Kiểm tra cả trust policy và permission policy; cân nhắc session policy để giảm thêm quyền khi lấy STS token.
-3. **Dùng phiên ngắn, có chủ sở hữu.** Đặt thời lượng hợp lý cho role/session. Đảm bảo `RoleSessionName` truy vết được nhân sự hoặc workload, tránh tên chung như `admin`.
-4. **Quản lý thay đổi metadata/chứng thư.** Khi IdP thay chứng thư ký SAML, cập nhật metadata bên RAM phù hợp với lịch chuyển đổi. Với OIDC, quản lý issuer/JWKS/fingerprint và thử đổi token trước khi bỏ fingerprint cũ.
-5. **Không ghi hoặc phát tán token.** Assertion SAML và OIDC token đều là bằng chứng xác thực nhạy cảm, thường có thời hạn ngắn nhưng vẫn có thể bị lạm dụng trong cửa sổ hiệu lực.
-6. **Ghi nhận kiểm toán hai phía.** Theo dõi đăng nhập/MFA từ IdP và hoạt động Alibaba Cloud bằng ActionTrail; đối chiếu account, role, `RoleSessionName`, request ID và thời gian UTC.
-7. **Quản lý vòng đời nhân sự.** Khi chuyển nhóm, nghỉ việc hoặc thu hồi quyền, cập nhật mapping/role, đồng bộ group (nếu dùng CloudSSO), vô hiệu hóa khả năng tạo phiên mới và xem xét các phiên đang còn hiệu lực.
-8. **Tài liệu hóa phương án khôi phục.** Giữ quy trình truy cập quản trị khẩn cấp được kiểm soát để xử lý sự cố IdP, lỗi metadata, thay đổi tên miền hoặc mất khóa ký; định kỳ kiểm thử trong phạm vi được cho phép.
+1. **Enforce MFA and access conditions at the IdP.** Additional policies based on device, location, or risk can be added if supported by the IdP. This is where users authenticate before Alibaba Cloud accepts assertions/tokens.
+2. **Least privilege.** Separate view-status, operational, and administrative roles. Verify both trust policies and permission policies; consider session policies to further narrow permissions when obtaining STS tokens.
+3. **Use short-lived sessions with clear owners.** Set reasonable durations for roles/sessions. Ensure `RoleSessionName` traces back to staff or workloads, avoiding generic names like `admin`.
+4. **Manage metadata/certificate changes.** When the IdP rotates its SAML signing certificate, update RAM metadata per the rollover schedule. For OIDC, manage issuer/JWKS/fingerprints and test token exchange before removing old fingerprints.
+5. **Never log or distribute tokens.** SAML assertions and OIDC tokens are sensitive authentication proofs; although short-lived, they can still be abused within their validity window.
+6. **Capture two-sided audit trails.** Track login/MFA at the IdP and Alibaba Cloud activity via ActionTrail; correlate account, role, `RoleSessionName`, request ID, and UTC timestamp.
+7. **Manage personnel lifecycle.** When changing teams, leaving, or revoking access, update mappings/roles, sync groups (if using CloudSSO), disable creation of new sessions, and review still-active sessions.
+8. **Document recovery procedures.** Maintain controlled emergency administrative access procedures to handle IdP outages, metadata errors, domain changes, or lost signing keys; test periodically within permitted bounds.
 
-**Mối đe dọa cần nhớ:** kẻ tấn công có thể khai thác quyền role quá rộng, token bị lộ, mapping nhầm nhóm, audience không ràng buộc đúng, hoặc metadata cũ sau khi IdP xoay vòng chứng thư. MFA chỉ giảm một phần rủi ro; quyền tối thiểu, token ngắn hạn và khả năng truy vết vẫn cần thiết.
+**Threats to remember:** attackers can exploit overly broad role permissions, leaked tokens, wrong group mappings, unconstrained audiences, or stale metadata after IdP certificate rotation. MFA reduces only part of the risk; least privilege, short-lived tokens, and traceability remain essential.
 
-## 10. Lỗi thường gặp và trình tự chẩn đoán
+## 10. Common errors and troubleshooting sequence
 
-| Biểu hiện | Kiểm tra trước | Hướng xử lý |
+| Symptom | Check first | Resolution |
 | --- | --- | --- |
-| Không xuất hiện ứng dụng Alibaba Cloud trong portal IdP | Người dùng/nhóm đã được gán ứng dụng hay chưa | Sửa assignment tại IdP; thử lại bằng tài khoản test |
-| SAML báo chữ ký không hợp lệ | Chứng thư ký trong IdP metadata, lịch rotation | Tải metadata IdP mới, cập nhật trong RAM theo quy trình |
-| SAML báo audience hoặc recipient sai | SP Entity ID, ACS URL, `saml:recipient` | Import SP metadata đúng, đối chiếu đúng SSO mode |
-| `Role attribute error` | Attribute `Role` thiếu, ARN sai, đảo thứ tự role/IdP ARN | Sửa claim `<role-arn>,<idp-arn>`; kiểm tra tên và account |
-| `InvalidParameter.RoleSessionName` | Claim bị trống hoặc không hợp lệ | Ánh xạ giá trị có 2–64 ký tự hợp lệ, luôn tồn tại |
-| SAML login thành công nhưng không thấy tài nguyên | Role policy thiếu quyền, khác account/region | Kiểm tra role thực tế, access policy, scope và region |
-| User-based SSO không tìm thấy RAM user | `NameID`/UPN hoặc logon suffix khác | Kiểm tra mapping chính xác, RAM user tồn tại và suffix |
-| `AssumeRoleWithOIDC` thất bại | `iss`, `aud`, `sub`, fingerprint, thời hạn token, role trust | Kiểm từng trường và điều kiện bằng token thử nghiệm; không chia sẻ token thô |
-| API nhận 403 sau khi lấy STS | Role thiếu quyền hoặc policy cấp cho resource khác | Kiểm tra action/resource trong permission policy và session policy |
-| Sau khi đổi chứng thư, một số người không đăng nhập được | IdP đã xoay khóa nhưng RAM còn metadata/fingerprint cũ | Đồng bộ cấu hình hai phía và kiểm thử trong giai đoạn chuyển đổi |
+| Alibaba Cloud app does not appear in IdP portal | Whether user/group has been assigned the app | Fix assignment in IdP; retry with test account |
+| SAML reports invalid signature | Signing certificate in IdP metadata, rotation schedule | Download fresh IdP metadata, update in RAM per workflow |
+| SAML reports wrong audience or recipient | SP Entity ID, ACS URL, `saml:recipient` | Import right SP metadata, verify right SSO mode |
+| `Role attribute error` | Missing `Role` attribute, wrong ARN, reversed role/IdP ARN order | Fix claim `<role-arn>,<idp-arn>`; verify names and account |
+| `InvalidParameter.RoleSessionName` | Claim is empty or invalid | Map a valid 2–64 character attribute that is always present |
+| SAML login succeeds yet no resources are visible | Role policy lacks permissions, wrong account/region | Check actual role, access policy, scope, and region |
+| User-based SSO cannot find RAM user | `NameID`/UPN or logon suffix differs | Check exact mapping, RAM user existence, and suffix |
+| `AssumeRoleWithOIDC` fails | `iss`, `aud`, `sub`, fingerprint, token expiry, role trust | Inspect each field and condition with a test token; never share raw tokens |
+| API receives 403 after obtaining STS | Role lacks permission or policy grants another resource | Check action/resource in permission policy and session policy |
+| After certificate change, some users cannot log in | IdP rotated keys while RAM still holds old metadata/fingerprint | Synchronize configuration on both sides and test during transition |
 
-Trình tự chẩn đoán hiệu quả:
+Effective diagnostic sequence:
 
 ~~~text
-1. Người hoặc workload đã xác thực thành công ở IdP chưa?
-2. IdP đã phát hành SAML assertion / OIDC token đúng ứng dụng chưa?
-3. Issuer, chữ ký, audience, recipient, thời hạn có hợp lệ không?
-4. ARN IdP và RAM role có tồn tại trong đúng Alibaba Cloud account không?
-5. Trust policy cho phép IdP/token đó assume role không?
-6. STS hoặc SSO đã tạo phiên thành công chưa?
-7. Role permission policy và session policy có cho phép API cụ thể không?
-8. Account, region, resource ID, endpoint và network path có đúng không?
+1. Did the user or workload authenticate successfully at the IdP?
+2. Did the IdP issue a SAML assertion / OIDC token for the right application?
+3. Are issuer, signature, audience, recipient, and validity window valid?
+4. Do the IdP ARN and RAM role exist in the right Alibaba Cloud account?
+5. Does the trust policy allow that IdP/token to assume the role?
+6. Did STS or SSO create a session successfully?
+7. Do the role permission policy and session policy permit the specific API?
+8. Are account, region, resource ID, endpoint, and network path right?
 ~~~
 
-Nếu lỗi xảy ra ở bước 3–5 thì chưa nên tăng quyền trên ECS/OSS: vấn đề vẫn nằm ở **xác thực/quan hệ tin cậy**. Nếu SSO/STS đã thành công nhưng API bị từ chối thì mới điều tra **ủy quyền** và ngữ cảnh tài nguyên.
+If failure occurs at steps 3–5, do not yet expand permissions on ECS/OSS: the issue still lies in **authentication/trust**. Only when SSO/STS succeeds while the API is denied should you investigate **authorization** and resource context.
 
-## 11. Bài thực hành tổng hợp
+## 11. Comprehensive hands-on exercise
 
-**Yêu cầu:** nhóm `platform-oncall` cần đăng nhập Alibaba Cloud console để xem trạng thái ECS của hệ thống đơn hàng. Pipeline triển khai của dự án cần **chỉ đọc một nhóm object OSS** bằng STS và không chứa AccessKey dài hạn.
+**Requirements:** the `platform-oncall` team needs to log into the Alibaba Cloud console to inspect ECS status of the orders system. The project's deployment pipeline needs **read-only access to a set of OSS objects** via STS without storing long-term AccessKeys.
 
-1. **Thiết kế SAML:** vẽ sơ đồ IdP → Alibaba Cloud SAML SP → RAM role → ECS; nêu cách ràng buộc nhóm nhân viên, tên phiên và kiểm thử người dùng ngoài nhóm bị từ chối.
-2. **Thiết kế trust policy:** tạo mẫu RAM role chỉ tin cậy SAML IdP của doanh nghiệp, có điều kiện `saml:recipient` đúng; tách riêng permission policy đọc ECS.
-3. **Thiết kế OIDC:** xác định issuer, client ID, subject của workload CI, OIDC provider ARN và role ARN; giải thích cách gọi `AssumeRoleWithOIDC` và sử dụng temporary credentials để gọi OSS.
-4. **Kiểm thử từ chối:** chuẩn bị hai yêu cầu không hợp lệ: token OIDC sai `aud` và người dùng SAML không được cấp role. Giải thích lớp bảo vệ nào sẽ từ chối và log cần kiểm tra.
-5. **Vòng đời quyền:** mô tả cách thu hồi quyền khi kỹ sư rời nhóm, cách xử lý session chưa hết hạn và cách quản trị viên ứng phó khi IdP xoay khóa ký.
-6. **Quản trị nhiều tài khoản:** giả sử có `dev`, `staging`, `prod` trong Resource Directory, đề xuất khi nào nên chuyển sang CloudSSO và nhóm nào được quyền vào từng tài khoản.
+1. **SAML design:** draw the flow IdP → Alibaba Cloud SAML SP → RAM role → ECS; state how to restrict employee groups, session names, and test that users outside the group are denied.
+2. **Trust policy design:** draft a RAM role trusting only the enterprise SAML IdP, with the right `saml:recipient` condition; separate the ECS read permission policy.
+3. **OIDC design:** identify issuer, client ID, CI workload subject, OIDC provider ARN, and role ARN; explain how to call `AssumeRoleWithOIDC` and use temporary credentials to call OSS.
+4. **Denial testing:** prepare two invalid requests: an OIDC token with the wrong `aud` and a SAML user not granted the role. Explain which protection layer denies each and which logs to inspect.
+5. **Permission lifecycle:** describe how to revoke permissions when an engineer leaves the team, how to handle unexpired sessions, and how admins respond when the IdP rotates signing keys.
+6. **Multi-account governance:** assuming `dev`, `staging`, and `prod` exist in Resource Directory, propose when to migrate to CloudSSO and which groups get access to each account.
 
-**Tiêu chí đạt:** người học phân biệt được danh tính gốc với quyền được cấp trên cloud, dùng đúng SAML/OIDC cho tình huống, cấu hình IdP trust có kiểm soát, không sử dụng credentials dài hạn và biết chứng minh cả kết quả **được phép** lẫn **bị từ chối**.
+**Pass criteria:** learners can distinguish the source identity from cloud-granted permissions, apply SAML/OIDC accurately by scenario, configure controlled IdP trust, avoid long-term credentials, and demonstrate both **permitted** and **denied** outcomes.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official reference documentation
 
-- [RAM — What is SSO?](https://www.alibabacloud.com/help/en/ram/sso-overview) — các phương thức user-based và role-based SSO.
-- [RAM — Overview of role-based SAML SSO](https://www.alibabacloud.com/help/en/ram/overview-of-role-based-sso) — luồng truy cập console/API.
-- [RAM — Configure SAML on Alibaba Cloud (as SP)](https://www.alibabacloud.com/help/en/ram/configure-the-saml-settings-of-alibaba-cloud-for-role-based-sso) — đăng ký SAML IdP.
+- [RAM — What is SSO?](https://www.alibabacloud.com/help/en/ram/sso-overview) — user-based and role-based SSO methods.
+- [RAM — Overview of role-based SAML SSO](https://www.alibabacloud.com/help/en/ram/overview-of-role-based-sso) — console/API access flows.
+- [RAM — Configure SAML on Alibaba Cloud (as SP)](https://www.alibabacloud.com/help/en/ram/configure-the-saml-settings-of-alibaba-cloud-for-role-based-sso) — registering SAML IdPs.
 - [RAM — Configure Alibaba Cloud as a trusted SP](https://www.alibabacloud.com/help/en/ram/configure-alibaba-cloud-as-a-trusted-sp-for-role-based-sso) — SP metadata, Entity ID, ACS.
-- [RAM — SAML assertion elements for role-based SSO](https://www.alibabacloud.com/help/en/ram/saml-response-for-role-based-sso) — claim `Role`, `RoleSessionName`, `SessionDuration`.
-- [RAM — Create a RAM role for a trusted identity provider](https://www.alibabacloud.com/help/en/ram/user-guide/create-a-ram-role-for-a-trusted-idp) — trust policy SAML/OIDC.
-- [RAM — Quick start: Configure SSO with an enterprise IdP](https://www.alibabacloud.com/help/en/ram/product-overview/quick-start-configure-sso-for-enterprise-idp) — ví dụ Microsoft Entra ID.
-- [RAM — Overview of user-based SSO](https://www.alibabacloud.com/help/en/ram/overview-of-user-based-sso) và [Configure SAML for user-based SSO](https://www.alibabacloud.com/help/en/ram/configure-alibaba-cloud-saml-settings-for-role-based-sso) — ánh xạ RAM user và phạm vi cấu hình.
-- [RAM — Overview of role-based OIDC SSO](https://www.alibabacloud.com/help/en/ram/overview-of-oidc-based-sso), [Manage OIDC IdPs](https://www.alibabacloud.com/help/en/ram/manage-an-oidc-idp) và [AssumeRoleWithOIDC](https://www.alibabacloud.com/help/en/ram/developer-reference/api-sts-2015-04-01-assumerolewithoidc).
-- [RAM — Single sign-on FAQ](https://www.alibabacloud.com/help/en/ram/support/faq-about-sso) — lỗi phổ biến và kiểm tra cấu hình.
-- [CloudSSO — What is CloudSSO?](https://www.alibabacloud.com/help/en/cloudsso/product-overview/what-is-cloudsso) — quản lý tập trung và đồng bộ SCIM.
+- [RAM — SAML assertion elements for role-based SSO](https://www.alibabacloud.com/help/en/ram/saml-response-for-role-based-sso) — `Role`, `RoleSessionName`, and `SessionDuration` claims.
+- [RAM — Create a RAM role for a trusted identity provider](https://www.alibabacloud.com/help/en/ram/user-guide/create-a-ram-role-for-a-trusted-idp) — SAML/OIDC trust policies.
+- [RAM — Quick start: Configure SSO with an enterprise IdP](https://www.alibabacloud.com/help/en/ram/product-overview/quick-start-configure-sso-for-enterprise-idp) — Microsoft Entra ID example.
+- [RAM — Overview of user-based SSO](https://www.alibabacloud.com/help/en/ram/overview-of-user-based-sso) and [Configure SAML for user-based SSO](https://www.alibabacloud.com/help/en/ram/configure-alibaba-cloud-saml-settings-for-role-based-sso) — RAM user mapping and configuration scope.
+- [RAM — Overview of role-based OIDC SSO](https://www.alibabacloud.com/help/en/ram/overview-of-oidc-based-sso), [Manage OIDC IdPs](https://www.alibabacloud.com/help/en/ram/manage-an-oidc-idp), and [AssumeRoleWithOIDC](https://www.alibabacloud.com/help/en/ram/developer-reference/api-sts-2015-04-01-assumerolewithoidc).
+- [RAM — Single sign-on FAQ](https://www.alibabacloud.com/help/en/ram/support/faq-about-sso) — common errors and configuration checks.
+- [CloudSSO — What is CloudSSO?](https://www.alibabacloud.com/help/en/cloudsso/product-overview/what-is-cloudsso) — centralized management and SCIM synchronization.

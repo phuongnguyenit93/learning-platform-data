@@ -1,27 +1,27 @@
-# X-Frame-Options: ngăn trang web bị nhúng trái phép
+# `X-Frame-Options`: Preventing Unauthorized Web Page Framing
 
-## 1. Clickjacking là gì và vì sao cần X-Frame-Options?
+## 1. What Is Clickjacking and Why Is `X-Frame-Options` Needed?
 
-Clickjacking là kỹ thuật khiến người dùng tưởng rằng họ đang nhấn vào một thành phần giao diện bình thường, trong khi thao tác thực tế được chuyển tới một trang hoặc nút khác đang bị che giấu. Một cách triển khai phổ biến là attacker nhúng trang mục tiêu vào `iframe`, làm iframe trong suốt hoặc đặt nó lệch khỏi vùng nhìn thấy, rồi phủ lên bằng nội dung dụ người dùng nhấn.
+Clickjacking is a technique that makes users believe they are clicking a normal UI element, while the actual interaction is routed to a different page or button that is hidden. A common implementation is for an attacker to embed the target page in an `iframe`, make the iframe transparent or position it off-screen from the visible area, and overlay it with content that lures the user to click.
 
-Ví dụ, người dùng nghĩ rằng mình đang nhấn nút “Xem video”, nhưng vị trí đó trùng với nút “Xác nhận thay đổi” trong trang tài khoản được nhúng phía dưới. Nếu người dùng đã đăng nhập, thao tác có thể được thực hiện bằng phiên hiện tại.
+For example, a user thinks they are clicking a "Watch video" button, but that position aligns with a "Confirm changes" button on an account page embedded underneath. If the user is logged in, the action can be executed using the current session.
 
-**X-Frame-Options (XFO)** là HTTP response header cho phép một trang chỉ định liệu trình duyệt có được phép hiển thị trang đó bên trong frame hay không. Header này giúp giảm nguy cơ clickjacking bằng cách hạn chế website khác nhúng trang nhạy cảm.
+**`X-Frame-Options` (XFO)** is an HTTP response header that allows a page to specify whether a browser is permitted to render the page inside a frame. This header helps reduce clickjacking risk by restricting other websites from embedding sensitive pages.
 
-Trong module bảo mật trình duyệt, XFO cần được hiểu cùng với iframe, origin, CSP `frame-ancestors`, SameSite cookie, CSRF, xác thực và các security headers. XFO kiểm soát việc trang có được phép bị nhúng; nó không xác minh người dùng có quyền thực hiện một hành động và cũng không thay thế các biện pháp chống CSRF.
+In the browser security module, XFO must be understood alongside iframes, origins, CSP `frame-ancestors`, SameSite cookies, CSRF, authentication, and security headers. XFO controls whether a page is allowed to be embedded; it does not verify whether the user is authorized to perform an action and does not replace anti-CSRF defenses.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích cách clickjacking lợi dụng iframe và giao diện bị che.
-- Cấu hình `X-Frame-Options: DENY` hoặc `SAMEORIGIN`.
-- Nhận diện giới hạn của giá trị cũ `ALLOW-FROM`.
-- Phân biệt XFO với CSP `frame-ancestors` và `frame-src`.
-- Kiểm tra header trên response thực tế bằng DevTools và curl.
-- Triển khai chính sách framing nhất quán ở ứng dụng và reverse proxy.
+- Explain how clickjacking exploits iframes and obscured UI.
+- Configure `X-Frame-Options: DENY` or `SAMEORIGIN`.
+- Recognize the limitations of the legacy `ALLOW-FROM` value.
+- Distinguish XFO from CSP `frame-ancestors` and `frame-src`.
+- Inspect headers on actual responses using DevTools and `curl`.
+- Implement consistent framing policies across the application and reverse proxy.
 
-## 2. Cơ chế clickjacking qua iframe
+## 2. Clickjacking Mechanism via Iframe
 
-Giả sử người dùng đang đăng nhập vào `https://account.example.com`. Attacker tạo một trang khác và nhúng trang tài khoản:
+Suppose a user is logged in to `https://account.example.com`. The attacker creates another page and embeds the account page:
 
 ```html
 <iframe
@@ -30,71 +30,71 @@ Giả sử người dùng đang đăng nhập vào `https://account.example.com`
 </iframe>
 ```
 
-Attacker có thể phủ nội dung giả lên iframe hoặc làm iframe trong suốt. Người dùng nhấn vào một nút nhìn thấy được, nhưng click được chuyển tới vị trí của một control trong trang mục tiêu.
+The attacker can overlay fake content on the iframe or make the iframe transparent. The user clicks a visible button, but the click is forwarded to the position of a control in the target page.
 
-Luồng khái quát:
+General flow:
 
 ```text
-Người dùng đăng nhập account.example.com
+User logs in to account.example.com
                  │
                  ▼
-Trình duyệt lưu session cookie
+Browser stores session cookie
                  │
                  ▼
-Người dùng mở trang attacker
+User opens attacker page
                  │
                  ▼
-Trang attacker nhúng account.example.com bằng iframe
+Attacker page embeds account.example.com via iframe
                  │
                  ▼
-Giao diện giả che vị trí nút thật
+Fake UI obscures the real button's position
                  │
                  ▼
-Người dùng nhấn vào giao diện giả
+User clicks the fake UI
                  │
                  ▼
-Click tới control trong trang mục tiêu
+Click lands on control in target page
                  │
                  ▼
-Hành động ngoài ý muốn có thể được thực hiện
+Unintended action may be executed
 ```
 
-Attacker không nhất thiết phải đọc nội dung iframe. Same-Origin Policy (SOP) thường ngăn trang attacker truy cập DOM của iframe khác origin, nhưng không tự ngăn việc hiển thị iframe hoặc chuyển thao tác nhấn tới nội dung bên trong.
+The attacker does not necessarily need to read the iframe's content. The Same-Origin Policy (SOP) typically prevents the attacker page from accessing the DOM of a cross-origin iframe, but it does not by itself prevent rendering the iframe or forwarding click events to content inside.
 
-### 2.1 Vì sao cookie authentication làm hậu quả nghiêm trọng hơn?
+### 2.1 Why Does Cookie Authentication Make the Impact More Severe?
 
-Nếu trang mục tiêu dùng cookie session, trình duyệt có thể tự gửi cookie khi người dùng tương tác với trang đã đăng nhập. Khi clickjacking khiến người dùng kích hoạt một control thật, server có thể nhận request mang phiên hợp lệ.
+If the target page uses session cookies, the browser may automatically send cookies when the user interacts with the logged-in page. When clickjacking causes the user to trigger a real control, the server can receive a request carrying a valid session.
 
-Điều này khác với CSRF ở cách kích hoạt:
+This differs from CSRF in how it is triggered:
 
-- CSRF thường khiến trình duyệt gửi request ngoài ý muốn mà không cần người dùng nhấn đúng control trong trang mục tiêu.
-- Clickjacking lợi dụng cách bố trí giao diện để người dùng tự thực hiện một thao tác mà họ không nhận biết đúng.
+- CSRF typically causes the browser to send an unintended request without the user needing to click the exact control inside the target page.
+- Clickjacking exploits UI layout so the user performs an action themselves without accurately realizing it.
 
-Hai loại tấn công có thể kết hợp. Vì vậy, ứng dụng cần cả chính sách chống framing, CSRF token, xác minh hành động nhạy cảm và kiểm soát quyền phía server.
+The two attack types can be combined. Therefore, applications need anti-framing policies, CSRF tokens, verification for sensitive actions, and server-side authorization checks.
 
-## 3. Cú pháp X-Frame-Options
+## 3. `X-Frame-Options` Syntax
 
-XFO là response header. Hai giá trị được sử dụng phổ biến là:
+XFO is a response header. Two values are commonly used:
 
 ```http
 X-Frame-Options: DENY
 ```
 
-và:
+and:
 
 ```http
 X-Frame-Options: SAMEORIGIN
 ```
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | --- | --- |
-| `DENY` | Trình duyệt không cho trang được hiển thị trong frame, iframe, embed hoặc object theo cơ chế hỗ trợ XFO. |
-| `SAMEORIGIN` | Chỉ cho phép framing khi ngữ cảnh nhúng đáp ứng điều kiện same-origin theo cách triển khai của browser. |
-| `ALLOW-FROM uri` | Cú pháp cũ từng nhằm cho phép một origin cụ thể; đã lỗi thời và không được browser hiện đại hỗ trợ nhất quán. |
+| `DENY` | The browser disallows rendering the page inside a frame, iframe, embed, or object per XFO-supporting mechanisms. |
+| `SAMEORIGIN` | Allows framing only when the embedding context meets the same-origin condition per browser implementation. |
+| `ALLOW-FROM uri` | Legacy syntax once intended to allow a specific origin; deprecated and not consistently supported by modern browsers. |
 
-### 3.1 DENY
+### 3.1 `DENY`
 
-`DENY` là lựa chọn chặt nhất:
+`DENY` is the strictest option:
 
 ```http
 HTTP/1.1 200 OK
@@ -102,65 +102,65 @@ Content-Type: text/html; charset=utf-8
 X-Frame-Options: DENY
 ```
 
-Trang không được nhúng trong iframe, kể cả bởi một trang cùng origin. Đây thường là lựa chọn phù hợp cho:
+The page cannot be embedded in an iframe, even by a same-origin page. This is typically the right choice for:
 
-- Trang đăng nhập.
-- Trang quản trị.
-- Trang cài đặt bảo mật.
-- Trang xác nhận giao dịch.
-- Khu vực tài khoản không có nhu cầu nhúng hợp lệ.
+- Login pages.
+- Admin pages.
+- Security settings pages.
+- Transaction confirmation pages.
+- Account areas with no legitimate embedding need.
 
-Nếu sản phẩm có chức năng nhúng trang vào portal hoặc dashboard, `DENY` có thể làm hỏng chức năng đó. Hãy xác định nhu cầu embedding trước khi áp dụng ở phạm vi toàn site.
+If a product has a feature that embeds a page into a portal or dashboard, `DENY` can break that feature. Identify embedding needs before applying it site-wide.
 
-### 3.2 SAMEORIGIN
+### 3.2 `SAMEORIGIN`
 
-`SAMEORIGIN` cho phép trang được nhúng bởi trang cùng origin:
+`SAMEORIGIN` allows the page to be embedded by a page of the same origin:
 
 ```http
 X-Frame-Options: SAMEORIGIN
 ```
 
-Origin bao gồm scheme, host và port. Vì vậy:
+An origin consists of scheme, host, and port. Therefore:
 
-| Trang mục tiêu | Trang nhúng | Same-origin? |
+| Target Page | Embedding Page | Same-origin? |
 | --- | --- | --- |
-| `https://app.example.com` | `https://app.example.com` | Có, nếu port hiệu lực giống nhau. |
-| `https://app.example.com` | `http://app.example.com` | Không, scheme khác. |
-| `https://app.example.com` | `https://portal.example.com` | Không, host khác. |
-| `https://app.example.com` | `https://app.example.com:8443` | Không, port khác. |
+| `https://app.example.com` | `https://app.example.com` | Yes, if the effective port is the same. |
+| `https://app.example.com` | `http://app.example.com` | No, different scheme. |
+| `https://app.example.com` | `https://portal.example.com` | No, different host. |
+| `https://app.example.com` | `https://app.example.com:8443` | No, different port. |
 
-`SAMEORIGIN` phù hợp khi ứng dụng có nhu cầu nhúng nội dung giữa các trang cùng origin. Nó không cho phép tất cả subdomain cùng site. Ví dụ `portal.example.com` và `app.example.com` khác origin dù có thể cùng site.
+`SAMEORIGIN` is suitable when the application needs to embed content between same-origin pages. It does not allow all subdomains under the same site. For example, `portal.example.com` and `app.example.com` are different origins even though they may be same-site.
 
-Khi có nhiều lớp iframe lồng nhau, quy tắc framing có thể phụ thuộc cách browser kiểm tra ancestor chain. Với chính sách nhúng phức tạp, nên dùng CSP `frame-ancestors`, vốn được thiết kế để biểu đạt danh sách ancestor được phép một cách rõ ràng.
+When multiple nested iframe layers exist, framing rules can depend on how the browser evaluates the ancestor chain. For complex embedding policies, use CSP `frame-ancestors`, which is designed to explicitly express the list of allowed ancestors.
 
-### 3.3 ALLOW-FROM đã lỗi thời
+### 3.3 `ALLOW-FROM` Is Deprecated
 
-Ví dụ cú pháp cũ:
+Example of the legacy syntax:
 
 ```http
 X-Frame-Options: ALLOW-FROM https://portal.example.com
 ```
 
-Không dùng `ALLOW-FROM` cho hệ thống mới. Giá trị này đã lỗi thời, bị loại khỏi chuẩn hiện đại và không được hỗ trợ đồng nhất giữa các browser. Một số browser có thể bỏ qua header hoặc xử lý khác nhau.
+Do not use `ALLOW-FROM` for new systems. This value is deprecated, dropped from modern standards, and not uniformly supported across browsers. Some browsers may ignore the header or handle it differently.
 
-Nếu cần cho phép một hoặc nhiều đối tác nhúng trang, dùng CSP `frame-ancestors`:
+If you need to allow one or more partners to embed a page, use CSP `frame-ancestors`:
 
 ```http
 Content-Security-Policy: frame-ancestors 'self' https://portal.example.com https://dashboard.partner.example
 ```
 
-Chính sách này cho phép ancestor cùng origin và hai origin đối tác đã liệt kê. Mọi ancestor trong chuỗi framing phải đáp ứng chính sách.
+This policy allows same-origin ancestors and the two listed partner origins. Every ancestor in the framing chain must satisfy the policy.
 
-## 4. XFO phải được gửi trong HTTP response header
+## 4. XFO Must Be Sent in an HTTP Response Header
 
-XFO là HTTP response header. Đặt nó trong HTML meta element không có tác dụng:
+XFO is an HTTP response header. Putting it in an HTML `<meta>` element has no effect:
 
 ```html
-<!-- Không có tác dụng như X-Frame-Options response header -->
+<!-- Has no effect as an X-Frame-Options response header -->
 <meta http-equiv="X-Frame-Options" content="DENY">
 ```
 
-Hãy cấu hình tại server, framework hoặc reverse proxy để header xuất hiện trong response HTML thực tế:
+Configure it at the server, framework, or reverse proxy so the header appears in the actual HTML response:
 
 ```http
 HTTP/1.1 200 OK
@@ -168,124 +168,124 @@ Content-Type: text/html
 X-Frame-Options: DENY
 ```
 
-Header cần được áp dụng cho mọi response có nội dung có thể bị nhúng, không chỉ trang chủ. Cần kiểm tra:
+The header must be applied to all responses containing embeddable content, not just the homepage. Check:
 
-- Trang đăng nhập và đăng xuất.
-- Trang tài khoản và quản trị.
-- Endpoint trả HTML qua route phụ.
-- Trang lỗi do ứng dụng tạo.
-- Redirect và response được tạo ở tầng proxy.
-- Các phiên bản HTTP/HTTPS và hostname được sản phẩm hỗ trợ.
+- Login and logout pages.
+- Account and admin pages.
+- Endpoints returning HTML through secondary routes.
+- Application-generated error pages.
+- Redirects and responses generated at the proxy layer.
+- All HTTP/HTTPS variants and hostnames supported by the product.
 
-Không phải mọi response cần cùng một chính sách. Ví dụ một widget có nhu cầu nhúng có thể có chính sách riêng, nhưng cần giới hạn rõ endpoint và origin đối tác.
+Not every response needs the same policy. For example, a widget that needs embedding can have its own policy, while strictly scoping the endpoint and partner origins.
 
-## 5. CSP frame-ancestors là lựa chọn hiện đại
+## 5. CSP `frame-ancestors` Is the Modern Choice
 
-XFO là cơ chế cũ, có hai lựa chọn chính hữu ích và không biểu đạt được allowlist nhiều origin một cách linh hoạt. CSP cung cấp directive `frame-ancestors` để kiểm soát những origin nào được phép nhúng tài liệu.
+XFO is a legacy mechanism with two useful primary options and cannot flexibly express a multi-origin allowlist. CSP provides the `frame-ancestors` directive to control which origins are allowed to embed the document.
 
-Các ví dụ:
+Examples:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-Không cho phép bất kỳ ancestor nào nhúng trang.
+Does not allow any ancestor to embed the page.
 
 ```http
 Content-Security-Policy: frame-ancestors 'self'
 ```
 
-Chỉ cho phép ancestor cùng origin.
+Allows only same-origin ancestors.
 
 ```http
 Content-Security-Policy: frame-ancestors 'self' https://portal.example.com
 ```
 
-Cho phép trang cùng origin và portal đối tác cụ thể nhúng trang.
+Allows same-origin pages and a specific partner portal to embed the page.
 
-### 5.1 frame-ancestors không có fallback từ default-src
+### 5.1 `frame-ancestors` Has No Fallback from `default-src`
 
-Khác nhiều fetch directives, `frame-ancestors` không dùng `default-src` làm fallback. Nếu muốn kiểm soát ai được nhúng trang, phải khai báo trực tiếp:
+Unlike many fetch directives, `frame-ancestors` does not use `default-src` as a fallback. If you want to control who can embed a page, declare it directly:
 
 ```http
 Content-Security-Policy: default-src 'self'; frame-ancestors 'none'
 ```
 
-Chỉ khai báo `default-src 'self'` không thay thế được `frame-ancestors 'self'`.
+Declaring `default-src 'self'` alone does not substitute for `frame-ancestors 'self'`.
 
-### 5.2 frame-ancestors phải đặt trong response header
+### 5.2 `frame-ancestors` Must Be Placed in a Response Header
 
-Không triển khai `frame-ancestors` bằng meta element:
+Do not deploy `frame-ancestors` using a `<meta>` element:
 
 ```html
-<!-- Không được browser thực thi như frame-ancestors policy -->
+<!-- Not enforced by browsers as a frame-ancestors policy -->
 <meta http-equiv="Content-Security-Policy" content="frame-ancestors 'none'">
 ```
 
-Directive này cần được gửi qua HTTP response header. Meta-delivered CSP không hỗ trợ `frame-ancestors`.
+This directive must be sent via an HTTP response header. Meta-delivered CSP does not support `frame-ancestors`.
 
-### 5.3 frame-ancestors và XFO cùng tồn tại
+### 5.3 `frame-ancestors` and XFO Coexisting
 
-Trong browser hiện đại hỗ trợ CSP, nếu policy có `frame-ancestors`, directive này được ưu tiên cho quyết định framing và XFO bị bỏ qua. Tuy nhiên, có thể giữ XFO như lớp tương thích cho browser cũ:
+In modern browsers supporting CSP, if a policy includes `frame-ancestors`, that directive takes precedence for framing decisions and XFO is ignored. However, XFO can be kept as a compatibility layer for older browsers:
 
 ```http
 Content-Security-Policy: frame-ancestors 'self' https://portal.example.com
 X-Frame-Options: SAMEORIGIN
 ```
 
-Ví dụ trên có thể gây khác biệt giữa browser hiện đại và browser cũ: browser hiện đại áp dụng allowlist từ `frame-ancestors`, còn browser cũ chỉ hiểu `SAMEORIGIN` có thể không cho portal khác origin nhúng. Nếu cần hỗ trợ embedding cross-origin, hãy đánh giá tập browser mục tiêu và không giả định XFO có thể biểu đạt cùng allowlist.
+The example above can cause differences between modern and older browsers: modern browsers apply the allowlist from `frame-ancestors`, while older browsers that only understand `SAMEORIGIN` may prevent the cross-origin portal from embedding. If cross-origin embedding support is required, evaluate your target browser matrix and do not assume XFO can express the same allowlist.
 
-Với ứng dụng chỉ cho phép cùng origin hoặc cấm hoàn toàn framing, XFO và `frame-ancestors` có thể được cấu hình nhất quán:
+For applications that only allow same-origin or forbid framing entirely, XFO and `frame-ancestors` can be configured consistently:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 X-Frame-Options: DENY
 ```
 
-## 6. Phân biệt frame-ancestors với frame-src
+## 6. Distinguishing `frame-ancestors` from `frame-src`
 
-Hai directive có tên gần nhau nhưng kiểm soát hai hướng khác nhau:
+The two directives have similar names but control opposite directions:
 
-| Directive | Ai kiểm soát? | Ý nghĩa |
+| Directive | Who Controls It? | Meaning |
 | --- | --- | --- |
-| `frame-ancestors` | Trang đang được tải | Ai được phép nhúng trang này? |
-| `frame-src` | Trang đang chạy | Trang này được phép tải iframe từ đâu? |
+| `frame-ancestors` | Page being loaded | Who is allowed to embed this page? |
+| `frame-src` | Page currently running | Where is this page allowed to load iframes from? |
 
-Ví dụ:
+Example:
 
 ```http
 Content-Security-Policy: frame-src https://video.example.com; frame-ancestors 'none'
 ```
 
-Trang được phép nhúng video từ `video.example.com`, nhưng bản thân trang không được website khác nhúng vào frame.
+The page is allowed to embed video from `video.example.com`, but the page itself cannot be embedded into a frame by another website.
 
-Ngược lại:
+Conversely:
 
 ```http
 Content-Security-Policy: frame-src 'none'; frame-ancestors 'self'
 ```
 
-Trang không được tải iframe con, nhưng có thể được nhúng bởi trang cùng origin.
+The page cannot load child iframes, but it can be embedded by a same-origin page.
 
-Đừng dùng `frame-src` để thay thế XFO hoặc `frame-ancestors`; nó không trả lời câu hỏi ai được phép nhúng trang hiện tại.
+Do not use `frame-src` as a replacement for XFO or `frame-ancestors`; it does not answer who is allowed to embed the current page.
 
-## 7. Chọn chính sách framing cho từng loại trang
+## 7. Choosing a Framing Policy by Page Type
 
-Chính sách nên phản ánh nhu cầu sản phẩm và rủi ro của từng nhóm route.
+Policies should reflect the product needs and risks of each route group.
 
-| Loại trang | Chính sách thường phù hợp | Lý do |
+| Page Type | Typically Appropriate Policy | Reason |
 | --- | --- | --- |
-| Đăng nhập | `DENY` hoặc `frame-ancestors 'none'` | Tránh trang đăng nhập bị nhúng và giả giao diện. |
-| Quản trị | `DENY` hoặc `frame-ancestors 'none'` | Ngăn clickjacking trên hành động có quyền cao. |
-| Trang tài khoản | `DENY` hoặc `SAMEORIGIN` | Chỉ cho phép nhúng nội bộ nếu có nhu cầu rõ ràng. |
-| Widget dành cho đối tác | `frame-ancestors` allowlist | Cho phép đúng portal/partner đã xác định. |
-| Trang tài liệu công khai | Tùy nhu cầu; có thể `SAMEORIGIN` hoặc allowlist | Nội dung công khai vẫn có thể có nút hoặc trạng thái người dùng. |
+| Login | `DENY` or `frame-ancestors 'none'` | Prevent login page from being embedded and spoofed. |
+| Admin | `DENY` or `frame-ancestors 'none'` | Prevent clickjacking on high-privilege actions. |
+| Account page | `DENY` or `SAMEORIGIN` | Allow internal embedding only if there is a clear requirement. |
+| Partner widget | `frame-ancestors` allowlist | Allow only the identified portal/partner. |
+| Public documentation page | Based on need; possibly `SAMEORIGIN` or allowlist | Public content may still contain buttons or user state. |
 
-Không quyết định chỉ dựa trên việc trang có chứa dữ liệu bí mật hay không. Một trang công khai vẫn có thể chứa nút đăng ký, mua hàng, xác nhận hoặc thao tác tài khoản có thể bị clickjacking.
+Do not decide solely based on whether a page contains confidential data. A public page can still contain sign-up, purchase, confirmation, or account interaction buttons susceptible to clickjacking.
 
-### 7.1 Tách route nếu nhu cầu nhúng khác nhau
+### 7.1 Separate Routes When Embedding Needs Differ
 
-Nếu chỉ một widget cần được nhúng cross-origin, tránh nới lỏng chính sách cho toàn bộ ứng dụng. Có thể tách widget thành route hoặc subdomain riêng, với dữ liệu và quyền tối thiểu:
+If only one widget needs cross-origin embedding, avoid loosening the policy for the entire application. You can separate the widget into its own route or subdomain with minimal data and privileges:
 
 ```text
 app.example.com
@@ -297,50 +297,50 @@ embed.example.com
   /status-card -> frame-ancestors 'self' https://portal.partner.example
 ```
 
-Tách biệt host giúp giảm phạm vi cookie và quyền truy cập. Widget nên nhận dữ liệu tối thiểu, không chia sẻ session cookie quản trị nếu không cần, và vẫn xác thực mọi thao tác ở backend.
+Separating hosts helps reduce cookie scope and access permissions. The widget should receive minimal data, should not share admin session cookies unless required, and must still validate every action on the backend.
 
-## 8. Cấu hình XFO tại server và reverse proxy
+## 8. Configuring XFO at the Server and Reverse Proxy
 
-XFO cần được phát nhất quán. Có thể cấu hình ở ứng dụng hoặc reverse proxy; cần tránh cả hai tầng phát ra các giá trị xung đột.
+XFO must be emitted consistently. It can be configured at the application or reverse proxy; avoid having both layers emit conflicting values.
 
 ### 8.1 Nginx
 
-Ví dụ cấm framing:
+Example disallowing framing:
 
 ```nginx
 add_header X-Frame-Options "DENY" always;
 ```
 
-Từ khóa `always` yêu cầu Nginx thêm header cho cả các response có status lỗi phù hợp, không chỉ một số response thành công. Hãy kiểm tra phạm vi `http`, `server` và `location` để biết directive được kế thừa như thế nào; cấu hình ở location có thể ảnh hưởng việc kế thừa header từ cấp trên.
+The `always` keyword instructs Nginx to add the header even for appropriate error status responses, not just certain success responses. Check the `http`, `server`, and `location` scopes to understand how directives are inherited; configuration inside a `location` block can affect header inheritance from parent levels.
 
-Nếu dùng CSP:
+If using CSP:
 
 ```nginx
 add_header Content-Security-Policy "frame-ancestors 'none'" always;
 add_header X-Frame-Options "DENY" always;
 ```
 
-Không thêm một CSP hoàn chỉnh bằng chuỗi mới nếu ứng dụng đã phát CSP khác mà chưa hiểu cách các policy được kết hợp. Nhiều enforcement policies cùng tồn tại có thể làm chính sách chặt hơn dự kiến.
+Do not add a full CSP string if the application already emits another CSP without understanding how policies combine. Multiple enforcing policies coexisting can make the policy stricter than intended.
 
 ### 8.2 Apache HTTP Server
 
-Ví dụ:
+Example:
 
 ```apache
 Header always set X-Frame-Options "DENY"
 ```
 
-Với CSP:
+With CSP:
 
 ```apache
 Header always set Content-Security-Policy "frame-ancestors 'none'"
 ```
 
-Cần bảo đảm module headers đã được bật và directive được đặt trong virtual host hoặc directory phù hợp. Kiểm tra response thực tế vì ứng dụng hoặc proxy phía trước có thể thay đổi header.
+Ensure `mod_headers` is enabled and the directive is placed in the appropriate virtual host or directory block. Inspect actual responses because an upstream application or proxy in front may alter headers.
 
 ### 8.3 Java Servlet
 
-Ứng dụng Java có thể đặt response header trước khi gửi nội dung:
+A Java application can set response headers before sending content:
 
 ```java
 protected void doGet(HttpServletRequest request,
@@ -351,77 +351,77 @@ protected void doGet(HttpServletRequest request,
 }
 ```
 
-Trong ứng dụng thật, nên đặt header ở security filter hoặc cơ chế cấu hình bảo mật dùng chung để không bỏ sót route. Nếu một route cần embedding khác biệt, tạo ngoại lệ có chủ đích và kiểm tra quyền truy cập.
+In a real application, set the header in a security filter or shared security configuration mechanism so no route is missed. If a route requires different embedding rules, create an intentional exception and verify access controls.
 
-### 8.4 Tránh header trùng hoặc xung đột
+### 8.4 Avoid Duplicate or Conflicting Headers
 
-Kiểm tra xem ứng dụng, framework, CDN và reverse proxy có cùng phát XFO hay không. Không dựa vào việc browser sẽ chọn một giá trị “đúng” khi nhận nhiều giá trị mâu thuẫn. Chọn một nơi làm nguồn cấu hình chính hoặc bảo đảm mọi tầng phát cùng một chính sách.
+Verify whether the application, framework, CDN, and reverse proxy are all emitting XFO. Do not rely on the browser picking the "right" value when receiving multiple conflicting values. Pick one place as the primary configuration source or ensure all layers emit the same policy.
 
-## 9. XFO không thay thế các biện pháp bảo vệ khác
+## 9. XFO Does Not Replace Other Protections
 
-XFO giảm nguy cơ trang bị nhúng trái phép, nhưng có phạm vi bảo vệ giới hạn.
+XFO reduces the risk of unauthorized framing, but it has a limited protection scope.
 
-| Biện pháp | Bảo vệ chính | XFO có thay thế được không? |
+| Measure | Primary Protection | Can XFO Replace It? |
 | --- | --- | --- |
-| CSP `frame-ancestors` | Kiểm soát ancestor được phép nhúng trang. | Không; đây là cơ chế hiện đại và linh hoạt hơn. |
-| CSRF token | Xác minh request thay đổi trạng thái đến từ luồng ứng dụng hợp lệ. | Không. |
-| SameSite cookie | Hạn chế gửi cookie trong một số ngữ cảnh cross-site. | Không. |
-| Authentication | Xác định phiên/người dùng. | Không. |
-| Authorization | Kiểm tra quyền trên tài nguyên/hành động. | Không. |
-| XSS prevention | Ngăn script độc hại chạy trong origin. | Không. |
-| `frame-src` | Kiểm soát iframe mà trang được phép tải. | Không; hướng kiểm soát khác. |
+| CSP `frame-ancestors` | Controls which ancestors are allowed to embed the page. | No; this is the modern and more flexible mechanism. |
+| CSRF token | Verifies state-changing requests originate from a valid application flow. | No. |
+| SameSite cookie | Restricts cookie sending in certain cross-site contexts. | No. |
+| Authentication | Identifies the session/user. | No. |
+| Authorization | Checks permissions on resources/actions. | No. |
+| XSS prevention | Prevents malicious scripts from running in the origin. | No. |
+| `frame-src` | Controls which iframes a page is allowed to load. | No; different control direction. |
 
-XFO cũng không bảo vệ khỏi một trang độc hại đã chạy được script cùng origin, một extension có quyền mạnh hoặc người dùng bị lừa thực hiện hành động qua giao diện hợp lệ mà không cần framing. Hãy dùng xác nhận lại cho giao dịch nhạy cảm, CSRF protection và kiểm tra quyền ở server.
+XFO also does not protect against a malicious page already running scripts in the same origin, a privileged browser extension, or a user tricked into performing an action through a legitimate UI without framing. Use re-confirmation for sensitive transactions, CSRF protection, and server-side authorization checks.
 
-### 9.1 Frame-busting JavaScript không phải giải pháp chính
+### 9.1 JavaScript Frame-Busting Is Not a Primary Solution
 
-Một số ứng dụng cũ dùng script kiểm tra `window.top !== window.self` rồi điều hướng ra khỏi frame. Kỹ thuật frame-busting này có thể bị vô hiệu hóa bởi sandbox, race condition, trình duyệt hoặc cách attacker bố trí trang.
+Some legacy applications use scripts checking `window.top !== window.self` and then navigating out of the frame. This frame-busting technique can be neutralized by `sandbox`, race conditions, browser behavior, or how the attacker lays out the page.
 
-HTTP response headers được browser thực thi trước khi nội dung trang hoạt động là cách kiểm soát framing đáng tin cậy hơn. Không dựa vào JavaScript frame-busting để thay XFO hoặc `frame-ancestors`.
+HTTP response headers enforced by the browser before page content activates are a far more reliable way to control framing. Do not rely on JavaScript frame-busting to replace XFO or `frame-ancestors`.
 
-## 10. Kiểm thử X-Frame-Options bằng DevTools
+## 10. Testing `X-Frame-Options` with DevTools
 
-Thực hiện trên ứng dụng thử nghiệm do bạn kiểm soát.
+Perform this on a test application under your control.
 
-### 10.1 Kiểm tra response header
+### 10.1 Inspect Response Headers
 
-1. Mở trang mục tiêu bằng browser.
-2. Mở DevTools → Network.
-3. Chọn document request chính.
-4. Trong Response Headers, tìm `X-Frame-Options`.
-5. Kiểm tra `DENY` hoặc `SAMEORIGIN` đúng với thiết kế.
-6. Kiểm tra cả response lỗi, redirect và route phụ.
+1. Open the target page in the browser.
+2. Open DevTools → Network.
+3. Select the main document request.
+4. In Response Headers, look for `X-Frame-Options`.
+5. Verify `DENY` or `SAMEORIGIN` matches the design.
+6. Also check error responses, redirects, and secondary routes.
 
-Header cần xuất hiện trong response HTML thực tế. Việc thấy cấu hình trong file Nginx hoặc Java code không chứng minh request production đã nhận header.
+The header must appear in the actual HTML response. Seeing a configuration in an Nginx file or Java code does not prove production requests receive the header.
 
-### 10.2 Tạo trang kiểm thử iframe cùng origin
+### 10.2 Create a Same-Origin Iframe Test Page
 
-Trong lab cùng origin, tạo trang:
+In a same-origin lab, create a page:
 
 ```html
 <!doctype html>
 <html lang="vi">
   <body>
-    <h1>Trang kiểm thử cùng origin</h1>
+    <h1>Same-origin test page</h1>
     <iframe src="/account" title="Account page"></iframe>
   </body>
 </html>
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-- Với `DENY`, trang `/account` không được hiển thị trong iframe.
-- Với `SAMEORIGIN`, trang cùng origin có thể được hiển thị trong iframe.
+- With `DENY`, `/account` is not displayed inside the iframe.
+- With `SAMEORIGIN`, the same-origin page can be displayed inside the iframe.
 
-### 10.3 Tạo trang kiểm thử cross-origin
+### 10.3 Create a Cross-Origin Test Page
 
-Chạy trang nhúng trên một origin khác, ví dụ `https://attacker-lab.example.net`, rồi nhúng:
+Run the embedding page on a different origin, such as `https://attacker-lab.example.net`, and embed:
 
 ```html
 <!doctype html>
 <html lang="vi">
   <body>
-    <h1>Trang kiểm thử cross-origin</h1>
+    <h1>Cross-origin test page</h1>
     <iframe
       src="https://app.example.com/account"
       title="Cross-origin framing test">
@@ -430,23 +430,23 @@ Chạy trang nhúng trên một origin khác, ví dụ `https://attacker-lab.exa
 </html>
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-- `DENY`: browser chặn trang mục tiêu bị nhúng.
-- `SAMEORIGIN`: browser chặn vì origin trang nhúng khác origin mục tiêu.
-- `ALLOW-FROM`: không dựa vào giá trị này; browser hiện đại có thể bỏ qua.
+- `DENY`: the browser blocks the target page from being embedded.
+- `SAMEORIGIN`: the browser blocks it because the embedding page's origin differs from the target's origin.
+- `ALLOW-FROM`: do not rely on this value; modern browsers may ignore it.
 
-Browser thường hiển thị thông báo framing bị từ chối trong Console. Trang ngoài có thể chỉ thấy iframe trống hoặc thông báo lỗi; điều đó không có nghĩa iframe đã tải nội dung thành công.
+Browsers typically display a message in the Console stating that framing was refused. The outer page might see only an empty iframe or an error notice; that does not mean the iframe successfully loaded content.
 
-### 10.4 Kiểm tra bằng curl
+### 10.4 Inspect with `curl`
 
-Có thể xem response header:
+You can inspect response headers:
 
 ```bash
 curl -I https://app.example.com/account
 ```
 
-Kết quả mong đợi có dạng:
+Expected output looks like:
 
 ```http
 HTTP/2 200
@@ -454,72 +454,72 @@ content-type: text/html; charset=utf-8
 x-frame-options: DENY
 ```
 
-curl chỉ đọc response header; nó không mô phỏng hành vi framing của browser. Cần kết hợp curl với thử nghiệm iframe và Console.
+`curl` only reads response headers; it does not simulate browser framing behavior. Combine `curl` with iframe testing and the browser Console.
 
-## 11. Chẩn đoán lỗi và sự cố triển khai
+## 11. Troubleshooting Deployment Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Verify |
 | --- | --- | --- |
-| Portal nội bộ không nhúng được trang | Trang mục tiêu phát `DENY` hoặc `SAMEORIGIN`. | Kiểm tra XFO và CSP `frame-ancestors` trên response. |
-| `ALLOW-FROM` không có tác dụng | Browser không hỗ trợ cú pháp cũ. | Thay bằng CSP `frame-ancestors`. |
-| Header có trong trang chủ nhưng thiếu ở trang con | Cấu hình chỉ áp dụng một route hoặc response được tạo ở tầng khác. | Kiểm tra từng document response, lỗi và redirect. |
-| Browser vẫn chặn dù đã thêm portal vào frame-ancestors | XFO `SAMEORIGIN` hoặc CSP enforcement khác vẫn áp dụng ở browser tương ứng. | Kiểm tra tất cả CSP headers và XFO thực tế. |
-| CSP meta không ngăn framing | `frame-ancestors` không được hỗ trợ qua meta delivery. | Phát directive qua HTTP response header. |
-| Cùng origin vẫn không nhúng được | Có `DENY`, CSP `frame-ancestors 'none'` hoặc ancestor khác origin trong chuỗi. | Kiểm tra toàn bộ ancestor chain và response policy. |
-| curl cho thấy header nhưng browser không hành xử như mong đợi | Có cache, redirect, response khác hoặc policy bổ sung. | Kiểm tra request document thực tế trong Network và Console. |
-| Header bị lặp | App, proxy và CDN cùng thêm header. | Chọn một nguồn cấu hình hoặc đồng bộ các tầng. |
+| Internal portal cannot embed the page | Target page sends `DENY` or `SAMEORIGIN`. | Check XFO and CSP `frame-ancestors` on the response. |
+| `ALLOW-FROM` has no effect | Browser does not support the legacy syntax. | Replace with CSP `frame-ancestors`. |
+| Header exists on homepage but is missing on subpages | Config applies to only one route or response is generated at another layer. | Check each document response, errors, and redirects. |
+| Browser still blocks even after adding portal to `frame-ancestors` | XFO `SAMEORIGIN` or another enforcing CSP still applies on that browser. | Inspect all actual CSP headers and XFO. |
+| Meta CSP does not prevent framing | `frame-ancestors` is not supported via meta delivery. | Emit the directive via HTTP response header. |
+| Same-origin still cannot embed | `DENY`, CSP `frame-ancestors 'none'`, or a cross-origin ancestor exists in the chain. | Check the full ancestor chain and response policy. |
+| `curl` shows the header but browser behaves differently | Caching, redirects, different responses, or additional policies exist. | Inspect the actual document request in Network and Console. |
+| Duplicate headers | App, proxy, and CDN all add the header. | Choose one configuration source or align all layers. |
 
-### 11.1 Nhiều CSP headers
+### 11.1 Multiple CSP Headers
 
-Nếu response có nhiều CSP enforcement headers, browser áp dụng đồng thời tất cả policy. Policy thứ hai không thể nới lỏng policy thứ nhất. Ví dụ một header cho phép portal đối tác nhưng header khác có `frame-ancestors 'self'` thì portal đối tác vẫn có thể bị chặn.
+If a response has multiple enforcing CSP headers, the browser enforces all policies simultaneously. A second policy cannot relax the first policy. For example, if one header allows a partner portal while another header has `frame-ancestors 'self'`, the partner portal may still be blocked.
 
-Kiểm tra toàn bộ response headers ở điểm cuối mà browser nhận, không chỉ file cấu hình của ứng dụng.
+Inspect all response headers at the final endpoint received by the browser, not only the application's configuration file.
 
-### 11.2 Cache và CDN
+### 11.2 Cache and CDN
 
-Nếu chính sách framing thay đổi theo route hoặc tenant, cần kiểm tra CDN cache có phục vụ nhầm response/header hay không. Header bảo mật nên được gắn nhất quán với nội dung response tương ứng. Không để cache trả nội dung widget với policy của trang tài khoản hoặc ngược lại.
+If the framing policy varies by route or tenant, verify whether CDN caching serves the wrong response/headers. Security headers should be bound consistently to their corresponding response content. Never let a cache serve widget content with the account page's policy or vice versa.
 
-## 12. Quy trình triển khai
+## 12. Rollout Process
 
-1. **Lập danh sách route:** phân loại trang đăng nhập, tài khoản, quản trị, widget và nội dung công khai.
-2. **Xác định nhu cầu nhúng:** hỏi route nào thật sự cần được iframe, bởi origin nào và vì mục đích gì.
-3. **Chọn chính sách:** dùng `DENY` cho trang không cần nhúng; `SAMEORIGIN` nếu chỉ cần nhúng nội bộ; dùng `frame-ancestors` allowlist nếu cần partner.
-4. **Cấu hình ở response:** đặt header tại framework hoặc reverse proxy, bảo đảm áp dụng cho các route cần bảo vệ.
-5. **Kiểm tra header trùng:** xem response thực tế từ CDN/proxy và loại bỏ giá trị xung đột.
-6. **Thử iframe:** kiểm tra same-origin, cross-origin và chuỗi frame lồng nhau trên browser mục tiêu.
-7. **Kiểm tra luồng nghiệp vụ:** xác nhận widget hợp lệ vẫn hoạt động và trang nhạy cảm không bị nhúng.
-8. **Theo dõi sau triển khai:** kiểm tra Console, báo cáo CSP và phản hồi từ các portal tích hợp.
+1. **Inventory routes:** classify login, account, admin, widget, and public content pages.
+2. **Determine embedding needs:** ask which routes genuinely need an iframe, by which origins, and for what purpose.
+3. **Select policy:** use `DENY` for pages not needing embedding; `SAMEORIGIN` if only internal embedding is needed; use a `frame-ancestors` allowlist if partners are needed.
+4. **Configure on responses:** set headers at the framework or reverse proxy, ensuring coverage across all routes needing protection.
+5. **Check for duplicate headers:** inspect actual responses from CDN/proxy and remove conflicting values.
+6. **Test iframes:** verify same-origin, cross-origin, and nested frame chains on target browsers.
+7. **Verify business flows:** confirm legitimate widgets still work and sensitive pages cannot be embedded.
+8. **Monitor post-deployment:** check Console errors, CSP reports, and feedback from integrated portals.
 
-## 13. Checklist bảo vệ chống clickjacking
+## 13. Anti-Clickjacking Protection Checklist
 
-- [ ] Trang đăng nhập và trang nhạy cảm có XFO hoặc CSP `frame-ancestors`.
-- [ ] `DENY` được dùng ở route không có nhu cầu nhúng.
-- [ ] `SAMEORIGIN` chỉ được dùng khi embedding cùng origin thực sự cần thiết.
-- [ ] Không dùng `ALLOW-FROM` cho triển khai mới.
-- [ ] `frame-ancestors` được phát qua HTTP response header, không qua meta.
-- [ ] Không nhầm `frame-ancestors` với `frame-src`.
-- [ ] Mọi origin đối tác được cho phép đều có lý do nghiệp vụ và được xác minh.
-- [ ] Header có trên route, error response và các host cần thiết.
-- [ ] Không có XFO/CSP headers xung đột từ ứng dụng, proxy hoặc CDN.
-- [ ] Đã thử framing cùng origin và cross-origin trên browser mục tiêu.
-- [ ] CSRF token, authorization và xác nhận giao dịch vẫn được áp dụng.
-- [ ] Widget được nhúng có dữ liệu và quyền tối thiểu.
+- [ ] Login and sensitive pages have XFO or CSP `frame-ancestors`.
+- [ ] `DENY` is used on routes with no embedding needs.
+- [ ] `SAMEORIGIN` is used only when same-origin embedding is genuinely required.
+- [ ] `ALLOW-FROM` is not used for new deployments.
+- [ ] `frame-ancestors` is sent via HTTP response header, not via `<meta>`.
+- [ ] `frame-ancestors` is not confused with `frame-src`.
+- [ ] Every allowed partner origin has a business justification and has been verified.
+- [ ] Headers are present on routes, error responses, and required hosts.
+- [ ] No conflicting XFO/CSP headers come from the app, proxy, or CDN.
+- [ ] Same-origin and cross-origin framing have been tested on target browsers.
+- [ ] CSRF tokens, authorization, and transaction confirmation remain enforced.
+- [ ] Embedded widgets carry minimal data and privileges.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Clickjacking lợi dụng iframe và thao tác người dùng như thế nào?
-2. `X-Frame-Options: DENY` khác `SAMEORIGIN` ở điểm nào?
-3. Vì sao origin khác subdomain vẫn không đáp ứng `SAMEORIGIN`?
-4. Vì sao không nên dùng `ALLOW-FROM`?
-5. XFO được gửi ở đâu và vì sao meta element không có tác dụng?
-6. `frame-ancestors` khác `frame-src` như thế nào?
-7. Nếu có cả XFO và CSP `frame-ancestors`, browser hiện đại xử lý framing theo cơ chế nào?
-8. Vì sao curl thành công không chứng minh browser cho phép iframe?
-9. XFO có thay thế CSRF token hoặc authorization không?
-10. Làm thế nào cho phép một portal đối tác nhúng widget mà vẫn cấm nhúng trang quản trị?
+1. How does clickjacking exploit iframes and user interactions?
+2. How does `X-Frame-Options: DENY` differ from `SAMEORIGIN`?
+3. Why does a different subdomain origin still fail `SAMEORIGIN`?
+4. Why should `ALLOW-FROM` not be used?
+5. Where is XFO sent and why does a `<meta>` element have no effect?
+6. How does `frame-ancestors` differ from `frame-src`?
+7. When both XFO and CSP `frame-ancestors` are present, how do modern browsers decide framing?
+8. Why does a successful `curl` check not prove the browser allows or blocks an iframe?
+9. Does XFO replace CSRF tokens or authorization?
+10. How can you allow a partner portal to embed a widget while forbidding framing of admin pages?
 
-## 15. Tổng kết
+## 15. Summary
 
-`X-Frame-Options` là response header giúp kiểm soát việc trang có được hiển thị trong frame hay không. `DENY` cấm framing; `SAMEORIGIN` chỉ cho phép framing cùng origin; `ALLOW-FROM` đã lỗi thời và không được browser hiện đại hỗ trợ nhất quán. Header phải được gửi trong HTTP response, không thể thay bằng meta element.
+`X-Frame-Options` is a response header that helps control whether a page can be displayed inside a frame. `DENY` forbids framing; `SAMEORIGIN` allows only same-origin framing; `ALLOW-FROM` is deprecated and inconsistently supported by modern browsers. The header must be sent in the HTTP response and cannot be replaced by a `<meta>` element.
 
-Với ứng dụng hiện đại, CSP `frame-ancestors` là lựa chọn linh hoạt hơn: có thể cấm mọi ancestor, chỉ cho phép same-origin hoặc chỉ định các portal đối tác cụ thể. Directive này không có fallback từ `default-src`, phải được phát qua response header và kiểm tra toàn bộ chuỗi ancestor. XFO/`frame-ancestors` giảm nguy cơ clickjacking nhưng không thay thế CSRF protection, XSS prevention, authentication hay authorization. Hãy chọn chính sách theo từng route, kiểm tra response thực tế và thử iframe trên browser mục tiêu trước khi triển khai rộng.
+For modern applications, CSP `frame-ancestors` is the more flexible choice: it can forbid all ancestors, allow only same-origin, or specify particular partner portals. This directive does not fall back from `default-src`, must be sent via a response header, and checks the entire ancestor chain. XFO/`frame-ancestors` reduce clickjacking risk, but they do not replace CSRF protection, XSS prevention, authentication, or authorization. Choose policies per route, inspect actual responses, and test iframes on target browsers before broad rollout.

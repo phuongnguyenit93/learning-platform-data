@@ -1,85 +1,85 @@
-# Chọn độ dài, đệm số không và tránh tích chập vòng ngoài ý muốn
+# Choosing Length, Zero-Padding, and Avoiding Unintended Circular Convolution
 
-Trong bài toán **nhân đa thức** hoặc **tích chập dãy số**, việc dùng FFT (Fast Fourier Transform) hay NTT (Number Theoretic Transform) không chỉ là viết đúng công thức biến đổi. Một chi tiết tưởng nhỏ — **chọn độ dài biến đổi N và đệm đủ số 0** — quyết định phép nhân theo miền tần số có khôi phục được **tích chập tuyến tính** mong muốn hay không.
+In **polynomial multiplication** or **sequence convolution**, using FFT (Fast Fourier Transform) or NTT (Number Theoretic Transform) takes more than getting the transform formula right. One seemingly minor detail — **choosing the transform length N and padding with enough zeros** — determines whether transform-domain multiplication recovers the desired **linear convolution** or not.
 
-**Quy tắc quan trọng nhất:** nếu hai dãy không rỗng có độ dài n và m, tích chập tuyến tính có **n+m−1 hệ số**. Muốn khôi phục toàn bộ tích chập này bằng một DFT/FFT/NTT độ dài N, phải bảo đảm:
+**The single most important rule:** given two non-empty sequences of lengths n and m, their linear convolution has **n+m−1 coefficients**. To recover the entire convolution using a length-N DFT/FFT/NTT, you must guarantee:
 
 **N ≥ n+m−1**.
 
-Với triển khai **radix-2**, N phải là một **lũy thừa của 2** được biến đổi hỗ trợ. Chọn:
+In a **radix-2** implementation, N must also be a **power of 2** supported by the transform. Choose:
 
 **N = 2^ceil(log₂(n+m−1))**,
 
-và **đệm 0 bên phải** cả hai dãy đến đúng N phần tử. Sau biến đổi thuận, nhân điểm từng phần tử, biến đổi ngược, chỉ giữ **n+m−1 hệ số đầu**.
+and **right-pad both sequences with zeros** to exactly N elements. After the forward transforms, pointwise multiplication, and inverse transform, keep only the **first n+m−1 coefficients**.
 
-Nếu chọn N **quá ngắn**, phép nhân FFT/NTT không trả tích chập tuyến tính mà là **tích chập vòng (circular convolution)**: các hệ số bậc cao **cuộn lại (wrap around)** và cộng vào những hệ số bậc thấp. Đây là **lỗi đại số**, không phải lỗi làm tròn hay lỗi NTT.
+If N is **too short**, FFT/NTT multiplication does not return linear convolution; it returns **circular convolution**: higher-degree coefficients **wrap around** and add onto lower-degree coefficients. This is an **algebraic error**, not a floating-point rounding issue or an NTT bug.
 
-Bài thuộc nhóm **Đa thức và biến đổi**, trình bày bản chất linear/circular convolution, ví dụ cuộn hệ số, cách chọn N, zero-padding, ràng buộc NTT, độ chính xác modulo, mã **Java 17+ chạy độc lập** và phương pháp kiểm thử.
+This lesson belongs to **Polynomials and Transforms**, covering linear vs. circular convolution, coefficient wrap-around examples, choosing N, zero-padding, NTT constraints, modular precision, a **standalone runnable Java 17+ program**, and testing techniques.
 
-## 1. Phân biệt ba đối tượng: đa thức, dãy và biến đổi
+## 1. Distinguishing Three Objects: Polynomials, Sequences, and Transforms
 
-Một đa thức:
+A polynomial:
 
 **A(x) = a₀ + a₁x + ... + aₙ₋₁x^(n−1)**
 
-có thể được lưu bằng mảng hệ số:
+can be stored as a coefficient array:
 
 **a = [a₀,a₁,...,aₙ₋₁]**.
 
-Tương tự:
+Similarly:
 
 **B(x) = b₀ + b₁x + ... + bₘ₋₁x^(m−1)**.
 
-Khi nhân hai đa thức, hệ số của C(x)=A(x)B(x) tại bậc k là:
+When multiplying the two polynomials, the degree-k coefficient of `C(x)=A(x)B(x)` is:
 
-**cₖ = Σ aᵢbⱼ, với i+j=k**.
+**cₖ = Σ aᵢbⱼ, over i+j=k**.
 
-Vì i nằm trong 0..n−1 và j trong 0..m−1, tổng i+j lớn nhất là **n+m−2**. Vậy C có tối đa **n+m−1 hệ số**, đánh số k=0..n+m−2.
+Because `i` ranges over `0..n−1` and `j` over `0..m−1`, the maximum sum `i+j` is **n+m−2**. Thus C has at most **n+m−1 coefficients**, indexed `k=0..n+m−2`.
 
-Khi dùng NTT hoặc FFT, ta tạm biểu diễn A,B thành hai vector **độ dài N**. Điều quan trọng là phép biến đổi độ dài N mặc định tính các chỉ số **theo vòng modulo N**. Chỉ khi **N đủ lớn**, quy tắc theo vòng mới trùng với phép cộng chỉ số bình thường của tích chập tuyến tính.
+When using NTT or FFT, we temporarily embed A and B into two vectors of **length N**. Crucially, a length-N transform inherently performs index arithmetic **modulo N**. Only when **N is large enough** does modular index addition match ordinary index addition in linear convolution.
 
-### Độ dài mảng khác bậc thực của đa thức
+### Array Length vs. Actual Polynomial Degree
 
-Một dãy có thể có số 0 cuối, ví dụ a=[1,2,0,0] vẫn biểu diễn 1+2x. Nếu muốn tối ưu, có thể bỏ những số 0 cuối trước khi chọn độ dài, miễn là đề cho phép thay đổi quy ước độ dài. Nhưng **không được bỏ hệ số khác 0** hay thay đổi vị trí hệ số.
+An array may have trailing zeros, e.g., `a=[1,2,0,0]` still represents `1+2x`. If optimizing, trailing zeros can be trimmed before picking N as long as the problem allows changing length conventions. However, **never drop non-zero coefficients** or shift coefficient positions.
 
-Hợp đồng thường dùng trong code: mọi phần tử đầu vào được coi là một vị trí hệ số; với n,m>0, kết quả trả **đúng n+m−1 phần tử**, kể cả những số 0 ở cuối.
+A common code contract is: every input slot represents a coefficient position; for `n,m>0`, the output returns **exactly `n+m−1` elements**, including any trailing zeros.
 
-## 2. Tích chập tuyến tính: công thức và ví dụ
+## 2. Linear Convolution: Formula and Example
 
-Với a có n phần tử và b có m phần tử, **linear convolution** được định nghĩa:
+Given `a` of length n and `b` of length m, **linear convolution** is defined as:
 
 **c[k] = Σ a[i]·b[k−i]**
 
-với những chỉ số i và k−i đều hợp lệ.
+summed over all indices where both `i` and `k−i` are in bounds.
 
-Độ dài output:
+Output length:
 
-**R = n+m−1** nếu n>0 và m>0.
+**R = n+m−1** when `n>0` and `m>0`.
 
-Nếu một dãy rỗng, code bài này quy ước tích chập tuyến tính là **mảng rỗng**. Đây là định nghĩa tiện dụng cho API, khác với các tình huống đòi lưu rõ bậc của đa thức không.
+If either array is empty, the code in this lesson defines linear convolution as an **empty array**. This is a convenient API convention, distinct from representations that track the zero polynomial's degree explicitly.
 
-### Ví dụ A(x) và B(x)
+### Example A(x) and B(x)
 
 ~~~text
 a = [1, 2, 3]           A(x) = 1 + 2x + 3x^2
 b = [4, 5, 6]           B(x) = 4 + 5x + 6x^2
 ~~~
 
-Nhân theo từng bậc:
+Multiply degree by degree:
 
-- c[0]=1·4=**4**.
-- c[1]=1·5+2·4=**13**.
-- c[2]=1·6+2·5+3·4=**28**.
-- c[3]=2·6+3·5=**27**.
-- c[4]=3·6=**18**.
+- `c[0]=1·4=`**4**.
+- `c[1]=1·5+2·4=`**13**.
+- `c[2]=1·6+2·5+3·4=`**28**.
+- `c[3]=2·6+3·5=`**27**.
+- `c[4]=3·6=`**18**.
 
-Vậy:
+Thus:
 
 **linear(a,b) = [4,13,28,27,18]**.
 
-Ở đây n=3,m=3 nên **R=5**. Tích có bậc tối đa 4; chỉ cấp 4 ô là không đủ giữ toàn bộ kết quả.
+Here `n=3, m=3`, so **R=5**. The product has degree 4; allocating only 4 slots cannot hold the full result.
 
-### Sơ đồ theo hệ số
+### Coefficient Layout
 
 ~~~text
 C(x) = 4 + 13x + 28x^2 + 27x^3 + 18x^4
@@ -91,43 +91,43 @@ K=3: 27
 K=4: 18
 ~~~
 
-Đây là đáp án tuyến tính phải khôi phục trước khi nghĩ đến làm tròn hoặc rút gọn modulo.
+This is the linear answer that must be recovered before considering rounding or modular reduction.
 
-## 3. Tích chập vòng: chỉ số được cộng theo modulo N
+## 3. Circular Convolution: Indices Added Modulo N
 
-Với hai dãy độ dài **N**, tích chập vòng định nghĩa:
+For two sequences of length **N**, circular convolution is defined by:
 
-**d[k] = Σ a[i]·b[j]**, trong đó **(i+j) mod N = k**.
+**d[k] = Σ a[i]·b[j]**, where **(i+j) mod N = k**.
 
-Viết gọn:
+Written compactly:
 
 **d[k] = Σ_{i=0}^{N−1} a[i]·b[(k−i) mod N]**.
 
-Khác với tuyến tính, các cặp chỉ số có tổng lớn hơn hoặc bằng N **không bị bỏ** mà cộng vào vị trí tổng modulo N.
+Unlike linear convolution, pairs whose indices sum to N or more **are not discarded or kept separate**; they add into position `(i+j) mod N`.
 
-Nếu c là tích chập tuyến tính của hai dãy gốc (và mỗi dãy gốc đã được đưa vào vector N phần tử phù hợp), thì:
+If `c` is the linear convolution of the two sequences (each embedded into length N appropriately), then:
 
 **d[k] = c[k] + c[k+N] + c[k+2N] + ...**
 
-với những chỉ số c hợp lệ.
+over valid indices of `c`.
 
-Công thức này gọi là **folding / aliasing / wrap-around**. Nó cho thấy chính xác hệ số nào bị cộng chồng.
+This identity is called **folding / aliasing / wrap-around**. It reveals precisely which coefficients collide.
 
-### Vì sao FFT/NTT trả tích chập vòng?
+### Why Does FFT/NTT Produce Circular Convolution?
 
-DFT độ dài N sử dụng nghiệm bậc N của 1, nên **ω^N=1**. Trong miền tần số, mọi lũy thừa x^N được đồng nhất với 1 khi quay về miền hệ số.
+A length-N DFT evaluates at N-th roots of unity satisfying **ω^N=1**. In the frequency domain, every power `x^N` becomes indistinguishable from 1 upon returning to the coefficient domain.
 
-Theo ngôn ngữ đa thức, nhân bằng DFT độ dài N và biến đổi ngược cho tích:
+In polynomial terms, multiplying via length-N DFT and inverting computes:
 
 **A(x)·B(x) modulo (x^N−1)**.
 
-Vì x^N≡1 theo môđun ấy, một hệ số của x^(N+t) sẽ góp vào hệ số x^t.
+Because `x^N≡1` modulo `x^N−1`, any `x^(N+t)` term contributes to `x^t`.
 
-Nó **không phải** kết quả A(x)B(x) đầy đủ khi bậc tích ≥N.
+It is **not** the full `A(x)B(x)` whenever the product degree is `≥N`.
 
-## 4. Ví dụ cuộn hệ số: chọn N=4 là sai cho bài tuyến tính
+## 4. Wrap-Around Example: Choosing N=4 Fails for the Linear Product
 
-Quay lại:
+Revisit:
 
 ~~~text
 a = [1, 2, 3]
@@ -135,16 +135,16 @@ b = [4, 5, 6]
 linear = [4, 13, 28, 27, 18]
 ~~~
 
-Nếu chọn biến đổi độ dài **N=4**, cả a và b đều có thể đệm thành 4 phần tử:
+If we choose transform length **N=4**, both `a` and `b` fit into length-4 vectors:
 
 ~~~text
 a4 = [1, 2, 3, 0]
 b4 = [4, 5, 6, 0]
 ~~~
 
-Nhưng tích tuyến tính dài R=5 vẫn **lớn hơn N=4**.
+Yet the linear product length `R=5` still **exceeds `N=4`**.
 
-Hệ số c[4]=18 cuộn về vị trí 4 mod4=0:
+Coefficient `c[4]=18` wraps around to `4 mod 4 = 0`:
 
 ~~~text
 Linear coefficients by degree:
@@ -161,13 +161,13 @@ d[2] = c[2]        = 28
 d[3] = c[3]        = 27
 ~~~
 
-Vậy **circular N=4 = [22,13,28,27]**.
+Thus **circular N=4 = [22,13,28,27]**.
 
-Đây không phải sai số nhỏ gần 0, mà là **khác hẳn hệ số bậc 0**: 22 thay vì 4, đồng thời hệ số bậc 4 biến mất.
+This is not minor floating-point noise near zero—it gives a **completely wrong degree-0 term** (22 instead of 4) while losing the degree-4 term.
 
-### Cách đúng: chọn N=8
+### The Right Way: Choose N=8
 
-Với R=5, lũy thừa hai nhỏ nhất không nhỏ hơn R là **N=8**.
+With `R=5`, the smallest power of 2 at least R is **N=8**.
 
 ~~~text
 a8 = [1, 2, 3, 0, 0, 0, 0, 0]
@@ -183,55 +183,55 @@ Return first R=5:
 [4, 13, 28, 27, 18]
 ~~~
 
-Không có chỉ số tích i+j nào đạt 8, nên không có hệ số nào cuộn từ bậc cao về bậc thấp.
+No product index `i+j` reaches 8, so nothing wraps from high degrees down to low degrees.
 
-**Ghi nhớ:** N phải đủ chứa **tích**, không chỉ đủ chứa **hai đầu vào**.
+**Remember:** N must be large enough to hold **the product**, not merely **the two inputs**.
 
-## 5. Chứng minh điều kiện N≥n+m−1
+## 5. Proof of the Condition N≥n+m−1
 
-Giả sử a có các vị trí 0..n−1, b có 0..m−1 và n,m đều dương.
+Suppose `a` occupies indices `0..n−1` and `b` occupies `0..m−1` with `n,m>0`.
 
-Trong tích, mọi cặp i,j thỏa:
+In the product, every pair `(i,j)` satisfies:
 
 **0 ≤ i+j ≤ (n−1)+(m−1) = n+m−2**.
 
-Nếu:
+If:
 
 **N≥n+m−1**,
 
-thì **i+j<N** cho mọi cặp. Vì thế:
+then **i+j<N** for every pair. Therefore:
 
 **(i+j) mod N = i+j**.
 
-Do vậy điều kiện vòng không gây bất cứ sự trùng chỉ số nào, và tích chập vòng độ dài N chính xác là tích chập tuyến tính được **đệm thêm số 0 tới N phần tử**.
+Thus modular indexing causes zero index collisions, and length-N circular convolution equals the linear convolution **zero-padded to N elements**.
 
-Ngược lại, nếu N<n+m−1, tồn tại một cặp chỉ số i,j với i+j≥N. Với những hệ số đầu vào khác 0 ở các vị trí ấy, phần đóng góp sẽ cuộn về vị trí thấp và có thể thay đổi output. Vì vậy **không có bảo đảm cho mọi dữ liệu** khi N quá ngắn.
+Conversely, if `N<n+m−1`, there exists at least one pair `(i,j)` with `i+j≥N`. Whenever non-zero coefficients appear at those positions, their contribution wraps into a lower index and can corrupt the output. Hence **no general correctness guarantee exists** when N is too small.
 
-### Có trường hợp N ngắn vẫn cho kết quả tình cờ đúng không?
+### Can Too-Short N Accidentally Succeed?
 
-Có, nếu các hệ số ở vị trí sẽ cuộn đều bằng 0 hoặc tổng cuộn vô tình triệt tiêu theo modulo, output có thể không lộ lỗi ở một test.
+Yes: if all coefficients that would wrap happen to be 0, or if wrapped contributions cancel modulo p, a particular test case might pass by sheer luck.
 
-Nhưng đó không làm thay đổi quy tắc bảo đảm **R=n+m−1**. Một giải pháp đúng cho mọi đầu vào không được dựa vào việc dữ liệu tình cờ không gây wrap.
+That does not invalidate the general requirement **R=n+m−1**. A correct general-purpose implementation must never rely on test inputs happening not to wrap.
 
-### Đề chỉ cần vài hệ số đầu?
+### What If Only the First Few Terms Are Needed?
 
-Nếu đề hỏi **tích đa thức modulo x^K** (chỉ giữ hệ số bậc <K), đây là **phép cắt bỏ các hệ số cao**, không phải tích chập vòng modulo x^K−1. Muốn dùng FFT/NTT chuẩn một lần, vẫn phải tránh wrap làm nhiễm các hệ số thấp; hoặc dùng thuật toán truncated convolution chuyên dụng có chứng minh.
+If a problem asks for **polynomial product modulo `x^K`** (keeping degrees `<K`), that is **truncation of high degrees**, not circular convolution modulo `x^K−1`. To use a single standard FFT/NTT, you must still avoid wrap-around polluting the low terms, or else use a proven truncated-convolution algorithm.
 
-## 6. Vì sao radix-2 chọn lũy thừa của hai?
+## 6. Why Does Radix-2 Pick Powers of Two?
 
-FFT/NTT có nhiều biến thể, nhưng chương trình thông dụng nhất dùng **Cooley–Tukey radix-2**, chia một DFT độ dài N thành hai DFT độ dài N/2. Cách này yêu cầu:
+FFT/NTT has many variants, but the most common implementation uses **Cooley–Tukey radix-2**, splitting a length-N DFT into two length-`N/2` DFTs. That requires:
 
-**N=2^k**, với k≥0.
+**N=2^k**, with `k≥0`.
 
-Do đó lựa chọn thực tế:
+Hence the standard choice:
 
 **R=n+m−1**.
 
 **N=smallestPowerOfTwoAtLeast(R)**.
 
-Ví dụ:
+Examples:
 
-| n | m | R=n+m−1 | N cho radix-2 |
+| n | m | R=n+m−1 | Radix-2 N |
 | ---: | ---: | ---: | ---: |
 | 1 | 1 | 1 | 1 |
 | 3 | 2 | 4 | 4 |
@@ -242,11 +242,11 @@ Ví dụ:
 | 9 | 8 | 16 | 16 |
 | 9 | 9 | 17 | 32 |
 
-Nếu R đã là một lũy thừa của hai, **N=R** là đúng, không cần luôn nhân đôi thêm.
+When R is already a power of 2, **N=R** is right; you do not need to double it further.
 
-### Cần cảnh giác khi tính nextPowerOfTwo
+### Watch Out When Computing `nextPowerOfTwo`
 
-Một lỗi nguy hiểm trong Java:
+A dangerous bug in Java:
 
 ~~~java
 int needed = a.length + b.length - 1;
@@ -254,25 +254,25 @@ int n = 1;
 while (n < needed) n <<= 1;
 ~~~
 
-Nếu n,m rất lớn, phép cộng **int có thể overflow**, hoặc n<<=1 có thể tràn thành số âm rồi lặp sai.
+If n and m are huge, `int` addition **can overflow**, or `n <<= 1` can wrap negative and loop wrongly.
 
-Cách an toàn:
+Safe approach:
 
-1. Chuyển sang **long trước khi cộng**.
-2. Kiểm tra kích thước tối đa mà biến đổi thật sự hỗ trợ.
-3. Chỉ sau đó mới tăng N bằng dịch trái khi biết không vượt giới hạn.
+1. Cast to **`long` before adding**.
+2. Check against the maximum size supported by the transform.
+3. Only then double N via left-shifts while knowing it stays within bounds.
 
-Trong chương trình NTT, N không được vượt **2^23** do lựa chọn môđun, nên kiểm tra cận trước khi cấp phát.
+In our NTT program, N must not exceed **2^23** due to the modulus, so bounds are validated prior to allocation.
 
-### FFT không luôn bắt buộc power-of-two
+### FFT Does Not Always Require Powers of Two
 
-Một thư viện dùng mixed-radix, Bluestein hoặc DFT trực tiếp có thể hỗ trợ N không phải lũy thừa hai. Điều kiện quan trọng không đổi: **N phải đủ lớn để tránh wrap**, và **N phải thuộc tập độ dài được thuật toán biến đổi hỗ trợ**.
+Libraries using mixed-radix, Bluestein's algorithm, or direct DFT can support non-power-of-2 N. The fundamental requirement remains unchanged: **N must be large enough to avoid wrap-around**, and **N must be supported by the chosen transform algorithm**.
 
-## 7. Zero padding chính xác là thao tác gì?
+## 7. What Exactly Is Zero-Padding?
 
-**Zero padding** nghĩa là mở rộng dãy bằng **các hệ số 0 ở phía cuối**, giữ nguyên tất cả hệ số gốc ở đúng chỉ số.
+**Zero-padding** means extending a sequence with **zeros at the right (high-degree) end**, preserving every original coefficient at its exact index.
 
-Ví dụ:
+Example:
 
 ~~~text
 a = [2, 5, 1]
@@ -282,46 +282,46 @@ Pad correctly:
 [2, 5, 1, 0, 0, 0, 0, 0]
 ~~~
 
-Không được:
+Never:
 
-- Thêm 0 vào **đầu** nếu vẫn muốn hệ số bắt đầu ở bậc 0.
-- Chèn 0 **giữa** các hệ số, làm thay đổi bậc.
-- Ghi đè hệ số cuối bằng 0.
-- Cắt input còn N phần tử nếu input dài hơn N.
-- Đệm chỉ một phía đủ N, còn phía kia giữ vector thiếu định nghĩa trong API biến đổi.
+- Prepend zeros at the **front** if index 0 must stay the constant term.
+- Insert zeros **between** coefficients, shifting exponents.
+- Overwrite the last coefficient with 0.
+- Truncate inputs to N if an input exceeds N.
+- Pad only one array to N while leaving the other shorter in the transform API.
 
-### Thêm số 0 không làm đổi đa thức
+### Appending Zeros Does Not Change the Polynomial
 
-Vì:
+Because:
 
 **A(x) = a₀+a₁x+...+aₙ₋₁x^(n−1)+0·x^n+...**,
 
-nên phần padding không thay đổi giá trị đa thức, chỉ thay đổi vector mà thuật toán biến đổi nhận.
+padding does not alter the polynomial's value; it only extends the vector length passed to the transform.
 
-### Không đệm bằng chu kỳ hoặc lặp lại hệ số
+### Do Not Pad by Repeating the Sequence
 
-Nếu a=[1,2,3] mà mở rộng thành [1,2,3,1,2,3,...], ta đã tạo một dãy mới, không còn là cùng đa thức. Đệm bằng **0** là điều kiện cần khi dùng một phép biến đổi để thu tích chập tuyến tính.
+Extending `a=[1,2,3]` to `[1,2,3,1,2,3,...]` creates a completely different polynomial. Padding with **0** is essential when using a transform to compute linear convolution.
 
-### Sau biến đổi ngược, bỏ những 0 nào?
+### Which Zeros Are Dropped After the Inverse Transform?
 
-Đầu ra kích thước N có R hệ số cần thiết, còn **N−R phần tử cuối** phải bằng 0 trong số học chính xác nếu N≥R.
+The length-N inverse output contains the R needed coefficients, while the **last `N−R` entries** must be 0 in exact arithmetic when `N≥R`.
 
-Trả về **R hệ số đầu**, không nhất thiết trả cả N; tuy nhiên nếu hợp đồng bài yêu cầu vector padded thì phải nêu rõ việc giữ N phần tử.
+Return the **first R coefficients**, rather than all N; if an API contract specifically asks for a padded vector, document that N elements are kept.
 
-## 8. Một trường hợp khác: N=4 vừa đủ
+## 8. Another Case: N=4 Is Just Enough
 
-Cho:
+Given:
 
 ~~~text
 a = [1, 2, 3]  (n=3)
 b = [4, 5]     (m=2)
 ~~~
 
-Khi ấy:
+Then:
 
 **R=3+2−1=4**.
 
-Tích tuyến tính:
+Linear product:
 
 ~~~text
 c0 = 1*4                  = 4
@@ -332,13 +332,13 @@ c3 = 3*5                  = 15
 linear = [4, 13, 22, 15]
 ~~~
 
-Chọn N=4 là **đúng**; không có hệ số bậc ≥4 nên không có wrap.
+Choosing `N=4` is **exact** here; there is no degree `≥4` term to wrap around.
 
-Điều này chỉ ra lỗi không nằm ở bản thân N=4, mà ở việc **N=4 có đủ cho R của đầu vào cụ thể hay không**.
+This shows the bug is never "`N=4` itself", but whether **`N=4` is large enough for the specific input's R**.
 
-## 9. Ví dụ nhiều hệ số cuộn về cùng vị trí
+## 9. Example Where Multiple Coefficients Wrap to the Same Slots
 
-Cho:
+Given:
 
 ~~~text
 a = [1, 1, 1, 1]
@@ -350,7 +350,7 @@ Linear convolution:
 R = 7
 ~~~
 
-Nếu dùng N=4 (chỉ đủ chứa mỗi đầu vào), các hệ số cao cuộn lại:
+Using `N=4` (only enough for each individual input), multiple higher terms wrap:
 
 ~~~text
 d[0] = c[0] + c[4] = 1+3 = 4
@@ -362,152 +362,152 @@ Cyclic N=4:
 [4, 4, 4, 4]
 ~~~
 
-Với N=8, biến đổi ngược trả:
+With `N=8`, the inverse transform returns:
 
 ~~~text
 [1, 2, 3, 4, 3, 2, 1, 0]
 ~~~
 
-và sau cắt R=7 được đúng kết quả tuyến tính.
+and slicing to `R=7` yields the exact linear result.
 
-Ví dụ này cho thấy wrap có thể xảy ra ở **nhiều hệ số**, không chỉ c[4] như bài đầu.
+This example shows wrap-around can hit **multiple coefficients**, not just `c[4]` as in the opening example.
 
-## 10. Tích chập vòng có thể là điều bài toán muốn
+## 10. When Circular Convolution Is Actually What the Problem Wants
 
-Không phải lúc nào circular convolution cũng sai. Nó đúng khi đề thực sự muốn các chỉ số quay vòng.
+Circular convolution is not inherently wrong. It is the right operation whenever indices are genuinely meant to wrap around.
 
-Ví dụ:
+Examples:
 
-- Tương quan/tích chập của tín hiệu có chu kỳ N.
-- Một bài đếm cặp theo tổng chỉ số **modulo N**.
-- Phép nhân trong vành đa thức **F[x]/(x^N−1)**.
-- Một số thuật toán xử lý tín hiệu tuần hoàn.
+- Correlation/convolution of periodic signals with period N.
+- Counting pairs by index sum **modulo N**.
+- Multiplication in the quotient polynomial ring **F[x]/(x^N−1)**.
+- Certain periodic signal-processing tasks.
 
-Nếu đề muốn circular convolution độ dài N, kết quả [22,13,28,27] trong ví dụ N=4 **là đúng cho phép toán đó**.
+If the problem wants length-N circular convolution, `[22,13,28,27]` in the `N=4` example **is the exact answer**.
 
-**Sai lầm chỉ xuất hiện khi bài muốn linear convolution nhưng triển khai trả circular convolution.**
+**A bug occurs only when linear convolution is required yet the implementation returns circular convolution.**
 
-### Hai môđun đa thức khác nhau
+### Two Distinct Polynomial Moduli
 
-- **Modulo x^N:** loại bỏ các hệ số bậc ≥N, **không cộng chúng vào hệ số thấp**.
-- **Modulo x^N−1:** thay x^N bằng 1, nên **cộng hệ số bậc cao vào các vị trí thấp**.
+- **Modulo `x^N`:** discards terms of degree `≥N` **without adding them to lower terms**.
+- **Modulo `x^N−1`:** identifies `x^N` with 1, **adding high-degree coefficients onto lower positions**.
 
-Tích chập vòng của DFT/NTT độ dài N tương ứng với **modulo x^N−1**, không phải chỉ cắt mảng output tại N.
+Circular convolution from length-N DFT/NTT corresponds to **modulo `x^N−1`**, not truncating the output at length N.
 
-Đây là khác biệt rất dễ nhầm khi đề yêu cầu "chỉ lấy K hệ số đầu".
+This distinction is frequently confused when a problem asks for "only the first K coefficients".
 
-## 11. DFT và định lý tích chập
+## 11. DFT and the Convolution Theorem
 
-Với một trường hoặc miền số có nghiệm đơn vị bậc N thích hợp, ký hiệu ω là một nghiệm bậc N nguyên thủy của 1.
+Over a field or ring with a suitable primitive N-th root of unity `ω`:
 
-DFT độ dài N của vector a:
+Length-N DFT of vector `a`:
 
 **Â[k] = Σ_{j=0}^{N−1} a[j]·ω^(j·k)**.
 
-Công thức biến đổi ngược:
+Inverse transform:
 
 **a[j] = N⁻¹·Σ_{k=0}^{N−1} Â[k]·ω^(−j·k)**,
 
-nếu N có nghịch đảo trong miền tính.
+assuming N is invertible in the domain.
 
-Nếu Ĉ[k]=Â[k]·B̂[k], thì sau biến đổi ngược, ta nhận:
+If `Ĉ[k]=Â[k]·B̂[k]`, then after the inverse transform we obtain:
 
 **d[r] = Σ_{i+j≡r (mod N)} a[i]·b[j]**.
 
-Đó là **tích chập vòng**, không phải mặc định là tích chập tuyến tính.
+That is **circular convolution**, not automatically linear convolution.
 
-### Vì sao pointwise multiplication đúng?
+### Why Pointwise Multiplication Works
 
-Mỗi hạng a[i]b[j] trong tích Â[k]B̂[k] mang thừa số ω^((i+j)k). Sau inverse transform, tính trực giao của nghiệm đơn vị loại các hạng có tổng chỉ số không đồng dư với r modulo N.
+Each `a[i]b[j]` term in `Â[k]B̂[k]` carries the factor `ω^((i+j)k)`. During the inverse transform, orthogonality of roots of unity cancels all terms whose index sum is not congruent to r modulo N.
 
-Đây là lý do có dấu **mod N** trong định lý: phép biến đổi độ dài N làm việc với các tần số/cấp số theo chu kỳ N.
+This explains the **mod N** in the theorem: a length-N transform operates on periodic frequencies/exponents of period N.
 
-### Điều kiện cần của inverse
+### Necessary Inverse Condition
 
-Trong FFT phức, có thể chia kết quả biến đổi ngược cho N.
+In complex FFT, divide the inverse output by N.
 
-Trong NTT trên trường hữu hạn F_p, ta phải nhân với **nghịch đảo modular N⁻¹ mod p**. Với N là lũy thừa của hai và p nguyên tố lẻ phù hợp, N≠0 mod p nên nghịch đảo tồn tại.
+In NTT over finite field `F_p`, multiply by the **modular inverse `N⁻¹ mod p`**. For power-of-2 N and a suitable odd prime p, `N≢0 (mod p)`, so the inverse exists.
 
-Quên chia cho N (hoặc nhân N⁻¹) làm mọi hệ số bị nhân thêm N theo miền số.
+Forgetting to divide by N (or multiply by `N⁻¹`) scales all coefficients by N.
 
-## 12. NTT: lựa chọn môđun và giới hạn độ dài
+## 12. NTT: Choosing a Modulus and Length Limits
 
-**NTT** sử dụng cùng ý tưởng DFT nhưng thực hiện các phép toán trong một **trường hữu hạn modulo số nguyên tố p**. Ưu điểm: mọi phép cộng/nhân/biến đổi đều là số học môđun chính xác, không có sai số floating-point.
+**NTT** applies the same DFT idea inside a **finite field modulo a prime p**. Advantage: all additions, multiplications, and transforms are exact modular arithmetic with zero floating-point error.
 
-Một lựa chọn phổ biến:
+A popular choice:
 
 **p = 998244353 = 119·2^23 + 1**, **primitive root g=3**.
 
-Do đó p−1 chia hết cho **2^23**, và triển khai radix-2 với các root phù hợp hỗ trợ độ dài:
+Thus `p−1` is divisible by **2^23**, and radix-2 NTT with derived roots supports lengths:
 
 **N=1,2,4,...,2^23**.
 
-Với mỗi độ dài N chia p−1, lấy:
+For any length N dividing `p−1`, set:
 
 **ω = g^((p−1)/N) mod p**.
 
-Nếu ω có bậc đúng N, nó là nghiệm đơn vị cần thiết.
+Whenever `ω` has exact order N, it provides the required root of unity.
 
-### Hạn chế quan trọng
+### Crucial Limitation
 
-Với p=998244353 và radix-2, **không được chọn N>2^23**, dù máy vẫn cấp phát mảng lớn được. Khi N không chia p−1, công thức root không tạo đúng nghiệm bậc N; NTT sẽ sai.
+With `p=998244353` and radix-2, **never choose `N>2^23`**, even if the machine has enough RAM for a larger array. When N fails to divide `p−1`, the root formula does not yield an N-th root of order N, breaking NTT.
 
-Vì vậy để nhân hai đa thức lớn mà:
+Hence to multiply huge polynomials with:
 
 **R=n+m−1>2^23**,
 
-bài phải dùng một phương pháp khác: một NTT prime hỗ trợ độ dài lớn hơn, thuật toán phân khối, nhiều lần biến đổi với overlap phù hợp, hoặc nhân đa thức theo cấu trúc khác.
+you must use another approach: an NTT prime supporting larger powers of 2, block decomposition with proper overlap handling, or another multiplication structure.
 
-**Không được cố tăng N=2^24 với cùng root/mod này rồi hy vọng kết quả đúng.**
+**Never push to `N=2^24` with the same root and modulus hoping it works.**
 
-### Vì sao không tùy ý dùng 1_000_000_007?
+### Why Can't You Arbitrarily Use `1_000_000_007`?
 
-Số 1_000_000_007 là một prime phổ biến, nhưng:
+`1_000_000_007` is a very common prime, yet:
 
 **1_000_000_007−1 = 1_000_000_006**,
 
-chỉ chia hết cho 2 một lần. Nó **không hỗ trợ trực tiếp NTT radix-2 với N=4,8,16,...** bằng nghiệm đơn vị bậc tương ứng.
+is divisible by 2 only once. It **cannot directly support radix-2 NTT for `N=4,8,16,...`** with corresponding roots of unity.
 
-Nếu đề muốn output modulo 1_000_000_007, có thể cần dùng nhiều NTT prime rồi CRT, hoặc chọn phương pháp khác có chứng minh.
+If output is required modulo `1_000_000_007`, you must typically use multiple NTT-friendly primes plus CRT, or another proven algorithm.
 
-## 13. Kỹ thuật NTT radix-2 và bit reversal
+## 13. Radix-2 NTT and Bit-Reversal
 
-Triển khai NTT lặp thường làm hai phần:
+Iterative NTT generally has two phases:
 
-1. **Bit-reversal permutation**: đưa các vị trí về thứ tự chỉ số có bit bị đảo.
-2. Các tầng **butterfly** với độ dài len=2,4,8,...,N.
+1. **Bit-reversal permutation**: reorder indices by reversing their binary bits.
+2. **Butterfly** stages for lengths `len=2,4,8,...,N`.
 
-Ở mỗi butterfly:
+At each butterfly:
 
 **u=a[left]**.
 
 **v=ω^j·a[right] mod p**.
 
-Cập nhật:
+Update:
 
 **a[left]=(u+v) mod p**.
 
 **a[right]=(u−v) mod p**.
 
-Với inverse NTT, dùng **ω⁻¹** ở mỗi tầng, sau đó nhân mọi phần tử với **N⁻¹ mod p**.
+For inverse NTT, use **ω⁻¹** at each stage, then multiply every entry by **N⁻¹ mod p**.
 
-### Vì sao bit reversal?
+### Why Bit-Reversal?
 
-Trong radix-2 iterative, các nhóm con được hợp nhất ở từng mức len. Hoán vị bit-reversal sắp input để mỗi butterfly xử lý đúng cặp phần tử cần thiết mà không cần đệ quy hay cấp phát mảng con cho mọi tầng.
+In iterative radix-2 DIT, sub-blocks merge at each `len` stage. Bit-reversal permutes the input upfront so every butterfly pairs contiguous-stride elements in place without recursion or temporary sub-arrays per level.
 
-### Không nhầm NTT với cộng trực tiếp
+### Do Not Confuse NTT with Changing Convolution Semantics
 
-NTT không thay đổi định nghĩa tích chập. Nó chỉ là cách thực hiện nhanh phép biến đổi trong một miền số. **N vẫn quyết định linear hay circular**.
+NTT does not alter convolution's definition. It is merely a fast transform over a modular domain. **N still determines linear vs. circular.**
 
-Một NTT hoàn hảo về số học, dùng đúng root và inverse, vẫn cho **đáp án tuyến tính sai** nếu chọn N<R.
+An arithmetically flawless NTT with exact roots and inverses will still give the **wrong linear answer** if `N<R`.
 
-## 14. Độ chính xác: tích chập modulo p không phải tích nguyên bất kỳ
+## 14. Precision: Modulo-p Convolution Is Not Arbitrary Integer Product
 
-Mã Java dùng NTT modulo p=998244353, nên hệ số output là:
+The Java code uses NTT modulo `p=998244353`, so output coefficients are:
 
-**c[k] mod p**, chuẩn hóa vào **[0,p−1]**.
+**c[k] mod p**, normalized into **[0,p−1]**.
 
-Nếu c[k] âm, giá trị trả về là phần dư không âm của hệ số âm đó. Ví dụ:
+If true `c[k]` is negative, the returned value is its non-negative residue. Example:
 
 ~~~text
 a = [ 2, -1,  3]
@@ -520,52 +520,52 @@ Returned modulo 998244353:
 [998244345, 14, 998244336, 15]
 ~~~
 
-**998244345 đại diện cho -8 mod p**, không phải hệ số nguyên dương 998244345 trong bài muốn số học nguyên chính xác.
+**998244345 represents -8 mod p**, not a true positive coefficient 998244345 in exact integer arithmetic.
 
-### Khi nào có thể khôi phục dấu?
+### When Can Signs Be Recovered?
 
-Nếu đã chứng minh mọi hệ số nguyên thật c[k] nằm trong khoảng mở:
+If every true integer coefficient `c[k]` is proven to lie in the open interval:
 
 **−p/2 < c[k] < p/2**,
 
-ta có thể chuyển phần dư r về:
+each residue `r` maps back to:
 
-- r nếu r≤(p−1)/2.
-- r−p nếu r>(p−1)/2.
+- `r` if `r≤(p−1)/2`.
+- `r−p` if `r>(p−1)/2`.
 
-Khi không có cận này, chỉ một modulo không đủ phân biệt c và c+p.
+Without this bound, a single modulus cannot distinguish `c` from `c+p`.
 
-### Cận hệ số đơn giản
+### Simple Coefficient Bound
 
-Nếu mọi |a[i]|≤M_A và |b[j]|≤M_B, một hệ số c[k] có tối đa min(n,m) hạng:
+If all `|a[i]|≤M_A` and `|b[j]|≤M_B`, any `c[k]` sums at most `min(n,m)` products:
 
 **|c[k]| ≤ min(n,m)·M_A·M_B**.
 
-Nếu cận này đủ nhỏ hơn p/2, có thể khôi phục signed coefficients từ NTT đơn prime. Nếu không, dùng **nhiều prime + CRT** với tích các môđun đủ lớn, hoặc BigInteger/thuật toán chính xác khác.
+When this bound is strictly below `p/2`, signed coefficients can be recovered from single-prime NTT. Otherwise, use **multiple primes + CRT** with a sufficiently large modulus product, or `BigInteger`/exact arithmetic.
 
-### Tránh overflow trước modulo
+### Avoiding Overflow Before Modulo
 
-Mã đặt mỗi giá trị trong [0,p−1] và tính tích dưới dạng **long**.
+The code keeps values in `[0,p−1]` and computes products in **`long`**.
 
-Với p≈10^9:
+For `p≈10^9`:
 
 **(p−1)² < 10^18 < Long.MAX_VALUE≈9.22×10^18**,
 
-nên phép nhân hai phần dư trong long **an toàn**. Không được viết int*int rồi mới ép sang long: overflow xảy ra trước khi modulo.
+so multiplying two residues in `long` is **safe**. Never multiply `int * int` and cast to `long` afterward: overflow happens before `%`.
 
-## 15. Java 17+: NTT và phép nhân tuyến tính an toàn theo độ dài
+## 15. Java 17+: Length-Safe NTT and Linear Multiplication
 
-Chương trình dưới đây triển khai:
+The program below implements:
 
-- **MOD=998244353**, primitive root 3, radix-2 N≤2^23.
-- **paddedSize(n,m)**: lấy R=n+m−1 bằng long, kiểm tra giới hạn, chọn N=power-of-two nhỏ nhất ≥R.
-- **ntt(array,inverse)**: bit reversal + butterfly + nhân nghịch đảo N.
-- **linear(a,b)**: zero-pad cả hai dãy tới N, NTT thuận, nhân từng phần tử, NTT ngược, **trả đúng R hệ số đầu**.
-- **circular(a,b,N)**: chỉ để minh họa phép tích chập vòng thực sự, và yêu cầu độ dài input không vượt N.
-- **naiveLinear(a,b)**: oracle O(nm) dùng số học modulo trực tiếp.
-- Các ví dụ cố ý dùng N sai để thấy wrap, trường hợp N vừa đủ, số âm, dãy rỗng và một phần tử.
+- **MOD=998244353**, primitive root 3, radix-2 `N≤2^23`.
+- **`paddedSize(n,m)`**: computes `R=n+m−1` in `long`, checks limits, picks smallest power of 2 `N≥R`.
+- **`ntt(array,inverse)`**: bit-reversal + butterflies + inverse N scaling.
+- **`linear(a,b)`**: zero-pads both sequences to N, runs forward NTT, multiplies pointwise, runs inverse NTT, and **returns the first R coefficients**.
+- **`circular(a,b,N)`**: purely to demonstrate true circular convolution; requires input length `≤N`.
+- **`naiveLinear(a,b)`**: independent O(nm) modular oracle.
+- Intentional wrong-N demos showing wrap-around, exact-fit N, negative coefficients, empty arrays, and single-element arrays.
 
-**Lưu tệp:** ConvolutionPaddingNttDemo.java
+**Save as:** `ConvolutionPaddingNttDemo.java`
 
 ~~~java
 import java.util.Arrays;
@@ -824,14 +824,14 @@ public class ConvolutionPaddingNttDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac -encoding UTF-8 ConvolutionPaddingNttDemo.java
 java ConvolutionPaddingNttDemo
 ~~~
 
-**Đầu ra dự kiến chính xác:**
+**Exact expected stdout:**
 
 ~~~text
 A required=5, N=8
@@ -849,27 +849,27 @@ Normalized input: [998244352, 2]
 NTT max supported N: 8388608
 ~~~
 
-### Vì sao demo có hàm circular?
+### Why Does the Demo Include `circular`?
 
-Hàm circular cho thấy cùng phép biến đổi NTT có thể tính **đúng tích chập vòng** khi người gọi muốn điều đó. Lỗi không phải circular, mà là **lẫn yêu cầu tuyến tính và vòng**.
+`circular` shows that the same NTT machinery computes **valid circular convolution** when the caller explicitly wants it. The bug is never circular convolution itself, but **confusing linear and circular requirements**.
 
-Hàm linear không nhận N từ người dùng; nó **tự tính đủ N** từ hai độ dài và bảo đảm cắt đúng R hệ số. Đây là cách thiết kế API giúp tránh lỗi.
+`linear` does not accept N from the user; it **computes sufficient N automatically** from both lengths and slices exactly R coefficients. This API design prevents length bugs.
 
-### Vì sao normalizedPadded phải sao chép?
+### Why Must `normalizedPadded` Copy?
 
-Chúng ta không muốn biến đổi trực tiếp mảng hệ số gốc: NTT in-place sẽ sửa các giá trị thành miền tần số. Tạo hai mảng mới độ dài N vừa đệm số 0 vừa **bảo toàn input**, giúp nhiều lần gọi cùng dữ liệu không tạo kết quả ngẫu nhiên.
+We do not want to mutate the caller's original arrays: in-place NTT overwrites coefficients with frequency-domain values. Allocating two new length-N arrays both zero-pads and **preserves the inputs**, ensuring repeated calls on the same arrays behave deterministically.
 
-### Vì sao kiểm tra N≤2^23?
+### Why Check `N≤2^23`?
 
-Bởi đây là giới hạn nghiệm đơn vị của NTT prime đã chọn. Lỗi độ dài không được khắc phục bằng cấp phát thêm RAM; nó đòi một thuật toán biến đổi hoặc prime khác.
+Because that is the root-of-unity limit of the chosen NTT prime. Exceeding this bound cannot be fixed by allocating more RAM; it requires a different transform algorithm or modulus.
 
-### Vì sao kết quả có hệ số lớn gần MOD?
+### Why Do Outputs Contain Huge Values Near `MOD`?
 
-Do code trả phần dư không âm. Chẳng hạn −8 mod998244353 là 998244345, **không phải lỗi wrap chỉ số**. Khi xử lý số âm, cần phân biệt **quy tắc modulo hệ số** với **modulo chỉ số**.
+Because the code returns non-negative residues. For example, `−8 mod 998244353` is `998244345`, **not an index wrap-around bug**. When handling negatives, distinguish **coefficient modular reduction** from **index wrap-around**.
 
-## 16. Trình tự triển khai không thể đảo lộn
+## 16. Mandatory Implementation Order
 
-Một pipeline tuyến tính nên làm theo thứ tự:
+A linear convolution pipeline should follow this exact sequence:
 
 ~~~text
 Inputs a[0..n-1], b[0..m-1]
@@ -905,31 +905,31 @@ Keep first R coefficients
 Return linear convolution
 ~~~
 
-### Những bước bắt buộc
+### Required Rules
 
-1. **Tính R trước khi chọn N**, không chỉ lấy max(n,m).
-2. **Đệm cả hai dãy tới cùng N**, không thể nhân điểm hai phổ khác độ dài.
-3. **Không được đổi thứ tự coefficient index** khi đệm.
-4. **Sau inverse** mới cắt output, không cắt phổ giữa chừng.
-5. Với NTT, **N phải được hỗ trợ bởi p và primitive root**.
-6. Với FFT phức, cẩn thận scale inverse và làm tròn khi phục hồi số nguyên.
+1. **Compute R before choosing N**, never just `max(n,m)`.
+2. **Pad both sequences to the same N**; you cannot multiply spectra of different lengths.
+3. **Never alter coefficient index ordering** during padding.
+4. **Slice the output only after the inverse transform**, never truncate spectra mid-way.
+5. For NTT, **N must be supported by p and its primitive root**.
+6. For complex FFT, be careful with inverse scaling and rounding when recovering integers.
 
-### Kiểm tra ngay trong API
+### Early API Validation
 
-Các ràng buộc nên được kiểm tra sớm:
+Validate constraints upfront:
 
-- Null input: báo lỗi rõ ràng.
-- Mảng rỗng: theo hợp đồng, trả [].
-- NTT N phải là lũy thừa hai hợp lệ và ≤max.
-- Dãy đầu vào dài hơn N: không được tự truncate.
-- Required length quá lớn: ném exception **trước khi cấp phát**.
-- Các coefficient âm: chuẩn hóa modulo trước NTT.
+- Null inputs: throw a clear exception.
+- Empty arrays: per contract, return `[]`.
+- NTT length N must be a valid power of 2 and `≤max`.
+- Input longer than N: never silently truncate.
+- Required length too large: throw **before allocating**.
+- Negative coefficients: normalize modulo p before NTT.
 
-Việc kiểm tra giúp biến lỗi trả đáp án sai âm thầm thành lỗi tham số dễ chẩn đoán.
+Early validation turns silent wrong answers into clear diagnostic exceptions.
 
-## 17. FFT phức và sai số floating-point
+## 17. Complex FFT and Floating-Point Error
 
-Khi dùng FFT trên complex numbers dạng double, kết quả sau inverse có thể như:
+When using FFT over `double`-based complex numbers, inverse outputs look like:
 
 ~~~text
 Expected integer: 28
@@ -939,68 +939,68 @@ Expected integer: 0
 Computed double: -0.0000000002
 ~~~
 
-Trong tình huống kết quả thực là các số nguyên và sai số đủ nhỏ, ta thường **làm tròn về số nguyên gần nhất**.
+When true answers are known to be small integers and error is small enough, we commonly **round to the nearest integer**.
 
-Tuy nhiên:
+However:
 
-- Không thể khẳng định mọi bài có hệ số lớn đều an toàn với double FFT.
-- Phải xét cận sai số, quy mô hệ số, N và số phép toán.
-- Không thể dùng làm tròn để sửa một hệ số đã bị **wrap** do N quá ngắn.
-- Một coefficient thật sự quá lớn có thể không được biểu diễn chính xác trong double trước khi FFT chạy.
+- You cannot assume every large-coefficient problem is safe in `double` FFT.
+- You must analyze error bounds, coefficient scale, N, and operation counts.
+- Rounding cannot fix a coefficient corrupted by **wrap-around** from too-short N.
+- Huge coefficients may already lose precision when converted to `double` before FFT runs.
 
-### Phân biệt ba kiểu sai
+### Distinguishing Three Failure Modes
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Likely cause | How to diagnose |
 | --- | --- | --- |
-| Hệ số cao cộng vào thấp | N<R, circular aliasing | So với folding c[k+tN] |
-| Sai vài đơn vị gần hệ số đúng | Floating-point roundoff | Kiểm tra cận error, tăng precision hoặc dùng NTT |
-| Hệ số âm thành số gần MOD | Biểu diễn phần dư modulo p | Giải mã signed nếu có cận chắc chắn |
+| High terms added into low terms | `N<R`, circular aliasing | Check against `c[k+tN]` folding |
+| Small off-by-one/few-ULP errors near true value | Floating-point roundoff | Check error bounds, raise precision, or use NTT |
+| Negative coefficients turn into values near `MOD` | Modulo-p residue representation | Decode signed only if bounded |
 
-Một code chạy NTT vẫn có thể sai vì độ dài; một code chạy FFT vẫn có thể đúng độ dài nhưng sai vì rounding. **Hai vấn đề độc lập**.
+NTT code can still fail due to wrong N; FFT code can have the right N yet fail due to rounding. **The two issues are independent.**
 
-## 18. Trường hợp input dài và cách chia khối
+## 18. Long Inputs and Block Splitting
 
-Với prime 998244353, NTT radix-2 hỗ trợ tối đa N=2^23. Nếu:
+With prime `998244353`, radix-2 NTT caps at `N=2^23`. If:
 
 **n+m−1 > 2^23**,
 
-không thể tăng N trực tiếp mà vẫn dùng cùng cấu hình.
+you cannot simply increase N under the same configuration.
 
-Một hướng giải là **chia dãy thành các khối**, nhân các khối nhỏ sao cho mỗi tích khối có R_block không vượt độ dài NTT hỗ trợ, rồi **cộng các kết quả vào đúng offset** của tích chập cuối.
+One solution is **block decomposition**: split long sequences into smaller blocks so each block product has `R_block` within the NTT limit, then **accumulate results at their proper offsets** into the final convolution.
 
-### Overlap-add
+### Overlap-Add
 
-Nếu có tín hiệu dài a và kernel b ngắn, chọn block length K sao cho:
+Given a long signal `a` and short kernel `b`, pick block length K such that:
 
 **N≥K+m−1**.
 
-Với mỗi block a[t..t+K), ta tính tích chập của block và b, rồi cộng kết quả bắt đầu ở **vị trí t** trong output chung.
+For each block `a[t..t+K)`, compute its convolution with `b`, and add the result starting at **offset t** in the output array.
 
-Các đoạn output của những block kề nhau có phần **chồng lấp**. Phải cộng đúng vùng overlap; không được lấy riêng từng block rồi nối thẳng.
+Adjacent block outputs **overlap**. Overlapping regions must be summed properly; never concatenate block outputs directly.
 
-### Overlap-save
+### Overlap-Save
 
-Một lựa chọn khác là overlap-save: đưa các block có overlap vào circular convolution độ dài N, sau đó **loại bỏ những mẫu đầu bị nhiễm alias** theo đúng độ dài kernel. Cách này cần chỉ số và quy tắc giữ/bỏ được thiết kế cẩn thận.
+Another option is overlap-save: feed overlapping blocks into length-N circular convolution, then **discard the aliased prefix samples** corresponding to the kernel length. This requires careful indexing and keep/drop offsets.
 
-**Không dùng một phép circular convolution N nhỏ rồi cắt R để thay cho tích chập lớn.** Phải xử lý rõ các phần đã cuộn và các offset của từng block.
+**Never replace a large convolution with a single small-N circular convolution truncated to R.** Block overlaps and offsets must be handled explicitly.
 
-### Đa thức nhiều chiều
+### Multidimensional Polynomials
 
-Với tích chập 2D của hai ma trận kích thước (h₁,w₁) và (h₂,w₂), kích thước tuyến tính mong muốn là:
+For 2D convolution of matrices of sizes `(h₁,w₁)` and `(h₂,w₂)`, the linear dimensions are:
 
 **H=h₁+h₂−1**, **W=w₁+w₂−1**.
 
-Nếu dùng FFT/NTT 2D, phải chọn độ dài biến đổi đủ lớn **theo từng chiều**: N_H≥H và N_W≥W. Đệm thiếu ở một chiều sẽ gây wrap theo chiều ấy.
+With 2D FFT/NTT, transform sizes must be large enough **along each dimension**: `N_H≥H` and `N_W≥W`. Under-padding either axis causes wrap-around along that axis.
 
-## 19. Vì sao kiểm thử chỉ bằng tổng hệ số là chưa đủ?
+## 19. Why Testing Only the Sum of Coefficients Is Insufficient
 
-Một tính chất đúng của tích chập tuyến tính:
+A valid identity for linear convolution is:
 
 **Σ c[k] = (Σ a[i])·(Σ b[j])**.
 
-Nhưng tích chập vòng cũng có **tổng hệ số bằng cùng tích**: các hệ số bị cuộn về vị trí khác chứ không mất đi.
+However, circular convolution **has the exact same coefficient sum**: coefficients wrap to different indices rather than disappearing.
 
-Ví dụ:
+Example:
 
 ~~~text
 Linear A:
@@ -1012,13 +1012,13 @@ Cyclic A with N=4:
 Sum = 90
 ~~~
 
-Vậy test chỉ so tổng **không phát hiện lỗi wrap**.
+Thus checking only the total sum **never catches wrap-around bugs**.
 
-Để kiểm tra pipeline tuyến tính, phải so **từng hệ số** với oracle hoặc dùng một tính chất đủ mạnh về độ dài và từng vị trí.
+To test a linear pipeline, compare **every single coefficient** against an oracle or verify strong properties across lengths and positions.
 
-### Oracle tốt: nhân trực tiếp O(nm)
+### Good Oracle: Direct O(nm) Multiplication
 
-Với mảng nhỏ, tự tính:
+For small arrays, compute directly:
 
 ~~~text
 NAIVE_LINEAR(a, b):
@@ -1034,220 +1034,220 @@ NAIVE_LINEAR(a, b):
     return result
 ~~~
 
-Nếu đang làm modulo p, chuẩn hóa mỗi coefficient và mỗi phép cộng/nhân theo modulo.
+When working modulo p, normalize inputs and every addition/multiplication modulo p.
 
-Oracle này **không dùng FFT/NTT**, nên độc lập về cấu trúc thuật toán, rất phù hợp để phát hiện nhầm N, root, inverse, indices và normalization.
+This oracle uses **no FFT/NTT**, making it structurally independent and effective at catching wrong N, roots, inverses, indices, and normalization.
 
-## 20. Kiểm thử property-based và tình huống biên
+## 20. Property-Based Testing and Edge Cases
 
-Tạo nhiều cặp mảng ngẫu nhiên có độ dài nhỏ, rồi:
+Generate many small random array pairs and:
 
-1. Tính **naive linear** bằng hai vòng lặp.
-2. Tính **NTT linear** với N tự chọn.
-3. So **toàn bộ R phần tử**.
-4. Kiểm tra R=n+m−1 khi n,m không rỗng.
-5. Kiểm tra N là lũy thừa hai nhỏ nhất không nhỏ hơn R.
-6. Kiểm tra input **không bị sửa**.
-7. Với N≥max(n,m) nhưng N<R, tính circular NTT và so với **naive folding** theo modulo N.
-8. Với N≥R, kiểm tra circular NTT N phần tử bắt đầu bằng R hệ số tuyến tính và kết thúc bằng N−R số 0.
-9. Thử hệ số **âm**, 0, gần MOD, lớn hơn MOD và cả Integer.MIN_VALUE.
-10. Kiểm tra N=1, N=2, các ranh giới R=power of two và R=power of two+1.
+1. Compute **naive linear** using nested loops.
+2. Compute **NTT linear** with automatic N selection.
+3. Compare **all R coefficients**.
+4. Verify `R=n+m−1` for non-empty inputs.
+5. Verify N is the smallest power of 2 `≥R`.
+6. Verify inputs **are not mutated**.
+7. For `max(n,m)≤N<R`, compute circular NTT and compare against **naive folding** modulo N.
+8. For `N≥R`, verify length-N circular NTT starts with the R linear coefficients followed by `N−R` zeros.
+9. Test **negative**, 0, near-`MOD`, `>MOD`, and `Integer.MIN_VALUE` coefficients.
+10. Test `N=1`, `N=2`, and boundaries `R=power of two` vs. `R=power of two + 1`.
 
-### Test phát hiện lỗi độ dài
+### Tests That Catch Length Bugs
 
-| a | b | R | N đúng | Kết quả tuyến tính |
+| a | b | R | Correct N | Linear result |
 | --- | --- | ---: | ---: | --- |
 | [1,2,3] | [4,5,6] | 5 | 8 | [4,13,28,27,18] |
 | [1,2,3] | [4,5] | 4 | 4 | [4,13,22,15] |
 | [1,1,1,1] | [1,1,1,1] | 7 | 8 | [1,2,3,4,3,2,1] |
 | [5] | [7] | 1 | 1 | [35] |
-| [] | [1,2] | 0 | 0 theo API | [] |
-| [2,-1,3] | [-4,5] | 4 | 4 | [-8,14,-17,15] trong Z |
+| [] | [1,2] | 0 | 0 per API | [] |
+| [2,-1,3] | [-4,5] | 4 | 4 | [-8,14,-17,15] in Z |
 | [998244354] | [-1,2] | 2 | 2 | [-1,2] modulo p |
 
-### Kiểm tra input không bị sửa
+### Checking Input Immutability
 
-NTT thông thường là **in-place**. Nếu bạn đưa mảng a gốc trực tiếp vào ntt(a,false), sau phép biến đổi nó **không còn là mảng hệ số**.
+Standard NTT runs **in place**. Passing original array `a` directly into `ntt(a,false)` overwrites its coefficients with transform-domain values.
 
-Một API tích chập được thiết kế tốt nên sao chép dữ liệu vào mảng padding, hoặc ghi rõ hàm **mutates input**.
+A well-designed convolution API copies data into padded buffers, or explicitly documents **mutates input**.
 
-Trong code bài này, linear và circular đều tạo mảng sao chép; a,b đầu vào được giữ nguyên.
+In this lesson's code, both `linear` and `circular` allocate copies; inputs `a` and `b` stay intact.
 
-### Kiểm tra giới hạn kích thước
+### Testing Size Bounds
 
-Không nên cố cấp phát mảng cực lớn chỉ để thử lỗi N>MAX. Có thể kiểm tra **paddedSize** bằng độ dài số nguyên, trước cấp phát:
+Do not allocate huge arrays just to test `N>MAX`. Test **`paddedSize`** using integer lengths before allocation:
 
-- R=2^23 → N=2^23 được chấp nhận.
-- R=2^23+1 → bị từ chối.
-- n=0 hoặc m=0 → output rỗng, không cần NTT.
+- `R=2^23` → `N=2^23` accepted.
+- `R=2^23+1` → rejected.
+- `n=0` or `m=0` → empty output, no NTT invoked.
 
-## 21. Những lỗi thường gặp
+## 21. Common Pitfalls
 
-1. **Chọn N≥max(n,m)** thay vì **N≥n+m−1**.
-2. **Chọn N=n+m−2**, thiếu đúng một hệ số cuối.
-3. **Coi circular convolution là linear convolution**, không thấy wrap.
-4. **Lấy n+m thay vì n+m−1 làm output length**; có thể thừa một hệ số 0.
-5. **Luôn nhân đôi N ngay cả khi R đã là power-of-two**, tốn RAM/time không cần.
-6. **Không kiểm tra N thuộc tập độ dài hỗ trợ của FFT/NTT**, root sai.
-7. **Dùng mod998244353 với N>2^23**, không có radix-2 root cần thiết.
-8. **Dùng mod1e9+7 cho radix-2 NTT dài mà không xét p−1**, không có root thích hợp.
-9. **Đệm 0 chỉ một input** nhưng biến đổi hai vector không cùng N.
-10. **Đệm 0 ở đầu** và quên bù chỉ số output bị dịch.
-11. **Chèn 0 giữa các coefficient**, đổi bậc đa thức.
-12. **Đệm bằng cách lặp dãy**, biến tích chập tuyến tính thành dữ liệu khác.
-13. **Cắt input vì dài hơn N**, đánh mất hệ số.
-14. **Cắt phổ trước inverse transform**, phá thông tin biến đổi.
-15. **Quên scale 1/N trong inverse FFT hoặc nhân nghịch đảo N ở NTT**.
-16. **Quên dùng root inverse khi inverse NTT**, không khôi phục input.
-17. **Không chuẩn hóa hệ số âm modulo p**, đưa số âm trực tiếp vào butterfly.
-18. **Nhân int*int rồi mới ép long**, overflow trước khi mod.
-19. **Cho rằng modulo output luôn bằng hệ số nguyên thật**, dù hệ số có thể vượt p.
-20. **Giải mã signed residue không có cận |c|<p/2**, diễn giải sai.
-21. **Coi floating-point error có thể được sửa bằng zero padding**, không phân biệt nguồn lỗi.
-22. **Coi aliasing là lỗi floating-point** và chỉ gọi round/Math.round.
-23. **Dùng c[k] mod x^N như c[k] modulo x^N−1**, nhầm truncate với wrap.
-24. **Chỉ kiểm tra tổng hệ số**, không phát hiện folding.
-25. **Không thử a,b khác độ dài**, bỏ qua lỗi công thức R.
-26. **Không thử N=1 và n=m=1**, tạo lỗi vòng radix-2.
-27. **Không thử một mảng rỗng**, tính R=−1 hoặc cấp phát kích thước âm.
-28. **Cộng n+m−1 trong int trước khi kiểm tra**, overflow độ dài.
-29. **Không giữ nguyên input**, lần gọi NTT sau dùng dữ liệu đã biến đổi.
-30. **Dùng circular convolution ở mỗi block rồi nối thẳng**, không overlap-add.
-31. **Chỉ so 4 hệ số đầu khi đáp án cần 5**, bỏ sót chính hệ số đã gây wrap.
-32. **Dùng một bộ test toàn số 0**, khiến mọi lỗi độ dài không lộ.
-33. **Nhầm chỉ số i+j của tích chập với i−j của tương quan (correlation)**.
-34. **Không xác định đề cần linear, circular hay truncated convolution**, chọn sai phép toán từ đầu.
-35. **Quên rằng độ dài output tính theo số hệ số n,m không theo bậc viết trong ký hiệu**, dẫn tới off-by-one.
-36. **Nhầm size được cấp phát với size N được phép bởi primitive root**, cấp phát thành công vẫn sai toán học.
+1. **Choosing `N≥max(n,m)`** instead of **`N≥n+m−1`**.
+2. **Choosing `N=n+m−2`**, dropping the final coefficient.
+3. **Treating circular convolution as linear convolution**, missing wrap-around.
+4. **Using `n+m` instead of `n+m−1` as output length**, leaving an extra trailing zero.
+5. **Always doubling N even when R is already a power of 2**, wasting RAM and CPU.
+6. **Failing to check whether N is supported by FFT/NTT**, yielding invalid roots.
+7. **Using `mod 998244353` with `N>2^23`**, lacking the required radix-2 root.
+8. **Using `mod 1e9+7` for long radix-2 NTT without checking `p−1`**, lacking appropriate roots.
+9. **Zero-padding only one input** and operating on mismatched lengths.
+10. **Prepending zeros at the front** without adjusting shifted output indices.
+11. **Inserting zeros between coefficients**, altering degrees.
+12. **Padding by repeating the sequence**, changing the polynomial entirely.
+13. **Truncating an input longer than N**, discarding coefficients.
+14. **Truncating spectra before the inverse transform**, destroying transform data.
+15. **Forgetting `1/N` scaling in inverse FFT or modular `N⁻¹` in NTT**.
+16. **Forgetting to use the inverse root in inverse NTT**, failing to recover inputs.
+17. **Failing to normalize negative coefficients modulo p**, feeding negatives into butterflies.
+18. **Multiplying `int*int` before casting to `long`**, overflowing prior to `%`.
+19. **Assuming modular output always equals exact integer coefficients**, even when values exceed p.
+20. **Decoding signed residues without the `|c|<p/2` bound**, misinterpreting values.
+21. **Thinking floating-point error can be fixed by zero-padding**, confusing error sources.
+22. **Mistaking aliasing for floating-point error** and calling `round`/`Math.round`.
+23. **Conflating `mod x^N` with `mod x^N−1`**, confusing truncation with wrap-around.
+24. **Checking only coefficient sums**, missing folding bugs.
+25. **Never testing unequal input lengths**, hiding bugs in the R formula.
+26. **Never testing `N=1` and `n=m=1`**, risking radix-2 loop edge bugs.
+27. **Never testing empty arrays**, producing `R=−1` or negative-size allocations.
+28. **Adding `n+m−1` in `int` before checking limits**, causing length overflow.
+29. **Mutating input arrays**, corrupting subsequent calls on the same inputs.
+30. **Concatenating block circular convolutions directly**, forgetting overlap-add.
+31. **Comparing only the first 4 coefficients when 5 are needed**, missing the exact wrapping term.
+32. **Using all-zero test inputs**, hiding every length-selection bug.
+33. **Confusing `i+j` in convolution with `i−j` in correlation**.
+34. **Not clarifying whether linear, circular, or truncated convolution is required**, picking the wrong operation from the start.
+35. **Confusing coefficient count `n,m` with polynomial degree**, causing off-by-one errors.
+36. **Confusing allocatable array size with primitive-root-supported N**, succeeding in allocation while failing mathematically.
 
-## 22. Phân biệt convolution và correlation
+## 22. Distinguishing Convolution and Correlation
 
-**Convolution** trong bài này có:
+**Convolution** in this lesson has:
 
-**c[k] = Σ a[i]b[j]** với i+j=k.
+**c[k] = Σ a[i]b[j]** with `i+j=k`.
 
-**Cross-correlation** thường xét độ dịch với chỉ số dạng **i−j** hoặc tương đương bằng việc đảo một dãy, tùy quy ước. Không được tự dùng công thức convolution cho một bài correlation mà không đảo/chuyển chỉ số phù hợp.
+**Cross-correlation** shifts indices using **`i−j`** (equivalently reversing one sequence, depending on convention). Never apply convolution directly to a correlation problem without reversing/mapping indices properly.
 
-Ví dụ, nếu phải đếm số cách ghép một phần tử ở vị trí i của a với một phần tử ở vị trí j của b sao cho **i−j=t**, có thể đảo b rồi tính convolution, sau đó ánh xạ vị trí output về t.
+For example, to count ways of pairing `a[i]` with `b[j]` such that **`i−j=t`**, reverse `b`, compute linear convolution, and map output indices back to `t`.
 
-Dù đã biến đổi thành convolution đúng, **vẫn phải chọn độ dài N đủ cho toàn bộ tích chập tuyến tính**. Việc đảo mảng không loại bỏ điều kiện zero padding.
+Even after converting to convolution, **you still must pick N large enough for the full linear convolution**. Reversing an array does not remove the zero-padding requirement.
 
-### Tính không giao hoán của bài tương quan
+### Non-Commutativity in Correlation
 
-Convolution của dãy vô hướng có tính giao hoán **a*b=b*a** về các hệ số tuyến tính. Correlation theo độ dịch có thể đổi dấu độ dịch khi đổi thứ tự hai dãy; đừng trộn hai định nghĩa.
+Scalar-sequence convolution is commutative: **`a*b=b*a`**. Correlation under shifts flips the shift sign when swapping operand order; do not mix the two definitions.
 
-## 23. Khi nào chọn naive thay cho NTT?
+## 23. When to Prefer Naive Over NTT?
 
-Gọi R=n+m−1 và N là power-of-two nhỏ nhất ≥R.
+Let `R=n+m−1` and N be the smallest power of 2 `≥R`.
 
-- **Schoolbook:** O(nm) phép nhân/cộng, code ngắn, ít cấu trúc phụ.
-- **NTT radix-2:** O(N log N), cần mảng N, root đúng, modulo prime và inverse transform.
+- **Schoolbook:** O(nm) multiplications/additions, short code, minimal setup.
+- **Radix-2 NTT:** O(N log N), requires length-N arrays, valid roots, prime modulus, and inverse transform.
 
-Với những mảng rất ngắn, schoolbook thường đơn giản hơn và có thể nhanh hơn do NTT có chi phí khởi tạo, bit reversal, modular exponentiation và ba lần biến đổi.
+For very short arrays, schoolbook is simpler and often faster because NTT pays initialization, bit-reversal, modular exponentiation, and three transform passes.
 
-NTT có lợi khi n,m tương đối lớn, phép nhân trực tiếp O(nm) trở nên đắt, và bài cần **convolution modulo một prime phù hợp**.
+NTT shines when n and m are large enough that O(nm) becomes costly and the problem fits **convolution modulo a suitable prime**.
 
-### Bộ nhớ NTT
+### NTT Memory
 
-Mã tạo hai mảng độ dài N để thực hiện hai biến đổi, rồi giữ mảng output độ dài R:
+The code allocates two length-N arrays for the transforms plus an output array of length R:
 
-**O(N+R) = O(N)** bộ nhớ phụ và kết quả, vì R≤N.
+**O(N+R) = O(N)** auxiliary and output memory, since `R≤N`.
 
-Nếu làm convolution cho nhiều cặp khác nhau, có thể cân nhắc tái sử dụng buffer và tiền xử lý roots với đồng bộ truy cập thích hợp. Nhưng nếu chia sẻ buffer giữa nhiều lời gọi mà không quản lý tốt, có thể tạo lỗi ghi chồng.
+If convolving many pairs repeatedly, you can reuse scratch buffers and precompute roots with proper synchronization. Sharing buffers carelessly across calls risks overwrite bugs.
 
-### Phép nhân số nguyên cực lớn
+### Very Large Integer Multiplication
 
-Để nhân hai số nguyên rất dài, có thể biểu diễn theo các limb rồi dùng convolution để ghép tích các limb, sau đó truyền carry. Khi đó cần:
+To multiply huge integers, represent them as limb arrays, convolve limbs, and propagate carries. You must:
 
-- Chọn base limb để kiểm soát cận hệ số.
-- Chọn N đủ lớn cho linear convolution.
-- Dùng đủ modulo/CRT hoặc FFT có bảo đảm precision.
-- Truyền carry từ bậc thấp lên cao sau khi có hệ số.
-- Xử lý dấu, số 0 và chuẩn hóa.
+- Choose a limb base to control coefficient bounds.
+- Choose N large enough for linear convolution.
+- Use sufficient moduli/CRT or error-bounded FFT.
+- Propagate carries from low limbs to high limbs afterward.
+- Handle signs, zero, and normalization.
 
-Chọn N sai sẽ phá tích số nguyên ngay cả khi bước carry đúng.
+Picking the wrong N corrupts the integer product even if carry propagation is flawless.
 
-## 24. Bài tập tự kiểm tra
+## 24. Self-Check Exercises
 
-**Câu 1.** Hai dãy dài n=6,m=7 cần tối thiểu bao nhiêu hệ số output?  
-**Đáp án:** R=6+7−1=12. Với radix-2, N=16.
+**Question 1.** Two sequences of lengths `n=6, m=7` require at least how many output coefficients?  
+**Answer:** `R=6+7−1=12`. For radix-2, `N=16`.
 
-**Câu 2.** n=m=4, chọn N=4 có đủ cho linear convolution không?  
-**Đáp án:** Không, R=7, cần ít nhất N=8.
+**Question 2.** For `n=m=4`, is `N=4` enough for linear convolution?  
+**Answer:** No, `R=7`, needing at least `N=8`.
 
-**Câu 3.** Vì sao a=[1,2,3],b=[4,5,6] dùng N=4 cho hệ số đầu bằng 22 thay vì 4?  
-**Đáp án:** Hệ số c[4]=18 cuộn về chỉ số 0, nên 4+18=22.
+**Question 3.** Why does `a=[1,2,3], b=[4,5,6]` with `N=4` give first coefficient 22 instead of 4?  
+**Answer:** Coefficient `c[4]=18` wraps to index 0, giving `4+18=22`.
 
-**Câu 4.** Với n=3,m=2, N=4 đúng hay sai?  
-**Đáp án:** Đúng, R=4.
+**Question 4.** For `n=3, m=2`, is `N=4` valid?  
+**Answer:** Yes, `R=4`.
 
-**Câu 5.** Vì sao phải đệm 0 **ở cuối**?  
-**Đáp án:** Giữ nguyên hệ số ứng với bậc x^i; chèn 0 vào đầu hay giữa làm thay đổi bậc.
+**Question 5.** Why must zeros be padded **at the end**?  
+**Answer:** To preserve each coefficient's degree `x^i`; prepending or inserting zeros alters degrees.
 
-**Câu 6.** Điều kiện để circular convolution độ dài N trùng linear convolution?  
-**Đáp án:** N≥n+m−1 với hai vector gốc được zero-pad đúng.
+**Question 6.** What condition makes length-N circular convolution agree with linear convolution?  
+**Answer:** `N≥n+m−1` with both vectors properly zero-padded.
 
-**Câu 7.** Nếu R=9 thì N radix-2 nhỏ nhất là bao nhiêu?  
-**Đáp án:** 16.
+**Question 7.** If `R=9`, what is the smallest radix-2 N?  
+**Answer:** 16.
 
-**Câu 8.** FFT/NTT độ dài N nhân đa thức theo môđun nào?  
-**Đáp án:** Theo modulo x^N−1, dẫn tới wrap các bậc cao vào bậc thấp.
+**Question 8.** Length-N FFT/NTT multiplies polynomials modulo what polynomial?  
+**Answer:** Modulo `x^N−1`, wrapping high degrees into low degrees.
 
-**Câu 9.** Muốn chỉ giữ K hệ số thấp, dùng circular convolution độ dài K có tự động đúng không?  
-**Đáp án:** Không. Truncated convolution modulo x^K loại bỏ hệ số cao; circular convolution cộng chúng xuống hệ số thấp.
+**Question 9.** To keep only the lowest K coefficients, is length-K circular convolution automatically right?  
+**Answer:** No. Truncated convolution modulo `x^K` discards high terms; circular convolution adds them into low terms.
 
-**Câu 10.** Tại sao p=998244353 thích hợp cho radix-2 NTT?  
-**Đáp án:** p−1=119·2^23 và có primitive root 3, cho nghiệm đơn vị độ dài 2^k với k≤23.
+**Question 10.** Why is `p=998244353` suited to radix-2 NTT?  
+**Answer:** `p−1=119·2^23` with primitive root 3, providing roots of unity of order `2^k` for `k≤23`.
 
-**Câu 11.** Có thể dùng cùng NTT để xử lý R=2^23+1 không?  
-**Đáp án:** Không với lựa chọn prime/root/radix-2 này; cần phương án khác hoặc phân khối.
+**Question 11.** Can the same NTT handle `R=2^23+1`?  
+**Answer:** Not with this prime/root/radix-2 setup; use another algorithm or block splitting.
 
-**Câu 12.** Vì sao [-8,14,-17,15] có thể được in thành [998244345,14,998244336,15]?  
-**Đáp án:** NTT trả hệ số modulo998244353 dạng phần dư không âm.
+**Question 12.** Why might `[-8,14,-17,15]` print as `[998244345,14,998244336,15]`?  
+**Answer:** NTT returns coefficients modulo 998244353 as non-negative residues.
 
-**Câu 13.** Vì sao làm tròn không sửa được aliasing do N ngắn?  
-**Đáp án:** Đó là phép cộng hệ số sai chỉ số về mặt đại số, không phải sai số số thực.
+**Question 13.** Why can't rounding fix aliasing caused by too-short N?  
+**Answer:** Aliasing is algebraic addition of coefficients at wrong indices, not floating-point error.
 
-**Câu 14.** Tổng hệ số có phát hiện mọi lỗi wrap không?  
-**Đáp án:** Không; circular folding giữ nguyên tổng hệ số.
+**Question 14.** Does checking the sum of coefficients detect all wrap-around bugs?  
+**Answer:** No; circular folding preserves the sum of coefficients.
 
-**Câu 15.** Kiểm thử độc lập tốt nhất cho mảng nhỏ?  
-**Đáp án:** Nhân trực tiếp O(nm) rồi so từng hệ số.
+**Question 15.** What is the best independent oracle on small arrays?  
+**Answer:** Direct `O(nm)` multiplication comparing every single coefficient.
 
-**Câu 16.** NTT trả linear output có độ dài N hay R?  
-**Đáp án:** Biến đổi ngược tạo vector N, nhưng hàm linear thường trả **R=n+m−1** phần tử có ý nghĩa.
+**Question 16.** Does linear NTT return length N or R?  
+**Answer:** The inverse transform produces length N, but the linear convolution function returns the **R=n+m−1** meaningful coefficients.
 
-**Câu 17.** Với input rỗng, API trong bài trả gì?  
-**Đáp án:** [] và không chạy NTT.
+**Question 17.** For empty inputs, what does this lesson's API return?  
+**Answer:** `[]` without running NTT.
 
-**Câu 18.** Vì sao không dùng int để nhân hai phần dư gần 10^9?  
-**Đáp án:** Tích có thể gần 10^18, vượt int; phải ép long trước khi nhân.
+**Question 18.** Why shouldn't you use `int` to multiply two residues near `10^9`?  
+**Answer:** Their product approaches `10^18`, overflowing `int`; cast to `long` before multiplying.
 
-**Câu 19.** Với overlap-add, vì sao không nối thẳng các tích block?  
-**Đáp án:** Các block sau nhân kernel có vùng output chồng lấp, phải cộng tại offset phù hợp.
+**Question 19.** In overlap-add, why can't you simply concatenate block products?  
+**Answer:** Convolved blocks overlap in output positions and must be summed at their offsets.
 
-**Câu 20.** Kết quả vòng có luôn sai không?  
-**Đáp án:** Không; nó đúng nếu bài thật sự yêu cầu chỉ số modulo N.
+**Question 20.** Is a circular result always wrong?  
+**Answer:** No; it is exact when the problem genuinely requires indices modulo N.
 
-## 25. Checklist thực hành và tổng kết
+## 25. Practical Checklist and Summary
 
-Trước khi nộp bài tích chập FFT/NTT, kiểm tra:
+Before submitting an FFT/NTT convolution solution, verify:
 
-1. **Đề cần loại nào?** Linear, circular hay truncated convolution?
-2. **Input n,m có thể rỗng không?** Định nghĩa rõ output.
-3. **Cần bao nhiêu hệ số?** R=n+m−1 khi cả hai không rỗng.
-4. **Chọn N hợp lệ:** với radix-2, chọn power-of-two nhỏ nhất ≥R.
-5. **Kiểm tra giới hạn NTT root:** đặc biệt với 998244353 là N≤2^23.
-6. **Tránh overflow length:** cộng độ dài bằng long trước khi chọn N.
-7. **Đệm cả hai input bằng 0 tới N**, chỉ ở phía sau.
-8. **Chuẩn hóa coefficient modulo p** nếu dùng NTT, kể cả số âm.
-9. Biến đổi thuận, nhân điểm từng phần tử, inverse transform đúng **root inverse và 1/N**.
-10. **Cắt output còn đúng R hệ số**, không chỉ giữ số phần tử trước khi biến đổi.
-11. Phân biệt kết quả **modulo p** với kết quả nguyên chính xác.
-12. Nếu cần số nguyên thực sự, kiểm tra **cận hệ số** hoặc dùng CRT/giải pháp khác.
-13. Không sửa input nếu API hứa không mutate.
-14. So với oracle nhân trực tiếp O(nm) trên test nhỏ và test aliasing có chủ đích.
-15. Thử R là power-of-two và R=power-of-two+1 để bắt lỗi ranh giới.
-16. Nếu R vượt max NTT, chọn thuật toán khác hoặc chia khối **có xử lý overlap**.
+1. **Which convolution is required?** Linear, circular, or truncated?
+2. **Can inputs `n,m` be empty?** Define empty-input output clearly.
+3. **How many coefficients are needed?** `R=n+m−1` when both are non-empty.
+4. **Pick valid N:** for radix-2, smallest power of 2 `≥R`.
+5. **Check NTT root limit:** specifically `N≤2^23` for `998244353`.
+6. **Avoid length overflow:** add lengths in `long` before selecting N.
+7. **Zero-pad both inputs to N**, strictly at the end.
+8. **Normalize coefficients modulo p** for NTT, including negatives.
+9. Run forward transform, pointwise multiplication, and inverse transform with **inverse root and `1/N`**.
+10. **Truncate output to R coefficients**, not the pre-transform input length.
+11. Distinguish **modulo p** outputs from exact unreduced integers.
+12. If exact integers are needed, check **coefficient bounds** or use CRT/another exact method.
+13. Never mutate inputs if the API promises immutability.
+14. Cross-check against an `O(nm)` oracle on small tests and deliberate aliasing cases.
+15. Test `R=power-of-two` and `R=power-of-two + 1` to catch boundary bugs.
+16. If R exceeds the NTT limit, choose another algorithm or block-split **with overlap handling**.
 
-**Kết luận:** FFT/NTT độ dài N tự nhiên tạo **tích chập vòng modulo N**. Để thu **tích chập tuyến tính**, phải **đệm 0 tới N≥n+m−1**; với radix-2, chọn lũy thừa hai hợp lệ ngay phía trên. Một lỗi chọn N có thể làm hệ số cao cuộn xuống hệ số thấp mà mọi phép butterfly, modular multiplication và inverse transform đều vẫn chạy đúng — vì thế **kiểm tra độ dài trước khi biến đổi là điều kiện đầu tiên của tính đúng**.
+**Conclusion:** Length-N FFT/NTT inherently computes **circular convolution modulo N**. To obtain **linear convolution**, you must **zero-pad to `N≥n+m−1`**; for radix-2, pick the next supported power of 2. A bad N can fold high-degree terms into low-degree terms while every butterfly, modular product, and inverse step still runs cleanly—so **validating length before transforming is the first requirement for correctness**.

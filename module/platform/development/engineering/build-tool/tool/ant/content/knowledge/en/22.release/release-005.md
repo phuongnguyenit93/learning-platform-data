@@ -1,121 +1,121 @@
-# Tách build, publish và deploy thành các thao tác tường minh
+# Separating Build, Publish, and Deploy Into Explicit Operations
 
-Trong một dự án Java, việc biên dịch và đóng gói ứng dụng chỉ là một phần của quá trình đưa phần mềm đến người dùng. Sau khi tạo được JAR hoặc WAR, nhóm còn phải lưu artifact vào nơi phân phối chung và triển khai đúng phiên bản đến môi trường chạy như development, staging hoặc production.
+In a Java project, compiling and packaging the application is only part of delivering software to users. After producing a JAR or WAR, the team must also store the artifact in a shared distribution location and deploy the right version to runtime environments such as development, staging, or production.
 
-Ba hoạt động này có mục tiêu và tác động khác nhau:
+These three activities have different goals and impacts:
 
-- **Build:** biên dịch, kiểm thử và tạo artifact từ mã nguồn.
-- **Publish:** đưa artifact đã tạo lên repository hoặc kho lưu trữ dùng chung để các hệ thống khác có thể lấy về.
-- **Deploy:** lấy một phiên bản artifact đã được chọn và đưa nó vào môi trường chạy, chẳng hạn cài đặt lên máy chủ hoặc cập nhật dịch vụ.
+- **Build:** compile, test, and package an artifact from source code.
+- **Publish:** upload the built artifact to a shared repository or storage location so other systems can retrieve it.
+- **Deploy:** take a selected artifact version and place it into a runtime environment, such as installing it on a server or updating a service.
 
-Apache Ant cho phép biểu diễn từng hoạt động bằng target riêng. Khi tách chúng rõ ràng, lập trình viên có thể build nhiều lần mà không vô tình phát hành hoặc thay đổi môi trường đang chạy. Hệ thống CI cũng có thể kiểm soát quyền, điều kiện và lịch sử của từng bước.
+Apache Ant lets you represent each activity with a separate target. When separated clearly, developers can build repeatedly without accidentally releasing or altering running environments. CI systems can also control permissions, conditions, and history for each step.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt build, publish và deploy.
-- Tạo target Ant riêng cho từng thao tác.
-- Tổ chức artifact và phiên bản phát hành nhất quán.
-- Publish JAR lên repository bằng Apache Ivy hoặc cơ chế phân phối phù hợp.
-- Deploy một phiên bản đã publish bằng công cụ triển khai của môi trường.
-- Kiểm tra đầu vào, môi trường và phiên bản trước khi thực hiện thao tác có tác động.
-- Thiết kế target tổng hợp tùy chọn mà vẫn giữ từng thao tác có thể gọi riêng.
-- Tích hợp các bước vào pipeline CI/CD và hỗ trợ rollback.
+- Distinguish build, publish, and deploy.
+- Create separate Ant targets for each operation.
+- Organize artifacts and release versions consistently.
+- Publish JARs to a repository using Apache Ivy or an appropriate distribution mechanism.
+- Deploy a published version using the environment's deployment tool.
+- Validate inputs, environment, and version before executing impactful operations.
+- Design optional composite targets while keeping each operation invokable separately.
+- Integrate steps into a CI/CD pipeline and support rollback.
 
-## 1. Phân biệt build, publish và deploy
+## 1. Distinguishing Build, Publish, and Deploy
 
-Ba từ này thường được dùng trong cùng một quy trình nhưng không nên xem chúng là một thao tác duy nhất.
+These three terms are often used in the same workflow but should not be treated as a single operation.
 
-| Hoạt động | Câu hỏi cần trả lời | Đầu ra hoặc tác động |
+| Activity | Question to answer | Output or impact |
 |---|---|---|
-| Build | Mã nguồn có biên dịch, kiểm thử và đóng gói được không? | Artifact cục bộ, ví dụ `sample-app-1.4.0.jar`. |
-| Publish | Artifact nào được đưa vào repository để người khác sử dụng? | Một phiên bản artifact được lưu trong kho phân phối. |
-| Deploy | Phiên bản nào được cài đặt hoặc kích hoạt ở môi trường nào? | Ứng dụng được cập nhật trên môi trường chạy. |
+| Build | Does the source code compile, pass tests, and package? | Local artifact, e.g., `sample-app-1.4.0.jar`. |
+| Publish | Which artifact is placed into the repository for others to use? | A versioned artifact stored in the distribution repository. |
+| Deploy | Which version is installed or activated in which environment? | Application updated in the runtime environment. |
 
-Có thể hình dung luồng dữ liệu như sau:
+You can visualize the data flow as follows:
 
 ```text
-Mã nguồn
+Source code
    |
    v
  BUILD
    |  compile + test + package
    v
-Artifact cục bộ
+Local artifact
    |
    v
- PUBLISH
-   |  upload/copy vào repository
+PUBLISH
+   |  upload/copy to repository
    v
-Artifact đã phát hành
+Published artifact
    |
    v
  DEPLOY
-   |  lấy đúng version và cài vào môi trường
+   |  fetch exact version and install into environment
    v
-Ứng dụng đang chạy
+Running application
 ```
 
-Build thường là hoạt động lặp lại trong quá trình phát triển. Publish và deploy thường có phạm vi tác động rộng hơn: publish thay đổi nội dung repository; deploy có thể thay đổi dịch vụ mà người dùng đang truy cập.
+Build is usually a repetitive activity during development. Publish and deploy typically have broader impact: publish alters repository contents; deploy can alter a service accessed by end users.
 
-### 1.1. Build tạo artifact
+### 1.1. Build Produces the Artifact
 
-Build là quá trình chuyển mã nguồn và tài nguyên thành sản phẩm có thể phân phối. Một target `build` thường gọi các bước:
+Build is the process of turning source code and resources into a distributable product. A `build` target typically executes:
 
-1. Chuẩn bị thư mục đầu ra.
-2. Biên dịch mã nguồn Java.
-3. Biên dịch và chạy kiểm thử.
-4. Kiểm tra chất lượng mã nếu dự án yêu cầu.
-5. Sao chép tài nguyên.
-6. Đóng gói JAR, WAR hoặc ZIP.
-7. Tạo metadata hoặc checksum nếu cần.
+1. Prepare output directories.
+2. Compile Java source code.
+3. Compile and run tests.
+4. Run code quality checks if required by the project.
+5. Copy resources.
+6. Package JAR, WAR, or ZIP.
+7. Generate metadata or checksums if needed.
 
-Artifact thường nằm trong thư mục như `build/dist` hoặc `dist`. Build không cần ghi lên repository dùng chung và không cần kết nối đến máy chủ triển khai.
+Artifacts usually reside in a directory like `build/dist` or `dist`. Build should not need to write to shared repositories or connect to deployment servers.
 
-### 1.2. Publish đưa artifact vào repository
+### 1.2. Publish Puts the Artifact Into a Repository
 
-Publish là bước lưu artifact đã tạo vào một nơi có thể truy cập chung. Tùy loại dự án, repository có thể là:
+Publish is the step of storing the built artifact in a shared accessible location. Depending on the project type, the repository can be:
 
-- Ivy repository.
-- Maven repository hoặc repository manager nội bộ.
-- Kho artifact của hệ thống CI.
-- Registry dành cho container image.
-- Kho file phát hành của tổ chức.
+- An Ivy repository.
+- A Maven repository or internal repository manager.
+- A CI system artifact store.
+- A container image registry.
+- An organizational release file store.
 
-Khi publish một thư viện Java, repository thường lưu cả artifact và metadata để dự án khác có thể khai báo dependency theo tọa độ module và phiên bản.
+When publishing a Java library, the repository typically stores both the artifact and metadata so other projects can declare dependencies by module coordinates and version.
 
-Publish không có nghĩa ứng dụng đã được cài lên server. Một JAR có thể đã được publish nhưng chưa được deploy ở bất kỳ môi trường nào.
+Publishing does not mean the application has been installed on a server. A JAR can be published without having been deployed to any environment.
 
-### 1.3. Deploy đưa một phiên bản vào môi trường chạy
+### 1.3. Deploy Places a Version Into a Runtime Environment
 
-Deploy sử dụng artifact đã được chọn để cập nhật môi trường đích. Công việc cụ thể phụ thuộc cách ứng dụng được vận hành:
+Deploy uses a selected artifact to update a target environment. Specific actions depend on how the application is operated:
 
-- Chép JAR lên máy chủ và khởi động lại service.
-- Cập nhật WAR trong application server.
-- Cập nhật image tag của một workload container.
-- Gọi API của nền tảng cloud hoặc hệ thống orchestration.
-- Cài đặt gói phát hành qua công cụ triển khai nội bộ.
+- Copy the JAR to a server and restart a service.
+- Update a WAR in an application server.
+- Update the image tag of a container workload.
+- Call a cloud platform or orchestration system API.
+- Install the release package through an internal deployment tool.
 
-Deploy cần biết ít nhất artifact/version và môi trường đích. Nó cũng thường cần cấu hình, thông tin xác thực và quyền truy cập phù hợp. Những thông tin này nên đến từ môi trường CI hoặc secret store, không nên viết cố định vào buildfile.
+Deploy needs at least the artifact/version and target environment. It also typically requires configuration, credentials, and appropriate access permissions. Such details should come from the CI environment or secret store rather than being hardcoded in the buildfile.
 
-## 2. Vì sao cần tách ba thao tác?
+## 2. Why Separate the Three Operations?
 
-Nếu target mặc định vừa build, vừa publish, vừa deploy, một lệnh Ant đơn giản có thể tạo ra thay đổi ngoài dự kiến. Ví dụ, lập trình viên chỉ muốn kiểm tra mã nguồn nhưng lại vô tình đưa JAR lên repository hoặc cập nhật môi trường staging.
+If the default target builds, publishes, and deploys all at once, a simple Ant command can cause unintended changes. For instance, a developer merely wanting to verify source code could accidentally push a JAR to the repository or update the staging environment.
 
-Tách target giúp:
+Separating targets helps:
 
-- **Giảm tác động ngoài ý muốn:** `ant build` chỉ tạo artifact cục bộ.
-- **Kiểm soát quyền:** tài khoản build có thể chỉ cần quyền đọc dependency; tài khoản publish mới cần quyền ghi repository; tài khoản deploy cần quyền cập nhật môi trường.
-- **Dễ điều tra:** có thể xác định lỗi xảy ra trong biên dịch, upload artifact hay triển khai.
-- **Dễ chạy lại:** khi publish gặp lỗi mạng, có thể chạy lại publish với artifact đã build mà không nhất thiết biên dịch lại.
-- **Hỗ trợ promotion:** cùng một artifact có thể được triển khai lần lượt lên staging và production.
-- **Hỗ trợ rollback:** có thể chọn lại phiên bản artifact đã phát hành trước đó.
-- **Tích hợp CI rõ ràng:** mỗi giai đoạn có điều kiện và bước phê duyệt riêng.
+- **Reduce unintended impact:** `ant build` only creates local artifacts.
+- **Control permissions:** the build account may only need read access to dependencies; the publish account needs repository write access; the deploy account needs environment update access.
+- **Simplify investigation:** determine whether a failure occurred during compilation, artifact upload, or deployment.
+- **Simplify retries:** when publish fails due to a network issue, publish can be retried using the already-built artifact without necessarily recompiling.
+- **Support promotion:** the same artifact can be deployed sequentially to staging and production.
+- **Support rollback:** a previously published artifact version can be reselected.
+- **Clear CI integration:** each stage has its own conditions and approval gates.
 
-Một nguyên tắc hữu ích là build một lần cho một phiên bản phát hành, sau đó publish và promote chính artifact đó qua các môi trường. Không nên build lại mã nguồn riêng cho từng môi trường nếu điều đó làm thay đổi nội dung artifact; cấu hình môi trường nên được cung cấp ở thời điểm deploy khi kiến trúc ứng dụng cho phép.
+A helpful principle is to build once for a release version, then publish and promote that exact artifact across environments. Do not rebuild source code separately per environment if doing so alters artifact contents; environment configuration should be supplied at deploy time when the application architecture allows.
 
-## 3. Tổ chức thư mục và định danh artifact
+## 3. Directory Organization and Artifact Identification
 
-Một cấu trúc đơn giản:
+A simple structure:
 
 ```text
 sample-app/
@@ -134,11 +134,11 @@ sample-app/
         └── sample-app-1.4.0.jar.sha256
 ```
 
-Thư mục `build` chứa đầu ra tạm có thể tạo lại. Repository phát hành nên nằm ngoài thư mục build để target `clean` không xóa các artifact đã publish.
+The `build` directory holds reproducible temporary outputs. The release repository should sit outside the build directory so `clean` does not delete published artifacts.
 
-### 3.1. Dùng property cho tên và phiên bản
+### 3.1. Using Properties for Name and Version
 
-Khai báo các giá trị dùng chung ở đầu buildfile:
+Declare shared values at the top of the buildfile:
 
 ```xml
 <property name="module.name" value="sample-app" />
@@ -149,17 +149,17 @@ Khai báo các giá trị dùng chung ở đầu buildfile:
           location="${dist.dir}/${module.name}-${release.version}.jar" />
 ```
 
-Khi muốn build phiên bản khác, truyền property từ dòng lệnh:
+To build a different version, pass the property from the command line:
 
 ```bash
 ant -Drelease.version=1.4.1 build
 ```
 
-Property Ant là bất biến sau khi được đặt. Giá trị truyền bằng `-D` có sẵn trước khi buildfile đặt giá trị mặc định cùng tên, nên nó được giữ lại.
+Ant properties are immutable once set. A value passed via `-D` exists before the buildfile sets a default of the same name, so it is preserved.
 
-### 3.2. Phiên bản phát hành nên ổn định
+### 3.2. Release Versions Should Be Stable
 
-Artifact cần có định danh rõ ràng, thường gồm tên module và version. Ví dụ:
+Artifacts need clear identifiers, typically module name and version. Example:
 
 ```text
 sample-app-1.4.0.jar
@@ -167,15 +167,15 @@ sample-app-1.4.1.jar
 sample-app-1.5.0.jar
 ```
 
-Với release chính thức, nên coi một version là bất biến sau khi publish. Nếu cần sửa lỗi, tạo version mới thay vì âm thầm ghi đè JAR đã phát hành. Điều này giúp checksum, dependency resolution và lịch sử deploy có ý nghĩa.
+For official releases, treat a version as immutable after publishing. If a fix is needed, create a new version instead of silently overwriting a published JAR. This keeps checksums, dependency resolution, and deployment history meaningful.
 
-Trong quá trình phát triển, có thể dùng version snapshot hoặc build number theo quy ước repository. Cần thống nhất quy tắc để không nhầm artifact thử nghiệm với release chính thức.
+During development, snapshot versions or build numbers can be used per repository conventions. Standardize the rule so experimental artifacts are never confused with official releases.
 
-## 4. Thiết kế target `build` trong Ant
+## 4. Designing the `build` Target in Ant
 
-Target `build` nên tạo artifact cục bộ và trả về trạng thái thành công/thất bại của các bước bắt buộc. Nó không nên tự động publish hoặc deploy.
+The `build` target should produce local artifacts and return success/failure status for required steps. It should not automatically publish or deploy.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```xml
 <project name="sample-app" default="build" basedir=".">
@@ -219,19 +219,19 @@ Ví dụ tối giản:
 </project>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `init` tạo thư mục đầu ra.
-- `compile` biên dịch mã nguồn.
-- `package` tạo JAR có manifest chứa tên và phiên bản.
-- `build` tạo checksum SHA-256 sau khi JAR được tạo.
-- `default="build"` khiến lệnh `ant` chỉ thực hiện build cục bộ.
+- `init` creates output directories.
+- `compile` compiles source code.
+- `package` creates a JAR whose manifest contains name and version.
+- `build` generates a SHA-256 checksum after the JAR is created.
+- `default="build"` ensures running `ant` performs only a local build.
 
-Trong dự án thực tế, target `build` thường còn phụ thuộc vào target kiểm thử và các kiểm tra bắt buộc. Có thể mở rộng thành `build depends="test,package"` hoặc để `package` phụ thuộc `test`, tùy cách tổ chức dependency của dự án.
+In a real project, the `build` target typically also depends on test targets and mandatory checks. It can be extended to `build depends="test,package"` or have `package` depend on `test`, depending on how project dependencies are organized.
 
-### 4.1. Kiểm tra artifact sau build
+### 4.1. Verifying the Artifact After Build
 
-Sau khi build, cần biết chính xác tệp nào sẽ được publish. Có thể kiểm tra sự tồn tại trước khi chạy bước tiếp theo:
+After building, you need to know the exact file to be published. You can check existence before proceeding to the next step:
 
 ```xml
 <available file="${artifact.file}" property="artifact.exists" />
@@ -239,29 +239,29 @@ Sau khi build, cần biết chính xác tệp nào sẽ được publish. Có th
       message="Artifact was not created: ${artifact.file}" />
 ```
 
-Task `<available>` đặt property nếu tệp tồn tại; `<fail>` dừng build nếu điều kiện không đạt. Cách này hữu ích ở target publish để tránh upload một đường dẫn rỗng hoặc artifact cũ không đúng version.
+The `<available>` task sets a property if the file exists; `<fail>` halts the build if the condition is not met. This is useful in the publish target to avoid uploading a missing path or an old artifact with the wrong version.
 
-### 4.2. Vì sao build nên độc lập với môi trường deploy?
+### 4.2. Why Should Build Be Independent of the Deploy Environment?
 
-Build không nên cần địa chỉ server production hoặc mật khẩu triển khai. Nó nên có thể chạy trên máy phát triển và CI với quyền tối thiểu để lấy dependency và ghi đầu ra cục bộ.
+The build should not require production server addresses or deployment passwords. It should be runnable on developer machines and CI with minimal privileges to fetch dependencies and write local outputs.
 
-Nếu artifact phải thay đổi theo môi trường, hãy xem xét chuyển cấu hình sang biến môi trường, tệp cấu hình được cung cấp khi deploy hoặc hệ thống quản lý cấu hình. Điều này giúp cùng một JAR có thể được kiểm thử ở staging rồi promote lên production.
+If an artifact would otherwise have to vary by environment, consider moving configuration to environment variables, configuration files supplied at deploy time, or a configuration management system. This allows the exact same JAR to be tested in staging and promoted to production.
 
-## 5. Thiết kế target `publish`
+## 5. Designing the `publish` Target
 
-Target `publish` đưa artifact đã build vào repository. Nó cần biết:
+The `publish` target pushes the built artifact to a repository. It needs to know:
 
-- Artifact nào sẽ publish.
-- Module và version nào được gắn cho artifact.
-- Repository đích và resolver nào được dùng.
-- Chính sách ghi đè hoặc từ chối version đã tồn tại.
-- Thông tin xác thực được cung cấp an toàn như thế nào.
+- Which artifact to publish.
+- Which module and version are attached to the artifact.
+- Which target repository and resolver are used.
+- Policy for overwriting or rejecting an existing version.
+- How credentials are supplied securely.
 
-Với Ant, Apache Ivy có thể publish module và artifact lên một repository Ivy. Nếu dự án dùng Maven repository manager hoặc hệ thống artifact khác, hãy dùng cơ chế publish được repository đó hỗ trợ, chẳng hạn Maven Deploy Plugin, CLI hoặc API của repository manager.
+With Ant, Apache Ivy can publish modules and artifacts to an Ivy repository. If the project uses a Maven repository manager or another artifact system, use a publishing mechanism supported by that repository, such as the Maven Deploy Plugin, a CLI, or the repository manager's API.
 
-### 5.1. Mô tả artifact trong `ivy.xml`
+### 5.1. Describing the Artifact in `ivy.xml`
 
-Ví dụ `ivy.xml` tối giản:
+Minimal `ivy.xml` example:
 
 ```xml
 <ivy-module version="2.0">
@@ -281,11 +281,11 @@ Ví dụ `ivy.xml` tối giản:
 </ivy-module>
 ```
 
-`organisation` và `module` định danh module. Phần `<publications>` mô tả artifact JAR mà module cung cấp. Revision phát hành có thể được cung cấp bởi target Ivy publish thông qua `pubrevision`.
+`organisation` and `module` identify the module. The `<publications>` section describes the JAR artifact the module provides. The release revision can be supplied by the Ivy publish target via `pubrevision`.
 
-### 5.2. Cấu hình repository Ivy
+### 5.2. Configuring the Ivy Repository
 
-Để thực hành cục bộ, có thể dùng filesystem resolver. Ví dụ `ivysettings.xml`:
+For local practice, a filesystem resolver can be used. Example `ivysettings.xml`:
 
 ```xml
 <ivysettings>
@@ -300,11 +300,11 @@ Ví dụ `ivy.xml` tối giản:
 </ivysettings>
 ```
 
-Resolver này ghi artifact vào một repository trên hệ thống tệp của người dùng, phù hợp để học cách publish. Với môi trường dùng chung, hãy thay bằng repository/resolver nội bộ có chính sách ghi, xác thực và lưu trữ phù hợp. Không coi thư mục cache cá nhân là repository phát hành chính thức.
+This resolver writes artifacts into a repository on the user's filesystem, suitable for learning how publishing works. For shared environments, replace it with an internal repository/resolver with appropriate write policies, authentication, and retention. Do not treat a personal cache directory as an official release repository.
 
-### 5.3. Target publish bằng Ivy
+### 5.3. Publish Target Using Ivy
 
-Trong `build.xml`, khai báo namespace Ivy và target publish:
+In `build.xml`, declare the Ivy namespace and publish target:
 
 ```xml
 <project name="sample-app" default="build"
@@ -332,26 +332,26 @@ Trong `build.xml`, khai báo namespace Ivy và target publish:
 </project>
 ```
 
-Target `publish` không phụ thuộc `build`. Vì vậy, khi gọi `ant publish`, Ant yêu cầu artifact của version đó phải tồn tại từ trước. Nếu chưa build, target dừng với thông báo rõ ràng.
+The `publish` target does not depend on `build`. Therefore, when calling `ant publish`, Ant requires the artifact for that version to already exist. If not built yet, the target stops with a clear message.
 
-Việc tách này cho phép quy trình thực hiện hai lệnh riêng:
+This separation allows a workflow to execute two separate commands:
 
 ```bash
 ant -Drelease.version=1.4.0 build
 ant -Drelease.version=1.4.0 publish
 ```
 
-Trong cùng một lần chạy Ant, property chỉ được đặt một lần. Khi chạy thành hai tiến trình riêng, hãy truyền cùng version ở cả hai lệnh để target publish chọn đúng artifact đã build.
+Within a single Ant run, properties are set only once. When running as two separate processes, pass the same version in both commands so `publish` selects the right built artifact.
 
-### 5.4. Publish không nên ghi đè release đã tồn tại
+### 5.4. Publish Should Not Overwrite Existing Releases
 
-Với release chính thức, `overwrite="false"` thể hiện chính sách không ghi đè artifact cùng version nếu repository đã có. Nếu cần sửa nội dung, hãy tạo revision mới theo quy ước phát hành.
+For official releases, `overwrite="false"` enforces the policy of not overwriting an artifact of the same version if it already exists in the repository. If contents must be fixed, create a new revision per release conventions.
 
-Điều này quan trọng vì hệ thống khác có thể đã tải artifact cũ, checksum cũ hoặc đã triển khai version đó. Ghi đè âm thầm khiến cùng một tọa độ module/version có thể đại diện cho nội dung khác nhau ở các máy.
+This matters because other systems may have already downloaded the old artifact, old checksum, or deployed that version. Silent overwriting causes the same module/version coordinates to represent different contents on different machines.
 
-### 5.5. Publish lên Maven repository hoặc kho nội bộ
+### 5.5. Publishing to a Maven Repository or Internal Store
 
-Không phải repository nào cũng hỗ trợ giao thức publish của Ivy. Một Maven repository manager có thể yêu cầu Maven Deploy Plugin, một CLI riêng hoặc API upload. Khi đó, target `publish` vẫn giữ nguyên vai trò nhưng gọi công cụ phù hợp:
+Not every repository supports Ivy's publish protocol. A Maven repository manager may require the Maven Deploy Plugin, a dedicated CLI, or an upload API. In that case, the `publish` target keeps the same role but invokes the appropriate tool:
 
 ```xml
 <target name="publish-maven" >
@@ -371,23 +371,23 @@ Không phải repository nào cũng hỗ trợ giao thức publish của Ivy. M�
 </target>
 ```
 
-`repository-cli` ở đây là tên minh họa cho công cụ của repository manager. Hãy thay bằng lệnh thật của hệ thống đang dùng và cấu hình xác thực bằng cơ chế an toàn của môi trường build.
+`repository-cli` here is an illustrative name for the repository manager's tool. Replace it with the real command for your system and configure authentication using your build environment's secure mechanism.
 
-## 6. Thiết kế target `deploy`
+## 6. Designing the `deploy` Target
 
-Deploy sử dụng một artifact đã được publish và đưa nó đến môi trường chạy. Target cần nhận version cụ thể và môi trường đích rõ ràng.
+Deploy takes a published artifact and delivers it to a runtime environment. The target needs an explicit version and target environment.
 
-Ví dụ cách gọi:
+Example invocation:
 
 ```bash
 ant -Drelease.version=1.4.0 -Ddeploy.environment=staging deploy
 ```
 
-Lệnh này yêu cầu triển khai version `1.4.0` lên `staging`. Target deploy không nên tự build hoặc publish một phiên bản mới, vì điều đó làm khó xác định chính xác artifact đang được cài đặt.
+This command requests deploying version `1.4.0` to `staging`. The `deploy` target should not build or publish a new version itself, as doing so makes it harder to determine which exact artifact is being installed.
 
-### 6.1. Kiểm tra tham số trước khi deploy
+### 6.1. Validating Parameters Before Deploy
 
-Có thể dùng `<fail>` và `<condition>` để xác nhận môi trường được phép:
+You can use `<fail>` and `<condition>` to confirm the environment is allowed:
 
 ```xml
 <target name="deploy">
@@ -406,17 +406,17 @@ Có thể dùng `<fail>` và `<condition>` để xác nhận môi trường đư
     <fail unless="deploy.environment.valid"
           message="Unsupported deployment environment: ${deploy.environment}" />
 
-    <!-- Gọi công cụ triển khai ở bước tiếp theo. -->
+    <!-- Invoke the deployment tool in the next step. -->
 </target>
 ```
 
-`unless` kiểm tra sự tồn tại của property, không kiểm tra nội dung có phải chuỗi `true` hay không. Vì vậy, ví dụ dùng `<condition>` để xác nhận giá trị môi trường nằm trong danh sách cho phép.
+`unless` checks whether a property exists, not whether its contents equal the string `true`. Therefore, the example uses `<condition>` to validate that the environment value is in the allowed list.
 
-### 6.2. Gọi công cụ triển khai từ Ant
+### 6.2. Invoking the Deployment Tool From Ant
 
-Ant không có một task deploy chung cho mọi nền tảng. Cách triển khai phụ thuộc ứng dụng chạy trên máy chủ Java, container platform, cloud service hay hệ thống nội bộ.
+Ant does not have a single universal deploy task for every platform. Deployment depends on whether the application runs on a Java server, container platform, cloud service, or internal system.
 
-Có thể gọi CLI của nền tảng bằng task `<exec>`:
+You can invoke the platform's CLI using `<exec>`:
 
 ```xml
 <target name="deploy">
@@ -437,63 +437,63 @@ Có thể gọi CLI của nền tảng bằng task `<exec>`:
 </target>
 ```
 
-`deploy-cli` là placeholder. Công cụ thật cần có khả năng lấy đúng module/version từ repository và triển khai nó đến môi trường được chỉ định. Tách từng đối số thành phần tử `<arg>` giúp Ant truyền tham số riêng biệt, giảm rủi ro do khoảng trắng trong đường dẫn.
+`deploy-cli` is a placeholder. The actual tool should be able to fetch the specified module/version from the repository and deploy it to the designated environment. Separating each argument into `<arg>` elements lets Ant pass parameters individually, reducing risk from spaces in paths.
 
-Một công cụ triển khai có thể thực hiện các bước như:
+A deployment tool may perform steps such as:
 
-1. Tải artifact đúng version từ repository.
-2. Kiểm tra checksum hoặc chữ ký nếu quy trình yêu cầu.
-3. Đưa artifact vào vị trí triển khai.
-4. Cập nhật cấu hình runtime từ nguồn cấu hình của môi trường.
-5. Khởi động hoặc cập nhật service.
-6. Chờ health check và trả mã thoát phù hợp.
+1. Download the exact artifact version from the repository.
+2. Verify checksum or signature if required by policy.
+3. Place the artifact at the deployment location.
+4. Update runtime configuration from the environment's configuration source.
+5. Start or update the service.
+6. Wait for health checks and return an appropriate exit code.
 
-Ant nhận mã thoát từ công cụ. Với `failonerror="true"`, lệnh triển khai trả mã lỗi sẽ làm target thất bại.
+Ant receives the exit code from the tool. With `failonerror="true"`, a failing deployment command causes the target to fail.
 
-### 6.3. Deploy không nên tự động publish
+### 6.3. Deploy Should Not Automatically Publish
 
-Trong ví dụ, target `deploy` không phụ thuộc `publish`. Nó nhận version đã được publish và yêu cầu công cụ triển khai lấy version đó từ repository.
+In the example, the `deploy` target does not depend on `publish`. It accepts a published version and asks the deployment tool to fetch that version from the repository.
 
-Điều này tạo ra ranh giới rõ ràng:
+This creates a clear boundary:
 
-- `ant build`: tạo artifact cục bộ.
-- `ant publish`: đưa artifact đã tạo vào repository.
-- `ant deploy`: triển khai một version đã có trong repository.
+- `ant build`: builds a local artifact.
+- `ant publish`: pushes the built artifact to the repository.
+- `ant deploy`: deploys a version already in the repository.
 
-Nếu `deploy` tự gọi `publish`, người vận hành có thể vô tình phát hành một artifact mới trong lúc chỉ định cập nhật môi trường. Việc tách target cho phép CI áp dụng quyền và bước phê duyệt riêng cho publish và deploy.
+If `deploy` invokes `publish` itself, an operator may accidentally release a new artifact while intending only to update an environment. Separating targets allows CI to apply distinct permissions and approval gates for publish and deploy.
 
-## 7. Target mặc định và target tổng hợp
+## 7. Default Target and Composite Targets
 
-Thuộc tính `default` của phần tử `<project>` quyết định target chạy khi gọi `ant` mà không ghi tên. Nên đặt target mặc định là một thao tác an toàn, thường là `build`.
+The `default` attribute on `<project>` determines which target runs when invoking `ant` with no target name. Set the default target to a safe operation, usually `build`.
 
 ```xml
 <project name="sample-app" default="build">
-    <!-- Các target được khai báo ở đây. -->
+    <!-- Targets declared here. -->
 </project>
 ```
 
-Khi đó:
+Then:
 
-| Lệnh | Hoạt động |
+| Command | Behavior |
 |---|---|
-| `ant` | Chạy target mặc định `build`. |
-| `ant build` | Chỉ build artifact và các phụ thuộc cần thiết. |
-| `ant publish` | Publish artifact đã được build trước đó. |
-| `ant deploy -Drelease.version=1.4.0 -Ddeploy.environment=staging` | Deploy version đã publish lên staging. |
+| `ant` | Runs the default `build` target. |
+| `ant build` | Only builds the artifact and required dependencies. |
+| `ant publish` | Publishes an already-built artifact. |
+| `ant deploy -Drelease.version=1.4.0 -Ddeploy.environment=staging` | Deploys a published version to staging. |
 
-Nếu muốn có một lệnh chạy cả chuỗi, hãy tạo target tổng hợp có tên rõ ràng:
+If you want one command to run the whole chain, create an explicitly named composite target:
 
 ```xml
 <target name="release" depends="build,publish,deploy" />
 ```
 
-Target `release` là thao tác opt-in. Khi gọi `ant release`, Ant chạy các dependency theo thứ tự khai báo: `build`, rồi `publish`, rồi `deploy`. Khi gọi `ant` hoặc `ant build`, hai thao tác có tác động ra bên ngoài không tự chạy.
+The `release` target is an opt-in operation. When calling `ant release`, Ant runs dependencies in declared order: `build`, then `publish`, then `deploy`. When calling `ant` or `ant build`, the two operations with external side effects do not run automatically.
 
-Target tổng hợp phù hợp với pipeline đã được cấu hình đầy đủ. Với production, có thể tách `deploy-staging` và `deploy-production`, hoặc để hệ thống CI yêu cầu bước phê duyệt trước target deploy production.
+A composite target suits fully configured pipelines. For production, you can separate `deploy-staging` and `deploy-production`, or let the CI system require an approval step before the production deploy target.
 
-## 8. Ví dụ buildfile hoàn chỉnh
+## 8. Complete Buildfile Example
 
-Ví dụ dưới đây minh họa ba target độc lập và một target tổng hợp tùy chọn. Repository Ivy trong ví dụ là filesystem repository phục vụ học tập; thay bằng repository thật của tổ chức khi triển khai.
+The example below illustrates three independent targets and an optional composite target. The Ivy repository in the example is a filesystem repository for learning; replace it with your organization's real repository in practice.
 
 ```xml
 <project name="sample-app" default="build"
@@ -531,7 +531,7 @@ Ví dụ dưới đây minh họa ba target độc lập và một target tổng
         </jar>
     </target>
 
-    <!-- Build chỉ tạo artifact cục bộ. -->
+    <!-- Build only creates the local artifact. -->
     <target name="build" depends="package">
         <checksum file="${artifact.file}"
                   algorithm="SHA-256"
@@ -539,7 +539,7 @@ Ví dụ dưới đây minh họa ba target độc lập và một target tổng
         <echo message="Built ${artifact.file}" />
     </target>
 
-    <!-- Publish yêu cầu artifact đã tồn tại; không tự gọi build. -->
+    <!-- Publish requires the artifact to exist; does not auto-invoke build. -->
     <target name="publish">
         <available file="${artifact.file}" property="artifact.exists" />
         <fail unless="artifact.exists"
@@ -554,7 +554,7 @@ Ví dụ dưới đây minh họa ba target độc lập và một target tổng
         </ivy:publish>
     </target>
 
-    <!-- Deploy lấy version đã publish; không build hoặc publish ngầm. -->
+    <!-- Deploy fetches a published version; does not implicitly build or publish. -->
     <target name="deploy">
         <fail unless="release.version"
               message="Set -Drelease.version to the published version." />
@@ -581,7 +581,7 @@ Ví dụ dưới đây minh họa ba target độc lập và một target tổng
         </exec>
     </target>
 
-    <!-- Chỉ chạy khi người gọi chủ động yêu cầu cả chuỗi. -->
+    <!-- Runs only when caller explicitly requests the entire chain. -->
     <target name="release" depends="build,publish,deploy" />
 
     <target name="clean">
@@ -590,7 +590,7 @@ Ví dụ dưới đây minh họa ba target độc lập và một target tổng
 </project>
 ```
 
-Tệp `ivy.xml`:
+`ivy.xml` file:
 
 ```xml
 <ivy-module version="2.0">
@@ -610,7 +610,7 @@ Tệp `ivy.xml`:
 </ivy-module>
 ```
 
-Tệp `ivysettings.xml` dùng filesystem repository cho bài thực hành:
+`ivysettings.xml` file using a filesystem repository for the exercise:
 
 ```xml
 <ivysettings>
@@ -624,26 +624,26 @@ Tệp `ivysettings.xml` dùng filesystem repository cho bài thực hành:
 </ivysettings>
 ```
 
-Các target có thể gọi riêng:
+Targets can be invoked individually:
 
 ```bash
-# Tạo JAR và checksum ở máy build
+# Create JAR and checksum on the build machine
 ant -Drelease.version=1.4.0 build
 
-# Đưa version 1.4.0 vào repository Ivy
+# Push version 1.4.0 into the Ivy repository
 ant -Drelease.version=1.4.0 publish
 
-# Triển khai version đã publish lên staging
+# Deploy the published version to staging
 ant -Drelease.version=1.4.0 -Ddeploy.environment=staging deploy
 ```
 
-`deploy-cli` là lệnh minh họa và cần được thay bằng công cụ triển khai thực tế. Ví dụ cũng giả định Ivy đã được cài và Ant có thể nạp task Ivy. Nếu repository là Maven repository manager hoặc dịch vụ artifact khác, thay target publish bằng cơ chế upload phù hợp.
+`deploy-cli` is an illustrative command and must be replaced with your real deployment tool. The example also assumes Ivy is installed and Ant can load Ivy tasks. If the repository is a Maven repository manager or another artifact service, replace the `publish` target with the appropriate upload mechanism.
 
-## 9. Giữ artifact nhất quán giữa các môi trường
+## 9. Keeping Artifacts Consistent Across Environments
 
-Một cách làm quan trọng trong phát hành là build một lần, sau đó promote cùng artifact qua các môi trường.
+A key practice in releasing is building once and then promoting the same artifact across environments.
 
-Ví dụ:
+Example:
 
 ```text
 Build version 1.4.0
@@ -654,21 +654,21 @@ Publish sample-app:1.4.0
         v
 Deploy sample-app:1.4.0 -> staging
         |
-        +-- kiểm thử chấp nhận
+        +-- acceptance testing
         |
         v
 Deploy sample-app:1.4.0 -> production
 ```
 
-Staging và production nhận cùng tọa độ module/version. Điều thay đổi giữa các môi trường thường là cấu hình runtime, secret, endpoint, số replica hoặc thông số vận hành.
+Staging and production receive the same module/version coordinates. What changes across environments are typically runtime configuration, secrets, endpoints, replica counts, or operational parameters.
 
-Nếu build riêng một JAR cho staging và một JAR khác cho production, rất khó chứng minh sản phẩm đã được kiểm thử ở staging chính là sản phẩm đang chạy production. Giữ artifact bất biến giúp quá trình promotion đáng tin cậy hơn.
+If you build one JAR for staging and a separate JAR for production, it is difficult to prove that the product tested in staging is the exact product running in production. Keeping artifacts immutable makes promotion much more reliable.
 
-### 9.1. Ghi nhận checksum
+### 9.1. Recording Checksums
 
-Checksum giúp xác nhận artifact lấy từ repository hoặc chuyển qua mạng có cùng nội dung với artifact đã build.
+Checksums help confirm that an artifact retrieved from a repository or transferred across a network has the same contents as the built artifact.
 
-Ant có task `<checksum>`:
+Ant has the `<checksum>` task:
 
 ```xml
 <checksum file="${artifact.file}"
@@ -676,13 +676,13 @@ Ant có task `<checksum>`:
           fileext=".sha256" />
 ```
 
-Tùy repository và công cụ deploy, checksum có thể được lưu cạnh artifact hoặc được cung cấp dưới dạng metadata. Công cụ nhận artifact nên xác minh checksum theo quy trình của tổ chức trước khi cài đặt.
+Depending on the repository and deploy tool, checksums may be stored beside the artifact or provided as metadata. The tool receiving the artifact should verify the checksum per organizational policy before installation.
 
-Checksum phát hiện sự khác biệt nội dung; nó không tự chứng minh nguồn gốc hoặc tính xác thực của artifact. Nếu cần xác minh nguồn phát hành, có thể bổ sung chữ ký số và kiểm tra chữ ký bằng công cụ phù hợp.
+Checksums detect content differences; they do not prove origin or authenticity of the artifact on their own. If release origin verification is required, add digital signatures and verify signatures with an appropriate tool.
 
-### 9.2. Gắn metadata phát hành
+### 9.2. Attaching Release Metadata
 
-Ngoài tên tệp, có thể ghi version vào manifest của JAR:
+Besides filenames, you can write the version into the JAR manifest:
 
 ```xml
 <jar destfile="${artifact.file}" basedir="${classes.dir}">
@@ -694,24 +694,24 @@ Ngoài tên tệp, có thể ghi version vào manifest của JAR:
 </jar>
 ```
 
-Metadata giúp điều tra artifact đang chạy. Hãy chỉ ghi thông tin cần thiết và tránh đưa secret hoặc dữ liệu nội bộ nhạy cảm vào manifest.
+Metadata helps inspect running artifacts. Record only necessary information and avoid placing secrets or sensitive internal data into the manifest.
 
-## 10. Cấu hình môi trường và thông tin xác thực
+## 10. Environment Configuration and Credentials
 
-Deploy thường cần cấu hình khác nhau giữa các môi trường. Ví dụ:
+Deployment usually requires different configurations across environments. Example:
 
-| Thuộc tính | Development | Staging | Production |
+| Attribute | Development | Staging | Production |
 |---|---|---|---|
 | `deploy.environment` | `dev` | `staging` | `production` |
-| API endpoint | Máy hoặc dịch vụ phát triển | Endpoint kiểm thử tích hợp | Endpoint production |
-| Database | Cơ sở dữ liệu dev | Cơ sở dữ liệu staging | Cơ sở dữ liệu production |
-| Quyền triển khai | Nhóm phát triển | CI hoặc nhóm release | Tài khoản có kiểm soát và phê duyệt |
+| API endpoint | Developer machine or service | Integration test endpoint | Production endpoint |
+| Database | Dev database | Staging database | Production database |
+| Deploy permissions | Development team | CI or release team | Controlled account with approval |
 
-Không nên nhúng endpoint, mật khẩu hoặc token vào artifact nếu có thể cung cấp chúng khi deploy. Artifact nên chứa ứng dụng; cấu hình môi trường được lấy từ nguồn cấu hình phù hợp với môi trường đích.
+Do not embed endpoints, passwords, or tokens inside artifacts when they can be supplied at deploy time. The artifact should contain the application; environment configuration comes from a configuration source matching the target environment.
 
-### 10.1. Đọc cấu hình môi trường
+### 10.1. Reading Environment Configuration
 
-Ant có thể đọc biến môi trường bằng task `<property environment="env" />`:
+Ant can read environment variables using `<property environment="env" />`:
 
 ```xml
 <property environment="env" />
@@ -723,22 +723,22 @@ Ant có thể đọc biến môi trường bằng task `<property environment="e
 </target>
 ```
 
-Ví dụ này chỉ minh họa cách đọc biến môi trường. Công cụ triển khai thực tế có thể đọc trực tiếp credential từ environment hoặc secret provider. Tránh truyền secret qua đối số dòng lệnh nếu công cụ có cách đọc an toàn hơn, vì đối số có thể xuất hiện trong process list hoặc log.
+This example only illustrates reading an environment variable. Real deployment tools can read credentials directly from the environment or a secret provider. Avoid passing secrets via command-line arguments if the tool has a safer method, because arguments can appear in process lists or logs.
 
-### 10.2. Tách quyền build, publish và deploy
+### 10.2. Separating Build, Publish, and Deploy Permissions
 
-Trong CI, có thể dùng các credential hoặc service account riêng:
+In CI, separate credentials or service accounts can be used:
 
-- Job build chỉ cần quyền đọc dependency và ghi artifact của job.
-- Job publish có quyền ghi vào repository phát hành.
-- Job deploy staging có quyền cập nhật staging.
-- Job deploy production có quyền production và có thể yêu cầu phê duyệt riêng.
+- The build job only needs read access to dependencies and write access to job artifacts.
+- The publish job has write access to the release repository.
+- The staging deploy job has permission to update staging.
+- The production deploy job has production permissions and may require separate approval.
 
-Việc tách quyền giảm tác động nếu một bước bị cấu hình sai hoặc một tài khoản bị lộ. Buildfile nên nhận thông tin cần thiết từ môi trường CI thay vì chứa credential cố định.
+Separating permissions limits blast radius if one step is misconfigured or an account is compromised. The buildfile should receive needed information from the CI environment instead of containing fixed credentials.
 
-## 11. Thiết kế pipeline CI/CD tương ứng
+## 11. Designing the Corresponding CI/CD Pipeline
 
-Các target Ant là đơn vị công việc. CI/CD có thể gọi chúng trong các stage riêng:
+Ant targets are units of work. CI/CD can invoke them in separate stages:
 
 ```text
                  +----------------+
@@ -779,7 +779,7 @@ Các target Ant là đơn vị công việc. CI/CD có thể gọi chúng trong 
                  +----------------+
 ```
 
-Ví dụ cách CI gọi Ant:
+Example of how CI invokes Ant:
 
 ```bash
 ant -Drelease.version=1.4.0 build
@@ -787,74 +787,74 @@ ant -Drelease.version=1.4.0 publish
 ant -Drelease.version=1.4.0 -Ddeploy.environment=staging deploy
 ```
 
-Sau khi staging đạt kiểm thử chấp nhận và bước phê duyệt hoàn tất:
+After staging passes acceptance tests and the approval step completes:
 
 ```bash
 ant -Drelease.version=1.4.0 -Ddeploy.environment=production deploy
 ```
 
-CI cần lưu artifact và metadata của lần build. Khi publish hoặc deploy thất bại, có thể chạy lại đúng stage bằng cùng version thay vì tạo một artifact mới không cần thiết.
+CI needs to save artifacts and metadata from the build run. When publish or deploy fails, the exact stage can be retried using the same version instead of creating an unnecessary new artifact.
 
-### 11.1. Điều kiện để promotion an toàn
+### 11.1. Conditions for Safe Promotion
 
-Trước khi deploy production, pipeline thường cần xác nhận:
+Before deploying to production, the pipeline usually needs to confirm:
 
-- Artifact version đã được publish.
-- Checksum hoặc chữ ký hợp lệ theo chính sách.
-- Test và quality gate bắt buộc đã thành công.
-- Phiên bản đó đã được triển khai và kiểm tra ở staging.
-- Có cấu hình đúng cho production.
-- Người hoặc hệ thống có thẩm quyền đã cho phép thao tác.
+- The artifact version has been published.
+- Checksums or signatures are valid per policy.
+- Mandatory tests and quality gates succeeded.
+- That version has been deployed and verified in staging.
+- Proper configuration exists for production.
+- An authorized person or system has approved the action.
 
-Ant có thể kiểm tra một số điều kiện kỹ thuật bằng `<available>`, `<condition>` và `<fail>`. Việc phê duyệt và quản lý quyền thường do CI/CD hoặc hệ thống phát hành đảm nhiệm.
+Ant can check several technical conditions using `<available>`, `<condition>`, and `<fail>`. Approvals and permission management are usually handled by CI/CD or the release system.
 
-## 12. Rollback và khả năng khôi phục
+## 12. Rollback and Recovery Capability
 
-Nếu phiên bản mới gây lỗi sau deploy, rollback thường là triển khai lại một phiên bản đã phát hành trước đó.
+If a new version causes errors after deployment, rollback is usually redeploying a previously released version.
 
-Ví dụ:
+Example:
 
 ```bash
 ant -Drelease.version=1.3.2 -Ddeploy.environment=production deploy
 ```
 
-Đây là lý do artifact release nên bất biến và repository phải giữ lại các version cũ theo chính sách lưu trữ. Nếu version `1.3.2` vẫn tồn tại, hệ thống triển khai có thể lấy đúng artifact đó mà không cần build lại mã nguồn cũ.
+This is why release artifacts should be immutable and the repository must retain older versions per retention policy. If version `1.3.2` still exists, the deployment system can fetch that exact artifact without rebuilding old source code.
 
-Rollback không phải lúc nào cũng chỉ là đổi JAR. Nếu phiên bản mới đã thay đổi schema database hoặc dữ liệu trạng thái, cần có kế hoạch tương thích và khôi phục dữ liệu riêng. Buildfile có thể gọi migration/rollback tool, nhưng không nên giả định mọi thay đổi đều có thể đảo ngược tự động.
+Rollback is not always just swapping a JAR. If the new version changed database schemas or stateful data, a separate compatibility and data recovery plan is required. The buildfile can invoke migration/rollback tools, but you should not assume every change is automatically reversible.
 
-## 13. Các lỗi thường gặp khi tách build, publish và deploy
+## 13. Common Mistakes When Separating Build, Publish, and Deploy
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| `ant` vô tình publish hoặc deploy | Target mặc định gọi chuỗi release. | Đặt `default="build"`; chỉ gọi target có tác động khi chủ động yêu cầu. |
-| Publish không tìm thấy artifact | Chưa chạy build, sai version hoặc sai đường dẫn. | Kiểm tra `artifact.file`, property version và target build. |
-| Publish lấy nhầm JAR cũ | Tên tệp không gắn version hoặc thư mục đầu ra còn artifact cũ. | Đặt tên theo module/version và kiểm tra tệp trước khi publish. |
-| Repository từ chối publish | Version đã tồn tại, credential sai hoặc không có quyền ghi. | Kiểm tra revision, chính sách overwrite và quyền repository. |
-| Artifact đã publish nhưng deploy không tìm thấy | Deploy CLI dùng sai repository, module hoặc version. | Truyền cùng tọa độ release và kiểm tra cấu hình repository của deploy tool. |
-| Deploy chạy nhầm môi trường | Property môi trường mặc định hoặc giá trị truyền vào sai. | Yêu cầu chỉ định môi trường, kiểm tra bằng `<condition>` và dùng CI environment protection. |
-| Deploy vô tình build lại artifact | Target deploy phụ thuộc build hoặc publish. | Để deploy nhận version đã publish và không tạo artifact mới. |
-| Staging và production chạy artifact khác nhau | Build lại riêng cho từng môi trường. | Build một lần, publish một version rồi promote cùng artifact. |
-| Deploy báo thành công nhưng service không hoạt động | CLI chỉ upload mà không kiểm tra health hoặc restart. | Bổ sung health check và xác nhận trạng thái ứng dụng sau triển khai. |
-| Không thể rollback | Artifact cũ bị ghi đè hoặc đã bị xóa. | Dùng version bất biến và chính sách lưu trữ artifact phù hợp. |
-| Secret xuất hiện trong log | Credential được truyền trực tiếp qua đối số hoặc echo. | Dùng secret provider/credential helper và tránh in giá trị nhạy cảm. |
-| Publish hoặc deploy thất bại nhưng build lại làm thay đổi artifact | Artifact không được lưu hoặc quy trình không giữ đúng đầu ra của lần build. | Lưu artifact như CI artifact, ghi checksum và chạy lại stage trên cùng version. |
+| `ant` accidentally publishes or deploys | Default target invokes the release chain. | Set `default="build"`; only run impactful targets when explicitly requested. |
+| Publish cannot find artifact | Build has not run, wrong version, or wrong path. | Check `artifact.file`, version property, and build target. |
+| Publish grabs an old JAR by mistake | Filename has no version or output directory has stale artifacts. | Name by module/version and verify file before publishing. |
+| Repository rejects publish | Version already exists, wrong credentials, or missing write permission. | Check revision, overwrite policy, and repository permissions. |
+| Artifact published but deploy cannot find it | Deploy CLI uses wrong repository, module, or version. | Pass identical release coordinates and verify deploy tool repository config. |
+| Deploy targets wrong environment | Default environment property or passed value is wrong. | Require specifying environment, validate with `<condition>`, and use CI environment protection. |
+| Deploy accidentally rebuilds artifact | Deploy target depends on build or publish. | Have deploy accept a published version and create no new artifacts. |
+| Staging and production run different artifacts | Rebuilt separately for each environment. | Build once, publish one version, then promote the same artifact. |
+| Deploy reports success but service does not work | CLI only uploaded without health checks or restart. | Add health checks and verify application status after deployment. |
+| Cannot roll back | Old artifact was overwritten or deleted. | Use immutable versions and an appropriate artifact retention policy. |
+| Secret appears in logs | Credentials passed directly via arguments or echo. | Use secret provider/credential helper and avoid printing sensitive values. |
+| Publish or deploy fails and rebuilding alters artifact | Artifact was not saved or workflow did not preserve build output. | Save artifact as a CI artifact, record checksum, and retry stage on the same version. |
 
-## 14. Các lệnh Ant thường dùng trong quy trình phát hành
+## 14. Common Ant Commands in the Release Workflow
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| `ant` | Chạy target mặc định, nên là build cục bộ. |
-| `ant clean` | Xóa đầu ra build cục bộ. |
-| `ant build` | Biên dịch, kiểm thử và tạo artifact theo cấu hình dự án. |
-| `ant publish` | Đưa artifact đã build vào repository. |
-| `ant deploy -Drelease.version=1.4.0 -Ddeploy.environment=staging` | Deploy version cụ thể lên staging. |
-| `ant release -Drelease.version=1.4.0 -Ddeploy.environment=staging` | Chạy target tổng hợp build, publish và deploy nếu dự án chủ động khai báo. |
+| `ant` | Runs the default target, which should be a local build. |
+| `ant clean` | Deletes local build outputs. |
+| `ant build` | Compiles, tests, and packages the artifact per project configuration. |
+| `ant publish` | Pushes the built artifact into the repository. |
+| `ant deploy -Drelease.version=1.4.0 -Ddeploy.environment=staging` | Deploys a specific version to staging. |
+| `ant release -Drelease.version=1.4.0 -Ddeploy.environment=staging` | Runs the composite build, publish, and deploy target if explicitly declared by the project. |
 
-Tên target là quy ước của dự án. Điều quan trọng là mô tả rõ tác động của từng target trong `description` và tài liệu build để người vận hành biết lệnh nào chỉ tạo đầu ra cục bộ, lệnh nào ghi repository và lệnh nào thay đổi môi trường chạy.
+Target names are project conventions. What matters is clearly describing each target's impact in `description` and build documentation so operators know which commands only produce local output, which write to repositories, and which alter runtime environments.
 
-## 15. Bài thực hành
+## 15. Hands-on Exercise
 
-Tạo dự án có cấu trúc:
+Create a project with the structure:
 
 ```text
 release-lab/
@@ -864,7 +864,7 @@ release-lab/
 └── src/main/java/com/example/Hello.java
 ```
 
-Tệp `Hello.java`:
+`Hello.java` file:
 
 ```java
 package com.example;
@@ -876,20 +876,20 @@ public class Hello {
 }
 ```
 
-Thực hiện các yêu cầu:
+Complete these requirements:
 
-1. Khai báo `module.name`, `release.version`, `build.dir`, `dist.dir` và `artifact.file`.
-2. Tạo target `init`, `compile`, `package` và `build`.
-3. Đặt `default="build"` và xác nhận `ant` không publish hoặc deploy.
-4. Tạo `ivy.xml` mô tả module và artifact JAR.
-5. Cấu hình filesystem repository trong `ivysettings.xml` để thực hành.
-6. Tạo target `publish` kiểm tra artifact tồn tại rồi gọi `ivy:publish`.
-7. Tạo target `deploy` yêu cầu version và environment, sau đó gọi một script triển khai giả lập hoặc CLI có sẵn trong môi trường học tập.
-8. Bảo đảm `deploy` không phụ thuộc `build` hoặc `publish`.
-9. Tạo target `release` tùy chọn phụ thuộc `build,publish,deploy`.
-10. Tạo checksum và ghi version vào manifest của JAR.
+1. Declare `module.name`, `release.version`, `build.dir`, `dist.dir`, and `artifact.file`.
+2. Create `init`, `compile`, `package`, and `build` targets.
+3. Set `default="build"` and verify `ant` does not publish or deploy.
+4. Create `ivy.xml` describing the module and JAR artifact.
+5. Configure a filesystem repository in `ivysettings.xml` for practice.
+6. Create a `publish` target that verifies the artifact exists and calls `ivy:publish`.
+7. Create a `deploy` target requiring version and environment, then invoking a mock deploy script or CLI available in the learning environment.
+8. Ensure `deploy` does not depend on `build` or `publish`.
+9. Create an optional `release` target depending on `build,publish,deploy`.
+10. Generate a checksum and write the version into the JAR manifest.
 
-Chạy lần lượt:
+Run sequentially:
 
 ```bash
 ant -Drelease.version=1.0.0 build
@@ -897,41 +897,41 @@ ant -Drelease.version=1.0.0 publish
 ant -Drelease.version=1.0.0 -Ddeploy.environment=staging deploy
 ```
 
-Sau đó thử:
+Then try:
 
-- Gọi `ant publish` trước khi build và quan sát thông báo thiếu artifact.
-- Gọi `ant deploy` mà không truyền môi trường và xác nhận target dừng trước khi gọi CLI.
-- Publish lại cùng version để xem repository xử lý chính sách version đã tồn tại.
-- Build version `1.0.1`, publish và deploy version mới.
-- Deploy lại version `1.0.0` để mô phỏng rollback.
-- Kiểm tra checksum của artifact được lưu ở mỗi version.
+- Invoke `ant publish` before building and observe the missing-artifact message.
+- Invoke `ant deploy` without passing an environment and verify the target stops before calling the CLI.
+- Publish the same version again to observe how the repository handles the existing-version policy.
+- Build version `1.0.1`, publish, and deploy the new version.
+- Redeploy version `1.0.0` to simulate a rollback.
+- Inspect checksums of the artifacts stored under each version.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Build khác publish ở đầu ra và tác động như thế nào?
-2. Publish một JAR có đồng nghĩa ứng dụng đã được deploy không?
-3. Vì sao target mặc định thường nên là `build`?
-4. Tại sao target `deploy` nên nhận một version cụ thể?
-5. Vì sao không nên để deploy tự động publish một artifact mới?
-6. Làm thế nào để cùng một artifact được promote từ staging lên production?
-7. Vì sao release version nên bất biến sau khi publish?
-8. Checksum giúp ích gì trong quá trình phát hành?
-9. Khi nào nên dùng target tổng hợp `release`?
-10. Vì sao credential không nên được ghi trực tiếp trong buildfile?
+1. How does build differ from publish in output and impact?
+2. Does publishing a JAR mean the application has been deployed?
+3. Why should the default target usually be `build`?
+4. Why should the `deploy` target take a specific version?
+5. Why should deploy not automatically publish a new artifact?
+6. How can the exact same artifact be promoted from staging to production?
+7. Why should a release version be immutable after publishing?
+8. How do checksums help in the release process?
+9. When should a composite `release` target be used?
+10. Why should credentials not be written directly into the buildfile?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-- Build tạo artifact cục bộ; publish đưa artifact vào repository dùng chung.
-- Không. Publish chỉ lưu artifact để có thể lấy về; deploy mới đưa artifact vào môi trường chạy.
-- Để lệnh `ant` thông thường chỉ tạo đầu ra cục bộ và không gây tác động bên ngoài.
-- Để xác định chính xác artifact cần cài đặt và hỗ trợ promotion/rollback.
-- Vì người vận hành có thể chỉ muốn triển khai một version đã phát hành; publish ngầm làm ranh giới quyền và tác động không rõ ràng.
-- Publish một version bất biến rồi deploy cùng tọa độ/version đến từng môi trường.
-- Để cùng một module/version luôn đại diện cho cùng nội dung artifact.
-- Checksum giúp xác nhận artifact nhận được có cùng nội dung với artifact đã tạo hoặc đã lưu.
-- Khi người gọi chủ động muốn thực hiện toàn bộ chuỗi build, publish và deploy theo quy trình đã kiểm soát.
-- Vì buildfile có thể được commit, chia sẻ hoặc ghi log; secret nên được cung cấp từ môi trường bảo mật.
+- Build creates a local artifact; publish puts the artifact into a shared repository.
+- No. Publish only stores the artifact for retrieval; deploy places the artifact into a runtime environment.
+- So a plain `ant` command only produces local output and causes no external side effects.
+- To identify the exact artifact to install and support promotion/rollback.
+- Because an operator may only intend to deploy an already-released version; implicit publishing blurs permission and impact boundaries.
+- Publish one immutable version, then deploy those same coordinates/version to each environment.
+- So the same module/version always represents the exact same artifact contents.
+- Checksums confirm that the received artifact has the same contents as the created or stored artifact.
+- When the caller explicitly wants to execute the entire build, publish, and deploy chain under a controlled workflow.
+- Because the buildfile may be committed, shared, or logged; secrets should be supplied from a secure environment.
 
-## Kết luận
+## Conclusion
 
-Trong Apache Ant, hãy biểu diễn build, publish và deploy bằng các target riêng. `build` tạo artifact cục bộ; `publish` đưa artifact có version cụ thể vào repository; `deploy` lấy một version đã publish và cập nhật môi trường chạy. Đặt target mặc định là build, kiểm tra đầu vào trước khi publish hoặc deploy, giữ artifact release bất biến và dùng cùng một artifact khi promotion giữa các môi trường. Nếu cần chạy cả chuỗi, tạo target tổng hợp rõ ràng để người vận hành chủ động yêu cầu. Cách tổ chức này giúp build dễ tái lập, phát hành có thể kiểm soát và triển khai có lịch sử rõ ràng.
+In Apache Ant, represent build, publish, and deploy as separate targets. `build` produces local artifacts; `publish` pushes a specifically versioned artifact to a repository; `deploy` takes a published version and updates a runtime environment. Set the default target to build, validate inputs before publishing or deploying, keep release artifacts immutable, and promote the same artifact across environments. If you need to run the entire chain, create an explicit composite target for operators to request intentionally. This organization makes builds reproducible, releases controllable, and deployments traceable with clear history.

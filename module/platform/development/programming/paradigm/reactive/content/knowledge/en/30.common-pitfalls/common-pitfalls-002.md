@@ -1,43 +1,43 @@
-# Lỗi thường gặp
+# Common Pitfalls
 
-## Gọi subscribe lồng nhau làm tách vòng đời và đường truyền lỗi
+## Calling Nested subscribe() Splits Lifecycle and Error Propagation
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Ta thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Một lỗi thiết kế dễ gặp là gọi `subscribe()` bên trong một service, toán tử hoặc callback trong khi Publisher bên ngoài vẫn đang được ghép. Lời gọi đó tạo ra một subscription mới, độc lập với subscription của pipeline chính.
+In the **REACTIVE_PROGRAMMING** module, we learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. We practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. A common design mistake is calling `subscribe()` inside a service, operator, or callback while an outer Publisher is still being composed. That call creates a new subscription that is independent of the main pipeline's subscription.
 
-Kết quả là hai luồng công việc có vòng đời riêng. Pipeline bên ngoài có thể hoàn tất trước khi công việc bên trong hoàn tất; lỗi của công việc bên trong không tự đi vào `onError` của pipeline ngoài; cancellation và demand từ Subscriber cuối không tự điều khiển subscription lồng nhau. Các context gắn với subscription, như reactive transaction hoặc Reactor Context, cũng có thể bị tách khỏi đường thực thi ban đầu.
+As a result, two streams of work end up with separate lifecycles. The outer pipeline may complete before the inner work finishes; errors from the inner work do not automatically enter the outer pipeline's `onError`; and cancellation and demand from the final Subscriber do not automatically control the nested subscription. Context tied to the subscription—such as a reactive transaction or Reactor Context—can also become detached from the original execution path.
 
-Cách khắc phục thường là trả Publisher từ phương thức và ghép nó bằng toán tử phù hợp: `flatMap` khi bước sau trả Publisher và cần kết quả của nó, `then` khi chỉ cần chờ một thao tác hoàn tất, `zip` hoặc `Mono.when` khi cần phối hợp các nguồn độc lập. `subscribe()` vẫn cần thiết ở ranh giới tiêu thụ, nhưng nơi đó phải sở hữu rõ ràng vòng đời công việc.
+The fix is usually to return the Publisher from the method and compose it with the appropriate operator: `flatMap` when the next step returns a Publisher and needs its result, `then` when you only need to wait for an operation to complete, or `zip` / `Mono.when` when coordinating independent sources. `subscribe()` is still necessary at a consumption boundary, but that boundary must explicitly own the work's lifecycle.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `subscribe()` tạo một subscription độc lập.
-- Nhận diện nested subscription trong `doOnNext`, service và callback.
-- Phân tích việc tách subscription ảnh hưởng tới completion, error, cancellation và demand.
-- Giải thích vì sao reactive transaction và Reactor Context không tự truyền sang subscription mới.
-- Thay nested `subscribe()` bằng `flatMap`, `then`, `zip` hoặc `Mono.when`.
-- Phân biệt tác vụ thuộc request với công việc nền cần tiếp tục độc lập.
-- Chọn đúng ranh giới để subscribe và quản lý `Disposable`.
-- Kiểm thử đường truyền lỗi và cancellation bằng `StepVerifier`.
+- Explain why `subscribe()` creates an independent subscription.
+- Identify nested subscriptions in `doOnNext`, services, and callbacks.
+- Analyze how splitting subscriptions affects completion, errors, cancellation, and demand.
+- Explain why reactive transactions and Reactor Context do not automatically propagate to a new subscription.
+- Replace nested `subscribe()` with `flatMap`, `then`, `zip`, or `Mono.when`.
+- Distinguish request-scoped tasks from background work that needs to continue independently.
+- Choose the right boundary to subscribe and manage `Disposable`.
+- Test error propagation and cancellation using `StepVerifier`.
 
-## 1. subscribe() thực hiện điều gì?
+## 1. What Does subscribe() Actually Do?
 
-Một Publisher mô tả nguồn dữ liệu hoặc một quy trình xử lý. Khi Subscriber đăng ký, Publisher thiết lập subscription và bắt đầu trao đổi tín hiệu theo hợp đồng Reactive Streams:
+A Publisher describes a data source or a processing workflow. When a Subscriber registers, the Publisher establishes a subscription and begins exchanging signals according to the Reactive Streams contract:
 
-- `onSubscribe`: Publisher cung cấp Subscription cho Subscriber.
-- `request(n)`: Subscriber yêu cầu số phần tử có thể nhận.
-- `onNext(value)`: Publisher phát một phần tử theo demand.
-- `onError(error)`: Publisher kết thúc do lỗi.
-- `onComplete()`: Publisher kết thúc bình thường.
-- `cancel()`: Subscriber yêu cầu dừng subscription.
+- `onSubscribe`: The Publisher provides a Subscription to the Subscriber.
+- `request(n)`: The Subscriber requests the number of elements it can receive.
+- `onNext(value)`: The Publisher emits an element according to demand.
+- `onError(error)`: The Publisher terminates due to an error.
+- `onComplete()`: The Publisher terminates normally.
+- `cancel()`: The Subscriber requests to stop the subscription.
 
-Trong Reactor, gọi `subscribe()` là một cách tạo Subscriber và bắt đầu tiêu thụ Publisher. Một số overload trả về `Disposable` để bên gọi có thể hủy subscription đó.
+In Reactor, calling `subscribe()` is a way to create a Subscriber and begin consuming a Publisher. Several overloads return a `Disposable` so the caller can cancel that subscription.
 
 ~~~java
 Mono<Order> publisher = orderRepository.findById(orderId);
 
-// Chưa có subscription: nguồn cold thường chưa thực thi truy vấn.
+// Not subscribed yet: a cold source typically has not executed the query.
 Disposable subscription = publisher.subscribe(
     order -> log.info("Loaded order {}", order.id()),
     error -> log.error("Could not load order", error),
@@ -45,7 +45,7 @@ Disposable subscription = publisher.subscribe(
 );
 ~~~
 
-Đoạn mã trên tạo một subscription riêng. Nếu cùng Publisher được subscribe lần nữa, nguồn cold có thể thực thi lại từ đầu:
+The code above creates a separate subscription. If the same Publisher is subscribed to again, a cold source may execute again from the start:
 
 ~~~java
 Mono<Order> publisher = orderRepository.findById(orderId);
@@ -54,16 +54,16 @@ publisher.subscribe(this::updateScreen);
 publisher.subscribe(this::writeAudit);
 ~~~
 
-Hai subscription không tự hợp thành một workflow. Chúng có thể thực hiện hai lần truy vấn, có thời điểm hoàn tất khác nhau và nhận lỗi độc lập. Với hot Publisher, subscriber thứ hai còn có thể chỉ nhìn thấy những tín hiệu phát sau thời điểm nó đăng ký, tùy semantics của nguồn.
+Two subscriptions do not automatically combine into a single workflow. They may execute two queries, finish at different times, and receive errors independently. With a hot Publisher, the second subscriber may also only see signals emitted after the moment it registers, depending on the source's semantics.
 
-**Nested subscription** xảy ra khi một subscription được tạo trong lúc xử lý tín hiệu của một subscription khác, ví dụ gọi `subscribe()` trong `doOnNext` hoặc trong một hàm service đang trả Publisher.
+A **nested subscription** occurs when a subscription is created while handling signals of another subscription—for example, calling `subscribe()` inside `doOnNext` or inside a service method that returns a Publisher.
 
-## 2. Ví dụ sai: subscribe trong doOnNext
+## 2. Wrong Example: subscribe() Inside doOnNext
 
-Giả sử khi đọc đơn hàng, hệ thống cần ghi nhận audit:
+Suppose that when reading an order, the system needs to record an audit entry:
 
 ~~~java
-// Không nên: audit có subscription riêng.
+// Avoid: audit has its own subscription.
 Mono<Order> findOrder(String orderId) {
     return orderRepository.findById(orderId)
         .doOnNext(order ->
@@ -72,23 +72,23 @@ Mono<Order> findOrder(String orderId) {
 }
 ~~~
 
-Pipeline ngoài trả về `Mono<Order>`. Khi repository phát Order, callback gọi `subscribe()` để khởi động thao tác audit. Nhưng `doOnNext` chỉ là callback quan sát tín hiệu; nó không ghép Publisher audit vào pipeline ngoài.
+The outer pipeline returns `Mono<Order>`. When the repository emits an Order, the callback calls `subscribe()` to start the audit operation. However, `doOnNext` is only a signal-observation callback; it does not compose the audit Publisher into the outer pipeline.
 
-Điều đó dẫn tới một số hệ quả:
+This leads to several consequences:
 
-1. Pipeline tìm đơn hàng có thể phát Order và hoàn tất ngay, trong khi audit vẫn đang chạy.
-2. Caller không thể chờ audit hoàn tất trước khi trả kết quả.
-3. `onErrorResume` ở caller không nhận được lỗi từ audit.
-4. Caller hủy subscription tìm đơn hàng không tự hủy subscription audit.
-5. Demand của Subscriber cuối không điều tiết demand của audit.
-6. Reactive transaction của pipeline ngoài không tự bao bọc thao tác audit.
-7. Test chỉ xác minh được kết quả tìm đơn hàng, trừ khi test quản lý riêng subscription audit.
+1. The order-lookup pipeline can emit the Order and complete immediately while the audit is still running.
+2. The caller cannot wait for the audit to finish before returning the result.
+3. `onErrorResume` on the caller side does not receive errors from the audit.
+4. Cancelling the order-lookup subscription does not automatically cancel the audit subscription.
+5. Demand from the final Subscriber does not regulate the audit's demand.
+6. The outer pipeline's reactive transaction does not automatically wrap the audit operation.
+7. Tests can only verify the order-lookup result unless the test separately tracks the audit subscription.
 
-Nếu audit là một phần của nghiệp vụ đọc đơn hàng, những hành vi này làm hợp đồng của API không rõ ràng. Caller tưởng rằng thao tác đã hoàn tất khi nhận được kết quả, nhưng một phần công việc vẫn còn chạy ở nơi khác.
+If auditing is part of the business operation of reading an order, these behaviors make the API contract unclear. The caller assumes the operation is complete upon receiving the result, while part of the work is still running elsewhere.
 
-## 3. Ghép Publisher con bằng flatMap
+## 3. Composing the Inner Publisher with flatMap
 
-Nếu thao tác audit cần hoàn tất trước khi phát đơn hàng, hãy dùng `flatMap` để kết hợp Publisher con:
+If the audit operation must complete before emitting the order, use `flatMap` to compose the inner Publisher:
 
 ~~~java
 Mono<Order> findOrder(String orderId) {
@@ -100,28 +100,28 @@ Mono<Order> findOrder(String orderId) {
 }
 ~~~
 
-`auditRepository.recordViewed(order)` trả về `Mono<Void>`. `thenReturn(order)` chờ audit hoàn tất rồi phát lại Order ban đầu. Vì Publisher con nằm trong chuỗi `flatMap`, pipeline ngoài chỉ hoàn tất sau khi audit hoàn tất.
+`auditRepository.recordViewed(order)` returns `Mono<Void>`. `thenReturn(order)` waits for the audit to complete and then re-emits the original Order. Because the inner Publisher sits inside the `flatMap` chain, the outer pipeline only completes after the audit completes.
 
-Đường truyền tín hiệu giờ đây liền mạch:
+The signal path is now seamless:
 
 ~~~mermaid
 flowchart TD
-    A[Caller subscribe] --> B[orderRepository.findById]
-    B --> C{Có Order?}
-    C -->|Có| D[flatMap]
+    A[Caller subscribes] --> B[orderRepository.findById]
+    B --> C{Order present?}
+    C -->|Yes| D[flatMap]
     D --> E[auditRepository.recordViewed]
     E --> F[thenReturn Order]
-    F --> G[Caller nhận Order]
-    E -->|Lỗi| H[onError của pipeline]
-    H --> I[Caller xử lý lỗi]
+    F --> G[Caller receives Order]
+    E -->|Error| H[Pipeline onError]
+    H --> I[Caller handles error]
     G --> J[Complete]
 ~~~
 
-Nếu audit lỗi, lỗi truyền qua `flatMap` tới Subscriber cuối. Caller có thể quyết định trả lỗi, fallback hoặc ghi nhận kết quả nghiệp vụ theo đúng hợp đồng.
+If the audit fails, the error propagates through `flatMap` to the final Subscriber. The caller can decide whether to return an error, fall back, or record a business outcome according to the contract.
 
-### map và flatMap khác nhau thế nào?
+### How Do map and flatMap Differ?
 
-Dùng `map` khi hàm biến đổi nhận một giá trị và trả về một giá trị đồng bộ:
+Use `map` when the transformation function takes a value and returns a synchronous value:
 
 ~~~java
 Mono<OrderView> view =
@@ -129,7 +129,7 @@ Mono<OrderView> view =
         .map(this::toView);
 ~~~
 
-Dùng `flatMap` khi hàm biến đổi trả về một Publisher khác:
+Use `flatMap` when the transformation function returns another Publisher:
 
 ~~~java
 Mono<OrderView> view =
@@ -140,11 +140,11 @@ Mono<OrderView> view =
         );
 ~~~
 
-Nếu dùng `map` với hàm trả Publisher, kiểu kết quả sẽ bị lồng, chẳng hạn `Mono<Mono<Customer>>`. `flatMap` ghép Publisher con vào cùng chuỗi để Subscriber cuối nhận `Customer`.
+If you use `map` with a function that returns a Publisher, the resulting type becomes nested, such as `Mono<Mono<Customer>>`. `flatMap` flattens the inner Publisher into the same chain so the final Subscriber receives `Customer`.
 
-## 4. Dùng then khi không cần giá trị của bước trước
+## 4. Use then When You Do Not Need the Previous Step's Value
 
-Nhiều thao tác bất đồng bộ chỉ cần hoàn tất hoặc báo lỗi, không cần trả dữ liệu. `then` thể hiện quan hệ tuần tự đó:
+Many asynchronous operations only need to complete or report an error without returning data. `then` expresses that sequential relationship:
 
 ~~~java
 Mono<Void> processOrder(Order order) {
@@ -154,9 +154,9 @@ Mono<Void> processOrder(Order order) {
 }
 ~~~
 
-Các bước chạy lần lượt. Nếu lưu đơn hàng lỗi, audit và notification không chạy. Nếu audit lỗi, notification không chạy. Toàn bộ workflow được biểu diễn bằng một `Mono<Void>`.
+The steps run one after another. If saving the order fails, audit and notification do not run. If audit fails, notification does not run. The entire workflow is represented by a single `Mono<Void>`.
 
-Nếu cần trả kết quả sau cùng, dùng `thenReturn`:
+If you need to return a final result, use `thenReturn`:
 
 ~~~java
 Mono<OrderReceipt> processOrder(Order order) {
@@ -169,11 +169,11 @@ Mono<OrderReceipt> processOrder(Order order) {
 }
 ~~~
 
-`then` không phát giá trị của Publisher trước. Nó chờ Publisher đó hoàn tất rồi mới subscribe Publisher kế tiếp. Nếu cần giá trị của bước trước, giữ giá trị trong `flatMap` hoặc dùng `thenReturn`.
+`then` does not emit the previous Publisher's value. It waits for that Publisher to complete and only then subscribes to the next Publisher. If you need the previous step's value, keep it in scope inside `flatMap` or use `thenReturn`.
 
-## 5. Phối hợp các công việc độc lập
+## 5. Coordinating Independent Work
 
-Nếu nhiều Publisher độc lập và đều phải hoàn tất, có thể dùng `Mono.when`:
+If multiple Publishers are independent and all must complete, you can use `Mono.when`:
 
 ~~~java
 Mono<Void> updateRelatedSystems(Order order) {
@@ -185,9 +185,9 @@ Mono<Void> updateRelatedSystems(Order order) {
 }
 ~~~
 
-Các nguồn được phối hợp trong cùng một Publisher. Subscriber cuối có một điểm quan sát completion, error và cancellation cho nhóm công việc. `Mono.when` hoàn tất khi các nguồn hoàn tất; nếu một nguồn lỗi, kết quả lỗi và các nguồn còn lại được toán tử quản lý có thể bị hủy.
+The sources are coordinated within a single Publisher. The final Subscriber has one point for observing completion, errors, and cancellation for the group of tasks. `Mono.when` completes when all sources complete; if one source errors, the result errors and remaining sources managed by the operator may be cancelled.
 
-Nếu cần kết quả từ nhiều nguồn, dùng `Mono.zip`:
+If you need results from multiple sources, use `Mono.zip`:
 
 ~~~java
 Mono<OrderSummary> summary(String orderId) {
@@ -206,26 +206,26 @@ Mono<OrderSummary> summary(String orderId) {
 }
 ~~~
 
-Không cần tạo subscription riêng cho từng nguồn. `zip` phối hợp chúng trong cùng chuỗi và chỉ phát kết quả khi mỗi nguồn cung cấp giá trị. Nếu một nguồn hoàn tất rỗng, zip có thể hoàn tất rỗng; hãy biểu diễn giá trị tùy chọn bằng `defaultIfEmpty` nếu nghiệp vụ yêu cầu.
+There is no need to create separate subscriptions for each source. `zip` coordinates them in the same chain and emits a result only when each source provides a value. If a source completes empty, `zip` can complete empty; represent optional values with `defaultIfEmpty` if the business logic requires it.
 
-### Chọn toán tử theo quan hệ giữa các bước
+### Choosing an Operator Based on Step Relationships
 
-| Nhu cầu | Toán tử thường dùng | Kết quả |
+| Need | Common Operator | Result |
 |---|---|---|
-| Biến đổi đồng bộ một giá trị | `map` | Một giá trị mới |
-| Bước sau trả Publisher và phụ thuộc giá trị trước | `flatMap` | Ghép Publisher con |
-| Chờ bước trước rồi chạy bước sau | `then` | Publisher của bước sau |
-| Chờ bước trước rồi phát giá trị cố định | `thenReturn` | Giá trị được giữ lại |
-| Chờ nhiều tác vụ độc lập hoàn tất | `Mono.when` | `Mono<Void>` |
-| Kết hợp kết quả từ nhiều nguồn | `Mono.zip` | Một tuple hoặc kết quả đã ánh xạ |
-| Xử lý nhiều phần tử với thứ tự nguồn | `concatMap` | Inner được xử lý tuần tự |
-| Xử lý nhiều phần tử có concurrency | `flatMap` | Inner có thể chạy đồng thời |
+| Synchronously transform a single value | `map` | A new value |
+| Next step returns a Publisher and depends on the previous value | `flatMap` | Composes the inner Publisher |
+| Wait for the previous step, then run the next step | `then` | Publisher of the next step |
+| Wait for the previous step, then emit a fixed value | `thenReturn` | Retained value |
+| Wait for multiple independent tasks to complete | `Mono.when` | `Mono<Void>` |
+| Combine results from multiple sources | `Mono.zip` | A tuple or mapped result |
+| Process multiple elements in source order | `concatMap` | Inner Publishers processed sequentially |
+| Process multiple elements with concurrency | `flatMap` | Inner Publishers may run concurrently |
 
-Chọn toán tử dựa trên quan hệ dữ liệu và thứ tự nghiệp vụ, không dựa trên việc muốn "chạy ngay" hay "chạy nền".
+Choose operators based on data dependencies and business ordering, not on wanting something to "run immediately" or "run in the background."
 
-## 6. Lỗi từ subscription lồng nhau đi đâu?
+## 6. Where Do Errors from Nested Subscriptions Go?
 
-Xét ví dụ:
+Consider this example:
 
 ~~~java
 Mono<Order> result =
@@ -235,15 +235,15 @@ Mono<Order> result =
         );
 ~~~
 
-Nếu audit thất bại, lỗi thuộc subscription audit. Nó không trở thành lỗi của `result`. Do đó, đoạn xử lý sau không bắt được lỗi audit:
+If the audit fails, the error belongs to the audit subscription. It does not become an error of `result`. Consequently, the following handler cannot catch the audit error:
 
 ~~~java
 result.onErrorResume(error -> fallbackOrder());
 ~~~
 
-`onErrorResume` chỉ xử lý lỗi truyền qua Publisher mà nó đang đứng trên đó. Nó không thể quan sát một subscription độc lập được tạo bên trong callback.
+`onErrorResume` only handles errors propagating through the Publisher it is attached to. It cannot observe an independent subscription created inside a callback.
 
-Nếu dùng `subscribe()` không cung cấp error consumer, Reactor phải chuyển lỗi không được xử lý tới cơ chế lỗi không được tiêu thụ của subscription, có thể dẫn đến log hoặc dropped-error hook tùy cấu hình. Nếu cung cấp error consumer, lỗi được xử lý ở callback riêng, nhưng vẫn không quay lại pipeline ngoài:
+If you use `subscribe()` without an error consumer, Reactor must forward the unhandled error to the subscription's unconsumed-error mechanism, which may result in logging or triggering the dropped-error hook depending on configuration. If you supply an error consumer, the error is handled in a separate callback, yet still does not return to the outer pipeline:
 
 ~~~java
 .doOnNext(order ->
@@ -255,11 +255,11 @@ Nếu dùng `subscribe()` không cung cấp error consumer, Reactor phải chuy�
 )
 ~~~
 
-Đoạn này có thể làm lỗi audit bớt im lặng, nhưng không giải quyết vấn đề composition. Pipeline ngoài vẫn không chờ audit và caller vẫn không nhận lỗi đó. Nếu audit là một phần của hợp đồng, hãy ghép Publisher bằng `flatMap` hoặc `then`.
+This snippet may make the audit failure less silent, but it does not solve the composition problem. The outer pipeline still does not wait for the audit, and the caller still does not receive that error. If auditing is part of the contract, compose the Publisher with `flatMap` or `then`.
 
-### Đặt recovery ở đúng ranh giới
+### Placing Recovery at the Right Boundary
 
-Khi đã ghép đúng, có thể xử lý lỗi ngay ở bước con nếu nghiệp vụ cho phép:
+Once properly composed, you can handle errors right on the inner step if business rules allow it:
 
 ~~~java
 Mono<Order> findOrder(String orderId) {
@@ -275,13 +275,13 @@ Mono<Order> findOrder(String orderId) {
 }
 ~~~
 
-Ví dụ này cho phép đọc đơn hàng tiếp tục khi audit gặp đúng loại lỗi được chấp nhận. Các lỗi khác vẫn truyền ra ngoài. Nếu audit bắt buộc phải thành công, không dùng fallback rỗng; hãy để lỗi truyền tới caller.
+This example allows reading the order to continue when the audit encounters a specific acceptable error type. Other errors still propagate outward. If the audit must succeed, do not use an empty fallback; let the error propagate to the caller.
 
-## 7. Cancellation không tự truyền vào subscription độc lập
+## 7. Cancellation Does Not Automatically Propagate to Independent Subscriptions
 
-Một lợi ích quan trọng của composition là cancellation truyền qua chuỗi Publisher được ghép. Khi Subscriber cuối hủy, Reactor yêu cầu các toán tử và Publisher con đang hoạt động dừng theo hợp đồng của chúng.
+A key benefit of composition is that cancellation propagates through the composed chain of Publishers. When the final Subscriber cancels, Reactor requests active operators and inner Publishers to stop according to their contracts.
 
-Với nested subscription:
+With a nested subscription:
 
 ~~~java
 Mono<Order> result =
@@ -291,9 +291,9 @@ Mono<Order> result =
         );
 ~~~
 
-Caller hủy `result`, nhưng subscription audit đã được tạo riêng và không được pipeline ngoài quản lý. Audit có thể tiếp tục chạy sau khi request HTTP đã kết thúc.
+The caller cancels `result`, but the audit subscription was created separately and is not managed by the outer pipeline. The audit may continue running after the HTTP request has ended.
 
-Với `flatMap`:
+With `flatMap`:
 
 ~~~java
 Mono<Order> result =
@@ -304,9 +304,9 @@ Mono<Order> result =
         );
 ~~~
 
-Cancellation từ caller được truyền tới Publisher audit đang hoạt động. Adapter database hoặc HTTP có thể hủy công việc bên dưới nếu hỗ trợ. Nếu thao tác đã commit ở hệ thống từ xa, cancellation không tự rollback tác dụng phụ đó.
+Cancellation from the caller is propagated to the active audit Publisher. The database or HTTP adapter can cancel the underlying work if supported. If the operation has already committed on a remote system, cancellation does not automatically roll back that side effect.
 
-### Kiểm thử cancellation propagation
+### Testing Cancellation Propagation
 
 ~~~java
 AtomicBoolean innerSubscribed = new AtomicBoolean();
@@ -329,13 +329,13 @@ StepVerifier.create(workflow)
 assertThat(innerCancelled).isTrue();
 ~~~
 
-Inner Publisher không bao giờ hoàn tất. Khi verifier hủy workflow, `flatMap` chuyển cancellation tới inner; callback xác nhận nó đã bị hủy. Nếu inner được khởi động bằng nested `subscribe()`, cancellation của workflow ngoài không bảo đảm hủy inner đó.
+The inner Publisher never completes. When the verifier cancels the workflow, `flatMap` forwards the cancellation to the inner Publisher; the callback confirms it was cancelled. If the inner Publisher had been started via a nested `subscribe()`, cancelling the outer workflow would not guarantee cancelling that inner Publisher.
 
-## 8. Demand và backpressure cũng bị tách
+## 8. Demand and Backpressure Are Also Split
 
-Một subscription có demand riêng. Khi Subscriber cuối yêu cầu một phần tử từ pipeline ngoài, demand đó đi qua các toán tử của pipeline ngoài. Subscription được tạo bằng nested `subscribe()` có Subscriber riêng và có thể yêu cầu dữ liệu theo cách hoàn toàn khác.
+Each subscription has its own demand. When the final Subscriber requests one element from the outer pipeline, that demand flows through the outer pipeline's operators. A subscription created with nested `subscribe()` has its own Subscriber and may request data in a completely different way.
 
-Ví dụ:
+For example:
 
 ~~~java
 Flux<Order> orders = orderRepository.findRecent()
@@ -344,9 +344,9 @@ Flux<Order> orders = orderRepository.findRecent()
     );
 ~~~
 
-Subscriber cuối điều tiết demand của `orders`, nhưng không điều tiết demand của các `auditStream` được subscribe riêng. Nếu mỗi order tạo một subscription audit và mỗi subscription yêu cầu không giới hạn, hệ thống có thể tạo nhiều công việc đồng thời mà caller không kiểm soát được.
+The final Subscriber regulates demand for `orders`, but it does not regulate demand for the separately subscribed `auditStream` instances. If each order spawns an audit subscription and each subscription requests unbounded demand, the system can generate substantial concurrent work beyond the caller's control.
 
-Ghép Publisher con bằng `flatMap` cho phép đặt concurrency:
+Composing the inner Publisher with `flatMap` lets you bound concurrency:
 
 ~~~java
 Flux<Order> orders =
@@ -358,15 +358,15 @@ Flux<Order> orders =
         );
 ~~~
 
-Ví dụ này giới hạn tối đa tám Publisher con đang hoạt động đồng thời. Nếu mỗi order cần xử lý tuần tự, dùng `concatMap`. Cần nhớ rằng concurrency và prefetch vẫn có thể tạo buffer nội bộ; chọn giới hạn theo năng lực database, connection pool và dịch vụ phụ thuộc.
+This example limits active inner Publishers to at most eight concurrently. If each order must be processed sequentially, use `concatMap`. Keep in mind that concurrency and prefetch can still allocate internal buffers; choose limits based on the capacity of your database, connection pool, and downstream services.
 
-Không dùng nested `subscribe()` để né backpressure hoặc tạo "fire-and-forget" hàng loạt. Nếu công việc cần chạy độc lập, hãy đưa nó vào một cơ chế job/message có giới hạn và lưu bền vững.
+Do not use nested `subscribe()` to bypass backpressure or create bulk "fire-and-forget" tasks. If work needs to run independently, place it into a bounded, durable job/message mechanism.
 
-## 9. Reactor Context và transaction bị tách khỏi caller
+## 9. Reactor Context and Transactions Are Detached from the Caller
 
-Reactor Context gắn với subscription, không phải một biến toàn cục. Nó thường mang correlation ID, security context hoặc dữ liệu phục vụ reactive transaction.
+Reactor Context is tied to a subscription, not a global variable. It typically carries a correlation ID, security context, or data supporting reactive transactions.
 
-Ví dụ một chuỗi gắn correlation ID:
+Example of a chain carrying a correlation ID:
 
 ~~~java
 Mono<OrderView> view =
@@ -378,11 +378,11 @@ Mono<OrderView> view =
         );
 ~~~
 
-Các bước được ghép nằm trên cùng subscription và có thể đọc context tương ứng bằng `deferContextual`.
+The composed steps sit on the same subscription and can read the corresponding context via `deferContextual`.
 
-Nếu callback gọi `subscribe()` tạo subscription mới, subscription đó không tự kế thừa Reactor Context của caller. Context phải được truyền rõ ràng nếu thực sự cần, nhưng với workflow thuộc cùng request, giải pháp đúng thường là giữ các Publisher trong cùng chuỗi.
+If a callback calls `subscribe()` to create a new subscription, that subscription does not automatically inherit the caller's Reactor Context. Context must be propagated explicitly if truly needed, though for request-scoped workflows the right solution is usually keeping all Publishers in the same chain.
 
-Reactive transaction cũng gắn với context của subscription. Ví dụ:
+Reactive transactions are also tied to the subscription's context. For example:
 
 ~~~java
 Mono<Void> createOrder(Order order) {
@@ -395,20 +395,20 @@ Mono<Void> createOrder(Order order) {
 }
 ~~~
 
-Các thao tác tham gia transaction nếu chúng dùng cùng transaction manager và transactional resource. Nếu `auditRepository.recordCreated` được gọi bằng nested `subscribe()`, nó có thể chạy ngoài transaction của caller và commit độc lập. Điều này phá vỡ kỳ vọng rollback cùng nhau.
+Operations participate in the transaction if they share the same transaction manager and transactional resource. If `auditRepository.recordCreated` is called via a nested `subscribe()`, it may run outside the caller's transaction and commit independently. This breaks all-or-nothing rollback expectations.
 
-Một subscription độc lập không thể được coi là một phần của reactive transaction chỉ vì nó được tạo bên trong một callback của pipeline transactional.
+An independent subscription cannot be treated as part of a reactive transaction merely because it was created inside a callback of a transactional pipeline.
 
-## 10. Phân biệt tác vụ thuộc request với tác vụ nền
+## 10. Distinguishing Request-Scoped Tasks from Background Work
 
-Không phải mọi tác vụ đều cần nằm trong vòng đời HTTP request. Cần xác định rõ hợp đồng nghiệp vụ:
+Not every task needs to live within the HTTP request lifecycle. You need to define the business contract clearly:
 
-- Nếu tác vụ là một phần của kết quả request, ghép nó vào Publisher response.
-- Nếu tác vụ có thể bỏ khi client rời đi, để cancellation truyền tới nguồn và cleanup tài nguyên.
-- Nếu tác vụ phải tiếp tục sau khi client rời đi, ghi nhận nó như một job hoặc message bền vững rồi để worker riêng sở hữu.
-- Nếu tác vụ chỉ là metric/log nhẹ, dùng hook quan sát phù hợp; tránh tạo subscription con cho một công việc bất đồng bộ lớn.
+- If the task is part of the request's result, compose it into the response Publisher.
+- If the task can be aborted when the client leaves, let cancellation propagate to the source and clean up resources.
+- If the task must continue after the client leaves, persist it as a durable job or message and let a dedicated worker own it.
+- If the task is only lightweight metrics or logging, use an appropriate observation hook; avoid spawning a nested subscription for substantial asynchronous work.
 
-### Tác vụ thuộc request
+### Request-Scoped Tasks
 
 ~~~java
 Mono<OrderReceipt> placeOrder(OrderCommand command) {
@@ -426,11 +426,11 @@ Mono<OrderReceipt> placeOrder(OrderCommand command) {
 }
 ~~~
 
-Caller hoặc WebFlux framework sở hữu subscription. Nếu một bước lỗi, lỗi truyền tới caller. Nếu request bị hủy trước khi hoàn tất, cancellation có thể truyền tới bước đang hoạt động. Những tác dụng phụ đã commit vẫn cần chính sách idempotency/đối soát.
+The caller or the WebFlux framework owns the subscription. If a step fails, the error propagates to the caller. If the request is cancelled before completion, cancellation can propagate to the currently active step. Side effects that have already committed still require idempotency/reconciliation policies.
 
-### Tác vụ phải tiếp tục độc lập
+### Tasks That Must Continue Independently
 
-Nếu yêu cầu xuất báo cáo cần tiếp tục dù client disconnect, hãy lưu job và outbox trước khi trả xác nhận:
+If a report export request must continue even if the client disconnects, persist the job and outbox entry before returning confirmation:
 
 ~~~java
 Mono<JobAccepted> submitExport(ExportCommand command) {
@@ -444,21 +444,21 @@ Mono<JobAccepted> submitExport(ExportCommand command) {
 }
 ~~~
 
-Sau khi transaction commit, worker outbox hoặc message consumer xử lý job. Worker có vòng đời riêng, retry có giới hạn, trạng thái bền vững và cơ chế đối soát. HTTP request chỉ nhận job ID; không cần giữ một nested subscription sống sau response.
+After the transaction commits, an outbox worker or message consumer processes the job. The worker has its own lifecycle, bounded retries, persistent state, and reconciliation mechanism. The HTTP request only receives a job ID; there is no need to keep a nested subscription alive after the response.
 
-## 11. Subscribe ở ranh giới tiêu thụ có chủ sở hữu
+## 11. Subscribing at an Owned Consumption Boundary
 
-Một ứng dụng cần có nơi subscribe. Điều quan trọng là subscription phải thuộc về thành phần có thể quản lý vòng đời và outcome.
+An application needs places where it subscribes. What matters is that the subscription belongs to a component capable of managing its lifecycle and outcome.
 
-Các ranh giới thường gặp:
+Common boundaries include:
 
-- Spring WebFlux tiêu thụ Publisher được controller trả về.
-- Một reactive message listener framework nhận Publisher và quản lý acknowledgement.
-- Một worker imperative tích hợp với API chỉ nhận callback và phải subscribe có chủ đích.
-- Entry point của ứng dụng batch hoặc command-line.
-- Một thành phần scheduler kích hoạt tác vụ định kỳ.
+- Spring WebFlux consuming the Publisher returned by a controller.
+- A reactive message listener framework receiving a Publisher and managing acknowledgement.
+- An imperative worker integrating with a callback-only API that subscribes intentionally.
+- The entry point of a batch or command-line application.
+- A scheduler component triggering periodic tasks.
 
-Ví dụ một worker imperative sở hữu subscription:
+Example of an imperative worker owning a subscription:
 
 ~~~java
 Disposable startReport(String reportId) {
@@ -473,15 +473,15 @@ Disposable startReport(String reportId) {
 }
 ~~~
 
-Worker phải giữ và quản lý `Disposable` nếu cần hủy khi shutdown. Nó cũng phải quyết định retry, trạng thái job, metric và cách phục hồi. Với công việc quan trọng, subscription trong bộ nhớ không thay thế hàng đợi bền vững hoặc job store.
+The worker must retain and manage the `Disposable` if cancellation is needed during shutdown. It must also decide retries, job status, metrics, and recovery. For critical work, an in-memory subscription is no substitute for a durable queue or job store.
 
-Tránh subscribe trong controller, service nghiệp vụ hoặc repository chỉ để "cho nó chạy". Hãy để các tầng đó trả Publisher lên phía caller.
+Avoid subscribing inside controllers, business services, or repositories just to "make it run." Let those layers return Publishers up to the caller.
 
-## 12. Những biến thể nested subscription thường bị bỏ sót
+## 12. Commonly Overlooked Variants of Nested Subscriptions
 
-Nested subscription không chỉ xuất hiện trong một lời gọi `subscribe()` nhìn thấy rõ. Hãy chú ý các dạng sau:
+Nested subscriptions do not only appear as an obvious `subscribe()` call. Watch out for the following patterns:
 
-### Subscribe trong doOnSuccess hoặc doOnNext
+### Subscribing Inside doOnSuccess or doOnNext
 
 ~~~java
 Mono<Order> order =
@@ -489,18 +489,18 @@ Mono<Order> order =
         .doOnSuccess(value -> cacheClient.refresh(orderId).subscribe());
 ~~~
 
-Hook quan sát không ghép Publisher cache. Nếu refresh thuộc workflow, dùng `flatMap` hoặc `then`.
+Observation hooks do not compose the cache Publisher. If the refresh belongs to the workflow, use `flatMap` or `then`.
 
-### Subscribe trong vòng lặp
+### Subscribing Inside a Loop
 
 ~~~java
-// Không nên: mỗi phần tử tạo một subscription riêng.
+// Avoid: each element creates a separate subscription.
 orders.doOnNext(order ->
     notificationClient.send(order).subscribe()
 );
 ~~~
 
-Dùng `flatMap` với concurrency phù hợp:
+Use `flatMap` with appropriate concurrency:
 
 ~~~java
 orders.flatMap(
@@ -509,7 +509,7 @@ orders.flatMap(
 );
 ~~~
 
-### Subscribe trong hàm tiện ích
+### Subscribing Inside a Utility Method
 
 ~~~java
 void recordMetricAsync(Order order) {
@@ -517,9 +517,9 @@ void recordMetricAsync(Order order) {
 }
 ~~~
 
-Tên hàm tiện ích không làm thay đổi ownership. Nếu Publisher cần được chờ, trả nó về caller. Nếu đây là telemetry có thể bỏ, dùng metric client phù hợp hoặc queue có giới hạn và chính sách drop rõ ràng.
+Calling it a utility method does not change ownership. If the Publisher must be awaited, return it to the caller. If it is droppable telemetry, use a suitable metric client or a bounded queue with an explicit drop policy.
 
-### Subscribe trong onErrorResume
+### Subscribing Inside onErrorResume
 
 ~~~java
 .onErrorResume(error -> {
@@ -528,7 +528,7 @@ Tên hàm tiện ích không làm thay đổi ownership. Nếu Publisher cần �
 })
 ~~~
 
-Thông báo lỗi được tách khỏi pipeline. Nếu cần chờ notification trước khi hoàn tất recovery, ghép nó:
+The failure notification is detached from the pipeline. If you need to wait for the notification before completing recovery, compose it:
 
 ~~~java
 .onErrorResume(error ->
@@ -537,7 +537,7 @@ Thông báo lỗi được tách khỏi pipeline. Nếu cần chờ notification
 )
 ~~~
 
-Nếu cần trả một giá trị thay thế:
+If you need to return a fallback value:
 
 ~~~java
 .onErrorResume(error ->
@@ -546,40 +546,40 @@ Nếu cần trả một giá trị thay thế:
 )
 ~~~
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-- **subscribe() bên trong chỉ là cách viết ngắn:** nó tạo subscription độc lập với lifecycle riêng.
-- **Pipeline ngoài chờ Publisher được subscribe bên trong:** callback không tự ghép hoặc chờ Publisher con; dùng `flatMap` hoặc `then`.
-- **onErrorResume ngoài bắt được lỗi inner đã subscribe riêng:** lỗi của subscription độc lập không đi qua Publisher ngoài.
-- **Thêm error consumer là đã sửa đúng:** error consumer chỉ xử lý lỗi ở subscription riêng; caller vẫn không chờ hoặc điều khiển công việc đó.
-- **Cancel pipeline ngoài sẽ cancel mọi công việc đã khởi động:** nested subscription không tự nhận cancellation từ subscription cha.
-- **Demand của Subscriber cuối áp dụng cho mọi subscription:** mỗi subscription có demand riêng; nested subscription có thể tiêu thụ độc lập.
-- **doOnNext thích hợp để gọi dịch vụ reactive:** hook này dành cho quan sát; dùng toán tử composition để ghép Publisher.
-- **map có thể thay flatMap:** map với Publisher con tạo kiểu lồng như `Mono<Mono<T>>`; flatMap mới ghép nó.
-- **subscribe mới dùng chung reactive transaction:** transaction context gắn với subscription; nested subscription có thể chạy ngoài transaction.
-- **Reactor Context giống ThreadLocal toàn cục:** context thuộc đường subscription và không tự truyền sang subscription mới.
-- **subscribe() không có error consumer vẫn chuyển lỗi về caller:** lỗi không được xử lý thuộc subscription mới và đi tới cơ chế lỗi không được tiêu thụ của Reactor.
-- **Công việc cần sống sau HTTP request nên nested subscribe:** hãy lưu job/outbox và giao worker có vòng đời độc lập.
-- **share() tự sửa được ownership:** share có thể chia sẻ upstream giữa các Subscriber đang tham gia, nhưng không tạo transaction, không bảo đảm replay bền vững và không thay thế composition.
+- **Inner `subscribe()` is just a shorthand:** It creates an independent subscription with its own lifecycle.
+- **The outer pipeline waits for an internally subscribed Publisher:** Callbacks do not compose or await inner Publishers; use `flatMap` or `then`.
+- **Outer `onErrorResume` catches errors from a separately subscribed inner Publisher:** Errors from an independent subscription do not pass through the outer Publisher.
+- **Adding an error consumer fixes it properly:** An error consumer only handles errors in the separate subscription; the caller still does not wait for or control that work.
+- **Cancelling the outer pipeline cancels all started work:** Nested subscriptions do not automatically receive cancellation from the parent subscription.
+- **The final Subscriber's demand applies to every subscription:** Each subscription has its own demand; nested subscriptions can consume independently.
+- **`doOnNext` is suitable for calling reactive services:** This hook is for observation; use composition operators to chain Publishers.
+- **`map` can replace `flatMap`:** Mapping to an inner Publisher yields nested types such as `Mono<Mono<T>>`; `flatMap` is what composes it.
+- **A new `subscribe()` shares the reactive transaction:** Transaction context is bound to the subscription; nested subscriptions can run outside the transaction.
+- **Reactor Context is like a global `ThreadLocal`:** Context belongs to the subscription path and does not automatically propagate to a new subscription.
+- **`subscribe()` without an error consumer still forwards errors to the caller:** Unhandled errors belong to the new subscription and go to Reactor's unconsumed-error handler.
+- **Work that must outlive an HTTP request should use nested `subscribe()`:** Persist a job/outbox and delegate to a worker with an independent lifecycle.
+- **`share()` automatically fixes ownership:** `share` can share an upstream among active Subscribers, but it does not create transactions, guarantee durable replay, or replace composition.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercise
 
-Một service đọc đơn hàng rồi cần ghi audit, cập nhật cache và gửi notification. Audit và cache phải hoàn tất trước khi service trả kết quả; notification phải được lưu bền vững để worker gửi sau, kể cả khi client disconnect.
+A service reads an order and then needs to write an audit log, update a cache, and send a notification. The audit and cache update must finish before the service returns a result; the notification must be persisted durably for a worker to send later, even if the client disconnects.
 
-Hãy thiết kế lại API:
+Redesign the API:
 
-1. Phương thức service nên trả về `Mono<OrderReceipt>` hay `void`? Giải thích.
-2. Ghi audit và cập nhật cache nên ghép bằng toán tử nào nếu cả hai đều phải hoàn tất?
-3. Nếu cache update phụ thuộc dữ liệu do audit trả về, dùng `flatMap` hay `zip`?
-4. Nếu audit lỗi, caller có thể xử lý lỗi bằng cách nào khi Publisher được ghép đúng?
-5. Vì sao gọi `subscribe()` trong `doOnNext` không đáp ứng hợp đồng "phải hoàn tất trước khi trả kết quả"?
-6. Notification cần được lưu ở đâu để tiếp tục sau client disconnect?
-7. Nếu caller hủy request khi audit đang chạy, cancellation truyền qua chuỗi ra sao?
-8. Hãy viết một test `StepVerifier` xác minh lỗi audit tới caller và một test xác minh cancellation tới Publisher con.
-9. Hãy xác định ranh giới duy nhất nơi worker nền tiêu thụ outbox event và quản lý lỗi giao gửi.
+1. Should the service method return `Mono<OrderReceipt>` or `void`? Explain.
+2. Which operator should compose the audit write and cache update if both must complete?
+3. If the cache update depends on data returned by the audit, should you use `flatMap` or `zip`?
+4. If the audit fails, how can the caller handle the error when the Publishers are properly composed?
+5. Why does calling `subscribe()` inside `doOnNext` fail to satisfy the "must complete before returning the result" contract?
+6. Where should the notification be stored so it continues after client disconnection?
+7. If the caller cancels the request while the audit is running, how does cancellation propagate through the chain?
+8. Write a `StepVerifier` test verifying that the audit error reaches the caller, and a test verifying that cancellation reaches the inner Publisher.
+9. Identify the single boundary where the background worker consumes outbox events and manages delivery failures.
 
-**Gợi ý:** trả `Mono<OrderReceipt>`; ghép audit và cache bằng `flatMap`/`then` hoặc `Mono.when` tùy quan hệ phụ thuộc. Ghi notification outbox trong transaction phù hợp, rồi để worker xử lý sau commit. Dùng `StepVerifier` để xác minh terminal error và cancellation; không tạo nested subscription cho bất kỳ bước nào thuộc workflow response.
+**Hint:** Return `Mono<OrderReceipt>`; compose audit and cache using `flatMap`/`then` or `Mono.when` depending on dependencies. Write the notification outbox inside the appropriate transaction, then let the worker process it after commit. Use `StepVerifier` to verify terminal errors and cancellation; do not create nested subscriptions for any step belonging to the response workflow.
 
-## Kết luận
+## Conclusion
 
-Gọi `subscribe()` lồng nhau tạo một subscription độc lập, khiến pipeline ngoài mất quyền điều phối completion, lỗi, cancellation, demand và context của công việc bên trong. Nếu Publisher con thuộc cùng nghiệp vụ, hãy ghép nó bằng `flatMap`, `then`, `Mono.when` hoặc `Mono.zip` để caller có một đường tín hiệu thống nhất. Nếu công việc phải tiếp tục sau khi request kết thúc, hãy lưu job hoặc outbox bền vững và để worker riêng sở hữu subscription. Chỉ subscribe tại ranh giới tiêu thụ có trách nhiệm quản lý vòng đời, lỗi và tài nguyên; cách tổ chức đó làm cho API reactive dễ kết hợp, kiểm thử và vận hành.
+Calling nested `subscribe()` creates an independent subscription, causing the outer pipeline to lose control over the inner work's completion, errors, cancellation, demand, and context. If the inner Publisher belongs to the same business operation, compose it with `flatMap`, `then`, `Mono.when`, or `Mono.zip` so the caller has a unified signal path. If work must continue after the request ends, persist a durable job or outbox entry and let a separate worker own the subscription. Subscribe only at a consumption boundary responsible for managing lifecycle, errors, and resources; organizing code this way makes reactive APIs composable, testable, and operable.

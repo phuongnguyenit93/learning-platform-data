@@ -1,17 +1,17 @@
-# Gọi target cùng buildfile bằng antcall và phân biệt với depends
+# Invoking Same-Buildfile Targets with antcall and Distinguishing It from depends
 
-Trong Apache Ant, một build file thường có nhiều target như `clean`, `compile`, `test`, `package` và `release`. Các target có thể phụ thuộc vào nhau hoặc gọi một target khác để thực hiện một phần công việc. Hai cơ chế dễ bị nhầm lẫn là thuộc tính `depends` của target và task `antcall`.
+In Apache Ant, a build file typically has multiple targets such as `clean`, `compile`, `test`, `package`, and `release`. Targets can depend on one another or invoke another target to perform part of the work. Two mechanisms that are easily confused are a target's `depends` attribute and the `antcall` task.
 
-Cả hai đều có thể khiến một target khác được chạy, nhưng chúng phục vụ hai cách tổ chức build khác nhau:
+Both can cause another target to run, but they serve two different ways of organizing a build:
 
-- `depends` khai báo quan hệ phụ thuộc trong cùng một build graph. Target phụ thuộc được chạy trước target hiện tại trong cùng project invocation.
-- `antcall` gọi một target khác trong cùng build file thông qua một project context mới. Nó có thể truyền property cho lần gọi đó và phù hợp với quy trình cần chạy lại target với cấu hình riêng.
+- `depends` declares a dependency relationship within the same build graph. The depended-on target runs before the current target within the same project invocation.
+- `antcall` invokes another target in the same build file through a new project context. It can pass properties for that invocation and is suited for workflows that need to re-run a target with dedicated configuration.
 
-Chọn đúng cơ chế giúp build file dễ hiểu, tránh chạy lặp không cần thiết và tránh nhầm lẫn về property hoặc reference được chia sẻ giữa các target.
+Choosing the right mechanism keeps the build file easy to understand, avoids unnecessary repeated runs, and prevents confusion about properties or references shared across targets.
 
-## 1. Target và quan hệ phụ thuộc trong Ant
+## 1. Targets and Dependency Relationships in Ant
 
-Target là một đơn vị công việc có tên trong build file. Ví dụ:
+A target is a named unit of work in a build file. For example:
 
 ```xml
 <project name="sample-app" default="package">
@@ -32,9 +32,9 @@ Target là một đơn vị công việc có tên trong build file. Ví dụ:
 </project>
 ```
 
-Trong ví dụ này, ba target độc lập về mặt khai báo. Nếu chạy `ant package`, Ant chỉ chạy target `package`; nó không tự suy ra rằng phải chạy `clean` hoặc `compile` trước.
+In this example, the three targets are declaratively independent. If you run `ant package`, Ant only runs the `package` target; it does not automatically infer that `clean` or `compile` should run first.
 
-Để mô tả thứ tự công việc, bạn có thể khai báo quan hệ phụ thuộc bằng `depends`:
+To describe the order of work, you can declare dependency relationships using `depends`:
 
 ```xml
 <target name="package" depends="compile">
@@ -43,13 +43,13 @@ Trong ví dụ này, ba target độc lập về mặt khai báo. Nếu chạy `
 </target>
 ```
 
-Khi chạy `ant package`, Ant thực hiện `compile` trước rồi mới chạy nội dung của `package`.
+When running `ant package`, Ant executes `compile` first and then runs the body of `package`.
 
-Đây là cách thông thường để mô tả pipeline build: target nói rõ điều kiện tiên quyết của nó, còn Ant sắp xếp việc thực thi theo quan hệ phụ thuộc.
+This is the standard way to describe a build pipeline: a target states its prerequisites, and Ant orders execution according to dependency relationships.
 
-## 2. Dùng depends để khai báo prerequisite
+## 2. Using depends to Declare Prerequisites
 
-Thuộc tính `depends` nhận danh sách tên target, phân tách bằng dấu phẩy:
+The `depends` attribute accepts a comma-separated list of target names:
 
 ```xml
 <target name="compile">
@@ -65,15 +65,15 @@ Thuộc tính `depends` nhận danh sách tên target, phân tách bằng dấu 
 </target>
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ant package
 ```
 
-Ant bảo đảm các prerequisite được thực hiện trước target `package`. Vì `test` cũng phụ thuộc vào `compile`, target `compile` không bị chạy lại lần thứ hai trong cùng project invocation.
+Ant ensures prerequisites execute before the `package` target. Because `test` also depends on `compile`, the `compile` target is not run a second time within the same project invocation.
 
-Có thể biểu diễn quan hệ:
+This relationship can be represented as:
 
 ```text
 package
@@ -85,24 +85,24 @@ package
         +-- compile
 ```
 
-Mặc dù `compile` xuất hiện ở hai nhánh, Ant chỉ thực hiện target đó một lần trong cùng build invocation. Các target được xử lý theo thứ tự phụ thuộc; danh sách trong `depends` được viết theo thứ tự mà bạn muốn Ant xét các prerequisite.
+Even though `compile` appears on two branches, Ant executes that target only once within the same build invocation. Targets are processed in dependency order; the list in `depends` is written in the order you want Ant to evaluate the prerequisites.
 
-### Đặc điểm của depends
+### Characteristics of depends
 
-- Quan hệ phụ thuộc được khai báo tĩnh trong thuộc tính `depends`.
-- Các prerequisite chạy trước target phụ thuộc.
-- Tất cả target chạy trong cùng project context.
-- Property được thiết lập trong một prerequisite có thể được target chạy sau sử dụng.
-- Một target chỉ được thực hiện một lần trong cùng project invocation, kể cả khi nhiều target phụ thuộc vào nó.
-- `depends` không có cơ chế truyền tham số riêng cho từng lần chạy target.
+- Dependency relationships are statically declared in the `depends` attribute.
+- Prerequisites run before the dependent target.
+- All targets run in the same project context.
+- Properties set in a prerequisite can be used by targets that run later.
+- A target executes only once in the same project invocation, even when multiple targets depend on it.
+- `depends` has no mechanism to pass dedicated parameters for each target run.
 
-Nếu mục tiêu chỉ là bảo đảm `compile` chạy trước `package`, `depends` thường là lựa chọn phù hợp nhất.
+If the goal is simply to ensure `compile` runs before `package`, `depends` is usually the most appropriate choice.
 
-## 3. antcall là gì?
+## 3. What Is antcall?
 
-`antcall` là task dùng để gọi một target khác trong **cùng build file**. Khác với `depends`, lời gọi này được thực hiện như một lần chạy project mới, với project context riêng.
+`antcall` is a task used to invoke another target in the **same build file**. Unlike `depends`, this call executes as a new project run, with its own project context.
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```xml
 <target name="build-all">
@@ -110,14 +110,14 @@ Cú pháp cơ bản:
 </target>
 ```
 
-Trong đó:
+Where:
 
-- `target` là tên target muốn gọi.
-- Task `antcall` nằm trong phần thân của một target đang thực thi.
-- Target được gọi vẫn thuộc build file hiện tại.
-- Ant tạo project context mới cho lần gọi; các property và reference được truyền theo quy tắc của `antcall`.
+- `target` is the name of the target to invoke.
+- The `antcall` task sits inside the body of a currently executing target.
+- The invoked target still belongs to the current build file.
+- Ant creates a new project context for the call; properties and references are passed according to `antcall`'s rules.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="antcall-demo" default="build-all">
@@ -135,25 +135,25 @@ Ví dụ:
 </project>
 ```
 
-Chạy `ant build-all` sẽ thực hiện phần thân `build-all`, gọi target `compile`, rồi quay lại tiếp tục phần còn lại của `build-all`.
+Running `ant build-all` executes the body of `build-all`, invokes the `compile` target, and then returns to continue the rest of `build-all`.
 
-### antcall không phải lời gọi hàm Java
+### antcall Is Not a Java Method Call
 
-`antcall` có hình thức giống một lời gọi hàm, nhưng không có đầy đủ ngữ nghĩa của hàm:
+`antcall` looks like a function call, but it does not have full function semantics:
 
-- Không có giá trị trả về trực tiếp cho target gọi.
-- Không dùng chung project context với target gọi.
-- Property được tạo trong project được gọi không tự động quay về project gọi.
-- Có thể truyền property vào project được gọi bằng nested `param`.
-- Target được gọi có thể chạy lại trong một project invocation mới.
+- No direct return value to the calling target.
+- Does not share the project context with the calling target.
+- Properties created in the called project do not automatically return to the calling project.
+- Properties can be passed into the called project using nested `param`.
+- The called target can run again in a new project invocation.
 
-Hãy xem `antcall` như một lần thực thi build lồng bên trong build hiện tại, thay vì một phương thức có thể trả kết quả.
+Think of `antcall` as a nested build execution inside the current build, rather than a method that can return a result.
 
-## 4. Truyền tham số cho target bằng nested param
+## 4. Passing Parameters to a Target with Nested param
 
-Một điểm hữu ích của `antcall` là có thể truyền property riêng cho target được gọi thông qua nested element `<param>`.
+A useful aspect of `antcall` is that it can pass dedicated properties to the called target via the nested `<param>` element.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="multi-module" default="build-all" basedir=".">
@@ -176,11 +176,11 @@ Ví dụ:
 </project>
 ```
 
-Hai lần gọi truyền giá trị khác nhau cho property `module.name`. Target `build-module` có thể sử dụng cùng một cấu hình để xử lý từng module.
+The two calls pass different values for the `module.name` property. The `build-module` target can use the same configuration to process each module.
 
-Khi chạy `ant build-all`, lần gọi thứ nhất nhận `core`, lần gọi thứ hai nhận `web`. Mỗi lần gọi có project context riêng nên có thể sử dụng cùng target với bộ property đầu vào khác nhau.
+When running `ant build-all`, the first call receives `core`, and the second call receives `web`. Each call has its own project context, so the same target can be used with different sets of input properties.
 
-### Các thuộc tính thường dùng của param
+### Common Attributes of param
 
 ```xml
 <antcall target="build-module">
@@ -189,25 +189,25 @@ Khi chạy `ant build-all`, lần gọi thứ nhất nhận `core`, lần gọi 
 </antcall>
 ```
 
-- `name` là tên property trong project được gọi.
-- `value` truyền một giá trị dạng chuỗi.
-- `location` truyền một đường dẫn đã được Ant xử lý theo quy tắc location.
+- `name` is the property name in the called project.
+- `value` passes a string value.
+- `location` passes a path processed by Ant according to location rules.
 
-Hãy dùng tên property có ý nghĩa rõ ràng như `module.name`, `module.output` hoặc `release.channel` để target được gọi dễ hiểu.
+Use meaningful property names such as `module.name`, `module.output`, or `release.channel` so the called target is easy to understand.
 
-### Tránh xung đột tên property
+### Avoiding Property Name Collisions
 
-Ant property có tính bất biến: một khi đã được thiết lập trong một project, lệnh khai báo property thông thường tiếp theo không thay thế giá trị cũ.
+Ant properties are immutable: once set in a project, a subsequent regular property declaration does not replace the old value.
 
-Theo mặc định, `antcall` kế thừa các property từ project gọi. Vì vậy, nếu project cha đã có property `module.name`, truyền một `<param name="module.name" .../>` với ý định thay giá trị có thể không cho kết quả bạn mong đợi do property đã được kế thừa.
+By default, `antcall` inherits properties from the calling project. Therefore, if the parent project already has the property `module.name`, passing `<param name="module.name" .../>` intending to change the value may not produce the expected result because the property was already inherited.
 
-Để tránh nhầm lẫn:
+To avoid confusion:
 
-- Dùng tên property riêng cho tham số của target được gọi.
-- Không khai báo sẵn cùng tên trong project cha nếu muốn mỗi lần gọi nhận giá trị riêng.
-- Hoặc đặt `inheritAll="false"` khi muốn hạn chế việc truyền các property thông thường của project cha, rồi truyền tường minh những giá trị target cần.
+- Use distinct property names for parameters of the called target.
+- Do not pre-declare the same name in the parent project if each call should receive its own value.
+- Or set `inheritAll="false"` when you want to restrict passing regular properties of the parent project, then explicitly pass the values the target needs.
 
-Ví dụ:
+Example:
 
 ```xml
 <antcall target="build-module" inheritAll="false">
@@ -216,18 +216,18 @@ Ví dụ:
 </antcall>
 ```
 
-Khi `inheritAll="false"`, các property thông thường của project cha không được truyền toàn bộ sang project mới; user property từ dòng lệnh vẫn được kế thừa theo cơ chế của Ant. Vì vậy, nếu target được gọi cần một property cấu hình khác, hãy truyền nó rõ ràng bằng `param` hoặc thiết lập giá trị mặc định trong build file.
+When `inheritAll="false"`, regular properties of the parent project are not passed wholesale to the new project; user properties from the command line are still inherited per Ant's mechanism. Therefore, if the called target needs another configuration property, pass it explicitly with `param` or set a default value in the build file.
 
-## 5. Kế thừa property với inheritAll
+## 5. Property Inheritance with inheritAll
 
-`antcall` có thuộc tính `inheritAll` để điều khiển việc truyền property từ project gọi sang project được tạo:
+`antcall` has the `inheritAll` attribute to control passing properties from the calling project to the created project:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `true` | Kế thừa toàn bộ property từ project gọi; đây là mặc định |
-| `false` | Không kế thừa toàn bộ property thông thường; các user property được truyền từ dòng lệnh vẫn có thể được kế thừa |
+| `true` | Inherit all properties from the calling project; this is the default |
+| `false` | Do not inherit all regular properties; user properties passed from the command line may still be inherited |
 
-Ví dụ mặc định:
+Default example:
 
 ```xml
 <property name="release.version" value="2.4.0"/>
@@ -241,9 +241,9 @@ Ví dụ mặc định:
 </target>
 ```
 
-Vì `inheritAll` mặc định là `true`, target `show-version` có thể đọc property `release.version` từ project gọi.
+Because `inheritAll` defaults to `true`, the `show-version` target can read the `release.version` property from the calling project.
 
-Nếu thay bằng:
+If changed to:
 
 ```xml
 <target name="release">
@@ -251,19 +251,19 @@ Nếu thay bằng:
 </target>
 ```
 
-thì property thông thường được khai báo trong project cha không còn được truyền toàn bộ. Target được gọi cần tự thiết lập giá trị mặc định hoặc nhận property qua `param`.
+then regular properties declared in the parent project are no longer passed wholesale. The called target must set its own default value or receive the property via `param`.
 
-### Khi nào nên dùng inheritAll="false"?
+### When Should You Use inheritAll="false"?
 
-Dùng khi target được gọi cần một môi trường property có giới hạn, hoặc khi bạn muốn xác định rõ những giá trị đầu vào thay vì phụ thuộc vào toàn bộ trạng thái của project gọi.
+Use it when the called target needs a restricted property environment, or when you want to explicitly define input values instead of depending on the entire state of the calling project.
 
-Tuy nhiên, không nên đặt `inheritAll="false"` một cách máy móc. Nếu target được gọi phụ thuộc vào nhiều property chung của build, bạn phải truyền hoặc khai báo lại các giá trị đó. Hãy chọn dựa trên mức độ độc lập mà target cần.
+However, do not set `inheritAll="false"` mechanically. If the called target depends on many shared build properties, you will have to pass or re-declare all of them. Choose based on the level of independence the target needs.
 
-## 6. Reference và inheritRefs
+## 6. References and inheritRefs
 
-Ngoài property, build file có thể chứa reference như path datatype, fileset hoặc đối tượng dữ liệu được đăng ký bằng `id`.
+In addition to properties, a build file can contain references such as path datatypes, filesets, or data objects registered with `id`.
 
-Ví dụ:
+Example:
 
 ```xml
 <path id="shared.classpath">
@@ -271,14 +271,14 @@ Ví dụ:
 </path>
 ```
 
-Reference không được kế thừa mặc định qua `antcall`. Thuộc tính `inheritRefs` điều khiển việc truyền reference:
+References are not inherited by default via `antcall`. The `inheritRefs` attribute controls passing references:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `true` | Kế thừa các reference của project gọi |
-| `false` | Không tự động kế thừa reference; đây là mặc định |
+| `true` | Inherit references of the calling project |
+| `false` | Do not automatically inherit references; this is the default |
 
-Có thể bật kế thừa:
+You can enable inheritance:
 
 ```xml
 <antcall target="compile-module" inheritRefs="true">
@@ -286,7 +286,7 @@ Có thể bật kế thừa:
 </antcall>
 ```
 
-Hoặc truyền reference cụ thể bằng nested `<reference>`:
+Or pass a specific reference with nested `<reference>`:
 
 ```xml
 <antcall target="compile-module">
@@ -295,7 +295,7 @@ Hoặc truyền reference cụ thể bằng nested `<reference>`:
 </antcall>
 ```
 
-Nested `reference` có thể dùng `torefid` nếu muốn đăng ký reference dưới một tên khác trong project được gọi:
+Nested `reference` can use `torefid` if you want to register the reference under a different name in the called project:
 
 ```xml
 <antcall target="compile-module">
@@ -305,13 +305,13 @@ Nested `reference` có thể dùng `torefid` nếu muốn đăng ký reference d
 </antcall>
 ```
 
-Khi truyền reference, hãy kiểm tra tài liệu Ant và datatype/task đang dùng để bảo đảm đối tượng đó có thể được chia sẻ theo cách mong muốn. Với path hoặc cấu hình đơn giản, đôi khi định nghĩa lại trong project được gọi sẽ dễ hiểu hơn việc truyền một reference phức tạp.
+When passing references, check the Ant documentation and the datatype/task in use to ensure the object can be shared as intended. For simple paths or configurations, redefining them in the called project is sometimes easier to understand than passing a complex reference.
 
-## 7. Dependencies của target được gọi cũng được thực hiện
+## 7. Dependencies of the Called Target Are Also Executed
 
-Khi `antcall` gọi một target có `depends`, Ant cũng thực hiện các prerequisite của target đó trong project context mới.
+When `antcall` invokes a target that has `depends`, Ant also executes the prerequisites of that target in the new project context.
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="prepare-module">
@@ -329,30 +329,30 @@ Ví dụ:
 </target>
 ```
 
-Khi `build-all` gọi `compile-module`, Ant chạy `prepare-module` trong project được gọi trước khi chạy `compile-module`.
+When `build-all` invokes `compile-module`, Ant runs `prepare-module` in the called project before running `compile-module`.
 
-Nếu `build-all` gọi `compile-module` hai lần, mỗi lần là một project invocation riêng. Vì thế, prerequisite có thể được chạy lại trong từng lần gọi. Đây là khác biệt quan trọng so với `depends`, nơi một prerequisite chỉ được thực hiện một lần trong cùng project invocation.
+If `build-all` invokes `compile-module` twice, each call is a separate project invocation. Therefore, prerequisites may be executed again on each call. This is an important difference from `depends`, where a prerequisite executes only once within the same project invocation.
 
-Không nên đặt các thao tác tốn thời gian hoặc có tác động phụ lớn trong prerequisite của target được `antcall` lặp nhiều lần nếu bạn không muốn chúng chạy lại.
+Do not place time-consuming operations or heavy side effects in prerequisites of a target repeatedly invoked via `antcall` if you do not want them to re-run.
 
-## 8. So sánh trực tiếp antcall và depends
+## 8. Direct Comparison of antcall and depends
 
-| Tiêu chí | `depends` | `antcall` |
+| Criterion | `depends` | `antcall` |
 |---|---|---|
-| Cách khai báo | Thuộc tính của target | Task nằm trong thân target |
-| Mục đích chính | Khai báo prerequisite | Gọi target trong cùng build file |
-| Project context | Dùng chung project invocation | Tạo project context mới cho lần gọi |
-| Truyền tham số | Không có tham số riêng cho mỗi prerequisite | Có nested `param` để truyền property |
-| Property từ target được gọi | Được thiết lập trong cùng project và có thể dùng ở target sau | Property được tạo trong project con không tự quay về project gọi |
-| Reference | Dùng chung trong project | Không kế thừa mặc định; có `inheritRefs` hoặc nested `reference` |
-| Chạy lặp | Một target chỉ chạy một lần trong cùng project invocation | Mỗi lần gọi có project invocation riêng, nên target có thể chạy lại |
-| Dependency của target | Chạy trước target phụ thuộc | Dependency của target được gọi cũng chạy trong project con |
-| Chi phí và độ phức tạp | Thường đơn giản và nhẹ hơn | Tạo project context mới, cần chú ý truyền property/reference |
-| Trường hợp phù hợp | `compile` trước `test`, `test` trước `package` | Cùng một target cần chạy nhiều lần với bộ property đầu vào riêng |
+| Declaration style | Attribute on a target | Task inside a target body |
+| Primary purpose | Declare prerequisites | Invoke a target in the same build file |
+| Project context | Shares the same project invocation | Creates a new project context for the call |
+| Passing parameters | No per-prerequisite parameters | Has nested `param` to pass properties |
+| Properties from called target | Set in the same project and usable in later targets | Properties created in the child project do not automatically return to the calling project |
+| References | Shared within the project | Not inherited by default; has `inheritRefs` or nested `reference` |
+| Repeated execution | A target runs only once in the same project invocation | Each call has its own project invocation, so the target can run again |
+| Target dependencies | Run before the dependent target | Dependencies of the called target also run in the child project |
+| Cost and complexity | Generally simpler and lighter | Creates a new project context; requires attention to passing properties/references |
+| Suitable cases | `compile` before `test`, `test` before `package` | Same target needs to run multiple times with separate input property sets |
 
-### Quy tắc lựa chọn nhanh
+### Quick Selection Rule
 
-Hãy dùng `depends` khi bạn đang mô tả thứ tự bắt buộc của quy trình:
+Use `depends` when you are describing the mandatory order of a workflow:
 
 ```xml
 <target name="test" depends="compile"/>
@@ -360,7 +360,7 @@ Hãy dùng `depends` khi bạn đang mô tả thứ tự bắt buộc của quy 
 <target name="release" depends="package"/>
 ```
 
-Hãy cân nhắc `antcall` khi bạn thực sự cần gọi lại cùng một target trong project context riêng, chẳng hạn dùng chung logic build cho nhiều module với property đầu vào khác nhau:
+Consider `antcall` when you genuinely need to re-invoke the same target in a separate project context, such as sharing build logic for multiple modules with different input properties:
 
 ```xml
 <target name="build-all">
@@ -373,11 +373,11 @@ Hãy cân nhắc `antcall` khi bạn thực sự cần gọi lại cùng một t
 </target>
 ```
 
-Không nên dùng `antcall` chỉ để thay thế một quan hệ prerequisite đơn giản. Việc đó làm build khó theo dõi hơn và có thể khiến prerequisite bị chạy nhiều lần.
+Do not use `antcall` merely to replace a simple prerequisite relationship. That makes the build harder to follow and can cause prerequisites to run multiple times.
 
-## 9. Ví dụ: cùng một target xử lý nhiều module
+## 9. Example: Same Target Processing Multiple Modules
 
-Giả sử repository có:
+Suppose the repository has:
 
 ```text
 workspace/
@@ -392,7 +392,7 @@ workspace/
 └── build/
 ```
 
-Bạn muốn tái sử dụng một target để xử lý từng module:
+You want to reuse one target to process each module:
 
 ```xml
 <project name="multi-module" default="build-all" basedir=".">
@@ -435,17 +435,17 @@ Bạn muốn tái sử dụng một target để xử lý từng module:
 </project>
 ```
 
-Mỗi lần gọi `build-module` nhận một `module.name` khác nhau. Vì mỗi lần `antcall` tạo project context riêng, các property được thiết lập bên trong target có phạm vi của lần gọi đó; lần gọi tiếp theo có thể tính đường dẫn cho module khác.
+Each invocation of `build-module` receives a different `module.name`. Because each `antcall` creates a separate project context, properties set inside the target are scoped to that invocation; the next call can compute paths for a different module.
 
-Ví dụ này phù hợp khi các module có cùng quy trình cơ bản nhưng cần đầu vào riêng. Trong dự án thực tế, bạn có thể bổ sung classpath, resource copy hoặc target kiểm thử cho từng module.
+This example fits when modules share the same basic workflow but need separate inputs. In a real project, you can add a classpath, resource copying, or test targets for each module.
 
-### Chú ý về thư mục output
+### Note on Output Directories
 
-Project context mới không có nghĩa là hệ thống tệp được cô lập. Nếu hai lần gọi ghi vào cùng một thư mục output, chúng vẫn có thể ghi đè dữ liệu của nhau. Hãy tạo output directory theo module hoặc build ID, như `${build.dir}/${module.name}`, để tách kết quả.
+A new project context does not mean the filesystem is isolated. If two calls write to the same output directory, they can still overwrite each other's data. Create an output directory per module or build ID, such as `${build.dir}/${module.name}`, to separate results.
 
-## 10. Ví dụ: depends phù hợp hơn cho pipeline thông thường
+## 10. Example: depends Is Better Suited for a Standard Pipeline
 
-Với một ứng dụng đơn, quy trình chuẩn thường không cần `antcall`:
+For a single application, a standard workflow usually does not need `antcall`:
 
 ```xml
 <project name="single-app" default="release" basedir=".">
@@ -482,21 +482,21 @@ Với một ứng dụng đơn, quy trình chuẩn thường không cần `antca
 </project>
 ```
 
-Khi chạy `ant release`, Ant tự xử lý chuỗi prerequisite:
+When running `ant release`, Ant automatically resolves the prerequisite chain:
 
 ```text
 compile -> test -> package -> release
 ```
 
-Mỗi target chạy trong cùng project context. Property, path reference và trạng thái build được chia sẻ theo quy tắc thông thường của Ant. Đây là cách biểu đạt ngắn gọn, trực tiếp cho một pipeline có thứ tự cố định.
+Each target runs in the same project context. Properties, path references, and build state are shared according to Ant's normal rules. This is a concise, direct way to express a fixed-order pipeline.
 
-Nếu muốn `release` luôn chạy `clean` trước, có thể thêm `clean` vào dependency graph, nhưng hãy chú ý thứ tự: `clean` không được chạy sau `compile` hoặc xóa output trước khi đóng gói.
+If you want `release` to always run `clean` first, you can add `clean` to the dependency graph, but pay attention to ordering: `clean` must not run after `compile` or delete outputs before packaging.
 
-## 11. Các giới hạn và lỗi thường gặp khi dùng antcall
+## 11. Limitations and Common Mistakes When Using antcall
 
-### Mong đợi property từ target con quay về target cha
+### Expecting Properties from a Child Target to Return to the Parent Target
 
-Project được gọi là một project context riêng. Nếu target con thiết lập property:
+The called project is a separate project context. If the child target sets a property:
 
 ```xml
 <target name="child">
@@ -509,41 +509,41 @@ Project được gọi là một project context riêng. Nếu target con thiế
 </target>
 ```
 
-Không nên kỳ vọng `parent` nhìn thấy `generated.value` do `child` tạo ra. Property được thiết lập trong project con không tự động truyền ngược về project cha.
+Do not expect `parent` to see `generated.value` created by `child`. Properties set in a child project do not automatically propagate back to the parent project.
 
-Nếu cần truyền kết quả giữa các giai đoạn, hãy dùng cơ chế phù hợp như ghi ra file properties rồi nạp lại, tạo artifact hoặc dùng task có cơ chế output rõ ràng. Không nên xem `antcall` như hàm trả về giá trị.
+If you need to pass results between stages, use an appropriate mechanism such as writing to a properties file and reloading it, creating an artifact, or using a task with explicit output mechanisms. Do not treat `antcall` like a function returning a value.
 
-### Dùng antcall cho prerequisite đơn giản
+### Using antcall for Simple Prerequisites
 
-Nếu target `package` chỉ cần `compile` chạy trước, hãy viết `depends="compile"`. Gọi `<antcall target="compile"/>` trong thân target tạo thêm project context và có thể khiến `compile` chạy lại, trong khi quan hệ prerequisite đã diễn đạt đúng ý định.
+If target `package` simply needs `compile` to run first, write `depends="compile"`. Calling `<antcall target="compile"/>` inside the target body creates an extra project context and can cause `compile` to run again, whereas a prerequisite relationship expresses the intent directly.
 
-### Quên dependency của target được gọi
+### Forgetting Dependencies of the Called Target
 
-Target được gọi có thể có `depends` riêng. Các prerequisite đó cũng chạy trong project context mới. Nếu prerequisite xóa hoặc tạo lại thư mục, thao tác có thể lặp ở mỗi lần gọi.
+The called target may have its own `depends`. Those prerequisites also run in the new project context. If a prerequisite deletes or recreates directories, that operation may repeat on every call.
 
-### Nhầm property kế thừa với param
+### Confusing Inherited Properties with param
 
-Mặc định `inheritAll="true"` truyền các property của project gọi. Vì property bất biến, tham số trùng tên với property đã kế thừa không phải cách an toàn để thay giá trị. Dùng tên tham số riêng hoặc cân nhắc `inheritAll="false"`.
+By default `inheritAll="true"` passes the calling project's properties. Because properties are immutable, a parameter sharing the same name as an inherited property is not a safe way to change its value. Use a distinct parameter name or consider `inheritAll="false"`.
 
-### Giả định reference tự được truyền
+### Assuming References Are Passed Automatically
 
-Reference không tự kế thừa mặc định. Nếu target con cần path hoặc reference khác, hãy truyền bằng `inheritRefs="true"`, nested `<reference>` hoặc khai báo lại reference trong build file.
+References are not inherited automatically by default. If a child target needs a path or another reference, pass it using `inheritRefs="true"`, nested `<reference>`, or re-declare the reference in the build file.
 
-### Tạo lời gọi đệ quy không có điểm dừng
+### Creating Infinite Recursive Calls
 
-Một target có thể gọi lại chính nó trực tiếp hoặc gián tiếp thông qua target khác. Vì mỗi `antcall` tạo project context mới, cơ chế phát hiện vòng lặp dependency của một project invocation không thay thế được điều kiện dừng cho chuỗi lời gọi này. Nếu không có điều kiện kết thúc, build có thể gọi lặp vô hạn.
+A target can call itself directly or indirectly through another target. Because each `antcall` creates a new project context, the dependency cycle detection of a single project invocation cannot replace a stopping condition for this call chain. Without a termination condition, the build can recurse indefinitely.
 
-Hãy vẽ luồng gọi target trước khi tạo các lời gọi lồng nhau và tránh thiết kế vòng gọi không có điểm dừng rõ ràng.
+Draw the target call flow before creating nested invocations and avoid designing call cycles without an explicit termination point.
 
-### Nhiều lần gọi ghi vào cùng output
+### Multiple Calls Writing to the Same Output
 
-Project context riêng không tạo thư mục riêng tự động. Nếu nhiều lần gọi dùng cùng `destdir`, `dist` hoặc file đích, chúng có thể ghi đè kết quả. Hãy truyền tên module hoặc build ID và tạo output path riêng.
+A separate project context does not automatically create separate directories. If multiple calls use the same `destdir`, `dist`, or destination file, they can overwrite results. Pass a module name or build ID and construct separate output paths.
 
-## 12. Khi nào nên tách sang build file khác?
+## 12. When Should You Split into Another Build File?
 
-`antcall` chỉ gọi target trong cùng build file. Nếu muốn chạy một build file khác, Ant có task `<ant>`; nếu muốn áp dụng một build file lên nhiều thư mục con, có thể xem xét `<subant>`.
+`antcall` only invokes targets in the same build file. If you want to run a different build file, Ant provides the `<ant>` task; if you want to apply a build file across multiple subdirectories, consider `<subant>`.
 
-Ví dụ gọi build file khác:
+Example invoking another build file:
 
 ```xml
 <target name="build-library">
@@ -554,37 +554,37 @@ Ví dụ gọi build file khác:
 </target>
 ```
 
-Ở đây `antfile` chỉ định build file cần chạy và `dir` chỉ định thư mục làm việc của build đó. Đây là trường hợp khác với `antcall`, vì target được gọi không thuộc build file hiện tại.
+Here `antfile` specifies the build file to run and `dir` specifies the working directory of that build. This is a different case from `antcall`, because the called target does not belong to the current build file.
 
-Hãy chọn:
+Choose:
 
-- `depends` cho prerequisite trong cùng build graph.
-- `antcall` cho target khác trong cùng build file, khi cần một project context mới hoặc tham số riêng.
-- `ant` cho build file khác.
-- `subant` khi cần điều phối cùng một target trên nhiều build file hoặc thư mục con.
+- `depends` for prerequisites within the same build graph.
+- `antcall` for another target in the same build file, when a new project context or dedicated parameters are needed.
+- `ant` for another build file.
+- `subant` when you need to orchestrate the same target across multiple build files or subdirectories.
 
-## 13. Gợi ý thiết kế build file dễ bảo trì
+## 13. Suggestions for Designing Maintainable Build Files
 
-- Ưu tiên `depends` cho quan hệ prerequisite thông thường.
-- Dùng `antcall` khi có lý do cụ thể để gọi target trong project context mới.
-- Giữ target được gọi có một trách nhiệm rõ ràng và đầu vào dễ nhận biết.
-- Đặt tên property truyền qua `param` theo quy ước nhất quán.
-- Kiểm tra `inheritAll` và `inheritRefs` thay vì dựa vào hành vi mặc định mà không hiểu phạm vi.
-- Không kỳ vọng property do project con tạo ra sẽ quay về project cha.
-- Tránh gọi target lồng nhau quá sâu hoặc tạo vòng gọi không có điểm dừng.
-- Tách output directory theo module hoặc lần build nếu gọi target nhiều lần.
-- Dùng `ant` hoặc `subant` khi cần chạy build file khác.
+- Prefer `depends` for normal prerequisite relationships.
+- Use `antcall` when there is a specific reason to invoke a target in a new project context.
+- Keep called targets focused on a clear responsibility with easily recognizable inputs.
+- Name properties passed via `param` according to a consistent convention.
+- Check `inheritAll` and `inheritRefs` instead of relying on default behavior without understanding scope.
+- Do not expect properties created by a child project to return to the parent project.
+- Avoid deeply nested target calls or creating call cycles without a stopping point.
+- Separate output directories by module or build run if invoking a target multiple times.
+- Use `ant` or `subant` when you need to run another build file.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- `depends` khai báo prerequisite; target phụ thuộc được chạy trước trong cùng project invocation.
-- Một target chỉ chạy một lần trong cùng project invocation, kể cả khi được nhiều target phụ thuộc.
-- `antcall` gọi target trong cùng build file bằng một project context mới.
-- Nested `<param>` truyền property vào project được gọi; tránh trùng tên với property đã kế thừa.
-- `inheritAll` mặc định là `true`; đặt `false` khi muốn hạn chế property thông thường được truyền sang.
-- `inheritRefs` mặc định là `false`; có thể bật hoặc truyền reference cụ thể bằng nested `<reference>`.
-- Dependencies của target được gọi cũng được thực hiện trong project context mới.
-- Property được tạo trong project con không tự truyền ngược về project gọi.
-- Dùng `depends` cho pipeline thông thường; chỉ dùng `antcall` khi cần hành vi gọi target riêng biệt.
+- `depends` declares prerequisites; depended-on targets run first in the same project invocation.
+- A target runs only once within the same project invocation, even when multiple targets depend on it.
+- `antcall` invokes a target in the same build file using a new project context.
+- Nested `<param>` passes properties into the called project; avoid name collisions with inherited properties.
+- `inheritAll` defaults to `true`; set it to `false` when you want to restrict regular properties passed across.
+- `inheritRefs` defaults to `false`; it can be enabled or specific references can be passed via nested `<reference>`.
+- Dependencies of the called target are also executed in the new project context.
+- Properties created in a child project do not automatically propagate back to the calling project.
+- Use `depends` for standard pipelines; use `antcall` only when separate target invocation behavior is needed.
 
-Khi tổ chức nhiều target trong Ant, hãy dùng `depends` để mô tả thứ tự prerequisite và dùng `antcall` cho những lần gọi target có chủ đích với project context hoặc property đầu vào riêng. Phân biệt hai cơ chế này giúp build graph rõ ràng, hạn chế chạy lặp và tránh các lỗi do hiểu nhầm phạm vi property hoặc reference.
+When organizing multiple targets in Ant, use `depends` to describe prerequisite ordering and use `antcall` for intentional target invocations with a dedicated project context or input properties. Distinguishing these two mechanisms keeps the build graph clear, reduces redundant runs, and avoids bugs caused by misunderstanding property or reference scope.

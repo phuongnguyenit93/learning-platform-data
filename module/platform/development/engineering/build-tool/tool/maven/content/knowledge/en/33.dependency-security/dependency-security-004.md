@@ -1,40 +1,40 @@
-# Kiểm tra checksum và ý nghĩa khác nhau của toàn vẹn với xác thực trong Maven
+# Checksum Verification and the Difference Between Integrity and Authenticity in Maven
 
-## 1. Tình huống mở đầu
+## 1. Opening scenario
 
-Một dự án Java khai báo dependency Maven và tải JAR từ repository. Maven so checksum của file vừa nhận với checksum mà repository cung cấp, thấy trùng nhau và tiếp tục build. Vậy có thể kết luận dependency ấy an toàn, do đúng maintainer phát hành và chưa bị tấn công không?
+A Java project declares a Maven dependency and downloads the JAR from a repository. Maven compares the checksum of the received file with the checksum provided by the repository, finds a match, and continues the build. Can you conclude that the dependency is safe, released by the rightful maintainer, and free from tampering?
 
-**Không.** Kết quả checksum khớp, trong phạm vi phép kiểm đang dùng, chỉ cho thấy **bytes nhận được khớp giá trị checksum kỳ vọng**. Nếu cả artifact lẫn checksum đều đến từ một nguồn có thể bị sửa, người kiểm chưa chứng minh được danh tính hoặc tính hợp pháp của nguồn phát hành.
+**No.** Within the scope of the check being performed, a matching checksum only shows that **the received bytes match the expected checksum value**. If both the artifact and the checksum come from a source that can be modified, the verifier has not proved the identity or legitimacy of the publisher.
 
-Hãy phân biệt ba câu hỏi:
+Distinguish three questions:
 
-1. **Integrity — Tính toàn vẹn:** Bytes hiện tại có khớp bản tham chiếu không?
-2. **Authenticity — Tính xác thực:** Bản tham chiếu/bytes thực sự đến từ nguồn hoặc người ký được chấp nhận không?
-3. **Security/quality — An toàn và chất lượng:** Artifact chính chủ đó có chứa CVE, mã nguy hiểm, lỗi logic hoặc vi phạm license/policy không?
+1. **Integrity:** Do the current bytes match the reference?
+2. **Authenticity:** Did the reference/bytes actually come from an accepted source or signer?
+3. **Security/quality:** Does that legitimate artifact contain CVEs, dangerous code, logic bugs, or license/policy violations?
 
-Một phép băm SHA-256 có thể hỗ trợ câu hỏi thứ nhất, nhưng không tự trả lời câu hỏi thứ hai và thứ ba. Một chữ ký số kèm public key đã được xác minh có thể cung cấp bằng chứng mạnh hơn về nguồn ký, nhưng ngay cả chữ ký hợp lệ cũng **không tự chứng minh code không có lỗi bảo mật**.
+A SHA-256 hash can assist with the first question, but it cannot answer the second or third on its own. A digital signature paired with a verified public key provides stronger evidence of the signer's origin, yet even a valid signature **does not prove the code is free of security flaws**.
 
-Bài này nằm trong nhóm **An toàn phụ thuộc — Build Tool Maven**, tập trung vào **checksum của Maven artifacts, expected checksums, chính sách Resolver, trusted checksums và chữ ký số**. Ví dụ dùng **Maven 3.9.x, Java 17+, JUnit 5** với một project chạy được để người học tự kiểm thử thay đổi một byte.
+This lesson sits in the **Dependency Security — Maven Build Tool** series, focusing on **Maven artifact checksums, expected checksums, Resolver policies, trusted checksums, and digital signatures**. Examples use **Maven 3.9.x, Java 17+, and JUnit 5** with a runnable project so learners can test flipping a single byte themselves.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn sẽ:
-- Hiểu checksum/hash hoạt động ở mức bytes, không phải ở mức tên file.
-- Phân biệt tính toàn vẹn, xác thực, provenance và security scanning.
-- Đọc đường dẫn `.sha1`/`.md5`/`.sha256` cạnh artifact và hiểu SHA-256 của dữ liệu demo.
-- Hiểu `checksumPolicy` có các chế độ `fail`, `warn`, `ignore`; biết Maven CLI `-C` và `-c`.
-- Phân biệt remote checksum ở repository với trusted checksum nhận từ kênh khác.
-- Hiểu vì sao **SHA-1/MD5** còn xuất hiện ở Maven repositories nhưng không đủ là bằng chứng mật mã chống đối thủ chủ động.
-- Biết cơ chế `.asc`, chữ ký GPG và việc xác thực public key fingerprint.
-- Tự viết chương trình Java 17 xác minh SHA-256, có unit tests và mã thoát khi mismatch.
-- Chẩn đoán checksum mismatch, cache hỏng, mirror sai, SNAPSHOT hoặc artifact bị ghi đè.
-- Tổ chức một CI quality gate kết hợp checksum, source identity và phân tích lỗ hổng.
+After this lesson, you will:
+- Understand that checksums/hashes operate on raw bytes, not filenames.
+- Distinguish integrity, authenticity, provenance, and security scanning.
+- Read `.sha1`/`.md5`/`.sha256` paths alongside artifacts and understand SHA-256 on demo data.
+- Understand `checksumPolicy` modes (`fail`, `warn`, `ignore`) and Maven CLI flags `-C` and `-c`.
+- Distinguish remote checksums in a repository from trusted checksums obtained via an independent channel.
+- Understand why **SHA-1/MD5** still appear in Maven repositories yet are insufficient cryptographic proof against an active adversary.
+- Know the `.asc` mechanism, GPG signatures, and public key fingerprint verification.
+- Write a Java 17 program to verify SHA-256 with unit tests and an exit code on mismatch.
+- Diagnose checksum mismatches, corrupted caches, wrong mirrors, SNAPSHOTs, or overwritten artifacts.
+- Structure a CI quality gate combining checksums, source identity, and vulnerability analysis.
 
-## 2. Checksum, hash và kiểm tra tính toàn vẹn
+## 2. Checksums, hashes, and integrity verification
 
-### 2.1. Cơ chế checksum
+### 2.1. Checksum mechanism
 
-Một hàm hash nhận bytes, tạo digest:
+A hash function takes bytes and produces a digest:
 
 ```text
 artifact.jar bytes ------ hash algorithm ------> calculated digest
@@ -45,58 +45,58 @@ artifact.jar bytes ------ hash algorithm ------> calculated digest
                                              MATCH / MISMATCH
 ```
 
-Đối với SHA-256, digest dài **256 bit**, thường hiển thị thành **64 ký tự hex**. Nếu hai files có cùng bytes, SHA-256 của chúng bằng nhau. Nếu một byte bị thay đổi, digest thường thay đổi rất mạnh (hiệu ứng avalanche).
+For SHA-256, the digest is **256 bits** long, usually displayed as **64 hex characters**. If two files have identical bytes, their SHA-256 digests are equal. If a single byte changes, the digest changes drastically (the avalanche effect).
 
-**Cẩn thận:**
-- Tên file giống nhau không có nghĩa bytes giống nhau.
-- Checksum không mang thông tin **ai tạo file**, **ai phê duyệt file** hoặc **file được tải từ repo nào**.
-- Hash không kiểm thử mã Java, không chạy unit tests và không quét CVE.
-- Nếu expected digest đến từ một nguồn không đáng tin, kết quả MATCH không chứng minh an toàn nguồn gốc.
+**Be careful:**
+- Identical filenames do not imply identical bytes.
+- Checksums carry no information about **who created the file**, **who approved the file**, or **which repo served the file**.
+- Hashing does not test Java code, run unit tests, or scan for CVEs.
+- If the expected digest comes from an untrusted source, a MATCH result does not prove source safety.
 
-### 2.2. Expected checksum và calculated checksum
+### 2.2. Expected checksum and calculated checksum
 
-Maven Artifact Resolver sử dụng hai giá trị:
-- **Calculated checksum:** Maven tính từ các bytes đã tải hoặc bytes file được mở lại khi có cơ chế post-processing.
-- **Expected checksum:** Maven lấy từ repository, HTTP header, file checksum sidecar hoặc một nguồn expected checksum được cung cấp riêng.
+Maven Artifact Resolver uses two values:
+- **Calculated checksum:** computed by Maven from downloaded bytes or reopened file bytes when post-processing is enabled.
+- **Expected checksum:** retrieved by Maven from the repository, HTTP headers, sidecar checksum files, or a separately provided expected checksum source.
 
-So sánh hai giá trị làm phát hiện lỗi truyền tải/tamper **khi expected checksum vẫn là một mốc đáng tin trong mô hình đe dọa đã đặt ra**. Nếu người tấn công thay đổi được cả mốc đó, phép so khớp không đủ.
+Comparing the two catches transit/tampering errors **as long as the expected checksum remains a trusted anchor under the chosen threat model**. If an attacker can modify that anchor too, matching alone is insufficient.
 
-### 2.3. Bảng phân biệt tính toàn vẹn và xác thực
+### 2.3. Table distinguishing integrity and authenticity
 
-| Phương pháp | Xác minh được | Chưa tự xác minh được |
+| Method | What it verifies | What it cannot verify on its own |
 | --- | --- | --- |
-| SHA-256(file) so với digest tự tính trước | Bytes khớp một digest | Digest có được duyệt độc lập không |
-| File `.sha1` tải cùng repository | Bytes khớp checksum từ repository | Repository/publisher có đáng tin không |
-| Expected digest được cấp bởi security team qua kênh độc lập | Bytes khớp bản đã được phê duyệt | Tên người ký nếu manifest không có danh tính |
-| `gpg --verify` với public key đã xác thực | Người nắm private key tương ứng đã ký nội dung đó | Code không có CVE hoặc maintainer không bị compromise |
-| HTTPS/TLS | Kết nối đến host xác thực được và được bảo vệ khi truyền | Artifact ở server là artifact đúng maintainer |
-| SCA/SBOM/license scan | Các thuộc tính rủi ro/pháp lý được công cụ phân tích | Bytes mới tải khớp bản được review nếu không có pin/hash |
+| SHA-256(file) vs. previously self-computed digest | Bytes match a digest | Whether the digest was independently approved |
+| `.sha1` file downloaded from the same repository | Bytes match the repository's checksum | Whether the repository/publisher is trustworthy |
+| Expected digest provided by security team via an independent channel | Bytes match the approved build | Signer identity if the manifest lacks identity info |
+| `gpg --verify` with a verified public key | Holder of the matching private key signed those contents | Code has no CVEs or maintainer was not compromised |
+| HTTPS/TLS | Connection to an authenticated host protected in transit | Whether the artifact on the server is the maintainer's legitimate build |
+| SCA/SBOM/license scan | Risk/legal attributes analyzed by the tool | Whether newly downloaded bytes match reviewed code without pinning/hashes |
 
-Vì vậy **integrity, authenticity và security** là ba lớp bổ sung, không phải ba tên khác nhau của cùng một chức năng.
+Thus **integrity, authenticity, and security** are three complementary layers, not three names for the same feature.
 
-### 2.4. Minh họa actor thay cả artifact lẫn checksum
+### 2.4. Illustration of an actor replacing both artifact and checksum
 
-Trạng thái bình thường:
+Normal state:
 
 ```text
 my-lib-1.2.0.jar      : original bytes
 my-lib-1.2.0.jar.sha1 : SHA-1(original bytes)
 ```
 
-Nếu một actor có quyền ghi repository thay JAR và checksum cùng lúc:
+If an actor with write access to the repository replaces both the JAR and checksum at once:
 
 ```text
 my-lib-1.2.0.jar      : modified bytes
 my-lib-1.2.0.jar.sha1 : SHA-1(modified bytes)
 ```
 
-Khi Maven tính checksum từ modified bytes rồi so với sidecar đã được thay, **hai giá trị vẫn trùng**. Actor không cần phá SHA-1 bằng collision attack; họ chỉ cần quyền sửa **reference digest**. Kịch bản này giải thích tại sao một checksum mạnh hơn không tự khắc phục việc thiếu gốc tin cậy.
+When Maven computes the checksum from the modified bytes and compares it against the replaced sidecar, **the two values still match**. The actor does not need to break SHA-1 with a collision attack; they only need write access to **the reference digest**. This scenario explains why a stronger checksum algorithm alone does not fix the lack of a trust root.
 
-## 3. SHA-1, MD5, SHA-256 và SHA-512 trong hệ sinh thái Maven
+## 3. SHA-1, MD5, SHA-256, and SHA-512 in the Maven ecosystem
 
-### 3.1. Vì sao Maven repositories vẫn có .sha1 và .md5?
+### 3.1. Why do Maven repositories still have `.sha1` and `.md5`?
 
-Trong repository theo layout Maven, ta thường thấy:
+In a repository following the Maven layout, we commonly see:
 
 ```text
 org/example/my-lib/1.2.0/
@@ -108,112 +108,112 @@ org/example/my-lib/1.2.0/
     my-lib-1.2.0.pom.md5
 ```
 
-Đây là **minh họa**; không phải mọi repository đều cung cấp đủ từng file. Repository manager có thể gửi checksum qua HTTP response headers và Resolver không cần request file `.sha1` riêng.
+This is an **illustration**; not every repository provides all of these files. A repository manager can send checksums via HTTP response headers so Resolver does not need separate `.sha1` file requests.
 
-Maven Resolver tài liệu hóa checksum truyền thống như một lớp **transport integrity**: phát hiện lỗi data trên đường truyền/lưu trữ, không dùng làm phương thức xác thực nhà phát hành. Vì vậy bạn vẫn thấy SHA-1/MD5 trong hệ sinh thái cũ.
+Maven Resolver documents traditional checksums as a **transport integrity** layer: detecting data corruption during transit/storage rather than serving as publisher authentication. That is why SHA-1/MD5 remain present in legacy ecosystem tooling.
 
-### 3.2. Đặc tính thuật toán
+### 3.2. Algorithm characteristics
 
-| Thuật toán | Digest size | Khuyến nghị cho bài toán |
+| Algorithm | Digest size | Recommendation for this problem |
 | --- | ---: | --- |
-| MD5 | 128 bit | Chỉ legacy transport/error detection; không làm proof chống tamper |
-| SHA-1 | 160 bit | Legacy Maven checksum; không coi là collision-resistant đủ cho nhiều use case bảo mật |
-| SHA-256 | 256 bit | Phù hợp làm trusted content digest khi reference được bảo vệ |
-| SHA-512 | 512 bit | Cũng phù hợp làm trusted content digest khi reference được bảo vệ |
+| MD5 | 128 bit | Legacy transport/error detection only; not tamper-resistant proof |
+| SHA-1 | 160 bit | Legacy Maven checksum; not considered sufficiently collision-resistant for many security use cases |
+| SHA-256 | 256 bit | Suitable as a trusted content digest when the reference is protected |
+| SHA-512 | 512 bit | Also suitable as a trusted content digest when the reference is protected |
 
-MD5/SHA-1 có vấn đề đã biết về collision resistance. Dù vậy, **bản chất không đáng tin của checksum đi cùng file không chỉ do yếu thuật toán**: ngay cả SHA-256 cũng có thể bị actor cập nhật hợp lệ theo bytes giả nếu cả hai nguồn đều bị kiểm soát.
+MD5/SHA-1 have well-known collision-resistance weaknesses. Even so, **the inherent untrustworthiness of a co-hosted checksum is not solely algorithmic weakness**: even SHA-256 can be validly updated by an actor to match forged bytes if both sources are controlled.
 
-### 3.3. Central repository và publisher policy
+### 3.3. Central repository and publisher policy
 
-Theo hướng dẫn Sonatype Central hiện hành, files triển khai có `.md5` và `.sha1` checksum theo yêu cầu xuất bản, còn `.sha256`/`.sha512` được hỗ trợ. Một số công cụ publisher tạo nhiều checksum algorithms mặc định.
+Under current Sonatype Central guidelines, deployed files include `.md5` and `.sha1` checksums as publishing requirements, while `.sha256`/`.sha512` are supported. Some publishing tools generate multiple checksum algorithms by default.
 
-**Không suy ra có `.sha256` nghĩa là phát hành đã được xác thực.** Sonatype còn yêu cầu metadata/chữ ký theo quy trình publish. Độc lập với checksums, Maven Central có chính sách **release immutability**: artifact đã public không được thay bằng bytes mới cùng version.
+**Do not infer from the presence of `.sha256` that a release has been authenticated.** Sonatype also requires metadata/signatures in its publishing workflow. Independently of checksums, Maven Central enforces **release immutability**: once public, an artifact cannot be replaced with new bytes under the same version.
 
-## 4. Maven Resolver lấy expected checksums ở đâu?
+## 4. Where does Maven Resolver obtain expected checksums?
 
 ### 4.1. Remote External
 
-Repository đặt checksum ngay bên artifact, ví dụ:
+The repository places the checksum right next to the artifact, for example:
 
 ```text
 https://repo.maven.apache.org/maven2/.../library-1.2.0.jar
 https://repo.maven.apache.org/maven2/.../library-1.2.0.jar.sha1
 ```
 
-Resolver có thể GET checksum file riêng. Đây là kiểu **remote external**.
+Resolver can GET the separate checksum file. This is the **remote external** mode.
 
 ### 4.2. Remote Included
 
-Một repository manager có thể gửi checksum trong HTTP headers của response chứa artifact, ví dụ `x-checksum-sha1` hoặc `x-checksum-md5`. Đây là kiểu **remote included**. Không cần có một request HTTP độc lập tới `.sha1` file.
+A repository manager can send checksums in HTTP headers of the artifact response itself, such as `x-checksum-sha1` or `x-checksum-md5`. This is the **remote included** mode. No separate HTTP request to a `.sha1` file is needed.
 
-**Cả Remote External và Remote Included đều dựa vào cùng nguồn remote**. Chúng không tự giải quyết trường hợp repository đã bị chiếm quyền.
+**Both Remote External and Remote Included rely on the same remote source.** They do not solve the scenario where the repository itself has been compromised.
 
 ### 4.3. Provided
 
-Maven Resolver hỗ trợ **provided checksums** qua API/extension, cho phép một caller hoặc trusted checksum provider cấp expected digest độc lập. Resolver mới có `TrustedChecksumsSource` và post-processing để kiểm lại artifacts, kể cả khi không có transport request.
+Maven Resolver supports **provided checksums** via API/extensions, allowing a caller or trusted checksum provider to supply expected digests independently. Newer Resolver versions include `TrustedChecksumsSource` and post-processing to re-verify artifacts, even without a transport request.
 
-Đây là cơ chế **phụ thuộc phiên bản Resolver và cấu hình thực tế**. Đừng mặc định một dự án Maven 3.9 tự bật trusted checksums chỉ vì có file `sha256sum.txt` trong repository.
+This mechanism **depends on the Resolver version and actual configuration**. Do not assume a Maven 3.9 project automatically enables trusted checksums merely because a `sha256sum.txt` file exists in the repository.
 
-### 4.4. Metadata cũng có vai trò
+### 4.4. Metadata also plays a role
 
-Maven Resolver không chỉ tải JAR mà còn tải POM, `maven-metadata.xml`, plugin metadata, snapshot metadata và các file liên quan. Lỗi checksum ở **POM hoặc metadata** có thể làm dependency resolution thất bại trước cả khi Java compiler được gọi.
+Maven Resolver downloads not only JARs but also POMs, `maven-metadata.xml`, plugin metadata, snapshot metadata, and related files. A checksum error on a **POM or metadata** file can cause dependency resolution to fail before the Java compiler is ever invoked.
 
-Khi debug, ghi lại:
+When debugging, record:
 - GAV, extension/classifier;
-- URL/repository ID đã thực sự dùng;
-- file cụ thể JAR, POM hay metadata;
-- checksum algorithm;
-- Maven và Resolver versions;
-- policy được áp dụng.
+- The URL/repository ID actually used;
+- The specific file (JAR, POM, or metadata);
+- Checksum algorithm;
+- Maven and Resolver versions;
+- Applied policy.
 
-Đừng mở ngay JAR rồi kết luận nó hỏng nếu log đang nói về `maven-metadata.xml`.
+Do not immediately open a JAR and assume it is corrupted if the log is complaining about `maven-metadata.xml`.
 
-## 5. checksumPolicy: fail, warn, ignore
+## 5. `checksumPolicy`: `fail`, `warn`, `ignore`
 
-### 5.1. Ba mức phản ứng
+### 5.1. Three response levels
 
-`checksumPolicy` là chính sách repository khi checksum bị thiếu hoặc không khớp:
+`checksumPolicy` defines repository behavior when a checksum is missing or mismatches:
 
-| Giá trị | Hành vi mong đợi |
+| Value | Expected behavior |
 | --- | --- |
-| `fail` | Chặn resolution/build khi điều kiện checksum không đạt |
-| `warn` | Báo cảnh báo; build có thể tiếp tục |
-| `ignore` | Bỏ qua hiện diện/xác minh checksum theo cấu hình |
+| `fail` | Blocks resolution/build when checksum validation fails |
+| `warn` | Emits a warning; the build can proceed |
+| `ignore` | Skips checksum presence/verification per configuration |
 
-API Maven Resolver `RepositoryPolicy` mô tả `fail` yêu cầu expected checksum hợp lệ, `warn` ghi warning nếu mismatch/absent và `ignore` không kiểm. Theo Maven Settings APIs, Maven 3 thường mặc định `warn`, còn Maven 4 thường mặc định `fail`; **hãy kiểm đúng version/settings/CLI** vì tổ chức có thể override.
+The Maven Resolver `RepositoryPolicy` API specifies that `fail` requires a valid expected checksum, `warn` logs a warning on mismatch/absence, and `ignore` skips checking. According to Maven Settings APIs, Maven 3 typically defaults to `warn`, whereas Maven 4 typically defaults to `fail`; **check your exact version/settings/CLI** because organizations may override defaults.
 
-Không sử dụng `ignore` cho toàn bộ repository như “cách sửa” khi remote checksum lỗi, vì điều đó xóa lớp phát hiện lỗi quan trọng.
+Never use `ignore` across an entire repository as a "fix" when remote checksums fail, as doing so removes an important fault-detection layer.
 
-### 5.2. Maven CLI -C và -c
+### 5.2. Maven CLI `-C` and `-c`
 
-Với Maven 3.9:
+With Maven 3.9:
 
 ```bash
 mvn -B -C clean verify
 ```
 
-hoặc:
+or:
 
 ```bash
 mvn -B --strict-checksums clean verify
 ```
 
-`-C` yêu cầu kiểm checksum nghiêm ngặt trên quá trình resolution thích hợp; checksum sai làm build fail thay vì chỉ cảnh báo.
+`-C` requests strict checksum verification during applicable resolution; bad checksums fail the build instead of merely warning.
 
-Chế độ nới lỏng:
+Lax mode:
 
 ```bash
 mvn -B -c clean verify
 ```
 
-tương đương `--lax-checksums`; dùng để debug legacy repository sau khi hiểu rủi ro, không mặc định cho CI phát hành.
+is equivalent to `--lax-checksums`; use it only when debugging legacy repositories after understanding the risks, never as the default for release CI.
 
-**Ba giới hạn quan trọng của -C:**
-1. Nó **không tự kiểm tra mọi dependency đã cache** ở local Maven repository trước đây.
-2. Nó **không tự xác minh GPG signature** của mỗi dependency.
-3. Nếu remote repository phục vụ cả artifact lẫn expected checksum bị thay đổi nhất quán, strict checksum vẫn có thể PASS.
+**Three important limitations of `-C`:**
+1. It **does not automatically re-check every dependency previously cached** in the local Maven repository.
+2. It **does not automatically verify GPG signatures** of each dependency.
+3. If the remote repository serves both a consistently modified artifact and expected checksum, strict checksums can still PASS.
 
-### 5.3. Cấu hình ở repositories trong POM
+### 5.3. Configuration under `repositories` in the POM
 
 ```xml
 <repositories>
@@ -231,13 +231,13 @@ tương đương `--lax-checksums`; dùng để debug legacy repository sau khi 
 </repositories>
 ```
 
-Đoạn này là **fragment POM**, không phải POM đầy đủ và không xuất hiện trong project Java lab ở mục 7. Nó cho thấy chính sách **fail** với release artifacts trong repository được khai báo.
+This is a **POM fragment**, not a complete POM, and does not appear in the Java lab project in section 7. It demonstrates a **fail** policy for release artifacts in the declared repository.
 
-Với Maven corporate mirror (Nexus/Artifactory), repository thực tế có thể được chuyển hướng qua `settings.xml`. **Không đảm bảo fragment POM luôn tác động đúng remote cuối cùng** nếu mirror/settings/profiles cung cấp policy khác; phải đọc Maven logs, effective settings và mirror mapping.
+With a corporate Maven mirror (Nexus/Artifactory), the actual repository can be redirected via `settings.xml`. **There is no guarantee a POM fragment always governs the final remote** if mirrors/settings/profiles supply a different policy; read Maven logs, effective settings, and mirror mappings.
 
-### 5.4. Plugin repository khác dependency repository
+### 5.4. Plugin repositories differ from dependency repositories
 
-Nếu tổ chức tách nguồn plugins khỏi dependencies, cần quan tâm `pluginRepositories`:
+If the organization separates plugin sources from dependencies, check `pluginRepositories`:
 
 ```xml
 <pluginRepositories>
@@ -255,23 +255,23 @@ Nếu tổ chức tách nguồn plugins khỏi dependencies, cần quan tâm `pl
 </pluginRepositories>
 ```
 
-Build plugins như Compiler/Surefire cũng là artifacts Maven tải về. **Quy định nghiêm ngặt cho dependencies mà bỏ qua plugin sources có thể tạo lỗ hổng trong build process.**
+Build plugins such as Compiler and Surefire are also artifacts downloaded by Maven. **Enforcing strict rules on dependencies while ignoring plugin sources creates a gap in the build process.**
 
-### 5.5. settings.xml và CI
+### 5.5. `settings.xml` and CI
 
-Maven 3 đọc settings user tại `~/.m2/settings.xml` và global settings tương ứng trong thư mục cài Maven. CI có thể dùng file được phê duyệt:
+Maven 3 reads user settings at `~/.m2/settings.xml` and global settings in the Maven installation directory. CI can use an approved file:
 
 ```bash
 mvn -s ci-settings.xml -B -C clean verify
 ```
 
-`ci-settings.xml` có thể định nghĩa mirrors/repositories/policies và Maven server IDs. Không đặt credentials vào POM hoặc lưu token nguyên văn trong lệnh CLI/logs. Cần xem mirror `mirrorOf=*` có đưa mọi request qua proxy nội bộ không.
+`ci-settings.xml` can define mirrors/repositories/policies and Maven server IDs. Never place credentials in POMs or print raw tokens in CLI commands/logs. Check whether a `mirrorOf=*` mirror routes all requests through the internal proxy.
 
-## 6. Tính toàn vẹn không phải tính xác thực: ba mô hình đe dọa
+## 6. Integrity is not authenticity: three threat models
 
-### 6.1. Lỗi truyền tải vô ý
+### 6.1. Accidental transit corruption
 
-Repository chứa file gốc và checksum gốc. Một byte bị hỏng khi truyền/lưu; calculated digest khác expected digest.
+The repository holds the original file and original checksum. A byte is corrupted during transit/storage; the calculated digest differs from the expected digest.
 
 ```text
 Expected: H(original)
@@ -279,11 +279,11 @@ Actual:   H(corrupted)
 Result:   MISMATCH
 ```
 
-Đây là tình huống checksum được thiết kế để bắt tốt.
+This is the scenario checksums are designed to catch reliably.
 
-### 6.2. Actor kiểm soát artifact và checksum
+### 6.2. Actor controls both artifact and checksum
 
-Một actor thay artifact và tạo checksum mới:
+An actor replaces the artifact and generates a new checksum:
 
 ```text
 Expected: H(modified)
@@ -291,23 +291,23 @@ Actual:   H(modified)
 Result:   MATCH
 ```
 
-Mọi phép so sánh SHA-256 đều có thể hợp lệ, nhưng origin chưa được chứng minh. Giải pháp gồm **trusted checksum manifest** bảo vệ độc lập hoặc **signature** với khóa đã được kiểm, cộng access control và audit.
+Every SHA-256 comparison may pass, yet origin remains unproven. Solutions include an independently protected **trusted checksum manifest** or **signatures** with verified keys, plus access controls and auditing.
 
-### 6.3. Phát hành chính chủ nhưng có lỗi bảo mật
+### 6.3. Legitimate release containing a security vulnerability
 
-Maintainer hợp lệ ký một release có CVE. SHA-256 khớp, signature hợp lệ; artifact vẫn không an toàn cho ứng dụng. Cần SCA, update policy, dependency allowlist/denylist và kiểm thử. Không thể dùng một hash để thay vulnerability scanning.
+A valid maintainer signs a release containing a CVE. The SHA-256 matches and the signature is valid; the artifact is still unsafe for the application. SCA, update policies, dependency allowlists/denylists, and testing are required. A hash cannot replace vulnerability scanning.
 
-## 7. Project Java 17/JUnit 5: kiểm SHA-256 thật
+## 7. Java 17/JUnit 5 project: real SHA-256 verification
 
-Thực hành sau chỉ thay file **trong thư mục demo**, không ghi/chỉnh JAR trong `~/.m2/repository` và không tấn công repository ngoài. Tạo binary file chứa chính xác ba bytes ASCII `abc` rồi so với một SHA-256 test vector đã biết.
+The following lab modifies files **only inside the demo directory**, without touching JARs in `~/.m2/repository` or attacking external repositories. Create a binary file containing the exact three ASCII bytes `abc` and compare it against a well-known SHA-256 test vector.
 
-SHA-256 của bytes `abc` (không newline) là:
+The SHA-256 of the bytes `abc` (without a newline) is:
 
 ```text
 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 ```
 
-### 7.1. Cấu trúc file
+### 7.1. File structure
 
 ```text
 checksum-integrity-lab/
@@ -319,9 +319,9 @@ checksum-integrity-lab/
     └── test/java/com/example/checksum/ChecksumVerifierTest.java
 ```
 
-`artifact.bin` và `trusted.sha256` sẽ được tạo theo OS. Trong demo, trusted.sha256 chỉ là **tên file minh họa**; tính tin cậy thật yêu cầu checksum reference do một nguồn độc lập được phê duyệt tạo/phân phối.
+`artifact.bin` and `trusted.sha256` will be created per OS. In this demo, `trusted.sha256` is only an **illustrative filename**; real trust requires a checksum reference created/distributed by an approved independent source.
 
-### 7.2. pom.xml hoàn chỉnh
+### 7.2. Complete `pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -370,11 +370,11 @@ checksum-integrity-lab/
 </project>
 ```
 
-Bộ POM ghim JUnit Jupiter 5.11.4, Compiler 3.13.0, Surefire 3.5.2 và JAR Plugin 3.4.2. `maven.compiler.release=17` giúp compile theo Java 17. Không cần external database/API; tests sử dụng `@TempDir`.
+The POM pins JUnit Jupiter 5.11.4, Compiler 3.13.0, Surefire 3.5.2, and JAR Plugin 3.4.2. `maven.compiler.release=17` targets Java 17 compilation. No external database/API is needed; tests use `@TempDir`.
 
-### 7.3. ChecksumVerifier.java
+### 7.3. `ChecksumVerifier.java`
 
-Đường dẫn: `src/main/java/com/example/checksum/ChecksumVerifier.java`.
+Path: `src/main/java/com/example/checksum/ChecksumVerifier.java`.
 
 ```java
 package com.example.checksum;
@@ -452,19 +452,19 @@ public final class ChecksumVerifier {
 }
 ```
 
-**Tính runnable và cơ chế:**
-- `MessageDigest.getInstance("SHA-256")` tính checksum bằng Java Cryptography Architecture.
-- `Files.newInputStream` đọc **bytes gốc**, không giải mã binary thành text.
-- `HexFormat` thuộc Java 17, trả digest lowercase hex.
-- `Files.readString(..., UTF_8).strip()` chấp nhận newline cuối trong file checksum.
-- Regex `[0-9a-fA-F]{64}` từ chối manifest sai định dạng.
-- `equalsIgnoreCase` chấp nhận hex uppercase/lowercase.
-- Khi mismatch, Java process trả **exit code 2** để CI nhận failure.
-- Chương trình **không tải remote artifacts** và không can thiệp Maven Resolver: nó là ví dụ thuật toán kiểm file ở tầng ứng dụng.
+**Runnability and mechanics:**
+- `MessageDigest.getInstance("SHA-256")` computes the checksum via the Java Cryptography Architecture.
+- `Files.newInputStream` reads **raw bytes** without decoding binary as text.
+- `HexFormat` (Java 17) returns a lowercase hex digest.
+- `Files.readString(..., UTF_8).strip()` tolerates a trailing newline in the checksum file.
+- Regex `[0-9a-fA-F]{64}` rejects malformed manifests.
+- `equalsIgnoreCase` accepts uppercase or lowercase hex.
+- On mismatch, the Java process returns **exit code 2** so CI detects failure.
+- The program **downloads no remote artifacts** and does not hook into Maven Resolver: it is an application-layer example of file verification.
 
-### 7.4. ChecksumVerifierTest.java
+### 7.4. `ChecksumVerifierTest.java`
 
-Đường dẫn: `src/test/java/com/example/checksum/ChecksumVerifierTest.java`.
+Path: `src/test/java/com/example/checksum/ChecksumVerifierTest.java`.
 
 ```java
 package com.example.checksum;
@@ -524,11 +524,11 @@ final class ChecksumVerifierTest {
 }
 ```
 
-Ba JUnit Jupiter tests sử dụng temporary directory riêng do JUnit quản lý. Test 1 bảo đảm SHA-256 `abc` chính xác, test 2 chứng minh một byte thay đổi gây mismatch, test 3 kiểm manifest format bị từ chối. Không cần mạng để thực thi test logic, nhưng Maven có thể cần tải JUnit/plugins lần đầu.
+The three JUnit Jupiter tests use a separate temporary directory managed by JUnit. Test 1 verifies the SHA-256 of `abc`, test 2 proves a one-byte change causes a mismatch, and test 3 verifies malformed manifests are rejected. No network is required to execute the test logic, though Maven may need to download JUnit/plugins on the first run.
 
-### 7.5. Linux/macOS: tạo fixture không có newline
+### 7.5. Linux/macOS: creating a fixture without a newline
 
-Chạy trong root `checksum-integrity-lab`:
+Run inside the `checksum-integrity-lab` root:
 
 ```bash
 printf 'abc' > artifact.bin
@@ -538,18 +538,18 @@ mvn -B -ntp clean verify
 java -cp target/classes com.example.checksum.ChecksumVerifier artifact.bin trusted.sha256
 ```
 
-**Rất quan trọng:** `printf 'abc'` tạo đúng 3 bytes ASCII, **không thêm newline**. `echo abc` thường thêm một ký tự xuống dòng nên SHA-256 khác.
+**Very important:** `printf 'abc'` writes exactly 3 ASCII bytes **without adding a newline**. `echo abc` normally appends a newline character, producing a different SHA-256.
 
-Tóm tắt Maven test output kỳ vọng:
+Expected Maven test output summary:
 
 ```text
 Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Đây là **bản tóm tắt**, Maven thực sẽ in thêm logs tùy version.
+This is a **summary**; actual Maven prints additional log lines depending on version.
 
-**Stdout chính xác của Java verifier với bytes abc:**
+**Exact stdout of the Java verifier for bytes `abc`:**
 
 ```text
 SHA-256: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
@@ -576,9 +576,9 @@ mvn -B -ntp clean verify
 java -cp target/classes com.example.checksum.ChecksumVerifier artifact.bin trusted.sha256
 ```
 
-`WriteAllBytes` bảo đảm không thêm BOM hoặc newline cho binary file. Không dùng `Set-Content` mặc định để tạo dữ liệu binary demo nếu bạn chưa kiểm encoding/version PowerShell. Kết quả Java verifier trùng Linux/macOS.
+`WriteAllBytes` ensures neither a BOM nor a newline is added to the binary file. Avoid default `Set-Content` for creating binary demo data if you have not verified PowerShell's encoding/version behavior. The Java verifier output matches Linux/macOS.
 
-### 7.7. Kiểm bằng công cụ hash của hệ điều hành
+### 7.7. Verifying with OS hash tools
 
 Linux (GNU):
 
@@ -586,7 +586,7 @@ Linux (GNU):
 sha256sum artifact.bin
 ```
 
-Với đúng `abc`, stdout:
+For exact `abc`, stdout:
 
 ```text
 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  artifact.bin
@@ -604,15 +604,15 @@ Windows:
 Get-FileHash -Algorithm SHA256 -Path artifact.bin
 ```
 
-PowerShell hiển thị digest trong trường `Hash`, thường ở dạng uppercase; layout của bảng tùy phiên bản.
+PowerShell displays the digest in the `Hash` column, usually in uppercase; table layout varies by version.
 
-**Không nhầm format:** file `trusted.sha256` của demo chỉ chứa **64 hex digits**. GNU `sha256sum -c` yêu cầu **manifest hash + tên file**, ví dụ `<64-hex>  artifact.bin`. Vì vậy đừng dùng `sha256sum -c trusted.sha256` rồi kết luận thuật toán SHA-256 sai do thiếu filename.
+**Do not confuse formats:** the demo's `trusted.sha256` file contains only **64 hex digits**. GNU `sha256sum -c` requires **hash + filename**, such as `<64-hex>  artifact.bin`. Therefore, do not run `sha256sum -c trusted.sha256` and conclude SHA-256 failed just because the filename is absent.
 
-## 8. Thí nghiệm mismatch và giới hạn của checksum
+## 8. Mismatch experiment and checksum limitations
 
-### 8.1. Sửa đúng một byte
+### 8.1. Changing exactly one byte
 
-Sau khi baseline PASS, đổi artifact từ `abc` thành `abd`.
+After the baseline PASSES, change the artifact from `abc` to `abd`.
 
 Linux/macOS:
 
@@ -634,38 +634,38 @@ java -cp target/classes com.example.checksum.ChecksumVerifier artifact.bin trust
 $LASTEXITCODE
 ```
 
-Kỳ vọng:
-- Digest in ra **khác** SHA-256 `abc`.
-- Dòng trạng thái là **`Integrity: MISMATCH`**.
-- Exit code là **2**.
+Expected:
+- The printed digest **differs** from `abc`'s SHA-256.
+- Status line is **`Integrity: MISMATCH`**.
+- Exit code is **2**.
 
-Đừng ghi một digest giả cho `abd`; chương trình tự tính digest thật. Đây là **thử nghiệm trên file demo**, không sửa dependency thực tế.
+Do not write a fake digest for `abd`; let the program compute the real digest. This is an **experiment on the demo file**, not modifying any real dependency.
 
-Khôi phục:
+Restore:
 
 ```bash
 printf 'abc' > artifact.bin
 ```
 
-Nếu manifest vẫn giữ SHA-256 gốc, chương trình trở lại `Integrity: MATCH`.
+If the manifest still holds the original SHA-256, the program returns `Integrity: MATCH`.
 
-### 8.2. Khi actor có quyền sửa cả artifact và expected checksum
+### 8.2. When an actor has permission to modify both artifact and expected checksum
 
-Giả sử một actor sửa `artifact.bin` rồi thay `trusted.sha256` bằng **digest mới của artifact đã sửa**. Khi ấy verifier có thể báo `Integrity: MATCH`.
+Suppose an actor modifies `artifact.bin` and then replaces `trusted.sha256` with **the new digest of the modified artifact**. The verifier will report `Integrity: MATCH`.
 
-Điều đó là **đúng theo logic code**, vì mục tiêu code chỉ so hai giá trị. Sai lầm thuộc **trust model**: file gọi là “trusted” không hề được bảo vệ khỏi actor ấy. Trong dự án thật, expected digest phải được đưa qua một kênh độc lập như:
-- Manifest SHA-256 được review, ký và lưu trong source repository có quyền quản lý riêng;
-- Build provenance/attestation từ một CI pipeline đã được cấp quyền, có kiểm chữ ký;
-- Trusted checksum registry/approved artifact manifest của tổ chức;
-- Public-key signature với maintainer key đã kiểm fingerprint qua kênh khác.
+That is **correct per the code's logic**, because the code's purpose is merely to compare two values. The flaw lies in the **trust model**: the file called "trusted" was not protected from that actor. In a real project, expected digests must come through an independent channel such as:
+- A reviewed, signed SHA-256 manifest stored in a source repository with separate access controls;
+- Build provenance/attestation from an authorized CI pipeline with signature verification;
+- An organization's trusted checksum registry / approved artifact manifest;
+- Public-key signatures using a maintainer key whose fingerprint was verified via another channel.
 
-**Không phải cứ chuyển từ SHA-1 sang SHA-256 là tự có authenticity.** Dù thuật toán mạnh, gốc expected hash vẫn phải đáng tin.
+**Switching from SHA-1 to SHA-256 does not automatically grant authenticity.** Even with a strong algorithm, the expected hash origin must still be trustworthy.
 
-## 9. Chữ ký số và việc xác thực publisher
+## 9. Digital signatures and publisher verification
 
-### 9.1. Chữ ký số là gì?
+### 9.1. What is a digital signature?
 
-Quy trình khái quát:
+Overview workflow:
 
 ```text
 Publisher private key
@@ -683,11 +683,11 @@ Consumer verifies with public key
 VALID signature AND key identity trusted?
 ```
 
-Bằng chứng chữ ký hợp lệ xác nhận người nắm private key tương ứng đã ký bytes được kiểm. Muốn kết luận người đó là **publisher hợp pháp**, consumer cần xác minh public key identity/trust chain/fingerprint, key rotation và revocation. Nếu chỉ tải một public key từ cùng website bị compromise rồi cho rằng khóa đó chính chủ, bạn chưa đóng trust gap.
+A valid signature proves that whoever holds the corresponding private key signed the verified bytes. To conclude that signer is the **legitimate publisher**, the consumer must verify the public key identity/trust chain/fingerprint, key rotation, and revocation. Downloading a public key from the same compromised website and assuming it belongs to the maintainer leaves the trust gap open.
 
-### 9.2. Maven GPG Plugin dành cho nhà phát hành
+### 9.2. Maven GPG Plugin for publishers
 
-Maven GPG Plugin có goal `gpg:sign` để ký POM, JAR và attached artifacts. Fragment dành cho publisher:
+Maven GPG Plugin provides the `gpg:sign` goal to sign the POM, JAR, and attached artifacts. Publisher fragment:
 
 ```xml
 <plugin>
@@ -706,124 +706,124 @@ Maven GPG Plugin có goal `gpg:sign` để ký POM, JAR và attached artifacts. 
 </plugin>
 ```
 
-**Đây không thuộc POM runnable ở mục 7**, vì nó cần private key và GnuPG/signer đã cấu hình. Không đưa private key/password vào POM hoặc log. Goal `gpg:sign` **tạo** chữ ký khi đóng gói/phát hành; nó **không tự làm Maven consumer verify mọi dependency**. Bật `-C` cũng không kích hoạt việc verify signatures.
+**This does not belong in the runnable POM in section 7**, as it requires a private key and configured GnuPG/signer. Never place private keys or passphrases in POMs or logs. The `gpg:sign` goal **creates** signatures during packaging/publishing; it **does not make Maven consumers automatically verify every dependency**. Enabling `-C` does not trigger signature verification either.
 
-### 9.3. Kiểm một chữ ký GPG có sẵn
+### 9.3. Verifying an existing GPG signature
 
-Khi có artifact và detached signature thật:
+When you have a real artifact and detached signature:
 
 ```text
 library-1.2.0.jar
 library-1.2.0.jar.asc
 ```
 
-và public key đã được nhập sau khi fingerprint được xác minh độc lập:
+and the public key has been imported after independently verifying its fingerprint:
 
 ```bash
 gpg --verify library-1.2.0.jar.asc library-1.2.0.jar
 ```
 
-Đây là lệnh minh họa **không runnable nếu không có files/keys thực**. Kết quả “Good signature” chỉ chứng minh chữ ký hợp với khóa đang dùng; phải kiểm:
-1. Fingerprint đúng identity/phát hành được duyệt chưa?
-2. Khóa có expired/revoked/compromised không?
-3. Artifact version và publisher namespace có khớp approval không?
-4. Signature/trusted key có thực sự độc lập khỏi repository bị kiểm soát không?
-5. Dù signer đúng, SCA/scan có cảnh báo vulnerabilities không?
+This is an illustrative command and is **not runnable without actual files/keys**. A "Good signature" result only proves the signature matches the key used; verify:
+1. Does the fingerprint match the approved identity/release?
+2. Is the key expired, revoked, or compromised?
+3. Do the artifact version and publisher namespace match approval?
+4. Are the signature and trusted key truly independent of a controlled repository?
+5. Even with the right signer, does SCA/scanning flag any vulnerabilities?
 
-Không gọi `gpg --verify` thành cơ chế tự động của Maven Resolver nếu bạn chưa cấu hình một bước kiểm như vậy trong pipeline.
+Do not describe `gpg --verify` as an automatic Maven Resolver mechanism unless you have configured such a verification step in your pipeline.
 
-### 9.4. TLS giúp gì?
+### 9.4. What does TLS help with?
 
-HTTPS/TLS bảo vệ kết nối tới endpoint với certificate được kiểm, giúp ngăn nhiều kiểu sửa đổi bởi attacker trên mạng. Tuy nhiên server đã bị compromise, publisher credential bị lộ hoặc mirror sai vẫn có thể trả artifact độc hại **qua TLS hoàn toàn hợp lệ**.
+HTTPS/TLS protects the connection to an endpoint with a verified certificate, preventing many types of tampering by network attackers. However, a compromised server, leaked publisher credentials, or misconfigured mirror can still serve a malicious artifact **over completely valid TLS**.
 
-Vì vậy nên dùng **TLS + repository access control + strict integrity + independent trusted checksums/signatures + vulnerability scan**, thay vì chọn một công cụ duy nhất.
+Therefore use **TLS + repository access control + strict integrity + independent trusted checksums/signatures + vulnerability scanning**, rather than relying on a single control.
 
-## 10. Trusted Checksums trong Maven Resolver
+## 10. Trusted Checksums in Maven Resolver
 
-Các phiên bản Maven Artifact Resolver mới có cơ chế `TrustedChecksumsSource`, cho phép lấy expected digests từ một nguồn khác transport.
+Recent Maven Artifact Resolver versions support `TrustedChecksumsSource`, allowing expected digests to be supplied from a source separate from transport.
 
-### 10.1. Vì sao nó quan trọng?
+### 10.1. Why does it matter?
 
-Thông thường:
-- Artifact và checksum header/sidecar đều từ remote repository.
-- Hash khớp nhưng không chống được actor đổi cả hai.
-- Local cache có thể chứa artifact từ lần chạy cũ hoặc bị actor khác sửa.
+Normally:
+- Both the artifact and checksum header/sidecar come from the remote repository.
+- Matching hashes do not stop an actor who alters both.
+- Local caches can hold artifacts from older runs or artifacts altered by another actor.
 
-Trusted checksum mechanism đưa **expected checksum từ kênh đã được duyệt** vào quá trình xác minh, có thể qua post-processor để kiểm cả artifact đã resolve không có HTTP request mới.
+The trusted checksum mechanism feeds **expected checksums from an approved channel** into verification, optionally via a post-processor that checks resolved artifacts even when no new HTTP request occurs.
 
-### 10.2. Hai kiểu lưu trusted checksums
+### 10.2. Two storage formats for trusted checksums
 
-Theo tài liệu Resolver:
-- **Summary file source:** các dòng có format tương thích GNU coreutils `sha256sum`, gồm digest và đường dẫn tương đối trong local repository. Mỗi file summary gắn một algorithm.
-- **Sparse directory source:** cấu trúc thư mục song song layout Maven local repository, có thể dùng origin-aware keys để phân biệt repository nguồn.
+Per Resolver documentation:
+- **Summary file source:** lines formatted compatibly with GNU coreutils `sha256sum`, containing the digest and relative path in the local repository. Each summary file corresponds to one algorithm.
+- **Sparse directory source:** a directory structure mirroring the Maven local repository layout, optionally using origin-aware keys to distinguish source repositories.
 
-Những APIs và properties cấu hình **khác nhau theo Resolver/Maven version**; không tự khẳng định chúng đã bật trong Maven 3.9. Cần tham khảo đúng docs runtime, triển khai và test với mẫu build riêng.
+These APIs and configuration properties **vary by Resolver/Maven version**; do not assume they are enabled out of the box in Maven 3.9. Consult the docs for your exact runtime, deploy, and test with a dedicated sample build.
 
-### 10.3. Trusted checksum khác remote checksum
+### 10.3. Trusted checksum vs. remote checksum
 
-| Đặc tính | Remote checksum | Trusted checksum |
+| Characteristic | Remote checksum | Trusted checksum |
 | --- | --- | --- |
-| Expected value đến từ đâu | Remote repo/HTTP header/sidecar | Nguồn độc lập đã được duyệt |
-| Phát hiện transfer corruption | Có | Có |
-| Phát hiện repo bị thay cả artifact và sidecar | Không đủ | Có thể nếu trusted manifest bất biến với attacker |
-| Xác minh publisher identity | Không | Không tự động nếu thiếu signature/identity chain |
-| Có thể phát hiện local cache bị sửa | Không được bảo đảm | Có thể nếu post-processing được cấu hình |
-| Cần quy trình cập nhật | Repo quản lý | Security/release pipeline quản lý |
+| Where expected value comes from | Remote repo / HTTP header / sidecar | Approved independent source |
+| Detects transfer corruption | Yes | Yes |
+| Detects repo altering both artifact and sidecar | Insufficient | Possible if trusted manifest is immutable to the attacker |
+| Verifies publisher identity | No | Not automatically without signature/identity chain |
+| Can detect tampered local cache | Not guaranteed | Possible if post-processing is configured |
+| Requires update workflow | Managed by repo | Managed by security/release pipeline |
 
-Không tự động cập nhật trusted manifest bằng checksum vừa tải trong cùng CI verify job. Làm như vậy sẽ vô hiệu hóa kiểm duyệt khi nguồn tải đã bị sửa.
+Never automatically update a trusted manifest using checksums just downloaded in the same CI verify job. Doing so defeats verification when the download source has been tampered with.
 
-### 10.4. Khi cập nhật dependency
+### 10.4. When upgrading a dependency
 
-Ví dụ nâng `lib:1.2.3` lên `lib:1.2.4`:
-1. Review thay đổi version và mục đích nâng.
-2. Tải artifact ở pipeline duyệt có quyền phù hợp.
-3. Kiểm publisher identity/chữ ký và security/license policies.
-4. Ghi digest vào trusted manifest có review/chữ ký riêng.
-5. Commit hoặc publish manifest qua kênh tin cậy.
-6. CI tiêu thụ manifest; mismatch phải fail và điều tra.
-7. Lưu lịch sử GAV → hash → provenance → approver.
+For example, upgrading `lib:1.2.3` to `lib:1.2.4`:
+1. Review the version change and upgrade rationale.
+2. Fetch the artifact in an appropriately privileged approval pipeline.
+3. Verify publisher identity/signatures and security/license policies.
+4. Record the digest in a separately reviewed/signed trusted manifest.
+5. Commit or publish the manifest through a trusted channel.
+6. CI consumes the manifest; mismatches must fail and trigger investigation.
+7. Retain history mapping GAV → hash → provenance → approver.
 
-Trusted digest giúp kiểm **bytes đúng bản đã được phê duyệt**, nhưng nếu không có identity/signing metadata, nó không tự trả lời **ai là người phát hành**.
+A trusted digest verifies **bytes match the approved build**, though without identity/signing metadata it does not by itself answer **who published it**.
 
-## 11. Local repository và giới hạn của -C
+## 11. Local repository and the limits of `-C`
 
-### 11.1. Cache Maven ở đâu?
+### 11.1. Where is Maven's cache?
 
-Maven thường lưu artifacts/plugins trong `~/.m2/repository`. Nó có thể chứa:
-- JAR/POM đã tải từ repository/mirror.
-- Plugin artifacts và dependencies của plugin.
-- SNAPSHOTs và metadata.
-- Artifacts đã `mvn install` từ source local.
-- Artifact được cached trước khi policy checksum được nâng lên `fail`.
+Maven normally stores artifacts/plugins in `~/.m2/repository`. It can contain:
+- JARs/POMs downloaded from repositories/mirrors.
+- Plugin artifacts and plugin dependencies.
+- SNAPSHOTs and metadata.
+- Artifacts installed locally via `mvn install`.
+- Artifacts cached before checksum policy was raised to `fail`.
 
-Vì vậy việc `mvn -C clean verify` PASS trên máy dev **không chứng minh Maven đã băm lại toàn bộ thư mục .m2**. Không có network request mới thì cơ chế transport checksum có thể không kích hoạt cho artifact cache-hit.
+Thus `mvn -C clean verify` PASSING on a dev machine **does not prove Maven re-hashed the entire `.m2` directory**. Without a new network request, transport checksum mechanisms may not trigger on cache-hit artifacts.
 
-### 11.2. Dùng local repository cách ly để điều tra
+### 11.2. Using an isolated local repository to investigate
 
-Nếu cần tái tạo một lần tải dependency, dùng repository tạm riêng:
+To reproduce a clean dependency download, use a separate temporary repository:
 
 ```bash
 mvn -B -C -Dmaven.repo.local=./.m2-isolated clean verify
 ```
 
-Lệnh tách cache demo khỏi `~/.m2/repository` thường dùng. Nó có thể tải lại JUnit/plugins khi network/repository cho phép. Điều này kiểm rõ hơn hành vi checksum **khi tải**, không tự chứng minh publisher identity.
+This command isolates the demo cache from the standard `~/.m2/repository`. It can re-download JUnit/plugins when network/repositories permit. This tests checksum behavior **at download time**, though it still does not prove publisher identity on its own.
 
-Đừng xóa nguyên `~/.m2` rồi “hy vọng hết lỗi”. Xóa cache thường làm mất evidence, tăng tải network và có thể phá offline build. Với cache hỏng, chỉ xử lý artifact cụ thể sau khi đã ghi lại log, GAV, origin và nguyên nhân.
+Do not wipe all of `~/.m2` and "hope the error goes away". Deleting the cache often destroys evidence, increases network load, and can break offline builds. For a corrupted cache, handle only the specific artifact after recording logs, GAV, origin, and root cause.
 
-### 11.3. SNAPSHOT và -U
+### 11.3. SNAPSHOTs and `-U`
 
-`mvn -U` yêu cầu cập nhật snapshot/metadata phù hợp; nhưng nó:
-- không xác thực publisher;
-- không bảo đảm một SNAPSHOT mutable vẫn chứa bytes cũ;
-- không sửa repository phục vụ sai checksum;
-- không thay thế version pinning và BOM/dependencyManagement;
-- không đảm bảo all-dependency cache checks.
+`mvn -U` requests updating applicable snapshots/metadata; however, it:
+- does not authenticate the publisher;
+- does not guarantee a mutable SNAPSHOT still holds the previous bytes;
+- does not fix a repository serving wrong checksums;
+- does not replace version pinning and BOM/`dependencyManagement`;
+- does not guarantee all-dependency cache checks.
 
-Release artifacts nên có immutable versions, còn SNAPSHOTs thường có chính sách cập nhật khác. Khi một release GAV bị overwrite ở private repository, cache của các CI jobs có thể trở nên không nhất quán dù checksums khớp với bản từng tải.
+Release artifacts should have immutable versions, whereas SNAPSHOTs typically follow different update policies. When a release GAV is overwritten in a private repository, caches across CI jobs can become inconsistent even while checksums match what each job downloaded.
 
-## 12. Tổ chức CI cho an toàn phụ thuộc
+## 12. Organizing CI for dependency security
 
-### 12.1. Một pipeline nhiều lớp
+### 12.1. A multi-layered pipeline
 
 ```text
 Approved Git commit + dependency version policy
@@ -844,24 +844,24 @@ SCA + license + SBOM + provenance review
 Artifact build/release approval
 ```
 
-Lệnh:
+Running:
 
 ```bash
 mvn -B -ntp -C clean verify
 ```
 
-giúp fail sớm ở các checksum checks của Maven Resolver khi tải dependency/plugins. Nhưng muốn tin cậy chuỗi cung ứng cần thêm:
-- registry origin allowlist;
-- repository publish permissions/audit;
-- trusted checksums hoặc signature check cho artifacts quan trọng;
-- kiểm dependency tree, transitive deps và plugin repositories;
-- vulnerability scanning và cách cập nhật patches;
-- release artifacts immutable;
-- CI job ghi Maven/JDK, settings source, commit SHA và manifest checksum.
+helps fail fast on Maven Resolver checksum checks while downloading dependencies/plugins. Yet supply-chain trust also requires:
+- registry origin allowlists;
+- repository publishing permissions and auditing;
+- trusted checksums or signature verification for critical artifacts;
+- inspecting the dependency tree, transitive deps, and plugin repositories;
+- vulnerability scanning and patch update workflows;
+- immutable release artifacts;
+- CI jobs recording Maven/JDK versions, settings source, commit SHA, and manifest checksums.
 
-### 12.2. Vì sao không chỉ chạy sha256sum?
+### 12.2. Why isn't running `sha256sum` alone enough?
 
-Nếu một pipeline:
+If a pipeline does:
 
 ```text
 download artifact.jar
@@ -869,132 +869,132 @@ download artifact.jar.sha256 from the same untrusted host
 compare
 ```
 
-thì chỉ là remote integrity, dù dùng SHA-256. Nó chưa độc lập về trust. Với risk cao, expected hash phải nằm trong một source được duyệt trước khi download, hoặc signature phải được verify với trusted publisher key.
+that is still only remote integrity, even using SHA-256. It is not trust-independent. For higher risk, the expected hash must come from a source approved prior to download, or the signature must be verified against a trusted publisher key.
 
-### 12.3. Xử lý dependency confusion
+### 12.3. Addressing dependency confusion
 
-Một GAV có thể bị resolve từ sai repository do `settings.xml`, mirror `mirrorOf`, pluginRepositories hoặc các POM transitive. Checksum khớp với **artifact ở nguồn sai** cũng không làm nó đúng với library mà tổ chức dự định dùng. Hãy quản trị source origin, namespace allowlist, quyền nội bộ và provenance, đồng thời pin versions cụ thể.
+A GAV can be resolved from the wrong repository due to `settings.xml`, mirror `mirrorOf`, `pluginRepositories`, or transitive POMs. A checksum matching **an artifact from the wrong source** still does not make it the library the organization intended. Govern source origins, namespace allowlists, internal permissions, and provenance, while pinning specific versions.
 
-### 12.4. Release artifact đã public
+### 12.4. Already-published release artifacts
 
-Sonatype Central quy định components đã public **immutable**, không cho chỉnh/xóa/redeploy bytes khác vào cùng release version. Nếu đã có lỗi bảo mật hoặc bug, publish **version mới** và thông báo consumers. Checksum sẽ giúp người dùng phát hiện bytes khác với reference, nhưng chính sách bất biến và publisher verification làm nền cho reproducibility.
+Sonatype Central enforces that published components are **immutable**, disallowing edits, deletions, or redeploying different bytes under the same release version. If a security flaw or bug is discovered, publish a **new version** and notify consumers. Checksums help users detect bytes differing from the reference, while immutability and publisher verification anchor reproducibility.
 
-## 13. Troubleshooting: khi Maven báo checksum mismatch
+## 13. Troubleshooting: when Maven reports a checksum mismatch
 
-### 13.1. Các bước an toàn
+### 13.1. Safe steps
 
-1. Dừng deploy/release của artifact liên quan.
-2. Ghi Maven version, JDK, full GAV/classifier, repo/mirror ID, file JAR/POM/metadata, timestamp.
-3. Phân biệt **checksum mismatch** với **checksum missing**, HTTP 401/403, TLS error hoặc artifact not found.
-4. Xem policy đang là `fail`, `warn` hay `ignore`; có `-C`/`-c` trong CI không?
-5. Kiểm URL thật qua settings/mirrors; đừng chỉ nhìn POM.
-6. Với lỗi repository, kiểm replication/proxy caching, upstream file và checksum sidecar/header.
-7. Chạy trong local repository cách ly nếu cần kiểm một lần tải mới.
-8. Không dùng skip/ignore để bỏ qua checksum mà chưa review.
-9. Nếu artifact có bytes khác bản đã published, kiểm publisher/audit logs và trusted manifest.
-10. Chỉ chấp nhận lại sau khi nguyên nhân đã được xác minh; lưu evidence.
+1. Halt deployment/release of the affected artifact.
+2. Record Maven version, JDK, full GAV/classifier, repo/mirror ID, file type (JAR/POM/metadata), and timestamp.
+3. Distinguish **checksum mismatch** from **checksum missing**, HTTP 401/403, TLS error, or artifact not found.
+4. Check whether the active policy is `fail`, `warn`, or `ignore`, and whether `-C`/`-c` is set in CI.
+5. Verify the actual URL through settings/mirrors; do not look solely at the POM.
+6. For repository errors, check replication/proxy caching, upstream files, and checksum sidecars/headers.
+7. Run in an isolated local repository if needed to verify a fresh download.
+8. Never use skip/ignore to bypass checksums without review.
+9. If an artifact's bytes differ from the published build, check publisher/audit logs and trusted manifests.
+10. Re-accept only after the root cause is verified; retain evidence.
 
-### 13.2. Bảng lỗi
+### 13.2. Troubleshooting table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `Checksum validation failed` | Artifact khác remote digest | Dừng, kiểm repo/mirror/artifact |
-| Thiếu checksum trong strict mode | Repo không cung cấp expected hash | Sửa upstream/repository policy |
-| Maven chỉ WARN checksum | Chính sách `warn`/`-c` | Xem rủi ro, nâng strict gate |
-| Maven dùng bytes sai nhưng checksum MATCH | Repo bị đổi cả file và expected digest | Dùng trusted manifest/signature độc lập |
-| Build local PASS, CI FAIL | Cache/mirror/version/settings khác | So môi trường và resolved origin |
-| `-C` không bắt file cache bị sửa | Không rehash toàn local repo mặc định | Trusted checksums post-processor/audit |
-| Java verifier khác `sha256sum` | Newline/encoding khác `abc` | Tạo file đúng 3 bytes bằng printf |
-| `sha256sum -c trusted.sha256` lỗi format | Chỉ có 64 hex, không có filename | Tạo manifest đúng format hoặc dùng Java verifier |
-| `gpg --verify` báo BAD signature | Signature không khớp artifact/key | Không dùng artifact, điều tra |
-| GPG báo Good signature với key chưa tin | Key fingerprint chưa xác minh | Xác thực identity qua kênh độc lập |
-| HTTP certificate/TLS failure | Proxy/CA/hostname sai | Sửa TLS, không disable verification |
-| Plugin tải lỗi còn JAR thì ổn | pluginRepositories khác repositories | Kiểm plugin repositories/mirrors |
-| SNAPSHOT metadata khác giữa CI jobs | Cập nhật theo snapshot policy | So timestamp/update policy, pin release khi cần |
-| `-U` không sửa mismatch | Upstream reference không đồng bộ | Điều tra nguồn, không retry mù |
-| Repo cho overwrite cùng GAV | Bytes thay đổi theo thời gian | Chính sách immutable releases |
-| Chữ ký hợp lệ nhưng library có CVE | Integrity/authenticity ≠ security | SCA và patch policy |
+| `Checksum validation failed` | Artifact differs from remote digest | Stop; inspect repo/mirror/artifact |
+| Missing checksum in strict mode | Repo does not serve expected hash | Fix upstream/repository policy |
+| Maven only WARNs on checksum | Policy is `warn`/`-c` | Assess risk; raise to strict gate |
+| Maven uses wrong bytes yet checksum MATCHES | Repo replaced both file and expected digest | Use independent trusted manifest/signature |
+| Local build PASSES, CI FAILS | Different cache/mirror/version/settings | Compare environments and resolved origin |
+| `-C` misses modified cached file | Does not rehash entire local repo by default | Trusted checksums post-processor/audit |
+| Java verifier differs from `sha256sum` | Newline/encoding differs from `abc` | Create exact 3-byte file with `printf` |
+| `sha256sum -c trusted.sha256` format error | Only 64 hex chars, no filename | Use valid manifest format or Java verifier |
+| `gpg --verify` reports BAD signature | Signature does not match artifact/key | Do not use artifact; investigate |
+| GPG reports Good signature with untrusted key | Key fingerprint unverified | Verify identity via independent channel |
+| HTTP certificate/TLS failure | Wrong proxy/CA/hostname | Fix TLS; do not disable verification |
+| Plugin download fails while JAR works | `pluginRepositories` differs from `repositories` | Check plugin repositories/mirrors |
+| SNAPSHOT metadata differs across CI jobs | Updated per snapshot policy | Compare timestamps/update policy; pin release if needed |
+| `-U` does not fix mismatch | Upstream reference out of sync | Investigate source; do not blindly retry |
+| Repo permits overwriting same GAV | Bytes change over time | Enforce immutable releases |
+| Valid signature yet library has CVE | Integrity/authenticity ≠ security | SCA and patch policy |
 
-### 13.3. -X có giúp ích không?
+### 13.3. Does `-X` help?
 
-`mvn -X` bật debug chi tiết về resolution, repositories và plugin execution. Log debug có thể chứa repository URLs, file paths và một số thông tin nhạy cảm; cần lọc trước khi chia sẻ công khai. Không dùng raw debug log làm bằng chứng duy nhất nếu không có bản ghi repository state.
+`mvn -X` enables detailed debug logging for resolution, repositories, and plugin execution. Debug logs can expose repository URLs, file paths, and sensitive details; sanitize before sharing publicly. Do not rely on raw debug logs as sole evidence without recording repository state.
 
-## 14. Các ngộ nhận phổ biến
+## 14. Common misconceptions
 
-**“Checksum khớp nghĩa là đúng publisher.”** Sai: hash không mang danh tính.
+**"Matching checksum means the right publisher."** False: hashes carry no identity.
 
-**“Dùng SHA-256 thì không cần trust source.”** Sai: expected digest có thể đã bị thay cùng artifact.
+**"Using SHA-256 removes the need to trust the source."** False: the expected digest could be altered alongside the artifact.
 
-**“Maven -C kiểm mọi file .m2 và chữ ký số.”** Sai: strict checksum không đồng nghĩa full-cache audit hoặc GPG verification.
+**"Maven `-C` verifies every `.m2` file and digital signatures."** False: strict checksums do not equate to a full-cache audit or GPG verification.
 
-**“HTTPS bảo đảm artifact không độc hại.”** Sai: TLS xác thực connection endpoint, không kiểm source code.
+**"HTTPS guarantees the artifact is non-malicious."** False: TLS authenticates the connection endpoint, not the source code.
 
-**“MD5/SHA-1 trong repo là bằng chứng cryptographic security.”** Sai: chúng thường dùng cho transport integrity lịch sử.
+**"MD5/SHA-1 in repos are proof of cryptographic security."** False: they are legacy transport integrity checks.
 
-**“Good signature luôn nghĩa là khóa thuộc nhà phát hành hợp pháp.”** Sai nếu chưa xác thực fingerprint và key trust.
+**"Good signature always means the key belongs to the legitimate publisher."** False unless the fingerprint and key trust are verified.
 
-**“Không còn checksum warning là không có CVE.”** Sai: vulnerability scanning là bài toán khác.
+**"No checksum warnings means no CVEs."** False: vulnerability scanning is a separate problem.
 
-**“Checksum mismatch thì xóa .m2 hoặc bật ignore.”** Sai: phải điều tra upstream, cache, policy và dữ liệu đã published.
+**"On checksum mismatch, wipe `.m2` or set `ignore`."** False: investigate upstream, cache, policy, and published data.
 
-**“Version giống nhau thì bytes giống nhau ở mọi repo.”** Không được bảo đảm khi có private repositories cho overwrite hoặc resolution nhầm nguồn.
+**"Same version means identical bytes across every repo."** Not guaranteed when private repositories allow overwrites or resolution hits the wrong source.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-assessment questions
 
-**1.** Artifact và `.sha1` cùng được phục vụ từ một mirror, checksum khớp. Đã xác thực maintainer chưa? **Chưa.**
+**1.** An artifact and its `.sha1` are both served by one mirror, and the checksum matches. Is the maintainer authenticated? **No.**
 
-**2.** File thay một byte, expected digest vẫn nguyên. Chế độ `fail` nên phản ứng thế nào? **Chặn resolution/build.**
+**2.** A file changes by one byte while the expected digest stays intact. How should `fail` mode respond? **Block resolution/build.**
 
-**3.** Attacker thay cả JAR và SHA-256 sidecar. Mismatch có tất yếu xuất hiện không? **Không.**
+**3.** An attacker replaces both the JAR and the SHA-256 sidecar. Will a mismatch inevitably occur? **No.**
 
-**4.** `mvn -C` để làm gì? **Bật strict checksum check** khi Maven Resolver thực hiện kiểm tương ứng, không thay chữ ký.
+**4.** What is `mvn -C` for? **Enables strict checksum checking** when Maven Resolver performs the corresponding checks; it does not replace signatures.
 
-**5.** `checksumPolicy=warn` có luôn làm build dừng? **Không**, có thể tiếp tục dù warning.
+**5.** Does `checksumPolicy=warn` always halt the build? **No**, it may proceed despite the warning.
 
-**6.** SHA-256 của ba bytes ASCII `abc` là gì? **ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad**.
+**6.** What is the SHA-256 of the three ASCII bytes `abc`? **`ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad`**.
 
-**7.** Vì sao `echo abc` có thể sai test vector? **Vì thêm newline**, làm bytes khác.
+**7.** Why can `echo abc` fail the test vector? **Because it appends a newline**, changing the bytes.
 
-**8.** Đổi file `abc` thành `abd` mà giữ manifest cũ: Java verifier báo gì? **Integrity: MISMATCH**, exit code **2**.
+**8.** Change the file from `abc` to `abd` while keeping the old manifest: what does the Java verifier output? **`Integrity: MISMATCH`**, exit code **2**.
 
-**9.** Vì sao `sha256sum -c trusted.sha256` không hoạt động với fixture demo? Vì file chỉ chứa hex, không có filename theo format GNU manifest.
+**9.** Why doesn't `sha256sum -c trusted.sha256` work on the demo fixture? Because the file contains only hex without a filename in GNU manifest format.
 
-**10.** GPG signature hợp lệ nhưng key chưa được xác minh identity, đã có publisher authenticity chưa? **Chưa đủ.**
+**10.** A GPG signature is valid, yet the key's identity has not been verified—do we have publisher authenticity? **Not sufficient.**
 
-**11.** `mvn -C` PASS trên cache-hit chứng minh cache không bị ai sửa? **Không được bảo đảm.**
+**11.** Does `mvn -C` PASSING on a cache hit prove nobody altered the cache? **Not guaranteed.**
 
-**12.** Có expected SHA-256 từ trusted manifest riêng tốt hơn vì sao? Vì đối thủ sửa repository **không mặc nhiên sửa được expected digest**.
+**12.** Why is having an expected SHA-256 from a separate trusted manifest better? Because an adversary altering the repository **cannot automatically alter the expected digest**.
 
-**13.** Maven tải Compiler Plugin từ pluginRepository nào? Phải kiểm settings/pluginRepositories và mirror; **không kết luận chỉ từ dependency repositories**.
+**13.** Which `pluginRepository` did Maven download the Compiler Plugin from? Inspect settings/`pluginRepositories` and mirrors; **do not conclude solely from dependency repositories**.
 
-**14.** Artifact có chữ ký chính chủ nhưng CVE: dùng bước nào? **SCA/patch assessment** và kiểm security policy riêng.
+**14.** An artifact has a legitimate signature yet contains a CVE: which step applies? **SCA/patch assessment** and separate security policy checks.
 
-**15.** Maven Central đã public một release JAR có bug: nên overwrite cùng version không? **Không**, phát hành version mới.
+**15.** A release JAR published to Maven Central has a bug: should you overwrite the same version? **No**, publish a new version.
 
-## 16. Checklist áp dụng vào dự án thực tế
+## 16. Checklist for applying to real projects
 
-- [ ] Phân biệt tính toàn vẹn, tính xác thực và an toàn của dependency.
-- [ ] Ghi rõ Maven/Resolver version trong CI, không đoán default checksum policy.
-- [ ] Dùng `-C`/`checksumPolicy=fail` khi policy yêu cầu strict transport integrity.
-- [ ] Kiểm repositories, pluginRepositories và mirror mapping thực.
-- [ ] Không âm thầm chuyển `fail` sang `ignore` chỉ để build xanh.
-- [ ] Với chống sửa có chủ đích, có trusted digest độc lập hoặc signature verification.
-- [ ] Dùng SHA-256/SHA-512 cho trusted manifests thay vì tin SHA-1/MD5 là proof bảo mật.
-- [ ] Nếu dùng GPG, kiểm đúng public key fingerprint và key lifecycle.
-- [ ] Không nghĩ Maven GPG Plugin tự verify dependencies của consumer.
-- [ ] Bảo vệ TLS/CA và repository publisher permissions.
-- [ ] Kiểm local cache trust boundary; không cho rằng `mvn -C` quét lại mọi artifact.
-- [ ] Quản trị dependency versions, nguồn origin và transitive dependencies.
-- [ ] Có SCA/SBOM/license policies riêng với checksums.
-- [ ] Không dùng SNAPSHOT mutable làm release artifact khi không phù hợp.
-- [ ] Không xóa cache lớn hoặc bỏ checksum gate khi chưa xác định root cause.
-- [ ] Duy trì release versions bất biến và có audit trail.
-- [ ] Review checksum manifest như một dữ liệu chính sách, không tự cập nhật trong verify job.
-- [ ] Với CI, kiểm bytes, source, tests và release approvals, không chỉ BUILD SUCCESS.
+- [ ] Distinguish dependency integrity, authenticity, and security.
+- [ ] Record exact Maven/Resolver versions in CI; never guess default checksum policies.
+- [ ] Use `-C`/`checksumPolicy=fail` where policy requires strict transport integrity.
+- [ ] Inspect actual repositories, `pluginRepositories`, and mirror mappings.
+- [ ] Never quietly downgrade `fail` to `ignore` just to turn a build green.
+- [ ] To defend against deliberate tampering, use independent trusted digests or signature verification.
+- [ ] Use SHA-256/SHA-512 for trusted manifests instead of relying on SHA-1/MD5 as security proof.
+- [ ] When using GPG, verify exact public key fingerprints and key lifecycles.
+- [ ] Do not assume Maven GPG Plugin automatically verifies consumer dependencies.
+- [ ] Protect TLS/CAs and repository publisher permissions.
+- [ ] Inspect local cache trust boundaries; do not assume `mvn -C` re-scans every artifact.
+- [ ] Govern dependency versions, origins, and transitive dependencies.
+- [ ] Maintain SCA/SBOM/license policies separately from checksums.
+- [ ] Avoid mutable SNAPSHOTs as release artifacts where inappropriate.
+- [ ] Never wipe large caches or drop checksum gates before determining root cause.
+- [ ] Maintain immutable release versions and audit trails.
+- [ ] Review checksum manifests as policy data; never auto-update them inside a verify job.
+- [ ] In CI, verify bytes, sources, tests, and release approvals—not merely BUILD SUCCESS.
 
-**Kết luận:** Checksum trong Maven bảo vệ **tính toàn vẹn của nội dung so với expected digest**; đây là công cụ quan trọng để phát hiện lỗi truyền tải hoặc file không khớp. Nhưng **tính xác thực của publisher** cần một gốc tin cậy khác: signature/key identity, trusted checksum manifest độc lập, provenance và repository governance. Cả hai cũng chưa đủ để bảo đảm code không có CVE. Hãy dùng checksum strict đúng mục đích, bảo vệ expected digest và kết hợp các lớp kiểm soát supply chain.
+**Conclusion:** Checksums in Maven protect **content integrity against an expected digest**; they are an essential tool for catching transit corruption or mismatched files. However, **publisher authenticity** requires a different trust root: signature/key identity, an independent trusted checksum manifest, provenance, and repository governance. Neither alone guarantees code is CVE-free. Use strict checksums for their intended purpose, protect expected digests, and combine supply-chain controls.
 
-### Tài liệu chính thức
+### Official documentation
 
 - [Apache Maven — Settings Reference (checksumPolicy)](https://maven.apache.org/settings.html)
 - [Maven Artifact Resolver — Expected Checksums](https://maven.apache.org/resolver/expected-checksums.html)

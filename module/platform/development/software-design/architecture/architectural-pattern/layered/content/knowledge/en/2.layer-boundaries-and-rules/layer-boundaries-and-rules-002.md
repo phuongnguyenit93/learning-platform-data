@@ -1,49 +1,49 @@
-# Tổ chức mức trừu tượng, hợp đồng công khai và chi tiết nội bộ
+# Organizing Abstraction Levels, Public Contracts, and Internal Details
 
-Trong chương **Ranh giới và quy tắc phân tầng**, bài học này tập trung vào cách một tầng trình bày năng lực của mình cho tầng khác sử dụng. Với module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, mục tiêu là tổ chức phần mềm theo kiến trúc phân tầng: mỗi tầng xử lý một loại trách nhiệm, cung cấp một bề mặt sử dụng có chủ đích và giữ các quyết định triển khai bên trong ranh giới của nó.
+In the **Layer Boundaries and Rules** chapter, this lesson focuses on how a layer exposes its capabilities for other layers to use. For the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, the goal is to organize software using layered architecture: each layer handles one kind of responsibility, provides an intentional surface for callers, and keeps implementation decisions inside its own boundary.
 
-Một kiến trúc có nhiều package hoặc nhiều lớp Java chưa chắc đã có ranh giới tốt. Ranh giới chỉ rõ khi người gọi biết mình được phép yêu cầu điều gì, hiểu kết quả và cam kết đi kèm, nhưng không phải biết tầng được gọi lưu dữ liệu ra sao, chọn thuật toán nào hay chia nhỏ công việc nội bộ như thế nào. Đó là mối quan hệ giữa **mức trừu tượng**, **hợp đồng công khai** và **chi tiết nội bộ**.
+An architecture with many packages or many Java classes does not necessarily have good boundaries. Boundaries become clear only when callers know what they are allowed to ask for, understand the results and guarantees provided, yet do not have to know how the called layer stores data, which algorithms it chooses, or how it decomposes internal work. That is the relationship among **abstraction level**, **public contract**, and **internal details**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận ra khi một API đang bộc lộ đúng mức trừu tượng hoặc làm rò rỉ chi tiết của tầng bên dưới.
-- Xác định nội dung nào thuộc hợp đồng giữa hai tầng và nội dung nào nên được đóng gói bên trong.
-- Thiết kế ví dụ luồng xử lý trong ứng dụng Java/Spring sao cho các tầng giao tiếp qua những kiểu dữ liệu và thao tác có ý nghĩa.
-- Đánh giá thay đổi hợp đồng, cách kiểm thử ranh giới và chi phí của việc tạo quá nhiều lớp trừu tượng.
+- Recognize when an API exposes the right level of abstraction or leaks details from a lower layer.
+- Determine what belongs in the contract between two layers and what should be encapsulated internally.
+- Design a processing flow example in a Java/Spring application so layers communicate through meaningful data types and operations.
+- Evaluate contract changes, boundary testing strategies, and the cost of introducing too many abstraction layers.
 
-## 1. Mức trừu tượng là gì?
+## 1. What Is an Abstraction Level?
 
-Mức trừu tượng mô tả một thành phần bằng **mục đích và trách nhiệm của nó**, thay vì bằng các bước kỹ thuật chi tiết để thực hiện mục đích đó. Trong ứng dụng phân tầng, cùng một yêu cầu được diễn đạt khác nhau ở các tầng:
+An abstraction level describes a component by **its purpose and responsibility**, rather than by the detailed technical steps used to fulfill that purpose. In a layered application, the same request is expressed differently across layers:
 
-| Vị trí | Câu hỏi mà tầng cần giải quyết | Ví dụ cách diễn đạt |
+| Position | Question the Layer Must Answer | Example Expression |
 |---|---|---|
-| Trình bày (presentation) | Người dùng hoặc hệ thống bên ngoài gửi yêu cầu theo cách nào? | Nhận HTTP POST `/orders`, đọc JSON và trả HTTP 201. |
-| Điều phối ứng dụng (application) | Ca sử dụng cần phối hợp những việc gì? | Đặt hàng, kiểm tra điều kiện, lưu đơn và trả kết quả. |
-| Nghiệp vụ (domain/business) | Quy tắc nào quyết định trạng thái hợp lệ? | Đơn hàng chỉ được xác nhận khi các điều kiện đặt hàng được đáp ứng. |
-| Truy cập dữ liệu (data access) | Dữ liệu được đọc và ghi qua cơ chế nào? | Chuyển đối tượng thành bản ghi và thực hiện thao tác với cơ sở dữ liệu. |
+| Presentation | How do users or external systems send requests? | Receive HTTP `POST /orders`, read JSON, and return HTTP 201. |
+| Application orchestration | What work does the use case need to coordinate? | Place an order, check conditions, save the order, and return the result. |
+| Domain/Business | Which rules determine valid state? | An order can only be confirmed when ordering conditions are met. |
+| Data access | Through what mechanism is data read and written? | Convert objects into records and perform database operations. |
 
-Đây là các vai trò thường gặp, không phải quy định rằng mọi hệ thống phải có đúng bốn tầng hoặc phải đặt mỗi vai trò trong một tiến trình riêng. Một ứng dụng nhỏ có thể gộp một số trách nhiệm trong cùng module; một hệ thống lớn có thể chia nhỏ chúng hơn. Điều cần giữ là mỗi ranh giới có mục đích rõ ràng và không khiến tầng gọi phải hiểu cách tầng được gọi triển khai.
+These are common roles, not a rule that every system must have exactly four layers or put each role in a separate process. A small application may combine some responsibilities within the same module; a large system may split them further. What matters is that each boundary has a clear purpose and does not force the calling layer to understand how the called layer is implemented.
 
-Một phương thức ở tầng ứng dụng nên mô tả ca sử dụng, chẳng hạn `placeOrder(command)`. Nếu phương thức này buộc tầng trình bày phải tự mở kết nối JDBC, chọn bảng, tạo câu SQL rồi gọi từng bước nghiệp vụ, thì mức trừu tượng đã bị kéo xuống quá thấp. Ngược lại, một adapter truy cập dữ liệu không nên nhận một yêu cầu HTTP hay tự quyết định mã trạng thái HTTP; đó là khái niệm thuộc tầng trình bày.
+A method in the application layer should describe the use case, such as `placeOrder(command)`. If that method forces the presentation layer to open a JDBC connection itself, pick tables, build SQL statements, and invoke each business step manually, the abstraction level has been dragged too low. Conversely, a data access adapter should not receive an HTTP request or decide HTTP status codes; those are presentation-layer concepts.
 
-### Giữ một mức trừu tượng nhất quán
+### Maintaining a Consistent Abstraction Level
 
-Trong cùng một API, các thao tác nên nói về cùng một loại ý định. Ví dụ, một giao diện đặt hàng có thể cung cấp thao tác `execute(PlaceOrderCommand)`. Nếu cùng giao diện đó còn cung cấp `openEntityManager()`, `buildInsertSql()` hoặc `setHttpStatus()`, nó đã trộn lẫn ca sử dụng với cơ chế lưu trữ và giao thức trình bày.
+Within the same API, operations should speak about the same kind of intent. For example, an ordering interface might provide `execute(PlaceOrderCommand)`. If the same interface also exposes `openEntityManager()`, `buildInsertSql()`, or `setHttpStatus()`, it mixes use case intent with storage mechanics and presentation protocol.
 
-Mức trừu tượng không có nghĩa là mọi phương thức phải thật lớn hoặc chỉ có một câu lệnh. Nó có nghĩa là người gọi được làm việc với khái niệm phù hợp với trách nhiệm của họ. Một tầng có thể dùng nhiều lớp và nhiều hàm trợ giúp nội bộ để thực hiện hợp đồng đơn giản bên ngoài.
+Abstraction level does not mean every method must be huge or contain only a single statement. It means callers work with concepts suited to their own responsibility. A layer can use many classes and internal helper functions to fulfill a simple external contract.
 
-## 2. Hợp đồng công khai của một tầng
+## 2. A Layer's Public Contract
 
-Hợp đồng công khai là phần bề mặt mà một thành phần chủ động cho thành phần khác sử dụng. Hợp đồng trả lời ít nhất bốn câu hỏi:
+A public contract is the surface that a component deliberately exposes for other components to use. A contract answers at least four questions:
 
-1. **Có thể yêu cầu điều gì?** Tên thao tác, mục đích và điều kiện đầu vào.
-2. **Cần cung cấp gì?** Kiểu dữ liệu, trường bắt buộc, quy tắc hợp lệ và ý nghĩa của các giá trị.
-3. **Nhận lại điều gì?** Kết quả thành công, kết quả không thành công hoặc các lỗi mà bên gọi có thể xử lý.
-4. **Cam kết nào đi kèm?** Các tác dụng phụ, tính nguyên tử, tính nhất quán, giới hạn thời gian hoặc quy tắc tương thích nếu chúng có ý nghĩa với bên gọi.
+1. **What can be requested?** Operation names, purpose, and input preconditions.
+2. **What must be provided?** Data types, required fields, validation rules, and the meaning of values.
+3. **What is returned?** Success results, failure outcomes, or errors the caller can handle.
+4. **What guarantees come with it?** Side effects, atomicity, consistency, time limits, or compatibility rules if relevant to the caller.
 
-Một hợp đồng tốt mô tả hành vi quan sát được. Chỉ ghi chữ ký phương thức là chưa đủ nếu bên gọi vẫn phải đoán xem thao tác có lưu dữ liệu hay không, có thể trả về giá trị rỗng không, lỗi nào có thể xảy ra hoặc gọi lặp lại có tạo ra hai đơn hàng không.
+A good contract describes observable behavior. Writing a method signature alone is not enough if callers still have to guess whether the operation persists data, whether it can return null, which errors can occur, or whether calling it twice creates two orders.
 
-Ví dụ, tầng ứng dụng có thể công bố một ca sử dụng đặt hàng:
+For example, the application layer might publish an order-placement use case:
 
 ~~~java
 import java.math.BigDecimal;
@@ -66,33 +66,33 @@ public record OrderReceipt(
 ) {}
 ~~~
 
-Trong thiết kế này, bên gọi biết rằng nó cần cung cấp thông tin đặt hàng và sẽ nhận mã đơn cùng tổng tiền. Hợp đồng thực tế cần quy định thêm các điều kiện nghiệp vụ, cách biểu diễn lỗi và những cam kết liên quan đến việc tạo đơn. Các kiểu dữ liệu trên là ví dụ minh họa; dự án có thể dùng lớp DTO, kiểu kết quả hoặc cơ chế lỗi khác phù hợp với quy ước của mình.
+In this design, the caller knows it must supply order information and will receive an order ID and total amount. A real-world contract should also specify business conditions, error representations, and guarantees associated with creating the order. The types above are illustrative examples; a project may use DTO classes, result types, or another error mechanism fitting its conventions.
 
-Hợp đồng không nhất thiết phải là một Java `interface`. Nó có thể là một API REST, một lớp public được module cho phép sử dụng, một sự kiện, hoặc một tập thao tác được tài liệu hóa. Interface hữu ích khi cần tách người gọi khỏi lớp triển khai hoặc thay thế triển khai trong kiểm thử. Tuy nhiên, tạo interface cho mọi lớp mà không có nhu cầu về ranh giới sẽ làm tăng số kiểu phải đọc và bảo trì.
+A contract does not have to be a Java `interface`. It can be a REST API, a `public` class permitted by a module, an event, or a documented set of operations. Interfaces are helpful when you need to decouple callers from implementation classes or swap implementations in tests. However, creating an interface for every single class without a boundary need increases the number of types to read and maintain.
 
-### Hợp đồng kiến trúc không đồng nghĩa với từ khóa `public`
+### Architectural Contracts Are Not Synonymous with the `public` Keyword
 
-Trong Java, `public` là quy tắc truy cập của ngôn ngữ. Hợp đồng kiến trúc là quyết định về việc thành phần nào được phép phụ thuộc vào phần nào và phần nào được cam kết duy trì. Một lớp `public` có thể chỉ là chi tiết nội bộ do quy ước package, module hoặc tài liệu dự án quy định. Ngược lại, một API HTTP hoặc thông điệp sự kiện có thể là hợp đồng công khai giữa các hệ thống dù không có interface Java nào.
+In Java, `public` is a language-level access rule. An architectural contract is a decision about which components are allowed to depend on which parts and what is committed to be maintained. A `public` class might simply be an internal detail governed by package conventions, modules, or project documentation. Conversely, an HTTP API or event message can be a public contract between systems without any Java interface at all.
 
-Vì vậy, khi xác định bề mặt công khai, cần xem xét cả cấu trúc package/module, cấu hình xuất package nếu dùng Java Platform Module System, các quy tắc truy cập trong mã nguồn, tài liệu API và cách các module khác được phép tham chiếu. Không nên suy ra rằng mọi thành viên có thể truy cập về mặt cú pháp đều là API ổn định.
+Therefore, when defining the public surface, consider package/module structure, exported packages if using the Java Platform Module System, source-code access rules, API documentation, and how other modules are permitted to reference types. Do not assume that every syntactically accessible member is a stable API.
 
-## 3. Chi tiết nội bộ cần được đóng gói
+## 3. Internal Details That Should Be Encapsulated
 
-Chi tiết nội bộ là những quyết định có thể thay đổi mà không buộc bên gọi thay đổi cách sử dụng hợp đồng. Tùy tầng, chúng có thể bao gồm:
+Internal details are decisions that can change without forcing callers to change how they use the contract. Depending on the layer, they may include:
 
-- Cách chia một ca sử dụng thành các bước nhỏ, các hàm private và lớp trợ giúp.
-- Thuật toán, cấu trúc dữ liệu tạm, cache và cách tối ưu hiệu năng.
-- Câu SQL, tên bảng/cột, mapping ORM, entity lưu trữ và cấu hình kết nối.
-- Thư viện cụ thể, cách retry, cách ghi log và chi tiết triển khai giao dịch.
-- Cách chuyển đổi giữa mô hình nội bộ với DTO hoặc kiểu dữ liệu được công bố.
+- How a use case is broken into smaller steps, private methods, and helper classes.
+- Algorithms, temporary data structures, caches, and performance optimizations.
+- SQL queries, table/column names, ORM mappings, persistence entities, and connection configuration.
+- Specific libraries, retry logic, logging, and transaction implementation details.
+- How internal models are converted to and from DTOs or published data types.
 
-Đóng gói không có nghĩa là che giấu mọi thông tin. Bên gọi vẫn cần biết những điều ảnh hưởng đến hành vi của nó. Chẳng hạn, nếu thao tác có thể thất bại do hết hàng, lỗi đó phải được thể hiện qua hợp đồng để tầng trình bày hoặc tầng điều phối cao hơn có thể phản hồi phù hợp. Nhưng bên gọi không cần biết hệ thống kiểm tra tồn kho bằng câu SQL nào hoặc dữ liệu nằm ở bảng nào.
+Encapsulation does not mean hiding everything. Callers still need to know things that affect their behavior. For instance, if an operation can fail due to insufficient stock, that failure must be expressed through the contract so the presentation layer or a higher orchestration layer can respond appropriately. However, the caller does not need to know which SQL query checks inventory or which table holds the data.
 
-### Tránh để lộ mô hình lưu trữ
+### Avoiding Exposing the Storage Model
 
-Giả sử controller trả trực tiếp một đối tượng JPA entity. Khi đó, cấu trúc bảng, quan hệ lazy/eager, trường kỹ thuật và quy tắc mapping có thể vô tình trở thành một phần của API HTTP. Một thay đổi trong cơ sở dữ liệu có thể làm hỏng client dù ý nghĩa nghiệp vụ không thay đổi. Ngoài ra, serialization có thể kích hoạt truy vấn ngoài dự kiến hoặc làm lộ trường không dành cho người dùng.
+Suppose a controller returns a JPA entity object directly. Table structures, lazy/eager relationships, technical fields, and mapping rules can inadvertently become part of the HTTP API. A database change could break clients even when the business meaning has not changed. Moreover, serialization might trigger unexpected queries or expose fields not meant for users.
 
-Có thể giữ ranh giới bằng cách chuyển đổi dữ liệu tại tầng phù hợp:
+Boundaries can be preserved by converting data at the appropriate layer:
 
 ~~~java
 @RestController
@@ -117,9 +117,9 @@ class OrderController {
 }
 ~~~
 
-Controller hiểu HTTP request/response và chuyển đổi chúng sang hợp đồng của ca sử dụng. Controller không cần biết dịch vụ ứng dụng dùng JPA, JDBC hay một hệ thống lưu trữ khác. `CreateOrderRequest` và `OrderResponse` là kiểu dành cho API trình bày; chúng có thể khác với `PlaceOrderCommand` và `OrderReceipt` của tầng ứng dụng khi nhu cầu của hai ranh giới khác nhau.
+The controller understands HTTP requests/responses and translates them into the use case contract. The controller does not need to know whether the application service uses JPA, JDBC, or another storage system. `CreateOrderRequest` and `OrderResponse` are types for the presentation API; they can differ from the application layer's `PlaceOrderCommand` and `OrderReceipt` when the needs of the two boundaries diverge.
 
-Ở phía lưu trữ, một hợp đồng có thể mô tả thao tác theo ngôn ngữ của ứng dụng:
+On the storage side, a contract can describe operations in the application's language:
 
 ~~~java
 public interface OrderStore {
@@ -141,18 +141,18 @@ class JpaOrderStore implements OrderStore {
 }
 ~~~
 
-Ví dụ trên minh họa adapter chuyển mô hình mà ứng dụng sử dụng sang entity mà ORM quản lý. Tầng gọi `OrderStore` không cần biết tên bảng hoặc Spring Data repository. Trong một thiết kế cụ thể, hợp đồng lưu trữ có thể thuộc module ứng dụng/nghiệp vụ và adapter JPA triển khai nó; vị trí chính xác phụ thuộc vào quy tắc phụ thuộc của hệ thống. Không cần áp dụng một mô hình DDD hay một cách đặt interface duy nhất cho mọi dự án.
+This example illustrates an adapter converting the model used by the application into an entity managed by the ORM. The layer calling `OrderStore` does not need to know table names or the Spring Data repository. In a concrete design, the storage contract might belong to the application/domain module while the JPA adapter implements it; exact placement depends on the system's dependency rules. There is no need to force a single DDD model or one interface placement style across every project.
 
-## 4. Luồng giao tiếp qua hợp đồng
+## 4. Communication Flow Through Contracts
 
-Một luồng đặt hàng trong ứng dụng Spring có thể được tổ chức như sau:
+An order placement flow in a Spring application can be organized as follows:
 
 ~~~mermaid
 flowchart TD
     A[HTTP client] --> B[OrderController]
-    B -->|PlaceOrderCommand| C[Hợp đồng PlaceOrder]
+    B -->|PlaceOrderCommand| C[PlaceOrder contract]
     C --> D[DefaultPlaceOrder]
-    D -->|OrderStore| H[Hợp đồng OrderStore]
+    D -->|OrderStore| H[OrderStore contract]
     H --> E[JpaOrderStore]
     E --> F[Spring Data / JPA]
     F --> G[(Database)]
@@ -161,92 +161,92 @@ flowchart TD
     B -->|OrderResponse / HTTP 201| A
 ~~~
 
-Mỗi bước giao tiếp cần dùng ngôn ngữ của ranh giới tương ứng:
+Each communication step should use the language of its corresponding boundary:
 
-- Controller chuyển giao thức HTTP thành yêu cầu của ca sử dụng và chuyển kết quả thành phản hồi HTTP.
-- Dịch vụ ứng dụng điều phối ca sử dụng và gọi các hợp đồng cần thiết.
-- Thành phần nghiệp vụ thực thi quy tắc nghiệp vụ bằng các khái niệm phù hợp với miền bài toán.
-- Adapter dữ liệu chuyển đổi giữa mô hình ứng dụng và cơ chế lưu trữ cụ thể.
+- The controller translates the HTTP protocol into a use case request and translates the result into an HTTP response.
+- The application service coordinates the use case and invokes the necessary contracts.
+- Domain components enforce business rules using concepts tailored to the problem domain.
+- Data adapters convert between the application model and a specific storage mechanism.
 
-Trong một ứng dụng phân tầng cổ điển, tầng trên thường gọi bề mặt được công bố của tầng dưới. Khi áp dụng dependency inversion, hợp đồng của một chính sách cấp cao có thể được đặt ở module cấp cao và adapter cấp thấp triển khai hợp đồng đó. Hai cách tổ chức có thể khác nhau về vị trí khai báo interface, nhưng đều cần làm rõ ai sở hữu hợp đồng, ai được phụ thuộc vào nó và chi tiết nào bị giữ bên trong.
+In a classic layered application, an upper layer typically calls the published surface of a lower layer. When applying dependency inversion, the contract for a high-level policy can be placed in the higher-level module while a lower-level adapter implements it. These two organizations differ in where interfaces are declared, but both require clarity on who owns the contract, who is allowed to depend on it, and which details stay hidden inside.
 
-Một quy tắc hữu ích là **không đi xuyên qua ranh giới của tầng khác để thao tác trực tiếp với chi tiết nội bộ**. Ví dụ, controller không nên lấy `EntityManager` để cập nhật đơn hàng, hoặc truy cập thẳng repository JPA chỉ vì cần một trường dữ liệu. Nếu ca sử dụng cần thông tin đó, hãy bổ sung một thao tác phù hợp vào hợp đồng mà controller đang sử dụng, rồi để tầng sở hữu trách nhiệm thực hiện.
+A useful rule is **do not reach across another layer's boundary to manipulate internal details directly**. For example, a controller should not grab an `EntityManager` to update an order, or access a JPA repository directly just because it needs one field. If the use case needs that information, add an appropriate operation to the contract the controller uses, and let the owning layer perform it.
 
-## 5. Những quy tắc thực tế để giữ ranh giới
+## 5. Practical Rules for Maintaining Boundaries
 
-### Công bố ý định, không công bố cơ chế
+### Publish Intent, Not Mechanism
 
-Tên thao tác và kiểu dữ liệu nên phản ánh điều bên gọi muốn đạt được. `findActiveOrders(customerId)` diễn đạt nhu cầu ở mức ứng dụng rõ hơn `selectFromOrderWhereStatusEquals(...)`. Câu SQL là cơ chế của adapter lưu trữ; nó có thể thay đổi mà không làm đổi ý nghĩa của ca sử dụng.
+Operation names and data types should reflect what the caller wants to achieve. `findActiveOrders(customerId)` expresses an application-level need much better than `selectFromOrderWhereStatusEquals(...)`. The SQL query is a mechanism of the persistence adapter; it can change without changing the meaning of the use case.
 
-### Giữ kiểu dữ liệu ở đúng ranh giới
+### Keep Data Types at Their Proper Boundary
 
-Không đưa kiểu chỉ có ý nghĩa trong một framework hoặc tầng vào hợp đồng rộng hơn nếu bên gọi không cần nó. Ví dụ, tránh trả `JpaRepository`, `EntityManager`, `HttpServletRequest` hoặc JPA entity qua hợp đồng tầng ứng dụng. Dùng command, result, DTO hoặc kiểu nghiệp vụ có ý nghĩa ổn định hơn. Cũng không cần tạo một DTO mới cho mọi phương thức nếu kiểu hiện có đã diễn đạt đúng hợp đồng và không làm lộ chi tiết.
+Do not put types that only make sense within one framework or layer into a broader contract if callers do not need them. For example, avoid returning `JpaRepository`, `EntityManager`, `HttpServletRequest`, or JPA entities across an application-layer contract. Use commands, results, DTOs, or domain types with more stable meaning. Nor is it necessary to create a brand-new DTO for every method if an existing type already expresses the contract accurately without leaking details.
 
-### Định nghĩa rõ lỗi và kết quả
+### Define Results and Errors Clearly
 
-Bên gọi cần biết lỗi nào có thể xảy ra và phải phản ứng ra sao. Có thể dùng exception theo ngữ nghĩa nghiệp vụ, kiểu kết quả có trạng thái, hoặc một quy ước khác. Tầng trình bày có thể ánh xạ lỗi nghiệp vụ sang HTTP 4xx; lỗi hạ tầng có thể được xử lý theo chính sách lỗi hệ thống. Không nên buộc controller phân tích thông điệp lỗi SQL hoặc tên exception riêng của ORM.
+Callers need to know which errors can occur and how to react. You can use semantically meaningful business exceptions, status-carrying result types, or another convention. The presentation layer can map business errors to HTTP 4xx; infrastructure errors can be handled according to system error policy. Do not force controllers to parse SQL error messages or ORM-specific exception names.
 
-### Không tạo phụ thuộc vòng
+### Avoid Circular Dependencies
 
-Nếu tầng A cần gọi B và B lại cần gọi trực tiếp A, hợp đồng và trách nhiệm có thể đang đặt sai chỗ. Hãy xem lại luồng điều phối, tách một chính sách dùng chung vào vị trí hợp lý hoặc thay đổi cách trao đổi dữ liệu. Phụ thuộc vòng làm khó kiểm thử, khó khởi tạo và khó thay đổi riêng từng tầng.
+If layer A needs to call B and B also needs to call A directly, contracts and responsibilities may be misplaced. Revisit the orchestration flow, extract a shared policy into a proper location, or change how data is exchanged. Circular dependencies make testing, initialization, and independent layer changes harder.
 
-### Không truyền chi tiết nội bộ ra ngoài qua tác dụng phụ
+### Do Not Expose Internal Details via Side Effects
 
-Một API có thể có chữ ký gọn nhưng vẫn rò rỉ chi tiết qua việc sửa một đối tượng mutable mà bên gọi giữ tham chiếu, phụ thuộc vào thứ tự gọi, yêu cầu mở transaction trước, hoặc trả về một stream gắn với kết nối đã đóng. Những điều kiện ảnh hưởng đến người gọi phải được loại bỏ hoặc mô tả rõ trong hợp đồng.
+An API may have a clean signature yet still leak details by mutating a mutable object the caller holds a reference to, depending on call ordering, requiring a transaction to already be open, or returning a stream tied to a closed connection. Conditions that affect the caller must be eliminated or documented explicitly in the contract.
 
-### Thay đổi hợp đồng có chủ đích
+### Change Contracts Deliberately
 
-Khi sửa kiểu đầu vào, kiểu trả về, ý nghĩa lỗi hoặc hành vi của thao tác, hãy kiểm tra tất cả bên gọi. Thêm trường bắt buộc, đổi đơn vị tiền tệ, thay đổi cách phân trang hoặc đổi ý nghĩa của giá trị null đều có thể là thay đổi không tương thích dù chữ ký nhìn qua ít thay đổi. Với API bên ngoài, cân nhắc phiên bản hoặc giai đoạn chuyển tiếp; với module nội bộ, cập nhật các consumer và kiểm thử hợp đồng cùng lúc.
+When modifying input types, return types, error semantics, or operation behavior, check all callers. Adding a required field, changing currency units, altering pagination, or changing the meaning of null can all be breaking changes even if the signature looks largely unchanged. For external APIs, consider versioning or transition periods; for internal modules, update consumers and contract tests together.
 
-## 6. Kiểm thử ranh giới và hợp đồng
+## 6. Testing Boundaries and Contracts
 
-Kiểm thử nên xác nhận hành vi quan sát được qua hợp đồng. Không cần kiểm tra mọi hàm private hoặc buộc test biết cấu trúc nội bộ của lớp triển khai.
+Tests should verify observable behavior across contracts. There is no need to test every private helper or force tests to know the internal class structure of implementations.
 
-| Vị trí kiểm thử | Điều cần xác nhận | Ví dụ |
+| Test Target | What to Verify | Example |
 |---|---|---|
-| Controller | Ánh xạ giao thức và dữ liệu đúng | Request hợp lệ tạo command đúng; kết quả ca sử dụng được chuyển thành response và mã HTTP phù hợp. |
-| Dịch vụ ứng dụng | Điều phối và quy tắc của ca sử dụng | Khi đặt hàng hợp lệ, lưu đơn và trả receipt; khi vi phạm điều kiện, trả lỗi theo hợp đồng. |
-| Adapter dữ liệu | Hợp đồng được thực hiện đúng với công nghệ lưu trữ | Lưu và đọc lại dữ liệu qua JPA trên cơ sở dữ liệu kiểm thử. |
-| Kiểm thử tích hợp | Các ranh giới phối hợp đúng trong ứng dụng | Request đi qua controller, dịch vụ và adapter, cho kết quả đúng với dữ liệu được lưu. |
+| Controller | Correct protocol and data mapping | Valid request creates the right command; use case result becomes the expected response and HTTP status. |
+| Application service | Use case orchestration and rules | Valid order placement saves the order and returns a receipt; rule violations return errors per contract. |
+| Data adapter | Contract is fulfilled accurately with storage technology | Saving and reading data back via JPA on a test database. |
+| Integration test | Boundaries work together properly in the application | Request passes through controller, service, and adapter, producing the right result and persisted data. |
 
-Trong unit test của dịch vụ ứng dụng, có thể thay `OrderStore` bằng fake hoặc mock để kiểm tra hành vi mà không cần khởi động cơ sở dữ liệu. Trong integration test của `JpaOrderStore`, nên dùng cơ sở dữ liệu kiểm thử phù hợp để xác nhận mapping và truy vấn. Nếu nhiều triển khai phải tuân thủ cùng một hợp đồng, có thể dùng một bộ contract test chạy trên từng triển khai.
+In unit tests for the application service, `OrderStore` can be replaced with a fake or mock to verify behavior without starting a database. In integration tests for `JpaOrderStore`, use an appropriate test database to verify mappings and queries. If multiple implementations must adhere to the same contract, a shared contract test suite can be run against each implementation.
 
-Một dấu hiệu của ranh giới tốt là có thể thay đổi cách lưu trữ hoặc cách chia nhỏ lớp nội bộ mà phần lớn test của consumer vẫn giữ nguyên. Nếu một thay đổi tên cột khiến hàng loạt test controller thất bại, có thể tầng trình bày đang phụ thuộc quá sâu vào chi tiết lưu trữ.
+A sign of good boundaries is being able to change storage mechanisms or refactor internal classes while most consumer tests remain intact. If renaming a column causes a large number of controller tests to fail, the presentation layer may be depending too deeply on storage details.
 
-## 7. Ví dụ về rò rỉ trừu tượng và cách sửa
+## 7. Examples of Abstraction Leaks and How to Fix Them
 
-| Thiết kế gây rò rỉ | Hệ quả | Cách tổ chức lại |
+| Leaky Design | Consequence | How to Reorganize |
 |---|---|---|
-| Controller gọi trực tiếp `JpaRepository` để hoàn thành ca sử dụng. | Quy tắc và điều phối bị phân tán; controller biết công nghệ lưu trữ. | Controller gọi hợp đồng ca sử dụng; dịch vụ ứng dụng điều phối thao tác dữ liệu. |
-| Tầng ứng dụng trả JPA entity cho client. | Schema lưu trữ và quan hệ ORM trở thành một phần của API. | Chuyển kết quả thành kiểu phản hồi ổn định tại ranh giới trình bày. |
-| Hợp đồng yêu cầu bên gọi truyền `HttpServletRequest` xuống tầng nghiệp vụ. | Tầng nghiệp vụ bị gắn với HTTP và khó dùng trong tác vụ nền hoặc giao diện khác. | Chuyển thông tin cần thiết thành command hoặc kiểu dữ liệu độc lập giao thức. |
-| Adapter dữ liệu trả lỗi SQL thô cho controller. | Controller phải hiểu chi tiết cơ sở dữ liệu. | Ánh xạ lỗi tại tầng sở hữu ngữ nghĩa và công bố kết quả/lỗi theo hợp đồng. |
-| Mỗi lớp nội bộ đều có interface dù chỉ có một consumer và không có nhu cầu thay thế. | Số lượng kiểu tăng nhưng ranh giới không rõ hơn. | Chỉ tạo hợp đồng ở nơi có consumer, nhu cầu kiểm thử, thay thế hoặc ranh giới module thực sự. |
+| Controller calls `JpaRepository` directly to complete a use case. | Rules and orchestration scatter; controller knows storage technology. | Controller calls a use case contract; application service coordinates data operations. |
+| Application layer returns JPA entities to clients. | Storage schema and ORM relationships become part of the API. | Convert results into stable response types at the presentation boundary. |
+| Contract requires callers to pass `HttpServletRequest` down to the business layer. | Business layer becomes tied to HTTP and hard to use in background jobs or other UIs. | Translate needed info into a protocol-independent command or data type. |
+| Data adapter returns raw SQL errors to the controller. | Controller must understand database details. | Map errors in the layer owning their semantics and publish contract-level results/errors. |
+| Every internal class gets an interface even with one consumer and no swap need. | Type count grows without making boundaries clearer. | Create contracts only where there are consumers, testing/substitution needs, or real module boundaries. |
 
-Hãy lưu ý rằng một lớp gọi trực tiếp một lớp khác không tự động là sai. Vấn đề xuất hiện khi lời gọi vượt qua trách nhiệm đã định, khiến consumer phụ thuộc vào chi tiết dễ thay đổi hoặc làm ranh giới không thể diễn đạt bằng một hợp đồng rõ ràng.
+Note that one class calling another class directly is not automatically wrong. The issue arises when a call crosses defined responsibilities, causing consumers to depend on volatile details or preventing the boundary from being expressed as a clear contract.
 
-## 8. Cân bằng giữa đóng gói và chi phí trừu tượng
+## 8. Balancing Encapsulation and Abstraction Cost
 
-Tách hợp đồng và triển khai đem lại khả năng thay đổi nội bộ, kiểm thử độc lập và giới hạn phạm vi ảnh hưởng. Đổi lại, hệ thống có thể phát sinh thêm interface, DTO, mapper, adapter và bước chuyển đổi dữ liệu. Nếu mọi lời gọi đơn giản đều phải đi qua nhiều lớp chỉ để chuyển tiếp tham số, kiến trúc trở nên khó theo dõi.
+Separating contracts from implementations brings internal modifiability, independent testing, and limited blast radius. In return, the system may acquire extra interfaces, DTOs, mappers, adapters, and data conversion steps. If every simple call must travel through many classes just to forward parameters, the architecture becomes hard to follow.
 
-Nên đầu tư vào một hợp đồng riêng khi có ít nhất một lý do cụ thể: nhiều consumer cần dùng chung năng lực; tầng triển khai có khả năng thay đổi; ranh giới module cần được bảo vệ; cần thay adapter trong kiểm thử; hoặc hợp đồng có ý nghĩa ổn định hơn chi tiết triển khai. Nếu một helper chỉ được dùng bên trong một lớp, phương thức private có thể là lựa chọn đủ tốt. Nếu một module có một API ổn định nhưng chỉ có một triển khai, vẫn có thể cần hợp đồng rõ ràng; số lượng triển khai không phải tiêu chí duy nhất.
+Invest in a separate contract when there is at least one concrete reason: multiple consumers need the shared capability; the implementation layer is likely to change; a module boundary needs protection; adapters must be swapped in tests; or the contract has more stable semantics than implementation details. If a helper is only used inside one class, a private method may be good enough. If a module has a stable API with only one implementation, a clear contract can still be worthwhile; the number of implementations is not the sole criterion.
 
-Không nên đánh đồng tầng logic với tier triển khai. Các tầng trình bày, ứng dụng, nghiệp vụ và dữ liệu có thể là các package/module chạy trong cùng một ứng dụng Spring. Một hệ thống cũng có thể triển khai nhiều tầng trên các máy chủ khác nhau, nhưng việc tách tiến trình không tự động tạo ra hợp đồng tốt. Hợp đồng cần được thiết kế ở cấp kiến trúc trước khi quyết định ranh giới triển khai.
+Do not equate logical layers with deployment tiers. Presentation, application, domain, and data layers can be packages/modules running inside a single Spring application. A system can also deploy multiple layers on separate servers, yet splitting processes does not automatically yield good contracts. Contracts should be designed at the architectural level before deciding deployment boundaries.
 
-## 9. Tự rà soát thiết kế
+## 9. Design Self-Review
 
-Khi xem một ranh giới giữa hai tầng, hãy thử trả lời các câu hỏi sau:
+When reviewing a boundary between two layers, try answering these questions:
 
-1. Consumer đang diễn đạt nhu cầu bằng khái niệm thuộc trách nhiệm của nó hay bằng chi tiết của tầng được gọi?
-2. Hợp đồng có mô tả đầu vào, kết quả, lỗi và cam kết quan trọng đủ rõ để consumer sử dụng mà không phải đọc mã triển khai không?
-3. Nếu thay JPA bằng JDBC, đổi câu SQL hoặc thay thuật toán nội bộ, consumer có phải sửa không? Nếu có, sự phụ thuộc đó có thực sự cần thiết không?
-4. Kiểu dữ liệu được trao đổi có mang theo framework, giao thức hoặc cấu trúc lưu trữ mà consumer không cần biết không?
-5. Có lời gọi nào đi xuyên qua một tầng, phụ thuộc vòng hoặc truy cập trực tiếp chi tiết nội bộ không?
-6. Hợp đồng có đủ giá trị để biện minh cho interface, DTO và mapper bổ sung không?
-7. Có thể kiểm thử hành vi qua hợp đồng mà không khóa test vào cấu trúc lớp nội bộ không?
+1. Does the consumer express its need using concepts from its own responsibility or details of the called layer?
+2. Does the contract describe inputs, outputs, errors, and key guarantees clearly enough for consumers to use without reading implementation code?
+3. If JPA is replaced with JDBC, a SQL query changes, or an internal algorithm is swapped, do consumers have to change? If so, is that dependency truly necessary?
+4. Do exchanged data types carry framework, protocol, or storage structures the consumer does not need to know?
+5. Are there calls skipping across a layer, circular dependencies, or direct accesses to internal details?
+6. Does the contract deliver enough value to justify the extra interfaces, DTOs, and mappers?
+7. Can behavior be tested through the contract without locking tests to internal class structure?
 
-Nếu câu trả lời cho thấy consumer phải hiểu cơ chế của tầng khác, hãy xem lại hợp đồng và nơi đặt trách nhiệm. Nếu hợp đồng quá rộng, chứa nhiều thao tác không cùng mục đích hoặc buộc nhiều consumer phụ thuộc vào những phần chúng không dùng, hãy chia nhỏ bề mặt công khai theo nhóm trách nhiệm thực tế.
+If the answers reveal that consumers must understand another layer's mechanics, revisit the contract and responsibility placement. If a contract is too broad, mixes unrelated operations, or forces consumers to depend on parts they do not use, split the public surface along real responsibility groups.
 
-## Kết luận
+## Conclusion
 
-Một tầng được tổ chức tốt cung cấp cho consumer một hợp đồng diễn đạt đúng ý định ở mức trừu tượng phù hợp, đồng thời giữ các quyết định triển khai bên trong ranh giới của mình. Hãy làm rõ hành vi mà hợp đồng cam kết, dùng kiểu dữ liệu phù hợp với ranh giới, ngăn consumer đi xuyên tầng và chỉ tạo thêm lớp trừu tượng khi nó giải quyết một nhu cầu thực tế. Những quy tắc này giúp phần mềm phân tầng dễ hiểu, dễ kiểm thử và có thể thay đổi từng phần mà không kéo theo các tầng không liên quan.
+A well-organized layer gives consumers a contract that expresses intent at the right level of abstraction while keeping implementation decisions inside its boundary. Make contractual behavior explicit, use data types suited to each boundary, prevent consumers from reaching across layers, and add abstraction layers only when they solve a real need. These rules keep layered software understandable, testable, and changeable piece by piece without dragging unrelated layers along.

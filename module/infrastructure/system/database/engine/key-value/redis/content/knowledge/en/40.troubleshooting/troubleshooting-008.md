@@ -1,47 +1,47 @@
-# Replication lag, đồng bộ lại kéo dài và backlog thiếu
+# Replication Lag, Prolonged Full Resyncs, and Insufficient Backlog
 
-Replication Redis thông thường là bất đồng bộ. Primary có thể tiếp tục nhận ghi trong khi replica đang chờ mạng, tải dữ liệu hoặc áp dụng các thay đổi trước đó. Nếu đường sao chép bị gián đoạn, replica cần nối lại từ một vị trí hợp lệ; khi phần lịch sử cần thiết không còn, hệ thống phải thực hiện full resynchronization.
+Typical Redis replication is asynchronous. The primary can continue accepting writes while a replica waits on the network, loads data, or applies prior changes. If the replication link is interrupted, the replica must resume from a valid position; when the necessary history is no longer available, the system must perform a full resynchronization.
 
-Vì vậy, replica chậm, full resync lâu và backlog thiếu là những vấn đề liên quan nhưng khác nhau. Tăng backlog có thể giữ cửa sổ nối lại dài hơn, nhưng không làm mạng nhanh hơn hoặc replica áp dụng lệnh nhanh hơn. Tăng timeout cũng không sửa một replica luôn xử lý chậm hơn tốc độ primary tạo thay đổi.
+Therefore, a slow replica, a slow full resync, and an insufficient backlog are related yet distinct issues. Enlarging the backlog keeps a longer resume window, yet does not make the network faster or make the replica apply commands faster. Raising timeouts also does not fix a replica that consistently processes slower than the primary produces changes.
 
-Bài học dùng Redis 7.2 làm mốc cho tên trường và khái niệm. Khi chẩn đoán, cần ghi phiên bản, topology, vai trò node, persistence, giới hạn buffer và đặc điểm workload thực tế.
+This lesson uses Redis 7.2 as the baseline for field names and concepts. During diagnostics, record version, topology, node roles, persistence, buffer limits, and actual workload characteristics.
 
-## 1. Phân biệt ba hiện tượng
+## 1. Distinguish the Three Phenomena
 
-| Hiện tượng | Ý nghĩa | Câu hỏi chẩn đoán |
+| Phenomenon | Meaning | Diagnostic question |
 |---|---|---|
-| Replication lag | Replica chưa theo kịp phần thay đổi của primary | Nghẽn mạng, áp dụng lệnh hay ACK? |
-| Full resync kéo dài | Quá trình dựng, truyền, nạp snapshot và bắt kịp cần nhiều thời gian | Đang chậm ở giai đoạn nào? |
-| Backlog thiếu | Lịch sử cần cho partial resync không còn đủ hoặc không hợp lệ | Offset và replication ID có còn nối tiếp được không? |
+| Replication lag | Replica has not caught up with the primary's changes | Bottlenecked on network, command application, or ACK? |
+| Prolonged full resync | Building, transferring, loading snapshot, and catching up takes too long | Which phase is slow? |
+| Insufficient backlog | History needed for partial resync is no longer adequate or valid | Can offsets and replication ID still link up? |
 
-Một liên kết đang up không chứng minh replica đã bắt kịp. Một lần full resync cũng không chứng minh backlog luôn quá nhỏ: replication ID không phù hợp hoặc trạng thái nối lại không còn dùng được cũng có thể dẫn tới full resync.
+A link being up does not prove the replica has caught up. A full resync also does not prove the backlog is always too small: mismatched replication IDs or unusable resume states can also trigger full resyncs.
 
-Cần bắt đầu bằng trạng thái và timeline, không chỉ nhìn một con số lag.
+Start with state and a timeline, rather than looking at a single lag figure.
 
-## 2. Đường dữ liệu replication
+## 2. The Replication Data Path
 
 ```text
-Lệnh ghi hoặc thay đổi trên primary
-    -> dòng replication có thứ tự
-    -> buffer và đường mạng tới replica
-    -> replica nhận dữ liệu
-    -> replica áp dụng thay đổi
-    -> ACK tiến độ về primary
+Write or mutation commands on primary
+    -> ordered replication stream
+    -> buffers and network path to replica
+    -> replica receives data
+    -> replica applies changes
+    -> progress ACK back to primary
 ```
 
-Mỗi đoạn có thể là nơi gây chậm. Replica còn có thể phải phục vụ đọc, làm persistence hoặc chịu giới hạn CPU/bộ nhớ riêng.
+Each segment can be the source of slowness. The replica may also serve reads, run persistence, or face its own CPU/memory limits.
 
-Có ba loại tiến độ nên phân biệt:
+Three progress points should be separated:
 
-- Primary đã tạo dòng replication tới đâu.
-- Replica đã nhận tới đâu.
-- Replica đã áp dụng và báo lại tới đâu theo các trường được cung cấp.
+- How far the primary has generated the replication stream.
+- How far the replica has received.
+- How far the replica has applied and reported back per exposed fields.
 
-Một khoảng cách offset có thể gồm dữ liệu đang đi trên mạng, đang chờ xử lý hoặc ACK chưa phản ánh tiến độ mới nhất. Không coi toàn bộ khoảng cách đó là một khoảng thời gian dữ liệu cũ có thể tính chính xác chỉ bằng một phép chia đơn giản.
+An offset gap can include data in flight on the network, queued for processing, or unreflected by the latest ACK. Do not treat that entire gap as a data-staleness duration computable accurately by a naive division.
 
-## 3. Thu thập số liệu từ cả primary và replica
+## 3. Collect Metrics from Both Primary and Replica
 
-Trên cả hai phía:
+On both sides:
 
 ```redis
 ROLE
@@ -52,46 +52,46 @@ INFO persistence
 INFO clients
 ```
 
-Các trường thường cần xem:
+Fields commonly inspected:
 
-| Nhóm | Dữ liệu tiêu biểu |
+| Group | Representative data |
 |---|---|
-| Vai trò | Role, upstream và số replica đang kết nối |
-| Tiến độ primary | `master_repl_offset`, replication ID |
-| Tiến độ replica | Offset nhận/áp dụng theo phiên bản, upstream hiện tại |
-| Liên kết | `master_link_status`, thời gian từ I/O hoặc ACK gần nhất |
-| Đồng bộ | `master_sync_in_progress` và thông tin giai đoạn liên quan |
-| Backlog | Active, size, first byte offset và history length |
-| Lịch sử sync | `sync_full`, `sync_partial_ok`, `sync_partial_err` |
-| Tài nguyên | CPU, RSS, buffer, disk, persistence và công việc nền |
+| Role | Role, upstream, and count of connected replicas |
+| Primary progress | `master_repl_offset`, replication ID |
+| Replica progress | Received/applied offsets per version, current upstream |
+| Link | `master_link_status`, time since last I/O or ACK |
+| Synchronization | `master_sync_in_progress` and related phase info |
+| Backlog | Active, size, first byte offset, and history length |
+| Sync history | `sync_full`, `sync_partial_ok`, `sync_partial_err` |
+| Resources | CPU, RSS, buffers, disk, persistence, and background jobs |
 
-Counter trong INFO stats thường là tích lũy. Cần lấy chênh lệch trong cửa sổ xảy ra sự cố, không xem một con số full sync lớn từ nhiều tháng rồi kết luận đang có resync loop.
+Counters in `INFO stats` are usually cumulative. Compute deltas within the incident window rather than seeing a large historical full-sync count from months ago and concluding a resync loop is happening now.
 
-Ghi đúng primary/replica tại thời điểm quan sát. Sau failover, một endpoint cũ có thể đã đổi vai trò và replication ID đã thay đổi.
+Record the exact primary/replica at observation time. After failover, an old endpoint may have swapped roles and the replication ID changed.
 
-## 4. “Lag vài giây” không luôn là độ cũ dữ liệu
+## 4. "A Few Seconds of Lag" Does Not Always Equal Data Staleness
 
-Trên primary, thông tin replica có thể chứa trường `lag` liên quan tới thời gian kể từ ACK gần nhất. Nó không phải một phép đo đầu cuối chắc chắn của mọi key trên replica.
+On the primary, replica entries may include a `lag` field reflecting time since the last ACK. It is not a guaranteed end-to-end measurement for every key on the replica.
 
-Tương tự, `master_last_io_seconds_ago` thấp có thể cho biết vừa có I/O hoặc heartbeat, nhưng không tự chứng minh mọi thay đổi đang chờ đã được áp dụng.
+Similarly, a low `master_last_io_seconds_ago` indicates recent I/O or heartbeat, yet does not prove all queued changes have been applied.
 
-Cần kết hợp:
+Combine:
 
-- Chênh lệch offset trong cùng dòng replication.
-- Tốc độ chênh lệch tăng hay giảm.
-- Tình trạng liên kết và giai đoạn sync.
-- Một marker nghiệp vụ hoặc marker thử có timestamp/sequence được kiểm soát.
-- Tài nguyên và tải đọc trên replica.
+- Offset difference within the same replication stream.
+- Whether the offset gap is widening or shrinking.
+- Link state and sync phase.
+- A controlled business marker or test marker with timestamp/sequence.
+- Resources and read load on the replica.
 
-Nếu muốn đo độ trễ dữ liệu bằng marker, cần xác định khi nào marker được primary nhận, khi nào replica đọc thấy và độ lệch đồng hồ. Trong cùng bộ điều phối test có thể dùng đồng hồ đơn điệu để đo khoảng chờ, thay vì trừ timestamp từ các máy không đồng bộ.
+If measuring data latency via a marker, establish when the primary received the marker, when the replica observed it, and clock skew. Within a single test coordinator, use a monotonic clock to measure wait duration instead of subtracting timestamps from unsynchronized machines.
 
-Không lấy một lần replica đọc được marker để suy ra mọi thay đổi sau marker đó cũng đã có.
+Do not take a replica reading one marker to imply all changes after that marker are also present.
 
-## 5. Replication backlog là lịch sử theo byte
+## 5. The Replication Backlog Is Byte-Based History
 
-Backlog giữ một cửa sổ của dòng replication để replica có thể yêu cầu tiếp tục sau khi mất kết nối. Nó không phải bản snapshot của mọi key và không được tính theo số key hoặc số lệnh.
+The backlog holds a sliding window of the replication stream so replicas can request resumption after disconnects. It is not a snapshot of all keys and is not measured by key count or command count.
 
-Những trường quan trọng trên primary gồm:
+Important fields on the primary include:
 
 ```text
 repl_backlog_active
@@ -100,277 +100,277 @@ repl_backlog_first_byte_offset
 repl_backlog_histlen
 ```
 
-Có thể xem cấu hình liên quan với quyền phù hợp:
+Inspect related configuration with appropriate permissions:
 
 ```redis
 CONFIG GET repl-backlog-size
 CONFIG GET repl-backlog-ttl
 ```
 
-Backlog có vòng đời theo cấu hình và tình trạng replica. Nếu không còn replica trong một khoảng đủ dài, lịch sử có thể được giải phóng theo chính sách tương ứng. Không chỉ xem kích thước đã cấu hình mà bỏ qua việc backlog có active và có history thực tế không.
+The backlog follows a lifecycle governed by configuration and replica presence. If no replicas remain for a long enough period, history may be freed per policy. Do not check only configured size while ignoring whether the backlog is active and actually holds history.
 
-Cấu trúc lưu trữ và bộ đệm replication có thể chia sẻ tài nguyên theo implementation. Khi tính bộ nhớ, cần hiểu metric của phiên bản thay vì cộng mọi counter như những vùng hoàn toàn độc lập.
+Storage structures and replication buffers may share resources depending on implementation. When budgeting memory, understand your version's metrics rather than summing all counters as completely independent regions.
 
-## 6. Điều kiện để partial resync thành công
+## 6. Conditions for Partial Resync to Succeed
 
-Replica cần cung cấp vị trí và danh tính dòng replication có thể nối tiếp. Primary phải còn phần lịch sử cần thiết và chấp nhận replication ID/offset đó.
+The replica must supply a continuable replication stream position and identity. The primary must still hold the needed history and accept that replication ID/offset.
 
-Một ví dụ đơn giản:
-
-```text
-Primary còn lịch sử byte từ 750001 tới 1000000
-Replica đã áp dụng tới 800000
-Replica cần tiếp tục từ phần sau 800000
-```
-
-Phần cần bù vẫn nằm trong cửa sổ, nên có thể partial resync nếu các điều kiện danh tính dòng dữ liệu cũng phù hợp.
-
-Nếu replica mới có tới 700000, phần cần bù bắt đầu trước lịch sử còn giữ. Tăng backlog sau khi phần đó đã bị ghi đè không tạo lại được quá khứ đã mất; lần nối lại hiện tại vẫn có thể cần full resync.
-
-Redis có cơ chế replication ID hiện tại và lịch sử thích hợp để hỗ trợ một số tình huống chuyển primary. Không mặc định mọi failover đều bắt buộc full resync, cũng không mặc định chỉ cần offset gần nhau là đủ bất kể replication ID.
-
-Khi `sync_partial_err` tăng, cần xem log và ID/offset để phân biệt thiếu lịch sử với không tương thích dòng replication.
-
-## 7. Ước lượng backlog theo tốc độ ghi thực tế
-
-Một công thức khởi đầu:
+A simple example:
 
 ```text
-backlog cần thiết
-    ≈ tốc độ tạo replication stream trong cửa sổ tải cao
-       × thời gian gián đoạn cần bao phủ
-       × hệ số dự phòng theo biến động
+Primary retains byte history from 750001 to 1000000
+Replica has applied up to 800000
+Replica needs to continue from after 800000
 ```
 
-Ví dụ minh họa:
+The missing range still falls inside the window, so partial resync can succeed if stream identity conditions also match.
+
+If the replica only reached 700000, the needed segment starts before retained history. Raising the backlog after that segment was overwritten cannot recreate lost history; the current reconnect may still require a full resync.
+
+Redis maintains current and historical replication IDs to support certain primary transitions. Do not assume every failover forces a full resync, nor assume close offsets alone suffice regardless of replication ID.
+
+When `sync_partial_err` rises, inspect logs and ID/offset values to distinguish missing history from stream-lineage incompatibility.
+
+## 7. Estimate Backlog from Actual Write Rate
+
+A starting formula:
 
 ```text
-Tốc độ replication quan sát: 4 MiB/giây
-Cửa sổ mất kết nối muốn bao phủ: 90 giây
-Dự phòng minh họa: 1,5
-Ước lượng: 4 × 90 × 1,5 = 540 MiB
+required backlog
+    ≈ replication stream generation rate during peak load window
+       × outage duration to cover
+       × safety factor for variance
 ```
 
-Đây chưa phải quyết định cấu hình cuối cùng. Cần kiểm tra bộ nhớ thực, tốc độ đỉnh, thời gian phát hiện/reconnect và khả năng replica bắt kịp.
-
-Có thể ước lượng tốc độ từ chênh lệch `master_repl_offset` theo thời gian khi đang quan sát cùng dòng replication. Không tính qua một lần restart hoặc đổi ID mà không xử lý ranh giới đó.
-
-QPS không đủ để tính backlog: một SET payload lớn có thể tạo nhiều byte hơn rất nhiều lệnh cập nhật nhỏ. Dòng replication còn có chi phí giao thức và những thay đổi khác; kích thước payload ứng dụng không phải lúc nào cũng bằng chính xác số byte replication.
-
-Trung bình cả ngày có thể che một chiến dịch ghi mạnh trong vài phút. Dùng cửa sổ tải mà hệ thống thực sự cần chịu được.
-
-## 8. Backlog lớn hơn không sửa được replica chậm liên tục
-
-Gọi:
+Illustrative example:
 
 ```text
-G = tốc độ primary tạo thêm thay đổi
-C = năng lực hữu ích mà replica nhận và áp dụng được
+Observed replication rate: 4 MiB/second
+Disconnect window to cover: 90 seconds
+Illustrative safety margin: 1.5
+Estimate: 4 × 90 × 1.5 = 540 MiB
 ```
 
-Nếu `C < G` trong thời gian dài, khoảng cách sẽ tăng. Backlog lớn chỉ kéo dài thời gian trước khi lịch sử bị vượt qua hoặc tài nguyên khác chạm giới hạn.
+This is not yet a final config decision. Verify physical memory, peak rates, detection/reconnect duration, and the replica's catch-up capacity.
 
-Nếu sau gián đoạn replica có thể đạt `C > G`, thời gian bắt kịp có thể ước lượng:
+Estimate rate from `master_repl_offset` deltas over time while observing the same replication stream. Do not compute across a restart or ID change without handling that boundary.
+
+QPS alone is insufficient to size the backlog: one large-payload SET can generate more bytes than many small updates. The replication stream also carries protocol overhead and auxiliary changes; application payload size does not always equal exact replication byte count.
+
+Daily averages can hide a heavy write burst lasting a few minutes. Size for the load window the system genuinely must withstand.
+
+## 8. A Larger Backlog Does Not Fix a Continuously Slow Replica
+
+Let:
 
 ```text
-thời gian bắt kịp ≈ lượng còn thiếu / (C - G)
+G = rate at which primary generates new changes
+C = effective capacity at which replica receives and applies them
 ```
 
-Các đại lượng phải có cùng đơn vị và được đo trong giai đoạn phù hợp. Việc áp dụng lệnh còn phụ thuộc độ phức tạp dữ liệu, nên cùng số byte có thể có chi phí CPU khác nhau.
+If `C < G` over an extended period, the gap widens. A larger backlog only delays when history overflows or another resource hits its limit.
 
-Ví dụ, một lệnh xóa cấu trúc rất lớn có thể không tạo nhiều byte trên mạng nhưng lại cần công việc đáng kể phía replica. Vì thế, backlog theo byte không thay thế phân tích thời gian áp dụng lệnh.
+If after an outage the replica can sustain `C > G`, catch-up time can be estimated as:
 
-## 9. Full resync gồm nhiều giai đoạn
+```text
+catch-up time ≈ remaining deficit / (C - G)
+```
 
-Một mô hình khái niệm:
+Quantities must share units and be measured during appropriate phases. Command application also depends on data complexity, so identical byte counts can carry different CPU costs.
+
+For example, deleting a massive structure generates few bytes on the wire yet demands substantial CPU work on the replica. Byte-based backlog sizing does not replace analyzing command application time.
+
+## 9. Full Resync Consists of Multiple Phases
+
+A conceptual model:
 
 ```mermaid
 flowchart LR
-    H[Handshake và quyết định sync] --> S[Chuẩn bị snapshot]
-    S --> T[Truyền snapshot]
-    T --> L[Replica nạp dữ liệu]
-    L --> C[Áp dụng thay đổi phát sinh và bắt kịp]
-    C --> O[Replication hoạt động ổn định]
+    H[Handshake and sync decision] --> S[Prepare snapshot]
+    S --> T[Transfer snapshot]
+    T --> L[Replica loads data]
+    L --> C[Apply buffered changes and catch up]
+    C --> O[Replication operating steadily]
 ```
 
-Tùy disk-backed hoặc diskless sync và cấu hình load, một số hoạt động có thể chồng lấn hoặc khác cách thực hiện. Không cộng mọi thời gian một cách máy móc mà không xem log của đường đang chạy.
+Depending on disk-backed vs. diskless sync and load settings, some activities may overlap or execute differently. Do not mechanically add durations without reading logs of the active path.
 
-Full resync lâu có thể do:
+Prolonged full resyncs can stem from:
 
-- Chờ hoặc tạo snapshot chậm.
-- Băng thông truyền snapshot thấp.
-- Replica ghi/đọc/nạp snapshot chậm.
-- Tải CPU/bộ nhớ làm quá trình load kéo dài.
-- Lượng thay đổi mới phát sinh nhiều trong lúc sync.
-- Quá trình bị ngắt và bắt đầu lại nhiều lần.
+- Slow waiting or snapshot creation.
+- Low snapshot transfer bandwidth.
+- Slow disk writes/reads/loading on the replica.
+- CPU/memory load prolonging the load phase.
+- High volume of new changes generated during sync.
+- Repeated interruptions restarting the process.
 
-Diskless sync có thể giảm một số phụ thuộc đĩa ở phía gửi theo cấu hình, nhưng không tự xóa mọi chi phí lưu trữ hoặc load phía replica. Cũng không tạo thêm băng thông mạng.
+Diskless sync can reduce some disk dependencies on the sender per config, yet does not eliminate all storage or loading costs on the replica. Nor does it create extra network bandwidth.
 
-## 10. Tìm giai đoạn đang chậm
+## 10. Pinpoint the Slow Phase
 
-### Snapshot phía primary
+### Snapshot on Primary
 
-Xem persistence state, log tiến trình nền, disk latency, thời gian fork và copy-on-write. Tốc độ ghi cao trong lúc snapshot có thể làm tăng bộ nhớ và cạnh tranh tài nguyên.
+Check persistence state, background process logs, disk latency, fork duration, and copy-on-write. High write rates during snapshotting can raise memory consumption and resource contention.
 
-Một khoảng chờ được cấu hình để gom replica vào cùng đợt diskless sync có thể là hành vi chủ đích. Cần phân biệt nó với server treo hoặc không tiến triển.
+A configured delay to batch replicas into one diskless sync wave can be intentional behavior. Distinguish that from a hung or stalled server.
 
-### Truyền snapshot
+### Snapshot Transfer
 
-So byte đã truyền/nhận theo thời gian với lưu lượng NIC và các workload khác. Nhiều replica full sync cùng lúc có thể cạnh tranh chung đường nguồn.
+Compare bytes sent/received over time against NIC throughput and competing workloads. Multiple replicas running full sync concurrently can contend on the same source link.
 
-### Nạp dữ liệu phía replica
+### Data Loading on Replica
 
-Xem CPU, disk, memory, log load và tình trạng ứng dụng đọc replica. Snapshot nhận xong chưa có nghĩa replica đã áp dụng xong mọi dữ liệu mới.
+Inspect CPU, disk, memory, loading logs, and replica-reading applications. Finishing snapshot receipt does not mean the replica has finished applying all newly arrived changes.
 
-### Bắt kịp sau snapshot
+### Post-Snapshot Catch-Up
 
-Theo dõi offset gap tăng hay giảm. Nếu vẫn tăng sau khi load, phải xử lý năng lực áp dụng hoặc tốc độ tạo thay đổi, không chỉ chờ thêm vô hạn.
+Track whether the offset gap shrinks or grows. If it keeps growing after loading finishes, fix application capacity or mutation rate rather than waiting indefinitely.
 
-Một phần trăm sync đứng yên cần được diễn giải theo giai đoạn và trường metric thật sự hỗ trợ, không mặc định mọi khoảng đứng yên đều là lỗi mạng.
+A flat sync percentage must be interpreted by phase and genuinely supported metric fields; do not assume every pause means a network error.
 
-## 11. Vòng lặp full resync và buffer bị vượt
+## 11. Full Resync Loops and Exceeded Buffers
 
-Một vòng lặp có thể là:
+A loop can look like:
 
 ```text
-replica mất kết nối
-    -> partial resync không được chấp nhận
+replica disconnects
+    -> partial resync rejected
     -> full resync
-    -> tải mới/buffer tăng trong lúc truyền hoặc load
-    -> connection bị ngắt hoặc replica lại lỗi
-    -> full resync tiếp theo
+    -> new load/buffers grow during transfer or loading
+    -> connection dropped or replica fails again
+    -> next full resync
 ```
 
-Nguyên nhân có thể gồm output buffer limit, mất mạng, timeout, OOM kill, credential/TLS sai trên đường mới hoặc quá trình load không đủ tài nguyên.
+Causes can include output buffer limits, network drops, timeouts, OOM kills, wrong credentials/TLS on a new path, or insufficient resources during loading.
 
-Cần xem log ở cả hai phía. Nếu primary chủ động ngắt connection vì buffer của replica vượt giới hạn, chỉ tăng backlog không sửa đúng điểm đó.
+Inspect logs on both sides. If the primary proactively drops the connection because the replica's output buffer exceeded limits, enlarging the backlog misses the target.
 
-Tăng buffer limit cũng không phải giải pháp vô điều kiện: nó giữ thêm bộ nhớ và có thể chuyển lỗi từ disconnect có kiểm soát thành áp lực RAM. Phải xem vì sao dữ liệu không thoát khỏi buffer và giới hạn tổng cần có.
+Raising buffer limits is also not an unconditional fix: it retains more memory and can convert controlled disconnects into RAM pressure. Investigate why data is not draining from the buffer alongside total memory budgets.
 
-Các cấu hình liên quan như `client-output-buffer-limit`, `repl-timeout` và thông số replication cần được đánh giá cùng nhau theo phiên bản. Một timeout dài hơn chỉ phù hợp khi hệ thống còn có khả năng tiến triển trong ngân sách được chấp nhận.
+Related settings like `client-output-buffer-limit`, `repl-timeout`, and replication parameters must be evaluated together per version. A longer timeout only helps when the system can still make progress within an acceptable budget.
 
-## 12. Phân biệt mạng chậm với áp dụng chậm
+## 12. Distinguish Slow Network from Slow Application
 
-| Dấu hiệu | Hướng điều tra |
+| Sign | Investigation direction |
 |---|---|
-| Ít byte nhận, NIC hoặc đường WAN nghẽn | Băng thông, packet loss, proxy và route |
-| Replica nhận nhưng tiến độ áp dụng chậm | CPU, command cost, memory và I/O phía replica |
-| ACK lâu dù dữ liệu có tiến triển | Đường phản hồi, lịch ACK và tạm dừng xử lý |
-| Lag tăng khi tải đọc replica tăng | Cạnh tranh tài nguyên giữa phục vụ đọc và áp dụng replication |
-| Disconnect theo chu kỳ | Timeout hạ tầng, buffer limit hoặc vấn đề tài nguyên |
-| Chỉ lỗi sau failover | Endpoint, replication ID, credential/TLS và topology |
+| Few bytes received, congested NIC or WAN | Bandwidth, packet loss, proxies, and routes |
+| Replica receives data yet application lags | CPU, command cost, memory, and I/O on replica |
+| Delayed ACKs despite progress | Return path, ACK scheduling, and processing stalls |
+| Lag rises as replica read traffic rises | Resource contention between serving reads and applying replication |
+| Periodic disconnects | Infrastructure timeouts, buffer limits, or resource issues |
+| Errors only after failover | Endpoints, replication ID, credentials/TLS, and topology |
 
-Tải đọc cũng tiêu thụ CPU, mạng và bộ đệm trên replica. Thêm truy vấn nặng vào replica để “giảm tải primary” có thể làm replica theo không kịp.
+Read traffic also consumes CPU, network, and buffers on the replica. Adding heavy queries to a replica to "offload the primary" can prevent the replica from keeping up.
 
-Một GET lớn không trực tiếp tạo replication stream, nhưng có thể cạnh tranh mạng và tài nguyên với replication. Cần xem workload tổng, không chỉ tốc độ ghi.
+A huge GET does not directly generate replication stream bytes, yet can contend for network and resources with replication. Look at total workload, not solely write rate.
 
-## 13. Quyền, TLS và endpoint cũng có thể làm resync thất bại
+## 13. Permissions, TLS, and Endpoints Can Also Break Resync
 
-Replica dùng danh tính và credential phù hợp để kết nối upstream. Chúng không mặc nhiên giống tài khoản ứng dụng Java.
+Replicas use appropriate identities and credentials to connect upstream. They do not default to matching Java application accounts.
 
-Cần kiểm tra:
+Check:
 
-- Upstream đúng và truy cập được từ replica.
-- Credential replication đúng và có quyền cần thiết.
-- TLS replication, CA, certificate và hostname đúng mô hình.
-- Sau failover, primary mới có cấu hình tương thích.
-- Proxy hoặc firewall không ngắt connection theo một giới hạn idle ngoài dự tính.
+- Correct upstream address reachable from the replica.
+- Valid replication credentials with needed permissions.
+- Proper replication TLS, CA, certificates, and hostnames per model.
+- Compatible configuration on the new primary after failover.
+- Proxies or firewalls not dropping connections on unexpected idle limits.
 
-Không cấp mọi quyền quản trị chỉ để bỏ qua lỗi replication chưa được phân loại. Cũng không tắt TLS verification để làm handshake qua được mà chưa xác định nguyên nhân tin cậy.
+Do not grant full admin permissions just to bypass unclassified replication errors. Nor disable TLS verification to force handshakes through without identifying the trust root cause.
 
-Thông báo authentication hoặc handshake trong log cần được giải quyết trước khi coi mọi lần reconnect là backlog thiếu.
+Authentication or handshake warnings in logs must be resolved before treating every reconnect as insufficient backlog.
 
-## 14. Một ví dụ phân tích backlog thiếu
+## 14. Example Analysis of Insufficient Backlog
 
-Giả sử quan sát được:
+Suppose you observe:
 
 ```text
 Backlog: 128 MiB
-Tốc độ replication trong cửa sổ tải cao: 8 MiB/giây
-Replica mất kết nối khoảng 45 giây
-sync_partial_err và sync_full tăng sau reconnect
+Replication rate during peak load window: 8 MiB/second
+Replica disconnected for roughly 45 seconds
+sync_partial_err and sync_full increment after reconnect
 ```
 
-Cửa sổ lịch sử theo ước lượng đơn giản chỉ khoảng:
+Simple estimated history window:
 
 ```text
-128 / 8 = 16 giây
+128 / 8 = 16 seconds
 ```
 
-Gián đoạn 45 giây có thể tạo khoảng 360 MiB thay đổi, vượt xa lịch sử đang giữ. Nếu log và replication ID/offset xác nhận thiếu lịch sử, đây là bằng chứng hợp lý cho partial resync thất bại.
+A 45-second outage can generate around 360 MiB of changes, far exceeding retained history. If logs and replication ID/offset confirm missing history, this is solid evidence for partial resync failure.
 
-Một hướng cải thiện là thiết kế backlog đủ cho cửa sổ cần bao phủ với dự phòng và ngân sách RAM phù hợp. Nhưng cần kiểm tra thêm:
+One improvement is sizing the backlog for the window to cover with safety margin within RAM budgets. Still check further:
 
-- Có đỉnh ghi lớn hơn 8 MiB/giây không?
-- Vì sao mất kết nối 45 giây và có thể giảm thời gian đó không?
-- Sau reconnect replica có năng lực bắt kịp không?
-- Full sync hiện tại có bị ngắt vì buffer hoặc OOM không?
+- Are there write spikes higher than 8 MiB/second?
+- Why did the 45-second disconnect happen, and can that outage be shortened?
+- After reconnecting, does the replica have enough capacity to catch up?
+- Is the current full sync getting aborted by buffers or OOM?
 
-Nếu lịch sử đã mất, tăng cấu hình không tạo lại phần byte cũ. Cần hoàn tất một baseline hợp lệ trước khi đánh giá lợi ích ở lần gián đoạn tiếp theo.
+Once history is lost, raising settings does not recreate old bytes. Complete a valid baseline before judging the benefit during the next outage.
 
-## 15. Chọn biện pháp theo nguyên nhân
+## 15. Pick Mitigations by Evidence-Backed Cause
 
-| Nguyên nhân đã có bằng chứng | Hướng xử lý |
+| Evidence-backed cause | Remediation direction |
 |---|---|
-| Backlog không phủ cửa sổ gián đoạn | Tính lại retention theo byte và bộ nhớ, giảm thời gian mất kết nối |
-| Mạng thiếu năng lực | Cải thiện đường truyền hoặc giảm byte thay đổi theo mô hình dữ liệu |
-| Replica thiếu CPU/disk/memory | Tăng năng lực hoặc giảm tải cạnh tranh phù hợp |
-| Lệnh áp dụng quá nặng | Giới hạn payload, big key và hình dạng thao tác |
-| Quá nhiều full sync đồng thời | Điều phối đợt sync và bảo vệ tài nguyên nguồn |
-| Buffer replica tăng tới giới hạn | Sửa tốc độ tiêu thụ, đánh giá limit trong ngân sách RAM |
-| Timeout không khớp khoảng tiến triển hợp lệ | Điều chỉnh có bằng chứng, giữ khả năng phát hiện lỗi |
-| Credential/TLS/endpoint sai | Sửa cấu hình và xác minh đường kết nối thực tế |
+| Backlog fails to cover outage window | Recalculate byte retention within RAM budget, shorten disconnects |
+| Network lacks capacity | Improve links or reduce mutation bytes via data model |
+| Replica lacks CPU/disk/memory | Add capacity or shed competing read load appropriately |
+| Commands too expensive to apply | Bound payloads, big keys, and operation shapes |
+| Too many simultaneous full syncs | Stagger sync waves and protect source resources |
+| Replica buffer hits limit | Fix drain rate, evaluate limit within RAM budget |
+| Timeout mismatches valid progress window | Tune with evidence while preserving failure detection |
+| Wrong credentials/TLS/endpoint | Fix config and verify actual network paths |
 
-Giảm byte ghi có thể là không gửi lại một JSON lớn khi chỉ một field nhỏ đổi, nếu mô hình dữ liệu và tính nhất quán cho phép. Tuy nhiên, thay đổi đó cần giữ hợp đồng reader/writer và không làm thao tác nghiệp vụ bị tách sai.
+Reducing write bytes might mean not resending an entire large JSON blob when one small field changes, if data models and consistency permit. However, such changes must preserve reader/writer contracts and avoid splitting business operations improperly.
 
-Thêm replica làm tăng số bản sao và có thể phục vụ đọc/failover, nhưng cũng thêm tải replication ở phía nguồn. Nó không tự sửa primary đang thiếu băng thông để nuôi các replica hiện có.
+Adding replicas increases copies and read/failover options, yet also adds replication load on the source. It does not fix a primary lacking bandwidth to feed existing replicas.
 
-## 16. Tác động tới tính nhất quán ứng dụng Java
+## 16. Consistency Impact on Java Applications
 
-Nếu ứng dụng đọc replica, lag có thể gây:
+If the application reads from replicas, lag can cause:
 
-- Không thấy dữ liệu vừa ghi trên primary.
-- Đọc trạng thái cũ rồi đưa ra quyết định sai.
-- Nạp cache bằng dữ liệu cũ.
-- Đối soát nhầm rằng một operation chưa tồn tại.
+- Failing to see data just written on the primary.
+- Reading stale state and making wrong decisions.
+- Populating caches with stale data.
+- Reconciling falsely that an operation does not exist yet.
 
-Cần xác định những đường nào chấp nhận stale read và những đường nào phải đọc theo cơ chế mạnh hơn phù hợp. Chuyển mọi GET sang replica chỉ để giảm tải có thể vi phạm read-after-write của một số workflow.
+Identify which paths tolerate stale reads and which require stronger consistency mechanisms. Moving every GET to replicas just to reduce load can violate read-after-write invariants in certain workflows.
 
-`WAIT` có thể hỗ trợ chờ xác nhận replication cho các ghi trước trên cùng connection theo hợp đồng của lệnh. Nó không tự tạo transaction bền vững/nhất quán mạnh và không bảo đảm mọi replica được chọn cho lần đọc sau đều có dữ liệu mong đợi.
+`WAIT` can wait for replication acknowledgments for prior writes on the same connection per command contract. It does not create durable transactions/strong consistency or guarantee every replica chosen on subsequent reads holds the expected data.
 
-Các cấu hình yêu cầu replica phù hợp trước khi chấp nhận ghi có thể giảm một số rủi ro nhưng đánh đổi khả dụng. Cần kiểm tra cả hành vi từ chối ghi, retry và deadline của ứng dụng thay vì chỉ bật cấu hình rồi coi dữ liệu không thể mất.
+Settings requiring eligible replicas before accepting writes reduce certain risks at the cost of availability. Test write-rejection handling, retries, and application deadlines rather than enabling settings and assuming data cannot be lost.
 
-Khi failover xảy ra trong lúc lag, một số ghi gần nhất có thể không còn trên primary mới. Dữ liệu nguồn bền vững, operation ID và idempotency ở tác dụng phụ nghiệp vụ vẫn quan trọng.
+When failover strikes during lag, recent writes may be absent on the new primary. Durable sources of truth, operation IDs, and idempotency on business side effects remain essential.
 
-## 17. Runbook từ phát hiện tới xác minh
+## 17. Runbook from Detection to Verification
 
-1. Xác định replica, primary và cửa sổ xảy ra lag/resync.
-2. Thu INFO replication/stats cùng log ở cả hai phía.
-3. Phân biệt link down, full sync đang chạy và link up nhưng không bắt kịp.
-4. Đối chiếu replication ID, offset và cửa sổ backlog khi partial sync thất bại.
-5. Khoanh giai đoạn snapshot, truyền, load hoặc catch-up đang chậm.
-6. Kiểm tra CPU, mạng, disk, memory, buffer và tải đọc cạnh tranh.
-7. Chọn một thay đổi gắn với nguyên nhân đã có bằng chứng.
-8. Đánh giá ngân sách bộ nhớ và độ trễ phát hiện lỗi trước khi tăng limit/timeout.
-9. Chờ baseline ổn định rồi xác minh qua một cửa sổ tải và reconnect phù hợp.
+1. Identify the replica, primary, and window of lag/resync.
+2. Collect `INFO replication/stats` and logs from both sides.
+3. Distinguish link down, active full sync, and link up yet falling behind.
+4. Cross-check replication ID, offset, and backlog window when partial sync fails.
+5. Pinpoint whether snapshot, transfer, loading, or catch-up is slow.
+6. Inspect CPU, network, disk, memory, buffers, and competing read load.
+7. Choose one change tied to evidence-backed causes.
+8. Evaluate memory budgets and failure-detection delay before raising limits/timeouts.
+9. Wait for a steady baseline, then verify across an appropriate load and reconnect window.
 
-Không reparent hoặc promote một replica theo phỏng đoán chỉ để thoát trạng thái sync. Thay đổi topology có thể làm mất dấu dòng dữ liệu đang cần phục hồi và phải thuộc quy trình đã xác định.
+Do not reparent or promote a replica by guesswork just to escape a sync state. Topology mutations can break lineage needed for recovery and must follow an explicit procedure.
 
-Sau can thiệp, cần thấy offset gap có xu hướng được kiểm soát, full sync không lặp ngoài dự tính, tải server nằm trong ngân sách và ứng dụng đạt yêu cầu độ cũ dữ liệu.
+After intervention, confirm the offset gap stays controlled, unexpected full syncs stop repeating, server load remains within budget, and the application meets data-freshness requirements.
 
-## 18. Kiểm chứng bằng tình huống có giới hạn
+## 18. Verify with Bounded Scenarios
 
-Trong môi trường thử riêng có thể dựng:
+In an isolated test environment, you can construct:
 
-- Mất kết nối ngắn trong cửa sổ backlog và xác minh partial resync.
-- Gián đoạn vượt cửa sổ hoặc ID không hợp lệ và xác minh full resync theo kỳ vọng.
-- Tăng tốc độ ghi có giới hạn để đo byte replication và thời gian catch-up.
-- Tải đọc replica cạnh tranh để xem ảnh hưởng tới tiến độ áp dụng.
-- Giai đoạn snapshot/load với dữ liệu có kích thước gần nhu cầu.
-- Failover rồi node cũ quay lại theo vai trò mới.
+- Brief disconnects inside the backlog window to verify partial resync.
+- Outages exceeding the window or invalid IDs to verify expected full resync.
+- Bounded write-rate bursts to measure replication bytes and catch-up duration.
+- Competing replica read loads to observe impact on apply progress.
+- Snapshot/load phases with data sizes near production requirements.
+- Failover followed by the old node rejoining in its new role.
 
-Mỗi ca cần deadline, giới hạn tải và cleanup. Dùng điều kiện quan sát thay vì sleep cố định rồi kết luận replica đã bắt kịp.
+Every test needs a deadline, load cap, and cleanup. Use observable conditions instead of fixed sleeps to conclude a replica caught up.
 
-Khi đối chiếu dữ liệu, có thể ngừng một workload thử ở ranh giới rõ hoặc dùng marker/sequence để có mốc kiểm tra. So sánh hai tập dữ liệu đang thay đổi liên tục mà không có ranh giới không tự tạo một phép đối soát nhất quán.
+When comparing datasets, pause a test workload at a clean boundary or use markers/sequences for checkpoints. Comparing two continuously mutating datasets without a boundary does not yield a consistent reconciliation.
 
-Replication ổn định đòi hỏi đủ lịch sử để nối lại, đủ tài nguyên để truyền và áp dụng, cùng chính sách ứng dụng chấp nhận đúng mức độ bất đồng bộ. Khi tách ba vấn đề đó, backlog và timeout trở thành những thông số có mục đích rõ ràng thay vì hai nút được tăng lên mỗi khi replica chậm.
+Steady replication requires enough history to resume, enough resources to transfer and apply, and application policies aligned with its asynchronous nature. Separating those three turns backlog and timeouts into purposeful parameters instead of two knobs cranked up whenever a replica lags.

@@ -1,141 +1,141 @@
-# Quy hoạch động theo biên trên bảng hẹp
+# Frontier Dynamic Programming on Narrow Boards
 
-**Quy hoạch động theo biên (frontier DP, profile DP, broken-profile DP)** là cách xử lý một bảng hoặc lưới có một chiều tương đối nhỏ. Ta quét từng hàng, cột hoặc ô; thay vì nhớ toàn bộ những lựa chọn đã thực hiện ở phần bảng cũ, thuật toán chỉ giữ **trạng thái trên ranh giới** giữa phần đã xử lý và phần chưa xử lý. Một trạng thái thường là **bitmask** biểu diễn các ô ở biên đã bị chiếm hoặc những điều kiện mà phần còn lại phải tiếp tục thỏa mãn.
+**Frontier dynamic programming (frontier DP, profile DP, broken-profile DP)** is a technique for processing a grid or board where one dimension is relatively small. We scan row by row, column by column, or cell by cell; rather than remembering every choice made across the old part of the board, the algorithm keeps only the **state along the boundary** between the processed portion and the unprocessed portion. A state is typically a **bitmask** representing boundary cells already occupied or constraints the remaining portion must continue to satisfy.
 
-Ý tưởng quan trọng: phần bảng nằm xa phía sau ranh giới đã hoàn tất. Nếu tất cả tương tác giữa quá khứ và tương lai đều đi qua ranh giới nhỏ, những cấu hình khác nhau của phần đã xử lý nhưng có **cùng trạng thái biên** có thể gộp vào một ô DP. Kích thước trạng thái vì thế phụ thuộc **theo hàm mũ của chiều hẹp w**, thay vì phụ thuộc theo hàm mũ của tổng số ô H×w.
+Key idea: the portion of the board far behind the frontier is already finalized. If all interactions between past and future pass through a narrow boundary, different configurations of the processed region that share the **same boundary state** can be merged into one DP entry. State count therefore depends **exponentially on the narrow width `w`**, rather than exponentially on total board area `H×w`.
 
-Bài học thuộc chủ đề **Quy hoạch động cấu trúc**. Ví dụ chính là **đếm cách lát các ô không bị chặn của bảng hẹp bằng domino 1×2**, cho phép đặt ngang hoặc dọc, mỗi ô trống được che đúng một lần. Ví dụ này giúp thấy rõ ý nghĩa mask, điều kiện chuyển biên, thứ tự xử lý, chứng minh không đếm thiếu/đếm trùng, bộ nhớ O(2^w), độ phức tạp phụ thuộc chiều hẹp và cách cài đặt Java 17+.
+This lesson belongs to **Structural Dynamic Programming**. The main example is **counting tilings of unblocked cells on a narrow board using `1×2` dominoes**, placed horizontally or vertically so every empty cell is covered exactly once. This example highlights mask semantics, boundary transitions, evaluation order, proofs of no undercounting or double-counting, `O(2^w)` memory, width-dependent complexity, and a Java 17+ implementation.
 
-**Sau bài học, bạn có thể:** nhận diện khi nào frontier DP phù hợp; chọn hướng quét làm nhỏ biên; định nghĩa trạng thái “các ô đã được chiếm từ hàng trước”; viết phép chuyển điền các ô trống của hàng hiện tại; xử lý ô chặn và biên cuối; tính số cách modulo; chứng minh bất biến; phân biệt state mask đơn giản với frontier DP phải lưu **kết nối giữa những đầu mút**; kiểm thử bằng vét cạn trên bảng nhỏ.
+**After this lesson, you will be able to:** recognize when frontier DP fits; choose the scan direction minimizing the frontier; define the "cells already occupied from the previous row" state; write transitions filling empty cells of the current row; handle blocked cells and final boundaries; count ways modulo a prime; prove invariants; distinguish simple occupancy masks from frontier DP requiring **endpoint connectivity**; and test with brute force on small boards.
 
-## 1. Vì sao bảng hẹp làm DP khả thi?
+## 1. Why Does a Narrow Board Make DP Feasible?
 
-Cho bảng R hàng và C cột. Nếu tìm mọi cách đặt domino bằng vét cạn, số nhánh lựa chọn có thể tăng rất nhanh theo diện tích R×C. Nhưng một domino chỉ có kích thước **1×2**, nên khi ta hoàn thành một hàng, mọi domino có thể ảnh hưởng đến hàng tiếp theo đều phải **đi qua đúng ranh giới giữa hai hàng**.
+Given a board with `R` rows and `C` columns. Searching all domino placements by brute force branches exponentially in the area `R×C`. Yet a domino has size **`1×2`**, so once a row is finished, every domino that can affect the next row must **cross the exact boundary between those two rows**.
 
-Vì vậy, quá khứ chỉ cần cho tương lai biết: **những cột nào của hàng kế tiếp đã có nửa domino đi từ hàng vừa xử lý xuống**. Những cách lát khác nhau của các hàng trước nhưng cùng thông tin ấy có thể được **cộng số cách** lại.
+Thus, the past only needs to tell the future: **which columns of the next row already hold the lower half of a vertical domino extending down from the row just finished**. Different tilings of earlier rows sharing that exact occupancy pattern can have their **counts summed together**.
 
-Nếu quét theo một chiều với:
-- `H` là số lớp/hàng được xử lý.
-- `w` là số ô trên mỗi lớp — **độ rộng biên**.
-- `w = min(R,C)` khi bảng chữ nhật có thể xoay/đổi chiều mà không thay đổi đáp án.
+Scanning along one dimension with:
+- `H` = number of layers/rows processed.
+- `w` = number of cells per layer — the **frontier width**.
+- `w = min(R,C)` when a rectangular board can be rotated without changing the answer.
 
-Ta cần tối đa **2^w mask** chỉ cho thông tin đã bị chiếm hay chưa của w vị trí. Với w=3 có 8 mask, với w=10 có 1.024 mask, với w=20 đã có 1.048.576 mask. Chênh lệch này giải thích vì sao phương pháp đặc biệt hữu ích với một chiều nhỏ.
+We need at most **`2^w` masks** just to record whether each of the `w` boundary positions is occupied. For `w=3` there are 8 masks, for `w=10` there are 1,024 masks, and for `w=20` there are 1,048,576 masks. That gap explains why this method excels when one dimension is small.
 
-**Không suy luận rằng mọi bài trên bảng hẹp chỉ cần 2^w trạng thái.** Trong các bài phải duy trì kết nối của những đường đi, thành phần liên thông hoặc điều kiện chu trình, một bit “đã chiếm” chưa đủ; trạng thái biên có thể phải lưu cả cách ghép cặp, nhãn thành phần và thông tin khác. Domino tilings là ví dụ cơ bản có biên trạng thái đơn giản.
+**Do not conclude every narrow-board problem needs only `2^w` states.** In problems maintaining path connectivity, connected components, or cycle constraints, a single "occupied" bit is insufficient; boundary states may need to store endpoint pairings, component labels, and extra metadata. Domino tiling is a foundational example with simple boundary states.
 
-## 2. Phát biểu bài toán lát domino
+## 2. Domino Tiling Problem Statement
 
-Cho một bảng chữ nhật R×C. Một số ô có thể bị **chặn**, không được che. Các ô còn lại phải được che **đúng một lần** bởi những miếng domino 1×2, mỗi miếng phủ hai ô **kề cạnh theo phương ngang hoặc phương dọc**. Domino không được phủ ô chặn và không được nhô ra ngoài bảng.
+Given an `R×C` rectangular board. Some cells may be **blocked** and must not be covered. All remaining cells must be covered **exactly once** by `1×2` dominoes, each covering two **horizontally or vertically adjacent** cells. Dominoes may not cover blocked cells or extend outside the board.
 
-Hỏi **có bao nhiêu cách lát**? Hai cách khác nhau nếu tập vị trí các miếng domino khác nhau. Không phân biệt thứ tự mà ta “đặt” các miếng khi tìm kiếm. Để kết quả phù hợp với nhiều kích thước, bài này tính số cách **modulo 1.000.000.007** (viết tắt là MOD).
+How many **tilings exist**? Two tilings differ if the sets of domino placements differ; the order in which dominoes are placed during search does not matter. To keep results manageable across board sizes, we compute counts **modulo `1,000,000,007`** (abbreviated `MOD`).
 
-### Các kiểm tra đầu vào
+### Input Checks
 
-1. **Số ô trống lẻ ⇒ không có cách lát**, vì mỗi domino phủ đúng hai ô. Đây là điều kiện cần, **không đủ**: số ô trống chẵn vẫn có thể không lát được do hình dạng và ô chặn.
-2. **Không có ô trống ⇒ một cách lát rỗng.** Chọn quy ước số cách là **1**: không đặt miếng nào và đã che đủ mọi ô trống. Quy ước cũng áp dụng cho bảng có 0 hàng hoặc 0 cột.
-3. **Bảng phải chữ nhật:** mọi hàng phải cùng số cột. Với `boolean[][]` trong Java, các hàng có thể dài khác nhau hoặc null, nên phải kiểm tra trước khi dùng.
-4. Bài toán cụ thể này chỉ có domino 1×2, không có tile khác; nếu dùng L-tromino hoặc miếng dài hơn hai hàng, thông tin biên/cách chuyển phải thiết kế lại.
-5. Nếu đề yêu cầu số cách **chính xác** thay vì modulo, cần dùng `BigInteger` hoặc chứng minh kiểu số đủ lớn. MOD chỉ là hợp đồng của ví dụ Java.
+1. **Odd number of empty cells ⇒ 0 tilings**, since every domino covers two cells. This is a necessary condition, **not sufficient**: even with an even number of empty cells, geometry and blocked cells can make tiling impossible.
+2. **Zero empty cells ⇒ one empty tiling.** By convention the count is **1**: place zero dominoes and every empty cell is covered. This also holds for boards with 0 rows or 0 columns.
+3. **Rectangular board:** all rows must have equal length. With `boolean[][]` in Java, rows can have ragged lengths or be null, so validate upfront.
+4. This specific problem uses only `1×2` dominoes, no other tiles; L-trominoes or pieces spanning more than two rows require redesigning boundary states and transitions.
+5. If exact counts rather than modulo counts are required, use `BigInteger` or prove the integer type cannot overflow. `MOD` is specifically the contract of the Java example.
 
-### Kết quả mẫu không có ô chặn
+### Sample Counts Without Blocked Cells
 
-| Bảng | Số cách lát | Lý do hoặc kiểm tra |
+| Board | Tilings | Reason or check |
 |---|---:|---|
-| 1×1 | 0 | Một ô trống không ghép thành domino |
-| 1×2 | 1 | Một domino ngang |
-| 1×6 | 1 | Một cách lát bằng ba domino |
-| 2×2 | 2 | Hai miếng ngang hoặc hai miếng dọc |
-| 2×3 | 3 | Ba mẫu lát quen thuộc |
-| 2×4 | 5 | Dãy Fibonacci theo số cột |
-| 3×3 | 0 | Chín ô trống, số lẻ |
-| 3×4 | 11 | Có 11 cấu hình lát |
-| 4×4 | 36 | Có 36 cấu hình lát |
+| 1×1 | 0 | One empty cell cannot form a domino |
+| 1×2 | 1 | One horizontal domino |
+| 1×6 | 1 | One tiling using three dominoes |
+| 2×2 | 2 | Two horizontal or two vertical |
+| 2×3 | 3 | Three classic patterns |
+| 2×4 | 5 | Fibonacci sequence by column count |
+| 3×3 | 0 | Nine empty cells, odd |
+| 3×4 | 11 | 11 valid configurations |
+| 4×4 | 36 | 36 valid configurations |
 
-Các số này là tổng **cấu hình hình học khác nhau**, không phải số thứ tự đặt domino.
+These counts tally distinct **geometric tilings**, not domino placement sequences.
 
-## 3. Chọn hướng quét để có biên nhỏ nhất
+## 3. Choosing the Scan Direction for the Narrowest Frontier
 
-Ta có thể quét theo hàng hoặc theo cột. Với bảng R×C, nếu R≤C thì **quét các cột** (mỗi biên có R ô) thường tốt hơn quét các hàng (mỗi biên có C ô). Ngược lại nếu C≤R, quét theo hàng.
+We can scan either row-by-row or column-by-column. For an `R×C` board, if `R≤C`, **scanning columns** (each frontier has `R` cells) is usually far better than scanning rows (frontier of `C` cells). Conversely, if `C≤R`, scan rows.
 
-Với domino, chuyển vị giữa R và C giữ nguyên số cách lát vì nó tạo ánh xạ một–một giữa cách lát của bảng gốc và của bảng chuyển vị. Ô chặn cũng được chuyển vị tương ứng.
+For dominoes, transposing `R` and `C` preserves the tiling count via a one-to-one bijection between tilings of the original board and its transpose. Blocked cells transpose accordingly.
 
-Đặt:
+Set:
 
 **`H=max(R,C)`**, **`w=min(R,C)`**.
 
-Ta xét bảng đã định hướng gồm H hàng, mỗi hàng w cột. Trong mã Java, có thể thực hiện chuyển vị **theo cách ánh xạ chỉ số** mà không cấp phát thêm một mảng ô R×C. Nếu đã chuyển vị:
-- Hàng định hướng r tương ứng cột r của bảng gốc.
-- Cột định hướng c tương ứng hàng c của bảng gốc.
-- Ô chặn định hướng `(r,c)` được đọc từ `blocked[c][r]`.
+We process an oriented board of `H` rows and `w` columns. In Java, transposition can be done **via index mapping** without allocating a second `R×C` boolean array. When transposed:
+- Oriented row `r` corresponds to column `r` of the original board.
+- Oriented column `c` corresponds to row `c` of the original board.
+- Oriented blocked cell `(r,c)` reads `blocked[c][r]`.
 
-Nếu không chuyển vị, ô chặn định hướng `(r,c)` đọc từ `blocked[r][c]`.
+When not transposed, oriented cell `(r,c)` reads `blocked[r][c]`.
 
-**Tại sao cần điều này?** Với bảng 2×100, quét theo các hàng gốc tạo biên rộng 100, không thể dùng một mask int nhỏ. Quét theo các cột gốc tạo biên rộng chỉ 2, có đúng 4 trạng thái. Với phương pháp theo biên, **định hướng quét có thể quyết định bài toán có giải được hay không**.
+**Why does this matter?** On a `2×100` board, scanning original rows creates a width-100 frontier, impossible for a small integer mask. Scanning original columns creates a width-2 frontier with just 4 states. For frontier DP, **scan orientation can decide whether the problem is solvable at all**.
 
-## 4. Định nghĩa trạng thái theo biên
+## 4. Defining Frontier States
 
-Giả sử đang chuẩn bị xử lý hàng định hướng r, với `0≤r<H`. Ta dùng:
+Suppose we are about to process oriented row `r`, with `0≤r<H`. Define:
 
-**`dp[mask]` = số cách lát hợp lệ các hàng 0..r−1, trong đó các domino dọc bắc qua biên đã chiếm chính xác những ô của hàng r có bit 1 trong mask.**
+**`dp[mask]` = number of valid tilings of rows `0..r−1` in which vertical dominoes crossing the boundary occupy exactly the cells of row `r` whose bit is 1 in `mask`.**
 
-Mask có w bit. Bit thứ c (đánh số từ 0) bằng 1 nghĩa là ô `(r,c)` **đã bị che bởi một domino dọc đặt từ hàng r−1 xuống**, nên không được che thêm trong hàng hiện tại.
+`mask` has `w` bits. Bit `c` (0-indexed) equal to 1 means cell `(r,c)` **is already covered by a vertical domino placed from row `r−1`**, so it must not be covered again in the current row.
 
-Điều này **không nói rằng ô có bit 0 chắc chắn trống**: nó chỉ nói ô đó **chưa bị chiếm bởi domino từ hàng trước**. Ô này vẫn có thể là ô chặn. Vì vậy cần mask ô chặn riêng.
+Bit 0 **does not guarantee the cell is empty**: it only means the cell **has not yet been occupied by a domino from the previous row**. That cell might still be blocked, which is why a separate blocked mask is needed.
 
-Đặt:
+Define:
 
-- `blockedMask[r]`: mask có bit 1 tại những ô bị chặn ở hàng r.
-- `incomingMask`: mask đi từ hàng trước xuống hàng r.
-- `occupied = incomingMask | blockedMask[r]`: tất cả vị trí không cần/không được phủ thêm trong hàng r.
-- `outgoingMask`: mask đánh dấu các ô **hàng r+1** sẽ bị chiếm bởi domino dọc bắt đầu tại hàng r.
+- `blockedMask[r]`: mask with bit 1 at blocked cells of row `r`.
+- `incomingMask`: mask carried from row `r−1` into row `r`.
+- `occupied = incomingMask | blockedMask[r]`: all positions in row `r` that need not / must not be covered in row `r`.
+- `outgoingMask`: mask marking cells of **row `r+1`** that will be occupied by vertical dominoes starting in row `r`.
 
-### Bất biến quan trọng
+### Key Invariant
 
-Một trạng thái `dp[mask]` hợp lệ phải thỏa:
+A valid state `dp[mask]` satisfies:
 
-1. **Mọi ô trống ở các hàng trước r đã được che đúng một lần.**
-2. Không có domino nào nhô xa hơn hàng r.
-3. Những ô của hàng r đã có nửa domino đi xuống được đánh dấu **chính xác bởi mask**.
-4. Không có hai domino nào chồng lên nhau; không domino nào đi qua ô chặn.
+1. **Every unblocked cell in rows strictly before `r` is covered exactly once.**
+2. No domino extends past row `r`.
+3. Cells of row `r` already holding the bottom half of a vertical domino are marked **precisely by `mask`**.
+4. No two dominoes overlap; no domino covers a blocked cell.
 
-Ở r=0, chưa có hàng trước, nên trạng thái duy nhất là `dp[0]=1`: một cách chưa đặt gì và không có nửa domino treo qua biên trên của bảng. Các mask khác bằng 0.
+At `r=0`, there is no previous row, so the sole valid state is `dp[0]=1`: one way having placed nothing and with no domino hanging across the top border. All other masks are 0.
 
-### Loại mask đi vào ô chặn
+### Rejecting Masks Entering Blocked Cells
 
-Nếu `(incomingMask & blockedMask[r]) != 0`, một domino đi từ hàng trước đã nhô vào ô chặn của hàng r. Trạng thái đó **không hợp lệ**, phải bỏ.
+If `(incomingMask & blockedMask[r]) != 0`, a vertical domino from the previous row poked into a blocked cell in row `r`. That state is **invalid** and must be skipped.
 
-Bản Java còn kiểm tra trước rằng không tạo domino dọc xuống **ô chặn ở hàng sau**; do đó các mask không hợp lệ thường đã bị loại trong khi sinh, nhưng bước kiểm tra ở đầu hàng là một **hàng rào an toàn cho bất biến**, đồng thời giúp người học nhìn rõ điều kiện đúng.
+The Java code also checks upfront before placing a vertical domino down into a **blocked cell of the next row**; thus invalid masks are usually pruned at generation time, while the check at the start of each row acts as a **safety guard for the invariant** and clarifies the correctness condition.
 
-## 5. Chuyển trạng thái: điền kín hàng hiện tại
+## 5. State Transition: Completely Filling the Current Row
 
-Với mỗi mask có `dp[mask] > 0`, ta cần liệt kê **mọi cách hoàn thiện các ô chưa bị chiếm của hàng r** bằng domino nằm ngang trong hàng này hoặc domino dọc từ hàng này xuống hàng r+1.
+For every `mask` with `dp[mask] > 0`, we enumerate **all ways to finish the remaining unoccupied cells of row `r`** using horizontal dominoes within row `r` or vertical dominoes reaching from row `r` into row `r+1`.
 
-Sử dụng một hàm đệ quy nhỏ `fillRow` chỉ để **sinh các chuyển trong một hàng**. Nó không phải lời giải vét cạn trên toàn bảng: kết quả các hàng trước đã được gộp vào `dp[mask]`.
+We use a small recursive helper `fillRow` solely to **generate transitions within a single row**. This is not whole-board brute force: all prior rows are already aggregated into `dp[mask]`.
 
-Ở mỗi bước, tìm **ô chưa bị chiếm đầu tiên** tại cột c:
+At each step, find the **first unoccupied cell** at column `c`:
 
-1. **Đặt ngang:** nếu c+1<w và cả (r,c), (r,c+1) đều còn trống, đặt domino ngang che hai ô, đánh dấu chúng đã chiếm rồi đi tiếp.
-2. **Đặt dọc:** nếu r+1<H và ô (r+1,c) **không bị chặn**, đặt domino che (r,c) và (r+1,c), đánh dấu (r,c) đã chiếm, đồng thời bật bit c trong outgoingMask, rồi đi tiếp.
-3. Nếu không có lựa chọn nào hợp lệ, nhánh này thất bại; không cộng kết quả.
-4. Khi **không còn ô nào chưa chiếm trong hàng r**, ta tìm được một chuyển hợp lệ từ incomingMask tới outgoingMask. Cộng `dp[incomingMask]` vào `next[outgoingMask]`, theo modulo.
+1. **Horizontal placement:** if `c+1<w` and both `(r,c)` and `(r,c+1)` are free, place a horizontal domino covering both, mark them occupied, and recurse.
+2. **Vertical placement:** if `r+1<H` and `(r+1,c)` is **unblocked**, place a vertical domino covering `(r,c)` and `(r+1,c)`, mark `(r,c)` occupied, set bit `c` in `outgoingMask`, and recurse.
+3. If neither choice is valid, this branch fails; add nothing.
+4. When **no unoccupied cells remain in row `r`**, we have found a valid transition from `incomingMask` to `outgoingMask`. Add `dp[incomingMask]` to `next[outgoingMask]` modulo `MOD`.
 
-Việc chọn **ô trống đầu tiên** rất quan trọng: nó bảo đảm mỗi cách lát hình học của hàng được sinh **đúng một lần**. Nếu cho phép chọn bất kỳ ô trống theo nhiều thứ tự khác nhau, một tập domino có thể bị đếm lặp do thứ tự đặt.
+Picking the **first free cell** is crucial: it guarantees every geometric tiling of the row is generated **exactly once**. Allowing arbitrary cell selection order would overcount the same set of dominoes across different placement sequences.
 
-### Công thức chuyển trừu tượng
+### Abstract Transition Formula
 
-Gọi `T_r(in,out)` là **số cách lát riêng hàng r** tương thích mask đi vào in và mask đi ra out, có xét chướng ngại và biên bảng. Khi đó:
+Let `T_r(in,out)` denote the **number of ways to tile row `r` itself** compatible with incoming mask `in` and outgoing mask `out`, respecting obstacles and board edges. Then:
 
 **`dpNext[out] = Σ_in dp[in] × T_r(in,out) (mod MOD)`.**
 
-Hàm `fillRow` liệt kê các cách lát của hàng và cộng từng cách vào `dpNext`, nên không cần xây hẳn ma trận T. Nếu nhiều cách trong cùng một hàng tạo cùng out, chúng được cộng lại đúng số lần có các hình dạng lát khác nhau.
+`fillRow` enumerates row tilings and accumulates directly into `dpNext`, avoiding explicitly materializing matrix `T`. When multiple row tilings produce the same `out`, they are added once per distinct geometric pattern.
 
-Sau khi hoàn tất hàng r, đặt `dp=dpNext` rồi chuyển sang hàng r+1.
+After finishing row `r`, assign `dp=dpNext` and advance to row `r+1`.
 
-**Kết quả cuối:** sau H hàng, lấy **`dp[0]`**. Không được có domino còn nhô xuống dưới bảng, nên outgoingMask sau hàng cuối bắt buộc là 0. Trong mã, nhánh đặt dọc bị cấm ngay tại hàng cuối.
+**Final answer:** after all `H` rows, return **`dp[0]`**. No domino may protrude below the bottom border, so `outgoingMask` after the last row must be 0. In code, vertical placement is forbidden on the final row.
 
-## 6. Pseudocode đủ để tự cài đặt
+## 6. Pseudocode Sufficient for Implementation
 
-Đầu vào là bảng đã định hướng H×w, với `blockedMask[r]` đã biết.
+Input is the oriented `H×w` board with `blockedMask[r]` precomputed.
 
 ~~~text
 MOD = 1_000_000_007
@@ -181,168 +181,168 @@ fillRow(row, col, occupied, outgoing, ways, next):
         recurse with c occupied and outgoing bit c set
 ~~~
 
-Điều kiện biên của nhánh ngang **không được** nhìn sang hàng khác; domino ngang chiếm **hai cột liên tiếp của cùng hàng**. Điều kiện biên của nhánh dọc **không được** cho domino đi qua hàng cuối hoặc vào ô chặn của hàng kế tiếp.
+The boundary check for horizontal placement **must not** look at other rows; a horizontal domino occupies **two consecutive columns in the same row**. The boundary check for vertical placement **must not** extend past the last row or into a blocked cell in the next row.
 
-### Tại sao không dùng toàn bộ occupied của hàng sau?
+### Why Not Track the Whole Next Row's Occupancy?
 
-Một domino mới đặt **dọc** chiếm một ô thuộc hàng hiện tại và một ô thuộc hàng sau. Vì vậy thông tin duy nhất cần truyền sang hàng sau là **bit ở cột tương ứng**. Những domino **ngang** nằm trọn trong hàng hiện tại nên không cần lưu sang hàng sau.
+A newly placed **vertical** domino covers one cell in the current row and one cell in the next row. Thus the only past state passed to the next row is **the bit in that column**. **Horizontal** dominoes lie completely inside the current row and leave no footprint in the next row.
 
-Mask đi ra không được đánh dấu các ô chặn của hàng sau. Ô chặn được xử lý riêng bởi `blockedMask[r+1]`; mask chỉ biểu diễn **ô đã bị chiếm bởi domino từ quá khứ**, không biểu diễn mọi loại ô không khả dụng.
+`outgoingMask` must not mark blocked cells of the next row. Blocked cells are tracked separately by `blockedMask[r+1]`; the frontier mask tracks strictly **cells already covered by dominoes from earlier rows**, not all unavailable cells.
 
-## 7. Truy vết thủ công trên bảng 2×3
+## 7. Hand Trace on a 2×3 Board
 
-Bảng 2×3 không chặn có đúng **3 cách lát**. Vì áp dụng hướng biên hẹp, thuật toán chuyển vị và quét như bảng định hướng **3×2** (H=3,w=2). Các mask từ 0 tới 3 có biểu diễn:
+An unblocked `2×3` board has **3** tilings. Because we orient for the narrowest frontier, the algorithm transposes and scans it as an oriented **`3×2`** board (`H=3, w=2`). Masks 0 through 3 mean:
 
-| Mask | Nhị phân (bit cột 1, bit cột 0) | Ý nghĩa |
+| Mask | Binary (col 1 bit, col 0 bit) | Meaning |
 |---:|---|---|
-| 0 | 00 | Không có ô nào của hàng hiện tại bị chiếm sẵn |
-| 1 | 01 | Cột 0 bị chiếm sẵn |
-| 2 | 10 | Cột 1 bị chiếm sẵn |
-| 3 | 11 | Cả hai cột bị chiếm sẵn |
+| 0 | 00 | Neither cell of current row pre-covered |
+| 1 | 01 | Column 0 pre-covered |
+| 2 | 10 | Column 1 pre-covered |
+| 3 | 11 | Both columns pre-covered |
 
-Ban đầu trước hàng 0: `dp[0]=1`, các mask khác bằng 0.
+Initially before row 0: `dp[0]=1`, others 0.
 
-**Xử lý hàng 0 (không có ô chặn):**
+**Processing row 0 (no blocked cells):**
 
-- Với incoming=00, có thể đặt **một domino ngang** trong hàng 0, che hai cột ⇒ outgoing=00, góp 1 cách.
-- Hoặc đặt **hai domino dọc** từ hàng 0 xuống hàng 1, ở cả hai cột ⇒ outgoing=11, góp 1 cách.
-- Không có cách tạo outgoing=01 hay 10 vì sẽ để thừa một ô của hàng hiện tại.
+- From `incoming=00`, place **one horizontal domino** in row 0 covering both columns ⇒ `outgoing=00`, adds 1 way.
+- Or place **two vertical dominoes** from row 0 down into row 1 in both columns ⇒ `outgoing=11`, adds 1 way.
+- No way produces `outgoing=01` or `10`, as that leaves one cell in row 0 uncovered.
 
-Sau hàng 0: `dp[00]=1`, `dp[11]=1`.
+After row 0: `dp[00]=1`, `dp[11]=1`.
 
-**Xử lý hàng 1:**
+**Processing row 1:**
 
-- Từ incoming=00 với 1 cách, lại có hai lựa chọn: domino ngang ⇒ outgoing=00 (góp 1), hoặc hai domino dọc xuống hàng 2 ⇒ outgoing=11 (góp 1).
-- Từ incoming=11 với 1 cách, hai ô hàng 1 đã được che bởi domino dọc từ hàng 0; không đặt thêm domino ở hàng 1 ⇒ outgoing=00 (góp thêm 1).
+- From `incoming=00` with 1 way, again two choices: horizontal domino ⇒ `outgoing=00` (+1), or two vertical dominoes into row 2 ⇒ `outgoing=11` (+1).
+- From `incoming=11` with 1 way, both cells of row 1 are already covered by vertical dominoes from row 0; place nothing in row 1 ⇒ `outgoing=00` (+1).
 
-Sau hàng 1: `dp[00]=2`, `dp[11]=1`.
+After row 1: `dp[00]=2`, `dp[11]=1`.
 
-**Xử lý hàng 2 (hàng cuối):**
+**Processing row 2 (final row):**
 
-- Từ incoming=00, chỉ có thể đặt một domino ngang, vì **không được đặt dọc ra ngoài bảng** ⇒ outgoing=00, góp 2 cách.
-- Từ incoming=11, không còn ô chưa chiếm ⇒ outgoing=00, góp 1 cách.
+- From `incoming=00`, only one horizontal domino is allowed, because **vertical dominoes cannot protrude off the board** ⇒ `outgoing=00`, adds 2 ways.
+- From `incoming=11`, no free cells remain ⇒ `outgoing=00`, adds 1 way.
 
-Cuối cùng `dp[00]=2+1=3`. Đây là kết quả đúng cho bảng gốc 2×3.
+Finally `dp[00]=2+1=3`. That matches the exact count for the original `2×3` board.
 
-### Cách đọc trạng thái
+### How to Read States
 
-Một ô `dp[mask]=2` **không có nghĩa là hai ô được che**. Nó có nghĩa là **có hai cách hoàn thành các hàng đã xử lý** mà để lại chính mẫu che sẵn mask trên hàng tiếp theo. Những cách ấy được gộp vì mọi ảnh hưởng tới phần chưa xử lý đều được mã hóa trong mask.
+An entry `dp[mask]=2` **does not mean two cells are covered**. It means **there are two ways to complete all prior rows** that leave the exact pre-coverage pattern `mask` on the next row. Those ways merge because every constraint affecting remaining rows is encoded in `mask`.
 
-## 8. Ô chặn: chuyển trạng thái phải tôn trọng cả hai hàng
+## 8. Blocked Cells: Transitions Must Respect Both Rows
 
-Xét bảng 2×3 ban đầu không chặn, có 3 cách lát. Nếu chặn cả hai ô của **cột đầu**:
+Start with the unblocked `2×3` board (3 tilings). If both cells of the **first column** are blocked:
 
 ~~~text
 # . .
 # . .
 ~~~
 
-Bốn ô còn lại tạo thành bảng 2×2, nên có **2 cách lát**.
+The remaining four cells form a `2×2` board, yielding **2 tilings**.
 
-Nếu chỉ chặn một ô:
+If only one cell is blocked:
 
 ~~~text
 # . .
 . . .
 ~~~
 
-Còn 5 ô trống, là số lẻ ⇒ **0 cách**. Kiểm tra tính chẵn lẻ này loại đầu vào nhanh, nhưng với số ô trống chẵn vẫn phải chạy DP nếu chưa có chứng minh khác.
+Five empty cells remain—an odd count ⇒ **0 tilings**. This parity check rejects odd inputs instantly, though even-empty-cell boards still require running DP unless proven otherwise.
 
-### Cách phối hợp occupied và blocked
+### Combining `occupied` and `blocked`
 
-Giả sử một hàng có `blockedMask=0101` (hai ô chặn tại cột 0 và 2). Nếu incomingMask=0010, thì `occupied=0111`: ba cột đã không còn cần/được phép điền tiếp, chỉ cột 3 là ô trống cần che. Trừ khi có thể đặt domino dọc xuống ô tương ứng hàng sau, nhánh ấy không thể hoàn thành hàng. Không thể đặt ngang che cột 2–3 vì cột 2 bị chặn.
+Suppose a row has `blockedMask=0101` (blocked at columns 0 and 2). If `incomingMask=0010`, then `occupied=0111`: three columns need no / allow no dominoes, leaving only column 3 empty. Unless a vertical domino can drop into row `r+1` at column 3, this branch cannot finish the row. A horizontal domino covering columns 2–3 is illegal because column 2 is blocked.
 
-Nếu incomingMask có bit chồng với blockedMask, ví dụ incoming=0001, blocked=0101, có nghĩa domino trước đã nhô vào ô chặn; phải bỏ trạng thái. Toán tử OR không thể “hợp thức hóa” chồng lấn này: **kiểm tra giao bằng AND trước khi OR**.
+If `incomingMask` overlaps `blockedMask`, e.g., `incoming=0001` and `blocked=0101`, a previous vertical domino stepped onto a blocked cell; discard the state. Bitwise OR cannot "legalize" an overlap: **test intersection with AND before OR**.
 
-### Kiểm tra hàng kế tiếp
+### Checking the Next Row
 
-Khi thử đặt dọc ở cột c, cần bảo đảm cột ấy ở **hàng kế tiếp** không bị chặn. Nếu không kiểm tra sớm, một triển khai đúng vẫn có thể sinh outgoingMask không hợp lệ và loại nó ở đầu lượt tiếp theo. Mã Java kiểm tra ngay để **cắt nhánh không thể hoàn thành**, đồng thời vẫn giữ kiểm tra incoming∩blocked để bảo vệ bất biến.
+When trying a vertical domino at column `c`, ensure column `c` in the **next row** is unblocked. Even without an early check, a correct implementation could generate the invalid `outgoingMask` and discard it at the start of the next row. The Java code checks immediately to **prune impossible branches early**, while keeping the `incoming & blockedNow` check to guard the invariant.
 
-## 9. Chứng minh đúng đắn
+## 9. Proof of Correctness
 
-Ta chứng minh bằng quy nạp theo số hàng đã xử lý, kết hợp với tính đầy đủ và không trùng lặp của hàm điền hàng.
+We induct on the number of processed rows, combined with completeness and uniqueness of the row-filling helper.
 
-### Cơ sở
+### Base Case
 
-Trước khi xử lý hàng 0, có đúng **một** cách lát phần bảng rỗng: chưa đặt domino nào. Không có domino từ trên nhô xuống hàng 0, nên `dp[0]=1`; mọi mask khác không hợp lệ. Bất biến định nghĩa trạng thái được thỏa.
+Before row 0, there is exactly **one** tiling of the empty prefix of the board: zero dominoes placed. No domino protrudes downward into row 0, so `dp[0]=1` and all other masks are invalid. The state invariant holds.
 
-### Giả thiết quy nạp
+### Inductive Hypothesis
 
-Giả sử trước hàng r, `dp[in]` bằng số cách lát hợp lệ của tất cả hàng 0..r−1 sao cho các domino dọc đi sang hàng r che chính xác mask in; tất cả ô trống ở những hàng trước đã được che đúng một lần, và không domino nào đi xa hơn hàng r.
+Assume before row `r`, `dp[in]` equals the number of valid tilings of rows `0..r−1` whose downward vertical dominoes cover exactly mask `in` on row `r`, with every empty cell in earlier rows covered once and no domino extending past row `r`.
 
-### Bước chuyển hàng
+### Row Transition Step
 
-Chỉ xét in không chồng ô chặn của hàng r. Khi kết hợp in với blockedMask[r], những vị trí còn trống chính là những ô của hàng r chưa được che.
+Only `in` disjoint from `blockedMask[r]` are considered. Combining `in` with `blockedMask[r]` identifies precisely the uncovered empty cells of row `r`.
 
-Trong bất kỳ cách lát hoàn chỉnh nào của hàng r phù hợp in, **ô trống có chỉ số nhỏ nhất** phải được che bởi:
+In any complete tiling of row `r` compatible with `in`, the **smallest-index uncovered empty cell** must be covered by either:
 
-- Domino ngang ghép với ô kế bên phải của cùng hàng; hoặc
-- Domino dọc ghép với ô cùng cột ở hàng kế tiếp.
+- A horizontal domino paired with its right neighbor in the same row; or
+- A vertical domino paired with the same column in the next row.
 
-Không có lựa chọn thứ ba cho domino 1×2 nếu mọi ô đều nằm trong bảng. Hai khả năng loại trừ nhau vì chúng sử dụng hai vị trí khác nhau cho domino che ô đầu tiên. Hàm `fillRow` thử chính xác những lựa chọn hợp lệ này rồi áp dụng tiếp cùng lập luận cho ô trống đầu tiên còn lại.
+There is no third option for a `1×2` domino staying inside the board. These two possibilities are mutually exclusive because they occupy different partner cells for the first free cell. `fillRow` tries exactly those valid options and applies the same argument recursively to the next remaining free cell.
 
-Vì chọn ô trống đầu tiên ở mỗi bước, **mỗi cách lát hình học tương thích chỉ có một chuỗi quyết định** của hàm fillRow; không đếm lặp theo thứ tự đặt domino. Không nhánh nào đặt chồng hai domino, phủ ô chặn hoặc nhô ra ngoài bảng. Tại lá thành công, tất cả ô của hàng r đã được xử lý.
+Because each step commits to the first remaining free cell, **every compatible geometric row tiling corresponds to a unique decision path** in `fillRow`; no tiling is double-counted across placement orders. No branch overlaps dominoes, covers a blocked cell, or exits the board. At every successful base leaf, all cells of row `r` are handled.
 
-Do đó, từ mỗi cấu hình được đếm bởi `dp[in]`, hàm tạo chính xác tất cả cách hoàn thành hàng r và các mask out tương ứng. Cộng các đóng góp vào `dpNext[out]` cho đúng số cách của phần bảng qua hàng r, theo modulo MOD. Bất biến tiếp tục đúng với r+1.
+Hence from each configuration counted in `dp[in]`, `fillRow` generates every valid completion of row `r` and its corresponding `out` mask. Adding contributions to `dpNext[out]` computes the exact tiling count through row `r` modulo `MOD`, preserving the invariant for `r+1`.
 
-### Kết thúc
+### Termination
 
-Sau khi xử lý hàng H−1, mọi ô trống của toàn bảng đã được che. Không thể có domino vượt khỏi biên dưới, nên chỉ trạng thái mask=0 được chấp nhận. `dp[0]` chính là số cách lát toàn bảng, lấy modulo MOD.
+After processing row `H−1`, every empty cell of the entire board is covered. No domino may extend past the bottom edge, so only `mask=0` is accepted. Thus `dp[0]` equals the total number of board tilings modulo `MOD`.
 
-Với bảng không có ô trống, đường đi qua tất cả các hàng không cần đặt domino nào duy trì mask=0 và đóng góp 1, đúng quy ước **một cách lát rỗng**.
+For a board with zero empty cells, walking every row placing no dominoes keeps `mask=0` and contributes 1, matching the **one empty tiling** convention.
 
-**Lưu ý:** vì kết quả lấy modulo, `dp[mask]=0` trong quá trình tính có thể cũng biểu diễn một số cách dương nhưng chia hết cho MOD. Bỏ qua trạng thái có giá trị 0 **vẫn đúng đối với kết quả modulo**, nhưng không được suy luận rằng thực tế tuyệt đối không có cách lát nếu chỉ dựa vào một giá trị 0 sau modulo.
+**Note:** because counts are taken modulo `MOD`, `dp[mask]=0` mid-computation could also represent a positive count divisible by `MOD`. Skipping `ways==0` states **remains exact for the modulo answer**, though you must not infer zero actual tilings solely from a zero modulo remainder.
 
-## 10. Phân tích số trạng thái, thời gian và RAM
+## 10. State Count, Time, and RAM Analysis
 
-Có H hàng định hướng và `2^w` incomingMask tiềm năng trên mỗi hàng. Bộ nhớ cho hai lớp DP là **2·2^w giá trị long**; có thể chỉ giữ hai mảng `current` và `next` rồi thay nhau dùng. Hàm chuyển đệ quy có độ sâu tối đa w vì mỗi bước xử lý ít nhất một ô của hàng.
+There are `H` oriented rows and `2^w` possible `incomingMask` values per row. Storage for two DP layers is **`2·2^w` `long` values**; we only keep `current` and `next` arrays and swap. Recursive row generation reaches depth at most `w`, since each call covers at least one cell in the row.
 
-### Chi phí xử lý một hàng
+### Cost of Processing One Row
 
-Nếu chỉ duyệt mask thì tốn O(2^w), nhưng **mỗi mask còn có thể sinh nhiều cấu hình lát trong hàng**. Không được viết ngay “O(H·2^w)” khi mỗi lần chuyển có nhiều nhánh.
+Iterating over masks takes `O(2^w)`, yet **each mask can branch into multiple row tilings**. Never write "`O(H·2^w)`" when each state transition fans out across multiple branches.
 
-Với cách cài đặt DFS ở phần 11, mỗi lời gọi đặt ngang hoặc dọc từ ô trống đầu tiên. Trong kịch bản trên–thô:
+With the DFS row generator in Section 11, each call places a horizontal or vertical domino at the first empty cell. As a coarse upper bound:
 
-- Có tối đa 2^w incomingMask.
-- Một cây lựa chọn có tối đa O(2^w) nút do chiều sâu ≤w và mỗi nút có tối đa hai nhánh.
-- Bước tìm ô chưa chiếm đầu tiên quét tối đa O(w) bit.
+- Up to `2^w` incoming masks.
+- Each recursion tree has at most `O(2^w)` nodes since depth `≤w` and branching factor `≤2`.
+- Scanning to the next free column takes at most `O(w)` checks.
 
-Vì vậy một **cận trên bảo thủ** là:
+Thus a **conservative upper bound** is:
 
 **`O(H·w·4^w + H·w)`**,
 
-gồm chuyển trạng thái và dựng mask ô chặn. Cận này không nhất thiết chặt và thường lớn hơn đáng kể so với công việc thực tế vì nhiều mask không đạt được, các nhánh nhanh chóng bị chặn và mỗi domino ngang che hai ô. Nhưng nó thể hiện điều quan trọng: **hàm mũ của chiều rộng biên**.
+covering transitions and building blocked masks. This bound is loose and typically far higher than actual work because many masks are unreachable, branches prune early, and horizontal dominoes cover two cells. Still, it captures the critical takeaway: **exponential dependence on frontier width**.
 
-Một phương pháp **quét từng ô** với bitmask cửa sổ được thiết kế khác có thể cho cận như O(H·w·2^w) trong bài lát domino chuẩn, vì mỗi ô chỉ thực hiện số chuyển cục bộ hằng định. Không được gán cận đó cho một mã sinh **mọi cách hoàn tất cả hàng** mà chưa phân tích hàm sinh chuyển của nó.
+A different **cell-by-cell** sliding-window bitmask formulation can achieve `O(H·w·2^w)` on standard domino tiling, since each cell makes a constant number of local transitions. Never claim that tighter bound for a whole-row branching generator without analyzing its transition count.
 
-### Bộ nhớ của mã Java
+### Memory of the Java Implementation
 
-- Hai mảng DP: O(2^w) giá trị long.
-- `blockedMasks` cho H hàng: O(H) số nguyên int.
-- Độ sâu đệ quy khi sinh một hàng: O(w).
-- Ngoài bảng đầu vào, bộ nhớ phụ tổng cộng **O(H+2^w+w)**.
-- Nếu thay vì tính mask ô chặn khi cần mà chuyển vị ra một `boolean[][]` mới, bản sao bảng có thể tốn thêm O(Hw); mã mẫu **không** cần tạo bản sao đó.
+- Two DP arrays: `O(2^w)` `long` entries.
+- `blockedMasks` for `H` rows: `O(H)` `int` entries.
+- Recursion depth while filling one row: `O(w)`.
+- Auxiliary space beyond the input board: **`O(H+2^w+w)`**.
+- If you transposed into a newly allocated `boolean[][]` instead of mapping indices on the fly, that copy would add `O(Hw)`; the demo avoids allocating a transposed copy.
 
-Nếu chỉ cần số cách cho bảng **không ô chặn**, có thể không lưu blockedMasks (mọi mask chặn =0), khi ấy bộ nhớ cho phần DP gần như chỉ O(2^w+w). Với ô chặn, lưu O(H) mask giúp truy vấn nhanh ô chặn hàng kế tiếp.
+For **unblocked** boards, you would not even need `blockedMasks` (all blocked masks 0), leaving DP space essentially `O(2^w+w)`. With obstacles, storing `O(H)` masks gives fast lookup of next-row obstacles.
 
-### Giới hạn của ví dụ Java
+### Demo Guards in Java
 
-Mã chặn `w>12` và nêu rõ đó là **ngưỡng thực hành của bài demo**, không phải ngưỡng lý thuyết. Với w≤12, `1<<w` an toàn trong kiểu int và số trạng thái tối đa 4.096; nhưng thời gian vẫn phụ thuộc H và cấu hình. Nếu tăng w, phải tính lại cận thời gian, số trạng thái, giới hạn kiểu bit shift và bộ nhớ JVM. Chỉ tăng ngưỡng không làm biến một bài toán rất rộng thành bài toán nhanh.
+The code rejects `w>12` explicitly as a **practical demo threshold**, not a theoretical wall. For `w≤12`, `1<<w` is shift-safe in `int` and state count is at most 4,096; runtime still depends on `H` and obstacle layout. Raising `w` requires recalculating time bounds, state counts, shift limits, and JVM heap memory. Merely raising the constant guard does not make a wide board fast.
 
-## 11. Java 17+ hoàn chỉnh: đếm domino tilings có ô chặn
+## 11. Complete Java 17+: Counting Domino Tilings with Blocked Cells
 
-Chương trình dưới đây dùng **mảng boolean hai chiều**:
+The program below takes a **2D `boolean` array**:
 
-- `true` nghĩa là ô **bị chặn**.
-- `false` nghĩa là ô trống cần lát.
-- Bảng phải chữ nhật, các hàng không null.
-- Với bảng rỗng hoặc không có cột, trả **1** (một cách lát tập ô trống rỗng).
-- Nếu số ô trống lẻ, trả **0**.
-- Kết quả modulo `1_000_000_007L`.
-- Dùng hướng quét sao cho `w=min(R,C)`. Không sao chép bảng sang mảng chuyển vị, chỉ đọc ô chặn theo ánh xạ chỉ số.
-- Chỉ cho phép w≤12 trong ví dụ; bảng có biên rộng hơn bị từ chối bằng lỗi đầu vào.
+- `true` means **blocked**.
+- `false` means empty cell to be tiled.
+- Board must be rectangular with non-null rows.
+- Empty board (0 rows or 0 columns) returns **1** (one empty tiling).
+- Odd empty-cell count returns **0**.
+- Result modulo `1_000_000_007L`.
+- Scan orientation sets `w=min(R,C)` without allocating a transposed array copy, reading cells via index mapping.
+- Rejects `w>12` with an input exception in this demo.
 
-Lưu thành **`NarrowBoardFrontierDemo.java`**:
+Save as **`NarrowBoardFrontierDemo.java`**:
 
 ~~~java
 public final class NarrowBoardFrontierDemo {
@@ -356,7 +356,7 @@ public final class NarrowBoardFrontierDemo {
 
         int originalRows = blocked.length;
         if (originalRows == 0) {
-            return 1L; // Không có ô nào: một cách lát rỗng.
+            return 1L; // No cells: one empty tiling.
         }
         if (blocked[0] == null) {
             throw new IllegalArgumentException("Null row");
@@ -382,7 +382,7 @@ public final class NarrowBoardFrontierDemo {
         int[] blockedMasks = new int[height];
         long freeCells = 0;
 
-        // Đọc ô chặn theo hướng có chiều rộng biên nhỏ nhất.
+        // Read blocked cells oriented along the narrowest frontier.
         for (int r = 0; r < height; r++) {
             int mask = 0;
             for (int c = 0; c < width; c++) {
@@ -398,7 +398,7 @@ public final class NarrowBoardFrontierDemo {
             blockedMasks[r] = mask;
         }
 
-        // Domino có đúng hai ô, nên số ô trống lẻ là vô nghiệm.
+        // Each domino covers two cells, so odd free cells have 0 tilings.
         if ((freeCells & 1L) != 0) {
             return 0L;
         }
@@ -421,7 +421,7 @@ public final class NarrowBoardFrontierDemo {
                     continue;
                 }
                 if ((incoming & blockedNow) != 0) {
-                    continue; // Domino không được đi vào ô chặn.
+                    continue; // Dominoes cannot enter blocked cells.
                 }
 
                 int occupied = incoming | blockedNow;
@@ -435,7 +435,7 @@ public final class NarrowBoardFrontierDemo {
         return dp[0];
     }
 
-    // Điền các ô chưa chiếm của một hàng, từ trái qua phải.
+    // Fill unoccupied cells of one row, left to right.
     private static void fillRow(
             int column,
             int occupied,
@@ -446,7 +446,7 @@ public final class NarrowBoardFrontierDemo {
             long ways,
             long[] next) {
 
-        // Ô chặn hoặc ô đã được domino khác che thì bỏ qua.
+        // Skip blocked cells or cells covered by earlier dominoes.
         while (column < width
                 && (occupied & (1 << column)) != 0) {
             column++;
@@ -459,7 +459,7 @@ public final class NarrowBoardFrontierDemo {
 
         int bit = 1 << column;
 
-        // Đặt ngang: che ô c và c+1 trong cùng hàng.
+        // Place horizontal: cover cells c and c+1 in this row.
         if (column + 1 < width
                 && (occupied & (1 << (column + 1))) == 0) {
             fillRow(
@@ -470,7 +470,7 @@ public final class NarrowBoardFrontierDemo {
                     ways, next);
         }
 
-        // Đặt dọc: che ô c ở hàng này và hàng kế tiếp.
+        // Place vertical: cover cell c in this row and the next row.
         if (hasNextRow && (blockedNext & bit) == 0) {
             fillRow(
                     column + 1,
@@ -516,14 +516,14 @@ public final class NarrowBoardFrontierDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac NarrowBoardFrontierDemo.java
 java NarrowBoardFrontierDemo
 ~~~
 
-**Kết quả đầu ra:**
+**Output:**
 
 ~~~text
 2x3: 3
@@ -537,148 +537,148 @@ java NarrowBoardFrontierDemo
 0x0: 1
 ~~~
 
-### Đọc mã theo từng lớp
+### Layer-by-Layer Code Walkthrough
 
-**Đầu vào và hướng quét:** kiểm tra `blocked` khác null, mọi hàng có cùng độ dài. Nếu một chiều bằng 0, không có ô nào cần che và trả 1. Nếu cả hai chiều dương, chọn height lớn hơn và width nhỏ hơn. Cờ `transposed` chỉ thay đổi cách đọc các ô; nó không thay đổi hình dạng vật lý của phép lát và không nhân bản bảng.
+**Input and scan orientation:** checks `blocked` non-null and rectangular. If either dimension is 0, there are no cells to cover, returning 1. Otherwise sets `height` to the larger dimension and `width` to the smaller. `transposed` changes only index reads without changing tiling geometry or duplicating the array.
 
-**Mask ô chặn:** mỗi hàng định hướng được chuyển thành một số int `blockedMasks[r]`. Bit c bằng 1 khi ô (r,c) bị chặn. Đếm `freeCells` để loại nhanh trường hợp lẻ.
+**Blocked masks:** each oriented row becomes an integer `blockedMasks[r]` where bit `c` is 1 iff `(r,c)` is blocked. Counts `freeCells` to fail fast on odd parity.
 
-**Bảng dp:** `dp[0]=1` trước hàng đầu; các mask khác là 0. Với mỗi hàng, tạo `next` mới, duyệt mọi mask đi vào có số cách khác 0, bỏ mask chồng ô chặn. Gộp incoming với blockedNow để xác định vị trí chưa được che.
+**DP table:** `dp[0]=1` before row 0; all other masks 0. For each row, allocates fresh `next`, iterates nonzero incoming masks, skips any overlapping `blockedNow`, and combines `incoming | blockedNow` to mark cells not needing placement.
 
-**DFS trong một hàng:** `fillRow` luôn chọn ô chưa chiếm đầu tiên. Nó thử ngang nếu ô c+1 còn trống, thử dọc nếu có hàng sau và ô tương ứng hàng sau không chặn. Ở lá, tất cả ô hàng hiện tại đã được xử lý, vì vậy cộng ways vào trạng thái outgoing của hàng sau.
+**Per-row DFS:** `fillRow` always picks the first free cell. It tries horizontal placement if `c+1` is free, and vertical placement if a next row exists and its cell is unblocked. At leaves, all cells of the current row are covered, adding `ways` to `next[outgoing]`.
 
-**Kết quả:** chỉ `dp[0]` ở cuối là hợp lệ. Nếu một cách còn domino dọc “treo” ra ngoài hàng cuối, nhánh ấy đã bị cấm bởi `hasNextRow=false`.
+**Final answer:** only `dp[0]` at the end is valid. Tilings leaving vertical dominoes hanging off the final row were disallowed by `hasNextRow=false`.
 
-### Lưu ý số học Java
+### Java Arithmetic Notes
 
-- `1 << width` chỉ an toàn cho số bit trong miền thích hợp của int; mã giới hạn width≤12 nên tránh shift lớn.
-- `long ways` và `long[] dp` chứa số cách **đã lấy modulo**. Một lần cộng hai số nhỏ hơn MOD rồi lấy modulo an toàn trong long. Không dùng int tùy tiện nếu thay đổi MOD hoặc phép toán phức tạp hơn.
-- `freeCells` dùng long để tránh tràn nếu tổng số ô lớn. Bảng `boolean[][]` bản thân đã chịu giới hạn cấp phát và chỉ số Java.
-- Mã không tạo domino vật lý; nó đếm các cấu hình qua mask và nhánh chuyển. Nếu đề cần **in một cách lát**, phải lưu quyết định hoặc dùng phép truy vết có kiểm chứng thay vì chỉ lưu số cách modulo.
+- `1 << width` is shift-safe only for small widths in `int`; capping `width≤12` avoids large shifts.
+- `long ways` and `long[] dp` store **modulo-reduced** counts. Adding two values `< MOD` and taking `% MOD` stays safely within `long`. Never use `int` carelessly if changing `MOD` or multiplying counts.
+- `freeCells` uses `long` to avoid overflow if total cell counts are large, though `boolean[][]` itself is bounded by Java array limits.
+- The code constructs no physical dominoes; it counts tilings via masks and transitions. If a problem asks to **print a tiling**, store choices or perform validated backtracking instead of storing only modulo counts.
 
-## 12. Kiểm thử bằng vét cạn độc lập
+## 12. Independent Brute-Force Verification
 
-Để kiểm tra mã DP, với bảng nhỏ có thể viết một bộ đếm **vét cạn trên các ô của toàn bảng**:
+To test the DP on small boards, write a **whole-board cell-by-cell brute-force counter**:
 
-1. Tìm **ô trống chưa được che đầu tiên** theo thứ tự hàng–cột.
-2. Nếu không còn ô trống chưa che, có đúng **một** cách hoàn tất nhánh hiện tại.
-3. Thử đặt domino ngang sang phải nếu ô bên phải nằm trong bảng, không chặn và chưa che.
-4. Thử đặt domino dọc xuống dưới nếu ô phía dưới hợp lệ và chưa che.
-5. Đánh dấu hai ô đã che, đệ quy, rồi hoàn tác khi quay lui.
-6. Cộng số cách từ các nhánh. Với bảng nhỏ, đếm bằng số nguyên chính xác và so với DP (hoặc so modulo nếu bộ đếm tham chiếu vượt MOD).
+1. Find the **first uncovered empty cell** in row-major order.
+2. If no uncovered empty cell remains, there is **1** valid completion of this branch.
+3. Try placing a horizontal domino to the right if that cell is in bounds, unblocked, and uncovered.
+4. Try placing a vertical domino downward if the cell below is valid and uncovered.
+5. Mark both cells covered, recurse, and unmark on backtrack.
+6. Sum counts across branches. On small boards, compute exact integers and compare with DP (or compare modulo `MOD` if exact counts exceed `MOD`).
 
-Vét cạn này **không dùng mask theo biên**, nên hữu ích để tìm lỗi chuyển hướng hoặc xử lý chướng ngại. Chỉ nên thử bảng nhỏ, vì số nhánh có thể tăng theo diện tích.
+This brute-force oracle **uses no frontier masks**, making it effective at catching orientation bugs or obstacle-handling errors. Restrict it to small boards since branching grows exponentially with area.
 
-### Những trường hợp bắt buộc
+### Required Test Cases
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 |---|---|
-| Bảng 0×0 theo quy ước một cách lát rỗng | 1 |
-| Bảng có H>0, w=0 | 1 |
-| Bảng 1×1 trống | 0 |
-| Bảng 1×2 trống | 1 |
-| Bảng 2×2 trống | 2 |
-| Bảng 2×3 trống | 3 |
-| Bảng 2×4 trống | 5 |
-| Bảng 3×4 trống | 11 |
-| Bảng 4×4 trống | 36 |
-| Bảng 3×3 trống | 0 |
-| Bảng 2×3 chặn cả cột đầu | 2 |
-| Bảng 2×3 chặn một ô | 0 |
-| Bảng mọi ô bị chặn | 1 |
-| Số ô trống chẵn nhưng bị cô lập | 0 |
-| Hàng Java không cùng độ dài hoặc một hàng null | Ném IllegalArgumentException |
+| `0×0` board under empty-tiling convention | 1 |
+| Board with `H>0, w=0` | 1 |
+| Empty `1×1` | 0 |
+| Empty `1×2` | 1 |
+| Empty `2×2` | 2 |
+| Empty `2×3` | 3 |
+| Empty `2×4` | 5 |
+| Empty `3×4` | 11 |
+| Empty `4×4` | 36 |
+| Empty `3×3` | 0 |
+| `2×3` with first column blocked | 2 |
+| `2×3` with one cell blocked | 0 |
+| All cells blocked | 1 |
+| Even empty cells, but isolated single cell | 0 |
+| Ragged rows or null row in Java | Throws `IllegalArgumentException` |
 
-### Kiểm thử ngẫu nhiên
+### Randomized Testing
 
-Với R,C trong khoảng 0..4, sinh mỗi ô bị chặn với một xác suất cố định; so **countDominoTilings** với vét cạn. Cần cả trường hợp H>w và H<w để kiểm tra việc đổi hướng quét, và cả những vị trí chặn sát biên để phát hiện lỗi kiểm tra hàng sau.
+For `R,C` in `0..4`, mark each cell blocked with a fixed probability and compare **`countDominoTilings`** against brute force. Cover both `H>w` and `H<w` to exercise transposition, and include obstacles adjacent to borders to catch next-row boundary bugs.
 
-Các tính chất có thể kiểm tra thêm:
+Additional properties to verify:
 
-- **Đổi chiều bảng:** số cách lát của bảng và bảng chuyển vị phải bằng nhau.
-- **Đổi tên các domino:** không làm thay đổi đáp án, vì chỉ đếm vị trí đặt.
-- **Bảng chỉ toàn ô chặn:** có đúng một cách lát rỗng.
-- **Thêm một ô chặn không bảo đảm số cách tăng hoặc giảm đơn điệu theo mọi cấu hình**, nên không tự dùng tính đơn điệu không chứng minh để kiểm thử.
+- **Board transposition:** a board and its transpose must have identical tiling counts.
+- **Domino labels do not matter:** only placement geometry counts.
+- **Fully blocked board:** has exactly one empty tiling.
+- **Adding a blocked cell does not guarantee monotonic increase or decrease across all configurations**, so do not assume unproven monotonicity in tests.
 
-Để đối chiếu sau modulo, cần biết rằng hai số cách nguyên khác nhau có thể cho cùng số dư; với bảng nhỏ các số cách thấp hơn MOD, so sánh chính xác không có vấn đề.
+When comparing modulo `MOD`, remember two distinct exact integers can share the same remainder; on small boards where counts are below `MOD`, exact comparison is unambiguous.
 
-## 13. Những bẫy triển khai profile DP
+## 13. Common Profile DP Pitfalls
 
-1. **Định nghĩa mask mơ hồ:** phải nói rõ bit 1 là “ô hàng hiện tại **đã bị che từ trước**”, hay là “ô hiện tại **còn trống**”. Hai cách định nghĩa có thể dùng được nhưng công thức chuyển khác nhau.
-2. **Bỏ qua ô chặn:** mask đi vào chồng ô chặn không hợp lệ; ô chặn không phải là một nửa domino.
-3. **Chỉ kiểm tra bảng hiện tại:** domino dọc còn chiếm một ô ở hàng sau, phải bảo đảm ô đó tồn tại và không bị chặn.
-4. **Cho phép domino dọc ở hàng cuối:** tạo mask nhô ra ngoài bảng, không phải cách lát hợp lệ.
-5. **Trả tổng mọi dp[mask] ở cuối:** sai vì chỉ mask=0 mới không còn phần domino treo qua biên.
-6. **Sinh các domino theo mọi thứ tự đặt:** có thể đếm lặp cùng một cấu hình hình học; cần cố định ô trống đầu tiên.
-7. **Đánh dấu ngang không đủ hai ô:** có thể cho hai domino chồng lên nhau.
-8. **Đánh dấu dọc trong outgoing sai cột:** những ô bị chiếm sẵn ở hàng sau phải tương ứng đúng cột có domino từ hàng trước.
-9. **Sửa trực tiếp dp hiện tại khi chuyển hàng:** trộn trạng thái thuộc hai ranh giới khác nhau, làm việc đếm sai; dùng `next` riêng.
-10. **Chuyển vị bảng nhưng quên chuyển vị ô chặn:** áp dụng chướng ngại sai tọa độ.
-11. **Quên modulo ở những lần cộng:** số cách lát có thể rất lớn; chỉ dùng long không bảo đảm tính đúng tuyệt đối cho bảng lớn.
-12. **Đặt chiều rộng không giới hạn:** bộ nhớ 2^w tăng rất nhanh và bit shift kiểu int có giới hạn; nên kiểm soát w trước khi cấp phát.
-13. **Cho rằng mọi frontier DP đều 2^w:** bài liên thông có thể yêu cầu nhãn thành phần hoặc cấu hình ghép cặp phức tạp hơn.
-14. **Đếm đúng số ô trống rồi kết luận có lời giải:** số ô trống chẵn chỉ là điều kiện cần; hình dạng có thể không lát được.
-15. **Không phân biệt số cách chính xác và số cách modulo:** kết quả 0 modulo không đủ để kết luận không có cấu hình nếu số cách thực chia hết cho MOD.
+1. **Ambiguous mask definition:** clarify whether bit 1 means "this cell in the current row is **already covered from above**" or "**still empty**". Both work, but transitions differ completely.
+2. **Ignoring blocked cells:** incoming masks overlapping blocked cells are invalid; a blocked cell is not half of a domino.
+3. **Checking only the current row:** a vertical domino occupies a cell in the next row too, so verify it exists and is unblocked.
+4. **Allowing vertical dominoes on the last row:** creates protruding dominoes, not valid tilings.
+5. **Summing all `dp[mask]` at the end:** wrong because only `mask=0` leaves nothing hanging off the bottom.
+6. **Generating dominoes in arbitrary placement order:** double-counts identical geometric tilings; always branch on the first uncovered cell.
+7. **Marking only one cell for horizontal dominoes:** allows overlapping dominoes.
+8. **Setting the wrong column bit in `outgoing` for vertical dominoes:** pre-covered cells in the next row must match the exact columns of vertical dominoes from the current row.
+9. **Mutating the current `dp` array in-place across a row transition:** mixes states from two different frontiers, corrupting counts; use a separate `next` array.
+10. **Transposing board dimensions without transposing blocked-cell lookups:** applies obstacles at wrong coordinates.
+11. **Forgetting modulo on additions:** tiling counts grow huge; `long` without modulo does not prevent overflow on large boards.
+12. **Leaving width unbounded:** `2^w` memory explodes and `int` shifts wrap; validate `w` before allocating.
+13. **Assuming every frontier DP uses `2^w` states:** connectivity problems can require component labels or paired endpoints.
+14. **Seeing an even empty-cell count and assuming a tiling exists:** even count is only necessary; layout can still be untileable.
+15. **Confusing exact counts with modulo counts:** a modulo result of 0 does not prove zero tilings exist when the true count is a multiple of `MOD`.
 
-## 14. Mở rộng: những dạng frontier DP khác
+## 14. Extensions: Other Forms of Frontier DP
 
-### 14.1. Đếm tập ô không kề cạnh
+### 14.1. Counting Non-Adjacent Cell Subsets
 
-Ví dụ muốn đếm/tối ưu việc chọn ô sao cho hai ô được chọn **không kề theo hàng hoặc cột**. Có thể đặt mask biểu diễn các ô được chọn trong một hàng; mask trong cùng hàng hợp lệ nếu không có hai bit 1 liền nhau:
+Suppose we want to count or optimize subsets of cells such that no two chosen cells are **horizontally or vertically adjacent**. Let `mask` represent the chosen cells in a row; a single-row mask is valid iff no two 1-bits are adjacent:
 
 `(mask & (mask << 1)) == 0`.
 
-Hai hàng liên tiếp không được chọn cùng một cột, nên hai mask liên tiếp phải thỏa:
+Adjacent rows cannot choose the same column, so consecutive masks must satisfy:
 
 `(previousMask & currentMask) == 0`.
 
-Nếu có ô chặn/cấm chọn, còn cần `(currentMask & blockedMask[row]) == 0`.
+With blocked/forbidden cells, also require `(currentMask & blockedMask[row]) == 0`.
 
-Đặt `dp[row][mask]` là số cách hoặc giá trị tối ưu tới hàng row với mask hàng đó. Chuyển qua những mask hợp lệ; cách lưu và phép gộp thay đổi tùy mục tiêu đếm hay tối ưu. **Trong ví dụ này mask biểu diễn ô được chọn của một hàng**, không phải ô bị domino che từ hàng trước — cùng kỹ thuật bitmask nhưng ý nghĩa khác.
+Define `dp[row][mask]` as the count or optimal value through `row` ending with row mask `mask`. Transition across valid masks; storage and combination change depending on counting vs. optimizing. **Here `mask` represents chosen cells of the row itself**, not cells covered from the previous row—same bitmask tool, different state semantics.
 
-### 14.2. Đường đi liên thông và “plug DP”
+### 14.2. Connected Paths and "Plug DP"
 
-Đối với Hamiltonian path/cycle, đường đi nối các ô, hoặc đếm cấu hình liên thông trên lưới hẹp, chỉ lưu bit “ô đã chiếm” có thể không đủ. Hai cách nối trong phần đã quét có thể tạo cùng tập ô biên nhưng khác **cách những đầu mút thuộc cùng thành phần**. Những khác biệt đó quyết định tương lai có thể nối hoàn chỉnh hay tạo chu trình sớm.
+For Hamiltonian paths/cycles, connected cell paths, or counting connected configurations on a narrow grid, a simple "occupied" bit is insufficient. Two partial layouts on the scanned region can cover the exact same boundary cells while differing in **which boundary endpoints belong to the same connected component**. Those differences determine whether future connections complete one cycle or prematurely close a loop.
 
-**Plug DP / connectivity-state DP** thường cần thêm:
-- Trạng thái có/không có đầu mút tại từng vị trí biên.
-- Nhãn hoặc kiểu ghép cặp các đầu mút với nhau.
-- Quy tắc chuẩn hóa nhãn để hai trạng thái tương đương được gộp.
-- Kiểm tra khi đóng một thành phần hoặc chu trình.
+**Plug DP / connectivity-state DP** typically requires:
+- Endpoint presence/absence at each boundary slot.
+- Component labels or bracket-matching pairings among boundary endpoints.
+- Canonical label normalization so equivalent states merge cleanly.
+- Checks when closing a component or cycle.
 
-Không thể lấy nguyên trạng thái domino mask rồi áp dụng cho bài phải giữ liên thông: **thông tin biên tối thiểu phụ thuộc đặc tả bài toán**.
+You cannot reuse the domino occupancy mask directly for connectivity problems: **the minimal frontier state depends on the problem specification**.
 
-### 14.3. Tối ưu hóa thay vì đếm
+### 14.3. Optimization Instead of Counting
 
-Nếu mỗi cách đặt tile có chi phí và yêu cầu **chi phí nhỏ nhất**, có thể thay:
-- `dp[mask]` = số cách
-- bằng `dp[mask]` = chi phí nhỏ nhất để đạt mask.
+If each tile placement has a cost and we want the **minimum cost**, replace:
+- `dp[mask]` = number of ways
+- with `dp[mask]` = minimum cost to reach `mask`.
 
-Nhưng phải dùng một giá trị **INF** cho trạng thái không đạt tới và chuyển bằng **min** thay vì cộng số cách. Nếu cần truy vết một cách đặt, lưu thông tin lựa chọn hoặc tái dựng theo trạng thái. Không được đổi phép cộng thành min mà bỏ qua quy tắc xử lý vô nghiệm và bản chất các nhánh.
+Use **`INF`** for unreachable states and **`min`** instead of summing ways. To reconstruct a tiling, store decision metadata or backtrack from saved states. Never swap `+` for `min` while ignoring infeasibility handling and branching rules.
 
-### 14.4. Tiền xử lý chuyển trạng thái
+### 14.4. Precomputing Transitions
 
-Nếu **không có ô chặn** và mỗi hàng có cùng cấu trúc, tập chuyển `T(in,out)` có thể được tiền tính một lần rồi dùng lại cho nhiều hàng. Điều này có thể tiết kiệm thời gian sinh DFS lặp lại, đổi lấy bộ nhớ chứa các chuyển và thời gian tiền xử lý.
+If there are **no blocked cells** and every row shares the same structure, the transition table `T(in,out)` can be precomputed once and reused across all rows. This trades memory (and one-time preprocessing) for avoiding repeated row DFS.
 
-Nếu ô chặn thay đổi theo hàng, các chuyển còn phụ thuộc vào **blockedNow** và **blockedNext**. Không được tái dùng một danh sách chuyển cho hàng có dạng chướng ngại khác mà không lọc lại điều kiện hợp lệ. Có thể cache theo cặp mask chặn nếu số mẫu thực tế ít.
+If blocked cells vary per row, transitions depend on both **`blockedNow`** and **`blockedNext`**. Never reuse a transition list on rows with different obstacle patterns without re-filtering validity. You can cache transitions keyed by blocked-mask pairs if few distinct obstacle patterns occur.
 
-Một số biến thể quét **từng ô** thay vì từng hàng còn cho phép chuyển số ít lựa chọn mỗi ô và dùng cùng một bitmask cửa sổ; đó là thiết kế khác có thể cải thiện cận độ phức tạp, nhưng bất biến mask cũng phải mô tả lại theo vị trí biên di động.
+Some variants scan **cell by cell** rather than row by row, giving fewer choices per cell over a sliding-window bitmask; that alternative design can tighten theoretical complexity bounds, while requiring the mask invariant to be restated relative to the moving cell frontier.
 
-## 15. Checklist trước khi thiết kế frontier DP
+## 15. Pre-Design Checklist for Frontier DP
 
-- Bài toán có bảng/đồ thị mà **một chiều biên nhỏ** không? Có thể xoay bảng để giảm w không?
-- Phần đã xử lý ảnh hưởng tới phần chưa xử lý thông qua **những thông tin nào**? Chỉ ô chiếm sẵn hay còn kết nối giữa các đầu mút?
-- Đã định nghĩa chính xác bit 0/1 của mask và vị trí biên mà nó nói tới chưa?
-- Có trạng thái cơ sở đúng (thường `dp[0]=1` cho bài đếm) không?
-- Có kiểm tra tương thích giữa incoming, ô chặn và outgoing không?
-- Mỗi cách hoàn tất một hàng có được sinh **đúng một lần**? Có bỏ sót một hướng đặt tile không?
-- Có cấm các miếng nhô khỏi biên dưới/ngoài bảng không?
-- Sau hàng cuối, chỉ nhận mask hợp lệ kết thúc (thường **mask 0**) chứ?
-- Đã ước lượng số trạng thái 2^w **và** chi phí sinh chuyển từ một trạng thái chưa?
-- Với cách sinh DFS, đã tính chi phí phụ thuộc hàm mũ của w, không tuyên bố O(H2^w) một cách vô căn cứ?
-- Đã dự phòng RAM cho hai mảng DP, mask ô chặn, stack và bảng đầu vào chưa?
-- Nếu trả modulo, đã áp dụng modulo đúng và phân biệt “0 modulo” với “không tồn tại” chưa?
-- Đã thử bảng rỗng, tất cả ô chặn, số ô trống lẻ, bảng rất hẹp, bảng xoay, chặn sát biên và bảng nhỏ có đáp án biết trước chưa?
-- Đã đối chiếu với vét cạn độc lập và tính chất **chuyển vị** của đáp án chưa?
+- Does the board/graph have a **small boundary width**? Can rotating the board shrink `w`?
+- **What exact information** crosses from the processed part to the unprocessed part? Just occupied slots, or endpoint connectivity too?
+- Are bit `0/1` meanings and exact frontier positions explicitly defined?
+- Is the base state correct (usually `dp[0]=1` for counting)?
+- Are compatibility checks enforced among `incoming`, blocked cells, and `outgoing`?
+- Is every row completion generated **exactly once**? Are any tile orientations missed?
+- Are tiles extending past bottom/side boundaries prohibited?
+- After the last row, are only valid terminal masks (usually **mask 0**) accepted?
+- Have you estimated both `2^w` states **and** transition generation cost per state?
+- With DFS row generation, did you account for exponential work in `w` instead of claiming `O(H2^w)` without basis?
+- Is RAM budgeted for two DP arrays, blocked masks, stack, and input board?
+- When returning modulo, is modulo applied consistently and `"0 mod MOD"` distinguished from "impossible"?
+- Have you tested empty boards, all-blocked boards, odd empty cells, narrow boards, rotated boards, border obstacles, and small known boards?
+- Have you cross-checked against an independent brute-force oracle and **transposition** invariance?
 
-**Ghi nhớ:** frontier DP làm việc vì một biên nhỏ có thể tóm tắt mọi ảnh hưởng của phần đã xử lý lên phần chưa xử lý. Trong bài lát domino, trạng thái chỉ cần mask những ô hàng tiếp theo **đã bị chiếm bởi domino dọc**. Điền trọn từng hàng, cộng số cách theo outgoingMask và chỉ nhận mask 0 ở cuối tạo lời giải đúng. Khi đổi sang bài có yêu cầu liên thông hoặc tile khác, phải thiết kế **trạng thái biên và chuyển trạng thái mới**, không sao chép máy móc bảng mask domino.
+**Takeaway:** frontier DP works because a narrow boundary summarizes all influence of the processed region on the unprocessed region. In domino tiling, the state needs only a mask of next-row cells **already occupied by vertical dominoes**. Filling one row completely at a time, summing ways by `outgoingMask`, and accepting only mask `0` at the end gives the exact solution. When moving to problems with connectivity constraints or different tile shapes, design **new frontier states and transitions** instead of blindly copying the domino mask table.

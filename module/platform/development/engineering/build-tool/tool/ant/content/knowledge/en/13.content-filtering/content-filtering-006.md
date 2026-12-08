@@ -1,20 +1,20 @@
-# Chuẩn hóa xuống dòng bằng fixcrlf
+# Normalizing Line Endings with fixcrlf
 
-Các hệ điều hành và công cụ có thể lưu ký tự kết thúc dòng theo những quy ước khác nhau. Một tệp văn bản tạo trên Windows thường dùng cặp CRLF, trong khi nhiều công cụ trên Linux và Unix dùng LF. Một số định dạng cũ dùng CR. Khi cùng một dự án được chỉnh sửa trên nhiều môi trường, sự khác biệt này có thể làm Git hiển thị thay đổi ở gần như mọi dòng, khiến diff khó đọc hoặc làm công cụ xử lý văn bản hoạt động không nhất quán.
+Operating systems and tools may save line-ending characters using different conventions. A text file created on Windows typically uses the CRLF pair, whereas many tools on Linux and Unix use LF. Some older formats use CR. When the same project is edited across multiple environments, this difference can cause Git to display changes on almost every line, making diffs hard to read or causing text-processing tools to behave inconsistently.
 
-Apache Ant cung cấp task `fixcrlf` để chuẩn hóa ký tự kết thúc dòng trong các tệp văn bản. Task này có thể chuyển đổi giữa CR, LF và CRLF, đồng thời có các tùy chọn xử lý tab và ký tự EOF kiểu DOS. Khi đặt đúng phạm vi tệp và cấu hình encoding, `fixcrlf` giúp build tạo ra nội dung văn bản có định dạng thống nhất.
+Apache Ant provides the `fixcrlf` task to normalize line-ending characters in text files. This task can convert between CR, LF, and CRLF, and also offers options for handling tabs and DOS-style EOF characters. When given the right file scope and encoding configuration, `fixcrlf` helps builds produce uniformly formatted text content.
 
-## 1. CR, LF và CRLF là gì?
+## 1. What Are CR, LF, and CRLF?
 
-Ký tự xuống dòng trong tệp văn bản không phải lúc nào cũng là một byte giống nhau. Có ba dạng thường gặp:
+Line endings in text files are not always the same single byte. There are three common forms:
 
-| Dạng | Ký tự | Giá trị byte | Môi trường thường gặp |
+| Form | Character | Byte Value | Common Environment |
 |---|---|---|---|
-| CR | Carriage Return (`\r`) | `0D` | Một số định dạng cũ, quy ước Mac cổ điển |
-| LF | Line Feed (`\n`) | `0A` | Linux, Unix và nhiều công cụ phát triển hiện đại |
+| CR | Carriage Return (`\r`) | `0D` | Some legacy formats, classic Mac convention |
+| LF | Line Feed (`\n`) | `0A` | Linux, Unix, and many modern developer tools |
 | CRLF | Carriage Return + Line Feed (`\r\n`) | `0D 0A` | Windows |
 
-Ví dụ một dòng văn bản `Hello` được kết thúc bằng các dạng khác nhau:
+Example of a text line `Hello` terminated in different ways:
 
 ```text
 CR:    Hello\r
@@ -22,23 +22,23 @@ LF:    Hello\n
 CRLF:  Hello\r\n
 ```
 
-Trong tệp thực tế, các ký tự này được lưu dưới dạng byte điều khiển. Trình soạn thảo thường hiển thị nội dung giống nhau, nhưng công cụ so sánh byte hoặc hệ thống quản lý phiên bản có thể nhận ra khác biệt.
+In actual files, these characters are stored as control bytes. Editors often display the text identically, but byte-comparison tools or version control systems detect the difference.
 
-Nếu một tệp có dòng thứ nhất kết thúc bằng CRLF và dòng thứ hai kết thúc bằng LF, nó đang dùng kiểu kết thúc dòng hỗn hợp. Điều này có thể xuất hiện khi nhiều công cụ ghi nối vào cùng một tệp hoặc khi nội dung được ghép từ nhiều nguồn.
+If a file has its first line ending in CRLF and its second line ending in LF, it has mixed line endings. This can happen when multiple tools append to the same file or when content is combined from different sources.
 
-## 2. Task fixcrlf làm gì?
+## 2. What Does the fixcrlf Task Do?
 
-`fixcrlf` đọc các tệp văn bản trong thư mục nguồn, phân tích các dòng và ghi chúng theo quy tắc kết thúc dòng được chọn. Task cũng có thể xử lý tab và ký tự EOF đặc biệt kiểu DOS.
+`fixcrlf` reads text files in a source directory, parses the lines, and writes them using the chosen line-ending rule. The task can also handle tabs and special DOS-style EOF characters.
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```xml
 <fixcrlf srcdir="src" eol="lf" />
 ```
 
-Ví dụ này xử lý các tệp được chọn trong thư mục `src` và chuyển kết thúc dòng sang LF. Khi không khai báo `destdir`, task cập nhật các tệp ngay trong thư mục nguồn. Đây là thao tác ghi lại tệp, vì vậy cần chắc chắn thư mục đó là đầu vào có thể chỉnh sửa.
+This example processes selected files in the `src` directory and converts line endings to LF. When `destdir` is omitted, the task updates files in place inside the source directory. Because this rewrites files, make sure that directory contains editable inputs.
 
-Nếu muốn giữ nguyên nguồn và ghi kết quả sang một thư mục khác, hãy khai báo `destdir`:
+To keep the source untouched and write results to another directory, specify `destdir`:
 
 ```xml
 <fixcrlf
@@ -47,20 +47,20 @@ Nếu muốn giữ nguyên nguồn và ghi kết quả sang một thư mục kh�
     eol="lf" />
 ```
 
-Với `destdir`, Ant ghi phiên bản đã chuẩn hóa vào thư mục đích và giữ cấu trúc thư mục tương đối của các tệp được xử lý. Cách này phù hợp khi muốn tạo một bản đầu vào sạch cho bước đóng gói hoặc kiểm tra mà vẫn giữ nguyên nội dung ban đầu trong `src`.
+With `destdir`, Ant writes normalized versions into the destination directory while preserving the relative directory structure of the processed files. This suits workflows where you want a clean input copy for packaging or inspection without modifying the original contents in `src`.
 
-## 3. Chọn kiểu kết thúc dòng bằng eol
+## 3. Selecting Line-Ending Style with eol
 
-Thuộc tính `eol` xác định kiểu kết thúc dòng đầu ra. Các giá trị thường dùng:
+The `eol` attribute determines the output line-ending style. Common values:
 
-| Giá trị | Kết quả |
+| Value | Result |
 |---|---|
-| `lf` | Mỗi dòng kết thúc bằng LF (`0A`) |
-| `crlf` | Mỗi dòng kết thúc bằng CRLF (`0D 0A`) |
-| `cr` | Mỗi dòng kết thúc bằng CR (`0D`) |
-| `asis` | Giữ nguyên quy ước kết thúc dòng hiện có |
+| `lf` | Every line ends with LF (`0A`) |
+| `crlf` | Every line ends with CRLF (`0D 0A`) |
+| `cr` | Every line ends with CR (`0D`) |
+| `asis` | Preserves existing line-ending conventions |
 
-Ví dụ chuẩn hóa mã nguồn sang LF:
+Example normalizing source code to LF:
 
 ```xml
 <fixcrlf
@@ -70,7 +70,7 @@ Ví dụ chuẩn hóa mã nguồn sang LF:
     eol="lf" />
 ```
 
-Ví dụ chuẩn hóa tệp batch hoặc văn bản dành cho môi trường Windows sang CRLF:
+Example normalizing batch files or text files intended for Windows environments to CRLF:
 
 ```xml
 <fixcrlf
@@ -80,13 +80,13 @@ Ví dụ chuẩn hóa tệp batch hoặc văn bản dành cho môi trường Win
     eol="crlf" />
 ```
 
-`asis` hữu ích khi muốn dùng `fixcrlf` để điều chỉnh một tùy chọn khác nhưng không yêu cầu chuyển đổi kiểu xuống dòng. Nếu mục tiêu là loại bỏ trạng thái hỗn hợp và ép toàn bộ tệp về một quy ước, hãy chọn rõ `lf`, `crlf` hoặc `cr`.
+`asis` is useful when you want `fixcrlf` to adjust another option without converting line endings. If the goal is to eliminate mixed endings and enforce a single convention across the entire file, explicitly choose `lf`, `crlf`, or `cr`.
 
-## 4. Giới hạn tệp được xử lý
+## 4. Restricting Processed Files
 
-Không nên áp dụng `fixcrlf` lên toàn bộ thư mục dự án một cách tùy tiện. Task này dành cho nội dung văn bản; các tệp nhị phân như JAR, ZIP, ảnh, PDF hoặc dữ liệu đã mã hóa không phải đối tượng phù hợp để chuyển đổi ký tự kết thúc dòng.
+Do not apply `fixcrlf` indiscriminately across an entire project directory. This task is intended for text content; binary files such as JARs, ZIPs, images, PDFs, or encrypted data are not suitable targets for line-ending conversion.
 
-Các thuộc tính `includes` và `excludes` giúp giới hạn phạm vi:
+The `includes` and `excludes` attributes help bound the scope:
 
 ```xml
 <fixcrlf
@@ -97,9 +97,9 @@ Các thuộc tính `includes` và `excludes` giúp giới hạn phạm vi:
     eol="lf" />
 ```
 
-Ở đây Ant chỉ xử lý các phần mở rộng được liệt kê, đồng thời bỏ qua các thư mục sinh tự động và mã nguồn bên thứ ba. Có thể dùng các mẫu `*` và `**` theo quy tắc chọn đường dẫn của Ant: `*` khớp trong một thành phần đường dẫn, còn `**` có thể đi qua nhiều cấp thư mục.
+Here Ant processes only the listed extensions while skipping auto-generated directories and third-party code. Patterns `*` and `**` follow Ant's path-matching rules: `*` matches within a single path segment, while `**` spans multiple directory levels.
 
-Một target riêng giúp bước chuẩn hóa có thể được gọi rõ ràng:
+A dedicated target makes the normalization step explicit:
 
 ```xml
 <target name="normalize-text">
@@ -112,19 +112,19 @@ Một target riêng giúp bước chuẩn hóa có thể được gọi rõ ràn
 </target>
 ```
 
-Việc chọn danh sách phần mở rộng rõ ràng giúp tránh làm hỏng dữ liệu nhị phân. Nếu một thư mục chứa cả văn bản và binary, hãy dùng include cụ thể thay vì mặc định quét mọi tệp.
+Using an explicit list of extensions helps avoid corrupting binary data. If a directory mixes text and binary files, specify explicit includes instead of scanning everything by default.
 
-## 5. Xử lý tab bằng thuộc tính tab
+## 5. Handling Tabs with the tab Attribute
 
-Ngoài ký tự xuống dòng, `fixcrlf` còn có thể chuẩn hóa ký tự tab. Thuộc tính `tab` nhận các giá trị:
+Besides line endings, `fixcrlf` can also normalize tab characters. The `tab` attribute accepts:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `asis` | Giữ nguyên tab hiện có |
-| `add` | Chuyển các khoảng trắng phù hợp thành ký tự tab |
-| `remove` | Mở rộng ký tự tab thành khoảng trắng |
+| `asis` | Preserves existing tabs |
+| `add` | Converts suitable spaces into tab characters |
+| `remove` | Expands tab characters into spaces |
 
-Thuộc tính `tablength` xác định độ rộng tab được dùng khi chuyển đổi. Ví dụ, để mở rộng tab thành khoảng trắng theo độ rộng 4:
+The `tablength` attribute defines the tab width used during conversion. For example, expanding tabs to spaces with a width of 4:
 
 ```xml
 <fixcrlf
@@ -136,23 +136,23 @@ Thuộc tính `tablength` xác định độ rộng tab được dùng khi chuy�
     tablength="4" />
 ```
 
-Khi `tab="remove"`, các tab trong nội dung được thay bằng số khoảng trắng tương ứng với vị trí tab stop tiếp theo, theo độ rộng được cấu hình. Ngược lại, `tab="add"` nén các chuỗi khoảng trắng thích hợp thành tab. Việc chuyển đổi có thể làm thay đổi cách căn lề khi công cụ hiển thị tab với độ rộng khác nhau.
+When `tab="remove"`, tabs in the content are replaced with the number of spaces needed to reach the next tab stop according to the configured width. Conversely, `tab="add"` collapses appropriate sequences of spaces into tabs. Conversions may alter visual alignment when tools display tabs with different widths.
 
-Nếu dự án đã có quy ước định dạng mã nguồn riêng, không nên bật chuyển đổi tab chỉ vì đang chuẩn hóa line ending. Dùng `tab="asis"` hoặc bỏ qua việc thay đổi tab để giữ nội dung căn lề như hiện tại.
+If the project already has its own code-formatting conventions, do not enable tab conversion merely because you are normalizing line endings. Use `tab="asis"` or omit changing tabs to preserve current indentation.
 
-## 6. Xử lý ký tự EOF kiểu DOS
+## 6. Handling DOS-Style EOF Characters
 
-Một số tệp văn bản theo quy ước DOS cũ có thể chứa ký tự Ctrl-Z (`0x1A`) ở cuối tệp để đánh dấu EOF. Ký tự này khác với CR, LF và CRLF; nó không phải ký tự xuống dòng.
+Some text files following older DOS conventions may contain a Ctrl-Z (`0x1A`) character at the end of the file to mark EOF. This character is distinct from CR, LF, and CRLF; it is not a line ending.
 
-Thuộc tính `eof` điều khiển việc xử lý dấu EOF kiểu DOS:
+The `eof` attribute controls how DOS-style EOF markers are handled:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `asis` | Giữ nguyên trạng thái ký tự EOF hiện có |
-| `add` | Thêm ký tự EOF kiểu DOS |
-| `remove` | Loại bỏ ký tự EOF kiểu DOS |
+| `asis` | Preserves the existing EOF character state |
+| `add` | Adds a DOS-style EOF character |
+| `remove` | Removes the DOS-style EOF character |
 
-Ví dụ loại bỏ dấu Ctrl-Z trong các tệp văn bản được xử lý:
+Example removing Ctrl-Z markers from processed text files:
 
 ```xml
 <fixcrlf
@@ -163,18 +163,18 @@ Ví dụ loại bỏ dấu Ctrl-Z trong các tệp văn bản được xử lý:
     eof="remove" />
 ```
 
-Không nhầm `eof` với việc thêm hoặc xóa ký tự xuống dòng ở cuối dòng cuối cùng. `eof` nói về dấu EOF kiểu DOS, còn `eol` điều khiển ký tự kết thúc dòng. Với dự án hiện đại không sử dụng dấu Ctrl-Z, thường có thể giữ `eof="asis"` hoặc không cấu hình thuộc tính này.
+Do not confuse `eof` with adding or removing a trailing newline on the last line. `eof` refers to the DOS EOF marker, whereas `eol` controls line-ending characters. For modern projects that do not use Ctrl-Z markers, `eof="asis"` can usually be kept or the attribute omitted.
 
-## 7. Encoding đầu vào và đầu ra
+## 7. Input and Output Encoding
 
-Chuẩn hóa line ending không chỉ liên quan đến byte CR và LF. Task còn phải đọc và ghi văn bản theo encoding phù hợp. Nếu nguồn dùng UTF-8 nhưng task đọc theo encoding mặc định khác, ký tự tiếng Việt hoặc ký tự ngoài ASCII có thể bị biến dạng khi ghi lại.
+Normalizing line endings is not solely about CR and LF bytes. The task also has to read and write text using an appropriate encoding. If sources use UTF-8 while the task reads with a different default encoding, Vietnamese or non-ASCII characters may become garbled when rewritten.
 
-Hai thuộc tính cần quan tâm:
+Two attributes to pay attention to:
 
-- `encoding`: encoding dùng để đọc tệp nguồn.
-- `outputencoding`: encoding dùng để ghi tệp kết quả. Nếu không khai báo, output encoding thường theo encoding đầu vào được chọn.
+- `encoding`: encoding used to read source files.
+- `outputencoding`: encoding used to write result files. If omitted, output encoding generally follows the chosen input encoding.
 
-Ví dụ đọc và ghi UTF-8:
+Example reading and writing UTF-8:
 
 ```xml
 <fixcrlf
@@ -186,11 +186,11 @@ Ví dụ đọc và ghi UTF-8:
     outputencoding="UTF-8" />
 ```
 
-Nếu các tệp nguồn có encoding khác nhau, không nên ép tất cả vào cùng một cấu hình mà không xác định nguồn. Có thể chia thành nhiều nhóm xử lý với encoding riêng. Khi chỉ muốn đổi CRLF sang LF và giữ nguyên nội dung ký tự, hãy khai báo encoding khớp với dữ liệu thực tế.
+If source files have differing encodings, do not force all of them through a single configuration without checking their origin. Split them into separate processing groups with their own encodings. When you only want to convert CRLF to LF while preserving character content, declare an encoding that matches the actual data.
 
-## 8. Giữ thời gian sửa đổi của tệp
+## 8. Preserving File Modification Times
 
-Khi task ghi lại tệp, thời gian sửa đổi có thể thay đổi. Nếu quy trình build cần giữ timestamp gốc, có thể dùng thuộc tính `preservelastmodified`:
+When the task rewrites files, modification timestamps can change. If the build workflow needs to preserve original timestamps, use the `preservelastmodified` attribute:
 
 ```xml
 <fixcrlf
@@ -201,11 +201,11 @@ Khi task ghi lại tệp, thời gian sửa đổi có thể thay đổi. Nếu 
     preservelastmodified="true" />
 ```
 
-Việc giữ timestamp hữu ích khi các bước incremental hoặc công cụ bên ngoài dựa vào thời gian sửa đổi để xác định tệp cần xử lý. Tuy nhiên, timestamp không chứng minh nội dung giống nhau; nếu cần kiểm tra tính toàn vẹn, hãy so sánh nội dung hoặc checksum theo quy trình riêng.
+Preserving timestamps helps when incremental steps or external tools rely on modification times to identify files needing processing. However, timestamps do not prove identical content; if integrity verification is needed, compare contents or checksums in a separate step.
 
-## 9. Ví dụ buildfile hoàn chỉnh
+## 9. Complete Buildfile Example
 
-Ví dụ sau tạo một thư mục chứa bản văn bản đã chuẩn hóa. Nguồn nằm trong `src`; kết quả được ghi vào `build/normalized`. Các tệp Java, XML, properties và Markdown được chuyển về LF, giữ tab hiện tại và dùng UTF-8.
+The following example creates a directory containing normalized text files. Sources live in `src`; outputs are written to `build/normalized`. Java, XML, properties, and Markdown files are converted to LF, keeping existing tabs and using UTF-8.
 
 ```xml
 <project name="normalize-text-files" default="normalize">
@@ -236,53 +236,53 @@ Ví dụ sau tạo một thư mục chứa bản văn bản đã chuẩn hóa. N
 </project>
 ```
 
-Khi chạy:
+When run:
 
 ```shell
 ant normalize
 ```
 
-Ant xóa thư mục kết quả cũ, tạo lại thư mục đích và ghi các tệp văn bản đã chọn với line ending LF. Các thư mục `generated` và `vendor` không được xử lý. Nguồn ban đầu vẫn nằm trong `src` vì `destdir` trỏ sang một vị trí khác.
+Ant deletes the old output directory, recreates the destination directory, and writes the selected text files with LF line endings. The `generated` and `vendor` directories are skipped. Original sources remain in `src` because `destdir` points to a separate location.
 
-Nếu muốn chuẩn hóa trực tiếp các tệp trong thư mục nguồn, có thể bỏ `destdir`, nhưng khi đó task sẽ ghi lại tệp tại chỗ. Chỉ nên làm như vậy khi đó là hành vi mong muốn và các thay đổi nội dung đã được quản lý trong quy trình làm việc.
+If you want to normalize files directly inside the source directory, `destdir` can be omitted, in which case the task overwrites files in place. Do this only when in-place modification is intended and changes are tracked properly in your workflow.
 
-## 10. Khi nào nên dùng fixcrlf?
+## 10. When Should You Use fixcrlf?
 
-`fixcrlf` phù hợp với các bước build cần tạo ra tệp văn bản có quy ước xuống dòng cụ thể, ví dụ:
+`fixcrlf` fits build steps that need to produce text files with a specific line-ending convention, such as:
 
-- Chuẩn hóa mã nguồn trước khi tạo archive.
-- Chuẩn hóa script trước khi phát hành cho một môi trường đích.
-- Làm sạch tệp văn bản được tạo từ nhiều nguồn khác nhau.
-- Tạo bản sao có line ending thống nhất để chạy kiểm tra hoặc so sánh.
-- Chuyển đổi tệp legacy có CR hoặc CRLF sang LF.
+- Normalizing source code before creating an archive.
+- Normalizing scripts before releasing to a target environment.
+- Cleaning up text files generated from diverse sources.
+- Producing a copy with uniform line endings for testing or comparison.
+- Converting legacy files with CR or CRLF to LF.
 
-Nếu mục tiêu chỉ là quy định cách Git xử lý line ending khi checkout và commit, có thể cấu hình `.gitattributes`. Git và `fixcrlf` hoạt động ở các giai đoạn khác nhau: Git quản lý cách nội dung được lưu/checkout trong repository, còn `fixcrlf` là một bước build chủ động đọc và ghi các tệp theo cấu hình Ant. Một dự án có thể dùng cả hai, nhưng nên xác định một quy ước thống nhất để tránh việc hai công cụ liên tục biến đổi qua lại.
+If the goal is solely to govern how Git handles line endings on checkout and commit, `.gitattributes` can be configured instead. Git and `fixcrlf` operate at different stages: Git manages how content is stored and checked out in the repository, whereas `fixcrlf` is an active build step that reads and writes files per Ant configuration. A project can use both, but should establish a unified convention to prevent the two tools from repeatedly converting back and forth.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Git hiển thị gần như mọi dòng là thay đổi | Tệp có line ending khác với quy ước repository hoặc bị trộn CRLF/LF | Chọn một kiểu `eol` thống nhất và áp dụng có kiểm soát |
-| Ký tự tiếng Việt bị lỗi sau khi chạy task | `encoding` đọc nguồn không khớp encoding thực tế hoặc output encoding không phù hợp | Xác định encoding nguồn và khai báo `encoding`/`outputencoding` tương ứng |
-| Tệp binary bị thay đổi hoặc hỏng | Mẫu include đã chọn cả dữ liệu nhị phân | Giới hạn `includes` vào phần mở rộng văn bản và loại trừ thư mục binary |
-| Tệp vẫn giữ kiểu xuống dòng cũ | `eol="asis"` được dùng hoặc tệp không nằm trong tập được chọn | Chọn `lf`, `crlf` hoặc `cr`, kiểm tra include/exclude |
-| Tab trong mã nguồn thay đổi cách căn lề | `tab="add"` hoặc `tab="remove"` đã chuyển đổi tab và khoảng trắng | Dùng `tab="asis"` nếu chỉ cần đổi line ending |
-| Có ký tự Ctrl-Z ở cuối tệp | Tệp dùng dấu EOF kiểu DOS | Chọn `eof="remove"` nếu yêu cầu loại bỏ dấu này |
-| Tệp nguồn thay đổi ngoài dự kiến | Không đặt `destdir`, task ghi kết quả tại chỗ | Khai báo `destdir` để giữ bản nguồn |
-| Build không xử lý một số tệp | Mẫu include không khớp hoặc tệp bị exclude | Kiểm tra đường dẫn tương đối và danh sách mẫu |
+| Git shows nearly every line as changed | File has line endings differing from repo convention or mixed CRLF/LF | Choose one consistent `eol` style and apply it in a controlled manner |
+| Vietnamese characters are garbled after running the task | Read `encoding` mismatches actual file encoding or output encoding is unsuitable | Identify source encoding and declare matching `encoding`/`outputencoding` |
+| Binary files are altered or corrupted | Include pattern also selected binary data | Restrict `includes` to text extensions and exclude binary directories |
+| Files keep their old line-ending style | `eol="asis"` was used or files were not in the selected set | Choose `lf`, `crlf`, or `cr`, and verify include/exclude patterns |
+| Tabs in source code alter alignment | `tab="add"` or `tab="remove"` converted tabs and spaces | Use `tab="asis"` if only line endings should change |
+| Ctrl-Z character appears at end of file | File uses a DOS-style EOF marker | Use `eof="remove"` if removing this marker is required |
+| Source files modified unexpectedly | `destdir` was omitted, so the task wrote results in place | Declare `destdir` to preserve original sources |
+| Build skips certain files | Include pattern did not match or file was excluded | Check relative paths and pattern lists |
 
-Khi gặp lỗi, nên kiểm tra lần lượt danh sách tệp được chọn, kiểu line ending đầu ra, encoding đọc/ghi, tùy chọn tab và EOF. Nếu nội dung bị biến dạng, hãy so sánh một tệp nguồn với bản kết quả ở mức byte để xác định chính xác thay đổi.
+When troubleshooting, inspect the selected file list, output line-ending style, read/write encodings, tab options, and EOF settings in turn. If content becomes distorted, compare a source file with its result at the byte level to pinpoint the exact change.
 
-## 12. Quy trình chuẩn hóa xuống dòng trong buildfile
+## 12. Workflow for Normalizing Line Endings in a Buildfile
 
-Khi thêm `fixcrlf` vào một dự án, có thể thực hiện theo trình tự sau:
+When adding `fixcrlf` to a project, follow this sequence:
 
-1. Xác định quy ước line ending mà đầu ra cần sử dụng: LF, CRLF hay CR.
-2. Xác định chính xác nhóm tệp văn bản cần xử lý; loại trừ binary và thư mục không thuộc phạm vi.
-3. Chọn cách ghi kết quả: dùng `destdir` để tạo bản đã chuẩn hóa riêng, hoặc bỏ `destdir` nếu cần sửa trực tiếp nguồn.
-4. Đặt `eol` rõ ràng; không dùng `asis` nếu mục tiêu là chuyển toàn bộ tệp về một kiểu thống nhất.
-5. Xác định encoding đầu vào và đầu ra để bảo toàn nội dung ký tự.
-6. Chỉ điều chỉnh `tab` và `eof` khi dự án có yêu cầu cụ thể đối với các định dạng đó.
-7. Chạy target trên một tập tệp đại diện và so sánh kết quả để xác nhận line ending cùng nội dung ký tự đúng như mong muốn.
+1. Determine the line-ending convention required for output: LF, CRLF, or CR.
+2. Identify the exact set of text files to process; exclude binaries and out-of-scope directories.
+3. Choose how output is written: use `destdir` to create a separate normalized copy, or omit `destdir` if in-place modification is needed.
+4. Set `eol` explicitly; do not use `asis` when the goal is unifying all files onto one style.
+5. Specify input and output encodings to preserve character contents.
+6. Adjust `tab` and `eof` only when the project has specific requirements for those formats.
+7. Run the target on a representative set of files and compare the output to verify both line endings and character content match expectations.
 
-`fixcrlf` giúp Ant kiểm soát cách các tệp văn bản được ghi ra trong quá trình build. Chọn đúng phạm vi, kiểu `eol` và encoding sẽ giúp chuẩn hóa xuống dòng mà vẫn giữ nguyên nội dung cần thiết của tệp.
+`fixcrlf` lets Ant control how text files are written during a build. Selecting the right scope, `eol` style, and encoding normalizes line endings while preserving the file's essential content.

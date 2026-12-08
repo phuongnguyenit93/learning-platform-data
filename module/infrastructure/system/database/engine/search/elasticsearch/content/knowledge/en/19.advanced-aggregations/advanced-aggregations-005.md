@@ -1,72 +1,72 @@
-# Top Hits, Top Metrics và lấy đại diện cho từng nhóm
+# Top Hits, Top Metrics, and Selecting Representatives per Group
 
-**Chương:** Aggregation nâng cao  
+**Chapter:** Advanced Aggregations  
 **Module:** DATABASE_ENGINE_SEARCH_ELASTICSEARCH  
-**Phạm vi:** Chọn document đại diện trong từng bucket aggregation bằng top_hits hoặc top_metrics; hiểu cách sort, tie-break, source filtering và chi phí fetch; kết hợp với terms, date_histogram và composite; phân biệt bucket aggregation với field collapse/inner hits; áp dụng vào catalog, đơn hàng và log vận hành qua REST API và Java/Spring Data Elasticsearch.
+**Scope:** Selecting representative documents in each aggregation bucket using `top_hits` or `top_metrics`; understanding sorting, tie-breaking, source filtering, and fetch cost; combining with `terms`, `date_histogram`, and `composite`; distinguishing bucket aggregations from field collapse / inner hits; applying to catalogs, orders, and operational logs via REST API and Java/Spring Data Elasticsearch.
 
-## 1. Bài toán: mỗi nhóm cần một document đại diện
+## 1. Problem: each group needs a representative document
 
-Một catalog có hàng nghìn sản phẩm thuộc nhiều category. Trang tổng quan cần hiển thị:
+A catalog contains thousands of products across many categories. An overview page needs to display:
 
-- Mỗi category có bao nhiêu sản phẩm?
-- Sản phẩm mới cập nhật nhất trong từng category là sản phẩm nào?
-- Giá và rating của sản phẩm mới nhất là bao nhiêu?
-- Có thể lấy ba sản phẩm tiêu biểu trong mỗi category không?
+- How many products are in each category?
+- Which product was most recently updated in each category?
+- What are the price and rating of that newest product?
+- Can we retrieve the top three representative products in each category?
 
-Một hệ thống vận hành có hàng triệu event theo service. Dashboard cần:
+An operations system contains millions of events per service. A dashboard needs:
 
-- Mỗi service có bao nhiêu event?
-- Event mới nhất của từng service có trạng thái gì?
-- Thời điểm cuối cùng service báo lỗi và latency tương ứng?
+- How many events does each service have?
+- What is the status of each service's latest event?
+- When did the service last log an error, and what was the corresponding latency?
 
-Ta có thể dùng terms aggregation để chia document thành bucket theo category hoặc service. Nhưng bucket aggregation mặc định chỉ trả key, document count và các sub-aggregation; nó không tự trả một document đầy đủ làm đại diện.
+We can use `terms` aggregation to split documents into buckets by category or service. However, bucket aggregations by default only return keys, document counts, and sub-aggregations; they do not automatically return a full representative document.
 
-Elasticsearch có hai metric aggregation thường dùng cho nhu cầu này:
+Elasticsearch provides two metric aggregations commonly used for this need:
 
-- **top_hits:** trả về các search hits đứng đầu trong từng bucket. Có thể lấy _source, highlight, sort nhiều trường, script fields và nhiều metadata giống Search API.
-- **top_metrics:** lấy một số metric/doc-value fields từ document đứng đầu theo một sort field. Nhẹ hơn khi chỉ cần vài giá trị, không cần toàn bộ search hit.
+- **`top_hits`:** returns the top search hits within each bucket. Can retrieve `_source`, highlights, multi-field sorting, script fields, and Search API-like metadata.
+- **`top_metrics`:** extracts selected metric/doc-value fields from the top document according to a sort field. Lighter when only a few values are needed without full search hits.
 
-Ngoài aggregation, Search API còn có **field collapse** để trả một hit đại diện cho mỗi giá trị field ngay ở danh sách hits cấp cao nhất. Đây là lựa chọn khác khi mục tiêu là kết quả search đã khử trùng theo nhóm thay vì cần bucket counts/metrics.
+Outside aggregations, the Search API also offers **field collapse** to return one representative hit per field value directly in the top-level hits list. This is an alternative when the goal is deduplicated search results by group rather than bucket counts/metrics.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao cần top document trong từng bucket.
-- Dùng top_hits để lấy document đầy đủ hoặc nhiều document đầu mỗi nhóm.
-- Dùng top_metrics khi chỉ cần một số trường doc values từ document đứng đầu.
-- Chọn sort field và tie-break để kết quả ổn định.
-- Kết hợp top hits/metrics với terms, date histogram và composite aggregation.
-- Sắp xếp bucket theo metric mà không nhầm thứ tự bucket với thứ tự hit trong bucket.
-- Phân biệt aggregation với field collapse và inner hits.
-- Kiểm soát số bucket, số hit, source payload và chi phí fetch.
-- Tích hợp query/response vào Java và Spring Data Elasticsearch.
+- Explain why top documents per bucket are needed.
+- Use `top_hits` to retrieve full documents or multiple top documents per group.
+- Use `top_metrics` when only a few doc-value fields from the top document are needed.
+- Choose sort fields and tie-breakers for deterministic results.
+- Combine `top_hits`/`top_metrics` with `terms`, `date_histogram`, and `composite` aggregations.
+- Sort buckets by metrics without confusing bucket order with hit order inside a bucket.
+- Distinguish aggregations from field collapse and `inner_hits`.
+- Control bucket counts, hit counts, source payloads, and fetch costs.
+- Integrate queries and responses into Java and Spring Data Elasticsearch.
 
-## 2. Nhìn tổng thể: bucket aggregation và document đại diện
+## 2. Overview: bucket aggregations and representative documents
 
-Một bucket aggregation chia tập document đã match query thành các nhóm. Mỗi bucket có thể chứa:
+A bucket aggregation divides matching documents into groups. Each bucket can contain:
 
-- key: giá trị đại diện cho nhóm.
-- doc_count: số document thuộc nhóm.
-- Sub-aggregation: metric hoặc bucket con.
+- `key`: value representing the group.
+- `doc_count`: number of documents in the group.
+- Sub-aggregations: child metrics or buckets.
 
-Để lấy document đại diện, đặt top_hits hoặc top_metrics bên trong bucket:
+To obtain representative documents, place `top_hits` or `top_metrics` inside the bucket:
 
 ~~~mermaid
 flowchart TD
-    A["Query chọn tập document"] --> B["Bucket aggregation: terms/date_histogram"]
+    A["Query selects document set"] --> B["Bucket aggregation: terms/date_histogram"]
     B --> C["Bucket category A"]
     B --> D["Bucket category B"]
     B --> E["Bucket category C"]
-    C --> F["top_hits hoặc top_metrics"]
-    D --> G["top_hits hoặc top_metrics"]
-    E --> H["top_hits hoặc top_metrics"]
-    F --> I["Document/metrics đại diện"]
+    C --> F["top_hits or top_metrics"]
+    D --> G["top_hits or top_metrics"]
+    E --> H["top_hits or top_metrics"]
+    F --> I["Representative document/metrics"]
     G --> I
     H --> I
 ~~~
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~json
 {
@@ -87,18 +87,18 @@ Ví dụ cấu trúc:
 }
 ~~~
 
-Trong ví dụ, mỗi category có một bucket và mỗi bucket trả một hit đứng đầu. Sort mặc định của top hits là theo score giảm dần; nếu mục tiêu là document mới nhất, cần khai báo sort theo timestamp.
+In this example, each category gets a bucket and each bucket returns one top hit. The default sort in `top_hits` is by `_score` descending; if the goal is the newest document, specify sorting by timestamp.
 
-**Phân biệt hai cấp sort:**
+**Distinguish the two sort levels:**
 
-- Sort của bucket aggregation quyết định bucket nào đứng trước bucket nào.
-- Sort bên trong top_hits quyết định document nào đứng đầu trong từng bucket.
+- The bucket aggregation's sort determines which bucket comes before another bucket.
+- The sort inside `top_hits` determines which document ranks first inside each bucket.
 
-Hai thứ tự này độc lập. Muốn category có doanh thu cao đứng trước và trong mỗi category lấy sản phẩm mới nhất, cần cấu hình cả hai phần.
+These two orderings are independent. If you want high-revenue categories first and the newest product inside each category, configure both parts.
 
-## 3. Chuẩn bị dữ liệu lab
+## 3. Preparing lab data
 
-Tạo index catalog có category, brand, SKU, thời điểm cập nhật, giá và rating:
+Create a catalog index with category, brand, SKU, update timestamp, price, and rating:
 
 ~~~http
 PUT /products-top-lab
@@ -146,7 +146,7 @@ PUT /products-top-lab
 }
 ~~~
 
-Nạp dữ liệu:
+Ingest data:
 
 ~~~http
 POST /products-top-lab/_bulk
@@ -164,26 +164,26 @@ POST /products-top-lab/_bulk
 {"sku":"SKU-301","name":"Keyboard Mechanical","category":"keyboard","brand":"North","status":"active","updated_at":"2026-11-19T07:00:00Z","price":129.0,"rating":4.9,"stock":15}
 ~~~
 
-Kiểm tra Bulk response, sau đó refresh:
+Inspect the Bulk response, then refresh:
 
 ~~~http
 POST /products-top-lab/_refresh
 GET /products-top-lab/_count
 ~~~
 
-Kỳ vọng sáu document nếu mọi item Bulk thành công.
+Expect six documents if all Bulk items succeeded.
 
-## 4. Top Hits: lấy search hit đầy đủ trong từng bucket
+## 4. Top Hits: retrieving full search hits in each bucket
 
-top_hits là metric aggregation trả về một tập search hits trong từng bucket. Nó phù hợp khi ứng dụng cần nhiều thông tin của document:
+`top_hits` is a metric aggregation returning a set of search hits per bucket. It fits when the application needs rich document details:
 
-- _source hoặc một phần _source.
-- Sort theo nhiều field.
-- Highlight.
-- Stored fields, doc value fields, script fields.
-- Metadata của hit như score hoặc version khi được yêu cầu.
+- `_source` or partial `_source`.
+- Multi-field sorting.
+- Highlighting.
+- Stored fields, doc-value fields, and script fields.
+- Hit metadata such as score or version when requested.
 
-### 4.1. Lấy document mới nhất trong mỗi category
+### 4.1. Getting the newest document in each category
 
 ~~~http
 POST /products-top-lab/_search
@@ -229,24 +229,24 @@ POST /products-top-lab/_search
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- size: 0 ở cấp Search API không trả hits toàn cục; aggregation vẫn trả kết quả.
-- terms tạo bucket theo category.
-- top_hits.size: 1 lấy một hit trong mỗi category.
-- sort.updated_at desc ưu tiên document mới cập nhật.
-- sku asc làm tie-break khi hai document có cùng timestamp.
-- _source.includes giảm payload bằng cách chỉ trả các field cần cho card.
+- `size: 0` at the Search API level omits global hits while aggregations still return results.
+- `terms` creates buckets by `category`.
+- `top_hits.size: 1` returns one hit per category.
+- `sort.updated_at desc` prioritizes the most recently updated document.
+- `sku asc` acts as a tie-breaker when two documents share the same timestamp.
+- `_source.includes` shrinks the payload by returning only fields needed for display cards.
 
-Trong dữ liệu lab:
+In the lab data:
 
-- Category laptop có hai document active/draft; nếu không filter status, p-102 và p-103 cùng timestamp nên SKU quyết định tie-break.
-- Category monitor chọn p-202 vì thời điểm cập nhật mới hơn.
-- Category keyboard chỉ có p-301.
+- Category `laptop` has both active and draft documents; without a status filter, `p-102` and `p-103` share the same timestamp, so `sku` resolves the tie.
+- Category `monitor` picks `p-202` because its update timestamp is newer.
+- Category `keyboard` only has `p-301`.
 
-Nếu nghiệp vụ chỉ hiển thị sản phẩm đang bán, thêm query filter status=active ở cấp request. Không dùng sort để thay cho filter trạng thái.
+If business rules require showing only active products, add a `status=active` query filter at the request level. Never use sorting as a substitute for status filtering.
 
-### 4.2. Lấy nhiều document đầu trong mỗi nhóm
+### 4.2. Retrieving multiple top documents per group
 
 ~~~http
 POST /products-top-lab/_search
@@ -290,9 +290,9 @@ POST /products-top-lab/_search
 }
 ~~~
 
-Mỗi category trả tối đa ba sản phẩm theo rating giảm dần. Đây là top 3 **trong từng bucket**, không phải top 3 toàn index.
+Each category returns up to three products sorted by `rating` descending. This is the top 3 **within each bucket**, not the top 3 across the entire index.
 
-### 4.3. Lọc document trước khi lấy top hit
+### 4.3. Filtering documents before picking top hits
 
 ~~~http
 POST /products-top-lab/_search
@@ -350,11 +350,11 @@ POST /products-top-lab/_search
 }
 ~~~
 
-Query filter chọn tập document hợp lệ trước khi aggregation chạy. Mọi bucket và top hit đều được tính trên tập document đã lọc. Đây là cách đặt điều kiện nghiệp vụ như trạng thái, tenant hoặc quyền truy cập ở server.
+The query filter selects valid documents before aggregations run. Every bucket and top hit is computed over the filtered set. This is how server-side business rules such as status, tenant, or access permissions should be enforced.
 
-### 4.4. Top hits theo score
+### 4.4. Top hits by score
 
-Nếu không khai báo sort, top hits mặc định xếp theo _score giảm dần. Có thể khai báo rõ:
+If no `sort` is specified, `top_hits` defaults to `_score` descending. You can also specify it explicitly:
 
 ~~~json
 {
@@ -371,9 +371,9 @@ Nếu không khai báo sort, top hits mặc định xếp theo _score giảm d�
 }
 ~~~
 
-Khi sort theo field như timestamp hoặc price, Elasticsearch không cần dùng relevance score làm thứ tự chính. Nếu muốn giữ score để hiển thị/điều tra khi sort theo field, cân nhắc track_scores: true và kiểm tra chi phí.
+When sorting by a field such as timestamp or price, Elasticsearch does not need relevance scores for primary ordering. If you want to retain scores for display or inspection while sorting by fields, consider `track_scores: true` and evaluate its cost.
 
-### 4.5. Highlight trong top hits
+### 4.5. Highlighting inside top hits
 
 ~~~http
 POST /products-top-lab/_search
@@ -409,20 +409,20 @@ POST /products-top-lab/_search
 }
 ~~~
 
-Query match chọn document có tên phù hợp. Top hits trả một số ví dụ và highlight phần văn bản khớp. Highlight chỉ có ý nghĩa trên field hỗ trợ phù hợp và phụ thuộc analyzer/query; không phải bằng chứng rằng toàn bộ document liên quan.
+The `match` query selects documents with matching names. `top_hits` returns examples and highlights matched text fragments. Highlighting is only meaningful on supported fields and depends on analyzers and queries; it is not proof that the entire document is relevant.
 
-## 5. Top Metrics: chỉ lấy vài trường từ document đứng đầu
+## 5. Top Metrics: extracting only a few fields from the top document
 
-top_metrics phù hợp khi cần giá trị của một hoặc một vài field trong document đứng đầu theo sort, không cần toàn bộ search hit.
+`top_metrics` fits when you only need values of one or a few fields from the top-sorted document, without needing full search hits.
 
-Ví dụ:
+Examples:
 
-- Giá và rating của sản phẩm mới cập nhật nhất.
-- Trạng thái và latency của event mới nhất.
-- Giá trị counter tại lần ghi gần nhất.
-- Một vài doc-value fields từ document mới nhất trong mỗi service.
+- Price and rating of the most recently updated product.
+- Status and latency of the newest event.
+- Counter value at the latest write.
+- A few doc-value fields from the latest document in each service.
 
-### 5.1. Cú pháp cơ bản
+### 5.1. Basic syntax
 
 ~~~http
 POST /products-top-lab/_search
@@ -451,9 +451,9 @@ POST /products-top-lab/_search
 }
 ~~~
 
-Ở mỗi category, Elasticsearch chọn document có updated_at lớn nhất rồi trả metric price từ document đó.
+In each category, Elasticsearch selects the document with the largest `updated_at` and returns its `price` metric.
 
-### 5.2. Lấy nhiều metric fields
+### 5.2. Retrieving multiple metric fields
 
 ~~~http
 POST /products-top-lab/_search
@@ -490,18 +490,18 @@ POST /products-top-lab/_search
 }
 ~~~
 
-Một sort xác định document đứng đầu; các metric fields lấy giá trị từ document đó. Chúng không phải ba phép tính độc lập trên toàn bucket.
+A single sort determines the winning document; all `metrics` fields extract values from that same document. They are not three independent calculations across the bucket.
 
-### 5.3. Giới hạn size và sort
+### 5.3. Size and sort limitations
 
-top_metrics được tối ưu cho một số lượng rất nhỏ các document đứng đầu:
+`top_metrics` is optimized for a very small number of top documents:
 
-- Mặc định size là 1.
-- Có thể yêu cầu nhiều top metric entries bằng size, nhưng giới hạn tối đa nhỏ (hiện thường tối đa 10; kiểm tra phiên bản Elasticsearch đang chạy).
-- Chỉ hỗ trợ một sort value/field trong cấu hình top metrics; nếu cần sort nhiều field để tie-break, dùng top_hits.
-- Nếu nhiều document có cùng sort value, thứ tự giữa chúng không được đảm bảo. Hãy dùng sort field có giá trị duy nhất nếu cần kết quả xác định, hoặc chọn top_hits để khai báo nhiều trường sort.
+- Default `size` is 1.
+- You can request multiple top metric entries using `size`, though the maximum cap is small (currently typically up to 10; check your running Elasticsearch version).
+- Only a single sort value/field is supported in `top_metrics`; if you need multi-field sorting for tie-breaking, use `top_hits`.
+- If multiple documents share the same sort value, ordering among them is not guaranteed. Use a unique sort field for deterministic results, or choose `top_hits` to specify multiple sort fields.
 
-Ví dụ khai báo hai entries:
+Example requesting two entries:
 
 ~~~json
 {
@@ -517,17 +517,17 @@ Ví dụ khai báo hai entries:
 }
 ~~~
 
-Nếu hai sản phẩm có cùng updated_at, top metrics có thể chọn một trong hai theo cách không xác định. Đừng dùng kết quả này để quyết định SKU thắng khi timestamp trùng; dùng top_hits với sort thêm SKU.
+If two products share the exact same `updated_at`, `top_metrics` can pick either one non-deterministically. Do not rely on this result to determine the winning SKU when timestamps collide; use `top_hits` with an added `sku` sort.
 
-### 5.4. Sort field và metric fields phải phù hợp mapping
+### 5.4. Sort and metric fields must match mappings
 
-Top metrics đọc giá trị từ doc values. Các field keyword, numeric và date thường có doc values mặc định; text field thường không có doc values.
+`top_metrics` reads values from doc values. `keyword`, numeric, and `date` fields generally have doc values by default; `text` fields generally do not.
 
-Không chọn name kiểu text làm sort field hoặc metric field nếu mapping không hỗ trợ. Nếu cần sort theo tên, dùng multi-field keyword như name.raw. Nếu cần trả toàn bộ nội dung text, dùng top hits với _source.
+Do not pick a `text` `name` field as a sort or metric field if the mapping does not support it. To sort by name, use a `keyword` multi-field like `name.raw`. To return full text content, use `top_hits` with `_source`.
 
-### 5.5. Response top metrics
+### 5.5. Top metrics response
 
-Response rút gọn có dạng:
+An abbreviated response looks like:
 
 ~~~json
 {
@@ -558,39 +558,39 @@ Response rút gọn có dạng:
 }
 ~~~
 
-Số liệu chỉ minh họa cấu trúc. Phần top chứa danh sách kết quả; sort chứa giá trị sort đã chọn và metrics chứa các field yêu cầu. Response không có _source, _id hay toàn bộ hit như top_hits; nếu UI cần ID/tên document, hãy thêm field phù hợp vào metrics nếu mapping cho phép hoặc chọn top_hits.
+Values are illustrative of response structure. `top` holds the result list; `sort` holds the chosen sort value and `metrics` holds the requested fields. The response has no `_source`, `_id`, or full hit structure like `top_hits`; if the UI needs document IDs or names, include suitable fields in `metrics` if mapping allows, or use `top_hits`.
 
-## 6. Chọn Top Hits hay Top Metrics?
+## 6. Choosing Top Hits or Top Metrics
 
-| Nhu cầu | Nên dùng | Lý do |
+| Need | Recommended choice | Reason |
 |---|---|---|
-| Trả card sản phẩm có tên, SKU, ảnh URL, giá | top_hits | Cần document fields và source |
-| Chỉ cần giá của sản phẩm mới nhất | top_metrics | Chỉ lấy doc-value metric |
-| Lấy ba document mới nhất mỗi nhóm | top_hits hoặc top_metrics.size | Chọn theo mức thông tin cần trả |
-| Sort theo timestamp rồi SKU để ổn định | top_hits | Hỗ trợ nhiều sort fields |
-| Highlight nội dung khớp | top_hits | Có Search hit features |
-| Lấy một số numeric/date/keyword fields từ top document | top_metrics | Nhẹ hơn khi không cần full hit |
-| Cần _source, _id, _score, highlight | top_hits | Trả regular search hits |
-| Cần sort theo relevance score | top_hits | Top metrics hướng tới sort theo field |
+| Return product cards with name, SKU, image URL, price | `top_hits` | Needs document fields and `_source` |
+| Need only the price of the latest product | `top_metrics` | Only extracts doc-value metrics |
+| Get the three newest documents per group | `top_hits` or `top_metrics.size` | Choose based on how much detail is needed |
+| Sort by timestamp then SKU for determinism | `top_hits` | Supports multiple sort fields |
+| Highlight matching content | `top_hits` | Supports Search hit features |
+| Extract a few numeric/date/keyword fields from the top document | `top_metrics` | Lighter when full hits are unnecessary |
+| Need `_source`, `_id`, `_score`, highlights | `top_hits` | Returns regular search hits |
+| Need sorting by relevance score | `top_hits` | `top_metrics` targets field sorting |
 
-Quy tắc thực tế:
+Practical rules:
 
-1. Nếu cần document đầy đủ hoặc tính năng Search API, dùng top_hits.
-2. Nếu chỉ cần một vài field có doc values từ document đứng đầu, cân nhắc top_metrics.
-3. Nếu cần tie-break nhiều field, ưu tiên top_hits.
-4. Nếu cần danh sách lớn hoặc phân trang document trong nhóm, thiết kế query riêng; đừng tăng top hits vô hạn.
+1. If you need full documents or Search API features, use `top_hits`.
+2. If you only need a few doc-value fields from the top document, consider `top_metrics`.
+3. If you need multi-field tie-breaking, prefer `top_hits`.
+4. If you need large lists or pagination of documents inside a group, design separate queries; do not scale `top_hits` endlessly.
 
-## 7. Sắp xếp bucket khác với sắp xếp top document
+## 7. Bucket sorting vs. top document sorting
 
-Giả sử cần:
+Suppose you need:
 
-- Category có tổng doanh thu cao nhất đứng trước.
-- Trong mỗi category, lấy sản phẩm cập nhật mới nhất.
+- Categories with the highest total revenue first.
+- Within each category, the most recently updated product.
 
-Ta cần hai cấu hình độc lập:
+You need two independent configurations:
 
-1. Sub-aggregation sum tính doanh thu; terms.order sắp xếp bucket theo metric.
-2. top_hits.sort sắp xếp document trong từng bucket theo updated_at.
+1. A `sum` sub-aggregation computing revenue, and `terms.order` sorting buckets by that metric.
+2. `top_hits.sort` sorting documents inside each bucket by `updated_at`.
 
 ~~~http
 POST /products-top-lab/_search
@@ -633,13 +633,13 @@ POST /products-top-lab/_search
 }
 ~~~
 
-Trong ví dụ, category_revenue là tổng giá các document trong category, không nhất thiết là doanh thu thực tế nếu domain chưa có quantity/order amount. Trong sản phẩm thật, dùng metric phản ánh đúng doanh thu, ví dụ sum(total_amount) trên order documents.
+In this example, `category_revenue` sums `price` across documents in each category, which is not necessarily real order revenue if the domain lacks quantity/order amount. In production, use a metric reflecting real revenue, such as `sum(total_amount)` on order documents.
 
-### 7.1. Bucket order không tự sort theo top hit
+### 7.1. Bucket order does not automatically sort by top hit
 
-Không thể giả định category có sản phẩm mới nhất sẽ tự đứng đầu chỉ vì sub-aggregation top_hits sort theo timestamp. top_hits.sort chỉ quyết định document đại diện bên trong bucket.
+Do not assume the category with the newest product will automatically appear first just because a `top_hits` sub-aggregation sorts by timestamp. `top_hits.sort` only determines the representative document inside each bucket.
 
-Nếu muốn sắp xếp bucket theo timestamp mới nhất, tạo metric max(updated_at) rồi dùng metric đó trong terms.order:
+To sort buckets by newest timestamp, create a `max(updated_at)` metric and reference it in `terms.order`:
 
 ~~~http
 POST /products-top-lab/_search
@@ -679,17 +679,17 @@ POST /products-top-lab/_search
 }
 ~~~
 
-Đối với distributed terms aggregation, ordering theo một số metric như max descending hoặc min ascending có đặc tính an toàn hơn các kiểu order khác; tuy nhiên vẫn cần hiểu shard candidate selection và kiểm tra kết quả ở dữ liệu phân tán. Không tùy tiện sort terms theo sub-aggregation bất kỳ rồi giả định top buckets toàn cục luôn chính xác.
+For distributed `terms` aggregations, ordering by certain metrics such as `max` descending or `min` ascending has safer properties than other order types; however, you still need to account for shard candidate selection and verify results on distributed data. Do not arbitrarily sort `terms` by any sub-aggregation and assume global top buckets are always exact.
 
-### 7.2. Bucket sort là bước sau khi bucket đã được chọn
+### 7.2. Bucket sort happens after buckets are selected
 
-bucket_sort pipeline aggregation có thể sắp xếp, giới hạn hoặc phân trang các bucket mà parent aggregation đã trả. Nó không thể phục hồi những bucket đã bị parent terms loại khỏi tập candidate do size hoặc shard candidate selection.
+The `bucket_sort` pipeline aggregation can sort, limit, or paginate the buckets returned by its parent aggregation. It cannot recover buckets that the parent `terms` already excluded from the candidate set due to `size` or shard candidate selection.
 
-Khi cần duyệt tất cả nhóm, cân nhắc composite aggregation thay vì đặt terms.size cực lớn.
+When you need to traverse all groups, consider `composite` aggregation instead of setting `terms.size` extremely high.
 
-## 8. Kết hợp với date histogram
+## 8. Combining with date histograms
 
-Có thể lấy event mới nhất trong từng khoảng thời gian:
+You can fetch the latest event in each time interval:
 
 ~~~http
 POST /events/_search
@@ -730,11 +730,11 @@ POST /events/_search
 }
 ~~~
 
-Mỗi bucket giờ có số event, event mới nhất và thời điểm cuối cùng. Nếu cần báo cáo theo ngày địa phương, chọn calendar interval và timezone phù hợp; khi DST đổi, ngày có thể 23/25 giờ như bài date histogram.
+Each hourly bucket includes event count, the latest event, and the latest timestamp. For local daily reports, choose an appropriate `calendar_interval` and `time_zone`; during DST transitions, days may be 23 or 25 hours long as covered in the date histogram lesson.
 
-### 8.1. Top hit trong từng ngày và từng category
+### 8.1. Top hit per day and per category
 
-Aggregation có thể lồng nhiều cấp:
+Aggregations can be nested across multiple levels:
 
 ~~~http
 POST /orders/_search
@@ -778,13 +778,13 @@ POST /orders/_search
 }
 ~~~
 
-Kết quả là một document đại diện cho mỗi cặp ngày/category. Số bucket có thể tăng nhanh theo số ngày và số category; cần giới hạn range và kích thước bucket.
+The result provides one representative document for each day/category pair. Bucket counts can grow rapidly with the number of days and categories; bound date ranges and bucket sizes.
 
-## 9. Composite aggregation: phân trang qua nhiều nhóm
+## 9. Composite aggregation: paginating across many groups
 
-terms aggregation thường trả top bucket theo document count và có giới hạn size. Nếu cần duyệt toàn bộ giá trị category/service theo từng trang, dùng composite aggregation với after_key.
+`terms` aggregations typically return top buckets by document count and have size limits. When you need to paginate through all `category`/`service` values page by page, use `composite` aggregation with `after_key`.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /products-top-lab/_search
@@ -834,7 +834,7 @@ POST /products-top-lab/_search
 }
 ~~~
 
-Response có thể chứa:
+Response may contain:
 
 ~~~json
 {
@@ -865,7 +865,7 @@ Response có thể chứa:
 }
 ~~~
 
-Các key và after_key trên chỉ minh họa. Để lấy trang tiếp theo, gửi đúng giá trị after_key Elasticsearch trả về:
+The keys and `after_key` above are illustrative. To retrieve the next page, pass the exact `after_key` returned by Elasticsearch:
 
 ~~~json
 {
@@ -895,13 +895,13 @@ Các key và after_key trên chỉ minh họa. Để lấy trang tiếp theo, g�
 }
 ~~~
 
-Không tự dựng after bằng cách lấy key cuối cùng nếu API đã trả after_key; dùng giá trị server cung cấp để tiếp tục đúng thứ tự composite.
+Do not manually build `after` from the last bucket's key when the API provides `after_key`; use the server-provided value to continue cleanly in composite order.
 
-Composite aggregation hữu ích cho việc export/scan nhóm lớn. Nó không thay thế mọi kiểu aggregation và việc phân trang nhiều trang trên index thay đổi liên tục cần có chiến lược nhất quán dữ liệu phù hợp.
+`composite` aggregation is useful for exporting or scanning large groups. It does not replace every aggregation type, and paginating across a continuously changing index requires an appropriate data consistency strategy.
 
-## 10. Field collapse: một hit cho mỗi giá trị field
+## 10. Field collapse: one hit per field value
 
-Nếu mục tiêu là trả search hits đã gom một hit đại diện cho mỗi giá trị field, có thể dùng **collapse** ở cấp Search API:
+If the goal is returning search hits collapsed to one representative hit per field value, use **`collapse`** at the Search API level:
 
 ~~~http
 POST /products-top-lab/_search
@@ -926,23 +926,23 @@ POST /products-top-lab/_search
 }
 ~~~
 
-Search response trả một hit đại diện cho mỗi giá trị brand theo thứ tự sort của query. Collapse field phải là field phù hợp cho grouping, thường là keyword hoặc numeric có doc values và giá trị đơn (single-valued).
+The search response returns one representative hit per `brand` value following the query sort order. The collapse field must be suitable for grouping—typically a single-valued `keyword` or numeric field with doc values.
 
-### 10.1. Collapse khác terms + top_hits
+### 10.1. Collapse vs. terms + top_hits
 
-| Tiêu chí | Terms + top_hits | Field collapse |
+| Criterion | `terms` + `top_hits` | Field collapse |
 |---|---|---|
-| Kết quả chính | Bucket aggregation | Search hits |
-| Có doc_count cho từng nhóm | Có | Không trực tiếp trong hits |
-| Có sub-aggregation theo nhóm | Có | Không theo cùng mô hình bucket |
-| Sort document đại diện | Trong top_hits | Sort của Search API |
-| Trả một hit mỗi nhóm | Có thể | Có |
-| Lấy thêm hit trong nhóm | Tăng top_hits size | inner_hits |
-| Dùng khi | Dashboard, facet, group metrics | Search results cần khử trùng theo field |
+| Primary output | Bucket aggregation | Search hits |
+| Has `doc_count` per group? | Yes | Not directly in hits |
+| Supports per-group sub-aggregations? | Yes | Not via the same bucket model |
+| Representative document sort | Inside `top_hits` | Search API `sort` |
+| Returns one hit per group? | Possible | Yes |
+| Fetch extra hits per group | Increase `top_hits` `size` | `inner_hits` |
+| Use when | Dashboards, facets, group metrics | Search results deduplicated by field |
 
-Aggregations được tính trên tập document match query, không tự chuyển thành bucket của collapse. Collapse chỉ thay đổi danh sách hits trả về; không coi nó là thay thế cho terms aggregation khi cần group counts hoặc sub-aggregations.
+Aggregations are computed over all documents matching the query, not automatically converted into collapsed buckets. Collapse only changes the returned hits list; do not treat it as a replacement for `terms` aggregation when group counts or sub-aggregations are needed.
 
-### 10.2. Lấy thêm kết quả trong mỗi nhóm bằng inner_hits
+### 10.2. Fetching additional results per group with inner_hits
 
 ~~~http
 POST /products-top-lab/_search
@@ -974,17 +974,17 @@ POST /products-top-lab/_search
 }
 ~~~
 
-inner_hits yêu cầu thêm các truy vấn cho từng nhóm để lấy document bên trong; nếu số nhóm lớn và inner size lớn, chi phí có thể tăng đáng kể. max_concurrent_group_searches kiểm soát số group search chạy đồng thời, không làm mất chi phí tổng.
+`inner_hits` issues additional per-group queries to retrieve nested hits; if group counts and inner sizes are large, cost increases considerably. `max_concurrent_group_searches` controls how many group searches run concurrently, without eliminating total work.
 
-### 10.3. Collapse và pagination
+### 10.3. Collapse and pagination
 
-Collapse hỗ trợ pagination hits với các giới hạn riêng. Nếu dùng search_after, sort phải theo cùng field collapse; không thể kết hợp search_after với inner_hits. Vì vậy, nếu cần vừa phân trang vừa lấy thêm document trong từng nhóm, hãy chọn composite aggregation hoặc một quy trình truy vấn nhiều bước phù hợp. Kiểm tra tài liệu/version trước khi thiết kế deep pagination.
+Collapse supports hit pagination with specific constraints. When using `search_after`, sorting must follow the collapse field; `search_after` cannot be combined with `inner_hits`. Therefore, if you need both pagination and multiple documents per group, use `composite` aggregation or an appropriate multi-step query flow. Check version documentation before designing deep pagination.
 
-Nếu cần phân trang toàn bộ group keys và lấy sub-aggregation theo từng nhóm, composite aggregation thường phù hợp hơn.
+When you need to paginate across all group keys and compute sub-aggregations per group, `composite` aggregation is usually more suitable.
 
-## 11. Top hits trong nested aggregation
+## 11. Top hits inside nested aggregations
 
-Với dữ liệu nested, có thể gom theo một field nested và lấy nested document đại diện:
+For nested data, you can group by a nested field and retrieve representative nested documents:
 
 ~~~http
 POST /offers/_search
@@ -1027,38 +1027,38 @@ POST /offers/_search
 }
 ~~~
 
-Ví dụ này giả định offers được mapping kiểu nested. Khi ở nested aggregation context, top hits đại diện cho nested documents và response có cấu trúc nested hit; không nhầm nó với root parent document. Nếu cần quay về parent, dùng reverse_nested phù hợp.
+This example assumes `offers` is mapped as `nested`. Inside a nested aggregation context, `top_hits` represents nested documents and the response has a nested hit structure; do not mistake it for the root parent document. If you need to return to the parent, use `reverse_nested` appropriately.
 
-## 12. Tối ưu hiệu năng và payload
+## 12. Performance and payload optimization
 
-### 12.1. Số bucket nhân với số top hits
+### 12.1. Bucket count multiplied by top hits count
 
-Giả sử:
+Suppose:
 
 - 500 category buckets.
-- Mỗi bucket lấy 5 top hits.
-- Mỗi hit trả 20 KB _source.
+- 5 top hits per bucket.
+- 20 KB of `_source` per hit.
 
-Payload lý thuyết có thể lên đến khoảng 50 MB chỉ riêng source hits (chưa tính metadata/JSON overhead). Nếu thêm nhiều tầng bucket, số hit có thể nhân lên theo từng cấp.
+The theoretical payload can reach around 50 MB for source hits alone (excluding metadata and JSON overhead). Adding more bucket levels multiplies hit counts across every level.
 
-Hãy:
+Do the following:
 
-- Giảm số bucket bằng query filter và terms size phù hợp.
-- Chỉ lấy số top hits cần hiển thị.
-- Dùng _source.includes hoặc _source.excludes.
-- Dùng top_metrics khi chỉ cần một vài doc-value fields.
-- Tránh nhiều nested top_hits nếu không thực sự cần.
-- Đo response bytes và latency trên dữ liệu gần production.
+- Reduce bucket counts using query filters and appropriate `terms.size`.
+- Request only as many `top_hits` as the UI displays.
+- Use `_source.includes` or `_source.excludes`.
+- Use `top_metrics` when only a few doc-value fields are needed.
+- Avoid deeply nested `top_hits` unless genuinely required.
+- Measure response bytes and latency on production-like data.
 
-### 12.2. Top hits có fetch phase
+### 12.2. Top hits has a fetch phase
 
-top_hits trả search hits nên có chi phí thu thập document fields/source cho mỗi hit được chọn. Khi có hàng nghìn bucket và nhiều hit trong mỗi bucket, fetch phase có thể trở thành phần tốn kém.
+`top_hits` returns search hits, which incurs fetch costs for loading document fields/`_source` for each selected hit. With thousands of buckets and multiple hits per bucket, the fetch phase can become expensive.
 
-top_metrics thường hiệu quả hơn khi chỉ cần doc values từ top document vì không phải trả toàn bộ hit và source. Tuy nhiên, hãy đo thực tế; mapping, số shard, bucket count và sort field đều ảnh hưởng.
+`top_metrics` is often more efficient when only doc values from the top document are needed because it avoids returning full hits and `_source`. Still, benchmark in practice; mappings, shard counts, bucket counts, and sort fields all affect performance.
 
-### 12.3. Chỉ lấy fields cần thiết
+### 12.3. Fetch only needed fields
 
-Với top hits:
+With `top_hits`:
 
 ~~~json
 {
@@ -1071,36 +1071,36 @@ Với top hits:
 }
 ~~~
 
-Nếu field có doc values và không cần _source, cân nhắc docvalue_fields để lấy dữ liệu có cấu trúc. Không phải field nào cũng có doc values; text thường không có mặc định.
+If fields have doc values and `_source` is not needed, consider `docvalue_fields` to fetch structured data. Not every field has doc values; `text` fields usually lack them by default.
 
-### 12.4. Chọn sort field có ý nghĩa
+### 12.4. Choose meaningful sort fields
 
-Sort theo date/numeric/keyword doc values thường phù hợp. Tránh sort theo field text không có keyword subfield. Nếu sort theo nhiều field, hãy thêm tie-breaker ổn định như SKU hoặc ID duy nhất.
+Sorting on `date`, numeric, or `keyword` doc values is generally appropriate. Avoid sorting on `text` fields without a `keyword` subfield. When sorting by fields, include a deterministic tie-breaker such as SKU or a unique ID.
 
-Không dựa vào thứ tự ngẫu nhiên khi hai document bằng sort value. Kết quả có thể thay đổi giữa shard/refresh hoặc lần chạy.
+Do not rely on arbitrary ordering when two documents have equal sort values. Results can shift across shards, refreshes, or repeated executions.
 
-### 12.5. Giới hạn bucket và composite
+### 12.5. Bucket limits and composite
 
-Terms aggregation có thể chỉ trả top buckets. Đừng tăng size lên hàng trăm nghìn mà không đánh giá memory/response. Khi cần duyệt nhiều bucket, dùng composite với after_key.
+`terms` aggregations typically return top buckets. Do not raise `size` into the hundreds of thousands without evaluating memory and response sizes. When scanning many buckets, use `composite` with `after_key`.
 
-Pipeline bucket_sort chỉ sắp xếp các bucket parent đã tạo; nó không biến một terms agg giới hạn thành phép duyệt toàn bộ group.
+The `bucket_sort` pipeline only sorts buckets already emitted by its parent; it does not turn a capped `terms` aggregation into a full group scan.
 
-### 12.6. Không dùng top hits để thay đổi query semantics
+### 12.6. Do not use top hits to alter query semantics
 
-Top hits chỉ chọn các document đã thuộc bucket. Nó không:
+`top_hits` only selects documents already belonging to a bucket. It does not:
 
-- Tạo thêm document chưa match query.
-- Thay filter bảo mật.
-- Tự lọc status/availability.
-- Thay thế ranking metric hoặc aggregation count.
+- Introduce documents that failed the query.
+- Replace security filters.
+- Automatically filter status or availability.
+- Replace ranking metrics or aggregation counts.
 
-Đặt query filter đúng ở cấp request hoặc filter aggregation trước khi chọn đại diện.
+Place query filters properly at the request level or in a `filter` aggregation before selecting representatives.
 
-## 13. Java và Spring Data Elasticsearch
+## 13. Java and Spring Data Elasticsearch
 
-### 13.1. Entity và mapping
+### 13.1. Entity and mapping
 
-Ví dụ entity:
+Example entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -1140,11 +1140,11 @@ public class ProductDocument {
 }
 ~~~
 
-Mapping thực tế phải bảo đảm category, brand, sku có kiểu keyword và field sort/metrics có doc values phù hợp. Kiểm tra mapping trên index thật thay vì chỉ dựa vào annotation.
+Actual mappings must ensure `category`, `brand`, and `sku` are `keyword` and that sort/metric fields have suitable doc values. Verify mappings on the real index rather than relying solely on annotations.
 
-### 13.2. Query DSL với top_hits
+### 13.2. Query DSL with top_hits
 
-REST JSON là biểu diễn dễ kiểm tra nhất:
+REST JSON is the easiest representation to verify:
 
 ~~~json
 {
@@ -1174,10 +1174,10 @@ REST JSON là biểu diễn dễ kiểm tra nhất:
 }
 ~~~
 
-Với Elasticsearch Java API Client, cấu trúc builder có thể tạo bucket aggregation và top hits sub-aggregation. Pseudocode:
+With the Elasticsearch Java API Client, builders construct the bucket aggregation and `top_hits` sub-aggregation. Pseudocode:
 
 ~~~java
-// PSEUDOCODE: tên builder và kiểu response phụ thuộc Java API Client version.
+// PSEUDOCODE: builder names and response types depend on the Java API Client version.
 TopHitsAggregation latestHit = TopHitsAggregation.of(t -> t
     .size(1)
     .sort(List.of(
@@ -1196,14 +1196,14 @@ SearchRequest request = SearchRequest.of(s -> s
 );
 ~~~
 
-Đây là pseudocode mô tả cấu trúc. Tên generated builder, cách tạo SortOptions, overload aggregations và cách đọc TopHitsAggregate có thể khác giữa các version. Kiểm tra dependency đang dùng và JSON request được serialize.
+This pseudocode illustrates structure. Exact generated builder names, `SortOptions` creation, `.aggregations` overloads, and `TopHitsAggregate` extraction vary across client versions. Inspect your dependency and serialized JSON requests.
 
-### 13.3. Top metrics trong Java
+### 13.3. Top metrics in Java
 
 Pseudocode:
 
 ~~~java
-// PSEUDOCODE: kiểm tra API builder cụ thể theo Java API Client version.
+// PSEUDOCODE: check exact builder API for your Java API Client version.
 TopMetricsAggregation latestMetrics = TopMetricsAggregation.of(t -> t
     .metrics(List.of(
         TopMetricsValue.of(v -> v.field("price")),
@@ -1216,22 +1216,22 @@ TopMetricsAggregation latestMetrics = TopMetricsAggregation.of(t -> t
 );
 ~~~
 
-Đoạn code chỉ minh họa ý tưởng: sort theo updated_at, lấy price và rating từ document đứng đầu. Các lớp/overload generated có thể khác; nếu builder API không thuận tiện, gửi REST JSON bằng Elasticsearch client/transport tương ứng.
+This snippet illustrates the idea: sort by `updated_at`, extract `price` and `rating` from the top document. Generated classes/overloads may differ; if the builder API is inconvenient, send REST JSON through the appropriate Elasticsearch client/transport.
 
-### 13.4. Đọc aggregation response
+### 13.4. Reading aggregation responses
 
-Response aggregation là cấu trúc lồng nhau:
+Aggregation responses are nested structures:
 
-1. Lấy aggregation by_category.
-2. Đọc danh sách buckets.
-3. Với mỗi bucket, đọc key và doc_count.
-4. Đọc top hits hoặc top metrics theo tên sub-aggregation.
-5. Chuyển thành DTO rõ ràng cho controller/UI.
+1. Extract the `by_category` aggregation.
+2. Read its bucket list.
+3. For each bucket, read `key` and `doc_count`.
+4. Read `top_hits` or `top_metrics` by sub-aggregation name.
+5. Map to a clean DTO for controllers/UI.
 
 Pseudocode:
 
 ~~~java
-// PSEUDOCODE: kiểu Aggregate/TopHitsAggregate thay đổi theo client version.
+// PSEUDOCODE: Aggregate/TopHitsAggregate types vary by client version.
 for (Bucket bucket : categoryBuckets) {
     String category = bucket.key();
     long count = bucket.docCount();
@@ -1242,50 +1242,50 @@ for (Bucket bucket : categoryBuckets) {
 }
 ~~~
 
-Không serialize trực tiếp toàn bộ response Elasticsearch ra API public nếu UI chỉ cần một phần. Tạo DTO để kiểm soát payload và hợp đồng response.
+Do not serialize the raw Elasticsearch response directly to public APIs if the UI only needs a subset. Create DTOs to control payload and response contracts.
 
 ### 13.5. Spring Data Elasticsearch
 
-Spring Data Elasticsearch có ElasticsearchOperations, NativeQuery và aggregation abstractions. Việc tạo top hits/top metrics và parse bucket response phụ thuộc version Spring Data cùng Elasticsearch Java API Client.
+Spring Data Elasticsearch offers `ElasticsearchOperations`, `NativeQuery`, and aggregation abstractions. Constructing `top_hits`/`top_metrics` and parsing bucket responses depend on the Spring Data and Java API Client versions.
 
-Một cấu trúc service phù hợp:
+A clean service layout:
 
-- Repository/operations thực hiện query và aggregation.
-- Query builder nhận filter, bucket size, top size và sort từ service đã validate.
-- Response mapper trích top hit hoặc top metrics.
-- DTO layer chỉ trả field cần thiết.
+- Repository/operations layer executes queries and aggregations.
+- Query builder accepts validated filters, bucket sizes, top sizes, and sorts from the service.
+- Response mapper extracts top hits or top metrics.
+- DTO layer returns only required fields.
 
-Không nhận tên field sort, index, kích thước bucket hoặc số top hits tùy ý từ client mà không allowlist/giới hạn.
+Never accept arbitrary sort field names, index names, bucket sizes, or top hit counts from clients without allowlisting and bounding.
 
-## 14. Lab thực hành: top document trong mỗi nhóm
+## 14. Practice lab: top document per group
 
-**Môi trường:** Elasticsearch development/staging có quyền tạo index và search. Dùng Kibana Dev Tools hoặc REST client. Chỉ sử dụng index lab.
+**Environment:** Development/staging Elasticsearch with permissions to create indices and search. Use Kibana Dev Tools or a REST client. Use lab indices only.
 
-### Bước 1 — Tạo và nạp dữ liệu
+### Step 1 — Create and ingest data
 
-Chạy mapping và bulk data ở mục 3. Kiểm tra _count trả sáu document.
+Run the mapping and bulk data from Section 3. Verify `_count` returns six documents.
 
-### Bước 2 — Lấy sản phẩm mới nhất mỗi category bằng top_hits
+### Step 2 — Get the newest product per category with top_hits
 
-Chạy request ở mục 4.1. Kiểm tra:
+Run the request from Section 4.1. Verify:
 
-- Có một bucket cho mỗi category.
-- Mỗi bucket có tối đa một hit.
-- Monitor trả p-202.
-- Keyboard trả p-301.
-- Laptop dùng updated_at và SKU để xác định document đứng đầu.
+- There is one bucket per category.
+- Each bucket has at most one hit.
+- `monitor` returns `p-202`.
+- `keyboard` returns `p-301`.
+- `laptop` uses `updated_at` and `sku` to determine the winning document.
 
-### Bước 3 — Thêm filter availability
+### Step 3 — Add availability filtering
 
-Chạy request ở mục 4.3. Kiểm tra sản phẩm draft hoặc stock bằng 0 không được chọn làm đại diện.
+Run the request from Section 4.3. Verify `draft` products or products with `stock = 0` are not picked as representatives.
 
-### Bước 4 — Lấy giá/rating từ top_metrics
+### Step 4 — Retrieve price/rating with top_metrics
 
-Chạy request ở mục 5.2. Đọc top, sort và metrics. So sánh document được chọn với top hit của cùng bucket.
+Run the request from Section 5.2. Inspect `top`, `sort`, and `metrics`. Compare the selected document against `top_hits` for the same bucket.
 
-### Bước 5 — Tạo tie để quan sát khác biệt
+### Step 5 — Create a tie to observe differences
 
-Hai sản phẩm p-102 và p-103 có cùng updated_at. Top hits có thể sắp xếp thêm SKU để tạo thứ tự xác định:
+Products `p-102` and `p-103` share the same `updated_at`. `top_hits` can also sort by `sku` for deterministic ordering:
 
 ~~~http
 POST /products-top-lab/_search
@@ -1319,103 +1319,103 @@ POST /products-top-lab/_search
 }
 ~~~
 
-Nếu dùng top metrics sort chỉ theo updated_at, không có tie-break SKU; khi timestamp trùng, document đứng đầu không được bảo đảm. Đây là khác biệt cần ghi nhớ.
+When using `top_metrics` sorted solely by `updated_at`, there is no `sku` tie-breaker; on equal timestamps, the winning document is not guaranteed. Keep this distinction in mind.
 
-### Bước 6 — Sắp xếp category theo metric
+### Step 6 — Sort categories by metric
 
-Chạy ví dụ ở mục 7 để sort bucket theo tổng giá và đồng thời lấy sản phẩm mới nhất trong bucket. Quan sát rằng bucket order và top hit order là hai kết quả khác nhau.
+Run the example from Section 7 to sort buckets by total price while fetching the newest product inside each bucket. Observe that bucket order and top-hit order are two separate outcomes.
 
-### Bước 7 — Dùng composite để phân trang nhóm
+### Step 7 — Use composite to paginate groups
 
-Chạy composite aggregation ở mục 9 với size: 2. Sao chép chính xác after_key trả về vào request tiếp theo. Lặp đến khi response không còn after key/bucket tiếp theo.
+Run the `composite` aggregation from Section 9 with `size: 2`. Copy the exact returned `after_key` into the next request. Repeat until the response has no `after_key`/next buckets.
 
-### Bước 8 — Dọn index lab
+### Step 8 — Clean up the lab index
 
 ~~~http
 DELETE /products-top-lab
 ~~~
 
-Chỉ xóa index thử nghiệm do bạn tạo trong môi trường phát triển sau khi xác nhận không còn dữ liệu cần giữ.
+Delete only the test index you created in your development environment after confirming no data needs to be retained.
 
-## 15. Các lỗi thường gặp
+## 15. Common mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Top hit không phải document mới nhất | Quên sort theo timestamp | Khai báo sort rõ ràng |
-| Hai lần chạy chọn document khác nhau | Nhiều document trùng sort value | Thêm tie-break duy nhất với top_hits |
-| Bucket category đứng sai thứ tự mong muốn | Chỉ sort top hit, chưa sort bucket | Dùng metric sub-aggregation và terms.order |
-| Response quá lớn | Nhiều bucket nhân với top_hits size và source lớn | Giảm bucket/top size, source filtering hoặc top_metrics |
-| Không có tên/text trong top_metrics | Top metrics trả doc-value metrics, không trả full source | Dùng top_hits hoặc lưu field phù hợp |
-| Top metrics chọn document không ổn định | Sort value trùng | Dùng sort field duy nhất hoặc top_hits multi-sort |
-| Top hits chỉ trả một vài category | Terms aggregation size giới hạn số bucket | Tăng size có kiểm soát hoặc composite pagination |
-| Bucket sort không thấy mọi nhóm | Parent terms đã loại bucket trước pipeline | Dùng composite nếu cần duyệt tất cả |
-| Sản phẩm draft được chọn | Chưa filter status trước aggregation | Thêm bool filter |
-| Collapse không có doc_count | Collapse trả hits, không phải bucket aggregation | Dùng terms + top_hits nếu cần counts |
-| Inner hits làm query chậm | Mỗi group cần truy vấn bổ sung | Giảm group count/inner size và concurrency |
-| Sort field text báo lỗi hoặc không đúng | Field không có doc values | Dùng keyword multi-field hoặc numeric/date |
-| Nested top hit không phải parent doc | Đang ở nested aggregation context | Hiểu nested response hoặc dùng reverse_nested |
+| Top hit is not the newest document | Forgot to sort by timestamp | Declare `sort` explicitly |
+| Two runs pick different documents | Multiple documents share the same sort value | Add a unique tie-breaker with `top_hits` |
+| Category buckets appear in the wrong order | Sorted only `top_hits`, not the buckets | Add a metric sub-aggregation and `terms.order` |
+| Oversized response | Many buckets × `top_hits` size × large `_source` | Reduce bucket/top size, filter `_source`, or use `top_metrics` |
+| No name/text in `top_metrics` | `top_metrics` returns doc-value metrics, not full `_source` | Use `top_hits` or store suitable fields |
+| `top_metrics` selects unstable documents | Duplicate sort values | Use a unique sort field or `top_hits` multi-sort |
+| `top_hits` returns only a few categories | `terms.size` limits bucket count | Raise `size` carefully or use `composite` pagination |
+| `bucket_sort` misses groups | Parent `terms` dropped buckets before the pipeline | Use `composite` when scanning all groups |
+| Draft products get picked | Missing status filter before aggregation | Add `bool.filter` |
+| Collapse lacks `doc_count` | Collapse returns hits, not bucket aggregations | Use `terms` + `top_hits` when counts are needed |
+| `inner_hits` slows down queries | Each group runs an extra search | Reduce group count / inner size and concurrency |
+| Sorting by `text` field fails or behaves wrongly | Field lacks doc values | Use a `keyword` multi-field or numeric/date field |
+| Nested `top_hits` is not the parent doc | Running inside a nested aggregation context | Understand nested responses or use `reverse_nested` |
 
-## 16. Checklist thiết kế
+## 16. Design checklist
 
-- [ ] Đã xác định cần full document hay chỉ vài doc-value fields?
-- [ ] Dùng top_hits khi cần _source, highlight, score hoặc multi-field sort?
-- [ ] Dùng top_metrics khi chỉ cần metric fields từ top document?
-- [ ] Sort field có mapping phù hợp và có doc values?
-- [ ] Có tie-break ổn định nếu cần kết quả xác định?
-- [ ] Query filter đã loại document không hợp lệ trước aggregation?
-- [ ] Đã phân biệt bucket order với document order trong bucket?
-- [ ] Terms size có phù hợp số nhóm cần trả?
-- [ ] Dùng composite nếu cần phân trang qua nhiều group?
-- [ ] Có source filtering và giới hạn top hits size?
-- [ ] Collapse có thực sự phù hợp hơn bucket aggregation?
-- [ ] Inner hits có bị nhân chi phí theo số nhóm?
-- [ ] Đã đo payload, latency và heap trên dữ liệu gần production?
-- [ ] Java/Spring DTO chỉ expose các field cần thiết?
+- [ ] Determined whether full documents or only a few doc-value fields are required?
+- [ ] Using `top_hits` when `_source`, highlights, scores, or multi-field sorting are needed?
+- [ ] Using `top_metrics` when only metric fields from the top document are needed?
+- [ ] Sort fields have appropriate mappings and doc values?
+- [ ] Stable tie-breaker included when deterministic output is required?
+- [ ] Query filters exclude invalid documents before aggregating?
+- [ ] Bucket order clearly distinguished from document order inside buckets?
+- [ ] `terms.size` sized appropriately for the number of groups needed?
+- [ ] Using `composite` when paginating across many groups?
+- [ ] `_source` filtering and `top_hits` size bounds applied?
+- [ ] Evaluated whether collapse actually fits better than bucket aggregations?
+- [ ] Checked whether `inner_hits` multiplies cost across group counts?
+- [ ] Benchmarked payload, latency, and heap on production-like data?
+- [ ] Java/Spring DTOs expose only necessary fields?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Vì sao terms aggregation không tự trả một document đại diện?
-2. top_hits và top_metrics khác nhau ở dữ liệu trả về nào?
-3. Khi nào top_metrics tiết kiệm tài nguyên hơn top_hits?
-4. Vì sao top_metrics không phù hợp khi cần sort theo nhiều field?
-5. Điều gì xảy ra nếu nhiều document có cùng sort value trong top_metrics?
-6. Vì sao nên thêm SKU hoặc ID làm tie-break cho top_hits?
-7. Sort bucket và sort top hit có tác dụng ở cấp nào?
-8. Làm sao sort category theo tổng doanh thu nhưng lấy sản phẩm mới nhất trong mỗi category?
-9. Vì sao bucket_sort không thể khôi phục bucket bị parent terms loại?
-10. Khi nào composite aggregation phù hợp hơn terms aggregation?
-11. Field collapse khác terms + top_hits như thế nào?
-12. Collapse ảnh hưởng aggregation như thế nào?
-13. inner_hits giúp gì và có chi phí gì?
-14. Vì sao top_hits trong nested aggregation có thể trả nested hit thay vì root document?
-15. Khi nào dùng _source filtering và khi nào cân nhắc docvalue_fields?
-16. Vì sao không nên tăng top_hits size lớn trên hàng nghìn bucket?
+1. Why doesn't `terms` aggregation automatically return a representative document?
+2. How do `top_hits` and `top_metrics` differ in returned data?
+3. When is `top_metrics` more resource-efficient than `top_hits`?
+4. Why is `top_metrics` unsuitable when multi-field sorting is required?
+5. What happens when multiple documents share the same sort value in `top_metrics`?
+6. Why should SKU or ID be added as a tie-breaker in `top_hits`?
+7. At what levels do bucket sorting and top-hit sorting apply?
+8. How do you sort categories by total revenue while picking the newest product in each category?
+9. Why can't `bucket_sort` recover buckets dropped by a parent `terms` aggregation?
+10. When is `composite` aggregation more appropriate than `terms` aggregation?
+11. How does field collapse differ from `terms` + `top_hits`?
+12. How does collapse affect aggregations?
+13. What does `inner_hits` provide and at what cost?
+14. Why can `top_hits` inside a `nested` aggregation return nested hits instead of root documents?
+15. When should `_source` filtering be used and when should `docvalue_fields` be considered?
+16. Why shouldn't `top_hits.size` be raised high across thousands of buckets?
 
-### Bài tập tình huống
+### Scenario exercise
 
-Một marketplace có 20 triệu listing, hàng nghìn category và hàng triệu seller. Trang landing cần một listing mới nhất mỗi category; trang tìm kiếm cần một hit mỗi seller; dashboard cần số listing và giá đại diện mới nhất theo category/seller.
+A marketplace has 20 million listings, thousands of categories, and millions of sellers. The landing page needs the newest listing per category; the search page needs one hit per seller; a dashboard needs listing counts and latest representative prices by category/seller.
 
-Hãy thiết kế:
+Design:
 
-1. Mapping cho category, seller_id, listing_id, updated_at, price và status.
-2. Terms + top_hits cho landing page.
-3. Terms + top_metrics cho dashboard chỉ cần giá và timestamp.
-4. Field collapse + inner_hits cho search result một hit mỗi seller.
-5. Composite aggregation cho export toàn bộ category/seller group.
-6. Sort tie-break và cách xử lý listing có timestamp trùng.
-7. Filter status/tenant trước khi chọn đại diện.
-8. Giới hạn bucket, top size, inner hits và source payload.
-9. Kế hoạch benchmark latency/heap và kiểm tra response DTO Java/Spring.
+1. Mapping for `category`, `seller_id`, `listing_id`, `updated_at`, `price`, and `status`.
+2. `terms` + `top_hits` for the landing page.
+3. `terms` + `top_metrics` for the dashboard needing only price and timestamp.
+4. Field collapse + `inner_hits` for search results showing one hit per seller.
+5. `composite` aggregation for exporting all category/seller groups.
+6. Sort tie-breaking and handling listings with identical timestamps.
+7. Status/tenant filtering before selecting representatives.
+8. Limits on buckets, top size, `inner_hits`, and `_source` payloads.
+9. Benchmark plan for latency/heap and verification of Java/Spring DTO responses.
 
-Giải thích vì sao một truy vấn duy nhất với hàng nghìn bucket và nhiều top hits có thể không phù hợp cho mọi màn hình.
+Explain why a single query with thousands of buckets and many top hits may not suit every screen.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Top hits aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-metrics-top-hits-aggregation) — lấy search hits đứng đầu trong mỗi bucket.
-- [Top metrics aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-metrics-top-metrics) — lấy doc-value metrics từ document đứng đầu.
-- [Terms aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-terms-aggregation) — tạo bucket theo giá trị và sắp xếp bucket.
-- [Composite aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-composite-aggregation) — phân trang qua nhiều bucket bằng after_key.
-- [Collapse search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/collapse-search-results) — một hit đại diện cho mỗi giá trị field và inner_hits.
-- [Doc values](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/doc-values) — cấu trúc truy cập field cho sort/aggregation.
+- [Top hits aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-metrics-top-hits-aggregation) — retrieving top search hits in each bucket.
+- [Top metrics aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-metrics-top-metrics) — extracting doc-value metrics from the top document.
+- [Terms aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-terms-aggregation) — bucketing by values and sorting buckets.
+- [Composite aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-composite-aggregation) — paginating across many buckets using `after_key`.
+- [Collapse search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/collapse-search-results) — one representative hit per field value and `inner_hits`.
+- [Doc values](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/doc-values) — field access structures for sorting and aggregations.
 
-**Tiêu chí hoàn thành:** Người học chọn đúng top_hits khi cần document/hit đầy đủ và top_metrics khi chỉ cần một số doc-value fields; thiết kế được sort/tie-break ổn định; kết hợp đại diện với terms/date_histogram/composite; phân biệt bucket aggregation và field collapse; đồng thời kiểm soát số bucket, source payload và chi phí inner hits trong REST API và Java/Spring Data Elasticsearch.
+**Completion criteria:** Learners choose `top_hits` when full documents/hits are required and `top_metrics` when only a few doc-value fields are needed; design deterministic sort/tie-break rules; combine representatives with `terms`/`date_histogram`/`composite`; distinguish bucket aggregations from field collapse; and control bucket counts, source payloads, and `inner_hits` costs in both the REST API and Java/Spring Data Elasticsearch.

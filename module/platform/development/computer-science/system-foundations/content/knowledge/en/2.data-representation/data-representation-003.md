@@ -1,24 +1,24 @@
-# Phép toán bit, mặt nạ và dịch bit logic, số học
+# Bitwise Operations, Masks, and Logical vs. Arithmetic Shifts
 
-## 1. Vì sao cần thao tác trực tiếp trên bit?
+## 1. Why Operate Directly on Bits?
 
-Máy tính lưu và xử lý dữ liệu dưới dạng các bit 0 và 1. Phần lớn chương trình làm việc với số nguyên, ký tự, cấu trúc dữ liệu hoặc đối tượng cấp cao; trình biên dịch và CPU chuyển các thao tác đó thành những lệnh trên thanh ghi và bộ nhớ. Trong một số bài toán, lập trình viên cần kiểm soát trực tiếp từng bit để biểu diễn trạng thái gọn, giải mã trường dữ liệu, thao tác cờ, xử lý giao thức hoặc tối ưu một phép tính.
+Computers store and process data as bits of 0 and 1. Most programs work with integers, characters, data structures, or high-level objects; compilers and CPUs translate those operations into instructions over registers and memory. In some problems, programmers need direct control over individual bits to represent state compactly, decode data fields, manipulate flags, handle protocols, or optimize a computation.
 
-**Phép toán bit (bitwise operation)** thực hiện trên từng vị trí bit của toán hạng. **Mặt nạ bit (bit mask)** là một mẫu bit dùng để chọn, bật, tắt hoặc đảo một số vị trí. **Dịch bit (bit shift)** di chuyển các bit sang trái hoặc phải theo một số vị trí xác định.
+A **bitwise operation** operates on each bit position of its operands. A **bit mask** is a bit pattern used to select, set, clear, or toggle specific positions. A **bit shift** moves bits left or right by a specified number of positions.
 
-Các kỹ thuật này xuất hiện trong:
+These techniques appear in:
 
-- Cờ trạng thái và quyền truy cập, ví dụ một số bit biểu thị đọc, ghi và thực thi.
-- Thanh ghi điều khiển thiết bị và các trường trạng thái phần cứng.
-- Giao thức mạng, định dạng tệp và header nhị phân.
-- Mã hóa, checksum, hash và thuật toán mật mã.
-- Bộ cấp phát bộ nhớ, bitmap, bộ lập lịch và cấu trúc dữ liệu hiệu quả.
+- Status flags and access permissions, such as bits representing read, write, and execute.
+- Device control registers and hardware status fields.
+- Network protocols, file formats, and binary headers.
+- Encodings, checksums, hashes, and cryptographic algorithms.
+- Memory allocators, bitmaps, schedulers, and compact data structures.
 
-Trong môn **Computer Science System Foundations**, chủ đề này nối biểu diễn số nhị phân với logic số, kiến trúc CPU, ngôn ngữ C và cách dữ liệu được đóng gói trong bộ nhớ hoặc truyền qua hệ thống.
+In **Computer Science System Foundations**, this topic connects binary number representation with digital logic, CPU architecture, the C language, and how data is packed in memory or transmitted across a system.
 
-## 2. Đọc một giá trị dưới dạng bit
+## 2. Reading a Value as Bits
 
-Một số nguyên có độ rộng cố định gồm một số vị trí bit. Ví dụ, xét mẫu 8 bit:
+A fixed-width integer consists of a number of bit positions. For example, consider an 8-bit pattern:
 
 ~~~text
 Bit index:  7 6 5 4 3 2 1 0
@@ -26,27 +26,27 @@ Bit value:  1 0 1 1 0 0 1 0
 Weight:   128 64 32 16 8 4 2 1
 ~~~
 
-Mẫu nhị phân 10110010 có giá trị không dấu:
+The binary pattern 10110010 has an unsigned value of:
 
 \[
 128 + 32 + 16 + 2 = 178
 \]
 
-Vị trí ngoài cùng bên phải là bit thấp nhất (least significant bit, LSB), thường đánh số 0. Vị trí ngoài cùng bên trái là bit cao nhất (most significant bit, MSB), ở đây đánh số 7.
+The rightmost position is the least significant bit (LSB), usually numbered 0. The leftmost position is the most significant bit (MSB), numbered 7 here.
 
-Với một số nguyên không dấu có N bit, bit thứ k có trọng số \(2^k\), trong đó \(0 \le k < N\). Giá trị của số có thể viết:
+For an N-bit unsigned integer, bit k has weight \(2^k\), where \(0 \le k < N\). The value of the number can be written as:
 
 \[
 x = \sum_{k=0}^{N-1} b_k 2^k,\quad b_k \in \{0,1\}
 \]
 
-Ví dụ, 8 bit có 256 mẫu khác nhau, biểu diễn các giá trị không dấu từ 0 đến 255. Nếu cùng 8 bit đó được hiểu là số có dấu theo bù hai, phạm vi là -128 đến 127. Mẫu bit không tự mang ý nghĩa số nguyên có dấu hay không dấu; kiểu dữ liệu và quy ước diễn giải quyết định ý nghĩa.
+For example, 8 bits have 256 distinct patterns, representing unsigned values from 0 to 255. If the same 8 bits are interpreted as a signed two's complement number, the range is -128 to 127. A bit pattern does not inherently carry signed or unsigned meaning; the data type and interpretation convention determine its meaning.
 
-Khi viết mã, cần biết độ rộng của kiểu dữ liệu đang thao tác. Các ví dụ dưới đây dùng kiểu **uint32_t** trong C, tức kiểu số nguyên không dấu có đúng 32 bit khi implementation cung cấp kiểu này.
+When writing code, you must know the width of the data type you are manipulating. The examples below use C's **uint32_t** type, an exact-width 32-bit unsigned integer type when provided by the implementation.
 
-## 3. Bốn phép toán bit cơ bản
+## 3. Four Basic Bitwise Operations
 
-Các phép AND, OR, XOR và NOT áp dụng riêng cho từng cặp bit tương ứng.
+AND, OR, XOR, and NOT apply independently to each corresponding pair of bits.
 
 | A | B | A AND B | A OR B | A XOR B |
 |---:|---:|---:|---:|---:|
@@ -55,16 +55,16 @@ Các phép AND, OR, XOR và NOT áp dụng riêng cho từng cặp bit tương �
 | 1 | 0 | 0 | 1 | 1 |
 | 1 | 1 | 1 | 1 | 0 |
 
-### 3.1. AND — phép VÀ bit
+### 3.1. AND — Bitwise AND
 
-Kết quả bằng 1 chỉ khi cả hai bit đầu vào đều bằng 1.
+The result is 1 only when both input bits are 1.
 
 \[
 0 \land 0 = 0,\quad 0 \land 1 = 0,\quad
 1 \land 0 = 0,\quad 1 \land 1 = 1
 \]
 
-AND thường dùng để giữ lại các bit được chọn và xóa các bit còn lại. Ví dụ:
+AND is commonly used to preserve selected bits and clear the remaining bits. Example:
 
 ~~~text
   10110110
@@ -73,11 +73,11 @@ AND thường dùng để giữ lại các bit được chọn và xóa các bit
   00000110
 ~~~
 
-Mặt nạ 00001111 giữ bốn bit thấp nhất. Các bit cao hơn bị đưa về 0.
+The mask 00001111 keeps the four lowest bits. Higher bits are zeroed out.
 
-### 3.2. OR — phép HOẶC bit
+### 3.2. OR — Bitwise OR
 
-Kết quả bằng 1 nếu ít nhất một trong hai bit đầu vào bằng 1.
+The result is 1 if at least one of the two input bits is 1.
 
 ~~~text
   10110000
@@ -86,11 +86,11 @@ Kết quả bằng 1 nếu ít nhất một trong hai bit đầu vào bằng 1.
   10110101
 ~~~
 
-OR thường dùng để bật một hoặc nhiều bit mà không làm thay đổi các bit khác.
+OR is commonly used to turn on one or more bits without changing other bits.
 
-### 3.3. XOR — phép HOẶC loại trừ bit
+### 3.3. XOR — Bitwise Exclusive OR
 
-Kết quả bằng 1 khi hai bit khác nhau:
+The result is 1 when the two bits differ:
 
 \[
 0 \oplus 0 = 0,\quad 0 \oplus 1 = 1,\quad
@@ -104,18 +104,18 @@ Kết quả bằng 1 khi hai bit khác nhau:
   10111001
 ~~~
 
-XOR có một số tính chất hữu ích:
+XOR has several useful properties:
 
-- \(x \oplus 0 = x\): XOR với 0 giữ nguyên bit.
-- \(x \oplus x = 0\): XOR một giá trị với chính nó tạo ra 0.
-- \(x \oplus y = y \oplus x\): có tính giao hoán.
-- \((x \oplus y) \oplus y = x\): XOR cùng một mặt nạ hai lần khôi phục giá trị ban đầu.
+- \(x \oplus 0 = x\): XORing with 0 leaves bits unchanged.
+- \(x \oplus x = 0\): XORing a value with itself yields 0.
+- \(x \oplus y = y \oplus x\): commutative.
+- \((x \oplus y) \oplus y = x\): XORing with the same mask twice restores the original value.
 
-Vì vậy XOR thường dùng để đảo có chọn lọc một số bit, so sánh sự khác biệt giữa hai mẫu bit hoặc xây dựng một số thuật toán mã hóa và kiểm tra.
+Therefore, XOR is often used to selectively toggle specific bits, compare differences between two bit patterns, or construct cryptographic and error-checking algorithms.
 
-### 3.4. NOT — phép PHỦ ĐỊNH bit
+### 3.4. NOT — Bitwise Negation
 
-NOT đảo từng bit: 0 thành 1 và 1 thành 0.
+NOT inverts each bit: 0 becomes 1 and 1 becomes 0.
 
 ~~~text
 ~ 10110010
@@ -123,75 +123,75 @@ NOT đảo từng bit: 0 thành 1 và 1 thành 0.
   01001101
 ~~~
 
-Kết quả phụ thuộc độ rộng của kiểu dữ liệu. Với 8 bit, NOT của 10110010 là 01001101. Với 32 bit, phép NOT đảo cả 32 bit. Trong C, biểu thức ~x chịu integer promotions trước khi thực hiện, nên khi viết mã cần chú ý kiểu của toán hạng và kiểu kết quả. Nếu cần kết quả đúng 8 bit, có thể chuyển kết quả về uint8_t sau khi phủ định, chẳng hạn (uint8_t)~value. Dùng kiểu unsigned có độ rộng đã biết giúp tránh nhầm lẫn.
+The result depends on the width of the data type. In 8 bits, NOT of 10110010 is 01001101. In 32 bits, NOT inverts all 32 bits. In C, the expression ~x undergoes integer promotions before evaluation, so when writing code you must pay attention to the operand type and result type. If you need an exact 8-bit result, cast the result back to uint8_t after negation, e.g., (uint8_t)~value. Using unsigned types with known widths helps prevent confusion.
 
-## 4. Phân biệt phép toán bit và phép toán logic
+## 4. Distinguishing Bitwise Operations from Logical Operations
 
-Trong C, các toán tử bit và toán tử logic có ý nghĩa khác nhau:
+In C, bitwise operators and logical operators have different meanings:
 
-| Mục đích | Toán tử bit | Toán tử logic |
+| Purpose | Bitwise operator | Logical operator |
 |---|---|---|
 | AND | & | && |
 | OR | \| | \|\| |
 | NOT | ~ | ! |
-| XOR | ^ | Không có toán tử XOR logic riêng |
+| XOR | ^ | No dedicated logical XOR operator |
 
-Phép toán bit thao tác trên từng bit của số nguyên. Phép toán logic đánh giá điều kiện đúng hoặc sai; trong C, giá trị 0 là false và giá trị khác 0 là true, kết quả của toán tử logic có kiểu int và bằng 0 hoặc 1.
+Bitwise operations operate on individual bits of integers. Logical operations evaluate true/false conditions; in C, 0 is false and any nonzero value is true, and the result of a logical operator has type int with value 0 or 1.
 
-Ví dụ:
+Example:
 
 ~~~c
-unsigned int a = 6;  /* Nhị phân ...0110 */
-unsigned int b = 3;  /* Nhị phân ...0011 */
+unsigned int a = 6;  /* Binary ...0110 */
+unsigned int b = 3;  /* Binary ...0011 */
 
 unsigned int bits = a & b;  /* 2: ...0010 */
 int both_true = (a != 0) && (b != 0); /* 1: true */
 ~~~
 
-Một khác biệt quan trọng nữa: && và || có tính short-circuit. Nếu vế trái đã quyết định kết quả, vế phải có thể không được đánh giá. Các phép & và | không có ngữ nghĩa short-circuit đó. Dùng nhầm toán tử có thể làm thay đổi cả kết quả lẫn hành vi chương trình.
+Another important difference: && and || have short-circuit evaluation. If the left-hand side already determines the result, the right-hand side may not be evaluated. The & and | operators do not have short-circuit semantics. Using the wrong operator can alter both the result and program behavior.
 
-## 5. Mặt nạ bit là gì?
+## 5. What Is a Bit Mask?
 
-**Mặt nạ bit** là một giá trị có các bit 1 ở những vị trí cần chọn hoặc tác động. Các bit 0 thường biểu thị vị trí không quan tâm trong phép AND, OR hoặc XOR tương ứng.
+A **bit mask** is a value containing 1 bits at the positions to select or modify. Zero bits usually represent positions ignored in the corresponding AND, OR, or XOR operation.
 
-Ví dụ, mặt nạ 8 bit để chọn ba bit thấp nhất:
+For example, an 8-bit mask to select the three lowest bits:
 
 ~~~text
-Mask:       00000111
-Data:       11010110
-Data & Mask 00000110
+Mask:        00000111
+Data:        11010110
+Data & Mask: 00000110
 ~~~
 
-Mặt nạ có thể được tạo từ một bit đơn lẻ. Với chỉ số bit k:
+A mask can be constructed from a single bit. For bit index k:
 
 \[
 mask = 1 \ll k
 \]
 
-Nghĩa là dịch số 1 sang trái k vị trí. Trong mã C dùng kiểu unsigned, biểu thức nên có kiểu và độ rộng phù hợp. Chỉ số k phải nhỏ hơn số bit của kiểu dữ liệu; dịch bằng hoặc vượt quá độ rộng là hành vi không xác định trong C.
+This means shifting 1 left by k positions. In C code using unsigned types, the expression should have the appropriate type and width. The index k must be strictly less than the bit width of the type; shifting by or beyond the width is undefined behavior in C.
 
-Ví dụ, với số nguyên không dấu 32 bit, bit số 5 được chọn bởi:
+For example, for a 32-bit unsigned integer, bit 5 is selected by:
 
 ~~~c
 uint32_t mask = UINT32_C(1) << 5;
 ~~~
 
-Mẫu bit của mask có duy nhất bit 5 bằng 1, tức giá trị 32.
+The bit pattern of mask has only bit 5 equal to 1, giving the value 32.
 
-## 6. Bật, tắt, đảo và kiểm tra một bit
+## 6. Setting, Clearing, Toggling, and Testing a Bit
 
-Bốn thao tác thường gặp có thể được viết gọn bằng mặt nạ.
+Four common operations can be written concisely using a mask.
 
-Giả sử x là một giá trị unsigned và mask có bit 1 tại những vị trí cần thao tác.
+Suppose x is an unsigned value and mask has 1 bits at the positions to manipulate.
 
-| Thao tác | Biểu thức | Tác dụng |
+| Operation | Expression | Effect |
 |---|---|---|
-| Bật bit (set) | **x \|= mask** | Các bit có mask=1 trở thành 1 |
-| Tắt bit (clear) | **x &= ~mask** | Các bit có mask=1 trở thành 0 |
-| Đảo bit (toggle) | **x ^= mask** | Các bit có mask=1 bị đảo |
-| Kiểm tra bit (test) | **(x & mask) != 0** | Kiểm tra có ít nhất một bit được chọn đang bằng 1 |
+| Set bit | **x \|= mask** | Bits where mask=1 become 1 |
+| Clear bit | **x &= ~mask** | Bits where mask=1 become 0 |
+| Toggle bit | **x ^= mask** | Bits where mask=1 are inverted |
+| Test bit | **(x & mask) != 0** | Checks if at least one selected bit is 1 |
 
-Ví dụ với một cờ 8 bit ban đầu là 00010010 và mask 00000100:
+Example with an 8-bit flag initially 00010010 and mask 00000100:
 
 ~~~text
 Set:
@@ -213,7 +213,7 @@ Toggle:
   00010110
 ~~~
 
-Để kiểm tra bit thứ 4, tạo mask 00010000 rồi tính AND. Nếu kết quả khác 0, bit đó đang bật.
+To test bit 4, create mask 00010000 and compute AND. If the result is nonzero, that bit is set.
 
 ~~~c
 #include <stdint.h>
@@ -229,13 +229,13 @@ bool is_bit_set(uint32_t value, unsigned bit) {
 }
 ~~~
 
-Trong ví dụ, điều kiện bit < 32 bảo đảm số lần dịch hợp lệ. Nếu bit là đầu vào không đáng tin cậy, kiểm tra phạm vi là cần thiết trước khi dịch.
+In the example, the condition bit < 32 ensures a valid shift count. If bit comes from untrusted input, range checking is necessary before shifting.
 
-## 7. Trích xuất và cập nhật một trường bit
+## 7. Extracting and Updating a Bit Field
 
-Một số định dạng đóng gói nhiều trường trong cùng một số nguyên. Ví dụ, một byte có thể dành hai bit cho phiên bản, ba bit cho loại thông điệp và ba bit cho cờ trạng thái.
+Some formats pack multiple fields into a single integer. For instance, one byte might reserve two bits for version, three bits for message type, and three bits for status flags.
 
-Giả sử một byte có cấu trúc:
+Suppose a byte has the structure:
 
 ~~~text
 Bit:       7 6 | 5 4 3 | 2 1 0
@@ -243,29 +243,29 @@ Field:     Ver | Type  | Flags
 Width:      2  |   3   |   3
 ~~~
 
-Để trích xuất một trường, dịch trường đó về phía phải rồi AND với mặt nạ có số bit 1 bằng độ rộng trường.
+To extract a field, shift that field to the right and AND with a mask having as many 1 bits as the field width.
 
-Với trường Flags nằm ở ba bit thấp nhất:
+For the Flags field in the lowest three bits:
 
 ~~~c
 uint8_t flags = header & 0x07;
 ~~~
 
-Với trường Type ở bit 3 đến bit 5:
+For the Type field in bits 3 to 5:
 
 ~~~c
 uint8_t type = (header >> 3) & 0x07;
 ~~~
 
-Để cập nhật một trường, cần xóa trường cũ rồi chèn giá trị mới vào đúng vị trí:
+To update a field, clear the old field and insert the new value at the right position:
 
-1. Tạo mặt nạ của trường.
-2. Dịch mặt nạ đến vị trí trường.
-3. Dùng AND với phủ định mặt nạ để xóa các bit cũ.
-4. Giới hạn giá trị mới trong độ rộng trường.
-5. Dịch giá trị mới đến vị trí và OR vào.
+1. Create the field mask.
+2. Shift the mask to the field position.
+3. Use AND with the bitwise NOT of the mask to clear old bits.
+4. Constrain the new value to the field width.
+5. Shift the new value into position and OR it in.
 
-Ví dụ, thay ba bit Type trong byte:
+For example, replacing the three Type bits in the byte:
 
 ~~~c
 uint8_t header = 0xAD;
@@ -276,9 +276,9 @@ header = (uint8_t)((header & (uint8_t)~(type_mask << 3))
                  | ((type_value & type_mask) << 3));
 ~~~
 
-Giới hạn type_value bằng type_mask ngăn các bit ngoài trường làm thay đổi những trường lân cận. Trong mã sản xuất, cần bảo đảm kiểu trung gian đủ rộng và kiểm tra giá trị đầu vào trước khi chuyển kiểu.
+Constraining type_value with type_mask prevents out-of-range bits from altering neighboring fields. In production code, ensure intermediate types are wide enough and validate input values before type conversion.
 
-Một cách tổng quát với số nguyên không dấu 32 bit:
+A general approach with 32-bit unsigned integers:
 
 ~~~c
 #include <stdint.h>
@@ -305,16 +305,16 @@ bool replace_field_u32(uint32_t *value,
 }
 ~~~
 
-Điều kiện width > 32 - shift bảo đảm trường không vượt ra ngoài 32 bit. Biểu thức UINT32_MAX >> (32 - width) cũng tránh dịch 32 vị trí khi width bằng 32.
+The condition width > 32 - shift guarantees the field does not extend beyond 32 bits. The expression UINT32_MAX >> (32 - width) also avoids shifting by 32 positions when width equals 32.
 
-## 8. Dịch bit trái và dịch bit phải
+## 8. Left Shift and Right Shift
 
-Dịch bit di chuyển các bit trong một số nguyên theo một số vị trí. Hai toán tử trong C là:
+Bit shifting moves bits within an integer by a given number of positions. The two operators in C are:
 
-- Dịch trái: **x << k**
-- Dịch phải: **x >> k**
+- Left shift: **x << k**
+- Right shift: **x >> k**
 
-Ví dụ với 8 bit:
+Example with 8 bits:
 
 ~~~text
 x             = 00101101
@@ -322,15 +322,15 @@ x << 2        = 10110100
 x >> 2        = 00001011
 ~~~
 
-Khi dịch trái, các bit mới ở phía phải được điền bằng 0; các bit bị đẩy ra ngoài phía trái bị loại khỏi kết quả trong phép dịch trên giá trị không dấu có độ rộng cố định. Khi dịch phải logic, các bit mới ở phía trái được điền bằng 0.
+On a left shift, new bits on the right are filled with 0; bits shifted off the left end are discarded in fixed-width unsigned shifts. On a logical right shift, new bits on the left are filled with 0.
 
-Với kiểu unsigned có N bit, số lần dịch phải nằm trong khoảng từ 0 đến N-1. Trong C, nếu số lần dịch âm hoặc lớn hơn hay bằng độ rộng kiểu sau integer promotions, hành vi không xác định. Không được giả định phép dịch tự động lấy modulo theo độ rộng.
+For an N-bit unsigned type, the shift count must be between 0 and N-1. In C, if the shift count is negative or greater than or equal to the width of the promoted type, behavior is undefined. Never assume shifts automatically take the count modulo the width.
 
-### 8.1. Dịch logic (logical shift)
+### 8.1. Logical Shift
 
-Dịch phải logic luôn điền 0 vào các bit mới bên trái. Nó phù hợp với dữ liệu được xem như mẫu bit không dấu.
+A logical right shift always fills new bits on the left with 0. It is appropriate for data treated as an unsigned bit pattern.
 
-Ví dụ:
+Example:
 
 ~~~text
   11010000
@@ -339,13 +339,13 @@ Ví dụ:
   00011010
 ~~~
 
-Ngay cả khi bit cao nhất ban đầu là 1, dịch phải logic vẫn đưa 0 vào từ trái. Đây là hành vi cần dùng khi giải mã trường bit hoặc thao tác số nguyên không dấu.
+Even when the initial highest bit is 1, a logical right shift introduces 0 from the left. This is the behavior needed when decoding bit fields or manipulating unsigned integers.
 
-### 8.2. Dịch số học (arithmetic shift)
+### 8.2. Arithmetic Shift
 
-Dịch phải số học giữ bit dấu bằng cách lặp lại bit cao nhất ở phía trái. Trên phần cứng, đây là cách thường dùng để dịch một số có dấu theo biểu diễn bù hai.
+An arithmetic right shift preserves the sign bit by replicating the highest bit on the left. In hardware, this is the standard way to shift a signed number in two's complement representation.
 
-Ví dụ minh họa 8 bit:
+8-bit illustrative example:
 
 ~~~text
   11110000
@@ -354,60 +354,60 @@ Ví dụ minh họa 8 bit:
   11111100
 ~~~
 
-Mẫu 11110000 là -16 nếu diễn giải theo bù hai 8 bit. Dịch số học phải hai vị trí tạo mẫu 11111100, tương ứng -4.
+The pattern 11110000 is -16 if interpreted in 8-bit two's complement. An arithmetic right shift by two positions produces 11111100, corresponding to -4.
 
-Trong C, hành vi dịch phải một số nguyên có dấu âm phụ thuộc quy tắc của phiên bản chuẩn và implementation; không nên dựa vào nó để viết mã portable. Khi cần dịch logic, hãy dùng kiểu unsigned. Khi cần chia số có dấu cho lũy thừa của hai, dùng phép chia với quy tắc làm tròn được định nghĩa rõ ràng hoặc viết hàm phù hợp thay vì giả định dịch phải có dấu luôn tương đương.
+In C, right-shifting a negative signed integer depends on standard version and implementation rules; you should not rely on it for portable code. When you need a logical shift, use unsigned types. When you need to divide a signed number by a power of two, use division with well-defined rounding rules or write an appropriate function rather than assuming signed right shift is always equivalent.
 
-### 8.3. Dịch trái có dấu và tràn số
+### 8.3. Signed Left Shift and Overflow
 
-Dưới góc nhìn một từ bit N bit, dịch trái trên giá trị không dấu giữ N bit thấp, tương đương phép toán modulo \(2^N\), miễn số lần dịch hợp lệ. Trong C, phép dịch được thực hiện sau integer promotions; kiểu kết quả là kiểu của toán hạng trái sau khi nâng kiểu. Vì vậy, với kiểu nhỏ như uint8_t, phép dịch có thể được thực hiện trong int rồi mới chuyển về 8 bit. Khi cần hành vi theo độ rộng 32 bit, hãy dùng toán hạng uint32_t. Với số nguyên có dấu, dịch trái giá trị âm hoặc tạo kết quả không biểu diễn được là hành vi không xác định trong các chuẩn C phổ biến. Vì vậy, nên dùng kiểu unsigned khi thao tác bit.
+From the perspective of an N-bit word, left-shifting an unsigned value keeps the lower N bits, equivalent to arithmetic modulo \(2^N\), provided the shift count is valid. In C, shifting is performed after integer promotions; the result type is the type of the promoted left operand. Thus, for small types like uint8_t, the shift may be performed in int before converting back to 8 bits. When you need 32-bit behavior, use a uint32_t operand. For signed integers, left-shifting a negative value or producing an unrepresentable result is undefined behavior in common C standards. Therefore, use unsigned types for bit manipulation.
 
-Dịch trái cũng không tự động phát hiện tràn theo ý nghĩa nghiệp vụ. Ví dụ, dịch 100 sang trái 1 vị trí trong uint8_t có thể làm mất bit cao sau khi chuyển về 8 bit. Nếu kết quả cần nằm trong phạm vi, hãy kiểm tra trước khi dịch hoặc tính trong kiểu rộng hơn.
+Left shift also does not automatically detect domain-level overflow. For example, shifting 100 left by 1 position in uint8_t can lose the high bit after converting back to 8 bits. If the result must stay within range, check before shifting or compute in a wider type.
 
-## 9. Dịch bit và số học với lũy thừa của hai
+## 9. Bit Shifts and Power-of-Two Arithmetic
 
-Ở mức mô hình số nguyên không dấu N bit, dịch trái k vị trí tương đương nhân với \(2^k\) theo modulo \(2^N\):
+In the N-bit unsigned integer model, shifting left by k positions is equivalent to multiplying by \(2^k\) modulo \(2^N\):
 
 \[
 x \ll k \equiv x \times 2^k \pmod{2^N}
 \]
 
-Nếu kết quả không tràn khỏi N bit, có thể xem đó là phép nhân với \(2^k\). Khi áp dụng trong C, cần xét integer promotions: biểu thức dịch dùng độ rộng của kiểu toán hạng trái sau khi nâng kiểu, không nhất thiết là độ rộng ban đầu của một kiểu nhỏ như uint8_t. Dùng kiểu unsigned có độ rộng mong muốn và kiểm tra số lần dịch.
+If the result does not overflow N bits, it can be viewed as multiplying by \(2^k\). When applying this in C, consider integer promotions: the shift expression uses the width of the promoted left operand, not necessarily the original width of a small type like uint8_t. Use unsigned types of the desired width and check the shift count.
 
-Dịch phải logic trên số nguyên không dấu N bit k vị trí tương đương chia nguyên không dấu cho \(2^k\), bỏ phần dư:
+Logical right shift on an N-bit unsigned integer by k positions is equivalent to unsigned integer division by \(2^k\), discarding the remainder:
 
 \[
 x \gg k = \left\lfloor \frac{x}{2^k} \right\rfloor
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 13 = 00001101
 13 >> 1 = 00000110 = 6
-13 / 2 = 6, dư 1
+13 / 2 = 6, remainder 1
 ~~~
 
-Các bit thấp bị dịch ra chính là phần thông tin tương ứng với phần dư. Với k bit thấp, có thể lấy phần dư khi chia số nguyên không dấu cho \(2^k\) bằng mặt nạ:
+The low bits shifted out correspond directly to the remainder. For the lowest k bits, you can obtain the remainder of dividing an unsigned integer by \(2^k\) using a mask:
 
 \[
 x \bmod 2^k = x \mathbin{\&} (2^k - 1)
 \]
 
-Ví dụ, lấy ba bit thấp nhất:
+For example, extracting the lowest three bits:
 
 ~~~text
-x       = 11010110  (214)
-mask    = 00000111  (7)
-x & mask= 00000110  (6)
-214 chia 8 dư 6
+x        = 11010110  (214)
+mask     = 00000111  (7)
+x & mask = 00000110  (6)
+214 divided by 8 leaves remainder 6
 ~~~
 
-Các phép tương đương này áp dụng thuận tiện cho unsigned. Với số có dấu âm, dịch phải số học và phép chia số nguyên có thể làm tròn khác nhau; không thay phép chia có dấu bằng dịch bit nếu chưa xét quy tắc làm tròn và phạm vi.
+These equivalences apply cleanly to unsigned values. For negative signed numbers, arithmetic right shift and integer division can round differently; do not replace signed division with a bit shift without considering rounding rules and range.
 
-## 10. Cộng và trừ ở mức bit
+## 10. Addition and Subtraction at the Bit Level
 
-Bộ cộng nhị phân hoạt động theo nguyên tắc cộng từng cặp bit cùng bit nhớ (carry), tương tự phép cộng thập phân nhưng chỉ có hai chữ số 0 và 1.
+Binary adders work by adding each pair of bits along with a carry bit, similar to decimal addition but with only the digits 0 and 1.
 
 | A | B | Carry in | Sum bit | Carry out |
 |---:|---:|---:|---:|---:|
@@ -420,39 +420,39 @@ Bộ cộng nhị phân hoạt động theo nguyên tắc cộng từng cặp bi
 | 1 | 1 | 0 | 0 | 1 |
 | 1 | 1 | 1 | 1 | 1 |
 
-Với một bit cộng đầy đủ, bit tổng là A XOR B XOR Carry-in; carry-out bằng (A AND B) OR (Carry-in AND (A XOR B)). Trong mô hình cộng hai số không dấu nhiều bit, có thể lặp:
+For a full adder bit, the sum bit is A XOR B XOR Carry-in; carry-out equals (A AND B) OR (Carry-in AND (A XOR B)). In a multi-bit unsigned addition model, you can iterate:
 
 ~~~text
 sum   = a XOR b
-carry = (a AND b) dịch trái 1 bit
+carry = (a AND b) shifted left by 1 bit
 a = sum
 b = carry
 ~~~
 
-Khi carry bằng 0, sum là kết quả. Đây là mô hình khái niệm của bộ cộng; CPU thực tế dùng mạch cộng chuyên dụng để xử lý nhiều bit song song và tối ưu đường truyền carry.
+When carry becomes 0, sum is the result. This is a conceptual model of an adder; actual CPUs use dedicated adder circuits to process multiple bits in parallel and optimize carry propagation.
 
-Với biểu diễn bù hai, phép trừ có thể thực hiện bằng phép cộng với số đối:
+With two's complement representation, subtraction can be performed by adding the negation:
 
 \[
 a - b = a + (\sim b + 1)
 \]
 
-Trong một kiểu unsigned N bit, phép toán diễn ra theo modulo \(2^N\). Điều này giải thích vì sao bù hai cho phép dùng cùng mạch cộng để thực hiện cả phép cộng và trừ.
+In an N-bit unsigned type, operations occur modulo \(2^N\). This explains why two's complement allows the same adder circuitry to perform both addition and subtraction.
 
-## 11. Xoay bit (rotate)
+## 11. Bit Rotation (Rotate)
 
-Dịch bit loại bỏ những bit bị đẩy ra khỏi độ rộng. **Xoay bit (rotate)** đưa các bit bị đẩy ra quay trở lại đầu bên kia.
+Bit shifting discards bits pushed beyond the width. **Bit rotation (rotate)** feeds the pushed-out bits back into the opposite end.
 
-Ví dụ xoay trái 8 bit một vị trí:
+Example of rotating an 8-bit value left by one position:
 
 ~~~text
-Trước:       10010110
+Before:      10010110
 Rotate left: 00101101
 ~~~
 
-Bit 1 ở vị trí cao nhất được đưa vòng về vị trí thấp nhất. Xoay phải làm ngược lại.
+The bit 1 at the highest position wraps around to the lowest position. Right rotation works in reverse.
 
-Một hàm xoay trái 32 bit có thể viết:
+A 32-bit left-rotate function can be written as:
 
 ~~~c
 #include <stdint.h>
@@ -463,11 +463,11 @@ uint32_t rotate_left32(uint32_t x, unsigned count) {
 }
 ~~~
 
-Phép AND với 31 giới hạn count trong 0 đến 31. Biểu thức dịch phải cũng được đưa về số lần dịch hợp lệ khi count bằng 0. Xoay bit xuất hiện trong một số hàm hash, checksum, mã hóa và xử lý từ máy. Xoay không giống dịch: không có bit nào bị mất.
+The AND with 31 restricts count to 0 through 31. The right-shift expression is also kept within valid shift counts when count is 0. Bit rotation appears in certain hash functions, checksums, cryptography, and machine-word processing. Rotation differs from shifting: no bits are lost.
 
-## 12. Ứng dụng: cờ quyền và trạng thái
+## 12. Application: Permission and Status Flags
 
-Giả sử một chương trình cần lưu quyền đọc, ghi và thực thi trong một biến 32 bit:
+Suppose a program needs to store read, write, and execute permissions in a single 32-bit variable:
 
 ~~~c
 #include <stdint.h>
@@ -482,33 +482,33 @@ enum {
 void permissions_example(void) {
     uint32_t permissions = 0;
 
-    permissions |= PERM_READ | PERM_WRITE; /* Bật đọc và ghi. */
-    permissions &= ~PERM_WRITE;            /* Tắt quyền ghi. */
-    permissions ^= PERM_EXECUTE;           /* Đảo cờ thực thi. */
+    permissions |= PERM_READ | PERM_WRITE; /* Enable read and write. */
+    permissions &= ~PERM_WRITE;            /* Clear write permission. */
+    permissions ^= PERM_EXECUTE;           /* Toggle execute flag. */
 
     bool can_read = (permissions & PERM_READ) != 0;
     (void)can_read;
 }
 ~~~
 
-Mỗi quyền có một bit riêng. Một biến có thể lưu nhiều cờ mà không cần một biến boolean riêng cho từng cờ. OR kết hợp các quyền; AND kiểm tra hoặc lọc; AND với NOT xóa quyền; XOR đảo trạng thái.
+Each permission has its own bit. One variable can store multiple flags without needing a separate boolean variable for each flag. OR combines permissions; AND tests or filters; AND with NOT clears permissions; XOR toggles states.
 
-Trong chương trình thực tế, nên đặt tên mặt nạ có ý nghĩa, định nghĩa rõ bit nào dành cho chức năng nào và tránh dùng cùng một bit cho hai ý nghĩa khác nhau.
+In real programs, give masks meaningful names, clearly document which bit serves which function, and avoid reusing the same bit for two different meanings.
 
-## 13. Ứng dụng: giải mã một byte header
+## 13. Application: Decoding a Header Byte
 
-Giả sử một giao thức tự định nghĩa header một byte gồm:
+Suppose a custom protocol defines a one-byte header consisting of:
 
-- Hai bit cao nhất là phiên bản.
-- Ba bit tiếp theo là loại bản tin.
-- Ba bit thấp nhất là cờ.
+- Highest two bits: version.
+- Next three bits: message type.
+- Lowest three bits: flags.
 
 ~~~text
 Bit:       7 6 | 5 4 3 | 2 1 0
 Field:     Ver | Type  | Flags
 ~~~
 
-Có thể giải mã:
+It can be decoded as:
 
 ~~~c
 #include <stdint.h>
@@ -518,74 +518,73 @@ void decode_header(uint8_t header) {
     uint8_t type    = (uint8_t)((header >> 3) & 0x07);
     uint8_t flags   = (uint8_t)(header & 0x07);
 
-    /* Sử dụng version, type và flags theo giao thức. */
+    /* Use version, type, and flags according to the protocol. */
     (void)version;
     (void)type;
     (void)flags;
 }
 ~~~
 
-Ví dụ nếu header là 10101101:
+For example, if header is 10101101:
 
-- Version = 10 nhị phân = 2.
-- Type = 101 nhị phân = 5.
-- Flags = 101 nhị phân = 5.
+- Version = 10 binary = 2.
+- Type = 101 binary = 5.
+- Flags = 101 binary = 5.
 
-Việc giải mã chỉ đúng khi hai bên thống nhất độ rộng, thứ tự và ý nghĩa của các trường. Với dữ liệu nhận từ mạng hoặc tệp, cần kiểm tra độ dài đầu vào, phiên bản và các giá trị có được phép hay không trước khi sử dụng.
+Decoding is only correct when both sides agree on the width, order, and meaning of the fields. For data received from a network or file, validate input length, version, and allowed values before use.
 
-## 14. Độ rộng kiểu dữ liệu, integer promotions và tính portable trong C
+## 14. Data Type Widths, Integer Promotions, and Portability in C
 
-C có các quy tắc chuyển kiểu số nguyên trước khi thực hiện nhiều phép toán. Các kiểu nhỏ như uint8_t hoặc uint16_t thường được nâng lên int hoặc unsigned int (integer promotions). Vì vậy, biểu thức bit trên kiểu nhỏ có thể được tính trong kiểu rộng hơn rồi mới chuyển về kiểu đích.
+C has rules for converting integer types before performing many operations. Narrow types like uint8_t or uint16_t are typically promoted to int or unsigned int (integer promotions). Consequently, bitwise expressions on small types may be evaluated in a wider type before being converted to the destination type.
 
-Một số nguyên tắc an toàn:
+Several safety guidelines:
 
-- Dùng kiểu unsigned có độ rộng xác định như uint8_t, uint16_t hoặc uint32_t khi cần định nghĩa mẫu bit.
-- Dùng hằng số có kiểu phù hợp như UINT32_C(1), tránh dịch một literal có dấu không phù hợp.
-- Kiểm tra số lần dịch nhỏ hơn độ rộng của kiểu sau integer promotions.
-- Không dịch trái số âm hoặc dựa vào tràn số có dấu.
-- Không giả định dịch phải số âm có cùng hành vi trên mọi compiler.
-- Khi ghép hoặc tách trường, dùng kiểu trung gian đủ rộng và kiểm tra dữ liệu đầu vào.
-- Dùng static assertion hoặc kiểm tra ở thời điểm biên dịch nếu thuật toán phụ thuộc vào độ rộng cụ thể.
+- Use fixed-width unsigned types such as uint8_t, uint16_t, or uint32_t when defining bit patterns.
+- Use appropriately typed constants like UINT32_C(1), avoiding shifting an unsuitable signed literal.
+- Verify the shift count is strictly less than the width of the type after integer promotions.
+- Do not left-shift negative numbers or rely on signed overflow.
+- Do not assume right-shifting negative numbers behaves identically across all compilers.
+- When packing or unpacking fields, use a sufficiently wide intermediate type and validate input data.
+- Use static assertions or compile-time checks if an algorithm depends on a specific width.
 
-Ví dụ, biểu thức 1 << 31 có thể không an toàn nếu literal 1 có kiểu int có dấu 32 bit. Với dữ liệu 32 bit không dấu, nên viết:
+For example, the expression 1 << 31 may be unsafe if the literal 1 is a 32-bit signed int. For 32-bit unsigned data, write:
 
 ~~~c
 uint32_t high_bit = UINT32_C(1) << 31;
 ~~~
 
-Không được dịch 1 bit 32 vị trí trong uint32_t. Muốn tạo mặt nạ toàn bộ 32 bit, dùng UINT32_MAX thay vì tính (1u << 32) - 1.
+Never shift 1 bit by 32 positions in uint32_t. To create an all-ones 32-bit mask, use UINT32_MAX instead of computing (1u << 32) - 1.
 
-## 15. Bit numbering không đồng nghĩa với byte order
+## 15. Bit Numbering Is Not Byte Order
 
-Khi nói bit 0, bit 1 hay bit cao nhất của một số nguyên, ta đang nói về vị trí trong giá trị số theo quy ước. **Endianness** lại mô tả thứ tự các byte khi một giá trị nhiều byte được lưu trong bộ nhớ hoặc truyền theo một định dạng cụ thể.
+When referring to bit 0, bit 1, or the most significant bit of an integer, we are referring to positions within a numeric value by convention. **Endianness**, on the other hand, describes the order of bytes when a multi-byte value is stored in memory or transmitted in a specific format.
 
-Ví dụ, giá trị 0x12345678 được lưu thành các byte:
+For example, the value 0x12345678 is stored as bytes:
 
 - Big-endian: 12 34 56 78.
 - Little-endian: 78 56 34 12.
 
-Các phép AND, OR, XOR và dịch trên giá trị số không tự đổi ý nghĩa chỉ vì máy dùng little-endian hay big-endian. Nhưng khi đọc các byte từ mạng, tệp hoặc vùng nhớ rồi ghép thành một số nguyên, chương trình phải tuân theo byte order của định dạng. Không nên ép kiểu con trỏ tùy tiện để đọc dữ liệu ngoài vì còn có vấn đề alignment, aliasing và endian.
+AND, OR, XOR, and shift operations on a numeric value do not change meaning just because a machine is little-endian or big-endian. However, when reading bytes from a network, file, or memory buffer and assembling them into an integer, the program must follow the format's byte order. Do not arbitrarily cast pointers to read external data, as alignment, aliasing, and endianness issues also apply.
 
-## 16. Lỗi thường gặp khi thao tác bit
+## 16. Common Pitfalls in Bit Manipulation
 
-1. **Nhầm & với && hoặc | với ||:** một bên thao tác trên từng bit, bên kia đánh giá điều kiện logic.
-2. **Quên giới hạn số lần dịch:** dịch bằng hoặc vượt độ rộng kiểu làm hành vi không xác định trong C.
-3. **Dùng kiểu có dấu không phù hợp:** dịch trái số âm hoặc tràn số có dấu có thể gây hành vi không xác định.
-4. **Không giới hạn giá trị trường trước khi chèn:** bit ngoài trường có thể ghi đè các trường lân cận.
-5. **Nhầm phép dịch với phép xoay:** dịch làm mất bit bị đẩy ra; rotate đưa chúng quay lại đầu kia.
-6. **Cho rằng một mặt nạ luôn có cùng độ rộng:** ~mask đảo tất cả bit của kiểu sau integer promotions, không chỉ những bit được viết trong một literal ngắn.
-7. **Nhầm thứ tự bit với thứ tự byte:** bit numbering trong giá trị và endian trong bộ nhớ là hai vấn đề khác nhau.
-8. **Dùng phép dịch thay cho chia số có dấu:** kết quả với số âm có thể khác quy tắc làm tròn của phép chia.
+1. **Confusing & with && or | with ||:** one operates on individual bits, while the other evaluates logical conditions.
+2. **Forgetting to bound shift counts:** shifting by or beyond the type width causes undefined behavior in C.
+3. **Using inappropriate signed types:** left-shifting negative numbers or signed overflow can cause undefined behavior.
+4. **Failing to mask a field value before insertion:** bits outside the field can overwrite neighboring fields.
+5. **Confusing shift with rotate:** shifting discards pushed-out bits; rotating brings them back at the other end.
+6. **Assuming a mask always has the same width:** ~mask inverts all bits of the promoted type, not just the bits written in a short literal.
+7. **Confusing bit order with byte order:** bit numbering inside a value and endianness in memory are two distinct concepts.
+8. **Using shifts instead of signed division:** results for negative numbers can differ from division rounding rules.
 
-Khi gặp lỗi, hãy viết giá trị ra dạng nhị phân, đánh số bit, xác định độ rộng và thực hiện phép toán từng bước. Cách này thường làm rõ lỗi mặt nạ hoặc vị trí dịch.
+When debugging a bug, write values out in binary, number the bits, identify the width, and trace the operations step by step. This approach usually reveals mask or shift-position errors.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- Phép toán bit tác động lên từng vị trí của mẫu nhị phân; AND chọn bit, OR bật bit, XOR đảo có chọn lọc và NOT phủ định các bit.
-- Mặt nạ bit dùng để chọn, kiểm tra, bật, tắt, đảo, trích xuất hoặc cập nhật trường bit.
-- Dịch trái và dịch phải di chuyển bit; dịch logic điền 0, còn dịch số học thường lặp bit dấu trên phần cứng.
-- Với số nguyên không dấu, dịch phải tương đương chia nguyên cho lũy thừa của hai; dịch trái tương đương nhân modulo theo độ rộng nếu không xét tràn nghiệp vụ.
-- Xoay bit đưa các bit bị đẩy ra quay lại đầu kia, khác với dịch.
-- Cần hiểu độ rộng kiểu, integer promotions, số lần dịch và quy tắc số có dấu trong C.
-- Bit numbering và endianness là hai khái niệm riêng: một nói về vị trí bit trong giá trị, một nói về thứ tự byte khi lưu hoặc truyền dữ liệu.
-
+- Bitwise operations act on individual positions of a binary pattern; AND selects bits, OR sets bits, XOR selectively toggles, and NOT negates bits.
+- Bit masks are used to select, test, set, clear, toggle, extract, or update bit fields.
+- Left and right shifts move bits; logical shift fills with 0, while arithmetic shift typically replicates the sign bit in hardware.
+- For unsigned integers, right shift corresponds to integer division by a power of two; left shift corresponds to modular multiplication by the width ignoring domain overflow.
+- Bit rotation wraps shifted-out bits back to the opposite end, unlike shifting.
+- You must understand type widths, integer promotions, shift counts, and signedness rules in C.
+- Bit numbering and endianness are separate concepts: one refers to bit positions within a value, the other to byte order when storing or transmitting data.

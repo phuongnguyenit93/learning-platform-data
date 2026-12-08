@@ -1,49 +1,49 @@
-# Đọc log để nhận diện các giai đoạn khởi động
+# Reading Logs to Identify Startup Phases
 
-Khi Tomcat khởi động, nhiều thành phần được khởi tạo theo thứ tự: tiến trình Java, JVM, Bootstrap, Catalina, Server, Service, Connector, Engine, Host và các web application. Mỗi giai đoạn có thể ghi log từ logger khác nhau. Đọc log theo trình tự thời gian và nhận diện tên logger giúp xác định Tomcat đã đi đến đâu, thành phần nào đang khởi tạo và lỗi đầu tiên xuất hiện ở bước nào.
+When Tomcat starts, multiple components are initialized in order: the Java process, JVM, Bootstrap, Catalina, Server, Service, Connector, Engine, Host, and web applications. Each phase can emit log entries from different loggers. Reading logs chronologically and recognizing logger names helps determine how far Tomcat progressed, which component was initializing, and at which step the first error occurred.
 
-Một điểm cần nhớ: Tomcat khởi động thành công không đồng nghĩa mọi web application đều hoạt động đúng. Server có thể tiếp tục chạy trong khi một Context triển khai thất bại hoặc ứng dụng chưa sẵn sàng phục vụ nghiệp vụ. Vì vậy cần đọc cả log cấp máy chủ, log triển khai ứng dụng và kiểm tra endpoint sau khởi động.
+One point to remember: Tomcat starting successfully does not mean every web application is working properly. Server can continue running while a Context fails deployment or an application is not yet ready to serve business traffic. Therefore, you should read server-level logs, application deployment logs, and verify endpoints after startup.
 
-## 1. Những nơi Tomcat ghi log
+## 1. Where Tomcat Writes Logs
 
-Tomcat sử dụng JULI, một hệ thống logging dựa trên Java Util Logging được điều chỉnh cho Tomcat. Cấu hình logging mặc định thường nằm tại:
+Tomcat uses JULI, a logging system based on Java Util Logging tailored for Tomcat. Default logging configuration typically resides at:
 
 ```text
 $CATALINA_BASE/conf/logging.properties
 ```
 
-Thư mục log mặc định của instance thường là:
+The default log directory for an instance is typically:
 
 ```text
 $CATALINA_BASE/logs/
 ```
 
-Tên file cụ thể phụ thuộc logging.properties, handler được cấu hình, phiên bản Tomcat và cách chạy tiến trình. Với cấu hình mặc định phổ biến, có thể gặp:
+Exact filenames depend on logging.properties, configured handlers, Tomcat version, and how the process is launched. With common default configurations, you may encounter:
 
-| File / nguồn log | Nội dung thường thấy |
+| File / Log Source | Typical Contents |
 |---|---|
-| catalina.YYYY-MM-DD.log | Sự kiện Catalina, vòng đời Server/Service/Engine, thông báo khởi động và nhiều lỗi cấp container |
-| localhost.YYYY-MM-DD.log | Sự kiện của Host localhost, Context và triển khai web application thuộc Host đó |
-| manager.YYYY-MM-DD.log | Hoạt động của ứng dụng Manager nếu được cài đặt và sử dụng |
-| host-manager.YYYY-MM-DD.log | Hoạt động của Host Manager nếu được cài đặt và sử dụng |
-| catalina.out | stdout/stderr được chuyển hướng vào file bởi script khởi động trên một số hệ Unix/Linux |
-| Log ứng dụng | Log do ứng dụng hoặc framework tự cấu hình; có thể nằm trong thư mục riêng hoặc được chuyển đến hệ thống tập trung |
+| catalina.YYYY-MM-DD.log | Catalina events, Server/Service/Engine lifecycle, startup messages, and many container-level errors |
+| localhost.YYYY-MM-DD.log | Events for Host localhost, Contexts, and web application deployments belonging to that Host |
+| manager.YYYY-MM-DD.log | Activity of the Manager application if installed and used |
+| host-manager.YYYY-MM-DD.log | Activity of the Host Manager application if installed and used |
+| catalina.out | stdout/stderr redirected to a file by startup scripts on some Unix/Linux systems |
+| Application logs | Logs configured by the application or framework; may reside in a separate directory or be forwarded to a centralized system |
 
-Không phải mọi cài đặt đều tạo tất cả các file trên. Tên Host, handler và cấu hình riêng có thể làm thay đổi tên hoặc vị trí file.
+Not every installation creates all of the files above. Host names, handlers, and custom configurations can change filenames or locations.
 
-### catalina.out khác catalina.YYYY-MM-DD.log
+### catalina.out vs. catalina.YYYY-MM-DD.log
 
-Hai nguồn này thường bị nhầm:
+These two sources are frequently confused:
 
-- catalina.YYYY-MM-DD.log là file do JULI handler ghi theo cấu hình logging của Tomcat.
-- catalina.out thường là file nhận stdout/stderr khi dùng script chạy nền trên Unix/Linux. Nếu chạy Tomcat ở foreground, output có thể hiện trên terminal hoặc được service manager thu thập.
-- Windows Service sử dụng wrapper/service configuration để định tuyến stdout, stderr và log service; không nên mặc định sẽ có catalina.out giống môi trường Linux.
+- catalina.YYYY-MM-DD.log is written by JULI handlers according to Tomcat's logging configuration.
+- catalina.out is typically a file capturing stdout/stderr when running via background scripts on Unix/Linux. If Tomcat runs in the foreground, output may appear on the terminal or be collected by a service manager.
+- Windows Service uses wrapper/service configuration to route stdout, stderr, and service logs; do not assume catalina.out will exist as on Linux.
 
-Khi không tìm thấy lỗi trong catalina log, hãy kiểm tra cả stdout/stderr, log của service manager và log ứng dụng. Một lỗi xảy ra trước khi JULI sẵn sàng có thể chỉ xuất hiện ở console hoặc hệ thống quản lý service.
+When an error is not found in catalina logs, check stdout/stderr, service manager logs, and application logs. An error occurring before JULI is ready may only appear on the console or in the service management system.
 
-## 2. Đọc một dòng log Tomcat
+## 2. Reading a Tomcat Log Line
 
-Một dòng log thường có timestamp, mức độ, logger, tên phương thức và thông điệp. Ví dụ minh họa:
+A log entry typically has a timestamp, level, logger, method name, and message. Illustrative example:
 
 ```text
 28-Nov-2026 08:15:02.314 INFO [main]
@@ -51,70 +51,70 @@ org.apache.catalina.startup.VersionLoggerListener.log
 Server version name: Apache Tomcat/10.1.x
 ```
 
-Các thành phần:
+Components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| Timestamp | Thời điểm ghi log; cần đối chiếu timezone của JVM, máy chủ và hệ thống log tập trung |
-| Level | Mức độ như SEVERE, WARNING, INFO, CONFIG, FINE |
-| Thread | Thread phát ra log; startup thường có thread main, nhưng callback và tác vụ khác có thể dùng thread riêng |
-| Logger / class | Thành phần tạo log, ví dụ Catalina startup, core, Coyote hoặc Jasper |
-| Message | Nội dung sự kiện, thông tin cấu hình hoặc lỗi |
+| Timestamp | Time the entry was logged; check timezone alignment across JVM, host, and centralized logging |
+| Level | Severity such as SEVERE, WARNING, INFO, CONFIG, FINE |
+| Thread | Thread emitting the log; startup often shows main, while callbacks and other tasks may use separate threads |
+| Logger / class | Component generating the log, such as Catalina startup, core, Coyote, or Jasper |
+| Message | Event description, configuration info, or error |
 
-Các mức thường gặp:
+Common levels:
 
-- SEVERE: lỗi nghiêm trọng, thường cần điều tra ngay.
-- WARNING: tình trạng bất thường hoặc cấu hình có thể gây vấn đề.
-- INFO: thông tin vòng đời, triển khai và trạng thái hoạt động.
-- CONFIG / FINE / FINER / FINEST: thông tin chi tiết hơn, tùy cấu hình logging.
+- SEVERE: critical error, typically requiring immediate investigation.
+- WARNING: abnormal condition or configuration that could cause issues.
+- INFO: lifecycle, deployment, and operational status information.
+- CONFIG / FINE / FINER / FINEST: more detailed information, depending on logging configuration.
 
-Không nên chỉ tìm từ ERROR. Java Util Logging dùng SEVERE và WARNING trong nhiều thông báo lỗi; mức và cách trình bày có thể khác nếu ứng dụng dùng SLF4J, Log4j hoặc hệ thống log khác.
+Do not search only for the word ERROR. Java Util Logging uses SEVERE and WARNING in many error messages; levels and formatting may also differ if an application uses SLF4J, Log4j, or another logging system.
 
-### Nhận diện logger theo lớp
+### Identifying Loggers by Package
 
-| Logger / package thường gặp | Vai trò cần liên hệ |
+| Common Logger / Package | Associated Role |
 |---|---|
-| org.apache.catalina.startup | Bootstrap, Catalina startup, HostConfig và triển khai ứng dụng |
-| org.apache.catalina.core | Server, Service, Engine, Host, Context và vòng đời Container |
-| org.apache.coyote | Connector, protocol handler và xử lý giao thức |
-| org.apache.tomcat.util.net | Endpoint, socket và tầng mạng |
-| org.apache.jasper | JSP engine và biên dịch JSP |
-| Logger của ứng dụng/framework | Khởi tạo dependency, listener, filter, servlet và logic ứng dụng |
+| org.apache.catalina.startup | Bootstrap, Catalina startup, HostConfig, and application deployment |
+| org.apache.catalina.core | Server, Service, Engine, Host, Context, and Container lifecycle |
+| org.apache.coyote | Connector, protocol handler, and protocol processing |
+| org.apache.tomcat.util.net | Endpoint, socket, and network layer |
+| org.apache.jasper | JSP engine and JSP compilation |
+| Application/framework loggers | Dependency initialization, listeners, filters, servlets, and application logic |
 
-Tên logger giúp khoanh vùng lớp phát sinh sự kiện, nhưng không luôn chỉ ra nguyên nhân gốc. Hãy đọc thông điệp và toàn bộ stack trace, đặc biệt các dòng Caused by.
+Logger names help narrow down the layer emitting the event, though they do not always pinpoint the root cause. Read the full message and entire stack trace, especially the Caused by lines.
 
-## 3. Bức tranh tổng thể của quá trình khởi động
+## 3. Overall Picture of the Startup Process
 
-Có thể chia startup thành các giai đoạn để đọc log:
+Startup can be divided into phases for reading logs:
 
 ```mermaid
 flowchart TB
-    A["OS / Service Manager<br/>Tạo tiến trình Java"]
-    B["JVM và Bootstrap<br/>Đọc tham số, nạp runtime"]
-    C["Catalina / Server init<br/>Đọc server.xml, tạo cấu trúc"]
-    D["Service start<br/>Engine, Host và Container"]
+    A["OS / Service Manager<br/>Creates Java process"]
+    B["JVM and Bootstrap<br/>Reads args, loads runtime"]
+    C["Catalina / Server init<br/>Reads server.xml, builds structure"]
+    D["Service start<br/>Engine, Host, and Container"]
     E["Deploy web applications<br/>Context, classloader, resources"]
-    F["Connector start<br/>Bind socket và nhận kết nối"]
-    G["Server startup complete<br/>Kiểm tra endpoint và readiness"]
+    F["Connector start<br/>Binds socket and accepts connections"]
+    G["Server startup complete<br/>Checks endpoints and readiness"]
     A --> B --> C --> D --> E --> F --> G
 ```
 
-Đây là sơ đồ khái niệm. Một số log init Connector xuất hiện trước log Service start vì Tomcat có thể khởi tạo protocol handler trong giai đoạn init rồi mới start endpoint ở giai đoạn start. Thứ tự chính xác của một số dòng phụ thuộc phiên bản, cấu hình và các thành phần được bật.
+This is a conceptual diagram. Some Connector init logs appear before Service start logs because Tomcat can initialize protocol handlers during init and then start endpoints during start. The exact order of certain lines depends on version, configuration, and enabled components.
 
-Khi đọc log, hãy xác định mốc cuối cùng đã hoàn tất và mốc đầu tiên bị lỗi. Đừng giả định dòng cuối cùng trong file luôn là nguyên nhân: stack trace có thể trải dài nhiều dòng, log có thể được ghi vào nhiều file và một số thông báo tiếp theo có thể chỉ là hệ quả.
+When reading logs, identify the last completed milestone and the first failing milestone. Do not assume the last line in the file is always the cause: stack traces can span multiple lines, logs may go to multiple files, and subsequent messages may merely be downstream effects.
 
-## 4. Giai đoạn 1: OS tạo tiến trình và JVM khởi tạo
+## 4. Phase 1: OS Creates Process and JVM Initializes
 
-Trước khi Tomcat có thể ghi log Catalina, hệ điều hành phải tạo được tiến trình Java và JVM phải khởi tạo thành công.
+Before Tomcat can write Catalina logs, the OS must create the Java process and the JVM must initialize successfully.
 
-Các thông tin thường được ghi trong giai đoạn đầu gồm:
+Information commonly logged during early startup includes:
 
-- Phiên bản Tomcat và phiên bản Java đang chạy.
-- Java Home, CATALINA_HOME và CATALINA_BASE được sử dụng.
-- Các tham số JVM, system properties và classpath khởi động.
-- Các cảnh báo liên quan đến native library, module hoặc môi trường.
+- Tomcat version and Java version running.
+- Java Home, CATALINA_HOME, and CATALINA_BASE in use.
+- JVM arguments, system properties, and startup classpath.
+- Warnings regarding native libraries, modules, or environment.
 
-Ví dụ log minh họa:
+Illustrative log example:
 
 ```text
 INFO org.apache.catalina.startup.VersionLoggerListener.log
@@ -133,34 +133,34 @@ INFO org.apache.catalina.startup.VersionLoggerListener.log
 CATALINA_BASE: /opt/tomcat/instances/orders
 ```
 
-Thông điệp thực tế và trường hiển thị có thể khác theo phiên bản. Mục đích của nhóm log này là xác nhận Tomcat đang chạy bằng đúng Java và đúng instance.
+Actual messages and displayed fields vary by version. The purpose of this log group is to confirm Tomcat is running with the intended Java and the intended instance.
 
-Nếu không có bất kỳ log Catalina nào, hãy kiểm tra trước:
+If no Catalina logs exist at all, check first:
 
-1. Service manager có tạo được tiến trình Java không?
-2. Đường dẫn Java executable có tồn tại và có quyền thực thi không?
-3. JAVA_HOME, CATALINA_HOME, CATALINA_BASE có trỏ đúng vị trí không?
-4. JVM có lỗi tham số, thiếu bộ nhớ hoặc không nạp được thư viện native không?
-5. stdout/stderr của service có chứa lỗi trước khi JULI khởi tạo không?
+1. Did the service manager manage to spawn the Java process?
+2. Does the Java executable path exist and have execute permissions?
+3. Do JAVA_HOME, CATALINA_HOME, and CATALINA_BASE point to the right locations?
+4. Did the JVM encounter invalid flags, insufficient memory, or native library loading errors?
+5. Do service stdout/stderr contain errors prior to JULI initialization?
 
-Một số lỗi ở giai đoạn này như không tìm thấy Java, sai quyền file hoặc tham số JVM không hợp lệ sẽ khiến Tomcat chưa thể ghi các log startup thông thường.
+Errors at this stage—such as Java not found, wrong file permissions, or invalid JVM arguments—prevent Tomcat from writing standard startup logs.
 
-## 5. Giai đoạn 2: Bootstrap, Catalina và đọc server.xml
+## 5. Phase 2: Bootstrap, Catalina, and Parsing server.xml
 
-Bootstrap là điểm vào khởi chạy Tomcat. Nó chuẩn bị classloader và gọi Catalina để khởi tạo, nạp cấu hình và bắt đầu Server.
+Bootstrap is the entry point for launching Tomcat. It prepares classloaders and invokes Catalina to initialize, load configuration, and start Server.
 
-Trong giai đoạn init, Tomcat đọc cấu hình server.xml và tạo các thành phần như:
+During init, Tomcat reads server.xml and creates components such as:
 
-- Server và các Lifecycle Listener.
+- Server and Lifecycle Listeners.
 - GlobalNamingResources.
 - Service.
-- Executor nếu được khai báo.
-- Connector và protocol handler.
-- Engine, Host cùng các Container liên quan.
+- Executor if declared.
+- Connector and protocol handler.
+- Engine, Host, and related Containers.
 
-Nhóm log có thể nhắc đến việc khởi tạo protocol handler hoặc Listener. Nếu server.xml sai cú pháp, sai cấu trúc hoặc tham chiếu đến class không tồn tại, lỗi thường xuất hiện trong giai đoạn này.
+Log entries may mention protocol handler or Listener initialization. If server.xml has syntax errors, invalid structure, or references nonexistent classes, errors usually surface in this phase.
 
-Ví dụ lỗi XML minh họa:
+Illustrative XML error:
 
 ```text
 SEVERE org.apache.catalina.startup.Catalina.load
@@ -171,7 +171,7 @@ The element type "Connector" must be terminated
 by the matching end-tag "</Connector>".
 ```
 
-Ví dụ lỗi class:
+Illustrative class error:
 
 ```text
 SEVERE org.apache.catalina.core.StandardService.initInternal
@@ -180,15 +180,15 @@ Failed to initialize connector
 java.lang.ClassNotFoundException: com.example.CustomProtocol
 ```
 
-Khi gặp lỗi parse XML, hãy đọc vị trí dòng/cột trong thông báo và kiểm tra phần tử lồng nhau, dấu ngoặc kép, thuộc tính và thẻ đóng. Khi gặp ClassNotFoundException, xác minh class có trong thư viện mà classloader Tomcat có thể nạp và tên class trong cấu hình có chính xác không.
+When encountering XML parse errors, read the line/column position in the message and check nested elements, quotes, attributes, and closing tags. When encountering ClassNotFoundException, verify the class exists in a library loadable by Tomcat's classloader and that the class name in configuration is exact.
 
-Nếu Catalina không thể nạp cấu hình hoặc Server init thất bại, các giai đoạn deploy ứng dụng và nhận HTTP request có thể chưa bắt đầu. Sửa lỗi đầu tiên trong startup sequence rồi khởi động lại để quan sát tiến trình tiếp theo.
+If Catalina cannot load configuration or Server init fails, application deployment and HTTP request acceptance phases may not begin at all. Fix the first error in the startup sequence and restart to observe further progress.
 
-## 6. Giai đoạn 3: Server và Service bắt đầu hoạt động
+## 6. Phase 3: Server and Service Begin Operating
 
-Sau khi cấu hình được nạp và init hoàn tất, Tomcat bắt đầu vòng đời Server. Server lần lượt khởi động các Service. Một Service gắn các Connector với Engine.
+After configuration is loaded and init finishes, Tomcat starts the Server lifecycle. Server sequentially starts Services. Each Service connects Connectors to an Engine.
 
-Các mốc thường gặp:
+Common milestones:
 
 ```text
 INFO org.apache.catalina.core.StandardService.startInternal
@@ -198,22 +198,22 @@ INFO org.apache.catalina.core.StandardEngine.startInternal
 Starting Servlet engine: [Apache Tomcat/10.1.x]
 ```
 
-Các dòng này cho biết Service và Engine đang bắt đầu. Engine tiếp tục khởi động các Host và Context thuộc nó.
+These lines indicate that Service and Engine are starting. Engine proceeds to start its Hosts and Contexts.
 
-Cần phân biệt:
+Distinguish between:
 
-- Starting service: Service đang bắt đầu vòng đời.
-- Starting Servlet engine: Engine của Catalina bắt đầu hoạt động.
-- Starting ProtocolHandler: protocol endpoint của Connector được start.
-- Server startup in ... milliseconds: Catalina đã hoàn tất quá trình start Server theo góc nhìn của Tomcat.
+- Starting service: Service is starting its lifecycle.
+- Starting Servlet engine: Catalina's Engine is beginning operation.
+- Starting ProtocolHandler: Connector's protocol endpoint is starting.
+- Server startup in ... milliseconds: Catalina has finished starting Server from Tomcat's perspective.
 
-Nếu thấy log Service nhưng không thấy log Engine, hãy xem ngay sau đó có exception khi khởi động Engine, Realm, Listener, Valve hoặc Host hay không. Nếu nhiều Host được cấu hình, một Host có thể khởi động trong khi Host khác có cảnh báo hoặc lỗi riêng.
+If you see the Service log but not the Engine log, look immediately afterward for exceptions when starting Engine, Realm, Listener, Valve, or Host. If multiple Hosts are configured, one Host may start while another has warnings or separate errors.
 
-## 7. Giai đoạn 4: Host triển khai web application
+## 7. Phase 4: Host Deploys Web Applications
 
-HostConfig quản lý việc phát hiện và triển khai ứng dụng trong appBase hoặc theo Context descriptor. Trong giai đoạn startup, Tomcat có thể triển khai WAR, thư mục ứng dụng và các Context được cấu hình.
+HostConfig manages discovering and deploying applications in appBase or via Context descriptors. During startup, Tomcat can deploy WARs, application directories, and configured Contexts.
 
-Các thông báo thường gặp:
+Common messages:
 
 ```text
 INFO org.apache.catalina.startup.HostConfig.deployWAR
@@ -226,21 +226,21 @@ Deployment of web application archive
 in [1,245] ms
 ```
 
-Tùy cách triển khai, logger có thể là deployWAR, deployDirectory hoặc deployDescriptor. Tên thông điệp có thể thay đổi giữa các bản Tomcat.
+Depending on deployment method, the logger method may be deployWAR, deployDirectory, or deployDescriptor. Message wording may vary across Tomcat releases.
 
-Khi đọc phần deploy, hãy ghi lại:
+When reading the deploy section, note:
 
-- Tên WAR hoặc thư mục được triển khai.
-- Context path tương ứng.
-- Thời điểm bắt đầu và kết thúc.
-- Thời gian triển khai.
-- Cảnh báo hoặc exception xuất hiện trong cùng khoảng thời gian.
+- Name of the WAR or directory deployed.
+- Corresponding context path.
+- Start and end timestamps.
+- Deployment duration.
+- Warnings or exceptions appearing within the same time window.
 
-Nếu một WAR triển khai chậm, hãy xem log ứng dụng trong khoảng thời gian đó. Nguyên nhân có thể đến từ quét classpath, khởi tạo framework, đọc file cấu hình, truy cập database hoặc gọi dịch vụ bên ngoài trong lúc startup.
+If a WAR deploys slowly, inspect application logs during that window. Causes may include classpath scanning, framework initialization, reading configuration files, database access, or external service calls during startup.
 
-### Deploy thất bại không nhất thiết làm Server dừng
+### Deployment Failure Does Not Necessarily Stop Server
 
-Ví dụ:
+Example:
 
 ```text
 SEVERE org.apache.catalina.startup.HostConfig.deployWAR
@@ -251,22 +251,22 @@ Caused by: java.lang.IllegalStateException:
 Failed to start component [StandardContext[/orders]]
 ```
 
-Tomcat có thể tiếp tục khởi động và phục vụ các Context khác dù một ứng dụng bị lỗi. Vì vậy cần phân biệt trạng thái process, trạng thái Server và trạng thái từng Context. Một dòng Server startup complete không chứng minh mọi WAR đã deploy thành công.
+Tomcat can continue starting and serving other Contexts even if one application fails. Therefore, distinguish process state, Server state, and individual Context states. A Server startup complete line does not prove every WAR deployed successfully.
 
-## 8. Giai đoạn 5: Ứng dụng khởi tạo listener, filter và servlet
+## 8. Phase 5: Application Initializes Listeners, Filters, and Servlets
 
-Sau khi Context được tạo và web application được triển khai, Tomcat khởi tạo môi trường Servlet cho ứng dụng. Các bước cụ thể phụ thuộc cấu hình web.xml, annotation, thứ tự load-on-startup và framework được sử dụng.
+After Context is created and the web application is deployed, Tomcat initializes the Servlet environment for the application. Specific steps depend on web.xml configuration, annotations, load-on-startup ordering, and frameworks in use.
 
-Những hoạt động có thể xuất hiện trong log ứng dụng:
+Activities that may appear in application logs:
 
-- ServletContextListener nhận sự kiện context initialization.
-- Framework tạo ApplicationContext hoặc dependency container.
-- Filter được khởi tạo.
-- Servlet có load-on-startup được khởi tạo.
-- DataSource hoặc client kết nối đến dịch vụ ngoài.
-- JSP được biên dịch khi được truy cập hoặc theo cấu hình.
+- ServletContextListener receives the context initialization event.
+- Framework creates an ApplicationContext or dependency container.
+- Filters are initialized.
+- Servlets with load-on-startup are initialized.
+- DataSource or external service clients connect.
+- JSPs are compiled on access or according to configuration.
 
-Ví dụ log do ứng dụng ghi:
+Illustrative application logs:
 
 ```text
 INFO com.example.orders.BootstrapListener
@@ -279,9 +279,9 @@ INFO com.example.orders.BootstrapListener
 Orders application initialization completed
 ```
 
-Đây là log minh họa của ứng dụng, không phải thông điệp mặc định do Tomcat bảo đảm phát ra. Mỗi ứng dụng có thể dùng logger, định dạng và file khác nhau.
+These are illustrative application logs, not default messages guaranteed to be emitted by Tomcat. Each application may use different loggers, formats, and files.
 
-Nếu gặp thông báo như:
+If you encounter a message such as:
 
 ```text
 SEVERE org.apache.catalina.core.StandardContext.startInternal
@@ -289,15 +289,15 @@ One or more listeners failed to start.
 Full details will be found in the appropriate container log file
 ```
 
-hãy tìm stack trace chi tiết ở log Context hoặc log ứng dụng tương ứng. Lỗi có thể do listener ném exception, cấu hình framework sai, dependency không sẵn sàng hoặc tài nguyên JNDI không tìm thấy.
+Look for the detailed stack trace in the corresponding Context log or application log. Causes may include a listener throwing an exception, misconfigured framework settings, unavailable dependencies, or missing JNDI resources.
 
-Cũng cần kiểm tra các Servlet có load-on-startup. Nếu Servlet chỉ khởi tạo ở request đầu tiên, ứng dụng có thể deploy thành công nhưng lỗi chỉ xuất hiện khi endpoint đầu tiên được gọi.
+Also check servlets with load-on-startup. If a servlet initializes only on the first request, the application can deploy successfully while the error only appears when the first endpoint is called.
 
-## 9. Giai đoạn 6: Connector start và Server startup complete
+## 9. Phase 6: Connector Start and Server Startup Complete
 
-Connector thường được init trong quá trình khởi tạo Server và start khi Service bắt đầu. Khi protocol endpoint start thành công, Tomcat mở hoặc bind socket để nhận kết nối.
+Connectors are typically initialized during Server initialization and started when Service starts. Once the protocol endpoint starts successfully, Tomcat opens or binds the socket to accept connections.
 
-Ví dụ log:
+Log example:
 
 ```text
 INFO org.apache.coyote.AbstractProtocol.start
@@ -307,16 +307,16 @@ INFO org.apache.catalina.startup.Catalina.start
 Server startup in [4,820] milliseconds
 ```
 
-Nếu có HTTPS hoặc nhiều Connector, có thể xuất hiện nhiều dòng Starting ProtocolHandler với tên protocol và cổng khác nhau.
+With HTTPS or multiple Connectors, multiple Starting ProtocolHandler lines with different protocol names and ports may appear.
 
-Những thông điệp cần phân biệt:
+Messages to distinguish:
 
-- Initializing ProtocolHandler: tạo và cấu hình protocol handler.
-- Starting ProtocolHandler: bắt đầu endpoint; nếu thành công, Connector có thể nhận kết nối.
-- Server startup in: hoàn tất quá trình start Server.
-- HTTP health check thành công: ứng dụng thực tế đã phản hồi theo endpoint được kiểm tra.
+- Initializing ProtocolHandler: creating and configuring the protocol handler.
+- Starting ProtocolHandler: starting the endpoint; if successful, Connector can accept connections.
+- Server startup in: Server start process completed.
+- HTTP health check succeeds: the actual application responded at the checked endpoint.
 
-Nếu Connector không bind được cổng, thường có exception như:
+If Connector cannot bind the port, there is usually an exception such as:
 
 ```text
 SEVERE org.apache.tomcat.util.net.AbstractEndpoint.bind
@@ -325,20 +325,20 @@ Failed to bind to [http-nio-8080]
 java.net.BindException: Address already in use
 ```
 
-Hãy kiểm tra tiến trình đang giữ cổng, địa chỉ bind, cấu hình trùng cổng giữa các instance và quyền sử dụng cổng. Đừng chỉ đổi port khi chưa xác định service nào đang dùng cổng đó.
+Check which process holds the port, the bind address, duplicate port configurations across instances, and port permissions. Do not simply change the port without identifying which service is using it.
 
-Nếu Server startup complete nhưng không truy cập được, kiểm tra tiếp:
+If Server startup completes yet the application is unreachable, check further:
 
-- Connector đã start trên đúng địa chỉ và port chưa?
-- Firewall, security group hoặc network policy có cho phép kết nối không?
-- Reverse proxy/load balancer có trỏ đến đúng upstream không?
-- Host header có khớp virtual host không?
-- Context path và endpoint có chính xác không?
-- Ứng dụng có thật sự hoàn tất khởi tạo không?
+- Did Connector start on the expected address and port?
+- Do firewall, security group, or network policies permit connections?
+- Does the reverse proxy/load balancer point to the right upstream?
+- Does the Host header match the virtual host?
+- Are the context path and endpoint accurate?
+- Did the application genuinely finish initializing?
 
-## 10. Đọc log khởi động theo dòng thời gian
+## 10. Reading Startup Logs as a Timeline
 
-Cách đọc hiệu quả là tạo một timeline từ timestamp, logger và nội dung. Ví dụ tổng hợp:
+An effective reading technique is constructing a timeline from timestamps, loggers, and messages. Consolidated example:
 
 ```text
 08:15:00.010 INFO VersionLoggerListener
@@ -367,45 +367,45 @@ Starting ProtocolHandler ["http-nio-8080"]
 Server startup in [2,440] milliseconds
 ```
 
-Đây là timeline giả lập để minh họa. Một phiên bản hoặc cấu hình khác có thể ghi log theo thứ tự, tên logger hoặc thời lượng khác.
+This is a simulated timeline for illustration. Different versions or configurations may log in a different order, with different logger names, or different durations.
 
-Khi phân tích log thật:
+When analyzing real logs:
 
-1. Xác định dòng đầu tiên của lần khởi động bằng timestamp và thông tin version.
-2. Ghi lại CATALINA_BASE và Java version để tránh đọc nhầm log của instance khác.
-3. Tìm các mốc Service, Engine, HostConfig, Context và ProtocolHandler.
-4. Đánh dấu tất cả SEVERE, WARNING và stack trace trong khoảng startup.
-5. Tìm dòng Caused by sâu nhất có liên quan đến lỗi đầu tiên.
-6. Xác định Context nào đã deploy thành công, Context nào thất bại.
-7. Kiểm tra Connector nào đã start và cổng nào đang lắng nghe.
-8. Gọi health endpoint để xác nhận ứng dụng sẵn sàng.
+1. Identify the first line of the startup run using timestamps and version info.
+2. Note CATALINA_BASE and Java version to avoid reading another instance's logs by mistake.
+3. Locate milestones for Service, Engine, HostConfig, Context, and ProtocolHandler.
+4. Highlight all SEVERE, WARNING, and stack traces within the startup window.
+5. Locate the deepest Caused by line associated with the first error.
+6. Identify which Contexts deployed successfully and which failed.
+7. Verify which Connectors started and which ports are listening.
+8. Call the health endpoint to confirm application readiness.
 
-Không nên sắp xếp log chỉ theo thứ tự file nếu nhiều handler ghi riêng hoặc log được thu thập từ nhiều tiến trình. Dùng timestamp, instance identifier, PID, hostname và correlation context nếu có để ghép đúng sự kiện.
+Do not order logs solely by file sequence if multiple handlers write separately or logs are aggregated from multiple processes. Use timestamps, instance identifiers, PID, hostname, and correlation context if available to align events accurately.
 
-## 11. Lọc log trên Linux và Windows
+## 11. Filtering Logs on Linux and Windows
 
-Trên Linux, có thể theo dõi log khi khởi động:
+On Linux, you can follow logs during startup:
 
 ```bash
 tail -f "$CATALINA_BASE/logs/catalina.out"
 ```
 
-Tìm các mốc quan trọng trong file Catalina:
+Find key milestones in Catalina log files:
 
 ```bash
 grep -E "Starting service|Starting Servlet engine|Deploying|Deployment|Starting ProtocolHandler|Server startup|SEVERE|WARNING|Caused by" \
   "$CATALINA_BASE"/logs/catalina*.log
 ```
 
-Nếu chạy dưới systemd, log stdout/stderr của service có thể xem bằng:
+If running under systemd, service stdout/stderr logs can be viewed with:
 
 ```bash
 journalctl -u tomcat -b
 ```
 
-Tên service tomcat chỉ là ví dụ; dùng đúng unit name của máy chủ. Nếu log được ghi vào file riêng, journalctl không nhất thiết chứa toàn bộ JULI output.
+The service name tomcat is only an example; use the actual unit name on the host. If logs are written to separate files, journalctl will not necessarily contain all JULI output.
 
-Trên Windows PowerShell, có thể đọc các file log mới nhất:
+On Windows PowerShell, you can read the latest log files:
 
 ```powershell
 Get-ChildItem "$env:CATALINA_BASE\logs\catalina*.log" |
@@ -415,66 +415,66 @@ Get-ChildItem "$env:CATALINA_BASE\logs\catalina*.log" |
 Get-Content "$env:CATALINA_BASE\logs\catalina.YYYY-MM-DD.log" -Tail 200 -Wait
 ```
 
-Thay YYYY-MM-DD bằng tên file thực tế. Khi chạy Tomcat dưới dạng Windows Service, hãy kiểm tra cấu hình logging của service wrapper và Event Viewer nếu tiến trình không tạo được log Catalina.
+Replace YYYY-MM-DD with the actual filename. When running Tomcat as a Windows Service, check the service wrapper's logging configuration and Event Viewer if the process fails to produce Catalina logs.
 
-Các lệnh trên là ví dụ thao tác. Cần chọn đúng CATALINA_BASE và file log của instance đang điều tra; nhiều instance có thể ghi các file cùng tên ở thư mục base khác nhau.
+The commands above are usage examples. Ensure you select the right CATALINA_BASE and log file for the instance under investigation; multiple instances may write identically named files in different base directories.
 
-## 12. Chẩn đoán các lỗi startup thường gặp
+## 12. Diagnosing Common Startup Errors
 
-| Dấu hiệu trong log | Giai đoạn | Hướng điều tra |
+| Log Symptom | Phase | Investigation Direction |
 |---|---|---|
-| Không tìm thấy Java executable | OS / JVM launch | JAVA_HOME, PATH, quyền và service environment |
-| JVM không nhận tham số | JVM init | Kiểm tra cú pháp JVM options, phiên bản Java và memory flags |
-| XML parse error trong server.xml | Catalina init | Dòng/cột XML, thẻ đóng, cấu trúc và thuộc tính |
-| ClassNotFoundException khi init component | Server / Service init | Classpath, thư viện, tên class và classloader |
-| Address already in use | Connector start | PID đang giữ cổng, bind address, cổng trùng |
-| Keystore hoặc SSLHostConfig error | Connector init/start | File keystore, password, certificate chain, quyền đọc và cấu hình TLS |
-| Deployment failed / Context failed to start | Host / Context deploy | WAR, Context descriptor, web.xml, listener, JNDI và log ứng dụng |
-| One or more listeners failed to start | Web application init | Stack trace của ServletContextListener và dependency |
-| Server startup complete nhưng endpoint lỗi | Readiness / application | Context path, Host header, health endpoint, proxy và dependency |
-| Startup mất nhiều thời gian | Bất kỳ giai đoạn nào | Đo khoảng thời gian giữa các mốc, deploy từng WAR và tác vụ khởi tạo |
+| Java executable not found | OS / JVM launch | JAVA_HOME, PATH, permissions, and service environment |
+| JVM rejects flags | JVM init | Check JVM option syntax, Java version, and memory flags |
+| XML parse error in server.xml | Catalina init | XML line/column, closing tags, structure, and attributes |
+| ClassNotFoundException during component init | Server / Service init | Classpath, libraries, class name, and classloader |
+| Address already in use | Connector start | PID holding the port, bind address, conflicting port |
+| Keystore or SSLHostConfig error | Connector init/start | Keystore file, password, certificate chain, read permissions, and TLS config |
+| Deployment failed / Context failed to start | Host / Context deploy | WAR, Context descriptor, web.xml, listeners, JNDI, and application logs |
+| One or more listeners failed to start | Web application init | Stack trace of ServletContextListener and dependencies |
+| Server startup complete but endpoint fails | Readiness / application | Context path, Host header, health endpoint, proxy, and dependencies |
+| Startup takes too long | Any phase | Measure intervals between milestones, per-WAR deployment, and startup tasks |
 
-Một số tình huống thực tế:
+Practical scenarios:
 
-**Tomcat không có log Catalina:** kiểm tra service manager, Java executable, quyền file, stdout/stderr và cấu hình CATALINA_BASE. Có thể tiến trình chưa vào được Bootstrap hoặc không ghi được log.
+**Tomcat has no Catalina logs:** check the service manager, Java executable, file permissions, stdout/stderr, and CATALINA_BASE configuration. The process may not have reached Bootstrap or may be unable to write logs.
 
-**Tomcat có Starting service nhưng không có Starting ProtocolHandler:** kiểm tra exception ở Connector, bind address, port, protocol handler và TLS. Nếu có nhiều Connector, xác định chính xác Connector nào thất bại.
+**Tomcat shows Starting service but no Starting ProtocolHandler:** check Connector exceptions, bind address, port, protocol handler, and TLS. If there are multiple Connectors, identify exactly which Connector failed.
 
-**Một WAR không khởi động:** tìm tên WAR/Context trong HostConfig và localhost log; đọc stack trace của listener, filter, servlet hoặc framework. Kiểm tra JNDI resource và dependency mà ứng dụng cần lúc startup.
+**One WAR fails to start:** find the WAR/Context name in HostConfig and localhost logs; read stack traces from listeners, filters, servlets, or frameworks. Check JNDI resources and dependencies the application requires at startup.
 
-**Server startup complete nhưng health check thất bại:** kiểm tra Context đã deploy, ứng dụng đã hoàn tất khởi tạo, Host header, proxy route và dependency. Đừng dùng riêng trạng thái process để đánh dấu instance sẵn sàng.
+**Server startup complete but health check fails:** check deployed Contexts, whether the application finished initializing, Host header, proxy routes, and dependencies. Never use process status alone to mark an instance ready.
 
-**Startup chậm sau khi nâng cấp:** so sánh timeline trước/sau, số WAR, thời gian deploy từng ứng dụng, class scanning, logging, JNDI và thời gian kết nối dependency. Tìm giai đoạn tăng thời gian trước khi tăng timeout một cách chung chung.
+**Slow startup after an upgrade:** compare before/after timelines, WAR count, per-app deployment times, class scanning, logging, JNDI, and dependency connection times. Identify which phase grew before blindly increasing timeouts.
 
-## 13. Logging level, dung lượng và bảo vệ thông tin
+## 13. Logging Levels, Disk Usage, and Protecting Sensitive Data
 
-Khi cần tìm hiểu startup sâu hơn, có thể tăng mức log cho package cụ thể trong logging.properties. Không nên bật FINEST cho toàn bộ Catalina và Coyote trên production trong thời gian dài vì lượng log lớn có thể làm tăng I/O, dung lượng lưu trữ và chi phí xử lý.
+When deeper startup investigation is needed, you can raise the log level for a specific package in logging.properties. Do not enable FINEST across all of Catalina and Coyote in production for extended periods because large log volumes increase I/O, storage usage, and processing overhead.
 
-Một số nguyên tắc:
+Principles to follow:
 
-- Tăng log level có phạm vi cho đúng package hoặc handler cần điều tra.
-- Khôi phục log level sau khi hoàn tất troubleshooting.
-- Bảo đảm log rotation, retention và giám sát dung lượng filesystem.
-- Không ghi password, access token, cookie, session ID hoặc private key vào log.
-- Đồng bộ timezone giữa máy chủ, container runtime, proxy và hệ thống log tập trung.
-- Dùng PID, hostname, CATALINA_BASE hoặc instance name để phân biệt log khi chạy nhiều instance.
-- Lưu stack trace đầy đủ trong quá trình điều tra; không chỉ lưu dòng exception đầu tiên.
-- Phân biệt log của Tomcat với log do ứng dụng và service manager tạo ra.
+- Raise log levels selectively for the exact package or handler under investigation.
+- Restore log levels once troubleshooting is complete.
+- Ensure log rotation, retention, and filesystem capacity monitoring.
+- Do not log passwords, access tokens, cookies, session IDs, or private keys.
+- Synchronize timezones across servers, container runtimes, proxies, and centralized logging systems.
+- Use PID, hostname, CATALINA_BASE, or instance name to distinguish logs when running multiple instances.
+- Preserve full stack traces during investigation; do not capture only the first exception line.
+- Distinguish Tomcat logs from logs generated by applications and service managers.
 
-Khi chuyển log sang hệ thống tập trung, giữ timestamp gốc và metadata instance. Nếu hệ thống gom log nhiều node, timestamp sai hoặc thiếu hostname có thể làm timeline startup bị ghép nhầm giữa các máy.
+When shipping logs to a centralized system, preserve original timestamps and instance metadata. In multi-node log aggregation, skewed timestamps or missing hostnames can scramble startup timelines across machines.
 
-## 14. Checklist đọc log trước khi kết luận Tomcat đã sẵn sàng
+## 14. Checklist Before Concluding Tomcat Is Ready
 
-- [ ] Xác nhận đúng PID, Java version, CATALINA_HOME và CATALINA_BASE.
-- [ ] Tìm được log đầu tiên của lần khởi động hiện tại.
-- [ ] Đọc các mốc Bootstrap/Catalina và init Server.
-- [ ] Xác nhận Service và Engine bắt đầu.
-- [ ] Xác nhận các Host và web application quan trọng đã deploy.
-- [ ] Kiểm tra listener, filter, servlet và framework initialization của ứng dụng.
-- [ ] Xác nhận mọi Connector cần thiết đã start và bind đúng cổng.
-- [ ] Kiểm tra SEVERE, WARNING, stack trace và Caused by.
-- [ ] Gọi health endpoint qua đường truy cập thực tế, gồm cả reverse proxy nếu có.
-- [ ] Kiểm tra dependency thiết yếu như database và dịch vụ ngoài.
-- [ ] Theo dõi log sau startup để phát hiện lỗi phát sinh khi nhận request đầu tiên.
+- [ ] Confirm the correct PID, Java version, CATALINA_HOME, and CATALINA_BASE.
+- [ ] Locate the first log lines of the current startup run.
+- [ ] Read Bootstrap/Catalina and Server init milestones.
+- [ ] Confirm Service and Engine started.
+- [ ] Confirm critical Hosts and web applications deployed.
+- [ ] Check application listener, filter, servlet, and framework initialization.
+- [ ] Confirm all required Connectors started and bound the expected ports.
+- [ ] Inspect SEVERE, WARNING, stack traces, and Caused by lines.
+- [ ] Call the health endpoint over the real traffic path, including any reverse proxy.
+- [ ] Verify essential dependencies such as databases and external services.
+- [ ] Monitor logs after startup to catch errors triggered by the first requests.
 
-Đọc log theo giai đoạn giúp chuyển một file log dài thành timeline có thể kiểm chứng. Hãy bắt đầu từ môi trường tiến trình và JVM, theo dõi Catalina/Server/Service, xem quá trình deploy từng Context, rồi xác nhận Connector và health endpoint. Cách đọc này giúp phân biệt lỗi khởi động máy chủ, lỗi triển khai một ứng dụng và lỗi readiness sau khi Tomcat đã chạy.
+Reading logs phase by phase turns a long log file into a verifiable timeline. Start with process environment and JVM, follow Catalina/Server/Service, inspect each Context deployment, and finally verify Connectors and health endpoints. This approach helps distinguish server startup failures, single-application deployment failures, and post-startup readiness failures.

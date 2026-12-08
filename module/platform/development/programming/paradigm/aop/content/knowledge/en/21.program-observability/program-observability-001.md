@@ -1,31 +1,31 @@
-# Ghi nhật ký tại ranh giới nghiệp vụ thay vì mọi phương thức trong AOP
+# Logging at Business Boundaries Instead of Every Method in AOP
 
-## 1. Ý tưởng cốt lõi
+## 1. Core Idea
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), ghi nhật ký (logging) là một mối quan tâm xuyên suốt (**cross-cutting concern**): nhiều thao tác nghiệp vụ cần được quan sát theo cách nhất quán mà không chèn cùng một khối ghi log vào mọi nơi.
+In **Aspect-Oriented Programming (AOP)**, logging is a **cross-cutting concern**: many business operations need to be observed in a consistent way without inserting the same logging block everywhere.
 
-Nhưng **AOP không đồng nghĩa với việc tự động log tất cả phương thức**. Khi một tác vụ “đặt hàng” gọi hàng chục hàm để kiểm tra dữ liệu, tính giá, kiểm tra tồn kho, ghi trạng thái và gửi thông báo, log mỗi lần vào/ra hàm dễ tạo hàng trăm dòng kỹ thuật mà vẫn không trả lời được câu hỏi quan trọng: *yêu cầu đặt hàng đã được chấp nhận, bị từ chối hay thất bại?*
+However, **AOP does not mean automatically logging every method**. When an "order placement" task calls dozens of functions to validate data, calculate prices, check inventory, persist state, and send notifications, logging every method entry/exit easily produces hundreds of technical lines while still failing to answer the critical question: *was the order request accepted, rejected, or failed?*
 
-Nguyên tắc của bài này:
+The principle of this lesson:
 
-> Đặt quan sát mặc định tại **ranh giới nghiệp vụ có ý nghĩa** — nơi một hành động của người dùng, một lệnh, một job hoặc một sự kiện đi vào và cho ra kết quả — rồi chỉ thêm log ở các bước bên trong khi chúng thực sự giúp chẩn đoán hoặc đáp ứng yêu cầu vận hành.
+> Place default observation at **meaningful business boundaries** — where a user action, command, job, or event enters and produces an outcome — and add logs at internal steps only when they genuinely help diagnostics or satisfy operational requirements.
 
-“Ranh giới” ở đây là ranh giới về **ngữ nghĩa của thao tác**, không nhất thiết là lớp ngoài cùng trong chương trình hoặc mọi public method. Một lần xử lý thông điệp, một lần chạy tác vụ định kỳ, một use case xử lý giao dịch hoặc một operation của dịch vụ có thể là ranh giới phù hợp. Việc chọn điểm cắt phụ thuộc vào kiến trúc và câu hỏi cần quan sát.
+"Boundary" here refers to the **semantic boundary of the operation**, not necessarily the outermost layer of the program or every public method. A message processing execution, a scheduled job run, a transactional use case, or a service operation can be an appropriate boundary. Choosing the cut point depends on the architecture and the question that needs to be observed.
 
-### Phân biệt những khái niệm dễ nhầm
+### Distinguishing Easily Confused Concepts
 
-- **Business operation / use case:** một hành động có ý nghĩa với người sử dụng hệ thống hoặc nghiệp vụ, ví dụ “xác nhận đơn hàng”, “phê duyệt khoản chi”, “hoàn tất xuất kho”.
-- **Business boundary:** điểm bắt đầu/kết thúc có hợp đồng và kết quả của operation đó, đủ ổn định để thống kê và chẩn đoán.
-- **Join point:** điểm trong chương trình mà cơ chế AOP có thể can thiệp, như lần gọi hoặc thực thi một phương thức. Không phải mọi điểm nghiệp vụ đều mặc nhiên là join point được công cụ AOP hỗ trợ.
-- **Pointcut:** quy tắc chọn các join point cần can thiệp.
-- **Advice:** hành vi áp dụng tại điểm được chọn (trước, sau, khi ném lỗi hoặc bao quanh).
-- **Aspect:** tập hợp có tổ chức của pointcut và advice phục vụ mối quan tâm xuyên suốt.
+- **Business operation / use case:** an action meaningful to system users or the business, such as "confirm order", "approve expense", or "complete warehouse dispatch".
+- **Business boundary:** the entry/exit point with a contract and outcome for that operation, stable enough for aggregation and diagnostics.
+- **Join point:** a point in the program where an AOP mechanism can intervene, such as calling or executing a method. Not every business point is automatically a join point supported by an AOP tool.
+- **Pointcut:** a rule that selects the join points to intercept.
+- **Advice:** behavior applied at the selected point (before, after, when throwing an error, or around).
+- **Aspect:** an organized collection of pointcuts and advice serving a cross-cutting concern.
 
-**Mục đích của pointcut ở đây là chọn đúng operation; mục đích của advice là ghi lại điều có ích.** Độ bao phủ rộng không phải là chỉ số chất lượng logging.
+**The purpose of a pointcut here is to select the right operation; the purpose of advice is to record something useful.** Broad coverage is not a logging quality metric.
 
-## 2. Vì sao log mọi phương thức thường phản tác dụng?
+## 2. Why Does Logging Every Method Usually Backfire?
 
-Hãy xem đường đi đơn giản:
+Consider a simple call path:
 
 ~~~text
 placeOrder()
@@ -39,68 +39,68 @@ placeOrder()
     sendConfirmation()
 ~~~
 
-Nếu advice ghi “ENTER/EXIT” cho tất cả phương thức, chỉ một yêu cầu đã sinh ra ít nhất 18 dòng (chưa kể các thao tác bên dưới). Trong một chương trình thực, recursion, thư viện, helper và callback có thể làm số dòng tăng rất mạnh. Người đọc vẫn phải suy luận ngược xem operation nào đang diễn ra và cuối cùng có thành công không.
+If advice logs "ENTER/EXIT" for all methods, a single request already generates at least 18 lines (not counting underlying operations). In a real program, recursion, libraries, helpers, and callbacks can make the line count explode. Readers still have to deduce backward which operation is running and whether it ultimately succeeded.
 
-Những vấn đề điển hình:
+Typical problems:
 
-1. **Nhiễu tín hiệu:** các sự kiện có giá trị thấp che khuất thành công/thất bại quan trọng.
-2. **Chi phí:** format chuỗi, cấp phát đối tượng, ghi I/O, indexing và lưu trữ tăng theo số lần gọi, không theo số operation nghiệp vụ.
-3. **Khó liên kết:** log “enter calculateTax()” không cho biết nó thuộc yêu cầu đặt hàng nào nếu thiếu correlation ID.
-4. **Lộ dữ liệu:** log tham số và giá trị trả về một cách máy móc có thể ghi mật khẩu, token, thông tin thanh toán hoặc dữ liệu cá nhân.
-5. **Phụ thuộc chi tiết triển khai:** tách một phương thức thành ba helper làm số log thay đổi dù hành vi nghiệp vụ không đổi.
-6. **Lặp hoặc tự gọi lại:** advice có thể quan sát cả các lời gọi lồng nhau, đôi khi chính bộ phát log cũng khớp pointcut và gây recursion.
-7. **Diễn giải sai outcome:** phương thức nội bộ trả bình thường không có nghĩa cả use case thành công; một helper lỗi nhưng được retry thành công cũng không nhất thiết là một operation thất bại.
+1. **Signal noise:** low-value events obscure important successes/failures.
+2. **Cost:** string formatting, object allocation, I/O writes, indexing, and storage grow with the number of calls, not with the number of business operations.
+3. **Hard to correlate:** logging "enter calculateTax()" does not reveal which order request it belongs to without a correlation ID.
+4. **Data exposure:** mechanically logging parameters and return values can record passwords, tokens, payment details, or personal data.
+5. **Coupling to implementation details:** splitting a method into three helpers changes log volume even though business behavior has not changed.
+6. **Duplication or self-invocation:** advice may observe nested calls, and sometimes the log emitter itself matches the pointcut and causes recursion.
+7. **Misinterpreting outcomes:** an internal method returning normally does not mean the entire use case succeeded; a helper that fails and is retried successfully does not necessarily mean a failed operation.
 
-Ghi log ở mọi phương thức chỉ có thể phù hợp với một phiên chẩn đoán có kiểm soát, tập phương thức nhỏ hoặc công cụ trace chuyên dụng có sampling và ngân sách rõ ràng. Nó không phải chính sách ghi log nghiệp vụ mặc định.
+Logging every method may only be appropriate for a controlled diagnostic session, a small set of methods, or specialized tracing tools with explicit sampling and budgets. It is not a default business logging policy.
 
-## 3. Chọn ranh giới nghiệp vụ ở đâu?
+## 3. Where to Choose Business Boundaries?
 
-Một ranh giới tốt thường có một hoặc nhiều đặc tính:
+A good boundary typically has one or more of the following characteristics:
 
-- Có **tên operation ổn định**, phản ánh mục đích, ví dụ `order.place` hoặc `invoice.approve`.
-- Có đầu vào và kết quả đủ rõ để phân loại **success, rejected, failed, cancelled**.
-- Có thể xác định ai/cái gì khởi tạo, correlation ID và thời điểm bắt đầu.
-- Gần với nơi mã thực hiện **use case** hoặc nơi task được điều phối; cho phép quan sát đầy đủ những bước bên trong.
-- Không thay đổi chỉ vì refactor helper, cấu trúc package hoặc thuật toán.
+- Has a **stable operation name** reflecting its intent, such as `order.place` or `invoice.approve`.
+- Has inputs and results clear enough to classify **success, rejected, failed, cancelled**.
+- Can identify who/what initiated it, the correlation ID, and the start time.
+- Is close to where the code executes the **use case** or where the task is orchestrated; allows full observation of internal steps.
+- Does not change merely because helpers, package structures, or algorithms are refactored.
 
-Bảng gợi ý:
+Suggested mapping table:
 
-| Phạm vi | Nên ghi ở đâu? | Sự kiện quan tâm | Mức độ |
+| Scope | Where to log? | Events of interest | Level |
 | --- | --- | --- | --- |
-| Hành động người dùng | Điểm bắt đầu/kết thúc use case | “Đặt hàng được chấp nhận” hoặc “bị từ chối” | Mặc định |
-| Job định kỳ | Một lần chạy job, kèm run ID | “Bắt đầu, hoàn tất, thất bại, mất bao lâu” | Mặc định |
-| Message consumer | Một lần xử lý message/command | “Đã xử lý, retry, đưa vào hàng đợi lỗi” | Mặc định |
-| Giao tiếp dịch vụ bên ngoài | Điểm gọi phụ thuộc quan trọng | “Timeout, lỗi phụ thuộc, retry” | Bổ sung có chọn lọc |
-| Repository, mapper, getter, validator nhỏ | Thường không phải boundary nghiệp vụ | Log chỉ khi có lỗi bất thường đáng chẩn đoán | Hạn chế |
-| Từng bước tính toán thuần | Bên trong operation | Thường thay bằng test, metric hoặc trace khi cần | Không mặc định |
+| User action | Start/end point of use case | "Order accepted" or "rejected" | Default |
+| Scheduled job | Single job run, with run ID | "Started, completed, failed, how long it took" | Default |
+| Message consumer | Single message/command processing | "Processed, retried, sent to dead-letter queue" | Default |
+| External service communication | Important dependency call point | "Timeout, dependency error, retry" | Selective addition |
+| Repository, mapper, getter, small validator | Usually not a business boundary | Log only on unusual errors worth diagnosing | Restricted |
+| Pure computation steps | Inside an operation | Usually replaced by tests, metrics, or traces when needed | Not default |
 
-Ví dụ: một HTTP handler chỉ chuyển tham số sang use case có thể là ranh giới **giao thức**; còn use case `approvePayment` mới là ranh giới **nghiệp vụ**. Nếu log cả hai, hãy gắn vai trò rõ ràng: một bản ghi request transport, một bản ghi business outcome, cùng trace/correlation ID nhưng khác operation và khác ý nghĩa. Không ghi hai dòng tương đương chỉ vì có hai lớp.
+For example: an HTTP handler that merely forwards parameters to a use case may be a **protocol** boundary, while the `approvePayment` use case is the **business** boundary. If both are logged, assign clear roles: one record for the transport request, one record for the business outcome, sharing the same trace/correlation ID but with different operations and meanings. Do not emit two equivalent lines just because there are two layers.
 
-Đối với một operation gồm nhiều command hợp lệ, ranh giới không nhất thiết là “một phương thức”. Có thể cần một định danh workflow và các sự kiện nghiệp vụ riêng để nắm được các bước trải qua nhiều process.
+For an operation consisting of multiple valid commands, the boundary is not necessarily "a single method". A workflow identifier and dedicated business events may be needed to capture steps spanning multiple processes.
 
-## 4. Ghi điều gì ở ranh giới?
+## 4. What to Log at the Boundary?
 
-Một bản ghi có giá trị thường thể hiện **“điều gì xảy ra với một operation?”**, thay vì “hàm tên gì vừa chạy?”.
+A valuable record usually expresses **"what happened to an operation?"**, rather than "what function name just ran?".
 
-### Các trường khuyến nghị
+### Recommended Fields
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `timestamp` | Thời gian sự kiện phát sinh, có múi giờ hoặc UTC | `2026-10-20T02:00:00Z` |
-| `level` | Mức độ log, tách khỏi outcome | `INFO`, `WARN`, `ERROR` |
-| `event` | Loại sự kiện ổn định | `business_operation_finished` |
-| `operation` | Tên thao tác có cardinality thấp | `order.place` |
-| `outcome` | Kết quả đã xác định theo hợp đồng | `success`, `rejected`, `failed` |
-| `duration_ms` | Thời gian đo được, thống nhất mốc bắt đầu/kết thúc | `87.4` |
-| `correlation_id` / `trace_id` | Ghép bản ghi của cùng luồng xử lý | ID theo ngữ cảnh |
-| `error_code` | Nhóm nguyên nhân lỗi ổn định, đã được làm sạch | `INVENTORY_UNAVAILABLE` |
-| `attempt` | Lần thử, nếu có retry | `2` |
+| `timestamp` | Time the event occurred, with timezone or UTC | `2026-10-20T02:00:00Z` |
+| `level` | Log level, separate from outcome | `INFO`, `WARN`, `ERROR` |
+| `event` | Stable event type | `business_operation_finished` |
+| `operation` | Low-cardinality operation name | `order.place` |
+| `outcome` | Contract-defined outcome | `success`, `rejected`, `failed` |
+| `duration_ms` | Measured duration, consistent start/end markers | `87.4` |
+| `correlation_id` / `trace_id` | Links records from the same processing flow | Context-based ID |
+| `error_code` | Stable, sanitized error cause group | `INVENTORY_UNAVAILABLE` |
+| `attempt` | Attempt number, if retried | `2` |
 
-Các trường khác chỉ thêm khi có mục đích rõ và được phép lưu: tenant ID đã xử lý phù hợp, loại tác vụ, kích thước batch, tên phụ thuộc, version schema. Không tự động ghi toàn bộ đối tượng request/response hoặc stack trace của mọi thành công.
+Add other fields only when there is a clear purpose and permission to store them: properly sanitized tenant ID, task type, batch size, dependency name, schema version. Do not automatically log entire request/response objects or stack traces for every success.
 
-**Structured logging** (ví dụ JSON một sự kiện trên một dòng) giúp truy vấn theo operation/outcome/duration chính xác hơn so với ghép chuỗi tùy ý. Chọn tên trường và schema ổn định để dashboard, alert và hệ thống tổng hợp dùng được lâu dài.
+**Structured logging** (for example, one JSON event per line) enables more accurate querying by operation/outcome/duration than arbitrary string concatenation. Choose stable field names and schemas so dashboards, alerts, and aggregation systems remain usable over the long term.
 
-Ví dụ minh họa một bản ghi hoàn tất (các giá trị thời gian, ID và độ trễ chỉ để minh họa):
+Illustrative example of a completion record (timestamp, ID, and latency values are for illustration only):
 
 ~~~json
 {
@@ -114,53 +114,53 @@ Ví dụ minh họa một bản ghi hoàn tất (các giá trị thời gian, ID
 }
 ~~~
 
-Đây là **định dạng dữ liệu ví dụ**, không phải stdout cố định của mã Java ở phần sau. Trong hệ thống thật, cần xác định bên nào phát timestamp, cách xử lý clock, cách tạo ID, cũng như thứ tự giữa log và việc chuyển kết quả tới người gọi.
+This is an **example data format**, not the fixed stdout of the Java code later in the lesson. In a real system, you must determine which side emits timestamps, how clocks are handled, how IDs are generated, and the ordering between logging and delivering results to the caller.
 
-## 5. Chọn chiến lược sự kiện: bắt đầu và kết thúc, hay chỉ hoàn tất?
+## 5. Choosing an Event Strategy: Start and End, or Completion Only?
 
-Ba cách thường gặp:
+Three common approaches:
 
-**A. Một bản ghi khi operation kết thúc** — thường là điểm khởi đầu hiệu quả.
+**A. One record when the operation finishes** — usually an effective starting point.
 
-- Bao gồm tên operation, outcome và duration.
-- Ít bản ghi, phù hợp hệ thống có lưu lượng cao.
-- Nhược điểm: nếu tiến trình chết trước khi kết thúc, không có bản ghi hoàn tất; để phát hiện operation bị treo cần cơ chế ngoài log hoàn tất, chẳng hạn active-operation metric hoặc watchdog.
+- Includes operation name, outcome, and duration.
+- Low log volume, suitable for high-traffic systems.
+- Drawback: if the process dies before finishing, there is no completion record; detecting hung operations requires mechanisms outside completion logs, such as active-operation metrics or a watchdog.
 
-**B. Một bản ghi bắt đầu + một bản ghi kết thúc** — phù hợp operation quan trọng hoặc kéo dài.
+**B. One start record + one end record** — suitable for critical or long-running operations.
 
-- Bản ghi bắt đầu giúp nhận diện công việc đang hoạt động.
-- Bản ghi kết thúc giúp đo kết quả; cần ID/attempt để ghép cặp.
-- Có thể tăng lưu lượng log; việc thiếu dòng kết thúc không tự chứng minh một nguyên nhân cụ thể.
+- The start record helps identify work currently in flight.
+- The end record measures the outcome; requires an ID/attempt to pair them.
+- Can increase log volume; a missing end line does not by itself prove a specific cause.
 
-**C. Bản ghi kết thúc + các mốc nghiệp vụ chọn lọc** — phù hợp quy trình nhiều bước.
+**C. Completion record + selective business milestones** — suitable for multi-step workflows.
 
-- Các mốc có ngữ nghĩa như `inventory_reserved`, `payment_authorized` có ích nếu được chính nghiệp vụ xác nhận.
-- Tránh biến mọi helper call thành “milestone”.
-- Các mốc phải phân biệt trạng thái dự định và trạng thái đã được hệ thống xác nhận.
+- Semantic milestones such as `inventory_reserved` and `payment_authorized` are useful if confirmed by the business logic itself.
+- Avoid turning every helper call into a "milestone".
+- Milestones must distinguish between intended state and state confirmed by the system.
 
-Chọn một quy ước nhất quán; tránh một Aspect ghi success ở sau `proceed()` và Aspect khác lại ghi success khi kết quả bất đồng bộ hoàn tất, khiến mỗi operation thành công được đếm hai lần.
+Choose a consistent convention; avoid having one Aspect log success after `proceed()` and another Aspect also log success when the asynchronous result completes, causing every successful operation to be counted twice.
 
-## 6. Pointcut: chọn theo ý nghĩa, không theo số lượng phương thức
+## 6. Pointcuts: Select by Meaning, Not by Method Count
 
-Các cách nhận diện boundary:
+Ways to identify boundaries:
 
-1. **Đánh dấu tường minh bằng annotation hoặc metadata** trên method đại diện cho use case. Dễ review và dễ kiểm toán phạm vi; phải tránh đánh dấu helper tùy tiện.
-2. **Một interface/contract của lớp điều phối nghiệp vụ**: mọi operation công khai trong một contract được chỉ định là boundary, thay vì toàn bộ package.
-3. **Danh sách operation qua cấu hình có kiểm soát**: hữu ích khi không thể sửa source hoặc cần cấu hình instrumentation.
-4. **Quy ước package/lớp**: có thể dùng nếu cấu trúc kiến trúc thực sự ổn định, nhưng nên có exclusion rõ cho helper/internal methods.
+1. **Explicit marking via annotation or metadata** on the method representing the use case. Easy to review and audit scope; avoid marking helpers arbitrarily.
+2. **An interface/contract of the business orchestration layer:** every public operation in a designated contract is a boundary, rather than an entire package.
+3. **Controlled configuration list of operations:** useful when source code cannot be modified or instrumentation needs configuration.
+4. **Package/class conventions:** usable if the architectural structure is truly stable, but should include explicit exclusions for helpers/internal methods.
 
-Các kiểu chọn quá rộng như “mọi phương thức public”, “mọi phương thức tên bắt đầu bằng get”, hoặc “mọi phương thức trong tất cả package ứng dụng” không mô tả được ngữ nghĩa nghiệp vụ. Khi triển khai bằng proxy, weaving lúc biên dịch, lúc tải lớp hoặc một interceptor khác, tập join point có thể khác nhau; cần kiểm tra **đường gọi thực tế được instrument**. Một lời gọi nội bộ cùng đối tượng có thể không đi qua interceptor dạng proxy; các cơ chế weaving khác có đặc điểm khác. Không mặc định annotation tự khiến advice chạy: annotation là metadata, còn AOP mechanism mới thực hiện interception.
+Overly broad selectors such as "every public method", "every method starting with get", or "every method in all application packages" do not describe business semantics. When implemented via proxies, compile-time weaving, load-time weaving, or another interceptor, the set of join points may differ; verify the **actual instrumented call path**. An internal call on the same object may bypass a proxy-based interceptor; other weaving mechanisms have different characteristics. Do not assume an annotation alone makes advice run: an annotation is metadata, while the AOP mechanism performs interception.
 
-Nếu dùng annotation, định nghĩa chặt chẽ:
+If using annotations, define them strictly:
 
-- `operation` là định danh ổn định, ví dụ `order.place`, không phải UUID hay ID đơn hàng.
-- Áp dụng cho những method cụ thể đại diện use case; tránh “đánh dấu cho đủ”.
-- Rõ việc tra annotation ở interface method, implementation method hoặc quy tắc kế thừa; metadata trên một method không luôn tự kế thừa sang method override.
-- Khi đổi tên phương thức nhưng nghiệp vụ không đổi, cố gắng giữ tên operation ổn định để đồ thị lịch sử không bị đứt.
+- `operation` is a stable identifier, such as `order.place`, not a UUID or order ID.
+- Apply to specific methods representing use cases; avoid "marking just to cover everything".
+- Clarify annotation lookup on interface methods, implementation methods, or inheritance rules; metadata on a method is not always inherited by overriding methods automatically.
+- When renaming a method without changing the business operation, try to keep the operation name stable so historical charts do not break.
 
-## 7. Around advice đúng trách nhiệm
+## 7. Around Advice with Proper Responsibilities
 
-Ở một lời gọi đồng bộ, around advice điển hình có thể:
+In a synchronous call, typical around advice might do:
 
 ~~~text
 around(business operation):
@@ -179,24 +179,24 @@ around(business operation):
         rethrow
 ~~~
 
-Đây là **giả mã** minh họa điểm đặt trách nhiệm; tên hàm và kiểu lỗi chưa định nghĩa.
+This is **pseudocode** illustrating where responsibilities sit; function names and error types are not yet defined.
 
-Những điều cần giữ:
+Things to preserve:
 
-- **Không sửa kết quả nghiệp vụ** nếu chức năng của Aspect chỉ là quan sát.
-- **Không nuốt exception** và không biến một lỗi thành kết quả thành công.
-- **Không gọi proceed() hai lần**, trừ khi retry thật sự là chính sách riêng có đặc tả về idempotency.
-- **Dùng đồng hồ đơn điệu** để đo khoảng thời gian (trong Java: `System.nanoTime()`), không lấy chênh lệch wall clock có thể bị chỉnh.
-- **Giữ logging tách biệt khỏi nghiệp vụ**: nếu hệ thống log lỗi, cố gắng không làm operation thất bại theo cách ngoài ý muốn. Chiến lược xử lý lỗi logger là quyết định kiến trúc; không được bí mật bỏ qua lỗi khi log là phần của một bảo đảm kiểm toán bắt buộc.
-- **Phân loại exception theo contract**: validation rejection có thể là kết quả được dự kiến, không phải lỗi hệ thống; không thể suy ra mọi `IllegalArgumentException` đều là business rejection.
+- **Do not alter the business result** if the Aspect's role is purely observational.
+- **Do not swallow exceptions** and do not turn an error into a successful result.
+- **Do not call proceed() twice**, unless retry is genuinely a separate policy with idempotency specifications.
+- **Use a monotonic clock** to measure durations (in Java: `System.nanoTime()`), not the difference between wall-clock timestamps that can be adjusted.
+- **Keep logging decoupled from business logic:** if the logging system fails, try not to fail the operation unintentionally. The logger error-handling strategy is an architectural decision; errors must not be silently ignored when logging is part of a mandatory audit guarantee.
+- **Classify exceptions according to contract:** a validation rejection may be an expected outcome rather than a system failure; do not infer that every `IllegalArgumentException` is a business rejection.
 
-Một điểm đặc biệt: **trả về bình thường của phương thức không luôn tương đương thành công nghiệp vụ**. Phương thức có thể trả `Result.Failure`, trạng thái “pending”, hoặc CompletionStage chưa hoàn tất. Advice phải hiểu hợp đồng của operation mới gán outcome chính xác.
+A special point: **normal method return does not always equal business success**. A method might return `Result.Failure`, a "pending" status, or an incomplete `CompletionStage`. Advice must understand the operation's contract to assign the outcome accurately.
 
-## 8. Ví dụ Java 17: dynamic proxy chỉ log method được đánh dấu là boundary
+## 8. Java 17 Example: Dynamic Proxy Logging Only Methods Marked as Boundaries
 
-Ví dụ chạy độc lập dưới đây sử dụng **JDK dynamic proxy** làm cơ chế interception tối giản để minh họa AOP chung. Chỉ phương thức `placeOrder` được đánh dấu là boundary; `findStatus` và các helper nội bộ không tạo event nghiệp vụ. Đây là mô hình học tập, không phải thư viện AOP hoàn chỉnh.
+The standalone example below uses a **JDK dynamic proxy** as a minimal interception mechanism to illustrate general AOP. Only the `placeOrder` method is marked as a boundary; `findStatus` and internal helpers do not emit business events. This is a learning model, not a full AOP library.
 
-Tạo tệp **BusinessBoundaryLoggingDemo.java**:
+Create the file **BusinessBoundaryLoggingDemo.java**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -286,7 +286,7 @@ public final class BusinessBoundaryLoggingDemo {
             try {
                 return method.invoke(target, args);
             } catch (InvocationTargetException wrapper) {
-                // Phản ánh lỗi gốc của nghiệp vụ, không để lộ lớp bọc reflection.
+                // Propagate the original business error without exposing the reflection wrapper.
                 throw wrapper.getCause();
             }
         }
@@ -299,7 +299,7 @@ public final class BusinessBoundaryLoggingDemo {
                 new BoundaryAdvice(new DefaultOrderService())
         );
 
-        // Method không được đánh dấu: không tạo log nghiệp vụ.
+        // Unmarked method: emits no business log.
         System.out.println("status=" + service.findStatus("O-100"));
 
         System.out.println("result=" + service.placeOrder("O-100"));
@@ -314,14 +314,14 @@ public final class BusinessBoundaryLoggingDemo {
 }
 ~~~
 
-Chạy bằng Java 17 trở lên:
+Run with Java 17 or higher:
 
 ~~~bash
 javac BusinessBoundaryLoggingDemo.java
 java BusinessBoundaryLoggingDemo
 ~~~
 
-Đầu ra chính xác:
+Exact output:
 
 ~~~text
 status=ACTIVE
@@ -333,55 +333,55 @@ event=finished operation=order.place outcome=failure error_type=IllegalArgumentE
 caller_error=IllegalArgumentException
 ~~~
 
-### Điểm cần hiểu từ ví dụ
+### Key Takeaways from the Example
 
-- Method `placeOrder` mang metadata `@BusinessBoundary`; `findStatus` và `validate` không được log theo chính sách boundary.
-- Proxy chỉ chặn lời gọi thông qua interface `OrderService`; helper `validate` được gọi trực tiếp trong implementation. Cơ chế khác có thể cung cấp tập join point khác.
-- `Method.invoke` bọc lỗi do target ném trong `InvocationTargetException`; `callTarget` gỡ lớp bọc để caller vẫn thấy `IllegalArgumentException`.
-- Giá trị trả về `ACCEPTED` vẫn được trả về nguyên vẹn; logging không sửa business behavior.
-- `LongAdder` cho thấy vị trí ghi nhận duration dùng đồng hồ đơn điệu. Ví dụ không in duration vì giá trị phụ thuộc máy chạy; trong hệ thống thật cần đưa vào hệ thống metric với đơn vị và nhãn rõ ràng.
-- `outcome=failure` trong ví dụ chỉ có nghĩa lời gọi ném exception; chưa phân loại `rejected` theo hợp đồng nghiệp vụ. Trong chương trình thật, phải có loại kết quả/lỗi đã định nghĩa để phân biệt rejection có chủ đích với lỗi hạ tầng.
-- Code `System.out.println` chỉ để tạo đầu ra dễ kiểm tra. Logging thật nên dùng API ghi log có cấu trúc, ngưỡng level, cơ chế chống nghẽn và chính sách xử lý dữ liệu nhạy cảm.
-- Đây là instrumentation đồng bộ; với API bất đồng bộ, việc method trả về handle chưa phải thời điểm operation hoàn tất.
+- The `placeOrder` method carries `@BusinessBoundary` metadata; `findStatus` and `validate` are not logged under the boundary policy.
+- The proxy only intercepts calls through the `OrderService` interface; the `validate` helper is called directly inside the implementation. Other mechanisms may provide a different set of join points.
+- `Method.invoke` wraps exceptions thrown by the target in `InvocationTargetException`; `callTarget` unwraps it so the caller still sees `IllegalArgumentException`.
+- The return value `ACCEPTED` is returned intact; logging does not alter business behavior.
+- `LongAdder` shows where duration is recorded using a monotonic clock. The example does not print duration because the value depends on the machine; in a real system it should be fed into a metrics system with clear units and labels.
+- `outcome=failure` in the example only means the call threw an exception; it does not yet classify `rejected` per a business contract. In a real program, defined result/error types are needed to distinguish intentional rejections from infrastructure failures.
+- `System.out.println` is used solely to produce easily verifiable output. Real logging should use a structured logging API, level thresholds, backpressure protection, and sensitive-data handling policies.
+- This is synchronous instrumentation; with asynchronous APIs, returning a handle from a method is not when the operation completes.
 
-## 9. Điểm quan sát trước và sau: đủ sự kiện, tránh nhân đôi
+## 9. Before and After Observation Points: Enough Events, Avoid Duplication
 
-Nên xác định rõ **ai chịu trách nhiệm phát sự kiện chính của một operation**. Nếu các Aspect cùng bọc nhau, chúng có thể tạo bản ghi khác nhau cho cùng operation:
+It should be clear **who is responsible for emitting the primary event of an operation**. If Aspects wrap each other, they may produce different records for the same operation:
 
 ~~~text
 TracingAdvice -> BoundaryLoggingAdvice -> RetryAdvice -> businessOperation
 ~~~
 
-Trong minh họa này, một lần gọi nghiệp vụ có thể chứa nhiều attempt do retry. Nếu logging nằm ngoài retry, thường ghi một outcome cho operation tổng thể; nếu nằm trong retry, có thể ghi outcome từng attempt. Thứ tự thực thi và phạm vi pointcut quyết định ý nghĩa kết quả, không thể suy đoán chỉ từ tên Aspect.
+In this illustration, a single business call may contain multiple attempts due to retries. If logging sits outside retry, it typically records one outcome for the overall operation; if it sits inside retry, it may record the outcome of each attempt. Execution order and pointcut scope determine the meaning of the results and cannot be guessed from Aspect names alone.
 
-Quy ước nên phân biệt:
+Conventions worth distinguishing:
 
-- **Operation:** một lần người dùng hoặc hệ thống yêu cầu thực hiện việc.
-- **Attempt:** một lượt thử của operation, có thể có nhiều lần khi retry.
-- **Step:** một mốc có ý nghĩa nghiệp vụ hoặc hạ tầng bên trong.
-- **Dependency call:** một lần gọi dịch vụ bên ngoài, có thể nhiều hơn một trong một attempt.
+- **Operation:** a single user or system request to perform work.
+- **Attempt:** a single try of an operation, of which there can be multiple during retries.
+- **Step:** a meaningful business or infrastructure milestone inside.
+- **Dependency call:** a single call to an external service, possibly more than one within an attempt.
 
-Ví dụ, một operation cuối cùng thành công sau hai lần retry không nên mặc định tạo hai sự kiện “order.place failed” ở cấp operation. Nếu cần quan sát attempt, đặt các bản ghi có tên `attempt_failed`, `attempt_succeeded` cùng attempt number và ID của operation. Điều này giúp alert phản ánh lỗi thực thay vì chênh lệch do cơ chế retry.
+For example, an operation that ultimately succeeds after two retries should not by default produce two "order.place failed" events at the operation level. If attempt visibility is needed, emit records named `attempt_failed` and `attempt_succeeded` along with the attempt number and the operation's ID. This ensures alerts reflect real failures rather than discrepancies caused by retry mechanisms.
 
-## 10. Đo thời gian đúng cấp độ
+## 10. Measuring Duration at the Right Level
 
-Logging AOP thường bổ sung duration; nhưng định nghĩa mốc đo phải rõ:
+AOP logging often adds duration, so measurement boundaries must be clearly defined:
 
-| Loại thời gian | Bắt đầu | Kết thúc | Dùng khi |
+| Duration Type | Start | End | When to Use |
 | --- | --- | --- | --- |
-| Invocation duration | Trước `proceed()` | Khi `proceed()` trả về hoặc ném lỗi | Đo lời gọi đồng bộ |
-| End-to-end async duration | Khi operation được chấp nhận | Khi kết quả cuối của operation được xác nhận | Đo trải nghiệm/tổng thời gian workflow |
-| Queue waiting time | Khi gửi task | Khi task bắt đầu thực thi | Phân tích nghẽn hàng đợi |
-| Task processing time | Khi task thực sự bắt đầu | Khi task thực sự dừng | Phân tích khối lượng xử lý |
-| Attempt duration | Bắt đầu attempt | Kết thúc attempt | Phân tích retry |
+| Invocation duration | Before `proceed()` | When `proceed()` returns or throws | Measuring synchronous calls |
+| End-to-end async duration | When operation is accepted | When final operation outcome is confirmed | Measuring user experience / total workflow time |
+| Queue waiting time | When task is submitted | When task starts executing | Analyzing queue congestion |
+| Task processing time | When task actually starts | When task actually stops | Analyzing processing workload |
+| Attempt duration | Start of attempt | End of attempt | Analyzing retries |
 
-Một `CompletionStage` có thể được trả về ngay trong vài microsecond trong khi công việc chạy vài giây. Nếu advice ghi success ngay sau `proceed()`, log có thể chỉ xác nhận **submission thành công**, không phải **operation thành công**. Cách phù hợp là quan sát tín hiệu completion của contract hoặc đặt instrumentation ở nơi thực thi; không gọi `join()`/`get()` trong advice chỉ để chờ kết quả vì dễ phá vỡ tính bất đồng bộ.
+A `CompletionStage` may return within microseconds while the work runs for several seconds. If advice logs success right after `proceed()`, the log may only confirm **successful submission**, not **successful operation**. The appropriate approach is to observe the contract's completion signal or place instrumentation where execution happens; do not call `join()`/`get()` inside advice just to wait for the result, as that breaks asynchronicity.
 
-Khi một stage timeout hoặc bị hủy, cần phân biệt **handle đã hoàn tất** với **task thực tế đã dừng và cleanup xong**. Mốc completion nào được ghi phải mô tả trung thực. Với callback và publisher lười, cũng phải hiểu vòng đời callback hoặc subscription trước khi gắn logging; không tự subscribe chỉ để kích hoạt log vì có thể làm chạy thêm công việc.
+When a stage times out or is cancelled, distinguish between **handle completed** and **actual task stopped and cleanup finished**. Whichever completion milestone is recorded must be described accurately. With callbacks and lazy publishers, you must also understand the callback or subscription lifecycle before attaching logging; do not subscribe yourself just to trigger logs, as that may cause extra work to run.
 
-## 11. Truyền correlation context và theo dõi yêu cầu xuyên luồng
+## 11. Propagating Correlation Context and Tracking Requests Across Threads
 
-Một bản ghi outcome có thể đúng nhưng vẫn khó tìm nếu không liên kết với bản ghi của bước khác. Dùng **correlation ID** hoặc **trace ID** xuyên suốt đường xử lý:
+An outcome record may be accurate yet still hard to find if it is not linked to records from other steps. Use a **correlation ID** or **trace ID** across the processing path:
 
 ~~~text
 request received: correlation_id = C42
@@ -391,146 +391,146 @@ request received: correlation_id = C42
   -> order.place finished: C42, outcome = success
 ~~~
 
-Đây là sơ đồ ví dụ. Trong triển khai thật:
+This is an illustrative diagram. In real implementations:
 
-- Tạo hoặc xác thực ID ở ranh giới đầu vào; không nhận mọi giá trị client cung cấp mà không kiểm tra độ dài, ký tự và chính sách tin cậy.
-- Truyền ID qua lời gọi có chủ đích; không dùng ID khách hàng làm correlation ID mặc định.
-- Với thread pool hoặc callback, không giả định `ThreadLocal` tự đi theo tác vụ. Chụp **dữ liệu ngữ cảnh bất biến** rồi gắn/tháo scope ở luồng thực thi bằng try/finally.
-- Xác định quan hệ giữa log, span của distributed tracing và metric. Log cung cấp sự kiện chi tiết; trace liên kết các thao tác theo thời gian; metric cho biết tỷ lệ lỗi và phân phối độ trễ. Chúng bổ trợ nhau, không phải thay thế lẫn nhau.
-- Không mở một scope gắn với luồng gọi rồi giữ nguyên đến khi công việc nền hoàn tất nếu scope không được thiết kế cho vòng đời đó.
+- Generate or validate the ID at the ingress boundary; do not accept arbitrary client-supplied values without checking length, characters, and trust policy.
+- Propagate the ID explicitly across calls; do not use a customer ID as the default correlation ID.
+- With thread pools or callbacks, do not assume `ThreadLocal` automatically follows tasks. Capture **immutable context data** and attach/detach the scope on the executing thread using `try`/`finally`.
+- Clarify the relationship between logs, distributed tracing spans, and metrics. Logs provide detailed events; traces link operations over time; metrics show error rates and latency distributions. They complement one another rather than replacing one another.
+- Do not open a scope bound to the calling thread and keep it alive until background work completes if the scope is not designed for that lifecycle.
 
-Có trace ID không có nghĩa log đủ thông tin nghiệp vụ. Trường `operation`, `outcome` và `error_code` vẫn quan trọng để query theo nghiệp vụ.
+Having a trace ID does not mean logs contain enough business information. The `operation`, `outcome`, and `error_code` fields remain essential for business-level queries.
 
-## 12. An toàn dữ liệu và cardinality
+## 12. Data Safety and Cardinality
 
-Chính sách ghi log tại boundary cần bảo vệ dữ liệu ngay từ lúc thiết kế:
+Boundary logging policies must protect data by design:
 
-**Không tự động ghi:** mật khẩu, token, authorization header, session secret, private key, thông tin thẻ thanh toán, nội dung tài liệu nhạy cảm, request/response object đầy đủ hoặc stack trace chứa giá trị cá nhân. Ngay cả `toString()` của object cũng có thể tiết lộ dữ liệu.
+**Do not automatically log:** passwords, tokens, authorization headers, session secrets, private keys, payment card details, sensitive document contents, full request/response objects, or stack traces containing personal values. Even an object's `toString()` can leak data.
 
-**Ưu tiên:** tên operation cố định, mã lỗi đã chuẩn hóa, độ trễ, trạng thái, attempt và correlation ID được tạo đúng chính sách. Với mã nghiệp vụ cần tìm kiếm, cân nhắc surrogate ID, hashing có quy tắc và kiểm soát quyền truy cập; hashing không tự bảo đảm ẩn danh.
+**Prefer:** fixed operation names, standardized error codes, latency, status, attempt, and policy-compliant correlation IDs. For business identifiers needed for lookup, consider surrogate IDs, governed hashing, and access controls; hashing does not automatically guarantee anonymity.
 
-**Cardinality:** nếu dùng `orderId`, `userId`, URL có ID, hoặc nội dung exception làm **label metric**, hệ thống metric có thể nổ số lượng time series. Tên operation và error code nên thuộc tập hữu hạn; ID có thể nằm trong log khi được phép nhưng không nên làm label thống kê phổ biến.
+**Cardinality:** using `orderId`, `userId`, URLs containing IDs, or exception messages as **metric labels** can cause the metrics system to explode in time-series count. Operation names and error codes should belong to a finite set; IDs may appear in logs when permitted, but should not be common statistical labels.
 
-**Phân loại mức log:**
+**Log level classification:**
 
-- `INFO`: sự kiện hoàn tất quan trọng, có giới hạn lưu lượng.
-- `WARN`: từ chối hay retry cần chú ý, nhưng có thể nằm trong hoạt động dự kiến.
-- `ERROR`: lỗi bất thường hoặc failure ảnh hưởng mục tiêu vận hành.
+- `INFO`: important completion events, volume-bounded.
+- `WARN`: rejections or retries worth noting, though potentially part of expected behavior.
+- `ERROR`: abnormal errors or failures affecting operational goals.
 
-Level không đồng nhất outcome: `rejected` vì quy tắc nghiệp vụ có thể chỉ ở INFO/WARN; một operation cuối cùng thành công sau retry có thể có WARN cho từng attempt. Chính sách cần dựa trên tính chất lỗi và mục tiêu vận hành.
+Level is not identical to outcome: a `rejected` outcome from a business rule may only be INFO/WARN; an operation that ultimately succeeds after retries may have WARN entries for each attempt. Policy should be based on the nature of the failure and operational goals.
 
-**Log injection:** nội dung người dùng không đáng tin có thể chứa newline và cấu trúc giả. Dùng encoder/structured logger và giới hạn kích thước thay vì ghép raw input vào log line.
+**Log injection:** untrusted user content can contain newlines and forged structure. Use encoders/structured loggers and size limits instead of concatenating raw input into log lines.
 
-## 13. Sampling, volume và khả năng vận hành
+## 13. Sampling, Volume, and Operability
 
-Boundary logging vẫn có thể phát lượng log rất lớn. Thiết kế cần có **ngân sách log**:
+Boundary logging can still emit huge volumes of logs. Designs need a **logging budget**:
 
-1. Luôn giữ những failure quan trọng theo chính sách giữ lại; có thể sampling các success lưu lượng cao nhưng phải biết tỷ lệ lấy mẫu.
-2. Dùng metric counter cho số operation thành công/thất bại và histogram cho latency; tránh tổng hợp tỷ lệ lỗi chỉ từ log đã sampling.
-3. Quyết định nơi xử lý backpressure: queue logger, giới hạn buffer, chính sách drop/fallback. Blocking logger có thể làm tăng latency của operation.
-4. Đặt retention và quyền truy cập theo loại dữ liệu; kết hợp cơ chế xóa đúng hạn và kiểm soát người xem.
-5. Dùng operation name ổn định để dashboard không biến động theo refactor. Version hóa event schema nếu thay đổi trường có ảnh hưởng tới downstream.
-6. Cảnh báo dựa trên tỷ lệ lỗi, latency, throughput và các tín hiệu nghiệp vụ phù hợp; không tạo cảnh báo mỗi lần helper ném exception rồi đã được xử lý thành công.
+1. Always retain critical failures under retention policies; high-volume successes may be sampled, provided the sampling rate is known.
+2. Use metric counters for successful/failed operation counts and histograms for latency; avoid computing error rates solely from sampled logs.
+3. Decide where to handle backpressure: logger queues, buffer limits, drop/fallback policies. A blocking logger can increase operation latency.
+4. Configure retention and access permissions by data type; combine timely deletion mechanisms with viewer access controls.
+5. Use stable operation names so dashboards do not fluctuate with refactoring. Version event schemas when field changes affect downstream consumers.
+6. Base alerts on error rate, latency, throughput, and appropriate business signals; do not alert every time a helper throws an exception that is then handled successfully.
 
-**AOP ghi log giúp giảm trùng lặp code**, nhưng không làm biến mất chi phí serialization, lưu trữ hay vận hành. Ngưỡng log và sampling nên thiết kế trước khi nhân rộng instrumentation.
+**AOP logging reduces code duplication**, but does not eliminate serialization, storage, or operational costs. Log thresholds and sampling should be designed before scaling up instrumentation.
 
-## 14. Ranh giới giữa log quan sát và audit nghiệp vụ
+## 14. Boundary Between Operational Observation Logs and Business Audits
 
-**Log vận hành** trả lời “điều gì đã xảy ra, vì sao thất bại, tốn bao lâu?”. Nó thường được đưa vào hệ thống observability, có thể sampling, xoay vòng, giữ lại theo TTL.
+**Operational logs** answer "what happened, why did it fail, how long did it take?". They usually go into observability systems and can be sampled, rotated, and retained with a TTL.
 
-**Audit nghiệp vụ** trả lời “ai đã thay đổi trạng thái nào, từ đâu, vào lúc nào, dựa trên quyền nào?” và có thể có yêu cầu về tính đầy đủ, tính nhất quán, chống sửa, truy vết pháp lý.
+**Business audits** answer "who changed which state, from where, at what time, under what authority?" and may have requirements for completeness, consistency, tamper resistance, and legal traceability.
 
-Không nên coi một lời gọi `logger.info("approved")` từ around advice là bằng chứng chắc chắn rằng giao dịch phê duyệt đã được commit thành công. Nếu operation rollback sau khi method đã return, hoặc event phát trước durable commit, thông điệp có thể không phản ánh trạng thái tồn tại lâu dài.
+Do not treat a `logger.info("approved")` call from around advice as definitive proof that an approval transaction has committed successfully. If the operation rolls back after the method returns, or the event is emitted before durable commit, the message may not reflect persisted state.
 
-Khi cần audit có bảo đảm, nên gắn cơ chế ghi audit vào ranh giới trạng thái nghiệp vụ được xác nhận và định nghĩa rõ các bảo đảm giao dịch/durable event. AOP có thể hỗ trợ bổ sung metadata, correlation ID hoặc quy tắc chung, nhưng bản thân interception không tạo ra tính nguyên tử hay bảo đảm giao dịch.
+When guaranteed auditing is required, attach audit recording to confirmed business state boundaries and clearly define transactional/durable event guarantees. AOP can assist by adding metadata, correlation IDs, or common rules, but interception itself does not create atomicity or transactional guarantees.
 
-## 15. Những trường hợp dễ sai và cách sửa
+## 15. Common Failure Cases and Fixes
 
-### Trường hợp A: log ở mọi getter, setter, mapper
+### Case A: Logging Every Getter, Setter, and Mapper
 
-**Hiện tượng:** log tăng đột biến khi thay đổi thuật toán nội bộ; không có thông tin outcome của use case.
+**Symptom:** log volume spikes when internal algorithms change; no use-case outcome information.
 
-**Sửa:** chọn pointcut theo operation có ý nghĩa nghiệp vụ. Đặt debug/trace mức thấp chỉ ở vị trí cần chẩn đoán, với giới hạn phạm vi và thời gian.
+**Fix:** choose pointcuts around operationally meaningful business operations. Place low-level debug/trace logs only where needed for diagnostics, with bounded scope and duration.
 
-### Trường hợp B: quanh method có retry
+### Case B: Wrapping a Method with Retries
 
-**Hiện tượng:** một yêu cầu cuối cùng thành công nhưng dashboard đếm nhiều business failures.
+**Symptom:** a single request that eventually succeeds causes dashboards to count multiple business failures.
 
-**Sửa:** phân biệt operation với attempt; ghi tên sự kiện, cấp độ và vị trí advice nhất quán với outcome cần theo dõi. Có thể log attempt riêng khi cần.
+**Fix:** separate operation from attempt; record event names, levels, and advice placement consistent with the tracked outcome. Log attempts separately when needed.
 
-### Trường hợp C: after-returning ghi thành công cho Future
+### Case C: After-Returning Logging Success for a Future
 
-**Hiện tượng:** log success xuất hiện khi task chưa chạy hoặc sau đó thất bại.
+**Symptom:** success logs appear before the task has run or when it later fails.
 
-**Sửa:** ghi `submitted` tại thời điểm return, và `completed`/`failed` tại đúng lifecycle kết quả nếu có tín hiệu phù hợp.
+**Fix:** log `submitted` at return time, and `completed`/`failed` at the appropriate result lifecycle hook if a suitable signal exists.
 
-### Trường hợp D: Advice log hết tham số
+### Case D: Advice Logging All Arguments
 
-**Hiện tượng:** thông tin cá nhân, token hoặc payload lớn xuất hiện trong log.
+**Symptom:** personal data, tokens, or large payloads appear in logs.
 
-**Sửa:** schema với các trường cho phép, bỏ mặc định toàn bộ args/return value; redaction/encoding phù hợp, giới hạn kích thước và kiểm thử dữ liệu nhạy cảm.
+**Fix:** schema with allowlisted fields, remove default dumping of all args/return values; apply appropriate redaction/encoding, size limits, and tests for sensitive data.
 
-### Trường hợp E: Advice làm đổi nghiệp vụ
+### Case E: Advice Altering Business Behavior
 
-**Hiện tượng:** logger hoặc serializer ném exception che mất lỗi gốc; callback observer đổi trạng thái trả về.
+**Symptom:** logger or serializer throws an exception that masks the original error; observer callbacks mutate returned state.
 
-**Sửa:** tách instrumentation khỏi đường dữ liệu nghiệp vụ; quy định cụ thể phản ứng khi phát log thất bại. Nếu phải tuân thủ audit bắt buộc, mô hình bảo đảm cần thiết kế công khai thay vì âm thầm nuốt lỗi.
+**Fix:** decouple instrumentation from the business data path; specify explicit reactions when log emission fails. If mandatory audit compliance is required, design the guarantee model explicitly rather than silently swallowing errors.
 
-### Trường hợp F: nhiều Aspect trùng pointcut
+### Case F: Multiple Aspects with Overlapping Pointcuts
 
-**Hiện tượng:** log đôi, thứ tự không rõ, số success không khớp số yêu cầu.
+**Symptom:** duplicate logs, unclear ordering, success counts do not match request counts.
 
-**Sửa:** xác định một nơi chịu trách nhiệm event cấp operation; các Aspect khác thêm trace/metric hoặc event ở cấp khác với tên rõ ràng. Kiểm thử thứ tự bao quanh thực tế.
+**Fix:** designate a single owner responsible for operation-level events; other Aspects add traces/metrics or events at distinct levels with clear names. Test actual wrapping order.
 
-### Trường hợp G: tên operation động
+### Case G: Dynamic Operation Names
 
-**Hiện tượng:** mỗi đơn hàng sinh một operation name khác nhau; query và metric khó tổng hợp.
+**Symptom:** every order generates a different operation name; queries and metrics are hard to aggregate.
 
-**Sửa:** giữ `operation="order.place"` ổn định; ID tài nguyên đi vào trường riêng có quy tắc bảo mật thích hợp.
+**Fix:** keep `operation="order.place"` stable; resource IDs go into a separate field with appropriate security rules.
 
-## 16. Kiểm thử AOP logging theo hành vi, không theo số dòng ngẫu nhiên
+## 16. Testing AOP Logging by Behavior, Not Arbitrary Line Counts
 
-Nên kiểm thử các thuộc tính có ý nghĩa:
+Test meaningful properties:
 
-| Kiểm thử | Kết quả kỳ vọng |
+| Test | Expected Outcome |
 | --- | --- |
-| Gọi use case thành công | Một outcome `success` cấp operation theo chính sách đã chọn |
-| Helper hoặc getter được gọi | Không phát event cấp business operation ngoài chủ đích |
-| Use case ném lỗi | Một outcome đúng loại; lỗi vẫn tới caller |
-| Nhiều lời gọi lồng nhau | Không đếm trùng một operation; các operation độc lập được phân biệt |
-| Retry hai lần rồi thành công | Một outcome cuối cấp operation; attempt được đếm riêng nếu cần |
-| Kết quả dạng failure object | Không ghi success chỉ vì method return bình thường |
-| CompletionStage lỗi sau return | Log completion là failure nếu observer được thiết kế cho lifecycle đó |
-| Luồng executor được tái sử dụng | Correlation context không rò từ task trước sang task sau |
-| Input chứa newline/token/PII | Dữ liệu nhạy cảm không bị ghi ra; giá trị không chèn thêm log giả |
-| Observer/logger phát sinh lỗi | Kết quả nghiệp vụ tuân theo chính sách thất bại đã định nghĩa |
-| Refactor helper | Số event nghiệp vụ ổn định nếu contract use case không đổi |
+| Call use case successfully | One operation-level `success` outcome per chosen policy |
+| Helper or getter called | No unintended business-operation-level event emitted |
+| Use case throws error | One appropriately classified outcome; error still reaches caller |
+| Multiple nested calls | Do not double-count one operation; independent operations are distinguished |
+| Retry twice then succeed | One final operation-level outcome; attempts counted separately if needed |
+| Failure-object return value | Do not log success merely because the method returned normally |
+| CompletionStage fails after return | Completion logged as failure if observer is designed for that lifecycle |
+| Executor thread reused | Correlation context does not leak from prior task to next task |
+| Input contains newlines/tokens/PII | Sensitive data is not written; values do not inject fake log lines |
+| Observer/logger throws error | Business result follows defined failure policy |
+| Helper refactored | Business event count stays stable if use-case contract is unchanged |
 
-Hãy kiểm tra **schema, tên operation, outcome, lỗi và correlation**. Tránh gắn test vào chi tiết format của một logger ngẫu nhiên nếu kiến trúc có thể thay thư viện. Khi kiểm thử timing, dùng đồng hồ kiểm soát được hoặc assertion khoảng hợp lý; không dựa vào số nanosecond chính xác.
+Verify **schema, operation name, outcome, errors, and correlation**. Avoid coupling tests to formatting quirks of an arbitrary logger if the architecture might swap libraries. When testing timing, use controllable clocks or reasonable range assertions; do not rely on exact nanosecond values.
 
-## 17. Quy trình áp dụng trong dự án
+## 17. Project Adoption Process
 
-**Bước 1 — Liệt kê các operation quan trọng.** Ghi tên, actor/nguồn kích hoạt, hợp đồng trả về, trạng thái thành công/thất bại và liệu chúng có bất đồng bộ không.
+**Step 1 — List important operations.** Record names, actors/triggers, return contracts, success/failure states, and whether they are asynchronous.
 
-**Bước 2 — Chọn join point gần ranh giới phù hợp nhất.** Đảm bảo lời gọi thực tế đi qua cơ chế AOP; dùng annotation/contract nếu giúp kiểm soát phạm vi.
+**Step 2 — Choose join points closest to the appropriate boundary.** Ensure actual calls pass through the AOP mechanism; use annotations/contracts if they help control scope.
 
-**Bước 3 — Định nghĩa event schema.** Chọn tên operation cố định, outcome, duration, correlation ID, error code, level và dữ liệu an toàn; đồng thời xác định operation/attempt/step.
+**Step 3 — Define the event schema.** Choose fixed operation names, outcomes, duration, correlation ID, error code, level, and safe data; also define operation/attempt/step boundaries.
 
-**Bước 4 — Viết advice bảo toàn hợp đồng.** Gọi proceed() đúng một lần; hoàn trả kết quả hoặc ném lại lỗi; đo thời gian theo vòng đời thực; không tự log args/return theo reflection một cách mù quáng.
+**Step 4 — Write advice that preserves contracts.** Call `proceed()` exactly once; return the result or rethrow the error; measure time according to the true lifecycle; never blindly log args/returns via reflection.
 
-**Bước 5 — Bổ sung quan sát có mục tiêu.** Chỉ thêm mốc ở phụ thuộc quan trọng, retry hoặc trạng thái nghiệp vụ khi có câu hỏi vận hành cần trả lời.
+**Step 5 — Add targeted observation.** Add milestones at critical dependencies, retries, or business states only when there is an operational question to answer.
 
-**Bước 6 — Kiểm thử và đo chi phí.** Xác minh không trùng, không rò dữ liệu, không làm đổi kết quả; theo dõi throughput, latency, dung lượng log, tỉ lệ sample và tác động khi logger bị nghẽn.
+**Step 6 — Test and measure overhead.** Verify no duplication, no data leaks, and no altered results; monitor throughput, latency, log volume, sampling rate, and impact when the logger backs up.
 
-**Bước 7 — Duy trì chính sách khi hệ thống thay đổi.** Review annotation/pointcut trong code review; bảo vệ event schema và dashboard khỏi thay đổi tên method vô tình.
+**Step 7 — Maintain policy as the system evolves.** Review annotations/pointcuts during code reviews; protect event schemas and dashboards from accidental method renames.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Logging AOP chất lượng cao tập trung vào **ý nghĩa của một operation**:
+High-quality AOP logging focuses on **the meaning of an operation**:
 
-- **Đúng điểm:** quan sát tại boundary có hợp đồng nghiệp vụ; không mặc định mọi method.
-- **Đúng dữ liệu:** operation, outcome, duration, correlation, nguyên nhân được chuẩn hóa và thông tin được phép ghi.
-- **Đúng vòng đời:** lời gọi đồng bộ, tác vụ bất đồng bộ, retry attempt và trạng thái đã commit có các mốc khác nhau.
-- **Đúng tác dụng:** có thể chẩn đoán và thống kê, nhưng không nhân đôi log, tiết lộ dữ liệu, che lỗi hay làm biến dạng hành vi nghiệp vụ.
+- **Right place:** observe at boundaries with a business contract; do not default to every method.
+- **Right data:** operation, outcome, duration, correlation, standardized cause, and permitted information.
+- **Right lifecycle:** synchronous calls, async tasks, retry attempts, and committed state have different milestones.
+- **Right effect:** diagnosable and aggregatable, without duplicating logs, leaking data, hiding errors, or distorting business behavior.
 
-Một sự kiện `order.place failed` với correlation ID, mã lỗi rõ và duration hữu ích hơn hàng trăm dòng `enter/exit` không cho biết chuyện gì thực sự xảy ra.
+A single `order.place failed` event with a correlation ID, clear error code, and duration is far more useful than hundreds of `enter/exit` lines that fail to show what actually happened.

@@ -1,428 +1,428 @@
-# Độ mới dữ liệu, chi phí phối hợp và lựa chọn bảo đảm phù hợp
+# Data Freshness, Coordination Cost, and Choosing Appropriate Guarantees
 
-Trong hệ thống phân tán, một dữ liệu có thể được lưu ở nhiều máy, cache hoặc vùng địa lý. Khi một bản sao được cập nhật, các bản sao khác có thể chưa nhận được thay đổi ngay. Người dùng vì thế có thể đọc thấy giá trị cũ trong một khoảng thời gian, hoặc phải chờ hệ thống phối hợp để xác nhận rằng dữ liệu mới đã có hiệu lực.
+In a distributed system, a piece of data may live across multiple machines, caches, or geographic regions. When one copy is updated, other copies might not receive the change immediately. Users may therefore read stale values for a time, or have to wait for the system to coordinate and confirm that new data has taken effect.
 
-Không phải mọi chức năng đều cần cùng một mức bảo đảm. Số dư tài khoản, trạng thái đơn hàng và quyền truy cập thường cần các quy tắc chặt chẽ hơn số lượt xem, bảng xếp hạng tạm thời hoặc dữ liệu đo lường. Bảo đảm mạnh hơn thường đòi hỏi thêm trao đổi giữa các nút, ghi qua một nút điều phối, chờ xác nhận hoặc xử lý khi mạng bị phân vùng. Những bước đó làm tăng độ trễ, giảm khả năng phục vụ trong một số tình huống và tăng độ phức tạp vận hành.
+Not every feature needs the exact same level of guarantee. Account balances, order states, and access permissions generally require stricter rules than view counts, temporary leaderboards, or telemetry data. Stronger guarantees typically demand extra communication across nodes, routing writes through a coordinator, waiting for acknowledgments, or handling network partitions. Those steps increase latency, reduce availability in certain situations, and add operational complexity.
 
-Thiết kế tốt bắt đầu bằng cách xác định dữ liệu cũ đến mức nào là chấp nhận được, hành vi nào phải luôn đúng và chi phí phối hợp mà hệ thống có thể chịu. Từ đó, ta chọn mô hình nhất quán, cơ chế lưu trữ và cách đọc ghi phù hợp với yêu cầu nghiệp vụ.
+Good design starts by deciding how stale data can safely be, what behavior must always hold true, and what coordination cost the system can afford. From there, you choose the consistency model, storage mechanism, and read/write strategy aligned with business requirements.
 
-## 1. Độ mới dữ liệu và tính nhất quán là hai khía cạnh liên quan
+## 1. Data Freshness and Consistency Are Related Aspects
 
-**Độ mới dữ liệu (data freshness)** mô tả mức độ gần với trạng thái mới nhất mà một bản đọc đang quan sát. **Độ cũ dữ liệu (staleness)** mô tả mức chậm hoặc độ lệch của bản dữ liệu so với trạng thái tham chiếu mới hơn.
+**Data freshness** describes how close a read's observation is to the newest state. **Staleness** describes the lag or divergence of a data copy relative to a newer reference state.
 
-Tính nhất quán (consistency) mô tả những quy tắc mà các thao tác đọc và ghi phải tuân thủ. Một hệ thống có thể cung cấp nhiều mức nhất quán khác nhau tùy loại dữ liệu, phạm vi truy cập và thao tác.
+Consistency describes the rules that read and write operations must obey. A system can provide different consistency levels depending on data type, access scope, and operation.
 
-Hai khái niệm này không đồng nhất:
+These two concepts are not identical:
 
-- Một bản đọc có thể trả về giá trị mới nhất tại thời điểm đọc nhưng các thao tác đồng thời vẫn không tuân theo thứ tự mà ứng dụng mong muốn.
-- Một mô hình nhất quán có thể bảo đảm thứ tự quan sát giữa các thao tác nhưng không cam kết mọi bản sao đều được cập nhật tức thời theo một đồng hồ vật lý.
-- Một bản sao có thể đang trễ nhưng vẫn hợp lệ theo mô hình eventual consistency.
-- Một hệ thống có thể bảo đảm read-your-writes trong cùng phiên nhưng một người dùng khác vẫn đọc thấy giá trị cũ.
+- A read may return the latest value at read time while concurrent operations still violate the ordering an application expects.
+- A consistency model may guarantee observation order across operations without promising that every copy updates instantaneously by a physical clock.
+- A replica may lag while remaining completely valid under eventual consistency.
+- A system may guarantee read-your-writes within the same session while another user still reads stale values.
 
-Ví dụ, người dùng vừa đổi ảnh đại diện. Ứng dụng có thể bảo đảm chính người dùng đó nhìn thấy ảnh mới ngay trong phiên hiện tại, trong khi các trang công khai khác cập nhật sau vài giây. Đây là một chính sách độ mới theo ngữ cảnh, không phải mọi bản đọc đều có cùng bảo đảm.
+For example, a user changes their profile picture. The application can ensure that user sees the new image immediately within their active session, while public pages update a few seconds later. That is a contextual freshness policy rather than applying one uniform guarantee to every read.
 
-### 1.1. Cách mô tả độ cũ
+### 1.1. Ways to Describe Staleness
 
-Có nhiều cách đo độ cũ, tùy dữ liệu và kiến trúc:
+Staleness can be measured in multiple ways depending on data and architecture:
 
-- **Độ trễ sao chép (replication lag):** khoảng chậm giữa việc một thay đổi được chấp nhận ở nguồn và được áp dụng tại bản sao.
-- **Độ trễ áp dụng (apply lag):** thời gian bản sao nhận được thay đổi nhưng chưa áp dụng xong vào trạng thái có thể đọc.
-- **Tuổi của bản dữ liệu:** thời gian từ lần cập nhật hoặc xác thực gần nhất của dữ liệu mà ứng dụng đang dùng.
-- **Độ lệch phiên bản:** chênh lệch giữa phiên bản mà bản đọc quan sát và phiên bản mới nhất đã được xác nhận.
-- **Độ trễ quan sát:** thời gian từ lúc thay đổi xảy ra đến lúc một client cụ thể nhìn thấy thay đổi.
+- **Replication lag:** delay between a change being accepted at the source and applied at a replica.
+- **Apply lag:** time after a replica receives a change before it finishes applying it to readable state.
+- **Data age:** elapsed time since the last update or validation of data the application is serving.
+- **Version skew:** difference between the version a read observes and the latest acknowledged version.
+- **Observation latency:** time from when a change occurs until a specific client sees it.
 
-Các đại lượng này có thể khác nhau. Một replica có thể đã nhận log nhưng chưa apply; một cache có thể giữ giá trị cũ dù cơ sở dữ liệu replica đã mới; một client có thể tiếp tục dùng dữ liệu cũ trong bộ nhớ.
+These metrics can differ. A replica may have received logs without applying them; a cache may hold stale entries even though the replica database is fresh; a client may retain stale values in memory.
 
-Không phải lúc nào cũng có một timestamp đáng tin cậy để tính tuổi dữ liệu. Nếu đồng hồ giữa các máy lệch nhau, phép trừ timestamp có thể cho kết quả sai. Khi có thể, dùng số phiên bản, offset log, commit index hoặc watermark do hệ thống xác định để đo tiến độ sao chép.
+A reliable timestamp is not always available for measuring data age. If machine clocks drift apart, subtracting timestamps can produce wrong numbers. When possible, use version numbers, log offsets, commit indices, or system-defined watermarks to track replication progress.
 
-### 1.2. Độ mới theo mục tiêu dịch vụ
+### 1.2. Freshness as Service Objectives
 
-Độ mới nên được diễn đạt thành một yêu cầu có thể kiểm chứng, ví dụ:
+Freshness should be expressed as verifiable requirements, such as:
 
-- Thay đổi quyền truy cập phải có hiệu lực trước khi yêu cầu tiếp theo được xử lý.
-- Sau khi người dùng cập nhật hồ sơ, các lần đọc trong cùng phiên phải thấy giá trị mới.
-- Bảng điều khiển số liệu có thể chậm tối đa 30 giây.
-- Bản tin mới có thể xuất hiện dần trong feed, nhưng không được hiển thị hai lần.
-- Trạng thái tồn kho phải đủ mới để không bán vượt số lượng cho phép.
+- Access permission changes must take effect before the next request is processed.
+- After a user updates their profile, reads in the same session must show the new value.
+- Metrics dashboards may lag by at most 30 seconds.
+- New posts can appear gradually in a feed, but must not appear twice.
+- Inventory state must be fresh enough to prevent overselling.
 
-Yêu cầu “dữ liệu phải real-time” thường quá mơ hồ. Cần xác định độ trễ tối đa, percentile cần đạt, phạm vi người dùng và hành vi được phép khi hệ thống không thể đáp ứng.
+Saying "data must be real-time" is usually too vague. Specify maximum lag, target percentiles, affected user scope, and fallback behavior when the system cannot meet the bound.
 
-## 2. Vì sao các bản sao không đồng bộ tức thời?
+## 2. Why Do Replicas Not Synchronize Instantaneously?
 
-Sao chép dữ liệu giúp tăng khả năng đọc, khả năng chịu lỗi và phân bố dữ liệu gần người dùng. Tuy nhiên, một thay đổi cần đi qua mạng, được nhận, kiểm tra, ghi bền vững và áp dụng ở các bản sao.
+Replicating data improves read capacity, fault tolerance, and geographic proximity to users. However, a change must cross the network, be received, validated, durably logged, and applied across copies.
 
-Một luồng sao chép điển hình:
+A typical replication flow:
 
 ~~~mermaid
 flowchart LR
-    A["Client ghi"] --> B["Nút nhận ghi / leader"]
-    B --> C["Log thay đổi"]
-    C --> D["Mạng truyền log"]
-    D --> E["Replica nhận"]
-    E --> F["Áp dụng thay đổi"]
-    F --> G["Bản đọc mới"]
+    A["Client writes"] --> B["Write receiver / leader"]
+    B --> C["Change log"]
+    C --> D["Network log transport"]
+    D --> E["Replica receives"]
+    E --> F["Apply change"]
+    F --> G["Fresh read"]
 ~~~
 
-Độ trễ phát sinh từ nhiều thành phần:
+Latency arises from multiple sources:
 
-1. **Truyền mạng:** khoảng cách địa lý, độ trễ liên kết, mất gói và hàng đợi.
-2. **Xếp hàng:** replica có thể nhận nhiều thay đổi hơn tốc độ xử lý.
-3. **Ghi bền vững:** dữ liệu có thể phải được flush xuống lưu trữ.
-4. **Áp dụng:** replica cần chạy log, cập nhật index hoặc materialized view.
-5. **Tải hệ thống:** CPU, bộ nhớ, I/O và tranh chấp tài nguyên làm chậm quá trình.
-6. **Điều phối:** hệ thống có thể phải chờ đủ xác nhận hoặc đạt một điều kiện an toàn trước khi báo thành công.
+1. **Network transit:** geographic distance, link latency, packet loss, and queuing.
+2. **Queuing:** a replica may receive changes faster than it can process them.
+3. **Durable writes:** data may need to be flushed to persistent storage.
+4. **Application:** replicas must replay logs, update indices, or refresh materialized views.
+5. **System load:** CPU, memory, I/O, and resource contention slow processing.
+6. **Coordination:** the system may wait for enough acknowledgments or safety checks before reporting success.
 
-Trong hệ thống bất đồng bộ, leader có thể xác nhận ghi trước khi mọi replica nhận được thay đổi. Cách này giảm độ trễ ghi nhưng tạo khoảng thời gian các bản đọc từ replica có thể trả về dữ liệu cũ.
+In asynchronous systems, a leader can acknowledge writes before every replica receives the change. This reduces write latency while creating a window where replica reads can return stale data.
 
-Trong hệ thống đồng bộ, leader chờ một tập replica xác nhận trước khi hoàn tất. Điều này có thể tăng độ bền hoặc mức nhất quán, nhưng làm thời gian ghi phụ thuộc vào độ trễ của các replica cần thiết. Nếu một nút hoặc liên kết không phản hồi, thao tác có thể chậm hoặc thất bại.
+In synchronous systems, a leader waits for a set of replicas to confirm before finishing. This can improve durability or consistency, yet ties write latency to the slowest required replica. If a node or link stalls, operations slow down or fail.
 
-## 3. Các mô hình nhất quán thường gặp
+## 3. Common Consistency Models
 
-Mô hình nhất quán là hợp đồng giữa hệ thống lưu trữ và ứng dụng. Nó quy định những gì client có thể quan sát khi có nhiều thao tác đọc ghi, nhiều bản sao và lỗi mạng.
+A consistency model is a contract between the storage system and the application. It specifies what clients may observe amid concurrent reads/writes, multiple replicas, and network faults.
 
-### 3.1. Eventual consistency
+### 3.1. Eventual Consistency
 
-Eventual consistency bảo đảm rằng nếu không có ghi mới và hệ thống có đủ thời gian để trao đổi, các bản sao cuối cùng sẽ hội tụ về cùng một trạng thái. Trong khoảng hội tụ, các bản đọc có thể quan sát giá trị khác nhau.
+Eventual consistency guarantees that if new writes stop and the system has enough time to communicate, copies will eventually converge to the same state. During convergence, reads can observe differing values.
 
-Mô hình này phù hợp với dữ liệu có thể chấp nhận trễ và có cơ chế xử lý xung đột, ví dụ:
+This model fits data that tolerates delay and has conflict resolution, such as:
 
-- Số lượt xem hoặc số lượt thích.
-- Feed và nội dung được phân phối qua nhiều vùng.
-- Cache dữ liệu công khai.
-- Một số chỉ số phân tích và telemetry.
-- Dữ liệu hồ sơ có thể cập nhật chậm giữa các dịch vụ.
+- View counts or like counts.
+- Multi-region feeds and distributed content.
+- Public data caches.
+- Selected analytics and telemetry metrics.
+- Profile fields that can sync gradually across services.
 
-Eventual consistency không có nghĩa là “đọc lúc nào cũng sẽ mới sau một thời gian cố định”. Nếu mạng bị gián đoạn, replica ngừng hoạt động hoặc hàng đợi liên tục tăng, thời gian hội tụ có thể không có giới hạn thực tế.
+Eventual consistency does not mean "reads will always be fresh within a fixed time." If networks break, replicas go down, or queues grow unboundedly, convergence time may have no practical bound.
 
-Cũng cần xác định cách giải quyết xung đột. Hai replica có thể cùng nhận các cập nhật khác nhau cho một đối tượng. Hệ thống cần quy tắc như last-write-wins, merge theo trường, version vector hoặc logic nghiệp vụ. Nếu chỉ dựa vào timestamp mà không tính sai lệch đồng hồ, một cập nhật có thể bị ghi đè sai thứ tự.
+Conflict resolution must also be defined. Two replicas may receive conflicting updates for an object. The system needs rules like last-write-wins, per-field merging, version vectors, or business logic. Relying solely on timestamps without accounting for clock skew can overwrite updates out of order.
 
-### 3.2. Read-your-writes
+### 3.2. Read-Your-Writes
 
-Read-your-writes bảo đảm client nhìn thấy các thay đổi do chính client đó thực hiện trong những lần đọc tiếp theo thuộc phạm vi phiên hoặc session được xác định.
+Read-your-writes ensures a client sees changes it made itself in subsequent reads within a defined session or scope.
 
-Ví dụ, sau khi người dùng đổi tên, màn hình tài khoản của họ phải hiển thị tên mới. Nếu lần đọc kế tiếp được chuyển sang một replica chưa cập nhật, ứng dụng có thể vô tình hiển thị tên cũ. Để bảo đảm read-your-writes, hệ thống có thể:
+For example, after a user changes their display name, their account screen must show the new name. If the next read routes to an un-updated replica, the app might accidentally show the old name. To guarantee read-your-writes, a system can:
 
-- Đọc từ leader sau khi ghi.
-- Gắn phiên bản hoặc token của lần ghi và yêu cầu replica đọc đạt ít nhất phiên bản đó.
-- Duy trì session affinity trong một khoảng thời gian.
-- Trả lại giá trị vừa ghi từ trạng thái client hoặc cache phiên có kiểm soát.
+- Read from the leader after writing.
+- Attach a write version or token and require reading replicas to reach at least that version.
+- Maintain temporary session affinity.
+- Serve the newly written value from client state or a controlled session cache.
 
-Read-your-writes chỉ bảo đảm quan hệ giữa các thao tác của cùng client hoặc session. Nó không nhất thiết bảo đảm mọi client khác nhìn thấy thay đổi đó.
+Read-your-writes only governs operations from the same client or session. It does not ensure other clients immediately see that change.
 
-### 3.3. Monotonic reads
+### 3.3. Monotonic Reads
 
-Monotonic reads bảo đảm rằng một client không quan sát trạng thái lùi về phiên bản cũ hơn trạng thái mà nó đã từng đọc. Nếu lần đọc đầu trả về phiên bản 12, lần đọc sau không được trả về phiên bản 10.
+Monotonic reads ensures a client never observes state regressing to a version older than one it has already read. If the first read returns version 12, a later read must not return version 10.
 
-Mô hình này hữu ích khi người dùng di chuyển giữa các trang hoặc replica. Một ứng dụng có thể lưu phiên bản cao nhất đã quan sát và yêu cầu lần đọc tiếp theo không thấp hơn phiên bản đó.
+This helps when users navigate between pages or hit different replicas. An application can track the highest observed version and require future reads to be at least that version.
 
-Monotonic reads không đồng nghĩa với đọc mới nhất. Client có thể tiếp tục đọc phiên bản 12 dù hệ thống đã có phiên bản 15, miễn là không lùi về trước phiên bản 12.
+Monotonic reads does not mean reading the absolute newest version. A client can keep reading version 12 even if version 15 exists, as long as it never rolls back earlier than version 12.
 
-### 3.4. Causal consistency
+### 3.4. Causal Consistency
 
-Causal consistency bảo đảm các thao tác có quan hệ nhân quả được quan sát theo cùng thứ tự bởi các client. Nếu thao tác B được thực hiện dựa trên kết quả của A, không nên để một client nhìn thấy B nhưng chưa nhìn thấy A.
+Causal consistency ensures causally related operations are observed in the same order by clients. If operation B is performed based on the outcome of A, no client should see B without seeing A.
 
-Ví dụ, người dùng đăng một bài viết rồi một người khác bình luận dựa trên bài đó. Một client không nên nhìn thấy bình luận nhưng lại không thấy bài viết gốc nếu hệ thống cam kết causal consistency.
+For example, a user writes a post and someone comments based on it. A client should not see the comment while missing the original post if the system promises causal consistency.
 
-Các thao tác độc lập có thể được quan sát theo thứ tự khác nhau. Causal consistency vì vậy yếu hơn một thứ tự toàn cục cho tất cả thao tác, nhưng mạnh hơn eventual consistency đơn thuần.
+Independent operations can be observed in different orders. Causal consistency is therefore weaker than a single global order for all operations, yet stronger than plain eventual consistency.
 
-Hệ thống có thể theo dõi quan hệ nhân quả bằng metadata như vector clock, version context hoặc dependency token. Việc truyền và lưu metadata làm tăng chi phí, nhưng có thể tránh phải phối hợp đồng bộ toàn cục cho mọi thao tác.
+Systems can track causality using metadata such as vector clocks, version contexts, or dependency tokens. Propagating and storing metadata adds overhead, yet avoids global synchronous coordination for every operation.
 
-### 3.5. Sequential consistency
+### 3.5. Sequential Consistency
 
-Sequential consistency yêu cầu kết quả có thể được giải thích như thể tất cả thao tác được thực hiện trong một thứ tự tuần tự chung, đồng thời giữ thứ tự thao tác của từng tiến trình/client.
+Sequential consistency requires results to be explainable as if all operations executed in a shared sequential order, while preserving each process/client's operation order.
 
-Mô hình này không nhất thiết yêu cầu thứ tự tuần tự phải trùng với thời gian thực. Một thao tác hoàn tất trước khi thao tác khác bắt đầu có thể vẫn được sắp trong thứ tự toàn cục theo các quy tắc của mô hình, nhưng không có cam kết thời gian thực mạnh như linearizability.
+This model does not require the sequential order to match real time. An operation finishing before another begins can still be placed according to model rules without the strict real-time guarantee of linearizability.
 
 ### 3.6. Linearizability
 
-Linearizability yêu cầu mỗi thao tác đọc/ghi có thể được xem như xảy ra tại một thời điểm duy nhất nằm giữa lúc thao tác bắt đầu và lúc hoàn tất. Nếu thao tác A hoàn tất trước khi thao tác B bắt đầu, thứ tự quan sát phải phản ánh A trước B.
+Linearizability requires every read/write operation to appear to take effect at a single instant between its start and completion. If operation A finishes before operation B begins, observed order must reflect A before B.
 
-Một cách hiểu thực tế là: khi hệ thống báo một lần ghi đã thành công theo hợp đồng linearizable, các lần đọc sau bắt đầu sau thời điểm hoàn tất đó phải quan sát trạng thái bao gồm lần ghi, theo cùng đối tượng và phạm vi bảo đảm.
+Practically: once a system reports a write succeeded under a linearizable contract, any read starting after that completion must observe state including that write for the same object and scope.
 
-Linearizability hữu ích với:
+Linearizability is valuable for:
 
-- Quyền truy cập và thu hồi quyền.
-- Số dư hoặc trạng thái tài chính cần quy tắc thứ tự rõ ràng.
-- Cấp phát định danh hoặc khóa duy nhất.
-- Cấu hình điều khiển có ảnh hưởng tức thời.
-- Điều phối leader hoặc metadata quan trọng.
+- Access control and permission revocation.
+- Financial balances or state requiring unambiguous ordering.
+- Issuing unique identifiers or locks.
+- Control-plane configurations with immediate effect.
+- Leader coordination or critical metadata.
 
-Để cung cấp linearizability trong hệ phân tán, hệ thống thường cần điều phối, ví dụ thông qua leader và consensus. Chi phí này có thể tăng theo RTT giữa các nút và làm hệ thống không thể tiếp tục một số thao tác khi mất liên lạc với quorum.
+Providing linearizability in distributed systems generally requires coordination, such as via a leader and consensus. Cost scales with inter-node RTT and can prevent certain operations from continuing when quorum connectivity is lost.
 
-### 3.7. Strong consistency là một thuật ngữ cần định nghĩa
+### 3.7. "Strong Consistency" Is a Term That Must Be Defined
 
-Tài liệu sản phẩm thường dùng “strong consistency” để mô tả hành vi đọc thấy ghi mới nhất. Tuy nhiên, thuật ngữ này đôi khi được dùng không thống nhất. Khi thiết kế hoặc đánh giá một dịch vụ, cần hỏi rõ hợp đồng cụ thể: linearizability, sequential consistency, read-after-write, hay một bảo đảm khác.
+Product documentation often uses "strong consistency" to mean reading the latest write. However, the term is used inconsistently. When designing or evaluating a service, ask for the exact contract: linearizability, sequential consistency, read-after-write, or another guarantee.
 
-Không nên chỉ dựa vào nhãn “strong” trong quảng cáo hoặc tài liệu ngắn. Cần xem phạm vi đối tượng, loại thao tác, session, điều kiện lỗi và cách hệ thống xử lý partition.
+Never rely solely on a "strong" label in marketing or brief docs. Inspect object scope, operation types, session rules, failure modes, and partition behavior.
 
-## 4. So sánh các bảo đảm theo hành vi quan sát
+## 4. Comparing Guarantees by Observable Behavior
 
-| Bảo đảm | Điều được cam kết | Điều không nhất thiết được cam kết |
+| Guarantee | What is promised | What is not necessarily promised |
 |---|---|---|
-| Eventual consistency | Các replica có thể hội tụ khi ngừng cập nhật và có đủ thời gian trao đổi | Bản đọc ngay sau ghi thấy giá trị mới |
-| Read-your-writes | Client thấy thay đổi do chính mình ghi trong phạm vi session | Client khác thấy ngay thay đổi |
-| Monotonic reads | Client không lùi về phiên bản cũ hơn đã quan sát | Mỗi lần đọc đều là phiên bản mới nhất |
-| Causal consistency | Các thao tác có quan hệ nhân quả được quan sát đúng thứ tự | Mọi thao tác độc lập có một thứ tự toàn cục |
-| Sequential consistency | Có một thứ tự tuần tự chung bảo toàn thứ tự của từng client | Thứ tự đó phải khớp với thời gian thực |
-| Linearizability | Mọi thao tác có thể đặt vào thứ tự tuần tự phù hợp với thời gian thực | Không có độ trễ hoặc luôn phục vụ được khi partition |
+| Eventual consistency | Replicas converge once updates stop and enough exchange time passes | Immediate reads after writes see the new value |
+| Read-your-writes | Client sees its own writes within session scope | Other clients immediately see the change |
+| Monotonic reads | Client does not regress to versions older than previously observed | Every read returns the newest version |
+| Causal consistency | Causally related operations are observed in order | Independent operations share one global order |
+| Sequential consistency | A shared sequential order preserves each client's order | That order matches real time |
+| Linearizability | Operations fit a sequential order matching real time | Zero latency or availability during partitions |
 
-Các mô hình này không phải một thang đo đơn giản cho mọi hệ thống. Một dịch vụ có thể cung cấp bảo đảm khác nhau cho từng API hoặc từng loại dữ liệu. Một số bảo đảm theo session có thể được xây trên hệ thống lưu trữ cuối cùng vẫn là eventual consistency.
+These models do not form one simple scale for every system. A service may offer different guarantees per API or data type. Session guarantees can also be layered atop storage that remains eventually consistent overall.
 
-## 5. Chi phí phối hợp trong hệ phân tán
+## 5. Coordination Cost in Distributed Systems
 
-Phối hợp (coordination) là việc các nút trao đổi thông tin và tuân theo quy tắc chung để đưa ra quyết định an toàn. Ví dụ: chờ replica xác nhận, chọn leader, đồng thuận về thứ tự ghi, xác minh lease hoặc cập nhật metadata dùng chung.
+Coordination is nodes exchanging information and following shared rules to make safe decisions—for example, waiting for replica ACKs, electing leaders, agreeing on write order, validating leases, or updating shared metadata.
 
-Phối hợp giúp tránh các trạng thái không hợp lệ, nhưng phải trả chi phí:
+Coordination prevents invalid states, yet carries costs:
 
-- **Độ trễ:** thao tác có thể cần thêm một hoặc nhiều vòng trao đổi mạng.
-- **Thông lượng:** nút điều phối hoặc leader có thể trở thành điểm giới hạn.
-- **Khả năng phục vụ khi lỗi:** nếu không đủ nút để đạt điều kiện an toàn, hệ thống có thể từ chối hoặc chờ.
-- **Tài nguyên:** cần buffer, log, metadata và xử lý trạng thái.
-- **Độ phức tạp:** cần xử lý timeout, retry, leader change, split-brain và các trường hợp thao tác có kết quả chưa rõ.
-- **Chi phí vận hành:** nhiều vùng, replica và cơ chế đồng thuận làm tăng công sức quan sát, nâng cấp và khôi phục.
+- **Latency:** operations may require one or more extra network round trips.
+- **Throughput:** coordinators or leaders can become bottlenecks.
+- **Availability under faults:** if too few nodes remain to meet safety conditions, the system may reject or wait.
+- **Resources:** buffers, logs, metadata, and state management.
+- **Complexity:** handling timeouts, retries, leader transitions, split-brain, and uncertain operation outcomes.
+- **Operational cost:** multiple regions, replicas, and consensus mechanisms increase monitoring, upgrade, and recovery effort.
 
-### 5.1. Chi phí vòng trao đổi mạng
+### 5.1. Network Round-Trip Cost
 
-Giả sử client gửi yêu cầu đến leader ở vùng A, còn quorum cần một replica ở vùng B. Thời gian hoàn tất có thể phụ thuộc vào thời gian leader gửi log, replica nhận và xác nhận, rồi leader phản hồi client.
+Suppose a client sends a request to a leader in region A, while the quorum requires a replica in region B. Completion time may depend on the leader sending the log, the replica receiving and confirming, and the leader replying to the client.
 
-Nếu RTT giữa A và B tăng, độ trễ ghi cũng có thể tăng. Nếu hệ thống cần nhiều vòng trao đổi để bầu leader hoặc đạt đồng thuận, tác động có thể lớn hơn.
+As RTT between A and B grows, write latency grows too. If multiple rounds are needed for leader election or agreement, the impact increases further.
 
-Không nên cộng các RTT một cách máy móc: một số bước có thể chạy song song, một số bước phụ thuộc tuần tự. Nhưng mỗi lần chờ mạng trên đường tới kết quả đều có thể làm tăng latency.
+Do not simply sum RTTs mechanically: some steps run in parallel while others are sequential dependencies. Still, every network wait along the critical path adds latency.
 
-### 5.2. Leader và nút điều phối
+### 5.2. Leaders and Coordinators
 
-Một leader giúp tạo thứ tự ghi rõ ràng. Client gửi ghi đến leader; leader xác nhận theo quy tắc replication và đồng thuận. Cách này đơn giản hóa một số xung đột nhưng tạo phụ thuộc vào leader.
+A leader establishes clear write ordering. Clients send writes to the leader; the leader confirms per replication and consensus rules. This simplifies certain conflicts at the expense of leader dependency.
 
-Khi leader lỗi, hệ thống cần phát hiện, bầu hoặc chọn leader mới. Trong thời gian chuyển đổi, một số thao tác có thể bị chậm hoặc từ chối. Nếu có nhiều vùng địa lý, việc chọn leader gần client có thể giảm RTT cho một số người dùng nhưng làm tăng chi phí phối hợp giữa vùng.
+When a leader fails, the system must detect it and elect or select a new one. During transitions, operations may stall or fail. Across multiple regions, placing the leader near some users lowers their RTT while raising cross-region coordination cost for others.
 
-### 5.3. Quorum và xác nhận ghi
+### 5.3. Quorums and Write Acknowledgments
 
-Một hệ thống quorum có thể yêu cầu một số replica xác nhận trước khi đọc hoặc ghi được xem là hoàn tất. Trong một mô hình đơn giản với N replica, R xác nhận đọc và W xác nhận ghi, điều kiện R + W > N giúp tập replica đọc và tập replica ghi có ít nhất một phần tử giao nhau.
+A quorum system requires a number of replicas to acknowledge before a read or write counts as complete. In a basic model with N replicas, R read confirmations, and W write confirmations, `R + W > N` ensures the read set and write set overlap in at least one replica.
 
-Ví dụ, N = 3, R = 2 và W = 2. Một lần đọc hỏi hai replica; một lần ghi chờ hai replica xác nhận. Hai tập có ít nhất một replica chung theo mô hình tập hợp đơn giản.
+For instance, N = 3, R = 2, and W = 2. A read queries two replicas; a write waits for two replicas to confirm. Under this simple set model, the two sets share at least one replica.
 
-Tuy nhiên, điều kiện R + W > N không tự nó bảo đảm linearizability. Kết quả còn phụ thuộc vào cách phiên bản được gắn, cách giải quyết xung đột, replica nào được đọc, quy tắc commit, failure model và việc có leader hoặc consensus hay không. Quorum là một thành phần của thiết kế, không phải một bảo đảm độc lập đủ dùng cho mọi hệ thống.
+However, `R + W > N` does not guarantee linearizability by itself. Outcomes also depend on versioning, conflict resolution, which replica is read, commit rules, fault models, and whether a leader or consensus is used. Quorums are one design piece, not a standalone guarantee sufficient for every system.
 
-## 6. Độ mới và chi phí đọc từ replica hoặc cache
+## 6. Freshness vs. Cost of Reading from Replicas or Caches
 
-Đọc từ replica gần client hoặc cache thường nhanh hơn đọc từ leader ở xa. Đổi lại, bản sao hoặc cache có thể chưa nhận thay đổi mới nhất.
+Reading from a nearby replica or cache is usually faster than reading from a distant leader. In return, the replica or cache may not hold the latest change.
 
-Các lựa chọn phổ biến:
+Common options:
 
-- **Read from leader:** thường dễ bảo đảm đọc thấy các ghi đã commit theo thứ tự của leader, nhưng có thể tăng latency và tải lên leader.
-- **Read from replica gần nhất:** giảm RTT, tăng phân tán tải, nhưng có thể trả về dữ liệu cũ.
-- **Read-your-writes routing:** sau khi ghi, điều hướng client đến nơi đã quan sát phiên bản mới hoặc chuyển token phiên.
-- **Quorum read:** đọc từ nhiều replica để đáp ứng một quy tắc phiên bản hoặc giao nhau cụ thể; tốn thêm mạng và xử lý.
-- **Cache:** giảm truy cập storage gốc, nhưng cần chính sách hết hạn, invalidation và xử lý bản đọc cũ.
+- **Read from leader:** easier to guarantee seeing committed writes in leader order, though it increases latency and leader load.
+- **Read from nearest replica:** lowers RTT and spreads load, yet can return stale data.
+- **Read-your-writes routing:** after writing, route the client to a node that observed the new version or pass a session token.
+- **Quorum read:** query multiple replicas to satisfy a version or overlap rule; adds network and processing cost.
+- **Cache:** reduces storage hits, but requires expiration, invalidation, and stale-read policies.
 
-Không có lựa chọn nào tốt nhất cho mọi dữ liệu. Một dashboard có thể đọc replica gần nhất; trang quản lý quyền có thể cần đọc từ nguồn có bảo đảm mạnh hơn.
+No single option fits all data. A dashboard can read the nearest replica; a permissions admin screen may need to read from a strongly consistent source.
 
-### 6.1. TTL không tự động bảo đảm freshness tuyệt đối
+### 6.1. TTLs Do Not Automatically Guarantee Absolute Freshness
 
-Cache TTL giới hạn thời gian một mục được xem là hợp lệ theo chính sách cache. Nhưng TTL không đồng nghĩa mọi người dùng chắc chắn thấy bản cập nhật trong đúng khoảng thời gian đó. Cache có thể không nhận được invalidation, refresh thất bại hoặc dữ liệu gốc đã cũ trước khi được cache.
+A cache TTL limits how long an entry is considered valid by cache policy. Yet TTL does not ensure every user sees updates within that exact window. Caches can miss invalidations, refreshes can fail, or origin data may already be stale when cached.
 
-Nếu yêu cầu freshness có giới hạn, cần xác định rõ điểm bắt đầu tính TTL, cách refresh, cách xử lý lỗi refresh, thời gian propagation và điều kiện phục vụ stale data. Có thể kết hợp TTL với version, invalidation, event notification và kiểm tra lại từ nguồn.
+When strict freshness bounds are needed, define when TTL starts, refresh mechanics, refresh error handling, propagation delay, and rules for serving stale data. Combine TTLs with versioning, invalidation, event notifications, and origin revalidation.
 
-### 6.2. Stale-while-revalidate
+### 6.2. Stale-While-Revalidate
 
-Stale-while-revalidate là chính sách cho phép trả dữ liệu cache cũ trong khi nền tảng làm mới dữ liệu. Cách này giảm thời gian chờ và tránh nhiều client cùng gây tải lên nguồn dữ liệu.
+Stale-while-revalidate allows serving cached stale data while refreshing asynchronously in the background. This lowers user wait times and prevents thundering herds hitting origin storage.
 
-Nó phù hợp với nội dung ít nhạy cảm với độ cũ. Với dữ liệu quyền truy cập, số dư hoặc trạng thái giao dịch, trả stale data có thể gây hậu quả lớn. Cần đặt chính sách theo từng loại dữ liệu thay vì áp dụng chung.
+It fits content tolerant of slight staleness. For permissions, balances, or transaction status, serving stale data can cause serious errors. Set policies per data category rather than globally.
 
-## 7. Thời gian, đồng hồ và thứ tự sự kiện
+## 7. Time, Clocks, and Event Ordering
 
-Trong hệ phân tán, timestamp không phải lúc nào cũng cho biết chính xác thứ tự nhân quả. Mỗi máy có đồng hồ riêng, có thể lệch nhau do drift, cấu hình đồng bộ hoặc gián đoạn.
+In distributed systems, timestamps do not always accurately reflect causality. Each machine has its own clock, which can diverge due to drift, sync config, or interruptions.
 
-### 7.1. Đồng hồ vật lý
+### 7.1. Physical Clocks
 
-Đồng hồ wall-clock thường dùng để hiển thị thời điểm và lưu timestamp. NTP hoặc PTP giúp đồng bộ đồng hồ giữa các máy, nhưng không bảo đảm tất cả đồng hồ luôn giống nhau tuyệt đối.
+Wall clocks record calendar instants and timestamps. NTP or PTP syncs clocks across machines, yet never guarantees all clocks match perfectly.
 
-Khi đồng hồ máy A nhanh hơn máy B, một sự kiện xảy ra sau ở B có thể mang timestamp nhỏ hơn sự kiện trước ở A. Do đó, last-write-wins dựa đơn thuần vào timestamp có thể chọn sai bản cập nhật nếu không tính đến sai số và quy tắc tie-break.
+If machine A's clock runs ahead of machine B's, a later event on B can receive a smaller timestamp than an earlier event on A. Thus naive last-write-wins relying solely on timestamps can pick the wrong update without accounting for error bounds and tie-breakers.
 
-Đồng hồ đơn điệu (monotonic clock) phù hợp để đo thời lượng trong một tiến trình hoặc một máy vì nó không bị lùi theo điều chỉnh đồng hồ lịch. Nhưng giá trị monotonic từ hai máy khác nhau không thể so sánh trực tiếp như timestamp toàn cục.
+Monotonic clocks suit measuring durations within a process or machine because they do not step backward on calendar adjustments. Still, monotonic values from two separate machines cannot be compared directly as global timestamps.
 
-### 7.2. Đồng hồ logic và quan hệ nhân quả
+### 7.2. Logical Clocks and Causality
 
-Lamport clock gán số logic tăng dần cho sự kiện. Khi một tiến trình gửi thông điệp, nó gửi kèm giá trị đồng hồ; tiến trình nhận cập nhật đồng hồ dựa trên giá trị nhận được. Nếu A xảy ra trước B theo quan hệ nhân quả, Lamport timestamp của A sẽ nhỏ hơn timestamp của B.
+Lamport clocks assign increasing logical numbers to events. When sending a message, a process attaches its clock value; the receiver updates its clock based on the received value. If A causally precedes B, A's Lamport timestamp is smaller than B's.
 
-Tuy nhiên, chiều ngược lại không đúng: timestamp nhỏ hơn không chứng minh hai sự kiện có quan hệ nhân quả. Hai sự kiện độc lập vẫn có thể có thứ tự Lamport.
+However, the converse is false: a smaller timestamp does not prove causality. Two independent events can still have ordered Lamport numbers.
 
-Vector clock lưu một vector đếm theo tiến trình hoặc replica. So sánh vector có thể giúp xác định một phiên bản có quan hệ nhân quả trước phiên bản khác hay hai phiên bản là concurrent. Đổi lại, metadata có thể tăng theo số replica hoặc thành viên cần theo dõi.
+Vector clocks keep a vector of counters per process or replica. Comparing vectors can reveal whether one version causally precedes another or whether two versions are concurrent. In return, metadata grows with the number of tracked replicas or members.
 
-Hybrid Logical Clock kết hợp thành phần thời gian vật lý và logic, giúp tạo timestamp gần với thời gian thực trong khi vẫn giữ một số tính chất thứ tự hữu ích. Cơ chế này không thay thế việc xác định mô hình nhất quán và không làm cho đồng hồ vật lý trở nên hoàn hảo.
+Hybrid Logical Clocks combine physical time with logical counters, keeping timestamps close to real time while retaining useful ordering properties. They still do not replace defining a consistency model or make physical clocks exact.
 
-### 7.3. Không dùng timestamp làm thay thế cho giao thức phối hợp
+### 7.3. Do Not Substitute Timestamps for Coordination Protocols
 
-Nếu nghiệp vụ yêu cầu duy nhất một người thắng trong cuộc đua cập nhật, timestamp không đủ để bảo đảm. Hệ thống cần cơ chế nguyên tử như compare-and-swap, transaction, khóa, leader hoặc consensus tùy phạm vi.
+If business rules require exactly one winner in a concurrent update race, timestamps alone are insufficient. Use atomic mechanisms such as compare-and-swap, transactions, locks, leaders, or consensus depending on scope.
 
-Timestamp hữu ích cho quan sát, audit, sắp xếp gần đúng và phát hiện độ trễ. Nhưng khi cần một quyết định nhất quán, hãy dùng cơ chế được thiết kế để điều phối quyết định đó.
+Timestamps are valuable for observability, auditing, approximate sorting, and lag detection. When a consistent decision is needed, use a mechanism designed to coordinate that decision.
 
-## 8. Chọn bảo đảm theo yêu cầu nghiệp vụ
+## 8. Choosing Guarantees Based on Business Requirements
 
-Một hệ thống thường có nhiều loại dữ liệu với mức rủi ro khác nhau. Thay vì chọn một mô hình cho toàn bộ ứng dụng, hãy phân loại theo hậu quả khi dữ liệu cũ hoặc xung đột.
+Systems typically manage multiple data categories with different risk profiles. Rather than forcing one model across the entire app, classify by the impact of stale data or conflicts.
 
-| Loại dữ liệu / chức năng | Hậu quả khi dữ liệu cũ | Bảo đảm có thể cân nhắc |
+| Data type / feature | Impact of stale data | Guarantees to consider |
 |---|---|---|
-| Số dư, chuyển tiền | Có thể chi tiêu vượt số dư hoặc ghi nhận sai giao dịch | Transaction và thứ tự ghi mạnh; thường cần linearizable hoặc cơ chế tương đương theo nghiệp vụ |
-| Quyền truy cập, thu hồi quyền | Người dùng tiếp tục được phép sau khi quyền đã bị thu hồi | Đọc có bảo đảm mạnh hoặc chính sách cache/invalidation có giới hạn rất rõ |
-| Tồn kho và đặt chỗ | Có thể bán vượt số lượng hoặc đặt trùng | Atomic update, transaction, reservation hoặc điều phối theo khóa tài nguyên |
-| Cấu hình hệ thống | Client có thể chạy với cấu hình cũ | Versioned config, read-your-writes; mức mạnh hơn cho cấu hình an toàn quan trọng |
-| Hồ sơ người dùng | Có thể hiển thị thông tin cũ trong thời gian ngắn | Read-your-writes và eventual propagation có thể đủ |
-| Feed, lượt thích | Có thể chậm cập nhật hoặc thứ tự hiển thị khác nhau | Eventual hoặc causal consistency tùy yêu cầu |
-| Dashboard phân tích | Số liệu có thể trễ so với sự kiện | Bounded staleness hoặc freshness SLO |
-| Telemetry | Một số mẫu có thể đến trễ hoặc sai thứ tự | Eventual ingestion, sequence number và xử lý trùng |
+| Balances, money transfers | Overspending or misrecorded transactions | Transactions and strong write order; typically linearizable or equivalent business mechanisms |
+| Permissions, revocation | Users retain access after revocation | Strong reads or strictly bounded cache/invalidation policies |
+| Inventory and reservations | Overselling or double booking | Atomic updates, transactions, reservations, or resource-locked coordination |
+| System configuration | Clients run with outdated config | Versioned configs, read-your-writes; stronger guarantees for safety-critical settings |
+| User profiles | Brief display of outdated info | Read-your-writes and eventual propagation often suffice |
+| Feeds, likes | Delayed updates or varying display order | Eventual or causal consistency per requirements |
+| Analytics dashboards | Metrics lag behind live events | Bounded staleness or freshness SLOs |
+| Telemetry | Samples arrive late or out of order | Eventual ingestion, sequence numbers, and deduplication |
 
-Các bảo đảm cần được mô tả cụ thể trong API và tài liệu vận hành. Ví dụ: “sau khi cập nhật cấu hình thành công, client ghi nhận version 42; mọi lần đọc trong session này phải trả version ít nhất 42” là một hợp đồng rõ hơn “cấu hình luôn mới”.
+Guarantees should be explicit in APIs and operational docs. For example: "after updating config successfully, the client receives version 42; all reads in this session must return at least version 42" is a far clearer contract than "config is always fresh."
 
-## 9. CAP và lựa chọn khi mạng bị phân vùng
+## 9. CAP and Choices During Network Partitions
 
-Định lý CAP mô tả một giới hạn trong hệ phân tán: khi xảy ra network partition, một hệ thống không thể đồng thời bảo đảm mọi yêu cầu đều được phục vụ (availability theo định nghĩa CAP) và bảo đảm consistency mạnh theo nghĩa mọi thao tác đọc/ghi quan sát một thứ tự nhất quán phù hợp.
+The CAP theorem describes a distributed systems boundary: when a network partition occurs, a system cannot simultaneously guarantee every request is served (availability under CAP's definition) and strong consistency ensuring all reads/writes observe a unified linear order.
 
-Điều này không có nghĩa trong mọi tình huống bình thường hệ thống chỉ được chọn hai trong ba thuộc tính. Partition là tình huống mạng bị chia cắt; khi nó xảy ra, thiết kế phải quyết định có tiếp tục phục vụ một số yêu cầu hay từ chối/chờ để giữ bảo đảm nhất quán.
+This does not mean systems pick only two of three properties under normal conditions. Partitions happen when networks split; when they do, the design must choose whether to keep serving certain requests or reject/wait to preserve consistency guarantees.
 
-- Hệ thống ưu tiên consistency mạnh có thể từ chối hoặc chờ thao tác nếu không liên lạc được với quorum hoặc leader.
-- Hệ thống ưu tiên availability trong partition có thể tiếp tục nhận thao tác ở nhiều phía, nhưng phải xử lý xung đột và hội tụ sau đó.
-- Một hệ thống có thể chọn chính sách khác nhau theo API hoặc loại dữ liệu.
+- Systems prioritizing strong consistency may reject or stall operations when unable to reach a quorum or leader.
+- Systems prioritizing availability during partitions may keep accepting operations on multiple sides, requiring conflict resolution and convergence afterward.
+- One system can choose different policies per API or data category.
 
-Trong điều kiện không có partition, vẫn tồn tại trade-off giữa latency và consistency. Một lần đọc từ replica gần có thể nhanh hơn nhưng cũ hơn; một lần ghi chờ xác nhận liên vùng có thể an toàn hơn nhưng chậm hơn. Vì vậy, khi đánh giá hệ thống đa vùng, cần xem cả chi phí khi hoạt động bình thường lẫn hành vi khi có lỗi.
+Even without partitions, the latency vs. consistency trade-off remains. Reading from a nearby replica is faster yet staler; writing with cross-region confirmation is safer yet slower. Evaluate multi-region systems on both normal-operation cost and failure behavior.
 
-## 10. Các kỹ thuật giảm chi phí phối hợp
+## 10. Techniques to Reduce Coordination Cost
 
-Có thể giảm số lần phối hợp hoặc giới hạn phạm vi phối hợp, nhưng mỗi kỹ thuật cần nêu rõ bảo đảm nào bị thay đổi.
+Coordination frequency or scope can be reduced, provided every technique states clearly which guarantees change.
 
-### 10.1. Batch và group commit
+### 10.1. Batching and Group Commit
 
-Gom nhiều thao tác ghi vào một lần flush hoặc một lần trao đổi có thể chia sẻ chi phí I/O và mạng. Điều này tăng thông lượng, nhưng thao tác đầu tiên trong batch phải chờ các thao tác sau hoặc timeout gom nhóm.
+Grouping multiple writes into one flush or network round amortizes I/O and network overhead. This boosts throughput, though the first write in a batch must wait for subsequent writes or a batching timeout.
 
-Batching phù hợp với log, telemetry và ingest dữ liệu. Với thao tác tương tác, cần giới hạn thời gian chờ và tách các giao dịch cần phản hồi nhanh.
+Batching fits logs, telemetry, and ingestion pipelines. For interactive operations, bound wait times and isolate latency-sensitive transactions.
 
-### 10.2. Đọc cục bộ và cache
+### 10.2. Local Reads and Caching
 
-Đọc từ cache hoặc replica gần client giảm RTT và tải nguồn. Cần chấp nhận stale data hoặc trả chi phí invalidation/validation để bảo đảm độ mới.
+Reading from caches or nearby replicas reduces RTT and origin load. You must tolerate stale data or pay invalidation/validation costs to enforce freshness.
 
-Có thể dùng cache cho dữ liệu công khai, còn dữ liệu nhạy cảm đọc qua đường có bảo đảm mạnh hơn. Phân chia này giúp tránh chi phí phối hợp mạnh trên toàn bộ workload.
+Use caching for public data while routing sensitive data through stronger-guarantee paths. Splitting workloads avoids paying heavy coordination costs everywhere.
 
-### 10.3. Partitioning và sharding
+### 10.3. Partitioning and Sharding
 
-Chia dữ liệu thành các partition giúp nhiều nhóm thao tác độc lập tiến hành song song. Nếu mỗi giao dịch chỉ tác động một partition, hệ thống có thể tránh phối hợp giữa nhiều shard.
+Partitioning data lets independent operation groups run in parallel. If each transaction touches only one partition, cross-shard coordination is avoided.
 
-Tuy nhiên, giao dịch chạm nhiều partition cần cơ chế phối hợp bổ sung, ví dụ distributed transaction hoặc saga. Chọn khóa phân vùng tốt giúp giảm hot partition và hạn chế các thao tác xuyên vùng.
+Transactions spanning multiple partitions need extra coordination, such as distributed transactions or sagas. Choosing good partition keys avoids hot partitions and limits cross-region operations.
 
-### 10.4. Optimistic concurrency control
+### 10.4. Optimistic Concurrency Control
 
-Thay vì khóa trước khi cập nhật, ứng dụng đọc một version rồi ghi với điều kiện version chưa thay đổi. Ví dụ, cập nhật chỉ thành công nếu version hiện tại vẫn là 17. Nếu một client khác đã cập nhật, thao tác thất bại và client phải đọc lại, hợp nhất hoặc thử lại.
+Instead of locking beforehand, the application reads a version and writes conditionally on that version remaining unchanged. For example, an update succeeds only if current version is still 17. If another client updated first, the operation fails and the client rereads, merges, or retries.
 
-Cách này giảm thời gian giữ khóa khi xung đột hiếm, nhưng có thể gây nhiều lần retry khi tải cạnh tranh cao. Cần đặt giới hạn retry và xử lý xung đột ở tầng nghiệp vụ.
+This avoids holding locks when conflicts are rare, yet can trigger heavy retries under high contention. Enforce retry caps and business-level conflict handling.
 
-### 10.5. CRDT và hợp nhất có tính giao hoán
+### 10.5. CRDTs and Commutative Merging
 
-Conflict-free Replicated Data Types (CRDT) được thiết kế để các cập nhật có thể hợp nhất theo quy tắc toán học bảo đảm hội tụ khi các replica nhận đủ cập nhật, dưới các giả định của kiểu dữ liệu.
+Conflict-free Replicated Data Types (CRDTs) are designed so updates merge via mathematical rules guaranteeing convergence once all replicas receive every update, under the data type's assumptions.
 
-CRDT phù hợp với một số bộ đếm, tập hợp hoặc trạng thái cộng tác. Nhưng không phải mọi quy tắc nghiệp vụ đều biểu diễn được thành CRDT. Ví dụ, chuyển tiền giữa hai tài khoản cần bảo đảm tổng tiền và tính nguyên tử; không thể chỉ cộng độc lập ở hai replica rồi hợp nhất tùy ý mà giữ mọi bất biến.
+CRDTs fit certain counters, sets, or collaborative states. Not every business rule maps to a CRDT. For instance, transferring money between accounts must preserve totals and atomicity; you cannot blindly apply independent additions on two replicas and preserve all invariants.
 
-### 10.6. Asynchronous workflow và saga
+### 10.6. Asynchronous Workflows and Sagas
 
-Một quy trình nghiệp vụ dài có thể được tách thành nhiều bước bất đồng bộ. Saga mô hình hóa chuỗi hành động và hành động bù trừ khi một bước thất bại. Cách này tránh giữ một transaction phân tán mở trong thời gian dài.
+Long business processes can be split into asynchronous steps. Sagas model sequences of actions plus compensating actions if a step fails, avoiding long-lived distributed locks.
 
-Saga không tạo ra một transaction ACID toàn cục. Trong khoảng giữa các bước, trạng thái trung gian có thể được nhìn thấy. API cần mô tả trạng thái như pending, confirmed, failed hoặc compensating và tránh hứa rằng mọi thay đổi có hiệu lực đồng thời.
+Sagas do not form global ACID transactions. Between steps, intermediate states may be visible. APIs must expose states like pending, confirmed, failed, or compensating rather than promising atomic all-at-once visibility.
 
-## 11. Tình huống minh họa
+## 11. Illustrative Scenarios
 
-### 11.1. Cập nhật hồ sơ người dùng
+### 11.1. Updating a User Profile
 
-Người dùng đổi tên thành “An”. Dịch vụ ghi vào leader và trả thành công. Trang hồ sơ ngay sau đó đọc từ replica gần nhất nhưng replica chưa áp dụng thay đổi, nên hiển thị tên cũ.
+A user changes their name to "An." The service writes to the leader and returns success. Immediately afterward, the profile page reads from the nearest replica, which has not yet applied the change, showing the old name.
 
-Nếu sản phẩm yêu cầu người dùng luôn thấy thay đổi của chính mình, có thể dùng read-your-writes: trả lại giá trị vừa ghi, đọc từ leader hoặc dùng version token để chờ replica đạt phiên bản yêu cầu. Các trang công khai có thể cập nhật dần theo eventual consistency.
+If the product requires users to always see their own edits, use read-your-writes: return the written value directly, read from the leader, or pass a version token to wait until the replica catches up. Public pages can update gradually under eventual consistency.
 
-### 11.2. Đặt chỗ cuối cùng
+### 11.2. Booking the Last Available Seat
 
-Hai khách hàng cùng đặt chỗ cuối cùng tại hai vùng khác nhau. Nếu cả hai replica nhận ghi độc lập rồi hội tụ bằng last-write-wins, hệ thống có thể chỉ giữ một bản ghi nhưng đã xác nhận hai đơn đặt chỗ.
+Two customers book the last remaining seat from different regions. If both replicas accept writes independently and resolve via last-write-wins, the system may retain one record while having confirmed two bookings.
 
-Nghiệp vụ này cần kiểm soát bất biến “không cấp quá một chỗ”. Có thể dùng một leader hoặc transaction nguyên tử cho tài nguyên đó, reservation có thời hạn, hoặc một cơ chế điều phối khác. Đổi lại, khi mất liên lạc với nút điều phối, một số yêu cầu có thể phải chờ hoặc thất bại.
+This business flow must enforce the invariant "never overbook." Use a single leader or atomic transaction on that resource, time-limited reservations, or another coordination mechanism. In return, when connectivity to the coordinator breaks, some requests must wait or fail.
 
-### 11.3. Dashboard theo dõi hệ thống
+### 11.3. System Monitoring Dashboard
 
-Dashboard hiển thị CPU, số request và hàng đợi. Dữ liệu chậm 10–30 giây vẫn có ích vì người vận hành quan tâm xu hướng và cảnh báo hơn là thứ tự tuyệt đối từng mẫu. Pipeline có thể ingest bất đồng bộ, gom batch và đọc từ replica hoặc cache.
+A dashboard displays CPU, request counts, and queue depths. Data delayed by 10–30 seconds remains useful because operators care about trends and alerts rather than exact per-sample ordering. The pipeline can ingest asynchronously, batch, and read from replicas or caches.
 
-Nếu dashboard dùng dữ liệu trễ, giao diện nên hiển thị thời điểm cập nhật gần nhất hoặc trạng thái freshness. Khi số liệu quá cũ, nên đánh dấu stale thay vì hiển thị như thể đó là trạng thái hiện tại.
+When dashboards serve delayed data, display the last-updated timestamp or freshness status. If metrics grow too stale, mark them stale instead of presenting them as live state.
 
-## 12. Quan sát và kiểm thử độ mới
+## 12. Observing and Testing Freshness
 
-Không thể quản lý freshness nếu hệ thống không đo được nó. Một số chỉ số cần theo dõi:
+You cannot manage freshness without measuring it. Key metrics to monitor:
 
-- Replication lag theo thời gian và theo replica.
-- Apply lag hoặc khoảng cách giữa log nhận và log đã áp dụng.
-- Tuổi dữ liệu cache và tỷ lệ cache hit.
-- Thời gian từ lúc commit đến lúc client quan sát được phiên bản mới.
-- Số lần đọc bị chuyển sang leader hoặc phải chờ replica.
-- Tỷ lệ retry, timeout và xung đột cập nhật.
-- Tỷ lệ lỗi khi không đủ quorum hoặc leader thay đổi.
-- p50, p95 và p99 latency cho từng loại thao tác.
+- Replication lag by time and per replica.
+- Apply lag, or the gap between received and applied logs.
+- Cache age and cache hit rate.
+- Time from commit until clients observe the new version.
+- Count of reads redirected to leader or waiting on replicas.
+- Retry, timeout, and update-conflict rates.
+- Error rates from lost quorums or leader transitions.
+- p50, p95, and p99 latencies per operation type.
 
-Nên đo ở nhiều điểm. Timestamp do client gửi có thể lệch với server; version hoặc offset log thường phù hợp hơn để đo tiến độ giữa các replica. Nếu cần đo end-to-end latency qua nhiều máy, phải tính đến đồng bộ đồng hồ và sai số đo.
+Measure at multiple points. Client-sent timestamps can diverge from servers; versions or log offsets usually measure inter-replica progress better. When measuring end-to-end latency across machines, account for clock sync and measurement bounds.
 
-### 12.1. Kiểm thử hành vi nhất quán
+### 12.1. Testing Consistency Behavior
 
-Các bài kiểm thử cần mô phỏng:
+Tests should simulate:
 
-- Ghi thành công rồi đọc ngay từ replica khác.
-- Hai client cập nhật cùng một đối tượng.
-- Mạng bị phân vùng giữa các replica.
-- Leader lỗi trong lúc ghi hoặc sau khi commit nhưng trước khi phản hồi client.
-- Replica chậm apply hoặc khởi động lại từ log.
-- Cache giữ dữ liệu cũ sau khi nguồn đã cập nhật.
-- Retry sau timeout khi kết quả thao tác đầu tiên chưa rõ.
-- Đồng hồ các máy lệch nhau hoặc bị điều chỉnh.
+- Writing successfully and reading immediately from a different replica.
+- Two clients updating the same object concurrently.
+- Network partitions between replicas.
+- Leader crashes during writes or after commit before replying to the client.
+- Slow replica apply or crash recovery from logs.
+- Caches retaining stale entries after origin updates.
+- Retrying after timeout when the first operation's outcome is uncertain.
+- Skewed or adjusted machine clocks.
 
-Cần kiểm tra cả trường hợp client không biết thao tác đã thành công hay chưa. Ví dụ, server commit giao dịch nhưng phản hồi bị mất; client retry có thể tạo giao dịch trùng nếu API không có idempotency key hoặc cơ chế xác định kết quả.
+Also test uncertain client outcomes: for instance, the server commits a transaction yet the response drops; client retries can duplicate transactions unless the API uses idempotency keys or result-lookup mechanisms.
 
-### 12.2. Xây dựng freshness SLO
+### 12.2. Defining a Freshness SLO
 
-Một freshness SLO nên định nghĩa:
+A freshness SLO should specify:
 
-- Đối tượng hoặc loại dữ liệu được đo.
-- Điểm bắt đầu: commit, event accepted hay thời điểm nguồn tạo dữ liệu.
-- Điểm kết thúc: replica apply, API trả dữ liệu mới hay người dùng nhìn thấy thay đổi.
-- Ngưỡng tuổi dữ liệu cho phép.
-- Percentile và khoảng thời gian đánh giá.
-- Hành vi khi vượt ngưỡng: cảnh báo, trả stale marker, chuyển sang nguồn khác hay từ chối yêu cầu.
+- Target object or data category.
+- Start point: commit, event accepted, or origin creation time.
+- End point: replica apply, API returning fresh data, or user visibility.
+- Maximum tolerable data age.
+- Target percentile and evaluation window.
+- Breach behavior: alert, attach stale marker, fall back to another source, or reject requests.
 
-Ví dụ: “99% thay đổi trạng thái hồ sơ được phản ánh trong các lần đọc công khai trong vòng 5 giây” là một SLO có thể đo. Nó khác với bảo đảm read-your-writes vốn có thể yêu cầu mỗi lần đọc trong session nhìn thấy phiên bản vừa ghi.
+For example: "99% of profile changes appear in public reads within 5 seconds" is a measurable SLO. It differs from read-your-writes, which can require every read in the active session to see the newly written version immediately.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-- **Eventual consistency có nghĩa dữ liệu sẽ mới sau một thời gian cố định:** không đúng nếu không có giới hạn hội tụ được cam kết.
-- **Read-your-writes nghĩa là mọi người đều thấy ghi mới:** nó thường chỉ áp dụng cho client hoặc session thực hiện ghi.
-- **Monotonic reads luôn trả dữ liệu mới nhất:** nó chỉ ngăn client lùi về phiên bản cũ hơn đã quan sát.
-- **Causal consistency tạo một thứ tự toàn cục cho mọi thao tác:** các thao tác độc lập vẫn có thể được quan sát theo thứ tự khác nhau.
-- **Linearizability không có độ trễ:** nó quy định thứ tự quan sát, còn độ trễ vẫn phụ thuộc mạng, lưu trữ và phối hợp.
-- **Quorum R + W > N tự bảo đảm linearizability:** còn phụ thuộc giao thức, phiên bản, commit và xử lý lỗi.
-- **TTL bảo đảm cache luôn mới:** TTL chỉ là một phần của chính sách cache; invalidation, refresh và nguồn dữ liệu cũng quan trọng.
-- **Timestamp lớn hơn nghĩa là sự kiện xảy ra sau:** đồng hồ vật lý có thể lệch và không biểu diễn đầy đủ quan hệ nhân quả.
-- **CAP là chọn hai trong ba trong mọi tình huống:** giới hạn CAP tập trung vào hành vi khi có network partition.
-- **CRDT giải quyết mọi xung đột nghiệp vụ:** chỉ một số loại trạng thái và phép cập nhật phù hợp với mô hình CRDT.
+- **Eventual consistency means data becomes fresh after a fixed delay:** false without an explicitly guaranteed convergence bound.
+- **Read-your-writes means everyone sees the new write:** it normally applies only to the client or session that wrote it.
+- **Monotonic reads always returns the newest data:** it only stops clients from regressing to versions older than they already saw.
+- **Causal consistency creates a global order for everything:** independent operations can still be observed in different orders.
+- **Linearizability has zero latency:** it defines observation order, whereas latency still depends on network, storage, and coordination.
+- **Quorum R + W > N guarantees linearizability on its own:** protocols, versioning, commits, and fault handling also matter.
+- **TTLs guarantee caches are always fresh:** TTL is only one piece; invalidation, refresh, and origin behavior also matter.
+- **A larger timestamp means the event happened later:** physical clocks can skew and do not fully capture causality.
+- **CAP means picking two of three in all situations:** CAP limits focus on network partition events.
+- **CRDTs solve all business conflicts:** only certain state types and updates fit the CRDT model.
 
-## 14. Checklist lựa chọn bảo đảm
+## 14. Checklist for Choosing Guarantees
 
-Trước khi chọn kiến trúc lưu trữ hoặc mô hình nhất quán, hãy trả lời:
+Before selecting a storage architecture or consistency model, answer:
 
-- [ ] Dữ liệu có thể cũ tối đa bao lâu trước khi gây hậu quả?
-- [ ] Yêu cầu freshness tính từ lúc tạo, nhận, commit hay áp dụng dữ liệu?
-- [ ] Client có cần read-your-writes hoặc monotonic reads không?
-- [ ] Các thao tác có quan hệ nhân quả cần được quan sát theo thứ tự nào?
-- [ ] Có bất biến nào không được vi phạm, ví dụ số dư không âm hoặc không đặt trùng?
-- [ ] Có thể chấp nhận từ chối hoặc chờ khi mất liên lạc với quorum không?
-- [ ] Đọc từ replica gần hoặc cache có làm thay đổi quyết định nghiệp vụ không?
-- [ ] Có thể partition dữ liệu để giảm phối hợp xuyên shard không?
-- [ ] Có thể dùng cập nhật bất đồng bộ, batching hoặc CRDT cho phần dữ liệu phù hợp không?
-- [ ] Hệ thống có đo replication lag, cache age, conflict, retry và latency percentile không?
-- [ ] API có mô tả rõ phiên bản, trạng thái pending và kết quả retry không?
-- [ ] Đã kiểm thử partition, timeout, leader failover và phản hồi bị mất chưa?
+- [ ] How stale can data be before causing business harm?
+- [ ] Is freshness measured from creation, receipt, commit, or apply time?
+- [ ] Do clients require read-your-writes or monotonic reads?
+- [ ] Which causally related operations must be observed in order?
+- [ ] Which invariants must never break (e.g., non-negative balance, no double booking)?
+- [ ] Can the system tolerate rejecting or waiting when quorum connectivity is lost?
+- [ ] Would reading from nearby replicas or caches alter business decisions?
+- [ ] Can data be partitioned to avoid cross-shard coordination?
+- [ ] Can async updates, batching, or CRDTs be used where appropriate?
+- [ ] Does the system measure replication lag, cache age, conflicts, retries, and latency percentiles?
+- [ ] Do APIs clearly expose versions, pending states, and retry semantics?
+- [ ] Have partitions, timeouts, leader failovers, and lost responses been tested?
 
-## 15. Kết luận
+## 15. Conclusion
 
-Độ mới dữ liệu mô tả mức gần với trạng thái hiện tại mà client quan sát; tính nhất quán mô tả những quy tắc về thứ tự và kết quả đọc ghi mà hệ thống cam kết. Sao chép, cache và phân tán theo vùng giúp tăng khả năng mở rộng, nhưng tạo độ trễ và khả năng các client nhìn thấy phiên bản khác nhau.
+Data freshness measures how close client observations are to current state; consistency defines the ordering and read/write outcome rules a system guarantees. Replication, caching, and geographic distribution improve scalability while introducing lag and allowing clients to see differing versions.
 
-Bảo đảm mạnh như linearizability thường cần phối hợp nhiều hơn và có thể làm tăng latency hoặc hạn chế phục vụ khi mạng bị phân vùng. Bảo đảm yếu hơn như eventual consistency, read-your-writes hoặc causal consistency có thể giảm chi phí cho những workload phù hợp, nhưng đòi hỏi ứng dụng hiểu và xử lý dữ liệu cũ hoặc xung đột.
+Strong guarantees like linearizability require heavier coordination and can raise latency or restrict availability during partitions. Weaker guarantees such as eventual consistency, read-your-writes, or causal consistency cut costs for suitable workloads, provided applications understand and handle stale reads or conflicts.
 
-Lựa chọn đúng không phải là luôn dùng mức mạnh nhất hay yếu nhất. Hãy bắt đầu từ bất biến nghiệp vụ, mức độ cũ có thể chấp nhận, phạm vi người dùng và hành vi khi lỗi; sau đó chọn mô hình nhất quán, cơ chế cache/replication và SLO có thể đo được.
+The right choice is neither always picking the strongest nor always picking the weakest. Start from business invariants, tolerable staleness, user scope, and failure behavior; then choose consistency models, caching/replication mechanisms, and measurable SLOs.

@@ -1,168 +1,168 @@
-# Không dùng một chỉ số để xếp hạng cá nhân hoặc khẳng định nguyên nhân
+# Never Use a Single Metric to Rank Individuals or Claim Causation
 
-> **Chương:** Chỉ số chất lượng  
-> **Học phần:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Quality Metrics  
+> **Module:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — understanding the properties that determine whether source code is reliable, understandable, and easy to change.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **thuộc tính chất lượng**, **chỉ số đo**, **tín hiệu quan sát được** và **kết luận quản trị**.
-2. Giải thích vì sao số dòng mã, số commit, số lỗi, tỷ lệ coverage, thời gian review hoặc số lần deploy **không đủ để xếp hạng năng lực hay đóng góp cá nhân**.
-3. Nhận diện các sai lệch thường gặp: **khác độ khó công việc, mẫu số không tương đương, kích thước mẫu nhỏ, phân nhóm sai, thay đổi cách ghi nhận và động cơ tối ưu số đo**.
-4. Phân biệt **tương quan**, **thứ tự thời gian**, **giả thuyết cơ chế** và **bằng chứng nhân quả**; biết khi nào một quan sát chỉ nên dẫn đến câu hỏi mới.
-5. Đọc được ví dụ nghịch lý Simpson, kiểm tra tính đúng đắn của phép tổng hợp tỷ lệ và giải thích vì sao ngay cả phép tính đúng cũng có thể dẫn đến kết luận sai.
-6. Thiết kế một bộ chỉ số bổ sung nhau để cải thiện chất lượng ở **cấp hệ thống/nhóm**, có mô tả mẫu số, nguồn dữ liệu, giới hạn và cách hành động.
-7. Giao tiếp kết quả đo một cách có trách nhiệm, tôn trọng quyền riêng tư và tránh dùng dashboard như công cụ giám sát hay đánh giá nhân sự đơn giản hóa.
+1. Distinguish **quality attributes**, **measured metrics**, **observed signals**, and **management conclusions**.
+2. Explain why LOC, commit counts, bug counts, coverage percentages, review times, or deployment counts **cannot rank individual skill or contribution**.
+3. Identify common distortions: **varying task difficulty, mismatched denominators, small sample sizes, poor grouping, shifting logging habits, and metric gaming**.
+4. Distinguish **correlation**, **temporal order**, **causal mechanisms**, and **causal proof**; know when an observation should only prompt new questions.
+5. Read a Simpson's paradox example, verify ratio aggregation math, and explain why even accurate arithmetic can support false conclusions.
+6. Design a complementary suite of metrics improving quality at the **system/team level** with explicit denominators, sources, limits, and action plans.
+7. Communicate measurements responsibly, respecting privacy and avoiding turning dashboards into simplistic surveillance or HR grading tools.
 
-## 1. Một con số có thể chính xác nhưng kết luận vẫn sai
+## 1. An Accurate Number Can Still Support a Wrong Conclusion
 
-Giả sử một dashboard cho thấy trong tháng:
+Suppose a monthly dashboard shows:
 
-- Nhóm A có **86%** thay đổi được chấp nhận ở lần review đầu.
-- Nhóm B có **75%** thay đổi được chấp nhận ở lần review đầu.
+- Team A has **86%** of changes accepted on the first review pass.
+- Team B has **75%** accepted on the first review pass.
 
-Có người kết luận: “Nhóm A viết mã tốt hơn; hãy xếp hạng kỹ sư dựa trên tỷ lệ này.”
+Someone concludes: "Team A writes better code; let's rank engineers by this rate."
 
-Lập luận đó bỏ qua nhiều câu hỏi quan trọng:
+That leap skips vital questions:
 
-- Hai nhóm có xử lý cùng **loại công việc** hay không?
-- Thay đổi nhỏ và thay đổi phức tạp có cùng xác suất cần sửa sau review không?
-- “Được chấp nhận” có phản ánh chất lượng hay chỉ phản ánh **mức nghiêm ngặt của reviewer**?
-- Các lỗi thực tế sau phát hành, bảo mật, khả năng đọc và mức độ hữu ích với người dùng có được xem xét không?
-- Số lượng mẫu, thời gian, dữ liệu thiếu và thay đổi quy trình có tương đương không?
+- Do both teams handle the same **kind of work**?
+- Do minor edits and intricate changes carry equal odds of needing post-review revisions?
+- Does "accepted" reflect code quality or **reviewer strictness**?
+- Are post-release bugs, security, readability, and user value factored in?
+- Are sample sizes, timeframes, missing records, and workflow shifts comparable?
 
-Một con số có thể được tính toán **hoàn toàn chính xác từ dữ liệu đã ghi** nhưng vẫn là đại diện **không đầy đủ** cho điều ta muốn biết.
+A number can be **arithmetically exact from logged events** yet remain an **incomplete** proxy for what we want to know.
 
-**Chỉ số (metric)** là phép đo được định nghĩa trên một loại hiện tượng; **chất lượng mã** là tập thuộc tính rộng hơn, bao gồm tính đúng đắn, độ tin cậy, khả năng đọc, bảo mật, khả năng thay đổi, hiệu năng và tài nguyên. Chỉ số không tự mang theo nguyên nhân hay phán xét về người tạo ra nó.
+A **metric** is a defined measurement on one class of phenomena; **code quality** is a broader set of properties spanning correctness, reliability, readability, security, modifiability, performance, and resources. A metric carries no built-in root cause or verdict about the people behind it.
 
-> **Chỉ số là tín hiệu để đặt câu hỏi và kiểm tra giả thuyết, không phải bản án về cá nhân hoặc bằng chứng nhân quả chỉ bằng một đồ thị.**
+> **Metrics are signals for asking questions and testing hypotheses—not verdicts on individuals or causal proof from a single chart.**
 
-### Bốn cấp suy luận nên tách biệt
+### Separate Four Levels of Reasoning
 
-| Cấp | Phát biểu | Có thể kết luận gì? |
+| Level | Statement | What can be concluded? |
 | --- | --- | --- |
-| **Dữ liệu gốc** | Có 86 lần được chấp nhận trên 100 thay đổi | Có 86 sự kiện theo định nghĩa thu thập |
-| **Chỉ số** | Tỷ lệ chấp nhận lần đầu là 86% | Một tỷ lệ trong phạm vi và kỳ đo đã định |
-| **Diễn giải** | Nhóm này dường như ít phải chỉnh sửa sau review | Một giả thuyết, phụ thuộc độ khó và cách review |
-| **Khẳng định nhân quả/đánh giá người** | Do kỹ sư giỏi hơn nên tỷ lệ cao hơn | **Chưa đủ bằng chứng** để khẳng định |
+| **Raw data** | 86 acceptances out of 100 changes | 86 recorded events per collection definition |
+| **Metric** | First-pass acceptance rate is 86% | A ratio within the specified scope and period |
+| **Interpretation** | This team appears to need fewer post-review edits | A hypothesis, subject to difficulty and review norms |
+| **Causal / personal judgment** | Engineers here are stronger so the rate is higher | **Insufficient evidence** to claim |
 
-Việc bỏ qua hai bước ở giữa là một nguồn gây sai lệch phổ biến khi sử dụng quality metrics.
+Skipping the middle two steps is a major source of misuse in quality metrics.
 
-## 2. Đo đúng thứ gì trước khi chọn công cụ và KPI
+## 2. Clarify What Matters Before Picking Tools and KPIs
 
-Một chất lượng đáng quan tâm có thể có nhiều biểu hiện quan sát được. Trước khi mở dashboard, nên xác định:
+Quality concerns take many observable forms. Before opening a dashboard, lock down:
 
-1. **Mục tiêu:** cần giảm lỗi thanh toán, phát hiện hồi quy sớm, cải thiện khả năng khôi phục, hay giảm thời gian người mới hiểu code?
-2. **Đơn vị phân tích:** một request, một PR, một lần triển khai, một incident, một mô-đun hay một nhóm?
-3. **Định nghĩa phép đo:** mẫu số, tử số, khoảng thời gian, dữ liệu nào bị loại và cách xử lý thiếu dữ liệu.
-4. **Nguồn dữ liệu:** CI, issue tracker, production telemetry, review system hay khảo sát có cấu trúc?
-5. **Những yếu tố làm nhiễu:** độ khó, khối lượng thay đổi, phạm vi hệ thống, lịch trực, đặc điểm khách hàng, tuổi đời mã, cách ghi nhận sự kiện.
-6. **Hành động định làm:** nếu chỉ số thay đổi, nhóm sẽ kiểm tra hoặc cải thiện gì?
-7. **Tác động tới hành vi:** nếu biến chỉ số thành mục tiêu, người tham gia có thể tối ưu nó theo cách nào ngoài mong đợi?
+1. **Goal:** cutting payment bugs, catching regressions earlier, improving recovery, or speeding up onboarding comprehension?
+2. **Unit of analysis:** request, PR, deployment, incident, module, or team?
+3. **Measurement definition:** numerator, denominator, window, exclusions, and missing-data rules.
+4. **Data sources:** CI, issue trackers, production telemetry, review systems, or structured surveys?
+5. **Confounders:** difficulty, change size, system scope, on-call shifts, customer traits, code age, logging habits.
+6. **Intended action:** if the metric moves, what will the team inspect or adjust?
+7. **Behavioral side effects:** if treated as a target, how might people optimize it unexpectedly?
 
-Nếu không xác định được mục tiêu hoặc quyết định cần hỗ trợ, **chưa nên đo thêm chỉ vì có công cụ xuất biểu đồ đẹp**.
+Without an explicit goal or decision to inform, **do not add metrics simply because a tool draws nice charts**.
 
-### Những thuộc tính khác nhau cần bằng chứng khác nhau
+### Different Attributes Need Different Evidence
 
-| Thuộc tính | Tín hiệu có thể hữu ích | Bằng chứng phải bổ sung |
+| Attribute | Potentially useful signals | Evidence that must accompany it |
 | --- | --- | --- |
-| **Tính đúng đắn** | Lỗi hồi quy, kiểm thử thất bại, kết quả đối soát | Đặc tả, test trường hợp biên, đối chiếu nghiệp vụ |
-| **Độ tin cậy** | Tỷ lệ lỗi, thời gian gián đoạn, thời gian phục hồi | Mức độ nghiêm trọng, loại incident, kiến trúc và lưu lượng |
-| **Khả năng đọc** | Thời gian hiểu một thay đổi, câu hỏi lặp lại trong review | Review định tính, khả năng giải thích hợp đồng và trách nhiệm |
-| **Khả năng thay đổi** | Lead time, mức phụ thuộc khi sửa, tỷ lệ rework | Độ phức tạp thay đổi, chất lượng thiết kế và kiểm thử hồi quy |
-| **Bảo mật** | Cảnh báo được xác minh, kiểm thử quyền, thời gian sửa lỗ hổng | Threat model, kiểm thử theo tài nguyên, phạm vi ảnh hưởng |
-| **Hiệu năng** | Latency p95/p99, throughput, CPU, memory, tỷ lệ lỗi | Workload đại diện, profiling, baseline và tiêu chí người dùng |
-| **Chất lượng kiểm thử** | Coverage, mutation score, flaky rate | Assertion có ý nghĩa, ranh giới tích hợp và test hồi quy trọng yếu |
+| **Correctness** | Regressions, failed tests, reconciliation gaps | Specs, boundary tests, business checks |
+| **Reliability** | Error rates, outage duration, recovery time | Severity, incident type, architecture, traffic |
+| **Readability** | Time to grasp a change, repeated review questions | Qualitative reviews, clarity of contracts and responsibilities |
+| **Modifiability** | Lead time, edit dependencies, rework rate | Change complexity, design quality, regression testing |
+| **Security** | Verified warnings, permission checks, fix times | Threat models, resource-level auth tests, blast radius |
+| **Performance** | p95/p99 latency, throughput, CPU, memory, errors | Representative workloads, profiling, baselines, user criteria |
+| **Test quality** | Coverage, mutation score, flaky rate | Meaningful assertions, integration boundaries, key regressions |
 
-Không có chỉ số duy nhất thay thế được toàn bộ bảng. Thậm chí cùng một metric như `lead time` có thể chịu ảnh hưởng của lịch phê duyệt, tổ chức release và độ khó dự án hơn là chỉ bởi cấu trúc mã.
+No single metric replaces the whole table. Even `lead time` is shaped more by approval schedules, release cadences, and project difficulty than by code structure alone.
 
-## 3. Vì sao không nên xếp hạng cá nhân bằng một chỉ số?
+## 3. Why Not Rank Individuals Using a Single Metric?
 
-### 3.1. Công việc khác nhau về rủi ro và độ khó
+### 3.1. Tasks Differ Vastly in Risk and Difficulty
 
-Một người sửa chính tả UI có thể hoàn tất nhiều PR nhỏ. Người khác xử lý một lỗi cạnh tranh giao dịch hiếm, cần nhiều ngày thiết kế, thử nghiệm, đối soát và phối hợp với đối tác.
+One engineer fixing UI typos ships many small PRs. Another untangling a rare transaction race spends days designing, testing, reconciling, and coordinating with partners.
 
-Nếu chỉ đếm PR/commit, người thứ nhất có thể có số cao hơn mà **không có nghĩa đóng góp lớn hơn hoặc mã đáng tin cậy hơn**.
+Counting PRs or commits gives the first engineer higher numbers **without meaning greater contribution or more reliable code**.
 
-Tương tự, số lỗi được giao xử lý phụ thuộc vào việc ai sở hữu code cũ nhiều vấn đề, ai trực on-call, mức sử dụng tính năng và thói quen báo lỗi. Không thể suy “nhiều bug gắn với tên X” thành “X viết code kém”.
+Likewise, assigned bug counts reflect who owns messy legacy modules, who sits on-call, feature traffic, and logging norms. Never translate "many bugs assigned to X" into "X writes buggy code."
 
-### 3.2. Nhiều công việc quan trọng không xuất hiện trong thống kê code
+### 3.2. Crucial Engineering Work Never Shows Up in Code Counts
 
-Các đóng góp như review tìm ra lỗi bảo mật, hỗ trợ đồng nghiệp, đơn giản hóa đặc tả, cải thiện test infrastructure, làm rõ API contract, viết hướng dẫn onboarding hoặc ngăn sự cố trước khi merge có thể không tạo nhiều dòng mã.
+Reviews catching security flaws, mentoring teammates, simplifying specs, improving test infrastructure, clarifying API contracts, writing onboarding guides, and preventing pre-merge incidents generate very few added lines of code.
 
-Đếm đầu ra dễ đo có thể khiến nhóm **giảm động lực làm công việc khó đo nhưng giá trị cao**.
+Counting easy-to-measure output **penalizes high-value, hard-to-count contributions**.
 
-### 3.3. Chỉ số bị thay đổi bởi cách tổ chức công việc
+### 3.3. Workflow Structure Shapes Individual Metrics
 
-Độ dài PR và số comment review chịu ảnh hưởng của quy ước chia PR, cặp reviewer, thời gian phản hồi và mức độ trao đổi. Tỷ lệ deploy thành công chịu ảnh hưởng hạ tầng, quyền phát hành và quy trình rollback; không thể quy về một cá nhân.
+PR size and review comments reflect PR slicing norms, reviewer pairings, response habits, and collaboration style. Deployment success reflects infra reliability, release gates, and rollback tooling—none attributable solely to one person.
 
-**Lựa chọn của tổ chức cũng là một nguyên nhân tiềm năng**, nên dashboard cá nhân hóa những metric nhóm có thể dẫn đến nhận định bất công.
+**Organizational choices drive numbers too**, making personalized dashboards of team metrics deeply unfair.
 
-### 3.4. Tối ưu số đo có thể làm chất lượng thật giảm
+### 3.4. Optimizing Numbers Degrades Real Quality
 
-Nếu thưởng theo số commit, ta có thể khuyến khích commit vụn. Nếu thưởng theo số lỗi đóng, có thể khuyến khích đóng lỗi sớm hoặc phân loại lại. Nếu thưởng theo coverage, có thể xuất hiện bài test chỉ thực thi dòng mà không assert.
+Rewarding commit counts encourages fragmented commits. Rewarding bug closures encourages premature closes or relabeling. Rewarding coverage breeds empty tests without assertions.
 
-Đây là ví dụ của một vấn đề thường được diễn đạt bằng **định luật Goodhart**: khi một phép đo bị biến thành mục tiêu cứng, nó có thể mất giá trị như một tín hiệu đại diện. Không nên coi Goodhart là “mọi metric đều vô dụng”; nó nhắc nhóm phải **xem phản ứng hành vi do chính chính sách đo lường tạo ra**.
+This illustrates **Goodhart's law**: turning a measure into a rigid target weakens its usefulness as a proxy. Goodhart does not mean "metrics are worthless"; it reminds teams to **watch behavioral reactions triggered by measurement policies**.
 
-### Ví dụ về cơ chế tối ưu sai
+### Examples of Misaligned Optimization
 
-| Chỉ số đơn lẻ | Hành vi có thể bị khuyến khích | Điều cần hỏi thêm |
+| Standalone metric | Behavior it can incentivize | Follow-up questions needed |
 | --- | --- | --- |
-| Số dòng mã được viết | Viết nhiều, ngại xóa code thừa | Có đơn giản hóa chức năng và giảm lỗi không? |
-| Số commit/PR | Chia nhỏ tùy tiện, bỏ qua phần khó | Thay đổi có mục tiêu và an toàn không? |
-| Số lỗi được đóng | Đóng ticket nhanh, giảm ghi nhận lỗi | Lỗi có được xử lý tận gốc và không tái phát không? |
-| Số comment review | Viết bình luận vụn để tăng lượt | Review có phát hiện rủi ro thật và hỗ trợ đồng đội không? |
-| Tỷ lệ coverage | Test không có assertion có nghĩa | Test có bắt được hành vi sai quan trọng không? |
-| Thời gian hoàn tất task | Ngại nhận việc phức tạp hoặc phụ thuộc nhiều nhóm | Luồng công việc có bớt điểm nghẽn không? |
-| Số incident liên quan tới một người | Né trực vận hành hoặc né nhận trách nhiệm hệ thống cũ | Độ phơi nhiễm, nhiệm vụ và nguyên nhân incident là gì? |
+| Lines of code written | Writing verbose code, avoiding deleting dead code | Did it simplify features and cut bugs? |
+| Commit/PR count | Arbitrary slicing, avoiding hard tasks | Were changes purposeful and safe? |
+| Bugs closed | Closing tickets fast, under-reporting bugs | Were root causes fixed without recurrence? |
+| Review comment count | Posting trivial nits to pad numbers | Did reviews catch real risks and help teammates? |
+| Coverage % | Running code with empty assertions | Do tests catch critical wrong behaviors? |
+| Task completion time | Dodging complex or cross-team tasks | Did workflow bottlenecks shrink? |
+| Incidents linked to a person | Avoiding on-call or legacy ownership | What were exposure, assignment, and root causes? |
 
-**Không dùng bảng này để gắn nhãn một cá nhân**. Hãy sử dụng nó để thiết kế môi trường khuyến khích hành vi lành mạnh và tìm cơ hội cải thiện quy trình.
+**Never use this table to grade people.** Use it to shape healthy incentives and spot process improvements.
 
-## 4. Một tỷ lệ đúng vẫn có thể đánh lừa: nghịch lý Simpson
+## 4. Even Accurate Ratios Mislead: Simpson's Paradox
 
-Giả sử tỷ lệ “được chấp nhận ở lần review đầu” được thống kê theo **loại thay đổi đơn giản** và **loại thay đổi phức tạp**. Hai nhóm nhận phân bổ công việc rất khác nhau:
+Suppose "first-pass review acceptance rate" is split into **simple changes** and **complex changes**. Two teams receive very different task mixes:
 
-| Loại thay đổi | Nhóm A | Tỷ lệ A | Nhóm B | Tỷ lệ B |
+| Change type | Team A | Team A rate | Team B | Team B rate |
 | --- | --- | ---: | --- | ---: |
-| Đơn giản | 81/90 | 90% | 19/20 | **95%** |
-| Phức tạp | 5/10 | 50% | 56/80 | **70%** |
-| **Gộp tất cả** | **86/100** | **86%** | **75/100** | **75%** |
+| Simple | 81/90 | 90% | 19/20 | **95%** |
+| Complex | 5/10 | 50% | 56/80 | **70%** |
+| **Combined total** | **86/100** | **86%** | **75/100** | **75%** |
 
-Nhìn tổng thể, **A cao hơn B**: 86% so với 75%.
+Overall, **A beats B**: 86% vs. 75%.
 
-Nhưng trong **cả hai nhóm công việc**, B lại có tỷ lệ cao hơn: 95% so với 90% cho thay đổi đơn giản; 70% so với 50% cho thay đổi phức tạp.
+Yet within **both task categories**, B scores higher: 95% vs. 90% on simple edits, and 70% vs. 50% on complex edits.
 
-Vì sao kết quả đảo chiều?
+Why did the ranking flip?
 
-- A xử lý **90%** công việc đơn giản; B xử lý **20%** công việc đơn giản.
-- Mức độ khó có liên quan mạnh tới tỷ lệ được chấp nhận ở lần review đầu.
-- Tỷ lệ gộp trộn kết quả với **cơ cấu công việc khác nhau**.
+- Team A handled **90%** simple work; Team B handled **20%** simple work.
+- Difficulty strongly drives first-pass acceptance.
+- Pooled rates mash together **different task mixes**.
 
-Đây là một dạng **nghịch lý Simpson**: hướng so sánh trong những nhóm có ý nghĩa có thể đảo khi gộp dữ liệu. Bài học **không phải** “B giỏi hơn A”, mà là **không thể dùng một tỷ lệ gộp để xếp hạng**, kể cả khi phép tính không sai.
+This is **Simpson's paradox**: comparisons within meaningful subgroups can reverse when aggregated. The takeaway is **not** "B is better than A," but that **you cannot rank teams from a pooled ratio**, even when the math is completely accurate.
 
-Ngay cả khi đã phân tầng theo độ khó, vẫn còn các biến khác: chất lượng reviewer, vùng code, quy mô team, việc hỗ trợ lẫn nhau hoặc tiêu chuẩn review. Một phép phân tầng không tự làm dữ liệu trở thành đánh giá năng lực.
+Even after stratifying by difficulty, hidden variables remain: reviewer strictness, code areas, team size, pairing habits, and review standards. Stratifying once never turns data into a valid performance score.
 
-### Lỗi gộp tỷ lệ không theo số lượng mẫu
+### Error of Averaging Rates Without Sample Weights
 
-Giả sử một nhóm có hai tuần:
+Suppose a team has two weeks:
 
-- Tuần 1: 1/1 thay đổi được chấp nhận — 100%.
-- Tuần 2: 80/100 thay đổi được chấp nhận — 80%.
+- Week 1: 1/1 change accepted — 100%.
+- Week 2: 80/100 changes accepted — 80%.
 
-Lấy trung bình đơn giản của hai tỷ lệ ra **90%**, nhưng tỷ lệ trên **toàn bộ 101 thay đổi** là:
+The unweighted average is **90%**, whereas the rate across **all 101 changes** is:
 
 \[
-\frac{1+80}{1+100}=\frac{81}{101}\approx80{,}2\%.
+\frac{1+80}{1+100}=\frac{81}{101}\approx80.2\%.
 \]
 
-Nếu muốn tỷ lệ của mọi thay đổi trong kỳ, phải cộng **tử số và mẫu số** rồi chia. Trung bình các tỷ lệ chỉ phù hợp khi mục tiêu và trọng số được định nghĩa theo cách khác (ví dụ mỗi tuần được coi là một đơn vị có trọng số ngang nhau).
+For the rate across all changes in the window, sum **numerators and denominators** first before dividing. Unweighted averages fit only when weeks themselves are the intended equal-weight unit.
 
-**Phép tổng hợp nào đúng phụ thuộc câu hỏi đang hỏi.** Tỷ lệ tính đúng không khiến diễn giải về con người tự nhiên đúng.
+**The right aggregation depends on the question.** Accurate arithmetic never guarantees valid conclusions about people.
 
-## 5. Java/JUnit: tính metric đúng về số học nhưng không suy diễn thành xếp hạng
+## 5. Java/JUnit: Sound Metric Math Without Personal Ranking
 
-Ví dụ Java 17 sau chỉ làm **phép tổng hợp thống kê cho một tập sự kiện**, không chứa logic đánh giá nhân sự. Kiểu `ReviewCount` giữ rõ tử số và mẫu số; khi chưa có mẫu, nó trả `OptionalDouble.empty()` thay vì ngầm coi tỷ lệ là 0%.
+This Java 17 snippet computes **summary statistics over event counts**, containing zero HR grading logic. `ReviewCount` preserves numerator and denominator explicitly and returns `OptionalDouble.empty()` when unmeasured instead of assuming 0%.
 
 ~~~java
 import java.util.OptionalDouble;
@@ -201,7 +201,7 @@ final class ReviewMetrics {
 }
 ~~~
 
-Phép kiểm thử JUnit 5 kiểm tra chính nghịch lý Simpson:
+JUnit 5 tests verify Simpson's paradox directly:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -215,7 +215,7 @@ class ReviewMetricsTest {
         ReviewCount bEasy = new ReviewCount(19, 20);
         ReviewCount bHard = new ReviewCount(56, 80);
 
-        // Trong từng nhóm độ khó, tỷ lệ của B cao hơn A.
+        // Within each difficulty tier, B exceeds A.
         assertTrue(bEasy.firstPassRate().orElseThrow()
                 > aEasy.firstPassRate().orElseThrow());
         assertTrue(bHard.firstPassRate().orElseThrow()
@@ -229,7 +229,7 @@ class ReviewMetricsTest {
         assertEquals(75L, bAll.accepted());
         assertEquals(100L, bAll.total());
 
-        // Gộp lại thì thứ tự đảo ngược.
+        // Aggregated together, the order reverses.
         assertTrue(aAll.firstPassRate().orElseThrow()
                 > bAll.firstPassRate().orElseThrow());
     }
@@ -259,469 +259,469 @@ class ReviewMetricsTest {
 }
 ~~~
 
-Ở đây, kiểm thử giúp bảo vệ **hợp đồng của phép đo**:
+Here tests enforce the **measurement contract**:
 
-- Không có quan sát khác với tỷ lệ thất bại 0%.
-- Tử số không thể lớn hơn mẫu số.
-- Không tràn số âm thầm khi cộng số lượng rất lớn.
-- Gộp bằng tổng số lần thành công/tổng số lần quan sát, không trung bình tỷ lệ không trọng số.
-- Có thể có đảo chiều khi trộn các nhóm với cơ cấu khác nhau.
+- Zero observations differ from 0%.
+- Numerator cannot exceed denominator.
+- Large sums throw on overflow rather than wrapping silently.
+- Aggregation pools counts rather than averaging unweighted percentages.
+- Group mixing can flip comparison order.
 
-**Điều mã không được phép kết luận:** một người hoặc nhóm “tốt hơn” dựa trên `firstPassRate`. Tên metric và số học chỉ mô tả sự kiện theo quy trình; chúng không giải thích cơ chế, độ khó, mức phơi nhiễm hay giá trị thực của thay đổi.
+**What the code must never conclude:** that one person or team is "better" from `firstPassRate`. Metric names and arithmetic only summarize workflow events; they reveal nothing about difficulty, exposure, mechanisms, or change value.
 
-## 6. Tương quan không đủ để kết luận nguyên nhân
+## 6. Correlation Does Not Prove Causation
 
-Giả sử dashboard cho thấy:
+Suppose a dashboard shows:
 
-- Trong những tuần số lượt deploy tăng, số incident cũng tăng.
-- Trong những tuần coverage tăng, số lỗi được báo cáo giảm.
+- Weeks with more deployments also show more incidents.
+- Weeks with higher coverage show fewer reported bugs.
 
-Có thể quan sát **mối liên hệ** giữa hai chuỗi số. Nhưng từ đó chưa thể kết luận:
+You observe a **statistical association**. From that alone, you cannot claim:
 
-- “Deploy nhiều gây ra incident”.
-- “Coverage tăng đã làm lỗi giảm”.
+- "More deployments cause incidents."
+- "Raising coverage reduced bugs."
 
-Một số giải thích thay thế:
+Alternative explanations:
 
-- Tuần có chiến dịch lớn vừa có **nhiều deploy** vừa có **lưu lượng cao**, dẫn đến nhiều incident.
-- Module phức tạp vừa có **coverage thấp** vừa có **nhiều lỗi**, nhưng nguyên nhân gốc có thể là độ phức tạp, không phải chỉ coverage.
-- Sau một sự cố, nhóm có thể **viết thêm test**, nên có lúc lỗi tăng trước, coverage tăng sau; thứ tự thời gian đảo hướng so với suy đoán.
-- Nhóm đổi cách phân loại lỗi, công cụ quét hoặc quy trình báo cáo khiến số liệu thay đổi dù chất lượng thực không đổi.
+- Major campaign weeks drive **more deploys** AND **higher traffic**, causing more incidents.
+- Complex modules have both **lower coverage** and **more bugs**, where complexity—not coverage alone—drives failures.
+- Teams often **add tests after an incident**, flipping temporal order relative to the naive guess.
+- Logging rules, scanners, or reporting habits changed even while underlying quality stayed flat.
 
-### Một sơ đồ nhân quả đơn giản
+### A Simple Causal Sketch
 
 ~~~mermaid
 flowchart TD
-    C["Quy mô/phức tạp thay đổi"] --> D["Số lượt deploy"]
-    C --> I["Nguy cơ incident"]
-    T["Lưu lượng và phụ thuộc ngoài"] --> I
-    P["Cải tiến quy trình kiểm thử"] --> Q["Chất lượng phát hành"]
-    P --> V["Coverage được ghi"]
+    C["Change scale / complexity"] --> D["Deployment count"]
+    C --> I["Incident risk"]
+    T["Traffic and external dependencies"] --> I
+    P["Testing process improvements"] --> Q["Release quality"]
+    P --> V["Recorded coverage"]
     Q --> I
 ~~~
 
-Sơ đồ là **giả thuyết để thảo luận**, không phải bằng chứng về một hệ thống có thật. Nó nhắc người đọc rằng quan hệ giữa deploy và incident có thể bị **biến gây nhiễu (confounder)** tác động.
+This diagram is a **hypothesis for discussion**, not proven truth about a live system. It reminds readers that links between deploys and incidents can share **confounding variables**.
 
-### Bốn câu hỏi về nhân quả
+### Four Causality Questions
 
-1. **Thứ tự thời gian:** thay đổi nghi là nguyên nhân có xảy ra trước kết quả không?
-2. **Cơ chế:** bằng cách nào nó có thể tạo ra kết quả? Có test, trace, log hoặc hiểu biết hệ thống hỗ trợ cơ chế không?
-3. **Giải thích cạnh tranh:** điều gì khác thay đổi cùng lúc? Có sự kiện mùa vụ, dữ liệu, chính sách hoặc công cụ đo mới không?
-4. **Phản thực (counterfactual):** nếu không thực hiện thay đổi đó, kết quả nhiều khả năng sẽ thế nào?
+1. **Temporal order:** did the suspected cause precede the effect?
+2. **Mechanism:** how would it produce that outcome? Do tests, traces, logs, or architecture confirm the path?
+3. **Competing explanations:** what else shifted simultaneously—seasonality, payloads, policies, or measurement tools?
+4. **Counterfactual:** had the change not occurred, what would likely have happened?
 
-Không thể quan sát trực tiếp hai thế giới “cùng một hệ thống, cùng một thời điểm, có và không có thay đổi” nên cần thiết kế thí nghiệm hoặc phương pháp suy luận thận trọng.
+Because we cannot observe parallel universes ("same system, same moment, with and without change"), design investigations carefully and draw modest conclusions.
 
-## 7. Quan sát trước–sau chưa đủ để quy công
+## 7. Before-and-After Observations Alone Do Not Assign Credit
 
-Một nhóm áp dụng rule linter mới vào tháng 6. Số incident trong tháng 7 giảm từ 10 xuống 6. Ta **không thể nói ngay** “linter làm giảm 40% incident”.
+A team enables a new linter rule in June. Incidents drop from 10 to 6 in July. We **cannot immediately claim** "the linter cut incidents by 40%."
 
-Có thể:
+Perhaps:
 
-- Tháng 7 có ít deployment hoặc lưu lượng thấp hơn.
-- Những incident nặng đã được xử lý từ tháng trước.
-- Cách ghi nhận sự cố hoặc ngưỡng cảnh báo đã thay đổi.
-- Incident vốn dao động giữa các tháng, và hai điểm dữ liệu chưa phản ánh xu hướng.
-- Cùng lúc nhóm sửa lỗi kiến trúc hoặc triển khai kiểm thử tích hợp.
+- July had fewer deployments or lighter traffic.
+- Major bugs had already been cleared the previous month.
+- Incident classification or alert thresholds changed.
+- Monthly incidents bounce naturally, and two data points are not a trend.
+- Architectural fixes or integration tests landed alongside the linter.
 
-Nếu dùng kết quả như một giả thuyết cải thiện, nên:
+To treat the drop as a working improvement hypothesis:
 
-1. Ghi rõ **khi nào và ở đâu** rule được bật; loại lỗi mà rule thực sự có thể phát hiện.
-2. Kiểm tra dữ liệu theo **nhiều kỳ trước/sau**, mức lưu lượng, số lần thay đổi, độ nghiêm trọng và lịch phát hành.
-3. Xác định **các thay đổi đồng thời** và cách phân loại incident.
-4. Quan sát số lỗi mà **rule cụ thể nhắm tới**, không chỉ tổng số incident mọi loại.
-5. So sánh nhóm hoặc dịch vụ tương đồng nếu có, hiểu khác biệt ban đầu.
-6. Bổ sung dữ liệu định tính, ví dụ một lỗi cụ thể đã được chặn trước merge nhờ rule.
-7. Báo cáo kết quả là “cùng xuất hiện” hoặc “phù hợp giả thuyết” khi chưa có bằng chứng nhân quả mạnh hơn.
+1. Record **when and where** the rule ran, and which bug classes it actually catches.
+2. Check **multiple pre/post periods**, traffic, change counts, severities, and release schedules.
+3. Log **concurrent changes** and incident classification shifts.
+4. Track **bugs targeted by the specific rule**, not just total incidents of every kind.
+5. Compare against similar teams or services where available, noting baseline differences.
+6. Add qualitative proof, such as a specific bug caught pre-merge by that rule.
+7. Report results as "co-occurring" or "consistent with the hypothesis" absent stronger causal design.
 
-**Khác biệt trước–sau là điểm xuất phát để điều tra, không tự chứng minh nguyên nhân.**
+**Before/after differences start investigation; they do not prove causation.**
 
-## 8. Làm sao tăng chất lượng bằng chứng nhân quả?
+## 8. How to Strengthen Causal Evidence
 
-Không phải cải tiến kỹ thuật nào cũng cần thử nghiệm khoa học quy mô lớn. Nhưng khi định đưa ra một quyết định tốn kém hoặc áp đặt KPI cá nhân, mức độ chứng cứ phải tương xứng với hậu quả.
+Not every technical improvement needs a scientific trial. Yet when committing to costly policies or personal KPIs, evidence strength must match the stakes.
 
-| Cách tiếp cận | Có thể giúp trả lời | Giới hạn cần nói rõ |
+| Approach | What it helps answer | Limits to state explicitly |
 | --- | --- | --- |
-| **Kiểm tra cơ chế ở mức code** | Thay đổi sửa đúng đường lỗi nào? | Một đường lỗi chưa phải toàn bộ tác động production |
-| **Quan sát trước–sau nhiều kỳ** | Xu hướng có thay đổi quanh thời điểm áp dụng? | Vẫn có thời vụ và thay đổi đồng thời |
-| **So sánh nhóm/đơn vị tương đồng** | Nhóm áp dụng có thay đổi khác nhóm chưa áp dụng? | Hai nhóm có thể khác về công việc và rủi ro |
-| **Thử nghiệm ngẫu nhiên khi khả thi, an toàn** | Hiệu ứng của một can thiệp lên tiêu chí định nghĩa | Cần bảo vệ người dùng, không tùy tiện rút bỏ biện pháp an toàn |
-| **A/B trên quy trình/công cụ có thể kiểm soát** | Cách làm nào tạo tín hiệu hữu ích hơn? | Kết quả phụ thuộc đối tượng, thời gian và cách ngẫu nhiên hóa |
-| **Chuỗi thời gian gián đoạn** | Xu hướng/mức có thay đổi sau một can thiệp? | Cần đủ kỳ, xem mùa vụ, autocorrelation và can thiệp khác |
-| **Difference-in-differences** | So thay đổi trước–sau giữa nhóm chịu tác động và đối chứng | Cần giả định xu hướng song song và không có nhiễu khác phá giả định |
-| **Triangulation** | Nhiều nguồn bằng chứng độc lập cùng ủng hộ giả thuyết? | Nhiều chỉ số có thể cùng bị sai do một nguồn dữ liệu |
+| **Code-level mechanism check** | Which exact failure path did the edit fix? | One fixed path does not cover all production impact |
+| **Multi-period before/after** | Did trends shift around adoption time? | Still vulnerable to seasonality and concurrent edits |
+| **Comparable peer comparison** | Did adopters change differently from non-adopters? | Groups may still differ in task mix and risk |
+| **Randomized trials where safe/feasible** | Effect of an intervention on defined criteria | Never jeopardize users or strip safety controls arbitrarily |
+| **Controlled tool/process A/B** | Which practice yields stronger signals? | Depends on subjects, timing, and randomization |
+| **Interrupted time series** | Did slope or level shift post-intervention? | Needs enough periods, seasonality/autocorrelation checks |
+| **Difference-in-differences** | Compares pre/post shifts across treated vs. control groups | Requires parallel-trends assumption and no asymmetric shocks |
+| **Triangulation** | Do independent evidence sources support the same story? | Multiple metrics can share a broken upstream source |
 
-Trong thực hành code quality, thường rất hữu ích kết hợp **test hồi quy chứng minh một failure mode**, **telemetry trước/sau** và **review về cơ chế**, thay vì cố gắn một tỷ lệ tăng/giảm thành bằng chứng tuyệt đối.
+In code quality work, pairing **regression tests reproducing a failure mode**, **before/after telemetry**, and **mechanism reviews** is usually far more actionable than chasing absolute causal percentages.
 
-### Một ví dụ về kết luận được phép và kết luận vượt chứng cứ
+### Allowed Claims vs. Overreaching Claims
 
-**Dữ liệu:** sau khi bổ sung contract test cho trường `totalVnd`, ba lần PR đổi schema khiến contract test thất bại trước merge. Không có lỗi tương ứng nào được ghi nhận ở production trong kỳ.
+**Observed data:** after adding contract tests for `totalVnd`, three PRs altering the schema failed contract tests before merging, and zero matching production bugs occurred during the period.
 
-- Có thể nói: “Contract test đã phát hiện ba thay đổi vi phạm hợp đồng đang kiểm tra trước merge.”
-- Có thể đặt giả thuyết: “Test này có khả năng giảm nguy cơ phá vỡ client cũ.”
-- Chưa nên nói: “Nhờ contract test, tổng số lỗi production giảm đúng X%”, nếu chưa có dữ liệu đối chứng và cách loại yếu tố khác.
+- Safe to say: "Contract tests caught three contract-breaking schema changes pre-merge."
+- Reasonable hypothesis: "These tests likely lower the risk of breaking older clients."
+- Unsupported claim: "Contract tests cut total production bugs by X%," absent control comparisons and confounder checks.
 
-**Bằng chứng trực tiếp về cơ chế** thường đủ hữu ích để tiếp tục một biện pháp bảo vệ mà không cần tuyên bố nhân quả quá mức.
+**Direct mechanism evidence** usually suffices to sustain a safeguard without overstating causal impact.
 
-## 9. Các sai lệch làm metric khó so sánh
+## 9. Biases That Undermine Metric Comparisons
 
-### 9.1. Mẫu số và định nghĩa không đồng nhất
+### 9.1. Mismatched Denominators and Definitions
 
-“Tỷ lệ bug trên 100 PR” phụ thuộc một bug được gán cho PR nào, được phát hiện khi nào và công việc có được chia thành PR nhỏ hay không. “Bug trên 1.000 dòng mã” lại giả định số dòng là mẫu số phù hợp, trong khi ngôn ngữ, code generated và cách tổ chức khác nhau.
+"Bugs per 100 PRs" hinges on which PR gets blamed, when bugs surface, and how PRs are sliced. "Bugs per 1,000 LOC" assumes line count scales defect opportunity evenly across languages, generated code, and architectures.
 
-Một metric chỉ so được khi **cùng định nghĩa, phạm vi và cách thu thập**. Nếu đổi rule đếm, nên đánh dấu điểm thay đổi trên biểu đồ và tránh so liên kỳ như thể đo cùng một đại lượng.
+Metrics are comparable only under **identical definitions, scopes, and collection**. Mark any counting changes on charts instead of pretending continuity.
 
-### 9.2. Kích thước mẫu nhỏ
+### 9.2. Small Sample Sizes
 
-Một nhóm chỉ có hai lần deploy trong tuần, một lần lỗi sẽ có “50% change failure rate”. Một nhóm khác có 200 lần deploy và 10 lần lỗi sẽ có “5%”. Hai tỷ lệ có cỡ mẫu, loại thay đổi và mức biến thiên rất khác nhau.
+A team shipping twice a week with one failure hits a "50% change failure rate." Another shipping 200 times with 10 failures hits "5%." Sample size, edit complexity, and variance differ dramatically.
 
-Không nên công bố xếp hạng cá nhân theo những tỷ lệ có mẫu rất nhỏ. Với mục đích học hỏi, nên báo cả **tử số/mẫu số**, cỡ mẫu, thời gian quan sát và độ bất định nếu có thể.
+Never rank individuals on tiny samples. For learning, display **numerators/denominators**, sample sizes, windows, and uncertainty ranges where possible.
 
-### 9.3. Sai lệch chọn mẫu
+### 9.3. Selection Bias
 
-Chỉ phân tích PR đã merge bỏ qua những thay đổi bị hủy, cần thiết kế lại hoặc chưa qua review. Chỉ tính bug được khách báo bỏ qua lỗi bị monitoring phát hiện trước khi khách gặp. Chỉ đo thời gian xử lý incident đã đóng bỏ qua incident còn mở kéo dài.
+Analyzing only merged PRs ignores abandoned, reworked, or bypassed work. Counting only customer-reported bugs misses bugs caught by monitoring. Measuring closure time only on resolved incidents ignores lingering open ones.
 
-**Dữ liệu có mặt không nhất thiết là toàn bộ tập sự kiện cần quan tâm**.
+**Logged data is not necessarily the whole picture.**
 
-### 9.4. Chất lượng ghi nhận thay đổi
+### 9.4. Shifting Recording Quality
 
-Một đội tăng cường quan sát hệ thống có thể thấy **số lỗi được phát hiện tăng** dù mức rủi ro thực giảm, vì trước đó lỗi chưa được ghi nhận. Điều này không nên bị dùng làm tín hiệu trừng phạt; nếu làm vậy, nhóm có động lực ghi nhận ít hơn.
+Improving observability often causes **detected bug counts to climb** even while actual risk falls, because hidden issues finally become visible. Never punish teams for finding more bugs; doing so encourages hiding them.
 
-### 9.5. Tác động của độ trễ
+### 9.5. Lag Effects
 
-Lỗi do một thay đổi phát hành hôm nay có thể chỉ lộ sau vài tuần. Gán mọi lỗi xảy ra trong tháng cho các commit cùng tháng có thể làm sai quan hệ thời gian.
+A bug shipped today may surface weeks later. Attributing all bugs discovered this month to commits made this month scrambles timelines.
 
-Cần xem **cohort theo thời điểm phát hành**, khoảng theo dõi đủ dài và chính sách gắn lỗi với nguồn thay đổi khi có bằng chứng.
+Use **release-time cohorts**, adequate follow-up windows, and evidence-based defect attribution.
 
-### 9.6. Tính tương quan của dữ liệu
+### 9.6. Correlated Observations
 
-Hàng trăm request từ cùng một sự cố không phải hàng trăm lỗi độc lập. Nhiều PR trên cùng thư viện dùng chung hoặc nhiều người tham gia một thay đổi có thể tạo dữ liệu liên quan nhau. Công cụ thống kê hoặc khoảng tin cậy giả định tính độc lập có thể không phù hợp nếu bỏ qua việc nhóm theo incident, dự án hoặc release.
+Hundreds of failed requests from one outage are not hundreds of independent bugs. Multiple PRs touching one shared library or authored collaboratively violate independence assumptions. Statistical intervals assuming independent samples break unless clustered by incident, project, or release.
 
-## 10. Những chỉ số thường bị dùng sai trong đánh giá cá nhân
+## 10. Metrics Commonly Misused to Grade Individuals
 
-### 10.1. Số dòng mã, commit và pull request
+### 10.1. Lines of Code, Commits, and Pull Requests
 
-Ba số này đo **hoạt động được ghi lại**. Chúng không đo độ khó, trách nhiệm, giá trị của phần mã xóa đi hay tác động đến khách hàng.
+These count **logged activity**, ignoring difficulty, responsibility, the value of deleting dead code, and customer impact.
 
-Một thay đổi **xóa 2.000 dòng code trùng lặp** có thể làm hệ thống đơn giản hơn, nhưng nếu thưởng số dòng thêm mới thì bị đánh giá thấp.
+A PR **deleting 2,000 duplicated lines** simplifies the system cleanly, yet gets penalized under "lines added" quotas.
 
-### 10.2. Số bug và “bug do ai gây ra”
+### 10.2. Bug Counts and "Who Caused the Bug"
 
-Lỗi thường là kết quả của nhiều yếu tố: đặc tả thiếu, code review, test, interface, dữ liệu, cấu hình, áp lực thời gian và quyết định thiết kế lịch sử. Gán một incident cho “người viết dòng cuối cùng” vừa có thể sai về nguyên nhân vừa khiến đội ngũ ngại nhận trách nhiệm.
+Defects arise from chains of causes: unclear specs, reviews, tests, interfaces, data, configs, schedule pressure, and legacy design. Blaming "the author of the last line touched" often misattributes root causes and breeds blame avoidance.
 
-Phân tích sau sự cố nên ưu tiên **điều kiện hệ thống và các lớp phòng vệ đã thiếu**, không biến một metric thành danh sách đổ lỗi.
+Post-incident reviews should strengthen **system conditions and missing defenses**, not compile blame lists.
 
-### 10.3. Độ bao phủ test
+### 10.3. Test Coverage
 
-Coverage cao là tín hiệu về mã đã được thực thi trong test; nó không tự chứng minh **assertion đúng**, mức độ bao phủ rủi ro, hành vi khi lỗi DB hoặc quyền truy cập.
+High coverage shows executed lines, never proving **right assertions**, risk coverage, DB failure handling, or access controls.
 
-Dùng coverage để tìm vùng chưa được kiểm tra và thảo luận về rủi ro thích hợp hơn dùng nó để so kỹ sư có “năng lực tốt hơn”.
+Use coverage to spot untested regions and discuss risk—not to declare one engineer "more competent."
 
-### 10.4. Thời gian review/lead time
+### 10.4. Review Duration / Lead Time
 
-Thời gian review phản ánh cả độ lớn PR, múi giờ, số reviewer, ưu tiên, hạ tầng CI và quy trình phê duyệt. Một PR bảo mật cần duyệt kỹ có thể chậm hơn đúng đắn. Ép mọi cá nhân đạt lead time giống nhau có thể gây áp lực **bỏ qua review quan trọng**.
+Review time reflects PR size, timezones, reviewer load, priorities, CI queues, and approval rules. Security-sensitive PRs legitimately take longer. Forcing identical lead times pressures teams to **rubber-stamp critical reviews**.
 
-### 10.5. Tỷ lệ deploy thành công, incident và thời gian khôi phục
+### 10.5. Deployment Success, Incidents, and Recovery Time
 
-Những chỉ số vận hành hữu ích để nhóm phát hiện bottleneck và năng lực phục hồi, nhưng chúng chịu ảnh hưởng của kiến trúc dịch vụ, hạ tầng, độ khó thay đổi, phạm vi người dùng và trách nhiệm vận hành. Không thể chuyển trực tiếp thành “điểm hiệu suất lập trình viên”.
+These operational metrics help teams spot bottlenecks and improve resilience, yet depend heavily on architecture, infra, change difficulty, traffic, and ops duties. They cannot translate directly into "developer performance scores."
 
-Nhiều thước đo luồng phân phối phần mềm (ví dụ deployment frequency, lead time for changes, change failure và recovery) được thiết kế hữu ích hơn ở **cấp luồng giá trị hoặc nhóm/dịch vụ có ngữ cảnh**. Không nên lấy một trục làm “leaderboard” cá nhân, hoặc suy ngược quan hệ nhân quả chỉ từ thay đổi của nó.
+Delivery flow metrics (deployment frequency, lead time for changes, change failure rate, recovery time) work best at the **value-stream or team/service level with context**. Never turn any axis into an individual leaderboard or assume reverse causation from raw shifts.
 
-## 11. Thay bảng xếp hạng bằng bảng điều khiển để học hỏi
+## 11. Replace Leaderboards With Learning Dashboards
 
-Một dashboard hỗ trợ cải tiến nên trả lời **vấn đề hệ thống nào đang cần điều tra**, không đơn thuần “ai đứng đầu?”. Có thể nhóm các chỉ số theo các mục tiêu bổ sung nhau:
+A learning dashboard asks **which system issue needs attention**, not "who ranks first?". Group complementary team goals:
 
-| Mục tiêu nhóm | Chỉ số hoặc bằng chứng | Guardrail để tránh tối ưu lệch |
+| Team goal | Metrics or evidence | Guardrails against distortion |
 | --- | --- | --- |
-| Phát hành nhanh hơn nhưng an toàn | Lead time theo loại thay đổi, thời gian chờ review/CI | Change failures, rollback, lỗi khách hàng |
-| Giảm lỗi hồi quy | Lỗi quan trọng lọt qua test, test theo failure mode | Không giảm ghi nhận lỗi hoặc che incident |
-| Nâng khả năng phục hồi | Thời gian phát hiện/khôi phục theo loại sự cố | Độ nghiêm trọng, thời gian phơi nhiễm, lỗi lặp lại |
-| Dễ thay đổi hơn | Những điểm nghẽn phụ thuộc, thời gian onboarding vào mô-đun | Review định tính, tính đúng đắn và kiến trúc |
-| Bảo vệ người dùng | Lỗi quyền, dữ liệu sai, vi phạm hợp đồng được phát hiện | Test âm tính, phân quyền thật, giám sát production |
-| Giảm chi phí kiểm tra | CI feedback time, tỷ lệ flaky, thời gian chẩn đoán | Không bỏ test bảo vệ rủi ro cao để làm pipeline xanh nhanh |
+| Ship faster safely | Lead time by change type, review/CI wait times | Change failures, rollbacks, customer bugs |
+| Cut regressions | Critical escaped bugs, failure-mode tests | Do not suppress bug logging or hide incidents |
+| Improve recovery | Detection/recovery times by incident class | Severity, exposure time, recurring incidents |
+| Improve modifiability | Dependency bottlenecks, module onboarding time | Qualitative reviews, correctness, architecture |
+| Protect users | Auth defects, corrupt data, contract breaks caught | Negative tests, real access checks, prod monitoring |
+| Lower test overhead | CI feedback time, flakiness rate, diagnosis time | Never drop high-risk tests just to speed CI |
 
-**Guardrail** là tiêu chí không được làm tệ đi trong khi cải thiện một tiêu chí khác. Ví dụ giảm lead time bằng cách bỏ security review là một “cải thiện” không đáng chấp nhận.
+A **guardrail** marks what must stay healthy while optimizing another dimension. Cutting lead time by skipping security reviews is an unacceptable tradeoff.
 
-### Đọc nhiều chỉ số không có nghĩa cộng thành một điểm duy nhất
+### Reading Multiple Metrics Does Not Mean Summing Them Into One Score
 
-Nếu ghép coverage, bug count, PR count và deploy frequency thành “quality score” có trọng số tùy ý, nhóm vẫn có thể che các lựa chọn giá trị và biến nhiều nguồn sai lệch thành một con số có vẻ khách quan.
+Merging coverage, bugs, PRs, and deploys into an arbitrary weighted "quality score" hides value judgments and masks noise behind false objectivity.
 
-Một dashboard đa chiều có thể hữu ích **mà không cần tính xếp hạng tổng hợp**. Khi phải tạo mức cảnh báo cho một quyết định cụ thể, nên công bố trọng số, lý do, giới hạn, quyền phản biện và tác động lên hành vi.
+Multi-dimensional dashboards work fine **without composite rankings**. Whenever threshold alerts are needed, publish weights, rationales, limits, challenge channels, and behavioral effects.
 
-## 12. Cách trình bày số liệu có trách nhiệm
+## 12. Communicating Numbers Responsibly
 
-Một báo cáo tốt cần giúp người đọc phân biệt **số liệu**, **cách tính**, **diễn giải** và **hành động đề xuất**.
+Strong reports separate **numbers**, **formulas**, **interpretations**, and **proposed actions**.
 
-### Mẫu ghi chú cho một metric
+### Sample Metric Documentation Card
 
 ~~~text
-Mục tiêu:
-  Phát hiện điểm nghẽn trong quy trình review ở cấp nhóm.
+Goal:
+  Locate bottlenecks in team code review workflows.
 
-Chỉ số:
-  Thời gian từ lúc PR sẵn sàng review tới lần phản hồi đầu tiên.
+Metric:
+  Time from PR marked ready-for-review to first human response.
 
-Đơn vị / tập dữ liệu:
-  PR trong repository và kỳ đo cụ thể; có gắn nhóm theo loại thay đổi.
+Unit / Dataset:
+  PRs in target repo and period; segmented by change category.
 
-Định nghĩa:
-  Chỉ tính thời gian chờ review; nêu cách xử lý cuối tuần, PR draft,
-  bot, PR bị đóng và trường hợp thiếu timestamp.
+Definition:
+  Wait time only; specify handling of weekends, drafts, bots,
+  closed PRs, and missing timestamps.
 
-Kết quả:
-  Báo phân bố p50/p95 và số PR trong kỳ, không chỉ giá trị trung bình.
+Output:
+  Report p50/p95 distribution and PR count, never mean alone.
 
-Giới hạn:
-  PR khác độ phức tạp và mức ưu tiên; không dùng để xếp hạng reviewer.
+Limitations:
+  PRs vary in complexity and priority; never use to rank reviewers.
 
-Giả thuyết:
-  Một số giai đoạn bị nghẽn do thiếu người có quyền review.
+Hypothesis:
+  Certain periods bottleneck on scarce domain-qualified reviewers.
 
-Kiểm chứng tiếp:
-  Đối chiếu lịch trực, yêu cầu phê duyệt và các ví dụ PR cụ thể.
+Next verification:
+  Check on-call schedules, approval rules, and concrete PR examples.
 
-Hành động thử:
-  Cải thiện phân công reviewer, đo lại trong nhiều kỳ và theo dõi
-  tỷ lệ lỗi lọt qua review như guardrail.
+Trial action:
+  Improve reviewer routing, monitor across periods, and track
+  review-escaped defects as a guardrail.
 ~~~
 
-Đây là **mẫu đề xuất**, không phải kết quả đo từ một hệ thống đang chạy.
+This is an **illustrative template**, not measurements from a live system.
 
-### Phân biệt ba câu trong báo cáo
+### Separate Three Sentences in Reports
 
-**Quan sát:** “p95 thời gian phản hồi review tăng từ 12 giờ lên 20 giờ trong ba kỳ gần đây.”
+**Observation:** "p95 review response time rose from 12 hours to 20 hours over the last three periods."
 
-**Giả thuyết:** “Có thể do nhóm reviewer chuyên trách phải xử lý nhiều thay đổi phức tạp hơn.”
+**Hypothesis:** "Specialized reviewers may be handling a heavier wave of complex edits."
 
-**Bước kiểm chứng:** “Phân nhóm theo độ phức tạp, phạm vi, lịch nghỉ và mức tải trước khi thay đổi quy trình.”
+**Verification step:** "Segment PRs by complexity, scope, holidays, and queue load before changing process."
 
-Tránh viết: “Người review chậm làm giảm năng suất”, vì chưa có bằng chứng xác định tác nhân và cơ chế.
+Avoid writing "reviewers got lazy and slowed productivity," which asserts unverified blame and mechanism.
 
-## 13. Quyền riêng tư, công bằng và an toàn tâm lý trong đo lường
+## 13. Privacy, Fairness, and Psychological Safety in Measurement
 
-Việc một hệ thống có thể trích xuất log, commit, timestamp và lịch review theo từng cá nhân **không có nghĩa nên dùng chúng để giám sát hoặc đánh giá nhân sự**. Dữ liệu kỹ thuật còn có thể bộc lộ thời gian làm việc, lịch trực, mức tham gia thảo luận và nhiều đặc điểm ngoài mục tiêu cải tiến.
+Just because logs, commits, timestamps, and review histories exist per person **does not mean they belong in surveillance or HR scoring**. Engineering metadata can expose work hours, schedules, participation style, and factors unrelated to improvement goals.
 
-Một hệ thống metric có trách nhiệm nên cân nhắc:
+Responsible measurement systems apply:
 
-- **Mục đích minh bạch:** mọi người biết đang đo điều gì và để làm gì.
-- **Tối thiểu hóa dữ liệu:** không thu thập danh tính hoặc hoạt động chi tiết hơn mức cần để cải thiện quy trình.
-- **Báo cáo tổng hợp khi phù hợp:** ưu tiên nhóm/luồng công việc, cân nhắc ngưỡng đủ mẫu để tránh suy ra cá nhân.
-- **Quyền truy cập:** người nào được thấy dữ liệu, mục đích và thời hạn lưu.
-- **Chống diễn giải sai:** hiển thị mẫu số, phạm vi, thay đổi định nghĩa và giới hạn thống kê.
-- **Cơ chế phản hồi:** người chịu tác động có thể giải thích bối cảnh hoặc báo lỗi dữ liệu.
-- **Không trừng phạt việc báo cáo vấn đề:** số bug hoặc cảnh báo tăng do quan sát tốt hơn không nên thành động lực che lỗi.
-- **Đánh giá tác động của chính KPI:** nếu tạo hành vi né việc khó, ít review hoặc ít báo lỗi, cần sửa thiết kế đo.
+- **Transparent purpose:** everyone knows what is measured and why.
+- **Data minimization:** collect no finer personal granularity than process improvement requires.
+- **Aggregated reporting:** focus on teams/streams, enforcing minimum sample sizes to prevent re-identifying individuals.
+- **Access controls:** clear rules on who sees what, why, and retention limits.
+- **Anti-misinterpretation context:** display denominators, scopes, definition shifts, and statistical limits.
+- **Feedback channels:** people affected can add context or flag bad data.
+- **No punishment for honesty:** higher warning/bug counts from better instrumentation never punish reporters.
+- **Audit KPI side effects:** if metrics push teams to dodge hard tasks, rubber-stamp reviews, or hide bugs, fix the metric.
 
-Khi đánh giá năng lực cá nhân cho những mục đích nhân sự, cần quá trình **công bằng, có bối cảnh và nhiều nguồn thông tin phù hợp**, không quy tắc tự động “top/bottom” từ một con số kỹ thuật.
+When evaluating individuals for HR purposes, use **fair, contextual processes across multiple appropriate inputs**—never automated "top/bottom" rankings from technical metrics.
 
-Mục tiêu của chương này là **sử dụng metric để học và cải thiện chất lượng**, không thiết kế hệ thống giám sát cá nhân.
+This chapter aims to **use metrics to learn and improve quality**, not build personal monitoring systems.
 
-## 14. Case study: lead time giảm nhưng chất lượng thực thay đổi thế nào?
+## 14. Case Study: Lead Time Drops, Yet What Happened to Real Quality?
 
-Giả sử nhóm đưa một công cụ tự động merge các PR đáp ứng điều kiện. Sau một tháng, lead time trung vị giảm từ 36 giờ xuống 16 giờ. Đây là tín hiệu tích cực cho **độ trễ của quy trình** trong khoảng đo. Nhưng trước khi coi thay đổi là thành công toàn diện, cần xem:
+Suppose a team adds auto-merge for PRs meeting certain rules. After a month, median lead time falls from 36 hours to 16 hours—a positive **workflow-latency** signal in the measured window. Before declaring total victory, check:
 
-| Câu hỏi | Bằng chứng nên kiểm tra |
+| Question | Evidence to inspect |
 | --- | --- |
-| Thay đổi có thật sự nhờ công cụ không? | Thời điểm rollout, loại PR được auto-merge, nhóm đối chứng nếu có |
-| Số PR/độ khó có đổi không? | Phân bố kích thước, loại thay đổi, dependency và kỳ phát hành |
-| Review có bị bỏ qua không? | Điều kiện merge, số lần cần phê duyệt và audit của policy |
-| Lỗi production có tăng không? | Change failure, lỗi hồi quy theo cohort và mức độ nghiêm trọng |
-| Có tăng rollback/hotfix không? | Lần rollback, thời gian sửa và ảnh hưởng người dùng |
-| Kỹ sư có tin và hiểu cơ chế không? | Feedback định tính, các trường hợp bất thường |
-| Đo có tương đương không? | Cách định nghĩa “bắt đầu” và “kết thúc” lead time trước/sau |
+| Did the tool actually cause the drop? | Rollout date, PRs eligible for auto-merge, control groups if any |
+| Did PR counts or difficulty shift? | Size distributions, change categories, dependencies, release phases |
+| Were reviews bypassed? | Merge gates, required approvals, policy audit logs |
+| Did production bugs climb? | Change failures, cohort regressions, severities |
+| Did rollbacks or hotfixes climb? | Rollbacks, fix time, user impact |
+| Do engineers trust and grasp the flow? | Qualitative feedback, edge-case surprises |
+| Are measurements comparable? | Before/after start and end timestamp definitions |
 
-Một kết luận cân bằng có thể là:
+A balanced conclusion:
 
-> “Trong kỳ theo dõi được mô tả, lead time trung vị của các PR thuộc phạm vi auto-merge giảm. Chưa đủ dữ liệu để quy toàn bộ thay đổi cho công cụ hoặc kết luận tổng chất lượng tăng; cần tiếp tục theo dõi rủi ro và đối chiếu nhóm công việc.”
+> "During the observed period, median lead time dropped for PRs eligible for auto-merge. Evidence is insufficient to credit the tool solely or declare total quality higher; continue monitoring risk metrics and comparing task segments."
 
-**Không nên nói:** “Người nào có lead time cao hơn sau rollout là người làm việc kém”, vì công việc và mức rủi ro không đồng nhất.
+**Never say:** "Anyone with higher post-rollout lead time is underperforming," since tasks and risk profiles vary.
 
-### Cách thử cải tiến có học hỏi
+### Learning-Oriented Improvement Approach
 
-1. Xác định vấn đề: thời gian chờ phê duyệt là nút thắt đã được quan sát.
-2. Xác định tiêu chí: giảm p50/p95 chờ review ở các PR tương đương.
-3. Xác định guardrail: không tăng lỗi nghiêm trọng, không bỏ kiểm tra quyền hay contract.
-4. Triển khai trong phạm vi có thể kiểm soát và an toàn.
-5. Theo dõi trước/sau đủ kỳ, ghi lại thay đổi đồng thời.
-6. Điều tra những PR ngoại lệ thay vì xem chúng là “cá nhân yếu kém”.
-7. Điều chỉnh quy trình theo dữ liệu và phản hồi, không ép mọi PR qua cùng nhịp.
+1. Identify the bottleneck: review approval waits were observed.
+2. Set criteria: lower p50/p95 review waits on comparable PRs.
+3. Set guardrails: no rise in severe defects, no bypassed auth or contract checks.
+4. Roll out safely in controlled scope.
+5. Track across multiple pre/post periods, logging concurrent changes.
+6. Investigate outlier PRs as process insights rather than "weak individuals."
+7. Tune rules from data and feedback without forcing every PR to the same cadence.
 
-## 15. Thiết kế metric như một hợp đồng kỹ thuật
+## 15. Design Metrics Like Engineering Contracts
 
-Một phép đo đáng tin cậy cần những điều kiện giống như hợp đồng của API: định nghĩa, kiểu, đơn vị, hành vi khi thiếu dữ liệu và cách thay đổi phiên bản.
+Trustworthy metrics need the rigor of API contracts: definitions, types, units, missing-data behavior, and versioning.
 
-### Ví dụ hợp đồng cho tỷ lệ review
+### Example Contract for Review Acceptance Rate
 
-| Thành phần | Quy định minh họa |
+| Field | Illustrative specification |
 | --- | --- |
-| Tên | `first_pass_acceptance_rate` |
-| Tử số | Số PR trong cohort được chấp nhận ở lần review đầu theo quy tắc đã mô tả |
-| Mẫu số | Tổng PR có review hợp lệ trong cùng cohort |
-| Đơn vị | Tỷ lệ từ 0 tới 1, hiển thị theo % |
-| Kỳ đo | Các PR được review lần đầu trong tuần đã chọn |
-| Loại trừ | Bot-generated PR nếu đã được công bố, PR không có reviewer |
-| Thiếu dữ liệu | Không đủ mẫu hiển thị “không có dữ liệu”, không biến thành 0% |
-| Phân nhóm | Độ khó/loại thay đổi/repository khi có dữ liệu đủ tin cậy |
-| Mục đích | Phát hiện thay đổi trong quy trình review, **không xếp hạng cá nhân** |
-| Người sở hữu | Nhóm phụ trách quy trình review và định nghĩa dữ liệu |
+| Name | `first_pass_acceptance_rate` |
+| Numerator | Cohort PRs accepted on first review per documented rule |
+| Denominator | Total PRs with valid reviews in the same cohort |
+| Unit | Ratio 0 to 1, displayed as % |
+| Window | PRs first reviewed during the selected week |
+| Exclusions | Disclosed bot-generated PRs, PRs without reviewers |
+| Missing data | Zero/insufficient samples show "no data," never 0% |
+| Segmentation | Difficulty/change type/repository where sample reliability permits |
+| Purpose | Spot review-workflow shifts, **never rank individuals** |
+| Owner | Team maintaining review workflow and data definitions |
 
-Nếu đổi định nghĩa từ “lần review đầu” sang “lần CI đầu”, dù tên số liệu tương tự, đó là **một metric khác**. Phải ghi nhận thời điểm thay đổi, tránh nối dữ liệu hai giai đoạn thành một đường xu hướng liên tục rồi suy hiệu quả.
+Switching the definition from "first human review" to "first CI pass"—even under a similar name—creates a **different metric**. Log the transition and never splice both onto one unbroken trend line.
 
-### Cần biết mức độ bất định
+### Acknowledge Uncertainty
 
-Không phải mọi dao động nhỏ là thay đổi có ý nghĩa. Khi so tỷ lệ hoặc phân vị, hãy xem:
+Not every wiggle signals a real shift. When comparing ratios or percentiles, inspect:
 
-- Số quan sát và phạm vi thời gian.
-- Mức biến thiên trong những kỳ trước.
-- Khoảng tin cậy hoặc phương pháp ước lượng bất định phù hợp với cách lấy mẫu.
-- Mức sai lệch do việc thiếu ghi nhận hoặc thay đổi công cụ.
-- Tầm quan trọng thực tế của thay đổi: giảm 1% có ý nghĩa với người dùng hay chỉ là nhiễu?
+- Observation counts and time span.
+- Historical variance across prior periods.
+- Confidence intervals or uncertainty methods matched to sampling.
+- Bias from missing logs or tool changes.
+- Practical significance: does a 1% move matter to users, or is it noise?
 
-Một kết quả “có ý nghĩa thống kê” chưa chắc có ý nghĩa sản phẩm; ngược lại, sự cố bảo mật hiếm nhưng tác động lớn cần được xử lý dù dữ liệu thống kê chưa dày.
+"Statistically significant" does not always mean product-meaningful; conversely, a rare high-impact security incident demands action even without large statistical samples.
 
-## 16. Một phương pháp đọc biểu đồ trước khi ra quyết định
+## 16. A Step-by-Step Method for Reading Any Chart Before Acting
 
-Khi thấy một metric tăng hoặc giảm, có thể đi qua các câu hỏi theo trình tự:
+When a metric moves up or down, walk through these questions:
 
-1. **Nó đo gì?** Tử số, mẫu số, đơn vị, đối tượng, độ phân giải thời gian.
-2. **Dữ liệu đáng tin không?** Có thay đổi pipeline, instrumentation, schema, cách loại trừ hay không?
-3. **Mẫu có so được không?** Khối lượng, độ khó, lưu lượng và mức phơi nhiễm có tương tự?
-4. **Phân bố thế nào?** Trung bình có che đuôi dài, outlier, nhóm công việc hoặc kỳ ít mẫu không?
-5. **Những yếu tố nào cùng thay đổi?** Nhân sự, quy trình, kiến trúc, release, kỳ nghỉ, SLA?
-6. **Có cơ chế giải thích không?** Test, trace, review hoặc dữ liệu hiện trường nào hỗ trợ?
-7. **Cần thêm bằng chứng gì?** Phân tầng, so cohort, lấy mẫu thủ công, test có kiểm soát, quan sát thêm kỳ?
-8. **Hành động nào ít rủi ro nhất?** Thử một cải tiến quy trình và theo dõi guardrail trước khi mở rộng.
-9. **Tác động tới con người ra sao?** Có khuyến khích né công việc khó hoặc giảm báo cáo sự cố không?
+1. **What does it measure?** Numerator, denominator, unit, subject, time resolution.
+2. **Is the data trustworthy?** Did pipelines, instrumentation, schemas, or exclusions shift?
+3. **Are samples comparable?** Volume, difficulty, traffic, and exposure?
+4. **What is the distribution?** Does a mean hide long tails, outliers, work mixes, or tiny periods?
+5. **What else changed?** Staffing, processes, architecture, releases, holidays, SLAs?
+6. **Is there a mechanism?** Do tests, traces, reviews, or field data back it up?
+7. **What extra evidence is needed?** Stratification, cohorts, manual sampling, controlled checks, more periods?
+8. **What is the lowest-risk action?** Trial a workflow improvement while watching guardrails before scaling.
+9. **How does it affect people?** Could it incentivize dodging hard tasks or hiding incidents?
 
-Một biểu đồ không trả lời được các câu trên vẫn hữu ích như **tín hiệu chú ý**, nhưng chưa đủ làm căn cứ cho một kết luận nhân quả hoặc đánh giá con người.
+A chart that cannot answer these questions remains useful as a **signal to look**, never grounds for causal verdicts or grading people.
 
-## 17. Checklist khi xây dashboard chất lượng
+## 17. Checklist for Building a Quality Dashboard
 
-### Xác định mục tiêu
+### Defining Goals
 
-- [ ] Tôi biết vấn đề chất lượng hoặc quy trình mà từng chỉ số muốn giúp cải thiện.
-- [ ] Tôi có tiêu chí hành vi và phạm vi cụ thể, không chỉ tên “quality score”.
-- [ ] Tôi không sử dụng số commit, dòng mã, bug hay coverage đơn lẻ để xếp hạng cá nhân.
-- [ ] Tôi có ít nhất một guardrail chống việc tối ưu số đo mà làm chất lượng thật xấu đi.
+- [ ] I know which quality or workflow problem each metric aims to improve.
+- [ ] I have concrete behavioral criteria and scope, not just a "quality score."
+- [ ] I never use commits, LOC, bugs, or coverage alone to rank individuals.
+- [ ] I have at least one guardrail preventing metric gaming at the expense of real quality.
 
-### Kiểm tra dữ liệu và phép tính
+### Auditing Data and Math
 
-- [ ] Mỗi tỷ lệ có tử số, mẫu số, thời gian và đối tượng đo rõ.
-- [ ] Tôi phân biệt không có dữ liệu với tỷ lệ bằng 0.
-- [ ] Khi gộp tỷ lệ, trọng số phù hợp với câu hỏi; không lấy trung bình tùy tiện.
-- [ ] Tôi kiểm tra khác biệt về loại việc, độ khó, độ phơi nhiễm và mẫu nhỏ.
-- [ ] Tôi ghi nhận thay đổi định nghĩa, instrumentation, cách phân loại và dữ liệu bị loại.
-- [ ] Tôi xem nhiều kỳ/phân bố thay vì chỉ hai điểm hoặc một trung bình.
+- [ ] Every ratio specifies numerator, denominator, timeframe, and subject.
+- [ ] Missing data is distinct from 0%.
+- [ ] Pooled ratios weight by the question's unit; never averaged arbitrarily.
+- [ ] Task types, difficulty, exposure, and small samples are accounted for.
+- [ ] Changes in definitions, instrumentation, classification, and exclusions are logged.
+- [ ] Multi-period views and distributions replace single points or raw means.
 
-### Diễn giải và hành động
+### Interpretation and Action
 
-- [ ] Tôi phân biệt quan sát, giả thuyết và khẳng định nguyên nhân.
-- [ ] Tôi tìm các biến gây nhiễu và lời giải thích cạnh tranh.
-- [ ] Nếu đề xuất quan hệ nhân quả, tôi có mô hình hoặc phương pháp kiểm chứng phù hợp.
-- [ ] Tôi không suy đánh giá về năng lực từ chỉ số bị chi phối bởi phân công và quy trình nhóm.
-- [ ] Tôi bổ sung review định tính/test/telemetry tại ranh giới quan trọng.
-- [ ] Tôi báo cáo giới hạn và rủi ro còn lại cùng hành động tiếp theo.
+- [ ] Observations, hypotheses, and causal claims are kept distinct.
+- [ ] Confounders and competing explanations are actively checked.
+- [ ] Any causal claims rely on sound methods or experiments.
+- [ ] Personal capability is never inferred from metrics shaped by task assignment and team workflow.
+- [ ] Qualitative reviews, tests, and telemetry cover critical boundaries.
+- [ ] Limits, residual risks, and next steps accompany every report.
 
-### Trách nhiệm và quyền riêng tư
+### Responsibility and Privacy
 
-- [ ] Mục đích thu thập dữ liệu được truyền đạt và giới hạn rõ.
-- [ ] Tôi ưu tiên thông tin tổng hợp, tránh giám sát cá nhân không cần thiết.
-- [ ] Quyền truy cập và thời hạn lưu dữ liệu phù hợp.
-- [ ] Có cách phát hiện lỗi dữ liệu, phản biện diễn giải và sửa metric không còn phù hợp.
+- [ ] Collection purposes are communicated and strictly bounded.
+- [ ] Aggregated data is preferred, avoiding unnecessary individual surveillance.
+- [ ] Access permissions and data retention limits are enforced.
+- [ ] Channels exist to flag data bugs, challenge interpretations, and retire stale metrics.
 
-## 18. Những ngộ nhận thường gặp
+## 18. Common Misconceptions
 
-**“Số liệu khách quan nên kết luận cũng khách quan.”** Phép đếm có thể chính xác nhưng cách chọn tập dữ liệu, mục tiêu, mẫu số và diễn giải vẫn là quyết định có thể sai.
+**"Numbers are objective, so conclusions are objective."** Counting may be exact, yet choosing datasets, goals, denominators, and interpretations still introduces human bias and error.
 
-**“Một chỉ số cao hơn chứng minh một kỹ sư giỏi hơn.”** Công việc khác nhau về độ khó, trách nhiệm và mức phơi nhiễm; nhiều đóng góp quan trọng không hiện trên chỉ số.
+**"Higher metric means stronger engineer."** Tasks differ in difficulty, duty, and exposure; vital contributions often never appear on metric charts.
 
-**“Nhiều commit và nhiều dòng mã nghĩa là năng suất cao.”** Loại bỏ code không cần thiết, review và giải quyết vấn đề khó có thể tạo giá trị lớn với rất ít dòng.
+**"More commits and lines mean higher productivity."** Deleting dead code, reviewing carefully, and solving hard bugs deliver massive value with very few lines.
 
-**“Nhiều bug được báo chứng minh code tệ hơn.”** Cách ghi nhận tốt hơn hoặc mức sử dụng cao hơn cũng có thể làm số bug quan sát tăng.
+**"More reported bugs prove worse code."** Better observability or rising usage also increases logged bugs.
 
-**“Coverage tăng rồi lỗi giảm, vậy coverage tăng gây giảm lỗi.”** Cần xem thứ tự thời gian, thay đổi đồng thời, mức độ rủi ro và bằng chứng cơ chế.
+**"Coverage rose and bugs fell, so coverage caused the drop."** Check temporal order, concurrent changes, risk mix, and concrete mechanisms.
 
-**“Hai số tương quan mạnh là đủ xác định nguyên nhân.”** Cùng tăng/giảm có thể do biến thứ ba, thiên lệch dữ liệu hoặc quan hệ ngược.
+**"Strong correlation proves causation."** Moving together can stem from a third variable, biased data, or reverse causality.
 
-**“Đã phân nhóm theo một biến là so sánh công bằng.”** Còn có nhiều khác biệt khác và sai lệch chưa được đo.
+**"Controlling for one variable makes comparisons fair."** Unmeasured confounders and biases remain.
 
-**“Tỷ lệ 100% luôn tốt hơn 95%.”** 1/1 và 950/1.000 có độ tin cậy và mức phơi nhiễm khác nhau.
+**"100% is always better than 95%."** 1/1 and 950/1,000 differ sharply in confidence and exposure.
 
-**“Nếu metric đạt mục tiêu, quy trình không còn vấn đề.”** Khi biến thước đo thành mục tiêu duy nhất, nhóm có thể cải thiện số mà không cải thiện chất lượng.
+**"If every metric hits target, the process is healthy."** Making a measure the sole target can push numbers green without improving real quality.
 
-**“Để bảo đảm công bằng, phải đo kỹ mọi người.”** Thu thập nhiều dữ liệu cá nhân không tự giảm thiên lệch; có thể tạo tác hại và mất niềm tin.
+**"Fairness requires tracking every individual tightly."** Heavy personal telemetry does not erase bias; it breeds harm and destroys trust.
 
-**“Không có đủ bằng chứng nhân quả thì không nên cải tiến.”** Có thể thử biện pháp ít rủi ro dựa trên giả thuyết hợp lý, nhưng phải mô tả mức chắc chắn và đo tác động, không tuyên bố chắc chắn quá mức.
+**"Without ironclad causal proof, never improve anything."** Low-risk trials guided by sound hypotheses are fine—just state uncertainty and track outcomes honestly instead of overclaiming certainty.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-### Bài tập A — phân tích bảng xếp hạng
+### Exercise A — Analyzing a Leaderboard
 
-Một dashboard hiển thị:
+A dashboard shows:
 
 ~~~text
-Kỹ sư X: 25 PR/tháng, 0 lỗi gắn với PR.
-Kỹ sư Y:  5 PR/tháng, 3 lỗi gắn với PR.
+Engineer X: 25 PRs/month, 0 bugs linked to PRs.
+Engineer Y:  5 PRs/month, 3 bugs linked to PRs.
 ~~~
 
-Hãy viết ít nhất **sáu câu hỏi** cần trả lời trước khi đánh giá đóng góp của X và Y. Gợi ý: phân loại công việc, độ khó, số người cùng làm, thời gian theo dõi lỗi, cách gắn trách nhiệm, công việc vô hình và độ tin cậy của hệ thống ghi nhận.
+Write at least **six questions** needed before evaluating X and Y's contributions. Hints: task types, difficulty, collaboration, observation lag, attribution rules, invisible work, and logging reliability.
 
-Sau đó viết một câu **không nên kết luận** và một cách sử dụng dashboard **phù hợp hơn** ở cấp nhóm.
+Then write one statement **you must not conclude** and one **better team-level use** for the dashboard.
 
-### Bài tập B — nghịch lý Simpson
+### Exercise B — Simpson's Paradox
 
-Dùng bảng ở phần 4 để:
+Using Section 4's table:
 
-1. Tính lại tỷ lệ gộp A và B.
-2. Xác định nhóm nào có tỷ lệ cao hơn ở **từng nhóm độ khó**.
-3. Giải thích tại sao tỷ lệ gộp đảo thứ tự.
-4. Nêu ít nhất ba biến khác có thể làm so sánh vẫn không công bằng.
-5. Viết kết luận đúng: **điều đã quan sát**, **điều không được suy ra**.
+1. Recompute pooled rates for A and B.
+2. Identify which team scored higher within **each difficulty tier**.
+3. Explain why pooling inverted the ranking.
+4. Name at least three other variables that could still keep the comparison unfair.
+5. Write an accurate conclusion separating **what was observed** from **what cannot be inferred**.
 
-### Bài tập C — kiểm tra giả thuyết nhân quả
+### Exercise C — Testing a Causal Hypothesis
 
-Sau khi nhóm bật thêm static analysis, số incident nghiêm trọng giảm 30% trong hai tháng.
+After enabling new static analysis rules, severe incidents dropped 30% over two months.
 
-Hãy xây dựng kế hoạch điều tra gồm:
+Build an investigation plan covering:
 
-- Giả thuyết về những loại lỗi static analysis có thể trực tiếp ngăn.
-- Các biến gây nhiễu: tải, thay đổi sản phẩm, mùa vụ, quy trình, cách báo cáo.
-- Những dữ liệu trước/sau cần có và khả năng so với một nhóm tương đồng.
-- Một ví dụ bằng chứng trực tiếp rằng rule đã chặn một lỗi trước khi phát hành.
-- Cách viết kết luận nếu bằng chứng nhân quả vẫn chưa đủ.
+- Hypotheses on which bug classes those rules can directly block.
+- Confounders: load, product changes, seasonality, workflows, reporting habits.
+- Pre/post data needed and possible comparable peer groups.
+- One concrete example of direct mechanism evidence blocking a bug pre-release.
+- How to phrase conclusions if causal proof remains incomplete.
 
-### Bài tập D — thay một KPI gây hại bằng bộ tín hiệu cân bằng
+### Exercise D — Replacing a Harmful KPI With Balanced Signals
 
-Một nhóm bị đánh giá chỉ theo `lead time` nên có xu hướng chia PR quá nhỏ, bỏ qua test tích hợp và ngại nhận phần việc khó. Hãy thiết kế một dashboard nhóm có **lead time theo loại thay đổi**, **lỗi hồi quy**, **tỷ lệ flaky**, **thời gian CI**, **phản hồi định tính** và **guardrail bảo mật/độ tin cậy**.
+A team graded solely on `lead time` splits PRs too small, skips integration tests, and avoids hard tasks. Design a team dashboard combining **lead time by change type**, **regressions**, **flaky rate**, **CI duration**, **qualitative feedback**, and **security/reliability guardrails**.
 
-Mô tả cách tránh biến dashboard mới thành một tổng điểm xếp hạng cá nhân.
+Explain how to keep this new dashboard from becoming a composite individual ranking score.
 
-### Bài tập E — nhận diện thay đổi cách đo
+### Exercise E — Spotting Measurement Changes
 
-Một ngày, số cảnh báo bảo mật tăng gấp đôi sau khi cập nhật ruleset và bật quét thêm module. Hãy xác định những kết luận có thể và không thể rút ra từ đồ thị; đề xuất cách gắn mốc thay đổi định nghĩa, phân loại các cảnh báo mới và theo dõi rủi ro thật.
+One day, security warnings double right after updating a ruleset and adding modules to scan scope. Identify which conclusions are valid vs. invalid from the chart; propose how to annotate the definition shift, triage new warnings, and track real risk.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Chỉ số và tiêu chí chất lượng khác nhau như thế nào? Nêu một ví dụ về tính đúng đắn của Java.
-2. Vì sao số lượng PR, commit hoặc dòng mã không đủ để đánh giá năng lực cá nhân?
-3. Điều gì khiến coverage tăng nhưng giá trị kiểm thử không tăng tương ứng?
-4. Định luật Goodhart nhắc nhở điều gì khi một metric bị biến thành mục tiêu?
-5. Trong ví dụ Simpson, vì sao B cao hơn ở cả hai nhóm độ khó nhưng thấp hơn khi gộp?
-6. Khi nào nên tính tỷ lệ bằng tổng tử số/tổng mẫu số thay vì trung bình phần trăm?
-7. Tại sao 0/0 nên biểu diễn “không có dữ liệu” thay vì 0%?
-8. Phân biệt quan sát, giả thuyết và khẳng định nhân quả bằng ví dụ deploy và incident.
-9. “Sau khi áp dụng công cụ, bug giảm” còn cần những dữ kiện nào trước khi quy nguyên nhân cho công cụ?
-10. Những yếu tố nào có thể cùng ảnh hưởng tới số deploy và số incident?
-11. Một test trực tiếp chặn lỗi API contract hỗ trợ kết luận nào? Nó không hỗ trợ kết luận nào?
-12. Difference-in-differences cần những giả định quan trọng nào để kết luận có ý nghĩa?
-13. Vì sao chỉ dùng mean có thể che phân bố hoặc nhóm công việc khác nhau?
-14. Tại sao tăng số lỗi được ghi nhận đôi khi là tín hiệu tích cực về chất lượng quan sát?
-15. Một dashboard giúp phát triển phần mềm cần có những guardrail nào để không tối ưu sai mục tiêu?
-16. Cần ghi gì trong hợp đồng của một metric để so sánh nhiều kỳ có ý nghĩa?
-17. Vì sao các metric vận hành nên được diễn giải ở cấp luồng công việc/nhóm, với bối cảnh, thay vì xếp hạng cá nhân?
-18. Khi muốn đánh giá một quy trình mới, bạn sẽ bổ sung bằng chứng định tính và cơ chế nào?
-19. Làm thế nào để bảo vệ quyền riêng tư khi thu thập dữ liệu engineering?
-20. Hãy viết ba câu mô tả một thay đổi metric: **quan sát**, **giả thuyết**, **bước kiểm chứng kế tiếp**.
+1. How do metrics and quality attributes differ? Give a Java correctness example.
+2. Why are PR, commit, or line counts insufficient to evaluate personal skill?
+3. What causes coverage to rise without corresponding gains in test value?
+4. What does Goodhart's law warn about when a metric becomes a target?
+5. In the Simpson example, why does B beat A in both difficulty tiers yet trail when pooled?
+6. When should you pool numerators/denominators instead of averaging percentages?
+7. Why should 0/0 display "no data" instead of 0%?
+8. Distinguish observation, hypothesis, and causal claim using deployments and incidents.
+9. "After adopting the tool, bugs fell"—what else must be checked before crediting the tool?
+10. Which shared factors can influence both deployment count and incident count?
+11. What conclusions does a test blocking an API contract break support? What does it not support?
+12. Which assumptions does difference-in-differences require for valid conclusions?
+13. Why can reporting only a mean hide different distributions or task mixes?
+14. Why can rising logged bugs sometimes signal better observability?
+15. Which guardrails should a software engineering dashboard include to prevent metric gaming?
+16. What belongs in a metric contract for meaningful multi-period comparisons?
+17. Why should operational metrics be interpreted at the workflow/team level with context instead of ranking individuals?
+18. When evaluating a new workflow, what qualitative and mechanism evidence would you add?
+19. How can teams protect privacy when collecting engineering data?
+20. Write three sentences describing a metric shift: **observation**, **hypothesis**, and **next verification step**.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Chỉ số chất lượng giúp quan sát hệ thống, không tự chấm điểm con người hoặc chứng minh nguyên nhân.** Một phép đo đúng về số học vẫn có thể gây hiểu nhầm nếu mẫu số, độ khó, cách ghi nhận hoặc cách phân nhóm khác nhau. Hãy sử dụng các metric để xác định rủi ro, phát hiện xu hướng và kiểm chứng giả thuyết ở cấp hệ thống; kết hợp nhiều nguồn bằng chứng, guardrail, bối cảnh và đánh giá định tính. Khi trình bày kết quả, luôn tách **điều đã đo**, **điều giả định** và **điều còn phải kiểm tra**. Đó là cách metrics thực sự phục vụ mục tiêu của `CODE_QUALITY_FUNDAMENTALS`: mã đáng tin cậy, dễ hiểu và dễ thay đổi.
+**Quality metrics help observe systems—not grade people automatically or prove causation alone.** Arithmetically sound measurements still mislead when denominators, difficulty, logging habits, or task mixes differ. Use metrics to locate risks, spot trends, and test hypotheses at the system level alongside multiple evidence sources, guardrails, context, and qualitative reviews. When presenting results, always separate **what was measured**, **what is assumed**, and **what remains to be checked**. That is how metrics truly serve `CODE_QUALITY_FUNDAMENTALS`: code that is reliable, understandable, and easy to change.

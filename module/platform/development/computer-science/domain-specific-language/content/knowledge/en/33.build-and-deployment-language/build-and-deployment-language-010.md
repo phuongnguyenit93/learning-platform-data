@@ -1,18 +1,18 @@
-# Quan sát pipeline
+# Pipeline Observability
 
-Trong quá trình xây dựng và triển khai một ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL), mã nguồn thường đi qua nhiều công đoạn trước khi trở thành một chương trình có thể chạy trong môi trường đích. Một pipeline có thể phân tích cú pháp, kiểm tra kiểu, xác thực quy tắc nghiệp vụ, sinh mã, đóng gói artifact, chạy kiểm thử, phát hành và triển khai. Mỗi công đoạn nhận đầu vào, thực hiện một nhóm công việc và tạo đầu ra cho công đoạn tiếp theo.
+During the build and deployment of a Domain-Specific Language (DSL), source code passes through multiple stages before becoming a program running in a target environment. A pipeline may parse syntax, type-check, validate business rules, generate code, package artifacts, run tests, publish, and deploy. Each stage consumes inputs, performs a group of tasks, and produces outputs for the next stage.
 
-**Quan sát pipeline (pipeline observability)** là khả năng hiểu pipeline đang làm gì, đã đi qua những bước nào, mất bao lâu, sử dụng tài nguyên ra sao, tạo ra artifact nào và vì sao một bước thành công hoặc thất bại. Quan sát tốt giúp nhóm phát hiện lỗi, xác định nguyên nhân, tìm điểm nghẽn hiệu năng, theo dõi độ tin cậy của bản phát hành và kiểm tra mối liên hệ giữa source DSL với hệ thống đang chạy.
+**Pipeline observability** is the ability to understand what a pipeline is doing, which steps it has traversed, how long they took, how resources were used, which artifacts were created, and why a step succeeded or failed. Good observability helps teams detect failures, identify root causes, find performance bottlenecks, track release reliability, and trace relationships between DSL sources and running systems.
 
-Quan sát pipeline bao gồm nhiều tín hiệu có quan hệ với nhau: log ghi lại sự kiện và thông tin chi tiết; metric đo số lượng, tỷ lệ và thời gian; trace thể hiện đường đi của một lần thực thi qua nhiều thành phần; trạng thái pipeline cho biết tiến độ; artifact metadata và provenance cho biết kết quả được tạo từ nguồn nào, bằng công cụ và cấu hình nào.
+Pipeline observability combines interconnected signals: logs record events and details; metrics measure counts, rates, and durations; traces follow an execution path across components; pipeline states show progress; and artifact metadata and provenance show which source, tools, and configuration produced the result.
 
-Với DSL, observability cần hiểu các khái niệm của cả quá trình xây dựng ngôn ngữ lẫn quá trình chạy chương trình. Một lỗi parser khác với lỗi type checker, lỗi generator khác với lỗi deploy, còn lỗi workflow runtime có thể liên quan đến một phiên bản DSL đã được biên dịch trước đó. Nếu chỉ có một dòng “build failed”, nhóm phát triển sẽ thiếu thông tin để tìm đúng tầng gây lỗi.
+For DSLs, observability must understand concepts from both language building and program execution. A parser error differs from a type checker error, a generator error differs from a deployment error, and a workflow runtime error may stem from a previously compiled DSL version. If only a single "build failed" line appears, teams lack the information to pinpoint the failing layer.
 
-Bài học này trình bày mô hình pipeline, các giai đoạn quan sát, log, metric và trace, correlation ID, dashboard, cảnh báo, chẩn đoán lỗi, hiệu năng, artifact provenance, bảo mật dữ liệu quan sát, triển khai trong CI/CD và cách thiết kế một hệ thống quan sát pipeline cho DSL.
+This lesson covers pipeline models, observable stages, logs, metrics and traces, correlation IDs, dashboards, alerting, failure diagnosis, performance, artifact provenance, telemetry security, CI/CD integration, and designing a pipeline observability system for a DSL.
 
-## 1. Pipeline trong hệ sinh thái DSL
+## 1. Pipelines in a DSL Ecosystem
 
-Pipeline là chuỗi công đoạn có quan hệ phụ thuộc. Đầu ra của một bước có thể trở thành đầu vào của bước kế tiếp. Một pipeline DSL thường bao gồm các giai đoạn sau:
+A pipeline is a chain of dependent stages. One stage's output can become the next stage's input. A DSL pipeline typically includes the following stages:
 
 ~~~text
 DSL Source
@@ -45,39 +45,39 @@ Deploy
 Runtime
 ~~~
 
-Không phải mọi hệ thống đều dùng đúng thứ tự này. Một số bước có thể chạy song song, một số bước được lặp lại khi có thay đổi, và một số pipeline chỉ chạy đến validation mà không tạo artifact.
+Not all systems follow this exact sequence. Some steps run in parallel, some repeat upon changes, and some pipelines stop at validation without producing artifacts.
 
-### 1.1. Pipeline xây dựng DSL
+### 1.1. DSL Construction Pipelines
 
-Pipeline xây dựng ngôn ngữ xử lý chính source code và các thành phần của toolchain:
+Language construction pipelines process the toolchain's own source code and components:
 
-- Đọc và phân tích grammar.
-- Sinh parser hoặc cập nhật parser.
-- Biên dịch module của compiler.
-- Chạy test cho parser, type checker và generator.
-- Đóng gói compiler, runtime và plugin.
-- Phát hành phiên bản toolchain.
+- Reading and analyzing grammars.
+- Generating or updating parsers.
+- Compiling compiler modules.
+- Running tests for parsers, type checkers, and generators.
+- Packaging compilers, runtimes, and plugins.
+- Releasing toolchain versions.
 
-Quan sát pipeline này giúp phát hiện regression của chính nền tảng DSL, ví dụ parser build chậm, test suite tăng thời gian hoặc package thiếu một module.
+Observing this pipeline catches regressions in the DSL platform itself, such as slow parser builds, growing test suite times, or packages missing modules.
 
-### 1.2. Pipeline xử lý chương trình DSL
+### 1.2. DSL Program Processing Pipelines
 
-Một dự án dùng DSL có thể đi qua:
+A project using a DSL may pass through:
 
-- Load workspace và resolve dependency.
-- Parse file nguồn.
-- Resolve symbol và type.
-- Kiểm tra constraint.
-- Sinh SQL, JSON Schema, bytecode hoặc mã host.
-- Chạy test và static analysis.
-- Tạo artifact.
-- Triển khai artifact đến môi trường đích.
+- Loading workspaces and resolving dependencies.
+- Parsing source files.
+- Resolving symbols and types.
+- Checking constraints.
+- Generating SQL, JSON Schema, bytecode, or host code.
+- Running tests and static analysis.
+- Creating artifacts.
+- Deploying artifacts to target environments.
 
-Mỗi giai đoạn nên có trạng thái và diagnostic riêng để người dùng biết lỗi xuất hiện ở đâu.
+Each stage should maintain distinct statuses and diagnostics so users know where errors occur.
 
-### 1.3. Pipeline thực thi workflow
+### 1.3. Workflow Execution Pipelines
 
-Sau khi deploy, workflow DSL có thể tiếp tục tạo execution pipeline ở runtime:
+After deployment, a workflow DSL can drive execution pipelines at runtime:
 
 ~~~text
 Receive Event
@@ -98,11 +98,11 @@ Persist State
 Publish Result Event
 ~~~
 
-Pipeline runtime thường có nhiều instance đồng thời. Cần quan sát cả trạng thái từng instance lẫn sức khỏe tổng thể của runtime.
+Runtime pipelines often have many concurrent instances. Observe both individual instance states and overall runtime health.
 
-### 1.4. Pipeline không nhất thiết là một đường thẳng
+### 1.4. Pipelines Are Not Strictly Linear
 
-Các bước có thể tạo nhánh:
+Steps can branch:
 
 ~~~text
                  +--> Unit Tests -----+
@@ -110,87 +110,87 @@ Source -> Build -+                     +--> Package
                  +--> Static Analysis -+
 ~~~
 
-Một nhánh test có thể chạy song song với static analysis. Package chỉ được tạo khi các nhánh bắt buộc hoàn tất thành công. Observability cần thể hiện dependency graph, trạng thái từng nhánh và điều kiện chờ.
+A test branch can run in parallel with static analysis. Packaging proceeds only when required branches succeed. Observability should expose the dependency graph, per-branch status, and waiting conditions.
 
-## 2. Mục tiêu của pipeline observability
+## 2. Goals of Pipeline Observability
 
-Quan sát pipeline không chỉ nhằm hiển thị log. Nó cần giúp trả lời những câu hỏi vận hành cụ thể.
+Pipeline observability is not merely about showing logs. It must answer concrete operational questions.
 
-### 2.1. Trạng thái hiện tại
+### 2.1. Current State
 
-- Pipeline đang chờ, đang chạy, thành công hay thất bại?
-- Bước nào đang thực thi?
-- Có nhánh nào đang chờ dependency?
-- Pipeline bị hủy hay timeout?
-- Artifact đã được tạo và publish chưa?
+- Is the pipeline queued, running, succeeded, or failed?
+- Which step is currently executing?
+- Are any branches waiting on dependencies?
+- Was the pipeline cancelled or timed out?
+- Have artifacts been created and published?
 
-### 2.2. Nguyên nhân và tác động
+### 2.2. Root Cause and Impact
 
-- Bước nào gây lỗi đầu tiên?
-- Diagnostic bắt nguồn từ file và vị trí DSL nào?
-- Lỗi ảnh hưởng một module hay toàn workspace?
-- Một lần deploy thất bại có làm môi trường hiện tại thay đổi không?
-- Có artifact hoặc service nào phụ thuộc vào kết quả lỗi?
+- Which step failed first?
+- Which DSL file and source location originated the diagnostic?
+- Does the error affect one module or the entire workspace?
+- Did a failed deployment alter the live environment?
+- Which artifacts or services depend on the failed output?
 
-### 2.3. Thời gian và tài nguyên
+### 2.3. Duration and Resources
 
-- Pipeline mất bao lâu từ đầu đến cuối?
-- Bước nào chiếm nhiều thời gian nhất?
-- Parser, generator hay test là bottleneck?
-- CPU, memory, I/O và network được sử dụng ra sao?
-- Thời gian chờ queue chiếm bao nhiêu?
+- How long did the pipeline take end-to-end?
+- Which step took the most time?
+- Is the parser, generator, or test suite the bottleneck?
+- How were CPU, memory, I/O, and network utilized?
+- How much time was spent waiting in queues?
 
-### 2.4. So sánh và xu hướng
+### 2.4. Comparisons and Trends
 
-- Build hiện tại có chậm hơn các build trước không?
-- Tỷ lệ pipeline thành công thay đổi thế nào?
-- Số diagnostic mới tăng hay giảm?
-- Thời gian deploy giữa các môi trường có khác biệt không?
-- Phiên bản compiler nào thường gây lỗi?
+- Is the current build slower than previous builds?
+- How is the pipeline success rate trending?
+- Are new diagnostics increasing or decreasing?
+- Do deployment times differ across environments?
+- Which compiler versions fail most often?
 
-### 2.5. Truy nguyên kết quả
+### 2.5. Result Traceability
 
-- Artifact được tạo từ commit, source revision và DSL version nào?
-- Compiler và generator phiên bản nào đã chạy?
-- Cấu hình build và dependency lockfile nào được dùng?
-- Artifact nào đã được deploy vào môi trường nào?
-- Một runtime execution sử dụng artifact nào?
+- Which commit, source revision, and DSL version produced the artifact?
+- Which compiler and generator versions ran?
+- Which build config and dependency lockfile were used?
+- Which artifact was deployed to which environment?
+- Which artifact is a runtime execution using?
 
-## 3. Ba tín hiệu chính: log, metric và trace
+## 3. Three Core Signals: Logs, Metrics, and Traces
 
-Ba loại telemetry bổ sung cho nhau. Không loại nào thay thế hoàn toàn hai loại còn lại.
+These three telemetry types complement each other. None fully replaces the other two.
 
-| Tín hiệu | Trả lời câu hỏi | Ví dụ |
+| Signal | Answers | Example |
 | --- | --- | --- |
-| Log | Điều gì đã xảy ra và chi tiết là gì? | Parser phát diagnostic tại file order.dsl |
-| Metric | Sự việc xảy ra bao nhiêu lần, trong bao lâu? | Thời gian compile p95 tăng lên |
-| Trace | Một lần xử lý đi qua những thành phần nào? | Build đi từ queue đến compiler, test và registry |
+| Log | What happened and what are the details? | Parser emitted diagnostic in `order.dsl` |
+| Metric | How often did it happen, and for how long? | p95 compile time increased |
+| Trace | Which components did a run traverse? | Build flowed from queue to compiler, tests, and registry |
 
-### 3.1. Log
+### 3.1. Logs
 
-Log là bản ghi sự kiện tại một thời điểm. Log có thể chứa mức độ, thời gian, component, pipeline ID, step ID và dữ liệu ngữ cảnh.
+Logs are point-in-time event records. A log can hold severity, timestamp, component, pipeline ID, step ID, and contextual fields.
 
-Log tốt nên có cấu trúc để có thể lọc và truy vấn. Thông điệp text tự do vẫn hữu ích cho con người, nhưng các trường có cấu trúc giúp tổng hợp và liên kết dữ liệu.
+Good logs should be structured for filtering and querying. Free-text messages remain useful for humans, while structured fields enable aggregation and correlation.
 
-### 3.2. Metric
+### 3.2. Metrics
 
-Metric là số đo được tổng hợp theo thời gian. Ví dụ:
-- Số pipeline bắt đầu.
-- Số pipeline thành công và thất bại.
-- Thời gian từng stage.
-- Số diagnostic theo severity.
-- Số artifact được tạo.
+Metrics are measurements aggregated over time. Examples:
+- Pipelines started.
+- Succeeded and failed pipelines.
+- Per-stage durations.
+- Diagnostics by severity.
+- Artifacts created.
 - Queue depth.
-- Memory sử dụng.
-- Số lần retry.
+- Memory usage.
+- Retry counts.
 
-Metric cần có tên, loại, đơn vị và nhãn được kiểm soát.
+Metrics need controlled names, types, units, and labels.
 
-### 3.3. Trace
+### 3.3. Traces
 
-Trace thể hiện một lần xử lý xuyên qua nhiều component. Mỗi trace có thể gồm nhiều span, mỗi span đại diện một công đoạn hoặc lời gọi.
+Traces represent a single execution flowing across components. Each trace comprises spans, where each span represents a stage or call.
 
-Ví dụ:
+Example:
 
 ~~~text
 Trace: build-8f21
@@ -204,19 +204,19 @@ Trace: build-8f21
   registry.publish           230 ms
 ~~~
 
-Trace giúp nhìn thấy thời gian nằm ở bước nào và quan hệ cha-con giữa các hoạt động.
+Traces reveal where time is spent and parent-child relationships among operations.
 
-### 3.4. Kết hợp ba tín hiệu
+### 3.4. Combining the Three Signals
 
-Một alert metric có thể báo tỷ lệ build thất bại tăng. Người vận hành mở trace để tìm stage có lỗi, rồi mở log của span đó để đọc diagnostic cụ thể. Cả ba tín hiệu nên chia sẻ trace ID, pipeline ID hoặc các trường liên kết tương ứng.
+A metric alert may report rising build failure rates. Operators open a trace to find the failing stage, then open logs for that span to read the exact diagnostic. All three signals should share trace IDs, pipeline IDs, or corresponding correlation fields.
 
-## 4. Mô hình dữ liệu quan sát
+## 4. Observability Data Model
 
-Một hệ thống observability cần schema thống nhất cho pipeline, stage, task, artifact và runtime execution.
+An observability system needs a consistent schema across pipelines, stages, tasks, artifacts, and runtime executions.
 
-### 4.1. Pipeline run
+### 4.1. Pipeline Run
 
-Một pipeline run có thể lưu:
+A pipeline run can store:
 
 ~~~text
 PipelineRun
@@ -234,9 +234,9 @@ PipelineRun
   correlationId
 ~~~
 
-Run ID định danh một lần chạy. Pipeline ID định danh định nghĩa hoặc loại pipeline. Không nên dùng một ID cho cả hai khái niệm.
+`runId` identifies one execution. `pipelineId` identifies the pipeline definition or kind. Never collapse both concepts into one ID.
 
-### 4.2. Stage và task
+### 4.2. Stages and Tasks
 
 ~~~text
 StageRun
@@ -252,53 +252,53 @@ StageRun
   outputReferences
 ~~~
 
-Một stage có thể chứa nhiều task hoặc substage. Parent ID giúp tái dựng cây thực thi.
+A stage can contain multiple tasks or substages. `parentStageId` reconstructs the execution tree.
 
-### 4.3. Trạng thái chuẩn hóa
+### 4.3. Standardized Statuses
 
-Có thể dùng các trạng thái:
+Statuses may include:
 
-- QUEUED: đang chờ worker.
-- RUNNING: đang thực thi.
-- SUCCEEDED: hoàn tất thành công.
-- FAILED: thất bại.
-- CANCELLED: bị hủy.
-- SKIPPED: bị bỏ qua theo điều kiện.
-- TIMED_OUT: vượt quá giới hạn thời gian.
-- BLOCKED: chưa thể chạy do dependency.
-- RETRYING: đang chờ lần thử tiếp theo.
+- `QUEUED`: waiting for a worker.
+- `RUNNING`: executing.
+- `SUCCEEDED`: completed successfully.
+- `FAILED`: failed.
+- `CANCELLED`: cancelled.
+- `SKIPPED`: skipped due to conditions.
+- `TIMED_OUT`: exceeded time limit.
+- `BLOCKED`: unable to run due to dependencies.
+- `RETRYING`: waiting for the next attempt.
 
-Cần phân biệt SKIPPED với SUCCEEDED. Một stage không chạy vì điều kiện không thỏa không giống stage đã chạy thành công.
+Distinguish `SKIPPED` from `SUCCEEDED`. A stage skipped due to an unmet condition is not equivalent to a stage that ran and succeeded.
 
-### 4.4. Thời điểm và duration
+### 4.4. Timestamps and Durations
 
-Nên lưu timestamp bắt đầu và kết thúc theo chuẩn thống nhất, thường là UTC. Duration được tính từ hai thời điểm hoặc đo bằng monotonic clock trong process để tránh sai lệch do đồng hồ hệ thống thay đổi.
+Store start and end timestamps in a uniform standard, typically UTC. Compute duration from timestamps or measure with monotonic process clocks to prevent clock-skew errors.
 
-### 4.5. Resource identity
+### 4.5. Resource Identity
 
-Mọi log và diagnostic gắn với file hoặc artifact cần dùng URI hoặc resource ID ổn định. Không nên chỉ lưu đường dẫn tuyệt đối của máy worker vì đường dẫn đó không có ý nghĩa với người xem ở máy khác.
+All logs and diagnostics attached to files or artifacts should use stable URIs or resource IDs. Never store only worker-machine absolute paths, as those paths are meaningless to viewers on other machines.
 
-## 5. Correlation ID và truy vết xuyên suốt
+## 5. Correlation IDs and End-to-End Tracing
 
-Một pipeline có thể đi qua editor, API, queue, worker, compiler, artifact registry, deployment controller và runtime. Cần một cách liên kết các sự kiện đó.
+A pipeline can span editors, APIs, queues, workers, compilers, artifact registries, deployment controllers, and runtimes. A mechanism is needed to link those events.
 
-### 5.1. Các loại định danh
+### 5.1. Identifier Types
 
-- Pipeline ID: loại pipeline hoặc định nghĩa.
-- Run ID: một lần chạy cụ thể.
-- Stage ID: một stage trong pipeline.
-- Task ID: một công việc nhỏ.
-- Trace ID: một trace phân tán.
-- Span ID: một span trong trace.
-- Correlation ID: liên kết các hoạt động nghiệp vụ.
-- Artifact ID: định danh đầu ra.
-- Deployment ID: một lần triển khai.
+- Pipeline ID: pipeline kind or definition.
+- Run ID: one specific execution.
+- Stage ID: a stage within the pipeline.
+- Task ID: a small unit of work.
+- Trace ID: a distributed trace.
+- Span ID: a span inside a trace.
+- Correlation ID: links related business operations.
+- Artifact ID: output identifier.
+- Deployment ID: a deployment run.
 
-Các ID có thể được liên kết nhưng không nên bị dùng thay thế cho nhau.
+IDs can be linked but should not be used interchangeably.
 
-### 5.2. Truyền correlation context
+### 5.2. Propagating Correlation Context
 
-Khi một stage tạo task tiếp theo, nó truyền context phù hợp:
+When one stage spawns the next task, it forwards appropriate context:
 
 ~~~text
 Pipeline Run
@@ -312,150 +312,150 @@ Compile Task
   parentSpan = compile-stage
 ~~~
 
-Khi gọi API hoặc gửi message, context cần được truyền qua header hoặc metadata theo giao thức.
+Across API calls or messages, propagate context via protocol headers or metadata.
 
-### 5.3. Async boundary
+### 5.3. Async Boundaries
 
-Queue và message broker làm đứt luồng gọi đồng bộ. Producer cần gắn trace context vào message; consumer khôi phục context khi xử lý. Nếu không, trace sẽ kết thúc ở lúc publish và bắt đầu một trace không liên quan ở consumer.
+Queues and message brokers break synchronous call chains. Producers must attach trace context to messages; consumers restore context upon processing. Otherwise, traces terminate at publish and start unrelated traces in consumers.
 
-### 5.4. Fan-out và fan-in
+### 5.4. Fan-Out and Fan-In
 
-Khi một stage tạo nhiều nhánh song song, mỗi nhánh có span con hoặc trace link. Khi các nhánh hợp nhất, parent stage chờ các kết quả cần thiết và ghi nhận trạng thái tổng hợp.
+When a stage spawns parallel branches, each branch gets child spans or trace links. When branches converge, the parent stage waits for required results and records aggregate status.
 
-### 5.5. Tránh định danh không ổn định
+### 5.5. Avoid Unstable Identifiers
 
-Không dùng email, tên người dùng hoặc nội dung source làm correlation ID. ID nên không mang dữ liệu cá nhân, khó đoán khi cần và có vòng đời phù hợp.
+Do not use emails, usernames, or source contents as correlation IDs. IDs should avoid personal data, be unpredictable where needed, and have appropriate lifecycles.
 
-## 6. Quan sát từng giai đoạn của DSL pipeline
+## 6. Observing Each DSL Pipeline Stage
 
-Mỗi stage có các chỉ số và diagnostic đặc trưng. Việc quan sát theo stage giúp phân biệt lỗi của ngôn ngữ, toolchain và môi trường triển khai.
+Each stage emits characteristic metrics and diagnostics. Per-stage observability separates language, toolchain, and deployment environment errors.
 
-### 6.1. Load workspace và dependency resolution
+### 6.1. Workspace Loading and Dependency Resolution
 
-Theo dõi:
-- Số file và module được phát hiện.
-- Thời gian resolve dependency.
-- Dependency không tìm thấy hoặc sai version.
-- Cache hit/miss.
-- Kích thước workspace.
-- File bị bỏ qua theo cấu hình.
+Track:
+- Files and modules discovered.
+- Dependency resolution duration.
+- Missing or mismatched-version dependencies.
+- Cache hits/misses.
+- Workspace size.
+- Files ignored by configuration.
 
-Một lỗi ở đây có thể khiến parser không bao giờ chạy. Log nên nêu dependency hoặc resource không resolve được.
+Failures here can prevent the parser from ever running. Logs should identify the unresolvable dependency or resource.
 
 ### 6.2. Parsing
 
-Theo dõi:
-- Số file parse.
-- Thời gian parse theo file và tổng.
-- Số syntax error.
-- Số warning.
-- Kích thước source.
-- Tỷ lệ parser cache hit.
-- File parse chậm bất thường.
+Track:
+- Files parsed.
+- Per-file and total parse duration.
+- Syntax error counts.
+- Warning counts.
+- Source size.
+- Parser cache hit rate.
+- Unusually slow-parsing files.
 
-Diagnostic nên chứa source URI, range, error code và thông điệp dễ hiểu. Không cần gửi toàn bộ source text vào telemetry.
+Diagnostics should include source URI, range, error code, and clear messages. Avoid shipping full source text into telemetry.
 
-### 6.3. Semantic analysis
+### 6.3. Semantic Analysis
 
-Theo dõi:
-- Thời gian symbol resolution.
-- Thời gian type checking.
-- Số unresolved reference.
-- Số type mismatch.
-- Số dependency cycle.
-- Kích thước symbol index.
-- Cache invalidation và rebuild.
+Track:
+- Symbol resolution time.
+- Type checking time.
+- Unresolved references.
+- Type mismatches.
+- Dependency cycles.
+- Symbol index size.
+- Cache invalidation and rebuilds.
 
-Phân biệt lỗi semantic với lỗi syntax để người dùng biết parser đã thành công nhưng chương trình chưa hợp lệ về ngữ nghĩa.
+Separate semantic errors from syntax errors so users know parsing succeeded while the program is semantically invalid.
 
 ### 6.4. Validation
 
-Validator có thể kiểm tra constraint nghiệp vụ, security policy, schema compatibility và quy ước dự án.
+Validators check business constraints, security policies, schema compatibility, and project conventions.
 
-Theo dõi:
-- Số rule đã chạy.
-- Số rule pass/fail.
-- Thời gian theo validator.
-- Rule timeout.
-- Severity và category của diagnostic.
-- Phiên bản bộ rule.
+Track:
+- Rules executed.
+- Rules passed/failed.
+- Duration per validator.
+- Rule timeouts.
+- Diagnostic severities and categories.
+- Rule set versions.
 
-Một validation rule chậm có thể là bottleneck dù parsing và compilation nhanh.
+A slow validation rule can bottleneck pipelines even when parsing and compilation are fast.
 
-### 6.5. Compilation và code generation
+### 6.5. Compilation and Code Generation
 
-Theo dõi:
-- Thời gian compile.
-- Số AST node hoặc IR instruction.
-- Số file generated.
-- Kích thước output.
-- Warning từ generator.
-- Target profile.
-- Cache hit.
-- Phiên bản compiler và generator.
+Track:
+- Compilation time.
+- AST node or IR instruction counts.
+- Files generated.
+- Output sizes.
+- Generator warnings.
+- Target profiles.
+- Cache hits.
+- Compiler and generator versions.
 
-Generated code cần được liên kết với source revision và mapping metadata.
+Generated code must link back to source revisions and mapping metadata.
 
 ### 6.6. Packaging
 
-Theo dõi:
-- Số file trong package.
-- Tổng kích thước artifact.
-- Thời gian đóng gói.
-- Dependency được đưa vào.
-- Checksum.
-- Signing result.
+Track:
+- Files in the package.
+- Total artifact size.
+- Packaging duration.
+- Included dependencies.
+- Checksums.
+- Signing outcomes.
 - Manifest validation.
 
-Nếu package thiếu module hoặc chứa phiên bản dependency sai, cần biết danh sách thành phần và manifest đã dùng.
+If a package omits a module or includes the wrong dependency version, component lists and used manifests are needed.
 
 ### 6.7. Testing
 
-Theo dõi:
-- Số test được phát hiện.
-- Pass, fail, skipped.
-- Thời gian từng suite.
-- Flaky test.
-- Coverage nếu có.
-- Test environment.
-- Log và report tham chiếu.
+Track:
+- Tests discovered.
+- Passed, failed, skipped counts.
+- Per-suite duration.
+- Flaky tests.
+- Coverage if available.
+- Test environments.
+- Linked logs and reports.
 
-Không nên chỉ lưu tổng số test thất bại. Cần liên kết từng failure với test case và artifact được kiểm tra.
+Do not record only total failed tests. Link each failure to its test case and tested artifact.
 
-### 6.8. Publish và deploy
+### 6.8. Publishing and Deployment
 
-Theo dõi:
-- Registry hoặc target environment.
-- Artifact ID và checksum.
-- Thời gian upload.
+Track:
+- Target registry or environment.
+- Artifact ID and checksum.
+- Upload duration.
 - Deployment strategy.
 - Rollout progress.
-- Health check.
-- Rollback.
-- Kết quả sau triển khai.
+- Health checks.
+- Rollbacks.
+- Post-deployment outcomes.
 
-Phân biệt publish thành công với deploy thành công. Artifact có thể đã được lưu trong registry dù deployment thất bại.
+Distinguish publish success from deploy success. An artifact may be stored in the registry even if deployment fails.
 
 ### 6.9. Runtime
 
-Sau deploy, theo dõi:
-- Số execution.
-- Tỷ lệ thành công và lỗi.
-- Thời gian xử lý.
+Post-deployment, track:
+- Execution counts.
+- Success and error rates.
+- Processing latency.
 - Queue lag.
-- Retry và timeout.
-- State transition.
+- Retries and timeouts.
+- State transitions.
 - Resource consumption.
-- Dependency call.
-- Phiên bản artifact đang chạy.
+- Dependency calls.
+- Running artifact versions.
 
-Runtime telemetry cần liên kết về artifact và DSL definition version để có thể truy nguyên.
+Runtime telemetry must link back to artifacts and DSL definition versions for traceability.
 
-## 7. Structured logging
+## 7. Structured Logging
 
-Structured logging ghi log dưới dạng các trường có schema, thường được serialize thành JSON hoặc định dạng tương đương.
+Structured logging records logs as schema-defined fields, typically serialized as JSON or equivalent formats.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -472,53 +472,53 @@ Ví dụ:
 }
 ~~~
 
-### 7.1. Trường chung
+### 7.1. Common Fields
 
-Có thể chuẩn hóa:
-- timestamp.
-- severity.
-- service/component.
-- environment.
-- event name.
-- run ID.
-- stage ID.
-- trace ID.
-- resource URI.
-- error code.
-- duration.
-- outcome.
+Standardize:
+- `timestamp`.
+- `severity`.
+- `service`/`component`.
+- `environment`.
+- `event name`.
+- `run ID`.
+- `stage ID`.
+- `trace ID`.
+- `resource URI`.
+- `error code`.
+- `duration`.
+- `outcome`.
 
 ### 7.2. Severity
 
-Các mức thường gặp:
-- TRACE: chi tiết rất thấp, dùng khi điều tra.
-- DEBUG: thông tin phát triển.
-- INFO: tiến trình bình thường.
-- WARN: tình trạng bất thường nhưng có thể tiếp tục.
-- ERROR: một thao tác thất bại.
-- FATAL: thành phần không thể tiếp tục.
+Common levels:
+- `TRACE`: very fine detail for deep investigation.
+- `DEBUG`: development information.
+- `INFO`: normal progress.
+- `WARN`: abnormal condition that allows continuation.
+- `ERROR`: an operation failed.
+- `FATAL`: component cannot continue.
 
-Mức severity cần được dùng nhất quán. Không nên ghi mọi diagnostic thành ERROR nếu pipeline vẫn có thể tiếp tục theo policy.
+Use severity levels consistently. Do not log every diagnostic as `ERROR` if the pipeline is allowed to proceed per policy.
 
-### 7.3. Event name ổn định
+### 7.3. Stable Event Names
 
-Dùng event name có cấu trúc như compile.started, compile.completed hoặc deploy.failed. Tránh dùng toàn bộ câu tự do làm event key vì khó tổng hợp.
+Use structured event names like `compile.started`, `compile.completed`, or `deploy.failed`. Avoid using full free-form sentences as event keys since they cannot be aggregated easily.
 
-### 7.4. Diagnostic code
+### 7.4. Diagnostic Codes
 
-Mã lỗi ổn định giúp liên kết log, tài liệu và quick fix. Message có thể được dịch hoặc cải thiện mà code vẫn giữ nguyên.
+Stable error codes link logs, documentation, and quick fixes. Messages can be localized or refined while codes stay constant.
 
-### 7.5. Log volume
+### 7.5. Log Volume
 
-Không ghi một log cho mỗi node AST trong build thông thường nếu không cần. Có thể dùng sampling, mức log và instrumentation chi tiết theo cấu hình để tránh log quá nhiều.
+Do not emit a log for every AST node in normal builds unnecessarily. Use sampling, log levels, and configurable instrumentation detail to prevent log flooding.
 
-## 8. Metrics và cách chọn chỉ số
+## 8. Metrics and Choosing Indicators
 
-Metric cần phản ánh một câu hỏi vận hành. Một tập metric quá lớn hoặc không có mục đích sẽ làm dashboard khó hiểu.
+Metrics must answer specific operational questions. Overly large or aimless metric sets clutter dashboards.
 
-### 8.1. Counter
+### 8.1. Counters
 
-Counter tăng theo sự kiện và không giảm trong vòng đời metric:
+Counters increment on events and never decrease over the metric's lifetime:
 
 ~~~text
 dsl_pipeline_runs_total
@@ -527,11 +527,11 @@ dsl_diagnostics_total
 dsl_artifacts_published_total
 ~~~
 
-Có thể phân loại bằng nhãn như pipeline type, stage hoặc result.
+Categorize using labels such as pipeline type, stage, or result.
 
-### 8.2. Gauge
+### 8.2. Gauges
 
-Gauge thể hiện giá trị hiện tại, có thể tăng hoặc giảm:
+Gauges represent instantaneous values that rise or fall:
 
 ~~~text
 dsl_pipeline_queue_depth
@@ -540,9 +540,9 @@ dsl_active_workflow_instances
 dsl_runtime_memory_bytes
 ~~~
 
-### 8.3. Histogram
+### 8.3. Histograms
 
-Histogram ghi phân bố giá trị, thường dùng cho duration hoặc payload size:
+Histograms capture value distributions, commonly used for durations or payload sizes:
 
 ~~~text
 dsl_stage_duration_seconds
@@ -551,52 +551,52 @@ dsl_deploy_duration_seconds
 dsl_runtime_execution_duration_seconds
 ~~~
 
-Từ histogram có thể tính percentile như p50, p95 và p99 tùy hệ thống metrics.
+Histograms enable calculating percentiles such as p50, p95, and p99 depending on the metrics backend.
 
-### 8.4. Tỷ lệ thành công
+### 8.4. Success Rate
 
-Tỷ lệ thành công nên có mẫu số rõ ràng:
+Success rates need explicit denominators:
 
 ~~~text
 successful_runs / completed_runs
 ~~~
 
-Không nên tính run đang chạy hoặc bị hủy vào mẫu số nếu mục tiêu là tỷ lệ thành công của các run đã kết thúc. Cần công bố định nghĩa để dashboard nhất quán.
+Exclude in-flight or cancelled runs from the denominator if measuring completion success rate. Publish definitions so dashboards stay consistent.
 
 ### 8.5. Throughput
 
-Throughput có thể đo số pipeline hoặc artifact hoàn thành trong một khoảng thời gian. Với runtime, có thể đo số event hoặc workflow transition mỗi giây.
+Throughput measures pipelines or artifacts completed per time interval. For runtimes, measure events or workflow transitions per second.
 
-### 8.6. Queue metrics
+### 8.6. Queue Metrics
 
-Queue depth, oldest message age và processing lag giúp phân biệt worker chậm với pipeline thực sự đang thực thi lâu.
+Queue depth, oldest message age, and processing lag separate slow workers from genuinely long-running pipelines.
 
-### 8.7. Resource metrics
+### 8.7. Resource Metrics
 
-Theo dõi CPU, memory, disk, network, file descriptor và worker utilization. Khi compiler xử lý workspace lớn, memory pressure có thể gây GC pause hoặc OOM.
+Monitor CPU, memory, disk, network, file descriptors, and worker utilization. When compilers process large workspaces, memory pressure can trigger GC pauses or OOMs.
 
 ### 8.8. Cardinality
 
-Không đưa run ID, file path đầy đủ, user ID hoặc commit SHA làm label metric có cardinality cao. Những giá trị này phù hợp với log và trace. Metric label nên có tập giá trị giới hạn như stage, result, target và compiler version đã kiểm soát.
+Never put run IDs, full file paths, user IDs, or commit SHAs into high-cardinality metric labels. Those belong in logs and traces. Metric labels should have bounded value sets like stage, result, target, and controlled compiler versions.
 
-## 9. Distributed tracing
+## 9. Distributed Tracing
 
-Distributed tracing giúp theo dõi một pipeline qua nhiều process và service.
+Distributed tracing follows a pipeline across multiple processes and services.
 
-### 9.1. Trace và span
+### 9.1. Traces and Spans
 
-Trace là một cây hoặc đồ thị các span có quan hệ nhân quả. Span có thể ghi:
-- Tên operation.
-- Start/end time.
+A trace is a tree or graph of causally linked spans. Spans record:
+- Operation name.
+- Start/end timestamps.
 - Parent span.
 - Attributes.
 - Status.
 - Events.
-- Links đến span khác.
+- Links to other spans.
 
-### 9.2. Span theo stage
+### 9.2. Per-Stage Spans
 
-Ví dụ:
+Example:
 
 ~~~text
 pipeline.run
@@ -611,33 +611,33 @@ pipeline.run
   deployment.rollout
 ~~~
 
-Span giúp xác định stage nào chiếm phần lớn thời gian.
+Spans identify which stage dominates execution time.
 
-### 9.3. Span event
+### 9.3. Span Events
 
-Một span dài có thể có event như cache miss, retry, diagnostic emitted hoặc worker reassigned. Không cần tạo span riêng cho mọi thao tác nhỏ.
+A long span can record events such as cache misses, retries, emitted diagnostics, or worker reassignments without spawning separate spans for every tiny step.
 
-### 9.4. Error status
+### 9.4. Error Status
 
-Khi span thất bại, ghi status và error type. Không nên chỉ đặt status ERROR mà không có error code hoặc liên kết đến diagnostic cụ thể.
+When a span fails, record status and error type. Do not merely mark status `ERROR` without an error code or link to a specific diagnostic.
 
-### 9.5. Retry span
+### 9.5. Retry Spans
 
-Mỗi attempt có thể là span con riêng hoặc event trong span của operation. Cách biểu diễn cần nhất quán để nhìn thấy số lần retry và thời gian chờ.
+Each attempt can be a child span or an event within the operation's span. Represent attempts consistently so retry counts and backoff delays are visible.
 
 ### 9.6. Sampling
 
-Không phải trace nào cũng cần lưu đầy đủ. Có thể sampling theo tỷ lệ, theo lỗi hoặc theo thời gian vượt ngưỡng. Tail-based sampling giữ lại trace có lỗi hoặc latency cao nhưng cần collector hỗ trợ và tài nguyên phù hợp.
+Not all traces need full retention. Sample by percentage, on errors, or above duration thresholds. Tail-based sampling retains error or high-latency traces, though it requires collector support and sufficient resources.
 
-### 9.7. Trace context propagation
+### 9.7. Trace Context Propagation
 
-Khi gọi service hoặc gửi message, truyền trace context theo chuẩn tương thích như W3C Trace Context nếu hệ sinh thái sử dụng. Không tự tạo header không có quy ước chung nếu cần tích hợp nhiều công cụ.
+When invoking services or sending messages, propagate trace context using compatible standards such as W3C Trace Context where adopted. Avoid inventing non-standard headers if integrating multiple tools.
 
-## 10. Pipeline state và tiến độ
+## 10. Pipeline State and Progress
 
-Ngoài log và telemetry, người dùng cần một mô hình trạng thái dễ hiểu để theo dõi tiến độ.
+Beyond logs and telemetry, users need an understandable state model to track progress.
 
-### 10.1. Trạng thái pipeline
+### 10.1. Pipeline States
 
 ~~~text
 QUEUED
@@ -654,42 +654,42 @@ RUNNING
   +--> TIMED_OUT
 ~~~
 
-Một pipeline có thể có trạng thái BLOCKED nếu chưa đủ điều kiện chạy.
+Pipelines can also enter `BLOCKED` if prerequisites are unmet.
 
-### 10.2. Trạng thái stage
+### 10.2. Stage States
 
-Stage có thể:
-- Chờ dependency.
-- Đang chạy.
-- Thành công.
-- Thất bại.
-- Bị bỏ qua.
-- Đang retry.
-- Bị hủy.
+A stage can be:
+- Waiting on dependencies.
+- Running.
+- Succeeded.
+- Failed.
+- Skipped.
+- Retrying.
+- Cancelled.
 
-UI nên hiển thị trạng thái từng stage thay vì chỉ một spinner tổng thể.
+UIs should display per-stage status rather than a single global spinner.
 
-### 10.3. Progress percentage
+### 10.3. Progress Percentage
 
-Phần trăm tiến độ chỉ có ý nghĩa khi trọng số và tổng công việc có thể ước lượng. Với pipeline có nhánh động hoặc số task không biết trước, phần trăm có thể gây hiểu nhầm.
+Percentages are meaningful only when weights and total work can be estimated. For pipelines with dynamic branches or unknown task counts, percentages can mislead.
 
-Có thể hiển thị stage hiện tại, số task hoàn thành và số task còn lại thay vì phần trăm giả chính xác.
+Display current stage, completed task count, and remaining task count rather than false-precision percentages.
 
-### 10.4. Dependency graph
+### 10.4. Dependency Graphs
 
-UI có thể thể hiện DAG pipeline và highlight node đang chạy, node thành công và node lỗi. Với graph lớn, cần nhóm stage hoặc thu gọn subgraph.
+UIs can render pipeline DAGs highlighting running, succeeded, and failed nodes. For large graphs, group stages or collapse subgraphs.
 
-### 10.5. Thời gian chờ và thời gian chạy
+### 10.5. Queue Wait Time vs. Execution Time
 
-Một stage có thể mất nhiều thời gian vì chờ worker hoặc chờ dependency. Tách queue wait time khỏi execution time giúp xác định nguyên nhân.
+A stage may take long because it waited on workers or dependencies. Separating queue wait time from execution time pinpoints the true cause.
 
-## 11. Diagnostic và liên kết về mã nguồn DSL
+## 11. Diagnostics and Linking Back to DSL Source
 
-Một giá trị quan trọng của observability trong DSL là đưa lỗi runtime hoặc build trở lại đúng vị trí source.
+A key value of DSL observability is mapping build or runtime errors back to exact source locations.
 
-### 11.1. Diagnostic schema
+### 11.1. Diagnostic Schema
 
-Một diagnostic có thể gồm:
+A diagnostic may include:
 
 ~~~text
 Diagnostic
@@ -704,194 +704,194 @@ Diagnostic
   documentationUri
 ~~~
 
-### 11.2. Source mapping
+### 11.2. Source Mapping
 
-Nếu DSL được biên dịch thành mã host hoặc bytecode, compiler cần lưu source map từ generated location về DSL source. Runtime exception có thể dùng mapping này để hiển thị file và dòng nguồn.
+If a DSL compiles to host code or bytecode, the compiler should store source maps linking generated locations back to DSL sources. Runtime exceptions can use these maps to display source files and lines.
 
-### 11.3. Diagnostic xuyên stage
+### 11.3. Cross-Stage Diagnostics
 
-Một warning từ validator có thể được tạo ở stage validation nhưng liên quan đến declaration trong source. Một runtime error có thể phát sinh sau deploy nhưng trỏ về expression trong DSL. Diagnostic nên giữ cả nơi phát hiện lẫn nơi nguồn.
+A validator warning may arise during validation while pointing to a source declaration. A runtime error may occur post-deployment while pointing to a DSL expression. Diagnostics should preserve both detection location and source location.
 
-### 11.4. Related location
+### 11.4. Related Locations
 
-Một lỗi type có thể liên quan đến cả nơi khai báo biến và nơi sử dụng. UI nên hiển thị các location liên quan thay vì chỉ một dòng.
+A type error may involve both a variable's declaration and its usage site. UIs should display related locations instead of only a single line.
 
-### 11.5. Diagnostic deduplication
+### 11.5. Diagnostic Deduplication
 
-Một lỗi có thể được phát hiện ở nhiều stage hoặc lặp lại qua nhiều file phụ thuộc. Cần có quy tắc gộp dựa trên code, resource, range và context phù hợp, đồng thời không xóa mất thông tin số lần xảy ra.
+One error may surface across multiple stages or repeat across dependent files. Apply deduplication rules by code, resource, range, and context without erasing occurrence counts.
 
-### 11.6. Build failure summary
+### 11.6. Build Failure Summaries
 
-Summary nên cho biết:
-- Stage thất bại đầu tiên.
+Summaries should show:
+- First failing stage.
 - Error code.
-- Số lỗi và warning.
-- File hoặc module liên quan.
-- Link tới log/trace.
-- Hành động tiếp theo có thể thực hiện.
+- Error and warning counts.
+- Affected files or modules.
+- Links to logs/traces.
+- Suggested next actions.
 
-## 12. Dashboard cho pipeline
+## 12. Pipeline Dashboards
 
-Dashboard tổng hợp trạng thái và xu hướng để người dùng và vận hành nhanh chóng đánh giá sức khỏe hệ thống.
+Dashboards aggregate statuses and trends so users and operators quickly assess system health.
 
-### 12.1. Dashboard tổng quan
+### 12.1. Overview Dashboards
 
-Có thể gồm:
-- Pipeline runs theo thời gian.
+May include:
+- Pipeline runs over time.
 - Success rate.
 - Failure rate.
-- Median và p95 duration.
+- Median and p95 duration.
 - Queue depth.
 - Active workers.
 - Artifact publication rate.
 - Deployment health.
 
-### 12.2. Dashboard theo stage
+### 12.2. Per-Stage Dashboards
 
-Hiển thị thời gian trung bình và percentile của parser, semantic analysis, validation, generator, test, package và deploy. Có thể so sánh giữa compiler version hoặc project group.
+Display average and percentile durations for parser, semantic analysis, validation, generator, tests, packaging, and deploy. Allow comparisons across compiler versions or project groups.
 
-### 12.3. Dashboard theo dự án
+### 12.3. Per-Project Dashboards
 
-Cho phép lọc theo:
+Allow filtering by:
 - Project.
-- Branch hoặc source revision.
+- Branch or source revision.
 - DSL version.
 - Compiler version.
 - Target environment.
 - Trigger type.
 - Outcome.
 
-### 12.4. Dashboard runtime
+### 12.4. Runtime Dashboards
 
-Theo dõi execution count, state distribution, error rate, latency, retries, timeout và queue lag. Với workflow, có thể phân tích số instance đang ở từng state và thời gian ở state đó.
+Track execution counts, state distributions, error rates, latencies, retries, timeouts, and queue lag. For workflows, inspect how many instances sit in each state and dwell times.
 
-### 12.5. Dashboard cần có ngữ cảnh
+### 12.5. Dashboards Need Drill-Down Context
 
-Một biểu đồ failure rate tăng cần có bộ lọc và link đến danh sách run thất bại. Một con số tổng hợp mà không thể drill down sẽ khó dùng để điều tra.
+A rising failure-rate chart needs filters and links to failing runs. Aggregated numbers without drill-down are hard to investigate.
 
-## 13. Alerting và SLO
+## 13. Alerting and SLOs
 
-Alert giúp phát hiện tình trạng cần hành động. Không nên tạo alert cho mọi warning vì sẽ gây nhiễu và khiến người vận hành bỏ qua cảnh báo quan trọng.
+Alerts highlight conditions requiring action. Do not alert on every warning, as noise causes operators to ignore critical alerts.
 
-### 13.1. Alert theo triệu chứng
+### 13.1. Symptom-Based Alerts
 
-Ví dụ:
-- Tỷ lệ build thất bại vượt ngưỡng.
-- p95 compile duration tăng kéo dài.
-- Queue oldest message age vượt giới hạn.
-- Deployment health check thất bại.
-- Runtime error rate tăng.
-- Worker memory liên tục gần giới hạn.
+Examples:
+- Build failure rate exceeding threshold.
+- Sustained rise in p95 compile duration.
+- Oldest queued message age exceeding limit.
+- Deployment health checks failing.
+- Runtime error rate spiking.
+- Worker memory persistently near limits.
 
-### 13.2. Alert theo nguyên nhân
+### 13.2. Cause-Based Alerts
 
-Có thể cảnh báo:
-- Dependency registry không truy cập được.
+May alert on:
+- Dependency registry unreachable.
 - Compiler worker OOM.
-- Schema validation service timeout.
-- Artifact signing thất bại.
+- Schema validation service timeouts.
+- Artifact signing failures.
 
-Alert theo nguyên nhân hữu ích khi tín hiệu rõ, nhưng không nên thay thế alert theo ảnh hưởng người dùng.
+Cause-based alerts help when signals are crisp, yet should not replace user-impacting symptom alerts.
 
-### 13.3. SLI
+### 13.3. SLIs
 
-Service Level Indicator là chỉ số phản ánh chất lượng dịch vụ. Ví dụ:
-- Tỷ lệ build hợp lệ hoàn tất trong thời gian mục tiêu.
-- Tỷ lệ deployment thành công.
-- Thời gian từ commit đến artifact sẵn sàng.
-- Tỷ lệ workflow execution hoàn tất không có lỗi kỹ thuật.
+Service Level Indicators reflect service quality. Examples:
+- Percentage of valid builds completing within target time.
+- Deployment success rate.
+- Time from commit to artifact readiness.
+- Percentage of workflow executions completing without technical errors.
 
-### 13.4. SLO
+### 13.4. SLOs
 
-Service Level Objective là mục tiêu cho SLI trong một cửa sổ thời gian. Ví dụ, 95% pipeline build tiêu chuẩn hoàn tất trong 10 phút trong một tháng. Con số thực tế cần dựa trên nhu cầu và dữ liệu vận hành.
+A Service Level Objective sets targets for SLIs over a time window. For instance, 95% of standard pipeline builds finish within 10 minutes over a month. Real numbers must reflect operational needs and data.
 
-### 13.5. Error budget
+### 13.5. Error Budgets
 
-Error budget thể hiện mức thất bại hoặc vi phạm mục tiêu được chấp nhận trong kỳ. Khi ngân sách gần cạn, nhóm có thể ưu tiên reliability work thay vì tăng tốc phát hành tính năng.
+Error budgets represent acceptable failure or SLO violation allowances per period. As budgets deplete, teams can prioritize reliability work over shipping features.
 
-### 13.6. Alert fatigue
+### 13.6. Alert Fatigue
 
-Alert cần có owner, mức độ, điều kiện clear và runbook. Tránh alert lặp cho cùng một nguyên nhân hoặc alert không dẫn đến hành động.
+Every alert needs an owner, severity, clear condition, and runbook. Avoid duplicate alerts for one root cause or alerts that lead to no action.
 
-## 14. Phân tích lỗi và troubleshooting
+## 14. Error Analysis and Troubleshooting
 
-Một quy trình điều tra tốt đi từ triệu chứng đến phạm vi ảnh hưởng, sau đó theo trace và log để xác định nguyên nhân.
+Good investigation workflows move from symptoms to blast radius, then follow traces and logs to root cause.
 
-### 14.1. Bắt đầu từ run ID
+### 14.1. Start from Run ID
 
-Tìm pipeline run bị lỗi bằng run ID hoặc project và thời gian. Xác nhận source revision, compiler version, trigger và environment.
+Locate the failed pipeline run by run ID or project and timestamp. Confirm source revision, compiler version, trigger, and environment.
 
-### 14.2. Tìm stage thất bại
+### 14.2. Find the Failing Stage
 
-Xem stage nào thất bại đầu tiên. Các stage phía sau có thể bị SKIPPED vì dependency, không phải lỗi độc lập.
+Identify which stage failed first. Subsequent stages may be `SKIPPED` due to dependencies rather than independent errors.
 
-### 14.3. Mở trace
+### 14.3. Open Traces
 
-Kiểm tra thời gian từng span, retry, queue wait và lời gọi service. Tìm span có error status hoặc duration bất thường.
+Inspect per-span durations, retries, queue waits, and service calls. Spot spans with error status or anomalous durations.
 
-### 14.4. Đọc log liên quan
+### 14.4. Read Linked Logs
 
-Lọc log theo run ID, trace ID, stage ID và diagnostic code. Đọc thông điệp đầu tiên gây lỗi và các lỗi tiếp theo có thể chỉ là hậu quả.
+Filter logs by run ID, trace ID, stage ID, and diagnostic code. Read the first failing message, as downstream errors are often cascading consequences.
 
-### 14.5. Kiểm tra artifact và cấu hình
+### 14.5. Inspect Artifacts and Configuration
 
-Xác nhận compiler, generator, dependency, target profile, environment variable và artifact checksum. Một build có thể thành công nhưng deploy sai artifact.
+Verify compiler, generator, dependencies, target profile, environment variables, and artifact checksums. A build may succeed yet deploy the wrong artifact.
 
-### 14.6. So sánh run tốt và run lỗi
+### 14.6. Compare Passing and Failing Runs
 
-So sánh source revision, config, dependency lock, toolchain version, cache state và environment. Điều này giúp xác định thay đổi gây regression.
+Diff source revisions, configs, dependency locks, toolchain versions, cache states, and environments. This pinpoints regression-inducing changes.
 
-### 14.7. Xác minh sau khắc phục
+### 14.7. Verify After Remediation
 
-Chạy lại pipeline với cùng input nếu có thể tái lập. Sau đó kiểm tra stage từng lỗi, artifact mới và deployment health. Không chỉ dựa vào trạng thái tổng thể SUCCEEDED nếu stage quan trọng bị SKIPPED ngoài ý muốn.
+Rerun the pipeline with identical inputs where reproducible. Verify the previously failing stage, new artifacts, and deployment health. Never trust an overall `SUCCEEDED` status if critical stages were unintentionally `SKIPPED`.
 
-## 15. Quan sát hiệu năng và bottleneck
+## 15. Observing Performance and Bottlenecks
 
-Pipeline chậm có thể do xử lý CPU, I/O, queue, network hoặc một stage phụ thuộc bên ngoài.
+Slow pipelines stem from CPU processing, I/O, queues, networks, or slow external dependencies.
 
-### 15.1. Critical path
+### 15.1. Critical Path
 
-Trong DAG, critical path là chuỗi stage quyết định thời gian hoàn tất sớm nhất của toàn pipeline. Tối ưu stage không nằm trên critical path có thể không cải thiện tổng duration.
+In a DAG, the critical path is the stage chain dictating earliest completion of the whole pipeline. Optimizing stages off the critical path may not improve total duration.
 
-### 15.2. Queue wait
+### 15.2. Queue Wait
 
-Nếu worker ít hoặc tải tăng, pipeline có thể chờ lâu trước khi chạy. Queue wait cần được đo riêng với stage duration.
+With scarce workers or high load, pipelines wait long before starting. Measure queue wait separately from stage execution duration.
 
-### 15.3. Cache observability
+### 15.3. Cache Observability
 
-Theo dõi:
+Track:
 - Cache hit rate.
 - Cache miss rate.
 - Cache lookup duration.
-- Cache invalidation.
+- Cache invalidations.
 - Cache size.
-- Key/version của cache.
+- Cache key/version.
 
-Cache hit cao chưa chắc tốt nếu cache stale hoặc làm sai kết quả. Cần ghi nhận tính đúng đắn của cache key.
+High cache hit rates are unhelpful if caches are stale or produce wrong outputs. Monitor cache key correctness.
 
-### 15.4. Resource profiling
+### 15.4. Resource Profiling
 
-Metric CPU và memory cho biết mức tổng quan. Khi cần tìm nguyên nhân chi tiết, có thể dùng profiler hoặc runtime diagnostics riêng. Không nên gửi profile nặng trong mọi build.
+CPU and memory metrics show high-level trends. For granular bottlenecks, attach profilers or runtime diagnostics selectively. Avoid collecting heavy profiles on every build.
 
 ### 15.5. Parallelism
 
-Theo dõi số worker hoạt động, số task chờ, thời gian đồng bộ và mức độ tranh chấp tài nguyên. Tăng số worker có thể tăng throughput nhưng cũng làm tăng memory và contention.
+Track active workers, waiting tasks, synchronization overhead, and resource contention. Adding workers raises throughput yet also increases memory use and contention.
 
-### 15.6. Dependency latency
+### 15.6. Dependency Latency
 
-Compiler có thể phụ thuộc registry, schema service hoặc remote API. Span riêng cho từng lời gọi giúp phân biệt compiler chậm với dependency chậm.
+Compilers may depend on registries, schema services, or remote APIs. Dedicated spans for each external call separate slow compilers from slow dependencies.
 
-### 15.7. Regression detection
+### 15.7. Regression Detection
 
-So sánh duration theo compiler version, project size và stage. Cần kiểm soát các yếu tố gây nhiễu như cache warm/cold, worker type và mức tải.
+Compare durations across compiler versions, project sizes, and stages. Control confounding variables such as warm/cold caches, worker types, and load levels.
 
-## 16. Artifact provenance và build reproducibility
+## 16. Artifact Provenance and Build Reproducibility
 
-Observability cần trả lời artifact được tạo ra từ những đầu vào nào.
+Observability must answer which inputs produced an artifact.
 
-### 16.1. Artifact metadata
+### 16.1. Artifact Metadata
 
-Một artifact manifest có thể ghi:
+An artifact manifest can record:
 
 ~~~yaml
 artifactId: sales-domain-2026.11.15.42
@@ -904,11 +904,11 @@ createdAt: 2026-11-15T08:30:00Z
 checksum: sha256:...
 ~~~
 
-Thông tin này giúp truy nguyên và xác minh artifact.
+This metadata enables artifact traceability and verification.
 
-### 16.2. Build provenance
+### 16.2. Build Provenance
 
-Provenance mô tả:
+Provenance describes:
 - Source revision.
 - Build definition.
 - Toolchain.
@@ -916,242 +916,242 @@ Provenance mô tả:
 - Build parameters.
 - Worker environment.
 - Artifact digest.
-- Người hoặc hệ thống kích hoạt.
+- Triggering user or system.
 
-### 16.3. Reproducible build
+### 16.3. Reproducible Builds
 
-Một build có thể tái lập nếu cùng source, dependency và cấu hình tạo ra artifact tương đương theo định nghĩa của hệ thống.
+A build is reproducible if identical sources, dependencies, and configurations produce equivalent artifacts as defined by the system.
 
-Để hỗ trợ:
-- Pin dependency version.
-- Lưu toolchain version.
-- Chuẩn hóa timestamp hoặc metadata không ổn định khi phù hợp.
-- Ghi generator configuration.
-- Kiểm soát environment input.
-- Dùng artifact checksum.
+Practices to support this:
+- Pin dependency versions.
+- Record toolchain versions.
+- Normalize unstable timestamps or metadata where appropriate.
+- Record generator configuration.
+- Control environment inputs.
+- Use artifact checksums.
 
-### 16.4. Artifact lineage
+### 16.4. Artifact Lineage
 
-Một artifact có thể tạo ra artifact khác, ví dụ DSL source sinh SQL migration hoặc API schema. Lineage giúp biết output nào phụ thuộc vào input nào.
+One artifact can produce another, such as DSL source generating SQL migrations or API schemas. Lineage tracks which outputs depend on which inputs.
 
-### 16.5. Deployment mapping
+### 16.5. Deployment Mapping
 
-Deployment record cần liên kết artifact digest, environment, rollout và thời điểm. Khi runtime phát lỗi, có thể truy ngược về artifact và source revision tương ứng.
+Deployment records must link artifact digests, environments, rollouts, and timestamps. When runtime errors occur, trace back to the corresponding artifact and source revision.
 
-## 17. Quan sát CI/CD
+## 17. CI/CD Observability
 
-CI/CD thường chạy pipeline tự động khi có commit, pull request, tag hoặc lịch.
+CI/CD typically triggers pipelines automatically on commits, pull requests, tags, or schedules.
 
-### 17.1. Trigger metadata
+### 17.1. Trigger Metadata
 
-Ghi loại trigger, branch, revision, pull request hoặc scheduled run. Không dùng thông tin từ branch name như dữ liệu bảo mật.
+Record trigger type, branch, revision, pull request, or scheduled run. Never treat branch names as security authorization inputs.
 
-### 17.2. CI stage
+### 17.2. CI Stages
 
-CI có thể bao gồm:
+CI may include:
 - Checkout.
 - Dependency restore.
-- Parse và validation.
-- Compile.
-- Unit test.
-- Integration test.
+- Parsing and validation.
+- Compilation.
+- Unit tests.
+- Integration tests.
 - Static analysis.
-- Package.
+- Packaging.
 
-Mỗi stage cần trạng thái và log riêng.
+Each stage requires its own status and logs.
 
-### 17.3. CD stage
+### 17.3. CD Stages
 
-CD có thể gồm:
+CD may include:
 - Artifact verification.
 - Approval.
-- Deploy.
-- Health check.
-- Traffic shift.
+- Deployment.
+- Health checks.
+- Traffic shifting.
 - Rollback.
 
-Quan sát cần cho biết deployment đang ở rollout phase nào và phiên bản nào đang nhận traffic.
+Observability should show which rollout phase a deployment is in and which versions are receiving traffic.
 
-### 17.4. Approval và manual gate
+### 17.4. Approvals and Manual Gates
 
-Nếu pipeline chờ phê duyệt, trạng thái nên là BLOCKED hoặc WAITING_APPROVAL thay vì RUNNING vô hạn. Ghi actor, thời điểm và kết quả quyết định.
+When a pipeline awaits approval, report status as `BLOCKED` or `WAITING_APPROVAL` rather than `RUNNING` indefinitely. Record actor, timestamp, and decision outcome.
 
-### 17.5. Rollback
+### 17.5. Rollbacks
 
-Rollback là một hoạt động pipeline riêng. Ghi artifact trước và sau, lý do, health check và kết quả. Không xóa lịch sử deployment thất bại.
+Rollback is a distinct pipeline activity. Record before/after artifacts, reason, health checks, and outcomes. Never erase failed deployment history.
 
-### 17.6. Environment parity
+### 17.6. Environment Parity
 
-Khác biệt cấu hình giữa dev, staging và production có thể gây lỗi. Lưu config fingerprint hoặc version reference để so sánh mà không đưa secret vào telemetry.
+Configuration drift across dev, staging, and production causes failures. Record config fingerprints or version references for comparison without leaking secrets into telemetry.
 
-## 18. Observability cho runtime DSL
+## 18. Observability for DSL Runtimes
 
-Sau khi artifact được triển khai, runtime tiếp tục phát sinh telemetry.
+Once artifacts deploy, runtimes continue emitting telemetry.
 
-### 18.1. Execution identity
+### 18.1. Execution Identity
 
-Mỗi workflow execution hoặc DSL request cần execution ID. ID liên kết với artifact version, tenant hoặc business key theo chính sách bảo mật.
+Each workflow execution or DSL request needs an execution ID linked to artifact version, tenant, or business key per security policy.
 
-### 18.2. Runtime event
+### 18.2. Runtime Events
 
-Các event có thể gồm:
-- ProgramStarted.
-- WorkflowStarted.
-- StateTransitioned.
-- ActionStarted.
-- ActionCompleted.
-- RetryScheduled.
-- TimeoutTriggered.
-- WorkflowCompleted.
-- WorkflowFailed.
+Events may include:
+- `ProgramStarted`.
+- `WorkflowStarted`.
+- `StateTransitioned`.
+- `ActionStarted`.
+- `ActionCompleted`.
+- `RetryScheduled`.
+- `TimeoutTriggered`.
+- `WorkflowCompleted`.
+- `WorkflowFailed`.
 
-### 18.3. State transition trace
+### 18.3. State Transition Traces
 
-Mỗi transition nên ghi state trước, event, guard outcome, state sau, action result và duration. Guard expression có thể chứa dữ liệu nhạy cảm nên log kết quả hoặc code thay vì toàn bộ payload.
+Each transition should record previous state, event, guard outcome, next state, action outcome, and duration. Guard expressions may reference sensitive data, so log outcomes or codes rather than full payloads.
 
-### 18.4. Dependency calls
+### 18.4. Dependency Calls
 
-Nếu DSL action gọi database, API hoặc message broker, tạo span con cho các dependency call. Có thể ghi operation name, duration, outcome và retry count.
+When DSL actions invoke databases, APIs, or message brokers, emit child spans for dependency calls recording operation name, duration, outcome, and retry count.
 
-### 18.5. Runtime health
+### 18.5. Runtime Health
 
-Theo dõi:
+Track:
 - Active workflow instances.
 - Event queue lag.
 - Action execution duration.
 - Worker saturation.
-- Timeout rate.
-- Retry rate.
-- State duration.
-- Unhandled event count.
+- Timeout rates.
+- Retry rates.
+- State dwell times.
+- Unhandled event counts.
 
-### 18.6. Business metrics
+### 18.6. Business Metrics
 
-Có thể đo số đơn hoàn tất hoặc tỷ lệ phê duyệt, nhưng cần tách business metric khỏi technical metric. Business metric cần định nghĩa rõ và tuân thủ quyền truy cập dữ liệu.
+Measures like completed orders or approval rates can be tracked, though keep business metrics separate from technical metrics. Business metrics need clear definitions and data access controls.
 
-## 19. Bảo mật và quyền riêng tư của telemetry
+## 19. Telemetry Security and Privacy
 
-Log, trace và metric có thể tiết lộ source code, cấu hình, thông tin khách hàng hoặc bí mật vận hành. Observability cần có chính sách dữ liệu.
+Logs, traces, and metrics can expose source code, configuration, customer data, or operational secrets. Observability requires data policies.
 
-### 19.1. Data minimization
+### 19.1. Data Minimization
 
-Chỉ ghi những trường cần để vận hành. Không log toàn bộ DSL source, request payload hoặc context object mặc định.
+Record only fields needed for operations. Never log full DSL source, request payloads, or context objects by default.
 
 ### 19.2. Redaction
 
-Mask hoặc loại bỏ:
-- Access token.
-- Password.
-- API key.
-- Connection string.
+Mask or strip:
+- Access tokens.
+- Passwords.
+- API keys.
+- Connection strings.
 - Personal data.
 - Payment data.
-- Secret trong environment.
+- Secrets in environment variables.
 
-Redaction nên được áp dụng trước khi telemetry rời khỏi process có dữ liệu.
+Apply redaction before telemetry leaves processes holding sensitive data.
 
-### 19.3. Access control
+### 19.3. Access Control
 
-Quyền xem log, trace và artifact provenance có thể khác quyền xem source hoặc production data. Hãy áp dụng authorization theo project, tenant, environment và mức độ nhạy cảm.
+Permissions to view logs, traces, and artifact provenance may differ from permissions to view source or production data. Enforce authorization by project, tenant, environment, and sensitivity level.
 
 ### 19.4. Retention
 
-Đặt thời hạn lưu theo loại dữ liệu:
-- Metric tổng hợp có thể giữ lâu hơn.
-- Log chi tiết có thể có retention ngắn hơn.
-- Trace đầy đủ có thể được sampling và lưu theo chính sách.
-- Audit record có thể có yêu cầu lưu riêng.
+Set retention limits per data type:
+- Aggregated metrics may stay longer.
+- Detailed logs may have shorter retention.
+- Full traces may be sampled and stored per policy.
+- Audit records may carry distinct retention mandates.
 
-### 19.5. Tenant isolation
+### 19.5. Tenant Isolation
 
-Không để query dashboard hoặc trace search trả dữ liệu tenant khác. Kiểm tra quyền ở backend, không chỉ lọc trên giao diện.
+Never let dashboard queries or trace searches return another tenant's data. Enforce authorization in the backend rather than merely filtering in the UI.
 
-### 19.6. Telemetry integrity
+### 19.6. Telemetry Integrity
 
-Một client không đáng tin có thể gửi log giả hoặc gắn sai run ID. Service nhận telemetry cần xác thực nguồn và kiểm tra schema. Audit quan trọng cần có bảo vệ chống sửa đổi theo thiết kế hệ thống.
+Untrusted clients may emit forged logs or spoof run IDs. Telemetry ingestion services must authenticate sources and validate schemas. Critical audits need tamper-resistant storage by design.
 
-### 19.7. Secret trong error message
+### 19.7. Secrets in Error Messages
 
-Exception có thể chứa URL, query hoặc thông tin kết nối. Trước khi hiển thị hoặc gửi log, cần loại bỏ credential và phần dữ liệu không cần thiết.
+Exceptions can contain URLs, queries, or connection strings. Strip credentials and unnecessary details before displaying or shipping logs.
 
-## 20. Sampling, retention và chi phí
+## 20. Sampling, Retention, and Cost
 
-Telemetry có chi phí lưu trữ, truyền tải, truy vấn và vận hành. Cần chọn mức chi tiết phù hợp với giá trị điều tra.
+Telemetry incurs storage, bandwidth, query, and operational costs. Balance granularity against investigative value.
 
-### 20.1. Log sampling
+### 20.1. Log Sampling
 
-Có thể lấy mẫu log DEBUG hoặc log thành công có tần suất cao. Log ERROR quan trọng có thể được giữ đầy đủ, nhưng cần tránh lặp hàng triệu lần trong một lỗi dây chuyền.
+High-frequency `DEBUG` or success logs can be sampled. Retain critical `ERROR` logs in full, while avoiding logging millions of repeats during cascading failures.
 
-### 20.2. Trace sampling
+### 20.2. Trace Sampling
 
-Head sampling quyết định lấy trace từ đầu. Tail sampling quyết định sau khi thấy kết quả, ví dụ giữ trace lỗi hoặc vượt latency threshold.
+Head sampling decides whether to record at trace start. Tail sampling decides after observing outcomes, e.g., keeping error or high-latency traces.
 
-### 20.3. Metric cardinality
+### 20.3. Metric Cardinality
 
-Giới hạn nhãn có tập giá trị hữu hạn. Không tạo metric riêng cho mỗi run, user hoặc file.
+Restrict labels to finite value sets. Never create distinct metrics per run, user, or file.
 
-### 20.4. Retention tiers
+### 20.4. Retention Tiers
 
-Có thể lưu:
-- Dữ liệu nóng để truy vấn nhanh trong thời gian ngắn.
-- Dữ liệu lạnh để điều tra lịch sử.
-- Summary dài hạn để phân tích xu hướng.
+Tier storage into:
+- Hot data for fast short-term querying.
+- Cold data for historical investigation.
+- Long-term summaries for trend analysis.
 
-### 20.5. Adaptive detail
+### 20.5. Adaptive Detail
 
-Khi pipeline lỗi hoặc vượt ngưỡng, có thể bật mức log chi tiết cho một run hoặc một nhóm worker. Cần tránh bật debug toàn hệ thống quá lâu.
+When pipelines fail or breach thresholds, boost log verbosity for a single run or worker group. Avoid leaving global debug logging enabled long-term.
 
-### 20.6. Cost attribution
+### 20.6. Cost Attribution
 
-Có thể phân bổ chi phí theo project, stage hoặc environment bằng CPU time, memory usage, storage và network transfer. Không đưa định danh có cardinality cao vào metric nếu hệ thống metrics không phù hợp; dùng billing record hoặc log tổng hợp.
+Attribute costs by project, stage, or environment using CPU time, memory usage, storage, and network transfer. Keep high-cardinality identifiers out of unsuitable metric backends; use billing records or aggregated logs instead.
 
-## 21. Công cụ và tiêu chuẩn tích hợp
+## 21. Tooling and Integration Standards
 
-Hệ sinh thái observability thường gồm instrumentation SDK, collector, storage và UI.
+Observability ecosystems typically comprise instrumentation SDKs, collectors, storage, and UIs.
 
 ### 21.1. OpenTelemetry
 
-OpenTelemetry cung cấp API, SDK và quy ước để tạo traces, metrics và logs. Dùng chuẩn chung giúp DSL toolchain tích hợp với nhiều backend mà không khóa vào một nhà cung cấp.
+OpenTelemetry provides APIs, SDKs, and conventions for traces, metrics, and logs. Using open standards integrates DSL toolchains with diverse backends without vendor lock-in.
 
-### 21.2. Collector
+### 21.2. Collectors
 
-Collector có thể nhận telemetry, enrich resource attributes, batch, filter, redact và export sang backend. Collector giúp tách instrumentation trong compiler khỏi cấu hình lưu trữ.
+Collectors ingest telemetry, enrich resource attributes, batch, filter, redact, and export to backends. Collectors decouple compiler instrumentation from storage configuration.
 
-### 21.3. Backend
+### 21.3. Backends
 
-Các backend có thể lưu:
-- Metrics time series.
+Backends store:
+- Metric time series.
 - Log events.
 - Distributed traces.
 - Profiles.
 - Deployment events.
 
-Một số nền tảng kết hợp nhiều loại dữ liệu; một số dùng hệ thống riêng.
+Some platforms unify multiple signals; others use specialized systems.
 
-### 21.4. Instrumentation boundary
+### 21.4. Instrumentation Boundaries
 
-Instrument ở ranh giới có ý nghĩa:
-- Pipeline run.
-- Stage.
-- Compiler phase.
-- External dependency call.
-- Artifact operation.
-- Deployment operation.
-- Runtime execution.
+Instrument at meaningful boundaries:
+- Pipeline runs.
+- Stages.
+- Compiler phases.
+- External dependency calls.
+- Artifact operations.
+- Deployment operations.
+- Runtime executions.
 
-Tránh instrument quá chi tiết khi chưa có câu hỏi vận hành cụ thể.
+Avoid overly fine-grained instrumentation without a specific operational question.
 
-### 21.5. Semantic conventions
+### 21.5. Semantic Conventions
 
-Tên span, metric và resource attribute nên theo convention chung nếu có. Điều này giúp truy vấn và dashboard tái sử dụng giữa các service.
+Span, metric, and resource attribute names should follow shared conventions where available. This enables reusable queries and dashboards across services.
 
-### 21.6. Không khóa chặt backend
+### 21.6. Avoid Backend Lock-In
 
-Application nên phát telemetry qua API hoặc protocol ổn định. Backend-specific dashboard và alert có thể được quản lý riêng, nhưng logic nghiệp vụ không nên phụ thuộc trực tiếp vào một công cụ hiển thị.
+Applications should emit telemetry over stable APIs or protocols. Backend-specific dashboards and alerts can be managed separately, while core business logic stays independent of visualization tools.
 
-## 22. Ví dụ thiết kế pipeline observability
+## 22. Pipeline Observability Design Example
 
-Giả sử một dự án DSL có pipeline:
+Suppose a DSL project has a pipeline:
 
 ~~~text
 Resolve Dependencies
@@ -1166,7 +1166,7 @@ Deploy to Staging
 Health Check
 ~~~
 
-### 22.1. Pipeline run record
+### 22.1. Pipeline Run Record
 
 ~~~json
 {
@@ -1198,148 +1198,147 @@ pipeline.run
   deploy                  SKIPPED
 ~~~
 
-### 22.3. Diagnostic
+### 22.3. Diagnostics
 
-Test order-total có thể liên kết về DSL source location và generated SQL. Người phát triển xem assertion failure, trace span và log của test.
+The `order-total` test can link back to DSL source location and generated SQL. Developers inspect assertion failure, trace span, and test logs.
 
 ### 22.4. Dashboard
 
-Dashboard tổng quan có thể cho thấy:
-- 42 run gần nhất.
-- 38 success, 4 failed.
-- p95 duration là 7.2 giây.
-- 3 failure nằm ở test.
-- 1 failure do dependency resolution.
+An overview dashboard might show:
+- Last 42 runs.
+- 38 succeeded, 4 failed.
+- p95 duration is 7.2 seconds.
+- 3 failures occurred in tests.
+- 1 failure stemmed from dependency resolution.
 
-### 22.5. Truy nguyên artifact
+### 22.5. Artifact Traceability
 
-Vì test thất bại, package không được tạo. Nếu package thành công ở một run khác, artifact manifest lưu source revision, compiler version, target và checksum để deployment có thể xác minh đúng đầu vào.
+Because tests failed, no package was created. When packaging succeeds on another run, the artifact manifest stores source revision, compiler version, target, and checksum so deployments verify exact inputs.
 
-## 23. Kiểm thử hệ thống observability
+## 23. Testing Observability Systems
 
-Observability cũng cần được kiểm thử. Nếu pipeline chạy nhưng không phát telemetry hoặc phát dữ liệu sai, nhóm có thể mất khả năng điều tra khi có sự cố.
+Observability itself needs testing. If a pipeline runs without emitting telemetry or emits wrong data, teams lose investigative visibility during incidents.
 
-### 23.1. Instrumentation tests
+### 23.1. Instrumentation Tests
 
-Kiểm tra:
-- Stage start và completion event.
-- Status đúng.
-- Duration không âm.
-- Run ID và trace ID được gắn.
-- Error status được đặt khi stage thất bại.
-- Retry được ghi nhận.
+Verify:
+- Stage start and completion events.
+- Accurate statuses.
+- Non-negative durations.
+- Attached run ID and trace ID.
+- Error status set when stages fail.
+- Retries recorded.
 
-### 23.2. Context propagation tests
+### 23.2. Context Propagation Tests
 
-Tạo pipeline có queue và service call. Xác minh trace context đi qua producer, message, consumer và dependency call.
+Build pipelines spanning queues and service calls. Verify trace context passes across producer, message, consumer, and dependency calls.
 
-### 23.3. Schema tests
+### 23.3. Schema Tests
 
-Validate log và event theo schema. Thay đổi field cần có versioning hoặc migration phù hợp.
+Validate logs and events against schemas. Field changes require appropriate versioning or migrations.
 
-### 23.4. Failure injection
+### 23.4. Failure Injection
 
-Cố ý tạo:
-- Parser error.
-- Dependency timeout.
-- Worker crash.
-- Test failure.
-- Registry unavailable.
-- Deployment health check failure.
+Intentionally trigger:
+- Parser errors.
+- Dependency timeouts.
+- Worker crashes.
+- Test failures.
+- Unavailable registries.
+- Deployment health check failures.
 
-Kiểm tra trạng thái, log, metric, trace và alert có phản ánh đúng tình trạng.
+Confirm statuses, logs, metrics, traces, and alerts accurately reflect conditions.
 
-### 23.5. Sampling tests
+### 23.5. Sampling Tests
 
-Xác minh trace lỗi và latency cao được giữ theo policy, trong khi trace thành công có thể được lấy mẫu.
+Verify error and high-latency traces are retained per policy while successful traces are sampled.
 
-### 23.6. Security tests
+### 23.6. Security Tests
 
-Kiểm tra secret không xuất hiện trong log, trace, dashboard hoặc export. Kiểm tra người dùng không thể truy vấn telemetry của tenant khác.
+Verify secrets never appear in logs, traces, dashboards, or exports. Confirm users cannot query telemetry belonging to other tenants.
 
-### 23.7. Alert tests
+### 23.7. Alert Tests
 
-Dùng dữ liệu giả lập để xác minh threshold, notification route, deduplication, recovery và runbook link.
+Use synthetic data to verify thresholds, notification routing, deduplication, recovery, and runbook links.
 
-### 23.8. Performance overhead
+### 23.8. Performance Overhead
 
-Đo chi phí instrumentation khi bật và tắt. Telemetry không nên làm pipeline chậm đáng kể hoặc gây memory pressure.
+Measure instrumentation cost enabled vs. disabled. Telemetry must not noticeably slow pipelines or cause memory pressure.
 
-## 24. Quy trình triển khai observability cho DSL pipeline
+## 24. Workflow for Implementing Observability in a DSL Pipeline
 
-Có thể triển khai theo các bước:
+Follow these steps:
 
-### Bước 1: Vẽ pipeline và dependency graph
+### Step 1: Map the Pipeline and Dependency Graph
 
-Liệt kê stage, task, queue, service, artifact và runtime boundary. Xác định bước nào chạy tuần tự, song song hoặc bất đồng bộ.
+List stages, tasks, queues, services, artifacts, and runtime boundaries. Identify sequential, parallel, and asynchronous steps.
 
-### Bước 2: Định nghĩa câu hỏi vận hành
+### Step 2: Define Operational Questions
 
-Chọn các câu hỏi cần trả lời: pipeline thất bại ở đâu, stage nào chậm, artifact từ đâu, deployment nào đang chạy và runtime nào có lỗi.
+Select questions to answer: where pipelines fail, which stages are slow, artifact provenance, active deployments, and runtime errors.
 
-### Bước 3: Chuẩn hóa identity và schema
+### Step 3: Standardize Identities and Schemas
 
-Định nghĩa run ID, stage ID, trace context, artifact ID, status và diagnostic schema. Tránh tạo nhiều tên field khác nhau cho cùng ý nghĩa.
+Define run ID, stage ID, trace context, artifact ID, statuses, and diagnostic schemas. Avoid inventing multiple field names for the same concept.
 
-### Bước 4: Instrument các ranh giới chính
+### Step 4: Instrument Key Boundaries
 
-Tạo span và log cho pipeline, stage, compiler phase, dependency call, package, publish, deploy và runtime execution.
+Emit spans and logs for pipelines, stages, compiler phases, dependency calls, packaging, publishing, deployment, and runtime executions.
 
-### Bước 5: Chọn metric có mục đích
+### Step 5: Choose Purposeful Metrics
 
-Bắt đầu với run count, failure count, duration, queue wait, worker saturation, artifact rate và runtime error rate. Kiểm soát cardinality.
+Start with run counts, failure counts, durations, queue waits, worker saturation, artifact rates, and runtime error rates. Control label cardinality.
 
-### Bước 6: Truyền context qua async boundary
+### Step 6: Propagate Context Across Async Boundaries
 
-Gắn trace context vào message, job và deployment event. Kiểm thử fan-out và fan-in.
+Attach trace context to messages, jobs, and deployment events. Test fan-out and fan-in.
 
-### Bước 7: Liên kết diagnostic về DSL source
+### Step 7: Link Diagnostics Back to DSL Source
 
-Giữ source range và generated mapping. Cung cấp link từ pipeline failure đến file, dòng và diagnostic code.
+Preserve source ranges and generated mappings. Provide links from pipeline failures to file, line, and diagnostic code.
 
-### Bước 8: Xây dashboard và alert
+### Step 8: Build Dashboards and Alerts
 
-Tạo dashboard tổng quan, theo stage, theo project và runtime. Alert theo triệu chứng và mức độ ảnh hưởng, gắn owner và runbook.
+Create overview, per-stage, per-project, and runtime dashboards. Alert on symptoms and impact, attaching owners and runbooks.
 
-### Bước 9: Thiết lập security và retention
+### Step 9: Establish Security and Retention
 
-Mask dữ liệu, phân quyền, cô lập tenant, kiểm soát truy cập và đặt retention theo loại telemetry.
+Mask data, enforce permissions, isolate tenants, control access, and configure retention per telemetry type.
 
-### Bước 10: Kiểm thử và cải tiến
+### Step 10: Test and Iterate
 
-Dùng failure injection, load test và incident review để bổ sung tín hiệu còn thiếu. Loại bỏ metric hoặc log không có người sử dụng.
+Use failure injection, load tests, and incident reviews to add missing signals. Remove unused metrics or logs.
 
-## 25. Những lỗi thiết kế thường gặp
+## 25. Common Design Mistakes
 
-**Chỉ ghi một dòng build failed.** Người vận hành không biết stage hoặc nguyên nhân. Hãy ghi stage status, error code và link đến trace/log.
+**Logging only a single `build failed` line.** Operators cannot tell which stage or cause failed. Record stage status, error code, and links to traces/logs.
 
-**Chỉ có log, không có metric.** Khó nhìn xu hướng và phát hiện sự suy giảm kéo dài. Hãy đo duration, failure rate, queue depth và throughput.
+**Having logs without metrics.** Hard to track trends or spot gradual degradation. Measure durations, failure rates, queue depths, and throughput.
 
-**Có metric nhưng không có drill-down.** Dashboard báo bất thường nhưng không thể tìm run gây ra nó. Hãy liên kết metric với log và trace qua các thuộc tính phù hợp.
+**Having metrics without drill-down.** Dashboards flag anomalies without pointing to offending runs. Link metrics to logs and traces via shared attributes.
 
-**Mỗi service dùng một correlation ID riêng.** Trace bị đứt ở queue hoặc service boundary. Hãy truyền context thống nhất qua request và message.
+**Each service inventing its own correlation ID.** Traces break at queue or service boundaries. Propagate uniform context across requests and messages.
 
-**Dùng run ID làm metric label.** Cardinality tăng không giới hạn và làm backend metrics quá tải. Hãy giữ ID chi tiết trong log và trace.
+**Using run ID as a metric label.** Unbounded cardinality overloads metrics backends. Keep granular IDs inside logs and traces.
 
-**Không phân biệt queue wait với execution time.** Nhóm có thể tối ưu compiler trong khi bottleneck thật là thiếu worker. Hãy đo riêng hai khoảng thời gian.
+**Not separating queue wait from execution time.** Teams optimize the compiler while the real bottleneck is scarce workers. Measure both intervals separately.
 
-**Không liên kết generated code với DSL source.** Runtime error chỉ ra file mã sinh. Hãy lưu source map và artifact metadata.
+**Not linking generated code to DSL source.** Runtime errors point only to generated files. Save source maps and artifact metadata.
 
-**Không ghi compiler hoặc generator version.** Khó tái hiện regression. Hãy lưu toolchain version trong run và artifact provenance.
+**Not recording compiler or generator versions.** Hard to reproduce regressions. Record toolchain versions in runs and artifact provenance.
 
-**Log toàn bộ payload.** Có thể lộ source, secret hoặc dữ liệu cá nhân. Hãy giảm dữ liệu, mask và phân quyền.
+**Logging entire payloads.** Can leak source, secrets, or personal data. Minimize data, redact, and enforce access controls.
 
-**Alert quá nhiều.** Người vận hành bị quá tải và bỏ qua cảnh báo quan trọng. Hãy đặt alert theo triệu chứng, owner và hành động cụ thể.
+**Too many alerts.** Operators suffer alert fatigue and ignore critical alerts. Alert on symptoms with clear owners and actionable runbooks.
 
-**Không quan sát stage bị SKIPPED.** Pipeline có thể trông thành công dù một bước bắt buộc không chạy do cấu hình sai. Hãy ghi lý do skip và kiểm tra dependency.
+**Ignoring `SKIPPED` stages.** Pipelines may appear successful even though a mandatory step did not run due to misconfiguration. Record skip reasons and validate dependencies.
 
-**Không kiểm thử telemetry.** Instrumentation có thể mất context hoặc phát sai status mà không được phát hiện. Hãy kiểm thử trace propagation, schema và failure scenarios.
+**Not testing telemetry.** Instrumentation can drop context or emit wrong statuses undetected. Test trace propagation, schemas, and failure scenarios.
 
-## 26. Kết luận
+## 26. Conclusion
 
-Quan sát pipeline giúp hiểu trạng thái, tiến độ, hiệu năng và nguyên nhân lỗi trong quá trình xây dựng, triển khai và thực thi DSL. Một hệ thống observability hữu ích kết hợp log có cấu trúc, metric, distributed trace, pipeline state, diagnostic, dashboard và alert. Các tín hiệu cần được liên kết bằng run ID, stage ID, trace context và artifact identity.
+Pipeline observability illuminates state, progress, performance, and failure causes across building, deploying, and executing DSLs. Effective observability unites structured logs, metrics, distributed traces, pipeline states, diagnostics, dashboards, and alerts. Signals must connect via run IDs, stage IDs, trace contexts, and artifact identities.
 
-Với DSL, cần quan sát riêng từng giai đoạn như dependency resolution, parsing, semantic analysis, validation, code generation, testing, packaging, publishing, deployment và runtime. Source mapping cùng artifact provenance giúp truy nguyên lỗi từ môi trường chạy về đúng DSL source và toolchain đã tạo artifact. Security, redaction, access control, retention và cardinality cần được thiết kế ngay từ đầu để telemetry hữu ích mà không gây rò rỉ hoặc chi phí quá lớn.
+For DSLs, observe each stage distinctly: dependency resolution, parsing, semantic analysis, validation, code generation, testing, packaging, publishing, deployment, and runtime. Source maps together with artifact provenance trace errors from runtime back to exact DSL sources and toolchains. Security, redaction, access control, retention, and cardinality must be designed upfront so telemetry stays useful without leaks or excessive cost.
 
-Hãy bắt đầu bằng cách vẽ pipeline và xác định những câu hỏi vận hành quan trọng, sau đó instrument các ranh giới chính, chuẩn hóa context và xây dashboard có khả năng drill down. Khi mỗi lần chạy có thể được truy vết từ source đến artifact và runtime, nhóm có thể chẩn đoán sự cố nhanh hơn, phát hiện bottleneck sớm và triển khai DSL một cách đáng tin cậy hơn.
-
+Start by mapping the pipeline and defining key operational questions, then instrument major boundaries, standardize context, and build drill-down dashboards. When every run traces from source to artifact and runtime, teams diagnose incidents faster, catch bottlenecks earlier, and deploy DSLs more reliably.

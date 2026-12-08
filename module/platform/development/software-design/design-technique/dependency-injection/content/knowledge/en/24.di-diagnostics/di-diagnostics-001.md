@@ -1,14 +1,14 @@
-# Không phân giải được phụ thuộc do chưa đăng ký hoặc sai hợp đồng
+# Unresolved Dependency Due to Missing Registration or Contract Mismatch
 
-Một lỗi thường gặp khi áp dụng **Dependency Injection (DI)** là ứng dụng không thể tạo một service vì không tìm được đối tượng phù hợp để truyền vào constructor. Chẳng hạn, `BookingService` khai báo cần `BookingRepository`, nhưng composition root hoặc DI container chỉ biết cách tạo `InMemoryBookingRepository` mà **chưa đăng ký nó cho vai trò `BookingRepository`** theo cơ chế lựa chọn đang dùng. Một nguyên nhân khác là ứng dụng đăng ký đối tượng theo **hợp đồng khác** với hợp đồng mà service thực sự yêu cầu.
+A common error when applying **Dependency Injection (DI)** is that an application cannot instantiate a service because it fails to find a suitable object to pass into the constructor. For example, `BookingService` declares that it needs `BookingRepository`, but the composition root or DI container only knows how to create `InMemoryBookingRepository` and **has not registered it for the `BookingRepository` role** under the selection mechanism in use. Another cause is that the application registers the object under a **different contract** from the one the service actually requires.
 
-Thông báo lỗi có thể xuất hiện lúc khởi động, lúc lấy bean đầu tiên hoặc khi một provider/lazy dependency được gọi. Cách phân tích hiệu quả là lần theo đường **điểm cần inject → kiểu và vai trò được yêu cầu → các ứng viên đã đăng ký → quy tắc lựa chọn → instance được cấp**. Không nên chữa lỗi bằng cách đưa `new` hoặc tra cứu container trực tiếp vào logic nghiệp vụ chỉ để ứng dụng chạy qua bước khởi tạo.
+The error message may appear at startup, when retrieving the first bean, or when a provider/lazy dependency is invoked. An effective analysis technique is to trace the path **injection point → requested type and role → registered candidates → selection rules → provided instance**. You should not patch the error by introducing `new` or direct container lookups into business logic just to get the application past initialization.
 
-Bài thuộc chương **Chẩn đoán DI** trong nội dung **Dependency Injection và Inversion of Control (IoC)**. Ta bắt đầu bằng Java thuần để hiểu chính xác việc lắp ghép, kiểm thử lỗi thiếu binding và đăng ký sai key, sau đó liên hệ đến component scanning, qualifier, generic type, điều kiện cấu hình và vòng đời của các DI container.
+This lesson belongs to the **DI Diagnostics** chapter in the **Dependency Injection and Inversion of Control (IoC)** content. We start with plain Java to understand wiring accurately, test missing binding and wrong-key registration errors, and then connect these concepts to component scanning, qualifiers, generic types, configuration conditions, and lifecycles of DI containers.
 
-## 1. “Không phân giải được phụ thuộc” thực sự nghĩa là gì?
+## 1. What Does "Unresolved Dependency" Actually Mean?
 
-Xét constructor:
+Consider the constructor:
 
 ```java
 final class BookingService {
@@ -21,61 +21,61 @@ final class BookingService {
 }
 ```
 
-Với **DI thủ công**, caller phải có một `BookingRepository` hợp lệ và truyền vào:
+With **manual DI**, the caller must have a valid `BookingRepository` and pass it in:
 
 ```java
 BookingRepository repository = new InMemoryBookingRepository();
 BookingService service = new BookingService(repository);
 ```
 
-Với **DI container**, caller có thể chỉ yêu cầu container cung cấp `BookingService`. Container phải tìm ra cách cấp một instance thỏa mãn hợp đồng `BookingRepository`. Nếu không có ứng viên phù hợp, thao tác **resolution** thất bại.
+With a **DI container**, the caller might only ask the container to provide `BookingService`. The container must figure out how to supply an instance that satisfies the `BookingRepository` contract. If no suitable candidate exists, **resolution** fails.
 
 ```mermaid
 flowchart TD
-    Start["Điểm vào yêu cầu BookingService"] --> Constructor["BookingService cần BookingRepository"]
-    Constructor --> Registry["Tìm binding/bean thỏa hợp đồng"]
-    Registry --> Count{"Số ứng viên phù hợp?"}
-    Count -->|"0"| Missing["Thiếu đăng ký hoặc hợp đồng không khớp"]
-    Count -->|"1"| Create["Tạo hoặc lấy instance theo scope"]
-    Count -->|">1"| Ambiguous["Mơ hồ: cần quy tắc chọn/qualifier"]
-    Create --> Inject["Truyền vào constructor"]
-    Inject --> Ready["BookingService sẵn sàng"]
+    Start["Entry point requests BookingService"] --> Constructor["BookingService requires BookingRepository"]
+    Constructor --> Registry["Find binding/bean matching contract"]
+    Registry --> Count{"Number of matching candidates?"}
+    Count -->|"0"| Missing["Missing registration or contract mismatch"]
+    Count -->|"1"| Create["Create or retrieve instance by scope"]
+    Count -->|">1"| Ambiguous["Ambiguous: selection rule/qualifier needed"]
+    Create --> Inject["Pass into constructor"]
+    Inject --> Ready["BookingService ready"]
 ```
 
-Ở đây, **không có ứng viên** và **có nhiều ứng viên mơ hồ** là hai lỗi khác nhau. Bài này tập trung vào trường hợp không có ứng viên vì thiếu đăng ký hoặc sai hợp đồng; ta vẫn cần nhận biết lỗi mơ hồ để tránh sửa sai hướng.
+Here, **having no candidate** and **having multiple ambiguous candidates** are two distinct errors. This lesson focuses on the case with no candidate due to missing registration or contract mismatch; we still need to recognize ambiguity errors to avoid fixing in the wrong direction.
 
-| Triệu chứng | Nguyên nhân có thể | Câu hỏi đầu tiên |
+| Symptom | Possible Cause | First Question to Ask |
 | --- | --- | --- |
-| Không có binding cho `BookingRepository` | Chưa đăng ký implementation hoặc binding không được nạp | “Ai đã khai báo cách cấp `BookingRepository`?” |
-| Có `InMemoryBookingRepository` nhưng vẫn không inject được `BookingRepository` | Đăng ký chỉ theo concrete class hoặc bean không được nhận diện theo interface | “Điểm đăng ký có expose đúng hợp đồng không?” |
-| Có một lớp tương tự `BookingStore` nhưng service cần `BookingRepository` | Hai contract không tương thích | “Implementation có thực sự thỏa hợp đồng được yêu cầu?” |
-| Đúng class nhưng bean chỉ có ở profile khác | Cấu hình môi trường loại bỏ ứng viên | “Điều kiện đăng ký nào đang được bật?” |
-| Hai implementation cùng hợp đồng | Không xác định được ứng viên duy nhất | “Có qualifier, tên binding hoặc quy tắc ưu tiên rõ chưa?” |
-| Lỗi chỉ xảy ra khi gọi provider | Việc phân giải được trì hoãn | “Dependency được resolve tại khởi động hay khi sử dụng?” |
+| No binding for `BookingRepository` | Implementation not registered or binding not loaded | "Who declared how to provide `BookingRepository`?" |
+| `InMemoryBookingRepository` exists but `BookingRepository` still cannot be injected | Registered only under concrete class or bean not recognized by interface | "Does the registration point expose the right contract?" |
+| A similar class `BookingStore` exists but service needs `BookingRepository` | Two incompatible contracts | "Does the implementation actually satisfy the requested contract?" |
+| Right class, but bean only exists in another profile | Environment configuration excludes the candidate | "Which registration conditions are currently active?" |
+| Two implementations for the same contract | Cannot determine a unique candidate | "Is there a clear qualifier, binding name, or precedence rule?" |
+| Error only occurs when calling provider | Resolution is deferred | "Is the dependency resolved at startup or at use time?" |
 
-## 2. Phân biệt ba ranh giới lỗi
+## 2. Distinguishing Three Error Boundaries
 
-**Lỗi kiểu lúc biên dịch** và **lỗi resolution lúc chạy** không phải một:
+**Compile-time type errors** and **runtime resolution errors** are not the same thing:
 
 ```java
-// PHÁC THẢO KHÔNG BIÊN DỊCH: BookingService cần BookingRepository.
+// NON-COMPILING SKETCH: BookingService requires BookingRepository.
 BookingService service = new BookingService(new ConsoleAuditSink());
-// Trình biên dịch phát hiện ConsoleAuditSink không phải BookingRepository.
+// The compiler detects that ConsoleAuditSink is not a BookingRepository.
 ```
 
-Java có thể ngăn lỗi này ngay khi mã dùng constructor có kiểu rõ ràng. Nhưng nếu service được tạo gián tiếp qua container hoặc một registry cấu hình, người viết cấu hình có thể đăng ký thiếu, dùng key sai hoặc bật nhầm profile. Khi đó mã service vẫn biên dịch, nhưng **đồ thị đối tượng không dựng được ở runtime**.
+Java can prevent this error immediately when code uses strongly typed constructors. However, if the service is created indirectly via a container or a configuration registry, the author of the configuration might omit a registration, use the wrong key, or activate the wrong profile. In that case, the service code still compiles, but the **object graph cannot be constructed at runtime**.
 
-Đồng thời, phân giải thành công **không bảo đảm service chạy đúng**:
+At the same time, successful resolution **does not guarantee the service runs correctly**:
 
-1. **Compile-time:** constructor có được gọi với kiểu tương thích không?
-2. **Resolution/wiring:** có binding đúng để tạo và inject instance không?
-3. **Runtime behavior:** instance đã inject có đúng chính sách, scope và khả năng làm việc với tài nguyên thật không?
+1. **Compile-time:** is the constructor called with compatible types?
+2. **Resolution/wiring:** is there a proper binding to create and inject the instance?
+3. **Runtime behavior:** does the injected instance have the right policy, scope, and ability to work with real resources?
 
-Ví dụ, một `JdbcBookingRepository` được cấp thành công vẫn có thể lỗi khi kết nối database; đó là lỗi hạ tầng khi sử dụng hoặc khởi tạo, không phải bằng chứng rằng binding `BookingRepository` đã bị thiếu. Cần xác định **bước đầu tiên thực sự thất bại** trước khi sửa.
+For example, a `JdbcBookingRepository` that is successfully provided can still fail when connecting to the database; that is an infrastructure error during use or initialization, not proof that the `BookingRepository` binding is missing. You must identify the **first step that actually fails** before applying a fix.
 
-## 3. Bắt đầu chẩn đoán từ injection point, không từ annotation bất kỳ
+## 3. Start Diagnosing from the Injection Point, Not Random Annotations
 
-Giả sử chương trình báo không tạo được `BookingEndpoint` vì không tạo được `BookingService`, do thiếu `BookingRepository`.
+Suppose the program reports that it cannot create `BookingEndpoint` because it cannot create `BookingService`, due to a missing `BookingRepository`.
 
 ```text
 BookingEndpoint
@@ -84,36 +84,36 @@ BookingEndpoint
       ERROR: no binding/bean matching BookingRepository
 ```
 
-Điểm vào lỗi có thể là `BookingEndpoint`, nhưng **dependency cần được sửa là `BookingRepository`**. Mở trực tiếp constructor của service và ghi lại:
+The failing entry point may be `BookingEndpoint`, but **the dependency that needs fixing is `BookingRepository`**. Open the service's constructor directly and note down:
 
-- **Kiểu yêu cầu đầy đủ:** `BookingRepository`, không phải một class có tên gần giống.
-- **Vai trò:** repository chính, repository lưu lịch sử hay một biến thể có qualifier?
-- **Generic type:** ví dụ `Store<Booking>` thay vì raw `Store`.
-- **Điều kiện có mặt:** bean/binding được đăng ký ở môi trường hoặc module nào?
-- **Nguồn tạo instance:** constructor, factory/producer, cấu hình container hay composition root thủ công?
+- **Full requested type:** `BookingRepository`, not a class with a similar name.
+- **Role:** primary repository, archive repository, or a qualified variant?
+- **Generic type:** for example `Store<Booking>` instead of raw `Store`.
+- **Presence conditions:** in which environment or module is the bean/binding registered?
+- **Instance source:** constructor, factory/producer, container configuration, or manual composition root?
 
 ```mermaid
 flowchart LR
     Endpoint["BookingEndpoint"] --> Service["BookingService"]
-    Service --> Contract["BookingRepository (hợp đồng cần inject)"]
+    Service --> Contract["BookingRepository (contract to inject)"]
     Impl["InMemoryBookingRepository"] -. "implements" .-> Contract
-    Binding["Binding/đăng ký"] --> Impl
-    Binding -. "cần liên kết đúng key" .-> Contract
+    Binding["Binding/registration"] --> Impl
+    Binding -. "must link to the right key" .-> Contract
 ```
 
-Một class có thể implement một interface mà vẫn không được container phát hiện hoặc đăng ký theo cách container cần. **Quan hệ `implements` và việc đăng ký binding là hai điều cần kiểm tra riêng**.
+A class can implement an interface and still not be discovered or registered by the container in the way the container expects. **The `implements` relationship and binding registration are two separate things to verify.**
 
-## 4. Ví dụ Java thuần: mô phỏng cơ chế đăng ký và phân giải
+## 4. Plain Java Example: Simulating Registration and Resolution
 
-Để nhìn rõ lỗi, ta xây dựng một **bảng binding nhỏ chỉ dùng trong composition root**. Đây là công cụ học tập mô phỏng cơ chế lookup của container, **không phải lời khuyên đưa service locator vào nghiệp vụ**. `BookingService` vẫn chỉ nhận cộng tác viên qua constructor và không biết đến bảng binding.
+To see the error clearly, we build a **small binding table used only inside the composition root**. This is a learning tool that simulates a container's lookup mechanism, **not advice to put a service locator into business logic**. `BookingService` still receives its collaborators solely through its constructor and knows nothing about the binding table.
 
-Ví dụ minh họa ba trạng thái:
+The example demonstrates three states:
 
-1. Có repository nhưng **thiếu** `AuditSink`.
-2. Đăng ký `InMemoryBookingRepository` **theo concrete class**, nhưng nơi cần lại tìm `BookingRepository`.
-3. Đăng ký **đúng hai hợp đồng**, đồ thị được tạo và booking được xử lý.
+1. Having the repository but **missing** `AuditSink`.
+2. Registering `InMemoryBookingRepository` **by concrete class**, while the consumer asks for `BookingRepository`.
+3. Registering **both contracts properly**, creating the graph and processing a booking.
 
-Tạo file `DiResolutionDemo.java`:
+Create the file `DiResolutionDemo.java`:
 
 ```java
 import java.util.HashMap;
@@ -284,14 +284,14 @@ public class DiResolutionDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 8 trở lên**:
+Compile and run with **JDK 8 or later**:
 
 ```bash
 javac DiResolutionDemo.java
 java DiResolutionDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 DIAG missing: No binding for AuditSink required by BookingService
@@ -300,11 +300,11 @@ AUDIT BK-001 CREATED
 DONE BK-001 stored=true
 ```
 
-### Đọc đúng ý nghĩa của từng lỗi
+### Reading the Exact Meaning of Each Error
 
-**Trường hợp 1:** `BookingRepository` đã có binding phù hợp. `CompositionRoot.assemble(...)` lấy nó thành công, nhưng đến `AuditSink` thì không tìm thấy. Cần đăng ký một `AuditSink`, không phải sửa `BookingService` để bỏ qua audit hoặc cho service tự `new ConsoleAuditSink()`.
+**Case 1:** `BookingRepository` already has a matching binding. `CompositionRoot.assemble(...)` retrieves it successfully, but fails to find `AuditSink`. You need to register an `AuditSink`, not modify `BookingService` to skip auditing or make the service call `new ConsoleAuditSink()` itself.
 
-**Trường hợp 2:** object repository tồn tại và class có implement `BookingRepository`. Tuy nhiên, registry minh họa lưu nó với key `InMemoryBookingRepository.class`, còn composition root yêu cầu key `BookingRepository.class`. Hai key khác nhau nên lookup thất bại. Sửa bằng cách đăng ký **theo hợp đồng mà consumer cần**:
+**Case 2:** The repository object exists and the class implements `BookingRepository`. However, the illustrative registry stores it under the key `InMemoryBookingRepository.class`, while the composition root requests the key `BookingRepository.class`. The two keys differ, so the lookup fails. Fix it by registering **under the contract the consumer requires**:
 
 ```java
 RootBindings root = new RootBindings()
@@ -312,25 +312,25 @@ RootBindings root = new RootBindings()
     .register(AuditSink.class, new ConsoleAuditSink());
 ```
 
-Một DI framework thật có thể tự nhận biết các interface được implement, hoặc đòi đăng ký binding rõ ràng. **Không được khái quát quy tắc exact-key của registry học tập này cho mọi container**. Nó chỉ phơi bày nguyên tắc: việc *có class triển khai* khác với việc *được cấu hình như một ứng viên phù hợp tại điểm inject*.
+A real DI framework may automatically recognize implemented interfaces, or require explicit binding registration. **Do not generalize the exact-key rule of this educational registry to every container.** It only exposes the principle: *having an implementing class* is different from *being configured as a matching candidate at the injection point*.
 
-**Trường hợp 3:** registry chứa đủ binding để assembly tạo `BookingService` và `BookingEndpoint`. `BookingService` hoàn toàn không biết `RootBindings` tồn tại; nó vẫn sử dụng constructor injection thuần Java. Đây là ranh giới cần bảo vệ khi chuyển từ manual DI sang container.
+**Case 3:** The registry holds enough bindings for assembly to create `BookingService` and `BookingEndpoint`. `BookingService` is completely unaware that `RootBindings` exists; it still uses plain Java constructor injection. This is the boundary to protect when moving from manual DI to a container.
 
-### Vì sao bảng binding không nên lan vào nghiệp vụ?
+### Why Shouldn't the Binding Table Leak into Business Logic?
 
-Nếu đổi constructor thành `BookingService(RootBindings bindings)` rồi service tự gọi `bindings.require(...)`, phụ thuộc thật bị giấu sau một registry tổng quát. Khi đó muốn đọc service cần lần theo lookup động, và test phải dựng registry thay vì inject fake trực tiếp. Đó là biến **composition root thành service locator**. Bảng binding của bài chỉ nằm ở điểm lắp ghép để minh họa lỗi resolution; dự án Java thuần thông thường có thể chỉ gọi constructor trực tiếp mà không cần bảng này.
+If you change the constructor to `BookingService(RootBindings bindings)` and let the service call `bindings.require(...)` itself, real dependencies become hidden behind a general registry. Reading the service then requires tracing dynamic lookups, and tests must construct a registry instead of injecting fakes directly. That turns the **composition root into a service locator**. The binding table in this lesson sits only at the assembly point to illustrate resolution errors; a typical plain Java project can simply call constructors directly without needing this table.
 
-## 5. Kiểm thử các tình huống lỗi mà không khởi động framework
+## 5. Testing Failure Scenarios Without Booting a Framework
 
-Ta kiểm tra cả **đường lỗi** lẫn **đường thành công**:
+We test both **failure paths** and the **happy path**:
 
-- Thiếu đăng ký `AuditSink` phải báo đúng dependency.
-- Đăng ký repository chỉ theo concrete key không thỏa `BookingRepository` trong registry minh họa.
-- Đăng ký lặp một key bị từ chối để tránh âm thầm ghi đè binding.
-- Lắp đúng bằng fake phải gọi đúng repository và audit, không cần database hoặc console.
-- Hai composition root khác nhau không tự động chia sẻ state repository.
+- Missing `AuditSink` registration must report the exact dependency.
+- Registering the repository only under its concrete key does not satisfy `BookingRepository` in the illustrative registry.
+- Duplicate registration for a key is rejected to avoid silently overwriting a binding.
+- Proper assembly with fakes must invoke the right repository and audit sink without needing a database or console.
+- Two different composition roots do not automatically share repository state.
 
-Tạo file `DiResolutionDemoTest.java` cùng thư mục với file chính:
+Create the file `DiResolutionDemoTest.java` in the same directory as the main file:
 
 ```java
 public class DiResolutionDemoTest {
@@ -456,37 +456,37 @@ public class DiResolutionDemoTest {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac DiResolutionDemo.java DiResolutionDemoTest.java
 java DiResolutionDemoTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 DiResolutionDemoTest PASSED
 ```
 
-Trong mỗi test, `RootBindings` và các fake có trạng thái được **tạo mới**, tránh ảnh hưởng lẫn nhau. Các phép thử này xác nhận cơ chế của registry minh họa và đường lắp ghép trong Java thuần. Chúng không chứng minh Spring, Jakarta CDI hay Guice sẽ resolve một binding tương tự thế nào; cần **wiring test dùng đúng container** nếu ứng dụng phụ thuộc vào cơ chế của framework.
+In each test, `RootBindings` and the stateful fakes are **freshly created**, preventing interference between tests. These tests verify the mechanism of the illustrative registry and the wiring path in plain Java. They do not prove how Spring, Jakarta CDI, or Guice will resolve a similar binding; **wiring tests using the actual container** are needed if the application relies on framework mechanisms.
 
-## 6. “Sai hợp đồng” có ít nhất bốn dạng
+## 6. "Contract Mismatch" Has at Least Four Forms
 
-### 6.1. Đăng ký một kiểu khác kiểu được yêu cầu
+### 6.1. Registering a Different Type from the Requested Type
 
-`BookingService` yêu cầu `AuditSink`. Một `ConsoleLogger` có thể có phương thức `log(...)` nhìn rất giống `AuditSink.created(...)`, nhưng **không implement `AuditSink`**. Java không có cơ chế tự coi hai interface khác nhau là tương thích chỉ vì chúng có thao tác gần giống.
+`BookingService` requires `AuditSink`. A `ConsoleLogger` might have a `log(...)` method that looks very similar to `AuditSink.created(...)`, yet **does not implement `AuditSink`**. Java has no mechanism that automatically treats two different interfaces as compatible just because they have similar operations.
 
 ```java
-// Minh họa lỗi biên dịch:
+// Illustrating a compile error:
 // bindings.register(AuditSink.class, new InMemoryBookingRepository());
-// InMemoryBookingRepository không phải AuditSink.
+// InMemoryBookingRepository is not an AuditSink.
 ```
 
-Nếu một API cũ thực hiện được hành vi cần thiết nhưng không implement hợp đồng của ứng dụng, có thể tạo **adapter có kiểu rõ ràng**:
+If a legacy API performs the necessary behavior without implementing the application's contract, you can create a **strongly typed adapter**:
 
 ```java
-// Mẫu độc lập minh họa adapter; không thuộc DiResolutionDemo.java.
+// Standalone snippet illustrating an adapter; not part of DiResolutionDemo.java.
 interface LegacyLogger {
     void write(String line);
 }
@@ -505,36 +505,36 @@ final class LegacyAuditAdapter implements AuditSink {
 }
 ```
 
-Composition root sẽ tạo `LegacyLogger`, bọc nó bằng `LegacyAuditAdapter` rồi đăng ký `AuditSink`. Không cần sửa `BookingService` để biết một API logging cũ.
+The composition root creates `LegacyLogger`, wraps it with `LegacyAuditAdapter`, and registers it as `AuditSink`. There is no need to modify `BookingService` to know about a legacy logging API.
 
-### 6.2. Đăng ký concrete class, yêu cầu interface
+### 6.2. Registering Concrete Class, Requesting Interface
 
-Trong registry chỉ tra cứu exact key, `register(InMemoryBookingRepository.class, ...)` **không** tạo binding ngầm cho `BookingRepository.class`. Trong framework thực tế, cần xem component có được đăng ký dưới interface hay không, bean type được expose là gì, và luật resolve có hỗ trợ tìm theo supertype không.
+In a registry that only performs exact-key lookup, `register(InMemoryBookingRepository.class, ...)` **does not** implicitly create a binding for `BookingRepository.class`. In a real framework, check whether the component is registered under the interface, which bean types are exposed, and whether resolution rules support supertype lookup.
 
-Đừng sửa bằng cách đổi constructor của service thành `BookingService(InMemoryBookingRepository repo)` chỉ để khớp đăng ký. Điều đó có thể làm nghiệp vụ phụ thuộc hạ tầng; sửa cấu hình binding thường đúng ranh giới hơn.
+Do not fix this by changing the service constructor to `BookingService(InMemoryBookingRepository repo)` just to match the registration. Doing so can couple business logic to infrastructure; fixing the binding configuration usually preserves better boundaries.
 
-### 6.3. Cùng interface nhưng khác qualifier hoặc vai trò
+### 6.3. Same Interface but Different Qualifier or Role
 
-Giả sử có hai repository đều implement `BookingRepository`: một dùng cho dữ liệu chính, một dùng cho lịch sử. Nếu service yêu cầu repository được gắn vai trò **primary**, binding chỉ có vai trò **archive** sẽ không thỏa yêu cầu đó, dù Java type giống nhau.
+Suppose there are two repositories that both implement `BookingRepository`: one for primary data, one for history. If the service requires the repository tagged with the **primary** role, a binding that only has the **archive** role will not satisfy that requirement, even though the Java type is identical.
 
 ```text
 Injection point: BookingRepository + qualifier "primary"
 Registered:      BookingRepository + qualifier "archive"
-Result:          không có ứng viên phù hợp với yêu cầu "primary"
+Result:          no candidate matching the "primary" requirement
 ```
 
-Nếu hai ứng viên đều không được phân biệt vai trò, lỗi có thể chuyển sang **mơ hồ** thay vì thiếu binding. Dùng qualifier/binding name hoặc một hợp đồng chuyên biệt theo nghiệp vụ, và xác nhận lựa chọn bằng test wiring. Không giả định tên biến Java tự động trở thành qualifier trong mọi container.
+If neither candidate has its role distinguished, the error can shift to **ambiguity** instead of a missing binding. Use a qualifier/binding name or a domain-specialized contract, and verify the selection with a wiring test. Do not assume Java variable names automatically act as qualifiers in every container.
 
-### 6.4. Sai generic type
+### 6.4. Generic Type Mismatch
 
-`Store<Booking>` và `Store<Customer>` khác nhau tại điểm khai báo generic ở Java:
+`Store<Booking>` and `Store<Customer>` differ at their generic declaration sites in Java:
 
 ```java
 interface Store<T> {
     void save(T value);
 }
 
-// Một consumer cần Store<Booking>, không phải Store<Customer>.
+// A consumer needs Store<Booking>, not Store<Customer>.
 final class BookingWriter {
     BookingWriter(Store<Booking> store) {
         // ...
@@ -542,47 +542,47 @@ final class BookingWriter {
 }
 ```
 
-Một số container có thể dùng generic signature của injection point để lọc bean/binding, còn một số cơ chế đăng ký chỉ làm việc ở mức raw type hoặc cần metadata bổ sung. **Type erasure** khiến `Store<Booking>` và `Store<Customer>` không tự trở thành hai runtime class riêng. Ngoài ra, `Class<T>` đơn giản không biểu diễn đầy đủ nested generic. Với hai `Store<Booking>` cùng kiểu nhưng khác vai trò, generic metadata vẫn chưa đủ; cần qualifier hoặc hợp đồng vai trò.
+Some containers can use the generic signature of the injection point to filter beans/bindings, while some registration mechanisms operate only at the raw-type level or require additional metadata. **Type erasure** means `Store<Booking>` and `Store<Customer>` do not automatically become two distinct runtime classes. Furthermore, a simple `Class<T>` cannot fully represent nested generics. With two `Store<Booking>` instances of the same type serving different roles, generic metadata alone is still insufficient; a qualifier or role contract is needed.
 
-Các ví dụ trong mục này là **các đoạn minh họa thiết kế**, không phải cùng một file Java để biên dịch chung với chương trình phần 4.
+The examples in this section are **design illustration snippets**, not part of a single Java file compiled together with the program in section 4.
 
-## 7. Thiếu đăng ký có thể do điều kiện cấu hình, không phải thiếu class
+## 7. Missing Registration May Be Due to Configuration Conditions, Not a Missing Class
 
-Một source file có tồn tại trong repository không bảo đảm bean tương ứng đã được tạo hoặc được nạp vào container đang chạy.
+The existence of a source file in the repository does not guarantee the corresponding bean was created or loaded into the running container.
 
-| Điểm cần kiểm tra | Cơ chế có thể gây thiếu ứng viên | Bằng chứng cần tìm |
+| Checkpoints | Mechanism That Can Cause Missing Candidate | Evidence to Look For |
 | --- | --- | --- |
-| **Component scanning/discovery** | Package chứa implementation nằm ngoài vùng quét; bean archive không được nhận diện | Cấu hình scanning, module được bootstrap, danh sách bean thực sự |
-| **Điều kiện môi trường** | Binding chỉ có ở profile `LOCAL` nhưng app chạy `PRODUCTION` | Profile/condition đang kích hoạt, cấu hình cuối cùng |
-| **Binding module** | Module khai báo repository chưa được cài đặt vào injector | Danh sách module/binding được tải lúc khởi động |
-| **Factory/producer method** | Phương thức tạo không được đăng ký, điều kiện không thỏa, trả kiểu khác | Chữ ký phương thức, khai báo đăng ký, thông báo init |
-| **Qualifier** | Consumer yêu cầu qualifier không tồn tại | Tên/annotation qualifier ở cả hai đầu |
-| **Generic type** | Bean được khai báo raw hoặc tham số generic không phù hợp | Kiểu đầy đủ tại injection point và binding |
-| **Điều kiện thứ tự khởi tạo** | Một dependency bị hỏi quá sớm hoặc chỉ được cung cấp sau bootstrap khác | Đường khởi động và thời điểm resolve thực tế |
+| **Component scanning/discovery** | Package containing implementation is outside scan scope; bean archive not recognized | Scanning configuration, bootstrapped modules, actual bean list |
+| **Environment conditions** | Binding only exists in `LOCAL` profile while app runs in `PRODUCTION` | Active profile/conditions, final resolved configuration |
+| **Binding module** | Module declaring the repository was not installed into the injector | List of modules/bindings loaded at startup |
+| **Factory/producer method** | Creation method not registered, condition unsatisfied, or returns different type | Method signature, registration declaration, init messages |
+| **Qualifier** | Consumer requests a qualifier that does not exist | Qualifier name/annotation on both ends |
+| **Generic type** | Bean declared as raw type or mismatched generic arguments | Full types at injection point and binding |
+| **Initialization ordering conditions** | A dependency is requested too early or only provided after another bootstrap step | Startup path and actual resolution timing |
 
-Một cách chẩn đoán có ích là so sánh **cấu hình dự kiến** với **cấu hình thực sự hoạt động**. Ví dụ, triển khai `PRODUCTION` sử dụng secret/config khác `LOCAL`; nếu condition loại bỏ binding JDBC nhưng vẫn tạo service, kết quả có thể là missing dependency.
+A helpful diagnostic technique is comparing the **intended configuration** with the **configuration actually active**. For instance, a `PRODUCTION` deployment uses different secrets/configs than `LOCAL`; if a condition excludes the JDBC binding while still creating the service, the result can be a missing dependency.
 
-Nếu một bean tồn tại trong context **khác** hoặc injector **khác**, việc “thấy class đã đăng ký ở đâu đó” chưa chứng minh điểm inject đang được xử lý bởi đúng container đó. Cần kiểm tra ranh giới context/module và visibility theo framework.
+If a bean exists in **another** context or **another** injector, "seeing the class registered somewhere" does not prove the injection point is handled by that exact container. You must check context/module boundaries and visibility rules according to the framework.
 
-## 8. Khác biệt giữa DI thủ công và container
+## 8. Differences Between Manual DI and a Container
 
-| Tiêu chí | Java thuần/manual DI | DI container |
+| Criterion | Plain Java / Manual DI | DI Container |
 | --- | --- | --- |
-| **Nơi cấp dependency** | Composition root gọi constructor hoặc factory | Container dựa vào đăng ký, binding và metadata |
-| **Thiếu phụ thuộc** | Lỗi được thấy khi lập trình viên không truyền đối số, hoặc null được truyền | Có thể gặp lỗi resolution ở startup hoặc khi resolve |
-| **Sai kiểu** | Compiler bắt nhiều lỗi khi dùng API có kiểu | Tùy cách đăng ký/binding và runtime metadata; nhiều lỗi vẫn được phát hiện khi dựng container |
-| **Phát hiện implementation** | Thường là lệnh `new`/factory rõ ràng | Có thể dùng scanning, module, producer, điều kiện |
-| **Nhiều implementation** | Caller chọn biến cụ thể | Qualifier, binding name, profile, priority theo framework |
-| **Scope/lifecycle** | Caller quyết định chia sẻ và đóng tài nguyên | Container có thể quản lý theo scope/callback cấu hình |
-| **Kiểm thử wiring** | Tạo object rồi kiểm tra trực tiếp | Dựng test context/injector để kiểm tra các binding thực |
+| **Where dependencies are provided** | Composition root calls constructors or factories | Container relies on registrations, bindings, and metadata |
+| **Missing dependency** | Seen when developer omits an argument, or null is passed | May fail resolution at startup or when resolving |
+| **Type mismatch** | Compiler catches many errors when using typed APIs | Depends on registration/binding and runtime metadata; many errors caught when building container |
+| **Implementation discovery** | Usually explicit `new`/factory calls | May use scanning, modules, producers, conditions |
+| **Multiple implementations** | Caller picks a specific variable | Qualifiers, binding names, profiles, framework priorities |
+| **Scope/lifecycle** | Caller decides sharing and resource closing | Container can manage according to configured scope/callbacks |
+| **Testing wiring** | Instantiate objects and verify directly | Spin up test context/injector to verify actual bindings |
 
-**Tên các cơ chế theo framework không đồng nghĩa nhau hoàn toàn.** Spring Framework có những kiểu cấu hình như `@Component` và `@Bean`; Jakarta CDI có bean discovery, `@Inject`, qualifiers và producer; Guice thường dùng module/binding. Quy tắc chọn constructor, registration, scope và phát hiện lỗi phụ thuộc còn tùy phiên bản và cấu hình. Khi chẩn đoán ứng dụng thật, cần kiểm tra cơ chế của **chính container đang chạy** thay vì suy từ một ví dụ của framework khác.
+**Framework mechanism names are not completely synonymous.** Spring Framework has configuration styles such as `@Component` and `@Bean`; Jakarta CDI has bean discovery, `@Inject`, qualifiers, and producers; Guice typically uses modules/bindings. Exact rules for constructor selection, registration, scope, and dependency error detection depend on the version and configuration. When diagnosing a real application, inspect the mechanisms of **the exact container running** rather than inferring from an example of another framework.
 
-Trong một số framework, lỗi thiếu dependency có thể được bao bởi các exception khác ở lớp cao hơn. Ví dụ một lỗi tạo `BookingEndpoint` có thể bao lỗi tạo `BookingService`, phía dưới mới là lỗi tìm `BookingRepository`. Nên đọc **chuỗi nguyên nhân** thay vì chỉ nhìn exception đầu tiên.
+In some frameworks, a missing dependency error may be wrapped by higher-level exceptions. For example, an error creating `BookingEndpoint` can wrap an error creating `BookingService`, with the failure to find `BookingRepository` underneath. Always read the **cause chain** rather than looking only at the outermost exception.
 
-## 9. Cách đọc thông báo lỗi: truy ngược đến dependency thiếu đầu tiên
+## 9. How to Read Error Messages: Trace Back to the First Missing Dependency
 
-Giả sử console hiển thị một thông báo chẩn đoán mang tính minh họa:
+Suppose the console displays an illustrative diagnostic message:
 
 ```text
 Cannot create BookingEndpoint
@@ -591,120 +591,120 @@ Cannot create BookingEndpoint
       required at BookingService(BookingRepository, AuditSink)
 ```
 
-Đây là **dạng thông báo ví dụ**, không phải thông báo nguyên văn từ một framework cụ thể. Khi gặp một exception thực tế:
+This is an **example message format**, not verbatim output from a specific framework. When encountering a real exception:
 
-1. Ghi lại **injection point** đầu tiên gặp lỗi: constructor, field, phương thức tạo bean hoặc provider.
-2. Lần theo các dòng **caused by** để tìm **hợp đồng không được thỏa**, gồm generic và qualifier nếu có.
-3. Kiểm tra **candidate thực sự được đăng ký**, không chỉ class tồn tại trên classpath.
-4. Đối chiếu điều kiện **environment/profile/module/scan** để biết tại sao candidate không có.
-5. Chạy lại test khởi tạo sau khi sửa **ở lớp cấu hình**, không sửa nghiệp vụ chỉ để tránh exception.
+1. Record the first failing **injection point**: constructor, field, bean factory method, or provider.
+2. Follow the **caused by** lines to find the **unsatisfied contract**, including generics and qualifiers if any.
+3. Check the **actually registered candidates**, not just classes present on the classpath.
+4. Cross-check **environment/profile/module/scan** conditions to see why the candidate is absent.
+5. Re-run the startup test after fixing **at the configuration layer**, without altering business logic just to dodge the exception.
 
-Nếu thông báo cho biết **hai hoặc nhiều ứng viên** phù hợp, đừng đăng ký thêm một implementation vì vấn đề không phải thiếu ứng viên. Hãy xác định vai trò bằng qualifier hoặc ranh giới abstraction rõ hơn.
+If the message states that **two or more candidates** match, do not register another implementation because the issue is not a missing candidate. Clarify the role using a qualifier or clearer abstraction boundary.
 
-Nếu thông báo cho biết **constructor ném exception** do cấu hình null hoặc URL không hợp lệ, kiểm tra khâu tạo instance và validate config. Không mọi lỗi ở thời điểm startup đều là lỗi resolution.
+If the message indicates a **constructor threw an exception** due to null configuration or an invalid URL, inspect instance creation and config validation. Not every error at startup is a resolution error.
 
-## 10. Ưu tiên phát hiện sớm bằng validation ở composition root
+## 10. Prefer Early Detection via Validation at the Composition Root
 
-Lỗi binding thường nên được phát hiện **trước khi ứng dụng bắt đầu phục vụ yêu cầu**. Trong ví dụ Java thuần, `CompositionRoot.assemble(...)` gọi `require(...)` với tất cả dependency cần thiết trước khi trả về endpoint; thiếu binding bị phát hiện ngay trong quá trình lắp ghép.
+Binding errors should generally be detected **before the application starts serving requests**. In the plain Java example, `CompositionRoot.assemble(...)` calls `require(...)` for all required dependencies before returning the endpoint; missing bindings are detected immediately during assembly.
 
-Nếu một số dependency được tạo trễ thông qua supplier/provider, lỗi có thể chỉ xuất hiện khi lần đầu gọi:
+If some dependencies are created lazily through a supplier/provider, errors may only surface on the first call:
 
 ```java
-// Phác thảo: provider chỉ biết cách lấy dependency lúc dùng.
+// Sketch: provider only knows how to obtain the dependency when used.
 java.util.function.Supplier<BookingRepository> repositoryProvider = ...;
 
-// Nếu provider chưa được cấu hình đúng, lỗi có thể xuất hiện khi get().
+// If the provider is misconfigured, the error may surface upon get().
 BookingRepository repository = repositoryProvider.get();
 ```
 
-Provider hay lazy injection **không tự sửa binding bị thiếu**. Chúng thay đổi thời điểm resolution và đôi khi scope/identity. Khi chọn lazy vì chi phí khởi tạo, cần có một đường kiểm tra startup hoặc test phù hợp để tránh lỗi cấu hình chỉ lộ ra dưới lưu lượng thật.
+Providers or lazy injection **do not fix a missing binding by themselves**. They change the timing of resolution and sometimes scope/identity. When choosing lazy creation for initialization cost, ensure there is an appropriate startup check or test so configuration errors do not surface only under live traffic.
 
-Chính sách fail-fast phải cân bằng yêu cầu vận hành: một dependency thật sự tùy chọn có thể được mô hình hóa là optional với hành vi rõ ràng; một dependency bắt buộc như repository lưu dữ liệu **không nên bị thay bằng null/no-op một cách âm thầm** chỉ để khởi động thành công.
+A fail-fast policy must balance operational requirements: a truly optional dependency can be modeled as optional with explicit behavior; a mandatory dependency like a data repository **should not be silently replaced with null/no-op** just to succeed at startup.
 
-## 11. Phân biệt missing dependency với vấn đề scope và tài nguyên
+## 11. Distinguishing Missing Dependency from Scope and Resource Issues
 
-Một container có thể tìm ra đúng bean nhưng vẫn không sử dụng được nó vì scope không hoạt động hoặc resource đã đóng.
+A container may locate the right bean yet still fail to use it because the scope is inactive or the resource is already closed.
 
-Ví dụ:
+For example:
 
 ```text
-Binding: BookingRepository -> JdbcBookingRepository        [đã resolve]
-Runtime: kết nối DB thất bại khi repository.save(...)     [lỗi hạ tầng]
+Binding: BookingRepository -> JdbcBookingRepository        [resolved]
+Runtime: DB connection fails during repository.save(...)   [infrastructure error]
 
-Binding: RequestContext -> request-scoped instance        [có binding]
-Runtime: lấy context ngoài request đang hoạt động         [lỗi scope]
+Binding: RequestContext -> request-scoped instance         [binding exists]
+Runtime: accessing context outside an active request       [scope error]
 ```
 
-Đây không còn đơn thuần là “chưa đăng ký `BookingRepository`”. Khi kiểm tra, phân biệt:
+This is no longer simply "forgot to register `BookingRepository`". When inspecting, distinguish:
 
-- **Sự tồn tại của binding:** container có biết cách cấp vai trò đó không?
-- **Phạm vi của instance:** request-scoped component có được lấy trong request hợp lệ không?
-- **Quyền sở hữu tài nguyên:** repository dùng connection pool do ai tạo và đóng?
-- **Sức khỏe tài nguyên:** DB, mạng, file có sẵn sàng không?
-- **Đúng ngữ nghĩa nghiệp vụ:** chọn đúng repository chính hay nhầm repository lịch sử?
+- **Binding existence:** does the container know how to provide that role?
+- **Instance scope:** is a request-scoped component being retrieved within a valid request?
+- **Resource ownership:** who creates and closes the connection pool used by the repository?
+- **Resource health:** are the DB, network, and files available?
+- **Correct business semantics:** was the primary repository chosen or accidentally the archive repository?
 
-Hai implementation cùng interface có thể khiến wiring thành công nhưng **đúng kiểu, sai vai trò**. Trường hợp này không luôn tạo exception; cần test lựa chọn và kiểm tra state/side effect thực tế.
+Two implementations of the same interface can allow wiring to succeed while being **right type, wrong role**. This case does not always throw an exception; selection tests and verification of actual state/side effects are required.
 
-## 12. Quy trình xử lý lỗi theo thứ tự hiệu quả
+## 12. Effective Troubleshooting Workflow in Order
 
 ```mermaid
 flowchart TD
-    A["Không tạo được service"] --> B["Xác định injection point lỗi"]
-    B --> C["Đọc kiểu, generic, qualifier, vai trò"]
-    C --> D{"Có candidate phù hợp?"}
-    D -->|"Không"| E["Kiểm tra registration, scan, module, profile"]
-    D -->|"Nhiều"| F["Xác định qualifier/binding ưu tiên"]
-    D -->|"Một"| G["Kiểm tra việc tạo instance và scope"]
-    E --> H["Sửa tại composition root/container config"]
+    A["Cannot create service"] --> B["Identify failing injection point"]
+    B --> C["Read type, generics, qualifier, role"]
+    C --> D{"Matching candidate?"}
+    D -->|"No"| E["Check registration, scan, module, profile"]
+    D -->|"Multiple"| F["Define qualifier/precedence binding"]
+    D -->|"One"| G["Inspect instance creation and scope"]
+    E --> H["Fix at composition root/container config"]
     F --> H
-    G --> I["Phân biệt lỗi constructor, lifecycle, tài nguyên"]
-    H --> J["Test wiring và khởi động"]
+    G --> I["Distinguish constructor, lifecycle, resource error"]
+    H --> J["Test wiring and startup"]
     I --> J
-    J --> K["Unit test và integration test khi phù hợp"]
+    J --> K["Unit tests and integration tests where appropriate"]
 ```
 
-### Checklist chẩn đoán nhanh
+### Quick Diagnostic Checklist
 
-1. **Đọc trọn chuỗi lỗi:** thông báo gốc là missing, ambiguous, sai constructor hay tài nguyên không sẵn sàng?
-2. **Xác định đúng injection point:** lớp nào đang yêu cầu phụ thuộc, constructor nào?
-3. **Ghi đủ contract:** interface/class, generic, qualifier, tên hoặc vai trò nghiệp vụ.
-4. **Tìm nơi đăng ký:** composition root, binding module, configuration/producer hoặc component scanning.
-5. **Kiểm tra điều kiện đăng ký:** profile, environment, module/context được nạp, điều kiện thành phần có mặt.
-6. **So sánh kiểu khai báo và kiểu expose:** class implement interface chưa chắc đã được container đăng ký theo cách cần thiết.
-7. **Không bỏ qua tính mơ hồ:** nếu có nhiều ứng viên, cần chọn đúng chứ không tạo thêm bean ngẫu nhiên.
-8. **Sửa cấu hình theo đúng ranh giới:** không gài `new` hay `container.get(...)` vào nghiệp vụ để né lỗi.
-9. **Xác minh bằng wiring test:** dựng đồ thị/context thực tế và xác nhận đúng instance, qualifier và scope.
-10. **Tách integration test:** repository có resolve được không khác với việc database thật có ghi thành công không.
+1. **Read the full error chain:** is the root message missing, ambiguous, constructor failure, or unavailable resource?
+2. **Identify the exact injection point:** which class requires the dependency, and which constructor?
+3. **Record the full contract:** interface/class, generics, qualifier, name, or business role.
+4. **Locate the registration site:** composition root, binding module, configuration/producer, or component scanning.
+5. **Check registration conditions:** profile, environment, loaded modules/contexts, component presence conditions.
+6. **Compare declared type vs. exposed type:** a class implementing an interface is not guaranteed to be registered by the container in the needed way.
+7. **Do not ignore ambiguity:** if multiple candidates exist, select properly rather than adding random beans.
+8. **Fix config at the right boundary:** do not sneak `new` or `container.get(...)` into business logic to bypass the error.
+9. **Verify with a wiring test:** build the actual graph/context and assert the right instance, qualifier, and scope.
+10. **Separate integration tests:** whether a repository resolves differs from whether a real database writes successfully.
 
-## 13. Những cách “chữa cháy” thường làm tình hình tệ hơn
+## 13. Quick Workarounds That Often Make Things Worse
 
-| Cách chữa cháy | Vì sao nguy hiểm | Thay thế phù hợp |
+| Workaround | Why It Is Dangerous | Proper Alternative |
 | --- | --- | --- |
-| Đổi `BookingService` sang tự `new InMemoryBookingRepository()` | Che thiếu binding, gắn nghiệp vụ với adapter cụ thể | Đăng ký `BookingRepository` ở composition root |
-| Inject toàn bộ container/registry vào service | Biến DI thành service locator, che các phụ thuộc trực tiếp | Constructor injection từng cộng tác viên cần thiết |
-| Truyền `null` rồi bỏ qua repository | Có thể báo thành công mà không lưu dữ liệu | Fail-fast nếu repository bắt buộc |
-| Thêm bean trùng chỉ để hết lỗi thiếu | Có thể tạo lỗi mơ hồ hoặc chọn sai implementation | Xác định đúng bean/binding và điều kiện |
-| Đánh dấu tất cả dependency là optional | Che cấu hình hỏng cho những chức năng bắt buộc | Optional phải là quyết định nghiệp vụ rõ ràng |
-| Sửa interface của service chỉ để khớp concrete class hiện có | Ràng buộc nghiệp vụ vào hạ tầng | Tạo adapter hoặc sửa binding đúng hợp đồng |
-| Bật lazy cho mọi dependency | Hoãn lỗi đến request đầu tiên | Test startup/validation và chỉ dùng lazy có chủ đích |
-| Bỏ qua lỗi qualifier vì “cùng interface là được” | Có thể dùng nhầm repository, tenant hoặc gateway | Test vai trò và lựa chọn thực tế |
+| Change `BookingService` to call `new InMemoryBookingRepository()` itself | Hides missing binding, couples business logic to a concrete adapter | Register `BookingRepository` in the composition root |
+| Inject the entire container/registry into the service | Turns DI into a service locator, hides direct dependencies | Constructor-inject each required collaborator |
+| Pass `null` and skip the repository | Can report success without persisting data | Fail-fast if the repository is mandatory |
+| Add duplicate bean just to silence missing error | May cause ambiguity errors or pick the wrong implementation | Identify the exact bean/binding and condition |
+| Mark all dependencies optional | Hides broken configuration for essential features | Optionality must be an explicit business decision |
+| Change the service interface just to match an existing concrete class | Binds business logic to infrastructure | Create an adapter or fix the binding to the right contract |
+| Enable lazy on every dependency | Defers errors until the first request | Add startup/validation tests and use lazy deliberately |
+| Ignore qualifier errors because "same interface is fine" | May use the wrong repository, tenant, or gateway | Test actual role and selection |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-**Bài 1 — Thiếu binding.** Trong `DiResolutionDemo`, chỉ đăng ký `BookingRepository` rồi dựng `BookingEndpoint`. Hãy dự đoán exception, giải thích tại sao `BookingService` không nên tự tạo `ConsoleAuditSink`, và bổ sung đúng một binding ở composition root.
+**Exercise 1 — Missing binding.** In `DiResolutionDemo`, register only `BookingRepository` and assemble `BookingEndpoint`. Predict the exception, explain why `BookingService` should not instantiate `ConsoleAuditSink` itself, and add the missing binding in the composition root.
 
-**Bài 2 — Đăng ký sai key.** Đăng ký `InMemoryBookingRepository.class` như ví dụ, rồi yêu cầu `BookingRepository.class`. Viết lại phần lắp ghép đúng. Vì sao trong một container có component scanning hành vi có thể khác registry exact-key này?
+**Exercise 2 — Wrong-key registration.** Register `InMemoryBookingRepository.class` as in the example, then request `BookingRepository.class`. Rewrite the assembly properly. Why might behavior differ from this exact-key registry in a container with component scanning?
 
-**Bài 3 — Sai hợp đồng.** Một `LegacyBookingStorage` có `write(Booking)` nhưng không implement `BookingRepository`. Hãy tạo adapter implement `BookingRepository`, chuyển tiếp `save(...)` cho legacy storage và nêu cách xử lý `findById(...)` nếu API cũ không cung cấp thao tác đọc. Đừng giả định có thể implement hợp đồng đầy đủ nếu không có khả năng đáp ứng ngữ nghĩa.
+**Exercise 3 — Contract mismatch.** A `LegacyBookingStorage` has `write(Booking)` but does not implement `BookingRepository`. Create an adapter implementing `BookingRepository`, forward `save(...)` to legacy storage, and state how to handle `findById(...)` if the legacy API provides no read operation. Do not assume the full contract can be implemented if semantics cannot be satisfied.
 
-**Bài 4 — Qualifier.** Hai `BookingRepository` được đăng ký cho `primary` và `archive`. Service yêu cầu `primary` nhưng cấu hình chỉ cung cấp `archive`. Hãy mô tả nguyên nhân resolution thất bại và cách sửa ở nơi cấu hình, không đổi repository chính thành archive.
+**Exercise 4 — Qualifier.** Two `BookingRepository` instances are registered for `primary` and `archive`. The service asks for `primary` but configuration only supplies `archive`. Describe why resolution fails and how to fix it in configuration without turning the primary repository into archive.
 
-**Bài 5 — Generic.** Một service cần `Store<Booking>`, nhưng chỉ có binding `Store<Customer>`. Giải thích vì sao compiler/container có thể cần phân biệt hai hợp đồng này. Nếu có hai `Store<Booking>`, generic đã đủ chưa?
+**Exercise 5 — Generics.** A service needs `Store<Booking>`, but only a `Store<Customer>` binding exists. Explain why the compiler/container may need to distinguish these two contracts. If two `Store<Booking>` bindings exist, are generics enough?
 
-**Bài 6 — Thời điểm phát hiện.** Thay `BookingRepository` trực tiếp bằng một provider lấy repository lúc gọi. Hãy xác định khi nào lỗi thiếu đăng ký có thể được phát hiện và cách viết test để lỗi không chỉ xuất hiện khi request sản xuất đầu tiên chạy.
+**Exercise 6 — Detection timing.** Replace direct `BookingRepository` with a provider that retrieves the repository on call. Determine when a missing registration error can be detected and how to write a test so the error does not appear only when the first production request runs.
 
-**Bài 7 — Phân tầng test.** Test với `RecordingRepository` xác nhận service gọi `save` đúng một lần. Test này có chứng minh `JdbcBookingRepository` kết nối DB thành công không? *Đáp án:* không; cần integration test của adapter với DB/schema thử nghiệm.
+**Exercise 7 — Test layering.** A test with `RecordingRepository` confirms the service calls `save` exactly once. Does this test prove `JdbcBookingRepository` connects to the DB successfully? *Answer:* no; an integration test of the adapter against a test DB/schema is needed.
 
-**Bài 8 — Đọc nguyên nhân sâu nhất.** Một log mô tả `BookingEndpoint → BookingService → BookingRepository` rồi báo không có binding cho repository. Hãy xác định injection point gốc, nơi cần kiểm tra binding, và vì sao chỉ sửa controller không giải quyết nguyên nhân.
+**Exercise 8 — Reading the root cause.** A log describes `BookingEndpoint → BookingService → BookingRepository` and reports no binding for the repository. Identify the root injection point, where to check the binding, and why modifying only the controller does not solve the cause.
 
-**Kết luận:** khi DI không phân giải được dependency, hãy kiểm tra **đúng hợp đồng được yêu cầu**, **ứng viên được đăng ký thật**, **quy tắc lựa chọn** và **điều kiện cấu hình đang hoạt động**. Constructor injection làm nhu cầu rõ; composition root hoặc DI container quyết định cách cấp instance. Việc chẩn đoán đúng ranh giới giúp sửa lỗi tại nơi lắp ghép, phát hiện cấu hình hỏng sớm và giữ logic nghiệp vụ độc lập với hạ tầng.
+**Conclusion:** when DI fails to resolve a dependency, check **the exact requested contract**, **the actually registered candidates**, **selection rules**, and **active configuration conditions**. Constructor injection makes needs explicit; the composition root or DI container decides how instances are supplied. Diagnosing at the right boundary fixes errors at the assembly layer, catches broken configuration early, and keeps business logic independent of infrastructure.

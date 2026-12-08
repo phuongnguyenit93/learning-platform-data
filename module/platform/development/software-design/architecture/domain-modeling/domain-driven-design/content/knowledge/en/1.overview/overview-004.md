@@ -1,145 +1,145 @@
-# Thiết kế chiến lược và thiết kế chiến thuật: hai mức độ bổ sung nhau
+# Strategic Design and Tactical Design: Two Complementary Levels
 
-Domain-Driven Design (DDD) giúp đội phát triển biến hiểu biết về nghiệp vụ thành mô hình phần mềm có ý nghĩa. Để làm được điều đó, đội ngũ cần trả lời hai nhóm câu hỏi khác nhau:
+Domain-Driven Design (DDD) helps the development team turn business knowledge into a meaningful software model. To accomplish that, the team needs to answer two different sets of questions:
 
-- **Thiết kế chiến lược (strategic design):** Hệ thống đang giải quyết những phần nào của bài toán kinh doanh? Mỗi phần có mô hình và trách nhiệm ở đâu? Các phần cần phối hợp với nhau như thế nào?
-- **Thiết kế chiến thuật (tactical design):** Bên trong một phạm vi nghiệp vụ đã xác định, ta biểu diễn quy tắc và vòng đời nghiệp vụ bằng những đối tượng nào? Ai được phép thay đổi trạng thái? Dữ liệu được lưu và sự kiện được phát ra ra sao?
+- **Strategic design:** Which parts of the business problem is the system solving? Where does each part's model and responsibility live? How do the parts need to coordinate with one another?
+- **Tactical design:** Inside a defined business scope, what objects represent business rules and lifecycles? Who is allowed to change state? How are data persisted and events emitted?
 
-Hai mức thiết kế bổ sung cho nhau. Thiết kế chiến lược xác định ranh giới và ngữ cảnh để mô hình không bị nhập nhằng. Thiết kế chiến thuật làm cho mô hình trong từng ngữ cảnh trở thành mã có thể thực thi. Khi triển khai một luồng nghiệp vụ, những gì học được từ mã và vận hành có thể khiến đội ngũ điều chỉnh lại ranh giới chiến lược.
+These two design levels complement each other. Strategic design establishes boundaries and contexts so the model does not become ambiguous. Tactical design turns the model within each context into executable code. When implementing a business flow, lessons learned from code and operations may prompt the team to adjust strategic boundaries.
 
-## 1. Nhìn tổng thể hai mức thiết kế
+## 1. Overview of the Two Design Levels
 
-Thiết kế chiến lược nhìn vào bức tranh nghiệp vụ rộng hơn. Thiết kế chiến thuật đi sâu vào mô hình bên trong một Bounded Context. Có thể hình dung mối quan hệ như sau:
+Strategic design looks at the broader business picture. Tactical design dives into the model inside a Bounded Context. Their relationship can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A["Bài toán và mục tiêu kinh doanh"] --> B["Thiết kế chiến lược"]
-    B --> B1["Domain và Subdomain"]
-    B --> B2["Bounded Context và Ubiquitous Language"]
-    B --> B3["Context Map và quan hệ tích hợp"]
-    B1 --> C["Ranh giới mô hình rõ ràng"]
+    A["Business problems and goals"] --> B["Strategic Design"]
+    B --> B1["Domain and Subdomain"]
+    B --> B2["Bounded Context and Ubiquitous Language"]
+    B --> B3["Context Map and integration relationships"]
+    B1 --> C["Clear model boundaries"]
     B2 --> C
     B3 --> C
-    C --> D["Thiết kế chiến thuật trong từng Context"]
-    D --> D1["Entity và Value Object"]
-    D --> D2["Aggregate và Repository"]
-    D --> D3["Domain Service và Domain Event"]
-    D1 --> E["Mã nguồn và hành vi nghiệp vụ"]
+    C --> D["Tactical Design within each Context"]
+    D --> D1["Entity and Value Object"]
+    D --> D2["Aggregate and Repository"]
+    D --> D3["Domain Service and Domain Event"]
+    D1 --> E["Source code and business behavior"]
     D2 --> E
     D3 --> E
-    E --> F["Phản hồi từ chuyên gia, kiểm thử và vận hành"]
+    E --> F["Feedback from experts, testing, and operations"]
     F --> B
     F --> D
 ```
 
-| Khía cạnh | Thiết kế chiến lược | Thiết kế chiến thuật |
+| Aspect | Strategic Design | Tactical Design |
 |---|---|---|
-| Phạm vi | Toàn miền nghiệp vụ và quan hệ giữa các phần | Một Bounded Context cụ thể |
-| Câu hỏi chính | Chia bài toán và trách nhiệm như thế nào? | Mô hình hóa quy tắc và trạng thái ra sao? |
-| Khái niệm thường dùng | Domain, Subdomain, Bounded Context, Ubiquitous Language, Context Map | Entity, Value Object, Aggregate, Repository, Domain Service, Domain Event |
-| Kết quả | Ranh giới, quyền sở hữu mô hình, cách các context hợp tác | Mô hình đối tượng, quy tắc bất biến, ranh giới nhất quán và cơ chế lưu trữ |
-| Dấu hiệu tốt | Mỗi mô hình có ý nghĩa rõ trong phạm vi của nó | Quy tắc nghiệp vụ được bảo vệ bởi chính mô hình |
+| Scope | The entire business domain and relationships between parts | One specific Bounded Context |
+| Primary question | How should the problem and responsibilities be partitioned? | How should rules and state be modeled? |
+| Common concepts | Domain, Subdomain, Bounded Context, Ubiquitous Language, Context Map | Entity, Value Object, Aggregate, Repository, Domain Service, Domain Event |
+| Outcome | Boundaries, model ownership, how contexts collaborate | Object model, invariants, consistency boundaries, and persistence mechanism |
+| Sign of quality | Every model has clear meaning within its own scope | Business rules are protected by the model itself |
 
-Không nên xem đây là hai giai đoạn đóng kín. Đội ngũ thường khám phá và điều chỉnh chúng theo vòng lặp. Tuy vậy, cần hiểu ranh giới nghiệp vụ trước khi quyết định các đối tượng và quan hệ trong mã; nếu không, mô hình chiến thuật dễ phản ánh cấu trúc cơ sở dữ liệu hoặc cấu trúc tổ chức thay vì nghiệp vụ.
+These should not be treated as two closed-off phases. Teams typically explore and refine them iteratively. However, business boundaries need to be understood before deciding on objects and relationships in code; otherwise, the tactical model easily ends up mirroring the database schema or organizational chart rather than the business.
 
-## 2. Thiết kế chiến lược: xác định ranh giới của bài toán
+## 2. Strategic Design: Defining Problem Boundaries
 
-### 2.1. Domain và Subdomain
+### 2.1. Domain and Subdomain
 
-**Domain** là lĩnh vực vấn đề mà tổ chức đang hoạt động và phần mềm cần hỗ trợ. Ví dụ, với một nền tảng thương mại điện tử, domain có thể bao gồm bán hàng, thanh toán, quản lý tồn kho, giao hàng và chăm sóc khách hàng.
+A **Domain** is the problem area in which an organization operates and that software needs to support. For instance, with an e-commerce platform, the domain may include sales, payments, inventory management, shipping, and customer care.
 
-Một domain lớn thường được chia thành các **Subdomain** để đội ngũ hiểu và xử lý từng phần. DDD thường phân biệt ba loại:
+A large domain is usually divided into **Subdomains** so the team can understand and handle each part. DDD commonly distinguishes three types:
 
-| Loại Subdomain | Ý nghĩa | Hướng xử lý thường gặp |
+| Subdomain Type | Meaning | Typical Treatment |
 |---|---|---|
-| Core Domain | Phần tạo nên lợi thế cạnh tranh hoặc năng lực khác biệt của doanh nghiệp | Đầu tư chuyên gia, mô hình và năng lực phát triển riêng |
-| Supporting Subdomain | Phần cần thiết để Core Domain hoạt động nhưng không tạo khác biệt chính | Xây dựng vừa đủ theo nhu cầu nghiệp vụ |
-| Generic Subdomain | Năng lực phổ biến, nhiều tổ chức có nhu cầu tương tự | Cân nhắc mua, dùng dịch vụ hoặc giải pháp tiêu chuẩn |
+| Core Domain | The part creating competitive advantage or differentiating capability for the business | Invest dedicated experts, modeling, and custom development capability |
+| Supporting Subdomain | A part needed for the Core Domain to operate that does not create primary differentiation | Build sufficiently to meet business needs |
+| Generic Subdomain | A common capability where many organizations share similar needs | Consider buying, using a service, or adopting a standard solution |
 
-Ví dụ, một doanh nghiệp bán lẻ có thuật toán đề xuất sản phẩm độc đáo. Năng lực đề xuất có thể là Core Subdomain; quản lý lịch làm việc nội bộ có thể là Supporting Subdomain; xác thực danh tính phổ biến có thể là Generic Subdomain. Cách phân loại phụ thuộc chiến lược thực tế của doanh nghiệp và có thể thay đổi theo thời gian.
+For example, a retail business might have a unique product recommendation algorithm. The recommendation capability could be a Core Subdomain; internal shift scheduling could be a Supporting Subdomain; standard identity authentication could be a Generic Subdomain. Classification depends on the business's actual strategy and can change over time.
 
-Việc phân loại giúp đội ngũ quyết định nên đầu tư công sức mô hình hóa ở đâu. Không nên mặc định phần phức tạp về kỹ thuật là Core Domain: một quy trình khó triển khai chưa chắc tạo ra lợi thế cạnh tranh.
+Classification helps the team decide where to invest modeling effort. You should not assume a technically complex part is automatically the Core Domain: a workflow that is hard to implement does not necessarily create competitive advantage.
 
-### 2.2. Bounded Context: nơi một mô hình có ý nghĩa nhất quán
+### 2.2. Bounded Context: Where a Model Has Consistent Meaning
 
-**Bounded Context** là ranh giới mà bên trong đó một mô hình và ngôn ngữ nghiệp vụ có ý nghĩa nhất quán. Một thuật ngữ có thể mang ý nghĩa khác nhau ở những context khác nhau.
+A **Bounded Context** is a boundary within which a model and business language have consistent meaning. A term may carry different meanings across different contexts.
 
-Xét khái niệm `Customer` trong thương mại điện tử:
+Consider the `Customer` concept in e-commerce:
 
-- Trong Sales, Customer có thể chứa thông tin phục vụ mua hàng, phân hạng và lịch sử đơn hàng.
-- Trong Billing, đối tượng tương ứng có thể là BillToParty với mã số thuế, địa chỉ xuất hóa đơn và điều khoản thanh toán.
-- Trong Support, hồ sơ khách hàng có thể tập trung vào yêu cầu hỗ trợ, mức độ ưu tiên và lịch sử trao đổi.
+- In Sales, Customer may hold information for purchasing, tiering, and order history.
+- In Billing, the corresponding object may be `BillToParty` with tax ID, billing address, and payment terms.
+- In Support, the customer profile may focus on support tickets, priority level, and communication history.
 
-Nếu ép tất cả các bộ phận dùng chung một lớp `Customer` với mọi thuộc tính, mô hình sẽ phình to và các thay đổi ở một bộ phận có thể ảnh hưởng những bộ phận khác. Mỗi context nên sở hữu mô hình phù hợp với trách nhiệm của nó.
+If all departments are forced to share a single `Customer` class containing every attribute, the model bloats and changes in one department can affect others. Each context should own a model tailored to its responsibilities.
 
-Bounded Context là ranh giới của mô hình và ngôn ngữ. Nó **không tự động đồng nghĩa với một microservice**. Một context có thể được triển khai bằng một hoặc nhiều thành phần phần mềm; việc tách dịch vụ còn phụ thuộc yêu cầu triển khai, tải, đội ngũ và vận hành. Ngược lại, tách một ứng dụng thành nhiều microservice mà không có ranh giới mô hình rõ ràng cũng không tự tạo ra thiết kế DDD tốt.
+A Bounded Context is a boundary of a model and language. It **does not automatically equate to a microservice**. One context may be implemented as one or multiple software components; splitting services also depends on deployment requirements, load, teams, and operations. Conversely, splitting an application into many microservices without clear model boundaries does not automatically produce good DDD design either.
 
-### 2.3. Ubiquitous Language: ngôn ngữ chung trong từng context
+### 2.3. Ubiquitous Language: Shared Language Within Each Context
 
-**Ubiquitous Language** là ngôn ngữ chung được chuyên gia nghiệp vụ và đội phát triển cùng sử dụng trong một Bounded Context. Những thuật ngữ quan trọng nên xuất hiện nhất quán trong:
+**Ubiquitous Language** is the shared language used by both domain experts and the development team within a Bounded Context. Important terms should appear consistently across:
 
-- Cuộc trao đổi và tài liệu nghiệp vụ.
-- Tên lớp, phương thức, thuộc tính và sự kiện trong mã nguồn.
-- Kịch bản kiểm thử và ví dụ chấp nhận.
-- Tên trạng thái và quy tắc trong giao diện hoặc API khi phù hợp.
+- Conversations and business documentation.
+- Class, method, property, and event names in source code.
+- Test scenarios and acceptance examples.
+- Status names and rules in the UI or APIs where appropriate.
 
-Ví dụ, nếu nghiệp vụ phân biệt rõ `SubmitOrder` (gửi đơn để xử lý) và `ConfirmOrder` (xác nhận đơn đã được chấp nhận), mã nguồn cũng nên giữ sự phân biệt đó. Một phương thức tên `process()` không cho biết hành vi nghiệp vụ nào đang xảy ra.
+For example, if the business clearly separates `SubmitOrder` (sending an order for processing) and `ConfirmOrder` (confirming the order has been accepted), the source code should preserve that distinction. A method named `process()` does not reveal which business action is occurring.
 
-Ngôn ngữ chung không nhất thiết giống nhau giữa mọi context. Cùng một từ có thể có nghĩa khác nhau, miễn là ranh giới và cách dịch giữa các mô hình được xác định rõ.
+Ubiquitous Language does not have to be identical across all contexts. The same word can have different meanings, provided the boundaries and translations between models are clearly defined.
 
-### 2.4. Context Map: mô tả quan hệ giữa các context
+### 2.4. Context Map: Describing Relationships Between Contexts
 
-Khi một nghiệp vụ đi qua nhiều Bounded Context, các context phải trao đổi thông tin. **Context Map** mô tả các context và quan hệ phụ thuộc giữa chúng. Nó giúp đội ngũ biết mô hình nào là nguồn cung cấp thông tin, mô hình nào tiêu thụ thông tin và cần cơ chế bảo vệ nào khi tích hợp.
+When a business workflow spans multiple Bounded Contexts, the contexts must exchange information. A **Context Map** describes the contexts and dependencies between them. It helps the team know which model supplies information, which model consumes it, and what protective mechanisms are needed during integration.
 
-Một số quan hệ và mẫu tích hợp thường gặp:
+Common relationships and integration patterns include:
 
-| Quan hệ hoặc mẫu | Cách hoạt động | Khi phù hợp |
+| Relationship or Pattern | How It Works | When Suitable |
 |---|---|---|
-| Partnership | Hai đội phụ thuộc lẫn nhau và phối hợp kế hoạch thay đổi | Hai context cần đồng bộ để cùng đạt mục tiêu |
-| Shared Kernel | Hai context chia sẻ một phần mô hình nhỏ, được hai bên cùng quản lý | Có thể duy trì sự phối hợp chặt chẽ và chấp nhận chi phí đồng bộ |
-| Customer-Supplier | Context upstream cung cấp năng lực hoặc dữ liệu; downstream nêu nhu cầu với upstream | Một context phụ thuộc vào sản phẩm của context khác |
-| Conformist | Downstream chấp nhận mô hình upstream để giảm chi phí thương lượng | Không có khả năng thực tế để thay đổi hợp đồng upstream |
-| Anti-Corruption Layer (ACL) | Lớp chuyển đổi bảo vệ mô hình nội bộ khỏi khái niệm và cấu trúc bên ngoài | Tích hợp với hệ thống cũ, đối tác hoặc mô hình không phù hợp |
-| Open Host Service và Published Language | Upstream cung cấp giao diện ổn định và ngôn ngữ trao đổi được công bố | Nhiều consumer cần tích hợp qua một hợp đồng rõ ràng |
-| Separate Ways | Hai phần không tích hợp khi lợi ích tích hợp thấp hơn chi phí | Có thể chấp nhận dữ liệu hoặc quy trình độc lập |
+| Partnership | Two teams depend on each other and coordinate change plans | Two contexts need synchronization to reach a shared goal |
+| Shared Kernel | Two contexts share a small part of the model managed jointly by both sides | Close coordination can be maintained and sync cost is acceptable |
+| Customer-Supplier | Upstream context supplies capability or data; downstream voices needs to upstream | One context depends on another context's output |
+| Conformist | Downstream adopts the upstream model to reduce negotiation cost | No practical ability to change the upstream contract |
+| Anti-Corruption Layer (ACL) | A translation layer protecting the internal model from external concepts and structures | Integrating with legacy systems, partners, or ill-fitting models |
+| Open Host Service and Published Language | Upstream exposes a stable interface and published exchange language | Many consumers need to integrate through an explicit contract |
+| Separate Ways | Two parts do not integrate when integration cost outweighs benefit | Independent data or processes are acceptable |
 
-Ví dụ, Ordering Context có thể phát ra thông tin đơn hàng đã được đặt. Inventory Context cần thông tin đó để giữ hàng. Nếu mô hình của hệ thống tồn kho khác với mô hình đơn hàng, Inventory có thể dùng ACL để chuyển thông điệp bên ngoài thành khái niệm nội bộ như `StockReservationRequest`. Nhờ vậy, thay đổi trong cấu trúc đơn hàng không buộc mô hình tồn kho phải thay đổi theo.
+For example, Ordering Context may emit information about a placed order. Inventory Context needs that information to reserve stock. If the inventory system's model differs from the order model, Inventory can use an ACL to translate external messages into an internal concept like `StockReservationRequest`. Thus, changes in the order structure do not force the inventory model to change along with it.
 
-Context Map không chỉ là sơ đồ kỹ thuật. Nó còn thể hiện quyền sở hữu, mức độ phụ thuộc và cách các đội phối hợp khi hợp đồng thay đổi.
+A Context Map is not just a technical diagram. It also reflects ownership, dependency strength, and how teams coordinate when contracts evolve.
 
-## 3. Thiết kế chiến thuật: làm cho mô hình nghiệp vụ hoạt động trong mã
+## 3. Tactical Design: Making the Business Model Work in Code
 
-Sau khi xác định Bounded Context và ngôn ngữ của nó, đội ngũ thiết kế các thành phần bên trong context. Mục tiêu là đặt dữ liệu và hành vi ở nơi phù hợp, đồng thời bảo vệ những quy tắc nghiệp vụ quan trọng.
+Once a Bounded Context and its language are defined, the team designs components inside the context. The goal is to place data and behavior in the right places while protecting critical business rules.
 
-### 3.1. Entity: đối tượng có danh tính
+### 3.1. Entity: An Object with Identity
 
-**Entity** là đối tượng được nhận diện bằng danh tính xuyên suốt vòng đời, ngay cả khi các thuộc tính của nó thay đổi.
+An **Entity** is an object identified by identity throughout its lifecycle, even as its attributes change.
 
-Ví dụ, một đơn hàng có mã `ORD-1001`. Trạng thái của đơn có thể chuyển từ Draft sang Placed rồi Shipped, nhưng nó vẫn là cùng một đơn hàng. Vì vậy, hai đơn hàng không trở thành một chỉ vì chúng có cùng khách hàng, ngày tạo và tổng tiền.
+For example, an order has code `ORD-1001`. Its status may move from Draft to Placed and then Shipped, yet it remains the same order. Therefore, two orders do not become one simply because they share the same customer, creation date, and total amount.
 
-Entity thường có:
+An Entity typically has:
 
-- Một định danh ổn định.
-- Trạng thái có thể thay đổi theo vòng đời.
-- Hành vi kiểm soát những thay đổi hợp lệ.
-- Quy tắc so sánh dựa trên định danh trong phạm vi mô hình.
+- A stable identifier.
+- Mutable state over its lifecycle.
+- Behavior controlling valid changes.
+- Equality rules based on identity within the model's scope.
 
-Không nên biến mọi bản ghi cơ sở dữ liệu thành Entity. Nếu một khái niệm chỉ được xác định bằng các giá trị của nó và không có vòng đời riêng, Value Object có thể phù hợp hơn.
+Do not turn every database record into an Entity. If a concept is defined solely by its values and has no independent lifecycle, a Value Object may be more appropriate.
 
-### 3.2. Value Object: đối tượng được xác định bằng giá trị
+### 3.2. Value Object: An Object Defined by Value
 
-**Value Object** không có danh tính riêng. Hai Value Object được xem là bằng nhau khi các giá trị cấu thành của chúng bằng nhau theo quy tắc của mô hình.
+A **Value Object** has no separate identity. Two Value Objects are considered equal when their constituent values are equal according to the model's rules.
 
-Ví dụ:
+Examples:
 
 - `Money(amount, currency)`.
 - `Address(street, city, postalCode)`.
 - `DateRange(start, end)`.
 - `Quantity(value, unit)`.
 
-Value Object thường nên bất biến: khi cần thay đổi, tạo ra giá trị mới. Cách làm này giảm trạng thái chia sẻ có thể bị thay đổi ngoài ý muốn và giúp kiểm tra quy tắc tại thời điểm khởi tạo.
+Value Objects should generally be immutable: when a change is needed, create a new value. This reduces shared mutable state that could be altered unintentionally and allows rule validation at creation time.
 
-Ví dụ Java:
+Java example:
 
 ```java
 public record Money(BigDecimal amount, Currency currency) {
@@ -157,36 +157,36 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-Đoạn mã thể hiện hai đặc điểm: `Money` không cần định danh riêng và phép cộng kiểm tra hai khoản tiền cùng loại tiền tệ. Những quy tắc như có cho phép số âm hay không, số chữ số thập phân tối đa và cách làm tròn phải được xác định theo nghiệp vụ của context, không nên áp đặt một quy tắc chung cho mọi hệ thống.
+The snippet demonstrates two traits: `Money` needs no separate identity, and addition checks that both amounts share the same currency. Rules such as whether negative amounts are allowed, maximum decimal places, and rounding behavior must be determined by the context's business rules rather than imposing one universal rule across every system.
 
-### 3.3. Aggregate: ranh giới bảo vệ tính nhất quán
+### 3.3. Aggregate: A Boundary Protecting Consistency
 
-**Aggregate** là một cụm đối tượng được quản lý như một đơn vị nhất quán nghiệp vụ. Mỗi Aggregate có một **Aggregate Root** làm cửa vào để bên ngoài tương tác với cụm đó.
+An **Aggregate** is a cluster of objects managed as a single business consistency unit. Each Aggregate has an **Aggregate Root** acting as the gateway for external interaction with the cluster.
 
-Aggregate Root chịu trách nhiệm bảo vệ các **invariant** — những điều kiện phải luôn đúng sau mỗi thao tác được chấp nhận. Ví dụ, trong Ordering Context:
+The Aggregate Root is responsible for enforcing **invariants**—conditions that must always hold true after every accepted operation. For instance, in Ordering Context:
 
-- Đơn hàng đã gửi không được thêm dòng hàng.
-- Đơn hàng phải có ít nhất một dòng hàng trước khi được đặt.
-- Số lượng của mỗi dòng hàng phải lớn hơn 0.
-- Tổng tiền phải được tính từ các dòng hàng và chính sách giá hợp lệ.
+- A submitted order cannot have lines added.
+- An order must have at least one line before being placed.
+- The quantity of each line must be greater than 0.
+- The total amount must be computed from valid order lines and pricing policies.
 
-Bên ngoài gọi hành vi trên `Order` (Aggregate Root), thay vì tự ý sửa danh sách `OrderLine` bên trong. Root kiểm tra trạng thái và điều kiện trước khi chấp nhận thay đổi.
+External code invokes behavior on `Order` (the Aggregate Root) rather than directly mutating the internal `OrderLine` list. The Root checks state and conditions before accepting any change.
 
-Một Aggregate không nên chứa mọi đối tượng có liên quan về mặt nghiệp vụ. Ranh giới quá lớn khiến nhiều thao tác phải khóa và cập nhật cùng lúc, làm giảm khả năng mở rộng. Ranh giới quá nhỏ lại có thể khiến invariant bị chia cắt và khó bảo vệ. Hãy chọn ranh giới dựa trên những quy tắc cần được bảo đảm nhất quán trong một giao dịch.
+An Aggregate should not contain every business-related object. An overly large boundary forces many operations to lock and update together, hurting scalability. An overly small boundary can split invariants apart and make them hard to enforce. Choose boundaries based on rules that must remain consistent within a single transaction.
 
-Một số nguyên tắc hữu ích:
+Useful guidelines:
 
-- Truy cập Aggregate thông qua Root.
-- Giữ các invariant của Aggregate bên trong hành vi của Root.
-- Tham chiếu Aggregate khác bằng định danh khi phù hợp, thay vì nạp cả đồ thị đối tượng vào cùng một Aggregate.
-- Dùng giao dịch nhất quán cho một Aggregate; phối hợp giữa nhiều Aggregate thường cần cơ chế khác như Domain Event, quy trình điều phối hoặc eventual consistency.
-- Giữ Aggregate đủ nhỏ để các thay đổi thường xuyên không tạo ra xung đột không cần thiết.
+- Access the Aggregate through its Root.
+- Keep Aggregate invariants inside the Root's behaviors.
+- Reference other Aggregates by ID when appropriate instead of loading an entire object graph into one Aggregate.
+- Use a consistent transaction per Aggregate; coordinating across multiple Aggregates typically requires mechanisms like Domain Events, orchestration workflows, or eventual consistency.
+- Keep Aggregates small enough that frequent changes do not cause unnecessary contention.
 
-### 3.4. Repository: nạp và lưu Aggregate
+### 3.4. Repository: Loading and Saving Aggregates
 
-**Repository** cung cấp cách làm việc với Aggregate như một tập hợp đối tượng nghiệp vụ. Mã nghiệp vụ có thể yêu cầu tìm hoặc lưu một Aggregate mà không cần biết dữ liệu được lưu trong SQL, document database hay một cơ chế khác.
+A **Repository** provides a way to work with Aggregates as a collection of domain objects. Business code can request finding or saving an Aggregate without knowing whether data is stored in SQL, a document database, or another mechanism.
 
-Ví dụ:
+Example:
 
 ```java
 public interface OrderRepository {
@@ -195,77 +195,77 @@ public interface OrderRepository {
 }
 ```
 
-Phần triển khai cụ thể có thể nằm ở tầng hạ tầng và sử dụng JPA, JDBC hoặc công nghệ lưu trữ khác. Domain hoặc application layer phụ thuộc vào hợp đồng cần thiết; chi tiết cơ sở dữ liệu không nên rò rỉ vào quy tắc nghiệp vụ.
+The concrete implementation can reside in the infrastructure layer using JPA, JDBC, or another storage technology. The domain or application layer depends only on the required contract; database details should not leak into business rules.
 
-Repository thường được định nghĩa cho Aggregate Root, không nhất thiết tạo một repository cho từng bảng hoặc từng Entity con. Những truy vấn đọc phục vụ màn hình, báo cáo hoặc tìm kiếm phức tạp có thể dùng query service hoặc read model riêng, thay vì ép mọi nhu cầu đọc đi qua Repository của Aggregate.
+Repositories are usually defined per Aggregate Root, rather than creating a repository for every table or child Entity. Read queries serving UI screens, reports, or complex searches can use dedicated query services or read models instead of forcing every read requirement through an Aggregate Repository.
 
-### 3.5. Domain Event: ghi nhận một sự việc nghiệp vụ đã xảy ra
+### 3.5. Domain Event: Recording a Business Occurrence
 
-**Domain Event** biểu diễn một sự việc có ý nghĩa đối với nghiệp vụ và đã xảy ra. Tên sự kiện thường dùng thì quá khứ, chẳng hạn:
+A **Domain Event** represents something meaningful to the business that has already happened. Event names typically use the past tense, such as:
 
 - `OrderPlaced`.
 - `PaymentAuthorized`.
 - `StockReserved`.
 - `ShipmentDispatched`.
 
-Sự kiện giúp các phần của mô hình phản ứng với một thay đổi mà không cần gắn chặt mọi hành vi vào cùng một đối tượng. Ví dụ, khi đơn hàng được đặt, Ordering Context có thể ghi nhận `OrderPlaced`; một handler trong cùng context có thể cập nhật quy trình nội bộ hoặc tạo thông tin cần phát ra cho context khác.
+Events allow parts of the model to react to a change without tightly coupling every behavior into the same object. For instance, when an order is placed, Ordering Context can record `OrderPlaced`; a handler within the same context can update an internal process or generate information to publish to other contexts.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Domain Event** mô tả sự việc trong mô hình của một Bounded Context. Nó có thể được xử lý nội bộ.
-- **Integration Event** là hợp đồng được công bố để context hoặc hệ thống khác tiêu thụ. Nó cần được thiết kế ổn định, có phiên bản và không nên phụ thuộc trực tiếp vào cấu trúc lớp nội bộ.
+- **Domain Event:** describes an occurrence within a Bounded Context's model. It may be handled internally.
+- **Integration Event:** a published contract for other contexts or external systems to consume. It must be designed stably, versioned, and should not directly depend on internal class structures.
 
-Một Domain Event có thể là nguồn để tạo Integration Event, nhưng hai khái niệm không nhất thiết là cùng một kiểu dữ liệu. Khi phát sự kiện ra ngoài, hệ thống cần tính đến việc lưu dữ liệu và gửi thông điệp có thể thất bại ở hai thời điểm khác nhau. Mẫu Transactional Outbox thường được dùng để ghi thay đổi nghiệp vụ và thông điệp cần phát trong cùng giao dịch cơ sở dữ liệu, sau đó một tiến trình riêng gửi thông điệp. Consumer cũng nên xử lý lặp an toàn vì thông điệp có thể được giao nhiều lần.
+A Domain Event can serve as the source for generating an Integration Event, but the two concepts do not have to be the same data type. When publishing events externally, the system must account for data persistence and message sending failing at different times. The Transactional Outbox pattern is commonly used to write the business change and the outgoing message in the same database transaction, after which a separate process dispatches the message. Consumers should also handle duplicates safely since messages may be delivered more than once.
 
-Domain Event không đồng nghĩa với Event Sourcing. Có thể dùng Domain Event trong một hệ thống lưu trạng thái hiện tại bằng cơ sở dữ liệu thông thường. Event Sourcing là một lựa chọn kiến trúc khác, trong đó chuỗi sự kiện được lưu làm nguồn dữ liệu chính để tái tạo trạng thái.
+Domain Events are not the same as Event Sourcing. You can use Domain Events in a system that stores current state in a conventional database. Event Sourcing is a different architectural choice in which a sequence of events is stored as the primary source of truth to reconstruct state.
 
-### 3.6. Domain Service: hành vi không thuộc tự nhiên về một Entity hay Value Object
+### 3.6. Domain Service: Behavior Not Naturally Belonging to an Entity or Value Object
 
-Một số quy tắc nghiệp vụ liên quan đến nhiều đối tượng nhưng không thuộc rõ về một Entity hoặc Value Object cụ thể. Khi hành vi đó thực sự thuộc domain, có thể biểu diễn bằng **Domain Service**.
+Some business rules involve multiple objects yet do not clearly belong to a specific Entity or Value Object. When such behavior genuinely belongs to the domain, it can be expressed as a **Domain Service**.
 
-Ví dụ, chính sách xác định phí vận chuyển có thể cần trọng lượng, địa chỉ giao hàng, loại dịch vụ và chính sách của nhà vận chuyển. Nếu đặt hành vi này vào `Order` sẽ khiến Order gánh trách nhiệm không thuộc vòng đời của nó. Một `ShippingFeePolicy` hoặc domain service phù hợp có thể diễn đạt quy tắc đó rõ hơn.
+For example, a shipping fee calculation policy may require weight, delivery address, service tier, and carrier policies. Putting this behavior on `Order` would burden Order with responsibilities outside its lifecycle. A `ShippingFeePolicy` or suitable domain service can express that rule more clearly.
 
-Domain Service nên thể hiện một hành vi nghiệp vụ có tên và có ý nghĩa. Không nên biến nó thành nơi chứa mọi logic bị bỏ ra khỏi Entity; các hành vi gắn với vòng đời của Entity vẫn nên ở chính Entity đó.
+A Domain Service should represent a named, meaningful business behavior. Avoid turning it into a dumping ground for logic stripped out of Entities; behaviors tied to an Entity's lifecycle should remain on that Entity.
 
-## 4. Kết hợp hai mức thiết kế qua ví dụ đặt hàng
+## 4. Combining Both Levels Through an Ordering Example
 
-Giả sử hệ thống thương mại điện tử cần xử lý một đơn hàng từ lúc khách đặt đến lúc giao hàng.
+Suppose an e-commerce system needs to process an order from placement through delivery.
 
-### Bước 1: Phân chia bài toán ở mức chiến lược
+### Step 1: Partition the Problem Strategically
 
-Đội ngũ xác định một số Subdomain:
+The team identifies several Subdomains:
 
-- Ordering: tiếp nhận và quản lý đơn hàng.
-- Payment: ủy quyền, thu tiền và hoàn tiền.
-- Inventory: quản lý lượng hàng có thể bán và giữ hàng.
-- Shipping: lập và theo dõi lô giao hàng.
+- Ordering: receiving and managing orders.
+- Payment: authorizing, capturing, and refunding money.
+- Inventory: managing sellable stock and reservations.
+- Shipping: scheduling and tracking delivery shipments.
 
-Sau khi đánh giá chiến lược kinh doanh, đội ngũ có thể xác định năng lực nào là Core Domain, năng lực nào là Supporting hoặc Generic. Phân loại này phụ thuộc vào lợi thế cạnh tranh thực tế của doanh nghiệp.
+After assessing business strategy, the team can determine which capabilities are Core Domain, Supporting, or Generic. This classification depends on the company's actual competitive advantage.
 
-### Bước 2: Xác định Bounded Context và ngôn ngữ
+### Step 2: Define Bounded Contexts and Language
 
-Mỗi phần có mô hình riêng:
+Each area has its own model:
 
-| Context | Khái niệm trung tâm | Trách nhiệm |
+| Context | Central Concepts | Responsibility |
 |---|---|---|
-| Ordering | Order, OrderLine, CustomerOrder | Quản lý nội dung và trạng thái đơn hàng |
-| Payment | Payment, Authorization, Refund | Quản lý giao dịch tiền |
-| Inventory | StockItem, Reservation | Quản lý lượng hàng và việc giữ hàng |
-| Shipping | Shipment, Parcel, Delivery | Quản lý việc giao hàng |
+| Ordering | Order, OrderLine, CustomerOrder | Managing order contents and status |
+| Payment | Payment, Authorization, Refund | Managing monetary transactions |
+| Inventory | StockItem, Reservation | Managing stock quantities and reservations |
+| Shipping | Shipment, Parcel, Delivery | Managing deliveries |
 
-Một `Order` trong Ordering không phải là một `Payment` trong Payment. Payment có thể giữ `orderId` để biết giao dịch liên quan đến đơn nào, nhưng không cần dùng chung toàn bộ Entity `Order` của Ordering. Tương tự, Shipping có vòng đời `Shipment` của riêng nó.
+An `Order` in Ordering is not a `Payment` in Payment. Payment may hold an `orderId` to know which order a transaction relates to, without sharing Ordering's entire `Order` Entity. Likewise, Shipping maintains its own `Shipment` lifecycle.
 
-### Bước 3: Thiết kế chiến thuật cho Ordering Context
+### Step 3: Tactical Design for Ordering Context
 
-Trong Ordering:
+In Ordering:
 
-- `Order` là Entity và Aggregate Root vì có định danh, vòng đời và các quy tắc cần bảo vệ.
-- `OrderLine` có thể là Value Object nếu không có định danh và vòng đời độc lập trong mô hình này.
-- `Money` là Value Object để biểu diễn tiền và kiểm tra phép toán.
-- `OrderRepository` nạp và lưu Aggregate `Order`.
-- `OrderPlaced` là Domain Event khi đơn hàng chuyển hợp lệ sang trạng thái đã đặt.
+- `Order` is an Entity and Aggregate Root because it has identity, lifecycle, and rules to enforce.
+- `OrderLine` can be a Value Object if it has no independent identity and lifecycle in this model.
+- `Money` is a Value Object representing monetary amounts and validating operations.
+- `OrderRepository` loads and saves the `Order` Aggregate.
+- `OrderPlaced` is a Domain Event emitted when the order validly transitions to the placed state.
 
-Một phác thảo hành vi của Aggregate Root:
+A sketch of the Aggregate Root's behavior:
 
 ```java
 public class Order {
@@ -307,103 +307,102 @@ public class Order {
 }
 ```
 
-Đây là phần minh họa cho cách đặt quy tắc bên trong Aggregate Root. Các kiểu `OrderId`, `CustomerId`, `OrderLine`, `OrderStatus`, `DomainEvent` và `OrderPlaced` cần được định nghĩa theo mô hình thực tế. Application Service có thể lấy thời điểm từ `Clock`, gọi `place`, lưu Aggregate qua Repository và điều phối việc xử lý các sự kiện sau khi giao dịch lưu thành công.
+This snippet illustrates placing rules inside the Aggregate Root. Types such as `OrderId`, `CustomerId`, `OrderLine`, `OrderStatus`, `DomainEvent`, and `OrderPlaced` must be defined according to the actual model. An Application Service can obtain the timestamp from a `Clock`, invoke `place`, persist the Aggregate via the Repository, and coordinate handling events after the persistence transaction commits.
 
-### Bước 4: Tích hợp giữa các context
+### Step 4: Integrating Between Contexts
 
-Sau khi Ordering lưu đơn thành công, hệ thống có thể công bố Integration Event tương ứng để các context khác tiếp tục xử lý. Ví dụ:
+After Ordering successfully saves the order, the system can publish the corresponding Integration Event so other contexts continue processing. For example:
 
 ```mermaid
 sequenceDiagram
-    participant Client as Khách hàng
+    participant Client as Customer
     participant O as Ordering
     participant DB as Ordering DB / Outbox
     participant I as Inventory
     participant P as Payment
 
-    Client->>O: Đặt đơn hàng
-    O->>O: Kiểm tra invariant của Order
-    O->>DB: Lưu Order và thông điệp Outbox
-    DB-->>O: Commit thành công
+    Client->>O: Place order
+    O->>O: Verify Order invariants
+    O->>DB: Save Order and Outbox message
+    DB-->>O: Commit succeeded
     O-->>I: OrderPlaced (integration event)
     O-->>P: OrderPlaced (integration event)
-    I->>I: Tạo yêu cầu giữ hàng
-    P->>P: Tạo yêu cầu thanh toán
+    I->>I: Create stock reservation request
+    P->>P: Create payment request
 ```
 
-Sơ đồ chỉ minh họa luồng khởi đầu. Trong hệ thống thực tế, giữ hàng và thanh toán có thể hoàn tất ở các thời điểm khác nhau; một bước có thể thất bại hoặc được thử lại. Khi đó, đội ngũ cần mô hình hóa trạng thái chờ, timeout, retry, xử lý trùng thông điệp và cách bù trừ nghiệp vụ. Không nên giả định rằng nhiều Bounded Context có thể cùng tham gia một giao dịch cơ sở dữ liệu nguyên tử.
+The diagram only illustrates the initial flow. In a real system, stock reservation and payment may complete at different times; one step may fail or be retried. In that case, the team needs to model pending states, timeouts, retries, duplicate message handling, and business compensation. You should not assume multiple Bounded Contexts can participate in a single atomic database transaction.
 
-Ví dụ này cho thấy hai mức thiết kế làm việc cùng nhau: thiết kế chiến lược xác định Ordering, Inventory và Payment là các context có mô hình riêng; thiết kế chiến thuật xác định cách `Order` bảo vệ quy tắc bên trong Ordering; Integration Event kết nối các context mà không buộc chúng chia sẻ cùng một mô hình nội bộ.
+This example shows the two design levels working together: strategic design establishes Ordering, Inventory, and Payment as contexts with separate models; tactical design defines how `Order` enforces rules inside Ordering; Integration Events connect contexts without forcing them to share the same internal model.
 
-## 5. Quy trình áp dụng trong một dự án
+## 5. Process for Applying in a Project
 
-Một quy trình thực tế có thể đi theo các bước sau và lặp lại khi hiểu biết thay đổi:
+A practical workflow can follow these steps and iterate as understanding evolves:
 
-1. **Khám phá domain:** trao đổi với chuyên gia nghiệp vụ, tìm mục tiêu, thuật ngữ, quy trình, ngoại lệ và điểm gây khó khăn.
-2. **Nhận diện Subdomain:** chia bài toán thành các năng lực nghiệp vụ; đánh giá Core, Supporting và Generic theo chiến lược của tổ chức.
-3. **Đề xuất Bounded Context:** tìm nơi thuật ngữ, quy tắc và mô hình có ý nghĩa nhất quán; ghi nhận quyền sở hữu và ranh giới trách nhiệm.
-4. **Lập Context Map:** xác định phụ thuộc, hướng trao đổi dữ liệu, hợp đồng tích hợp và nơi cần ACL.
-5. **Xây dựng Ubiquitous Language:** thống nhất tên gọi trong trao đổi, tài liệu, mã nguồn và kịch bản kiểm thử của từng context.
-6. **Mô hình hóa hành vi quan trọng:** xác định Entity, Value Object, Aggregate, invariant và các hành vi nghiệp vụ.
-7. **Thiết kế lưu trữ và sự kiện:** xác định Repository cho Aggregate Root, Domain Event nội bộ và Integration Event cần công bố.
-8. **Kiểm chứng bằng kịch bản:** đi qua luồng thành công, thất bại, hủy, thử lại và các trường hợp biên cùng chuyên gia nghiệp vụ.
-9. **Điều chỉnh mô hình:** nếu quy tắc khó diễn đạt, Aggregate quá lớn hoặc phụ thuộc giữa context quá chặt, xem lại cả thiết kế chiến thuật lẫn chiến lược.
+1. **Discover the domain:** collaborate with domain experts to uncover goals, terminology, workflows, exceptions, and pain points.
+2. **Identify Subdomains:** break the problem into business capabilities; evaluate Core, Supporting, and Generic according to organizational strategy.
+3. **Propose Bounded Contexts:** find where terminology, rules, and models have consistent meaning; record ownership and responsibility boundaries.
+4. **Create a Context Map:** identify dependencies, data flow directions, integration contracts, and where an ACL is needed.
+5. **Build Ubiquitous Language:** align on naming across discussions, docs, code, and test scenarios for each context.
+6. **Model key behaviors:** define Entities, Value Objects, Aggregates, invariants, and business behaviors.
+7. **Design persistence and events:** define Repositories for Aggregate Roots, internal Domain Events, and published Integration Events.
+8. **Validate with scenarios:** walk through success, failure, cancellation, retry, and edge-case flows with domain experts.
+9. **Refine the model:** if rules are hard to express, Aggregates are too large, or inter-context dependencies are too tight, revisit both tactical and strategic designs.
 
-Không nhất thiết phải hoàn tất một sơ đồ toàn doanh nghiệp rồi mới viết mã. Có thể bắt đầu từ một luồng nghiệp vụ quan trọng, làm rõ context liên quan, mô hình hóa đủ sâu để kiểm chứng, sau đó mở rộng dần.
+You do not need to finish an enterprise-wide diagram before writing code. You can start with an important business flow, clarify relevant contexts, model deeply enough to validate, and then expand gradually.
 
-## 6. Những sai lầm thường gặp
+## 6. Common Mistakes
 
-**Dùng một mô hình toàn cục cho mọi bộ phận.** Các bộ phận có thể dùng cùng một từ nhưng nói về những khái niệm khác nhau. Hãy xác định context và quy tắc dịch giữa chúng thay vì ép tất cả dùng một Entity chung.
+**Using one global model for all departments.** Different departments may use the same word while referring to different concepts. Define contexts and translation rules between them instead of forcing everyone onto one shared Entity.
 
-**Đồng nhất Bounded Context với microservice.** Ranh giới mô hình cần được hiểu trước; quyết định triển khai phân tán còn phải xét vận hành, tải, độ độc lập và chi phí giao tiếp.
+**Equating Bounded Context with microservice.** Model boundaries must be understood first; distributed deployment decisions also require considering operations, load, independence, and communication cost.
 
-**Bắt đầu bằng sơ đồ lớp hoặc bảng dữ liệu.** Cấu trúc lưu trữ không tự nói lên ý nghĩa nghiệp vụ. Hãy bắt đầu từ hành vi, quy tắc và ngôn ngữ của chuyên gia nghiệp vụ.
+**Starting with class diagrams or database tables.** Storage structures do not inherently convey business meaning. Start from behaviors, rules, and domain experts' language.
 
-**Để Aggregate quá lớn.** Một Aggregate chứa quá nhiều khái niệm khiến giao dịch dễ xung đột và thay đổi khó độc lập. Chỉ gom các đối tượng cần được bảo vệ cùng nhau bởi invariant.
+**Making Aggregates too large.** An Aggregate containing too many concepts causes frequent transaction contention and makes independent changes harder. Group only objects that must be protected together by invariants.
 
-**Để logic nghiệp vụ nằm rải rác ở controller và service tổng quát.** Khi mọi quy tắc nằm ngoài mô hình, Entity trở thành túi dữ liệu và trạng thái có thể bị thay đổi theo cách không hợp lệ. Hãy đặt hành vi gần dữ liệu và vòng đời mà nó quản lý.
+**Scattering business logic across controllers and generic services.** When all rules live outside the model, Entities become passive data bags and state can be mutated into invalid combinations. Keep behavior close to the data and lifecycle it manages.
 
-**Tạo Repository cho mọi lớp hoặc mọi bảng.** Repository phục vụ việc nạp và lưu Aggregate Root. Truy vấn đọc chuyên biệt có thể có cơ chế riêng.
+**Creating a Repository for every class or every table.** Repositories exist to load and save Aggregate Roots. Specialized read queries can use dedicated mechanisms.
 
-**Phát sự kiện cho mọi thay đổi kỹ thuật.** Domain Event nên diễn đạt sự việc có ý nghĩa nghiệp vụ, chẳng hạn `OrderPlaced`, thay vì chỉ phản ánh một cột vừa được cập nhật.
+**Emitting events for every technical change.** A Domain Event should express a meaningful business occurrence, such as `OrderPlaced`, rather than merely reflecting that a column was updated.
 
-**Coi Domain Event là Integration Event hoặc Event Sourcing.** Đây là các khái niệm liên quan nhưng khác mục đích. Cần xác định rõ sự kiện nào dùng nội bộ, sự kiện nào là hợp đồng bên ngoài và dữ liệu nào là nguồn trạng thái chính.
+**Treating Domain Events as Integration Events or Event Sourcing.** These are related concepts with different purposes. Clearly determine which events are internal, which serve as external contracts, and which data serves as the primary source of state.
 
-**Xem Context Map là sơ đồ tĩnh.** Quan hệ giữa các context có thể đổi khi chiến lược, đội ngũ hoặc hệ thống tích hợp thay đổi. Hãy cập nhật bản đồ cùng với thay đổi thực tế.
+**Treating the Context Map as a static diagram.** Relationships between contexts can shift as strategy, teams, or integrated systems change. Update the map alongside real-world changes.
 
-## 7. Checklist đánh giá thiết kế
+## 7. Design Evaluation Checklist
 
-Trước khi triển khai một phần nghiệp vụ, đội ngũ có thể dùng các câu hỏi sau để kiểm tra.
+Before implementing a business feature, the team can use these questions to check:
 
-**Ở mức chiến lược:**
+**At the strategic level:**
 
-- Domain và các Subdomain đã được mô tả bằng ngôn ngữ nghiệp vụ chưa?
-- Đội ngũ có lý do rõ ràng khi phân loại Core, Supporting và Generic không?
-- Mỗi Bounded Context có phạm vi, trách nhiệm và ngôn ngữ nhất quán chưa?
-- Những thuật ngữ trùng tên nhưng khác nghĩa đã được phân biệt chưa?
-- Context Map cho biết phụ thuộc và cách tích hợp giữa các context chưa?
-- Có nơi nào cần ACL để bảo vệ mô hình nội bộ không?
+- Are the Domain and Subdomains described in business language?
+- Does the team have clear reasoning for classifying Core, Supporting, and Generic?
+- Does each Bounded Context have a consistent scope, responsibility, and language?
+- Have homonymous terms with different meanings been distinguished?
+- Does the Context Map show dependencies and integration styles between contexts?
+- Is an ACL needed anywhere to protect an internal model?
 
-**Ở mức chiến thuật:**
+**At the tactical level:**
 
-- Đối tượng nào cần danh tính và vòng đời riêng để trở thành Entity?
-- Khái niệm nào chỉ được xác định bằng giá trị và phù hợp làm Value Object?
-- Aggregate Root nào chịu trách nhiệm bảo vệ từng invariant?
-- Ranh giới Aggregate có đủ nhỏ và phù hợp với giao dịch nhất quán không?
-- Repository có phục vụ Aggregate Root và che giấu chi tiết lưu trữ không?
-- Domain Event có diễn đạt một sự việc nghiệp vụ đã xảy ra không?
-- Integration Event có hợp đồng ổn định và được xử lý an toàn khi gửi lặp không?
+- Which objects require separate identity and lifecycle to become Entities?
+- Which concepts are defined solely by value and suited to be Value Objects?
+- Which Aggregate Root is responsible for enforcing each invariant?
+- Are Aggregate boundaries small enough and aligned with consistent transactions?
+- Do Repositories serve Aggregate Roots and hide storage details?
+- Do Domain Events express business occurrences that have happened?
+- Do Integration Events have stable contracts and handle duplicate delivery safely?
 
-**Ở ranh giới giữa hai mức:**
+**At the boundary between levels:**
 
-- Mô hình chiến thuật có dùng đúng ngôn ngữ của Bounded Context không?
-- Các context có trao đổi qua hợp đồng đã xác định thay vì phụ thuộc trực tiếp vào mô hình nội bộ của nhau không?
-- Khi một quy tắc thay đổi, đội ngũ có biết context và Aggregate nào chịu trách nhiệm không?
-- Kịch bản nghiệp vụ có thể được chuyên gia xác nhận và chuyển thành kiểm thử không?
+- Does the tactical model use the exact language of its Bounded Context?
+- Do contexts communicate through defined contracts instead of depending directly on each other's internal models?
+- When a rule changes, does the team know which context and Aggregate own it?
+- Can business scenarios be confirmed by experts and converted into tests?
 
-## 8. Kết luận
+## 8. Conclusion
 
-Thiết kế chiến lược giúp đội ngũ chia miền nghiệp vụ thành những phạm vi có trách nhiệm và ngôn ngữ rõ ràng. Thiết kế chiến thuật giúp mỗi phạm vi biểu diễn hành vi bằng Entity, Value Object, Aggregate, Repository, Domain Service và Domain Event.
+Strategic design helps the team partition the business domain into scopes with clear responsibilities and language. Tactical design helps each scope express behavior using Entities, Value Objects, Aggregates, Repositories, Domain Services, and Domain Events.
 
-Một mô hình tốt cần cả hai. Ranh giới chiến lược rõ ràng giúp mô hình chiến thuật tập trung và ít phụ thuộc chéo. Mô hình chiến thuật phản ánh đúng nghiệp vụ giúp kiểm chứng các ranh giới chiến lược bằng hành vi thực tế. Đội ngũ nên xem chúng như hai góc nhìn liên tục hỗ trợ nhau trong quá trình khám phá, xây dựng và điều chỉnh phần mềm.
-
+A good model needs both. Clear strategic boundaries keep tactical models focused with minimal cross-dependencies. A tactical model that accurately reflects the business validates strategic boundaries through real behavior. Teams should view them as two mutually supporting perspectives throughout the cycle of discovering, building, and evolving software.

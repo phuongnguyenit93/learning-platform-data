@@ -1,20 +1,20 @@
-# Resolve, retrieve và tạo classpath theo Ivy configuration
+# Resolving, Retrieving, and Building Classpaths by Ivy Configuration
 
-Apache Ivy là công cụ quản lý dependency có thể tích hợp trực tiếp với Apache Ant. Ivy đọc mô tả module trong `ivy.xml`, giải quyết dependency trực tiếp và bắc cầu, lưu artifact vào cache, sau đó cho phép build lấy các thư viện cần thiết theo từng configuration.
+Apache Ivy is a dependency management tool that integrates directly with Apache Ant. Ivy reads the module descriptor in `ivy.xml`, resolves direct and transitive dependencies, stores artifacts in its cache, and lets the build obtain required libraries by configuration.
 
-Trong quy trình này, ba thao tác cần phân biệt rõ:
+In this workflow, three operations must be clearly distinguished:
 
-- **Resolve**: phân tích dependency graph cho configuration được yêu cầu, chọn phiên bản phù hợp và tải những artifact còn thiếu vào Ivy cache.
-- **Retrieve**: sao chép artifact đã resolve từ cache ra thư mục của dự án theo một mẫu đường dẫn.
-- **Tạo classpath**: tạo một Ant `Path` tham chiếu trực tiếp đến các artifact trong cache để task như `<javac>` hoặc `<java>` sử dụng.
+- **Resolve**: analyzes the dependency graph for the requested configuration, selects appropriate versions, and downloads missing artifacts into the Ivy cache.
+- **Retrieve**: copies resolved artifacts from the cache out to a project directory according to a path pattern.
+- **Building a classpath**: creates an Ant `Path` referencing artifacts directly in the cache for tasks such as `<javac>` or `<java>`.
 
-Ivy configuration quyết định nhóm dependency nào được chọn. Nhờ đó, compile, runtime và test có thể dùng những tập thư viện khác nhau mà vẫn chia sẻ cùng một mô tả dependency.
+Ivy configurations determine which group of dependencies is selected. As a result, compile, runtime, and test can use different sets of libraries while sharing a single dependency descriptor.
 
-## 1. Ivy configuration là gì?
+## 1. What Is an Ivy Configuration?
 
-Một module Ivy có thể khai báo nhiều configuration. Mỗi configuration mô tả một góc nhìn hoặc một nhóm dependency phục vụ một mục đích cụ thể. Các tên thường gặp là `compile`, `runtime`, `test`, `provided` hoặc `default`, nhưng tên configuration do module định nghĩa và không bị giới hạn ở các tên này.
+An Ivy module can declare multiple configurations. Each configuration describes a view or a group of dependencies serving a specific purpose. Common names are `compile`, `runtime`, `test`, `provided`, or `default`, though configuration names are defined by the module and are not restricted to these names.
 
-Ví dụ trong `ivy.xml`:
+Example in `ivy.xml`:
 
 ```xml
 <ivy-module version="2.0">
@@ -40,13 +40,13 @@ Ví dụ trong `ivy.xml`:
 </ivy-module>
 ```
 
-Trong ví dụ, `runtime` kế thừa `compile`, còn `test` kế thừa `runtime`. Vì vậy, configuration `test` bao gồm các dependency được khai báo cho `compile`, `runtime` và `test` theo quan hệ kế thừa. `compile` chỉ chứa dependency cần để biên dịch; `runtime` bổ sung thư viện chỉ cần khi chạy; `test` bổ sung thư viện kiểm thử.
+In this example, `runtime` extends `compile`, and `test` extends `runtime`. Consequently, the `test` configuration includes dependencies declared for `compile`, `runtime`, and `test` via inheritance. `compile` contains only dependencies needed to compile; `runtime` adds libraries needed only at runtime; `test` adds testing libraries.
 
-Các configuration không phải là Ant target. Target mô tả công việc cần thực thi trong build file; configuration mô tả tập dependency mà Ivy giải quyết cho một module.
+Configurations are not Ant targets. Targets describe work to execute in the build file; configurations describe sets of dependencies Ivy resolves for a module.
 
-### 1.1. Ý nghĩa của `extends`
+### 1.1. Meaning of `extends`
 
-Thuộc tính `extends` khai báo configuration hiện tại kế thừa configuration khác. Ví dụ:
+The `extends` attribute declares that the current configuration inherits another configuration. Example:
 
 ```xml
 <configurations>
@@ -56,7 +56,7 @@ Thuộc tính `extends` khai báo configuration hiện tại kế thừa configu
 </configurations>
 ```
 
-Quan hệ này có thể hình dung:
+This relationship can be visualized as:
 
 ```text
 compile
@@ -68,58 +68,58 @@ runtime
 test
 ```
 
-`runtime` bao gồm nội dung dependency của `compile`; `test` bao gồm nội dung của `runtime` và do đó cả `compile`. Đây là quan hệ kế thừa một chiều: dependency chỉ khai báo cho `test` không tự động trở thành dependency của `compile`.
+`runtime` includes the dependency contents of `compile`; `test` includes the contents of `runtime` and therefore `compile` as well. This is a one-way inheritance relationship: a dependency declared only for `test` does not automatically become a dependency of `compile`.
 
-Chỉ tạo quan hệ kế thừa khi tập dependency thực sự có quan hệ bao hàm. Nếu cấu hình runtime không nên kéo theo một thư viện chỉ dùng để biên dịch hoặc kiểm thử, hãy thiết kế các configuration và mapping phù hợp thay vì kế thừa máy móc.
+Only create inheritance relationships when dependency sets genuinely form subsets. If runtime should not pull in a compile-only or test-only library, design configurations and mappings accordingly rather than inheriting mechanically.
 
-### 1.2. Ánh xạ configuration của dependency
+### 1.2. Mapping Dependency Configurations
 
-Trong một dependency declaration, thuộc tính `conf` ánh xạ configuration của module hiện tại sang configuration của module được phụ thuộc.
+In a dependency declaration, the `conf` attribute maps a configuration of the current module to a configuration of the depended-on module.
 
-Ví dụ:
+Example:
 
 ```xml
 <dependency org="org.apache.commons" name="commons-lang3"
             rev="3.14.0" conf="compile->default"/>
 ```
 
-Phần bên trái `compile` là configuration của module hiện tại. Phần bên phải `default` là configuration được yêu cầu ở module `commons-lang3`. Khi Ivy resolve configuration `compile` của ứng dụng, dependency này được lấy theo configuration `default` của thư viện.
+The left side `compile` is the current module's configuration. The right side `default` is the configuration requested from `commons-lang3`. When Ivy resolves the application's `compile` configuration, this dependency is pulled via the library's `default` configuration.
 
-Một dependency có thể được ánh xạ vào nhiều configuration:
+A dependency can be mapped into multiple configurations:
 
 ```xml
 <dependency org="com.example" name="shared-api"
             rev="1.5" conf="compile->default;runtime->default"/>
 ```
 
-Ở đây cùng một thư viện được dùng trong cả `compile` và `runtime`. Có thể dùng ký hiệu wildcard hoặc mapping khác khi cần, nhưng khai báo tường minh thường dễ đọc hơn khi mới xây dựng module.
+Here, the same library is used in both `compile` and `runtime`. Wildcards or other mapping expressions can be used when needed, though explicit declarations are usually easier to read when first setting up a module.
 
-## 2. Chuẩn bị Ivy để Ant nhận diện các task
+## 2. Preparing Ivy so Ant Recognizes Its Tasks
 
-Ivy cung cấp các Ant task như `ivy:settings`, `ivy:resolve`, `ivy:retrieve`, `ivy:cachepath` và `ivy:report`. Ant cần nạp JAR của Ivy để nhận diện namespace task này.
+Ivy provides Ant tasks such as `ivy:settings`, `ivy:resolve`, `ivy:retrieve`, `ivy:cachepath`, and `ivy:report`. Ant must load the Ivy JAR to recognize this task namespace.
 
-Có thể cài JAR Ivy vào `${ANT_HOME}/lib`, hoặc thêm nó vào classpath khi chạy Ant, ví dụ:
+You can install the Ivy JAR into `${ANT_HOME}/lib`, or add it to the classpath when running Ant, for example:
 
 ```bash
 ant -lib tools/ivy/lib/ivy.jar resolve
 ```
 
-Khi JAR Ivy đã có trên classpath của Ant, khai báo namespace trong project:
+Once the Ivy JAR is on Ant's classpath, declare the namespace in the project:
 
 ```xml
 <project name="sample-app" default="resolve"
          xmlns:ivy="antlib:org.apache.ivy.ant">
-    <!-- Các target Ivy nằm ở đây. -->
+    <!-- Ivy targets go here. -->
 </project>
 ```
 
-Namespace `antlib:org.apache.ivy.ant` cho phép gọi task bằng tiền tố `ivy:`. Nếu Ant báo không tìm thấy namespace hoặc task Ivy, hãy kiểm tra Ivy JAR có được nạp đúng vào tiến trình Ant hay chưa và phiên bản JAR có tương thích với môi trường Java/Ant đang dùng không.
+The `antlib:org.apache.ivy.ant` namespace allows calling tasks with the `ivy:` prefix. If Ant reports that the namespace or Ivy tasks cannot be found, verify that the Ivy JAR is properly loaded into the Ant process and that the JAR version is compatible with your Java/Ant environment.
 
-## 3. Cấu hình repository bằng `ivysettings.xml`
+## 3. Configuring Repositories with `ivysettings.xml`
 
-Ivy cần biết nơi tìm metadata và artifact. Cấu hình resolver thường được đặt trong `ivysettings.xml`.
+Ivy needs to know where to find metadata and artifacts. Resolver configuration is typically placed in `ivysettings.xml`.
 
-Ví dụ sử dụng Maven Central thông qua resolver tương thích Maven 2:
+Example using Maven Central via a Maven 2–compatible resolver:
 
 ```xml
 <ivysettings>
@@ -132,9 +132,9 @@ Ví dụ sử dụng Maven Central thông qua resolver tương thích Maven 2:
 </ivysettings>
 ```
 
-`defaultResolver` chọn resolver mặc định. Resolver `ibiblio` với `m2compatible="true"` hiểu layout repository kiểu Maven. Trong môi trường doanh nghiệp, có thể thay bằng Nexus, Artifactory, repository nội bộ hoặc một chain resolver được quản trị tập trung.
+`defaultResolver` selects the default resolver. The `ibiblio` resolver with `m2compatible="true"` understands Maven repository layout. In enterprise environments, this can be replaced with Nexus, Artifactory, an internal repository, or a centrally administered chain resolver.
 
-Nạp cấu hình này bằng task `ivy:settings` trước khi resolve:
+Load this configuration using the `ivy:settings` task before resolving:
 
 ```xml
 <target name="ivy-init">
@@ -142,13 +142,13 @@ Nạp cấu hình này bằng task `ivy:settings` trước khi resolve:
 </target>
 ```
 
-Nếu dự án dùng cấu hình Ivy mặc định của máy, có thể bỏ thuộc tính `file`; tuy nhiên, một build cần tái lập trên nhiều máy nên khai báo resolver rõ ràng và quản lý tệp settings cùng dự án hoặc cung cấp qua cấu hình build chuẩn.
+If a project relies on the machine's default Ivy configuration, the `file` attribute can be omitted; however, builds that must be reproducible across multiple machines should declare resolvers explicitly and manage settings alongside the project or supply them via standardized build configuration.
 
-## 4. Resolve dependency theo configuration
+## 4. Resolving Dependencies by Configuration
 
-Task `ivy:resolve` đọc `ivy.xml`, tính toán dependency graph cho configuration được yêu cầu, áp dụng quy tắc chọn phiên bản và tải các artifact cần thiết vào cache của Ivy.
+The `ivy:resolve` task reads `ivy.xml`, computes the dependency graph for the requested configurations, applies version selection rules, and downloads required artifacts into Ivy's cache.
 
-Ví dụ resolve configuration compile:
+Example resolving the compile configuration:
 
 ```xml
 <target name="resolve-compile" depends="ivy-init">
@@ -156,30 +156,30 @@ Ví dụ resolve configuration compile:
 </target>
 ```
 
-Khi target chạy, Ivy chỉ resolve configuration `compile` cùng các dependency liên quan theo mapping và quan hệ kế thừa. Nếu dependency có dependency bắc cầu, Ivy cũng xử lý chúng theo metadata và quy tắc resolve.
+When the target runs, Ivy resolves only the `compile` configuration and its related dependencies based on mappings and inheritance. If a dependency has transitive dependencies, Ivy handles them as well according to metadata and resolution rules.
 
-Có thể resolve nhiều configuration trong một lần:
+Multiple configurations can be resolved in one call:
 
 ```xml
 <ivy:resolve file="${basedir}/ivy.xml" conf="compile,runtime,test"/>
 ```
 
-Danh sách configuration được phân tách bằng dấu phẩy. Chỉ yêu cầu những configuration mà các bước build tiếp theo cần dùng, để tránh tải và xử lý thư viện không liên quan.
+Configuration names are comma-separated. Request only the configurations needed by subsequent build steps so irrelevant libraries are not downloaded or processed.
 
-### 4.1. Resolve không đồng nghĩa với retrieve
+### 4.1. Resolve Is Not the Same as Retrieve
 
-Resolve làm việc với dependency graph và cache của Ivy. Artifact được lưu trong cache theo cấu trúc do Ivy quản lý. Resolve không có nghĩa là tất cả JAR đã được sao chép vào thư mục `lib` của dự án.
+Resolve operates on the dependency graph and Ivy's cache. Artifacts are stored in the cache under a structure managed by Ivy. Resolving does not mean all JARs have been copied into the project's `lib` directory.
 
-Điều này quan trọng khi phân biệt hai cách sử dụng thư viện:
+This distinction matters when choosing between two ways of consuming libraries:
 
-- Nếu task cần một classpath, có thể tạo Ant Path từ cache bằng `ivy:cachepath`.
-- Nếu cần các JAR hiện diện trong thư mục của dự án để đóng gói, kiểm tra hoặc chạy bằng một công cụ khác, dùng `ivy:retrieve`.
+- If a task needs a classpath, create an Ant Path from the cache using `ivy:cachepath`.
+- If JARs must physically exist in a project directory for packaging, inspection, or running an external tool, use `ivy:retrieve`.
 
-Không cần retrieve chỉ để `<javac>` có thể nhìn thấy dependency nếu bạn đã tạo classpath bằng `ivy:cachepath`.
+You do not need to retrieve merely so `<javac>` can see dependencies if you already build the classpath with `ivy:cachepath`.
 
-### 4.2. Xem báo cáo resolve
+### 4.2. Viewing the Resolve Report
 
-Ivy có thể tạo báo cáo dependency để xem phiên bản được chọn và quan hệ bắc cầu:
+Ivy can generate a dependency report to inspect selected versions and transitive relationships:
 
 ```xml
 <target name="dependency-report" depends="resolve-compile">
@@ -187,13 +187,13 @@ Ivy có thể tạo báo cáo dependency để xem phiên bản được chọn 
 </target>
 ```
 
-Báo cáo hữu ích khi một dependency có nhiều phiên bản được yêu cầu bởi các nhánh khác nhau. Ivy có thể chọn một revision theo conflict manager và cấu hình resolver. Hãy xem báo cáo khi cần hiểu vì sao một phiên bản cụ thể xuất hiện trong kết quả resolve.
+The report is useful when multiple versions of a dependency are requested by different branches. Ivy may select one revision based on the conflict manager and resolver configuration. Inspect the report when you need to understand why a particular version appeared in resolution results.
 
-## 5. Retrieve artifact ra thư mục dự án
+## 5. Retrieving Artifacts into a Project Directory
 
-Task `ivy:retrieve` sao chép artifact đã resolve từ cache Ivy ra một thư mục do build chỉ định. Thuộc tính quan trọng nhất là `pattern`, mô tả cấu trúc đường dẫn đích.
+The `ivy:retrieve` task copies resolved artifacts from the Ivy cache into a directory specified by the build. The most important attribute is `pattern`, which defines the destination path layout.
 
-Ví dụ retrieve configuration runtime:
+Example retrieving the runtime configuration:
 
 ```xml
 <target name="retrieve-runtime" depends="ivy-init">
@@ -203,25 +203,25 @@ Ví dụ retrieve configuration runtime:
 </target>
 ```
 
-Với pattern trên, một artifact có thể được lưu thành đường dẫn như:
+With this pattern, artifacts may be saved to paths such as:
 
 ```text
 lib/runtime/commons-lang3-3.14.0.jar
 lib/runtime/slf4j-api-2.0.12.jar
 ```
 
-Tên file thực tế phụ thuộc artifact, revision, classifier và extension của dependency. Pattern có thể dùng các token Ivy như `[organisation]`, `[module]`, `[artifact]`, `[revision]`, `[type]`, `[ext]`, `[classifier]` và `[conf]` để tổ chức thư viện.
+Actual filenames depend on each dependency's artifact, revision, classifier, and extension. The pattern can use Ivy tokens such as `[organisation]`, `[module]`, `[artifact]`, `[revision]`, `[type]`, `[ext]`, `[classifier]`, and `[conf]` to organize libraries.
 
-### 5.1. Tổ chức thư mục theo configuration
+### 5.1. Organizing Directories by Configuration
 
-Khi retrieve nhiều configuration, thêm `[conf]` vào pattern để tách các tập thư viện:
+When retrieving multiple configurations, add `[conf]` to the pattern to separate library sets:
 
 ```xml
 <ivy:retrieve conf="compile,runtime,test"
               pattern="${basedir}/lib/[conf]/[artifact]-[revision].[ext]"/>
 ```
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 lib/
@@ -230,15 +230,15 @@ lib/
 └── test/
 ```
 
-Lưu ý rằng configuration kế thừa có thể chứa cùng một dependency trong nhiều nhóm. Khi retrieve nhiều configuration và dùng `[conf]`, cùng một artifact có thể xuất hiện ở nhiều thư mục. Điều này có thể hữu ích nếu mỗi nhóm cần được sử dụng độc lập, nhưng cũng làm tăng dung lượng và số bản sao.
+Note that inherited configurations can include the same dependency across multiple groups. When retrieving multiple configurations with `[conf]`, the same artifact can appear in multiple directories. This can be useful if each group must be usable independently, though it increases disk usage and duplicate copies.
 
-Nếu không cần tách thư viện theo configuration, hãy chọn một configuration cụ thể hoặc dùng pattern chung phù hợp. Tránh retrieve tất cả cấu hình một cách máy móc.
+If separating libraries by configuration is unnecessary, select one specific configuration or use a shared pattern as appropriate. Avoid retrieving every configuration mechanically.
 
-### 5.2. Đồng bộ thư mục retrieve bằng `sync`
+### 5.2. Synchronizing the Retrieve Directory with `sync`
 
-Thuộc tính `sync="true"` yêu cầu Ivy đồng bộ kết quả retrieve với tập artifact hiện tại: các tệp thuộc pattern đích nhưng không còn trong kết quả retrieve có thể bị xóa.
+The `sync="true"` attribute instructs Ivy to synchronize the retrieve directory with the current set of artifacts: files matching the destination pattern that are no longer in the resolve result can be deleted.
 
-Ví dụ:
+Example:
 
 ```xml
 <ivy:retrieve conf="runtime"
@@ -246,15 +246,15 @@ Ví dụ:
               sync="true"/>
 ```
 
-Chỉ bật `sync` khi thư mục đích được dành riêng cho artifact do Ivy retrieve. Không trỏ pattern vào thư mục chứa tệp thủ công hoặc dữ liệu không thuộc Ivy quản lý, vì các tệp không còn thuộc kết quả resolve nhưng khớp pattern có thể bị xóa.
+Enable `sync` only when the destination directory is dedicated exclusively to Ivy-retrieved artifacts. Do not point the pattern at a directory containing manual files or unmanaged data, as files no longer in the resolve result that match the pattern may be deleted.
 
-Retrieve thường hữu ích khi một công cụ khác cần các JAR nằm trong thư mục dự án hoặc khi muốn kiểm tra trực tiếp nội dung dependency đã lấy về. Nếu chỉ cần classpath cho task Ant, `cachepath` thường tránh được việc sao chép không cần thiết.
+Retrieve is useful when an external tool requires JARs in a project directory or when you want to inspect fetched dependencies directly. If you only need a classpath for Ant tasks, `cachepath` avoids unnecessary file copying.
 
-## 6. Tạo Ant classpath từ Ivy cache bằng `ivy:cachepath`
+## 6. Creating an Ant Classpath from Ivy Cache with `ivy:cachepath`
 
-Task `ivy:cachepath` tạo một Ant Path reference từ các artifact trong cache của Ivy theo configuration đã resolve. Nó không sao chép JAR ra thư mục dự án.
+The `ivy:cachepath` task creates an Ant Path reference from artifacts in Ivy's cache for a resolved configuration. It does not copy JARs into the project directory.
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="compile" depends="resolve-compile">
@@ -268,18 +268,18 @@ Ví dụ:
 </target>
 ```
 
-`pathid="compile.classpath"` đặt ID cho Ant Path vừa tạo. Nested `<classpath refid="compile.classpath"/>` trong `<javac>` sử dụng đúng các JAR mà Ivy đã resolve cho configuration `compile`.
+`pathid="compile.classpath"` assigns an ID to the newly created Ant Path. The nested `<classpath refid="compile.classpath"/>` inside `<javac>` uses the exact JARs Ivy resolved for the `compile` configuration.
 
-Ưu điểm của `cachepath`:
+Advantages of `cachepath`:
 
-- Không cần sao chép JAR vào thư mục `lib` của dự án.
-- Tận dụng Ivy cache, tránh retrieve lại cùng artifact vào thư mục làm việc.
-- Classpath được tạo theo configuration, nên compile không vô tình nhận thư viện chỉ dành cho test.
-- Có thể tham chiếu cùng Path ở nhiều task trong cùng build.
+- No need to copy JARs into the project's `lib` directory.
+- Leverages the Ivy cache, avoiding re-retrieving the same artifacts into the workspace.
+- Classpaths are built per configuration, so compile does not accidentally receive test-only libraries.
+- The same Path can be referenced across multiple tasks in the same build.
 
-### 6.1. Tạo classpath runtime
+### 6.1. Building a Runtime Classpath
 
-Ứng dụng khi chạy thường cần configuration `runtime`:
+Running the application typically requires the `runtime` configuration:
 
 ```xml
 <target name="run" depends="resolve-runtime">
@@ -294,13 +294,13 @@ Ví dụ:
 </target>
 ```
 
-Classpath của ứng dụng gồm class output của dự án và dependency runtime. `fork="true"` chạy chương trình trong JVM con; `failonerror="true"` làm build thất bại nếu chương trình kết thúc với lỗi.
+The application's classpath consists of the project's compiled classes plus runtime dependencies. `fork="true"` runs the program in a child JVM; `failonerror="true"` fails the build if the program exits with an error.
 
-Nếu task `<java>` chạy trong cùng JVM Ant, hành vi classloading và các tùy chọn JVM khác có thể khác. Hãy chọn `fork` theo nhu cầu ứng dụng và cấu hình runtime tương ứng.
+If `<java>` runs inside Ant's own JVM, classloading behavior and JVM options can differ. Choose `fork` based on application needs and runtime configuration.
 
-### 6.2. Tạo classpath test
+### 6.2. Building a Test Classpath
 
-Configuration `test` thường kế thừa runtime và compile, đồng thời bổ sung framework kiểm thử:
+The `test` configuration typically extends runtime and compile while adding testing frameworks:
 
 ```xml
 <target name="test" depends="resolve-test">
@@ -312,28 +312,28 @@ Configuration `test` thường kế thừa runtime và compile, đồng thời b
         <path refid="test.classpath"/>
     </path>
 
-    <!-- Truyền test.run.classpath cho test runner của dự án. -->
+    <!-- Pass test.run.classpath to the project's test runner. -->
 </target>
 ```
 
-Task test runner thực tế có thể là JUnit task, một task khác hoặc tiến trình Java được khởi chạy bằng `<java>`. Hãy bảo đảm class output của test và application cùng có mặt trên classpath, ngoài các dependency thuộc configuration `test`.
+The actual test runner task may be the JUnit task, another task, or a Java process launched via `<java>`. Ensure both test and application class outputs are present on the classpath in addition to dependencies from the `test` configuration.
 
-## 7. Phân biệt `retrieve`, `cachepath` và `classpath` tự khai báo
+## 7. Comparing `retrieve`, `cachepath`, and Manually Declared `classpath`
 
-Ba cách này liên quan đến dependency nhưng tạo ra kết quả khác nhau:
+These mechanisms all relate to dependencies but produce different outputs:
 
-| Cơ chế | Kết quả | Khi nào dùng |
+| Mechanism | Result | When to Use |
 |---|---|---|
-| `ivy:resolve` | Dependency graph và artifact trong Ivy cache | Bước chuẩn bị bắt buộc trước khi lấy dependency theo configuration |
-| `ivy:retrieve` | Các tệp artifact được sao chép ra thư mục dự án theo pattern | Khi cần JAR trên filesystem của dự án hoặc cho công cụ ngoài Ant |
-| `ivy:cachepath` | Một Ant Path reference trỏ đến artifact trong cache | Khi task Ant cần compile/runtime/test classpath |
-| `<path>` tự khai báo | Path từ các đường dẫn do build file chỉ định | Khi cần thêm class output, thư viện nội bộ hoặc đường dẫn bổ sung |
+| `ivy:resolve` | Dependency graph and artifacts in Ivy cache | Required preparation step before consuming dependencies by configuration |
+| `ivy:retrieve` | Artifact files copied to a project directory by pattern | When JARs are needed on the project filesystem or for tools outside Ant |
+| `ivy:cachepath` | An Ant Path reference pointing to artifacts in the cache | When Ant tasks need compile/runtime/test classpaths |
+| Manually declared `<path>` | Path from locations specified in the build file | When adding class outputs, internal libraries, or extra locations |
 
-`ivy:cachepath` không thay thế `ivy:resolve`; nó sử dụng kết quả resolve. `ivy:retrieve` cũng dựa trên dependency đã resolve. Nếu gọi retrieve hoặc cachepath trước khi resolve configuration cần thiết, kết quả có thể rỗng hoặc không đúng với mục tiêu của build.
+`ivy:cachepath` does not replace `ivy:resolve`; it consumes resolve results. `ivy:retrieve` also depends on resolved dependencies. Calling retrieve or cachepath before resolving the needed configuration can yield empty or incorrect results.
 
-## 8. Một build file sử dụng nhiều configuration
+## 8. A Build File Using Multiple Configurations
 
-Ví dụ dưới đây kết hợp resolve, cachepath, retrieve và các classpath riêng cho compile, runtime và test.
+The example below combines resolve, cachepath, retrieve, and separate classpaths for compile, runtime, and test.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -401,35 +401,35 @@ Ví dụ dưới đây kết hợp resolve, cachepath, retrieve và các classpa
 </project>
 ```
 
-Build file giả định có cấu trúc `ivy.xml` và `ivysettings.xml` như các ví dụ trước, cùng thư mục source `src/main/java` và `src/test/java`. Để biên dịch test, dependency configuration `test` phải bao gồm framework và các API mà test sử dụng.
+The build file assumes `ivy.xml` and `ivysettings.xml` structured as in earlier examples, along with `src/main/java` and `src/test/java` source directories. To compile tests, the `test` dependency configuration must include the test framework and APIs used by tests.
 
-Mỗi target resolve configuration cần dùng trước khi gọi `cachepath` hoặc `retrieve`. Ví dụ, `compile` resolve `compile`; `retrieve-runtime` resolve `runtime`; `prepare-test` resolve `test`. Cách tổ chức này tránh sử dụng nhầm kết quả resolve của configuration khác.
+Each target resolves its required configuration right before invoking `cachepath` or `retrieve`. For example, `compile` resolves `compile`; `retrieve-runtime` resolves `runtime`; `prepare-test` resolves `test`. This organization prevents accidentally consuming the resolve result of another configuration.
 
-Thư mục retrieve nằm dưới `build/ivy-libs/runtime`, một vùng output riêng. `sync="true"` có thể dọn các artifact cũ trong vùng này khi tập dependency thay đổi, trong khi classpath của compiler lấy trực tiếp từ Ivy cache.
+The retrieve directory resides under `build/ivy-libs/runtime`, a dedicated output area. `sync="true"` cleans stale artifacts in this area when the dependency set changes, while the compiler classpath reads directly from the Ivy cache.
 
-## 9. Quy trình resolve và cache
+## 9. Resolution and Cache Lifecycle
 
-Ivy lưu metadata và artifact trong cache dùng chung của người dùng. Khi resolve, Ivy kiểm tra metadata, phiên bản và artifact cần thiết. Nếu artifact đã có trong cache và vẫn hợp lệ theo chính sách resolve, Ivy có thể dùng lại mà không tải lại toàn bộ dữ liệu.
+Ivy stores metadata and artifacts in the user's shared cache. During resolution, Ivy checks required metadata, versions, and artifacts. If an artifact is already cached and still valid under the resolution policy, Ivy can reuse it without re-downloading everything.
 
-Các revision cố định như `3.14.0` giúp kết quả dễ tái lập hơn so với revision động như `latest.integration` hoặc dải revision. Revision động có thể trỏ đến phiên bản mới hơn ở lần resolve sau, tùy metadata và chính sách cache.
+Pinned revisions like `3.14.0` yield more reproducible results than dynamic revisions like `latest.integration` or revision ranges. Dynamic revisions can resolve to a newer version on a later run, depending on metadata and cache policies.
 
-Khi cần làm mới metadata hoặc revision động, Ivy có các tùy chọn resolve như `refresh`. Chỉ bật refresh khi có lý do, vì nó có thể khiến Ivy truy vấn repository lại và làm build phụ thuộc vào trạng thái repository tại thời điểm chạy.
+When metadata or dynamic revisions need refreshing, Ivy provides resolve options such as `refresh`. Enable refresh only with good reason, as it causes Ivy to re-query repositories and makes the build dependent on repository state at runtime.
 
-Đối với build cần tái lập:
+For reproducible builds:
 
-- Khóa revision của dependency quan trọng thay vì dùng revision động tùy tiện.
-- Quản lý resolver và repository rõ ràng.
-- Dùng cùng một `ivy.xml` và `ivysettings.xml` trên máy phát triển và CI.
-- Kiểm tra báo cáo resolve khi có xung đột phiên bản.
-- Không sửa thủ công nội dung cache Ivy; hãy để Ivy quản lý cache.
+- Pin revisions of critical dependencies rather than using dynamic revisions arbitrarily.
+- Manage resolvers and repositories explicitly.
+- Use the same `ivy.xml` and `ivysettings.xml` on developer machines and CI.
+- Inspect resolve reports when version conflicts arise.
+- Never manually edit Ivy cache contents; let Ivy manage the cache.
 
-## 10. Xung đột phiên bản và dependency bắc cầu
+## 10. Version Conflicts and Transitive Dependencies
 
-Một dependency có thể kéo theo các dependency khác. Ví dụ, thư viện A phụ thuộc B phiên bản 1, trong khi thư viện C phụ thuộc B phiên bản 2. Khi đó Ivy cần áp dụng conflict manager để quyết định revision nào được sử dụng trong dependency graph.
+One dependency can pull in further dependencies. For instance, library A depends on B version 1, while library C depends on B version 2. Ivy then applies a conflict manager to decide which revision is used in the dependency graph.
 
-Ivy có thể chọn revision theo chiến lược được cấu hình, chẳng hạn `latest-revision` trong nhiều thiết lập mặc định. Kết quả còn phụ thuộc resolver, metadata và các constraint trong module. Không nên giả định chỉ cần nhìn dependency trực tiếp trong `ivy.xml` là biết toàn bộ classpath cuối cùng.
+Ivy can select a revision according to the configured strategy, such as `latest-revision` in many default setups. Outcomes also depend on resolvers, metadata, and module constraints. Do not assume that looking only at direct dependencies in `ivy.xml` reveals the entire final classpath.
 
-Dùng báo cáo dependency:
+Use the dependency report:
 
 ```xml
 <target name="report-dependencies" depends="resolve-test">
@@ -437,68 +437,68 @@ Dùng báo cáo dependency:
 </target>
 ```
 
-Mở báo cáo để xem dependency trực tiếp, dependency bắc cầu, revision được chọn và những phiên bản bị loại. Nếu cần cố định phiên bản, có thể dùng dependency declaration, override hoặc constraint theo cú pháp Ivy phù hợp với module và chính sách của dự án.
+Open the report to inspect direct dependencies, transitive dependencies, chosen revisions, and evicted versions. If you need to pin a version, use dependency declarations, overrides, or constraints in Ivy syntax appropriate to your module and project policy.
 
-## 11. Các lỗi thường gặp
+## 11. Common Issues
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Ant không nhận diện `ivy:resolve` | Ivy JAR chưa có trên classpath của Ant hoặc namespace khai báo sai | Cài Ivy JAR vào `${ANT_HOME}/lib`, dùng `-lib` hoặc kiểm tra namespace `antlib:org.apache.ivy.ant` |
-| Resolve không tìm thấy dependency | Resolver sai, repository không truy cập được, revision không tồn tại hoặc metadata không khớp | Kiểm tra `ivysettings.xml`, tọa độ dependency, mạng và log resolve |
-| Resolve chỉ lấy một phần dependency | Chỉ yêu cầu configuration không chứa dependency mong muốn hoặc mapping sai | Kiểm tra `conf` trong `ivy:resolve`, `extends` và mapping `conf` của dependency |
-| Runtime classpath thiếu thư viện | Dùng nhầm `compile` thay vì `runtime`, hoặc runtime config chưa khai báo đúng | Resolve `runtime` và tạo `ivy:cachepath conf="runtime"` |
-| Test không tìm thấy framework | Test configuration chưa khai báo dependency hoặc chưa được resolve | Khai báo dependency vào `test`, resolve `test` và tạo test classpath |
-| Retrieve không tạo file ở thư mục mong muốn | Pattern sai, configuration chưa resolve hoặc đường dẫn đích khác dự kiến | Kiểm tra `pattern`, `conf`, quyền ghi và kết quả resolve |
-| Tệp cũ vẫn còn trong thư mục retrieve | Không bật `sync` hoặc thư mục đích chứa dữ liệu ngoài phạm vi pattern | Dùng thư mục retrieve riêng và cân nhắc `sync="true"` |
-| Một artifact xuất hiện nhiều lần ở các thư mục | Retrieve nhiều configuration kế thừa và pattern có `[conf]` | Chỉ retrieve configuration cần thiết hoặc chấp nhận tách artifact theo conf |
-| `cachepath` tạo path rỗng | Chưa resolve configuration tương ứng hoặc pathid/conf sai | Đặt `ivy:resolve` trước `ivy:cachepath`, kiểm tra tên configuration |
-| Phiên bản được chọn không như mong đợi | Có dependency bắc cầu hoặc conflict manager chọn revision khác | Mở Ivy report và kiểm tra graph, revision và resolver |
+| Ant does not recognize `ivy:resolve` | Ivy JAR missing from Ant classpath or namespace misdeclared | Install Ivy JAR in `${ANT_HOME}/lib`, use `-lib`, or check `antlib:org.apache.ivy.ant` namespace |
+| Resolve cannot find dependency | Wrong resolver, unreachable repository, nonexistent revision, or metadata mismatch | Check `ivysettings.xml`, dependency coordinates, network, and resolve logs |
+| Resolve fetches only partial dependencies | Requested configuration lacks desired dependencies or mapping is wrong | Check `conf` in `ivy:resolve`, `extends`, and dependency `conf` mappings |
+| Runtime classpath missing libraries | Wrongly used `compile` instead of `runtime`, or runtime config misdeclared | Resolve `runtime` and build `ivy:cachepath conf="runtime"` |
+| Tests cannot find framework | Test configuration lacks dependency or was not resolved | Declare dependency in `test`, resolve `test`, and build test classpath |
+| Retrieve does not create files in target dir | Wrong pattern, unresolved configuration, or unexpected target path | Check `pattern`, `conf`, write permissions, and resolve results |
+| Stale files remain in retrieve directory | `sync` not enabled or directory holds data outside pattern scope | Use a dedicated retrieve directory and consider `sync="true"` |
+| One artifact appears in multiple dirs | Retrieved multiple inherited configurations with `[conf]` in pattern | Retrieve only needed configurations or accept per-conf artifact separation |
+| `cachepath` creates an empty path | Corresponding configuration not resolved or wrong pathid/conf | Run `ivy:resolve` before `ivy:cachepath`, verify configuration name |
+| Selected version differs from expected | Transitive dependency or conflict manager selected another revision | Open Ivy report and inspect graph, revisions, and resolvers |
 
-## 12. Thực hành lựa chọn cách lấy thư viện
+## 12. Practical Guide to Choosing How to Obtain Libraries
 
-Giả sử mục tiêu là biên dịch ứng dụng. Build cần các JAR trên classpath của `<javac>` nhưng không cần chúng nằm trong thư mục dự án. Dùng `resolve` rồi `cachepath`:
+Suppose the goal is to compile the application. The build needs JARs on `<javac>`'s classpath, without needing them inside a project directory. Use `resolve` followed by `cachepath`:
 
 ```xml
 <ivy:resolve file="ivy.xml" conf="compile"/>
 <ivy:cachepath conf="compile" pathid="compile.classpath"/>
 ```
 
-Nếu một công cụ đóng gói hoặc script bên ngoài cần các JAR vật lý trong một thư mục, dùng `retrieve`:
+If an external packaging tool or script needs physical JAR files in a directory, use `retrieve`:
 
 ```xml
 <ivy:retrieve conf="runtime"
               pattern="build/dependencies/[artifact]-[revision].[ext]"/>
 ```
 
-Nếu build vừa cần classpath compile vừa cần thư viện runtime để chạy ứng dụng, tạo hai path từ hai configuration:
+If the build needs both a compile classpath and runtime libraries to run the application, create two paths from the two configurations:
 
 ```xml
 <ivy:cachepath conf="compile" pathid="compile.classpath"/>
 <ivy:cachepath conf="runtime" pathid="runtime.classpath"/>
 ```
 
-Không cần retrieve cùng dependency chỉ để tạo hai classpath này. Hai path tham chiếu các artifact trong cache theo configuration đã resolve.
+You do not need to retrieve the same dependencies just to construct these two classpaths. Both paths reference artifacts in the cache according to the resolved configurations.
 
-## 13. Checklist làm việc với Ivy configuration
+## 13. Checklist for Working with Ivy Configurations
 
-- [ ] Đã khai báo các configuration cần dùng trong `ivy.xml`.
-- [ ] Quan hệ `extends` phản ánh đúng nhóm dependency được kế thừa.
-- [ ] Mapping `conf` của mỗi dependency trỏ đúng configuration của module được phụ thuộc.
-- [ ] Ivy JAR được nạp vào Ant và namespace task được khai báo.
-- [ ] Resolver được cấu hình rõ trong `ivysettings.xml` hoặc môi trường build đã quản lý.
-- [ ] Đã gọi `ivy:resolve` cho đúng configuration trước retrieve hoặc cachepath.
-- [ ] Dùng `ivy:retrieve` khi cần artifact trên filesystem và chọn pattern rõ ràng.
-- [ ] Chỉ dùng `sync="true"` với thư mục retrieve dành riêng cho Ivy.
-- [ ] Dùng `ivy:cachepath` để tạo compile, runtime hoặc test classpath theo nhu cầu.
-- [ ] Class output của dự án được thêm riêng vào runtime/test classpath khi cần.
-- [ ] Đã xem Ivy report khi dependency bắc cầu hoặc xung đột phiên bản gây bất ngờ.
-- [ ] Revision và repository được quản lý để build có thể tái lập.
+- [ ] Declared all needed configurations in `ivy.xml`.
+- [ ] `extends` relationships accurately reflect inherited dependency groups.
+- [ ] Each dependency's `conf` mapping points to valid configurations on the target module.
+- [ ] Ivy JAR is loaded into Ant and the task namespace is declared.
+- [ ] Resolvers are configured explicitly in `ivysettings.xml` or a managed build environment.
+- [ ] `ivy:resolve` is called for the right configuration before retrieve or cachepath.
+- [ ] `ivy:retrieve` is used when artifacts are needed on the filesystem, with an explicit pattern.
+- [ ] `sync="true"` is used only on retrieve directories dedicated to Ivy.
+- [ ] `ivy:cachepath` is used to create compile, runtime, or test classpaths as needed.
+- [ ] Project class outputs are added separately to runtime/test classpaths when required.
+- [ ] Ivy report is inspected whenever transitive dependencies or version conflicts cause surprises.
+- [ ] Revisions and repositories are managed so builds remain reproducible.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Apache Ivy — Ivy Ant Tasks](https://ant.apache.org/ivy/history/latest-milestone/use/ant.html): cách tích hợp task Ivy vào Ant, gồm resolve, retrieve, cachepath và report.
-- [Apache Ivy — Configurations](https://ant.apache.org/ivy/history/latest-milestone/concept.html#configurations): khái niệm configuration và cách tổ chức dependency theo các góc nhìn của module.
-- [Apache Ivy — Retrieve](https://ant.apache.org/ivy/history/latest-milestone/use/retrieve.html): pattern và hành vi sao chép artifact ra thư mục dự án.
-- [Apache Ivy — Cache](https://ant.apache.org/ivy/history/latest-milestone/concept.html#cache): vai trò của cache trong quá trình resolve và sử dụng artifact.
+- [Apache Ivy — Ivy Ant Tasks](https://ant.apache.org/ivy/history/latest-milestone/use/ant.html): how to integrate Ivy tasks into Ant, including resolve, retrieve, cachepath, and report.
+- [Apache Ivy — Configurations](https://ant.apache.org/ivy/history/latest-milestone/concept.html#configurations): configuration concepts and how to organize dependencies across module views.
+- [Apache Ivy — Retrieve](https://ant.apache.org/ivy/history/latest-milestone/use/retrieve.html): patterns and behavior when copying artifacts to project directories.
+- [Apache Ivy — Cache](https://ant.apache.org/ivy/history/latest-milestone/concept.html#cache): the role of the cache during resolution and artifact consumption.
 
-Khi thiết kế build Ant với Ivy, hãy bắt đầu từ các configuration thể hiện đúng nhu cầu compile, runtime và test. Sau đó resolve configuration tương ứng, dùng `cachepath` để tạo classpath cho task Ant hoặc `retrieve` khi cần các JAR trên filesystem. Tách rõ ba bước này giúp dependency graph, thư mục thư viện và classpath của từng giai đoạn luôn có mục đích cụ thể.
+When designing an Ant build with Ivy, start with configurations that reflect actual compile, runtime, and test needs. Then resolve the corresponding configuration, use `cachepath` to create classpaths for Ant tasks, or use `retrieve` when JARs are needed on the filesystem. Separating these three steps keeps the dependency graph, library directories, and per-stage classpaths clearly scoped.

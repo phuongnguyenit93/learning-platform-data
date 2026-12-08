@@ -1,10 +1,10 @@
-# Phát hiện cấu hình lệch
+# Configuration Drift Detection
 
-Trong một hệ thống được quản lý bằng ngôn ngữ cấu hình (Configuration DSL), người vận hành thường mô tả trạng thái mong muốn của tài nguyên: máy chủ cần những package nào, dịch vụ phải mở cổng nào, database cần tham số nào, ứng dụng phải chạy phiên bản nào và quyền truy cập được cấp ra sao. Hệ thống triển khai các mô tả đó lên môi trường thật. Theo thời gian, trạng thái thực tế có thể khác với mô hình đã khai báo do thao tác thủ công, thay đổi ngoài pipeline, lỗi triển khai, cập nhật tự động hoặc một thành phần khác sửa tài nguyên.
+In a system managed with a configuration language (Configuration DSL), operators typically describe the desired state of resources: which packages servers require, which ports services must open, which parameters databases need, which version applications must run, and how access permissions are granted. The system deploys those descriptions into real environments. Over time, actual state may diverge from the declared model due to manual edits, out-of-band changes outside the pipeline, deployment failures, automatic updates, or another component modifying resources.
 
-**Phát hiện cấu hình lệch** (*configuration drift detection*) là quá trình so sánh trạng thái thực tế đã quan sát với trạng thái mong muốn hoặc baseline được quản lý, nhận diện những khác biệt có ý nghĩa, phân loại chúng và cung cấp bằng chứng để người vận hành quyết định xử lý. Trong lĩnh vực Infrastructure as Code (IaC), drift có thể là một security group được mở thêm cổng, một instance bị đổi kích thước, một replica bị xóa hoặc một tham số database khác với cấu hình khai báo. Trong cấu hình ứng dụng, drift có thể là feature flag bị thay đổi trực tiếp, một biến môi trường không đúng giá trị được quản lý hoặc một policy bị sửa ngoài quy trình.
+**Configuration drift detection** is the process of comparing observed actual state against desired state or a managed baseline, identifying meaningful differences, classifying them, and providing evidence so operators can decide how to respond. In Infrastructure as Code (IaC), drift might be a security group with an extra open port, a resized instance, a deleted replica, or a database parameter differing from the declared configuration. In application configuration, drift might be a feature flag flipped directly, an environment variable not matching its managed value, or a policy modified outside standard workflow.
 
-Ví dụ DSL khai báo trạng thái mong muốn:
+Example DSL declaring desired state:
 
 ~~~text
 environment production {
@@ -23,102 +23,102 @@ environment production {
 }
 ~~~
 
-Khi đọc môi trường production, hệ thống có thể phát hiện service `orders` đang chạy ba replica, image `2.8.0` hoặc cho phép truy cập công khai; database có thể tắt backup. Mỗi khác biệt cần được so sánh với đúng tài nguyên và đúng phiên bản cấu hình. Hệ thống cũng phải phân biệt một thay đổi có chủ đích đã được phê duyệt với một thay đổi ngoài quản lý.
+When reading the `production` environment, the system might discover that the `orders` service is running three replicas, image `2.8.0`, or allowing public access; the database might have backups disabled. Each difference must be compared against the right resource and the right configuration version. The system must also distinguish an intentional approved change from an unmanaged change.
 
-Phát hiện drift không đồng nghĩa với tự động sửa mọi khác biệt. Một hệ thống có thể chỉ báo cáo; hệ thống khác có thể đề xuất kế hoạch sửa; một số môi trường cho phép tự động hội tụ về desired state. Việc phát hiện, đánh giá và remediation cần được thiết kế thành các bước riêng để tránh biến một cảnh báo thành thay đổi hạ tầng ngoài ý muốn.
+Detecting drift does not equate to automatically fixing every difference. One system may only report; another may propose a remediation plan; some environments allow automatic convergence toward desired state. Detection, assessment, and remediation must be designed as distinct steps to avoid turning an alert into unintended infrastructure changes.
 
-## 1. Configuration drift là gì?
+## 1. What Is Configuration Drift?
 
-**Configuration drift** là sự sai khác giữa cấu hình mà hệ thống được kỳ vọng tuân thủ và cấu hình đang tồn tại hoặc đang có hiệu lực trong môi trường. Khái niệm này thường xuất hiện trong quản lý hạ tầng, nhưng cũng áp dụng cho ứng dụng, database, nền tảng dữ liệu, bảo mật, mạng và quy trình vận hành.
+**Configuration drift** is the divergence between the configuration a system is expected to conform to and the configuration currently existing or active in the environment. This concept often appears in infrastructure management, yet applies equally to applications, databases, data platforms, security, networking, and operational workflows.
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~text
-Desired state  = trạng thái được khai báo hoặc phê duyệt
-Actual state   = trạng thái được quan sát từ môi trường
-Drift          = khác biệt có ý nghĩa giữa hai trạng thái
+Desired state  = declared or approved state
+Actual state   = state observed from the environment
+Drift          = meaningful difference between the two states
 ~~~
 
-Không phải mọi khác biệt về byte hoặc cách biểu diễn đều là drift. Ví dụ, API có thể trả danh sách security group theo thứ tự khác nhau dù tập thành viên giống hệt; một timestamp `lastUpdated` có thể thay đổi sau mỗi lần đọc; một ID do cloud provider sinh ra có thể không được khai báo trong DSL. Những trường hợp này cần được chuẩn hóa hoặc phân loại riêng.
+Not every byte-level or representational difference is drift. For example, an API might return security group rules in a different order even though the member set is identical; a `lastUpdated` timestamp might change on every read; a cloud-provider-generated ID might not be declared in the DSL. Such cases must be normalized or classified separately.
 
-### Desired state
+### Desired State
 
-Desired state là trạng thái mà hệ thống cần đạt được theo cấu hình được chấp nhận. Nó có thể được lấy từ:
+Desired state is the state the system should achieve according to accepted configuration. It may originate from:
 
-- File DSL trong repository.
-- Phiên bản cấu hình đã được review và phê duyệt.
-- Module hoặc workspace cấu hình theo môi trường.
-- Policy trung tâm do nền tảng quản lý.
-- Baseline được import và đánh dấu là trạng thái chuẩn.
-- Một revision cụ thể đã được triển khai thành công.
+- DSL files in a repository.
+- A reviewed and approved configuration version.
+- Environment-specific configuration modules or workspaces.
+- Central policies managed by the platform.
+- An imported baseline marked as the reference state.
+- A specific revision already deployed successfully.
 
-Desired state phải có identity và version rõ ràng. Nếu chỉ đọc nhánh mới nhất của repository mà không ghi nhận commit hoặc revision, báo cáo drift có thể không tái lập được khi cấu hình thay đổi giữa hai lần scan.
+Desired state must have clear identity and version. Reading only the latest branch of a repository without recording the commit or revision can make drift reports irreproducible if configurations change between scans.
 
-### Actual state
+### Actual State
 
-Actual state là trạng thái được quan sát từ hệ thống thật qua provider, API, agent, query, inventory hoặc nguồn dữ liệu khác. Nó có thể khác với trạng thái đã triển khai gần nhất do thay đổi thủ công, autoscaling, controller khác hoặc độ trễ đồng bộ.
+Actual state is the state observed from the live system via providers, APIs, agents, queries, inventories, or other data sources. It can differ from the most recently deployed state due to manual changes, autoscaling, other controllers, or synchronization lag.
 
-Actual state cũng cần có thời điểm quan sát, nguồn quan sát và định danh môi trường. Một kết quả đọc từ cache cũ không nên được coi là trạng thái hiện tại mà không ghi rõ độ mới của dữ liệu.
+Actual state also requires an observation timestamp, observation source, and environment identifier. A stale cached read should not be treated as current state without explicitly stating data freshness.
 
 ### Baseline
 
-Baseline là một trạng thái chuẩn được dùng làm mốc so sánh. Baseline có thể là desired state hiện tại, revision đã phê duyệt, snapshot sau một lần audit hoặc cấu hình được nhập từ hệ thống có sẵn.
+A baseline is a standard reference state used for comparison. A baseline may be the current desired state, an approved revision, a post-audit snapshot, or a configuration imported from an existing system.
 
-Baseline khác desired state ở chỗ nó có thể được dùng để theo dõi thay đổi lịch sử hoặc phát hiện thay đổi sau một thời điểm cố định. Hệ thống cần nói rõ đang so sánh actual với desired hiện tại hay với baseline đã pin.
+A baseline differs from desired state in that it can track historical changes or detect changes after a fixed point in time. The system must state clearly whether it is comparing actual state against current desired state or a pinned baseline.
 
-## 2. Vì sao cần phát hiện cấu hình lệch?
+## 2. Why Detect Configuration Drift?
 
-### Bảo đảm môi trường tuân thủ cấu hình
+### Ensure Environments Conform to Configuration
 
-Hạ tầng có thể được chỉnh sửa qua console, CLI hoặc API mà không cập nhật repository. Drift detection giúp phát hiện các thay đổi đó để môi trường không âm thầm rời khỏi cấu hình đã được review.
+Infrastructure may be modified through consoles, CLIs, or APIs without updating the repository. Drift detection surfaces those edits so environments do not quietly diverge from reviewed configurations.
 
-### Phát hiện rủi ro bảo mật
+### Detect Security Risks
 
-Một firewall rule được mở rộng, một bucket chuyển sang public, một tài khoản được cấp quyền quản trị hoặc mã hóa bị tắt có thể tạo ra rủi ro đáng kể. Những khác biệt này cần được nhận diện nhanh và phân loại theo mức độ nghiêm trọng.
+A widened firewall rule, a bucket flipped to public, an account granted admin rights, or disabled encryption can create severe risk. Such differences must be detected quickly and classified by severity.
 
-### Tăng độ tin cậy vận hành
+### Improve Operational Reliability
 
-Khi môi trường khác cấu hình khai báo, lần triển khai tiếp theo có thể tạo kết quả khó dự đoán. Drift detection cho biết hiện trạng trước khi áp dụng thay đổi mới.
+When an environment differs from declared configuration, the next deployment can yield unpredictable results. Drift detection reveals the current reality before applying new changes.
 
-### Hỗ trợ audit và compliance
+### Support Auditing and Compliance
 
-Tổ chức có thể cần bằng chứng rằng cấu hình production đáp ứng baseline. Báo cáo drift, snapshot, thời điểm quan sát và lịch sử remediation giúp kiểm toán xác định điều gì đã thay đổi và ai xử lý.
+Organizations may need evidence that production settings meet baselines. Drift reports, snapshots, observation timestamps, and remediation history help auditors determine what changed and who handled it.
 
-### Phát hiện lỗi triển khai hoặc lỗi controller
+### Catch Deployment or Controller Failures
 
-Nếu một pipeline báo deploy thành công nhưng trạng thái thực tế không đạt desired state, drift detection có thể phát hiện việc apply không hoàn tất, controller khác ghi đè hoặc provider trả về giá trị không như mong đợi.
+If a pipeline reports deployment success yet live state fails to match desired state, drift detection catches incomplete applies, overrides by another controller, or unexpected provider responses.
 
-### Kiểm soát thay đổi ngoài quy trình
+### Control Out-of-Band Changes
 
-Thay đổi trực tiếp đôi khi cần thiết để xử lý sự cố. Drift detection giúp ghi nhận thay đổi đó, đánh giá xem nó có cần được đưa trở lại cấu hình nguồn hay hoàn nguyên hay không.
+Direct edits are sometimes necessary during incident mitigation. Drift detection records those changes so teams can decide whether to fold them back into source configuration or revert them.
 
-## 3. Phân biệt drift detection, configuration validation và reconciliation
+## 3. Distinguishing Drift Detection, Configuration Validation, and Reconciliation
 
-Ba khái niệm thường đi cùng nhau nhưng có mục tiêu khác nhau.
+These concepts often work together, yet serve different objectives.
 
-| Hoạt động | Câu hỏi chính | Kết quả |
+| Activity | Primary Question | Output |
 |---|---|---|
-| Configuration validation | Cấu hình khai báo có hợp lệ không? | Diagnostic về schema, kiểu, policy hoặc dependency. |
-| Drift detection | Môi trường thực tế có khác trạng thái chuẩn không? | Danh sách khác biệt và bằng chứng. |
-| Reconciliation | Cần làm gì để actual state hội tụ về desired state? | Kế hoạch hoặc thao tác thay đổi tài nguyên. |
-| Deployment/apply | Thực hiện thay đổi đã được chấp thuận như thế nào? | Tài nguyên được tạo, sửa hoặc xóa. |
-| Compliance evaluation | Trạng thái có đáp ứng các quy tắc quản trị không? | Vi phạm policy và mức độ rủi ro. |
+| Configuration validation | Is the declared configuration valid? | Diagnostics on schema, types, policies, or dependencies. |
+| Drift detection | Does the live environment differ from the reference state? | List of differences and evidence. |
+| Reconciliation | What is needed to converge actual state to desired state? | Plan or operations to mutate resources. |
+| Deployment/apply | How are approved changes executed? | Resources created, modified, or deleted. |
+| Compliance evaluation | Does the state satisfy governance rules? | Policy violations and risk levels. |
 
-Một cấu hình có thể hợp lệ về cú pháp và kiểu nhưng không khớp môi trường. Ngược lại, actual state có thể khác desired state nhưng vẫn tuân thủ policy; ví dụ số replica cao hơn do autoscaling. Vì vậy, validation, drift và compliance không nên bị gộp thành một trạng thái boolean duy nhất.
+A configuration can be syntactically and type-valid yet fail to match the environment. Conversely, actual state may differ from desired state while still remaining compliant—for instance, a higher replica count driven by autoscaling. Hence validation, drift, and compliance must not be collapsed into one boolean state.
 
-### Detection không nhất thiết tự sửa
+### Detection Does Not Necessarily Auto-Fix
 
-Detection nên tạo ra một kết quả có thể xem xét độc lập. Reconciliation có thể được thực hiện bởi controller tự động, pipeline triển khai hoặc người vận hành. Tách hai bước giúp kiểm soát tác động và audit.
+Detection should produce an independently reviewable output. Reconciliation may be carried out by an automated controller, deployment pipeline, or human operator. Separating the two steps helps control blast radius and maintain auditability.
 
-### Desired state không phải lúc nào cũng là actual state phải bằng tuyệt đối
+### Desired State Does Not Always Require Absolute Equality
 
-Một số thuộc tính được phép biến động hoặc do hệ thống khác quản lý. Ví dụ autoscaler điều chỉnh replica trong một khoảng, cloud provider gán IP động, hoặc hệ thống quản lý certificate tự gia hạn. DSL cần mô tả những thuộc tính có thể thay đổi và điều kiện chấp nhận chúng.
+Some attributes are allowed to fluctuate or are managed by another system. For example, an autoscaler adjusts replicas within a range, a cloud provider assigns dynamic IPs, or a certificate manager renews certificates automatically. DSLs need to express variable attributes and their acceptance criteria.
 
-## 4. Mô hình dữ liệu cho drift detection
+## 4. Data Model for Drift Detection
 
-Một hệ thống drift detection cần biểu diễn ít nhất cấu hình mong muốn, snapshot thực tế, danh tính tài nguyên và kết quả so sánh.
+A drift detection system needs to represent at least the desired configuration, actual snapshot, resource identity, and comparison results.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ~~~text
 DriftScan
@@ -148,29 +148,29 @@ DriftDifference
   evidence
 ~~~
 
-### Resource identity
+### Resource Identity
 
-Identity xác định hai trạng thái đang được so sánh có thuộc cùng một tài nguyên hay không. Nó có thể gồm provider, account/project, region, resource type, logical name và provider ID.
+Identity determines whether two compared states belong to the same resource. It may include provider, account/project, region, resource type, logical name, and provider ID.
 
-Không nên ghép tài nguyên chỉ bằng tên hiển thị nếu tên có thể trùng giữa account hoặc region. Nếu identity sai, hệ thống có thể báo tài nguyên bị xóa và tài nguyên mới được tạo dù thực tế chỉ là một tài nguyên được rename hoặc chuyển vùng.
+Do not match resources solely by display name if names can collide across accounts or regions. Bad identity matching can report a resource as deleted and recreated when it was actually renamed or moved.
 
-### Desired snapshot
+### Desired Snapshot
 
-Snapshot desired nên ghi revision nguồn, giá trị đã resolve, biến đầu vào và module dependency cần thiết. Nếu cấu hình DSL sử dụng variable hoặc template, cần lưu kết quả resolve để có thể tái hiện phép so sánh.
+The desired snapshot should record source revision, resolved values, input variables, and required module dependencies. If the DSL uses variables or templates, store resolved results so comparisons can be replayed.
 
-### Actual snapshot
+### Actual Snapshot
 
-Snapshot actual lưu các thuộc tính đã đọc từ provider cùng timestamp, provider version hoặc metadata nguồn. Có thể giữ raw response cho audit, nhưng cần kiểm soát dữ liệu nhạy cảm và kích thước lưu trữ.
+The actual snapshot stores attributes read from the provider alongside timestamps, provider versions, and source metadata. Raw responses may be preserved for auditing, subject to sensitive data controls and storage limits.
 
 ### Difference
 
-Difference mô tả một đường dẫn cụ thể trong tài nguyên và loại sai khác. Ví dụ `service.orders.replicas` có desired là 4 nhưng actual là 3.
+A difference describes a specific path inside a resource and the divergence kind—for example, `service.orders.replicas` having desired `4` and actual `3`.
 
-## 5. Mô hình Desired State và Actual State
+## 5. Desired State and Actual State Models
 
-Một DSL cấu hình thường mô tả desired state theo hướng khai báo: người dùng nói hệ thống cần ở trạng thái nào, không nhất thiết mô tả từng lệnh để đạt trạng thái đó.
+A configuration DSL typically describes desired state declaratively: authors state what state the system must reach rather than step-by-step commands to reach it.
 
-Ví dụ:
+For example:
 
 ~~~text
 resource service "orders" {
@@ -182,7 +182,7 @@ resource service "orders" {
 }
 ~~~
 
-Actual state được thu thập từ môi trường:
+Actual state collected from the environment:
 
 ~~~json
 {
@@ -192,11 +192,11 @@ Actual state được thu thập từ môi trường:
 }
 ~~~
 
-Kết quả so sánh cho biết chỉ thuộc tính `replicas` đang lệch.
+Comparison reports that only the `replicas` attribute has drifted.
 
-### Desired state có thể được resolve
+### Desired State May Require Resolution
 
-DSL có thể sử dụng biến theo môi trường:
+A DSL may use environment-scoped variables:
 
 ~~~text
 variables production {
@@ -212,19 +212,19 @@ resource service "orders" {
 }
 ~~~
 
-Trước khi so sánh, hệ thống phải resolve variable theo environment và ghi nhận nguồn của giá trị. Nếu variable thay đổi trong lúc scan, desired snapshot cần giữ một revision nhất quán thay vì đọc từng biến ở các thời điểm khác nhau.
+Before comparing, the system must resolve variables for the environment and record value provenance. If variables change mid-scan, the desired snapshot must pin one consistent revision instead of reading individual variables at different moments.
 
-### Actual state có thể có thuộc tính do provider sinh
+### Actual State May Contain Provider-Generated Attributes
 
-Provider có thể trả thêm ID, timestamp, status, endpoint hoặc metadata không được khai báo trong DSL. Các trường này không mặc nhiên là drift. DSL hoặc provider adapter cần phân biệt managed attributes, computed attributes và informational attributes.
+Providers may return extra IDs, timestamps, statuses, endpoints, or metadata omitted from the DSL. These fields are not automatically drift. The DSL or provider adapter must distinguish managed attributes, computed attributes, and informational attributes.
 
-### Desired state một phần
+### Partial Desired State
 
-DSL có thể chỉ quản lý một số thuộc tính của tài nguyên. Các thuộc tính còn lại thuộc quyền sở hữu của người vận hành hoặc hệ thống khác. Drift detector cần biết phạm vi quản lý để không coi mọi trường actual không được khai báo là cấu hình thừa.
+A DSL may manage only selected attributes of a resource while remaining attributes belong to operators or other systems. The drift detector needs to know management scope so it does not flag every undeclared actual field as excess configuration.
 
-## 6. Quy trình phát hiện drift tổng quát
+## 6. General Drift Detection Workflow
 
-Một lượt scan thường đi qua các bước sau:
+A scan typically follows these steps:
 
 ~~~mermaid
 flowchart TD
@@ -240,115 +240,115 @@ flowchart TD
     J --> K[Alert / review / remediation plan]
 ~~~
 
-### 1. Nạp desired revision
+### 1. Load Desired Revision
 
-Chọn đúng revision cấu hình đã được phê duyệt cho environment. Ghi lại commit, tag, model version hoặc deployment revision.
+Select the approved configuration revision for the environment. Record commit, tag, model version, or deployment revision.
 
-### 2. Resolve cấu hình
+### 2. Resolve Configuration
 
-Giải quyết variable, template, reference và dependency. Giá trị secret không nên bị đưa vào log hoặc report dưới dạng plaintext.
+Resolve variables, templates, references, and dependencies. Never write secret values in plaintext into logs or reports.
 
-### 3. Khám phá tài nguyên
+### 3. Discover Resources
 
-Lấy danh sách tài nguyên thuộc phạm vi quản lý từ state store, manifest hoặc provider discovery. Cần xác định rõ scope account, project, region, namespace và resource type.
+Collect the list of managed resources from state stores, manifests, or provider discovery. Clearly define account, project, region, namespace, and resource-type scopes.
 
-### 4. Đọc actual state
+### 4. Read Actual State
 
-Gọi provider API, agent hoặc inventory service để thu thập thuộc tính thực tế. Ghi thời điểm và trạng thái thành công/thất bại của từng lần đọc.
+Query provider APIs, agents, or inventory services to gather live attributes. Record timestamps and per-read success/failure status.
 
-### 5. Chuẩn hóa snapshot
+### 5. Normalize Snapshots
 
-Chuyển desired và actual về cùng kiểu dữ liệu, đơn vị, representation và quy tắc so sánh.
+Convert desired and actual into uniform data types, units, representations, and comparison rules.
 
-### 6. Ghép identity
+### 6. Match Identities
 
-Ghép desired resource với actual resource theo identity đã định nghĩa. Xác định resource missing, unexpected hoặc ambiguous.
+Match desired resources to actual resources using defined identities. Identify missing, unexpected, or ambiguous resources.
 
-### 7. So sánh thuộc tính
+### 7. Compare Attributes
 
-So sánh các thuộc tính nằm trong phạm vi quản lý, áp dụng quy tắc equality, default, set ordering và computed fields.
+Compare attributes within managed scope, applying equality, default, set-ordering, and computed-field rules.
 
-### 8. Phân loại và đánh giá
+### 8. Classify and Score
 
-Xác định loại drift, severity, ownership và policy impact. Một cổng mạng public có thể nghiêm trọng hơn một label hiển thị bị thay đổi.
+Determine drift kind, severity, ownership, and policy impact. An exposed network port carries greater severity than a modified display label.
 
-### 9. Áp dụng suppression
+### 9. Apply Suppression
 
-Xem xét exception hoặc waiver đã được phê duyệt. Suppression cần có phạm vi, lý do, người phê duyệt và thời hạn.
+Evaluate approved exceptions or waivers. Suppressions need explicit scope, rationale, approver, and expiration.
 
-### 10. Lưu bằng chứng và báo cáo
+### 10. Store Evidence and Report
 
-Lưu snapshot hoặc hash, differences, timestamps, source revision và provider evidence. Sau đó phát cảnh báo hoặc tạo remediation plan theo policy.
+Persist snapshots or hashes, differences, timestamps, source revisions, and provider evidence. Emit alerts or create remediation plans per policy.
 
-## 7. Thu thập actual state
+## 7. Collecting Actual State
 
-Chất lượng drift detection phụ thuộc vào độ chính xác và độ mới của actual state.
+Drift detection quality depends on the accuracy and freshness of actual state.
 
-Các nguồn quan sát có thể gồm:
+Observation sources can include:
 
-- API của cloud provider.
-- Kubernetes API hoặc control plane tương đương.
-- Configuration management agent trên máy chủ.
-- Database metadata và system catalog.
-- Service registry hoặc application management API.
-- Network controller và firewall inventory.
+- Cloud provider APIs.
+- Kubernetes APIs or equivalent control planes.
+- Host configuration management agents.
+- Database metadata and system catalogs.
+- Service registries or application management APIs.
+- Network controllers and firewall inventories.
 - Secrets/configuration manager metadata.
-- CMDB hoặc inventory trung tâm.
-- Event stream ghi nhận thay đổi tài nguyên.
+- CMDBs or central inventories.
+- Event streams recording resource mutations.
 
-### Provider adapter
+### Provider Adapters
 
-Một adapter chuyển API riêng của provider thành mô hình actual state chuẩn. Nó có thể chuẩn hóa tên thuộc tính, kiểu số, trạng thái và resource identity để comparator không cần hiểu từng API riêng.
+An adapter translates provider-specific APIs into a standard actual-state model. It normalizes attribute names, numeric types, statuses, and resource identities so the comparator need not understand every raw API.
 
-### Read permission
+### Read Permissions
 
-Drift scanner cần quyền đọc đủ để quan sát các thuộc tính được quản lý. Thiếu quyền đọc phải được biểu diễn là `UNKNOWN` hoặc `READ_ERROR`, không được coi là thuộc tính không tồn tại hoặc không lệch.
+The drift scanner needs sufficient read permissions to observe managed attributes. Lacking read permission must be represented as `UNKNOWN` or `READ_ERROR`, never treated as resource absence or no drift.
 
-### API consistency
+### API Consistency
 
-Một số API trả eventual consistency. Sau khi apply, lần đọc ngay sau có thể chưa thấy trạng thái mới. Scanner cần ghi nhận consistency window hoặc retry có giới hạn trước khi kết luận drift.
+Some APIs exhibit eventual consistency. Immediately after an apply, a read may not yet reflect the new state. Scanners should account for consistency windows or bounded retries before declaring drift.
 
-### Rate limit và pagination
+### Rate Limits and Pagination
 
-Inventory lớn có thể cần nhiều request. Adapter phải xử lý pagination, rate limit, retry/backoff và giới hạn concurrency. Nếu chỉ đọc được một phần tài nguyên, report phải thể hiện scan incomplete.
+Large inventories require many requests. Adapters must handle pagination, rate limits, retries with backoff, and concurrency caps. If only part of the resources can be read, the report must mark the scan incomplete.
 
-### Snapshot consistency
+### Snapshot Consistency
 
-Actual state của nhiều resource có thể được đọc tại các thời điểm khác nhau. Nếu môi trường thay đổi trong khi scan, kết quả có thể là một tập trạng thái chưa từng cùng tồn tại tại một thời điểm. Với môi trường yêu cầu độ chính xác cao, cần snapshot API, revision token hoặc ghi nhận khoảng thời gian scan và mức độ nhất quán.
+Actual states across multiple resources may be read at slightly different times. If the environment changes mid-scan, the result can reflect a composite state that never coexisted simultaneously. For high-precision environments, use snapshot APIs, revision tokens, or explicitly record scan duration and consistency level.
 
-## 8. Resource discovery và phạm vi quản lý
+## 8. Resource Discovery and Management Scope
 
-Trước khi so sánh, hệ thống phải xác định tài nguyên nào thuộc phạm vi quản lý.
+Before comparing, the system must determine which resources fall under management scope.
 
-### Managed resource
+### Managed Resources
 
-Resource được khai báo hoặc được import vào state store và có owner rõ ràng. Nó được so sánh với desired state.
+Resources declared or imported into the state store with explicit ownership. They are compared against desired state.
 
-### Unmanaged resource
+### Unmanaged Resources
 
-Resource tồn tại trong môi trường nhưng không thuộc phạm vi DSL quản lý. Tùy policy, nó có thể được bỏ qua, báo cáo như unexpected resource hoặc được đề xuất import.
+Resources existing in the environment outside DSL management scope. Depending on policy, they may be ignored, reported as unexpected resources, or proposed for import.
 
-### Missing resource
+### Missing Resources
 
-Resource có trong desired state nhưng không tìm thấy trong actual state. Nó có thể đã bị xóa thủ công, bị provider loại bỏ hoặc không được discovery nhìn thấy do thiếu quyền.
+Resources present in desired state but absent in actual state. They may have been deleted manually, removed by the provider, or hidden from discovery due to missing permissions.
 
-### Unexpected resource
+### Unexpected Resources
 
-Resource tồn tại trong actual state nhưng không có trong desired scope. Đây có thể là resource được tạo ngoài pipeline, resource tạm thời hợp lệ hoặc tài nguyên do một controller khác sở hữu.
+Resources present in actual state yet absent from desired scope. They may have been created out-of-band, be valid ephemeral resources, or belong to another controller.
 
-### Scope boundary
+### Scope Boundaries
 
-Phạm vi scan cần được xác định theo account, project, subscription, region, cluster, namespace, folder hoặc label. Một scope quá rộng có thể phát hiện tài nguyên không liên quan; scope quá hẹp có thể bỏ sót drift.
+Scan boundaries must be defined by account, project, subscription, region, cluster, namespace, folder, or label. Too broad a scope surfaces unrelated resources; too narrow a scope misses drift.
 
 ### Ownership
 
-Mỗi resource hoặc attribute nên có owner. Ví dụ platform team quản lý network, application team quản lý deployment, security team quản lý IAM policy. Nếu nhiều controller cùng sở hữu một thuộc tính, chúng có thể liên tục ghi đè lẫn nhau.
+Each resource or attribute should have an owner—for instance, the platform team owns networking, the application team owns deployments, and the security team owns IAM policies. If multiple controllers claim ownership of one attribute, they can overwrite each other continuously.
 
-## 9. Ghép tài nguyên và identity matching
+## 9. Resource Matching and Identity Matching
 
-Comparator cần xác định desired resource nào tương ứng actual resource nào.
+The comparator must determine which desired resource corresponds to which actual resource.
 
-Một resource identity có thể bao gồm:
+A resource identity may include:
 
 ~~~text
 ResourceIdentity
@@ -360,92 +360,92 @@ ResourceIdentity
   logicalName
 ~~~
 
-### Stable provider ID
+### Stable Provider IDs
 
-Nếu provider cung cấp ID ổn định, nó thường là thành phần mạnh để ghép tài nguyên. Tuy nhiên, ID có thể thay đổi khi resource được recreate; khi đó cần xử lý lifecycle và mapping giữa logical identity với provider identity.
+When a provider supplies a stable ID, it is usually a strong matching key. However, IDs can change when resources are recreated; lifecycle rules and mappings between logical identity and provider identity must handle that.
 
-### Logical identity
+### Logical Identities
 
-Logical name trong DSL giúp liên kết tài nguyên với ý định của người dùng. Nhưng tên có thể trùng trong các namespace khác nhau nên cần scope.
+Logical names in the DSL connect resources to author intent. Since names can repeat across namespaces, scope must qualify them.
 
-### Rename và replacement
+### Renames and Replacements
 
-Nếu logical resource được rename nhưng provider ID giữ nguyên, hệ thống có thể nhận diện rename. Nếu provider ID đổi nhưng logical identity giữ nguyên, có thể là replacement. Đây là hai sự kiện khác với missing và unexpected độc lập.
+If a logical resource is renamed while its provider ID remains unchanged, the system can recognize a rename. If the provider ID changes while the logical identity stays fixed, it may be a replacement. Both differ from independent missing and unexpected events.
 
-### Ambiguous match
+### Ambiguous Matches
 
-Nếu nhiều actual resource cùng phù hợp một desired identity, scanner nên báo ambiguous mapping thay vì chọn tùy tiện. So sánh sai tài nguyên có thể tạo remediation nguy hiểm.
+If multiple actual resources match one desired identity, the scanner should report an ambiguous mapping rather than picking arbitrarily. Comparing the wrong resource can generate dangerous remediation actions.
 
-## 10. Chuẩn hóa trước khi so sánh
+## 10. Normalization Before Comparison
 
-Desired và actual thường được biểu diễn khác nhau. Provider có thể trả `8080` dưới dạng số, DSL lưu dưới dạng decimal; một giá trị mặc định có thể bị lược khỏi API; một set có thể được trả theo thứ tự không xác định. Cần normalization trước khi diff.
+Desired and actual values often use different representations. A provider may return `8080` as an integer while the DSL holds a decimal; a default value may be omitted by the API; a set may arrive in arbitrary order. Normalize before diffing.
 
-### Kiểu dữ liệu
+### Data Types
 
-Chuyển giá trị về kiểu chuẩn theo schema: integer, decimal, boolean, string, enum, duration, timestamp, CIDR, URI hoặc resource reference.
+Convert values into canonical schema types: integer, decimal, boolean, string, enum, duration, timestamp, CIDR, URI, or resource reference.
 
-### Đơn vị
+### Units
 
-Chuẩn hóa đơn vị trước khi so sánh. Ví dụ DSL khai báo `2 GiB` còn API trả số byte. So sánh trực tiếp hai con số sẽ tạo false positive.
+Normalize units prior to comparing. For instance, the DSL declares `2 GiB` while the API returns raw bytes. Comparing unnormalized figures directly creates false positives.
 
-### Case sensitivity
+### Case Sensitivity
 
-Một số identifier không phân biệt hoa thường, nhưng string value có thể phân biệt. Quy tắc phải theo kiểu và semantics của thuộc tính, không áp dụng lowercase cho mọi chuỗi.
+Some identifiers are case-insensitive while string values are case-sensitive. Rules must follow the attribute's type and semantics rather than lowercasing every string.
 
-### Set và list
+### Sets and Lists
 
-Nếu thuộc tính là set, thứ tự phần tử không có ý nghĩa và có thể chuẩn hóa bằng sort theo canonical key. Nếu là list có thứ tự, không được sắp xếp trước khi so sánh.
+If an attribute is a set, element order carries no meaning and can be normalized by sorting on a canonical key. If it is an ordered list, never sort before comparing.
 
-### Default value
+### Default Values
 
-Provider có thể không trả trường có giá trị mặc định. Comparator cần biết missing có tương đương default hay không. Quy tắc default nên gắn với API/provider version và schema version.
+Providers may omit fields holding default values. The comparator must know whether `missing` equals the default. Default rules should align with the API/provider version and schema version.
 
-### Computed fields
+### Computed Fields
 
-Các trường do provider tự sinh như ARN, IP, timestamps hoặc status có thể không thuộc desired state. Chúng cần được đánh dấu computed hoặc informational.
+Provider-generated fields such as ARNs, IPs, timestamps, or statuses may lie outside desired state. Mark them as computed or informational.
 
-### Volatile fields
+### Volatile Fields
 
-Các trường thay đổi thường xuyên mà không phản ánh drift quản trị, như `lastObservedAt`, resource health timestamp hoặc usage counter, có thể bị loại khỏi managed comparison hoặc xử lý theo policy riêng.
+Fields changing constantly without indicating governance drift—like `lastObservedAt`, health-check timestamps, or usage counters—can be excluded from managed comparison or governed by dedicated policy.
 
 ### Canonicalization
 
-Canonicalization chuyển hai representation tương đương về dạng chuẩn. Có thể bao gồm chuẩn hóa JSON object key, enum, decimal, timestamp timezone, CIDR và reference. Không được loại bỏ khác biệt có ý nghĩa chỉ để tăng tỷ lệ match.
+Canonicalization converts equivalent representations into one canonical form—including JSON key ordering, enums, decimals, timestamp timezones, CIDRs, and references. Never discard meaningful differences just to boost match rates.
 
-## 11. Các loại cấu hình lệch
+## 11. Types of Configuration Drift
 
-Drift có thể được phân loại theo bản chất khác biệt.
+Drift can be categorized by the nature of the divergence.
 
-| Loại drift | Mô tả | Ví dụ |
+| Drift Type | Description | Example |
 |---|---|---|
-| Missing resource | Desired resource không tồn tại trong actual. | Database replica bị xóa. |
-| Unexpected resource | Actual có resource ngoài desired scope. | Một public IP được tạo thủ công. |
-| Attribute drift | Giá trị thuộc tính khác nhau. | `replicas` là 3 thay vì 4. |
-| Relationship drift | Quan hệ giữa resource khác desired. | Service gắn nhầm load balancer. |
-| Access drift | Quyền hoặc exposure thay đổi. | Bucket bị chuyển sang public. |
-| Version drift | Artifact hoặc package version khác. | Image chạy `2.8.0` thay vì `2.8.1`. |
-| Metadata drift | Tag, label hoặc ownership metadata khác. | Thiếu tag `costCenter`. |
-| Structural drift | Số lượng hoặc cấu trúc thành phần khác. | Thiếu một subnet trong nhóm. |
-| Behavioral drift | Hành vi quan sát không đáp ứng policy mong muốn. | Backup job không chạy dù cấu hình bật. |
-| Unknown state | Không thể xác minh actual. | API trả lỗi permission hoặc timeout. |
+| Missing resource | Desired resource does not exist in actual state. | Database replica deleted. |
+| Unexpected resource | Actual contains a resource outside desired scope. | Manually created public IP. |
+| Attribute drift | Attribute values differ. | `replicas` is `3` instead of `4`. |
+| Relationship drift | Inter-resource links differ from desired. | Service attached to wrong load balancer. |
+| Access drift | Permissions or exposure changed. | Bucket switched to public. |
+| Version drift | Artifact or package version differs. | Image running `2.8.0` instead of `2.8.1`. |
+| Metadata drift | Tags, labels, or ownership metadata differ. | Missing `costCenter` tag. |
+| Structural drift | Component counts or topology differ. | Missing a subnet in a group. |
+| Behavioral drift | Observed behavior fails desired policy. | Backup job not running despite being enabled. |
+| Unknown state | Actual state cannot be verified. | API returned permission error or timeout. |
 
-### Structural drift
+### Structural Drift
 
-Structural drift xảy ra khi cấu trúc tổng thể khác, ví dụ thiếu child resource, có thêm member hoặc quan hệ parent-child bị thay đổi. Nó thường cần so sánh graph thay vì chỉ so sánh field.
+Structural drift occurs when overall topology differs—such as missing child resources, extra members, or altered parent-child links. It often requires graph comparison rather than flat field checks.
 
-### Behavioral drift
+### Behavioral Drift
 
-Một cấu hình có thể giống desired nhưng hành vi thực tế không đạt kỳ vọng. Ví dụ `backupEnabled = true` nhưng backup job liên tục thất bại. Đây có thể là operational/compliance drift cần telemetry hoặc kiểm tra ngoài cấu hình thuần.
+Configuration may match desired state while live behavior falls short. For example, `backupEnabled = true` yet backup jobs keep failing. This is operational/compliance drift requiring telemetry or checks beyond static config.
 
-### Unknown không phải là in-sync
+### Unknown Is Not In-Sync
 
-Nếu không đọc được trạng thái, hệ thống không có đủ bằng chứng để nói tài nguyên đồng bộ. Cần giữ trạng thái `UNKNOWN`, `UNOBSERVABLE` hoặc `SCAN_INCOMPLETE` riêng.
+If state cannot be read, the system lacks evidence to call the resource synchronized. Preserve distinct states such as `UNKNOWN`, `UNOBSERVABLE`, or `SCAN_INCOMPLETE`.
 
-## 12. Thuật toán so sánh desired và actual
+## 12. Algorithm for Comparing Desired and Actual State
 
-Comparator có thể hoạt động theo resource identity rồi duyệt các thuộc tính được quản lý.
+The comparator can iterate by resource identity and inspect managed attributes.
 
-Pseudocode khái quát:
+High-level pseudocode:
 
 ~~~text
 detectDrift(desiredResources, actualResources):
@@ -470,103 +470,103 @@ detectDrift(desiredResources, actualResources):
     return classify(differences)
 ~~~
 
-Trong thực tế, `actual is missing` cần phân biệt với `actual read failed`. Nếu API không thể truy cập, không được kết luận resource bị xóa.
+In practice, `actual is missing` must be distinguished from `actual read failed`. If the API could not be reached, never conclude the resource was deleted.
 
-### Attribute comparison
+### Attribute Comparison
 
-Với mỗi thuộc tính:
+For each attribute:
 
-1. Kiểm tra thuộc tính có nằm trong managed scope không.
-2. Resolve desired value và actual value.
-3. Chuẩn hóa theo schema và provider adapter.
-4. Áp dụng comparator phù hợp với kiểu.
-5. Nếu khác, tạo difference chứa path và evidence.
-6. Áp dụng classification, severity và suppression policy.
+1. Verify whether the attribute lies within managed scope.
+2. Resolve desired value and actual value.
+3. Normalize per schema and provider adapter.
+4. Apply the type-appropriate comparator.
+5. If different, emit a difference containing path and evidence.
+6. Apply classification, severity, and suppression policy.
 
-### Comparator theo kiểu
+### Type-Specific Comparators
 
-Không phải mọi giá trị đều dùng equality đơn giản:
+Not all values use simple equality:
 
-- Scalar: so sánh giá trị sau normalization.
-- Decimal: so sánh theo precision/scale được quy định.
-- Set: so sánh membership không phụ thuộc thứ tự.
-- Ordered list: so sánh thứ tự và nội dung.
-- Map/object: so sánh từng field có quản lý.
-- Range: kiểm tra actual nằm trong khoảng cho phép.
-- Predicate: đánh giá điều kiện thay vì so sánh giá trị chính xác.
-- Reference: so sánh resource identity, không chỉ tên hiển thị.
+- Scalar: compare values after normalization.
+- Decimal: compare within specified precision/scale.
+- Set: compare membership independent of order.
+- Ordered list: compare order and contents.
+- Map/object: compare each managed field.
+- Range: check whether actual falls within permitted bounds.
+- Predicate: evaluate condition instead of exact value equality.
+- Reference: compare resource identity, not merely display names.
 
-## 13. So sánh chính xác và so sánh theo policy
+## 13. Exact Comparison vs. Policy-Based Comparison
 
-Một số thuộc tính cần khớp chính xác; một số khác chỉ cần nằm trong miền giá trị cho phép.
+Some attributes require exact matches; others only need to stay within permitted bounds.
 
-### Exact equality
+### Exact Equality
 
-Ví dụ, `encryption = true` có thể yêu cầu actual phải đúng là true. Với security setting quan trọng, exact equality giúp phát hiện mọi thay đổi không được phê duyệt.
+For example, `encryption = true` may require actual to be strictly `true`. For critical security settings, exact equality catches any unapproved alteration.
 
-### Allowed set
+### Allowed Sets
 
-DSL có thể cho phép một trong các giá trị:
+A DSL may permit any value from a set:
 
 ~~~text
 allowed instanceType = ["m6i.large", "m6i.xlarge"];
 ~~~
 
-Actual là một trong các giá trị đó thì không bị xem là drift dù không bằng một giá trị duy nhất.
+Actual matching any member is not flagged as drift even without a single fixed target.
 
-### Numeric range
+### Numeric Ranges
 
 ~~~text
 allow replicas between 3 and 6;
 ~~~
 
-Actual replicas 5 có thể được xem là hợp lệ. Cách này hữu ích khi autoscaler thay đổi số lượng trong một khoảng.
+Actual `replicas` of `5` is accepted. This suits autoscalers adjusting counts within bounds.
 
-### Predicate-based comparison
+### Predicate-Based Comparison
 
 ~~~text
 require network.cidr isWithin "10.20.0.0/16";
 ~~~
 
-Comparator kiểm tra predicate thay vì đòi exact string equality.
+The comparator checks the predicate rather than demanding exact string equality.
 
-### Set membership và subset
+### Set Membership and Subsets
 
-Một policy có thể yêu cầu actual permissions không được vượt quá allowlist. Khi đó actual có thể chứa ít quyền hơn desired mà vẫn đáp ứng một policy, nhưng có thể ảnh hưởng chức năng. Cần phân biệt compliance condition với desired-state equality.
+A policy might require actual permissions never to exceed an allowlist. Fewer permissions than desired may satisfy that security policy while still impacting functionality—distinguish compliance conditions from desired-state equality.
 
 ### Tolerance
 
-Với số đo hoặc giá trị có sai số, có thể cho phép tolerance. Nhưng tolerance phải có đơn vị và ý nghĩa rõ. Không nên dùng epsilon chung cho mọi kiểu số hoặc cho các thuộc tính bảo mật.
+For measurements or values with margin of error, tolerances may apply. Tolerances must specify clear units and semantics. Never apply a generic epsilon across all numeric types or security attributes.
 
-## 14. Cấu hình ignore, computed và ownership
+## 14. Configuring Ignore, Computed, and Ownership Rules
 
-Một drift detector hữu ích cần biết trường nào được quản lý, trường nào được provider tính và trường nào được phép thay đổi ngoài DSL.
+An effective drift detector must know which fields are managed, which are provider-computed, and which may change outside the DSL.
 
-### Managed attribute
+### Managed Attributes
 
-Thuộc tính do DSL hoặc owner chỉ định. Khác biệt của nó thường là drift cần báo cáo.
+Attributes owned by the DSL or designated owner. Divergences typically represent reportable drift.
 
-### Computed attribute
+### Computed Attributes
 
-Thuộc tính được provider sinh hoặc tính từ trạng thái khác. Nó có thể được lưu để tham khảo nhưng không được so sánh trực tiếp với desired value.
+Attributes generated by the provider or derived from other state. They may be stored for reference without direct comparison against desired values.
 
-### Ignored attribute
+### Ignored Attributes
 
-Thuộc tính được cố ý loại khỏi drift comparison. Ví dụ một trường health timestamp thay đổi liên tục. Ignore rule cần phạm vi và lý do cụ thể.
+Attributes deliberately excluded from drift comparison, such as a constantly ticking health timestamp. Ignore rules require narrow scopes and explicit reasons.
 
-### Shared ownership
+### Shared Ownership
 
-Một thuộc tính có thể được controller khác quản lý. Ví dụ replica count do autoscaler sở hữu còn image do deployment pipeline sở hữu. Drift detector cần phân biệt ownership theo attribute, không chỉ theo resource.
+An attribute may be managed by another controller—for example, replica count owned by an autoscaler while container image is owned by the deployment pipeline. Drift detectors must track ownership per attribute rather than only per resource.
 
-### Ignore không nên là wildcard tùy tiện
+### Avoid Arbitrary Wildcard Ignores
 
-Nếu cho phép ignore toàn bộ resource hoặc `*` mà không có thời hạn và phê duyệt, các drift nghiêm trọng có thể bị che giấu. Nên ưu tiên ignore path hẹp và gắn waiver với owner, lý do, ticket hoặc expiry.
+Allowing whole-resource ignores or `*` without expiration and approval can conceal severe drift. Prefer narrow ignore paths tied to an owner, rationale, ticket, or expiry.
 
-## 15. Phát hiện drift trong DSL cấu hình
+## 15. Expressing Drift Detection in a Configuration DSL
 
-DSL có thể cung cấp cú pháp để định nghĩa resource, desired attributes, policy so sánh và hành vi khi phát hiện khác biệt.
+A DSL can offer syntax to declare resources, desired attributes, comparison policies, and actions on divergence.
 
-Một ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 environment production {
@@ -588,17 +588,17 @@ environment production {
 }
 ~~~
 
-DSL có thể tách ba khái niệm:
+The DSL can separate three concerns:
 
-- Desired block mô tả trạng thái mong muốn.
-- Observe block xác định nguồn actual state.
-- Drift block mô tả cách so sánh và phân loại.
+- `desired` block describing desired state.
+- `observe` block specifying the actual-state source.
+- `drift` block describing comparison and classification rules.
 
-Một DSL khác có thể đặt policy ở cấp environment hoặc module. Điều quan trọng là semantics của từng khai báo được xác định rõ.
+Other DSLs may place policies at the environment or module level. What matters is clear semantics for every declaration.
 
-### Rule cho một thuộc tính
+### Single-Attribute Rules
 
-Ví dụ:
+For example:
 
 ~~~text
 driftRule "public-access" {
@@ -609,47 +609,47 @@ driftRule "public-access" {
 }
 ~~~
 
-Rule có thể chứa target expression, expected value hoặc predicate, severity, owner và remediation policy.
+Rules can define target expressions, expected values or predicates, severity, owner, and remediation policy.
 
-### Phạm vi và selector
+### Scopes and Selectors
 
-DSL có thể chọn tài nguyên theo type, label, tag hoặc environment. Selector cần được resolve rõ để tránh một rule áp dụng ngoài ý định.
+DSLs can select resources by type, label, tag, or environment. Selectors must resolve deterministically so rules never match unintended resources.
 
-### Policy composition
+### Policy Composition
 
-Rule có thể kế thừa hoặc compose từ baseline chung. Cần quy định precedence khi policy môi trường ghi đè policy tổ chức, và cách xử lý khi hai rule mâu thuẫn.
+Rules can inherit or compose from shared baselines. Specify precedence when environment policies override organizational policies, and define handling for conflicting rules.
 
-## 16. Phân loại mức độ nghiêm trọng
+## 16. Severity Classification
 
-Không phải drift nào cũng cần xử lý như nhau. Severity có thể dựa trên loại thuộc tính, độ phơi nhiễm, tác động nghiệp vụ và policy.
+Not all drift warrants the same response. Severity can depend on attribute type, exposure, business impact, and policy.
 
-Một mô hình ví dụ:
+Example severity model:
 
-| Mức | Ý nghĩa | Ví dụ |
+| Level | Meaning | Examples |
 |---|---|---|
-| Critical | Có nguy cơ bảo mật hoặc gián đoạn nghiêm trọng. | Database encryption bị tắt; admin access bị mở công khai. |
-| High | Có thể ảnh hưởng đáng kể đến tính sẵn sàng hoặc compliance. | Backup bị tắt; production chạy image không được phê duyệt. |
-| Medium | Sai khác cần xử lý nhưng tác động giới hạn. | Replica thấp hơn baseline; thiếu network tag. |
-| Low | Metadata hoặc khác biệt ít ảnh hưởng. | Description hoặc display label thay đổi. |
-| Informational | Khác biệt được chấp nhận hoặc chỉ để quan sát. | Provider-generated ID hoặc trạng thái tự cập nhật. |
+| Critical | Severe security risk or major outage threat. | Database encryption disabled; admin access exposed publicly. |
+| High | Significant impact on availability or compliance. | Backups disabled; production running unapproved image. |
+| Medium | Divergence needing action with bounded impact. | Replicas below baseline; missing network tag. |
+| Low | Metadata or minor cosmetic differences. | Description or display label altered. |
+| Informational | Acceptable or observation-only differences. | Provider-generated IDs or self-updating status fields. |
 
-Severity không nên chỉ được suy ra từ giá trị khác nhau. Ví dụ, thay đổi một số cổng mạng có thể critical, còn thay đổi display name có thể low. Policy cần có khả năng gắn severity theo path và context.
+Severity should not be inferred solely from differing values. Changing a network port may be critical, while changing a display name is low. Policies must assign severity by path and context.
 
-### Risk scoring
+### Risk Scoring
 
-Một hệ thống có thể tính risk score từ severity cơ bản, exposure, asset criticality, exploitability và thời gian tồn tại. Score cần giải thích được; không nên tạo một con số khó hiểu mà không lưu các yếu tố đóng góp.
+Systems can compute a risk score from base severity, exposure, asset criticality, exploitability, and age. Scores must be explainable; never emit an opaque number without storing contributing factors.
 
 ### Aging
 
-Drift tồn tại lâu có thể tăng mức ưu tiên. Report nên ghi first detected, last observed và thời gian unresolved. Không nhất thiết tăng severity tự động nếu điều đó làm thay đổi ý nghĩa policy; có thể tăng priority riêng.
+Long-lived drift can increase handling priority. Reports should record `firstSeen`, `lastObserved`, and unresolved duration. Avoid automatically mutating policy severity levels if that alters policy meaning; escalate priority separately instead.
 
-## 17. Phân biệt drift hợp lệ và drift không được phép
+## 17. Distinguishing Valid Drift from Unauthorized Drift
 
-Trong hệ thống động, một số thay đổi là bình thường. Autoscaling, rolling update, certificate rotation, dynamic IP và controller reconciliation có thể làm actual khác desired tĩnh.
+In dynamic systems, certain changes are normal. Autoscaling, rolling updates, certificate rotation, dynamic IPs, and controller reconciliation can cause actual state to differ from static desired state.
 
-### Managed variability
+### Managed Variability
 
-DSL có thể mô tả thuộc tính biến động theo policy:
+A DSL can express policy-bounded variability:
 
 ~~~text
 replicas = managedBy autoscaler {
@@ -658,173 +658,173 @@ replicas = managedBy autoscaler {
 }
 ~~~
 
-Khi actual replica nằm trong khoảng và autoscaler là owner, khác biệt không nhất thiết là drift.
+When actual replicas stay within range and the autoscaler is the owner, differences do not count as drift.
 
-### Ephemeral resource
+### Ephemeral Resources
 
-Pod, task hoặc instance tạm thời có thể được tạo và xóa liên tục. Nếu DSL chỉ quản lý deployment-level specification, không nên báo từng pod mới là unexpected resource.
+Pods, tasks, or transient instances are created and destroyed continuously. If the DSL manages only deployment-level specifications, never flag every newly scheduled pod as an unexpected resource.
 
-### Controller-owned fields
+### Controller-Owned Fields
 
-Một controller có thể cập nhật annotation hoặc status field. Drift detector cần loại các field đó khỏi managed set hoặc so sánh theo policy của controller.
+Controllers often update annotations or status fields. Drift detectors should exclude those fields from the managed set or evaluate them under controller policy.
 
-### Planned change window
+### Planned Change Windows
 
-Trong deployment window, actual có thể tạm thời ở trạng thái trung gian. Scanner có thể đánh dấu scan đang trong maintenance window hoặc chờ rollout ổn định trước khi báo drift cuối cùng.
+During a deployment window, actual state may temporarily sit in transition. Scanners can tag scans occurring inside maintenance windows or wait for rollouts to stabilize before emitting final drift alerts.
 
-### Approved exception
+### Approved Exceptions
 
-Một thay đổi khẩn cấp có thể được phê duyệt tạm thời. Exception cần expiry và phải được rà soát để tránh biến drift tạm thành cấu hình vĩnh viễn không được quản lý.
+Emergency changes may receive temporary approval. Exceptions need expirations and regular reviews so temporary drift never silently turns into permanent unmanaged configuration.
 
-## 18. Phát hiện drift theo thời gian
+## 18. Drift Detection Over Time
 
-Drift detection thường được chạy định kỳ hoặc kích hoạt khi có event.
+Drift detection usually runs periodically or upon events.
 
-### Periodic scan
+### Periodic Scans
 
-Scanner chạy theo lịch, ví dụ mỗi 5 phút, mỗi giờ hoặc mỗi ngày tùy mức độ quan trọng và chi phí API. Periodic scan dễ triển khai và có thể phát hiện cả thay đổi không phát event.
+Scanners run on schedules—every 5 minutes, hourly, or daily depending on criticality and API cost. Periodic scans are simple to run and catch changes that emit no events.
 
-### Event-driven detection
+### Event-Driven Detection
 
-Provider phát event khi resource thay đổi. Event có thể kích hoạt scan hẹp cho resource hoặc dependency liên quan. Cách này giảm thời gian phát hiện nhưng phụ thuộc độ đầy đủ và độ tin cậy của event stream.
+Providers emit events when resources change, triggering targeted scans of affected resources and dependencies. This minimizes detection latency while relying on event-stream completeness and reliability.
 
-### Hybrid model
+### Hybrid Model
 
-Kết hợp event-driven scan để phản ứng nhanh với periodic scan để kiểm tra lại và phát hiện event bị mất. Đây là mô hình phổ biến khi cần cân bằng latency và độ tin cậy.
+Combine event-driven scans for fast reaction with periodic scans to verify and catch dropped events. This is a common pattern balancing latency and reliability.
 
-### Detection latency
+### Detection Latency
 
-Detection latency là khoảng thời gian từ khi drift xảy ra đến khi hệ thống phát hiện. Nó phụ thuộc lịch scan, event delivery, queue, provider consistency và thời gian so sánh.
+Detection latency is the time elapsed between a live change occurring and the system detecting it. It depends on scan schedules, event delivery, queues, provider consistency, and comparison runtime.
 
-### Scan frequency và chi phí
+### Scan Frequency and Cost
 
-Scan quá thường xuyên có thể tăng API cost, rate limit và tải provider. Scan quá thưa làm drift tồn tại lâu. Tần suất nên dựa trên criticality, thay đổi thường gặp, chi phí và SLA phát hiện.
+Scanning too often spikes API costs, rate limits, and provider load. Scanning too infrequently lets drift linger. Base frequency on asset criticality, churn rate, cost, and detection SLAs.
 
-## 19. Snapshot, baseline và lịch sử drift
+## 19. Snapshots, Baselines, and Drift History
 
-Lưu lịch sử giúp trả lời khi nào drift bắt đầu, nó đã thay đổi ra sao và remediation có hiệu quả không.
+Retaining history answers when drift started, how it evolved, and whether remediation worked.
 
-### Snapshot
+### Snapshots
 
-Snapshot là bản ghi trạng thái tại một thời điểm. Nó có thể chứa raw actual, normalized actual, desired revision và metadata scan.
+A snapshot captures state at a point in time, holding raw actual, normalized actual, desired revision, and scan metadata.
 
-### First seen và last seen
+### First Seen and Last Seen
 
-- `firstSeenAt`: lần đầu scanner quan sát difference.
-- `lastSeenAt`: lần gần nhất difference vẫn tồn tại.
-- `resolvedAt`: thời điểm difference không còn được quan sát.
+- `firstSeenAt`: when the scanner first observed the difference.
+- `lastSeenAt`: most recent scan where the difference persisted.
+- `resolvedAt`: when the difference ceased to be observed.
 
-Nếu một scan thất bại, không nên đánh dấu mọi drift đã resolved chỉ vì không có result mới.
+If a scan fails, never mark active drift resolved merely because no new results arrived.
 
-### Baseline update
+### Baseline Updates
 
-Khi một thay đổi actual được chấp nhận, có thể cập nhật desired configuration hoặc baseline. Cần lưu ai phê duyệt và revision mới. Không nên tự động chấp nhận mọi actual state làm baseline vì điều đó có thể hợp thức hóa một thay đổi trái phép.
+When an actual change is approved, update desired configuration or the baseline. Record who approved it and the new revision. Never automatically adopt every actual state as the new baseline, as doing so legitimizes unauthorized changes.
 
-### Historical comparison
+### Historical Comparison
 
-So sánh snapshot hiện tại với snapshot trước giúp nhận diện thời điểm thay đổi và phân biệt drift mới với drift tồn tại lâu. So sánh với desired revision vẫn cần được thực hiện riêng.
+Comparing current snapshots to prior snapshots pinpoints when changes happened and separates fresh drift from chronic drift. Comparison against the desired revision must still run separately.
 
 ### Retention
 
-Snapshot có thể chứa cấu hình nhạy cảm. Retention policy cần cân bằng audit, điều tra và chi phí lưu trữ. Secret plaintext không nên được lưu trong lịch sử drift.
+Snapshots may hold sensitive settings. Retention policies must balance auditing, investigation needs, and storage cost. Never store plaintext secrets in drift history.
 
-## 20. Drift trong hệ thống có nhiều controller
+## 20. Drift in Multi-Controller Systems
 
-Một môi trường có thể được quản lý đồng thời bởi IaC tool, Kubernetes controller, autoscaler, secret manager và operator riêng. Nếu ownership không rõ, các controller có thể tạo ra vòng lặp ghi đè.
+An environment may simultaneously involve IaC tools, Kubernetes controllers, autoscalers, secret managers, and custom operators. Without clear ownership, controllers fall into override wars.
 
-### Controller conflict
+### Controller Conflicts
 
-Controller A đặt replica về 4; autoscaler B đặt replica về 6; A lại phát hiện drift và đặt về 4. Hai bên liên tục sửa nhau.
+Controller A sets replicas to `4`; autoscaler B scales replicas to `6`; A detects drift and resets to `4`. The two fight endlessly.
 
-### Field ownership
+### Field Ownership
 
-Có thể chia ownership theo resource hoặc attribute. Ví dụ:
+Partition ownership by resource or attribute. For example:
 
-| Thuộc tính | Owner |
+| Attribute | Owner |
 |---|---|
 | Container image | Deployment pipeline |
 | Replica count | Autoscaler |
-| CPU/memory request | Platform configuration |
+| CPU/memory requests | Platform configuration |
 | Runtime status | Orchestrator |
 | Security labels | Security controller |
 
-Drift detector chỉ so sánh desired của owner tương ứng hoặc áp dụng policy hợp nhất được xác định.
+The drift detector compares only desired fields owned by the corresponding controller or applies a defined merge policy.
 
-### Reconciliation loop
+### Reconciliation Loops
 
-Controller thường lặp: observe, compare, plan, act và observe lại. Cần có convergence condition và giới hạn retry để tránh vòng lặp vô hạn khi provider không thể đạt desired.
+Controllers loop through observe, compare, plan, act, and re-observe. Define convergence conditions and retry limits to prevent infinite loops when providers cannot reach desired state.
 
-### Conflict resolution
+### Conflict Resolution
 
-Nếu nhiều policy quản lý cùng một field, cần precedence rõ hoặc báo ownership conflict. Không nên chọn policy thắng theo thứ tự load tình cờ.
+If multiple policies claim the same field, enforce explicit precedence or report an ownership conflict. Never pick the winning policy by accidental load order.
 
-## 21. Remediation – xử lý sau khi phát hiện drift
+## 21. Remediation – Acting After Drift Is Detected
 
-Sau khi phát hiện, hệ thống có thể thực hiện nhiều mức phản ứng.
+Upon detecting drift, systems can respond at several levels.
 
-### Alert only
+### Alert Only
 
-Gửi cảnh báo và giữ nguyên actual state. Phù hợp với môi trường cần người vận hành đánh giá tác động trước khi thay đổi.
+Send alerts and leave actual state untouched. Appropriate where operators must assess impact before changing live systems.
 
-### Plan only
+### Plan Only
 
-Tạo remediation plan mô tả các thao tác cần thực hiện nhưng chưa apply. Người vận hành review diff, dependency, blast radius và approve.
+Generate a remediation plan describing required operations without applying them. Operators review diffs, dependencies, blast radius, and approve.
 
-### Manual remediation
+### Manual Remediation
 
-Người có quyền thực hiện thay đổi qua quy trình vận hành. Sau đó scanner chạy lại để xác nhận trạng thái.
+Authorized operators execute changes through operational procedures, after which scanners re-run to confirm convergence.
 
-### Automatic reconciliation
+### Automatic Reconciliation
 
-Controller tự áp dụng desired state. Cách này phù hợp với thuộc tính có semantics rõ, có thể hội tụ an toàn và có cơ chế rollback hoặc recovery.
+Controllers automatically apply desired state. Suitable for attributes with clear semantics, safe convergence, and rollback/recovery mechanisms.
 
-### Import actual into desired
+### Import Actual into Desired
 
-Nếu actual change là có chủ đích, có thể cập nhật DSL để phản ánh trạng thái mới. Việc import cần review và tạo revision được phê duyệt, không chỉ ghi đè source bằng snapshot hiện tại.
+If an actual change was intentional, update the DSL to match the new state. Importing requires review and an approved revision—never blindly overwrite source from a live snapshot.
 
-### Không nên tự sửa mọi drift
+### Never Auto-Fix Every Drift
 
-Một số khác biệt có thể là dấu hiệu của sự cố hoặc thay đổi khẩn cấp. Tự động revert ngay có thể phá hỏng quá trình khắc phục. Remediation policy cần xét severity, ownership, maintenance window và loại tài nguyên.
+Some divergences reflect active incidents or emergency fixes. Immediately auto-reverting could break ongoing mitigation. Remediation policies must weigh severity, ownership, maintenance windows, and resource types.
 
-## 22. Lập kế hoạch remediation an toàn
+## 22. Safe Remediation Planning
 
-Một plan nên mô tả hành động và hậu quả trước khi thực thi.
+A plan should detail actions and consequences prior to execution.
 
-Thông tin có thể gồm:
+Included details may cover:
 
-- Resource identity và environment.
-- Desired revision và actual snapshot ID.
-- Differences cần xử lý.
-- Các operation create/update/delete.
-- Dependency và thứ tự thực hiện.
-- Dự kiến downtime hoặc impact.
+- Resource identity and environment.
+- Desired revision and actual snapshot ID.
+- Differences being addressed.
+- Create/update/delete operations.
+- Dependencies and execution order.
+- Expected downtime or impact.
 - Required permissions.
-- Backup/checkpoint cần thiết.
-- Rollback hoặc compensation strategy.
-- Preconditions và postconditions.
-- Approval requirement.
+- Required backups or checkpoints.
+- Rollback or compensation strategy.
+- Preconditions and postconditions.
+- Approval requirements.
 
-### Blast radius
+### Blast Radius
 
-Thay đổi một network route có thể ảnh hưởng nhiều service. Plan nên tính các resource phụ thuộc và chỉ ra phạm vi tác động.
+Changing a network route can affect multiple services. Plans should compute dependent resources and highlight impact scope.
 
 ### Preconditions
 
-Trước khi apply, xác nhận actual state vẫn giống snapshot đã dùng để tạo plan. Nếu tài nguyên đã thay đổi thêm, plan có thể stale và cần tạo lại.
+Before applying, verify actual state still matches the snapshot used to build the plan. If resources changed further, the plan is stale and must be regenerated.
 
 ### Postconditions
 
-Sau apply, đọc lại actual state và xác nhận desired đã đạt. Không chỉ dựa vào exit code của lệnh apply.
+After applying, re-read actual state and confirm desired state was achieved. Never rely solely on an apply command's exit code.
 
 ### Rollback
 
-Không phải mọi thay đổi đều có thể rollback chính xác. Xóa resource hoặc thay đổi dữ liệu có thể không đảo ngược. Plan cần mô tả giới hạn và yêu cầu backup khi phù hợp.
+Not every change rolls back cleanly. Deleting resources or mutating data can be irreversible. Plans must state limitations and mandate backups where appropriate.
 
-## 23. DSL policy cho drift và remediation
+## 23. DSL Policies for Drift and Remediation
 
-Một DSL có thể mô tả cách phát hiện và phản ứng với drift ở cấp resource hoặc environment.
+A DSL can specify how to detect and respond to drift at the resource or environment level.
 
-Ví dụ:
+For example:
 
 ~~~text
 policy productionDrift {
@@ -853,19 +853,19 @@ policy productionDrift {
 }
 ~~~
 
-Ví dụ minh họa cách diễn đạt, không phải cú pháp chuẩn của một sản phẩm cụ thể. Một implementation cần định nghĩa target resolution, kiểu biểu thức, semantics của `notBetween`, owner identity và hành vi action.
+This example illustrates expression style rather than a specific product syntax. An implementation must define target resolution, expression types, `notBetween` semantics, owner identities, and action behavior.
 
-### Rule priority
+### Rule Priority
 
-Nếu nhiều rule cùng match một difference, cần xác định có áp dụng tất cả, chọn rule cụ thể nhất hay dùng priority. Kết quả phải ổn định và có thể giải thích.
+If multiple rules match one difference, define whether all apply, the most specific wins, or explicit priorities decide. Outcomes must be deterministic and explainable.
 
-### Policy inheritance
+### Policy Inheritance
 
-Policy tổ chức có thể đặt baseline, environment bổ sung hoặc nới một số thuộc tính. Cần quy tắc precedence và giới hạn việc override các policy bắt buộc.
+Organizational policies can set baselines while environments extend or relax selected attributes. Define precedence rules and prohibit overriding mandatory policies.
 
-### Waiver
+### Waivers
 
-Một exception có thể được khai báo:
+An exception can be declared explicitly:
 
 ~~~text
 waiver "temporary-scale-window" {
@@ -876,102 +876,102 @@ waiver "temporary-scale-window" {
 }
 ~~~
 
-Waiver cần được kiểm tra chữ ký hoặc nguồn phê duyệt theo hệ thống quản trị. Khi hết hạn, difference phải quay lại trạng thái được đánh giá bình thường.
+Waivers must have signatures or governance-verified approvals. Upon expiration, differences return to normal evaluation.
 
-## 24. Suppression và false positives
+## 24. Suppression and False Positives
 
-False positive xảy ra khi scanner báo drift dù khác biệt không phải drift theo semantics hoặc ownership. False positive nhiều làm người vận hành mất niềm tin và có thể bỏ qua cảnh báo thật.
+False positives occur when a scanner reports drift even though no semantic or ownership divergence exists. Frequent false positives erode operator trust and cause real alerts to be ignored.
 
-Nguyên nhân phổ biến:
+Common causes:
 
-- Thứ tự set/list không được chuẩn hóa đúng.
-- Provider trả default khác representation.
-- Field computed bị so sánh như managed field.
+- Improperly normalized set/list ordering.
+- Providers returning defaults in differing representations.
+- Computed fields compared as managed fields.
 - API eventual consistency.
-- Resource identity ghép sai.
-- Snapshot desired và actual lấy ở thời điểm không tương thích.
-- Autoscaler hoặc controller khác sở hữu thuộc tính.
-- Timestamp hoặc dynamic ID bị xem là drift.
-- Thiếu schema version hoặc provider adapter cũ.
+- Mismatched resource identities.
+- Desired and actual snapshots captured at incompatible times.
+- Autoscalers or other controllers owning the attribute.
+- Timestamps or dynamic IDs treated as drift.
+- Missing schema versions or outdated provider adapters.
 
-### Ignore rule
+### Ignore Rules
 
-Ignore rule nên chỉ rõ resource selector, attribute path, lý do, owner, người phê duyệt và thời hạn. Nên có report riêng về những difference đang bị suppress.
+Ignore rules should specify resource selector, attribute path, rationale, owner, approver, and expiration. Provide a dedicated report showing currently suppressed differences.
 
-### Suppression không xóa evidence
+### Suppression Does Not Erase Evidence
 
-Difference bị suppress vẫn nên được lưu trong kết quả scan hoặc audit record. Điều này giúp xem lại quyết định và nhận diện trường hợp suppression che giấu một thay đổi đáng ngờ.
+Suppressed differences should still be stored in scan results or audit records. This preserves reviewability and spots cases where suppressions hide suspicious changes.
 
-### Suppression có điều kiện
+### Conditional Suppression
 
-Có thể suppress khi actual nằm trong khoảng, thuộc maintenance window hoặc được controller xác nhận. Điều kiện phải được đánh giá theo snapshot có timestamp rõ.
+Suppression can apply when actual lies within a range, falls inside a maintenance window, or is acknowledged by a controller. Evaluate conditions against timestamped snapshots.
 
-### Theo dõi false-positive rate
+### Tracking False-Positive Rates
 
-Ghi nhận số cảnh báo bị đánh dấu false positive và nguyên nhân. Dữ liệu này giúp cải thiện normalization, provider adapter và policy.
+Record alerts marked as false positives along with root causes to improve normalization, provider adapters, and policies.
 
-## 25. Unknown state và lỗi quan sát
+## 25. Unknown States and Observation Errors
 
-Không thể phát hiện drift chính xác nếu actual state không quan sát được.
+Drift cannot be accurately detected when actual state is unobservable.
 
-Các trạng thái nên được phân biệt:
+Distinguish the following statuses:
 
-- `IN_SYNC`: đã quan sát đủ và không có difference trong phạm vi quản lý.
-- `DRIFTED`: có ít nhất một difference được xác nhận.
-- `UNKNOWN`: không đủ dữ liệu để kết luận.
-- `READ_ERROR`: provider/API trả lỗi khi đọc.
-- `PARTIAL`: chỉ một phần resource hoặc attribute được quan sát.
-- `AMBIGUOUS`: không ghép được identity một cách duy nhất.
-- `SUPPRESSED`: difference tồn tại nhưng đang được waiver/ignore có hiệu lực.
-- `SCAN_INCOMPLETE`: scan chưa hoàn thành toàn bộ scope.
+- `IN_SYNC`: fully observed with zero differences inside managed scope.
+- `DRIFTED`: at least one confirmed difference exists.
+- `UNKNOWN`: insufficient data to conclude.
+- `READ_ERROR`: provider/API returned an error while reading.
+- `PARTIAL`: only a subset of resources or attributes was observed.
+- `AMBIGUOUS`: identity failed to match uniquely.
+- `SUPPRESSED`: difference exists but matches an active waiver/ignore.
+- `SCAN_INCOMPLETE`: scan did not complete across the entire scope.
 
-Một tài nguyên không được đọc vì permission error không thể được đánh dấu `IN_SYNC`. Tương tự, một trang API bị bỏ qua do pagination lỗi không thể được coi là không có tài nguyên.
+A resource unreadable due to permission errors must never be marked `IN_SYNC`. Likewise, a page skipped due to pagination errors must not be treated as zero resources.
 
-### Retry
+### Retries
 
-Lỗi transient như timeout hoặc throttling có thể retry với backoff. Lỗi authorization hoặc resource not found cần phân loại riêng; retry vô hạn không giải quyết được lỗi cấu hình quyền.
+Transient errors like timeouts or throttling can retry with backoff. Authorization failures or missing resources must be categorized separately; infinite retries cannot fix broken permissions.
 
-### Partial evidence
+### Partial Evidence
 
-Nếu chỉ đọc được một số thuộc tính, report cần chỉ rõ field nào đã kiểm tra và field nào unknown. Không nên kết luận toàn resource in-sync khi một field quan trọng chưa được quan sát.
+If only selected attributes were read, reports must show which fields were checked and which remain unknown. Never declare an entire resource in-sync when a critical field went unobserved.
 
-## 26. Security và quyền cho drift scanner
+## 26. Security and Permissions for Drift Scanners
 
-Drift scanner thường cần quyền đọc nhiều tài nguyên, đôi khi trên nhiều account hoặc environment. Cần giới hạn quyền và bảo vệ dữ liệu thu thập.
+Drift scanners often need read access across many resources, sometimes spanning multiple accounts or environments. Restrict permissions and safeguard collected data.
 
-### Least privilege
+### Least Privilege
 
-Scanner chỉ nên có quyền đọc các thuộc tính cần thiết. Nếu có remediation, quyền ghi nên tách khỏi quyền scan và chỉ được cấp cho thành phần hoặc principal có nhiệm vụ apply.
+Scanners should hold only read access to necessary attributes. If remediation exists, keep write permissions separate and grant them solely to the apply component or principal.
 
-### Read-only scan
+### Read-Only Scans
 
-Chế độ scan chỉ đọc giúp tách phát hiện khỏi thay đổi. Đây là lựa chọn phù hợp cho audit, baseline assessment và giai đoạn đầu triển khai.
+Read-only mode separates detection from mutation. This suits audits, baseline assessments, and early rollouts.
 
-### Secret handling
+### Secret Handling
 
-Không ghi secret plaintext vào desired snapshot, actual snapshot, diff hoặc log. Có thể so sánh secret bằng version, reference ID hoặc cryptographic fingerprint được thiết kế phù hợp, nhưng không nên tự hash secret yếu mà không xét nguy cơ dictionary attack.
+Never write plaintext secrets into desired snapshots, actual snapshots, diffs, or logs. Compare secrets via versions, reference IDs, or properly designed cryptographic fingerprints—never hash weak secrets in ways vulnerable to dictionary attacks.
 
 ### Redaction
 
-Report có thể hiển thị `***REDACTED***` thay vì giá trị nhạy cảm. Tuy nhiên, comparator vẫn cần đánh giá giá trị an toàn ở phía server. Redaction chỉ áp dụng cho output, không được làm mất dữ liệu cần so sánh.
+Reports may display `***REDACTED***` instead of sensitive values. However, the server-side comparator still needs safe access to evaluate equality. Apply redaction strictly to outputs, never destroying data needed for comparison.
 
-### Audit trail
+### Audit Trails
 
-Ghi nhận ai khởi chạy scan, principal nào đọc provider, desired revision nào được dùng, ai phê duyệt waiver và ai thực hiện remediation.
+Record who triggered scans, which principal read providers, which desired revision applied, who approved waivers, and who executed remediation.
 
-### Integrity của desired configuration
+### Integrity of Desired Configuration
 
-Nếu desired DSL có thể bị sửa bởi người không được phép, drift detector có thể so sánh actual với một baseline đã bị thay đổi trái phép. Cần kiểm soát repository, review, signature hoặc approval workflow theo mức độ rủi ro.
+If unauthorized users can alter desired DSL files, the drift detector ends up comparing actual state against a tampered baseline. Enforce repository controls, reviews, signatures, or approval workflows commensurate with risk.
 
-### Multi-tenant isolation
+### Multi-Tenant Isolation
 
-Snapshot và report của tenant này không được truy cập từ tenant khác. Resource identity, cache key, storage namespace và alert routing cần chứa tenant context khi phù hợp.
+One tenant's snapshots and reports must never be accessible by another tenant. Include tenant context in resource identities, cache keys, storage namespaces, and alert routing where applicable.
 
-## 27. Drift detection trong Infrastructure as Code
+## 27. Drift Detection in Infrastructure as Code
 
-IaC mô tả hạ tầng bằng code hoặc DSL. Drift detection giúp xác định môi trường thật còn khớp với cấu hình đã quản lý hay không.
+IaC describes infrastructure via code or DSLs. Drift detection verifies whether live environments still match managed configuration.
 
-Ví dụ resource khai báo:
+Example resource declaration:
 
 ~~~text
 resource firewall "web" {
@@ -982,103 +982,103 @@ resource firewall "web" {
 }
 ~~~
 
-Nếu actual firewall mở thêm port 22 từ `0.0.0.0/0`, scanner cần phát hiện một rule ngoài desired và phân loại critical. Nếu provider trả rule theo thứ tự khác, comparator phải so sánh tập rule theo identity hoặc nội dung chuẩn hóa.
+If the live firewall also opens port `22` from `0.0.0.0/0`, the scanner must flag an unexpected rule and classify it `critical`. If the provider returns rules in a different order, the comparator must compare rule sets by identity or normalized content.
 
-### State file
+### State Files
 
-Một số IaC system lưu mapping giữa logical resource và provider ID trong state file. Drift scan có thể dùng state này để biết resource nào được quản lý. State cần được bảo vệ vì có thể chứa metadata nhạy cảm và là cơ sở của nhiều thao tác quản lý.
+Some IaC tools persist logical-resource-to-provider-ID mappings in state files. Drift scans can use state to identify managed resources. Protect state files carefully, as they may contain sensitive metadata and underpin management operations.
 
-### Plan refresh
+### Plan Refresh
 
-Một công cụ có thể refresh actual state rồi tạo plan cho thấy khác biệt. Plan là artifact để review; cần biết nó được tạo từ desired revision và actual snapshot nào.
+Tooling can refresh actual state and generate a plan highlighting divergences. Plans are reviewable artifacts; record which desired revision and actual snapshot produced them.
 
-### Import resource
+### Importing Resources
 
-Resource đã tồn tại nhưng chưa được quản lý có thể được import vào state. Import không đồng nghĩa tự động chấp nhận toàn bộ cấu hình actual; cần tạo desired declaration và review.
+Existing unmanaged resources can be imported into state. Importing does not automatically endorse every actual setting; generate desired declarations and review them.
 
-### Destroy và replacement
+### Destruction and Replacement
 
-Nếu resource bị missing hoặc identity thay đổi, plan có thể đề xuất create, replace hoặc destroy. Đây là thao tác có tác động lớn; không nên tự động thực hiện chỉ dựa trên một lần đọc thiếu dữ liệu.
+If a resource is missing or its identity changes, a plan might propose creation, replacement, or destruction. These are high-impact actions; never execute them automatically based on a single incomplete read.
 
-## 28. Drift detection trong Kubernetes và hệ thống controller
+## 28. Drift Detection in Kubernetes and Controller Systems
 
-Trong hệ thống khai báo như Kubernetes, người dùng mô tả desired object và controller liên tục quan sát actual state rồi reconcile.
+In declarative systems like Kubernetes, users specify desired objects while controllers continuously observe actual state and reconcile.
 
-### Spec và status
+### Spec and Status
 
-Thông thường, `spec` mô tả desired state còn `status` phản ánh trạng thái quan sát. Drift detector cần so sánh đúng phần được quản lý, tránh so `status` với desired `spec` như thể chúng cùng loại.
+Typically, `spec` describes desired state while `status` reflects observed state. Drift detectors must compare only managed fields, avoiding comparing live `status` against desired `spec` as if they were the same kind of data.
 
-### Defaulting và admission mutation
+### Defaulting and Admission Mutations
 
-API server hoặc admission controller có thể thêm default hoặc mutate object. Nếu desired DSL không mô tả các giá trị đó, canonicalization và schema cần biết chúng có được chấp nhận hay không.
+API servers or admission controllers may inject defaults or mutate objects. If the desired DSL omits those values, canonicalization and schemas must specify whether they are acceptable.
 
-### Server-side apply và field ownership
+### Server-Side Apply and Field Ownership
 
-Một số hệ thống theo dõi manager sở hữu từng field. Ownership giúp xác định controller nào được phép thay đổi field và tránh xung đột. Drift detection nên tận dụng metadata ownership nếu provider cung cấp.
+Some systems track which manager owns each field. Ownership clarifies which controller may edit a field and prevents conflicts. Drift detection should leverage provider ownership metadata when available.
 
 ### Autoscaling
 
-Replica count có thể do Horizontal Pod Autoscaler quản lý. Nếu manifest cũng cố định replicas, hai controller có thể conflict. Cần xác định owner và cách so sánh theo policy.
+Replica counts may be governed by a Horizontal Pod Autoscaler. If manifests also hardcode `replicas`, two controllers conflict. Define clear ownership and policy-based comparison.
 
-### Reconciliation loop
+### Reconciliation Loops
 
-Controller có thể liên tục điều chỉnh actual về desired. Drift detector có thể theo dõi convergence time và báo nếu controller không đạt trạng thái mong muốn trong thời hạn.
+Controllers continually drive actual toward desired state. Drift detectors can monitor convergence duration and alert if a controller fails to reach desired state within an SLA.
 
-## 29. Drift detection cho cấu hình ứng dụng và database
+## 29. Drift Detection for Application Configuration and Databases
 
-Không chỉ hạ tầng mới có drift.
+Drift does not affect infrastructure alone.
 
-### Application configuration
+### Application Configuration
 
-Ví dụ, feature flag, logging level, endpoint, retry policy hoặc environment variable có thể bị thay đổi trực tiếp trong production. Scanner so sánh config effective với revision được phê duyệt.
+Feature flags, logging levels, endpoints, retry policies, or environment variables may be altered directly in production. Scanners compare effective configuration against approved revisions.
 
-### Secret rotation
+### Secret Rotation
 
-Secret value thay đổi theo rotation là thay đổi có chủ đích. Thay vì so plaintext, DSL có thể so secret reference, version hoặc rotation policy. Nếu version mới được cấp đúng theo policy, không nên báo drift.
+Secret values changing through rotation are intentional updates. Rather than comparing plaintext, DSLs can compare secret references, versions, or rotation policies. When a new version is issued per policy, do not flag drift.
 
-### Database schema và parameter
+### Database Schemas and Parameters
 
-Drift có thể là parameter thay đổi, extension bị bật/tắt, role được cấp thêm quyền hoặc schema không còn khớp migration mong muốn. Cần phân biệt schema migration hợp lệ với thay đổi thủ công ngoài migration pipeline.
+Drift may include altered parameters, toggled extensions, extra role grants, or schemas out of sync with expected migrations. Distinguish legitimate schema migrations from manual edits made outside the migration pipeline.
 
-### Access control
+### Access Control
 
-Grant/revoke quyền là một loại drift có rủi ro cao. Comparator cần chuẩn hóa principal identity, role inheritance và permission set. Không nên chỉ so tên hiển thị của role.
+Permission grants and revocations represent high-risk drift. Comparators must normalize principal identities, role inheritance, and permission sets rather than comparing only role display names.
 
-### Service mesh và network policy
+### Service Meshes and Network Policies
 
-Routing, timeout, retry, mTLS và access policy có thể thay đổi độc lập. Drift detection nên phân biệt desired policy với runtime counters hoặc status fields.
+Routing, timeouts, retries, mTLS, and access policies can shift independently. Drift detection should separate desired policies from runtime counters or status fields.
 
-## 30. Drift trong hệ thống có secret và dynamic values
+## 30. Drift in Systems with Secrets and Dynamic Values
 
-Secret và dynamic values thường tạo thách thức vì giá trị thay đổi hoặc không thể hiển thị.
+Secrets and dynamic values pose challenges because values rotate or cannot be exposed.
 
-### So sánh bằng reference
+### Comparing by Reference
 
-Thay vì lưu secret value trong DSL, cấu hình có thể tham chiếu đến secret manager:
+Instead of embedding secret values in DSL, configuration can point to a secret manager:
 
 ~~~text
 database credentials = secretRef("prod/orders/db-password");
 ~~~
 
-Drift detector có thể so reference identity và version policy. Nếu policy yêu cầu version mới nhất, cần so actual secret version với version hiện tại được phê duyệt.
+Drift detectors compare reference identities and version policies. If policy requires the latest version, compare the live secret version against the current approved version.
 
-### Rotation window
+### Rotation Windows
 
-Trong lúc rotation, actual có thể chuyển từ version cũ sang mới. Scanner cần biết trạng thái chuyển tiếp hợp lệ hoặc chỉ đánh giá sau khi rotation hoàn tất.
+Mid-rotation, actual systems may transition from old to new versions. Scanners need awareness of valid transition states or should evaluate after rotation settles.
 
-### Dynamic IP và endpoint
+### Dynamic IPs and Endpoints
 
-Nếu provider tự cấp IP, desired có thể chỉ khai báo subnet hoặc allocation policy. Comparator cần đánh giá thuộc subnet/region mong muốn thay vì exact string equality.
+When providers allocate IPs dynamically, desired state may specify only a subnet or allocation policy. Comparators evaluate membership within the expected subnet/region rather than exact string equality.
 
-### Generated identifiers
+### Generated Identifiers
 
-Provider-generated ID thường là output cần lưu vào state, không phải giá trị desired cố định. Có thể dùng reference binding để các resource khác tham chiếu ID đó mà không coi ID thay đổi sau replacement là drift thuộc tính.
+Provider-generated IDs are state outputs rather than fixed desired inputs. Use reference bindings so other resources reference those IDs without treating a post-replacement ID change as attribute drift.
 
-## 31. Báo cáo drift và quy trình xử lý
+## 31. Drift Reporting and Handling Workflows
 
-Một báo cáo tốt giúp người vận hành biết điều gì khác, ở đâu, từ khi nào, mức độ nào và cần ai xử lý.
+A clear report tells operators what differs, where, since when, how severe it is, and who owns remediation.
 
-Một report entry có thể gồm:
+A report entry can contain:
 
 ~~~text
 Drift finding
@@ -1095,96 +1095,96 @@ Drift finding
   evidence: scan-2026-11-15-0200
 ~~~
 
-### Summary dashboard
+### Summary Dashboards
 
-Dashboard có thể trình bày:
+Dashboards can present:
 
-- Tổng số resource được scan.
-- Số resource in-sync, drifted, unknown và scan incomplete.
-- Số finding theo severity.
-- Finding mới, unresolved và đã resolved.
-- Drift theo environment, owner và resource type.
-- Thời gian trung bình từ phát hiện đến xử lý.
-- Các waiver sắp hết hạn.
+- Total scanned resources.
+- Counts of `in-sync`, `drifted`, `unknown`, and `scan incomplete` resources.
+- Findings by severity.
+- New, unresolved, and resolved findings.
+- Drift broken down by environment, owner, and resource type.
+- Mean time from detection to resolution.
+- Expiring waivers.
 
-### Alert routing
+### Alert Routing
 
-Critical security drift có thể gửi đến security on-call; drift về replica hoặc capacity có thể gửi đến platform team; metadata drift có thể vào backlog. Routing nên dựa trên owner và severity, không chỉ gửi tất cả cho một nhóm.
+Critical security drift routes to security on-call; replica or capacity drift routes to the platform team; metadata drift enters a backlog. Route by owner and severity rather than sending every alert to one channel.
 
 ### Deduplication
 
-Một difference có thể xuất hiện trong nhiều scan liên tiếp. Alerting cần giữ finding identity để cập nhật một incident đang mở thay vì tạo cảnh báo mới cho mỗi lần poll.
+A difference may persist across consecutive scans. Alerting should track stable finding identities to update an open incident rather than firing a fresh alert on every poll.
 
 ### Resolution
 
-Khi difference không còn, report nên ghi `resolvedAt` và cách giải quyết nếu biết: desired được cập nhật, actual được revert, resource được import hoặc waiver được áp dụng. Không xóa lịch sử finding.
+When a difference disappears, record `resolvedAt` and the resolution cause if known: desired updated, actual reverted, resource imported, or waiver applied. Never delete finding history.
 
-## 32. Đo lường hiệu quả drift detection
+## 32. Measuring Drift Detection Effectiveness
 
-Các chỉ số giúp đánh giá hệ thống phát hiện có nhanh, đầy đủ và hữu ích không.
+Metrics evaluate whether detection is fast, thorough, and actionable.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Scan coverage | Tỷ lệ resource/attribute trong scope đã quan sát thành công. |
-| Detection latency | Thời gian từ thay đổi thực tế đến khi phát hiện. |
-| Drift count | Số resource hoặc attribute đang lệch. |
-| Unknown rate | Tỷ lệ trạng thái không thể xác minh. |
-| False-positive rate | Tỷ lệ finding bị xác định là không phải drift. |
-| Mean time to acknowledge | Thời gian từ alert đến khi có người nhận xử lý. |
-| Mean time to remediate | Thời gian từ phát hiện đến khi được xử lý. |
-| Recurrence rate | Tỷ lệ drift tái xuất hiện sau remediation. |
-| API error/throttle rate | Mức lỗi và throttling khi thu thập actual state. |
-| Suppression inventory | Số và tuổi của finding đang bị suppress. |
+| Scan coverage | Percentage of in-scope resources/attributes successfully observed. |
+| Detection latency | Elapsed time from live change to detection. |
+| Drift count | Number of drifted resources or attributes. |
+| Unknown rate | Percentage of unverifiable states. |
+| False-positive rate | Percentage of findings later classified as non-drift. |
+| Mean time to acknowledge | Time from alert to owner acknowledgment. |
+| Mean time to remediate | Time from detection to resolution. |
+| Recurrence rate | Rate at which drift reappears after remediation. |
+| API error/throttle rate | Error and throttling frequency during actual-state reads. |
+| Suppression inventory | Count and age of suppressed findings. |
 
-### Coverage quan trọng hơn một con số drift thấp
+### Coverage Matters More Than a Low Drift Count
 
-Nếu scanner chỉ đọc được một nửa tài nguyên, số drift thấp không có nghĩa môi trường tốt. Dashboard phải hiển thị coverage và unknown rate cùng drift count.
+If a scanner observes only half the resources, a low drift count does not imply a healthy environment. Dashboards must display coverage and unknown rate alongside drift counts.
 
-### Detection latency theo severity
+### Severity-Based Detection Latency
 
-Có thể đặt mục tiêu phát hiện khác nhau cho critical security setting và metadata ít quan trọng. Điều này giúp tối ưu chi phí scan.
+Set tighter detection targets for critical security settings than for low-impact metadata. This optimizes scan cost.
 
 ### Recurrence
 
-Nếu cùng một drift liên tục tái xuất hiện, có thể có controller conflict, ownership sai hoặc desired configuration chưa được cập nhật. Recurrence là tín hiệu để sửa nguyên nhân gốc.
+When the same drift repeatedly reappears, look for controller conflicts, wrong ownership, or outdated desired configuration. Recurrence signals an unaddressed root cause.
 
-## 33. Kiểm thử hệ thống drift detection
+## 33. Testing a Drift Detection System
 
-Kiểm thử cần xác nhận comparator đúng, provider adapter đáng tin cậy và trạng thái scan được quản lý chính xác.
+Tests must verify accurate comparators, reliable provider adapters, and sound scan-state handling.
 
-### Unit test cho normalization
+### Normalization Unit Tests
 
-Kiểm tra decimal, unit conversion, timestamp, Unicode, case sensitivity, default values, set/list và null/missing.
+Test decimals, unit conversions, timestamps, Unicode, case sensitivity, defaults, sets/lists, and `null`/missing handling.
 
-### Comparator test
+### Comparator Tests
 
-Tạo desired/actual fixture với các trường hợp in-sync, changed, missing, unexpected, relationship drift và unknown.
+Create desired/actual fixtures covering in-sync, changed, missing, unexpected, relationship drift, and unknown states.
 
-### Provider adapter test
+### Provider Adapter Tests
 
-Mock API response có pagination, throttling, eventual consistency, permission error và field không biết. Xác nhận adapter chuẩn hóa đúng và không biến read error thành missing resource.
+Mock API responses with pagination, throttling, eventual consistency, permission errors, and unknown fields. Confirm the adapter normalizes accurately and never turns read errors into missing resources.
 
-### Identity matching test
+### Identity Matching Tests
 
-Kiểm tra rename, replacement, duplicate name, provider ID change, cross-region resource và ambiguous match.
+Test renames, replacements, duplicate names, provider ID changes, cross-region resources, and ambiguous matches.
 
-### Policy test
+### Policy Tests
 
-Kiểm tra severity, owner, allowed range, ignore, waiver expiry và policy precedence.
+Test severity, owners, allowed ranges, ignores, waiver expiration, and policy precedence.
 
-### Integration test
+### Integration Tests
 
-Tạo môi trường thử nghiệm, apply desired state, thay đổi một thuộc tính ngoài pipeline rồi chạy scanner. Xác nhận finding chứa đúng resource, path và evidence.
+Provision a test environment, apply desired state, mutate an attribute outside the pipeline, and run the scanner. Confirm findings identify the exact resource, path, and evidence.
 
-### Remediation test
+### Remediation Tests
 
-Nếu có auto-reconcile, xác nhận precondition, approval, operation order, postcondition và rollback. Kiểm tra action không được chạy khi snapshot đã stale.
+If auto-reconciliation exists, verify preconditions, approvals, operation order, postconditions, and rollback. Confirm actions never execute on stale snapshots.
 
-### Failure test
+### Failure Tests
 
-Giả lập API timeout, thiếu quyền, partial pagination, provider outage và scan bị hủy. Hệ thống phải báo unknown/incomplete thay vì in-sync.
+Simulate API timeouts, missing permissions, partial pagination, provider outages, and aborted scans. The system must report unknown/incomplete rather than in-sync.
 
-## 34. Ví dụ so sánh thực tế
+## 34. Practical Comparison Example
 
 Desired configuration:
 
@@ -1227,123 +1227,123 @@ Actual snapshot:
 }
 ~~~
 
-Kết quả normalized diff:
+Normalized diff result:
 
 | Resource | Path | Desired | Actual | Classification |
 |---|---|---|---|---|
 | `database.orders` | `backupEnabled` | `true` | `false` | Attribute drift; high severity. |
 | `service.orders` | `replicas` | `4` | `3` | Attribute drift; medium severity. |
 
-Các thuộc tính `encryption`, `maxConnections` và `image` đang in-sync. Nếu replica count được autoscaler quản lý trong khoảng 3–8, finding replica có thể không được xem là drift theo policy, dù nó khác giá trị mong muốn tĩnh ban đầu. Điều này cho thấy comparator phải hiểu ownership và policy chứ không chỉ so sánh từng scalar.
+The attributes `encryption`, `maxConnections`, and `image` are in sync. If `replicas` is managed by an autoscaler in the range `3–8`, the replica finding may not count as drift under policy even though it differs from the initial static desired value. This shows why comparators must understand ownership and policy rather than blindly diffing raw scalars.
 
-## 35. Tích hợp drift detection vào CI/CD và vận hành
+## 35. Integrating Drift Detection into CI/CD and Operations
 
-Drift detection có thể được chạy ở nhiều thời điểm trong vòng đời cấu hình.
+Drift detection can run at several points across the configuration lifecycle.
 
-### Trước deployment
+### Pre-Deployment
 
-Scan actual state trước khi apply để phát hiện thay đổi ngoài pipeline kể từ lần triển khai trước. Kết quả có thể ảnh hưởng plan hoặc yêu cầu review bổ sung.
+Scan actual state before applying changes to spot out-of-band modifications since the last deploy. Findings can inform the plan or require extra review.
 
-### Sau deployment
+### Post-Deployment
 
-Scan lại sau khi rollout ổn định để xác nhận desired state đã được áp dụng. Nếu actual không hội tụ, pipeline có thể đánh dấu deployment degraded hoặc tạo incident.
+Re-scan once rollout stabilizes to confirm desired state took effect. If actual state fails to converge, the pipeline can mark the deployment degraded or open an incident.
 
-### Scheduled audit
+### Scheduled Audits
 
-Chạy scan định kỳ để phát hiện drift do thao tác thủ công hoặc controller khác.
+Run periodic scans to detect drift caused by manual edits or external controllers.
 
-### Pull request check
+### Pull Request Checks
 
-Một PR có thể hiển thị drift hiện tại và tác động dự kiến của desired change. Cần bảo đảm snapshot đủ mới và không biến scan read-only thành thao tác apply.
+A PR can display existing drift alongside the projected impact of proposed desired changes. Ensure snapshots are fresh and never let read-only scans trigger apply operations.
 
-### Incident response
+### Incident Response
 
-Trong sự cố, người vận hành có thể thay đổi nhanh actual state. Sau khi ổn định, drift report giúp ghi nhận thay đổi, quyết định cập nhật DSL hay hoàn nguyên và tạo audit trail.
+During an incident, operators may patch live state rapidly. Once stabilized, drift reports help document changes, decide whether to update DSL or revert, and establish an audit trail.
 
-## 36. Những lỗi thiết kế thường gặp
+## 36. Common Design Mistakes
 
-**So sánh raw JSON trực tiếp.** Thứ tự key, default và representation khác nhau có thể tạo false positive. Cần schema-aware normalization.
+**Comparing raw JSON directly.** Key ordering, defaults, and representation differences cause false positives. Use schema-aware normalization.
 
-**Coi lỗi đọc là resource missing.** Permission error hoặc timeout không chứng minh tài nguyên đã bị xóa. Phải có trạng thái unknown riêng.
+**Treating read errors as missing resources.** Permission errors or timeouts do not prove deletion. Maintain a dedicated unknown state.
 
-**Không phân biệt desired revision.** Nếu cấu hình thay đổi trong lúc scan, kết quả không thể tái lập. Cần pin revision và resolve variables nhất quán.
+**Failing to pin desired revisions.** If configuration shifts mid-scan, results are irreproducible. Pin revisions and resolve variables consistently.
 
-**Ghép tài nguyên chỉ bằng tên.** Tên trùng giữa account hoặc region có thể khiến so sánh nhầm resource. Cần identity đầy đủ.
+**Matching resources by name alone.** Colliding names across accounts or regions cause mispaired comparisons. Use full identities.
 
-**Coi mọi thuộc tính actual là managed.** Provider-generated và controller-owned fields sẽ tạo nhiều false positive. Cần ownership và computed metadata.
+**Treating every actual attribute as managed.** Provider-generated and controller-owned fields flood reports with false positives. Track ownership and computed metadata.
 
-**Bỏ qua eventual consistency.** Scan ngay sau apply có thể thấy trạng thái trung gian và báo drift sai. Cần consistency window hoặc retry có giới hạn.
+**Ignoring eventual consistency.** Scanning immediately after apply captures transitional states and emits false drift. Use consistency windows or bounded retries.
 
-**Tự động sửa mọi khác biệt.** Revert một thay đổi khẩn cấp có thể gây gián đoạn. Cần remediation policy theo severity và approval.
+**Auto-fixing every divergence.** Reverting emergency mitigation can trigger outages. Base remediation policies on severity and approvals.
 
-**Không kiểm tra precondition trước apply.** Actual có thể đã thay đổi sau khi plan được tạo. Cần refresh hoặc reject stale plan.
+**Skipping precondition checks before apply.** Live state may shift after plan creation. Refresh or reject stale plans.
 
-**Ignore wildcard quá rộng.** Có thể che giấu drift bảo mật. Ignore cần hẹp, có owner, lý do và expiry.
+**Overly broad wildcard ignores.** These can conceal security drift. Keep ignores narrow with owners, reasons, and expirations.
 
-**Không lưu bằng chứng.** Chỉ lưu trạng thái `DRIFTED` không đủ để audit hoặc điều tra. Cần path, values, revision và observation metadata.
+**Omitting evidence.** Storing only `DRIFTED` is insufficient for auditing or debugging. Record paths, values, revisions, and observation metadata.
 
-**Không xử lý resource replacement.** ID đổi có thể là recreate hợp lệ hoặc drift. Cần phân biệt logical identity và provider identity.
+**Ignoring resource replacements.** Changed IDs may be legitimate recreations or drift. Separate logical identity from provider identity.
 
-**Không quản lý ownership giữa controller.** Hai controller có thể liên tục ghi đè cùng field. Cần field ownership và conflict detection.
+**Leaving multi-controller ownership unmanaged.** Two controllers can fight over the same field endlessly. Enforce field ownership and conflict detection.
 
-**Không hiển thị coverage.** Một scan không đọc được nhiều resource vẫn có thể trông như không có drift nếu chỉ đếm finding.
+**Hiding scan coverage.** A scan failing to read half the environment still shows zero drift if dashboards only count findings.
 
-## 37. Quy trình thiết kế drift detection cho một DSL cấu hình
+## 37. Process for Designing Drift Detection in a Configuration DSL
 
-Một quy trình thực tế có thể gồm:
+A practical implementation sequence:
 
-1. **Xác định source of truth:** repository, approved revision, baseline hoặc policy registry.
-2. **Định nghĩa managed scope:** environment, account, region, resource type và attribute ownership.
-3. **Thiết kế resource identity:** logical ID, provider ID, namespace và replacement semantics.
-4. **Định nghĩa actual-state providers:** API, agent, inventory và quyền đọc.
-5. **Thiết kế snapshot:** desired revision, actual observation time, provider version và evidence.
-6. **Xây normalization layer:** type, unit, default, ordering, computed/volatile fields và secret handling.
-7. **Định nghĩa comparator:** exact, set, range, predicate, reference và graph comparison.
-8. **Phân loại drift:** missing, unexpected, attribute, relationship, access, behavioral và unknown.
-9. **Thiết kế policy:** severity, owner, suppression, waiver và precedence.
-10. **Chọn scan strategy:** periodic, event-driven hoặc hybrid; xử lý rate limit và consistency.
-11. **Thiết kế report/audit:** finding identity, first/last seen, evidence và retention.
-12. **Định nghĩa remediation:** alert, plan, manual, auto-reconcile, import và rollback.
-13. **Kiểm thử:** normalization, provider, identity, comparator, failure, security và end-to-end.
-14. **Đo lường:** coverage, latency, false positives, unknown rate và recurrence.
+1. **Identify source of truth:** repository, approved revisions, baselines, or policy registries.
+2. **Define managed scope:** environments, accounts, regions, resource types, and attribute ownership.
+3. **Design resource identity:** logical IDs, provider IDs, namespaces, and replacement semantics.
+4. **Define actual-state providers:** APIs, agents, inventories, and read permissions.
+5. **Design snapshots:** desired revision, observation timestamp, provider version, and evidence.
+6. **Build a normalization layer:** types, units, defaults, ordering, computed/volatile fields, and secret handling.
+7. **Define comparators:** exact, set, range, predicate, reference, and graph comparisons.
+8. **Classify drift:** missing, unexpected, attribute, relationship, access, behavioral, and unknown.
+9. **Design policies:** severities, owners, suppressions, waivers, and precedence.
+10. **Choose scan strategy:** periodic, event-driven, or hybrid; handle rate limits and consistency.
+11. **Design reporting/auditing:** finding IDs, first/last seen, evidence, and retention.
+12. **Define remediation:** alerts, plans, manual steps, auto-reconciliation, imports, and rollbacks.
+13. **Test:** normalization, providers, identities, comparators, failures, security, and end-to-end flows.
+14. **Measure:** coverage, latency, false positives, unknown rates, and recurrence.
 
-## 38. Checklist cho một lần scan drift
+## 38. Checklist for a Drift Scan
 
-Trước khi kết luận một môi trường in-sync hoặc drifted, cần xác nhận:
+Before concluding an environment is in-sync or drifted, verify:
 
-- Desired revision và environment đã được pin chưa?
-- Variable, secret reference và dependency đã được resolve nhất quán chưa?
-- Scope resource có đầy đủ và đúng account/region không?
-- Provider API có đọc đủ các thuộc tính cần quản lý không?
-- Pagination và rate limit đã được xử lý chưa?
-- Snapshot actual có timestamp và nguồn rõ ràng không?
-- Read error có được phân biệt với missing resource không?
-- Resource identity có unique và không ambiguous không?
-- Default, unit, case, ordering và computed field đã được chuẩn hóa chưa?
-- Attribute ownership và ignore rule có hợp lệ không?
-- Comparator có dùng đúng semantics của kiểu dữ liệu không?
-- Severity và owner có được xác định không?
-- Waiver có lý do, approval và expiry không?
-- Finding có evidence đủ để giải thích difference không?
-- Scan coverage và unknown rate có được hiển thị không?
-- Remediation plan có precondition và postcondition không?
-- Actual có được đọc lại sau khi apply không?
+- Are the desired revision and environment pinned?
+- Were variables, secret references, and dependencies resolved consistently?
+- Is resource scope complete and targeting the right account/region?
+- Did provider APIs read all managed attributes?
+- Were pagination and rate limits handled properly?
+- Does the actual snapshot carry explicit timestamps and sources?
+- Are read errors distinguished from missing resources?
+- Are resource identities unique and unambiguous?
+- Were defaults, units, casing, ordering, and computed fields normalized?
+- Are attribute ownership and ignore rules valid?
+- Do comparators apply type-appropriate semantics?
+- Are severities and owners assigned?
+- Do waivers carry rationale, approval, and expiration?
+- Do findings retain sufficient evidence to explain differences?
+- Are scan coverage and unknown rates reported?
+- Do remediation plans enforce preconditions and postconditions?
+- Was actual state re-read after applying changes?
 
-## 39. Kết quả cần có sau khi thiết kế drift detection
+## 39. Deliverables of a Complete Drift Detection Design
 
-Một thiết kế phát hiện cấu hình lệch hoàn chỉnh thường cung cấp:
+A complete configuration drift detection design typically delivers:
 
-- **Desired-state contract:** nguồn sự thật, revision, environment variables và baseline.
-- **Actual-state inventory:** provider adapters, resource discovery, timestamps và observation quality.
-- **Identity model:** logical resource ID, provider ID, namespace, rename và replacement handling.
-- **Managed-attribute schema:** managed, computed, volatile, ignored và controller-owned fields.
-- **Normalization rules:** type, units, defaults, Unicode/case, set/list, secret references và canonicalization.
-- **Comparison engine:** exact equality, range, set, predicate, reference và graph comparison.
-- **Drift taxonomy:** missing, unexpected, attribute, relationship, access, version, structural, behavioral và unknown.
-- **Policy model:** severity, owner, waiver, suppression, expiry và policy precedence.
-- **Scan orchestration:** periodic/event-driven scheduling, consistency, retry, rate limit và partial-scan handling.
-- **Evidence and reporting:** snapshots, differences, first/last seen, coverage, audit và alert routing.
-- **Remediation contract:** alert, plan, approval, apply, reconciliation, postcondition và rollback.
-- **Test and metrics:** provider failures, false positives, differential comparison, detection latency, coverage và recurrence.
+- **Desired-state contract:** source of truth, revisions, environment variables, and baselines.
+- **Actual-state inventory:** provider adapters, resource discovery, timestamps, and observation quality.
+- **Identity model:** logical resource IDs, provider IDs, namespaces, rename and replacement handling.
+- **Managed-attribute schema:** managed, computed, volatile, ignored, and controller-owned fields.
+- **Normalization rules:** types, units, defaults, Unicode/casing, sets/lists, secret references, and canonicalization.
+- **Comparison engine:** exact equality, ranges, sets, predicates, references, and graph comparisons.
+- **Drift taxonomy:** missing, unexpected, attribute, relationship, access, version, structural, behavioral, and unknown.
+- **Policy model:** severities, owners, waivers, suppressions, expirations, and policy precedence.
+- **Scan orchestration:** periodic/event-driven scheduling, consistency, retries, rate limits, and partial-scan handling.
+- **Evidence and reporting:** snapshots, differences, first/last seen, coverage, auditing, and alert routing.
+- **Remediation contract:** alerts, plans, approvals, apply, reconciliation, postconditions, and rollbacks.
+- **Tests and metrics:** provider failures, false positives, differential comparison, detection latency, coverage, and recurrence.
 
-Phát hiện cấu hình lệch giúp xác định môi trường thực tế có còn tuân thủ trạng thái mong muốn và baseline đã được phê duyệt hay không. Một triển khai đáng tin cậy cần pin desired revision, thu thập actual state có bằng chứng, ghép đúng resource identity, chuẩn hóa representation và so sánh theo semantics của từng thuộc tính. Nó phải phân biệt drift thật với computed value, thay đổi được controller sở hữu, trạng thái chưa quan sát được và exception có thời hạn. Khi detection được tách khỏi remediation, report có thể giải thích được và mọi thao tác sửa có precondition, approval cùng postcondition rõ ràng, DSL cấu hình trở thành nền tảng hữu ích để quản lý thay đổi ngoài quy trình mà vẫn bảo đảm an toàn vận hành.
+Configuration drift detection determines whether a live environment still conforms to desired state and approved baselines. A reliable implementation pins desired revisions, collects evidenced actual state, matches resource identities accurately, normalizes representations, and compares using attribute-level semantics. It distinguishes real drift from computed values, controller-owned updates, unobservable states, and time-bound exceptions. When detection is decoupled from remediation, reports are explainable, and every corrective change enforces clear preconditions, approvals, and postconditions, a configuration DSL becomes a sound foundation for managing out-of-band changes while preserving operational safety.

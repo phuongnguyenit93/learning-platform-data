@@ -1,43 +1,43 @@
-# Hàng đợi gửi trước khi kết nối và giới hạn tích tụ
+# Pre-Connect Send Queues and Backlog Limits
 
-## 1. Vấn đề: yêu cầu đến nhanh hơn tốc độ thiết lập kết nối
+## 1. The Problem: Requests Arrive Faster Than Connections Establish
 
-Một TCP client Netty được dùng để gửi sự kiện tới dịch vụ khác. Khi ứng dụng khởi động, `Bootstrap.connect(...)` đang thực hiện thao tác kết nối bất đồng bộ, nhưng các thread nghiệp vụ đã bắt đầu tạo request. Nếu client nhận 5.000 message/s và phải mất 3 giây mới thiết lập được kết nối, lượng công việc cần giữ lại có thể lên tới **15.000 message** trước khi gửi được byte nào.
+A Netty TCP client is used to send events to another service. During application startup, `Bootstrap.connect(...)` is performing its asynchronous connect, while business threads are already producing requests. If the client receives 5,000 messages/s and establishing the connection takes 3 seconds, the work waiting to be sent can reach **15,000 messages** before a single byte goes out.
 
-Giả sử mỗi message chứa 8 KiB payload:
+Suppose each message carries an 8 KiB payload:
 
 \[
 15.000 \times 8\ \text{KiB} \approx 117{,}2\ \text{MiB}
 \]
 
-Đó mới chỉ là payload, chưa tính `byte[]`, object queue, `Promise`, `ByteBuf`, metadata, headers, TLS hoặc các bản sao phát sinh trong encoder. Nếu không đặt giới hạn, client có thể cạn bộ nhớ **trước khi TCP connect hoàn tất**.
+That covers only raw payloads—before counting `byte[]`, queue wrappers, `Promise`s, `ByteBuf`s, metadata, headers, TLS, or copies made in encoders. Without limits, a client can run out of memory **before TCP connect even finishes**.
 
-Tình huống cũng xuất hiện khi:
+The same situation also arises when:
 
-- Server chậm accept hoặc mạng mất ổn định làm connect kéo dài.
-- TCP đã connected nhưng **TLS handshake** hoặc **application handshake** chưa xong.
-- Client đang retry với exponential backoff trong khi producer vẫn sinh dữ liệu.
-- Connection đã active nhưng peer đọc chậm; outbound buffer vẫn tích tụ.
-- Nhiều thread gọi API gửi liên tục nhanh hơn EventLoop có thể xử lý.
+- The server accepts slowly or unstable networks prolong connects.
+- TCP is connected, yet the **TLS handshake** or **application handshake** hasn't completed.
+- The client is retrying with exponential backoff while producers keep emitting data.
+- The connection is active, yet the peer reads slowly; outbound buffers still accumulate.
+- Many threads call the send API faster than the EventLoop can process.
 
-Chủ đề **“Hàng đợi gửi trước khi kết nối và giới hạn tích tụ”** thuộc chương **TCP client** của module **`RUNTIME_NETWORK_ENGINE_NETTY`**. Module hướng tới xây dựng client/server mạng bất đồng bộ với Netty, hiểu **EventLoop, Channel, ChannelPipeline, codec và transport TCP/UDP**, đồng thời rèn kỹ năng quản lý **ByteBuf, reference counting, backpressure, TLS, EmbeddedChannel** và **không chặn EventLoop**. Bài này tập trung vào thiết kế một cơ chế **admission control + bounded queue + readiness gate** cho TCP client, kết nối các nguyên tắc đó với Netty.
+The topic **"Pre-Connect Send Queues and Backlog Limits"** belongs to the **TCP client** chapter of module **`RUNTIME_NETWORK_ENGINE_NETTY`**. The module aims to build asynchronous network clients/servers with Netty, understanding **EventLoop, Channel, ChannelPipeline, codecs, and TCP/UDP transports**, while practicing **ByteBuf management, reference counting, backpressure, TLS, EmbeddedChannel**, and **never blocking the EventLoop**. This lesson focuses on designing an **admission control + bounded queue + readiness gate** mechanism for TCP clients, tying those Netty principles together.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt dữ liệu **chưa được nhận vào client**, dữ liệu **đang chờ connect**, dữ liệu **đã gửi vào outbound pipeline** và dữ liệu **đã được peer xác nhận ở tầng ứng dụng**.
-2. Giải thích tại sao **`ChannelFuture` của `connect()`** và `writeFuture` không tự cung cấp chính sách giới hạn hàng đợi.
-3. Thiết kế **giới hạn theo số message, số byte, payload đơn lẻ và thời gian chờ**, kể cả khi nhiều producer chạy đồng thời.
-4. Quyết định **reject, drop, coalesce, persist hoặc retry** khi queue đầy, theo yêu cầu nghiệp vụ.
-5. Xây dựng **bounded pre-connect sender** chỉ drain sau connect thành công, hoặc sau TLS/application readiness nếu giao thức yêu cầu.
-6. Kết hợp `Channel.isWritable()`, `WriteBufferWaterMark` và giới hạn in-flight để tránh dồn toàn bộ backlog vào Netty outbound buffer.
-7. Quản lý ownership của `ByteBuf`, write failures, close, retry và shutdown mà không chặn EventLoop.
-8. Kiểm thử queue đầy, connect failure, buffer ownership và kết nối thực bằng JUnit 5.
+1. Distinguish data **not yet admitted by the client**, data **awaiting connect**, data **submitted to the outbound pipeline**, and data **acknowledged by the peer at the application layer**.
+2. Explain why **`connect()`'s `ChannelFuture`** and `writeFuture` do not inherently provide queue-bounding policies.
+3. Design **limits on message count, byte count, single payload size, and wait duration**, even under concurrent producers.
+4. Choose among **reject, drop, coalesce, persist, or retry** when a queue fills up, according to business needs.
+5. Build a **bounded pre-connect sender** that drains only after connect succeeds, or after TLS/application readiness if the protocol demands it.
+6. Combine `Channel.isWritable()`, `WriteBufferWaterMark`, and in-flight limits so backlogs do not pile blindly into Netty's outbound buffer.
+7. Manage `ByteBuf` ownership, write failures, close, retries, and shutdown without blocking the EventLoop.
+8. Test queue overflow, connect failures, buffer ownership, and real connections with JUnit 5.
 
-## 2. Bốn nơi khác nhau có thể tích tụ dữ liệu
+## 2. Four Different Places Where Data Can Accumulate
 
-Khi phân tích memory của TCP client, cần tách bốn tầng:
+When analyzing a TCP client's memory footprint, separate four layers:
 
 ~~~mermaid
 flowchart LR
@@ -49,45 +49,45 @@ flowchart LR
     B -. "Reject when full" .-> G["Caller receives backpressure"]
 ~~~
 
-| Nơi giữ dữ liệu | Ai kiểm soát? | Dữ liệu có thể đang ở trạng thái nào? |
+| Storage Location | Who Controls It? | What State Can Data Be In? |
 | --- | --- | --- |
-| **Producer / caller** | Mã nghiệp vụ | Request chưa được client chấp nhận |
-| **Hàng đợi ứng dụng** | Bounded sender của chúng ta | Đã được nhận, đang chờ connect/TLS/READY/writable |
-| **Netty outbound buffer** | `Channel` và outbound handlers | Đã chuyển ownership cho Netty, đang chờ ghi/flush |
-| **Socket/kernel buffers** | TCP stack của hệ điều hành | Byte đã được hệ thống chấp nhận gửi nhưng peer chưa chắc xử lý |
+| **Producer / caller** | Business code | Requests not yet accepted by the client |
+| **Application queue** | Our bounded sender | Accepted, waiting for connect/TLS/READY/writable |
+| **Netty outbound buffer** | `Channel` and outbound handlers | Ownership transferred to Netty, awaiting write/flush |
+| **Socket/kernel buffers** | OS TCP stack | Bytes accepted for transmission, not guaranteed processed by peer |
 
-Ngoài ra còn có **task queue của EventLoop**. Nếu mỗi lệnh `send()` lập tức tạo một `byte[]` rồi gọi `eventLoop.execute(...)` mà không có admission control trước đó, hàng triệu Runnable có thể tích tụ *trước cả khi được đưa vào bounded queue*. Đây là bẫy quan trọng: **giới hạn mỗi `ArrayDeque` chưa đủ nếu đường đưa công việc vào EventLoop vẫn không giới hạn**.
+There is also the **EventLoop task queue**. If every `send()` call immediately allocates a `byte[]` and invokes `eventLoop.execute(...)` without prior admission control, millions of Runnables can pile up *before even reaching the bounded queue*. This is a critical trap: **bounding `ArrayDeque` alone fails if the path submitting work onto the EventLoop remains unbounded**.
 
-### Không nhầm “sent” với “delivered”
+### Do Not Confuse "Sent" with "Delivered"
 
-Một message có thể đi qua các mốc:
+A message passes through these milestones:
 
 ~~~text
 CREATED
-  -> ADMITTED            được client nhận vào budget
-  -> QUEUED              đợi kết nối hoặc khả năng gửi
-  -> SUBMITTED           đã write vào Netty outbound pipeline
+  -> ADMITTED            accepted into the client's budget
+  -> QUEUED              waiting for connection or writability
+  -> SUBMITTED           written into Netty outbound pipeline
   -> LOCAL_WRITE_DONE    writeFuture success
-  -> REMOTE_ACKED        ứng dụng peer xác nhận, nếu protocol có ACK
+  -> REMOTE_ACKED        peer application acknowledged, if protocol has ACKs
 ~~~
 
-**`LOCAL_WRITE_DONE` không đồng nghĩa `REMOTE_ACKED`.** Nếu client rớt kết nối sau write success nhưng trước response, client không thể tự biết chắc server đã xử lý request. Trường hợp này cần **request ID**, timeout, tính idempotent hoặc idempotency key tùy nghiệp vụ.
+**`LOCAL_WRITE_DONE` does not mean `REMOTE_ACKED`.** If the client disconnects after write success but before receiving a response, the client cannot know for sure whether the server processed the request. This requires **request IDs**, timeouts, idempotency, or idempotency keys depending on business semantics.
 
-## 3. Có nên gọi `channel.writeAndFlush` trước khi connect xong?
+## 3. Should You Call `channel.writeAndFlush` Before Connect Finishes?
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 ChannelFuture connecting = bootstrap.connect(host, port);
 Channel channel = connecting.channel();
 
-// Sai về mặt thiết kế: chưa quan sát kết quả connect.
+// Design bug: connect outcome hasn't been checked yet.
 channel.writeAndFlush(request);
 ~~~
 
-`connecting.channel()` có thể truy cập Channel liên quan đến thao tác connect, nhưng **không bảo đảm Channel đã active**. Các nhánh nội bộ của Netty có thể tạm giữ hoặc thất bại thao tác ghi tùy trạng thái Channel và đường pipeline; write có thể bị fail với lỗi kiểu `NotYetConnectedException`, `ClosedChannelException` hoặc lỗi khác theo thời điểm. **Không dựa vào hành vi tạm xếp hàng nội bộ ở một phiên bản Netty** để thiết kế hợp đồng gửi trước kết nối.
+`connecting.channel()` retrieves the Channel associated with the connect attempt, yet **does not guarantee the Channel is active**. Internal Netty code paths may temporarily buffer or fail writes depending on Channel state and pipeline path; writes can fail with `NotYetConnectedException`, `ClosedChannelException`, or other timing-dependent errors. **Do not rely on internal queueing behavior of a specific Netty version** as a pre-connect send contract.
 
-Mẫu đơn giản, khi không cần pre-connect queue:
+Simple pattern when no pre-connect queue is needed:
 
 ~~~java
 ChannelFuture connecting = bootstrap.connect(host, port);
@@ -107,82 +107,82 @@ connecting.addListener((ChannelFutureListener) future -> {
 });
 ~~~
 
-`failRequest` và `request` trong đoạn trên là thành phần giả định của ứng dụng; nếu request là `ByteBuf`, cần xác định ownership ở nhánh connect failure để release đúng. Mẫu này ổn cho **một request** hoặc khi caller có thể chờ connectFuture. Nếu hàng trăm producer cần gửi trong lúc connect pending, **một hàng đợi có giới hạn** sẽ giúp tách producer khỏi lifecycle của Channel.
+`failRequest` and `request` above are hypothetical application pieces; if `request` is a `ByteBuf`, define ownership on the connect failure branch to release it properly. This pattern works for **a single request** or when the caller can await `connectFuture`. When hundreds of producers send while connect is pending, **a bounded queue** decouples producers from the Channel's lifecycle.
 
-### Kết nối sẵn sàng có thể có nhiều tầng
+### Connection Readiness Can Have Multiple Layers
 
-| Trạng thái | Có thể làm gì? | Chưa đủ để làm gì? |
+| State | What Can Be Done? | What Is Still Premature? |
 | --- | --- | --- |
-| `CONNECTING` | Nhận request vào bounded queue nếu policy cho phép | Gửi application message |
-| `TCP_CONNECTED` | Bắt đầu TLS/handshake ứng dụng | Gửi dữ liệu nhạy cảm trước khi TLS đã xác thực |
-| `TLS_READY` | Dữ liệu đã có kênh TLS hợp lệ | Bỏ qua thương lượng version/capability nếu protocol yêu cầu |
-| `APP_READY` | Drain những message hợp lệ vào outbound pipeline | Xem write success là ACK nghiệp vụ |
-| `CLOSING/CLOSED/FAILED` | Fail hoặc xử lý dữ liệu chưa gửi theo policy | Tiếp tục tạo backlog vô hạn |
+| `CONNECTING` | Admit requests into bounded queue if policy permits | Sending application messages |
+| `TCP_CONNECTED` | Start TLS / application handshake | Sending sensitive data before TLS is verified |
+| `TLS_READY` | Data now has a valid TLS channel | Skipping version/capability negotiation if protocol requires it |
+| `APP_READY` | Drain valid messages into outbound pipeline | Treating write success as business ACK |
+| `CLOSING/CLOSED/FAILED` | Fail or handle unsent data per policy | Continuing to build unbounded backlogs |
 
-Trong ví dụ plaintext đơn giản ở phần code, `TCP_CONNECTED` cũng là `APP_READY`. Với TLS hoặc application handshake, **không gọi drain ở connect success**; đợi `SslHandler.handshakeFuture()` và kết quả thương lượng ứng dụng tương ứng.
+In the simple plaintext code example below, `TCP_CONNECTED` doubles as `APP_READY`. With TLS or an application handshake, **do not drain on connect success**; wait for `SslHandler.handshakeFuture()` and the corresponding application negotiation result.
 
-## 4. “Bounded” phải giới hạn những thứ gì?
+## 4. What Must "Bounded" Constrain?
 
-Một chính sách tốt không chỉ có `queue.size()`.
+A sound policy requires more than just `queue.size()`.
 
-### 4.1. Số lượng message
+### 4.1. Message Count
 
 ~~~text
 MAX_MESSAGES = 128
 ~~~
 
-Giới hạn số object `Pending` / Future và chi phí metadata. Nhưng nếu mỗi message có thể lớn 20 MiB, 128 message vẫn là quá nhiều.
+Caps `Pending` / Future object counts and metadata overhead. However, if a single message can be 20 MiB, 128 messages is still far too much.
 
-### 4.2. Tổng số byte đã chấp nhận
+### 4.2. Total Admitted Bytes
 
 ~~~text
 MAX_HELD_BYTES = 256 KiB
 ~~~
 
-Tổng này nên bao gồm cả:
+This total should encompass:
 
-- Message còn nằm trong pre-connect queue.
-- Message đã được chuyển sang Netty nhưng `writeFuture` chưa hoàn tất.
-- Protocol overhead có thể dự đoán được, ví dụ length prefix 4 byte.
+- Messages still waiting in the pre-connect queue.
+- Messages already handed to Netty whose `writeFuture` hasn't settled yet.
+- Predictable protocol overhead, such as a 4-byte length prefix.
 
-Nếu giảm bộ đếm ngay khi chuyển vào `ChannelOutboundBuffer`, producer có thể tiếp tục đẩy request mới làm tổng byte pending trong hệ thống tăng vượt dự toán. Vì vậy trong ví dụ, **một slot chỉ được trả khi local write hoàn tất, bị từ chối hoặc được fail trong lifecycle close**.
+If you decrement the counter immediately when moving an item into `ChannelOutboundBuffer`, producers can keep pushing new requests and drive total pending bytes past budget. Therefore, in the example, **a slot is released only when local write finishes, is rejected, or is failed during close lifecycle**.
 
-### 4.3. Kích thước một message
+### 4.3. Single Message Size
 
 ~~~text
 MAX_PAYLOAD_BYTES = 4096
 ~~~
 
-Kiểm tra trước khi copy hoặc allocate. Một message dài vài trăm MiB không nên được chấp nhận chỉ vì queue đang rỗng.
+Validate before copying or allocating. A message several hundred MiB long should never be accepted simply because the queue happens to be empty.
 
-### 4.4. Budget riêng cho in-flight writes
+### 4.4. Separate Budget for In-Flight Writes
 
 ~~~text
 MAX_IN_FLIGHT_BYTES = 64 KiB
 ~~~
 
-Ngay cả khi pre-connect queue giữ được 256 KiB, client không nên chuyển 256 KiB xuống Channel trong một lần chỉ vì connect vừa thành công. **In-flight cap** cùng `isWritable()` giúp giới hạn tốc độ drain. In-flight ở đây nghĩa là **đã submit write nhưng Future chưa hoàn tất**, không có nghĩa byte đang bay trên mạng theo TCP congestion-control window.
+Even if the pre-connect queue holds 256 KiB, the client should not dump all 256 KiB down the Channel at once the instant connect succeeds. An **in-flight cap** paired with `isWritable()` paces the drain rate. Here "in-flight" means **write submitted whose Future has not completed**, not bytes currently on the wire under TCP congestion control.
 
-### 4.5. Deadline và tuổi message
+### 4.5. Deadlines and Message Age
 
-Một request được nhận khi connect bắt đầu nhưng có thể chờ vài chục giây vì retry. Với message như **giá thị trường, trạng thái cảm biến tức thời, thao tác người dùng**, dữ liệu quá cũ có thể không còn hữu ích.
+A request admitted while connect begins might sit for tens of seconds across retries. For time-sensitive data like **market quotes, live sensor readings, or user interactions**, stale messages are useless.
 
-Mỗi item nên có:
+Each item should record:
 
 - `acceptedAtNanos`.
-- `deadlineNanos` hoặc maximum time-in-queue.
-- Loại message hoặc mức ưu tiên theo hợp đồng.
-- Completion promise để caller biết trạng thái.
+- `deadlineNanos` or maximum time-in-queue.
+- Message type or priority per contract.
+- Completion promise so the caller learns its outcome.
 
-Nếu hết hạn **trước khi submit**, có thể fail/drop theo policy. Nếu đã submit, hủy local promise không có nghĩa tự động thu hồi các byte đã được Netty nhận. Cần tách timeout gửi, timeout response và khả năng retry.
+If expired **before submission**, fail/drop it per policy. Once submitted, cancelling a local promise does not pull bytes back out of Netty. Keep send timeouts, response timeouts, and retry rules separate.
 
-### 4.6. Giới hạn toàn hệ thống
+### 4.6. System-Wide Bounds
 
-Nếu có 1.000 TCP destinations và mỗi destination cho phép giữ 256 KiB, riêng phần request snapshots đã có thể đạt khoảng 250 MiB. Vì vậy ngoài per-Channel/per-destination budget nên có **global budget** hoặc scheduler fair-share ở cấp client service.
+With 1,000 TCP destinations each allowed to retain 256 KiB, request snapshots alone could reach roughly 250 MiB. Therefore, beyond per-Channel/per-destination budgets, maintain a **global budget** or fair-share scheduler at the client service level.
 
-## 5. Tính budget: giới hạn hữu ích, không phải lời hứa RSS
+## 5. Calculating Budgets: Useful Bounds, Not an RSS Promise
 
-Giả sử server protocol dùng 4 byte length prefix và payload UTF-8 hoặc binary.
+Suppose the server protocol uses a 4-byte length prefix plus UTF-8 or binary payload:
 
 \[
 \text{cost}_i = \text{payloadBytes}_i + 4
@@ -192,7 +192,7 @@ Giả sử server protocol dùng 4 byte length prefix và payload UTF-8 hoặc b
 \text{heldBytes} = \sum_{i\in\text{accepted, not settled}} \text{cost}_i
 \]
 
-Ứng dụng chấp nhận một message mới chỉ nếu:
+The application admits a new message only if:
 
 \[
 \begin{aligned}
@@ -202,49 +202,49 @@ Giả sử server protocol dùng 4 byte length prefix và payload UTF-8 hoặc b
 \end{aligned}
 \]
 
-Ví dụ, với `MAX_HELD_BYTES=256 KiB` và mỗi message payload 4.096 byte, một message chiếm **4.100 byte theo budget logic**. Khi đã nhận 63 message, budget dùng **258.300 byte**. Message tiếp theo cần thêm 4.100 byte, tổng **262.400 byte**, lớn hơn 262.144 byte (256 KiB); **phải reject**.
+For instance, with `MAX_HELD_BYTES = 256 KiB` and 4,096-byte payloads, each message consumes **4,100 logical budget bytes**. After admitting 63 messages, **258,300 bytes** are used. The next message needs 4,100 more, totaling **262,400 bytes**, exceeding 262,144 bytes (256 KiB); **it must be rejected**.
 
-**Budget logic không phải tổng RSS thực tế.** Array header, Future, `ByteBuf` metadata, allocator pool, thread stacks và TLS overhead có thể làm RSS cao hơn. Có thể bổ sung một mức **headroom** và theo dõi memory thực, thay vì đặt memory limit container đúng bằng budget.
+**Logical budgets are not real RSS.** Array headers, Futures, `ByteBuf` metadata, allocator pools, thread stacks, and TLS overhead push actual RSS higher. Leave **headroom** and monitor real memory usage rather than setting container memory limits equal to the logical budget.
 
-### Tránh tràn số trong phép cộng
+### Avoid Integer Overflow in Additions
 
-Sai:
+Wrong:
 
 ~~~java
 if (heldBytes + nextBytes <= maxBytes) {
-    // heldBytes + nextBytes có thể overflow khi dùng int.
+    // heldBytes + nextBytes can overflow if using int.
 }
 ~~~
 
-Tốt hơn với số không âm:
+Safer for non-negative values:
 
 ~~~java
 if (nextBytes <= maxBytes - heldBytes) {
-    // Không cần cộng trước khi so sánh.
+    // No addition needed before comparison.
 }
 ~~~
 
-Phải bảo đảm `heldBytes <= maxBytes` như invariant và dùng `long` cho tổng byte.
+Maintain `heldBytes <= maxBytes` as an invariant and use `long` for byte totals.
 
-## 6. Quyết định khi hàng đợi đầy
+## 6. Deciding What to Do When the Queue Is Full
 
-Không có một policy đúng cho mọi nghiệp vụ.
+No single policy fits every business domain.
 
-| Chính sách | Phù hợp | Nguy cơ |
+| Policy | Fits When | Risk |
 | --- | --- | --- |
-| **Reject ngay** | RPC cần latency rõ, producer có thể retry/backpressure | Caller phải xử lý thất bại |
-| **Drop newest** | Telemetry tần suất cao, bỏ mẫu mới được phép | Có thể mất thông tin mới nhất |
-| **Drop oldest** | Chỉ cần trạng thái mới nhất | Không phù hợp giao dịch cần thứ tự |
-| **Coalesce theo key** | Trạng thái tài khoản/thiết bị chỉ cần giá trị mới | Phải giải quyết thứ tự và completion của item cũ |
-| **Persist ngoài bộ nhớ** | Event quan trọng cần bền vững | Tốn disk/I/O; cần durability, replay và idempotency |
-| **Chặn caller bên ngoài EventLoop** | Một số batch jobs có kiểm soát | Có thể làm nghẽn thread pool hoặc deadlock |
-| **Gửi trả áp lực về upstream** | Reactive/streaming protocol có demand | Cần thiết kế signal xuyên các tầng |
+| **Reject immediately** | RPC needs crisp latency, producer can retry/backpressure | Callers must handle rejections |
+| **Drop newest** | High-rate telemetry where dropping fresh samples is okay | Loses latest information |
+| **Drop oldest** | Only latest state matters | Unsuitable for ordered transactions |
+| **Coalesce by key** | Account/device state only needs latest value | Must handle ordering and completion of superseded items |
+| **Persist off-heap/disk** | Critical events needing durability | Costs disk/I/O; requires durability, replay, and idempotency |
+| **Block caller off EventLoop** | Controlled batch jobs | Can stall thread pools or deadlock |
+| **Push backpressure upstream** | Reactive/streaming protocols with demand | Requires end-to-end demand signaling |
 
-Ví dụ RPC nghiệp vụ thường nên **reject nhanh** khi budget đầy; producer nhận `QueueFullException` (hoặc Future failed) và áp dụng retry/circuit breaker phù hợp. Với thông tin “nhiệt độ hiện tại của sensor X”, có thể coalesce theo sensor ID thay vì giữ 100 bản cập nhật cũ.
+Business RPCs typically **reject fast** when budgets fill up; producers receive `QueueFullException` (or a failed Future) and apply retries/circuit breakers. For "current temperature of sensor X", coalescing by sensor ID beats retaining 100 obsolete updates.
 
-**Không bao giờ block EventLoop chờ queue có chỗ trống** bằng `wait()`, `Thread.sleep()`, `BlockingQueue.put()`, `Future.get()` hay vòng lặp spin.
+**Never block the EventLoop waiting for queue space** using `wait()`, `Thread.sleep()`, `BlockingQueue.put()`, `Future.get()`, or spin loops.
 
-## 7. State machine của bounded pre-connect sender
+## 7. State Machine of a Bounded Pre-Connect Sender
 
 ~~~mermaid
 stateDiagram-v2
@@ -262,42 +262,42 @@ stateDiagram-v2
     NEW --> STOPPED: stop()
 ~~~
 
-Quy tắc của controller:
+Controller rules:
 
-1. **Admission trước allocation/copy**: caller được nhận hoặc reject trước khi tạo nhiều byte.
-2. **Admission trước EventLoop scheduling**: không để queue Runnable vượt budget.
-3. Mỗi Channel chỉ nhận outbound application data khi state **READY**.
-4. **FIFO** với một queue đối với messages có cùng mức ưu tiên.
-5. Khi `!channel.isWritable()` hoặc in-flight budget đầy, **tạm dừng drain**.
-6. Khi write completion trả budget hoặc `channelWritabilityChanged`, **thử drain tiếp**.
-7. Connect failure, stop hoặc unexpected close phải **kết thúc mọi Future chưa hoàn tất** và dọn queue.
-8. Một message đã submit không được tự động resend khi reconnect nếu chưa có quy tắc idempotency.
+1. **Admission before allocation/copy**: callers are admitted or rejected before copying bytes.
+2. **Admission before EventLoop scheduling**: never let the Runnable queue breach the budget.
+3. Each Channel accepts outbound application data only in state **READY**.
+4. **FIFO** per queue for messages of equal priority.
+5. When `!channel.isWritable()` or the in-flight budget is full, **pause draining**.
+6. When write completion frees budget or `channelWritabilityChanged` fires, **resume draining**.
+7. Connect failure, stop, or unexpected close must **settle all unfinished Futures** and drain/clear the queue.
+8. Submitted messages must never be automatically resent on reconnect without an idempotency contract.
 
-### Phân biệt admission Future và write Future
+### Distinguishing Admission Future vs. Write Future
 
-API có thể trả hai loại kết quả:
+An API can return two kinds of outcomes:
 
 ~~~text
 tryEnqueue(message) -> admission accepted/rejected
-send(message)       -> Future hoàn tất khi local write xong/fail
+send(message)       -> Future completing when local write succeeds/fails
 ~~~
 
-Trong triển khai sau, `send(byte[])` **trả nhanh một `CompletableFuture<Void>`**:
+In the following implementation, `send(byte[])` **immediately returns a `CompletableFuture<Void>`**:
 
-- Nếu vượt budget, Future lập tức thất bại.
-- Nếu được nhận, Future còn pending qua thời gian chờ connect.
-- Khi local write thành công, Future complete thành công.
-- Khi connect thất bại, channel đóng hoặc write thất bại, Future fail.
+- If over budget, the Future fails immediately.
+- If admitted, the Future remains pending while awaiting connect.
+- When local write succeeds, the Future completes normally.
+- When connect fails, the channel closes, or write fails, the Future fails.
 
-Vì `CompletableFuture` có callback chạy đồng bộ nếu đăng ký dạng `thenApply` hoặc `whenComplete` không có hậu tố Async, **không chạy xử lý nặng trong callback hoàn tất Future** trên EventLoop. Dùng `whenCompleteAsync(..., applicationExecutor)` nếu công việc không nhẹ.
+Because `CompletableFuture` runs callbacks synchronously when attached without an `*Async` suffix (`thenApply`, `whenComplete`), **never run heavy work inside Future completion callbacks** on the EventLoop. Use `whenCompleteAsync(..., applicationExecutor)` for non-trivial work.
 
-## 8. Luồng xử lý thread-safe từ producer tới EventLoop
+## 8. Thread-Safe Flow From Producer to EventLoop
 
-Một lỗi tinh vi:
+A subtle bug:
 
 ~~~java
 void send(byte[] payload) {
-    // Sai: clone và tạo Runnable không giới hạn trước khi được admit.
+    // Wrong: clones and allocates Runnables unbounded before admission.
     byte[] copy = payload.clone();
     eventLoop.execute(() -> {
         if (pending.size() < 128) {
@@ -307,19 +307,19 @@ void send(byte[] payload) {
 }
 ~~~
 
-Ngay cả khi `pending` chỉ chứa tối đa 128 item, trước khi EventLoop chạy, các Runnable và `byte[]` có thể đã tích tụ hàng trăm nghìn item. Vì vậy:
+Even though `pending` holds at most 128 items, before the EventLoop catches up, hundreds of thousands of Runnables and `byte[]` copies can pile up. Instead:
 
-1. Reserve budget ở **thread gọi `send()`**, trước khi copy.
-2. Copy để đảm bảo caller không sửa nội dung message sau khi gửi.
-3. Lập lịch một nhiệm vụ lên EventLoop **chỉ sau khi reserve thành công**.
-4. Nếu `eventLoop.execute(...)` bị từ chối do shutdown, trả lại reservation và fail Future.
-5. Khi item hoàn tất, trả lại budget **đúng một lần**.
+1. Reserve budget on the **thread calling `send()`**, before copying.
+2. Copy to ensure callers cannot mutate the payload after sending.
+3. Schedule a task onto the EventLoop **only after reservation succeeds**.
+4. If `eventLoop.execute(...)` rejects due to shutdown, release the reservation and fail the Future.
+5. When an item settles, release the budget **exactly once**.
 
-Một lock nhỏ cho **hai bộ đếm admission** là cách dễ chứng minh consistency. Logic socket, queue, drain và lifecycle chạy trên **EventLoop**; không khóa dài trong handler. Với payload giới hạn 4 KiB, copy trong critical section tương đối ngắn; nếu traffic cực lớn, cân nhắc cấu trúc admission tiên tiến hơn nhưng vẫn phải giữ cùng invariant.
+A short lock guarding **the two admission counters** makes consistency easy to prove. Socket, queue, draining, and lifecycle logic run on the **EventLoop**; never hold long locks inside handlers. With payloads capped at 4 KiB, copying inside the short critical section is brief; for extreme throughput, consider advanced lock-free admission while maintaining the exact same invariants.
 
-## 9. Ví dụ thực hành: `BoundedPreConnectSender`
+## 9. Hands-On Example: `BoundedPreConnectSender`
 
-Ví dụ dùng **Netty 4.1.x**, Java 8+ và một giao thức nhị phân đơn giản:
+This example uses **Netty 4.1.x**, Java 8+, and a simple binary protocol:
 
 ~~~text
 TCP frame:
@@ -330,24 +330,24 @@ MAX_HELD_MESSAGES   = 128
 MAX_HELD_BYTES      = 256 KiB
 MAX_IN_FLIGHT_BYTES = 64 KiB
 
-send() trước khi connect -> bounded queue
-connect success          -> READY nếu không cần TLS/app handshake
-READY                    -> drain khi writable và còn in-flight quota
-writeFuture complete     -> trả reservation, thử drain tiếp
-connect failure / close  -> fail các request chưa settled
+send() before connect   -> bounded queue
+connect success         -> READY if no TLS/app handshake needed
+READY                   -> drain while writable and within in-flight quota
+writeFuture completes   -> release reservation, try draining more
+connect failure / close -> fail unsettled requests
 ~~~
 
-API chính:
+Primary API:
 
 ~~~java
-sender.start();                           // Khởi động connect.
+sender.start();                           // Initiate connect.
 CompletableFuture<Void> sent = sender.send(payload);
-sender.onWritabilityChanged();            // Signal từ Channel.
-sender.markProtocolReady();               // Chỉ sau handshake nếu có.
-sender.stop();                            // Từ chối input mới, dọn Channel.
+sender.onWritabilityChanged();            // Signal from Channel.
+sender.markProtocolReady();               // Only after handshake if used.
+sender.stop();                            // Reject new input, clean Channel.
 ~~~
 
-`send(byte[])` không block chờ connect. Nó trả Future **thất bại ngay** nếu vượt budget hoặc payload sai kích thước; Future thành công khi **writeFuture cục bộ** báo success. Code chọn FIFO và fail-fast, chưa hỗ trợ hủy từng item hay retry nghiệp vụ.
+`send(byte[])` does not block waiting for connect. It returns a **failed Future immediately** if over budget or invalidly sized; the Future succeeds when the **local `writeFuture`** reports success. The code chooses FIFO and fail-fast, omitting per-item cancellation and business retries.
 
 ### 9.1. `BoundedPreConnectSender.java`
 
@@ -395,17 +395,17 @@ public final class BoundedPreConnectSender {
     private final SocketAddress remote;
     private final boolean waitForExternalReady;
 
-    // Các collections sau chỉ được truy cập trên controlLoop.
+    // Collections below are accessed only on controlLoop.
     private final ArrayDeque<Pending> waiting = new ArrayDeque<>();
     private final Set<Pending> inFlight = new HashSet<>();
 
-    // Admission từ nhiều producer threads dùng cùng một lock ngắn.
+    // Admission across multiple producer threads uses one short lock.
     private final Object budgetLock = new Object();
     private int heldMessages;
     private long heldBytes;
     private boolean accepting = true;
 
-    // Các state sau chỉ truy cập trên controlLoop.
+    // State below is accessed only on controlLoop.
     private boolean started;
     private boolean terminal;
     private boolean ready;
@@ -426,7 +426,7 @@ public final class BoundedPreConnectSender {
         this.waitForExternalReady = waitForExternalReady;
     }
 
-    // Admission phải xảy ra trước cả copy lẫn execute().
+    // Admission must happen before both copy and execute().
     public CompletableFuture<Void> send(byte[] source) {
         CompletableFuture<Void> outcome = new CompletableFuture<>();
         if (source == null || source.length == 0
@@ -452,7 +452,7 @@ public final class BoundedPreConnectSender {
                 heldMessages++;
                 heldBytes += cost;
                 try {
-                    // Snapshot: caller có thể sửa source sau send().
+                    // Snapshot: caller might mutate source after send().
                     snapshot = Arrays.copyOf(source, source.length);
                 } catch (RuntimeException | Error failure) {
                     heldMessages--;
@@ -477,7 +477,7 @@ public final class BoundedPreConnectSender {
         return outcome;
     }
 
-    // Có thể gọi trước hoặc sau send(); một lần cho mỗi lifecycle.
+    // Can be called before or after send(); once per lifecycle.
     public void start() {
         controlLoop.execute(() -> {
             if (started || terminal) return;
@@ -511,9 +511,9 @@ public final class BoundedPreConnectSender {
                 controlLoop.execute(() ->
                     failAll(new ClosedChannelException())));
 
-        // TCP-only demo: connect success là application readiness.
-        // Với TLS/app handshake: chỉ mở sau khi đã có signal
-        // xác thực/handshake thành công từ session owner.
+        // TCP-only demo: connect success equals application readiness.
+        // For TLS/app handshake: open only after the session owner
+        // signals auth/handshake success.
         if (!waitForExternalReady || externalReadySignal) {
             ready = true;
             drain();
@@ -523,8 +523,8 @@ public final class BoundedPreConnectSender {
     public void markProtocolReady() {
         controlLoop.execute(() -> {
             if (terminal) return;
-            // Ghi nhớ signal: TLS callback có thể được dispatch
-            // về controlLoop trước connectFuture listener.
+            // Latch signal: TLS callback might dispatch onto
+            // controlLoop before connectFuture listener runs.
             externalReadySignal = true;
             if (channel != null && channel.isActive()) {
                 ready = true;
@@ -533,7 +533,7 @@ public final class BoundedPreConnectSender {
         });
     }
 
-    // Gọi từ channelWritabilityChanged của Channel.
+    // Invoked from Channel's channelWritabilityChanged.
     public void onWritabilityChanged() {
         if (controlLoop.inEventLoop()) {
             drain();
@@ -567,18 +567,18 @@ public final class BoundedPreConnectSender {
 
             ByteBuf msg = null;
             try {
-                // Chỉ allocate khi connected/READY và còn quota.
+                // Allocate only when connected/READY and within quota.
                 msg = channel.alloc().ioBuffer(next.snapshot.length);
                 msg.writeBytes(next.snapshot);
             } catch (RuntimeException allocationFailure) {
-                // Trước write: code này còn ownership của msg.
+                // Before write: this code still owns msg.
                 if (msg != null) msg.release();
                 failAll(allocationFailure);
                 return;
             }
 
-            // writeAndFlush nhận ownership của msg. Netty xử lý
-            // release khi outbound hoàn tất hoặc thất bại.
+            // writeAndFlush takes ownership of msg. Netty handles
+            // release when outbound finishes or fails.
             ChannelFuture write = channel.writeAndFlush(msg);
             write.addListener((ChannelFutureListener) finished ->
                 controlLoop.execute(() -> onWriteResult(next, finished)));
@@ -586,7 +586,7 @@ public final class BoundedPreConnectSender {
     }
 
     private void onWriteResult(Pending pending, ChannelFuture future) {
-        // Khi stop/close đã settle item, listener đến muộn bỏ qua.
+        // When stop/close already settled the item, ignore late listener.
         if (!inFlight.remove(pending)) return;
         inFlightBytes -= pending.cost;
 
@@ -640,11 +640,11 @@ public final class BoundedPreConnectSender {
         for (Pending pending : new ArrayList<>(inFlight)) {
             inFlight.remove(pending);
             inFlightBytes -= pending.cost;
-            // Chỉ fail app promise; KHÔNG release ByteBuf đã write.
+            // Fail only app promise; DO NOT release already-written ByteBuf.
             settle(pending, failure);
         }
-        // Runnable đã reserve nhưng chưa enqueue sau này sẽ
-        // thấy terminal trong enqueue() và tự settle.
+        // Any Runnable that reserved budget but hasn't enqueued yet
+        // will see terminal in enqueue() and settle itself.
     }
 
     public void stop() {
@@ -657,32 +657,32 @@ public final class BoundedPreConnectSender {
 }
 ~~~
 
-### 9.2. Tại sao ví dụ này kiểm soát được tích tụ?
+### 9.2. Why Does This Example Successfully Control Accumulation?
 
-- **Admission ngay ở caller:** reserve byte và message trước `Arrays.copyOf(...)`; Runnable chưa được tạo khi budget đầy.
-- **Buffer chưa được tạo trước connect:** queue dùng snapshot `byte[]` có giới hạn, không chiếm `ByteBuf` direct memory sớm.
-- **Budget bao gồm waiting + in-flight:** không thả quota ngay khi message được chuyển khỏi `ArrayDeque`.
-- **Drain có hai chốt:** Channel phải writable và `inFlightBytes` còn chỗ.
-- **EventLoop confinement:** state của queue, socket, in-flight và lifecycle chỉ được sửa trên một `controlLoop`.
-- **Future được settled một lần:** kết nối lỗi, Channel đóng hoặc stop sẽ fail pending; listener write đến muộn không giải phóng budget thêm.
+- **Admission right at the caller:** reserves bytes and message count before `Arrays.copyOf(...)`; Runnables are never created when the budget is full.
+- **Buffers not allocated before connect:** the queue holds bounded `byte[]` snapshots without occupying `ByteBuf` direct memory early.
+- **Budget covers both waiting and in-flight:** never releases quota when moving a message out of `ArrayDeque`.
+- **Two gates on drain:** Channel must be writable and `inFlightBytes` must have room.
+- **EventLoop confinement:** queue, socket, in-flight, and lifecycle state are modified solely on `controlLoop`.
+- **Future settled once:** connect failures, Channel closes, or stops fail pending entries; late write listeners never double-release budget.
 
-`writeAndFlush()` được Netty thiết kế để trả về Future, nhưng code minh họa không tự cài cơ chế phục hồi riêng cho ngoại lệ đồng bộ hiếm gặp khi pipeline bị cấu hình sai. Production nên bao các trường hợp lỗi ghi phát sinh **trước điểm chuyển ownership** bằng cleanup rõ ràng và tránh giải phóng trùng khi đã giao buffer cho Netty.
+Netty's `writeAndFlush()` returns a Future, though this illustrative code does not add custom recovery for rare synchronous exceptions when a pipeline is misconfigured. Production code should wrap write errors occurring **before ownership transfer** with explicit cleanup while avoiding double-releasing buffers already handed to Netty.
 
-### 9.3. Phạm vi và các giới hạn của demo
+### 9.3. Scope and Limitations of the Demo
 
-1. `CompletableFuture.cancel()` ở caller **không loại request khỏi queue**. Muốn hỗ trợ hủy riêng từng item, cần API cancellation được serialize trên EventLoop.
-2. `stop()` phải chạy **trước khi shutdown EventLoopGroup**; nếu loop đã dừng, không có executor để dọn state bình thường. Không gọi `send` khi group đang shutdown.
-3. `markProtocolReady()` giả định caller đã kiểm tra TLS/app handshake. Signal được giữ nếu callback đến sớm hơn callback connect trên `controlLoop`, nhưng caller tuyệt đối không phát signal trước khi handshake thực sự thành công. Với `waitForExternalReady=true`, phải có **deadline handshake** và fail/close khi timeout, không chờ mãi.
-4. `CompletableFuture.complete(...)` có thể kích hoạt callbacks **không Async trên EventLoop**. Đưa xử lý nặng sang `whenCompleteAsync(..., applicationExecutor)`.
-5. Buffer ByteBuf được tạo từ snapshot lúc drain, nên có thể tạm tồn tại **hai bản payload**. Budget là con số logic, không bảo đảm RSS không tăng vượt số byte đó.
-6. Chưa có **per-item TTL**, global budget nhiều connections, coalescing, priority, persistence hay retry an toàn với request không idempotent.
-7. Nếu dùng nhiều Channel, cần xác định rõ owner của `controlLoop`, `Bootstrap`, EventLoopGroup và quota dùng chung.
+1. Caller `CompletableFuture.cancel()` **does not remove the request from the queue**. Per-item cancellation requires a cancellation API serialized on the EventLoop.
+2. `stop()` must execute **before shutting down `EventLoopGroup`**; once the loop stops, no executor remains to clean up state normally. Never call `send` while the group is shutting down.
+3. `markProtocolReady()` assumes the caller verified the TLS/app handshake. The latch handles callbacks arriving on `controlLoop` before connect completion, yet the caller must never fire it before the handshake actually succeeds. With `waitForExternalReady = true`, enforce a **handshake deadline** and fail/close on timeout instead of waiting forever.
+4. `CompletableFuture.complete(...)` can run **non-async callbacks on the EventLoop**. Move heavy work to `whenCompleteAsync(..., applicationExecutor)`.
+5. `ByteBuf`s are allocated from snapshots during drain, so **two payload copies** may briefly coexist. Logical budgets do not guarantee RSS never exceeds that byte count.
+6. No **per-item TTL**, multi-connection global budget, coalescing, priority, persistence, or safe retries for non-idempotent requests.
+7. Across multiple Channels, define explicit owners for `controlLoop`, `Bootstrap`, `EventLoopGroup`, and shared quotas.
 
-Không dùng bản demo như một thư viện “đã kiểm chứng production”; hãy mở rộng test, rà mọi đường exception và đo dưới workload thực.
+Do not drop this demo straight into production as a battle-tested library; expand tests, audit every exception path, and measure under real workloads.
 
-## 10. Lắp `Bootstrap` và thử gửi trước khi connect
+## 10. Wiring `Bootstrap` and Sending Before Connect
 
-Với protocol length-prefix, outbound pipeline đặt **`LengthFieldPrepender(4)`** để chuyển một payload ByteBuf thành frame TCP. Handler còn lại báo sự kiện writable cho sender để thử drain tiếp.
+With a length-prefix protocol, the outbound pipeline installs **`LengthFieldPrepender(4)`** to frame payload ByteBufs into TCP frames. Another handler forwards writability events to the sender so draining resumes.
 
 **PreConnectClientDemo.java**
 
@@ -717,7 +717,7 @@ public final class PreConnectClientDemo {
                 .option(ChannelOption.WRITE_BUFFER_WATER_MARK,
                     new WriteBufferWaterMark(32 * 1024, 64 * 1024));
 
-            // false: demo plaintext, không có TLS/app handshake.
+            // false: plaintext demo, no TLS/app handshake.
             sender = new BoundedPreConnectSender(
                 bootstrap, group.next(),
                 new InetSocketAddress("127.0.0.1", 9000), false);
@@ -748,15 +748,15 @@ public final class PreConnectClientDemo {
             });
 
             byte[] ping = "PING".getBytes(StandardCharsets.UTF_8);
-            // Cố ý gửi trước start(): bounded admission vẫn hoạt động.
+            // Intentionally send before start(): bounded admission works.
             CompletableFuture<Void> sent = sender.send(ping);
 
             sender.start();
 
-            // Main thread được chờ; EventLoop không được gọi get().
+            // Main thread may wait; EventLoop must never call get().
             sent.get(10, TimeUnit.SECONDS);
             System.out.println("Local write completed");
-            // Đây KHÔNG phải ACK hoặc response của server.
+            // This is NOT a server ACK or response.
         } finally {
             if (sender != null) {
                 sender.stop();
@@ -767,27 +767,27 @@ public final class PreConnectClientDemo {
 }
 ~~~
 
-### Diễn giải thứ tự thực thi
+### Execution Sequence Walkthrough
 
-1. `send(ping)` xác thực kích thước, reserve budget và copy bốn byte **trước khi Channel tồn tại**.
-2. `send` đặt `enqueue(pending)` vào `controlLoop`.
-3. `start()` đặt logic kết nối vào cùng `controlLoop`.
-4. Khi `bootstrap.connect(...)` hoàn tất, listener chuyển kết quả về `controlLoop`.
-5. Nếu connect thành công, sender đặt `ready=true` (vì demo là plaintext).
-6. `drain()` lấy message theo FIFO, tạo `ByteBuf` và gọi `writeAndFlush`.
-7. `LengthFieldPrepender` tạo header 4 byte; client gửi frame `00 00 00 04 | PING`.
-8. `writeFuture` hoàn tất; slot được trả, `sent` complete theo kết quả local write.
-9. Main thread dừng sender rồi shutdown EventLoopGroup.
+1. `send(ping)` validates size, reserves budget, and copies four bytes **before any Channel exists**.
+2. `send` schedules `enqueue(pending)` onto `controlLoop`.
+3. `start()` schedules the connect logic onto the same `controlLoop`.
+4. When `bootstrap.connect(...)` finishes, the listener dispatches the outcome back to `controlLoop`.
+5. If connect succeeded, the sender sets `ready = true` (since this demo is plaintext).
+6. `drain()` dequeues FIFO, allocates a `ByteBuf`, and calls `writeAndFlush`.
+7. `LengthFieldPrepender` prepends a 4-byte header; the client sends frame `00 00 00 04 | PING`.
+8. `writeFuture` completes; the slot is returned, and `sent` completes with the local write outcome.
+9. Main thread stops the sender and shuts down `EventLoopGroup`.
 
-**Không coi `sent.get(...)` là một bước được phép thực hiện trên EventLoop.** Nó chỉ được dùng ở main/test thread trong demo. Với ứng dụng server lâu dài, dùng `sent.whenCompleteAsync(..., applicationExecutor)` hoặc xây API async end-to-end.
+**Never consider `sent.get(...)` permissible on an EventLoop.** It is used only on the main/test thread in this demo. In long-running services, use `sent.whenCompleteAsync(..., applicationExecutor)` or build an end-to-end async API.
 
-### Nếu dùng nhiều kết nối
+### When Using Multiple Connections
 
-Không tạo một `NioEventLoopGroup` mỗi message. Có thể chia sẻ group cho nhiều TCP connections, nhưng **mỗi Channel có decoder và state riêng**. Nếu tạo nhiều `BoundedPreConnectSender`, tổng budget phải được theo dõi ở cấp service; per-sender quota không tự tạo global quota.
+Never create a `NioEventLoopGroup` per message. One group can be shared across multiple TCP connections, though **each Channel keeps its own decoders and state**. When instantiating multiple `BoundedPreConnectSender`s, track the combined budget at the service level; per-sender quotas do not create a global cap automatically.
 
-## 11. TCP server nhỏ để quan sát dữ liệu được drain
+## 11. Small TCP Server to Observe Drained Data
 
-Server thử nghiệm dưới đây bind `127.0.0.1:9000`, decode frame length-prefix và in nội dung payload. Nó không xác thực và không trả ACK nghiệp vụ, nên **chỉ phù hợp với bài học/local integration test**.
+This test server binds `127.0.0.1:9000`, decodes length-prefixed frames, and prints payloads. It performs no authentication and sends no business ACKs, so it is **suited only for learning and local integration tests**.
 
 **PreConnectTestServer.java**
 
@@ -812,7 +812,7 @@ public final class PreConnectTestServer {
             extends SimpleChannelInboundHandler<ByteBuf> {
         @Override
         protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
-            // Inbound ByteBuf được SimpleChannelInboundHandler auto-release.
+            // Inbound ByteBuf is auto-released by SimpleChannelInboundHandler.
             String text = msg.toString(StandardCharsets.UTF_8);
             System.out.println("Received: " + text);
         }
@@ -844,7 +844,7 @@ public final class PreConnectTestServer {
                 });
 
             Channel listening = server.bind("127.0.0.1", 9000)
-                .sync() // Chỉ main thread được chờ.
+                .sync() // Only main thread may wait.
                 .channel();
             System.out.println("Listening on localhost:9000");
             listening.closeFuture().sync();
@@ -856,9 +856,9 @@ public final class PreConnectTestServer {
 }
 ~~~
 
-### Chạy thử
+### Trial Run
 
-Chạy server trước, sau đó chạy `PreConnectClientDemo`. Log minh họa:
+Start the server first, then run `PreConnectClientDemo`. Illustrative log:
 
 ~~~text
 Server: Listening on localhost:9000
@@ -866,55 +866,55 @@ Server: Received: PING
 Client: Local write completed
 ~~~
 
-Thứ tự in log từ hai process không được bảo đảm chính xác. Những dòng trên là **kết quả kỳ vọng minh họa, không phải kết quả đã chạy**. Nếu server không chạy, `connectFuture` thất bại và `CompletableFuture<Void>` của item sẽ thất bại; `sender.stop()` và EventLoopGroup vẫn phải được dọn.
+Exact log ordering across two processes is not guaranteed. These lines represent **illustrative expected output, not an observed run**. If the server is not running, `connectFuture` fails and the item's `CompletableFuture<Void>` fails; `sender.stop()` and `EventLoopGroup` still must be cleaned up.
 
-### Giới hạn của server demo
+### Limitations of the Demo Server
 
-- Không có TLS, authentication, rate limit hay admission control inbound.
-- Không gửi ACK nên client không thể chứng minh remote business completion.
-- Một kết nối có thể gửi nhiều frame, nhưng server chỉ in nội dung và không có protocol versioning.
-- Trên production, không log payload bí mật và không thực hiện công việc nặng trên EventLoop.
+- No TLS, authentication, rate limiting, or inbound admission control.
+- Sends no ACK, so the client cannot verify remote business completion.
+- A connection can carry multiple frames, yet the server merely prints payloads without protocol versioning.
+- In production, never log confidential payloads or run heavy work on the EventLoop.
 
-## 12. WriteBufferWaterMark không thay thế bounded admission
+## 12. WriteBufferWaterMark Does Not Replace Bounded Admission
 
-Nhiều người nhầm `ChannelOption.WRITE_BUFFER_WATER_MARK` là giới hạn tuyệt đối số byte mà client có thể ghi:
+Many mistake `ChannelOption.WRITE_BUFFER_WATER_MARK` for a hard cap on bytes a client can write:
 
 ~~~java
 bootstrap.option(ChannelOption.WRITE_BUFFER_WATER_MARK,
     new WriteBufferWaterMark(32 * 1024, 64 * 1024));
 ~~~
 
-**Đây là tín hiệu writable theo ngưỡng cao/thấp**, không phải hard cap. Khi lượng byte pending theo accounting của Netty vượt ngưỡng cao, Channel có thể trở thành **unwritable**; khi lượng pending giảm xuống dưới ngưỡng thấp, nó có thể trở lại writable. Caller vẫn có thể tiếp tục `writeAndFlush(...)` bất chấp `isWritable=false`, làm outbound buffer lớn thêm.
+**It is a high/low writability signal**, not a hard cap. When pending bytes tracked by Netty cross the high watermark, the Channel becomes **unwritable**; when pending bytes drop below the low watermark, it becomes writable again. Callers can still keep invoking `writeAndFlush(...)` despite `isWritable == false`, expanding the outbound buffer further.
 
-### Hai tầng bảo vệ bổ sung nhau
+### Two Complementary Protection Layers
 
-| Tầng | Tín hiệu | Trách nhiệm |
+| Layer | Signal | Responsibility |
 | --- | --- | --- |
-| Admission của ứng dụng | `heldBytes`, `heldMessages` | Không nhận thêm message khi vượt budget tổng |
-| Bộ điều khiển drain | `inFlightBytes`, `channel.isWritable()` | Không đẩy backlog ồ ạt vào outbound |
-| Netty outbound accounting | `WriteBufferWaterMark`, `channelWritabilityChanged()` | Phản ánh áp lực pending writes trong Channel |
-| Deadline/slow-client policy | Thời gian chờ, lỗi write, status kết nối | Xử lý áp lực kéo dài và đối tác không tiến triển |
+| Application admission | `heldBytes`, `heldMessages` | Reject new messages when total budget is exceeded |
+| Drain controller | `inFlightBytes`, `channel.isWritable()` | Avoid flooding outbound when pressure is high |
+| Netty outbound accounting | `WriteBufferWaterMark`, `channelWritabilityChanged()` | Reflect Channel's pending write pressure |
+| Deadline/slow-client policy | Wait duration, write errors, connection status | Handle prolonged pressure and stalled peers |
 
-Watermark không tính mọi object còn nằm trong queue ứng dụng, còn application byte budget không phản ánh chính xác overhead nội bộ của Netty. Cả hai cần được quan sát và điều chỉnh cùng nhau.
+Watermarks ignore objects sitting in application queues, while application byte budgets omit Netty's internal overhead. Monitor and tune both together.
 
-### Tín hiệu `isWritable()` có thể đổi ngay sau khi kiểm tra
+### `isWritable()` Can Change Right After Checking
 
-Đây là một **hint về khả năng nhận thêm outbound data**, không phải lời hứa future writes chắc chắn thành công. Client vẫn phải theo dõi `ChannelFuture` mỗi write. Khi thấy unwritable, dừng producer hoặc dừng drain, **không sleep/spin chờ**.
+It is a **hint about capacity for more outbound data**, not a promise that future writes will succeed. Clients must still check each write's `ChannelFuture`. When unwritable, stop producers or pause draining—**never sleep/spin waiting**.
 
-### Head-of-line blocking và fairness
+### Head-of-Line Blocking and Fairness
 
-Ví dụ FIFO có một item 4 KiB ở đầu queue, nhưng in-flight budget chỉ còn 2 KiB. Nó sẽ chờ khi slot đủ 4 KiB. Những item nhỏ ở sau không chen lên. Đây là **FIFO head-of-line blocking** có chủ đích để giữ thứ tự.
+Suppose a FIFO queue has a 4 KiB item at its head while only 2 KiB of in-flight budget remains. It waits until 4 KiB becomes available; smaller items behind it do not jump ahead. This is intentional **FIFO head-of-line blocking** to preserve order.
 
-Nếu ứng dụng có nhiều lớp ưu tiên, có thể dùng nhiều hàng đợi có trọng số, nhưng phải:
+If an application uses multiple priority tiers, you can adopt weighted queues, provided you:
 
-- Giữ ordering của những message có phụ thuộc lẫn nhau.
-- Không để low-priority message bị đói mãi.
-- Đặt byte budget chung cho mọi mức ưu tiên.
-- Xác định rõ khi nào được reorder theo protocol.
+- Preserve ordering among mutually dependent messages.
+- Prevent low-priority messages from starving.
+- Enforce a shared byte budget across all priorities.
+- Define explicitly when reordering is protocol-legal.
 
-## 13. TLS và application handshake: đừng drain quá sớm
+## 13. TLS and Application Handshake: Do Not Drain Too Early
 
-Một TCP connect thành công chưa chắc được phép gửi application payload. Với TLS, có thể phải chờ `SslHandler.handshakeFuture()`. Với protocol tự định nghĩa, có thể còn phải trao đổi HELLO/WELCOME/READY và xác thực session.
+TCP connect success does not permit sending application payloads. With TLS, wait for `SslHandler.handshakeFuture()`. With custom protocols, you may also need `HELLO`/`WELCOME`/`READY` exchanges and session authentication.
 
 ~~~mermaid
 sequenceDiagram
@@ -925,122 +925,122 @@ sequenceDiagram
     P->>Q: send(payload) - reserve slot
     C->>C: connectFuture success
     C->>T: start TLS / app handshake
-    Note over Q,C: Queue chưa được drain
+    Note over Q,C: Queue not drained yet
     T-->>Q: handshake success, markProtocolReady
     Q->>C: writeAndFlush(payload)
     C-->>Q: writeFuture complete, release budget
 ~~~
 
-**Cách mở rộng demo:** tạo sender với `waitForExternalReady=true`. Sau khi `connectFuture` thành công, thành phần quản lý session đợi TLS và/hoặc application handshake thành công mới gọi:
+**Extending the demo:** instantiate the sender with `waitForExternalReady = true`. After `connectFuture` succeeds, the session owner awaits TLS and/or application handshake completion before calling:
 
 ~~~java
 sender.markProtocolReady();
 ~~~
 
-Không gọi phương thức này từ `channelActive()` nếu vẫn còn handshake bắt buộc. Nếu handshake thất bại hoặc timeout, thành phần quản lý session phải **đóng Channel**, khiến sender fail queue. Đồng thời phải đặt deadline để tránh tình huống TCP connected nhưng ứng dụng chờ vô hạn không có `ProtocolReady`.
+Never call this from `channelActive()` if a mandatory handshake remains. If the handshake fails or times out, the session owner must **close the Channel**, causing the sender to fail the queue. Also enforce a handshake deadline to avoid waiting indefinitely in TCP-connected state without `ProtocolReady`.
 
-### Không trộn control message và application payload
+### Do Not Mix Control Messages and Application Payloads
 
-HELLO/TLS handshake có thể cần gửi dữ liệu **trước** khi application gate mở. Nếu mọi outbound write đều bị chặn, client không bao giờ hoàn tất handshake. Cần tách:
+HELLO/TLS handshakes must send bytes **before** the application gate opens. If every outbound write were blocked, the client could never finish handshaking. Separate:
 
-- **Control path:** TLS và handshake messages do pipeline/session handler quản lý theo contract riêng.
-- **Application path:** business messages đi qua bounded sender sau readiness.
+- **Control path:** TLS and handshake messages managed by pipeline/session handlers under their own contract.
+- **Application path:** business messages routed through the bounded sender after readiness.
 
-Trong code mẫu, sender chỉ quản lý business payload và không trực tiếp phụ trách TLS/control exchange. Nếu dùng một queue chung cho cả hai, phải dành budget và quyền ưu tiên riêng cho control message để tránh deadlock.
+If sharing a single queue for both, reserve dedicated budget and priority for control messages to prevent deadlocks.
 
-### Xác thực TLS
+### TLS Verification
 
-Không đánh đồng TCP_CONNECTED với TLS_AUTHENTICATED. Khi xây TLS client, phải cấu hình certificate-chain và hostname verification phù hợp. **Không tắt xác thực chứng chỉ** chỉ để làm hàng đợi được drain sớm.
+Never equate `TCP_CONNECTED` with `TLS_AUTHENTICATED`. When building a TLS client, configure proper certificate-chain and hostname verification. **Never disable certificate checks** just to make the queue drain sooner.
 
-## 14. Khi connect thất bại, queue và Future phải ra sao?
+## 14. What Must Happen to the Queue and Futures When Connect Fails?
 
-Một thao tác `Bootstrap.connect(...)` có thể thất bại vì `ConnectException`, connect timeout, DNS resolution hoặc cấu hình không hợp lệ. Các item đang chờ phải có một **kết quả xác định**, không được treo không thời hạn.
+`Bootstrap.connect(...)` can fail due to `ConnectException`, connect timeout, DNS errors, or bad configuration. Waiting items must reach a **deterministic outcome**, never hanging indefinitely.
 
-| Sự kiện | Pending queue | In-flight | Hướng xử lý |
+| Event | Pending Queue | In-Flight | Handling |
 | --- | --- | --- | --- |
-| Connect success, plaintext | Giữ FIFO rồi drain | Bắt đầu từ 0 | Chỉ gửi khi writable và trong budget |
-| Connect success, TLS chưa hoàn tất | Tiếp tục giữ bounded | Không có business write | Chờ readiness/timeout |
-| Connect failure | Fail tất cả item chưa gửi | Thông thường chưa có | Trả reservation, không retry mù |
-| Connect cancelled | Fail queue | Thông thường chưa có | Đóng Channel nếu cần, cleanup |
-| TLS/app handshake failure | Fail queue | Không có business write theo policy | Đóng Channel, trả budget |
-| Write success | Item tương ứng hoàn tất local | Giảm in-flight | Trả slot, drain tiếp |
-| Write failure | Fail hoặc fail-all theo policy | Có thể có | Close/fail; không tự resend |
-| Remote close bất ngờ | Fail waiting và pending write | Có thể đang có | Cleanup; report uncertain outcomes |
-| `stop()` | Không nhận mới; fail waiting | Fail pending app futures | Đóng Channel, dọn sau khi Netty xử lý |
-| EventLoopGroup shutdown | Không được schedule thêm | Tùy cleanup | Stop sender **trước** shutdown group |
+| Connect success, plaintext | Keep FIFO and drain | Starts at 0 | Write only when writable and within budget |
+| Connect success, TLS incomplete | Keep bounded | No business writes | Await readiness/timeout |
+| Connect failure | Fail all unsent items | Normally empty | Release reservations, no blind retries |
+| Connect cancelled | Fail queue | Normally empty | Close Channel if needed, clean up |
+| TLS/app handshake failure | Fail queue | No business writes per policy | Close Channel, release budget |
+| Write success | Matching item settles locally | Decrement in-flight | Release slot, continue draining |
+| Write failure | Fail or fail-all per policy | Possibly present | Close/fail; no auto-resend |
+| Unexpected remote close | Fail waiting and pending writes | Possibly present | Clean up; report uncertain outcomes |
+| `stop()` | Reject new; fail waiting | Fail pending app futures | Close Channel, clean up after Netty handles |
+| EventLoopGroup shutdown | Cannot schedule more | Per cleanup | Stop sender **before** shutting down group |
 
-### Phân biệt message chưa submit và đã submit
+### Distinguish Unsubmitted vs. Submitted Messages
 
-Một item **chưa bao giờ vào Channel** chắc chắn không được client này gửi qua Channel hiện tại. Nhưng một item đã `writeAndFlush` có thể có kết quả *không chắc chắn* nếu mất connection đúng thời điểm. Do đó cần metadata:
+An item that **never entered the Channel** was definitely never sent by this client over the current Channel. However, an item passed to `writeAndFlush` has an *uncertain* outcome if the connection drops right then. Track metadata:
 
 ~~~text
-queueState = WAITING       -> chưa submit vào outbound
-queueState = SUBMITTED     -> đã giao cho Netty
-writeFuture = SUCCESS      -> local write hoàn tất
-businessAck = RECEIVED    -> peer đã xác nhận nghiệp vụ
+queueState = WAITING       -> not yet submitted outbound
+queueState = SUBMITTED     -> handed to Netty
+writeFuture = SUCCESS      -> local write finished
+businessAck = RECEIVED     -> peer confirmed business processing
 ~~~
 
-Chính sách retry chỉ nên tự động gửi lại item khi có bảo đảm phù hợp:
+Retry policies should only auto-resend items with proper guarantees:
 
-- **Idempotent operations:** lặp lại vẫn cho kết quả chấp nhận được.
-- **Idempotency keys:** server loại trùng theo khóa ổn định.
-- **Sequence/request IDs:** client có thể correlate ACK và truy vấn lại trạng thái.
-- **Transactional/outbox protocol:** message cần durability và exactly-once effect được xử lý ở tầng nghiệp vụ.
+- **Idempotent operations:** repeating produces acceptable results.
+- **Idempotency keys:** server deduplicates using a stable key.
+- **Sequence/request IDs:** client correlates ACKs and queries prior status.
+- **Transactional/outbox protocols:** durability and exactly-once business effects handled at the application layer.
 
-**TCP không cung cấp exactly-once application processing.** Một Future thành công, thất bại hay timeout riêng lẻ không giải quyết toàn bộ bài toán gửi lặp hoặc mất ACK.
+**TCP does not provide exactly-once application processing.** Any single Future success, failure, or timeout cannot solve duplicate delivery or lost ACKs by itself.
 
-## 15. Retry và queue: hai bài toán phải thiết kế cùng nhau
+## 15. Retries and Queues: Two Problems to Design Together
 
-Nếu client retry connect sau 200 ms, 400 ms, 800 ms…, producer vẫn tạo request. Có hai cách:
+If the client retries connects after 200 ms, 400 ms, 800 ms…, producers keep generating requests. Two choices exist:
 
-1. **Fail hết queue khi connect failure** rồi để caller quyết định gửi lại (cách của demo).
-2. **Giữ lại những item chưa submit** qua các lần reconnect, nếu nghiệp vụ cho phép và còn budget/TTL.
+1. **Fail the entire queue on connect failure** and let callers decide whether to resubmit (the demo's choice).
+2. **Retain unsubmitted items** across reconnect attempts, if business semantics allow and budgets/TTLs remain valid.
 
-Trường hợp 2 khó hơn vì phải trả lời:
+Option 2 is harder because you must answer:
 
-- Message cũ có còn hợp lệ sau vài giây?
-- Hàng đợi có được giữ trên RAM khi server unavailable 30 phút?
-- Message đã submit nhưng chưa ACK có được resend không?
-- Khi endpoint đổi địa chỉ, sequence number có bị trùng không?
-- Có cần giữ thứ tự theo key hoặc partition không?
-- Khi stop, còn durable data ở đâu?
+- Are old messages still valid after several seconds?
+- Should queues remain in RAM if the server stays unreachable for 30 minutes?
+- Can submitted-but-unACKed messages be safely resent?
+- If the endpoint changes IPs, can sequence numbers collide?
+- Must ordering per key or partition be preserved?
+- On stop, where does durable data go?
 
-### Policy thử lại có giới hạn
+### Bounded Retry Policy
 
-Một cách phổ biến là **exponential backoff + jitter + max attempts/deadline**:
+A common approach is **exponential backoff + jitter + max attempts/deadline**:
 
 \[
 \text{delay}_n =
 \min(\text{maxDelay},\ \text{baseDelay}\cdot 2^{n-1})
 \]
 
-Sau đó chọn jitter để hàng nghìn client không retry cùng lúc. Ví dụ `baseDelay=200 ms`, `maxDelay=5 s`, tối đa 5 attempts. Các thông số là ví dụ; production cần dựa trên SLO và tải thực.
+Then apply jitter so thousands of clients do not retry simultaneously. For example, `baseDelay = 200 ms`, `maxDelay = 5 s`, max 5 attempts. These parameters are illustrative; production chooses based on SLOs and real traffic.
 
-**Không spawn một connect mới cho mỗi message** khi queue bắt đầu đầy. Một endpoint nên có state điều phối kết nối và số attempt in-flight có giới hạn. Tránh retry storm khi server hồi phục.
+**Never spawn a new connect for every message** when a queue starts filling. Each endpoint needs a single connection state machine coordinating bounded in-flight connect attempts. Prevent retry storms when servers recover.
 
-### TTL cho item chưa được gửi
+### TTL for Unsent Items
 
-Giả sử mỗi item có `acceptedAtNanos` và `queueTimeoutNanos`. Khi item tới đầu queue:
+Suppose each item stores `acceptedAtNanos` and `queueTimeoutNanos`. When an item reaches the head of the queue:
 
 ~~~java
 if (System.nanoTime() - pending.acceptedAtNanos
         >= queueTimeoutNanos) {
-    // Không submit vào Channel nữa.
-    // Fail app promise và trả lại reservation.
+    // Do not submit to Channel.
+    // Fail app promise and return reservation.
     expirePending(pending);
     return;
 }
 ~~~
 
-Đây là mã giả: `pending` và `expirePending` thuộc một phiên bản sender mở rộng. **Chỉ kiểm tra TTL lúc drain là chưa đủ** nếu connect không bao giờ hoàn tất; còn cần timer/scheduled expiry để giải phóng item đúng hạn ngay cả khi không có sự kiện I/O.
+This is pseudocode: `pending` and `expirePending` belong to an extended sender. **Checking TTL only during drain is insufficient** if connect never succeeds; you also need scheduled expiry timers to evict expired items promptly even with zero I/O events.
 
-Không dùng `System.currentTimeMillis` trừ nhau để đo thời lượng khi đồng hồ hệ thống có thể thay đổi. Dùng `System.nanoTime()` để tính elapsed time, nhưng nhớ xử lý khoảng thời gian hợp lệ và không lưu mốc này cho dữ liệu bền vững qua restart.
+Never subtract `System.currentTimeMillis` timestamps to measure elapsed time when wall clocks can shift. Use `System.nanoTime()` for elapsed intervals, taking care to stay within valid ranges and never persisting monotonic ticks across restarts.
 
-## 16. Kiểm thử admission và overflow bằng JUnit 5
+## 16. Testing Admission and Overflow with JUnit 5
 
-Test đầu tiên không cần TCP socket. Chúng ta tạo sender nhưng **chưa gọi `start()`**, sau đó gửi liên tiếp những payload có kích thước tối đa. Vì chưa có connect, tất cả item được nhận sẽ nằm trong bounded queue.
+The first test requires no TCP sockets. We create the sender **without calling `start()`**, then submit consecutive max-sized payloads. Because no connect runs, every accepted item sits in the bounded queue.
 
-### 16.1. Test giới hạn byte trước connect
+### 16.1. Testing Pre-Connect Byte Budget Limits
 
 **PreConnectQueueAdmissionTest.java**
 
@@ -1069,7 +1069,7 @@ class PreConnectQueueAdmissionTest {
 
         List<CompletableFuture<Void>> admitted = new ArrayList<>();
         try {
-            // Mỗi item: 4096 payload + 4 length-prefix = 4100 byte.
+            // Each item: 4096 payload + 4 length-prefix = 4100 bytes.
             // 63 * 4100 = 258300 <= 262144.
             for (int i = 0; i < 63; i++) {
                 CompletableFuture<Void> f = sender.send(new byte[4096]);
@@ -1077,7 +1077,7 @@ class PreConnectQueueAdmissionTest {
                 admitted.add(f);
             }
 
-            // 64 * 4100 = 262400 > 262144; reject ngay.
+            // 64 * 4100 = 262400 > 262144; reject immediately.
             CompletableFuture<Void> overflow =
                 sender.send(new byte[4096]);
             assertTrue(overflow.isCompletedExceptionally());
@@ -1086,8 +1086,8 @@ class PreConnectQueueAdmissionTest {
             group.shutdownGracefully().syncUninterruptibly();
         }
 
-        // Vì chưa start/connect, các item được admit
-        // đều phải fail khi stop; không có write giả.
+        // Since start/connect never ran, all admitted items
+        // must fail on stop; no bogus writes occurred.
         for (CompletableFuture<Void> f : admitted) {
             assertTrue(f.isCompletedExceptionally());
         }
@@ -1095,11 +1095,11 @@ class PreConnectQueueAdmissionTest {
 }
 ~~~
 
-**Điểm cần hiểu:** Việc test dùng `new byte[4096]` cho từng lần gọi có nghĩa test tự cấp phát dữ liệu đầu vào; sender chỉ kiểm soát **bản copy mà chính sender sở hữu**. Một ứng dụng production muốn giới hạn cả bộ nhớ upstream phải áp dụng backpressure ngay ở producer và không cho tạo vô hạn payload trước khi gửi.
+**Important note:** Using `new byte[4096]` per call means the test allocates input arrays itself; the sender only bounds the **copies owned by the sender**. Production apps wanting to bound upstream memory too must push backpressure to producers rather than allocating unbounded payloads before sending.
 
-### 16.2. Test giới hạn số message
+### 16.2. Testing Message Count Limits
 
-Giả sử mỗi payload chỉ có 1 byte. Giới hạn byte 256 KiB chưa đáng kể, nhưng metadata của hàng trăm nghìn Future sẽ là vấn đề nếu không có `MAX_MESSAGES`.
+Suppose each payload is only 1 byte. The 256 KiB byte cap is barely touched, yet hundreds of thousands of Futures' metadata would overwhelm memory without `MAX_MESSAGES`.
 
 ~~~java
 @Test
@@ -1123,29 +1123,29 @@ void rejectsByMessageCountEvenWhenPayloadsAreTiny() {
 }
 ~~~
 
-Đây là method test có thể đặt **trong cùng class test ở mục 16.1**, dùng các imports đã khai báo ở đó. Không cần gọi `start()`; mục tiêu chỉ là kiểm tra admission.
+This test method belongs **inside the same test class from Section 16.1**, reusing its imports. Calling `start()` is unnecessary since the goal is solely testing admission.
 
-### 16.3. Test nhiều producer đồng thời
+### 16.3. Testing Concurrent Producers
 
-Một test bổ sung nên có:
+An additional test to write:
 
-1. Dùng `ExecutorService` với 8 producer threads.
-2. Cho mỗi thread gọi `sender.send(new byte[]{42})` nhiều lần.
-3. Đếm số Future được chấp nhận trước connect; kết quả không được vượt `MAX_MESSAGES`.
-4. Xác minh những Future bị từ chối đã hoàn tất lỗi.
-5. Gọi `stop()` và kiểm tra các Future còn pending đều thất bại.
+1. Use an `ExecutorService` with 8 producer threads.
+2. Have each thread call `sender.send(new byte[]{42})` repeatedly.
+3. Count Futures admitted before connect; the count must not exceed `MAX_MESSAGES`.
+4. Verify rejected Futures completed exceptionally.
+5. Call `stop()` and verify remaining pending Futures fail.
 
-Test này đặc biệt quan trọng để phát hiện lỗi **kiểm tra queue size sau khi đã schedule nhiều Runnable**. Các phép kiểm tra hai counters phải nhất quán khi có concurrent callers.
+This test is especially valuable for catching bugs where **queue size is checked only after scheduling multiple Runnables**. Both counter checks must stay consistent under concurrent callers.
 
-## 17. Kiểm thử thật: connect thành công rồi flush backlog
+## 17. Real Integration Test: Connect Succeeds Then Backlog Flushes
 
-Chỉ **TCP integration test** mới xác minh được `Bootstrap.connect(...)` sử dụng socket thực. Test sau khởi tạo server Netty ở địa chỉ loopback với port 0 (OS chọn port trống), nhận một frame PING, rồi kiểm tra:
+Only a **TCP integration test** proves `Bootstrap.connect(...)` works over a real socket. The test below binds a Netty server on loopback port 0 (OS picks a free port), receives a PING frame, and checks:
 
-- `sender.send("PING")` được nhận **trước `sender.start()`**.
-- Khi server đã listen, `start()` tạo TCP connection.
-- `CompletableFuture` của send thành công sau local write.
-- Server thực sự decode được PING, xác nhận bằng `CountDownLatch`.
-- Các `EventLoopGroup`, Channel và sender được dọn cuối test.
+- `sender.send("PING")` is admitted **before `sender.start()`**.
+- Once the server listens, `start()` establishes a TCP connection.
+- `send`'s `CompletableFuture` succeeds after local write.
+- The server actually decodes `PING`, confirmed via `CountDownLatch`.
+- `EventLoopGroup`, Channel, and sender are cleaned up at test end.
 
 **PreConnectQueueIntegrationTest.java**
 
@@ -1213,7 +1213,7 @@ class PreConnectQueueIntegrationTest {
                 });
 
             listening = server.bind("127.0.0.1", 0)
-                .sync() // Chỉ JUnit test thread chờ.
+                .sync() // Only JUnit test thread waits.
                 .channel();
 
             InetSocketAddress remote =
@@ -1250,8 +1250,8 @@ class PreConnectQueueIntegrationTest {
             sender.start();
             sent.get(5, TimeUnit.SECONDS);
 
-            // Đây mới là bằng chứng remote decoder đã thấy PING;
-            // writeFuture success riêng lẻ không đủ.
+            // This is the proof the remote decoder saw PING;
+            // writeFuture success alone is not enough.
             assertTrue(received.await(5, TimeUnit.SECONDS));
         } finally {
             if (sender != null) sender.stop();
@@ -1266,24 +1266,24 @@ class PreConnectQueueIntegrationTest {
 }
 ~~~
 
-### Vì sao cần cả `sent.get(...)` và `received.await(...)`?
+### Why Check Both `sent.get(...)` and `received.await(...)`?
 
-- `sent.get(...)` kiểm tra sender đã được drain và **local writeFuture** thành công.
-- `received.await(...)` xác minh server đã thực sự nhận và decode PING trong test.
+- `sent.get(...)` confirms the sender drained and the **local `writeFuture`** succeeded.
+- `received.await(...)` proves the server actually received and decoded `PING` in the test.
 
-Một client production cần phản hồi nghiệp vụ có thể có **response frame và request ID**, thay vì chỉ dựa vào latch của test.
+A production client needing business replies relies on **response frames and request IDs**, rather than a test latch.
 
-### Các hạn chế của integration test
+### Limitations of the Integration Test
 
-- Nó yêu cầu localhost socket/network stack hoạt động; không thể chạy chỉ bằng EmbeddedChannel.
-- Nó không mô phỏng kết nối rất chậm, packet loss, DNS fail hoặc TLS validation.
-- Nó chỉ gửi một message; chưa chứng minh queue cap khi load lớn.
-- Test chờ Future và latch trong **JUnit thread**, không block Netty EventLoop.
-- Không suy ra throughput/p99 từ một test chạy ngắn.
+- Requires a working localhost socket/network stack; cannot run using `EmbeddedChannel` alone.
+- Does not simulate very slow connects, packet loss, DNS failures, or TLS validation.
+- Sends only one message; does not verify queue caps under heavy load.
+- Waits on Future and latch on the **JUnit thread**, without blocking Netty's EventLoop.
+- Do not extrapolate throughput/p99 from a brief test run.
 
-## 18. EmbeddedChannel: kiểm tra codec và ownership, không kiểm tra connect
+## 18. EmbeddedChannel: Tests Codecs and Ownership, Not Connect
 
-Một test nhỏ với **LengthFieldPrepender** chứng minh outbound bytes đúng format. Trong Netty 4.1, prepender có thể phát **hai ByteBuf outbound riêng**: một header và một payload.
+A small test with **`LengthFieldPrepender`** proves outbound bytes match the wire format. In Netty 4.1, the prepender can emit **two separate outbound ByteBufs**: one for the header and one for the payload.
 
 **PreConnectFramingTest.java**
 
@@ -1326,195 +1326,195 @@ class PreConnectFramingTest {
 }
 ~~~
 
-**Quy tắc ownership:** Test sở hữu các ByteBuf lấy qua `readOutbound()` nên phải release chúng. `channel.writeOutbound(...)` chuyển ownership input cho pipeline; không release input thêm lần nữa.
+**Ownership rule:** The test owns ByteBufs obtained via `readOutbound()` and must release them. `channel.writeOutbound(...)` transfers ownership of the input to the pipeline; never release the input again.
 
-### EmbeddedChannel không mô phỏng cái gì?
+### What Does EmbeddedChannel Not Simulate?
 
-Nó không tự thực hiện một TCP connect thật, không mô phỏng kernel send buffer, congestion control, DNS, TLS handshake thực hoặc tải dài hạn. Đừng kết luận “pre-connect queue đã an toàn trên network thật” chỉ từ codec unit test; phải có integration/load/soak test riêng.
+It does not make real TCP connects, nor simulate kernel send buffers, congestion control, DNS, real TLS handshakes, or sustained load. Never conclude "the pre-connect queue is safe on real networks" solely from codec unit tests; run separate integration, load, and soak tests.
 
-### Test matrix khuyến nghị
+### Recommended Test Matrix
 
-| Test | Cấp độ | Mục đích |
+| Test | Level | Purpose |
 | --- | --- | --- |
-| Payload rỗng hoặc lớn hơn MAX_PAYLOAD | Unit admission | Reject trước copy |
-| 63 payload 4096 byte, item 64 bị reject | Unit admission | Byte budget hoạt động |
-| 128 payload nhỏ, item 129 bị reject | Unit admission | Message count cap hoạt động |
-| 8 producer threads gửi đồng thời | Concurrency unit | Không oversubscribe budget |
-| Gọi `send()` trước `start()` | Unit + TCP integration | Pending được giữ rồi drain |
-| Connect success | TCP integration | Drain và writeFuture success |
-| Connect failure | TCP integration có kiểm soát | Fail queue, trả reservation |
-| Không hoàn tất TLS handshake | TLS integration | Queue vẫn bounded, timeout/close |
-| Channel close trước local write completion | Lifecycle test | Fail pending một lần, không leak |
-| `isWritable=false` | Controlled transport/load | Drain tạm dừng và phục hồi đúng |
-| Server nhận nhiều frames gộp | Decoder unit/integration | Framing đúng; không mất ordering |
-| Sender stop khi queue có item | Lifecycle unit | Không nhận mới, Future pending fail |
-| EventLoop shutdown | Lifecycle test | Không còn Runnable hoặc data bị giữ |
-| Retry với queue đầy | Fault/load test | Không tạo runaway memory |
-| Slow receiver | Load/soak | Memory/queue/p99 được kiểm soát |
+| Empty or oversized (> MAX_PAYLOAD) payload | Unit admission | Reject before copy |
+| 63 payloads of 4096 bytes; 64th rejected | Unit admission | Byte budget enforced |
+| 128 tiny payloads; 129th rejected | Unit admission | Message count cap enforced |
+| 8 producer threads sending concurrently | Concurrency unit | Never oversubscribes budget |
+| `send()` called before `start()` | Unit + TCP integration | Held pending then drained |
+| Connect success | TCP integration | Drains and `writeFuture` succeeds |
+| Connect failure | Controlled TCP integration | Fails queue, releases reservations |
+| Incomplete TLS handshake | TLS integration | Queue stays bounded, timeout/close works |
+| Channel closes before local write completes | Lifecycle test | Fails pending once, zero leaks |
+| `isWritable = false` | Controlled transport/load | Drain pauses and resumes cleanly |
+| Server receives multiple coalesced frames | Decoder unit/integration | Proper framing; no lost ordering |
+| Sender stopped with queued items | Lifecycle unit | Rejects new items, pending Futures fail |
+| EventLoop shutdown | Lifecycle test | No retained Runnables or data |
+| Retries while queue full | Fault/load test | No runaway memory |
+| Slow receiver | Load/soak | Memory/queue/p99 remain controlled |
 
-## 19. Quan sát hàng đợi trong vận hành
+## 19. Observing Queues in Production
 
-Khi TCP client giữ data trước khi connected, chỉ số **connect success rate** chưa đủ. Cần biết queue đang giữ bao nhiêu dữ liệu, đang chờ bao lâu và kết quả local write ra sao.
+When a TCP client buffers data before connecting, **connect success rate** alone is insufficient. You need visibility into how much data the queue holds, how long items wait, and how local writes complete.
 
-### Những metric nên có
+### Suggested Metrics
 
-| Metric gợi ý | Loại | Câu hỏi |
+| Suggested Metric | Type | Question Answered |
 | --- | --- | --- |
-| `client_preconnect_queued_messages` | Gauge | Bao nhiêu item chưa được submit? |
-| `client_preconnect_queued_bytes` | Gauge | Bao nhiêu byte còn trong waiting queue? |
-| `client_outbound_reserved_messages` | Gauge | Bao nhiêu item accepted nhưng chưa settled? |
-| `client_outbound_reserved_bytes` | Gauge | Bao nhiêu byte logic waiting + in-flight? |
-| `client_outbound_inflight_bytes` | Gauge | Bao nhiêu byte đã submit nhưng Future chưa xong? |
-| `client_outbound_rejected_total{reason}` | Counter | Bị reject vì byte limit, item limit hay stopped? |
-| `client_queue_wait_seconds` | Histogram | Item chờ từ admit đến submit bao lâu? |
-| `client_write_completion_seconds` | Histogram | Từ submit đến local write completion bao lâu? |
-| `client_tcp_connect_duration_seconds` | Histogram | Connect mất bao lâu? |
-| `client_connect_failures_total{type}` | Counter | Connect lỗi loại nào? |
-| `client_channel_writability_changes_total` | Counter | Channel bị writable/unwritable thường xuyên không? |
-| `client_queue_expired_total` | Counter | Bao nhiêu message hết TTL trước khi gửi? |
-| `client_channel_closes_total{reason}` | Counter | Đóng do remote, timeout, stop hay lỗi write? |
+| `client_preconnect_queued_messages` | Gauge | How many items are not yet submitted? |
+| `client_preconnect_queued_bytes` | Gauge | How many bytes sit in the waiting queue? |
+| `client_outbound_reserved_messages` | Gauge | How many items are accepted but unsettled? |
+| `client_outbound_reserved_bytes` | Gauge | How many logical bytes are waiting + in-flight? |
+| `client_outbound_inflight_bytes` | Gauge | How many bytes are submitted with unsettled Futures? |
+| `client_outbound_rejected_total{reason}` | Counter | Rejected for byte limit, item limit, or stopped? |
+| `client_queue_wait_seconds` | Histogram | How long do items wait from admission to submission? |
+| `client_write_completion_seconds` | Histogram | How long from submission to local write completion? |
+| `client_tcp_connect_duration_seconds` | Histogram | How long did connect take? |
+| `client_connect_failures_total{type}` | Counter | Which connect failure types occurred? |
+| `client_channel_writability_changes_total` | Counter | Is the Channel flipping writable/unwritable often? |
+| `client_queue_expired_total` | Counter | How many messages expired before sending? |
+| `client_channel_closes_total{reason}` | Counter | Closed by remote, timeout, stop, or write error? |
 
-Đây là các **tên metric gợi ý**, không phải API built-in mặc định của Netty. Có thể triển khai bằng Micrometer, OpenTelemetry Metrics hoặc hệ metric phù hợp của dự án. Chú ý **label cardinality**: không đặt request ID, unique Channel ID hoặc ephemeral port làm label cho từng time-series.
+These are **suggested metric names**, not built-in Netty APIs. Implement them with Micrometer, OpenTelemetry Metrics, or your project's metrics stack. Watch **label cardinality**: never put request IDs, unique Channel IDs, or ephemeral ports into time-series labels.
 
-### Các biểu đồ cần xem cùng nhau
+### Graphs to Correlate Together
 
-- Connect latency và tỉ lệ connect failure.
-- Queue messages/bytes theo thời gian.
-- In-flight bytes và `Channel.isWritable()`/pending outbound bytes.
+- Connect latency and connect failure rate.
+- Queued messages/bytes over time.
+- In-flight bytes and `Channel.isWritable()` / pending outbound bytes.
 - Local write completion p95/p99.
-- Heap, direct memory, process RSS và GC pause.
-- Application response timeout/ACK latency.
-- Producer request rate và tỉ lệ reject.
+- Heap, direct memory, process RSS, and GC pauses.
+- Application response timeout / ACK latency.
+- Producer request rate and rejection rate.
 
-Khi connect failure tăng, backlog tăng và process RSS tăng, cần phân biệt **queue ứng dụng** đang giữ dữ liệu với **Netty allocator memory** và **socket memory**. Một metric `usedDirectMemory()` cao sau tải chưa tự chứng minh ByteBuf leak vì pool có thể giữ vùng nhớ để reuse.
+When connect failures rise alongside backlogs and RSS, distinguish **application queues** holding data from **Netty allocator memory** and **socket memory**. A high `usedDirectMemory()` metric after load does not automatically prove a ByteBuf leak, since pooled allocators retain arenas for reuse.
 
-### Ví dụ phân tích sự cố
+### Example Incident Walkthrough
 
 ~~~text
-T0: Client bắt đầu connect, queue=0.
-T1: Server không phản hồi, connect vẫn pending.
-T2: Producer đẩy 500 request/s, queue tăng.
-T3: Queue đạt MAX_HELD_BYTES.
-T4: Các send() mới bị reject; memory của sender không tăng vô hạn.
-T5: Connect timeout, toàn bộ pending Future thất bại.
-T6: Caller hoặc supervisor quyết định retry theo backoff.
+T0: Client starts connect, queue=0.
+T1: Server unresponsive, connect stays pending.
+T2: Producers push 500 req/s, queue grows.
+T3: Queue hits MAX_HELD_BYTES.
+T4: New send() calls are rejected; sender memory stops growing unbounded.
+T5: Connect times out; all pending Futures fail.
+T6: Caller or supervisor decides retry with backoff.
 ~~~
 
-Nếu tại T4 queue vẫn tăng không giới hạn, nhiều khả năng admission đang áp dụng **quá muộn** (ví dụ sau khi copy và `eventLoop.execute`), bị bypass ở đường gửi khác hoặc còn một queue bên ngoài sender chưa có budget.
+If at T4 the queue keeps growing endlessly, admission is likely checked **too late** (e.g., after copying and `eventLoop.execute`), bypassed by another code path, or sitting behind another unbounded external queue.
 
-## 20. Giới hạn memory: đừng tối ưu nhầm lớp
+## 20. Bounding Memory: Do Not Optimize at the Wrong Layer
 
-### PooledByteBufAllocator không chữa queue vô hạn
+### PooledByteBufAllocator Does Not Fix Unbounded Queues
 
-Netty có `PooledByteBufAllocator` để tái sử dụng vùng nhớ ByteBuf. Nhưng nếu producer liên tục tạo message đang sống và queue giữ tham chiếu đến chúng, pooling **không thể giải phóng** dữ liệu còn được sở hữu hợp lệ.
+Netty provides `PooledByteBufAllocator` to reuse ByteBuf memory. Yet if producers keep generating live messages and a queue retains references to them, pooling **cannot free** memory that is still validly owned.
 
-Tương tự, chuyển từ direct sang heap ByteBuf không loại bỏ tăng trưởng vô hạn của request queue; nó chỉ thay đổi nơi áp lực bộ nhớ xuất hiện.
+Likewise, switching from direct to heap ByteBufs does not eliminate unbounded queue growth; it only shifts where memory pressure surfaces.
 
-### ByteBuf ownership của item chưa gửi
+### ByteBuf Ownership of Unsent Items
 
-Nếu pre-connect queue chứa trực tiếp `ByteBuf` thì:
+If a pre-connect queue stores `ByteBuf`s directly:
 
 ~~~text
 Caller allocates ByteBuf
        |
        v
-Bounded queue takes ownership  <- phải định nghĩa ở thời điểm admit
+Bounded queue takes ownership  <- must be defined at admission
        |
-       +-- rejected before transfer -> caller vẫn sở hữu, phải release
+       +-- rejected before transfer -> caller still owns, must release
        |
-       +-- accepted but connect fails -> queue phải release
+       +-- accepted but connect fails -> queue must release
        |
-       +-- submitted via write -> outbound pipeline sở hữu
+       +-- submitted via write -> outbound pipeline owns
 ~~~
 
-Đây là lý do ví dụ chọn **`byte[]` copy** thay vì nhận trực tiếp ByteBuf. Copy giúp tách lifetime của caller khỏi queue và tránh phải xử lý retain/release cho dữ liệu chờ connect. Đổi lại, copy có chi phí CPU và heap. Với workload throughput cao có thể thiết kế zero-copy ownership handoff, nhưng cần hợp đồng cực rõ:
+This is why the example uses **`byte[]` copies** instead of accepting ByteBufs directly. Copying decouples caller lifetimes from the queue and avoids retain/release bookkeeping across pre-connect waits. The trade-off is heap/CPU copy overhead. High-throughput workloads can design zero-copy ownership handoffs, provided the contract answers cleanly:
 
-1. Caller còn quyền sửa buffer sau admit không?
-2. Item bị reject ai release?
-3. Item hết TTL hoặc connect thất bại ai release?
-4. Buffer đã submit mà writeFuture thất bại có cần caller release thêm không? **Không**, nếu outbound đã nhận ownership.
-5. Cả encoder và queue có giữ thêm reference không?
-6. Derived buffers `slice`/`duplicate` có cần `retain` không?
+1. Can the caller mutate the buffer after admission?
+2. Who releases a rejected item?
+3. Who releases an item whose TTL expires or whose connect fails?
+4. If a submitted buffer's `writeFuture` fails, must the caller release it again? **No**, if outbound took ownership.
+5. Do both the encoder and queue retain extra references?
+6. Do derived buffers (`slice`/`duplicate`) need `retain`?
 
-### Không reset readerIndex để “gửi lại cùng buffer” thiếu kiểm soát
+### Never Reset readerIndex to "Resend the Same Buffer" Unsafely
 
-Một `ByteBuf` đã được chuyển cho Netty có thể bị release và vùng nhớ có thể được pool tái sử dụng. Không giữ lại object đó để retry rồi chỉ `readerIndex(0)`. Nếu cần retry, giữ **nguồn dữ liệu thuộc ownership riêng** hoặc tạo bản copy hợp lệ và tuân thủ idempotency.
+A `ByteBuf` handed to Netty may already be released and its backing slab reused by the pool. Never retain that object for retries and simply call `readerIndex(0)`. To retry, keep **application-owned source data** or create a valid copy while respecting idempotency.
 
-### Giới hạn trực tiếp và giới hạn gián tiếp
+### Direct Limits vs. Indirect Limits
 
-| Ngân sách | Cần thiết để |
+| Budget | Needed To |
 | --- | --- |
-| Queue bytes | Giới hạn payload memory đang chờ connect |
-| Queue item count | Giới hạn object/Future overhead |
-| In-flight bytes | Giảm lượng data chuyển xuống outbound đột ngột |
-| Channel writability | Thích nghi với tốc độ write thực tế |
-| Max frame/payload | Chặn một request cực lớn |
-| TTL/deadline | Không giữ message lỗi thời vô hạn |
-| Per-destination/global quota | Không nhân budget lên quá mức khi nhiều Channel |
-| Process/container memory | Bảo vệ tổng bộ nhớ vượt ngoài phần sender sở hữu |
+| Queue bytes | Bound payload memory waiting for connect |
+| Queue item count | Bound object/Future overhead |
+| In-flight bytes | Smooth out sudden bursts pushed to outbound |
+| Channel writability | Adapt to actual write throughput |
+| Max frame/payload | Block single oversized requests |
+| TTL/deadline | Avoid holding stale messages forever |
+| Per-destination/global quota | Prevent per-Channel budgets from multiplying dangerously |
+| Process/container memory | Safeguard total memory beyond what the sender owns |
 
-## 21. Các anti-pattern cần tránh
+## 21. Anti-Patterns to Avoid
 
-| Anti-pattern | Điều gì có thể xảy ra? | Cách thay thế |
+| Anti-pattern | What Can Go Wrong? | Replacement |
 | --- | --- | --- |
-| Gọi `connect()` rồi `writeAndFlush()` ngay, không kiểm tra Future | Write khi Channel chưa active hoặc connect đã fail | Gate theo connect success và protocol readiness |
-| Clone payload trước khi kiểm tra budget | Tích tụ heap ngay cả khi queue đầy | Reserve trước copy |
-| `eventLoop.execute` trước khi admission | Runnable queue có thể không giới hạn | Admission ở producer trước schedule |
-| Chỉ giới hạn số message | Một vài message cực lớn vẫn gây OOM | Thêm max payload và tổng byte |
-| Chỉ giới hạn số byte | Hàng triệu message rất nhỏ làm metadata tăng | Thêm max message count |
-| Trả quota ngay lúc submit | Netty outbound vẫn giữ data trong khi producer gửi thêm | Giữ quota tới local write completion |
-| Coi `WriteBufferWaterMark` là hard cap | Caller vẫn có thể enqueue tiếp | Check `isWritable` và giới hạn app queue/in-flight |
-| Drain toàn queue khi connect success | Burst memory/latency, peer quá tải | Drain theo writable và in-flight budget |
-| Drain khi mới TCP connected dù TLS chưa xong | Gửi dữ liệu sai phase hoặc trước xác thực | Đợi TLS/application readiness |
-| Không tách handshake control và app queue | Handshake bị chính gate chặn | Control path riêng/budget riêng |
-| Block EventLoop khi queue đầy | Latency của nhiều Channel tăng, có thể deadlock | Fail-fast hoặc flow control async |
-| Giữ `ByteBuf` chờ mà không định nghĩa owner | Leak/double release | Copy snapshot hoặc ownership contract rõ |
-| Release ByteBuf sau `writeAndFlush` | Double release/use-after-release | Outbound nhận ownership |
-| Retry mọi message khi disconnect | Có thể thực hiện nghiệp vụ trùng | Request ID/idempotency/ACK |
-| Nhiều connect attempts song song khi backlog tăng | Connection storm, thêm tài nguyên | Một connection state machine/endpoint |
-| Stop rồi không fail pending futures | Caller chờ vô hạn | Fail-all/cleanup terminal |
-| Gọi shutdown group trước stop sender | Không schedule được cleanup | Stop và drain/fail state trước shutdown |
-| Gọi `CompletableFuture.get()` trong EventLoop | Block event loop, deadlock | `whenCompleteAsync` hoặc callback nhẹ |
-| Chỉ đo heap mà bỏ qua direct memory | Không tìm thấy nguồn tăng RSS | Đo cả heap/direct/RSS/OS |
-| Tưởng writeFuture success là remote ACK | Mất hoặc lặp request nghiệp vụ | Response/ACK riêng |
+| Calling `connect()` then `writeAndFlush()` immediately without checking Future | Writes while Channel is inactive or connect already failed | Gate on connect success and protocol readiness |
+| Cloning payload before checking budget | Heap spikes even when queue is full | Reserve before copying |
+| `eventLoop.execute` before admission | Runnable queue can grow without limit | Admit at producer before scheduling |
+| Bounding only message count | A few giant messages still cause OOM | Enforce max payload and total bytes |
+| Bounding only byte count | Millions of tiny messages inflate metadata | Enforce max message count |
+| Releasing quota right on submit | Netty outbound still holds data while producers push more | Hold quota until local write completes |
+| Treating `WriteBufferWaterMark` as a hard cap | Callers can still keep enqueueing | Check `isWritable` and cap app queue/in-flight |
+| Draining entire queue at once on connect success | Memory/latency bursts, overloaded peer | Drain per writability and in-flight budget |
+| Draining right on TCP connect when TLS isn't finished | Sends data in wrong phase or before auth | Wait for TLS/application readiness |
+| Not separating handshake control from app queue | Handshake blocked by app gate | Dedicated control path/budget |
+| Blocking EventLoop when queue is full | Latency jumps across all Channels, deadlocks | Fail-fast or async flow control |
+| Storing `ByteBuf`s waiting without clear ownership | Leaks / double releases | Snapshot copies or explicit ownership contract |
+| Releasing ByteBuf right after `writeAndFlush` | Double release / use-after-release | Outbound assumes ownership |
+| Retrying every message on disconnect | Duplicate business execution | Request IDs/idempotency/ACKs |
+| Spawning parallel connect attempts as backlog grows | Connection storms, extra resource drain | Single connection state machine per endpoint |
+| Stopping without failing pending futures | Callers wait forever | Fail-all / terminal cleanup |
+| Shutting down group before stopping sender | Cleanup tasks rejected | Stop and drain/fail state before shutdown |
+| Calling `CompletableFuture.get()` on EventLoop | Blocks event loop, deadlocks | `whenCompleteAsync` or lightweight callbacks |
+| Measuring only heap while ignoring direct memory | Misses source of RSS growth | Monitor heap, direct, RSS, and OS metrics |
+| Thinking `writeFuture` success means remote ACK | Lost or duplicated business requests | Explicit response/ACK |
 
-## 22. Checklist review trước khi triển khai
+## 22. Pre-Deployment Review Checklist
 
-Một pre-connect queue đáng tin cậy cần trả lời rõ:
+A reliable pre-connect queue must clearly answer:
 
-1. **Owner:** thành phần nào chịu trách nhiệm giữ request trước connect?
-2. **Admission:** budget được reserve trước hay sau copy, allocate và schedule?
-3. **Count:** có giới hạn số message lẫn tổng byte chưa settled?
-4. **Single message:** có `MAX_PAYLOAD` và validation trước cấp phát?
-5. **Threading:** state queue có được confined trên một EventLoop hoặc đồng bộ đúng?
-6. **Connect:** chỉ mở drain khi connectFuture thành công?
-7. **TLS/app handshake:** nếu có, drain có đợi readiness phù hợp?
-8. **Control path:** handshake data có bị app queue chặn không?
-9. **Backpressure:** có check writable và giới hạn in-flight?
-10. **Ordering:** FIFO có đúng với protocol và yêu cầu nghiệp vụ?
-11. **Failure:** connect failure/cancel, write failure và close có fail toàn bộ pending?
-12. **Cancellation:** nếu public API cho cancel, có đúng semantics chưa?
-13. **TTL:** những item hết hạn được dọn ngay cả khi không có I/O?
-14. **Retry:** không tự resend item có outcome không chắc chắn thiếu idempotency?
-15. **Shutdown:** stop sender trước EventLoopGroup, không giữ thread/timer?
-16. **Metrics:** có gauge, reject counters, queue age và p99?
-17. **Global budget:** nhiều Channel có thể cộng quota vượt memory limit?
-18. **Tests:** đã test pre-connect overflow, connect success/failure, slow receiver và lifecycle?
-19. **Security:** không log credential, không gửi app data trước TLS/authentication?
-20. **Ownership:** không release trùng ByteBuf sau outbound write và không leak khi drop?
+1. **Owner:** which component holds requests before connect?
+2. **Admission:** is budget reserved before or after copying, allocating, and scheduling?
+3. **Count:** are both message count and unsettled total bytes bounded?
+4. **Single message:** is `MAX_PAYLOAD` enforced and validated before allocation?
+5. **Threading:** is queue state confined to one EventLoop or properly synchronized?
+6. **Connect:** does draining begin only after `connectFuture` succeeds?
+7. **TLS/app handshake:** if present, does draining wait for proper readiness?
+8. **Control path:** are handshake messages shielded from being blocked by the app queue?
+9. **Backpressure:** are writability checks and in-flight limits enforced?
+10. **Ordering:** does FIFO match the protocol and business requirements?
+11. **Failure:** do connect failure/cancellation, write failure, and close fail all pending items?
+12. **Cancellation:** if the public API allows cancelling, are semantics sound?
+13. **TTL:** are expired items purged even when no I/O occurs?
+14. **Retries:** are items with uncertain outcomes prevented from auto-resending without idempotency?
+15. **Shutdown:** is the sender stopped before `EventLoopGroup`, leaving no stray threads/timers?
+16. **Metrics:** are gauges, rejection counters, queue age, and p99 tracked?
+17. **Global budget:** can many Channels aggregate budgets past the memory limit?
+18. **Tests:** are pre-connect overflow, connect success/failure, slow receivers, and lifecycles tested?
+19. **Security:** are credentials unlogged and app data withheld before TLS/authentication?
+20. **Ownership:** are outbound ByteBufs never double-released and dropped buffers never leaked?
 
-## 23. Bài tập thực hành
+## 23. Hands-on Exercises
 
-### Bài A — Tính dung lượng hàng đợi
+### Exercise A — Sizing a Queue
 
-Một client nhận 1.500 message/s trong 4 giây trước khi connect thành công. Mỗi payload dài 2 KiB và length prefix 4 byte.
+A client receives 1,500 messages/s for 4 seconds before connect succeeds. Each payload is 2 KiB with a 4-byte length prefix.
 
-1. Có bao nhiêu message được tạo trước connect?
-2. Tổng payload bytes và tổng `cost_i` là bao nhiêu?
-3. Nếu `MAX_MESSAGES=2.000`, `MAX_HELD_BYTES=2 MiB`, giới hạn nào bị chạm trước?
-4. Caller cần nhận backpressure như thế nào khi queue đầy?
+1. How many messages are produced before connect?
+2. What are total payload bytes and total `cost_i`?
+3. If `MAX_MESSAGES = 2,000` and `MAX_HELD_BYTES = 2 MiB`, which limit is hit first?
+4. How should callers receive backpressure when the queue fills up?
 
-### Bài B — Tìm lỗi “queue đã bounded”
+### Exercise B — Spot the "Already Bounded Queue" Bug
 
 Code:
 
@@ -1531,43 +1531,43 @@ void send(byte[] payload) {
 }
 ~~~
 
-Hãy giải thích tại sao memory vẫn có thể tăng trước khi `queue.size()==100`. Sửa bằng admission theo message và byte **trước copy và trước `eventLoop.execute`**. Nếu `execute` bị từ chối, ai chịu trách nhiệm release?
+Explain why memory can still grow before `queue.size() == 100`. Fix it with message and byte admission **before copying and before `eventLoop.execute`**. If `execute` rejects, who is responsible for releasing?
 
-### Bài C — Admission đồng thời
+### Exercise C — Concurrent Admission
 
-Tạo 16 producer threads cùng gọi `send` trước `start`. Kiểm tra tổng accepted không vượt giới hạn, kể cả khi các threads race. So sánh việc dùng một lock cho hai counters với hai counter nguyên tử độc lập.
+Spawn 16 producer threads calling `send` simultaneously before `start`. Verify total accepted never exceeds the limit, even under heavy thread races. Compare one lock guarding two counters against two independent atomic counters.
 
-### Bài D — Không drain quá sớm
+### Exercise D — Never Drain Prematurely
 
-Một client bật TLS và phải xác thực certificate. Sau TCP connect success, code lập tức drain queue. Hãy tìm lỗi. Thêm `markProtocolReady()` chỉ sau TLS handshake và application HELLO/WELCOME/READY, và timeout cho handshake.
+A client enables TLS and validates certificates. Right after TCP connect success, the code drains the queue. Find the bug. Gate on `markProtocolReady()` only after TLS handshake and application `HELLO/WELCOME/READY`, with a handshake timeout.
 
-### Bài E — Slow server
+### Exercise E — Slow Server
 
-Một server nhận connection nhưng rất chậm đọc. Client có queue 256 KiB và in-flight cap 64 KiB. Theo dõi `channel.isWritable`, số pending writes, queued bytes và local write latency. Chỉ ra vì sao **watermark không phải hard cap** và làm thế nào để không tạo thêm byte khi Channel unwritable.
+A server accepts connections yet reads very slowly. The client has a 256 KiB queue and a 64 KiB in-flight cap. Track `channel.isWritable`, pending writes, queued bytes, and local write latency. Show why **watermarks are not hard caps** and how to avoid generating extra bytes while unwritable.
 
-### Bài F — Hủy request đang chờ
+### Exercise F — Cancelling Queued Requests
 
-Mở rộng `Pending` với trạng thái `WAITING/SUBMITTED/SETTLED`. Khi caller hủy một message còn WAITING, loại nó khỏi queue trên EventLoop, trả quota và fail promise. Khi đã SUBMITTED, giải thích vì sao hủy Future ở caller **không có nghĩa byte đã được thu hồi từ TCP**.
+Extend `Pending` with states `WAITING/SUBMITTED/SETTLED`. When a caller cancels a `WAITING` message, remove it from the queue on the EventLoop, return quota, and fail its promise. Once `SUBMITTED`, explain why cancelling the caller Future **does not recall bytes from TCP**.
 
-### Bài G — TTL và deadline
+### Exercise G — TTL and Deadlines
 
-Một telemetry message chỉ hữu ích trong 2 giây. Client mất 10 giây để connect. Thiết kế timer hủy item đã quá hạn trước khi gửi, ngay cả khi connect còn pending. Xác minh reservation luôn được trả đúng một lần.
+A telemetry message is useful for only 2 seconds. The client takes 10 seconds to connect. Design a timer that evicts expired items prior to sending even while connect stays pending. Verify reservations are always returned exactly once.
 
-### Bài H — Reconnect và idempotency
+### Exercise H — Reconnect and Idempotency
 
-Client submit lệnh tạo hóa đơn, writeFuture thành công nhưng connection mất trước ACK. Có được tự gửi lại? Thiết kế request ID, idempotency key, retry policy và cơ chế tra cứu trạng thái. Phân biệt “chưa submit” với “đã submit nhưng outcome không chắc chắn”.
+A client submits an invoice-creation command; `writeFuture` succeeds, then the connection drops before ACK. May it auto-resend? Design request IDs, idempotency keys, retry policies, and status lookup mechanisms. Distinguish "not yet submitted" from "submitted with uncertain outcome".
 
-### Bài I — Global budget
+### Exercise I — Global Budget
 
-Một process kết nối 200 endpoints, mỗi endpoint giữ tối đa 256 KiB. Tính budget tổng. Thiết kế thêm một global limiter để không vượt 16 MiB chấp nhận dữ liệu đang chờ. Nêu cách xử lý fairness giữa các endpoints.
+A process connects to 200 endpoints, each allowed up to 256 KiB. Calculate the aggregate budget. Design a global limiter capping total pending accepted data at 16 MiB, and describe how to handle fairness across endpoints.
 
-### Bài J — Kiểm thử hai loại Future
+### Exercise J — Testing Two Types of Futures
 
-Viết test có một message được nhận trước connect. Xác minh `sendFuture` còn pending, sau khi connect và local write thì complete. Tiếp tục dùng server ACK thực để chứng minh `writeFuture` và `businessAck` là hai kết quả khác nhau.
+Write a test submitting a message before connect. Verify `sendFuture` stays pending, then completes after connect and local write. Then add a real server ACK to prove `writeFuture` and `businessAck` are distinct outcomes.
 
-### Bài K — Sửa double release
+### Exercise K — Fixing a Double Release
 
-Cho code:
+Given code:
 
 ~~~java
 ByteBuf bytes = ctx.alloc().ioBuffer(128);
@@ -1576,55 +1576,55 @@ ctx.writeAndFlush(bytes)
    .addListener(f -> bytes.release());
 ~~~
 
-Tìm lỗi ownership. Viết lại để Netty quản lý buffer đã submit; nếu một lỗi validation xảy ra **trước** `writeAndFlush`, giải phóng buffer ở nhánh đó.
+Identify the ownership bug. Rewrite it so Netty manages the submitted buffer, and if a validation error occurs **before** `writeAndFlush`, release the buffer on that branch.
 
-### Bài L — Sizing theo SLO
+### Exercise L — Sizing by SLO
 
-Một service có SLO p99 latency 100 ms và producer rate 20.000 req/s. Connect có thể mất 5 giây khi failover. Bạn có nên giữ toàn bộ 100.000 request trong RAM? Trình bày các lựa chọn reject nhanh, durable queue, batching, coalescing và idempotency. Giải thích vì sao cấu hình không thể chỉ dựa trên dung lượng RAM còn trống.
+A service has a 100 ms p99 latency SLO and a producer rate of 20,000 req/s. Connects can take 5 seconds during failover. Should you hold all 100,000 requests in RAM? Compare fast rejection, durable queues, batching, coalescing, and idempotency. Explain why sizing cannot rely solely on available free RAM.
 
-## 24. Câu hỏi tự đánh giá
+## 24. Self-Assessment Questions
 
-1. Vì sao `Bootstrap.connect()` trả Future không có nghĩa Channel đã ready?
-2. Những dữ liệu nào có thể nằm trong queue ứng dụng trước connect?
-3. `ChannelOutboundBuffer` khác pre-connect queue như thế nào?
-4. Tại sao cần admission trước `eventLoop.execute()`?
-5. Vì sao chỉ kiểm tra `queue.size()` chưa đủ chống OOM?
-6. `MAX_HELD_BYTES` nên tính cả message đang in-flight không?
-7. Nếu `writeFuture` thành công, peer đã xử lý message chưa?
-8. `WriteBufferWaterMark` là hard cap hay tín hiệu writable?
-9. `isWritable=false` có ngăn caller tự gọi `writeAndFlush` không?
-10. Vì sao không nên đẩy hết backlog vào Channel ngay sau connect?
-11. Khi TLS được bật, khi nào mới nên drain application message?
-12. Control handshake có thể bị deadlock với app queue ra sao?
-13. `byte[]` snapshot giải quyết ownership ở pre-connect queue như thế nào?
-14. Nếu queued item là `ByteBuf`, ai release khi connect failure?
-15. Tại sao `release` sau `writeAndFlush` có thể là double release?
-16. Deadline của queued item khác request response timeout thế nào?
-17. Vì sao `CompletableFuture.cancel` không tự ngăn data đã submit?
-18. Tại sao reconnect phải đi kèm idempotency semantics?
-19. Một client có nhiều Channel cần giới hạn global budget không?
-20. Vì sao `EmbeddedChannel` không chứng minh TCP connect?
-21. Khi stop sender cần xử lý pending futures và EventLoop ra sao?
-22. Những metric nào giúp phân biệt producer overload với slow receiver?
-23. Khi nào nên coalesce trạng thái thay vì giữ FIFO tất cả update?
-24. Nếu server không thể nhận data trong nhiều phút, khi nào phải chuyển sang durable queue?
+1. Why doesn't `Bootstrap.connect()` returning a Future mean the Channel is ready?
+2. What kinds of data can sit in an application queue before connect?
+3. How does `ChannelOutboundBuffer` differ from a pre-connect queue?
+4. Why is admission required before `eventLoop.execute()`?
+5. Why is checking `queue.size()` alone insufficient against OOM?
+6. Should `MAX_HELD_BYTES` count in-flight messages too?
+7. If `writeFuture` succeeds, has the peer processed the message?
+8. Is `WriteBufferWaterMark` a hard cap or a writability signal?
+9. Does `isWritable = false` prevent callers from invoking `writeAndFlush`?
+10. Why shouldn't you push the entire backlog into the Channel right on connect?
+11. When TLS is enabled, when should application messages start draining?
+12. How can control handshakes deadlock against the application queue?
+13. How do `byte[]` snapshots simplify ownership in a pre-connect queue?
+14. If queued items are `ByteBuf`s, who releases them on connect failure?
+15. Why can calling `release` after `writeAndFlush` cause a double release?
+16. How does a queued item's deadline differ from a request response timeout?
+17. Why doesn't `CompletableFuture.cancel` automatically recall already-submitted data?
+18. Why must reconnects pair with idempotency semantics?
+19. Does a client with many Channels need a global budget limit?
+20. Why doesn't `EmbeddedChannel` prove TCP connect?
+21. When stopping the sender, how should pending futures and the EventLoop be handled?
+22. Which metrics help distinguish producer overload from a slow receiver?
+23. When should state updates be coalesced instead of preserving every FIFO entry?
+24. If the server is unreachable for minutes, when must you switch to a durable queue?
 
-**Tiêu chí hoàn thành:** Người học có thể giải thích và triển khai cơ chế **pre-connect admission → bounded waiting queue → readiness gate → writable/in-flight-controlled drain → writeFuture settlement**, với giới hạn message/byte ngay từ producer, bảo đảm không tích tụ vô hạn trước khi EventLoop kịp chạy, phân biệt kết quả ghi cục bộ với ACK nghiệp vụ và kiểm thử được cả overflow lẫn TCP connect thật.
+**Completion criteria:** Learners can explain and implement the flow **pre-connect admission → bounded waiting queue → readiness gate → writable/in-flight-controlled drain → writeFuture settlement**, enforcing message/byte bounds right at the producer, preventing unbounded accumulation before the EventLoop runs, distinguishing local write outcomes from business ACKs, and testing both overflow and real TCP connects.
 
-## 25. Tài liệu tham khảo
+## 25. References
 
-- **Netty 4.1 — Bootstrap:** https://netty.io/4.1/api/io/netty/bootstrap/Bootstrap.html — khởi động TCP client và `connect()`.
-- **Netty 4.1 — ChannelFuture:** https://netty.io/4.1/api/io/netty/channel/ChannelFuture.html — kết quả bất đồng bộ của connect/write/close.
-- **Netty 4.1 — ChannelFutureListener:** https://netty.io/4.1/api/io/netty/channel/ChannelFutureListener.html — callback không blocking khi Future hoàn tất.
-- **Netty 4.1 — Channel:** https://netty.io/4.1/api/io/netty/channel/Channel.html — `writeAndFlush`, `isActive`, `isWritable` và `closeFuture`.
-- **Netty 4.1 — ChannelOutboundBuffer:** https://netty.io/4.1/api/io/netty/channel/ChannelOutboundBuffer.html — pending outbound writes và memory accounting.
+- **Netty 4.1 — Bootstrap:** https://netty.io/4.1/api/io/netty/bootstrap/Bootstrap.html — starting TCP clients and `connect()`.
+- **Netty 4.1 — ChannelFuture:** https://netty.io/4.1/api/io/netty/channel/ChannelFuture.html — asynchronous results of connect/write/close.
+- **Netty 4.1 — ChannelFutureListener:** https://netty.io/4.1/api/io/netty/channel/ChannelFutureListener.html — non-blocking callbacks on Future completion.
+- **Netty 4.1 — Channel:** https://netty.io/4.1/api/io/netty/channel/Channel.html — `writeAndFlush`, `isActive`, `isWritable`, and `closeFuture`.
+- **Netty 4.1 — ChannelOutboundBuffer:** https://netty.io/4.1/api/io/netty/channel/ChannelOutboundBuffer.html — pending outbound writes and memory accounting.
 - **Netty 4.1 — ChannelOption:** https://netty.io/4.1/api/io/netty/channel/ChannelOption.html — `CONNECT_TIMEOUT_MILLIS`, `WRITE_BUFFER_WATER_MARK`.
-- **Netty 4.1 — WriteBufferWaterMark:** https://netty.io/4.1/api/io/netty/channel/WriteBufferWaterMark.html — low/high watermark và writability.
-- **Netty 4.1 — EventLoop:** https://netty.io/4.1/api/io/netty/channel/EventLoop.html — thực thi task theo EventLoop.
-- **Netty 4.1 — NioSocketChannel:** https://netty.io/4.1/api/io/netty/channel/socket/nio/NioSocketChannel.html — TCP client Channel NIO.
-- **Netty 4.1 — LengthFieldPrepender:** https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldPrepender.html — thêm length-prefix cho outbound message.
-- **Netty 4.1 — LengthFieldBasedFrameDecoder:** https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html — tách TCP frame ở server.
-- **Netty 4.1 — SimpleChannelInboundHandler:** https://netty.io/4.1/api/io/netty/channel/SimpleChannelInboundHandler.html — auto-release inbound ByteBuf.
-- **Netty 4.1 — SslHandler:** https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html — TLS handshake và readiness.
-- **Netty 4.1 — EmbeddedChannel:** https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html — kiểm thử pipeline trong bộ nhớ.
-- **Netty — Reference counted objects:** https://netty.io/wiki/reference-counted-objects.html — ownership và `retain/release` của ByteBuf.
+- **Netty 4.1 — WriteBufferWaterMark:** https://netty.io/4.1/api/io/netty/channel/WriteBufferWaterMark.html — low/high watermarks and writability.
+- **Netty 4.1 — EventLoop:** https://netty.io/4.1/api/io/netty/channel/EventLoop.html — executing tasks per EventLoop.
+- **Netty 4.1 — NioSocketChannel:** https://netty.io/4.1/api/io/netty/channel/socket/nio/NioSocketChannel.html — NIO TCP client Channel.
+- **Netty 4.1 — LengthFieldPrepender:** https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldPrepender.html — prepending length prefixes to outbound messages.
+- **Netty 4.1 — LengthFieldBasedFrameDecoder:** https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html — splitting TCP frames on the server.
+- **Netty 4.1 — SimpleChannelInboundHandler:** https://netty.io/4.1/api/io/netty/channel/SimpleChannelInboundHandler.html — auto-releasing inbound ByteBufs.
+- **Netty 4.1 — SslHandler:** https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html — TLS handshake and readiness.
+- **Netty 4.1 — EmbeddedChannel:** https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html — testing pipelines in memory.
+- **Netty — Reference counted objects:** https://netty.io/wiki/reference-counted-objects.html — ByteBuf ownership and `retain`/`release`.

@@ -1,16 +1,16 @@
-# Khám phá thành viên cụm và bảo vệ kênh trao đổi
+# Cluster Member Discovery and Channel Protection
 
-Khi một ứng dụng web Java chạy trên nhiều Apache Tomcat nodes sau load balancer, việc bật session replication không chỉ là cấu hình một phần tử `<Cluster>`. Các node phải **biết nhau là ai**, **gửi được thông điệp tới đúng địa chỉ**, **phát hiện thành viên rời cụm**, và **bảo vệ luồng trao đổi** khỏi lỗi mạng hoặc truy cập không được phép. Nếu chỉ kiểm tra webapp trên HTTP Connector rồi kết luận “cluster đã hoạt động”, hệ thống có thể vẫn không truyền session; tới lúc một node chết, người dùng mới mất trạng thái.
+When a Java web application runs on multiple Apache Tomcat nodes behind a load balancer, enabling session replication takes more than adding a `<Cluster>` element. Nodes must **know who their peers are**, **deliver messages to the right addresses**, **detect departed members**, and **protect communication channels** from network faults or unauthorized access. Checking only the webapp over the HTTP Connector and declaring "the cluster works" can mask silent session-sync failures—until a node dies and users lose their state.
 
-Tomcat sử dụng **Apache Tribes** làm lớp giao tiếp cho `SimpleTcpCluster`. Tribes có membership service để khám phá thành viên, sender/receiver để truyền bản tin, và interceptor chain để kiểm tra, lọc hoặc điều chỉnh thông điệp. Hai cách membership quan trọng là **multicast discovery** với `McastService` và **static membership qua TCP** với `StaticMembershipService`. Trong môi trường yêu cầu bảo mật, static membership với **TLS PSK** hoặc một mạng riêng thực sự tin cậy giúp xác định ranh giới trao đổi rõ hơn.
+Tomcat uses **Apache Tribes** as the communication layer for `SimpleTcpCluster`. Tribes provides membership services to discover peers, senders/receivers to transmit messages, and an interceptor chain to inspect, filter, or adjust messages. Two key membership modes are **multicast discovery** via `McastService` and **static membership over TCP** via `StaticMembershipService`. In security-sensitive environments, static membership paired with **TLS PSK** or a genuinely trusted private network establishes clear communication boundaries.
 
-Bài thuộc chương **Cụm và tính sẵn sàng** của module kiến trúc và vận hành Apache Tomcat. Nội dung dùng tài liệu **Tomcat 10.1.62 (tháng 11/2026)** làm mốc cho khả năng TLS hiện đại; hướng dẫn discovery, heartbeat, member identity, fail detection, sender/receiver, trust boundaries, cấu hình TLS PSK, migration, troubleshooting, lab và checklist triển khai production.
+This lesson belongs to the **Clustering and Availability** chapter of the Apache Tomcat architecture and operations module. It references **Tomcat 10.1.62 (November 2026)** documentation for modern TLS capabilities, covering discovery, heartbeats, member identity, failure detection, sender/receiver setup, trust boundaries, TLS PSK configuration, migration, troubleshooting, labs, and production checklists.
 
-> **Nguyên tắc:** Cùng multicast address, cùng `domain` hoặc cùng application name **không phải chứng thực**. Cluster Receiver và membership traffic phải được giới hạn cho các peers được phép. Với network không tin cậy, không dùng cluster plaintext; chọn mạng riêng/VPN/IPsec hoặc TLS PSK theo đúng phiên bản Tomcat và kiểm thử cả trường hợp handshake thất bại.
+> **Principle:** Sharing a multicast address, `domain`, or application name **is not authentication**. Cluster Receiver and membership traffic must be restricted to authorized peers. On untrusted networks, never run plaintext clusters; choose private networks/VPN/IPsec or TLS PSK per your Tomcat version and test handshake failure cases too.
 
-## 1. Vì sao phải khám phá thành viên?
+## 1. Why Is Member Discovery Needed?
 
-Ví dụ `shop.war` chạy trên A, B, C. Khi A cập nhật `HttpSession`, Session Manager cần biết nên gửi state tới member nào. Khi B chết hoặc C mới gia nhập, danh sách thành viên phải thay đổi kịp thời.
+Suppose `shop.war` runs on A, B, and C. When A updates an `HttpSession`, the Session Manager needs to know which members should receive the state. When B dies or C joins, the member list must update promptly.
 
 ~~~mermaid
 flowchart TD
@@ -25,18 +25,18 @@ flowchart TD
     C --> DB
 ~~~
 
-| Thành phần | Nhiệm vụ |
+| Component | Responsibility |
 |---|---|
-| Load balancer | Chọn node phục vụ HTTP request và kiểm tra readiness |
-| Membership | Xác định node nào đang tham gia group |
-| Sender/Receiver | Truyền cluster messages giữa các JVM |
-| Session Manager | Gửi và áp dụng session state/delta |
-| Interceptor | Kiểm tra membership, gửi bất đồng bộ, lọc group, thu metrics |
-| Observability | Đo lỗi truyền, member flapping và khả năng khôi phục state |
+| Load balancer | Picks a node for HTTP requests and checks readiness |
+| Membership | Tracks which nodes currently belong to the group |
+| Sender/Receiver | Transports cluster messages between JVMs |
+| Session Manager | Emits and applies session state/deltas |
+| Interceptors | Checks membership, sends asynchronously, filters groups, collects metrics |
+| Observability | Measures send errors, member flapping, and state recovery |
 
-**LB readiness 200 không chứng minh session replication khỏe.** Một node có thể phục vụ HTTP nhưng không trao đổi được với member khác.
+**LB readiness 200 does not prove session replication is healthy.** A node may serve HTTP cleanly while unable to communicate with peers.
 
-## 2. Kiến trúc Apache Tribes
+## 2. Apache Tribes Architecture
 
 ~~~mermaid
 flowchart TD
@@ -52,18 +52,18 @@ flowchart TD
     N --> R
 ~~~
 
-- `SimpleTcpCluster` điều phối việc replication của cluster.
-- `GroupChannel` là lớp communication của Tribes.
-- `Membership` phát thông báo node join/disappear và cung cấp member list.
-- `Sender` quản lý outbound connections; `Receiver` nhận inbound messages.
-- `Interceptor` tác động lên messages/membership theo thứ tự trong XML.
-- `ReplicationValve` và Session Manager quyết định các mốc replicate state.
+- `SimpleTcpCluster` coordinates cluster replication.
+- `GroupChannel` is the Tribes communication layer.
+- `Membership` emits node join/disappear notifications and maintains the member list.
+- `Sender` manages outbound connections; `Receiver` accepts inbound messages.
+- `Interceptor` processes messages and membership in XML declaration order.
+- `ReplicationValve` and the Session Manager determine when state replicates.
 
-`<Cluster>` có thể đặt trong `<Engine>` hoặc `<Host>`. Phạm vi này ảnh hưởng virtual hosts/contexts cùng dùng messaging channel; phải quyết định theo kiến trúc triển khai thực tế.
+`<Cluster>` can sit inside `<Engine>` or `<Host>`. Placement determines which virtual hosts/contexts share the messaging channel; decide based on deployment architecture.
 
-## 3. Membership traffic khác replication traffic
+## 3. Membership Traffic vs. Replication Traffic
 
-Với multicast truyền thống:
+With traditional multicast:
 
 ~~~text
 Membership (UDP):
@@ -74,22 +74,22 @@ Replication data (TCP):
   B Sender --> A/C Receiver ports
 ~~~
 
-**Multicast** dùng để thông báo sự hiện diện và hỗ trợ member discovery; session payload chủ yếu đi qua kênh Receiver/Sender. Do đó UDP multicast thành công chưa chứng minh session replication TCP hoạt động.
+**Multicast** announces presence and supports member discovery; actual session payloads travel mainly over the Receiver/Sender TCP channel. Thus successful UDP multicast does not guarantee TCP session replication works.
 
-| Loại cổng | Ví dụ | Mục đích |
+| Port Type | Example | Purpose |
 |---|---|---|
-| HTTPS ingress | 443/tcp | Client tới reverse proxy |
-| Tomcat HTTP Connector | 8080/tcp | Proxy tới web application |
-| Mcast group | 45564/udp | Heartbeat membership nếu dùng McastService |
-| Tribes Receiver | 4000/5000 tcp | Cluster messages mặc định/được cấu hình |
-| Tribes secure Receiver | 5443/tcp (ví dụ) | Cluster TLS PSK data channel |
-| JMX | Theo service | Monitoring, không phải replication |
+| HTTPS ingress | 443/tcp | Client to reverse proxy |
+| Tomcat HTTP Connector | 8080/tcp | Proxy to web application |
+| Mcast group | 45564/udp | Heartbeat membership when using `McastService` |
+| Tribes Receiver | 4000/5000 tcp | Default/configured cluster messages |
+| Tribes secure Receiver | 5443/tcp (example) | Cluster TLS PSK data channel |
+| JMX | Service-specific | Monitoring, not replication |
 
-Port chỉ để phân biệt khái niệm. `Receiver.autoBind` có thể chọn port khác nếu cấu hình cho phép; static peers và firewall phải đồng bộ với cổng lắng nghe **thực tế**.
+Port numbers distinguish concepts only. `Receiver.autoBind` may select a different port if enabled; static peer lists and firewalls must match the **actual** listening ports.
 
-## 4. McastService: khám phá động bằng UDP
+## 4. `McastService`: Dynamic Discovery Over UDP
 
-Tomcat có `org.apache.catalina.tribes.membership.McastService`, gửi heartbeat định kỳ tới IPv4 multicast group. Các node cùng address/port có thể nhận biết nhau khi network cho phép.
+Tomcat provides `org.apache.catalina.tribes.membership.McastService`, sending periodic heartbeats to an IPv4 multicast group. Nodes sharing the same address/port discover one another when the network permits multicast.
 
 ~~~mermaid
 sequenceDiagram
@@ -97,26 +97,26 @@ sequenceDiagram
     participant G as Multicast group
     participant B as Tomcat B
     A->>G: Heartbeat
-    G-->>B: Heartbeat của A
+    G-->>B: A's heartbeat
     B->>B: Add/refresh member A
-    B->>A: Gửi session update qua Receiver
-    Note over A: Crash hoặc network partition
-    B->>B: Không heartbeat quá dropTime
+    B->>A: Send session updates via Receiver
+    Note over A: Crash or network partition
+    B->>B: No heartbeat past dropTime
     B->>B: Suspect; optional TCP failure check
 ~~~
 
-| Thuộc tính | Mặc định theo Tomcat 10.1 docs | Vai trò |
+| Attribute | Tomcat 10.1 Docs Default | Role |
 |---|---|---|
 | `address` | `228.0.0.4` | Multicast group |
 | `port` | `45564` | UDP group port |
 | `frequency` | `500 ms` | Heartbeat send interval |
-| `dropTime` | `3000 ms` | Thời gian không nhận heartbeat trước suspect |
-| `bind` | Network interface/bind address | Chọn NIC cho multicast |
-| `domain` | Theo cấu hình | Logical grouping, không chứng thực |
-| `ttl` | Tùy JVM/network | Multicast hop limit |
-| `recoveryEnabled` | `true` | Hỗ trợ phục hồi multicast socket lỗi |
+| `dropTime` | `3000 ms` | Missing-heartbeat threshold before suspecting loss |
+| `bind` | Network interface/bind address | Selects NIC for multicast |
+| `domain` | Configured value | Logical grouping, not authentication |
+| `ttl` | JVM/network-dependent | Multicast hop limit |
+| `recoveryEnabled` | `true` | Assists recovering failed multicast sockets |
 
-### 4.1. Fragment multicast trong mạng lab
+### 4.1. Multicast Fragment in a Lab Network
 
 ~~~xml
 <Membership className="org.apache.catalina.tribes.membership.McastService"
@@ -128,26 +128,26 @@ sequenceDiagram
             domain="shop-lab" />
 ~~~
 
-Đây là fragment nằm **bên trong Channel**, không phải `server.xml` hoàn chỉnh. Node B/C dùng địa chỉ bind tương ứng. Trong nhiều hạ tầng cloud/Kubernetes multicast không khả dụng hoặc không được phép, nên không nên mặc định mô hình này sẽ hoạt động.
+This fragment belongs **inside `Channel`**, not as a full `server.xml`. Nodes B and C use their corresponding bind addresses. In many cloud/Kubernetes infrastructures, multicast is disabled or blocked, so never assume this works everywhere.
 
-### 4.2. Multicast không phải bảo mật
+### 4.2. Multicast Is Not Security
 
-Địa chỉ group và `domain` không xác thực nguồn heartbeat, không mã hóa membership traffic. Một workload khác trên network có quyền multicast có thể gây nhiễu member view. Phải dùng network isolation/ACL; nếu cần TLS data channel, nên ưu tiên static membership vì **multicast discovery vẫn plaintext ngay cả khi replication Channel bật TLS**.
+Group addresses and `domain` do not authenticate heartbeat senders or encrypt membership traffic. Another workload on the network with multicast access can pollute member views. Use network isolation/ACLs; when enabling a TLS data channel, prefer static membership because **multicast discovery remains plaintext even when the replication Channel uses TLS**.
 
-## 5. StaticMembershipService: danh sách peer định nghĩa rõ
+## 5. `StaticMembershipService`: Explicit Peer List
 
-`org.apache.catalina.tribes.membership.StaticMembershipService` dùng TCP để quản lý/kiểm tra các thành viên được cấu hình sẵn.
+`org.apache.catalina.tribes.membership.StaticMembershipService` uses TCP to manage and check preconfigured members.
 
-| Tiêu chí | McastService | StaticMembershipService |
+| Criterion | `McastService` | `StaticMembershipService` |
 |---|---|---|
-| Discovery | UDP multicast | TCP tới danh sách đã biết |
-| Multicast network | Bắt buộc | Không cần |
-| Node join | Có thể tự phát hiện cùng group | Phải cập nhật peer list/deployment config |
-| Khả năng vận hành | Đơn giản khi network hỗ trợ | Dễ kiểm soát allowlisted endpoints |
-| Bảo mật tự thân | Không | Không: vẫn cần ACL/TLS/trusted network |
-| Kết hợp Channel TLS | Discovery vẫn không mã hóa | Khuyến nghị trong tài liệu Tomcat mới |
+| Discovery | UDP multicast | TCP to known peer list |
+| Multicast network | Required | Not required |
+| Node joins | Auto-discovers same group | Requires updating peer lists/deployment configs |
+| Operability | Simple where network supports it | Easier to control allowlisted endpoints |
+| Built-in security | None | None: still needs ACLs/TLS/trusted network |
+| Pairing with Channel TLS | Discovery stays unencrypted | Recommended in modern Tomcat docs |
 
-### 5.1. Fragment node A (chưa bật TLS)
+### 5.1. Node A Fragment (Without TLS Yet)
 
 ~~~xml
 <Membership className="org.apache.catalina.tribes.membership.StaticMembershipService"
@@ -166,22 +166,22 @@ sequenceDiagram
 </Membership>
 ~~~
 
-- Node B cần cấu hình local/peer tương ứng với unique IDs riêng.
-- `LocalMember` có thể không cần nếu tất cả members, bao gồm local, được liệt kê và Tomcat tự nhận diện local.
-- `securePort=-1` ở đây nghĩa là chưa có secure receiver port được khai báo.
-- `domain` chỉ là nhóm logic; không phải khóa truy cập.
-- `uniqueId` phải có 16 bytes và duy nhất cho mỗi member.
-- `host`/`port` phải là địa chỉ reachable, không phải tên tùy ý.
+- Node B needs matching local/peer entries with its own unique IDs.
+- `LocalMember` may be omitted if all members, including local, are listed and Tomcat auto-identifies the local member.
+- `securePort=-1` here means no secure receiver port is declared yet.
+- `domain` is only a logical group; it is not an access key.
+- `uniqueId` must be 16 bytes and unique per member.
+- `host`/`port` must be reachable addresses, not arbitrary labels.
 
-### 5.2. channelStartOptions
+### 5.2. `channelStartOptions`
 
-Tomcat yêu cầu `SimpleTcpCluster.channelStartOptions` giữ giá trị **15** (mặc định `Channel.DEFAULT`) khi dùng `StaticMembershipService`. Không tự tắt membership start flags để “loại bỏ multicast” nếu đã chọn static service; phải để các thành phần Channel được khởi tạo đúng.
+Tomcat requires `SimpleTcpCluster.channelStartOptions` to remain **15** (default `Channel.DEFAULT`) when using `StaticMembershipService`. Never disable membership startup flags to "strip multicast" if you selected the static service; all Channel components must initialize properly.
 
-## 6. StaticMembershipInterceptor khác StaticMembershipService
+## 6. `StaticMembershipInterceptor` vs. `StaticMembershipService`
 
-Tomcat còn có `org.apache.catalina.tribes.group.interceptors.StaticMembershipInterceptor`, cho phép thêm static peers **ở interceptor chain** thay vì chỉ dùng `Membership className=StaticMembershipService`.
+Tomcat also provides `org.apache.catalina.tribes.group.interceptors.StaticMembershipInterceptor`, adding static peers **in the interceptor chain** rather than solely via `Membership className=StaticMembershipService`.
 
-Theo tài liệu, interceptor này được đặt **sau** `TcpFailureDetector` khi sử dụng, ví dụ:
+Per documentation, this interceptor sits **after** `TcpFailureDetector` when used, e.g.:
 
 ~~~xml
 <Interceptor className="org.apache.catalina.tribes.group.interceptors.TcpFailureDetector"/>
@@ -198,11 +198,11 @@ Theo tài liệu, interceptor này được đặt **sau** `TcpFailureDetector` 
 </Interceptor>
 ~~~
 
-Đây chỉ là fragment. **Không nhầm class StaticMembershipInterceptor với StaticMembershipService**. Khi kết hợp static/dynamic discovery trong một cấu hình cũ, phải test duplicate identity, host/port mismatch và behavior theo changelog đúng Tomcat release.
+This is a fragment only. **Do not confuse `StaticMembershipInterceptor` with `StaticMembershipService`.** When mixing static and dynamic discovery in legacy configs, test duplicate identities, host/port mismatches, and behavior against your exact Tomcat release changelog.
 
-## 7. Receiver và Sender: endpoint cluster data
+## 7. `Receiver` and `Sender`: Cluster Data Endpoints
 
-`Receiver` là listener nhận cluster messages, không phải HTTP Connector. Ví dụ:
+`Receiver` listens for cluster messages; it is not an HTTP Connector. Example:
 
 ~~~xml
 <Receiver className="org.apache.catalina.tribes.transport.nio.NioReceiver"
@@ -212,15 +212,15 @@ Theo tài liệu, interceptor này được đặt **sau** `TcpFailureDetector` 
           maxThreads="8"/>
 ~~~
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `address` | NIC/IP dành cho cluster traffic |
-| `port` | Cluster receiver TCP |
-| `autoBind` | Dải thử các port khác nếu port chính bận |
-| `securePort` | TLS-enabled receiver port, khi cấu hình |
-| `maxThreads` | Thread pool nhận cluster messages; không phải Servlet worker pool |
+| `address` | NIC/IP dedicated to cluster traffic |
+| `port` | Cluster receiver TCP port |
+| `autoBind` | Range to try alternate ports if primary port is busy |
+| `securePort` | TLS-enabled receiver port when configured |
+| `maxThreads` | Thread pool receiving cluster messages; not the Servlet worker pool |
 
-Sender điển hình:
+Typical `Sender`:
 
 ~~~xml
 <Sender className="org.apache.catalina.tribes.transport.ReplicationTransmitter">
@@ -228,19 +228,19 @@ Sender điển hình:
 </Sender>
 ~~~
 
-Sender có thể gửi tới nhiều peers, quản lý pool connections/timeout. Cần kiểm tra đường mạng **cả hai chiều**. Node A truy cập được B không bảo đảm B truy cập được A nếu firewall/route/NAT bất đối xứng.
+`Sender` transmits to multiple peers and manages connection pools and timeouts. Verify network paths **bidirectionally**. Node A reaching B does not guarantee B can reach A if firewalls/routes/NAT are asymmetric.
 
-### 7.1. Cổng thực tế có thể khác cổng cấu hình
+### 7.1. Actual Bound Port Can Differ from Configured Port
 
-Nếu Receiver tự bind port khác do `autoBind`, static Member hoặc firewall tiếp tục trỏ port cũ sẽ thất bại. Theo phiên bản Tomcat, JMX có thể cung cấp `boundPort`/`boundSecurePort` để xem port đã bind. Khi cần cổng cố định cho ACL, nên cấu hình và kiểm tra trực tiếp.
+If `Receiver` binds another port via `autoBind`, static `Member` definitions or firewalls pointing at the old port will fail. Depending on Tomcat version, JMX exposes `boundPort`/`boundSecurePort` showing actual bound ports. When ACLs require fixed ports, configure and verify them explicitly.
 
-### 7.2. Không expose Receiver ra Internet
+### 7.2. Never Expose `Receiver` to the Internet
 
-Receiver có thể nhận serialized session data. Giới hạn ingress source là các cluster peers được phép và bind interface nội bộ. Một IP private không tự đủ nếu nhiều workload không đáng tin cùng subnet.
+`Receiver` accepts serialized session data. Restrict ingress sources to authorized cluster peers and bind internal interfaces. A private IP alone is insufficient if untrusted workloads share the subnet.
 
-## 8. TcpFailureDetector và timeout phát hiện node chết
+## 8. `TcpFailureDetector` and Dead-Node Detection Timeouts
 
-`org.apache.catalina.tribes.group.interceptors.TcpFailureDetector` xác minh node bị nghi mất heartbeat bằng TCP nhằm giảm false positive.
+`org.apache.catalina.tribes.group.interceptors.TcpFailureDetector` verifies suspected lost-heartbeat nodes via TCP to cut false positives.
 
 ~~~text
 Heartbeat missing > dropTime
@@ -256,26 +256,26 @@ Heartbeat missing > dropTime
    Keep member  Report disappearance
 ~~~
 
-| Cấu hình/metric | Mục đích |
+| Config / Metric | Purpose |
 |---|---|
 | `McastService.frequency` | Heartbeat interval |
-| `McastService.dropTime` | Thời hạn nghi mất member |
+| `McastService.dropTime` | Suspect timeout threshold |
 | `StaticMembershipService.connectTimeout` | TCP connect timeout |
 | `StaticMembershipService.expirationTime` | Freshness threshold |
-| `TcpFailureDetector.connectTimeout` | Thời gian TCP verification |
-| LB health interval/threshold | Phát hiện backend HTTP không sẵn sàng |
+| `TcpFailureDetector.connectTimeout` | TCP verification timeout |
+| LB health interval/threshold | Detects HTTP backend unreadiness |
 
-**Membership failure detection khác LB failover timing.** Kể cả memberDisappeared sau 3 giây, session recovery còn phụ thuộc replication state, LB detection, client retry và application compatibility.
+**Membership failure detection differs from LB failover timing.** Even if `memberDisappeared` fires in 3 seconds, session recovery still depends on replication state, LB detection, client retries, and app compatibility.
 
-Trong secure Channel hiện hành, `TcpFailureDetector` không gửi test message như trường hợp không TLS; tránh dựa trên `performSendTest` của ví dụ cũ để suy diễn kiểm tra thành viên đã được xác thực.
+In modern secure Channels, `TcpFailureDetector` does not send test messages the same way non-TLS setups do; avoid relying on `performSendTest` from old examples to assume member verification is authenticated.
 
-### 8.1. False positives
+### 8.1. False Positives
 
-GC stop-the-world, CPU throttling, multicast packet loss, network jitter, firewall state hoặc receiver saturation đều có thể gây member flapping. Tune theo đo đạc, không hạ `dropTime` xuống quá thấp chỉ để có con số RTO đẹp.
+GC stop-the-world pauses, CPU throttling, multicast packet loss, network jitter, firewall states, or receiver saturation can all cause member flapping. Tune from measurements—never drop `dropTime` aggressively just to look good on RTO spreadsheets.
 
-## 9. Interceptor chain và thứ tự
+## 9. Interceptor Chain and Ordering
 
-Tribes xử lý outbound messages theo thứ tự interceptor khai báo, inbound theo chiều ngược lại.
+Tribes processes outbound messages in declaration order and inbound messages in reverse order.
 
 ~~~text
 Outbound:
@@ -285,57 +285,57 @@ Inbound:
   Transport -> Interceptor 2 -> Interceptor 1 -> App
 ~~~
 
-Một số interceptor:
+Common interceptors:
 
-- `TcpFailureDetector`: xác minh suspected members.
-- `MessageDispatchInterceptor`: hàng đợi gửi asynchronous.
-- `ThroughputInterceptor`: metric/log throughput theo cấu hình.
-- `DomainFilterInterceptor`: lọc members theo domain logic.
-- `StaticMembershipInterceptor`: thêm static members theo interceptor mechanism.
+- `TcpFailureDetector`: verifies suspected members.
+- `MessageDispatchInterceptor`: asynchronous send queue.
+- `ThroughputInterceptor`: throughput metrics/logging per config.
+- `DomainFilterInterceptor`: filters members by logical domain.
+- `StaticMembershipInterceptor`: adds static members via the interceptor chain.
 
-**Thứ tự không mang tính trang trí.** Đổi chỗ có thể tác động thông điệp và failure checks. Với TLS PSK hiện đại, không cần thêm `EncryptInterceptor` vào stack.
+**Order is not cosmetic.** Reordering changes message handling and failure checks. With modern TLS PSK, do not add `EncryptInterceptor` to the stack.
 
-### 9.1. DomainFilter không phải authentication
+### 9.1. `DomainFilter` Is Not Authentication
 
-`DomainFilterInterceptor.domain` lọc theo logical domain nhưng không chứng minh ai đang nói chuyện. Production/staging phải tách mạng và identity/secret, không chỉ đổi tên domain.
+`DomainFilterInterceptor.domain` filters by logical domain string—it does not verify who is speaking. Isolate production and staging at the network and identity/secret layers, not just by renaming `domain`.
 
-## 10. Threat model: thông điệp cluster là dữ liệu nhạy cảm
+## 10. Threat Model: Cluster Messages Are Sensitive Data
 
-Session replication có thể chứa serialized objects, authentication state, user preferences và PII. Cần phân biệt bảo mật network với consistency của session.
+Session replication can carry serialized objects, auth state, user preferences, and PII. Separate network security from session consistency.
 
-| Rủi ro | Hậu quả | Kiểm soát |
+| Risk | Consequence | Control |
 |---|---|---|
-| Nghe lén | Lộ serialized session data | Mạng tin cậy hoặc TLS PSK |
-| Chèn/sửa thông điệp | Sai state, nguy cơ deserialize dữ liệu không tin cậy | Peer allowlist, integrity, hardened nodes |
-| Member giả | Join/leave nhiễu, gửi state sai đích | Static membership + ACL/TLS |
-| Flood/DoS | Receiver CPU, socket, log bị cạn | Firewall, segmentation, rate/capacity controls |
-| Lộ PSK | Kẻ khác truy cập secure channel nếu có đường mạng | Secret management, rotate và incident response |
-| Member hợp lệ bị chiếm | Một peer có thể phát dữ liệu nguy hiểm | Host hardening, least privilege, security updates |
-| Staging nối nhầm production | Rò dữ liệu, sai membership | Network isolation, explicit peer lists |
+| Eavesdropping | Exposed serialized session data | Trusted network or TLS PSK |
+| Message injection/tampering | Corrupted state, untrusted deserialization risk | Peer allowlists, integrity, hardened nodes |
+| Rogue member | Membership noise, misdirected state | Static membership + ACLs/TLS |
+| Flood/DoS | Exhausted Receiver CPU, sockets, logs | Firewalls, segmentation, rate/capacity controls |
+| Leaked PSK | Attacker accesses secure channel if reachable | Secret management, rotation, incident response |
+| Compromised valid member | Peer can inject malicious data | Host hardening, least privilege, patching |
+| Staging accidentally joins production | Data leaks, broken membership | Network isolation, explicit peer lists |
 
-Không chỉ dựa vào IP private để tuyên bố mọi node đều tin cậy; workload khác trong cùng subnet có thể truy cập nếu firewall quá rộng.
+Never rely solely on private IPs to declare every node trusted; neighboring workloads on an overly open subnet can still connect.
 
-### 10.1. Defense in depth
+### 10.1. Defense in Depth
 
-- Chỉ cho peer đã phê duyệt kết nối vào Receiver/membership ports.
-- Không expose kênh cluster ra public ingress hoặc Internet.
-- Bảo vệ secret/config, theo dõi thay đổi danh sách member.
-- Giám sát join/disappear events và TLS handshake failures.
-- Tách staging/production bằng chính sách mạng, không chỉ `domain`.
-- Với bảo mật cao, kiểm thử negative cases (peer không có key, source không được phép).
+- Permit only approved peers to connect to Receiver/membership ports.
+- Never expose cluster channels via public ingress or the Internet.
+- Protect secrets/configs and alert on peer list changes.
+- Monitor join/disappear events and TLS handshake failures.
+- Separate staging and production via network policies, not just `domain`.
+- For high-security environments, test negative cases (peer missing key, unauthorized source IP).
 
-## 11. Mạng tin cậy: LAN, VPN và IPsec
+## 11. Trusted Networks: LAN, VPN, and IPsec
 
-Tomcat khuyến nghị hoạt động cluster trên mạng an toàn. Lựa chọn có thể là private LAN riêng, VPN hoặc IPsec; khi không có trust network, Tomcat hiện đại hỗ trợ Channel TLS PSK.
+Tomcat recommends running clusters on secure networks—dedicated private LANs, VPNs, or IPsec; where the underlying network cannot be trusted, modern Tomcat supports Channel TLS PSK.
 
-| Mô hình | Ưu điểm | Giới hạn |
+| Model | Advantage | Limitation |
 |---|---|---|
-| Private LAN + ACL | Latency thấp, dễ kiểm soát khi hạ tầng gọn | Vẫn cần host/network isolation |
-| VPN | Bảo vệ traffic liên subnet | Tunnel failure, MTU, key lifecycle |
-| IPsec | Bảo vệ ở tầng network | Cấu hình/routing phức tạp |
-| Tribes TLS PSK | Confidentiality/integrity của cluster data channel | Phụ thuộc runtime và key, không giải quyết DoS |
+| Private LAN + ACL | Low latency, straightforward on tight infra | Still requires host/network isolation |
+| VPN | Protects traffic across subnets | Tunnel failures, MTU, key lifecycle |
+| IPsec | Network-layer protection | Complex routing/config |
+| Tribes TLS PSK | Confidentiality/integrity on cluster data channel | Runtime/key dependent; does not stop DoS |
 
-Ví dụ policy logic:
+Example logical policy:
 
 ~~~text
 Tomcat A 10.10.20.11 <-> Tomcat B 10.10.20.12
@@ -346,44 +346,44 @@ Deny:  Staging -> Production cluster ports
 Deny:  Unrelated workloads -> A/B cluster ports
 ~~~
 
-Nếu tồn tại Receiver plaintext port, phải giới hạn hoặc ngăn đường truy cập ngoài phạm vi cho phép. **TLS không thay thế firewall.**
+If a plaintext Receiver port still exists, block or restrict it strictly away from untrusted sources. **TLS does not replace firewalls.**
 
-## 12. Tomcat 10.1.62: TLS PSK trên Apache Tribes
+## 12. Tomcat 10.1.62: TLS PSK on Apache Tribes
 
-Tài liệu Tomcat 10.1.62 mô tả **TLS với pre-shared key (PSK)** cho `GroupChannel`. Các điều kiện chính:
+Tomcat 10.1.62 documentation describes **TLS with a pre-shared key (PSK)** for `GroupChannel`. Key requirements:
 
-1. Có OpenSSL-FFM support (Java 22+ và OpenSSL) **hoặc Tomcat Native 1.2.17+**, theo tài liệu phiên bản này.
-2. Trên mọi member: `Channel secure="true"`.
-3. Cùng `pskIdentity` và `pskKey` giữa các members.
-4. `pskKey` là secret đủ ngẫu nhiên, hex-encoded.
-5. Mỗi `Receiver` có `securePort`.
-6. Mỗi static `Member` khai báo `securePort` tương ứng của peer.
-7. Ưu tiên static membership: multicast discovery vẫn **truyền plaintext** dù Channel dùng TLS.
-8. Nếu runtime không có TLS support, Channel startup phải báo lỗi, không âm thầm fallback plaintext.
+1. OpenSSL-FFM support (Java 22+ and OpenSSL) **or Tomcat Native 1.2.17+**, per that release's docs.
+2. On every member: `Channel secure="true"`.
+3. Matching `pskIdentity` and `pskKey` across members.
+4. `pskKey` is a sufficiently random hex-encoded secret.
+5. Each `Receiver` defines `securePort`.
+6. Each static `Member` declares the peer's matching `securePort`.
+7. Prefer static membership: multicast discovery remains **plaintext** even when Channel TLS is enabled.
+8. If the runtime lacks TLS support, Channel startup must fail rather than silently falling back to plaintext.
 
-**Tribes TLS không dùng JSSE** trong tài liệu hiện hành; cấu hình HTTPS Connector hay `SSLHostConfig` không tự bảo vệ session replication.
+**Tribes TLS does not use JSSE** in current docs; HTTPS Connector or `SSLHostConfig` settings do not protect session replication.
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| `Channel.secure` | Bật TLS-PSK khi runtime hỗ trợ |
-| `Channel.pskIdentity` | PSK identity, phải đồng nhất |
-| `Channel.pskKey` | Shared secret hex, phải bảo mật |
-| `Channel.pskProtocol` | `TLSv1.2` hoặc `TLSv1.3` (mặc định TLSv1.3) |
-| `Channel.pskDigest` | `SHA256`/`SHA384` cho TLS 1.3 |
-| `Receiver.securePort` | Cổng cluster TLS của local member |
-| `Member.securePort` | Cổng TLS của remote member |
+| `Channel.secure` | Enables TLS-PSK when runtime supports it |
+| `Channel.pskIdentity` | PSK identity; must match across peers |
+| `Channel.pskKey` | Hex shared secret; must be kept confidential |
+| `Channel.pskProtocol` | `TLSv1.2` or `TLSv1.3` (default `TLSv1.3`) |
+| `Channel.pskDigest` | `SHA256`/`SHA384` for TLS 1.3 |
+| `Receiver.securePort` | Local member's TLS cluster port |
+| `Member.securePort` | Remote member's TLS port |
 
-### 12.1. Bẫy chữ “secure”
+### 12.1. The `"secure"` Naming Trap
 
-`<Channel secure="true">` là tính năng TLS. Trái lại `SimpleTcpCluster.channelSendOptions="secure"` (flag 16) được tài liệu ghi là **not implemented**. Không dùng riêng option flag đó làm bằng chứng dữ liệu đã mã hóa.
+`<Channel secure="true">` enables TLS. By contrast, `SimpleTcpCluster.channelSendOptions="secure"` (flag 16) is documented as **not implemented**. Never cite that send-option flag as proof of encrypted cluster traffic.
 
-### 12.2. Yêu cầu đối với PSK
+### 12.2. PSK Requirements
 
-Một key 32 bytes random biểu diễn 64 hex characters thường đủ entropy cho cipher 256-bit; phải được tạo bằng bộ tạo ngẫu nhiên bảo mật và bảo vệ như credential. Không đưa key thật vào Markdown, git, ticket, log startup hoặc tham số CLI hiển thị công khai. Cấu hình `pskKey` chỉ sau khi hệ thống cấp secret qua cơ chế property/source được Tomcat triển khai hỗ trợ.
+A 32-byte random key encoded as 64 hex characters provides ample entropy for 256-bit ciphers; generate it with a cryptographic RNG and guard it like any credential. Never paste real keys into Markdown, Git, tickets, startup logs, or public CLI arguments. Configure `pskKey` only via approved secret-injection/property mechanisms supported by your Tomcat deployment.
 
-## 13. Kết hợp static membership và secure Channel
+## 13. Combining Static Membership and a Secure Channel
 
-Mô hình hai node:
+Two-node model:
 
 ~~~mermaid
 flowchart LR
@@ -392,9 +392,9 @@ flowchart LR
     B --> M2["Static peer A"]
 ~~~
 
-Hai node cần cùng PSK, nhưng `LocalMember.uniqueId` khác nhau. Mỗi node có danh sách member đúng, Receiver bind private IP và securePort cho peer. Cổng TCP/UDP không dùng phải được hạn chế qua firewall.
+Both nodes share the same PSK, yet keep distinct `LocalMember.uniqueId` values. Each lists accurate peers, binds its Receiver to a private IP, and opens `securePort` for peers. Unused TCP/UDP ports are blocked by firewalls.
 
-### 13.1. Fragment minh họa Channel trên node A
+### 13.1. Illustrative `Channel` Fragment on Node A
 
 ~~~xml
 <Channel className="org.apache.catalina.tribes.group.GroupChannel"
@@ -402,16 +402,16 @@ Hai node cần cùng PSK, nhưng `LocalMember.uniqueId` khác nhau. Mỗi node c
          pskProtocol="TLSv1.3"
          pskIdentity="shop-staging-psk"
          pskKey="REPLACE_WITH_64_RANDOM_HEX_CHARACTERS">
-    <!-- Membership, Sender, Receiver và Interceptor
-         phải được định nghĩa như các phần dưới đây. -->
+    <!-- Membership, Sender, Receiver, and Interceptors
+         must be defined as shown below. -->
 </Channel>
 ~~~
 
-**Không triển khai nguyên fragment**: giá trị `pskKey` là placeholder cố ý không hợp lệ và phải được lấy từ secret store được phê duyệt. `Channel` phải nằm trong `SimpleTcpCluster` có các component đầy đủ. Node B cũng dùng cấu hình Channel secure và PSK tương thích.
+**Do not deploy this fragment verbatim**: `pskKey` is an intentionally invalid placeholder that must come from an approved secret store. `Channel` must sit inside a complete `SimpleTcpCluster`, and Node B must use compatible secure Channel and PSK settings.
 
-## 14. Static members và secure Receiver: cấu hình theo từng node
+## 14. Static Members and Secure Receiver: Per-Node Configuration
 
-Phần trước đã giới thiệu `Channel secure="true"` và PSK. Những fragment sau minh họa các thành phần **bổ sung bên trong cùng Channel**, sử dụng hai Tomcat ở mạng lab. Không copy rời rạc fragment vào production; phải ghép đúng vị trí trong `SimpleTcpCluster` và dùng secret đã provision.
+The prior section introduced `Channel secure="true"` and PSK. The following fragments show **additional components inside the same `Channel`** across two lab Tomcats. Never copy fragments blindly into production; place them inside `SimpleTcpCluster` with provisioned secrets.
 
 **Node A:**
 
@@ -434,112 +434,112 @@ Phần trước đã giới thiệu `Channel secure="true"` và PSK. Những fra
           maxThreads="8"/>
 ~~~
 
-**Node B:** dùng cùng `pskIdentity` và `pskKey`, nhưng local uniqueId là bộ `{16,...,31}`, peer uniqueId là `{0,...,15}`, `Receiver.address` là `10.10.20.12` và `Member.host` là `10.10.20.11`. Hai node đều có `Receiver.securePort=5443`.
+**Node B:** uses identical `pskIdentity` and `pskKey`, with local `uniqueId` `{16,...,31}`, peer `uniqueId` `{0,...,15}`, `Receiver.address` `10.10.20.12`, and `Member.host` `10.10.20.11`. Both nodes set `Receiver.securePort=5443`.
 
-Những điểm cần kiểm tra:
+Checklist:
 
-1. Address bind thực sự có trên NIC của node.
-2. Firewall chỉ cho peers dùng secure port.
-3. Nếu port 5000 plaintext vẫn lắng nghe, nó không được để mở cho bất kỳ nguồn không tin cậy nào.
-4. `Member.port` và `Member.securePort` được định nghĩa đúng theo `Receiver` của peer.
-5. `uniqueId` không trùng; domain thống nhất nhưng không dùng domain làm auth.
-6. `channelStartOptions=15` khi dùng StaticMembershipService.
-7. Sender/Transport, ReplicationValve và Session Manager đã được đặt đúng trong cấu hình hoàn chỉnh.
+1. Bind address actually exists on the node's NIC.
+2. Firewall restricts the secure port solely to peers.
+3. If plaintext port 5000 still listens, block it from all untrusted sources.
+4. `Member.port` and `Member.securePort` match the peer's `Receiver`.
+5. `uniqueId` values never collide; `domain` matches, though never treated as auth.
+6. `channelStartOptions=15` when using `StaticMembershipService`.
+7. `Sender`/`Transport`, `ReplicationValve`, and Session Manager are properly placed in the full config.
 
-## 15. Interceptor, phiên bản và tính tương thích
+## 15. Interceptors, Versions, and Compatibility
 
-Một số triển khai còn dùng `EncryptInterceptor` để mã hóa replication. **Tomcat 10.1.62 đánh dấu EncryptInterceptor deprecated và khuyến cáo không dùng cho bảo vệ cluster traffic.** Hướng mới là TLS PSK của Channel khi có runtime phù hợp, hoặc một mạng private/VPN/IPsec tin cậy.
+Some legacy deployments still use `EncryptInterceptor` to encrypt replication. **Tomcat 10.1.62 marks `EncryptInterceptor` deprecated and advises against it for protecting cluster traffic.** Modern deployments should use Channel TLS PSK with a compatible runtime, or a trusted private/VPN/IPsec network.
 
-Theo migration guide, Tomcat 10.1.56 đã thay đổi cấu trúc dữ liệu của `EncryptInterceptor`; nâng cấp qua mốc này có thể cần stop/restart toàn bộ members để chuyển đổi, không thể chỉ rolling upgrade như thường lệ.
+Per the migration guide, Tomcat 10.1.56 altered `EncryptInterceptor`'s data structure; upgrading across that boundary may require stopping and restarting all members together rather than performing a standard rolling upgrade.
 
-Đặc biệt:
+Specifically:
 
-- Không sao chép ví dụ `EncryptInterceptor` cũ vào cụm mới.
-- Không coi thuật toán AES/GCM trong một interceptor cũ là giải pháp đầy đủ cho trust/DoS.
-- Các peers phải dùng các phiên bản, protocol và serialization tương thích.
-- Không để một node plaintext và node TLS PSK cùng hoạt động với kỳ vọng “tự đàm phán”.
-- Xem changelog và compatibility notes trước rolling cluster upgrade.
+- Never copy legacy `EncryptInterceptor` examples into new clusters.
+- Never treat AES/GCM in a legacy interceptor as a complete answer to trust/DoS threats.
+- Peers must run compatible versions, protocols, and serialization formats.
+- Never mix plaintext and TLS PSK nodes expecting them to "auto-negotiate."
+- Review changelogs and compatibility notes before rolling cluster upgrades.
 
-## 16. Secret management và PSK rotation
+## 16. Secret Management and PSK Rotation
 
-PSK là **shared secret** của các members. Khi tất cả dùng cùng key, compromise một node có thể làm key của cả cụm bị lộ.
+A PSK is a **shared secret** across all members. When every node shares one key, compromising one node exposes the entire cluster's key.
 
-Một quy trình an toàn:
+Safe rotation workflow:
 
-1. Tạo key mới bằng cryptographic random generator trong môi trường được phê duyệt.
-2. Lưu trong secret manager với quyền đọc tối thiểu; không commit trong git.
-3. Xác định Channel sử dụng property substitution/secret injection nào **thực sự được cấu hình**; không giả định Tomcat tự đọc mọi environment variable.
-4. Lập kế hoạch thay đồng bộ các members vì key cũ/mới không tương thích; nếu không có cơ chế dual-key được hỗ trợ, cần maintenance window hoặc migration topology riêng.
-5. Triển khai trên lab, xác minh members join và session replication.
-6. Rotate production theo runbook, theo dõi member view và session loss.
-7. Thu hồi key cũ và xử lý bản backup/log chứa secret theo policy.
-8. Nếu nghi key bị lộ, coi đó là security incident và kiểm tra node compromise, không chỉ đổi chuỗi PSK.
+1. Generate the new key using a cryptographic random generator in an approved environment.
+2. Store it in a secret manager with least-privilege read access; never commit to Git.
+3. Verify which property substitution/secret injection mechanism `Channel` **actually supports**; never assume Tomcat reads arbitrary environment variables automatically.
+4. Plan synchronized updates across members since old and new keys do not interoperate; absent supported dual-key handling, schedule a maintenance window or separate migration topology.
+5. Validate in a lab, confirming member joins and session replication.
+6. Rotate production per runbook while watching member views and session loss.
+7. Revoke the old key and scrub backups/logs containing secrets per policy.
+8. If key exposure is suspected, treat it as a security incident and investigate node compromise—do not merely rotate the PSK string.
 
-Ví dụ tạo key **trên máy vận hành được phép**, không hiển thị key trong tài liệu/ticket:
+Example key generation **on an authorized operator workstation**, keeping output out of docs/tickets:
 
 ~~~bash
-# Chạy cục bộ trên thiết bị bảo mật được quản lý.
-# Output là secret: không đưa vào chat/git/log.
+# Run locally on a managed secure device.
+# Output is a secret: never paste into chat/git/logs.
 openssl rand -hex 32
 ~~~
 
-`pskIdentity` không phải một secret thay thế `pskKey`; giữ cả hai đồng bộ theo contract.
+`pskIdentity` is not a secret replacing `pskKey`; keep both synchronized per contract.
 
-## 17. TLS PSK bảo vệ gì và không bảo vệ gì?
+## 17. What Does TLS PSK Protect—and What Does It Not?
 
-Khi cấu hình đúng và runtime hỗ trợ, Channel TLS PSK cung cấp cơ chế mã hóa và kiểm tra tính toàn vẹn cho data channel. Tuy nhiên không thể suy ra một cụm **an toàn vô điều kiện**.
+When properly configured on a supported runtime, Channel TLS PSK provides encryption and integrity for the data channel. Still, a cluster is not **unconditionally secure**.
 
-| Bảo vệ | Đánh giá |
+| Protection | Assessment |
 |---|---|
-| Confidentiality/integrity trên kênh TLS | Mục tiêu chính của TLS PSK |
-| Khóa truy cập được biết bởi các peers | PSK xác nhận khả năng sở hữu key chung, không phải danh tính chứng chỉ từng node |
-| Multicast discovery plaintext | Không được bảo vệ bởi TLS data channel |
-| Host đã bị chiếm và có PSK | TLS không giúp nếu peer hợp lệ đã trở thành độc hại |
-| Flooding/DoS, SYN/resource exhaustion | Cần firewall/segmentation/capacity controls |
-| Session replication conflict hoặc RPO | TLS không làm session updates trở thành transaction bền vững |
-| Network path tới plaintext receiver | Cần chặn bằng ACL; bật TLS không thay network policy |
+| Confidentiality/integrity on TLS channel | Primary goal of TLS PSK |
+| Access restricted to key holders | PSK proves shared-key possession, not per-node certificate identity |
+| Plaintext multicast discovery | Not protected by TLS data channel |
+| Compromised host already holding PSK | TLS cannot stop a compromised authorized peer |
+| Flooding/DoS, SYN/resource exhaustion | Requires firewalls/segmentation/capacity controls |
+| Session replication conflicts or RPO | TLS does not turn session updates into durable transactions |
+| Network path to plaintext receiver | Must be blocked by ACLs; enabling TLS does not replace network policy |
 
-### 17.1. Bảo mật và khả dụng là hai thuộc tính khác nhau
+### 17.1. Security and Availability Are Distinct Properties
 
-TLS đúng vẫn có thể khiến cluster ngừng hoạt động nếu key mismatch, clock/runtime problem, socket không bind hoặc sender queue đầy. Ngược lại, cluster plaintext có thể replicate tốt trong lab nhưng không đủ an toàn production.
+Valid TLS can still break cluster availability via key mismatches, clock/runtime issues, unbound sockets, or full sender queues. Conversely, a plaintext cluster may replicate cleanly in a lab while failing production security standards.
 
-Nên xác nhận riêng **secure transport health**, **member health**, **replication success** và **user-facing session continuity**.
+Verify **secure transport health**, **member health**, **replication success**, and **user-facing session continuity** independently.
 
-## 18. Container/cloud: thành viên cụm có địa chỉ thay đổi
+## 18. Containers/Cloud: Cluster Members with Changing Addresses
 
-Trong máy chủ tĩnh, cấu hình `Member.host=10.10.20.12` tương đối dễ giữ ổn định. Trong orchestrator:
+On static VMs, keeping `Member.host=10.10.20.12` stable is straightforward. In orchestrators:
 
-- Pod/instance IP có thể đổi sau restart/replacement.
-- Replica count thay đổi theo autoscaler.
-- Multicast UDP có thể không được network overlay hỗ trợ.
-- DNS service có thể trỏ nhiều endpoints, không đồng nghĩa một member identity cố định.
-- Rolling deploy có thể chạy đồng thời hai phiên bản session serialization không tương thích.
-- NetworkPolicy mặc định có thể chặn east-west cluster ports.
+- Pod/instance IPs change across restarts and replacements.
+- Replica counts shift via autoscaling.
+- UDP multicast is often unsupported by overlay networks.
+- Service DNS may resolve multiple endpoints rather than a single fixed member identity.
+- Rolling deploys run two incompatible session-serialization versions concurrently.
+- Default `NetworkPolicy` may block east-west cluster ports.
 
-### 18.1. Đặt chính sách discovery rõ ràng
+### 18.1. Define an Explicit Discovery Policy
 
-Có ba lựa chọn điển hình:
+Three typical approaches:
 
-1. **Static nodes:** danh sách peer ổn định được quản lý bởi cấu hình.
-2. **StaticMembershipService + automation:** hệ thống triển khai render lại peer list theo topology; phải kiểm soát restart/reconfigure, không mặc định Tomcat theo dõi DNS liên tục.
-3. **Dynamic membership:** chỉ khi network multicast hỗ trợ và trust boundary phù hợp.
+1. **Static nodes:** stable peer list managed via configuration.
+2. **`StaticMembershipService` + automation:** deployment automation renders updated peer lists for the topology; manage restarts/reconfigs intentionally rather than assuming Tomcat polls DNS continuously.
+3. **Dynamic membership:** only where network multicast is supported and trust boundaries fit.
 
-Nếu muốn node-independent session storage, cân nhắc external session store với integration rõ ràng thay vì ép Tribes all-to-all trên topology thay đổi liên tục. Đây là lựa chọn kiến trúc, không có nghĩa Tomcat cluster không thể dùng trên container.
+If node-independent session storage is desired, consider an external session store with explicit integration rather than forcing Tribes all-to-all onto rapidly churning container topologies. That is an architectural trade-off—not a claim that Tomcat clusters cannot run in containers.
 
-### 18.2. Ví dụ checklist khi triển khai Kubernetes
+### 18.2. Kubernetes Deployment Checklist Example
 
-- Dùng Pod/Stateful identity ổn định hoặc controller quản lý peer list.
-- Tạo service/discovery record chỉ trong namespace/cluster phù hợp.
-- Không assume headless Service tự cấu hình Tribes membership.
-- NetworkPolicy cho đúng peer-to-peer ports; không dùng public Ingress cho Tribes.
-- Không embed PSK trực tiếp trong ConfigMap không bảo vệ; dùng Secret management và RBAC.
-- Nếu cluster TLS yêu cầu native library, xác minh nó thực sự tồn tại trong image.
-- Test scale-up, scale-down, reschedule và key rotation.
-- Giám sát Cluster membership khác với Kubernetes `Ready`.
+- Use stable Pod/Stateful identities or a controller managing peer lists.
+- Create discovery records scoped strictly to the target namespace/cluster.
+- Never assume a headless Service automatically configures Tribes membership.
+- Open `NetworkPolicy` strictly for peer-to-peer ports; never route Tribes through public Ingress.
+- Never embed PSKs in unprotected ConfigMaps; use Secret management and RBAC.
+- If cluster TLS needs native libraries, verify they exist inside the container image.
+- Test scale-up, scale-down, rescheduling, and key rotation.
+- Monitor Cluster membership separately from Kubernetes `Ready`.
 
-## 19. Member identity, IP, port và topology consistency
+## 19. Member Identity, IP, Port, and Topology Consistency
 
-Một member phải có một identity định nghĩa rõ:
+Every member needs a clearly defined identity:
 
 ~~~text
 Member A
@@ -550,136 +550,136 @@ Member A
   securePort=TLS receiver
 ~~~
 
-Một lỗi cấu hình có thể khiến hai entries trỏ cùng node hoặc cùng unique ID trỏ hai instances.
+A single typo can point two entries at one node or assign identical `uniqueId` values to two instances.
 
-### 19.1. Những tình huống nguy hiểm
+### 19.1. Dangerous Configurations
 
-- Clone image với static `uniqueId` bị giữ nguyên ở mọi node.
-- Peer list dùng hostname stale do deployment thay IP.
-- Receiver autoBind sang port khác mà Member.port vẫn cũ.
-- Peer được đặt vào domain production nhưng đang chạy staging WAR.
-- A/B dùng PSK khác nhau sau rotation không đồng bộ.
-- Network policy mở securePort nhưng chặn static membership control traffic cần thiết.
-- Một node được dynamic và static discovery nhìn thấy như hai members nếu thông tin định danh không khớp.
+- Cloning VM/container images with a baked static `uniqueId` reused on every node.
+- Peer lists holding stale hostnames/IPs after instance replacement.
+- `Receiver` `autoBind` picking a new port while `Member.port` keeps the old one.
+- A peer accidentally joining the production `domain` while running a staging WAR.
+- A and B holding mismatched PSKs after an unsynchronized rotation.
+- Network policy allowing `securePort` while blocking required static membership control traffic.
+- Dynamic and static discovery double-counting one node as two members due to mismatched identity fields.
 
-Hãy có một source of truth cho topology, kèm ID, DNS/IP, active version, expected secure port và secret generation.
+Maintain a single source of truth for topology: IDs, DNS/IPs, active versions, expected secure ports, and secret generations.
 
-## 20. Membership health không phải LB readiness
+## 20. Membership Health Is Not LB Readiness
 
-Có thể xảy ra:
+This scenario occurs frequently:
 
 ~~~text
 Tomcat A /health/ready -> HTTP 200
 Tomcat B /health/ready -> HTTP 200
 
-Nhưng A <-> B cluster link bị đứt
-=> LB vẫn route request bình thường.
-=> Session update không được replicate.
-=> B không có state mới khi A bất ngờ chết.
+Yet A <-> B cluster link is severed
+=> LB keeps routing requests normally.
+=> Session updates fail to replicate.
+=> B lacks recent state when A crashes unexpectedly.
 ~~~
 
-| Tín hiệu | Trả lời câu hỏi |
+| Signal | Question Answered |
 |---|---|
-| LB TCP check | Connector còn nhận connection không? |
-| HTTP readiness | App có nhận request mới đúng contract không? |
-| Tribes membership | Node có nhìn thấy peer và thông báo join/leave không? |
-| Receiver/Sender health | Messages có được vận chuyển không? |
-| Session replication tests | State từ A có đọc được tại B không? |
-| End-to-end failover probe | User workflow có tiếp tục không? |
+| LB TCP check | Is the Connector accepting connections? |
+| HTTP readiness | Can the app serve new requests per contract? |
+| Tribes membership | Does the node see peers and join/leave events? |
+| Receiver/Sender health | Are messages actually flowing? |
+| Session replication tests | Can state written on A be read on B? |
+| End-to-end failover probe | Does the user workflow survive failover? |
 
-### 20.1. Tại sao không gộp vào một liveness probe?
+### 20.1. Why Not Collapse Everything into One Liveness Probe?
 
-Nếu liveness của A fail chỉ vì B mất replication link, orchestrator có thể restart A và làm mất thêm session. Readiness cần phản ánh chính sách phục vụ request, nhưng liveness không nên quá phụ thuộc vào remote systems nếu gây restart storm.
+If A's liveness fails solely because B lost its replication link, the orchestrator restarts A and destroys even more sessions. Readiness should reflect request-serving policy, while liveness must avoid depending heavily on remote peers where it could trigger a restart storm.
 
-Phân loại degraded mode rõ: traffic có còn được nhận không, có cần shed requests làm thay đổi session không, hoặc có thể buộc user login lại theo policy?
+Define degraded modes clearly: should traffic still be accepted, should session-mutating requests be shed, or should users be asked to re-authenticate per policy?
 
-## 21. Replication ACK và RPO không phải một khái niệm
+## 21. Replication ACKs and RPO Are Not the Same Concept
 
-`SimpleTcpCluster.channelSendOptions` cho phép lựa chọn cách gửi:
+`SimpleTcpCluster.channelSendOptions` lets you choose send semantics:
 
-| Option | Ý nghĩa khái quát |
+| Option | General Meaning |
 |---|---|
-| `asynchronous` (8, mặc định theo docs) | Queue và gửi riêng; có thể tạo điều kiện out-of-order hoặc mất update khi crash |
-| `use_ack` (2) | Chờ ACK nhận message |
-| `synchronized_ack` (4, cần use_ack) | ACK sau khi phía nhận xử lý message theo contract |
-| `secure` (16) | **Không triển khai**, không phải TLS switch |
+| `asynchronous` (8, docs default) | Queues and sends separately; risks out-of-order delivery or lost updates on crash |
+| `use_ack` (2) | Waits for message receipt ACK |
+| `synchronized_ack` (4, requires `use_ack`) | ACKs after the receiver processes the message per contract |
+| `secure` (16) | **Not implemented**; not a TLS switch |
 
-Cần cân đối độ trễ request, throughput và yêu cầu về mức mất session có thể chấp nhận. `use_ack`/`synchronized_ack` **không bảo đảm** một session update đã commit vào durable transaction store, cũng không cứu được một request đang thực thi khi JVM chết.
+Balance request latency, throughput, and tolerable session-loss windows. `use_ack`/`synchronized_ack` **do not guarantee** a session update hit a durable transaction store, nor can they rescue an in-flight request when a JVM dies.
 
-### 21.1. Những câu hỏi cần test
+### 21.1. Questions to Test
 
-- Sau khi request sửa session trả 200, node B có bản mới chưa?
-- Nếu A bị kill ngay sau response, B có thể đọc state gì?
-- Nếu peer B không trả ACK, request từ A diễn ra thế nào?
-- Nếu A/B mất kết nối 5 giây rồi hồi phục, state được xử lý thế nào?
-- Khi có concurrent requests cùng session, có lost updates không?
+- Right after a session-updating request returns 200, does node B hold the new copy?
+- If A is killed immediately after returning the response, what state does B read?
+- If peer B stops ACKing, how do requests on A behave?
+- If A and B lose connectivity for 5 seconds and recover, what happens to state?
+- Under concurrent requests on the same session, do lost updates occur?
 
-Kết luận về RPO phải dựa trên thử nghiệm đúng Session Manager và send option đang triển khai.
+Determine RPO strictly by testing your deployed Session Manager and send options.
 
-## 22. Mối quan hệ với DeltaManager và BackupManager
+## 22. Relationship with `DeltaManager` and `BackupManager`
 
-Membership là đầu vào cho Session Manager nhưng chưa bảo đảm Session Manager được bật hoặc đã gửi thành công.
+Membership feeds the Session Manager, yet does not prove the Session Manager is enabled or succeeding.
 
-- `DeltaManager` thường replicate session state tới các members được biết; với nhiều nodes, chi phí serializing và network fan-out tăng.
-- `BackupManager` phân bố primary/backup theo nhóm member; backup placement và membership churn rất quan trọng.
-- `<distributable/>` trong webapp cho biết ứng dụng có khả năng chạy với distributed sessions, **không tự tạo cluster**.
-- Các session attributes cần serializable và phiên bản class tương thích giữa nodes.
-- Mutable session object thay đổi sâu mà không được `setAttribute` lại có thể không được delta replication phát hiện, tùy Manager và semantics.
-- Session replication không đồng nghĩa lưu payment/order transaction trong durable database.
+- `DeltaManager` replicates session state to known members; with larger node counts, serialization and network fan-out grow.
+- `BackupManager` distributes primary/backup pairs across members; backup placement and membership churn matter greatly.
+- `<distributable/>` in the webapp signals distributed session capability—**it does not build a cluster**.
+- Session attributes must be serializable with compatible class versions across nodes.
+- Deep mutations inside mutable session objects without calling `setAttribute` may bypass delta replication depending on Manager semantics.
+- Session replication never substitutes for persisting payment/order transactions in a durable database.
 
-### 22.1. Khi member view sai, session continuity bị gì?
+### 22.1. When Membership Views Break, What Happens to Session Continuity?
 
-| Lỗi membership | Hệ quả có thể |
+| Membership Error | Likely Consequence |
 |---|---|
-| B không hiện trong view của A | A không gửi updates tới B theo topology dự kiến |
-| C bị nhận diện duplicate | Thông điệp có thể gửi trùng hoặc member state bất thường |
-| Member A mất rồi xuất hiện liên tục | Replication/recovery quá tải hoặc không ổn định |
-| Domain/uniqueId sai | Nhầm group hoặc không map đúng member |
-| B nhận data nhưng không deserialize | Session state không được áp dụng dù link TCP thông |
-| Sender queue đầy | Replication chậm/rớt theo policy, ảnh hưởng RPO |
+| B missing from A's view | A skips sending updates to B |
+| C seen as duplicate | Duplicate sends or corrupted member state |
+| Member A flaps continuously | Replication/recovery thrashing or instability |
+| Wrong `domain`/`uniqueId` | Joins wrong group or mis-maps members |
+| B receives bytes yet fails deserialization | State ignored even though TCP link is healthy |
+| Sender queue full | Replication lags/drops per policy, hurting RPO |
 
-Không dừng điều tra ở “TCP connected”; phải xác minh một session marker cập nhật tại A được đọc đúng trên B.
+Never stop debugging at "TCP connected"; prove a session marker updated on A can be read on B.
 
-## 23. Security của session payload và Java serialization
+## 23. Security of Session Payloads and Java Serialization
 
-Cluster có thể truyền serialized object graphs từ ứng dụng. Một object độc hại, không tương thích hoặc quá lớn có thể gây lỗi đọc/ghi, áp lực heap hoặc rủi ro an toàn dữ liệu.
+Clusters ship serialized application object graphs. A malicious, incompatible, or oversized object can cause read/write faults, heap pressure, or data security incidents.
 
-Biện pháp:
+Controls:
 
-- Chỉ kết nối **peer đáng tin**, không để Receiver nghe từ bất kỳ workload nào.
-- Vá Tomcat/JDK và thư viện định dạng/serialization theo chính sách.
-- Không giữ password, token, credential hoặc payload không cần thiết trong `HttpSession`.
-- Giới hạn session size và frequency updates.
-- Dùng DTO đơn giản/Serializable phù hợp với các versions đang rollout.
-- Kiểm tra exceptions deserialize, missing classes và version mismatch trong logs.
-- Không coi TLS là kiểm tra nội dung/semantics của serialized session.
-- Với dữ liệu nghiệp vụ quan trọng, dùng database/store có transaction và idempotency rõ.
+- Connect only **trusted peers**; never let Receivers accept arbitrary workloads.
+- Patch Tomcat/JDK and serialization libraries per security policy.
+- Never store passwords, tokens, credentials, or needless payloads in `HttpSession`.
+- Cap session size and mutation frequency.
+- Use simple `Serializable` DTOs compatible across rolling versions.
+- Monitor logs for deserialization exceptions, missing classes, and version mismatches.
+- Never mistake TLS for validation of serialized session contents/semantics.
+- Keep critical business data in databases/stores with proper transactions and idempotency.
 
-### 23.1. Tránh leak qua logs và packet capture
+### 23.1. Avoid Leaks via Logs and Packet Captures
 
-Heartbeat/replication logs hoặc packet capture có thể mang IP peers, session IDs, serialized state hay metadata khác. Chỉ capture trên lab/private network được phép, lưu file với ACL và retention ngắn. Không đăng raw captures lên ticket/chat công khai.
+Heartbeat/replication logs and packet captures can expose peer IPs, session IDs, serialized state, and other metadata. Capture packets only in authorized labs/private networks, store files under strict ACLs with short retention, and never post raw captures in public tickets or chats.
 
-## 24. Giám sát và JMX cho cluster
+## 24. Monitoring and JMX for Clusters
 
-`GroupChannel` và các components có thể expose JMX khi `jmxEnabled=true`, tùy phiên bản/cấu hình. Tên ObjectName có thể khác giữa nodes; không hardcode một đường JMX chưa kiểm chứng.
+`GroupChannel` and components expose JMX MBeans when `jmxEnabled=true`, depending on version and config. ObjectNames can vary across nodes; never hard-code unverified JMX paths.
 
-| Tín hiệu | Mục đích |
+| Signal | Purpose |
 |---|---|
-| Member count và expected peer IDs | Cluster có đủ nodes không? |
-| Member joined/disappeared events | Flapping hoặc rollout |
-| Receiver listen/bound ports | Đúng interface/port không? |
-| Sender connect failures/timeouts | Lỗi egress/firewall/DNS |
-| Replication messages sent/received | Có data flow không? |
-| Async dispatch queue/overflow | Backpressure, risk of delayed updates |
-| TLS handshake failures | Key mismatch, runtime không hỗ trợ, peer trái phép |
-| Session replication/deserialization errors | State có áp dụng được không? |
-| JVM CPU/GC/thread count | Bottleneck ảnh hưởng heartbeat |
-| LB health/readiness | Có nhận HTTP request không? |
-| Synthetic session failover | State continuity thực tế |
+| Member count and expected peer IDs | Does the cluster see all nodes? |
+| Member joined/disappeared events | Detects flapping or rollouts |
+| Receiver listen/bound ports | Bound to expected NIC/port? |
+| Sender connect failures/timeouts | Egress/firewall/DNS issues |
+| Replication messages sent/received | Is data actually flowing? |
+| Async dispatch queue/overflow | Backpressure and delayed-update risk |
+| TLS handshake failures | Key mismatches, missing runtime support, rogue peers |
+| Session replication/deserialization errors | Is state being applied cleanly? |
+| JVM CPU/GC/thread counts | Bottlenecks starving heartbeats |
+| LB health/readiness | Receiving HTTP requests? |
+| Synthetic session failover | Real end-to-end state continuity |
 
-Tùy Tomcat release và exporter, không phải mọi metric trong bảng có sẵn tên cố định. Chỉ coi dashboard là hợp lệ khi đã đối chiếu MBeans/collector/đơn vị thực.
+Depending on Tomcat release and exporters, not every metric ships with a fixed name out of the box. Validate dashboards against actual MBeans, collectors, and units.
 
-### 24.1. Gợi ý structured log event
+### 24.1. Suggested Structured Log Event
 
 ~~~json
 {
@@ -693,77 +693,77 @@ Tùy Tomcat release và exporter, không phải mọi metric trong bảng có s�
 }
 ~~~
 
-Không log `pskKey`, raw session cookie, serialized state hoặc auth headers. Event phải được correlate với JVM GC, network và load balancer logs cùng timestamp.
+Never log `pskKey`, raw session cookies, serialized state, or auth headers. Correlate events with JVM GC, network, and load balancer logs by timestamp.
 
-## 25. Điều tra khi “HTTP khỏe nhưng cluster không thấy nhau”
+## 25. Investigating "HTTP Is Healthy Yet Cluster Nodes Don't See Each Other"
 
-Bắt đầu từ ranh giới đơn giản:
+Start from simple boundaries:
 
-1. Kiểm tra Tomcat logs về Channel startup/cluster errors.
-2. Xác định `McastService` hay `StaticMembershipService` đang có hiệu lực.
-3. Xác nhận Receiver thực sự bind đúng NIC/port.
-4. Kiểm tra peer hostname/IP, domain, uniqueId và securePort.
-5. Xác nhận firewall/NetworkPolicy ingress/egress **hai chiều**.
-6. Với multicast, xác định network cho phép group và UDP port; tránh giả định Kubernetes hỗ trợ multicast.
-7. Với TLS, kiểm tra OpenSSL-FFM/Tomcat Native hỗ trợ, PSK identity/key/protocol và handshake logs.
-8. Kiểm tra các members có phiên bản và config tương thích.
-9. Xem JMX member view và sender/receiver metrics.
-10. Tạo session marker đã sanitize và kiểm tra replication thực tế.
+1. Check Tomcat logs for Channel startup and cluster errors.
+2. Verify whether `McastService` or `StaticMembershipService` is actually active.
+3. Confirm `Receiver` bound the expected NIC/port.
+4. Verify peer hostnames/IPs, `domain`, `uniqueId`, and `securePort`.
+5. Confirm **bidirectional** firewall/`NetworkPolicy` ingress and egress.
+6. For multicast, verify the network allows the UDP group and port; never assume Kubernetes supports multicast.
+7. For TLS, check OpenSSL-FFM/Tomcat Native availability, PSK identity/key/protocol, and handshake logs.
+8. Verify members run compatible versions and configs.
+9. Inspect JMX member views and sender/receiver metrics.
+10. Create a sanitized session marker and test real replication.
 
-### 25.1. Các lệnh read-only trong lab/Linux
+### 25.1. Read-Only Commands in Lab/Linux
 
 ~~~bash
-# Xem các cổng TCP đang lắng nghe (cần quyền thích hợp).
+# Inspect listening TCP ports (requires appropriate privileges).
 ss -lntp
 
-# Xem UDP sockets nếu dùng McastService.
+# Inspect UDP sockets if using McastService.
 ss -lunp
 
-# Kiểm tra network route tới peer mà không thay cấu hình.
+# Check network route to a peer without modifying configuration.
 ip route get 10.10.20.12
 ~~~
 
-Dùng công cụ/network diagnostics theo policy môi trường. `ss` cho thấy socket bind, không chứng minh peer có quyền hoặc TLS handshake/session replication thành công.
+Follow environment diagnostics policies. `ss` proves a socket is bound—it does not prove peers are authorized, TLS handshakes succeed, or sessions replicate.
 
-### 25.2. Khi nghi ACL
+### 25.2. When Suspecting ACLs
 
-Kiểm tra từ đúng source node tới đúng destination secure port. Một connection probe thành công chỉ chứng minh TCP reachable, không chứng minh TLS PSK handshake. Không gửi raw cluster packet thủ công tới Receiver để “thử”; dùng Tomcat lab members và application-level session checks.
+Test from the exact source node to the exact destination secure port. A successful TCP probe proves reachability, not a valid TLS PSK handshake. Never inject raw handcrafted cluster packets at a `Receiver` to "test"; use lab Tomcat members and application-level session probes.
 
-## 26. Bảng triệu chứng → nguyên nhân khả dĩ
+## 26. Symptom → Possible Cause Table
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Check |
 |---|---|---|
-| Không có member nào được phát hiện | Multicast không hỗ trợ, static list sai | Membership class, UDP/TCP reachability |
-| Chỉ A thấy B, B không thấy A | Firewall/direction, peer config khác | ACL hai chiều, hostname/ports |
-| Mỗi restart xuất hiện duplicate member | uniqueId/host/port mismatch, mixed discovery | Member definitions, version, logs |
-| Member flapping | GC pause, packet loss, timeout quá thấp | GC/network/heartbeat distributions |
-| TLS Channel startup fail | Thiếu OpenSSL/Tomcat Native, PSK/protocol sai | Native runtime, Channel config |
-| TLS handshake fail liên tục | PSK identity/key mismatch, peer sai | Secret generation, ACL, release |
-| Secure Channel hoạt động nhưng multicast log nhiều | Dynamic discovery plaintext/untrusted join attempts | Chuyển static, giới hạn multicast |
-| HTTP readiness pass, failover mất session | Không replicate hoặc Session Manager lỗi | Replication test, manager, serialization |
-| Session state khác giữa nodes | Updates chưa gửi, ordering/concurrency | Send options, app mutation semantics |
-| Replication throughput thấp | Serialization, queue, receiver CPU/network | Message bytes, queue, JVM CPU |
-| Update mấy giây mới tới peer | Async queue/backpressure | Queue metrics, load profile |
-| Receiver port bị trôi | autoBind chọn port khác | boundPort, peer config |
-| Node mới join rồi không có session | State transfer chưa xong, class incompatible | Manager logs, warm-up/readiness |
-| Cluster sau upgrade không giao tiếp | Protocol/serialization/version mismatch | Release notes và migration plan |
+| No members discovered | Multicast unsupported, wrong static list | Membership class, UDP/TCP reachability |
+| A sees B, B does not see A | Asymmetric firewall/routing, mismatched peer config | Bidirectional ACLs, hostnames/ports |
+| Duplicate member appears after each restart | `uniqueId`/host/port mismatch, mixed discovery | Member definitions, versions, logs |
+| Member flapping | GC pauses, packet loss, overly tight timeouts | GC/network/heartbeat distributions |
+| TLS Channel startup fails | Missing OpenSSL/Tomcat Native, bad PSK/protocol | Native runtime, Channel config |
+| Repeated TLS handshake failures | PSK identity/key mismatch, wrong peer | Secret generation, ACLs, releases |
+| Secure Channel works, multicast logs noisy | Plaintext dynamic discovery / untrusted join attempts | Switch to static, restrict multicast |
+| HTTP readiness passes, failover loses sessions | Replication disabled or Session Manager broken | Replication tests, manager, serialization |
+| Session state diverges across nodes | Pending updates, ordering/concurrency | Send options, app mutation semantics |
+| Low replication throughput | Serialization, queues, receiver CPU/network | Message bytes, queues, JVM CPU |
+| Updates take seconds to reach peers | Async queue/backpressure | Queue metrics, load profile |
+| Receiver port drifts | `autoBind` picked a different port | `boundPort`, peer config |
+| Newly joined node lacks sessions | State transfer incomplete, incompatible classes | Manager logs, warm-up/readiness |
+| Cluster stops communicating after upgrade | Protocol/serialization/version mismatch | Release notes and migration plan |
 
-## 27. Cảnh báo riêng cho thành viên trái phép
+## 27. Specific Alerts for Unauthorized Members
 
-Trong TLS/static architecture, các dấu hiệu đáng nghi:
+In a TLS/static architecture, suspicious signals include:
 
-- Connection tới secure Receiver từ IP không thuộc peer allowlist.
-- PSK handshake failures tăng bất thường.
-- Member join với identity không thuộc inventory.
-- Production thấy staging node/domain không mong muốn.
-- Thay PSK hoặc peer list không có change record.
-- Receiver plaintext port bị quét hoặc kết nối từ external source.
+- Connections to a secure `Receiver` from IPs outside the peer allowlist.
+- Unexplained spikes in PSK handshake failures.
+- Members joining with identities absent from inventory.
+- Unexpected staging nodes/domains appearing in production.
+- Unapproved PSK or peer list modifications without a change record.
+- Plaintext Receiver ports scanned or hit from external sources.
 
-Hành động khởi đầu: giữ log đã redact, cô lập đường mạng không hợp lệ theo incident runbook, xác minh host/secret exposure và đánh giá session state bị ảnh hưởng. Không tự disable toàn bộ network trên production nếu hành động có thể gây outage nghiêm trọng mà chưa có quy trình/ủy quyền.
+Initial response: preserve redacted logs, isolate unauthorized network paths per incident runbook, assess host/secret exposure, and evaluate impacted session state. Never disable entire production networks unilaterally without authorization if doing so could trigger a severe outage.
 
-## 28. Bài lab: topology và mục tiêu
+## 28. Lab Exercise: Topology and Objectives
 
-**Mục tiêu:** chứng minh một cụm Tomcat có thể khám phá/kiểm tra member, truyền session state qua đúng cổng, phản ứng với lỗi, và khi dùng TLS PSK thì từ chối peer thiếu key. Chỉ thực hiện trên lab/staging được phê duyệt.
+**Goal:** prove a Tomcat cluster discovers/verifies members, transmits session state on the right ports, handles failures, and—under TLS PSK—rejects peers lacking the key. Run only in approved lab/staging environments.
 
 ~~~text
            Test client / Browser
@@ -780,57 +780,57 @@ Hành động khởi đầu: giữ log đã redact, cô lập đường mạng k
           +-- Tribes TLS ---+
 ~~~
 
-Chuẩn bị:
+Preparation:
 
-- Hai Tomcat 10.1 cùng patch level và JDK tương thích.
-- Native/OpenSSL TLS support đúng yêu cầu nếu test secure Channel.
-- WAR lab có `<distributable/>` và các session attributes Serializable.
-- Một endpoint tạo/cập nhật marker giả trong session và endpoint đọc lại marker.
-- Cấu hình mạng không public, firewall peer-only, fake user data.
-- Snapshot config và cách rollback/stop test.
-- Log/JMX cho membership, receiver, sender và session replication.
-- Không dùng database/credential production hoặc public services của bên thứ ba.
+- Two Tomcat 10.1 instances at matching patch levels and compatible JDKs.
+- Required Native/OpenSSL TLS support when testing a secure Channel.
+- Lab WAR with `<distributable/>` and `Serializable` session attributes.
+- One endpoint to write/update a synthetic marker in the session and one to read it back.
+- Non-public network, peer-only firewalls, synthetic user data.
+- Config snapshots and rollback/stop procedures.
+- Logs/JMX for membership, receiver, sender, and session replication.
+- No production databases, production credentials, or external third-party services.
 
-### 28.1. Tiêu chí PASS
+### 28.1. PASS Criteria
 
-| Hành vi | Tiêu chí |
+| Behavior | Criterion |
 |---|---|
-| Membership | A thấy B và B thấy A trong cửa sổ quan sát |
-| Address | Peers dùng đúng IP/port của receiver đã bind |
-| Replication | Marker cập nhật tại A có thể được đọc tại B |
-| Member remove | Mất B được ghi nhận, không làm A crash |
-| Member rejoin | B trở lại được phát hiện, state recovery theo Manager |
-| TLS PSK | Secure mode hoạt động với key đúng, key sai bị từ chối |
-| Isolation | Node không nằm trong allowlist không có đường vào cluster ports |
-| LB | Chuyển request theo health policy; không nhầm membership với HTTP readiness |
-| Safety | Không lộ secret/session ID trong logs/captures |
+| Membership | A sees B and B sees A within observation window |
+| Addresses | Peers talk to actual bound receiver IPs/ports |
+| Replication | Marker updated on A is readable on B |
+| Member removal | B's departure is logged without crashing A |
+| Member rejoin | B's return is detected; state recovers per Manager |
+| TLS PSK | Secure mode works with matching key; wrong key is rejected |
+| Isolation | Non-allowlisted hosts have no path to cluster ports |
+| LB | Routes by health policy; membership not confused with HTTP readiness |
+| Safety | Zero secrets/session IDs leaked in logs/captures |
 
-### 28.2. Lưu ý tính lặp lại
+### 28.2. Reproducibility Notes
 
-Ghi Tomcat/JDK version, native library, network namespace, cluster XML effective config, PSK generation ID (không phải key), version WAR, session manager, timeout và thời điểm test.
+Record Tomcat/JDK versions, native libraries, network namespaces, effective cluster XML config, PSK generation ID (never the key), WAR version, session manager, timeouts, and test timestamps.
 
-## 29. Lab 1: discovery trên mạng lab tin cậy
+## 29. Lab 1: Discovery on a Trusted Lab Network
 
-Để hiểu cơ chế cơ bản trước TLS:
+To understand basic mechanics before TLS:
 
-1. Bật `SimpleTcpCluster` trên A và B với một Manager hỗ trợ replication.
-2. Cho `McastService` hoạt động trên một mạng lab hỗ trợ multicast, hoặc chọn `StaticMembershipService` nếu không có multicast.
-3. Với McastService, đặt cùng `address/port/domain` trên hai nodes, bind đúng NIC.
-4. Với StaticMembershipService, tạo peer lists, unique IDs và receiver ports chính xác cho A/B.
-5. Khởi động A, rồi B; ghi thời điểm member join và member count.
-6. Tạo session marker an toàn trên A.
-7. Đọc marker trên B thông qua đường test trực tiếp có kiểm soát hoặc bằng điều phối LB.
-8. Dừng B; xem memberDisappeared và khả năng A tiếp tục phục vụ.
-9. Khởi động B; xem memberAdded và state transfer/recovery.
-10. Không kết luận bảo mật tốt chỉ vì session replication hoạt động.
+1. Enable `SimpleTcpCluster` on A and B with a replication-capable Manager.
+2. Run `McastService` on a multicast-capable lab network, or choose `StaticMembershipService` if multicast is unavailable.
+3. For `McastService`, set identical `address/port/domain` on both nodes and bind the proper NIC.
+4. For `StaticMembershipService`, configure exact peer lists, unique IDs, and receiver ports for A/B.
+5. Start A, then B; record member join times and member counts.
+6. Create a safe session marker on A.
+7. Read the marker on B via a controlled direct test path or LB routing.
+8. Stop B; observe `memberDisappeared` and verify A keeps serving.
+9. Start B; observe `memberAdded` and state transfer/recovery.
+10. Never conclude security is sound simply because session replication works.
 
-Đừng thử multicast discovery trên public subnet. Khi chọn static service, kiểm tra `channelStartOptions=15`.
+Never test multicast discovery on public subnets. When using static membership, verify `channelStartOptions=15`.
 
-### 29.1. Cách xác minh session state
+### 29.1. Verifying Session State
 
-Dùng marker ngẫu nhiên chỉ trong lab, không dùng raw `JSESSIONID` làm giá trị log. Một request mới tới B với cookie phiên từ A có thể cần LB routing override trong lab; endpoint phải giới hạn quyền truy cập và chỉ đọc attribute đơn giản.
+Use a lab-only random marker rather than logging raw `JSESSIONID`. Sending a follow-up request to B with A's session cookie may require an LB routing override in the lab; restrict endpoint access and expose only simple attributes.
 
-### 29.2. Kết quả cần ghi
+### 29.2. Results to Record
 
 ~~~text
 Start A -> member count:
@@ -842,195 +842,195 @@ Observed receiver bound ports:
 Any replication / serialization errors:
 ~~~
 
-## 30. Lab 2: bật TLS PSK và thử trường hợp sai key
+## 30. Lab 2: Enabling TLS PSK and Testing Mismatched Keys
 
-Chỉ chạy khi runtime **thực sự** có OpenSSL-FFM (Java 22+ và OpenSSL) hoặc Tomcat Native phiên bản được hỗ trợ. Cùng static peer list và securePort trên mỗi node.
+Run only when your runtime **genuinely** includes OpenSSL-FFM (Java 22+ and OpenSSL) or a supported Tomcat Native version, with static peer lists and `securePort` configured on each node.
 
-1. Provision PSK mới từ secret store của lab, không in key ra logs.
-2. Cấu hình `Channel.secure=true` và cùng `pskIdentity/pskKey`.
-3. Cấu hình `Receiver.securePort` và `Member.securePort` khớp.
-4. Giới hạn ACL nguồn/đích chỉ A↔B.
-5. Khởi động và kiểm tra Channel startup, membership, session marker replication.
-6. Kiểm tra secure transport thực tế qua Tomcat logs/runtime, kết nối peer và test có/không có PSK; không coi việc “TCP port open” là chứng minh TLS.
-7. Trong lab cô lập, thay key trên B thành **một key khác** và restart B.
-8. Kỳ vọng B không thể thiết lập session cluster TLS phù hợp; phải có lỗi dễ quan sát, không tự fallback plaintext.
-9. Khôi phục key đúng và kiểm tra membership/state continuity lại.
-10. Giữ dấu vết test đã redact, dọn key lab và cấu hình tạm.
+1. Provision a fresh PSK from the lab secret store without printing the key to logs.
+2. Set `Channel.secure=true` and identical `pskIdentity`/`pskKey`.
+3. Configure matching `Receiver.securePort` and `Member.securePort`.
+4. Restrict source/destination ACLs to A↔B only.
+5. Start nodes and verify Channel startup, membership, and session marker replication.
+6. Verify actual secure transport via Tomcat logs/runtime, peer connections, and tests with/without PSK; never treat "TCP port open" as proof of TLS.
+7. In the isolated lab, change B's key to **a different key** and restart B.
+8. Expect B to fail establishing a TLS cluster connection; clear errors should appear with zero silent fallback to plaintext.
+9. Restore the matching key and confirm membership/state continuity return.
+10. Save redacted test evidence and clean up lab keys and temporary configs.
 
-### 30.1. Không dùng generic TLS client mà thiếu PSK
+### 30.1. Do Not Expect a Generic TLS Client Without PSK to Succeed
 
-Một phép thử `openssl s_client -connect` không cấu hình đúng PSK/protocol có thể fail dù Tomcat secure Channel hoạt động; điều đó không chứng minh hệ thống hỏng. Ưu tiên member-to-member tests và diagnostic đúng protocol hỗ trợ.
+A plain `openssl s_client -connect` without proper PSK/protocol options may fail even while Tomcat's secure Channel works; that does not mean the cluster is broken. Prefer member-to-member tests and protocol-aware diagnostics.
 
-### 30.2. Kiểm tra discovery control plane
+### 30.2. Inspecting the Discovery Control Plane
 
-Nếu cố dùng TLS + McastService, hãy nhớ các multicast heartbeat **vẫn truyền plaintext**. Trong lab có thể quan sát loại traffic, nhưng không ghi/đăng raw packet capture chứa dữ liệu ứng dụng. Production nên ưu tiên static membership và network isolation theo tài liệu.
+If attempting TLS + `McastService`, remember multicast heartbeats **still travel in plaintext**. In a lab you may observe traffic types, though never capture/post raw packets containing application data. Production should prefer static membership and network isolation per documentation.
 
-### 30.3. Thử key rotation
+### 30.3. Testing Key Rotation
 
-Giả sử A dùng PSK thế hệ 1, B dùng thế hệ 2: hai members có thể không kết nối được. Hãy ghi rõ downtime/availability risk trong runbook thay khóa. Không tùy tiện rolling key trên một cụm dùng shared PSK nếu không có cơ chế tương thích được tài liệu hỗ trợ.
+Suppose A holds PSK generation 1 and B holds generation 2: the two members may fail to connect. Document downtime/availability risks in the key-rotation runbook. Never perform ad-hoc rolling key swaps on a shared-PSK cluster without a documented compatible mechanism.
 
-## 31. Lab 3: mô phỏng packet loss và network partition
+## 31. Lab 3: Simulating Packet Loss and Network Partitions
 
-Chỉ trên lab với quyền thay đổi network; không cắt mạng production hay mạng chung.
+Run only in labs where you have permission to alter networking; never cut production or shared networks.
 
-Các kịch bản:
+Scenarios:
 
-| Fault injection | Quan sát |
+| Fault Injection | Observation |
 |---|---|
-| Chặn UDP multicast giữa A/B | McastService mất heartbeat, TCP checks có thể giúp phân biệt |
-| Chặn TCP securePort một chiều | Sender failures, replication mất một chiều |
-| Chặn TCP securePort cả hai chiều | Members không truyền state |
-| Làm chậm mạng/GC pause nhân tạo ở lab | False positives/flapping và queue |
-| Restart Receiver bằng port khác | Static member config không còn khớp |
-| Thay uniqueId hoặc domain | Membership view mismatch |
-| Stop peer đột ngột | Detection và recovery timeline |
-| Làm receiver backlog | Queue/CPU latency và session update lag |
+| Block UDP multicast between A/B | `McastService` drops heartbeats; TCP checks help distinguish |
+| Block TCP `securePort` one-way | Sender failures, asymmetric replication loss |
+| Block TCP `securePort` both ways | Members cannot exchange state |
+| Inject lab network delay / GC pause | False positives/flapping and queueing |
+| Restart `Receiver` on a different port | Static member config goes stale |
+| Alter `uniqueId` or `domain` | Membership view mismatch |
+| Stop peer abruptly | Detection and recovery timeline |
+| Back up the receiver | Queue/CPU latency and session update lag |
 
-Đo:
+Measure:
 
-- Member view trước/sau.
-- Thời gian detection và rejoin.
-- Error rate của session replication.
+- Member views before/after.
+- Detection and rejoin durations.
+- Session replication error rates.
 - Queued/failed messages.
 - End-to-end marker/RPO behavior.
-- HTTP readiness và LB routing, độc lập với member view.
-- CPU, GC, network drops và Tomcat logs.
+- HTTP readiness and LB routing independently of member views.
+- CPU, GC, network drops, and Tomcat logs.
 
-### 31.1. Không suy RTO từ heartbeat frequency
+### 31.1. Never Derive RTO from Heartbeat Frequency
 
-RTO phải đo từ thời điểm node không phục vụ được tới khi client nhận response thành công; gồm LB detection, routing, session rehydration và client retries. `frequency=500` không có nghĩa RTO 500 ms.
+RTO must be measured from when a node stops serving until clients succeed again—encompassing LB detection, routing, session rehydration, and client retries. `frequency=500` does not mean a 500 ms RTO.
 
-## 32. Runbook chẩn đoán production
+## 32. Production Diagnostic Runbook
 
-### Trước khi thay cấu hình
+### Before Changing Configuration
 
-1. Xác định cluster version và Session Manager thật đang chạy.
-2. Lấy cấu hình peer/domain/unique IDs/ports đã được phê duyệt, không chép secret.
-3. Ghi topology và expected peer count.
-4. Kiểm tra network ACL giữa peers và native TLS availability.
-5. Có baseline member/replication metrics, LB readiness và session continuity.
-6. Chuẩn bị change window/rollback, không sửa hàng loạt node khi chưa kiểm thử.
+1. Identify exact running cluster versions and Session Manager.
+2. Pull approved peer/domain/unique IDs/ports without copying raw secrets.
+3. Document topology and expected peer count.
+4. Verify inter-peer network ACLs and native TLS availability.
+5. Capture baseline member/replication metrics, LB readiness, and session continuity.
+6. Prepare a change window/rollback; never edit all nodes simultaneously without testing.
 
-### Khi member biến mất
+### When a Member Disappears
 
-1. Kiểm tra Host/JVM còn sống và HTTP readiness riêng.
-2. Kiểm tra log memberDisappeared/failure detect có timestamp.
-3. Xác nhận Receiver bind, static peer host/securePort/uniqueId.
-4. Kiểm tra network/firewall/DNS/cgroup GC pause.
-5. Với TLS, kiểm tra error category handshake, PSK generation và runtime support.
-6. Xem replication queue/errors và session data freshness.
-7. Phân biệt “mất membership” với “node mất HTTP availability”.
-8. Đánh giá user impact, login failures, session loss và RTO/RPO.
-9. Không bật debug toàn bộ cluster hoặc packet capture raw chứa session data khi chưa có approval.
+1. Check Host/JVM liveness and HTTP readiness separately.
+2. Check `memberDisappeared`/failure detection logs with timestamps.
+3. Verify `Receiver` bindings and static peer `host`/`securePort`/`uniqueId`.
+4. Check network/firewalls/DNS/cgroup/GC pauses.
+5. With TLS, inspect handshake error categories, PSK generation, and runtime support.
+6. Check replication queues/errors and session freshness.
+7. Separate "lost membership" from "node lost HTTP availability."
+8. Assess user impact, login failures, session loss, and RTO/RPO.
+9. Never enable cluster-wide debug logging or raw packet captures containing session data without approval.
 
-### Khi khôi phục
+### During Recovery
 
-1. Khôi phục đường mạng/secret/config tương thích.
-2. Xác minh member view hai chiều.
-3. Chạy synthetic session state check trên node mới.
-4. Kiểm tra không còn duplicate member hoặc queue tăng liên tục.
-5. Bật traffic LB từng bước nếu health và capacity đạt.
-6. Theo dõi session failures, p99 và replication lag.
-7. Ghi root cause, change record, điều kiện cảnh báo và bài test regression.
+1. Restore compatible network paths/secrets/configs.
+2. Confirm bidirectional member views.
+3. Run a synthetic session state check on the recovered node.
+4. Confirm no duplicate members or growing queues remain.
+5. Gradually re-enable LB traffic once health and capacity check out.
+6. Monitor session failures, p99, and replication lag.
+7. Record root cause, change logs, alert tuning, and regression tests.
 
-## 33. Hiệu năng: membership không miễn phí
+## 33. Performance: Membership Is Not Free
 
-Kênh cluster tạo thêm CPU, network, socket, thread và heap allocations. Khi Session Manager gửi nhiều updates, một thay đổi có thể bị chi phối bởi serialization, number of peers, replication strategy hoặc sender queue.
+Cluster channels consume extra CPU, network, sockets, threads, and heap allocations. Under heavy Session Manager updates, throughput can be limited by serialization, peer count, replication strategy, or sender queues.
 
-### 33.1. Tính nhanh bandwidth minh họa
+### 33.1. Quick Illustrative Bandwidth Estimate
 
-Giả sử:
+Suppose:
 
 ~~~text
-600 session updates/giây trong cluster
-Serialized payload trung bình: 12 KiB/update
-Truyền tới 2 peers trong mô hình fan-out
+600 session updates/second across cluster
+Average serialized payload: 12 KiB/update
+Sent to 2 peers in fan-out model
 
 Outbound raw bytes/s ~ 600 x 12 KiB x 2
                      = 14,400 KiB/s
                      ~ 14.1 MiB/s
 
-Chưa tính protocol overhead, retransmits,
-TLS, membership traffic, GC và các peak bursts.
+Excludes protocol overhead, retransmits,
+TLS, membership traffic, GC, and burst peaks.
 ~~~
 
-Đây chỉ là ví dụ. `BackupManager`, `DeltaManager`, `channelSendOptions`, compression/fragmentation và topology có thể làm tổng traffic rất khác.
+This is illustrative only. `BackupManager`, `DeltaManager`, `channelSendOptions`, compression/fragmentation, and topology yield very different real totals.
 
-### 33.2. Điểm nghẽn cần xem
+### 33.2. Bottlenecks to Watch
 
-- Session attributes quá lớn hoặc cập nhật liên tục.
-- Serialization/deserialization CPU cao.
-- Receiver thread pool đầy.
-- Sender pool/MessageDispatchInterceptor queue tăng.
-- TCP packet loss/retransmission hoặc TLS overhead.
-- Node A chậm nhưng vẫn nằm trong membership.
-- Mạng replication dùng chung với traffic database, backup, hoặc logging.
-- GC pause khiến heartbeat bị trễ và member flapping.
+- Oversized or continuously mutated session attributes.
+- High serialization/deserialization CPU.
+- Saturated Receiver thread pools.
+- Growing Sender pool / `MessageDispatchInterceptor` queues.
+- TCP packet loss/retransmits or TLS overhead.
+- A slow node A remaining inside cluster membership.
+- Replication sharing NICs with database, backup, or logging traffic.
+- GC pauses delaying heartbeats and causing member flapping.
 
-Đừng tăng `maxThreads` của HTTP Connector để sửa cluster receiver saturation. Hai thread pools khác nhau và yêu cầu tuning khác nhau.
+Never raise the HTTP Connector's `maxThreads` to fix cluster receiver saturation. They are separate thread pools requiring independent tuning.
 
-## 34. Anti-patterns khi triển khai cụm
+## 34. Cluster Deployment Anti-Patterns
 
-| Anti-pattern | Hậu quả | Thay bằng |
+| Anti-Pattern | Consequence | Replace With |
 |---|---|---|
-| Dùng multicast trên network không tin cậy | Member spoofing/traffic không được bảo vệ | Static + TLS hoặc mạng riêng tin cậy |
-| Coi domain là password | Member trái phép vẫn có thể tiếp cận | ACL + peer identity/PSK |
-| Expose Receiver port công khai | Tăng bề mặt tấn công | Bind private interface và firewall |
-| Bật `channelSendOptions="secure"` để “mã hóa” | Flag chưa triển khai, false sense of security | `Channel.secure=true` + TLS PSK requirements |
-| Copy EncryptInterceptor legacy | Deprecation và migration risk | Channel TLS hiện đại |
-| Copy cùng uniqueId lên tất cả nodes | Member view sai | Unique ID cho từng node |
-| Dùng static list với ephemeral IP không cập nhật | Peers stale, replication mất | Peer list controller/stable endpoint |
-| Chỉ kiểm tra LB health | Replication có thể hỏng âm thầm | Channel/JMX + synthetic state test |
-| Bỏ qua key rotation | Một secret bị lộ ảnh hưởng toàn cluster | Secret lifecycle/change plan |
-| Đặt timeout cực ngắn | Member flapping/false positives | Tuning dựa trên GC/network metrics |
-| Coi ACK là durable commit | Sai RPO/consistency expectation | Test state recovery, durable DB cho business state |
-| Log session ID/PSK/capture raw | Lộ dữ liệu khách hàng | Redact/allowlist và hạn chế quyền |
+| Using multicast on untrusted networks | Member spoofing / unprotected traffic | Static + TLS or trusted private network |
+| Treating `domain` as a password | Unauthorized members can still connect | ACLs + peer identity/PSK |
+| Exposing Receiver port publicly | Expanded attack surface | Private interface binding + firewalls |
+| Setting `channelSendOptions="secure"` for "encryption" | Unimplemented flag; false sense of security | `Channel.secure=true` + TLS PSK requirements |
+| Copying legacy `EncryptInterceptor` | Deprecation and migration risks | Modern Channel TLS |
+| Reusing the same `uniqueId` on all nodes | Broken member views | Unique ID per node |
+| Static lists with un-updated ephemeral IPs | Stale peers, silent replication loss | Peer-list controller / stable endpoints |
+| Checking only LB health | Replication can fail silently | Channel/JMX + synthetic state probes |
+| Skipping key rotation | One leaked secret compromises whole cluster | Secret lifecycle / rotation plan |
+| Overly aggressive timeouts | Member flapping / false positives | Tuning from GC/network metrics |
+| Treating ACKs as durable commits | False RPO/consistency expectations | State recovery tests, durable DB for business state |
+| Logging raw session IDs / PSKs / captures | Customer data exposure | Redaction/allowlists and tight access controls |
 
-## 35. Checklist trước production
+## 35. Pre-Production Checklist
 
-### Topology và membership
+### Topology and Membership
 
-- [ ] Đã xác định McastService, StaticMembershipService hay StaticMembershipInterceptor đang dùng.
-- [ ] Mỗi member có host/port/domain/unique ID chính xác; unique ID duy nhất.
-- [ ] Static service sử dụng `channelStartOptions=15`.
-- [ ] Node có nhiều NIC bind đúng private replication interface.
-- [ ] Peer list được quản lý cùng deployment lifecycle, tránh stale addresses.
-- [ ] Nếu multicast: network cho phép UDP group và multicast không băng qua trust boundary.
-- [ ] Nếu static: kiểm tra network reachability TCP **hai chiều**.
-- [ ] Có giám sát member count, join/leave, flapping và actual bound ports.
+- [ ] Explicitly confirmed whether `McastService`, `StaticMembershipService`, or `StaticMembershipInterceptor` is active.
+- [ ] Every member has accurate `host`/`port`/`domain`/`uniqueId`; `uniqueId` is globally unique.
+- [ ] Static service sets `channelStartOptions=15`.
+- [ ] Multi-NIC nodes bind the right private replication interface.
+- [ ] Peer lists are managed with the deployment lifecycle to avoid stale addresses.
+- [ ] If multicast: network permits UDP group and multicast does not cross trust boundaries.
+- [ ] If static: **bidirectional** TCP reachability verified.
+- [ ] Monitoring tracks member counts, joins/leaves, flapping, and actual bound ports.
 
-### Bảo vệ kênh
+### Channel Protection
 
-- [ ] Cluster ports không được public hoặc mở cho unrelated workloads.
-- [ ] Network ACL/NetworkPolicy/security groups được review và test.
-- [ ] Nếu dùng TLS: runtime có OpenSSL-FFM hoặc Tomcat Native tương thích.
-- [ ] `Channel secure=true`, `pskIdentity`/`pskKey` cùng thế hệ giữa các peers.
-- [ ] `Receiver.securePort` và `Member.securePort` khớp.
-- [ ] Secret được bảo vệ, không lưu plaintext trong repo/log/ticket.
-- [ ] Có negative test sai key và block unauthorized peer.
-- [ ] Không dùng `EncryptInterceptor` deprecated làm giải pháp mới.
-- [ ] Không dùng channelSendOptions secure flag như TLS.
-- [ ] Có kế hoạch rotate PSK và nâng cấp protocol/JDK/native libraries.
+- [ ] Cluster ports are never public or open to unrelated workloads.
+- [ ] Network ACLs/`NetworkPolicy`/security groups reviewed and tested.
+- [ ] If using TLS: runtime provides compatible OpenSSL-FFM or Tomcat Native.
+- [ ] `Channel secure=true` and `pskIdentity`/`pskKey` match across peers.
+- [ ] `Receiver.securePort` and `Member.securePort` align.
+- [ ] Secrets protected; never stored plaintext in repos/logs/tickets.
+- [ ] Negative tests verify bad keys and unauthorized peers are rejected.
+- [ ] Deprecated `EncryptInterceptor` avoided for new setups.
+- [ ] `channelSendOptions` `secure` flag not mistaken for TLS.
+- [ ] Plans exist for PSK rotation and protocol/JDK/native library upgrades.
 
-### Session và availability
+### Sessions and Availability
 
-- [ ] App triển khai phiên bản tương thích, Session Manager hoạt động.
-- [ ] Session attributes có khả năng serialize/deserialize.
-- [ ] Biết thời điểm replicate và RPO có thể xảy ra.
-- [ ] Không lưu transaction quan trọng duy nhất trong HttpSession.
-- [ ] Readiness/LB health độc lập với membership/replication health.
-- [ ] Có synthetic session continuity test sau member changes.
-- [ ] N-1 capacity và failover đã được test cùng workload.
-- [ ] Có cách xử lý network partition, member flapping và recovery.
-- [ ] Có runbook/canary/rollback, người chịu trách nhiệm và alert.
+- [ ] App runs compatible versions with an active Session Manager.
+- [ ] Session attributes serialize/deserialize cleanly.
+- [ ] Replication timing and potential RPO windows understood.
+- [ ] Critical transactions never stored solely in `HttpSession`.
+- [ ] Readiness/LB health kept independent from membership/replication health.
+- [ ] Synthetic session continuity tests run after membership changes.
+- [ ] N-1 capacity and failover tested under representative load.
+- [ ] Procedures defined for network partitions, flapping, and recovery.
+- [ ] Runbooks, canary, rollback, owners, and alerts in place.
 
-## 36. Case study: HTTP vẫn khỏe nhưng session failover thất bại
+## 36. Case Study: HTTP Healthy Yet Session Failover Fails
 
-**Bối cảnh:** Một cụm hai Tomcat chạy `/shop`, sticky JSESSIONID route, Session Manager cấu hình replication. Sau thay đổi network policy, người dùng bình thường vẫn truy cập node A. Khi A bị restart đột ngột, người dùng được chuyển sang B nhưng mất cart/session.
+**Context:** A two-node Tomcat cluster runs `/shop` with sticky `JSESSIONID` routing and Session Manager replication. After a network policy update, users access node A normally. When A restarts suddenly, users shift to B yet lose their carts and sessions.
 
-### 36.1. Giả thuyết ban đầu
+### 36.1. Initial Hypothesis
 
-Đội vận hành ban đầu nghi load balancer route sai vì HTTP readiness vẫn xanh. Tuy nhiên nhìn log thấy:
+Operations first suspected broken LB routing because HTTP readiness stayed green. However, logs showed:
 
 ~~~text
 A readiness: 200
@@ -1040,59 +1040,58 @@ A membership: B missing / inconsistent view
 A session update: no successful transfer confirmation
 ~~~
 
-Các dòng trên là **log mô phỏng**, không phải trích từ Tomcat thật. Việc đọc lỗi cụ thể cần dựa trên logger/version thực tế.
+These lines are **simulated logs**, not verbatim Tomcat output. Actual diagnostics must inspect your specific logger/version output.
 
-### 36.2. Phân tích
+### 36.2. Analysis
 
-1. HTTP Connector trên A/B khỏe, chứng minh app phục vụ được request tại mỗi node.
-2. Network policy cho ingress↔Tomcat nhưng quên **A↔B secure Receiver TCP**.
-3. Cluster membership/data messages không đi qua được, state chỉ còn tại A.
-4. Khi A chết, LB chuyển HTTP sang B đúng logic.
-5. B thiếu session mới nên không thể duy trì cart/auth theo kỳ vọng.
+1. HTTP Connectors on A/B were healthy, proving each node could serve requests locally.
+2. The network policy allowed ingress↔Tomcat yet omitted **A↔B secure Receiver TCP**.
+3. Cluster membership and data messages could not traverse, leaving state trapped on A.
+4. When A died, the LB shifted HTTP traffic to B as designed.
+5. B lacked the recent session state and failed to preserve carts/auth.
 
-### 36.3. Sửa và nghiệm thu
+### 36.3. Remediation and Acceptance
 
-- Bổ sung rule A↔B đúng ports và scopes sau review.
-- Xác minh TLS handshake, membership view và session replication.
-- Chạy một synthetic marker test rồi kill A trong lab/staging.
-- Quan sát B đọc lại marker và authentication state.
-- Đo thời gian failover, errors, p99 và RPO window.
-- Bổ sung alert khi replication healthy giảm trong khi HTTP readiness vẫn OK.
+- Added reviewed A↔B firewall rules for the exact ports and scopes.
+- Verified TLS handshakes, membership views, and session replication.
+- Ran a synthetic marker test and killed A in lab/staging.
+- Confirmed B read back the marker and authentication state.
+- Measured failover duration, errors, p99, and RPO window.
+- Added an alert firing if replication health drops while HTTP readiness stays OK.
 
-**Bài học:** LB, membership, secure transport và session continuity là bốn phép đo riêng. Một lớp hoạt động không chứng minh tất cả các lớp còn lại đúng.
+**Takeaway:** LB routing, membership, secure transport, and session continuity are four separate checks. One green layer does not prove the rest work.
 
-## 37. Kết quả cần đạt sau bài học
+## 37. Expected Learning Outcomes
 
-Người học cần có thể:
+Learners should be able to:
 
-1. Mô tả kiến trúc `SimpleTcpCluster`, `GroupChannel`, Membership, Sender/Receiver và interceptor chain.
-2. Phân biệt multicast UDP discovery với static TCP membership.
-3. Giải thích `frequency`, `dropTime`, `expirationTime` và `TcpFailureDetector`.
-4. Tạo peer list tĩnh với đúng host, ports, domain và unique IDs.
-5. Phân biệt `StaticMembershipService` với `StaticMembershipInterceptor`.
-6. Giải thích vì sao `domain`, multicast address và private IP không phải authentication.
-7. Nêu điều kiện TLS PSK của Tomcat 10.1.62: native/OpenSSL support, Channel secure, PSK và securePort.
-8. Tránh cấu hình sai `channelSendOptions=secure` và `EncryptInterceptor` deprecated.
-9. Thiết kế network ACL, secret lifecycle và key rotation plan.
-10. Phân biệt LB readiness, cluster membership, replication transport và session availability.
-11. Chẩn đoán member flapping, receiver port mismatch, key mismatch và network partitions.
-12. Đo chi phí replication, rủi ro RPO và failover N-1.
-13. Chạy lab có test thuận/nghịch để xác minh secure channel và member state.
-14. Viết runbook, checklist và phương án rollback cho thay đổi cluster.
+1. Describe the architecture of `SimpleTcpCluster`, `GroupChannel`, Membership, Sender/Receiver, and the interceptor chain.
+2. Contrast UDP multicast discovery against static TCP membership.
+3. Explain `frequency`, `dropTime`, `expirationTime`, and `TcpFailureDetector`.
+4. Author static peer lists with accurate hosts, ports, domains, and unique IDs.
+5. Differentiate `StaticMembershipService` from `StaticMembershipInterceptor`.
+6. Explain why `domain`, multicast addresses, and private IPs are not authentication.
+7. State Tomcat 10.1.62 TLS PSK prerequisites: native/OpenSSL support, `Channel` `secure`, PSK, and `securePort`.
+8. Avoid misconfiguring `channelSendOptions=secure` and deprecated `EncryptInterceptor`.
+9. Design network ACLs, secret lifecycles, and key rotation plans.
+10. Separate LB readiness, cluster membership, replication transport, and session availability.
+11. Diagnose member flapping, receiver port mismatches, key mismatches, and network partitions.
+12. Measure replication cost, RPO risks, and N-1 failover.
+13. Run a lab with positive/negative tests verifying secure channels and member state.
+14. Write runbooks, checklists, and rollback plans for cluster changes.
 
-**Kết luận:** Một Tomcat cluster đáng tin cậy cần **membership chính xác**, **kênh truyền đã được bảo vệ**, **session state thật sự được đồng bộ** và **một quy trình phát hiện/khôi phục có thể đo**. Nếu chỉ thấy các nodes trả HTTP 200 hoặc cùng multicast group, chưa có bằng chứng đủ về bảo mật hoặc high availability.
+**Conclusion:** A reliable Tomcat cluster requires **accurate membership**, **protected communication channels**, **genuinely synchronized session state**, and **measurable detection/recovery workflows**. Seeing nodes return HTTP 200 or share a multicast group is never sufficient proof of security or high availability.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 10.1 — Cluster Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/cluster.html): bảo mật cluster, TLS PSK prerequisites, send options và Channel startup.
-- [Apache Tomcat 10.1 — Cluster Membership](https://tomcat.apache.org/tomcat-10.1-doc/config/cluster-membership.html): McastService, StaticMembershipService, member attributes và heartbeat timeouts.
-- [Apache Tomcat 10.1 — Cluster Channel](https://tomcat.apache.org/tomcat-10.1-doc/config/cluster-channel.html): GroupChannel secure, pskKey/pskIdentity, TLS provider, Sender/Receiver.
-- [Apache Tomcat 10.1 — Cluster Receiver](https://tomcat.apache.org/tomcat-10.1-doc/config/cluster-receiver.html): Receiver address, port, autoBind, securePort, worker threads.
-- [Apache Tomcat 10.1 — Cluster Sender](https://tomcat.apache.org/tomcat-10.1-doc/config/cluster-sender.html): transport, connection pools, send timeout.
-- [Apache Tomcat 10.1 — Cluster Interceptor](https://tomcat.apache.org/tomcat-10.1-doc/config/cluster-interceptor.html): interceptor ordering, StaticMembershipInterceptor, failure detector và EncryptInterceptor.
-- [Apache Tomcat 10.1 — Clustering How-To](https://tomcat.apache.org/tomcat-10.1-doc/cluster-howto.html): thiết lập và kiểm chứng session replication.
-- [Apache Tomcat 10.1 — Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): trusted networks, TLS, deprecated EncryptInterceptor.
-- [Apache Tomcat 10.1 — Migration Guide](https://tomcat.apache.org/migration-10.1.html): các thay đổi tương thích, lưu ý EncryptInterceptor từ 10.1.56.
-- [Apache Tomcat 10.1 — Changelog](https://tomcat.apache.org/tomcat-10.1-doc/changelog.html): các sửa đổi member identity, receiver bound ports và cluster behavior theo release.
-- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): HttpSession, lifecycle và distributed servlet applications.
-
+- [Apache Tomcat 10.1 — Cluster Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/cluster.html): cluster security, TLS PSK prerequisites, send options, and Channel startup.
+- [Apache Tomcat 10.1 — Cluster Membership](https://tomcat.apache.org/tomcat-10.1-doc/config/cluster-membership.html): `McastService`, `StaticMembershipService`, member attributes, and heartbeat timeouts.
+- [Apache Tomcat 10.1 — Cluster Channel](https://tomcat.apache.org/tomcat-10.1-doc/config/cluster-channel.html): `GroupChannel` `secure`, `pskKey`/`pskIdentity`, TLS providers, Sender/Receiver.
+- [Apache Tomcat 10.1 — Cluster Receiver](https://tomcat.apache.org/tomcat-10.1-doc/config/cluster-receiver.html): Receiver address, port, `autoBind`, `securePort`, worker threads.
+- [Apache Tomcat 10.1 — Cluster Sender](https://tomcat.apache.org/tomcat-10.1-doc/config/cluster-sender.html): transport, connection pools, send timeouts.
+- [Apache Tomcat 10.1 — Cluster Interceptor](https://tomcat.apache.org/tomcat-10.1-doc/config/cluster-interceptor.html): interceptor ordering, `StaticMembershipInterceptor`, failure detector, and `EncryptInterceptor`.
+- [Apache Tomcat 10.1 — Clustering How-To](https://tomcat.apache.org/tomcat-10.1-doc/cluster-howto.html): configuring and verifying session replication.
+- [Apache Tomcat 10.1 — Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): trusted networks, TLS, deprecated `EncryptInterceptor`.
+- [Apache Tomcat 10.1 — Migration Guide](https://tomcat.apache.org/migration-10.1.html): compatibility changes, `EncryptInterceptor` notes from 10.1.56.
+- [Apache Tomcat 10.1 — Changelog](https://tomcat.apache.org/tomcat-10.1-doc/changelog.html): member identity, receiver bound ports, and cluster behavior updates across releases.
+- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): `HttpSession`, lifecycle, and distributed servlet applications.

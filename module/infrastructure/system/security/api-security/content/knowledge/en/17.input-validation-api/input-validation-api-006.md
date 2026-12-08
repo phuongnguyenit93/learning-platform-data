@@ -1,40 +1,40 @@
-# Không dùng regex đơn lẻ để chống injection
+# Never rely on regex alone to prevent injection
 
-## 1. Vì sao regex không thể là hàng rào chống injection?
+## 1. Why cannot regex be the sole barrier against injection?
 
-Injection xảy ra khi dữ liệu do người dùng kiểm soát bị diễn giải như một phần của câu lệnh hoặc biểu thức mà ứng dụng thực thi. Ví dụ, chuỗi nhập vào được nối thẳng vào SQL, lệnh hệ điều hành, LDAP filter, HTML hoặc template. Khi đó, attacker có thể thay đổi ý nghĩa của câu lệnh thay vì chỉ cung cấp một giá trị dữ liệu.
+Injection occurs when user-controlled data is interpreted as part of a statement or expression executed by the application. For example, input strings are concatenated directly into SQL, OS commands, LDAP filters, HTML, or templates. Attackers can then alter the statement's meaning rather than merely supplying a data value.
 
-Regular expression (regex) hữu ích để kiểm tra định dạng đầu vào như mã bưu chính, username hoặc mã tham chiếu. Nhưng regex không thể thay thế cơ chế giữ ranh giới giữa **code** và **data**. Một regex tìm từ khóa `SELECT`, dấu nháy hoặc chuỗi `OR 1=1` có thể bị vượt qua bằng cách đổi cách viết, encoding, khoảng trắng, comment, cú pháp lồng nhau hoặc đặc điểm riêng của parser đích.
+Regular expressions (regexes) are useful for validating input formats such as postal codes, usernames, or reference codes. However, regexes cannot replace mechanisms that maintain a strict boundary between **code** and **data**. A regex searching for `SELECT`, quotes, or `OR 1=1` can be bypassed via alternative syntax, encodings, whitespace, comments, nested constructs, or quirks of the target parser.
 
-Ví dụ, quy tắc chặn chuỗi `OR 1=1` không thể đại diện cho toàn bộ ngữ pháp SQL. Attacker có thể dùng biểu thức tương đương, comment, chữ hoa/thường, hàm, kiểu literal khác hoặc payload không cần chứa chuỗi đó. Ngay cả khi regex nhận diện được một số payload, việc lọc chuỗi vẫn có nguy cơ xóa nhầm dữ liệu hợp lệ hoặc bỏ sót biến thể.
+For example, a rule blocking `OR 1=1` cannot represent the full SQL grammar. Attackers can use equivalent expressions, comments, mixed casing, functions, alternate literal forms, or payloads that do not contain that string at all. Even when a regex catches certain payloads, filtering strings risks corrupting valid data or missing variants.
 
-Nguyên tắc phòng vệ là dùng cơ chế phù hợp với nơi dữ liệu được đưa vào:
+The defense principle is to use the mechanism suited to where the data is consumed:
 
-- SQL/JPQL: parameterized query hoặc prepared statement.
-- NoSQL: API truy vấn có cấu trúc; không biến JSON tùy ý thành query operator.
-- Shell/OS: tránh shell command; truyền executable và arguments riêng, kiểm tra allowlist.
-- HTML: encode theo đúng ngữ cảnh đầu ra; dùng template engine auto-escaping.
-- LDAP: dùng API filter có escaping đúng chuẩn hoặc parameterization.
-- URL/network: kiểm tra đích đến theo policy chống SSRF; regex URL đơn giản không đủ.
-- Template: không ghép dữ liệu không tin cậy vào template code hoặc expression được thực thi.
+- SQL/JPQL: parameterized queries or prepared statements.
+- NoSQL: structured query APIs; never turn arbitrary JSON into query operators.
+- Shell/OS: avoid shell invocations; pass executable and arguments separately, validated against an allowlist.
+- HTML: context-aware output encoding; use auto-escaping template engines.
+- LDAP: use filter APIs with proper escaping or parameterization.
+- URL/network: validate destinations under SSRF policies; simple URL regexes are insufficient.
+- Templates: never concatenate untrusted data into executable template code or expressions.
 
-## 2. Validation, sanitization, escaping và parameterization khác nhau thế nào?
+## 2. How do validation, sanitization, escaping, and parameterization differ?
 
-Các biện pháp này giải quyết những vấn đề khác nhau, không thể dùng thay thế tùy ý:
+These controls solve distinct problems and cannot be swapped arbitrarily:
 
-| Biện pháp | Mục tiêu | Ví dụ | Giới hạn |
+| Control | Goal | Example | Limitation |
 |---|---|---|---|
-| Validation | Xác định dữ liệu có phù hợp hợp đồng đầu vào không. | `pageSize` là số nguyên từ 1 đến 100. | Dữ liệu hợp lệ về định dạng vẫn có thể nguy hiểm nếu ghép vào câu lệnh. |
-| Canonicalization | Đưa dữ liệu về dạng chuẩn trước khi so sánh/chính sách. | Chuẩn hóa Unicode, decode theo một quy tắc rõ ràng. | Chuẩn hóa sai thứ tự hoặc decode nhiều lần có thể tạo bypass. |
-| Sanitization | Loại bỏ hoặc chuyển đổi nội dung theo policy cụ thể. | Loại thẻ HTML không được phép trong rich text bằng parser chuyên dụng. | Có thể phá dữ liệu; không phải giải pháp tổng quát cho SQL/shell. |
-| Escaping/encoding | Biểu diễn dữ liệu an toàn trong một ngữ cảnh cụ thể. | HTML attribute encoding hoặc LDAP filter escaping. | Encoding cho ngữ cảnh này không an toàn trong ngữ cảnh khác. |
-| Parameterization | Tách cấu trúc câu lệnh khỏi giá trị dữ liệu. | `WHERE email = ?`. | Thường không áp dụng được cho tên bảng, cột hoặc cú pháp động; phần đó cần allowlist. |
+| Validation | Determine whether data conforms to the input contract. | `pageSize` is an integer from 1 to 100. | Format-valid data can still be dangerous if concatenated into statements. |
+| Canonicalization | Convert data to a standard form before comparisons/policies. | Unicode normalization, decoding under one clear rule. | Wrong order or repeated decoding can create bypasses. |
+| Sanitization | Strip or transform content per a specific policy. | Stripping disallowed HTML tags from rich text using a dedicated parser. | Can corrupt data; not a general solution for SQL/shell. |
+| Escaping/encoding | Represent data safely in a specific output context. | HTML attribute encoding or LDAP filter escaping. | Encoding for one context is unsafe in another context. |
+| Parameterization | Separate statement structure from data values. | `WHERE email = ?`. | Usually cannot bind table names, column names, or dynamic syntax; those need allowlists. |
 
-Validation trả lời “giá trị có đúng hợp đồng không?”. Parameterization trả lời “giá trị có thể bị parser coi là cú pháp hay không?”. Một API an toàn thường cần cả hai: kiểm tra kiểu/miền giá trị ở biên request, sau đó dùng API truy vấn an toàn ở nơi thực thi.
+Validation answers "does the value match the contract?". Parameterization answers "can the value be mistaken for syntax by the parser?". A secure API usually requires both: validate types/domains at the request boundary, then use safe query APIs at the execution sink.
 
-## 3. Regex nên được dùng đúng phạm vi
+## 3. Use regexes within their proper scope
 
-Regex phù hợp với những định dạng có ngữ pháp nhỏ, ổn định và giới hạn rõ. Ví dụ kiểm tra mã đơn hàng có dạng `ORD-` theo sau bởi 8 chữ số:
+Regexes fit small, stable, well-bounded grammars. For example, validating an order code formatted as `ORD-` followed by 8 digits:
 
 ```java
 private static final Pattern ORDER_CODE =
@@ -45,39 +45,39 @@ boolean isValidOrderCode(String value) {
 }
 ```
 
-`\A` và `\z` neo vào đầu/cuối toàn bộ input trong Java regex; `matches()` cũng yêu cầu khớp toàn chuỗi. Không nên dùng `find()` khi mục tiêu là xác nhận toàn bộ giá trị vì nó chỉ cần tìm một đoạn khớp.
+`\A` and `\z` anchor to the beginning and end of the entire input in Java regex; `matches()` also requires matching the entire string. Avoid `find()` when validating the whole value, as it succeeds on a partial substring match.
 
-Ví dụ khác, validation email không nên cố tự viết một regex bao phủ toàn bộ chuẩn email. Hãy dùng thư viện đã được kiểm chứng hoặc xác thực theo hợp đồng sản phẩm, giới hạn độ dài và thực hiện bước xác minh email nếu nghiệp vụ cần chứng minh quyền sở hữu.
+As another example, email validation should not rely on hand-writing a regex trying to cover the entire email specification. Use battle-tested libraries or validate per product contract, bound length, and perform email verification if business logic requires proving ownership.
 
-Regex có thể kiểm tra allowlist ký tự và độ dài, nhưng đừng dùng regex để “xóa mọi ký tự nguy hiểm” trước khi chạy SQL hoặc shell. Các ký tự có ý nghĩa phụ thuộc parser và ngữ cảnh. Dữ liệu có dấu nháy có thể hợp lệ trong tên người dùng, trong khi một chuỗi chỉ gồm chữ và số vẫn có thể trở thành option nguy hiểm khi truyền cho một chương trình hệ điều hành.
+Regexes can enforce character allowlists and lengths, but do not use regexes to "strip all dangerous characters" before running SQL or shell commands. Which characters are dangerous depends on the parser and context. Input with apostrophes may be completely valid in a person's name, whereas a purely alphanumeric string can still act as a dangerous flag when passed to an OS program.
 
-### Cẩn thận với ReDoS
+### Beware of ReDoS
 
-Regex phức tạp có thể gây Regular Expression Denial of Service (ReDoS) nếu mẫu có backtracking lớn và attacker gửi input được thiết kế để khiến matcher mất nhiều thời gian. Các cấu trúc lặp lồng nhau hoặc nhiều nhánh mơ hồ thường cần được xem xét kỹ.
+Complex regexes can cause Regular Expression Denial of Service (ReDoS) if a pattern triggers heavy backtracking and an attacker sends input crafted to keep the matcher busy. Nested quantifiers or ambiguous alternations should be scrutinized carefully.
 
-- Giới hạn kích thước input trước khi chạy regex.
-- Ưu tiên mẫu đơn giản, ít backtracking; tránh lặp lồng nhau không cần thiết.
-- Đặt timeout hoặc dùng engine/mẫu có đặc tính thời gian phù hợp nếu thư viện hỗ trợ.
-- Kiểm thử với chuỗi dài và chuỗi gần khớp nhưng thất bại ở cuối.
-- Không dùng regex người dùng tự cung cấp làm pattern thực thi trên dữ liệu lớn nếu không có sandbox và quota.
+- Limit input size before running any regex.
+- Prefer simple patterns with minimal backtracking; avoid unnecessary nested repetitions.
+- Set timeouts or use engines/patterns with bounded execution guarantees if supported.
+- Test with long strings and near-match strings that fail near the end.
+- Never execute user-supplied regexes over large inputs without sandboxing and quotas.
 
-## 4. Thứ tự xử lý đầu vào an toàn
+## 4. Safe input processing order
 
-Một pipeline validation nên có thứ tự rõ ràng:
+A validation pipeline should follow a clear order:
 
-1. **Giới hạn ở tầng giao nhận:** giới hạn request body, số field, độ dài chuỗi, số phần tử mảng, upload size và thời gian xử lý.
-2. **Parse bằng parser chuẩn:** JSON/XML/form được phân tích bởi thư viện đúng chuẩn; không tự tách chuỗi bằng regex để mô phỏng parser.
-3. **Canonicalize có kiểm soát:** chỉ decode/normalize theo hợp đồng đã xác định; tránh decode nhiều lần ở các tầng khác nhau.
-4. **Validate schema và miền giá trị:** kiểu dữ liệu, required field, độ dài, enum, range, format và quan hệ giữa các field.
-5. **Authorize:** kiểm tra principal có quyền thao tác trên chức năng, object và tenant tương ứng.
-6. **Dùng API an toàn ở sink:** parameterized query, escaping theo ngữ cảnh, process invocation không qua shell hoặc thư viện chuyên dụng.
-7. **Giới hạn tác dụng phụ và quan sát:** quota, timeout, audit và log đã loại bỏ dữ liệu nhạy cảm.
+1. **Ingress limits:** cap request body size, field count, string lengths, array item counts, upload sizes, and processing time.
+2. **Parse with standard parsers:** parse JSON/XML/forms using compliant libraries; never split strings with regexes to mimic a parser.
+3. **Controlled canonicalization:** decode/normalize only per the defined contract; avoid repeated decoding across layers.
+4. **Validate schema and value domains:** data types, required fields, lengths, enums, ranges, formats, and cross-field constraints.
+5. **Authorize:** verify the principal has permission to operate on the corresponding function, object, and tenant.
+6. **Use safe sink APIs:** parameterized queries, context-aware escaping, shell-free process invocation, or specialized libraries.
+7. **Bound side effects and observe:** quotas, timeouts, auditing, and logs stripped of sensitive data.
 
-Không nên có một hàm `sanitizeInput()` chung áp dụng cho mọi loại dữ liệu. Giá trị dùng trong SQL, HTML, shell, LDAP và URL có quy tắc riêng. Hãy giữ dữ liệu gốc đã parse, áp dụng validation theo domain, rồi encode/parameterize tại điểm sử dụng phù hợp.
+There should be no universal `sanitizeInput()` applied to every input. Values going into SQL, HTML, shells, LDAP, and URLs obey different rules. Keep parsed data intact, apply domain validation, and encode/parameterize at each consumption point.
 
-## 5. SQL injection: dùng parameterized query
+## 5. SQL injection: use parameterized queries
 
-### Cách dễ bị tấn công
+### Vulnerable pattern
 
 ```java
 String sql = "SELECT id, email FROM account WHERE email = '"
@@ -86,9 +86,9 @@ Statement statement = connection.createStatement();
 ResultSet rows = statement.executeQuery(sql);
 ```
 
-Nếu `email` chứa cú pháp SQL, dữ liệu có thể thay đổi cấu trúc câu lệnh. Chặn dấu nháy bằng regex không phải cách sửa đúng: SQL có nhiều cú pháp, encoding và ngữ cảnh literal khác nhau.
+If `email` contains SQL syntax, the data can alter the query structure. Blocking quotes with a regex is not the proper fix: SQL supports many syntax forms, encodings, and literal contexts.
 
-### Dùng PreparedStatement
+### Using PreparedStatement
 
 ```java
 String sql = "SELECT id, email FROM account WHERE email = ?";
@@ -96,15 +96,15 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setString(1, email);
     try (ResultSet rows = statement.executeQuery()) {
         while (rows.next()) {
-            // Đọc dữ liệu đã truy vấn.
+            // Read queried data.
         }
     }
 }
 ```
 
-Driver gửi giá trị bind như dữ liệu riêng, không ghép nó thành cú pháp SQL. Vẫn cần validation độ dài/format, authorization và giới hạn kết quả. Parameterization không tự ngăn truy cập dữ liệu sai tenant nếu câu truy vấn thiếu điều kiện phân quyền.
+The driver sends bound values separately as data rather than splicing them into SQL syntax. Length/format validation, authorization, and result limits are still required. Parameterization does not prevent cross-tenant data access if the query omits authorization filters.
 
-### Spring JDBC và JPA
+### Spring JDBC and JPA
 
 ```java
 List<Account> findByEmail(String email) {
@@ -116,7 +116,7 @@ List<Account> findByEmail(String email) {
 }
 ```
 
-Với JPA, dùng parameter:
+With JPA, use parameters:
 
 ```java
 TypedQuery<Account> query = entityManager.createQuery(
@@ -127,18 +127,18 @@ query.setParameter("email", email);
 List<Account> accounts = query.getResultList();
 ```
 
-ORM không tự bảo vệ nếu ứng dụng nối chuỗi vào JPQL/HQL hoặc native SQL. Những API như query string động vẫn phải được kiểm tra cách tạo.
+An ORM does not automatically protect you if the application concatenates strings into JPQL/HQL or native SQL. Dynamic query string construction must always be audited.
 
-### Tên cột và ORDER BY cần allowlist
+### Column names and ORDER BY require allowlists
 
-Parameter placeholder thường chỉ bind được giá trị, không bind tên bảng, tên cột hoặc từ khóa `ASC`/`DESC`. Không làm như sau:
+Parameter placeholders typically bind values only, not table names, column names, or `ASC`/`DESC` keywords. Never do this:
 
 ```java
-// Không an toàn: sortField bị nối trực tiếp vào SQL.
+// Unsafe: sortField is concatenated directly into SQL.
 String sql = "SELECT id, email FROM account ORDER BY " + sortField;
 ```
 
-Thay bằng allowlist mapping từ lựa chọn công khai sang identifier cố định:
+Instead, use an allowlist mapping from public choices to fixed identifiers:
 
 ```java
 private static final Map<String, String> SORT_COLUMNS = Map.of(
@@ -157,13 +157,13 @@ String sql = "SELECT id, email FROM account ORDER BY "
         + column + " " + direction;
 ```
 
-Giá trị được ghép vào câu lệnh chỉ đến từ allowlist do server định nghĩa. `descending` cần được parse thành boolean/enum, không nối nguyên văn chuỗi direction từ client. Nếu có nhiều lựa chọn sort, hãy dùng enum hoặc map tĩnh thay vì regex kiểm tra identifier tùy ý.
+Values interpolated into the query come strictly from server-defined allowlists. `descending` must be parsed into a boolean/enum, never concatenated directly as a client string. When multiple sort options exist, use enums or static maps instead of regexes attempting to validate arbitrary identifiers.
 
-## 6. NoSQL injection và query operator
+## 6. NoSQL injection and query operators
 
-NoSQL không đồng nghĩa với không có injection. Rủi ro xuất hiện khi ứng dụng nhận object JSON do client gửi rồi chuyển thẳng thành filter/query, hoặc ghép chuỗi vào biểu thức query.
+NoSQL does not mean injection-free. Risk arises when applications accept client-sent JSON objects and pass them directly into filters/queries, or concatenate strings into query expressions.
 
-Ví dụ một endpoint đăng nhập nhận body:
+For example, a login endpoint receives:
 
 ```json
 {
@@ -172,9 +172,9 @@ Ví dụ một endpoint đăng nhập nhận body:
 }
 ```
 
-Nếu server chuyển object `password` trực tiếp vào MongoDB filter, một operator như `$ne` có thể được diễn giải thành điều kiện truy vấn thay vì giá trị mật khẩu. Regex chỉ chặn một vài tên operator sẽ không bao phủ toàn bộ cú pháp và operator của database.
+If the server passes the `password` object directly into a MongoDB filter, an operator like `$ne` can be evaluated as a query condition instead of a password string. A regex blocking a few operator names cannot cover the database's full syntax and operator set.
 
-Hãy thiết kế DTO với kiểu dữ liệu cụ thể và tự tạo query từ field được phép:
+Design DTOs with concrete types and build queries from allowed fields:
 
 ```java
 public record LoginRequest(
@@ -183,29 +183,29 @@ public record LoginRequest(
 }
 ```
 
-Repository phải nhận `String` đã validate và dùng API query có cấu trúc. Không nhận filter JSON tùy ý từ client trừ khi sản phẩm thật sự cần một query language; khi đó phải xây dựng grammar giới hạn, allowlist field/operator, giới hạn độ sâu/số điều kiện và kiểm thử policy.
+Repositories must accept validated `String`s and use structured query APIs. Do not accept arbitrary filter JSON from clients unless the product genuinely needs a query language; in that case, build a restricted grammar, allowlist fields/operators, bound depth/condition count, and test the policy thoroughly.
 
-Các điểm cần chú ý:
+Key points:
 
-- Không bind trực tiếp request JSON vào query document hoặc object persistence có thể chứa operator.
-- Chỉ cho phép các field và operator đã công bố trong API contract.
-- Không cho client tự chọn collection, database, aggregation stage hoặc JavaScript expression tùy ý.
-- Giới hạn độ sâu filter, số điều kiện, kích thước mảng và chi phí truy vấn.
-- Dùng credential database với quyền tối thiểu và giới hạn tenant trong query.
+- Never bind request JSON directly into query documents or persistence objects that can interpret operators.
+- Allow only fields and operators published in the API contract.
+- Never let clients pick arbitrary collections, databases, aggregation stages, or JavaScript expressions.
+- Bound filter depth, condition count, array sizes, and query cost.
+- Use least-privilege database credentials and enforce tenant scoping in queries.
 
-## 7. OS command injection: tránh gọi shell
+## 7. OS command injection: avoid invoking a shell
 
-Nếu API cho phép chuyển đổi file, nén dữ liệu hoặc gọi công cụ hệ thống, không ghép input vào command string rồi chạy qua shell:
+If an API converts files, compresses data, or invokes system tools, never concatenate input into a command string and pass it through a shell:
 
 ```java
-// Không an toàn: userInput có thể thay đổi cú pháp shell.
+// Unsafe: userInput can alter shell syntax.
 Runtime.getRuntime().exec("convert " + userInput + " output.png");
 ```
 
-Ưu tiên API thư viện để xử lý file. Nếu buộc phải gọi chương trình ngoài, chỉ định executable cố định và truyền từng argument riêng:
+Prefer library APIs for file processing. If invoking an external program is unavoidable, specify a fixed executable and pass each argument separately:
 
 ```java
-Path input = resolveAllowedInput(uploadId); // Tra từ metadata server-side.
+Path input = resolveAllowedInput(uploadId); // Look up from server-side metadata.
 Path output = createServerSideOutputPath();
 
 ProcessBuilder builder = new ProcessBuilder(
@@ -218,55 +218,55 @@ builder.redirectErrorStream(true);
 Process process = builder.start();
 ```
 
-Ví dụ cần điều chỉnh theo chương trình cụ thể: không phải công cụ nào cũng hỗ trợ `--` để kết thúc option parsing. `ProcessBuilder` truyền argument riêng và không tự gọi shell, nhưng vẫn cần kiểm soát executable, đường dẫn file, option, quyền filesystem, timeout, output size và exit code. Không lấy một đường dẫn tùy ý từ client rồi đưa thẳng vào process.
+Adapt this example to the specific tool: not every binary supports `--` to terminate option parsing. `ProcessBuilder` passes arguments separately without invoking a shell, yet you must still control the executable, file paths, options, filesystem permissions, timeouts, output sizes, and exit codes. Never pass an arbitrary client-supplied path straight into a process.
 
-Nếu ứng dụng thực sự phải hỗ trợ một tùy chọn, ánh xạ lựa chọn của client sang enum/flag cố định. Kiểm tra file nằm trong thư mục cho phép sau khi resolve canonical path, ngăn path traversal và symlink escape theo mô hình triển khai.
+If the application genuinely needs to support an option, map the client choice to a fixed enum/flag. Verify files reside within an allowed directory after resolving canonical paths, preventing path traversal and symlink escapes per deployment model.
 
-## 8. LDAP, HTML, template và các ngữ cảnh khác
+## 8. LDAP, HTML, templates, and other contexts
 
-### LDAP filter
+### LDAP filters
 
-LDAP filter có ký tự đặc biệt và quy tắc escape riêng. Không nối username/email trực tiếp vào filter và không tự viết regex để xóa dấu `*`, `(`, `)`, `\\` hoặc NUL. Dùng thư viện/API tạo filter có escaping đúng chuẩn, giới hạn field có thể tìm kiếm và không cho client cung cấp cả filter expression.
+LDAP filters have special characters and dedicated escaping rules. Never concatenate usernames/emails directly into filters, and never write your own regex to strip `*`, `(`, `)`, `\\`, or `NUL`. Use filter-building libraries/APIs with compliant escaping, restrict searchable fields, and never let clients supply raw filter expressions.
 
-### HTML và JavaScript
+### HTML and JavaScript
 
-Đầu vào hợp lệ vẫn có thể chứa nội dung cần encode khi hiển thị. Ví dụ tên hiển thị `A&B` là dữ liệu hợp lệ, nhưng khi đưa vào HTML phải được encode theo ngữ cảnh. Dùng template engine có auto-escaping và không tắt cơ chế này khi không cần thiết.
+Valid input may still require encoding when displayed. For instance, a display name `A&B` is valid data, yet placing it into HTML requires context-aware encoding. Use template engines with auto-escaping and do not disable it unnecessarily.
 
-- HTML text node: HTML entity encoding.
-- HTML attribute: attribute encoding và đặt giá trị trong dấu nháy.
-- URL trong thuộc tính: validate scheme/host theo nghiệp vụ và encode thành phần URL phù hợp.
-- JavaScript: tránh chèn dữ liệu vào inline script; truyền qua JSON serialization an toàn hoặc DOM API như `textContent`.
-- CSS: tránh ghép dữ liệu tùy ý vào selector/style; dùng API/allowlist giá trị.
+- HTML text nodes: HTML entity encoding.
+- HTML attributes: attribute encoding with quoted attribute values.
+- URLs inside attributes: validate scheme/host per business logic and URL-encode components properly.
+- JavaScript: avoid injecting data into inline scripts; pass via safe JSON serialization or DOM APIs like `textContent`.
+- CSS: avoid splicing arbitrary data into selectors/styles; use safe APIs/value allowlists.
 
-HTML encoding không thay thế URL validation, và URL encoding không thay thế JavaScript string encoding. Cần biết dữ liệu đang được đặt vào vị trí nào.
+HTML encoding does not replace URL validation, and URL encoding does not replace JavaScript string encoding. Always know the exact context where data is placed.
 
 ### Template injection
 
-Không cho user cung cấp nội dung template hoặc expression rồi chạy trong engine có quyền truy cập object, file, class hay service. Nếu sản phẩm cho phép template tùy biến, dùng engine/sandbox có giới hạn chức năng, context dữ liệu tối thiểu, timeout và quota. Regex loại `${...}` hoặc `{{...}}` không thể mô phỏng đầy đủ ngữ pháp của mọi template engine.
+Never let users supply template content or expressions executed in an engine with access to objects, files, classes, or services. If a product supports customizable templates, use a restricted sandbox engine with minimal data context, timeouts, and quotas. Regexes blocking `${...}` or `{{...}}` cannot faithfully model every template engine's grammar.
 
-### XML và parser
+### XML and parsers
 
-Khi nhận XML, cấu hình parser tắt external entity và external DTD nếu nghiệp vụ không cần. Giới hạn kích thước, độ sâu và số node để giảm XML entity expansion hoặc tiêu thụ tài nguyên. Regex xóa `DOCTYPE` không phải biện pháp thay thế cấu hình an toàn của parser.
+When accepting XML, configure parsers to disable external entities and external DTDs if unneeded. Bound size, depth, and node counts to mitigate XML entity expansion or resource exhaustion. A regex stripping `DOCTYPE` is no substitute for safe parser configuration.
 
-## 9. URL, SSRF và validation theo cấu trúc
+## 9. URLs, SSRF, and structural validation
 
-Một API có thể nhận URL để tải ảnh, xem trước link, gọi webhook hoặc import dữ liệu. URL là cấu trúc gồm scheme, authority, hostname, port, path, query và fragment; regex đơn giản thường không xử lý chính xác các biến thể encoding, IPv6, userinfo, redirect hoặc cách parser diễn giải hostname.
+An API may accept URLs to fetch images, preview links, invoke webhooks, or import data. A URL is a structured value comprising scheme, authority, hostname, port, path, query, and fragment; simple regexes fail to handle encoding variants, IPv6, userinfo, redirects, or parser hostname interpretations accurately.
 
-Nếu server truy cập URL do người dùng cung cấp:
+If the server accesses user-supplied URLs:
 
-- Chỉ cho phép scheme cần thiết, thường là `https` (và `http` nếu nghiệp vụ thực sự cần).
-- Ưu tiên allowlist hostname/đích đến nếu danh sách có thể xác định.
-- Parse URL bằng thư viện chuẩn; từ chối userinfo, hostname rỗng, port không được phép và định dạng không hợp lệ.
-- Phân giải DNS và chặn loopback, private, link-local, multicast, reserved và địa chỉ metadata; tính đến IPv4-mapped IPv6 và nhiều bản ghi DNS.
-- Kiểm tra lại địa chỉ đích tại thời điểm kết nối để giảm DNS rebinding/TOCTOU; giới hạn outbound bằng network egress policy.
-- Tắt redirect hoặc kiểm tra lại từng redirect target; không cho redirect đến mạng nội bộ.
-- Đặt timeout, giới hạn response size, số redirect và loại nội dung.
+- Allow only needed schemes, typically `https` (and `http` only if genuinely required).
+- Prefer hostname/destination allowlists when destinations can be enumerated.
+- Parse URLs using a standard library; reject userinfo, empty hostnames, disallowed ports, and malformed formats.
+- Resolve DNS and block loopback, private, link-local, multicast, reserved, and metadata addresses; account for IPv4-mapped IPv6 and multiple DNS records.
+- Re-verify the destination IP at connection time to mitigate DNS rebinding/TOCTOU; restrict outbound traffic via network egress policies.
+- Disable redirects or re-validate every redirect target; disallow redirects into internal networks.
+- Enforce timeouts, response size limits, redirect limits, and content type checks.
 
-Regex có thể kiểm tra một quy ước URL đơn giản trong sản phẩm, nhưng không thể thay thế URL parser, DNS/IP policy và network egress control. Không dùng một lần kiểm tra hostname rồi để HTTP client tự phân giải/kết nối theo cách khác.
+A regex can enforce a simple product URL convention, but it cannot replace a URL parser, DNS/IP policy, and network egress controls. Never validate a hostname once and then let an HTTP client re-resolve and connect independently.
 
-## 10. Validation ở biên API với Spring
+## 10. Validation at the API boundary with Spring
 
-DTO nên thể hiện hợp đồng dữ liệu bằng kiểu rõ ràng và constraint phù hợp:
+DTOs should express the data contract with explicit types and appropriate constraints:
 
 ```java
 public record CreateTransferRequest(
@@ -280,7 +280,7 @@ public record CreateTransferRequest(
 }
 ```
 
-Controller kích hoạt Bean Validation:
+Controller triggering Bean Validation:
 
 ```java
 @PostMapping("/api/transfers")
@@ -292,57 +292,57 @@ public ResponseEntity<TransferDto> createTransfer(
 }
 ```
 
-Bean Validation giúp kiểm tra kiểu, độ dài, format và range ở biên API. Nó không chứng minh account đích tồn tại, người gọi có quyền chuyển tiền, số dư đủ hoặc giao dịch hợp lệ theo trạng thái. Những điều kiện này phải được kiểm tra ở service/domain và trong transaction thích hợp.
+Bean Validation verifies types, lengths, formats, and ranges at the API boundary. It does not prove the destination account exists, the caller is authorized to transfer funds, the balance is sufficient, or the transaction is valid in the current state. Those conditions must be checked in the service/domain layer within an appropriate transaction.
 
-Với dữ liệu dạng enum, dùng enum type thay vì chuỗi tự do. Với số lượng, page size và độ sâu lồng nhau, đặt giới hạn nhỏ theo nghiệp vụ. Với field không được phép client điều khiển như `tenantId`, `ownerId`, `role`, `balance` hoặc `status`, loại khỏi request DTO thay vì nhận rồi cố xóa bằng regex.
+For enum-like data, use enum types instead of free-form strings. For quantities, page sizes, and nesting depths, set tight business bounds. For fields clients must never control—such as `tenantId`, `ownerId`, `role`, `balance`, or `status`—omit them from input DTOs rather than accepting and stripping them via regex.
 
-## 11. Lỗi thường gặp khi dùng regex như bộ lọc injection
+## 11. Common pitfalls of using regex as an injection filter
 
-| Cách làm sai | Vì sao không hiệu quả | Cách thay thế |
+| Wrong approach | Why it fails | Proper alternative |
 |---|---|---|
-| Xóa dấu nháy đơn trước khi chạy SQL | SQL có nhiều cú pháp và ngữ cảnh; dữ liệu có thể vẫn thay đổi query. | Prepared statement/parameterized query. |
-| Chặn chuỗi `OR 1=1` | Có nhiều biểu thức tương đương và encoding khác. | Tách code/data; parameterize. |
-| Chỉ cho phép chữ/số rồi nối vào SQL | Identifier/keyword vẫn có thể nguy hiểm; dữ liệu hợp lệ không đồng nghĩa query an toàn. | Bind giá trị; allowlist identifier. |
-| Chặn `;` để chống nhiều câu lệnh | Injection có thể xảy ra trong một câu lệnh duy nhất. | Dùng API truy vấn an toàn. |
-| Xóa `$` hoặc `{}` để chống NoSQL/template injection | Không bao phủ grammar/operator; phá dữ liệu hợp lệ. | DTO typed, query builder allowlist, sandbox template. |
-| Escape HTML bằng regex | Không biết dữ liệu nằm trong text, attribute, URL hay script context. | Context-aware output encoding và template auto-escaping. |
-| Regex hostname để chống SSRF | Bỏ sót DNS, IP notation, redirect, IPv6 và rebinding. | URL parser, DNS/IP validation, redirect policy và egress controls. |
-| Dùng regex phức tạp trên chuỗi không giới hạn | Có thể gây ReDoS. | Giới hạn input và pattern đơn giản/hiệu quả. |
+| Stripping single quotes before SQL | SQL has many syntax rules and contexts; data can still alter queries. | Prepared statements/parameterized queries. |
+| Blocking `OR 1=1` | Many equivalent expressions and encodings exist. | Separate code/data; parameterize. |
+| Allowing only alphanumeric characters before SQL concatenation | Identifiers/keywords can still be dangerous; valid data does not make concatenation safe. | Bind values; allowlist identifiers. |
+| Blocking `;` to stop stacked queries | Injection can occur within a single statement. | Use safe query APIs. |
+| Stripping `$` or `{}` against NoSQL/template injection | Misses full grammar/operators; corrupts valid data. | Typed DTOs, allowlisted query builders, sandboxed templates. |
+| Escaping HTML with regex | Unaware of text, attribute, URL, or script contexts. | Context-aware output encoding and template auto-escaping. |
+| Regexing hostnames against SSRF | Misses DNS, IP notations, redirects, IPv6, and rebinding. | URL parsers, DNS/IP validation, redirect policies, and egress controls. |
+| Running complex regexes on unbounded strings | Can cause ReDoS. | Bound input and use simple/efficient patterns. |
 
-## 12. Kiểm thử injection và validation
+## 12. Testing injection and validation
 
-Kiểm thử nên tập trung vào việc payload có thể thay đổi cấu trúc lệnh hoặc vượt hợp đồng dữ liệu hay không. Dùng môi trường test, dữ liệu giả và tài khoản có quyền thấp.
+Testing should verify whether payloads can alter statement structure or violate the data contract. Use test environments, synthetic data, and low-privilege accounts.
 
-| Nhóm test | Dữ liệu/thao tác | Kết quả mong đợi |
+| Test category | Data/action | Expected result |
 |---|---|---|
-| Schema validation | Thiếu field, sai kiểu, chuỗi quá dài, số ngoài range, enum lạ. | Request bị từ chối rõ ràng trước xử lý nghiệp vụ. |
-| SQL injection | Dấu nháy, comment, biểu thức logic và payload SQL trong field tìm kiếm. | Được bind như dữ liệu; không đổi cấu trúc query. |
-| Dynamic identifier | Gửi tên cột/table hoặc sort direction ngoài allowlist. | Bị từ chối; không ghép input tùy ý vào SQL. |
-| NoSQL operator | Gửi object thay cho scalar, field `$ne`, `$where` hoặc aggregation stage lạ. | DTO/type validation từ chối; query chỉ dùng field/operator cho phép. |
-| OS command | Dấu phân tách shell, option prefix, path traversal và tên file bất thường. | Không thực thi shell syntax; chỉ xử lý file/option đã cho phép. |
-| LDAP | Dấu ngoặc, wildcard, backslash và NUL trong field tìm kiếm. | Filter được tạo bằng API escaping an toàn; không đổi cấu trúc ngoài ý muốn. |
-| XSS/output encoding | Chuỗi chứa markup/script-like input ở text, attribute và URL. | Hiển thị như dữ liệu; không thực thi script. |
-| Template/XML | Expression, directive, external entity và cấu trúc lồng sâu. | Không thực thi template ngoài quyền; parser tắt external entity và áp giới hạn. |
-| SSRF | Loopback, private IP, IPv6, hostname nhiều bản ghi, redirect và DNS thay đổi. | Request bị từ chối hoặc chỉ đến đích allowlist. |
-| ReDoS | Chuỗi dài gần khớp với regex. | Thời gian xử lý bị giới hạn và không làm cạn tài nguyên. |
-| Authorization | Giá trị đúng định dạng nhưng trỏ đến account/tenant không có quyền. | Bị từ chối bởi policy; validation không thay thế authorization. |
+| Schema validation | Missing fields, wrong types, oversized strings, out-of-range numbers, unknown enums. | Request rejected clearly before business processing. |
+| SQL injection | Quotes, comments, logical expressions, and SQL payloads in search fields. | Bound strictly as data; query structure unchanged. |
+| Dynamic identifiers | Column/table names or sort directions outside the allowlist. | Rejected; arbitrary input never concatenated into SQL. |
+| NoSQL operators | Objects instead of scalars, `$ne`, `$where`, or unknown aggregation stages. | Rejected by DTO/type validation; queries use only allowed fields/operators. |
+| OS commands | Shell separators, option prefixes, path traversal, and unusual filenames. | No shell syntax executed; only allowed files/options processed. |
+| LDAP | Parentheses, wildcards, backslashes, and `NUL` in search fields. | Filters built with safe escaping APIs; structure unchanged. |
+| XSS/output encoding | Strings containing markup/script-like input in text, attributes, and URLs. | Rendered as data; no script execution. |
+| Templates/XML | Expressions, directives, external entities, and deep nesting. | No unauthorized template execution; parsers disable external entities and enforce limits. |
+| SSRF | Loopback, private IPs, IPv6, multi-record hostnames, redirects, and DNS changes. | Requests rejected or restricted to allowlisted destinations. |
+| ReDoS | Long strings nearly matching the regex. | Processing time bounded; resources not exhausted. |
+| Authorization | Well-formatted values pointing to unauthorized accounts/tenants. | Rejected by policy; validation does not replace authorization. |
 
-Ngoài response code, kiểm tra tác dụng phụ: query không đọc thêm bản ghi, không sửa/xóa dữ liệu, không phát lệnh ngoài, không tạo outbound request ngoài allowlist và không phát sinh CPU/time bất thường. Ghi nhận request ID và loại validation thất bại nhưng không log nguyên payload nhạy cảm.
+Beyond response codes, verify side effects: queries must not read extra records, data must not be modified/deleted, no external commands must run, no outbound requests may leave the allowlist, and no abnormal CPU/time spikes may occur. Record request IDs and failed validation types without logging sensitive raw payloads.
 
-## 13. Checklist cho từng input và sink
+## 13. Checklist for each input and sink
 
-- [ ] API có giới hạn body size, độ dài chuỗi, số phần tử và độ sâu dữ liệu?
-- [ ] Request được parse bằng parser chuẩn thay vì regex tự mô phỏng grammar?
-- [ ] Canonicalization/decoding được thực hiện theo một quy tắc nhất quán, không decode lặp?
-- [ ] DTO có kiểu, required field, enum, range và format rõ ràng?
-- [ ] Field nhạy cảm hoặc server-owned bị loại khỏi input DTO hoặc được kiểm soát riêng?
-- [ ] Mọi giá trị SQL/JPQL được bind bằng parameter; identifier động lấy từ allowlist?
-- [ ] NoSQL query được tạo từ field/operator cho phép, không nhận query object tùy ý?
-- [ ] Lệnh hệ điều hành tránh shell và dùng executable/argument cố định, đường dẫn được kiểm soát?
-- [ ] HTML/template/LDAP/XML dùng parser, encoder hoặc API chuyên dụng đúng ngữ cảnh?
-- [ ] URL do người dùng cung cấp được kiểm tra bằng parser, DNS/IP policy, redirect policy và egress control?
-- [ ] Regex được giới hạn kích thước và tránh ReDoS?
-- [ ] Authorization và tenant/object policy được thực hiện độc lập với validation?
-- [ ] Có kiểm thử payload biến thể và kiểm tra tác dụng phụ ở từng sink?
+- [ ] Does the API bound body size, string lengths, element counts, and data depth?
+- [ ] Are requests parsed using standard parsers instead of regexes mimicking grammars?
+- [ ] Is canonicalization/decoding applied under one consistent rule without repeated decoding?
+- [ ] Do DTOs define explicit types, required fields, enums, ranges, and formats?
+- [ ] Are sensitive or server-owned fields excluded from input DTOs or controlled separately?
+- [ ] Are all SQL/JPQL values parameterized, with dynamic identifiers mapped from allowlists?
+- [ ] Are NoSQL queries built from allowed fields/operators rather than accepting arbitrary query objects?
+- [ ] Do OS operations avoid shells and use fixed executables/arguments with controlled paths?
+- [ ] Do HTML/templates/LDAP/XML use context-appropriate parsers, encoders, or dedicated APIs?
+- [ ] Are user-supplied URLs validated via parsers, DNS/IP policies, redirect policies, and egress controls?
+- [ ] Are regexes input-bounded and free from ReDoS patterns?
+- [ ] Are authorization and tenant/object policies enforced independently of validation?
+- [ ] Are variant payloads and sink-level side effects covered by tests?
 
-Regex là công cụ hữu ích để nhận diện một định dạng đầu vào có giới hạn. Nó không thể thay thế parser, parameterized query, allowlist, output encoding hay policy mạng. Phòng chống injection hiệu quả bắt đầu bằng việc giữ ranh giới code/data ở đúng nơi thực thi, xác thực đầu vào theo hợp đồng, giới hạn tài nguyên và kiểm thử mọi sink mà dữ liệu không tin cậy có thể đi tới.
+Regexes are helpful tools for recognizing bounded input formats. They cannot replace parsers, parameterized queries, allowlists, output encoding, or network policies. Effective injection prevention starts with preserving the code/data boundary at each execution sink, validating inputs against contracts, bounding resources, and testing every sink untrusted data can reach.

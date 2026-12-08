@@ -1,120 +1,120 @@
-# Lợi ích, đánh đổi và những bài toán không nên dùng AOP
+# Benefits, Trade-Offs, and Problems Unsuited for AOP
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận ra một *cross-cutting concern* (mối quan tâm xuyên suốt) và giải thích vì sao AOP có thể giúp xử lý nó.
-- Cân nhắc lợi ích về tổ chức mã nguồn, tính nhất quán và khả năng thay đổi chính sách so với chi phí về luồng chạy, kiểm thử, hiệu năng và độ tin cậy.
-- Phân biệt một chính sách kỹ thuật phù hợp với AOP và một quy tắc nghiệp vụ cần xuất hiện tường minh trong mã.
-- Lựa chọn có cơ sở giữa AOP, lời gọi trực tiếp, decorator, interceptor và các cơ chế có biên rõ ràng khác.
+- Recognize a *cross-cutting concern* and explain why AOP can help address it.
+- Weigh benefits in code organization, consistency, and policy evolution against costs in control flow, testing, performance, and reliability.
+- Distinguish a technical policy suitable for AOP from a business rule that should appear explicitly in code.
+- Choose rationally among AOP, direct calls, decorators, interceptors, and other mechanisms with clear boundaries.
 
-## 1. Đặt AOP đúng vị trí
+## 1. Putting AOP in Its Proper Place
 
-**Aspect-Oriented Programming (AOP)** giúp tập trung chính sách dùng chung xuất hiện ở nhiều điểm của chương trình, nhằm giảm mã phân tán (*scattering*) và trách nhiệm đan xen với nghiệp vụ (*tangling*). Chẳng hạn, bộ đo thời gian có thể chọn một nhóm thao tác rồi ghi độ trễ khi chúng kết thúc, thay vì mỗi phương thức tự đặt đồng hồ.
+**Aspect-Oriented Programming (AOP)** helps centralize shared policies appearing across multiple points of a program, reducing scattered code (*scattering*) and mixed responsibilities with business logic (*tangling*). For instance, a timer can select a group of operations and record latency when they finish, instead of every method placing its own clock.
 
-Ở mức tối thiểu, **join point** là sự kiện được cơ chế hỗ trợ, **pointcut** là điều kiện chọn sự kiện, **advice** là hành vi áp dụng, **aspect** là đơn vị chứa chính sách, và **weaving/interception** là cách kết hợp hành vi vào đường thực thi. AOP là mô hình chứ không phải một công nghệ duy nhất: proxy và dệt bytecode có các giới hạn khác nhau.
+At minimum, a **join point** is an event supported by the mechanism, a **pointcut** is a condition selecting events, **advice** is the applied behavior, an **aspect** is the unit containing the policy, and **weaving/interception** is how behavior is combined into execution paths. AOP is a paradigm rather than a single technology: proxies and bytecode weaving have different limitations.
 
-**Điều kiện để lợi ích có thật:** chính sách phải có cùng ý nghĩa tại những điểm đã chọn, pointcut phải đủ chính xác, và toàn bộ đường gọi, kết quả, lỗi, side effect phải được kiểm chứng. Chỉ giảm số dòng mã không bảo đảm thiết kế tốt hơn.
+**Conditions for real benefit:** the policy must have the same meaning at the selected points, pointcuts must be sufficiently accurate, and all call paths, results, errors, and side effects must be verified. Reducing line count alone does not guarantee better design.
 
-## 2. AOP có thể mang lại lợi ích gì?
+## 2. What Benefits Can AOP Bring?
 
-### 2.1. Giảm mã lặp cho chính sách xuyên suốt
+### 2.1. Reducing duplicated code for cross-cutting policies
 
-Giả sử nhiều nghiệp vụ cần cùng bộ quy tắc ghi nhận thông tin: thời điểm, loại thao tác, mã tương quan và kết quả thành công/thất bại. Sao chép đoạn ghi nhận vào từng phương thức dễ khiến phiên bản không đồng nhất, khó sửa và khó phát hiện chỗ bị quên. Đặt chính sách trong một aspect thích hợp giúp sửa một nơi và áp dụng có hệ thống.
+Suppose many operations need the same set of information-recording rules: timestamp, operation type, correlation ID, and success/failure outcome. Copying recording blocks into each method easily leads to inconsistent versions, hard edits, and missed spots. Placing the policy in an appropriate aspect allows editing in one place and applying systematically.
 
-Nhưng **ít dòng mã hơn không tự động đồng nghĩa với thiết kế tốt hơn**. Nếu hai thao tác có yêu cầu kiểm toán khác nhau về dữ liệu nhạy cảm, điều kiện thành công hoặc mức độ bắt buộc, gộp chúng vào cùng một aspect có thể che mất sự khác biệt.
+However, **fewer lines of code do not automatically mean better design**. If two operations have different audit requirements regarding sensitive data, success criteria, or strictness, merging them into one aspect can obscure differences.
 
-### 2.2. Tách chính sách kỹ thuật khỏi câu chuyện nghiệp vụ
+### 2.2. Separating technical policy from the business story
 
-Một phương thức xử lý đơn hàng nên dễ đọc như các bước xử lý đơn hàng. Việc đo độ trễ hay gắn mã theo dõi thường là chính sách quan sát, không phải bước quyết định đơn có hợp lệ hay không. Tách hành vi này giúp mã nghiệp vụ dễ đọc hơn và giảm điểm cần sửa khi thay đổi công cụ quan sát.
+An order-processing method should read like order-processing steps. Measuring latency or attaching trace IDs is usually an observability policy, not a step deciding whether the order is valid. Separating this behavior makes business code easier to read and reduces places to edit when observability tools change.
 
-Cần giữ ranh giới: **quyết định giảm giá, tính phí, xác định quyền sở hữu dữ liệu hay chuyển trạng thái đơn hàng là hành vi nghiệp vụ**, kể cả khi quy tắc xuất hiện ở nhiều nơi. Việc “dùng lại được” không đủ để biến nó thành aspect.
+Preserve the boundary: **discount decisions, fee calculations, data ownership checks, or order state transitions are business behaviors**, even when rules appear in many places. Being "reusable" is not enough to make something an aspect.
 
-### 2.3. Tăng tính nhất quán tại biên có hợp đồng rõ
+### 2.3. Increasing consistency at well-contracted boundaries
 
-Các điểm vào/ra được xác định ổn định là nơi chính sách kỹ thuật có khả năng áp dụng đồng đều: chuẩn hóa thông tin log, đếm số lần gọi, gắn dấu vết, hoặc kiểm tra quy định đầu vào thống nhất. AOP hữu ích nhất khi:
+Stably defined entry/exit points are where technical policies can apply uniformly: standardizing log metadata, counting invocations, attaching traces, or validating uniform input rules. AOP is most useful when:
 
-1. Các điểm áp dụng được định nghĩa bằng tiêu chí ổn định, có thể kiểm tra.
-2. Hành vi bổ sung có cùng ý nghĩa tại mọi điểm được chọn.
-3. Có thể mô tả hợp đồng trước/sau mà không cần biết toàn bộ bên trong nghiệp vụ.
-4. Nhóm phát triển có khả năng quan sát và kiểm thử mã được kết hợp sau weaving.
+1. Application points are defined by stable, testable criteria.
+2. Additional behavior has the same meaning at all selected points.
+3. Before/after contracts can be described without knowing all internal business details.
+4. The development team can observe and test code combined after weaving.
 
-### 2.4. Thay đổi hoặc tắt chính sách tập trung
+### 2.4. Changing or toggling policies centrally
 
-Khi cần đổi định dạng log hay cách ghi đo lường, thay đổi ở một aspect có thể giảm số vị trí sửa thủ công. Việc bật/tắt có kiểm soát cũng hữu ích cho đo đạc. Tuy nhiên, tính tập trung kéo theo **phạm vi tác động rộng**: một lỗi trong aspect có thể ảnh hưởng hàng trăm lời gọi cùng lúc. Cần có chủ sở hữu, kiểm thử tích hợp và kế hoạch khôi phục tương xứng.
+When log formats or metric recording methods must change, editing one aspect can reduce manual edits. Controlled toggling is also helpful for measurement. However, centralization brings **a wide blast radius**: one bug in an aspect can affect hundreds of calls at once. Clear ownership, integration testing, and rollback plans are needed accordingly.
 
-## 3. Các đánh đổi thường bị đánh giá thấp
+## 3. Trade-Offs Often Underestimated
 
-### 3.1. Luồng điều khiển không còn hiển thị đầy đủ tại nơi gọi
+### 3.1. Control flow is no longer fully visible at call sites
 
-Nhìn vào `service.execute()` không cho biết trước và sau nó còn chạy advice nào, thứ tự gì, có bị thay tham số/kết quả hoặc chặn ngoại lệ hay không. Người bảo trì phải hiểu cả phương thức, pointcut, thứ tự aspect và cơ chế weaving.
+Looking at `service.execute()` does not reveal which advice runs before or after it, in what order, or whether arguments/results are altered or exceptions blocked. Maintainers must understand the method, pointcuts, aspect ordering, and weaving mechanism together.
 
-Hệ quả thực tế:
+Practical consequences:
 
-- Stack trace có thêm lớp proxy hoặc frame do công cụ sinh ra; gỡ lỗi có thể khó hơn.
-- Một thay đổi tên lớp, package, annotation hoặc chữ ký phương thức có thể làm pointcut đổi phạm vi mà mã nghiệp vụ vẫn biên dịch.
-- Khi nhiều aspect cùng bao quanh một điểm, thứ tự có thể thay đổi kết quả. Hai aspect độc lập trên giấy chưa chắc giao hoán trong thực thi.
+- Stack traces include extra proxy or tool-generated frames; debugging can be harder.
+- A change in class name, package, annotation, or method signature can silently shift pointcut scope while business code still compiles.
+- When multiple aspects wrap one point, ordering can alter outcomes. Two aspects independent on paper are not necessarily commutative at runtime.
 
-Ví dụ, nếu aspect A “ghi nhận thành công” chạy **trước** khi aspect B hoàn tất lưu trạng thái, log thành công có thể xuất hiện ngay cả khi B thất bại. Phải xác định rõ “thành công” nghĩa là advice hoàn thành, phương thức trả về hay giao dịch đã được xác nhận.
+For example, if aspect A "records success" **before** aspect B finishes persisting state, a success log can appear even if B fails. You must specify clearly whether "success" means advice completed, the method returned, or the transaction committed.
 
-### 3.2. Hành vi lỗi và hợp đồng phương thức có thể thay đổi
+### 3.2. Error behavior and method contracts can change
 
-Advice dạng *around* có quyền gọi tiếp, gọi nhiều lần hoặc không gọi phần nghiệp vụ tùy cơ chế. Nếu viết sai, nó có thể:
+*Around* advice has power to proceed, invoke multiple times, or skip the business logic depending on the mechanism. Written incorrectly, it can:
 
-- Bỏ qua một thao tác bắt buộc hoặc thực hiện lại tác vụ có tác dụng phụ.
-- Nuốt ngoại lệ, biến thất bại thành giá trị mặc định hoặc đổi kiểu ngoại lệ ngoài ý muốn.
-- Làm thay đổi cách xử lý `finally`, thời điểm giải phóng tài nguyên, thứ tự commit hoặc phản hồi tới bên gọi.
-- Làm rò rỉ dữ liệu nếu ghi nguyên tham số, kết quả, token hoặc thông tin định danh vào log.
+- Skip a mandatory operation or re-execute a task with side effects.
+- Swallow exceptions, turn failures into default values, or unintentionally alter exception types.
+- Change `finally` handling, resource-release timing, commit order, or responses to callers.
+- Leak data if raw arguments, results, tokens, or identifiers are logged.
 
-Cần coi advice bao quanh như mã điều khiển quan trọng, có hợp đồng và kiểm thử riêng. Đừng mặc định mọi hành vi có thể thêm “trong suốt”.
+Treat around advice as critical control code with its own contracts and tests. Never assume any behavior can be added "transparently."
 
-### 3.3. Chi phí hiệu năng và độ phức tạp vận hành
+### 3.3. Performance cost and operational complexity
 
-Can thiệp vào lời gọi có thể thêm chi phí chọn điểm, tạo proxy, đi qua nhiều advice, truy xuất ngữ cảnh, phân bổ bộ nhớ và ghi log/I/O. Mức chi phí thực tế tùy cơ chế, cấu hình, mức tối ưu của JVM và đường chạy. Không nên khẳng định AOP luôn chậm đáng kể hoặc luôn miễn phí.
+Intercepting calls can add point-matching overhead, proxy creation, traversing multiple pieces of advice, context lookups, memory allocations, and logging/I/O. Actual cost depends on mechanism, configuration, JVM optimization, and execution path. Do not claim AOP is always noticeably slow or always free.
 
-Ở đường nóng (*hot path*) chạy hàng triệu lần, thêm một thao tác tưởng nhỏ vào mọi lần gọi vẫn có thể trở thành nút thắt. Ngược lại, với một tác vụ cần truy vấn mạng, chi phí lời gọi trung gian có thể không đáng kể. **Đo độ trễ, throughput và cấp phát trên workload thật** trước khi kết luận.
+On a *hot path* running millions of times, adding a seemingly small operation to every call can still become a bottleneck. Conversely, for an operation performing network queries, intermediary call cost may be negligible. **Measure latency, throughput, and allocations under realistic workload** before concluding.
 
-### 3.4. Khả năng áp dụng phụ thuộc cơ chế
+### 3.4. Applicability depends on mechanism
 
-Trong mô hình proxy, lời gọi đi thẳng vào đối tượng đích có thể bỏ qua advice; lời gọi nội bộ `this.otherMethod()` có thể không đi qua proxy. Proxy dựa trên interface có giới hạn khác với proxy dựa trên lớp. Trong mô hình weaving vào bytecode, tập join point và giới hạn lại khác. Phương thức `final`, `private`, constructor, lambda, lời gọi bất đồng bộ hay lớp do công cụ sinh ra đều cần được đánh giá theo công nghệ cụ thể.
+In proxy models, direct calls to the target object can bypass advice; internal calls `this.otherMethod()` may not go through the proxy. Interface-based proxies have different limits than class-based proxies. In bytecode-weaving models, join-point sets and limits differ again. `final` or `private` methods, constructors, lambdas, async calls, or generated classes must all be evaluated for the specific technology.
 
-Điểm nguy hiểm là **tưởng chính sách đã bao phủ toàn hệ thống nhưng thực tế có đường gọi không được chặn**. Đây là rủi ro lớn nếu dùng aspect như lớp bảo vệ duy nhất cho dữ liệu hoặc hành động nhạy cảm.
+The danger is **assuming a policy covers the entire system when unintercepted paths actually exist**. This is a major risk if an aspect is used as the sole guard for sensitive data or actions.
 
-### 3.5. Khó kiểm thử, khó suy luận về concurrency và thứ tự
+### 3.5. Harder testing and reasoning about concurrency and ordering
 
-Unit test gọi trực tiếp một đối tượng có thể không kích hoạt aspect; chỉ integration test qua cơ chế wiring/weaving thực mới cho thấy hành vi đầy đủ. Các tác vụ bất đồng bộ còn có vấn đề truyền context giữa thread, callback hoặc điểm tiếp tục xử lý. Dựa vào `ThreadLocal` mà không có chiến lược truyền/đóng context có thể làm mất mã tương quan hoặc để sót trạng thái trên thread tái sử dụng.
+Unit tests calling an object directly may not trigger aspects; only integration tests through real wiring/weaving show full behavior. Asynchronous tasks also raise context propagation issues across threads, callbacks, or continuations. Relying on `ThreadLocal` without a propagation/cleanup strategy can drop correlation IDs or leak stale state onto reused threads.
 
-Ngoài kiểm thử “aspect có chạy”, cần kiểm thử cả **nơi aspect không được chạy**, đường lỗi, thứ tự nhiều aspect và trường hợp thực thi đồng thời.
+Besides testing "whether the aspect runs," test **where the aspect must not run**, error paths, multi-aspect ordering, and concurrent execution.
 
-### 3.6. Thay đổi diện rộng tạo rủi ro bảo trì
+### 3.6. Broad changes create maintenance risks
 
-Một pointcut quá rộng như “mọi phương thức public” có thể bao gồm cả mã mới thêm về sau. Thay đổi một advice ảnh hưởng nhiều đội hoặc module. Khi tiêu chí chọn dựa vào tên phương thức, việc refactor không kèm kiểm thử phạm vi có thể mở rộng/thu hẹp chính sách âm thầm.
+An overly broad pointcut like "all public methods" can pull in future code automatically. Changing one advice affects multiple teams or modules. When selection relies on method names, refactoring without scope tests can silently expand or shrink policy coverage.
 
-Hướng kiểm soát tốt hơn là phạm vi nhỏ, tiêu chí rõ, contract được công bố, test xác nhận tập điểm được chọn và review tác động trước khi đổi advice.
+Better control comes from narrow scope, clear criteria, published contracts, tests verifying selected points, and impact reviews before modifying advice.
 
-## 4. Những bài toán **không nên dùng AOP**
+## 4. Problems **Unsuited for AOP**
 
-| Bài toán | Vì sao AOP thường không phù hợp | Hướng phù hợp hơn |
+| Problem | Why AOP is usually unsuitable | Better direction |
 | --- | --- | --- |
-| Tính giá, chiết khấu, hạn mức, điều kiện chuyển trạng thái | Đây là quyết định nghiệp vụ cần thấy và giải thích trực tiếp trong luồng chính; mỗi tình huống có thể khác nhau. | Domain service, policy/strategy, state machine hoặc lời gọi tường minh. |
-| Điều phối quy trình gồm nhiều bước có thứ tự, rollback/bù trừ riêng | Hành vi quanh một join point không thể thay cho mô hình trạng thái và điều phối toàn quy trình. | Workflow/orchestrator, saga hoặc logic điều phối tường minh. |
-| Chỉ có một hoặc hai nơi cùng cần thêm xử lý | Độ phức tạp pointcut/weaving có thể lớn hơn lượng trùng lặp loại bỏ được. | Lời gọi hàm rõ ràng, helper hoặc decorator nhỏ. |
-| Mỗi lời gọi cần một ngoại lệ khác nhau | Một aspect dùng chung dễ chứa nhiều nhánh đặc biệt, làm chính sách khó hiểu và khó kiểm soát. | Interface rõ trách nhiệm, strategy hoặc cấu hình tường minh ngay tại nơi sử dụng. |
-| Kiểm tra quyền phụ thuộc dữ liệu và chủ thể của từng thao tác | Gắn một pointcut theo tên phương thức không đảm bảo mọi đường truy cập đều được bảo vệ; quy tắc sở hữu là bất biến nghiệp vụ. | Kiểm tra tại biên tin cậy và trong logic quyết định quyền; AOP chỉ có thể là lớp bổ sung đã được chứng minh phạm vi. |
-| Ghi kiểm toán bắt buộc phải thành công trước khi trả kết quả | Một advice kiểu “cố gắng ghi rồi bỏ qua lỗi” có thể làm mất bằng chứng; cần quy định rõ tính bền vững, thứ tự và xử lý lỗi. | Thiết kế giao dịch, outbox hoặc cơ chế ghi kiểm toán có hợp đồng đảm bảo cụ thể. |
-| Retry mọi ngoại lệ một cách tự động | Retry có thể thực hiện nhiều lần một tác dụng phụ như gửi tiền hay phát sự kiện, gây trùng lặp và bão tải. | Retry tường minh tại biên I/O, có phân loại lỗi, idempotency key, backoff, giới hạn lần thử. |
-| Cache mọi lời gọi chỉ vì muốn tăng tốc | Phương thức có side effect, phụ thuộc ngữ cảnh hoặc dữ liệu thay đổi không có semantics cache an toàn. | Thiết kế cache tường minh với khóa, TTL, bất biến và chiến lược vô hiệu hóa. |
-| Xử lý vòng lặp rất nóng hoặc đường cực kỳ nhạy độ trễ | Can thiệp mọi lần gọi có thể làm tăng chi phí hoặc tạo I/O không kiểm soát. | Đo lường bằng profiling/sampling, xử lý theo lô hoặc instrumentation được đánh giá riêng. |
-| Che giấu hành vi có ảnh hưởng hợp đồng API | Người gọi không biết được dữ liệu bị sửa, lỗi bị nuốt hoặc thao tác có thể bị thực hiện lại. | API tường minh, middleware có hợp đồng rõ hoặc hàm bao có tên cụ thể. |
+| Pricing, discounts, limits, state-transition conditions | These are business decisions that must be visible and explained directly in the main flow; each case may differ. | Domain service, policy/strategy, state machine, or explicit calls. |
+| Orchestrating multi-step workflows with custom rollback/compensation | Behavior around a single join point cannot replace state modeling and overall workflow coordination. | Workflow/orchestrator, saga, or explicit orchestration logic. |
+| Only one or two places need extra processing | Pointcut/weaving complexity may exceed the duplication removed. | Clear function calls, helpers, or small decorators. |
+| Each call needs a different exception | A shared aspect accumulates special-case branches, making policy hard to understand and control. | Clear interfaces, strategies, or explicit configuration at call sites. |
+| Permission checks depending on data and subject per operation | Attaching a name-based pointcut does not ensure every access path is protected; ownership rules are business invariants. | Enforce at trust boundaries and authorization logic; AOP can only be a scope-proven extra layer. |
+| Mandatory auditing that must succeed before returning results | A "best-effort log and ignore errors" advice can lose evidence; durability, ordering, and error handling must be specified. | Transactional design, outbox, or audit persistence with concrete delivery guarantees. |
+| Automatically retrying every exception | Retries can repeat side effects such as sending money or publishing events, causing duplicates and retry storms. | Explicit retries at I/O boundaries with error classification, idempotency keys, backoff, and retry limits. |
+| Caching every call merely for speed | Methods with side effects, context dependencies, or mutable data lack safe cache semantics. | Explicit caching design with keys, TTL, invariants, and invalidation strategy. |
+| Very hot loops or ultra-latency-sensitive paths | Intercepting every call can add overhead or uncontrolled I/O. | Profiling/sampling measurement, batching, or separately evaluated instrumentation. |
+| Hiding behavior that alters the API contract | Callers cannot tell that data is modified, errors are swallowed, or operations may re-run. | Explicit APIs, clearly contracted middleware, or specifically named wrappers. |
 
-**Dấu hiệu cảnh báo mạnh:** Nếu muốn hiểu tại sao kết quả nghiệp vụ là X mà bắt buộc phải mở một aspect “ẩn” mới thấy quy tắc quyết định X, có khả năng quy tắc đó đang nằm sai chỗ.
+**Strong warning sign:** If understanding why a business outcome is X requires opening a "hidden" aspect to find the rule deciding X, that rule is likely in the wrong place.
 
-## 5. Ví dụ Java 17: tiện lợi của can thiệp tập trung và giới hạn của proxy
+## 5. Java 17 Example: Convenience of Centralized Interception and Limits of Proxies
 
-Ví dụ dưới dùng **JDK dynamic proxy** để minh họa một phần ý tưởng AOP: chặn lời gọi qua interface và áp dụng hành vi audit trước/sau tại một điểm chung. Đây là ví dụ chạy độc lập bằng Java chuẩn, **không phải bộ AOP hoàn chỉnh**: không có ngôn ngữ pointcut hay weaving bytecode. Nó hữu ích để thấy ranh giới giữa chính sách xuyên suốt và logic nghiệp vụ.
+The example below uses a **JDK dynamic proxy** to illustrate one part of AOP thinking: intercepting interface calls and applying before/after audit behavior at one shared point. This is a standalone standard-Java example, **not a complete AOP framework**: there is no pointcut language or bytecode weaving. It is useful for seeing the boundary between cross-cutting policy and business logic.
 
-Tạo tệp `AopTradeoffDemo.java`:
+Create `AopTradeoffDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -164,14 +164,14 @@ public class AopTradeoffDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac AopTradeoffDemo.java
 java AopTradeoffDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 AUDIT before place
@@ -183,64 +183,64 @@ AUDIT failure place
 CALLER caught orderId required
 ```
 
-Phân tích:
+Analysis:
 
-- `DefaultOrderService` giữ quy tắc nghiệp vụ: mã đơn không được trống. Quy tắc này **không chuyển vào advice** chỉ vì mọi đơn đều cần nó.
-- Logic ghi nhận đặt tại một nơi. Cùng cơ chế bọc có thể dùng cho nhiều lời gọi qua interface đã chọn mà không lặp đoạn audit trong phương thức nghiệp vụ.
-- `Method.invoke` bọc ngoại lệ do phương thức đích ném trong `InvocationTargetException`. `throw ex.getCause()` giữ lại nguyên nhân để bên gọi nhận `IllegalArgumentException`, thay vì vô tình đổi hợp đồng lỗi.
-- `AUDIT success` chỉ chứng minh lời gọi trả về bình thường. Nó **không chứng minh** dữ liệu đã được lưu bền vững hay giao dịch đã commit; yêu cầu audit thực tế phải xác định điều kiện thành công.
-- Chỉ lời gọi qua `audited` được chặn. Gọi trực tiếp `target.place(...)` bỏ qua handler; lời gọi tự gọi trong lớp đích cũng không tự chuyển qua đối tượng proxy này. Đây là giới hạn của **cách proxy trong ví dụ**, không phải mọi dạng AOP.
-- Handler trong ví dụ chưa xử lý phân loại phương thức, lọc dữ liệu nhạy cảm, truy vết bất đồng bộ hoặc ghi audit bền vững. Không dùng nguyên xi làm chính sách bảo mật/kiểm toán production.
+- `DefaultOrderService` holds the business rule: order ID must not be blank. This rule is **not moved into advice** just because every order needs it.
+- Recording logic sits in one place. The same wrapping mechanism can serve multiple selected interface calls without duplicating audit code in business methods.
+- `Method.invoke` wraps exceptions thrown by the target method in `InvocationTargetException`. `throw ex.getCause()` preserves the original cause so callers receive `IllegalArgumentException`, instead of unintentionally changing the error contract.
+- `AUDIT success` only proves the call returned normally. It **does not prove** data was durably persisted or a transaction committed; real audit requirements must define success criteria.
+- Only calls through `audited` are intercepted. Calling `target.place(...)` directly bypasses the handler; self-calls inside the target class also do not pass through this proxy object. This is a limit of **the proxy approach in the example**, not of every form of AOP.
+- The example handler does not yet handle method filtering, sensitive-data filtering, async tracing, or durable audit persistence. Do not use it as-is as a production security/audit policy.
 
-Một bài toán **không phù hợp** để chuyển sang handler trên: khi tính tổng tiền đơn hàng, quy tắc “khách hạng A được giảm 10% nếu đơn thỏa điều kiện” nên nằm ở mô hình chính sách giá và được gọi tường minh trong tiến trình chốt giá. Nếu che trong advice của `place()`, hành vi tính tiền trở nên khó truy vết, khó thử các trường hợp biên và dễ bị bỏ qua khi đường xử lý đổi.
+A problem **unsuited** to move into the handler above: when computing order total, the rule "tier-A customers get a 10% discount if the order qualifies" belongs in a pricing policy model and should be called explicitly in the pricing flow. Hidden inside `place()` advice, pricing becomes hard to trace, hard to test for edge cases, and easy to miss when processing paths change.
 
-## 6. Chọn AOP hay phương án khác?
+## 6. Choosing AOP or Another Option?
 
-| Cách tổ chức | Nên cân nhắc khi | Đánh đổi chính |
+| Organization approach | When to consider | Main trade-off |
 | --- | --- | --- |
-| **Lời gọi trực tiếp / helper** | Số điểm áp dụng ít; tác động tới kết quả nghiệp vụ cần hiển thị. | Có thể lặp lời gọi ở nhiều nơi. |
-| **Decorator hoặc wrapper tường minh** | Muốn thêm hành vi cho một interface/đối tượng với chuỗi bọc rõ ràng. | Phải truyền và cấu hình wrapper; phạm vi gắn với đối tượng cụ thể. |
-| **Interceptor ở một biên có sẵn** | Hành vi thuộc ranh giới vào/ra cụ thể, như một pipeline xử lý yêu cầu hoặc thông điệp. | Phụ thuộc contract và phạm vi của pipeline. |
-| **AOP theo pointcut/advice** | Cùng một chính sách kỹ thuật xuất hiện ở nhiều điểm, tiêu chí chọn ổn định và cơ chế weaving đã được kiểm chứng. | Luồng thực thi ít tường minh hơn; phạm vi tác động, thứ tự và kiểm thử phức tạp hơn. |
-| **Domain service / policy / workflow** | Có quyết định nghiệp vụ, trạng thái, quyền theo đối tượng hoặc nhiều bước bù trừ. | Phải mô hình hóa và gọi hành vi một cách rõ ràng. |
+| **Direct call / helper** | Few application points; impact on business outcomes needs visibility. | Calls may repeat in several places. |
+| **Explicit decorator or wrapper** | Want to add behavior for an interface/object with a clear wrapping chain. | Must pass and wire wrappers; scope tied to specific objects. |
+| **Interceptor at an existing boundary** | Behavior belongs to a specific entry/exit boundary, such as a request or message pipeline. | Depends on the pipeline's contract and scope. |
+| **Pointcut/advice AOP** | Same technical policy appears at many points, selection criteria are stable, and weaving mechanism is verified. | Control flow is less explicit; scope, ordering, and testing are more complex. |
+| **Domain service / policy / workflow** | Involves business decisions, state, per-object permissions, or multi-step compensation. | Must model and invoke behavior explicitly. |
 
-Không phải mọi concern xuyên suốt đều dùng AOP tốt nhất. Ví dụ, gắn ID truy vết ở biên tiếp nhận rồi chuyển theo context có hợp đồng rõ thường dễ quản lý hơn so với một pointcut bắt mọi phương thức. Hãy chọn cơ chế ở **biên tự nhiên của trách nhiệm**.
+Not every cross-cutting concern is best served by AOP. For example, attaching a trace ID at the ingress boundary and propagating it via a well-contracted context is often easier to manage than a pointcut matching every method. Choose the mechanism at the **natural boundary of responsibility**.
 
-### Bộ câu hỏi ra quyết định
+### Decision checklist
 
-Trước khi viết một aspect, tự trả lời:
+Before writing an aspect, answer:
 
-1. **Chính sách hay nghiệp vụ?** Có thể thay đổi hoặc bỏ hành vi này mà kết quả nghiệp vụ vẫn đúng không? Nếu không, ưu tiên mô hình hóa nghiệp vụ tường minh.
-2. **Có đủ điểm giống nhau?** Có thực sự nhiều điểm cùng nhu cầu và cùng điều kiện áp dụng, hay chỉ vài điểm nhìn có vẻ giống?
-3. **Ranh giới xác định được không?** Có thể mô tả chính xác join point cần chọn và join point phải loại trừ? Refactor có làm quy tắc mất tác dụng âm thầm?
-4. **Hợp đồng có được bảo toàn?** Advice có giữ nguyên tham số, kết quả, ngoại lệ, thứ tự tác dụng phụ, context và các bất biến quan trọng?
-5. **Độ tin cậy phù hợp không?** Nếu logging/metrics thất bại, nghiệp vụ có được tiếp tục không? Nếu audit hoặc kiểm tra quyền thất bại, phải xử lý thế nào? Câu trả lời phải là thiết kế rõ ràng.
-6. **Có chứng minh bằng thử nghiệm không?** Có thể đo overhead và viết kiểm thử xác nhận cả trường hợp được chọn, không được chọn, lỗi, bất đồng bộ và nhiều advice?
-7. **Người bảo trì có tìm ra hành vi không?** Điểm áp dụng, thứ tự và chủ sở hữu aspect có dễ tra cứu từ mã và tài liệu?
+1. **Policy or business logic?** Can this behavior be changed or removed while business outcomes stay correct? If not, prefer explicit business modeling.
+2. **Enough genuine commonality?** Do many points truly share the same need and application conditions, or do just a few points look similar?
+3. **Identifiable boundaries?** Can you describe exact join points to select and exclude? Will refactoring silently break the rule?
+4. **Contract preserved?** Does advice preserve arguments, results, exceptions, side-effect order, context, and key invariants?
+5. **Appropriate reliability?** If logging/metrics fail, may the business operation proceed? If auditing or authorization fails, how must it be handled? Answers must be explicit design choices.
+6. **Provable by tests?** Can you measure overhead and write tests verifying matched, unmatched, failure, async, and multi-advice cases?
+7. **Discoverable by maintainers?** Are application points, order, and aspect owners easy to look up from code and docs?
 
-Nếu nhiều câu trả lời vẫn mơ hồ, bắt đầu với giải pháp tường minh quy mô nhỏ thường giúp làm rõ hợp đồng; chỉ khái quát thành aspect khi đã thấy điểm chung ổn định.
+If many answers remain vague, starting with a small explicit solution usually clarifies the contract; generalize into an aspect only after stable commonality emerges.
 
-## 7. Nếu vẫn chọn AOP, triển khai thế nào để giảm rủi ro?
+## 7. If You Still Choose AOP, How to Reduce Risk?
 
-- **Pointcut hẹp, có ý nghĩa:** chọn biên/nhóm chức năng thật sự cần chính sách; tránh bắt toàn hệ thống theo quy ước tên dễ vỡ. Với annotation hoặc marker, cần quy định ai có quyền gắn và gắn ở đâu.
-- **Advice có một trách nhiệm:** ví dụ đo thời gian, ghi log hoặc áp chính sách riêng; tránh trộn log, retry, thay dữ liệu và phân quyền vào một advice khó kiểm tra.
-- **Hợp đồng ngoại lệ và side effect rõ:** phân biệt thành công của phương thức với commit bền vững. Với retry, chỉ lặp khi thao tác có tính idempotent hoặc có cơ chế chống trùng lặp đã được kiểm chứng.
-- **Thứ tự nhiều advice được xác định:** mô tả thứ tự trước/sau/around, đặc biệt với transaction, audit, đo thời gian và xử lý lỗi; thử nghiệm thứ tự quan sát được.
-- **Kiểm thử trên cơ chế thực:** chạy integration test qua wiring hoặc weaving thực tế; có ca positive, negative, thất bại, nested call, concurrency và đường asynchronous phù hợp.
-- **Đo tác động:** so sánh latency, throughput, lượng log và cấp phát trước/sau bật aspect trên tải gần thực tế; tránh log dữ liệu nhạy cảm.
-- **Bảo đảm khả năng quan sát:** tài liệu hóa điểm áp dụng, tên aspect và cách xác định advice nào đang chạy; giữ thông tin correlation/trace qua các đường bất đồng bộ cần thiết.
-- **Giới hạn phạm vi lỗi:** phát hành có kiểm soát, kiểm tra các điểm chịu tác động và chuẩn bị cách vô hiệu hóa an toàn nếu loại chính sách cho phép. Với chính sách fail-closed như kiểm soát quyền, không được tắt tùy tiện để “khôi phục” hệ thống.
+- **Narrow, meaningful pointcuts:** select boundaries/feature groups that genuinely need the policy; avoid system-wide matches on fragile naming conventions. For annotations or markers, define who may apply them and where.
+- **Single-responsibility advice:** e.g., measure time, log, or enforce one policy separately; avoid mixing logging, retries, data mutation, and authorization in one hard-to-test advice.
+- **Clear exception and side-effect contracts:** distinguish method return from durable commit. For retries, retry only when operations are idempotent or backed by verified deduplication.
+- **Defined multi-advice ordering:** document before/after/around order, especially for transactions, auditing, timing, and error handling; test observable ordering.
+- **Test on the real mechanism:** run integration tests via real wiring or weaving; include positive, negative, failure, nested-call, concurrency, and relevant async cases.
+- **Measure impact:** compare latency, throughput, log volume, and allocations before/after enabling aspects under near-real load; avoid logging sensitive data.
+- **Ensure observability:** document application points, aspect names, and ways to determine which advice is running; preserve correlation/trace data across needed async paths.
+- **Limit blast radius:** roll out controllably, verify affected points, and prepare safe disabling if the policy type allows. For fail-closed policies such as access control, never disable arbitrarily to "recover" a system.
 
-## 8. Tự đánh giá qua bốn tình huống
+## 8. Self-Assessment Across Four Scenarios
 
-**Tình huống A:** 40 thao tác I/O cần cùng một bộ đo thời gian và phát số liệu, không làm thay đổi giá trị trả về. Các điểm cần đo được định nghĩa ổn định. **AOP đáng cân nhắc**, sau khi so sánh với instrumentation tại biên I/O, kiểm thử phạm vi và đo overhead.
+**Scenario A:** 40 I/O operations need the same timer and metric emission without changing return values. Measurement points are stably defined. **AOP is worth considering**, after comparing with I/O-boundary instrumentation, testing scope, and measuring overhead.
 
-**Tình huống B:** Hệ thống đặt vé yêu cầu giữ chỗ, thanh toán và hoàn tác giữ chỗ khi thanh toán thất bại. **Không dùng AOP để ẩn orchestration**: trạng thái và bù trừ là phần lõi của quy trình, nên cần workflow/điều phối tường minh.
+**Scenario B:** A ticket-booking system requires reserving seats, paying, and releasing seats if payment fails. **Do not use AOP to hide orchestration**: state and compensation are core parts of the workflow and need explicit workflow/orchestration logic.
 
-**Tình huống C:** Mọi lệnh “xóa tài liệu” phải kiểm tra người gọi có sở hữu tài liệu đó hay không. **Không coi một pointcut là bảo đảm duy nhất**: quyền phụ thuộc đối tượng dữ liệu và mọi đường truy cập. Đặt bất biến kiểm quyền tại biên tin cậy và logic nghiệp vụ; chỉ thêm AOP như một lớp kỹ thuật nếu chứng minh được bao phủ.
+**Scenario C:** Every "delete document" command must verify the caller owns that document. **Do not treat a pointcut as the sole guarantee**: permission depends on data objects and all access paths. Place authorization invariants at trust boundaries and business logic; add AOP only as a technical layer if coverage is proven.
 
-**Tình huống D:** Một tiện ích toán học nhỏ được gọi trong vòng lặp chặt hàng triệu lần; muốn log từng lần để điều tra hiệu năng. **Tránh chặn/log tất cả lượt gọi**: I/O làm méo kết quả đo và có thể áp đảo thời gian tính toán. Dùng profiling hoặc sampling có giới hạn.
+**Scenario D:** A small math utility is called in a tight loop millions of times; you want to log every call to investigate performance. **Avoid intercepting/logging every call**: I/O distorts measurements and can dominate computation time. Use profiling or bounded sampling.
 
-## Kết luận
+## Conclusion
 
-AOP mạnh khi **một chính sách kỹ thuật có nghĩa giống nhau** cần áp dụng nhất quán trên nhiều điểm thực thi, và tập điểm đó có thể xác định, kiểm thử, quan sát được. Giá đổi lại là luồng thực thi ít hiển thị tại nơi gọi, nhiều ràng buộc về thứ tự, ngoại lệ, hiệu năng, concurrency và khả năng bảo trì. Quy tắc nghiệp vụ, bảo đảm dữ liệu quan trọng và tiến trình nhiều bước nên được mô hình hóa rõ ràng. Câu hỏi quan trọng nhất trước khi chọn AOP là: **“Hành vi này có thực sự là chính sách độc lập với nghiệp vụ, và ta có chứng minh được phạm vi tác động của nó không?”**
+AOP is strong when **a technical policy with uniform meaning** must apply consistently across many execution points, and that point set can be identified, tested, and observed. The price paid is less visible flow at call sites and tighter constraints around ordering, exceptions, performance, concurrency, and maintainability. Business rules, critical data guarantees, and multi-step processes should be modeled explicitly. The most important question before choosing AOP is: **"Is this behavior truly a policy independent of business logic, and can we prove its scope of impact?"**

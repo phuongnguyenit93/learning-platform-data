@@ -1,69 +1,69 @@
-# Tạo index, mapping và alias từ ứng dụng Java
+# Creating Indices, Mappings, and Aliases from a Java Application
 
-Bài học thuộc chương **Java API Client** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn dùng Elasticsearch để lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search. Nội dung cũng thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch.
+This lesson belongs to the **Java API Client** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches how to use Elasticsearch for indexing, full-text search, and document data analysis, from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search. It also covers practical shard administration, query optimization, security, backups, and Java or Spring Data Elasticsearch integration.
 
-Trong ứng dụng Java, việc tạo index, khai báo mapping và quản lý alias nên được thực hiện bằng Elasticsearch Java API Client. Client cung cấp API có kiểu dữ liệu, builder và model request/response tương ứng với Elasticsearch REST API. Nhờ đó, ứng dụng có thể quản lý cấu trúc dữ liệu ngay trong quy trình khởi động, triển khai hoặc migration mà không phải tự ghép JSON và URL cho từng request.
+In a Java application, creating indices, declaring mappings, and managing aliases should be performed using the Elasticsearch Java API Client. The client provides typed APIs, builders, and request/response models corresponding to the Elasticsearch REST API. As a result, applications can manage data structures directly in startup, deployment, or migration workflows without assembling raw JSON and URLs for every request.
 
-Bài học này xây dựng một quy trình hoàn chỉnh: kết nối Java API Client, tạo index cùng settings và mapping, gắn alias ngay khi tạo, bổ sung field, chuyển đổi mapping bằng index version mới và đổi alias nguyên tử để ứng dụng tiếp tục sử dụng tên logic ổn định.
+This lesson builds a complete workflow: connecting the Java API Client, creating an index with settings and mappings, attaching aliases on creation, adding fields, migrating mappings via a new index version, and swapping aliases atomically so the application continues using stable logical names.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Khởi tạo và quản lý vòng đời Elasticsearch Java API Client.
-- Chọn dependency và phiên bản client phù hợp với cluster.
-- Tạo index bằng Java với shard settings, analyzer và mapping.
-- Khai báo field keyword, text, multi-field, numeric và date.
-- Tạo read alias và write alias ngay trong request tạo index.
-- Kiểm tra index tồn tại và xử lý xung đột khi nhiều instance khởi động.
-- Cập nhật mapping theo hướng tương thích.
-- Dùng reindex và alias swap để thay đổi kiểu field an toàn.
-- Kiểm tra kết quả bằng Java API Client và vận hành qua Spring.
-- Áp dụng quyền tối thiểu, quản lý secret và xử lý lỗi API.
+- Initialize and manage the lifecycle of the Elasticsearch Java API Client.
+- Choose client dependencies and versions compatible with the cluster.
+- Create an index in Java with shard settings, analyzers, and mappings.
+- Declare `keyword`, `text`, multi-field, numeric, and `date` fields.
+- Create read aliases and write aliases inside the index creation request.
+- Check if an index exists and handle conflicts when multiple instances start up.
+- Update mappings in a backward-compatible way.
+- Use reindex and alias swaps to change field types safely.
+- Verify results with the Java API Client and operate via Spring.
+- Apply least privilege, manage secrets, and handle API errors.
 
-## 1. Vai trò của index, mapping và alias
+## 1. Roles of Indices, Mappings, and Aliases
 
 ### 1.1. Index
 
-Index là nơi Elasticsearch lưu các document có cấu trúc và settings liên quan. Khi tạo index, ứng dụng thường phải xác định:
+An index is where Elasticsearch stores structured documents and their associated settings. When creating an index, an application typically specifies:
 
-- Số primary shard và replica.
-- Analyzer dùng để phân tích văn bản.
-- Mapping của từng field.
-- Quy tắc dynamic mapping.
-- Alias để truy cập index qua tên logic.
-- Các setting phục vụ refresh, lifecycle hoặc workload cụ thể.
+- Number of primary shards and replicas.
+- Analyzers used for text analysis.
+- Mappings for each field.
+- Dynamic mapping rules.
+- Aliases for accessing the index by logical name.
+- Settings for refresh, lifecycle, or specific workloads.
 
-Một index được tạo với cấu trúc phù hợp sẽ giúp truy vấn, aggregation và lưu trữ hoạt động ổn định. Việc tạo index tùy tiện rồi để dynamic mapping tự quyết định mọi field có thể tạo ra kiểu dữ liệu không phù hợp với nghiệp vụ.
+An index created with an appropriate structure enables stable querying, aggregations, and storage. Creating an index arbitrarily and letting dynamic mapping decide every field can produce data types unsuitable for business requirements.
 
 ### 1.2. Mapping
 
-Mapping mô tả cách Elasticsearch lưu và xử lý từng field. Một số kiểu thường gặp:
+A mapping describes how Elasticsearch stores and processes each field. Common types include:
 
-| Kiểu | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 |---|---|---|
-| keyword | So khớp chính xác, filter, sort, aggregation | product_id, status, category |
-| text | Phân tích từ để tìm kiếm toàn văn | title, description |
-| date | Lưu và truy vấn thời gian | created_at, published_at |
-| integer, long | Số nguyên | quantity, view_count |
-| float, double | Số thực | rating, score |
-| scaled_float | Số thập phân theo hệ số scale | price |
-| boolean | Giá trị đúng/sai | active |
-| object | Nhóm field có cấu trúc | manufacturer |
-| nested | Mảng object cần giữ quan hệ từng phần tử khi truy vấn | variants, attributes |
+| `keyword` | Exact matching, filtering, sorting, aggregations | `product_id`, `status`, `category` |
+| `text` | Tokenization for full-text search | `title`, `description` |
+| `date` | Storing and querying timestamps | `created_at`, `published_at` |
+| `integer`, `long` | Integer numbers | `quantity`, `view_count` |
+| `float`, `double` | Floating-point numbers | `rating`, `score` |
+| `scaled_float` | Decimal numbers with a scale factor | `price` |
+| `boolean` | True/false values | `active` |
+| `object` | Group of structured fields | `manufacturer` |
+| `nested` | Array of objects preserving element-level relationships during queries | `variants`, `attributes` |
 
-Chọn mapping theo cách ứng dụng sẽ truy vấn field. Ví dụ tên sản phẩm thường cần kiểu text để tìm kiếm, đồng thời cần multi-field keyword để sort hoặc aggregation chính xác.
+Choose mappings based on how the application queries each field. For example, a product name typically needs `text` for searching and a `keyword` multi-field for accurate sorting or aggregations.
 
 ### 1.3. Alias
 
-Alias là tên logic trỏ tới một hoặc nhiều index. Ứng dụng có thể sử dụng alias thay cho tên index vật lý:
+An alias is a logical name pointing to one or more indices. Applications can use aliases instead of physical index names:
 
-- Read alias cho truy vấn tìm kiếm.
-- Write alias cho thao tác index document.
-- Alias chung cho một nhóm index theo thời gian hoặc phiên bản.
-- Alias dùng trong quá trình chuyển đổi index sau reindex.
+- A read alias for search queries.
+- A write alias for document indexing operations.
+- A shared alias spanning a group of time-based or versioned indices.
+- An alias used to switch indices after reindexing.
 
-Alias giúp ứng dụng không phải biết index vật lý hiện tại có tên gì. Khi tạo index version mới, đội vận hành có thể chuyển alias sang index mới mà không cần đổi tên index hoặc sửa cấu hình ở mọi service.
+Aliases free the application from knowing the current physical index name. When creating a new index version, operators can switch the alias to the new index without renaming indices or editing configuration across every service.
 
 ```mermaid
 flowchart LR
@@ -75,13 +75,13 @@ flowchart LR
     V2 -.->|"alias switch"| WRITE
 ```
 
-Alias không thay thế quyền bảo mật. Filter của alias có thể giới hạn document được nhìn thấy trong search, nhưng không nên dùng alias filter làm ranh giới authorization giữa các tenant. Hãy cấu hình index privileges, document-level security hoặc cơ chế phân quyền phù hợp.
+Aliases do not replace security permissions. Alias filters can restrict which documents are visible in searches, but an alias filter must not be used as an authorization boundary between tenants. Configure index privileges, document-level security, or appropriate authorization mechanisms.
 
-## 2. Thêm Elasticsearch Java API Client vào dự án
+## 2. Adding the Elasticsearch Java API Client to a Project
 
-### 2.1. Chọn phiên bản
+### 2.1. Choosing a version
 
-Elasticsearch Java API Client là client chính thức có API typed cho Java. Artifact Maven có tên:
+The Elasticsearch Java API Client is the official typed client for Java. The Maven artifact is:
 
 ```xml
 <dependency>
@@ -91,7 +91,7 @@ Elasticsearch Java API Client là client chính thức có API typed cho Java. A
 </dependency>
 ```
 
-Nếu dùng Jackson để ánh xạ JSON, thêm dependency Jackson phù hợp với phiên bản Spring Boot hoặc ứng dụng:
+If using Jackson for JSON mapping, add the Jackson dependency matching your Spring Boot or application version:
 
 ```xml
 <dependency>
@@ -100,13 +100,13 @@ Nếu dùng Jackson để ánh xạ JSON, thêm dependency Jackson phù hợp v�
 </dependency>
 ```
 
-Ví dụ trong bài dùng API kiểu Elasticsearch Java API Client 8.x với Apache low-level RestClient và RestClientTransport. Khi triển khai, chọn phiên bản client tương thích với phiên bản cluster theo ma trận hỗ trợ chính thức. Không nâng major version của client độc lập với kế hoạch nâng cấp cluster và transport.
+Examples in this lesson use Elasticsearch Java API Client 8.x-style APIs with the Apache low-level `RestClient` and `RestClientTransport`. When deploying, choose a client version compatible with the cluster per the official support matrix. Do not upgrade the client major version independently of cluster and transport upgrade plans.
 
-Quản lý version qua Maven property hoặc dependency management để các module dùng cùng một phiên bản. Tránh khai báo nhiều phiên bản Elasticsearch client khác nhau trong cùng ứng dụng.
+Manage versions via a Maven property or dependency management so all modules share one version. Avoid declaring multiple differing Elasticsearch client versions in the same application.
 
-### 2.2. Tạo client cho môi trường phát triển
+### 2.2. Creating a client for development
 
-Ví dụ tối giản chạy local Elasticsearch không bật TLS:
+Minimal example connecting to a local Elasticsearch instance without TLS enabled:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -142,37 +142,37 @@ public final class ElasticsearchClients {
 
             System.out.println("products-v1 exists: " + exists);
         } finally {
-            // Đóng low-level client để giải phóng connection pool.
+            // Close the low-level client to release the connection pool.
             restClient.close();
         }
     }
 }
 ```
 
-`RestClientTransport` chuyển request typed của Java API Client thành HTTP request và ánh xạ response JSON về model Java. `JacksonJsonpMapper` dùng Jackson để xử lý JSON.
+`RestClientTransport` converts typed Java API Client requests into HTTP requests and maps JSON responses back into Java models. `JacksonJsonpMapper` uses Jackson to handle JSON.
 
-Client và transport nên được tái sử dụng trong suốt vòng đời ứng dụng. Không tạo một RestClient mới cho mỗi request nghiệp vụ vì việc này làm tăng số connection pool và chi phí khởi tạo.
+The client and transport should be reused throughout the application lifecycle. Do not create a new `RestClient` per business request, as this multiplies connection pools and initialization overhead.
 
-### 2.3. Kết nối production
+### 2.3. Production connections
 
-Trong production, Elasticsearch thường dùng HTTPS và xác thực. Ứng dụng cần:
+In production, Elasticsearch typically uses HTTPS and authentication. Applications must:
 
-- Trust CA certificate của cluster hoặc certificate chain do tổ chức quản lý.
-- Xác minh hostname và certificate.
-- Dùng API key hoặc service account phù hợp với workload.
-- Lấy secret từ secret manager hoặc biến môi trường được bảo vệ.
-- Giới hạn quyền của tài khoản chỉ ở index và API mà service cần.
-- Cấu hình connect timeout, socket timeout và retry phù hợp.
+- Trust the cluster's CA certificate or organization-managed certificate chain.
+- Verify hostnames and certificates.
+- Use an API key or service account suited to the workload.
+- Retrieve secrets from a secret manager or protected environment variables.
+- Scope account privileges strictly to the indices and APIs the service needs.
+- Configure appropriate connect timeouts, socket timeouts, and retries.
 
-Không tắt certificate validation hoặc dùng trust-all SSL context để né lỗi TLS. Không hardcode API key, mật khẩu hoặc private key vào source code, Docker image hay file cấu hình được commit.
+Do not disable certificate validation or use a trust-all SSL context to bypass TLS errors. Do not hardcode API keys, passwords, or private keys in source code, Docker images, or committed configuration files.
 
-Cách cấu hình TLS và authentication phụ thuộc phiên bản low-level REST transport. Hãy dùng ví dụ kết nối tương ứng với đúng phiên bản client đang cài đặt; phần tạo index, mapping và alias ở các mục tiếp theo sử dụng ElasticsearchClient nên có thể giữ nguyên.
+How TLS and authentication are configured depends on the low-level REST transport version. Use connection examples matching your exact installed client version; the index, mapping, and alias creation sections below use `ElasticsearchClient` and remain consistent.
 
-## 3. Tổ chức client trong ứng dụng Spring
+## 3. Organizing the Client in a Spring Application
 
-Một ứng dụng Spring nên tạo client như singleton bean và đóng low-level RestClient khi application context dừng.
+A Spring application should instantiate the client as a singleton bean and close the low-level `RestClient` when the application context stops.
 
-Ví dụ cấu hình tối giản cho local development:
+Minimal configuration example for local development:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -207,7 +207,7 @@ public class ElasticsearchConfiguration {
 }
 ```
 
-Bean RestClient được Spring đóng khi context dừng. Các service nghiệp vụ nhận ElasticsearchClient qua constructor injection:
+The `RestClient` bean is closed by Spring when the context stops. Business services receive `ElasticsearchClient` via constructor injection:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -224,29 +224,29 @@ public class ProductIndexService {
 }
 ```
 
-Không khởi tạo client bên trong từng method của service. Nếu ứng dụng dùng Spring Boot Elasticsearch starter hoặc Spring Data Elasticsearch, kiểm tra xem hệ thống đã tự cấu hình client/transport hay chưa để tránh tạo hai connection pool không cần thiết.
+Do not instantiate the client inside individual service methods. If the application uses Spring Boot's Elasticsearch starter or Spring Data Elasticsearch, check whether the framework already auto-configures a client/transport to avoid creating two unnecessary connection pools.
 
-## 4. Tạo index với settings và mapping
+## 4. Creating an Index with Settings and Mappings
 
-### 4.1. Thiết kế mapping cho sản phẩm
+### 4.1. Designing a product mapping
 
-Giả sử ứng dụng quản lý sản phẩm với các field:
+Suppose the application manages products with the following fields:
 
-| Field | Mapping | Lý do |
+| Field | Mapping | Reason |
 |---|---|---|
-| product_id | keyword | Định danh và filter chính xác |
-| name | text | Tìm kiếm toàn văn |
-| name.raw | keyword | Sort hoặc aggregation theo tên |
-| category | keyword | Filter và aggregation |
-| price | scaled_float | Giá tiền với hai chữ số thập phân |
-| active | boolean | Lọc sản phẩm đang hoạt động |
-| created_at | date | Lọc và sắp xếp theo thời gian |
+| `product_id` | `keyword` | Exact identifier and exact filtering |
+| `name` | `text` | Full-text search |
+| `name.raw` | `keyword` | Sorting or aggregations by name |
+| `category` | `keyword` | Filtering and aggregations |
+| `price` | `scaled_float` | Price with two decimal places |
+| `active` | `boolean` | Filtering active products |
+| `created_at` | `date` | Filtering and sorting by timestamp |
 
-Tên sản phẩm dùng multi-field: field chính là text, subfield `raw` là keyword. Một document có thể được tìm kiếm theo token ở `name` và được sort theo `name.raw`.
+The product name uses a multi-field: the primary field is `text`, and the `raw` subfield is `keyword`. A document can be searched by tokens on `name` and sorted on `name.raw`.
 
-### 4.2. Tạo index bằng typed builder
+### 4.2. Creating an index with typed builders
 
-Ví dụ tạo index `products-v1` với ba primary shard, một replica và mapping tường minh:
+Example creating the `products-v1` index with three primary shards, one replica, and an explicit mapping:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -308,27 +308,27 @@ public class ProductIndexCreator {
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- `numberOfShards("3")` đặt ba primary shard. Đây là lựa chọn kiến trúc cần cân nhắc theo dung lượng và workload, không phải con số mặc định phù hợp với mọi index.
-- `numberOfReplicas("1")` tạo một replica cho mỗi primary shard.
-- `refreshInterval("1s")` đặt refresh interval minh họa cho index có nhu cầu search gần thời gian thực.
-- `DynamicMapping.Strict` từ chối document có field không được khai báo trong mapping.
-- `scaledFloat` lưu số theo scaling factor; với hệ số 100, giá trị 125.50 được biểu diễn theo độ chính xác hai chữ số thập phân.
+- `numberOfShards("3")` sets three primary shards. This is an architectural choice based on data volume and workload, not a universal default for every index.
+- `numberOfReplicas("1")` creates one replica per primary shard.
+- `refreshInterval("1s")` sets an illustrative refresh interval for an index needing near-real-time search.
+- `DynamicMapping.Strict` rejects documents containing fields not declared in the mapping.
+- `scaledFloat` stores numbers using a scaling factor; with a factor of 100, `125.50` is represented to two decimal places of precision.
 
-Với tiền tệ, cần xác định rõ đơn vị và quy tắc làm tròn trong domain model. Không dùng float/double để tính toán tài chính nếu nghiệp vụ yêu cầu độ chính xác thập phân; có thể lưu số tiền theo đơn vị nhỏ nhất bằng long hoặc dùng scaled_float theo thiết kế đã kiểm thử.
+For currency, explicitly define the unit and rounding rules in the domain model. Do not use `float`/`double` for financial calculations if business rules require exact decimal precision; you can store amounts in the smallest currency unit as `long` or use `scaled_float` per a tested design.
 
-### 4.3. Vì sao dùng dynamic strict?
+### 4.3. Why use dynamic strict?
 
-Dynamic mapping mặc định có thể tự tạo field khi document mới chứa thuộc tính chưa từng xuất hiện. Điều này thuận tiện khi ingest dữ liệu linh hoạt nhưng có thể tạo mapping ngoài ý muốn.
+Default dynamic mapping automatically creates fields when new documents contain previously unseen properties. This is convenient when ingesting flexible data, but can create unintended mappings.
 
-`strict` khiến Elasticsearch từ chối document có field không được khai báo. Cách này hữu ích với schema nghiệp vụ ổn định vì lỗi được phát hiện sớm tại thời điểm ghi.
+`strict` causes Elasticsearch to reject documents with undeclared fields. This is useful for stable business schemas because errors are caught early at write time.
 
-Nếu muốn cho phép một số thuộc tính mở rộng, có thể dùng object field với dynamic policy phù hợp hoặc khai báo dynamic templates. Hãy chọn theo hợp đồng dữ liệu thay vì bật dynamic mapping tùy tiện.
+If you want to allow certain extension attributes, you can use an `object` field with an appropriate dynamic policy or declare dynamic templates. Choose based on your data contract instead of leaving dynamic mapping enabled indiscriminately.
 
-### 4.4. Tạo index cùng alias trong một request
+### 4.4. Creating an index with aliases in one request
 
-Có thể khai báo alias ngay khi tạo index:
+Aliases can be declared right when creating the index:
 
 ```java
 client.indices().create(create -> create
@@ -348,13 +348,13 @@ client.indices().create(create -> create
 );
 ```
 
-Tạo index và alias trong cùng request giúp tránh khoảng thời gian index đã tồn tại nhưng alias chưa được gắn. Nếu ứng dụng chỉ dùng một alias trỏ đến một index cho cả đọc và ghi, có thể đặt rõ `isWriteIndex(true)` để thể hiện ý định.
+Creating the index and aliases in the same request avoids a window where the index exists without its aliases attached. If an application uses only one alias pointing to a single index for both reads and writes, you can explicitly set `isWriteIndex(true)` to state the intent.
 
-Khi một alias trỏ đến nhiều index, cần xác định write index. Nếu không có write index rõ ràng, thao tác ghi qua alias có thể bị từ chối vì Elasticsearch không biết phải ghi vào index nào.
+When an alias points to multiple indices, a write index must be designated. Without an explicit write index, write operations via the alias may be rejected because Elasticsearch does not know which index to write to.
 
-### 4.5. Kiểm tra kết quả
+### 4.5. Verifying the result
 
-Dùng API typed để xác nhận index tồn tại:
+Use typed APIs to confirm the index exists:
 
 ```java
 boolean exists = client.indices()
@@ -368,7 +368,7 @@ if (!exists) {
 }
 ```
 
-Có thể kiểm tra mapping hoặc alias bằng các API tương ứng:
+You can inspect mappings or aliases using the corresponding APIs:
 
 ```java
 var mappings = client.indices()
@@ -378,15 +378,15 @@ var aliases = client.indices()
     .getAlias(request -> request.name("products-read"));
 ```
 
-Đọc response và xác minh field, analyzer, settings, alias name cùng write-index flag. Không chỉ dựa vào việc create API trả về acknowledged; cần xác minh cấu trúc mà ứng dụng mong đợi.
+Read the responses and verify fields, analyzers, settings, alias names, and the write-index flag. Do not rely solely on `acknowledged` from the create API; verify the exact structure the application expects.
 
-## 5. Tạo index theo cách idempotent
+## 5. Creating Indices Idempotently
 
-Ứng dụng có thể có nhiều instance khởi động cùng lúc. Nếu mọi instance đều chạy create index, một instance tạo thành công còn instance khác có thể nhận lỗi index đã tồn tại.
+Multiple instances of an application may start simultaneously. If every instance runs index creation, one instance succeeds while others may receive an index-already-exists error.
 
-### 5.1. Kiểm tra tồn tại trước khi tạo
+### 5.1. Checking existence before creating
 
-Một cách đơn giản:
+A simple approach:
 
 ```java
 boolean exists = client.indices()
@@ -404,25 +404,25 @@ if (!exists) {
 }
 ```
 
-Tuy nhiên, thao tác exists rồi create không phải một transaction. Hai instance có thể cùng thấy index chưa tồn tại, sau đó cùng gửi create. Instance đến sau vẫn có thể nhận lỗi resource_already_exists_exception.
+However, checking `exists` and then calling `create` is not a transaction. Two instances can both see that the index does not exist and then both send `create`. The later instance can still receive `resource_already_exists_exception`.
 
-Vì vậy, phải xử lý trường hợp cạnh tranh một cách có chủ đích. Có thể để một migration job duy nhất chịu trách nhiệm tạo index, hoặc bắt lỗi xung đột rồi đọc lại mapping/settings để xác minh index đã tồn tại đúng cấu trúc.
+Therefore, race conditions must be handled intentionally. You can have a single migration job responsible for creating indices, or catch the conflict error and re-read mappings/settings to verify the existing index matches the expected structure.
 
-### 5.2. Không dùng create failure như bằng chứng schema đúng
+### 5.2. Do not treat create failure as proof of a valid schema
 
-Index đã tồn tại không có nghĩa mapping hiện tại tương thích với phiên bản ứng dụng mới. Khi gặp resource_already_exists_exception:
+An existing index does not mean the current mapping is compatible with a new application version. When encountering `resource_already_exists_exception`:
 
-1. Đọc mapping và settings hiện tại.
-2. So sánh với schema mong muốn.
-3. Xác định khác biệt có thể bổ sung bằng put mapping hay cần index version mới.
-4. Không tự động xóa index đang chứa dữ liệu.
-5. Ghi log rõ index, thao tác và nguyên nhân.
+1. Read the current mappings and settings.
+2. Compare them against the desired schema.
+3. Determine whether differences can be added via `putMapping` or require a new index version.
+4. Never automatically delete an index containing data.
+5. Clearly log the index, operation, and reason.
 
-Đối với production, schema migration nên là bước triển khai được kiểm soát thay vì một side effect không kiểm tra trong mọi instance ứng dụng.
+For production, schema migration should be a controlled deployment step rather than an unchecked side effect across every application instance.
 
-## 6. Bổ sung mapping cho index hiện có
+## 6. Adding Mappings to an Existing Index
 
-Elasticsearch cho phép thêm field mới vào mapping của index hiện tại. Ví dụ thêm trường `brand` kiểu keyword:
+Elasticsearch allows adding new fields to an existing index mapping. For example, adding a `keyword` field `brand`:
 
 ```java
 client.indices().putMapping(request -> request
@@ -433,32 +433,32 @@ client.indices().putMapping(request -> request
 );
 ```
 
-Sau khi cập nhật, document mới có thể ghi field brand. Document cũ không tự có giá trị brand; nếu cần backfill, phải dùng update-by-query, reindex hoặc quy trình cập nhật dữ liệu từ nguồn nghiệp vụ.
+After updating, new documents can write the `brand` field. Older documents will not automatically gain a `brand` value; if backfilling is needed, use update-by-query, reindex, or a data update workflow from the source system of record.
 
-### 6.1. Những thay đổi mapping không thể sửa trực tiếp
+### 6.1. Mapping changes that cannot be modified in place
 
-Không thể đổi kiểu của một field đã tồn tại theo cách an toàn bằng put mapping. Ví dụ field `price` đang là keyword thì không thể chuyển trực tiếp thành scaled_float chỉ bằng một mapping update.
+You cannot safely change the type of an existing field using `putMapping`. For instance, if `price` is currently `keyword`, it cannot be changed directly to `scaled_float` through a mapping update.
 
-Các thay đổi thường cần tạo index mới:
+Changes that normally require creating a new index:
 
-- Đổi field type.
-- Thay analyzer của field đã được index.
-- Thay cấu trúc nested/object theo cách không tương thích.
-- Thay đổi cách chuẩn hóa dữ liệu đã được lập chỉ mục.
+- Changing a field type.
+- Changing the analyzer of an already indexed field.
+- Changing `nested`/`object` structure in an incompatible way.
+- Changing normalization of already indexed data.
 
-Trong các trường hợp này, tạo index version mới với mapping mong muốn, reindex dữ liệu, xác minh rồi chuyển alias.
+In these cases, create a new index version with the desired mapping, reindex the data, verify it, and switch the alias.
 
-### 6.2. Cập nhật mapping không tự phân tích lại document cũ
+### 6.2. Updating mappings does not re-analyze old documents
 
-Thêm multi-field hoặc field mới chỉ áp dụng cho document được index lại sau thời điểm mapping thay đổi. Document cũ cần được reindex hoặc update theo cách thích hợp để field mới có giá trị trong inverted index/doc values.
+Adding a multi-field or new field applies only to documents indexed after the mapping change. Existing documents must be reindexed or updated appropriately so the new field has entries in the inverted index/doc values.
 
-Đây là lý do cần lập kế hoạch backfill khi thêm subfield dùng cho sort hoặc aggregation.
+This is why backfilling must be planned when adding subfields used for sorting or aggregations.
 
-## 7. Dùng alias để ứng dụng không phụ thuộc tên index vật lý
+## 7. Using Aliases to Decouple Applications from Physical Index Names
 
-### 7.1. Gắn alias sau khi index đã tồn tại
+### 7.1. Attaching aliases after index creation
 
-Có thể thêm alias bằng Update Aliases API:
+Aliases can be added using the Update Aliases API:
 
 ```java
 import co.elastic.clients.elasticsearch.indices.AliasAction;
@@ -482,23 +482,23 @@ client.indices().updateAliases(request ->
 );
 ```
 
-Thao tác update aliases được Elasticsearch áp dụng như một cập nhật metadata nguyên tử. Với một request chứa nhiều action, ứng dụng không phải tạo từng alias trong các request độc lập rồi để lộ trạng thái trung gian.
+The update aliases operation is applied by Elasticsearch as an atomic metadata update. With multiple actions in one request, the application avoids creating aliases in separate requests and exposing intermediate states.
 
-### 7.2. Dùng alias trong thao tác đọc và ghi
+### 7.2. Using aliases in read and write operations
 
-Ứng dụng có thể dùng alias như index name trong các API search và index:
+Applications can use aliases wherever an index name is expected in search and index APIs:
 
-Trong ví dụ, `product` là object domain/DTO của ứng dụng và `ProductDocument` là kiểu Java dùng để deserialize `_source`.
+In the example, `product` is an application domain/DTO object and `ProductDocument` is the Java type used to deserialize `_source`.
 
 ```java
-// Ghi qua write alias.
+// Write through the write alias.
 client.index(request -> request
     .index("products-write")
     .id("P-1001")
     .document(product)
 );
 
-// Đọc qua read alias.
+// Read through the read alias.
 var response = client.search(request -> request
         .index("products-read")
         .query(query -> query
@@ -511,31 +511,31 @@ var response = client.search(request -> request
 );
 ```
 
-Alias giúp thay index vật lý mà không phải thay tên trong service. Tuy nhiên, hãy bảo đảm write alias có đúng một write index và mapping của các index mà read alias trỏ tới tương thích với cùng kiểu document mà ứng dụng mong đợi.
+Aliases let you swap physical indices without changing names in services. However, make sure the write alias has exactly one write index and that mappings across indices targeted by a read alias are compatible with the document type expected by the application.
 
-### 7.3. Alias filter và routing
+### 7.3. Alias filters and routing
 
-Alias có thể gắn filter hoặc routing để giới hạn cách truy vấn một nhóm document. Ví dụ alias theo trạng thái active có thể dùng filter term trên field active.
+Aliases can attach a filter or routing to scope queries over a subset of documents. For example, an alias for active items can apply a `term` filter on the `active` field.
 
-Alias filter chỉ áp dụng cho search thông qua alias. Nó không phải một cơ chế bảo mật thay thế index privileges hoặc document-level security. Người dùng có quyền truy cập trực tiếp index vẫn có thể truy vấn dữ liệu ngoài filter của alias.
+An alias filter applies only to searches via that alias. It is not a security mechanism replacing index privileges or document-level security. Users with direct index access can still query data outside the alias filter.
 
-Nếu dùng routing, cần bảo đảm ứng dụng ghi và đọc cùng routing value. Sai routing có thể khiến document đã ghi không xuất hiện trong truy vấn qua alias được định tuyến.
+If using routing, ensure the application writes and reads with the same routing value. Mismatched routing can cause written documents not to appear in queries routed through the alias.
 
-## 8. Thay index bằng alias swap
+## 8. Replacing an Index via Alias Swap
 
-Đây là quy trình quan trọng khi mapping cũ không còn phù hợp.
+This is a critical workflow when the old mapping is no longer suitable.
 
-Giả sử ứng dụng đang dùng:
+Suppose the application currently uses:
 
 - Physical index: `products-v1`.
 - Read alias: `products-read`.
 - Write alias: `products-write`.
 
-Cần chuyển sang `products-v2` với mapping mới.
+We need to migrate to `products-v2` with a new mapping.
 
-### 8.1. Tạo index version mới
+### 8.1. Creating the new index version
 
-Tạo index mới với mapping và settings đã được kiểm thử. Gắn alias vào index mới sau khi dữ liệu được kiểm chứng hoặc chuẩn bị alias cutover ở bước cuối.
+Create the new index with tested mappings and settings. Attach aliases to the new index once data is verified, or prepare alias cutover as the final step.
 
 ```java
 client.indices().create(request -> request
@@ -558,11 +558,11 @@ client.indices().create(request -> request
 );
 ```
 
-### 8.2. Reindex dữ liệu
+### 8.2. Reindexing data
 
-Reindex sao chép document từ source sang destination. Destination phải được tạo trước với mapping và settings mong muốn.
+Reindex copies documents from source to destination. The destination must be created beforehand with the desired mapping and settings.
 
-Ví dụ:
+Example:
 
 ```java
 var reindexResponse = client.reindex(request -> request
@@ -582,26 +582,26 @@ System.out.println(
 );
 ```
 
-Với tập dữ liệu lớn, reindex có thể chạy lâu và tạo tải search/indexing. Có thể dùng task bất đồng bộ, theo dõi tiến độ và chia giai đoạn migration. Nếu source vẫn tiếp tục nhận ghi trong khi reindex, phải có chiến lược đồng bộ phần thay đổi phát sinh sau thời điểm bắt đầu, ví dụ dual-write có kiểm soát, tạm dừng writer trong cutover hoặc dùng một quy trình CDC/reconciliation.
+For large datasets, reindexing can run for a long time and generate search/indexing load. You can run it as an asynchronous task, monitor progress, and stage the migration. If the source continues receiving writes during reindexing, have a strategy to sync changes occurring after the start time—such as controlled dual-write, pausing writers during cutover, or a CDC/reconciliation pipeline.
 
-Reindex không tự sao chép index settings, mapping, template hoặc alias. Hãy tạo destination với cấu hình đúng trước khi reindex và kiểm tra các lỗi từng document trong response.
+Reindex does not automatically copy index settings, mappings, templates, or aliases. Create the destination with the right configuration before reindexing and inspect per-document failures in the response.
 
-### 8.3. Xác minh trước khi chuyển alias
+### 8.3. Verifying before swapping aliases
 
-Kiểm tra tối thiểu:
+Minimum checks:
 
-- Số document và các nhóm dữ liệu quan trọng.
-- Mapping và settings của index mới.
-- Một tập truy vấn nghiệp vụ đại diện.
-- Sort, aggregation và analyzer behavior.
-- Document bị lỗi hoặc bị bỏ qua trong reindex.
-- Các thay đổi phát sinh trong lúc migration.
+- Document counts and key data segments.
+- Mappings and settings of the new index.
+- A representative set of business queries.
+- Sorting, aggregations, and analyzer behavior.
+- Failed or skipped documents during reindex.
+- Changes that arrived during migration.
 
-Không chuyển alias chỉ vì reindex request đã hoàn tất. Phải xác minh dữ liệu đích đáp ứng yêu cầu nghiệp vụ.
+Do not swap aliases merely because the reindex request finished. Verify the destination data satisfies business requirements.
 
-### 8.4. Swap alias nguyên tử
+### 8.4. Atomic alias swap
 
-Dùng một Update Aliases request để gỡ alias khỏi index cũ và gắn vào index mới:
+Use a single Update Aliases request to remove aliases from the old index and add them to the new index:
 
 ```java
 List<AliasAction> swapActions = List.of(
@@ -629,17 +629,17 @@ client.indices().updateAliases(request ->
 );
 ```
 
-Tất cả thay đổi alias trong request được áp dụng nguyên tử ở cấp cluster metadata. Consumer sử dụng alias sẽ thấy index cũ hoặc index mới sau cutover, không thấy một trạng thái chỉ có một nửa action đã áp dụng.
+All alias changes in the request are applied atomically at the cluster metadata level. Consumers using the aliases see either the old index or the new index after cutover, never a half-applied intermediate state.
 
-Sau swap, đọc alias metadata và chạy smoke test đọc/ghi. Giữ index cũ trong thời gian rollback được phê duyệt; không xóa ngay trước khi xác nhận ứng dụng ổn định.
+After the swap, read alias metadata and run read/write smoke tests. Keep the old index for an approved rollback window; do not delete it immediately before confirming the application is stable.
 
-## 9. Tạo index theo thời gian và rollover
+## 9. Time-Based Indices and Rollover
 
-Với dữ liệu tăng liên tục như log, event hoặc giao dịch, có thể dùng index theo phiên bản hoặc thời gian và alias để chuyển index ghi.
+For continuously growing data such as logs, events, or transactions, you can use versioned or time-based indices with aliases to rotate the write index.
 
-Ví dụ một alias `events-write` trỏ tới index hiện hành. Khi rollover, Elasticsearch tạo index mới và chuyển write index theo điều kiện đã cấu hình.
+For example, an alias `events-write` points to the current index. On rollover, Elasticsearch creates a new index and switches the write index when configured conditions are met.
 
-Java API Client cung cấp Rollover API:
+The Java API Client provides the Rollover API:
 
 ```java
 var rolloverResponse = client.indices().rollover(request ->
@@ -651,66 +651,66 @@ var rolloverResponse = client.indices().rollover(request ->
 );
 ```
 
-Tên điều kiện và khả năng hỗ trợ phụ thuộc phiên bản Elasticsearch. Trước khi gọi rollover, cần có write alias và cấu hình naming/rollover phù hợp. Có thể quản lý lifecycle bằng index template và ILM thay vì tự triển khai logic tạo index thủ công trong mỗi ứng dụng.
+Condition names and support depend on the Elasticsearch version. Before calling rollover, a write alias and appropriate naming/rollover configuration must be in place. You can manage lifecycles with index templates and ILM instead of implementing manual index creation logic inside every application.
 
-Đối với hệ thống nhiều service cùng ghi một loại dữ liệu, nên để một thành phần quản lý lifecycle chịu trách nhiệm rollover. Các producer chỉ ghi qua alias ổn định.
+For systems where multiple services write the same data type, let a single lifecycle management component handle rollover. Producers simply write through the stable alias.
 
-## 10. Xử lý lỗi và tính idempotent trong Java
+## 10. Error Handling and Idempotency in Java
 
-### 10.1. Các lỗi phổ biến
+### 10.1. Common errors
 
-| Lỗi | Nguyên nhân | Hướng xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| resource_already_exists_exception | Index đã tồn tại | Đọc lại mapping/settings; không xóa index tự động |
-| mapper_parsing_exception | Document không khớp mapping | Kiểm tra field type, dynamic strict và dữ liệu |
-| illegal_argument_exception | Settings, mapping hoặc alias không hợp lệ | Đọc error reason và sửa request |
-| security_exception | Thiếu cluster/index privilege | Cấp quyền tối thiểu cần thiết |
-| connection timeout | Network hoặc cluster không phản hồi | Kiểm tra endpoint, TLS, pool và timeout |
-| version incompatibility | Client/cluster không tương thích | Dùng client version được hỗ trợ |
-| alias_missing_exception | Alias hoặc index không tồn tại | Kiểm tra trạng thái alias trước thao tác |
+| `resource_already_exists_exception` | Index already exists | Re-read mappings/settings; do not delete the index automatically |
+| `mapper_parsing_exception` | Document does not match mapping | Check field types, dynamic strict mode, and data |
+| `illegal_argument_exception` | Invalid settings, mapping, or alias | Read the error reason and fix the request |
+| `security_exception` | Missing cluster/index privilege | Grant the minimum required permissions |
+| Connection timeout | Network or cluster unresponsive | Check endpoint, TLS, pool, and timeouts |
+| Version incompatibility | Client/cluster mismatch | Use a supported client version |
+| `alias_missing_exception` | Alias or index does not exist | Check alias state before the operation |
 
-### 10.2. Phân biệt lỗi retry được và không retry được
+### 10.2. Distinguishing retryable and non-retryable errors
 
-Lỗi kết nối tạm thời, timeout hoặc HTTP 429 có thể cần retry theo exponential backoff và giới hạn số lần. Lỗi mapping, alias hoặc permission thường không tự hết nếu gửi lại cùng request.
+Transient connection errors, timeouts, or HTTP 429 may warrant bounded retries with exponential backoff. Mapping, alias, or permission errors generally will not self-heal when resending the exact same request.
 
-Không retry vô hạn thao tác create index khi nhận resource_already_exists_exception. Hãy xác minh trạng thái hiện tại rồi quyết định tiếp tục hay báo lỗi migration.
+Do not infinitely retry `create` index operations when receiving `resource_already_exists_exception`. Verify the current state and decide whether to proceed or fail the migration.
 
-### 10.3. Không để mọi instance cùng migration
+### 10.3. Do not let every instance run migrations
 
-Một mô hình ổn định là tách migration khỏi vòng đời request:
+A reliable pattern separates migration from the request lifecycle:
 
-1. Pipeline triển khai chạy migration job với quyền quản trị index.
-2. Migration job kiểm tra phiên bản schema và thực hiện thay đổi.
-3. Ứng dụng runtime chỉ dùng quyền đọc/ghi qua alias.
-4. Sau migration, smoke test xác nhận mapping và alias.
-5. Nếu migration thất bại, pipeline dừng triển khai và giữ nguyên trạng thái hiện tại.
+1. Deployment pipelines run a migration job with index administration privileges.
+2. The migration job checks the schema version and applies changes.
+3. Runtime applications only use read/write privileges through aliases.
+4. After migration, smoke tests verify mappings and aliases.
+5. If migration fails, the pipeline halts deployment and preserves the current state.
 
-Cách này giảm race condition giữa các instance và giới hạn quyền quản trị index trong runtime application.
+This reduces race conditions between instances and limits index administration privileges inside runtime applications.
 
-## 11. Kiểm tra mapping, settings và alias qua API
+## 11. Inspecting Mappings, Settings, and Aliases via API
 
-Các REST API tương đương giúp đối chiếu request Java với trạng thái cluster.
+Equivalent REST APIs help cross-check Java requests against cluster state.
 
-Kiểm tra mapping:
+Check mappings:
 
 ```http
 GET /products-v1/_mapping
 ```
 
-Kiểm tra settings:
+Check settings:
 
 ```http
 GET /products-v1/_settings
 ```
 
-Kiểm tra alias:
+Check aliases:
 
 ```http
 GET /_alias/products-read
 GET /_alias/products-write
 ```
 
-Kiểm tra shard và health:
+Check shards and health:
 
 ```http
 GET /_cat/indices/products-*?v
@@ -718,15 +718,15 @@ GET /_cat/shards/products-*?v
 GET /_cluster/health/products-v1
 ```
 
-Đối chiếu các response với cấu hình Java đã khai báo. Nếu index yellow, kiểm tra replica allocation và số node phù hợp. Nếu mapping không đúng, xác định liệu có thể bổ sung field hay cần tạo index version mới.
+Compare these responses with the declared Java configuration. If an index is yellow, check replica allocation and node count. If the mapping is wrong, determine whether fields can be added or a new index version is required.
 
-## 12. Bài thực hành
+## 12. Hands-On Lab
 
-Xây dựng một service Java quản lý index cho catalog sản phẩm.
+Build a Java service that manages indices for a product catalog.
 
-### Dữ liệu mẫu
+### Sample data
 
-Document sản phẩm:
+Product document:
 
 ```json
 {
@@ -739,54 +739,53 @@ Document sản phẩm:
 }
 ```
 
-### Nhiệm vụ
+### Tasks
 
-1. Thêm dependency Elasticsearch Java API Client vào dự án.
-2. Tạo ElasticsearchClient singleton và cấu hình đóng transport khi ứng dụng dừng.
-3. Tạo index `products-v1` với mapping cho product_id, name, category, price, active và created_at.
-4. Tạo read alias `products-read` và write alias `products-write` ngay trong create request.
-5. Dùng Java API Client index document qua write alias.
-6. Truy vấn document qua read alias.
-7. Bổ sung field `brand` bằng put mapping.
-8. Kiểm tra mapping và alias sau mỗi thay đổi.
-9. Tạo `products-v2` với một thay đổi mapping không thể cập nhật trực tiếp.
-10. Reindex dữ liệu và kiểm tra failures, document count và truy vấn.
-11. Swap alias bằng một Update Aliases request.
-12. Chạy smoke test đọc/ghi qua alias và ghi lại kết quả.
+1. Add the Elasticsearch Java API Client dependency to the project.
+2. Create a singleton `ElasticsearchClient` and configure closing the transport on application shutdown.
+3. Create index `products-v1` with mappings for `product_id`, `name`, `category`, `price`, `active`, and `created_at`.
+4. Create read alias `products-read` and write alias `products-write` inside the create request.
+5. Use the Java API Client to index a document via the write alias.
+6. Query the document via the read alias.
+7. Add the `brand` field using `putMapping`.
+8. Verify mappings and aliases after each change.
+9. Create `products-v2` with a mapping change that cannot be updated in place.
+10. Reindex data and inspect failures, document counts, and queries.
+11. Swap aliases in a single Update Aliases request.
+12. Run read/write smoke tests via the aliases and record the results.
 
-### Câu hỏi thảo luận
+### Discussion questions
 
-- Vì sao ứng dụng nên dùng alias thay cho tên index vật lý?
-- Khi nào có thể dùng put mapping và khi nào phải tạo index mới?
-- Vì sao create index và gắn alias trong cùng request có lợi?
-- Nếu hai instance cùng khởi động và tạo một index, cần xử lý race condition thế nào?
-- Alias write index có ý nghĩa gì khi alias trỏ tới nhiều index?
-- Vì sao reindex không tự sao chép mapping và settings?
-- Điều gì xảy ra nếu source tiếp tục nhận write trong lúc reindex?
-- Vì sao cần giữ index cũ sau khi alias swap?
-- Alias filter có thể thay thế index privilege hoặc document-level security không?
-- Vì sao migration job nên có quyền rộng hơn runtime application?
+- Why should applications use aliases instead of physical index names?
+- When can `putMapping` be used, and when must a new index be created?
+- Why is creating an index and attaching aliases in the same request beneficial?
+- If two instances start simultaneously and create an index, how should the race condition be handled?
+- What does the alias `isWriteIndex` flag mean when an alias points to multiple indices?
+- Why does reindex not automatically copy mappings and settings?
+- What happens if the source continues receiving writes during reindex?
+- Why should the old index be retained after an alias swap?
+- Can an alias filter replace index privileges or document-level security?
+- Why should a migration job have broader permissions than the runtime application?
 
-## 13. Checklist production
+## 13. Production Checklist
 
-- [ ] Đã chọn Java API Client version tương thích với Elasticsearch cluster.
-- [ ] Đã quản lý dependency version tập trung.
-- [ ] Đã dùng một client/transport singleton cho application lifecycle.
-- [ ] Đã cấu hình HTTPS, CA trust và authentication an toàn.
-- [ ] Đã lưu secret bên ngoài source code.
-- [ ] Đã xác định primary shard, replica và refresh settings theo workload.
-- [ ] Đã khai báo mapping cho field nghiệp vụ quan trọng.
-- [ ] Đã chọn dynamic mapping policy phù hợp.
-- [ ] Đã kiểm tra multi-field cho text cần sort hoặc aggregation.
-- [ ] Đã tạo alias đọc/ghi với write index rõ ràng.
-- [ ] Đã kiểm tra index tồn tại và xử lý race condition khi create.
-- [ ] Đã phân biệt mapping update bổ sung với thay đổi cần reindex.
-- [ ] Đã tạo destination index trước khi reindex.
-- [ ] Đã có cách đồng bộ thay đổi phát sinh trong lúc migration.
-- [ ] Đã swap alias trong một request nguyên tử.
-- [ ] Đã xác minh mapping, settings, alias và truy vấn sau cutover.
-- [ ] Đã có rollback plan và thời gian giữ index cũ.
-- [ ] Đã giới hạn quyền runtime application và migration job riêng biệt.
+- [ ] Selected a Java API Client version compatible with the Elasticsearch cluster.
+- [ ] Managed dependency versions centrally.
+- [ ] Used a singleton client/transport for the application lifecycle.
+- [ ] Configured HTTPS, CA trust, and secure authentication.
+- [ ] Stored secrets outside source code.
+- [ ] Sized primary shards, replicas, and refresh settings for the workload.
+- [ ] Declared mappings for key business fields.
+- [ ] Chose an appropriate dynamic mapping policy.
+- [ ] Checked multi-fields for text fields requiring sorting or aggregations.
+- [ ] Created read/write aliases with a clear write index.
+- [ ] Checked index existence and handled race conditions on creation.
+- [ ] Distinguished additive mapping updates from changes requiring reindexing.
+- [ ] Created the destination index before reindexing.
+- [ ] Planned how to sync changes arriving during migration.
+- [ ] Swapped aliases in a single atomic request.
+- [ ] Verified mappings, settings, aliases, and queries after cutover.
+- [ ] Established a rollback plan and retention period for the old index.
+- [ ] Separated and scoped permissions for runtime applications and migration jobs.
 
-Tạo index, mapping và alias từ Java API Client giúp cấu trúc dữ liệu được quản lý bằng code và có thể kiểm tra trong quy trình triển khai. Hãy định nghĩa mapping rõ ràng, tạo alias cùng index khi phù hợp và dùng alias swap để chuyển phiên bản index an toàn. Với thay đổi không tương thích, tạo index mới, reindex, xác minh rồi mới chuyển traffic; không sửa kiểu field đang tồn tại hoặc xóa index cũ khi chưa có phương án rollback.
-
+Creating indices, mappings, and aliases from the Java API Client allows data structures to be managed in code and validated in deployment pipelines. Define mappings clearly, create aliases alongside indices when appropriate, and use alias swaps to transition index versions safely. For incompatible changes, create a new index, reindex, verify, and only then switch traffic; never alter existing field types or delete old indices without a rollback plan.

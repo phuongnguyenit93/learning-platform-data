@@ -1,26 +1,26 @@
-# Kiểm tra hệ điều hành, chuỗi và property đã được đặt
+# Checking Operating System, Strings, and Whether Properties Are Set
 
-Trong Apache Ant, build file thường cần thay đổi hành vi tùy theo môi trường đang chạy. Ví dụ, một lệnh có thể chỉ hoạt động trên Windows; một bước triển khai chỉ được phép chạy khi `env` có giá trị `prod`; hoặc target kiểm thử tích hợp chỉ cần chạy khi người gọi đã bật một property.
+In Apache Ant, a build file often needs to change its behavior depending on the running environment. For example, a command may only work on Windows; a deployment step may only be allowed to run when `env` has the value `prod`; or an integration test target may only need to run when the caller has enabled a property.
 
-Ant cung cấp **condition** để kiểm tra các điều kiện này. Bạn có thể kiểm tra hệ điều hành, so sánh chuỗi, tìm một đoạn văn bản hoặc xác định một property đã tồn tại hay chưa. Kết quả điều kiện thường được dùng để thiết lập một property, rồi các target khác dựa vào property đó để quyết định có thực hiện công việc hay không.
+Ant provides **condition** to check these conditions. You can check the operating system, compare strings, search for a text snippet, or determine whether a property already exists. The condition result is typically used to set a property, and then other targets rely on that property to decide whether to perform their work.
 
-Bài học này tập trung vào ba nhóm kiểm tra: hệ điều hành, giá trị chuỗi và sự tồn tại của property. Điểm quan trọng là phân biệt **property đã được đặt** với **property có giá trị boolean đúng**; hai khái niệm này không giống nhau trong Ant.
+This lesson focuses on three groups of checks: operating systems, string values, and property existence. The key point is distinguishing **a property that has been set** from **a property with a true boolean value**; these two concepts are not the same in Ant.
 
-## 1. Condition trong Ant
+## 1. Conditions in Ant
 
-Condition là một biểu thức trả về kết quả đúng hoặc sai. Ant có nhiều condition type và cho phép lồng chúng trong task `condition`.
+A condition is an expression that returns a true or false result. Ant has many condition types and allows nesting them inside the `condition` task.
 
-Cấu trúc cơ bản:
+Basic structure:
 
 ```xml
 <condition property="condition.name">
-    <!-- Một condition type -->
+    <!-- A condition type -->
 </condition>
 ```
 
-Nếu condition bên trong đúng, Ant thiết lập property `condition.name`. Nếu condition sai, property này không được thiết lập bởi task đó.
+If the inner condition is true, Ant sets the `condition.name` property. If the condition is false, this property is not set by that task.
 
-Ví dụ:
+Example:
 
 ```xml
 <condition property="is.production">
@@ -28,27 +28,27 @@ Ví dụ:
 </condition>
 ```
 
-Nếu giá trị property `env` bằng `prod`, property `is.production` được đặt. Nếu không, property này không được đặt.
+If the value of the `env` property equals `prod`, the `is.production` property is set. Otherwise, this property is not set.
 
-Sau đó, target có thể dùng `if` hoặc `unless`:
+Then, targets can use `if` or `unless`:
 
 ```xml
 <target name="deploy" if="is.production">
-    <echo message="Thực hiện bước deploy production"/>
+    <echo message="Running production deployment step"/>
 </target>
 
 <target name="show-dev-help" unless="is.production">
-    <echo message="Đây không phải cấu hình production"/>
+    <echo message="This is not a production configuration"/>
 </target>
 ```
 
-Trong Ant, `if` và `unless` trên target kiểm tra **sự tồn tại của property**, không kiểm tra chuỗi giá trị của property có phải `true` hay không. Đây là quy tắc quan trọng khi thiết kế điều kiện.
+In Ant, `if` and `unless` on a target check **property existence**, not whether the property's string value is `true`. This is an important rule when designing conditions.
 
-## 2. Kiểm tra hệ điều hành bằng os
+## 2. Checking the Operating System with `os`
 
-Condition `os` kiểm tra thông tin hệ điều hành mà JVM cung cấp, chẳng hạn họ hệ điều hành, tên, kiến trúc và phiên bản.
+The `os` condition checks operating system information provided by the JVM, such as the OS family, name, architecture, and version.
 
-Ví dụ chỉ thực hiện một target trên Windows:
+Example running a target only on Windows:
 
 ```xml
 <condition property="is.windows">
@@ -56,24 +56,24 @@ Ví dụ chỉ thực hiện một target trên Windows:
 </condition>
 
 <target name="windows-setup" if="is.windows">
-    <echo message="Đang chạy bước cấu hình dành cho Windows"/>
+    <echo message="Running configuration step for Windows"/>
 </target>
 ```
 
-Khi Ant chạy trên hệ điều hành thuộc family `windows`, condition đúng và property `is.windows` được thiết lập. Trên môi trường khác, property không được thiết lập nên target bị bỏ qua.
+When Ant runs on an operating system in the `windows` family, the condition is true and the `is.windows` property is set. In other environments, the property is not set, so the target is skipped.
 
-### Các thuộc tính của os
+### Attributes of `os`
 
-Condition `os` hỗ trợ các thuộc tính để nhận diện môi trường:
+The `os` condition supports attributes to identify the environment:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 |---|---|---|
-| `family` | Nhóm hệ điều hành | `windows`, `unix`, `mac` |
-| `name` | Tên hệ điều hành do JVM báo cáo | `Windows 11`, `Linux`, tên hệ điều hành cụ thể |
-| `arch` | Kiến trúc phần cứng/JVM | `amd64`, `aarch64`, `x86_64` tùy môi trường |
-| `version` | Chuỗi phiên bản hệ điều hành | Giá trị JVM báo cáo |
+| `family` | Operating system group | `windows`, `unix`, `mac` |
+| `name` | Operating system name reported by the JVM | `Windows 11`, `Linux`, specific OS name |
+| `arch` | Hardware/JVM architecture | `amd64`, `aarch64`, `x86_64` depending on environment |
+| `version` | Operating system version string | Value reported by the JVM |
 
-Có thể kết hợp nhiều thuộc tính trong cùng một condition:
+Multiple attributes can be combined in the same condition:
 
 ```xml
 <condition property="windows-x64">
@@ -81,13 +81,13 @@ Có thể kết hợp nhiều thuộc tính trong cùng một condition:
 </condition>
 ```
 
-Khi khai báo nhiều thuộc tính, condition phải thỏa các tiêu chí được cung cấp. Hãy lưu ý rằng giá trị `arch` và `version` phụ thuộc JVM và hệ điều hành; cùng một nền tảng có thể được báo bằng các chuỗi khác nhau giữa các môi trường.
+When multiple attributes are declared, the condition must satisfy all provided criteria. Note that `arch` and `version` values depend on the JVM and operating system; the same platform may be reported with different strings across environments.
 
-### Phân biệt family với name
+### Distinguishing `family` from `name`
 
-`family` hữu ích khi chỉ cần phân biệt nhóm hệ điều hành. Ví dụ, nếu một script shell chạy trên Linux và các hệ Unix tương thích, kiểm tra `family="unix"` thường phù hợp hơn so sánh tên hệ điều hành cụ thể.
+`family` is useful when you only need to distinguish an operating system group. For example, if a shell script runs on Linux and compatible Unix systems, checking `family="unix"` is usually more appropriate than comparing a specific operating system name.
 
-Nếu cần hành vi riêng cho macOS, có thể kiểm tra `family="mac"`:
+If separate behavior is needed for macOS, you can check `family="mac"`:
 
 ```xml
 <condition property="is.mac">
@@ -95,7 +95,7 @@ Nếu cần hành vi riêng cho macOS, có thể kiểm tra `family="mac"`:
 </condition>
 ```
 
-Nếu cần phân biệt một tên hệ điều hành cụ thể, dùng `name`:
+If you need to distinguish a specific operating system name, use `name`:
 
 ```xml
 <condition property="is.linux">
@@ -103,11 +103,11 @@ Nếu cần phân biệt một tên hệ điều hành cụ thể, dùng `name`:
 </condition>
 ```
 
-Không nên dựa vào một chuỗi `os.name` cố định nếu mục tiêu là hỗ trợ cả một họ hệ điều hành. Dùng `family` khi có thể để build ít phụ thuộc tên phiên bản cụ thể hơn.
+Do not rely on a fixed `os.name` string if the goal is to support an entire operating system family. Use `family` whenever possible so the build depends less on specific version names.
 
-### Chạy target trên mọi hệ điều hành trừ Windows
+### Running a Target on Every Operating System Except Windows
 
-Có thể dùng condition `not`:
+You can use the `not` condition:
 
 ```xml
 <condition property="is.non-windows">
@@ -117,15 +117,15 @@ Có thể dùng condition `not`:
 </condition>
 
 <target name="run-shell-script" if="is.non-windows">
-    <echo message="Chạy script dành cho môi trường không phải Windows"/>
+    <echo message="Running script for non-Windows environment"/>
 </target>
 ```
 
-`not` đảo kết quả của condition bên trong. Với những điều kiện phức tạp hơn, Ant còn có `and` và `or`.
+`not` inverts the result of the inner condition. For more complex conditions, Ant also provides `and` and `or`.
 
-## 3. Kiểm tra chuỗi bằng equals
+## 3. Checking Strings with `equals`
 
-Condition `equals` so sánh hai chuỗi:
+The `equals` condition compares two strings:
 
 ```xml
 <condition property="is.production">
@@ -133,9 +133,9 @@ Condition `equals` so sánh hai chuỗi:
 </condition>
 ```
 
-Nếu `env` có giá trị chính xác là `prod`, property `is.production` được thiết lập.
+If `env` has the exact value `prod`, the `is.production` property is set.
 
-Có thể dùng thuộc tính `casesensitive` để quy định so sánh có phân biệt chữ hoa/chữ thường hay không:
+You can use the `casesensitive` attribute to specify whether the comparison is case-sensitive:
 
 ```xml
 <condition property="is.production">
@@ -146,11 +146,11 @@ Có thể dùng thuộc tính `casesensitive` để quy định so sánh có ph�
 </condition>
 ```
 
-Với `casesensitive="false"`, các giá trị như `prod`, `PROD` hoặc `Prod` có thể được xem là bằng nhau. Nếu chữ hoa/chữ thường có ý nghĩa trong cấu hình, hãy khai báo `casesensitive` tường minh để build file dễ đọc.
+With `casesensitive="false"`, values such as `prod`, `PROD`, or `Prod` can be treated as equal. If letter case matters in the configuration, declare `casesensitive` explicitly so the build file is easy to read.
 
-### So sánh chuỗi rỗng
+### Comparing Empty Strings
 
-`equals` cũng có thể kiểm tra một chuỗi rỗng:
+`equals` can also check for an empty string:
 
 ```xml
 <condition property="has.no.profile">
@@ -158,11 +158,11 @@ Với `casesensitive="false"`, các giá trị như `prod`, `PROD` hoặc `Prod`
 </condition>
 ```
 
-Tuy nhiên, nếu `profile` chưa được thiết lập, biểu thức ${profile}` có thể vẫn còn nguyên trong chuỗi sau khi thay thế property. Nếu mục tiêu là kiểm tra property có tồn tại hay không, hãy dùng `isset`; nếu mục tiêu là so sánh giá trị, hãy bảo đảm property được thiết lập trước.
+However, if `profile` has not been set yet, the expression `${profile}` may remain literally in the string after property substitution. If the goal is to check whether a property exists, use `isset`; if the goal is to compare values, ensure the property is set beforehand.
 
-## 4. Kiểm tra một chuỗi có chứa đoạn văn bản bằng contains
+## 4. Checking Whether a String Contains Text with `contains`
 
-Condition `contains` kiểm tra một chuỗi có chứa một đoạn con hay không:
+The `contains` condition checks whether a string contains a substring:
 
 ```xml
 <condition property="uses.json">
@@ -172,9 +172,9 @@ Condition `contains` kiểm tra một chuỗi có chứa một đoạn con hay k
 </condition>
 ```
 
-Nếu giá trị `dependencies` chứa chuỗi `json`, property `uses.json` được thiết lập.
+If the value of `dependencies` contains the string `json`, the `uses.json` property is set.
 
-Có thể cấu hình so sánh không phân biệt hoa thường:
+You can configure a case-insensitive comparison:
 
 ```xml
 <condition property="mentions.windows">
@@ -185,11 +185,11 @@ Có thể cấu hình so sánh không phân biệt hoa thường:
 </condition>
 ```
 
-Condition này hữu ích với các chuỗi mô tả hoặc giá trị cấu hình đơn giản. Không nên dùng `contains` để phân tích một định dạng phức tạp như danh sách dependency có quy tắc quoting hoặc phân tách riêng; khi đó hãy dùng một cơ chế phân tích dữ liệu phù hợp.
+This condition is useful for descriptive strings or simple configuration values. Do not use `contains` to parse a complex format such as a dependency list with custom quoting or delimiters; in that case, use an appropriate data parsing mechanism.
 
-## 5. Kiểm tra property đã được đặt bằng isset
+## 5. Checking Whether a Property Is Set with `isset`
 
-Condition `isset` kiểm tra một property có tồn tại trong Project của Ant hay không:
+The `isset` condition checks whether a property exists in Ant's Project:
 
 ```xml
 <condition property="has.deploy.host">
@@ -197,9 +197,9 @@ Condition `isset` kiểm tra một property có tồn tại trong Project của 
 </condition>
 ```
 
-Nếu property `deploy.host` đã được thiết lập, kể cả giá trị là chuỗi rỗng, condition vẫn đúng.
+If the `deploy.host` property has been set, even if its value is an empty string, the condition is still true.
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="empty.value" value=""/>
@@ -218,17 +218,17 @@ Ví dụ:
 </target>
 ```
 
-Property `empty.value` đã được khai báo nên `empty.is.set` được thiết lập. `missing.value` chưa tồn tại nên `missing.is.set` không được thiết lập.
+`empty.value` has been declared, so `empty.is.set` is set. `missing.value` does not exist yet, so `missing.is.set` is not set.
 
-### isset không kiểm tra giá trị boolean
+### `isset` Does Not Check Boolean Values
 
-Đây là điểm dễ nhầm nhất:
+This is the easiest point to get confused about:
 
 ```bash
 ant -Dfeature.enabled=false show
 ```
 
-Lệnh trên vẫn tạo một user property có tên `feature.enabled`. Vì vậy:
+The command above still creates a user property named `feature.enabled`. Therefore:
 
 ```xml
 <condition property="feature.was.provided">
@@ -236,34 +236,34 @@ Lệnh trên vẫn tạo một user property có tên `feature.enabled`. Vì v�
 </condition>
 ```
 
-condition vẫn đúng dù giá trị property là chuỗi `false`.
+the condition is still true even though the property's value is the string `false`.
 
-Nếu bạn muốn kiểm tra property đã được truyền hay chưa, dùng `isset`. Nếu muốn kiểm tra giá trị có phải boolean true hay không, dùng `istrue` hoặc so sánh bằng `equals`.
+If you want to check whether the property was passed, use `isset`. If you want to check whether the value is boolean `true`, use `istrue` or compare with `equals`.
 
-### Phân biệt isset, if và unless
+### Distinguishing `isset`, `if`, and `unless`
 
-| Cơ chế | Điều được kiểm tra |
+| Mechanism | What is checked |
 |---|---|
-| `<isset property="x"/>` | Property `x` có tồn tại không |
-| `<target if="x">` | Target chạy nếu property `x` tồn tại |
-| `<target unless="x">` | Target chạy nếu property `x` không tồn tại |
-| `<equals arg1="PROPERTY_VALUE" arg2="true"/>` | Giá trị chuỗi của property có bằng `true` không |
+| `<isset property="x"/>` | Whether property `x` exists |
+| `<target if="x">` | Target runs if property `x` exists |
+| `<target unless="x">` | Target runs if property `x` does not exist |
+| `<equals arg1="PROPERTY_VALUE" arg2="true"/>` | Whether the string value of the property equals `true` |
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="feature-info" if="feature.enabled">
-    <echo message="Property feature.enabled đã được đặt"/>
+    <echo message="Property feature.enabled has been set"/>
 </target>
 ```
 
-Target trên vẫn chạy nếu người gọi truyền `-Dfeature.enabled=false`, vì Ant chỉ kiểm tra property có tồn tại.
+The target above still runs if the caller passes `-Dfeature.enabled=false`, because Ant only checks whether the property exists.
 
-## 6. Kiểm tra giá trị boolean bằng istrue và isfalse
+## 6. Checking Boolean Values with `istrue` and `isfalse`
 
-Nếu property được dùng như cờ bật/tắt, condition `istrue` và `isfalse` diễn đạt ý định rõ hơn `isset`.
+If a property is used as an on/off flag, the `istrue` and `isfalse` conditions express intent more clearly than `isset`.
 
-Ví dụ:
+Example:
 
 ```xml
 <condition property="run.integration">
@@ -271,11 +271,11 @@ Ví dụ:
 </condition>
 
 <target name="integration-test" if="run.integration">
-    <echo message="Chạy integration tests"/>
+    <echo message="Running integration tests"/>
 </target>
 ```
 
-`istrue` kiểm tra giá trị có được Ant nhận diện là true hay không. Condition `isfalse` kiểm tra giá trị được nhận diện là false:
+`istrue` checks whether the value is recognized by Ant as true. The `isfalse` condition checks whether the value is recognized as false:
 
 ```xml
 <condition property="skip.integration">
@@ -283,17 +283,17 @@ Ví dụ:
 </condition>
 ```
 
-Các condition boolean nhận biết một số cách viết tương đương như `true`/`false`, `yes`/`no` hoặc `on`/`off` theo quy tắc của Ant. Nếu ứng dụng chỉ cho phép đúng hai chuỗi `true` và `false`, dùng `equals` để kiểm tra chính xác thay vì chấp nhận các cách viết boolean khác.
+Boolean conditions recognize several equivalent forms such as `true`/`false`, `yes`/`no`, or `on`/`off` according to Ant's rules. If the application only allows the exact two strings `true` and `false`, use `equals` to check accurately rather than accepting other boolean representations.
 
-Nếu property có thể chưa tồn tại, hãy thiết lập giá trị mặc định hoặc kiểm tra sự tồn tại trước khi dùng giá trị đó trong condition. Điều này giúp tránh việc một property chưa được cung cấp bị hiểu nhầm thành một cấu hình hợp lệ.
+If a property might not exist yet, set a default value or check existence before using that value in a condition. This avoids a missing property being misinterpreted as a valid configuration.
 
-## 7. Kết hợp nhiều condition bằng and, or và not
+## 7. Combining Multiple Conditions with `and`, `or`, and `not`
 
-Condition có thể lồng nhau để diễn đạt một quy tắc gồm nhiều tiêu chí.
+Conditions can be nested to express a rule consisting of multiple criteria.
 
-### and: tất cả điều kiện phải đúng
+### `and`: All Conditions Must Be True
 
-Ví dụ chỉ cho phép triển khai khi đang ở môi trường production, có host và chạy trên Windows:
+Example allowing deployment only when in the production environment, having a host, and running on Windows:
 
 ```xml
 <condition property="can.deploy">
@@ -305,11 +305,11 @@ Ví dụ chỉ cho phép triển khai khi đang ở môi trường production, c
 </condition>
 ```
 
-Property `can.deploy` chỉ được thiết lập khi cả ba condition con đều đúng.
+The `can.deploy` property is only set when all three child conditions are true.
 
-### or: chỉ cần một điều kiện đúng
+### `or`: Only One Condition Needs to Be True
 
-Ví dụ bật target khi môi trường là macOS hoặc Unix:
+Example enabling a target when the environment is macOS or Unix:
 
 ```xml
 <condition property="supports.posix.tools">
@@ -320,9 +320,9 @@ Ví dụ bật target khi môi trường là macOS hoặc Unix:
 </condition>
 ```
 
-### not: đảo kết quả
+### `not`: Inverting the Result
 
-Ví dụ kiểm tra môi trường không phải production:
+Example checking that the environment is not production:
 
 ```xml
 <condition property="is.not.production">
@@ -335,9 +335,9 @@ Ví dụ kiểm tra môi trường không phải production:
 </condition>
 ```
 
-### Kết hợp lồng nhau
+### Nested Combinations
 
-Bạn có thể kết hợp `and`, `or`, `not` để diễn đạt quy tắc rõ ràng:
+You can combine `and`, `or`, and `not` to express rules clearly:
 
 ```xml
 <condition property="can.run.local.tool">
@@ -354,11 +354,11 @@ Bạn có thể kết hợp `and`, `or`, `not` để diễn đạt quy tắc rõ
 </condition>
 ```
 
-Trong ví dụ này, property được thiết lập nếu môi trường thuộc macOS hoặc Unix, không phải Windows và property `tool.home` đã tồn tại. Khi xây dựng condition lồng nhau, hãy chia mỗi nhóm thành một mục tiêu rõ ràng để người đọc dễ hiểu và bảo trì.
+In this example, the property is set if the environment belongs to macOS or Unix, is not Windows, and the `tool.home` property already exists. When building nested conditions, separate each group into a clear purpose so readers can easily understand and maintain it.
 
-## 8. Ví dụ đầy đủ: chọn target theo hệ điều hành và cấu hình
+## 8. Complete Example: Selecting Targets by Operating System and Configuration
 
-Build file sau chọn một target chuẩn bị khác nhau tùy theo hệ điều hành:
+The following build file chooses a different preparation target depending on the operating system:
 
 ```xml
 <project name="platform-build" default="build" basedir=".">
@@ -379,12 +379,12 @@ Build file sau chọn một target chuẩn bị khác nhau tùy theo hệ điề
     </condition>
 
     <target name="prepare-windows" if="is.windows">
-        <echo message="Chuẩn bị môi trường Windows"/>
+        <echo message="Preparing Windows environment"/>
         <mkdir dir="${output.dir}/windows"/>
     </target>
 
     <target name="prepare-unix" if="is.unix">
-        <echo message="Chuẩn bị môi trường Unix"/>
+        <echo message="Preparing Unix environment"/>
         <mkdir dir="${output.dir}/unix"/>
     </target>
 
@@ -393,43 +393,43 @@ Build file sau chọn một target chuẩn bị khác nhau tùy theo hệ điề
     </target>
 
     <target name="deploy" if="is.production">
-        <echo message="Triển khai production"/>
+        <echo message="Deploying production"/>
     </target>
 
 </project>
 ```
 
-Chạy mặc định:
+Default run:
 
 ```bash
 ant
 ```
 
-Ant thiết lập `env=dev`, nhận diện hệ điều hành và chạy target chuẩn bị phù hợp.
+Ant sets `env=dev`, detects the operating system, and runs the appropriate preparation target.
 
-Chạy cho production:
+Running for production:
 
 ```bash
 ant -Denv=prod deploy
 ```
 
-Condition `is.production` được đánh giá dựa trên giá trị `env` đã có từ dòng lệnh. Nếu giá trị bằng `prod`, target `deploy` được thực hiện.
+The `is.production` condition is evaluated based on the `env` value supplied from the command line. If the value equals `prod`, the `deploy` target is executed.
 
-Ví dụ này minh họa cách tách phần nhận diện môi trường ra khỏi logic của target. Khi cần thay đổi quy tắc, bạn có thể chỉnh condition tại một nơi mà không phải lặp lại điều kiện trong nhiều task.
+This example illustrates separating environment detection from target logic. When a rule needs to change, you can adjust the condition in one place instead of repeating conditions across many tasks.
 
-## 9. Chẩn đoán khi condition không hoạt động như mong đợi
+## 9. Diagnosing When Conditions Do Not Behave as Expected
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Target `if` vẫn chạy dù property bằng `false` | `if` kiểm tra sự tồn tại, không kiểm tra giá trị | Dùng `istrue` hoặc `equals` để tạo property điều kiện |
-| Target bị bỏ qua dù đã truyền property | Sai tên property hoặc condition tạo property không đúng | In giá trị đầu vào và kiểm tra tên property |
-| Condition `os` không khớp | JVM báo `os.name`, `os.arch` hoặc family khác dự kiến | In các system property và dùng `family` phù hợp |
-| So sánh chuỗi thất bại | Khác chữ hoa/thường, khoảng trắng hoặc giá trị thực tế | In chuỗi trong dấu ngoặc và kiểm tra `casesensitive` |
-| `isset` trả về đúng với giá trị `false` | Property tồn tại dù nội dung là chuỗi `false` | Đây là hành vi đúng; dùng condition kiểm tra giá trị |
-| Property condition đã có từ trước nên kết quả không đổi | Property có tính bất biến hoặc user property đã được truyền | Dùng tên property kết quả riêng và không truyền nó từ bên ngoài |
-| Condition dùng property chưa có giá trị | Property chưa được nạp trước thời điểm đánh giá | Đặt giá trị mặc định hoặc nạp cấu hình trước condition |
+| Target `if` still runs even though property equals `false` | `if` checks existence, not value | Use `istrue` or `equals` to create the conditional property |
+| Target is skipped even though property was passed | Wrong property name or condition creates the wrong property | Print input values and verify the property name |
+| `os` condition does not match | JVM reports `os.name`, `os.arch`, or family differently than expected | Print system properties and use the appropriate `family` |
+| String comparison fails | Letter case mismatch, whitespace, or unexpected actual value | Print strings inside quotes and check `casesensitive` |
+| `isset` returns true for value `false` | Property exists even though content is the string `false` | This is expected behavior; use a condition that checks value |
+| Condition property already existed beforehand so result never changes | Properties are immutable or a user property was passed | Use a distinct result property name and do not pass it externally |
+| Condition uses a property that has no value yet | Property was not loaded before evaluation time | Set a default value or load configuration before the condition |
 
-Có thể in thông tin môi trường để quan sát:
+You can print environment information for inspection:
 
 ```xml
 <target name="show-platform">
@@ -440,37 +440,37 @@ Có thể in thông tin môi trường để quan sát:
 </target>
 ```
 
-`os.name`, `os.arch` và `os.version` là các system property do JVM cung cấp. Chúng giúp giải thích vì sao một condition nhận diện hệ điều hành không khớp như mong đợi.
+`os.name`, `os.arch`, and `os.version` are system properties provided by the JVM. They help explain why an OS-detection condition does not match as expected.
 
-Để kiểm tra property đã được truyền từ dòng lệnh, chạy:
+To check a property passed from the command line, run:
 
 ```bash
 ant -Dfeature.enabled=false show-platform
 ```
 
-Sau đó dùng `isset` để kiểm tra sự tồn tại và `istrue`/`equals` để kiểm tra nội dung. Hai bước này giúp phân biệt lỗi ở đầu vào với lỗi trong biểu thức điều kiện.
+Then use `isset` to check existence and `istrue`/`equals` to check content. These two steps help distinguish input errors from errors in the conditional expression.
 
-## 10. Các nguyên tắc nên áp dụng
+## 10. Principles to Apply
 
-- Dùng `os family` khi chỉ cần nhận diện một nhóm hệ điều hành; chỉ dùng `name`, `arch` hoặc `version` khi cần phân biệt cụ thể.
-- Dùng `equals` để so sánh chuỗi chính xác; khai báo `casesensitive` tường minh nếu quy tắc chữ hoa/chữ thường quan trọng.
-- Dùng `contains` khi cần kiểm tra một đoạn văn bản nằm trong chuỗi.
-- Dùng `isset` khi cần biết người gọi đã cung cấp property hay chưa.
-- Dùng `istrue` hoặc `isfalse` khi property mang ý nghĩa bật/tắt.
-- Nhớ rằng `if` và `unless` trên target kiểm tra property có tồn tại hay không.
-- Dùng `and`, `or`, `not` để kết hợp condition; đặt tên property kết quả theo ý nghĩa nghiệp vụ.
-- Đừng dùng property kết quả condition như một cờ đầu vào mà người gọi có thể truyền tùy ý, vì property được truyền trước có thể ảnh hưởng kết quả do tính bất biến.
-- In giá trị thực tế khi chẩn đoán, đặc biệt với tên hệ điều hành, kiến trúc và chuỗi cấu hình.
+- Use `os family` when you only need to recognize an operating system group; only use `name`, `arch`, or `version` when specific differentiation is needed.
+- Use `equals` for exact string comparison; declare `casesensitive` explicitly if casing rules matter.
+- Use `contains` when you need to check whether a piece of text appears in a string.
+- Use `isset` when you need to know whether the caller provided a property.
+- Use `istrue` or `isfalse` when a property carries an on/off meaning.
+- Remember that `if` and `unless` on targets check whether a property exists.
+- Use `and`, `or`, `not` to combine conditions; name result properties after business meaning.
+- Do not use a condition result property as an input flag that callers can pass arbitrarily, because a previously passed property can affect the result due to immutability.
+- Print actual values when diagnosing, especially for OS names, architectures, and configuration strings.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- `<condition property="...">` đánh giá condition con và thiết lập property kết quả khi biểu thức đúng.
-- `<os>` kiểm tra family, name, arch hoặc version của hệ điều hành.
-- `<equals>` so sánh hai chuỗi; `<contains>` kiểm tra chuỗi có chứa đoạn con.
-- `<isset>` kiểm tra property có tồn tại, kể cả khi giá trị của nó là chuỗi rỗng hoặc `false`.
-- `<istrue>` và `<isfalse>` kiểm tra nội dung theo quy tắc boolean của Ant.
-- `if` và `unless` trên target chỉ dựa vào sự tồn tại của property, không diễn giải giá trị như boolean.
-- `<and>`, `<or>` và `<not>` giúp kết hợp nhiều điều kiện.
-- Property Ant có tính bất biến; hãy thiết lập đầu vào trước khi condition được đánh giá và dùng tên riêng cho các kết quả tính toán.
+- `<condition property="...">` evaluates child conditions and sets the result property when the expression is true.
+- `<os>` checks the family, name, arch, or version of the operating system.
+- `<equals>` compares two strings; `<contains>` checks whether a string contains a substring.
+- `<isset>` checks whether a property exists, even when its value is an empty string or `false`.
+- `<istrue>` and `<isfalse>` check content according to Ant's boolean rules.
+- `if` and `unless` on targets rely solely on property existence, without interpreting values as booleans.
+- `<and>`, `<or>`, and `<not>` help combine multiple conditions.
+- Ant properties are immutable; set inputs before conditions are evaluated and use distinct names for computed results.
 
-Khi viết build file, hãy tách rõ việc nhận diện môi trường, kiểm tra giá trị cấu hình và kiểm tra property đã được cung cấp. Dùng đúng condition type cho từng mục đích sẽ giúp target chạy có thể dự đoán được trên Windows, macOS, Linux và các môi trường CI khác.
+When writing build files, clearly separate environment detection, configuration value checks, and checking whether a property was provided. Using the right condition type for each purpose keeps target execution predictable across Windows, macOS, Linux, and other CI environments.

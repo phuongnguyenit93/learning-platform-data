@@ -1,8 +1,8 @@
-# Thay phụ thuộc lớp cụ thể bằng constructor injection trong client
+# Replacing Concrete Class Dependencies with Constructor Injection in Clients
 
-## 1. Vấn đề cần tái cấu trúc
+## 1. Problem to Refactor
 
-Trong mẫu thiết kế **Abstract Factory**, client nên yêu cầu các sản phẩm cùng họ thông qua một **abstract factory** và chỉ làm việc với **product interface**. Tuy nhiên, một ứng dụng thường khởi đầu bằng cách tạo trực tiếp các đối tượng cụ thể:
+In the **Abstract Factory** design pattern, clients should request same-family products through an **abstract factory** and work only with **product interfaces**. However, an application often begins by directly instantiating concrete objects:
 
 ~~~java
 class SettingsPanel {
@@ -11,32 +11,32 @@ class SettingsPanel {
 }
 ~~~
 
-Cách viết trên đủ dùng nếu ứng dụng chỉ có giao diện Light. Khi cần hỗ trợ Dark, client bắt đầu xuất hiện các nhánh `if` hoặc `switch` để chọn `LightButton`, `DarkButton`, `LightCheckbox` và `DarkCheckbox`. Càng nhiều loại sản phẩm và biến thể, số nơi phải chỉnh sửa càng lớn.
+This style is sufficient if the application only has the Light theme. When Dark needs to be supported, the client starts accumulating `if` or `switch` branches to choose `LightButton`, `DarkButton`, `LightCheckbox`, and `DarkCheckbox`. The more product types and variants there are, the more places need editing.
 
-**Mục tiêu tái cấu trúc:** Đưa quyết định chọn họ sản phẩm ra **điểm lắp ráp ứng dụng** (*composition root*), sau đó **truyền một factory qua constructor của client**. Client sử dụng `UiFactory`, `Button` và `Checkbox` thay vì tự gọi `new` các lớp sản phẩm cụ thể.
+**Refactoring goal:** Move the decision of selecting a product family out to the **application assembly point** (*composition root*), then **pass a factory through the client's constructor**. The client uses `UiFactory`, `Button`, and `Checkbox` instead of calling `new` on concrete product classes itself.
 
-Bài học thuộc chương **Tái cấu trúc** của module Abstract Factory và tập trung vào kỹ thuật *constructor injection*:
+This lesson belongs to the **Refactoring** chapter of the Abstract Factory module and focuses on *constructor injection*:
 
-- Nhận biết khi nào client đang phụ thuộc concrete class.
-- Tạo abstraction nhỏ cho factory và các sản phẩm.
-- Di chuyển việc chọn concrete factory đến composition root.
-- Chuyển client sang nhận factory bắt buộc qua constructor.
-- Giữ hành vi cũ trong lúc thay đổi cấu trúc và thêm được một họ sản phẩm mới.
-- Kiểm thử kết quả, ranh giới phụ thuộc và các tình huống lỗi.
+- Recognize when a client depends on concrete classes.
+- Create small abstractions for the factory and products.
+- Move concrete factory selection to the composition root.
+- Convert the client to accept a mandatory factory via its constructor.
+- Preserve existing behavior while changing structure and enable adding a new product family.
+- Test outcomes, dependency boundaries, and error scenarios.
 
-Constructor injection là một cách thực hiện **dependency injection (DI)**: đối tượng phụ thuộc được bên ngoài truyền vào lúc khởi tạo client, thay vì client tự chọn và tự tạo dependency ấy. Kỹ thuật này có thể thực hiện hoàn toàn bằng Java thông thường, không cần DI framework.
+Constructor injection is one way to perform **dependency injection (DI)**: dependencies are supplied from outside when instantiating the client, rather than the client choosing and creating them itself. This technique can be implemented entirely in plain Java without any DI framework.
 
-## 2. Xác định phụ thuộc trước khi sửa
+## 2. Identifying Dependencies Before Modifying Code
 
-Giả sử màn hình cài đặt `SettingsPanel` hiển thị Button và Checkbox. Ứng dụng có hai họ giao diện:
+Suppose the settings screen `SettingsPanel` displays a Button and a Checkbox. The application has two UI families:
 
-| Loại sản phẩm | Họ Light | Họ Dark | Abstraction client nên dùng |
+| Product type | Light family | Dark family | Abstraction the client should use |
 | --- | --- | --- | --- |
-| Nút lưu | `LightButton` | `DarkButton` | `Button` |
-| Ô bật thông báo | `LightCheckbox` | `DarkCheckbox` | `Checkbox` |
-| Đối tượng tạo sản phẩm | `LightUiFactory` | `DarkUiFactory` | `UiFactory` |
+| Save button | `LightButton` | `DarkButton` | `Button` |
+| Enable notifications box | `LightCheckbox` | `DarkCheckbox` | `Checkbox` |
+| Product creator | `LightUiFactory` | `DarkUiFactory` | `UiFactory` |
 
-Đoạn mã sau phản ánh một cách mở rộng thiếu thuận lợi:
+The following code reflects an inconvenient way to scale:
 
 ~~~java
 class SettingsPanel {
@@ -54,21 +54,21 @@ class SettingsPanel {
 }
 ~~~
 
-Ở đây, `SettingsPanel` biết cả bốn lớp sản phẩm và tự quyết định họ dựa trên chuỗi cấu hình. Thêm họ High Contrast sẽ buộc sửa logic màn hình. Khi bổ sung một loại sản phẩm khác như `Slider`, số nhánh tạo đối tượng cũng phải cập nhật theo.
+Here, `SettingsPanel` knows all four product classes and decides the family itself based on a configuration string. Adding a High Contrast family forces modifying screen logic. Adding another product type like `Slider` also requires updating the object creation branches.
 
-Trong phần còn lại, chúng ta tái cấu trúc **một phiên bản đang chạy với Light** rồi mở rộng sang Dark. Cách làm đó giúp phân biệt hai nhiệm vụ: **giữ nguyên hành vi** sau refactor và **mở rộng khả năng lựa chọn họ**.
+In the rest of this lesson, we refactor **a working Light-only version** and then extend it to Dark. That approach separates two tasks: **preserving behavior** after refactoring and **extending family selection**.
 
-### 2.1. Cấu trúc trước và sau
+### 2.1. Before and After Structure
 
 ~~~mermaid
 flowchart LR
-    subgraph Before["Trước refactor"]
+    subgraph Before["Before refactoring"]
         C1["SettingsPanel"] --> LB["new LightButton()"]
         C1 --> LC["new LightCheckbox()"]
     end
-    subgraph After["Sau refactor"]
-        Root["Bootstrap / composition root"] -->|"new LightUiFactory hoặc DarkUiFactory"| Concrete["ConcreteFactory"]
-        Root -->|"truyền UiFactory qua constructor"| C2["SettingsPanel"]
+    subgraph After["After refactoring"]
+        Root["Bootstrap / composition root"] -->|"new LightUiFactory or DarkUiFactory"| Concrete["ConcreteFactory"]
+        Root -->|"pass UiFactory via constructor"| C2["SettingsPanel"]
         C2 -->|"createButton / createCheckbox"| F["UiFactory"]
         Concrete -.->|"implements"| F
         F --> B["Button interface"]
@@ -76,11 +76,11 @@ flowchart LR
     end
 ~~~
 
-Sơ đồ “sau refactor” mô tả **vai trò** của các đối tượng. Trong Java, lời gọi `factory.createButton()` thực thi trong concrete factory tương ứng, rồi trả sản phẩm về client qua interface `Button`; bản thân interface không tạo đối tượng.
+The "After refactoring" diagram depicts object **roles**. In Java, calling `factory.createButton()` executes on the corresponding concrete factory, returning the product to the client via the `Button` interface; the interface itself does not instantiate objects.
 
-## 3. Mã trước refactor: client tự tạo lớp cụ thể
+## 3. Code Before Refactoring: Client Instantiates Concrete Classes Directly
 
-Đặt ví dụ dưới đây trong file `BeforeInjection.java`. Đây là một chương trình chạy độc lập bằng Java 17+.
+Place the example below in `BeforeInjection.java`. This is a standalone runnable program in Java 17+.
 
 ~~~java
 public final class BeforeInjection {
@@ -108,7 +108,7 @@ public final class BeforeInjection {
     }
 
     static final class SettingsPanel {
-        // Client tự chọn và tự tạo sản phẩm Light.
+        // Client selects and creates Light products itself.
         private final LightButton saveButton = new LightButton();
         private final LightCheckbox notifications = new LightCheckbox();
 
@@ -131,36 +131,36 @@ public final class BeforeInjection {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac BeforeInjection.java
 java BeforeInjection
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 LightButton | LightCheckbox | notifications=true
 ~~~
 
-Đây là **mốc hành vi** cần bảo toàn sau refactor. Việc gán `true` cho Checkbox và đầu ra tương ứng phải không thay đổi khi vẫn chọn Light.
+This is the **behavioral baseline** to preserve after refactoring. Setting `true` on the Checkbox and the corresponding output must remain unchanged when Light is still chosen.
 
-### 3.1. Vì sao phụ thuộc hiện tại gây khó khăn?
+### 3.1. Why Does the Current Dependency Cause Trouble?
 
-Client có ba trách nhiệm đang bị trộn lẫn:
+The client currently mixes three responsibilities:
 
-1. **Chọn implementation:** quyết định dùng `LightButton` và `LightCheckbox`.
-2. **Tạo đối tượng:** gọi constructor của từng concrete product.
-3. **Thực hiện chức năng:** bật thông báo và render màn hình.
+1. **Choosing implementation:** deciding to use `LightButton` and `LightCheckbox`.
+2. **Creating objects:** calling the constructor of each concrete product.
+3. **Executing functionality:** enabling notifications and rendering the screen.
 
-Trong Abstract Factory, hai trách nhiệm đầu nên thuộc về phần cấu hình và concrete factory; trách nhiệm thứ ba vẫn thuộc client. Tách các trách nhiệm này làm thay đổi quan hệ phụ thuộc và giúp mở rộng theo họ sản phẩm.
+In Abstract Factory, the first two responsibilities belong to configuration and the concrete factory; the third responsibility remains with the client. Separating these responsibilities changes dependency relationships and makes it easier to extend by product family.
 
-## 4. Các bước refactor an toàn
+## 4. Safe Refactoring Steps
 
-### Bước 1 — Viết lại hợp đồng của product interface
+### Step 1 — Define Contracts of the Product Interfaces
 
-Xác định những thao tác mà `SettingsPanel` thực sự cần: Button có `render()`; Checkbox có `render()`, `setChecked(boolean)` và `isChecked()`.
+Identify the operations `SettingsPanel` actually needs: Button has `render()`; Checkbox has `render()`, `setChecked(boolean)`, and `isChecked()`.
 
 ~~~java
 interface Button {
@@ -174,11 +174,11 @@ interface Checkbox {
 }
 ~~~
 
-Các concrete product sau đó implements interface tương ứng. Nếu các implementation trước đây đã cùng kế thừa một interface có đủ hợp đồng, tái sử dụng interface đó thay vì tự tạo một interface mới chỉ vì cần DI.
+Concrete products then implement the corresponding interfaces. If existing implementations already share an interface with sufficient contracts, reuse that interface instead of creating a new one solely for DI.
 
-**Không đẩy toàn bộ API của concrete product lên interface.** Giữ đúng các thao tác mà client cần để tránh tạo abstraction quá lớn. Những chi tiết như màu, mã CSS hay renderer riêng có thể ở lại concrete product.
+**Do not push the entire API of concrete products onto the interface.** Keep only the operations the client needs to avoid creating bloated abstractions. Details such as colors, CSS codes, or custom renderers can stay in concrete products.
 
-### Bước 2 — Định nghĩa abstract factory
+### Step 2 — Define the Abstract Factory
 
 ~~~java
 interface UiFactory {
@@ -187,9 +187,9 @@ interface UiFactory {
 }
 ~~~
 
-`UiFactory` biểu diễn lời hứa: mỗi factory có thể tạo **đủ hai loại sản phẩm thuộc cùng một họ**. Nó không chứa `if` chọn Light/Dark và không cần biết cấu hình nhập từ command line.
+`UiFactory` expresses a promise: each factory can create **both product types belonging to the same family**. It contains no `if` selecting Light/Dark and does not need to know command-line configuration.
 
-### Bước 3 — Đưa logic chọn sản phẩm vào concrete factory
+### Step 3 — Move Product Selection Logic into Concrete Factories
 
 ~~~java
 final class LightUiFactory implements UiFactory {
@@ -205,22 +205,22 @@ final class LightUiFactory implements UiFactory {
 }
 ~~~
 
-`DarkUiFactory` thực hiện cùng hợp đồng nhưng trả `DarkButton` và `DarkCheckbox`. Concrete factory là nơi được phép biết **lớp sản phẩm cụ thể**; client không cần biết.
+`DarkUiFactory` fulfills the same contract but returns `DarkButton` and `DarkCheckbox`. Concrete factories are where **concrete product classes** are allowed to be known; clients do not need to know them.
 
-### Bước 4 — Inject factory qua constructor của client
+### Step 4 — Inject the Factory via the Client's Constructor
 
-Thay thế các field concrete và việc tự gọi `new`:
+Replace the concrete fields and direct `new` calls:
 
 ~~~java
-// Trước
+// Before
 private final LightButton saveButton = new LightButton();
 private final LightCheckbox notifications = new LightCheckbox();
 ~~~
 
-bằng:
+with:
 
 ~~~java
-// Sau: client chỉ phụ thuộc abstraction.
+// After: client depends only on abstractions.
 private final Button saveButton;
 private final Checkbox notifications;
 
@@ -235,26 +235,26 @@ SettingsPanel(UiFactory factory) {
 }
 ~~~
 
-Constructor bảo đảm rằng một `SettingsPanel` được tạo thành công luôn có đủ hai sản phẩm. Kiểm tra `null` đưa lỗi cấu hình lên thời điểm khởi tạo, thay vì để `NullPointerException` xảy ra muộn khi render.
+The constructor guarantees that a successfully constructed `SettingsPanel` always has both products. `null` checks surface configuration errors at instantiation time rather than letting a `NullPointerException` happen later during rendering.
 
-**Đây là eager creation:** client nhận factory qua constructor và gọi ngay các factory method để tạo product. Nếu ứng dụng chỉ cần sản phẩm khi màn hình được mở, có thể lưu `UiFactory` làm field và gọi factory method khi cần. Dù dùng eager hay lazy, quyết định chọn concrete factory vẫn nằm ngoài client.
+**This is eager creation:** the client accepts the factory via its constructor and immediately calls the factory methods to create products. If the application only needs products when the screen opens, it can store `UiFactory` as a field and call factory methods when needed. Whether eager or lazy, the decision of choosing the concrete factory remains outside the client.
 
-### Bước 5 — Lắp factory ở composition root
+### Step 5 — Wire the Factory at the Composition Root
 
 ~~~java
 UiFactory factory = new DarkUiFactory();
 SettingsPanel panel = new SettingsPanel(factory);
 ~~~
 
-Composition root là nơi duy nhất trong ví dụ này biết cấu hình và concrete factory. Khi muốn đổi Light thành Dark, chỉ thay **đối tượng được truyền vào**, không phải sửa logic `SettingsPanel`.
+The composition root is the only place in this example that knows configuration and concrete factories. To switch Light to Dark, you only change **the object passed in**, without editing `SettingsPanel` logic.
 
-### Bước 6 — Xác nhận hành vi và xóa nhánh cũ
+### Step 6 — Verify Behavior and Remove Legacy Branches
 
-Chạy lại kịch bản Light đã ghi nhận trước refactor và so sánh kết quả. Tiếp theo chạy kịch bản Dark, kiểm tra Button/Checkbox cùng họ và hoạt động đúng. Sau khi mọi caller được chuyển sang constructor mới, xóa các constructor cũ tự tạo concrete product và các nhánh chọn theme bị trùng trách nhiệm.
+Re-run the Light scenario recorded before refactoring and compare outputs. Next, run the Dark scenario, verifying that Button/Checkbox belong to the same family and behave properly. Once all callers are migrated to the new constructor, delete old constructors that instantiated concrete products themselves and theme-selection branches with duplicate responsibility.
 
-## 5. Mã Java sau refactor: ví dụ hoàn chỉnh
+## 5. Java Code After Refactoring: Complete Example
 
-Đặt toàn bộ đoạn sau vào `AfterInjection.java`. Mã minh họa có thể biên dịch độc lập bằng JDK 17+. Thuộc tính `theme()` được thêm để thể hiện rõ **họ** của sản phẩm trong ví dụ và phục vụ kiểm tra tính nhất quán.
+Place all code below into `AfterInjection.java`. The illustration compiles standalone on JDK 17+. The `theme()` property is added to make the product **family** explicit in the example and support consistency checks.
 
 ~~~java
 import java.util.Locale;
@@ -384,7 +384,7 @@ public final class AfterInjection {
         }
     }
 
-    // Client: không có tham chiếu tới các concrete product/factory
+    // Client: no references to concrete products/factories
     static final class SettingsPanel {
         private final Button saveButton;
         private final Checkbox notifications;
@@ -422,7 +422,7 @@ public final class AfterInjection {
         }
     }
 
-    // Composition root: chọn và inject concrete factory
+    // Composition root: chooses and injects concrete factory
     public static void main(String[] args) {
         String family = args.length == 0
             ? "light"
@@ -443,7 +443,7 @@ public final class AfterInjection {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac AfterInjection.java
@@ -451,18 +451,18 @@ java AfterInjection light
 java AfterInjection dark
 ~~~
 
-Output dự kiến:
+Expected output:
 
 ~~~text
 LightButton | LightCheckbox | notifications=true
 DarkButton | DarkCheckbox | notifications=true
 ~~~
 
-Mỗi dòng trên thuộc **một lần chạy riêng** với argument Light hoặc Dark. Bản Light giữ cùng nội dung đầu ra với `BeforeInjection`; bản Dark chạy qua **cùng một client**, chỉ khác concrete factory do `main()` lựa chọn.
+Each line above belongs to **a separate run** with either the Light or Dark argument. The Light run preserves the exact same output content as `BeforeInjection`; the Dark run goes through **the same client**, differing only in the concrete factory chosen by `main()`.
 
-### 5.1. Phân biệt việc inject factory và inject sản phẩm
+### 5.1. Distinguishing Injecting a Factory from Injecting Products
 
-Constructor ở trên nhận **`UiFactory`**, sau đó client gọi `createButton()` và `createCheckbox()`. Một phương án khác là inject trực tiếp `Button` và `Checkbox`:
+The constructor above accepts **`UiFactory`**, and then the client calls `createButton()` and `createCheckbox()`. Another option is injecting `Button` and `Checkbox` directly:
 
 ~~~java
 SettingsPanel(Button button, Checkbox checkbox) {
@@ -471,11 +471,11 @@ SettingsPanel(Button button, Checkbox checkbox) {
 }
 ~~~
 
-Phương án inject từng sản phẩm có thể phù hợp khi client chỉ cần các dependency đã được lắp ráp sẵn. Tuy nhiên, nhiệm vụ của bài là chuyển client sang **constructor injection của factory** để client có thể chủ động tạo **các sản phẩm cùng họ** theo thời điểm và số lượng cần thiết.
+Injecting individual products can be appropriate when the client only needs pre-assembled dependencies. However, the task of this lesson is to switch the client to **constructor injection of a factory** so the client can proactively create **same-family products** at the timing and quantity it requires.
 
-Nếu inject riêng `LightButton` và `DarkCheckbox` từ hai nguồn khác nhau, việc chọn họ sẽ phân tán và dễ vi phạm tính nhất quán. Chọn inject factory hay inject trọn một **product bundle** phụ thuộc quy tắc vòng đời và cách client sử dụng sản phẩm.
+If `LightButton` and `DarkCheckbox` are injected separately from two different sources, family selection becomes scattered and consistency is easily violated. Choosing between injecting a factory or injecting a complete **product bundle** depends on lifecycle rules and how the client uses products.
 
-## 6. Luồng gọi sau khi chuyển sang constructor injection
+## 6. Call Flow After Switching to Constructor Injection
 
 ~~~mermaid
 sequenceDiagram
@@ -506,22 +506,22 @@ sequenceDiagram
     Client-->>Root: "DarkButton | DarkCheckbox | notifications=true"
 ~~~
 
-Trong sequence này:
+In this sequence:
 
-- `main()` chọn `DarkUiFactory` dựa trên đầu vào. **Client không chọn họ.**
-- Constructor nhận một tham chiếu kiểu `UiFactory`, nhưng tại runtime tham chiếu ấy trỏ tới `DarkUiFactory`.
-- Hai lời gọi factory method được **dynamic dispatch** đến `DarkUiFactory` và trả về `DarkButton`, `DarkCheckbox`.
-- Các sản phẩm được lưu dưới kiểu `Button` và `Checkbox`. Khi client gọi `render()`, Java thực thi phương thức của concrete product tương ứng.
+- `main()` selects `DarkUiFactory` based on input. **The client does not select the family.**
+- The constructor accepts a reference of type `UiFactory`, yet at runtime that reference points to `DarkUiFactory`.
+- Both factory method calls are **dynamically dispatched** to `DarkUiFactory` and return `DarkButton`, `DarkCheckbox`.
+- Products are stored under types `Button` and `Checkbox`. When the client calls `render()`, Java executes the method on the corresponding concrete product.
 
-**Constructor injection không có nghĩa DI framework tự động tạo đúng họ.** Với Java thủ công, composition root là nơi chịu trách nhiệm chọn và cấp dependency; với Spring hoặc framework khác, nhiệm vụ đó thường được thể hiện qua cấu hình binding/bean.
+**Constructor injection does not mean a DI framework automatically creates the right family.** With manual Java, the composition root is responsible for choosing and supplying dependencies; with Spring or other frameworks, that responsibility is typically expressed through bean/binding configuration.
 
-## 7. Kiểm thử để bảo vệ refactor
+## 7. Tests to Protect the Refactoring
 
-Tái cấu trúc thành công cần chứng minh hai điều: **hành vi cũ được giữ** khi dùng Light, và client hoạt động với một họ mới **mà không phải sửa logic**. Có thể thêm lớp kiểm thử thứ ba: client thật sự dựa vào factory do caller inject.
+A successful refactoring needs to prove two things: **existing behavior is preserved** when using Light, and the client works with a new family **without modifying logic**. A third check can be added: the client actually relies on the factory injected by the caller.
 
-Ví dụ JUnit 5 dưới đây đặt trong file `AfterInjectionTest.java`, cùng package với `AfterInjection.java`. Cấu hình dependency `junit-jupiter` (bao gồm `junit-jupiter-params`) ở dự án kiểm thử.
+The JUnit 5 example below sits in `AfterInjectionTest.java`, in the same package as `AfterInjection.java`. Configure the `junit-jupiter` dependency (including `junit-jupiter-params`) in the test project.
 
-### 7.1. Chạy cùng contract trên từng họ
+### 7.1. Running the Same Contract Across Each Family
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -663,49 +663,49 @@ class AfterInjectionTest {
 }
 ~~~
 
-Các test minh họa có tổng cộng **4 lượt chạy**: hai lượt tham số hóa (Light và Dark), một test từ chối factory `null` và một test xác nhận factory được inject thực sự được gọi.
+The sample tests have a total of **4 test executions**: two parameterized runs (Light and Dark), one test rejecting a `null` factory, and one test confirming the injected factory is actually called.
 
-Test recording factory không cần biết `LightButton` hoặc `DarkButton`. Nếu client vô tình quay lại `new LightButton()` và `new LightCheckbox()`, output `FakeButton | FakeCheckbox` sẽ không xuất hiện như kỳ vọng. Đây là một kiểm tra hành vi hữu ích cho **đường phụ thuộc** sau refactor.
+The recording factory test does not need to know `LightButton` or `DarkButton`. If the client accidentally reverts to `new LightButton()` and `new LightCheckbox()`, the output `FakeButton | FakeCheckbox` will not appear as expected. This is a useful behavioral check for **the dependency path** after refactoring.
 
-### 7.2. Những assertion nào thực sự quan trọng?
+### 7.2. Which Assertions Really Matter?
 
-| ID | Điều cần chứng minh | Dấu hiệu thất bại |
+| ID | What to prove | Failure symptom |
 | --- | --- | --- |
-| **RF-01** | Với factory Light, kết quả giống trước refactor | Output thay đổi hoặc Checkbox không nhận trạng thái |
-| **RF-02** | Với factory Dark, không phải sửa client | Output không phải Dark hoặc có sản phẩm Light xen vào |
-| **RF-03** | Client dùng factory do caller truyền vào | Recording factory không ghi được lời gọi |
-| **RF-04** | Client yêu cầu đủ các loại sản phẩm | Thiếu `createButton()` hoặc `createCheckbox()` |
-| **RF-05** | Đầu vào factory không hợp lệ bị từ chối sớm | Constructor nhận `null` và lỗi chỉ xảy ra về sau |
-| **RF-06** | Product của factory đúng họ mong đợi | `buttonTheme()` hoặc `checkboxTheme()` khác oracle Light/Dark |
+| **RF-01** | With the Light factory, behavior matches before refactoring | Output changes or Checkbox does not hold state |
+| **RF-02** | With the Dark factory, the client needs no edits | Output is not Dark or Light products leak in |
+| **RF-03** | Client uses the factory passed by the caller | Recording factory records no calls |
+| **RF-04** | Client requests all required product types | Missing `createButton()` or `createCheckbox()` |
+| **RF-05** | Invalid factory input is rejected early | Constructor accepts `null` and failure happens later |
+| **RF-06** | Factory's products match the expected family | `buttonTheme()` or `checkboxTheme()` differs from Light/Dark oracle |
 
-Kỳ vọng phải đến từ **đặc tả hoặc fixture độc lập**, không lấy từ chính sản phẩm đang được kiểm thử. Chẳng hạn, phép so `assertEquals(panel.buttonTheme(), panel.checkboxTheme())` chỉ xác nhận hai sản phẩm cùng khai báo một họ; nếu cả hai đều sai họ, test vẫn có thể xanh. `expectedTheme` ở fixture giúp phát hiện trường hợp ấy.
+Expectations must come from **an independent specification or fixture**, not from the very product under test. For instance, comparing `assertEquals(panel.buttonTheme(), panel.checkboxTheme())` only confirms the two products declare the same family; if both declare the wrong family, the test would still pass. `expectedTheme` in the fixture catches that case.
 
-## 8. Các tình huống dễ gây lỗi khi migration
+## 8. Error-Prone Situations During Migration
 
-### 8.1. Inject concrete factory thay vì abstract factory
+### 8.1. Injecting a Concrete Factory Instead of the Abstract Factory
 
 ~~~java
-// Đỡ hardcode việc new product, nhưng vẫn gắn client với họ Light.
+// Avoids hardcoding product `new` calls, but still ties client to Light family.
 SettingsPanel(LightUiFactory factory) {
     this.saveButton = factory.createButton();
     this.notifications = factory.createCheckbox();
 }
 ~~~
 
-Constructor này chỉ nhận `LightUiFactory`; muốn dùng `DarkUiFactory` lại phải sửa kiểu tham số hoặc viết constructor khác. Kiểu tham số nên là `UiFactory` để client không phụ thuộc family cụ thể.
+This constructor only accepts `LightUiFactory`; using `DarkUiFactory` forces changing the parameter type or writing another constructor. The parameter type should be `UiFactory` so the client does not depend on a concrete family.
 
-### 8.2. Constructor mặc định tự khởi tạo concrete factory
+### 8.2. Default Constructor Instantiating a Concrete Factory Itself
 
 ~~~java
-// Vẫn cố định Light ngay trong client.
+// Still hardcodes Light right inside the client.
 SettingsPanel() {
     this(new LightUiFactory());
 }
 ~~~
 
-Đây có thể là bước chuyển tiếp ngắn hạn khi nhiều caller cũ chưa được cập nhật, nhưng nếu giữ lâu dài, client vẫn biết `LightUiFactory` và khó bảo đảm mọi lối khởi tạo đều dùng cấu hình chính thức. Nên cập nhật caller về một constructor nhận `UiFactory`, rồi loại bỏ constructor mặc định.
+This can be a short-term transition step when many old callers are not yet updated, but if kept long term, the client still knows `LightUiFactory` and it is hard to ensure every creation path uses the official configuration. Update callers to the constructor taking `UiFactory`, then remove the default constructor.
 
-### 8.3. Đặt Service Locator bên trong client
+### 8.3. Putting a Service Locator Inside the Client
 
 ~~~java
 SettingsPanel() {
@@ -715,11 +715,11 @@ SettingsPanel() {
 }
 ~~~
 
-Client không còn gọi trực tiếp `new LightUiFactory()` nhưng vẫn **tự tìm dependency** thông qua một registry toàn cục. Quan hệ phụ thuộc bị ẩn, việc khởi tạo trong test phải cấu hình global state và test dễ ảnh hưởng lẫn nhau.
+The client no longer calls `new LightUiFactory()` directly, yet still **looks up its own dependency** via a global registry. Dependency relationships are hidden, test setup has to configure global state, and tests can easily interfere with each other.
 
-Với constructor injection, dependency bắt buộc được biểu diễn tường minh trong chữ ký constructor: `SettingsPanel(UiFactory factory)`.
+With constructor injection, required dependencies are expressed explicitly in the constructor signature: `SettingsPanel(UiFactory factory)`.
 
-### 8.4. Chọn một họ cho Button và họ khác cho Checkbox
+### 8.4. Choosing One Family for Button and Another for Checkbox
 
 ~~~java
 UiFactory light = new LightUiFactory();
@@ -729,48 +729,48 @@ Button button = light.createButton();
 Checkbox checkbox = dark.createCheckbox();
 ~~~
 
-Các product vẫn đáp ứng interface nhưng không thuộc cùng họ. Trong bài tập, một client nhận **một factory** và dùng factory ấy để tạo cả Button và Checkbox. Nếu hệ thống có nhiều factory độc lập, cần xác định rõ các quy tắc phối hợp product giữa những factory đó.
+The products still satisfy the interfaces, yet do not belong to the same family. In this exercise, a client receives **one factory** and uses that factory to create both Button and Checkbox. If a system has multiple independent factories, product coordination rules across those factories must be defined explicitly.
 
-### 8.5. Inject một factory nhưng tiếp tục dùng concrete class trong logic
+### 8.5. Injecting a Factory While Continuing to Use Concrete Classes in Logic
 
 ~~~java
 Button button = factory.createButton();
 
 if (button instanceof LightButton) {
-    // Logic riêng Light bên trong client.
+    // Light-specific logic inside client.
 }
 ~~~
 
-Dù việc khởi tạo đã được tách ra, client vẫn phụ thuộc implementation. Nếu hành vi là chung của mọi Button, đưa hành vi đó vào `Button` interface. Nếu đó là capability đặc thù, thiết kế một abstraction bổ sung hoặc chuyển xử lý đến nơi có trách nhiệm, thay vì để client chuyển kiểu theo concrete class.
+Even though instantiation has been separated, the client still depends on the implementation. If the behavior is common to all Buttons, move it onto the `Button` interface. If it is a specialized capability, design an additional abstraction or move handling to the responsible component, rather than having the client branch by concrete class.
 
-### 8.6. Bỏ qua vòng đời của factory và sản phẩm
+### 8.6. Ignoring the Lifecycle of the Factory and Products
 
-Constructor injection **không tự giải quyết ownership**. Trong ví dụ, Button và Checkbox là đối tượng không cần đóng. Với database session, connection, writer hoặc resource khác, phải quy định ai sở hữu resource và đóng lúc nào.
+Constructor injection **does not automatically solve ownership**. In the example, Button and Checkbox are objects that do not need closing. With database sessions, connections, writers, or other resources, you must specify who owns the resource and when it is closed.
 
-- Nếu factory chỉ mượn connection pool từ bootstrap, `SettingsPanel` không nên đóng pool.
-- Nếu factory trả về product handle có `close()`, xác định caller hoặc session nào sở hữu handle đó.
-- Nếu thay factory khi màn hình đang hoạt động, product cũ **không tự biến đổi thành product mới**. Cần xây dựng lại phần phụ thuộc hoặc cung cấp một luồng tái cấu hình an toàn.
+- If the factory merely borrows from a connection pool provided by bootstrap, `SettingsPanel` should not close the pool.
+- If the factory returns a product handle with `close()`, determine which caller or session owns that handle.
+- If the factory is replaced while the screen is active, old products **do not automatically transform into new products**. You must rebuild dependencies or provide a safe reconfiguration flow.
 
-## 9. Giữ hành vi cũ trong các bước chuyển đổi thực tế
+## 9. Preserving Old Behavior Across Real-World Migration Steps
 
-Một refactor trên code production thường có nhiều caller và test. Có thể tiến hành theo các checkpoint nhỏ:
+Refactoring production code usually involves multiple callers and tests. You can proceed through small checkpoints:
 
-| Giai đoạn | Chỉnh sửa | Kiểm chứng nên có |
+| Phase | Edit | Verification to have |
 | --- | --- | --- |
-| **0. Chốt hành vi** | Ghi nhận output, thao tác UI, bất biến họ Light | Regression test hiện tại xanh |
-| **1. Tạo abstraction** | Tạo/chuẩn hóa `Button`, `Checkbox`, `UiFactory` | Các concrete product/factory biên dịch và đáp ứng contract |
-| **2. Inject vào client** | Thay field concrete bằng interface; thêm `SettingsPanel(UiFactory)` | Client chạy với Light, giữ hành vi ban đầu |
-| **3. Cập nhật caller** | Composition root tạo `LightUiFactory` và truyền qua constructor | Không còn caller tạo client không có dependency |
-| **4. Thêm họ Dark** | Thêm product/factory Dark, đăng ký ở composition root | Cùng test chạy cho Dark; cả hai product cùng họ |
-| **5. Gỡ đường cũ** | Xóa `new` product trong client, constructor mặc định hoặc nhánh chọn theme trùng lặp | Không còn phụ thuộc concrete product/factory trong client |
+| **0. Lock behavior** | Record outputs, UI actions, Light family invariants | Existing regression tests green |
+| **1. Create abstractions** | Create/standardize `Button`, `Checkbox`, `UiFactory` | Concrete products/factories compile and fulfill contracts |
+| **2. Inject into client** | Replace concrete fields with interfaces; add `SettingsPanel(UiFactory)` | Client runs with Light, preserving initial behavior |
+| **3. Update callers** | Composition root creates `LightUiFactory` and passes via constructor | No callers create the client without the dependency |
+| **4. Add Dark family** | Add Dark products/factory, register at composition root | Same tests run for Dark; both products share the same family |
+| **5. Remove old paths** | Delete `new` product calls in client, default constructor, or duplicate theme branches | No concrete product/factory dependencies left in client |
 
-Cách tổ chức checkpoint giúp tìm lỗi sớm. Một thay đổi về cấu trúc dependency nên được kiểm tra bằng hành vi đã có, còn việc thêm theme mới nên có ca test riêng để tránh nhầm lỗi regression với lỗi triển khai tính năng mới.
+Organizing checkpoints helps catch bugs early. A change in dependency structure should be verified with existing behavior, whereas adding a new theme should have its own test cases to avoid confusing regressions with new-feature implementation errors.
 
-**Không xóa hoặc thay đổi các thành phần ngoài phạm vi đã kiểm soát.** Khi tái cấu trúc một hệ thống thực, trước khi xóa một constructor cũ cần tìm đầy đủ caller và chuyển chúng sang chữ ký mới.
+**Do not delete or modify components outside your controlled scope.** When refactoring a real system, before deleting an old constructor, find all callers and migrate them to the new signature.
 
-## 10. Constructor injection tác động thế nào tới khả năng mở rộng?
+## 10. How Does Constructor Injection Impact Extensibility?
 
-Sau refactor, muốn thêm họ High Contrast (khi cả Button và Checkbox đã có interface ổn định):
+After refactoring, to add a High Contrast family (when both Button and Checkbox already have stable interfaces):
 
 ~~~java
 final class HighContrastUiFactory implements UiFactory {
@@ -786,42 +786,42 @@ final class HighContrastUiFactory implements UiFactory {
 }
 ~~~
 
-Đoạn trên là phác thảo mở rộng: cần định nghĩa `HighContrastButton` và `HighContrastCheckbox` theo hợp đồng các abstract product. Điểm lựa chọn factory trong composition root được bổ sung một cấu hình mới; client vẫn nhận `UiFactory`.
+The snippet above is an extension outline: `HighContrastButton` and `HighContrastCheckbox` need to be defined according to the abstract product contracts. The factory selection point in the composition root gains a new configuration entry; the client still receives `UiFactory`.
 
-Nhưng nếu yêu cầu mới là **thêm loại sản phẩm `Slider` vào mọi họ**, cần mở rộng `UiFactory` bằng `createSlider()` và cập nhật các concrete factory hiện có. Constructor injection giúp **tách phụ thuộc client khỏi lớp cụ thể**, không làm biến mất chi phí mở rộng hợp đồng abstract factory.
+However, if the new requirement is **adding a `Slider` product type to all families**, `UiFactory` must be extended with `createSlider()` and all existing concrete factories updated. Constructor injection **decouples clients from concrete classes**, without eliminating the cost of extending the abstract factory contract.
 
-Một tiêu chí đánh giá thiết kế là: **client có còn phải sửa vì một concrete family mới, dù hành vi nghiệp vụ của client không đổi hay không?** Nếu câu trả lời là có, hãy tìm xem concrete class hoặc logic chọn family còn bị rò vào client ở đâu.
+One design evaluation criterion is: **does the client still need to change for a new concrete family, even when the client's business behavior hasn't changed?** If the answer is yes, look for where concrete classes or family selection logic are still leaking into the client.
 
-## 11. Phân biệt constructor injection với các phương thức đưa dependency khác
+## 11. Comparing Constructor Injection with Other Dependency Supply Techniques
 
-| Cách cấp dependency | Ví dụ | Đặc điểm |
+| Dependency supply method | Example | Characteristics |
 | --- | --- | --- |
-| **Constructor injection** | `new SettingsPanel(uiFactory)` | Dependency bắt buộc, thể hiện ngay khi tạo object |
-| **Method injection** | `panel.show(uiFactory)` | Factory chỉ cần ở một thao tác; caller phải truyền mỗi lần |
-| **Setter injection** | `panel.setFactory(uiFactory)` | Có thể đổi dependency sau tạo; dễ có trạng thái chưa cấu hình nếu không kiểm soát |
-| **Service Locator** | `Registry.resolve(UiFactory.class)` trong client | Quan hệ phụ thuộc bị ẩn sau tra cứu toàn cục |
-| **Hardcode concrete class** | `new LightUiFactory()` trong client | Khó thay họ và khó cô lập test |
+| **Constructor injection** | `new SettingsPanel(uiFactory)` | Mandatory dependency, explicit right upon object creation |
+| **Method injection** | `panel.show(uiFactory)` | Factory only needed for one operation; caller must pass it every time |
+| **Setter injection** | `panel.setFactory(uiFactory)` | Can swap dependency after creation; easy to have unconfigured state if uncontrolled |
+| **Service Locator** | `Registry.resolve(UiFactory.class)` in client | Dependency relationship hidden behind global lookup |
+| **Hardcoding concrete class** | `new LightUiFactory()` in client | Hard to swap families and hard to isolate in tests |
 
-Constructor injection thường phù hợp khi factory là **dependency bắt buộc** xuyên suốt vòng đời của client. Nếu client chỉ thực hiện một lệnh ngắn và factory là tham số cho lệnh đó, method injection cũng có thể hợp lý. Không có quy tắc rằng mọi dependency trong mọi dự án đều phải inject qua constructor.
+Constructor injection is usually suitable when the factory is a **mandatory dependency** throughout the client's lifetime. If the client executes only a short command and the factory is a parameter to that command, method injection can also be reasonable. There is no rule that every dependency in every project must be injected via constructor.
 
-### 11.1. Không cần DI container cho bài toán này
+### 11.1. No DI Container Needed for This Problem
 
-`new SettingsPanel(new LightUiFactory())` ở bootstrap đã là constructor injection, vì **bên ngoài client** quyết định tạo factory. Spring hoặc Guice chỉ tự động hóa bước cấu hình/lắp ráp; việc phụ thuộc vào interface và quy ước ownership vẫn là thiết kế của ứng dụng.
+`new SettingsPanel(new LightUiFactory())` at bootstrap is already constructor injection, because **outside the client** decides which factory to create. Spring or Guice only automate the configuration/assembly step; depending on interfaces and establishing ownership conventions remain part of application design.
 
-### 11.2. Kiểm tra scope khi factory có state
+### 11.2. Checking Scope When a Factory Has State
 
-Một factory có thể là stateless và được dùng lại; hoặc có thể giữ configuration, tenant context hoặc session. Nếu có state hoặc tài nguyên, phải xác định factory được tạo **mỗi request**, **mỗi phiên**, hay **toàn ứng dụng**. Đưa cùng một instance factory stateful vào nhiều client không tự bảo đảm thread safety.
+A factory may be stateless and reused; or it may hold configuration, tenant context, or session state. If it holds state or resources, determine whether the factory is created **per request**, **per session**, or **application-wide**. Passing the same stateful factory instance into multiple clients does not automatically guarantee thread safety.
 
-Với thiết kế hiện tại, `SettingsPanel` chỉ dùng factory trong constructor và giữ các product tạo được. Nếu muốn thay họ về sau, hệ thống có thể **dựng một SettingsPanel mới với factory mới**. Tránh sửa reference factory trong một client đang giữ product cũ mà không có chiến lược đồng bộ.
+With the current design, `SettingsPanel` only uses the factory in its constructor and retains the created products. To swap families later, the system can **construct a new SettingsPanel with the new factory**. Avoid mutating a factory reference inside a client still holding old products without a synchronization strategy.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Một hệ thống xuất báo cáo có hai họ:
+A report export system has two families:
 
-- `PdfExportFactory` tạo `PdfHeader` và `PdfTable`.
-- `HtmlExportFactory` tạo `HtmlHeader` và `HtmlTable`.
+- `PdfExportFactory` creates `PdfHeader` and `PdfTable`.
+- `HtmlExportFactory` creates `HtmlHeader` and `HtmlTable`.
 
-Đoạn code ban đầu:
+Initial code:
 
 ~~~java
 class ReportPage {
@@ -834,17 +834,17 @@ class ReportPage {
 }
 ~~~
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Định nghĩa `Header`, `Table` và `ExportFactory`, trong đó factory có `createHeader()` và `createTable()`.
-2. Tạo `PdfExportFactory` và `HtmlExportFactory`, mỗi factory trả sản phẩm cùng họ.
-3. Đổi `ReportPage` để nhận `ExportFactory` qua constructor, lưu sản phẩm dưới kiểu interface.
-4. Ở composition root, chọn PDF hoặc HTML dựa trên cấu hình và truyền factory vào `ReportPage`.
-5. Viết test dùng một fake factory để xác nhận `ReportPage` thực sự dùng dependency được inject.
-6. Viết test dùng hai factory thật, xác nhận các sản phẩm thuộc cùng một họ và output đúng định dạng.
-7. Chỉ ra vì sao `new PdfHeader()` vẫn nằm trong `ReportPage` là chưa hoàn thành refactor.
+1. Define `Header`, `Table`, and `ExportFactory`, where the factory has `createHeader()` and `createTable()`.
+2. Create `PdfExportFactory` and `HtmlExportFactory`, each returning products of the same family.
+3. Change `ReportPage` to accept `ExportFactory` via its constructor, storing products under interface types.
+4. At the composition root, select PDF or HTML based on configuration and pass the factory to `ReportPage`.
+5. Write a test using a fake factory to confirm `ReportPage` actually uses the injected dependency.
+6. Write a test using both real factories, confirming products belong to the same family and output matches the expected format.
+7. Point out why leaving `new PdfHeader()` inside `ReportPage` means the refactoring is incomplete.
 
-**Gợi ý thiết kế:**
+**Design hint:**
 
 ~~~java
 interface ExportFactory {
@@ -872,24 +872,24 @@ class ReportPage {
 }
 ~~~
 
-Đoạn gợi ý giả định đã có hai product interface `Header` và `Table` khai báo `render()`; phần còn lại của bài tập là hiện thực hai họ và test. Đừng sửa thân `ReportPage.export()` để thêm một nhánh `if (pdf)`: mục tiêu là giữ logic client độc lập với concrete family.
+The hint assumes the two product interfaces `Header` and `Table` already declare `render()`; the rest of the exercise is implementing the two families and tests. Do not edit the body of `ReportPage.export()` to add an `if (pdf)` branch: the goal is to keep client logic independent of concrete families.
 
-## 13. Checklist review sau refactor
+## 13. Post-Refactoring Review Checklist
 
-- [ ] Constructor client nhận `UiFactory` hoặc abstraction tương đương, **không nhận một concrete factory cố định**.
-- [ ] Client không trực tiếp `new` concrete product.
-- [ ] Client không tự đọc cấu hình để chọn Light/Dark; composition root chịu trách nhiệm chọn họ.
-- [ ] Các concrete factory tạo đủ product đúng interface và cùng họ.
-- [ ] Product được lưu và sử dụng qua interface; không ép kiểu về concrete class trong client.
-- [ ] Factory là dependency bắt buộc, được kiểm tra ở lúc khởi tạo client.
-- [ ] Các caller của constructor cũ đã được cập nhật; nhánh cũ không còn cần thiết được loại bỏ.
-- [ ] Regression test của họ hiện có vẫn xanh.
-- [ ] Cùng một bộ test chạy với nhiều concrete factory, có kỳ vọng độc lập.
-- [ ] Trường hợp factory dùng tài nguyên hoặc có state, phạm vi sử dụng và quyền đóng đã được xác định.
-- [ ] Thêm concrete family mới chỉ cần concrete products, concrete factory, cấu hình chọn và test, nếu product interfaces không thay đổi.
+- [ ] Client constructor accepts `UiFactory` or equivalent abstraction, **not a fixed concrete factory**.
+- [ ] Client does not directly `new` concrete products.
+- [ ] Client does not read configuration itself to pick Light/Dark; composition root handles family selection.
+- [ ] Concrete factories create all products with matching interfaces and same family.
+- [ ] Products are stored and used via interfaces; no casting to concrete classes in the client.
+- [ ] Factory is a mandatory dependency, validated when initializing the client.
+- [ ] Callers of old constructors have been updated; obsolete legacy branches are removed.
+- [ ] Regression tests for existing families remain green.
+- [ ] The same test suite runs across multiple concrete factories with independent expectations.
+- [ ] Where a factory uses resources or holds state, usage scope and closing ownership are defined.
+- [ ] Adding a new concrete family only requires concrete products, a concrete factory, selection configuration, and tests, assuming product interfaces do not change.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Khi client tự gọi `new LightButton()`, nó vừa thực hiện nghiệp vụ vừa quyết định lớp sản phẩm cần tạo. **Constructor injection của Abstract Factory** chuyển quyết định đó ra ngoài: composition root chọn concrete factory, client nhận `UiFactory`, sau đó gọi các factory method và sử dụng product qua interface.
+When a client calls `new LightButton()` itself, it simultaneously executes business logic and decides which product class to create. **Constructor injection of Abstract Factory** moves that decision outside: the composition root picks the concrete factory, the client receives `UiFactory`, then calls factory methods and uses products through interfaces.
 
-Cấu trúc này làm phụ thuộc rõ ràng, giúp test bằng fake factory và cho phép thay Light bằng Dark mà không sửa logic màn hình. Để refactor an toàn, hãy chốt hành vi ban đầu, chuyển từng ranh giới phụ thuộc, kiểm tra lại bằng test và giữ tính nhất quán của toàn bộ họ sản phẩm.
+This structure makes dependencies explicit, enables testing with fake factories, and allows swapping Light for Dark without modifying screen logic. To refactor safely, lock down initial behavior, migrate one dependency boundary at a time, verify with tests, and uphold consistency across the entire product family.

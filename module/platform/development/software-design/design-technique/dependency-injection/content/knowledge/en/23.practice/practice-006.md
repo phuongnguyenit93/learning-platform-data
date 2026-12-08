@@ -1,29 +1,29 @@
-# Lắp ghép decorator và danh sách chiến lược với thứ tự rõ ràng
+# Wiring Decorators and Strategy Lists with Explicit Order
 
-Trong **Dependency Injection (DI)**, việc truyền dependency qua constructor giúp tách nơi sử dụng khỏi nơi tạo đối tượng. Tuy nhiên, khi một use case có **nhiều chiến lược (strategies)** và cần **bọc thêm hành vi bằng decorator**, câu hỏi quan trọng không chỉ là “inject interface nào?” mà còn là:
+In **Dependency Injection (DI)**, passing dependencies through a constructor separates usage from object creation. However, when a use case has **multiple strategies** and needs to **wrap additional behavior with decorators**, the critical questions are not only "which interface do I inject?" but also:
 
-- Các chiến lược được xét theo **thứ tự nào**?
-- Có **chọn chiến lược đầu tiên phù hợp**, hay chạy **tất cả chiến lược**?
-- Decorator nằm **bên ngoài hay bên trong** lớp khác?
-- Ai quyết định thứ tự và làm sao kiểm thử được nó?
-- Việc lắp ghép có giữ nguyên ý nghĩa khi chuyển từ **Java thuần** sang **DI container** không?
+- In **what order** are strategies evaluated?
+- Do we **pick the first matching strategy**, or run **all strategies**?
+- Does a decorator sit **outside or inside** another layer?
+- Who decides the order, and how can it be tested?
+- Does the wiring retain the same meaning when moving from **plain Java** to a **DI container**?
 
-Bài thực hành này tập trung vào **lắp ghép có thứ tự và quan sát được**. Ta sẽ dùng Java 17, constructor injection và một **composition root** để tạo một chuỗi decorator bao quanh một bộ lựa chọn chiến lược theo thứ tự. Sau đó viết kiểm thử bằng fake, cố ý đổi thứ tự để thấy thay đổi, và phân tích những đánh đổi về scope, tính quyết định và vòng đời.
+This practice exercise focuses on **explicit and observable ordered wiring**. We will use Java 17, constructor injection, and a **composition root** to build a decorator chain wrapping an ordered strategy selector. Then we will write tests with fakes, intentionally change the order to observe behavior differences, and analyze trade-offs around scope, determinism, and lifecycle.
 
-> **Mục tiêu:** không dùng thứ tự ngẫu nhiên của việc quét class, đăng ký bean hay duyệt map để quyết định nghiệp vụ. Thứ tự phải nằm trong một cấu hình hoặc cấu trúc rõ ràng, được kiểm tra và có test bảo vệ.
+> **Goal:** never let accidental classpath scanning order, bean registration order, or map iteration order decide business behavior. Ordering must live in an explicit configuration or structure, be validated, and be protected by tests.
 
-## 1. Phân biệt hai loại thứ tự
+## 1. Distinguishing Two Kinds of Order
 
-Ta có một hệ thống báo giá vận chuyển. Có ba chính sách:
+We have a shipping quote system with three policies:
 
-1. **EXPRESS:** dùng cho đơn yêu cầu giao nhanh.
-2. **REMOTE:** dùng cho đơn ở vùng xa khi không có quy tắc ưu tiên cao hơn.
-3. **STANDARD:** quy tắc mặc định cho mọi đơn còn lại.
+1. **EXPRESS:** used for shipments requesting express delivery.
+2. **REMOTE:** used for shipments to remote zones when no higher-priority rule applies.
+3. **STANDARD:** default fallback rule for all remaining shipments.
 
-Một đơn vừa ở vùng xa vừa yêu cầu giao nhanh **khớp cả EXPRESS và REMOTE**. Nếu chọn *chiến lược đầu tiên phù hợp* (*first match wins*), thứ tự là **quy tắc nghiệp vụ**:
+A shipment that is both remote and express **matches both EXPRESS and REMOTE**. If we select the *first matching strategy* (*first match wins*), the order is a **business rule**:
 
 ```text
-Danh sách chiến lược, từ ưu tiên cao tới thấp:
+Strategy list, from highest priority to lowest:
 
   [0] EXPRESS  ─ supports(express == true)
   [1] REMOTE   ─ supports(zone == REMOTE)
@@ -34,41 +34,41 @@ Danh sách chiến lược, từ ưu tiên cao tới thấp:
                 ▼
          EXPRESS supports?
              │     │
-           có│     └─không─► REMOTE supports?
+          yes│     └─no──► REMOTE supports?
              ▼                     │       │
-       tính giá EXPRESS           có       └─không─► STANDARD
+       compute EXPRESS            yes      └─no──► STANDARD
                                    ▼                  │
-                              tính giá REMOTE         ▼
-                                                   tính giá
+                              compute REMOTE          ▼
+                                                   compute
                                                    STANDARD
 ```
 
-Tại đây, **STANDARD là catch-all và phải ở cuối**. Nếu đặt nó ở đầu, mọi đơn sẽ dùng STANDARD; hai chiến lược phía sau trở thành mã chết.
+Here, **STANDARD is a catch-all and must be last**. Placing it first causes every shipment to use STANDARD; the two strategies after it become dead code.
 
-Loại thứ tự thứ hai nằm trong **chuỗi decorator**. Giả sử muốn cộng một khoản phí xử lý cố định 2.000 VND và ghi log số tiền khách thực sự thấy.
+The second kind of order lives in the **decorator chain**. Suppose we want to add a fixed 2,000 VND handling fee and log the amount the customer actually sees.
 
 ```text
 Trace(HandlingFee(FirstMatchEngine(strategies)))
   │          │
-  │          └── cộng 2.000 VND vào báo giá
-  └── ghi lại số tiền đã gồm phí xử lý
+  │          └── adds 2,000 VND to the quote
+  └── records the amount including the handling fee
 ```
 
-Nếu đổi thành `HandlingFee(Trace(FirstMatchEngine(...)))`, **tổng tiền trả về vẫn có thể giống nhau** nhưng log của decorator Trace **chưa bao gồm phí xử lý**. Đây là thay đổi hành vi quan sát được.
+If switched to `HandlingFee(Trace(FirstMatchEngine(...)))`, the **returned total can still be the same**, but the Trace decorator's log **excludes the handling fee**. That is an observable behavioral difference.
 
-| Loại thứ tự | Quyết định | Hệ quả nếu đổi |
+| Kind of Order | What It Decides | Consequence if Changed |
 |---|---|---|
-| Danh sách strategies | Quy tắc nào được thử trước? | Có thể chọn implementation khác và tính giá khác |
-| Decorator nesting | Hành vi bọc diễn ra ở lớp nào? | Log, metrics, retry, validation và kết quả có thể thay đổi |
-| Thứ tự lifecycle | Consumer nào dừng trước dependency? | Có thể sử dụng resource đã đóng nếu shutdown sai |
+| Strategy list | Which rule is tried first? | Can select a different implementation and compute a different price |
+| Decorator nesting | At which layer does wrapping occur? | Logs, metrics, retries, validation, and results can change |
+| Lifecycle order | Which consumer stops before its dependency? | Can use an already-closed resource if shutdown order is wrong |
 
-Bài này chủ yếu luyện **hai loại đầu**; loại thứ ba được nhắc tới khi xét trách nhiệm của composition root.
+This lesson practices mainly the **first two**; the third arises when examining the composition root's responsibilities.
 
-## 2. Xác định contract trước khi lắp graph
+## 2. Defining Contracts Before Wiring the Graph
 
-Ta tách phần **chọn thuật toán** khỏi phần **bọc hành vi**.
+We separate **choosing an algorithm** from **wrapping behavior**.
 
-Contract chiến lược:
+Strategy contract:
 
 ```java
 interface RateStrategy {
@@ -78,9 +78,9 @@ interface RateStrategy {
 }
 ```
 
-`supports(...)` quyết định chiến lược có áp dụng được không; `calculate(...)` trả phí theo chiến lược đã chọn. `id()` hỗ trợ log, test và kiểm tra không trùng đăng ký.
+`supports(...)` decides whether the strategy applies; `calculate(...)` returns the fee for the chosen strategy. `id()` helps with logging, testing, and detecting duplicate registrations.
 
-Contract của use case báo giá:
+Use-case contract for quoting:
 
 ```java
 interface QuoteService {
@@ -88,7 +88,7 @@ interface QuoteService {
 }
 ```
 
-Bộ chọn chiến lược `FirstMatchQuoteService` **implements `QuoteService`**. Các decorator cũng **implements `QuoteService`**, nên có thể bọc một service bằng một service khác mà caller không phải đổi API.
+The strategy selector `FirstMatchQuoteService` **implements `QuoteService`**. Decorators also **implement `QuoteService`**, so one service can wrap another without changing the caller's API.
 
 ```text
                   QuoteService
@@ -98,51 +98,51 @@ Bộ chọn chiến lược `FirstMatchQuoteService` **implements `QuoteService`
 FirstMatchQuoteService │            TraceDecorator
                        │                 │
                  HandlingFeeDecorator ───┘
-                       │            mỗi decorator
-                       │            giữ delegate:
+                       │            each decorator
+                       │            holds a delegate:
                        └──────────► QuoteService
 ```
 
-Điểm cần hiểu: **Decorator dùng cùng contract với đối tượng được bọc**. Strategy lại là contract của một **thuật toán lựa chọn được**. Hai mẫu làm những việc khác nhau; cùng dùng constructor injection nhưng không thay thế cho nhau.
+Key insight: **A decorator shares the same contract as the object it wraps.** A strategy is the contract of a **selectable algorithm**. The two patterns solve different problems; both use constructor injection, but they do not substitute for each other.
 
-### Đặt bất biến của bài thực hành
+### Setting Invariants for the Exercise
 
-| Bất biến | Quy tắc kiểm tra |
+| Invariant | Verification Rule |
 |---|---|
-| Danh sách strategies có thứ tự | Tạo bằng `List.of(...)` theo ưu tiên cụ thể |
-| Danh sách không rỗng | Constructor của bộ chọn từ chối danh sách rỗng |
-| Mỗi chiến lược có ID riêng | Constructor từ chối ID rỗng/trùng |
-| Chỉ một chiến lược được tính phí | Dừng ngay sau lần `supports(...)` đầu tiên trả `true` |
-| Không có quy tắc phù hợp | Ném lỗi rõ, không tự chọn một implementation ngầm |
-| Giá không âm | Contract `Quote` kiểm tra bất biến |
-| Phí xử lý không âm | Constructor của decorator kiểm tra giá trị |
-| Trace quan sát số tiền cuối | Trace được đặt **bên ngoài** HandlingFee |
-| Dữ liệu request không ở singleton | `Shipment` được truyền theo lời gọi `quote(...)` |
-| Composition root quyết định thứ tự | Không có gọi `new` hay registry lookup tùy ý trong business caller |
+| Ordered strategy list | Built via `List.of(...)` in explicit priority order |
+| Non-empty list | Selector constructor rejects an empty list |
+| Unique strategy IDs | Constructor rejects blank/duplicate IDs |
+| Only one strategy calculates | Stops immediately after the first `supports(...)` returning `true` |
+| No matching rule | Throws an explicit error instead of picking a silent default |
+| Non-negative price | `Quote` contract enforces invariant |
+| Non-negative handling fee | Decorator constructor validates value |
+| Trace observes final amount | Trace is placed **outside** HandlingFee |
+| Request data not in singleton | `Shipment` is passed per `quote(...)` call |
+| Composition root decides order | No arbitrary `new` or registry lookups inside business callers |
 
-Đây là các tiêu chí chấp nhận có thể biến thành test, không chỉ là một sơ đồ đẹp.
+These are acceptance criteria convertible into tests, not just a neat diagram.
 
-## 3. Tại sao dùng `List` thay vì một tập hợp không có thứ tự?
+## 3. Why Use `List` Instead of an Unordered Collection?
 
-Chữ ký constructor của bộ lựa chọn là:
+The selector's constructor signature is:
 
 ```java
 FirstMatchQuoteService(List<RateStrategy> strategies)
 ```
 
-Ở đây `List` có vai trò **mang thứ tự ưu tiên**. Thứ tự là một phần của contract.
+Here `List` serves to **carry priority order**. Order is part of the contract.
 
-- `List.of(express, remote, standard)` biểu diễn rõ thứ tự và không thể thêm/xóa phần tử sau khi tạo.
-- `List.copyOf(input)` lưu một snapshot để caller không thể thay đổi thứ tự phía sau lưng service.
-- Không nên lấy danh sách có ý nghĩa ưu tiên từ một `HashSet` hoặc một `HashMap.values()` rồi giả định có thứ tự ổn định.
-- `LinkedHashMap` có thứ tự chèn, nhưng nếu nghiệp vụ là *thử lần lượt*, `List` thường diễn đạt ý nghĩa rõ hơn; một map có thể phù hợp hơn khi **tra theo khóa chính xác** thay vì ưu tiên.
-- Nếu cấu hình đến từ YAML/JSON/database, composition root phải **parse, sắp theo trường ưu tiên minh bạch, kiểm tra xung đột**, rồi mới tạo `List`.
+- `List.of(express, remote, standard)` expresses order clearly and cannot be mutated after creation.
+- `List.copyOf(input)` captures a snapshot so callers cannot alter order behind the service's back.
+- Do not pull a priority-sensitive collection from a `HashSet` or `HashMap.values()` and assume stable ordering.
+- `LinkedHashMap` preserves insertion order, but when the domain rule is *try sequentially*, `List` expresses the intent more clearly; a map fits better for **exact-key lookup** rather than priority fallback.
+- If configuration comes from YAML/JSON/database, the composition root must **parse, sort by an explicit priority field, check for conflicts**, and then construct the `List`.
 
-Một DI container có thể inject collection các bean, nhưng **thứ tự mặc định không nên được xem là quy tắc nghiệp vụ**. Khi dùng cơ chế thứ tự của framework (priority/order/qualifier), cần biết phiên bản, hợp đồng sắp xếp và cách xử lý giá trị trùng; nên có kiểm thử composition chứng minh thứ tự cuối cùng.
+A DI container can inject a collection of beans, yet **default ordering should not be treated as a business rule**. When relying on framework ordering (priority/order/qualifier), verify the version, sorting contract, and tie-handling; add a composition test proving the final order.
 
-## 4. Ví dụ Java 17 hoàn chỉnh
+## 4. Complete Java 17 Example
 
-Ta sẽ xây một graph như sau:
+We will assemble the following graph:
 
 ```text
 Composition root
@@ -156,7 +156,7 @@ Composition root
           )
                    │
                    ▼
-          HandlingFeeDecorator(+2.000 VND)
+          HandlingFeeDecorator(+2,000 VND)
                    │
                    ▼
              TraceDecorator(events)
@@ -165,9 +165,9 @@ Composition root
               Caller / main
 ```
 
-Để đọc đúng sơ đồ, các mũi tên phần decorator ở đây thể hiện **thứ tự lắp từ trong ra ngoài**: root tạo engine trước, bọc fee, rồi bọc trace. Khi thực thi, caller đi vào trace trước, sau đó fee, rồi engine.
+To read this diagram accurately, the decorator arrows show **inside-out assembly order**: the root creates the engine first, wraps with fee, then wraps with trace. At runtime, calls enter trace first, then fee, then engine.
 
-Lưu **toàn bộ** đoạn mã sau thành `OrderedCompositionDemo.java`, chạy bằng JDK 17 trở lên.
+Save **all** of the code below as `OrderedCompositionDemo.java`, running on JDK 17 or later.
 
 ```java
 import java.util.ArrayList;
@@ -182,7 +182,7 @@ public final class OrderedCompositionDemo {
         LOCAL, REMOTE
     }
 
-    // Dữ liệu của từng yêu cầu: không giữ trong service dùng chung.
+    // Per-request data: never stored in a shared service.
     record Shipment(
             String orderId, Zone zone,
             int weightKg, boolean express) {
@@ -199,7 +199,7 @@ public final class OrderedCompositionDemo {
         }
     }
 
-    // Giữ tên chiến lược đã thắng để dễ kiểm tra lựa chọn.
+    // Keeps the winning strategy ID to make selection easy to verify.
     record Quote(String selectedStrategy, long amountVnd) {
         Quote {
             if (selectedStrategy == null
@@ -268,7 +268,7 @@ public final class OrderedCompositionDemo {
 
         @Override
         public boolean supports(Shipment shipment) {
-            return true; // catch-all: composition root phải đặt cuối.
+            return true; // catch-all: composition root must place last.
         }
 
         @Override
@@ -284,7 +284,7 @@ public final class OrderedCompositionDemo {
         Quote quote(Shipment shipment);
     }
 
-    // Chọn đúng chiến lược đầu tiên phù hợp, không chạy tất cả.
+    // Picks strictly the first matching strategy, does not run all.
     static final class FirstMatchQuoteService implements QuoteService {
         private final List<RateStrategy> strategies;
 
@@ -295,7 +295,7 @@ public final class OrderedCompositionDemo {
                     "At least one strategy is required");
             }
 
-            // Snapshot bất biến để caller không thay đổi thứ tự.
+            // Immutable snapshot so callers cannot change ordering.
             this.strategies = List.copyOf(strategies);
 
             Set<String> ids = new HashSet<>();
@@ -328,7 +328,7 @@ public final class OrderedCompositionDemo {
         }
     }
 
-    // Decorator 1: bổ sung phí xử lý cố định.
+    // Decorator 1: adds a fixed handling fee.
     static final class HandlingFeeDecorator implements QuoteService {
         private final QuoteService delegate;
         private final long feeVnd;
@@ -352,7 +352,7 @@ public final class OrderedCompositionDemo {
         }
     }
 
-    // Decorator 2: ghi nhận đường đi, không thay đổi giá.
+    // Decorator 2: records the execution trace without changing price.
     static final class TraceDecorator implements QuoteService {
         private final QuoteService delegate;
         private final List<String> events;
@@ -380,12 +380,12 @@ public final class OrderedCompositionDemo {
             } catch (RuntimeException failure) {
                 events.add(
                     "failure " + failure.getClass().getSimpleName());
-                throw failure; // Không biến lỗi thành báo giá giả.
+                throw failure; // Do not turn errors into fake quotes.
             }
         }
     }
 
-    // Composition root: quyết định cả danh sách lẫn thứ tự bọc.
+    // Composition root: decides both the list and wrapping order.
     static QuoteService compose(List<String> events) {
         List<RateStrategy> strategies = List.of(
             new ExpressRate(),
@@ -420,14 +420,14 @@ public final class OrderedCompositionDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac OrderedCompositionDemo.java
 java OrderedCompositionDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Quote[selectedStrategy=EXPRESS, amountVnd=46000]
@@ -441,22 +441,22 @@ enter C
 success STANDARD 16000
 ```
 
-Các phép tính:
+Calculations:
 
-| Đơn | Điều kiện | Chiến lược thắng | Giá gốc | Phí xử lý | Kết quả |
+| Order | Condition | Winning Strategy | Base Rate | Handling Fee | Result |
 |---|---|---|---:|---:|---:|
-| A | REMOTE và express | EXPRESS do ưu tiên trước | 44.000 | 2.000 | 46.000 VND |
-| B | REMOTE, không express | REMOTE | 28.000 | 2.000 | 30.000 VND |
-| C | LOCAL, không express | STANDARD | 14.000 | 2.000 | 16.000 VND |
+| A | REMOTE and express | EXPRESS due to higher priority | 44,000 | 2,000 | 46,000 VND |
+| B | REMOTE, not express | REMOTE | 28,000 | 2,000 | 30,000 VND |
+| C | LOCAL, not express | STANDARD | 14,000 | 2,000 | 16,000 VND |
 
-Trong ví dụ, tiền dùng `long` theo số VND nguyên, các phép cộng/nhân sử dụng `Math.addExact`, `Math.multiplyExact` để phát hiện tràn. Hệ thống tiền tệ thật cần quy tắc làm tròn, thuế và chính sách hạn mức phù hợp.
+In the example, money uses integer VND `long`s, with `Math.addExact` and `Math.multiplyExact` to catch overflow. Real monetary systems need appropriate rounding, tax, and limit policies.
 
-## 5. Đọc graph và lời gọi theo đúng chiều
+## 5. Reading the Graph and Calls in the Right Direction
 
-Khi **tạo graph**, composition root đi từ thành phần sâu nhất ra ngoài:
+When **building the graph**, the composition root works from the innermost component outward:
 
 ```text
-Bước tạo:
+Construction steps:
 
   strategies
       ↓
@@ -464,10 +464,10 @@ Bước tạo:
       ↓
   HandlingFeeDecorator
       ↓
-  TraceDecorator  ← đối tượng đưa cho caller
+  TraceDecorator  ← object given to caller
 ```
 
-Khi **chạy một request**, lời gọi đi từ ngoài vào trong rồi trả kết quả theo chiều ngược:
+When **processing a request**, calls travel from the outside in and return results in the reverse direction:
 
 ```text
                        quote(shipment)
@@ -482,21 +482,21 @@ Khi **chạy một request**, lời gọi đi từ ngoài vào trong rồi trả
                   FirstMatchQuoteService
                             │
                             ▼
-                  chiến lược đầu tiên hỗ trợ
+                  first supporting strategy
                             │
-                      tính giá gốc
+                      compute base rate
                             │
                             ▼
-                    cộng phí xử lý
+                     add handling fee
                             │
                             ▼
                TraceDecorator.success
                             │
                             ▼
-                   return Quote cuối
+                   return final Quote
 ```
 
-Đó là lý do cách viết:
+That is why writing:
 
 ```java
 QuoteService quoteService = new TraceDecorator(
@@ -508,13 +508,13 @@ QuoteService quoteService = new TraceDecorator(
 );
 ```
 
-có thể khó đọc khi số decorator tăng. Tạo các biến `firstMatch`, `withFee` rồi `traced` như phần `compose(...)` thường dễ review hơn.
+can become hard to read as the number of decorators grows. Creating local variables `firstMatch`, `withFee`, and `traced` as in `compose(...)` is usually easier to review.
 
-Một điều quan trọng: decorator **không phải danh sách handler độc lập**. Chúng **bọc lồng** quanh một delegate, còn danh sách `RateStrategy` là **tập lựa chọn** bên trong. Nhầm hai loại cấu trúc này dễ khiến người học cho rằng mỗi strategy là một decorator hoặc mọi strategy sẽ cùng tính phí.
+An important point: decorators are **not a list of independent handlers**. They **nest** around a delegate, whereas the `RateStrategy` list is a **selection set** inside. Confusing the two structures often leads learners to assume each strategy is a decorator or that all strategies add to the fee.
 
-## 6. Đổi thứ tự strategies sẽ làm điều gì?
+## 6. What Does Changing the Order of Strategies Do?
 
-Thử đổi `compose(...)` thành:
+Try changing `compose(...)` to:
 
 ```java
 List<RateStrategy> strategies = List.of(
@@ -524,9 +524,9 @@ List<RateStrategy> strategies = List.of(
 );
 ```
 
-Do `StandardRate.supports(...)` luôn trả `true`, **mọi request đều được STANDARD chọn**. EXPRESS và REMOTE không còn cơ hội chạy.
+Because `StandardRate.supports(...)` always returns `true`, **every request is matched by STANDARD**. EXPRESS and REMOTE never get a chance to run.
 
-Nếu chỉ đổi EXPRESS và REMOTE:
+If you only swap EXPRESS and REMOTE:
 
 ```java
 List<RateStrategy> strategies = List.of(
@@ -536,13 +536,13 @@ List<RateStrategy> strategies = List.of(
 );
 ```
 
-Đơn A vừa express vừa REMOTE sẽ được **REMOTE** chọn thay vì EXPRESS. Giá trước phí xử lý đổi từ 44.000 xuống 28.000 VND.
+Order A, which is both express and REMOTE, will pick **REMOTE** instead of EXPRESS. The rate before the handling fee drops from 44,000 to 28,000 VND.
 
-Đây không phải là lỗi cú pháp, cũng không phải lỗi compiler. Cả hai cách wiring đều tạo graph hợp lệ về kiểu Java, nhưng **ngữ nghĩa nghiệp vụ khác nhau**. Vì thế thứ tự cần được thể hiện công khai trong composition root và bảo vệ bằng test.
+This is neither a syntax error nor a compiler error. Both wirings produce a type-valid Java graph, yet **different business semantics**. Therefore, ordering must be declared visibly in the composition root and protected by tests.
 
-### Có cần tự động sắp theo điểm ưu tiên?
+### Should You Automatically Sort by a Priority Number?
 
-Có thể, nếu số lượng chiến lược lớn hoặc lấy từ plugin:
+You can, if there are many strategies or they come from plugins:
 
 ```java
 record RuleRegistration(
@@ -551,19 +551,19 @@ record RuleRegistration(
 ) {}
 ```
 
-Composition root có thể sắp `List<RuleRegistration>` theo `priority` rồi tạo danh sách chiến lược. Khi làm vậy, cần quy định rõ:
+The composition root can sort `List<RuleRegistration>` by `priority` and then build the strategy list. When doing so, specify clearly:
 
-- Điểm **nhỏ hơn hay lớn hơn** có ưu tiên cao hơn?
-- Có cho phép **hai rule trùng điểm** không? Nếu có, tie-breaker là gì?
-- Catch-all được bảo đảm ở cuối bằng cách nào?
-- ID chiến lược có duy nhất không?
-- Có test khi thay đổi cấu hình hoặc khi thêm plugin không?
+- Does a **smaller or larger** number mean higher priority?
+- Are **two rules with the same priority** allowed? If so, what is the tie-breaker?
+- How is the catch-all guaranteed to be last?
+- Are strategy IDs unique?
+- Are there tests covering configuration edits or plugin additions?
 
-Đối với ba chiến lược của bài thực hành, `List.of(...)` khai báo thứ tự trực tiếp **đơn giản hơn** một registry hay annotation sắp thứ tự. Không nên tạo một hệ thống priority động khi yêu cầu chưa cần.
+For the three strategies in this exercise, declaring the order directly with `List.of(...)` is **simpler** than a registry or ordering annotation. Do not build a dynamic priority system before requirements demand it.
 
-## 7. Đổi thứ tự decorator sẽ làm điều gì?
+## 7. What Does Changing Decorator Order Do?
 
-Graph hiện tại:
+Current graph:
 
 ```java
 QuoteService service = new TraceDecorator(
@@ -572,9 +572,9 @@ QuoteService service = new TraceDecorator(
 );
 ```
 
-Trace là lớp **ngoài cùng**. Vì vậy log thành công ghi giá sau khi cộng phí xử lý.
+Trace is the **outermost** layer. Therefore, the success log records the amount after adding the handling fee.
 
-Nếu đổi thành:
+If changed to:
 
 ```java
 QuoteService service = new HandlingFeeDecorator(
@@ -583,40 +583,40 @@ QuoteService service = new HandlingFeeDecorator(
 );
 ```
 
-Giá trả cho caller vẫn là giá gốc cộng 2.000 VND, nhưng Trace nằm **trong** decorator tính phí. Nó ghi giá gốc, chưa cộng phí:
+The price returned to the caller is still base price + 2,000 VND, but Trace sits **inside** the fee decorator. It logs the base rate before the fee:
 
-| Lắp ghép | Giá caller nhận với đơn C | Dòng Trace |
+| Wiring | Price Returned to Caller for C | Trace Entry |
 |---|---:|---|
-| `Trace(Fee(Core))` | 16.000 VND | `success STANDARD 16000` |
-| `Fee(Trace(Core))` | 16.000 VND | `success STANDARD 14000` |
+| `Trace(Fee(Core))` | 16,000 VND | `success STANDARD 16000` |
+| `Fee(Trace(Core))` | 16,000 VND | `success STANDARD 14000` |
 
-Trong bài toán nghiệp vụ, log được thiết kế là **số tiền cuối cùng khách nhìn thấy**, nên `Trace(Fee(Core))` là cách đặt phù hợp hơn. Nếu mục đích là ghi phí gốc để phân tích rule, thứ tự còn lại có thể hợp lý — nhưng cần đặt tên metrics/log và contract cho đúng.
+In our business problem, the log is designed to capture the **final amount the customer sees**, so `Trace(Fee(Core))` is the right placement. If the goal were recording base rates for rule analysis, the other order could make sense — provided metrics/log names and contracts match.
 
-Những chuỗi bọc khác có hậu quả lớn hơn:
+Other wrapper chains have bigger consequences:
 
 ```text
 Metrics(Retry(RemoteClient))
 Retry(Metrics(RemoteClient))
 ```
 
-Cách thứ nhất thường đếm **một thao tác logic** (bao gồm nhiều lần thử); cách thứ hai có thể đếm **từng lần gọi remote**. Nếu dùng retry với thao tác có tác dụng phụ, phải có giới hạn thời gian, idempotency và chính sách lỗi phù hợp. **Không nên đổi thứ tự bọc chỉ vì thấy code gọn hơn.**
+The first typically counts **one logical operation** (across multiple attempts); the second can count **every remote call**. When retrying operations with side effects, you must define time bounds, idempotency, and error policies. **Do not reorder wrappers just to make code look neater.**
 
-### Thứ tự trả về và thứ tự xử lý lỗi
+### Return Order and Error-Handling Order
 
-Decorator có thể thực hiện logic **trước**, **sau** hoặc **trong `finally`** quanh lời gọi delegate. Do đó:
+A decorator can execute logic **before**, **after**, or **in `finally`** around calling its delegate. Consequently:
 
-- Khi đi vào, decorator ngoài cùng chạy phần *before* trước.
-- Khi trả về bình thường, decorator trong cùng chạy phần *after* trước.
-- Khi có exception, các `catch` và `finally` xử lý theo quan hệ lồng nhau.
-- Decorator bắt lỗi rồi trả fallback có thể làm thay đổi việc các decorator phía ngoài quan sát “thành công” hay “thất bại”.
+- On entry, the outermost decorator runs its *before* logic first.
+- On normal return, the innermost decorator runs its *after* logic first.
+- On exceptions, `catch` and `finally` blocks unwind according to nesting.
+- A decorator that catches an error and returns a fallback can change whether outer decorators observe "success" or "failure."
 
-Ở bài này, `TraceDecorator` chỉ catch `RuntimeException` để ghi một dòng failure và **ném lại cùng exception**. Nó không tự chọn giá dự phòng. `HandlingFeeDecorator` chỉ cộng phí nếu delegate đã trả `Quote` hợp lệ. Các trách nhiệm rõ và có thể test được.
+In this lesson, `TraceDecorator` only catches `RuntimeException` to log a failure entry and **rethrows the exact same exception**. It does not invent a fallback price. `HandlingFeeDecorator` only adds its fee if the delegate returned a valid `Quote`. Responsibilities stay clean and testable.
 
-## 8. Kiểm thử bằng fake: xác nhận thứ tự và dừng sớm
+## 8. Testing with Fakes: Verifying Order and Short-Circuiting
 
-Không nên chỉ test giá cuối cùng. Hai strategy khác nhau có thể vô tình tính ra cùng giá, hoặc cả hai cùng bị gọi nhưng chỉ kết quả cuối được giữ. Ta cần xác minh **thứ tự thăm dò**, **số lần tính phí**, **short-circuit** và **trace decorator**.
+Do not test only the final price. Two different strategies could accidentally compute the same price, or both could be invoked while only one result is kept. We must verify **probe order**, **calculation count**, **short-circuiting**, and **the trace decorator**.
 
-Lưu `OrderedCompositionCheck.java` cạnh file demo:
+Save `OrderedCompositionCheck.java` next to the demo file:
 
 ```java
 import java.util.ArrayList;
@@ -625,7 +625,7 @@ import java.util.function.Predicate;
 
 public final class OrderedCompositionCheck {
 
-    // Fake strategy ghi được cả supports() và calculate().
+    // Fake strategy that records both supports() and calculate().
     static final class RecordingStrategy
             implements OrderedCompositionDemo.RateStrategy {
 
@@ -692,7 +692,7 @@ public final class OrderedCompositionCheck {
         var both = new OrderedCompositionDemo.Shipment(
             "A", OrderedCompositionDemo.Zone.REMOTE, 2, true);
 
-        // 1. Cùng khớp EXPRESS và REMOTE: rule đầu thắng.
+        // 1. Matches both EXPRESS and REMOTE: first rule wins.
         var first = engine.quote(both);
 
         if (!"EXPRESS".equals(first.selectedStrategy())
@@ -702,7 +702,7 @@ public final class OrderedCompositionCheck {
         expect(checks, List.of(
             "supports:EXPRESS", "calculate:EXPRESS"));
 
-        // 2. EXPRESS không khớp, REMOTE được thử tiếp.
+        // 2. EXPRESS does not match; REMOTE is tried next.
         checks.clear();
         engine.quote(new OrderedCompositionDemo.Shipment(
             "B", OrderedCompositionDemo.Zone.REMOTE, 2, false));
@@ -712,7 +712,7 @@ public final class OrderedCompositionCheck {
             "supports:REMOTE",
             "calculate:REMOTE"));
 
-        // 3. Chỉ STANDARD khớp.
+        // 3. Only STANDARD matches.
         checks.clear();
         engine.quote(new OrderedCompositionDemo.Shipment(
             "C", OrderedCompositionDemo.Zone.LOCAL, 2, false));
@@ -723,7 +723,7 @@ public final class OrderedCompositionCheck {
             "supports:STANDARD",
             "calculate:STANDARD"));
 
-        // 4. Kiểm tra composition thật và giá sau decorator.
+        // 4. Verify real composition and post-decorator price.
         List<String> trace = new ArrayList<>();
         var app = OrderedCompositionDemo.compose(trace);
 
@@ -735,7 +735,7 @@ public final class OrderedCompositionCheck {
         expect(trace, List.of(
             "enter A", "success EXPRESS 46000"));
 
-        // 5. Đổi thứ tự decorator: giá giống, trace khác.
+        // 5. Swap decorator order: same price, different trace.
         List<String> insideTrace = new ArrayList<>();
         var traceInsideFee =
             new OrderedCompositionDemo.HandlingFeeDecorator(
@@ -755,7 +755,7 @@ public final class OrderedCompositionCheck {
         expect(insideTrace, List.of(
             "enter A", "success ONLY 100"));
 
-        // 6. Không rule nào phù hợp: báo lỗi rõ, log failure.
+        // 6. No matching rule: fail explicitly, log failure.
         List<String> noMatchTrace = new ArrayList<>();
         var noMatch = new OrderedCompositionDemo.TraceDecorator(
             new OrderedCompositionDemo.FirstMatchQuoteService(
@@ -778,7 +778,7 @@ public final class OrderedCompositionCheck {
         expect(noMatchTrace, List.of(
             "enter A", "failure IllegalStateException"));
 
-        // 7. Cấu hình trùng ID phải được phát hiện lúc lắp.
+        // 7. Duplicate IDs in config must be caught at wiring time.
         boolean duplicatesRejected = false;
         try {
             new OrderedCompositionDemo.FirstMatchQuoteService(
@@ -801,52 +801,52 @@ public final class OrderedCompositionCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac OrderedCompositionDemo.java OrderedCompositionCheck.java
 java OrderedCompositionCheck
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS
 ```
 
-### Những gì test thực sự chứng minh
+### What the Tests Actually Prove
 
-| Nhánh kiểm thử | Điều được xác minh |
+| Test Branch | Verified Behavior |
 |---|---|
-| A khớp hai rule | EXPRESS được thử đầu, REMOTE không bị gọi |
-| B chỉ khớp REMOTE | Engine thử EXPRESS, rồi REMOTE, và dừng |
-| C chỉ khớp STANDARD | STANDARD được xét sau hai chiến lược ưu tiên |
-| Composition thật | Phí 2.000 được cộng, Trace thấy giá cuối |
-| Đổi thứ tự bọc | Giá cuối có thể giống nhưng log quan sát khác |
-| Không rule nào khớp | Ném lỗi thay vì âm thầm chọn mặc định |
-| Trùng ID | Lỗi cấu hình được phát hiện tại constructor engine |
+| A matches two rules | EXPRESS is tried first; REMOTE is not called |
+| B matches only REMOTE | Engine tries EXPRESS, then REMOTE, and stops |
+| C matches only STANDARD | STANDARD is evaluated after the two higher-priority strategies |
+| Real composition | 2,000 fee is added; Trace sees the final amount |
+| Swapped wrapper order | Final price matches, yet observed log differs |
+| No rule matches | Throws error rather than silently picking a default |
+| Duplicate ID | Config mistake is caught in the engine constructor |
 
-Đây là **unit test của chính sách điều phối và composition**. Trong ứng dụng có HTTP client hoặc database, cần thêm integration test cho chiến lược tương ứng và kiểm tra vòng đời tài nguyên. Fake chứng minh thứ tự gọi, nhưng không tự chứng minh chính sách vận chuyển thực tế đúng với hợp đồng khách hàng.
+These are **unit tests for orchestration policy and composition**. In applications with HTTP clients or databases, add integration tests for the corresponding strategies and verify resource lifecycles. Fakes prove call ordering, not that actual shipping policies match customer contracts.
 
-## 9. “Chọn một” khác với “chạy tất cả”
+## 9. "Pick One" vs. "Run All"
 
-Cùng một `List<Strategy>` có thể mang các ý nghĩa khác nhau. Trước khi viết vòng lặp, cần ghi rõ:
+The same `List<Strategy>` can carry different semantics. Before writing the loop, state explicitly:
 
-| Mô hình | Ý nghĩa | Khi nào dừng? | Ví dụ |
+| Model | Meaning | When to Stop? | Example |
 |---|---|---|---|
-| **First match wins** | Chọn một chiến lược phù hợp có ưu tiên cao nhất | Ngay khi tìm thấy rule khớp | Tính phí vận chuyển |
-| **All applicable** | Chạy mọi rule áp dụng | Sau khi duyệt hết hoặc theo fail-fast policy | Nhiều kiểm tra độc lập |
-| **Pipeline** | Mỗi bước nhận đầu ra của bước trước | Theo pipeline hoặc khi bước lỗi | Chuẩn hóa → xác thực → biến đổi |
-| **Chain of Responsibility** | Mỗi handler có thể xử lý hoặc chuyển tiếp | Khi handler xử lý hoặc hết chuỗi | Định tuyến request |
-| **Best score** | Chấm điểm rồi chọn phương án tốt nhất | Sau khi so sánh đủ candidate | Chọn thuật toán tối ưu hóa |
+| **First match wins** | Select the highest-priority matching strategy | As soon as a matching rule is found | Shipping rate calculation |
+| **All applicable** | Run every applicable rule | After checking all, or fail-fast policy | Multiple independent checks |
+| **Pipeline** | Each step receives the previous step's output | End of pipeline or on step failure | Normalize → validate → transform |
+| **Chain of Responsibility** | Each handler can handle or forward | When a handler handles or chain ends | Request routing |
+| **Best score** | Score candidates and pick the best option | After evaluating all candidates | Optimization algorithm choice |
 
-Ở ví dụ chính, **tuyệt đối không gọi `calculate(...)` cho mọi strategy rồi chỉ chọn giá cuối**. Ta cần dừng ngay khi một `supports(...)` trả true.
+In our main example, **never call `calculate(...)` on every strategy and then pick the last result**. We must stop as soon as a `supports(...)` returns `true`.
 
-Với một hệ thống validation, yêu cầu có thể khác: chạy tất cả validator để trả về **danh sách toàn bộ lỗi**. Khi đó list vẫn có thứ tự, nhưng engine cần aggregate kết quả; **không nên dùng lại first-match engine chỉ vì có thể nhận một `List`**.
+For a validation system, the requirement may differ: run all validators to return a **full list of errors**. The list is still ordered, yet the engine must aggregate results; **do not reuse a first-match engine just because it accepts a `List`**.
 
-## 10. Composition root chịu trách nhiệm điều gì?
+## 10. What Is the Composition Root Responsible For?
 
-Thứ tự và ownership nên tập trung ở **composition root**:
+Order and ownership belong at the **composition root**:
 
 ```java
 List<RateStrategy> strategies = List.of(
@@ -860,159 +860,159 @@ QuoteService withFee = new HandlingFeeDecorator(core, 2_000L);
 QuoteService traced = new TraceDecorator(withFee, events);
 ```
 
-Mã này là “bản đồ” của graph. Đổi thứ tự, thêm strategy hay bọc decorator mới là thay đổi có thể review tại một ranh giới.
+This code is the "map" of the graph. Changing order, adding a strategy, or wrapping a new decorator are changes reviewable at one boundary.
 
-Một số nguyên tắc:
+Key principles:
 
-1. **Service không tự tạo strategy.** Nó nhận danh sách qua constructor.
-2. **Decorator không tự tìm delegate từ global container.** Nó nhận `QuoteService` cụ thể.
-3. **Caller không tự cấu hình những bước bên trong graph**. Nó chỉ gọi `quote(shipment)`.
-4. **Danh sách được snapshot** khi tạo engine, tránh caller mutate ưu tiên giữa request.
-5. **Không thêm một Registry tổng quát** chỉ để lắp ba chiến lược.
-6. **Giữ scope thích hợp**: chiến lược bất biến có thể dùng chung, còn dữ liệu của request đi qua method.
+1. **The service does not instantiate strategies.** It receives the list via its constructor.
+2. **Decorators do not look up delegates from a global container.** They receive a concrete `QuoteService`.
+3. **Callers do not configure steps inside the graph.** They just call `quote(shipment)`.
+4. **The list is snapshotted** when creating the engine, preventing callers from mutating priority between requests.
+5. **Do not add a generic Registry** just to wire three strategies.
+6. **Keep appropriate scopes:** stateless strategies can be shared, while per-request data travels through method arguments.
 
-Điều kiện về thứ tự có thể được xác minh bằng **composition test** như mục 8 và, nếu cấu hình phức tạp, bằng validation ngay trước khi mở listener nhận công việc.
+Ordering rules can be verified with **composition tests** as in Section 8 and, for complex configurations, validated before opening a listener for work.
 
-### Khi nào container phù hợp?
+### When Does a Container Fit?
 
-Nếu ứng dụng lớn có hàng chục chiến lược đăng ký theo module, một DI container có thể giúp tìm, tạo và inject collection. Nhưng cần quy định **cụ thể** cách sắp thứ tự và cách chọn các implementation:
+If a large application has dozens of strategies registered across modules, a DI container can help discover, instantiate, and inject collections. Still, you must **explicitly** define how implementations are ordered and chosen:
 
-- Registration/qualifier nào được chọn?
-- Annotation/order field có quy tắc so sánh rõ không?
-- Có duplicate priority không?
-- Có profile hoặc module nào khiến một strategy không được đăng ký?
-- Các decorator được lắp theo thứ tự nào?
-- Bean nào singleton, request-scoped hoặc transient?
-- Container đóng bean nào lúc shutdown, theo hợp đồng nào?
+- Which registrations/qualifiers are selected?
+- Do ordering annotations/fields have clear comparison rules?
+- Are duplicate priorities possible?
+- Can profiles or modules omit a strategy?
+- In what order are decorators assembled?
+- Which beans are singleton, request-scoped, or transient?
+- Which beans does the container close on shutdown, and under what contract?
 
-Việc “container đã khởi động” không bảo đảm thứ tự từ plugin/registration luôn đúng về nghiệp vụ. **Test trên graph thực tế sau composition** vẫn cần thiết.
+"The container started" does not guarantee plugin/registration order matches business priority. **Tests on the composed graph** remain necessary.
 
-## 11. Scope, thread safety và lifecycle trong chuỗi bọc
+## 11. Scope, Thread Safety, and Lifecycle in a Wrapper Chain
 
-Trong ví dụ, `ExpressRate`, `RemoteRate` và `StandardRate` không giữ trạng thái mutable. `FirstMatchQuoteService` lưu danh sách bất biến, `HandlingFeeDecorator` giữ một con số cố định. Các thành phần này có thể được chia sẻ theo graph của demo.
+In the example, `ExpressRate`, `RemoteRate`, and `StandardRate` hold no mutable state. `FirstMatchQuoteService` stores an immutable list, and `HandlingFeeDecorator` stores a fixed number. These components can be shared across the demo graph.
 
-`TraceDecorator` lại ghi vào `ArrayList` do caller tạo. Đây là lựa chọn **chỉ dùng cho demo tuần tự**. Nếu nhiều thread cùng gọi vào service, việc ghi một `ArrayList` không được đồng bộ có thể gây lỗi và mất sự kiện. Production nên sử dụng logger/metrics sink phù hợp với concurrency, tránh log dữ liệu nhạy cảm hoặc ID không cần thiết.
+`TraceDecorator`, however, writes to a caller-created `ArrayList`. That choice is **strictly for sequential demos**. If multiple threads call the service concurrently, appending to an unsynchronized `ArrayList` can corrupt state and drop events. Production should use a concurrency-safe logger/metrics sink while avoiding sensitive data or unnecessary IDs in logs.
 
-Nếu decorator mở tài nguyên cần đóng, cần phân biệt:
+If a decorator opens a closeable resource, distinguish:
 
-| Tình huống | Ai sở hữu? | Khi nào đóng? |
+| Situation | Who Owns It? | When to Close? |
 |---|---|---|
-| Một policy thuần tính toán | Không cần đóng | JVM xử lý bộ nhớ |
-| HTTP client dùng chung trong strategy | Application root/container theo đăng ký | Sau khi các consumer ngừng dùng |
-| Session mở bởi strategy cho một yêu cầu | Scope hoặc caller được factory cấp | Cuối request/transaction |
-| Metrics sink dùng chung | Root hoặc lifecycle manager | Sau khi phần còn phụ thuộc đã dừng |
-| Executor chạy callback cho decorator | Owner tạo executor | Khi shutdown có stop/drain đúng |
+| Pure computation policy | No close needed | JVM reclaims memory |
+| Shared HTTP client inside a strategy | Application root/container per registration | After consumers stop using it |
+| Per-request session opened by a strategy | Request scope or caller given factory | At end of request/transaction |
+| Shared metrics sink | Root or lifecycle manager | After dependent components stop |
+| Executor running decorator callbacks | Owner that created the executor | On shutdown with proper stop/drain |
 
-**Inject một `AutoCloseable` vào decorator không tự trao quyền đóng**. Nếu client dùng chung được inject vào ba strategy, một strategy không được tự `close()` client sau mỗi lần tính phí. Ngược lại, session ngắn hạn do factory mở trong một lần gọi cần được đóng bằng `try-with-resources` theo contract của factory.
+**Injecting an `AutoCloseable` into a decorator does not grant permission to close it.** If a shared client is injected into three strategies, one strategy must not call `close()` on it after every calculation. Conversely, a short-lived session opened from a factory per call should be closed with `try-with-resources` per the factory's contract.
 
-Với graph có tài nguyên:
+For a graph with resources:
 
 ```text
-Tạo: ClientPool → RateStrategy → FirstMatchEngine → Decorators
-Đóng: Decorators/consumer dừng → RateStrategy dừng → ClientPool.close()
+Create: ClientPool → RateStrategy → FirstMatchEngine → Decorators
+Close:  Decorators/consumers stop → RateStrategy stops → ClientPool.close()
 ```
 
-Trong hệ thống bất đồng bộ, còn phải chặn request mới và chờ những thao tác đang chạy trước khi đóng pool. Thứ tự close không thể suy ra chỉ từ số lượng wrapper; phải dựa vào **quan hệ sử dụng và quyền sở hữu**.
+In asynchronous systems, you must also stop admitting new requests and await in-flight work before closing the pool. Close order cannot be deduced solely from wrapper counts; it depends on **usage and ownership relationships**.
 
-## 12. Trường hợp sai thường gặp
+## 12. Common Mistakes
 
-| Cách làm | Hệ quả | Điều chỉnh |
+| Practice | Consequence | Fix |
 |---|---|---|
-| Đặt catch-all strategy đầu danh sách | Những rule còn lại không bao giờ được chọn | Đưa catch-all xuống cuối, có test overlap |
-| Duyệt `HashMap.values()` rồi coi là thứ tự ưu tiên | Thứ tự không được diễn đạt đúng contract | Dùng `List` hoặc sort theo priority có tie-breaker |
-| Chỉ test số tiền, không test số lần gọi | Có thể gọi dư nhiều strategy | Dùng fake ghi `supports` và `calculate` |
-| Dùng mọi strategy rồi chọn kết quả cuối | Sai semantics first-match | Dừng khi gặp lần khớp đầu tiên |
-| Đặt Trace bên trong Fee nhưng gọi log là “giá cuối” | Metrics/log sai ý nghĩa | Bọc Trace ngoài Fee hoặc đổi tên chỉ số |
-| Chọn thứ tự theo tên class/bean | Phụ thuộc cấu hình ngầm và dễ đổi | Thứ tự business phải được khai báo |
-| Chiến lược tự `new` HTTP client mỗi lần tính mà không có ownership | Tốn kết nối, leak | Inject client/factory phù hợp |
-| Singleton decorator giữ `currentShipment` | Rò dữ liệu giữa các request | Truyền `Shipment` theo method |
-| Decorator bắt mọi exception rồi trả giá 0 | Che lỗi nghiệp vụ và lỗi tích hợp | Chỉ xử lý lỗi có chính sách rõ; giữ failure |
-| Container tự tìm mọi rule mà không validate | Có thể thiếu/nhân đôi rule | Kiểm tra ID, coverage, priority và graph |
-| Dùng decorator để thực hiện lựa chọn thuật toán | Lẫn hai trách nhiệm khác nhau | Selector/engine chọn; decorator bọc |
-| Lắp wrapper rồi không biết tầng nào đo metrics | Khó giải thích số liệu | Vẽ chuỗi từ ngoài vào trong và test |
+| Putting catch-all strategy first | Remaining rules are never chosen | Put catch-all last, add overlap tests |
+| Iterating `HashMap.values()` as priority order | Contract order is not guaranteed | Use `List` or sort by priority with tie-breaker |
+| Testing only final price, not call counts | Extra strategies may be called silently | Use fakes recording `supports` and `calculate` |
+| Running every strategy and picking the last result | Violates first-match semantics | Stop at the first match |
+| Putting Trace inside Fee while calling log "final price" | Misleading metrics/logs | Wrap Trace outside Fee or rename metric |
+| Relying on class/bean names for order | Hidden configuration dependency, fragile | Business order must be declared explicitly |
+| Strategy calls `new` HTTP client per quote without ownership | Wastes connections, leaks | Inject appropriate client or factory |
+| Singleton decorator holds `currentShipment` | Cross-request data leakage | Pass `Shipment` via method parameter |
+| Decorator catches all exceptions and returns 0 | Hides business and integration failures | Handle only governed errors; rethrow failures |
+| Container auto-discovers rules without validation | Missing or duplicate rules | Validate IDs, coverage, priorities, and graph |
+| Using decorators to perform algorithm selection | Mixes two distinct responsibilities | Selector/engine picks; decorator wraps |
+| Stacking wrappers without knowing which layer emits metrics | Hard to interpret numbers | Draw chain outside-in and test it |
 
-## 13. Bài tập mở rộng có tiêu chí chấp nhận
+## 13. Extension Exercises with Acceptance Criteria
 
-### Bài tập 1 — Đổi ưu tiên và dự đoán giá
+### Exercise 1 — Change Priority and Predict the Price
 
-Thay thứ tự trong `compose(...)` thành REMOTE, EXPRESS, STANDARD. Với đơn A vừa remote vừa express, dự đoán `selectedStrategy` và `amountVnd` sau phí xử lý.
+Change the order in `compose(...)` to REMOTE, EXPRESS, STANDARD. For Order A (both remote and express), predict `selectedStrategy` and `amountVnd` after the handling fee.
 
-**Đáp án:** REMOTE; 28.000 + 2.000 = **30.000 VND**. Giải thích dựa trên lần `supports(...)` đầu tiên trả true, không phải công thức tính cao hay thấp hơn.
+**Answer:** REMOTE; 28,000 + 2,000 = **30,000 VND**. Explanation rests on which `supports(...)` returns `true` first, not whether the resulting price is higher or lower.
 
-### Bài tập 2 — Thêm quy tắc mới và tránh bị che khuất
+### Exercise 2 — Add a New Rule Without Being Shadowed
 
-Thêm `HeavyRate` áp dụng cho đơn từ 10 kg, phí 50.000 VND + 1.000 VND/kg.
+Add `HeavyRate` applying to shipments of 10 kg or more, costing 50,000 VND + 1,000 VND/kg.
 
-Trước khi lắp, trả lời: đơn vừa express vừa nặng nên ưu tiên EXPRESS hay HEAVY? Đặt `HeavyRate` ở vị trí thể hiện câu trả lời và viết test cho giao điểm đó.
+Before wiring, answer: for a shipment that is both express and heavy, should EXPRESS or HEAVY win? Place `HeavyRate` where it expresses your answer and write tests for that overlap.
 
-**Tiêu chí chấp nhận:** có yêu cầu ưu tiên được ghi thành câu, có hai test ít nhất cho nặng và nặng+express, không dựa vào thứ tự tự phát.
+**Acceptance criterion:** priority rule is stated in a sentence, with at least two tests covering heavy and heavy+express, not accidental ordering.
 
-### Bài tập 3 — Viết decorator giảm giá
+### Exercise 3 — Write a Discount Decorator
 
-Viết `DiscountDecorator` implements `QuoteService`, giảm 10% số tiền. Thử hai cách:
+Write `DiscountDecorator` implementing `QuoteService` that applies a 10% discount. Test both arrangements:
 
 ```text
 Discount(HandlingFee(Core))
 HandlingFee(Discount(Core))
 ```
 
-Với giá gốc 10.000 và phí 2.000 VND, kết quả hai cách có giống nhau không? **Đáp án:** 10.800 VND so với 11.000 VND nếu phần giảm tính trên tổng hoặc chỉ trên giá gốc tương ứng, dùng phép chia số nguyên cắt phần dư. Cần xác định rõ discount áp dụng vào thành phần phí nào trong nghiệp vụ thật.
+With base rate 10,000 and fee 2,000 VND, do both yield the same result? **Answer:** 10,800 VND vs. 11,000 VND depending on whether the discount applies to the total or only the base rate using truncating integer division. In real business logic, clarify which fee components are discountable.
 
-### Bài tập 4 — Quan sát lỗi qua decorator
+### Exercise 4 — Observe Failures Through a Decorator
 
-Tạo strategy fake có `supports(...)` true nhưng `calculate(...)` ném `IllegalStateException("provider failed")`. Bọc bằng `TraceDecorator`. Test cần xác nhận:
+Create a fake strategy whose `supports(...)` is `true` while `calculate(...)` throws `IllegalStateException("provider failed")`. Wrap it with `TraceDecorator`. Tests must confirm:
 
-- Có dòng `enter ...`.
-- Có dòng `failure IllegalStateException`.
-- Exception vẫn tới caller, không trả `Quote` giả.
-- Những strategy phía sau **không** được thử sau khi strategy đã chọn ném lỗi, trừ khi nghiệp vụ định nghĩa fallback/routing khác.
+- `enter ...` is recorded.
+- `failure IllegalStateException` is recorded.
+- The exception reaches the caller rather than returning a fake `Quote`.
+- Subsequent strategies are **not** tried after the selected strategy throws, unless the domain defines explicit fallback/routing.
 
-### Bài tập 5 — Chống thay đổi danh sách sau khi lắp
+### Exercise 5 — Protect Against List Mutation After Wiring
 
-Tạo một `ArrayList<RateStrategy>`, truyền vào `FirstMatchQuoteService`, rồi gọi `clear()` trên danh sách gốc. Bằng test, chứng minh engine vẫn dùng snapshot đã nhận. Nếu không dùng `List.copyOf(...)`, điều gì có thể xảy ra?
+Create an `ArrayList<RateStrategy>`, pass it to `FirstMatchQuoteService`, and then call `clear()` on the original list. With a test, prove the engine still uses its captured snapshot. Without `List.copyOf(...)`, what could happen?
 
-### Bài tập 6 — Tạo các test “không được gọi”
+### Exercise 6 — Write "Must Not Be Called" Tests
 
-Viết ba fake strategy ghi ID vào danh sách mỗi khi `supports()` chạy, và vào danh sách khác mỗi khi `calculate()` chạy. Khi EXPRESS khớp đầu, assert cả hai danh sách đều **không chứa REMOTE và STANDARD**. Đây là cách kiểm tra short-circuit rõ hơn chỉ so sánh giá.
+Write three fake strategies recording their ID into one list whenever `supports()` runs and another list whenever `calculate()` runs. When EXPRESS matches first, assert both lists **do not contain REMOTE or STANDARD**. This checks short-circuiting better than comparing prices alone.
 
-### Bài tập 7 — Chuyển thứ tự sang cấu hình
+### Exercise 7 — Move Order Into Configuration
 
-Chấp nhận một danh sách ID, ví dụ `["EXPRESS", "REMOTE", "STANDARD"]` từ cấu hình khởi động. Composition root ánh xạ ID sang strategy đã biết, từ chối ID không hỗ trợ và ID trùng. Sau đó xác minh catch-all đứng cuối.
+Accept a list of IDs, e.g. `["EXPRESS", "REMOTE", "STANDARD"]`, from startup config. The composition root maps IDs to known strategies, rejecting unsupported IDs and duplicate IDs. Then verify that catch-all is last.
 
-Không viết `ServiceLocator.get(Class<?>)` trong `FirstMatchQuoteService`; phần phân giải ID và xây danh sách thuộc về composition.
+Do not write `ServiceLocator.get(Class<?>)` inside `FirstMatchQuoteService`; ID resolution and list assembly belong in composition.
 
-### Bài tập 8 — Phân biệt pipeline với first-match
+### Exercise 8 — Distinguish a Pipeline From First-Match
 
-Đổi yêu cầu thành: “phải chạy tất cả rule kiểm tra để trả về danh sách lỗi”. Hãy thiết kế interface `ValidationRule` riêng với `validate(Shipment)` thay vì dùng `RateStrategy.calculate(...)`. Lập test chứng minh mọi rule cần thiết đều chạy theo chính sách, và xác định rõ việc có dừng ở lỗi đầu tiên hay không.
+Change the requirement to: "must run all validation rules and return a list of errors." Design a dedicated `ValidationRule` interface with `validate(Shipment)` instead of reusing `RateStrategy.calculate(...)`. Write tests proving every required rule runs per policy, and specify whether to stop on the first error.
 
-### Bài tập 9 — Thử nghiệm quản lý tài nguyên
+### Exercise 9 — Experiment with Resource Management
 
-Cho `RemoteRate` nhận một `RateClientFactory` và mở một session cho mỗi lời gọi. Viết fake session với bộ đếm `open`/`close`; xác minh session được đóng kể cả khi calculate ném lỗi. Nếu client pool được nhiều strategy dùng chung, ai phải đóng pool khi ứng dụng dừng?
+Give `RemoteRate` a `RateClientFactory` that opens a session per call. Write a fake session counting `open`/`close`; verify the session closes even if `calculate` throws. If a client pool is shared across strategies, who must close the pool when the app shuts down?
 
-**Gợi ý:** scope xử lý đóng session; root/container sở hữu pool dùng chung. Không cho strategy tự đóng pool sau một yêu cầu.
+**Hint:** the per-operation scope closes the session; the root/container owns the shared pool. Never let a strategy close a shared pool after one request.
 
-## 14. Checklist review một composition có thứ tự
+## 14. Checklist for Reviewing an Ordered Composition
 
-Trước khi gửi PR hoặc chuyển sang DI container, kiểm tra:
+Before opening a PR or moving to a DI container, check:
 
-- [ ] Contract của strategy phân biệt được **điều kiện phù hợp** và **hành động được chọn**.
-- [ ] Chính sách **first-match**, **run-all** hay **pipeline** được viết thành yêu cầu rõ.
-- [ ] Danh sách có **thứ tự tường minh**; không dựa vào map/set không bảo đảm thứ tự.
-- [ ] Catch-all, nếu có, đặt cuối và được test với các trường hợp overlap.
-- [ ] ID của strategy không rỗng/không trùng; cấu hình không hợp lệ fail fast.
-- [ ] Đã kiểm tra **short-circuit** với fake, không chỉ kết quả cuối.
-- [ ] Sơ đồ decorator thể hiện **lớp ngoài/lớp trong** và thứ tự gọi/trả về.
-- [ ] Log/metrics đo đúng điều nghiệp vụ cần (giá gốc hay giá cuối, số lần thử hay thao tác logic).
-- [ ] Decorator không che lỗi bất ngờ hoặc tạo kết quả thành công giả.
-- [ ] Dữ liệu của request đi qua tham số, không giữ ở singleton có state mutable.
-- [ ] Mỗi resource có owner rõ; client dùng chung không bị consumer đóng nhầm.
-- [ ] Composition root là nơi chọn implementation, sắp thứ tự và lắp chain; test được graph thực tế.
+- [ ] Strategy contract separates **applicability condition** from **selected calculation**.
+- [ ] Whether policy is **first-match**, **run-all**, or **pipeline** is stated explicitly.
+- [ ] List has **explicit ordering**; never relies on unordered maps/sets.
+- [ ] Catch-all, if any, is placed last and tested with overlapping cases.
+- [ ] Strategy IDs are non-blank and unique; invalid config fails fast.
+- [ ] **Short-circuiting** is verified with fakes, not just final outputs.
+- [ ] Decorator diagram shows **outer/inner layers** and call/return order.
+- [ ] Logs/metrics measure what the domain intends (base vs. final price, attempts vs. logical operations).
+- [ ] Decorators do not swallow unexpected errors or invent fake success values.
+- [ ] Request data passes through parameters rather than mutable singleton state.
+- [ ] Every resource has a clear owner; shared clients are not mistakenly closed by consumers.
+- [ ] Composition root chooses implementations, sets order, and wires the chain; the composed graph is tested.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Danh sách chiến lược có thứ tự** biểu diễn ưu tiên lựa chọn; với first-match, rule đầu tiên phù hợp sẽ thắng và các rule sau không được gọi.
-- **Decorator có thứ tự bọc**, không phải danh sách “chạy ngẫu nhiên”; đổi lớp ngoài/lớp trong có thể thay đổi metrics, logs, lỗi hoặc phép tính.
-- **Composition root** chọn thứ tự strategies và decorator một cách tường minh bằng Java thuần. DI container có thể giúp tạo graph lớn hơn nhưng không thay cho quy tắc ưu tiên nghiệp vụ.
-- **Kiểm thử thứ tự bằng fake ghi sự kiện**, gồm `supports`, `calculate`, kết quả, short-circuit và đường lỗi.
-- **Chọn kỹ thuật đúng theo trách nhiệm:** Strategy đại diện thuật toán có thể chọn, Decorator bọc hành vi, Factory cấp tài nguyên theo thời điểm, scope/ownership xác định vòng đời.
-- **Làm rõ trước khi tối ưu:** thứ tự đúng và có test quan trọng hơn việc giảm vài dòng lắp ghép hoặc thêm nhiều pattern không cần thiết.
+- **An ordered strategy list** expresses selection priority; with first-match, the first matching rule wins and later rules are not invoked.
+- **Decorators have a wrapping order**, not an arbitrary execution list; swapping outer/inner layers can alter metrics, logs, errors, or calculations.
+- **The composition root** explicitly picks strategy and decorator order in plain Java. A DI container can help assemble larger graphs, but does not replace business priority rules.
+- **Test ordering with event-recording fakes**, covering `supports`, `calculate`, results, short-circuiting, and failure paths.
+- **Match the technique to the responsibility:** Strategy models a selectable algorithm, Decorator wraps behavior, Factory supplies scoped resources, and scope/ownership defines lifecycle.
+- **Make intent clear before optimizing:** correct ordering and tests matter more than shaving a few lines of wiring or adding unnecessary patterns.

@@ -1,110 +1,110 @@
-# Băm nhất quán khi phân chia khóa giữa các nút lưu trữ
+# Consistent Hashing for Partitioning Keys Across Storage Nodes
 
-Một dịch vụ lưu dữ liệu có ba máy chủ `A`, `B` và `C`. Ứng dụng cần quyết định **khóa `user:42` sẽ được lưu ở máy nào**. Nếu chia khóa bằng công thức đơn giản `hash(key) % 3`, việc thêm máy chủ thứ tư làm công thức chuyển thành `hash(key) % 4`. Rất nhiều khóa lập tức được ánh xạ đến máy khác; hệ thống có thể phải chuyển một lượng dữ liệu lớn, ngay cả khi máy mới chỉ bổ sung một phần năng lực lưu trữ.
+A data storage service has three servers `A`, `B`, and `C`. The application must decide **which machine stores key `user:42`**. If keys are partitioned by the simple formula `hash(key) % 3`, adding a fourth server changes the formula to `hash(key) % 4`. Many keys immediately map to different machines; the system may have to transfer a huge volume of data, even though the new machine only adds a fraction of storage capacity.
 
-**Băm nhất quán (*consistent hashing*)** giải quyết một phần quan trọng của vấn đề: khi tập nút thay đổi, cố gắng giữ nguyên ánh xạ của **phần lớn khóa**, chỉ phân công lại những vùng khóa thực sự bị ảnh hưởng. Phương pháp này được dùng như một chiến lược **phân vùng và định tuyến** trong hệ thống lưu trữ phân tán, bộ nhớ đệm và dịch vụ được mở rộng theo số nút.
+**Consistent hashing** solves an important part of this problem: when the node set changes, it strives to preserve the mappings of **most keys**, reassigning only the key ranges genuinely affected. This method is used as a **partitioning and routing** strategy in distributed storage systems, caches, and services scaling by node count.
 
-Bài thuộc chương **Biến thể bảng băm** trong học phần cấu trúc dữ liệu. Ta sẽ kết nối hàm băm với **thứ tự vòng**, thao tác tìm kiếm, bất biến khi thành viên thay đổi, độ phức tạp thời gian/bộ nhớ và các lựa chọn khác như modulo, phân vùng theo khoảng, băm rendezvous hoặc cây/bảng định tuyến.
+This lesson belongs to the **Hash Table Variants** chapter in the data structures module. We connect hash functions to **ring ordering**, lookup operations, membership-change invariants, time/space complexity, and alternatives such as modulo, range partitioning, rendezvous hashing, or routing trees/tables.
 
-> **Phân biệt từ đầu:** bảng băm trong một tiến trình ánh xạ khóa tới bucket/ô trong bộ nhớ; consistent hashing ở bài này ánh xạ khóa tới **nút lưu trữ hoặc phân vùng logic**. Hai lớp có thể cùng dùng hash, nhưng có mục đích, bất biến và chi phí khác nhau.
+> **Distinguish from the start:** an in-process hash table maps keys to buckets/slots in memory; consistent hashing in this lesson maps keys to **storage nodes or logical partitions**. Both layers may use hashes, yet they have different goals, invariants, and costs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao `hash(key) % N` gây thay đổi ánh xạ trên diện rộng khi số nút `N` thay đổi.
-2. Vẽ vòng băm, đặt token của nút và vị trí của khóa trên cùng không gian hash, rồi tìm **nút đầu tiên theo chiều kim đồng hồ**.
-3. Chứng minh phạm vi khóa được chuyển khi **thêm** hoặc **loại bỏ** một nút.
-4. Phân biệt phần khóa di chuyển **kỳ vọng** với phân bố tải thực tế và ảnh hưởng của **virtual node**.
-5. Giải thích sự khác nhau giữa nút vật lý, token ảo, chủ sở hữu chính và các bản sao.
-6. Cài đặt một vòng consistent hashing xác định bằng Python, tra cứu bằng tìm kiếm nhị phân và mô phỏng thay đổi thành viên.
-7. Phân tích thời gian tìm chủ sở hữu, chi phí cập nhật vòng, chi phí chuyển dữ liệu và các giới hạn về an toàn dữ liệu.
+1. Explain why `hash(key) % N` triggers widespread remapping when node count `N` changes.
+2. Draw a hash ring, place node tokens and key positions on the same hash space, and locate the **first node clockwise**.
+3. Prove the range of keys transferred when **adding** or **removing** a node.
+4. Distinguish **expected** key movement from actual load balance and the effect of **virtual nodes**.
+5. Explain the differences among physical nodes, virtual tokens, primary owners, and replicas.
+6. Implement a deterministic consistent hash ring in Python with binary search lookup and simulated membership changes.
+7. Analyze owner lookup time, ring update cost, data transfer cost, and data-safety limitations.
 
-## 1. Bài toán cơ bản: ánh xạ khóa vào một tập nút
+## 1. The Core Problem: Mapping Keys to a Set of Nodes
 
-Giả sử mỗi khóa `k` được một hàm băm ổn định chuyển thành số nguyên `h(k)`. Hệ thống có `N` nút lưu trữ được gắn số `0,1,\ldots,N-1`.
+Suppose each key `k` is mapped by a stable hash function to an integer `h(k)`. The system has `N` storage nodes numbered `0, 1, \ldots, N - 1`.
 
-Một phương án đơn giản là:
+A simple approach is:
 
 \[
 \operatorname{owner}(k)=h(k)\bmod N.
 \]
 
-Với `N=3`, các chỉ số hợp lệ là `0, 1, 2`. Khi có thêm một nút, `N=4`, các chỉ số là `0, 1, 2, 3`.
+With `N = 3`, valid indices are `0, 1, 2`. Adding one node gives `N = 4` with indices `0, 1, 2, 3`.
 
-| Mã băm `h(k)` | `h(k) % 3` | `h(k) % 4` | Có đổi chủ sở hữu số hiệu không? |
+| Hash Code `h(k)` | `h(k) % 3` | `h(k) % 4` | Did Owner Index Change? |
 |---:|---:|---:|---|
-| 0 | 0 | 0 | Không |
-| 1 | 1 | 1 | Không |
-| 2 | 2 | 2 | Không |
-| 3 | 0 | 3 | Có |
-| 4 | 1 | 0 | Có |
-| 5 | 2 | 1 | Có |
-| 6 | 0 | 2 | Có |
-| 7 | 1 | 3 | Có |
-| 8 | 2 | 0 | Có |
-| 9 | 0 | 1 | Có |
-| 10 | 1 | 2 | Có |
-| 11 | 2 | 3 | Có |
+| 0 | 0 | 0 | No |
+| 1 | 1 | 1 | No |
+| 2 | 2 | 2 | No |
+| 3 | 0 | 3 | Yes |
+| 4 | 1 | 0 | Yes |
+| 5 | 2 | 1 | Yes |
+| 6 | 0 | 2 | Yes |
+| 7 | 1 | 3 | Yes |
+| 8 | 2 | 0 | Yes |
+| 9 | 0 | 1 | Yes |
+| 10 | 1 | 2 | Yes |
+| 11 | 2 | 3 | Yes |
 
-Nếu `h(k)` phân bố đều trên các lớp dư của `N(N+1)` và các số hiệu nút cũ được giữ nguyên, tỷ lệ khóa **giữ cùng chỉ số** khi tăng từ `N` lên `N+1` bằng `1/(N+1)`; tỷ lệ **đổi chỉ số** bằng `N/(N+1)`. Với `N=3`, khoảng **75%** khóa đổi chủ theo mô hình modulo này.
+If `h(k)` is uniformly distributed across residue classes of `N(N + 1)` and old node indices stay intact, the fraction of keys **keeping the same index** when growing from `N` to `N + 1` is `1 / (N + 1)`; the fraction **changing indices** is `N / (N + 1)`. For `N = 3`, roughly **75%** of keys change owners under this modulo scheme.
 
-Lý do là `h % N` và `h % (N+1)` chỉ bằng nhau tại những phần dư trùng nhau; khi thay mẫu số, các ranh giới chia khóa toàn cục đều thay đổi.
+The reason is that `h % N` and `h % (N + 1)` coincide only at overlapping remainders; changing the modulus shifts partition boundaries globally.
 
-**Đây là vấn đề lớn của modulo trực tiếp:** hệ thống chỉ thêm một nút nhưng có thể phải chuyển hầu hết khóa giữa các nút cũ. Trong hệ thống có nhiều terabyte dữ liệu hoặc cache lớn, chi phí mạng, I/O và thời gian khôi phục tính ổn định có thể rất cao.
+**This is the major drawback of direct modulo:** adding just one node can force migrating nearly every key across existing nodes. In systems with terabytes of data or large caches, network traffic, I/O, and recovery time to restore stability can be very expensive.
 
-Một số hệ thống dùng **số lượng phân vùng logic cố định** rồi gán phân vùng đó cho nút vật lý. Cách này cũng có thể tránh ánh xạ lại toàn bộ khóa khi thay máy chủ. Consistent hashing là **một** giải pháp thiết kế, không phải cách duy nhất.
+Some systems use a **fixed number of logical partitions** and map those partitions to physical nodes. That can also avoid remapping every key when servers change. Consistent hashing is **one** architectural solution, not the only one.
 
-## 2. Ý tưởng: đặt cả khóa và nút trên một vòng băm
+## 2. Idea: Place Both Keys and Nodes on a Hash Ring
 
-Chọn một miền số băm tuần hoàn, chẳng hạn `0..99` để minh họa hoặc `0..2^{256}-1` khi dùng SHA-256. Hai đầu của miền được xem là nối với nhau thành **một vòng**.
+Pick a cyclic numeric hash domain, such as `0..99` for illustration or `0..2^{256}-1` when using SHA-256. Both ends of the domain connect to form **a ring**.
 
-- Mỗi **nút lưu trữ** có một vị trí/token trên vòng, thường tạo bằng `hash(node_id)`.
-- Mỗi **khóa dữ liệu** có một vị trí riêng, tạo bằng `hash(key)`.
-- **Nút chủ sở hữu chính** của khóa là nút có token đầu tiên gặp được khi đi **theo chiều kim đồng hồ** từ vị trí của khóa, tính cả token ở đúng vị trí đó.
-- Nếu đi quá vị trí lớn nhất mà chưa gặp token, ta **quay vòng về token nhỏ nhất**.
+- Each **storage node** has a position/token on the ring, typically created via `hash(node_id)`.
+- Each **data key** has its own position, created via `hash(key)`.
+- A key's **primary owner** is the node with the first token encountered moving **clockwise** from the key's position, including a token at the exact same position.
+- If we pass the largest token without meeting one, we **wrap around to the smallest token**.
 
-Các token của nút và vị trí của khóa phải dùng **cùng một không gian tọa độ số** và quy tắc hash ổn định giữa các thành viên. Định danh nút không nhất thiết được băm giống hệt chuỗi khóa: có thể dùng tiền tố tách miền `node:` và `key:` để tránh trùng loại định danh; quan trọng là cả hai cho ra tọa độ trong cùng miền.
+Node tokens and key positions must use **the same coordinate space** and deterministic hashing across all participants. Node IDs need not be hashed identically to key strings: domain-separation prefixes like `node:` and `key:` avoid identifier collisions; what matters is both produce coordinates in the same ring space.
 
-### Ví dụ với không gian 0..99
+### Example in Space `0..99`
 
-Ba token nút:
+Three node tokens:
 
 ```text
-A ở tọa độ 10
-B ở tọa độ 40
-C ở tọa độ 75
+A at coordinate 10
+B at coordinate 40
+C at coordinate 75
 ```
 
-Các khoảng khóa được phục vụ theo chiều kim đồng hồ:
+Key ranges served clockwise:
 
 ```text
                  ... 0 ... 10 ... 40 ... 75 ... 99 ...
                       ^     ^     ^     ^
-                  quay vòng A     B     C
+                 wrap-around A     B     C
 
-A sở hữu:  (75, 99] ∪ [0, 10]
-B sở hữu:  (10, 40]
-C sở hữu:  (40, 75]
+A owns:  (75, 99] ∪ [0, 10]
+B owns:  (10, 40]
+C owns:  (40, 75]
 
-Điểm 0..99 là vòng: sau 99 lại trở về 0.
+Points 0..99 form a ring: after 99 comes 0.
 ```
 
-Ký hiệu khoảng `(u,v]` nghĩa là **bỏ điểm u nhưng lấy điểm v** khi đi trên vòng. Với khoảng quấn qua 0, ta diễn đạt thành hai đoạn như trên.
+Interval notation `(u, v]` means **excluding point u while including point v** moving along the ring. Intervals wrapping past 0 are expressed as a union of two segments as shown.
 
-| Khóa giả định | Vị trí `h(key)` | Token đầu tiên theo chiều kim đồng hồ | Chủ sở hữu |
+| Hypothetical Key | Position `h(key)` | First Clockwise Token | Owner |
 |---|---:|---:|---|
 | `k1` | 3 | 10 | A |
 | `k2` | 25 | 40 | B |
 | `k3` | 58 | 75 | C |
-| `k4` | 90 | 10 sau khi quấn vòng | A |
-| `k5` | 40 | 40, trùng token | B |
+| `k4` | 90 | 10 after wrap-around | A |
+| `k5` | 40 | 40, exact token match | B |
 
-**Lưu ý:** bảng này sử dụng tọa độ hash do bài toán **cho sẵn để minh họa**. Không được suy ra các số 3, 25, 58, 90 là kết quả hash mặc định của các chuỗi `k1`, `k2`, v.v.
+**Note:** this table uses hash coordinates **chosen for illustration**. Do not assume 3, 25, 58, 90 are actual default hashes of the strings `k1`, `k2`, etc.
 
-### Bất biến ánh xạ
+### Mapping Invariant
 
-Với tập token được sắp xếp `t_0<t_1<\cdots<t_{V-1}`, chủ sở hữu của một khóa ở `x=h(k)` là token nhỏ nhất thỏa `t_i\ge x`; nếu không có, chọn `t_0`:
+Given sorted tokens `t_0<t_1<\cdots<t_{V-1}`, the owner of a key at `x=h(k)` is the smallest token satisfying `t_i\ge x`; if none exists, pick `t_0`:
 
 \[
 j=\operatorname{lower\_bound}(\{t_0,\ldots,t_{V-1}\}, x),
@@ -116,177 +116,177 @@ j=\operatorname{lower\_bound}(\{t_0,\ldots,t_{V-1}\}, x),
 \end{cases}
 \]
 
-Đây chính là một thao tác **tìm cận dưới (lower bound)** trong mảng token đã sắp xếp. Vì có thứ tự, ta có thể dùng **tìm kiếm nhị phân O(log V)** thay vì quét toàn bộ vòng.
+This is precisely a **lower-bound search** on the sorted token array. Because tokens are ordered, we can use **O(log V) binary search** instead of scanning the entire ring.
 
-## 3. Thêm một nút: chỉ một khoảng khóa đổi chủ
+## 3. Adding a Node: Only One Key Range Changes Owner
 
-Tiếp tục ví dụ `A=10`, `B=40`, `C=75`. Thêm nút `D` với token `60`, nằm giữa `B` và `C`.
+Continuing with `A = 10`, `B = 40`, `C = 75`. Add node `D` with token `60`, sitting between `B` and `C`.
 
 ```text
-Trước:
-A(10) ---- B(40) ---------------- C(75) ---- vòng về A
+Before:
+A(10) ---- B(40) ---------------- C(75) ---- wraps to A
 
-Sau:
-A(10) ---- B(40) ---- D(60) ---- C(75) ---- vòng về A
+After:
+A(10) ---- B(40) ---- D(60) ---- C(75) ---- wraps to A
 ```
 
-Trước khi có D, C sở hữu khoảng `(40,75]`. Sau khi thêm D:
+Before D existed, C owned `(40, 75]`. After adding D:
 
-- **D sở hữu `(40,60]`**, lấy lại đúng vùng này từ C.
-- **C sở hữu `(60,75]`**.
-- A và B vẫn sở hữu các khoảng cũ.
+- **D owns `(40, 60]`**, taking over only this segment from C.
+- **C owns `(60, 75]`**.
+- A and B keep their exact previous ranges.
 
-| Vị trí khóa | Chủ sở hữu trước thêm D | Chủ sở hữu sau thêm D | Có chuyển? |
+| Key Position | Owner Before Adding D | Owner After Adding D | Transferred? |
 |---:|---|---|---|
-| 3 | A | A | Không |
-| 25 | B | B | Không |
-| 58 | C | **D** | Có |
-| 68 | C | C | Không |
-| 90 | A | A | Không |
+| 3 | A | A | No |
+| 25 | B | B | No |
+| 58 | C | **D** | Yes |
+| 68 | C | C | No |
+| 90 | A | A | No |
 
-**Bất biến dịch chuyển tối thiểu (đối với một token mới):** thêm token D ở giữa B và C chỉ thay đổi chủ sở hữu các khóa nằm trong **khoảng từ ngay sau B đến D**. Những khóa ngoài khoảng đó không bị đổi ánh xạ.
+**Minimal-movement invariant (for one new token):** adding token D between B and C changes ownership only for keys lying in **the interval immediately after B up to D**. Keys outside that interval keep their mappings.
 
-Nếu thêm nút tại vị trí nhỏ nhất hoặc lớn nhất, quy tắc vẫn đúng vì vòng có đoạn quấn qua điểm 0.
+If a node is added at the smallest or largest ring position, the rule still holds via wrap-around across 0.
 
-### Tại sao đúng?
+### Why Is This True?
 
-Xét một khóa `x` nằm ngoài `(B,D]`. Trước và sau khi thêm D, token đầu tiên theo chiều kim đồng hồ từ `x` vẫn là một token cũ. Chỉ những khóa trong `(B,D]` mới gặp D **trước khi** gặp C. Do đó, chúng đổi từ C sang D.
+Consider a key `x` outside `(B, D]`. Both before and after adding D, the first token clockwise from `x` remains one of the old tokens. Only keys inside `(B, D]` encounter D **before** reaching C. Thus only they move from C to D.
 
-Không có thao tác chuyển dữ liệu giữa hai nút cũ không liên quan chỉ vì thêm D. Đây là khác biệt cốt lõi so với `hash(key) % N`.
+No data transfers occur between unrelated existing nodes merely because D joined. This is the core difference from `hash(key) % N`.
 
-**Phân biệt:** thay đổi **kết quả định tuyến** là bước logic. Các byte dữ liệu **không tự di chuyển** theo hàm hash; phải có quy trình sao chép, đối soát, thay đổi định tuyến và dọn bản cũ phù hợp để thực sự chuyển sở hữu.
+**Distinction:** changing the **routing output** is a logical step. Actual data bytes **do not teleport** with the hash function; a real system needs a protocol for copying, reconciling, cutting over routing, and cleaning up old copies to transfer ownership safely.
 
-## 4. Rút một nút: khoảng của nút đó được chuyển cho nút kế tiếp
+## 4. Removing a Node: Its Range Shifts to the Next Node
 
-Xét vòng ban đầu chưa thêm D: `A=10`, `B=40`, `C=75`.
+Consider the initial ring without D: `A = 10`, `B = 40`, `C = 75`.
 
-Nếu B rời hệ thống, phần khóa B từng sở hữu là `(10,40]` sẽ được **chuyển quyền sở hữu chính sang C**, nút kế tiếp theo chiều kim đồng hồ:
+If B leaves the system, the key range B previously owned, `(10, 40]`, **transfers primary ownership to C**, the next node clockwise:
 
 ```text
-Trước khi rút B:
-A(10) ---- B(40) ---- C(75) ---- vòng về A
+Before removing B:
+A(10) ---- B(40) ---- C(75) ---- wraps to A
 
-Sau khi rút B:
-A(10) --------------- C(75) ---- vòng về A
+After removing B:
+A(10) --------------- C(75) ---- wraps to A
 
-Những khóa thuộc (10,40] trước đây đi tới B, nay đi tới C.
+Keys in (10,40] previously routed to B, now route to C.
 ```
 
-Nếu đã thêm D ở vị trí 60 **trước khi** rút B, nút kế tiếp sau B sẽ là **D**, không còn là C. Điều quyết định đích nhận là **cấu hình vòng tại thời điểm thay đổi**, không phải danh sách cố định các nút.
+If D had been added at position 60 **before** B left, the successor after B would be **D**, not C. What determines the receiving node is the **ring configuration at the moment of change**, not a static node list.
 
-### Hai tình huống rất khác về an toàn dữ liệu
+### Two Very Different Situations for Data Safety
 
-- **Rút nút có kế hoạch:** hệ thống có thể chuyển hoặc sao chép dữ liệu, xác minh hoàn tất, rồi ngừng định tuyến đến nút cũ.
-- **Nút chết đột ngột:** vòng có thể tính ra chủ sở hữu mới, nhưng nếu dữ liệu chỉ có ở nút vừa mất thì dữ liệu **không tự xuất hiện** ở nút kế tiếp. Muốn tiếp tục đọc, cần bản sao, bản lưu bền vững hoặc cơ chế phục hồi khác.
+- **Planned node removal:** the system can copy or drain data, verify completion, and then stop routing to the departing node.
+- **Sudden node crash:** the ring immediately computes a new owner, yet if the data lived solely on the lost node, the data **does not magically appear** on the successor. To keep serving reads, you need replicas, durable shared storage, or another recovery mechanism.
 
-Consistent hashing giải quyết **ai nên chịu trách nhiệm với khóa**, không tự giải quyết **dữ liệu có sẵn ở đâu**, **mất dữ liệu**, **nhất quán giữa các bản sao** hoặc **phát hiện lỗi**.
+Consistent hashing decides **who is responsible for a key**, not **where bytes already exist**, **data loss**, **replica consistency**, or **failure detection**.
 
-## 5. Bao nhiêu khóa phải chuyển? Phân tích kỳ vọng
+## 5. How Many Keys Must Move? Expected-Case Analysis
 
-Giả sử có `N` nút, mỗi nút được đặt vào một vị trí độc lập và phân phối đều trên vòng; các khóa cũng phân phối đều trong không gian băm.
+Suppose there are `N` nodes, each placed independently and uniformly around the ring; keys are also uniformly distributed over the hash space.
 
-Khi **thêm nút thứ N+1**, vòng có N+1 khoảng thuộc các token. Do tính đối xứng của các vị trí ngẫu nhiên, độ dài kỳ vọng của khoảng do **nút mới** sở hữu là:
+When **adding node N + 1**, the ring has N + 1 token intervals. By symmetry of uniform random positions, the expected length of the interval owned by the **new node** is:
 
 \[
-\mathbb{E}[\text{tỷ lệ khóa chuyển sang nút mới}]
+\mathbb{E}[\text{fraction of keys moved to new node}]
 =\frac{1}{N+1}.
 \]
 
-Với `K` khóa đủ nhiều và phân phối đều, số khóa cần chuyển đến nút mới có kỳ vọng gần:
+For `K` sufficiently many uniformly distributed keys, the expected number of keys transferring to the new node is roughly:
 
 \[
 \mathbb{E}[M_{\text{add}}]=\frac{K}{N+1}.
 \]
 
-Khi **rút một trong N nút** dưới mô hình đối xứng tương tự, tỷ lệ khóa mà nút bị rút từng sở hữu có kỳ vọng:
+When **removing one of N nodes** under the same symmetry model, the fraction of keys that the departing node owned has expectation:
 
 \[
-\mathbb{E}[\text{tỷ lệ khóa đổi chủ do rút một nút}]
+\mathbb{E}[\text{fraction of keys changing owner on removal}]
 =\frac1N.
 \]
 
-Ví dụ `K=1.000.000` khóa và `N=9` nút có trọng số như nhau:
+For example, with `K = 1,000,000` keys and `N = 9` equal-weight nodes:
 
-- Thêm nút thứ 10: **kỳ vọng** khoảng 100.000 khóa đổi chủ chính.
-- Rút ngẫu nhiên một trong 9 nút ban đầu: **kỳ vọng** khoảng 111.111 khóa đã thuộc nút đó phải gán lại.
+- Adding the 10th node: **expected** ~100,000 keys change primary owner.
+- Randomly removing one of the initial 9 nodes: **expected** ~111,111 keys belonging to that node must be reassigned.
 
-Những con số này là **kỳ vọng theo mô hình phân bố đều**, không phải số chính xác của một vòng cụ thể.
+These figures are **expectations under a uniform distribution model**, not exact counts for a specific ring.
 
-### So với modulo trực tiếp
+### Comparison with Direct Modulo
 
-Khi thay `N=9` thành `N=10`, modulo trực tiếp có thể đổi khoảng `9/10` = **90%** khóa dưới mô hình các lớp dư đều, trong khi consistent hashing lý tưởng chỉ cần chuyển khoảng **1/10 = 10%** khóa sang nút mới.
+When changing `N = 9` to `N = 10`, direct modulo can remap around `9 / 10` = **90%** of keys under uniform residue classes, whereas ideal consistent hashing needs to transfer only around **1 / 10 = 10%** of keys to the new node.
 
-Sự khác biệt càng rõ khi số nút lớn, nhưng cần ghi rõ giả định. Nếu hash phân phối lệch, token đặt lệch hoặc tập khóa có các điểm nóng, phân bố tải thực tế có thể khác nhiều so với tỷ lệ kỳ vọng.
+The contrast widens as node count grows, yet assumptions must be stated clearly. If hashes are skewed, tokens sit unevenly, or keys have hot spots, actual load distribution can deviate sharply from expected ratios.
 
-**Quan trọng:** các cận trên nói về **khóa có chủ sở hữu chính đổi** khi không xét bản sao. Nếu hệ thống duy trì nhiều bản sao, việc thêm/rút nút có thể thay đổi **tập vị trí replica** cho các khóa khác ngoài những khóa đổi chủ chính. Chi phí sao chép thực tế phải phân tích theo thuật toán replica.
+**Important:** the bounds above count **keys changing primary owner** without replication. If the system keeps multiple replicas, adding or removing a node can alter **replica placement sets** for keys beyond those changing primary owner. Actual replication traffic must be analyzed under the replication algorithm.
 
-## 6. Vì sao một token cho mỗi nút vẫn có thể mất cân bằng?
+## 6. Why Can One Token per Node Still Be Unbalanced?
 
-Nếu chỉ đặt một token cho mỗi nút, độ dài các khoảng ngẫu nhiên trên vòng **không bằng nhau**. Một nút vô tình nhận một cung rất dài có thể phải chứa nhiều khóa và chịu nhiều yêu cầu hơn các nút khác.
+If each node gets only a single token, random interval lengths around the ring are **not equal**. One node that happens to claim a huge arc may store far more keys and serve more requests than others.
 
-Ví dụ `A=10`, `B=40`, `C=75` trên vòng 100 vị trí:
+Compare `A = 10`, `B = 40`, `C = 75` on a 100-point ring:
 
-| Nút | Khoảng sở hữu | Độ dài cung |
+| Node | Owned Interval | Arc Length |
 |---|---|---:|
-| A | `(75,10]` quấn qua 0 | 35 |
-| B | `(10,40]` | 30 |
-| C | `(40,75]` | 35 |
+| A | `(75, 10]` wrapping past 0 | 35 |
+| B | `(10, 40]` | 30 |
+| C | `(40, 75]` | 35 |
 
-Bảng này khá cân bằng, nhưng nếu ba token là `10,11,90` thì các cung dài lần lượt `20,1,79` theo thứ tự token vòng: có nút nhận gần **79%** miền hash, nút khác chỉ **1%**.
+That configuration is well balanced, yet if three tokens land at `10, 11, 90`, arc lengths become `20, 1, 79`: one node takes nearly **79%** of the hash space while another takes only **1%**.
 
-Do đó, tính chất **ít khóa bị chuyển khi membership thay đổi** không đồng nghĩa hệ thống **tự cân bằng tải hoàn hảo**.
+Hence, **minimal key movement on membership changes** does not mean the system **automatically balances load**.
 
-Còn hai vấn đề độc lập:
+There are two independent concerns:
 
-1. **Mức phân bố số khóa/dung lượng:** token và dữ liệu có phân phối đồng đều không?
-2. **Mức phân bố lưu lượng:** một khóa “nóng” có thể nhận 90% lượt truy cập dù chỉ là một khóa; chia đều số khóa không chia đều số request.
+1. **Key/storage volume balance:** are tokens and stored data evenly spread?
+2. **Traffic balance:** a single "hot" key can draw 90% of requests despite being just one key; splitting keys evenly does not split request traffic evenly.
 
-Virtual node giải quyết phần nào vấn đề thứ nhất, **không tự giải quyết** vấn đề thứ hai.
+Virtual nodes partially help the first problem, **not automatically** the second.
 
-## 7. Virtual node (vnode): mỗi máy có nhiều token trên vòng
+## 7. Virtual Nodes (vnodes): Multiple Ring Tokens per Machine
 
-Thay vì mỗi nút vật lý có một token, hệ thống tạo `v` **token ảo** cho mỗi máy.
+Instead of assigning one token per physical node, the system creates `v` **virtual tokens** per machine.
 
-Ví dụ:
+Example:
 
 ```text
-Nút vật lý A -> token A#0, A#1, A#2, ...
-Nút vật lý B -> token B#0, B#1, B#2, ...
-Nút vật lý C -> token C#0, C#1, C#2, ...
+Physical node A -> tokens A#0, A#1, A#2, ...
+Physical node B -> tokens B#0, B#1, B#2, ...
+Physical node C -> tokens C#0, C#1, C#2, ...
 ```
 
-Tất cả token ảo được hash rồi đặt trong **cùng một vòng sắp xếp**. Mỗi token có một đoạn khóa ngay trước nó; toàn bộ các đoạn gắn với token của A hợp lại thành phần khóa do nút vật lý A chịu trách nhiệm.
+All virtual tokens are hashed and placed onto **the same sorted ring**. Each token claims the segment immediately preceding it; the union of all segments attached to A's tokens forms the key share managed by physical node A.
 
 ```mermaid
 flowchart LR
-    K["Khóa k"] --> H["Băm key thành tọa độ"]
-    H --> R["Vòng gồm nhiều token ảo đã sắp xếp"]
-    R --> T["Chọn token kế tiếp"]
-    T --> P["Tra token -> nút vật lý"]
+    K["Key k"] --> H["Hash key to coordinate"]
+    H --> R["Ring of sorted virtual tokens"]
+    R --> T["Select next token"]
+    T --> P["Map token -> physical node"]
 ```
 
-### Lợi ích
+### Benefits
 
-- **Làm mịn sự mất cân bằng:** phần sở hữu của một nút là tổng nhiều đoạn nhỏ phân tán, thường ổn định hơn một cung duy nhất.
-- **Thêm/bớt nút nhẹ nhàng hơn:** mỗi token mới chỉ lấy một đoạn từ token cũ kế tiếp; tổng các đoạn gắn với nút mới tạo thành lượng dữ liệu cần chuyển.
-- **Cân nhắc năng lực khác nhau:** nút có nhiều dung lượng hoặc năng lực hơn có thể được cấp **nhiều vnode hơn**, gần tương ứng trọng số mong muốn.
+- **Smooths out skew:** a node's ownership is the sum of many scattered small segments, typically much steadier than one single arc.
+- **Smoother node addition/removal:** each new token takes one small slice from its clockwise neighbor; the sum of slices attached to the new node becomes its transfer load, drawn more evenly from existing nodes.
+- **Handles heterogeneous capacity:** a machine with more disk or compute can be assigned **more vnodes**, roughly matching desired weights.
 
-Ví dụ nếu A có năng lực gấp đôi B, có thể bắt đầu với `v_A=64` và `v_B=32`, rồi kiểm tra phân phối thực tế. Đây là **cân bằng theo trọng số xấp xỉ**, không phải một chứng minh rằng A sẽ nhận đúng 2/3 dữ liệu ở mọi lần chạy.
+For instance, if A has twice B's capacity, you might start with `v_A = 64` and `v_B = 32`, then monitor actual distribution. This is **approximate weighted balancing**, not a guarantee that A receives exactly 2/3 of data on every run.
 
-### Đánh đổi
+### Trade-offs
 
-- Tổng số token tăng từ `N` lên `V=\sum_j v_j`, cần thêm metadata.
-- Cập nhật vòng và sắp xếp token tốn công hơn.
-- Một lần thêm nút tạo nhiều khoảng cần lên kế hoạch chuyển dữ liệu.
-- Nhiều vnode **không làm một khóa nóng bị chia thành nhiều bản** nếu chính sách vẫn chỉ gán khóa cho một nút chính.
+- Total token count increases from `N` to `V = \sum_j v_j`, requiring more metadata.
+- Updating and sorting the ring costs more work.
+- Adding one node creates many sub-ranges to coordinate for data migration.
+- Multiple vnodes **do not split a hot key across machines** if policy still assigns each key to one primary node.
 
-Một vòng có nhiều vnode thường **giảm độ lệch thống kê** nhưng không bảo đảm hoàn toàn công bằng. Cần theo dõi dữ liệu, throughput, dung lượng đĩa, lưu lượng và các khóa nóng trong thực tế.
+A ring with many vnodes generally **lowers statistical variance**, without guaranteeing perfect equality. Monitor actual storage, throughput, disk usage, traffic, and hot keys in production.
 
-## 8. Cài đặt Python: vòng băm xác định và tìm kiếm nhị phân
+## 8. Python Implementation: Deterministic Hash Ring and Binary Search
 
-Ví dụ sau dùng `hashlib.sha256` để ánh xạ định danh nút và khóa vào miền nguyên **256 bit không âm**, cùng với `bisect_left` để tìm token đầu tiên không nhỏ hơn vị trí khóa.
+The example below uses `hashlib.sha256` to map node IDs and keys into a **non-negative 256-bit integer** space, paired with `bisect_left` to find the first token not smaller than the key's position.
 
-**Đây là mã học tập để mô phỏng ánh xạ và membership, không phải dịch vụ lưu trữ hoàn chỉnh.** Không có kết nối mạng, tự động chuyển byte dữ liệu, giám sát lỗi, đồng bộ hoặc giao thức nhất quán.
+**This is educational code simulating mapping and membership, not a complete storage service.** It has no networking, automatic byte transfer, failure detection, synchronization, or consistency protocol.
 
 ```python
 from __future__ import annotations
@@ -298,7 +298,7 @@ from hashlib import sha256
 class ConsistentHashRing:
     def __init__(self, virtual_nodes: int = 32) -> None:
         if virtual_nodes < 1:
-            raise ValueError("virtual_nodes phải dương")
+            raise ValueError("virtual_nodes must be positive")
         self.virtual_nodes = virtual_nodes
         self._physical_nodes: set[str] = set()
         self._positions: list[int] = []
@@ -310,7 +310,7 @@ class ConsistentHashRing:
 
     @classmethod
     def _node_position(cls, node_id: str, ordinal: int) -> int:
-        # Mã hóa có phân miền và độ dài để định danh không nhập nhằng.
+        # Domain-separated, length-prefixed encoding to avoid ambiguity.
         name = node_id.encode("utf-8")
         label = (
             b"node:" + len(name).to_bytes(4, "big")
@@ -323,19 +323,19 @@ class ConsistentHashRing:
         return cls._hash(b"key:" + key.encode("utf-8"))
 
     def _rebuild(self) -> None:
-        # Đơn giản và rõ ràng: dựng lại toàn bộ vòng khi membership đổi.
+        # Simple and clear: rebuild full ring on membership change.
         entries = [
             (self._node_position(node_id, ordinal), node_id, ordinal)
             for node_id in sorted(self._physical_nodes)
             for ordinal in range(self.virtual_nodes)
         ]
-        entries.sort()  # Khi hash trùng: có quy tắc sắp thứ tự rõ ràng.
+        entries.sort()  # On hash ties: deterministic tie-breaking order.
         self._positions = [position for position, _, _ in entries]
         self._owners = [node_id for _, node_id, _ in entries]
 
     def add_node(self, node_id: str) -> None:
         if not node_id or node_id in self._physical_nodes:
-            raise ValueError("node_id phải mới và không rỗng")
+            raise ValueError("node_id must be new and non-empty")
         self._physical_nodes.add(node_id)
         self._rebuild()
 
@@ -347,22 +347,22 @@ class ConsistentHashRing:
 
     def _start_index(self, key: str) -> int:
         if not self._positions:
-            raise LookupError("Chưa có nút lưu trữ")
+            raise LookupError("No storage nodes available")
         position = self._key_position(key)
         index = bisect_left(self._positions, position)
         return 0 if index == len(self._positions) else index
 
     def owner(self, key: str) -> str:
-        """Chủ sở hữu chính theo token đầu tiên theo chiều kim đồng hồ."""
+        """Primary owner at the first token clockwise."""
         return self._owners[self._start_index(key)]
 
     def replica_nodes(self, key: str, copies: int) -> tuple[str, ...]:
-        """Chọn các nút vật lý khác nhau khi đi theo vòng.
+        """Select distinct physical nodes walking around the ring.
 
-        Trả về tối đa số nút hiện có; không tự ghi dữ liệu hoặc đạt quorum.
+        Returns at most the number of available nodes; does not write data or achieve quorum.
         """
         if copies < 1:
-            raise ValueError("copies phải dương")
+            raise ValueError("copies must be positive")
         index = self._start_index(key)
         target = min(copies, len(self._physical_nodes))
         result: list[str] = []
@@ -389,10 +389,10 @@ ring.add_node("D")
 after = {key: ring.owner(key) for key in keys}
 changed = [key for key in keys if before[key] != after[key]]
 
-# Khi thêm D, khóa có đổi chủ chính phải chuyển SANG D.
+# After adding D, any key changing primary owner must move TO D.
 assert all(after[key] == "D" for key in changed)
 
-# Các replica phải là nút vật lý khác nhau, không phải hai vnode của A.
+# Replicas must be distinct physical nodes, not two vnodes of A.
 replicas = ring.replica_nodes("user:42", 3)
 assert len(replicas) == 3
 assert len(set(replicas)) == 3
@@ -402,232 +402,232 @@ ring.remove_node("D")
 assert all(ring.owner(key) == before[key] for key in keys)
 ```
 
-### Vì sao dùng SHA-256 trong ví dụ?
+### Why Use SHA-256 in the Example?
 
-Ví dụ cần một hàm băm **xác định giữa các lần chạy**, không phụ thuộc vào cách runtime chọn seed cho hash chuỗi. `sha256(data)` với cùng bytes tạo cùng digest, nên các nút với cùng danh sách membership và quy tắc mã hóa sẽ dựng cùng vòng.
+The example needs a **cross-run deterministic** hash function that does not depend on per-process runtime string-hash seeds. `sha256(data)` produces the exact same digest for identical bytes, so nodes sharing the same membership list and encoding rules build identical rings.
 
-Mục đích ở đây là **tọa độ ổn định và dễ tái lập**, không phải mã hóa dữ liệu hay bảo vệ bí mật. Một hệ thống thực có thể chọn hàm hash nhanh hơn và đáp ứng phân bố cần thiết; cũng phải tính chi phí hàm hash trong đo lường hiệu năng.
+The goal here is **stable, reproducible coordinates**, not encryption or secrecy. A production system may pick a faster hash meeting distribution requirements, and must account for hashing cost in benchmarks.
 
-Mã ví dụ cho vị trí nút dựa trên **định danh nút + thứ tự vnode**, dùng tiền tố tách biệt với khóa. Khi thay node ID, vị trí token đổi; vì thế **định danh nút cần ổn định** trong suốt vòng đời thành viên.
+The example derives node coordinates from **node ID + vnode ordinal**, using a separate prefix from keys. Changing a node ID moves its token coordinates; therefore **node IDs must stay stable** across a member's lifecycle.
 
-### Cảnh báo về xung đột token và khả năng tương thích
+### Warning on Token Collisions and Compatibility
 
-Miền 256 bit khiến việc hai token độc lập trùng chính xác rất khó xảy ra trong kích thước thực tế, nhưng về lý thuyết hash vẫn có thể va chạm. Ví dụ dùng thứ tự bộ ba `(tọa độ, node_id, ordinal)` để tạo kết quả sắp xếp xác định khi token trùng. Một thiết kế sản phẩm cần quy ước rõ về xử lý va chạm token, phiên bản hàm hash và cách các thành viên đồng bộ cùng cấu hình vòng.
+A 256-bit space makes exact collisions between independent tokens astronomically unlikely at practical sizes, yet hash collisions remain theoretically possible. The example sorts tuples `(position, node_id, ordinal)` to ensure deterministic ordering even on ties. Production designs need explicit rules for token collision tie-breaking, hash versioning, and keeping all members on the same ring configuration.
 
-Mọi nút định tuyến phải thống nhất về **cách mã hóa khóa**, tập nút, số vnode/trọng số và hàm hash. Nếu một client dùng UTF-8 của `"é"` dựng sẵn nhưng client khác dùng `"e"` cộng dấu kết hợp, dữ liệu byte khác nhau sẽ cho vị trí hash khác nhau. Nếu nghiệp vụ xem chúng là cùng khóa, cần **chuẩn hóa khóa nhất quán trước khi băm**.
+Every router must agree on **key encoding**, node set, vnode counts/weights, and hash algorithm. If one client sends precomposed UTF-8 `"é"` while another sends `"e"` plus combining accent, differing bytes yield differing hash coordinates. If business logic treats them as the same key, **canonicalize keys consistently before hashing**.
 
-## 9. Kiểm tra quy tắc “chỉ chuyển tới nút mới”
+## 9. Verifying the "Moves Only to the New Node" Rule
 
-Gọi `owner_old(k)` là chủ chính trước khi thêm D và `owner_new(k)` sau khi thêm D. Với các token cũ không đổi:
+Let `owner_old(k)` be the primary owner before adding D, and `owner_new(k)` after adding D. With all existing tokens unchanged:
 
 \[
 owner_{\text{old}}(k)\neq owner_{\text{new}}(k)
 \implies owner_{\text{new}}(k)=D.
 \]
 
-Nói cách khác, **nếu một khóa đổi chủ chính khi thêm một nút vật lý D, chủ mới phải là D** — kể cả khi D có nhiều vnode, miễn mọi token cũ giữ nguyên vị trí.
+In other words, **if a key changes primary owner upon adding physical node D, its new owner must be D** — even when D has multiple vnodes, provided all old tokens keep their exact positions.
 
-Đây là lý do đoạn mã có kiểm tra:
+This explains the assertion in the code:
 
 ```python
 assert all(after[key] == "D" for key in changed)
 ```
 
-Khi xóa nút D vừa thêm mà chưa thay bất kỳ token cũ nào, ánh xạ trở về cấu hình trước, nên mọi khóa trong tập kiểm thử phải quay lại chủ cũ. Điều này **xác minh thuật toán định tuyến trên tập khóa được thử**, không kiểm tra tính sẵn sàng của dữ liệu vật lý hoặc chứng minh số khóa di chuyển luôn bằng kỳ vọng.
+Removing the newly added node D without changing any old tokens restores the prior mapping, so every test key returns to its old owner. This **verifies routing logic on the tested keys**, without checking physical data availability or proving moved key counts always match the expectation.
 
-Nếu sau khi thêm D mà lại thay **số vnode của A**, **đổi hash**, **đổi tên nút** hoặc **thay toàn bộ seed**, nhiều khóa khác có thể chuyển giữa các nút cũ. Tính “dịch chuyển tối thiểu” chỉ có ý nghĩa khi **định danh và tọa độ token cũ ổn định**.
+If adding D is accompanied by changing **A's vnode count**, **swapping the hash**, **renaming nodes**, or **reseeding everything**, many other keys can migrate between existing nodes. "Minimal movement" holds only when **existing token identities and coordinates stay stable**.
 
-## 10. Độ phức tạp thời gian và bộ nhớ
+## 10. Time and Space Complexity
 
-Ký hiệu:
+Notation:
 
-- `N`: số nút vật lý.
-- `v`: số vnode trung bình mỗi nút.
-- `V=\sum_{j=1}^{N}v_j`: tổng số token trên vòng, xấp xỉ `Nv` khi đồng đều.
-- `K`: số khóa dữ liệu đang được lưu/định tuyến.
-- `L`: số byte UTF-8 đầu vào của khóa cần hash.
+- `N`: number of physical nodes.
+- `v`: average vnodes per node.
+- `V = \sum_{j=1}^{N} v_j`: total tokens on the ring, roughly `Nv` when uniform.
+- `K`: number of stored/routed data keys.
+- `L`: UTF-8 byte length of an input key to hash.
 
-| Thao tác | Bài cài đặt Python | Lưu ý |
+| Operation | Python Implementation | Notes |
 |---|---|---|
-| Tính vị trí `hash(key)` | O(L) thời gian | Hàm phải đọc dữ liệu của khóa; SHA-256 xử lý mọi byte. |
-| Tìm token tiếp theo bằng `bisect_left` | O(log V) thời gian | Giả sử mảng token đã sắp xếp; truy cập mảng O(1). |
-| Tìm chủ sở hữu chính `owner(key)` | **O(L + log V)** | Chưa kể tìm máy qua mạng hoặc đọc dữ liệu. |
-| Tìm `R` chủ bản sao vật lý khác nhau | O(L + log V + V) xấu nhất | Có thể quét nhiều vnode cùng thuộc một máy; dùng tập đã gặp. |
-| Thêm/rút nút trong **mã minh họa** | O(V log V) | Mã dựng lại và sort **toàn bộ** vòng; chưa tính chuyển dữ liệu. |
-| Dung lượng metadata vòng | O(V) | Mảng vị trí token + mảng node ID. |
-| Chuyển khóa khi thêm nút | Kỳ vọng khoảng `K/(N+1)` với các giả định đều và một chủ chính | Đây là **khối lượng di chuyển dữ liệu**, không phải thời gian tìm token. |
+| Compute `hash(key)` position | O(L) time | Hash must read key bytes; SHA-256 processes every byte. |
+| Find next token via `bisect_left` | O(log V) time | Assumes sorted token array; O(1) array indexing. |
+| Find primary owner `owner(key)` | **O(L + log V)** | Excludes network RPC or reading stored data. |
+| Find `R` distinct physical replicas | O(L + log V + V) worst-case | May walk past multiple vnodes on one machine; tracks seen set. |
+| Add/remove node in **demo code** | O(V log V) | Demo rebuilds and sorts the **entire** ring; excludes data transfer. |
+| Ring metadata storage | O(V) | Array of token coordinates + array of node IDs. |
+| Key transfers on adding a node | Expected ~`K / (N + 1)` under uniform, single-primary assumptions | This is **data migration volume**, not token lookup time. |
 
-Một triển khai hiệu quả có thể duy trì token trong **cây cân bằng** hoặc cấu trúc tìm kiếm có thứ tự để thêm/xóa `v` token mới với khoảng **O(v log V)** cho thao tác chỉ mục, thay vì sort toàn bộ. Tuy nhiên, vẫn phải trả chi phí **truyền các khóa bị đổi chủ** và cập nhật metadata định tuyến.
+An optimized implementation can maintain tokens in a **balanced tree** or ordered search structure to add/remove `v` tokens in roughly **O(v log V)** index work instead of re-sorting everything. Even then, you still pay to **transfer keys that changed owners** and propagate updated routing metadata.
 
-Nếu hệ thống cần tìm chủ sở hữu cho hàng triệu khóa, bước tra cứu có thể được **cache** theo phiên bản vòng hoặc phân vùng; khi membership thay đổi phải kiểm soát tính hợp lệ cache. Đừng cộng O(K) cho **mỗi** phép tra cứu: `K` ảnh hưởng chi phí tái cân bằng toàn bộ hệ thống, không phải chi phí binary search cho một khóa.
+If a system looks up owners for millions of keys, lookups can be **cached** per ring version or shard range, with proper cache invalidation on membership changes. Do not add O(K) to **each** lookup: `K` drives system-wide rebalancing work, not single-key binary search cost.
 
-### Chi phí mạng và dữ liệu không phải O(log V)
+### Network and Data Transfer Costs Are Not O(log V)
 
-Gọi `S` là tổng byte dữ liệu thuộc các khóa phải chuyển. Dù chọn chủ sở hữu bằng O(log V), quá trình chuyển dữ liệu còn cần truyền và ghi **Θ(S) byte** ở mức tối thiểu, bên cạnh xác minh, sao chép, retry hoặc đồng bộ.
+Let `S` be the total data bytes belonging to keys that must move. Even though picking an owner takes O(log V), actual migration requires transferring and writing at least **Θ(S) bytes**, plus verification, replication, retries, and synchronization.
 
-Độ phức tạp chỉ mục là **một phần** của chi phí hệ thống phân tán, tương tự bảng băm O(1) kỳ vọng vẫn phải trả chi phí hash khóa, so sánh khóa và cấp phát bảng.
+Index lookup complexity is only **one piece** of distributed system cost, much like an expected O(1) hash table still pays for key hashing, equality checks, and table allocation.
 
-## 11. Replication: lưu nhiều bản sao trên các nút khác nhau
+## 11. Replication: Storing Multiple Copies Across Distinct Nodes
 
-Với hệ thống yêu cầu chịu lỗi, có thể lưu `R` bản sao của mỗi khóa. Một chính sách đơn giản dựa trên vòng:
+For fault-tolerant systems, `R` replicas of each key can be stored. A simple ring-based policy:
 
-1. Chọn **chủ sở hữu chính** bằng token đầu tiên theo chiều kim đồng hồ.
-2. Tiếp tục đi theo vòng, chọn các **nút vật lý khác nhau** làm nơi giữ bản sao.
-3. Dừng khi đã chọn `R` máy hoặc không còn máy khác.
+1. Pick the **primary owner** as the first token clockwise.
+2. Continue walking around the ring, selecting **distinct physical nodes** to hold replicas.
+3. Stop once `R` distinct machines are chosen or no more machines exist.
 
-Ví dụ mã `replica_nodes(key, 3)` đã dùng `set` để tránh chọn hai vnode thuộc **cùng một máy vật lý** làm hai replica độc lập.
+The demo `replica_nodes(key, 3)` uses a `seen` set so it never picks two vnodes of **the same physical machine** as two independent replicas.
 
-**Điều kiện quan trọng:** nếu có ít hơn `R` nút vật lý, không thể có đủ `R` bản sao trên `R` máy khác nhau. Ví dụ trả về tối đa số nút hiện có thay vì giả vờ đủ bản sao.
+**Important condition:** if fewer than `R` physical nodes exist, `R` copies across `R` distinct machines are impossible. The example returns at most the number of available machines rather than pretending enough replicas exist.
 
-### Chủ sở hữu và replica là hai khái niệm
+### Owners vs. Replicas Are Separate Concepts
 
-- **Primary owner**: nút đầu tiên theo quy tắc vòng.
-- **Replica holders**: tập các nút chịu trách nhiệm lưu thêm bản sao.
-- **Data actually present**: những máy **đã thực sự ghi/đồng bộ dữ liệu thành công**.
+- **Primary owner**: the first node under the ring rule.
+- **Replica holders**: the set of nodes designated to store extra copies.
+- **Data actually present**: machines that **have actually completed writing/syncing the data**.
 
-Ba tập này có thể khác nhau trong giai đoạn thay đổi membership hoặc khi có sự cố.
+These three sets can diverge during membership transitions or failures.
 
-Chọn `R` nút **không tự bảo đảm** các bản sao nhất quán, độ bền dữ liệu hay quorum. Cần cơ chế ghi, đọc, ghi nhận thành công, sửa sai khác, khôi phục và lựa chọn phiên bản dữ liệu theo yêu cầu của hệ thống.
+Picking `R` nodes **does not automatically ensure** replica consistency, durability, or quorums. You need write/read protocols, acknowledgments, anti-entropy repair, recovery, and conflict/version resolution tailored to system guarantees.
 
-Một nút vật lý có nhiều vnode có thể xuất hiện nhiều lần liên tiếp trên vòng. Vì vậy, không thể chọn `R` token liên tiếp rồi khẳng định đã có `R` bản sao ở `R` máy độc lập.
+One physical node with many vnodes can appear consecutively multiple times on the ring. Thus, you cannot simply take `R` consecutive tokens and claim you have `R` replicas on `R` independent machines.
 
-### Tác động đến khối lượng di chuyển
+### Impact on Data Movement Volume
 
-Khi thay đổi số nút, các **tập nút replica** có thể thay đổi cho cả những khóa **không đổi primary owner**. Do đó, công thức chuyển kỳ vọng `K/(N+1)` ở mục 5 chỉ mô tả **chuyển chủ sở hữu chính** trong mô hình lý tưởng, **không phải công thức tổng số bản sao phải truyền** khi replication factor lớn hơn 1.
+When node count changes, **replica sets** can change even for keys whose **primary owner did not change**. Thus the expected `K / (N + 1)` transfer formula in Section 5 describes **primary owner transitions** in an idealized model, **not total bytes replicated** when replication factor exceeds 1.
 
-## 12. Membership, chuyển dữ liệu và đồng bộ: hàm ánh xạ chưa đủ
+## 12. Membership, Data Transfer, and Synchronization: Mapping Alone Is Not Enough
 
-Trong hệ thống thật, các máy và client cần thống nhất một **phiên bản cấu hình vòng**: danh sách node ID, token, vnode/trọng số, loại hash và quy tắc replica.
+In real systems, servers and clients must agree on a **ring configuration version**: node ID list, tokens, vnodes/weights, hash type, and replica rules.
 
-Giả sử client X thấy vòng mới có D, còn client Y vẫn dùng vòng cũ. Cùng một khóa `k` có thể được X định tuyến tới D nhưng Y định tuyến tới C. Nếu không có cơ chế điều phối, hệ thống có thể gặp:
+Suppose client X sees the new ring with D, while client Y still uses the old ring. The same key `k` gets routed to D by X and to C by Y. Without coordination, the system can suffer:
 
-- Đọc không thấy dữ liệu do bản ghi chưa được chuyển tới D.
-- Ghi vào hai nơi khác nhau trong cùng một giai đoạn thay đổi.
-- Bản sao không nhất quán hoặc có bản cập nhật bị ghi đè.
-- Router giữ cache ánh xạ cũ và tiếp tục gửi yêu cầu tới nút đã rời.
+- Missing reads because records have not arrived at D yet.
+- Split writes landing on two different nodes during transition.
+- Inconsistent replicas or overwritten updates.
+- Routers holding stale caches continuing to send traffic to departed nodes.
 
-### Ví dụ quy trình thêm nút có kế hoạch
+### Example Planned Node-Addition Workflow
 
-Một hệ thống có thể áp dụng quy trình tổng quát:
+A system might follow a general workflow:
 
-1. **Chuẩn bị D:** tạo node ID/token và xác định các khoảng khóa D sẽ nhận.
-2. **Sao chép dữ liệu:** chuyển dữ liệu các khoảng đó từ chủ cũ tới D trong khi xử lý các thay đổi phát sinh.
-3. **Đối soát:** kiểm tra dữ liệu đã chuyển đủ, giải quyết các ghi mới xảy ra trong quá trình sao chép.
-4. **Chuyển định tuyến có kiểm soát:** công bố phiên bản vòng mới và áp dụng cơ chế đọc/ghi chuyển tiếp hoặc đồng bộ trong giai đoạn chuyển tiếp.
-5. **Dọn dữ liệu cũ:** chỉ xóa hoặc giảm vai trò chủ cũ khi điều kiện độ bền và khôi phục đã đáp ứng.
+1. **Provision D:** assign node ID/tokens and determine key ranges D will own.
+2. **Stream data:** copy those key ranges from old owners to D while handling concurrent writes.
+3. **Reconcile:** verify completeness and replay mutations occurring during streaming.
+4. **Controlled routing cutover:** publish the new ring version with request forwarding or dual-read/dual-write transition rules.
+5. **Cleanup old data:** delete or demote data on old owners only once durability and rollback conditions are satisfied.
 
-Đây là **sơ đồ thiết kế**, không phải một giao thức duy nhất đúng cho mọi hệ thống. Một số dịch vụ chọn thay routing trước rồi forward yêu cầu; một số duy trì dual writes, log thay đổi hoặc nền tảng replication để tránh gián đoạn. Cần nêu rõ điểm nhất quán, khả năng rollback và hành vi khi một bước thất bại.
+This is a **design outline**, not a universal protocol for every system. Some services switch routing first and forward requests; others use dual writes, change logs, or replication streams to avoid downtime. Always specify consistency points, rollback options, and failure handling if a step aborts.
 
-### Nút hỏng đột ngột
+### Sudden Node Failure
 
-Phát hiện lỗi, loại thành viên, chọn replica, khôi phục dữ liệu và quay lại khi nút phục hồi là những việc **ngoài thuật toán successor trên vòng**. Nếu không có replica hay bản lưu bền vững ở nơi khác, chỉ đổi `owner(key)` không phục hồi được byte dữ liệu đã mất.
+Failure detection, member eviction, replica promotion, data rebuild, and rejoining when a node recovers all lie **outside the ring successor algorithm**. Without replicas or durable remote storage, recomputing `owner(key)` cannot recover lost bytes on a dead machine.
 
-### Sự đồng thuận về cấu hình
+### Configuration Consensus
 
-Các thành phần định tuyến phải có một cách **nhận cùng danh sách membership** hoặc hiểu và xử lý nhiều phiên bản chuyển tiếp. Hệ thống có thể dùng một bộ điều phối metadata, giao thức quản lý membership hay cơ chế được thiết kế riêng; consistent hashing **không tự cung cấp consensus** hoặc giải quyết trường hợp phân mảnh mạng.
+Routing components need a reliable way to **receive the same membership view** or handle multiple overlapping versions safely. Systems may use a metadata coordinator, gossip/membership protocol, or custom consensus layer; consistent hashing **does not provide consensus** or resolve network partitions by itself.
 
-## 13. Phân bổ theo trọng số và khóa nóng
+## 13. Weighted Allocation and Hot Keys
 
-Khi các máy có cấu hình khác nhau, chia đều số khóa có thể không tối ưu. Ví dụ:
+When machines have heterogeneous hardware, equal key counts may be suboptimal. For example:
 
-- Máy A có 8 TB đĩa, máy B có 4 TB.
-- Máy A có CPU và băng thông mạnh hơn B.
-- Dung lượng lưu trữ một khóa không giống nhau: vài khóa có object rất lớn.
-- Một khóa có rất nhiều request dù chỉ lưu một record nhỏ.
+- Machine A has 8 TB disk; machine B has 4 TB.
+- Machine A has stronger CPU and network bandwidth than B.
+- Key sizes vary wildly: a few keys hold huge objects.
+- One key draws heavy traffic despite storing a tiny record.
 
-Có thể tăng số vnode của A so với B để **xấp xỉ** phân bổ theo trọng số. Tuy nhiên, hãy phân biệt:
+Giving A proportionally more vnodes than B **approximates** weighted distribution. Still, distinguish:
 
-1. **Weight theo dung lượng dữ liệu:** số byte lưu, không chỉ số khóa.
-2. **Weight theo lưu lượng:** request/giây, CPU, I/O.
-3. **Weight theo số replica:** một vật lý có thể chứa nhiều bản sao của các khóa khác nhau.
+1. **Storage-capacity weight:** stored bytes, not merely key count.
+2. **Traffic weight:** requests/sec, CPU, I/O.
+3. **Replica count weight:** one physical node can hold replicas for many distinct primary ranges.
 
-Số vnode tỷ lệ với trọng số chỉ là **điểm xuất phát**. Cần đo kết quả, theo dõi ngưỡng dung lượng, tránh quá tải và có thể thực hiện cân bằng lại.
+Making vnode counts proportional to weight is only a **starting point**. Measure actual skew, monitor disk thresholds, prevent overload, and rebalance if needed.
 
-### Khóa nóng (hot key)
+### Hot Keys
 
-Nếu khóa `video:popular` chiếm 80% lượt đọc, nhất quán băm vẫn có thể ánh xạ toàn bộ lượt đọc đến một primary. **Nhiều vnode không chia một khóa thành nhiều khóa**.
+If key `video:popular` takes 80% of reads, consistent hashing still maps all of its primary traffic to one primary node. **More vnodes never split one single key across multiple keys**.
 
-Biện pháp bổ sung có thể gồm: cache nhiều tầng, nhân bản để đọc, chia nhỏ dữ liệu/nhiệm vụ, phân tán request theo nhiều replica nếu hệ thống cho phép, hoặc xử lý riêng hot key. Các lựa chọn này ảnh hưởng consistency và cần chính sách riêng.
+Mitigations include multi-tier caching, read replicas, sharding the value/task, spreading reads across replicas where consistency permits, or dedicated hot-key handling. Each option impacts consistency and needs an explicit policy.
 
-## 14. So sánh với các chiến lược phân vùng khác
+## 14. Comparing with Other Partitioning Strategies
 
-| Chiến lược | Cách chọn vị trí | Khi thêm/rút nút | Đánh đổi chính |
+| Strategy | Placement Rule | On Node Add/Remove | Key Trade-offs |
 |---|---|---|---|
-| **Modulo trực tiếp `h(key)%N`** | Chỉ số theo số nút N | Thay N thường đổi ánh xạ phần lớn khóa | Rất đơn giản, không tốt cho tập nút thay đổi liên tục. |
-| **Consistent hashing ring** | Hash khóa + token nút, chọn successor theo vòng | Thường chỉ đổi chủ chính cho các khoảng liên quan | Metadata vòng, lệch cung, vnode, chuyển dữ liệu và replica. |
-| **Cố định nhiều phân vùng logic** | `h(key)%P` với P ít thay đổi; ánh xạ partition→node tách biệt | Chuyển một số partition từ nút cũ sang nút mới | Dễ quản lý partition nhưng độ hạt chịu giới hạn P. |
-| **Rendezvous/HRW hashing** | Chấm điểm một khóa với từng nút, chọn điểm cao nhất | Có tính chất đổi chủ ít khi thêm/rút nút dưới quy tắc ổn định | Cách đơn giản có thể cần đánh giá O(N) nút mỗi lookup. |
-| **Jump consistent hash** | Tính một bucket từ khóa nguyên và số bucket | Di chuyển ít khi tăng số bucket theo quy tắc thuật toán | Thường dùng khi bucket được đánh số liên tiếp và không cần trọng số trực tiếp. |
-| **Phân vùng theo khoảng khóa** | Ranh giới khóa có thứ tự | Có thể tách/gộp khoảng được chọn | Hữu ích cho truy vấn khoảng; cần tránh điểm nóng theo khóa. |
+| **Direct modulo `h(key)%N`** | Index by node count N | Changing N typically remaps most keys | Very simple, poor when node set changes often. |
+| **Consistent hashing ring** | Hash keys + node tokens, pick clockwise successor | Usually changes primary only for affected segments | Ring metadata, arc skew, vnodes, data migration, replicas. |
+| **Fixed logical partitions** | `h(key)%P` with stable P; separate partition→node map | Reassign select partitions from old to new nodes | Easy partition management, yet granularity capped by P. |
+| **Rendezvous / HRW hashing** | Score key against every node, pick highest score | Minimal movement on add/remove under deterministic scoring | Naive implementation evaluates O(N) nodes per lookup. |
+| **Jump consistent hash** | Computes a bucket from integer key and bucket count | Minimal movement when bucket count grows sequentially | Works best when buckets are numbered 0..N − 1 without direct weights. |
+| **Key-range partitioning** | Ordered key boundaries | Split/merge selected ranges | Great for range queries; must guard against key hot spots. |
 
-Consistent hashing thường được chọn khi hệ thống cần **thêm/rút nút thường xuyên** và có thể duy trì một bản đồ token nhất quán. Nhưng nếu hệ thống cần truy vấn **khoảng khóa theo thứ tự**, phân vùng range hoặc cây chỉ mục có thể tốt hơn; nếu muốn quản lý các partition cố định và rebalance bằng metadata, phương án partition logic cũng rất phổ biến.
+Consistent hashing is commonly chosen when a system **adds/removes nodes frequently** and can maintain a consistent token map. Yet if the system needs **ordered key range queries**, range partitioning or ordered index trees fit better; if managing fixed partitions via metadata suits operations, logical-partition routing is also widely used.
 
-**Không nhầm consistent hashing với một mức nhất quán dữ liệu** (*strong consistency*, *eventual consistency*). Tên gọi “consistent” nói về **sự ổn định của ánh xạ khi tập nút thay đổi**, không bảo đảm rằng mọi bản sao của dữ liệu luôn bằng nhau.
+**Do not confuse consistent hashing with data consistency models** (*strong consistency*, *eventual consistency*). "Consistent" refers to **mapping stability as nodes join or leave**, not guaranteeing all data replicas match at all times.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-1. **Băm trực tiếp `hash(key) % số_nút` rồi gọi là consistent hashing.** Thay số nút sẽ thường đổi rất nhiều khóa.
-2. **Đặt nút theo thứ tự tên `A,B,C` thay vì token băm ổn định.** Khi thay danh sách tên hoặc thứ tự hiển thị, ánh xạ có thể bị thay không cần thiết.
-3. **Quên quấn vòng ở token cuối.** Khóa có vị trí lớn hơn token tối đa phải chọn token nhỏ nhất.
-4. **Chọn token trước khóa thay vì token kế tiếp theo chiều kim đồng hồ** khi quy ước bài dùng successor.
-5. **Tin rằng các khoảng luôn bằng nhau.** Một token/máy có thể gây mất cân bằng đáng kể.
-6. **Chọn nhiều vnode cùng máy làm nhiều replica.** Cần phân biệt nút vật lý với token ảo.
-7. **Dùng `hash()` của runtime có seed thay đổi giữa tiến trình** mà không bảo đảm cùng kết quả trên các router.
-8. **Đổi node ID, số vnode hoặc hàm hash mà không coi đó là thay đổi lớn về placement.** Token có thể di chuyển trên diện rộng.
-9. **Cho rằng cập nhật vòng đồng nghĩa dữ liệu đã chuyển xong.** Routing mới có thể trỏ tới máy chưa có dữ liệu.
-10. **Rút nút bị lỗi nhưng không có bản sao.** Tính ra chủ mới không cứu được dữ liệu chỉ nằm trên nút chết.
-11. **Không chuẩn hóa biểu diễn khóa giữa client.** Khác byte UTF-8 hoặc thứ tự điểm mã có thể dẫn tới hash khác.
-12. **Không đồng bộ membership.** Client dùng các phiên bản vòng khác nhau có thể định tuyến cùng khóa tới các máy khác nhau.
-13. **Bỏ qua khóa nóng.** Băm phân bố số khóa không bảo đảm phân bố số request.
-14. **Khẳng định O(1) cho mọi lookup.** Trong biểu diễn token sắp xếp, tìm successor bằng binary search là O(log V), chưa tính hash khóa; có thể có cấu trúc khác nhưng cần nói rõ.
-15. **Dùng hash làm mật mã hay bảo mật dữ liệu.** Hash token không mã hóa nội dung, không tự xác thực client hoặc phân quyền.
-16. **Đánh đồng chi phí định tuyến với chi phí chuyển dữ liệu.** Cần tính byte, I/O, retry, kiểm tra và thời gian đồng bộ.
+1. **Hashing directly with `hash(key) % node_count` and calling it consistent hashing.** Changing node count remaps most keys.
+2. **Ordering nodes alphabetically `A, B, C` instead of hashed tokens.** Renaming or reordering display lists causes needless remapping.
+3. **Forgetting wrap-around past the largest token.** Keys beyond the maximum token must wrap to the smallest token.
+4. **Picking the preceding token instead of the next token clockwise** when the specification uses successor.
+5. **Assuming ring arcs are always equal.** One token per machine can yield severe imbalance.
+6. **Picking multiple vnodes on the same machine as multiple replicas.** Distinguish physical nodes from virtual tokens.
+7. **Using runtime `hash()` with per-process randomized seeds** without ensuring identical outputs across routers.
+8. **Changing node IDs, vnode counts, or hash functions casually.** Tokens move across the entire ring.
+9. **Assuming updating the ring means data has finished moving.** New routes can point to machines lacking data yet.
+10. **Removing a failed node without replicas.** Computing a new owner cannot recover data that existed only on the dead node.
+11. **Failing to canonicalize keys across clients.** Differing UTF-8 byte sequences or code-point orders yield different hashes.
+12. **Not synchronizing membership.** Clients on stale vs. fresh rings route the same key to different machines.
+13. **Ignoring hot keys.** Balancing key counts does not balance request rates.
+14. **Claiming O(1) for every lookup.** In a sorted token array, successor search is O(log V), plus key hashing; other structures have their own trade-offs to state explicitly.
+15. **Treating ring hashing as cryptography or data security.** Token hashes do not encrypt payloads, authenticate clients, or authorize access.
+16. **Equating routing cost with data-transfer cost.** Account for bytes copied, I/O, retries, reconciliation, and sync time.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** Một hệ thống dùng `owner(k)=h(k)%5`. Khi mở rộng thành 6 nút, vì sao nhiều khóa đổi chủ? Nếu mã băm phân bố đều theo các lớp dư, tỷ lệ khóa **giữ chỉ số cũ** là khoảng bao nhiêu?
+**Question 1.** A system uses `owner(k) = h(k) % 5`. When scaling to 6 nodes, why do many keys change owners? Assuming uniform residue distribution, roughly what fraction of keys **keep their old index**?
 
-**Câu 2.** Vòng có token A=10, B=40, C=75 trên miền `0..99`. Hãy tìm chủ sở hữu của khóa có các vị trí `0`, `10`, `26`, `40`, `58`, `88`.
+**Question 2.** A ring has tokens A = 10, B = 40, C = 75 on `0..99`. Find the owner for keys at coordinates `0`, `10`, `26`, `40`, `58`, `88`.
 
-**Câu 3.** Thêm D ở token 60 vào vòng của câu 2. Khoảng nào chuyển chủ chính? Khóa ở vị trí 58 và 68 được ánh xạ tới nút nào trước và sau?
+**Question 3.** Add D at token 60 to Question 2's ring. Which interval changes primary owner? Which nodes do keys at 58 and 68 map to before and after?
 
-**Câu 4.** Trên vòng A=10, B=40, C=75, nếu rút B mà chưa có D, khóa nào đổi chủ và chuyển sang đâu? Nếu D=60 đã được thêm trước, đáp án thay đổi ra sao?
+**Question 4.** On ring A = 10, B = 40, C = 75, if B leaves before D was ever added, which keys change owner and where do they go? How does the answer change if D = 60 already existed?
 
-**Câu 5.** Giả sử có `N=19` nút, `K=1.000.000` khóa, mỗi nút có phân bố đều lý tưởng. Khi thêm nút thứ 20, số khóa kỳ vọng chuyển **chủ chính** là bao nhiêu? Đây có phải số byte phải truyền chính xác không?
+**Question 5.** Given `N = 19` nodes, `K = 1,000,000` keys, and ideal uniform placement, when adding the 20th node, what is the expected number of keys changing **primary owner**? Is this the exact number of bytes transferred?
 
-**Câu 6.** Vì sao việc mỗi nút sở hữu một token ngẫu nhiên không bảo đảm chia đều dữ liệu? Virtual node có thể giúp gì và không giúp gì?
+**Question 6.** Why does giving each node one random token fail to guarantee even data distribution? What do virtual nodes help with, and what do they not fix?
 
-**Câu 7.** Tại sao cần bỏ qua những token thuộc **cùng một máy vật lý** khi chọn `R=3` replica cho một khóa?
+**Question 7.** Why must tokens belonging to **the same physical machine** be skipped when selecting `R = 3` replicas for a key?
 
-**Câu 8.** Trong mã Python, tổng số token là `V`. Phân tích thời gian của `owner(key)` khi khóa có `L` byte UTF-8; tại sao `add_node` của ví dụ tốn O(V log V) chứ không phải O(log V)?
+**Question 8.** In the Python code, total tokens are `V`. Analyze the time complexity of `owner(key)` for an `L`-byte UTF-8 key; why does `add_node` take O(V log V) rather than O(log V)?
 
-**Câu 9.** Sau khi thêm nút D, một router dùng cấu hình mới, router khác chưa cập nhật. Nêu hai lỗi có thể xảy ra và một cách tiếp cận an toàn cho giai đoạn chuyển tiếp.
+**Question 9.** After adding node D, one router uses the new ring while another has not updated yet. State two bugs that can occur and one safe transition approach.
 
-**Câu 10.** Nếu cùng văn bản `é` có thể được biểu diễn bằng một điểm mã dựng sẵn hoặc bằng `e` cộng dấu kết hợp, điều gì xảy ra khi hai client hash nguyên văn bytes? Nên định nghĩa gì trong hợp đồng khóa?
+**Question 10.** If the text `é` can be represented as one precomposed code point or as `e` plus a combining mark, what happens if two clients hash raw bytes? What should the key contract specify?
 
-**Câu 11.** Một khóa nhận 60% request, trong khi số khóa giữa các máy khá đều. Tăng số vnode có giải quyết chắc chắn vấn đề không? Nêu biện pháp khác.
+**Question 11.** One key receives 60% of all requests while key counts across machines are fairly even. Will increasing vnodes reliably solve this? Suggest other measures.
 
-**Câu 12.** Tại sao băm nhất quán **không đồng nghĩa** dữ liệu có strong consistency? Nếu hai replica đã được chọn, vấn đề nào vẫn cần giải quyết?
+**Question 12.** Why does consistent hashing **not imply** strong data consistency? Once two replicas are selected, what problems still need solving?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. Mẫu số modulo đổi nên nhiều chỉ số đổi. Với `N=5` sang `6` và hash phân bố đều, tỷ lệ **giữ cùng chỉ số** là `1/6`, khoảng 16,7%; phần còn lại đổi.
-2. Vị trí `0→A`, `10→A`, `26→B`, `40→B`, `58→C`, `88→A`. Dùng token đầu tiên có tọa độ không nhỏ hơn khóa, nếu không có thì quấn về A.
-3. Khoảng `(40,60]` chuyển từ C sang D. Vị trí `58: C→D`; `68: C→C`, không đổi.
-4. Rút B làm `(10,40]` chuyển sang **C** khi chỉ còn A và C. Nếu D=60 đã tồn tại, nút ngay sau B là **D**, nên khoảng đó chuyển sang D.
-5. Kỳ vọng `K/(N+1)=1.000.000/20=50.000` khóa đổi primary. Không phải số byte chính xác: kích thước mỗi khóa, dữ liệu replica và giao thức chuyển đều có thể khác.
-6. Các khoảng giữa token ngẫu nhiên có độ dài lệch nhau. Vnode gộp nhiều khoảng nhỏ để giảm độ lệch và có thể xấp xỉ trọng số; nó không tự giải quyết hot key hoặc đảm bảo phân chia chính xác.
-7. Nhiều vnode có thể thuộc một máy: ba token không tương đương ba máy chịu lỗi độc lập. Phải chọn ba **nút vật lý khác nhau**, nếu có đủ máy.
-8. Hash khóa O(L); binary search trên V token O(log V), nên `owner` O(L+log V). `add_node` của mã dựng và sắp xếp **lại toàn bộ** V token, O(V log V), trong khi cấu trúc cập nhật từng token có thể khác.
-9. Có thể đọc thiếu vì máy mới chưa nhận dữ liệu, hoặc ghi vào hai máy theo hai cấu hình. Có thể dùng phiên bản membership rõ ràng, sao chép trước, điều phối dual write/forwarding hoặc cutover sau khi đối soát.
-10. Byte đầu vào khác nên hash có thể khác, khiến cùng tên nghiệp vụ đi tới chủ khác. Cần định nghĩa chuẩn hóa Unicode (chẳng hạn NFC) và cách mã hóa UTF-8 giống nhau trước khi hash.
-11. Không. Một hot key vẫn có thể chỉ đi tới một primary dù có nhiều vnode. Cân nhắc cache, read replicas, chia tải request, sharding khóa nóng hoặc thiết kế nghiệp vụ riêng.
-12. Tính ổn định ánh xạ không bảo đảm dữ liệu được sao chép, đồng bộ hay đọc mới nhất. Cần quy tắc ghi/đọc, quorum hoặc cơ chế nhất quán tương ứng, phát hiện lỗi và phục hồi bản sao.
+1. The modulus denominator changes, shifting many indices. From `N = 5` to `6` with uniform hashes, the fraction **keeping the same index** is `1 / 6` (~16.7%); the rest move.
+2. `0→A`, `10→A`, `26→B`, `40→B`, `58→C`, `88→A`. Take the first token ≥ key coordinate, wrapping around to A when needed.
+3. Interval `(40, 60]` shifts from C to D. Position `58: C→D`; `68: C→C`, unchanged.
+4. Removing B shifts `(10, 40]` to **C** when only A and C remain. If D = 60 existed, B's immediate successor is **D**, so that range moves to D.
+5. Expected `K / (N + 1) = 1,000,000 / 20 = 50,000` keys change primary. Not exact byte volume: key sizes, replica transfers, and protocol overhead all vary.
+6. Gaps between random tokens vary in length. Vnodes aggregate many small arcs to reduce skew and approximate weights; they do not fix hot keys or guarantee exact splits.
+7. Multiple vnodes can sit on one machine: three tokens do not equal three independent failure domains. You must pick three **distinct physical machines**, if available.
+8. Hashing the key is O(L); binary search across V tokens is O(log V), so `owner` is O(L + log V). `add_node` in the code rebuilds and sorts **all** V tokens in O(V log V), whereas incremental structures differ.
+9. Stale/missing reads because the new machine lacks data yet, or split writes under two views. Use explicit membership versioning, pre-copying, dual-write/forwarding coordination, or cutover after reconciliation.
+10. Differing input bytes produce differing hashes, routing the same logical entity to different owners. Specify Unicode normalization (e.g., NFC) and shared UTF-8 encoding before hashing.
+11. No. A hot key still hits a single primary regardless of vnode count. Consider caching, read replicas, load splitting, hot-key sharding, or custom application handling.
+12. Mapping stability does not replicate, synchronize, or ensure linearizable reads. You still need read/write rules, quorums or consistency protocols, failure detection, and replica recovery.
 
-## Ghi nhớ
+## Summary
 
-**Băm nhất quán** đặt **khóa và token nút trên cùng một vòng số băm**, rồi chọn **token đầu tiên theo chiều kim đồng hồ** làm chủ sở hữu chính. Khi thêm hoặc rút nút, thường chỉ các khoảng khóa gắn với token liên quan phải đổi chủ, thay vì phần lớn khóa đổi như cách `hash(key) % số_nút`.
+**Consistent hashing** places **keys and node tokens onto the same numeric hash ring**, picking the **first token clockwise** as primary owner. When adding or removing a node, typically only key ranges adjacent to affected tokens change owners, rather than remapping most keys as in `hash(key) % node_count`.
 
-Trong mô hình vị trí đồng đều với `N` nút, thêm nút mới làm khoảng `1/(N+1)` số khóa **kỳ vọng** chuyển chủ chính. **Virtual node** giúp làm mịn phân bố và hỗ trợ trọng số, nhưng không tự giải quyết khóa nóng.
+In a uniform-placement model with `N` nodes, adding a new node moves roughly `1 / (N + 1)` of keys **in expectation** in primary ownership. **Virtual nodes** smooth distribution skew and support weights, yet do not fix hot keys on their own.
 
-Cuối cùng, **ánh xạ ổn định không phải là một hệ thống phân tán hoàn chỉnh**: dữ liệu vẫn cần chuyển thật, replica cần đồng bộ, các router cần thống nhất membership và hệ thống phải xử lý lỗi/nút hỏng. Hãy đánh giá cả **độ phức tạp tìm token, bộ nhớ metadata, byte dữ liệu phải chuyển và ràng buộc sẵn sàng/nhất quán** khi lựa chọn chiến lược phân chia khóa.
+Finally, **a stable mapping is not a complete distributed system**: data still must be migrated, replicas synchronized, routers kept on matching membership views, and node crashes handled. Evaluate **token lookup complexity, metadata memory, bytes transferred, and availability/consistency constraints** when choosing a key-partitioning strategy.

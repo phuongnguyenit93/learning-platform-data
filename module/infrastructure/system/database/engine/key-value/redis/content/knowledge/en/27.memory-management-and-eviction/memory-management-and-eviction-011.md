@@ -1,45 +1,45 @@
-# Phát hiện rò rỉ khóa và dự báo dung lượng trong Redis
+# Detecting Key Leaks and Capacity Forecasting in Redis
 
-## 1. Mục tiêu bài học và vì sao chủ đề này quan trọng
+## 1. Lesson Objectives and Why This Topic Matters
 
-Redis thường được chọn làm cache, session store, rate limiter, leaderboard và lớp dữ liệu truy cập nhanh nhờ mô hình xử lý trong RAM. Tuy nhiên, tốc độ truy cập không giúp bộ nhớ trở nên vô hạn. Một ứng dụng Java có thể đưa Redis vào trạng thái gần đầy RAM chỉ vì một dòng `SET` thiếu TTL, một Hash tích lũy field mãi không cắt tỉa, hoặc một Stream tiếp tục nhận `XADD` mà không có retention.
+Redis is frequently chosen as a cache, session store, rate limiter, leaderboard, and fast-access data tier thanks to its in-memory processing model. However, access speed does not make memory infinite. A Java application can push Redis near full RAM just from a single `SET` missing a TTL, a Hash accumulating fields without trimming, or a Stream continuously receiving `XADD` without retention.
 
-Một sự cố phổ biến:
+A common incident:
 
-- Redis ban đầu dùng 2 GiB RAM, sau ba tuần tăng lên 7 GiB.
-- `DBSIZE` và `INFO keyspace` cho thấy số key tiếp tục tăng.
-- Nhiều key có `TTL = -1` dù được thiết kế là cache tạm thời.
-- Khi `maxmemory` bị chạm, Redis bắt đầu evict hoặc trả OOM tùy chính sách.
-- Đội vận hành tưởng do JVM của service Java “rò rỉ”, nhưng nguyên nhân thật nằm ở vòng đời key và cấu trúc dữ liệu Redis.
+- Redis initially uses 2 GiB of RAM, then climbs to 7 GiB after three weeks.
+- `DBSIZE` and `INFO keyspace` show key counts steadily rising.
+- Many keys have `TTL = -1` despite being designed as temporary caches.
+- Upon hitting `maxmemory`, Redis begins evicting or returning OOM depending on policy.
+- Operations suspects the Java service's JVM is "leaking", yet the true cause lies in Redis key lifecycles and data structures.
 
-Bài thuộc chương **Bộ nhớ và thu hồi** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`. Bối cảnh học gồm Redis String, Hash, Set, Sorted Set, Streams, TTL, persistence, replication, clustering, Java client và chẩn đoán hiệu năng.
+This lesson belongs to the **Memory Management and Eviction** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module. The learning context covers Redis Strings, Hashes, Sets, Sorted Sets, Streams, TTL, persistence, replication, clustering, Java clients, and performance diagnostics.
 
-Sau khi hoàn thành, người học có thể:
+Upon completion, learners can:
 
-1. Phân biệt **rò rỉ logic key**, **value phình to**, **overhead nội bộ** và **RSS cao do allocator/fragmentation**.
-2. Đọc `INFO keyspace`, `INFO memory`, `INFO stats`, `MEMORY STATS`, `DBSIZE` và cấu hình `maxmemory`.
-3. Dùng `SCAN`, `TTL`/`PTTL`, `TYPE` và `MEMORY USAGE` để khoanh vùng namespace và key bất thường mà không quét chặn toàn bộ dữ liệu bằng `KEYS *`.
-4. Phân biệt **expiration** với **eviction** và hiểu `noeviction`, `allkeys-*`, `volatile-*`.
-5. Thiết kế TTL, retention và giới hạn cardinality hợp lý cho session, cache, Hash, Stream, Set, Sorted Set.
-6. Xây dựng chuỗi thời gian **số key, bytes, TTL coverage, churn, evictions và RSS** theo namespace/primary.
-7. Ước lượng dung lượng tăng trong tương lai từ **key arrival rate, lifetime, kích thước trung bình, mức tăng value và đỉnh tải**.
-8. Dự báo thời điểm vượt ngưỡng `maxmemory`/RAM, lập kịch bản theo mùa và headroom cho COW, replication, AOF, client buffers.
-9. Viết một chương trình Java/Jedis quan sát Redis và lấy mẫu key có giới hạn.
-10. Lập runbook xử lý tăng trưởng bất thường mà không xóa nhầm dữ liệu hoặc phá sự ổn định production.
+1. Distinguish **logical key leaks**, **value bloat**, **internal overhead**, and **high RSS from allocator/fragmentation**.
+2. Read `INFO keyspace`, `INFO memory`, `INFO stats`, `MEMORY STATS`, `DBSIZE`, and `maxmemory` configurations.
+3. Use `SCAN`, `TTL`/`PTTL`, `TYPE`, and `MEMORY USAGE` to isolate abnormal namespaces and keys without blocking everything via `KEYS *`.
+4. Distinguish **expiration** from **eviction** and understand `noeviction`, `allkeys-*`, and `volatile-*`.
+5. Design sensible TTLs, retention, and cardinality caps for sessions, caches, Hashes, Streams, Sets, and Sorted Sets.
+6. Build time series of **key counts, bytes, TTL coverage, churn, evictions, and RSS** per namespace/primary.
+7. Estimate future capacity growth from **key arrival rate, lifetime, average size, value growth, and load peaks**.
+8. Forecast when `maxmemory`/RAM limits will be breached, build seasonal scenarios, and budget headroom for COW, replication, AOF, and client buffers.
+9. Write a Java/Jedis program to observe Redis and perform bounded key sampling.
+10. Establish a runbook for abnormal growth without deleting the wrong data or disrupting production stability.
 
-> **Nguyên tắc xuyên suốt:** số key tăng **không tự chứng minh** lỗi; phải so với vòng đời dữ liệu được thiết kế. Ngược lại, số key ổn định **không loại trừ** rò rỉ bộ nhớ nếu Hash/Stream/JSON value lớn dần hoặc bộ đệm tăng. Dự báo phải đo theo **từng Redis primary/shard và RAM thực của host**, không chỉ tổng dung lượng cluster.
+> **Overarching principle:** rising key counts **do not automatically prove** a bug; compare against the designed data lifecycle. Conversely, flat key counts **do not rule out** memory leaks if Hash/Stream/JSON values keep expanding or buffers grow. Forecasts must measure **per Redis primary/shard and physical host RAM**, not merely total cluster capacity.
 
-## 2. “Rò rỉ khóa” trong Redis nghĩa là gì?
+## 2. What Does "Key Leak" Mean in Redis?
 
-Khác với rò rỉ bộ nhớ kiểu mất tham chiếu trong ứng dụng native, **rò rỉ khóa (key leak)** ở Redis thường là **lỗi vòng đời dữ liệu ở tầng ứng dụng**:
+Unlike lost-reference memory leaks in native applications, a **key leak** in Redis is usually an **application-layer data lifecycle bug**:
 
-- Một key đã hết giá trị nghiệp vụ nhưng vẫn tồn tại.
-- Một namespace tạo key nhanh hơn tốc độ xóa hoặc expire một cách không có chủ đích.
-- Key được ghi mới dưới tên khác trên mỗi request nhưng không có retention.
-- Một key duy nhất lưu tập thành viên/entry tăng mãi dù lịch sử cũ không còn cần thiết.
-- Những bản sao dữ liệu không còn người sở hữu vẫn được duy trì.
+- A key has lost its business value yet still exists.
+- A namespace creates keys faster than deletion or expiration unintentionally.
+- Keys are written under new names on every request without retention.
+- A single key stores an ever-growing collection of members/entries even though old history is no longer needed.
+- Data copies without remaining owners are kept alive.
 
-Ví dụ:
+Example:
 
 ```redis
 SET cache:product:1001 "{...}"
@@ -47,68 +47,68 @@ SET cache:product:1002 "{...}"
 SET cache:product:1003 "{...}"
 ```
 
-Nếu tất cả đều là cache phải tự hết hạn sau 1 giờ, nhưng code chỉ gọi `SET`, dữ liệu có thể ở đó vô hạn đến khi bị evict, xóa thủ công hoặc instance được thay thế.
+If all of these were caches meant to self-expire after 1 hour, yet code only calls `SET`, data can stay forever until evicted, manually deleted, or the instance is replaced.
 
-Trong khi đó:
+Meanwhile:
 
 ```redis
 SET cache:product:1001 "{...}" EX 3600
 ```
 
-gắn một vòng đời tối đa theo thời gian cho key.
+attaches a time-based maximum lifecycle to the key.
 
-### 2.1. Bốn loại tăng trưởng phải phân biệt
+### 2.1. Four Growth Patterns to Distinguish
 
-| Nhóm triệu chứng | Key count | Dung lượng mỗi key | Nguyên nhân gợi ý |
+| Symptom group | Key count | Size per key | Suggested cause |
 | --- | --- | --- | --- |
-| **Leak số lượng key** | Tăng liên tục | Có thể nhỏ | Thiếu TTL/xóa hoặc tên key đổi không kiểm soát |
-| **Phình to giá trị** | Gần như không đổi | Tăng mạnh | Hash field, Set member, Stream entry, List/Sorted Set không trim |
-| **Overhead/metadata tăng** | Có thể tăng/chững | Không đủ giải thích tổng RAM | Client buffers, script/functions, dictionary, replication, AOF |
-| **RSS cao / fragmentation** | Có thể giảm | Dataset đã giảm | Allocator chưa trả bộ nhớ về OS, lịch sử peak hoặc COW |
+| **Key-count leak** | Climbing continuously | May be small | Missing TTL/deletion or unboundedly changing key names |
+| **Value bloat** | Nearly unchanged | Growing sharply | Untrimmed Hash fields, Set members, Stream entries, Lists/Sorted Sets |
+| **Overhead/metadata growth** | Rising or flat | Cannot explain total RAM | Client buffers, scripts/functions, dictionaries, replication, AOF |
+| **High RSS / fragmentation** | May be dropping | Dataset shrank | Allocator hasn't returned memory to OS, peak history, or COW |
 
-Không nên định nghĩa leak đơn giản là `used_memory_rss > used_memory`: điều đó có thể do cấu trúc bộ cấp phát RAM, không phải key không bao giờ bị xóa.
+Never define a leak simply as `used_memory_rss > used_memory`: that can stem from memory allocator mechanics rather than keys never getting deleted.
 
-### 2.2. Không phải mọi key không TTL đều sai
+### 2.2. Not Every Key Without a TTL Is Wrong
 
-Một số key chủ ý tồn tại lâu:
+Some keys intentionally live long:
 
-- Cấu hình feature flag dùng làm nguồn tra cứu.
-- Trạng thái workflow được quản lý bởi vòng đời nghiệp vụ khác.
-- Dữ liệu catalog chính thức của service.
-- Index, counters tổng hợp hoặc Redis data structure có cơ chế cắt tỉa riêng.
+- Feature flag configurations used as lookup sources.
+- Workflow state managed by a separate business lifecycle.
+- Official service catalog data.
+- Indexes, aggregate counters, or Redis structures with dedicated pruning mechanisms.
 
-**Leak được xác định bằng việc vi phạm kỳ vọng vòng đời**, không bằng quy tắc “mọi key phải có TTL”.
+**A leak is defined by violating lifecycle expectations**, not by a blanket rule that "every key must have a TTL".
 
-### 2.3. Phải viết rõ nguồn sự thật
+### 2.3. Document the Source of Truth Explicitly
 
-Nếu Redis chỉ là cache của PostgreSQL, có thể áp dụng TTL và eviction. Nếu Redis là nơi duy nhất lưu một Stream nhiệm vụ hoặc token chống trùng, mất key do eviction có thể làm sai nghiệp vụ.
+If Redis is strictly a cache for PostgreSQL, TTLs and eviction apply. If Redis is the sole place storing a job Stream or deduplication tokens, losing keys via eviction breaks business correctness.
 
-Ngay từ lúc điều tra, cần biết key thuộc loại:
+Right at investigation start, classify which category keys belong to:
 
 ```text
-Cache có thể tái tạo?
-Session có chính sách hết hạn?
-Dữ liệu nghiệp vụ cần bền vững?
-Log/queue cần retention và ACK?
-Metadata của Redis module?
+Rebuildable cache?
+Session with an expiration policy?
+Business data needing durability?
+Log/queue needing retention and ACK?
+Redis module metadata?
 ```
 
-Cùng một thao tác `UNLINK` có thể an toàn với cache hết hạn nhưng nguy hiểm với một key giao dịch.
+The exact same `UNLINK` can be safe for an expired cache yet dangerous for a transactional key.
 
-## 3. Mô hình vòng đời key: tạo → sử dụng → hết giá trị → giải phóng
+## 3. Key Lifecycle Model: Create → Use → Expire Value → Free
 
-Một key không nên chỉ có bước “create”:
+A key must not have only a "create" step:
 
 ```text
-       Producer/service Java
+       Java producer/service
                  |
              SET / HSET /
           XADD / ZADD / SADD
                  |
                  v
-          Key được tạo
+            Key created
                  |
-          Được đọc/cập nhật
+          Read / updated
                  |
         +--------+---------+
         |                  |
@@ -117,48 +117,48 @@ Một key không nên chỉ có bước “create”:
         +--------+---------+
                  |
                  v
-           Key bị xóa
+            Key deleted
                  |
-       RAM có thể tái sử dụng
-       (RSS chưa chắc giảm ngay)
+       RAM may be reused
+       (RSS may not drop immediately)
 ```
 
-Ở mức thiết kế, mỗi loại key cần trả lời được:
+At design time, every key class should answer:
 
-- **Ai tạo?** Service, worker, scheduled job hay consumer?
-- **Được tạo khi nào và bao nhiêu lần?** Mỗi user, session, request, tenant, ngày?
-- **Ai xóa/cắt tỉa?** TTL của Redis, business workflow, `UNLINK`, `XTRIM`, `ZREMRANGEBYSCORE`?
-- **Bao lâu có thể sống?** Phút, giờ, 30 ngày hay vô hạn có chủ đích?
-- **Giới hạn tối đa?** Số key, field, entry, member và bytes mỗi tenant?
-- **Nguồn có thể phục hồi?** Có thể bỏ key này khi thiếu RAM không?
-- **Chứng cứ nào chứng minh cleanup hoạt động?** TTL coverage, retention test, số key ổn định?
+- **Who creates it?** Service, worker, scheduled job, or consumer?
+- **When and how often is it created?** Per user, session, request, tenant, or day?
+- **Who deletes/prunes it?** Redis TTL, business workflow, `UNLINK`, `XTRIM`, `ZREMRANGEBYSCORE`?
+- **How long can it live?** Minutes, hours, 30 days, or intentionally unbounded?
+- **Maximum bounds?** Keys, fields, entries, members, and bytes per tenant?
+- **Recovery source?** Can this key be dropped when RAM runs short?
+- **Evidence proving cleanup works?** TTL coverage, retention tests, stable key counts?
 
-Nếu không có câu trả lời cho việc **khi nào dữ liệu thôi tồn tại**, rủi ro leak tăng lên khi traffic và số khách hàng lớn dần.
+Without an answer for **when data ceases to exist**, leak risk climbs as traffic and customer counts grow.
 
-## 4. Nguyên nhân gây leak phổ biến trong ứng dụng Java
+## 4. Common Leak Causes in Java Applications
 
-### 4.1. Cache key không có thời hạn
+### 4.1. Cache Keys Missing Expiration
 
-Mẫu dễ gây leak:
+Leak-prone pattern:
 
 ```java
-// Anti-pattern: mỗi productId tạo một key cache không hạn.
+// Anti-pattern: every productId creates a cache key with no expiration.
 jedis.set("cache:product:" + productId, serializedProduct);
 ```
 
-Nếu sản phẩm đến rồi không bao giờ được đọc lại, key vẫn tồn tại cho đến khi bị xóa/evict. Mẫu cho cache tạm thời:
+If a product appears and is never read again, the key persists until deleted/evicted. Pattern for temporary caches:
 
 ```java
-// Có thời hạn nếu hợp đồng cache cho phép.
+// Set expiration if cache contract allows.
 jedis.set("cache:product:" + productId, serializedProduct,
           new redis.clients.jedis.params.SetParams().ex(3600));
 ```
 
-Điều kiện quan trọng: **TTL 1 giờ không phải phù hợp cho mọi loại cache**. Nó phải theo SLA, tần suất thay đổi và khả năng đọc lại từ nguồn sự thật.
+Important condition: **a 1-hour TTL does not fit every cache**. It must follow SLAs, mutation frequency, and ability to reload from the source of truth.
 
-### 4.2. Ghi đè key bằng SET làm mất TTL cũ
+### 4.2. Overwriting a Key with SET Wipes Old TTL
 
-Trên Redis, một `SET` thông thường lên key có TTL sẽ **xóa TTL trước đó** nếu không đặt expire hoặc `KEEPTTL` thích hợp.
+In Redis, a standard `SET` on a key with a TTL **clears the prior TTL** unless an expiration or `KEEPTTL` option is supplied.
 
 ```redis
 SET demo:mem:session:1 "v1" EX 1800
@@ -167,23 +167,23 @@ SET demo:mem:session:1 "v2"
 TTL demo:mem:session:1
 ```
 
-Giá trị `TTL` sau `SET` thứ hai thường là `-1`: key còn tồn tại nhưng không còn thời hạn.
+`TTL` after the second `SET` usually returns `-1`: the key still exists, yet no longer expires.
 
-Để giữ TTL khi cập nhật String:
+To keep the TTL when updating a String:
 
 ```redis
 SET demo:mem:session:1 "v3" KEEPTTL
 ```
 
-Hoặc đặt TTL mới có chủ đích:
+Or intentionally set a new TTL:
 
 ```redis
 SET demo:mem:session:1 "v3" EX 1800
 ```
 
-**Đừng coi mọi lệnh sửa value đều xóa TTL.** Ví dụ `HSET` cập nhật field của một Hash có expire ở mức key thường **không tự xóa TTL của key**. Phải kiểm tra semantics của từng command.
+**Do not assume every mutating command clears TTL.** For example, `HSET` updating a field of a Hash with key-level expiration typically **does not erase the key's TTL**. Verify each command's semantics.
 
-### 4.3. Key name chứa timestamp/requestId không kiểm soát
+### 4.3. Key Names Containing Unbounded Timestamps/RequestIds
 
 ```text
 cache:search:<queryHash>:<currentEpochMillis>
@@ -191,15 +191,15 @@ session:login:<userId>:<newUUID>
 job:status:<requestUUID>
 ```
 
-Nếu mỗi request tạo **một tên key mới** mà không expire, cardinality tăng theo số request, chứ không theo số thực thể lâu dài.
+If every request generates **a new key name** without expiration, cardinality scales with request count rather than long-lived entity count.
 
-Giải pháp có thể là:
-- Dùng key ổn định thay vì timestamp nếu bài toán là “latest state”.
-- Dùng TTL nếu dữ liệu là kết quả tạm.
-- Lưu dữ liệu thành cấu trúc bounded nếu cần tập hữu hạn.
-- Đưa log sự kiện sang Stream/broker có retention/cleanup rõ ràng.
+Potential fixes:
+- Use stable keys instead of timestamps when tracking "latest state".
+- Set TTLs if data is temporary results.
+- Store data in a bounded structure if needing a finite set.
+- Move event logs to a Stream/broker with clear retention/cleanup.
 
-### 4.4. Cấu trúc aggregate tăng không giới hạn
+### 4.4. Unbounded Aggregate Structures
 
 ```redis
 HSET demo:mem:profiles u1 "..."
@@ -208,94 +208,94 @@ ZADD demo:mem:rankings 123 u1
 XADD demo:mem:events * type login user u1
 ```
 
-Số top-level key có thể chỉ tăng 4, nhưng giá trị bên trong tăng theo số field/member/entry:
+Top-level key count rises by only 4, yet internal size grows with fields/members/entries:
 
-- `HLEN` đếm field của Hash.
-- `SCARD` đếm member của Set.
-- `ZCARD` đếm member của Sorted Set.
-- `XLEN` đếm entry của Stream.
-- `LLEN` đếm phần tử List.
+- `HLEN` counts Hash fields.
+- `SCARD` counts Set members.
+- `ZCARD` counts Sorted Set members.
+- `XLEN` counts Stream entries.
+- `LLEN` counts List elements.
 
-**TTL của key không giới hạn số phần tử trước khi key hết hạn.** Với dữ liệu cần giữ một phần lịch sử, thiết kế trim/remove theo bản chất dữ liệu.
+**Key-level TTL does not cap element counts before the key expires.** For data retaining partial history, design trimming/removal matching the data's nature.
 
-### 4.5. Job đã hoàn tất nhưng marker tồn tại mãi
+### 4.5. Completed Jobs Leaving Markers Forever
 
-Ví dụ key `job:result:<uuid>` được tạo cho mỗi lần chạy và không bao giờ xóa. Nếu mỗi ngày có 1 triệu job, kể cả mỗi key chỉ vài trăm byte, bộ nhớ sẽ tăng rất nhanh.
+For example, `job:result:<uuid>` created per run and never deleted. At 1 million jobs per day, even a few hundred bytes per key adds up rapidly.
 
-Đặt **retention kết quả** theo nhu cầu truy vấn; với workflow quan trọng, lưu trạng thái hoàn tất ở database bền rồi expire bản cache Redis khi hợp lệ.
+Set **result retention** matching query needs; for critical workflows, persist final status in a durable database and expire the Redis cache copy accordingly.
 
-### 4.6. TTL bị “làm mới vô hạn” không chủ đích
+### 4.6. Unintentional "Infinite TTL Renewal"
 
-Một hệ thống sliding-session có thể gọi `EXPIRE` mỗi lần request. Nếu bot hoặc process định kỳ chạm liên tục, key có thể **không bao giờ hết hạn**.
+A sliding-session system may call `EXPIRE` on every request. If bots or periodic processes touch it continuously, the key may **never expire**.
 
-Đây không phải thiếu TTL (`TTL` vẫn luôn dương), nên phép đo “tỷ lệ key có TTL” **không đủ** phát hiện. Có thể cần:
-- Tuổi tuyệt đối tối đa (*absolute expiry*) ngoài thời gian idle.
-- Trạng thái đăng xuất/thu hồi độc lập.
-- Chính sách tối đa một session theo thiết bị.
-- Quan sát **key age / creation cohort** ở tầng ứng dụng.
+This is not missing TTL (`TTL` stays positive), so measuring "fraction of keys with TTL" **cannot catch it**. You may need:
+- A maximum absolute age (*absolute expiry*) in addition to idle timeout.
+- Independent logout/revocation state.
+- Per-device maximum session caps.
+- Tracking **key age / creation cohorts** at the application layer.
 
-## 5. Quan sát nhanh: INFO keyspace và DBSIZE
+## 5. Quick Observation: INFO keyspace and DBSIZE
 
-Bắt đầu bằng các lệnh nhẹ, chỉ đọc:
+Start with lightweight, read-only commands:
 
 ```redis
 INFO keyspace
 DBSIZE
 ```
 
-Ví dụ `INFO keyspace`:
+Example `INFO keyspace`:
 
 ```text
 # Keyspace
 db0:keys=1500000,expires=600000,avg_ttl=1220000
 ```
 
-Diễn giải:
-- `keys=1500000`: số key trong DB 0 theo cách Redis thống kê.
-- `expires=600000`: số key có expiration metadata.
-- `avg_ttl=1220000`: giá trị thống kê TTL trung bình (mili giây), không phải độ tuổi trung bình của key.
-- `DBSIZE` trên kết nối tới DB đó trả số key ở DB đang được chọn.
+Interpretation:
+- `keys=1500000`: keys in DB 0 per Redis stats.
+- `expires=600000`: keys holding expiration metadata.
+- `avg_ttl=1220000`: statistical average TTL (milliseconds), not average key age.
+- `DBSIZE` on a connection to that DB returns the key count in the currently selected DB.
 
-### 5.1. Tỷ lệ TTL coverage
+### 5.1. TTL Coverage Ratio
 
-Một chỉ số tham khảo:
+A reference metric:
 
 \[
 TTL\_coverage = \frac{expires}{keys}
 \]
 
-Trong ví dụ:
+In the example:
 
 \[
 TTL\_coverage = \frac{600000}{1500000} = 40\%
 \]
 
-**Không kết luận ngay “60% key leak”.** Nhiều key có thể không cần TTL. Hãy so sánh tỷ lệ thực tế của từng **namespace** với chính sách vòng đời của namespace đó.
+**Do not immediately conclude "60% of keys are leaking".** Many keys legitimately do not need TTLs. Compare each **namespace's** actual ratio against that namespace's lifecycle contract.
 
-### 5.2. INFO keyspace không chỉ rõ prefix nào gây tăng
+### 5.2. INFO keyspace Does Not Identify Which Prefix Grew
 
-`INFO keyspace` tập hợp theo DB logic, không theo prefix. Nó không cho biết:
-- 100.000 key nào mới xuất hiện.
-- Prefix `session:*` hay `cache:*` tăng.
-- Kích thước byte của từng key.
-- Những field bên trong một Hash phình to.
-- Tỷ lệ key có TTL riêng từng tenant.
+`INFO keyspace` aggregates per logical DB, not per prefix. It does not reveal:
+- Which 100,000 keys just appeared.
+- Whether `session:*` or `cache:*` grew.
+- Byte size of individual keys.
+- Growing fields inside a bloated Hash.
+- Per-tenant TTL coverage.
 
-Cần điều tra bổ sung bằng `SCAN` và lấy mẫu.
+Follow up with `SCAN` and sampling.
 
-### 5.3. DBSIZE không phải số key của toàn Redis Cluster
+### 5.3. DBSIZE Is Not Total Keys Across a Whole Redis Cluster
 
-Ở Redis Cluster, dữ liệu chia theo hash slot. `DBSIZE` hoặc `INFO keyspace` của một node chỉ phản ánh keyspace của **node đó**. Để có số liệu toàn cluster, phải thu thập **từng primary sở hữu slot** và tổng hợp có kiểm soát.
+In Redis Cluster, data distributes by hash slot. `DBSIZE` or `INFO keyspace` on one node reflects only **that node's** keyspace. For cluster-wide totals, collect from **each slot-owning primary** and aggregate carefully.
 
-Không cộng cả primary và replica như thể đó là các key khác nhau: cùng key được nhân bản sẽ bị **đếm trùng**.
+Never add primaries and replicas together as distinct keys: replicated keys will be **double-counted**.
 
-### 5.4. Snapshot và expiration không tức thời
+### 5.4. Snapshots and Expiration Are Not Instantaneous
 
-Redis loại bỏ key hết hạn bằng cơ chế truy cập/lazy và active expiry. Một số key đã qua thời hạn có thể chưa được thu gom ngay trong bộ đếm tại một thời điểm. Một lần chụp `DBSIZE` không phải “ảnh nguyên tử” của toàn bộ key được tạo/expired trong khoảng đo.
+Redis removes expired keys via access/lazy checks and active expiry. Some past-deadline keys may linger briefly in counters at a given instant. A single `DBSIZE` reading is not an "atomic snapshot" of all keys created/expired during a window.
 
-Dùng chuỗi thời gian và phép đo trên nhiều mốc để kết luận xu hướng.
+Use time series across multiple points to confirm trends.
 
-## 6. INFO memory: hiểu các lớp chiếm RAM
+## 6. INFO memory: Understanding RAM Consumption Layers
 
 ```redis
 INFO memory
@@ -303,7 +303,7 @@ MEMORY STATS
 MEMORY DOCTOR
 ```
 
-Một phần output ví dụ:
+Example output snippet:
 
 ```text
 used_memory:4294967296
@@ -318,90 +318,90 @@ allocator_frag_ratio:1.08
 allocator_rss_ratio:1.05
 ```
 
-Các giá trị chỉ là minh họa; Redis thực tế có thể trả nhiều metric và khác theo phiên bản.
+Values are illustrative; actual Redis outputs return more metrics and vary by version.
 
-### 6.1. Các trường cốt lõi
+### 6.1. Core Fields
 
-| Trường | Diễn giải |
+| Field | Interpretation |
 | --- | --- |
-| `used_memory` | Số bytes Redis đã cấp phát qua allocator và đang theo dõi |
-| `used_memory_dataset` | Phần bộ nhớ được tính cho dataset theo định nghĩa Redis |
-| `used_memory_overhead` | Overhead quản lý dữ liệu và các cấu trúc nội bộ |
-| `used_memory_rss` | RAM resident của tiến trình theo quan sát OS |
-| `used_memory_peak` | Đỉnh `used_memory` từng ghi nhận |
-| `maxmemory` | Ngưỡng policy eviction/OOM đang cấu hình cho Redis instance |
-| `mem_not_counted_for_evict` | Bộ nhớ transient như buffer replication/AOF không tính vào so sánh eviction |
-| `mem_fragmentation_ratio` | Tỷ lệ RSS so với logical allocated memory; cần thêm chỉ số khác để hiểu |
-| `allocator_frag_ratio` | Mức chênh cấp phát/allocator fragmentation |
-| `allocator_rss_ratio` | Quan hệ giữa allocator resident pages và allocations |
+| `used_memory` | Bytes allocated and tracked by Redis via allocator |
+| `used_memory_dataset` | Portion attributed to dataset per Redis definition |
+| `used_memory_overhead` | Overhead managing data and internal structures |
+| `used_memory_rss` | Process resident RAM observed by the OS |
+| `used_memory_peak` | Peak `used_memory` ever recorded |
+| `maxmemory` | Configured eviction/OOM threshold for the Redis instance |
+| `mem_not_counted_for_evict` | Transient memory like replication/AOF buffers excluded from eviction comparisons |
+| `mem_fragmentation_ratio` | RSS vs. logical allocated memory ratio; needs context from other metrics |
+| `allocator_frag_ratio` | Allocation gap/allocator fragmentation level |
+| `allocator_rss_ratio` | Relationship between allocator resident pages and allocations |
 
-Một công thức cấu trúc trong `INFO`:
+A structural identity in `INFO`:
 
 \[
 used\_memory\_dataset = used\_memory - used\_memory\_overhead
 \]
 
-Đây là phép tách **theo cách Redis định nghĩa**, không có nghĩa có thể lấy đúng `used_memory_dataset` để dự đoán toàn bộ RSS sau một thao tác xóa.
+This split follows **Redis's own definition**; it does not mean you can take `used_memory_dataset` to predict exact RSS after deletions.
 
-### 6.2. “RSS > used_memory” có nghĩa gì?
+### 6.2. What Does "RSS > used_memory" Mean?
 
-Khi key bị xóa, Redis có thể trả allocations cho memory allocator, nhưng allocator **chưa trả trang RAM về OS**. Vì vậy:
+When keys are deleted, Redis returns allocations to the memory allocator, yet the allocator **has not yet returned RAM pages to the OS**. Thus:
 
 ```text
-Trước khi xóa:
+Before deletion:
   used_memory = 5 GiB
   RSS         = 5.6 GiB
 
-Sau khi xóa nhiều key:
+After deleting many keys:
   used_memory = 3 GiB
   RSS         = 5.3 GiB
 ```
 
-Dữ liệu Redis đã giảm, nhưng RSS vẫn cao. Đây không tự là “key leak mới”. Bộ cấp phát có thể tái sử dụng những vùng RAM đã giải phóng cho các write sau.
+Redis data shrank while RSS stayed high. This is not automatically a "new key leak". The allocator can reuse freed regions for subsequent writes.
 
-### 6.3. Phân biệt dữ liệu với bộ đệm và overhead
+### 6.3. Distinguishing Data from Buffers and Overhead
 
-Một số thành phần tiêu tốn RAM ngoài payload ứng dụng:
+Components consuming RAM outside application payloads:
 
 - Client input/output buffers.
-- Replication backlog và replica buffers.
+- Replication backlog and replica buffers.
 - AOF-related buffers.
-- Hash tables/dictionary và metadata quản lý TTL.
-- Lua scripts/functions và Redis modules.
+- Hash tables/dictionaries and TTL management metadata.
+- Lua scripts/functions and Redis modules.
 - Rehashing overhead.
-- Bộ nhớ trong quá trình reshard/migration.
-- Copy-on-write pages trong thời gian BGSAVE/AOF rewrite.
+- Memory during resharding/migration.
+- Copy-on-write pages during `BGSAVE`/AOF rewrite.
 
-**Không đưa toàn bộ RAM resident vào mẫu “average bytes per key”** rồi kết luận mỗi key nặng bằng tổng RSS chia cho số key. Tỷ số đó chứa overhead phụ thuộc topology/traffic.
+**Never divide total resident RAM by key count to compute "average bytes per key"** and conclude every key weighs that much. That ratio mixes in topology/traffic-dependent overhead.
 
-### 6.4. Vì sao cần MEMORY STATS và MEMORY DOCTOR?
+### 6.4. Why Are MEMORY STATS and MEMORY DOCTOR Needed?
 
-`MEMORY STATS` giúp xem các thành phần chi tiết của memory và fragmentation; `MEMORY DOCTOR` trả lời một số chẩn đoán heuristic. Đây là công cụ hỗ trợ, **không phải bộ xác nhận tự động rằng ứng dụng có hay không có leak**.
+`MEMORY STATS` exposes finer breakdowns of memory and fragmentation; `MEMORY DOCTOR` gives heuristic diagnostics. They are supporting tools, **not an automated proof of whether the app leaks keys**.
 
-Một kết luận nghiêm túc cần so:
-- `used_memory_dataset` với số key/size.
-- `used_memory_overhead` với client/replication/AOF.
-- `used_memory_rss` với peak, allocator fragmentation và RSS thực.
-- Thời điểm tăng bộ nhớ với deployment, traffic, TTL/eviction policy.
+A sound conclusion compares:
+- `used_memory_dataset` vs. key count/sizes.
+- `used_memory_overhead` vs. clients/replication/AOF.
+- `used_memory_rss` vs. peak, allocator fragmentation, and real RSS.
+- Memory growth timestamps vs. deployments, traffic, and TTL/eviction policies.
 
-## 7. TTL và PTTL: phát hiện key không có expiration
+## 7. TTL and PTTL: Detecting Keys Missing Expiration
 
-Lệnh quan sát:
+Observation commands:
 
 ```redis
 TTL key
 PTTL key
 ```
 
-Trong Redis hiện đại:
+In modern Redis:
 
-| Kết quả | `TTL` | `PTTL` |
+| Result | `TTL` | `PTTL` |
 | --- | --- | --- |
-| Key tồn tại, có expire | Thời gian còn lại, **giây** | Thời gian còn lại, **mili giây** |
-| `-1` | Key tồn tại nhưng **không có expire** | Giống ý nghĩa |
-| `-2` | Key **không tồn tại** | Giống ý nghĩa |
+| Key exists, has expire | Remaining time, **seconds** | Remaining time, **milliseconds** |
+| `-1` | Key exists yet **has no expire** | Same meaning |
+| `-2` | Key **does not exist** | Same meaning |
 
-Ví dụ:
+Example:
 
 ```redis
 SET demo:mem:cache:1 "{\"id\":1}" EX 60
@@ -414,122 +414,122 @@ TTL demo:mem:persistent:1
 TTL demo:mem:missing:1
 ```
 
-Kỳ vọng: cache có TTL dương; key persistent trả `-1`; key không tồn tại trả `-2`.
+Expectation: cache returns positive TTL; persistent key returns `-1`; missing key returns `-2`.
 
-### 7.1. Phân biệt -1 với -2 trong công cụ điều tra
+### 7.1. Separating -1 from -2 in Diagnostic Tools
 
-Một script sai có thể coi mọi giá trị âm là “key không có TTL”. Nhưng `-2` là key đã biến mất, ví dụ bị expire trong lúc SCAN. Điều đó ảnh hưởng mẫu số thống kê.
+A buggy script might treat any negative value as "key has no TTL". Yet `-2` means the key vanished—for example, expired during `SCAN`. That skews denominators.
 
-Khi lấy mẫu:
-- `ttl >= 0`: key có expiration tại thời điểm truy vấn.
-- `ttl == -1`: key tồn tại và không có expiration.
-- `ttl == -2`: key không tồn tại tại thời điểm truy vấn; đếm vào race/disappeared, không kết luận leak.
+When sampling:
+- `ttl >= 0`: key had expiration at query time.
+- `ttl == -1`: key existed without expiration.
+- `ttl == -2`: key did not exist at query time; track under races/disappeared rather than leaks.
 
-### 7.2. TTL không phải tuổi của key
+### 7.2. TTL Is Not Key Age
 
-Một key có `TTL=3600` có thể vừa được tạo hoặc đã tồn tại một năm nhưng luôn được renew. Redis không tự cấp **creation timestamp** nghiệp vụ cho mọi key.
+A key with `TTL=3600` might have been created moments ago or lived for a year while constantly renewed. Redis does not automatically track a business **`creation timestamp`** for every key.
 
-Muốn phát hiện cohort sống lâu bất thường, đưa `createdAt`/`lastTouchedAt` vào metadata đáng tin hoặc phát hành metrics creation/expiration ở service.
+To detect abnormally long-lived cohorts, store `createdAt`/`lastTouchedAt` in reliable metadata or emit creation/expiration metrics in the service.
 
-### 7.3. Expire chính sách fixed vs sliding
+### 7.3. Fixed vs. Sliding Expiration Policies
 
-**Fixed TTL**: key tự hết hạn sau thời gian cố định tính từ khi tạo/ghi.
+**Fixed TTL**: key self-expires after a fixed duration from creation/write.
 
-**Sliding TTL**: hoạt động đọc/ghi nhất định chủ động làm mới thời gian hết hạn.
+**Sliding TTL**: specific reads/writes actively refresh the expiration time.
 
 ```text
 Fixed:
-  created 12:00, TTL 1h -> hết hạn khoảng 13:00
+  created 12:00, TTL 1h -> expires around 13:00
 
 Sliding:
   created 12:00, TTL 1h
-  touched 12:50 -> expire mới khoảng 13:50
-  touched 13:40 -> expire mới khoảng 14:40
+  touched 12:50 -> new expire around 13:50
+  touched 13:40 -> new expire around 14:40
 ```
 
-Sliding session có thể hợp lệ, nhưng nếu cần tuổi tuyệt đối tối đa, phải có **absolute deadline** độc lập để tránh giữ session vô thời hạn.
+Sliding sessions can be valid, yet if a maximum absolute age is required, enforce an independent **absolute deadline** to prevent indefinite session retention.
 
-### 7.4. Một số lệnh ảnh hưởng TTL
+### 7.4. Commands Affecting TTL
 
-| Thao tác | Hiệu ứng phổ biến ở mức key |
+| Operation | Typical key-level effect |
 | --- | --- |
-| `SET key value EX 3600` | Ghi value và đặt expire |
-| `SET key value` | Ghi đè String, **xóa TTL hiện có** |
-| `SET key value KEEPTTL` | Ghi và giữ TTL hiện có |
-| `EXPIRE key 3600` | Thiết lập/đổi TTL nếu điều kiện đáp ứng |
-| `PERSIST key` | Xóa expire, chuyển thành không TTL |
-| `HSET hash f v` | Thường cập nhật field mà không tự xóa expire của **key Hash** |
-| `RENAME` | TTL đi cùng key được đổi tên |
-| `DEL`/`UNLINK` | Loại key, giải phóng dữ liệu theo semantics tương ứng |
+| `SET key value EX 3600` | Writes value and sets expiration |
+| `SET key value` | Overwrites String, **clears existing TTL** |
+| `SET key value KEEPTTL` | Writes value and retains existing TTL |
+| `EXPIRE key 3600` | Sets/updates TTL if conditions met |
+| `PERSIST key` | Removes expiration, making key non-TTL |
+| `HSET hash f v` | Usually updates field without clearing **Hash key's** expiration |
+| `RENAME` | TTL travels with the renamed key |
+| `DEL`/`UNLINK` | Removes key, frees data per command semantics |
 
-Redis còn có tùy chọn `EXPIRE NX/XX/GT/LT` ở các phiên bản hỗ trợ để điều khiển việc đặt/so sánh thời hạn; không áp dụng bừa khi chưa hiểu TTL hiện tại.
+Redis also offers `EXPIRE NX/XX/GT/LT` in supported versions to conditionally set/compare deadlines; never apply them blindly before understanding current TTLs.
 
-### 7.5. Expiration là giới hạn theo key, không thay thế retention bên trong
+### 7.5. Expiration Is Key-Scoped, Not Internal Retention
 
-Một Hash `sessions:tenant42` có TTL 1 năm vẫn có thể phình to nhanh trong 12 tháng. Nếu mỗi session nên hết hạn sau 24 giờ, gộp mọi session vào một Hash mà không cắt field có thể không phù hợp.
+A `sessions:tenant42` Hash with a 1-year TTL can still bloat rapidly over 12 months. If each session should expire after 24 hours, packing every session into one Hash without pruning fields may be unsuitable.
 
-Redis có các tính năng expiration cho field ở những phiên bản mới, nhưng **phải kiểm tra phiên bản/API và chính sách vận hành**. Một giải pháp phổ dụng là key riêng theo session có TTL hoặc cấu trúc dữ liệu bounded và cleanup có kiểm soát.
+Newer Redis versions support field-level expiration, yet **check version/API and ops policies**. Common patterns use separate per-session keys with TTLs or bounded data structures with controlled cleanup.
 
-## 8. Expiration khác eviction: đừng nhầm hai bộ đếm
+## 8. Expiration Differs from Eviction: Do Not Mix Up Both Counters
 
-**Expiration** xảy ra khi thời hạn logic của key đã hết. Redis phát hiện/xóa bằng active expiry và khi key được truy cập.
+**Expiration** occurs when a key's logical lifetime ends. Redis detects/deletes it via active expiry and on key access.
 
-**Eviction** là việc Redis chọn loại key để giải phóng bộ nhớ khi vượt điều kiện quản lý `maxmemory` theo `maxmemory-policy`.
+**Eviction** is Redis selectively removing keys to free memory upon hitting `maxmemory` management conditions under `maxmemory-policy`.
 
 ```text
-                   Key trong Redis
+                   Key in Redis
                         |
                 +-------+-------+
                 |               |
-             TTL hết       Áp lực maxmemory
+           TTL expires    maxmemory pressure
                 |               |
              Expire           Evict
                 |               |
           expired_keys       evicted_keys
 ```
 
-Hai con đường có thể cùng tồn tại và không nên dùng `evicted_keys` làm số key đã hết hạn.
+Both flows can coexist, and `evicted_keys` must never be treated as expired key counts.
 
-### 8.1. Quan sát số liệu
+### 8.1. Observing Metrics
 
 ```redis
 INFO stats
 ```
 
-Các chỉ số thường thấy:
+Commonly seen metrics:
 
-- `expired_keys`: số key đã bị loại do expiration.
-- `evicted_keys`: số key bị eviction do áp lực bộ nhớ.
-- `keyspace_hits` và `keyspace_misses`: hit/miss theo định nghĩa Redis, không thay trực tiếp hit ratio sản phẩm.
-- `total_error_replies` và command error metrics: hỗ trợ chẩn đoán OOM/command failures theo version.
+- `expired_keys`: keys removed by expiration.
+- `evicted_keys`: keys evicted due to memory pressure.
+- `keyspace_hits` and `keyspace_misses`: Redis-defined hits/misses, not a direct substitute for product hit ratio.
+- `total_error_replies` and command error metrics: help diagnose OOM/command failures depending on version.
 
-Các bộ đếm tích lũy thường tăng theo thời gian chạy của server. Để đọc tốc độ, phải dùng **chênh lệch theo thời gian** chứ không chỉ một giá trị lớn.
+Cumulative counters grow across server uptime. To measure rates, compute **time-window deltas** rather than reading a single large counter.
 
-### 8.2. Tốc độ theo phút
+### 8.2. Per-Minute Rate
 
-Nếu `evicted_keys` tăng từ 1.000 lên 1.600 trong 10 phút:
+If `evicted_keys` rises from 1,000 to 1,600 over 10 minutes:
 
 \[
-eviction\_rate = \frac{1600-1000}{10}=60\ \text{keys/phút}
+eviction\_rate = \frac{1600-1000}{10}=60\ \text{keys/min}
 \]
 
-Nhưng nếu số đếm bị reset do restart, phép trừ có thể âm. Hệ thống metrics cần phát hiện reset/đổi primary và dùng `rate` có ngữ nghĩa phù hợp.
+However, if counters reset on restart, subtraction yields negatives. Metric pipelines must detect resets/primary switches and use reset-aware `rate` functions.
 
-### 8.3. Evictions có thể che leak
+### 8.3. Evictions Can Mask Leaks
 
-Khi `allkeys-lru` bật, số key có thể **không tăng nữa** vì Redis evict những key cũ để nhường chỗ cho key mới. Dashboard “DBSIZE ổn định” trong trường hợp này không chứng minh vòng đời key được thiết kế đúng.
+When `allkeys-lru` is enabled, key counts may **stop growing** because Redis evicts older keys to make room for new ones. A "flat `DBSIZE`" dashboard in this case does not prove key lifecycles are well designed.
 
-Dấu hiệu cần so cùng nhau:
-- Key creation rate vẫn cao.
-- `evicted_keys` tăng mạnh.
-- `used_memory` sát `maxmemory`.
-- Hit ratio giảm.
-- Latency từ cache miss tăng.
-- Nhiều key không TTL trong namespace đáng lẽ tạm thời.
+Signals to inspect together:
+- Key creation rate remains high.
+- `evicted_keys` rises sharply.
+- `used_memory` hugs `maxmemory`.
+- Hit ratio drops.
+- Cache-miss latency rises.
+- Many keys lack TTLs in supposedly temporary namespaces.
 
-## 9. maxmemory và maxmemory-policy: bộ nhớ có giới hạn
+## 9. maxmemory and maxmemory-policy: Bounded Memory
 
-Xem cấu hình hiệu lực:
+Inspect effective configuration:
 
 ```redis
 CONFIG GET maxmemory
@@ -537,109 +537,109 @@ CONFIG GET maxmemory-policy
 CONFIG GET maxmemory-samples
 ```
 
-`maxmemory` là ngưỡng Redis dùng để quyết định eviction/OOM theo chính sách; nó **không phải trần cứng tuyệt đối của RSS/host RAM**.
+`maxmemory` is the threshold Redis uses to decide eviction/OOM per policy; it is **not an absolute ceiling on RSS/host RAM**.
 
-### 9.1. Các nhóm policy cơ bản
+### 9.1. Basic Policy Groups
 
-| Policy | Key có thể bị chọn | Ý nghĩa |
+| Policy | Eligible keys | Meaning |
 | --- | --- | --- |
-| `noeviction` | Không chủ động evict key để nhường chỗ | Lệnh cần thêm memory có thể bị từ chối khi thiếu RAM theo policy |
-| `allkeys-lru` | Mọi key đủ điều kiện | Lựa chọn gần đúng theo least recently used |
-| `allkeys-lfu` | Mọi key đủ điều kiện | Lựa chọn gần đúng theo least frequently used |
-| `allkeys-random` | Mọi key đủ điều kiện | Lựa chọn ngẫu nhiên |
-| `volatile-lru` | Chỉ key có expiration | LRU gần đúng trên tập volatile |
-| `volatile-lfu` | Chỉ key có expiration | LFU gần đúng trên tập volatile |
-| `volatile-random` | Chỉ key có expiration | Ngẫu nhiên trên tập volatile |
-| `volatile-ttl` | Chỉ key có expiration | Ưu tiên TTL còn lại ngắn |
+| `noeviction` | Does not auto-evict keys for room | Commands needing more memory may be rejected when short per policy |
+| `allkeys-lru` | All eligible keys | Approximate least recently used selection |
+| `allkeys-lfu` | All eligible keys | Approximate least frequently used selection |
+| `allkeys-random` | All eligible keys | Random selection |
+| `volatile-lru` | Only keys with expiration | Approximate LRU over volatile subset |
+| `volatile-lfu` | Only keys with expiration | Approximate LFU over volatile subset |
+| `volatile-random` | Only keys with expiration | Random over volatile subset |
+| `volatile-ttl` | Only keys with expiration | Prioritizes shorter remaining TTL |
 
-Một số phiên bản Redis mới có thêm eviction policy/chức năng khác. Không tự giả định danh sách mặc định hoặc availability giữa Redis OSS/Cloud/Enterprise là giống nhau.
+Some newer Redis releases add further eviction policies/features. Never assume default lists or availability are identical across Redis OSS/Cloud/Enterprise.
 
-### 9.2. volatile-* không có key TTL thì sao?
+### 9.2. What If volatile-* Has No TTL Keys?
 
-Nếu memory đã chạm ngưỡng nhưng tập key có TTL không đủ/không có, một `volatile-*` policy có thể **không tìm được key đủ điều kiện** để evict; khi đó một số lệnh ghi cần thêm memory có thể trả OOM.
+If memory hits the threshold yet the TTL key set is insufficient/empty, a `volatile-*` policy can **fail to find eligible victims**; memory-requiring writes may then return OOM.
 
-Do đó, “bật volatile-lru để bảo vệ các key không TTL” **không cứu được hệ thống nếu phần lớn memory bị chiếm bởi key không TTL đang leak**.
+Therefore, "turning on `volatile-lru` to protect non-TTL keys" **will not save the system if leaking non-TTL keys occupy most of RAM**.
 
-### 9.3. allkeys-lru không sửa code sai
+### 9.3. allkeys-lru Does Not Fix Buggy Code
 
-Nếu application tạo 1 triệu cache key mới mỗi giờ không cần thiết, `allkeys-lru` có thể giữ RSS trong ngưỡng thông thường nhưng:
-- Tăng cache churn.
-- Evict dữ liệu đang có ích.
-- Giảm hit ratio.
-- Tăng tải backend.
-- Gây latency và chi phí network.
+If an app needlessly creates 1 million new cache keys per hour, `allkeys-lru` may keep RSS within usual bounds, yet:
+- Increases cache churn.
+- Evicts useful data.
+- Lowers hit ratio.
+- Drives up backend load.
+- Adds latency and network cost.
 
-Sửa **vòng đời dữ liệu** vẫn là ưu tiên trước khi chỉ tăng RAM hoặc đổi policy.
+Fixing the **data lifecycle** remains top priority before merely adding RAM or changing policies.
 
-### 9.4. noeviction không có nghĩa mọi write đều thất bại
+### 9.4. noeviction Does Not Mean All Writes Fail
 
-`noeviction` không xóa key chỉ vì cần nhường chỗ. Khi bộ nhớ bị giới hạn, những thao tác cần cấp thêm memory có thể bị từ chối, nhưng lệnh đọc hay thao tác giảm memory vẫn có thể chạy; behavior cụ thể tùy command/module và Redis version.
+`noeviction` refuses to delete keys just to make room. When memory is constrained, operations needing extra memory can be rejected, while reads or memory-reducing commands can still run; exact behavior varies by command/module and Redis version.
 
-Không cài application assumption rằng “đã OOM thì Redis không nhận bất kỳ lệnh nào”. Cần xử lý lỗi đúng lệnh và quan sát memory pressure.
+Never build application assumptions that "once OOM happens, Redis accepts zero commands". Handle per-command errors properly and monitor memory pressure.
 
-### 9.5. Không đặt maxmemory sát RAM vật lý
+### 9.5. Do Not Set maxmemory Right Against Physical RAM
 
-Nếu máy có 8 GiB RAM, đặt `maxmemory 8gb` là nguy hiểm. Redis còn cần memory cho:
+On an 8 GiB machine, setting `maxmemory 8gb` is dangerous. Redis also needs memory for:
 - Replication/AOF buffers.
-- Copy-on-write khi BGSAVE/AOF rewrite.
+- Copy-on-write during `BGSAVE`/AOF rewrite.
 - Client connections.
-- Allocator fragmentation và RSS overhead.
+- Allocator fragmentation and RSS overhead.
 - OS, TLS, module runtime.
-- Những biến động peak/rehashing.
+- Peak/rehashing fluctuations.
 
-Chọn `maxmemory` theo **usable RAM sau headroom**, không phải bằng tổng RAM host.
+Pick `maxmemory` from **usable RAM after headroom**, never equal to total host RAM.
 
-## 10. Dùng SCAN thay KEYS để tìm namespace bất thường
+## 10. Using SCAN Instead of KEYS to Find Abnormal Namespaces
 
-`SCAN` hỗ trợ duyệt keyspace theo cursor, không giữ khóa toàn bộ dataset như một lần quét `KEYS *` lớn.
+`SCAN` iterates the keyspace cursor by cursor without locking/blocking across the whole dataset like a giant `KEYS *` pass.
 
 ```redis
 SCAN 0 MATCH "cache:product:*" COUNT 100
 ```
 
-Redis trả một cursor mới và danh sách key tìm được ở bước đó. Muốn kết thúc full iteration, tiếp tục dùng cursor trả về cho đến khi cursor mới là `0`.
+Redis returns a new cursor and keys found in that step. To complete a full iteration, keep passing the returned cursor until the new cursor equals `0`.
 
-### 10.1. COUNT là gợi ý, không phải LIMIT
+### 10.1. COUNT Is a Hint, Not a LIMIT
 
-`COUNT 100` **không bảo đảm** đúng 100 key/call. Một lần `SCAN` có thể trả:
-- Ít hơn 100.
-- Nhiều hơn 100.
-- Không có key nào dù cursor vẫn khác 0.
+`COUNT 100` **does not guarantee** 100 keys per call. One `SCAN` may return:
+- Fewer than 100.
+- More than 100.
+- Zero keys even while cursor remains non-zero.
 
-Vì vậy, client không được dừng chỉ vì một batch trả danh sách rỗng.
+Thus clients must never stop merely because one batch returned an empty list.
 
-### 10.2. MATCH không giảm tổng chi phí như index prefix
+### 10.2. MATCH Does Not Cut Total Work Like a Prefix Index
 
-`SCAN ... MATCH "session:*"` không biến Redis keyspace thành B-tree có index riêng cho prefix. Filter có thể được áp dụng sau quá trình duyệt phần keyspace; một prefix hiếm có thể cần rất nhiều lượt SCAN để tìm đủ key.
+`SCAN ... MATCH "session:*"` does not turn the Redis keyspace into a prefix-indexed B-tree. Filtering runs after scanning a slice of keyspace; a rare prefix may take many `SCAN` iterations to find enough keys.
 
-Với hệ thống lớn, hạn chế nhịp SCAN, chọn giờ thấp tải và đo latency/CPU khi quét.
+On large systems, rate-limit `SCAN`, pick off-peak windows, and watch latency/CPU while scanning.
 
-### 10.3. SCAN không phải snapshot nhất quán
+### 10.3. SCAN Is Not a Consistent Snapshot
 
-Trong lúc scan, các key có thể được thêm/xóa/expire. Redis cho phép:
-- Trả một key nhiều lần.
-- Không trả một key thay đổi trong lúc duyệt.
-- Một key biến mất trước lệnh `TTL`/`MEMORY USAGE` tiếp theo.
-- Kết quả tổng hợp có sai lệch so với một mốc thời gian đơn lẻ.
+During a scan, keys can be added, deleted, or expired. Redis permits:
+- Returning the same key multiple times.
+- Missing keys modified mid-traversal.
+- Keys disappearing before the next `TTL`/`MEMORY USAGE` call.
+- Aggregate counts drifting relative to a single point in time.
 
-Khi đếm theo prefix, phải **deduplicate hoặc công bố kết quả là ước lượng theo mẫu**; không dùng kết quả SCAN như bằng chứng kế toán chính xác đến một key trong hệ đang ghi liên tục.
+When counting by prefix, **deduplicate or present results as sampled estimates**; never treat `SCAN` totals as exact-to-one-key accounting on an actively written system.
 
-### 10.4. Quét Redis Cluster theo từng primary
+### 10.4. Scanning Redis Cluster Per Primary
 
-Một lệnh `SCAN` chạy trên **một Redis node** chỉ đi qua những key có trong database của node đó, không tự chuyển qua tất cả shard. Với Redis Cluster, cần:
-1. Khám phá danh sách primary đang sở hữu slot.
-2. Chạy SCAN có giới hạn trên mỗi primary.
-3. Gắn số liệu với primary ID, slot ownership và timestamp.
-4. Không cộng lại dữ liệu từ replica của cùng primary.
-5. Xử lý topology thay đổi trong lúc scan bằng cách đánh dấu kết quả không so sánh trực tiếp hoặc chạy lại có kiểm soát.
+A `SCAN` executed on **one Redis node** only walks keys in that node's database, never crossing shards automatically. In Redis Cluster:
+1. Discover the list of slot-owning primaries.
+2. Run bounded `SCAN` on each primary.
+3. Tag metrics with primary ID, slot ownership, and timestamp.
+4. Never double-count data from replicas of the same primary.
+5. Handle topology changes mid-scan by marking runs non-comparable or re-running safely.
 
-### 10.5. Khi nào vẫn dùng KEYS?
+### 10.5. When Is KEYS Still Acceptable?
 
-`KEYS pattern` có thể hữu ích trên lab nhỏ hoặc trong thao tác đã được kiểm soát với số lượng key cực thấp. Không dùng `KEYS *` theo request HTTP hoặc trong giám sát lặp trên instance nhiều triệu key.
+`KEYS pattern` can be handy on tiny labs or tightly controlled ops on minuscule keysets. Never run `KEYS *` inside HTTP requests or recurring monitors on multi-million-key instances.
 
-## 11. Lấy mẫu kích thước từng key với MEMORY USAGE
+## 11. Sampling Individual Key Sizes with MEMORY USAGE
 
-`MEMORY USAGE` cho biết số byte Redis ước tính/đo cho key và value, bao gồm các thành phần allocator/administrative overhead tương ứng.
+`MEMORY USAGE` reports the bytes Redis estimates/measures for a key and value, including corresponding allocator/administrative overheads.
 
 ```redis
 TYPE demo:mem:cache:1
@@ -648,11 +648,11 @@ MEMORY USAGE demo:mem:cache:1 SAMPLES 5
 MEMORY USAGE demo:mem:cache:1 SAMPLES 0
 ```
 
-Với các kiểu nested/aggregate, `SAMPLES` quyết định số phần tử được lấy mẫu. Mặc định thường là 5; `SAMPLES 0` dùng tất cả nested values và có thể gây chi phí cao với một key rất lớn.
+For nested/aggregate types, `SAMPLES` controls how many elements are sampled. The default is typically 5; `SAMPLES 0` inspects all nested values and can be costly on huge keys.
 
-### 11.1. MEMORY USAGE khác strlen
+### 11.1. MEMORY USAGE Differs from strlen
 
-Ví dụ:
+Example:
 
 ```redis
 SET demo:mem:small "x"
@@ -660,29 +660,29 @@ STRLEN demo:mem:small
 MEMORY USAGE demo:mem:small
 ```
 
-`STRLEN` trả 1 byte payload, nhưng `MEMORY USAGE` có thể trả vài chục bytes do metadata, key name và allocation. Những con số cụ thể thay đổi theo phiên bản Redis, allocator và cấu hình.
+`STRLEN` returns 1 payload byte, yet `MEMORY USAGE` can return tens of bytes due to metadata, key name, and allocation. Exact numbers vary by Redis version, allocator, and configuration.
 
-Do đó, nếu ứng dụng tạo **10 triệu key mỗi key chỉ 1 byte**, RAM vẫn có thể rất lớn do overhead per-key.
+Hence, creating **10 million keys of 1 byte each** still costs substantial RAM from per-key overhead.
 
-### 11.2. SAMPLES 0 không cần cho mọi key trong production
+### 11.2. SAMPLES 0 Is Unnecessary for Every Production Key
 
-Khi Hash hoặc Stream rất lớn, `SAMPLES 0` có thể đi qua nhiều phần tử và gây latency đáng kể. Quy trình an toàn:
-- Lấy mẫu `MEMORY USAGE key` mặc định trước.
-- Với nghi ngờ key to, lấy một số key đại diện có giới hạn.
-- Chỉ dùng `SAMPLES 0` trong lab hoặc sau khi đánh giá workload, kích thước và cửa sổ chạy.
-- Không thực hiện hàng triệu lệnh memory usage trong một pipeline không giới hạn.
+When a Hash or Stream is huge, `SAMPLES 0` traverses many elements and can add noticeable latency. Safe procedure:
+- Sample with default `MEMORY USAGE key` first.
+- For suspected giant keys, inspect a bounded set of representative keys.
+- Use `SAMPLES 0` only in labs or after evaluating workload, size, and run windows.
+- Never fire millions of memory usage commands in an unbounded pipeline.
 
-### 11.3. MEMORY USAGE không bằng toàn bộ host RSS
+### 11.3. MEMORY USAGE Does Not Equal Whole-Host RSS
 
-Cộng `MEMORY USAGE` cho các key **không phải** công thức hoàn chỉnh cho RSS. Còn có client buffer, replication, allocator fragmentation và bộ nhớ hệ điều hành. Dùng `INFO memory` để đối chiếu.
+Summing `MEMORY USAGE` across keys **is not** a complete formula for RSS. Client buffers, replication, allocator fragmentation, and OS memory still exist. Cross-check with `INFO memory`.
 
-### 11.4. Kết quả nil không có nghĩa key leak đã được sửa
+### 11.4. A nil Result Does Not Mean a Key Leak Was Fixed
 
-Nếu key đã expire giữa `SCAN` và `MEMORY USAGE`, lệnh có thể trả nil. Công cụ điều tra phải ghi nhận **disappeared** để tránh chia cho 0, thay vì coi nil=0 byte và suy kích thước trung bình thấp một cách sai lệch.
+If a key expires between `SCAN` and `MEMORY USAGE`, the command returns nil. Diagnostic tools must record **disappeared** to avoid dividing by zero, rather than treating nil as 0 bytes and skewing average sizes downward.
 
-## 12. Dùng TYPE, OBJECT ENCODING và chiều dài cấu trúc
+## 12. Using TYPE, OBJECT ENCODING, and Structure Lengths
 
-Một key rất lớn có thể là String hoặc aggregate chứa nhiều phần tử.
+A huge key can be a String or an aggregate holding many elements.
 
 ```redis
 TYPE demo:mem:some-key
@@ -690,9 +690,9 @@ OBJECT ENCODING demo:mem:some-key
 MEMORY USAGE demo:mem:some-key
 ```
 
-Sau khi biết loại key, chọn lệnh đo cardinality:
+Once the type is known, pick the cardinality command:
 
-| Redis data type | Lệnh kiểm tra số phần tử/độ dài |
+| Redis data type | Command to check element count/length |
 | --- | --- |
 | String | `STRLEN key` |
 | Hash | `HLEN key` |
@@ -701,9 +701,9 @@ Sau khi biết loại key, chọn lệnh đo cardinality:
 | Sorted Set | `ZCARD key` |
 | Stream | `XLEN key` |
 
-Redis có thể tối ưu encoding của cấu trúc nhỏ bằng listpack/intset hoặc cấu trúc compact tùy phiên bản. Khi vượt ngưỡng, encoding có thể thay đổi, làm **bytes mỗi phần tử tăng không tuyến tính**.
+Redis can optimize small structure encodings with `listpack`/`intset` or compact forms depending on version. Crossing thresholds triggers encoding conversions, causing **bytes per element to scale non-linearly**.
 
-### 12.1. Một Hash khổng lồ cũng là memory leak
+### 12.1. One Giant Hash Is Also a Memory Leak
 
 ```redis
 HSET demo:mem:customer-index user:1 "..."
@@ -713,24 +713,24 @@ HLEN demo:mem:customer-index
 MEMORY USAGE demo:mem:customer-index
 ```
 
-Dù số key vẫn bằng 1, số field có thể tăng vô hạn. Nếu mỗi field chứa trạng thái của một session đã hết hạn nhưng không bị xóa, đây là **value-level leak**.
+Even while key count stays 1, field count can grow without bound. If each field holds state for an expired session that was never deleted, that is a **value-level leak**.
 
-### 12.2. Stream không có retention mặc định theo ý muốn sản phẩm
+### 12.2. Streams Have No Automatic Product-Aware Retention
 
 ```redis
 XADD demo:mem:events * type click user u1
 XLEN demo:mem:events
 ```
 
-Nếu không có retention/trim, Stream có thể tăng theo số event. Một lựa chọn (chỉ khi nghiệp vụ chấp nhận mất event cũ):
+Without retention/trimming, a Stream grows with event volume. One option (only when business tolerates dropping old events):
 
 ```redis
 XADD demo:mem:events MAXLEN ~ 100000 * type click user u1
 ```
 
-`~` cho phép trim gần đúng để giảm chi phí. Phải xét pending entries, consumer group và nhu cầu replay trước khi trim; không xóa event chỉ để giảm RAM khi workflow chưa xử lý xong.
+`~` enables approximate trimming to lower CPU cost. Check pending entries, consumer groups, and replay needs before trimming; never delete unprocessed events solely to cut RAM.
 
-### 12.3. Sorted Set cần retention theo thời gian hoặc top-N
+### 12.3. Sorted Sets Need Time-Based or Top-N Retention
 
 ```redis
 ZADD demo:mem:scores 12 user:1
@@ -738,21 +738,21 @@ ZADD demo:mem:scores 13 user:2
 ZCARD demo:mem:scores
 ```
 
-Nếu bài toán chỉ cần 1.000 người xếp hạng cao nhất, cần thiết kế giữ top-N hoặc xóa thành viên cũ theo quy tắc nghiệp vụ (ví dụ `ZREMRANGEBYRANK`, `ZREMRANGEBYSCORE`), không để ZSet lớn theo thời gian vô hạn.
+If business logic only needs the top 1,000 ranked users, design top-N retention or purge old entries per business rules (e.g., `ZREMRANGEBYRANK`, `ZREMRANGEBYSCORE`), rather than letting the ZSet grow forever.
 
-### 12.4. Đừng xóa dữ liệu chỉ vì một key to
+### 12.4. Never Delete Data Just Because a Key Is Big
 
-Một Hash 500 MiB có thể là index quan trọng. Trước khi trim/remove:
-- Xác định owner.
-- Xác định người dùng và nghiệp vụ phụ thuộc.
-- Kiểm tra AOF/RDB/backup và thời gian khôi phục.
-- Đặt rule giữ lại bao nhiêu phần tử.
-- Chọn thao tác batch phù hợp để tránh blocking.
-- Chạy test so sánh kết quả ứng dụng trước/sau cleanup.
+A 500 MiB Hash might be a vital index. Before trimming/removing:
+- Identify the owner.
+- Identify dependent users and workflows.
+- Check AOF/RDB/backups and recovery times.
+- Define retention rules for how much to keep.
+- Use batched operations to avoid blocking.
+- Test application outputs before/after cleanup.
 
-## 13. redis-cli --bigkeys, --memkeys và --keystats
+## 13. redis-cli --bigkeys, --memkeys, and --keystats
 
-`redis-cli` có các chế độ điều tra keyspace:
+`redis-cli` includes keyspace inspection modes:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6379 --bigkeys
@@ -760,40 +760,40 @@ redis-cli -h 127.0.0.1 -p 6379 --memkeys
 redis-cli -h 127.0.0.1 -p 6379 --keystats
 ```
 
-Tính năng `--keystats` có trong những phiên bản `redis-cli` mới, không nên giả định mọi binary cũ hỗ trợ. Kiểm tra `redis-cli --help` trên công cụ đang dùng; lệnh chỉ là ví dụ quan sát, không phải lệnh bắt buộc phải chạy.
+`--keystats` exists in newer `redis-cli` releases; do not assume older binaries support it. Check `redis-cli --help` on your actual tool; these are diagnostic examples, not mandatory commands.
 
 ### 13.1. --bigkeys
 
-Dò các key lớn theo kích thước logic/độ dài của từng data type, và tóm tắt phân bố theo kiểu dữ liệu. Nó giúp phát hiện:
-- String dài bất thường.
-- Hash có quá nhiều field.
-- Set có quá nhiều thành viên.
-- Stream/Sorted Set dài bất thường.
+Scans for large keys by logical size/length per data type and summarizes type distributions. Helps spot:
+- Abnormally long Strings.
+- Hashes with excessive fields.
+- Sets with excessive members.
+- Abnormally long Streams/Sorted Sets.
 
 ### 13.2. --memkeys
 
-Dò kích thước bộ nhớ ước tính theo key, giúp ưu tiên các key chiếm nhiều RAM. Một key có payload ngắn vẫn có overhead lớn; so `--memkeys` với `--bigkeys` sẽ bộc lộ sự khác biệt đó.
+Measures estimated memory per key, helping prioritize keys consuming the most RAM. A key with a short payload can still have high overhead; comparing `--memkeys` with `--bigkeys` exposes that gap.
 
 ### 13.3. --keystats
 
-Ở phiên bản CLI hỗ trợ, cung cấp số liệu phân phối kích thước và key nổi bật, kết hợp góc nhìn số key/kích thước với memory consumption.
+In supported CLI versions, reports size distributions and prominent keys, combining key counts/sizes with memory consumption.
 
-### 13.4. Không quét production vô hạn
+### 13.4. Do Not Scan Production Unboundedly
 
-Các chế độ trên dùng SCAN nhưng vẫn phát sinh **nhiều lệnh**. Với hàng chục triệu key:
-- Chạy trong cửa sổ thấp tải, có thông báo vận hành.
-- Dùng giới hạn tốc độ, cân nhắc tùy chọn `-i` của redis-cli.
-- Dùng credential chỉ đọc phù hợp (một số lệnh cần quyền cao hơn).
-- Tránh in key name có PII/token vào log công khai.
-- Trên Cluster, công cụ có thể chỉ quét node được kết nối; phải xác minh phạm vi thực của phiên bản CLI.
+These modes use `SCAN` yet still issue **many commands**. With tens of millions of keys:
+- Run during off-peak windows with ops notification.
+- Rate-limit using `redis-cli`'s `-i` interval option.
+- Use appropriate read-only credentials (some commands need higher privileges).
+- Avoid printing key names holding PII/tokens to public logs.
+- On Cluster, the tool may scan only the connected node; verify actual scope of your CLI version.
 
-### 13.5. Không lạm dụng MONITOR và KEYS
+### 13.5. Do Not Abuse MONITOR and KEYS
 
-`MONITOR` phản ánh stream command và có thể gây overhead/tiết lộ payload nhạy cảm; `KEYS *` có thể chặn Redis trong một khoảng đáng kể nếu keyspace lớn. Để điều tra dài hạn, ưu tiên metrics ứng dụng, snapshot `INFO` và scan theo nhịp kiểm soát.
+`MONITOR` streams live commands and can cause heavy overhead/leak sensitive payloads; `KEYS *` can stall Redis noticeably on large keyspaces. For ongoing investigation, prefer application metrics, `INFO` snapshots, and rate-limited scans.
 
-## 14. Phân loại leak theo namespace và chủ sở hữu
+## 14. Classifying Leaks by Namespace and Owner
 
-Một Redis dùng chung nhiều service dễ rơi vào tình huống “nobody owns this prefix”:
+A Redis shared across services easily falls into the "nobody owns this prefix" trap:
 
 ```text
 cache:product:*
@@ -805,95 +805,95 @@ analytics:visitor:*
 tenant:{id}:*
 ```
 
-Tạo bảng **key contract**:
+Maintain a **key contract** table:
 
-| Namespace | Owner | Mục đích | TTL/retention mong đợi | Giới hạn cardinality |
+| Namespace | Owner | Purpose | Expected TTL/retention | Cardinality bound |
 | --- | --- | --- | --- | --- |
-| `cache:product:*` | Catalog | Cache dữ liệu sản phẩm | 1 giờ, có invalidation | Theo số sản phẩm truy cập gần đây |
-| `session:web:*` | Identity | Session đăng nhập | 30 phút idle + absolute max | Theo số session hợp lệ |
-| `rate:login:*` | Auth | Rate limit tạm | Theo cửa sổ rate limit | Theo IP/user/window hợp lệ |
-| `job:result:*` | Worker | Kết quả job đã hoàn tất | 24 giờ sau hoàn thành | Theo số job hoàn tất/ngày |
-| `stream:notification:*` | Events | Event log | Theo retention/replay SLA | Theo bytes/entries và consumer lag |
+| `cache:product:*` | Catalog | Product data cache | 1 hour, with invalidation | By recently accessed products |
+| `session:web:*` | Identity | Login session | 30 min idle + absolute max | By active valid sessions |
+| `rate:login:*` | Auth | Temporary rate limit | By rate-limit window | By valid IP/user/window |
+| `job:result:*` | Worker | Completed job result | 24 hours post-completion | By completed jobs/day |
+| `stream:notification:*` | Events | Event log | Per retention/replay SLA | By bytes/entries and consumer lag |
 
-**Các con số là ví dụ thiết kế**, không áp mặc định cho dữ liệu thực.
+**Numbers are design examples**, not universal defaults for real data.
 
-### 14.1. Đếm key theo prefix bằng SCAN
+### 14.1. Counting Keys Per Prefix with SCAN
 
-Với một namespace tạm nhỏ:
+For a small temporary namespace:
 
 ```redis
 SCAN 0 MATCH "session:web:*" COUNT 200
 ```
 
-Bộ đếm chuẩn phải lặp cursor tới 0, xử lý duplicate và churn. Nếu chỉ lấy một lần `SCAN 0`, đó là **mẫu**, không phải tổng số key của prefix.
+Accurate counters must iterate until cursor 0 while handling duplicates and churn. Running a single `SCAN 0` gives a **sample**, not the prefix total.
 
-### 14.2. Tỷ lệ không TTL theo prefix
+### 14.2. No-TTL Ratio Per Prefix
 
-Định nghĩa:
+Define:
 
 \[
 noTTL\_rate(prefix)=
 \frac{keys\_without\_expire}{existing\_keys\_sampled}
 \]
 
-Nếu 90% key `session:web:*` đáng lẽ có TTL 30 phút nhưng 40% mẫu trả `TTL=-1`, đây là tín hiệu mạnh cần điều tra.
+If 90% of `session:web:*` keys ought to have a 30-minute TTL yet 40% of sampled keys return `TTL=-1`, that is a strong signal to investigate.
 
-Trong khi đó, 100% key `catalog:config:*` không TTL có thể hoàn toàn đúng thiết kế.
+Meanwhile, 100% of `catalog:config:*` keys lacking TTL can be completely by design.
 
-### 14.3. Đo theo “cohort ngày tạo”
+### 14.3. Measuring by "Creation-Day Cohort"
 
-Nếu producer gắn metadata creation timestamp (ở key riêng, value hoặc metrics):
-- Key được tạo ngày D.
-- Bao nhiêu phần trăm còn tồn tại sau D+1, D+7, D+30?
-- Giá trị trung bình/95th percentile sau mỗi mốc?
-- Có những key không bao giờ đi vào cleanup path?
+If producers attach creation timestamps (in separate keys, values, or metrics):
+- Keys created on day D.
+- What percentage survive at D+1, D+7, D+30?
+- Mean/95th percentile values at each milestone?
+- Are some keys never entering cleanup paths?
 
-Cohort giúp phát hiện leak **ngay cả khi số key đang ổn định do eviction**.
+Cohorts detect leaks **even while key count stays flat due to eviction**.
 
-### 14.4. Chi phí bảo mật và cardinality nhãn metrics
+### 14.4. Security Cost and Metric Label Cardinality
 
-Không đẩy key name, userId, sessionId, requestId hoặc tenantId động vào **label Prometheus** cho mọi key: làm nổ cardinality metrics. Thay vào đó, dùng prefix/owner/type/DB/shard và sampling, bảo vệ PII.
+Never push dynamic key names, `userId`, `sessionId`, `requestId`, or `tenantId` into **Prometheus labels** for every key: it causes metric cardinality explosion. Instead use prefix/owner/type/DB/shard and sampling while protecting PII.
 
-## 15. Phân biệt rò rỉ dữ liệu với fragmentation và bộ đệm
+## 15. Distinguishing Data Leaks from Fragmentation and Buffers
 
-Một bảng điều tra nhanh:
+Quick investigation table:
 
-| Triệu chứng | Đọc gì trước | Khả năng cao |
+| Symptom | Check first | High likelihood |
 | --- | --- | --- |
-| `db0:keys` tăng, TTL coverage thấp | `INFO keyspace` + SCAN prefix/TTL | Quên expire hoặc cleanup |
-| `DBSIZE` ổn định, `used_memory_dataset` tăng | MEMORY USAGE, HLEN/XLEN/ZCARD | Aggregate/value phình to |
-| `used_memory` giảm, `used_memory_rss` vẫn cao | Peak/allocator RSS/fragmentation | Allocator giữ pages/fragmentation |
-| `used_memory_overhead` tăng mạnh | MEMORY STATS, client/replication buffer fields | Overhead, không nhất thiết leak key |
-| `evicted_keys` tăng, keys count không đổi | `INFO stats`, maxmemory policy | Eviction che tốc độ tạo key |
-| `expired_keys` thấp, số key temporary tăng | TTL coverage và producer metrics | Expiration không được đặt/refresh sai |
-| COW/RSS tăng lúc BGSAVE | `INFO persistence`, RSS, fork/COW | Snapshot overhead tạm |
-| Một shard đầy, shard khác nhàn | INFO từng primary, hash slot distribution | Skew/hot tenant |
+| `db0:keys` rising, low TTL coverage | `INFO keyspace` + prefix/TTL `SCAN` | Missing expiration or cleanup |
+| `DBSIZE` flat, `used_memory_dataset` rising | `MEMORY USAGE`, `HLEN`/`XLEN`/`ZCARD` | Aggregate/value bloat |
+| `used_memory` drops, `used_memory_rss` stays high | Peak/allocator RSS/fragmentation | Allocator retaining pages/fragmentation |
+| `used_memory_overhead` surges | `MEMORY STATS`, client/replication buffer fields | Overhead, not necessarily key leak |
+| `evicted_keys` rising, key count flat | `INFO stats`, maxmemory policy | Eviction masking key creation rate |
+| `expired_keys` low, temp keys rising | TTL coverage and producer metrics | Expiration not set or broken refresh |
+| COW/RSS climbs during `BGSAVE` | `INFO persistence`, RSS, fork/COW | Temporary snapshot overhead |
+| One shard full, others idle | Per-primary `INFO`, hash slot distribution | Skew/hot tenant |
 
-### 15.1. Fragmentation có nhất thiết phải “chữa” không?
+### 15.1. Must Fragmentation Always Be "Fixed"?
 
-Không phải mọi tỷ lệ fragmentation cao là sự cố. Nếu Redis vừa giải phóng nhiều key sau một đỉnh sử dụng lớn, allocator có thể giữ pages để tái sử dụng. Hãy xét:
-- RSS tuyệt đối còn trong host budget không?
-- `allocator_frag_bytes` và `allocator_rss_bytes` lớn thế nào?
-- `used_memory_peak` vừa giảm hay vẫn tăng?
-- Có OOM/cgroup limit hoặc latency không?
-- RAM còn đủ cho BGSAVE và failover không?
+Not every high fragmentation ratio is an incident. If Redis just freed many keys after a large usage peak, the allocator may retain pages for reuse. Check:
+- Does absolute RSS still fit within the host budget?
+- How large are `allocator_frag_bytes` and `allocator_rss_bytes`?
+- Did `used_memory_peak` drop or keep rising?
+- Are there OOM/cgroup limits or latency issues?
+- Is there enough RAM for `BGSAVE` and failover?
 
-Không restart production chỉ để giảm RSS trên dashboard mà chưa có kế hoạch backup/HA.
+Never restart production solely to make dashboard RSS look smaller without a backup/HA plan.
 
-### 15.2. Active defragmentation không thay thế việc sửa leak
+### 15.2. Active Defragmentation Does Not Replace Fixing Leaks
 
-Redis có tính năng **active defragmentation** ở những build/cấu hình phù hợp. Nó giúp xử lý phân mảnh allocator trong những điều kiện nhất định nhưng có CPU cost; không làm key không TTL tự biến mất và không giảm cardinality của Hash vô hạn.
+Redis has **active defragmentation** on applicable builds/configs. It helps resolve allocator fragmentation under certain conditions yet costs CPU; it will not make non-TTL keys vanish or shrink unbounded Hashes.
 
-Khi định dùng, đánh giá hiệu quả qua metrics và load test, không bật chỉ để làm đẹp một ratio.
+When evaluating it, measure effectiveness via metrics and load tests rather than enabling it just to beautify a ratio.
 
-## 16. Dự báo dung lượng bắt đầu từ hai câu hỏi độc lập
+## 16. Capacity Forecasting Starts with Two Independent Questions
 
-Có hai câu hỏi khác nhau:
+Two distinct questions:
 
-1. **Bao nhiêu bytes Redis sẽ cần để lưu dataset theo vòng đời dự kiến?**
-2. **Máy chủ/container cần bao nhiêu RAM thực tế để Redis hoạt động an toàn khi có replication, persistence và traffic?**
+1. **How many bytes will Redis need to store the dataset over its expected lifecycle?**
+2. **How much physical RAM does the host/container need for Redis to run safely with replication, persistence, and traffic?**
 
-Câu (1) liên quan cardinality, TTL, size và overhead; câu (2) còn phụ thuộc RSS, fragmentation, COW, client buffers, workload và các tiến trình khác.
+Question (1) involves cardinality, TTLs, sizes, and overhead; question (2) also depends on RSS, fragmentation, COW, client buffers, workloads, and co-located processes.
 
 ```text
        Traffic / unique entities / request rate
@@ -922,111 +922,111 @@ Câu (1) liên quan cardinality, TTL, size và overhead; câu (2) còn phụ thu
                   Capacity plan
 ```
 
-Đây là mô hình **ước lượng**, không phải hàm Redis có thể tự trả một con số RPO/RAM lý tưởng.
+This is an **estimation** model, not a Redis function returning one ideal RPO/RAM figure.
 
-### 16.1. Các đại lượng tối thiểu
+### 16.1. Minimum Variables
 
-| Biến | Đơn vị | Định nghĩa |
+| Variable | Unit | Definition |
 | --- | --- | --- |
-| `K(t)` | keys | Số key còn tồn tại tại thời điểm t |
-| `λ(t)` | keys/giây | Tốc độ tạo key mới |
-| `μ(t)` | keys/giây | Tốc độ key bị xóa/expired/evicted |
-| `L` | giây | Thời gian sống trung bình có ý nghĩa của key |
-| `S` | bytes/key | Kích thước key trung bình theo `MEMORY USAGE` hoặc mẫu đáng tin |
-| `M_dataset(t)` | bytes | Dung lượng dataset tính từ cardinality và kích thước |
-| `M_overhead(t)` | bytes | Phần quản lý/buffer được Redis đo |
-| `M_used(t)` | bytes | `used_memory` trên Redis |
-| `M_rss(t)` | bytes | RSS theo OS/`used_memory_rss` |
-| `M_limit` | bytes | `maxmemory` hiệu lực theo từng instance |
-| `H` | bytes | Headroom RAM cho peak/copy-on-write/OS và safety |
+| `K(t)` | keys | Surviving keys at time `t` |
+| `λ(t)` | keys/second | Rate of creating new keys |
+| `μ(t)` | keys/second | Rate of keys deleted/expired/evicted |
+| `L` | seconds | Effective average key lifetime |
+| `S` | bytes/key | Average key size via `MEMORY USAGE` or trusted sample |
+| `M_dataset(t)` | bytes | Dataset volume from cardinality and size |
+| `M_overhead(t)` | bytes | Management/buffer overhead measured by Redis |
+| `M_used(t)` | bytes | `used_memory` in Redis |
+| `M_rss(t)` | bytes | OS RSS / `used_memory_rss` |
+| `M_limit` | bytes | Effective `maxmemory` per instance |
+| `H` | bytes | RAM headroom for peaks/copy-on-write/OS and safety |
 
-Dấu `t` biểu diễn thời điểm, không phải một lệnh Redis.
+The symbol `t` denotes time, not a Redis command.
 
-### 16.2. Mô hình tăng trưởng key thuần
+### 16.2. Pure Key Growth Model
 
-Trong một khoảng đo ngắn:
+Over a short measurement interval:
 
 \[
 \Delta K \approx created\_keys - deleted\_keys - expired\_keys - evicted\_keys
 \]
 
-Đây là mô hình kế toán logic. Redis không có một counter chuẩn đơn giản báo chính xác `created_keys` theo prefix. Để đo đúng nguồn tạo, cần instrumentation ở producer hoặc suy từ số key/metrics theo nhiều mốc, lưu ý cập nhật key cũ không làm tăng cardinality.
+This is a logical accounting model. Redis lacks a simple built-in counter reporting exact `created_keys` per prefix. To measure creation sources accurately, instrument producers or infer from key counts/metrics across multiple points, noting that updating existing keys does not raise cardinality.
 
-### 16.3. Khi eviction xảy ra, mô hình nhìn số key có thể sai
+### 16.3. When Eviction Occurs, Key-Count Models Can Mislead
 
-Nếu Redis luôn eviction khi đụng maxmemory:
+If Redis continuously evicts upon hitting `maxmemory`:
 
 ```text
-Mỗi phút: tạo 5.000 key
-Mỗi phút: evict khoảng 5.000 key
+Every minute: 5,000 keys created
+Every minute: ~5,000 keys evicted
 
-DBSIZE gần như không đổi.
-Số key vô ích được tạo vẫn cao.
+DBSIZE stays nearly flat.
+Wasteful key creation stays high.
 ```
 
-Dự báo chỉ dựa trên `DBSIZE` sẽ bỏ sót vấn đề cache churn và rủi ro hit ratio. Hãy thêm **creation rate từ ứng dụng** và **eviction rate từ Redis**.
+Forecasting from `DBSIZE` alone misses cache churn and hit-ratio risks. Include **application creation rate** and **Redis eviction rate**.
 
-## 17. Ước lượng theo “arrival rate × lifetime”
+## 17. Estimating via "Arrival Rate × Lifetime"
 
-Khi key mới đến với tốc độ ổn định và có thời gian sống hữu hạn, có thể dùng ý tưởng gần với **Little's Law**:
+When new keys arrive at a steady rate with finite lifetimes, use **Little's Law** intuition:
 
 \[
 K_{\mathrm{steady}} \approx \lambda \times L
 \]
 
-trong đó:
-- `λ`: số key mới **duy nhất** mỗi giây.
-- `L`: thời gian trung bình một key còn nằm trong hệ.
-- `K_steady`: số key tồn tại cùng lúc khi hệ ổn định.
+where:
+- `λ`: **unique** new keys per second.
+- `L`: average time a key stays in the system.
+- `K_steady`: concurrent live keys at steady state.
 
-### 17.1. Ví dụ session TTL 30 phút
+### 17.1. 30-Minute Session TTL Example
 
-Giả sử ứng dụng sinh 100 session key mới/giây; mỗi key tồn tại khoảng 1.800 giây và không renew:
+Suppose an app generates 100 new session keys/second; each lives ~1,800 seconds without renewal:
 
 \[
 K \approx 100 \times 1800 = 180000\ \text{keys}
 \]
 
-Nếu mẫu `MEMORY USAGE` cho thấy trung bình 600 bytes/key:
+If `MEMORY USAGE` samples average 600 bytes/key:
 
 \[
 M_{\mathrm{keys}} \approx 180000 \times 600
 =108000000\ \text{bytes}
 \]
 
-Tức khoảng **108 MB** theo đơn vị thập phân, chưa bao gồm mọi overhead/RSS ngoài key và chưa tính biến động traffic.
+That is about **108 MB** (decimal units), before counting other non-key overhead/RSS or traffic variance.
 
-### 17.2. Nếu quên TTL?
+### 17.2. What If TTL Is Forgotten?
 
-Cùng tốc độ 100 key/giây, sau bảy ngày:
+At the same 100 keys/second rate, after seven days:
 
 \[
 K_{7d} = 100 \times 7 \times 24 \times 3600
 =60480000\ \text{keys}
 \]
 
-Với 600 bytes/key:
+At 600 bytes/key:
 
 \[
 M_{7d}\approx36.288\ \text{GB}
 \]
 
-Trong khi có TTL 30 phút thì chỉ khoảng **108 MB** tại steady state. Đây là lý do một lỗi nhỏ ở vòng đời key có thể tạo khác biệt rất lớn.
+Whereas with a 30-minute TTL, steady state was only about **108 MB**. That shows how a small lifecycle bug creates an enormous difference.
 
-### 17.3. Điều kiện cần để dùng công thức
+### 17.3. Conditions Required to Use This Formula
 
-- `λ` là tốc độ **tạo key duy nhất**, không phải tổng số lệnh `SET`.
-- Lifetime phải tính cả việc renew TTL.
-- Không có eviction đáng kể làm giảm key trước thời điểm expiry trong model.
-- Kích thước mỗi key được lấy mẫu tương đối đại diện.
-- Traffic phải ổn định đủ lâu để đạt steady state.
-- Không có các nhóm khách hàng cực lớn làm độ phân bố lệch mạnh.
+- `λ` is the **unique key creation** rate, not total `SET` commands.
+- Lifetime includes TTL renewals.
+- No significant eviction drops keys prior to expiry in the model.
+- Key sizes are sampled representatively.
+- Traffic stays stable long enough to reach steady state.
+- No huge customer cohorts heavily skew distributions.
 
-Nếu dữ liệu có retention nhiều lớp hoặc tốc độ thay đổi theo giờ, cần mô hình theo cohort/thời gian thay vì chỉ dùng một `λ` bình quân.
+If data has multi-tiered retention or hourly rate swings, model by cohort/time rather than a single mean `λ`.
 
-## 18. Công thức dự báo memory theo nhiều namespace
+## 18. Multi-Namespace Memory Forecasting Formula
 
-Một Redis thực tế có nhiều nhóm key:
+A real Redis instance holds multiple key groups:
 
 \[
 M_{\mathrm{dataset}}(t)
@@ -1035,172 +1035,172 @@ M_{\mathrm{dataset}}(t)
 K_i(t)\times\overline{S_i}(t)
 \]
 
-Trong đó `i` là namespace/type/cohort và `S_i` là memory bytes/key được đo tương ứng.
+Where `i` is namespace/type/cohort and `S_i` is the corresponding measured memory bytes/key.
 
-Ví dụ:
+Example:
 
-| Namespace | Số key | Bytes/key (trung bình mẫu) | Ước lượng |
+| Namespace | Key count | Bytes/key (sample avg) | Estimate |
 | --- | ---: | ---: | ---: |
-| `cache:product:*` | 500.000 | 900 | 450 MB |
-| `session:web:*` | 200.000 | 650 | 130 MB |
-| `rate:login:*` | 300.000 | 110 | 33 MB |
-| `job:result:*` | 100.000 | 1.500 | 150 MB |
-| **Tổng ước lượng keys** | **1.100.000** | — | **763 MB** |
+| `cache:product:*` | 500,000 | 900 | 450 MB |
+| `session:web:*` | 200,000 | 650 | 130 MB |
+| `rate:login:*` | 300,000 | 110 | 33 MB |
+| `job:result:*` | 100,000 | 1,500 | 150 MB |
+| **Total estimated keys** | **1,100,000** | — | **763 MB** |
 
-Cần kiểm chứng so với `used_memory_dataset`, không kỳ vọng khớp tuyệt đối vì:
-- Sampling có sai số.
-- Các key thay đổi trong lúc scan.
-- Một số Redis overhead có thể được phân loại khác.
-- Kích thước key phụ thuộc data encoding, allocator, key length, cardinality.
-- Một số Redis module/index có memory không quy đổi đơn giản thành per-key của nhóm đã quét.
+Cross-check against `used_memory_dataset`, without expecting an exact match because:
+- Sampling has error.
+- Keys mutate mid-scan.
+- Some Redis overhead is classified differently.
+- Key size depends on data encoding, allocator, key length, and cardinality.
+- Some Redis modules/indexes hold memory not trivially attributed per scanned key.
 
-### 18.1. Kích thước trung bình dễ bị méo bởi key cực lớn
+### 18.1. Mean Size Is Easily Skewed by Giant Keys
 
-Giả sử:
-- 999 key kích thước 100 bytes.
-- 1 key kích thước 50 MB.
+Suppose:
+- 999 keys of 100 bytes.
+- 1 key of 50 MB.
 
-Median key chỉ 100 bytes, nhưng tổng RAM chủ yếu do **một key**.
+Median key size is only 100 bytes, yet total RAM is dominated by **one key**.
 
-Vì vậy, nên theo dõi:
+Therefore track:
 - Mean bytes/key.
 - Median/P50.
 - P95/P99.
 - Top-N keys.
-- Tổng bytes theo type/prefix.
-- Tổng `MEMORY USAGE` ước lượng (cùng phạm vi sampling).
+- Total bytes by type/prefix.
+- Estimated total `MEMORY USAGE` (within same sampling scope).
 
-Không lập dự báo chỉ từ median mà bỏ qua heavy tail.
+Never forecast from medians alone while ignoring heavy tails.
 
-### 18.2. Phân bố type có thể thay đổi theo sản phẩm
+### 18.2. Type Distributions Can Shift with Releases
 
-Một lần deploy từ `SET session:<id> JSON` sang một Hash duy nhất `HSET sessions:<id> payload` có thể làm số top-level key giảm mạnh, nhưng kích thước key Hash tăng. So sánh số key trước/sau mà không xem data type là thiếu ngữ cảnh.
+Deploying a change from `SET session:<id> JSON` to a single Hash `HSET sessions:<id> payload` can drop top-level key count sharply while increasing Hash key size. Comparing key counts before/after without data types lacks context.
 
-## 19. Dự báo tuyến tính từ chuỗi thời gian
+## 19. Linear Forecasting from Time Series
 
-Nếu dữ liệu tăng gần tuyến tính trong một cửa sổ ổn định:
+If data grows roughly linearly over a stable window:
 
 \[
 g = \frac{M(t_2)-M(t_1)}{t_2-t_1}
 \]
 
-với `g` là số bytes tăng **trung bình trên một ngày/giờ**.
+where `g` is the **average bytes added per day/hour**.
 
-Dự báo:
+Forecast:
 
 \[
 M(t+\Delta t)\approx M(t)+g\times\Delta t
 \]
 
-Thời gian đến ngưỡng `T`:
+Time until threshold `T`:
 
 \[
 days\_to\_limit \approx \frac{T-M(t)}{g}
 \]
 
-chỉ khi `g>0`, `M(t)<T`, và các giả định về trend còn đúng.
+valid only when `g>0`, `M(t)<T`, and trend assumptions hold.
 
-### 19.1. Ví dụ năng lực còn lại
+### 19.1. Remaining Capacity Example
 
-Một Redis primary có:
+A Redis primary has:
 - `maxmemory = 6 GiB`.
-- `used_memory` đầu tuần = 3,6 GiB.
-- `used_memory` sau 7 ngày = 4,3 GiB.
-- Ngưỡng cảnh báo sớm theo policy = 80% maxmemory = 4,8 GiB.
+- `used_memory` start of week = 3.6 GiB.
+- `used_memory` after 7 days = 4.3 GiB.
+- Early warning threshold per policy = 80% maxmemory = 4.8 GiB.
 
-Ước tính tốc độ tăng:
-
-\[
-g=\frac{4.3-3.6}{7}=0.1\ \text{GiB/ngày}
-\]
-
-Thời gian đến ngưỡng:
+Estimated growth rate:
 
 \[
-days=\frac{4.8-4.3}{0.1}=5\ \text{ngày}
+g=\frac{4.3-3.6}{7}=0.1\ \text{GiB/day}
 \]
 
-**Kết luận mô phỏng:** nếu xu hướng không đổi và chưa bị eviction/cleanup ảnh hưởng, primary này có thể vượt ngưỡng cảnh báo 80% sau khoảng **5 ngày**.
+Time to threshold:
 
-### 19.2. Vì sao không được báo “5 ngày nữa Redis sẽ crash”?
+\[
+days=\frac{4.8-4.3}{0.1}=5\ \text{days}
+\]
 
-Vì:
-- `maxmemory` không phải RAM vật lý.
-- Eviction có thể làm đường used_memory chững lại nhưng làm giảm hit ratio.
-- Cleanup/TTL có thể giảm mức tăng.
-- Traffic cuối tuần, marketing, release có thể tăng/giảm đột ngột.
-- RSS và BGSAVE có thể chạm host OOM **trước** khi used_memory tới maxmemory.
-- Cấu hình `noeviction` có thể trả lỗi OOM trước khi process crash.
+**Simulation conclusion:** if the trend holds without eviction/cleanup intervention, this primary may cross the 80% warning threshold in roughly **5 days**.
 
-Dự báo phải nêu rõ **ngưỡng**, **metric**, **phạm vi node**, **assumption** và **confidence**, không đưa một timestamp chính xác giả tạo.
+### 19.2. Why Must You Not Report "Redis Will Crash in 5 Days"?
 
-### 19.3. Nếu tốc độ tăng bằng 0 hoặc âm
+Because:
+- `maxmemory` is not physical RAM.
+- Eviction may flatten the `used_memory` curve while degrading hit ratio.
+- Cleanup/TTL may curb growth.
+- Weekend traffic, marketing, or releases can shift load suddenly.
+- RSS and `BGSAVE` can hit host OOM **before** `used_memory` reaches `maxmemory`.
+- `noeviction` may return OOM errors before the process crashes.
 
-Không được chia cho 0 hoặc báo một số âm ngày. Cách diễn giải:
-- `g=0`: không có xu hướng chạm ngưỡng bằng tuyến tính trong cửa sổ vừa đo.
-- `g<0`: memory đang giảm; điều tra xem do TTL, eviction, cleanup hay thay đổi workload.
-- Gần ngưỡng dù `g≤0`: vẫn phải đánh giá **peak và headroom**, không kết luận an toàn tuyệt đối.
+Forecasts must state **threshold**, **metric**, **node scope**, **assumptions**, and **confidence**, rather than presenting a fabricated exact crash timestamp.
 
-## 20. Dự báo theo mùa, campaign và tăng trưởng tenant
+### 19.3. If Growth Rate Is Zero or Negative
 
-Một cửa sổ 7 ngày tuyến tính không đủ khi hệ thống có:
-- Lưu lượng khác nhau ngày thường và cuối tuần.
-- Campaign hoặc flash sale gấp 10 lần traffic.
-- Batch import hàng triệu product/user.
-- Tenant lớn thêm dữ liệu bất thường.
-- Rollout một phiên bản JSON payload dài gấp đôi.
-- Tăng retention từ 7 ngày lên 30 ngày.
-- Migration từ Hash compact sang encoding khác.
-- Cache warming và cold start sau failover.
+Never divide by 0 or report negative days. Interpret:
+- `g=0`: no linear trend toward the threshold in the measured window.
+- `g<0`: memory is shrinking; check whether due to TTL, eviction, cleanup, or workload shift.
+- Near threshold even when `g≤0`: still evaluate **peaks and headroom**; never conclude absolute safety.
 
-### 20.1. Ba kịch bản dung lượng
+## 20. Seasonal, Campaign, and Tenant-Growth Forecasting
 
-| Kịch bản | Assumption | Cách dùng |
+A 7-day linear window falls short when systems experience:
+- Weekday vs. weekend traffic shifts.
+- Campaigns or flash sales at 10× traffic.
+- Batch imports of millions of products/users.
+- Large tenants adding abnormal volumes.
+- Rolling out a JSON payload twice as long.
+- Extending retention from 7 days to 30 days.
+- Migrating from compact Hashes to another encoding.
+- Cache warming and cold starts after failover.
+
+### 20.1. Three Capacity Scenarios
+
+| Scenario | Assumption | Usage |
 | --- | --- | --- |
-| **Base** | Traffic/size hiện tại, TTL vận hành đúng | Ước lượng thông thường |
-| **High growth** | Arrival rate tăng 2×, retention giữ nguyên | Dự báo khi mở rộng người dùng |
-| **Leak / regression** | 20% namespace temporary mất TTL hoặc size tăng đột biến | Kiểm tra cảnh báo và giới hạn |
+| **Base** | Current traffic/sizes, TTL working properly | Normal estimation |
+| **High growth** | Arrival rate 2×, retention unchanged | User-expansion planning |
+| **Leak / regression** | 20% of temp namespace loses TTL or sizes spike | Testing alerts and limits |
 
-Không lấy trung bình ba kịch bản rồi gọi đó là “dự báo an toàn”. Kế hoạch khả dụng phải xét kịch bản xấu phù hợp xác suất/impact.
+Never average the three scenarios and call it a "safe forecast". Availability plans must cover severe scenarios weighted by probability/impact.
 
-### 20.2. Ước lượng theo cohort
+### 20.2. Cohort-Based Estimation
 
-Với `A_d` là số key tạo ngày d và `p_{d,t}` là tỷ lệ còn tồn tại ngày t:
+Let `A_d` be keys created on day `d` and `p_{d,t}` be the fraction surviving on day `t`:
 
 \[
 K_t \approx \sum_{d\leq t} A_d\cdot p_{d,t}
 \]
 
-Đây là phương pháp phù hợp khi:
-- Key có tuổi sống khác nhau giữa các nhóm.
-- Một nhóm được renew TTL thường xuyên.
-- Dữ liệu dài hạn có retention 30/90 ngày.
-- Chương trình tăng trưởng khách hàng không tuyến tính.
+This fits when:
+- Key lifetimes differ across groups.
+- One group frequently renews TTL.
+- Long-term data has 30/90-day retention.
+- Customer growth is non-linear.
 
-Từ log/metrics ứng dụng, lưu thống kê **đã aggregate**, tránh ghi tên từng session/user nhạy cảm vào hệ thống metrics.
+From app logs/metrics, store **aggregated** statistics and avoid exporting raw sensitive session/user names into metric systems.
 
-### 20.3. Chọn cửa sổ đo và bất thường
+### 20.3. Choosing Measurement Windows and Spotting Anomalies
 
-Để làm forecast:
-1. Thu memory mỗi 30–60 giây hoặc theo nhịp phù hợp.
-2. Aggregate theo giờ/ngày.
-3. Tách ngày có deploy, backup, failover, migration.
-4. So các ngày cùng giờ/thứ.
-5. Dùng slope từ cửa sổ 7/14/30 ngày và so với nhau.
-6. Tạo cảnh báo khi slope tăng gấp nhiều lần baseline.
-7. Sau phát hiện bất thường, điều tra prefix/type trước khi mở rộng RAM.
+For forecasting:
+1. Collect memory every 30–60 seconds or at an appropriate cadence.
+2. Aggregate hourly/daily.
+3. Exclude days with deployments, backups, failovers, or migrations.
+4. Compare matching hours/days of week.
+5. Compare slopes from 7/14/30-day windows against each other.
+6. Alert when slope jumps multiples above baseline.
+7. Upon anomaly detection, investigate prefix/type before scaling RAM.
 
-Một cách robust là dùng median tốc độ tăng theo ngày và đo độ phân tán, không để một đợt nạp cache ngắn phá toàn bộ xu hướng.
+A robust approach uses median daily growth rates and measures dispersion so a brief cache-warming spike does not distort the whole trend.
 
-## 21. Tính headroom: maxmemory không phải trần RSS
+## 21. Calculating Headroom: maxmemory Is Not the RSS Ceiling
 
-Hai bất biến cần cân nhắc riêng:
+Two invariants must be evaluated separately:
 
 \[
 M_{\mathrm{eviction\_accounted}} < maxmemory
 \]
 
-và
+and
 
 \[
 RSS_{\mathrm{peak}} + COW_{\mathrm{peak}}
@@ -1208,90 +1208,90 @@ RSS_{\mathrm{peak}} + COW_{\mathrm{peak}}
 < RAM_{\mathrm{available}}
 \]
 
-Vế thứ nhất liên quan cơ chế eviction/OOM; vế thứ hai liên quan an toàn host/container khi có background persistence và biến động hệ điều hành.
+The first governs eviction/OOM mechanics; the second governs host/container safety during background persistence and OS variance.
 
 ### 21.1. mem_not_counted_for_evict
 
-Redis có `mem_not_counted_for_evict`, chủ yếu thể hiện một số bộ đệm AOF/replication **không được cộng vào phép tính eviction**.
+Redis exposes `mem_not_counted_for_evict`, primarily representing certain AOF/replication buffers **excluded from eviction math**.
 
-Một cách diễn giải gần đúng:
+Approximate interpretation:
 
 \[
 M_{\mathrm{eviction\_accounted}}
 \approx used\_memory - mem\_not\_counted\_for\_evict
 \]
 
-Không phải mọi byte RSS đều được tính trong `maxmemory`, và thành phần này có thể biến động theo write/replication lag. Hãy dùng chính số liệu Redis cung cấp và đánh giá dư địa buffer.
+Not every RSS byte is counted against `maxmemory`, and this component fluctuates with writes/replication lag. Use Redis's own metrics and assess buffer slack.
 
-### 21.2. Ví dụ budget RAM host
+### 21.2. Host RAM Budget Example
 
-Giả sử host có 16 GiB RAM:
+Suppose a host has 16 GiB RAM:
 
-| Thành phần | Peak giả định |
+| Component | Hypothetical peak |
 | --- | ---: |
-| Redis process RSS (đã gồm allocations và một số buffers) | 9 GiB |
-| Memory tăng thêm khi BGSAVE/AOF rewrite COW | 3 GiB |
-| OS, process khác và runtime host | 2 GiB |
+| Redis process RSS (already includes allocations and some buffers) | 9 GiB |
+| Extra memory during `BGSAVE`/AOF rewrite COW | 3 GiB |
+| OS, other processes, and host runtime | 2 GiB |
 | Safety margin | 1 GiB |
-| **Tổng yêu cầu** | **15 GiB** |
+| **Total required** | **15 GiB** |
 
-Với kịch bản này, còn khoảng 1 GiB theo giả định. Nếu memory RSS peak tăng 2 GiB do traffic và COW xảy ra cùng lúc, có nguy cơ OOM.
+Under this scenario, roughly 1 GiB remains. If peak RSS jumps by 2 GiB from concurrent traffic and COW, OOM threatens.
 
-**Không cộng trùng** replication/client buffers nếu chúng đã nằm trong Redis RSS được dùng ở bảng. COW cần được đo theo process/cgroup và hiện tượng thực tế, không lấy một tỷ lệ cố định cho mọi workload.
+**Do not double-count** replication/client buffers already included in the Redis RSS figure in the table. COW must be measured per process/cgroup and real incidents, not estimated with a universal fixed percentage.
 
-### 21.3. Vì sao BGSAVE/AOF rewrite quan trọng?
+### 21.3. Why Do BGSAVE/AOF Rewrites Matter?
 
-Redis sử dụng các cơ chế snapshot/rewrite có thể fork process và tạo **copy-on-write pages** khi parent tiếp tục ghi. Với write rate cao, thời gian snapshot lâu, data set lớn hoặc memory sát giới hạn, COW có thể là nguyên nhân vượt RAM vật lý dù `used_memory < maxmemory`.
+Redis snapshot/rewrite mechanisms can fork processes and create **copy-on-write pages** as the parent keeps serving writes. With high write rates, slow snapshots, large datasets, or memory near limits, COW can exceed physical RAM even while `used_memory < maxmemory`.
 
-Quan sát:
+Observe:
 
 ```redis
 INFO persistence
 INFO memory
 ```
 
-Các trường như `rdb_last_cow_size`/`aof_last_cow_size` có thể hỗ trợ ước lượng theo phiên bản. Cần xem **container cgroup memory** và OS metrics, vì riêng Redis INFO có thể không phản ánh toàn bộ memory của child/host.
+Fields such as `rdb_last_cow_size`/`aof_last_cow_size` assist estimation depending on version. Also inspect **container cgroup memory** and OS metrics, as Redis `INFO` alone may miss child/host memory.
 
-### 21.4. Headroom theo peak chứ không theo average
+### 21.4. Budget Headroom for Peaks, Not Averages
 
-Nếu cao điểm mỗi ngày Redis dùng 9 GiB RSS nhưng đa số thời gian là 5 GiB, sizing theo 5 GiB có thể gây OOM đúng lúc traffic quan trọng nhất.
+If daily peak RSS reaches 9 GiB while staying at 5 GiB most of the day, sizing for 5 GiB invites OOM right during peak business traffic.
 
-Dùng P95/P99 hoặc kịch bản peak hợp lý cho memory, đồng thời thêm safety margin và kế hoạch capacity trước khi đến điểm nguy hiểm.
+Use P95/P99 or realistic peak scenarios for memory, adding safety margins and capacity plans well ahead of danger points.
 
-## 22. Redis Cluster: dự báo theo shard, không chỉ tổng RAM
+## 22. Redis Cluster: Forecast Per Shard, Not Total RAM Alone
 
-Trong Redis Cluster, mỗi primary phụ trách một tập hash slot; memory và `maxmemory` của các node có thể khác nhau. Một cluster có tổng RAM còn dư vẫn có thể có **một shard đầy trước**.
+In Redis Cluster, each primary owns a slice of hash slots; memory and `maxmemory` across nodes can differ. A cluster with plenty of spare aggregate RAM can still see **one shard fill up first**.
 
 ```text
 Primary A: used = 7.5 GiB / maxmemory 8 GiB
 Primary B: used = 3.0 GiB / maxmemory 8 GiB
 Primary C: used = 2.5 GiB / maxmemory 8 GiB
 
-Tổng đã dùng = 13 GiB trên limit tổng 24 GiB.
-Nhưng Primary A đã dùng ~93,75% limit riêng.
+Total used = 13 GiB out of 24 GiB total limit.
+Yet Primary A already uses ~93.75% of its own limit.
 ```
 
-Nếu chỉ tính trung bình:
+Looking only at the average:
 
 \[
 \frac{13}{24}\approx54.2\%
 \]
 
-bạn có thể kết luận “cluster còn dư nhiều”, trong khi A có thể sớm evict/OOM.
+might lead you to conclude "the cluster has tons of headroom", while A is close to evicting/OOMing.
 
-### 22.1. Vì sao lệch giữa shard?
+### 22.1. Why Do Shards Skew?
 
-- Hash tags tạo **hot slot** tập trung một tenant.
-- Key size khác nhau giữa các slot.
-- Một namespace tập trung vào ít primary.
-- Reshard vừa chuyển lượng key không cân bằng.
-- Một primary có nhiều Redis module/index overhead.
-- TTL/retention khác nhau giữa nhóm dữ liệu.
-- Lưu lượng làm tăng replication/AOF/client buffers trên một node.
+- Hash tags creating **hot slots** concentrating a single tenant.
+- Differing key sizes across slots.
+- A namespace mapping heavily onto a few primaries.
+- Recent resharding moving uneven key volumes.
+- One primary carrying heavier Redis module/index overhead.
+- Differing TTLs/retention across data classes.
+- Traffic inflating replication/AOF/client buffers on one node.
 
-### 22.2. Capacity model per primary
+### 22.2. Per-Primary Capacity Model
 
-Với mỗi primary `p`, tính:
+For each primary `p`, compute:
 
 \[
 utilization_p \approx
@@ -1300,87 +1300,87 @@ mem\_not\_counted\_for\_evict_p}
 {maxmemory_p}
 \]
 
-Đây là tỷ lệ gần với ngữ nghĩa eviction accounting, nhưng vẫn phải xem RSS và policy thật của node. Với `maxmemory=0`, tỷ lệ này **không áp dụng**; dùng RAM budget thực tế và cấu hình service.
+This ratio aligns closely with eviction accounting, yet always check actual RSS and node policy. When `maxmemory=0`, this ratio **does not apply**; use actual RAM budgets and service configs.
 
-Với toàn cluster, quan tâm:
-- **Max utilization across primaries**, không chỉ average.
-- Key count và bytes/shard.
+Across the cluster, watch:
+- **Max utilization across primaries**, not just average.
+- Key count and bytes/shard.
 - Per-primary growth slope.
-- Số slot/shard và mức phân bố bytes/slot.
-- Replica headroom và khả năng failover.
-- Thời gian khôi phục/reshard nếu phải cân bằng lại.
+- Slots/shard and bytes/slot distribution.
+- Replica headroom and failover readiness.
+- Recovery/resharding duration if rebalancing becomes necessary.
 
-### 22.3. Đừng cộng replica như shard dữ liệu mới
+### 22.3. Do Not Count Replicas as Additional Unique Data Capacity
 
-Replica lưu bản sao dữ liệu của primary. Với bài toán **sức chứa key duy nhất**, chỉ cộng primary. Nhưng với **ngân sách RAM hạ tầng**, phải tính RAM của cả primary và replica, nhất là khi mỗi replica đặt trên host/container riêng.
+Replicas hold copies of primary data. For **unique key capacity**, sum only primaries. Yet for **infrastructure RAM budgets**, include both primaries and replicas, especially when each replica sits on its own host/container.
 
-Ví dụ 3 primary, mỗi primary 6 GiB dataset, mỗi primary 1 replica:
-- Keyspace logic ~18 GiB (bỏ qua overhead/variance).
-- RAM cho bản sao dữ liệu có thể ~36 GiB trước khi tính overhead và headroom.
-- Không dùng 36 GiB làm “sức chứa dataset độc nhất” của cluster.
+Example with 3 primaries, 6 GiB dataset each, 1 replica per primary:
+- Logical keyspace ~18 GiB (ignoring overhead/variance).
+- RAM for data copies ~36 GiB before overhead and headroom.
+- Never quote 36 GiB as the cluster's "unique dataset capacity".
 
-### 22.4. Failover làm thay đổi công việc và memory
+### 22.4. Failover Changes Workloads and Memory
 
-Khi replica được promote:
-- Nó nhận role primary và write traffic.
-- Buffers/persistence behavior và client count có thể thay đổi.
-- Các key mới phân bố theo slot ownership.
-- Một node có ít RAM hơn primary cũ có thể không đủ headroom.
+When a replica is promoted:
+- It assumes the primary role and write traffic.
+- Buffers/persistence behavior and client counts can shift.
+- New keys distribute according to slot ownership.
+- A node with less RAM than the old primary may run out of headroom.
 
-Sizing phải bảo đảm **replica có thể chịu tải khi được promote**, không chỉ đủ RAM khi đang phục vụ read nhẹ.
+Sizing must ensure **replicas can survive promotion load**, not just light read-only traffic.
 
-## 23. Thiết kế cảnh báo growth và retention
+## 23. Designing Growth and Retention Alerts
 
-Thay vì một cảnh báo chung “memory > 80%”, dùng nhiều nhóm tín hiệu:
+Instead of a single generic "memory > 80%" alert, use layered signals:
 
-| Nhóm alert | Metric | Điều cần hành động |
+| Alert group | Metric | Action trigger |
 | --- | --- | --- |
-| **Dataset growth** | Slope `used_memory_dataset` theo primary | Tìm namespace/type tăng |
-| **Key count growth** | Slope `INFO keyspace keys` | Kiểm tra TTL/prefix |
-| **TTL drift** | Tỷ lệ `TTL=-1` trong prefix temporary | Truy producer, SET overwrite |
-| **Large objects** | P95/P99 `MEMORY USAGE`, `XLEN`, `HLEN` | Trim/retention đúng quy tắc |
-| **Eviction pressure** | Rate `evicted_keys`, cache miss ratio | Tối ưu TTL/capacity |
-| **Expiration churn** | Rate `expired_keys` | Đánh giá TTL quá ngắn/churn cao |
-| **RSS risk** | RSS, COW, fragmentation, cgroup | Cấp RAM, tối ưu allocator/persistence |
-| **Cluster skew** | Max per-primary utilization | Rebalance có kiểm soát |
-| **Forecast** | Days to warning/limit | Lập kế hoạch capacity |
-| **Read/write availability** | OOM responses, latency, error rate | Bảo vệ SLO |
+| **Dataset growth** | `used_memory_dataset` slope per primary | Find growing namespace/type |
+| **Key count growth** | `INFO keyspace keys` slope | Check TTL/prefix |
+| **TTL drift** | Fraction of `TTL=-1` in temp prefix | Trace producer, `SET` overwrites |
+| **Large objects** | P95/P99 `MEMORY USAGE`, `XLEN`, `HLEN` | Enforce proper trimming/retention |
+| **Eviction pressure** | `evicted_keys` rate, cache miss ratio | Tune TTL/capacity |
+| **Expiration churn** | `expired_keys` rate | Inspect overly short TTLs/high churn |
+| **RSS risk** | RSS, COW, fragmentation, cgroup | Add RAM, tune allocator/persistence |
+| **Cluster skew** | Max per-primary utilization | Rebalance safely |
+| **Forecast** | Days to warning/limit | Plan capacity |
+| **Read/write availability** | OOM responses, latency, error rate | Protect SLO |
 
-### 23.1. Ví dụ chính sách cảnh báo tham khảo
+### 23.1. Reference Alert Policy Examples
 
-- **Warning:** eviction accounting >70% maxmemory và slope dự báo còn dưới 14 ngày tới 85%.
-- **Critical:** eviction accounting >85% maxmemory hoặc OOM/evictions gây giảm chất lượng rõ rệt.
-- **TTL drift:** namespace `session:*` không TTL trên 5% mẫu khi contract yêu cầu mọi session có expire.
-- **Aggregate growth:** `XLEN`/`HLEN` vượt giới hạn được owner đặt.
-- **RSS risk:** headroom host cho COW peak xuống dưới ngân sách an toàn.
+- **Warning:** eviction accounting >70% `maxmemory` and forecast slope predicts <14 days to 85%.
+- **Critical:** eviction accounting >85% `maxmemory` or OOM/evictions visibly degrading quality.
+- **TTL drift:** `session:*` namespace lacks TTL in >5% of samples when contract requires all sessions to expire.
+- **Aggregate growth:** `XLEN`/`HLEN` crosses owner-defined caps.
+- **RSS risk:** host headroom for COW peak drops below safety budget.
 
-**Các ngưỡng là ví dụ để thảo luận**, không phải mặc định an toàn cho mọi Redis. Cần hiệu chỉnh bằng dữ liệu thực và SLO từng service.
+**Thresholds are discussion examples**, not safe defaults for every Redis. Calibrate using real data and per-service SLOs.
 
-### 23.2. Tách alert ứng dụng và hạ tầng
+### 23.2. Separating Application and Infrastructure Alerts
 
-Một Redis instance 85% memory có thể bình thường khi là cache dự kiến evict; nhưng nếu đang lưu session hoặc job quan trọng, eviction có thể không chấp nhận.
+An 85%-full Redis cache expected to evict may be normal; yet if it stores critical sessions or jobs, eviction may be unacceptable.
 
-Cùng một metric cần được diễn giải theo:
+The same metric must be interpreted by:
 - `maxmemory-policy`.
-- Dữ liệu là cache hay state.
-- SLA miss/latency.
-- Khả năng failover.
-- Headroom COW và cgroup.
+- Whether data is cache or state.
+- Miss/latency SLA.
+- Failover readiness.
+- COW and cgroup headroom.
 
-### 23.3. Khi metrics reset hoặc node đổi role
+### 23.3. When Metrics Reset or Nodes Swap Roles
 
-Sau restart/failover, bộ đếm tích lũy như `evicted_keys`/`expired_keys` có thể reset. Công cụ forecast phải:
-- Theo dõi node ID, role và start time/uptime.
-- Nhận diện counter reset.
-- Không nối một primary cũ và primary mới thành một series thiếu nhãn.
-- Tránh tính slope đột biến giả khi key được full sync/restore.
+After restarts/failovers, cumulative counters like `evicted_keys`/`expired_keys` can reset. Forecasting tools must:
+- Track node ID, role, and start time/uptime.
+- Detect counter resets.
+- Never stitch an old primary and new primary into an unlabeled series.
+- Avoid false slope spikes during key full sync/restore.
 
-## 24. Quy trình lấy mẫu key có giới hạn
+## 24. Bounded Key Sampling Workflow
 
-Nếu không có pipeline quản lý key metadata riêng, có thể dùng một job thăm dò định kỳ:
+Without a separate key-metadata pipeline, a periodic probe job can be used:
 
 ```text
-Tần suất được chọn (ví dụ mỗi vài giờ)
+Chosen cadence (e.g., every few hours)
               |
               v
       Discover primary nodes
@@ -1389,49 +1389,49 @@ Tần suất được chọn (ví dụ mỗi vài giờ)
      INFO memory/keyspace/stats
               |
               v
-  SCAN prefix theo từng primary
-     giới hạn pages, số keys,
-          thời gian và QPS
+  SCAN prefix per primary
+     bounded pages, key count,
+         duration, and QPS
               |
               v
        TTL + MEMORY USAGE
               |
               v
-  Aggregate theo prefix/type
- (không export tên key/token)
+  Aggregate by prefix/type
+ (never export key names/tokens)
               |
               v
      Time-series + forecast
 ```
 
-### 24.1. Lấy mẫu có giới hạn khác full census
+### 24.1. Bounded Sampling Differs from Full Census
 
-Một **full scan** muốn đi hết cursor tới 0, có thể tốn nhiều thời gian với hàng triệu key. Một **sampled scan** dừng sau N pages hoặc M keys để kiểm soát tải.
+A **full scan** iterates all the way to cursor 0 and can take a long time across millions of keys. A **sampled scan** stops after N pages or M keys to bound load.
 
-Khi báo cáo, cần ghi:
+Reports must include:
 - `sampled_keys`.
 - `pages_scanned`.
 - `scan_completed` true/false.
-- Tỷ lệ key có TTL trong sample.
-- Kích thước trung bình/percentile trong sample.
+- Percentage of keys with TTL in sample.
+- Mean/percentile sizes in sample.
 - Prefix/primary/timestamp.
-- Giới hạn và khoảng tin cậy nếu có mô hình thống kê.
+- Bounds and confidence intervals if modeled statistically.
 
-**Không nhân tỷ lệ mẫu ra toàn cluster một cách thiếu cân nhắc**: các key trả về qua SCAN không phải thiết kế random sampling thống kê lý tưởng, đặc biệt khi chỉ quét phần đầu.
+**Do not carelessly extrapolate sample ratios across the whole cluster**: keys returned by `SCAN` are not an ideal uniform random sample, especially when scanning only the head.
 
-### 24.2. Dedup và expired races
+### 24.2. Deduplication and Expiration Races
 
-Một key có thể xuất hiện nhiều lần trong SCAN. Với sample bị giới hạn, dùng Set bounded để bỏ trùng, không cần giữ hàng triệu tên key mãi trong RAM của collector.
+A key can appear multiple times in `SCAN`. With bounded samples, use a bounded `Set` to deduplicate without retaining millions of key names in collector RAM.
 
-Khi key đã expire giữa `SCAN` và `TTL`/`MEMORY USAGE`, ghi nhận disappearance thay vì phát báo lỗi giả.
+When a key expires between `SCAN` and `TTL`/`MEMORY USAGE`, count the disappearance instead of firing false error alerts.
 
-### 24.3. Chọn ACL và quyền truy cập
+### 24.3. Choosing ACLs and Access Privileges
 
-Job cần quyền đọc `INFO`/`SCAN`/`TTL`/`MEMORY USAGE` tương ứng. Không tự cấp `+@all` hoặc dùng admin password chung; tuân thủ Redis ACL, TLS và bảo vệ credentials. Tên key có thể chứa thông tin nhạy cảm, nên chỉ xuất metrics đã aggregate.
+Jobs need read rights for `INFO`/`SCAN`/`TTL`/`MEMORY USAGE` accordingly. Never grant `+@all` or share admin passwords; follow Redis ACLs, TLS, and credential hygiene. Key names may contain sensitive details, so emit only aggregated metrics.
 
-## 25. Java/Jedis: đo memory metrics không sửa dữ liệu
+## 25. Java/Jedis: Reading Memory Metrics Without Mutating Data
 
-Mã minh họa theo Jedis hiện đại; dùng connection tới Redis lab hoặc đúng primary được phép truy cập. Đây **không phải** Prometheus exporter hoàn chỉnh.
+Illustrative modern Jedis code; connect to a lab Redis or authorized primary. This is **not** a complete Prometheus exporter.
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -1498,28 +1498,28 @@ public final class RedisMemoryInfoProbe {
 }
 ```
 
-### 25.1. Những điểm phải hoàn thiện cho production
+### 25.1. Items to Harden for Production
 
-- Dùng kết nối TLS/ACL, timeout và pool đúng chuẩn tổ chức.
-- Redis Cluster: probe từng primary/replica theo role, không chỉ một endpoint.
-- Thu `INFO keyspace` để biết key count và `expires` của từng DB.
-- Thu memory/OS/cgroup metrics để tính headroom RSS/COW.
-- Gắn timestamp, node ID, role và phiên bản Redis.
-- Lưu counter reset để tính eviction/expiration rates.
-- Không dùng `used_memory_rss / maxmemory` như một phép “utilization” duy nhất; chúng phục vụ mục đích khác nhau.
+- Use TLS/ACL connections, timeouts, and pools meeting organizational standards.
+- Redis Cluster: probe each primary/replica by role, not one endpoint alone.
+- Collect `INFO keyspace` for per-DB key counts and `expires`.
+- Collect memory/OS/cgroup metrics to compute RSS/COW headroom.
+- Attach timestamp, node ID, role, and Redis version.
+- Track counter resets to calculate eviction/expiration rates.
+- Never use `used_memory_rss / maxmemory` as a sole "utilization" metric; they serve different purposes.
 
-### 25.2. Chú ý parsing INFO
+### 25.2. Notes on Parsing INFO
 
-`INFO memory` có những dòng chú thích bắt đầu bằng `#` và các trường được thêm/bớt giữa phiên bản. Parser phải:
-- Bỏ dòng rỗng.
-- Bỏ heading.
-- Chấp nhận field không biết.
-- Phân biệt metric thiếu với giá trị thật bằng 0.
-- Không ném exception làm healthcheck down nếu một field không tồn tại ở Redis cũ.
+`INFO memory` includes `#` comment lines and fields added/removed across versions. Parsers must:
+- Skip blank lines.
+- Skip headings.
+- Tolerate unknown fields.
+- Distinguish missing metrics from true zero values.
+- Never throw exceptions taking healthchecks down if a field is absent on older Redis.
 
-## 26. Java/Jedis: SCAN namespace, TTL và MEMORY USAGE có giới hạn
+## 26. Java/Jedis: Bounded Namespace SCAN, TTL, and MEMORY USAGE
 
-Đoạn code sau minh họa **sample bounded**; nó không cố quét hết Redis vô điều kiện. Các class `ScanParams` và `ScanResult` theo Jedis 5.x+; xác minh API cụ thể khi áp dụng vào dependency thực tế.
+The code below illustrates **bounded sampling**; it does not try to scan all of Redis unconditionally. `ScanParams` and `ScanResult` follow Jedis 5.x+; verify exact APIs against your actual dependency.
 
 ```java
 import java.util.HashSet;
@@ -1584,7 +1584,7 @@ public final class RedisKeyLeakSampler {
                 complete = "0".equals(cursor);
                 if (!complete && pages < MAX_PAGES
                         && seen.size() < MAX_KEYS) {
-                    // Throttle nhẹ để tránh chạy hết tốc độ.
+                    // Light throttling to avoid running full speed.
                     Thread.sleep(20);
                 }
             } while (!complete && pages < MAX_PAGES
@@ -1607,29 +1607,29 @@ public final class RedisKeyLeakSampler {
 }
 ```
 
-### 26.1. Code mẫu không in tên key
+### 26.1. Sample Code Does Not Print Key Names
 
-Collector ghi aggregate metrics, không in tên session/user. Điều này giảm rủi ro lộ PII/token trong log. Ngay cả khi không in key, quyền Redis ACL của collector vẫn nên giới hạn theo nguyên tắc tối thiểu cần thiết.
+The collector logs aggregate metrics without printing session/user names. This reduces risks of leaking PII/tokens into logs. Even without printing keys, the collector's Redis ACLs must adhere to least privilege.
 
-### 26.2. Không coi sample là tổng key prefix
+### 26.2. Do Not Treat Sample as Total Prefix Keys
 
-`MAX_KEYS=300` là **giới hạn tải và bộ nhớ của job**, không có nghĩa Redis trả ngẫu nhiên 300 key đại diện hoàn hảo. Có thể dùng kết quả để tìm tín hiệu `TTL=-1`, so trend cùng phương pháp, rồi điều tra sâu hơn trong một cửa sổ có kiểm soát.
+`MAX_KEYS=300` is a **load and memory cap on the job**, not a claim Redis returned a perfectly representative random sample of 300 keys. Use results to catch `TTL=-1` signals, compare trends under the same method, and investigate deeper in a controlled window.
 
-### 26.3. Mã minh họa chỉ một standalone node
+### 26.3. Code Illustrates Only One Standalone Node
 
-Trên Redis Cluster, `SCAN` và `MEMORY USAGE` ở code trên chỉ áp dụng kết nối cụ thể. Cần chạy sampler với **từng primary**, đồng thời xử lý topology/failover; không gọi `JedisCluster.scan()` theo giả định một cursor sẽ duyệt được toàn cluster.
+On Redis Cluster, `SCAN` and `MEMORY USAGE` above hit only that specific connection. Run samplers against **each primary** while handling topology/failover; never call `JedisCluster.scan()` assuming one cursor traverses the whole cluster.
 
-### 26.4. Các race cần chấp nhận
+### 26.4. Races to Accept
 
-Nếu key expire sau `PTTL` nhưng trước `MEMORY USAGE`, kết quả memory có thể null. Cần ghi `measuredCount` tách khỏi `withTtl/noTtl` để tránh tính trung bình sai hoặc chia cho 0.
+If a key expires after `PTTL` yet before `MEMORY USAGE`, the memory result can be null. Track `measuredCount` separately from `withTtl`/`noTtl` to avoid skewed averages or division by zero.
 
-### 26.5. Chi phí SCAN và MEMORY USAGE
+### 26.5. Cost of SCAN and MEMORY USAGE
 
-Dù không dùng `KEYS *`, job vẫn có thể gây tải nếu hàng trăm instance chạy cùng lúc. Nên đặt **concurrency limit** cho collector, jitter lịch chạy, timeout và circuit breaker khi Redis đang quá tải.
+Even without `KEYS *`, jobs can create load if hundreds of instances run concurrently. Enforce **concurrency limits** for collectors, schedule jitter, timeouts, and circuit breakers when Redis is overloaded.
 
-## 27. Java: tính days-to-limit an toàn
+## 27. Java: Calculating days-to-limit Safely
 
-Một phép tính có thể dùng ở dashboard:
+A helper calculation for dashboards:
 
 ```java
 public final class RedisCapacityForecast {
@@ -1668,63 +1668,63 @@ public final class RedisCapacityForecast {
 }
 ```
 
-### 27.1. Tránh dự báo bằng hai điểm dữ liệu nhiễu
+### 27.1. Avoid Forecasting from Two Noisy Data Points
 
-Code trên tính đúng công thức, nhưng **đầu vào** phải được xử lý:
-- Chọn time window hợp lý.
-- Loại counter reset và sai lệch do failover/reshard.
-- Không dùng tốc độ tăng âm trong lúc eviction để giả định an toàn.
-- Tách peak/seasonality.
-- Đặt upper/lower bounds và kịch bản tăng trưởng.
-- Đánh giá host RAM/COW chứ không chỉ `maxmemory`.
+The code computes the formula accurately, yet **inputs** must be sanitized:
+- Choose sensible time windows.
+- Strip counter resets and failover/reshard shifts.
+- Never treat a negative growth rate during active eviction as safety.
+- Separate peaks/seasonality.
+- Supply upper/lower bounds and growth scenarios.
+- Evaluate host RAM/COW, not just `maxmemory`.
 
-### 27.2. Dự báo phải tạo hành động
+### 27.2. Forecasts Must Drive Action
 
-Từ “còn 5 ngày tới ngưỡng” cần chuyển thành:
-- Ai chịu trách nhiệm?
-- Ưu tiên sửa leak hay thêm RAM?
-- Cần nâng quota/shard, tăng số primary hay giảm retention?
-- Khi nào cần quyết định trước khi ảnh hưởng SLA?
-- Làm sao chứng minh thay đổi đã làm slope giảm?
+From "5 days left to threshold", translate into:
+- Who owns it?
+- Prioritize fixing a leak or adding RAM?
+- Raise shard quotas, add primaries, or shorten retention?
+- When must decisions happen before SLO impact?
+- How to prove the change flattened the slope?
 
-Một con số forecast không kèm owner, giải pháp và mốc quyết định có ít giá trị vận hành.
+A forecast figure lacking owner, mitigation, and decision deadline has little operational value.
 
-## 28. Case study A — Redis session store tăng dần
+## 28. Case Study A — Steadily Growing Redis Session Store
 
-Một ứng dụng quản lý đăng nhập tạo key:
+A login management app creates keys:
 
 ```text
 session:web:<uuid>
 ```
 
-Yêu cầu nghiệp vụ: mỗi session hết hạn khi idle 30 phút, đồng thời tuyệt đối không giữ lâu hơn 30 ngày kể từ lúc tạo.
+Business requirement: each session expires after 30 minutes idle, and must never survive longer than 30 days from creation.
 
-### 28.1. Triệu chứng
+### 28.1. Symptoms
 
-- Session mới tăng cùng số người dùng.
-- `INFO keyspace` cho thấy keys tăng đều mỗi ngày.
-- Một phần mẫu `session:web:*` có `PTTL=-1`.
-- Những session được truy cập liên tục có TTL dương nhưng tồn tại trên 30 ngày.
-- Sau deploy, `used_memory_dataset` tăng nhanh hơn traffic.
+- New sessions grow with user count.
+- `INFO keyspace` shows keys climbing steadily daily.
+- Part of sampled `session:web:*` has `PTTL=-1`.
+- Continuously accessed sessions keep positive TTLs yet live beyond 30 days.
+- After a deploy, `used_memory_dataset` grows faster than traffic.
 
-### 28.2. Hai nguyên nhân cùng tồn tại
+### 28.2. Two Coexisting Causes
 
-**Nguyên nhân 1:** code `SET` cập nhật dữ liệu session nhưng quên `EX` hoặc `KEEPTTL`, làm key mất expire.
+**Cause 1:** `SET` updating session data forgot `EX` or `KEEPTTL`, stripping key expiration.
 
-**Nguyên nhân 2:** code renew TTL vô hạn theo hoạt động, nhưng chưa thực thi absolute expiry 30 ngày.
+**Cause 2:** activity-based TTL renewal ran indefinitely without enforcing the 30-day absolute expiry.
 
-### 28.3. Thiết kế cải tiến
+### 28.3. Improved Design
 
-1. Tạo session với TTL theo idle policy.
-2. Mọi thao tác update phải có contract rõ về giữ hay đặt lại TTL.
-3. Lưu `createdAt` và `absoluteExpiresAt` trong nguồn phù hợp.
-4. Không kéo dài TTL vượt absolute deadline.
-5. Có chỉ số số session hợp lệ/đã logout/đang chờ cleanup.
-6. Kiểm thử `PTTL=-1` là lỗi trong namespace này.
-7. Đặt alert cho tỷ lệ no-TTL, cohort quá 30 ngày và slope key count.
-8. Khi xử lý session cũ, không xóa production hàng loạt khi chưa xác minh user impact.
+1. Create sessions with TTL matching idle policy.
+2. Every update path must have an explicit contract to preserve or reset TTL.
+3. Store `createdAt` and `absoluteExpiresAt` in an appropriate source.
+4. Never extend TTL past the absolute deadline.
+5. Track counts of active/logged-out/pending-cleanup sessions.
+6. Flag `PTTL=-1` as a test failure in this namespace.
+7. Alert on no-TTL ratio, cohorts > 30 days, and key-count slope.
+8. When cleaning legacy sessions, never bulk-delete production without verifying user impact.
 
-### 28.4. Cách xác minh
+### 28.4. How to Verify
 
 ```redis
 SCAN 0 MATCH "session:web:*" COUNT 100
@@ -1732,68 +1732,68 @@ PTTL session:web:known-test-key
 MEMORY USAGE session:web:known-test-key
 ```
 
-Dùng một test key đã biết thuộc môi trường lab; không đoán UUID production hoặc in session key vào log.
+Use a known test key in a lab environment; never guess production UUIDs or log session keys.
 
-## 29. Case study B — Một Stream phình to dù DBSIZE không đổi
+## 29. Case Study B — A Bloating Stream Despite Flat DBSIZE
 
-Một service nhận log click và ghi:
+A service receives click logs and writes:
 
 ```redis
 XADD stream:clicks * type view product p101
 ```
 
-Ban đầu `XLEN` = 10.000; sau một tháng = 20.000.000.
+Initially `XLEN` = 10,000; after one month = 20,000,000.
 
-Trong thời gian đó:
-- `DBSIZE` gần như không đổi.
-- `INFO memory used_memory_dataset` tăng liên tục.
-- `MEMORY USAGE stream:clicks` tăng mạnh.
-- `XLEN stream:clicks` tăng theo số event.
+Meanwhile:
+- `DBSIZE` stays nearly unchanged.
+- `INFO memory used_memory_dataset` climbs continuously.
+- `MEMORY USAGE stream:clicks` climbs sharply.
+- `XLEN stream:clicks` scales with event volume.
 
-### 29.1. Vì sao TTL trên Stream không đủ?
+### 29.1. Why Is a TTL on the Stream Not Enough?
 
-Nếu key Stream không expire vì ứng dụng luôn cần consumer đọc, đặt TTL 30 ngày cho **cả key** có thể xóa tất cả entry khi hết hạn, bao gồm entry mới vừa ghi. Đó không phải retention “giữ từng event 30 ngày”.
+If the Stream key never expires because consumers always read it, putting a 30-day TTL on **the whole key** deletes all entries at once on expiry—including freshly written ones. That is not "retain each event for 30 days".
 
-Cần chính sách phù hợp:
-- `XTRIM MAXLEN` để giữ tối đa một số entry.
-- `XTRIM MINID` để cắt theo Stream ID/threshold.
-- `XADD ... MAXLEN ~ ...` nếu độ dài gần đúng được chấp nhận.
-- Xem consumer group, pending, replay và số entry chưa xử lý.
-- Lưu archive dữ liệu cần audit ở nơi bền phù hợp.
+Proper policies are needed:
+- `XTRIM MAXLEN` to retain at most N entries.
+- `XTRIM MINID` to trim by Stream ID/timestamp threshold.
+- `XADD ... MAXLEN ~ ...` if approximate length is acceptable.
+- Check consumer groups, pending entries, replay, and unprocessed counts.
+- Archive audit data in a suitable durable store.
 
-### 29.2. Không trim chỉ để memory giảm
+### 29.2. Do Not Trim Solely to Cut Memory
 
-Nếu consumer còn cần entry cũ, trim có thể khiến replay không còn dữ liệu. Redis Streams giúp lưu event nhưng retention do hệ thống tự thiết kế; phải phối hợp với processing guarantees và SLA.
+If consumers still need older entries, trimming destroys replay data. Redis Streams hold events, yet retention is system-designed; align it with processing guarantees and SLAs.
 
-## 30. Case study C — Redis memory giảm nhưng RSS không giảm
+## 30. Case Study C — Redis Memory Drops Yet RSS Does Not
 
-Một batch job import 10 triệu key, dùng ~8 GiB Redis `used_memory`. Sau đó xóa 6 triệu key, `used_memory` giảm còn ~4 GiB, nhưng RSS vẫn ~8 GiB.
+A batch job imports 10 million keys, using ~8 GiB Redis `used_memory`. Afterward 6 million keys are deleted; `used_memory` drops to ~4 GiB, while RSS stays ~8 GiB.
 
-### 30.1. Không kết luận key leak chỉ từ RSS
+### 30.1. Do Not Conclude a Key Leak from RSS Alone
 
-Giả thiết có thể là allocator chưa trả pages về OS; Redis có thể tái dùng pages. Kiểm tra:
+Hypothesis: the allocator has not returned pages to the OS yet; Redis can reuse pages. Check:
 
 ```redis
 INFO memory
 MEMORY STATS
 ```
 
-Quan sát:
-- `used_memory` đã giảm?
-- `used_memory_dataset` có giảm?
-- `used_memory_peak` có cao?
-- `allocator_frag_bytes`/`allocator_rss_bytes` ra sao?
-- Host/container còn bao nhiêu RAM?
-- COW/child process có tồn tại?
-- Bộ nhớ có tiếp tục tăng sau workload bình thường không?
+Inspect:
+- Did `used_memory` drop?
+- Did `used_memory_dataset` drop?
+- Was `used_memory_peak` high?
+- What are `allocator_frag_bytes`/`allocator_rss_bytes`?
+- How much RAM remains on host/container?
+- Is a COW/child process present?
+- Does memory keep climbing during normal workloads afterward?
 
-### 30.2. Ưu tiên giải quyết rủi ro thật
+### 30.2. Prioritize Real Risk
 
-Nếu RSS 8 GiB trên host 16 GiB, không OOM, allocator tái sử dụng, có thể tiếp tục quan sát. Nếu RSS sát cgroup limit và BGSAVE thường cần COW, cần kế hoạch capacity/defragmentation/tái khởi động có HA và backup, không restart bừa rồi mất dữ liệu.
+If RSS is 8 GiB on a 16 GiB host with no OOM and the allocator reuses memory, continue observing. If RSS hugs cgroup limits while `BGSAVE` needs COW, plan capacity/defragmentation/HA restarts with backups—never restart blindly and lose data.
 
-## 31. Case study D — Cluster tổng RAM dư nhưng một shard đầy
+## 31. Case Study D — Cluster Has Spare Total RAM Yet One Shard Is Full
 
-Ba primary Redis Cluster:
+Three Redis Cluster primaries:
 
 ```text
 A: 7.5 / 8 GiB   (93.75%)
@@ -1801,32 +1801,32 @@ B: 3.0 / 8 GiB   (37.50%)
 C: 2.5 / 8 GiB   (31.25%)
 ```
 
-Một tenant cực lớn tạo hàng triệu key với hash tag cố định:
+One huge tenant creates millions of keys with a fixed hash tag:
 
 ```text
 cache:tenant:{tenant42}:item:<id>
 ```
 
-Tất cả key cùng hash tag `tenant42` sẽ cùng slot, nên có thể dồn lượng lớn dữ liệu vào một primary.
+All keys sharing hash tag `tenant42` map to the same slot, concentrating massive data onto one primary.
 
-### 31.1. Tại sao tăng RAM toàn cluster chưa chắc giúp?
+### 31.1. Why Adding Cluster-Wide RAM May Not Help
 
-Nếu chỉ thêm replica cho A, số bản sao tăng nhưng **keyspace unique không được chia** sang primary khác. Nếu thêm primary mới nhưng không di chuyển slot hoặc đổi key design, tenant42 vẫn có thể tập trung ở A.
+Adding replicas to A adds copies, yet **never splits the unique keyspace** onto other primaries. Adding a new primary without migrating slots or redesigning keys leaves `tenant42` stuck on A.
 
-Cần:
-- Phân tích bytes/slot/tenant.
-- Đánh giá khả năng bỏ hash tag nếu không cần multi-key atomicity.
-- Hoặc phân phối theo bucket tag phù hợp.
-- Reshard/balance có kế hoạch, không xóa/đổi key tùy ý.
-- Nhận diện rủi ro hot slot/hot key gây CPU/latency, không chỉ RAM.
+Needed:
+- Analyze bytes/slot/tenant.
+- Evaluate removing the hash tag if multi-key atomicity is unneeded.
+- Or distribute across appropriate bucket tags.
+- Reshard/balance procedurally, never deleting/renaming keys carelessly.
+- Recognize hot-slot/hot-key CPU/latency risks, not just RAM.
 
-### 31.2. Tránh đổi hash tag phá giao dịch
+### 31.2. Avoid Changing Hash Tags in Ways That Break Transactions
 
-Những thao tác nhiều key trong Redis Cluster thường cần các key cùng slot; đổi hash tag để phân tán có thể làm xuất hiện `CROSSSLOT`. Phải đánh giá yêu cầu transaction/script và cơ chế migration dữ liệu trước khi sửa naming.
+Multi-key operations in Redis Cluster usually require keys in the same slot; changing hash tags to scatter keys can trigger `CROSSSLOT`. Assess transaction/script needs and data migration plans before renaming keys.
 
-## 32. Lab CLI A — quan sát trước khi thay đổi bất cứ key nào
+## 32. Lab CLI A — Observing Before Changing Any Keys
 
-Trên Redis **lab**:
+On a **lab** Redis:
 
 ```redis
 INFO keyspace
@@ -1838,20 +1838,20 @@ CONFIG GET maxmemory-policy
 DBSIZE
 ```
 
-Ghi lại:
+Record:
 
-1. `keys`, `expires`, `avg_ttl` ở DB liên quan.
-2. `used_memory`, `used_memory_dataset`, `used_memory_overhead`.
-3. `used_memory_rss` và `used_memory_peak`.
+1. `keys`, `expires`, and `avg_ttl` in relevant DBs.
+2. `used_memory`, `used_memory_dataset`, and `used_memory_overhead`.
+3. `used_memory_rss` and `used_memory_peak`.
 4. `mem_not_counted_for_evict`.
 5. `maxmemory`, `maxmemory-policy`.
 6. `expired_keys`, `evicted_keys`.
 
-**Câu hỏi:** một node có `used_memory=4 GiB`, `rss=6 GiB` và `keys` đang giảm có nhất thiết rò rỉ key không? Vì sao?
+**Question:** is a node with `used_memory=4 GiB`, `rss=6 GiB`, and declining `keys` necessarily leaking keys? Why?
 
-## 33. Lab CLI B — dựng lỗi thiếu TTL trên key demo
+## 33. Lab CLI B — Reproducing a Missing-TTL Bug on Demo Keys
 
-Chỉ sử dụng key với prefix `demo:mem:*` ở Redis lab; không làm trên production.
+Use only keys prefixed `demo:mem:*` in a lab Redis; never run in production.
 
 ```redis
 SET demo:mem:session:1 "created" EX 60
@@ -1864,32 +1864,32 @@ SET demo:mem:session:1 "fixed" EX 60
 TTL demo:mem:session:1
 ```
 
-### 33.1. Kỳ vọng
+### 33.1. Expectations
 
-- Sau `SET ... EX 60`: TTL dương và giảm dần.
-- Sau `SET` không option: TTL thành `-1`.
-- Sau khi SET kèm EX lần nữa: TTL dương trở lại.
+- After `SET ... EX 60`: TTL is positive and counts down.
+- After plain `SET`: TTL becomes `-1`.
+- After `SET` with `EX` again: TTL returns positive.
 
-### 33.2. Kiểm tra giữ TTL
+### 33.2. Verifying TTL Preservation
 
 ```redis
 SET demo:mem:session:1 "keep" KEEPTTL
 TTL demo:mem:session:1
 ```
 
-Kỳ vọng TTL được giữ và tiếp tục giảm theo thời gian; đó là một giải pháp cho String update khi chính sách không yêu cầu reset hạn.
+Expect TTL to be preserved and keep counting down; this solves String updates when policy does not require resetting expiration.
 
-### 33.3. Dọn key lab
+### 33.3. Cleaning Up Lab Keys
 
 ```redis
 UNLINK demo:mem:session:1
 ```
 
-`UNLINK` giải phóng dữ liệu theo cơ chế không chặn trong nhiều trường hợp; lệnh vẫn **xóa key**, nên chỉ dùng trên key demo đã kiểm soát.
+`UNLINK` frees data non-blockingly in many cases; the command still **deletes the key**, so use only on controlled demo keys.
 
-## 34. Lab CLI C — phân biệt key count với value size
+## 34. Lab CLI C — Distinguishing Key Count from Value Size
 
-Trên Redis lab:
+On a lab Redis:
 
 ```redis
 HSET demo:mem:hash f1 "hello"
@@ -1904,19 +1904,19 @@ MEMORY USAGE demo:mem:hash
 DBSIZE
 ```
 
-**Kỳ vọng:** số field/bytes của Hash có thể tăng dù số top-level key chỉ là một, trừ những key demo khác.
+**Expectation:** Hash fields/bytes increase even though top-level key count stays one (aside from other demo keys).
 
-Một lần đo `MEMORY USAGE` không luôn tăng đúng số byte payload vì encoding/allocation có thể thay đổi theo ngưỡng. Bài học là theo dõi cả **cardinality bên trong**.
+A single `MEMORY USAGE` check does not always grow by exact payload bytes because encodings/allocations step across thresholds. The lesson is monitoring **internal cardinality** too.
 
-Khi kết thúc:
+When finished:
 
 ```redis
 UNLINK demo:mem:hash
 ```
 
-## 35. Lab CLI D — SCAN, key type và memory sampling
+## 35. Lab CLI D — SCAN, Key Types, and Memory Sampling
 
-Trong lab tạo một số key có prefix `demo:mem:scan:*`:
+In the lab, create keys prefixed `demo:mem:scan:*`:
 
 ```redis
 SET demo:mem:scan:a "short" EX 120
@@ -1929,30 +1929,30 @@ MEMORY USAGE demo:mem:scan:c
 PTTL demo:mem:scan:c
 ```
 
-`PTTL demo:mem:scan:c` được kỳ vọng trả `-1` vì Hash demo chưa đặt TTL.
+`PTTL demo:mem:scan:c` is expected to return `-1` because the demo Hash has no TTL.
 
-Điều quan trọng:
-- Cần dùng cursor trả về để đi hết iteration.
-- Không giả định batch đầu có đủ cả ba key.
-- Có thể thấy duplicate giữa các batch.
-- Không kết luận "không có key" chỉ vì một batch rỗng khi cursor chưa bằng 0.
+Key points:
+- Pass returned cursors to complete the full iteration.
+- Never assume the first batch contains all three keys.
+- Duplicates may appear across batches.
+- Never conclude "no keys" just because one batch is empty before cursor hits 0.
 
-Dọn lab:
+Clean up lab:
 
 ```redis
 UNLINK demo:mem:scan:a demo:mem:scan:b demo:mem:scan:c
 ```
 
-## 36. Lab tính toán capacity: tự làm trên giấy
+## 36. Capacity Calculation Lab: Work It Out on Paper
 
-Cho một service:
-- 50 key mới/giây, mỗi key có TTL 1 giờ.
+Given a service:
+- 50 new keys/second, each with a 1-hour TTL.
 - Average `MEMORY USAGE` = 500 bytes/key.
-- Host có `maxmemory=2 GiB`.
-- Overhead/other keys hiện đã dùng khoảng 600 MiB trong `used_memory`.
-- Traffic có thể tăng gấp 3 trong 1 giờ cao điểm.
+- Host has `maxmemory=2 GiB`.
+- Overhead/other keys already use ~600 MiB of `used_memory`.
+- Traffic can 3× during a 1-hour peak.
 
-### 36.1. Trạng thái bình thường
+### 36.1. Normal State
 
 \[
 K = 50 \times 3600 = 180000\ \text{keys}
@@ -1962,9 +1962,9 @@ K = 50 \times 3600 = 180000\ \text{keys}
 M = 180000 \times 500 = 90000000\ \text{bytes}
 \]
 
-Tức khoảng **90 MB** memory key ước tính.
+Roughly **90 MB** estimated key memory.
 
-### 36.2. Cao điểm gấp 3 kéo dài đủ lâu
+### 36.2. Sustained 3× Peak
 
 \[
 K_{\mathrm{peak}} = 150 \times 3600 = 540000\ \text{keys}
@@ -1975,9 +1975,9 @@ M_{\mathrm{peak}} = 540000\times500
 =270000000\ \text{bytes}
 \]
 
-Tức khoảng **270 MB** nếu arrival rate cao kéo dài đủ lâu và key có vòng đời đúng.
+Roughly **270 MB** if the high arrival rate lasts long enough and keys follow proper lifecycles.
 
-### 36.3. Nếu mất TTL trong ba ngày
+### 36.3. If TTL Is Lost for Three Days
 
 \[
 K_{3d}=50\times3\times24\times3600
@@ -1989,30 +1989,30 @@ M_{3d}=12960000\times500
 =6.48\ \text{GB}
 \]
 
-Với lỗi này, 2 GiB maxmemory có thể dẫn đến eviction/oom **trước ba ngày**, tùy policy, overhead và dữ liệu khác. Không dùng phép tính 6,48 GB để khẳng định Redis sẽ luôn đạt đúng giá trị đó dưới giới hạn đang bật.
+With this bug, a 2 GiB `maxmemory` can trigger eviction/OOM **well before three days**, depending on policy, overhead, and other data. Do not use the 6.48 GB calculation to claim Redis will actually reach that size under an active cap.
 
-### 36.4. Câu hỏi bổ sung
+### 36.4. Additional Questions
 
-1. Nếu `allkeys-lru` bật, `DBSIZE` có còn tăng tới 12,96 triệu key không?
-2. Nếu `volatile-lru` bật nhưng các key mới bị mất TTL, Redis có key đủ điều kiện để evict không?
-3. Nếu cache dùng trên Redis Cluster với một hot slot, tổng 2 GiB across nodes có giúp shard nóng không?
-4. Với BGSAVE, còn phải dự trù loại memory nào ngoài `used_memory`?
-5. Tại sao không nên chia `RSS tổng` cho số key để suy kích thước key?
+1. If `allkeys-lru` is enabled, will `DBSIZE` still grow to 12.96 million keys?
+2. If `volatile-lru` is enabled while new keys lack TTL, does Redis have eligible keys to evict?
+3. If the cache runs on Redis Cluster with one hot slot, does 2 GiB total across nodes help the hot shard?
+4. For `BGSAVE`, what memory must be budgeted besides `used_memory`?
+5. Why should you not divide `total RSS` by key count to infer key size?
 
-## 37. Runbook: key/memory tăng bất thường trong production
+## 37. Runbook: Abnormal Key/Memory Growth in Production
 
-### Bước 1 — Xác định ảnh hưởng và giữ an toàn dữ liệu
+### Step 1 — Assess Impact and Protect Data Safety
 
-- Có OOM response, latency, eviction, failover hay host OOM?
-- Redis đang lưu cache hay dữ liệu không thể tái tạo?
-- Có `maxmemory-policy` và headroom bao nhiêu?
-- Có đang BGSAVE/AOF rewrite, full sync, reshard hay migration?
-- RDB/AOF/backup có hoạt động không?
-- Redis node/cluster shard nào bị ảnh hưởng?
+- Are there OOM responses, latency, eviction, failover, or host OOM?
+- Does Redis store cache or non-rebuildable data?
+- What are `maxmemory-policy` and headroom?
+- Are `BGSAVE`/AOF rewrite, full sync, resharding, or migration running?
+- Are RDB/AOF/backups healthy?
+- Which Redis nodes/cluster shards are affected?
 
-**Không xóa key theo prefix ngay** khi chưa biết owner, TTL, nghiệp vụ phụ thuộc và khả năng phục hồi.
+**Never immediately delete keys by prefix** before confirming owner, TTL, dependent workflows, and recovery options.
 
-### Bước 2 — Thu metrics chỉ đọc
+### Step 2 — Collect Read-Only Metrics
 
 ```redis
 INFO memory
@@ -2023,183 +2023,182 @@ CONFIG GET maxmemory
 CONFIG GET maxmemory-policy
 ```
 
-Thu dữ liệu từ **mọi primary** nếu là Cluster. Gắn timestamp, role và version.
+Collect from **every primary** in Cluster. Attach timestamp, role, and version.
 
-### Bước 3 — Phân loại cơ chế tăng
+### Step 3 — Classify Growth Mechanism
 
-- `keys↑ + used_memory_dataset↑` → điều tra key cardinality.
-- `keys≈ + used_memory_dataset↑` → điều tra Hash/Stream/Set/Sorted Set/value size.
-- `used_memory↓ + rss≈` → điều tra allocator/fragmentation.
-- `used_memory_overhead↑` → điều tra clients/replication/AOF/modules.
-- `evicted_keys↑ + cache miss↑` → điều tra key churn/hit ratio/eviction policy.
-- Một shard utilization↑ nhanh → kiểm tra hash tags và skew.
+- `keys↑ + used_memory_dataset↑` → investigate key cardinality.
+- `keys≈ + used_memory_dataset↑` → investigate Hash/Stream/Set/Sorted Set/value sizes.
+- `used_memory↓ + rss≈` → investigate allocator/fragmentation.
+- `used_memory_overhead↑` → investigate clients/replication/AOF/modules.
+- `evicted_keys↑ + cache miss↑` → investigate key churn/hit ratio/eviction policy.
+- One shard's utilization↑ fast → inspect hash tags and skew.
 
-### Bước 4 — Xác định namespace và owner
+### Step 4 — Identify Namespace and Owner
 
-- Tra key contract.
-- Chạy SCAN sampling giới hạn theo prefix/primary.
-- Kiểm tra `TTL/PTTL` và phân bố `MEMORY USAGE`.
-- Kiểm tra `HLEN/XLEN/ZCARD/LLEN` trên mẫu nghi ngờ.
-- So thay đổi gần đây của Java service, schema, traffic, retention.
-- Không log key có token/session/PII dưới dạng raw.
+- Look up key contracts.
+- Run bounded `SCAN` sampling by prefix/primary.
+- Inspect `TTL/PTTL` and `MEMORY USAGE` distributions.
+- Check `HLEN/XLEN/ZCARD/LLEN` on suspected keys.
+- Compare recent Java service, schema, traffic, and retention changes.
+- Never log raw keys containing tokens/sessions/PII.
 
-### Bước 5 — Chọn hành động giảm rủi ro
+### Step 5 — Select Risk-Reducing Action
 
-| Nguyên nhân | Ưu tiên |
+| Cause | Priority |
 | --- | --- |
-| Cache không TTL | Sửa producer để tạo key có TTL; chọn cleanup có kiểm tra |
-| SET overwrite xóa TTL | Dùng EX/PX/KEEPTTL theo hợp đồng |
-| Aggregate tăng không bound | Thiết kế trim/retention và kiểm tra consumer |
-| Hot tenant/shard | Cân bằng hash tag/slot theo kế hoạch |
-| Client/AOF/replication buffers | Sửa nguồn backlog/connection/IO, không chỉ xóa key |
-| Fragmentation cao | Đo allocator/host RSS, cân nhắc defrag/capacity |
-| Load tăng hợp lệ | Tăng capacity/giảm cache scope/cải thiện hit ratio |
-| Eviction gây giảm SLA | Đổi chiến lược cache/capacity, không mặc định kéo TTL dài hơn |
+| Cache without TTL | Fix producer to create keys with TTL; review cleanup carefully |
+| `SET` overwrite dropping TTL | Use `EX`/`PX`/`KEEPTTL` per contract |
+| Unbounded aggregate growth | Design trimming/retention and check consumers |
+| Hot tenant/shard | Balance hash tags/slots per plan |
+| Client/AOF/replication buffers | Fix backlog/connection/IO root cause, not just key deletion |
+| High fragmentation | Measure allocator/host RSS, evaluate defrag/capacity |
+| Valid load growth | Add capacity/narrow cache scope/improve hit ratio |
+| Eviction hurting SLA | Adjust cache strategy/capacity rather than blindly lengthening TTLs |
 
-### Bước 6 — Cleanup có kiểm soát
+### Step 6 — Controlled Cleanup
 
-Nếu cần loại key thật:
-1. Owner chấp thuận mẫu key và phạm vi.
-2. Có bản sao/khả năng khôi phục theo mức quan trọng dữ liệu.
-3. Ưu tiên sửa producer trước để tránh leak tái diễn.
-4. Dùng SCAN có giới hạn, batch nhỏ và hạn mức QPS.
-5. Xác minh từng key thuộc tập được phép xóa.
-6. Dùng `UNLINK`/`DEL` phù hợp theo kích thước key và version.
-7. Theo dõi latency, hit ratio, `expired_keys`/`evicted_keys` và RSS.
-8. Có cơ chế dừng/cancel và rollback nghiệp vụ khi có vấn đề.
+If keys truly need removal:
+1. Owner approves sample keys and scope.
+2. Backups/recovery exist matching data criticality.
+3. Prioritize fixing the producer first to stop recurring leaks.
+4. Use bounded `SCAN`, small batches, and QPS limits.
+5. Verify every key belongs to the deletion-approved set.
+6. Use `UNLINK`/`DEL` fitting key size and version.
+7. Monitor latency, hit ratio, `expired_keys`/`evicted_keys`, and RSS.
+8. Keep stop/cancel switches and business rollback ready if trouble occurs.
 
-**Không** chạy `FLUSHALL`/`FLUSHDB` hoặc pipeline `DEL` hàng triệu key trên production để sửa leak mà không có quyền/quy trình.
+**Do not** run `FLUSHALL`/`FLUSHDB` or pipeline `DEL` across millions of production keys to fix leaks without authorization/procedures.
 
-### Bước 7 — Xác minh sau sửa
+### Step 7 — Verify Post-Fix
 
-- TTL coverage của prefix phù hợp contract.
-- Key creation/expiration/churn trở lại cân bằng.
-- Growth slope `used_memory_dataset` giảm hoặc vào mức dự kiến.
-- `evicted_keys`/OOM rate giảm nếu eviction là vấn đề.
-- P95/P99 Redis latency không xấu đi.
-- Host RSS/COW headroom vẫn an toàn trong giờ cao điểm.
-- Không có side effect nghiệp vụ bị bỏ mất do cleanup.
+- Prefix TTL coverage matches contract.
+- Key creation/expiration/churn return to equilibrium.
+- `used_memory_dataset` growth slope flattens or matches projections.
+- `evicted_keys`/OOM rate drops if eviction was an issue.
+- P95/P99 Redis latency does not degrade.
+- Host RSS/COW headroom stays safe during peak hours.
+- No business side effects were broken by cleanup.
 
-### Bước 8 — Tạo biện pháp phòng ngừa
+### Step 8 — Put Preventive Measures in Place
 
-- Thêm test TTL/retention trong service Java.
-- Thêm owner/schema/TTL cho mọi namespace.
-- Cảnh báo tỷ lệ key không TTL vượt contract.
-- Giữ dashboard trend theo primary/shard.
-- Forecast thời điểm vượt threshold theo nhiều kịch bản.
-- Định kỳ audit những prefix ít người dùng nhưng memory lớn.
-- Diễn tập khôi phục từ backup/đổi node/failover khi có capacity changes.
+- Add TTL/retention tests in Java services.
+- Assign owners/schemas/TTLs to every namespace.
+- Alert when no-TTL key percentages breach contracts.
+- Maintain per-primary/shard trend dashboards.
+- Forecast threshold crossings across multiple scenarios.
+- Periodically audit rarely used yet memory-heavy prefixes.
+- Drill backup restores/node swaps/failovers alongside capacity changes.
 
-## 38. Những hiểu lầm phổ biến
+## 38. Common Misconceptions
 
-| Hiểu lầm | Hậu quả | Cách hiểu đúng |
+| Misconception | Consequence | Accurate understanding |
 | --- | --- | --- |
-| Key count tăng tức là leak | False positive khi có thêm user hợp lệ | So với lifecycle/traffic |
-| Key count ổn định nghĩa không leak | Bỏ sót Hash/Stream phình to | Theo dõi value cardinality và bytes |
-| `TTL=-1` nghĩa key không tồn tại | Bỏ sót no-TTL key | `-1` tồn tại không expire, `-2` không tồn tại |
-| `INFO keyspace expires/keys` cho biết chính xác phần key leak | Nhầm key vĩnh viễn hợp lệ | Đo theo prefix contract |
-| `avg_ttl` là tuổi của key | Sai mô hình retention | Là thống kê thời gian còn lại |
-| `SCAN COUNT 100` trả đúng 100 key | Dừng sai/làm sai thống kê | COUNT là hint, cursor mới xác định kết thúc |
-| SCAN chỉ trả mỗi key một lần | Double count | Dedup trong phép đo |
-| Một SCAN ở Cluster là toàn keyspace | Thiếu key ở shard khác | SCAN từng primary |
-| `MEMORY USAGE` bằng chiều dài payload | Thiếu overhead | Nó tính allocations liên quan key/value |
-| `MEMORY USAGE SAMPLES 0` luôn miễn phí | Tăng latency | Có thể đắt với aggregate lớn |
-| `used_memory_rss > used_memory` chứng minh leak | Restart thiếu cơ sở | Kiểm tra fragmentation, peak, buffers |
-| Giảm used_memory phải giảm RSS ngay | Báo false alert | Allocator có thể giữ pages |
-| `maxmemory` là giới hạn RSS cứng | Host OOM khi fork/buffers | Dự trù RSS/COW/OS headroom |
-| Bật allkeys-lru là hết leak | Churn và miss cao | Sửa producer/TTL/retention |
-| volatile-lru evict mọi key cũ | OOM khi no-TTL chiếm RAM | Chỉ key có expire eligible |
-| Eviction giống expiration | Hiểu sai nguyên nhân mất cache | Hai cơ chế khác nhau |
-| Chỉ xem tổng Redis Cluster | Bỏ shard nóng | Theo primary utilization |
-| Cộng cả replica thành keyspace | Dự báo đôi dữ liệu | Logic dataset tính primary, RAM hạ tầng tính replicas |
-| Tăng TTL giúp tiết kiệm RAM | Có thể làm tệ hơn | TTL dài thường giữ key lâu hơn |
-| TTL key là retention per-field cho Hash | Hash phình to | Cần giới hạn field/field expiry version phù hợp |
-| Stream có consumer group nên tự xóa entry đã ACK | Stream cứ tăng | ACK không đồng nghĩa trim |
-| Dùng `KEYS *` để điều tra nhanh | Chặn event loop | SCAN có giới hạn |
-| Dùng MONITOR mọi giờ | Giảm performance, lộ payload | Metrics/sampling an toàn |
-| Một forecast tuyến tính là SLA cứng | Dự báo sai khi traffic biến động | Kịch bản và confidence |
-| Cleanup trước rồi mới sửa producer | Leak tái diễn | Fix lifecycle + đo kết quả |
-| Dùng `FLUSHALL` để chữa sự cố | Xóa nhầm dữ liệu quan trọng | Cleanup scoped, duyệt và backup |
-| Redis cache và Redis source of truth có cùng policy | Mất dữ liệu nghiệp vụ | Phân loại durability trước eviction |
+| Rising key count always means a leak | False positives when valid users grow | Compare against lifecycle/traffic |
+| Flat key count means no leak | Misses bloating Hashes/Streams | Track value cardinality and bytes |
+| `TTL=-1` means key does not exist | Misses non-TTL keys | `-1` exists without expiry, `-2` missing |
+| `INFO keyspace expires/keys` gives exact leak share | Misclassifies valid permanent keys | Measure per prefix contract |
+| `avg_ttl` is key age | Wrong retention model | Statistical remaining lifetime |
+| `SCAN COUNT 100` returns exactly 100 keys | Stops early/skews stats | `COUNT` is a hint; cursor `0` marks end |
+| `SCAN` returns each key once | Double-counting | Deduplicate during measurement |
+| One `SCAN` on Cluster covers all keys | Misses other shards | `SCAN` every primary |
+| `MEMORY USAGE` equals payload length | Misses overhead | Accounts for key/value allocations |
+| `MEMORY USAGE SAMPLES 0` is always free | Spikes latency | Expensive on large aggregates |
+| `used_memory_rss > used_memory` proves a leak | Unfounded restarts | Inspect fragmentation, peaks, buffers |
+| Lowering `used_memory` drops RSS immediately | False alerts | Allocator may retain pages |
+| `maxmemory` is a hard RSS limit | Host OOM on fork/buffers | Budget RSS/COW/OS headroom |
+| Enabling `allkeys-lru` stops leaks | High churn and misses | Fix producer/TTL/retention |
+| `volatile-lru` evicts all old keys | OOM when non-TTL fills RAM | Only keys with expire are eligible |
+| Eviction equals expiration | Misdiagnoses cache loss | Two separate mechanisms |
+| Monitoring only Cluster totals | Misses hot shards | Track per-primary utilization |
+| Counting replicas in logical keyspace | Double-forecasts data | Logical dataset sums primaries; infra RAM counts replicas |
+| Raising TTL saves RAM | Can worsen usage | Longer TTLs retain keys longer |
+| Key TTL gives per-field Hash retention | Hash bloats | Need field caps/field expiry on supported versions |
+| Streams with consumer groups auto-delete ACKed entries | Stream keeps growing | `ACK` does not mean trim |
+| Using `KEYS *` for quick debugging | Blocks event loop | Bounded `SCAN` |
+| Leaving `MONITOR` on around the clock | Hurts performance, leaks payloads | Safe metrics/sampling |
+| Linear forecast is a hard SLA | Misforecasts under volatile traffic | Scenarios and confidence |
+| Clean up first, fix producer later | Leak returns | Fix lifecycle + measure outcomes |
+| Using `FLUSHALL` to fix incidents | Wipes critical data | Scoped cleanup, approvals, backups |
+| Redis cache and Redis source of truth share one policy | Loses business data | Classify durability before eviction |
 
-## 39. Checklist production: kiểm soát leak và capacity
+## 39. Production Checklist: Controlling Leaks and Capacity
 
-1. **Owner của key:** mỗi prefix có team/service chịu trách nhiệm.
-2. **Mục đích key:** cache, session, queue, state hay index?
-3. **Vòng đời:** TTL hoặc cleanup/retention có thể kiểm chứng.
-4. **Không mặc định mọi key phải có TTL:** xác định ngoại lệ hợp lệ.
-5. **Không để SET xóa TTL ngoài ý muốn.**
-6. **Có absolute lifetime nếu sliding TTL không được vô hạn.**
-7. **Có giới hạn cardinality cho Hash/Stream/ZSet/List/Set.**
-8. **Có metrics creation rate và cleanup rate ở producer.**
-9. **Thu INFO keyspace/memory/stats theo từng node.**
-10. **Theo dõi cả used_memory_dataset và used_memory_overhead.**
-11. **Theo dõi RSS, allocator fragmentation và peak.**
-12. **Dự trù headroom cho replica/AOF/client buffers và COW.**
-13. **Kiểm tra maxmemory-policy đúng với giá trị dữ liệu.**
-14. **Tách evicted_keys và expired_keys.**
-15. **Không lạm dụng SCAN/KEYS/MONITOR trên production.**
-16. **Mọi sampler có giới hạn keys/pages/QPS/duration.**
-17. **Công cụ quan sát dùng ACL read-only phù hợp.**
-18. **Không xuất raw session/token key vào telemetry.**
-19. **Theo dõi mean, P95/P99 và top-N key sizes.**
-20. **Có forecast slope theo 7/14/30 ngày và kịch bản peak.**
-21. **Có ngưỡng memory headroom theo host/container.**
-22. **Với Cluster, dự báo theo primary và xét shard skew.**
-23. **Replica đủ RAM khi được promote thành primary.**
-24. **Có phát hiện restart/metrics counter reset.**
-25. **Có test TTL/retention khi deploy producer Java.**
-26. **Có load test encoding/cardinality với dữ liệu đại diện.**
-27. **Không xóa dữ liệu quan trọng để chữa leak khi chưa có backup.**
-28. **Có quy trình cleanup scoped, batch và dừng được.**
-29. **Có kiểm chứng sau sửa bằng slope, eviction và SLO.**
-30. **Có người phụ trách capacity và thời hạn ra quyết định.**
+1. **Key owner:** every prefix has a responsible team/service.
+2. **Key purpose:** cache, session, queue, state, or index?
+3. **Lifecycle:** verifiable TTL or cleanup/retention.
+4. **Never assume every key needs a TTL:** document legitimate exceptions.
+5. **Prevent `SET` from inadvertently wiping TTLs.**
+6. **Enforce absolute lifetimes if sliding TTLs cannot run forever.**
+7. **Cap cardinalities on Hashes/Streams/ZSets/Lists/Sets.**
+8. **Track creation rates and cleanup rates in producers.**
+9. **Collect `INFO keyspace/memory/stats` per node.**
+10. **Monitor both `used_memory_dataset` and `used_memory_overhead`.**
+11. **Monitor RSS, allocator fragmentation, and peaks.**
+12. **Budget headroom for replica/AOF/client buffers and COW.**
+13. **Verify `maxmemory-policy` matches data value.**
+14. **Separate `evicted_keys` and `expired_keys`.**
+15. **Avoid abusing `SCAN`/`KEYS`/`MONITOR` in production.**
+16. **All samplers bound keys/pages/QPS/duration.**
+17. **Observability tools use scoped read-only ACLs.**
+18. **Never export raw session/token keys into telemetry.**
+19. **Track mean, P95/P99, and top-N key sizes.**
+20. **Maintain 7/14/30-day growth slopes and peak scenarios.**
+21. **Set host/container memory headroom thresholds.**
+22. **For Cluster, forecast per primary and check shard skew.**
+23. **Replicas hold enough RAM to survive primary promotion.**
+24. **Detect restarts/metric counter resets.**
+25. **Include TTL/retention tests when deploying Java producers.**
+26. **Load-test encodings/cardinalities with representative data.**
+27. **Never delete critical data to treat leaks without backups.**
+28. **Maintain scoped, batched, stoppable cleanup procedures.**
+29. **Verify fixes via slopes, eviction rates, and SLOs.**
+30. **Assign capacity ownership and decision deadlines.**
 
-## 40. Câu hỏi tự đánh giá
+## 40. Self-Check Questions
 
-1. Key leak khác memory fragmentation ở điểm nào?
-2. Vì sao số key không đổi nhưng `used_memory_dataset` vẫn tăng?
-3. `INFO keyspace` trả `keys`, `expires`, `avg_ttl` có ý nghĩa gì?
-4. `TTL=-1` khác `TTL=-2` thế nào?
-5. Vì sao `SET` thông thường có thể làm mất TTL cũ?
-6. `KEEPTTL` giải quyết trường hợp nào và không giải quyết gì?
-7. Một key session luôn có TTL dương có thể vẫn vi phạm absolute lifetime không?
-8. Tại sao `SCAN COUNT 100` không phải giới hạn 100 key?
-9. SCAN có thể trả duplicate hoặc bỏ sót key khi nào?
-10. `MEMORY USAGE` có tính overhead key/value không?
-11. Vì sao `SAMPLES 0` cần thận trọng với Hash/Stream lớn?
-12. `HLEN`, `XLEN` và `ZCARD` giúp phát hiện vấn đề nào?
-13. `evicted_keys` và `expired_keys` khác nhau thế nào?
-14. Khi `allkeys-lru` khiến DBSIZE ổn định, key leak còn có thể tồn tại không?
-15. Với `volatile-lru`, key không TTL có đủ điều kiện bị eviction không?
-16. Vì sao maxmemory không phải trần RAM vật lý?
-17. Tại sao BGSAVE có thể gây OOM dù used_memory nhỏ hơn maxmemory?
-18. Nếu 100 key mới/giây có TTL 1.800 giây, steady-state cardinality là bao nhiêu?
-19. Công thức ước lượng dataset theo nhiều prefix là gì?
-20. Khi nào dự báo tuyến tính không còn hợp lệ?
-21. Vì sao phải đo P95/P99 key size, không chỉ trung bình?
-22. Một cluster tổng memory thấp nhưng một shard 95% có nguy hiểm không?
-23. Có nên cộng cả replica vào key count logic của Cluster không?
-24. Java scanner bounded có chứng minh tỷ lệ no-TTL chính xác cho toàn cluster không?
-25. Làm thế nào đưa kết quả forecast thành hành động trước khi SLO bị ảnh hưởng?
+1. How does a key leak differ from memory fragmentation?
+2. Why can `used_memory_dataset` climb while key count stays flat?
+3. What do `keys`, `expires`, and `avg_ttl` from `INFO keyspace` mean?
+4. How does `TTL=-1` differ from `TTL=-2`?
+5. Why can a standard `SET` wipe an existing TTL?
+6. What case does `KEEPTTL` solve, and what does it not solve?
+7. Can a session key with a continuously positive TTL still violate an absolute lifetime limit?
+8. Why is `SCAN COUNT 100` not a 100-key limit?
+9. When can `SCAN` return duplicates or skip keys?
+10. Does `MEMORY USAGE` include key/value overhead?
+11. Why must `SAMPLES 0` be used cautiously on large Hashes/Streams?
+12. Which problems do `HLEN`, `XLEN`, and `ZCARD` help uncover?
+13. How do `evicted_keys` and `expired_keys` differ?
+14. When `allkeys-lru` keeps `DBSIZE` flat, can a key leak still exist?
+15. Under `volatile-lru`, are non-TTL keys eligible for eviction?
+16. Why is `maxmemory` not a physical RAM ceiling?
+17. Why can `BGSAVE` cause OOM even when `used_memory` is below `maxmemory`?
+18. With 100 new keys/second and an 1,800-second TTL, what is steady-state cardinality?
+19. What is the multi-prefix dataset estimation formula?
+20. When does linear forecasting cease to be valid?
+21. Why measure P95/P99 key sizes instead of averages alone?
+22. Is a cluster with low total memory yet one shard at 95% dangerous?
+23. Should replicas be added to a Cluster's logical key count?
+24. Does a bounded Java scanner prove exact cluster-wide no-TTL ratios?
+25. How do you translate forecast results into action before SLOs suffer?
 
-## 41. Tài liệu tham khảo chính thức
+## 41. Official References
 
-- Redis — [INFO](https://redis.io/docs/latest/commands/info/): `memory`, `keyspace` và `stats`, cùng các trường `used_memory_dataset`, `used_memory_rss`, `expired_keys`, `evicted_keys`.
-- Redis — [MEMORY USAGE](https://redis.io/docs/latest/commands/memory-usage/): đo allocation của key/value, `SAMPLES` cho aggregate.
-- Redis — [MEMORY STATS](https://redis.io/docs/latest/commands/memory-stats/): memory breakdown và fragmentation.
-- Redis — [MEMORY DOCTOR](https://redis.io/docs/latest/commands/memory-doctor/): heuristic chẩn đoán memory.
-- Redis — [SCAN](https://redis.io/docs/latest/commands/scan/): duyệt keyspace incremental, COUNT/MATCH và giới hạn snapshot.
-- Redis — [TTL](https://redis.io/docs/latest/commands/ttl/) và [PTTL](https://redis.io/docs/latest/commands/pttl/): expiration và giá trị `-1`/`-2`.
-- Redis — [SET](https://redis.io/docs/latest/commands/set/): `EX`, `PX`, `KEEPTTL` và ảnh hưởng của overwrite.
-- Redis — [EXPIRE](https://redis.io/docs/latest/commands/expire/): đặt hạn sử dụng key.
-- Redis — [Key eviction](https://redis.io/docs/latest/develop/reference/eviction/): `maxmemory`, chính sách eviction, `mem_not_counted_for_evict`.
+- Redis — [INFO](https://redis.io/docs/latest/commands/info/): `memory`, `keyspace`, and `stats`, plus `used_memory_dataset`, `used_memory_rss`, `expired_keys`, and `evicted_keys`.
+- Redis — [MEMORY USAGE](https://redis.io/docs/latest/commands/memory-usage/): measuring key/value allocations, `SAMPLES` for aggregates.
+- Redis — [MEMORY STATS](https://redis.io/docs/latest/commands/memory-stats/): memory breakdown and fragmentation.
+- Redis — [MEMORY DOCTOR](https://redis.io/docs/latest/commands/memory-doctor/): heuristic memory diagnostics.
+- Redis — [SCAN](https://redis.io/docs/latest/commands/scan/): incremental keyspace iteration, `COUNT`/`MATCH`, and snapshot limits.
+- Redis — [TTL](https://redis.io/docs/latest/commands/ttl/) and [PTTL](https://redis.io/docs/latest/commands/pttl/): expiration and `-1`/`-2` values.
+- Redis — [SET](https://redis.io/docs/latest/commands/set/): `EX`, `PX`, `KEEPTTL`, and overwrite behavior.
+- Redis — [EXPIRE](https://redis.io/docs/latest/commands/expire/): setting key expiration.
+- Redis — [Key eviction](https://redis.io/docs/latest/develop/reference/eviction/): `maxmemory`, eviction policies, `mem_not_counted_for_evict`.
 - Redis — [Memory optimization](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/memory-optimization/): data encodings, RSS/allocator, memory optimization.
-- Redis — [Redis CLI](https://redis.io/docs/latest/develop/tools/cli/): `--bigkeys`, `--memkeys`, `--keystats` và quan sát keyspace.
-- Redis — [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/): `XADD`, `XTRIM`, retention và consumer group.
-- Redis — [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): hash slot, shard distribution và replication.
-- Redis — [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/): RDB, AOF, fork, copy-on-write và bộ nhớ cần dự trù.
-- Redis — [Jedis Java client](https://redis.io/docs/latest/develop/clients/jedis/): kết nối và thao tác Redis từ Java.
+- Redis — [Redis CLI](https://redis.io/docs/latest/develop/tools/cli/): `--bigkeys`, `--memkeys`, `--keystats`, and keyspace inspection.
+- Redis — [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/): `XADD`, `XTRIM`, retention, and consumer groups.
+- Redis — [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): hash slots, shard distribution, and replication.
+- Redis — [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/): RDB, AOF, fork, copy-on-write, and memory reservations.
+- Redis — [Jedis Java client](https://redis.io/docs/latest/develop/clients/jedis/): connecting and operating Redis from Java.
 
-**Kết luận:** phát hiện rò rỉ khóa trong Redis đòi hỏi so sánh **vòng đời dữ liệu được thiết kế** với số key, TTL coverage, kích thước value và tốc độ tạo/xóa theo namespace. `SCAN`, `MEMORY USAGE` và `INFO` giúp khoanh vùng nhưng không tạo snapshot nhất quán toàn cụm; RSS cao chưa chắc là leak key, và eviction có thể che cardinality tăng. Dự báo dung lượng cần mô hình hóa **arrival rate × lifetime × bytes/key**, đồng thời xét peak traffic, overhead, fragmentation, BGSAVE/AOF và skew giữa các primary. Khi phát hiện tăng trưởng bất thường, hãy sửa producer/retention, bảo vệ dữ liệu cần giữ, cleanup theo quy trình có kiểm soát, rồi xác minh slope và SLO thay vì chỉ tăng RAM hoặc xóa key hàng loạt.
-
+**Conclusion:** detecting key leaks in Redis requires comparing **the designed data lifecycle** against key counts, TTL coverage, value sizes, and creation/deletion rates per namespace. `SCAN`, `MEMORY USAGE`, and `INFO` help isolate issues without providing an atomic cluster-wide snapshot; high RSS does not automatically mean a key leak, and eviction can mask rising cardinality. Capacity forecasting requires modeling **arrival rate × lifetime × bytes/key**, alongside peak traffic, overhead, fragmentation, `BGSAVE`/AOF, and primary skew. When abnormal growth appears, fix producers/retention, protect must-keep data, run controlled cleanups, and verify slopes and SLOs rather than blindly adding RAM or bulk-deleting keys.

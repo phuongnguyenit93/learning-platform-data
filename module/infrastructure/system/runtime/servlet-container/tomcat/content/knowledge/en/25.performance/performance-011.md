@@ -1,32 +1,32 @@
-# HTTP/2 và hiệu năng cần kiểm chứng theo tình huống
+# HTTP/2 and Performance Verification by Scenario
 
-## 1. Vấn đề: bật HTTP/2 có chắc ứng dụng Java nhanh hơn?
+## 1. The Question: Does Enabling HTTP/2 Automatically Make a Java App Faster?
 
-Apache Tomcat là servlet container cho các ứng dụng Java web. Khi tối ưu hiệu năng, đội vận hành thường thấy một gợi ý: “Bật HTTP/2 để tải trang nhanh hơn và dùng ít kết nối hơn”. Nhận định này **có điều kiện đúng**, nhưng không thể biến thành quy tắc chung cho mọi ứng dụng, client và topology.
+Apache Tomcat serves as the servlet container for Java web applications. When tuning performance, operations teams frequently hear: "Enable HTTP/2 for faster page loads and fewer connections." That statement is **conditionally true**, yet it cannot be turned into a universal rule across all apps, clients, and topologies.
 
-Giả sử có hai hệ thống:
+Consider two systems:
 
-- **Hệ thống A:** một trang web trả hàng chục tài nguyên nhỏ, browser đi qua mạng có RTT cao, mọi tài nguyên cùng origin, backend đủ năng lực.
-- **Hệ thống B:** API thực hiện một truy vấn database kéo dài 1,5 giây, mỗi client gửi một request tuần tự, database đang gần giới hạn.
+- **System A:** a web app serving dozens of small assets to browsers over high-RTT networks from a single origin with spare backend capacity.
+- **System B:** an API executing a 1.5-second database query where each client sends requests sequentially and the database is already near saturation.
 
-HTTP/2 có thể giảm một số chi phí kết nối và giúp tận dụng multiplexing ở hệ thống A. Ở hệ thống B, đổi HTTP/1.1 sang HTTP/2 **không tự làm database xử lý SQL nhanh hơn**. Nếu triển khai không kiểm soát số stream, nó thậm chí có thể khiến nhiều tác vụ đổ vào backend cùng lúc và tăng tail latency.
+HTTP/2 can trim connection overhead and leverage multiplexing in System A. In System B, switching HTTP/1.1 to HTTP/2 **does not make the database execute SQL any faster**. Deployed without stream bounds, it can even push more concurrent work into the backend simultaneously and worsen tail latency.
 
-Bài học trong chương **Hiệu năng** này xây dựng phương pháp đánh giá HTTP/2 trên Tomcat:
+This lesson in the **Performance** chapter builds a methodology for evaluating HTTP/2 on Tomcat:
 
-1. Hiểu cơ chế và giới hạn của HTTP/2 ở tầng wire protocol.
-2. Xác định HTTP/2 có thực sự chạy tới Tomcat hay chỉ tới reverse proxy.
-3. Chọn tình huống phù hợp để thử: nhiều tài nguyên nhỏ, API đồng thời, mạng RTT cao, streaming, tải nặng CPU/DB.
-4. Thiết kế phép đo đối chứng HTTP/1.1 và HTTP/2, tránh kết luận do cache, TLS hoặc client khác biệt.
-5. Giám sát stream, connection, worker threads, flow control, lỗi và khả năng khôi phục trong production.
+1. Understand HTTP/2 mechanics and limits at the wire protocol layer.
+2. Verify whether HTTP/2 actually reaches Tomcat or terminates at the reverse proxy.
+3. Choose representative test scenarios: many small assets, parallel APIs, high-RTT networks, streaming, and heavy CPU/DB loads.
+4. Design controlled HTTP/1.1 vs. HTTP/2 benchmarks without confounding caches, TLS, or client differences.
+5. Monitor streams, connections, worker threads, flow control, errors, and recovery in production.
 
-**Mục tiêu:** biết khi nào HTTP/2 đáng triển khai, cần kiểm chứng điều gì và khi nào điểm nghẽn nằm ngoài giao thức.
+**Goal:** know when HTTP/2 is worth deploying, what to verify, and when bottlenecks lie outside the protocol.
 
-## 2. HTTP/1.1 và HTTP/2 khác nhau ở lớp truyền tải HTTP
+## 2. How HTTP/1.1 and HTTP/2 Differ at the HTTP Transport Layer
 
-HTTP/1.1 truyền request/response dưới dạng message text và thường cần nhiều connections để có nhiều request đang xử lý song song trên một origin. HTTP/2 sử dụng **binary framing** và nhiều **stream logic** trên cùng một connection.
+HTTP/1.1 sends text-formatted requests/responses and usually needs multiple connections to run requests in parallel against one origin. HTTP/2 uses **binary framing** and multiple **logical streams** over one connection.
 
 ~~~text
-HTTP/1.1 (minh họa không dùng pipelining):
+HTTP/1.1 (illustrated without pipelining):
   TCP connection A -> request #1 -> response #1
   TCP connection B -> request #2 -> response #2
   TCP connection C -> request #3 -> response #3
@@ -39,19 +39,19 @@ HTTP/2:
       +-- Stream 5: request #3 <-> response #3
 ~~~
 
-Các thành phần của HTTP/2:
+Key HTTP/2 elements:
 
-- **Connection:** một kết nối transport, thường là TCP được bảo vệ bằng TLS khi phục vụ browser qua `https://`.
-- **Stream:** chuỗi frame hai chiều dành cho một trao đổi request/response hoặc một luồng dữ liệu theo giao thức.
-- **Frame:** đơn vị giao tiếp như `HEADERS`, `DATA`, `SETTINGS`, `WINDOW_UPDATE`, `RST_STREAM`, `PING`, `GOAWAY`.
-- **Multiplexing:** các frame của nhiều stream có thể xen kẽ trên một connection, không phải chờ gửi xong toàn bộ response trước mới gửi response khác.
-- **Flow control:** cơ chế giới hạn lượng `DATA` được gửi khi phía nhận chưa cấp thêm cửa sổ nhận.
+- **Connection:** one transport connection, typically TCP protected by TLS when serving browsers over `https://`.
+- **Stream:** bidirectional sequence of frames carrying a request/response exchange or protocol flow.
+- **Frame:** communication unit such as `HEADERS`, `DATA`, `SETTINGS`, `WINDOW_UPDATE`, `RST_STREAM`, `PING`, `GOAWAY`.
+- **Multiplexing:** frames from multiple streams interleave over one connection without waiting for a prior full response before sending another.
+- **Flow control:** caps how much `DATA` can be sent until the receiver grants additional receive window.
 
-Về mặt ứng dụng, Servlet vẫn nhận `HttpServletRequest` và trả `HttpServletResponse`, hoặc dùng cơ chế async tương ứng. Việc client nói HTTP/2 không yêu cầu viết lại toàn bộ Servlet theo một API mới.
+At the application layer, Servlets still receive `HttpServletRequest` and write `HttpServletResponse`, or use async APIs. Clients speaking HTTP/2 do not require rewriting Servlets to a new API.
 
-## 3. HTTP/2 không chỉ là “nhiều request trên một socket”
+## 3. HTTP/2 Is Not Just "Many Requests on One Socket"
 
-Một giao tiếp HTTP/2 có các ID stream và thứ tự frame, nên cần phân biệt **song song logic** với **song song CPU thực tế**.
+HTTP/2 carries stream IDs and frame ordering, so distinguish **logical parallelism** from **actual CPU parallelism**.
 
 ~~~text
 Client                          Tomcat
@@ -67,21 +67,21 @@ Client                          Tomcat
   |                                |
 ~~~
 
-Response của stream 3 có thể hoàn tất trước stream 1 dù request 1 được gửi trước. Điều này hữu ích khi một tài nguyên chậm không cần chặn hoàn toàn tài nguyên khác ở **mức HTTP framing**.
+Stream 3's response can finish before Stream 1 even though Request 1 arrived first. That prevents a slow resource from blocking other resources at the **HTTP framing layer**.
 
-Tuy nhiên:
+However:
 
-- Tomcat vẫn có giới hạn worker/Executor và khả năng thực thi Servlet.
-- Nếu mọi stream đồng thời cần JDBC connection, chúng vẫn tranh pool chung.
-- Stream gửi qua cùng một TCP connection có thể chịu ảnh hưởng chung khi mạng mất packet.
-- Một connection duy nhất không bảo đảm không bị nghẽn bởi người gửi/nhận chậm hoặc flow control.
-- Response có body rất lớn vẫn có thể tiêu thụ bandwidth, socket buffers và heap.
+- Tomcat still enforces worker/Executor and Servlet execution limits.
+- Concurrent streams needing JDBC connections still contend for the shared pool.
+- Streams sharing one TCP connection suffer together when packets drop.
+- A single connection can still stall under slow senders/receivers or flow control.
+- Large response bodies still consume bandwidth, socket buffers, and heap.
 
-Khi đo, cần cả **số concurrent streams** lẫn **số TCP connections**, tránh dùng số socket làm đại diện trực tiếp cho lượng request đang diễn ra.
+Measure both **concurrent streams** and **TCP connections**, never using socket counts as a proxy for active request volume.
 
-## 4. TLS, ALPN và h2c: phải biết đã thương lượng giao thức nào
+## 4. TLS, ALPN, and h2c: Know Which Protocol Was Negotiated
 
-Với browser truy cập HTTPS, HTTP/2 thường được thương lượng qua **ALPN** trong TLS handshake. ALPN cho phép client và server chọn protocol như `h2` hoặc `http/1.1` nếu được hỗ trợ.
+For browsers over HTTPS, HTTP/2 is typically negotiated via **ALPN** during the TLS handshake. ALPN lets client and server pick protocols such as `h2` or `http/1.1` when supported.
 
 ~~~text
 Browser                TLS terminator
@@ -92,20 +92,20 @@ Browser                TLS terminator
    | ===== HTTP/2 frames over TLS ==== |
 ~~~
 
-Những khái niệm cần nhớ:
+Terms to remember:
 
-- `h2`: định danh HTTP/2 qua TLS theo ALPN.
-- `h2c`: HTTP/2 trên cleartext TCP, có các cơ chế thiết lập phù hợp trong một số client/server stack.
-- `HTTP/1.1 Upgrade: h2c`: một cách nâng cấp từ HTTP/1.1 sang HTTP/2 cleartext khi các đầu hỗ trợ.
-- **HTTP/2 over TLS** và **HTTP/2 cleartext** có mô hình bảo mật khác nhau; không đem một port h2c công khai ra Internet chỉ để thử tốc độ.
+- `h2`: ALPN identifier for HTTP/2 over TLS.
+- `h2c`: HTTP/2 over cleartext TCP, with setup mechanisms supported in certain stacks.
+- `HTTP/1.1 Upgrade: h2c`: upgrading from HTTP/1.1 to cleartext HTTP/2 when both sides support it.
+- **HTTP/2 over TLS** and **cleartext HTTP/2** have distinct security profiles; never expose an `h2c` port publicly on the Internet just to test speed.
 
-Bật class HTTP/2 protocol handler trong Tomcat **chưa đủ** nếu TLS/ALPN, client, proxy hoặc version JDK không thương lượng `h2`. Kết quả thực tế có thể vẫn là HTTP/1.1 và hoàn toàn không có tác động HTTP/2.
+Enabling Tomcat's HTTP/2 protocol handler alone **is not enough** if TLS/ALPN, the client, proxy, or JDK version fails to negotiate `h2`. Live traffic may silently fall back to HTTP/1.1 with zero HTTP/2 impact.
 
-Trên môi trường hiện đại, khả năng ALPN thường đến từ TLS stack của JDK hoặc tích hợp native được Tomcat hỗ trợ theo phiên bản. Khi kiểm chứng, xem **giao thức đã chọn trên kết nối thực**, không dựa vào việc một dòng cấu hình xuất hiện trong `server.xml`.
+In modern environments, ALPN usually comes from the JDK TLS stack or native integrations supported by your Tomcat version. Verify **which protocol was actually negotiated on live connections** rather than trusting a line in `server.xml`.
 
-## 5. Nhiều chặng proxy: HTTP/2 ở edge chưa chắc có ở Tomcat
+## 5. Multi-Hop Proxies: HTTP/2 at the Edge Does Not Mean HTTP/2 at Tomcat
 
-Đây là một nguyên nhân rất phổ biến khiến kết quả thử nghiệm bị diễn giải sai:
+This is one of the most common reasons test results are misread:
 
 ~~~text
                   HTTP/2 (h2)           HTTP/1.1
@@ -113,50 +113,50 @@ Browser --------------------------------> Proxy --------------> Tomcat
                     TLS edge                 backend TCP
 ~~~
 
-Browser được lợi từ multiplexing trên kết nối tới proxy, nhưng Tomcat có thể chỉ nhận HTTP/1.1. Đây là kiến trúc hợp lệ; proxy có thể gom hoặc tách connections, cache nội dung, điều phối request và áp giới hạn upstream.
+Browsers benefit from multiplexing between browser and proxy, while Tomcat receives only HTTP/1.1. That is a valid architecture: the proxy pools or splits connections, caches content, routes requests, and enforces upstream limits.
 
-Một topology khác:
+Alternative topologies:
 
 ~~~text
                   HTTP/2 (h2)        HTTP/2 (h2 over TLS)
 Browser ----------------------------> Proxy --------------------> Tomcat
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 Browser -------------- HTTP/2 TLS --------------> Tomcat
-                         trực tiếp
+                         direct
 ~~~
 
-Cần ghi rõ cho **từng chặng**: protocol, TLS termination, ALPN, connection pooling, retries, keep-alive, timeout và giới hạn concurrency.
+Document **each hop**: protocol, TLS termination, ALPN, connection pooling, retries, keep-alive, timeouts, and concurrency limits.
 
-Nếu chỉ muốn tối ưu trình duyệt, HTTP/2 ở edge có thể đủ. Nếu muốn giảm số upstream connections hoặc thử stream multiplexing trong Tomcat, phải xác nhận proxy hỗ trợ và đã bật HTTP/2 ở backend — điều mà không phải reverse proxy nào cũng hỗ trợ trong mọi chế độ.
+If your goal is optimizing browser transfers, edge HTTP/2 may suffice. If you want fewer upstream connections or HTTP/2 stream multiplexing inside Tomcat, verify that your proxy supports and enables backend HTTP/2—many reverse proxies do not support it across all modes.
 
-**Không mặc định Nginx, HAProxy, Apache HTTP Server và load balancer cloud đều dùng HTTP/2 khi nói chuyện với upstream Tomcat.**
+**Never assume Nginx, HAProxy, Apache HTTP Server, and cloud load balancers all speak HTTP/2 to upstream Tomcat by default.**
 
-## 6. Những lợi ích có thể quan sát được
+## 6. Observable Benefits
 
-Một số tình huống HTTP/2 có thể đem lại lợi ích:
+Scenarios where HTTP/2 can help:
 
-| Tình huống | Vì sao có khả năng cải thiện |
+| Scenario | Why it may improve |
 |---|---|
-| Trang có nhiều CSS/JS/image nhỏ cùng origin | Multiplexing giảm nhu cầu nhiều TCP connections và giảm chờ ở lớp HTTP |
-| Mạng có RTT cao | Tận dụng kết nối đã mở, tránh chi phí thiết lập nhiều connections |
-| Nhiều request API độc lập được gửi gần như đồng thời | Cho phép nhiều streams trên một connection |
-| Repeated headers lớn nhưng tương tự nhau | HPACK có thể giảm số byte header truyền tải |
-| Client có số connection bị giới hạn bởi tài nguyên | Một HTTP/2 connection có thể phục vụ nhiều exchange |
-| Backend có hiệu năng tốt nhưng phải chịu nhiều TCP handshakes | Kết nối dùng lại có thể giảm một phần overhead |
+| Pages loading 40+ small assets from one origin | Multiplexing cuts TCP connections and HTTP-level head-of-line stalls |
+| High-RTT networks | Reuses an open connection instead of paying setup overhead repeatedly |
+| Independent API calls fired nearly simultaneously | Runs multiple streams over one connection |
+| Large repetitive headers | HPACK shrinks header bytes on the wire |
+| Resource-limited clients capping sockets | One HTTP/2 connection handles many exchanges |
+| Capable backend facing heavy TCP handshake churn | Connection reuse reduces setup overhead |
 
-Đây là **khả năng**, không phải mức tăng hiệu năng được cam kết. Nếu mạng rất tốt và ứng dụng chỉ có một request đang chờ, chi phí HTTP/2 framing và điều phối stream có thể không tạo lợi ích đáng kể.
+These are **possibilities**, not guaranteed speedups. On fast networks with single sequential requests, HTTP/2 framing and stream coordination may deliver no noticeable gain.
 
-Lợi ích ở browser có thể đã đến từ TLS session resumption, cache/CDN, content compression hoặc số connections thay đổi; phải tách chúng trong benchmark.
+Browser gains might actually stem from TLS session resumption, caches/CDNs, content compression, or connection count changes; isolate those variables in benchmarks.
 
-## 7. HPACK: nén header, không nén body
+## 7. HPACK: Compresses Headers, Not Bodies
 
-HTTP/2 dùng **HPACK** để biểu diễn và nén HTTP header fields. Các header giống nhau giữa nhiều request có thể sử dụng bảng động và cách mã hóa gọn hơn, giúp giảm số byte phải gửi.
+HTTP/2 uses **HPACK** to encode and compress HTTP header fields. Repeated headers across requests leverage a dynamic table and compact representation, cutting wire bytes.
 
-Ví dụ một browser liên tục gửi:
+Example repeated browser request:
 
 ~~~http
 :method: GET
@@ -168,20 +168,20 @@ user-agent: ExampleClient
 cookie: session=REDACTED
 ~~~
 
-Các dòng bắt đầu bằng dấu `:` là **pseudo-header fields** của HTTP/2, không phải các dòng header HTTP/1.1 thông thường. Chúng phải tuân thủ quy tắc thứ tự và encoding của HTTP/2.
+Lines starting with `:` are HTTP/2 **pseudo-header fields**, not ordinary HTTP/1.1 header lines; they obey strict HTTP/2 ordering and encoding rules.
 
-HPACK có thể giúp khi request chứa nhiều header có tính lặp, nhưng:
+HPACK helps when requests carry repetitive headers, yet:
 
-- Nó **không nén JSON, ảnh, video hoặc HTML body**. Muốn nén response body cần cơ chế content encoding riêng như gzip/Brotli phù hợp.
-- HPACK có CPU và bộ nhớ cho encode/decode, cùng giới hạn dynamic table.
-- Header/cookie quá lớn vẫn có thể tạo áp lực tài nguyên và bảo mật.
-- Dữ liệu bí mật trong headers cần được xử lý theo quy tắc không indexed phù hợp và đánh giá rủi ro side channel.
+- It **does not compress JSON, image, video, or HTML bodies**. Body compression still requires content encodings like gzip/Brotli.
+- HPACK uses CPU and memory for encode/decode plus dynamic table bounds.
+- Oversized headers/cookies still create resource and security pressure.
+- Sensitive headers must use non-indexed rules and side-channel assessment.
 
-Đừng đo tốc độ tải ảnh rồi quy toàn bộ thay đổi cho HPACK; cần biết phần header chiếm bao nhiêu trên tổng lượng dữ liệu.
+Never measure image download times and credit HPACK; quantify how much of total wire bytes headers actually represent.
 
-## 8. Flow control: multiplexing vẫn có giới hạn gửi dữ liệu
+## 8. Flow Control: Multiplexing Still Bounds Sending
 
-HTTP/2 có flow control dựa trên cửa sổ ở **stream level** và **connection level** cho `DATA` frames. Phía nhận cấp thêm window khi sẵn sàng tiêu thụ dữ liệu.
+HTTP/2 applies window-based flow control at both **stream level** and **connection level** for `DATA` frames. Receivers grant window updates as they consume bytes.
 
 ~~~text
 Tomcat sends DATA frames
@@ -198,15 +198,15 @@ Connection window? ------ no --> wait for WINDOW_UPDATE
 Transmit within window and peer capacity
 ~~~
 
-Một client đọc chậm có thể làm cửa sổ stream thu hẹp. Nếu tổng connection window bị chiếm, các stream khác có thể bị ảnh hưởng trong cùng connection. Đây là lý do quan trọng để theo dõi backpressure và response streaming.
+A slow-reading client shrinks its stream window. Exhausting the connection window can stall other streams on the same connection too—making backpressure and response-streaming monitoring essential.
 
-Nếu ứng dụng Java gọi API ghi đồng bộ nhiều dữ liệu mà client không đọc kịp, worker hoặc output buffer có thể chịu áp lực. Servlet non-blocking I/O có thể giúp quản lý trường hợp này, nhưng không tự làm network nhanh hơn.
+If Java code writes large responses synchronously to a slow client, workers or output buffers feel pressure. Servlet non-blocking I/O helps manage this without magically speeding up the network.
 
-Các tùy chọn window size và concurrent streams của HTTP/2 cần được kiểm tra theo phiên bản Tomcat/stack, không tăng vô hạn. Window quá lớn có thể làm bộ nhớ/buffer tăng; quá nhỏ có thể hạn chế throughput trên đường truyền bandwidth-delay product cao.
+Verify HTTP/2 window sizes and concurrent stream settings against your Tomcat/stack version rather than raising them without bounds. Oversized windows expand memory/buffer exposure; undersized windows throttle throughput on high bandwidth-delay-product paths.
 
-## 9. HTTP/2 không loại bỏ TCP head-of-line blocking
+## 9. HTTP/2 Does Not Eliminate TCP Head-of-Line Blocking
 
-HTTP/2 giải quyết hạn chế chờ theo thứ tự ở **HTTP framing** của một số mô hình HTTP/1.1, nhưng nhiều streams vẫn chia sẻ một **TCP byte stream**.
+HTTP/2 solves ordering stalls at **HTTP framing** across some HTTP/1.1 patterns, yet all streams still share one **TCP byte stream**.
 
 ~~~text
 TCP packets:
@@ -219,26 +219,26 @@ TCP packets:
   multiple HTTP/2 streams may stall
 ~~~
 
-Khi một segment TCP bị mất, TCP phải khôi phục thứ tự bytes; quá trình này có thể trì hoãn dữ liệu của nhiều HTTP/2 streams cùng lúc. Đây là **transport-level head-of-line blocking**.
+When a TCP segment drops, TCP must recover byte order, delaying data for multiple HTTP/2 streams at once. This is **transport-level head-of-line blocking**.
 
-Vì thế trên mạng packet loss cao, một HTTP/2 connection gộp nhiều streams đôi khi kém hơn nhiều HTTP/1.1 connections ở một số workload. Kết quả phụ thuộc congestion control, packet loss, RTT, số request và kích thước response.
+Consequently, on high-packet-loss networks, one HTTP/2 connection carrying many streams can underperform multiple HTTP/1.1 connections for certain workloads. Outcomes depend on congestion control, packet loss, RTT, request counts, and response sizes.
 
-HTTP/3 sử dụng QUIC để xử lý multiplexing ở transport theo cách khác, giúp giảm kiểu head-of-line blocking giữa các streams do một TCP connection duy nhất. **HTTP/3 là giao thức khác, không phải bật thêm một thuộc tính nhỏ trong Tomcat HTTP/2 Connector.**
+HTTP/3 uses QUIC to multiplex at the transport layer differently, avoiding single-TCP-connection cross-stream stalls. **HTTP/3 is a different protocol, not a flag flipped inside Tomcat's HTTP/2 Connector.**
 
-## 10. Prioritization và server push không phải “tăng tốc mặc định”
+## 10. Prioritization and Server Push Are Not "Automatic Speedups"
 
-HTTP/2 có các cơ chế liên quan tới ưu tiên streams và từng có server push, nhưng hiệu quả trong triển khai thực tế phụ thuộc client, proxy và chính sách sản phẩm.
+HTTP/2 includes stream prioritization and originally specified server push, yet real-world benefits depend on clients, proxies, and product behavior.
 
-- **Prioritization:** cách biểu đạt mức độ ưu tiên có thay đổi qua các RFC và các implementation; không giả định tất cả browser/proxy tuân theo cùng một cây ưu tiên.
-- **Server push:** từng được xem là cách gửi tài nguyên sớm, nhưng nhiều browser/stack hiện đại hạn chế hoặc không hỗ trợ; push sai có thể tốn bandwidth cho dữ liệu đã có trong cache.
-- **Preload, preconnect, cache-control:** vẫn có thể hữu ích ở lớp ứng dụng/frontend trong những tình huống riêng; không phụ thuộc bắt buộc vào server push.
-- **Request scheduling:** cần được đo ở end-user timeline, không chỉ xem backend xử lý được bao nhiêu streams.
+- **Prioritization:** priority signaling has evolved across RFCs and implementations; never assume all browsers/proxies honor identical priority trees.
+- **Server push:** once pitched for pushing assets early, most modern browsers and stacks restrict or ignore it; misguided pushes waste bandwidth on already-cached resources.
+- **Preload, preconnect, `Cache-Control`:** remain effective at the app/frontend layer in specific cases without relying on server push.
+- **Request scheduling:** evaluate on end-user timelines, not merely how many streams the backend processed.
 
-Đừng thiết kế một chiến lược hiệu năng phụ thuộc server push khi chưa kiểm tra **browser, CDN, proxy và Tomcat version thực đang dùng**.
+Never build a performance strategy around server push without verifying **actual support across your browsers, CDNs, proxies, and Tomcat version**.
 
-## 11. Bật HTTP/2 trong Tomcat: minh họa cấu hình
+## 11. Enabling HTTP/2 in Tomcat: Configuration Structure
 
-Một Connector HTTPS Tomcat có thể khai báo `UpgradeProtocol` cho HTTP/2. Fragment minh họa cấu trúc:
+An HTTPS Tomcat Connector can declare `UpgradeProtocol` for HTTP/2. Illustrative structure:
 
 ~~~xml
 <Service name="Catalina">
@@ -247,16 +247,16 @@ Một Connector HTTPS Tomcat có thể khai báo `UpgradeProtocol` cho HTTP/2. F
                SSLEnabled="true">
         <UpgradeProtocol
             className="org.apache.coyote.http2.Http2Protocol" />
-        <!-- SSLHostConfig/Certificate phải được cấu hình
-             riêng, đúng chứng thư và TLS policy của instance. -->
+        <!-- Configure SSLHostConfig/Certificate separately per
+             your instance's certificates and TLS policy. -->
     </Connector>
-    <!-- Engine/Host cấu hình riêng trong server.xml. -->
+    <!-- Engine/Host configured separately in server.xml. -->
 </Service>
 ~~~
 
-**Không copy fragment này thành server.xml hoàn chỉnh.** TLS HostConfig/Certificate, đường dẫn và quyền private key, bảo mật cổng, Service/Engine/Host, client authentication (nếu yêu cầu), timeout và giám sát đều cần cấu hình đầy đủ trước khi chạy.
+**Never copy this fragment as a complete `server.xml`.** `SSLHostConfig`/Certificates, private key paths/permissions, port hardening, `Service`/`Engine`/`Host`, client auth (if needed), timeouts, and monitoring must all be configured completely.
 
-Một ví dụ ý tưởng cho Connector cleartext backend:
+Conceptual cleartext backend Connector example:
 
 ~~~xml
 <Connector port="8080"
@@ -267,13 +267,13 @@ Một ví dụ ý tưởng cho Connector cleartext backend:
 </Connector>
 ~~~
 
-Điều này có thể cho phép cơ chế thiết lập HTTP/2 cleartext được bản Tomcat/client hỗ trợ, nhưng **không biến port 8080 thành HTTPS**. Nếu backend chạy ở host khác, bind `127.0.0.1` cũng khiến proxy từ xa không kết nối được. Chọn địa chỉ backend theo topology, bảo vệ bằng firewall/TLS tương ứng.
+This enables cleartext HTTP/2 upgrade/setup where supported by Tomcat/clients, **without turning port 8080 into HTTPS**. If the proxy runs on another host, binding `127.0.0.1` blocks remote proxy connections; pick backend bind addresses per topology and secure with firewalls/TLS.
 
-Với một số cấu hình, việc dùng HTTP/2 còn phụ thuộc ALPN, JDK/TLS stack và TLS protocol/cipher negotiation. Cần xác minh trong log và phép thử thực tế, không suy từ XML.
+Depending on setup, HTTP/2 also relies on ALPN, JDK/TLS stacks, and cipher negotiation. Verify via logs and live probes rather than assuming from XML.
 
-## 12. Xác minh giao thức đang được sử dụng
+## 12. Verifying Which Protocol Is Actually in Use
 
-Ví dụ với một server HTTPS staging thuộc quyền kiểm thử:
+Against an authorized staging HTTPS server:
 
 ~~~bash
 curl -V
@@ -281,20 +281,20 @@ curl -v --http2 https://staging.example.com/orders/health
 curl -v --http1.1 https://staging.example.com/orders/health
 ~~~
 
-- `curl -V` cho biết bản curl/libcurl có hỗ trợ HTTP/2 hay không; nếu không, cờ `--http2` không đem lại phép thử hợp lệ.
-- `curl -v` giúp kiểm tra TLS ALPN và phiên bản HTTP được thương lượng.
-- `--http2` yêu cầu/ưu tiên HTTP/2 khi có thể, nhưng **không phải bằng chứng server đã chọn h2**; phải xem output `HTTP/2`/ALPN.
-- `--http1.1` là đường đối chứng chỉ dùng HTTP/1.1.
+- `curl -V` shows whether your curl/libcurl build supports HTTP/2; without it, `--http2` tests nothing.
+- `curl -v` reveals TLS ALPN negotiation and chosen HTTP version.
+- `--http2` requests/prefers HTTP/2 where supported, **not proof the server chose `h2`**; inspect the `HTTP/2`/ALPN lines in output.
+- `--http1.1` provides the HTTP/1.1 baseline path.
 
-Khi đi qua proxy, kết quả curl chỉ chứng minh **chặng client → proxy** đã nói HTTP/2. Nó không chứng minh proxy → Tomcat cũng dùng HTTP/2.
+Through a proxy, curl verifies only **client → proxy** spoke HTTP/2—not **proxy → Tomcat**.
 
-Có thể dùng `curl --http2-prior-knowledge` trong các bài thử h2c phù hợp, nhưng chỉ khi client/server thực sự hỗ trợ cơ chế prior knowledge và chạy trong mạng test. Không coi h2c là một giao thức public thay thế TLS.
+`curl --http2-prior-knowledge` can test cleartext `h2c` when both client and server support prior knowledge inside a test network. Never treat `h2c` as a public replacement for TLS.
 
-Với Java client hoặc browser, DevTools Network panel có thể hiển thị cột protocol (h2/http1.1), song cần quan sát đúng request và tránh bị cache/service worker làm sai phép đo.
+In Java clients or browsers, DevTools Network shows the protocol column (`h2`/`http1.1`), though watch out for cached responses or service workers skewing results.
 
-## 13. Xác minh giao thức ở ngay Servlet và Tomcat
+## 13. Verifying the Protocol Directly in Servlet and Tomcat
 
-Khi có proxy, một bằng chứng thực dụng là ghi nhận protocol mà Tomcat thực sự nhìn thấy. Trong một Servlet test nội bộ:
+Behind a proxy, recording the protocol Tomcat actually sees provides hard proof. Inside an internal test Servlet:
 
 ~~~java
 package com.example.ops;
@@ -317,51 +317,51 @@ public class ProtocolServlet extends HttpServlet {
 }
 ~~~
 
-`getProtocol()` phản ánh protocol mà request được Tomcat tiếp nhận, không nhất thiết là protocol browser đã dùng trước proxy. Trong triển khai phù hợp, có thể thấy giá trị như `HTTP/2.0` hoặc `HTTP/1.1`.
+`getProtocol()` reflects the protocol Tomcat received—not necessarily what the browser spoke before the proxy. In matching setups, it prints values like `HTTP/2.0` or `HTTP/1.1`.
 
-**Bảo mật:** Endpoint này chỉ dành cho lab/diagnostics nội bộ, không nhất thiết cần công khai version/protocol của backend cho mọi client. Một cách khác là cấu hình access log chỉ ghi protocol bằng token tương ứng được phiên bản Tomcat hỗ trợ, sau đó phân tích thống kê tổng hợp.
+**Security:** Keep this endpoint strictly internal/lab-only rather than exposing backend protocol details to public clients. Alternatively, configure access logs with Tomcat's protocol token and analyze aggregated counts.
 
-Không tự thêm một header response như `X-Backend-Protocol` vào toàn bộ public API nếu chính sách hạn chế lộ thông tin hạ tầng. Với môi trường production, có thể dùng metric gắn label protocol đã được chuẩn hóa hoặc log bảo vệ.
+Do not inject headers like `X-Backend-Protocol` onto public API responses if security policies prohibit leaking infrastructure info. In production, use standardized protocol labels on protected metrics or logs.
 
-## 14. Bảng giả thuyết theo tình huống
+## 14. Scenario-Based Hypothesis Table
 
-Không chỉ hỏi “HTTP/2 nhanh hơn bao nhiêu phần trăm?”. Hãy phát biểu giả thuyết có thể kiểm chứng:
+Do not just ask "how much faster is HTTP/2?". State testable hypotheses:
 
-| Tình huống | Giả thuyết | Chỉ số quyết định |
+| Scenario | Hypothesis | Deciding metrics |
 |---|---|---|
-| Trang có 40 file nhỏ cùng origin | HTTP/2 giảm connect overhead/chờ resources | Page load p75/p95, waterfalls, TLS connects |
-| API gồm 8 GET độc lập song song | HTTP/2 giữ throughput với ít sockets hơn | Batch completion p95, connections, CPU |
-| Một POST JSON 2 KB + SQL 2 giây | Giao thức ít ảnh hưởng | End-to-end p95, DB query time |
-| Stream response 100 MB | Flow control, packet loss và bandwidth quyết định nhiều | Transfer time, memory, backpressure |
-| Mobile RTT 150 ms và packet loss 1% | HTTP/2 có thể lợi hoặc hại tùy multiplex/HOL | p95/p99, retransmits, success rate |
-| Proxy edge nói h2, Tomcat nói h1 | Cải thiện browser chưa chắc đổi server threads | Edge waterfall và Tomcat metrics riêng |
-| 10.000 WebSocket connections | WebSocket không tự nhanh hơn vì bật h2 | Handshake support, FD/memory, reconnect |
-| Database pool tối đa 30 connections | Concurrent HTTP streams không làm DB pool tự tăng | Pool wait, SQL latency, error rate |
+| Page with 40 small assets on one origin | HTTP/2 cuts connection setup and resource stalls | Page load p75/p95, waterfalls, TLS connects |
+| 8 parallel independent GET APIs | HTTP/2 sustains throughput with fewer sockets | Batch completion p95, connections, CPU |
+| Single 2 KB JSON POST + 2s SQL | Protocol has minimal impact | End-to-end p95, DB query time |
+| 100 MB response stream | Flow control, packet loss, and bandwidth dominate | Transfer time, memory, backpressure |
+| Mobile 150 ms RTT, 1% packet loss | HTTP/2 may help or hurt via multiplexing vs. HoL | p95/p99, retransmits, success rate |
+| Edge speaks `h2`, Tomcat speaks `h1` | Browser gains may not change server threads | Edge waterfalls and Tomcat metrics separately |
+| 10,000 WebSocket connections | Enabling `h2` does not speed up WebSockets | Handshake support, FD/memory, reconnects |
+| DB pool max 30 connections | Concurrent HTTP streams do not expand DB pool | Pool waits, SQL latency, error rate |
 
-Một giả thuyết tốt có **đại lượng đầu ra**, **điều kiện tải**, **tầng đo** và **tiêu chuẩn chấp nhận**. Nếu CPU tăng 20% mà p95 chỉ giảm 1% trong phạm vi nhiễu, có thể HTTP/2 không đem lại hiệu quả kinh tế cho workload đó.
+A sound hypothesis defines **output metrics, load conditions, measurement layer, and acceptance criteria**. If CPU jumps 20% while p95 improves 1% within noise, HTTP/2 may not pay off for that workload.
 
-## 15. Thiết kế benchmark công bằng: apples to apples
+## 15. Fair Benchmarking: Apples to Apples
 
-So sánh HTTP/1.1 và HTTP/2 dễ bị sai nếu thay nhiều thứ cùng lúc. Cần giữ ổn định:
+Comparing HTTP/1.1 and HTTP/2 fails easily if multiple variables shift at once. Hold constant:
 
-1. **Artifact:** cùng WAR, cùng code và dependency version.
-2. **Tomcat/JDK:** cùng binary, JVM flags và giới hạn resource.
-3. **Topology:** cùng proxy/LB, cùng vùng mạng, TLS termination và backend pool.
-4. **Payload:** cùng URL, status, body bytes, compression và header/cookie profile.
-5. **Caching:** cùng warm/cold cache, CDN, browser cache, JVM/JIT và DB buffer state.
-6. **Concurrency và offered load:** định nghĩa rõ clients/connections/streams, không chỉ cùng một con số `-c`.
-7. **Network:** RTT, bandwidth, packet loss hoặc giữ chúng tương đương.
-8. **Measurement window:** có warm-up, steady-state và cooldown; không so sánh một lần request duy nhất.
-9. **Observation:** thu RPS, p50/p95/p99, errors, CPU, GC, connections, workers, queue và DB waits.
-10. **Statistical confidence:** chạy nhiều lượt theo thứ tự luân phiên, ghi biến động và khoảng tin cậy khi có thể.
+1. **Artifact:** identical WAR, code, and dependencies.
+2. **Tomcat/JDK:** identical binaries, JVM flags, and resource limits.
+3. **Topology:** identical proxy/LB, network zone, TLS termination, and backend pools.
+4. **Payloads:** identical URLs, status codes, body sizes, compression, and headers/cookies.
+5. **Caching:** identical warm/cold states for CDN, browser, JVM/JIT, and DB buffers.
+6. **Concurrency and offered load:** define clients/connections/streams explicitly rather than passing the same `-c` blindly.
+7. **Network:** identical or controlled RTT, bandwidth, and packet loss.
+8. **Measurement window:** warm-up, steady state, and cooldown; never compare a single request.
+9. **Observation:** RPS, p50/p95/p99, errors, CPU, GC, connections, workers, queues, DB waits.
+10. **Statistical confidence:** run multiple alternating iterations, recording variance and confidence intervals where valid.
 
-Điểm khó nhất là **concurrency parity**. Một client `-c 50` với HTTP/1.1 có thể tạo 50 sockets, còn HTTP/2 có 50 connections × nhiều streams. Đó không phải cùng số request đang bay. Phải điều chỉnh client để cố định **target in-flight requests hoặc arrival rate**, rồi mới so sánh resource cost.
+The trickiest trap is **concurrency parity**. `-c 50` in HTTP/1.1 uses 50 sockets, whereas in HTTP/2 it can mean 50 connections × N streams—far higher in-flight load. Tune client settings to hold **target in-flight requests or arrival rate** equal before comparing resource costs.
 
-Không trộn “HTTP/2 có thể đẩy 1000 request/s” với “HTTP/1.1 chỉ được thử 100 request/s”. Đó là so sánh tải khác nhau, không phải hiệu quả protocol.
+Never compare "HTTP/2 pushed 1,000 req/s" against "HTTP/1.1 tested at 100 req/s"—that compares different loads, not protocols.
 
-## 16. Warm-up, measurement và thời gian quan sát
+## 16. Warm-up, Measurement, and Observation Windows
 
-Tomcat/JVM có JIT compilation, class loading, connection pool initialization và nhiều lớp cache. Vì vậy, một phép thử lạnh có thể đo startup nhiều hơn protocol.
+Tomcat/JVM have JIT compilation, class loading, pool initialization, and multi-layer caches, so cold runs measure startup rather than protocol speed.
 
 ~~~text
 Deploy and verify
@@ -379,40 +379,40 @@ Cool-down:
 Repeat with the other protocol
 ~~~
 
-Với benchmark A/B, nên luân phiên thứ tự nhiều lần (ví dụ h1 → h2 → h2 → h1) để giảm tác động của drift theo thời gian. Trên môi trường nhiều tenant, ghi lại CPU contention, deployment, maintenance và database load ngoại lai.
+For A/B benchmarks, alternate order repeatedly (e.g., h1 → h2 → h2 → h1) to reduce time-drift bias. In shared environments, log CPU contention, deployments, maintenance, and external DB load.
 
-Có thể đo riêng **cold-start experience** (first connection/first page load), nhưng không gộp kết quả với steady-state benchmark. Cold TLS handshake, HTTP connection reuse và cache ảnh hưởng mạnh đến first request latency.
+You can benchmark **cold-start experience** separately (first connect/first page load), never mixing it into steady-state metrics. Cold TLS handshakes, connection reuse, and caches heavily sway first-request latency.
 
-Nếu chỉ báo một giá trị trung bình của một lần test kéo dài 10 giây, chưa đủ cơ sở kết luận thay đổi protocol cho production.
+Reporting one mean over a 10-second run cannot justify a production protocol change.
 
-## 17. Dùng h2load cho bài test đồng thời
+## 17. Using `h2load` for Concurrent Tests
 
-Một công cụ thuộc hệ sinh thái nghttp2 là `h2load`, có thể tạo tải HTTP/2 với số lượng connection và concurrent streams xác định. Ví dụ trên **staging thuộc quyền quản trị**, với ngân sách tải đã được phê duyệt:
+`h2load` from nghttp2 generates HTTP/2 load with configurable connections and concurrent streams. Example against an **authorized staging target** within approved load budgets:
 
 ~~~bash
 h2load -n 2000 -c 20 -m 10 \
   https://staging.example.com/orders/catalog
 ~~~
 
-Trong các phiên bản h2load hỗ trợ những cờ này:
+In versions supporting these flags:
 
-- `-n 2000`: tổng request mục tiêu cho bài thử.
-- `-c 20`: số connection đồng thời mục tiêu.
-- `-m 10`: số stream/request đồng thời tối đa trên mỗi HTTP/2 connection theo cấu hình client.
+- `-n 2000`: total target requests.
+- `-c 20`: target concurrent connections.
+- `-m 10`: max concurrent streams per HTTP/2 connection per client config.
 
-Số request đồng thời lý thuyết có thể tới 20 × 10 = 200, nhưng thực tế còn phụ thuộc negotiated stream limits, response duration, client scheduling và version công cụ.
+Theoretical concurrency reaches 20 × 10 = 200, though actual concurrency depends on negotiated stream limits, response duration, client scheduling, and tool version.
 
-Để đối chứng HTTP/1.1, dùng chức năng/cờ phù hợp của chính version h2load đang cài hoặc một client khác hỗ trợ rõ ràng HTTP/1.1; **không tự giả định cùng -c/-m tạo ra concurrency ngang nhau giữa hai protocol**.
+For the HTTP/1.1 control, use the corresponding flags in your `h2load` version or an explicit HTTP/1.1 client; **never assume identical `-c`/`-m` flags yield equal concurrency across both protocols**.
 
-Không dùng phép thử này trực tiếp trên production khi chưa có authorization, rate limit, monitoring và điều kiện dừng. Không “benchmark” bằng endpoint tạo đơn hàng hoặc gửi email thật vì test có thể phát sinh side effects.
+Never run this against production without authorization, rate caps, monitoring, and stop conditions. Never "benchmark" endpoints creating real orders or sending emails.
 
-## 18. Kiểm soát kiểu tải: closed-loop và open-loop
+## 18. Controlling Load Shape: Closed-Loop vs. Open-Loop
 
-Hai cách điều khiển tải có thể dẫn đến kết luận khác nhau:
+Load-generation modes can yield opposite conclusions:
 
-**Closed-loop:** client duy trì một lượng concurrency cố định. Khi server chậm, mỗi virtual user đợi lâu trước request tiếp, nên arrival rate tự giảm. Cách này có thể làm hệ thống trông ít lỗi hơn khi overload.
+**Closed-loop:** clients maintain fixed concurrency. When the server slows down, each virtual user waits longer before the next send, dropping arrival rate automatically and masking overload.
 
-**Open-loop:** client gửi request theo lịch arrival rate được định sẵn, độc lập hơn với response time. Nếu server chậm, queue có thể tăng, giúp quan sát tail latency và overload sát thực tế của một số luồng traffic.
+**Open-loop:** clients send on a scheduled arrival rate largely independent of response times. When the server slows down, queues build, exposing tail latency and overload more realistically.
 
 ~~~text
 Closed-loop:
@@ -425,38 +425,38 @@ Open-loop:
   even when earlier requests still running
 ~~~
 
-Không nhất thiết cách nào luôn tốt hơn. Cần biết user traffic thật thuộc mô hình nào, xác định tổng lượng công việc đang bay, timeout, retry và các giới hạn an toàn.
+Neither is universally superior. Match your real traffic model, and record total in-flight work, timeouts, retries, and safety caps.
 
-Một benchmark “HTTP/2 nhanh hơn 50%” có thể chỉ vì load generator HTTP/2 tạo nhiều concurrency hơn. Thường nên chạy cả **fixed arrival rate** và **fixed concurrency**, rồi phân tích điểm bão hòa.
+A claim that "HTTP/2 is 50% faster" often happens merely because the HTTP/2 generator drove higher concurrency. Test both **fixed arrival rate** and **fixed concurrency**, analyzing saturation points.
 
-## 19. Chọn metric đúng ranh giới hệ thống
+## 19. Choosing Metrics at the Right System Boundaries
 
-| Nhóm metric | Ví dụ | Đọc được điều gì? |
+| Metric group | Examples | What it tells you |
 |---|---|---|
-| Client/browser | LCP, p75/p95 navigation timings, waterfalls | Người dùng cảm nhận thay đổi không |
-| Load generator | Achieved RPS, latency histogram, timeout/connection errors | Server đáp ứng tải đề ra không |
-| Reverse proxy | Downstream/upstream connections, queue, 5xx, retries | Lợi ích h2 ở edge hay backend |
-| Tomcat Connector | requestCount, errorCount, processingTime, threads | HTTP workload đến Tomcat |
-| HTTP/2 protocol | Active streams, limits, resets/GOAWAY nếu instrumented | Multiplex/concurrency/flow-control |
-| JVM/OS | CPU, heap, GC, native memory, FD, TCP retransmits | Overhead tài nguyên và chất lượng mạng |
-| Application | DB pool wait, SQL latency, downstream time | Điểm nghẽn không thuộc protocol |
+| Client/browser | LCP, p75/p95 navigation timings, waterfalls | Whether users perceive a difference |
+| Load generator | Achieved RPS, latency histograms, timeouts/connect errors | Whether the server met target load |
+| Reverse proxy | Downstream/upstream connections, queues, 5xx, retries | Whether `h2` helped at edge vs. backend |
+| Tomcat Connector | `requestCount`, `errorCount`, `processingTime`, threads | HTTP workload reaching Tomcat |
+| HTTP/2 protocol | Active streams, limits, resets/`GOAWAY` if instrumented | Multiplexing/concurrency/flow control |
+| JVM/OS | CPU, heap, GC, native memory, FDs, TCP retransmits | Resource overhead and network quality |
+| Application | DB pool waits, SQL latency, downstream time | Non-protocol bottlenecks |
 
-**Chú ý:** không phải Tomcat version nào cũng expose trực tiếp mọi chỉ số HTTP/2 stream/flow control qua JMX. Nếu metric không có, đừng đoán một tên MBean; dùng access logs, tracing, proxy metrics và instrumentation đã xác thực.
+**Note:** not every Tomcat version exposes every HTTP/2 stream or flow-control metric via JMX. Never guess MBean names; use access logs, tracing, proxy metrics, and verified instrumentation.
 
-Với mỗi histogram cần biết percentile được đo ở **client, proxy hay Servlet**. P95 của Servlet không bao gồm mọi thời gian thiết lập TCP/TLS hay queue bên ngoài container.
+Always label whether percentiles come from **client, proxy, or Servlet**. Servlet p95 excludes TCP/TLS setup and external queues.
 
-## 20. Concurrency trong HTTP/2 và giới hạn Tomcat
+## 20. Concurrency in HTTP/2 and Tomcat Limits
 
-Một HTTP/2 connection có thể chứa nhiều streams, nhưng Tomcat vẫn phải quản lý số stream được phép và mức xử lý đồng thời. Một số phiên bản HTTP/2 protocol handler có các thuộc tính như `maxConcurrentStreams` và `maxConcurrentStreamExecution` với ý nghĩa khác nhau.
+One HTTP/2 connection carries many streams, yet Tomcat must bound allowed streams and concurrent execution. HTTP/2 protocol handlers expose attributes such as `maxConcurrentStreams` and `maxConcurrentStreamExecution` with distinct roles.
 
-Về mặt nguyên lý:
+Conceptually:
 
-- **Concurrent streams allowed:** số stream đồng thời peer được phép mở trên một connection.
-- **Concurrent stream execution:** mức tác vụ stream được Tomcat cho phép thực thi đồng thời theo mô hình handler.
-- **Executor capacity:** số worker threads hoặc concurrency thực tế sẵn có của Tomcat/Service.
-- **JDBC/outbound pool:** số thao tác downstream có thể thực hiện song song.
+- **Concurrent streams allowed:** max concurrent streams a peer may open per connection.
+- **Concurrent stream execution:** concurrent stream tasks Tomcat lets execute per connection handler model.
+- **Executor capacity:** actual worker threads/concurrency available in Tomcat/Service.
+- **JDBC/outbound pools:** concurrent downstream operations supported.
 
-Các giới hạn này **không phải cùng một số**:
+These are **not all the same number**:
 
 ~~~text
 HTTP/2 connection: 100 streams offered
@@ -470,97 +470,97 @@ HTTP/2 connection: 100 streams offered
         JDBC pool / remote API
 ~~~
 
-Nếu 100 streams cùng cần database nhưng JDBC pool chỉ có 20 connections, worker/pending requests có thể bị nghẽn ở pool. Tăng concurrent streams có thể tăng queue và p99 mà không cải thiện RPS.
+If 100 streams all need the database while the JDBC pool holds 20 connections, requests queue at the pool. Raising concurrent streams just grows queues and p99 without raising RPS.
 
-Không copy một `maxConcurrentStreams` quá cao từ benchmark khác rồi coi đó là tuning tối ưu. Kiểm tra tên thuộc tính, default và semantics đúng **version Tomcat đang dùng**, cùng giới hạn phía client và proxy.
+Never copy an oversized `maxConcurrentStreams` from another benchmark as optimal tuning. Check exact attribute names, defaults, and semantics for **your Tomcat version**, alongside client and proxy caps.
 
-## 21. Worker threads và stream multiplexing không tỷ lệ 1:1
+## 21. Worker Threads and Stream Multiplexing Are Not 1:1
 
-Trong Tomcat NIO, socket idle không cần chiếm worker thread liên tục; đồng thời một HTTP/2 connection có thể phát sinh nhiều tasks xử lý stream. Vì vậy:
+With Tomcat NIO, idle sockets do not hold worker threads continuously, while one HTTP/2 connection can dispatch many stream tasks. Therefore:
 
-- Một connection không đồng nghĩa một worker.
-- Một HTTP/2 connection có thể chứa nhiều HTTP requests đồng thời.
-- Worker bận có thể đang chờ database, không phải xử lý binary frames.
-- Servlet async có thể giữ request mở trong khi không chiếm thread liên tục.
-- Executor chung có thể phục vụ HTTP/1.1 và HTTP/2 traffic trên nhiều Connector.
+- One connection is not one worker.
+- One HTTP/2 connection carries multiple concurrent HTTP requests.
+- A busy worker may be waiting on the database rather than parsing binary frames.
+- Async Servlets can hold requests open without occupying threads constantly.
+- A shared Executor can serve both HTTP/1.1 and HTTP/2 across multiple Connectors.
 
-Với dashboard, đừng dùng công thức `open_connections / maxThreads` làm utilization. Hãy đo đúng **busy threads/effective max**, **active streams khi có**, **in-flight requests**, **RPS**, **queue và latency**.
+Never compute utilization as `open_connections / maxThreads`. Measure **busy threads/effective max**, **active streams if exposed**, **in-flight requests**, **RPS**, **queues, and latency**.
 
-Nếu thử HTTP/2 làm socket count giảm nhưng busy workers tăng, có thể multiplexing đã đưa nhiều requests đồng thời vào backend hơn. Đây có thể là lợi ích throughput khi downstream còn headroom, hoặc là nguyên nhân overload khi dependency đã gần giới hạn.
+If switching to HTTP/2 lowers socket counts while raising busy workers, multiplexing pushed more concurrent requests into the backend—boosting throughput if downstreams have headroom, or triggering overload if dependencies are near their ceiling.
 
-## 22. Slow client, flow control và bộ nhớ
+## 22. Slow Clients, Flow Control, and Memory
 
-Một client nhận dữ liệu chậm có thể làm Tomcat hoặc proxy phải giữ dữ liệu trong output buffers. Với HTTP/2, các stream và connection windows ảnh hưởng tới việc gửi `DATA`.
+Slow-reading clients force Tomcat or proxies to hold data in output buffers. In HTTP/2, stream and connection windows govern `DATA` transmission.
 
-Rủi ro:
+Risks:
 
-- Nhiều response lớn cùng stream có thể chiếm buffer.
-- Một client slow-read có thể giữ connection/stream resources lâu hơn.
-- Window quá lớn tạo thêm memory exposure; window quá nhỏ có thể hạn chế throughput trên mạng xa.
-- Một connection bị kẹt có thể làm nhiều streams trên cùng connection cùng chậm.
-- Ghi response đồng bộ không có giới hạn có thể khiến worker chờ lâu.
+- Multiple concurrent large response streams consume buffers.
+- One slow-reading client holds connection/stream resources longer.
+- Oversized windows increase memory exposure; undersized windows cap throughput on long-haul links.
+- A stalled connection can slow multiple streams sharing it.
+- Unbounded synchronous writes hold workers long.
 
-Để giảm rủi ro:
+Mitigations:
 
-1. Giới hạn kích thước request/response khi hợp đồng cho phép.
-2. Dùng timeout và backpressure phù hợp.
-3. Với streaming, cân nhắc Servlet async/non-blocking và queue hữu hạn.
-4. Đo outbound buffer/native memory, GC, socket write delay và client receive time.
-5. Test trên mạng có bandwidth thấp và client cố tình đọc chậm trong môi trường an toàn.
+1. Cap request/response sizes where API contracts allow.
+2. Apply proper timeouts and backpressure.
+3. For streaming, evaluate Servlet async/non-blocking with bounded queues.
+4. Monitor outbound buffers/native memory, GC, socket write delays, and client receive times.
+5. Safely test on low-bandwidth paths with intentionally slow-reading clients.
 
-Không tăng window settings chỉ vì một benchmark bandwidth thấp; cần kiểm tra packet loss, TCP congestion và memory footprint trước.
+Never raise window settings solely for one low-bandwidth test without checking packet loss, TCP congestion, and memory footprints first.
 
-## 23. Đường truyền RTT cao và mất gói tin
+## 23. High-RTT and Packet-Loss Links
 
-Một bộ thử nghiệm có thể giữ payload và concurrency cố định, thay đổi điều kiện mạng một cách có kiểm soát:
+A test matrix can hold payloads and concurrency constant while varying network conditions cleanly:
 
-| Điều kiện | Câu hỏi |
+| Condition | Question |
 |---|---|
-| RTT thấp, loss gần 0 | HTTP/2 framing overhead có đáng kể? |
-| RTT 100–200 ms, loss gần 0 | Multiplexing giúp bao nhiêu với nhiều request nhỏ? |
-| RTT cao, loss 0,5–1% | Shared TCP stream có bị stalls ảnh hưởng p99? |
-| Bandwidth thấp | Header compression hay response body quyết định? |
-| Mobile jitter | Reconnect và timeout xảy ra thế nào? |
+| Low RTT, ~0% loss | Is HTTP/2 framing overhead noticeable? |
+| 100–200 ms RTT, ~0% loss | How much does multiplexing help many small requests? |
+| High RTT, 0.5–1% loss | Do shared-TCP stalls hurt p99? |
+| Low bandwidth | Does header compression or body size dominate? |
+| Mobile jitter | How do reconnects and timeouts behave? |
 
-Con số RTT/loss chỉ là ví dụ để xây môi trường mô phỏng, không phải SLA tiêu chuẩn. Chỉ áp dụng traffic shaping trên mạng **lab đã được phép**; không thay qdisc của shared production node để thử.
+RTT/loss figures are simulation examples only, not SLA standards. Shape traffic only in **authorized lab networks**, never altering `qdisc` on shared production nodes.
 
-Với mạng loss cao, một HTTP/2 TCP connection bị mất segment có thể trì hoãn dữ liệu của nhiều streams; đôi khi HTTP/1.1 với nhiều connections lại có kết quả tốt hơn. Cần kiểm tra retransmission counters, stream latency, CPU và tỷ lệ errors, không chỉ throughput trung bình.
+Under high packet loss, losing one segment on an HTTP/2 TCP connection stalls multiple streams; multi-connection HTTP/1.1 can sometimes outperform it. Inspect retransmission counters, per-stream latency, CPU, and error rates rather than average throughput alone.
 
-## 24. TLS và connection reuse phải được so sánh công bằng
+## 24. Compare TLS and Connection Reuse Fairly
 
-HTTP/2 thường được dùng qua HTTPS, nhưng nếu test HTTP/1.1 không dùng TLS còn HTTP/2 dùng TLS, chênh lệch latency/CPU có thể do mã hóa chứ không do HTTP/2.
+HTTP/2 normally runs over HTTPS; comparing plaintext HTTP/1.1 against TLS HTTP/2 attributes encryption cost to HTTP/2.
 
-Điều cần cố định:
+Keep fixed:
 
-- Cùng TLS version, certificate, cipher policy và endpoint.
-- Cùng điều kiện session resumption và warm/cold handshake.
-- Cùng số lượt request và kích thước payload.
-- Cùng điểm TLS termination: edge proxy hay Tomcat.
-- Cùng CPU resource budget và network path.
+- Same TLS version, certificates, cipher policies, and endpoint.
+- Same session resumption and warm/cold handshake conditions.
+- Same request count and payload sizes.
+- Same TLS termination point (edge proxy or Tomcat).
+- Same CPU budget and network path.
 
-So sánh hai chế độ **h1 over TLS** và **h2 over TLS** ở cùng endpoint có thể giúp cô lập ảnh hưởng protocol tốt hơn. Tuy vậy, số connections giữa hai trường hợp có thể khác theo thiết kế; nên đo cả bytes/handshakes/CPU, không cố ép chúng bằng nhau nếu mục tiêu nghiên cứu chính là chi phí kết nối.
+Comparing **h1 over TLS** vs. **h2 over TLS** on the same endpoint isolates protocol behavior better. Connection counts will naturally differ by design; measure bytes/handshakes/CPU rather than artificially forcing equal socket counts if connection overhead is what you are testing.
 
-HTTP/2 không thay thế TLS hardening. Nếu backend h2c cleartext được sử dụng, cần phân đoạn mạng và đánh giá ranh giới tin cậy riêng; giảm vài ms không phải lý do để làm yếu chính sách mã hóa.
+HTTP/2 never replaces TLS hardening. If using cleartext `h2c` internally, enforce network segmentation and trust boundaries; saving a couple milliseconds never justifies weakening encryption.
 
-## 25. Caching, CDN và payload có thể lấn át lợi ích protocol
+## 25. Caching, CDNs, and Payloads Can Dwarf Protocol Gains
 
-Một browser có cache hoặc CDN có thể không gửi request đến Tomcat. Trong trường hợp đó, bật HTTP/2 trên Connector backend có thể không tác động tới các tài nguyên đã được phục vụ tại edge.
+Browser caches and CDNs keep requests from reaching Tomcat altogether. In those cases, enabling HTTP/2 on the backend Connector yields zero gain for edge-served assets.
 
-Tương tự:
+Similarly:
 
-- Response 2 MB có thể bị chi phối bởi bandwidth và compression.
-- Một API gọi 10 truy vấn DB có thể bị chi phối bởi SQL/query plan.
-- Một trang tải JavaScript quá nhiều có thể bị chi phối bởi main-thread execution.
-- Một response tĩnh nhỏ có thể được giải quyết phần lớn bởi cache-control/preload.
-- Nhiều user nối từ cùng vùng địa lý có thể bị chi phối bởi khoảng cách tới CDN hơn là protocol backend.
+- A 2 MB response is dominated by bandwidth and compression.
+- An API running 10 DB queries is dominated by SQL/query plans.
+- A JavaScript-heavy page is dominated by main-thread execution.
+- Small static files gain mostly from `Cache-Control`/preload.
+- Distributed users are often dominated by distance to CDN POPs rather than backend protocol.
 
-Benchmark nên ghi cache hit ratio, payload size, content encoding, bytes transferred và ứng dụng có thực sự nhận request. Nếu một thay đổi làm CDN hit ratio tăng, đừng quy thành hiệu quả HTTP/2 Connector.
+Record cache hit ratios, payload sizes, content encodings, wire bytes, and whether requests hit the app. Never credit an HTTP/2 Connector change when a CDN cache hit rise actually drove the improvement.
 
-Một tối ưu đúng ưu tiên **điểm nghẽn đang chiếm tỷ lệ thời gian lớn nhất**, không tối ưu protocol vì tên công nghệ nghe hiện đại.
+Effective optimization targets the **largest time consumer first**, not whichever protocol sounds newest.
 
-## 26. Kiểm tra bằng Java HttpClient
+## 26. Probing with Java `HttpClient`
 
-Trên Java 11+ có API `java.net.http.HttpClient` hỗ trợ yêu cầu HTTP/2. Một phép thử nội bộ có thể in protocol được sử dụng trên **chặng từ Java client tới endpoint nó kết nối**:
+Java 11+ `java.net.http.HttpClient` supports preferring HTTP/2. An internal probe can log the protocol used on the **hop from Java client to target endpoint**:
 
 ~~~java
 package com.example.lab;
@@ -593,55 +593,55 @@ public class ProtocolProbe {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- `HttpClient.Version.HTTP_2` là **preference**; client có thể fallback về HTTP/1.1 khi điều kiện kết nối cho phép.
-- Cần xem `response.version()` để xác nhận giao thức thật.
-- Nếu URL đi qua reverse proxy, kết quả là giao thức client–proxy.
-- Cấu hình default truststore vẫn phải xác minh chứng thư TLS; **không bỏ certificate verification** để làm test dễ hơn.
-- Timeout, exception type và HTTP status cần được ghi lại, không coi response 200 đồng nghĩa HTTP/2.
+- `HttpClient.Version.HTTP_2` is a **preference**; the client falls back to HTTP/1.1 if negotiation requires.
+- Inspect `response.version()` to confirm the actual protocol.
+- Through a reverse proxy, this prints the client–proxy protocol.
+- Keep default truststore TLS verification enabled; **never disable certificate validation** for testing convenience.
+- Record timeouts, exceptions, and HTTP statuses; HTTP 200 alone never proves HTTP/2.
 
-Một request duy nhất không chứng minh lợi ích multiplexing. Muốn benchmark phải dùng client có khả năng tạo nhiều requests đồng thời trên cùng HTTP/2 connection và thu thập measurement được định nghĩa rõ.
+A single request proves nothing about multiplexing. Benchmarking requires a client driving concurrent streams on a shared HTTP/2 connection with well-defined metrics.
 
-## 27. Phép thử browser phải đo trải nghiệm thực
+## 27. Browser Tests Must Measure Real User Experience
 
-Ứng dụng web thường có mục tiêu khác benchmark API đơn lẻ. Nên xác định:
+Web apps have different goals than isolated API benchmarks. Measure:
 
-- **Page navigation:** FCP, LCP, INP và p75/p95 theo chính sách đo của tổ chức khi phù hợp.
-- **Resource waterfall:** số tài nguyên, độ lớn, cache hit, protocol và thứ tự tải.
-- **Connection setup:** DNS, TCP, TLS, reuse và ALPN negotiation.
-- **JavaScript execution:** thời gian parse/execute và long tasks ở main thread.
-- **API UX:** khoảng thời gian người dùng nhận được thông tin hữu ích, không chỉ TTFB của một request.
-- **Thiết bị/mạng:** laptop mạnh vs smartphone yếu, Wi-Fi tốt vs mobile RTT cao.
+- **Page navigation:** FCP, LCP, INP, and p75/p95 per organizational measurement policy.
+- **Resource waterfalls:** asset count, sizes, cache hits, protocols, and load ordering.
+- **Connection setup:** DNS, TCP, TLS, reuse, and ALPN negotiation.
+- **JavaScript execution:** parse/execute durations and main-thread long tasks.
+- **API UX:** time until users see meaningful content, not just one request's TTFB.
+- **Devices/networks:** powerful laptops vs. low-end smartphones, good Wi-Fi vs. high-RTT mobile.
 
-Một trang có HTTP/2 load nhanh hơn ở tầng network nhưng JavaScript main thread vẫn tốn 5 giây sẽ chưa cải thiện rõ cảm nhận của người dùng. Cũng có thể page nhanh hơn do minify/code splitting hoặc cache trong lần thử thứ hai.
+A page whose network waterfall speeds up under HTTP/2 while JavaScript blocks the main thread for 5 seconds barely feels faster to users. Likewise, improvements might come from minification, code splitting, or warm caches on a second try.
 
-Không đo browser với DevTools cache nóng ở chế độ h2 rồi so với h1 cold cache. Dùng kịch bản tái lập được, cùng cookie/auth và trạng thái cache, ghi rõ nếu test cold navigation và warm navigation.
+Never compare warm-cache DevTools runs on `h2` against cold-cache runs on `h1`. Use repeatable scenarios with identical cookies/auth and cache state, explicitly distinguishing cold vs. warm navigation.
 
-## 28. HTTP/2 stream reset, lỗi và ý nghĩa với ứng dụng
+## 28. HTTP/2 Stream Resets, Errors, and Application Impact
 
-Một stream có thể được đóng bằng `RST_STREAM` trong khi các stream khác trên connection vẫn tiếp tục; một lỗi ở mức connection có thể ảnh hưởng tất cả streams đang tồn tại.
+One stream can terminate via `RST_STREAM` while sibling streams continue; a connection-level error tears down all active streams on that connection.
 
-Các tín hiệu cần phân biệt:
+Distinguish these signals:
 
-| Sự kiện | Phạm vi chính | Tác động có thể xảy ra |
+| Event | Primary scope | Possible impact |
 |---|---|---|
-| `RST_STREAM` | Một stream cụ thể | Request/response đó không hoàn tất |
-| `GOAWAY` | Connection và việc tạo stream mới | Ngừng cấp streams mới trên connection đang được drain |
-| TCP reset / TLS connection failure | Toàn connection | Các streams liên quan có thể cùng lỗi |
-| `SETTINGS` concurrency limit | Connection/peer | Số streams đồng thời được phép thay đổi |
-| Flow-control blocking | Stream và/hoặc connection | Truyền DATA bị chờ |
-| `PING` timeout/idle behavior | Connection | Có thể phát hiện vấn đề liên lạc giữa peers |
+| `RST_STREAM` | One specific stream | That request/response fails to complete |
+| `GOAWAY` | Connection and new stream creation | Stops accepting new streams on a draining connection |
+| TCP reset / TLS failure | Entire connection | All active streams fail together |
+| `SETTINGS` concurrency limit | Connection/peer | Allowed concurrent stream cap changes |
+| Flow-control blocking | Stream and/or connection | `DATA` frame delivery stalls |
+| `PING` timeout/idle behavior | Connection | Reveals peer liveness/reachability problems |
 
-Các HTTP/2 error codes như `REFUSED_STREAM`, `CANCEL`, `PROTOCOL_ERROR` hoặc `ENHANCE_YOUR_CALM` có semantics riêng. Không gom mọi lỗi thành “Servlet đã trả HTTP 500”; một stream có thể bị reset trước khi HTTP response hoàn chỉnh được gửi.
+HTTP/2 error codes such as `REFUSED_STREAM`, `CANCEL`, `PROTOCOL_ERROR`, or `ENHANCE_YOUR_CALM` carry distinct meanings. Never collapse them all into "Servlet threw HTTP 500"; streams can reset before an HTTP response ever begins.
 
-Nếu chỉ nhìn Tomcat requestCount/errorCount, có thể bỏ sót lỗi xảy ra tại proxy, TLS hoặc framing. Khi có lỗi hàng loạt, cần kết hợp client logs, proxy HTTP/2 metrics, Tomcat Catalina logs và network counters.
+Looking solely at Tomcat `requestCount`/`errorCount` misses proxy, TLS, and framing failures. During error spikes, correlate client logs, proxy HTTP/2 metrics, Tomcat Catalina logs, and network counters.
 
-Không bật log chi tiết frame payload trên production vô thời hạn: header, cookie và body có thể chứa dữ liệu nhạy cảm.
+Never leave detailed HTTP/2 frame-payload logging enabled indefinitely in production: headers, cookies, and bodies carry sensitive data.
 
-## 29. GOAWAY và graceful drain khi redeploy
+## 29. `GOAWAY` and Graceful Draining During Redeploys
 
-HTTP/2 định nghĩa `GOAWAY` để peer báo rằng connection sắp ngừng nhận stream mới. Nó giúp quá trình đóng/dịch chuyển traffic có trật tự hơn, nhưng **không biến request đang chạy thành dữ liệu bất biến hoặc tự động chuyển nó sang node khác**.
+HTTP/2 defines `GOAWAY` so a peer announces it will stop accepting new streams, letting clients open fresh connections. That makes draining cleaner, yet **does not make in-flight requests immutable or automatically migrate them to another node**.
 
 ~~~text
 Client                   Proxy/Tomcat
@@ -651,29 +651,29 @@ Client                   Proxy/Tomcat
   | <--- GOAWAY ------------- |
   |     no new streams here    |
   |                           |
-  |-- use new connection ----> |  (backend khác nếu cần)
+  |-- use new connection ----> |  (other backend if needed)
   |                           |
   |  in-flight streams drain   |
   |                           |
   |       connection closes    |
 ~~~
 
-`GOAWAY` mang thông tin về stream ID cao nhất mà sender có thể đã xử lý. Điều đó giúp xác định một số streams chắc chắn chưa được xử lý, nhưng **không chứng minh mọi request đang bay đã hoàn tất hoặc an toàn để lặp lại**.
+`GOAWAY` reports the highest stream ID the sender may have processed. That identifies streams guaranteed not to have been processed, yet **never guarantees whether in-flight requests completed or are safe to replay blindly**.
 
-Trong rolling deployment:
+During rolling deployments:
 
-1. Đưa backend về trạng thái draining theo orchestrator/LB.
-2. Ngừng cấp traffic/streams mới ở routing layer.
-3. Cho in-flight requests hoàn tất trong deadline.
-4. Đóng HTTP/2 connections theo khả năng của proxy/container đang dùng.
-5. Thử client reconnect và retry theo hợp đồng idempotency.
-6. Chỉ ngừng Tomcat sau khi quá trình drain đã đạt ngưỡng hoặc hết ngân sách hữu hạn.
+1. Mark the backend draining in the orchestrator/LB.
+2. Stop routing new traffic/streams at the routing layer.
+3. Let in-flight requests finish within a bounded deadline.
+4. Close HTTP/2 connections per proxy/container capabilities.
+5. Let clients reconnect and retry strictly within idempotency contracts.
+6. Stop Tomcat only after drain completes or the finite budget expires.
 
-Không mặc định chỉnh `connectionTimeout` sẽ tự tạo graceful GOAWAY cho mọi client. Phải kiểm tra hành vi shutdown của đúng Tomcat và proxy implementation.
+Do not assume tweaking `connectionTimeout` automatically emits clean graceful `GOAWAY` for every client. Verify exact shutdown behavior on your Tomcat and proxy versions.
 
-## 30. Retry: stream thất bại không có nghĩa request chưa thực hiện
+## 30. Retries: A Failed Stream Does Not Mean Unexecuted Work
 
-Ví dụ một client gửi:
+Suppose a client sends:
 
 ~~~http
 POST /orders HTTP/2
@@ -682,106 +682,106 @@ content-type: application/json
 {"productId":"p42","quantity":1}
 ~~~
 
-Giả sử connection bị reset trước khi client nhận response. Server có thể đã tạo đơn hàng và commit DB, cũng có thể chưa. **Client không thể suy ra kết quả nghiệp vụ chỉ từ việc transport bị đóng**.
+If the connection resets before a response arrives, the server may have created and committed the order, or may not have. **Clients cannot infer business outcome from a closed transport.**
 
-Để retry an toàn:
+For safe retries:
 
-- GET và các thao tác được thiết kế idempotent có thể retry theo policy và timeout phù hợp.
-- POST có side effect cần idempotency key, transaction/unique constraint hoặc cơ chế tra trạng thái nghiệp vụ trước khi lặp.
-- Đọc chính sách retry của load balancer/proxy, vì proxy có thể retry độc lập với SDK.
-- Không retry vô hạn; dùng backoff, jitter và request deadline.
-- Theo dõi duplicate events/transactions và timeout upstream.
+- GETs and idempotent operations may retry within policy and timeouts.
+- Side-effecting POSTs need idempotency keys, transaction/unique constraints, or business-state lookups before replaying.
+- Audit proxy/LB retry rules, since proxies can retry independently of client SDKs.
+- Never retry infinitely; enforce backoff, jitter, and deadlines.
+- Monitor duplicate transactions and upstream timeouts.
 
-HTTP/2 multiplexing có thể khiến nhiều streams cùng bị ảnh hưởng khi một TCP connection chết. Nếu client đồng loạt retry mọi stream ngay lập tức, có thể tạo retry storm khiến backend mới bão hòa.
+HTTP/2 multiplexing means one dead TCP connection hits many streams simultaneously. If clients retry every stream immediately, they create a retry storm overwhelming healthy backends.
 
-Một thay đổi protocol chỉ được đánh giá thành công nếu tính đúng đắn nghiệp vụ sau lỗi vẫn được giữ, không chỉ p95 tốt hơn trong benchmark bình thường.
+A protocol change succeeds only if post-failure business correctness remains intact—not merely because normal-path p95 improved.
 
-## 31. Upload/download lớn là workload khác request nhỏ
+## 31. Large Uploads/Downloads Behave Differently from Small Requests
 
-Một ứng dụng upload file 500 MB hoặc download report lớn có hành vi khác hẳn API JSON 2 KB. Với HTTP/2:
+A 500 MB upload or large report download behaves completely differently from a 2 KB JSON API. Under HTTP/2:
 
-- DATA frames chịu flow control và congestion control của TCP.
-- Nhiều streams lớn có thể tranh bandwidth của cùng connection.
-- Server/client slow-reader tạo backpressure và giữ tài nguyên.
-- Proxy có thể buffer request/response body hoặc áp timeout riêng.
-- Một stream bị reset không đồng nghĩa mọi dữ liệu đã commit ở ứng dụng đều rollback.
+- `DATA` frames contend with HTTP/2 flow control and TCP congestion control.
+- Multiple large streams compete for bandwidth on one connection.
+- Slow-reading clients/servers exert backpressure and hold buffers.
+- Proxies may buffer bodies or enforce separate timeouts.
+- Resetting a stream never automatically rolls back already-committed application work.
 
-Cần đo:
+Measure:
 
-| Đại lượng | Vì sao |
+| Quantity | Why |
 |---|---|
-| Goodput thực (bytes/s tới client) | Đánh giá truyền dữ liệu hữu ích |
-| p95/p99 thời gian hoàn tất toàn bộ file | TTFB không đủ |
-| Memory/native buffers/GC | Nhiều streams có thể tăng buffer |
-| Timeout và stream resets | Xem reliability dưới tải |
-| Packet loss/retransmission | Phân biệt mạng và ứng dụng |
-| Servlet/file I/O/DB processing time | Xác định bottleneck ngoài HTTP |
+| Actual goodput (bytes/s to client) | Evaluates useful data delivery |
+| Full-transfer completion p95/p99 | TTFB is insufficient |
+| Memory/native buffers/GC | Concurrent streams multiply buffers |
+| Timeouts and stream resets | Verifies reliability under load |
+| Packet loss/retransmissions | Separates network from app issues |
+| Servlet/file I/O/DB time | Isolates non-HTTP bottlenecks |
 
-Nếu yêu cầu resumable upload/download, thiết kế ở tầng ứng dụng hoặc giao thức upload; HTTP/2 tự nó không bảo đảm resume ở đúng offset sau khi kết nối chết.
+If resumable transfers are required, implement offset resumption at the application/upload protocol layer; HTTP/2 itself does not resume at byte offsets after a dropped connection.
 
-## 32. WebSocket, SSE, long polling và gRPC: đừng suy diễn
+## 32. WebSocket, SSE, Long Polling, and gRPC: Do Not Extrapolate
 
-Một số workload real-time có yêu cầu riêng:
+Real-time workloads carry specific constraints:
 
-- **SSE:** streaming trên HTTP response; có thể vận hành qua HTTP/2 khi client/proxy/server hỗ trợ, nhưng cần kiểm tra buffering, flow control, timeout và reconnect.
-- **Long polling:** nhiều request chờ lâu, multiplexing có thể thay đổi connection usage; backend worker/async processing vẫn quan trọng.
-- **WebSocket:** handshake HTTP/1.1 Upgrade phổ biến; HTTP/2 có cơ chế extended CONNECT trong một số stack, nhưng không mặc định mọi Tomcat/proxy/browser hỗ trợ cùng cách. Bật h2 trên Connector không tự chuyển mọi WebSocket thành streams h2.
-- **gRPC:** thường sử dụng HTTP/2 và quy định framing/metadata riêng. **Bật HTTP/2 trong Tomcat không tự biến một Servlet REST thông thường thành gRPC service**, cũng không bảo đảm proxy HTTP/2 end-to-end phù hợp cho gRPC.
+- **SSE:** streams inside an HTTP response; works over HTTP/2 when client/proxy/server agree, yet verify buffering, flow control, timeouts, and reconnects.
+- **Long polling:** long-held requests; multiplexing changes socket counts while backend worker/async limits remain critical.
+- **WebSocket:** commonly uses HTTP/1.1 Upgrade; extended `CONNECT` over HTTP/2 exists in some stacks, yet not all Tomcats/proxies/browsers align identically. Enabling `h2` on a Connector does not magically convert WebSockets into `h2` streams.
+- **gRPC:** typically uses HTTP/2 with strict framing/metadata rules. **Enabling HTTP/2 in Tomcat does not turn a standard REST Servlet into a gRPC service**, nor guarantee end-to-end proxy HTTP/2 compatibility for gRPC.
 
-Với từng kiểu, cần kiểm thử thật trên toàn bộ đường browser/client → proxy → Tomcat: protocol, session/identity, streaming semantics, cancellation, timeout, backpressure và đóng kết nối khi rollout.
+Test each pattern end-to-end across browser/client → proxy → Tomcat: protocol negotiation, session/identity, streaming semantics, cancellation, timeouts, backpressure, and rollout disconnects.
 
-Nếu HTTP/2 gây khó cho một loại client legacy, có thể cần duy trì hỗ trợ HTTP/1.1 song song theo policy, thay vì chặn toàn bộ client không có ALPN h2.
+When legacy clients break under HTTP/2, retain parallel HTTP/1.1 support per policy rather than locking out clients lacking ALPN `h2`.
 
-## 33. Security: HTTP/2 có bề mặt tấn công cần giới hạn
+## 33. Security: HTTP/2 Introduces Attack Surfaces Requiring Limits
 
-HTTP/2 không phải chỉ là một tùy chọn hiệu năng. Nó có các cơ chế multiplexed streams, header compression và frame handling đòi hỏi kiểm soát tài nguyên.
+HTTP/2 is not purely a performance toggle; multiplexed streams, header compression, and frame parsing require strict resource caps.
 
-Những rủi ro cần xem xét:
+Risks to evaluate:
 
-1. **Quá nhiều concurrent streams:** mỗi stream có thể giữ state, buffer hoặc kích hoạt xử lý application.
-2. **Header quá lớn hoặc quá nhiều:** tốn CPU/heap khi decode HPACK và quản lý request.
-3. **Nhiều reset/cancel:** patterns bất thường có thể tiêu thụ công xử lý dù request không hoàn tất.
-4. **Slow-reader/flow control abuse:** client giữ streams và buffers lâu.
-5. **Downgrade h2 → h1 tại proxy:** parser/header normalization khác nhau có thể mở ra lỗi mơ hồ khi forward requests.
-6. **Backend h2c không được bảo vệ:** client bỏ qua TLS/WAF ở edge nếu gọi trực tiếp port nội bộ bị mở.
-7. **Header nhạy cảm:** cookie/token trong telemetry hoặc compression context có thể gây rò rỉ nếu debug sai.
+1. **Excessive concurrent streams:** each stream allocates state, buffers, or triggers app execution.
+2. **Oversized or numerous headers:** burns CPU/heap during HPACK decoding and request handling.
+3. **Reset/cancel floods:** abnormal reset patterns consume processing work before completing requests.
+4. **Slow-reader/flow-control abuse:** clients stall streams and pin buffers long-term.
+5. **Proxy `h2` → `h1` downgrade ambiguities:** differing parsers/header normalization can expose desync bugs.
+6. **Unprotected cleartext `h2c` backends:** clients bypassing edge TLS/WAF if internal ports are reachable.
+7. **Sensitive headers:** cookies/tokens in telemetry or compression contexts leaking if debugged carelessly.
 
-Cách phòng vệ:
+Defenses:
 
-- Cập nhật Tomcat, JDK, proxy và HTTP/2 libraries theo security advisory phù hợp.
-- Đặt giới hạn streams/headers/requests/buffers và timeouts có cơ sở.
-- Giới hạn mạng backend, TLS, authentication và rate limits.
-- Quan sát stream resets, connection errors và CPU không tương xứng RPS.
-- Kiểm tra rõ hành vi proxy khi chuyển HTTP/2 sang HTTP/1.1, tránh header ambiguities và request smuggling.
-- Không tăng các giới hạn resource vô hạn để làm benchmark thành công.
+- Patch Tomcat, JDK, proxies, and HTTP/2 libraries promptly against security advisories.
+- Enforce sensible caps on streams, headers, requests, buffers, and timeouts.
+- Harden backend network isolation, TLS, authentication, and rate limits.
+- Alert on abnormal stream resets, connection errors, and CPU disproportionate to RPS.
+- Audit proxy HTTP/2-to-HTTP/1.1 translation to prevent header ambiguity and request smuggling.
+- Never lift resource caps indefinitely just to make a benchmark pass.
 
-Không mặc định một request bị RST_STREAM nghĩa là tấn công. Client thật cũng có thể cancel khi chuyển trang, timeout hoặc ngắt mạng; cần phân tích tỷ lệ và mẫu hành vi.
+Do not assume every `RST_STREAM` is an attack—real browsers cancel streams when navigating away, timing out, or losing network. Inspect rates and patterns.
 
-## 34. Tối ưu backend trước khi quy lỗi cho HTTP/2
+## 34. Fix Backend Bottlenecks Before Blaming HTTP/2
 
-Một ví dụ: sau khi bật HTTP/2, client có thể gửi 20 API requests trên một connection trong thời gian ngắn, trong khi trước đây browser có số connections giới hạn hơn. Nếu mỗi request làm một truy vấn DB chậm, bộ hồ sơ sẽ cho thấy busy threads, JDBC waiters và p99 tăng.
+For example: after enabling HTTP/2, clients burst 20 API calls over one connection where browsers previously queued behind per-origin HTTP/1.1 socket caps. If each call runs a slow DB query, profiles show rising busy threads, JDBC waiters, and p99 spikes.
 
-Vấn đề ở đây có thể là **concurrency được giải phóng ở tầng transport đã làm lộ giới hạn downstream**.
+Here, **unlocked transport concurrency exposed a downstream limit**.
 
-Các hướng xử lý thực tế:
+Practical fixes:
 
-- Giảm số API calls không cần thiết, batch/coalesce khi hợp đồng cho phép.
-- Dùng cache đúng chỗ và cải thiện SQL/index/query plan.
-- Có concurrency limits và bounded queues ở application/dependency.
-- Chọn pool sizing theo tổng replicas và database connection capacity.
-- Dùng timeout, circuit breaker và retry budgets để tránh cascading failure.
-- Với response streaming lớn, đo backpressure và memory trước khi tăng window.
-- Nếu CPU cao vì protocol/crypto, kiểm tra JDK/TLS và TLS termination tại proxy.
+- Cut redundant API calls; batch or coalesce where contracts allow.
+- Add caching and optimize SQL/indexes/query plans.
+- Enforce concurrency limits and bounded queues at app/dependency boundaries.
+- Size pools to total replicas and database connection capacity.
+- Use timeouts, circuit breakers, and retry budgets to stop cascades.
+- For large streaming responses, verify backpressure and memory before raising windows.
+- If protocol/crypto CPU dominates, audit JDK/TLS versions and edge TLS termination.
 
-Không chọn h1 hay h2 chỉ theo đường CPU tổng: phải đối chiếu cùng throughput, latency, errors và resource cost tính theo một request thành công.
+Never pick `h1` vs. `h2` from total CPU alone: compare throughput, latency, errors, and resource cost per successful request.
 
-## 35. Kịch bản thực hành đầy đủ: HTTP/1.1 so với HTTP/2
+## 35. Complete Lab Scenario: HTTP/1.1 vs. HTTP/2
 
-**Mục tiêu:** xác định tình huống HTTP/2 có lợi/hại trong một môi trường Tomcat staging mà người thực hành có quyền quản trị.
+**Objective:** identify where HTTP/2 helps or hurts in an authorized staging Tomcat environment.
 
-### Bước 1 — Khóa cấu hình nền
+### Step 1 — Lock Baseline Configuration
 
-Ghi lại:
+Record:
 
 ~~~text
 Tomcat version:
@@ -797,9 +797,9 @@ Cache state:
 Network RTT/loss profile:
 ~~~
 
-Không chứa secret/cookie trong bản ghi phép đo.
+Keep secrets and cookies out of measurement records.
 
-### Bước 2 — Xác minh h1 và h2 thực tế
+### Step 2 — Verify Live `h1` and `h2`
 
 ~~~bash
 curl -V
@@ -807,160 +807,160 @@ curl -v --http1.1 https://staging.example.com/orders/catalog
 curl -v --http2   https://staging.example.com/orders/catalog
 ~~~
 
-Ghi kết quả ALPN, response protocol, status và bytes. Đồng thời xác minh ở Tomcat (Servlet `getProtocol()` hoặc access log bảo vệ) xem backend đang là h1 hay h2.
+Record ALPN, response protocol, status, and bytes. Also confirm inside Tomcat (via `getProtocol()` or sanitized access logs) whether the backend speaks `h1` or `h2`.
 
-### Bước 3 — Chạy bốn workload
+### Step 3 — Run Four Workloads
 
-| Workload | Tải | Giả thuyết |
+| Workload | Load | Hypothesis |
 |---|---|---|
-| W1 | 20 tài nguyên nhỏ cùng origin | h2 cải thiện batch completion trên RTT cao |
-| W2 | Một API GET có DB chậm | Lợi ích protocol nhỏ |
-| W3 | 8–20 API GET độc lập song song | h2 giảm sockets; xem worker/DB capacity |
-| W4 | Một stream/download lớn cạnh API nhỏ | Kiểm tra flow control, fairness và p99 |
+| W1 | 20 small resources from one origin | `h2` improves batch completion over high RTT |
+| W2 | Single GET API with slow DB query | Protocol impact is minor |
+| W3 | 8–20 parallel independent GET APIs | `h2` cuts sockets; watch worker/DB capacity |
+| W4 | One large stream/download alongside small APIs | Test flow control, fairness, and p99 |
 
-Dùng số request và arrival rate có kiểm soát, tăng tải theo từng nấc; không thử các endpoint gây thanh toán hoặc ghi dữ liệu thật.
+Use bounded request counts and arrival rates, stepping load gradually; never hit payment or live-write endpoints.
 
-### Bước 4 — Đo và đối chứng
+### Step 4 — Measure and Compare
 
-| Trường đo | HTTP/1.1 | HTTP/2 | Ghi chú |
+| Metric | HTTP/1.1 | HTTP/2 | Notes |
 |---|---|---|---|
-| Negotiated protocol | Xác minh | Xác minh | Đúng chặng |
-| Offered/achieved RPS | Đo | Đo | So cùng target load |
-| p50/p95/p99 client latency | Đo | Đo | Phân phối latency |
-| Error/timeout/stream reset rate | Đo | Đo | Reliability |
-| TCP/TLS connections | Đo | Đo | Resource cost |
-| CPU/GC/heap/FD | Đo | Đo | Tomcat và proxy |
-| Busy threads/Executor queue | Đo | Đo | Cùng pool |
-| JDBC/remote dependency wait | Đo | Đo | Điểm nghẽn ngoài protocol |
-| Total bytes transferred | Đo | Đo | HPACK/body compression |
-| Network retransmits | Đo | Đo | TCP HoL |
+| Negotiated protocol | Verify | Verify | Exact hop |
+| Offered/achieved RPS | Measure | Measure | Same target load |
+| p50/p95/p99 client latency | Measure | Measure | Latency distribution |
+| Error/timeout/stream reset rate | Measure | Measure | Reliability |
+| TCP/TLS connections | Measure | Measure | Resource cost |
+| CPU/GC/heap/FDs | Measure | Measure | Tomcat and proxy |
+| Busy threads/Executor queue | Measure | Measure | Same pool |
+| JDBC/remote dependency waits | Measure | Measure | Non-protocol bottlenecks |
+| Total bytes transferred | Measure | Measure | HPACK/body compression |
+| Network retransmits | Measure | Measure | TCP HoL |
 
-### Bước 5 — Kết luận theo workload
+### Step 5 — Draw Workload-Specific Conclusions
 
-Nếu W1 tốt hơn nhưng W2 không đổi, đó là một kết luận có giá trị: **HTTP/2 giúp một mô hình nhiều request nhỏ, không tối ưu được truy vấn DB**. Nếu W4 p99 xấu hơn trên mạng packet loss, cần điều tra TCP retransmission/flow control/stream fairness thay vì khẳng định h2 luôn nhanh hơn.
+If W1 improves while W2 stays flat, that is a valid result: **HTTP/2 helps multi-request small-asset patterns, not slow DB queries**. If W4 p99 worsens under packet loss, investigate TCP retransmissions, flow control, and stream fairness rather than declaring `h2` universally faster.
 
-Lưu script/cấu hình benchmark trong quy trình kiểm thử của nhóm theo policy, nhưng bài STEP 4 này không yêu cầu tạo file phụ hay chạy tải thực tế.
+Archive scripts and benchmark configs under your team's test policy; this lesson does not require generating extra files or running live traffic.
 
-## 36. Đặt tiêu chuẩn chấp nhận theo SLO và chi phí
+## 36. Setting Acceptance Criteria Around SLOs and Cost
 
-Một thay đổi HTTP/2 đáng được chấp nhận khi lợi ích có ý nghĩa và không làm giảm độ tin cậy.
+Adopt HTTP/2 when benefits are meaningful without hurting reliability.
 
-Ví dụ tiêu chí do **một đội giả định** đặt ra:
+Example acceptance criteria set by a **hypothetical team**:
 
-- p95 batch completion của workload mục tiêu giảm đáng kể so với biến động tự nhiên của benchmark.
-- p99 latency không tăng quá ngân sách đã đặt.
-- Tỷ lệ timeout/reset không tăng.
-- CPU và native memory tính trên mỗi request thành công không tăng ngoài ngân sách.
-- Proxy 5xx, Tomcat errors và dependency saturation không tăng.
-- Client quan trọng vẫn kết nối được hoặc có fallback HTTP/1.1 hợp lệ.
-- Rolling restart, GOAWAY và retry của client hoạt động đúng với yêu cầu nghiệp vụ.
+- Target workload batch completion p95 improves noticeably beyond run-to-run benchmark noise.
+- p99 latency stays within budget.
+- Timeout/reset rates do not rise.
+- CPU and native memory per successful request stay within budget.
+- Proxy 5xx, Tomcat errors, and dependency saturation do not rise.
+- Key clients still connect or fall back cleanly to HTTP/1.1.
+- Rolling restarts, `GOAWAY`, and client retries preserve business correctness.
 
-Không có ngưỡng “HTTP/2 phải nhanh hơn ít nhất 10%” áp dụng cho mọi tổ chức. Cần lấy user-facing SLO, cost per request, network profile và workload mix thực làm chuẩn.
+There is no universal "HTTP/2 must be at least 10% faster" threshold. Base decisions on user-facing SLOs, cost per request, network profiles, and real traffic mixes.
 
-Một phép đo nhỏ hơn độ biến thiên giữa các lần chạy không đủ để tuyên bố cải thiện. Nếu không thấy lợi ích rõ, vẫn có thể giữ HTTP/2 vì interoperability/architecture, nhưng phải nói đúng **lý do** và chi phí.
+Differences smaller than run-to-run variance do not prove an improvement. Keeping HTTP/2 for interoperability or architecture reasons can still be valid, provided you state the **true reason** and cost.
 
-## 37. Triển khai production theo canary và kiểm chứng
+## 37. Production Canary Rollout and Verification
 
-Quy trình đề xuất:
+Recommended sequence:
 
-1. **Kiểm kê:** Tomcat/Java/proxy versions, TLS/ALPN support, các client quan trọng, SLO và network topology.
-2. **Staging:** thử h1/h2 trên cùng WAR/config với các workload thực, gồm streaming và lỗi mạng.
-3. **Bảo mật:** giới hạn streams/headers/buffers, cập nhật patches, rà soát h2↔h1 proxy forwarding và backend exposure.
-4. **Canary:** bật h2 trên một phần traffic hoặc một pool riêng theo khả năng gateway.
-5. **Quan sát:** so p95/p99, RPS, CPU/GC, FD, stream resets, GOAWAY và backend JDBC waits.
-6. **Xác thực giao thức:** xác nhận client/edge/backend thực sự dùng protocol đã định; phân biệt h2 tại edge với h2 tại Tomcat.
-7. **Failover test:** thử rolling restart và tình huống client/proxy reconnect, đặc biệt POST có side effects.
-8. **Mở rộng:** tăng traffic theo từng nấc, theo dõi từng client version/network class.
-9. **Rollback:** có cách trả lại h1 hoặc bỏ `UpgradeProtocol` tại đúng tầng mà không làm mất TLS/ứng dụng khác.
-10. **Hậu kiểm:** xác định lợi ích theo workload, cập nhật baseline và capacity plan.
+1. **Inventory:** Tomcat/Java/proxy versions, TLS/ALPN support, key clients, SLOs, and topology.
+2. **Staging:** test `h1`/`h2` on identical WAR/config with realistic workloads including streaming and packet loss.
+3. **Security:** bound streams/headers/buffers, apply patches, audit `h2↔h1` proxy forwarding and backend exposure.
+4. **Canary:** enable `h2` on a small traffic slice or dedicated pool per gateway support.
+5. **Observe:** compare p95/p99, RPS, CPU/GC, FDs, stream resets, `GOAWAY`, and backend JDBC waits.
+6. **Verify protocol:** confirm client/edge/backend protocols actually negotiated as intended; distinguish edge `h2` from Tomcat `h2`.
+7. **Failover test:** test rolling restarts and client/proxy reconnects, especially side-effecting POSTs.
+8. **Expand:** step up traffic gradually while tracking client versions and network classes.
+9. **Rollback:** keep a clean path to revert to `h1` or remove `UpgradeProtocol` at the right layer without breaking TLS/other apps.
+10. **Post-review:** document per-workload gains and update baselines/capacity plans.
 
-Không thay đồng thời Tomcat major version, JDK, TLS certificate, proxy và HTTP/2 nếu có thể tách. Nếu nhiều yếu tố đổi một lúc, khi p99 tăng rất khó biết nguyên nhân.
+Never change Tomcat major version, JDK, TLS certificates, proxy, and HTTP/2 simultaneously if avoidable; when p99 spikes after bundling changes, isolating cause becomes nearly impossible.
 
-## 38. Bảng xử lý sự cố HTTP/2
+## 38. HTTP/2 Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Curl `--http2` nhưng trả HTTP/1.1 | ALPN/client/proxy/server không thương lượng h2 | `curl -V`, verbose TLS, Connector config |
-| Browser dùng h2 nhưng Tomcat thấy h1 | Proxy terminate và forward HTTP/1.1 | Kiểm tra chặng upstream, `getProtocol()` |
-| Bật UpgradeProtocol nhưng TLS lỗi | SSLHostConfig/keystore/cipher/ALPN sai | Catalina logs, TLS handshake, JDK |
-| HTTP/2 có ít sockets hơn nhưng CPU cao hơn | Framing/HPACK/TLS, concurrency cao | CPU profile, RPS, bytes, stream count |
-| p99 xấu trên mạng loss | Shared TCP head-of-line, retransmits | RTT/loss test, TCP stats, stream latency |
-| Stream bị reset ngẫu nhiên | Client cancel, timeout, proxy hoặc protocol limits | RST_STREAM code, timeline, proxy logs |
-| Một response lớn làm API nhỏ chậm | Bandwidth/flow control, slow consumer | Stream fairness, windows, buffers |
-| Khi burst, Tomcat busy/max tăng | Concurrent streams làm lộ pool/DB bottleneck | Executor, JDBC wait, SQL latency |
-| Đổi h2 nhưng page load không đổi | Cache/CDN, JS main thread, DB dominate | Browser waterfall, app trace |
-| GOAWAY rồi client gửi lỗi | Client/proxy không xử lý drain hoặc retry đúng | Connection lifecycle, last-stream ID |
-| POST bị thực hiện hai lần sau retry | Retry không có idempotency | Request IDs, DB transaction audit |
-| H2 backend hoạt động nhưng edge 502 | Proxy upstream protocol/config sai | Backend health, TLS/ALPN, gateway logs |
-| Client legacy không kết nối được | Không hỗ trợ h2/fallback/cipher | ALPN negotiation và compatibility |
-| Memory tăng sau nâng h2 | Buffer/stream/header limits, connections | Heap/native memory, stream concurrency |
-| RST_STREAM tăng đột biến, CPU cao | Reset storms hoặc lỗi client/proxy | Patch status, rate, limits, logs |
-| Test h2 nhanh hơn quá mức bất thường | Tải/concurrency/cache không tương đương | Benchmark harness và run order |
+| `curl --http2` returns HTTP/1.1 | ALPN/client/proxy/server did not negotiate `h2` | `curl -V`, verbose TLS, Connector config |
+| Browser uses `h2`, Tomcat sees `h1` | Proxy terminates `h2` and forwards HTTP/1.1 | Inspect upstream hop, `getProtocol()` |
+| Enabling `UpgradeProtocol` breaks TLS | Bad `SSLHostConfig`/keystore/ciphers/ALPN | Catalina logs, TLS handshake, JDK |
+| HTTP/2 uses fewer sockets yet higher CPU | Framing/HPACK/TLS, higher concurrency | CPU profile, RPS, bytes, stream counts |
+| Poor p99 on lossy networks | Shared TCP head-of-line, retransmits | RTT/loss tests, TCP stats, stream latency |
+| Random stream resets | Client cancels, timeouts, proxy/protocol limits | `RST_STREAM` codes, timelines, proxy logs |
+| One large download slows small APIs | Bandwidth/flow control, slow consumer | Stream fairness, windows, buffers |
+| During bursts, Tomcat busy/max spikes | Concurrent streams expose pool/DB bottlenecks | Executor, JDBC waits, SQL latency |
+| Switching to `h2` leaves page load unchanged | Cache/CDN, JS main thread, DB dominate | Browser waterfall, app traces |
+| Clients error after `GOAWAY` | Client/proxy mishandles drain or retries | Connection lifecycle, last-stream ID |
+| POST executes twice after retry | Retries without idempotency | Request IDs, DB transaction audit |
+| Backend `h2` healthy yet edge returns 502 | Wrong proxy upstream protocol/config | Backend health, TLS/ALPN, gateway logs |
+| Legacy clients fail to connect | Missing `h2` support/fallback/ciphers | ALPN negotiation and compatibility |
+| Memory rises after enabling `h2` | Buffer/stream/header limits, connections | Heap/native memory, stream concurrency |
+| Spike in `RST_STREAM` and CPU | Reset storms or client/proxy bugs | Patch status, rates, limits, logs |
+| `h2` test looks unrealistically faster | Unequal load/concurrency/cache state | Benchmark harness and run ordering |
 
-Trình tự điều tra: **client protocol → ALPN/TLS → edge proxy → backend protocol → HTTP/2 frames/stream policy → Tomcat Executor → Servlet/dependencies → client timing**.
+Investigation order: **client protocol → ALPN/TLS → edge proxy → backend protocol → HTTP/2 frames/stream policy → Tomcat Executor → Servlets/dependencies → client timing**.
 
-## 39. Những hiểu lầm thường gặp
+## 39. Common Misconceptions
 
-**“Bật HTTP/2 thì mọi API đều nhanh hơn.”** Sai. Nếu xử lý bị chi phối bởi DB hoặc CPU, protocol có thể ít ảnh hưởng.
+**"Enabling HTTP/2 makes every API faster."** False. When DB or CPU dominates, protocol overhead barely matters.
 
-**“Một connection HTTP/2 chỉ tạo một request tại một thời điểm.”** Sai. Multiplexing cho nhiều streams đồng thời.
+**"One HTTP/2 connection handles only one request at a time."** False. Multiplexing supports many concurrent streams.
 
-**“Một HTTP/2 connection chỉ dùng một Java worker.”** Sai. Mỗi stream/request có thể tạo tác vụ; giới hạn workers và dependency vẫn có hiệu lực.
+**"One HTTP/2 connection uses only one Java worker."** False. Each stream/request can dispatch work; worker and dependency limits still apply.
 
-**“HTTP/2 đã loại bỏ mọi head-of-line blocking.”** Sai. HTTP framing có cải tiến nhưng các streams chia sẻ TCP nên mất gói có thể ảnh hưởng nhiều streams.
+**"HTTP/2 eliminates all head-of-line blocking."** False. HTTP framing improves, yet streams share one TCP connection so packet loss stalls multiple streams.
 
-**“HPACK nén toàn bộ HTTP body.”** Sai. Nó nén header representation, không phải ảnh/JSON response body.
+**"HPACK compresses the whole HTTP body."** False. It compresses headers, not image or JSON response bodies.
 
-**“Bật h2 trên Nginx đồng nghĩa Tomcat cũng nhận h2.”** Sai. Proxy có thể nói HTTP/1.1 với backend.
+**"Enabling `h2` in Nginx means Tomcat receives `h2`."** False. Proxies frequently speak HTTP/1.1 to backends.
 
-**“Curl --http2 nghĩa là server chắc chắn dùng HTTP/2.”** Không; phải xem negotiated protocol.
+**"`curl --http2` guarantees the server used HTTP/2."** No; check the actually negotiated protocol.
 
-**“Server push luôn tăng tốc website.”** Không; cần kiểm chứng support và cache, nhiều client không dùng server push.
+**"Server push always speeds up websites."** No; verify client support and cache state—most clients ignore server push.
 
-**“GOAWAY bảo đảm POST chưa được thực hiện và an toàn retry.”** Không. Phải thiết kế idempotency và hiểu stream ID semantics.
+**"`GOAWAY` guarantees a POST never executed and is safe to retry."** No. Enforce idempotency and understand stream ID semantics.
 
-**“Càng nhiều concurrent streams càng tốt.”** Không nếu worker, DB, memory hoặc flow control đang nghẽn.
+**"More concurrent streams is always better."** Not when workers, DB, memory, or flow control saturate.
 
-**“HTTP/2 có thể thay thế TLS hoặc mở backend h2c công khai.”** Không. Giao thức HTTP không thay thế network controls và authentication.
+**"HTTP/2 replaces TLS or allows exposing `h2c` publicly."** No. Transport protocols never replace network controls and authentication.
 
-## 40. Checklist trước khi công bố hiệu quả
+## 40. Checklist Before Claiming Performance Gains
 
-**Xác minh giao thức và topology**
+**Protocol and Topology Verification**
 
-- Biết HTTP/2 chạy ở client–edge, edge–Tomcat hay cả hai.
-- Kiểm tra TLS/ALPN và protocol thực qua curl/browser/Servlet.
-- Ghi Tomcat/JDK/proxy versions, Connector và Executor thực.
-- Xác nhận cleartext backend không bypass security controls.
+- Know whether HTTP/2 runs on client–edge, edge–Tomcat, or both.
+- Verified TLS/ALPN and live protocol via curl/browsers/Servlets.
+- Recorded Tomcat/JDK/proxy versions and effective Connectors/Executors.
+- Confirmed cleartext backends do not bypass security controls.
 
-**Thiết kế thử nghiệm**
+**Test Design**
 
-- Cùng WAR, payload, cache, TLS, proxy, network và limits.
-- Ghi rõ fixed in-flight requests hay arrival rate; tránh so sai `-c`.
-- Thử nhiều tài nguyên nhỏ, API một request, concurrency cao, streaming.
-- Thử RTT cao, packet loss, slow client và rolling restart.
-- Có warm-up, nhiều lượt đo và baseline noise.
-- Không tạo side effects thật hoặc gây tải ngoài phạm vi được phép.
+- Identical WAR, payloads, caches, TLS, proxies, network, and limits.
+- Explicitly chose fixed in-flight requests vs. arrival rate; avoided mismatched `-c`.
+- Tested many small assets, single-request APIs, high concurrency, and streaming.
+- Tested high RTT, packet loss, slow clients, and rolling restarts.
+- Included warm-up, multiple runs, and baseline variance.
+- Avoided real side effects or unauthorized load.
 
-**Thu thập và đánh giá**
+**Collection and Evaluation**
 
-- Client/browser latency p50/p95/p99 và request success rate.
-- Edge/upstream protocol, connections, queue, 5xx.
-- Tomcat request/worker/Executor metrics và active streams nếu có.
-- CPU, memory, GC, FD, retransmissions, bytes transferred.
-- JDBC wait/SQL latency để nhận biết bottleneck ứng dụng.
-- RST_STREAM/GOAWAY và retry/idempotency correctness.
-- Lợi ích so với SLO và resource cost, không chỉ RPS tối đa.
+- Client/browser p50/p95/p99 latency and success rates.
+- Edge/upstream protocol, connections, queues, 5xx.
+- Tomcat request/worker/Executor metrics and active streams where available.
+- CPU, memory, GC, FDs, retransmissions, wire bytes.
+- JDBC waits/SQL latency to separate app bottlenecks.
+- `RST_STREAM`/`GOAWAY` and retry/idempotency correctness.
+- Benefits weighed against SLOs and resource cost, not peak RPS alone.
 
-**Vận hành an toàn**
+**Safe Operations**
 
-- Có stream/header/buffer limits và cập nhật bảo mật.
-- Không công khai JMX, Manager hoặc HTTP/2 debug traces chứa dữ liệu nhạy cảm.
-- Dùng canary, theo dõi client compatibility và fallback.
-- Có rollback ở đúng Connector/proxy, không làm hỏng TLS.
-- Tài liệu hóa trường hợp HTTP/2 không cải thiện hoặc làm p99 xấu hơn.
+- Configured stream/header/buffer limits and security patches.
+- Never exposed JMX, Manager, or sensitive HTTP/2 debug traces publicly.
+- Rolled out via canary, watching client compatibility and fallback.
+- Maintained clean rollback at the right Connector/proxy without breaking TLS.
+- Documented workloads where HTTP/2 brought no gain or worsened p99.
 
-## 41. Kết luận
+## 41. Conclusion
 
-**HTTP/2 là công cụ tối ưu hóa tầng giao thức, không phải bảo đảm hiệu năng cho mọi ứng dụng Java chạy trên Tomcat.** Binary framing, multiplexing và HPACK có thể giảm chi phí truyền tải đối với workload nhiều request nhỏ, đồng thời thay đổi tỷ lệ connections/requests. Nhưng HTTP/2 vẫn chịu giới hạn TCP, flow control, worker threads, memory, reverse proxy và các dependency như database.
+**HTTP/2 is a transport-layer optimization, not a guaranteed speedup for every Java app on Tomcat.** Binary framing, multiplexing, and HPACK can trim transfer overhead for workloads with many small concurrent requests while shifting connection-to-request ratios. Yet HTTP/2 remains constrained by TCP, flow control, worker threads, memory, reverse proxies, and dependencies like databases.
 
-Cần kiểm chứng **đúng tình huống**: biết mỗi chặng đang nói giao thức gì, phát biểu giả thuyết có thể đo, so HTTP/1.1 với HTTP/2 dưới cùng điều kiện và thu thập p95/p99, throughput, errors, resource usage cùng stream/connection behavior. Cuối cùng, triển khai canary với chính sách bảo mật, retry/idempotency, GOAWAY/draining và rollback rõ ràng. Quyết định dùng HTTP/2 là hợp lý khi **lợi ích được chứng minh trên workload thực và không làm giảm tính đúng đắn hay khả năng vận hành production**.
+Verify **by scenario**: know which protocol runs on each hop, state measurable hypotheses, compare HTTP/1.1 against HTTP/2 under controlled conditions, and evaluate p95/p99, throughput, errors, resource usage, and stream/connection metrics together. Roll out via canary with security bounds, retry/idempotency rules, `GOAWAY`/draining, and clean rollback. Adopt HTTP/2 when **real workload gains are proven without sacrificing correctness or production operability**.

@@ -1,10 +1,10 @@
-# Microphone: quyền truy cập micro trong trình duyệt
+# Microphone: microphone access permissions in the browser
 
-## 1. Microphone permission là gì?
+## 1. What is microphone permission?
 
-Microphone permission là quyền mà browser quản lý để một trang web có thể lấy âm thanh từ micro của thiết bị. API phổ biến là `navigator.mediaDevices.getUserMedia()` với cấu hình `audio`. Khi trang yêu cầu quyền, browser có thể hiển thị hộp thoại để người dùng cho phép hoặc từ chối truy cập.
+Microphone permission is the permission managed by the browser that allows a web page to capture audio from the device's microphone. The common API is `navigator.mediaDevices.getUserMedia()` configured with `audio`. When the page requests access, the browser may display a dialog for the user to allow or deny access.
 
-Ví dụ cơ bản:
+Basic example:
 
 ```js
 async function requestMicrophone() {
@@ -17,34 +17,34 @@ async function requestMicrophone() {
 }
 ```
 
-Kết quả là một `MediaStream` chứa một hoặc nhiều `MediaStreamTrack`. Ứng dụng có thể xử lý âm thanh, gửi track qua WebRTC hoặc ghi âm bằng MediaRecorder nếu người dùng chủ động bắt đầu chức năng đó.
+The result is a `MediaStream` containing one or more `MediaStreamTrack`s. The application can process audio, send tracks over WebRTC, or record audio with `MediaRecorder` if the user actively starts that feature.
 
-Quyền microphone nhạy cảm vì âm thanh có thể tiết lộ cuộc trò chuyện, danh tính, môi trường xung quanh và thông tin riêng tư. Vì vậy, browser yêu cầu trang chạy trong secure context, áp dụng permission của người dùng và có thể giới hạn quyền qua Permissions Policy.
+Microphone permission is sensitive because audio can reveal conversations, identity, surrounding environments, and private information. Therefore, browsers require the page to run in a secure context, enforce user permission, and can restrict access via Permissions Policy.
 
-**Nguyên tắc:** chỉ yêu cầu microphone khi người dùng bắt đầu một chức năng cần âm thanh; hiển thị rõ trạng thái đang thu, cung cấp thao tác dừng dễ thấy và dừng mọi track khi không còn cần thiết.
+**Principle:** request the microphone only when the user starts a feature that needs audio; clearly display the active recording status, provide an obvious stop control, and stop all tracks when no longer needed.
 
-Bài viết thuộc chương **Permissions** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Nội dung kết nối microphone permission với secure context, origin, iframe, Permissions Policy, browser permission prompt, quyền riêng tư và vòng đời MediaStream. Những lớp này giúp kiểm soát việc trang web có thể yêu cầu và sử dụng thiết bị; chúng không thay thế xác thực, phân quyền hoặc bảo vệ dữ liệu phía server.
+This article belongs to the **Permissions** chapter of the **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** module. The content connects microphone permission to secure contexts, origins, iframes, Permissions Policy, browser permission prompts, privacy, and the `MediaStream` lifecycle. These layers control whether a web page can request and use the device; they do not replace server-side authentication, authorization, or data protection.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách `getUserMedia()` yêu cầu microphone permission.
-- Phân biệt permission state với trạng thái thực tế của audio track.
-- Nhận diện điều kiện secure context và giới hạn khi chạy trong iframe.
-- Dùng Permissions API để quan sát trạng thái quyền khi browser hỗ trợ.
-- Chọn audio constraints phù hợp và xử lý lỗi thường gặp.
-- Dừng track đúng cách khi kết thúc phiên thu âm.
-- Thiết kế giao diện minh bạch, xử lý từ chối quyền và bảo vệ dữ liệu âm thanh.
-- Kiểm chứng hành vi trên localhost bằng DevTools.
+- Explain how `getUserMedia()` requests microphone permission.
+- Distinguish permission state from the actual state of an audio track.
+- Identify secure context requirements and restrictions when running inside an iframe.
+- Use the Permissions API to observe permission state when supported by the browser.
+- Choose appropriate audio constraints and handle common errors.
+- Stop tracks properly when ending an audio session.
+- Design a transparent UI, handle permission denial, and protect audio data.
+- Verify behavior on `localhost` using DevTools.
 
-## 2. Điều kiện để trang yêu cầu microphone
+## 2. Conditions for a page to request the microphone
 
-### 2.1. Secure context là điều kiện cơ bản
+### 2.1. Secure context is a foundational requirement
 
-`getUserMedia()` chỉ được cung cấp trong secure context. Trường hợp phổ biến là trang HTTPS có chứng chỉ hợp lệ. Các địa chỉ local như `http://localhost` và loopback như `http://127.0.0.1` thường được browser xem là potentially trustworthy để phát triển.
+`getUserMedia()` is only provided in a secure context. The common case is an HTTPS page with a valid certificate. Local addresses like `http://localhost` and loopback addresses like `http://127.0.0.1` are typically treated by browsers as potentially trustworthy for development.
 
-Một website HTTP thông thường như `http://app.example.com` không thể dựa vào việc người dùng bấm nút để vượt qua yêu cầu secure context. Trong môi trường không an toàn, `navigator.mediaDevices` có thể không tồn tại hoặc lời gọi API không khả dụng tùy browser.
+A plain HTTP website such as `http://app.example.com` cannot rely on a user clicking a button to bypass the secure context requirement. In an insecure environment, `navigator.mediaDevices` may not exist or the API call may be unavailable depending on the browser.
 
-Kiểm tra trước khi hiển thị chức năng:
+Check before exposing the feature:
 
 ```js
 function canRequestMicrophone() {
@@ -56,42 +56,42 @@ function canRequestMicrophone() {
 }
 
 if (!canRequestMicrophone()) {
-  console.warn("Microphone cần secure context và getUserMedia support.");
+  console.warn("Microphone requires a secure context and getUserMedia support.");
 }
 ```
 
-Không tự xác định secure context chỉ bằng `location.protocol === "https:"` vì cách đó bỏ sót localhost/loopback và không xét ancestor chain của iframe. Dùng `window.isSecureContext` để hỏi browser về tài liệu hiện tại.
+Do not determine secure context solely via `location.protocol === "https:"`, because that misses `localhost`/loopback and ignores the iframe ancestor chain. Use `window.isSecureContext` to query the browser for the current document.
 
-### 2.2. Origin của trang có ý nghĩa với permission
+### 2.2. Page origin matters for permissions
 
-Browser gắn quyền với website/origin theo cách triển khai và cài đặt của từng browser. Người dùng thường có thể xem hoặc thay đổi quyền microphone trong Site settings. Quyền đã cấp cho `https://app.example.com` không đồng nghĩa mọi website khác cũng được dùng micro.
+Browsers tie permissions to a website/origin according to each browser's implementation and settings. Users can typically view or change microphone permissions in Site settings. Permission granted to `https://app.example.com` does not mean other websites are also allowed to use the microphone.
 
-Nếu ứng dụng chạy trên nhiều hostname, hãy kiểm thử từng origin thực tế, ví dụ:
+If an application runs on multiple hostnames, test each actual origin, for example:
 
 - `https://app.example.com`
 - `https://staging.example.com`
 - `https://preview.example.net`
 
-Không coi staging hoặc subdomain là đáng tin chỉ vì tên gần giống production. Quyền thiết bị phải được đánh giá cho từng origin và từng môi trường triển khai.
+Do not treat staging or subdomains as trusted merely because their names resemble production. Device permissions must be evaluated per origin and per deployment environment.
 
-### 2.3. Secure context không tự cấp quyền
+### 2.3. Secure context does not automatically grant permission
 
-Một trang HTTPS có thể là secure context nhưng vẫn không lấy được microphone nếu:
+An HTTPS page can be a secure context and still fail to acquire the microphone if:
 
-- Người dùng từ chối permission.
-- Người dùng đã chặn microphone trong cài đặt website.
-- Permissions Policy không cho phép tính năng.
-- Không có thiết bị microphone phù hợp.
-- Hệ điều hành hoặc browser không cấp quyền truy cập thiết bị.
-- Thiết bị đang gặp lỗi hoặc bị ứng dụng khác chiếm dụng.
+- The user denies permission.
+- The user blocked the microphone in site settings.
+- Permissions Policy disallows the feature.
+- No suitable microphone device is present.
+- The operating system or browser does not grant access to the device.
+- The device has an error or is exclusively occupied by another application.
 
-Secure context là điều kiện nền tảng; permission và khả năng sử dụng thiết bị là các điều kiện riêng.
+Secure context is a baseline condition; permission and device availability are separate conditions.
 
-## 3. Yêu cầu microphone bằng getUserMedia
+## 3. Requesting the microphone with getUserMedia
 
-### 3.1. Yêu cầu audio-only
+### 3.1. Requesting audio-only
 
-Một ứng dụng chỉ cần microphone nên yêu cầu audio và tắt video:
+An application that only needs a microphone should request audio and disable video:
 
 ```js
 const stream = await navigator.mediaDevices.getUserMedia({
@@ -100,20 +100,20 @@ const stream = await navigator.mediaDevices.getUserMedia({
 });
 ```
 
-Không yêu cầu camera nếu tính năng không cần hình ảnh. Quyền truy cập thiết bị nên có phạm vi tối thiểu để người dùng hiểu ứng dụng đang xin gì.
+Do not request the camera if the feature does not need video. Device access permissions should be minimally scoped so users understand what the application is requesting.
 
-`getUserMedia()` trả về Promise. Promise chỉ hoàn tất khi browser xử lý yêu cầu; người dùng có thể mất thời gian cân nhắc hoặc không phản hồi hộp thoại. Không khóa toàn bộ giao diện trong lúc chờ.
+`getUserMedia()` returns a Promise. The Promise resolves or rejects only after the browser processes the request; the user may take time to decide or ignore the dialog. Do not block the entire UI while waiting.
 
-### 3.2. Chỉ yêu cầu sau hành động rõ ràng
+### 3.2. Request only after a clear action
 
-Mẫu giao diện tốt là người dùng bấm nút **Bật micro** sau khi đã đọc mô tả ngắn về mục đích:
+A good UI pattern is having the user click an **Enable microphone** button after reading a short description of the purpose:
 
 ```js
 const startButton = document.querySelector("#start-mic");
 const status = document.querySelector("#status");
 
 startButton.addEventListener("click", async () => {
-  status.textContent = "Đang chờ quyền microphone...";
+  status.textContent = "Waiting for microphone permission...";
 
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -121,48 +121,48 @@ startButton.addEventListener("click", async () => {
       video: false
     });
 
-    status.textContent = "Microphone đang hoạt động.";
-    // Lưu stream để quản lý và dừng đúng lúc.
+    status.textContent = "Microphone is active.";
+    // Store stream to manage and stop it at the right time.
   } catch (error) {
-    status.textContent = "Không thể bật microphone: " + error.name;
+    status.textContent = "Unable to enable microphone: " + error.name;
   }
 });
 ```
 
-Gọi API sau thao tác của người dùng giúp permission prompt có ngữ cảnh rõ ràng. Không nên tự động yêu cầu microphone ngay khi trang vừa tải, khi người dùng chỉ mở trang để đọc hoặc khi chức năng chưa được giải thích.
+Calling the API after a user action gives the permission prompt clear context. Do not automatically request the microphone on page load, when the user merely opens the page to read, or before the feature has been explained.
 
-Không phải mọi browser đều yêu cầu transient user activation theo cùng một quy tắc cho `getUserMedia()`. Tuy vậy, một nút hành động rõ ràng vẫn là thiết kế UX và quyền riêng tư tốt.
+Not every browser enforces transient user activation under the exact same rules for `getUserMedia()`. Even so, an explicit action button remains good UX and privacy design.
 
 ### 3.3. Permission prompt
 
-Browser có thể hiển thị prompt hỏi người dùng có cho phép trang sử dụng microphone không. Giao diện prompt, cách lưu lựa chọn và thời hạn permission khác nhau theo browser, hệ điều hành, chế độ riêng tư và cài đặt người dùng.
+The browser may display a prompt asking the user whether to allow the page to use the microphone. Prompt UI, persistence of choices, and permission lifetime vary by browser, operating system, private browsing mode, and user settings.
 
-Ứng dụng không được giả định rằng:
+Applications must not assume that:
 
-- Prompt chắc chắn xuất hiện mỗi lần gọi.
-- Permission đã cấp sẽ tồn tại vĩnh viễn.
-- Permission đã từ chối có thể được hỏi lại ngay lập tức.
-- Tên thiết bị và danh sách thiết bị luôn hiển thị trước khi cấp quyền.
+- A prompt will definitely appear on every call.
+- A granted permission will last forever.
+- A denied permission can be re-prompted immediately.
+- Device names and device lists are always visible before permission is granted.
 
-Nếu người dùng từ chối, hãy giải thích cách họ có thể tự thay đổi quyền trong cài đặt browser khi muốn. Không lặp lời gọi liên tục để gây áp lực hoặc tìm cách né lựa chọn của người dùng.
+If the user denies permission, explain how they can change the permission in browser settings if they wish. Do not loop calls to pressure the user or try to bypass the user's choice.
 
-## 4. Permissions API và trạng thái microphone
+## 4. Permissions API and microphone state
 
-### 4.1. Ba trạng thái thường gặp
+### 4.1. Three common states
 
-Permissions API có thể cho biết trạng thái quyền microphone trong browser hỗ trợ descriptor tương ứng:
+The Permissions API can report microphone permission state in browsers supporting the corresponding descriptor:
 
-| State | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `granted` | Browser cho biết quyền đã được cấp |
-| `denied` | Quyền bị từ chối hoặc bị policy/cài đặt chặn |
-| `prompt` | Chưa có quyết định cấp quyền được ghi nhận; lần gọi API có thể cần xử lý prompt |
+| `granted` | Browser reports permission has been granted |
+| `denied` | Permission was denied or blocked by policy/settings |
+| `prompt` | No permission decision recorded yet; an API call may need to handle a prompt |
 
-`prompt` không đảm bảo browser sẽ hiển thị prompt trong mọi trường hợp. Một policy, cài đặt thiết bị hoặc trạng thái document vẫn có thể khiến request thất bại.
+`prompt` does not guarantee the browser will show a prompt in all cases. A policy, device setting, or document state can still cause the request to fail.
 
-### 4.2. Truy vấn permission state
+### 4.2. Querying permission state
 
-Có thể thử truy vấn:
+You can attempt to query:
 
 ```js
 async function readMicrophonePermission() {
@@ -177,7 +177,7 @@ async function readMicrophonePermission() {
 
     return result.state;
   } catch (error) {
-    // Browser có thể chưa hỗ trợ microphone descriptor.
+    // Browser may not support the microphone descriptor yet.
     return "unsupported";
   }
 }
@@ -185,11 +185,11 @@ async function readMicrophonePermission() {
 console.log(await readMicrophonePermission());
 ```
 
-Hỗ trợ descriptor `microphone` của Permissions API không đồng đều giữa các browser. Hãy xử lý lỗi và coi đây là thông tin bổ sung. `getUserMedia()` mới là API thực hiện yêu cầu lấy stream; truy vấn permission không mở micro và không tự hiển thị prompt.
+Support for the `microphone` descriptor in the Permissions API is inconsistent across browsers. Handle errors and treat this as supplementary information. `getUserMedia()` is the API that actually requests the stream; querying permission does not open the microphone and does not trigger a prompt.
 
-### 4.3. Theo dõi thay đổi trạng thái
+### 4.3. Monitoring state changes
 
-Nếu browser hỗ trợ truy vấn, đối tượng PermissionStatus có thể phát sự kiện khi state thay đổi:
+If the browser supports querying, the `PermissionStatus` object can fire an event when `state` changes:
 
 ```js
 async function watchMicrophonePermission() {
@@ -207,50 +207,50 @@ async function watchMicrophonePermission() {
     permission.addEventListener("change", update);
     update();
   } catch {
-    console.log("Không thể theo dõi microphone permission trên browser này.");
+    console.log("Cannot watch microphone permission on this browser.");
   }
 }
 ```
 
-Ứng dụng vẫn phải quản lý track đang chạy riêng. Thay đổi permission state và trạng thái stream không phải cùng một tín hiệu; browser có thể thay đổi quyền, thiết bị có thể ngắt kết nối hoặc track có thể kết thúc vì nguyên nhân khác.
+The application must still manage running tracks separately. A change in permission state and the stream state are not the same signal; the browser may change permissions, the device may disconnect, or the track may end for another reason.
 
-### 4.4. Không dùng permission state làm bằng chứng duy nhất
+### 4.4. Do not use permission state as sole proof
 
-Một state là `granted` không chứng minh:
+A `granted` state does not prove:
 
-- Microphone đang thu âm.
-- Có audio track đang sống.
-- Thiết bị không bị ngắt kết nối.
-- Người dùng đã đồng ý với mọi mục đích xử lý dữ liệu của ứng dụng.
-- Ứng dụng được phép tải âm thanh lên server.
+- The microphone is currently recording.
+- There is a live audio track.
+- The device has not been disconnected.
+- The user agreed to every data processing purpose of the application.
+- The application is allowed to upload audio to the server.
 
-Hãy kiểm tra stream, track và luồng xử lý thực tế. Permission chỉ trả lời câu hỏi browser có cho phép truy cập tính năng hay không.
+Verify the actual stream, tracks, and processing workflow. Permission only answers whether the browser allows access to the feature.
 
-## 5. Permissions Policy và microphone trong iframe
+## 5. Permissions Policy and microphone in iframes
 
-### 5.1. Chính sách mặc định
+### 5.1. Default policy
 
-Microphone là một feature có thể được kiểm soát bằng **Permissions Policy**. Chính sách này giới hạn document/origin nào được phép sử dụng microphone.
+Microphone is a feature controllable via **Permissions Policy**. This policy restricts which documents/origins are permitted to use the microphone.
 
-Một response header có thể chỉ cho phép chính origin của trang:
+A response header can allow only the page's own origin:
 
 ```http
 Permissions-Policy: microphone=(self)
 ```
 
-Hoặc chặn hoàn toàn microphone:
+Or block the microphone completely:
 
 ```http
 Permissions-Policy: microphone=()
 ```
 
-Nếu policy không cho phép document sử dụng microphone, browser có thể từ chối yêu cầu ngay cả khi người dùng trước đó đã cấp permission ở cấp browser.
+If the policy does not allow the document to use the microphone, the browser can reject the request even if the user previously granted browser-level permission.
 
-### 5.2. Iframe cùng origin
+### 5.2. Same-origin iframes
 
-Theo mặc định, allowlist của microphone thường là `self`. Iframe cùng origin có thể được hưởng policy cho phép từ parent, nhưng vẫn chịu các hạn chế sandbox, policy kế thừa và permission của browser.
+By default, the allowlist for `microphone` is typically `self`. A same-origin iframe can inherit an allowing policy from the parent, but remains subject to sandbox restrictions, inherited policies, and browser permissions.
 
-Ví dụ:
+Example:
 
 ```html
 <iframe
@@ -259,11 +259,11 @@ Ví dụ:
 </iframe>
 ```
 
-Đừng suy luận chỉ từ việc iframe cùng origin rằng microphone chắc chắn hoạt động. Kiểm tra response header, thuộc tính iframe, secure context bên trong frame và permission state.
+Do not infer solely from an iframe being same-origin that the microphone will definitely work. Check response headers, iframe attributes, secure context inside the frame, and permission state.
 
-### 5.3. Iframe cross-origin cần delegation
+### 5.3. Cross-origin iframes require delegation
 
-Nếu widget ở origin khác cần microphone, parent có thể cấp quyền rõ ràng qua Permissions Policy header và thuộc tính `allow`:
+If a widget on another origin needs the microphone, the parent can explicitly grant permission via the `Permissions-Policy` header and the `allow` attribute:
 
 ```http
 Permissions-Policy: microphone=(self "https://voice.example.net")
@@ -277,27 +277,27 @@ Permissions-Policy: microphone=(self "https://voice.example.net")
 </iframe>
 ```
 
-Các điều kiện cần cùng thỏa mãn:
+All conditions must be satisfied together:
 
-1. Parent policy cho phép origin widget sử dụng microphone.
-2. Iframe delegation không loại bỏ quyền đó.
-3. Child là secure context.
-4. Browser và hệ điều hành hỗ trợ thiết bị.
-5. Người dùng cấp permission theo prompt/cài đặt của browser.
+1. Parent policy allows the widget's origin to use the microphone.
+2. Iframe delegation does not omit that permission.
+3. Child is in a secure context.
+4. Browser and operating system support the device.
+5. User grants permission via the browser's prompt/settings.
 
-Thuộc tính `allow` không thể nới lỏng một response policy đã cấm microphone. Quyền trong iframe là kết quả của các policy giao nhau từ ancestor tới child.
+The `allow` attribute cannot relax a response policy that has already forbidden the microphone. Permissions in an iframe are the intersection of policies from ancestors down to the child.
 
-### 5.4. Không cấp microphone cho mọi frame
+### 5.4. Do not grant microphone to every frame
 
-Tránh cấu hình rộng nếu chỉ một widget cần thu âm. Không dùng `microphone=(*)` trừ khi có lý do đặc biệt và đánh giá rủi ro rõ ràng. Hãy chỉ định origin cụ thể, giới hạn số frame được nhúng và review nơi nội dung frame được phục vụ.
+Avoid overly broad configurations when only a single widget needs audio capture. Do not use `microphone=(*)` unless there is a specific reason and clear risk assessment. Specify exact origins, limit embedded frames, and review where frame content is served from.
 
-Nếu nội dung không tin cậy, hãy cân nhắc origin riêng, sandbox và không cấp quyền microphone. Việc cho phép script chạy trong iframe không tự động có nghĩa phải cho phép thiết bị.
+For untrusted content, consider a separate origin, sandboxing, and withholding microphone permission. Allowing scripts to run in an iframe does not automatically mean granting device access.
 
-## 6. Audio constraints và lựa chọn thiết bị
+## 6. Audio constraints and device selection
 
-### 6.1. Constraints là yêu cầu hoặc ưu tiên
+### 6.1. Constraints are requirements or preferences
 
-`getUserMedia()` cho phép mô tả chất lượng và loại audio mong muốn:
+`getUserMedia()` allows describing desired audio quality and type:
 
 ```js
 const stream = await navigator.mediaDevices.getUserMedia({
@@ -311,11 +311,11 @@ const stream = await navigator.mediaDevices.getUserMedia({
 });
 ```
 
-Các thuộc tính như echo cancellation, noise suppression và auto gain control có thể giúp trải nghiệm gọi thoại. Browser có thể không hỗ trợ tất cả hoặc không đáp ứng chính xác mọi yêu cầu.
+Properties such as echo cancellation, noise suppression, and auto gain control can improve voice call experiences. Browsers may not support all properties or meet every request precisely.
 
-### 6.2. Ideal và exact
+### 6.2. Ideal and exact
 
-Constraint có thể biểu diễn một giá trị ưu tiên hoặc bắt buộc:
+Constraints can express a preferred or mandatory value:
 
 ```js
 const stream = await navigator.mediaDevices.getUserMedia({
@@ -328,13 +328,13 @@ const stream = await navigator.mediaDevices.getUserMedia({
 });
 ```
 
-`ideal` là ưu tiên; browser có thể chọn cấu hình gần phù hợp. `exact` yêu cầu giá trị cụ thể; nếu không thể đáp ứng, Promise có thể reject với `OverconstrainedError`.
+`ideal` is a preference; the browser can choose a close configuration. `exact` requires a specific value; if it cannot be satisfied, the Promise may reject with `OverconstrainedError`.
 
-Đừng đặt nhiều `exact` không cần thiết. Ràng buộc quá chặt làm giảm khả năng hoạt động trên các thiết bị khác nhau và có thể tạo thêm thông tin về khả năng thiết bị trước khi người dùng cấp quyền.
+Do not set unnecessary `exact` constraints. Overly strict constraints reduce compatibility across different devices and can leak extra details about device capabilities before the user grants permission.
 
-### 6.3. Chọn microphone theo deviceId
+### 6.3. Selecting a microphone by deviceId
 
-Sau khi có permission hoặc trong điều kiện browser cho phép liệt kê thiết bị, ứng dụng có thể lấy danh sách:
+Once permission is granted or under browser conditions allowing device enumeration, the application can retrieve the list:
 
 ```js
 const devices = await navigator.mediaDevices.enumerateDevices();
@@ -351,9 +351,9 @@ console.table(
 );
 ```
 
-Trước khi permission được cấp, browser có thể ẩn label hoặc giới hạn thông tin thiết bị. Không giả định label luôn có sẵn. Cần tránh ghi deviceId hoặc danh sách thiết bị vào log không cần thiết.
+Before permission is granted, browsers may hide labels or limit device information. Do not assume labels are always available. Avoid writing `deviceId` or device lists into unnecessary logs.
 
-Có thể yêu cầu một thiết bị cụ thể:
+You can request a specific device:
 
 ```js
 const stream = await navigator.mediaDevices.getUserMedia({
@@ -364,11 +364,11 @@ const stream = await navigator.mediaDevices.getUserMedia({
 });
 ```
 
-Nếu thiết bị bị rút ra hoặc ID không còn hợp lệ, request có thể thất bại. Hãy cung cấp lựa chọn quay lại microphone mặc định.
+If the device is unplugged or the ID is no longer valid, the request may fail. Provide an option to fall back to the default microphone.
 
-### 6.4. Kiểm tra settings và capabilities
+### 6.4. Inspecting settings and capabilities
 
-Sau khi có track, có thể xem cấu hình thực tế:
+After obtaining a track, you can inspect the actual configuration:
 
 ```js
 const track = stream.getAudioTracks()[0];
@@ -380,24 +380,24 @@ if (typeof track.getCapabilities === "function") {
 }
 ```
 
-`getSettings()` phản ánh cấu hình đang dùng. `getCapabilities()` cho biết các khả năng browser công bố cho track. Không phải browser/thiết bị nào cũng trả cùng tập field.
+`getSettings()` reflects the active configuration. `getCapabilities()` shows the capabilities reported by the browser for the track. Not all browsers/devices return the same set of fields.
 
-## 7. Vòng đời MediaStream và audio track
+## 7. MediaStream and audio track lifecycle
 
-### 7.1. Permission và stream là hai thứ khác nhau
+### 7.1. Permission and stream are two separate things
 
-Khi `getUserMedia()` thành công, ứng dụng nhận một stream. Stream có thể chứa audio track với trạng thái riêng:
+When `getUserMedia()` succeeds, the application receives a stream. The stream may contain audio tracks with their own states:
 
-- `readyState === "live"`: track còn hoạt động.
-- `readyState === "ended"`: track đã kết thúc.
-- `muted`: nguồn tạm thời không cung cấp dữ liệu.
-- `enabled`: ứng dụng có bật track để phát dữ liệu hay không.
+- `readyState === "live"`: the track is still active.
+- `readyState === "ended"`: the track has ended.
+- `muted`: the source is temporarily not providing data.
+- `enabled`: whether the application allows the track to output data.
 
-Người dùng có thể giữ permission ở cấp browser nhưng ứng dụng vẫn chưa có stream. Ngược lại, stream đã tạo cần được dừng rõ ràng khi chức năng kết thúc.
+A user may hold browser-level permission while the application does not yet have a stream. Conversely, a created stream must be explicitly stopped when the feature ends.
 
-### 7.2. Dừng microphone đúng cách
+### 7.2. Stopping the microphone properly
 
-Gọi `stop()` trên mọi track để kết thúc việc sử dụng stream:
+Call `stop()` on every track to end stream usage:
 
 ```js
 function stopStream(stream) {
@@ -409,62 +409,62 @@ function stopStream(stream) {
 }
 ```
 
-Khi ứng dụng không cần microphone nữa, hãy:
+When the application no longer needs the microphone:
 
-1. Dừng mọi track trong stream.
-2. Xóa tham chiếu stream khỏi trạng thái ứng dụng.
-3. Gỡ stream khỏi phần tử audio/video nếu đã gán `srcObject`.
-4. Cập nhật giao diện để người dùng biết microphone đã dừng.
+1. Stop every track in the stream.
+2. Remove the stream reference from application state.
+3. Detach the stream from audio/video elements if assigned to `srcObject`.
+4. Update the UI so the user knows the microphone has stopped.
 
-Không dựa vào garbage collection để giải phóng microphone. Một tham chiếu còn sót hoặc component chưa unmount đúng có thể giữ track hoạt động lâu hơn dự kiến.
+Do not rely on garbage collection to release the microphone. A lingering reference or a component that failed to unmount cleanly can keep a track active longer than intended.
 
-### 7.3. Theo dõi track event
+### 7.3. Monitoring track events
 
-Track có thể bị mute/unmute hoặc kết thúc do thiết bị, browser hay hệ điều hành:
+Tracks can become muted/unmuted or end due to the device, browser, or OS:
 
 ```js
 const [track] = stream.getAudioTracks();
 
 track.addEventListener("mute", () => {
-  console.log("Audio source tạm thời không có dữ liệu.");
+  console.log("Audio source temporarily has no data.");
 });
 
 track.addEventListener("unmute", () => {
-  console.log("Audio source hoạt động trở lại.");
+  console.log("Audio source is active again.");
 });
 
 track.addEventListener("ended", () => {
-  console.log("Audio track đã kết thúc.");
+  console.log("Audio track ended.");
 });
 ```
 
-Sự kiện `mute` không nhất thiết có nghĩa người dùng đã thu hồi permission. Nó có thể phản ánh thiết bị tạm thời không cung cấp dữ liệu. Khi track kết thúc, hãy cập nhật trạng thái UI và cho phép người dùng chủ động thử lại nếu phù hợp.
+The `mute` event does not necessarily mean the user revoked permission. It may reflect the device temporarily providing no data. When a track ends, update UI state and let the user actively retry if appropriate.
 
-Gọi `track.stop()` sẽ đặt track về trạng thái ended; ứng dụng nên tự cập nhật giao diện trong hàm dừng thay vì chờ sự kiện ended từ chính lời gọi stop.
+Calling `track.stop()` sets the track to `ended`; the application should update its UI inside the stop handler rather than waiting for an `ended` event from its own `stop()` call.
 
-### 7.4. enabled và stop khác nhau
+### 7.4. enabled and stop are different
 
-`track.enabled = false` làm track không phát dữ liệu âm thanh hữu ích, thường được dùng cho nút mute trong cuộc gọi. Track vẫn còn sống và thiết bị có thể vẫn đang được giữ bởi capture session.
+`track.enabled = false` makes the track output silence, commonly used for mute buttons in calls. The track remains alive and the device may still be held by the capture session.
 
-`track.stop()` kết thúc track và giải phóng việc sử dụng nguồn tương ứng khi không còn track nào khác giữ nguồn. Nếu người dùng bấm **Tắt micro**, hãy dừng track khi mục tiêu là kết thúc capture. Nếu chỉ cần tạm mute trong cuộc gọi, có thể dùng enabled nhưng phải hiển thị trạng thái rõ ràng.
+`track.stop()` terminates the track and releases the underlying source when no other tracks are using it. If the user clicks **Turn off microphone**, stop the track when the goal is to end capture. If only temporary muting during a call is needed, `enabled` can be used while clearly displaying the status.
 
-## 8. Xử lý lỗi getUserMedia
+## 8. Handling getUserMedia errors
 
-Lời gọi có thể reject với các DOMException khác nhau. Không nên hiển thị nguyên văn stack trace hoặc thông tin nội bộ cho người dùng.
+The call may reject with different `DOMException`s. Do not display raw stack traces or internal details to users.
 
-| Error name | Nguyên nhân thường gặp | Cách xử lý |
+| Error name | Common causes | How to handle |
 |---|---|---|
-| `NotAllowedError` | Người dùng từ chối, cài đặt browser/OS hoặc Permissions Policy không cho phép | Giải thích cách kiểm tra site settings/policy; không lặp prompt |
-| `NotFoundError` | Không có thiết bị phù hợp với yêu cầu | Báo không tìm thấy microphone và cho chọn thiết bị khác |
-| `NotReadableError` | Thiết bị hoặc hệ điều hành không thể mở nguồn âm thanh | Kiểm tra quyền OS, ứng dụng khác đang dùng thiết bị và kết nối phần cứng |
-| `OverconstrainedError` | Constraint bắt buộc không được đáp ứng | Nới constraint, ưu tiên ideal thay vì exact |
-| `AbortError` | Quá trình bắt đầu capture bị hủy bởi lỗi hệ thống/browser | Cho phép thử lại sau khi kiểm tra thiết bị |
-| `InvalidStateError` | Document không ở trạng thái active phù hợp | Chỉ yêu cầu từ trang đang hoạt động |
-| `TypeError` | Constraints không hợp lệ hoặc API không khả dụng trong môi trường hiện tại | Kiểm tra cấu hình và secure context |
+| `NotAllowedError` | User denied, browser/OS settings or Permissions Policy disallow | Explain how to check site settings/policy; do not loop prompts |
+| `NotFoundError` | No device matches the request | Report no microphone found and allow selecting another device |
+| `NotReadableError` | Device or OS cannot open the audio source | Check OS permissions, other apps using the device, and hardware connection |
+| `OverconstrainedError` | Mandatory constraint cannot be met | Relax constraints, prefer `ideal` over `exact` |
+| `AbortError` | Capture startup aborted due to system/browser error | Allow retry after checking the device |
+| `InvalidStateError` | Document is not in an appropriate active state | Request only from an active page |
+| `TypeError` | Invalid constraints or API unavailable in current environment | Check configuration and secure context |
 
-Tên lỗi và cách browser ánh xạ nguyên nhân có thể khác theo implementation. Ví dụ, việc từ chối permission, policy chặn hoặc cài đặt riêng tư có thể cùng biểu hiện thành `NotAllowedError`. Trong insecure context, `navigator.mediaDevices` thường không được expose; ứng dụng nên kiểm tra secure context và API availability trước khi gọi.
+Error names and how browsers map causes can vary by implementation. For example, permission denial, policy blocking, or privacy settings may all manifest as `NotAllowedError`. In an insecure context, `navigator.mediaDevices` is often unexposed; applications should check secure context and API availability before calling.
 
-Mẫu xử lý:
+Handling pattern:
 
 ```js
 async function acquireAudio() {
@@ -476,19 +476,19 @@ async function acquireAudio() {
   } catch (error) {
     switch (error.name) {
       case "NotAllowedError":
-        showMessage("Microphone chưa được cấp quyền.");
+        showMessage("Microphone permission has not been granted.");
         break;
       case "NotFoundError":
-        showMessage("Không tìm thấy microphone phù hợp.");
+        showMessage("No matching microphone found.");
         break;
       case "NotReadableError":
-        showMessage("Không thể mở microphone. Hãy kiểm tra thiết bị.");
+        showMessage("Unable to open microphone. Please check your device.");
         break;
       case "OverconstrainedError":
-        showMessage("Cấu hình audio không phù hợp với thiết bị.");
+        showMessage("Audio configuration is incompatible with the device.");
         break;
       default:
-        showMessage("Không thể khởi động microphone.");
+        showMessage("Unable to start microphone.");
     }
 
     console.error("Microphone request failed:", error.name);
@@ -497,20 +497,20 @@ async function acquireAudio() {
 }
 ```
 
-Chỉ log tên lỗi hoặc thông tin kỹ thuật cần thiết. Không ghi âm thanh, transcript, tên thiết bị hay nội dung cuộc trò chuyện vào telemetry mặc định.
+Log only error names or necessary technical information. Do not log audio, transcripts, device names, or conversation content in default telemetry.
 
-## 9. Ghi âm và xử lý dữ liệu audio
+## 9. Recording and processing audio data
 
-### 9.1. MediaRecorder là bước riêng
+### 9.1. MediaRecorder is a separate step
 
-Có stream microphone không có nghĩa ứng dụng phải ghi âm. Nếu sản phẩm cần ghi âm, hãy giải thích mục đích, thời lượng, nơi lưu và ai có thể truy cập trước khi bắt đầu.
+Having a microphone stream does not mean the application should record audio. If the product needs recording, explain the purpose, duration, storage location, and who has access before starting.
 
-Ví dụ dùng MediaRecorder sau khi người dùng bấm **Bắt đầu ghi**:
+Example using `MediaRecorder` after the user clicks **Start recording**:
 
 ```js
 function createRecorder(stream) {
   if (!window.MediaRecorder) {
-    throw new Error("Browser không hỗ trợ MediaRecorder");
+    throw new Error("Browser does not support MediaRecorder");
   }
 
   const chunks = [];
@@ -527,7 +527,7 @@ function createRecorder(stream) {
       type: recorder.mimeType || "audio/webm"
     });
 
-    // Chuyển blob tới luồng lưu trữ đã được người dùng đồng ý.
+    // Pass blob to the storage flow consented to by the user.
     console.log("Recording size:", blob.size);
   });
 
@@ -535,23 +535,23 @@ function createRecorder(stream) {
 }
 ```
 
-Bắt đầu và dừng recording bằng hành động rõ ràng:
+Start and stop recording with explicit actions:
 
 ```js
 const recorder = createRecorder(stream);
 
-// Chỉ gọi khi người dùng bấm nút ghi.
+// Call only when the user clicks record.
 recorder.start();
 
-// Khi người dùng bấm dừng.
+// When the user clicks stop.
 recorder.stop();
 ```
 
-Dừng MediaRecorder không tự thay thế việc dừng microphone track. Sau khi kết thúc phiên, hãy dừng recorder nếu đang chạy và dừng mọi track trong stream.
+Stopping `MediaRecorder` does not replace stopping the microphone tracks. After a session ends, stop the recorder if running and stop all tracks in the stream.
 
-### 9.2. Chọn MIME type có hỗ trợ
+### 9.2. Choosing a supported MIME type
 
-Khả năng ghi và định dạng phụ thuộc browser:
+Recording capability and formats depend on the browser:
 
 ```js
 const candidates = [
@@ -569,91 +569,91 @@ const recorder = mimeType
   : new MediaRecorder(stream);
 ```
 
-Không giả định mọi browser tạo cùng định dạng hoặc chất lượng. Nếu ứng dụng cần upload, server phải xác thực loại file, kích thước, thời lượng và xử lý dữ liệu như nội dung không tin cậy.
+Do not assume every browser produces the same format or quality. If the application needs to upload, the server must validate file type, size, duration, and treat the data as untrusted input.
 
-### 9.3. Bảo vệ audio trên đường truyền và khi lưu
+### 9.3. Protecting audio in transit and at rest
 
-Âm thanh là dữ liệu cá nhân. Khi truyền lên server:
+Audio is personal data. When transmitting to a server:
 
-- Dùng HTTPS.
-- Xác thực người dùng và kiểm tra quyền truy cập recording.
-- Giới hạn dung lượng, thời lượng và loại nội dung.
-- Kiểm tra quyền sở hữu trước khi phát hoặc tải recording.
-- Đặt thời hạn lưu và hỗ trợ xóa theo chính sách sản phẩm.
-- Không dùng URL đoán được làm cơ chế phân quyền.
-- Không ghi blob, audio chunk hoặc transcript vào log không cần thiết.
+- Use HTTPS.
+- Authenticate the user and verify authorization to access the recording.
+- Limit size, duration, and content type.
+- Verify ownership before playing or downloading a recording.
+- Set retention limits and support deletion per product policy.
+- Do not use guessable URLs as an authorization mechanism.
+- Do not write blobs, audio chunks, or transcripts to unnecessary logs.
 
-Nếu gửi audio qua WebRTC, cần cấu hình signaling, danh tính peer và quyền tham gia phiên phù hợp. Mã hóa transport không thay thế việc xác thực người tham gia và bảo vệ dữ liệu ghi lại.
+If sending audio over WebRTC, configure signaling, peer identity, and session join permissions properly. Transport encryption does not replace authenticating participants and protecting recorded data.
 
-## 10. Quyền riêng tư và thiết kế giao diện
+## 10. Privacy and UI design
 
-### 10.1. Giải thích trước khi xin quyền
+### 10.1. Explain before requesting permission
 
-Trước khi gọi API, giao diện nên nói rõ:
+Before calling the API, the interface should clearly state:
 
-- Microphone được dùng cho chức năng nào.
-- Âm thanh có được truyền tới server hay chỉ xử lý trên thiết bị.
-- Khi nào việc thu âm bắt đầu và kết thúc.
-- Dữ liệu có được lưu hay không và lưu trong bao lâu.
-- Cách người dùng tắt microphone hoặc rời phiên.
+- Which feature the microphone is used for.
+- Whether audio is transmitted to a server or processed only on-device.
+- When audio capture starts and stops.
+- Whether data is stored and for how long.
+- How the user can turn off the microphone or leave the session.
 
-Tránh dùng nút chung chung như **Tiếp tục** để xin quyền thiết bị mà không nêu mục đích.
+Avoid generic buttons like **Continue** to request device permissions without stating the purpose.
 
-### 10.2. Hiển thị trạng thái capture
+### 10.2. Display capture status
 
-Khi track đang hoạt động, hãy hiển thị chỉ báo rõ ràng như **Microphone đang bật** cùng nút **Tắt micro**. Browser và hệ điều hành thường cũng có chỉ báo riêng, nhưng giao diện ứng dụng vẫn cần cho người dùng biết trạng thái trong sản phẩm.
+When a track is active, display a clear indicator such as **Microphone is on** alongside a **Turn off microphone** button. Browsers and OSes usually show their own indicators as well, but the application UI still needs to inform the user of the state within the product.
 
-Không che giấu việc capture đang chạy trong tab nền. Nếu sản phẩm cho phép capture khi chuyển tab, giải thích hành vi đó và cung cấp cách dừng dễ truy cập.
+Do not conceal ongoing capture in a background tab. If the product allows capture while switching tabs, explain that behavior and provide an easily accessible way to stop.
 
-### 10.3. Không coi permission là đồng ý cho mọi mục đích
+### 10.3. Do not treat permission as consent for all purposes
 
-Người dùng cấp quyền microphone cho browser không đồng nghĩa họ đồng ý:
+A user granting browser microphone permission does not mean they consent to:
 
-- Ghi âm liên tục.
-- Tải toàn bộ âm thanh lên server.
-- Chia sẻ recording với người khác.
-- Dùng audio cho phân tích hoặc huấn luyện.
-- Lưu vô thời hạn.
+- Continuous recording.
+- Uploading all audio to a server.
+- Sharing recordings with others.
+- Using audio for analytics or training.
+- Indefinite retention.
 
-Permission API chỉ kiểm soát khả năng truy cập thiết bị. Sự đồng ý đối với mục đích xử lý dữ liệu cần được thiết kế và quản lý riêng theo yêu cầu sản phẩm và pháp luật áp dụng.
+The Permission API only controls device access capability. Consent for data processing purposes must be designed and managed separately per product requirements and applicable laws.
 
-### 10.4. Không cố vượt lựa chọn của người dùng
+### 10.4. Do not try to bypass the user's choice
 
-Nếu người dùng từ chối hoặc thu hồi quyền:
+If the user denies or revokes permission:
 
-- Dừng luồng đang hoạt động nếu track đã kết thúc hoặc không còn được phép.
-- Hiển thị trạng thái và cách mở site settings khi người dùng muốn thử lại.
-- Cung cấp đường dùng sản phẩm không cần microphone nếu có.
-- Không tự động gọi lại API theo chu kỳ.
-- Không dùng một iframe hoặc origin khác để né quyết định từ chối.
+- Stop active streams if tracks ended or are no longer permitted.
+- Show the state and how to open site settings if the user wants to try again.
+- Provide a path to use the product without a microphone if available.
+- Do not automatically re-call the API periodically.
+- Do not use another iframe or origin to bypass a denial decision.
 
-## 11. Phân biệt microphone permission với các cơ chế bảo mật khác
+## 11. Distinguishing microphone permission from other security mechanisms
 
-| Cơ chế | Câu hỏi được giải quyết |
+| Mechanism | Question addressed |
 |---|---|
-| Secure context | Tài liệu có đủ trustworthy để dùng getUserMedia không? |
-| Microphone permission | Browser/người dùng có cho trang truy cập thiết bị không? |
-| Permissions Policy | Document hoặc iframe có được phép sử dụng microphone không? |
-| SOP | Script có được đọc DOM/dữ liệu của origin khác không? |
-| CORS | JavaScript có được đọc response cross-origin không? |
-| CSP | Tài liệu được tải và thực thi loại nội dung nào? |
-| Authentication | Ai đang sử dụng ứng dụng? |
-| Authorization | Người dùng có quyền tham gia phiên hoặc đọc recording không? |
-| CSRF protection | Request cookie-authenticated thay đổi trạng thái có được xác thực nguồn hợp lệ không? |
+| Secure context | Is the document trustworthy enough to use `getUserMedia`? |
+| Microphone permission | Do the browser/user allow the page to access the device? |
+| Permissions Policy | Is the document or iframe allowed to use the microphone? |
+| SOP | Is a script allowed to read DOM/data from another origin? |
+| CORS | Is JavaScript allowed to read a cross-origin response? |
+| CSP | Which content types is the document allowed to load and execute? |
+| Authentication | Who is using the application? |
+| Authorization | Is the user permitted to join the session or read the recording? |
+| CSRF protection | Are cookie-authenticated state-changing requests verified from a valid source? |
 
-CORS không cấp microphone permission. HTTPS không tự động cho phép capture. SOP không thay thế kiểm soát thiết bị. Browser permission cũng không thay thế authorization ở server.
+CORS does not grant microphone permission. HTTPS does not automatically allow capture. SOP does not replace device controls. Browser permission also does not replace server-side authorization.
 
-Nếu ứng dụng gửi âm thanh lên endpoint, server vẫn cần xác thực người dùng, kiểm tra quyền của phiên, giới hạn dữ liệu và bảo vệ request thay đổi trạng thái.
+If the application sends audio to an endpoint, the server still needs to authenticate the user, verify session permissions, enforce data limits, and protect state-changing requests.
 
-## 12. Lab local: yêu cầu và dừng microphone
+## 12. Local lab: requesting and stopping the microphone
 
-Lab dưới đây tạo một trang đơn giản. Người học bấm nút để yêu cầu microphone, xem permission state nếu browser hỗ trợ, kiểm tra track và dừng capture.
+The lab below builds a simple page. Learners click buttons to request the microphone, view permission state if supported by the browser, inspect tracks, and stop capture.
 
-### 12.1. Tạo file mic-permission-lab.html
+### 12.1. Create mic-permission-lab.html
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -662,12 +662,12 @@ Lab dưới đây tạo một trang đơn giản. Người học bấm nút đ�
 <body>
   <h1>Microphone permission lab</h1>
   <p id="secure"></p>
-  <p id="permission">Permission: chưa kiểm tra</p>
-  <p id="status" aria-live="polite">Microphone đang tắt.</p>
+  <p id="permission">Permission: not checked yet</p>
+  <p id="status" aria-live="polite">Microphone is off.</p>
 
-  <button id="check">Kiểm tra permission</button>
-  <button id="start">Bật microphone</button>
-  <button id="stop" disabled>Tắt microphone</button>
+  <button id="check">Check permission</button>
+  <button id="start">Enable microphone</button>
+  <button id="stop" disabled>Disable microphone</button>
 
   <pre id="details"></pre>
 
@@ -687,7 +687,7 @@ Lab dưới đây tạo một trang đơn giản. Người học bấm nút đ�
     async function checkPermission() {
       if (!navigator.permissions?.query) {
         permissionOutput.textContent =
-          "Permission API không được hỗ trợ.";
+          "Permission API is not supported.";
         return;
       }
 
@@ -699,7 +699,7 @@ Lab dưới đây tạo một trang đơn giản. Người học bấm nút đ�
           "Microphone permission: " + result.state;
       } catch {
         permissionOutput.textContent =
-          "Browser không hỗ trợ microphone permission query.";
+          "Browser does not support microphone permission query.";
       }
     }
 
@@ -707,13 +707,13 @@ Lab dưới đây tạo một trang đơn giản. Người học bấm nút đ�
       if (!window.isSecureContext ||
           !navigator.mediaDevices?.getUserMedia) {
         statusOutput.textContent =
-          "Cần secure context và getUserMedia support.";
+          "Requires a secure context and getUserMedia support.";
         return;
       }
 
       startButton.disabled = true;
       statusOutput.textContent =
-        "Đang chờ browser xử lý quyền microphone.";
+        "Waiting for browser to process microphone permission.";
 
       try {
         activeStream = await navigator.mediaDevices.getUserMedia({
@@ -735,13 +735,13 @@ Lab dưới đây tạo một trang đơn giản. Người học bấm nút đ�
         }).join("\n\n");
 
         statusOutput.textContent =
-          "Microphone đang hoạt động. Bấm Tắt microphone khi hoàn tất.";
+          "Microphone is active. Click Disable microphone when finished.";
         stopButton.disabled = false;
 
         for (const track of tracks) {
           track.addEventListener("ended", () => {
             statusOutput.textContent =
-              "Audio track đã kết thúc.";
+              "Audio track ended.";
             stopButton.disabled = true;
             startButton.disabled = false;
           });
@@ -750,9 +750,9 @@ Lab dưới đây tạo một trang đơn giản. Người học bấm nút đ�
         await checkPermission();
       } catch (error) {
         statusOutput.textContent =
-          "Không thể bật microphone: " + error.name;
+          "Unable to enable microphone: " + error.name;
         detailsOutput.textContent =
-          "Kiểm tra site settings, Permissions Policy và thiết bị.";
+          "Check site settings, Permissions Policy, and device.";
         startButton.disabled = false;
         await checkPermission();
       }
@@ -767,7 +767,7 @@ Lab dưới đây tạo một trang đơn giản. Người học bấm nút đ�
       }
 
       detailsOutput.textContent = "";
-      statusOutput.textContent = "Microphone đã tắt.";
+      statusOutput.textContent = "Microphone is off.";
       stopButton.disabled = true;
       startButton.disabled = false;
     });
@@ -790,9 +790,9 @@ Lab dưới đây tạo một trang đơn giản. Người học bấm nút đ�
 </html>
 ```
 
-### 12.2. Chạy qua localhost
+### 12.2. Run over localhost
 
-Lưu file trong thư mục làm việc và phục vụ bằng static server local. Ví dụ nếu đã có Node.js, tạo file `mic-lab-server.mjs`:
+Save the file in your working directory and serve it with a local static server. For example, if you have Node.js installed, create `mic-lab-server.mjs`:
 
 ```js
 import { createServer } from "node:http";
@@ -818,95 +818,95 @@ createServer((req, res) => {
 });
 ```
 
-Chạy:
+Run:
 
 ```bash
 node mic-lab-server.mjs
 ```
 
-Mở `http://127.0.0.1:8080`. Loopback thường được browser xem là potentially trustworthy, nên có thể dùng để thử API yêu cầu secure context.
+Open `http://127.0.0.1:8080`. Loopback is typically treated by browsers as potentially trustworthy, so it can be used to test APIs requiring a secure context.
 
-### 12.3. Các bước kiểm chứng
+### 12.3. Verification steps
 
-1. Mở trang và quan sát `Secure context`.
-2. Bấm **Kiểm tra permission**; browser có thể trả `granted`, `denied`, `prompt` hoặc báo descriptor không hỗ trợ.
-3. Bấm **Bật microphone**; nếu chưa có quyết định, browser có thể hiển thị prompt.
-4. Cho phép truy cập và kiểm tra trạng thái track trong phần chi tiết.
-5. Mở DevTools để xem Console và quyền microphone của site.
-6. Bấm **Tắt microphone**; kiểm tra track đã chuyển sang `ended` và chỉ báo thiết bị của browser đã dừng.
-7. Thử từ chối permission hoặc thu hồi quyền trong Site settings, sau đó tải lại và kiểm tra cách ứng dụng xử lý.
-8. Thử mở trang bằng HTTP trên một hostname LAN trong môi trường test để so sánh với localhost; API có thể không khả dụng vì không phải secure context.
-9. Nếu nhúng trang vào iframe cross-origin, cấu hình Permissions Policy phù hợp và kiểm tra cả response header lẫn thuộc tính `allow`.
+1. Open the page and observe `Secure context`.
+2. Click **Check permission**; the browser may return `granted`, `denied`, `prompt`, or report that the descriptor is unsupported.
+3. Click **Enable microphone**; if no decision exists yet, the browser may display a prompt.
+4. Allow access and inspect the track state in the details area.
+5. Open DevTools to inspect the Console and the site's microphone permissions.
+6. Click **Disable microphone**; verify the track transitioned to `ended` and the browser's device indicator stopped.
+7. Try denying permission or revoking it in Site settings, then reload and verify how the application handles it.
+8. Try opening the page over HTTP on a LAN hostname in a test environment to compare with `localhost`; the API may be unavailable because it is not a secure context.
+9. If embedding the page in a cross-origin iframe, configure an appropriate Permissions Policy and check both the response header and the `allow` attribute.
 
-Lab không ghi âm, không upload audio và không gửi dữ liệu tới server bên ngoài. Chỉ cấp quyền cho trang local khi bạn chủ động thử nghiệm.
+The lab does not record audio, does not upload audio, and does not send data to any external server. Grant permission to the local page only when actively testing.
 
-## 13. Checklist review microphone
+## 13. Microphone review checklist
 
-Trước khi phát hành tính năng dùng microphone, hãy kiểm tra:
+Before releasing a feature that uses the microphone, verify:
 
-1. **Mục đích:** Tính năng có thật sự cần microphone không?
-2. **UX:** Người dùng có bấm hành động rõ ràng sau khi được giải thích mục đích không?
-3. **Secure context:** Trang có HTTPS hợp lệ hoặc môi trường local được browser tin cậy không?
-4. **Origin:** Permission được yêu cầu từ đúng origin dự kiến không?
-5. **Iframe:** Nếu chạy trong frame, Permissions Policy và thuộc tính allow đã cấp đúng origin chưa?
-6. **Constraints:** Chỉ yêu cầu audio và những constraint thực sự cần thiết chưa?
-7. **Permission state:** Có xử lý trường hợp Permissions API không hỗ trợ hoặc query thất bại không?
-8. **Errors:** Có phân biệt từ chối quyền, không có thiết bị và lỗi phần cứng không?
-9. **Track lifecycle:** Mọi đường rời trang, kết thúc phiên và thao tác tắt đều dừng track chưa?
-10. **Indicator:** UI có chỉ báo microphone đang bật và nút tắt dễ tìm không?
-11. **Recording:** Việc ghi âm có hành động bắt đầu/dừng và thông báo rõ ràng không?
-12. **Data handling:** Audio có HTTPS, authorization, giới hạn lưu trữ và quyền xóa phù hợp không?
-13. **Logging:** Log có tránh ghi audio, transcript, device label và dữ liệu nhạy cảm không?
-14. **Fallback:** Sản phẩm có hoạt động ở chế độ không microphone nếu người dùng từ chối không?
-15. **Testing:** Đã thử trên browser, hệ điều hành, thiết bị và trạng thái permission khác nhau chưa?
+1. **Purpose:** Does the feature truly need the microphone?
+2. **UX:** Does the user click an explicit action after the purpose has been explained?
+3. **Secure context:** Does the page have valid HTTPS or a local environment trusted by the browser?
+4. **Origin:** Is permission requested from the expected origin?
+5. **Iframe:** If running in a frame, have Permissions Policy and the `allow` attribute granted only the right origin?
+6. **Constraints:** Are only `audio` and genuinely needed constraints requested?
+7. **Permission state:** Are unsupported Permissions API or query failures handled?
+8. **Errors:** Are permission denial, missing device, and hardware errors distinguished?
+9. **Track lifecycle:** Do all page exit paths, session ends, and turn-off actions stop the tracks?
+10. **Indicator:** Does the UI have an active microphone indicator and an easy-to-find stop button?
+11. **Recording:** Does recording have explicit start/stop actions and clear disclosures?
+12. **Data handling:** Does audio have HTTPS, authorization, retention limits, and proper deletion rights?
+13. **Logging:** Do logs avoid recording audio, transcripts, device labels, and sensitive data?
+14. **Fallback:** Does the product work in a microphone-free mode if the user denies permission?
+15. **Testing:** Has it been tested across different browsers, OSes, devices, and permission states?
 
-## 14. Những hiểu lầm phổ biến
+## 14. Common misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| "HTTPS là có thể dùng micro ngay." | Secure context chỉ là điều kiện; người dùng và policy vẫn quyết định permission. |
-| "localhost HTTP không bao giờ là secure." | Localhost và loopback thường được xem là potentially trustworthy. |
-| "Permissions API query sẽ mở prompt." | Query chỉ quan sát trạng thái; getUserMedia mới yêu cầu stream. |
-| "granted nghĩa là microphone đang thu." | Permission state không chứng minh track đang live. |
-| "Người dùng cấp quyền là đồng ý ghi âm." | Quyền truy cập thiết bị không thay thế sự đồng ý cho từng mục đích xử lý dữ liệu. |
-| "Bấm mute là đã giải phóng microphone." | enabled=false thường chỉ tắt dữ liệu track; stop() kết thúc track. |
-| "Dừng MediaRecorder là đủ." | Cần dừng cả recorder và các MediaStreamTrack khi kết thúc phiên. |
-| "Cùng origin thì iframe luôn được dùng micro." | Permissions Policy, allow, secure context và browser permission vẫn áp dụng. |
-| "Thuộc tính allow có thể ghi đè mọi policy." | Delegation không thể nới lỏng response policy của ancestor đã cấm feature. |
-| "Không có microphone thì chỉ cần retry." | Cần kiểm tra thiết bị, OS permission, constraint và trạng thái browser. |
-| "CORS cấp quyền microphone." | CORS điều khiển đọc response cross-origin; microphone là quyền thiết bị riêng. |
-| "Audio local không cần bảo vệ." | Dữ liệu audio vẫn có thể chứa thông tin cá nhân và cần được xử lý an toàn. |
+| "HTTPS means the microphone can be used immediately." | Secure context is only a prerequisite; user and policy still determine permission. |
+| "`localhost` HTTP is never secure." | `localhost` and loopback are typically treated as potentially trustworthy. |
+| "Permissions API `query` will open a prompt." | `query` only observes state; `getUserMedia` requests the stream. |
+| "`granted` means the microphone is recording." | Permission state does not prove a track is `live`. |
+| "Granting permission equals consenting to recording." | Device access permission does not replace consent for each data processing purpose. |
+| "Clicking mute releases the microphone." | `enabled=false` usually only mutes track data; `stop()` terminates the track. |
+| "Stopping `MediaRecorder` is enough." | Both the recorder and all `MediaStreamTrack`s must be stopped when ending a session. |
+| "Same-origin iframes can always use the microphone." | Permissions Policy, `allow`, secure context, and browser permission still apply. |
+| "The `allow` attribute can override any policy." | Delegation cannot relax an ancestor response policy that forbids the feature. |
+| "If there is no microphone, just retry." | Check devices, OS permissions, constraints, and browser state. |
+| "CORS grants microphone permission." | CORS controls reading cross-origin responses; microphone is a separate device permission. |
+| "Local audio needs no protection." | Audio data can still contain personal information and must be handled securely. |
 
-## 15. Câu hỏi ôn tập
+## 15. Review questions
 
-1. API nào thường được dùng để yêu cầu microphone trong browser?
-2. Vì sao getUserMedia yêu cầu secure context?
-3. Vì sao localhost HTTP có thể dùng được microphone trong khi website HTTP thông thường không thể?
-4. Permissions API query microphone có tự hiển thị prompt không?
-5. Ba trạng thái granted, denied và prompt có ý nghĩa gì?
-6. Vì sao permission state granted không chứng minh audio track đang hoạt động?
-7. Permissions Policy microphone kiểm soát điều gì trong iframe?
-8. Làm thế nào cấp microphone cho iframe cross-origin?
-9. Sự khác nhau giữa ideal và exact constraint là gì?
-10. Khi nào getUserMedia có thể trả NotAllowedError hoặc NotFoundError?
-11. Vì sao phải gọi stop() trên mọi MediaStreamTrack khi kết thúc?
-12. track.enabled=false khác track.stop() như thế nào?
-13. MediaRecorder có tự dừng microphone track không?
-14. Vì sao browser permission không đồng nghĩa với sự đồng ý ghi âm hoặc upload?
-15. Secure context, Permissions Policy và user permission phối hợp ra sao?
+1. Which API is typically used to request the microphone in a browser?
+2. Why does `getUserMedia` require a secure context?
+3. Why can `localhost` HTTP use the microphone while an ordinary HTTP website cannot?
+4. Does a Permissions API `query` for `microphone` automatically display a prompt?
+5. What do the three states `granted`, `denied`, and `prompt` mean?
+6. Why does a `granted` permission state not prove an audio track is active?
+7. What does the `microphone` Permissions Policy control in iframes?
+8. How do you grant microphone access to a cross-origin iframe?
+9. What is the difference between `ideal` and `exact` constraints?
+10. When can `getUserMedia` return `NotAllowedError` or `NotFoundError`?
+11. Why must `stop()` be called on all `MediaStreamTrack`s upon finishing?
+12. How does `track.enabled=false` differ from `track.stop()`?
+13. Does `MediaRecorder` automatically stop microphone tracks?
+14. Why is browser permission not synonymous with consent to record or upload?
+15. How do secure context, Permissions Policy, and user permission work together?
 
-**Đáp án định hướng:** (1) navigator.mediaDevices.getUserMedia(). (2) Microphone là powerful feature có thể thu dữ liệu riêng tư; browser chỉ cho phép trong môi trường trustworthy. (3) Localhost/loopback là ngoại lệ potentially trustworthy cho phát triển. (4) Không; query chỉ đọc state. (5) granted là đã cấp, denied là bị chặn/từ chối, prompt là chưa có quyết định được ghi nhận. (6) Stream có thể chưa được tạo, track đã ended hoặc thiết bị không hoạt động. (7) Nó quyết định document/frame có được phép sử dụng microphone hay không. (8) Parent response policy cho phép origin child và iframe dùng allow="microphone"; các điều kiện secure context và user permission vẫn cần. (9) ideal là ưu tiên, exact là bắt buộc. (10) NotAllowedError thường do permission/policy/context; NotFoundError do không có thiết bị phù hợp. (11) Để kết thúc capture và giải phóng nguồn khi không còn track khác dùng. (12) enabled=false tắt dữ liệu track nhưng track còn live; stop() kết thúc track. (13) Không. (14) Quyền truy cập thiết bị không quyết định mục đích, nơi lưu hoặc chia sẻ dữ liệu. (15) Document phải trustworthy, policy phải cho phép và browser/người dùng phải cấp quyền theo điều kiện tương ứng.
+**Guided answers:** (1) `navigator.mediaDevices.getUserMedia()`. (2) The microphone is a powerful feature capable of capturing private data; browsers allow it only in trustworthy environments. (3) `localhost`/loopback is a potentially trustworthy exception for development. (4) No; `query` only reads state. (5) `granted` is permitted, `denied` is blocked/rejected, `prompt` means no decision has been recorded yet. (6) A stream may not have been created yet, the track may have `ended`, or the device may not be working. (7) It determines whether a document/frame is permitted to use the microphone. (8) Parent response policy allows the child origin and the iframe uses `allow="microphone"`; secure context and user permission conditions still apply. (9) `ideal` is a preference, `exact` is mandatory. (10) `NotAllowedError` is typically due to permission/policy/context; `NotFoundError` is due to no matching device. (11) To end capture and release the source when no other track uses it. (12) `enabled=false` silences track data while keeping the track `live`; `stop()` ends the track. (13) No. (14) Device access permission does not dictate purpose, storage location, or data sharing. (15) The document must be trustworthy, policy must allow it, and the browser/user must grant permission under the corresponding conditions.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [W3C — Media Capture and Streams](https://www.w3.org/TR/mediacapture-streams/): Đặc tả getUserMedia, MediaStream, MediaStreamTrack và constraint.
-- [MDN — MediaDevices.getUserMedia()](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia): Cách yêu cầu audio/video và các lỗi thường gặp.
-- [MDN — Microphone permissions](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia#privacy_and_security): Điều kiện secure context và quyền riêng tư.
-- [MDN — Permissions API](https://developer.mozilla.org/en-US/docs/Web/API/Permissions_API): Truy vấn và theo dõi permission state.
-- [MDN — Permissions-Policy: microphone](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy/microphone): Kiểm soát microphone feature trong document và iframe.
-- [MDN — MediaStreamTrack.stop()](https://developer.mozilla.org/en-US/docs/Web/API/MediaStreamTrack/stop): Dừng track và kết thúc việc sử dụng nguồn.
-- [MDN — MediaRecorder](https://developer.mozilla.org/en-US/docs/Web/API/MediaRecorder): Ghi dữ liệu từ MediaStream.
-- [MDN — MediaDevices.enumerateDevices()](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/enumerateDevices): Liệt kê thiết bị media và giới hạn quyền riêng tư.
-- [W3C — Permissions Policy](https://www.w3.org/TR/permissions-policy-1/): Mô hình allowlist và delegation tính năng.
+- [W3C — Media Capture and Streams](https://www.w3.org/TR/mediacapture-streams/): Specification for `getUserMedia`, `MediaStream`, `MediaStreamTrack`, and constraints.
+- [MDN — MediaDevices.getUserMedia()](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia): How to request audio/video and common errors.
+- [MDN — Microphone permissions](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia#privacy_and_security): Secure context and privacy requirements.
+- [MDN — Permissions API](https://developer.mozilla.org/en-US/docs/Web/API/Permissions_API): Querying and observing permission state.
+- [MDN — Permissions-Policy: microphone](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy/microphone): Controlling the `microphone` feature in documents and iframes.
+- [MDN — MediaStreamTrack.stop()](https://developer.mozilla.org/en-US/docs/Web/API/MediaStreamTrack/stop): Stopping a track and ending source usage.
+- [MDN — MediaRecorder](https://developer.mozilla.org/en-US/docs/Web/API/MediaRecorder): Recording data from a `MediaStream`.
+- [MDN — MediaDevices.enumerateDevices()](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/enumerateDevices): Enumerating media devices and privacy restrictions.
+- [W3C — Permissions Policy](https://www.w3.org/TR/permissions-policy-1/): Allowlist and feature delegation model.
 
-**Kết nối với mô hình bảo mật web:** Microphone permission là quyền truy cập thiết bị do browser quản lý. Secure context xác định môi trường có đủ trustworthy để yêu cầu API; Permissions Policy giới hạn frame/origin nào được dùng micro; user permission quyết định browser có cho phép capture. Sau khi nhận stream, ứng dụng phải quản lý track, hiển thị trạng thái, dừng capture và bảo vệ audio như dữ liệu cá nhân. Các cơ chế này phối hợp với origin, CSP, CSRF và authorization nhưng không thay thế lẫn nhau.
+**Connection to the web security model:** Microphone permission is a device-access permission managed by the browser. Secure context determines whether the environment is trustworthy enough to request the API; Permissions Policy limits which frames/origins can use the microphone; user permission determines whether the browser allows capture. After receiving a stream, the application must manage tracks, display status, stop capture, and protect audio as personal data. These mechanisms work alongside origin, CSP, CSRF, and authorization without replacing one another.

@@ -1,15 +1,15 @@
-# TLS cho máy khách, nhân bản và lưu lượng cụm
+# TLS for Clients, Replication, and Cluster Traffic
 
-## 1. Bài toán: Redis có nhiều đường truyền cần bảo vệ
+## 1. The problem: Redis has multiple transport paths to protect
 
-Redis được sử dụng làm cache, session store, counter, queue/Stream, bảng xếp hạng và kho dữ liệu khóa–giá trị truy cập nhanh. Một ứng dụng Java có thể dùng **Lettuce** hoặc **Jedis** kết nối vào Redis standalone, Sentinel hoặc Cluster. Khi Redis chứa session, dữ liệu người dùng hay khóa nghiệp vụ, một gói tin bị đọc trộm trên mạng nội bộ có thể làm lộ cả tên key, value, lệnh AUTH và nội dung lệnh.
+Redis is used as a cache, session store, counter, queue/Stream, leaderboard, and fast key-value data store. A Java application may use **Lettuce** or **Jedis** to connect to standalone Redis, Sentinel, or Cluster. When Redis holds sessions, user data, or business keys, a packet sniffed on an internal network can expose key names, values, `AUTH` commands, and command payloads.
 
-**Transport Layer Security (TLS)** bổ sung mã hóa, kiểm tra tính toàn vẹn đường truyền và xác thực danh tính peer bằng chứng chỉ X.509. Nhưng Redis không chỉ có một kết nối TCP:
+**Transport Layer Security (TLS)** adds encryption, transport integrity checks, and peer identity authentication via X.509 certificates. However, Redis does not have just one TCP connection:
 
-1. **Client → Redis:** Java, redis-cli, job, health checker và công cụ giám sát gửi RESP commands.
-2. **Replica → primary:** các node trao đổi dữ liệu replication, bao gồm snapshot/stream thay đổi.
-3. **Redis Cluster node ↔ node:** cluster bus trao đổi gossip, trạng thái node, thông tin failover và phối hợp cụm.
-4. **Sentinel ↔ Redis/Sentinel:** trong topology dùng Sentinel, các kết nối quản trị/phát hiện primary cũng cần tính đến TLS.
+1. **Client → Redis:** Java, `redis-cli`, jobs, health checkers, and monitoring tools sending RESP commands.
+2. **Replica → primary:** nodes exchanging replication data, including snapshots and change streams.
+3. **Redis Cluster node ↔ node:** the cluster bus exchanging gossip, node status, failover data, and cluster coordination.
+4. **Sentinel ↔ Redis/Sentinel:** in Sentinel topologies, control/primary-discovery connections also require TLS consideration.
 
 ~~~mermaid
 flowchart LR
@@ -20,47 +20,47 @@ flowchart LR
         A["Primary A"] <-->|"TLS cluster bus"| B["Primary B"]
         B <-->|"TLS cluster bus"| C["Primary C"]
     end
-    P -.->|"Môi trường có thể dùng Cluster"| A
+    P -.->|"Environment may use Cluster"| A
 ~~~
 
-Nếu chỉ bật TLS cho client, đường replication hoặc cluster bus vẫn có thể truyền dữ liệu không được bảo vệ nếu chưa cấu hình đúng. Ngược lại, chỉ bật TLS cho cluster bus không có nghĩa mọi ứng dụng Java đang dùng cổng Redis plaintext được bảo vệ.
+Enabling TLS solely for clients still leaves replication or the cluster bus transmitting unprotected data if misconfigured. Conversely, enabling TLS only on the cluster bus does not protect Java apps connecting over a plaintext Redis port.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **TLS một chiều** (client kiểm tra server) và **mutual TLS/mTLS** (hai bên trình chứng chỉ), cũng như sự khác biệt với **Redis ACL**.
-- Hiểu ý nghĩa **port**, **tls-port**, **tls-cert-file**, **tls-key-file**, **tls-ca-cert-file**, **tls-auth-clients**, **tls-replication** và **tls-cluster**.
-- Thiết kế cấu hình mã hóa cho **Java client**, replica, Redis Cluster và Sentinel phù hợp phiên bản.
-- Kiểm tra chứng chỉ **CA chain, SAN, validity, private key, truststore**, không dùng bỏ xác minh chứng chỉ để che lỗi cấu hình.
-- Thực hành redis-cli, OpenSSL và ví dụ Java Lettuce trong lab cô lập.
-- Phân tích lỗi handshake, mismatch plaintext/TLS, lỗi chứng chỉ, cluster redirect, replication lag và CPU/latency do TLS.
-- Lập quy trình **thay đổi cấu hình, gia hạn chứng chỉ, rollback, quan sát và kiểm thử failover**.
+- Distinguish **one-way TLS** (client verifies server) from **mutual TLS/mTLS** (both sides present certificates), as well as how both differ from **Redis ACL**.
+- Understand **`port`**, **`tls-port`**, **`tls-cert-file`**, **`tls-key-file`**, **`tls-ca-cert-file`**, **`tls-auth-clients`**, **`tls-replication`**, and **`tls-cluster`**.
+- Design encryption configurations for **Java clients**, replicas, Redis Cluster, and Sentinel appropriate to your version.
+- Inspect certificates for **CA chain, SAN, validity, private key, and truststore** without disabling certificate verification to mask config errors.
+- Practice `redis-cli`, OpenSSL, and Java Lettuce examples in an isolated lab.
+- Analyze handshake errors, plaintext/TLS mismatches, certificate errors, cluster redirects, replication lag, and TLS CPU/latency costs.
+- Establish procedures for **config changes, certificate renewal, rollback, observability, and failover testing**.
 
-## 2. TLS bảo vệ điều gì và không bảo vệ điều gì?
+## 2. What does TLS protect and not protect?
 
-### 2.1. Ba tính chất chính
+### 2.1. Three core properties
 
-| Tính chất | TLS hỗ trợ như thế nào? | Giới hạn |
+| Property | How TLS helps | Limitations |
 | --- | --- | --- |
-| **Confidentiality** | Mã hóa byte trao đổi giữa hai đầu TLS | Không mã hóa dữ liệu khi đã được Redis giải mã trong RAM hoặc ghi RDB/AOF |
-| **Integrity** | Phát hiện dữ liệu truyền bị sửa trái phép trong phiên TLS | Không ngăn chính ứng dụng hợp lệ gửi lệnh sai hoặc DEL nhầm |
-| **Authentication** | Client xác thực server; mTLS còn xác thực client bằng certificate | Quyền đọc/ghi key cần Redis ACL và kiểm soát nghiệp vụ |
+| **Confidentiality** | Encrypts bytes exchanged between TLS endpoints | Does not encrypt data once decrypted in Redis RAM or written to RDB/AOF |
+| **Integrity** | Detects unauthorized modification of transmitted data within the TLS session | Does not stop a valid app from sending wrong commands or accidental `DEL` |
+| **Authentication** | Client verifies server; mTLS also authenticates client via certificate | Key read/write permissions require Redis ACL and business controls |
 
-TLS không thay thế firewall, Kubernetes NetworkPolicy, IAM/ACL, backup, secret management hay bản vá Redis. Nó là **một lớp** trong mô hình bảo vệ nhiều lớp.
+TLS does not replace firewalls, Kubernetes NetworkPolicy, IAM/ACL, backups, secret management, or Redis patches. It is **one layer** in a defense-in-depth model.
 
-### 2.2. Phân biệt server-auth TLS và mTLS
+### 2.2. Distinguishing server-auth TLS and mTLS
 
 **Server-auth TLS**:
 
 ~~~text
 Client ---- ClientHello ----> Redis
 Client <--- server cert ---- Redis
-Client kiểm tra CA, SAN/hostname, thời hạn
+Client verifies CA, SAN/hostname, validity
 Client <==== encrypted traffic ====> Redis
 ~~~
 
-Client biết nó đang nói chuyện với endpoint Redis có chứng chỉ đáng tin; Redis không bắt buộc client trình chứng chỉ riêng. Quyền gửi lệnh vẫn có thể cần **AUTH/ACL**.
+The client knows it is talking to a Redis endpoint holding a trusted certificate; Redis does not require the client to present its own certificate. Sending commands may still require **AUTH/ACL**.
 
 **mTLS (mutual TLS)**:
 
@@ -68,89 +68,89 @@ Client biết nó đang nói chuyện với endpoint Redis có chứng chỉ đ�
 Client ---- ClientHello ----> Redis
 Client <--- server cert ---- Redis
 Client ---- client cert ----> Redis
-Hai phía kiểm tra chain/peer theo chính sách
+Both sides verify chain/peer per policy
 Client <==== encrypted traffic ====> Redis
 ~~~
 
-Redis Open Source với TLS có hành vi mặc định thường là **yêu cầu client certificate hợp lệ** theo CA được cấu hình; trong Redis, có thể thấy cấu hình **tls-auth-clients yes** (được bật theo mặc định khi hỗ trợ). Điều này khiến một Java client chỉ cài CA mà **không có client certificate** có thể bị handshake failure.
+Redis Open Source with TLS defaults to **requiring a valid client certificate** signed by the configured CA; in Redis, you see **`tls-auth-clients yes`** (enabled by default when supported). Consequently, a Java client configured with only the CA and **without a client certificate** may suffer handshake failure.
 
-**tls-auth-clients no** cho phép kết nối TLS mà không yêu cầu client certificate. Nó **không tắt mã hóa TLS**, nhưng giảm yêu cầu xác thực ở tầng TLS. Chỉ dùng khi mô hình có ACL/auth/network policy phù hợp; không sao chép vào production chỉ vì client Java chưa cấu hình keystore.
+**`tls-auth-clients no`** allows TLS connections without requiring a client certificate. It **does not disable TLS encryption**, though it lowers TLS-layer authentication requirements. Use it only when your model has suitable ACL/auth/network policies; never copy it to production just because a Java client lacks a configured keystore.
 
-### 2.3. Chứng chỉ không đồng nhất với quyền Redis ACL
+### 2.3. Certificates are not identical to Redis ACL privileges
 
-Hãy tách:
+Separate:
 
-- **TLS trust:** Client xác thực server có certificate được CA tin tưởng và khớp tên đích; Redis có thể yêu cầu client certificate.
-- **Redis ACL:** Redis phân quyền các lệnh/nhóm lệnh, key patterns và channel patterns theo từng user.
-- **Application authorization:** API Java xác định user nào được đọc giỏ hàng/tenant nào; dù Redis ACL cho phép một key prefix, application vẫn phải kiểm tra logic nghiệp vụ.
+- **TLS trust:** The client verifies the server holds a certificate trusted by a CA and matching the target name; Redis may require a client certificate.
+- **Redis ACL:** Redis authorizes commands/command categories, key patterns, and channel patterns per user.
+- **Application authorization:** The Java API determines which user may read which cart/tenant; even when Redis ACL permits a key prefix, the application must still enforce business logic.
 
-Một client có chứng chỉ hợp lệ không đương nhiên được phép **CONFIG SET**, **FLUSHALL** hoặc đọc mọi key. Một Redis user có password đúng không có nghĩa byte AUTH trên kết nối plaintext được mã hóa.
+A client holding a valid certificate is not automatically allowed **`CONFIG SET`**, **`FLUSHALL`**, or reading every key. A Redis user with a valid password does not mean `AUTH` bytes over a plaintext connection are encrypted.
 
-### 2.4. TLS bảo vệ đến đâu phụ thuộc điểm kết thúc
+### 2.4. How far TLS protects depends on termination points
 
-Nếu sử dụng proxy/load balancer/sidecar:
+If using a proxy/load balancer/sidecar:
 
 ~~~text
 Java ---TLS---> Proxy ---plaintext---> Redis
 ~~~
 
-Thì **chỉ đoạn Java → Proxy được mã hóa**. Trừ khi đường Proxy → Redis được bảo vệ bằng TLS riêng, không thể công bố “TLS end-to-end tới Redis”.
+Then **only the Java → Proxy hop is encrypted**. Unless the Proxy → Redis hop has separate TLS protection, you cannot claim "end-to-end TLS to Redis."
 
-Mô hình khác:
+Another model:
 
 ~~~text
 Java ---TLS---> Proxy ---TLS---> Redis
 ~~~
 
-Đoạn giữa có mã hóa, nhưng TLS được kết thúc và tạo lại ở proxy. Cần kiểm tra chứng chỉ/trust riêng cho hai chặng, nơi plaintext có thể xuất hiện và ai được phép truy cập proxy.
+Both hops are encrypted, yet TLS is terminated and re-established at the proxy. You must inspect certificates/trust on both segments, where plaintext may appear, and who may access the proxy.
 
-### 2.5. Redis TLS được hỗ trợ từ phiên bản nào?
+### 2.5. Which Redis version introduced TLS support?
 
-**Redis Open Source hỗ trợ TLS từ Redis 6.0** khi binary được build với khả năng TLS. Ở bản Redis cũ hoặc một image Redis tối giản được build không có TLS, tham số TLS có thể không hoạt động. Cần kiểm tra binary/server đang triển khai, không suy ra chỉ từ việc dùng redis-cli có tùy chọn --tls.
+**Redis Open Source supports TLS starting in Redis 6.0** when the binary is built with TLS enabled. On older Redis versions or minimal Redis images built without TLS, TLS directives will not work. Inspect the deployed binary/server rather than inferring from `redis-cli` having a `--tls` flag.
 
-Ví dụ khi tự build Redis Open Source theo quy trình chính thức:
+Example when building Redis Open Source per official procedures:
 
 ~~~bash
-# Chỉ minh họa cho môi trường BUILD riêng có OpenSSL development libraries.
+# Illustrative only for a dedicated BUILD environment with OpenSSL development libraries.
 make BUILD_TLS=yes
 ~~~
 
-Không chạy lại quá trình build trực tiếp trên máy production để “bật TLS” khi chưa có kế hoạch nâng cấp/triển khai image mới.
+Never rebuild directly on a production machine to "enable TLS" without an upgrade/new-image rollout plan.
 
-## 3. Các kênh TLS và cấu hình Redis tương ứng
+## 3. TLS channels and corresponding Redis settings
 
-### 3.1. Bảng ánh xạ quan trọng
+### 3.1. Key mapping table
 
-| Luồng | Nơi bật TLS chính | Ý nghĩa |
+| Flow | Primary TLS setting | Meaning |
 | --- | --- | --- |
-| Java/redis-cli → Redis | **tls-port**, certificate/CA; client dùng **rediss://** hoặc **--tls** | Mã hóa phiên RESP giữa client và endpoint |
-| Redis replica → primary | **tls-replication yes** phía replica cùng endpoint TLS của primary | Replica khởi tạo kết nối TLS tới primary |
-| Redis Cluster node ↔ node | **tls-cluster yes** trên các node | Bảo vệ cluster bus và giao tiếp node-to-node tương ứng |
-| Sentinel ↔ Redis/Sentinel | TLS listener/certificates và **tls-replication** theo ngữ nghĩa Sentinel | Mã hóa giao tiếp Sentinel phù hợp topology |
-| Dashboard/sidecar/proxy → Redis | Cấu hình TLS **của chính client/proxy** | Không được bỏ quên exporter, health checks và cron |
+| Java/`redis-cli` → Redis | **`tls-port`**, certificate/CA; client uses **`rediss://`** or **`--tls`** | Encrypts RESP sessions between client and endpoint |
+| Redis replica → primary | **`tls-replication yes`** on replica plus primary's TLS endpoint | Replica initiates TLS connections to primary |
+| Redis Cluster node ↔ node | **`tls-cluster yes`** on nodes | Protects cluster bus and corresponding node-to-node traffic |
+| Sentinel ↔ Redis/Sentinel | TLS listener/certificates and **`tls-replication`** per Sentinel semantics | Encrypts Sentinel communication per topology |
+| Dashboard/sidecar/proxy → Redis | TLS settings **of that client/proxy itself** | Do not overlook exporters, health checks, and cron jobs |
 
-**Bật tls-port không tự kéo theo tls-replication yes hoặc tls-cluster yes.** Một dịch vụ có thể phục vụ client qua TLS nhưng replica vẫn cố kết nối plaintext và thất bại khi primary chỉ có TLS.
+**Enabling `tls-port` does not automatically imply `tls-replication yes` or `tls-cluster yes`.** A service can serve clients over TLS while replicas still try connecting plaintext and fail once the primary is TLS-only.
 
-### 3.2. TLS listener và cổng plaintext là hai thiết lập khác nhau
+### 3.2. TLS listener and plaintext port are two separate settings
 
-Redis cho phép listener plaintext và TLS tồn tại song song trên **hai cổng khác nhau**:
+Redis permits plaintext and TLS listeners to run simultaneously on **two distinct ports**:
 
 ~~~conf
-# Ví dụ giai đoạn migration nội bộ, không phải cấu hình đích khuyến nghị.
+# Internal migration phase example, not the recommended target configuration.
 port 6379
 tls-port 6380
 ~~~
 
-Nếu muốn một endpoint Redis **chỉ nhận TLS**, cấu hình:
+To make a Redis endpoint **TLS-only**, configure:
 
 ~~~conf
 port 0
 tls-port 6379
 ~~~
 
-**port 0 tắt Redis plaintext listener**, không phải tắt Redis server. **tls-port 6379** là cổng TLS trong ví dụ; Redis CLI kết nối phải kèm --tls. Không cấu hình cả hai cùng một port hoặc kỳ vọng một listener tự phát hiện plaintext/TLS trong mọi trường hợp.
+**`port 0` disables the Redis plaintext listener**, not the Redis server. **`tls-port 6379`** is the TLS port in this example; `redis-cli` must include `--tls`. Do not assign both to the same port or expect a single listener to auto-detect plaintext vs. TLS in all scenarios.
 
-### 3.3. Các đường dẫn chứng chỉ và CA
+### 3.3. Certificate and CA paths
 
 ~~~conf
 tls-cert-file /etc/redis/tls/node.crt
@@ -158,22 +158,22 @@ tls-key-file /etc/redis/tls/node.key
 tls-ca-cert-file /etc/redis/tls/ca-chain.crt
 ~~~
 
-| Cấu hình | Nội dung |
+| Setting | Contents |
 | --- | --- |
-| **tls-cert-file** | Certificate/chain X.509 Redis trình cho peer |
-| **tls-key-file** | Private key tương ứng với certificate |
-| **tls-ca-cert-file** | CA bundle dùng để kiểm tra peer certificates theo vai trò |
-| **tls-ca-cert-dir** | Thư mục CA certificates nếu sử dụng |
-| **tls-auth-clients** | Có bắt client TLS trình certificate hợp lệ hay không |
-| **tls-replication** | Replica/Sentinel tạo kết nối TLS ra ngoài theo ngữ nghĩa config |
-| **tls-cluster** | TLS cho cluster bus và các kết nối cross-node cần thiết |
+| **`tls-cert-file`** | X.509 certificate/chain Redis presents to peers |
+| **`tls-key-file`** | Private key matching the certificate |
+| **`tls-ca-cert-file`** | CA bundle used to verify peer certificates per role |
+| **`tls-ca-cert-dir`** | Directory of CA certificates if used |
+| **`tls-auth-clients`** | Whether TLS clients must present a valid certificate |
+| **`tls-replication`** | Replica/Sentinel makes outbound TLS connections per config semantics |
+| **`tls-cluster`** | TLS for cluster bus and required cross-node connections |
 
-**Private key không được commit vào Git, dán vào tài liệu hoặc gửi lên log.** File config có thể chứa đường dẫn tới secret, còn secret thực tế phải được cấp bằng cơ chế quản trị secrets phù hợp, permission tối thiểu và chính sách rotation.
+**Private keys must never be committed to Git, pasted into docs, or sent to logs.** Config files can reference paths to secrets, while actual secrets must be provisioned via a proper secrets manager, least-privilege permissions, and a rotation policy.
 
-### 3.4. Cấu hình endpoint client TLS-only tối thiểu
+### 3.4. Minimal TLS-only client endpoint config
 
 ~~~conf
-# Ví dụ REDIS STANDALONE, các file dưới đây phải tồn tại và hợp lệ.
+# REDIS STANDALONE example; files below must exist and be valid.
 bind 127.0.0.1
 protected-mode yes
 port 0
@@ -184,71 +184,71 @@ tls-ca-cert-file /etc/redis/tls/ca.crt
 tls-auth-clients yes
 ~~~
 
-Với **tls-auth-clients yes**, mọi client (bao gồm redis-cli và Java) phải có certificate/key thích hợp được Redis tin tưởng. Nếu chọn xác thực ACL bằng username/password cùng mTLS, hai cơ chế hoạt động ở các tầng khác nhau.
+With **`tls-auth-clients yes`**, every client (including `redis-cli` and Java) must hold a trusted certificate/key. Combining ACL username/password authentication with mTLS operates across two separate layers.
 
-Không coi ví dụ **bind 127.0.0.1** là cấu hình cluster hay production đa máy. Khi triển khai thực tế, Redis phải bind/announce địa chỉ có thể truy cập từ những client/node được phép, và firewall phải giới hạn nguồn truy cập.
+Never treat **`bind 127.0.0.1`** as a cluster or multi-machine production configuration. In real deployments, Redis must bind/announce addresses reachable by authorized clients/nodes, with firewalls limiting access sources.
 
-## 4. PKI cho Redis: CA, SAN, chứng chỉ và vòng đời secret
+## 4. PKI for Redis: CA, SAN, certificates, and secret lifecycle
 
-### 4.1. Cần những certificate gì?
+### 4.1. Which certificates are needed?
 
-Trong mô hình production, thường có:
+In production setups, you typically have:
 
-1. **CA hoặc CA bundle** mà client và server tin cậy.
-2. **Server certificate + private key** cho từng Redis endpoint, với DNS/IP tương ứng trong **Subject Alternative Name (SAN)**.
-3. **Client certificate + private key** cho Java/redis-cli khi mTLS bật.
-4. Certificate đủ điều kiện xác thực **node-to-node** khi replica hoặc Cluster cần vừa đóng vai client TLS vừa đóng vai server TLS.
+1. **CA or CA bundle** trusted by clients and servers.
+2. **Server certificate + private key** for each Redis endpoint, with matching DNS/IP in **Subject Alternative Name (SAN)**.
+3. **Client certificate + private key** for Java/`redis-cli` when mTLS is enabled.
+4. Certificates qualified for **node-to-node** verification when replicas or Cluster act as both TLS client and TLS server.
 
-Tùy PKI, một certificate server có thể được cấp các **Extended Key Usage (EKU)** như serverAuth; node đồng thời là TLS client có thể cần clientAuth thích hợp. Phải kiểm tra chính sách của CA và Redis/OpenSSL thực tế; không tái sử dụng bừa certificate chỉ có serverAuth cho mọi vai trò nếu xác minh EKU của peer yêu cầu clientAuth.
+Depending on your PKI, a server certificate may carry **Extended Key Usage (EKU)** such as `serverAuth`; nodes also acting as TLS clients may need `clientAuth` as well. Verify your CA policy and Redis/OpenSSL behavior; never blindly reuse `serverAuth`-only certificates for every role if peer EKU checks require `clientAuth`.
 
-### 4.2. SAN và tên endpoint
+### 4.2. SAN and endpoint names
 
-Ứng dụng Java kết nối:
+A Java application connects to:
 
 ~~~text
 rediss://redis-primary.internal.example:6379
 ~~~
 
-Certificate Redis phải phù hợp tên **redis-primary.internal.example** theo quy tắc hostname verification của client. Nếu chỉ có SAN=DNS:localhost mà client truy cập qua IP **10.10.1.17**, việc kiểm tra hostname có thể thất bại dù certificate được CA ký đúng.
+The Redis certificate must match **`redis-primary.internal.example`** per the client's hostname verification rules. If the cert only lists `SAN=DNS:localhost` while the client connects via IP **`10.10.1.17`**, hostname verification can fail even though the certificate is properly CA-signed.
 
-| Kết nối | Tên cần cân nhắc trong SAN |
+| Connection | Names to consider in SAN |
 | --- | --- |
-| Một node lab localhost | DNS:localhost, IP:127.0.0.1 |
-| Redis nội bộ qua DNS riêng | DNS theo endpoint mà Java thực sự dùng |
-| Redis Cluster | Tên/IP **mọi node** do CLUSTER SHARDS/SLOTS và redirect quảng bá |
-| Container/Kubernetes | DNS/Service/Pod identity tương ứng với endpoint và chính sách routing |
+| Single localhost lab node | `DNS:localhost`, `IP:127.0.0.1` |
+| Internal Redis via private DNS | Exact DNS endpoint Java uses |
+| Redis Cluster | Names/IPs of **all nodes** advertised by `CLUSTER SHARDS`/`SLOTS` and redirects |
+| Container/Kubernetes | DNS/Service/Pod identities matching endpoints and routing policy |
 
-Không giải quyết lỗi hostname bằng cách tắt **verifyPeer** trên Java production. Hãy sửa SAN, hostname kết nối hoặc đường dẫn tin cậy.
+Never resolve hostname errors by disabling **`verifyPeer`** in Java production. Fix the SAN, connection hostname, or trust path instead.
 
-### 4.3. CA chain và private key
+### 4.3. CA chain and private keys
 
-Client chỉ tin server khi chain có thể xác minh đến trust anchor mà client cho phép. Nếu CA nội bộ không nằm trong **Java truststore**, kết nối có thể báo **PKIX path building failed**, dù redis-cli trên máy khác hoạt động vì dùng CA bundle riêng.
+A client trusts the server only if the chain validates back to a trust anchor the client accepts. If an internal CA is absent from the **Java truststore**, connections may report **`PKIX path building failed`**, even while `redis-cli` on another machine works using a custom CA bundle.
 
-Nguyên tắc:
+Principles:
 
-- Dùng **CA dành riêng cho môi trường/cluster** khi có thể để hạn chế phạm vi tin cậy.
-- Không dùng chung private key của một node làm **key của tất cả node** trừ khi có lý do chính sách được chấp thuận; ưu tiên certificate/key riêng để có khả năng thu hồi/rotation độc lập.
-- Private key được mount read-only khi phù hợp, chỉ user Redis/ứng dụng đọc được.
-- Không đóng gói private key vào container image công khai hoặc source control.
-- Thử xác nhận **chain**, SAN, EKU, key match, thời hạn trước rollout.
+- Use a **dedicated CA per environment/cluster** when feasible to limit trust scope.
+- Never share one node's private key as **every node's key** unless approved by policy; prefer per-node certs/keys for independent revocation/rotation.
+- Mount private keys read-only where appropriate, readable only by the Redis/application user.
+- Never bake private keys into public container images or source control.
+- Verify **chain**, SAN, EKU, key match, and validity before rollout.
 
-### 4.4. TLS không thay thế ACL
+### 4.4. TLS does not replace ACL
 
-Ví dụ Java application dùng user Redis ACL **app-reader** với quyền GET ở prefix được phép. TLS bảo vệ byte trên mạng; ACL quyết định lệnh/key nào user đó có thể truy cập.
+Suppose a Java application uses ACL user **`app-reader`** permitted `GET` on an authorized prefix. TLS protects bytes on the wire; ACL decides which commands/keys that user can access.
 
-Mô hình cần:
+Required model:
 
 ~~~text
-Mạng/firewall -> TLS peer verification -> Redis AUTH/ACL -> business authorization
+Network/firewall -> TLS peer verification -> Redis AUTH/ACL -> business authorization
 ~~~
 
-Không tạo user Redis mặc định với quyền quản trị toàn phần cho mọi application chỉ vì endpoint có TLS. Xác thực kênh giao tiếp và phân quyền command là **hai quyết định bảo mật độc lập**.
+Never give every application a default Redis user with full admin rights merely because the endpoint uses TLS. Securing the transport channel and authorizing commands are **two independent security decisions**.
 
-## 5. Máy khách: redis-cli, Java và các dịch vụ phụ trợ
+## 5. Clients: redis-cli, Java, and auxiliary services
 
-### 5.1. redis-cli phải nói TLS với TLS listener
+### 5.1. redis-cli must speak TLS to a TLS listener
 
-Với Redis TLS-only tại localhost:6379 và mTLS bật:
+Against a TLS-only Redis at `localhost:6379` with mTLS enabled:
 
 ~~~bash
 redis-cli -h localhost -p 6379 \
@@ -259,26 +259,26 @@ redis-cli -h localhost -p 6379 \
   PING
 ~~~
 
-Kỳ vọng nhận **PONG** khi server đang hoạt động, certificate hợp lệ, network/ACL cho phép và version redis-cli hỗ trợ TLS. Nếu Redis yêu cầu ACL, cần thêm cơ chế authentication phù hợp; không hardcode password production trực tiếp vào lệnh shell lưu trong history.
+Expect **`PONG`** when the server is running, certificates are valid, network/ACL allow it, and `redis-cli` supports TLS. If Redis enforces ACL, supply authentication cleanly; never hardcode production passwords directly into shell commands saved in history.
 
-Nếu server không yêu cầu client certificate, cli có thể chỉ cần **--tls --cacert ...**, nhưng phải hiểu **tls-auth-clients no** là lựa chọn cấu hình có chủ đích, không phải bắt buộc để TLS hoạt động.
+If the server does not require client certificates, the CLI may only need **`--tls --cacert ...`**, though understand **`tls-auth-clients no`** is an intentional configuration choice, not a prerequisite for TLS to work.
 
-### 5.2. Các cách kết nối sai thường gặp
+### 5.2. Common connection mistakes
 
-| Cách gọi | Endpoint | Kết quả thường gặp |
+| Invocation | Endpoint | Typical outcome |
 | --- | --- | --- |
-| redis-cli không **--tls** | TLS-only | Lỗi handshake, connection reset hoặc timeout |
-| redis-cli **--tls** | Plaintext-only | Handshake failure hoặc lỗi protocol |
-| redis-cli **--tls**, thiếu CA thích hợp | Server cert từ CA nội bộ | Verification failure |
-| redis-cli **--tls**, SAN sai | Kết nối qua IP/DNS không nằm trong cert | Hostname/peer verification failure |
-| redis-cli **--tls**, CA đúng nhưng không có client cert | Server yêu cầu mTLS | TLS alert bad certificate/handshake failure |
-| TLS handshake thành công, ACL user sai | Redis AUTH/ACL từ chối | NOAUTH/WRONGPASS/NOPERM tùy trường hợp |
+| `redis-cli` without **`--tls`** | TLS-only | Handshake failure, connection reset, or timeout |
+| `redis-cli` **`--tls`** | Plaintext-only | Handshake failure or protocol error |
+| `redis-cli` **`--tls`**, missing proper CA | Server cert from internal CA | Verification failure |
+| `redis-cli` **`--tls`**, wrong SAN | Connecting via IP/DNS absent from cert | Hostname/peer verification failure |
+| `redis-cli` **`--tls`**, right CA but no client cert | Server requires mTLS | TLS alert `bad certificate`/handshake failure |
+| TLS handshake succeeds, wrong ACL user | Redis AUTH/ACL rejects | `NOAUTH`/`WRONGPASS`/`NOPERM` as applicable |
 
-**Lỗi TLS và lỗi ACL xảy ra ở các tầng khác nhau**. Không sửa một lỗi **certificate verify failed** bằng cách thay Redis password, cũng không sửa **NOPERM** bằng cách bỏ kiểm tra certificate.
+**TLS errors and ACL errors occur at different layers.** Never fix **`certificate verify failed`** by changing a Redis password, and never fix **`NOPERM`** by disabling certificate checks.
 
-### 5.3. Redis CLI Cluster mode cần --tls và -c
+### 5.3. Redis CLI Cluster mode needs --tls and -c
 
-Redis Cluster client phải có khả năng đi theo redirect:
+A Redis Cluster client must follow redirects:
 
 ~~~bash
 redis-cli -c -h redis-node-a.internal -p 6379 \
@@ -289,66 +289,66 @@ redis-cli -c -h redis-node-a.internal -p 6379 \
   GET 'cart:{user42}:items'
 ~~~
 
-Lệnh GET có thể được route sang một Redis node khác. **Certificate của node đích và địa chỉ được CLUSTER SHARDS/SLOTS hoặc MOVED quảng bá cũng phải hợp lệ**. Bài lab chỉ có một endpoint TLS hoạt động chưa chứng minh toàn Cluster đã triển khai TLS đúng.
+The `GET` may route to a different Redis node. **That target node's certificate and the addresses advertised by `CLUSTER SHARDS`/`SLOTS` or `MOVED` must also be valid.** A lab with one working TLS endpoint does not prove the entire Cluster has TLS properly deployed.
 
-### 5.4. Exporter/health checker cũng là Redis clients
+### 5.4. Exporters/health checkers are also Redis clients
 
-Một danh sách hay bị bỏ sót trong migration:
+A list frequently overlooked during migration:
 
-- Ứng dụng Java chính, worker, scheduled job, notification service.
-- **redis-cli** từ CI/CD, maintenance scripts.
-- Exporter Prometheus, agent giám sát, APM probes.
-- Backup/restore tools tương tác qua Redis commands.
-- Redis Sentinel clients hoặc service discovery.
-- Các sidecar, queue consumers và integration test.
+- Primary Java applications, workers, scheduled jobs, notification services.
+- **`redis-cli`** in CI/CD and maintenance scripts.
+- Prometheus exporters, monitoring agents, APM probes.
+- Backup/restore tools interacting via Redis commands.
+- Redis Sentinel clients or service discovery.
+- Sidecars, queue consumers, and integration tests.
 
-Chỉ cần **một cron job** còn kết nối plaintext vào port cũ có thể âm thầm mất khả năng kiểm tra key hoặc kích hoạt cảnh báo sai sau khi port plaintext bị tắt.
+Just **one cron job** still connecting plaintext to the old port can silently lose key visibility or trigger false alerts once the plaintext port closes.
 
-### 5.5. Hợp đồng kết nối Java
+### 5.5. Java connection contract
 
-Một kết nối Redis an toàn nên có các thông tin rõ ràng:
+A secure Redis connection should make these explicit:
 
 ~~~text
-host              = redis.internal.example
-port              = 6379, là TLS listener thực tế
-tls               = enabled
-trusted CAs       = CA bundle/truststore phù hợp
-hostname verify   = enabled
-client certificate= present nếu mTLS bắt buộc
-Redis ACL user    = user của workload, quyền tối thiểu
-timeouts          = connect/read/command, không chờ vô hạn
+host               = redis.internal.example
+port               = 6379, actual TLS listener
+tls                = enabled
+trusted CAs        = proper CA bundle/truststore
+hostname verify    = enabled
+client certificate = present if mTLS required
+Redis ACL user     = workload's user, least privilege
+timeouts           = connect/read/command, never infinite wait
 ~~~
 
-Nên quản lý chúng qua cấu hình vận hành/secrets, không embed vào code. Không chụp ảnh hay đưa password/private key vào hướng dẫn nội bộ công khai.
+Manage these via operational config/secrets, never embedded in code. Never screenshot or paste passwords/private keys into public internal guides.
 
-## 6. Replication: bảo vệ kết nối từ replica tới primary
+## 6. Replication: securing the replica-to-primary link
 
-### 6.1. Đường dữ liệu replication là một kết nối client theo hướng đi
+### 6.1. The replication data path is an outbound client connection
 
-Replica là **TLS client** khi nó kết nối tới primary. Redis primary lắng nghe trên **tls-port**; phía replica phải biết dùng TLS cho kết nối outgoing bằng **tls-replication yes**.
+A replica acts as a **TLS client** when connecting to the primary. The Redis primary listens on **`tls-port`**; the replica must be told to use TLS for outgoing connections via **`tls-replication yes`**.
 
 ~~~mermaid
 sequenceDiagram
     participant R as Redis replica
     participant P as Redis primary
-    R->>P: TCP connect tới tls-port
+    R->>P: TCP connect to tls-port
     R->>P: TLS ClientHello
     P-->>R: Server certificate
     R->>R: Verify CA / policy
-    R-->>P: Client certificate nếu primary yêu cầu mTLS
+    R-->>P: Client certificate if primary requires mTLS
     P-->>R: TLS handshake established
-    R->>P: REPLCONF / PSYNC qua TLS
-    P-->>R: Snapshot / replication stream được mã hóa
+    R->>P: REPLCONF / PSYNC over TLS
+    P-->>R: Encrypted snapshot / replication stream
 ~~~
 
-**tls-replication yes trên replica là điều kiện then chốt**. Nếu primary đặt **port 0** và chỉ lắng nghe TLS, nhưng replica vẫn cố nói RESP plaintext với cổng TLS, replication link sẽ không hình thành.
+**`tls-replication yes` on the replica is critical.** If the primary sets **`port 0`** and listens only on TLS while the replica tries speaking plaintext RESP to the TLS port, the replication link will not form.
 
-### 6.2. Cấu hình primary và replica minh họa
+### 6.2. Illustrative primary and replica configuration
 
 Primary:
 
 ~~~conf
-# Primary được truy cập từ mạng chỉ định, certificate/key là của node này.
+# Primary accessible from designated network; cert/key belong to this node.
 port 0
 tls-port 6379
 tls-cert-file /etc/redis/tls/primary.crt
@@ -372,21 +372,21 @@ replicaof redis-primary.internal.example 6379
 appendonly yes
 ~~~
 
-Đây là **mẫu topology**, không phải file redis.conf sẵn dùng trên mọi hạ tầng. Cần khai báo **bind**, authentication/ACL, volume, protected-mode, announce addresses và firewall phù hợp. Các certificate phải tin nhau theo PKI; replica có thể cần credential/ACL riêng cho replication tùy cấu hình auth, và đường dẫn private key phải đúng permission.
+This is a **topology pattern**, not a drop-in `redis.conf` for all infrastructure. Declare **`bind`**, authentication/ACL, volumes, `protected-mode`, announce addresses, and firewalls properly. Certificates must trust one another per PKI; replicas may need separate replication credentials/ACLs depending on auth config, and private key paths require strict permissions.
 
-### 6.3. Bật tls-replication trên những node có khả năng đổi role
+### 6.3. Enable tls-replication on every node capable of role changes
 
-Trong Sentinel hoặc Cluster, replica hôm nay có thể trở thành primary ngày mai, còn primary cũ có thể trở thành replica sau phục hồi. Cấu hình TLS chỉ trên replica hiện tại mà không được quản lý nhất quán giữa các node có thể tạo lỗi **sau failover**, dù hệ thống chạy ổn định trước đó.
+In Sentinel or Cluster, today's replica can become tomorrow's primary, and the old primary can become a replica upon recovery. Configuring TLS only on the current replica without consistent node-wide configuration causes failures **after failover**, even if everything ran fine beforehand.
 
-Kế hoạch triển khai cần bảo đảm:
+Your rollout plan must ensure:
 
-- Mỗi node có certificate/key/CA phù hợp với vai trò server và client.
-- Mỗi node dự kiến trở thành replica có khả năng khởi tạo **TLS replication**.
-- Endpoint TLS mà **replicaof** hoặc cơ chế failover tạo ra có thể kết nối, SAN/trust phù hợp.
-- ACL/replication authentication không bị bỏ quên.
-- Khi failover, **replica mới** và **primary mới** tiếp tục phục vụ TLS đúng đường.
+- Every node holds certificates/keys/CAs qualified for both server and client roles.
+- Every node expected to become a replica can initiate **TLS replication**.
+- TLS endpoints produced by **`replicaof`** or failover mechanisms are reachable with matching SANs/trust.
+- ACL/replication authentication is not forgotten.
+- Upon failover, the **new replica** and **new primary** continue serving TLS along the right paths.
 
-### 6.4. Quan sát replication sau khi bật TLS
+### 6.4. Observing replication after enabling TLS
 
 ~~~bash
 redis-cli --tls --cacert /etc/redis/tls/ca.crt \
@@ -395,7 +395,7 @@ redis-cli --tls --cacert /etc/redis/tls/ca.crt \
   -h redis-primary.internal.example -p 6379 INFO replication
 ~~~
 
-Trên replica (dùng endpoint/chứng chỉ thích hợp) cũng cần kiểm tra:
+On the replica (using appropriate endpoint/certs), verify:
 
 ~~~text
 role:slave
@@ -403,37 +403,37 @@ master_link_status:up
 master_sync_in_progress:0
 ~~~
 
-Tên role/field có thể phụ thuộc phiên bản; **master_link_status:up** là một tín hiệu cần thiết, không phải bằng chứng đầy đủ rằng data mới nhất đã được **AOF fsync**. TLS xác nhận đường truyền, replication offset/lag xác nhận tiến độ sao chép, persistence xác nhận lưu bền: ba loại evidence khác nhau.
+Role/field names may vary by version; **`master_link_status:up`** is a necessary signal, not full proof that the latest data has completed **AOF fsync**. TLS confirms the transport, replication offset/lag confirms copy progress, and persistence confirms durability: three distinct pieces of evidence.
 
-### 6.5. TLS và full resynchronization
+### 6.5. TLS and full resynchronization
 
-Khi replica mới nối vào hoặc không thể partial resync, Redis có thể cần truyền **snapshot RDB và replication stream**. Nếu dùng TLS, các byte trên đường kết nối replica/primary được bảo vệ trong phiên TLS, nhưng:
+When a new replica joins or cannot partial-resync, Redis may transmit an **RDB snapshot and replication stream**. With TLS enabled, bytes on the replica/primary link are protected inside the TLS session, yet:
 
-- TLS không mã hóa file RDB/AOF lưu trên disk.
-- TLS không giảm nhu cầu network bandwidth cho full sync.
-- TLS thêm chi phí CPU cho mã hóa/giải mã.
-- Replica còn có thể lag do disk, memory, network hoặc xử lý snapshot, không chỉ handshake.
+- TLS does not encrypt RDB/AOF files stored on disk.
+- TLS does not reduce network bandwidth needed for full sync.
+- TLS adds CPU overhead for encryption/decryption.
+- Replicas can still lag due to disk, memory, network, or snapshot processing—not only handshake.
 
-Một đường replication TLS bị ngắt có thể tự nối lại tùy topology; cần đo **reconnect count, sync duration và lag** thay vì chỉ xem redis-cli PING.
+A dropped TLS replication link may auto-reconnect depending on topology; measure **reconnect counts, sync duration, and lag** instead of checking only `redis-cli PING`.
 
-### 6.6. WAIT/WAITAOF không thay thế TLS
+### 6.6. WAIT/WAITAOF do not replace TLS
 
-**WAIT** chờ replica xác nhận đã nhận replication offset theo semantics lệnh. **WAITAOF** (Redis 7.2+ và cấu hình phù hợp) có thể chờ AOF fsync local/replica. Cả hai **không mã hóa** byte trên mạng.
+**`WAIT`** waits for replicas to acknowledge receiving a replication offset per command semantics. **`WAITAOF`** (Redis 7.2+ with appropriate configuration) can wait for local/replica AOF fsync. Neither **encrypts** bytes on the wire.
 
-Một replication link plaintext vẫn plaintext dù ứng dụng dùng WAIT/WAITAOF; một replication link TLS vẫn có thể bất đồng bộ và có nguy cơ mất cập nhật sau failover.
+A plaintext replication link stays plaintext even with `WAIT`/`WAITAOF`; a TLS replication link can still be asynchronous and risk losing updates after failover.
 
-## 7. Redis Cluster: TLS cho cluster bus và kết nối giữa node
+## 7. Redis Cluster: TLS for the cluster bus and inter-node traffic
 
-### 7.1. Cluster có một giao thức nội bộ riêng
+### 7.1. Cluster uses a dedicated internal protocol
 
-Redis Cluster dùng **client-facing RESP port** để xử lý các lệnh GET/SET và **cluster bus** để trao đổi gossip, status và phối hợp failover. Cluster bus không chỉ mang dữ liệu ứng dụng; nó ảnh hưởng tính đúng đắn của topology và chủ sở hữu 16.384 hash slots.
+Redis Cluster uses the **client-facing RESP port** for `GET`/`SET` commands and the **cluster bus** for gossip, status, and failover coordination. The cluster bus does not merely carry application data; it governs topology correctness and ownership of the 16,384 hash slots.
 
-Trong cấu hình truyền thống, bus port thường là **client port + 10000**, hoặc có thể đặt cụ thể bằng thiết lập cluster bus. Không suy ra trong mọi topology/NAT bus port thực tế luôn bằng tls-port+10000; hãy kiểm tra **CLUSTER NODES/SHARDS và tham số announce** của Redis đang chạy.
+Traditionally, the bus port is **client port + 10000**, or explicitly set via cluster bus configuration. Never assume in every topology/NAT setup that the real bus port equals `tls-port+10000`; inspect **`CLUSTER NODES`/`SHARDS` and announce parameters** on the running Redis instance.
 
-### 7.2. TLS cho Cluster dùng tls-cluster yes
+### 7.2. TLS for Cluster uses tls-cluster yes
 
 ~~~conf
-# Mẫu cho Redis Cluster node có TLS ở endpoint client.
+# Template for a Redis Cluster node with TLS on client endpoint.
 cluster-enabled yes
 cluster-config-file nodes.conf
 cluster-node-timeout 5000
@@ -447,31 +447,31 @@ tls-replication yes
 tls-cluster yes
 ~~~
 
-**tls-cluster yes** yêu cầu Redis bảo vệ các kết nối cluster bus và giao tiếp liên node tương ứng bằng TLS; cấu hình đồng bộ trên **mọi node** trong một cụm là thiết yếu. **tls-replication yes** vẫn cần cho các đường replica → primary, không thể bỏ qua chỉ vì đã bật tls-cluster.
+**`tls-cluster yes`** instructs Redis to protect cluster bus and inter-node connections with TLS; consistent settings across **all nodes** in a cluster are essential. **`tls-replication yes`** is still needed for replica → primary links and cannot be omitted just because `tls-cluster` is enabled.
 
-Không tự chạy một cấu hình Cluster như trên trên production: cần certificate cho từng node, địa chỉ/bind/announce đúng, network firewall cho client và bus port, slot assignment và backup/runbook.
+Never run such a Cluster config verbatim in production: you need per-node certificates, proper addresses/bind/announce, firewalls for client and bus ports, slot assignments, and backup/runbooks.
 
-### 7.3. Vì sao cluster bus cần bảo vệ?
+### 7.3. Why does the cluster bus need protection?
 
-Cluster bus ảnh hưởng quá trình nhận biết node và failover. Trong các triển khai/bản Redis có cluster bus không xác thực, một host không đáng tin có thể gửi traffic giao thức cụm gây nguy cơ nghiêm trọng. Tài liệu Redis gần đây làm rõ **tls-cluster** là cơ chế xác thực các peer cluster bus; một số bản mới có **cluster-bus-port-protected-mode** để từ chối khởi động Cluster nếu bus không được bảo vệ, trừ khi quản trị viên chủ động chấp nhận cấu hình bus không xác thực.
+The cluster bus governs node discovery and failover. In deployments/versions with an unauthenticated cluster bus, an untrusted host sending cluster-protocol traffic poses severe risks. Recent Redis docs clarify **`tls-cluster`** as the mechanism authenticating cluster bus peers; newer versions introduce **`cluster-bus-port-protected-mode`** to refuse Cluster startup if the bus is unprotected unless the admin explicitly opts into an unauthenticated bus.
 
-**Chi tiết mặc định và tên tham số thay đổi theo nhánh/phiên bản Redis.** Không áp đặt rằng mọi Redis 6/7/8 đều có cùng guard mới; kiểm tra release notes và cấu hình tương ứng khi nâng cấp.
+**Default details and parameter names vary across Redis branches/versions.** Never assume all Redis 6/7/8 versions share the exact same newer guards; check release notes and configuration when upgrading.
 
-Không đề xuất **cluster-bus-port-protected-mode no** như một cách khắc phục mặc định khi Cluster không khởi động: đó là chấp nhận giảm bảo vệ bus. Với production, ưu tiên bật **tls-cluster yes** và sửa chứng chỉ/CA/network.
+Never recommend **`cluster-bus-port-protected-mode no`** as a default fix when a Cluster refuses to start: that accepts reduced bus protection. In production, enable **`tls-cluster yes`** and fix certificates/CAs/networking.
 
-### 7.4. Mỗi node phải tin và xác thực peer cluster
+### 7.4. Every node must trust and verify cluster peers
 
-Một node vừa là TLS server khi nhận kết nối, vừa là TLS client khi kết nối node khác. Kế hoạch PKI cần giải quyết:
+Each node acts as both a TLS server for incoming links and a TLS client when dialing other nodes. PKI planning must address:
 
-- Certificate/CA hợp lệ ở cả hai chiều; EKU phù hợp khi node đóng cả vai client/server.
-- **Node ID** và địa chỉ DNS/IP dùng trong thực tế, không chỉ hostname kiểm thử.
-- CA bundle chứa những CA cần thiết trong giai đoạn rotation, tránh cluster bị chia cắt.
-- Firewall cho cluster bus nhưng **không mở bus ra Internet**.
-- Endpoint quảng bá từ CLUSTER NODES/SHARDS phù hợp vùng mạng, proxy/NAT và TLS clients.
+- Valid certificates/CAs in both directions; appropriate EKU when nodes play both client/server roles.
+- **Node IDs** and real DNS/IPs used in practice, not just test hostnames.
+- CA bundles holding all required CAs during rotation to avoid splitting the cluster.
+- Firewalls for the cluster bus, **never opening the bus to the Internet**.
+- Endpoints advertised by `CLUSTER NODES`/`SHARDS` aligned with network zones, proxies/NAT, and TLS clients.
 
-Trong một số phiên bản/cấu hình node-to-node, việc xác minh **hostname riêng của peer** có thể khác chính sách client Java. Không được suy rằng chỉ vì chain được CA ký thì **SAN của đúng node** đã được kiểm tra; đánh giá cơ chế peer verification theo version và chọn CA riêng cho Cluster nếu cần.
+In some versions/node-to-node setups, **peer hostname verification** can differ from Java client policies. Never assume a CA-signed chain guarantees **the exact node's SAN** was checked; evaluate peer verification per version and consider a dedicated CA for the Cluster if needed.
 
-### 7.5. Cluster-aware client phải kiểm tra TLS trên mọi node
+### 7.5. Cluster-aware clients must verify TLS on every node
 
 ~~~mermaid
 sequenceDiagram
@@ -480,26 +480,26 @@ sequenceDiagram
     participant B as Redis B / TLS
     J->>A: TLS handshake + GET key
     A-->>J: MOVED slot B
-    J->>B: TLS handshake tới B
-    B-->>J: Xác minh cert B và xử lý GET
+    J->>B: TLS handshake to B
+    B-->>J: Verify B's cert and handle GET
 ~~~
 
-Nếu A có certificate hợp lệ nhưng B không có SAN đúng hoặc B chỉ lắng nghe plaintext, Java có thể kết nối seed thành công rồi thất bại khi gặp **MOVED** đến B. Đừng kết luận Redis Cluster mất key khi thực tế là lỗi peer verification ở node đích.
+If A has a valid certificate yet B lacks a matching SAN or only listens plaintext, Java can connect to the seed cleanly and then fail on **`MOVED`** to B. Do not conclude Redis Cluster lost keys when the real issue is peer verification on the target node.
 
-### 7.6. Tác động lên resharding và failover
+### 7.6. Impact on resharding and failover
 
-Trong lúc resharding, Redis client có thể nhận **MOVED/ASK** và mở kết nối TLS tới node mới. Trong failover, replica được promote có thể bắt đầu phục vụ client như primary. Vì vậy:
+During resharding, clients receive **`MOVED`/`ASK`** and open TLS connections to new nodes. During failover, a promoted replica begins serving clients as primary. Therefore:
 
-1. Trước migration, kiểm tra TLS trên **tất cả** primary/replica.
-2. Sau migration, thử routing tới mọi slot owner, không chỉ một key.
-3. Khi failover, kiểm tra connection recovery, certificate của primary mới, replication TLS của node đổi role.
-4. Không retry thao tác không idempotent một cách mù quáng khi mất phản hồi do TLS reconnect.
+1. Before migration, verify TLS on **all** primaries and replicas.
+2. After migration, test routing across all slot owners, not just one key.
+3. During failover, test connection recovery, the new primary's certificate, and replication TLS on role-swapped nodes.
+4. Never blindly retry non-idempotent operations when replies drop during TLS reconnects.
 
-TLS giúp bảo vệ traffic và xác thực peer, **không cung cấp transaction nguyên tử xuyên nhiều primary hoặc bảo đảm mọi ghi đã ACK tồn tại sau failover**.
+TLS secures traffic and peer identity; **it does not provide atomic cross-primary transactions or guarantee all ACKed writes survive failover**.
 
-### 7.7. Redis Cluster và quản trị key/slot
+### 7.7. Redis Cluster and key/slot administration
 
-Các lệnh quan sát:
+Inspection commands:
 
 ~~~bash
 redis-cli --tls --cacert /etc/redis/tls/ca.crt \
@@ -513,78 +513,78 @@ redis-cli --tls --cacert /etc/redis/tls/ca.crt \
   -h redis-node-a.internal -p 6379 CLUSTER SHARDS
 ~~~
 
-Đối với Redis Cluster nhiều node, **CLUSTER INFO** từ một node chỉ là góc nhìn tại thời điểm đó. Khi có lỗi TLS/cluster bus, đối chiếu log và trạng thái từ nhiều node, network reachability, certificate validity và slot coverage.
+In multi-node Redis Cluster, **`CLUSTER INFO`** from one node reflects only that node's point-in-time view. For TLS/cluster bus errors, compare logs and state across multiple nodes alongside network reachability, cert validity, and slot coverage.
 
-## 8. Sentinel và proxy: những kênh dễ bị bỏ sót
+## 8. Sentinel and proxies: channels easily overlooked
 
-### 8.1. Sentinel có hành vi TLS riêng
+### 8.1. Sentinel has dedicated TLS behavior
 
-Redis Sentinel sử dụng cơ chế networking của Redis, nhưng **tls-replication** còn liên quan việc Sentinel kết nối tới Redis primary và những Sentinel khác. Tài liệu chính thức mô tả rằng khi Sentinel dùng TLS, cấu hình **tls-replication** quyết định các kết nối Sentinel ra ngoài sử dụng TLS và cách listener Sentinel được cấu hình tương ứng.
+Redis Sentinel reuses Redis networking, yet **`tls-replication`** also governs how Sentinel connects to Redis primaries and other Sentinels. Official documentation specifies that under Sentinel TLS, **`tls-replication`** controls whether Sentinel uses TLS for outgoing connections and how Sentinel listeners align accordingly.
 
-Nếu chuyển Redis primary/replica sang TLS-only mà không cập nhật Sentinel:
+Switching Redis primary/replica to TLS-only without updating Sentinel causes:
 
-- Sentinel có thể không kết nối tới Redis primary.
-- Monitoring/automatic failover bị suy giảm hoặc không hoạt động.
-- Java Sentinel client nhận endpoint mới nhưng kết nối bằng plaintext/CA sai.
+- Sentinel unable to reach Redis primary.
+- Degraded or broken monitoring and automatic failover.
+- Java Sentinel clients receiving new endpoints yet connecting with plaintext or wrong CA.
 
-Hãy chạy một **failover drill Sentinel** trong staging với đúng TLS/ACL/bind/port/certificates, không chỉ kiểm tra một PING.
+Run a **Sentinel failover drill** in staging with the exact TLS/ACL/bind/port/certificates, not just a single `PING`.
 
-### 8.2. Service discovery và advertised endpoints
+### 8.2. Service discovery and advertised endpoints
 
-Java có thể lấy master address từ Sentinel hoặc từ Cluster topology. Nếu endpoint mới dùng IP/DNS không có trong server certificate SAN, TLS hostname verification sẽ thất bại. Cần thiết kế trước:
+Java can fetch the master address from Sentinel or Cluster topology. If the new endpoint uses an IP/DNS absent from the server certificate SAN, TLS hostname verification fails. Design ahead:
 
 ~~~text
-discovery endpoint -> địa chỉ Redis thực -> SAN tương ứng -> client trust
+discovery endpoint -> actual Redis address -> matching SAN -> client trust
 ~~~
 
-Một cấu hình certificate đúng với **redis-service.internal** chưa chắc đúng khi Sentinel trả **redis-node-b.internal** hoặc một IP pod khác.
+A certificate matching **`redis-service.internal`** may fail when Sentinel returns **`redis-node-b.internal`** or a pod IP.
 
-### 8.3. Proxy/load balancer: biết vị trí termination
+### 8.3. Proxy/load balancer: know where termination happens
 
-Các lựa chọn:
+Options:
 
-| Mô hình | Ưu điểm | Rủi ro |
+| Pattern | Advantages | Risks |
 | --- | --- | --- |
-| Java TLS trực tiếp Redis | Ít chặng, rõ peer | Java cần reachability và trust cho mọi node |
-| TLS tới proxy, TLS tới Redis | Có thể tập trung routing và bảo vệ mỗi chặng | Quản lý hai bộ session/certificate/trust |
-| TLS tới proxy, plaintext tới Redis | Đơn giản hơn downstream | Đoạn sau proxy không được TLS bảo vệ |
-| mTLS service mesh | Có cơ chế identity/rotation tập trung nếu triển khai đúng | Phải hiểu liệu Redis và cluster bus thực sự được mã hóa hay chỉ app port |
+| Java TLS directly to Redis | Fewer hops, clear peer | Java needs reachability and trust for all nodes |
+| TLS to proxy, TLS to Redis | Centralized routing, both hops protected | Managing two sets of sessions/certs/trust |
+| TLS to proxy, plaintext to Redis | Simpler downstream | Post-proxy hop lacks TLS protection |
+| mTLS service mesh | Centralized identity/rotation when properly deployed | Must verify whether Redis and cluster bus are truly encrypted, not just app ports |
 
-Với Cluster, **proxy không hiểu Redis Cluster protocol** có thể làm MOVED/ASK trỏ tới địa chỉ Redis mà client không thể truy cập. Không đặt một TCP load balancer bất kỳ phía trước sáu node rồi mặc định Redis Cluster trở thành một endpoint duy nhất với transaction/route đúng.
+For Cluster, **a proxy unaware of the Redis Cluster protocol** can leave `MOVED`/`ASK` pointing to Redis addresses unreachable by clients. Never drop an arbitrary TCP load balancer in front of six nodes assuming Redis Cluster becomes a single endpoint with intact transactions/routing.
 
-### 8.4. TLS và firewall phải đi cùng nhau
+### 8.4. TLS and firewalls must work together
 
-TLS không biện minh việc mở cổng Redis/cluster bus ra toàn Internet. Cần:
+TLS does not justify opening Redis/cluster bus ports to the entire Internet. You must:
 
-- Giới hạn nguồn IP/subnet/VPC/security group/NetworkPolicy.
-- Chỉ cho phép cổng cần thiết giữa application, node và hệ giám sát.
-- Không để endpoint mặc định với ACL rộng và password mẫu.
-- Audit thay đổi firewall/allowlist và giám sát kết nối không mong muốn.
-- Đảm bảo secret/certificates không bị công bố qua logs, diagnostic bundles hoặc container image.
+- Restrict source IPs/subnets/VPCs/security groups/NetworkPolicies.
+- Permit only required ports among applications, nodes, and monitoring.
+- Avoid default endpoints with broad ACLs and sample passwords.
+- Audit firewall/allowlist changes and monitor unexpected connections.
+- Keep secrets/certificates out of logs, diagnostic bundles, and container images.
 
-## 9. Thực hành TLS-only và mTLS bằng Redis standalone cô lập
+## 9. Hands-on TLS-only and mTLS with an isolated standalone Redis
 
-### 9.1. Phạm vi an toàn
+### 9.1. Safety scope
 
-Lab này **chỉ dành cho máy thử nghiệm** có Redis Server và redis-cli được build với TLS, OpenSSL và shell kiểu Bash/Linux/WSL. Không cần internet, không dùng certificate production và không sửa cặp file Redis module nào ngoài tài liệu đang được viết.
+This lab is **strictly for a test machine** equipped with TLS-enabled Redis Server and `redis-cli`, OpenSSL, and a Bash/Linux/WSL shell. No Internet is needed, no production certs are used, and no Redis module files are modified outside this guide.
 
-Chúng ta sẽ tạo **CA ngắn hạn**, một certificate server có **SAN=localhost**, một certificate client, chạy Redis TLS-only tại **127.0.0.1:6387** và kiểm tra mTLS bằng redis-cli.
+We will generate a **short-lived CA**, a server cert with **`SAN=localhost`**, a client cert, run TLS-only Redis on **`127.0.0.1:6387`**, and test mTLS with `redis-cli`.
 
-**Giới hạn quan trọng:** private key trong lab được tạo không mã hóa để Redis/redis-cli đọc không tương tác. Nó phải nằm trong thư mục test chỉ user hiện tại truy cập, **không** được đưa vào repository, container image, backup công khai hoặc tái sử dụng cho production. Mọi triển khai thật cần PKI và secret management của tổ chức.
+**Important boundary:** lab private keys are generated unencrypted so Redis/`redis-cli` can read them non-interactively. Keep them in a test directory accessible only to the current user; **never** place them in repositories, container images, public backups, or reuse them in production. Real deployments require organizational PKI and secret management.
 
-### 9.2. Tạo thư mục riêng, không chạm Redis đang chạy
+### 9.2. Create a private directory without touching running Redis
 
 ~~~bash
-# Bash/Linux/WSL, chạy trên máy lab, không chạy trên production.
+# Bash/Linux/WSL, run on a lab machine, never on production.
 umask 077
 LAB="$(mktemp -d /tmp/redis-security-005.XXXXXX)"
-echo "Thư mục lab: $LAB"
+echo "Lab directory: $LAB"
 cd "$LAB" || exit 1
 ~~~
 
-Ghi nhớ giá trị đường dẫn **LAB** được in ra để dùng với terminal thứ hai khi cần. Không xóa một thư mục bất kỳ trùng tên nếu không xác minh quyền sở hữu và dữ liệu bên trong.
+Note the printed **`LAB`** path for a second terminal if needed. Never delete an arbitrary directory with a similar name without verifying ownership and contents.
 
-### 9.3. Tạo CA ngắn hạn
+### 9.3. Create a short-lived CA
 
 ~~~bash
 openssl genpkey -algorithm RSA \
@@ -598,9 +598,9 @@ openssl req -x509 -new -sha256 \
   -out ca.crt
 ~~~
 
-Trong PKI thật, **CA private key không nên nằm cùng máy ứng dụng/Redis**. Ở đây đặt trong thư mục tạm chỉ để học quy trình, với quyền hạn hạn chế do umask. Không sao chép **ca.key** sang Redis node hoặc Java client production.
+In real PKI, **the CA private key must never reside on application/Redis servers**. It sits in a temp dir here solely to learn the workflow, with restricted permissions via `umask`. Never copy **`ca.key`** to production Redis nodes or Java clients.
 
-### 9.4. Tạo certificate server có SAN phù hợp
+### 9.4. Create a server certificate with proper SAN
 
 ~~~bash
 openssl genpkey -algorithm RSA \
@@ -622,9 +622,9 @@ openssl x509 -req -sha256 -days 2 \
   -out server.crt
 ~~~
 
-Vì redis-cli sẽ kết nối tới **localhost**, SAN DNS:localhost cho phép kiểm tra danh tính server. SAN IP:127.0.0.1 hỗ trợ trường hợp dùng IP ở nơi client xử lý hostname verification theo IP. **CN một mình không nên được dùng thay SAN** trong PKI hiện đại.
+Because `redis-cli` connects to **`localhost`**, `SAN DNS:localhost` enables server identity verification. `SAN IP:127.0.0.1` supports cases where clients connect by IP and validate IP SANs. **CN alone must not substitute for SAN** in modern PKI.
 
-### 9.5. Tạo certificate client cho mTLS
+### 9.5. Create a client certificate for mTLS
 
 ~~~bash
 openssl genpkey -algorithm RSA \
@@ -646,9 +646,9 @@ openssl x509 -req -sha256 -days 2 \
   -out client.crt
 ~~~
 
-Certificate client đã được CA lab ký và chứa EKU clientAuth. Redis sẽ kiểm tra cert đó khi **tls-auth-clients yes**. Một certificate client hợp lệ **không tự cho phép** lệnh CONFIG/FLUSHALL nếu ACL tương ứng bị hạn chế.
+The client certificate is signed by the lab CA and carries `EKU clientAuth`. Redis verifies it when **`tls-auth-clients yes`**. A valid client certificate **does not grant** `CONFIG`/`FLUSHALL` if the corresponding ACL restricts them.
 
-### 9.6. Kiểm tra certificate trước khi chạy Redis
+### 9.6. Inspect certificates before starting Redis
 
 ~~~bash
 openssl verify -CAfile ca.crt server.crt
@@ -660,14 +660,14 @@ openssl x509 -in server.crt -noout -text
 openssl x509 -in client.crt -noout -subject -issuer -dates
 ~~~
 
-Trong output server, tìm **X509v3 Subject Alternative Name** chứa localhost và 127.0.0.1; kiểm tra thời hạn chỉ có hai ngày và CA trùng với lab. **openssl verify** xác minh chain, không thay cho bước xác minh hostname đúng như Java/redis-cli khi kết nối.
+In the server output, look for **`X509v3 Subject Alternative Name`** listing `localhost` and `127.0.0.1`; check the two-day validity and matching lab CA. **`openssl verify`** checks the chain; it does not replace hostname verification performed by Java/`redis-cli` during connection.
 
-### 9.7. Chạy Redis TLS-only trong lab
+### 9.7. Start TLS-only Redis in the lab
 
-Trước khi mở port 6387, xác nhận **không có dịch vụ khác đang sử dụng port**. Trong terminal đã export LAB:
+Before opening port 6387, confirm **no other service uses that port**. In the terminal with `LAB` exported:
 
 ~~~bash
-# Chỉ chạy trên Redis lab đã kiểm tra port 6387 trống.
+# Run only on a Redis lab after confirming port 6387 is free.
 redis-server \
   --bind 127.0.0.1 \
   --protected-mode yes \
@@ -685,11 +685,11 @@ redis-server \
   --daemonize yes
 ~~~
 
-**port 0** vô hiệu Redis plaintext listener, **tls-port 6387** mở TLS. Vì bind localhost, endpoint không phục vụ từ host khác theo cấu hình lab. Snapshot/AOF được tắt để dữ liệu test không lưu bền, **không** áp dụng mẫu đó cho state nghiệp vụ.
+**`port 0`** disables the Redis plaintext listener, **`tls-port 6387`** opens TLS. Bound to localhost, the endpoint does not serve external hosts per lab setup. Snapshots/AOF are disabled so test data is non-persistent—**never** apply that pattern to business state.
 
-Nếu Redis không khởi động, kiểm tra phiên bản có TLS, quyền đọc key/cert, port conflict và log **redis.log trong đúng thư mục lab**; không bật port plaintext để lách handshake một cách mù quáng.
+If Redis fails to start, check whether your binary has TLS, cert/key read permissions, port conflicts, and **`redis.log` inside the exact lab directory**; never re-enable a plaintext port to blindly bypass handshake issues.
 
-### 9.8. Kiểm tra redis-cli có client certificate
+### 9.8. Test redis-cli with a client certificate
 
 ~~~bash
 redis-cli -h localhost -p 6387 \
@@ -710,21 +710,21 @@ redis-cli -h localhost -p 6387 \
   GET lab:security:005:sample
 ~~~
 
-Kỳ vọng lần lượt **PONG**, **OK** và **encrypted**. Lưu ý đây là **String value được truyền qua TLS**, không phải Redis lưu value đã mã hóa bên trong RAM; GET sẽ trả plaintext cho client đã được phép truy cập.
+Expect **`PONG`**, **`OK`**, and **`encrypted`**. Note this is a **String value transmitted over TLS**, not Redis storing encrypted values in RAM; `GET` returns plaintext to authorized clients.
 
-### 9.9. Kiểm tra trường hợp thiếu client certificate
+### 9.9. Test missing client certificate
 
 ~~~bash
-# Cố ý THIẾU --cert/--key để quan sát yêu cầu mTLS của lab.
+# Intentionally OMIT --cert/--key to observe the lab's mTLS requirement.
 redis-cli -h localhost -p 6387 \
   --tls --cacert "$LAB/ca.crt" PING
 ~~~
 
-Với **tls-auth-clients yes**, handshake thường bị từ chối vì client không trình cert, trước cả khi Redis xử lý PING. Đây là kết quả mong đợi của test **negative path**. Không dùng **--insecure** hay **tls-auth-clients no** để “chữa lỗi” mà không hiểu chính sách xác thực.
+With **`tls-auth-clients yes`**, the handshake is typically rejected because the client presented no cert, before Redis even processes `PING`. This is the expected **`negative path`** test result. Never use **`--insecure`** or **`tls-auth-clients no`** to "fix" it without understanding the auth policy.
 
-Nếu trường hợp thiếu cert vẫn hoạt động, kiểm tra bạn đang kết nối đúng server/port/config và log TLS. Đừng mặc định mọi managed Redis có chính sách mTLS giống Redis Open Source tự quản trị.
+If the missing-cert test still succeeds, verify you hit the right server/port/config and check TLS logs. Never assume managed Redis enforces mTLS identically to self-managed Redis Open Source.
 
-### 9.10. Dùng OpenSSL quan sát handshake và verify server
+### 9.10. Use OpenSSL to observe handshake and server verification
 
 ~~~bash
 openssl s_client \
@@ -736,11 +736,11 @@ openssl s_client \
   -key "$LAB/client.key"
 ~~~
 
-Quan sát certificate chain, TLS version, cipher suite và **Verify return code**; thoát bằng đóng phiên. **s_client kết nối TLS không đồng nghĩa đã gửi Redis AUTH hoặc đã đọc dữ liệu Redis thành công**.
+Inspect the certificate chain, TLS version, cipher suite, and **`Verify return code`**; exit by closing the session. **`s_client` establishing TLS does not mean Redis AUTH was sent or Redis data can be read.**
 
-Trong production, lấy thông tin peer/certificate bằng cơ chế giám sát hoặc công cụ được phép. Không chạy nhiều vòng handshake synthetic quá dày làm cạn connection slot.
+In production, gather peer/certificate info via approved monitoring or tools. Never hammer endpoints with tight synthetic handshake loops that exhaust connection slots.
 
-### 9.11. Dừng và dọn lab đúng phạm vi
+### 9.11. Stop and clean up the lab within scope
 
 ~~~bash
 redis-cli -h localhost -p 6387 \
@@ -749,52 +749,52 @@ redis-cli -h localhost -p 6387 \
   SHUTDOWN NOSAVE
 ~~~
 
-Đợi tiến trình Redis lab đã thoát; chỉ khi chắc chắn **LAB** là đường dẫn vừa được mktemp tạo và không có dữ liệu cần giữ mới tự xóa thư mục này bằng công cụ quản lý file của bạn.
+Wait for the lab Redis process to exit; only once certain **`LAB`** is the exact path created by `mktemp` and holds nothing to preserve should you remove that directory with your file tool.
 
-**Không** dùng FLUSHALL/FLUSHDB, không xóa certificate/volume của Redis production và không dùng lại CA test hai ngày này làm CA tin cậy trong môi trường thật.
+**Never** run `FLUSHALL`/`FLUSHDB`, delete production Redis certs/volumes, or reuse this two-day test CA as a trusted CA in real environments.
 
-## 10. Kiểm tra kết nối TLS cho replication và Cluster mà không tạo cảm giác an toàn giả
+## 10. Verifying TLS for replication and Cluster without creating false confidence
 
-### 10.1. Vì sao chỉ một PING không đủ?
+### 10.1. Why one PING is not enough
 
-Kết quả PONG từ client chứng minh một đường Java/redis-cli → Redis listener đang hoạt động. Nó **không** chứng minh:
+Receiving `PONG` from a client proves one `Java`/`redis-cli` → Redis listener path works. It **does not** prove:
 
-- Replica đang dùng TLS ra primary.
-- Cluster bus đã dùng TLS.
-- Sentinel có TLS.
-- Mọi node sau failover có cert và trust hợp lệ.
-- Không còn listener plaintext.
+- Replicas use TLS toward the primary.
+- The Cluster bus uses TLS.
+- Sentinel has TLS.
+- Every node post-failover has valid certs and trust.
+- No plaintext listeners remain.
 
-Vì vậy, nên thiết kế test theo **ma trận đường truyền**.
+Design tests using a **transport matrix**.
 
-### 10.2. Ma trận kiểm thử luồng
+### 10.2. Flow test matrix
 
-| Luồng | Test dương tính | Test âm tính/giới hạn |
+| Flow | Positive test | Negative/boundary test |
 | --- | --- | --- |
-| Java → primary | GET/SET qua TLS + peer verify + ACL | Sai CA/SAN hoặc thiếu client cert phải fail |
-| redis-cli → primary | --tls + cacert (+ cert/key) trả PONG | Plaintext tới TLS-only không hoạt động |
-| Replica → primary | **master_link_status:up**, replication offset tiến lên khi ghi | Không bật tls-replication hoặc trust sai làm link fail |
-| Cluster bus A ↔ B | Cluster hội tụ, slot coverage và cluster_state ổn định với tls-cluster yes | Một node trust sai không thể tham gia đúng |
-| Cluster client redirect | Key thuộc node B vẫn đọc được qua TLS sau MOVED/ASK | Cert B sai SAN gây handshake fail |
-| Sentinel → primary | Sentinel thấy node/mode, failover drill được phép | Thiếu tls-replication làm detection/failover lỗi |
-| Exporter/backup job → Redis | Metric/job chạy với TLS/ACL đúng | Job plaintext cũ không thể kết nối |
+| Java → primary | `GET`/`SET` over TLS + peer verify + ACL | Wrong CA/SAN or missing client cert must fail |
+| `redis-cli` → primary | `--tls` + cacert (+ cert/key) returns `PONG` | Plaintext to TLS-only fails |
+| Replica → primary | **`master_link_status:up`**, replication offset advances on writes | Omitting `tls-replication` or wrong trust fails link |
+| Cluster bus A ↔ B | Cluster converges, slot coverage and `cluster_state` stable with `tls-cluster yes` | Node with wrong trust cannot join properly |
+| Cluster client redirect | Keys on node B remain readable over TLS after `MOVED`/`ASK` | Wrong SAN on cert B causes handshake failure |
+| Sentinel → primary | Sentinel sees node/mode, failover drill succeeds | Missing `tls-replication` breaks detection/failover |
+| Exporter/backup job → Redis | Metrics/jobs run with proper TLS/ACL | Legacy plaintext job cannot connect |
 
-Không kích hoạt lỗi thật trên production để kiểm chứng các trường hợp âm tính; thực hiện ở staging và dùng certificates test.
+Never induce real failures in production to test negative cases; run those in staging using test certificates.
 
-### 10.3. Cấu hình replication lab hai node — sơ đồ, không cần chạy trên production
+### 10.3. Two-node replication lab blueprint — schematic, do not run on production
 
 ~~~text
 Primary TLS listener   : localhost:6387
 Replica TLS listener   : localhost:6388
 Replica outgoing       : tls-replication yes
 Replica target         : localhost:6387
-Certificates           : CA riêng của lab
-Security policy        : mTLS + Redis ACL phù hợp
+Certificates           : Dedicated lab CA
+Security policy        : mTLS + appropriate Redis ACL
 ~~~
 
-Một replica cần **certificate và key riêng** đủ điều kiện trình khi nó làm TLS client. Trong lab một máy, SAN localhost có thể dùng cho các peer kết nối qua localhost; trong production phải có certificate tương ứng tên thực tế của từng node.
+A replica needs its **own certificate and key** qualified to present when acting as a TLS client. In a single-machine lab, `SAN localhost` works for peers connecting over `localhost`; in production, every node needs certificates matching its actual names.
 
-Để quan sát replica đã kết nối:
+To observe the connected replica:
 
 ~~~bash
 redis-cli --tls --cacert /path/ca.crt \
@@ -802,25 +802,25 @@ redis-cli --tls --cacert /path/ca.crt \
   -h replica.internal -p 6379 INFO replication
 ~~~
 
-**master_link_status:up** và offset/lag đi đúng chiều là evidence cho replication; dùng **tcpdump/Wireshark chỉ trong phạm vi được phép** nếu cần xác minh bytes trên wire. Không ghi capture chứa payload nhạy cảm ra nơi thiếu kiểm soát, nhất là khi có giai đoạn còn plaintext.
+**`master_link_status:up`** and advancing offset/lag are replication evidence; use **`tcpdump`/Wireshark only within authorized scope** if verifying bytes on the wire. Never store packet captures containing sensitive payloads in uncontrolled locations, especially during plaintext transition phases.
 
-### 10.4. Chứng minh Cluster bus đang dùng TLS cần cả cấu hình và quan sát
+### 10.4. Proving Cluster bus uses TLS requires both config and observation
 
-Một Cluster đang **cluster_state:ok** có thể sử dụng cluster bus plaintext trong một số phiên bản/cấu hình. Do đó muốn chứng minh bảo vệ bus:
+A Cluster reporting **`cluster_state:ok`** can still run a plaintext cluster bus in certain versions/configs. To prove bus protection:
 
-1. Kiểm tra Redis version/build TLS.
-2. Xác minh **tls-cluster yes** trên mọi node theo phương pháp quản trị được phép.
-3. Kiểm tra certificate/CA và các node đã thực sự có TLS connectivity.
-4. Kiểm tra log/telemetry lúc node join và failover/reshard trong staging.
-5. Xác minh không có đường cluster bus plaintext được vô tình cho phép.
+1. Verify Redis version/TLS build.
+2. Verify **`tls-cluster yes`** on every node via authorized admin methods.
+3. Verify certs/CAs and actual peer TLS connectivity.
+4. Check logs/telemetry during node join and staging failover/reshard.
+5. Verify no plaintext cluster bus path is accidentally permitted.
 
-Không dùng việc GET/SET thành công qua TLS để khẳng định bus nội bộ đã bảo mật; client port và bus port là hai transport khác nhau.
+Never treat successful `GET`/`SET` over TLS as proof the internal bus is secured; client port and bus port are separate transports.
 
-## 11. Java Lettuce: rediss://, truststore, mTLS và Redis Cluster
+## 11. Java Lettuce: rediss://, truststore, mTLS, and Redis Cluster
 
-### 11.1. Bật TLS không đồng nghĩa đã cấu hình trust đúng
+### 11.1. Enabling TLS does not mean trust is configured right
 
-Lettuce là Java client hỗ trợ Redis standalone, Sentinel, Cluster, pipelining và asynchronous API. Với Redis TLS, một RedisURI thường được tạo bằng:
+Lettuce is a Java client supporting Redis standalone, Sentinel, Cluster, pipelining, and async APIs. With Redis TLS, a `RedisURI` is commonly built via:
 
 ~~~java
 RedisURI uri = RedisURI.Builder.redis("redis.internal.example", 6379)
@@ -829,17 +829,17 @@ RedisURI uri = RedisURI.Builder.redis("redis.internal.example", 6379)
         .build();
 ~~~
 
-Hoặc dùng URI scheme:
+Or via URI scheme:
 
 ~~~text
 rediss://redis.internal.example:6379
 ~~~
 
-**rediss://** biểu thị Redis over TLS; **redis://** là kết nối plaintext thông thường. Nhưng chỉ thêm chữ **s** không bảo đảm thành công nếu client chưa tin CA nội bộ, hostname không nằm trong SAN hoặc server yêu cầu mTLS mà Java chưa có client certificate/key.
+**`rediss://`** denotes Redis over TLS; **`redis://`** is ordinary plaintext. Simply adding **`s`** does not guarantee success if the client does not yet trust the internal CA, the hostname is missing from the SAN, or the server requires mTLS without Java having a client certificate/key.
 
-### 11.2. Java demo mTLS sử dụng PEM và Lettuce SslOptions
+### 11.2. Java mTLS demo using PEM and Lettuce SslOptions
 
-Với Lettuce hiện đại có **SslOptions.Builder.trustManager(...)** và **keyManager(...)**, có thể chỉ định CA và client certificate/key PEM:
+Modern Lettuce provides **`SslOptions.Builder.trustManager(...)`** and **`keyManager(...)`**, accepting PEM CA and client cert/key files:
 
 ~~~java
 import io.lettuce.core.ClientOptions;
@@ -856,7 +856,7 @@ public final class RedisTlsLettuceDemo {
     private RedisTlsLettuceDemo() {}
 
     public static void main(String[] args) {
-        // Đặt đường dẫn tới đúng thư mục lab do mktemp tạo.
+        // Point to the exact lab directory created by mktemp.
         String lab = System.getenv("REDIS_TLS_LAB_DIR");
         if (lab == null || lab.isBlank()) {
             throw new IllegalArgumentException(
@@ -897,24 +897,24 @@ public final class RedisTlsLettuceDemo {
 }
 ~~~
 
-Ví dụ này chỉ dành cho **Redis standalone TLS lab ở mục 9** với certificate từ lab, dùng **Lettuce 6.x/7.x có các API được nêu**. Tệp client.key do **openssl genpkey** tạo thường ở dạng PKCS#8 PEM phù hợp với **keyManager** theo Javadoc; nếu PKI tổ chức dùng định dạng khác/khóa được mã hóa, cần chuyển hoặc cấu hình đúng.
+This example is strictly for the **standalone TLS lab in Section 9** with lab certs, targeting **Lettuce 6.x/7.x providing these APIs**. `client.key` created by **`openssl genpkey`** is typically PKCS#8 PEM matching **`keyManager`** per Javadoc; if your PKI uses another format or encrypted keys, convert or configure accordingly.
 
-Để chạy trong môi trường build Java riêng, đặt **REDIS_TLS_LAB_DIR** bằng thư mục vừa tạo, giữ cert/key/trust được bảo vệ. Không log key material hoặc gắn private key vào JAR. Không chạy Gradle hoặc chỉnh dependency của module bài học này.
+To run in a separate Java build environment, set **`REDIS_TLS_LAB_DIR`** to the directory created above, keeping certs/keys/trust protected. Never log key material or bundle private keys into JARs. Do not run Gradle or edit dependencies of this lesson module.
 
-### 11.3. Khi dùng Java keystore/truststore PKCS12
+### 11.3. When using Java PKCS12 keystores/truststores
 
-Trong production, nhiều tổ chức cấp cert/key trong dạng PEM nhưng Java platform dùng **PKCS12/JKS**. Một đường khác là:
+In production, many organizations issue certs/keys as PEM while Java platforms use **PKCS12/JKS**. Another pattern is:
 
 ~~~text
 Redis server certificate -> Java truststore
 Java client certificate + private key -> Java keystore
 ~~~
 
-Chuyển định dạng trong môi trường được cấp phép:
+Convert formats in an authorized environment:
 
 ~~~bash
-# Chỉ minh họa: tạo keystore PKCS12 client.
-# OpenSSL sẽ yêu cầu mật khẩu bảo vệ file output.
+# Illustrative only: create client PKCS12 keystore.
+# OpenSSL will prompt for a password protecting the output file.
 openssl pkcs12 -export \
   -in /secure/client.crt \
   -inkey /secure/client.key \
@@ -922,11 +922,11 @@ openssl pkcs12 -export \
   -name redis-client
 ~~~
 
-Truststore có thể được tạo bằng **keytool -importcert** và tham chiếu trong SslOptions hoặc JVM trust settings theo chính sách tổ chức. Không hardcode password truststore/keystore vào code hoặc commit chúng vào source control. Đặt secret qua credential provider/secret store và xoay vòng theo quy trình.
+The truststore can be built with **`keytool -importcert`** and referenced in `SslOptions` or JVM trust settings per policy. Never hardcode truststore/keystore passwords in code or commit them to source control. Load secrets via a credential provider/secret store and rotate per procedure.
 
-**Không trộn truststore với keystore:** truststore chứa CA đáng tin để **kiểm tra peer**, keystore thường chứa identity private key/certificate của client để **trình lên server**.
+**Never confuse truststore and keystore:** the truststore holds trusted CAs to **verify peers**, while the keystore holds the client's identity private key/certificate to **present to the server**.
 
-### 11.4. Một ví dụ cấu hình SslOptions với keystore/truststore
+### 11.4. Example SslOptions configuration with keystore/truststore
 
 ~~~java
 SslOptions options = SslOptions.builder()
@@ -941,16 +941,16 @@ SslOptions options = SslOptions.builder()
         .build();
 ~~~
 
-Đoạn trên là **mẫu cấu hình**, trong đó **secretProvider** là đối tượng ứng dụng tự định nghĩa và hai phương thức trả mật khẩu theo overload API của phiên bản Lettuce. Không sao chép thành một lớp Java độc lập rồi kỳ vọng compile nếu chưa tạo secret provider và kiểm tra constructor/overloads phiên bản đang dùng.
+This snippet is a **configuration pattern**, where **`secretProvider`** is an app-defined object whose two methods return passwords matching your Lettuce version's API overloads. Do not copy it as a standalone Java class expecting compilation without implementing `secretProvider` and checking constructor/overload signatures.
 
-Khi cần ví dụ độc lập có thể biên dịch, dùng ví dụ **PEM trustManager/keyManager** ở mục 11.2. Tránh sử dụng **.withVerifyPeer(false)** để vượt qua lỗi PKIX/hostname; đó là bỏ một lớp kiểm tra danh tính server.
+When you need a standalone compilable example, use the **PEM `trustManager`/`keyManager`** example in Section 11.2. Avoid using **`.withVerifyPeer(false)`** to bypass PKIX/hostname failures; that drops server identity verification.
 
-### 11.5. ACL credentials trong Lettuce
+### 11.5. ACL credentials in Lettuce
 
-Nếu Redis có ACL user riêng:
+If Redis has dedicated ACL users:
 
 ~~~java
-// Lấy từ Secret Manager; không hardcode password production.
+// Fetch from Secret Manager; never hardcode production passwords.
 char[] password = redisCredentialProvider.getPassword();
 
 RedisURI uri = RedisURI.Builder
@@ -961,11 +961,11 @@ RedisURI uri = RedisURI.Builder
         .build();
 ~~~
 
-**redisCredentialProvider** là API giả định của hệ thống, không phải class Lettuce sẵn có. Ví dụ chỉ minh họa vị trí tích hợp, cần đối chiếu overload và lifecycle secret trong phiên bản cụ thể. Trên server TLS, AUTH/ACL command được bảo vệ trên đường truyền TLS; Redis vẫn kiểm tra quyền command/key sau khi connection đã established.
+**`redisCredentialProvider`** is a hypothetical system API, not a built-in Lettuce class. The example illustrates integration placement; verify overloads and secret lifecycle in your exact version. On a TLS server, `AUTH`/ACL commands travel protected inside TLS; Redis still checks command/key privileges once the connection is established.
 
-### 11.6. Cluster-aware Java client với TLS
+### 11.6. Cluster-aware Java client with TLS
 
-Redis Cluster phải dùng **RedisClusterClient** để định tuyến theo slot:
+Redis Cluster must use **`RedisClusterClient`** for slot-based routing:
 
 ~~~java
 import io.lettuce.core.RedisURI;
@@ -987,143 +987,143 @@ try (StatefulRedisClusterConnection<String, String> conn =
 }
 ~~~
 
-Trong code production, cấu hình **SslOptions/CA/mTLS/ACL** của cluster client trước khi connect, như nguyên tắc của standalone. Mỗi node trong topology có thể được kết nối sau redirect, do đó server certificate của **mọi node** phải tương thích hostnames/IPs được quảng bá.
+In production code, configure **`SslOptions`/CA/mTLS/ACL** on `clusterClient` before connecting, following standalone principles. Every node in the topology may be dialed after redirects, so **every node's** server cert must match advertised hostnames/IPs.
 
-Mẫu chỉ minh họa cách tạo RedisClusterClient với TLS; không giả định ví dụ seed chưa có SslOptions riêng sẽ kết nối thành công với **CA nội bộ/mTLS**. Sử dụng cách cấu hình tương ứng với ví dụ 11.2 cho Cluster trước khi gọi connect.
+This snippet only illustrates creating `RedisClusterClient` with TLS; do not expect the bare seed example without custom `SslOptions` to connect against an **internal CA/mTLS**. Apply the Section 11.2 configuration pattern for Cluster before calling `connect`.
 
-### 11.7. Topology refresh và reconnect khi certificate thay đổi
+### 11.7. Topology refresh and reconnect when certificates change
 
-Một kết nối TLS đang mở có thể tiếp tục tồn tại sau khi file certificate được thay trên disk tùy cơ chế reload/connection lifecycle. Đừng mặc định tất cả Java connections được cập nhật tức thì.
+An open TLS connection can remain alive after certificate files change on disk depending on reload/connection lifecycle behavior. Never assume all Java connections update instantaneously.
 
-Trong quá trình rotation cần kiểm tra:
+During rotation, verify:
 
-- Certificate mới được Redis/proxy nạp theo phương pháp phiên bản hỗ trợ.
-- Java TLS trust material được cập nhật và **new connections** dùng phiên bản mới.
-- Node mới được Client Cluster discovery vẫn có certificate phù hợp.
-- Connection pool/reconnect/backoff không tạo storm khi certificate cũ hết hạn.
-- Client không vô hiệu hóa hostname verification khi topology đổi IP.
+- New certificates are loaded by Redis/proxies per version-supported methods.
+- Java TLS trust material updates and **new connections** use the new version.
+- Newly discovered Cluster nodes present valid certificates.
+- Connection pools/reconnect/backoff do not trigger storms when old certs expire.
+- The client does not disable hostname verification if topology IPs shift.
 
-Đặc biệt, failure handshake khi reconnect có thể ảnh hưởng availability dù connection đã established trước đó vẫn bình thường.
+Specifically, handshake failures during reconnect can degrade availability even while pre-established connections still appear healthy.
 
 ### 11.8. Spring Data Redis / Spring Boot
 
-Nếu dự án dùng Spring Boot, các version gần đây có thuộc tính cấu hình SSL tương ứng như:
+In Spring Boot, recent versions provide corresponding SSL properties such as:
 
 ~~~properties
-# Mẫu ý tưởng cho Spring Boot có hỗ trợ cấu hình SSL Redis tương ứng.
+# Conceptual template for Spring Boot supporting these Redis SSL properties.
 spring.data.redis.host=redis.internal.example
 spring.data.redis.port=6379
 spring.data.redis.ssl.enabled=true
 ~~~
 
-**Tên thuộc tính và cấu hình truststore/keystore/SSL bundles tùy phiên bản Spring Boot.** Không coi ba dòng này đủ để mTLS kết nối thành công trên mọi stack; cần cấu hình CA/trust, client identity, ACL, topology Cluster/Sentinel và thử hostname verification.
+**Property names and truststore/keystore/SSL bundle configs vary by Spring Boot version.** Do not assume these three lines suffice for mTLS on every stack; configure CA/trust, client identity, ACL, Cluster/Sentinel topology, and test hostname verification.
 
-Ưu tiên dùng cơ chế SSL bundle/secrets của version framework đã triển khai thay vì thêm flags JVM global tắt certificate validation.
+Prefer your framework version's SSL bundle/secrets mechanism over global JVM flags that disable certificate validation.
 
-## 12. Chuyển đổi từ plaintext sang TLS: kế hoạch rollout và rollback
+## 12. Migrating from plaintext to TLS: rollout and rollback plan
 
-### 12.1. Không đổi một dòng config rồi coi migration hoàn tất
+### 12.1. Do not flip one config line and call migration done
 
-Giả sử ứng dụng đang dùng Redis plaintext tại port 6379, có primary, một replica, hai ứng dụng Java và exporter. Nếu ngay lập tức cấu hình:
+Suppose applications use plaintext Redis on port 6379 with a primary, a replica, two Java apps, and an exporter. If you immediately set:
 
 ~~~conf
 port 0
 tls-port 6379
 ~~~
 
-những client vẫn dùng **redis://** hoặc redis-cli không --tls sẽ bị lỗi. Nếu replica chưa có **tls-replication yes**, replication có thể mất link. Nếu Cluster chưa có **tls-cluster yes**, bus có thể không được bảo vệ hoặc cụm có thể không hình thành đúng tùy version.
+clients still using **`redis://`** or `redis-cli` without `--tls` will break. If the replica lacks **`tls-replication yes`**, replication drops. If Cluster lacks **`tls-cluster yes`**, the bus may remain unprotected or fail to form depending on version.
 
-Migration là thay đổi **cấu hình trên nhiều thành phần**, không chỉ Redis listener.
+Migration is a **multi-component configuration change**, not just a Redis listener tweak.
 
-### 12.2. Trình tự tham khảo cho standalone
+### 12.2. Reference sequence for standalone
 
-1. **Inventory:** xác định mọi Java client, worker, exporter, backup job, admin CLI và secrets.
-2. **PKI:** tạo CA/certificates, SAN đúng endpoint, kiểm tra thời hạn/quyền file.
-3. **Staging:** triển khai TLS-only, chạy positive và negative TLS tests với ACL.
-4. **Capacity:** benchmark overhead handshake, CPU, throughput, p95/p99 và connection pool.
-5. **Production dual-listener có kiểm soát nếu cần:** mở cổng TLS mới bên cạnh plaintext cũ trên mạng giới hạn, không để plaintext mới công khai.
-6. **Đổi client:** cấu hình rediss/CA/mTLS, canary một số instance, quan sát lỗi.
-7. **Xác nhận tất cả client đã chuyển:** đo connection traffic tại listener plaintext cũ và inventory.
-8. **Tắt plaintext:** chuyển **port 0** sau khi đường TLS chứng minh sẵn sàng; kiểm tra lại.
-9. **Runbook/rotation:** lưu tài liệu, cảnh báo cert expiry và kiểm thử reconnect.
+1. **Inventory:** identify all Java clients, workers, exporters, backup jobs, admin CLIs, and secrets.
+2. **PKI:** issue CA/certs, matching SANs for endpoints, verify validity/file permissions.
+3. **Staging:** deploy TLS-only, run positive and negative TLS tests with ACLs.
+4. **Capacity:** benchmark handshake overhead, CPU, throughput, p95/p99, and connection pools.
+5. **Controlled production dual-listener if needed:** open a new TLS port alongside the old plaintext port on a restricted network; never expose plaintext publicly.
+6. **Switch clients:** configure `rediss`/CA/mTLS, canary a few instances, monitor errors.
+7. **Confirm all clients moved:** measure traffic on the old plaintext listener and verify inventory.
+8. **Disable plaintext:** set **`port 0`** once the TLS path is proven ready; re-verify.
+9. **Runbook/rotation:** document procedures, cert expiry alerts, and reconnect tests.
 
-Không bắt buộc dùng dual-listener ở mọi môi trường. Nếu chính sách yêu cầu không có plaintext ngay từ đầu, chọn **blue/green endpoint**, maintenance window hoặc proxy migration bảo vệ từng đoạn theo mô hình rủi ro.
+Dual-listener is not mandatory everywhere. If policy forbids plaintext from day one, use **blue/green endpoints**, a maintenance window, or staged proxy migration matched to risk.
 
-### 12.3. Rollout thêm replication
+### 12.3. Rollout with replication
 
-Khi có replica:
+When replicas exist:
 
 ~~~text
 Preflight replica cert/trust/ACL
-    -> Primary có TLS listener sẵn
-    -> Replica bật tls-replication yes (đúng endpoint)
+    -> Primary has TLS listener ready
+    -> Replica enables tls-replication yes (right endpoint)
     -> Verify master_link_status:up
-    -> Test writes và replication lag
-    -> Tắt plaintext listener nếu không còn cần
+    -> Test writes and replication lag
+    -> Disable plaintext listener if no longer needed
 ~~~
 
-Nếu chuyển cả primary và replica trong cùng một đợt, phải tránh thời điểm **replica dùng TLS nhưng primary chỉ plaintext**, hoặc ngược lại. Có thể dùng hai listener tạm thời hoặc luân chuyển endpoint theo runbook. Sau failover, cần xác nhận role mới vẫn tương thích TLS.
+When migrating both primary and replica together, avoid a state where **the replica speaks TLS while the primary is plaintext-only**, or vice versa. Use temporary dual listeners or endpoint rotation per runbook. Post-failover, confirm the new role remains TLS-compatible.
 
-### 12.4. Rollout cho Cluster
+### 12.4. Rollout for Cluster
 
-Redis Cluster có thêm **cluster bus và nhiều endpoint**:
+Redis Cluster adds **the cluster bus and multiple endpoints**:
 
 ~~~mermaid
 flowchart TD
-    A["Inventory 3 primary + replicas + clients"] --> B["CA/cert riêng từng node"]
-    B --> C["Test TLS cluster bus / replica / client trên staging"]
-    C --> D["Kiểm tra network/announce/SAN trên mọi node"]
-    D --> E["Rollout theo runbook tương thích version"]
-    E --> F["Client Cluster TLS, topology refresh, canary"]
-    F --> G["Kiểm tra 16.384 slot, failover/reshard"]
-    G --> H["Loại bỏ đường plaintext có kiểm soát"]
+    A["Inventory 3 primaries + replicas + clients"] --> B["Dedicated CA/cert per node"]
+    B --> C["Test TLS cluster bus / replica / client in staging"]
+    C --> D["Verify network/announce/SAN on all nodes"]
+    D --> E["Roll out per version-compatible runbook"]
+    E --> F["Cluster client TLS, topology refresh, canary"]
+    F --> G["Verify 16,384 slots, failover/reshard"]
+    G --> H["Remove plaintext paths under control"]
 ~~~
 
-Đừng tạo tình trạng nửa cụm dùng bus TLS, nửa còn plaintext rồi kỳ vọng gossip/failover tự khắc phục. Với Cluster, chính sách tương thích protocol giữa các node trong migration phụ thuộc version; lập **một quy trình được kiểm chứng trên staging cùng topology**.
+Never leave half the cluster running TLS bus and half plaintext expecting gossip/failover to self-heal. In Cluster, protocol compatibility between nodes mid-migration depends on version; establish a **staging-verified procedure for your exact topology**.
 
-### 12.5. Rollback phải có điều kiện và giới hạn bảo mật
+### 12.5. Rollback must have conditions and security boundaries
 
-Rollback không đơn thuần là “bật lại plaintext”. Cần xác định:
+Rollback is not simply "turn plaintext back on." Determine:
 
-- Tình trạng dữ liệu/replication trước và sau thay đổi.
-- Có thể rollback app về version client TLS cũ mà vẫn giữ kết nối được không?
-- Cert/CA mới đang được các node khác dùng chưa?
-- Việc mở lại cổng plaintext có vi phạm chính sách bảo mật không?
-- Khi phục hồi network, application có retry write không idempotent gây duplicate?
+- Data/replication state before and after the change.
+- Can apps roll back to an older TLS client version while keeping connectivity?
+- Are other nodes already using the new certs/CAs?
+- Would reopening plaintext violate security policy?
+- When networking recovers, might apps retry non-idempotent writes causing duplicates?
 
-Nếu security policy đã cấm plaintext, rollback có thể là **khôi phục certificate/trust đúng** thay vì mở listener không mã hóa. Trước khi sửa một vấn đề liên quan TLS, bảo vệ khả năng truy cập an toàn và nhật ký điều tra thay vì vô hiệu hóa lớp xác thực.
+If security policy prohibits plaintext, rollback may mean **restoring proper certificates/trust** rather than opening an unencrypted listener. Before fixing TLS issues, protect safe access and investigative logs rather than disabling verification layers.
 
-### 12.6. Điều kiện để chấp nhận go-live
+### 12.6. Criteria to accept go-live
 
-| Điều kiện | Evidence |
+| Criterion | Evidence |
 | --- | --- |
-| Java clients đi qua TLS | Phân tích kết nối, positive test, metrics |
-| Hostname verification bật | Negative test SAN/CA sai bị từ chối |
-| mTLS hoạt động nếu yêu cầu | Client không cert bị từ chối; cert hợp lệ vào được |
-| Redis ACL hoạt động | User chỉ có quyền đủ để phục vụ |
-| Replica TLS hoạt động | Link up, offset tiến, lag nằm trong ngưỡng |
-| Cluster bus TLS hoạt động | tls-cluster đúng mọi node, coverage/failover staging PASS |
-| Sentinel/health checker TLS | Các service phụ thuộc hoạt động sau đổi endpoint |
-| Port plaintext đóng | Kiểm tra listener/firewall/traffic còn lại |
-| Hiệu năng không vượt SLO | Throughput, p95/p99, CPU/handshake, error budget |
-| Cert rotation có quy trình | Gia hạn/thử nối lại có kiểm soát |
-| Có kế hoạch rollback | Runbook ghi rõ điều kiện kích hoạt và người phê duyệt |
+| Java clients connect over TLS | Connection inspection, positive tests, metrics |
+| Hostname verification enabled | Negative tests with wrong SAN/CA rejected |
+| mTLS active where required | Certless clients rejected; valid certs accepted |
+| Redis ACL active | Users hold only privileges needed to serve |
+| Replica TLS active | Link up, offset advancing, lag within bounds |
+| Cluster bus TLS active | `tls-cluster` right on all nodes, staging coverage/failover PASS |
+| Sentinel/health checkers TLS | Dependent services function after endpoint change |
+| Plaintext port closed | Listener/firewall/remaining-traffic checks |
+| Performance within SLO | Throughput, p95/p99, CPU/handshake, error budget |
+| Cert rotation process ready | Controlled renewal/reconnect tested |
+| Rollback plan ready | Runbook states triggers and approvers |
 
-## 13. Gia hạn và thay đổi chứng chỉ: tránh gián đoạn không chủ đích
+## 13. Renewing and rotating certificates: avoiding unintended outages
 
-### 13.1. Certificate expiry là một dependency vận hành
+### 13.1. Certificate expiry is an operational dependency
 
-Một hệ Redis có thể đang hoạt động bình thường nhiều tháng rồi đồng loạt mất kết nối khi certificate server/client hoặc intermediate CA hết hạn. Thời hạn cert được kiểm tra **lúc TLS handshake**; một số phiên tồn tại từ trước có thể chưa bị cắt ngay, nhưng khi reconnect/failover/rolling restart, handshake có thể thất bại.
+A Redis system can run smoothly for months and suddenly lose connections en masse when a server/client cert or intermediate CA expires. Cert validity is checked **during TLS handshake**; pre-existing sessions may stay up briefly, yet upon reconnect/failover/rolling restart, handshakes fail.
 
-Hãy thiết kế cảnh báo **trước khi hết hạn** với khoảng thời gian đủ để:
+Set alerts **ahead of expiration** with enough lead time to:
 
-- Cấp certificate mới và kiểm tra SAN/EKU/chain.
-- Phân phối certificate/trust an toàn tới toàn node và Java clients.
-- Thử kết nối mới, reconnect và failover.
-- Thu hồi/loại bỏ trust của certificate cũ theo chính sách.
-- Xử lý các hệ thống lâu không restart hoặc exporter bị bỏ quên.
+- Issue new certs and check SAN/EKU/chain.
+- Distribute certs/trust safely to all nodes and Java clients.
+- Test new connections, reconnects, and failover.
+- Revoke/untrust old certs per policy.
+- Handle long-lived systems without restarts or forgotten exporters.
 
-### 13.2. Kiểm tra validity và issuer bằng OpenSSL
+### 13.2. Checking validity and issuer with OpenSSL
 
 ~~~bash
 openssl x509 -in /secure/redis/server.crt \
@@ -1137,85 +1137,85 @@ openssl verify \
   /secure/redis/server.crt
 ~~~
 
-Các lệnh đọc certificate **không** cần private key. Vì vậy hệ giám sát expiry nên đọc certificate hoặc metadata công khai, **không thu thập private key** để chỉ kiểm tra ngày hết hạn.
+Reading certificates **does not** require private keys. Expiry monitoring should read public certificates or metadata, **never collecting private keys** just to check expiration dates.
 
-### 13.3. CA rotation thường cần giai đoạn tin cả cũ và mới
+### 13.3. CA rotation typically needs an overlap trusting both old and new
 
-Một chiến lược hai giai đoạn:
+A two-phase strategy:
 
 ~~~text
-T0: Redis/clients tin CA_OLD
-T1: Phân phối trust bundle chứa CA_OLD + CA_NEW
-T2: Xác nhận mọi peer đều có thể tin CA_NEW
-T3: Thay node/client certificate sang certificate do CA_NEW ký
-T4: Kiểm tra reconnect, replication, cluster bus, failover
-T5: Loại CA_OLD khi không còn peer phụ thuộc
+T0: Redis/clients trust CA_OLD
+T1: Distribute trust bundle containing CA_OLD + CA_NEW
+T2: Confirm all peers can trust CA_NEW
+T3: Swap node/client certs to certs signed by CA_NEW
+T4: Verify reconnect, replication, cluster bus, failover
+T5: Remove CA_OLD once no peer depends on it
 ~~~
 
-Nếu thay mọi node sang CA_NEW **trước** khi client/truststore biết CA_NEW, dịch vụ có thể gián đoạn. Nếu bỏ CA_OLD quá sớm trong Redis Cluster, node chưa được rotate có thể không tham gia bus/replication.
+Switching nodes to `CA_NEW` **before** clients/truststores know `CA_NEW` breaks service. Removing `CA_OLD` too early in Redis Cluster prevents un-rotated nodes from participating in the bus/replication.
 
-Một CA dùng chung cho mọi service có phạm vi ảnh hưởng lớn khi bị lộ. Cân nhắc CA/trust boundary riêng cho Redis clusters và quản lý rotation theo failure domains.
+A single CA shared across all services widens blast radius upon compromise. Consider dedicated CA/trust boundaries for Redis clusters and manage rotation across failure domains.
 
-### 13.4. Key rotation và certificate reload
+### 13.4. Key rotation and certificate reload
 
-Không giả định Redis, proxy, Java client hoặc Lettuce phiên bản bất kỳ **tự đọc lại mọi file certificate khi file bị thay**. Những khả năng reload/reconfigure tại runtime phụ thuộc version và lớp termination.
+Never assume any arbitrary version of Redis, proxy, Java client, or Lettuce **automatically reloads cert files when modified on disk**. Runtime reload/reconfigure capabilities depend on version and termination layer.
 
-Runbook cần quy định:
+Your runbook must specify:
 
-1. Mỗi thành phần nạp certificate mới **bằng cơ chế nào**: reload TLS config được hỗ trợ, rolling restart hay reconnect.
-2. Thứ tự giữa CA bundle, server cert, client cert và replication/Cluster nodes.
-3. Test handshake mới đến từng node, không chỉ dùng connection đang tồn tại.
-4. Cách kiểm tra key/cert match, SAN, EKU và error logs.
-5. Rollback certificate nếu có lỗi mà không mở plaintext bất hợp lý.
+1. **By what mechanism** each component loads new certs: supported TLS config reload, rolling restart, or reconnect.
+2. Ordering across CA bundle, server cert, client cert, and replication/Cluster nodes.
+3. Testing new handshakes to every node, not relying solely on existing connections.
+4. Verifying key/cert match, SAN, EKU, and error logs.
+5. Rolling back certs on error without inappropriately opening plaintext.
 
-Với Cluster, mỗi rolling restart làm thay đổi trạng thái node/replication; phải bảo đảm quorum/failover capacity và thời gian phục hồi trong các giới hạn hoạt động.
+In Cluster, each rolling restart alters node/replication state; preserve quorum/failover capacity and recovery time within operational bounds.
 
-### 13.5. Kiểm soát secret và audit
+### 13.5. Secret controls and auditing
 
-| Loại dữ liệu | Được phép lưu ở đâu? | Điều cần tránh |
+| Data type | Where permitted to store? | What to avoid |
 | --- | --- | --- |
-| CA public certificate | Truststore, config management theo phân quyền | Nhầm CA kiểm thử thành trusted production CA |
-| Server certificate public | Node TLS config/cert chain | SAN không đúng advertised endpoint |
-| Server private key | Secret store/volume với quyền tối thiểu | Commit Git, log, copy cho mọi node |
-| Client private key | Secret store của workload/cert manager | Đóng gói vào JAR/container image |
-| Redis ACL password | Secret manager/credential provider | Lộ trong URI logs, stacktrace hoặc shell history |
-| Certificate rotation log | Audit log giới hạn truy cập | Lưu plaintext private keys trong log |
+| CA public certificate | Truststore, access-controlled config management | Mistaking test CA for trusted production CA |
+| Server public certificate | Node TLS config/cert chain | SAN mismatched with advertised endpoint |
+| Server private key | Least-privilege secret store/volume | Git commits, logs, copying across all nodes |
+| Client private key | Workload secret store/cert manager | Baking into JARs/container images |
+| Redis ACL password | Secret manager/credential provider | Exposing in URI logs, stack traces, shell history |
+| Certificate rotation logs | Access-restricted audit logs | Storing plaintext private keys in logs |
 
-Một certificate hợp lệ nhưng private key bị lộ vẫn cần thu hồi/rotation; TLS không cứu được trước việc attacker nắm được identity key của một peer hợp lệ.
+A valid certificate whose private key leaked still requires revocation/rotation; TLS cannot protect against an attacker possessing a valid peer's identity key.
 
-## 14. Hiệu năng: TLS có chi phí nhưng cần đo đúng nguyên nhân
+## 14. Performance: TLS has a cost, so measure the real cause
 
-### 14.1. Chi phí theo từng giai đoạn
+### 14.1. Cost per stage
 
-TLS tạo thêm các bước và công việc:
+TLS adds steps and CPU work:
 
 ~~~text
 TCP connect
     -> TLS handshake: certificate/key exchange, validation
-    -> Redis AUTH/ACL (nếu dùng)
+    -> Redis AUTH/ACL (if used)
     -> Redis commands over encrypted records
     -> Redis processing + replication/persistence
 ~~~
 
-Chi phí gồm:
+Costs include:
 
-- **Handshake CPU/RTT** cho kết nối mới/reconnect.
-- **Mã hóa/giải mã và integrity check** cho byte trao đổi.
-- **Certificate verification** (chain/SAN/EKU) lúc thiết lập phiên.
-- Buffering và kích thước TLS records có thể ảnh hưởng traffic pattern.
-- TLS trên **replication** và **cluster bus** cũng thêm CPU/network overhead, không chỉ client traffic.
+- **Handshake CPU/RTT** on new connections/reconnects.
+- **Encryption/decryption and integrity checks** on exchanged bytes.
+- **Certificate verification** (chain/SAN/EKU) at session setup.
+- Buffering and TLS record sizing affecting traffic patterns.
+- TLS on **replication** and **cluster bus** also adding CPU/network overhead, not just client traffic.
 
-Đánh đổi phụ thuộc TLS version, cipher, OpenSSL/JDK provider, CPU hỗ trợ phần cứng, payload size, throughput, pipeline, connection reuse và môi trường triển khai.
+Trade-offs depend on TLS version, cipher, OpenSSL/JDK provider, hardware crypto acceleration, payload size, throughput, pipelining, connection reuse, and deployment environment.
 
-### 14.2. Redis I/O threading và TLS có khác biệt theo version
+### 14.2. Redis I/O threading and TLS vary by version
 
-Trong các bản Redis cũ, I/O threading với TLS có những giới hạn implementation. Tài liệu Redis Open Source mới cho biết từ **Redis 8.0** đã có hỗ trợ I/O threading với TLS. Do đó, không sao chép nhận định cũ **“TLS không bao giờ hỗ trợ I/O threads”** làm đặc tính bất biến của Redis.
+Older Redis versions had implementation limits around I/O threading with TLS. Current Redis Open Source documentation notes that starting in **Redis 8.0**, I/O threading with TLS is supported. Never repeat the outdated claim **"TLS never supports I/O threads"** as an immutable property of Redis.
 
-Khi benchmark cần ghi rõ:
+When benchmarking, document:
 
 ~~~text
 Redis server version/build + TLS library
-CPU và khả năng crypto acceleration
+CPU and crypto acceleration capabilities
 TLS protocol/cipher
 I/O threads config
 Connection count / churn rate
@@ -1224,131 +1224,131 @@ Payload sizes / pipelining
 Persistence + replication + Cluster topology
 ~~~
 
-Đừng so sánh Redis TLS 8.x chạy trên CPU mới với Redis plaintext 6.x trên VM cũ rồi quy chênh lệch ops/s hoàn toàn cho TLS.
+Never compare TLS Redis 8.x on modern CPUs against plaintext Redis 6.x on an old VM and blame TLS for the entire ops/s delta.
 
-### 14.3. Kết nối tái sử dụng giúp giảm handshake churn
+### 14.3. Connection reuse reduces handshake churn
 
-Với Java/Lettuce, thường tái sử dụng **RedisClient** và các connections đã được thiết kế để multiplex theo semantics client, không tạo RedisClient/TLS socket mới cho mỗi HTTP request.
+With Java/Lettuce, reuse **`RedisClient`** and multiplexed connections per client semantics rather than creating a new `RedisClient`/TLS socket per HTTP request.
 
 ~~~text
-Sai hướng:
-HTTP request -> tạo RedisClient -> TLS handshake -> GET -> đóng
+Wrong direction:
+HTTP request -> create RedisClient -> TLS handshake -> GET -> close
 
-Hướng tốt hơn:
-Service lifecycle -> tạo RedisClient/RedisClusterClient
-                 -> mở kết nối/keep alive phù hợp
-HTTP requests    -> dùng connection có sẵn theo chính sách
+Better direction:
+Service lifecycle -> create RedisClient/RedisClusterClient
+                  -> open persistent/keep-alive connections appropriately
+HTTP requests    -> reuse existing connection per policy
 ~~~
 
-Tái sử dụng kết nối giúp tránh nhiều handshake, nhưng không được dùng chung một connection đang ở trạng thái **MULTI/EXEC, blocking commands hoặc subscription** giữa các request không liên quan mà không có isolation.
+Connection reuse avoids repeated handshakes, yet never share a connection holding **`MULTI`/`EXEC`, blocking commands, or subscriptions** across unrelated requests without isolation.
 
-### 14.4. Đo latency đúng tầng
+### 14.4. Measuring latency at the right layer
 
-| Metric | Vì sao cần |
+| Metric | Why needed |
 | --- | --- |
-| TCP connect p95/p99 | Biết network/connection establishment chậm |
-| TLS handshake p95/p99 | Phân biệt handshake với command latency |
-| Certificate verification failures | Lỗi CA/SAN/expiry thường không hiện trong SLOWLOG |
-| Redis command p50/p95/p99 | Đánh giá latency application thấy sau kết nối |
-| Connection pool wait/inflight | Nhiều reconnect có thể làm pool cạn |
-| Redis CPU / system CPU | Crypto overhead và công việc Redis |
-| Network bytes/s | TLS record overhead và replication traffic |
-| Replica lag/full sync | TLS replication có đủ throughput? |
-| Cluster MOVED/ASK, reconnects | Topology change tạo thêm handshake không? |
-| AOF/RDB/fsync latency | Đừng nhầm disk bottleneck với TLS |
+| TCP connect p95/p99 | Reveals slow networking/connection setup |
+| TLS handshake p95/p99 | Separates handshake from command latency |
+| Certificate verification failures | CA/SAN/expiry failures rarely appear in `SLOWLOG` |
+| Redis command p50/p95/p99 | Measures app-visible latency post-connect |
+| Connection pool wait/inflight | Heavy reconnects can exhaust pools |
+| Redis CPU / system CPU | Crypto overhead and Redis work |
+| Network bytes/s | TLS record overhead and replication traffic |
+| Replica lag/full sync | Is TLS replication keeping up with throughput? |
+| Cluster `MOVED`/`ASK`, reconnects | Do topology shifts trigger extra handshakes? |
+| AOF/RDB/fsync latency | Never confuse disk bottlenecks with TLS |
 
-Redis **SLOWLOG** chủ yếu phản ánh thời gian xử lý command phía Redis, **không tính toàn bộ TLS handshake, network RTT hoặc pool wait**. Nếu Java thấy 300 ms nhưng SLOWLOG không có slow command, cần xem connection/cert verification, network, queue và retries.
+Redis **`SLOWLOG`** primarily measures server-side command execution time, **excluding full TLS handshakes, network RTT, and pool waits**. If Java sees 300 ms while `SLOWLOG` shows no slow commands, inspect connection/cert verification, networking, queues, and retries.
 
-### 14.5. Benchmark hai lần với cùng workload
+### 14.5. Benchmark twice with identical workloads
 
-Một thử nghiệm minh bạch:
+A transparent test:
 
-1. Dùng hai instance lab cùng version/config/dataset, một TLS, một plaintext **chỉ trong mạng thử nghiệm được kiểm soát**.
-2. Cùng số connections, command mix, payload, pipelining và thời lượng đo.
-3. Đo cold connection và warm connection riêng.
-4. Chạy có/không mTLS, nhưng **không đưa cấu hình bỏ xác thực vào production**.
-5. Test thêm replication và Cluster topology nếu hệ thật sử dụng chúng.
-6. Quan sát throughput, p95/p99, CPU, memory, SSL handshake error, replication lag.
-7. Tăng load từ từ để tìm ngưỡng bão hòa; không chạy benchmark phá hủy trên node dữ liệu thật.
+1. Use two lab instances with identical version/config/dataset—one TLS, one plaintext—**strictly inside a controlled test network**.
+2. Match connection count, command mix, payload sizes, pipelining, and duration.
+3. Measure cold connections and warm connections separately.
+4. Test with/without mTLS, **never deploying unverified configs to production**.
+5. Test replication and Cluster topology as well if production uses them.
+6. Monitor throughput, p95/p99, CPU, memory, SSL handshake errors, and replication lag.
+7. Ramp load gradually to find saturation; never run destructive benchmarks on live data nodes.
 
-Không công bố một “TLS làm Redis chậm đúng X%” chung cho mọi trường hợp. Tỷ lệ này phụ thuộc rất mạnh vào kích thước value và cách client tái sử dụng connections.
+Never publish a universal "TLS slows Redis by exactly X%." Ratios vary dramatically with value sizes and connection reuse.
 
-### 14.6. Không hạ bảo mật để lấy vài phần trăm throughput theo phỏng đoán
+### 14.6. Do not downgrade security for speculative throughput gains
 
-Khi latency tăng sau bật TLS:
+When latency climbs after enabling TLS:
 
-- Xác minh đúng **connection pooling/reuse** trước.
-- Phân tích handshake hay encrypt/decrypt chiếm CPU.
-- Kiểm tra buffer/replica full sync, network MTU và GC JVM.
-- Dùng TLS versions/ciphers được tổ chức phê duyệt, cân nhắc phần cứng crypto.
-- Đánh giá khả năng scale-out, batching/pipeline, nâng cấp Redis version.
+- Verify proper **connection pooling/reuse** first.
+- Profile whether handshakes or bulk encryption/decryption dominate CPU.
+- Check buffers/replica full syncs, network MTU, and JVM GC.
+- Use organization-approved TLS versions/ciphers and consider crypto hardware support.
+- Evaluate scale-out, batching/pipelining, and Redis version upgrades.
 
-Không coi **tắt hostname verification**, **tls-auth-clients no** hoặc **mở lại port plaintext** là tối ưu performance mặc định.
+Never treat **disabling hostname verification**, **`tls-auth-clients no`**, or **reopening plaintext ports** as default performance tuning.
 
-## 15. Chẩn đoán lỗi TLS, replication và Cluster
+## 15. Diagnosing TLS, replication, and Cluster failures
 
-### 15.1. Bảng lỗi thường gặp
+### 15.1. Common errors table
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra/hướng xử lý |
+| Symptom | Possible cause | Check/remediation |
 | --- | --- | --- |
-| **unknown configuration directive tls-port** | Redis server binary/version không có TLS support | INFO server/build, image/tag, build flags |
-| **SSL routines: wrong version number** | Plaintext client vào TLS port hoặc TLS client vào plaintext | Kiểm tra port và redis:// vs rediss:// |
-| **connection reset / EOF lúc handshake** | Server đóng kết nối do TLS mismatch, mTLS thiếu cert hoặc proxy lỗi | Redis logs, openssl s_client, client TLS settings |
-| **unable to get local issuer certificate** | CA/trust chain không đầy đủ | Kiểm tra CA bundle, intermediate chain |
-| **PKIX path building failed** trong Java | JVM không tin CA server | SslOptions/truststore đúng và chain đủ |
-| **No subject alternative names** hoặc hostname mismatch | Certificate SAN không khớp tên Java kết nối | Cấp lại cert hoặc sửa endpoint DNS |
-| **certificate has expired** | Server/client/intermediate cert hết hạn | Kiểm tra dates, rotate đúng thứ tự |
-| **bad certificate / certificate required** | mTLS yêu cầu client cert hoặc cert không hợp lệ | Kiểm tra tls-auth-clients, client cert/key/EKU |
-| **key values mismatch / cannot load private key** | Cert/key không cùng cặp, key format/permission sai | Kiểm tra key pair, file permissions, OpenSSL |
-| TLS thành công nhưng **NOAUTH/WRONGPASS** | ACL auth chưa hợp lệ | Xác nhận username/password/credential provider |
-| TLS thành công nhưng **NOPERM** | ACL thiếu quyền lệnh/key | Sửa policy quyền tối thiểu, không tắt TLS |
-| **master_link_status:down** sau bật TLS | Replica thiếu tls-replication hoặc trust/ACL sai | Kiểm tra replica config và logs hai đầu |
-| Cluster nodes không join/gossip | tls-cluster không đồng nhất, trust peer lỗi, bus firewall | Kiểm tra bus port, PKI node-to-node, config |
-| Redis CLI seed PING được nhưng GET khác slot lỗi | Node đích không reach được hoặc cert SAN sai | Kiểm tra CLUSTER SHARDS/SLOTS, MOVED/ASK |
-| Sau failover Java không kết nối primary mới | Client topology/ACL/TLS identity của node mới sai | Warm-up/refresh topology, kiểm tra SAN/trust |
-| Sentinel không thấy primary | Sentinel chưa dùng đúng TLS/ACL | Kiểm tra tls-replication, listener và failover drill |
-| p99 tăng mạnh, SLOWLOG không có lệnh chậm | TLS handshake/churn, pool wait hoặc network | Đo handshake, reconnect, GC, connection reuse |
-| TLS port được mở nhưng plaintext vẫn hoạt động | **port** chưa bằng 0 hoặc proxy còn endpoint plaintext | Kiểm tra listeners và network policies |
+| **`unknown configuration directive tls-port`** | Redis binary/version lacks TLS support | `INFO server`/build, image/tag, build flags |
+| **`SSL routines: wrong version number`** | Plaintext client on TLS port or TLS client on plaintext | Check port and `redis://` vs `rediss://` |
+| **`connection reset / EOF` during handshake** | Server closed socket due to TLS mismatch, missing mTLS cert, or proxy error | Redis logs, `openssl s_client`, client TLS settings |
+| **`unable to get local issuer certificate`** | Incomplete CA/trust chain | Check CA bundle, intermediate chain |
+| **`PKIX path building failed`** in Java | JVM does not trust server CA | Proper `SslOptions`/truststore and complete chain |
+| **`No subject alternative names`** or hostname mismatch | Certificate SAN mismatches Java target name | Reissue cert or fix endpoint DNS |
+| **`certificate has expired`** | Server/client/intermediate cert expired | Check dates, rotate in right order |
+| **`bad certificate / certificate required`** | mTLS requires client cert or cert invalid | Check `tls-auth-clients`, client cert/key/EKU |
+| **`key values mismatch / cannot load private key`** | Cert/key mismatch, wrong key format/permissions | Check key pair, file permissions, OpenSSL |
+| TLS succeeds yet **`NOAUTH`/`WRONGPASS`** | Invalid ACL authentication | Confirm username/password/credential provider |
+| TLS succeeds yet **`NOPERM`** | ACL lacks command/key privilege | Fix least-privilege policy; do not disable TLS |
+| **`master_link_status:down`** after enabling TLS | Replica lacks `tls-replication` or wrong trust/ACL | Check replica config and logs on both ends |
+| Cluster nodes fail to join/gossip | Inconsistent `tls-cluster`, peer trust error, bus firewall | Check bus port, node-to-node PKI, config |
+| `redis-cli` seed `PING` works yet other-slot `GET` fails | Target node unreachable or wrong cert SAN | Check `CLUSTER SHARDS`/`SLOTS`, `MOVED`/`ASK` |
+| Post-failover Java fails to reach new primary | Wrong topology/ACL/TLS identity on new node | Warm up/refresh topology, check SAN/trust |
+| Sentinel cannot see primary | Sentinel lacks right TLS/ACL | Check `tls-replication`, listener, and failover drill |
+| p99 spikes while `SLOWLOG` is empty | TLS handshake/churn, pool wait, or network | Measure handshakes, reconnects, GC, reuse |
+| TLS port open yet plaintext still works | **`port`** not set to 0 or proxy retains plaintext endpoint | Audit listeners and network policies |
 
-### 15.2. Quy trình điều tra theo lớp
+### 15.2. Layered diagnostic workflow
 
 ~~~mermaid
 flowchart TD
-    A["Java/redis-cli kết nối lỗi"] --> B{"TCP tới đúng host/port?"}
-    B -- "Không" --> C["DNS, firewall, listener, advertised port"]
-    B -- "Có" --> D{"TLS handshake thành công?"}
-    D -- "Không" --> E["TLS mode, CA, SAN, EKU, client cert, expiry"]
-    D -- "Có" --> F{"AUTH/ACL hợp lệ?"}
-    F -- "Không" --> G["User/secret/key/channel permissions"]
-    F -- "Có" --> H{"Route/topology đúng?"}
-    H -- "Không" --> I["MOVED/ASK, Cluster/Sentinel, cert từng node"]
-    H -- "Có" --> J["Latency/replication/persistence, nghiệp vụ"]
+    A["Java/redis-cli connection fails"] --> B{"TCP reaches right host/port?"}
+    B -- "No" --> C["DNS, firewall, listener, advertised port"]
+    B -- "Yes" --> D{"TLS handshake succeeds?"}
+    D -- "No" --> E["TLS mode, CA, SAN, EKU, client cert, expiry"]
+    D -- "Yes" --> F{"AUTH/ACL valid?"}
+    F -- "No" --> G["User/secret/key/channel permissions"]
+    F -- "Yes" --> H{"Routing/topology right?"}
+    H -- "No" --> I["MOVED/ASK, Cluster/Sentinel, per-node certs"]
+    H -- "Yes" --> J["Latency/replication/persistence, business logic"]
 ~~~
 
-Thứ tự này giúp không chữa lỗi tầng trên bằng cách vô hiệu hóa bảo vệ tầng dưới. **TLS handshake thành công** không thay nghĩa của Redis AUTH/ACL; **AUTH thành công** không bảo đảm route đúng key slot.
+This ordering prevents fixing upper-layer bugs by disabling lower-layer protections. **A successful TLS handshake** does not substitute for Redis `AUTH`/ACL; **successful `AUTH`** does not guarantee routing to the right key slot.
 
-### 15.3. Quan sát TLS mà không làm lộ secret
+### 15.3. Observing TLS without leaking secrets
 
-Các tín hiệu nên có:
+Useful signals:
 
-- Redis log về TLS handshake failure **theo node** và theo thời điểm.
-- JVM/Lettuce exception class và **nguyên nhân**, nhưng không log Redis password/cert private key.
-- Certificate expiry theo từng node/issuer/SAN.
-- Connection attempts, active connections, reconnects, handshake time.
-- INFO replication, CLUSTER INFO/SHARDS, failover count, replica lag.
-- TCP/TLS errors từ proxy/service mesh nếu có.
-- Số client còn dùng plaintext listener trong giai đoạn migration.
+- Redis logs for TLS handshake failures **per node** and timestamp.
+- JVM/Lettuce exception class and **cause**, never logging Redis passwords or private keys.
+- Certificate expiry per node/issuer/SAN.
+- Connection attempts, active connections, reconnects, handshake times.
+- `INFO replication`, `CLUSTER INFO`/`SHARDS`, failover counts, replica lag.
+- TCP/TLS errors from proxies/service meshes if used.
+- Count of clients still hitting the plaintext listener during migration.
 
-Không lưu raw RESP commands chứa token/session vào log debug nếu không có chính sách bảo vệ dữ liệu. Một lệnh GET qua TLS vẫn có thể lộ dữ liệu trong **application logs** nếu log value không kiểm soát.
+Never log raw RESP commands containing tokens/sessions in debug logs without data-protection policies. Even an encrypted `GET` over TLS leaks data in **application logs** if values are logged unchecked.
 
-### 15.4. Chẩn đoán CA/SAN bằng hai công cụ
+### 15.4. Diagnosing CA/SAN with two tools
 
 ~~~bash
-# Certificate file: chỉ kiểm tra public metadata.
+# Certificate file: checks public metadata only.
 openssl x509 -in /secure/server.crt \
   -noout -subject -issuer -dates -ext subjectAltName
 
-# Endpoint TLS: chỉ chạy trên endpoint thuộc quyền quản trị.
+# TLS endpoint: run only against endpoints under your administration.
 openssl s_client -connect redis.internal.example:6379 \
   -servername redis.internal.example \
   -verify_hostname redis.internal.example \
@@ -1356,213 +1356,213 @@ openssl s_client -connect redis.internal.example:6379 \
   -verify_return_error
 ~~~
 
-Nếu server yêu cầu mTLS, thêm client **-cert và -key** hợp lệ. Nếu openssl s_client có verify error, **không** giải quyết bằng cách bỏ **-verify_return_error** và tuyên bố kết nối an toàn.
+If the server requires mTLS, add valid client **`-cert` and `-key`**. If `openssl s_client` hits a verify error, **never** "solve" it by dropping **`-verify_return_error`** and declaring the connection secure.
 
-Với Redis Cluster, phải lặp kiểm tra trên các node tương ứng với tất cả địa chỉ mà client thực sự dùng, không chỉ seed node.
+In Redis Cluster, repeat checks against every node corresponding to all addresses clients actually dial, not just the seed node.
 
-### 15.5. Không mặc định GET nil là key vắng mặt khi có lỗi TLS
+### 15.5. Never treat GET nil as missing key on TLS failures
 
-Một số service có code:
+Some services write:
 
 ~~~java
 try {
     return redis.get(key);
 } catch (Exception error) {
-    return null; // Sai khi null nghĩa là "không có dữ liệu"!
+    return null; // Wrong when null means "data does not exist"!
 }
 ~~~
 
-Nếu lỗi thật là TLS handshake failure hoặc MOVED redirect không xử lý được, code trên biến **sự cố kết nối** thành **cache miss** hoặc “user không tồn tại”. Điều này có thể gây sai ở authorization, quota, tồn kho và idempotency.
+If the real error is a TLS handshake failure or unhandled `MOVED` redirect, that code turns a **connectivity failure** into a **cache miss** or "user does not exist." This can corrupt authorization, quotas, inventory, and idempotency.
 
-Hãy phân biệt kết quả Redis thật sự **nil** với các trạng thái **UNAVAILABLE/TLS_ERROR/AUTH_ERROR/TIMEOUT**. Với cache-aside có nguồn dữ liệu khác, fallback phải dựa trên hợp đồng rõ ràng, có rate limit/circuit breaker để tránh stampede khi Redis mất kết nối hàng loạt.
+Distinguish genuine Redis **`nil`** replies from **`UNAVAILABLE`/`TLS_ERROR`/`AUTH_ERROR`/`TIMEOUT`**. With cache-aside backed by another data source, fallbacks must obey a clear contract with rate limits/circuit breakers to prevent stampedes during widespread Redis disconnects.
 
-## 16. Checklist kiến trúc, những nhầm lẫn cần tránh và bài tập thiết kế
+## 16. Architecture checklist, pitfalls to avoid, and design exercises
 
-### 16.1. Checklist bảo mật trước khi vận hành
+### 16.1. Pre-operations security checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Redis server binary có TLS không? | Redis version/build, startup logs, config hợp lệ |
-| Mọi endpoint client đã TLS chưa? | tls-port, cấu hình rediss, quan sát kết nối |
-| Plaintext listener đã tắt khi cần chưa? | **port 0**, network/firewall/proxy test |
-| Redis có đúng server certificate không? | Issuer, CA chain, SAN, thời hạn, EKU |
-| Client có verify CA/hostname không? | Negative test CA/SAN sai bị reject |
-| mTLS được yêu cầu ở đâu? | **tls-auth-clients**, test thiếu client cert |
-| Java cert/key phù hợp chưa? | PEM PKCS#8 hoặc keystore, permissions, SslOptions |
-| Secret có an toàn không? | Không commit/log; rotate qua Secret Manager |
-| Redis ACL có quyền tối thiểu không? | Lệnh/key/channel permissions theo workload |
-| Replica dùng TLS chưa? | **tls-replication yes**, master link up |
-| Role change/failover có tiếp tục TLS? | Staging drill, cert/trust ở node mới |
-| Cluster bus dùng TLS chưa? | **tls-cluster yes** trên mọi node, bus test |
-| Cluster advertised addresses hợp SAN? | CLUSTER SHARDS/NODES + TLS connect tới mọi node |
-| Sentinel đã được nâng cấp chưa? | Kết nối primary/Sentinel và failover drill |
-| Exporter, backup job, admin CLI còn plaintext? | Inventory và test từng client |
-| Có deadline/timing cho certificate rotation? | Alert expiry, runbook/rollback |
-| TLS benchmark đạt SLO không? | p95/p99, CPU, handshake/reconnect, replica lag |
-| Không còn endpoint plaintext vô tình? | Scanner/port inventory trong phạm vi được phép |
-| Persistence/backup đủ theo RPO/RTO? | BGSAVE/AOF, restore test riêng, không nhầm TLS |
-| Đã phân biệt lỗi TLS với ACL và app? | Error taxonomy, logs/alerts, negative tests |
+| Does the Redis server binary support TLS? | Redis version/build, startup logs, valid config |
+| Are all client endpoints using TLS? | `tls-port`, `rediss` config, connection observation |
+| Are plaintext listeners disabled where required? | **`port 0`**, network/firewall/proxy tests |
+| Does Redis hold valid server certs? | Issuer, CA chain, SAN, validity, EKU |
+| Do clients verify CA/hostname? | Negative tests with wrong CA/SAN rejected |
+| Where is mTLS required? | **`tls-auth-clients`**, missing-client-cert test |
+| Are Java certs/keys proper? | PKCS#8 PEM or keystore, permissions, `SslOptions` |
+| Are secrets safe? | Not committed/logged; rotated via Secret Manager |
+| Do Redis ACLs enforce least privilege? | Command/key/channel permissions per workload |
+| Do replicas use TLS? | **`tls-replication yes`**, master link up |
+| Do role changes/failover keep TLS? | Staging drill, cert/trust on new nodes |
+| Does Cluster bus use TLS? | **`tls-cluster yes`** on all nodes, bus test |
+| Do Cluster advertised addresses match SANs? | `CLUSTER SHARDS`/`NODES` + TLS connect to all nodes |
+| Is Sentinel upgraded? | Primary/Sentinel connections and failover drill |
+| Any exporters, backup jobs, admin CLIs still plaintext? | Inventory and per-client tests |
+| Is certificate rotation scheduled/timed? | Expiry alerts, runbook/rollback |
+| Does TLS benchmark meet SLO? | p95/p99, CPU, handshakes/reconnects, replica lag |
+| Any accidental plaintext endpoints left? | Authorized scanner/port inventory |
+| Do persistence/backups meet RPO/RTO? | `BGSAVE`/AOF, separate restore tests, distinct from TLS |
+| Are TLS errors separated from ACL and app errors? | Error taxonomy, logs/alerts, negative tests |
 
-### 16.2. Những nhận định sai phổ biến
+### 16.2. Common misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Redis chỉ có một đường truyền TCP.” | Còn replication, cluster bus, Sentinel và tooling. |
-| “Bật tls-port là mọi đường đều TLS.” | Replica cần **tls-replication**, Cluster cần **tls-cluster**. |
-| “TLS có nghĩa mọi dữ liệu ở Redis đã mã hóa at rest.” | TLS bảo vệ **in transit**, không tự mã hóa RDB/AOF/RAM. |
-| “Redis trả PONG qua TLS thì replica cũng TLS.” | PONG chỉ kiểm chứng đúng connection được gọi. |
-| “mTLS và Redis ACL là cùng một việc.” | mTLS xác thực peer ở TLS; ACL phân quyền Redis commands/keys. |
-| “Bật tls-auth-clients no tắt TLS.” | Nó bỏ yêu cầu client cert, TLS encryption vẫn có nếu TLS listener. |
-| “Client có password đúng không cần TLS.” | AUTH trên plaintext có thể bị nghe lén; password không thay mã hóa. |
-| “Chứng chỉ được CA ký thì tên server chắc đúng.” | Còn phải kiểm tra **SAN/hostname**. |
-| “Dùng rediss:// là khỏi cần truststore/CA.” | Với CA nội bộ Java vẫn cần trust đúng. |
-| “verifyPeer=false chỉ là tối ưu tốc độ.” | Nó làm mất lớp xác minh danh tính server, nguy cơ MITM. |
-| “Java TLS tới proxy bảo vệ cả backend.” | Nếu proxy→Redis plaintext thì chặng đó vẫn plaintext. |
-| “tls-cluster yes cũng thay tls-replication yes.” | Hai tham số phục vụ hai luồng khác nhau. |
-| “Cluster bus luôn được bảo vệ nếu firewall mở đúng.” | Firewall hạn chế nguồn, TLS/peer-auth bảo vệ traffic/identity. |
-| “Một node Cluster có cert đúng thì mọi node đúng.” | Redirect có thể đến node có CA/SAN sai. |
-| “Một Redis Cluster endpoint được test thì toàn bộ slot an toàn.” | Cần test tất cả owners/replicas và failover/reshard. |
-| “Nâng cấp TLS không làm latency tăng.” | Handshake và crypto có chi phí cần đo. |
-| “SLOWLOG trống nghĩa là TLS latency không tồn tại.” | TLS/network/pool wait không được phản ánh đầy đủ trong SLOWLOG. |
-| “Đổi file cert sẽ cập nhật tất cả kết nối ngay.” | Reload/reconnect tùy implementation và phiên bản. |
-| “Mất TLS thì GET có thể trả null như cache miss.” | Lỗi kết nối khác với Redis trả nil. |
-| “WAIT/WAITAOF làm replication được mã hóa.” | Chúng xác nhận tiến độ/độ bền, không mã hóa dữ liệu trên mạng. |
-| “Bật TLS là giải quyết xóa nhầm hoặc mất điện.” | Cần backup, persistence, idempotency và DR riêng. |
+| "Redis has only one TCP path." | Replication, cluster bus, Sentinel, and tooling also exist. |
+| "Enabling `tls-port` makes every path TLS." | Replicas need **`tls-replication`**, Cluster needs **`tls-cluster`**. |
+| "TLS means all Redis data is encrypted at rest." | TLS protects **in transit**; it does not encrypt RDB/AOF/RAM. |
+| "Redis returning PONG over TLS proves replicas use TLS." | PONG verifies only the specific connection tested. |
+| "mTLS and Redis ACL are the same thing." | mTLS authenticates TLS peers; ACL authorizes Redis commands/keys. |
+| "Setting `tls-auth-clients no` disables TLS." | It skips client cert requirement; TLS encryption remains active on TLS listeners. |
+| "Clients with strong passwords don't need TLS." | `AUTH` over plaintext can be sniffed; passwords do not encrypt traffic. |
+| "If the cert is CA-signed, the server name must be right." | **SAN/hostname** must also match. |
+| "Using `rediss://` means no truststore/CA needed." | Internal CAs still require explicit trust in Java. |
+| "`verifyPeer=false` is just a speed optimization." | It removes server identity verification, opening MITM risk. |
+| "Java TLS to proxy protects the whole backend." | If proxy→Redis is plaintext, that segment stays plaintext. |
+| "`tls-cluster yes` replaces `tls-replication yes`." | Those two directives govern different traffic flows. |
+| "Cluster bus is fully protected if firewall rules match." | Firewalls restrict sources; TLS/peer-auth protects traffic/identity. |
+| "One Cluster node having a right cert means all do." | Redirects can reach nodes with wrong CA/SAN. |
+| "Testing one Redis Cluster endpoint secures all slots." | Test all owners/replicas and failover/reshard. |
+| "Enabling TLS never increases latency." | Handshakes and crypto have measurable costs. |
+| "Empty SLOWLOG means zero TLS latency." | TLS/network/pool waits are not fully captured in `SLOWLOG`. |
+| "Replacing cert files updates all live connections." | Reload/reconnect depends on implementation and version. |
+| "On TLS failure, GET can return null as a cache miss." | Connectivity errors differ from Redis returning `nil`. |
+| "`WAIT`/`WAITAOF` encrypt replication." | They confirm replication progress/durability, not wire encryption. |
+| "Enabling TLS prevents accidental deletes or power loss." | Separate backups, persistence, idempotency, and DR are required. |
 
-### 16.3. Bài tập tình huống: chuyển cụm Redis của hệ thương mại điện tử
+### 16.3. Scenario exercise: migrating an e-commerce Redis cluster
 
-Một nền tảng Java có:
+A Java platform runs:
 
 ~~~text
-Redis Cluster:       3 primary + 3 replica
-Client:              Java Lettuce, redis-cli, metrics exporter
-Mạng hiện tại:       application->Redis dùng plaintext
-Replication:         đang bất đồng bộ, chưa kiểm tra TLS
-Cluster bus:         dùng network nội bộ nhưng chưa kiểm tra mã hóa
-Key chứa:            giỏ hàng, session, cache sản phẩm
-TLS policy mới:      mã hóa tất cả kết nối, mTLS cho node-to-node
-SLO:                 p99 GET < 10 ms; failover tối đa 30 giây (mục tiêu)
+Redis Cluster:       3 primaries + 3 replicas
+Clients:             Java Lettuce, redis-cli, metrics exporter
+Current network:     application->Redis uses plaintext
+Replication:         asynchronous, TLS unverified
+Cluster bus:         internal network, encryption unverified
+Keys stored:         shopping carts, sessions, product cache
+New TLS policy:      encrypt all connections, mTLS for node-to-node
+SLO:                 p99 GET < 10 ms; max failover 30 seconds (target)
 ~~~
 
-Hãy lập một thiết kế nêu:
+Produce a design specifying:
 
-1. Các **luồng traffic** phải mã hóa và tham số Redis tương ứng.
-2. Danh sách certificate/server identity và SAN cho từng node, CA được tin.
-3. Cách cấp client identity cho Java và redis-cli, kiểm soát **ACL** riêng.
-4. Kế hoạch migration với dual-listener hoặc blue/green, bảo đảm không bỏ sót exporter.
-5. Thứ tự cấu hình **tls-replication** và **tls-cluster**, cách thử cluster bus trước production.
-6. Cách Java Cluster client quản lý **rediss, certificate verification, topology refresh và MOVED/ASK**.
-7. Kịch bản failover của primary A và việc replica A1 trở thành primary mới.
-8. Phương án khi certificate của node B hết hạn trong lúc reshard, không fallback thành plaintext.
-9. Bộ metric xác nhận **security** và **performance SLO**.
-10. Kế hoạch rotation CA/cert với rollback không làm mở lại endpoint plaintext ngoài phạm vi cho phép.
+1. Which **traffic flows** must be encrypted and the corresponding Redis settings.
+2. Certificate/server identities and SANs per node, plus trusted CAs.
+3. Client identities for Java and `redis-cli`, plus dedicated **ACLs**.
+4. Migration plan using dual-listener or blue/green, ensuring exporters are not missed.
+5. Ordering for **`tls-replication`** and **`tls-cluster`**, and how to test the cluster bus before production.
+6. How Java Cluster clients handle **`rediss`, certificate verification, topology refresh, and `MOVED`/`ASK`**.
+7. Failover scenario for primary A where replica A1 becomes the new primary.
+8. Plan if node B's certificate expires mid-reshard without falling back to plaintext.
+9. Metrics validating **security** and **performance SLOs**.
+10. CA/cert rotation plan with rollback that never opens unauthorized plaintext endpoints.
 
-**Tiêu chí hoàn thành:** sau thay đổi, những clients không tin CA hoặc không có identity theo chính sách phải bị từ chối; ứng dụng hợp lệ dùng TLS tới mọi node; replication/cluster bus và failover vẫn hoạt động; không có plaintext listener ngoài phạm vi được chấp thuận; p99/CPU/reconnect đáp ứng ngân sách đã được đo.
+**Completion criteria:** post-change, clients lacking CA trust or required identity are rejected; legitimate apps use TLS to all nodes; replication/cluster bus and failover work; no unapproved plaintext listeners remain; measured p99/CPU/reconnects stay within budget.
 
-### 16.4. Bài tập điều tra lỗi
+### 16.4. Troubleshooting exercise
 
-Giả sử Java báo:
+Suppose Java reports:
 
 ~~~text
-Redis seed node A: PING OK qua TLS
+Redis seed node A: PING OK over TLS
 GET user:42:session: SSLHandshakeException
-Redis Cluster MOVED tới node B
-Node B certificate SAN chỉ có localhost
-Java đang kết nối node B qua redis-node-b.internal
+Redis Cluster MOVED to node B
+Node B certificate SAN lists only localhost
+Java connects to node B via redis-node-b.internal
 ~~~
 
-Hãy trả lời:
+Answer:
 
-- Vì sao PING seed A không chứng minh toàn Cluster an toàn?
-- Tại sao lỗi xảy ra sau MOVED chứ không xảy ra lúc kết nối đầu tiên?
-- Sửa **SAN** hay tắt **verifyPeer**? Vì sao?
-- Kiểm tra CLUSTER SHARDS/SLOTS và announce endpoints như thế nào?
-- Sau khi cấp certificate mới cho B, cần kiểm tra reconnect/CA rotation/ACL gì?
+- Why does `PING` to seed A not prove the whole Cluster is sound?
+- Why did the failure occur after `MOVED` rather than on initial connect?
+- Fix the **SAN** or disable **`verifyPeer`**? Why?
+- How do you inspect `CLUSTER SHARDS`/`SLOTS` and announced endpoints?
+- After issuing a new cert for B, what reconnect/CA rotation/ACL checks are needed?
 
-**Hướng giải hợp lý:** xử lý **SAN/identity trên node B** và cấu hình endpoint, giữ peer verification; thử kết nối TLS tới từng node mà app có thể đến, kiểm tra cả replica sau failover. Không ép lỗi TLS thành cache miss.
+**Sound resolution:** fix **SAN/identity on node B** and endpoint config while keeping peer verification; test TLS connectivity to every node the app can reach, including replicas post-failover. Never coerce TLS failures into cache misses.
 
-## 17. Câu hỏi tự kiểm tra, gợi ý trả lời và tài liệu tham khảo
+## 17. Self-check questions, short answers, and references
 
-### 17.1. Câu hỏi tự kiểm tra
+### 17.1. Self-check questions
 
-1. Redis Open Source bắt đầu hỗ trợ TLS từ phiên bản nào và có điều kiện build gì?
-2. **port 0** khác **tls-port 6379** ra sao?
-3. Ba loại đường truyền quan trọng nhất cần mã hóa trong Redis standalone có replica và Redis Cluster là gì?
-4. Vì sao chỉ bật tls-port không bảo đảm replication link đã được mã hóa?
-5. Tham số nào khiến replica chủ động kết nối TLS tới primary?
-6. Tham số nào bật TLS cho Redis Cluster bus?
-7. TLS và Redis ACL giải quyết những bài toán khác nhau ra sao?
-8. **mTLS** khác **TLS server-auth** ở điểm nào?
-9. **tls-auth-clients no** có biến TLS listener thành plaintext không?
-10. Trong Java, **redis://** và **rediss://** khác gì?
-11. Vì sao Java cần CA/truststore khi Redis dùng CA nội bộ?
-12. Vì sao certificate hợp lệ về issuer nhưng vẫn có thể bị Java từ chối?
-13. Khi Java theo MOVED từ Redis node A đến B, vì sao cert B cần đúng SAN?
-14. Redis TLS có tự mã hóa RDB và AOF trên disk không?
-15. Một replica trả master_link_status:up có chứng minh dữ liệu đã fsync trên replica không?
-16. Để test mTLS, kịch bản âm tính nào nên được thực hiện trên lab?
-17. Vì sao không dùng **--insecure/verifyPeer=false** làm giải pháp production?
-18. Trong TLS rotation, vì sao đôi khi cần tin **CA cũ và CA mới** đồng thời?
-19. Vì sao Redis Cluster có thể lỗi khi tls-cluster được triển khai không nhất quán?
-20. Khi tăng handshake failures nhưng SLOWLOG trống, nên đo những gì?
-21. Vì sao Redis Cluster có thể kết nối seed được nhưng không đọc được key ở slot khác?
-22. Một Java connection dùng TLS tới proxy, sau đó proxy dùng plaintext tới Redis: có được gọi là mã hóa end-to-end không?
-23. Vì sao không đổi certificate mà không thử reconnect?
-24. Một application dùng ACL password và mTLS còn cần firewall không?
-25. Vì sao TLS, replication, persistence và backup không thể dùng thay thế lẫn nhau?
+1. In which version did Redis Open Source introduce TLS support, and what build requirement applies?
+2. How does **`port 0`** differ from **`tls-port 6379`**?
+3. What are the three most critical transport paths to encrypt in standalone Redis with replicas and Redis Cluster?
+4. Why does enabling `tls-port` alone not guarantee the replication link is encrypted?
+5. Which directive tells a replica to initiate TLS connections to its primary?
+6. Which directive enables TLS for the Redis Cluster bus?
+7. How do TLS and Redis ACL solve different problems?
+8. How does **mTLS** differ from **server-auth TLS**?
+9. Does **`tls-auth-clients no`** turn a TLS listener into plaintext?
+10. In Java, how do **`redis://`** and **`rediss://`** differ?
+11. Why does Java need a CA/truststore when Redis uses an internal CA?
+12. Why can a certificate with a valid issuer still be rejected by Java?
+13. When Java follows `MOVED` from Redis node A to B, why must B's cert have a matching SAN?
+14. Does Redis TLS automatically encrypt RDB and AOF files on disk?
+15. Does a replica returning `master_link_status:up` prove data has been fsynced on the replica?
+16. To test mTLS, what negative test scenario should be run in the lab?
+17. Why should **`--insecure`/`verifyPeer=false`** never be a production solution?
+18. During TLS rotation, why must **both old and new CAs** sometimes be trusted simultaneously?
+19. Why can Redis Cluster fail when `tls-cluster` is deployed inconsistently?
+20. When handshake failures spike while `SLOWLOG` is empty, what should you measure?
+21. Why might Redis Cluster connect to the seed yet fail to read keys in other slots?
+22. A Java connection uses TLS to a proxy, and the proxy uses plaintext to Redis: is that end-to-end encryption?
+23. Why should you never swap certificates without testing reconnects?
+24. Does an application using ACL passwords and mTLS still need a firewall?
+25. Why can TLS, replication, persistence, and backups not replace one another?
 
-### 17.2. Gợi ý trả lời ngắn
+### 17.2. Brief suggested answers
 
-1. **Redis 6.0**, binary Redis Open Source cần được build có TLS support như **BUILD_TLS=yes**.
-2. **port 0** tắt plaintext listener; **tls-port 6379** mở TLS listener ở port 6379.
-3. Client traffic, replication links và Cluster node-to-node bus.
-4. Replica phải được cấu hình tạo kết nối TLS và đúng port/CA/identity.
-5. **tls-replication yes**.
-6. **tls-cluster yes**.
-7. TLS bảo vệ đường truyền/peer; ACL quyết định quyền lệnh và key/channel.
-8. mTLS yêu cầu hai phía trình/xác minh certificate theo chính sách, server-auth chỉ yêu cầu client xác minh server.
-9. Không; vẫn là TLS listener, chỉ không bắt buộc client certificate.
-10. **redis://** thường plaintext, **rediss://** kích hoạt TLS.
-11. Java truststore mặc định có thể không chứa CA nội bộ.
-12. SAN hostname/IP không khớp, cert hết hạn, EKU sai hoặc chain không đầy đủ.
-13. Java mở TLS connection mới tới B, xác minh đúng identity của B.
-14. Không; TLS là in-transit security, mã hóa at-rest cần cơ chế riêng.
-15. Không; đó là chỉ báo link replication, fsync là ngữ nghĩa khác.
-16. Client thiếu certificate hoặc dùng CA/SAN sai phải bị handshake từ chối.
-17. Vì bỏ xác minh server, tạo nguy cơ kết nối nhầm/giả mạo peer.
-18. Các node/clients chưa đổi cert đồng thời, cần giai đoạn chồng lấp trust.
-19. Các peer Cluster có thể không handshake/gossip, ảnh hưởng slot/failover.
-20. TLS handshake latency, connect/reconnect, pool wait, CPU, cert verify failures, network.
-21. Redirect tới node khác có cert/port/firewall không hợp lệ hoặc client thiếu Cluster routing.
-22. Không, chặng proxy→Redis là plaintext nếu không mã hóa riêng.
-23. Phiên đang sống có thể chưa dùng cert mới; handshake mới có thể fail.
-24. Có; network isolation là lớp bảo vệ bổ sung.
-25. TLS bảo vệ transit; replication sao chép state; persistence ghi disk; backup giữ bản phục hồi độc lập.
+1. **Redis 6.0**; the Redis Open Source binary must be built with TLS support such as **`BUILD_TLS=yes`**.
+2. **`port 0`** disables the plaintext listener; **`tls-port 6379`** opens a TLS listener on port 6379.
+3. Client traffic, replication links, and the Cluster node-to-node bus.
+4. Replicas must be configured to initiate TLS connections with the right port/CA/identity.
+5. **`tls-replication yes`**.
+6. **`tls-cluster yes`**.
+7. TLS protects transport/peers; ACL governs command and key/channel permissions.
+8. mTLS requires both sides to present/verify certificates per policy; server-auth only requires the client to verify the server.
+9. No; it remains a TLS listener, just without mandating client certificates.
+10. **`redis://`** is typically plaintext; **`rediss://`** enables TLS.
+11. The default Java truststore may lack the internal CA.
+12. Hostname/IP SAN mismatch, expired cert, wrong EKU, or incomplete chain.
+13. Java opens a new TLS connection to B and verifies B's exact identity.
+14. No; TLS is in-transit security, while at-rest encryption requires separate mechanisms.
+15. No; it indicates replication link status, whereas fsync has different semantics.
+16. A client lacking a certificate or using a wrong CA/SAN must fail the handshake.
+17. Because skipping server verification opens risk of connecting to spoofed peers.
+18. Nodes/clients do not swap certs simultaneously, requiring a trust-overlap phase.
+19. Cluster peers may fail handshake/gossip, impacting slots and failover.
+20. TLS handshake latency, connect/reconnects, pool wait, CPU, cert verify failures, networking.
+21. Redirects to another node with invalid cert/port/firewall or client lacking Cluster routing.
+22. No; the proxy→Redis hop is plaintext unless encrypted separately.
+23. Live sessions may not use the new cert yet; new handshakes could fail.
+24. Yes; network isolation is an additional defense layer.
+25. TLS secures transit; replication copies state; persistence writes to disk; backups preserve independent recovery copies.
 
-### 17.3. Tài liệu tham khảo chính thức
+### 17.3. Official references
 
-Những trang dưới đây nên được đọc theo **đúng phiên bản Redis/Java client đang triển khai**:
+Read these pages matching the **exact Redis/Java client versions deployed**:
 
-- [Redis TLS — client, replica, Cluster bus và tham số cấu hình](https://redis.io/docs/latest/operate/oss_and_stack/management/security/encryption/)
-- [Redis security — ACL, network security và TLS](https://redis.io/docs/latest/management/security/)
+- [Redis TLS — client, replica, Cluster bus, and configuration parameters](https://redis.io/docs/latest/operate/oss_and_stack/management/security/encryption/)
+- [Redis security — ACL, network security, and TLS](https://redis.io/docs/latest/management/security/)
 - [Redis TLS implementation / server-to-server / cluster bus security](https://github.com/redis/redis/blob/unstable/TLS.md)
-- [Redis connection URLs — redis:// và rediss://](https://redis.io/docs/latest/develop/clients/connection-urls/)
-- [Redis Lettuce — kết nối TLS/Cluster](https://redis.io/docs/latest/develop/clients/lettuce/connect/)
+- [Redis connection URLs — redis:// and rediss://](https://redis.io/docs/latest/develop/clients/connection-urls/)
+- [Redis Lettuce — TLS/Cluster connections](https://redis.io/docs/latest/develop/clients/lettuce/connect/)
 - [Lettuce SslOptions — certificate, keystore, truststore](https://redis.github.io/lettuce/advanced-usage/client-options/)
-- [Redis Jedis — kết nối TLS và chứng chỉ Java](https://redis.io/docs/latest/develop/clients/jedis/connect/)
+- [Redis Jedis — TLS connections and Java certificates](https://redis.io/docs/latest/develop/clients/jedis/connect/)
 
-### 17.4. Tóm tắt quyết định kiến trúc
+### 17.4. Architecture decision summary
 
-| Mục tiêu | Hướng giải quyết |
+| Objective | Resolution |
 | --- | --- |
-| Bảo vệ RESP commands của Java client | TLS listener **tls-port**, rediss, CA/hostname verify |
-| Bảo vệ việc replica lấy dữ liệu từ primary | **tls-replication yes**, chứng chỉ/trust phù hợp |
-| Bảo vệ gossip/failover Redis Cluster | **tls-cluster yes** và PKI node-to-node |
-| Chỉ cho phép clients có certificate | **tls-auth-clients yes**, client identity và CA |
-| Chỉ cho phép user Redis chạy một số lệnh | **ACL**, không chỉ dựa vào mTLS |
-| Bảo vệ dữ liệu trên disk | Cơ chế at-rest encryption/RDB/AOF/backup riêng |
-| Không gián đoạn khi cert hết hạn | Expiry alerts, rotation, overlapping CA trust, reconnect test |
-| Giảm overhead TLS | Connection reuse, benchmark, capacity tuning; không tắt verify |
-| Phục hồi sau lỗi node/xóa nhầm | Replication, persistence, backup/DR và idempotency phù hợp |
+| Protect Java client RESP commands | TLS listener **`tls-port`**, `rediss`, CA/hostname verify |
+| Protect replica data sync from primary | **`tls-replication yes`**, matching certs/trust |
+| Protect Redis Cluster gossip/failover | **`tls-cluster yes`** and node-to-node PKI |
+| Allow only clients with certificates | **`tls-auth-clients yes`**, client identity and CA |
+| Restrict Redis user to specific commands | **ACL**, never rely solely on mTLS |
+| Protect data on disk | Separate at-rest encryption/RDB/AOF/backup controls |
+| Zero disruption on cert expiry | Expiry alerts, rotation, overlapping CA trust, reconnect tests |
+| Reduce TLS overhead | Connection reuse, benchmarks, capacity tuning; never disable verify |
+| Recover from node failure/accidental deletes | Proper replication, persistence, backup/DR, and idempotency |
 
-**Kết luận:** Để bảo vệ Redis toàn diện trên đường truyền, cần xem **TLS cho máy khách, TLS cho replication và TLS cho Redis Cluster bus là ba phạm vi cấu hình riêng**. Client dùng rediss hoặc --tls với CA/SAN được xác minh; replica cần tls-replication; các node Cluster cần tls-cluster. **mTLS giúp xác thực peer nhưng không thay Redis ACL**, và TLS không thay mã hóa dữ liệu at-rest, backup hay tính bền qua failover. Trước production, hãy thử cả kết nối hợp lệ và kết nối bị từ chối, kiểm tra tất cả node/redirect, đo handshake và p99, thử rotation/failover rồi mới đóng các listener plaintext theo runbook được phê duyệt.
+**Conclusion:** To protect Redis comprehensively in transit, treat **client TLS, replication TLS, and Redis Cluster bus TLS as three separate configuration scopes**. Clients use `rediss` or `--tls` with verified CA/SAN; replicas need `tls-replication`; Cluster nodes need `tls-cluster`. **mTLS authenticates peers but does not replace Redis ACL**, and TLS does not replace at-rest encryption, backups, or failover durability. Before production, test both valid and rejected connections, verify all nodes/redirects, measure handshakes and p99, test rotation/failover, and only then close plaintext listeners per an approved runbook.

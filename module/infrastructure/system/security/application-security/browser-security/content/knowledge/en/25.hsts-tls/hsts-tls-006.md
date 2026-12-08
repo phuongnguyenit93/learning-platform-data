@@ -1,101 +1,101 @@
-# HSTS Preload List: bảo vệ HTTPS ngay từ lần truy cập đầu
+# HSTS Preload List: Protecting HTTPS from the Very First Visit
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích HSTS preload list và phân biệt danh sách preload tĩnh với HSTS state mà browser học từ response.
-2. Mô tả cách preload giảm khoảng trống bảo vệ ở lần truy cập đầu tiên.
-3. Đối chiếu domain với các yêu cầu hiện hành của chương trình HSTS preload.
-4. Kiểm kê domain gốc, mọi subdomain, redirect HTTP và TLS trước khi đăng ký.
-5. Thực hiện quy trình chuẩn bị, gửi yêu cầu, theo dõi trạng thái và xác minh domain đã được preload.
-6. Đánh giá lợi ích, chi phí vận hành và rủi ro dài hạn trước khi bật preload.
-7. Lập kế hoạch gỡ domain khỏi preload list và hiểu vì sao rollback không diễn ra tức thì.
+1. Explain the HSTS preload list and distinguish the static preload list from dynamic HSTS state learned by browsers from responses.
+2. Describe how preloading closes the protection gap on the first visit.
+3. Evaluate a domain against the current requirements of the HSTS preload program.
+4. Inventory the root domain, all subdomains, HTTP redirects, and TLS before submitting.
+5. Execute the workflow to prepare, submit a request, track status, and verify that a domain is preloaded.
+6. Assess benefits, operational costs, and long-term risks before enabling preloading.
+7. Plan the removal of a domain from the preload list and understand why rollback is not instantaneous.
 
-> **Bối cảnh:** Module Browser Security phân tích ranh giới giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; đồng thời thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types và security headers. Bài học này tập trung vào HSTS preload list: danh sách hostname được tích hợp sẵn trong browser để browser biết phải dùng HTTPS ngay cả trước khi nhận response HSTS đầu tiên từ website.
+> **Context:** The Browser Security module analyzes boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; while practicing defense against XSS, CSRF, and clickjacking with CSP, Trusted Types, and security headers. This lesson focuses on the HSTS preload list: a built-in list of hostnames shipped in browsers so the browser knows to use HTTPS even before receiving the first HSTS response from a website.
 
-## 1. Vì sao cần HSTS preload list?
+## 1. Why Is the HSTS Preload List Needed?
 
-HSTS thông thường hoạt động sau khi browser nhận header từ một response HTTPS hợp lệ:
+Standard HSTS works after the browser receives the header from a valid HTTPS response:
 
 ```text
-Lần truy cập đầu
+First visit
 Browser  ---------------- HTTP/HTTPS? ----------------> Website
                                   |
                                   v
-                     Website trả HSTS qua HTTPS
+                     Website returns HSTS over HTTPS
                                   |
                                   v
-                       Browser lưu HSTS state
+                       Browser stores HSTS state
                                   |
                                   v
-Các lần sau: HTTP URL được browser tự nâng cấp thành HTTPS
+Subsequent visits: HTTP URLs are auto-upgraded to HTTPS by the browser
 ```
 
-Có một khoảng trống ở lần đầu: browser chưa biết hostname có HSTS policy. Nếu người dùng bắt đầu bằng HTTP, một attacker trên đường truyền có thể can thiệp trước khi browser nhận được header HSTS.
+There is a gap on the first visit: the browser does not yet know whether the hostname has an HSTS policy. If the user starts with HTTP, an attacker on the network path can intercept before the browser receives the HSTS header.
 
-HSTS preload list giải quyết khoảng trống này bằng cách đưa hostname vào danh sách được browser phân phối sẵn:
+The HSTS preload list closes this gap by placing the hostname in a list pre-distributed with the browser:
 
 ```text
-Browser khởi động với preload list đã tích hợp
+Browser launches with built-in preload list
                     |
                     v
-Người dùng mở http://shop.example.com
+User opens http://shop.example.com
                     |
                     v
-Browser tra cứu hostname trong preload list
+Browser looks up hostname in preload list
                     |
                     v
-Hostname đã có HSTS từ trước
+Hostname already has HSTS beforehand
                     |
                     v
-Browser nâng cấp URL thành HTTPS trước request mạng
+Browser upgrades URL to HTTPS before network request
 ```
 
-Nhờ vậy, browser không cần đợi website gửi HSTS header ở lần truy cập đầu tiên.
+As a result, the browser does not need to wait for the website to send an HSTS header on the first visit.
 
-### HSTS động và preload list khác nhau thế nào?
+### How Do Dynamic HSTS and the Preload List Differ?
 
-| Đặc điểm | HSTS động | HSTS preload |
+| Characteristic | Dynamic HSTS | HSTS Preload |
 | --- | --- | --- |
-| Nguồn policy | Header Strict-Transport-Security từ website | Danh sách hostname được tích hợp trong browser |
-| Thời điểm có hiệu lực | Sau khi browser nhận header qua HTTPS hợp lệ | Ngay từ khi browser có phiên bản chứa hostname |
-| Phụ thuộc lần truy cập trước | Có, trừ khi đã có state | Không cần truy cập website trước |
-| Cập nhật | Browser học lại header và max-age | Cần quy trình cập nhật danh sách và phát hành browser |
-| Gỡ bỏ | Website có thể gửi max-age=0 qua HTTPS để xóa state động | Cần yêu cầu removal và chờ browser cập nhật danh sách |
-| Phạm vi subdomain | Theo policy và includeSubDomains | Theo entry preload và yêu cầu includeSubDomains của chương trình |
+| Policy source | `Strict-Transport-Security` header from the website | List of hostnames built into the browser |
+| When effective | After the browser receives the header over valid HTTPS | Immediately once the browser has a release containing the hostname |
+| Depends on prior visit | Yes, unless state is already cached | No prior visit to the website required |
+| Updates | Browser re-learns header and `max-age` | Requires list update process and browser release |
+| Removal | Website can send `max-age=0` over HTTPS to clear dynamic state | Requires removal request and waiting for browser list updates |
+| Subdomain scope | Per policy and `includeSubDomains` | Per preload entry and the program's `includeSubDomains` requirement |
 
-Preload không phải một dịch vụ tra cứu online ở mỗi lần điều hướng. Danh sách được đóng gói vào browser hoặc được browser vendor phân phối theo quy trình cập nhật của họ.
+Preload is not an online lookup service queried on every navigation. The list is bundled into the browser or distributed by the browser vendor according to their update cycle.
 
-### Browser nào sử dụng danh sách?
+### Which Browsers Use the List?
 
-Chrome duy trì HSTS preload list. Một số browser lớn khác duy trì danh sách dựa trên danh sách Chrome hoặc tích hợp dữ liệu theo lịch phát hành riêng. Không giả định mọi browser có cùng phiên bản danh sách tại cùng thời điểm. Hãy kiểm tra browser matrix của sản phẩm nếu yêu cầu tương thích cụ thể.
+Chrome maintains the HSTS preload list. Several other major browsers maintain lists based on Chrome's list or integrate the data on their own release schedules. Do not assume every browser holds the exact same list version at the same time. Check your product's browser matrix if specific compatibility guarantees are required.
 
-## 2. Preload thay đổi hành vi điều hướng như thế nào?
+## 2. How Preloading Changes Navigation Behavior
 
-Giả sử domain shop.example.com đã có trong preload list:
+Suppose the domain `shop.example.com` is on the preload list:
 
-1. Người dùng nhập http://shop.example.com/account.
-2. Browser tra hostname trong preload list.
-3. Browser nâng cấp scheme sang HTTPS trước khi gửi request HTTP.
-4. TLS handshake được thực hiện với shop.example.com.
-5. Nếu certificate hợp lệ, browser tiếp tục tải trang.
-6. Nếu HTTPS không khả dụng hoặc certificate không hợp lệ, browser chặn kết nối theo chính sách HSTS; người dùng không có lựa chọn bỏ qua lỗi như với một website HTTP thông thường.
+1. The user enters `http://shop.example.com/account`.
+2. The browser checks the hostname in the preload list.
+3. The browser upgrades the scheme to HTTPS before sending an HTTP request.
+4. A TLS handshake is performed with `shop.example.com`.
+5. If the certificate is valid, the browser proceeds to load the page.
+6. If HTTPS is unavailable or the certificate is invalid, the browser blocks the connection under HSTS policy; users do not have the option to bypass the error as with an ordinary HTTP website.
 
-Preload vì vậy yêu cầu website duy trì HTTPS ổn định cho toàn bộ phạm vi hostname được bao phủ.
+Preloading therefore requires the website to maintain reliable HTTPS across the entire covered hostname scope.
 
-### Preload không phải redirect của server
+### Preloading Is Not a Server Redirect
 
-Khi browser đã biết hostname từ preload list, request HTTP có thể được nâng cấp nội bộ trước khi server nhận request. Đây không phải HTTP 301/308 do server trả về.
+When the browser knows the hostname from the preload list, an HTTP request can be upgraded internally before the server receives any request. This is not an HTTP 301/308 returned by the server.
 
-Server vẫn nên cấu hình redirect HTTP sang HTTPS cho những client chưa có preload hoặc không áp dụng HSTS. Redirect và preload phục vụ hai mục đích bổ sung nhau:
+Servers should still configure HTTP-to-HTTPS redirects for clients that do not yet carry the preload entry or do not enforce HSTS. Redirects and preloading serve two complementary purposes:
 
-- Redirect giúp client đang dùng HTTP tìm đến HTTPS.
-- Preload giúp browser có chính sách HTTPS trước khi gửi request đầu tiên.
+- Redirects help clients currently using HTTP reach HTTPS.
+- Preloading gives browsers an HTTPS policy before sending the first request.
 
-### Phạm vi subdomain
+### Subdomain Scope
 
-Preload theo yêu cầu của chương trình hiện hành bao phủ domain đã đăng ký cùng các subdomain và nested subdomain. Nếu domain cha được preload, các hostname như:
+Preloading under current program requirements covers the submitted domain along with all subdomains and nested subdomains. If the parent domain is preloaded, hostnames such as:
 
 ```text
 example.com
@@ -105,45 +105,45 @@ admin.internal.example.com
 legacy.example.com
 ```
 
-đều thuộc phạm vi cần phục vụ HTTPS. Một subdomain không công khai trên Internet vẫn cần được kiểm kê; việc nó chỉ dùng nội bộ không làm nó tự nằm ngoài phạm vi policy.
+all fall within the scope that must serve HTTPS. A subdomain that is not publicly exposed on the Internet still must be inventoried; being internal-only does not exempt it from the policy scope.
 
-## 3. Preload có luôn cần thiết không?
+## 3. Is Preloading Always Necessary?
 
-Không. HSTS preload bổ sung bảo vệ cho tình huống browser chưa có HSTS state và một attacker chủ động can thiệp lần truy cập đầu tiên. Tuy nhiên, preload cũng tạo cam kết vận hành dài hạn và khiến lỗi HTTPS ở bất kỳ subdomain nào trong phạm vi có thể làm dịch vụ không truy cập được.
+No. HSTS preloading adds protection for the scenario where the browser lacks HSTS state and an active attacker intercepts the first visit. However, preloading also creates a long-term operational commitment and means an HTTPS failure on any subdomain in scope can make that service unreachable.
 
-Hướng dẫn chính thức tại hstspreload.org hiện khuyến nghị thận trọng và nêu rằng HSTS preload không được khuyến nghị như lựa chọn mặc định. Nhiều browser hiện đã tự nâng cấp một phần hoặc phần lớn điều hướng HTTP sang HTTPS; preload chủ yếu bổ sung giá trị khi có attacker chủ động khiến lần nâng cấp HTTPS thất bại. Lợi ích tăng thêm của preload vì vậy nhỏ hơn lợi ích của việc triển khai HSTS đúng cách.
+The official guidance at `hstspreload.org` currently advises caution and notes that HSTS preloading is not recommended as a default choice. Many browsers now automatically upgrade some or most HTTP navigations to HTTPS; preloading primarily adds value when an active attacker causes HTTPS upgrade attempts to fail. The incremental benefit of preloading is therefore smaller than the benefit of deploying dynamic HSTS properly.
 
-Trước khi đăng ký, hãy trả lời:
+Before submitting, answer:
 
-- Domain có yêu cầu bảo vệ lần truy cập đầu trước attacker trên đường truyền không?
-- Tất cả subdomain, kể cả subdomain nội bộ và do đối tác vận hành, có thể phục vụ HTTPS lâu dài không?
-- Đội vận hành có kiểm soát certificate, DNS, redirect và hạ tầng của toàn bộ phạm vi không?
-- Tổ chức có chấp nhận thời gian gỡ khỏi danh sách kéo dài qua nhiều đợt phát hành browser không?
-- Có thể đạt mục tiêu bảo mật bằng HSTS động, HTTPS redirect và các biện pháp khác mà không cần preload không?
+- Does the domain require first-visit protection against an active on-path attacker?
+- Can all subdomains, including internal and partner-operated subdomains, serve HTTPS long-term?
+- Does the operations team control certificates, DNS, redirects, and infrastructure across the entire scope?
+- Can the organization accept a removal timeline spanning multiple browser release cycles?
+- Can security goals be met with dynamic HSTS, HTTPS redirects, and other controls without preloading?
 
-Nếu không có nhu cầu bảo vệ lần đầu đủ rõ ràng hoặc chưa kiểm soát được toàn bộ subdomain, hãy triển khai HSTS động và redirect trước. Không thêm token preload chỉ để làm theo một cấu hình mẫu.
+If there is no clear need for first-visit protection or you do not yet control every subdomain, deploy dynamic HSTS and redirects first. Do not add the `preload` token merely to copy a sample configuration.
 
-## 4. Yêu cầu hiện hành để được đưa vào HSTS preload list
+## 4. Current Requirements for Inclusion in the HSTS Preload List
 
-Các yêu cầu dưới đây được công bố trên trang submission chính thức của HSTS preload list. Chủ domain cần kiểm tra lại trang này trước khi gửi vì quy trình và tiêu chí có thể thay đổi.
+The requirements below are published on the official HSTS preload list submission page. Domain owners should recheck that page before submitting because procedures and criteria can change.
 
-### 1. Certificate hợp lệ
+### 1. Valid Certificate
 
-Domain phải phục vụ HTTPS với certificate hợp lệ:
+The domain must serve HTTPS with a valid certificate:
 
-- Certificate còn hạn.
-- Subject Alternative Name bao phủ hostname.
-- Chain được browser tin cậy.
-- TLS endpoint hoạt động ổn định.
-- Gia hạn certificate có thể duy trì lâu dài.
+- Certificate is unexpired.
+- Subject Alternative Name covers the hostname.
+- Chain is trusted by browsers.
+- TLS endpoint operates reliably.
+- Certificate renewal can be sustained long-term.
 
-Một certificate hợp lệ cho domain gốc không tự chứng minh tất cả subdomain đều có certificate phù hợp.
+A valid certificate for the root domain alone does not prove all subdomains have appropriate certificates.
 
-### 2. HTTP phải redirect sang HTTPS trên cùng host nếu port 80 đang phục vụ
+### 2. HTTP Must Redirect to HTTPS on the Same Host if Port 80 Is Served
 
-Nếu domain lắng nghe HTTP trên port 80, request HTTP phải được chuyển sang HTTPS trên cùng hostname.
+If the domain listens for HTTP on port 80, HTTP requests must redirect to HTTPS on the same hostname.
 
-Ví dụ:
+Example:
 
 ```text
 http://example.com/path
@@ -152,289 +152,289 @@ http://example.com/path
 https://example.com/path
 ```
 
-Không chuyển thẳng sang một hostname khác như https://www.example.com để thay cho yêu cầu redirect cùng host. Có thể thực hiện redirect bổ sung từ HTTPS apex sang một hostname canonical sau khi đã thiết lập kết nối HTTPS, nhưng response redirect HTTPS đó cũng phải mang HSTS header theo yêu cầu của chương trình.
+Do not redirect directly to another hostname such as `https://www.example.com` in place of the same-host redirect requirement. An additional redirect from the HTTPS apex to a canonical hostname may occur after establishing the HTTPS connection, yet that HTTPS redirect response must also include the HSTS header per program requirements.
 
-### 3. Tất cả subdomain phải phục vụ HTTPS
+### 3. All Subdomains Must Serve HTTPS
 
-Kiểm tra:
+Check:
 
-- Subdomain www nếu có bản ghi DNS.
-- API và admin.
-- Subdomain lồng nhiều tầng.
-- Hostname dùng cho trang đăng nhập, thanh toán, hỗ trợ hoặc chiến dịch.
-- Hostname nội bộ chỉ truy cập qua VPN/private network.
-- Subdomain do nhà cung cấp bên thứ ba hoặc nền tảng SaaS quản lý.
+- The `www` subdomain if a DNS record exists.
+- API and admin subdomains.
+- Deeply nested subdomains.
+- Hostnames used for login, payments, support, or campaigns.
+- Internal hostnames accessible only via VPN/private networks.
+- Subdomains managed by third-party vendors or SaaS platforms.
 
-Đừng chỉ kiểm tra các hostname có trong sitemap hoặc được liên kết từ trang chủ. Một host cũ, vanity URL hoặc hệ thống nội bộ vẫn có thể nằm trong phạm vi.
+Do not inspect only hostnames in the sitemap or linked from the homepage. An old host, vanity URL, or internal system still falls within scope.
 
-### 4. HSTS header trên HTTPS response của domain gốc
+### 4. HSTS Header on the Root Domain's HTTPS Response
 
-Response HTTPS của base domain phải gửi header có đủ ba thành phần:
+The base domain's HTTPS response must send a header containing all three components:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 ```
 
-Yêu cầu chính:
+Key requirements:
 
-| Thành phần | Yêu cầu |
+| Component | Requirement |
 | --- | --- |
-| max-age | Ít nhất 31.536.000 giây, tương đương một năm |
-| includeSubDomains | Bắt buộc |
-| preload | Bắt buộc để yêu cầu được xem xét đưa vào danh sách |
+| `max-age` | At least 31,536,000 seconds, equivalent to one year |
+| `includeSubDomains` | Required |
+| `preload` | Required for the inclusion request to be considered |
 
-Ví dụ trên dùng giá trị tối thiểu một năm. Trang chính thức cũng đưa ra ví dụ với max-age dài hơn. Không chọn giá trị dài hơn nếu tổ chức chưa sẵn sàng duy trì HTTPS cho toàn bộ phạm vi trong thời gian dài.
+The example above uses the one-year minimum. The official site also shows examples with a longer `max-age`. Do not choose a longer value if the organization is not ready to sustain HTTPS across the full scope long-term.
 
-Nếu HTTPS apex trả redirect tới một trang khác, response redirect đó vẫn phải có HSTS header. Không chỉ đặt header ở trang đích cuối cùng.
+If the HTTPS apex returns a redirect to another page, that redirect response must still carry the HSTS header. Do not place the header solely on the final landing page.
 
-### Tóm tắt checklist
+### Summary Checklist
 
-| Điều kiện | Trạng thái |
+| Condition | Status |
 | --- | --- |
-| Certificate domain gốc hợp lệ | Cần xác minh |
-| HTTP port 80 redirect sang HTTPS trên cùng host | Cần xác minh nếu port 80 hoạt động |
-| Mọi subdomain và nested subdomain phục vụ HTTPS | Cần xác minh |
-| www phục vụ HTTPS nếu có DNS record | Cần xác minh |
-| Subdomain nội bộ và của bên thứ ba đã kiểm kê | Cần xác minh |
-| HSTS header có trên HTTPS response của base domain | Cần xác minh |
-| max-age ít nhất 31.536.000 giây | Cần xác minh |
-| Có includeSubDomains | Cần xác minh |
-| Có preload | Cần xác minh |
-| HTTPS redirect response vẫn có HSTS header | Cần xác minh nếu có redirect HTTPS |
+| Root domain certificate valid | Needs verification |
+| HTTP port 80 redirects to HTTPS on the same host | Needs verification if port 80 is active |
+| Every subdomain and nested subdomain serves HTTPS | Needs verification |
+| `www` serves HTTPS if a DNS record exists | Needs verification |
+| Internal and third-party subdomains inventoried | Needs verification |
+| HSTS header present on the base domain's HTTPS response | Needs verification |
+| `max-age` at least 31,536,000 seconds | Needs verification |
+| `includeSubDomains` present | Needs verification |
+| `preload` present | Needs verification |
+| HTTPS redirect response still includes HSTS header | Needs verification if HTTPS redirects exist |
 
-## 5. Kiểm kê toàn bộ domain trước khi đăng ký
+## 5. Inventorying the Entire Domain Before Submission
 
-Đây là bước quan trọng nhất. Preload một domain có thể buộc mọi subdomain và nested subdomain phải truy cập qua HTTPS. Nếu một hostname trong phạm vi không có TLS hợp lệ, người dùng có thể không truy cập được hostname đó trong browser có entry preload.
+This is the most critical step. Preloading a domain can force every subdomain and nested subdomain to be accessed over HTTPS. If any hostname in scope lacks valid TLS, users may be unable to reach that hostname in browsers carrying the preload entry.
 
-### Lập danh sách hostname
+### Building the Hostname List
 
-Kết hợp nhiều nguồn thông tin:
+Combine multiple information sources:
 
-- DNS zone và danh sách record đang hoạt động.
-- Certificate inventory và Certificate Transparency logs.
-- Cấu hình CDN, load balancer, reverse proxy và ingress.
-- Danh mục ứng dụng/cloud account.
-- Danh sách host do nhóm IT, security và platform quản lý.
-- Tài liệu tích hợp của các nhà cung cấp bên thứ ba.
-- Subdomain staging, preview, test và hệ thống nội bộ.
+- DNS zones and active record lists.
+- Certificate inventories and Certificate Transparency logs.
+- CDN, load balancer, reverse proxy, and ingress configurations.
+- Application/cloud account catalogs.
+- Host lists maintained by IT, security, and platform teams.
+- Integration documentation from third-party vendors.
+- Staging, preview, test, and internal system subdomains.
 
-DNS enumeration công khai không thể bảo đảm tìm ra mọi hostname nội bộ. Cần đối chiếu với chủ sở hữu domain, đội hạ tầng và đội ứng dụng.
+Public DNS enumeration alone cannot guarantee finding every internal hostname. Cross-check with domain owners, infrastructure teams, and application teams.
 
-### Phân loại trạng thái HTTPS
+### Classifying HTTPS Readiness
 
-| Nhóm hostname | Câu hỏi cần xác minh | Hành động |
+| Hostname Group | Question to Verify | Action |
 | --- | --- | --- |
-| Production | Certificate và redirect đã ổn định chưa? | Kiểm tra liên tục và theo dõi expiry |
-| Internal/VPN | Browser có thể truy cập bằng HTTPS không? | Cấp certificate phù hợp và kiểm thử từ mạng nội bộ |
-| Third-party/SaaS | Nhà cung cấp có hỗ trợ HTTPS trên vanity hostname không? | Xác nhận hỗ trợ, DNS và TLS |
-| Staging/preview | Có hostname nào được tạo tự động không? | Kiểm soát vòng đời và cấp TLS |
-| Legacy | Có host chỉ hỗ trợ HTTP không? | Di chuyển, đổi domain hoặc retire trước preload |
-| Unused | Có thể còn DNS record hoặc client cũ không? | Xác minh owner rồi retire an toàn |
+| Production | Are certificates and redirects stable? | Monitor continuously and track expiry |
+| Internal/VPN | Can browsers access it over HTTPS? | Issue appropriate certificates and test from the internal network |
+| Third-party/SaaS | Does the vendor support HTTPS on vanity hostnames? | Confirm support, DNS, and TLS |
+| Staging/preview | Are any hostnames created dynamically? | Control lifecycle and provision TLS |
+| Legacy | Are there HTTP-only hosts? | Migrate, move to another domain, or retire before preloading |
+| Unused | Could stale DNS records or old clients remain? | Verify owner, then safely retire |
 
-### Ví dụ tình huống không nên preload
+### Example of When Not to Preload
 
-Giả sử example.com có:
+Suppose `example.com` has:
 
 ```text
 www.example.com       HTTPS
 api.example.com       HTTPS
 admin.example.com     HTTPS
-campaign.example.com  HTTP do nhà cung cấp marketing quản lý
-printer.example.com   HTTP trong mạng nội bộ
+campaign.example.com  HTTP managed by a marketing vendor
+printer.example.com   HTTP on the internal network
 ```
 
-Chỉ cần campaign.example.com hoặc printer.example.com còn được sử dụng, domain cha chưa sẵn sàng cho preload theo yêu cầu includeSubDomains. Việc chúng không xuất hiện trong luồng người dùng công khai không loại bỏ rủi ro.
+As long as `campaign.example.com` or `printer.example.com` remains in use, the parent domain is not ready for preloading under the `includeSubDomains` requirement. Their absence from public user flows does not eliminate the risk.
 
-## 6. Rollout HSTS trước khi preload
+## 6. Rolling Out HSTS Before Preloading
 
-Trang HSTS preload chính thức khuyến nghị triển khai HSTS theo từng giai đoạn và chờ đủ thời gian max-age của từng giai đoạn trước khi tăng tiếp. Ví dụ các mốc:
+The official HSTS preload site recommends rolling out HSTS in stages and waiting the full `max-age` duration of each stage before increasing further. Example milestones:
 
-| Giai đoạn | Header mẫu | Thời gian theo dõi |
+| Stage | Sample Header | Observation Window |
 | --- | --- | --- |
-| Thử nghiệm ban đầu | max-age=300; includeSubDomains | Ít nhất 5 phút |
-| Mở rộng | max-age=604800; includeSubDomains | Ít nhất 1 tuần |
-| Ổn định | max-age=2592000; includeSubDomains | Ít nhất 1 tháng |
-| Sẵn sàng đăng ký | max-age=31536000; includeSubDomains; preload | Duy trì lâu dài |
+| Initial test | `max-age=300; includeSubDomains` | At least 5 minutes |
+| Expansion | `max-age=604800; includeSubDomains` | At least 1 week |
+| Stabilization | `max-age=2592000; includeSubDomains` | At least 1 month |
+| Ready for submission | `max-age=31536000; includeSubDomains; preload` | Sustain long-term |
 
-Đây là lộ trình tham khảo; chỉ bắt đầu includeSubDomains sau khi đã xác minh mọi subdomain có thể hỗ trợ HTTPS. Nếu phát hiện lỗi trong một giai đoạn, sửa lỗi và đánh giá lại trước khi tăng max-age.
+This is a reference roadmap; start `includeSubDomains` only after verifying every subdomain can support HTTPS. If an issue surfaces during a stage, fix it and re-evaluate before increasing `max-age`.
 
-Trong mỗi giai đoạn:
+During each stage:
 
-1. Theo dõi tỷ lệ lỗi TLS, redirect và page load.
-2. Kiểm tra các hostname có lưu lượng thấp.
-3. Theo dõi phản ánh từ nhân viên và người dùng beta.
-4. Kiểm tra doanh thu, chuyển đổi và các luồng nghiệp vụ phụ thuộc subdomain.
-5. Chờ hết toàn bộ thời hạn max-age của giai đoạn trước khi chuyển sang giai đoạn kế tiếp.
+1. Monitor TLS error rates, redirects, and page loads.
+2. Check low-traffic hostnames.
+3. Watch for reports from employees and beta users.
+4. Verify revenue, conversions, and business flows relying on subdomains.
+5. Wait out the entire `max-age` period of the previous stage before advancing to the next stage.
 
-Không sử dụng max-age một năm ngay từ ngày đầu trên domain chưa được kiểm kê.
+Never start with a one-year `max-age` on day one for an uninventoried domain.
 
-## 7. Quy trình gửi domain lên HSTS preload list
+## 7. Workflow for Submitting a Domain to the HSTS Preload List
 
-Khi domain đáp ứng yêu cầu và tổ chức đã chấp nhận rủi ro dài hạn, quy trình thường gồm:
+Once the domain meets the requirements and the organization accepts the long-term risks, the workflow typically involves:
 
-### Bước 1 — Chuẩn bị base domain
+### Step 1 — Prepare the Base Domain
 
-Xác định domain gốc/registrable domain cần đăng ký theo form chính thức. Không tự chọn một subdomain riêng nếu mục tiêu là áp dụng policy cho toàn bộ domain và subdomain.
+Identify the root/registrable domain to submit per the official form. Do not pick an individual subdomain if the goal is to apply the policy across the entire domain and its subdomains.
 
-### Bước 2 — Phát HSTS header đáp ứng yêu cầu
+### Step 2 — Emit an HSTS Header Meeting Requirements
 
-Ví dụ:
+Example:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 ```
 
-Header phải xuất hiện trên HTTPS response của base domain. Nếu HTTPS apex redirect sang canonical host, redirect response cũng cần header.
+The header must appear on the base domain's HTTPS response. If the HTTPS apex redirects to a canonical host, the redirect response also needs the header.
 
-### Bước 3 — Kiểm tra HTTP redirect và mọi subdomain
+### Step 3 — Verify HTTP Redirects and All Subdomains
 
-Kiểm tra http://example.com chuyển sang https://example.com trên cùng host nếu port 80 đang hoạt động. Kiểm tra HTTPS certificate và response của www, API, admin, internal và các host đã kiểm kê.
+Verify `http://example.com` redirects to `https://example.com` on the same host if port 80 is active. Check HTTPS certificates and responses for `www`, API, admin, internal, and all inventoried hosts.
 
-### Bước 4 — Đọc lại yêu cầu chính thức
+### Step 4 — Re-read the Official Requirements
 
-Truy cập trang submission của HSTS preload list, đọc cảnh báo và xác nhận phạm vi ảnh hưởng tới mọi subdomain/nested subdomain.
+Visit the HSTS preload list submission page, read the warnings, and confirm the scope of impact across all subdomains/nested subdomains.
 
-### Bước 5 — Gửi form
+### Step 5 — Submit the Form
 
-Nhập domain vào form và gửi yêu cầu. Header có token preload chỉ thể hiện ý định xin đưa domain vào danh sách; **chỉ thêm token này không tự động đưa domain vào preload list**.
+Enter the domain in the form and submit the request. A header containing the `preload` token only expresses intent to request inclusion; **merely adding this token does not automatically put the domain onto the preload list**.
 
-### Bước 6 — Theo dõi trạng thái
+### Step 6 — Monitor Status
 
-Trang submission có thể hiển thị trạng thái pending inclusion. Quay lại kiểm tra domain trong các tuần tiếp theo và theo dõi thay đổi trong danh sách.
+The submission page may display a pending inclusion status. Check back on the domain over the following weeks and monitor list updates.
 
-### Bước 7 — Chờ browser cập nhật
+### Step 7 — Wait for Browser Updates
 
-Các entry mới được đưa vào source/list của browser rồi phân phối qua các phiên bản phát hành. Theo tài liệu chính thức, có thể mất vài tháng trước khi entry xuất hiện trong bản Chrome stable mà người dùng đang chạy. Các browser khác có lịch tích hợp riêng.
+New entries are merged into the browser's source/list and distributed through release channels. According to official documentation, it can take several months before an entry reaches the Chrome stable version users are running. Other browsers follow their own integration schedules.
 
-Vì vậy, phân biệt ba mốc:
+Therefore, distinguish three milestones:
 
-1. Form đã nhận yêu cầu.
-2. Domain đã được đưa vào nguồn dữ liệu/list của browser vendor.
-3. Người dùng đã cập nhật browser lên phiên bản chứa entry.
+1. The form accepted the submission.
+2. The domain was merged into the browser vendor's data source/list.
+3. Users updated their browsers to a version containing the entry.
 
-Ba mốc này không xảy ra đồng thời.
+These three milestones do not happen simultaneously.
 
-## 8. Kiểm tra domain và trạng thái preload
+## 8. Checking Domain and Preload Status
 
-### Kiểm tra response header HTTPS
+### Checking HTTPS Response Headers
 
-Dùng curl để kiểm tra server có trả header:
+Use `curl` to check whether the server returns the header:
 
 ```bash
 curl -sS -D - -o /dev/null https://example.com/
 ```
 
-Tìm:
+Look for:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 ```
 
-Nếu domain có HTTPS redirect:
+If the domain has HTTPS redirects:
 
 ```bash
 curl -sS -D - -o /dev/null -L https://example.com/
 ```
 
-Kiểm tra từng response trong redirect chain, đặc biệt response redirect HTTPS đầu tiên. Không chỉ nhìn header ở response cuối.
+Inspect every response in the redirect chain, especially the initial HTTPS redirect response. Do not inspect only the header on the final response.
 
-### Kiểm tra HTTP redirect
+### Checking HTTP Redirects
 
 ```bash
 curl -sS -D - -o /dev/null http://example.com/
 ```
 
-Nếu port 80 hoạt động, kiểm tra status và Location có giữ nguyên hostname khi chuyển sang HTTPS. Ví dụ:
+If port 80 is active, verify that the status and `Location` preserve the hostname when switching to HTTPS. Example:
 
 ```http
 HTTP/1.1 301 Moved Permanently
 Location: https://example.com/
 ```
 
-curl giúp kiểm tra server response và redirect; curl mặc định không phải browser HSTS preload client. Không dùng kết quả curl để kết luận browser đã có entry preload.
+`curl` helps inspect server responses and redirects; by default, `curl` is not a browser HSTS preload client. Never use `curl` output to conclude that browsers already have a preload entry.
 
-### Kiểm tra browser
+### Checking in the Browser
 
-Trong Chrome, có thể dùng trang nội bộ HSTS state:
+In Chrome, you can use the internal HSTS state page:
 
 ```text
 chrome://net-internals/#hsts
 ```
 
-Tùy phiên bản browser, giao diện công cụ nội bộ có thể thay đổi hoặc không còn khả dụng. Nếu công cụ không có, dùng profile sạch, Network panel và kiểm tra hành vi điều hướng HTTP/HTTPS trong browser version mục tiêu.
+Depending on the browser version, internal tool UIs may change or no longer be available. If the tool is unavailable, use a clean profile, the Network panel, and test HTTP/HTTPS navigation behavior in the target browser version.
 
-### Kiểm tra từ profile mới
+### Testing from a Fresh Profile
 
-Để kiểm tra lợi ích lần đầu:
+To verify first-visit protection:
 
-1. Dùng browser profile thử nghiệm mới.
-2. Xác nhận browser version đã chứa entry preload cần kiểm tra.
-3. Nhập URL HTTP của hostname.
-4. Quan sát browser nâng cấp sang HTTPS trước khi gửi request HTTP.
-5. Kiểm tra certificate và response HTTPS.
+1. Use a fresh test browser profile.
+2. Confirm the browser version already includes the preload entry under test.
+3. Enter the hostname's HTTP URL.
+4. Observe the browser upgrading to HTTPS before sending an HTTP request.
+5. Inspect the certificate and HTTPS response.
 
-Nếu chỉ kiểm tra trên profile đã từng truy cập domain, browser có thể đang dùng HSTS state động đã lưu từ trước. Điều đó không chứng minh domain có trong preload list.
+If you test only in a profile that has previously visited the domain, the browser may be using cached dynamic HSTS state from earlier visits. That does not prove the domain is on the preload list.
 
-## 9. Gỡ domain khỏi HSTS preload list
+## 9. Removing a Domain from the HSTS Preload List
 
-Gỡ preload khó hơn nhiều so với xóa HSTS state động. Khi domain đã được tích hợp trong browser, website không thể xóa entry tĩnh chỉ bằng cách thay header.
+Removing a preloaded domain is much harder than clearing dynamic HSTS state. Once a domain is compiled into browsers, the website cannot remove the static entry merely by changing a header.
 
-### Gỡ token preload không đồng nghĩa đã được gỡ
+### Removing the `preload` Token Does Not Mean Removed
 
-Bỏ token preload khỏi header có thể làm domain đủ điều kiện gửi yêu cầu removal, nhưng không tự động xóa entry khỏi browser.
+Dropping the `preload` token from the header can make the domain eligible to submit a removal request, but it does not automatically delete the entry from browsers.
 
-Quy trình tổng quát:
+General workflow:
 
-1. Đảm bảo website vẫn phục vụ HTTPS trong thời gian chờ.
-2. Cập nhật header theo hướng dẫn removal hiện hành; trang chính thức cho biết bỏ token preload làm domain đủ điều kiện dùng removal form.
-3. Gửi yêu cầu removal trên trang chính thức.
-4. Theo dõi trạng thái và phản hồi.
-5. Chờ danh sách được cập nhật trong source của browser.
-6. Chờ các phiên bản browser mới mang thay đổi tới người dùng.
-7. Kiểm tra các browser khác vì không có bảo đảm mọi vendor cập nhật cùng thời điểm.
+1. Keep the website serving HTTPS during the waiting period.
+2. Update the header per current removal instructions; the official site notes that removing the `preload` token makes the domain eligible for the removal form.
+3. Submit a removal request on the official site.
+4. Monitor status and responses.
+5. Wait for the list to update in browser source code.
+6. Wait for new browser versions to ship the change to users.
+7. Check other browsers, as there is no guarantee all vendors update simultaneously.
 
-### max-age=0 có xóa preload không?
+### Does `max-age=0` Remove Preload?
 
-Không. Header:
+No. The header:
 
 ```http
 Strict-Transport-Security: max-age=0
 ```
 
-được gửi qua HTTPS có thể xóa HSTS state động mà browser đã học từ website. Nó không xóa entry tĩnh đã được đóng gói trong preload list của browser.
+sent over HTTPS can clear dynamic HSTS state learned by the browser from the website. It does not remove static entries bundled in the browser's preload list.
 
-### Vì sao removal có thể mất nhiều tháng?
+### Why Can Removal Take Many Months?
 
-Danh sách preload được đưa vào source và phát hành cùng browser. Sau khi source được cập nhật, người dùng vẫn cần cài phiên bản browser có thay đổi. Trang chính thức cảnh báo quá trình này có thể mất vài tháng và không thể bảo đảm cho tất cả browser.
+The preload list is committed to source and shipped alongside browser releases. After source updates, users still need to install a browser version carrying the change. The official page warns that this process can take several months and cannot be guaranteed across all browsers.
 
-Trong thời gian đó, domain và các subdomain vẫn cần phục vụ HTTPS hợp lệ để người dùng không bị khóa truy cập.
+During that window, the domain and subdomains must continue serving valid HTTPS so users are not locked out.
 
-## 10. Rủi ro vận hành khi preload
+## 10. Operational Risks of Preloading
 
-| Rủi ro | Hậu quả | Cách giảm thiểu |
+| Risk | Consequence | Mitigation |
 | --- | --- | --- |
-| Bỏ sót subdomain nội bộ | Người dùng VPN không truy cập được host HTTP | Kiểm kê DNS, ứng dụng nội bộ và owner trước khi đăng ký |
-| Vanity hostname do SaaS quản lý | Nhà cung cấp không hỗ trợ TLS theo yêu cầu | Xác nhận hỗ trợ HTTPS và kiểm thử thực tế |
-| Certificate hết hạn | Browser chặn hostname thuộc preload | Tự động gia hạn, giám sát expiry và cảnh báo |
-| Redirect sai host | Không đáp ứng yêu cầu redirect hoặc tạo luồng khó debug | HTTP redirect sang HTTPS cùng host trước |
-| Header thiếu trên HTTPS redirect | Có thể không đạt tiêu chí submission | Gắn HSTS lên response redirect HTTPS |
-| Bật preload nhầm domain cha | Tất cả nested subdomain bị ảnh hưởng | Kiểm tra phạm vi domain và xác nhận owner |
-| Cần rollback gấp | Entry tĩnh vẫn tồn tại trên browser cũ | Duy trì HTTPS và có kế hoạch removal dài hạn |
-| Browser list không đồng bộ | Hành vi khác nhau giữa browser/version | Kiểm thử browser matrix và theo dõi release |
+| Missing an internal subdomain | VPN users cannot reach HTTP hosts | Inventory DNS, internal apps, and owners before submitting |
+| SaaS-managed vanity hostname | Vendor does not support TLS as required | Confirm HTTPS support and test in practice |
+| Expired certificate | Browsers block preloaded hostnames | Automate renewal, monitor expiry, and alert |
+| Redirect to wrong host | Fails redirect requirement or complicates debugging | Redirect HTTP to HTTPS on the same host first |
+| Header missing on HTTPS redirect | May fail submission criteria | Attach HSTS to HTTPS redirect responses |
+| Preloading the wrong parent domain | All nested subdomains are impacted | Verify domain scope and confirm owners |
+| Urgent rollback needed | Static entry persists on older browsers | Maintain HTTPS and keep a long-term removal plan |
+| Out-of-sync browser lists | Behavior varies across browsers/versions | Test browser matrix and track releases |
 
-### Ví dụ sự cố
+### Incident Example
 
-Một công ty preload example.com vì website chính đã chạy HTTPS. Sau đó nhân viên phát hiện:
+A company preloads `example.com` because its main website already runs HTTPS. Later, employees discover:
 
-- vpn.example.com chỉ chạy HTTP trong mạng nội bộ.
-- campaign.example.com do nền tảng marketing quản lý và không cấp certificate phù hợp.
-- legacy.example.com là ứng dụng cũ không có đội vận hành.
+- `vpn.example.com` runs HTTP only on the internal network.
+- `campaign.example.com` is managed by a marketing platform and cannot provision an appropriate certificate.
+- `legacy.example.com` is an old app with no operations team.
 
-Các hostname này có thể không truy cập được trên browser đã preload. Việc gửi max-age=0 hoặc bỏ includeSubDomains không thể lập tức gỡ entry tĩnh khỏi browser. Công ty phải tiếp tục phục vụ HTTPS hoặc hoàn tất removal và chờ browser cập nhật.
+These hostnames can become unreachable in preloaded browsers. Sending `max-age=0` or removing `includeSubDomains` cannot immediately clear the static entry from browsers. The company must keep serving HTTPS or complete removal and wait for browser updates.
 
-## 11. Ví dụ cấu hình server
+## 11. Server Configuration Examples
 
-### Nginx: domain gốc
+### Nginx: Root Domain
 
 ```nginx
 server {
@@ -452,7 +452,7 @@ server {
 }
 ```
 
-HTTP listener redirect cùng host:
+HTTP listener redirecting on the same host:
 
 ```nginx
 server {
@@ -463,9 +463,9 @@ server {
 }
 ```
 
-Nếu HTTPS apex chuyển hướng sang canonical hostname, response redirect đó cũng cần HSTS header. Kiểm tra cấu hình add_header và kế thừa ở các location; không chỉ xác minh trang cuối.
+If the HTTPS apex redirects to a canonical hostname, that redirect response also needs the HSTS header. Check `add_header` configuration and inheritance across `location` blocks; do not verify only the final page.
 
-### Node.js / Express với Helmet
+### Node.js / Express with Helmet
 
 ```js
 import express from "express";
@@ -482,9 +482,9 @@ app.use(
 );
 ```
 
-Đây là ví dụ header khi domain đã qua kiểm kê và sẵn sàng đáp ứng preload requirements. Không bật các option này mặc định cho mọi ứng dụng hoặc mọi domain.
+This is a header example once a domain has been inventoried and is ready to satisfy preload requirements. Do not enable these options by default for every application or domain.
 
-### Kiểm tra header ở nhiều hostname
+### Checking Headers Across Multiple Hostnames
 
 ```bash
 for host in example.com www.example.com api.example.com admin.example.com; do
@@ -493,80 +493,80 @@ for host in example.com www.example.com api.example.com admin.example.com; do
 done
 ```
 
-Danh sách trên chỉ là ví dụ. Hãy thay bằng inventory thật, gồm cả subdomain nội bộ và subdomain do nhà cung cấp quản lý. Một vòng lặp curl không thay thế xác nhận owner và kiểm thử luồng ứng dụng.
+The list above is just an example. Replace it with a real inventory, including internal subdomains and vendor-managed subdomains. A `curl` loop does not replace owner sign-off and application flow testing.
 
-## 12. Ma trận kiểm thử trước và sau submission
+## 12. Pre- and Post-Submission Test Matrix
 
-| Ca kiểm thử | Cách thực hiện | Kết quả mong đợi |
+| Test Case | How to Execute | Expected Result |
 | --- | --- | --- |
-| Certificate domain gốc | Kiểm tra TLS chain và hostname | Certificate hợp lệ |
-| HTTP apex | Gửi request tới port 80 | Redirect sang HTTPS trên cùng host nếu port 80 hoạt động |
-| HTTPS apex header | Đọc response header | Có max-age >= 31536000, includeSubDomains và preload |
-| HTTPS redirect | Theo dõi từng response trong chain | Redirect response HTTPS vẫn có HSTS |
-| www | Kiểm tra DNS và HTTPS | Nếu có DNS record, hostname phục vụ HTTPS |
-| Subdomain nội bộ | Kiểm tra từ mạng nội bộ/VPN | HTTPS hợp lệ |
-| Subdomain bên thứ ba | Kiểm tra certificate và redirect | Nhà cung cấp hỗ trợ HTTPS ổn định |
-| Browser profile sạch | Mở HTTP trong browser đã có preload entry | Browser nâng cấp sang HTTPS trước request |
-| Browser chưa có entry | Dùng version/profile phù hợp | Không kết luận preload chỉ từ HSTS state động |
-| Removal | Kiểm tra status và version browser | Chỉ coi là gỡ khi browser đã nhận danh sách mới |
+| Root domain certificate | Inspect TLS chain and hostname | Valid certificate |
+| HTTP apex | Send request to port 80 | Redirects to HTTPS on the same host if port 80 is active |
+| HTTPS apex header | Read response headers | Includes `max-age >= 31536000`, `includeSubDomains`, and `preload` |
+| HTTPS redirect | Trace every response in the chain | HTTPS redirect response still includes HSTS |
+| `www` | Check DNS and HTTPS | If DNS record exists, hostname serves HTTPS |
+| Internal subdomains | Test from internal network/VPN | Valid HTTPS |
+| Third-party subdomains | Check certificates and redirects | Vendor reliably supports HTTPS |
+| Clean browser profile | Open HTTP in a browser carrying the preload entry | Browser upgrades to HTTPS before request |
+| Browser lacking entry | Use an appropriate version/profile | Do not conclude preloaded from dynamic HSTS state alone |
+| Removal | Check status and browser version | Consider removed only after browsers receive the new list |
 
-## 13. Sai lầm thường gặp
+## 13. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ thêm token preload là đã được preload | Domain chưa có trong browser list | Gửi form và theo dõi trạng thái |
-| Chỉ kiểm tra domain gốc | Subdomain nội bộ hoặc SaaS bị bỏ sót | Kiểm kê mọi nested subdomain |
-| Bỏ qua www vì không có link tới www | Nếu DNS record tồn tại, www vẫn thuộc yêu cầu | Kiểm tra DNS và phục vụ HTTPS |
-| Chỉ redirect HTTP sang hostname www | Không đáp ứng yêu cầu redirect cùng host | Redirect HTTP sang HTTPS cùng hostname |
-| Chỉ đặt HSTS ở trang HTTPS cuối | HTTPS redirect response thiếu header | Kiểm tra và thêm header vào redirect response |
-| Nghĩ preload có hiệu lực ngay sau submit | Browser stable có thể chưa có entry | Theo dõi pending, source update và browser release |
-| Nghĩ max-age=0 gỡ preload | Entry tĩnh vẫn tồn tại | Dùng removal form và chờ browser update |
-| Cho rằng mọi browser đồng bộ tức thì | Người dùng có hành vi khác nhau theo browser/version | Duy trì HTTPS và kiểm thử browser matrix |
-| Bật preload mặc định trong template | Chủ domain có thể không hiểu phạm vi | Preload phải là opt-in có xác nhận rõ |
-| Chỉ dùng curl để chứng minh browser preload | curl không đại diện HSTS state của browser | Kiểm tra trong browser profile và version mục tiêu |
+| Thinking adding `preload` token means preloaded | Domain is not yet on the browser list | Submit the form and track status |
+| Checking root domain only | Internal or SaaS subdomains are overlooked | Inventory every nested subdomain |
+| Ignoring `www` because nothing links to `www` | If a DNS record exists, `www` is still required | Check DNS and serve HTTPS |
+| Redirecting HTTP straight to `www` hostname | Fails same-host redirect requirement | Redirect HTTP to HTTPS on the same hostname |
+| Placing HSTS only on the final HTTPS page | HTTPS redirect response lacks the header | Inspect and add header to redirect responses |
+| Expecting preload to take effect immediately after submission | Stable browsers may not yet carry the entry | Track pending state, source updates, and browser releases |
+| Thinking `max-age=0` removes preload | Static entry remains | Use the removal form and wait for browser updates |
+| Assuming all browsers synchronize instantaneously | Users see different behavior per browser/version | Maintain HTTPS and test across a browser matrix |
+| Enabling preload by default in templates | Domain owners may not understand the scope | Preload must be an explicit opt-in with clear confirmation |
+| Using `curl` alone to prove browser preload | `curl` does not represent browser HSTS state | Verify in target browser profiles and versions |
 
-## 14. Câu hỏi củng cố
+## 14. Reinforcement Questions
 
-**Câu 1.** HSTS động khác preload list ở điểm nào?
+**Question 1.** How does dynamic HSTS differ from the preload list?
 
-**Giải đáp:** HSTS động được browser học từ response HTTPS của website. Preload list được tích hợp sẵn trong browser nên có hiệu lực trước lần truy cập đầu.
+**Answer:** Dynamic HSTS is learned by the browser from a website's HTTPS response. The preload list is built into the browser, taking effect before the first visit.
 
-**Câu 2.** Chỉ thêm preload vào Strict-Transport-Security có đủ để domain xuất hiện trong Chrome preload list không?
+**Question 2.** Is simply adding `preload` to `Strict-Transport-Security` enough for a domain to appear in the Chrome preload list?
 
-**Giải đáp:** Không. Header thể hiện yêu cầu; chủ domain còn phải đáp ứng tiêu chí và gửi submission qua form chính thức. Sau đó cần chờ danh sách được phát hành trong browser.
+**Answer:** No. The header expresses intent; the domain owner must also meet criteria and submit through the official form. Afterwards, you must wait for the list to ship in browsers.
 
-**Câu 3.** Vì sao phải kiểm tra cả subdomain nội bộ?
+**Question 3.** Why must internal subdomains also be checked?
 
-**Giải đáp:** Preload với includeSubDomains bao phủ subdomain và nested subdomain trong phạm vi, kể cả hostname không công khai. Một host HTTP nội bộ có thể bị browser buộc dùng HTTPS và không truy cập được.
+**Answer:** Preloading with `includeSubDomains` covers all subdomains and nested subdomains in scope, including non-public hostnames. An internal HTTP host can be forced onto HTTPS by browsers and become unreachable.
 
-**Câu 4.** max-age tối thiểu theo yêu cầu hiện hành là bao nhiêu?
+**Question 4.** What is the minimum `max-age` under current requirements?
 
-**Giải đáp:** Ít nhất 31.536.000 giây, tương đương một năm; đồng thời cần includeSubDomains và preload.
+**Answer:** At least 31,536,000 seconds, equivalent to one year; `includeSubDomains` and `preload` are also required.
 
-**Câu 5.** Nếu HTTPS apex redirect sang www, chỉ trang www có HSTS header đã đủ chưa?
+**Question 5.** If the HTTPS apex redirects to `www`, is having the HSTS header on `www` alone sufficient?
 
-**Giải đáp:** Chưa. Response redirect HTTPS của apex cũng phải có HSTS header theo yêu cầu submission.
+**Answer:** No. The apex's HTTPS redirect response must also include the HSTS header per submission requirements.
 
-**Câu 6.** Gửi max-age=0 có xóa domain khỏi preload list không?
+**Question 6.** Does sending `max-age=0` remove a domain from the preload list?
 
-**Giải đáp:** Không. Nó xóa HSTS state động; entry preload cần removal request và thời gian cập nhật browser.
+**Answer:** No. It clears dynamic HSTS state; preload entries require a removal request and browser update rollout time.
 
-**Câu 7.** Vì sao preload không nên bật mặc định?
+**Question 7.** Why should preload not be enabled by default?
 
-**Giải đáp:** Preload mở rộng chính sách HTTPS tới mọi subdomain, khó rollback và có thể làm hỏng hostname chưa sẵn sàng. Chỉ đăng ký sau khi kiểm kê và đánh giá rõ lợi ích tăng thêm.
+**Answer:** Preload extends HTTPS policy to every subdomain, is slow to roll back, and can break unready hostnames. Submit only after inventorying and clearly weighing the incremental benefit.
 
-## 15. Tổng kết
+## 15. Summary
 
-**HSTS preload list** giúp browser biết một hostname phải dùng HTTPS ngay từ trước lần truy cập đầu tiên. Để được xem xét đưa vào danh sách, domain cần certificate hợp lệ, redirect HTTP sang HTTPS cùng host nếu port 80 hoạt động, HTTPS cho mọi subdomain và HSTS header trên HTTPS response của base domain với max-age ít nhất một năm, includeSubDomains và preload.
+The **HSTS preload list** informs browsers that a hostname must use HTTPS even prior to the first visit. To be eligible for inclusion, a domain needs a valid certificate, same-host HTTP-to-HTTPS redirect if port 80 is active, HTTPS across all subdomains, and an HSTS header on the base domain's HTTPS response with `max-age` of at least one year, `includeSubDomains`, and `preload`.
 
-Token preload không tự đăng ký domain. Chủ sở hữu phải gửi form, theo dõi trạng thái và chờ browser phát hành phiên bản có entry. Việc gỡ cũng chậm: max-age=0 chỉ xóa HSTS state động, còn entry preload cần removal process và thời gian cập nhật browser.
+The `preload` token does not register a domain automatically. Owners must submit the form, track status, and wait for browsers to ship releases containing the entry. Removal is equally slow: `max-age=0` clears only dynamic HSTS state, whereas preload entries require the removal process and browser update time.
 
-Preload không phải lựa chọn mặc định. Hãy triển khai HSTS và HTTPS redirect trước, kiểm kê toàn bộ domain/subdomain, đánh giá lợi ích bảo vệ lần đầu so với chi phí vận hành, rồi mới quyết định đăng ký. Nếu đã preload, duy trì HTTPS cho toàn bộ phạm vi trong dài hạn và chuẩn bị kế hoạch xử lý certificate, subdomain và removal.
+Preload is not a default choice. Deploy HSTS and HTTPS redirects first, inventory all domains/subdomains, weigh first-visit protection gains against operational costs, and then decide whether to submit. Once preloaded, sustain HTTPS across the full scope long-term and maintain plans for certificates, subdomains, and removal.
 
-## Tài liệu tham khảo
+## References
 
-1. [HSTS Preload — Submission Requirements](https://hstspreload.org/): tiêu chí hiện hành, form submission, theo dõi trạng thái và removal.
-2. [RFC 6797 — HTTP Strict Transport Security (HSTS)](https://www.rfc-editor.org/rfc/rfc6797): cơ chế HSTS, policy động và hành vi browser.
-3. [Chromium — HTTP Strict Transport Security](https://www.chromium.org/hsts/): cách Chromium quản lý HSTS và preload list.
-4. [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): cú pháp header và triển khai HSTS.
-5. [OWASP — HTTP Strict Transport Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html): rollout, preload và rủi ro vận hành.
+1. [HSTS Preload — Submission Requirements](https://hstspreload.org/): current criteria, submission form, status checking, and removal.
+2. [RFC 6797 — HTTP Strict Transport Security (HSTS)](https://www.rfc-editor.org/rfc/rfc6797): HSTS mechanism, dynamic policy, and browser behavior.
+3. [Chromium — HTTP Strict Transport Security](https://www.chromium.org/hsts/): how Chromium manages HSTS and the preload list.
+4. [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): header syntax and HSTS deployment.
+5. [OWASP — HTTP Strict Transport Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html): rollout, preload, and operational risks.

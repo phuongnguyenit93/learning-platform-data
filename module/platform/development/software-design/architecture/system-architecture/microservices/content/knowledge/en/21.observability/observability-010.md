@@ -1,87 +1,87 @@
-# Liên kết phiên bản triển khai với sự cố và thay đổi hành vi
+# Correlating Deployment Versions with Incidents and Behavior Changes
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Objectives
 
-Một sự cố trong hệ thống Microservices có thể xảy ra ngay sau khi đội vận hành triển khai một phiên bản mới. Ví dụ, lúc 14:12 tỷ lệ thanh toán thất bại tăng, trong khi Payment Service bắt đầu deploy lúc 14:08. Hai thời điểm gần nhau là manh mối hữu ích nhưng **chưa chứng minh phiên bản mới gây sự cố**. Có thể cùng lúc xảy ra lỗi nhà cung cấp thanh toán, migration database, thay đổi feature flag, tăng tải hoặc hỏng cấu hình.
+An incident in a Microservices system often happens shortly after operations deploys a new version. For example, at 14:12 payment failure rates spike, while Payment Service began deploying at 14:08. Proximity in time is a helpful clue, yet **it does not prove the new version caused the incident**. At the exact same time, a payment provider outage, database migration, feature flag flip, traffic surge, or configuration fault could have occurred.
 
-**Liên kết phiên bản triển khai với sự cố và thay đổi hành vi** là việc làm cho dữ liệu observability trả lời được ba câu hỏi: điều gì đã thay đổi, request hoặc người dùng nào thực sự nhận thay đổi, và kết quả có khác so với trước hay so với nhóm đối chứng không?
+**Correlating deployment versions with incidents and behavior changes** means structuring observability data to answer three questions: what changed, which requests or users actually received the change, and do outcomes differ from before or from a control group?
 
-Sau bài này, người đọc có thể:
+After this lesson, you will be able to:
 
-- Phân biệt release, artifact, Git SHA, deployment, config, schema và feature flag.
-- Gắn phiên bản vào metrics, logs, traces và timeline thay đổi.
-- Hiểu vì sao một dịch vụ có thể chạy nhiều phiên bản đồng thời.
-- So sánh canary với stable theo error rate, latency, saturation và chỉ số nghiệp vụ.
-- Phát hiện thay đổi hành vi dù HTTP vẫn trả 2xx.
-- Phân tích tương quan và kiểm chứng nguyên nhân.
-- Xử lý rollout, pause, rollback và xác minh phục hồi.
-- Thiết kế dashboard, alert, runbook và bảng ghi sự cố có thể truy vết.
+- Distinguish releases, artifacts, Git SHAs, deployments, configs, schemas, and feature flags.
+- Attach version metadata to metrics, logs, traces, and change timelines.
+- Understand why one service can run multiple versions concurrently.
+- Compare canary vs. stable across error rate, latency, saturation, and business metrics.
+- Detect behavior regressions even when HTTP still returns `2xx`.
+- Separate correlation from causation and verify root causes.
+- Manage rollouts, pauses, rollbacks, and recovery verification.
+- Design traceable dashboards, alerts, runbooks, and incident records.
 
-Bối cảnh ở đây là kiến trúc phân tán với các service được triển khai độc lập, có thể chạy trên Kubernetes hoặc nền tảng tương đương.
+The context here is distributed architectures with independently deployed services running on Kubernetes or equivalent platforms.
 
-## 2. Vì sao chỉ nhìn thời điểm deploy là chưa đủ?
+## 2. Why Looking Only at Deploy Timestamps Is Not Enough
 
-Giả sử checkout p95 tăng từ 450 ms lên 1.300 ms sau một lượt triển khai. Nếu dashboard chỉ có service.name=checkout, rất khó biết:
+Suppose checkout p95 rises from 450 ms to 1,300 ms following a deployment. If dashboards show only `service.name=checkout`, it is hard to tell:
 
-- Phiên bản mới đã thực sự nhận traffic chưa?
-- Chỉ pod mới chậm hay tất cả pod đều chậm?
-- Sự cố xuất hiện khi chuyển canary từ 5% lên 50%?
-- Có một service phụ thuộc cũng triển khai cùng lúc?
-- Feature flag chỉ bật cho một số tenant?
-- Database migration đang khóa bảng?
-- Runtime config mới thay timeout hoặc connection pool?
-- Trace chậm thực sự đi qua phiên bản nào?
+- Has the new version actually received any traffic yet?
+- Are only new pods slow, or are all pods slow?
+- Did the issue start when canary traffic shifted from 5% to 50%?
+- Did a dependent service also deploy around the same time?
+- Was a feature flag enabled only for specific tenants?
+- Is a database migration holding table locks?
+- Did a new runtime config change timeouts or connection pools?
+- Which version did slow traces actually pass through?
 
-Mốc deployment là **change event**, không phải chứng cứ trực tiếp cho root cause. Muốn xác định tác động phải nhìn dữ liệu runtime và kết quả theo các nhóm chịu ảnh hưởng.
+A deployment timestamp is a **change event**, not direct proof of root cause. Determining impact requires examining runtime telemetry and outcomes across the exposed cohorts.
 
-Ví dụ:
+Example:
 
 ~~~text
-14:00  Checkout v2.4.1 được build
-14:08  Bắt đầu rollout production
-14:12  Pod mới sẵn sàng
-14:15  Canary nhận 5% traffic
-14:22  Canary nhận 50% traffic
-14:24  p95 checkout tăng
-14:30  Rollback bắt đầu
-14:35  Traffic trở về stable
-14:38  p95 giảm
+14:00  Checkout v2.4.1 built
+14:08  Production rollout started
+14:12  New pods ready
+14:15  Canary receives 5% traffic
+14:22  Canary receives 50% traffic
+14:24  Checkout p95 spikes
+14:30  Rollback started
+14:35  Traffic returns to stable
+14:38  p95 drops
 ~~~
 
-Nếu chỉ đánh dấu 14:08, người điều tra có thể bỏ qua thực tế triệu chứng bùng lên đúng lúc traffic shift tại 14:22.
+Marking only 14:08 on the chart could cause an investigator to miss the fact that symptoms erupted right when traffic shifted at 14:22.
 
-## 3. Phân biệt các định danh của một thay đổi
+## 3. Distinguishing Change Identifiers
 
-| Thông tin | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| service.name | checkout-service | Tên thành phần logic |
-| service.version | 2.4.1 | Phiên bản chức năng |
-| Git commit SHA | 8c91a1e | Mã nguồn cụ thể |
-| Build ID | build-8421 | Một lần build CI |
-| Image digest | sha256:abc... | Artifact bất biến |
-| Deployment ID | deploy-prod-1422 | Một lần đưa artifact vào môi trường |
-| Rollout revision | rollout-17 | Giai đoạn hoặc lần thay đổi workload |
-| Config revision | checkout-config-v39 | Cấu hình runtime |
-| Feature flag revision | flags-v12 | Quy tắc feature đang áp dụng |
-| DB schema version | schema-148 | Trạng thái schema database |
-| Experiment variant | checkout-v2 | Nhóm nhận hành vi mới |
-| Environment/region | production / region-a | Phạm vi triển khai |
+| `service.name` | `checkout-service` | Logical component name |
+| `service.version` | `2.4.1` | Functional version |
+| Git commit SHA | `8c91a1e` | Exact source revision |
+| Build ID | `build-8421` | Specific CI build |
+| Image digest | `sha256:abc...` | Immutable artifact |
+| Deployment ID | `deploy-prod-1422` | Specific rollout into an environment |
+| Rollout revision | `rollout-17` | Workload revision or stage |
+| Config revision | `checkout-config-v39` | Runtime configuration |
+| Feature flag revision | `flags-v12` | Active feature rules |
+| DB schema version | `schema-148` | Database schema state |
+| Experiment variant | `checkout-v2` | Cohort receiving new behavior |
+| Environment/region | `production` / `region-a` | Deployment scope |
 
-**service.version không đồng nghĩa deployment ID.** Một binary 2.4.1 có thể được đưa vào hai region vào thời điểm khác nhau hoặc deploy lại với cấu hình mới. Nếu chỉ ghi 2.4.1, sẽ khó phân biệt các lần triển khai đó.
+**`service.version` is not the same as deployment ID.** Binary `2.4.1` may be deployed to two regions at different times or redeployed with updated configuration. Recording only `2.4.1` blurs those distinct rollouts together.
 
-**Git SHA không đồng nghĩa artifact.** Một commit có thể cho nhiều build, dependency hoặc base image khác nhau. Nên lưu image digest và thông tin build provenance bên cạnh commit.
+**Git SHA is not the same as artifact.** One commit can yield different builds, dependencies, or base images. Record image digests and build provenance alongside commit SHAs.
 
-**Code version không bao trùm mọi thay đổi.** Một feature flag, cấu hình retry, DNS, certificate, schema hoặc quy tắc phân quyền có thể đổi dù image không đổi.
+**Code version does not cover every change.** Feature flags, retry settings, DNS, certificates, schemas, and authorization rules can change without changing the container image.
 
-**Rollback cũng là một deployment event mới.** Không được xóa hay ghi đè lịch sử rollout cũ; cần ghi thời điểm, target artifact và kết quả phục hồi.
+**A rollback is also a new deployment event.** Never delete or overwrite prior rollout history; record timestamp, target artifact, and recovery outcome.
 
-## 4. Ba lớp dữ liệu cần liên kết
+## 4. Three Data Layers to Link
 
-Một mô hình dễ hiểu gồm:
+A clean model connects:
 
-1. **Release artifact:** thứ được build từ mã nguồn, có version, SHA, image digest.
-2. **Deployment record:** sự kiện đưa artifact vào môi trường, gồm thời gian, chiến lược, region, traffic allocation, config.
-3. **Runtime observation:** metrics, logs và spans sinh ra từ instance/request đang chạy artifact và cấu hình thực tế.
+1. **Release artifact:** built from source code, carrying version, SHA, and image digest.
+2. **Deployment record:** the event placing an artifact into an environment, including time, strategy, region, traffic allocation, and config.
+3. **Runtime observation:** metrics, logs, and spans emitted by running instances/requests executing that actual artifact and configuration.
 
 ~~~text
 Source code -> CI build -> Immutable artifact
@@ -102,11 +102,11 @@ Source code -> CI build -> Immutable artifact
                      Incident timeline + diagnosis
 ~~~
 
-Không cần sao chép mọi trường của deployment record vào từng metric. Chọn một số chiều có cardinality hợp lý, và để thông tin chi tiết trong registry/tracing/logging.
+You do not need to copy every field of the deployment record onto every metric. Keep bounded dimensions on metrics and hold full detail in registries, traces, and logs.
 
-## 5. Một bản ghi deployment đủ dùng
+## 5. A Sufficient Deployment Record
 
-Ví dụ sự kiện do hệ thống triển khai phát hành:
+Example event emitted by a deployment system:
 
 ~~~json
 {
@@ -127,33 +127,33 @@ Ví dụ sự kiện do hệ thống triển khai phát hành:
 }
 ~~~
 
-Dữ liệu trên chỉ để minh họa. Bản ghi thực nên có ID ổn định, timestamp, tác nhân hoặc pipeline chịu trách nhiệm, artifact trước/sau, environment, cluster/region, trạng thái và liên kết tới thay đổi liên quan.
+Data above is illustrative. Real records should carry stable IDs, timestamps, responsible actor or pipeline, before/after artifacts, environment, cluster/region, status, and links to related changes.
 
-Không ghi completed khi pipeline mới bắt đầu. Cần phân biệt pod đã sẵn sàng, lưu lượng đã được chuyển và quá trình drain phiên bản cũ đã xong.
+Never emit `completed` when the pipeline has merely started. Distinguish pods becoming ready, traffic shifting, and old versions finishing draining.
 
-Những event thường cần giữ:
+Events worth retaining:
 
-- deployment.started
-- deployment.pods_ready
-- deployment.traffic_shifted
-- deployment.paused
-- deployment.resumed
-- deployment.completed
-- deployment.aborted
-- deployment.rollback_started
-- deployment.rollback_completed
-- configuration.changed
-- feature_flag.changed
-- database_migration.started/completed
+- `deployment.started`
+- `deployment.pods_ready`
+- `deployment.traffic_shifted`
+- `deployment.paused`
+- `deployment.resumed`
+- `deployment.completed`
+- `deployment.aborted`
+- `deployment.rollback_started`
+- `deployment.rollback_completed`
+- `configuration.changed`
+- `feature_flag.changed`
+- `database_migration.started` / `completed`
 
-Các tên event có thể do tổ chức quy ước; nên thống nhất schema và nguồn phát sinh đáng tin.
+Organizations can standardize event names; keep schemas and authoritative emitters consistent.
 
-## 6. Deployment markers trong dashboard
+## 6. Deployment Markers on Dashboards
 
-**Deployment marker** là annotation trên trục thời gian dashboard, đặt cạnh đường biểu diễn error rate, latency, throughput hoặc business success.
+A **deployment marker** is an annotation on a dashboard timeline placed alongside error rate, latency, throughput, or business success curves.
 
 ~~~text
-Thời gian     14:00    14:08    14:15    14:22    14:35
+Time          14:00    14:08    14:15    14:22    14:35
                 |--------|--------|--------|--------|
 Checkout p95     450ms    470ms    520ms   1300ms   460ms
                            ^        ^        ^        ^
@@ -161,29 +161,29 @@ Checkout p95     450ms    470ms    520ms   1300ms   460ms
                        started
 ~~~
 
-Nếu deployment chạy nhiều giai đoạn, marker cần phản ánh từng đợt thay đổi traffic. Một lúc có thể có cả stable và canary phục vụ request. Ghi version đích và tỷ lệ thực tế giúp người xem không nhầm "bắt đầu deploy" với "đã nhận toàn bộ traffic".
+For multi-stage deployments, markers should reflect each traffic shift. Both stable and canary may serve requests simultaneously. Recording target version and actual traffic share keeps viewers from mistaking "deploy started" for "serving 100% of traffic."
 
-Nếu annotation đến muộn, nên phân biệt event time và ingestion time. Sử dụng timestamp UTC hoặc có timezone rõ để kết nối sự kiện giữa hệ thống.
+If annotations arrive late, distinguish event time from ingestion time. Use UTC timestamps or explicit timezones to align events across tools.
 
-## 7. Gắn version vào traces
+## 7. Attaching Versions to Traces
 
-Trong distributed tracing, mỗi service sinh span có resource attributes. Ví dụ trong OpenTelemetry:
+In distributed tracing, each service emits spans with resource attributes. For example, in OpenTelemetry:
 
-- service.name: checkout-service
-- service.version: 2.4.1
-- deployment.environment.name: production (theo conventions đang dùng)
-- service.instance.id: instance/pod identity khi phù hợp
+- `service.name`: `checkout-service`
+- `service.version`: `2.4.1`
+- `deployment.environment.name`: `production` (per active conventions)
+- `service.instance.id`: instance/pod identity where appropriate
 
-Ví dụ cấu hình dạng biến môi trường:
+Illustrative environment-variable configuration:
 
 ~~~text
 OTEL_SERVICE_NAME=checkout-service
 OTEL_RESOURCE_ATTRIBUTES=service.version=2.4.1,deployment.environment.name=production
 ~~~
 
-Tên thuộc tính và đường cấu hình cụ thể tùy SDK/agent và semantic conventions. Cần kiểm tra chúng đã xuất hiện đúng trong tracing backend.
+Exact attribute keys and config mechanisms depend on SDK/agent versions and semantic conventions. Verify they appear properly in the tracing backend.
 
-Ví dụ một trace:
+Example trace:
 
 ~~~text
 POST /checkout               Checkout v2.4.1     1700 ms
@@ -194,22 +194,22 @@ POST /checkout               Checkout v2.4.1     1700 ms
   order.create               Order v2.1.0         140 ms
 ~~~
 
-Một request qua nhiều service **không có cùng một version duy nhất**. Mỗi span cần ghi version của process tạo nó. Một trace chậm có thể được trigger từ Checkout v2.4.1 nhưng bottleneck thực tế nằm ở Payment v3.2.5 hoặc provider bên ngoài.
+A request spanning multiple services **does not have a single service version**. Every span must record the version of the process that emitted it. A slow trace may enter through Checkout v2.4.1 while the real bottleneck sits in Payment v3.2.5 or an external provider.
 
-Khi xem trace, cần xác định:
+When inspecting a trace, determine:
 
-1. Span SERVER nào thực sự nhận request.
-2. Version của service đó lúc xử lý.
-3. Đường đi quan trọng (critical path) của request.
-4. Dependency nào chiếm thời gian hoặc gây lỗi.
-5. Có retry, timeout, queue wait, connection pool wait không.
-6. Những phiên bản upstream/downstream tham gia.
+1. Which `SERVER` span actually handled the request.
+2. That service's version at execution time.
+3. The request's critical path.
+4. Which dependency consumed time or threw errors.
+5. Whether retries, timeouts, queue waits, or connection pool waits occurred.
+6. Which upstream and downstream versions participated.
 
-Không kết luận từ một trace đơn lẻ; phải xem nhiều trace nhanh/chậm trong các nhóm request tương đồng.
+Never conclude from a single trace; inspect multiple fast and slow traces across comparable request groups.
 
-## 8. Gắn version vào structured logs
+## 8. Attaching Versions to Structured Logs
 
-Log nên có cấu trúc ổn định để lọc:
+Logs should carry consistent structured fields for filtering:
 
 ~~~json
 {
@@ -225,23 +225,23 @@ Log nên có cấu trúc ổn định để lọc:
 }
 ~~~
 
-Tốt nhất metadata version/deployment được logger hoặc collector bổ sung nhất quán, thay vì từng lập trình viên ghép tay trong log message. Log giúp tìm thời điểm xuất hiện lớp lỗi mới, liên kết trace và phân tích theo instance.
+Preferably, loggers or collectors enrich version/deployment metadata consistently rather than having developers format it manually into log messages. Logs pinpoint when a new error class appeared, link to traces, and break down by instance.
 
-Nhưng **đếm số log lỗi không luôn bằng tỷ lệ lỗi**. Version mới có thể tăng mức logging hoặc đổi format. Cần chia cho số request hoặc sử dụng metrics có định nghĩa ổn định.
+However, **counting error logs does not always equal error rate**. A new release might raise log verbosity or change log formatting. Always divide by request volume or rely on stably defined metrics.
 
-Không log token, API key, thông tin thẻ, dữ liệu cá nhân nhạy cảm hoặc full request body chỉ để phục vụ correlation.
+Never log tokens, API keys, card details, sensitive personal data, or full request bodies merely for correlation.
 
-## 9. Gắn version vào metrics
+## 9. Attaching Versions to Metrics
 
-Metrics là nguồn chính để đo quy mô và xu hướng sự cố. Các chiều có thể hữu ích:
+Metrics are the primary source for measuring incident scale and trends. Useful dimensions include:
 
-- service, environment, region
-- service_version hoặc rollout cohort
-- route template và method
-- status/outcome/error type được chuẩn hóa
-- dependency name nếu có số lượng hữu hạn
+- `service`, `environment`, `region`
+- `service_version` or rollout cohort
+- Route template and method
+- Standardized `status`/`outcome`/`error_type`
+- Bounded dependency name
 
-Ví dụ time series:
+Example time series:
 
 ~~~text
 http_server_requests_seconds_count{
@@ -252,33 +252,33 @@ http_server_requests_seconds_count{
 }
 ~~~
 
-Không dùng raw URL có order ID hoặc user ID làm metric label. Cân nhắc trước khi thêm Git SHA, deployment ID, pod ID hoặc nhiều feature flags vào mọi time series: phép nhân số tổ hợp có thể làm tăng chi phí và hỏng hệ thống metrics.
+Never put raw URLs containing order IDs or user IDs into metric labels. Think carefully before adding Git SHA, deployment ID, pod ID, or many feature flags to every time series: multiplying combinations can blow up costs and break the metrics backend.
 
-Với thông tin chi tiết theo request, trace/log phù hợp hơn. Với so sánh version trong thời gian rollout, một chiều service_version có tập giá trị hữu hạn thường mang lại lợi ích lớn.
+For per-request detail, traces and logs fit better. For comparing releases during rollouts, a bounded `service_version` dimension usually provides high value.
 
-## 10. So sánh các chỉ số theo phiên bản
+## 10. Comparing Metrics Across Versions
 
-| Tín hiệu | Ý nghĩa | Điều kiện so sánh |
+| Signal | Meaning | Comparison Condition |
 |---|---|---|
-| HTTP 5xx/error rate | Lỗi kỹ thuật hiển thị | Cùng định nghĩa outcome |
-| p50/p95/p99 latency | Độ trễ và tail latency | Cùng route/loại tải |
-| Throughput/RPS | Version nhận bao nhiêu request | Hiển thị mẫu số |
-| CPU/memory/saturation | Cạn tài nguyên | Cùng instance size/limit |
-| Retry attempts | Lỗi bị che bằng retry | Xem tổng downstream traffic |
-| Queue backlog/age | Chậm tác vụ bất đồng bộ | Đo completion latency |
-| DB waits/queries | Thay đổi hành vi data access | Xem schema/query plan |
-| Payment success rate | Thành công nghiệp vụ | Không chỉ dùng HTTP 200 |
-| Order correctness | Dữ liệu được tạo đúng | Kiểm tra invariant |
-| Feature exposure | Ai nhận logic mới | Tách cohort có kiểm soát |
-| Cost/dependency calls | Bản mới phát sinh thêm tài nguyên | Xem fan-out/N+1 |
+| HTTP 5xx / error rate | Visible technical failures | Identical outcome definitions |
+| p50/p95/p99 latency | Latency and tail latency | Same route and load mix |
+| Throughput/RPS | Traffic served per version | Show the denominator |
+| CPU/memory/saturation | Resource exhaustion | Same instance sizes/limits |
+| Retry attempts | Failures masked by retries | Check total downstream traffic |
+| Queue backlog/age | Async slowdowns | Measure completion latency |
+| DB waits/queries | Data-access behavior shifts | Inspect schemas/query plans |
+| Payment success rate | Business outcome | Do not rely solely on HTTP 200 |
+| Order correctness | Data created accurately | Verify invariants |
+| Feature exposure | Who received new logic | Isolate controlled cohorts |
+| Cost/dependency calls | Extra resources consumed by new build | Watch for fan-out / N+1 |
 
-Một version có thể trả HTTP 200 nhưng tính sai giá, gửi thông báo trùng, không phát sự kiện, làm mất dữ liệu hoặc khiến người dùng bỏ checkout. Do đó **business metrics** và kiểm tra tính đúng đắn phải có chỗ đứng bên cạnh technical metrics.
+A release can return HTTP `200` while miscalculating prices, sending duplicate notifications, dropping events, corrupting data, or causing checkout abandonment. Therefore **business metrics** and correctness checks belong right beside technical metrics.
 
-## 11. Ví dụ PromQL cho canary/stable
+## 11. PromQL Examples for Canary vs. Stable
 
-Giả sử exporter đang có classic HTTP request metrics và nhãn service_version. Các tên metric/label bên dưới mang tính minh họa; phải dùng tên thực tế của hệ thống.
+Assume the exporter emits classic HTTP request metrics with a `service_version` label. Metric/label names below are illustrative; use your system's actual names.
 
-### 11.1. Request rate theo version
+### 11.1. Request Rate by Version
 
 ~~~promql
 sum by (service_version) (
@@ -286,9 +286,9 @@ sum by (service_version) (
 )
 ~~~
 
-Xem mẫu số trước khi tin một phần trăm lỗi, đặc biệt ở canary 1% với ít request.
+Check the denominator before trusting an error percentage, especially on a 1% canary with very few requests.
 
-### 11.2. Tỷ lệ lỗi 5xx
+### 11.2. 5xx Error Ratio
 
 ~~~promql
 sum by (service_version) (
@@ -302,9 +302,9 @@ sum by (service_version) (
 )
 ~~~
 
-Khi một version không có request, mẫu số bằng 0 hoặc series không xuất hiện; không diễn giải điều đó là version có tỷ lệ lỗi 0%. Cần hiển thị request count bên cạnh.
+When a version receives zero requests, the denominator is zero or the series disappears; never interpret that as a 0% error rate. Display request counts alongside ratios.
 
-### 11.3. p95 latency với classic histogram
+### 11.3. p95 Latency with Classic Histograms
 
 ~~~promql
 histogram_quantile(
@@ -317,9 +317,9 @@ histogram_quantile(
 )
 ~~~
 
-Cách tính trên dành cho classic histogram có bucket với nhãn le. Nếu exporter dùng native histogram hoặc tên metric khác, truy vấn cần điều chỉnh. Histogram là ước lượng và phụ thuộc cấu hình bucket.
+This applies to classic histograms carrying `le` buckets. With native histograms or different metric names, adjust the query accordingly. Histograms provide estimates dependent on bucket placement.
 
-### 11.4. So cùng route
+### 11.4. Comparing the Same Route
 
 ~~~promql
 sum by (service_version, uri) (
@@ -329,36 +329,36 @@ sum by (service_version, uri) (
 )
 ~~~
 
-Tên nhãn route có thể là uri, route hoặc http_route. Sử dụng route template chuẩn để tránh label cardinality quá lớn.
+Route label names may be `uri`, `route`, or `http_route`. Always use normalized route templates to prevent label cardinality explosions.
 
-## 12. So sánh trước/sau: những biến gây nhiễu
+## 12. Before/After Comparisons: Confounding Variables
 
-Giả sử p95 tăng sau deploy. Một so sánh đơn giản có thể sai vì:
+Suppose p95 jumps after a deploy. A naive before/after comparison can mislead because:
 
-- Traffic cao điểm sau 14:00 khác trước 14:00.
-- Tỷ lệ request nặng, payload lớn hoặc cache miss tăng.
-- Autoscaling chưa kịp đáp ứng.
-- Canary được route tới vùng hoặc nhóm người dùng khác stable.
-- Service phụ thuộc bị lỗi cùng lúc.
-- Database backup/migration gây I/O hoặc lock.
-- Connection pool cold sau restart.
-- Feature flag và cấu hình thay đổi độc lập.
-- Tracing sampling chỉ giữ request chậm/lỗi.
+- Peak traffic after 14:00 differs from pre-14:00 traffic.
+- Heavy requests, large payloads, or cache misses increased.
+- Autoscaling lagged behind traffic growth.
+- Canary receives traffic from a different region or user segment than stable.
+- A shared dependency failed concurrently.
+- A database backup or migration caused I/O or lock contention.
+- Connection pools started cold after restarts.
+- Feature flags or configs changed independently.
+- Trace sampling biased toward slow or failing requests.
 
-Phương pháp tốt hơn:
+Better methodology:
 
-1. Chọn khoảng thời gian trước/sau đủ đại diện.
-2. Phân nhóm theo route, region, loại traffic, payload/cohort và load.
-3. So stable và canary đang chạy cùng thời điểm nếu có.
-4. Hiển thị lượng request, phân bố và độ bất định.
-5. Xem dependency metrics và change events khác.
-6. Kết luận với mức độ tin cậy phù hợp.
+1. Pick representative pre/post windows.
+2. Stratify by route, region, traffic type, payload/cohort, and load.
+3. Compare concurrent stable and canary cohorts whenever available.
+4. Display sample counts, distributions, and uncertainty.
+5. Inspect dependency metrics and other change events.
+6. State conclusions with calibrated confidence.
 
-Không dùng tập trace tail-sampled để suy ra trực tiếp error rate hay p95 toàn hệ thống. Metrics có độ bao phủ đúng là nguồn chủ đạo cho SLI; trace giúp giải thích những request cụ thể.
+Never use tail-sampled traces directly to compute system-wide error rates or p95. Full-coverage metrics govern SLIs; traces explain individual cases.
 
-## 13. Canary và kiểm chứng rollout
+## 13. Canaries and Rollout Verification
 
-Canary đưa một phần traffic tới bản mới:
+Canary releases route a slice of traffic to the new build:
 
 ~~~text
 Stage 0: stable 100%
@@ -369,133 +369,133 @@ Stage 4: canary 50%
 Stage 5: canary 100%
 ~~~
 
-Ở mỗi stage, cần so canary với stable cùng thời điểm:
+At each stage, compare canary against concurrent stable across:
 
-- Request rate và traffic mix.
-- Technical error rate, timeout, latency.
-- Tỷ lệ thành công nghiệp vụ.
-- Saturation, retry, DB/queue effects.
-- Tình trạng dependency và số lượng mẫu.
-- Các guardrails phù hợp với rủi ro.
+- Request rate and traffic mix.
+- Technical error rate, timeouts, latency.
+- Business success rate.
+- Saturation, retries, DB/queue side effects.
+- Dependency health and sample sizes.
+- Risk-appropriate guardrails.
 
-Ví dụ canary có 20 request và 1 lỗi thì error rate là 5%. Stable có 50.000 request và 0,3% lỗi. Chênh lệch đáng quan sát, nhưng dữ liệu canary rất ít nên chưa thể ước lượng chính xác mức regression. Có thể tăng thời gian quan sát trong giới hạn an toàn. Với lỗi tài chính hoặc an toàn dữ liệu nghiêm trọng, cần ưu tiên ngăn ảnh hưởng thay vì chờ thêm mẫu.
+For example, if canary sees 1 error in 20 requests, its error rate is 5%, while stable sees 0.3% across 50,000 requests. The gap warrants attention, yet canary sample size is too small to estimate the exact regression precisely. Extend observation safely where acceptable; for severe financial or data-safety bugs, stop impact immediately rather than waiting for more samples.
 
-Canary không tự bảo đảm nhóm đối chứng công bằng. Nếu bản mới chỉ ở region A còn stable ở region B, sự khác biệt có thể do network/region. Route allocation, user cohort và feature exposure cần được ghi rõ.
+Canaries do not automatically guarantee a fair control group. If the new build runs only in region A while stable serves region B, differences may reflect regional network conditions. Document routing allocations, user cohorts, and feature exposure clearly.
 
-## 14. Rolling update và blue-green
+## 14. Rolling Updates and Blue-Green Deployments
 
-**Rolling update:** các pod cũ và mới cùng tồn tại trong thời gian rollout. Một service dashboard tổng hợp dễ che lỗi chỉ xảy ra ở pod mới. Cần group theo version và theo dõi pod readiness/drain, session affinity, connection còn mở.
+**Rolling updates:** old and new pods coexist during rollout. A service-wide aggregate dashboard easily masks errors occurring only on new pods. Group by version and watch pod readiness/draining, sticky sessions, and open connections.
 
-**Blue-green:** hai nhóm môi trường chạy song song, sau đó chuyển traffic. Trước khi đối chiếu metrics phải xác nhận chúng dùng dependency và cấu hình tương đồng, và môi trường mới thực sự nhận request. Một cutover 100% khiến so sánh đồng thời khó hơn canary; cần baseline và khả năng rollback nhanh.
+**Blue-green:** two environments run in parallel before traffic cuts over. Before comparing metrics, confirm both use equivalent dependencies and configs and that the new environment actually serves requests. A 100% cutover makes concurrent comparison harder than canarying; rely on baselines and fast rollback readiness.
 
-Trong cả hai mô hình, trạng thái pipeline "Success" có thể xuất hiện trước khi mọi request cũ kết thúc. Deployment registry cần phản ánh traffic thực tế.
+In both strategies, pipeline status "Success" may appear before all old requests finish draining. Deployment registries must track actual live traffic.
 
-## 15. Version matrix và tương thích giữa microservices
+## 15. Version Matrix and Microservice Compatibility
 
-Vì mỗi service triển khai độc lập, một request có thể chạy qua tổ hợp version:
+Because services deploy independently, a single request traverses a combination of versions:
 
 | Service | Stable | Canary |
 |---|---|---|
 | Checkout | 2.4.0 | 2.4.1 |
 | Inventory | 1.9.0 | 1.9.1 |
 | Payment | 3.2.4 | 3.2.5 |
-| Order | 2.1.0 | Không |
-| Pricing | 1.6.2 | Không |
+| Order | 2.1.0 | None |
+| Pricing | 1.6.2 | None |
 
-Nếu chỉ Checkout 2.4.1 kết hợp Payment 3.2.5 gây lỗi, metric phân theo riêng Checkout version có thể chỉ thấy tín hiệu yếu. Trace cho phép xem **tổ hợp thực tế** của các service trong request.
+If failures occur only when Checkout 2.4.1 interacts with Payment 3.2.5, metrics sliced solely by Checkout version show a diluted signal. Traces expose the **exact runtime combination** of service versions in each request.
 
-Các lỗi tương thích thường gặp:
+Common compatibility failures:
 
-- Producer đổi trường sự kiện, consumer cũ không hiểu.
-- Client mới gửi field API mà server cũ không chấp nhận.
-- Retry/timeout policy thay đổi và khuếch đại tải.
-- Cache key hoặc serialization format không tương thích.
-- Version mới cần schema chưa triển khai đủ.
-- Data do bản mới ghi không đọc được bởi bản cũ khi rollback.
-- Một feature flag bật logic mới trước khi các service phụ thuộc sẵn sàng.
+- Producer alters event fields that older consumers cannot parse.
+- New client sends API fields rejected by older servers.
+- Changed retry/timeout policies amplify downstream load.
+- Incompatible cache keys or serialization formats.
+- New version requires schema changes not yet rolled out everywhere.
+- Data written by the new version becomes unreadable to the old version upon rollback.
+- A feature flag activates new logic before dependent services are ready.
 
-Contract testing, versioning schema, expand-and-contract migration và compatibility matrix giảm rủi ro. Để điều tra, cần metadata về phiên bản thực trong trace/log chứ không chỉ một bảng "version mới nhất".
+Contract testing, schema versioning, expand-and-contract migrations, and compatibility matrices reduce these risks. Investigations need actual per-span/per-log runtime versions—not just a static "latest version" table.
 
-## 16. Feature flags và cấu hình có thể đổi hành vi
+## 16. Feature Flags and Configs Can Shift Behavior
 
-Ví dụ Checkout 2.4.1 triển khai lúc 10:00, nhưng flag new-payment-flow chỉ bật lúc 15:30. Tỷ lệ lỗi tăng lúc 15:31. Nếu timeline chỉ có marker deploy 10:00, điều tra rất dễ bỏ qua thay đổi gần sự cố hơn.
+Suppose Checkout 2.4.1 deploys at 10:00, yet the `new-payment-flow` flag flips on at 15:30, and errors spike at 15:31. If the timeline shows only the 10:00 deploy marker, investigators can easily overlook the closer change.
 
-Nên lưu:
+Record:
 
-- Tên flag, rule revision, variant được áp.
-- Thời điểm thay đổi và thời điểm rule có hiệu lực.
-- Nhóm cohort/tenant/region được tác động, theo quy định dữ liệu.
-- Người hoặc pipeline thực hiện thay đổi.
-- Trạng thái trước/sau và cách tắt/rollback.
-- Kiểm tra cache TTL của flag SDK và sự khác biệt giữa instance.
+- Flag name, rule revision, applied variant.
+- Timestamp changed and timestamp effective.
+- Targeted cohort/tenant/region per data policy.
+- Actor or pipeline performing the change.
+- Before/after state and kill-switch/rollback procedure.
+- Flag SDK cache TTLs and divergence across instances.
 
-Không đưa toàn bộ tập user attributes hoặc mọi flag vào metric labels. Với flag quan trọng, có thể dùng span event/attribute được chuẩn hóa và metric cohort có kiểm soát.
+Do not place every user attribute or every flag into metric labels. For critical flags, use standardized span events/attributes and controlled cohort metrics.
 
-**Configuration changes** như endpoint, pool size, feature parameters, TLS và retry policy cũng cần version/hash và change marker. Không gửi secret hoặc full config vào observability.
+**Configuration changes**—endpoints, pool sizes, feature parameters, TLS, retry policies—also require versioning/hashes and change markers. Never push secrets or full raw configs into observability systems.
 
-## 17. Database migration và hành vi dữ liệu
+## 17. Database Migrations and Data Behavior
 
-Một ví dụ dễ gây nhầm:
+A classic misattribution:
 
 ~~~text
-14:00  Schema migration bắt đầu
-14:05  Database lock wait tăng
-14:08  Checkout v2.4.1 bắt đầu rollout
-14:10  Latency tăng mạnh
-14:15  Migration hoàn tất
-14:18  Latency giảm dù v2.4.1 vẫn chạy
+14:00  Schema migration started
+14:05  Database lock waits rise
+14:08  Checkout v2.4.1 rollout begins
+14:10  Latency spikes
+14:15  Migration completes
+14:18  Latency drops even though v2.4.1 remains running
 ~~~
 
-Nếu không ghi migration event, có thể đổ lỗi sai cho Checkout. Nên liên kết DB migration version, start/end/status với lock metrics, query latency, CPU/I/O và connection saturation.
+Without migration change markers, Checkout takes the blame unfairly. Correlate DB migration versions and start/end/status markers with lock metrics, query latency, CPU/I/O, and connection saturation.
 
-Các hệ thống production thường cần migration kiểu expand-and-contract:
+Production systems typically use expand-and-contract migrations:
 
-1. Thêm schema tương thích với version cũ/mới.
-2. Deploy ứng dụng biết đọc/ghi theo chế độ chuyển tiếp.
-3. Backfill dữ liệu theo đợt có kiểm soát.
-4. Bật tính năng mới và tăng traffic.
-5. Loại bỏ schema cũ chỉ sau khi không còn consumer phụ thuộc.
+1. Add schema compatible with both old and new code.
+2. Deploy applications able to read/write in transition mode.
+3. Backfill data in controlled batches.
+4. Enable new code paths and ramp traffic.
+5. Drop old schema only after zero dependent consumers remain.
 
-Rollback code không luôn khôi phục dữ liệu/schema. Runbook cần xác định khả năng rollback, giới hạn và hành động đối soát dữ liệu.
+Rolling back code does not always revert data or schemas. Runbooks must state rollback feasibility, limits, and data reconciliation steps.
 
-## 18. Phân biệt tương quan và nguyên nhân
+## 18. Separating Correlation from Causation
 
-**Correlation:** lỗi tăng gần mốc triển khai. **Causation:** thay đổi đó thực sự dẫn tới lỗi thông qua cơ chế có thể kiểm chứng.
+**Correlation:** errors rose near a deployment timestamp. **Causation:** that change actually produced the failures via a verifiable mechanism.
 
-Bằng chứng hỗ trợ một giả thuyết mạnh:
+Evidence supporting strong causation:
 
-- Canary lỗi rõ rệt hơn stable cùng thời điểm, cùng traffic mix.
-- Lỗi tăng theo tỷ lệ traffic chuyển vào bản mới.
-- Trace/log chỉ ra code path hoặc dependency mới khác biệt.
-- Thực nghiệm có kiểm soát tái hiện regression.
-- Tắt flag hoặc rollback làm triệu chứng giảm khi các yếu tố khác ổn định.
-- Phiên bản có lỗi chứa một thay đổi logic tương ứng với triệu chứng.
+- Canary fails significantly more than concurrent stable under the same traffic mix.
+- Error count scales with traffic percentage shifted to the new build.
+- Traces and logs point to a distinct new code path or dependency behavior.
+- Controlled reproduction triggers the regression.
+- Toggling off the flag or rolling back reduces symptoms while other factors stay constant.
+- The new build contains a logic change matching the observed symptom.
 
-Bằng chứng phản chứng:
+Counter-evidence:
 
-- Lỗi xuất hiện trước khi version mới nhận request.
-- Stable và canary cùng lỗi như nhau.
-- Dependency chung bị outage toàn khu vực.
-- Traffic mix, cache cold hoặc hạ tầng giải thích sự khác biệt.
-- Sai lệch sampling hoặc instrumentation khiến dữ liệu không đại diện.
+- Errors began before the new version received any traffic.
+- Stable and canary fail identically.
+- A shared dependency suffered a region-wide outage.
+- Traffic mix shifts, cold caches, or infrastructure explain the difference.
+- Sampling or instrumentation skew made data non-representative.
 
-Rollback thành công vẫn chưa luôn chứng minh nguyên nhân: rollback có thể đồng thời reset connection pool, giảm concurrency hoặc kích hoạt fallback. Phân loại kết luận là confirmed, likely hoặc unresolved tùy chứng cứ, và ghi điều gì còn chưa biết.
+Even a successful rollback does not always prove code causation: rolling back also resets connection pools, lowers concurrency, or triggers fallbacks. Label conclusions as confirmed, likely, or unresolved per evidence, documenting open unknowns.
 
-## 19. Thay đổi hành vi khi HTTP vẫn 200
+## 19. Behavior Changes While HTTP Remains 200
 
-Các thay đổi có thể không làm tăng 5xx:
+Regressions may leave `5xx` unchanged:
 
-- Checkout trả giá sai nhưng response 200.
-- Payment được chấp nhận hai lần do retry thiếu idempotency.
-- Order được tạo nhưng event tiếp theo bị mất.
-- Notification gửi trùng.
-- Cấu hình timeout khiến nhiều request fallback và kết quả kém chính xác.
-- Authorization policy mới chặn người dùng hợp lệ.
-- Cache stale làm hiển thị trạng thái cũ.
-- Queue lag kéo dài dù HTTP enqueue trả 202.
-- Tỷ lệ conversion giảm do giao diện thay đổi.
+- Checkout computes wrong prices while returning `200`.
+- Payments get accepted twice due to retries missing idempotency.
+- Orders save while downstream events vanish.
+- Duplicate notifications go out.
+- Altered timeouts force fallbacks returning degraded results.
+- Updated authorization policies block legitimate users.
+- Stale caches render outdated order states.
+- Queue lag stretches even though HTTP enqueue returns `202`.
+- Conversion drops due to UI regressions.
 
-Nên đo **business success/correctness** bằng các event rõ nghĩa:
+Measure **business success and correctness** with well-defined events:
 
 ~~~text
 checkout_started
@@ -505,71 +505,71 @@ checkout_completed
 checkout_abandoned
 ~~~
 
-Khi tính conversion cần deduplicate event, xử lý late arrivals và có mẫu số nhất quán. Metadata cohort/version được dùng để so nhóm chịu ảnh hưởng. Với thao tác tài chính, phải ưu tiên bất biến nghiệp vụ và đối soát dữ liệu, không chỉ dựa vào dashboard thành công kỹ thuật.
+When calculating conversion, deduplicate events, handle late arrivals, and hold denominators consistent. Use cohort/version metadata to compare exposed groups. For financial flows, prioritize business invariants and data reconciliation over green technical dashboards.
 
-## 20. Quy trình điều tra sự cố có thay đổi gần đó
+## 20. Incident Investigation Workflow Around Recent Changes
 
-### Bước 1 — Đặt ranh giới sự cố
+### Step 1 — Bound the Incident
 
-Xác nhận metric hoặc nghiệp vụ bị ảnh hưởng, thời điểm, môi trường, region, service, route, mức độ. Dùng UTC hoặc timezone rõ ràng.
+Confirm affected metrics or business flows, start time, environment, region, service, route, and severity. Use UTC or explicit timezones.
 
-### Bước 2 — Tập hợp change timeline
+### Step 2 — Assemble the Change Timeline
 
-Lấy deployment, rollout stage, config/flag, schema migration, infrastructure và dependency events trong cửa sổ liên quan. Đặt cạnh đường biểu diễn error rate, latency, throughput, saturation và business metrics.
+Gather deployments, rollout stages, config/flag edits, schema migrations, infrastructure updates, and dependency events in the relevant window. Overlay them on error rate, latency, throughput, saturation, and business metric graphs.
 
-### Bước 3 — Xác minh runtime exposure
+### Step 3 — Verify Runtime Exposure
 
-Kiểm tra version nào thực sự phục vụ request, ở region/pod nào, canary đang chiếm bao nhiêu traffic. Đối chiếu readiness, routing và sticky session. Một deployment chỉ bắt đầu chưa có nghĩa traffic đã đi vào binary mới.
+Check which versions are actually serving requests in which regions/pods and canary traffic weights. Cross-check readiness, routing, and sticky sessions. Starting a deployment does not mean the new binary received traffic.
 
-### Bước 4 — So sánh nhóm
+### Step 4 — Compare Cohorts
 
-So stable với canary cùng thời điểm và route, chọn cohort phù hợp. Xem request count, distribution, error rate, latency, business outcome. Loại trừ khác biệt tải, dependency và feature flags.
+Compare concurrent stable and canary on the same routes and cohorts. Inspect request counts, distributions, error rates, latencies, and business outcomes. Rule out load, dependency, and flag differences.
 
-### Bước 5 — Đào sâu trace/log
+### Step 5 — Drill Into Traces and Logs
 
-Chọn trace chậm/lỗi của version nghi vấn, tìm critical path, retry, timeout, error source và version từng service. Đọc log theo trace ID và các error class.
+Pick slow/failing traces from the suspect version to find the critical path, retries, timeouts, error origin, and participating service versions. Read logs by `trace_id` and error class.
 
-### Bước 6 — Kiểm tra nguyên nhân thay thế
+### Step 6 — Check Alternative Causes
 
-Xem DB, broker, provider API, mạng, CPU, memory, queue, migration, certificate/config hoặc platform event. Tránh mặc định "deploy gần nhất" là nguyên nhân.
+Inspect DBs, brokers, provider APIs, networking, CPU, memory, queues, migrations, certificates/configs, and platform events. Never assume "most recent deploy" equals root cause.
 
-### Bước 7 — Giảm tác động
+### Step 7 — Mitigate Impact
 
-Dừng tăng canary, tắt flag, giảm traffic hoặc rollback nếu guardrail bị vi phạm. Cân nhắc mức rủi ro và khả năng đảo ngược dữ liệu. Với lỗi nghiêm trọng, giảm tác động sớm là hợp lý ngay cả khi root cause chưa xác định đầy đủ.
+Pause canary progression, flip off flags, shed/shift traffic, or roll back if guardrails trip. Weigh risk and data reversibility. For severe issues, early mitigation is justified even before full root cause is proven.
 
-### Bước 8 — Xác minh phục hồi
+### Step 8 — Verify Recovery
 
-Sau thay đổi, kiểm tra traffic đã quay về version mong muốn, các instance cũ đã drain, error rate/latency và business success hồi phục; nhìn cả queue/backlog và dữ liệu giao dịch chưa đối soát.
+After intervention, confirm traffic returned to the intended version, old instances drained, error rates/latency/business success recovered, and inspect backlogs and unreconciled transactions.
 
-### Bước 9 — Ghi kết luận
+### Step 9 — Document Conclusions
 
-Lưu timeline, những giả thuyết đã kiểm tra, bằng chứng, trạng thái xác định nguyên nhân, hành động khắc phục và guardrail cần thêm.
+Record the timeline, tested hypotheses, evidence, causal confidence level, remediations, and missing guardrails to add.
 
-## 21. Ví dụ điều tra: Checkout success giảm
+## 21. Investigation Example: Checkout Success Drops
 
-Giả sử sau rollout:
+Suppose after a rollout:
 
-| Nhóm | Requests / 10 phút | HTTP 5xx | Checkout hoàn tất |
+| Group | Requests / 10m | HTTP 5xx | Completed Checkouts |
 |---|---:|---:|---:|
-| Stable 2.4.0 | 20.000 | 40 | 19.200 |
-| Canary 2.4.1 | 2.000 | 6 | 1.760 |
+| Stable 2.4.0 | 20,000 | 40 | 19,200 |
+| Canary 2.4.1 | 2,000 | 6 | 1,760 |
 
-Tính toán:
+Calculations:
 
-- 5xx stable: 40 / 20.000 = 0,20%.
-- 5xx canary: 6 / 2.000 = 0,30%.
-- Checkout success stable: 19.200 / 20.000 = 96%.
-- Checkout success canary: 1.760 / 2.000 = 88%.
+- Stable 5xx: `40 / 20,000 = 0.20%`.
+- Canary 5xx: `6 / 2,000 = 0.30%`.
+- Stable checkout success: `19,200 / 20,000 = 96%`.
+- Canary checkout success: `1,760 / 2,000 = 88%`.
 
-Sự khác biệt business success 8 điểm phần trăm lớn hơn sự khác biệt 5xx. Đây là tín hiệu quan trọng: có thể nhiều request trả 200 nhưng không hoàn tất đơn. Điều tra event order_created, payment_authorized và quy trình fallback để tìm nơi rơi mất bước nghiệp vụ.
+The 8-percentage-point drop in business success far exceeds the tiny 5xx shift. That is a crucial signal: many requests returned `200` without completing orders. Inspect `order_created`, `payment_authorized`, and fallback paths to see where orders drop.
 
-Vẫn phải kiểm tra routing, payment method, region, các segment khách hàng, traffic mix và metric semantics. Không thể suy ra canary là nguyên nhân cuối cùng chỉ từ bảng số liệu.
+Still check routing, payment methods, regions, customer segments, traffic mix, and metric semantics. Never blame canary definitively from one summary table alone.
 
-Nếu tắt flag new-payment-flow làm business success phục hồi, cần lưu flag-off event và xem trace/logic của nhánh mới; không kết luận quá sớm rằng bản binary 2.4.1 hoàn toàn lỗi.
+If disabling the `new-payment-flow` flag restores business success, record the flag-off event and inspect traces/code of the new branch rather than prematurely declaring binary `2.4.1` completely broken.
 
-## 22. Ví dụ Java/Spring Boot: version cho metrics
+## 22. Java/Spring Boot Example: Attaching Versions to Metrics
 
-Một cách đơn giản để ghi version ứng dụng dưới dạng common tags trong Micrometer:
+A straightforward way to attach application version via Micrometer common tags:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -594,13 +594,13 @@ class MetricsVersionConfiguration {
 }
 ~~~
 
-Đây là ví dụ ứng dụng Spring Boot có Actuator/Micrometer; tùy version framework, cần cấu hình exporter tương ứng. Pipeline deployment đặt APP_VERSION bằng định danh artifact và APP_ENVIRONMENT bằng môi trường đã được xác định. Các tag common nên được cấu hình trước khi meter được tạo.
+This applies to Spring Boot with Actuator/Micrometer; configure the corresponding exporter per framework version. Deployment pipelines set `APP_VERSION` to the artifact identifier and `APP_ENVIRONMENT` to the target environment. Register common tags before meters are created.
 
-Không thay các nhãn này bằng giá trị sinh mới cho mỗi request. Với version mới mỗi commit, hãy đánh giá cardinality và retention.
+Never replace these tags with per-request values. If you deploy a fresh version on every commit, evaluate cardinality and retention impact.
 
-Traces có thể ghi OpenTelemetry resource service.version qua agent hoặc SDK; logs có thể lấy cùng APP_VERSION từ cấu hình logger/collector. Dùng một nguồn build/deployment metadata để tránh metrics ghi 2.4.1 còn log ghi 2.4.0 do cấu hình lệch.
+Traces record OpenTelemetry `service.version` via agent or SDK; logs pull the same `APP_VERSION` in logger/collector configs. Use one shared source of build/deployment metadata so metrics do not report `2.4.1` while logs report `2.4.0` from configuration drift.
 
-### Ví dụ event từ pipeline
+### Example Pipeline Event
 
 ~~~json
 {
@@ -617,109 +617,109 @@ Traces có thể ghi OpenTelemetry resource service.version qua agent hoặc SDK
 }
 ~~~
 
-Event phải phản ánh trạng thái traffic thật, không chỉ việc chạy thành công một lệnh CI. Nếu có rollout controller hoặc service mesh, tận dụng dữ liệu xác nhận traffic split/readiness thực tế.
+Events must reflect real traffic routing, not merely a zero exit code from a CI command. When using rollout controllers or service meshes, pull actual traffic split and readiness confirmations.
 
-## 23. Alert và runbook có bối cảnh phiên bản
+## 23. Version-Aware Alerts and Runbooks
 
-Một alert hữu ích cần có:
+Useful alerts include:
 
-- Tín hiệu vượt ngưỡng, giá trị hiện tại, baseline và cửa sổ quan sát.
-- Service, environment, region, route và mức độ ảnh hưởng.
-- Recent deployment/config/flag/schema changes liên quan.
-- Version/cohort nghi vấn, chỉ khi dữ liệu hỗ trợ.
-- Link dashboard, trace search, log query, runbook.
-- Quy trình tạm dừng rollout, rollback hoặc tắt flag.
+- Threshold-breaching signal, current value, baseline, and observation window.
+- Service, environment, region, route, and user impact.
+- Related recent deployment, config, flag, or schema changes.
+- Suspect version/cohort only when telemetry supports it.
+- Links to dashboards, trace searches, log queries, and runbooks.
+- Steps to pause rollout, roll back, or toggle flags.
 
-Ví dụ:
+Example:
 
 ~~~text
-Checkout completion rate giảm từ 96% còn 88% trong nhóm canary
-trong 10 phút; canary v2.4.1 hiện nhận 10% traffic tại region-a.
-Recent change: traffic shift lúc 14:15.
-Kiểm tra cohort, payment method và dependency trước khi xác định root cause.
+Checkout completion rate dropped from 96% to 88% in canary
+over 10 minutes; canary v2.4.1 currently receives 10% traffic in region-a.
+Recent change: traffic shift at 14:15.
+Check cohorts, payment methods, and dependencies before assigning root cause.
 ~~~
 
-Không tự động đưa lời kết luận "Deployment X gây lỗi" vào alert nếu chỉ có tương quan thời gian. Có thể xếp hạng recent changes theo mức liên quan và hiển thị bằng chứng kèm theo.
+Never hardcode "Deployment X caused this outage" into alerts based solely on time correlation. Rank recent changes by relevance and present supporting evidence alongside them.
 
-## 24. Rollback và kiểm chứng sau rollback
+## 24. Rollbacks and Post-Rollback Verification
 
-Rollback cần được xem là một thay đổi có lịch sử riêng:
+Treat every rollback as a tracked change event:
 
-1. Ghi deployment ID, version đích và lý do rollback.
-2. Kiểm tra binary cũ có tương thích schema/data hiện tại không.
-3. Thực hiện chuyển traffic hoặc tái triển khai artifact cũ.
-4. Theo dõi pod readiness và tỷ lệ traffic thực ở stable/canary.
-5. Xem p95/p99, lỗi, throughput và business correctness sau rollback.
-6. Theo dõi queue backlog, transaction đang xử lý và event đến muộn.
-7. Kiểm tra những side effects đã xảy ra: giao dịch trùng, đơn bị mất, dữ liệu cần đối soát.
-8. Ghi rollback completed chỉ khi runtime và các chỉ số quan trọng đã ổn định.
+1. Record deployment ID, target version, and rollback reason.
+2. Verify the older binary remains compatible with current schemas and data.
+3. Shift traffic back or redeploy the previous artifact.
+4. Monitor pod readiness and actual stable/canary traffic ratios.
+5. Watch p95/p99, errors, throughput, and business correctness post-rollback.
+6. Monitor queue backlogs, in-flight transactions, and late events.
+7. Audit side effects that already occurred: duplicate transactions, lost orders, records needing reconciliation.
+8. Emit `rollback_completed` only after runtime and core metrics stabilize.
 
-Nếu nguyên nhân nằm ở feature flag, tắt flag có thể nhanh và an toàn hơn rollback cả service. Nếu migration dữ liệu không thể đảo ngược, rollback binary có thể gây thêm lỗi. Runbook phải giải thích lựa chọn và giới hạn cụ thể.
+If a feature flag triggered the issue, flipping the flag off is often faster and safer than rolling back the service. If an irreversible data migration ran, rolling back the binary can break things further. Runbooks must state exact options and constraints.
 
-## 25. Những sai lầm phổ biến
+## 25. Common Mistakes
 
-1. **Không gắn version vào telemetry:** không tách được pod cũ/mới trong rolling update.
-2. **Chỉ ghi một mốc deploy:** bỏ qua các giai đoạn traffic shift.
-3. **Cho rằng Git SHA đủ:** bỏ qua image digest, config và schema.
-4. **So trước/sau mà không xét traffic mix:** dễ kết luận sai.
-5. **Không có sample count:** kết luận từ một vài request canary.
-6. **Chỉ đo HTTP status:** bỏ sót kết quả nghiệp vụ sai.
-7. **Không ghi feature flag changes:** gán nhầm lỗi cho binary gần nhất.
-8. **Gắn ID động vào metric labels:** cardinality tăng rất nhanh.
-9. **Không xét phiên bản service phụ thuộc:** bỏ qua lỗi tương thích.
-10. **Không ghi data migration:** không thấy lock/backfill làm chậm hệ thống.
-11. **Dùng trace sampled để tính tỷ lệ lỗi toàn cục:** dữ liệu có thiên lệch.
-12. **Rollback không kiểm tra dữ liệu:** hậu quả vẫn tồn tại.
-13. **Khẳng định nguyên nhân chỉ từ tương quan:** thiếu phản chứng và kiểm chứng.
-14. **Thiếu timeline sau incident:** khó học lại hoặc tái hiện sự cố.
+1. **Omitting versions from telemetry:** cannot separate old vs. new pods during rolling updates.
+2. **Recording only one deploy timestamp:** misses traffic-shift stages.
+3. **Assuming Git SHA suffices:** ignores image digests, configs, and schemas.
+4. **Comparing before/after without traffic-mix controls:** leads to wrong conclusions.
+5. **Ignoring sample counts:** drawing conclusions from a handful of canary requests.
+6. **Measuring only HTTP status:** misses broken business outcomes.
+7. **Not logging feature flag changes:** blames the nearest binary deploy unfairly.
+8. **Putting dynamic IDs in metric labels:** explodes cardinality rapidly.
+9. **Ignoring dependency versions:** misses cross-service compatibility bugs.
+10. **Not tracking data migrations:** misses locks and backfills slowing the system.
+11. **Using sampled traces to compute global error rates:** introduces statistical bias.
+12. **Rolling back without checking data state:** leaves corrupted side effects behind.
+13. **Claiming causation from correlation alone:** lacks falsification checks and verification.
+14. **Skipping post-incident timelines:** prevents learning and reproducibility.
 
-## 26. Bài tập áp dụng
+## 26. Practice Exercise
 
-Một dịch vụ Search được deploy v3.1.0 lúc 16:00, nhưng latency tăng lúc 16:20. Biết rằng:
+A Search service deploys v3.1.0 at 16:00, yet latency spikes at 16:20. Timeline:
 
-- 16:00: deployment.started.
-- 16:08: pod mới ready nhưng chưa có traffic.
-- 16:15: canary nhận 5%.
-- 16:20: canary nhận 50%; p95 search tăng.
-- 16:22: Database ghi nhận pool wait tăng.
-- 16:28: tắt feature flag semantic-ranking, p95 giảm dù v3.1.0 vẫn chạy.
-- 16:35: rollout tạm dừng để điều tra.
+- 16:00: `deployment.started`.
+- 16:08: new pods ready with zero traffic.
+- 16:15: canary receives 5%.
+- 16:20: canary receives 50%; search p95 spikes.
+- 16:22: Database reports rising pool waits.
+- 16:28: feature flag `semantic-ranking` disabled; p95 drops while v3.1.0 keeps running.
+- 16:35: rollout paused for investigation.
 
-Hãy trả lời:
+Answer:
 
-1. Mốc nào liên quan trực tiếp hơn đến việc p95 tăng: 16:00 hay 16:20? Vì sao?
-2. Có thể kết luận v3.1.0 gây lỗi từ dữ liệu trên chưa?
-3. Tại sao feature flag là ứng viên mạnh?
-4. Cần so sánh metrics nào của canary và stable?
-5. Cần dùng trace để tìm điều gì trong đường đi Search → Database?
-6. Thông tin nào phải có trong deployment/flag event để đối chiếu?
-7. Nếu flag off phục hồi latency nhưng query correctness giảm, có được coi là hồi phục hoàn toàn không?
+1. Which timestamp links more directly to the p95 spike: 16:00 or 16:20? Why?
+2. Can you conclude from this data that v3.1.0 itself is broken?
+3. Why is the feature flag a strong suspect?
+4. Which metrics should be compared between canary and stable?
+5. What should you look for in traces along Search → Database?
+6. Which fields must deployment and flag events include for correlation?
+7. If disabling the flag restores latency while search result quality drops, can you call it fully recovered?
 
-Gợi ý: cần kiểm tra thời điểm và phần trăm traffic thực, sự khác biệt query mix, database pool wait, các spans truy vấn mới, variant được đánh giá và cả business correctness của kết quả tìm kiếm. Một hệ thống "nhanh hơn" nhưng trả kết quả sai chưa chắc đáp ứng SLO.
+Hints: examine actual traffic shift timing and weights, query mix differences, DB pool waits, spans executing new query paths, evaluated flag variants, and business correctness of search results. A "faster" system returning wrong results does not meet its SLO.
 
-## 27. Checklist trước khi đưa vào vận hành
+## 27. Operational Readiness Checklist
 
-- [ ] Có version, build ID, Git SHA và artifact digest cho mỗi release.
-- [ ] Có deployment ID, environment, region, rollout stage và start/end time.
-- [ ] Thời điểm pod ready và traffic shift được ghi riêng.
-- [ ] Metrics phân nhóm được theo phiên bản/cohort có số lượng giá trị hợp lý.
-- [ ] Logs có version, timestamp, region và trace ID khi phù hợp.
-- [ ] Traces hiển thị version của từng service tham gia.
-- [ ] Dashboard có deployment annotations và recent change timeline.
-- [ ] Feature flag/config/schema/infrastructure changes cũng được ghi.
-- [ ] Guardrails có error, latency, saturation và business correctness.
-- [ ] So sánh canary/stable có kiểm soát route, region, traffic mix và lượng mẫu.
-- [ ] Alerts cung cấp bối cảnh thay đổi nhưng không tự khẳng định root cause.
-- [ ] Runbook có pause/abort/rollback và kiểm tra tính tương thích dữ liệu.
-- [ ] Có bước xác minh phục hồi và điều tra side effects sau rollback.
-- [ ] Lịch sử incident có thể truy ngược tới artifact và các quyết định triển khai.
+- [ ] Every release records version, build ID, Git SHA, and artifact digest.
+- [ ] Every deploy records deployment ID, environment, region, rollout stage, and start/end times.
+- [ ] Pod readiness and traffic shifts are recorded as separate events.
+- [ ] Metrics slice by version/cohort with bounded cardinality.
+- [ ] Logs include version, timestamp, region, and trace ID where appropriate.
+- [ ] Traces display the version of every participating service.
+- [ ] Dashboards overlay deployment annotations and recent change timelines.
+- [ ] Feature flag, config, schema, and infrastructure changes are also recorded.
+- [ ] Guardrails cover errors, latency, saturation, and business correctness.
+- [ ] Canary/stable comparisons control for route, region, traffic mix, and sample count.
+- [ ] Alerts include change context without jumping to unsupported root-cause claims.
+- [ ] Runbooks cover pause/abort/rollback and data compatibility checks.
+- [ ] Post-rollback steps verify recovery and investigate side effects.
+- [ ] Incident history traces cleanly back to artifacts and deployment decisions.
 
-## 28. Ghi nhớ
+## 28. Key Takeaways
 
-**Phiên bản**, **lần triển khai** và **một request đang chạy trên instance cụ thể** là ba lớp thông tin khác nhau. Muốn hiểu một sự cố, phải kết nối cả ba với kết quả quan sát được.
+**Release version**, **deployment event**, and **an individual request executing on a specific instance** are three distinct layers of information. Understanding an incident requires connecting all three to observed outcomes.
 
-Một deployment gần mốc lỗi là manh mối chứ chưa phải nguyên nhân. Cần kết hợp change timeline, metrics phân theo version, trace cho các request đại diện, logs, dependency metrics và chỉ số đúng đắn nghiệp vụ. So sánh canary/stable cùng thời điểm giúp kiểm chứng nhưng phải xét traffic mix, sample size và các thay đổi độc lập.
+A deployment close to an error spike is a clue, not proof. Combine change timelines, version-sliced metrics, traces of representative requests, logs, dependency metrics, and business correctness indicators. Concurrent canary/stable comparisons validate changes only when accounting for traffic mix, sample sizes, and independent changes.
 
-Thay đổi hành vi có thể đến từ code, feature flag, cấu hình, schema, dữ liệu hoặc dependency. Rollback code không luôn đảo ngược các thay đổi đó.
+Behavior regressions can stem from code, feature flags, configs, schemas, data, or dependencies—and rolling back code does not automatically undo all of them.
 
-**Thực hành quan trọng nhất: ghi rõ điều gì đã thay đổi, ai thực sự nhận thay đổi, kết quả khác ra sao và bằng chứng nào cho phép kết luận nguyên nhân.**
+**Most important practice: record clearly what changed, who actually received the change, how outcomes differed, and what evidence justifies concluding the root cause.**

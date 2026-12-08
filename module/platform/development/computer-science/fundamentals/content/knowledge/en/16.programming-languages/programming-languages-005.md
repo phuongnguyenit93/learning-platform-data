@@ -1,135 +1,135 @@
-# Suy luận kiểu, chuyển kiểu tường minh và chuyển kiểu ngầm định
+# Type Inference, Explicit Conversion, and Implicit Conversion
 
-Một người viết chương trình có thể gặp ba đoạn lệnh đều trông như “làm việc với số”:
+A programmer may encounter three snippets that all look like "working with numbers":
 
 ~~~typescript
 const quantity = 3;
 const exactPrice = Number("125");
-const label = "Số lượng: " + quantity;
+const label = "Quantity: " + quantity;
 ~~~
 
-Trong đoạn thứ nhất, công cụ kiểm tra kiểu có thể **suy ra** quantity là kiểu number dựa trên biểu thức khởi tạo. Trong đoạn thứ hai, chương trình **chủ động yêu cầu chuyển đổi** chuỗi "125" sang số bằng Number. Trong đoạn thứ ba, phép cộng với chuỗi của JavaScript có thể **ngầm chuyển số sang chuỗi** để nối văn bản.
+In the first snippet, the type checker can **infer** `quantity` as type `number` from its initializer. In the second, the program **explicitly requests converting** the string `"125"` to a number via `Number`. In the third, JavaScript string addition can **implicitly convert the number to a string** to concatenate text.
 
-Ba hành vi có mục đích và hệ quả khác nhau. **Suy luận kiểu (type inference)** là xác định kiểu của biểu thức hoặc biến từ thông tin đã có mà không nhất thiết cần người viết ghi đầy đủ chú giải kiểu. **Chuyển kiểu tường minh (explicit conversion/cast)** là yêu cầu chuyển một giá trị sang một kiểu khác bằng cú pháp rõ ràng. **Chuyển kiểu ngầm định (implicit conversion/coercion)** là khi quy tắc của ngôn ngữ tự áp dụng phép chuyển đổi ở một ngữ cảnh cụ thể.
+These three behaviors serve different purposes and have different consequences. **Type inference** determines the type of an expression or variable from available information without requiring the author to write complete type annotations. **Explicit conversion / casting** requests changing a value to another type using explicit syntax. **Implicit conversion / coercion** occurs when language rules automatically apply a conversion in a specific context.
 
-Trong chương **Ngôn ngữ lập trình**, thuộc mô-đun **COMPUTER_SCIENCE_FUNDAMENTALS**, ta sẽ nghiên cứu các khái niệm này bằng hệ kiểu, biểu diễn thông tin, ngữ nghĩa đánh giá và ví dụ Python, JavaScript, TypeScript, Java, C++, Go, Rust, SQL. Mục tiêu không phải học thuộc một bảng quy tắc chung cho mọi ngôn ngữ, mà là biết **kiểu được xác định bằng cách nào, giá trị có thật sự đổi không, có mất thông tin không và khi nào phép chuyển xảy ra**.
+In the **Programming Languages** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, we examine these concepts through type systems, information representation, evaluation semantics, and examples in Python, JavaScript, TypeScript, Java, C++, Go, Rust, and SQL. The goal is not to memorize a universal table for every language, but to know **how types are determined, whether values actually change, whether information is lost, and when conversions happen**.
 
-## 1. Ba cơ chế giải quyết ba vấn đề khác nhau
+## 1. Three Mechanisms Solving Three Different Problems
 
-| Cơ chế | Câu hỏi chính | Ví dụ khái niệm | Điều cần lưu ý |
+| Mechanism | Primary Question | Conceptual Example | What to Watch Out For |
 | --- | --- | --- | --- |
-| **Suy luận kiểu** | “Biểu thức hoặc tên này có kiểu gì?” | Từ giá trị khởi tạo 42, suy ra kiểu số nguyên theo quy tắc ngôn ngữ | Không tự tạo phép đổi giá trị chỉ vì thiếu chú giải |
-| **Chuyển kiểu tường minh** | “Hãy chuyển/diễn giải giá trị theo kiểu được yêu cầu” | Chuyển chuỗi "42" thành số 42 bằng hàm parse | Có thể lỗi, tràn, mất phần thập phân hoặc mất độ chính xác |
-| **Chuyển kiểu ngầm định** | “Ngữ cảnh này đòi phép chuyển nào theo quy tắc ngôn ngữ?” | Tự đổi một số nguyên sang số thực khi trộn toán hạng trong một số ngôn ngữ | Dễ che khuất phép chuyển và tác động tới kết quả |
-| **Chú giải kiểu** | “Người lập trình khai báo yêu cầu kiểu gì?” | Khai báo một tên có kiểu int | Có thể ràng buộc phép gán và giúp kiểm tra sai kiểu |
-| **Kiểm tra kiểu** | “Phép toán này có hợp lệ với những kiểu đang biết không?” | Cấm cộng số với đối tượng không hỗ trợ phép cộng | Có thể diễn ra trước hoặc trong thời gian chạy tùy ngôn ngữ |
-| **Kiểm tra miền giá trị** | “Giá trị có thỏa yêu cầu nghiệp vụ không?” | Tuổi trong khoảng 0 đến 130 | Đúng kiểu vẫn có thể sai miền |
+| **Type inference** | "What type does this expression or name have?" | From initializer 42, infer integer type per language rules | Does not transform values merely because an annotation is omitted |
+| **Explicit conversion** | "Convert/interpret this value as the requested type" | Convert string `"42"` to number `42` via a parse function | May fail, overflow, truncate decimals, or lose precision |
+| **Implicit conversion** | "What conversion does this context require per language rules?" | Automatically promote integer to float when mixing operands in some languages | Easily obscures conversions and alters results |
+| **Type annotation** | "What type constraint does the programmer declare?" | Declare a variable of type `int` | Can constrain assignments and catch type errors |
+| **Type checking** | "Is this operation valid for the known types?" | Forbid adding a number to an object that rejects addition | Happens before or during runtime depending on language |
+| **Value range checking** | "Does the value satisfy business constraints?" | Age between 0 and 130 | Right type can still be out of range |
 
-Ví dụ, chuyển chuỗi "42" sang số nguyên không đồng nghĩa với **suy luận** rằng chuỗi vốn đã là số. Chuỗi vẫn mang kiểu chuỗi ở đầu vào; quá trình parse tạo một giá trị số mới hoặc báo lỗi.
+For example, converting `"42"` to an integer is not **inferring** that the string was already a number. The input remains a string; parsing constructs a new numeric value or reports an error.
 
-### 1.1. Suy luận kiểu không phải là tự chuyển kiểu
+### 1.1. Type Inference Is Not Automatic Value Conversion
 
-Xét một ngôn ngữ với kiểu tĩnh và biến được gán từ một literal số:
+Consider a statically typed language initializing a variable from a numeric literal:
 
 ~~~text
 let count = 12
 ~~~
 
-Nếu trình biên dịch suy ra count có kiểu số nguyên, nó đang điền thông tin kiểu còn thiếu theo quy tắc ngôn ngữ. Không nhất thiết có một phép đổi giá trị từ “không kiểu” sang “số nguyên” ở thời gian chạy.
+If the compiler infers `count` as an integer, it is filling in missing type metadata per language rules. There is not necessarily any runtime conversion from "untyped" to "integer".
 
-Ngược lại:
+By contrast:
 
 ~~~text
 let count = convert_integer("12")
 ~~~
 
-có một **phép chuyển đổi dữ liệu**: đầu vào là văn bản gồm hai ký tự '1', '2'; đầu ra là số nguyên 12 hoặc lỗi. Tính toán có thể phải xem từng ký tự, xử lý dấu, kiểm tra cơ số và miền biểu diễn.
+performs a **data conversion**: input is text of characters `'1'`, `'2'`; output is integer 12 or an error. Computation may inspect each character, handle signs, check radix, and validate representation limits.
 
-### 1.2. Tường minh không đồng nghĩa an toàn
+### 1.2. Explicit Does Not Mean Safe
 
-Một phép chuyển kiểu được viết rõ trong mã vẫn có thể mất thông tin:
+An explicitly written conversion in code can still lose information:
 
 \[
-3{,}9 \longrightarrow 3
+3{.}9 \longrightarrow 3
 \]
 
-khi chuyển một số thực sang số nguyên theo chính sách cắt phần thập phân. Ngay cả một phép chuyển số nguyên lớn sang kiểu dấu phẩy động có thể bị làm tròn. Việc người lập trình chủ động viết phép chuyển chỉ cho thấy **ý định**, không chứng minh kết quả còn nguyên vẹn.
+when converting a floating-point number to an integer under truncation rules. Even explicitly converting a large integer to floating-point can round it. Writing a conversion explicitly shows **intent**, not that the value survives intact.
 
-### 1.3. Ngầm định không đồng nghĩa sai
+### 1.3. Implicit Does Not Mean Wrong
 
-Một ngôn ngữ có thể tự mở rộng số nguyên 8-bit sang kiểu số nguyên 32-bit mà giữ chính xác giá trị trong miền cho phép. Phép chuyển ấy thuận tiện và có thể an toàn về giá trị. Nhưng một số phép chuyển ngầm định khác, đặc biệt khi trộn số nguyên lớn và số dấu phẩy động, có thể làm thay đổi độ chính xác.
+A language may widen an 8-bit integer to a 32-bit integer automatically while preserving every value in range exactly. Such a conversion is convenient and value-preserving. Yet other implicit conversions, especially mixing large integers with floating-point numbers, can alter precision.
 
-Vì thế không thể kết luận “mọi chuyển kiểu ngầm định đều nguy hiểm” hoặc “mọi chuyển kiểu tường minh đều chính xác”. Cần xét **quy tắc cụ thể và miền giá trị**.
+Therefore, neither conclude "all implicit conversions are dangerous" nor "all explicit conversions are exact". Examine **specific rules and value domains**.
 
-## 2. Kiểu dữ liệu: tập giá trị, phép toán và ngữ nghĩa
+## 2. Data Types: Value Sets, Operations, and Semantics
 
-Ở mức trừu tượng, **kiểu (type)** giúp quy định những giá trị và phép toán nào được chấp nhận, đồng thời tạo cơ sở cho việc kiểm tra chương trình trước hoặc trong lúc chạy. Ví dụ:
+Abstractly, a **type** specifies which values and operations are accepted, providing a basis for checking programs before or during execution. For instance:
 
-- Kiểu boolean: những giá trị logic như true và false; có các phép AND/OR/NOT.
-- Kiểu số nguyên: có các phép toán cộng, trừ, nhân, so sánh; miền giá trị tùy biểu diễn.
-- Kiểu số dấu phẩy động: mô hình hóa số gần đúng hữu hạn, vô cực, NaN theo quy tắc định dạng.
-- Kiểu chuỗi: dữ liệu văn bản và các thao tác nối, cắt, so sánh theo ngữ nghĩa ngôn ngữ.
-- Kiểu danh sách/mảng: tập hợp phần tử có thứ tự; phép truy cập, duyệt, cập nhật theo điều kiện.
-- Kiểu bản ghi/đối tượng: nhiều trường với tên và kiểu riêng.
-- Kiểu hàm: ràng buộc kiểu tham số và kiểu kết quả.
+- Boolean: logical values like true and false, with AND/OR/NOT operations.
+- Integer: addition, subtraction, multiplication, comparison; range depends on representation.
+- Floating-point: models finite approximations, infinity, and NaN per format rules.
+- String: text data and concatenation, slicing, and comparison per language semantics.
+- List/array: ordered element collections; indexing, traversal, conditional updates.
+- Record/object: multiple fields with distinct names and types.
+- Function: constraints on parameter types and return type.
 
-Một kiểu không chỉ là **kích thước ô nhớ**. Hai giá trị có cùng biểu diễn bit có thể có kiểu khác, với phép toán khác; một kiểu danh nghĩa (nominal type) có thể ngăn ghép nhầm những đại lượng biểu diễn cùng một số.
+A type is more than **memory cell size**. Two values sharing the same bit pattern can have distinct types with distinct operations; a nominal type can prevent mixing up distinct quantities represented by the same integer width.
 
-### 2.1. Kiểu tĩnh và kiểu động
+### 2.1. Static and Dynamic Typing
 
-Trong ngôn ngữ có **kiểm tra kiểu tĩnh**, một phần quan trọng của việc kiểm tra kiểu diễn ra **trước khi chạy chương trình**, dựa trên mã nguồn và các khai báo/chú giải. Trình biên dịch hoặc bộ kiểm tra có thể phát hiện việc dùng biến ở phép toán không tương thích.
+In languages with **static type checking**, a major portion of type checking runs **before program execution**, based on source code and declarations/annotations. Compilers or checkers catch incompatible uses before running.
 
-Trong ngôn ngữ có **kiểm tra kiểu động**, kiểu của đối tượng/giá trị và nhiều phép toán được xác định hoặc kiểm tra **khi thực thi**. Ví dụ Python thường cho phép một tên biến lần lượt gắn với đối tượng int và str, nhưng phép cộng không phù hợp sẽ báo lỗi lúc chạy.
+In languages with **dynamic type checking**, object/value types and many operations are resolved or checked **at runtime**. Python allows a variable name to bind successively to an `int` and a `str`, while an invalid addition errors when executed.
 
-Hai hướng này không phải hai hạng mục tách biệt tuyệt đối cho mọi ngôn ngữ. Nhiều hệ thống có kết hợp kiểm tra tĩnh, cast runtime, reflection, kiểu động hoặc đường thoát khỏi kiểm tra như any/unsafe.
+These are not two mutually exclusive buckets across all languages. Many systems combine static checks, runtime casts, reflection, dynamic types, or escape hatches like `any`/`unsafe`.
 
-**Có suy luận kiểu không quyết định ngôn ngữ là tĩnh hay động.** Ngôn ngữ kiểu tĩnh có thể suy luận nhiều kiểu; ngôn ngữ kiểu động cũng có công cụ phân tích suy luận kiểu gần đúng để gợi ý trong IDE, nhưng điều đó không biến chương trình thành được kiểm tra tĩnh hoàn toàn.
+**Having type inference does not determine whether a language is static or dynamic.** Statically typed languages infer many types; dynamically typed languages also have tools performing approximate inference for IDE hints without making programs fully statically checked.
 
-### 2.2. Biến có kiểu hay giá trị có kiểu?
+### 2.2. Typed Variables vs. Typed Values
 
-Trong một ngôn ngữ kiểu tĩnh, có thể nói biến x **được gắn một kiểu theo môi trường kiểm tra**. Trong Python, tên x là một liên kết có thể trỏ tới các đối tượng thuộc kiểu khác nhau:
+In a statically typed language, variable `x` is **bound to a type in the checking environment**. In Python, name `x` is a binding that can point to objects of different types:
 
 ~~~python
 x = 12
 assert isinstance(x, int)
 
-x = "mười hai"
+x = "twelve"
 assert isinstance(x, str)
 ~~~
 
-Hai phép gán đều hợp lệ trong Python thông thường. Dùng kiểu chú giải và công cụ kiểm tra tĩnh bên ngoài có thể tạo thêm ràng buộc, nhưng bản thân cú pháp chú giải trong Python thường **không buộc runtime thực thi kiểm tra tự động**.
+Both assignments are valid in standard Python. Adding type annotations and an external static checker introduces constraints, yet annotation syntax in Python typically **does not force the runtime to check automatically**.
 
-### 2.3. Kiểu và miền nghiệp vụ
+### 2.3. Types vs. Business Domains
 
-Giả sử tuổi được lưu bằng số nguyên. Giá trị -100 có thể là một số nguyên hợp lệ về mặt kiểu, nhưng không hợp lệ theo hợp đồng tuổi người dùng. Trường age có thể yêu cầu:
+Suppose age is stored as an integer. `-100` is a type-valid integer yet violates the user-age contract. Field `age` may require:
 
 \[
 age\in\mathbb Z,\qquad 0\le age\le130.
 \]
 
-**Kiểu int chưa đủ để chứng minh giá trị hợp lệ.** Tương tự, một ID người dùng và một số lượng sản phẩm đều có thể là số nguyên, nhưng không vì vậy mà phép cộng ID + quantity có ý nghĩa.
+**Type `int` alone does not prove a value is valid.** Likewise, a user ID and a product quantity can both be integers, yet adding `ID + quantity` makes no business sense.
 
-Việc chọn kiểu giàu thông tin, ràng buộc miền và kiểm tra dữ liệu là những lớp khác nhau của tính đúng chương trình.
+Choosing expressive types, enforcing domain constraints, and validating data are separate layers of program correctness.
 
-## 3. Hệ kiểu và quy tắc suy luận
+## 3. Type Systems and Inference Rules
 
-Một cách mô tả hình thức trong lý thuyết ngôn ngữ lập trình là **phán đoán kiểu**:
+A formal way to express this in programming language theory is a **typing judgment**:
 
 \[
 \Gamma\vdash e:\tau.
 \]
 
-Ý nghĩa: dưới môi trường kiểu \(\Gamma\), biểu thức \(e\) được gán kiểu \(\tau\) theo các quy tắc của hệ kiểu. Môi trường \(\Gamma\) ánh xạ các tên biến đã biết sang kiểu, ví dụ:
+Meaning: under typing environment \(\Gamma\), expression \(e\) is assigned type \(\tau\) by the type system's rules. Environment \(\Gamma\) maps known variable names to types, e.g.:
 
 \[
 \Gamma=\{x:\mathrm{Int},\ y:\mathrm{Bool}\}.
 \]
 
-Khi đó, một biểu thức như \(x+1\) có thể được suy ra là Int, còn \(y+1\) có thể bị từ chối trong hệ không cho cộng boolean với số nguyên.
+Then \(x+1\) can be inferred as `Int`, while \(y+1\) may be rejected in a system forbidding adding a Boolean to an integer.
 
-### 3.1. Quy tắc cho hằng số và biến
+### 3.1. Rules for Constants and Variables
 
-Trong một hệ kiểu minh họa với Int và Bool:
+In an illustrative type system with `Int` and `Bool`:
 
 \[
 \frac{}{\,\Gamma\vdash 42:\mathrm{Int}\,},
@@ -137,9 +137,9 @@ Trong một hệ kiểu minh họa với Int và Bool:
 \frac{x:\tau\in\Gamma}{\,\Gamma\vdash x:\tau\,}.
 \]
 
-Với hằng số số nguyên, quy tắc xác nhận kiểu Int. Với biến, dùng thông tin đã có trong môi trường kiểu.
+For an integer constant, the rule assigns type `Int`. For a variable, it looks up the type stored in the environment.
 
-### 3.2. Quy tắc cho phép cộng số nguyên
+### 3.2. Rule for Integer Addition
 
 \[
 \frac{
@@ -151,27 +151,27 @@ Với hằng số số nguyên, quy tắc xác nhận kiểu Int. Với biến, 
 }.
 \]
 
-Nếu biểu thức e1 và e2 đều có kiểu Int, phép cộng tạo biểu thức Int. Quy tắc này là **một hệ kiểu minh họa**, không có nghĩa mọi ngôn ngữ thực tế đều áp dụng duy nhất phép cộng Int+Int. JavaScript chẳng hạn còn dùng dấu cộng cho nối chuỗi; Java và C++ có các quy tắc promotion hoặc overload khác nhau.
+If `e1` and `e2` both have type `Int`, their sum has type `Int`. This rule is an **illustrative system**, not a claim that every real language restricts `+` to `Int+Int`. JavaScript uses `+` for string concatenation too; Java and C++ have distinct promotion or overloading rules.
 
-### 3.3. Suy luận từ biểu thức khởi tạo
+### 3.3. Inference from Initializers
 
-Giả sử trong ngôn ngữ minh họa có cú pháp:
+Suppose an illustrative language has syntax:
 
 ~~~text
 let answer = 40 + 2
 ~~~
 
-Dựa trên quy tắc cho hai literal và phép cộng, suy ra biểu thức bên phải có kiểu Int; môi trường được mở rộng với answer:Int. Việc suy luận ấy không cần người viết viết:
+From the literal and addition rules, the right-hand expression is inferred as `Int`; the environment extends with `answer: Int`. That inference works without writing:
 
 ~~~text
 let answer: Int = 40 + 2
 ~~~
 
-Chú giải Int có thể cung cấp **ràng buộc** và tài liệu hóa ý định, nhưng trình biên dịch có thể tự có đủ thông tin để gán kiểu.
+Annotating `Int` provides an explicit **constraint** and documents intent, yet the compiler already has enough information to assign the type.
 
-### 3.4. Suy luận kiểu của phép gọi hàm
+### 3.4. Type Inference for Function Application
 
-Giả sử đã biết:
+Suppose we know:
 
 \[
 \Gamma\vdash f:\tau_1\to\tau_2,
@@ -179,7 +179,7 @@ Giả sử đã biết:
 \Gamma\vdash x:\tau_1.
 \]
 
-Một quy tắc áp dụng hàm:
+Function application rule:
 
 \[
 \frac{
@@ -191,64 +191,64 @@ Một quy tắc áp dụng hàm:
 }.
 \]
 
-Ví dụ nếu f có kiểu Int→Bool và x:Int, kết quả f(x) là Bool. Nếu x:String, một hệ không cho chuyển đổi ngầm từ String sang Int có thể từ chối lời gọi. Một hệ khác có thể chèn phép chuyển tương thích, nhưng khi đó cần **quy tắc chuyển đổi riêng**, không phải chỉ “suy luận” String thành Int.
+For instance, if `f` has type `Int → Bool` and `x: Int`, then `f(x)` has type `Bool`. If `x: String`, a system disallowing implicit conversion from `String` to `Int` rejects the call. Another system might insert a compatible conversion, which requires a **separate conversion rule**, not simply "inferring" `String` as `Int`.
 
-### 3.5. Kiểu bị ràng buộc từ nhiều phía
+### 3.5. Types Constrained from Multiple Directions
 
-Một bộ suy luận kiểu có thể dùng cả **biểu thức khởi tạo**, **kiểu tham số**, **kiểu trả về dự kiến** và **ngữ cảnh**. Ví dụ có ngôn ngữ cho phép viết một bộ sưu tập rỗng mà không nêu kiểu phần tử, rồi suy ra kiểu từ phép dùng sau đó. Ngôn ngữ khác bắt buộc chú giải khi chưa đủ thông tin, hoặc chọn một kiểu mặc định.
+An inference engine can draw from **initializers**, **parameter types**, **expected return types**, and **surrounding context**. Some languages let you write an empty collection without specifying element types and infer them from later usage. Others require annotations when info is insufficient, or pick a default type.
 
-Vì vậy, **suy luận kiểu không có nghĩa mọi khai báo đều bỏ được chú giải**. Cần nêu rõ những vị trí bộ kiểm tra có thể suy luận và những vị trí cần dữ kiện bổ sung.
+Hence, **type inference does not mean every annotation can be omitted**. You must know where the checker can infer and where extra information is required.
 
-## 4. Suy luận kiểu không đồng nghĩa suy luận giá trị
+## 4. Type Inference Is Not Value Inference
 
-Suy luận kiểu trả lời “giá trị thuộc loại gì?”, còn **đánh giá biểu thức** trả lời “giá trị cụ thể là gì?”. Hai bước có thể liên quan nhưng không phải cùng một phép tính.
+Type inference answers "what category does this value belong to?", whereas **expression evaluation** answers "what concrete value does it produce?". The two can interact yet are distinct computations.
 
 ~~~text
 let n = 5
 let m = n * 100
 ~~~
 
-Trình kiểm tra kiểu có thể kết luận n và m thuộc kiểu Int mà không cần tính 5*100 thành 500 ngay lúc kiểm tra. Trình tối ưu hóa có thể **fold hằng số** và tính trước 500, nhưng đây là một phép tối ưu, không phải định nghĩa của suy luận kiểu.
+The type checker concludes `n` and `m` have type `Int` without needing to evaluate `5*100` to `500` during checking. An optimizer may apply **constant folding** to precompute `500`, which is an optimization pass rather than the definition of type inference.
 
-### 4.1. Chú giải kiểu và suy luận kiểu có thể cùng tồn tại
-
-~~~typescript
-const a = 12;           // Suy ra kiểu ở mức TypeScript.
-const b: number = 12;   // Chú giải kiểu tường minh.
-~~~
-
-Hai khai báo khác về lượng thông tin kiểu do người viết cung cấp, nhưng **không phải ví dụ chuyển kiểu**. Cả hai đều khởi tạo bằng giá trị số 12.
-
-Một câu lệnh như:
+### 4.1. Annotations and Inference Can Coexist
 
 ~~~typescript
-const c = Number("12"); // Có chuyển dữ liệu từ string sang number.
+const a = 12;           // Type inferred in TypeScript.
+const b: number = 12;   // Explicit type annotation.
 ~~~
 
-mới thực sự yêu cầu xử lý chuỗi thành số, và kết quả có thể không phải số hợp lệ nếu đầu vào khác.
+These differ in how much type information the author writes, yet **neither is a type conversion**. Both initialize with the number `12`.
 
-### 4.2. Tên biến và giá trị không thể thay thế nhau
+By contrast:
 
-Một bộ suy luận có thể biết một tên có kiểu number nhưng không biết giá trị hiện tại. Ngược lại, một chương trình kiểu động có thể biết đối tượng lúc runtime là int mà không hề có kiểm tra kiểu tĩnh trước khi chạy. Phân biệt hai mức giúp đọc đúng thông báo lỗi từ trình biên dịch, IDE và runtime.
+~~~typescript
+const c = Number("12"); // Performs data conversion from string to number.
+~~~
 
-### 4.3. Độ an toàn của kiểu khác độ chính xác dữ liệu
+actually parses a string into a number, and could yield `NaN` on invalid text.
 
-Nếu suy ra x là float, không có nghĩa x là một số thực toán học chính xác. Khi chuyển số nguyên lớn sang float, có thể mất chữ số. Kiểu cho biết **loại biểu diễn và phép toán**, còn tính đúng kết quả đòi phân tích **ngữ nghĩa số học và giới hạn biểu diễn**.
+### 4.2. Variable Names and Values Are Not Interchangeable
 
-## 5. Chuyển kiểu tường minh: chủ động yêu cầu một phép đổi
+An inference checker can know a name has type `number` without knowing its runtime value. Conversely, a dynamically typed program knows an object's type at runtime without performing static checking beforehand. Separating these levels helps you accurately read compiler, IDE, and runtime diagnostics.
 
-**Chuyển kiểu tường minh** xảy ra khi mã nguồn chỉ rõ kiểu đích hoặc gọi hàm chuyển đổi theo hợp đồng của ngôn ngữ/thư viện. Có thể gặp các hình thức:
+### 4.3. Type Safety Differs from Data Precision
 
-- Hàm tạo/chuyển đổi như int(text), float(value), str(number) trong Python.
-- Hàm Number(value), String(value), BigInt(value) trong JavaScript.
-- Cast hoặc hàm chuyển kiểu như static_cast<double>(n) trong C++.
-- Cú pháp kiểu đích như float64(n) trong Go.
-- Phương thức chuyển đổi như parse và try_from trong Rust.
-- CAST(expression AS type) trong SQL.
+Inferring `x` as `float` does not make `x` an exact mathematical real number. Converting a large integer to `float` can drop low-order digits. Types govern **representation and allowed operations**, while accurate results require analyzing **numeric semantics and representation limits**.
 
-Không phải mọi cú pháp trên có cùng ý nghĩa: **cast**, **parse**, **conversion**, **coercion** và **type assertion** có các quy tắc riêng. Một biểu thức trông giống ép kiểu có thể chỉ yêu cầu bộ kiểm tra kiểu tin một phát biểu, chứ không chuyển đổi giá trị runtime.
+## 5. Explicit Conversion: Explicitly Requesting a Transformation
 
-### 5.1. Parse chuỗi khác phép biến đổi số học
+**Explicit conversion** occurs when source code names a target type or invokes a conversion function under language/library contracts. Common forms include:
+
+- Constructors/converters such as `int(text)`, `float(value)`, `str(number)` in Python.
+- Functions `Number(value)`, `String(value)`, `BigInt(value)` in JavaScript.
+- Casts or helpers such as `static_cast<double>(n)` in C++.
+- Target-type conversions such as `float64(n)` in Go.
+- Methods like `parse` and `try_from` in Rust.
+- `CAST(expression AS type)` in SQL.
+
+Not all of these have identical semantics: **cast**, **parse**, **conversion**, **coercion**, and **type assertion** follow distinct rules. An expression that looks like a cast might merely tell the type checker to trust an assumption without transforming any runtime value.
+
+### 5.1. String Parsing Differs from Arithmetic Conversion
 
 ~~~python
 raw = "125"
@@ -259,119 +259,119 @@ assert type(quantity) is int
 assert type(raw) is str
 ~~~
 
-Chuỗi raw gồm ba ký tự, không phải một số nguyên. Hàm int kiểm tra cú pháp theo quy tắc của nó và tạo giá trị int. Nếu chuỗi không thể được hiểu là số nguyên theo cơ số đang dùng, phép chuyển có thể ném ngoại lệ:
+`raw` consists of three characters, not an integer. `int` checks string syntax per its rules and creates an `int`. If the string is invalid in the selected radix, conversion raises an exception:
 
 ~~~python
 try:
-    int("một trăm")
+    int("one hundred")
 except ValueError:
     pass
 else:
-    raise AssertionError("Chuỗi không hợp lệ phải bị từ chối")
+    raise AssertionError("Invalid string must be rejected")
 ~~~
 
-Điều này nhắc rằng **hàm chuyển kiểu có thể là phép toán không toàn phần trên mọi đầu vào**. Một chương trình đáng tin cậy cần định nghĩa cách xử lý giá trị không chuyển được.
+This reminds us that **conversion functions can be partial over all inputs**. Reliable programs must define how unconvertible inputs are handled.
 
-### 5.2. Chuyển số thực sang số nguyên: quy tắc làm tròn
+### 5.2. Converting Floating-Point to Integer: Rounding Policies
 
-Trong Python:
+In Python:
 
 ~~~python
 assert int(3.9) == 3
 assert int(-3.9) == -3
 ~~~
 
-int(float) bỏ phần lẻ bằng cách **cắt về 0**, không phải tự làm tròn tới số nguyên gần nhất. Do đó:
+`int(float)` discards the fractional part by **truncating toward zero**, not rounding to the nearest integer. Thus:
 
 \[
-truncate(3{,}9)=3,\qquad
-truncate(-3{,}9)=-3.
+truncate(3{.}9)=3,\qquad
+truncate(-3{.}9)=-3.
 \]
 
-Khác với hàm floor:
+Unlike `floor`:
 
 \[
-\lfloor-3{,}9\rfloor=-4.
+\lfloor-3{.}9\rfloor=-4.
 \]
 
-Nếu ứng dụng tính số lượng sản phẩm, giá tiền hoặc giới hạn truy cập, sự khác nhau giữa **cắt phần lẻ**, **làm tròn gần nhất**, **floor** và **ceil** có thể thay đổi kết quả nghiệp vụ. Đừng chọn cast chỉ vì nó có vẻ ngắn hơn thao tác làm tròn mà đặc tả yêu cầu.
+In applications computing item counts, prices, or access quotas, the difference between **truncation**, **nearest rounding**, **floor**, and **ceiling** alters business outcomes. Never pick a cast merely because it looks shorter than the rounding operation required by the specification.
 
-### 5.3. Tường minh nhưng chưa kiểm tra miền giá trị
+### 5.3. Explicit Conversion Still Needs Domain Validation
 
 ~~~python
 age = int("200")
 assert age == 200
 ~~~
 
-Kết quả đã đúng kiểu int nhưng có thể **không hợp lệ theo schema** tuổi cần từ 0 đến 130. Cần kiểm tra thêm:
+The result is a valid `int`, yet can **violate schema bounds** if age must be 0 to 130. Additional checks are needed:
 
 ~~~python
 def parse_age(text: str) -> int:
     value = int(text)
     if not 0 <= value <= 130:
-        raise ValueError("Tuổi nằm ngoài miền cho phép")
+        raise ValueError("Age out of allowed range")
     return value
 
 
 assert parse_age("20") == 20
 ~~~
 
-Phần chuyển chuỗi sang số và phần xác thực quy tắc nghiệp vụ là **hai bước khác nhau**.
+Parsing text to a number and validating business rules are **two separate steps**.
 
-## 6. Chuyển kiểu ngầm định và quy tắc chuyển đổi số
+## 6. Implicit Conversion and Numeric Conversion Rules
 
-Một số ngôn ngữ cho phép tự chuyển toán hạng để thực hiện phép toán hoặc truyền tham số. Ví dụ, ở một số hệ kiểu với số nguyên và số thực:
+Some languages automatically convert operands to perform operations or pass arguments. For instance, in some systems with integers and reals:
 
 ~~~text
 integer n = 3
 real x = n + 0.5
 ~~~
 
-Ngôn ngữ có thể chuyển n thành real trước khi cộng. Nhưng không phải ngôn ngữ nào cũng cho phép mọi dạng chuyển số ngầm định; ví dụ Go và Rust nói chung yêu cầu chuyển kiểu tường minh giữa các kiểu số khác nhau trong nhiều ngữ cảnh.
+The language may convert `n` to `real` before adding. Not every language permits implicit numeric conversions; Go and Rust generally require explicit conversions across distinct numeric types in most contexts.
 
-### 6.1. Mở rộng miền biểu diễn và thu hẹp miền biểu diễn
+### 6.1. Widening vs. Narrowing Conversions
 
-Hai từ thường dùng:
+Two common terms:
 
-- **Widening conversion:** Chuyển sang kiểu có phạm vi hoặc khả năng biểu diễn rộng hơn theo quy tắc ngôn ngữ, ví dụ từ kiểu số nguyên nhỏ sang kiểu số nguyên lớn.
-- **Narrowing conversion:** Chuyển sang kiểu có phạm vi hoặc độ chính xác hẹp hơn, ví dụ từ số thực sang số nguyên hoặc từ số nguyên rộng sang số nguyên nhỏ.
+- **Widening conversion:** Converting to a type with a broader range or capacity per language rules, such as a smaller integer type to a larger integer type.
+- **Narrowing conversion:** Converting to a type with a narrower range or precision, such as floating-point to integer or a wider integer to a narrower integer.
 
-Nhưng từ widening **không bảo đảm chính xác tuyệt đối** cho mọi kiểu số. Một số nguyên có nhiều bit có thể được chuyển sang số dấu phẩy động với **độ chính xác chữ số hữu hạn**, làm mất một số bit thấp.
+Yet "widening" **does not guarantee exact preservation** for all numeric types. A wide integer can be converted to floating-point with **limited significand precision**, losing low-order bits.
 
-Ví dụ trong hệ số dấu phẩy động nhị phân double theo quy tắc IEEE 754, tất cả số nguyên có độ lớn không vượt \(2^{53}\) đều có thể biểu diễn chính xác, nhưng không phải mọi số nguyên lớn hơn đều có thể. Chuyển số nguyên \(2^{53}+1\) sang double có thể làm tròn thành \(2^{53}\).
+For example, in IEEE 754 binary64 `double`, all integers up to magnitude \(2^{53}\) are exact, while not every larger integer is. Converting \(2^{53}+1\) to `double` can round to \(2^{53}\).
 
-### 6.2. Phép toán số nguyên có thể diễn ra trước phép gán sang số thực
+### 6.2. Integer Arithmetic Can Happen Before Float Assignment
 
-Một lỗi phổ biến:
+A classic mistake:
 
 ~~~java
 int a = 7;
 int b = 2;
 
-double x = a / b;       // a/b là phép chia int => 3, rồi chuyển thành 3.0
+double x = a / b;          // a/b is int division => 3, then widened to 3.0
 double y = (double) a / b; // 7.0/2 => 3.5
 ~~~
 
-**Kiểu của biến nhận không tự thay đổi phép toán đã thực hiện trước đó.** Trong biểu thức a / b, hai toán hạng đều int nên phép chia số nguyên được thực hiện; việc gán 3 sang double chỉ tạo 3.0. Muốn phép chia số thực, cần bảo đảm **toán hạng được chuyển trước phép chia**.
+**The receiving variable's type never retroactively changes an already-evaluated operation.** In `a / b`, both operands are `int`, so integer division occurs; assigning 3 to `double` merely yields `3.0`. To get floating-point division, ensure **an operand is converted before dividing**.
 
-Đây là một lỗi thiết kế thuật toán có thể xảy ra dù chương trình hoàn toàn hợp lệ về kiểu.
+This algorithmic bug occurs even though the program is completely type-valid.
 
-### 6.3. Quá tải toán tử và chuyển kiểu
+### 6.3. Operator Overloading and Conversions
 
-Phép cộng không nhất thiết chỉ là cộng số. Một ngôn ngữ có thể dùng cùng ký hiệu + cho nhiều kiểu hoặc chấp nhận phép chuyển kiểu để chọn một phép toán phù hợp. Vì vậy cần phân biệt:
+`+` does not strictly mean numeric addition. A language can overload `+` for multiple types or apply conversions to select an operation. Distinguish:
 
-1. Xác định kiểu của từng toán hạng.
-2. Chọn toán tử/hàm phù hợp hoặc một phiên bản overload.
-3. Áp dụng phép chuyển được ngôn ngữ cho phép, nếu có.
-4. Thực hiện phép toán với những giá trị đã được diễn giải theo kiểu tương ứng.
+1. Determine each operand's type.
+2. Select the matching operator/function or overload.
+3. Apply permitted conversions, if any.
+4. Execute the operation on values interpreted under those types.
 
-Thứ tự chính xác trong trình biên dịch có thể phức tạp hơn và phụ thuộc ngôn ngữ; không được tự giả định rằng “trước tiên chương trình cộng, rồi cuối cùng mới kiểm tra kiểu”.
+Exact compiler resolution order can be intricate and language-specific; never assume "first the program adds, then finally it checks types".
 
-## 7. JavaScript: coercion trong phép cộng và phép so sánh
+## 7. JavaScript: Coercion in Addition and Comparisons
 
-JavaScript là ví dụ điển hình vì một số phép toán tự chuyển kiểu rất linh hoạt. Các kết quả dưới đây được mô tả theo ngữ nghĩa JavaScript chuẩn trong những biểu thức minh họa.
+JavaScript is a prime example because several operators coerce operands flexibly. Results below reflect standard JavaScript semantics on the illustrative expressions.
 
-### 7.1. Dấu cộng phụ thuộc kiểu toán hạng
+### 7.1. `+` Depends on Operand Types
 
 ~~~javascript
 console.assert(2 + 3 === 5);
@@ -380,11 +380,11 @@ console.assert(2 + "3" === "23");
 console.assert("x" + true === "xtrue");
 ~~~
 
-Khi dấu cộng được áp dụng sau những quy tắc chuyển đổi nguyên thủy liên quan, nếu một toán hạng là chuỗi theo điều kiện ngôn ngữ, phép toán thực hiện **nối chuỗi**. Do đó "2"+3 cho "23", không phải 5.
+When `+` is evaluated after primitive conversion rules, if either operand is a string under language rules, the operator performs **string concatenation**. Thus `"2"+3` gives `"23"`, not `5`.
 
-Không nên gọi đây là “suy luận kiểu” của "2" thành number. Ngược lại, ở phép nối, giá trị số 3 được chuyển thành dạng văn bản.
+Do not call this "type inference" turning `"2"` into a number. On the contrary, concatenation converts the number `3` into text.
 
-### 7.2. Một toán tử khác cho kết quả khác
+### 7.2. Other Arithmetic Operators Behave Differently
 
 ~~~javascript
 console.assert("7" - 2 === 5);
@@ -392,9 +392,9 @@ console.assert("7" * 2 === 14);
 console.assert("7" / 2 === 3.5);
 ~~~
 
-Những toán tử số học này thường ép các toán hạng thích hợp sang số theo quy tắc của JavaScript. Vì vậy "7" - 2 cho 5, trong khi "7" + 2 cho "72". **Cùng một chuỗi "7" không có nghĩa nó luôn được xử lý như số**; chính toán tử và các quy tắc coercion quyết định.
+These arithmetic operators coerce suitable operands to numbers per JavaScript rules. Hence `"7" - 2` yields `5`, whereas `"7" + 2` yields `"72"`. **The same string `"7"` is not uniformly treated as a number**; the operator and coercion rules decide.
 
-### 7.3. Sự thật khó thấy về truthiness
+### 7.3. Subtle Truthiness Behavior
 
 ~~~javascript
 console.assert(Boolean("") === false);
@@ -405,9 +405,9 @@ console.assert(Boolean(null) === false);
 console.assert(Boolean(undefined) === false);
 ~~~
 
-Trong JavaScript, mảng rỗng [] là một object và là **truthy**, trái với một số trực giác từ ngôn ngữ khác. Một chuỗi "0" là truthy dù ký tự biểu diễn con số 0. Khi viết kiểm tra điều kiện, cần hỏi đang muốn kiểm tra **sự có mặt**, **kiểu**, hay **giá trị boolean nghiệp vụ**.
+In JavaScript, an empty array `[]` is an object and is **truthy**, contrary to intuition from some other languages. The string `"0"` is truthy even though it represents digit 0. When writing conditionals, ask whether you mean to check **presence**, **type**, or a **business Boolean value**.
 
-### 7.4. So sánh lỏng và so sánh nghiêm
+### 7.4. Loose vs. Strict Equality
 
 ~~~javascript
 console.assert(1 == "1");
@@ -418,11 +418,11 @@ console.assert(null == undefined);
 console.assert(!(null === undefined));
 ~~~
 
-**==** sử dụng các quy tắc so sánh có thể chuyển đổi ngầm; **===** không thực hiện cùng hệ chuyển kiểu ấy để coi những giá trị khác kiểu là bằng nhau. Quy tắc của == khá nhiều nhánh và có trường hợp không trực quan; ví dụ null và undefined bằng nhau theo == nhưng không bằng nhau theo ===.
+**`==`** uses equality rules that may perform implicit conversions; **`===`** does not apply that coercion machinery to equate values of different types. The rules for `==` have many branches and non-obvious edge cases; e.g., `null` and `undefined` match under `==` but not `===`.
 
-Với dữ liệu nhận từ API, dùng === thường giúp tránh các lỗi so sánh do coercion khi cần phân biệt kiểu, nhưng không thay thế việc **kiểm tra schema và miền giá trị**.
+For API payloads, `===` avoids coercion surprises when distinguishing types, yet does not replace **schema and range validation**.
 
-### 7.5. Chuyển đổi tường minh bằng Number, String và Boolean
+### 7.5. Explicit Conversions with `Number`, `String`, and `Boolean`
 
 ~~~javascript
 console.assert(Number("42") === 42);
@@ -431,32 +431,32 @@ console.assert(Boolean(0) === false);
 console.assert(Number("") === 0);
 console.assert(Number(null) === 0);
 console.assert(Number(true) === 1);
-console.assert(Number("không phải số") !== Number("không phải số"));
+console.assert(Number("not a number") !== Number("not a number"));
 ~~~
 
-Kết quả cuối minh họa NaN khác chính nó theo ===. Để kiểm tra một chuyển đổi có cho ra một số hợp lệ cho nghiệp vụ hay không, cần kiểm tra rõ:
+The last line shows `NaN` is not equal to itself under `===`. To check whether conversion produced a usable business number, check explicitly:
 
 ~~~javascript
 const n = Number("12.5");
 console.assert(Number.isFinite(n));
 ~~~
 
-**Number.isFinite** từ chối NaN và các giá trị vô cực. Nó chưa chứng minh n là số nguyên, nằm trong miền tiền tệ hoặc được biểu diễn chính xác.
+**`Number.isFinite`** rejects `NaN` and infinities. It still does not prove `n` is an integer, within currency bounds, or exact.
 
-Đặc biệt, Number("") cho 0 và Number(null) cho 0; nếu đầu vào API thiếu thông tin nhưng code cứ gọi Number, dữ liệu thiếu có thể bị hiểu là **giá trị số bằng 0**. Nên kiểm tra presence, null và dạng chuỗi trước khi parse khi đặc tả cần phân biệt chúng.
+Notably, `Number("")` gives `0` and `Number(null)` gives `0`; if an API input is missing yet code blindly calls `Number`, missing data silently becomes **numeric 0**. Check presence, `null`, and string syntax before parsing whenever the spec distinguishes them.
 
-### 7.6. parseInt không giống Number
+### 7.6. `parseInt` Differs from `Number`
 
 ~~~javascript
 console.assert(parseInt("12kg", 10) === 12);
 console.assert(Number.isNaN(Number("12kg")));
 ~~~
 
-parseInt có thể đọc **tiền tố hợp lệ** của chuỗi rồi dừng; Number trên toàn chuỗi "12kg" cho NaN. Vì vậy dùng parseInt để kiểm tra một trường “phải là số nguyên thuần” có thể **chấp nhận sai dữ liệu** nếu không thêm bước xác thực định dạng.
+`parseInt` reads a **valid numeric prefix** and stops; `Number` on the entire string `"12kg"` yields `NaN`. Using `parseInt` to validate "strict integer" inputs can **accept malformed strings** unless format validation is added.
 
-Trong hệ thống nhập liệu, nên xác định có cho phép khoảng trắng, dấu, dấu thập phân, hậu tố đơn vị và cơ số trước khi chọn API chuyển đổi.
+In input parsers, decide upfront whether whitespace, signs, decimals, unit suffixes, and radix prefixes are allowed before picking a conversion API.
 
-### 7.7. BigInt và Number không thể trộn tùy ý
+### 7.7. `BigInt` and `Number` Cannot Mix Arbitrarily
 
 ~~~javascript
 const large = 9007199254740993n;
@@ -464,7 +464,7 @@ console.assert(large + 1n === 9007199254740994n);
 console.assert(typeof large === "bigint");
 ~~~
 
-Trong JavaScript, số BigInt là kiểu riêng. Nhiều phép toán số học giữa BigInt và Number không tự chuyển một kiểu sang kiểu kia:
+In JavaScript, `BigInt` is a distinct type. Arithmetic operators between `BigInt` and `Number` do not silently coerce one to the other:
 
 ~~~javascript
 try {
@@ -475,67 +475,67 @@ try {
 }
 ~~~
 
-Muốn chuyển, cần chọn rõ ngữ nghĩa và kiểm tra miền:
+To convert, choose explicit semantics and check ranges:
 
 ~~~javascript
 const x = BigInt("9007199254740993");
 console.assert(x === 9007199254740993n);
 ~~~
 
-Nếu đổi BigInt rất lớn sang Number, kết quả có thể bị làm tròn. Việc dùng BigInt giúp biểu diễn số nguyên lớn, nhưng không đồng nghĩa có thể chuyển qua Number mà không mất dữ liệu.
+Converting a huge `BigInt` to `Number` can round it. `BigInt` lets you represent huge integers accurately, not convert freely back to `Number` without loss.
 
-## 8. TypeScript: suy luận kiểu tĩnh và hành vi JavaScript
+## 8. TypeScript: Static Type Inference and JavaScript Runtime Behavior
 
-TypeScript bổ sung hệ kiểu tĩnh cho JavaScript, nhưng phần lớn chú giải kiểu **không tồn tại như kiểm tra runtime khi mã JavaScript chạy**. Đây là điểm rất quan trọng khi phân biệt **suy luận kiểu** với **chuyển kiểu**.
+TypeScript adds a static type system over JavaScript, yet most type annotations **do not exist as runtime checks when JavaScript runs**. This distinction is vital when separating **type inference** from **type conversion**.
 
-### 8.1. Bộ kiểm tra suy ra kiểu từ phép khởi tạo
+### 8.1. Checker Infers Types from Initialization
 
 ~~~typescript
-let count = 10;           // count được suy ra là number.
-count = 11;               // Hợp lệ.
-// count = "mười";        // Bộ kiểm tra kiểu sẽ báo lỗi.
+let count = 10;           // count is inferred as number.
+count = 11;               // Valid.
+// count = "ten";         // Type checker reports an error.
 
-const status = "ready";    // Có thể suy ra literal type "ready".
+const status = "ready";   // Can infer literal type "ready".
 ~~~
 
-Trong TypeScript, kiểu suy ra cho let và const có thể khác nhau vì **khả năng gán lại** và các quy tắc **widening/literal inference**. Đừng áp một công thức “mọi chuỗi suy ra string” cho mọi biểu thức và ngữ cảnh.
+In TypeScript, inferred types for `let` and `const` differ because of **reassignability** and **widening/literal inference** rules. Do not assume a simplistic rule like "every string infers `string`" across all expressions and contexts.
 
-### 8.2. Type assertion không phải chuyển đổi runtime
+### 8.2. Type Assertions Are Not Runtime Conversions
 
 ~~~typescript
 const raw: unknown = "42";
 const assumed = raw as string;
 ~~~
 
-Cú pháp **as string** là **type assertion**: nó nói với bộ kiểm tra kiểu cách xem biểu thức theo những ràng buộc TypeScript, nhưng **không biến chuỗi thành giá trị khác tại runtime**.
+`as string` is a **type assertion**: it tells the type checker how to view the expression under TypeScript rules, **without transforming the string into another runtime value**.
 
-Cũng như vậy, cú pháp:
+Likewise:
 
 ~~~typescript
 const input = "42" as unknown as number;
 ~~~
 
-không làm cho chuỗi "42" trở thành số 42; khi chạy JavaScript, giá trị vẫn là chuỗi. Dạng hai assertion này có thể làm bộ kiểm tra chấp nhận một phát biểu không phản ánh runtime, nên không nên dùng như cách parse dữ liệu.
+does not turn `"42"` into `42`; at JavaScript runtime, the value remains a string. Double assertions make the checker accept claims detached from runtime reality and must not be used to parse data.
 
-Chuyển đổi thực sự:
+Actual conversion:
 
 ~~~typescript
 const parsed = Number("42");
 console.assert(parsed === 42);
 ~~~
 
-TypeScript có thể suy luận parsed là number, nhưng **phép Number mới là hành động chuyển dữ liệu**.
+TypeScript infers `parsed` as `number`, yet **`Number(...)` performs the actual data conversion**.
 
-### 8.3. Kiểu any có thể bỏ qua nhiều kiểm tra
+### 8.3. `any` Can Bypass Many Checks
 
 ~~~typescript
 const source: any = "42";
 const result: number = source;
 ~~~
 
-Bộ kiểm tra TypeScript có thể chấp nhận phép gán qua any; nhưng điều đó không khiến runtime đổi chuỗi thành số. Vì vậy any có thể làm mất hiệu lực của những bảo đảm kiểu mà người đọc mong đợi.
+TypeScript accepts assigning through `any`, yet that does not turn the runtime string into a number. Thus `any` undermines guarantees readers expect.
 
-Với dữ liệu ngoài, thường nên nhận là **unknown**, xác thực kiểu runtime và sau đó mới sử dụng:
+For external inputs, accept **`unknown`**, validate runtime types, and then proceed:
 
 ~~~typescript
 function parsePositiveInteger(value: unknown): number {
@@ -544,16 +544,16 @@ function parsePositiveInteger(value: unknown): number {
     !Number.isSafeInteger(value) ||
     value <= 0
   ) {
-    throw new Error("Phải là số nguyên an toàn dương");
+    throw new Error("Must be a positive safe integer");
   }
 
   return value;
 }
 ~~~
 
-Number.isSafeInteger xác nhận số nguyên nằm trong miền biểu diễn chính xác an toàn cho Number ở thời điểm kiểm tra. Nếu đầu vào là chuỗi số, cần **chính sách parse riêng** thay vì dựa vào assertion.
+`Number.isSafeInteger` confirms the integer lies in the exact safe range of `Number` at check time. If inputs arrive as numeric strings, implement an **explicit parsing policy** instead of relying on assertions.
 
-### 8.4. Thu hẹp kiểu theo luồng điều khiển (narrowing)
+### 8.4. Control-Flow Narrowing
 
 ~~~typescript
 function lengthOf(value: string | null): number {
@@ -565,49 +565,49 @@ function lengthOf(value: string | null): number {
 }
 ~~~
 
-Bộ kiểm tra biết rằng trong nhánh sau khi đã loại trừ null, value được xem là string. Đây là **suy luận/thu hẹp kiểu dựa trên điều kiện**, không phải phép chuyển null thành chuỗi.
+The checker knows that after ruling out `null`, `value` has type `string`. This is **control-flow narrowing**, not converting `null` into a string.
 
-Các kỹ thuật tương tự dùng typeof, instanceof, discriminated unions và type guards. Tuy nhiên, nếu có tác dụng phụ, aliasing hoặc dữ liệu ngoài thay đổi ở những điểm ngôn ngữ có thể quan sát, việc suy luận theo luồng phải tuân theo quy tắc cụ thể của bộ kiểm tra; không được suy rằng kiểu tĩnh chứng minh mọi dữ liệu runtime luôn hợp lệ.
+Similar techniques use `typeof`, `instanceof`, discriminated unions, and type guards. However, if side effects, aliasing, or external mutations occur at observable points, control-flow reasoning follows the checker's specific rules; never assume static types prove all runtime values valid.
 
-## 9. Java, C++, Go và Rust: những chính sách chuyển kiểu khác nhau
+## 9. Java, C++, Go, and Rust: Different Conversion Policies
 
-Để hiểu một chương trình liên ngôn ngữ, không nên suy từ một ngôn ngữ sang ngôn ngữ khác. Cùng phép tính nhìn tương tự có thể có quy tắc promotion, phép cast, phạm vi giá trị hoặc hành vi lỗi khác nhau.
+When working across languages, do not extrapolate rules from one language to another. Similar-looking expressions may differ in promotion, casting, range limits, or failure modes.
 
-### 9.1. Java: numeric promotion và widening/narrowing
+### 9.1. Java: Numeric Promotion and Widening/Narrowing
 
-Trong Java, phép toán số học với các kiểu số nguyên nhỏ như byte, short và char có các quy tắc **binary numeric promotion**. Ví dụ:
+In Java, arithmetic on small integer types such as `byte`, `short`, and `char` undergoes **binary numeric promotion**. For example:
 
 ~~~java
 byte b = 10;
 
-int c = b + 1;       // Kết quả b + 1 là int.
-// byte d = b + 1;  // Lỗi biên dịch: không gán int sang byte tùy ý.
+int c = b + 1;       // Result of b + 1 is int.
+// byte d = b + 1;   // Compile error: cannot implicitly assign int to byte.
 
-byte d = (byte) (b + 1);  // Cast tường minh.
+byte d = (byte) (b + 1); // Explicit cast.
 System.out.println(d);   // 11
 ~~~
 
-Dù b có kiểu byte, biểu thức b + 1 thường được tính theo kiểu int do quy tắc promotion, rồi mới có thể cast kết quả thành byte. Nếu giá trị nằm ngoài miền biểu diễn, cast thu hẹp từ int sang byte có thể cắt bỏ bit cao theo quy tắc Java và đổi giá trị.
+Although `b` is `byte`, `b + 1` evaluates as `int` due to promotion, requiring a cast back to `byte`. If out of range, a narrowing cast from `int` to `byte` truncates high-order bits per Java rules and changes the value:
 
 ~~~java
 int value = 130;
 byte result = (byte) value;
-System.out.println(result); // -126 theo biểu diễn byte 8-bit có dấu.
+System.out.println(result); // -126 in signed 8-bit byte representation.
 ~~~
 
-Đây là một ví dụ mất thông tin do thu hẹp, không phải cách làm tròn thông thường. **Cast được viết rõ** không bảo đảm giá trị được bảo toàn.
+This illustrates information loss via narrowing, not normal rounding. **An explicit cast** does not guarantee value preservation.
 
-Một phép chuyển **widening** như int sang long giữ chính xác giá trị int, nhưng một phép int sang float có thể mất độ chính xác:
+A **widening** conversion like `int` to `long` preserves every `int` value exactly, whereas `int` to `float` can lose precision:
 
 ~~~java
 int n = 16777217;
 float f = n;
-System.out.println(f); // 1.6777216E7, tương đương 16777216.
+System.out.println(f); // 1.6777216E7, equal to 16777216.
 ~~~
 
-Lý do: float nhị phân thông dụng chỉ có khoảng 24 bit độ chính xác significand, không biểu diễn chính xác mọi số nguyên lớn.
+Reason: standard binary32 `float` has about 24 bits of significand precision, insufficient to represent every large 32-bit integer exactly.
 
-### 9.2. Java: hợp đồng khai báo khác dữ liệu parse
+### 9.2. Java: Declared Contracts vs. Parsing Input
 
 ~~~java
 String raw = "42";
@@ -615,18 +615,18 @@ int parsed = Integer.parseInt(raw);
 double fraction = 3.0 / 2;
 ~~~
 
-Integer.parseInt có thể ném NumberFormatException nếu chuỗi không hợp lệ hoặc ngoài miền int; việc khai báo biến int không tự động biến mọi chuỗi thành số. Java không mặc định chấp nhận cộng trực tiếp chuỗi chứa số với số để làm phép cộng số học; toán tử + kết hợp String có thể tạo phép nối chuỗi theo quy tắc của Java.
+`Integer.parseInt` can throw `NumberFormatException` if the string is invalid or out of `int` range; declaring an `int` variable does not automatically convert strings. Java does not add numeric strings to numbers arithmetically; `+` with a `String` performs string concatenation per Java rules.
 
-Một điểm quan trọng: **widening primitive conversion** có thể diễn ra ngầm khi phù hợp, nhưng **narrowing primitive conversion** trong nhiều ngữ cảnh đòi cast hoặc tuân theo ngoại lệ của ngôn ngữ. Ví dụ gán một **hằng số int có thể biểu diễn trong byte** có thể được chấp nhận mà không cần cast trong một số ngữ cảnh khai báo:
+One nuance: **widening primitive conversions** occur implicitly where allowed, whereas **narrowing primitive conversions** generally require casts unless a language exception applies—for instance, assigning a **constant `int` expression fitting in `byte`** in certain declarations:
 
 ~~~java
-byte small = 100;   // Hợp lệ: literal hằng nằm trong miền byte.
-// byte huge = 200; // Không hợp lệ.
+byte small = 100;   // Valid: constant literal fits in byte.
+// byte huge = 200; // Invalid.
 ~~~
 
-Không nên biến quy tắc “narrowing cần cast” thành mệnh đề tuyệt đối cho mọi biểu thức Java.
+Do not turn "narrowing requires a cast" into an absolute claim ignoring constant-expression exceptions in Java.
 
-### 9.3. C++: auto suy luận kiểu nhưng không chuyển dữ liệu
+### 9.3. C++: `auto` Infers Types Without Converting Data
 
 ~~~cpp
 #include <iostream>
@@ -635,33 +635,33 @@ int main() {
     int a = 7;
     int b = 2;
 
-    auto x = a / b;                       // x là int, giá trị 3.
-    auto y = static_cast<double>(a) / b; // y là double, giá trị 3.5.
+    auto x = a / b;                       // x is int, value 3.
+    auto y = static_cast<double>(a) / b;  // y is double, value 3.5.
 
     std::cout << x << " " << y << "\n";
 }
 ~~~
 
-Từ khóa auto yêu cầu trình biên dịch **suy ra kiểu** từ biểu thức khởi tạo; nó không có nghĩa x là biến kiểu động. Trong ví dụ, phép chia a/b thực hiện phép chia nguyên, x có kiểu int. Phép static_cast<double>(a) là **chuyển kiểu tường minh**, khiến phép chia sau đó có toán hạng double.
+`auto` asks the compiler to **infer the type** from the initializer; it does not make `x` dynamically typed. Here `a/b` performs integer division, so `x` is `int`. `static_cast<double>(a)` is an **explicit conversion**, causing the division to run with a `double` operand.
 
-### 9.4. C++: narrowing và khởi tạo bằng dấu ngoặc nhọn
+### 9.4. C++: Narrowing and Brace Initialization
 
-C++ có cú pháp khởi tạo với dấu ngoặc nhọn giúp chặn một số phép thu hẹp:
+C++ brace initialization catches certain narrowing conversions:
 
 ~~~cpp
 double value = 3.9;
 
-// int a{value};         // Lỗi: narrowing conversion trong list-initialization.
-int b = static_cast<int>(value); // Chủ động cắt phần thập phân.
+// int a{value};                 // Error: narrowing conversion in list-initialization.
+int b = static_cast<int>(value); // Explicitly truncates fractional part.
 
 static_assert(sizeof(char) >= 1);
 ~~~
 
-Ở đây, static_cast<int> từ giá trị double hữu hạn 3.9 cho 3. Nhưng **không được mặc định** việc cast float/double sang số nguyên luôn hợp lệ: nếu giá trị nằm ngoài miền kiểu đích, phép chuyển floating-to-integer trong C++ có thể dẫn tới **hành vi không xác định (undefined behavior)** theo chuẩn tương ứng. Cần kiểm tra miền trước khi cast nếu đầu vào không đáng tin.
+Here `static_cast<int>` on finite `double` 3.9 gives `3`. Yet **do not assume** casting `float`/`double` to an integer is always defined: if the truncated value lies outside the target integer's range (or for NaN/infinity), floating-to-integer conversion in C++ can trigger **undefined behavior** under the standard. Validate bounds before casting untrusted values.
 
-Đối với hệ C++, còn phải phân biệt static_cast, dynamic_cast, const_cast, reinterpret_cast. Chúng không cùng mục đích; một reinterpret_cast có thể chỉ thay cách diễn giải hoặc kiểu con trỏ mà **không chuyển đổi nội dung giá trị** theo nghĩa số học. Không nên dùng cast kiểu thấp để “sửa” cảnh báo kiểu nếu chưa hiểu mô hình bộ nhớ và quyền truy cập.
+In C++, also distinguish `static_cast`, `dynamic_cast`, `const_cast`, and `reinterpret_cast`. They serve distinct purposes; `reinterpret_cast` can alter pointer interpretation without **converting numeric values** arithmetically. Never slap on low-level casts merely to silence compiler warnings without understanding memory and aliasing models.
 
-### 9.5. Go: suy luận kiểu từ khai báo ngắn nhưng chuyển số thường tường minh
+### 9.5. Go: Short Variable Inference vs. Explicit Numeric Conversions
 
 ~~~go
 package main
@@ -669,39 +669,39 @@ package main
 import "fmt"
 
 func main() {
-    count := 7       // count được suy ra là int.
-    fraction := 2.0  // fraction được suy ra là float64.
+    count := 7       // count inferred as int.
+    fraction := 2.0  // fraction inferred as float64.
 
     result := float64(count) / fraction
     fmt.Println(result) // 3.5
 }
 ~~~
 
-Trong Go, count := 7 là cú pháp khai báo ngắn với kiểu được suy ra từ biểu thức. Nó **không** khiến count tự biến thành float64 khi tham gia một phép toán cần float64. Người viết phải nêu rõ float64(count) ở ví dụ này.
+In Go, `count := 7` is short variable declaration with inferred type. It **does not** implicitly turn `count` into `float64` in mixed arithmetic. The programmer writes `float64(count)` explicitly.
 
 ~~~go
 var n int = 3
 var f float64 = 2.0
 
-// result := n + f // Lỗi kiểu với hai biến thuộc kiểu khác nhau.
+// result := n + f // Type error between variables of distinct types.
 result := float64(n) + f
 _ = result
 ~~~
 
-Go có các quy tắc riêng về **hằng số không định kiểu (untyped constants)**; một literal số có thể dùng ở một số ngữ cảnh mà không cần cast như biến đã mang kiểu cụ thể. Do đó đừng diễn giải “Go không chuyển ngầm giữa các kiểu số” thành “Go bắt buộc ghi kiểu cho mọi literal”.
+Go has distinct rules for **untyped constants**; numeric literals can adapt to context without casts where typed variables cannot. Thus, do not misstate "Go never implicitly converts between numeric variables" as "Go requires casts on every numeric literal".
 
-### 9.6. Rust: suy luận kiểu đi cùng quy tắc chuyển đổi chặt
+### 9.6. Rust: Type Inference Paired with Strict Conversion Rules
 
 ~~~rust
 fn main() {
-    let count = 7;          // Kiểu số có thể được suy ra theo ngữ cảnh.
+    let count = 7;          // Numeric type may be inferred from context.
     let count_f = count as f64;
     let result = count_f / 2.0;
     assert_eq!(result, 3.5);
 }
 ~~~
 
-Rust dùng **as** cho nhiều phép chuyển kiểu được phép ở mức ngôn ngữ, nhưng **as không có nghĩa chuyển đổi luôn kiểm tra không mất dữ liệu**.
+Rust uses **`as`** for permitted primitive casts, yet **`as` does not mean lossless or checked conversion**.
 
 ~~~rust
 fn main() {
@@ -714,45 +714,45 @@ fn main() {
 }
 ~~~
 
-Trong ví dụ, cast int sang u8 cắt bớt bit theo quy tắc của Rust, nên 300 trở thành 44; còn try_from biểu diễn chuyển đổi có kiểm tra miền, trả lỗi vì 300 không nằm trong [0,255].
+Here casting `i32` to `u8` truncates bits per Rust's rules, turning `300` into `44`; `try_from` performs a range-checked conversion, returning an error because `300` is outside `[0, 255]`.
 
-Rust có quy tắc **suy luận và mặc định kiểu literal số**. Khi chưa có thêm ràng buộc, literal số nguyên thông thường thường mặc định i32 và literal số thực thường mặc định f64; nhưng các phép dùng sau đó có thể buộc một kiểu phù hợp khác trong các ngữ cảnh cho phép.
+Rust also has **literal type inference and fallback defaults**. Without further constraints, integer literals default to `i32` and float literals to `f64`, though subsequent usage can constrain them to another suitable type.
 
-### 9.7. So sánh nhanh bốn ngôn ngữ
+### 9.7. Quick Comparison of Four Languages
 
-| Ngôn ngữ | Suy luận kiểu | Chuyển kiểu giữa kiểu số | Ví dụ cần cảnh giác |
+| Language | Type inference | Numeric conversions | Pitfalls to watch for |
 | --- | --- | --- | --- |
-| Java | var cho biến cục bộ ở ngữ cảnh hỗ trợ, generic inference | Có promotion/widening ngầm và cast thu hẹp | int/int rồi gán double vẫn là phép chia nguyên |
-| C++ | auto, template argument deduction | Có implicit conversions và các loại cast | Narrowing, overload, tràn, UB khi chuyển vượt miền |
-| Go | :=, suy luận từ biểu thức | Biến số kiểu khác thường đòi conversion rõ | Literal hằng không định kiểu khác biến mang kiểu |
-| Rust | let, generic/type inference | Nhiều conversion cần as hoặc TryFrom/From | as thu hẹp có thể mất dữ liệu |
+| Java | `var` for local variables where supported, generic inference | Implicit promotion/widening and narrowing casts | `int/int` assigned to `double` is still integer division |
+| C++ | `auto`, template argument deduction | Implicit conversions and multiple cast operators | Narrowing, overloads, overflow, UB on out-of-range casts |
+| Go | `:=`, inferred from initializer | Variables of distinct numeric types require explicit conversions | Untyped constants behave differently from typed variables |
+| Rust | `let`, generic/type inference | Many conversions require `as` or `TryFrom`/`From` | Narrowing `as` truncates bits silently |
 
-Bảng chỉ nêu **một số quy tắc cốt lõi**, không thay thế tài liệu phiên bản ngôn ngữ hoặc hợp đồng của chương trình. Một số cú pháp phụ thuộc phiên bản compiler/runtime; ví dụ Java var được hỗ trợ từ các phiên bản Java hiện đại phù hợp.
+This table summarizes **selected core rules**, not language-version specifications or application contracts. Some syntax depends on compiler/runtime versions (e.g., Java `var` requires modern Java versions).
 
-## 10. Python: kiểu động, chú giải kiểu và chuyển đổi dữ liệu
+## 10. Python: Dynamic Typing, Type Annotations, and Data Conversion
 
-Trong Python, một đối tượng có kiểu lúc runtime, và một tên có thể được gán sang đối tượng kiểu khác. Việc dùng cú pháp chú giải không tự chạy phép chuyển kiểu.
+In Python, objects carry types at runtime, and a name can be rebound to objects of other types. Annotation syntax does not run conversions automatically.
 
-### 10.1. Chú giải không tự đổi giá trị runtime
+### 10.1. Annotations Do Not Transform Runtime Values
 
 ~~~python
-count: int = "42"  # Python runtime thông thường vẫn cho gán.
+count: int = "42"  # Standard Python runtime allows this assignment.
 assert count == "42"
 assert isinstance(count, str)
 ~~~
 
-Một công cụ kiểm tra kiểu tĩnh như mypy hoặc Pyright có thể báo lỗi cho gán này. Nhưng chỉ viết **: int** không làm runtime Python tự chuyển "42" thành 42, cũng không tự chèn một lệnh gọi int.
+A static checker like mypy or Pyright flags this assignment. Yet writing **`: int`** neither converts `"42"` into `42` nor inserts an `int(...)` call at runtime.
 
-Muốn chuyển đổi:
+To convert:
 
 ~~~python
 count: int = int("42")
 assert count == 42
 ~~~
 
-Đây là hai hành vi riêng: chú giải cho bộ kiểm tra kiểu và gọi int để parse.
+These are two distinct actions: annotating for static analysis and calling `int` to parse.
 
-### 10.2. Không có chuyển ngầm từ chuỗi số trong phép cộng
+### 10.2. No Implicit String-to-Number Conversion in `+`
 
 ~~~python
 try:
@@ -760,19 +760,19 @@ try:
 except TypeError:
     pass
 else:
-    raise AssertionError("Python phải báo lỗi cho string + int")
+    raise AssertionError("Python must error on string + int")
 ~~~
 
-Khác JavaScript, Python không tự chọn nối chuỗi bằng cách đổi int thành str trong phép cộng giữa str và int. Muốn nối, người lập trình có thể gọi str(3); muốn tính tổng, phải parse int("12") hoặc một phương thức phù hợp.
+Unlike JavaScript, Python does not coerce `int` to `str` to concatenate in `str + int`. To concatenate, call `str(3)`; to sum, parse `int("12")` or another suitable method.
 
 ~~~python
 assert "12" + str(3) == "123"
 assert int("12") + 3 == 15
 ~~~
 
-Một dấu + duy nhất biểu diễn hai phép toán **với đầu vào và kết quả khác nhau**. Việc chuyển kiểu phải theo ý nghĩa nghiệp vụ, không chỉ để tránh lỗi.
+A single `+` expresses two operations **with different inputs and results**. Conversions must follow business meaning, not merely avoid runtime errors.
 
-### 10.3. Truthiness không phải cast an toàn từ chuỗi
+### 10.3. Truthiness Is Not Safe String-to-Bool Parsing
 
 ~~~python
 assert bool("") is False
@@ -782,7 +782,7 @@ assert bool(0) is False
 assert bool([]) is False
 ~~~
 
-bool("False") trả True vì một chuỗi không rỗng là truthy, **không phải** vì Python parse từ “False” thành boolean false. Nếu nhận từ cấu hình các chuỗi "true" hoặc "false", cần viết bộ parse rõ ràng:
+`bool("False")` returns `True` because any non-empty string is truthy, **not** because Python parses `"False"` into Boolean false. When reading `"true"` or `"false"` from configuration, write an explicit parser:
 
 ~~~python
 def parse_bool(text: str) -> bool:
@@ -791,16 +791,16 @@ def parse_bool(text: str) -> bool:
         return True
     if normalized == "false":
         return False
-    raise ValueError("Cần chuỗi true hoặc false")
+    raise ValueError("Expected 'true' or 'false' string")
 
 
 assert parse_bool(" TRUE ") is True
 assert parse_bool("False") is False
 ~~~
 
-Nếu không xác định chính sách viết hoa, khoảng trắng và từ đồng nghĩa, có thể tạo ra các tình huống khó đoán giữa những thành phần khác nhau của hệ thống.
+Failing to specify casing, whitespace, and accepted synonyms produces unpredictable behavior across system components.
 
-### 10.4. Bool là lớp con của int
+### 10.4. `bool` Is a Subclass of `int`
 
 ~~~python
 assert isinstance(True, int)
@@ -808,119 +808,119 @@ assert type(True) is bool
 assert True + 1 == 2
 ~~~
 
-Điều này là đặc điểm của mô hình kiểu Python. Nếu schema API yêu cầu kiểu int và **không chấp nhận boolean**, phép kiểm tra isinstance(x,int) một mình chưa đủ:
+This is a feature of Python's type model. If an API schema requires `int` and **forbids Booleans**, `isinstance(x, int)` alone is insufficient:
 
 ~~~python
 def require_integer(value: object) -> int:
     if type(value) is not int:
-        raise TypeError("Yêu cầu số nguyên, không chấp nhận bool")
+        raise TypeError("Integer required, bool not accepted")
     return value
 
 
 assert require_integer(5) == 5
 ~~~
 
-Sự tương thích kiểu theo kế thừa trong một ngôn ngữ có thể khác với các loại giá trị của định dạng trao đổi như JSON; không tự dựa vào quan hệ kế thừa Python để kết luận true là một số nguyên hợp lệ trong nghiệp vụ.
+Inheritance compatibility in a host language can differ from value kinds in interchange formats like JSON; do not rely on Python's inheritance hierarchy to treat `true` as a valid business integer.
 
-## 11. Suy luận kiểu tổng quát: ràng buộc, hợp nhất và kiểu đa hình
+## 11. General Type Inference: Constraints, Unification, and Polymorphic Types
 
-Một trình kiểm tra kiểu cho ngôn ngữ thực tế không chỉ suy luận literal. Nó có thể giải những **ràng buộc kiểu** do nhiều biểu thức tạo ra, từ đó suy ra kiểu của hàm và các biến.
+A real type checker infers more than literal types. It solves **type constraints** generated across expressions to deduce types of functions and variables.
 
-### 11.1. Suy luận từ các ràng buộc đơn giản
+### 11.1. Inferring from Simple Constraints
 
-Giả sử có hàm minh họa:
+Consider an illustrative function:
 
 ~~~text
 fun double(x) = x + x
 ~~~
 
-Nếu hệ kiểu chỉ có phép cộng Int+Int→Int, biểu thức tạo ràng buộc:
+If the type system only has `Int + Int → Int`, the body generates constraints:
 
 \[
 type(x)=\mathrm{Int},
 \qquad type(x+x)=\mathrm{Int}.
 \]
 
-Ta suy ra kiểu của hàm:
+We infer the function's type:
 
 \[
 double:\mathrm{Int}\to\mathrm{Int}.
 \]
 
-Trong một ngôn ngữ có kiểu số đa dạng và overload toán tử +, bộ kiểm tra có thể chưa suy ra một kiểu duy nhất hoặc cần ghi thêm ràng buộc “x hỗ trợ phép cộng”. Đây là điểm quan trọng: **kết quả suy luận phụ thuộc các quy tắc loại phép toán và mô hình kiểu của ngôn ngữ**.
+In a language with multiple numeric types and overloaded `+`, the checker may be unable to pick one unique type without extra constraints such as "`x` supports addition". Thus, **inference results depend on the language's operator and type rules**.
 
-### 11.2. Biến kiểu và phép hợp nhất (unification)
+### 11.2. Type Variables and Unification
 
-Một bộ suy luận có thể gán các biến kiểu tạm thời \(\alpha,\beta\). Giả sử:
+An inference engine can assign temporary type variables \(\alpha,\beta\). Suppose:
 
 \[
 id(x)=x,
 \]
 
-hệ kiểu đa hình có thể suy ra:
+a polymorphic type system can infer:
 
 \[
 id:\alpha\to\alpha.
 \]
 
-Khi gọi id(3), đối số 3 đặt ràng buộc \(\alpha=\mathrm{Int}\), và kiểu kết quả là Int. Khi gọi id("a"), \(\alpha\) có thể được chọn là String cho lần sử dụng đó.
+Calling `id(3)` adds constraint \(\alpha=\mathrm{Int}\), yielding result `Int`. Calling `id("a")` instantiates \(\alpha\) as `String` at that call site.
 
-Một hệ suy luận kiểu theo phong cách Hindley–Milner thường xây dựng các ràng buộc và **hợp nhất** những cấu trúc kiểu tương ứng. Nó có thể khái quát hóa kiểu của một số định nghĩa let theo quy tắc của hệ, tạo **đa hình tham số** (*parametric polymorphism*). Tuy nhiên, đây không phải mô hình mô tả toàn bộ đặc điểm của C++, TypeScript, Java hoặc Rust; các ngôn ngữ đó bổ sung nhiều quy tắc về traits, overload, subtype, variance, constraint và giới hạn suy luận khác.
+Hindley–Milner style inference builds constraints and **unifies** matching type structures. It generalizes certain `let` definitions under system rules, providing **parametric polymorphism**. However, it does not capture all features of C++, TypeScript, Java, or Rust, which add traits, overloading, subtyping, variance, constraints, and different inference bounds.
 
-### 11.3. Kiểu tổng quát không cho phép mọi phép toán
+### 11.3. Generic Types Do Not Permit Arbitrary Operations
 
-Một hàm kiểu \(\alpha\to\alpha\) không tự có quyền cộng, so sánh hoặc in mọi \(\alpha\). Những phép toán cần khả năng nhất định phải được ghi thành **ràng buộc**. Ví dụ, một hàm tìm phần tử lớn nhất cần một quan hệ so sánh phù hợp với kiểu phần tử; trong Java/Rust/TypeScript/C++ cách thể hiện ràng buộc là khác nhau.
+A function of type \(\alpha\to\alpha\) cannot automatically add, compare, or print every \(\alpha\). Operations requiring specific capabilities must be declared as **constraints**. For example, finding the maximum element requires a comparison relation on the element type; Java, Rust, TypeScript, and C++ express these constraints differently.
 
-Đây là lý do “generic” không có nghĩa “bỏ qua kiểm tra kiểu”. Một hệ generic an toàn biểu diễn **những thao tác hợp lệ** cho những kiểu được chọn.
+That is why "generic" does not mean "skipping type checks". Safe generics specify **which operations are valid** for chosen type arguments.
 
-### 11.4. Occurs check và kiểu tự tham chiếu
+### 11.4. Occurs Check and Self-Referential Types
 
-Trong unification của kiểu hữu hạn thông thường, không thể giải ràng buộc:
+In standard finite-type unification, you cannot solve:
 
 \[
 \alpha=\alpha\to\beta
 \]
 
-bằng một kiểu hữu hạn đơn giản, vì \(\alpha\) sẽ chứa chính nó như một phần cấu trúc kiểu. Bộ hợp nhất cần một kiểm tra tương tự **occurs check** để tránh xây dựng kiểu vô hạn ngoài mô hình cho phép.
+with a simple finite type, because \(\alpha\) would contain itself structurally. Unifiers use an **occurs check** to avoid constructing infinite types outside the permitted model.
 
-Chi tiết này cho thấy suy luận kiểu không chỉ là nhìn một literal rồi gán nhãn; nó có thể là quá trình **giải bài toán ràng buộc** có quy tắc và giới hạn.
+This illustrates that type inference is not merely inspecting a literal and stamping a label; it can be **constraint solving** with clear rules and boundaries.
 
-### 11.5. Khi nào vẫn cần chú giải?
+### 11.5. When Are Annotations Still Needed?
 
-Một bộ suy luận không thể luôn xác định duy nhất kiểu phù hợp. Ví dụ, danh sách rỗng có thể chứa phần tử thuộc nhiều kiểu khác nhau:
+Inference cannot always determine a unique type. An empty list could hold elements of any type:
 
 ~~~text
 let items = []
 ~~~
 
-Từ chính danh sách rỗng, có thể thiếu thông tin về **kiểu phần tử**. Một ngôn ngữ có thể cho phép suy luận từ ngữ cảnh dùng sau, yêu cầu chú giải, mặc định một kiểu hoặc áp dụng quy tắc đặc biệt. Không được khẳng định “suy luận kiểu luôn đoán ra ý định của lập trình viên”.
+From the empty list alone, **element type** info may be missing. One language infers from later usage, another requires an annotation, picks a default, or applies special rules. Never claim "type inference always guesses programmer intent".
 
-**Chú giải kiểu vẫn hữu ích** cho hợp đồng API công khai, tài liệu hóa miền dữ liệu và kiểm soát thay đổi khi code lớn lên, kể cả khi trình biên dịch có thể suy luận tại một vị trí.
+**Annotations remain valuable** for public API contracts, documenting domain types, and guarding interfaces as codebases grow, even when local inference works.
 
-## 12. Null, optional type và suy luận theo nhánh
+## 12. Null, Optional Types, and Control-Flow Inference
 
-Dữ liệu có thể **vắng mặt**, mang giá trị null hoặc nằm ngoài miền hợp lệ. Việc hệ kiểu cho phép một kiểu nullable không có nghĩa null được tự chuyển thành giá trị mặc định.
+Data can be **absent**, `null`, or out of bounds. Allowing a nullable type does not mean `null` automatically converts to a default value.
 
-### 12.1. Kiểu nullable là ràng buộc rõ ràng
+### 12.1. Nullable Types Are Explicit Constraints
 
-Trong TypeScript khi bật strictNullChecks:
+In TypeScript with `strictNullChecks`:
 
 ~~~typescript
 function greet(name: string | null): string {
   if (name === null) {
-    return "Xin chào khách";
+    return "Hello guest";
   }
-  return "Xin chào " + name;
+  return "Hello " + name;
 }
 ~~~
 
-Trong nhánh name === null, biến được xác định là null; ở nhánh sau, bộ kiểm tra có thể **thu hẹp (narrow)** kiểu sang string. Không có phép chuyển null thành chuỗi xảy ra trong nhánh thứ hai: chỉ có việc **loại trừ khả năng null** dựa trên điều kiện.
+In the `name === null` branch, `name` is known to be `null`; afterward, the checker **narrows** the type to `string`. No conversion of `null` into a string occurs in the second branch: only **eliminating the null case** via control flow.
 
-Nếu tắt một số chế độ kiểm tra kiểu, bảo đảm có thể yếu hơn. Một ngôn ngữ hỗ trợ null safety không tự làm dữ liệu biên API đáng tin: vẫn cần parse và xác thực giá trị JSON thật.
+Disabling strict null settings weakens these guarantees. Even null-safe type systems do not make external API data valid automatically: you still must parse and validate real JSON.
 
-### 12.2. Optional không giống chuyển đổi sang null
+### 12.2. Optional Fields Differ from Null Values
 
-Trong JSON, hai thông điệp:
+In JSON, two payloads:
 
 ~~~json
 {}
@@ -930,35 +930,35 @@ Trong JSON, hai thông điệp:
 {"name": null}
 ~~~
 
-có cấu trúc khác nhau: ở cái đầu, field name **thiếu**; ở cái sau, field có mặt với giá trị null. Trong TypeScript, một thuộc tính tùy chọn như name?: string có ngữ nghĩa kiểu phụ thuộc cấu hình kiểm tra và quy tắc optional properties; ở runtime JavaScript, một object không có thuộc tính và một object có thuộc tính mang giá trị undefined cũng không hoàn toàn giống nhau khi kiểm tra sự có mặt.
+differ structurally: in the first, `name` is **missing**; in the second, it is present with value `null`. In TypeScript, optional `name?: string` has type semantics shaped by config flags and optional-property rules; at JavaScript runtime, an object lacking a property and an object having that property set to `undefined` also differ when checking property presence.
 
-Không được dùng cast kiểu để che khác biệt này. Nếu nghiệp vụ cần phân biệt **không gửi**, **yêu cầu xóa** và **đã biết rỗng**, cần mô hình dữ liệu rõ ở tầng tiếp nhận.
+Do not use casts to paper over this distinction. If business logic distinguishes **not sent**, **explicitly clear**, and **known empty**, model it explicitly at ingress.
 
-### 12.3. Nullable với dữ liệu sai kiểu
+### 12.3. Nullability with Wrong-Type Data
 
-Một trường score có thể được định nghĩa:
+A `score` field might be modeled as:
 
 \[
 score:\ Option(\mathrm{Integer}),
-\qquad 0\le score\le100\text{ khi có giá trị}.
+\qquad 0\le score\le100\text{ when present}.
 \]
 
-Khi score bị thiếu hoặc null, ứng dụng có thể dùng None hoặc nhánh vắng mặt theo hợp đồng. Nhưng chuỗi "abc" không phải điểm hợp lệ chỉ vì trường “có thể không có giá trị”. Nếu dữ liệu ngoài chứa chuỗi, việc chuyển sang số phải có **nhánh lỗi tường minh**, không được mặc định parse không được thì trả 0.
+When `score` is missing or `null`, the application uses `None` or the absent branch per contract. Yet `"abc"` is not a valid missing score merely because the field is optional. Non-numeric strings must hit an **explicit error branch**, not silently default to `0` on parse failure.
 
-### 12.4. Type assertion không phải null check
+### 12.4. Type Assertions Are Not Null Checks
 
-Trong TypeScript, cú pháp non-null assertion như value! có thể yêu cầu bộ kiểm tra bỏ khả năng null/undefined tại vị trí dùng. Nó **không thực hiện kiểm tra runtime hoặc tạo giá trị mới**.
+In TypeScript, the non-null assertion `value!` tells the checker to discard `null`/`undefined` at that site. It **performs no runtime check and creates no new value**.
 
 ~~~typescript
 declare const maybeName: string | null;
 
-// Nếu maybeName là null, gọi thuộc tính sẽ lỗi runtime:
+// If maybeName is null, property access fails at runtime:
 // const length = maybeName!.length;
 ~~~
 
-Muốn xử lý đáng tin cậy, dùng điều kiện hoặc một kiểu kết quả lỗi rõ ràng, chứ không chỉ yêu cầu bộ kiểm tra tin rằng giá trị không null.
+For reliability, use explicit conditionals or typed result variants instead of telling the checker to trust non-nullness blindly.
 
-### 12.5. Giá trị mặc định cũng có ngữ nghĩa khác nhau
+### 12.5. Defaulting Operators Have Different Semantics
 
 ~~~javascript
 const a = null ?? "unknown";
@@ -970,17 +970,17 @@ console.assert(b === 0);
 console.assert(c === "");
 ~~~
 
-Toán tử nullish coalescing của JavaScript xử lý **null và undefined** ở phía trái; nó không thay thế mọi giá trị falsy. Do đó khác với dùng toán tử OR theo cách có thể thay cả 0, false và chuỗi rỗng.
+JavaScript's nullish coalescing operator `??` triggers only on **`null` and `undefined`** on the left, unlike `||`, which replaces all falsy values including `0`, `false`, and `""`.
 
-Khi chuẩn hóa dữ liệu, phải ghi rõ **trường nào được thay bằng default** và liệu việc điền default có làm mất sự khác nhau giữa “chưa biết” và “đã biết bằng 0” không.
+When normalizing data, state explicitly **which fields receive defaults** and whether defaulting erases the difference between "unknown" and "known zero".
 
-## 13. Type inference, casting và quyền sở hữu dữ liệu
+## 13. Type Inference, Casting, and Data Ownership
 
-Ở một số hệ thống kiểu, không phải phép chuyển nào cũng liên quan đến số học. Cần phân biệt **chuyển cách nhìn kiểu**, **thay đổi giá trị**, **thay đổi biểu diễn**, **kiểm tra kiểu động** và **cấp phát bản sao mới**.
+In some type systems, not every cast involves arithmetic. Distinguish **changing static view**, **transforming value**, **changing bit representation**, **dynamic type check**, and **allocating a copy**.
 
-### 13.1. Upcast và downcast trong hệ kiểu đối tượng
+### 13.1. Upcasting and Downcasting in Object Type Systems
 
-Nếu Dog là subtype của Animal, một upcast từ Dog sang Animal có thể được chấp nhận mà không cần đổi bản thân đối tượng:
+If `Dog` is a subtype of `Animal`, an upcast from `Dog` to `Animal` is accepted without modifying the runtime object:
 
 ~~~text
 Dog is-a Animal
@@ -988,11 +988,11 @@ Dog is-a Animal
 Dog object -> Animal reference
 ~~~
 
-Giá trị runtime vẫn có thể là cùng một Dog object, nhưng **kiểu nhìn qua tham chiếu** cho phép ít phép toán hơn. Đây không phải chuyển đổi byte của Dog thành byte của Animal theo cùng nghĩa với chuyển chuỗi sang số.
+The runtime value remains the exact same `Dog` object, while the **reference's static view** exposes fewer operations. This does not convert `Dog` bytes into `Animal` bytes the way parsing converts a string into a number.
 
-Ngược lại, **downcast** từ Animal sang Dog có thể cần kiểm tra runtime hoặc một cast được cho phép bởi ngôn ngữ. Nếu đối tượng thật không thuộc kiểu Dog phù hợp, phép kiểm tra có thể thất bại.
+Conversely, **downcasting** from `Animal` to `Dog` may require a runtime check or language-permitted cast. If the actual object is not a `Dog`, the check fails.
 
-### 13.2. Java instanceof và cast tham chiếu
+### 13.2. Java `instanceof` and Reference Casts
 
 ~~~java
 Object value = "hello";
@@ -1003,9 +1003,9 @@ if (value instanceof String) {
 }
 ~~~
 
-Phép instanceof kiểm tra động đối tượng thuộc kiểu tương thích, sau đó cast cho phép dùng tham chiếu như String. **Đối tượng chuỗi không phải được tạo lại** chỉ do cast tham chiếu. Nếu value không phải String, cast không phù hợp có thể ném ClassCastException.
+`instanceof` dynamically checks compatibility, and the cast lets code treat the reference as `String`. **No new string object is created** merely by casting the reference. If `value` is not a `String`, casting throws `ClassCastException`.
 
-### 13.3. Type guard kiểm tra runtime trong TypeScript
+### 13.3. Runtime Type Guards in TypeScript
 
 ~~~typescript
 const raw: unknown = { id: 7 };
@@ -1024,26 +1024,26 @@ if (hasNumericId(raw)) {
 }
 ~~~
 
-Ở ví dụ, type guard dựa vào **kiểm tra runtime** và được khai báo để bộ kiểm tra TypeScript thu hẹp kiểu. Ngay cả vậy, nó chỉ kiểm tra id là number, **chưa kiểm tra** id là số nguyên, hữu hạn, dương hoặc đã xác minh trong DB.
+Here the type guard performs **runtime checks** and narrows the static type for TypeScript. Even so, it only checks `id` is `number`, **not** that `id` is an integer, finite, positive, or verified in a database.
 
-Một type assertion thuần túy không thực hiện các phép kiểm tra này, vì vậy không nên dùng assertion thay validator ở biên dữ liệu.
+A bare type assertion performs none of these checks, so never substitute assertions for boundary validators.
 
-### 13.4. Đổi biểu diễn bit không đồng nghĩa chuyển giá trị
+### 13.4. Bit Reinterpretation Is Not Value Conversion
 
-Một số ngôn ngữ có cơ chế “reinterpret bit pattern” hoặc “bitcast”. Ví dụ các bit 0x3F800000 khi được xem là float32 theo IEEE 754 có thể biểu diễn 1.0. Nhưng một phép cast số nguyên 0x3F800000 sang float theo **chuyển đổi số học** sẽ tạo số thực mang giá trị của số nguyên đó, không phải 1.0.
+Some languages allow reinterpreting bit patterns ("bitcasting"). For instance, bits `0x3F800000` interpreted as IEEE 754 `float32` represent `1.0`. Yet an arithmetic conversion of integer `0x3F800000` to `float` produces the real number matching that huge integer, not `1.0`.
 
-**Bitcast** và **numeric conversion** là hai phép toán khác:
+**Bitcast** and **numeric conversion** are distinct operations:
 
-- Numeric conversion nhằm diễn giải **giá trị toán học** theo kiểu đích, có thể làm tròn/thu hẹp.
-- Bitcast nhằm giữ một bố trí bit và thay cách diễn giải, cần các điều kiện về độ dài và hợp lệ của biểu diễn.
+- Numeric conversion interprets **mathematical value** in the target type, possibly rounding or narrowing.
+- Bitcast preserves a bit layout while changing how bits are read, requiring matching width and valid representation rules.
 
-Việc đọc dữ liệu nhị phân trên mạng hoặc tệp còn liên quan đến **byte order, alignment, padding và chuẩn định dạng**. Không được cho rằng chuyển con trỏ hoặc cast số đơn giản sẽ tạo dữ liệu có định dạng chuẩn trên mọi nền tảng.
+Reading binary data from networks or files also involves **byte order (endianness), alignment, padding, and format specs**. Never assume pointer casts or simple numeric casts yield portable binary parsing across platforms.
 
-## 14. Kiểu dữ liệu và đại lượng có đơn vị
+## 14. Data Types and Quantities with Units
 
-Một số lỗi nguy hiểm không phải do parse thất bại mà do **hai giá trị cùng kiểu số nhưng khác ý nghĩa** được trộn với nhau.
+Dangerous bugs often stem not from failed parses, but from mixing **two numbers sharing a type yet differing in physical or business units**.
 
-### 14.1. Mét và giây đều có thể là number
+### 14.1. Meters and Seconds Are Both `number`
 
 ~~~typescript
 function travelDistance(speed: number, seconds: number): number {
@@ -1051,13 +1051,13 @@ function travelDistance(speed: number, seconds: number): number {
 }
 ~~~
 
-Hàm có thể tính quãng đường nếu speed là mét/giây và seconds là giây. Nhưng nếu speed được truyền với đơn vị km/giờ, kết quả số có thể hợp lệ về kiểu và sai rất xa về vật lý.
+This computes distance when `speed` is m/s and `seconds` is seconds. If `speed` is passed in km/h, the result is type-valid yet physically wrong.
 
-**Suy luận kiểu number không thể tự suy ra đơn vị đo** nếu hệ kiểu không mô hình hóa đơn vị.
+**Inferring `number` cannot infer measurement units** unless units are modeled in the type system.
 
-### 14.2. Dùng kiểu mang ngữ nghĩa
+### 14.2. Using Semantically Meaningful Types
 
-Ở mức khái niệm, có thể khai báo:
+Conceptually, one can define:
 
 ~~~text
 type Meters
@@ -1067,46 +1067,46 @@ type MetersPerSecond
 multiply(MetersPerSecond, Seconds) -> Meters
 ~~~
 
-Khi đó, gọi hàm bằng KilometerPerHour có thể cần **phép chuyển đơn vị tường minh**. Phép chuyển này khác chuyển kiểu máy: từ km/giờ sang m/giây có công thức:
+Then passing `KilometerPerHour` requires an **explicit unit conversion**. Unit conversion differs from machine type casting; km/h to m/s uses:
 
 \[
-v_{\mathrm{m/s}}=\frac{v_{\mathrm{km/h}}}{3{,}6}.
+v_{\mathrm{m/s}}=\frac{v_{\mathrm{km/h}}}{3{.}6}.
 \]
 
-Chuyển đơn vị có thể kèm làm tròn, chọn độ chính xác và kiểm tra miền. Trong hệ thống tài chính, điều tương tự xảy ra với **các loại tiền tệ**; 100 USD và 100 VND cùng là con số nhưng không thể cộng trực tiếp theo nghĩa tiền tệ mà không có quy tắc quy đổi.
+Unit conversion may also entail rounding, precision choice, and domain bounds. In finance, the same applies to **currencies**: 100 USD and 100 VND are both numbers, yet cannot be summed directly without exchange-rate rules.
 
-### 14.3. Các kiểu nominal và structural
+### 14.3. Nominal vs. Structural Types
 
-Trong **hệ kiểu nominal**, danh tính kiểu có thể được xác định theo tên khai báo hoặc quan hệ kế thừa được công bố. Trong **hệ kiểu structural**, khả năng tương thích có thể được xác định bởi **cấu trúc những trường/phép toán** cần có.
+In **nominal type systems**, type identity follows declared names and inheritance. In **structural type systems**, compatibility follows **field/operation shapes**.
 
-Hai kiểu cấu trúc giống nhau như:
+Two structurally identical aliases:
 
 ~~~text
 type UserId = integer
 type ProductId = integer
 ~~~
 
-nếu chỉ là alias thông thường có thể không tạo khác biệt kiểm tra. Một số ngôn ngữ hỗ trợ **newtype/branded type** để ngăn truyền ProductId vào nơi cần UserId dù cả hai dùng số nguyên bên dưới.
+may offer no extra checking if left as plain aliases. Some languages support **newtypes/branded types** so `ProductId` cannot be passed where `UserId` is required despite sharing an integer representation.
 
-Không nên coi suy luận kiểu có thể tự bảo vệ mọi khái niệm nghiệp vụ; điều đó phụ thuộc **độ biểu đạt của kiểu và cách khai báo**.
+Do not expect type inference to protect domain concepts automatically; protection depends on **type expressiveness and declarations**.
 
-## 15. SQL: CAST, chuyển đổi ngầm và câu truy vấn
+## 15. SQL: `CAST`, Implicit Coercion, and Queries
 
-SQL cũng có kiểu dữ liệu và các phép chuyển. Hệ quản trị có thể cho phép **CAST(expression AS type)** hoặc một hàm chuyển kiểu riêng. Các quy tắc coercion giữa text, integer, decimal, timestamp khác nhau đáng kể giữa DBMS và phiên bản.
+SQL also has data types and conversions. DBMSs support **`CAST(expression AS type)`** or dialect-specific functions. Coercion rules among text, integer, decimal, and timestamp vary substantially across DBMSs and versions.
 
-### 15.1. Chuyển chuỗi sang số trong SQL
+### 15.1. Converting String to Integer in SQL
 
 ~~~sql
 SELECT CAST('42' AS INTEGER) AS quantity;
 ~~~
 
-Đây là yêu cầu tường minh chuyển chuỗi sang kiểu INTEGER theo quy tắc DBMS. Nếu chuỗi không hợp lệ hoặc nằm ngoài miền biểu diễn, DBMS có thể báo lỗi, trả kết quả theo chính sách riêng hoặc cung cấp biến thể TRY_CAST/SAFE_CAST tùy hệ thống.
+This explicitly requests converting text to `INTEGER` per DBMS rules. On malformed or out-of-range strings, a DBMS may error, apply engine-specific coercion, or offer `TRY_CAST`/`SAFE_CAST`.
 
-Không được viết truy vấn giả định **mọi** hệ SQL đều xử lý text không hợp lệ như nhau.
+Never write SQL assuming **every** SQL engine handles invalid text identically.
 
-### 15.2. Decimal và float có ý nghĩa khác
+### 15.2. `DECIMAL` and `FLOAT` Have Different Semantics
 
-Với dữ liệu tiền, DECIMAL/NUMERIC thường được chọn để biểu diễn số thập phân cố định/độ chính xác theo ràng buộc của DBMS, trong khi FLOAT/DOUBLE có thể là số dấu phẩy động xấp xỉ. Ví dụ số thập phân 0.1 không có biểu diễn nhị phân hữu hạn chính xác trong nhiều kiểu float.
+For financial figures, `DECIMAL`/`NUMERIC` is typically chosen for fixed/exact decimal precision under DBMS rules, whereas `FLOAT`/`DOUBLE` uses approximate binary floating-point (where `0.1` has no exact finite binary representation).
 
 ~~~sql
 CREATE TABLE order_lines (
@@ -1115,34 +1115,34 @@ CREATE TABLE order_lines (
 );
 ~~~
 
-Dùng DECIMAL không tự bảo đảm tất cả quy tắc tài chính: còn phải xác định **đơn vị tiền, quy tắc làm tròn, thuế, mức tối đa và thao tác tổng hợp**. Việc cast từ một kiểu sang kiểu khác có thể làm tròn theo quy tắc của DBMS.
+Using `DECIMAL` does not automatically guarantee all financial rules: you still must define **currency units, rounding policies, taxes, maximums, and aggregation behavior**. Casting between types can round per DBMS rules.
 
-### 15.3. Chuyển kiểu ngầm có thể làm đổi hiệu năng truy vấn
+### 15.3. Implicit Coercion Can Affect Query Performance
 
-Một số hệ quản trị có thể tự chuyển toán hạng khi so sánh cột số với tham số dạng chuỗi; hệ khác từ chối hoặc có quy tắc ưu tiên kiểu riêng. Nếu quy tắc khiến DBMS áp dụng hàm chuyển đổi **trên từng giá trị cột**, việc tận dụng chỉ mục có thể bị ảnh hưởng, tùy kế hoạch thực thi và công nghệ.
+Some DBMSs implicitly convert operands when comparing a numeric column with a string parameter; others reject it or follow type-precedence rules. If coercion forces the DBMS to apply a conversion function **to every row's column value**, index utilization can suffer depending on query plan and engine.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~sql
--- Cột user_id có kiểu INTEGER.
+-- Column user_id has type INTEGER.
 SELECT *
 FROM users
 WHERE user_id = CAST('42' AS INTEGER);
 ~~~
 
-Đảm bảo tham số được cung cấp đúng kiểu giúp hợp đồng API/DB rõ hơn. Không nên khẳng định mọi biểu thức có CAST đều vô hiệu hóa chỉ mục; điều đó phụ thuộc **vị trí phép chuyển, kiểu cột, DBMS, thống kê và optimizer**.
+Supplying parameters with the matching type clarifies the API/DB contract. Never claim every `CAST` disables indexes unconditionally; index usage depends on **which side is cast, column type, DBMS, statistics, and optimizer**.
 
-### 15.4. NULL là trường hợp riêng, không phải số 0
+### 15.4. `NULL` Is Distinct, Not Zero
 
-Trong SQL, NULL không phải một số hoặc chuỗi giá trị bình thường. Phép so sánh với NULL thường cho UNKNOWN theo logic ba giá trị; chuyển chuỗi rỗng thành số hoặc lấy COALESCE(value,0) là **quy tắc biến đổi dữ liệu** cần được phép bởi nghiệp vụ.
+In SQL, `NULL` is neither a regular number nor a normal string. Comparisons with `NULL` yield `UNKNOWN` under three-valued logic; converting empty strings or replacing `NULL` via `COALESCE(value,0)` is a **data transformation rule** requiring business approval.
 
-Đặc biệt, đừng tự biến điểm số thiếu thành 0 trước khi tính AVG nếu 0 chỉ biểu thị điểm được xác nhận là 0. Type inference và CAST không quyết định quy tắc cho **dữ liệu không có giá trị**.
+In particular, never turn missing scores into `0` before computing `AVG` when `0` means a confirmed zero score. Type inference and `CAST` do not decide how **missing values** are treated.
 
-## 16. Những nguy cơ về độ chính xác, giới hạn và an toàn
+## 16. Precision, Limits, and Safety Hazards
 
-### 16.1. 2 mũ 53 và số nguyên lớn
+### 16.1. \(2^{53}\) and Large Integers
 
-JavaScript Number thường dựa trên số dấu phẩy động nhị phân 64-bit. Một số nguyên lớn có thể không được giữ chính xác:
+JavaScript `Number` uses 64-bit binary floating-point. Large integers cannot be represented exactly:
 
 ~~~javascript
 console.assert(Number.MAX_SAFE_INTEGER === 9007199254740991);
@@ -1153,111 +1153,111 @@ const rounded = Number(accurate);
 console.assert(rounded === 9007199254740992);
 ~~~
 
-Đây không phải lỗi cú pháp hay lỗi suy luận kiểu. Number vẫn là kiểu number hợp lệ; chính **giới hạn độ chính xác biểu diễn** làm kết quả khác giá trị nguyên ban đầu. Với ID hoặc số tiền lớn, cần dùng kiểu và định dạng phù hợp, tránh chuyển vòng qua Number nếu yêu cầu chính xác tuyệt đối.
+This is neither a syntax error nor a type-inference bug. `Number` remains a valid `number`; **representation precision limits** alter the integer value. For large IDs or monetary totals, choose appropriate types and avoid round-tripping through `Number` when exactness is required.
 
-### 16.2. 0.1 + 0.2 trong dấu phẩy động
+### 16.2. `0.1 + 0.2` in Floating-Point
 
 ~~~javascript
 console.assert(0.1 + 0.2 !== 0.3);
 console.assert(Math.abs((0.1 + 0.2) - 0.3) < 1e-12);
 ~~~
 
-Kết quả không bằng chính xác do cách biểu diễn nhị phân và làm tròn, không phải do “JavaScript suy luận sai kiểu”. Java, Python, C++ và các ngôn ngữ khác dùng phép số học dấu phẩy động tương tự cũng có vấn đề xấp xỉ theo định dạng/hệ số học được chọn.
+Inequality comes from binary representation and rounding, not "JavaScript mis-inferring types". Java, Python, C++, and other languages using IEEE binary floating-point exhibit the same approximation behavior.
 
-Một phép chuyển ngầm từ số nguyên sang float trong phép toán hỗn hợp có thể làm các giả định về chính xác thay đổi. Đối với số tiền, có thể dùng số nguyên theo đơn vị nhỏ nhất hoặc kiểu decimal phù hợp và quy tắc làm tròn rõ ràng.
+Implicitly promoting integers to floats in mixed arithmetic can invalidate exactness assumptions. For money, use integers in minor units or an appropriate decimal type with explicit rounding rules.
 
-### 16.3. Tràn số nguyên và khác biệt ngôn ngữ
+### 16.3. Integer Overflow and Language Differences
 
-Với kiểu số nguyên **có độ dài bit cố định**, phép toán có thể vượt miền biểu diễn. Các ngôn ngữ khác nhau có thể:
+For **fixed-width** integer types, arithmetic can exceed representable bounds. Different languages may:
 
-- Báo lỗi hoặc ném ngoại lệ theo một số phép toán/chế độ kiểm tra.
-- Quay vòng theo modulo đối với kiểu/phép toán cụ thể.
-- Có hành vi không xác định trong một số điều kiện.
-- Cung cấp hàm checked/saturating/wrapping riêng.
-- Dùng số nguyên tùy ý như int của Python, nhưng chịu giới hạn RAM và thời gian.
+- Error or throw exceptions in checked operations/modes.
+- Wrap modulo \(2^w\) for specific types/operations.
+- Exhibit undefined behavior under specific conditions.
+- Provide explicit checked/saturating/wrapping functions.
+- Use arbitrary-precision integers like Python `int`, bounded by RAM and time.
 
-Không được áp dụng một quy tắc “int tràn thì quay về 0” chung cho mọi ngôn ngữ. **Trước khi cast thu hẹp hoặc cộng số lớn**, phải biết kiểu máy, miền biểu diễn và quy tắc khi vượt miền.
+Never apply a universal "integers wrap to 0 on overflow" assumption across languages. **Before narrowing casts or adding large integers**, know the machine type, representable range, and overflow semantics.
 
-### 16.4. Cast có thể che lỗi dữ liệu bên ngoài
+### 16.4. Casting Can Hide Malformed External Data
 
-Một API nhận:
+An API receives:
 
 ~~~json
 {"quantity": "2kg"}
 ~~~
 
-Nếu dùng parseInt trong JavaScript, kết quả có thể thành số 2 và phần "kg" bị bỏ. Nếu schema quy định quantity là **số nguyên thuần**, phép chuyển ấy có thể tạo **sự chấp nhận sai**. Hệ thống cần:
+If code calls JavaScript `parseInt`, it extracts `2` and ignores `"kg"`. If the schema requires a **pure integer**, that conversion creates a **false acceptance**. The system should:
 
-1. Xác thực trường có mặt và đúng dạng cho phép.
-2. Parse theo chính sách cú pháp được công bố.
-3. Kiểm tra miền số, tính hữu hạn và tính nguyên.
-4. Kiểm tra giới hạn nghiệp vụ.
-5. Lưu giá trị theo kiểu không mất độ chính xác ngoài ý định.
+1. Verify field presence and allowed wire type.
+2. Parse strictly per documented syntax policy.
+3. Verify numeric range, finiteness, and integrality.
+4. Check business limits.
+5. Store using a type that preserves required precision.
 
-**Trình kiểm tra kiểu không thay thế validator ở biên dữ liệu.** Chuỗi có thể ép thành số nhưng chưa chắc phù hợp với ý nghĩa của thông tin nguồn.
+**Type checkers do not replace boundary validators.** A string might coerce to a number while violating the source data's meaning.
 
-### 16.5. Chuyển kiểu không tự chống injection
+### 16.5. Type Conversion Alone Does Not Prevent Injection
 
-Khi nhận dữ liệu từ người dùng để tạo câu truy vấn SQL, gọi int hoặc Number đôi khi giúp giới hạn một loại dữ liệu, nhưng không phải phương án tổng quát chống SQL injection. Cần dùng **truy vấn có tham số**, binding theo kiểu do DB driver hỗ trợ và kiểm soát quyền. Giá trị text không nên được ghép trực tiếp thành câu SQL chỉ vì đã được “ép kiểu” ở một tầng.
+When handling user input for SQL queries, calling `int` or `Number` constrains one kind of input yet is not a general defense against SQL injection. Use **parameterized queries**, driver type binding, and authorization. Text values must never be concatenated directly into SQL merely because they were "cast" earlier.
 
-Với HTML, URL hoặc shell cũng cần phương pháp an toàn phù hợp **ngữ cảnh đầu ra**, không phải chỉ cast kiểu rồi xem là sạch. Kiểu dữ liệu tĩnh và chuyển đổi số học giải quyết vấn đề **khác** với escaping, parameterization và phân quyền.
+HTML, URLs, and shells similarly require **output-context-appropriate** escaping or parameterization, not merely casting. Static types and numeric conversions solve **different problems** from escaping, parameterization, and access control.
 
-## 17. Quy trình phân tích một biểu thức có suy luận hoặc chuyển kiểu
+## 17. Workflow for Analyzing Expressions with Inference or Conversion
 
-Khi gặp một biểu thức khó hiểu, đừng chỉ hỏi “nó có chạy được không?”. Có thể lần lượt phân tích:
+When encountering a tricky expression, do not ask only "does it run?". Trace systematically:
 
-**Bước 1 — Xác định ngôn ngữ và phiên bản.** Cùng dấu + hoặc cùng cú pháp cast có thể khác ngữ nghĩa giữa Python, JavaScript, Java, C++, Go và Rust; một phiên bản ngôn ngữ mới cũng có thể thay đổi một số quy tắc.
+**Step 1 — Identify language and version.** The same `+` or cast syntax can have different semantics across Python, JavaScript, Java, C++, Go, and Rust; newer versions can also alter rules.
 
-**Bước 2 — Viết rõ kiểu nguồn.** Ví dụ biến input là string, number, int32, bigint, decimal hay một union type? Nếu dữ liệu đến từ JSON hoặc database, đừng giả định chú giải kiểu đã xác thực runtime.
+**Step 2 — Write down source types.** Is the input `string`, `number`, `int32`, `bigint`, `decimal`, or a union? If it comes from JSON or a DB, never assume static annotations validated runtime values.
 
-**Bước 3 — Xác định ngữ cảnh cần kiểu gì.** Đó là phép gán, lời gọi hàm, toán tử, điều kiện, phép so sánh, một biểu thức generic hay kiểu kết quả dự kiến?
+**Step 3 — Identify what type the context expects.** Is it an assignment, function call, operator, conditional, comparison, generic expression, or expected return type?
 
-**Bước 4 — Phân biệt suy luận kiểu với chuyển đổi.** Nếu chỉ cần xác định kiểu từ literal hoặc ràng buộc, đó là inference. Nếu giá trị cần đổi biểu diễn hoặc ý nghĩa trước khi dùng, xác định phép conversion/coercion nào được phép.
+**Step 4 — Separate inference from conversion.** If the type is merely deduced from literals or constraints, that is inference. If the value changes representation or meaning before use, identify which conversion/coercion is permitted.
 
-**Bước 5 — Tìm điểm chuyển thực sự.** Phép chia số nguyên có thể diễn ra **trước** khi gán sang float. Ngược lại, nếu một toán hạng được đổi sang float trước khi chia, kết quả sẽ khác. Hãy xác định kiểu của **từng biểu thức con**, không chỉ kiểu biến đích.
+**Step 5 — Pinpoint where conversion occurs.** Integer division can occur **before** assigning to a float. Conversely, casting an operand to float before dividing changes the result. Track the type of **every sub-expression**, not just the target variable.
 
-**Bước 6 — Kiểm tra mất thông tin.** Trước khi cast, hỏi: có giảm số bit không, có làm tròn không, có cắt phần lẻ không, có tràn không, có mất số 0 đầu, có chuyển từ null sang 0, có mất đơn vị đo không?
+**Step 6 — Check for information loss.** Before casting, ask: are bits dropped, rounded, truncated, overflowed, stripped of leading zeros, turned from null to zero, or stripped of units?
 
-**Bước 7 — Xác định cách xử lý thất bại.** Parse có thể ném ngoại lệ, trả lỗi, tạo NaN, trả Option/Result hoặc thực hiện conversion theo quy tắc cụ thể. Đừng gộp lỗi dữ liệu thành giá trị 0 nếu hợp đồng không cho phép.
+**Step 7 — Specify failure handling.** Parsing can throw, return an error, yield `NaN`, return Option/Result, or coerce per rules. Never collapse parse failures into `0` unless the contract permits it.
 
-**Bước 8 — Kiểm tra tính hợp lệ nghiệp vụ.** Dù đã có kiểu int, lượng đặt hàng vẫn có thể âm; dù đã có number, giá tiền vẫn có thể NaN, vô cực hoặc không đúng đơn vị.
+**Step 8 — Validate business rules.** Even a valid `int` quantity can be negative; even a valid `number` price can be `NaN`, infinity, or the wrong unit.
 
-**Bước 9 — Xem xét tối ưu và triển khai.** Trong hệ CSDL, cast và quy tắc ưu tiên kiểu có thể ảnh hưởng cách tận dụng chỉ mục; trong phần mềm hệ thống, cast sai có thể ảnh hưởng an toàn bộ nhớ; trong API, kiểu JSON được quyết định khi serialize.
+**Step 9 — Consider optimization and deployment.** In databases, casts and type precedence can affect index usage; in systems code, invalid casts affect memory safety; in APIs, JSON types depend on serialization.
 
-**Bước 10 — Thiết kế ca kiểm thử biên.** Kiểm thử chuỗi rỗng, dấu âm, số rất lớn, giá trị ngoài miền, null, undefined, boolean, Unicode, NaN, vô cực và dữ liệu sai cú pháp theo từng ngôn ngữ và hợp đồng cụ thể.
+**Step 10 — Design boundary test cases.** Test empty strings, negatives, huge integers, out-of-range values, `null`, `undefined`, Booleans, Unicode, `NaN`, infinities, and syntax errors per language and contract.
 
-### 17.1. Mẫu phân tích bằng tay
+### 17.1. Manual Analysis Template
 
 ~~~text
-Biểu thức: ...........................
-Ngôn ngữ và phiên bản: ..............
-Kiểu toán hạng trái/phải: ...........
-Kiểu ngữ cảnh yêu cầu: ..............
+Expression: ...........................
+Language and version: .................
+Left/right operand types: .............
+Context-expected type: ................
 
-Bộ kiểm tra có suy luận gì?
-  - Kiểu biến / biểu thức con:
-  - Ràng buộc suy ra từ toán tử / lời gọi:
+What does the checker infer?
+  - Variable / sub-expression types:
+  - Constraints inferred from operator / call:
 
-Phép chuyển có xảy ra không?
-  - Tường minh hay ngầm định:
-  - Nguồn -> đích:
-  - Thời điểm / vị trí biểu thức:
+Does any conversion occur?
+  - Explicit or implicit:
+  - Source -> target:
+  - Timing / sub-expression location:
 
-Kết quả:
-  - Kiểu kết quả:
-  - Giá trị trong ví dụ:
-  - Có làm tròn/cắt/tràn/mất dữ liệu không?
+Result:
+  - Result type:
+  - Example value:
+  - Any rounding / truncation / overflow / data loss?
 
-Thất bại:
-  - Lỗi kiểu / lỗi parse / lỗi runtime?
-  - Cách xử lý đã xác định:
+Failure modes:
+  - Type error / parse error / runtime error?
+  - Defined error handling:
 
-Kiểm tra nghiệp vụ và thử nghiệm:
-  - Trường hợp bình thường:
-  - Trường hợp biên:
+Business validation and tests:
+  - Normal case:
+  - Boundary case:
 ~~~
 
-### 17.2. Ví dụ điền mẫu: tính trung bình hai số nguyên
+### 17.2. Filled Example: Average of Two Integers
 
 ~~~java
 int a = 5;
@@ -1267,80 +1267,80 @@ double wrong = a / b;
 double correct = ((double) a) / b;
 ~~~
 
-- Kiểu a,b: int; kiểu biến nhận wrong/correct: double.
-- Trong a/b: phép chia nguyên, kết quả int bằng 2; sau đó có chuyển ngầm int→double thành 2.0.
-- Trong ((double)a)/b: có cast tường minh a sang double; b được chuyển phù hợp cho phép chia double, kết quả 2.5.
-- Nếu mục tiêu tính trung bình số thực, phải **chuyển trước phép chia**, không chỉ chọn biến đích double.
-- Với số nguyên rất lớn, còn cần kiểm tra tổng/phép chia có tràn hoặc mất độ chính xác không; một công thức khác hoặc kiểu dữ liệu phù hợp có thể cần thiết.
+- Types of `a`, `b`: `int`; receiving variables `wrong`/`correct`: `double`.
+- In `a/b`: integer division yields `int` 2; then implicit widening `int → double` yields `2.0`.
+- In `((double)a)/b`: explicit cast of `a` to `double`; `b` is promoted for double division, yielding `2.5`.
+- To compute a real average, **convert before dividing**, rather than relying on the `double` target variable.
+- For huge integers, also check whether summation or division overflows or loses precision; a safer formula or wider type may be required.
 
-## 18. Bảng tổng hợp: suy luận, chuyển đổi và kiểm tra
+## 18. Summary Table: Inference, Conversion, and Checking
 
-| Tình huống | Cơ chế chính | Giá trị runtime có thể thay đổi? | Nhận xét |
+| Situation | Primary Mechanism | Can runtime value change? | Notes |
 | --- | --- | --- | --- |
-| TypeScript: const x = 10 | Suy luận kiểu | Không do inference | Có thể suy ra literal type theo ngữ cảnh |
-| TypeScript: const x: number = 10 | Chú giải kiểu | Không do annotation | Ghi ràng buộc kiểu rõ ràng |
-| TypeScript: raw as string | Type assertion | Không do assertion | Không phải validator hay parser |
-| TypeScript: Number("10") | Chuyển đổi tường minh | Có | Tạo number từ chuỗi theo quy tắc JS |
-| JavaScript: "10" + 1 | Coercion/ngữ nghĩa + | Có | Kết quả "101", không phải 11 |
-| JavaScript: "10" - 1 | Coercion số học | Có | Kết quả 9 |
-| JavaScript: 10 == "10" | So sánh lỏng | Có thể có coercion | True theo quy tắc == |
-| JavaScript: 10 === "10" | So sánh nghiêm | Không dùng cùng coercion của == | False |
-| Python: x: int = "10" | Chú giải không kiểm tra runtime | Không do annotation | Runtime có thể vẫn là str |
-| Python: int("10") | Parse tường minh | Có | Có thể phát sinh ValueError |
-| Python: bool("false") | Truthiness | Có | True, không parse từ false |
-| Java: double x = 5 / 2 | Phép chia int rồi widening | Có ở phép gán | x là 2.0 |
-| Java: double x = (double)5 / 2 | Cast và numeric promotion | Có | x là 2.5 |
-| C++: auto x = 5 / 2 | Suy luận kiểu từ phép chia int | Không do auto | x là int, giá trị 2 |
-| Go: x := 5 | Suy luận kiểu từ khai báo | Không do inference | x thường là int trong ngữ cảnh này |
-| Rust: 300_i32 as u8 | Cast thu hẹp | Có, mất thông tin | Kết quả 44 |
-| SQL: CAST('10' AS INTEGER) | CAST tường minh | Có | Hành vi lỗi theo DBMS |
-| SQL: COUNT(column) với NULL | Quy tắc tổng hợp | Không phải inference | Bỏ qua giá trị NULL theo ngữ nghĩa thông dụng |
+| TypeScript: `const x = 10` | Type inference | Not due to inference | May infer literal type depending on context |
+| TypeScript: `const x: number = 10` | Type annotation | Not due to annotation | Documents explicit type constraint |
+| TypeScript: `raw as string` | Type assertion | Not due to assertion | Neither a validator nor a parser |
+| TypeScript: `Number("10")` | Explicit conversion | Yes | Parses number from string per JS rules |
+| JavaScript: `"10" + 1` | Coercion / `+` semantics | Yes | Result `"101"`, not `11` |
+| JavaScript: `"10" - 1` | Arithmetic coercion | Yes | Result `9` |
+| JavaScript: `10 == "10"` | Loose equality | May coerce | `true` per `==` rules |
+| JavaScript: `10 === "10"` | Strict equality | No `==` coercion | `false` |
+| Python: `x: int = "10"` | Unchecked runtime annotation | Not due to annotation | Runtime value remains `str` |
+| Python: `int("10")` | Explicit parse | Yes | Can raise `ValueError` |
+| Python: `bool("false")` | Truthiness | Yes | `True`, does not parse `"false"` |
+| Java: `double x = 5 / 2` | `int` division then widening | Yes at assignment | `x` is `2.0` |
+| Java: `double x = (double)5 / 2` | Cast and numeric promotion | Yes | `x` is `2.5` |
+| C++: `auto x = 5 / 2` | Inference from `int` division | Not due to `auto` | `x` is `int`, value `2` |
+| Go: `x := 5` | Declaration type inference | Not due to inference | `x` is `int` here |
+| Rust: `300_i32 as u8` | Narrowing cast | Yes, lossy | Result `44` |
+| SQL: `CAST('10' AS INTEGER)` | Explicit `CAST` | Yes | Error behavior depends on DBMS |
+| SQL: `COUNT(column)` with `NULL` | Aggregation rule | Not inference | Skips `NULL` per standard semantics |
 
-Bảng không thể diễn tả mọi quy tắc về các toán tử, overload và đặc điểm phiên bản. Giá trị lớn nhất của bảng là **biết nên tìm hiểu điều gì**, tránh gộp khái niệm chỉ vì các biểu thức trông tương tự.
+No single table can cover every operator rule, overload, and version nuance. Its greatest value is showing **what to check**, avoiding conflating concepts just because expressions look similar.
 
-## 19. Những ngộ nhận cần tránh
+## 19. Misconceptions to Avoid
 
-| Ngộ nhận | Vấn đề | Cách hiểu đúng |
+| Misconception | Issue | Accurate Understanding |
 | --- | --- | --- |
-| “Suy luận kiểu có nghĩa chương trình tự đổi giá trị sang kiểu đúng” | Lẫn type inference với conversion | Inference xác định kiểu; chuyển đổi cần quy tắc riêng |
-| “Có chú giải kiểu thì Python runtime sẽ từ chối mọi gán sai kiểu” | Chú giải thường không được enforce tự động | Cần bộ kiểm tra tĩnh hoặc xác thực runtime |
-| “Dùng TypeScript as number sẽ biến chuỗi thành số” | Type assertion bị xóa khi biên dịch JS | Dùng Number/parse có kiểm tra |
-| “Suy luận kiểu là dấu hiệu của ngôn ngữ kiểu động” | Nhiều ngôn ngữ kiểu tĩnh suy luận kiểu | Phân biệt thời điểm kiểm tra với cách cung cấp thông tin kiểu |
-| “Tường minh nghĩa là không mất dữ liệu” | Cast có thể cắt/tràn/làm tròn | Kiểm tra miền và độ chính xác |
-| “Widening luôn giữ chính xác giá trị” | int lớn sang float có thể mất bit | Xem miền biểu diễn chính xác |
-| “Biến double nhận kết quả chia int thì phép chia sẽ có phần thập phân” | Phép toán có thể đã xong dưới kiểu int | Đổi toán hạng trước khi chia |
-| “Trong mọi ngôn ngữ, số + chuỗi đều giống nhau” | JavaScript, Python, Java khác quy tắc | Theo ngữ nghĩa ngôn ngữ thực tế |
-| “Giá trị truthy/falsy là boolean đã được parse” | bool("false") trong Python là True | Phân biệt truthiness và parse |
-| “parseInt xác thực toàn chuỗi là số nguyên” | Có thể chấp nhận tiền tố hợp lệ | Xác thực định dạng toàn bộ dữ liệu |
-| “NaN thuộc kiểu number nghĩa là số hợp lệ” | NaN không phải số hữu hạn bình thường | Kiểm tra Number.isFinite và miền |
-| “0, null, undefined, missing là cùng một trạng thái” | Mất thông tin quan trọng | Dùng hợp đồng dữ liệu và kiểm tra presence |
-| “Có kiểu number nghĩa là đơn vị đo đúng” | Hệ kiểu cơ bản không biết mét/giây | Thiết kế kiểu miền và chuyển đơn vị rõ |
-| “Một bitcast là một numeric cast” | Một bên thay cách đọc bit, một bên chuyển giá trị | Không dùng lẫn |
-| “Một generic có thể dùng mọi phép toán trên mọi kiểu” | Cần ràng buộc về phép toán | Thể hiện constraint phù hợp |
-| “Mọi kiểu đều có thể suy luận không cần annotation” | Có ngữ cảnh thiếu thông tin hoặc mơ hồ | Dùng chú giải khi cần |
-| “Cast trong SQL luôn phá chỉ mục” | Phụ thuộc vị trí cast và optimizer | Xem kế hoạch thực thi và DBMS |
-| “Ép kiểu loại bỏ nguy cơ injection” | Injection là vấn đề ngữ cảnh truy vấn/đầu ra | Dùng parameterized queries và an toàn theo ngữ cảnh |
-| “Có kiểu đúng là dữ liệu nghiệp vụ đúng” | Có thể sai range, format hoặc quan hệ | Kiểm tra schema và bất biến |
+| "Type inference converts values to the right type automatically" | Confuses inference with conversion | Inference deduces types; value conversion needs explicit rules |
+| "With annotations, Python runtime blocks mismatched assignments" | Annotations are not enforced automatically | Requires a static checker or runtime validation |
+| "TypeScript `as number` turns a string into a number" | Assertions are erased during JS emit | Use `Number`/parsing with validation |
+| "Type inference indicates a dynamically typed language" | Many statically typed languages infer types | Separate check timing from annotation syntax |
+| "Explicit means lossless" | Casts can truncate, overflow, or round | Check ranges and precision |
+| "Widening always preserves values exactly" | Large `int` to `float` can drop bits | Check exact representable bounds |
+| "Assigning integer division to `double` makes the division fractional" | Division already occurred in `int` | Convert an operand before dividing |
+| "Number + string works the same across all languages" | JS, Python, Java differ | Follow the specific language's semantics |
+| "Truthy/falsy values are parsed Booleans" | `bool("false")` in Python is `True` | Distinguish truthiness from parsing |
+| "`parseInt` validates the whole string as an integer" | Accepts valid prefixes with trailing junk | Validate the entire string format |
+| "`NaN` having type `number` means it is a valid number" | `NaN` is not a normal finite number | Check `Number.isFinite` and bounds |
+| "`0`, `null`, `undefined`, missing are the same state" | Drops vital distinctions | Use explicit data contracts and presence checks |
+| "`number` guarantees the right unit" | Basic types do not know meters vs. seconds | Model domain types and explicit unit conversions |
+| "Bitcast equals numeric cast" | One reinterprets bits; the other converts value | Never confuse them |
+| "A generic supports every operation on every type" | Operations need constraints | Express constraints explicitly |
+| "All types can be inferred without annotations" | Contexts can be ambiguous or under-constrained | Annotate where needed |
+| "SQL `CAST` always breaks indexes" | Depends on cast position and optimizer | Inspect execution plan and DBMS |
+| "Casting eliminates injection risk" | Injection is an output/query-structure problem | Use parameterized queries and context-safe escaping |
+| "Valid type means valid business data" | Range, format, and relations can still fail | Validate schemas and invariants |
 
-## 20. Bài tập thực hành và hướng giải
+## 20. Practice Exercises and Guided Answers
 
-### Bài tập 1 — Phân biệt ba cơ chế
+### Exercise 1 — Distinguish Three Mechanisms
 
-Hãy phân loại các hành động:
+Classify each action:
 
 ~~~text
-A. Trình kiểm tra suy ra x có kiểu int từ 42.
-B. Người viết gọi int("42") trong Python.
-C. Java chuyển byte thành int trong phép toán số.
-D. Người viết TypeScript gắn as number cho một expression.
-E. SQL nhận CAST('42' AS INTEGER).
+A. The checker infers x has type int from 42.
+B. The author calls int("42") in Python.
+C. Java promotes byte to int in numeric arithmetic.
+D. A TypeScript author puts `as number` on an expression.
+E. SQL evaluates CAST('42' AS INTEGER).
 ~~~
 
-**Đáp án:** A là suy luận kiểu; B và E là chuyển đổi tường minh; C là chuyển kiểu/promotion ngầm định theo quy tắc Java; D là type assertion (chú giải cách kiểm tra kiểu), **không phải** chuyển dữ liệu runtime.
+**Answer:** A is type inference; B and E are explicit conversions; C is implicit conversion/promotion per Java rules; D is a type assertion (a type-checking annotation), **not** a runtime data conversion.
 
-### Bài tập 2 — Phép cộng JavaScript
+### Exercise 2 — JavaScript Addition
 
-Dự đoán kết quả và lý do:
+Predict the results and explain why:
 
 ~~~javascript
 const a = "4" + 2;
@@ -1349,11 +1349,11 @@ const c = Number("4") + 2;
 const d = String(4) + 2;
 ~~~
 
-**Đáp án:** a là "42"; b là 2; c là 6; d là "42". Trong a và d, phép cộng nối chuỗi; trong b, phép trừ ép toán hạng sang số; trong c, Number chuyển chuỗi sang number trước khi cộng. Không có một “kiểu cố định mới” được suy ra cho chuỗi nguồn chỉ vì một phép toán dùng nó.
+**Answer:** `a` is `"42"`; `b` is `2`; `c` is `6`; `d` is `"42"`. In `a` and `d`, `+` concatenates strings; in `b`, `-` coerces operands to numbers; in `c`, `Number` explicitly converts `"4"` to `number` before adding. No "new permanent type" is inferred for the source string merely because one operator used it.
 
-### Bài tập 3 — Python và truthiness
+### Exercise 3 — Python and Truthiness
 
-Giải thích giá trị của:
+Explain the values of:
 
 ~~~python
 x = bool("false")
@@ -1361,9 +1361,9 @@ y = bool("")
 z = int("08")
 ~~~
 
-**Đáp án:** x=True vì chuỗi "false" không rỗng, y=False vì chuỗi rỗng falsy, z=8 vì int parse chuỗi thập phân "08". Đây là ba quy tắc khác nhau; bool không parse ngữ nghĩa từ "false". Nếu ứng dụng cần boolean từ text, nên dùng hàm parse có danh sách giá trị chấp nhận rõ ràng.
+**Answer:** `x=True` because `"false"` is non-empty; `y=False` because empty strings are falsy; `z=8` because `int` parses decimal `"08"`. These follow three distinct rules; `bool` does not parse the meaning of `"false"`. To parse Booleans from text, write an explicit parser with an allowed-values list.
 
-### Bài tập 4 — Chia nguyên trong Java
+### Exercise 4 — Integer Division in Java
 
 ~~~java
 int a = 9;
@@ -1372,24 +1372,24 @@ double x = a / b;
 double y = (double) a / b;
 ~~~
 
-Tính x và y, giải thích thứ tự chuyển kiểu.
+Compute `x` and `y`, explaining conversion order.
 
-**Đáp án:** x=2.0 vì a/b chia nguyên bằng 2 rồi được chuyển sang double; y=2.25 vì a được cast sang double trước, phép chia diễn ra theo số thực. Kiểu của biến đích không retroactively đổi phép chia đã thực hiện.
+**Answer:** `x=2.0` because `a/b` performs integer division giving `2`, then widens to `double`; `y=2.25` because `a` is cast to `double` first, making division floating-point. Target variable type does not retroactively alter the division.
 
-### Bài tập 5 — Rust narrowing
+### Exercise 5 — Rust Narrowing
 
-Cho:
+Given:
 
 ~~~rust
 let n: i32 = 258;
 let value = n as u8;
 ~~~
 
-Giá trị value là gì? Nếu mục tiêu là chỉ chấp nhận số nằm trong miền u8, nên dùng gì?
+What is `value`? If the goal is accepting only numbers fitting in `u8`, what should be used?
 
-**Đáp án:** value=2, vì cast số nguyên sang u8 giữ các bit thấp tương ứng modulo \(2^8=256\) cho trường hợp này. Nếu cần thất bại khi vượt miền, dùng u8::try_from(n) rồi xử lý Result.
+**Answer:** `value=2`, because casting integer to `u8` keeps low bits modulo \(2^8=256\) here. To fail when out of range, use `u8::try_from(n)` and handle the `Result`.
 
-### Bài tập 6 — C++ auto và phép toán
+### Exercise 6 — C++ `auto` and Operations
 
 ~~~cpp
 int x = 5;
@@ -1398,30 +1398,30 @@ auto first = x / y;
 auto second = static_cast<double>(x) / y;
 ~~~
 
-Kiểu và giá trị của first, second là gì?
+What are the types and values of `first` and `second`?
 
-**Đáp án:** first là int giá trị 2; second là double giá trị 2.5. auto suy ra kiểu từ biểu thức đã có ngữ nghĩa; nó không làm phép toán tự chuyển thành số thực.
+**Answer:** `first` is `int` with value `2`; `second` is `double` with value `2.5`. `auto` infers the type from the expression's existing semantics; it does not turn integer division into floating-point.
 
-### Bài tập 7 — TypeScript assertion
+### Exercise 7 — TypeScript Assertions
 
-Vì sao đoạn sau không bảo đảm an toàn runtime?
+Why is this snippet unsafe at runtime?
 
 ~~~typescript
 const raw: unknown = "123";
 const id = raw as number;
 ~~~
 
-**Đáp án:** as number chỉ là lời khẳng định ở tầng kiểm tra kiểu, không gọi parser. Runtime vẫn giữ chuỗi "123". Cần kiểm tra typeof và/hoặc gọi Number với các ràng buộc như Number.isSafeInteger, miền ID, và quy tắc xử lý chuỗi đầu vào.
+**Answer:** `as number` is only a type-checking assertion and calls no parser. Runtime still holds `"123"`. Validate `typeof` and/or call `Number` with checks like `Number.isSafeInteger`, ID range bounds, and input-string rules.
 
-### Bài tập 8 — Chuyển số nguyên lớn sang float
+### Exercise 8 — Converting Large Integers to Float
 
-Một hệ xử lý ID nguyên \(2^{53}+1\). Tại sao không nên đưa ID qua JavaScript Number rồi so sánh bằng một số khác?
+A system handles integer ID \(2^{53}+1\). Why shouldn't the ID pass through JavaScript `Number` and be compared to another number?
 
-**Đáp án:** Number có độ chính xác nhị phân hữu hạn; \(2^{53}+1\) không được biểu diễn chính xác và có thể bị làm tròn thành \(2^{53}\). Hai ID nguyên khác nhau có thể trở nên không phân biệt khi chuyển sang Number. Có thể dùng chuỗi định danh hoặc BigInt trong các chặng hỗ trợ; luôn quy định cách serialize.
+**Answer:** `Number` has finite binary precision; \(2^{53}+1\) is not exact and rounds to \(2^{53}\). Two distinct integer IDs can become indistinguishable when converted to `Number`. Use string IDs or `BigInt` where supported, and specify serialization formats.
 
-### Bài tập 9 — Nullable và empty
+### Exercise 9 — Nullable and Empty
 
-Một API nhận hai payload:
+An API receives two payloads:
 
 ~~~json
 {"tags": null}
@@ -1431,71 +1431,71 @@ Một API nhận hai payload:
 {"tags": []}
 ~~~
 
-Có thể tự xem chúng như nhau vì cả hai “không có tag” không?
+Can we automatically treat them as identical because both mean "no tags"?
 
-**Đáp án:** Không tự động. null có thể nghĩa chưa biết hoặc chưa xác định; [] là một mảng rỗng được cung cấp rõ. Chỉ hợp nhất chúng khi **hợp đồng nghiệp vụ nói rõ tương đương**, đồng thời chấp nhận mất thông tin phân biệt.
+**Answer:** Not automatically. `null` may mean unknown or unset; `[]` is an explicit empty array. Merge them only when **the business contract explicitly defines them as equivalent**, accepting the loss of distinction.
 
-### Bài tập 10 — Generic và ràng buộc
+### Exercise 10 — Generics and Constraints
 
-Tại sao hàm generic identity có thể nhận nhiều kiểu, nhưng một hàm generic dùng toán tử + lại cần các ràng buộc bổ sung?
+Why can a generic `identity` function accept any type, whereas a generic function using `+` requires extra constraints?
 
-**Đáp án:** Identity chỉ trả chính tham số đầu vào, không cần biết các phép toán của kiểu ấy. Toán tử + yêu cầu kiểu hỗ trợ một dạng phép cộng/ghép phù hợp; hệ kiểu cần constraint hoặc overload hợp lệ để suy luận và kiểm tra. Generic không nghĩa là miễn kiểm tra.
+**Answer:** `identity` returns its input unchanged without needing any operations on it. `+` requires types supporting an appropriate addition/concatenation; the type system needs constraints or valid overloads to infer and check it. Generic does not mean unchecked.
 
-### Bài tập 11 — SQL CAST và NULL
+### Exercise 11 — SQL `CAST` and `NULL`
 
-Một cột score có thể là NULL. Người viết viết AVG(COALESCE(score,0)) để không phải nghĩ đến NULL. Việc đó có luôn bảo toàn ý nghĩa thống kê không?
+A `score` column can be `NULL`. Someone writes `AVG(COALESCE(score,0))` to avoid thinking about `NULL`. Does that always preserve statistical meaning?
 
-**Đáp án:** Không. COALESCE(score,0) biến điểm chưa có thành 0, có thể thay đổi cả tử số và mẫu số của trung bình. AVG(score) trong SQL thông dụng bỏ qua các giá trị NULL. Phải xem chính sách tính điểm, phân biệt **chưa có điểm** với **điểm bằng 0**.
+**Answer:** No. `COALESCE(score,0)` turns missing scores into `0`, changing both numerator and denominator of the average. Standard SQL `AVG(score)` skips `NULL` rows. Check grading policy and separate **ungraded** from **score of 0**.
 
-### Bài tập 12 — Chuyển dữ liệu có đơn vị
+### Exercise 12 — Converting Data with Units
 
-Một dịch vụ gửi tốc độ 72 km/h; hàm tính quãng đường nhận tốc độ m/s và thời gian giây. Có thể đưa số 72 vào hàm chỉ vì cả hai đều là number không?
+A service sends speed `72` km/h; a distance function expects speed in m/s and time in seconds. Can `72` be passed directly just because both are `number`?
 
-**Đáp án:** Không nếu yêu cầu đúng đơn vị m/s. Cần đổi \(72/3{,}6=20\) m/s rồi mới nhân với số giây; nên gắn đơn vị trong hợp đồng hoặc dùng kiểu miền để tránh nhầm lẫn.
+**Answer:** No if m/s is required. Convert \(72/3{.}6=20\) m/s before multiplying by seconds; encode units in contracts or domain types to prevent mix-ups.
 
-### Bài tập 13 — Kiểm tra input nghiêm
+### Exercise 13 — Strict Input Validation
 
-Người dùng nhập quantity bằng chuỗi. Hệ yêu cầu số nguyên dương không có hậu tố. Có nên dùng parseInt(raw,10) và chấp nhận nếu kết quả dương?
+A user enters quantity as a string. The system requires a positive integer with no suffix. Should it call `parseInt(raw,10)` and accept any positive result?
 
-**Đáp án:** Chưa đủ, vì parseInt("12kg",10) có thể trả 12. Cần xác thực **toàn bộ chuỗi** theo cú pháp được phép, chuyển sang số, kiểm tra số nguyên an toàn và giá trị lớn nhất. Nếu đầu vào phải là JSON number, nên kiểm tra kiểu number thay vì tự nhận chuỗi khi hợp đồng không cho phép.
+**Answer:** Not sufficient, because `parseInt("12kg",10)` returns `12`. Validate the **entire string** against allowed syntax, convert to number, check safe integer and maximum bounds. If the input must be a JSON number, validate `number` type directly unless the contract allows strings.
 
-### Bài tập 14 — Phép chuyển trong phép toán
+### Exercise 14 — Conversions Inside Operations
 
-So sánh:
+Compare:
 
 ~~~text
 A: real result = integer_a / integer_b
 B: real result = to_real(integer_a) / integer_b
 ~~~
 
-Giả sử ngôn ngữ dùng phép chia nguyên cho hai toán hạng integer và tự chuyển integer sang real khi toán hạng còn lại là real. Khi integer_a=7, integer_b=2, giá trị hai kết quả?
+Assume the language uses integer division for two integer operands and promotes `integer` to `real` when the other operand is `real`. When `integer_a=7`, `integer_b=2`, what are both results?
 
-**Đáp án:** A trả 3.0, do phép chia nguyên 7/2=3 xảy ra trước rồi chuyển sang real. B trả 3.5, do toán hạng đầu đã là real trước khi chia. Ví dụ này mô tả **một hệ quy tắc cho trước**, không phải khẳng định mọi ngôn ngữ thực tế đều áp dụng đúng hai dạng chuyển ấy.
+**Answer:** A returns `3.0` because integer division `7/2=3` runs first and widens to `real`. B returns `3.5` because the first operand is already `real` before division. This illustrates **a specified rule set**, not a claim that every real language follows these exact two rules.
 
-### Bài tập 15 — Truyền nhầm ID
+### Exercise 15 — Swapped IDs
 
-Một API nhận product_id và user_id, cả hai là số nguyên 64-bit. Tại sao chỉ kiểm tra kiểu int64 chưa đủ để chặn việc truyền nhầm hai ID?
+An API receives `product_id` and `user_id`, both 64-bit integers. Why is checking `int64` alone insufficient to prevent swapping the two IDs?
 
-**Đáp án:** Vì cả hai giá trị thuộc cùng kiểu biểu diễn nhưng khác **ngữ nghĩa miền dữ liệu**. Có thể thiết kế các wrapper/newtype riêng, tên tham số rõ ràng, validation về đối tượng được tham chiếu và phân quyền; không thể mong bộ suy luận kiểu số nguyên tự biết một số là ID sản phẩm hay ID người dùng.
+**Answer:** Both values share the same representation type yet have different **domain semantics**. Use distinct wrappers/newtypes, clear parameter names, referential validation, and authorization; integer type inference cannot tell a product ID from a user ID on its own.
 
-## 21. Tóm tắt và nguyên tắc ghi nhớ
+## 21. Summary and Principles to Remember
 
-Ba khái niệm cần được giữ riêng:
+Three concepts that must stay distinct:
 
 \[
 \boxed{
 \begin{aligned}
-\text{Suy luận kiểu} &:\ \text{xác định kiểu từ ràng buộc và ngữ cảnh},\\
-\text{Chuyển tường minh} &:\ \text{người viết chỉ định phép chuyển},\\
-\text{Chuyển ngầm định} &:\ \text{ngôn ngữ áp dụng phép chuyển theo quy tắc}.
+\text{Type inference} &:\ \text{determining types from constraints and context},\\
+\text{Explicit conversion} &:\ \text{programmer-specified transformation},\\
+\text{Implicit conversion} &:\ \text{language-applied conversion per rules}.
 \end{aligned}
 }
 \]
 
-**Suy luận kiểu** có thể giúp giảm chú giải thừa nhưng không phải một trình parse dữ liệu. **Chuyển kiểu tường minh** cho biết ý định, nhưng có thể làm mất thông tin hoặc thất bại. **Chuyển kiểu ngầm định** giúp biểu thức ngắn gọn nhưng đòi hiểu chính xác quy tắc của ngôn ngữ và toán tử.
+**Type inference** reduces redundant annotations, yet is not a data parser. **Explicit conversion** communicates intent, yet can lose information or fail. **Implicit conversion** keeps expressions concise, yet demands precise understanding of language and operator rules.
 
-Những ví dụ so sánh JavaScript, TypeScript, Python, Java, C++, Go và Rust cho thấy một biểu thức trông gần giống nhau có thể cho **kiểu, giá trị và hành vi lỗi khác nhau**. Những vấn đề như chia nguyên, số float xấp xỉ, BigInt, boolean, null, generics, type assertion và cast tham chiếu phải được giải thích theo từng hệ kiểu và mô hình thực thi.
+Comparisons across JavaScript, TypeScript, Python, Java, C++, Go, and Rust show that nearly identical-looking expressions can yield **different types, values, and failure behaviors**. Issues such as integer division, approximate floats, `BigInt`, Booleans, generics, type assertions, and reference casts must always be explained under the specific type system and execution model.
 
-Khi chương trình làm việc với **hệ điều hành, tệp, mạng, cơ sở dữ liệu và dữ liệu người dùng**, một phép chuyển sai có thể trở thành lỗi số liệu, lỗi miền nghiệp vụ, mất chính xác định danh hoặc lỗ hổng kiểm tra đầu vào. Vì vậy, hãy giữ các câu hỏi độc lập: **“Kiểu này được biết từ đâu?”, “Có phép chuyển giá trị thật không?”, “Có mất dữ liệu không?”, “Điều gì xảy ra nếu không chuyển được?”** và **“Giá trị sau chuyển có đúng hợp đồng nghiệp vụ không?”**
+When programs interact with **operating systems, files, networks, databases, and user data**, a wrong conversion can cause numeric errors, domain bugs, corrupted identifiers, or input-validation vulnerabilities. Therefore, keep these questions independent: **"Where is this type known from?", "Is an actual value conversion happening?", "Is any data lost?", "What happens if conversion fails?"**, and **"Does the converted value satisfy the business contract?"**
 
-Sự phân biệt ấy là nền tảng để đọc hiểu thông báo lỗi kiểu, kiểm tra chương trình, lựa chọn cấu trúc dữ liệu và viết mã đáng tin cậy trên nhiều ngôn ngữ lập trình.
+These distinctions form the foundation for reading type errors accurately, verifying programs, selecting data structures, and writing reliable code across programming languages.

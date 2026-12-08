@@ -1,151 +1,151 @@
-# Rollback migration và ngừng hạ tầng cũ có kiểm soát
+# Migration Rollback and Controlled Legacy Infrastructure Decommissioning
 
-Di chuyển hệ thống lên Alibaba Cloud không kết thúc ở thời điểm bật DNS hoặc khi một tác vụ migration báo **Completed**. Sau khi người dùng bắt đầu ghi dữ liệu vào hệ thống mới, việc quay lại môi trường cũ có thể gây **mất đơn hàng, ghi trùng giao dịch, sai lệch tồn kho hoặc chia đôi nguồn dữ liệu**. Ở chiều ngược lại, nếu tiếp tục giữ hạ tầng cũ quá lâu, doanh nghiệp vẫn phải trả chi phí, duy trì tài khoản và vá bảo mật cho hai môi trường, đồng thời tăng nguy cơ định tuyến nhầm.
+Migrating systems to Alibaba Cloud does not end when DNS is flipped or when a migration job reports **Completed**. Once users start writing data into the new system, reverting to the old environment can cause **lost orders, duplicate transactions, inventory discrepancies, or split data sources**. Conversely, keeping old infrastructure running too long forces the enterprise to pay double, maintain accounts, and patch security across two environments while raising the risk of misrouted traffic.
 
-Bài thuộc chương **Di chuyển hệ thống lên Alibaba Cloud** của module `CLOUD_PROVIDERS_ALIBABA`. Người học sử dụng các kiến thức về tài khoản và RAM, VPC, ECS, OSS, ApsaraDB RDS, ACK, tích hợp sự kiện, quan sát vận hành và tối ưu chi phí để thiết kế một quy trình **cutover có thể đánh giá, rollback có điều kiện và decommission hạ tầng cũ theo từng cửa kiểm soát**.
+This lesson belongs to the **Migrating Systems to Alibaba Cloud** chapter of the `CLOUD_PROVIDERS_ALIBABA` module. Learners apply knowledge of accounts and RAM, VPC, ECS, OSS, ApsaraDB RDS, ACK, event integration, operational observability, and cost optimization to design a **measurable cutover, conditional rollback, and gate-controlled decommissioning of legacy infrastructure**.
 
-**Phân biệt ba khái niệm:**
+**Distinguishing three concepts:**
 
-- **Cutover:** chuyển ứng dụng, người dùng hoặc nguồn ghi chính sang hệ thống Alibaba Cloud đích.
-- **Rollback:** khôi phục trạng thái phục vụ ở hệ thống trước thay đổi. Rollback có thể chỉ đổi phiên bản ứng dụng hoặc định tuyến; với database có ghi mới, **rollback còn là bài toán nhất quán dữ liệu**.
-- **Decommission:** ngừng sử dụng, thu hồi quyền, lưu giữ bằng chứng và sau đó mới giải phóng hạ tầng nguồn không còn cần thiết, theo quy trình phê duyệt và retention.
+- **Cutover:** shifting applications, users, or the primary write authority to the target Alibaba Cloud system.
+- **Rollback:** restoring serving state on the pre-change system. Rollback may involve merely switching app versions or routes; once a database accepts new writes, **rollback is also a data consistency problem**.
+- **Decommission:** disabling use, revoking permissions, archiving evidence, and only then releasing unneeded source infrastructure following approval and retention rules.
 
-> **Nguyên tắc trung tâm:** giữ một nguồn ghi dữ liệu có thẩm quyền tại một thời điểm, xác minh đường rollback *trước* khi đổi lưu lượng và không tháo hạ tầng cũ khi chưa có bằng chứng hệ thống mới ổn định, backup/restore đã thử và người chịu trách nhiệm chấp thuận.
+> **Core principle:** keep a single authoritative data writer at any point in time, verify the rollback path *before* shifting traffic, and never tear down old infrastructure without proof of target stability, tested backups/restores, and accountable sign-off.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt rollback **ứng dụng/traffic** với rollback **database, object storage và side effects**.
-2. Xác định mốc **reversibility**, RPO/RTO, point of no return, rollback window, tiêu chí go/no-go và cơ chế khóa ghi một phía.
-3. Xây dựng quy trình cutover từ nguồn sang ECS/ACK, RDS, OSS và ALB trên Alibaba Cloud với monitoring và điểm kiểm tra dữ liệu.
-4. Sử dụng đúng cơ chế **Server Migration Center (SMC)** và **Data Transmission Service (DTS)**; hiểu vai trò của incremental migration và reverse migration/synchronization.
-5. Thiết kế thay đổi DNS/GTM/ALB, session, jobs và tích hợp bên ngoài để giảm ảnh hưởng và tránh split-brain.
-6. Soạn runbook rollback khi cutover thất bại ở các thời điểm khác nhau, kể cả khi dữ liệu đã được ghi vào đích.
-7. Lập kế hoạch decommission hạ tầng cũ theo từng phase: giám sát, cô lập, thu hồi quyền, lưu trữ, hủy/giải phóng và kiểm tra chi phí.
-8. Diễn tập phục hồi, chứng minh tính đúng đắn dữ liệu và thực hiện sign-off có audit.
+1. Distinguish **application/traffic** rollback from **database, object storage, and side-effect** rollback.
+2. Define **reversibility** milestones, RPO/RTO, point of no return, rollback windows, go/no-go criteria, and one-way write locking.
+3. Build a cutover workflow from source to ECS/ACK, RDS, OSS, and ALB on Alibaba Cloud with monitoring and data checkpoints.
+4. Correctly use **Server Migration Center (SMC)** and **Data Transmission Service (DTS)** mechanisms; understand incremental migration and reverse migration/synchronization.
+5. Design DNS/GTM/ALB, session, job, and external integration transitions to minimize impact and prevent split-brain.
+6. Author rollback runbooks for failures at different stages, including after data has been written to the target.
+7. Plan phased legacy decommissioning: observation, isolation, permission revocation, archiving, release/disposal, and cost verification.
+8. Rehearse recovery, prove data correctness, and execute auditable sign-offs.
 
-## 1. Kịch bản di chuyển: từ hệ thống cũ lên Alibaba Cloud
+## 1. Migration Scenario: From Legacy System to Alibaba Cloud
 
-Giả sử một nền tảng bán hàng vận hành tại trung tâm dữ liệu cũ với:
+Assume an e-commerce platform operates in an old data center with:
 
-- Máy ảo Linux chạy `gateway`, `order-service` và `payment-service` (Spring Boot).
-- Cơ sở dữ liệu MySQL tự quản lý, object storage/file server và một queue phục vụ đơn hàng.
-- DNS công khai, load balancer cũ, TLS certificates, scheduled jobs và webhook từ đối tác.
-- Các dependency nội bộ như SMTP, Identity Provider, hệ thống hóa đơn và ERP.
+- Linux VMs running `gateway`, `order-service`, and `payment-service` (Spring Boot).
+- Self-managed MySQL database, object/file server, and an order queue.
+- Public DNS, old load balancer, TLS certificates, scheduled jobs, and partner webhooks.
+- Internal dependencies like SMTP, Identity Provider, invoicing system, and ERP.
 
-Hệ thống đích trên Alibaba Cloud:
+Target system on Alibaba Cloud:
 
-- `ALB` nhận traffic; `ACK` hoặc `ECS` chạy ứng dụng.
-- `ApsaraDB RDS for MySQL` chứa dữ liệu giao dịch; `OSS` chứa file/ảnh/hóa đơn.
-- `DTS` chuyển schema/full/incremental data khi loại nguồn và engine được hỗ trợ.
-- `SMC` tạo ECS image hoặc migrate server khi cần giữ OS/application runtime.
-- `CloudMonitor`, `ARMS`, `SLS`, `ActionTrail` theo dõi resource, request, traces, log và hành động quản trị.
-- `Cloud Backup`/snapshots, RAM/KMS/VPC và backup riêng bảo vệ khả năng phục hồi.
+- `ALB` receives traffic; `ACK` or `ECS` runs applications.
+- `ApsaraDB RDS for MySQL` holds transactional data; `OSS` holds files/images/invoices.
+- `DTS` migrates schema/full/incremental data where source type and engine are supported.
+- `SMC` creates ECS images or migrates servers when preserving OS/application runtimes.
+- `CloudMonitor`, `ARMS`, `SLS`, and `ActionTrail` monitor resources, requests, traces, logs, and admin actions.
+- `Cloud Backup`/snapshots, RAM/KMS/VPC, and dedicated backups protect recoverability.
 
 ~~~mermaid
 flowchart LR
-  U[Client / Web / Mobile] --> D[DNS hoặc GTM]
-  D --> OLD[LB cũ và ứng dụng cũ]
+  U[Client / Web / Mobile] --> D[DNS or GTM]
+  D --> OLD[Old LB and old apps]
   D --> NEW[Alibaba Cloud ALB / ACK / ECS]
-  OLD --> ODB[(MySQL nguồn)]
-  OLD --> OF[(File / object cũ)]
+  OLD --> ODB[(Source MySQL)]
+  OLD --> OF[(Old files / objects)]
   NEW --> NDB[(ApsaraDB RDS)]
   NEW --> NF[(OSS)]
   ODB -->|DTS forward incremental| NDB
-  NDB -. DTS reverse khi được cấu hình .-> ODB
+  NDB -. DTS reverse when configured .-> ODB
   OF -->|Copy / delta sync| NF
-  SMC[SMC image migration] -. di chuyển VM .-> NEW
+  SMC[SMC image migration] -. migrate VM .-> NEW
   OBS[CloudMonitor / ARMS / SLS] -. SLI .-> NEW
-  OBS -. quan sát .-> OLD
+  OBS -. observe .-> OLD
 ~~~
 
-Sơ đồ có hai hướng DTS để **giải thích lựa chọn**, **không có nghĩa nên bật đồng thời hai luồng hai chiều vô điều kiện**. Nguồn ghi chính phải được kiểm soát; chỉ triển khai reverse stream đúng thời điểm/theo phương án DTS hỗ trợ và đã thử. Nếu hai bên cùng ghi không được điều phối, CDC không tự giải quyết xung đột ứng dụng.
+The diagram shows both DTS directions to **explain the options**, **not to imply enabling two bidirectional streams simultaneously without conditions**. The primary writer must be controlled; deploy reverse streams only at the right moment per DTS-supported designs and pre-testing. If both sides write uncoordinatedly, CDC cannot resolve application conflicts on its own.
 
-### 1.1. Quyền sở hữu và trách nhiệm
+### 1.1. Ownership and Accountability
 
-| Vai trò | Nhiệm vụ trước cutover | Nhiệm vụ khi rollback / decommission |
+| Role | Pre-Cutover Duties | Rollback / Decommission Duties |
 |---|---|---|
-| **Incident Commander / Migration lead** | Xác nhận go/no-go, maintenance window và điểm rollback. | Quyết định dừng, rollback/roll-forward, lịch cập nhật và sign-off. |
-| **Application owner** | Chốt release, health checks, idempotency, client configs. | Kiểm chứng API, workflow người dùng và side effects sau đổi hướng. |
-| **DBA / Data owner** | DTS task, schema mapping, CDC lag, backup, write freeze. | Quyết định single writer, reverse sync, đối soát dữ liệu và tính toàn vẹn. |
-| **Network/DNS owner** | VPC, VPN/Express Connect, ALB, DNS/GTM, firewall. | Chuyển traffic có giám sát, chống split traffic và dọn tuyến cũ. |
-| **Security/IAM** | Roles, secrets, encryption, TLS và audit. | Thu hồi quyền nguồn, kiểm chứng không có credential còn sử dụng. |
-| **Operations/SRE** | ARMS/SLS dashboards, alerting, rollback rehearsals. | Giám sát sau cutover, runbook và bảo toàn bằng chứng. |
-| **FinOps/Asset owner** | Baseline chi phí cũ và dự toán hạ tầng mới. | Xác minh tài nguyên cũ thực sự ngừng tính phí, hợp đồng được kết thúc đúng hạn. |
-| **Business/Product owner** | Chấp nhận downtime, RPO/RTO, test nghiệp vụ. | Chấp thuận rủi ro mất dữ liệu nếu có và xác nhận đóng migration. |
+| **Incident Commander / Migration lead** | Confirm go/no-go, maintenance window, and rollback cutoff. | Issue stop, rollback/roll-forward orders, status updates, and sign-offs. |
+| **Application owner** | Lock release, health checks, idempotency, client configs. | Verify APIs, user workflows, and side effects after rerouting. |
+| **DBA / Data owner** | DTS tasks, schema mapping, CDC lag, backups, write freeze. | Govern single writer, reverse sync, data reconciliation, and integrity. |
+| **Network/DNS owner** | VPC, VPN/Express Connect, ALB, DNS/GTM, firewalls. | Shift traffic under monitoring, prevent split traffic, clean old routes. |
+| **Security/IAM** | Roles, secrets, encryption, TLS, and audit. | Revoke source rights, verify zero credentials remain in use. |
+| **Operations/SRE** | ARMS/SLS dashboards, alerting, rollback rehearsals. | Post-cutover monitoring, runbooks, and evidence preservation. |
+| **FinOps/Asset owner** | Old cost baseline and new infrastructure budget. | Verify old resources stop billing and contracts close on time. |
+| **Business/Product owner** | Accept downtime, RPO/RTO, business testing. | Approve any data-loss risk and sign off migration closure. |
 
-Một người có thể giữ nhiều vai trò ở hệ thống nhỏ, nhưng **người có quyền xóa database/backup không nên tự quyết định mất dữ liệu chấp nhận được**. Quyết định rollback sau khi có ghi mới là quyết định nghiệp vụ lẫn kỹ thuật.
+One person may wear multiple hats in smaller teams, but **someone with permission to delete databases/backups should not unilaterally decide acceptable data loss**. Rollback after new writes is both a business and technical decision.
 
-## 2. Bản đồ khả năng rollback: tài nguyên nào có thể quay lại?
+## 2. Rollback Capability Map: Which Resources Can Revert?
 
-### 2.1. Phân loại dữ liệu và side effects
+### 2.1. Classifying Data and Side Effects
 
-| Thành phần | Trước có ghi ở đích | Sau có ghi ở đích | Điều kiện rollback |
+| Component | Before Target Receives Writes | After Target Receives Writes | Rollback Conditions |
 |---|---|---|---|
-| **Ứng dụng stateless ECS/ACK** | Có thể chuyển lại image/config/release cũ. | Có thể rollback code/route, nhưng phải tương thích schema và dữ liệu đã sinh. | Release cũ còn chạy được, secrets/cert và API contracts phù hợp. |
-| **RDS/MySQL** | Nguồn cũ còn dữ liệu chủ, backup và CDC forward đủ. | Dữ liệu mới có thể chỉ ở đích. | Reverse incremental hợp lệ hoặc quy trình replay/đối soát được phê duyệt. |
-| **OSS/file** | File nguồn được giữ, delta copy đã kiểm chứng. | File upload/delete/metadata mới có thể chỉ ở OSS. | Đồng bộ ngược có kiểm soát, manifest/checksum, versioning hoặc mapping rõ. |
-| **Queue/event** | Chưa có event mới hoặc consumer cũ đang là chủ. | Có message đã xử lý một phần ở đích, có thể gửi lại khi rollback. | Event ID/idempotency, DLQ/replay plan, checkpoint/offset và owner. |
-| **Thanh toán/đối tác** | Hệ thống cũ tiếp tục quản lý side effects. | Có giao dịch bên ngoài đã hoàn tất, **không thể “undo” bằng DNS**. | Reconciliation với provider, không charge lại; compensation nghiệp vụ nếu cần. |
-| **DNS/ALB routing** | Trỏ lại old endpoint khi old còn healthy. | Một phần client vẫn cache endpoint mới, có session/tokens ở cả hai nơi. | Drain/TTL/connection management; không mặc định cutover đồng thời toàn mạng. |
-| **Schema migration** | Schema cũ chưa bị thay đổi không tương thích. | Schema ở đích có thể không chạy được với version cũ. | Expand/contract migration, schema-compatibility test hoặc kế hoạch DB restore được duyệt. |
-| **External callbacks/jobs** | Đường webhook/job cũ còn hoạt động. | Callback đã đăng ký ở môi trường mới hoặc đã xử lý ở đó. | Routing, credential, webhook ownership, dedup/replay và kiểm soát lịch. |
+| **Stateless ECS/ACK apps** | Can revert to old image/config/release. | Can roll back code/routes, provided schema and generated data remain compatible. | Old release still runs; secrets/certs and API contracts compatible. |
+| **RDS/MySQL** | Old source keeps authoritative data, backups, and forward CDC suffices. | New data may exist only at target. | Valid reverse incremental sync or approved replay/reconciliation workflow. |
+| **OSS/files** | Source files intact, delta copy verified. | Newly uploaded/deleted/updated files may exist only in OSS. | Controlled reverse sync, manifests/checksums, versioning, or explicit mapping. |
+| **Queues/events** | No new events yet or old consumers remain authoritative. | Messages partially processed at target; might replay on rollback. | Event IDs/idempotency, DLQ/replay plan, checkpoints/offsets, and owners. |
+| **Payments/partners** | Old system continues managing side effects. | External transactions finalized; **cannot be "undone" via DNS**. | Reconcile with provider, never re-charge; business compensation if needed. |
+| **DNS/ALB routing** | Point back to old endpoint while old stays healthy. | Some clients still cache new endpoint; sessions/tokens split across both. | Drain/TTL/connection handling; never assume instant network-wide cutover. |
+| **Schema migrations** | Old schema has no breaking changes yet. | Target schema may break the old app version. | Expand/contract migrations, schema-compatibility tests, or approved DB restore plan. |
+| **External callbacks/jobs** | Old webhook/job paths still operational. | Callbacks registered on new env or already processed there. | Routing, credentials, webhook ownership, dedup/replay, and schedule control. |
 
-**Không được lấy việc giữ VM cũ làm bằng chứng đủ để rollback.** Có thể rollback ứng dụng nhưng không rollback được trạng thái thanh toán, dữ liệu hay webhook. Ngược lại, với lỗi không ảnh hưởng tính đúng đắn dữ liệu (ví dụ ALB health check sai), sửa tại đích và **roll-forward** thường an toàn hơn việc chuyển toàn bộ hệ thống trở lại.
+**Keeping the old VM alive is not sufficient proof of rollback readiness.** You can roll back app code without being able to roll back payment state, database records, or webhooks. Conversely, for issues that do not corrupt data (such as a bad ALB health check), fixing at the target and **rolling forward** is often safer than reverting the entire system.
 
-### 2.2. RPO, RTO và rollback window
+### 2.2. RPO, RTO, and Rollback Window
 
-- **RPO:** mức dữ liệu có thể chấp nhận mất khi khôi phục. Với thanh toán/đơn hàng, kỳ vọng thường rất thấp; phải lấy mục tiêu từ chủ nghiệp vụ thay vì tự gán giá trị.
-- **RTO:** thời gian tối đa để khôi phục dịch vụ; bao gồm thời gian xác định lỗi, ra quyết định, chuyển traffic, xử lý dữ liệu và kiểm tra.
-- **Rollback window:** khoảng thời gian hệ thống cũ còn được giữ ở trạng thái *có thể nhận traffic và ghi dữ liệu hợp lệ*; **không tương đương retention backup**.
-- **Point of no return:** thời điểm hoặc sự kiện mà rollback như thiết kế ban đầu không còn hợp lệ — ví dụ thay schema không tương thích, hết binlog cho reverse CDC, xóa source DB, rotate key làm source không đọc được dữ liệu, hoặc bắt đầu ghi ở đích mà không có đường chuyển dữ liệu ngược.
+- **RPO:** maximum data loss acceptable during recovery. For payments/orders, expectations are typically very tight; obtain targets from business owners rather than inventing them.
+- **RTO:** maximum time to restore service, including fault detection, decision-making, traffic switching, data handling, and validation.
+- **Rollback window:** how long the old system remains kept in a state *able to accept traffic and valid data writes*; **not synonymous with backup retention**.
+- **Point of no return:** the time or event when the originally planned rollback stops being valid—such as breaking schema changes, expired binlogs for reverse CDC, deleting source DB, rotating keys so source can no longer decrypt data, or writing to target without a reverse data path.
 
-Mốc rollback được đánh giá lại theo thời gian. Ví dụ giữ hạ tầng cũ 14 ngày **không đảm bảo** rollback ngày thứ 10 nếu reverse DTS đã dừng từ ngày thứ hai.
+Rollback readiness decays over time. Keeping old servers around for 14 days **does not guarantee** rollback on day 10 if reverse DTS stopped on day 2.
 
-### 2.3. Mô hình trạng thái của migration
+### 2.3. Migration State Model
 
 ~~~mermaid
 stateDiagram-v2
   [*] --> PREPARED
-  PREPARED --> REHEARSED: Kiểm thử restore + cutover/rollback
-  REHEARSED --> FROZEN: Chặn thay đổi, chuẩn bị write freeze
-  FROZEN --> CUTTING_OVER: Stop writes nguồn, chờ CDC
-  CUTTING_OVER --> PROBATION: Chuyển traffic; đích là single writer
-  CUTTING_OVER --> ROLLED_BACK: Không có ghi mới, đổi về nguồn
-  PROBATION --> ROLLED_BACK: Dừng writes đích + reconcile ngược
-  PROBATION --> ACCEPTED: Đạt SLO/đối soát trong observation window
-  ACCEPTED --> QUARANTINED: Vô hiệu traffic và ghi nguồn
-  QUARANTINED --> DECOMMISSIONED: Đủ approvals, backup, retention, proof
-  ROLLED_BACK --> PREPARED: Sửa nguyên nhân và lên lịch lại
+  PREPARED --> REHEARSED: Restore + cutover/rollback tested
+  REHEARSED --> FROZEN: Freeze changes, prep write freeze
+  FROZEN --> CUTTING_OVER: Stop source writes, wait CDC
+  CUTTING_OVER --> PROBATION: Shift traffic; target is single writer
+  CUTTING_OVER --> ROLLED_BACK: Zero new writes, revert to source
+  PROBATION --> ROLLED_BACK: Freeze target writes + reverse reconcile
+  PROBATION --> ACCEPTED: Meets SLO/reconciliation in observation window
+  ACCEPTED --> QUARANTINED: Disable legacy traffic and source writes
+  QUARANTINED --> DECOMMISSIONED: Approvals, backups, retention, proof met
+  ROLLED_BACK --> PREPARED: Fix root cause and reschedule
   DECOMMISSIONED --> [*]
 ~~~
 
-Trạng thái trên là **workflow quản trị đề xuất**, không phải state machine sẵn có của DTS/SMC. Trong production, lưu bằng change ticket và trạng thái có owner, không dựa vào một file local dễ mất khi CI runner restart.
+These states are a **recommended governance workflow**, not a built-in DTS/SMC state machine. In production, track state in change tickets with clear owners rather than a local file on a CI runner that can vanish on restart.
 
-## 3. Quyết định go/no-go trước cutover
+## 3. Pre-Cutover Go/No-Go Decision
 
-Một phiên migration phải có tiêu chí **định lượng** và quyền phê duyệt. Không bật traffic chỉ vì phần trăm tiến độ copy đã đạt 100%.
+A migration requires **quantitative** criteria and formal approval. Never switch traffic just because a copy progress bar reached 100%.
 
-### 3.1. Ma trận kiểm tra tối thiểu
+### 3.1. Minimum Verification Matrix
 
-| Hạng mục | Bằng chứng trước khi GO | Nếu không đạt |
+| Item | Pre-GO Evidence | If Unmet |
 |---|---|---|
-| **Inventory & dependencies** | Danh sách domain, backend, DB, OSS, queue, certificate, secrets, scheduled jobs, IP allowlist và callback. | NO-GO: bổ sung và xác minh kết nối. |
-| **Tính nhất quán data** | Full load hoàn tất, incremental DTS ổn định và đã thử so sánh counts/key samples/checksums theo phạm vi; không có bảng bỏ sót. | NO-GO: đối soát và sửa mapping/CDC. |
-| **Write freeze** | Có phương án dừng writes từ web, batch, cron, queue consumers, admin/API và connectors. | NO-GO nếu không thể xác nhận single writer. |
-| **Rollback dữ liệu** | Reverse CDC/task hoặc phương án backup/replay đã diễn tập với engine/schema thực; lưu trước trạng thái source. | NO-GO cho giao dịch quan trọng. |
-| **Hạ tầng đích** | ECS/ACK ready, RDS đủ connection/capacity, OSS policies, ALB healthy, VPC/DNS/SSL hoạt động. | NO-GO, sửa đích trong staging. |
-| **Capacity & quota** | Đủ CPU/RAM, limits RDS/API, scaling policies, budget khi peak, kết nối về đối tác. | NO-GO hoặc giảm scope. |
-| **Monitoring** | SLI/SLO, synthetic checks, dashboards ARMS/CloudMonitor/SLS, alert receivers và no-data alert. | NO-GO nếu không nhìn được tác động. |
-| **Runbook** | Cutover, rollback, freeze và decommission runbooks có owner, access và lệnh đã thử trong lab. | NO-GO nếu thiếu quy trình an toàn. |
-| **Backup & security** | Backup source/target, restore test, RAM least privilege, ActionTrail, KMS/key access, incident escalation. | NO-GO khi không bảo vệ được dữ liệu. |
-| **Business** | Chấp thuận maintenance window, thông điệp khách hàng, dữ liệu có thể mất theo RPO và phương án xử lý đơn treo. | NO-GO nếu chưa phê duyệt rủi ro. |
+| **Inventory & dependencies** | List of domains, backends, DBs, OSS, queues, certs, secrets, scheduled jobs, IP allowlists, and callbacks. | NO-GO: fill gaps and verify connectivity. |
+| **Data consistency** | Full load done, incremental DTS stable, scoped counts/key samples/checksums verified; zero skipped tables. | NO-GO: reconcile and fix mapping/CDC. |
+| **Write freeze** | Verified plan to stop writes from web, batch, cron, queue consumers, admin/APIs, and connectors. | NO-GO if single writer cannot be guaranteed. |
+| **Data rollback** | Reverse CDC/task or backup/replay rehearsed on real engine/schema; source state preserved beforehand. | NO-GO for critical transactions. |
+| **Target infra** | ECS/ACK ready, RDS connections/capacity adequate, OSS policies, ALB healthy, VPC/DNS/SSL active. | NO-GO; fix target in staging. |
+| **Capacity & quotas** | CPU/RAM, RDS/API limits, scaling policies, peak budget, partner links sufficient. | NO-GO or reduce scope. |
+| **Monitoring** | SLIs/SLOs, synthetic probes, ARMS/CloudMonitor/SLS dashboards, alert receivers, and no-data alerts. | NO-GO if blind to impact. |
+| **Runbooks** | Cutover, rollback, freeze, and decommission runbooks with owners, access, and lab-tested commands. | NO-GO without safe procedures. |
+| **Backups & security** | Source/target backups, restore tests, least-privilege RAM, ActionTrail, KMS/key access, incident escalation. | NO-GO if data is unprotected. |
+| **Business** | Maintenance window, customer messaging, acceptable RPO loss, and stuck-order handling approved. | NO-GO without risk sign-off. |
 
-### 3.2. Mẫu phiếu GO/NO-GO
+### 3.2. Sample GO/NO-GO Form
 
 ~~~yaml
-# Schema QUẢN TRỊ minh họa; không phải API config Alibaba Cloud.
+# Illustrative GOVERNANCE schema; not an Alibaba Cloud API config.
 migration:
   change_id: "CHG-LAB-2026-01129"
   service: "shop-platform"
@@ -167,197 +167,197 @@ migration:
     target_smoke_test_passed: true
     monitoring_and_alert_routing_passed: true
     rollback_owner_available: true
-  decision: "GO" # Do con người có thẩm quyền xác nhận
+  decision: "GO" # Confirmed by authorized human approver
   rollback_deadline_utc: "2026-12-05T02:30:00Z"
   evidence: ["<approved-dashboard>", "<test-report>", "<change-record>"]
 ~~~
 
-Các giá trị chỉ để minh họa. `rpo_minutes: 0` là **mục tiêu của nghiệp vụ**, không phải cam kết zero data loss tự động; phải chứng minh bằng cơ chế write freeze và đồng bộ/đối soát. Nếu chưa có reverse CDC an toàn thì không ghi `reverse_cdc_tested: true`.
+Values are illustrative. `rpo_minutes: 0` is a **business goal**, not an automatic zero-loss guarantee; prove it via write freezes and sync/reconciliation. Never set `reverse_cdc_tested: true` unless reverse CDC was genuinely tested safely.
 
-### 3.3. Chọn canary, blue/green hay cutover toàn bộ?
+### 3.3. Choosing Canary, Blue/Green, or Full Cutover
 
-- **Canary read-only:** chuyển một tỷ lệ nhỏ traffic **chỉ đọc** vào đích để kiểm tra đường request mà không phát sinh source-of-truth mới.
-- **Blue/green với shared DB:** có thể chuyển dần traffic giữa ứng dụng cũ/mới cùng dùng **một DB được quản trị thống nhất**, nếu API, schema, network và data access cho phép. Rollback application đơn giản hơn nhưng rủi ro shared DB cần review.
-- **Hai DB với CDC:** việc phân traffic **ghi** song song sang hai hệ thống có DB độc lập là thiết kế khó; không xem “10% canary write” là vô hại nếu không có một primary DB duy nhất hoặc cơ chế quản lý multi-writer được phê duyệt.
-- **Cutover theo domain/tenant:** có thể phù hợp nếu dữ liệu được phân vùng rõ, mỗi tenant có owner và đường dữ liệu độc lập, cùng cơ chế chống nhận cùng write ở hai bên.
-- **Big-bang:** đôi khi buộc phải dùng do DB không thể tách người ghi; cần maintenance window và rollback có thử nghiệm, không coi là phương án mặc định tốt nhất.
+- **Read-only canary:** route a small share of **read-only** traffic to target to test the path without creating new source-of-truth state.
+- **Blue/green with shared DB:** gradually shift traffic between old/new apps sharing **one governed DB**, if APIs, schemas, networking, and data access permit. App rollback is simpler, though shared-DB risk needs review.
+- **Two DBs with CDC:** splitting **write** traffic across two systems with independent DBs is hard; never assume a "10% write canary" is harmless without a single primary DB or an approved multi-writer architecture.
+- **Per-domain/tenant cutover:** viable when data is cleanly partitioned with clear per-tenant ownership and safeguards against both sides accepting writes for the same tenant.
+- **Big-bang:** sometimes unavoidable when DB writers cannot be split; requires a maintenance window and tested rollback, not treated as an ideal default.
 
-**Nguyên tắc:** nếu không chứng minh được mỗi đơn hàng chỉ có một nơi ghi có thẩm quyền, đừng chọn traffic split cho endpoint ghi có side effect.
+**Principle:** if you cannot prove each order has only one authoritative writer, avoid traffic splitting on write endpoints with side effects.
 
-## 4. Cutover và rollback dữ liệu với DTS
+## 4. Cutover and Data Rollback with DTS
 
-### 4.1. DTS là luồng chuyển dữ liệu, không phải máy thời gian
+### 4.1. DTS Is a Data Stream, Not a Time Machine
 
-Alibaba Cloud **Data Transmission Service (DTS)** hỗ trợ nhiều mô hình database migration/synchronization, gồm schema, full data và incremental data theo loại nguồn/đích được công bố. Với MySQL nguồn và ApsaraDB RDS for MySQL đích, quy trình thường là:
+Alibaba Cloud **Data Transmission Service (DTS)** supports multiple database migration/sync models, including schema, full data, and incremental data per published source/target compatibility. For source MySQL and target ApsaraDB RDS for MySQL, the typical flow is:
 
-1. Di chuyển schema tương thích và dữ liệu ban đầu.
-2. Đồng bộ thay đổi gia tăng từ binlog/CDC trong khi ứng dụng còn chạy ở nguồn.
-3. Đóng băng writes nguồn và đợi tất cả thay đổi cuối được áp vào đích.
-4. Chuyển ứng dụng sang ghi đích.
-5. Nếu cần rollback **sau khi đích đã có writes mới**, phải có đường **reverse** từ đích về nguồn hoặc đối soát/replay được phê duyệt.
+1. Migrate compatible schemas and initial data.
+2. Sync incremental changes from binlog/CDC while the app continues running at source.
+3. Freeze source writes and wait for all final changes to land at target.
+4. Switch the app to write at target.
+5. If rolling back **after target received new writes**, you need a **reverse** path from target back to source or approved reconciliation/replay.
 
-Không giả định **DTS task đã có** tự tạo luồng reverse. **Data migration**, **data synchronization** và **two-way synchronization** là tính năng/quy trình khác nhau; không tự bật hai luồng song song khi chưa kiểm tra loại instance, schema, key conflicts và phiên bản engine. Tài liệu DTS cảnh báo ghi ngoài DTS vào **destination database trong lúc migration đang chạy** có thể gây overwrite/đụng độ dữ liệu. Luồng writes phải được tổ chức rõ ràng.
+Never assume an **existing DTS task** automatically creates a reverse stream. **Data migration**, **data synchronization**, and **two-way synchronization** are distinct features/workflows; never turn on opposing streams without checking instance types, schemas, key conflicts, and engine versions. DTS docs warn that writes outside DTS into the **destination database while migration runs** can overwrite or collide with data. Write flows must be strictly governed.
 
-### 4.2. Cutover dựa theo hướng dẫn chính thức
+### 4.2. Cutover Following Official Guidance
 
-Tài liệu Alibaba Cloud `DTS – Switch workloads` (cập nhật tháng 10/2026) mô tả thứ tự chuẩn, có thể áp dụng cho trường hợp phù hợp:
+Alibaba Cloud's `DTS – Switch workloads` doc (updated Oct 2026) outlines the standard sequence applicable in supported scenarios:
 
 ~~~mermaid
 sequenceDiagram
-    participant A as App cũ
-    participant S as DB nguồn
+    participant A as Old App
+    participant S as Source DB
     participant F as DTS forward
-    participant T as RDS đích
+    participant T as Target RDS
     participant R as DTS reverse
-    participant N as App mới
-    Note over A,T: Trước cutover: SOURCE là writer duy nhất
-    A->>S: Transaction production
+    participant N as New App
+    Note over A,T: Before cutover: SOURCE is sole writer
+    A->>S: Production transactions
     S-->>F: Binlog / CDC
     F->>T: Apply changes
-    Note over A,S: Bật maintenance, stop writes, drain transaction
-    Note over F,T: Đợi latency = 0 ổn định / validate
-    Note over F: Pause forward migration theo thủ tục
-    Note over R,T: Tạo reverse incremental từ TARGET về SOURCE
-    T-->>R: New target changes sau cutover
+    Note over A,S: Enable maintenance, stop writes, drain transactions
+    Note over F,T: Wait for stable latency = 0 / validate
+    Note over F: Pause forward migration per procedure
+    Note over R,T: Create reverse incremental from TARGET to SOURCE
+    T-->>R: New target changes post-cutover
     R->>S: Apply reverse changes
-    Note over N,T: Chuyển app sang TARGET, TARGET là writer duy nhất
-    N->>T: Transaction mới
-    Note over S,T: Old app chưa được ghi; đích đã có ghi mới
+    Note over N,T: Switch app to TARGET; TARGET is sole writer
+    N->>T: New transactions
+    Note over S,T: Old app stays blocked from writing; target has new writes
 ~~~
 
-**Checklist triển khai từng bước:**
+**Step-by-step execution checklist:**
 
-1. **Trước maintenance:** xác nhận DTS ở trạng thái incremental migration; kiểm tra delay, error events, danh sách database/tables và schema mapping. Với tài liệu cutover, mốc tham chiếu ban đầu là latency dưới 5 giây, nhưng **chỉ vậy chưa đủ để mở writes ở đích**.
-2. **Dừng writes nguồn:** chặn API tạo/sửa dữ liệu, background jobs, scheduled imports, admin tools, queue consumers, webhook/ETL và direct DB writers. Maintenance page ở frontend **không chặn được** một service nội bộ còn ghi.
-3. **Kiểm tra phiên DB:** với MySQL có thể xem `SHOW FULL PROCESSLIST` hoặc `SHOW PROCESSLIST` bằng account được ủy quyền, kiểm tra session/transaction theo chính sách. Đây là bằng chứng phụ, cần phối hợp ở tầng ứng dụng và DB quyền ghi.
-4. **Đợi DTS catch up:** hướng dẫn mới yêu cầu latency về `0 milliseconds`, chờ thêm **1–3 phút** để chắc rằng trạng thái không phải một lần hiển thị 0 thoáng qua; đánh giá thêm nhật ký lỗi, row counts và checksum/differential validation.
-5. **Pause original migration:** sau khi dữ liệu đích đã nhất quán, tạm dừng task theo **giao diện và trạng thái DTS** được hỗ trợ. Tài liệu cảnh báo **không tự resume task đã pause**, vì có thể gây data inconsistency khi đích bắt đầu nhận writes.
-6. **Cấu hình reverse migration:** khi ứng dụng vẫn dừng, chuẩn bị database account/network và tạo **task mới đi từ RDS đích về DB nguồn**, chọn **chỉ incremental data migration** theo hướng dẫn cho phương án rollback này; kiểm tra status `Running`, quyền và lag. Source database có thể cần cho phép writes từ DTS reverse, **không đồng nghĩa** bật lại writers của ứng dụng cũ.
-7. **Chuyển hướng ứng dụng:** cập nhật connection endpoint/config/secrets để app mới ghi **duy nhất RDS đích**. Resume traffic/jobbing theo trình tự, theo dõi DB error, consumer lag và giao dịch thật.
-8. **Giữ reverse task** trong rollback window, xác minh hàng đợi replication không tăng vô hạn và dữ liệu nguồn vẫn ở trạng thái có thể nhận traffic nếu phải quay lại.
-9. **Sau observation và sign-off:** mới dừng/release DTS task không dùng, revoke DB account quyền cao và dọn các kết nối/role tạm.
+1. **Before maintenance:** confirm DTS is in incremental migration; inspect delay, error events, database/table lists, and schema mappings. Cutover docs use `< 5 seconds` latency as an initial benchmark, though **that alone is not enough to open target writes**.
+2. **Stop source writes:** block data-creating/editing APIs, background jobs, scheduled imports, admin tools, queue consumers, webhooks/ETL, and direct DB writers. A frontend maintenance page **cannot stop** an internal service still writing.
+3. **Check DB sessions:** on MySQL, inspect `SHOW FULL PROCESSLIST` or `SHOW PROCESSLIST` with an authorized account to check active sessions/transactions per policy. This is supporting evidence paired with app- and privilege-level controls.
+4. **Wait for DTS catch-up:** current guidance requires waiting for `0 milliseconds` latency plus **1–3 minutes** to ensure it is not a transient zero; review error logs, row counts, and checksum/diff validations.
+5. **Pause original migration:** once target data is consistent, pause the task via the supported **DTS UI and state**. Docs warn **against resuming a paused task**, as doing so once target accepts writes causes data inconsistency.
+6. **Configure reverse migration:** while apps remain stopped, prepare DB accounts/networking and create a **new task from target RDS back to source DB**, selecting **incremental data migration only** per rollback guidance; verify `Running` status, permissions, and lag. Source DB may need to allow writes from reverse DTS—**never** re-enable old application writers.
+7. **Switch applications:** update connection endpoints/configs/secrets so the new app writes **solely to target RDS**. Resume traffic/jobs in sequence while watching DB errors, consumer lag, and real transactions.
+8. **Maintain the reverse task** through the rollback window, ensuring replication backlogs stay bounded and source data remains ready to resume traffic if needed.
+9. **After observation and sign-off:** stop/release unused DTS tasks, revoke high-privilege DB accounts, and clean up temporary connections/roles.
 
-Tài liệu cũ hơn đôi khi sử dụng trạng thái `Undelayed` và thao tác `Pause`/`Stop` với tên khác nhau. **Phải xác minh theo phiên bản DTS instance/console đang chạy**. `Stop` có thể chuyển task sang `Completed` không thể resume, khác với **Pause** dùng trong quy trình giữ rollback. Không click Stop/Terminate chỉ vì một job đã đạt mốc 100% nếu runbook chưa phê duyệt.
+Older docs sometimes name statuses `Undelayed` and actions `Pause`/`Stop` differently. **Verify exact labels on your live DTS instance/console version.** `Stop` may move a task to `Completed` where it cannot resume, unlike **Pause** used in rollback-preserving workflows. Never click Stop/Terminate solely because progress hit 100% if unapproved by the runbook.
 
-### 4.3. Đúng một writer: hàng rào chống split-brain
+### 4.3. Strictly One Writer: Guardrails Against Split-Brain
 
-Việc ứng dụng cũ không còn nhận request từ DNS chưa chứng minh DB nguồn không còn writes. Cần kiểm kê và khóa các đường ghi:
+The old app stopping external DNS requests does not prove the source DB sees zero writes. Inventory and lock down all write paths:
 
-| Đường ghi | Kiểm soát đề xuất |
+| Write Path | Recommended Control |
 |---|---|
-| API công khai | Maintenance mode/feature flag; chặn POST/PUT/PATCH/DELETE ngoài các loại ghi có semantics đặc biệt; đừng vô tình chặn health endpoint. |
-| API nội bộ | Tạm dừng workers và service-to-service writes tới nguồn; cập nhật allowlist mạng/role khi thích hợp. |
-| Queue consumer | Pause consumers/checkpoint offset, chặn replay trong lúc đổi nguồn. |
-| Cron/batch/ETL | Disable lịch theo change ID, ghi trạng thái và mốc cuối thành công. |
-| Admin tools/BI | Chặn batch import và thao tác sửa dữ liệu trực tiếp; tách account read-only. |
-| Webhook và đối tác | Có queue/relay hoặc trả response tạm theo hợp đồng, tránh drop hoặc gửi trùng callback. |
-| DTS và CDC | Kiểm tra hướng apply, status và người có quyền dừng/resume. |
-| External payment | Chỉ cho phép một component chủ trì side effect, dùng idempotency và query trạng thái. |
+| Public API | Maintenance mode/feature flag; block POST/PUT/PATCH/DELETE except special semantics without accidentally blocking health endpoints. |
+| Internal APIs | Pause workers and service-to-service writes to source; update network/role allowlists as appropriate. |
+| Queue consumers | Pause consumers/checkpoint offsets; block replay during switchover. |
+| Cron/batch/ETL | Disable schedules per change ID; record state and last successful watermark. |
+| Admin tools/BI | Block batch imports and direct data edits; enforce read-only accounts. |
+| Webhooks and partners | Buffer in a queue/relay or return temporary error per contract; avoid dropping or duplicating callbacks. |
+| DTS and CDC | Verify apply direction, status, and who can stop/resume tasks. |
+| External payments | Allow only one component to trigger side effects; use idempotency and status queries. |
 
-**Tại một thời điểm chỉ có một database chính được ứng dụng ghi.** Trong giai đoạn reverse, source DB có thể nhận **writes từ DTS reverse** mà không nhận writes từ ứng dụng cũ. Nếu legacy app bí mật tiếp tục ghi nguồn, sẽ có hai nguồn sự thật, phát sinh primary key conflict, overwrite hoặc dữ liệu thiếu. Khi phát hiện split-brain, **dừng các writers ngay và chuyển DBA điều tra** thay vì tin rằng đồng bộ hai chiều sẽ tự hợp nhất.
+**At any moment, only one primary database accepts application writes.** During reverse sync, the source DB may accept **writes from reverse DTS** while rejecting writes from the old app. If the legacy app quietly keeps writing to source, two truths emerge, causing primary key conflicts, overwrites, or missing records. If split-brain is detected, **halt all writers immediately and escalate to DBAs** rather than hoping bidirectional sync merges them.
 
-### 4.4. Rollback khi đích đã có giao dịch mới
+### 4.4. Rollback When Target Already Has New Transactions
 
-Giả sử migration đã chuyển traffic lúc 01:00, lỗi ứng dụng xuất hiện lúc 01:20, và trong 20 phút RDS đích có 3.000 đơn hàng mới. Chỉ đổi DNS về server cũ có thể khiến 3.000 đơn đó **biến mất khỏi góc nhìn của người dùng**, dù dữ liệu vẫn tồn tại ở RDS đích.
+Suppose migration shifted traffic at 01:00, an app bug surfaced at 01:20, and target RDS already recorded 3,000 new orders in those 20 minutes. Simply flipping DNS back to the old server makes those 3,000 orders **disappear for users**, even though they sit in target RDS.
 
-**Quy trình an toàn:**
+**Safe procedure:**
 
-1. IC tuyên bố tạm dừng nhận writes ở **đích** (feature flag, queue/batch pause, giới hạn endpoint, drain transaction). Không cho app cũ nhận writes trước.
-2. DBA xác minh **reverse task** vẫn khỏe, binlog/CDC đủ, cấu trúc bảng tương thích, không có source writers ngoài DTS.
-3. Đợi reverse replication lag đạt mục tiêu (tốt nhất 0 ổn định theo khả năng đo), đối chiếu **watermark giao dịch**, batch IDs, số bản ghi mới và các bảng critical. Không chỉ kiểm tra một màn hình “Running”.
-4. Với nghiệp vụ tài chính, lấy danh sách payment transaction IDs/side effects bên thứ ba từ hệ thống có thẩm quyền. Đảm bảo rollback không tái charge, gửi lại hóa đơn hoặc phát email trùng.
-5. Ghi **điểm cutback**, traffic switch plan và expected outcome; DBA/Data owner chấp thuận không có divergence vượt RPO.
-6. Chuyển app về **DB nguồn** (chạy app version tương thích), đổi route/DNS/ALB; chỉ khi traffic và kết nối mới ổn mới mở writes nguồn.
-7. Theo dõi cả client đang cache endpoint mới; giữ ứng dụng đích ở trạng thái read-only hoặc maintenance, **không** để nó nhận writes.
-8. Kiểm tra user journey, order counts/IDs, checksums mẫu, latency, error rate, RPO thực tế và kiểm soát queue/event sau rollback.
+1. IC declares a write freeze on the **target** (feature flags, queue/batch pause, endpoint restrictions, drain transactions). Never open writes on the old app first.
+2. DBAs verify the **reverse task** is healthy, binlogs/CDC intact, schemas compatible, and zero non-DTS writers hit source.
+3. Wait for reverse replication lag to hit target (ideally stable 0 where measurable), reconciling **transaction watermarks**, batch IDs, new record counts, and critical tables—not just glancing at a "Running" badge.
+4. For financial operations, pull authoritative third-party payment transaction IDs/side effects. Ensure rollback never re-charges, re-invoices, or duplicates emails.
+5. Record the **cutback point**, traffic-switch plan, and expected outcome; DBA/Data owner confirms zero divergence beyond RPO.
+6. Point the app back to the **source DB** (running a compatible app version) and switch routes/DNS/ALB; reopen source writes only once traffic and pools stabilize.
+7. Monitor clients still caching the new endpoint; keep the target app in read-only or maintenance so it **never** accepts writes.
+8. Verify user journeys, order counts/IDs, sample checksums, latency, error rate, realized RPO, and post-rollback queue/event control.
 
-Nếu reverse task **chưa bắt kịp, không được cấu hình hoặc không hỗ trợ** trong tình huống này, đánh giá **roll-forward** (sửa tại đích) hoặc **restore/replay có kiểm soát** theo dữ liệu nguồn. Mọi rollback làm mất dữ liệu mới phải có **quyết định rõ ràng của business owner**, báo phạm vi mất mát và nghĩa vụ thông báo nếu áp dụng.
+If the reverse task **cannot catch up, was not configured, or is unsupported**, evaluate **roll-forward** (fixing at target) or **controlled restore/replay** of source data. Any rollback losing new data requires an **explicit business-owner decision**, reporting exact loss scope and notification obligations if applicable.
 
-### 4.5. Schema, khóa ngoại, sequence và dữ liệu phi DB
+### 4.5. Schemas, Foreign Keys, Sequences, and Non-DB Data
 
-Reverse CDC không giải quyết mọi xung đột:
+Reverse CDC does not solve every conflict:
 
-- **Schema không tương thích:** đích đã có cột/kiểu dữ liệu mới, trigger hoặc stored procedure khác nguồn; reverse task có thể không xử lý được bản ghi mới.
-- **Primary key/unique constraints:** hai writers hoặc dữ liệu cũ có thể gây collision.
-- **AUTO_INCREMENT, sequence, timestamp:** các key sinh khác nguồn có thể làm lộ lỗi khi đổi qua lại.
-- **Foreign keys/transaction ordering:** thay đổi theo nhiều bảng hoặc schema mapping có thể làm trạng thái ứng dụng không thể chạy trên version cũ.
-- **Data type/collation/charset:** mapping giữa engine/version khác nhau có thể mất precision hoặc thay semantics so sánh; thử dữ liệu Unicode/decimal/timezone.
-- **Side effects ngoài DB:** payment capture, email/SMS gửi đi, blob OSS, cache, search index và queue messages **không tự rollback** cùng MySQL.
+- **Incompatible schemas:** target gained new columns/types, triggers, or stored procedures absent at source; reverse sync may fail to apply new rows.
+- **Primary key/unique constraints:** dual writers or stale data can collide.
+- **AUTO_INCREMENT, sequences, timestamps:** keys generated across two sources can expose errors when switching back and forth.
+- **Foreign keys/transaction order:** multi-table changes or schema mappings may leave state unreadable by the old app version.
+- **Data types/collations/charsets:** mappings across engines/versions can lose precision or alter comparison semantics; test Unicode/decimal/timezone values.
+- **Non-DB side effects:** captured payments, sent emails/SMS, OSS blobs, caches, search indexes, and queue messages **do not roll back** with MySQL.
 
-Nếu chưa có **expand-contract schema migration** hoặc khả năng giữ version tương thích hai phía, không nên hứa rollback ứng dụng bằng cách đổi connection string. Cần thiết kế migration theo nhiều phase và kiểm thử backward compatibility.
+Without **expand-contract schema migrations** or bidirectional version compatibility, never promise app rollback by merely swapping a connection string. Design multi-phase migrations and test backward compatibility.
 
-### 4.6. Truy vấn chẩn đoán read-only và đối soát
+### 4.6. Read-Only Diagnostic and Reconciliation Queries
 
-Ví dụ MySQL, phải chạy trên **database được phép**; câu lệnh chỉ là minh họa, không tự suy luận trạng thái CDC từ một query đơn lẻ:
+MySQL examples to run only on **authorized databases**; illustrative only—never infer full CDC health from a single query:
 
 ~~~sql
--- Xem session đang thực thi; cần quyền thích hợp.
+-- Inspect active sessions; requires proper privileges.
 SHOW FULL PROCESSLIST;
 
--- Đối chiếu số bản ghi trên bảng đã được phê duyệt,
--- sau khi đảm bảo snapshot/transaction boundary nhất quán.
+-- Reconcile record counts on an approved table
+-- after ensuring consistent snapshot/transaction boundaries.
 SELECT COUNT(*) AS order_count FROM orders;
 
--- Kiểm tra watermark nghiệp vụ ở dữ liệu test,
--- không lấy MAX(updated_at) làm bằng chứng duy nhất về completeness.
+-- Check business watermark on test data;
+-- never use MAX(updated_at) as sole proof of completeness.
 SELECT MAX(updated_at) AS max_order_update FROM orders;
 ~~~
 
-Số lượng bản ghi bằng nhau **không chứng minh dữ liệu giống nhau**: có thể một bên mất 10 đơn và có thêm 10 đơn khác. Thực hiện kiểm tra theo **primary keys, hashes/checksum theo lô, tổng tiền, trạng thái, reference IDs, consistency của foreign keys và đối soát với payment provider**. Với dữ liệu lớn, sampling phải dựa trên phân tầng critical, kết hợp phương án so sánh toàn bộ khi RPO yêu cầu. Không ghi PII/secrets vào incident ticket khi chia sẻ diff.
+Matching row counts **do not prove identical data**: one side could be missing 10 orders and hold 10 different ones. Verify **primary keys, batch hashes/checksums, monetary totals, statuses, reference IDs, foreign-key consistency, and payment-provider reconciliation**. At large scale, stratify sampling on critical slices combined with full comparisons where RPO demands it. Never paste PII/secrets into incident tickets when sharing diffs.
 
-## 5. SMC: rollback máy chủ khác rollback cơ sở dữ liệu
+## 5. SMC: Server Rollback Differs from Database Rollback
 
-**Server Migration Center (SMC)** dùng cho việc chuyển OS/server từ vật lý, VM hoặc cloud khác sang ECS image/instance. Theo tài liệu SMC (2026), luồng thường là full migration trước, sau đó chạy incremental ở khoảng thời gian cấu hình để tạo custom image mới hoặc cập nhật migration target.
+**Server Migration Center (SMC)** moves OS/servers from physical machines, VMs, or other clouds into ECS images/instances. Per SMC docs (2026), the flow usually runs full migration first, then scheduled incremental syncs creating updated custom images or updating the migration target.
 
-### 5.1. Checklist khi đổi server từ nguồn cũ sang ECS
+### 5.1. Checklist When Moving Servers from Legacy to ECS
 
-1. **Giữ source server nguyên trạng** trong rollback window; chưa release IP, license hoặc system disks.
-2. Chạy full migration và tạo ECS image/instance test để xác minh OS boot, services, JVM flags, certificate store, environment variables, cron/agent và security controls.
-3. Nếu dùng incremental migration, lên lịch đồng bộ định kỳ; mỗi lần đồng bộ tạo điểm ảnh phù hợp. Dữ liệu sinh trong khi incremental đang chạy có thể cần **lần đồng bộ kế tiếp**.
-4. Trước final cutover, dừng **writers và services trên source server**, chạy **lần incremental cuối** đúng cách; đợi SMC `Completed` và kiểm tra toàn vẹn filesystem/app.
-5. Tạo ECS đích từ image cuối, kiểm tra VPC/VSwitch/Security Group, địa chỉ IP, route, ALB health, TLS, external connectivity và startup behavior.
-6. Chuyển traffic khi app mới đã Ready, đồng thời theo dõi data plane có DB/queue riêng; SMC **không phải** reverse replication cho RDS.
-7. Khi rollback, đưa traffic về source server đã giữ, nhưng phải giải quyết những dữ liệu và side effects **được sinh ở ECS mới** theo từng hệ thống.
+1. **Keep the source server intact** during the rollback window; do not release IPs, licenses, or system disks yet.
+2. Run full migration and launch a test ECS image/instance to verify OS boot, services, JVM flags, certificate stores, env vars, cron/agents, and security controls.
+3. If using incremental migration, schedule periodic syncs creating point-in-time images. Data created mid-sync may wait until the **next sync cycle**.
+4. Before final cutover, stop **writers and services on the source server** and run the **final incremental sync** properly; wait for SMC `Completed` and verify filesystem/app integrity.
+5. Launch the target ECS from the final image; check VPC/vSwitch/Security Groups, IPs, routes, ALB health, TLS, external connectivity, and startup behavior.
+6. Shift traffic once the new app is Ready while managing any separate DB/queue data plane; SMC is **not** reverse replication for RDS.
+7. On rollback, return traffic to the preserved source server, while explicitly reconciling data and side effects **created on the new ECS** per system.
 
-**Giới hạn quan trọng:** SMC incremental migration **không tự đồng bộ ngược** trạng thái mới trên ECS về server nguồn. Mỗi lần incremental từ nguồn tạo image mới; khi hoàn tất incremental job, tác vụ đã được final và không tự tiếp tục. Tài liệu cũng hướng dẫn xác minh image bằng tạo instance và, khi hỗ trợ, dùng OOS template `ACS-SMC-CreateAndVerifyInstance` để xác minh khả năng khởi động. `Migration Completed` không có nghĩa mọi service business đều healthy.
+**Important limitation:** SMC incremental migration **does not sync new state backward** from ECS to the source server. Each incremental run from source produces a new image; once you finalize the incremental job, it closes and cannot resume. Docs also note verifying images by launching instances and, where supported, using OOS template `ACS-SMC-CreateAndVerifyInstance` to test boot. `Migration Completed` does not mean every business service is healthy.
 
-### 5.2. IP, DNS và identity thay đổi sau migration
+### 5.2. IP, DNS, and Identity Changes Post-Migration
 
-- IP công khai của máy đích có thể khác; các hệ thống hardcode IP, firewall allowlists và đối tác dùng callback cần được cập nhật hoặc có lớp ALB/DNS trung gian.
-- Private IP có thể được chọn theo khả năng VPC/ENI nhưng không mặc định giữ nguyên từ mạng on-prem; **trùng dải IP** qua VPN/Express Connect có thể gây routing ambiguity.
-- Machine hostname, instance ID, hardware-bound license, Windows activation, OS agent và certificate trust cần được kiểm tra.
-- Không copy AccessKey/SSH private key/secret đã hết hạn từ source image rồi mặc định là an toàn; tạo least-privilege RAM roles trên ECS và rotation theo policy.
-- Hệ thống cũ phải giữ read-only/maintenance sau cutover để không phát sinh **split writer** với ECS mới, nhất là khi app có local state hoặc cron.
+- Target public IPs may change; hardcoded IPs, firewall allowlists, and partner callbacks must update or sit behind ALB/DNS.
+- Private IPs are assigned within VPC/ENI rules and do not carry over automatically from on-prem; **overlapping CIDRs** over VPN/Express Connect cause routing ambiguity.
+- Machine hostnames, instance IDs, hardware-bound licenses, Windows activation, OS agents, and cert trusts must be checked.
+- Never copy expired AccessKeys/SSH private keys/secrets from source images assuming safety; attach least-privilege RAM roles on ECS and rotate per policy.
+- Keep the old system read-only/maintenance post-cutover so it never causes **split writers** with the new ECS, especially for stateful apps or cron jobs.
 
-### 5.3. Không vội xóa tài nguyên trung gian SMC
+### 5.3. Do Not Rashly Delete SMC Intermediate Resources
 
-SMC có thể tạo intermediate pay-as-you-go instance hoặc `SMC_Temp_Disk` để thực hiện migration. Theo tài liệu, sau khi migration thành công tài nguyên trung gian thường được tự giải phóng; nếu migration **lỗi**, một số resource có thể tồn tại và tiếp tục tính phí.
+SMC may spin up temporary pay-as-you-go intermediate instances or `SMC_Temp_Disk`. Per docs, intermediate resources are usually auto-released on success, whereas on **failure**, some resources may linger and keep accruing fees.
 
-Do đó, khi dọn chi phí hãy phân biệt:
+When cleaning up costs, distinguish:
 
-- **Tài nguyên trung gian thực sự không còn được tác vụ dùng** và được owner duyệt.
-- **ECS image/snapshot dùng để xác minh/rollback** cần giữ theo retention cho đến khi migration được nghiệm thu.
-- **Server nguồn cũ** chưa được phép decommission nếu vẫn là đường rollback hoặc chứa dữ liệu/bản quyền/bằng chứng cần giữ.
+- **Intermediate resources truly unused by active tasks** and approved by owners.
+- **ECS images/snapshots used for verification/rollback** kept per retention until migration sign-off.
+- **Old source servers** prohibited from decommissioning while serving as rollback paths or holding required data/licenses/evidence.
 
-Không chạy script “xóa mọi ECS có tên SMC” hoặc xóa snapshot bằng pattern khi chưa kiểm tra resource ID, task status, owner và dữ liệu.
+Never run scripts like "delete every ECS named SMC" or wildcard snapshot deletes without checking resource IDs, task statuses, owners, and data.
 
-## 6. Chuyển traffic an toàn: DNS, GTM, ALB, session và kết nối cũ
+## 6. Safe Traffic Switching: DNS, GTM, ALB, Sessions, and Stale Connections
 
-### 6.1. DNS không phải công tắc toàn mạng tức thời
+### 6.1. DNS Is Not an Instant Global Switch
 
-Khi đổi bản ghi A/CNAME sang ALB/EIP mới, client vẫn có thể giữ IP cũ do:
+After changing A/CNAME records to the new ALB/EIP, clients can still hit the old IP because:
 
-- Recursive DNS resolver, hệ điều hành, browser hoặc thư viện đã cache bản ghi.
-- TTL không được mọi resolver tôn trọng chính xác; có nơi cache lâu hơn.
-- Các kết nối HTTP keep-alive/WebSocket, mobile app hoặc proxy chưa đóng.
-- Hệ thống đối tác hardcode IP hoặc cache endpoint từ config cũ.
-- DNS private zone hoặc service discovery nội bộ có cấu hình khác DNS public.
+- Recursive resolvers, OSes, browsers, or libraries cached the record.
+- Not all resolvers obey TTL strictly; some cache longer.
+- Open HTTP keep-alive/WebSocket connections, mobile apps, or proxies stay connected.
+- Partner systems hardcode IPs or cache endpoints from static config.
+- Private DNS zones or internal service discovery differ from public DNS.
 
-Vì vậy, **rollback DNS chỉ giúp các kết nối và truy vấn tên miền sau đó thay đổi dần**, không ngăn ngay request tới backend Alibaba Cloud. Hai môi trường phải có cách **không nhận đồng thời writes** trong giai đoạn chuyển tiếp.
+Hence **DNS rollback only shifts subsequent DNS lookups and new connections gradually**—it does not instantly block requests from hitting the Alibaba Cloud backend. Both environments need safeguards against **concurrent writes** during transition.
 
-Đối với Alibaba Cloud, **Global Traffic Manager (GTM)** hoạt động ở cấp DNS và có health check/failover. Nó không phải reverse proxy cho từng HTTP request như ALB. Tài liệu GTM nhấn mạnh **không cam kết thời gian chuyển đổi trên toàn Internet**, vì ISP/resolver cache khác nhau. Thiết kế rollback không được giả định “TTL 60 giây thì sau đúng 60 giây không còn ai đến hệ thống mới”.
+Alibaba Cloud **Global Traffic Manager (GTM)** operates at the DNS layer with health checks/failover, not as a per-request HTTP reverse proxy like ALB. GTM docs stress **no guaranteed global switchover time**, because ISP/resolver caching varies. Rollback designs must never assume "60s TTL means zero traffic hits the new system after 60 seconds."
 
-### 6.2. Lớp route và nguyên tắc single writer
+### 6.2. Routing Layer and Single-Writer Principle
 
 ~~~mermaid
 flowchart TD
@@ -374,259 +374,259 @@ flowchart TD
   K --> L[Switch back to old writer]
 ~~~
 
-Trong cutover:
+During cutover:
 
-1. Giảm TTL trước maintenance **theo chính sách và giới hạn của DNS provider**, nhưng **không đặt giả định propagation tức thời**.
-2. Chuẩn bị old và new endpoints, certificate/cipher, hostname, callback allowlist, WAF/SG, health checks, private routes và load balancer capacity.
-3. Với API ghi, xác định **single writer** ở application/DB layer; có thể để backend cũ trả 503/maintenance/read-only sau khi chuyển nguồn, thay vì phục vụ writes không kiểm soát.
-4. Chuyển từng nhóm traffic nếu có bộ định tuyến thực sự hỗ trợ **weighted routing** và dữ liệu ghi dùng một nguồn thống nhất. Nếu không, dùng cutover maintenance toàn bộ thay vì tạo dữ liệu lệch.
-5. Theo dõi ingress logs của **cả hai** môi trường ít nhất qua thời gian cache/kết nối dự kiến; đừng ngừng old LB ngay sau khi thay DNS.
-6. Khi rollback, **đóng writes đích, đồng bộ ngược và đối soát** trước rồi mới cho old app ghi. GTM failover chỉ giải quyết route, không có thao tác DB transaction.
+1. Lower TTL ahead of maintenance **within your DNS provider's rules/limits**, without assuming instant propagation.
+2. Prepare old and new endpoints, certificates/ciphers, hostnames, callback allowlists, WAF/SG, health checks, private routes, and LB capacity.
+3. For write APIs, enforce a **single writer** at app/DB layers; let the old backend return 503/maintenance/read-only after switching rather than accepting uncontrolled writes.
+4. Shift cohorts gradually only if your router supports true **weighted routing** backed by one unified data writer. Otherwise use a full maintenance cutover to avoid split data.
+5. Watch ingress logs on **both** environments at least through expected cache/connection lifetimes; never kill the old LB right after editing DNS.
+6. On rollback, **freeze target writes, reverse sync, and reconcile** before letting the old app write again. GTM failover only moves routing—it performs zero DB transactions.
 
-### 6.3. Session, cookies và token
+### 6.3. Sessions, Cookies, and Tokens
 
-- Nếu session lưu trong memory của old app, cutover có thể làm người dùng mất phiên. Chọn externalized session store hoặc yêu cầu login lại theo trải nghiệm đã phê duyệt.
-- Verify cùng domain cookie attributes, JWT signing keys/rotation, CSRF, OAuth redirect URIs và TLS cert ở đích. Việc copy secret sang môi trường mới phải đúng bảo mật, không mở rộng quyền tùy tiện.
-- Với sticky sessions và long-lived WebSockets, có chiến lược drain hoặc reconnect; sau rollback vẫn có thể có client nối vào ALB mới.
-- External integrations (payment callback, webhook, SMTP, identity provider) có thể tiếp tục gọi endpoint đã đăng ký từ trước; cần điều phối đường gọi, dedup IDs và audit.
+- If sessions live in old app memory, cutover logs users out. Adopt an externalized session store or plan user re-login per UX approval.
+- Verify shared cookie domain attributes, JWT signing keys/rotation, CSRF, OAuth redirect URIs, and target TLS certs. Transfer secrets securely without broadening access.
+- For sticky sessions and long-lived WebSockets, design draining or reconnection; after rollback, some clients may still hit the new ALB.
+- External integrations (payment callbacks, webhooks, SMTP, IdPs) may keep calling pre-registered endpoints; coordinate routing, dedup IDs, and auditing.
 
-## 7. Rollback dữ liệu OSS, file và cache
+## 7. Rolling Back OSS, Files, and Caches
 
-Đưa file lên **Object Storage Service (OSS)** có thể sử dụng công cụ copy/migration và delta sync; tuy nhiên **đổi tên miền quay về file server cũ không chuyển các object mới** được upload tại OSS sau cutover.
+Moving files to **Object Storage Service (OSS)** can use copy/migration tools and delta syncs; however, **reverting DNS to the old file server does not copy back objects newly uploaded to OSS post-cutover**.
 
-### 7.1. Xác định semantics của object
+### 7.1. Defining Object Semantics
 
-| Loại dữ liệu | Sau cutover | Rollback cần làm gì? |
+| Data Type | Post-Cutover | What Rollback Must Do |
 |---|---|---|
-| Ảnh/tài liệu bất biến (append-only) | Object mới có thể chỉ tồn tại ở OSS. | Dùng manifest object keys/checksums để copy ngược hoặc cung cấp đường đọc tạm từ OSS. |
-| File ghi đè cùng key | Nhiều version hoặc lần cập nhật gần nhất có thể chỉ ở OSS. | Chọn source of truth và version đúng, không overwrite bằng bản cũ. |
-| Delete operations | File đã bị xóa tại đích nhưng nguồn cũ vẫn có. | Quy định tombstone/manifest deletion, phân biệt restore và rollback nghiệp vụ. |
-| Object metadata | Content-Type, ACL, tags, encryption headers, storage class có thể khác. | So sánh metadata và quyền truy cập, không chỉ checksum bytes. |
-| Multipart uploads đang dở | Có nhiều phần chưa hoàn tất hoặc object chưa visible đúng kỳ vọng. | Drain upload, kiểm tra completion/abort theo policy; không xóa nhầm object hợp lệ. |
-| Signed URLs/ACL | URL cũ hoặc signed URL từ OSS còn tồn tại. | Kiểm soát thời hạn sử dụng, CORS, bucket policy, CDN cache và các đường truy cập. |
+| Immutable images/docs (append-only) | New objects may exist only in OSS. | Use object key/checksum manifests to copy back or offer temporary OSS read fallback. |
+| Overwritten files at same key | Newer versions/updates may exist only in OSS. | Pick authoritative source and version; never overwrite with stale copies. |
+| Delete operations | Files deleted at target still exist at source. | Define deletion tombstones/manifests; distinguish restore from business rollback. |
+| Object metadata | `Content-Type`, ACLs, tags, encryption headers, storage classes can differ. | Compare metadata and access permissions, not just byte checksums. |
+| In-flight multipart uploads | Uncompleted parts or objects not yet visible as expected. | Drain uploads, complete/abort per policy; avoid deleting valid objects. |
+| Signed URLs/ACLs | Old URLs or OSS signed URLs still circulating. | Control expirations, CORS, bucket policies, CDN caches, and access paths. |
 
-**Đề xuất:** trước cutover tạo **manifest** gồm object key (có che PII nếu cần), size, checksum/digest có thể xác minh, metadata cần thiết và last successful transfer. Sau cutover ghi nhận **new/modified/deleted objects** riêng. Khi rollback, đối soát những thay đổi đó trước khi cho old service nhận writes.
+**Recommendation:** before cutover, build a **manifest** with object keys (redacting PII if needed), sizes, verifiable checksums/digests, essential metadata, and last successful transfer. Post-cutover, track **new/modified/deleted objects** separately. On rollback, reconcile those changes before letting the old service write again.
 
-Đừng xem `ETag` là SHA-256 nội dung trong mọi trường hợp: multipart upload và chế độ encryption có thể khiến ý nghĩa ETag khác với digest đơn giản. Với dữ liệu cần tính toàn vẹn, tạo/kiểm tra checksum theo phương án được OSS và ứng dụng hỗ trợ.
+Never assume `ETag` equals content SHA-256 in every case: multipart uploads and encryption modes change ETag meaning. For critical integrity, compute/verify checksums supported by OSS and your app.
 
-### 7.2. Object storage không có transaction chung với RDS
+### 7.2. Object Storage Does Not Share Transactions with RDS
 
-Giả sử mỗi đơn hàng có một record trong RDS và một PDF hóa đơn trong OSS:
+Suppose every order has an RDS record and an OSS PDF invoice:
 
-1. DB đích lưu `invoice_id=INV-001`.
-2. OSS lưu `invoices/INV-001.pdf`.
-3. Rollback RDS về nguồn cũ nhưng quên copy file.
-4. API nguồn trả record hóa đơn nhưng người dùng nhận 404 khi tải file.
+1. Target DB saves `invoice_id=INV-001`.
+2. OSS saves `invoices/INV-001.pdf`.
+3. You roll back RDS to source but forget to copy the file back.
+4. The source API returns the invoice record, while the user hits 404 downloading the PDF.
 
-Đây là **cross-system inconsistency**. Vì không có giao dịch nguyên tử RDS↔OSS mặc định, cần:
+This is **cross-system inconsistency**. Because RDS and OSS lack built-in cross-service atomic transactions, implement:
 
-- Một operation ID/business key ổn định cho cả record và object.
-- Outbox/job log ghi nhận side effect đã thành công và object key/version.
-- Các bước reconcile trước/ sau cutback; nếu không thể copy ngay, sử dụng một đọc-hai-nguồn (read fallback) có hạn định và bảo mật, có owner rõ.
-- Kiểm thử checksum và quyền đọc bằng identity cũ/mới; không cấp `public-read` chỉ để vượt qua lỗi 403.
+- A stable operation ID/business key linking record and object.
+- Outbox/job logs recording successful side effects and object keys/versions.
+- Reconciliation steps before/after cutback; if immediate copy-back is impossible, use a time-bound, secured read fallback with clear ownership.
+- Checksum and read-permission tests under both old/new identities; never grant `public-read` just to bypass 403 errors.
 
-### 7.3. Cache và search index
+### 7.3. Caches and Search Indexes
 
-Redis/cache có thể được xây lại từ source of truth nếu mất cache là chấp nhận được. Nhưng một số hệ thống lưu session, idempotency key, rate-limit state hoặc workflow token trong Redis; xóa hoặc flush toàn bộ cache để rollback có thể gây **duplicate payment**, logout hàng loạt hoặc mất trạng thái job.
+Redis/caches can rebuild from the source of truth if cache misses are tolerable. However, some systems store sessions, idempotency keys, rate-limit counters, or workflow tokens in Redis; flushing all caches during rollback can cause **duplicate payments**, mass logouts, or lost job states.
 
-Search index/analytics có thể tái tạo sau cutback từ DB, song phải ghi rõ thời gian phục hồi và khả năng mất tính cập nhật. Không dùng search index như nguồn xác nhận dữ liệu giao dịch chính.
+Search indexes/analytics can rebuild from the DB after cutback, though recovery time and staleness must be documented. Never treat search indexes as the primary transactional source of truth.
 
-## 8. Rollback event-driven workflows và tác động bên ngoài
+## 8. Rolling Back Event-Driven Workflows and External Side Effects
 
-Khi hệ thống dùng ApsaraMQ for RocketMQ, Kafka, EventBridge, Function Compute hoặc cron jobs, **tác vụ có thể tiếp tục xử lý ngay cả khi route HTTP đã được trả về nguồn cũ**.
+With ApsaraMQ for RocketMQ, Kafka, EventBridge, Function Compute, or cron jobs, **background tasks can keep executing even after HTTP routing reverts to the old system**.
 
-### 8.1. Các lớp trạng thái khác nhau
+### 8.1. Distinct State Layers
 
-- **Accepted:** API đã nhận request nhưng job chưa hoàn tất.
-- **Committed:** DB transaction hoặc outbox đã ghi thành công.
-- **Published:** event đã được gửi vào queue.
-- **Consumed:** worker đã nhận message; chưa chắc side effect hoàn thành.
-- **Completed externally:** bên thứ ba đã charge thẻ, gửi email, tạo vận đơn hoặc hóa đơn.
-- **Acknowledged:** broker nhận ack; điều này phụ thuộc semantics của consumer.
+- **Accepted:** API accepted the request, job unfinished.
+- **Committed:** DB transaction or outbox persisted successfully.
+- **Published:** event pushed to queue.
+- **Consumed:** worker received message; side effect may still be incomplete.
+- **Completed externally:** third party charged card, sent email, created shipment or invoice.
+- **Acknowledged:** broker received ack; guarantees depend on consumer semantics.
 
-Rollback phải biết trạng thái ở **từng lớp**. Một 504 không chứng minh DB chưa commit; một message đã ack không có nghĩa email chưa được gửi, và một payment đã capture không thể đảo bằng cách khôi phục MySQL cũ.
+Rollback must account for state at **every layer**. An HTTP 504 does not prove DB rolled back; an acked message does not mean email was not sent; a captured payment cannot be reversed by restoring an old MySQL dump.
 
-### 8.2. Quy tắc chuyển ownership của queue
+### 8.2. Queue Ownership Handoff Rules
 
-1. Xác định nhóm consumer active, group IDs, subscription, offset/checkpoint và idempotency strategy.
-2. Tạm dừng producers/consumers ở môi trường cũ trước cutover; kiểm tra backlog/queue TTL và DLQ.
-3. Chọn nơi xử lý message chủ đạo sau cutover. Không để hai nhóm worker cũ/mới cùng xử lý event có thể gây side effect trùng khi chưa được thiết kế.
-4. Mỗi business event phải có `event_id` hoặc idempotency key được lưu bền vững; consumer cần dedup trong phạm vi semantics thực tế.
-5. Khi rollback, tạm dừng consumer ở đích, ghi checkpoint, đối soát events đã xử lý và chuyển quyền consumer về nguồn.
-6. Replay chỉ những events còn thiếu, có kiểm soát tốc độ và loại side effect; tránh replay toàn bộ DLQ một cách mù quáng.
+1. Identify active consumer groups, group IDs, subscriptions, offsets/checkpoints, and idempotency strategies.
+2. Pause producers/consumers in the old environment before cutover; check backlogs/queue TTLs and DLQs.
+3. Designate one primary message processor post-cutover. Never let old and new workers compete on events with side effects unless designed for it.
+4. Every business event needs a durable `event_id` or idempotency key; consumers must deduplicate within real delivery semantics.
+5. On rollback, pause target consumers, record checkpoints, reconcile processed events, and transfer consumer authority back to source.
+6. Replay only missing events with rate and side-effect controls; avoid blindly replaying an entire DLQ.
 
-### 8.3. Payment và các giao dịch không thể “undo”
+### 8.3. Payments and Irreversible Transactions
 
-Ví dụ order đã được tạo tại RDS đích và charge ở payment provider. Sau rollback, old DB chưa có order nhưng provider đã ghi charge. Nếu ứng dụng cũ retry charge, khách hàng bị trừ tiền hai lần.
+Suppose an order was created in target RDS and charged at the payment provider. After rollback, the old DB lacks that order while the provider already recorded the charge. If the old app retries charging, the customer is billed twice.
 
-**Đường xử lý đúng:**
-- Query payment provider bằng **stable idempotency key/transaction ID** để biết trạng thái cuối.
-- Import hoặc reconcile order và payment record ở DB phục hồi, bảo đảm ID không collision.
-- Nếu buộc phải hoàn tiền, thực hiện **business compensation** có approval/audit; không gọi là DB rollback.
-- Không tự giả định quyền replay các giao dịch nhạy cảm; Security và Business/Data owner tham gia phê duyệt.
+**Correct handling:**
+- Query the payment provider using a **stable idempotency key/transaction ID** for final status.
+- Import or reconcile order and payment records into the restored DB without ID collisions.
+- If a refund is mandatory, execute **business compensation** with approvals/audits; do not call it a DB rollback.
+- Never assume authority to replay sensitive transactions unilaterally; Security and Business/Data owners participate in approval.
 
-## 9. Runbook rollback theo mốc thời gian
+## 9. Timeline-Based Rollback Runbooks
 
-### 9.1. T0: thất bại trước khi traffic chuyển sang đích
+### 9.1. T0: Failure Before Traffic Shifts to Target
 
-**Tình huống:** SMC image không boot, DTS replication lag lớn, ALB health check fail hoặc app chưa kết nối được RDS; người dùng vẫn đang dùng hệ thống cũ.
+**Scenario:** SMC image fails to boot, DTS replication lag is high, ALB health checks fail, or app cannot connect to RDS; users are still served by the old system.
 
-1. **NO-GO:** không đổi DNS/ALB.
-2. Giữ source writer và queue consumers cũ hoạt động.
-3. Lưu bằng chứng task IDs, error codes, logs, source/target timestamps.
-4. Sửa lỗi ở đích trong lab hoặc staging, chạy lại backup/migration delta khi hợp lệ.
-5. Không cần “rollback dữ liệu đích” nếu đích chưa được phép nhận business writes; dọn tài nguyên thử nghiệm theo quy trình, bảo vệ các backup cần thiết.
-6. Lên lại maintenance window và báo stakeholder.
+1. **NO-GO:** do not touch DNS/ALB.
+2. Keep source writer and old queue consumers running.
+3. Preserve evidence: task IDs, error codes, logs, source/target timestamps.
+4. Fix target errors in lab or staging; rerun backups/delta migrations as appropriate.
+5. No "target data rollback" is needed if target never accepted business writes; clean test resources per procedure while protecting required backups.
+6. Reschedule maintenance window and inform stakeholders.
 
-**Success:** source service không bị ảnh hưởng, no duplicate writes, monitoring và backup đều khỏe.
+**Success:** source service undisturbed, zero duplicate writes, monitoring and backups healthy.
 
-### 9.2. T1: đã khóa writes nguồn nhưng chưa mở writes đích
+### 9.2. T1: Source Writes Frozen, Target Writes Not Yet Opened
 
-**Tình huống:** business ở maintenance, final DTS/SMC chưa hoàn tất hoặc target smoke test fail; chưa có user writes trên RDS đích.
+**Scenario:** business is in maintenance, final DTS/SMC stalls, or target smoke tests fail; target RDS has zero user writes.
 
-1. IC tuyên bố **abort cutover**.
-2. Xác minh mọi writers tới nguồn vẫn đang bị chặn trong thời gian đối soát.
-3. Nếu chưa có ghi mới tại đích, khôi phục source writer/service theo trạng thái đã biết tốt; không resume DTS task đã pause khi việc này trái quy trình đã áp dụng.
-4. Trả traffic về source và mở writes đúng một phía; kiểm tra synthetic/order/payment.
-5. Ghi độ dài downtime và dữ liệu test đã ghi ở đích, bảo đảm không có test record ảnh hưởng production.
-6. Xử lý DTS/SMC task state sau khi xác nhận service nguồn ổn định.
+1. IC declares **abort cutover**.
+2. Confirm all source writers remain blocked during verification.
+3. With zero new target writes, restore source writers/services to their known-good state; never resume a paused DTS task if it violates the active procedure.
+4. Return traffic to source and open writes on one side only; run synthetic/order/payment checks.
+5. Record outage length and any test records written at target, ensuring test records never pollute production.
+6. Clean up or reset DTS/SMC task states once the source service stabilizes.
 
-**Success:** source là writer duy nhất, dữ liệu không bị bỏ qua và RPO đạt mục tiêu.
+**Success:** source is sole writer, zero dropped data, RPO met.
 
-### 9.3. T2: traffic mới đã ghi vào RDS/OSS đích
+### 9.3. T2: New Traffic Already Wrote to Target RDS/OSS
 
-**Tình huống:** user requests đã hoàn tất ở Alibaba Cloud, rồi p99 latency hoặc payment error vượt ngưỡng.
+**Scenario:** user requests completed on Alibaba Cloud, then p99 latency or payment errors breach thresholds.
 
-1. Kích hoạt incident/rollback gate; **freeze writers ở đích trước**.
-2. Dừng queue consumers/cron phát sinh nghiệp vụ mới, chờ in-flight transactions hoàn tất có kiểm soát.
-3. DBA xác minh reverse CDC lag, conflict và điểm commit; Data owner đối soát DB, OSS, queue và các side effects bên thứ ba.
-4. Nếu reverse an toàn: chờ lag ổn định, xác nhận rows/keysets/tổng tiền và các sự kiện chưa xử lý; chỉ sau đó chuyển old service về write mode.
-5. Chuyển traffic về source, giữ target ở maintenance/read-only để những client còn cache IP mới **không ghi lại RDS đích**.
-6. Đo synthetic, 5xx, p95/p99, database write rates, event consumer lag và payment reconciliation.
-7. Nếu reverse không hoàn tất trong RTO: IC cân nhắc **roll-forward** bằng giảm tải/sửa issue tại đích hoặc **degraded mode**; không âm thầm bỏ dữ liệu.
+1. Trigger incident/rollback gate; **freeze target writes first**.
+2. Stop business-mutating queue consumers/cron and let in-flight transactions drain cleanly.
+3. DBAs verify reverse CDC lag, conflicts, and commit points; Data owners reconcile DB, OSS, queues, and third-party side effects.
+4. If reverse sync is safe: wait for stable lag, verify row counts/keysets/financial totals and unprocessed events; only then re-enable write mode on the old service.
+5. Revert traffic to source while keeping target in maintenance/read-only so clients caching the new IP **cannot write back into target RDS**.
+6. Measure synthetics, 5xx, p95/p99, DB write rates, consumer lag, and payment reconciliation.
+7. If reverse sync cannot finish within RTO: IC evaluates **roll-forward** (shed load/fix target) or **degraded mode**; never silently drop data.
 
-**Success:** user-visible service phục hồi, không chênh đơn hàng, không double charge, logs và monitoring phản ánh đúng writer.
+**Success:** user-visible service restored, zero order discrepancies, zero double charges, logs and metrics reflect the true writer.
 
-### 9.4. T3: đã nghiệm thu di chuyển nhưng chưa decommission source
+### 9.4. T3: Migration Accepted, Source Not Yet Decommissioned
 
-Nếu phát hiện vấn đề muộn trong observation window, **không hứa rollback nhanh như T1**. Kiểm tra reverse CDC còn chạy không, source schema có theo kịp không, đã rotate credentials hay chuyển callback chưa, backup points và RPO. Sau một thời gian, ưu tiên **fix forward** có kiểm soát nếu rollback mất dữ liệu hoặc tốn hơn việc sửa tại đích.
+If issues appear late in the observation window, **do not promise a quick T1-style rollback**. Check whether reverse CDC is still running, whether source schema stayed compatible, whether credentials or callbacks were rotated, plus backup points and RPO. After enough time elapses, favor controlled **fix-forward** if rolling back loses data or costs more than fixing at target.
 
-### 9.5. T4: source đã decommission
+### 9.5. T4: Source Already Decommissioned
 
-Lúc này hạ tầng cũ không còn là đường rollback hoạt động. Khi đích lỗi, sử dụng **Disaster Recovery/backup restore/runbook của Alibaba Cloud**, không gọi “rollback migration về source” nếu source đã xóa hoặc không thể khôi phục. Muốn quay về vị trí cũ cần dự án migrate ngược/rebuild với RTO mới và risk assessment.
+The old infrastructure is no longer an active rollback path. When the target fails, execute **Alibaba Cloud Disaster Recovery/backup restore/runbooks**—never call it "rolling back migration to source" once the source is deleted or unrecoverable. Returning to the old environment would require a full reverse migration/rebuild project with a new RTO and risk assessment.
 
-### 9.6. Bảng quyết định rollback hay roll-forward
+### 9.6. Rollback vs. Roll-Forward Decision Table
 
-| Điều kiện | Rollback hợp lý khi | Roll-forward hợp lý khi |
+| Condition | Rollback Makes Sense When | Roll-Forward Makes Sense When |
 |---|---|---|
-| Lỗi chỉ ở cấu hình/app | Version cũ tương thích dữ liệu và backout nhanh. | Có fix nhỏ đã thử; dữ liệu vẫn đúng. |
-| DTS reverse khỏe | Lag 0/within approved RPO, test reconciliation đạt. | Việc đổi traffic phức tạp hoặc mục tiêu vẫn có thể khắc phục tại đích. |
-| Đích có giao dịch tài chính | Đã đối soát ID/side effects, không mất dữ liệu. | Không có đường hoàn nguyên an toàn mà sửa lỗi tại đích ít rủi ro hơn. |
-| Nguồn cũ không còn cập nhật security | Vẫn isolated và đủ điều kiện phục vụ ngắn hạn theo approval. | Nguồn cũ quá rủi ro hoặc không đáp ứng compliance. |
-| Sắp hết RTO | Rollback đã diễn tập và có đủ bằng chứng để hoàn tất. | Roll-forward/degraded mode có đường phục hồi nhanh hơn, ít mất dữ liệu hơn. |
-| Nguồn đã decommission | Không phải lựa chọn. | Restore DR/roll-forward với hệ thống đích hoặc dự phòng. |
+| Config/app-only bug | Old version is data-compatible and fast to restore. | Small tested fix exists; data remains valid. |
+| Healthy reverse DTS | Lag 0 / within approved RPO, reconciliation tests pass. | Shifting traffic is complex or fix at target is straightforward. |
+| Financial transactions at target | IDs/side effects reconciled, zero data loss. | No safe reversal path and fixing at target carries lower risk. |
+| Old source lacks security patches | Still isolated and approved for short-term serving. | Old source too exposed or fails compliance. |
+| RTO nearly exhausted | Rollback rehearsed with clear proof it finishes in time. | Roll-forward/degraded mode recovers faster with less data loss. |
+| Source already decommissioned | Not an option. | Restore DR/roll forward on target or standby. |
 
-Không phải mọi incident đều có câu trả lời duy nhất. Hãy báo **RPO thực tế, mất dữ liệu dự kiến, thời gian phục hồi và rủi ro bảo mật** cho người có quyền quyết định.
+Not every incident has a single clear answer. Report **realized RPO, projected data loss, recovery time, and security risk** to authorized decision-makers.
 
-## 10. Ngừng hạ tầng cũ: từ quan sát đến giải phóng có kiểm soát
+## 10. Legacy Decommissioning: From Observation to Controlled Disposal
 
-**Decommission không phải một lệnh `delete`.** Một máy chủ cũ có thể đồng thời là DNS target dự phòng, license server, nơi lưu log audit, đích backup, client DB của đối tác và kênh điều khiển migration. Xóa máy khi chưa kiểm kê các vai trò đó có thể gây sự cố muộn hơn nhiều ngày.
+**Decommissioning is not a single `delete` command.** An old server might simultaneously act as a fallback DNS target, license server, audit log store, backup target, partner DB client, and migration control host. Deleting machines without inventorying those roles causes delayed outages days later.
 
-### 10.1. Bốn giai đoạn decommission
+### 10.1. Four Phases of Decommissioning
 
 ~~~mermaid
 flowchart TD
   A[Cutover accepted] --> B[1. Observation / probation]
-  B --> C{SLO và data reconciliation đạt?}
-  C -->|Không| B
-  C -->|Có| D[2. Quarantine: chặn writes và inbound cũ]
-  D --> E{Không còn dependency và restore/DR OK?}
-  E -->|Không| F[Giữ cô lập, sửa dependency]
+  B --> C{SLO and data reconciliation pass?}
+  C -->|No| B
+  C -->|Yes| D[2. Quarantine: block old writes and inbound traffic]
+  D --> E{No remaining dependencies and restore/DR OK?}
+  E -->|No| F[Keep isolated, fix dependencies]
   F --> E
-  E -->|Có| G[3. Archive / revoke / contract cleanup]
+  E -->|Yes| G[3. Archive / revoke / contract cleanup]
   G --> H{Owner + Security + Data approval?}
-  H -->|Không| G
-  H -->|Có| I[4. Release / dispose / verify]
-  I --> J[Kiểm tra billing, audit và inventory]
+  H -->|No| G
+  H -->|Yes| I[4. Release / dispose / verify]
+  I --> J[Verify billing, audit, and inventory]
 ~~~
 
 **Phase 1 — Observation window:**
-- Hệ thống mới là writer và nơi phục vụ chính; source app **không** nhận writes.
-- Theo dõi cả old/new traffic, logs, queue callbacks, cron, DTS reverse task, dữ liệu, độ trễ và chi phí.
-- Bảo tồn OS image, DB backup/recovery points, source credentials cần cho restore an toàn và network path theo runbook.
-- Mỗi ngày rà vấn đề phát sinh muộn: báo cáo tháng, batch payroll, email invoices, dashboard, đối tác chỉ gọi một lần/tuần.
-- Mốc kết thúc dựa trên **critical business cycles** và độ tin cậy đã đo, không dựa duy nhất “chạy được một ngày”.
+- New system is primary writer and server; source app accepts **zero** writes.
+- Monitor both old/new traffic, logs, queue callbacks, cron, reverse DTS, data, latency, and costs.
+- Preserve OS images, DB backups/recovery points, source credentials needed for safe restoration, and network paths per runbook.
+- Check daily for late-surfacing workloads: monthly reports, payroll batches, email invoices, dashboards, weekly partner calls.
+- Base closure on **critical business cycles** and measured reliability—never simply "ran fine for one day."
 
 **Phase 2 — Quarantine / isolation:**
-- Vô hiệu hóa **ứng dụng cũ ở lớp write**, chặn traffic bên ngoài không còn hợp lệ và rà rule DNS/ALB/VPN.
-- Giữ đường quản trị và backup/restore tối thiểu, cách ly theo network và RAM. Không chặn tất cả network rồi làm mất khả năng đọc/kiểm tra dữ liệu đã lưu.
-- Theo dõi access attempts vào endpoints cũ để tìm client bị bỏ sót; log IP/user-agent hoặc business identifier theo quy định dữ liệu.
-- Tắt scheduled tasks và queue consumers cũ, chứng minh không còn callback/write; kiểm tra các job chỉ chạy cuối tuần/cuối tháng.
-- Cấu hình cảnh báo nếu có cố gắng ghi vào DB nguồn từ identity không phải kênh migration được duyệt.
+- Disable **legacy apps at the write layer**, block invalid external traffic, and audit DNS/ALB/VPN rules.
+- Retain minimal admin and backup/restore paths, isolating via network and RAM. Never block all networking in ways that prevent reading/auditing archived data.
+- Monitor connection attempts to old endpoints to uncover forgotten clients; log IP/user-agent or business identifiers per data policy.
+- Disable legacy scheduled tasks and queue consumers, confirming zero remaining callbacks/writes; check weekend/month-end jobs.
+- Alert on any write attempts against the source DB from identities outside approved migration channels.
 
-**Phase 3 — Archive và revoke:**
-- Chốt retention, snapshot/backup hợp lệ và **thử restore** trong môi trường cách ly. Lưu manifest, checksum và ownership.
-- Xuất tài liệu cấu hình cần cho audit: IaC revisions, topology, firewall/DNS mappings, asset IDs, licenses, runbooks, incident timeline, DTS migration evidence.
-- Thu hồi API keys, IAM/RAM roles tạm, VPN credentials, SSH keys, backup job accounts và webhook/callback routes **sau khi** đường khôi phục mới đã được kiểm chứng.
-- Chuyển hoặc đóng hợp đồng/support/licensing/telecom sau khi kiểm tra phụ thuộc. Không ngừng subscription hoặc thay KMS key nếu dữ liệu archive vẫn cần giải mã.
-- Xác định yêu cầu xóa dữ liệu vật lý/log theo hợp đồng và quy định; có phương án chứng nhận hủy dữ liệu khi cần.
+**Phase 3 — Archive and revoke:**
+- Lock retention, valid snapshots/backups, and **test restoration** in an isolated environment. Save manifests, checksums, and ownership.
+- Export configuration records for audit: IaC revisions, topology, firewall/DNS mappings, asset IDs, licenses, runbooks, incident timelines, DTS migration evidence.
+- Revoke API keys, temporary IAM/RAM roles, VPN credentials, SSH keys, backup job accounts, and webhook/callback routes **after** new recovery paths are proven.
+- Transfer or close contracts/support/licensing/telecom after dependency checks. Never cancel subscriptions or alter KMS keys if archived data still needs decryption.
+- Define physical/log data destruction requirements per contract and regulation; obtain destruction certificates when required.
 
-**Phase 4 — Release và verify:**
-- Owner ký duyệt danh sách resource có thể giải phóng; tạo change có thời gian, phương án dừng và owner chịu trách nhiệm.
-- Xóa theo thứ tự phụ thuộc, **không** batch delete với wildcard. Chỉ xóa tài nguyên có ID đã xác minh và không còn retention/backup lock.
-- Với VM hoặc storage cũ, thực hiện wipe/secure disposal theo chuẩn và khả năng nền tảng/hợp đồng; với cloud service, dùng API lifecycle chính thức và bằng chứng giải phóng.
-- Xóa DNS records, firewall/SG/VPN/peering, certificates, secrets, IAM grants và monitoring rules **sau khi** chứng minh không còn route hợp lệ.
-- Kiểm tra billing, tài nguyên còn sót và dashboard inventory sau khi hoàn thành; ghi bằng chứng xóa/thu hồi và close change.
+**Phase 4 — Release and verify:**
+- Owners sign off on the exact list of releasable resource IDs; file a change ticket with timing, stop conditions, and accountable owner.
+- Delete in dependency order—**never** wildcard batch-delete. Delete only verified IDs free of retention/backup locks.
+- For VMs or old storage, execute wiping/secure disposal per standard and platform/contract capabilities; for cloud services, use official lifecycle APIs and capture release evidence.
+- Remove DNS records, firewall/SG/VPN/peering rules, certificates, secrets, IAM grants, and monitoring rules **after** proving no valid routes depend on them.
+- Verify billing, leftover resources, and inventory dashboards post-completion; log deletion/revocation evidence and close the change.
 
-### 10.2. Ma trận điều kiện cho từng loại tài sản
+### 10.2. Per-Asset Condition Matrix
 
-| Tài sản cũ | Trước khi ngừng | Trước khi xóa vĩnh viễn |
+| Legacy Asset | Before Disabling | Before Permanent Deletion |
 |---|---|---|
-| VM/physical server | Không còn request/session/cron; image hoặc backup được thử; service owner xác nhận. | Disk/state không còn nguồn duy nhất, license/hardware được thu hồi đúng quy trình. |
-| Database nguồn | App cũ read-only, reverse CDC đã hoàn tất/được kết thúc có chủ đích, checksum/trạng thái nghiệp vụ được đối soát. | RDS/target backup+PITR đã diễn tập, audit retention đạt, legal hold kiểm tra, data owner ký. |
-| File server/object source | Không còn upload/download cần thiết, manifest và delta copy được kiểm tra, signed URL/callback cũ đã hết hạn. | Archive đủ metadata/checksums, retention và yêu cầu xóa đã duyệt. |
-| Old DNS/LB | Endpoint mới healthy; domain, certificate, clients/ISPs và IP allowlists đã được đổi. | Không còn truy vấn/traffic chính đáng theo cửa sổ đã đặt, emergency path đã thay thế. |
-| Queue/broker | Producers/consumers đã chuyển, backlog/DLQ được xử lý, offsets/event IDs được lưu. | Không còn message cần replay hoặc điều tra, audit đã lưu. |
-| VPN/Express Connect/CEN route | Không còn dependency mạng hoặc backup/replication còn chạy. | Target network path dự phòng, logging và security controls không phụ thuộc đường cũ. |
-| IAM/Secrets | Không còn workload dùng credential cũ; đường break-glass mới hoạt động. | Credential/role được revoke, audit và key custody còn đủ cho archive. |
-| Monitoring/log agents | Quan sát đích đầy đủ, log source cần thiết đã tập trung theo retention. | Incident evidence và compliance log không bị xóa trái phép. |
-| Billing/contract/asset | Chi phí mới đã xác minh và owner nhận bàn giao. | Hợp đồng hết nghĩa vụ, không còn billed resource hoặc reserved commitment cần xử lý. |
+| VM/physical server | Zero active requests/sessions/cron; image or backup tested; service owner confirms. | Disks/state no longer sole source; licenses/hardware reclaimed properly. |
+| Source database | Old app read-only, reverse CDC finished/intentionally closed, checksums/business state reconciled. | Target RDS backup+PITR drilled, audit retention met, legal hold cleared, data owner signs. |
+| File server/object source | No needed uploads/downloads remain, manifests and delta copies verified, old signed URLs/callbacks expired. | Archive holds full metadata/checksums; retention and deletion requests approved. |
+| Old DNS/LB | New endpoint healthy; domains, certs, clients/ISPs, and IP allowlists updated. | Zero legitimate queries/traffic within window; emergency path replaced. |
+| Queues/brokers | Producers/consumers migrated, backlogs/DLQs cleared, offsets/event IDs archived. | Zero messages left to replay or investigate; audit saved. |
+| VPN/Express Connect/CEN routes | No network dependencies or backup/replication still traversing link. | Target network paths, redundancy, logging, and security controls independent of old link. |
+| IAM/Secrets | No workloads use old credentials; new break-glass paths tested. | Credentials/roles revoked; audit and key custody preserved for archives. |
+| Monitoring/log agents | Target observability complete; required source logs centralized per retention. | Incident evidence and compliance logs protected from unauthorized deletion. |
+| Billing/contracts/assets | New costs verified and handed over to owner. | Contractual obligations ended; no orphaned billed resources or unaddressed commitments. |
 
-### 10.3. Kiểm thử dependency còn sót bằng bằng chứng
+### 10.3. Proving No Leftover Dependencies with Evidence
 
-Một service còn sống không nhất thiết có người dùng. Ngược lại, không có request 24 giờ **không chứng minh** nó có thể xóa — nó có thể chỉ chạy vào ngày cuối tháng.
+A running service does not necessarily have users. Conversely, 24 hours with zero requests **does not prove it can be deleted**—it might run only on the last day of the month.
 
-Kết hợp:
+Combine:
 
-- **Network flows/DNS logs:** client còn truy cập IP/domain/port nguồn không, từ VPC/on-prem/đối tác nào; kiểm tra mức bao phủ của nguồn log.
-- **Application access logs và traces:** endpoint có traffic, batch/cron có job được bắt đầu; không log secret/PII thô.
-- **Database users/sessions:** principal nào còn kết nối nguồn, có writes không, DTS role còn hoạt động không.
-- **Queue metrics:** producer/consumer groups, oldest message age, DLQ counts, lag và job scheduling.
-- **Certificate, callback và integrations:** webhook đối tác, SSO redirect, firewall allowlist, ERP, payment callback, email gateway.
-- **CMDB/IaC và billing:** đối chiếu resource ID, tags và owner; phát hiện machines/disks/snapshots/network endpoints còn bị tính phí.
-- **Backup and restore:** restore drill thành công, encryption keys và IAM paths đủ sử dụng khi nguồn biến mất.
+- **Network flows/DNS logs:** are clients still hitting source IPs/domains/ports from VPC/on-prem/partners? Verify log source coverage.
+- **Application access logs and traces:** any endpoint traffic or scheduled batch/cron runs? Never log raw secrets/PII.
+- **Database users/sessions:** which principals still connect to source, any writes, is DTS role still active?
+- **Queue metrics:** producer/consumer groups, oldest message age, DLQ counts, lag, and job schedules.
+- **Certificates, callbacks, and integrations:** partner webhooks, SSO redirects, firewall allowlists, ERP, payment callbacks, email gateways.
+- **CMDB/IaC and billing:** reconcile resource IDs, tags, and owners; spot VMs/disks/snapshots/network endpoints still accruing charges.
+- **Backups and restores:** successful restore drills, encryption keys, and IAM paths verified independent of source.
 
-**Quy tắc:** yêu cầu **hai hoặc nhiều nguồn xác minh độc lập** khi một tài sản quan trọng sắp bị xóa. Nếu dữ liệu giám sát bị thiếu, **hoãn decommission**, không coi “không thấy log” là “không có dependency”.
+**Rule:** require **two or more independent verification sources** before deleting any critical asset. If monitoring data is missing, **postpone decommissioning** rather than treating "no logs seen" as "zero dependencies."
 
-## 11. Decommission và quản lý state trong IaC
+## 11. Decommissioning and State Management in IaC
 
-Trong hệ thống dùng Terraform/ROS/Ansible hoặc IaC nội bộ, dữ liệu source/target có thể được quản lý ở hai repository hoặc state. Rủi ro là pipeline còn chạy sau cutover sẽ **tạo lại hạ tầng cũ** hoặc hủy nhầm tài nguyên mới.
+With Terraform/ROS/Ansible or internal IaC, source and target state may live across two repositories or state files. A lingering pipeline running post-cutover could **recreate legacy infrastructure** or destroy new resources by mistake.
 
-### 11.1. Nguyên tắc change và state
+### 11.1. Change and State Principles
 
-1. **Inventory state:** xác định mỗi tài nguyên nguồn/đích thuộc Terraform workspace/state, ROS stack, CK infrastructure hay quản trị thủ công nào.
-2. **Tắt automation cũ theo source of truth:** disable legacy CI job, deployment schedules, autoscaling, health controllers và replication jobs khi đã đạt điều kiện, không xóa resource trước khi tắt controller.
-3. **Plan trước destroy:** xuất plan/changelog từ IaC và đối chiếu danh sách resource IDs với CMDB và approval. Với database/storage, xem delete protection và retention policy.
-4. **Khóa phiên apply:** tránh hai pipelines thay state hoặc một người sửa console trong lúc destroy. Với shared account, phân quyền theo environment/resource phù hợp.
-5. **Không dùng `terraform state rm` như một thao tác xóa cloud:** lệnh đó chỉ có thể bỏ mapping khỏi state; nếu không có kế hoạch, resource sẽ bị **orphaned**, vẫn phát sinh phí và mất owner.
-6. **Không dùng `terraform destroy` không lọc hoặc ROS stack delete** khi chưa xem thay đổi và deletion policies; có thể xóa cả network/shared services còn dùng bởi target.
-7. **Đóng hạ tầng nguồn bằng change ticket có danh sách cho phép**, xem trước loại tài nguyên nào sẽ bị xóa và các phụ thuộc.
-8. Sau khi dọn, chạy inventory/billing verification và đưa new platform vào governance/backup/security baseline.
+1. **Inventory state:** map every source/target resource to its Terraform workspace/state, ROS stack, CK infra, or manual management.
+2. **Disable old automation at source of truth:** disable legacy CI jobs, deployment schedules, autoscaling, health controllers, and replication jobs once eligible—never delete resources before disabling their controllers.
+3. **Plan before destroy:** export IaC plans/changelogs and cross-check resource IDs against CMDB and approvals. For databases/storage, verify deletion protection and retention policies.
+4. **Lock apply sessions:** prevent concurrent state edits or console tampering during destruction. Scope permissions by environment/resource in shared accounts.
+5. **Never use `terraform state rm` as a cloud deletion tool:** it only removes state tracking; without a plan, resources become **orphaned**, keep billing, and lose owners.
+6. **Never run unfiltered `terraform destroy` or ROS stack delete** without inspecting changes and deletion policies; shared networking/services used by target could be wiped.
+7. **Close legacy infra via change tickets with an explicit allowlist**, reviewing every resource type and dependency before removal.
+8. Post-cleanup, run inventory/billing checks and bring the new platform into baseline governance/backup/security compliance.
 
-### 11.2. Ví dụ inventory YAML
+### 11.2. Sample Inventory YAML
 
 ~~~yaml
-# Manifest quản trị mẫu, KHÔNG phải lệnh xóa tự động.
+# Sample governance manifest, NOT an automated deletion command.
 decommission_manifest:
   migration_id: "MIG-2026-SHOP-01"
   stage: "quarantine"
@@ -660,77 +660,77 @@ decommission_manifest:
     - "audit-records-retained"
 ~~~
 
-Manifest cố tình có `pending` và `disposal_approved: false` để nhấn mạnh **không được chạy xóa** trước sign-off. Không dùng một cờ Boolean trong file do bất kỳ CI runner nào sửa được làm căn cứ duy nhất để xóa dữ liệu.
+The manifest intentionally leaves `pending` and `disposal_approved: false` to stress **never executing deletion** before sign-off. Never use a boolean flag editable by any CI runner as sole authorization to delete data.
 
-## 12. Security, quyền và dữ liệu sau migration
+## 12. Security, Permissions, and Data Post-Migration
 
-### 12.1. Thu hồi quyền mà không phá đường restore
+### 12.1. Revoking Permissions Without Breaking Recovery Paths
 
-- **RAM:** thay credential migration có quyền rộng bằng application RAM roles có quyền tối thiểu; tách quyền đọc DTS/SMC logs khỏi quyền thay đổi task/xóa recovery points.
-- **KMS:** kiểm tra key/ciphertext ở nguồn và đích; đừng disable key cũ nếu archive/backup hoặc old database encrypted backups còn phụ thuộc key đó.
-- **VPC/network:** đóng VPN/Express Connect/peering/NAT routes và SG rules chỉ khi không còn cross-environment replication, backup, monitoring hoặc DR.
-- **DTS account:** theo tài liệu, migration DB account có quyền đọc/ghi; sau khi reverse window kết thúc, revoke quyền hoặc xóa identity theo khả năng dịch vụ, tránh giữ credential đặc quyền lâu dài.
-- **SMC agents:** thu hồi quyền và xóa agent/credentials cũ sau khi không còn cần job/recovery; tránh để source server phơi ra Internet.
-- **Secrets/certificates:** rotate credential đã chuyển từ môi trường cũ, cập nhật webhook signatures và certificate references; không copy private keys vô kiểm soát.
-- **Audit:** lưu lại ActionTrail, change ticket, role/policy diffs và log phục vụ incident response theo retention tách biệt và quyền read-only khi cần.
+- **RAM:** replace broad migration credentials with least-privilege app RAM roles; separate DTS/SMC log-read rights from task-edit/recovery-point-delete rights.
+- **KMS:** inspect keys/ciphertext at source and target; never disable old keys while archives or old encrypted DB backups still depend on them.
+- **VPC/network:** close VPN/Express Connect/peering/NAT routes and SG rules only once cross-environment replication, backups, monitoring, and DR no longer need them.
+- **DTS accounts:** per docs, migration DB accounts hold read/write privileges; once the reverse window ends, revoke rights or delete identities per service capabilities instead of leaving privileged credentials around.
+- **SMC agents:** revoke credentials and remove old agents/credentials once jobs/recovery are done; keep source servers off the public Internet.
+- **Secrets/certificates:** rotate credentials migrated from the old environment; update webhook signatures and cert references; never copy private keys loosely.
+- **Audit:** retain ActionTrail logs, change tickets, role/policy diffs, and incident-response logs under isolated retention with read-only access as needed.
 
-### 12.2. Compliance và dữ liệu người dùng
+### 12.2. Compliance and User Data
 
-Decommission liên quan xử lý dữ liệu; phải phân loại:
+Decommissioning involves data handling; classify into:
 
-- **Dữ liệu phải giữ** vì nghĩa vụ tài chính, hợp đồng, điều tra, bảo hành hoặc legal hold.
-- **Dữ liệu cần xóa** theo thời hạn lưu trữ hoặc yêu cầu hợp lệ của chủ thể dữ liệu.
-- **Dữ liệu backup/immutable** có lifecycle riêng và có thể không xóa được ngay trước retention; phải thông báo ràng buộc khi chọn policy, không tự hứa xóa vĩnh viễn lập tức.
-- **Dữ liệu bản sao** ở SLS, OSS, RDS backup, file export, SIEM và bên thứ ba — không chỉ nguồn chính.
-- **Bằng chứng hủy dữ liệu:** tài sản nào, người phê duyệt, công cụ/phương pháp, timestamp, kết quả và nghĩa vụ hợp đồng.
+- **Data to retain** for financial, contractual, investigative, warranty, or legal-hold obligations.
+- **Data to delete** upon retention expiration or valid data-subject requests.
+- **Immutable/backup data** with fixed lifecycles that cannot be purged early; disclose constraints when setting policies rather than promising instant permanent erasure.
+- **Data copies** across SLS, OSS, RDS backups, file exports, SIEM, and third parties—not just the primary store.
+- **Proof of destruction:** exact asset, approver, tool/method, timestamp, result, and contractual compliance.
 
-Không tự xác định yêu cầu pháp lý cụ thể cho mọi địa phương. Đội pháp chế/data governance phải xác định quy định áp dụng và ký duyệt retention/disposal.
+Never self-determine local legal rules unilaterally. Legal/data governance teams must define applicable regulations and sign off on retention/disposal.
 
-### 12.3. Giữ khả năng điều tra khi có incident muộn
+### 12.3. Preserving Investigation Capability for Late Incidents
 
-Nếu sau 30 ngày phát hiện một tài khoản đã bị lạm dụng trước migration, doanh nghiệp vẫn cần timeline từ old system. Đừng xóa tất cả security logs chỉ vì migration đã đóng. Phải lưu source logs/snapshots và quyền đọc theo chính sách, có thể cô lập ở tài khoản backup/audit riêng. Đồng thời ngăn việc tái sử dụng secrets cũ từ image khi restore để phân tích.
+If 30 days later an account is found compromised prior to migration, the enterprise still needs timelines from the old system. Never wipe all security logs just because migration closed. Preserve source logs/snapshots with policy-controlled read access, isolated in a separate backup/audit account, while preventing old secrets inside restored images from being reused during analysis.
 
-## 13. Tài chính: đóng nguồn, không tạo chi phí kép
+## 13. Finance: Retiring Source Without Paying Double
 
-Trong thời gian migration, có thể cùng trả phí hạ tầng cũ và Alibaba Cloud. Sau khi nghiệm thu, một số tài nguyên cũ vẫn tồn tại nhưng không còn giá trị.
+During migration, both legacy infrastructure and Alibaba Cloud may bill concurrently. Post-acceptance, leftover old resources often sit idle with zero remaining value.
 
-### 13.1. Mẫu tính cost of overlap
+### 13.1. Overlap Cost Calculation Sample
 
-Giả sử một tháng (30 ngày) doanh nghiệp trả:
+Suppose over one month (30 days) the enterprise pays:
 
-- Hạ tầng cũ: **3.000 USD/tháng**, bao gồm VM, mạng, DB, storage và hợp đồng vận hành.
-- Alibaba Cloud đích: **2.400 USD/tháng** theo cấu hình đã duyệt.
-- Chi phí phát sinh của DTS, SMC intermediate resources, đường mạng, replication, backups, dual monitoring: **300 USD/tháng** trong thời gian overlap.
+- Old infrastructure: **$3,000 USD/month**, covering VMs, network, DB, storage, and ops contracts.
+- Target Alibaba Cloud: **$2,400 USD/month** per approved architecture.
+- Incremental DTS, SMC intermediate resources, network links, replication, backups, dual monitoring: **$300 USD/month** during overlap.
 
-Tổng chi phí overlap:
+Total overlap cost:
 
 \[
-C_{\mathrm{overlap}} = 3.000 + 2.400 + 300 = 5.700\ \mathrm{USD/tháng}
+C_{\mathrm{overlap}} = 3{,}000 + 2{,}400 + 300 = 5{,}700\ \mathrm{USD/month}
 \]
 
-Đây là **ví dụ giả lập**, không phải báo giá hoặc đơn giá Alibaba Cloud. Nếu cần giữ source thêm 14 ngày thay vì 30 ngày, **phần chi phí cũ theo thời gian** có thể tính tỷ lệ nếu hợp đồng cho phép; nhiều license, subscription và dedicated connectivity là **cam kết theo kỳ**, không giảm tuyến tính.
+This is a **simulated example**, not an Alibaba Cloud quote or rate. If retaining the source for 14 days instead of 30, **time-metered legacy costs** may prorate where contracts allow, whereas many licenses, subscriptions, and dedicated circuits carry **fixed term commitments** that do not shrink linearly.
 
-Giá trị decommission không chỉ là hóa đơn giảm; còn có giảm attack surface, giảm việc phải vá hệ thống cũ và giảm nguy cơ route nhầm. Tuy nhiên, không rút ngắn observation window chỉ vì muốn giảm chi phí nếu RPO/rollback chưa được bảo vệ.
+Decommissioning yields more than lower bills: it shrinks the attack surface, stops legacy patching toil, and eliminates misrouting risk. However, never shorten the observation window purely to cut costs if RPO/rollback remains unprotected.
 
-### 13.2. Checklist cost inventory
+### 13.2. Cost Inventory Checklist
 
-| Thành phần | Kiểm tra sau migration |
+| Component | Post-Migration Check |
 |---|---|
-| ECS/VM/host cũ | Số host thật sự shutdown/released, hợp đồng và license. |
-| Cloud disks/snapshots/images | Ownership, retention, backup lock, storage classes và phí còn lại. |
-| DTS/SMC | Task còn chạy, auto-renewal, intermediate resources sau job lỗi. |
-| VPN/Express Connect/CEN | Đường mạng nào còn phục vụ backup/DR, hợp đồng và egress. |
-| ALB/EIP/NAT/DNS | Endpoint không còn dùng, EIP reservation/billing, public DNS. |
-| RDS và backup | Bản chính ở source có còn tính compute/storage, backup retention, PITR. |
-| OSS/archives | Lifecycle, storage class, object versions, retrieval, replication và egress. |
-| SLS/ARMS/CloudMonitor | Collection từ nguồn cũ, retention và cảnh báo đã stale. |
+| Old ECS/VMs/hosts | Number of hosts actually shut down/released, contracts, and licenses. |
+| Cloud disks/snapshots/images | Ownership, retention, backup locks, storage classes, and lingering charges. |
+| DTS/SMC | Still-running tasks, auto-renewals, orphaned intermediate resources after failed jobs. |
+| VPN/Express Connect/CEN | Which links still serve backups/DR, contracts, and egress. |
+| ALB/EIP/NAT/DNS | Unused endpoints, EIP reservation/billing, public DNS. |
+| RDS and backups | Whether primary source still bills compute/storage, backup retention, PITR. |
+| OSS/archives | Lifecycles, storage classes, object versions, retrievals, replication, and egress. |
+| SLS/ARMS/CloudMonitor | Collection from old sources, retention, and stale alerts. |
 | External vendors | Payment webhook endpoints, observability SaaS, licenses, certificate renewals. |
 
-Đối với Alibaba Cloud, dùng **Expenses and Costs**, resource tags, bills/usage details và nếu có Quota Center để rà tài nguyên thực tế. Khi source là data center/on-prem, cần cùng bộ phận tài chính đối chiếu **hợp đồng, điện, rack, thiết bị, bandwidth và termination notice**, không chỉ nhìn hóa đơn cloud.
+On Alibaba Cloud, use **Expenses and Costs**, resource tags, bills/usage details, and Quota Center where available to audit live resources. For on-premises data centers, partner with Finance to reconcile **contracts, power, racks, hardware, bandwidth, and termination notices**—not just cloud invoices.
 
-## 14. Giao tiếp khi cutover, rollback và decommission
+## 14. Communications During Cutover, Rollback, and Decommissioning
 
-### 14.1. Mẫu status update trong cutover
+### 14.1. Sample Cutover Status Update
 
 ~~~text
 Migration: MIG-LAB-01 / order-service
@@ -739,97 +739,97 @@ Phase: PROBATION (Alibaba Cloud active writer)
 Traffic: 100% via new ALB, old ingress in maintenance/read-only
 Data: DTS forward paused; reverse task Running; current lag 0–2 seconds
 Health: checkout success 99.8%, p95 380 ms, 5xx 0.2%
-Risks: Một đối tác còn callback vào URL cũ; đang điều tra
-Next gate: Kiểm tra dữ liệu và đối tác lúc 01:40 UTC
+Risks: One partner still calling old URL; under investigation
+Next gate: Data and partner check at 01:40 UTC
 Rollback condition: failed business journey / data divergence beyond RPO
 IC / DBA: platform-oncall / db-oncall
 ~~~
 
-Tất cả số liệu là giả lập. Khi có thông tin chưa biết, **ghi “chưa xác minh”** thay vì khẳng định lag=0 hoặc không có dữ liệu mất. Không đưa AccessKey Secret, địa chỉ khách hàng hoặc số thẻ vào update.
+All numbers are simulated. For unknown items, **write "unverified"** rather than claiming lag=0 or zero data loss. Never put AccessKey Secrets, customer addresses, or card numbers into status updates.
 
-### 14.2. Truyền đạt đúng người và đúng thời điểm
+### 14.2. Right Message, Right Audience, Right Time
 
-- **Trước cutover:** thông báo maintenance, thời gian, tác động dự kiến, người trực và kênh hỗ trợ.
-- **GO/NO-GO:** IC ghi quyết định và người chịu trách nhiệm, bằng chứng điều kiện data, backup, monitoring.
-- **Trong cutover:** status theo nhịp cam kết, mô tả điều đã quan sát, những việc đã làm và cột mốc kiểm tra tiếp theo.
-- **Rollback:** nêu rõ loại rollback (route/app/data), RPO dự kiến, khả năng phát sinh missing/duplicate transactions và phương án đối soát.
-- **Sau nghiệm thu:** thông báo thời gian observation window và trạng thái source vẫn giữ read-only.
-- **Trước decommission:** chủ tài sản, security, data/legal và finance xác nhận; nêu rõ hạ tầng sẽ không còn khả năng phục vụ rollback.
-- **Sau decommission:** bàn giao kiến trúc mới, runbooks DR, records archive và tài sản đã giải phóng, lịch review sau một kỳ billing.
+- **Before cutover:** announce maintenance window, expected impact, on-call roster, and support channels.
+- **GO/NO-GO:** IC logs decision, accountable approvers, and evidence of data, backup, and monitoring checks.
+- **During cutover:** cadence-based updates stating observed state, actions taken, and next checkpoint.
+- **Rollback:** clearly state rollback type (route/app/data), projected RPO, potential missing/duplicate transactions, and reconciliation plan.
+- **Post-acceptance:** communicate observation window length and that source remains read-only.
+- **Before decommission:** asset owners, security, data/legal, and finance confirm; state clearly that rollback to legacy infra will no longer exist.
+- **Post-decommission:** hand over new architecture, DR runbooks, archived records, released asset list, and post-billing-cycle review schedule.
 
-## 15. Bài thực hành: diễn tập cutover, rollback và decommission
+## 15. Lab Exercise: Rehearsing Cutover, Rollback, and Decommissioning
 
-**Bối cảnh lab:** một ứng dụng Spring Boot đặt hàng `shop-lab` hiện chạy trên VM/host MySQL nguồn giả lập. Đích ở Alibaba Cloud gồm ECS/ACK, RDS for MySQL, OSS và ALB. DTS đồng bộ incremental trong lab. Người học phải chứng minh rằng khi chuyển traffic rồi rollback, không làm mất dữ liệu hoặc tạo giao dịch trùng; sau đó mô phỏng dọn nguồn cũ.
+**Lab context:** a Spring Boot ordering app `shop-lab` currently runs on a simulated source VM/MySQL host. Alibaba Cloud targets include ECS/ACK, RDS for MySQL, OSS, and ALB, with DTS running incremental sync in the lab. Learners must prove that switching traffic and rolling back loses zero data and creates zero duplicate transactions, then simulate retiring the old source.
 
-**Phạm vi an toàn:** dùng **dữ liệu giả lập**, Alibaba Cloud lab account/region và budget cap được phê duyệt. Không chuyển DNS/route thật của production, không chạy destructive SQL, không xóa server/DB chứa dữ liệu có chủ sở hữu khác và không thử tác động vào payment provider thật.
+**Safety scope:** use **synthetic data**, an authorized Alibaba Cloud lab account/region, and an approved budget cap. Never alter live production DNS/routes, run destructive SQL, delete servers/DBs owned by others, or hit live payment providers.
 
-### 15.1. Chuẩn bị dữ liệu và tiêu chí SLO
+### 15.1. Preparing Data and SLO Criteria
 
-Tạo dữ liệu test có tính đối soát:
+Create reconcilable test data:
 
-| Tập dữ liệu | Trước cutover | Sau cutover tạo thêm | Hậu điều kiện khi rollback |
+| Dataset | Pre-Cutover | Added Post-Cutover | Post-Rollback Postcondition |
 |---|---:|---:|---|
-| `orders` | 10.000 records | 200 records | Nguồn phục hồi có đủ 10.200 records đúng ID/giá trị hoặc có giải thích sai lệch được phê duyệt. |
-| `order_items` | 24.000 records | 440 records | Không orphan foreign keys; số lượng và totals đúng. |
-| `payment_events` | 0 giao dịch thực | 200 events giả | Mỗi `event_id` được xử lý đúng một lần về business effect. |
-| `invoices` ở OSS | 500 objects | 20 objects | File nguồn sau rollback chứa 20 file mới hoặc app có đường đọc hợp lệ được phê duyệt; checksum đúng. |
-| `queue` | 100 events chờ | 50 events mới | Không mất, không phát lại side effect; offsets/IDs được đối soát. |
+| `orders` | 10,000 records | 200 records | Restored source holds all 10,200 records with exact IDs/values or approved diff explanation. |
+| `order_items` | 24,000 records | 440 records | Zero orphan foreign keys; accurate counts and totals. |
+| `payment_events` | 0 real charges | 200 mock events | Each `event_id` produces business effect exactly once. |
+| `invoices` in OSS | 500 objects | 20 objects | Source files post-rollback contain the 20 new files or app has an approved valid read path; checksums match. |
+| `queue` | 100 pending events | 50 new events | Zero lost events, zero replayed side effects; offsets/IDs reconciled. |
 
-Bảng này là dữ liệu bài tập minh họa, **không yêu cầu thật sự tạo tiền hoặc thanh toán**. Học viên phải lưu ID stable và hash theo tập, không chỉ dựa vào `COUNT(*)`.
+This table is illustrative exercise data and **must never generate real money charges**. Learners must record stable IDs and batch hashes rather than relying solely on `COUNT(*)`.
 
-### 15.2. Timeline diễn tập
+### 15.2. Rehearsal Timeline
 
-| Mốc giả lập | Hoạt động | Gate |
+| Simulated Milestone | Activity | Gate |
 |---|---|---|
-| **T−7 ngày** | Inventory source/target, network, database, object manifests, traffic và owners. | Có dependency map và risk register. |
-| **T−3 ngày** | Diễn tập restore, SMC image, DTS initial sync và reverse plan trong lab. | Restore và rehearsal PASS. |
-| **T−1 ngày** | Freeze schema/deploy, xác nhận backup và tài liệu go/no-go. | GO được business/data/security/IC duyệt. |
-| **T−30 phút** | Chạy synthetic target, kiểm tra ALB/ACK/RDS, chuẩn bị maintenance. | Dashboard/alerts hoạt động. |
-| **T0** | Chặn toàn bộ writes nguồn, drain queue và transaction. | Source không còn active business writer. |
-| **T+5 phút** | Đợi DTS forward về 0 ổn định, snapshot/manifest đối soát; pause theo runbook. | Data DBA xác nhận. |
-| **T+10 phút** | Tạo/start reverse incremental task khi ứng dụng còn dừng; xác minh quyền, network, status. | Reverse path khả dụng. |
-| **T+15 phút** | Chuyển route/connection, mở đích là single writer. | Synthetic/new orders thành công. |
-| **T+25 phút** | Fault injection vào app đích, tăng HTTP 5xx giả lập. | IC quyết định rollback hay roll-forward. |
-| **T+30 phút** | Đóng writes đích; wait reverse CDC; đối soát, chuyển lại traffic nguồn. | Không mất 200 orders hay 20 invoices. |
-| **T+40 phút** | Xác minh rollback và điều chỉnh runbook. | Source user journey và payment dedup PASS. |
-| **T+N ngày** | Mô phỏng observation & source quarantine. | Không còn dependency hợp lệ và recovery tests PASS. |
-| **T+M ngày** | Review decommission manifest; chỉ giả lập destructive actions. | Sign-offs và cost verification đạt. |
+| **T−7 days** | Inventory source/target, network, databases, object manifests, traffic, and owners. | Dependency map and risk register complete. |
+| **T−3 days** | Rehearse restore, SMC image, DTS initial sync, and reverse plan in lab. | Restore and rehearsal PASS. |
+| **T−1 day** | Freeze schema/deploys, confirm backups and go/no-go docs. | GO approved by business/data/security/IC. |
+| **T−30 min** | Run target synthetics, check ALB/ACK/RDS, prepare maintenance. | Dashboards/alerts active. |
+| **T0** | Block all source writes, drain queues and transactions. | Source has zero active business writers. |
+| **T+5 min** | Wait for stable 0 forward DTS lag, verify snapshots/manifests; pause per runbook. | Data DBA confirms. |
+| **T+10 min** | Create/start reverse incremental task while apps remain stopped; verify rights, network, status. | Reverse path ready. |
+| **T+15 min** | Switch routing/connections; open target as sole writer. | Synthetics/new orders succeed. |
+| **T+25 min** | Inject fault into target app, simulating elevated HTTP 5xx. | IC decides rollback vs. roll-forward. |
+| **T+30 min** | Freeze target writes; wait for reverse CDC; reconcile and revert traffic to source. | Zero lost orders among the 200 or 20 invoices. |
+| **T+40 min** | Verify rollback and refine runbook. | Source user journeys and payment dedup PASS. |
+| **T+N days** | Simulate observation & source quarantine. | Zero valid dependencies remain and recovery tests PASS. |
+| **T+M days** | Review decommission manifest; only simulate destructive actions. | Sign-offs and cost verification met. |
 
-Các mốc thời gian là để **tổ chức diễn tập**, không cam kết DTS/SMC có thể chạy trong vài phút với dữ liệu thật. Với data lớn, đo băng thông, CDC throughput và migration lag thực tế rồi điều chỉnh maintenance window.
+Timings are for **structuring the drill**, not promises that DTS/SMC finishes in minutes on real datasets. On large data, measure real bandwidth, CDC throughput, and migration lag to size maintenance windows.
 
-### 15.3. Kiểm tra kết nối và dữ liệu không phá hủy
+### 15.3. Non-Destructive Connectivity and Data Checks
 
-Ví dụ minh họa cho môi trường lab đã có CLI và quyền đọc phù hợp:
+Illustrative examples for an authorized lab CLI with read rights:
 
 ~~~bash
-# Xác minh DNS có thể trả về endpoint khác nhau tại các resolver.
-# Thay tên miền bằng domain lab đã được owner cấp.
+# Verify DNS can return different endpoints across resolvers.
+# Replace domain with a lab domain granted by the owner.
 nslookup app.example.test
 
-# Kiểm tra endpoint qua HTTP, không gửi transaction thật.
+# Check endpoint over HTTP without sending real transactions.
 curl --head --max-time 10 https://app.example.test/health
 
-# Đối chiếu response code/latency từng môi trường theo URL nội bộ an toàn.
-# Không log Authorization header hay bearer token từ khách hàng.
+# Compare response code/latency per environment against safe internal URLs.
+# Never log Authorization headers or customer bearer tokens.
 curl --silent --show-error --output /dev/null \
   --write-out 'status=%{http_code} total=%{time_total}\n' \
   --max-time 10 https://app.example.test/ready
 ~~~
 
-Không dùng `curl -k` để bỏ kiểm tra TLS nhằm báo môi trường “healthy”; không chạy script chủ động đổi DNS hoặc xóa resource mà không có approval. Với DNS GTM, kiểm tra cả resolver khác nhau và actual ingress logs; `nslookup` một lần không chứng minh toàn bộ client đã chuyển hướng.
+Never use `curl -k` to skip TLS checks and report "healthy"; never run scripts actively altering DNS or deleting resources without approval. For DNS GTM, inspect multiple resolvers and live ingress logs; a single `nslookup` does not prove all clients switched.
 
-### 15.4. Ba sự cố phải diễn tập
+### 15.4. Three Incidents to Rehearse
 
-**Case A — Chưa có writes đích:** DTS lag còn lớn và ALB vẫn 503 trước T+15. Học viên phải ra quyết định NO-GO, giữ nguồn là writer, không tạo reverse task thiếu điều kiện và giải thích vì sao chưa cần replay dữ liệu mới.
+**Case A — Before target writes:** DTS lag stays high and ALB returns 503 before T+15. Learners must declare NO-GO, keep source as writer, avoid creating an unqualified reverse task, and explain why no new-data replay is needed.
 
-**Case B — Có writes đích:** sau cutover tạo 200 đơn hàng và 20 file, 5xx tăng mạnh. Học viên đóng writes đích, kiểm tra reverse CDC catch-up, copy delta OSS, đánh dấu message đã xử lý, rồi chuyển về old service. Bài đạt khi số lượng/IDs/tổng tiền/checksum đúng và không xử lý side effect hai lần.
+**Case B — After target writes:** post-cutover created 200 orders and 20 files before 5xx spiked. Learners freeze target writes, verify reverse CDC catch-up, copy OSS deltas, mark processed messages, and switch back to the old service. Passes when counts/IDs/totals/checksums match with zero duplicate side effects.
 
-**Case C — Muộn sau observation:** reverse CDC bị dừng quá sớm, nguồn thiếu schema mới; một job cuối tháng vẫn dùng old endpoint. Học viên phải nhận ra **rollback không an toàn**, xác định work-around/roll-forward, cập nhật dependency map và **không ký duyệt decommission**.
+**Case C — Late post-observation:** reverse CDC was stopped early, source lacks the new schema, and a month-end job still calls the old endpoint. Learners must recognize **rollback is unsafe**, identify a workaround/roll-forward, update the dependency map, and **refuse to sign off decommission**.
 
-### 15.5. Mẫu báo cáo thực hành
+### 15.5. Sample Drill Report
 
 ~~~yaml
-# Evidence record giả lập, không phải Cloud Migration API config.
+# Simulated evidence record, NOT a Cloud Migration API config.
 migration_drill_result:
   migration_id: "MIG-LAB-SHOP-01"
   environment: "isolated-lab"
@@ -862,101 +862,101 @@ migration_drill_result:
     business_owner: "<reviewer>"
 ~~~
 
-Các giá trị `true/0` chỉ minh họa trạng thái kỳ vọng. Bài làm phải cung cấp **bằng chứng thực tế** tương ứng; nếu reverse CDC failed hoặc có data mismatch thì đặt status `FAILED` và không cho nguồn mở writes.
+`true`/`0` values only illustrate expected outcomes. Submissions must provide corresponding **real evidence**; if reverse CDC failed or data mismatched, mark `FAILED` and block reopening source writes.
 
-### 15.6. Tiêu chí chấm
+### 15.6. Grading Criteria
 
-- **Single writer rõ ràng:** không có thời điểm nào cả old/new business apps cùng ghi vào hai DB độc lập.
-- **Data correct:** đủ 200 đơn hàng mới, không trùng payment event và file OSS delta đúng checksum sau rollback.
-- **Go/no-go chính xác:** không chuyển traffic khi chưa có backup, monitoring hoặc reverse/rollback path.
-- **DTS/SMC đúng tính năng:** phân biệt file/OS image migration với database CDC và reverse data flow.
-- **Định tuyến an toàn:** xử lý DNS cache, long-lived connections, old endpoint và active sessions.
-- **Tính linh hoạt:** khi rollback không thể giữ RPO/RTO, biết chuyển sang roll-forward/degraded mode và escalation.
-- **Decommission gate:** không giải phóng resource khi còn job, log, API callback, license, backup hoặc legal hold.
-- **Kiểm chứng vận hành:** có actual timestamps, request IDs, runbooks, alert history, cost estimate và sign-offs.
+- **Clear single writer:** at no instant do old and new business apps write simultaneously to two independent DBs.
+- **Correct data:** all 200 new orders intact, zero duplicate payment events, OSS delta checksums match post-rollback.
+- **Sound go/no-go:** never shift traffic without backups, monitoring, or a verified reverse/rollback path.
+- **Proper DTS/SMC use:** distinguishes file/OS image migration from database CDC and reverse data flows.
+- **Safe routing:** handles DNS caches, long-lived connections, old endpoints, and active sessions.
+- **Adaptability:** when rollback cannot preserve RPO/RTO, pivots to roll-forward/degraded mode and escalates.
+- **Decommission gate:** never releases resources while jobs, logs, API callbacks, licenses, backups, or legal holds remain.
+- **Operational proof:** includes actual timestamps, request IDs, runbooks, alert histories, cost estimates, and sign-offs.
 
-## 16. Những sai lầm phổ biến
+## 16. Common Mistakes
 
-**“Đổi DNS về IP cũ là rollback hoàn tất.”** Không đúng khi RDS đích có records mới, OSS có files mới hoặc payment đã capture. Rollback traffic khác rollback trạng thái.
+**"Flipping DNS back to the old IP completes rollback."** False whenever target RDS holds new rows, OSS holds new files, or payments were captured. Traffic rollback is not state rollback.
 
-**“DTS đang chạy thì cứ cho ứng dụng ghi cả hai database.”** Ghi đồng thời có thể tạo conflict/overwrite theo semantics của migration/sync. Cần một primary writer và chế độ reverse được hỗ trợ, cùng đối soát.
+**"While DTS runs, let apps write to both databases."** Concurrent writes risk conflicts/overwrites under migration/sync semantics. Enforce one primary writer and supported reverse sync with reconciliation.
 
-**“DTS delay = 0 một lần nghĩa là hoàn tất.”** Delay có thể dao động, một bảng có thể bị bỏ sót hoặc data conflict. Phải dừng writes, chờ trạng thái ổn định, xem errors và đối soát dữ liệu trọng yếu.
+**"Seeing DTS delay = 0 once means done."** Delay fluctuates, tables may be skipped, or conflicts may occur. Freeze writes, wait for sustained stability, inspect errors, and reconcile critical data.
 
-**“Pause và Stop DTS giống nhau.”** Với một số migration workflow, Stop kết thúc task và không resume, trong khi Pause được dùng trong cutover. Làm sai có thể phá đường rollback đã định.
+**"Pause and Stop in DTS are the same."** In certain migration workflows, Stop terminates the task permanently without resume, whereas Pause preserves cutover rollback options. Picking the wrong action can break your planned rollback path.
 
-**“SMC đã copy xong VM nên database tự rollback được.”** SMC không cung cấp đồng bộ ngược các giao dịch phát sinh tại RDS/OSS đích về nguồn. Chọn công cụ theo dữ liệu.
+**"SMC copied the VM, so the database rolls back automatically."** SMC does not sync new transactions from target RDS/OSS back to source. Match the tool to the data layer.
 
-**“TTL nhỏ bảo đảm mọi client chuyển sau đúng TTL.”** DNS cache, kết nối đang mở và ISP behavior khiến traffic chuyển dần; GTM không giải quyết data consistency.
+**"Low TTL guarantees every client switches right after TTL."** DNS caches, open connections, and ISP resolvers stagger transitions; GTM does not solve data consistency.
 
-**“Blue/green cho 10% POST là an toàn.”** Nếu hai nhóm ghi vào hai primary DB riêng mà không có một nguồn ghi có thẩm quyền, có thể phát sinh split-brain.
+**"Blue/green sending 10% of POSTs is safe."** Writing across two separate primary DBs without one authoritative writer causes split-brain.
 
-**“Có backup là restore lúc nào cũng được.”** Backup có thể sai mốc, thiếu khóa KMS, không có quyền hoặc ứng dụng cũ không tương thích schema mới; phải diễn tập đúng dữ liệu và tài khoản.
+**"Having backups means we can restore anytime."** Backups can be at the wrong timestamp, lack KMS keys or permissions, or break old apps after schema shifts; drill with real data and accounts.
 
-**“Source không có traffic trong 24 giờ thì có thể xóa.”** Batch cuối tháng, partner callbacks, license server và đường DR có thể chưa được dùng tới; chọn observation window theo business cycles.
+**"Source saw zero traffic for 24 hours, so delete it."** Month-end batches, partner callbacks, license servers, and DR paths may still rely on it; size observation windows around business cycles.
 
-**“Decommission là tiết kiệm ngay.”** Network contracts, subscriptions, snapshots, backups, monitoring và data transfer có thể tiếp tục phát sinh phí; cần đối chiếu bill và hợp đồng thực tế.
+**"Decommissioning saves money immediately."** Network contracts, subscriptions, snapshots, backups, monitoring, and transfer fees may keep billing; verify against live bills and contracts.
 
-**“Xóa state Terraform là xóa server.”** State removal chỉ ảnh hưởng mapping; cloud/on-prem resource có thể vẫn chạy mà không có owner. Quản lý destroy và inventory riêng.
+**"Deleting Terraform state deletes the server."** State removal only deletes tracking; cloud/on-prem resources keep running ownerless. Manage destruction and inventories separately.
 
-**“Đã nghiệm thu migration thì xóa log cũ.”** Có thể làm mất bằng chứng điều tra, kiểm toán và yêu cầu lưu trữ; phải có retention và legal review.
+**"Migration accepted, so delete old logs."** Destroys forensic timelines, audit trails, and compliance records; enforce retention and legal review first.
 
-## 17. Checklist trước khi kết thúc dự án migration
+## 17. Pre-Project-Closure Checklists
 
-### Trước GO
+### Before GO
 
-- [ ] Có inventory source/target gồm account, region, network, ECS/ACK, DB, OSS, queue, DNS, webhook, cron và dependencies.
-- [ ] Có RPO/RTO, maintenance window, trách nhiệm, kênh escalation và change ticket được phê duyệt.
-- [ ] Có backup/restore test, rollback rehearsal và kết quả source/target data validation.
-- [ ] DTS/SMC tasks và phiên bản engine có hỗ trợ đúng luồng migration/restore; kiểm tra trạng thái, lag, mapping, quota và errors.
-- [ ] Có phương án **dừng writes của tất cả producers**, không chỉ frontend.
-- [ ] Có nguồn ghi chính được xác định rõ ở mỗi phase, có ranh giới chống split-brain.
-- [ ] Có reverse CDC hoặc phương án data replay/reconcile **đã kiểm thử** cho writes sau cutover.
-- [ ] Đã kiểm tra ALB/DNS/GTM, health checks, TLS, callbacks, sessions, IP allowlists và network paths.
-- [ ] Có CloudMonitor/ARMS/SLS, synthetic probes, error/latency SLO, reconciliation metric và no-data alerts.
-- [ ] Có approval GO/NO-GO, stop conditions, rollback deadline và notification plan.
+- [ ] Source/target inventory covers accounts, regions, networks, ECS/ACK, DB, OSS, queues, DNS, webhooks, cron, and dependencies.
+- [ ] RPO/RTO, maintenance window, ownership, escalation channels, and change ticket approved.
+- [ ] Backup/restore tests, rollback rehearsal, and source/target data validation passed.
+- [ ] DTS/SMC tasks and engine versions support the migration/restore flow; status, lag, mappings, quotas, and errors checked.
+- [ ] Plan exists to **stop writes from all producers**, not just the frontend.
+- [ ] Primary writer clearly designated at every phase, with split-brain guards.
+- [ ] **Pre-tested** reverse CDC or data replay/reconciliation plan for post-cutover writes.
+- [ ] ALB/DNS/GTM, health checks, TLS, callbacks, sessions, IP allowlists, and network paths verified.
+- [ ] CloudMonitor/ARMS/SLS, synthetic probes, error/latency SLOs, reconciliation metrics, and no-data alerts active.
+- [ ] GO/NO-GO approvals, stop conditions, rollback deadline, and communication plan in place.
 
-### Trong cutover/rollback
+### During Cutover/Rollback
 
-- [ ] Writes nguồn được freeze và transaction in-flight được drain; xác minh các background writers cũng dừng.
-- [ ] DTS lag ổn định đủ thấp, đã đối soát dữ liệu và xử lý errors trước khi pause theo quy trình.
-- [ ] Reverse path được xác minh trước khi đích nhận writes khi rollback phải là một yêu cầu.
-- [ ] Target application có readiness và synthetic tests PASS, không phát sinh duplicate side effects.
-- [ ] Tất cả request route, queue consumers, callbacks và sessions có owner tại một thời điểm.
-- [ ] Khi rollback, **dừng writes đích trước**, reverse/reconcile về nguồn trước khi mở writes cũ.
-- [ ] Rollback decision có RPO/RTO thực tế, phương án đền bù nghiệp vụ nếu cần và sign-off data owner.
-- [ ] Incidents được ghi timeline UTC và có bằng chứng trước/sau bằng request ID/trace ID đã làm sạch.
+- [ ] Source writes frozen and in-flight transactions drained; background writers verified stopped.
+- [ ] DTS lag stably low, data reconciled, errors cleared before pausing per procedure.
+- [ ] Reverse path verified before target accepts writes whenever rollback is required.
+- [ ] Target app readiness and synthetic tests PASS without duplicate side effects.
+- [ ] All request routes, queue consumers, callbacks, and sessions have a single active owner at any moment.
+- [ ] On rollback, **freeze target writes first**, reverse/reconcile to source before reopening old writes.
+- [ ] Rollback decision logs realized RPO/RTO, business compensation if needed, and data-owner sign-off.
+- [ ] Incidents log UTC timelines and before/after evidence with sanitized request/trace IDs.
 
-### Trước decommission
+### Before Decommissioning
 
-- [ ] Observation window đã bao phủ các chu kỳ kinh doanh quan trọng và không có lỗi cần rollback.
-- [ ] Source đã bị cách ly nhưng còn truy cập quản trị/backup cần thiết theo chính sách.
-- [ ] Không còn writes, session, job, webhook, DNS, queue, client hoặc dependency hợp lệ dùng source.
-- [ ] Dữ liệu được đối soát, các file OSS delta/checksum và sự kiện async đã được xử lý.
-- [ ] Target có backup, restore drill, DR plan, security monitoring, incident runbook độc lập source.
-- [ ] Không còn DTS reverse/SMC job cần source; tất cả tasks được đóng có chủ đích, không làm mất evidence.
-- [ ] Retention, legal hold, archive encryption/KMS keys và quyền truy xuất audit đã được phê duyệt.
-- [ ] Có IaC plan/resource ID allowlist, approval của owner/security/data/finance và quy trình hủy dữ liệu.
-- [ ] Sau release kiểm tra billing/contracts, IAM, VPN/DNS/SG, resource inventory và tài nguyên còn sót.
-- [ ] Đã công bố rằng **rollback về hạ tầng cũ không còn là phương án phục hồi**; chuyển vận hành sang DR của Alibaba Cloud.
+- [ ] Observation window covered critical business cycles with zero rollback-triggering defects.
+- [ ] Source quarantined while retaining admin/backup access per policy.
+- [ ] Zero valid writes, sessions, jobs, webhooks, DNS, queues, clients, or dependencies remain on source.
+- [ ] Data reconciled; OSS delta/checksums and async events resolved.
+- [ ] Target has backups, restore drills, DR plans, security monitoring, and runbooks independent of source.
+- [ ] No DTS reverse/SMC jobs still rely on source; all tasks closed intentionally without losing evidence.
+- [ ] Retention, legal holds, archive encryption/KMS keys, and audit access approved.
+- [ ] IaC plan/resource ID allowlist, owner/security/data/finance approvals, and data-destruction workflow complete.
+- [ ] Post-release checks verify billing/contracts, IAM, VPN/DNS/SG, resource inventory, and leftover assets.
+- [ ] Officially communicated that **rolling back to legacy infra is no longer a recovery option**; operations transition to Alibaba Cloud DR.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-Các liên kết dưới đây là tài liệu Alibaba Cloud hoặc tài liệu kỹ thuật trực tiếp hữu ích cho phương án cutover, rollback và ngừng source. Trước khi thực hiện trên production, kiểm tra lại ngày cập nhật, region, engine/version, hành vi DTS/SMC và quyền áp dụng.
+The links below are Alibaba Cloud or technical references directly relevant to cutover, rollback, and source retirement. Before executing in production, verify update dates, regions, engines/versions, DTS/SMC behavior, and permissions.
 
-1. [Alibaba Cloud DTS — Switch workloads](https://www.alibabacloud.com/help/en/dts/use-cases/switch-workloads-to-the-destination-database) (cập nhật 12/10/2026): stop source writes, pause original migration, tạo reverse incremental migration và rollback theo ngữ cảnh.
-2. [Alibaba Cloud DTS — Workload switchover procedure](https://www.alibabacloud.com/help/en/dts/user-guide/switch-workloads-to-the-destination-database-1) (cập nhật 20/06/2026): cutover và reverse migration, kiểm tra session và trạng thái incremental.
-3. [Alibaba Cloud DTS — Stop a data migration task](https://www.alibabacloud.com/help/en/dts/user-guide/stop-a-data-migration-task) (cập nhật 22/09/2026): khác biệt Stop/Completed và cảnh báo không dừng giữa full migration.
-4. [Alibaba Cloud DTS — Data migration guide](https://www.alibabacloud.com/help/en/dts/getting-started/manage-a-data-migration-task): schema/full/incremental migration, switchover và các loại task.
-5. [Alibaba Cloud DTS — Data migration issues](https://www.alibabacloud.com/help/en/dts/support/data-migration-issues) (cập nhật 15/10/2026): đặc tính source/destination, overwrite khi destination bị ghi ngoài DTS và các giới hạn.
-6. [Alibaba Cloud SMC — Server migration guide](https://www.alibabacloud.com/help/en/smc/user-guide/server-migration-guidelines) (cập nhật 28/10/2026): quy trình chuyển VM/server, yêu cầu và giới hạn.
-7. [Alibaba Cloud SMC — Incremental server migration](https://www.alibabacloud.com/help/en/smc/use-cases/migrate-incremental-data-from-a-source-server) (cập nhật 20/09/2026): final incremental migration, image, xác minh và dọn tài nguyên trung gian.
-8. [Alibaba Cloud SMC — Migrate servers in batches](https://www.alibabacloud.com/help/en/smc/user-guide/workgroup-migration): workgroups, stop services và finalize incremental data.
-9. [Alibaba Cloud DNS — GTM health checks and access policies](https://www.alibabacloud.com/help/en/gtm/tutorial-overview): DNS-based failover, probe và routing.
-10. [Alibaba Cloud DNS — FAQ for Global Traffic Manager](https://www.alibabacloud.com/help/en/dns/frequently-asked-questions-faq): khác biệt GTM với SLB và độ trễ truyền đổi DNS.
-11. [Alibaba Cloud DNS — Implement failover in authoritative DNS](https://www.alibabacloud.com/help/en/dns/pubz-how-to-implement-failover-in-cloud-dns): quy tắc DNS failover và TTL.
-12. [Alibaba Cloud Resource Management — Resource Directory overview](https://www.alibabacloud.com/help/en/resource-management/product-overview/what-is-resource-directory): quản trị tài khoản và quyền của hệ thống cũ/mới.
-13. [Alibaba Cloud ActionTrail — Product overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail): audit thay đổi quản lý trong giai đoạn migration.
-14. [Alibaba Cloud Cloud Backup — Product overview](https://www.alibabacloud.com/help/en/cloud-backup/product-overview/what-is-cloud-backup): backup, restore, retention và bảo vệ dữ liệu.
-15. [Alibaba Cloud ALB — Overview](https://www.alibabacloud.com/help/en/slb/application-load-balancer/product-overview/what-is-alb): ALB routing, backend health và kiến trúc ứng dụng.
-16. [Alibaba Cloud Expenses and Costs — Overview](https://www.alibabacloud.com/help/en/user-center/product-overview/what-is-expenses-and-costs): quản lý billing, chi phí overlap và tài sản còn sót.
+1. [Alibaba Cloud DTS — Switch workloads](https://www.alibabacloud.com/help/en/dts/use-cases/switch-workloads-to-the-destination-database) (updated 2026-10-12): stopping source writes, pausing original migration, creating reverse incremental migration, and contextual rollback.
+2. [Alibaba Cloud DTS — Workload switchover procedure](https://www.alibabacloud.com/help/en/dts/user-guide/switch-workloads-to-the-destination-database-1) (updated 2026-06-20): cutover and reverse migration, checking sessions and incremental status.
+3. [Alibaba Cloud DTS — Stop a data migration task](https://www.alibabacloud.com/help/en/dts/user-guide/stop-a-data-migration-task) (updated 2026-09-22): Stop/Completed distinction and warning against stopping mid-full-migration.
+4. [Alibaba Cloud DTS — Data migration guide](https://www.alibabacloud.com/help/en/dts/getting-started/manage-a-data-migration-task): schema/full/incremental migration, switchover, and task types.
+5. [Alibaba Cloud DTS — Data migration issues](https://www.alibabacloud.com/help/en/dts/support/data-migration-issues) (updated 2026-10-15): source/destination behavior, overwrites when destination receives external writes, and limits.
+6. [Alibaba Cloud SMC — Server migration guide](https://www.alibabacloud.com/help/en/smc/user-guide/server-migration-guidelines) (updated 2026-10-28): VM/server migration workflow, prerequisites, and limits.
+7. [Alibaba Cloud SMC — Incremental server migration](https://www.alibabacloud.com/help/en/smc/use-cases/migrate-incremental-data-from-a-source-server) (updated 2026-09-20): final incremental migration, images, verification, and cleaning up intermediate resources.
+8. [Alibaba Cloud SMC — Migrate servers in batches](https://www.alibabacloud.com/help/en/smc/user-guide/workgroup-migration): workgroups, stopping services, and finalizing incremental data.
+9. [Alibaba Cloud DNS — GTM health checks and access policies](https://www.alibabacloud.com/help/en/gtm/tutorial-overview): DNS-based failover, probes, and routing.
+10. [Alibaba Cloud DNS — FAQ for Global Traffic Manager](https://www.alibabacloud.com/help/en/dns/frequently-asked-questions-faq): GTM vs. SLB and DNS propagation delay.
+11. [Alibaba Cloud DNS — Implement failover in authoritative DNS](https://www.alibabacloud.com/help/en/dns/pubz-how-to-implement-failover-in-cloud-dns): DNS failover rules and TTLs.
+12. [Alibaba Cloud Resource Management — Resource Directory overview](https://www.alibabacloud.com/help/en/resource-management/product-overview/what-is-resource-directory): account and permission governance across old/new systems.
+13. [Alibaba Cloud ActionTrail — Product overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail): auditing management changes during migration.
+14. [Alibaba Cloud Cloud Backup — Product overview](https://www.alibabacloud.com/help/en/cloud-backup/product-overview/what-is-cloud-backup): backups, restores, retention, and data protection.
+15. [Alibaba Cloud ALB — Overview](https://www.alibabacloud.com/help/en/slb/application-load-balancer/product-overview/what-is-alb): ALB routing, backend health, and app architecture.
+16. [Alibaba Cloud Expenses and Costs — Overview](https://www.alibabacloud.com/help/en/user-center/product-overview/what-is-expenses-and-costs): billing management, overlap costs, and leftover assets.

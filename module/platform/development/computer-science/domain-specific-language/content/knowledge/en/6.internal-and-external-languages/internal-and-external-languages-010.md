@@ -1,16 +1,16 @@
-# Lộ trình chuyển đổi
+# Migration Roadmap
 
-Trong quá trình phát triển một ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL), nhu cầu sử dụng và nhóm người dùng có thể thay đổi. Một DSL ban đầu chỉ dành cho lập trình viên có thể cần được cung cấp cho chuyên viên nghiệp vụ, người vận hành hoặc hệ thống bên ngoài. Ngược lại, một DSL bên ngoài được thiết kế để người dùng cấu hình độc lập có thể trở nên quá phức tạp, khiến nhóm phát triển muốn chuyển một phần cách mô tả về API hoặc DSL nội bộ trong ngôn ngữ lập trình chủ.
+Over the evolution of a Domain-Specific Language (DSL), usage needs and user groups can change. A DSL initially intended solely for programmers may need to be offered to business specialists, operations staff, or external systems. Conversely, an external DSL designed for independent user configuration may become overly complex, leading the development team to move part of the description back to an API or internal DSL inside the host programming language.
 
-Vì vậy, lựa chọn giữa **DSL nội bộ (internal DSL)** và **DSL bên ngoài (external DSL)** không nhất thiết là quyết định cố định trong suốt vòng đời sản phẩm. Có thể chuyển đổi dần khi yêu cầu thay đổi. Lộ trình tốt cần bảo toàn ý nghĩa nghiệp vụ, kiểm soát rủi ro, hỗ trợ người dùng trong giai đoạn chuyển tiếp và có tiêu chí rõ ràng để kết thúc việc chuyển đổi.
+Therefore, choosing between an **internal DSL** and an **external DSL** does not have to be a permanent decision across the entire product lifecycle. You can migrate gradually as requirements evolve. A good roadmap preserves business meaning, controls risk, supports users during the transition phase, and establishes clear criteria to conclude the migration.
 
-Bài học này trình bày cách lập kế hoạch chuyển đổi giữa hai hình thức DSL, đặc biệt là quá trình phát triển từ DSL nội bộ sang DSL bên ngoài, đồng thời xem xét chiều ngược lại và mô hình kết hợp.
+This lesson presents how to plan a migration between the two DSL forms—especially evolving from an internal DSL to an external DSL—while also examining the reverse direction and the hybrid model.
 
-## 1. Nhắc lại điểm khác nhau giữa DSL nội bộ và DSL bên ngoài
+## 1. Reviewing Differences Between Internal and External DSLs
 
-DSL nội bộ được xây dựng bằng cú pháp và khả năng của một ngôn ngữ lập trình chủ. Người dùng viết mô tả miền như một phần của mã nguồn bằng ngôn ngữ đó. DSL bên ngoài có cú pháp riêng, thường được phân tích bởi parser và chuyển thành cấu trúc trung gian để thực thi.
+An internal DSL is built using the syntax and capabilities of a host programming language. Users write domain descriptions as part of source code in that language. An external DSL has its own syntax, typically parsed by a parser and converted into an intermediate structure for execution.
 
-Ví dụ, một DSL nội bộ viết bằng Kotlin có thể khai báo quy trình xử lý đơn hàng:
+For example, an internal DSL written in Kotlin can declare an order-processing workflow:
 
 ~~~kotlin
 workflow("processOrder") {
@@ -26,7 +26,7 @@ workflow("processOrder") {
 }
 ~~~
 
-Một DSL bên ngoài có thể biểu diễn cùng ý định bằng YAML:
+An external DSL can express the same intent in YAML:
 
 ~~~yaml
 workflow: processOrder
@@ -39,100 +39,100 @@ steps:
     action: chargePayment
 ~~~
 
-Hai ví dụ mô tả cùng một quy trình ở mức khái niệm. Cú pháp và cách xử lý khác nhau:
+Both examples describe the same workflow conceptually. Syntax and processing differ:
 
-| Khía cạnh | DSL nội bộ | DSL bên ngoài |
+| Aspect | Internal DSL | External DSL |
 | --- | --- | --- |
-| Cú pháp | Dựa trên ngôn ngữ chủ, ví dụ Kotlin hoặc Groovy | Có cú pháp riêng, ví dụ YAML, JSON hoặc ngữ pháp tự định nghĩa |
-| Phân tích | Thường do compiler hoặc runtime của ngôn ngữ chủ đảm nhiệm | Cần parser, bộ kiểm tra và mô hình cú pháp |
-| Công cụ | Có thể tận dụng IDE, kiểu dữ liệu, refactoring và debugger của ngôn ngữ chủ | Cần xây dựng hoặc tích hợp editor, validator, formatter và thông báo lỗi phù hợp |
-| Người dùng phù hợp | Thường là lập trình viên quen ngôn ngữ chủ | Có thể phục vụ người dùng không viết mã bằng ngôn ngữ chủ |
-| Tích hợp mã | Gọi hàm, thư viện và kiểu dữ liệu trực tiếp | Thường tích hợp qua API, plugin hoặc bộ thực thi |
-| Phân phối cấu hình | Có thể gắn với mã và chu kỳ build | Có thể lưu, trao đổi và chỉnh sửa như tài liệu độc lập |
-| Kiểm soát ngữ nghĩa | Dựa nhiều vào cấu trúc và quy tắc của ngôn ngữ chủ | Có thể kiểm soát riêng cú pháp, kiểu và ngữ nghĩa của DSL |
+| Syntax | Based on host language, e.g., Kotlin or Groovy | Has its own syntax, e.g., YAML, JSON, or custom grammar |
+| Parsing | Usually handled by the host language's compiler or runtime | Needs a parser, validator, and syntax model |
+| Tooling | Can leverage the host language's IDE, data types, refactoring, and debugger | Must build or integrate an appropriate editor, validator, formatter, and error reporting |
+| Suitable users | Usually programmers familiar with the host language | Can serve users who do not write code in the host language |
+| Code integration | Calls functions, libraries, and data types directly | Usually integrates via APIs, plugins, or an execution engine |
+| Configuration distribution | Can be tied to code and build cycles | Can be stored, exchanged, and edited as standalone documents |
+| Semantic control | Relies heavily on host language structures and rules | Can independently control DSL syntax, types, and semantics |
 
-Không có hình thức nào luôn tốt hơn. Chuyển đổi chỉ hợp lý khi lợi ích đối với người dùng, quy trình hoặc kiến trúc lớn hơn chi phí xây dựng và duy trì hình thức mới.
+Neither form is always better. Migration is justified only when the benefits to users, processes, or architecture outweigh the cost of building and maintaining the new form.
 
-## 2. Khi nào cần chuyển đổi?
+## 2. When Is Migration Needed?
 
-Một DSL nội bộ thường phù hợp ở giai đoạn đầu vì nhóm có thể tận dụng ngôn ngữ chủ, thư viện và công cụ sẵn có. Khi phạm vi sử dụng mở rộng, một số dấu hiệu cho thấy cần xem xét DSL bên ngoài.
+An internal DSL often fits well in early stages because the team can leverage the host language, libraries, and existing tools. As usage expands, several signs indicate that an external DSL should be considered.
 
-### 2.1. Dấu hiệu nên chuyển từ nội bộ sang bên ngoài
+### 2.1. Signs to Migrate from Internal to External
 
-- Người dùng cần viết cấu hình nhưng không biết hoặc không được phép sử dụng ngôn ngữ lập trình chủ.
-- Cấu hình cần được tạo, chỉnh sửa hoặc kiểm tra bởi một hệ thống khác.
-- Muốn tách dữ liệu cấu hình khỏi mã nguồn và chu kỳ biên dịch.
-- Cần lưu trữ, trao đổi, ký duyệt hoặc quản lý phiên bản cấu hình độc lập.
-- Cần giới hạn khả năng thực thi để người dùng chỉ khai báo những thao tác được phép.
-- Cú pháp nội bộ phụ thuộc quá nhiều vào chi tiết của ngôn ngữ chủ, gây khó khăn khi nâng cấp hoặc hỗ trợ nhiều ngôn ngữ.
+- Users need to write configurations but do not know or are not permitted to use the host programming language.
+- Configurations must be generated, edited, or validated by another system.
+- There is a desire to separate configuration data from source code and compilation cycles.
+- Configurations need to be stored, exchanged, signed off, or versioned independently.
+- Execution capabilities must be restricted so users only declare permitted operations.
+- Internal syntax depends too heavily on host-language details, making upgrades or multi-language support difficult.
 
-Ví dụ, nhóm phát triển ban đầu viết quy trình triển khai bằng Kotlin DSL. Sau đó, bộ phận vận hành cần thay đổi tham số triển khai mà không sửa mã ứng dụng hoặc chạy quy trình biên dịch. Một tệp cấu hình bên ngoài có thể phù hợp hơn.
+For example, a development team originally writes deployment workflows in a Kotlin DSL. Later, the operations department needs to adjust deployment parameters without modifying application code or running a build process. An external configuration file may be more suitable.
 
-### 2.2. Dấu hiệu nên chuyển từ bên ngoài sang nội bộ
+### 2.2. Signs to Migrate from External to Internal
 
-Chiều chuyển đổi ngược cũng có thể xảy ra:
+Migration in the reverse direction can also happen:
 
-- DSL bên ngoài chỉ được dùng bởi một nhóm lập trình viên nhỏ và mọi cấu hình đều cần thay đổi mã.
-- Cú pháp riêng, parser và công cụ hỗ trợ tạo ra chi phí bảo trì lớn.
-- Người dùng cần khả năng biểu đạt phong phú của ngôn ngữ chủ, chẳng hạn kiểu dữ liệu, hàm và thư viện.
-- DSL bên ngoài có quá nhiều cơ chế mở rộng khiến ngữ nghĩa khó hiểu.
-- Nhu cầu trao đổi cấu hình độc lập không còn quan trọng bằng khả năng tích hợp và refactoring trong mã.
+- The external DSL is only used by a small group of programmers and every configuration still requires code changes.
+- Custom syntax, parser, and supporting tools create high maintenance overhead.
+- Users need the rich expressive power of the host language, such as data types, functions, and libraries.
+- The external DSL has accumulated too many extension mechanisms, making semantics hard to understand.
+- Independent configuration exchange matters less than code integration and refactoring.
 
-Ví dụ, một DSL truy vấn bên ngoài ban đầu được thiết kế cho nhiều nhóm nghiệp vụ, nhưng thực tế chỉ còn được sử dụng trong mã backend bởi các lập trình viên. Nhóm có thể cân nhắc chuyển sang API có kiểu dữ liệu hoặc DSL nội bộ trong Kotlin.
+For example, an external query DSL was originally designed for multiple business groups, yet in practice is only used inside backend code by programmers. The team may consider migrating to a typed API or an internal DSL in Kotlin.
 
-### 2.3. Không chuyển đổi chỉ vì cú pháp khác lạ
+### 2.3. Do Not Migrate Just for Novel Syntax
 
-Một cú pháp YAML hoặc JSON không tự làm cho ngôn ngữ trở nên dễ dùng với nghiệp vụ. Người dùng vẫn cần hiểu khái niệm, thuộc tính, quy tắc và lỗi. Tương tự, DSL nội bộ không nhất thiết khó tiếp cận nếu ngôn ngữ chủ cung cấp cú pháp biểu đạt tốt và người dùng đã quen thuộc.
+YAML or JSON syntax does not automatically make a language easy for business use. Users still need to understand concepts, properties, rules, and errors. Likewise, an internal DSL is not necessarily hard to approach if the host language provides expressive syntax and users are already familiar with it.
 
-Trước khi chuyển đổi, hãy xác định vấn đề thực tế: nhóm người dùng nào đang gặp khó khăn, công việc nào bị cản trở và hình thức mới giải quyết vấn đề đó bằng cách nào.
+Before migrating, identify the real problem: which user group is struggling, which task is blocked, and how the new form solves that problem.
 
-## 3. Nguyên tắc quan trọng: tách ngữ nghĩa khỏi cú pháp
+## 3. Key Principle: Separate Semantics from Syntax
 
-Lộ trình chuyển đổi dễ kiểm soát hơn khi ý nghĩa của DSL không bị gắn chặt vào một hình thức cú pháp.
+A migration roadmap is easier to control when the DSL's meaning is not tightly coupled to a single syntactic form.
 
-Giả sử DSL mô tả quy trình:
+Suppose a DSL describes a workflow:
 
-1. Kiểm tra đơn hàng.
-2. Giữ hàng trong kho.
-3. Thu tiền.
-4. Gửi thông báo.
+1. Validate the order.
+2. Reserve inventory.
+3. Collect payment.
+4. Send notification.
 
-Ý nghĩa nghiệp vụ của quy trình là phần cốt lõi. Kotlin DSL, YAML hay một ngôn ngữ văn bản tự định nghĩa chỉ là các cách khác nhau để biểu đạt ý nghĩa đó.
+The business meaning of the workflow is the core part. Kotlin DSL, YAML, or a custom textual language are merely different ways to express that meaning.
 
-Có thể tổ chức kiến trúc theo luồng:
+Architecture can be organized along this flow:
 
 ~~~text
-DSL nội bộ ---------+
+Internal DSL -------+
                     |
                     v
-              Mô hình trung gian
+           Intermediate Model
                     |
                     v
-              Kiểm tra ngữ nghĩa
+           Semantic Checking
                     |
                     v
-               Bộ thực thi
+            Execution Engine
                     ^
                     |
-DSL bên ngoài -> Parser
+External DSL -> Parser
 ~~~
 
-Mô hình trung gian (intermediate representation — IR) lưu cấu trúc có ý nghĩa mà bộ thực thi hiểu được. Ví dụ, IR có thể là danh sách bước, mỗi bước gồm mã định danh, hành động, tham số và phụ thuộc.
+An intermediate representation (IR) holds the meaningful structure understood by the executor. For example, the IR can be a list of steps, each consisting of an identifier, action, parameters, and dependencies.
 
-Khi cả DSL nội bộ và bên ngoài đều chuyển về cùng IR, nhóm có thể thay đổi cú pháp mà không phải viết lại toàn bộ logic thực thi. Đây là nền tảng hữu ích cho chuyển đổi từng phần và chạy song song hai hình thức.
+When both internal and external DSLs translate into the same IR, the team can change syntax without rewriting all execution logic. This provides a solid foundation for incremental migration and running both forms in parallel.
 
-### 3.1. Xây dựng mô hình miền ổn định
+### 3.1. Building a Stable Domain Model
 
-Trước khi thiết kế cú pháp mới, hãy xác định:
+Before designing new syntax, determine:
 
-- Các khái niệm miền và thuộc tính.
-- Các loại câu lệnh hoặc thao tác được phép.
-- Quan hệ và ràng buộc giữa các khái niệm.
-- Kiểu dữ liệu, giá trị mặc định và quy tắc chuyển đổi.
-- Thứ tự thực thi, điều kiện, vòng lặp và tác động phụ.
-- Quy tắc xử lý lỗi và giới hạn quyền thực thi.
+- Domain concepts and properties.
+- Permitted statement types or operations.
+- Relationships and constraints among concepts.
+- Data types, default values, and conversion rules.
+- Execution order, conditions, loops, and side effects.
+- Error handling rules and execution permission limits.
 
-Ví dụ, một bước quy trình có thể được biểu diễn bằng kiểu dữ liệu độc lập với cú pháp:
+For example, a workflow step can be represented by syntax-independent data types:
 
 ~~~kotlin
 data class WorkflowStep(
@@ -148,90 +148,90 @@ data class WorkflowDefinition(
 )
 ~~~
 
-Đây là mô hình minh họa đơn giản. Trong hệ thống thực tế, cần dùng kiểu tham số phù hợp với miền thay vì xem mọi giá trị là chuỗi, đồng thời xác định cách biểu diễn điều kiện, tham chiếu và kiểu lỗi.
+This is a simple illustrative model. In a real system, use domain-appropriate parameter types rather than treating every value as a string, and specify how conditions, references, and error types are represented.
 
-### 3.2. Định nghĩa ngữ nghĩa một lần
+### 3.2. Define Semantics Once
 
-Cần xác định rõ cùng một mô tả sẽ có hành vi như thế nào dù được viết bằng cú pháp khác nhau.
+Clarify how the same description behaves regardless of which syntax was used to write it.
 
-Ví dụ, nếu một bước phụ thuộc vào bước khác, phải quy định:
+For example, if one step depends on another, specify:
 
-- Bước phụ thuộc chỉ được chạy sau khi bước trước thành công hay có thể chạy sau khi bước trước hoàn tất với trạng thái bất kỳ?
-- Điều gì xảy ra khi một bước thất bại?
-- Có cho phép nhiều bước cùng phụ thuộc một bước không?
-- Vòng phụ thuộc có hợp lệ không?
-- Có bước nào được chạy song song không?
+- Should the dependent step run only after the predecessor succeeds, or after it finishes in any status?
+- What happens when a step fails?
+- Can multiple steps depend on the same step?
+- Are dependency cycles valid?
+- Can any steps run in parallel?
 
-Nếu DSL nội bộ và DSL bên ngoài diễn giải các câu lệnh khác nhau, người dùng sẽ nhận kết quả không nhất quán. Vì vậy, parser và builder nên tạo cùng một mô hình ngữ nghĩa và sử dụng chung bộ kiểm tra, bộ lập kế hoạch và bộ thực thi.
+If the internal DSL and external DSL interpret statements differently, users will receive inconsistent results. Therefore, the parser and builder should produce the same semantic model and share the same validator, planner, and executor.
 
-## 4. Lộ trình chuyển từ DSL nội bộ sang DSL bên ngoài
+## 4. Roadmap for Migrating from an Internal DSL to an External DSL
 
-Có thể chia quá trình thành các giai đoạn nhỏ. Không cần chuyển toàn bộ cấu hình trong một lần; hãy bắt đầu với phần có nhu cầu rõ ràng và rủi ro thấp.
+The process can be divided into small phases. You do not need to convert all configurations at once; start with a part that has clear demand and low risk.
 
-### Giai đoạn 1: Khảo sát DSL nội bộ hiện tại
+### Phase 1: Audit the Existing Internal DSL
 
-Thu thập các cách sử dụng DSL hiện có và phân loại:
+Collect existing DSL usages and classify them:
 
-- Cú pháp nào được sử dụng thường xuyên?
-- Những tính năng nào là công khai và được người dùng phụ thuộc?
-- Phần nào chỉ là tiện ích nội bộ?
-- Có đoạn mã nào thực thi trực tiếp logic tùy ý?
-- Những cấu hình nào cần được chỉnh sửa bởi người không viết mã?
-- Có những biến thể hoặc hành vi phụ thuộc môi trường nào?
+- Which syntax constructs are used frequently?
+- Which features are public and relied upon by users?
+- Which parts are merely internal utilities?
+- Do any code snippets directly execute arbitrary logic?
+- Which configurations need editing by non-programmers?
+- What environment-dependent variations or behaviors exist?
 
-Không nên chỉ đọc định nghĩa builder hoặc API. Cần xem các ví dụ sử dụng thực tế, cấu hình đang chạy và các kiểm thử liên quan. Những trường hợp cũ có thể chứa ngữ nghĩa mà tài liệu chưa ghi lại.
+Do not read only the builder or API definitions. Inspect real usage examples, running configurations, and related tests. Legacy cases may contain semantics not yet recorded in documentation.
 
-Kết quả của giai đoạn này là danh mục tính năng và tập tình huống đại diện, kèm mức độ quan trọng và mức độ phức tạp.
+The output of this phase is a feature catalog and a representative scenario set, along with priority and complexity levels.
 
-### Giai đoạn 2: Xác định phạm vi DSL bên ngoài
+### Phase 2: Define the Scope of the External DSL
 
-Chọn những khả năng thực sự cần thiết cho nhóm người dùng mới. Ví dụ, nếu người vận hành chỉ cần chọn hành động, tham số và phụ thuộc, DSL bên ngoài không cần cho phép họ viết mã tùy ý.
+Select the capabilities truly needed for the new user group. For example, if operations staff only need to select actions, parameters, and dependencies, the external DSL does not need to let them write arbitrary code.
 
-Cần quyết định:
+Decide on:
 
-- Dùng định dạng có cấu trúc như YAML/JSON hay thiết kế ngữ pháp riêng.
-- Cấu hình có cần biểu thức, biến, hàm hoặc điều kiện không.
-- Cách tham chiếu tài nguyên và bí mật.
-- Quy tắc đặt tên và phạm vi.
-- Phiên bản của định dạng.
-- Cách báo lỗi và chỉ ra vị trí lỗi.
+- Whether to use a structured format like YAML/JSON or design a custom grammar.
+- Whether configurations need expressions, variables, functions, or conditions.
+- How resources and secrets are referenced.
+- Naming and scoping rules.
+- Format versioning.
+- How errors are reported and error locations indicated.
 
-Định dạng có cấu trúc thường là lựa chọn hợp lý cho cấu hình đơn giản. Ngữ pháp riêng có thể phù hợp khi cần cú pháp giàu biểu đạt, nhưng kéo theo chi phí xây dựng parser, tài liệu và công cụ biên tập.
+Structured formats are usually a sensible choice for simple configurations. A custom grammar can fit when expressive syntax is needed, though it brings costs for building a parser, documentation, and editing tools.
 
-### Giai đoạn 3: Thiết kế parser và mô hình trung gian
+### Phase 3: Design the Parser and Intermediate Model
 
-Parser chuyển văn bản bên ngoài thành cấu trúc dữ liệu. Sau đó, bộ kiểm tra ngữ nghĩa xác minh cấu trúc đó có hợp lệ trong miền hay không.
+The parser converts external text into data structures. Then, the semantic checker verifies whether that structure is valid in the domain.
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
 ~~~text
-Tệp DSL
+DSL File
    |
    v
-Đọc và phân tích cú pháp
+Read and parse syntax
    |
    v
-Cây cú pháp / cấu trúc dữ liệu
+Syntax tree / data structure
    |
    v
-Kiểm tra kiểu và ngữ nghĩa
+Type and semantic checking
    |
    v
-Mô hình trung gian (IR)
+Intermediate Representation (IR)
    |
    v
-Lập kế hoạch và thực thi
+Planning and execution
 ~~~
 
-Không nên để parser gọi trực tiếp các dịch vụ nghiệp vụ hoặc tạo tác động phụ khi đang đọc tệp. Parser nên tập trung vào việc chuyển văn bản thành cấu trúc; kiểm tra và thực thi được tổ chức ở các lớp riêng.
+Do not let the parser directly call business services or cause side effects while reading a file. The parser should focus on translating text into structure; checking and execution should be organized in separate layers.
 
-Với DSL YAML, có thể dùng thư viện YAML để đọc thành cấu trúc dữ liệu rồi ánh xạ sang các kiểu miền. Dù thư viện đã kiểm tra cú pháp YAML, ứng dụng vẫn phải kiểm tra trường bắt buộc, kiểu, giá trị cho phép, tham chiếu và ràng buộc nghiệp vụ.
+With a YAML DSL, a YAML library can read it into data structures and then map them to domain types. Even though the library checks YAML syntax, the application still must check required fields, types, allowed values, references, and business constraints.
 
-### Giai đoạn 4: Tạo bộ chuyển đổi từ DSL nội bộ sang IR
+### Phase 4: Build an Adapter from the Internal DSL to the IR
 
-Nếu DSL nội bộ hiện tại được xây dựng bằng builder, hãy bổ sung cơ chế chuyển kết quả builder thành cùng IR.
+If the current internal DSL is built using builders, add a mechanism to convert builder output into the same IR.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 fun buildWorkflow(): WorkflowDefinition =
@@ -251,53 +251,53 @@ fun buildWorkflow(): WorkflowDefinition =
     )
 ~~~
 
-Bộ chuyển đổi này giúp giữ lại hành vi hiện có và cung cấp dữ liệu chuẩn để so sánh với kết quả parser bên ngoài.
+This adapter preserves existing behavior and provides baseline data to compare against external parser output.
 
-Nếu DSL nội bộ hiện tại gọi trực tiếp các API và tạo tác động phụ trong block cấu hình, cần tách phần mô tả khỏi phần thực thi trước. Đây có thể là phần việc lớn nhất của quá trình chuyển đổi.
+If the current internal DSL directly invokes APIs and creates side effects inside configuration blocks, separate description from execution first. That may be the largest part of the migration work.
 
-### Giai đoạn 5: Chạy song song và so sánh
+### Phase 5: Run in Parallel and Compare
 
-Trong giai đoạn thử nghiệm, một số quy trình có thể được mô tả bằng cả hai hình thức:
+During the pilot phase, some workflows can be described in both forms:
 
-- Cấu hình nội bộ tạo ra IR thứ nhất.
-- Tệp bên ngoài tạo ra IR thứ hai.
-- Hệ thống so sánh các trường có ý nghĩa và hành vi dự kiến.
-- Bộ kiểm thử xác minh hai mô tả tương đương trong các trường hợp được hỗ trợ.
+- Internal configuration produces the first IR.
+- External file produces the second IR.
+- The system compares meaningful fields and expected behavior.
+- The test suite verifies the two descriptions are equivalent across supported cases.
 
-Ví dụ, hai IR có thể được chuẩn hóa về thứ tự bước, giá trị mặc định và cách biểu diễn tham số trước khi so sánh. Không nên so sánh văn bản thô vì cú pháp và thứ tự trường có thể khác nhau trong khi ý nghĩa giống nhau.
+For example, the two IRs can be normalized for step order, default values, and parameter representation before comparison. Do not compare raw text because syntax and field order can differ while meaning is identical.
 
-Ở môi trường sản xuất, không nên thực thi hai bản mô tả chỉ để so sánh nếu chúng tạo tác động phụ như thu tiền, gửi thông báo hoặc cập nhật dữ liệu. Có thể so sánh ở chế độ kiểm tra (dry run), dùng dữ liệu thử nghiệm hoặc chỉ đối chiếu kế hoạch đã tạo.
+In production environments, do not execute both descriptions solely for comparison if they cause side effects such as charging money, sending notifications, or updating data. Compare in dry-run mode, use test data, or compare only the generated plans.
 
-### Giai đoạn 6: Chuyển dần người dùng và cấu hình
+### Phase 6: Gradually Migrate Users and Configurations
 
-Bắt đầu với một nhóm người dùng, một loại quy trình hoặc một môi trường thử nghiệm. Cung cấp:
+Start with one user group, one workflow type, or a staging environment. Provide:
 
-- Tài liệu chuyển đổi cú pháp.
-- Ví dụ tương đương trước và sau.
-- Validator chạy trước khi áp dụng cấu hình.
-- Thông báo lỗi dễ hiểu.
-- Hướng dẫn khôi phục về hình thức cũ trong thời gian chuyển tiếp.
-- Kênh ghi nhận những trường hợp DSL mới chưa biểu đạt được.
+- Syntax migration documentation.
+- Before-and-after equivalence examples.
+- A validator run before applying configurations.
+- Understandable error messages.
+- Rollback instructions to the old form during the transition period.
+- A channel to capture cases the new DSL cannot yet express.
 
-Sau khi có dữ liệu sử dụng và xác nhận hành vi, mở rộng sang các nhóm hoặc cấu hình tiếp theo.
+Once usage data and verified behavior are obtained, expand to additional groups or configurations.
 
-### Giai đoạn 7: Ngừng DSL cũ theo kế hoạch
+### Phase 7: Retire the Legacy DSL on Schedule
 
-Chỉ ngừng DSL nội bộ cũ khi các trường hợp sử dụng cần thiết đã được chuyển đổi, người dùng đã chuyển sang hình thức mới và không còn phụ thuộc quan trọng.
+Retire the old internal DSL only when necessary use cases have been converted, users have moved to the new form, and no critical dependencies remain.
 
-Quá trình ngừng sử dụng cần có:
+Retirement requires:
 
-- Thông báo phiên bản hoặc mốc ngừng hỗ trợ.
-- Thời hạn chuyển đổi đủ rõ.
-- Cảnh báo khi phát hiện cấu hình cũ.
-- Tài liệu thay thế và công cụ hỗ trợ di trú nếu cần.
-- Kế hoạch loại bỏ mã chuyển tiếp sau khi không còn người dùng.
+- Publishing a deprecation version or cutoff milestone.
+- Sufficiently clear migration deadlines.
+- Warnings when legacy configurations are detected.
+- Replacement documentation and migration tooling if needed.
+- A plan to remove transition code once no users remain.
 
-Không nên xóa builder cũ ngay khi parser mới vừa hoạt động. Cần có bằng chứng rằng các trường hợp quan trọng đã được chuyển đổi và có thể khôi phục khi phát hiện vấn đề.
+Do not delete the old builder as soon as the new parser starts working. Ensure there is evidence that critical cases have been migrated and can be rolled back if issues arise.
 
-## 5. Ví dụ chuyển đổi một quy trình cụ thể
+## 5. Example of Migrating a Concrete Workflow
 
-Giả sử DSL nội bộ ban đầu được viết bằng Kotlin:
+Suppose the original internal DSL is written in Kotlin:
 
 ~~~kotlin
 workflow("approveRefund") {
@@ -318,7 +318,7 @@ workflow("approveRefund") {
 }
 ~~~
 
-Nhóm muốn cho phép nhân viên vận hành khai báo quy trình bằng tệp YAML. Cấu hình bên ngoài có thể như sau:
+The team wants to let operations staff declare workflows using YAML files. The external configuration might look like:
 
 ~~~yaml
 version: 1
@@ -340,7 +340,7 @@ steps:
       currency: VND
 ~~~
 
-Cả hai biểu diễn cần được chuyển thành cùng một mô hình:
+Both representations must translate into the same model:
 
 ~~~text
 WorkflowDefinition
@@ -359,32 +359,32 @@ WorkflowDefinition
         currency: VND
 ~~~
 
-Bộ kiểm tra ngữ nghĩa cần xác minh:
+The semantic checker must verify:
 
-- Tên quy trình không rỗng và hợp lệ.
-- Mỗi mã bước là duy nhất.
-- Mỗi action nằm trong danh sách hành động được phép.
-- Tham chiếu trong dependsOn trỏ đến bước tồn tại.
-- Đồ thị phụ thuộc không có chu trình nếu mô hình không cho phép chu trình.
-- Tham số currency có kiểu và giá trị hợp lệ.
-- Người dùng hiện tại được phép yêu cầu hành động hoàn tiền.
+- The workflow name is non-empty and valid.
+- Each step ID is unique.
+- Each action is in the allowlist of permitted actions.
+- References in `dependsOn` point to existing steps.
+- The dependency graph contains no cycles if cycles are disallowed by the model.
+- The `currency` parameter has a valid type and value.
+- The current user is authorized to request a refund action.
 
-Sau kiểm tra, bộ thực thi xử lý IR theo cùng quy tắc bất kể nguồn đầu vào là Kotlin builder hay YAML. Như vậy, nhóm thay đổi cách người dùng viết mô tả mà không phải tạo hai hệ thống thực thi khác nhau.
+After validation, the executor processes the IR under the same rules regardless of whether the input source was a Kotlin builder or YAML. Thus, the team changes how users write descriptions without creating two separate execution systems.
 
-## 6. Chuyển đổi từ DSL bên ngoài sang DSL nội bộ
+## 6. Migrating from an External DSL to an Internal DSL
 
-Chuyển đổi ngược thường phù hợp khi DSL bên ngoài không còn phục vụ đúng nhóm người dùng hoặc khi việc tích hợp sâu với mã nguồn trở nên quan trọng hơn.
+Reverse migration is usually appropriate when an external DSL no longer serves the right user group or when deep integration with source code becomes more important.
 
-Lộ trình có thể gồm:
+The roadmap can include:
 
-1. Thu thập các tệp cấu hình và xác định phần cú pháp thực sự được sử dụng.
-2. Xác định cấu trúc IR hoặc mô hình miền tương ứng.
-3. Tạo builder hoặc API có kiểu dữ liệu trong ngôn ngữ chủ.
-4. Viết bộ chuyển đổi từ cấu hình bên ngoài sang builder/IR.
-5. Chuyển từng cấu hình và kiểm tra hành vi.
-6. Ngừng parser bên ngoài khi không còn người dùng cần định dạng độc lập.
+1. Collect configuration files and identify the syntax subset actually in use.
+2. Define the corresponding IR or domain model structure.
+3. Create typed builders or APIs in the host language.
+4. Write a converter from external configurations to the builder/IR.
+5. Migrate configurations one by one and verify behavior.
+6. Retire the external parser once no users require an independent format.
 
-Ví dụ, một tệp YAML:
+For example, a YAML file:
 
 ~~~yaml
 report:
@@ -398,7 +398,7 @@ report:
     field: total
 ~~~
 
-Có thể chuyển sang Kotlin DSL:
+Can be migrated to a Kotlin DSL:
 
 ~~~kotlin
 report("paidRevenue") {
@@ -413,27 +413,27 @@ report("paidRevenue") {
 }
 ~~~
 
-Hình thức nội bộ có thể tận dụng kiểu dữ liệu, hàm, IDE và refactoring. Tuy nhiên, nếu người dùng nghiệp vụ vẫn cần chỉnh sửa báo cáo mà không sửa mã, chuyển đổi toàn bộ sang nội bộ có thể làm giảm khả năng tự phục vụ. Khi đó, giữ định dạng bên ngoài hoặc hỗ trợ cả hai có thể phù hợp hơn.
+The internal form can leverage data types, functions, the IDE, and refactoring. However, if business users still need to edit reports without changing code, migrating completely to an internal form can reduce self-service capability. In that case, keeping the external format or supporting both may fit better.
 
-## 7. Các chiến lược chuyển đổi
+## 7. Migration Strategies
 
-Không phải hệ thống nào cũng cần cùng một cách di trú. Có thể chọn một trong các chiến lược sau.
+Not every system needs the same migration approach. One of the following strategies can be chosen.
 
-| Chiến lược | Cách thực hiện | Phù hợp khi | Rủi ro chính |
+| Strategy | How It Works | Suitable When | Key Risk |
 | --- | --- | --- | --- |
-| Chuyển một lần (big bang) | Thay toàn bộ DSL cũ bằng DSL mới tại một mốc | Phạm vi nhỏ, ít người dùng, dữ liệu dễ chuyển đổi | Khó khôi phục nếu phát sinh lỗi diện rộng |
-| Chuyển dần (incremental) | Di trú theo nhóm tính năng, người dùng hoặc cấu hình | Hệ thống lớn, nhiều trường hợp sử dụng | Phải duy trì tương thích trong thời gian dài |
-| Cùng tồn tại (coexistence) | Hỗ trợ cả hai cú pháp và chuyển về cùng IR | Cần thời gian chuyển đổi hoặc có nhiều nhóm người dùng | Tăng chi phí kiểm thử và tài liệu |
-| Bộ chuyển đổi (adapter) | Chuyển cấu hình cũ sang mô hình mới ở biên hệ thống | Muốn giữ hệ thống cũ hoạt động trong khi xây nền tảng mới | Có thể kéo dài việc duy trì định dạng cũ |
-| Phiên bản hóa (versioning) | Duy trì nhiều phiên bản cú pháp với quy tắc nâng cấp | Cấu hình được lưu lâu dài hoặc trao đổi giữa nhiều hệ thống | Tăng độ phức tạp của parser và hỗ trợ |
+| Big bang | Replace the entire old DSL with the new DSL at one milestone | Small scope, few users, easily converted data | Hard to roll back if widespread issues arise |
+| Incremental | Migrate by feature group, user group, or configuration | Large system, many use cases | Must maintain compatibility for a long period |
+| Coexistence | Support both syntaxes and translate to the same IR | Transition time needed or multiple user groups | Increases testing and documentation costs |
+| Adapter | Convert legacy configuration to the new model at the system boundary | Want to keep legacy system running while building new platform | Can prolong maintenance of the legacy format |
+| Versioning | Maintain multiple syntax versions with upgrade rules | Configurations stored long-term or exchanged across systems | Increases parser and support complexity |
 
-Có thể kết hợp các chiến lược. Ví dụ, dùng adapter để chuyển cấu hình cũ sang IR mới, sau đó di trú dần các nhóm người dùng sang cú pháp mới.
+Strategies can be combined. For example, use an adapter to convert legacy configurations to the new IR, then gradually migrate user groups to the new syntax.
 
-## 8. Tương thích và quản lý phiên bản
+## 8. Compatibility and Version Management
 
-Khi DSL bên ngoài được lưu thành tệp độc lập, cấu hình có thể tồn tại lâu hơn phiên bản ứng dụng đã tạo ra nó. Vì vậy, cần quản lý phiên bản rõ ràng.
+When an external DSL is stored as standalone files, configurations can outlive the application version that created them. Therefore, clear version management is needed.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 version: 2
@@ -443,139 +443,139 @@ steps:
     action: validateOrder
 ~~~
 
-Trường version cho biết cấu hình tuân theo phiên bản ngữ nghĩa hoặc schema nào. Cần định nghĩa:
+The `version` field indicates which semantic version or schema the configuration follows. You must define:
 
-- Phiên bản nào được hỗ trợ.
-- Thay đổi nào tương thích ngược.
-- Trường mới có giá trị mặc định nào.
-- Trường cũ bị loại bỏ được xử lý ra sao.
-- Cách chuyển đổi tự động hoặc hướng dẫn chuyển đổi thủ công.
-- Cách báo lỗi khi gặp phiên bản không được hỗ trợ.
+- Which versions are supported.
+- Which changes are backward-compatible.
+- What default values new fields have.
+- How removed legacy fields are handled.
+- Automatic conversion paths or manual migration guides.
+- How errors are reported when an unsupported version is encountered.
 
-Không nên giả định rằng parser mới có thể đọc mọi cấu hình cũ theo cùng ý nghĩa. Một thay đổi nhỏ như giá trị mặc định, thứ tự đánh giá hoặc cách xử lý lỗi cũng có thể làm thay đổi hành vi.
+Do not assume a new parser can read every old configuration with the exact same meaning. Even a small change such as a default value, evaluation order, or error handling can alter behavior.
 
-### 8.1. Thay đổi tương thích và không tương thích
+### 8.1. Compatible and Incompatible Changes
 
-| Loại thay đổi | Ví dụ | Cách xử lý thường gặp |
+| Change Type | Example | Common Handling |
 | --- | --- | --- |
-| Bổ sung tùy chọn không bắt buộc | Thêm trường description | Có thể tương thích nếu mặc định được xác định rõ |
-| Bổ sung action mới | Thêm action generateReport | Bổ sung registry và kiểm tra quyền |
-| Đổi tên trường | currency thành currencyCode | Cung cấp alias hoặc công cụ chuyển đổi |
-| Đổi kiểu trường | timeout từ số sang chuỗi có đơn vị | Cần migration và thông báo lỗi rõ |
-| Thay đổi giá trị mặc định | Retry mặc định từ 0 thành 3 | Có thể thay đổi hành vi; cần phiên bản hoặc cấu hình tường minh |
-| Xóa cú pháp | Bỏ action cũ | Cảnh báo, thời hạn ngừng hỗ trợ và hướng dẫn thay thế |
+| Adding an optional option | Adding a `description` field | Can be compatible if defaults are clearly defined |
+| Adding a new action | Adding `generateReport` action | Update registry and permission checks |
+| Renaming a field | `currency` to `currencyCode` | Provide alias or conversion tool |
+| Changing a field type | `timeout` from number to string with unit | Needs migration and clear error messages |
+| Changing default values | Default retries from 0 to 3 | Can alter behavior; requires versioning or explicit configuration |
+| Removing syntax | Dropping a legacy action | Deprecation warning, retirement deadline, and replacement guide |
 
-Việc phân loại cần dựa vào ngữ nghĩa thực tế. Một trường mới không bắt buộc vẫn có thể làm thay đổi hành vi nếu nó tác động đến cách lập kế hoạch hoặc thứ tự thực thi.
+Classification must be based on actual semantics. An optional new field can still alter behavior if it affects planning or execution order.
 
-## 9. Kiểm thử trong quá trình chuyển đổi
+## 9. Testing During Migration
 
-Kiểm thử là cơ sở để chứng minh hai hình thức DSL có hành vi tương đương trong phạm vi được hỗ trợ.
+Testing is the basis for proving that both DSL forms exhibit equivalent behavior within the supported scope.
 
-### 9.1. Kiểm thử tương đương
+### 9.1. Equivalence Testing
 
-Chọn các ví dụ đại diện, viết bằng cả DSL cũ và mới, rồi chuyển thành IR. So sánh cấu trúc đã chuẩn hóa:
+Select representative examples, write them in both old and new DSLs, and convert them to IR. Compare the normalized structures:
 
-- Tên và mã định danh.
-- Các bước và thứ tự hoặc quan hệ phụ thuộc.
-- Tham số sau khi áp dụng giá trị mặc định.
-- Điều kiện và biểu thức.
-- Các chính sách lỗi và retry.
+- Names and identifiers.
+- Steps and order or dependency relationships.
+- Parameters after applying default values.
+- Conditions and expressions.
+- Error and retry policies.
 
-Nếu hai IR khác nhau, cần xác định đó là khác biệt cú pháp vô hại hay khác biệt ngữ nghĩa.
+If the two IRs differ, determine whether it is a harmless syntactic difference or a semantic difference.
 
-### 9.2. Kiểm thử parser và thông báo lỗi
+### 9.2. Parser and Error Message Testing
 
-Cần có trường hợp hợp lệ và không hợp lệ:
+Include both valid and invalid cases:
 
-- Thiếu trường bắt buộc.
-- Sai kiểu dữ liệu.
-- Giá trị ngoài tập cho phép.
-- Tham chiếu đến khái niệm không tồn tại.
-- Trùng mã định danh.
-- Phụ thuộc tạo chu trình.
-- Cấu hình dùng phiên bản không hỗ trợ.
-- Tệp có lỗi cú pháp hoặc cấu trúc lồng nhau sai.
+- Missing required fields.
+- Wrong data types.
+- Values outside allowed sets.
+- References to non-existent concepts.
+- Duplicate identifiers.
+- Dependencies forming cycles.
+- Configurations using unsupported versions.
+- Files with syntax errors or invalid nesting.
 
-Thông báo lỗi nên chỉ rõ tệp, vị trí hoặc đường dẫn trường, nguyên nhân và gợi ý sửa nếu có thể.
+Error messages should clearly indicate the file, location or field path, cause, and fix suggestion when possible.
 
-### 9.3. Kiểm thử hành vi thực thi
+### 9.3. Execution Behavior Testing
 
-IR giống nhau là bằng chứng tốt về tính tương đương ở tầng mô hình, nhưng chưa đủ nếu hai đường đi có logic thực thi khác nhau. Cần xác minh cùng bộ lập kế hoạch, bộ thực thi và chính sách được dùng cho cả hai nguồn đầu vào.
+Matching IRs provide strong evidence of equivalence at the model layer, yet are insufficient if the two paths use different execution logic. Verify that the same planner, executor, and policies are used for both input sources.
 
-Với thao tác có tác động phụ, sử dụng môi trường kiểm thử, dữ liệu giả lập hoặc chế độ dry run. Không nên chạy lặp lại thao tác thực tế như thanh toán, gửi email hay xóa dữ liệu chỉ để so sánh.
+For operations with side effects, use a test environment, mock data, or dry-run mode. Do not repeatedly run real-world operations such as payments, sending emails, or deleting data solely for comparison.
 
-### 9.4. Kiểm thử hồi quy
+### 9.4. Regression Testing
 
-Giữ lại các cấu hình cũ quan trọng như bộ mẫu hồi quy. Mỗi thay đổi parser, schema hoặc IR cần chạy lại những ví dụ này để phát hiện hành vi bị thay đổi ngoài dự kiến.
+Keep important legacy configurations as a regression sample suite. With every change to the parser, schema, or IR, re-run these examples to catch unintended behavioral shifts.
 
-## 10. Quản lý rủi ro và vận hành
+## 10. Risk Management and Operations
 
-Chuyển đổi DSL có thể tác động đến cấu hình triển khai, dữ liệu, quyền hạn và quy trình nghiệp vụ. Cần lập kế hoạch cho các tình huống lỗi.
+Migrating a DSL can affect deployment configurations, data, permissions, and business processes. Plan for failure scenarios.
 
-### 10.1. Lỗi phân tích và xác thực
+### 10.1. Parsing and Validation Errors
 
-Một cấu hình mới có thể không parse được hoặc vi phạm ràng buộc. Hệ thống nên xác thực trước khi áp dụng và không để một lỗi cấu hình làm dở dang trạng thái đang hoạt động.
+A new configuration might fail to parse or violate constraints. The system should validate before applying and never let a configuration error leave live state half-updated.
 
-Có thể dùng pipeline:
+A pipeline can be used:
 
 ~~~text
-Nhận cấu hình
+Receive configuration
     |
     v
-Kiểm tra phiên bản
+Check version
     |
     v
 Parse
     |
     v
-Validate schema và ngữ nghĩa
+Validate schema and semantics
     |
     v
-Tạo kế hoạch
+Generate plan
     |
     v
-Review / phê duyệt
+Review / approve
     |
     v
-Áp dụng
+Apply
     |
     v
-Theo dõi kết quả
+Monitor outcome
 ~~~
 
-Với cấu hình nhạy cảm, cần tách quyền tạo, kiểm tra, phê duyệt và thực thi theo chính sách của tổ chức.
+For sensitive configurations, separate creation, validation, approval, and execution permissions according to organizational policy.
 
-### 10.2. Quyền thực thi và bảo mật
+### 10.2. Execution Permissions and Security
 
-DSL bên ngoài có thể được chỉnh sửa bởi người không phải lập trình viên. Điều này làm cho việc giới hạn khả năng thực thi trở nên quan trọng.
+An external DSL may be edited by non-programmers. This makes restricting execution capabilities critical.
 
-Không nên cho phép tệp cấu hình tùy ý gọi lệnh hệ điều hành, truy cập tệp hoặc chạy mã động nếu mục tiêu chỉ là khai báo quy trình nghiệp vụ. Thay vào đó, định nghĩa danh sách action được phép, kiểu tham số, quyền cần thiết và phạm vi tài nguyên.
+Do not allow configuration files to arbitrarily run OS commands, access files, or execute dynamic code if the goal is merely declaring business workflows. Instead, define an allowlist of actions, parameter types, required permissions, and resource scopes.
 
-Bí mật như mật khẩu, token hoặc khóa API nên được tham chiếu qua kho bí mật hoặc cơ chế cấp phát an toàn. Không nên ghi trực tiếp chúng vào tệp DSL hoặc log lỗi.
+Secrets such as passwords, tokens, or API keys should be referenced through a secret store or secure provisioning mechanism. Never write them directly into DSL files or error logs.
 
-### 10.3. Quan sát và khả năng khôi phục
+### 10.3. Observability and Rollback Capability
 
-Trong giai đoạn chuyển tiếp, cần theo dõi:
+During the transition phase, monitor:
 
-- Tỷ lệ cấu hình được parse và validate thành công.
-- Số lỗi theo phiên bản và theo nhóm người dùng.
-- Những tính năng cũ chưa có tương đương.
-- Khác biệt IR hoặc kết quả kiểm thử.
-- Lỗi thực thi sau khi chuyển đổi.
-- Tần suất sử dụng DSL cũ và DSL mới.
+- Rate of configurations parsed and validated successfully.
+- Error counts by version and user group.
+- Legacy features lacking equivalents yet.
+- IR differences or test discrepancies.
+- Execution errors after migration.
+- Usage frequency of the legacy DSL versus the new DSL.
 
-Cần có cách quay lại phiên bản cấu hình đã biết là hợp lệ hoặc khôi phục bộ thực thi cũ khi có sự cố. Với quy trình đã tạo tác động phụ, rollback không nhất thiết là xóa thay đổi; có thể cần thao tác bù hoặc quy trình phục hồi nghiệp vụ.
+Maintain a way to revert to a known-valid configuration version or restore the old executor when incidents occur. For workflows that already produced side effects, rollback is not simply deleting changes; compensating actions or business recovery workflows may be needed.
 
-## 11. Mô hình kết hợp trong giai đoạn chuyển tiếp
+## 11. Hybrid Model During the Transition Phase
 
-Trong nhiều hệ thống, giữ cả DSL nội bộ và bên ngoài là lựa chọn lâu dài chứ không chỉ là giai đoạn tạm thời.
+In many systems, keeping both internal and external DSLs is a long-term choice rather than just a temporary phase.
 
-Ví dụ:
+For example:
 
-- Lập trình viên định nghĩa action và kiểu tham số bằng mã Kotlin.
-- Người vận hành cấu hình thứ tự action bằng YAML.
-- Cả hai cùng tạo IR.
-- Bộ thực thi chỉ hiểu IR và không phụ thuộc nguồn đầu vào.
+- Programmers define actions and parameter types in Kotlin code.
+- Operations staff configure action order in YAML.
+- Both produce an IR.
+- The executor only understands the IR and does not depend on the input source.
 
 ~~~text
 Kotlin DSL -----> Builder ----+
@@ -592,37 +592,36 @@ YAML DSL --------> Parser ----+
                          Runtime
 ~~~
 
-Cách kết hợp này cho phép phân chia trách nhiệm:
+This hybrid approach enables separation of responsibilities:
 
-- Nhà phát triển kiểm soát những khả năng hệ thống được phép thực hiện.
-- Người vận hành cấu hình những lựa chọn được công khai.
-- Bộ thực thi giữ ngữ nghĩa thống nhất.
-- Nhóm có thể bổ sung định dạng đầu vào khác mà không viết lại runtime.
+- Developers control which capabilities the system is allowed to perform.
+- Operations staff configure the exposed options.
+- The executor maintains unified semantics.
+- The team can add other input formats without rewriting the runtime.
 
-Đổi lại, cần duy trì tài liệu cho từng hình thức, kiểm thử adapter và quy định rõ tính năng nào có thể cấu hình từ bên ngoài. Không nên để DSL bên ngoài có thể gọi mọi hàm nội bộ một cách không kiểm soát.
+In return, documentation must be maintained for each form, adapters must be tested, and it must be clearly specified which features are configurable externally. Do not allow an external DSL to invoke every internal function unchecked.
 
-## 12. Tiêu chí hoàn tất chuyển đổi
+## 12. Migration Completion Criteria
 
-Trước khi tuyên bố chuyển đổi hoàn tất, nhóm cần có bằng chứng cho các nội dung sau:
+Before declaring migration complete, the team should have evidence for the following:
 
-- Các trường hợp sử dụng thuộc phạm vi đã được chuyển đổi hoặc có quyết định rõ ràng về việc giữ lại.
-- Cú pháp mới và ngữ nghĩa được tài liệu hóa.
-- Bộ kiểm tra phát hiện lỗi cú pháp, kiểu, tham chiếu và ràng buộc miền.
-- Các cấu hình đại diện đã được kiểm thử tương đương.
-- Người dùng mục tiêu có thể viết, kiểm tra và vận hành cấu hình.
-- Quy trình phê duyệt, phân quyền, bảo vệ bí mật và theo dõi đã được xác định.
-- Phiên bản và chính sách tương thích được công bố.
-- Các phụ thuộc vào DSL cũ đã được xác định và có kế hoạch xử lý.
-- Có cách phục hồi khi cấu hình mới gây lỗi.
-- Việc ngừng hỗ trợ hình thức cũ có thời hạn và được thông báo rõ.
+- In-scope use cases have been migrated or have an explicit decision to remain.
+- New syntax and semantics are documented.
+- Validators catch syntax, type, reference, and domain-constraint errors.
+- Representative configurations have passed equivalence tests.
+- Target users can author, validate, and operate configurations.
+- Approval workflows, permissions, secret protection, and monitoring are established.
+- Versioning and compatibility policies are published.
+- Dependencies on the legacy DSL are identified with an action plan.
+- A recovery path exists if a new configuration causes errors.
+- Retirement of the legacy form has a clear deadline and communication.
 
-Nếu vẫn còn một số cấu hình chỉ chạy được ở DSL nội bộ, không nhất thiết phải coi toàn bộ chuyển đổi thất bại. Có thể giữ chúng trong phạm vi nội bộ, miễn là ranh giới được ghi nhận và không gây nhầm lẫn cho người dùng.
+If a few configurations can still only run in the internal DSL, the entire migration does not necessarily fail. They can remain within internal scope as long as the boundary is documented and does not confuse users.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Chuyển đổi giữa DSL nội bộ và DSL bên ngoài là thay đổi cách người dùng diễn đạt một miền bài toán. Quá trình này cần bắt đầu từ nhu cầu thật, xác định ngữ nghĩa và mô hình miền, sau đó mới thiết kế cú pháp và công cụ phù hợp.
+Migrating between an internal DSL and an external DSL means changing how users express a problem domain. This process must start from real needs, define semantics and a domain model, and only then design appropriate syntax and tooling.
 
-Một lộ trình an toàn thường tách phần ngữ nghĩa khỏi cú pháp bằng mô hình trung gian, tạo parser hoặc builder để đưa các hình thức DSL về cùng một cấu trúc, kiểm thử tương đương và chuyển người dùng theo từng giai đoạn. Quản lý phiên bản, bảo mật, thông báo lỗi, khả năng khôi phục và kế hoạch ngừng hỗ trợ cần được thiết kế ngay trong quá trình chuyển đổi.
+A safe roadmap typically separates semantics from syntax via an intermediate model, builds parsers or builders to bring DSL forms into the same structure, tests equivalence, and migrates users in stages. Version management, security, error reporting, rollback capability, and retirement plans must be designed right into the migration process.
 
-Hãy chọn hình thức DSL dựa trên người dùng, công việc và môi trường thực thi. Nếu cần cả khả năng tích hợp của DSL nội bộ và tính độc lập của DSL bên ngoài, có thể duy trì hai đầu vào cùng dùng một mô hình ngữ nghĩa và một bộ thực thi. Mục tiêu của lộ trình là để người dùng tiếp tục mô tả đúng công việc của miền trong khi hệ thống có thể phát triển mà không làm mất ý nghĩa của các cấu hình hiện có.
-
+Choose a DSL form based on users, tasks, and execution environment. If both the integrability of an internal DSL and the independence of an external DSL are needed, two inputs can be maintained sharing a single semantic model and a single executor. The goal of the roadmap is for users to keep describing domain work accurately while the system evolves without losing the meaning of existing configurations.

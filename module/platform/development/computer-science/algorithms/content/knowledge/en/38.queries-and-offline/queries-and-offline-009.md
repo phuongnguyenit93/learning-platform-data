@@ -1,60 +1,60 @@
-# Thuật toán Mo và chi phí di chuyển hai biên
+# Mo's Algorithm and Two-Boundary Movement Cost
 
-**Thuật toán Mo (Mo's algorithm)** là một kỹ thuật **xử lý truy vấn đoạn ngoại tuyến** trên mảng, rất hữu ích khi các truy vấn hỏi một đại lượng của đoạn nhưng không có công thức tiền tố đơn giản để trả lời ngay. Thay vì tính lại từ đầu cho từng đoạn, Mo **sắp xếp lại thứ tự truy vấn** để hai biên của một cửa sổ hiện hành di chuyển ít hơn, và duy trì lời giải bằng các thao tác **thêm/bỏ một phần tử**.
+**Mo's algorithm** is an **offline range-query processing technique** on arrays, especially useful when queries ask for a range statistic that lacks a simple prefix formula to answer immediately. Instead of recomputing from scratch for every range, Mo's **reorders queries** so the two endpoints of an active window move less, maintaining the answer via **single-element add/remove** operations.
 
-Ví dụ: cho mảng có số âm, số trùng và q truy vấn **đếm số giá trị phân biệt** trong [l,r). Đếm trực tiếp từng đoạn có thể tốn O(qn). Mo có thể dùng một mảng tần suất, cho phép thêm hoặc bỏ một phần tử O(1), và sắp xếp truy vấn theo các khối của biên trái để giảm tổng số lần cập nhật cửa sổ. Với kích thước khối B≈√n và phép thêm/bỏ O(1), một cận thời gian điển hình là:
+For example: given an array with negative numbers, duplicates, and q queries **counting distinct values** in `[l,r)`. Counting each range directly can take O(qn). Mo's can use a frequency array, allowing O(1) element addition or removal, and sort queries by blocks of the left endpoint to reduce total window updates. With block size `B≈√n` and O(1) add/remove, a typical time bound is:
 
 **O(n log n + q log q + qB + n⌈n/B⌉ + n)**,
 
-trong đó **n log n** xuất hiện ở ví dụ cần nén giá trị bằng sắp xếp; nếu đầu vào đã có giá trị trong miền nhỏ thì có thể không cần bước ấy. Khi B≈√n, thành phần di chuyển thường được mô tả là **O((n+q)√n)**; chi phí sắp xếp truy vấn là **O(q log q)**.
+where **`n log n`** appears in examples needing sorting for value compression; if inputs already lie in a small domain, that step can be omitted. When `B≈√n`, the movement term is typically written **O((n+q)√n)**; query sorting costs **O(q log q)**.
 
-Điều quan trọng: **Mo không làm một truy vấn độc lập thành O(1)**. Sau khi đã có trạng thái cửa sổ phù hợp, ta có thể **đọc đáp án hiện tại O(1)**, nhưng **di chuyển cửa sổ từ truy vấn trước tới truy vấn sau có chi phí**. Chính tổng chi phí di chuyển hai biên là cốt lõi của thuật toán.
+Crucially: **Mo's does not make an isolated query O(1)**. Once the window is in position, **reading the current answer can be O(1)**, yet **moving the window from the previous query to the next has a cost**. That total two-boundary movement cost is the core of the algorithm.
 
-Bài thuộc nhóm **Truy vấn và ngoại tuyến**. Nội dung bao gồm định nghĩa truy vấn tĩnh, bất biến cửa sổ [L,R), bốn vòng lặp add/remove, cách chia khối và sắp xếp lẻ–chẵn, chứng minh cận di chuyển trái/phải, vai trò của kích thước khối B, truy vấn rỗng, nén tọa độ, các hàm tổng hợp phù hợp, so sánh với prefix sum/Fenwick và thuật toán ngoại tuyến khác, mã **Java 17+ chạy độc lập** kèm **đầu ra mẫu chính xác**, cùng kiểm thử bằng oracle vét cạn.
+This lesson belongs to **Queries and Offline**. It covers static query specification, the `[L,R)` window invariant, the four add/remove loops, block partitioning and odd–even sorting, left/right movement bound proofs, the role of block size B, empty queries, coordinate compression, compatible aggregate functions, comparison with prefix sums / Fenwick / other offline algorithms, a **standalone Java 17+ program** with **exact sample output**, and verification via brute-force oracles.
 
-## 1. Đặc tả bài toán và điều kiện ngoại tuyến
+## 1. Problem specification and offline requirement
 
-Cho mảng tĩnh **a[0..n−1]** và q truy vấn. Truy vấn thứ i hỏi một hàm trên đoạn:
+Given a static array **`a[0..n−1]`** and q queries. The i-th query evaluates a function on the range:
 
-**[lᵢ,rᵢ)**, với **0≤lᵢ≤rᵢ≤n**.
+**`[lᵢ,rᵢ)`**, with **`0≤lᵢ≤rᵢ≤n`**.
 
-Trong bài ví dụ, câu hỏi là:
+In the example problem, the question is:
 
-**distinct(l,r)=số giá trị khác nhau xuất hiện trong a[l],...,a[r−1]**.
+**`distinct(l,r)` = number of distinct values appearing in `a[l],...,a[r−1]`**.
 
-Các truy vấn có thể được **đưa vào trước khi xử lý** và đáp án được trả lại theo **thứ tự ban đầu**. Đây là điều kiện quan trọng cho kỹ thuật offline.
+Queries can be **provided upfront before processing**, and answers are returned in **original order**. This is the essential condition for offline processing.
 
-Ví dụ:
+Example:
 
 ~~~text
 a = [4, -1, 4, 2, 2, -1, 3, 4, -5, 3, 0, 0]
 
-Q0 = [0,12) -> 6 giá trị khác nhau
-Q1 = [0, 4) -> 3 giá trị khác nhau
-Q2 = [2, 9) -> 5 giá trị khác nhau
-Q3 = [4, 8) -> 4 giá trị khác nhau
-Q4 = [5, 5) -> 0 (đoạn rỗng)
+Q0 = [0,12) -> 6 distinct values
+Q1 = [0, 4) -> 3 distinct values
+Q2 = [2, 9) -> 5 distinct values
+Q3 = [4, 8) -> 4 distinct values
+Q4 = [5, 5) -> 0 (empty range)
 ~~~
 
-Đầu ra phải tương ứng với các nhãn **Q0,Q1,...**, dù Mo **thực hiện Q1 trước Q0** hoặc theo thứ tự khác.
+Output must correspond to **`Q0,Q1,...`**, even if Mo's **executes Q1 before Q0** or in some other order.
 
-### Tại sao yêu cầu mảng tĩnh?
+### Why require a static array?
 
-Mo cơ bản giả định mọi truy vấn đọc **cùng một phiên bản mảng**. Nếu có cập nhật chen giữa các truy vấn, việc tự đổi thứ tự query có thể làm thay đổi trạng thái dữ liệu mà truy vấn phải nhìn thấy. Khi ấy cần thuật toán khác hoặc **Mo with modifications** duy trì thêm trục thời gian.
+Basic Mo's assumes every query reads **the same array version**. If updates interleave with queries, reordering queries can alter the data state a query ought to see. In that case, use another algorithm or **Mo's with modifications** tracking an added time dimension.
 
-### Mo là một kỹ thuật sắp xếp, không phải cấu trúc dữ liệu đơn lẻ
+### Mo's is a sorting strategy, not a standalone data structure
 
-Mo không định nghĩa sẵn lời giải cho mọi hàm đoạn. Người triển khai cần tự cung cấp:
+Mo's does not predefine solutions for every range function. The implementer must supply:
 
-- **add(pos):** thêm a[pos] vào cửa sổ.
-- **remove(pos):** bỏ a[pos] khỏi cửa sổ.
-- **answer():** đọc đại lượng đang duy trì.
+- **`add(pos)`:** add `a[pos]` into the window.
+- **`remove(pos)`:** remove `a[pos]` from the window.
+- **`answer()`:** read the maintained metric.
 
-Độ phức tạp thực tế còn tùy **chi phí ba thao tác này**.
+Actual complexity depends on the **cost of these three operations**.
 
-## 2. Vì sao duyệt trực tiếp thường chậm?
+## 2. Why is direct scanning usually too slow?
 
-Với một truy vấn [l,r), ta có thể đưa các phần tử a[l..r−1] vào HashSet để đếm giá trị phân biệt:
+For a single query `[l,r)`, you can insert `a[l..r−1]` into a `HashSet` to count distinct values:
 
 ~~~text
 distinct_naive(a,l,r):
@@ -64,27 +64,27 @@ distinct_naive(a,l,r):
     return seen.size()
 ~~~
 
-Giả sử thao tác hash O(1) kỳ vọng:
+Assuming expected O(1) hash operations:
 
-**T_query=O(r−l)**.
+**`T_query=O(r−l)`**.
 
-Nếu có q truy vấn dài gần n, tổng chi phí có thể là:
+With q queries of length near n, total cost can reach:
 
-**O(qn)**.
+**`O(qn)`**.
 
-Ví dụ n=q=100000, việc quét lại gần 100000 phần tử cho từng truy vấn có thể dẫn tới hàng tỷ lần xử lý.
+For `n=q=100000`, rescanning nearly 100,000 elements per query can take billions of steps.
 
-### Không thể lấy hiệu hai prefix distinct
+### Cannot subtract two distinct prefixes
 
-Với tổng, có công thức:
+For sums, we have:
 
-**sum(l,r)=P[r]−P[l]**.
+**`sum(l,r)=P[r]−P[l]`**.
 
-Nhưng nếu đặt **D[k]=số giá trị phân biệt trong [0,k)**, thì:
+Yet if we define **`D[k]` = distinct values in `[0,k)`**, then:
 
-**distinct(l,r) ≠ D[r]−D[l]** nói chung.
+**`distinct(l,r) ≠ D[r]−D[l]`** in general.
 
-Ví dụ:
+Example:
 
 ~~~text
 a = [7, 7, 8]
@@ -94,49 +94,49 @@ distinct([1,3)) = 2
 D[3] - D[1] = 2 - 1 = 1
 ~~~
 
-Khi cắt bỏ đoạn đầu, những giá trị vừa có ở đoạn đầu vừa có ở đoạn còn lại không thể được xử lý bằng phép trừ đơn giản. Đây là lý do dùng kỹ thuật duy trì tần suất hoặc một cấu trúc offline khác.
+When stripping off the prefix, values appearing in both the stripped prefix and the remaining suffix cannot be handled by plain subtraction. That is why we maintain frequencies or use another offline structure.
 
-## 3. Cửa sổ hiện tại là đoạn nửa mở [L,R)
+## 3. Current window as a half-open range `[L,R)`
 
-Mo duy trì hai biến nguyên:
+Mo's maintains two integer variables:
 
-**L** = biên trái hiện tại.
+**`L`** = current left boundary.
 
-**R** = biên phải **loại trừ** hiện tại.
+**`R`** = current **exclusive** right boundary.
 
-Các phần tử đang nằm trong cửa sổ là:
+Elements currently inside the window are:
 
-**a[L],a[L+1],...,a[R−1]**.
+**`a[L],a[L+1],...,a[R−1]`**.
 
-Bất biến chỉ số:
+Index invariant:
 
-**0≤L≤R≤n**.
+**`0≤L≤R≤n`**.
 
-Khởi tạo:
+Initialization:
 
-**L=0, R=0**,
+**`L=0, R=0`**,
 
-tức cửa sổ rỗng.
+an empty window.
 
-Sau khi xử lý truy vấn [l,r), thuật toán cần đưa:
+After processing query `[l,r)`, the algorithm must reach:
 
-**L=l, R=r**,
+**`L=l, R=r`**,
 
-và trạng thái thống kê phải đại diện **đúng** các phần tử của đoạn ấy.
+with the maintained state representing **exactly** the elements of that range.
 
-### Tại sao dùng [L,R) thay vì [L,R]?
+### Why use `[L,R)` instead of `[L,R]`?
 
-- Đoạn rỗng thể hiện tự nhiên bằng L=R.
-- Kích thước cửa sổ là R−L.
-- Một phần tử tại i là [i,i+1).
-- Cập nhật R++ thêm đúng a[R] cũ.
-- Cập nhật --R rồi bỏ a[R] mới bỏ đúng phần tử cuối trước đó.
+- Empty ranges are naturally represented by `L=R`.
+- Window size is `R−L`.
+- A single element at `i` is `[i,i+1)`.
+- Advancing `R++` adds the exact old `a[R]`.
+- Decrementing `--R` then removing `a[R]` removes the exact previous last element.
 
-Dùng đoạn đóng cũng được nếu cài đặt nhất quán; tuy nhiên trong Java, [L,R) thường giảm lỗi off-by-one.
+Closed intervals also work if implemented consistently; in Java, however, `[L,R)` typically reduces off-by-one mistakes.
 
-## 4. Bốn phép di chuyển biên
+## 4. The four boundary movement loops
 
-Để biến cửa sổ [L,R) thành [l,r), một thứ tự an toàn là:
+To transform window `[L,R)` into `[l,r)`, a safe order is:
 
 ~~~text
 while L > l:
@@ -156,29 +156,29 @@ while R > r:
     remove(R)
 ~~~
 
-Sau bốn vòng lặp:
+After all four loops:
 
-**L=l và R=r**.
+**`L=l` and `R=r`**.
 
-### Tại sao thứ tự này quan trọng?
+### Why does this order matter?
 
-Mở rộng trái và mở rộng phải **trước**, sau đó mới thu hẹp trái/phải, giúp giữ cửa sổ hợp lệ trên cả truy vấn rỗng hoặc các đoạn xa nhau.
+Expanding left and expanding right **first**, and shrinking left/right afterward, keeps the window valid across empty queries and distant disjoint segments.
 
-Giả sử cửa sổ hiện tại [0,2), truy vấn kế là [5,5). Nếu thu hẹp trái ngay từ L=0 tới 5 mà R vẫn là 2, ta có thể gọi remove trên a[2],a[3],a[4] vốn không nằm trong cửa sổ. Thứ tự an toàn sẽ **mở rộng R tới 5 trước**, rồi bỏ lần lượt a[0..4].
+Suppose the current window is `[0,2)` and the next query is `[5,5)`. Shrinking left first from `L=0` to 5 while `R` is still 2 would call `remove` on `a[2],a[3],a[4]`, which are not in the window. The safe order **expands `R` to 5 first**, then removes `a[0..4]`.
 
-**Chỉ thay biến L/R mà không gọi add/remove tương ứng là sai.** Trạng thái thống kê sẽ không còn phản ánh cửa sổ hiện tại.
+**Changing `L`/`R` without calling the matching `add`/`remove` is wrong.** The maintained statistic would no longer reflect the current window.
 
-## 5. Bất biến của thao tác add/remove
+## 5. Invariant of `add`/`remove` operations
 
-Trong bài đếm distinct, sau mọi bước, đặt:
+For distinct counting, after every step, maintain:
 
-**freq[v] = số lần giá trị v xuất hiện trong cửa sổ [L,R)**.
+**`freq[v]` = number of occurrences of value `v` in window `[L,R)`**.
 
-Và:
+And:
 
-**distinct = số giá trị v có freq[v]>0**.
+**`distinct` = number of values `v` with `freq[v]>0`**.
 
-Khi thêm phần tử x:
+When adding element `x`:
 
 ~~~text
 if freq[x] == 0:
@@ -186,7 +186,7 @@ if freq[x] == 0:
 freq[x]++
 ~~~
 
-Khi bỏ phần tử x:
+When removing element `x`:
 
 ~~~text
 freq[x]--
@@ -194,52 +194,52 @@ if freq[x] == 0:
     distinct--
 ~~~
 
-Điều kiện tiên quyết của remove:
+Precondition for `remove`:
 
-**freq[x]>0 trước phép trừ**,
+**`freq[x]>0` before decrementing**,
 
-vì chỉ được remove một phần tử đang thuộc cửa sổ.
+because only an element currently inside the window may be removed.
 
-### Ví dụ có phần tử trùng
+### Example with duplicates
 
-Với cửa sổ chứa [4,−1,4]:
+With window `[4,−1,4]`:
 
-- freq[4]=2.
-- freq[−1]=1.
-- distinct=2.
+- `freq[4]=2`.
+- `freq[−1]=1`.
+- `distinct=2`.
 
-Bỏ một số 4 còn freq[4]=1, **distinct vẫn là 2**.
+Removing one 4 leaves `freq[4]=1`; **`distinct` remains 2**.
 
-Bỏ tiếp số 4 làm freq[4]=0, khi ấy **distinct giảm thành 1**.
+Removing the second 4 sets `freq[4]=0`; now **`distinct` drops to 1**.
 
-**Không được tăng distinct mỗi khi add hoặc giảm distinct mỗi khi remove**, vì hai thao tác có thể thêm/bỏ bản sao của một giá trị đã tồn tại.
+**Never increment `distinct` on every `add` or decrement `distinct` on every `remove`**, because operations can add or remove copies of an already-present value.
 
-## 6. Khi dữ liệu âm hoặc rất lớn: nén tọa độ
+## 6. When data is negative or huge: coordinate compression
 
-Một mảng tần suất đơn giản:
+A simple frequency array:
 
 ~~~text
 freq[value]
 ~~~
 
-chỉ hợp lý nếu value nằm trong miền chỉ số nhỏ, không âm và đã biết.
+only makes sense if `value` lies in a small, nonnegative, known index range.
 
-Nhưng a[i] có thể bằng:
+Yet `a[i]` can be:
 
-- −1 hoặc Integer.MIN_VALUE.
-- Integer.MAX_VALUE.
-- Hàng tỷ giá trị khác nhau với khoảng trống rất lớn.
+- `−1` or `Integer.MIN_VALUE`.
+- `Integer.MAX_VALUE`.
+- Billions of distinct values with huge gaps.
 
-Không thể cấp một mảng freq có chỉ số trực tiếp từ −2³¹ tới 2³¹−1.
+You cannot allocate a `freq` array indexed directly from `−2³¹` to `2³¹−1`.
 
 ### Coordinate compression
 
-1. Sao chép và sắp xếp các giá trị của a.
-2. Loại bản sao, tạo mảng **unique** gồm các giá trị phân biệt theo thứ tự tăng.
-3. Mỗi giá trị a[i] được đổi thành **rank** từ 0 tới d−1, với d là số giá trị phân biệt toàn mảng.
-4. Dùng **freq[rank]**, chỉ cần d ô.
+1. Copy and sort the values of `a`.
+2. Deduplicate to build a sorted array **`unique`** of distinct values.
+3. Map each `a[i]` to its **rank** from 0 to `d−1`, where `d` is the total distinct count.
+4. Use **`freq[rank]`**, needing only `d` slots.
 
-Ví dụ:
+Example:
 
 ~~~text
 a      = [4, -1, 4, 2, -1]
@@ -247,24 +247,24 @@ unique = [-1, 2, 4]
 rank   = [ 2, 0, 2, 1,  0]
 ~~~
 
-Hai phần tử bằng nhau có cùng rank; các phần tử khác nhau có rank khác nhau. Do đó đếm số rank có tần suất dương **tương đương** đếm số giá trị gốc khác nhau.
+Equal elements share the same rank; distinct elements have different ranks. Hence counting ranks with positive frequency is **equivalent** to counting distinct original values.
 
-### Chi phí
+### Cost
 
-Với n số int:
+For `n` `int`s:
 
-- Sắp xếp: O(n log n).
-- Tạo unique: O(n).
-- Binary search để tìm rank cho mỗi phần tử: O(n log n).
-- Bộ nhớ O(n).
+- Sorting: O(n log n).
+- Building `unique`: O(n).
+- Binary search for each element's rank: O(n log n).
+- Memory O(n).
 
-Nếu input đã có miền nhỏ, có thể bỏ nén và cấp freq trực tiếp. Nếu dùng HashMap để lưu tần suất, có thể tránh bước sắp xếp nén nhưng đổi lại overhead, chi phí hashing và đặc tính bộ nhớ khác.
+If input values already lie in a small range, skip compression and index `freq` directly. Using a `HashMap` for frequencies avoids compression sorting at the cost of different overhead, hashing, and memory characteristics.
 
-## 7. Vì sao đổi thứ tự truy vấn có thể tiết kiệm?
+## 7. Why does reordering queries save work?
 
-Nếu trả theo đúng thứ tự input, hai biên L,R có thể phải di chuyển qua lại gần như toàn bộ mảng nhiều lần.
+If queries are answered strictly in input order, `L` and `R` can sweep back and forth across nearly the whole array repeatedly.
 
-Ví dụ các truy vấn xen kẽ:
+Example alternating queries:
 
 ~~~text
 [0,n)
@@ -274,58 +274,58 @@ Ví dụ các truy vấn xen kẽ:
 ...
 ~~~
 
-Trên mỗi cặp, biên trái có thể phải dịch gần n bước. Với q truy vấn, **chi phí di chuyển có thể Θ(qn)**.
+Each transition can shift the left endpoint nearly `n` steps. With `q` queries, **movement cost can be Θ(qn)**.
 
-Mo sắp xếp query theo một trật tự giúp giảm tổng quãng đường. Ý tưởng cổ điển:
+Mo's sorts queries into an order that shrinks total distance. Classic idea:
 
-1. Chia các chỉ số trái thành các **khối liên tiếp kích thước B**.
-2. Sắp các truy vấn theo khối chứa l.
-3. Trong cùng một khối, sắp theo r.
+1. Partition left indices into **contiguous blocks of size B**.
+2. Sort queries by the block containing `l`.
+3. Within the same block, sort by `r`.
 
-Nhờ đó L chỉ dao động trong vùng hẹp của một khối, còn R di chuyển tương đối có kiểm soát giữa các truy vấn của khối đó.
+Thus `L` stays confined within a narrow block region, while `R` moves in a controlled sweep across that block's queries.
 
-### Quan trọng: việc sắp xếp không đổi bài toán
+### Crucial: sorting does not alter the problem
 
-Mo chỉ **đổi thứ tự tính toán**. Sau khi tính mỗi query, đáp án được ghi vào **answer[originalId]**.
+Mo's only **reorders computation**. After evaluating each query, its result is written to **`answer[originalId]`**.
 
-Người dùng vẫn nhận kết quả theo đúng thứ tự mà họ gửi.
+Callers still receive results in the exact order they submitted.
 
-## 8. Chia khối theo biên trái
+## 8. Left-boundary block partitioning
 
-Chọn kích thước khối **B≥1**.
+Choose block size **`B≥1`**.
 
-Với query [l,r), đặt:
+For query `[l,r)`, define:
 
-**block(l)=floor(l/B)**.
+**`block(l)=floor(l/B)`**.
 
-Các vị trí:
+Positions:
 
-- 0..B−1 thuộc khối 0.
-- B..2B−1 thuộc khối 1.
-- 2B..3B−1 thuộc khối 2.
-- Và tiếp tục đến hết n.
+- `0..B−1` belong to block 0.
+- `B..2B−1` belong to block 1.
+- `2B..3B−1` belong to block 2.
+- And so on up to `n`.
 
-Ta thường chọn:
+We usually pick:
 
-**B≈floor(√n)**
+**`B≈floor(√n)`**
 
-để cân bằng hai loại di chuyển khi q tương đương n.
+to balance both types of boundary moves when `q` is comparable to `n`.
 
-### Truy vấn rỗng ở cuối dãy
+### Empty queries at the end of the array
 
-Với quy ước [l,r), [n,n) là một đoạn rỗng **hợp lệ**. Khi đó l=n có thể được gán vào một khối biên mới theo floor(n/B). Không có vấn đề về truy cập a[n] nếu các vòng lặp chỉ gọi add/remove trên phần tử thực sự thuộc cửa sổ.
+Under `[l,r)`, `[n,n)` is a **valid** empty range. Then `l=n` gets assigned to a trailing boundary block via `floor(n/B)`. No `a[n]` access occurs because loops only call `add`/`remove` on elements actually inside the window.
 
-### Trường hợp n=0
+### Case `n=0`
 
-B phải giữ **ít nhất 1**, tránh phép chia cho B=0. Mọi truy vấn hợp lệ trên mảng rỗng chỉ có thể là [0,0).
+`B` must stay **at least 1** to prevent division by `B=0`. Any valid query on an empty array must be `[0,0)`.
 
-Một cách chọn an toàn:
+A safe choice:
 
-**B=max(1,floor(sqrt(max(1,n))))**.
+**`B=max(1,floor(sqrt(max(1,n))))`**.
 
-## 9. Cách sắp xếp chuẩn và biến thể lẻ–chẵn
+## 9. Standard sorting and the odd–even variant
 
-Cách chuẩn:
+Standard order:
 
 ~~~text
 Compare queries A,B:
@@ -338,16 +338,16 @@ Compare queries A,B:
         sort by r increasing
 ~~~
 
-Trong pseudocode, ký hiệu B vừa có thể gây trùng tên **query B** và **block size B**; trong code thực nên đặt tên rõ **q1,q2,blockSize** để tránh mơ hồ.
+In pseudocode, `B` could collide between **query B** and **block size B**; in real code, name variables clearly like `q1,q2,blockSize` to avoid ambiguity.
 
-### Biến thể odd–even
+### Odd–even variant
 
-Một tối ưu thường dùng:
+A common optimization:
 
-- Khối trái **chẵn**: sort r **tăng dần**.
-- Khối trái **lẻ**: sort r **giảm dần**.
+- **Even** left block: sort `r` **ascending**.
+- **Odd** left block: sort `r` **descending**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Block 0: r small -> large
@@ -356,317 +356,317 @@ Block 2: r small -> large
 Block 3: r large -> small
 ~~~
 
-Khi chuyển từ khối này sang khối kế, hướng quét r tiếp tục gần vị trí r hiện tại, thường giảm số bước nhảy lớn của R.
+When stepping from one block to the next, `R` resumes near its current position, typically reducing large jumps of `R`.
 
-### Không đổi cận tiệm cận cơ bản
+### Does not change the basic asymptotic bound
 
-Odd–even sorting thường cải thiện **hằng số thực thi**, không tự chuyển Mo thành O(q) truy vấn. Trong phân tích worst-case, R vẫn có thể di chuyển O(n) trong mỗi khối và còn chi phí chuyển khối.
+Odd–even sorting typically improves **practical constant factors** rather than turning Mo's into O(q) queries. In worst-case analysis, `R` can still sweep O(n) within each block plus cross-block transitions.
 
-### Tie-break
+### Tie-breaking
 
-Nếu hai truy vấn có cùng block và r, có thể so thêm **id gốc** để có thứ tự xác định. Điều này giúp kiểm thử log và sample output khớp qua các lần chạy.
+If two queries share the same block and `r`, break ties by **original id** for deterministic ordering. This keeps debug logs and sample outputs reproducible across runs.
 
-## 10. Ví dụ sắp xếp 11 truy vấn với B=3
+## 10. Example sorting 11 queries with `B=3`
 
-Xét mảng dài n=12:
+Consider array of length `n=12`:
 
 ~~~text
 a = [4, -1, 4, 2, 2, -1, 3, 4, -5, 3, 0, 0]
 B = 3
 ~~~
 
-Các truy vấn theo thứ tự gốc:
+Queries in original order:
 
-| ID | Đoạn [l,r) | Distinct đúng |
+| ID | Range `[l,r)` | True distinct |
 | --- | --- | ---: |
-| Q0 | [0,12) | 6 |
-| Q1 | [0,4) | 3 |
-| Q2 | [2,9) | 5 |
-| Q3 | [4,8) | 4 |
-| Q4 | [5,5) | 0 |
-| Q5 | [8,12) | 3 |
-| Q6 | [10,12) | 1 |
-| Q7 | [12,12) | 0 |
-| Q8 | [1,11) | 6 |
-| Q9 | [3,7) | 3 |
-| Q10 | [7,11) | 4 |
+| Q0 | `[0,12)` | 6 |
+| Q1 | `[0,4)` | 3 |
+| Q2 | `[2,9)` | 5 |
+| Q3 | `[4,8)` | 4 |
+| Q4 | `[5,5)` | 0 |
+| Q5 | `[8,12)` | 3 |
+| Q6 | `[10,12)` | 1 |
+| Q7 | `[12,12)` | 0 |
+| Q8 | `[1,11)` | 6 |
+| Q9 | `[3,7)` | 3 |
+| Q10 | `[7,11)` | 4 |
 
-Theo sắp xếp **khối trái tăng, r tăng với khối chẵn và giảm với khối lẻ**, thứ tự xử lý là:
+Sorted by **increasing left block, `r` ascending in even blocks and descending in odd blocks**, the processing order is:
 
-**Q1, Q2, Q8, Q0, Q3, Q9, Q4, Q10, Q5, Q6, Q7**.
+**`Q1, Q2, Q8, Q0, Q3, Q9, Q4, Q10, Q5, Q6, Q7`**.
 
-Mảng ID đã sắp:
+Sorted ID array:
 
 ~~~text
 [1, 2, 8, 0, 3, 9, 4, 10, 5, 6, 7]
 ~~~
 
-Đáp án khi trả cho người dùng vẫn là thứ tự **Q0..Q10**:
+Answers returned to the user remain in **`Q0..Q10`** order:
 
 ~~~text
 [6, 3, 5, 4, 0, 3, 1, 0, 6, 3, 4]
 ~~~
 
-### Tại sao không in theo thứ tự đã sắp?
+### Why not print in sorted order?
 
-Nếu in lần lượt những giá trị khi duyệt sorted queries, giá trị thứ nhất sẽ là đáp án **Q1**, không phải **Q0**. API nhận danh sách query và trả một mảng answer phải dùng **answer[id]** để bảo toàn ngữ nghĩa.
+Printing immediately while iterating sorted queries outputs **`Q1`**'s answer first instead of **`Q0`**'s. An API taking a query list and returning an answer array must write to **`answer[id]`** to preserve semantics.
 
-## 11. Bảng chi tiết chi phí di chuyển hai biên
+## 11. Detailed table of two-boundary movement costs
 
-Khởi đầu L=0,R=0. Mỗi dòng đưa cửa sổ hiện tại về đoạn của query tiếp theo. Trong thứ tự điều khiển bốn vòng lặp ở mục 4, số bước di chuyển L và R bằng trị tuyệt đối của thay đổi hai biên giữa các query liên tiếp.
+Start at `L=0,R=0`. Each row moves the current window to the next query's range. Under the four-loop order in Section 4, step counts for `L` and `R` equal the absolute boundary shifts between consecutive queries.
 
-| Query xử lý | Đoạn đích | L sau | R sau | Bước L | Bước R | Distinct |
+| Query processed | Target range | L after | R after | L steps | R steps | Distinct |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Q1 | [0,4) | 0 | 4 | 0 | 4 | 3 |
-| Q2 | [2,9) | 2 | 9 | 2 | 5 | 5 |
-| Q8 | [1,11) | 1 | 11 | 1 | 2 | 6 |
-| Q0 | [0,12) | 0 | 12 | 1 | 1 | 6 |
-| Q3 | [4,8) | 4 | 8 | 4 | 4 | 4 |
-| Q9 | [3,7) | 3 | 7 | 1 | 1 | 3 |
-| Q4 | [5,5) | 5 | 5 | 2 | 2 | 0 |
-| Q10 | [7,11) | 7 | 11 | 2 | 6 | 4 |
-| Q5 | [8,12) | 8 | 12 | 1 | 1 | 3 |
-| Q6 | [10,12) | 10 | 12 | 2 | 0 | 1 |
-| Q7 | [12,12) | 12 | 12 | 2 | 0 | 0 |
-| **Tổng** | | | | **18** | **26** | |
+| Q1 | `[0,4)` | 0 | 4 | 0 | 4 | 3 |
+| Q2 | `[2,9)` | 2 | 9 | 2 | 5 | 5 |
+| Q8 | `[1,11)` | 1 | 11 | 1 | 2 | 6 |
+| Q0 | `[0,12)` | 0 | 12 | 1 | 1 | 6 |
+| Q3 | `[4,8)` | 4 | 8 | 4 | 4 | 4 |
+| Q9 | `[3,7)` | 3 | 7 | 1 | 1 | 3 |
+| Q4 | `[5,5)` | 5 | 5 | 2 | 2 | 0 |
+| Q10 | `[7,11)` | 7 | 11 | 2 | 6 | 4 |
+| Q5 | `[8,12)` | 8 | 12 | 1 | 1 | 3 |
+| Q6 | `[10,12)` | 10 | 12 | 2 | 0 | 1 |
+| Q7 | `[12,12)` | 12 | 12 | 2 | 0 | 0 |
+| **Total** | | | | **18** | **26** | |
 
-Vậy:
+Thus:
 
-**Tổng bước dịch L = 18**.
+**Total L moves = 18**.
 
-**Tổng bước dịch R = 26**.
+**Total R moves = 26**.
 
-**Tổng số bước di chuyển hai biên = 44**.
+**Total two-boundary moves = 44**.
 
-Với cửa sổ ban đầu rỗng và cũng kết thúc rỗng, chương trình gọi:
+Starting empty and ending empty, the program makes:
 
-**22 lần add và 22 lần remove**.
+**22 `add` calls and 22 `remove` calls**.
 
-Ta có bất biến kiểm toán:
+We have the accounting invariant:
 
-**addCalls + removeCalls = leftMoves + rightMoves = 44**.
+**`addCalls + removeCalls = leftMoves + rightMoves = 44`**.
 
-### Số add không nhất thiết bằng số remove
+### `add` count need not equal `remove` count
 
-Trong ví dụ hai số bằng nhau vì cửa sổ đầu và cuối đều rỗng. Nếu truy vấn cuối giữ lại t phần tử, ta có:
+In the example they match because both initial and final windows are empty. If the final query leaves `t` elements in the window:
 
-**addCalls−removeCalls=t**,
+**`addCalls−removeCalls=t`**,
 
-với điều kiện mỗi lần add/remove ứng với một vị trí và cửa sổ ban đầu trống.
+assuming each `add`/`remove` updates one position and the initial window is empty.
 
-Đừng kết luận add=remove luôn đúng. Bất biến chung là tổng add+remove bằng số bước dịch từng biên.
+Do not assume `add=remove` always holds. The universal invariant is that `add+remove` equals total boundary steps.
 
-## 12. Chứng minh số bước dịch biên trái
+## 12. Proof of left-boundary movement bound
 
-Với block size B, mọi l trong một khối có dạng:
+With block size B, every `l` in one block satisfies:
 
-**bB ≤ l < min((b+1)B,n+1)**.
+**`bB ≤ l < min((b+1)B,n+1)`**.
 
-Do các query đã sắp theo chỉ số khối tăng dần, ta chia chuyển động L thành:
+Because queries are sorted by increasing block index, split `L` movements into:
 
-1. **Trong cùng khối:** hai giá trị l bất kỳ chênh nhau ít hơn B (hoặc O(B)); do đó mỗi chuyển tiếp L trong khối tốn O(B). Có q query nên tổng O(qB).
-2. **Khi chuyển sang khối mới:** chỉ số khối tăng. Các bước nhảy tiến qua các khối, cộng dồn không vượt quá O(n) cho phần tiến dài hạn giữa các nhóm; các dao động trong khối đã tính ở phần O(qB).
+1. **Within the same block:** any two `l` values differ by less than B (or O(B)); each intra-block `L` transition costs O(B). Across q queries, total is O(qB).
+2. **Moving to a new block:** block index increases. Long-term forward progress across blocks sums to at most O(n); intra-block oscillations are already covered by O(qB).
 
-Vì vậy:
+Hence:
 
-**Moves_L = O(qB+n)**.
+**`Moves_L = O(qB+n)`**.
 
-Đây là **cận trên tổng quãng đường**, không phải cận cho từng query riêng lẻ. Một query ở khối mới vẫn có thể làm L nhảy xa; điểm quan trọng là các cú nhảy giữa nhóm không lặp qua lại vô hạn vì block index tăng.
+This is a **total distance upper bound**, not a per-query bound. A single query in a new block can jump `L` far; what matters is that cross-block jumps never bounce back and forth arbitrarily because block index increases monotonically.
 
-### Không có sắp xếp theo khối thì sao?
+### What without block sorting?
 
-Nếu l đi từ 0 tới n−1 rồi về 0 liên tục, tổng quãng đường có thể **Θ(qn)**. Sort theo block chính là cách loại bỏ dạng nhảy lớn lặp đi lặp lại.
+If `l` alternates between 0 and `n−1`, total distance can be **Θ(qn)**. Block sorting eliminates repeated long jumps.
 
-## 13. Chứng minh số bước dịch biên phải
+## 13. Proof of right-boundary movement bound
 
-Xét các query có l thuộc **một khối cố định**.
+Consider queries whose `l` falls in **one fixed block**.
 
-Khi sắp theo r tăng dần, R có xu hướng đi **một chiều** trong khối ấy. Với odd–even sorting, chiều có thể giảm dần ở khối lẻ. Trên một khối, tổng quãng đường R khi xử lý các query của khối đó nhiều nhất **O(n)**, bỏ qua một bước chuyển vào khối.
+When sorted ascending by `r`, `R` moves **monotonically in one direction** inside that block. With odd–even sorting, direction is descending on odd blocks. Within one block, total `R` travel across that block's queries is at most **O(n)**, aside from entering the block.
 
-Số khối l có query không vượt quá:
+The number of left blocks containing queries is at most:
 
-**O(⌈(n+1)/B⌉)**.
+**`O(⌈(n+1)/B⌉)`**.
 
-Việc chuyển R từ khối trước sang khối sau cũng tốn tối đa O(n) mỗi lần. Gộp lại:
+Moving `R` from the previous block to the next also costs at most O(n) each time. Combining:
 
-**Moves_R=O(n⌈(n+1)/B⌉)**.
+**`Moves_R=O(n⌈(n+1)/B⌉)`**.
 
-Thông thường ta viết ngắn:
+Usually written concisely as:
 
-**O(n²/B+n)**.
+**`O(n²/B+n)`**.
 
-### Ý nghĩa của hai hạng tử
+### Meaning of the two terms
 
-- B nhỏ ⇒ có nhiều khối ⇒ R có thể phải quét nhiều lần trên miền n.
-- B lớn ⇒ ít khối ⇒ R di chuyển ít hơn, nhưng L có thể dao động rộng trong từng khối.
+- Smaller `B` ⇒ more blocks ⇒ `R` can sweep the `n`-element range more times.
+- Larger `B` ⇒ fewer blocks ⇒ `R` moves less, yet `L` can oscillate wider inside each block.
 
-Đây chính là **tradeoff cần cân bằng**.
+This is the **trade-off to balance**.
 
-### Odd–even không cần cho chứng minh O(n²/B)
+### Odd–even is not required for the `O(n²/B)` proof
 
-Sort r tăng dần trong mọi khối vẫn có cận O(n²/B). Biến thể lẻ–chẵn chủ yếu hạn chế bước nhảy R tại điểm chuyển khối, thường giúp benchmark nhưng không thay đổi định lý tổng quát.
+Sorting `r` ascending in every block still achieves O(n²/B). The odd–even variant mainly trims `R` jumps at block transitions, often helping benchmarks without altering the asymptotic theorem.
 
-## 14. Công thức tổng chi phí di chuyển
+## 14. Total movement cost formula
 
-Đặt:
+Let:
 
-**M_L = số lần L tăng/giảm một đơn vị**.
+**`M_L` = number of single-step increments/decrements of `L`**.
 
-**M_R = số lần R tăng/giảm một đơn vị**.
+**`M_R` = number of single-step increments/decrements of `R`**.
 
-Nếu add/remove đều có chi phí O(1), thời gian cập nhật cửa sổ tỷ lệ với:
+If `add`/`remove` cost O(1) each, window update time is proportional to:
 
-**M = M_L + M_R**.
+**`M = M_L + M_R`**.
 
-Từ hai cận trên:
+From the two upper bounds:
 
-**M=O(qB+n²/B+n)**
+**`M=O(qB+n²/B+n)`**
 
-với 1≤B≤n khi n>0.
+for `1≤B≤n` when `n>0`.
 
-Nếu B≈√n:
+When `B≈√n`:
 
-- qB=O(q√n).
-- n²/B=O(n√n).
+- `qB=O(q√n)`.
+- `n²/B=O(n√n)`.
 
-Do đó:
+Therefore:
 
-**M=O((n+q)√n)**.
+**`M=O((n+q)√n)`**.
 
-### Không quên chi phí khác
+### Don't forget other costs
 
-Toàn bộ chương trình còn phải:
+The full program must also:
 
-- Nén giá trị nếu cần: **O(n log n)**.
-- Tạo thông tin query: **O(q)**.
-- Sort query: **O(q log q)**.
-- Ghi đáp án: **O(q)**.
+- Compress values if needed: **O(n log n)**.
+- Construct query records: **O(q)**.
+- Sort queries: **O(q log q)**.
+- Store answers: **O(q)**.
 
-Một cận đầy đủ cho bản Java có compression là:
+A complete bound for the Java program with compression is:
 
-**O(n log n + q log q + qB + n²/B + n)**.
+**`O(n log n + q log q + qB + n²/B + n)`**.
 
-Nếu add/remove có chi phí **T_update**, phần di chuyển trở thành:
+If `add`/`remove` cost **`T_update`**, the movement part becomes:
 
-**O((qB+n²/B+n)·T_update)**,
+**`O((qB+n²/B+n)·T_update)`**,
 
-trong khi chi phí đọc answer có thể là O(q·T_answer).
+while reading answers costs O(q·T_answer).
 
-Không được chỉ nhìn M mà quên chi phí thao tác tổng hợp trên cửa sổ.
+Do not look solely at `M` while ignoring window aggregate operation costs.
 
-## 15. Chọn kích thước khối B khi q khác n
+## 15. Choosing block size `B` when `q` differs from `n`
 
-B≈√n là mặc định dễ nhớ và thường hợp lý khi **q cùng bậc với n**.
+`B≈√n` is an easy-to-remember default and usually reasonable when **`q` is on the order of `n`**.
 
-Nhưng xét hàm dẫn đầu của phần di chuyển:
+Looking at the leading movement terms:
 
-**f(B)=qB+n²/B**.
+**`f(B)=qB+n²/B`**.
 
-Nếu tạm xem B là số thực dương và bỏ các hằng số:
+Treating `B` temporarily as a positive real number and dropping constants:
 
-**f'(B)=q−n²/B²**.
+**`f'(B)=q−n²/B²`**.
 
-Đặt bằng 0:
+Setting to 0:
 
-**B≈n/√q**.
+**`B≈n/√q`**.
 
-Vì B phải là số nguyên dương và không lớn hơn kích thước có ý nghĩa của input, cần clamp vào khoảng phù hợp. Công thức này chỉ là một **cân bằng tiệm cận sơ bộ**, không nhất thiết tối ưu runtime thực.
+Since `B` must be a positive integer and no larger than the meaningful input size, clamp to an appropriate range. This formula gives an **approximate asymptotic balance**, not guaranteed optimal wall-clock runtime.
 
-### Tình huống q≪n
+### Case `q≪n`
 
-Nếu chỉ có một vài query, xây compression, sort query và tổ chức Mo có thể tốn hơn việc quét trực tiếp q đoạn. Có thể chọn B lớn hoặc đơn giản **không dùng Mo**.
+With just a handful of queries, running compression, sorting queries, and setting up Mo's can cost more than scanning the `q` ranges directly. Use larger `B` or simply **skip Mo's**.
 
-### Tình huống q≫n
+### Case `q≫n`
 
-Kích thước khối nhỏ hơn có thể giảm thành phần qB. Tuy nhiên số query quá nhiều khiến chi phí sort q log q và ghi đáp án cũng rất lớn.
+Smaller block sizes shrink `qB`. However, huge `q` makes sorting `q log q` and writing answers large as well.
 
-### Chọn bằng benchmark
+### Choosing via benchmarking
 
-Đo thử các B như:
+Benchmark candidates like:
 
-**max(1,√n/2), √n, 2√n, n/√max(1,q)**
+**`max(1,√n/2), √n, 2√n, n/√max(1,q)`**
 
-trên workload thực. Đếm số bước L/R để hiểu việc chọn B tác động thế nào, thay vì chỉ nhìn runtime tổng bị ảnh hưởng bởi cache/JVM/GC.
+on real workloads. Count `L`/`R` moves to see how `B` changes traversal behavior, rather than watching total runtime alone (which includes cache/JVM/GC noise).
 
-## 16. Vì sao Mo là offline và không xử lý được query ngay?
+## 16. Why is Mo's offline and unable to answer queries immediately?
 
-Cần có tập truy vấn để **sắp xếp lại trước khi chạy**. Nếu ứng dụng nhận một query rồi phải trả kết quả ngay trước khi biết query tiếp theo, không thể dùng cách sort toàn bộ batch như trên.
+We need the full query set to **sort before executing**. If an application receives one query and must reply immediately before knowing the next query, full-batch sorting cannot be used directly.
 
-Đặc trưng:
+Key distinction:
 
-- **Offline:** biết toàn bộ batch query; có thể reorder và trả theo original ID.
-- **Online:** phải phản hồi tại thời điểm query xuất hiện; cần cấu trúc đã được duy trì như segment tree, Fenwick, persistent structure hoặc một index khác tùy hàm.
+- **Offline:** full query batch known; can reorder and return by original ID.
+- **Online:** must answer at the moment a query arrives; needs maintained structures like segment trees, Fenwick trees, persistent structures, or another index depending on the function.
 
-### Không phải mọi thuật toán offline đều là Mo
+### Not every offline algorithm is Mo's
 
-- Prefix sum trả tổng đoạn tĩnh O(1) mà không cần reorder.
-- Sort các query theo r, dùng Fenwick trên **last occurrence** cũng có thể trả distinct count offline.
-- Sweep line theo tọa độ x dùng cấu trúc dữ liệu tùy bài.
-- Parallel binary search, CDQ divide-and-conquer và offline dynamic connectivity là những kỹ thuật khác.
+- Prefix sums answer static range sums in O(1) without reordering.
+- Sorting queries by `r` and using a Fenwick tree on **last occurrence** also answers distinct count offline.
+- Coordinate sweep line uses problem-specific data structures.
+- Parallel binary search, CDQ divide-and-conquer, and offline dynamic connectivity are other techniques.
 
-Mo đặc biệt hấp dẫn khi có phép **add/remove rẻ** nhưng không có công thức query tĩnh đơn giản.
+Mo's is especially attractive when **cheap `add`/`remove` exist** yet no simple static query formula exists.
 
-## 17. Khi nào Mo không phải lựa chọn tốt?
+## 17. When is Mo's a poor choice?
 
-**Tổng đoạn thuần túy:** Prefix sum xây O(n), query O(1), thường tốt hơn Mo.
+**Plain range sum:** Prefix sum builds in O(n), queries in O(1), usually outperforming Mo's.
 
-**XOR đoạn thuần túy:** Prefix XOR cũng cho query O(1).
+**Plain range XOR:** Prefix XOR also answers in O(1).
 
-**Đếm distinct tĩnh:** Mo là một lựa chọn dễ học và linh hoạt; nhưng có thuật toán offline theo **last occurrence + Fenwick tree** với O((n+q) log n) sau bước xử lý/ nén thích hợp. Không nên khẳng định Mo là lựa chọn tối ưu tuyệt đối cho mọi bộ distinct queries.
+**Static distinct count:** Mo's is easy to learn and flexible; however, offline **last occurrence + Fenwick tree** runs in O((n+q) log n) after suitable preprocessing/compression. Never claim Mo's is strictly optimal for all distinct query batches.
 
-**Range min trên mảng tĩnh:** Sparse table tiền xử lý O(n log n), query min O(1) với phép min idempotent và các đoạn chồng lấp thích hợp. Cần so sánh yêu cầu bộ nhớ và loại truy vấn.
+**Static range min:** Sparse table preprocesses in O(n log n) and answers min in O(1) for idempotent operations with overlapping blocks. Compare memory budgets and query types.
 
-**Một query đơn:** Duyệt trực tiếp [l,r) có thể tốt hơn chi phí chuẩn bị Mo.
+**A single query:** Scanning `[l,r)` directly beats Mo's setup cost.
 
-### Quy tắc chọn
+### Selection rule
 
-Chỉ ưu tiên Mo nếu:
+Prefer Mo's only when:
 
-1. Query trên cùng một dữ liệu tĩnh.
-2. Có thể xử lý offline.
-3. Mỗi lần thêm/bỏ phần tử khỏi cửa sổ làm thay đổi aggregate **rẻ**.
-4. Số lượng query đủ nhiều để chi phí sort và compression được bù.
-5. Không có cấu trúc chuyên biệt tốt hơn rõ rệt cho chính phép toán đang hỏi.
+1. Queries run on the same static data.
+2. Offline processing is allowed.
+3. Adding/removing one element at window boundaries updates the aggregate **cheaply**.
+4. Query count is large enough to amortize sorting and compression.
+5. No clearly superior specialized structure exists for that exact operation.
 
-## 18. Hàm cửa sổ nào duy trì được trong O(1)?
+## 18. Which window functions maintain in O(1)?
 
-Mo không áp đặt công thức thống kê; mỗi bài cần tự tìm state phù hợp.
+Mo's does not prescribe the statistic formula; each problem must design its own state.
 
-| Hàm trên đoạn | Thêm a[pos] | Bỏ a[pos] | Ghi chú |
+| Range function | Add `a[pos]` | Remove `a[pos]` | Notes |
 | --- | --- | --- | --- |
-| Tổng | sum+=x | sum−=x | Nhưng prefix sum tĩnh thường nhanh hơn |
-| XOR | xor^=x | xor^=x | Nhưng prefix XOR giải nhanh hơn |
-| Số distinct | Nếu freq[x]=0 thì distinct++ | Nếu sau giảm freq[x]=0 thì distinct-- | Cần freq và compression |
-| Số phần tử bằng một giá trị v cố định | Tăng counter nếu x=v | Giảm counter nếu x=v | Có thể dùng prefix indicator |
-| Tổng bình phương tần suất có trọng số | Cập nhật qua freq[x] trước khi tăng | Cập nhật qua freq[x] trước khi giảm | Ví dụ “powerful array” |
-| Median/phần tử thứ k | Không luôn O(1) | Không luôn O(1) | Có thể cần BIT/tree O(log n) |
-| Mode (giá trị có tần suất lớn nhất) | Không tự O(1) | Không tự O(1) | Cần cấu trúc phụ/chi phí cập nhật |
+| Sum | `sum+=x` | `sum−=x` | Static prefix sum is usually faster |
+| XOR | `xor^=x` | `xor^=x` | Prefix XOR is faster |
+| Distinct count | If `freq[x]==0` then `distinct++` | If `freq[x]` becomes 0 then `distinct--` | Needs `freq` and compression |
+| Count equal to fixed `v` | Increment counter if `x==v` | Decrement counter if `x==v` | Can use prefix indicator |
+| Frequency-weighted sum of squares | Update via `freq[x]` before increment | Update via `freq[x]` before decrement | E.g., "powerful array" |
+| Median / k-th element | Not always O(1) | Not always O(1) | May need BIT/tree O(log n) |
+| Mode (most frequent value) | Not automatically O(1) | Not automatically O(1) | Needs extra tracking / update cost |
 
-Một phép toán có **add rẻ nhưng remove khó** có thể không phù hợp với Mo tiêu chuẩn, bởi hai biên thường dịch **theo cả hai chiều**.
+An operation with **cheap `add` but hard `remove`** may not fit standard Mo's, because boundaries generally move **in both directions**.
 
-### Tính cộng giao hoán không đủ
+### Associativity and commutativity alone are insufficient
 
-Nhiều người nghĩ “chỉ cần phép gộp có tính kết hợp là dùng Mo O(1)”. Không đúng: khi bỏ một phần tử khỏi một aggregate, cần biết cách **đảo ảnh hưởng** của phần tử ấy.
+Many think "any associative merge works in O(1) with Mo's." False: removing an element from an aggregate requires **inverting its contribution**.
 
-Ví dụ min của một multiset không thể cập nhật O(1) chỉ từ giá trị min cũ nếu vừa xóa đúng phần tử đang đạt min và không biết phần tử nhỏ thứ hai.
+For instance, the minimum of a multiset cannot update in O(1) from just the old minimum if you remove the current minimum element without knowing the second smallest.
 
-## 19. Ví dụ mở rộng: powerful array
+## 19. Extended example: powerful array
 
-Một bài kinh điển hỏi:
+A classic problem asks:
 
-**F(l,r)=Σ_v v·freq_v([l,r))²**,
+**`F(l,r)=Σ_v v·freq_v([l,r))²`**,
 
-với v là giá trị phần tử và freq_v là số lần v xuất hiện trong đoạn.
+where `v` is the element value and `freq_v` is its count in the range.
 
-Nếu thêm một phần tử có giá trị x, trước đó freq[x]=f, thay đổi:
+Adding an element with value `x` whose prior frequency is `freq[x]=f` changes F by:
 
-**ΔF = x·((f+1)²−f²)=x·(2f+1)**.
+**`ΔF = x·((f+1)²−f²)=x·(2f+1)`**.
 
-Nếu bỏ một phần tử x với tần suất cũ f≥1:
+Removing an element `x` with prior frequency `f≥1` changes F by:
 
-**ΔF = x·((f−1)²−f²)=−x·(2f−1)**.
+**`ΔF = x·((f−1)²−f²)=−x·(2f−1)`**.
 
-Vì vậy:
+Thus:
 
 ~~~text
 add(x):
@@ -678,145 +678,145 @@ remove(x):
     freq[x]--
 ~~~
 
-Mỗi lần add/remove chỉ cần O(1) thao tác số học với freq[x], nên Mo rất tự nhiên.
+Each add/remove takes only O(1) arithmetic on `freq[x]`, making Mo's a natural fit.
 
-### Chú ý overflow
+### Overflow warning
 
-Nếu x có trị tuyệt đối lớn hoặc n lớn, F có thể vượt long. Phải phân tích cận toán học của mục tiêu, chọn long/BigInteger hoặc kiểm tra số học, không mặc định mọi tích và tổng đều an toàn trong int.
+If `|x|` or `n` is large, `F` can exceed `long`. Analyze mathematical bounds of the objective, choose `long`/`BigInteger` or checked math, and never assume products and sums fit in `int`.
 
-### Phân biệt giá trị và rank
+### Distinguish value and rank
 
-Nếu đã nén tọa độ, **freq dùng rank** nhưng khi tính F vẫn cần **giá trị gốc x**, không được thay x bằng rank và làm đổi hàm mục tiêu.
+If coordinate-compressed, **`freq` uses `rank`**, yet computing `F` still requires the **original value `x`**—do not substitute `rank` for `x` and alter the objective function.
 
-## 20. Truy vấn rỗng, trùng, biên n và dữ liệu âm
+## 20. Empty queries, duplicates, boundary `n`, and negative data
 
-Mo cần xử lý chuẩn các trường hợp:
+Mo's must cleanly handle:
 
-**Mảng rỗng n=0:** chỉ query [0,0) là hợp lệ, distinct=0.
+**Empty array `n=0`:** only query `[0,0)` is valid, with `distinct=0`.
 
-**Đoạn rỗng [l,l):** distinct=0, dù l=0, l=n hoặc l ở giữa mảng.
+**Empty range `[l,l)`:** `distinct=0`, whether `l=0`, `l=n`, or in the middle.
 
-**Đoạn toàn phần [0,n):** số distinct toàn bộ mảng.
+**Full range `[0,n)`:** distinct count of the entire array.
 
-**Truy vấn một phần tử [i,i+1):** distinct=1.
+**Single-element query `[i,i+1)`:** `distinct=1`.
 
-**Truy vấn lặp lại:** mỗi query có id riêng; kết quả có thể giống nhau nhưng vẫn phải điền đúng answer[id].
+**Duplicate queries:** each query has its own `id`; answers may match yet every `answer[id]` must be filled.
 
-**Giá trị âm hoặc cực trị int:** compression giải quyết tần suất mà không cấp mảng theo giá trị trực tiếp.
+**Negative or extreme `int` values:** compression handles frequencies without indexing arrays by raw values.
 
-**Query không hợp lệ:** l<0, r>n hoặc l>r phải bị từ chối rõ ràng; không âm thầm đổi [l,r) thành [r,l) hoặc clamp biên.
+**Invalid queries:** `l<0`, `r>n`, or `l>r` must be explicitly rejected; never silently swap `[l,r)` to `[r,l)` or clamp bounds.
 
-### Đoạn rỗng không nhất thiết có chi phí chuyển cửa sổ bằng 0
+### An empty range does not always cost 0 to transition to
 
-Nếu cửa sổ hiện tại [0,n) và query kế là [n,n), thuật toán phải loại n phần tử. Đáp án cuối bằng 0, nhưng **chi phí để chuyển trạng thái** vẫn có thể Θ(n).
+If the current window is `[0,n)` and the next query is `[n,n)`, the algorithm must remove `n` elements. The final answer is 0, yet the **state transition cost** can still be Θ(n).
 
-Ngược lại, từ [n,n) sang chính [n,n), chi phí di chuyển là 0.
+Conversely, moving from `[n,n)` to `[n,n)` costs 0 moves.
 
-## 21. Tại sao thứ tự bốn vòng lặp phải được kiểm tra kỹ?
+## 21. Why must the order of the four loops be checked carefully?
 
-Các biến thể Mo phổ biến có thể di chuyển R trước L hoặc L trước R, nhưng không phải **mọi thứ tự bốn vòng lặp** đều bảo toàn tính hợp lệ của trạng thái trung gian.
+Mo's variants may adjust `R` before `L` or `L` before `R`, yet **not every ordering of the four loops** keeps intermediate states valid.
 
-Xét cửa sổ [0,2), muốn đến [5,5):
+Consider window `[0,2)` moving to `[5,5)`:
 
-- Nếu chạy **while L<5: remove(a[L++])** trước khi mở rộng R, ta sẽ thử remove a[2],a[3],a[4] khi những phần tử này chưa resident.
-- Nếu mở rộng R tới 5 rồi thu hẹp L tới 5, mọi remove đều hợp lệ.
+- Running **`while L<5: remove(a[L++])`** before expanding `R` tries to remove `a[2],a[3],a[4]` while they are not resident.
+- Expanding `R` to 5 before shrinking `L` to 5 keeps every `remove` valid.
 
-Code trong bài dùng thứ tự:
+The code here uses:
 
-1. Mở rộng trái.
-2. Mở rộng phải.
-3. Thu hẹp trái.
-4. Thu hẹp phải.
+1. Expand left.
+2. Expand right.
+3. Shrink left.
+4. Shrink right.
 
-Đây là cách dễ kiểm chứng với các đoạn nửa mở bất kỳ, kể cả đoạn rỗng nằm xa vị trí hiện tại.
+This is easy to verify for arbitrary half-open ranges, including empty ranges far from the current window.
 
-### Cần kiểm tra nửa mở trong code
+### Double-check half-open increments in code
 
-- Mở trái: **add(--L)**.
-- Mở phải: **add(R++)**.
-- Thu trái: **remove(L++)**.
-- Thu phải: **remove(--R)**.
+- Expand left: **`add(--L)`**.
+- Expand right: **`add(R++)`**.
+- Shrink left: **`remove(L++)`**.
+- Shrink right: **`remove(--R)`**.
 
-Nhầm **remove(R--)** sẽ bỏ a[R] vốn **ở ngoài** cửa sổ [L,R) và có thể truy cập a[n].
+Mistakenly writing **`remove(R--)`** removes `a[R]`, which lies **outside** `[L,R)` and may access `a[n]`.
 
-## 22. Chứng minh đúng của Mo theo bất biến
+## 22. Proof of Mo's correctness via invariants
 
-Cần chứng minh hai phần độc lập.
+Two independent parts must be proven.
 
-### Phần A — Trạng thái cửa sổ luôn đúng
+### Part A — Window state is always accurate
 
-Bất biến:
+Invariant:
 
-**Sau mỗi lần add/remove được thực hiện ở một biên, freq phản ánh chính xác multiset các giá trị trong cửa sổ [L,R).**
+**After every `add`/`remove` at a boundary, `freq` holds the exact multiset counts of values in `[L,R)`.**
 
-Cơ sở: [0,0) rỗng, mọi freq bằng 0, distinct=0.
+Base case: `[0,0)` is empty, all `freq=0`, `distinct=0`.
 
-Bước quy nạp:
+Inductive step:
 
-- Khi mở rộng trái/phải, thêm đúng một phần tử vừa đi vào cửa sổ; cập nhật freq và distinct đúng.
-- Khi thu hẹp trái/phải, bỏ đúng một phần tử đang ở cửa sổ; cập nhật freq và distinct đúng.
-- Không có bước nào thêm/bỏ một vị trí nằm ngoài cửa sổ theo thứ tự điều khiển đã chọn.
+- When expanding left/right, adds the single element entering the window; `freq` and `distinct` update accurately.
+- When shrinking left/right, removes the single element leaving the window; `freq` and `distinct` update accurately.
+- No step adds or removes a position outside the window under the chosen loop ordering.
 
-Vậy khi L=l,R=r, distinct là số giá trị khác nhau trong [l,r).
+Hence when `L=l,R=r`, `distinct` equals the exact distinct count in `[l,r)`.
 
-### Phần B — Mọi query được trả đúng vị trí
+### Part B — Every query is returned at its right slot
 
-Mỗi query được gán id từ 0 tới q−1. Sắp xếp chỉ thay thứ tự duyệt **bản sao record**; không đổi l,r,id.
+Each query gets `id` from 0 to `q−1`. Sorting reorders only **record copies**, leaving `l,r,id` untouched.
 
-Khi cửa sổ đúng cho query có id=i, ghi:
+When the window matches query `id=i`, we record:
 
-**answer[i]=distinct**.
+**`answer[i]=distinct`**.
 
-Vì mọi query được xử lý đúng một lần, mọi answer[i] là kết quả đúng cho truy vấn gốc thứ i.
+Because every query executes once, every `answer[i]` holds the right answer for the i-th original query.
 
-### Tính đúng không phụ thuộc cách sort
+### Correctness does not depend on sort order
 
-Nếu các phép add/remove và window invariant đúng, Mo vẫn **tính đúng** khi sort query theo bất kỳ thứ tự nào. Sort theo khối là để **giảm chi phí**, không phải điều kiện logic để đáp án đúng.
+Provided `add`/`remove` and the window invariant hold, Mo's computes **accurate answers** under any query ordering. Block sorting is for **reducing cost**, not a logical prerequisite for answer correctness.
 
-## 23. Khác biệt giữa số bước di chuyển và thời gian chạy
+## 23. Difference between pointer move count and runtime
 
-Giả sử một run có:
+Suppose a run reports:
 
-**M_L=18, M_R=26, M=44**.
+**`M_L=18, M_R=26, M=44`**.
 
-Điều này cho biết có 44 lần biên dịch qua một chỉ số, và nếu mỗi lần như vậy gọi đúng một add/remove thì có 44 lần cập nhật aggregate.
+This means boundaries crossed an index 44 times, and if each step triggers one `add`/`remove`, there were 44 aggregate updates.
 
-Nhưng thời gian chạy thực tế còn có:
+Actual runtime also includes:
 
-- Nén 12 giá trị ban đầu.
-- Cấp phát và sort 11 đối tượng query.
-- Truy cập mảng freq/rank.
-- Kiểm tra điều kiện while.
-- Bố trí bộ nhớ, cache và hành vi JVM JIT.
-- Ghi mảng kết quả và stdout.
+- Compressing 12 initial values.
+- Allocating and sorting 11 query objects.
+- Accessing `freq`/`rank` arrays.
+- Checking `while` conditions.
+- Memory layout, cache, and JVM JIT effects.
+- Writing results and stdout.
 
-Do đó **44 không phải số nano-giây hay số thao tác CPU chính xác**. Đó là một **thước đo logic để so sánh chính sách sắp xếp** trong cùng mô hình.
+Thus **44 is not a nanosecond count or exact CPU op count**. It is a **logical metric for comparing sorting policies** within the same model.
 
-### Khi add/remove tốn O(log n)
+### When `add`/`remove` cost O(log n)
 
-Nếu mỗi lần phải cập nhật một Fenwick tree hoặc balanced tree, toàn bộ 44 lần tương ứng 44 cập nhật có chi phí tới O(log n), không còn O(44) theo nghĩa số học đơn vị.
+If each boundary move updates a Fenwick tree or balanced tree, those 44 moves perform 44 updates costing up to O(log n) each, no longer O(44) unit operations.
 
-Khi phân tích Mo cho một hàm phức tạp, hãy viết:
+When analyzing Mo's for a complex function, write:
 
-**O(sortCost + M·updateCost + q·answerCost)**,
+**`O(sortCost + M·updateCost + q·answerCost)`**,
 
-rồi thay độ phức tạp thực của từng thành phần.
+and plug in the true complexity of each piece.
 
-## 24. Java 17+ hoàn chỉnh: Mo đếm số giá trị phân biệt
+## 24. Complete Java 17+: Mo's counting distinct values
 
-Chương trình sau được thiết kế để biên dịch thành một file **MoTwoBoundaryMovesDemo.java**.
+The following program is designed to compile as a single file **`MoTwoBoundaryMovesDemo.java`**.
 
-Nó có các thành phần:
+It contains:
 
-1. **Range(left,right):** một query nửa mở [l,r).
-2. **Query(left,right,id):** bản có id gốc để sort offline.
-3. **Compressed:** nén giá trị int, hỗ trợ số âm và hai cực trị 32-bit.
-4. **Window:** lưu freq, distinct và đếm số lần add/remove; ném lỗi nếu remove một phần tử không có trong cửa sổ.
-5. **solve:** sắp theo block và r lẻ–chẵn; chạy đúng bốn vòng while, đếm chi phí L/R.
-6. **bruteDistinct:** dùng HashSet độc lập để kiểm tra các ví dụ nhỏ.
-7. **show:** in đáp án theo thứ tự gốc, thứ tự xử lý và số bước di chuyển.
+1. **`Range(left,right)`:** half-open query `[l,r)`.
+2. **`Query(left,right,id)`:** record with original id for offline sorting.
+3. **`Compressed`:** compresses `int` values, supporting negatives and both 32-bit extremes.
+4. **`Window`:** maintains `freq`, `distinct`, and `add`/`remove` counters; throws if removing a nonresident element.
+5. **`solve`:** sorts by block and odd–even `r`; runs the exact four `while` loops and counts `L`/`R` moves.
+6. **`bruteDistinct`:** independent `HashSet` oracle to verify small examples.
+7. **`show`:** prints answers in original order, processing order, and move counts.
 
-**Không có cập nhật giá trị a trong thuật toán này.** Input được coi là tĩnh trong toàn bộ batch query.
+**No array updates occur in this algorithm.** Input is treated as static throughout the entire query batch.
 
 ~~~java
 import java.util.Arrays;
@@ -1168,14 +1168,14 @@ public class MoTwoBoundaryMovesDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or newer**:
 
 ~~~bash
 javac -encoding UTF-8 MoTwoBoundaryMovesDemo.java
 java MoTwoBoundaryMovesDemo
 ~~~
 
-**Đầu ra chuẩn, gồm 18 dòng:**
+**Standard output, consisting of 18 lines:**
 
 ~~~text
 Mixed answers: [6, 3, 5, 4, 0, 3, 1, 0, 6, 3, 4]
@@ -1198,51 +1198,51 @@ Single query order: [0]
 Single query moves: L=2, R=7, add=7, remove=2, total=9, block=3
 ~~~
 
-### Đọc các dòng kết quả
+### Reading the output lines
 
-**Mixed:** B=3; Mo xử lý theo 11 ID đã sắp nhưng vẫn trả 11 answer theo thứ tự gốc. Chi phí di chuyển hai biên 18+26=44.
+**`Mixed`:** `B=3`; Mo's processes the 11 sorted IDs yet returns 11 answers in original order. Two-boundary move cost is `18+26=44`.
 
-**Repeated:** một giá trị lặp nhiều lần, nhưng distinct vẫn chỉ 1 với đoạn không rỗng. Query [2,2) bằng 0.
+**`Repeated`:** one value repeated many times, yet distinct stays 1 for nonempty ranges. Query `[2,2)` equals 0.
 
-**Extremes:** dữ liệu chứa Integer.MIN_VALUE và Integer.MAX_VALUE; compression vẫn đúng vì không dùng trực tiếp giá trị làm chỉ số freq.
+**`Extremes`:** data includes `Integer.MIN_VALUE` and `Integer.MAX_VALUE`; compression works cleanly because raw values are not used as `freq` indices.
 
-**Empty array:** có hai query rỗng hợp lệ, không thực hiện add/remove.
+**`Empty array`:** two valid empty queries execute zero adds/removes.
 
-**No queries:** q=0, không cần nén giá trị hay di chuyển biên; kết quả và order đều là mảng rỗng.
+**`No queries`:** `q=0`, skipping compression and boundary moves; both answers and order are empty arrays.
 
-**Single query:** Mo vẫn tính đúng, nhưng phải dịch biên tới [2,7) với 9 bước; duyệt trực tiếp đúng 5 phần tử có thể hợp lý hơn khi chỉ hỏi một lần.
+**`Single query`:** Mo's still computes accurately, moving boundaries to `[2,7)` in 9 steps; scanning the 5 elements directly makes more sense for a single query.
 
-## 25. Điều gì làm code Java đáng tin hơn một bản mô tả rút gọn?
+## 25. What makes Java code more trustworthy than an abbreviated sketch?
 
-Một bản giải ngắn thường chỉ có comparator và bốn vòng while. Bản đầy đủ cần thêm:
+A short sketch usually has only a comparator and four `while` loops. Production-grade educational code adds:
 
-**Hợp đồng chỉ số:** kiểm tra 0≤l≤r≤n trước khi sort để từ chối query không hợp lệ.
+**Index contract:** check `0≤l≤r≤n` before sorting to reject invalid queries.
 
-**Nén số âm và cực trị:** dùng Arrays.sort + distinct + binarySearch để xây rank. Không dùng abs(value) hoặc value trực tiếp làm index.
+**Negative and extreme value compression:** use `Arrays.sort` + distinct + `binarySearch` to build ranks. Never use `abs(value)` or raw `value` as an index.
 
-**Độ dài rỗng:** khi n=0 và q>0, tất cả query hợp lệ phải là [0,0); không có thao tác truy cập array.
+**Zero length:** when `n=0` and `q>0`, all valid queries must be `[0,0)` with zero array accesses.
 
-**Không đổi input:** compress làm việc trên bản sao của array, không sắp xếp original.
+**Immutable input:** `compress` works on a clone of the array without sorting `original`.
 
-**Original ID:** comparator chỉ đổi thứ tự record; result lưu theo id gốc, ngăn trả nhầm.
+**Original ID:** comparator reorders only records; results store by original `id`, preventing swapped outputs.
 
-**Tie-break rõ ràng:** comparator có bước so id, làm thứ tự mẫu tái lập được.
+**Explicit tie-breaking:** comparator checks `id`, keeping sample ordering reproducible.
 
-**Bảo đảm remove hợp lệ:** nếu freq[x]≤0 trước remove, ném AssertionError thay vì để tần suất âm rồi âm thầm trả distinct sai.
+**Valid removal guard:** if `freq[x]≤0` before removing, throw `AssertionError` rather than letting frequencies go negative and silently corrupting distinct counts.
 
-**Đo chi phí logic:** thống kê riêng leftMoves, rightMoves, adds, removes; kiểm tra tổng thống kê nhất quán.
+**Logical cost accounting:** track `leftMoves`, `rightMoves`, `adds`, `removes` independently and assert consistency.
 
-**Bài toán đúng phạm vi:** function solve xử lý batch trên mảng tĩnh; không giả vờ hỗ trợ updates chen giữa.
+**Scoped problem:** `solve` handles batches on static arrays without pretending to support interleaved updates.
 
-### Về complexity của code
+### On code complexity
 
-Nén O(n log n), sort q query O(q log q), di chuyển theo tổng bound. Bộ nhớ O(n+q), gồm ranks, sorted copy, freq, query records, order IDs và answer.
+Compression O(n log n), sorting `q` queries O(q log q), moves per total bound. Memory O(n+q), covering `ranks`, sorted clone, `freq`, query records, order IDs, and answers.
 
-Với q=0, code trả ngay sau khi kiểm tra query và sort mảng trống, nên **không cần compression**. Với n=0 và q>0, compression tạo mảng rỗng và không có add/remove, hoàn toàn an toàn.
+When `q=0`, the code returns right after validating queries and sorting an empty array, **skipping compression**. When `n=0` and `q>0`, compression produces an empty array and performs no adds/removes, completely safe.
 
-## 26. QA độc lập: đối chiếu với oracle trực tiếp
+## 26. Independent QA: verifying against a direct oracle
 
-Một cách kiểm thử thuật toán Mo là viết một oracle đơn giản nhưng không tối ưu:
+One way to test Mo's is a simple, unoptimized oracle:
 
 ~~~text
 BRUTE_DISTINCT(a,l,r):
@@ -1252,364 +1252,364 @@ BRUTE_DISTINCT(a,l,r):
     return size(s)
 ~~~
 
-Sinh hàng nghìn mảng ngẫu nhiên và nhiều query [l,r) hợp lệ. Với mỗi batch, xác minh:
+Generate thousands of random arrays and valid `[l,r)` queries. For each batch, verify:
 
-**answerMo[i] == BRUTE_DISTINCT(a,query[i])**.
+**`answerMo[i] == BRUTE_DISTINCT(a,query[i])`**.
 
-Oracle không dùng sorting theo block, không duy trì cửa sổ L/R và không dùng freq từ Mo, nên kiểm tra đúng loại lỗi off-by-one, trùng giá trị và sai thứ tự answer.
+The oracle uses no block sorting, no `L`/`R` window, and no Mo's `freq`, catching off-by-one bugs, duplicate bugs, and wrong answer ordering.
 
-### Ca thử nên có
+### Test cases to include
 
-1. n=0, q=0.
-2. n=0, có nhiều [0,0).
-3. n=1, các query [0,0),[0,1),[1,1).
-4. Mảng toàn một giá trị.
-5. Mảng toàn giá trị khác nhau.
-6. Mảng có số âm, 0 và cực trị Integer.MIN_VALUE/Integer.MAX_VALUE.
-7. Query [0,n) và [n,n).
-8. Query l=r ở giữa mảng.
-9. Nhiều query trùng hệt nhau.
-10. Query có l thuộc cùng một block nhưng r thay đổi mạnh.
-11. Query ở các block liên tiếp và cách xa.
-12. q nhỏ, q lớn; B=1,B≈√n,B=n và B>n.
-13. Đảo thứ tự input query: answer phải đổi vị trí tương ứng nhưng giá trị từng đoạn không đổi.
-14. Đổi tên các giá trị a bằng một song ánh: distinct answers không đổi.
-15. Đếm tổng bước dịch và tổng add/remove phải khớp.
-16. Query không hợp lệ phải bị từ chối, không tự sửa biên.
+1. `n=0, q=0`.
+2. `n=0`, multiple `[0,0)`.
+3. `n=1`, queries `[0,0),[0,1),[1,1)`.
+4. Constant array.
+5. All-distinct array.
+6. Arrays with negatives, 0, and `Integer.MIN_VALUE`/`Integer.MAX_VALUE`.
+7. Queries `[0,n)` and `[n,n)`.
+8. Query `l=r` in the middle of the array.
+9. Identical duplicate queries.
+10. Queries whose `l` shares one block while `r` varies wildly.
+11. Queries in consecutive and distant blocks.
+12. Small `q`, large `q`; `B=1`, `B≈√n`, `B=n`, and `B>n`.
+13. Reversing input query order: answers must permute identically while each segment's value stays unchanged.
+14. Bijective renaming of `a` values: distinct answers stay unchanged.
+15. Total boundary moves and total `add+remove` calls must match.
+16. Invalid queries must be rejected without silently clamping bounds.
 
-### Kiểm thử chi phí khác kiểm thử đáp án
+### Testing cost differs from testing answers
 
-Một comparator sai vẫn có thể trả **đúng distinct** vì bốn vòng di chuyển vẫn cuối cùng tới đúng [l,r); nhưng số bước có thể tăng thành Θ(qn).
+A buggy comparator can still return **accurate distinct counts** because the four movement loops still converge to `[l,r)`, yet step counts can blow up to Θ(qn).
 
-Vì vậy QA cần **hai mục tiêu riêng**:
+Therefore QA has **two distinct goals**:
 
-- Đúng câu trả lời bằng oracle.
-- Đúng logic sort, các move counters và phân tích chi phí trên những trace đối kháng.
+- Answer correctness via oracle.
+- Sort logic, move counters, and cost checks on adversarial traces.
 
-## 27. Các bất biến/metamorphic properties hữu ích
+## 27. Useful invariants / metamorphic properties
 
-Với hàm distinct:
+For `distinct`:
 
-**0≤distinct(l,r)≤r−l**.
+**`0≤distinct(l,r)≤r−l`**.
 
-**distinct(l,l)=0**.
+**`distinct(l,l)=0`**.
 
-**Nếu r=l+1, distinct=1**.
+**If `r=l+1`, `distinct=1`**.
 
-**Nếu đoạn mở rộng thêm một phần tử:** số distinct tăng tối đa 1 và không giảm.
+**Extending a segment by one element:** `distinct` increases by at most 1 and never decreases.
 
-**Nếu đoạn thu hẹp bằng cách bỏ một phần tử:** số distinct giảm tối đa 1 và không tăng.
+**Shrinking a segment by removing one element:** `distinct` decreases by at most 1 and never increases.
 
-**Hoán vị tên giá trị theo song ánh:** số distinct giữ nguyên.
+**Bijective relabeling of values:** `distinct` stays unchanged.
 
-**Đổi thứ tự query:** tập answer tương ứng mỗi query không đổi, chỉ vị trí trong mảng output chuyển theo thứ tự mới.
+**Reordering queries:** the multiset/mapping of query→answer stays unchanged; only output array slots move with the new order.
 
-**Lặp một query nhiều lần:** mọi bản sao phải có cùng đáp án.
+**Repeating a query multiple times:** all copies receive the exact same answer.
 
-### Bất biến trạng thái
+### State invariants
 
-**addCalls+removeCalls = leftMoves+rightMoves**.
+**`addCalls+removeCalls = leftMoves+rightMoves`**.
 
-Nếu cửa sổ bắt đầu rỗng:
+If the window starts empty:
 
-**addCalls−removeCalls = độ dài cửa sổ cuối**.
+**`addCalls−removeCalls = final window length`**.
 
-Sau mỗi query được xử lý:
+After each processed query:
 
-**L=query.left** và **R=query.right**.
+**`L=query.left` and `R=query.right`**.
 
-Mọi tần suất **freq[x]≥0**, tổng các freq bằng **R−L**.
+Every frequency **`freq[x]≥0`**, and the sum of frequencies equals **`R−L`**.
 
-Những điều kiện này cho phép phát hiện lỗi logic cập nhật cửa sổ trước cả khi nhìn đáp án.
+These checks catch window-update bugs even before inspecting answers.
 
-## 28. Vì sao ví dụ tổng đoạn không cần Mo?
+## 28. Why doesn't range sum need Mo's?
 
-Nếu mục tiêu là:
+If the goal is:
 
-**sum(l,r)=Σ_{i=l}^{r−1}a[i]**,
+**`sum(l,r)=Σ_{i=l}^{r−1}a[i]`**,
 
-ta xây mảng prefix:
+build a prefix array:
 
-**P[0]=0**, **P[i+1]=P[i]+a[i]**.
+**`P[0]=0`, `P[i+1]=P[i]+a[i]`**.
 
-Sau đó:
+Then:
 
-**sum(l,r)=P[r]−P[l]**.
+**`sum(l,r)=P[r]−P[l]`**.
 
-Độ phức tạp:
+Complexity:
 
-**O(n)** preprocess, **O(1)** mỗi query.
+**O(n)** preprocessing, **O(1)** per query.
 
-Với q query:
+For `q` queries:
 
-**O(n+q)** tổng, ngoài chi phí đọc và xuất dữ liệu.
+**O(n+q)** total, besides reading and outputting data.
 
-Điều này thường vượt Mo về mặt tiệm cận cho bài tổng đoạn **tĩnh**. Mo vẫn có thể duy trì sum bằng add/remove, nhưng đó chỉ là một **minh họa kỹ thuật**, không phải lời giải nên chọn.
+This asymptotically dominates Mo's on **static** range sums. Mo's can maintain sums via add/remove, yet that is merely a **pedagogical illustration**, not the solution to choose.
 
-### Đếm distinct có giải pháp offline khác
+### Distinct counting has another offline solution
 
-Có thể sắp query theo r tăng và dùng Fenwick tree lưu indicator tại **lần xuất hiện cuối cùng** của mỗi giá trị:
+You can sort queries by increasing `r` and use a Fenwick tree storing an indicator at the **last occurrence** of each value:
 
-1. Khi duyệt a[r], bỏ indicator ở lần xuất hiện trước của a[r], nếu có.
-2. Đặt indicator=1 tại r.
-3. Truy vấn tổng indicator trên [l,r+1) cho các query kết thúc tại r.
+1. Upon visiting `a[r]`, remove the indicator at `a[r]`'s previous occurrence, if any.
+2. Set `indicator=1` at `r`.
+3. Query the indicator sum on `[l,r+1)` for queries ending at `r`.
 
-Với nén/HashMap tìm last occurrence và Fenwick, chi phí thông thường O((n+q)log n), cộng preprocessing tùy cách cài.
+Using compression/HashMap for last occurrence and a Fenwick tree, typical cost is O((n+q)log n) plus preprocessing depending on implementation.
 
-**Kết luận:** hiểu Mo để xử lý **những aggregate linh hoạt với add/remove rẻ**, nhưng trước khi dùng cần so với các phương pháp có cấu trúc bài toán đặc biệt.
+**Takeaway:** learn Mo's for **flexible aggregates with cheap add/remove**, while always comparing against methods exploiting special problem structure.
 
-## 29. Mo với cập nhật: thêm trục thời gian
+## 29. Mo's with updates: adding a time dimension
 
-Trong bài toán có **point modifications** chen giữa các query:
+In problems with **point modifications** interleaved with queries:
 
 ~~~text
-Query [0,5) tại thời điểm t0
+Query [0,5) at time t0
 Set a[2] = 100
-Query [0,5) tại thời điểm t1
+Query [0,5) at time t1
 ~~~
 
-Hai truy vấn có cùng [l,r) nhưng phải cho đáp án khác nếu phép set làm thay đổi distinct trong đoạn.
+Both queries share `[l,r)` yet must produce different answers if the `set` alters distinct values in the range.
 
-Mo nguyên bản chỉ có hai tọa độ l,r và sort lại query mà không xét t sẽ làm sai.
+Original Mo's has only two coordinates `l,r` and breaks if queries reorder ignoring `t`.
 
-### Mo with modifications
+### Mo's with modifications
 
-Một biến thể mở rộng mỗi query thành:
+A variant extends each query to:
 
-**(l,r,t)**,
+**`(l,r,t)`**,
 
-trong đó t là **số cập nhật đã xảy ra** trước query ấy.
+where `t` is the **number of updates already executed** before that query.
 
-Khi xử lý một query mới:
+When advancing to a new query:
 
-- Di chuyển L tới l.
-- Di chuyển R tới r.
-- Di chuyển **T** tới t bằng cách apply hoặc rollback các cập nhật.
-- Nếu update ảnh hưởng một vị trí hiện đang thuộc [L,R), sửa aggregate tương ứng bằng remove old và add new.
-- Nếu update nằm ngoài cửa sổ, chỉ đổi giá trị trong mảng trạng thái.
+- Move `L` to `l`.
+- Move `R` to `r`.
+- Move **`T`** to `t` by applying or rolling back updates.
+- If an update touches an index currently inside `[L,R)`, update the aggregate via `remove(old)` and `add(new)`.
+- If an update lies outside the window, only update the state array.
 
-### Cần phân tích lại
+### Must re-analyze complexity
 
-Thao tác move T có chi phí, và sort trở thành bài toán sắp xếp các điểm **3 chiều** (l,r,t). Một chiến lược block cỡ n^(2/3) là mẫu quen thuộc trong trường hợp số query/update cùng bậc, nhưng không được lấy cận O((n+q)√n) của Mo 2D áp dụng nguyên cho biến thể này.
+Moving `T` has a cost, and sorting becomes **3D point ordering** `(l,r,t)`. A block size of roughly `n^(2/3)` is a familiar pattern when query and update counts are comparable, though never apply 2D Mo's `O((n+q)√n)` bound directly to this variant.
 
-Một phiên bản học Mo cơ bản nên **đảm bảo correctness trên mảng tĩnh trước**, sau đó mới mở rộng sang modifications.
+Someone learning basic Mo's should **master correctness on static arrays first**, before extending to modifications.
 
-## 30. Odd–even, Hilbert order và lựa chọn thứ tự
+## 30. Odd–even, Hilbert order, and ordering choices
 
-**Classic Mo:** sort (block(l),r tăng).
+**Classic Mo's:** sort `(block(l), r ascending)`.
 
-**Odd–even Mo:** sort theo block(l), r tăng/giảm luân phiên.
+**Odd–even Mo's:** sort by `block(l)`, alternating ascending/descending `r`.
 
-**Hilbert order:** ánh xạ điểm (l,r) theo một thứ tự không gian nhằm gom các điểm gần nhau trên mặt phẳng truy vấn.
+**Hilbert order:** maps `(l,r)` along a space-filling curve to cluster nearby points in the query plane.
 
-Hilbert order có thể giảm tổng pointer movement trên nhiều workload, nhưng:
+Hilbert order can lower total pointer moves across many workloads, yet:
 
-- Việc tính Hilbert key phải đúng theo số bit, phạm vi tọa độ và thứ tự so sánh.
-- Sorting vẫn có chi phí.
-- Không có bảo đảm “luôn nhanh hơn” odd–even Mo cho mọi input.
-- Các phân tích worst-case và giả thiết cụ thể cần được trình bày riêng.
+- Computing the Hilbert key must match bit-width, coordinate bounds, and comparison order.
+- Sorting still has a cost.
+- There is no guarantee it is "always faster" than odd–even Mo's on all inputs.
+- Specific worst-case bounds and assumptions must be analyzed separately.
 
-### Nên tối ưu ở đâu trước?
+### Where to optimize first?
 
-1. Xác nhận add/remove đúng trên mọi case.
-2. Đếm M_L/M_R cho input thực.
-3. Chọn B phù hợp.
-4. So classic và odd–even.
-5. Sau cùng mới xem Hilbert order hoặc các tối ưu sâu, nếu benchmark cho thấy có lợi.
+1. Verify `add`/`remove` are correct on all cases.
+2. Count `M_L`/`M_R` on realistic inputs.
+3. Tune `B`.
+4. Compare classic vs. odd–even.
+5. Only then consider Hilbert order or deep micro-optimizations if benchmarks show gains.
 
-Trước khi tối ưu hằng số, hãy chắc rằng bài **không có prefix hoặc BIT offline nhanh hơn rõ rệt**.
+Before tuning constants, ensure the problem **does not have a markedly faster prefix or offline BIT solution**.
 
-## 31. Thực nghiệm công bằng và dấu hiệu bottleneck
+## 31. Fair experiments and bottleneck signs
 
-Để benchmark Mo:
+To benchmark Mo's:
 
-- Sinh cùng tập query cho mọi variant; không để thuật toán A nhận batch khác B.
-- Dùng cùng dữ liệu, cùng giá trị n,q, cùng điều kiện số âm/duplicates.
-- Đo riêng preprocessing compression, query sorting và window walking nếu cần.
-- Đếm **L moves, R moves, total add/remove** như một công cụ kiểm chứng chi phí.
-- Với Java, cân nhắc warm-up JIT và GC; đừng suy luận từ một run duy nhất.
-- Không tính thời gian in ra từng query vào phần so sánh thuật toán nếu mục tiêu đo chỉ là core.
-- Thử q≪n, q≈n và q≫n.
-- Thử các query ngắn, dài, trùng, rỗng và xen kẽ ở các block.
-- Kiểm tra đúng bằng brute oracle trước khi so tốc độ.
-- Đo memory, đặc biệt với Query objects và sorted clones.
+- Feed identical query sets to all variants; never give algorithm A a different batch than B.
+- Use identical data, `n,q`, and negative/duplicate patterns.
+- Time compression preprocessing, query sorting, and window walking separately if needed.
+- Count **`L` moves, `R` moves, and total add/remove** as a cost sanity check.
+- In Java, account for JIT warm-up and GC; never conclude from a single run.
+- Exclude per-query printing time when measuring core algorithm speed.
+- Test `q≪n`, `q≈n`, and `q≫n`.
+- Test short, long, duplicate, empty, and cross-block interleaved queries.
+- Verify correctness via a brute oracle before comparing speed.
+- Measure memory, especially for `Query` objects and sorted clones.
 
-### Hai mức kiểm tra cần tách
+### Two separate QA levels
 
-**Analytical QA:** cận tổng dịch O(qB+n²/B+n) và chứng minh bất biến.
+**Analytical QA:** total movement bound `O(qB+n²/B+n)` and invariant proofs.
 
-**Empirical QA:** trên một batch, ghi nhận chính xác từng move và thời gian. Hai loại bằng chứng bổ sung cho nhau, không thay thế nhau.
+**Empirical QA:** on a batch, record exact move counts and timings. Both forms of evidence complement each other and are not interchangeable.
 
-## 32. Các lỗi thường gặp
+## 32. Common mistakes
 
-1. **Nhầm Mo là thuật toán online**, dù cần biết toàn bộ batch query để sắp xếp.
-2. **Không lưu id gốc**, dẫn đến trả answer theo thứ tự đã sort.
-3. **Dùng đoạn [l,r] ở input nhưng code hiểu [l,r)**, lệch biên phải.
-4. **Khởi tạo R=−1 nhưng dùng logic [L,R)**, khiến mọi vòng lặp lệch.
-5. **Gọi add(R++) trước khi kiểm tra R<n**, truy cập a[n].
-6. **Gọi remove(R--) thay vì remove(--R)**, bỏ ngoài cửa sổ.
-7. **Thu hẹp L trước khi mở rộng R trên các đoạn không giao nhau**, remove phần tử chưa resident.
-8. **Quên cập nhật freq trên hit hoặc trên thao tác remove**, state sai.
-9. **Tăng distinct trên mọi add**, đếm trùng thành nhiều giá trị.
-10. **Giảm distinct trên mọi remove**, mất giá trị vẫn còn bản sao.
-11. **Không kiểm tra freq[x]>0 khi remove**, biến âm lặng lẽ.
-12. **Dùng value trực tiếp làm chỉ số freq với dữ liệu âm/lớn**, lỗi bộ nhớ hoặc index.
-13. **Nén giá trị nhưng nhầm rank với giá trị gốc khi tính powerful array**, đổi hàm mục tiêu.
-14. **Cho rằng sort query bằng r đơn thuần sẽ có bound Mo như sort block**, thiếu kiểm soát L.
-15. **Nhầm block(l) với block(r)** trong comparator.
-16. **Dùng kích thước khối 0 khi n=0**, chia cho 0.
-17. **Sắp r tăng ở khối lẻ nhưng chú thích odd–even giảm**, không khớp log thử nghiệm.
-18. **Bỏ tie-break mà đòi stdout order chính xác**, sample khó tái lập.
-19. **Coi tổng số move là O(q√n) mà quên n√n**, bỏ R scans.
-20. **Coi mọi query O(1)** chỉ vì đọc distinct O(1), bỏ window migration.
-21. **Quên q log q của sorting**, phân tích thiếu.
-22. **Quên n log n của coordinate compression**, phân tích thiếu.
-23. **Gọi HashMap operations chắc chắn worst-case O(1)**, không nêu giả thiết.
-24. **Coi O(n+q)√n là optimal cho mọi q**, bỏ việc chọn B và giải pháp khác.
-25. **Coi B=√n là bắt buộc**, thực tế có thể thử B theo q/workload.
-26. **Chạy Mo cho tổng đoạn tĩnh thay prefix sum O(n+q)** mà không có lý do.
-27. **Cho rằng phép gộp associative đủ để remove O(1)**, sai với min/median/mode.
-28. **Áp dụng Mo cơ bản lên mảng có updates chen giữa**, query đọc sai phiên bản.
-29. **Dùng một thứ tự Hilbert sai bit-width rồi gọi là cải tiến**, có thể sai comparator hoặc cost.
-30. **Không kiểm tra [n,n)**, bỏ mất đoạn rỗng cuối mảng.
-31. **Không kiểm tra query trùng**, answer thiếu hoặc overwritten sai id.
-32. **Không xử lý q=0**, cấp phát hoặc đọc query không tồn tại.
-33. **Không xử lý n=0**, cố add/remove từ array rỗng.
-34. **Quên copy input trước khi nén bằng sort**, phá thứ tự và kết quả.
-35. **Đếm totalMoves sai khi biên đi hai chiều**, cần đếm mỗi bước chứ không lấy |L_final−L_start| của toàn batch.
-36. **So totalMoves của hai thuật toán trên hai batch khác nhau**, benchmark không công bằng.
-37. **Lấy random test làm chứng minh bound worst-case**, không thay phân tích theo khối.
-38. **Tuyên bố algorithm không đổi input nhưng lại sort trực tiếp a**, vi phạm hợp đồng.
-39. **Không ghi rõ initial window**, làm trace movements không tái lập.
-40. **Đếm distinct bằng số phần tử trong đoạn**, quên multiplicity.
-41. **Xử lý query sai [l,r) bằng cách tự swap l,r**, đổi ý nghĩa input.
-42. **Dùng int cho số bước tổng khi q rất lớn**, có nguy cơ overflow; dùng long để đếm.
-43. **Cho rằng Hilbert luôn thắng odd–even**, thiếu bằng chứng.
-44. **Dùng updateCount O(1) trong phân tích Mo with modifications mà không tính trục thời gian**, đánh giá thiếu.
-45. **Không phân biệt biến thể có modifications với truy vấn hoàn toàn static**, chọn mô hình không phù hợp.
-46. **Chỉ kiểm tra đáp án mà không kiểm tra processing order/moves**, bỏ bug performance.
-47. **Chỉ kiểm tra moves mà không đối chiếu oracle**, có thể nhanh nhưng sai.
-48. **Không bảo toàn answer[id] khi có nhiều query cùng đoạn**, mất output gốc.
+1. **Mistaking Mo's for an online algorithm**, even though the full query batch must be known to sort.
+2. **Omitting original `id`**, returning answers in sorted order.
+3. **Treating `[l,r]` input as `[l,r)`**, off-by-one at the right endpoint.
+4. **Initializing `R=−1` while using `[L,R)` logic**, shifting all loops by one.
+5. **Calling `add(R++)` before checking `R<n`**, accessing `a[n]`.
+6. **Calling `remove(R--)` instead of `remove(--R)`**, removing outside the window.
+7. **Shrinking `L` before expanding `R` on disjoint segments**, removing nonexistent elements.
+8. **Forgetting to update `freq` on hits or removals**, corrupting state.
+9. **Incrementing `distinct` on every `add`**, overcounting duplicates.
+10. **Decrementing `distinct` on every `remove`**, losing values that still have remaining copies.
+11. **Skipping `freq[x]>0` checks on `remove`**, silently going negative.
+12. **Using raw `value` as `freq` index on negative/huge data**, memory or index failure.
+13. **Compressing values yet substituting `rank` for raw value in powerful array**, altering the objective.
+14. **Thinking sorting queries by `r` alone gives Mo's bounds**, losing `L` control.
+15. **Using `block(r)` instead of `block(l)`** in the comparator.
+16. **Setting block size 0 when `n=0`**, division by zero.
+17. **Sorting `r` ascending in odd blocks while commenting descending odd–even**, mismatching test logs.
+18. **Omitting tie-breakers while expecting deterministic stdout order**, making samples unreproducible.
+19. **Claiming total moves are `O(q√n)` while forgetting `n√n`**, omitting `R` scans.
+20. **Calling every query O(1)** just because reading `distinct` is O(1), ignoring window migration.
+21. **Forgetting `q log q` sorting cost**, under-analyzing complexity.
+22. **Forgetting `n log n` compression cost**, under-analyzing complexity.
+23. **Calling HashMap operations unconditionally worst-case O(1)** without stating assumptions.
+24. **Treating `O((n+q)√n)` as optimal for all `q`**, ignoring `B` tuning and better alternatives.
+25. **Treating `B=√n` as mandatory**, when tuning `B` by `q`/workload can help.
+26. **Running Mo's for static range sums instead of O(n+q) prefix sums** for no reason.
+27. **Assuming an associative merge suffices for O(1) `remove`**, wrong for min/median/mode.
+28. **Applying basic Mo's to arrays with interleaved updates**, reading wrong versions.
+29. **Using a Hilbert order with wrong bit-width and calling it an improvement**, risking broken comparators or worse cost.
+30. **Not testing `[n,n)`**, missing trailing empty segments.
+31. **Not testing duplicate queries**, dropping or overwriting answers at wrong IDs.
+32. **Not handling `q=0`**, allocating or reading nonexistent queries.
+33. **Not handling `n=0`**, attempting to add/remove from an empty array.
+34. **Forgetting to clone input before sorting to compress**, scrambling original array order.
+35. **Counting `totalMoves` wrong when boundaries move both ways**, must count every step rather than `|L_final−L_start|`.
+36. **Comparing `totalMoves` of two algorithms on different query batches**, unfair benchmarks.
+37. **Treating random tests as worst-case bound proofs**, instead of block-based analysis.
+38. **Claiming the algorithm preserves input while sorting `a` in place**, violating the contract.
+39. **Omitting the initial window state**, making movement traces unreproducible.
+40. **Counting `distinct` as segment length**, ignoring multiplicity.
+41. **Handling invalid `[l,r)` by swapping `l,r`**, altering input meaning.
+42. **Using `int` for total move counters when `q` is huge**, risking overflow; use `long`.
+43. **Assuming Hilbert always beats odd–even**, without evidence.
+44. **Using O(1) `updateCount` in Mo's with modifications while omitting the time axis**, under-estimating cost.
+45. **Confusing the modification variant with purely static queries**, picking the wrong model.
+46. **Testing only answers without checking processing order/moves**, missing performance bugs.
+47. **Testing only moves without oracle verification**, fast yet wrong.
+48. **Failing to preserve `answer[id]` when multiple queries share the same range**, losing original outputs.
 
-## 33. Bài tập tự luyện có đáp án
+## 33. Self-study exercises with answers
 
-**Bài 1.** Mo yêu cầu input truy vấn online hay offline?  
-**Đáp án:** Offline — biết trước batch để sort.
+**Ex 1.** Does Mo's require online or offline query input?  
+**Answer:** Offline — batch must be known up front to sort.
 
-**Bài 2.** Cửa sổ [L,R) chứa bao nhiêu vị trí?  
-**Đáp án:** R−L vị trí.
+**Ex 2.** How many positions does `[L,R)` contain?  
+**Answer:** `R−L` positions.
 
-**Bài 3.** Với cửa sổ rỗng, nên khởi tạo L,R thế nào?  
-**Đáp án:** L=R=0.
+**Ex 3.** How should `L,R` initialize for an empty window?  
+**Answer:** `L=R=0`.
 
-**Bài 4.** Khi mở rộng biên phải, biểu thức gọi add nào đúng?  
-**Đáp án:** add(R++), dùng chỉ số R cũ.
+**Ex 4.** When expanding the right boundary, which `add` call is right?  
+**Answer:** `add(R++)`, using the old `R` index.
 
-**Bài 5.** Khi thu hẹp biên phải, remove nào đúng?  
-**Đáp án:** remove(--R), dùng chỉ số R mới.
+**Ex 5.** When shrinking the right boundary, which `remove` is right?  
+**Answer:** `remove(--R)`, using the new `R` index.
 
-**Bài 6.** Vì sao phải ưu tiên mở rộng trước thu hẹp nếu hai đoạn xa nhau?  
-**Đáp án:** Tránh remove phần tử chưa ở trong cửa sổ hiện hành.
+**Ex 6.** Why expand before shrinking when two ranges are far apart?  
+**Answer:** To avoid removing elements not currently inside the window.
 
-**Bài 7.** Với [4,−1,4], distinct bằng bao nhiêu?  
-**Đáp án:** 2.
+**Ex 7.** For `[4,−1,4]`, what is `distinct`?  
+**Answer:** 2.
 
-**Bài 8.** Thêm số 4 lần thứ ba làm distinct tăng không?  
-**Đáp án:** Không.
+**Ex 8.** Does adding a third `4` increase `distinct`?  
+**Answer:** No.
 
-**Bài 9.** Bỏ một số 4 khi freq[4]=3 làm distinct giảm không?  
-**Đáp án:** Không, còn bản sao.
+**Ex 9.** Does removing one `4` when `freq[4]=3` decrease `distinct`?  
+**Answer:** No, copies remain.
 
-**Bài 10.** Bỏ số 4 khi freq[4]=1 làm distinct thế nào?  
-**Đáp án:** Giảm 1.
+**Ex 10.** What happens when removing `4` while `freq[4]=1`?  
+**Answer:** Decreases by 1.
 
-**Bài 11.** Với n=12,B=3, l=7 thuộc khối nào?  
-**Đáp án:** floor(7/3)=2.
+**Ex 11.** With `n=12,B=3`, which block holds `l=7`?  
+**Answer:** `floor(7/3)=2`.
 
-**Bài 12.** Khối lẻ trong odd–even Mo sort r theo chiều nào?  
-**Đáp án:** Giảm dần.
+**Ex 12.** How do odd blocks sort `r` in odd–even Mo's?  
+**Answer:** Descending.
 
-**Bài 13.** Tổng moves ở ví dụ Mixed là bao nhiêu?  
-**Đáp án:** L=18,R=26, tổng 44.
+**Ex 13.** Total moves in the Mixed example?  
+**Answer:** `L=18,R=26`, total 44.
 
-**Bài 14.** Bao nhiêu add và remove trên ví dụ Mixed?  
-**Đáp án:** 22 add và 22 remove.
+**Ex 14.** How many `add` and `remove` calls in the Mixed example?  
+**Answer:** 22 adds and 22 removes.
 
-**Bài 15.** Bỏ các bước đổi R trong phân tích thì thiếu hạng tử nào?  
-**Đáp án:** O(n²/B).
+**Ex 15.** Dropping `R`-sweeps from analysis misses which term?  
+**Answer:** `O(n²/B)`.
 
-**Bài 16.** Chi phí L qua q truy vấn đã sort block?  
-**Đáp án:** O(qB+n).
+**Ex 16.** Cost of `L` across `q` block-sorted queries?  
+**Answer:** `O(qB+n)`.
 
-**Bài 17.** Chi phí R qua các khối?  
-**Đáp án:** O(n²/B+n).
+**Ex 17.** Cost of `R` across blocks?  
+**Answer:** `O(n²/B+n)`.
 
-**Bài 18.** Với B≈√n, chi phí di chuyển tổng?  
-**Đáp án:** O((n+q)√n).
+**Ex 18.** With `B≈√n`, total movement cost?  
+**Answer:** `O((n+q)√n)`.
 
-**Bài 19.** Nếu add/remove mất O(log n), phần window walking có chi phí?  
-**Đáp án:** O((qB+n²/B+n)log n).
+**Ex 19.** If `add`/`remove` cost O(log n), what is window-walking cost?  
+**Answer:** `O((qB+n²/B+n)log n)`.
 
-**Bài 20.** Dùng Mo hay prefix cho sum query tĩnh?  
-**Đáp án:** Prefix thường tốt hơn: O(n+q) tổng.
+**Ex 20.** Use Mo's or prefix for static sum queries?  
+**Answer:** Prefix is usually better: `O(n+q)` total.
 
-**Bài 21.** Có n=0 và query [0,0), distinct?  
-**Đáp án:** 0.
+**Ex 21.** With `n=0` and query `[0,0)`, what is `distinct`?  
+**Answer:** 0.
 
-**Bài 22.** Có query [n,n) hợp lệ không?  
-**Đáp án:** Có với [l,r), đó là đoạn rỗng cuối.
+**Ex 22.** Is query `[n,n)` valid?  
+**Answer:** Yes under `[l,r)`; it is the trailing empty segment.
 
-**Bài 23.** Vì sao cần nén tọa độ với giá trị int cực đại?  
-**Đáp án:** Không thể cấp freq theo miền giá trị khổng lồ; nén tạo rank 0..d−1.
+**Ex 23.** Why is coordinate compression needed for extreme `int` values?  
+**Answer:** Cannot allocate `freq` across a huge value domain; compression maps to ranks `0..d−1`.
 
-**Bài 24.** Mo với point modifications cần thêm tọa độ nào?  
-**Đáp án:** Thời gian t, tức số update đã xảy ra trước query.
+**Ex 24.** Which coordinate does Mo's with point modifications add?  
+**Answer:** Time `t`, the number of updates preceding the query.
 
-**Bài 25.** Hàm powerful array có delta khi thêm x với tần suất cũ f?  
-**Đáp án:** x(2f+1).
+**Ex 25.** In powerful array, what is the delta when adding `x` with old frequency `f`?  
+**Answer:** `x(2f+1)`.
 
-**Bài 26.** Nếu có q=1 trên n rất lớn, Mo chắc tối ưu hơn brute không?  
-**Đáp án:** Không, chi phí sort/compression có thể lớn hơn việc quét đoạn một lần.
+**Ex 26.** With `q=1` on huge `n`, is Mo's guaranteed faster than brute force?  
+**Answer:** No, sort/compression overhead can outweigh scanning one range once.
 
-**Bài 27.** Nếu một query bị sort sang đầu batch, lưu đáp án tại đâu?  
-**Đáp án:** answer[originalId], không phải answer[processingStep].
+**Ex 27.** If a query sorts to the front of the batch, where is its answer stored?  
+**Answer:** `answer[originalId]`, not `answer[processingStep]`.
 
-**Bài 28.** Một phép đổi tên các giá trị bằng song ánh có đổi distinct count không?  
-**Đáp án:** Không.
+**Ex 28.** Does a bijective relabeling of values change `distinct` counts?  
+**Answer:** No.
 
-**Bài 29.** Đếm số bước biên có cần tính từng cập nhật vị trí không?  
-**Đáp án:** Có; không chỉ lấy chênh cuối batch so với đầu.
+**Ex 29.** Must counting boundary moves track every step?  
+**Answer:** Yes; do not take just the net difference between batch end and start.
 
-**Bài 30.** Có thể áp dụng Mo nguyên bản cho truy vấn theo nhiều phiên bản a không?  
-**Đáp án:** Không; phải dùng biến thể theo thời gian hoặc cấu trúc khác.
+**Ex 30.** Can basic Mo's answer queries across multiple versions of `a`?  
+**Answer:** No; use the time-dimension variant or another structure.
 
-## 34. Checklist triển khai và kết luận
+## 34. Implementation checklist and conclusion
 
-Trước khi sử dụng Mo:
+Before using Mo's:
 
-1. **Xác định dữ liệu có tĩnh không**, query có thể xử lý offline không.
-2. **Kiểm tra hàm aggregate có add/remove rẻ** trên cả hai biên.
-3. **Chuẩn hóa đoạn [l,r)** và kiểm tra 0≤l≤r≤n.
-4. **Lưu original ID** cho từng query.
-5. **Chọn B≥1**, tham khảo B≈√n hoặc n/√q tùy workload.
-6. **Sort theo block(l)** và r, cân nhắc odd–even.
-7. **Định nghĩa bất biến cửa sổ [L,R)** và trạng thái thống kê.
-8. **Khởi tạo L=R=0** và state rỗng.
-9. **Dùng đúng add(--L),add(R++),remove(L++),remove(--R)**.
-10. **Mở rộng trước thu hẹp** nếu dùng thứ tự bốn vòng lặp minh họa.
-11. **Khi add/remove, cập nhật freq và distinct theo 0↔1**, không theo mỗi bản sao.
-12. **Nén tọa độ nếu value âm hoặc lớn**, không dùng value gốc làm index.
-13. **Trả answer[originalId]**, dù xử lý đã reorder.
-14. **Đếm riêng bước dịch L/R**, so tổng với số add/remove.
-15. **Chứng minh L moves O(qB+n), R moves O(n²/B+n)** dưới sorting đã chọn.
-16. **Tính thêm n log n compression và q log q sorting**.
-17. **Không tự tuyên bố mọi query O(1)**; chỉ answer extraction có thể O(1).
-18. **Nếu có updates theo thời gian, dùng mô hình đúng** thay vì đảo thứ tự query sai.
-19. **Test q=0,n=0,đoạn rỗng,giá trị cực trị và query lặp**.
-20. **Đối chiếu với brute oracle** trên dữ liệu nhỏ.
-21. **Kiểm thử performance riêng**, không lẫn correctness với số move.
-22. **So với prefix, BIT offline và sparse table trước khi chọn**.
-23. **Đo memory, GC và cache locality** nếu triển khai Java ở quy mô lớn.
-24. **Không nhầm lý thuyết cận trên với benchmark một trace**.
+1. **Verify data is static** and queries can run offline.
+2. **Check that the aggregate has cheap `add`/`remove`** at both boundaries.
+3. **Standardize `[l,r)`** and validate `0≤l≤r≤n`.
+4. **Save original ID** for every query.
+5. **Choose `B≥1`**, referencing `B≈√n` or `n/√q` depending on workload.
+6. **Sort by `block(l)` and `r`**, considering odd–even.
+7. **Define window invariant `[L,R)`** and statistic state.
+8. **Initialize `L=R=0`** and empty state.
+9. **Use exact `add(--L),add(R++),remove(L++),remove(--R)`**.
+10. **Expand before shrinking** if using the illustrated four-loop order.
+11. **On `add`/`remove`, update `freq` and `distinct` on `0↔1` transitions**, not every duplicate.
+12. **Coordinate-compress if values are negative or huge**, never indexing directly by raw values.
+13. **Return `answer[originalId]`**, even though processing reordered queries.
+14. **Track `L`/`R` move counts separately**, verifying their sum matches `add+remove`.
+15. **Prove `L` moves `O(qB+n)` and `R` moves `O(n²/B+n)`** under the chosen sort.
+16. **Include `n log n` compression and `q log q` sorting**.
+17. **Do not claim O(1) per query**; only answer extraction may be O(1).
+18. **If temporal updates exist, use the proper model** instead of invalid query reordering.
+19. **Test `q=0`, `n=0`, empty ranges, extreme values, and duplicate queries**.
+20. **Cross-check with a brute-force oracle** on small inputs.
+21. **Benchmark performance separately**, without conflating correctness with move counts.
+22. **Compare against prefixes, offline BIT, and sparse tables before choosing**.
+23. **Measure memory, GC, and cache locality** when deploying Java at scale.
+24. **Never confuse theoretical upper bounds with single-trace benchmarks**.
 
-**Kết luận:** Mo biến nhiều truy vấn đoạn tĩnh thành **một hành trình có kiểm soát của hai biên L,R**. Tổng chi phí đến từ số lần add/remove khi chuyển cửa sổ, không phải chỉ từ thao tác đọc answer. Sắp query theo khối của biên trái giúp giới hạn dao động L bởi **O(qB+n)**; sắp biên phải có trật tự trong từng khối giúp giới hạn R bởi **O(n²/B+n)**. Khi B≈√n và add/remove O(1), ta có cách xử lý offline thường được mô tả bởi **O((n+q)√n)** bước dịch, cùng chi phí sort/preprocessing. Giá trị cốt lõi của thuật toán là **tận dụng một trạng thái cửa sổ tái sử dụng giữa các truy vấn**, còn chất lượng giải pháp phụ thuộc việc chọn đúng bài toán, update state chính xác và kiểm soát toàn bộ chi phí di chuyển.
+**Conclusion:** Mo's turns many static range queries into **a controlled journey of two boundaries `L,R`**. Total cost stems from `add`/`remove` calls when shifting the window, not merely reading the answer. Sorting queries by left-endpoint block bounds `L` oscillation by **`O(qB+n)`**; ordering right endpoints within each block bounds `R` by **`O(n²/B+n)`**. With `B≈√n` and O(1) `add`/`remove`, this gives an offline strategy typically bounded by **`O((n+q)√n)`** moves alongside sort/preprocessing costs. Its core value is **reusing one window state across queries**, while solution quality hinges on picking the right problem, maintaining state accurately, and accounting for all movement costs.

@@ -1,145 +1,145 @@
-# Phân rã căn bậc hai và cân bằng kích thước khối
+# Square-Root Decomposition and Balancing Block Size
 
-Trong chương **Truy vấn đoạn** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**, phân rã căn bậc hai (square-root decomposition) là kỹ thuật chia một dãy thành các khối liên tiếp có kích thước gần bằng nhau. Thay vì xử lý từng phần tử trong mọi truy vấn, ta lưu thêm thông tin tổng hợp cho mỗi khối để có thể bỏ qua nhanh những đoạn nằm trọn trong khối.
+In the **Range Queries** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course, square-root decomposition is a technique that partitions a sequence into contiguous blocks of nearly equal size. Instead of processing individual elements in every query, we store aggregated information for each block so that portions lying completely inside a block can be skipped quickly.
 
-Ý tưởng có hai phần:
+The idea has two parts:
 
-- Chia `n` phần tử thành khoảng `n/B` khối, mỗi khối có khoảng `B` phần tử.
-- Với truy vấn đoạn, quét trực tiếp hai phần biên chưa trọn khối và dùng giá trị tổng hợp đã lưu cho các khối nằm hoàn toàn bên trong.
+- Partition `n` elements into roughly `n/B` blocks, each of size about `B`.
+- For a range query, scan the two partial boundary portions directly and use the stored aggregate values for blocks fully contained inside the range.
 
-Vì một truy vấn chỉ phải quét tối đa hai phần biên, chi phí điển hình là:
+Because a query only scans at most two boundary portions, the typical cost is:
 
 \[
 T(B)=O\left(B+\frac{n}{B}\right)
 \]
 
-Chọn `B` cân bằng hai thành phần này. Khi chi phí mỗi phần tử biên và mỗi khối được xử lý tương đương, ta có `B\approx\sqrt n`, nên truy vấn tốn O(√n). Nhưng `√n` chỉ là điểm bắt đầu: khi chi phí hai loại công việc khác nhau hoặc workload có tần suất truy vấn khác nhau, kích thước khối tối ưu có thể lệch khỏi căn bậc hai.
+Choose `B` to balance these two components. When the per-boundary-element cost and per-block cost are comparable, `B\approx\sqrt n`, giving O(√n) per query. However, `√n` is only a starting point: when the two types of work have different costs or the workload has different operation frequencies, the optimal block size can deviate from the square root.
 
-Bài học xây dựng cấu trúc khối cho truy vấn tổng và cập nhật điểm, suy ra công thức chọn kích thước khối, mở rộng sang cập nhật cộng cả đoạn bằng lazy tag, rồi so sánh với prefix sum, Fenwick tree và segment tree. Các ví dụ dùng chỉ số 0-based và đoạn đóng `[l,r]` để thống nhất cách tính biên.
+This lesson builds a block structure for sum queries and point updates, derives the block-size selection formula, extends to range addition using lazy tags, and compares the approach with prefix sums, Fenwick trees, and segment trees. Examples use 0-based indexing and closed ranges `[l,r]` for consistent boundary calculations.
 
-Trong hệ thống cấu trúc dữ liệu rộng hơn, mảng và danh sách liên kết lưu phần tử; stack và queue tổ chức thứ tự truy cập; bảng băm tra cứu theo khóa; cây và heap hỗ trợ dữ liệu phân cấp hoặc ưu tiên; đồ thị biểu diễn quan hệ giữa các đỉnh. Phân rã khối là một kỹ thuật bổ sung cho các cấu trúc này khi bài toán cần tổng hợp thông tin trên các đoạn liên tiếp của mảng.
+In the broader data structure landscape, arrays and linked lists store elements; stacks and queues organize access order; hash tables look up by key; trees and heaps support hierarchical or priority data; and graphs represent relationships among vertices. Block decomposition complements these structures when a problem needs aggregations over contiguous array ranges.
 
-## 1. Vì sao cần phân rã khối?
+## 1. Why Use Block Decomposition?
 
-Xét mảng có `n` phần tử. Ta cần trả lời nhiều truy vấn như:
+Consider an array with `n` elements. We need to answer many queries such as:
 
-- Tính tổng các phần tử từ vị trí `l` đến `r`.
-- Tính giá trị lớn nhất hoặc nhỏ nhất trong một đoạn.
-- Đếm số phần tử thỏa điều kiện trong đoạn.
-- Cập nhật một phần tử rồi tiếp tục truy vấn.
+- Computing the sum of elements from position `l` to `r`.
+- Finding the minimum or maximum value in a range.
+- Counting elements satisfying a condition in a range.
+- Updating an element and continuing to query.
 
-Nếu mỗi truy vấn tổng quét toàn đoạn, một truy vấn dài có thể tốn O(n). Nếu có `q` truy vấn, tổng chi phí có thể lên tới O(qn).
+If each sum query scans the whole range, a long query can take O(n). With `q` queries, total cost can reach O(qn).
 
-Một cách khác là lưu trước tổng tiền tố:
+Another option is precomputing prefix sums:
 
 \[
 prefix[i+1]=a_0+a_1+\cdots+a_i
 \]
 
-Để xử lý thống nhất cả đoạn bắt đầu ở vị trí 0, ta dùng mảng tiền tố có thêm phần tử đầu: `prefix[0] = 0` và `prefix[i+1] = prefix[i] + a[i]`. Khi đó tổng đoạn đóng tính trong O(1):
+To handle ranges starting at index 0 uniformly, we use a prefix array with an extra leading element: `prefix[0] = 0` and `prefix[i+1] = prefix[i] + a[i]`. Closed range sums then take O(1):
 
 \[
 sum(l,r)=prefix[r+1]-prefix[l]
 \]
 
-Nhưng nếu một phần tử thay đổi, nhiều giá trị prefix phía sau nó phải được cập nhật. Cập nhật điểm khi đó có thể tốn O(n).
+However, if one element changes, many subsequent prefix values must be updated. Point updates can then take O(n).
 
-Phân rã căn bậc hai tạo ra một điểm cân bằng:
+Square-root decomposition strikes a balance:
 
-- Cập nhật một phần tử chỉ cần sửa dữ liệu và tổng của một khối: O(1).
-- Truy vấn đoạn chỉ quét phần biên và đọc tổng các khối trọn vẹn: O(B+n/B).
+- Updating one element only modifies the data and the sum of one block: O(1).
+- Range queries only scan the boundaries and read the sums of full blocks: O(B+n/B).
 
-Kỹ thuật này đặc biệt dễ triển khai khi dữ liệu thay đổi và truy vấn có phạm vi tùy ý.
+This technique is especially easy to implement when data changes and queries span arbitrary ranges.
 
-## 2. Chia mảng thành các khối
+## 2. Partitioning the Array into Blocks
 
-Chọn kích thước khối `B`, với `B\ge 1`. Khối thứ `k` chứa các chỉ số:
+Choose a block size `B`, with `B\ge 1`. The `k`-th block contains indices:
 
 \[
 [kB,\ \min((k+1)B,n)-1]
 \]
 
-Số khối là:
+The number of blocks is:
 
 \[
 K=\left\lceil\frac{n}{B}\right\rceil
 \]
 
-Với chỉ số `i`, khối chứa phần tử đó là:
+For index `i`, the block containing that element is:
 
 \[
 block(i)=\left\lfloor\frac{i}{B}\right\rfloor
 \]
 
-Ví dụ `n=17` và `B=4`:
+Example with `n=17` and `B=4`:
 
 ~~~text
-Chỉ số:
+Indices:
  0  1  2  3 | 4  5  6  7 | 8  9 10 11 | 12 13 14 15 | 16
- └─ khối 0 ─┘ └─ khối 1 ─┘ └─ khối 2 ─┘ └── khối 3 ──┘ └k4┘
+ └─ block 0─┘ └─ block 1─┘ └─ block 2─┘ └── block 3 ─┘ └b4┘
 
-Số khối = ceil(17 / 4) = 5
-Kích thước: 4, 4, 4, 4, 1
+Block count = ceil(17 / 4) = 5
+Sizes: 4, 4, 4, 4, 1
 ~~~
 
-Khối cuối có thể ngắn hơn các khối còn lại. Không cần thêm phần tử giả vào mảng; khi tính biên khối, luôn chặn điểm cuối bằng `n-1`.
+The last block may be shorter than the others. There is no need to pad the array with dummy elements; when computing block boundaries, always clamp the end at `n-1`.
 
-### 2.1. Thông tin lưu cho mỗi khối
+### 2.1. Information Stored per Block
 
-Với bài toán tổng đoạn, ta lưu:
+For the range sum problem, we store:
 
-- Mảng dữ liệu gốc `data`.
-- Mảng `block_sum`, trong đó `block_sum[k]` là tổng các phần tử thuộc khối `k`.
-- Kích thước khối `B` và số khối `K`.
+- The original data array `data`.
+- Array `block_sum`, where `block_sum[k]` is the sum of elements in block `k`.
+- Block size `B` and block count `K`.
 
-Bất biến quan trọng:
+Key invariant:
 
 \[
 block\_sum[k]=\sum_{i=kB}^{\min((k+1)B,n)-1}data[i]
 \]
 
-Sau mỗi cập nhật, tổng khối tương ứng phải tiếp tục bằng tổng các phần tử hiện tại trong khối.
+After every update, the corresponding block sum must continue to equal the sum of current elements in that block.
 
-### 2.2. Khởi tạo
+### 2.2. Initialization
 
-Tính tổng các khối bằng một lượt duyệt mảng:
+Compute block sums in a single pass over the array:
 
 ~~~text
 BUILD(data, B):
     K = ceil(n / B)
-    block_sum = mảng K phần tử 0
+    block_sum = array of K zeros
 
-    for i từ 0 tới n-1:
+    for i from 0 to n-1:
         block_sum[i // B] += data[i]
 ~~~
 
-Thời gian khởi tạo là O(n), bộ nhớ phụ cho tổng khối là O(n/B).
+Initialization time is O(n), and auxiliary memory for block sums is O(n/B).
 
-## 3. Truy vấn tổng đoạn bằng khối
+## 3. Range Sum Queries Using Blocks
 
-Xét truy vấn tổng trên đoạn đóng `[l,r]`, với `0\le l\le r<n`.
+Consider a sum query on closed range `[l,r]`, with `0\le l\le r<n`.
 
-Đoạn truy vấn có thể gồm ba phần:
+A query range can consist of three parts:
 
-1. **Biên trái:** phần tử từ `l` tới hết khối chứa `l`, nếu `l` chưa ở đầu khối.
-2. **Các khối đầy đủ:** những khối nằm trọn bên trong đoạn truy vấn.
-3. **Biên phải:** các phần tử còn lại ở cuối đoạn.
+1. **Left boundary:** elements from `l` to the end of the block containing `l`, if `l` is not at the start of a block.
+2. **Full blocks:** blocks lying completely inside the query range.
+3. **Right boundary:** remaining elements at the end of the range.
 
-Ví dụ `B=4`, truy vấn `[2,14]`:
+Example with `B=4`, query `[2,14]`:
 
 ~~~text
-Khối:
+Blocks:
 [0  1  2  3] [4  5  6  7] [8  9 10 11] [12 13 14 15] [16]
 
-Truy vấn:
+Query:
        [2  3] [4  5  6  7] [8  9 10 11] [12 13 14]
 
-Xử lý:
-       quét       block_sum[1]  block_sum[2]   quét
-       2 phần tử                                3 phần tử
+Processing:
+       scan    block_sum[1]  block_sum[2]  scan
+       2 elems                             3 elems
 ~~~
 
-Ta quét 2 phần tử biên trái, cộng tổng hai khối đầy đủ, rồi quét 3 phần tử biên phải.
+We scan 2 elements on the left boundary, add the sums of two full blocks, and scan 3 elements on the right boundary.
 
 ### 3.1. Pseudocode
 
@@ -162,34 +162,34 @@ RANGE_SUM(l, r):
     return total
 ~~~
 
-Điều kiện `l == block_start` bảo đảm phần còn lại bắt đầu đúng đầu khối. Điều kiện `block_end <= r` bảo đảm toàn bộ khối nằm trong đoạn truy vấn. Nếu một trong hai điều kiện sai, ta chỉ cộng phần tử hiện tại rồi tiến lên.
+Condition `l == block_start` ensures the remaining portion starts exactly at the beginning of a block. Condition `block_end <= r` ensures the entire block falls inside the query range. If either condition is false, we add the current element and advance by one.
 
-Cách viết vòng lặp này xử lý đúng cả khối cuối có kích thước nhỏ hơn `B`.
+This loop structure also handles a final block smaller than `B` correctly.
 
-### 3.2. Phân tích số công việc
+### 3.2. Work Analysis
 
-- Hai phần biên có tổng cộng tối đa khoảng `2B` phần tử.
-- Số khối đầy đủ được đọc không vượt quá `K=\lceil n/B\rceil`.
+- The two boundaries have at most roughly `2B` elements combined.
+- The number of full blocks read does not exceed `K=\lceil n/B\rceil`.
 
-Do đó:
+Thus:
 
 \[
 T_{query}(B)=O\left(B+\frac{n}{B}\right)
 \]
 
-Cận này vẫn đúng khi truy vấn bắt đầu và kết thúc trong cùng một khối: khi đó chỉ quét các phần tử trong khối, tối đa `B` phần tử.
+This bound still holds when the query starts and ends in the same block: it simply scans the elements inside that block, at most `B` elements.
 
-## 4. Cập nhật điểm
+## 4. Point Updates
 
-Khi thay giá trị tại chỉ số `i` từ `old` thành `new`, chỉ tổng của một khối thay đổi.
+When changing the value at index `i` from `old` to `new`, only one block's sum changes.
 
-Gọi `b=i//B`. Độ lệch là:
+Let `b=i//B`. The difference is:
 
 \[
 \Delta=new-old
 \]
 
-Cập nhật:
+Update:
 
 \[
 data[i]\leftarrow new
@@ -199,13 +199,13 @@ data[i]\leftarrow new
 block\_sum[b]\leftarrow block\_sum[b]+\Delta
 \]
 
-Chỉ cần hai phép gán/cộng, nên:
+Only two assignments/additions are needed, so:
 
 \[
 T_{update}=O(1)
 \]
 
-Nếu thao tác là cộng thêm `delta` vào phần tử, ta cũng có thể cập nhật trực tiếp:
+If the operation is adding `delta` to an element, we can also update directly:
 
 \[
 data[i]\leftarrow data[i]+delta
@@ -215,11 +215,11 @@ data[i]\leftarrow data[i]+delta
 block\_sum[b]\leftarrow block\_sum[b]+delta
 \]
 
-Không phải xây lại toàn bộ khối vì tổng khối thay đổi đúng bằng độ lệch của một phần tử.
+There is no need to rebuild the whole block because the block sum changes by the exact delta of a single element.
 
-## 5. Cài đặt Python: cập nhật điểm và truy vấn tổng
+## 5. Python Implementation: Point Updates and Sum Queries
 
-Lớp sau dùng đoạn đóng `[left,right]`, chỉ số bắt đầu từ 0. `block_size` có thể được truyền vào để thử các cách chia khối; nếu bỏ qua, lớp chọn gần `√n`.
+The class below uses closed ranges `[left,right]` and 0-based indexing. `block_size` can be passed to experiment with different block partitions; if omitted, the class chooses near `√n`.
 
 ~~~python
 from math import isqrt
@@ -238,7 +238,7 @@ class SqrtRangeSum:
             or isinstance(block_size, bool)
             or block_size <= 0
         ):
-            raise ValueError("block_size phải là số nguyên dương")
+            raise ValueError("block_size must be a positive integer")
 
         self.block_size = block_size
         self.block_count = (
@@ -252,9 +252,9 @@ class SqrtRangeSum:
 
     def _check_index(self, index):
         if not isinstance(index, int) or isinstance(index, bool):
-            raise TypeError("Chỉ số phải là số nguyên")
+            raise TypeError("Index must be an integer")
         if index < 0 or index >= self.n:
-            raise IndexError("Chỉ số nằm ngoài mảng")
+            raise IndexError("Index out of array bounds")
 
     def _check_range(self, left, right):
         if (
@@ -263,13 +263,13 @@ class SqrtRangeSum:
             or not isinstance(right, int)
             or isinstance(right, bool)
         ):
-            raise TypeError("Biên đoạn phải là số nguyên")
+            raise TypeError("Range boundaries must be integers")
 
         if left < 0 or right >= self.n or left > right:
-            raise IndexError("Đoạn truy vấn không hợp lệ")
+            raise IndexError("Invalid query range")
 
     def set(self, index, value):
-        """Gán data[index] = value trong O(1)."""
+        """Set data[index] = value in O(1)."""
         self._check_index(index)
 
         block = index // self.block_size
@@ -279,7 +279,7 @@ class SqrtRangeSum:
         self.block_sum[block] += delta
 
     def add(self, index, delta):
-        """Cộng delta vào một phần tử trong O(1)."""
+        """Add delta to one element in O(1)."""
         self._check_index(index)
 
         block = index // self.block_size
@@ -287,7 +287,7 @@ class SqrtRangeSum:
         self.block_sum[block] += delta
 
     def range_sum(self, left, right):
-        """Tính tổng đoạn đóng [left, right]."""
+        """Compute sum of closed range [left, right]."""
         self._check_range(left, right)
 
         total = 0
@@ -311,7 +311,7 @@ class SqrtRangeSum:
         return total
 
     def validate(self):
-        """Đối chiếu tổng lưu ở khối với dữ liệu gốc."""
+        """Verify stored block sums against underlying data."""
         expected = [0] * self.block_count
 
         for index, value in enumerate(self.data):
@@ -323,7 +323,7 @@ class SqrtRangeSum:
         return self.n
 ~~~
 
-### 5.1. Ví dụ sử dụng
+### 5.1. Usage Example
 
 ~~~python
 values = [2, 1, 3, 4, 5, 2, 6, 1, 7, 3, 2]
@@ -334,79 +334,79 @@ assert ranges.range_sum(2, 7) == 21
 assert ranges.range_sum(4, 10) == 26
 assert ranges.validate()
 
-# Gán một phần tử: chỉ cập nhật một tổng khối.
+# Set one element: updates only one block sum.
 ranges.set(4, 10)
 assert ranges.range_sum(2, 7) == 26
 assert ranges.validate()
 
-# Cộng vào một phần tử.
+# Add to one element.
 ranges.add(0, 5)
 assert ranges.range_sum(0, 2) == 11
 assert ranges.validate()
 ~~~
 
-### 5.2. Khối cuối không đủ B phần tử
+### 5.2. Last Block Shorter Than B Elements
 
-Với 11 phần tử và `B=3`, số khối là 4, có kích thước:
+With 11 elements and `B=3`, there are 4 blocks of sizes:
 
 ~~~text
-Khối 0: [0, 1, 2]
-Khối 1: [3, 4, 5]
-Khối 2: [6, 7, 8]
-Khối 3: [9, 10]
+Block 0: [0, 1, 2]
+Block 1: [3, 4, 5]
+Block 2: [6, 7, 8]
+Block 3: [9, 10]
 ~~~
 
-Khối cuối chỉ có hai phần tử. `block_end` được tính bằng `min(n, start+B)-1` nên không truy cập ra ngoài mảng và vẫn có thể dùng tổng khối khi truy vấn bao trọn nó.
+The last block has only two elements. `block_end` is computed as `min(n, start+B)-1`, so it never accesses out of bounds and can still use the block sum when a query covers it completely.
 
-### 5.3. Mảng rỗng và đoạn không hợp lệ
+### 5.3. Empty Arrays and Invalid Ranges
 
-Mảng rỗng có `block_count = 0`; không thể có truy vấn đoạn hợp lệ. `range_sum` từ chối mọi đoạn vì điều kiện biên không thỏa. Cập nhật điểm cũng bị từ chối.
+An empty array has `block_count = 0`; no valid range query can exist. `range_sum` rejects every range because boundary conditions fail. Point updates are also rejected.
 
-API ở đây chủ động yêu cầu đoạn không rỗng và biên hợp lệ. Nếu ứng dụng muốn coi `left > right` là đoạn rỗng có tổng 0, hãy thay đổi hợp đồng và kiểm tra trường hợp đó trước `_check_range`, thay vì để hành vi không rõ ràng.
+The API here intentionally requires non-empty ranges and valid boundaries. If an application wants to treat `left > right` as an empty range with sum 0, change the contract and check that case before `_check_range` rather than leaving behavior ambiguous.
 
-## 6. Chọn kích thước khối bằng cân bằng chi phí
+## 6. Choosing Block Size via Cost Balancing
 
-Truy vấn đoạn có hai loại công việc:
+A range query involves two types of work:
 
-- Quét từng phần tử ở biên: số lượng tỷ lệ với `B`.
-- Đọc tổng của từng khối đầy đủ: số lượng tỷ lệ với `n/B`.
+- Scanning individual boundary elements: count proportional to `B`.
+- Reading the sum of each full block: count proportional to `n/B`.
 
-Mô hình chi phí đơn giản:
+Simple cost model:
 
 \[
 T(B)=aB+b\frac{n}{B}
 \]
 
-Trong đó:
+Where:
 
-- `a` là chi phí trung bình cho một phần tử biên.
-- `b` là chi phí trung bình để xử lý một khối đầy đủ.
-- `n` là số phần tử.
-- `B` là kích thước khối.
+- `a` is the average cost per boundary element.
+- `b` is the average cost to process a full block.
+- `n` is the number of elements.
+- `B` is the block size.
 
-Ta cần chọn `B` để tổng chi phí nhỏ nhất.
+We want to choose `B` to minimize total cost.
 
-### 6.1. Trường hợp chi phí hai phần bằng nhau
+### 6.1. Equal Component Costs
 
-Nếu `a=b=1`:
+If `a=b=1`:
 
 \[
 T(B)=B+\frac{n}{B}
 \]
 
-Dùng bất đẳng thức AM-GM:
+Using the AM-GM inequality:
 
 \[
 B+\frac{n}{B}\ge 2\sqrt{B\frac{n}{B}}=2\sqrt n
 \]
 
-Dấu bằng xảy ra khi:
+Equality holds when:
 
 \[
 B=\frac{n}{B}
 \]
 
-Suy ra:
+Which gives:
 
 \[
 B^2=n
@@ -416,145 +416,145 @@ B^2=n
 \boxed{B=\sqrt n}
 \]
 
-Đây là lý do kỹ thuật mang tên phân rã căn bậc hai.
+This is why the technique is named square-root decomposition.
 
-### 6.2. Trường hợp chi phí không bằng nhau
+### 6.2. Unequal Component Costs
 
-Với `a,b>0`, xem `B` như biến liên tục:
+For `a,b>0`, treat `B` as a continuous variable:
 
 \[
 T(B)=aB+b\frac{n}{B}
 \]
 
-Đạo hàm:
+Derivative:
 
 \[
 T'(B)=a-\frac{bn}{B^2}
 \]
 
-Cho `T'(B)=0`:
+Setting `T'(B)=0`:
 
 \[
 a=\frac{bn}{B^2}
 \]
 
-Suy ra:
+Yielding:
 
 \[
 \boxed{B^*=\sqrt{\frac{bn}{a}}}
 \]
 
-Sau đó làm tròn về một số nguyên hợp lệ trong khoảng `[1,n]`.
+Then round to a valid integer in `[1,n]`.
 
-Ý nghĩa:
+Interpretation:
 
-- Nếu quét phần tử biên đắt hơn (a lớn), giảm `B` để quét ít phần tử hơn; đổi lại có nhiều khối hơn.
-- Nếu xử lý một khối đầy đủ đắt hơn (b lớn), tăng `B` để giảm số khối phải đọc.
-- Nếu hai chi phí gần nhau, `√n` là lựa chọn hợp lý.
+- If scanning boundary elements is more expensive (`a` is large), decrease `B` to scan fewer elements; in trade-off, there are more blocks.
+- If processing a full block is more expensive (`b` is large), increase `B` to reduce the number of blocks read.
+- If both costs are similar, `√n` is a sensible choice.
 
-Trong thực tế, `a` và `b` còn phụ thuộc cache, kiểu dữ liệu, chi phí truy cập bộ nhớ và cách lưu aggregate. Công thức cung cấp điểm bắt đầu; đo workload thật có thể cho lựa chọn tốt hơn.
+In practice, `a` and `b` also depend on cache, data types, memory access cost, and how aggregates are stored. The formula provides a starting hypothesis; benchmarking real workloads can yield a better choice.
 
-### 6.3. Ràng buộc kích thước khối
+### 6.3. Constraints on Block Size
 
-Về mặt lý thuyết, `B` phải là số nguyên từ 1 tới `n` khi `n>0`. Một lựa chọn thường dùng:
+Theoretically, `B` must be an integer from 1 to `n` when `n>0`. A common choice:
 
 \[
 B=\max(1,\lfloor\sqrt n\rfloor)
 \]
 
-Có thể thử cả `\lfloor\sqrt n\rfloor` và `\lceil\sqrt n\rceil` rồi đo thời gian trên workload đại diện.
+You can test both `\lfloor\sqrt n\rfloor` and `\lceil\sqrt n\rceil` and benchmark on a representative workload.
 
-Không nên chọn `B=0`, vì phép chia khối và phép chia lấy dư sẽ không hợp lệ. Với mảng rỗng, có thể đặt `B=1` như giá trị cấu hình mặc định nhưng số khối vẫn bằng 0.
+Do not choose `B=0`, because block division and modulo become invalid. For an empty array, `B=1` can be set as a default configuration value while the block count remains 0.
 
-## 7. Cân bằng theo tần suất truy vấn và cập nhật
+## 7. Balancing by Query and Update Frequencies
 
-Công thức `B+\frac{n}{B}` mô tả chi phí của một truy vấn đoạn. Nếu hệ thống có nhiều loại thao tác, cần tính tổng workload.
+The formula `B+\frac{n}{B}` models the cost of a single range query. If a system has multiple operation types, account for the entire workload.
 
-Giả sử:
+Suppose:
 
-- Có `Q` truy vấn đoạn.
-- Có `U` cập nhật điểm.
-- Một truy vấn có chi phí `aB+b n/B`.
-- Một cập nhật điểm có chi phí xấp xỉ `c`, không phụ thuộc `B` trong implementation lưu block sum.
+- There are `Q` range queries.
+- There are `U` point updates.
+- One query costs `aB+b n/B`.
+- One point update costs roughly `c`, independent of `B` in the implementation storing block sums.
 
-Tổng chi phí:
+Total cost:
 
 \[
 T_{total}(B)=Q\left(aB+b\frac{n}{B}\right)+Uc
 \]
 
-Thành phần `Uc` không phụ thuộc `B`, nên nghiệm tối ưu vẫn là:
+The `Uc` term does not depend on `B`, so the optimal choice remains:
 
 \[
 B^*=\sqrt{\frac{bn}{a}}
 \]
 
-Tuy vậy, điều này chỉ đúng với loại cập nhật điểm đang xét, vì cập nhật điểm O(1) không làm thay đổi chi phí theo kích thước khối.
+However, this holds only for this kind of point update, where O(1) point updates do not vary in cost with block size.
 
-Nếu một thao tác cập nhật phải quét lại toàn khối, chi phí có thể có thêm thành phần `dB`. Khi đó:
+If an update operation had to rescan an entire block, its cost could include a term `dB`. Then:
 
 \[
 T_{total}(B)=Q\left(aB+b\frac{n}{B}\right)+UdB
 \]
 
-Gom hệ số của `B`:
+Grouping the coefficients of `B`:
 
 \[
 T_{total}(B)=(Qa+Ud)B+Qb\frac{n}{B}
 \]
 
-Nghiệm liên tục:
+Continuous optimum:
 
 \[
 B^*=\sqrt{\frac{Qbn}{Qa+Ud}}
 \]
 
-Khi cập nhật khối thường xuyên và tốn O(B), nghiệm có xu hướng chọn khối nhỏ hơn để giảm chi phí cập nhật. Đây là ví dụ cho thấy kích thước khối phụ thuộc cả cấu trúc dữ liệu lẫn tần suất thao tác.
+When block updates are frequent and cost O(B), the optimum shifts toward smaller blocks to reduce update cost. This shows how block size depends on both the data structure and operation frequencies.
 
-## 8. Mở rộng: cộng một đoạn và truy vấn tổng đoạn
+## 8. Extension: Range Addition and Range Sum Queries
 
-Cấu trúc ở mục 5 hỗ trợ cập nhật một điểm O(1). Nếu muốn cộng `delta` vào mọi phần tử trong đoạn `[l,r]`, cập nhật từng phần tử sẽ tốn O(r-l+1).
+The structure in Section 5 supports O(1) point updates. If we want to add `delta` to every element in `[l,r]`, updating element by element would cost O(r-l+1).
 
-Có thể mở rộng bằng **lazy tag cho từng khối**:
+We can extend it using a **lazy tag per block**:
 
-- `data[i]` lưu giá trị nền của phần tử.
-- `lazy[b]` lưu lượng cộng chung đang áp dụng cho mọi phần tử trong khối `b` nhưng chưa đẩy xuống từng ô.
-- `raw_sum[b]` lưu tổng các giá trị nền trong khối, chưa cộng lazy.
-- Tổng thực của một khối bằng:
+- `data[i]` stores the base value of the element.
+- `lazy[b]` stores the uniform addition currently applied to all elements in block `b` but not yet pushed down to individual cells.
+- `raw_sum[b]` stores the sum of base values in the block, excluding lazy.
+- The true sum of a block is:
 
 \[
 block\_sum[b]=raw\_sum[b]+lazy[b]\cdot length[b]
 \]
 
-### 8.1. Cập nhật một khối đầy đủ
+### 8.1. Updating a Full Block
 
-Nếu đoạn cập nhật bao trọn khối:
+If the update range covers a block completely:
 
-- Chỉ cần tăng `lazy[b]` thêm `delta`.
-- Không cần sửa từng phần tử.
-- Tổng thực của khối tự tăng `delta \cdot length[b]`.
+- Simply increment `lazy[b]` by `delta`.
+- Do not modify individual elements.
+- The true sum of the block implicitly increases by `delta \cdot length[b]`.
 
-Chi phí O(1) cho mỗi khối đầy đủ.
+Cost is O(1) per full block.
 
-### 8.2. Cập nhật một phần khối
+### 8.2. Updating a Partial Block
 
-Nếu chỉ cập nhật một phần khối, ta cần đẩy lazy xuống:
+If updating only part of a block, push lazy down first:
 
-1. Cộng `lazy[b]` vào từng `data[i]` trong khối.
-2. Cộng `lazy[b]\cdot length[b]` vào `raw_sum[b]`.
-3. Đặt `lazy[b] = 0`.
-4. Cập nhật các phần tử thuộc đoạn yêu cầu và điều chỉnh `raw_sum[b]`.
+1. Add `lazy[b]` to each `data[i]` in the block.
+2. Add `lazy[b]\cdot length[b]` to `raw_sum[b]`.
+3. Set `lazy[b] = 0`.
+4. Update the elements in the requested range and adjust `raw_sum[b]`.
 
-Đẩy lazy tốn O(B), nhưng mỗi thao tác chỉ có tối đa hai khối biên cần đẩy. Các khối nằm trọn trong đoạn vẫn được cập nhật bằng một lazy tag.
+Pushing lazy takes O(B), but each operation has at most two boundary blocks needing a push. Blocks fully inside the range are still updated with a single lazy tag.
 
-### 8.3. Truy vấn tổng
+### 8.3. Sum Query
 
-- Với khối đầy đủ: cộng `raw_sum[b] + lazy[b] * length[b]`.
-- Với phần tử biên: cộng `data[i] + lazy[b]`.
+- For full blocks: add `raw_sum[b] + lazy[b] * length[b]`.
+- For boundary elements: add `data[i] + lazy[b]`.
 
-Vì vậy cả range add và range sum đều có chi phí O(B+n/B).
+Thus both range add and range sum take O(B+n/B).
 
-### 8.4. Cài đặt Python có lazy tag
+### 8.4. Python Implementation with Lazy Tags
 
 ~~~python
 from math import isqrt
@@ -573,7 +573,7 @@ class SqrtRangeAddSum:
             or isinstance(block_size, bool)
             or block_size <= 0
         ):
-            raise ValueError("block_size phải là số nguyên dương")
+            raise ValueError("block_size must be a positive integer")
 
         self.block_size = block_size
         self.block_count = (
@@ -592,10 +592,10 @@ class SqrtRangeAddSum:
             or not isinstance(right, int)
             or isinstance(right, bool)
         ):
-            raise TypeError("Biên đoạn phải là số nguyên")
+            raise TypeError("Range boundaries must be integers")
 
         if left < 0 or right >= self.n or left > right:
-            raise IndexError("Đoạn truy vấn không hợp lệ")
+            raise IndexError("Invalid query range")
 
     def _block_bounds(self, block):
         start = block * self.block_size
@@ -603,7 +603,7 @@ class SqrtRangeAddSum:
         return start, end
 
     def _push(self, block):
-        """Đẩy lazy tag xuống các phần tử của một khối."""
+        """Push lazy tag down to the elements of one block."""
         delta = self.lazy[block]
         if delta == 0:
             return
@@ -617,7 +617,7 @@ class SqrtRangeAddSum:
         self.lazy[block] = 0
 
     def range_add(self, left, right, delta):
-        """Cộng delta vào mọi phần tử trong đoạn đóng [left, right]."""
+        """Add delta to all elements in closed range [left, right]."""
         self._check_range(left, right)
         index = left
 
@@ -626,11 +626,11 @@ class SqrtRangeAddSum:
             start, end = self._block_bounds(block)
 
             if index == start and end <= right:
-                # Đoạn phủ trọn khối: chỉ cập nhật lazy tag.
+                # Range covers entire block: only update lazy tag.
                 self.lazy[block] += delta
                 index = end + 1
             else:
-                # Biên khối: materialize lazy rồi cập nhật từng ô.
+                # Block boundary: materialize lazy then update each cell.
                 self._push(block)
                 stop = min(end, right)
 
@@ -641,7 +641,7 @@ class SqrtRangeAddSum:
                 index = stop + 1
 
     def range_sum(self, left, right):
-        """Tính tổng thực của đoạn đóng [left, right]."""
+        """Compute true sum of closed range [left, right]."""
         self._check_range(left, right)
         total = 0
         index = left
@@ -680,7 +680,7 @@ class SqrtRangeAddSum:
         return True
 ~~~
 
-### 8.5. Ví dụ range add và range sum
+### 8.5. Range Add and Range Sum Example
 
 ~~~python
 values = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
@@ -689,211 +689,211 @@ ranges = SqrtRangeAddSum(values, block_size=3)
 assert ranges.range_sum(0, 9) == 55
 assert ranges.range_sum(2, 5) == 18
 
-# Cộng 10 cho đoạn bao trọn khối [3, 5].
+# Add 10 to range covering full block [3, 5].
 ranges.range_add(3, 5, 10)
 assert ranges.range_sum(0, 9) == 85
 assert ranges.range_sum(3, 5) == 45
 assert ranges.validate()
 
-# Cộng 2 cho đoạn có hai biên nằm giữa các khối.
+# Add 2 to range with both boundaries inside blocks.
 ranges.range_add(1, 7, 2)
 assert ranges.range_sum(1, 7) == 79
 assert ranges.validate()
 
-# Cập nhật đoạn chỉ nằm trong một phần khối.
+# Update range lying within part of a single block.
 ranges.range_add(4, 4, -5)
 assert ranges.range_sum(4, 4) == 12
 assert ranges.validate()
 ~~~
 
-`_push` chuyển tag đang treo vào dữ liệu nền và tổng nền mà không đổi giá trị thực của phần tử. Sau khi push, `lazy[b]` bằng 0; do đó invariant tổng khối vẫn được giữ.
+`_push` transfers the pending tag into the base data and base sum without changing the true value of any element. After pushing, `lazy[b]` is 0; hence the block sum invariant is preserved.
 
-## 9. Chọn aggregate phù hợp
+## 9. Choosing an Appropriate Aggregate
 
-Phân rã khối không chỉ dùng cho tổng. Mỗi khối có thể lưu một thông tin tổng hợp, miễn là ta biết cách kết hợp nó với các phần tử biên.
+Block decomposition is not limited to sums. Each block can store an aggregate value, provided we know how to combine it with boundary elements.
 
-| Truy vấn | Thông tin có thể lưu | Lưu ý khi cập nhật điểm |
+| Query | Information to store | Point update notes |
 |---|---|---|
-| Tổng đoạn | Tổng khối | Cập nhật delta O(1) |
-| Đếm phần tử thỏa điều kiện cố định | Số lượng thỏa điều kiện | Cập nhật bằng cách so sánh giá trị cũ/mới |
-| Min/max đoạn | Min hoặc max khối | Thường phải quét lại khối O(B) khi giá trị cực trị thay đổi |
-| GCD đoạn | GCD khối | Có thể phải tính lại khối khi cập nhật |
-| Tổng và số lượng | Cả hai aggregate | Cập nhật theo delta và trạng thái phần tử |
+| Range sum | Block sum | O(1) delta update |
+| Count elements matching fixed condition | Count matching condition | Update by comparing old/new value |
+| Range min/max | Block min or max | Often requires rescanning block O(B) when extremum changes |
+| Range GCD | Block GCD | May need to recompute block on update |
+| Sum and count | Both aggregates | Update via delta and element state |
 
-Với phép kết hợp có tính kết hợp (associative), ta có thể gộp aggregate của các khối đầy đủ theo thứ tự. Nếu phép kết hợp không giao hoán, thứ tự từ trái sang phải phải được giữ nguyên.
+With an associative combine operation, we can merge aggregates of full blocks in order. If the combine operation is non-commutative, left-to-right order must be preserved.
 
-Không phải aggregate nào cũng có phép cập nhật delta đơn giản như tổng. Chẳng hạn khi phần tử đang là minimum của khối bị tăng lên, ta không biết minimum mới nếu không kiểm tra các phần tử còn lại.
+Not every aggregate has a simple delta update like sum. For instance, when an element that is currently the block minimum increases, we do not know the new minimum without inspecting the remaining elements.
 
-## 10. Phân tích độ phức tạp
+## 10. Complexity Analysis
 
-Gọi `n` là số phần tử, `B` là kích thước khối và `K=\lceil n/B\rceil` là số khối.
+Let `n` be the number of elements, `B` be the block size, and `K=\lceil n/B\rceil` be the number of blocks.
 
-### 10.1. Cấu trúc tổng với cập nhật điểm
+### 10.1. Sum Structure with Point Updates
 
-| Thao tác | Thời gian |
+| Operation | Time |
 |---|---:|
-| Khởi tạo block sum | O(n) |
-| Truy vấn tổng đoạn | O(B+n/B) |
-| Gán một phần tử | O(1) |
-| Cộng vào một phần tử | O(1) |
-| Kiểm tra toàn bộ block sum | O(n) |
-| Bộ nhớ | O(n+n/B) = O(n) |
+| Initialize block sums | O(n) |
+| Range sum query | O(B+n/B) |
+| Set one element | O(1) |
+| Add to one element | O(1) |
+| Validate all block sums | O(n) |
+| Memory | O(n+n/B) = O(n) |
 
-Với `B\approx\sqrt n`, truy vấn đoạn là O(√n), cập nhật điểm O(1).
+With `B\approx\sqrt n`, range queries take O(√n) and point updates take O(1).
 
-### 10.2. Cấu trúc range add/range sum có lazy tag
+### 10.2. Range Add / Range Sum Structure with Lazy Tags
 
-| Thao tác | Thời gian |
+| Operation | Time |
 |---|---:|
-| Khởi tạo | O(n) |
-| Cộng một đoạn | O(B+n/B) |
-| Truy vấn tổng đoạn | O(B+n/B) |
-| Đẩy lazy cho một khối | O(B) |
-| Bộ nhớ | O(n+n/B) = O(n) |
+| Initialization | O(n) |
+| Range addition | O(B+n/B) |
+| Range sum query | O(B+n/B) |
+| Push lazy for one block | O(B) |
+| Memory | O(n+n/B) = O(n) |
 
-Mỗi thao tác đoạn có tối đa hai phần biên phải xử lý từng phần tử; những khối đầy đủ được xử lý qua một tag.
+Each range operation has at most two boundary portions to handle element by element; full blocks are handled via a single tag.
 
-### 10.3. Khi B gần căn bậc hai
+### 10.3. When B Is Near the Square Root
 
-Đặt `B=\sqrt n`:
+Setting `B=\sqrt n`:
 
 \[
 B+\frac{n}{B}=\sqrt n+\sqrt n=2\sqrt n
 \]
 
-Bỏ qua hệ số hằng, truy vấn có độ phức tạp O(√n). Đây là cận cân bằng cho mô hình hai thành phần có trọng số tương đương.
+Ignoring constant factors, queries have complexity O(√n). This is the balanced bound for a two-component model with equal weights.
 
-Nếu `B` quá nhỏ:
+If `B` is too small:
 
-- Biên được quét ít phần tử.
-- Có nhiều khối cần đọc.
-- Mảng aggregate lớn hơn.
+- Fewer boundary elements are scanned.
+- Many blocks must be read.
+- The aggregate array is larger.
 
-Nếu `B` quá lớn:
+If `B` is too large:
 
-- Có ít khối.
-- Mỗi truy vấn phải quét nhiều phần tử ở biên.
-- Cập nhật cần materialize khối có thể đắt hơn.
+- There are fewer blocks.
+- Each query must scan many boundary elements.
+- Updates that materialize a block can be costlier.
 
-Kích thước khối tốt là sự cân bằng giữa các công việc thực sự xuất hiện trong workload.
+A good block size balances the actual work appearing in the workload.
 
-## 11. So sánh với prefix sum, Fenwick tree và segment tree
+## 11. Comparison with Prefix Sums, Fenwick Trees, and Segment Trees
 
-| Cấu trúc | Truy vấn tổng đoạn | Cập nhật điểm | Cập nhật cộng đoạn | Ghi chú |
+| Structure | Range sum query | Point update | Range add update | Notes |
 |---|---:|---:|---:|---|
-| Prefix sum tĩnh | O(1) | O(n) để cập nhật prefix | O(n) nếu sửa trực tiếp | Rất tốt khi dữ liệu không đổi |
-| Sqrt decomposition, block sum | O(B+n/B) | O(1) | O(B+n/B) nếu có lazy tag | Dễ cài đặt, dễ tùy biến aggregate |
-| Fenwick tree | O(log n) | O(log n) | O(log n) với biến thể phù hợp | Gọn cho tổng và một số phép toán |
-| Segment tree | O(log n) | O(log n) | O(log n) với lazy propagation | Linh hoạt cho nhiều loại truy vấn |
+| Static prefix sum | O(1) | O(n) to update prefix | O(n) if modified directly | Excellent when data does not change |
+| Sqrt decomposition, block sum | O(B+n/B) | O(1) | O(B+n/B) with lazy tag | Easy to implement, easy to customize aggregates |
+| Fenwick tree | O(log n) | O(log n) | O(log n) with suitable variant | Compact for sums and certain operations |
+| Segment tree | O(log n) | O(log n) | O(log n) with lazy propagation | Flexible for many query types |
 
-### 11.1. Khi nào chọn phân rã căn bậc hai?
+### 11.1. When to Choose Square-Root Decomposition?
 
-Chọn square-root decomposition khi:
+Choose square-root decomposition when:
 
-- Muốn một cấu trúc dễ hiểu và dễ tự cài đặt.
-- Dữ liệu có cập nhật và truy vấn đoạn xen kẽ.
-- O(√n) đủ nhanh với kích thước đầu vào.
-- Aggregate của mỗi khối dễ tính và dễ cập nhật.
-- Muốn tùy biến theo workload mà không cần xây cây cân bằng.
+- You want a structure that is easy to understand and implement from scratch.
+- Data has interleaved updates and range queries.
+- O(√n) is fast enough for the input size.
+- Per-block aggregates are easy to compute and update.
+- You want to customize per workload without building balanced trees.
 
-Nếu cần rất nhiều truy vấn với `n` lớn, Fenwick tree hoặc segment tree thường cho cận O(log n) tốt hơn. Nếu mảng tĩnh, prefix sum có truy vấn tổng O(1).
+If many queries are needed with large `n`, a Fenwick tree or segment tree usually offers better O(log n) bounds. If the array is static, prefix sums provide O(1) sum queries.
 
-### 11.2. Không phải lúc nào B cũng bằng căn bậc hai
+### 11.2. B Does Not Always Equal the Square Root
 
-Tên kỹ thuật mô tả cách cân bằng kinh điển, không bắt buộc mọi ứng dụng phải dùng đúng căn bậc hai.
+The technique's name describes the classic balancing point, not a requirement that every application use the exact square root.
 
-Ví dụ:
+For example:
 
-- Dữ liệu lớn nhưng số truy vấn rất ít: có thể chọn khối lớn hơn để giảm số aggregate cần đọc.
-- Chi phí quét phần tử biên cao: chọn khối nhỏ hơn.
-- Khối đầy đủ có metadata phức tạp: chọn khối lớn hơn để giảm số lần đọc metadata.
-- Cache và vectorization có thể khiến một kích thước cố định như 256 hoặc 512 hoạt động tốt hơn giá trị căn bậc hai lý thuyết.
+- Large data with very few queries: choose a larger block size to reduce the number of aggregates read.
+- High cost per boundary scan: choose a smaller block size.
+- Full blocks have complex metadata: choose a larger block size to reduce metadata reads.
+- Caching and vectorization may make a fixed size like 256 or 512 outperform the theoretical square root.
 
-Công thức cân bằng cho ta giả thuyết ban đầu; benchmark bằng dữ liệu đại diện mới giúp chọn tham số thực tế.
+The balancing formula gives an initial hypothesis; benchmarking with representative data determines the practical parameter.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-1. **Chọn `B=0`.** Phép chia lấy khối không hợp lệ; phải bảo đảm `B >= 1`.
-2. **Quên khối cuối có thể ngắn hơn.** Tính `block_end` bằng `min(n, start+B)-1`.
-3. **Nhầm chỉ số phần tử với chỉ số khối.** Khối chứa `i` là `i // B`.
-4. **Coi đoạn truy vấn là nửa mở trong khi code dùng đoạn đóng.** Phải thống nhất quy ước biên.
-5. **Dùng `block_sum` cũ sau khi cập nhật điểm.** Mỗi cập nhật phải điều chỉnh tổng khối tương ứng.
-6. **Cộng cả aggregate khối khi truy vấn chỉ phủ một phần khối.** Chỉ dùng block sum khi toàn khối nằm trong đoạn truy vấn.
-7. **Bỏ sót phần tử biên phải.** Vòng lặp phải tiếp tục tới khi chỉ số vượt `right`.
-8. **Cho rằng mọi aggregate đều cập nhật O(1).** Min/max hoặc GCD có thể cần quét lại khối.
-9. **Đẩy lazy nhưng quên cập nhật tổng nền.** Khi materialize tag, phải chuyển cả giá trị phần tử lẫn aggregate.
-10. **Cộng lazy hai lần.** Sau khi đẩy xuống từng phần tử, phải đặt tag của khối về 0.
-11. **Dùng công thức `B=√n` mà không xét chi phí khác nhau.** Với mô hình `aB + bn/B`, nghiệm là `sqrt(bn/a)`.
-12. **Coi O(√n) là tốt hơn O(log n) trong mọi tình huống.** Fenwick/segment tree thường tốt hơn khi số thao tác lớn.
-13. **Không tính chi phí khởi tạo.** Cấu trúc khối cần O(n) để xây aggregate ban đầu.
-14. **Không xây lại khi kích thước mảng thay đổi.** Thêm hoặc xóa phần tử có thể làm ranh giới khối và số khối thay đổi.
-15. **Quên kiểm tra đoạn rỗng hoặc chỉ số ngoài phạm vi.** API cần quy định rõ và xác thực biên trước khi truy cập mảng.
+1. **Choosing `B=0`.** Block division becomes invalid; ensure `B >= 1`.
+2. **Forgetting the last block can be shorter.** Compute `block_end` as `min(n, start+B)-1`.
+3. **Confusing element index with block index.** The block containing `i` is `i // B`.
+4. **Treating queries as half-open while code uses closed ranges.** Keep boundary conventions consistent.
+5. **Using stale `block_sum` after a point update.** Every update must adjust the corresponding block sum.
+6. **Adding the full block aggregate when a query only partially covers the block.** Only use block sum when the entire block lies inside the query range.
+7. **Missing the right boundary element.** The loop must continue until the index exceeds `right`.
+8. **Assuming every aggregate updates in O(1).** Min/max or GCD may require rescanning the block.
+9. **Pushing lazy while forgetting to update base sum.** When materializing a tag, update both element values and aggregate.
+10. **Adding lazy twice.** After pushing down to elements, reset the block's tag to 0.
+11. **Using `B=√n` without considering unequal costs.** For `aB + bn/B`, the optimum is `sqrt(bn/a)`.
+12. **Assuming O(√n) beats O(log n) in every situation.** Fenwick/segment trees are usually better when operation counts are large.
+13. **Ignoring initialization cost.** Block structures need O(n) to build initial aggregates.
+14. **Not rebuilding when array size changes.** Adding or removing elements shifts block boundaries and block counts.
+15. **Forgetting to check empty ranges or out-of-bounds indices.** APIs should define and validate bounds before array access.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-**Câu 1.** Nếu có `n` phần tử và kích thước khối `B`, số khối là bao nhiêu?
+**Question 1.** Given `n` elements and block size `B`, how many blocks are there?
 
-**Đáp án:** `K=\lceil n/B\rceil`.
+**Answer:** `K=\lceil n/B\rceil`.
 
-**Câu 2.** Phần tử ở chỉ số `i` thuộc khối nào?
+**Question 2.** Which block contains element index `i`?
 
-**Đáp án:** Khối `i//B` với chỉ số bắt đầu từ 0.
+**Answer:** Block `i//B` with 0-based indexing.
 
-**Câu 3.** Vì sao truy vấn tổng đoạn chỉ phải quét khoảng hai khối biên?
+**Question 3.** Why does a range sum query only need to scan roughly two boundary blocks?
 
-**Đáp án:** Mọi khối nằm trọn bên trong đoạn có thể được thay bằng một lần đọc aggregate; chỉ hai khối chứa biên có thể bị phủ một phần.
+**Answer:** Every block lying completely inside the range can be replaced by one aggregate read; only the two blocks containing the boundaries can be partially covered.
 
-**Câu 4.** Độ phức tạp truy vấn đoạn theo kích thước khối là gì?
+**Question 4.** What is the range query complexity in terms of block size?
 
-**Đáp án:** O(B+n/B).
+**Answer:** O(B+n/B).
 
-**Câu 5.** Khi hai loại công việc có chi phí tương đương, vì sao chọn `B≈√n`?
+**Question 5.** When both types of work have equal cost, why choose `B≈√n`?
 
-**Đáp án:** Vì nó cân bằng số phần tử biên cần quét với số khối đầy đủ cần đọc; tổng `B+n/B` nhỏ nhất tại `B=√n`.
+**Answer:** It balances boundary elements scanned with full blocks read; `B+n/B` is minimized at `B=√n`.
 
-**Câu 6.** Nếu chi phí mô hình là `aB+bn/B`, nghiệm tối ưu liên tục là gì?
+**Question 6.** If the cost model is `aB+bn/B`, what is the continuous optimal value?
 
-**Đáp án:** `B*=√(bn/a)`, sau đó làm tròn và giới hạn vào khoảng hợp lệ.
+**Answer:** `B*=√(bn/a)`, then rounded and clamped to the valid range.
 
-**Câu 7.** Vì sao cập nhật điểm trong cấu trúc block sum là O(1)?
+**Question 7.** Why is a point update in the block-sum structure O(1)?
 
-**Đáp án:** Chỉ một phần tử và tổng của đúng một khối cần thay đổi.
+**Answer:** Only one element and the sum of exactly one block need to change.
 
-**Câu 8.** Khi nào có thể cộng trực tiếp `block_sum[b]` trong truy vấn?
+**Question 8.** When can `block_sum[b]` be added directly during a query?
 
-**Đáp án:** Khi đoạn truy vấn chứa trọn khối đó, từ đầu khối tới cuối khối.
+**Answer:** When the query range contains that entire block, from block start to block end.
 
-**Câu 9.** Tại sao khối cuối cần xử lý riêng?
+**Question 9.** Why does the last block need careful handling?
 
-**Đáp án:** Nó có thể có ít hơn `B` phần tử; biên cuối phải chặn ở `n-1`.
+**Answer:** It may have fewer than `B` elements; the end boundary must be clamped at `n-1`.
 
-**Câu 10.** Lazy tag của một khối biểu diễn điều gì?
+**Question 10.** What does a block's lazy tag represent?
 
-**Đáp án:** Lượng cộng chung đang áp dụng cho mọi phần tử trong khối nhưng chưa được ghi vào từng ô dữ liệu nền.
+**Answer:** A common addition applied to all elements in the block that has not yet been written to individual base cells.
 
-**Câu 11.** Khi cập nhật một phần khối có lazy tag, vì sao phải push?
+**Question 11.** When updating part of a block that has a lazy tag, why must we push?
 
-**Đáp án:** Để đưa giá trị chung xuống các phần tử trước khi sửa riêng một số ô, giữ đúng tổng và tránh áp dụng tag hai lần.
+**Answer:** To bring the shared value down to the elements before modifying specific cells, keeping the sum accurate and avoiding applying the tag twice.
 
-**Câu 12.** Truy vấn tổng trên một khối đầy đủ có lazy tag được tính thế nào?
+**Question 12.** How is the sum query computed on a full block with a lazy tag?
 
-**Đáp án:** `raw_sum[b] + lazy[b] * block_length`.
+**Answer:** `raw_sum[b] + lazy[b] * block_length`.
 
-**Câu 13.** Phân rã căn bậc hai có luôn tốt hơn Fenwick tree không?
+**Question 13.** Is square-root decomposition always better than a Fenwick tree?
 
-**Đáp án:** Không. Fenwick tree có truy vấn và cập nhật tổng O(log n), thường phù hợp hơn khi có rất nhiều thao tác; sqrt decomposition có lợi thế đơn giản và tùy biến.
+**Answer:** No. A Fenwick tree has O(log n) sum queries and updates, usually better when there are many operations; sqrt decomposition offers simplicity and customization.
 
-**Câu 14.** Nếu mảng thay đổi độ dài, có cần xây lại cấu trúc khối không?
+**Question 14.** If the array changes length, does the block structure need to be rebuilt?
 
-**Đáp án:** Thông thường có, vì số khối và ranh giới khối phụ thuộc vào `n` và `B`.
+**Answer:** Usually yes, because block counts and block boundaries depend on `n` and `B`.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Phân rã căn bậc hai chia mảng thành các khối liên tiếp có kích thước gần `B`.
-- Số khối là `K=\lceil n/B\rceil`; phần tử `i` thuộc khối `i//B`.
-- Truy vấn đoạn quét phần biên và đọc aggregate của các khối đầy đủ, tốn O(B+n/B).
-- Với chi phí hai phần tương đương, chọn `B≈√n` để có truy vấn O(√n).
-- Với mô hình có trọng số `aB+bn/B`, chọn `B≈√(bn/a)` rồi làm tròn về số nguyên hợp lệ.
-- Block sum cho phép cập nhật điểm O(1); lazy tag mở rộng sang cập nhật cộng đoạn và truy vấn tổng đoạn O(B+n/B).
-- Khối cuối có thể ngắn hơn; mọi phép tính biên phải chặn theo độ dài thực tế.
-- Chọn B dựa trên chi phí thao tác và workload; so sánh với prefix sum, Fenwick tree và segment tree trước khi quyết định.
+- Square-root decomposition splits an array into contiguous blocks of size near `B`.
+- Number of blocks is `K=\lceil n/B\rceil`; element `i` belongs to block `i//B`.
+- Range queries scan boundaries and read aggregates of full blocks, costing O(B+n/B).
+- With equal component costs, choose `B≈√n` for O(√n) queries.
+- With weighted model `aB+bn/B`, choose `B≈√(bn/a)` and round to a valid integer.
+- Block sums enable O(1) point updates; lazy tags extend to O(B+n/B) range-add updates and range-sum queries.
+- The last block can be shorter; all boundary calculations must clamp to the actual length.
+- Choose B based on operation costs and workload; compare with prefix sums, Fenwick trees, and segment trees before deciding.

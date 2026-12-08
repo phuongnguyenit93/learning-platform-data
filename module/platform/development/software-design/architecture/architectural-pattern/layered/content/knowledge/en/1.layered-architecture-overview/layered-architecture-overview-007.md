@@ -1,46 +1,46 @@
-﻿# Lợi ích về khả năng hiểu, kiểm thử, thay đổi và tái sử dụng
+﻿# Benefits for Understandability, Testability, Modifiability, and Reusability
 
-*Chương: Tổng quan kiến trúc phân tầng*
+*Chapter: Layered Architecture Overview*
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, có mục tiêu **Học tổ chức phần mềm theo kiến trúc phân tầng**. Ta xem xét kiến trúc phân tầng qua bốn kết quả thực tế: giúp người đọc hiểu hệ thống nhanh hơn, kiểm thử hành vi độc lập hơn, thay đổi một phần với ít ảnh hưởng lan truyền hơn và tái sử dụng đúng phần logic có giá trị.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, whose objective is **Learning to Organize Software with Layered Architecture**. We examine layered architecture through four practical outcomes: helping readers understand the system faster, testing behavior more independently, changing one part with less ripple effect, and reusing the right valuable logic.
 
-Các lợi ích này xuất hiện khi mỗi phần có trách nhiệm rõ ràng và các phần giao tiếp qua ranh giới có chủ đích. Chỉ chia mã nguồn thành nhiều package hoặc nhiều lớp Java chưa đủ để đạt được chúng. Nếu các phần vẫn phụ thuộc chặt vào nhau, kiến trúc có thể chỉ thêm bước chuyển tiếp mà không làm hệ thống dễ hiểu hay dễ thay đổi hơn.
+These benefits emerge when each part has clear responsibilities and parts communicate across intentional boundaries. Merely splitting source code into many packages or Java classes is not enough to achieve them. If parts remain tightly coupled to one another, the architecture may only add forwarding steps without making the system easier to understand or change.
 
-## 1. Phân tầng tạo ra lợi ích bằng cách nào?
+## 1. How Does Layering Create Benefits?
 
-Kiến trúc phân tầng tổ chức các trách nhiệm theo vai trò. Một ứng dụng có thể có những phần tương ứng với:
+Layered architecture organizes responsibilities by role. An application may have parts corresponding to:
 
-- **Trình bày (presentation):** nhận yêu cầu từ HTTP, giao diện hoặc một kênh đầu vào khác; kiểm tra dữ liệu ở mức giao tiếp và định dạng phản hồi.
-- **Điều phối ứng dụng (application):** thực hiện một ca sử dụng, điều phối các bước, quản lý ranh giới giao dịch và gọi các khả năng cần thiết.
-- **Nghiệp vụ hoặc miền (business/domain):** biểu đạt quy tắc và trạng thái nghiệp vụ, chẳng hạn điều kiện một đơn hàng được xác nhận.
-- **Truy cập dữ liệu (data access):** đọc, ghi và chuyển đổi dữ liệu giữa mô hình của ứng dụng với cơ sở dữ liệu hoặc hệ thống lưu trữ.
+- **Presentation:** receives requests from HTTP, UI, or another input channel; validates data at the communication level and formats responses.
+- **Application orchestration:** executes a use case, coordinates steps, manages transaction boundaries, and invokes needed capabilities.
+- **Business/Domain:** expresses business rules and state, such as conditions under which an order is confirmed.
+- **Data access:** reads, writes, and converts data between the application model and a database or storage system.
 
-Đây là những nhóm trách nhiệm thường gặp, không phải quy định rằng mọi hệ thống đều phải có đúng bốn tầng. Ứng dụng nhỏ có thể gộp một số trách nhiệm; hệ thống lớn có thể tách chúng thành các thành phần chi tiết hơn. Điều quan trọng là người đọc có thể xác định nơi một quy tắc thuộc về và đường đi của một yêu cầu.
+These are common responsibility groups, not a rule that every system must have exactly four layers. Small applications can combine some responsibilities; large systems can split them into finer-grained components. What matters is that readers can identify where a rule belongs and the path a request takes.
 
-Các tầng trên là **tầng logic** trong cách tổ chức phần mềm. Chúng không nhất thiết là các **tier triển khai** riêng biệt. Ví dụ, controller, application service, domain object và repository adapter có thể cùng chạy trong một tiến trình Spring Boot, cùng được đóng gói trong một ứng dụng và cùng triển khai lên một máy chủ. Chỉ khi hệ thống được tách thành các tiến trình hoặc nút triển khai độc lập thì mới có nhiều tier triển khai. Tách tầng logic không tự động đòi hỏi tách dịch vụ hay triển khai phân tán.
+These layers are **logical layers** in software organization. They are not necessarily separate **deployment tiers**. For example, controllers, application services, domain objects, and repository adapters can run together inside one Spring Boot process, be packaged into one application, and be deployed onto one server. Only when a system is split into independent processes or deployment nodes are there multiple deployment tiers. Separating logical layers does not automatically require splitting services or distributed deployment.
 
-## 2. Giúp hệ thống dễ hiểu
+## 2. Making the System Easier to Understand
 
-Một hệ thống dễ hiểu khi người đọc có thể trả lời nhanh ba câu hỏi: yêu cầu đi vào từ đâu, quy tắc được quyết định ở đâu và dữ liệu được lấy hoặc lưu ở đâu.
+A system is easy to understand when readers can quickly answer three questions: where do requests enter, where are rules decided, and where is data fetched or stored?
 
-Nếu controller vừa phân tích HTTP, vừa tính giá, vừa quyết định trạng thái đơn hàng, vừa viết SQL, người đọc phải hiểu nhiều loại trách nhiệm trong cùng một chỗ. Khi các trách nhiệm được phân chia, mỗi thành phần có phạm vi nhỏ hơn:
+If a controller parses HTTP, calculates prices, decides order status, and writes SQL all at once, readers have to understand multiple kinds of responsibilities in the same place. When responsibilities are separated, each component has a smaller scope:
 
-- Controller tập trung vào giao thức và chuyển đổi dữ liệu đầu vào/đầu ra.
-- Application service cho thấy các bước của ca sử dụng theo thứ tự.
-- Mô hình nghiệp vụ thể hiện các quy tắc và điều kiện hợp lệ.
-- Thành phần truy cập dữ liệu chịu trách nhiệm cụ thể về lưu trữ.
+- The controller focuses on protocol and input/output data conversion.
+- The application service shows the use case steps in order.
+- The business model expresses rules and validity conditions.
+- The data access component handles storage specifics.
 
-Tên lớp, tên phương thức và hợp đồng giữa các tầng trở thành bản đồ để lần theo hành vi. Ví dụ, khi tìm hiểu chức năng đặt hàng, người đọc có thể bắt đầu ở `OrderController`, theo lời gọi đến `PlaceOrderService`, xem quy tắc trong `Order`, rồi tìm nơi triển khai `OrderRepository`.
+Class names, method names, and contracts between layers become a map for tracing behavior. For instance, when exploring the order-placement feature, a reader can start at `OrderController`, follow the call to `PlaceOrderService`, inspect rules in `Order`, and then locate where `OrderRepository` is implemented.
 
-Một luồng điển hình trong ứng dụng Java/Spring có thể được biểu diễn như sau:
+A typical flow in a Java/Spring application can be represented as follows:
 
 ```mermaid
 flowchart TD
-    A["HTTP request"] --> B["OrderController<br/>Tầng trình bày"]
-    B --> C["PlaceOrderService<br/>Điều phối ứng dụng"]
-    C --> D["Order / PricingPolicy<br/>Quy tắc nghiệp vụ"]
-    C --> E["OrderRepository<br/>Hợp đồng truy cập"]
-    E --> F["JpaOrderRepositoryAdapter<br/>Triển khai lưu trữ"]
+    A["HTTP request"] --> B["OrderController<br/>Presentation layer"]
+    B --> C["PlaceOrderService<br/>Application orchestration"]
+    C --> D["Order / PricingPolicy<br/>Business rules"]
+    C --> E["OrderRepository<br/>Access contract"]
+    E --> F["JpaOrderRepositoryAdapter<br/>Storage implementation"]
     F --> G[("Database")]
     G --> F
     F --> E
@@ -49,15 +49,15 @@ flowchart TD
     B --> H["HTTP response"]
 ```
 
-Sơ đồ cho biết trách nhiệm và hướng luồng gọi ở mức khái quát. Cách đặt interface và adapter cụ thể tùy thiết kế; không có một vị trí duy nhất bắt buộc cho mọi dự án. Khi đọc một codebase, hãy kiểm tra hợp đồng thực tế và hướng phụ thuộc thay vì chỉ suy ra kiến trúc từ tên package.
+The diagram shows responsibilities and call-flow direction at a high level. Exact placement of interfaces and adapters depends on design; there is no single mandatory location for every project. When reading a codebase, inspect actual contracts and dependency directions rather than inferring architecture solely from package names.
 
-Sự phân chia cũng giúp nhóm thống nhất ngôn ngữ. Khi nói “quy tắc xác nhận đơn hàng”, mọi người có thể tìm ở mô hình nghiệp vụ hoặc ca sử dụng liên quan, thay vì phải dò qua nhiều controller và câu truy vấn. Điều này đặc biệt hữu ích khi người mới tham gia dự án hoặc khi một chức năng có nhiều đường vào như REST API, tác vụ nền và xử lý hàng loạt.
+Separation also helps teams share a common language. When discussing "order confirmation rules," everyone can look in the business model or related use case instead of hunting through multiple controllers and SQL queries. This is especially helpful when onboarding new team members or when a feature has multiple entry points such as a REST API, background jobs, and batch processing.
 
-## 3. Giúp kiểm thử tập trung và đáng tin cậy hơn
+## 3. Enabling More Focused and Reliable Testing
 
-Kiểm thử dễ hơn khi hành vi cần kiểm tra không bị buộc phải khởi động toàn bộ hệ thống. Nếu application service phụ thuộc vào một hợp đồng lưu trữ, bài kiểm thử ca sử dụng có thể cung cấp một implementation giả trong bộ nhớ. Nhờ đó, bài kiểm thử tập trung vào quy tắc và trình tự điều phối thay vì phụ thuộc vào cơ sở dữ liệu thật.
+Testing is easier when the behavior under test is not forced to boot the entire system. If an application service depends on a persistence contract, a use-case test can supply an in-memory fake implementation. As a result, the test focuses on rules and orchestration sequence rather than depending on a real database.
 
-Ví dụ, tầng ứng dụng có thể phụ thuộc vào một interface:
+For example, the application layer can depend on an interface:
 
 ```java
 public interface OrderRepository {
@@ -66,7 +66,7 @@ public interface OrderRepository {
 }
 ```
 
-Một service điều phối việc đặt hàng có thể sử dụng hợp đồng đó:
+A service orchestrating order placement can use that contract:
 
 ```java
 public class PlaceOrderService {
@@ -88,94 +88,94 @@ public class PlaceOrderService {
 }
 ```
 
-Trong unit test, `OrderRepository` có thể được thay bằng một fake repository lưu đối tượng vào `Map`. Bài kiểm thử có thể xác nhận rằng đơn hàng hợp lệ được tạo và gửi đến repository, hoặc rằng dữ liệu không hợp lệ bị từ chối. Nó không cần kết nối database, chạy migration hay khởi động Spring context nếu mục tiêu chỉ là kiểm tra logic của ca sử dụng.
+In a unit test, `OrderRepository` can be replaced with a fake repository storing objects in a `Map`. The test can verify that a valid order is created and passed to the repository, or that invalid data is rejected. It does not need to connect to a database, run migrations, or start a Spring context if the goal is solely to test use-case logic.
 
-Các loại kiểm thử nên bổ sung cho nhau:
+Test types should complement one another:
 
-| Phạm vi kiểm thử | Điều cần xác minh | Phụ thuộc thường dùng |
+| Test Scope | What to Verify | Typical Dependencies |
 |---|---|---|
-| Unit test nghiệp vụ | Quy tắc tính giá, chuyển trạng thái, điều kiện hợp lệ | Đối tượng miền và dữ liệu đầu vào |
-| Unit test tầng ứng dụng | Trình tự ca sử dụng, phối hợp các cộng tác viên, kết quả xử lý | Fake hoặc mock cho các interface |
-| Integration test truy cập dữ liệu | Mapping, truy vấn, transaction và hành vi của database | Database kiểm thử hoặc môi trường tương đương |
-| Web/API test | Routing, binding, validation và định dạng HTTP | Spring MVC test hoặc ứng dụng tích hợp |
+| Business unit test | Pricing rules, state transitions, validity conditions | Domain objects and input data |
+| Application-layer unit test | Use-case sequence, collaborator coordination, processing outcomes | Fakes or mocks for interfaces |
+| Data-access integration test | Mapping, queries, transactions, and database behavior | Test database or equivalent environment |
+| Web/API test | Routing, binding, validation, and HTTP formatting | Spring MVC test or integrated application |
 
-Không nên thay mọi integration test bằng mock. Mock có thể xác nhận một lời gọi đã diễn ra nhưng không chứng minh câu truy vấn, mapping JPA hay transaction hoạt động đúng. Ranh giới tầng giúp chọn đúng phạm vi cho từng kiểm thử: kiểm tra logic độc lập ở tầng phù hợp và vẫn có kiểm thử tích hợp để xác nhận các tầng nối với nhau chính xác.
+You should not replace every integration test with mocks. Mocks can confirm that a call happened, but they cannot prove that a query, JPA mapping, or transaction works properly. Layer boundaries help select the right scope for each test: test logic independently in the appropriate layer while keeping integration tests to confirm layers connect correctly.
 
-Trong Spring, có thể dùng `@WebMvcTest` để tập trung vào lớp web, `@DataJpaTest` để kiểm tra phần JPA, và `@SpringBootTest` cho các luồng tích hợp rộng hơn. Việc dùng annotation nào phụ thuộc mục tiêu kiểm thử; không cần khởi động toàn bộ context cho một phép kiểm tra đơn vị đơn giản.
+In Spring, you can use `@WebMvcTest` to focus on the web layer, `@DataJpaTest` to test JPA components, and `@SpringBootTest` for broader integration flows. Which annotation to use depends on the testing goal; there is no need to start the entire context for a simple unit check.
 
-## 4. Giúp thay đổi có phạm vi rõ ràng
+## 4. Giving Changes a Clear Scope
 
-Phần mềm thay đổi liên tục: giao diện API có thể đổi, quy tắc nghiệp vụ có thể được điều chỉnh, hoặc hệ thống có thể chuyển từ một cách lưu trữ sang cách khác. Phân tầng hỗ trợ thay đổi khi mỗi phần phụ thuộc vào hợp đồng ổn định thay vì chi tiết nội bộ của phần khác.
+Software changes continuously: API interfaces can change, business rules can be adjusted, or the system can switch from one storage mechanism to another. Layering supports change when each part depends on stable contracts rather than another part's internal details.
 
-Ví dụ, nếu controller chỉ gọi application service và không biết ứng dụng dùng JPA hay JDBC, việc thay implementation lưu trữ có thể được giới hạn ở tầng truy cập dữ liệu. Nếu quy tắc tính giá nằm trong một chính sách nghiệp vụ riêng, việc thay cách tính giá không cần sửa cách nhận HTTP request. Nếu đổi định dạng phản hồi API, phần chuyển đổi ở tầng trình bày có thể được điều chỉnh mà không viết lại quy tắc xác nhận đơn hàng.
+For example, if the controller only calls the application service and does not know whether the application uses JPA or JDBC, changing the persistence implementation can be confined to the data access layer. If pricing rules live in a dedicated business policy, changing how prices are computed requires no edits to how HTTP requests are received. If the API response format changes, conversion in the presentation layer can be adjusted without rewriting order confirmation rules.
 
-Hướng phụ thuộc quyết định mức độ độc lập đó. Một hướng thiết kế thường hữu ích là:
+Dependency direction determines that degree of independence. A commonly useful direction is:
 
-- Tầng trình bày gọi các ca sử dụng của ứng dụng.
-- Tầng ứng dụng điều phối và sử dụng các quy tắc nghiệp vụ cùng những hợp đồng cần thiết.
-- Chi tiết lưu trữ triển khai hợp đồng được tầng trong sử dụng.
-- Quy tắc nghiệp vụ không cần biết về HTTP, SQL, JPA hay cấu hình Spring.
+- Presentation calls application use cases.
+- Application orchestrates and uses business rules along with required contracts.
+- Storage details implement contracts used by inner layers.
+- Business rules do not need to know about HTTP, SQL, JPA, or Spring configuration.
 
-Trong Java, interface có thể giúp tách nơi khai báo nhu cầu khỏi nơi cung cấp chi tiết. Ví dụ, `OrderRepository` mô tả khả năng lưu và tìm đơn hàng; một adapter dùng Spring Data JPA thực hiện khả năng đó. Khi thay database hoặc thư viện lưu trữ, adapter có thể thay đổi trong khi ca sử dụng vẫn gọi cùng hợp đồng. Tuy nhiên, nếu interface làm lộ kiểu `Pageable`, entity JPA hoặc exception riêng của một thư viện ra khắp ứng dụng, ranh giới đã bị rò rỉ và thay đổi vẫn lan rộng.
+In Java, interfaces can separate where a need is declared from where details are provided. For instance, `OrderRepository` describes the ability to save and find orders; an adapter using Spring Data JPA implements that capability. When changing databases or persistence libraries, the adapter can change while the use case continues calling the same contract. However, if the interface leaks `Pageable`, JPA entities, or library-specific exceptions throughout the application, the boundary has leaked and changes will still propagate widely.
 
-Một số kiến trúc áp dụng **closed layering**: một tầng chỉ được gọi tầng liền kề bên dưới. Quy tắc này giúp luồng phụ thuộc dễ dự đoán và hạn chế việc tầng trên bỏ qua điều phối của tầng giữa. Chẳng hạn, controller không truy cập thẳng repository nếu mọi thao tác đọc/ghi phải tuân theo một ca sử dụng ở tầng ứng dụng.
+Some architectures apply **closed layering**: a layer may only call the layer immediately below it. This rule makes dependency flows predictable and prevents upper layers from bypassing intermediate orchestration. For example, a controller does not access a repository directly if every read/write operation must follow an application-layer use case.
 
-**Open layering** cho phép một tầng gọi xuyên qua một hoặc nhiều tầng khi thiết kế có lý do rõ ràng. Cách này có thể hữu ích cho truy vấn đọc đơn giản hoặc một thành phần dùng chung, nhưng nếu cho phép tùy tiện, các tầng sẽ bị phụ thuộc chéo và khó kiểm soát. Dự án nên nêu rõ quy tắc nào áp dụng cho đường đi nào, thay vì để mỗi lập trình viên tự chọn.
+**Open layering** allows a layer to call through one or more layers when there is a clear design reason. This can be helpful for simple read queries or shared components, though if allowed arbitrarily, layers become cross-coupled and hard to control. A project should explicitly state which rule applies to which path rather than letting each developer choose ad hoc.
 
-Dù đóng hay mở, mục tiêu vẫn là làm rõ đường phụ thuộc. Khi một thay đổi buộc phải sửa nhiều tầng, hãy kiểm tra xem hợp đồng có đang chứa chi tiết không phù hợp, một tầng có đang đảm nhiệm quá nhiều trách nhiệm, hoặc các thành phần có đang phụ thuộc ngược vào nhau hay không.
+Whether closed or open, the goal remains clarifying dependency paths. When a change forces edits across many layers, check whether a contract contains inappropriate details, whether a layer holds too many responsibilities, or whether components depend on each other in reverse.
 
-## 5. Hỗ trợ tái sử dụng logic phù hợp
+## 5. Supporting Appropriate Logic Reuse
 
-Tái sử dụng có giá trị nhất khi cùng một quy tắc hoặc khả năng nghiệp vụ thực sự được nhiều luồng công việc cần đến. Ví dụ, quy tắc xác định một đơn hàng có đủ điều kiện áp dụng chiết khấu có thể được gọi từ REST API, tác vụ nhập đơn hàng và quy trình xử lý theo lịch. Nếu quy tắc nằm trong một thành phần nghiệp vụ có giao diện rõ ràng, các đường vào có thể dùng chung mà không sao chép điều kiện tính toán.
+Reuse is most valuable when the exact same business rule or capability is genuinely needed by multiple workflows. For example, a rule determining whether an order qualifies for a discount may be invoked from a REST API, an order-import job, and a scheduled batch process. If the rule lives in a business component with a clear interface, those entry points can share it without duplicating calculation conditions.
 
-Tương tự, application service có thể được gọi từ nhiều adapter đầu vào nếu các luồng đó thực sự thực hiện cùng một ca sử dụng. REST controller và một message handler có thể chuyển dữ liệu của mình thành cùng một command rồi gọi use case. Phần trình bày vẫn chịu trách nhiệm về giao thức riêng; phần nghiệp vụ không cần biết yêu cầu đến từ HTTP hay message queue.
+Similarly, an application service can be called from multiple input adapters if those flows genuinely execute the same use case. A REST controller and a message handler can convert their inputs into the same command and invoke the use case. Presentation remains responsible for its own protocol; business logic does not need to know whether the request arrived over HTTP or a message queue.
 
-Tuy vậy, không phải mọi đoạn mã dùng chung đều nên được đưa vào một tầng chung. Một hàm tiện ích chỉ nên được chia sẻ khi ngữ nghĩa và lý do thay đổi của nó thực sự giống nhau. Hai chức năng có vài dòng mã tương tự nhưng quy tắc có thể tiến hóa khác nhau; ép chúng dùng chung có thể tạo ra abstraction khó hiểu và khiến một thay đổi ảnh hưởng đến bên không liên quan.
+However, not every shared snippet of code belongs in a shared layer. A utility function should only be shared when its semantics and reasons for change are genuinely the same. Two features may have a few similar lines of code while their rules evolve differently; forcing them to share can create confusing abstractions and cause changes to affect unrelated callers.
 
-Cũng cần phân biệt **tái sử dụng mã** với **tái sử dụng qua triển khai độc lập**. Các tầng logic có thể được tái sử dụng trong cùng một tiến trình. Muốn dùng một thành phần từ nhiều ứng dụng hoặc triển khai nó như dịch vụ riêng còn cần quyết định về API, phiên bản, vận hành, bảo mật và chi phí giao tiếp. Phân tầng tự nó không tạo ra những điều kiện đó.
+We must also distinguish **code reuse** from **reuse via independent deployment**. Logical layers can be reused within the same process. Using a component from multiple applications or deploying it as a separate service also requires decisions about APIs, versioning, operations, security, and communication overhead. Layering by itself does not create those conditions.
 
-## 6. Ví dụ tổng hợp trong ứng dụng đặt hàng
+## 6. Consolidated Example in an Ordering Application
 
-Giả sử một hệ thống bán hàng cần tạo đơn hàng và lưu vào database. Một cách tổ chức có thể là:
+Suppose a retail system needs to create an order and persist it to a database. One way to organize this is:
 
-1. `OrderController` nhận `CreateOrderRequest`, kiểm tra cấu trúc dữ liệu HTTP và chuyển thành `PlaceOrderCommand`.
-2. `PlaceOrderService` thực hiện ca sử dụng: gọi chính sách tính giá, yêu cầu mô hình `Order` tạo đơn hàng, rồi lưu kết quả.
-3. `Order` và `PricingPolicy` giữ các quy tắc như số lượng phải dương, trạng thái hợp lệ và cách tính tổng tiền.
-4. `OrderRepository` là hợp đồng mà ca sử dụng cần; `JpaOrderRepositoryAdapter` chuyển hợp đồng đó thành thao tác Spring Data JPA.
-5. Controller chuyển kết quả của ca sử dụng thành `CreateOrderResponse` và trả mã HTTP thích hợp.
+1. `OrderController` receives `CreateOrderRequest`, validates HTTP data structure, and converts it into `PlaceOrderCommand`.
+2. `PlaceOrderService` executes the use case: calls the pricing policy, asks the `Order` model to create the order, and saves the result.
+3. `Order` and `PricingPolicy` hold rules such as positive quantities, valid statuses, and total calculation.
+4. `OrderRepository` is the contract needed by the use case; `JpaOrderRepositoryAdapter` translates that contract into Spring Data JPA operations.
+5. The controller converts the use case result into `CreateOrderResponse` and returns an appropriate HTTP status code.
 
-Cách tổ chức này đem lại bốn lợi ích có thể quan sát:
+This organization delivers four observable benefits:
 
-- **Dễ hiểu:** người đọc lần theo yêu cầu từ controller đến ca sử dụng, quy tắc và lưu trữ.
-- **Dễ kiểm thử:** quy tắc đơn hàng có thể kiểm tra độc lập; ca sử dụng có thể dùng repository giả; adapter JPA được kiểm tra bằng integration test.
-- **Dễ thay đổi:** thay cách lưu trữ tập trung ở adapter; thay định dạng HTTP tập trung ở controller/DTO; thay quy tắc tính giá tập trung ở chính sách nghiệp vụ.
-- **Có thể tái sử dụng:** một message handler có thể gọi cùng ca sử dụng đặt hàng nếu ngữ nghĩa nghiệp vụ giống nhau.
+- **Understandable:** readers trace requests from controller to use case, rules, and storage.
+- **Testable:** order rules can be tested independently; the use case can use a fake repository; the JPA adapter is tested with integration tests.
+- **Modifiable:** storage changes stay localized in the adapter; HTTP format changes stay localized in controller/DTOs; pricing rule changes stay localized in the business policy.
+- **Reusable:** a message handler can invoke the same order-placement use case if the business semantics match.
 
-Trong ứng dụng thực tế, transaction thường cần bao phủ việc thực hiện ca sử dụng và lưu dữ liệu. Với Spring, ranh giới transaction có thể được đặt ở application service bằng `@Transactional`, tùy cách tổ chức. Điều này giúp người đọc biết thao tác nào được thực hiện như một đơn vị công việc. Không nên đặt transaction tùy tiện ở mọi tầng vì có thể làm luồng điều khiển khó dự đoán.
+In a real application, a transaction typically needs to span executing the use case and persisting data. With Spring, the transaction boundary can be placed on the application service via `@Transactional`, depending on project organization. This tells readers which operations execute as one unit of work. Transactions should not be placed arbitrarily on every layer, as that can make control flow unpredictable.
 
-Ví dụ trên là một cách triển khai hợp lý, không phải khuôn mẫu bắt buộc. Dự án có thể dùng tên tầng khác, gộp application service với một thành phần nhỏ, hoặc đặt hợp đồng repository ở vị trí khác. Điều cần giữ là trách nhiệm rõ ràng, hợp đồng có ý nghĩa và phụ thuộc phù hợp với chính sách nghiệp vụ.
+The example above is one reasonable implementation, not a mandatory template. A project may use different layer names, combine an application service with a small component, or place the repository contract elsewhere. What must be preserved is clear responsibilities, meaningful contracts, and dependencies aligned with business policy.
 
-## 7. Khi nào lợi ích không xuất hiện?
+## 7. When Do Benefits Fail to Materialize?
 
-Phân tầng có thể làm hệ thống phức tạp hơn nếu áp dụng máy móc. Một số dấu hiệu thường gặp:
+Layering can make a system more complex if applied mechanically. Some common warning signs:
 
-- **Tầng chuyển tiếp không có ý nghĩa:** mỗi tầng chỉ gọi tầng kế tiếp mà không bảo vệ một trách nhiệm hay hợp đồng nào. Điều này làm tăng số lần nhảy khi đọc mã.
-- **Phụ thuộc rò rỉ:** tầng nghiệp vụ sử dụng trực tiếp entity JPA, kiểu HTTP hoặc exception của framework, khiến thay đổi hạ tầng lan vào quy tắc nghiệp vụ.
-- **Phụ thuộc vòng hoặc gọi vượt ranh giới tùy tiện:** tầng trên truy cập trực tiếp chi tiết dữ liệu, hoặc tầng dưới phải biết về tầng trình bày.
-- **Tái sử dụng giả tạo:** gom các đoạn mã chỉ giống bề ngoài vào một thư viện chung, khiến các chức năng không liên quan phải thay đổi cùng nhau.
-- **Quá nhiều abstraction:** tạo interface và package cho mọi lớp dù chưa có nhu cầu tách biệt, làm người đọc phải đi qua nhiều định nghĩa để hiểu một thao tác đơn giản.
+- **Meaningless pass-through layers:** each layer simply calls the next without protecting any responsibility or contract. This increases the number of hops when reading code.
+- **Leaking dependencies:** business layers directly use JPA entities, HTTP types, or framework exceptions, causing infrastructure changes to leak into business rules.
+- **Circular dependencies or arbitrary boundary bypassing:** upper layers access data details directly, or lower layers know about the presentation layer.
+- **False reuse:** lumping superficially similar code into a shared library, forcing unrelated features to change together.
+- **Excessive abstraction:** creating interfaces and packages for every class without a need for separation, forcing readers through many definitions to understand a simple operation.
 
-Khi gặp các dấu hiệu này, hãy xem xét lại trách nhiệm và lý do tồn tại của từng ranh giới. Không cần tách thêm tầng chỉ để đạt một con số nhất định. Domain-Driven Design (DDD) có thể cung cấp thêm khái niệm để mô hình hóa miền phức tạp, nhưng không phải điều kiện bắt buộc để áp dụng kiến trúc phân tầng. Một ứng dụng CRUD đơn giản có thể dùng cách tổ chức nhẹ hơn; một miền nghiệp vụ phức tạp có thể cần mô hình và ranh giới chi tiết hơn.
+When encountering these signs, revisit the responsibilities and reasons for existence of each boundary. There is no need to add layers simply to hit a certain count. Domain-Driven Design (DDD) can provide additional concepts for modeling complex domains, but it is not a prerequisite for applying layered architecture. A simple CRUD application can use a lighter structure; a complex business domain may need richer models and boundaries.
 
-## 8. Cách đánh giá một thiết kế phân tầng
+## 8. How to Evaluate a Layered Design
 
-Khi xem xét một chức năng hoặc một thay đổi cụ thể, hãy tự kiểm tra:
+When reviewing a specific feature or change, ask yourself:
 
-1. Tôi có thể xác định nhanh điểm vào, ca sử dụng, quy tắc nghiệp vụ và nơi lưu trữ không?
-2. Tôi có thể kiểm thử quy tắc quan trọng mà không phải khởi động web server hoặc database không?
-3. Nếu thay giao thức đầu vào hoặc công nghệ lưu trữ, những thành phần nào thực sự phải thay đổi?
-4. Có quy tắc nghiệp vụ nào đang bị sao chép giữa REST API, tác vụ nền hoặc các luồng khác không?
-5. Các tầng có phụ thuộc theo hướng dễ hiểu và tuân thủ quy tắc đóng/mở của dự án không?
-6. Mỗi interface hoặc lớp trung gian có bảo vệ một ranh giới có ý nghĩa không?
+1. Can I quickly identify the entry point, use case, business rules, and persistence location?
+2. Can I test critical rules without starting a web server or database?
+3. If the input protocol or storage technology changes, which components actually have to change?
+4. Are any business rules duplicated across the REST API, background jobs, or other flows?
+5. Do layers depend in an understandable direction and follow the project's closed/open layering rules?
+6. Does every interface or intermediate class protect a meaningful boundary?
 
-Một thiết kế tốt không nhất thiết có nhiều tầng hay nhiều interface. Nó giúp nhóm định vị trách nhiệm, kiểm tra hành vi, dự đoán phạm vi ảnh hưởng của thay đổi và chia sẻ đúng logic cần dùng chung. Đó là cách đánh giá lợi ích của kiến trúc phân tầng trong bối cảnh thực tế của dự án.
+A good design does not necessarily have many layers or many interfaces. It helps the team locate responsibilities, verify behavior, predict the impact scope of changes, and share the right logic. That is how to evaluate the benefits of layered architecture in a project's real context.

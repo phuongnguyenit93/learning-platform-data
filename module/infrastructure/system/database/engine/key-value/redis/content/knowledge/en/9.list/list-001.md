@@ -1,24 +1,24 @@
-# Mô hình danh sách có thứ tự và truy cập hai đầu
+# Ordered List Model and Double-Ended Access
 
-Redis **List** là kiểu dữ liệu lưu một **dãy phần tử có thứ tự**, trong đó phần tử được thêm, lấy hoặc loại bỏ trực tiếp ở **đầu trái** (*left/head*) và **đầu phải** (*right/tail*). Các phần tử là giá trị chuỗi byte, có thể trùng nhau, và thứ tự phụ thuộc vào cách ứng dụng đưa chúng vào danh sách. List đặc biệt phù hợp với hàng đợi đơn giản, ngăn xếp, lịch sử hoạt động gần đây và bộ đệm công việc cần thao tác ở hai đầu.
+Redis **List** is a data type that stores an **ordered sequence of elements**, where elements are added, retrieved, or removed directly at the **left end** (*left/head*) and **right end** (*right/tail*). Elements are byte string values, can be duplicated, and the order depends on how the application inserts them into the list. Lists are particularly well suited for simple queues, stacks, recent activity history, and work buffers that require operations at both ends.
 
-Đây là bài mở đầu của chương **List** trong mô-đun Redis về các cấu trúc String, Hash, Set, Sorted Set và Streams, TTL, kết nối và các mẫu ứng dụng. Trọng tâm là nắm chắc mô hình **danh sách có thứ tự và truy cập hai đầu** trước khi vận dụng List cho xử lý message, cache hoặc triển khai bằng Java.
+This is the introductory lesson of the **List** chapter in the Redis module covering String, Hash, Set, Sorted Set, and Streams data structures, TTL, connections, and application patterns. The focus is on mastering the **ordered list and double-ended access** model before applying List for message processing, caching, or Java implementation.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt Redis List với một tập hợp không thứ tự, một tập duy nhất và một Sorted Set.
-- Giải thích rõ **left/right** và sự khác nhau giữa thứ tự thêm phần tử và thứ tự lấy phần tử.
-- Sử dụng `LPUSH`, `RPUSH`, `LPOP`, `RPOP`, `LRANGE`, `LLEN` và `LINDEX` để thao tác với danh sách.
-- Mô hình hóa **stack (LIFO)**, **queue (FIFO)** và **deque (hàng đợi hai đầu)** bằng List.
-- Hiểu chỉ số âm, phạm vi truy cập, phần tử trùng và tác động của các lệnh thay đổi danh sách.
-- Chọn cách xử lý khi danh sách trống, khi có nhiều client đồng thời và khi kết nối bị lỗi.
-- Nhận ra giới hạn về hiệu năng, TTL và bảo đảm xử lý trước khi dùng Redis List trong sản xuất.
+- Distinguish a Redis List from an unordered collection, a unique set, and a Sorted Set.
+- Clearly explain **left/right** and the difference between insertion order and retrieval order.
+- Use `LPUSH`, `RPUSH`, `LPOP`, `RPOP`, `LRANGE`, `LLEN`, and `LINDEX` to manipulate lists.
+- Model a **stack (LIFO)**, **queue (FIFO)**, and **deque (double-ended queue)** using List.
+- Understand negative indices, access ranges, duplicate elements, and the effects of list-modifying commands.
+- Choose how to handle empty lists, concurrent clients, and connection failures.
+- Recognize performance, TTL, and processing guarantee limitations before using Redis List in production.
 
-## 2. List là dãy phần tử có thứ tự
+## 2. List as an Ordered Sequence of Elements
 
-Hình dung một List như một dãy có hai đầu:
+Imagine a List as a sequence with two ends:
 
 ```text
 Redis key: app:recent:1001
@@ -30,55 +30,55 @@ Redis type: list
         │  "D"     │  "C"     │  "B"     │  "A"     │
         └──────────┴──────────┴──────────┴──────────┘
 Index:        0          1          2          3
-Index âm:    -4         -3         -2         -1
+Negative:    -4         -3         -2         -1
 ```
 
-Đặc tính cơ bản:
+Basic characteristics:
 
-1. **Có thứ tự:** phần tử ở vị trí 0 đứng bên trái phần tử ở vị trí 1. Thứ tự này do các lệnh chèn/xóa quyết định, không phải do Redis tự sắp xếp theo chữ cái, số hay timestamp.
-2. **Cho phép trùng lặp:** danh sách `["A", "A", "B"]` hoàn toàn hợp lệ; Redis không tự loại bỏ bản sao như Set.
-3. **Một Redis key chứa toàn bộ List:** `app:recent:1001` là tên khóa, còn `"D"` và `"C"` là các phần tử, không phải các Redis key riêng.
-4. **Không tự cung cấp ID riêng cho từng vị trí:** nếu cần định danh ổn định một sự kiện, phải lưu ID trong nội dung phần tử hoặc hệ thống liên quan.
-5. **Có thể truy cập theo vị trí:** nhưng tính hiệu quả cao nhất là thao tác tại hai đầu; truy cập sâu vào giữa List không phải thế mạnh chính.
+1. **Ordered:** the element at position 0 is to the left of the element at position 1. This order is determined by the insert/delete commands, not automatically sorted by Redis alphabetically, numerically, or by timestamp.
+2. **Allows duplicates:** the list `["A", "A", "B"]` is completely valid; Redis does not automatically deduplicate elements like a Set.
+3. **One Redis key holds the entire List:** `app:recent:1001` is the key name, while `"D"` and `"C"` are elements, not separate Redis keys.
+4. **Does not automatically provide a separate ID per position:** if you need a stable identifier for an event, you must store the ID in the element content or a related system.
+5. **Accessible by position:** however, highest efficiency is at the two ends; deep access into the middle of a List is not its main strength.
 
-Redis List không phải một bảng có cột và không phải một mảng bất biến. Sau mỗi lần push hoặc pop, chỉ số của nhiều phần tử có thể dịch chuyển. Vì vậy, không dùng vị trí trong List làm định danh nghiệp vụ lâu dài.
+A Redis List is not a table with columns and not an immutable array. After each push or pop, the indices of many elements may shift. Therefore, do not use a position in a List as a long-term business identifier.
 
-### 2.1. Redis List khác gì với các cấu trúc khác?
+### 2.1. How does Redis List differ from other structures?
 
-| Kiểu dữ liệu | Mô hình | Điểm nổi bật | Tình huống phù hợp |
+| Data type | Model | Key strength | Suitable use cases |
 | --- | --- | --- | --- |
-| **List** | Dãy có thứ tự, cho phép trùng | Push/pop nhanh ở hai đầu | Queue đơn giản, stack, lịch sử gần đây |
-| **Set** | Tập phần tử duy nhất, không có thứ tự nghiệp vụ | Kiểm tra thành viên, loại trùng | Nhãn, ID thành viên, quyền truy cập dạng tập |
-| **Sorted Set** | Thành viên duy nhất, gắn score để sắp thứ tự | Truy xuất theo score/thứ hạng | Bảng xếp hạng, lịch tác vụ theo thời điểm |
-| **Stream** | Chuỗi entry có ID và cơ chế đọc | Consumer group, pending/ack | Xử lý sự kiện và message cần theo dõi |
-| **Hash** | Các cặp field–value của một key | Đọc/ghi thuộc tính theo tên field | Hồ sơ thực thể, trạng thái, cấu hình |
+| **List** | Ordered sequence, allows duplicates | Fast push/pop at both ends | Simple queue, stack, recent history |
+| **Set** | Unique elements, no business order | Membership check, deduplication | Tags, member IDs, set-based permissions |
+| **Sorted Set** | Unique members, attached score for ordering | Retrieval by score/rank | Leaderboards, time-based task schedules |
+| **Stream** | Sequence of entries with IDs and read mechanisms | Consumer groups, pending/ack | Event processing and tracked messaging |
+| **Hash** | Field–value pairs of a key | Read/write attributes by field name | Entity profiles, state, configuration |
 
-Một List lưu `["A","B","A"]` vẫn có ba phần tử. Nếu dùng Set cho cùng dữ liệu thì chỉ còn hai thành viên duy nhất `A` và `B`. Nếu dùng Sorted Set, vị trí sắp xếp phụ thuộc score và thành viên không trùng theo cùng định danh.
+A List storing `["A","B","A"]` still has three elements. Using a Set for the same data leaves only two unique members, `A` and `B`. Using a Sorted Set, sort position depends on the score and members are not duplicated under the same identifier.
 
-## 3. Hai đầu trái/phải quyết định thứ tự
+## 3. Left and Right Ends Determine Order
 
-Redis sử dụng các lệnh có tiền tố **L** (*left*) và **R** (*right*) để thao tác ở hai đầu. Điều quan trọng là giữ một quy ước nhất quán từ lúc thêm đến lúc lấy dữ liệu.
+Redis uses commands prefixed with **L** (*left*) and **R** (*right*) to operate at both ends. What matters is keeping a consistent convention from insertion to retrieval.
 
-| Lệnh | Hành động | Tác động lên List |
+| Command | Action | Effect on List |
 | --- | --- | --- |
-| `LPUSH key value [value ...]` | Thêm một hoặc nhiều phần tử bên trái | Mỗi giá trị mới trở thành đầu trái |
-| `RPUSH key value [value ...]` | Thêm một hoặc nhiều phần tử bên phải | Nối các giá trị vào cuối bên phải |
-| `LPOP key` | Lấy **và xóa** phần tử trái nhất | Giảm chiều dài List |
-| `RPOP key` | Lấy **và xóa** phần tử phải nhất | Giảm chiều dài List |
-| `LINDEX key index` | Đọc phần tử tại vị trí | Không thay đổi List |
-| `LLEN key` | Lấy số phần tử | Không thay đổi List |
-| `LRANGE key start stop` | Đọc một đoạn theo thứ tự trái sang phải | Không thay đổi List |
+| `LPUSH key value [value ...]` | Add one or more elements on the left | Each new value becomes the left head |
+| `RPUSH key value [value ...]` | Add one or more elements on the right | Append values to the right tail |
+| `LPOP key` | Retrieve **and remove** the leftmost element | Decreases List length |
+| `RPOP key` | Retrieve **and remove** the rightmost element | Decreases List length |
+| `LINDEX key index` | Read element at a position | Does not modify List |
+| `LLEN key` | Get number of elements | Does not modify List |
+| `LRANGE key start stop` | Read a slice in left-to-right order | Does not modify List |
 
-### 3.1. LPUSH nhiều phần tử: dễ nhầm thứ tự
+### 3.1. LPUSH with multiple elements: easy to confuse the order
 
-Giả sử khóa chưa tồn tại:
+Suppose the key does not exist yet:
 
 ```redis
 LPUSH demo:list:order A B C
 LRANGE demo:list:order 0 -1
 ```
 
-Kết quả:
+Result:
 
 ```text
 1) "C"
@@ -86,18 +86,18 @@ Kết quả:
 3) "A"
 ```
 
-Lý do: Redis xử lý lần lượt `A`, `B`, `C`; mỗi phần tử được đặt vào **đầu trái**, nên phần tử cuối trong câu lệnh trở thành phần tử bên trái nhất. Chúng ta có thể hình dung:
+Reason: Redis processes `A`, `B`, `C` sequentially; each element is placed at the **left head**, so the last element in the command becomes the leftmost element. We can visualize it as:
 
 ```text
-Ban đầu       []
+Initially     []
 LPUSH A       [A]
 LPUSH B       [B, A]
 LPUSH C       [C, B, A]
 ```
 
-`LPUSH` trả về **chiều dài mới của List**. Trong ví dụ trên, khi danh sách bắt đầu rỗng, kết quả của lệnh là số nguyên `3`.
+`LPUSH` returns the **new length of the List**. In the example above, when the list starts empty, the command returns the integer `3`.
 
-### 3.2. RPUSH nhiều phần tử: giữ thứ tự tham số
+### 3.2. RPUSH with multiple elements: preserves argument order
 
 ```redis
 DEL demo:list:order
@@ -105,7 +105,7 @@ RPUSH demo:list:order A B C
 LRANGE demo:list:order 0 -1
 ```
 
-Kết quả:
+Result:
 
 ```text
 1) "A"
@@ -113,20 +113,20 @@ Kết quả:
 3) "C"
 ```
 
-Lúc này:
+At this point:
 
 ```text
-Ban đầu       []
+Initially     []
 RPUSH A       [A]
 RPUSH B       [A, B]
 RPUSH C       [A, B, C]
 ```
 
-Nếu cần giữ nguyên thứ tự các tham số khi đưa nhiều phần tử vào danh sách từ trái sang phải, `RPUSH` thường dễ hiểu hơn.
+If you need to preserve the order of arguments when inserting multiple elements into the list from left to right, `RPUSH` is usually more intuitive.
 
-### 3.3. Push/pop là thao tác có tác động dữ liệu
+### 3.3. Push/pop are data-mutating operations
 
-Tiếp tục từ List `[A, B, C]`:
+Continuing from the List `[A, B, C]`:
 
 ```redis
 LPOP demo:list:order
@@ -134,25 +134,25 @@ RPOP demo:list:order
 LRANGE demo:list:order 0 -1
 ```
 
-Diễn tiến:
+Progression:
 
 ```text
-Trước khi pop:    [A, B, C]
-LPOP trả "A":     [B, C]
-RPOP trả "C":     [B]
-LRANGE 0 -1:     ["B"]
+Before pop:       [A, B, C]
+LPOP returns "A": [B, C]
+RPOP returns "C": [B]
+LRANGE 0 -1:      ["B"]
 ```
 
-`LPOP` và `RPOP` không chỉ “xem” phần tử: chúng **xóa phần tử đã lấy** khỏi danh sách. Nếu chỉ muốn quan sát mà không xóa, dùng `LINDEX` hoặc `LRANGE`. Khi List trống hoặc key không tồn tại, `LPOP`/`RPOP` trả kết quả nil thay vì tự tạo phần tử.
+`LPOP` and `RPOP` do not merely "peek" at an element: they **remove the retrieved element** from the list. If you only want to inspect without removing, use `LINDEX` or `LRANGE`. When the List is empty or the key does not exist, `LPOP`/`RPOP` return nil instead of creating an element.
 
-## 4. Chỉ số và phạm vi của List
+## 4. List Indices and Ranges
 
-Redis List đánh số chỉ số từ **0** ở bên trái. Có thể dùng chỉ số âm để tính từ bên phải:
+Redis Lists are indexed starting from **0** on the left. Negative indices can be used to count from the right:
 
 ```text
-List:        ["red", "green", "blue", "yellow"]
-Index dương:    0       1       2        3
-Index âm:      -4      -3      -2       -1
+List:            ["red", "green", "blue", "yellow"]
+Positive index:     0       1       2        3
+Negative index:    -4      -3      -2       -1
 ```
 
 ### 4.1. LINDEX
@@ -165,7 +165,7 @@ LINDEX demo:list:colors 2
 LINDEX demo:list:colors 99
 ```
 
-Nếu khóa bắt đầu rỗng, kết quả theo thứ tự:
+If the key starts empty, the results in order are:
 
 ```text
 "red"
@@ -174,9 +174,9 @@ Nếu khóa bắt đầu rỗng, kết quả theo thứ tự:
 nil
 ```
 
-`LINDEX key -1` là phần tử phải nhất, `LINDEX key 0` là phần tử trái nhất. Chỉ số vượt giới hạn trả nil. Với List rất dài, việc tìm phần tử ở giữa có thể tốn thời gian vì Redis phải đi qua một phần danh sách; **List tối ưu cho hai đầu, không phải truy cập ngẫu nhiên liên tục**.
+`LINDEX key -1` is the rightmost element, and `LINDEX key 0` is the leftmost element. An out-of-range index returns nil. For very long Lists, finding an element in the middle can take time because Redis must traverse part of the list; **List is optimized for both ends, not continuous random access**.
 
-### 4.2. LRANGE có chỉ số kết thúc *bao gồm*
+### 4.2. LRANGE has an *inclusive* stop index
 
 ```redis
 LRANGE demo:list:colors 0 1
@@ -185,40 +185,40 @@ LRANGE demo:list:colors -2 -1
 LRANGE demo:list:colors 0 -1
 ```
 
-| Câu lệnh | Phần tử nhận được |
+| Command | Elements returned |
 | --- | --- |
 | `LRANGE ... 0 1` | `red`, `green` |
 | `LRANGE ... 1 2` | `green`, `blue` |
 | `LRANGE ... -2 -1` | `blue`, `yellow` |
-| `LRANGE ... 0 -1` | Toàn bộ danh sách theo thứ tự trái → phải |
+| `LRANGE ... 0 -1` | Entire list in left → right order |
 
-Khác với nhiều API trong Java sử dụng khoảng `[from, to)`, tham số `stop` của Redis `LRANGE` **được tính vào kết quả**. Vì vậy `LRANGE key 0 9` có thể trả tối đa 10 phần tử.
+Unlike many Java APIs that use a `[from, to)` interval, the `stop` parameter of Redis `LRANGE` **is included in the result**. Therefore `LRANGE key 0 9` can return up to 10 elements.
 
-Các chỉ số ngoài biên thường được xử lý bằng cách giới hạn vào phạm vi có thể đọc; phạm vi không có phần tử trả danh sách rỗng. Với danh sách lớn, tránh `LRANGE key 0 -1` trong đường xử lý nóng vì có thể truyền quá nhiều dữ liệu.
+Out-of-bounds indices are generally handled by clamping to the readable range; an empty range returns an empty list. For large lists, avoid `LRANGE key 0 -1` on hot paths because it can transfer too much data.
 
-### 4.3. LLEN và sự khác biệt giữa độ dài với vị trí
+### 4.3. LLEN and the difference between length and position
 
 ```redis
 LLEN demo:list:colors
 ```
 
-Trả `4` trong ví dụ trên. `LLEN` là số phần tử thực tế đang có, không phải chỉ số cuối; chỉ số cuối là `3`. Nếu key không tồn tại, `LLEN` trả `0`. Nếu key tồn tại nhưng mang kiểu dữ liệu khác, lệnh sẽ báo lỗi kiểu dữ liệu (`WRONGTYPE`).
+Returns `4` in the example above. `LLEN` is the actual number of elements currently present, not the last index; the last index is `3`. If the key does not exist, `LLEN` returns `0`. If the key exists but holds a different data type, the command returns a type error (`WRONGTYPE`).
 
-**Đừng dùng `LLEN` rồi mặc định List không thay đổi trước thao tác tiếp theo.** Hai client có thể push/pop giữa lệnh kiểm tra và lệnh lấy phần tử. Nếu muốn lấy việc có sẵn, hãy dùng lệnh pop phù hợp và xử lý nil; nếu cần chờ, dùng lệnh blocking.
+**Do not call `LLEN` and assume the List will not change before the next operation.** Two clients may push/pop between the check command and the pop command. If you want to grab available work, use the appropriate pop command and handle nil; if you need to wait, use a blocking command.
 
-## 5. Stack (LIFO): vào sau, ra trước
+## 5. Stack (LIFO): Last In, First Out
 
-Stack là cấu trúc **last in, first out**: phần tử được đưa vào sau được lấy ra trước. Trong Redis có thể chọn cặp `LPUSH` + `LPOP` (hoặc `RPUSH` + `RPOP`).
+A stack is a **last in, first out** structure: the element inserted last is retrieved first. In Redis, you can choose the pair `LPUSH` + `LPOP` (or `RPUSH` + `RPOP`).
 
 ```mermaid
 flowchart LR
     A["push: task-1"] --> B["push: task-2"]
     B --> C["push: task-3"]
     C --> D["List: task-3 | task-2 | task-1"]
-    D --> E["LPOP → task-3 trước"]
+    D --> E["LPOP → task-3 first"]
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 DEL demo:stack
@@ -230,24 +230,24 @@ LPOP demo:stack
 LPOP demo:stack
 ```
 
-Sau ba lần `LPUSH`, List có thứ tự trái sang phải `[task-3, task-2, task-1]`. Hai lần `LPOP` tiếp theo lần lượt trả `task-3` rồi `task-2`.
+After three `LPUSH` calls, the List in left-to-right order is `[task-3, task-2, task-1]`. The next two `LPOP` calls return `task-3` and then `task-2`.
 
-Stack phù hợp với một số mô hình lịch sử thao tác, công việc có ưu tiên “mới nhất trước” hoặc bộ đệm đảo thứ tự. Nhưng nó không tự phù hợp với hàng đợi công việc nơi yêu cầu xử lý theo thời gian đến trước.
+A stack fits certain operation history models, "newest-first" prioritized work, or order-reversing buffers. However, it is not naturally suited for work queues that require processing in first-come order.
 
-## 6. Queue (FIFO): vào trước, ra trước
+## 6. Queue (FIFO): First In, First Out
 
-Queue là cấu trúc **first in, first out**: phần tử được đưa vào trước được lấy ra trước. Một quy ước đơn giản:
+A queue is a **first in, first out** structure: the element inserted first is retrieved first. A simple convention:
 
-- Producer thêm việc vào **bên phải** bằng `RPUSH`.
-- Consumer lấy việc từ **bên trái** bằng `LPOP` hoặc `BLPOP`.
+- Producer adds work on the **right** using `RPUSH`.
+- Consumer retrieves work from the **left** using `LPOP` or `BLPOP`.
 
 ```mermaid
 flowchart LR
     P["Producer"] -->|"RPUSH task-1, task-2, task-3"| Q["List: task-1 | task-2 | task-3"]
-    Q -->|"LPOP"| C["Consumer nhận task-1"]
+    Q -->|"LPOP"| C["Consumer receives task-1"]
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 DEL demo:queue
@@ -257,19 +257,19 @@ LPOP demo:queue
 LRANGE demo:queue 0 -1
 ```
 
-Kết quả `LPOP` là `task-1`; List còn `[task-2, task-3]`.
+The result of `LPOP` is `task-1`; the remaining List is `[task-2, task-3]`.
 
-Một quy ước tương đương là `LPUSH` ở bên trái và `RPOP` ở bên phải. Điều quan trọng là **producer và consumer thống nhất hai đầu**. Nếu dùng `RPUSH` và `RPOP` cùng phía, thao tác lại có tính LIFO.
+An equivalent convention is `LPUSH` on the left and `RPOP` on the right. The key is that **producer and consumer agree on the two ends**. If you use `RPUSH` and `RPOP` on the same side, the operation behaves as LIFO instead.
 
-### 6.1. FIFO theo thứ tự nào?
+### 6.1. FIFO according to which order?
 
-Redis xử lý các lệnh được máy chủ tiếp nhận theo một thứ tự xác định, nhưng nhiều producer chạy đồng thời có thể được xen kẽ theo lịch mạng. FIFO ở đây có nghĩa là **thứ tự phần tử đang nằm trong List**, không có nghĩa hệ thống bảo đảm thứ tự tuyệt đối theo thời điểm thiết bị người dùng bấm nút hay thời điểm tạo dữ liệu trên các máy khác nhau.
+Redis processes commands received by the server in a deterministic order, but multiple concurrent producers may be interleaved according to network scheduling. FIFO here means **the order of elements currently in the List**, not a system guarantee of absolute order by when a user clicked a button on their device or when data was created across different machines.
 
-Nếu hai consumer cùng lấy việc, mỗi lần `LPOP` là nguyên tử và không trả **cùng một phần tử đang ở cùng một vị trí** cho hai lệnh pop. Tuy nhiên, thời gian **hoàn thành xử lý** có thể đảo ngược: task-2 hoàn tất trước task-1 dù được lấy sau. Nếu nghiệp vụ cần hoàn tất theo thứ tự nghiêm ngặt, phải bổ sung điều phối, một consumer tuần tự, hoặc một thiết kế xử lý thích hợp.
+If two consumers pull work concurrently, each `LPOP` is atomic and will not return **the exact same element at the same position** to two pop commands. However, **processing completion** times can invert: task-2 may finish before task-1 even though it was popped later. If business logic requires strict completion ordering, you must add coordination, a sequential consumer, or an appropriate processing design.
 
-## 7. Deque: thao tác ở cả hai đầu
+## 7. Deque: Operations at Both Ends
 
-**Deque** (*double-ended queue*) là danh sách cho phép thêm và lấy phần tử ở cả trái lẫn phải. Redis List cung cấp thao tác hai đầu trực tiếp:
+A **deque** (*double-ended queue*) is a list that allows adding and removing elements at both the left and right ends. Redis List provides direct double-ended operations:
 
 ```redis
 DEL demo:deque
@@ -281,22 +281,22 @@ LPOP demo:deque
 RPOP demo:deque
 ```
 
-Diễn tiến:
+Progression:
 
 ```text
 LPUSH left-A   -> [left-A]
 RPUSH right-B  -> [left-A, right-B]
 LPUSH left-C   -> [left-C, left-A, right-B]
-LPOP           -> lấy left-C
-RPOP           -> lấy right-B
-Còn lại        -> [left-A]
+LPOP           -> retrieves left-C
+RPOP           -> retrieves right-B
+Remaining      -> [left-A]
 ```
 
-Deque hữu ích khi cần nhiều chế độ tiêu thụ hoặc muốn gắn ý nghĩa khác nhau cho hai đầu. Nhưng việc cho nhiều thành phần sử dụng hai đầu khác nhau phải có quy ước rõ ràng; nếu không, thứ tự có thể rất khó dự đoán.
+A deque is useful when multiple consumption modes are needed or when different meanings are attached to the two ends. However, having multiple components use different ends requires a clear convention; otherwise, ordering can become very unpredictable.
 
-## 8. Danh sách trống và lệnh blocking
+## 8. Empty Lists and Blocking Commands
 
-`LPOP`/`RPOP` trả nil khi danh sách không có phần tử. Cách đơn giản nhưng kém hiệu quả để chờ công việc là vòng lặp gọi `LPOP` liên tục:
+`LPOP`/`RPOP` return nil when the list has no elements. A simple but inefficient way to wait for work is a loop calling `LPOP` repeatedly:
 
 ```text
 while true:
@@ -305,20 +305,20 @@ while true:
         sleep(100 ms)
 ```
 
-Vòng lặp polling tạo thêm request và buộc ứng dụng tự chọn thời gian chờ, dễ gây độ trễ hoặc tiêu tốn tài nguyên. Redis cung cấp lệnh **blocking pop** để client chờ phần tử xuất hiện:
+A polling loop generates extra requests and forces the application to choose a wait interval, easily causing latency or wasting resources. Redis provides **blocking pop** commands so clients can wait for an element to appear:
 
 ```redis
 BLPOP demo:queue 5
 BRPOP demo:queue 5
 ```
 
-- `BLPOP` chờ và lấy phần tử **bên trái**.
-- `BRPOP` chờ và lấy phần tử **bên phải**.
-- Tham số cuối là timeout tính bằng giây; `0` có nghĩa là **chờ vô hạn** ở mức lệnh.
-- Khi có phần tử, phản hồi gồm **tên key** và **giá trị được lấy**.
-- Khi hết thời gian chờ mà không nhận phần tử, kết quả là nil.
+- `BLPOP` waits and pops the **left** element.
+- `BRPOP` waits and pops the **right** element.
+- The last argument is the timeout in seconds; `0` means **wait indefinitely** at the command level.
+- When an element is available, the response contains the **key name** and the **popped value**.
+- When the timeout expires without receiving an element, the result is nil.
 
-Ví dụ chạy ở **hai phiên redis-cli** khác nhau:
+Example run in **two separate redis-cli sessions**:
 
 **Terminal 1 — consumer:**
 
@@ -326,30 +326,30 @@ Ví dụ chạy ở **hai phiên redis-cli** khác nhau:
 BLPOP demo:queue 10
 ```
 
-**Terminal 2 — producer (trước khi consumer hết thời gian chờ):**
+**Terminal 2 — producer (before the consumer times out):**
 
 ```redis
 RPUSH demo:queue "job-202"
 ```
 
-Consumer nhận kết quả tương tự:
+The consumer receives output similar to:
 
 ```text
 1) "demo:queue"
 2) "job-202"
 ```
 
-Nếu producer gửi quá muộn, consumer trả nil rồi có thể gọi lại `BLPOP`. Vì lệnh chờ dùng connection trong thời gian blocking, ứng dụng cần quản lý pool và timeout cẩn thận; không dùng chung tùy tiện một connection blocking cho tất cả các thao tác khác.
+If the producer sends too late, the consumer returns nil and can call `BLPOP` again. Because the waiting command occupies the connection while blocking, the application must manage pools and timeouts carefully; do not arbitrarily share a blocking connection for all other operations.
 
-### 8.1. Blocking không đồng nghĩa message bền vững
+### 8.1. Blocking does not mean durable messaging
 
-Một khi `BLPOP` trả về phần tử, phần tử đó đã bị **xóa khỏi List**. Nếu consumer chết sau khi pop nhưng trước khi lưu kết quả xử lý, job có thể mất khỏi hàng đợi. Tự reconnect không đưa phần tử trở lại. Vì thế `BLPOP` phù hợp với **hàng đợi đơn giản** nhưng không tự mang cơ chế xác nhận xử lý (*acknowledgment*).
+Once `BLPOP` returns an element, that element has already been **removed from the List**. If the consumer crashes after popping but before saving the processing result, the job can be lost from the queue. Reconnecting automatically does not put the element back. Therefore, `BLPOP` fits **simple queues** but does not inherently provide a processing *acknowledgment* mechanism.
 
-Với công việc không được phép mất, cần cân nhắc List có danh sách đang xử lý và cơ chế khôi phục, Redis Streams consumer group, hoặc một message broker thiết kế cho yêu cầu tương ứng.
+For work that must not be lost, consider a List with a processing list and recovery mechanism, Redis Streams consumer groups, or a message broker designed for those requirements.
 
-## 9. Giữ danh sách ở kích thước giới hạn
+## 9. Keeping a List at a Bounded Size
 
-List rất tiện cho lịch sử hành động gần đây hoặc danh sách 100 sự kiện mới nhất. Giả sử ta muốn giữ tối đa **10 phần tử mới nhất** và luôn thêm ở trái:
+Lists are convenient for recent action history or a list of the 100 latest events. Suppose we want to keep at most the **10 latest elements** and always insert on the left:
 
 ```redis
 LPUSH recent:user:1001 "view:product:42"
@@ -357,22 +357,22 @@ LTRIM recent:user:1001 0 9
 LRANGE recent:user:1001 0 -1
 ```
 
-`LTRIM key start stop` giữ lại phần tử trong khoảng chỉ định và **xóa những phần tử nằm ngoài**. Lệnh trên chỉ giữ tối đa 10 phần tử ở vị trí 0 đến 9, tương đương 10 sự kiện được thêm gần nhất khi dùng `LPUSH`.
+`LTRIM key start stop` keeps elements within the specified range and **deletes those outside it**. The command above keeps at most 10 elements at indices 0 through 9, corresponding to the 10 most recently added events when using `LPUSH`.
 
-Nếu hệ thống luôn `RPUSH` ở phải, có thể dùng:
+If the system always uses `RPUSH` on the right, you can use:
 
 ```redis
 RPUSH recent:user:1001 "view:product:42"
 LTRIM recent:user:1001 -10 -1
 ```
 
-Mục tiêu lúc này là giữ **10 phần tử cuối cùng bên phải**.
+The goal here is to keep the **last 10 elements on the right**.
 
-**Lưu ý về cạnh tranh:** `LPUSH` và `LTRIM` gửi thành hai lệnh riêng không phải một thao tác nguyên tử hoàn chỉnh. Một client khác có thể chèn dữ liệu giữa hai lệnh, khiến thứ tự trim có kết quả khác ý định. Nếu cần giữ giới hạn nghiêm ngặt khi nhiều producer ghi đồng thời, gộp cặp lệnh trong Lua script hoặc transaction phù hợp, kiểm tra cả kết quả khi xảy ra lỗi mạng.
+**Concurrency note:** sending `LPUSH` and `LTRIM` as two separate commands is not a complete atomic operation. Another client may insert data between the two commands, causing the trim result to differ from what was intended. If you need to enforce the limit strictly when multiple producers write concurrently, combine the pair of commands in a Lua script or appropriate transaction, and check results on network errors as well.
 
-### 9.1. LTRIM và TTL
+### 9.1. LTRIM and TTL
 
-`LTRIM` thay đổi **các phần tử bên trong List**, không phải thời hạn của từng phần tử. TTL thông thường vẫn được đặt ở **cấp Redis key**:
+`LTRIM` modifies **the elements inside the List**, not the expiration of individual elements. Normal TTL is still set at the **Redis key level**:
 
 ```redis
 LPUSH recent:user:1001 first
@@ -381,33 +381,33 @@ LPUSH recent:user:1001 second
 TTL recent:user:1001
 ```
 
-`LPUSH` vào List đang tồn tại thường **không xóa TTL hiện có**. Cả danh sách hết hạn cùng lúc khi key đạt mốc expiry, chứ không phải mỗi entry tự hết hạn 1 giờ kể từ lúc được thêm.
+`LPUSH` into an existing List normally **does not clear the existing TTL**. The entire list expires at once when the key reaches its expiry time, rather than each entry expiring 1 hour after it was added.
 
-Nếu `LTRIM` loại bỏ toàn bộ phần tử, khóa List có thể biến mất. Nếu muốn mỗi sự kiện có hạn sử dụng riêng, cần mô hình khác hoặc kèm timestamp và cơ chế loại bỏ theo logic nghiệp vụ.
+If `LTRIM` removes all elements, the List key can disappear. If you want each event to have its own expiration, you need another model or to attach timestamps and remove items according to business logic.
 
-## 10. Các thao tác giữa danh sách và giới hạn hiệu năng
+## 10. Mid-List Operations and Performance Limits
 
-Redis cũng có các lệnh truy cập/chỉnh sửa theo vị trí hoặc theo giá trị:
+Redis also has commands to access or modify by position or by value:
 
-| Lệnh | Ý nghĩa | Lưu ý |
+| Command | Meaning | Notes |
 | --- | --- | --- |
-| `LINDEX key index` | Đọc phần tử ở vị trí | Đọc xa đầu có thể phải duyệt nhiều phần tử |
-| `LSET key index value` | Thay giá trị tại vị trí | Vị trí có thể dịch chuyển giữa các lệnh |
-| `LINSERT key BEFORE/AFTER pivot value` | Chèn trước/sau một giá trị mốc | Tìm pivot theo giá trị, không theo ID duy nhất |
-| `LREM key count value` | Xóa các phần tử có giá trị khớp | Count quy định số lượng và hướng quét |
-| `LPOS key value` | Tìm vị trí phần tử theo giá trị | Dễ tốn chi phí trong List dài |
-| `LTRIM key start stop` | Giữ đoạn, loại bỏ phần còn lại | Thay đổi nội dung List |
-| `LRANGE key start stop` | Đọc một đoạn | Đoạn lớn tạo phản hồi lớn |
-| `LLEN key` | Đếm phần tử | Thường nhanh, không cần duyệt toàn bộ để trả độ dài |
+| `LINDEX key index` | Read element at position | Reading far from the ends may require traversing many elements |
+| `LSET key index value` | Replace value at position | Positions may shift between commands |
+| `LINSERT key BEFORE/AFTER pivot value` | Insert before/after a pivot value | Finds pivot by value, not by unique ID |
+| `LREM key count value` | Remove elements matching value | Count specifies quantity and scan direction |
+| `LPOS key value` | Find element position by value | Can be expensive in long Lists |
+| `LTRIM key start stop` | Keep a slice, discard the rest | Modifies List contents |
+| `LRANGE key start stop` | Read a slice | Large slices produce large responses |
+| `LLEN key` | Count elements | Typically fast, does not need to traverse the whole list to return length |
 
-Redis tối ưu thao tác tại hai đầu danh sách. Thời gian thực thi của `LPUSH`, `RPUSH`, `LPOP` và `RPOP` với một phần tử thường xấp xỉ **O(1)**; các thao tác theo vị trí sâu, tìm giá trị hoặc lấy đoạn lớn có thể tăng theo chiều dài List hoặc số phần tử trả về. Vì vậy:
+Redis optimizes operations at both ends of the list. Execution time of `LPUSH`, `RPUSH`, `LPOP`, and `RPOP` for a single element is typically around **O(1)**; operations at deep positions, value searches, or large range reads can scale with the List length or the number of returned elements. Therefore:
 
-- Nếu thường xuyên chèn/xóa ở giữa hay truy cập ngẫu nhiên hàng triệu vị trí, List có thể không phải lựa chọn tối ưu.
-- Nếu chỉ cần 20 hoạt động gần nhất, đừng đọc cả List dài bằng `LRANGE 0 -1`.
-- Nếu cần tra cứu theo ID, dùng Hash hoặc khóa riêng làm chỉ mục phụ, với cơ chế duy trì nhất quán rõ ràng.
-- Nếu cần thứ tự theo điểm/ưu tiên/thời gian sự kiện, cân nhắc Sorted Set; List tự nó không sắp xếp theo timestamp.
+- If you frequently insert/delete in the middle or randomly access millions of positions, List may not be the optimal choice.
+- If you only need the 20 most recent activities, do not read the entire long List with `LRANGE 0 -1`.
+- If you need lookup by ID, use a Hash or separate key as a secondary index, with a clear consistency maintenance mechanism.
+- If you need ordering by score/priority/event time, consider a Sorted Set; List itself does not sort by timestamp.
 
-### 10.1. Phần tử trùng gây khó cho lệnh theo giá trị
+### 10.1. Duplicate elements complicate value-based commands
 
 ```redis
 RPUSH demo:duplicates A B A C A
@@ -415,13 +415,13 @@ LREM demo:duplicates 1 A
 LRANGE demo:duplicates 0 -1
 ```
 
-`LREM ... 1 A` xóa **một phần tử đầu tiên bằng A khi đi từ trái sang phải**; kết quả còn `[B, A, C, A]`. Nếu dùng `LREM ... -1 A` thì quét từ phải sang trái và xóa một phần tử phù hợp ở phía phải. `count = 0` sẽ xóa mọi phần tử khớp.
+`LREM ... 1 A` removes **the first element equal to A when scanning from left to right**; the remaining result is `[B, A, C, A]`. Using `LREM ... -1 A` scans from right to left and removes one matching element on the right. `count = 0` removes all matching elements.
 
-Điều này cho thấy nếu List lưu hai công việc khác nhau có cùng chuỗi nội dung, việc “ack một công việc bằng cách xóa phần tử có cùng value” có thể vô tình xóa **nhầm bản sao**. Với hàng đợi đáng tin cậy cần định danh công việc duy nhất hoặc thiết kế xử lý riêng.
+This shows that if a List stores two distinct jobs with the same payload string, "acking a job by deleting an element with the same value" can accidentally delete **the wrong duplicate**. A reliable queue requires a unique job identifier or a separate processing design.
 
-## 11. Thao tác nguyên tử và kết nối thất bại
+## 11. Atomic Operations and Connection Failures
 
-Mỗi lệnh `LPUSH`, `RPUSH`, `LPOP` hoặc `RPOP` được Redis thực thi như một thao tác lệnh nguyên tử. Ví dụ, hai consumer gửi `LPOP` gần như đồng thời không cùng lấy chính **một phần tử** từ một vị trí đã bị xóa. Nhưng một chuỗi gồm nhiều lệnh không mặc nhiên nguyên tử:
+Each `LPUSH`, `RPUSH`, `LPOP`, or `RPOP` command is executed by Redis as an atomic command operation. For example, two consumers sending `LPOP` nearly simultaneously will not both receive the exact **same element** from a position that was removed. However, a sequence of multiple commands is not atomic by default:
 
 ```text
 Client A: LLEN queue -> 1
@@ -429,34 +429,34 @@ Client B: LPOP queue -> job-1
 Client A: LPOP queue -> nil
 ```
 
-`LLEN = 1` chỉ đúng tại lúc Redis xử lý phép đo. Không thể kết luận sau đó chắc chắn sẽ lấy được việc.
+`LLEN = 1` is only true at the moment Redis processes the measurement. You cannot conclude that a job will definitely be popped afterward.
 
-Khi dùng List làm hàng đợi, cần tách ít nhất ba tình huống:
+When using a List as a queue, distinguish at least three scenarios:
 
-1. **Lệnh chưa từng được gửi đến Redis:** ứng dụng có thể gửi lại nếu có bằng chứng chắc chắn chưa gửi.
-2. **Lệnh đã có thể thực thi nhưng phản hồi bị mất:** không biết chắc `LPOP` đã xóa phần tử hay `RPUSH` đã thêm phần tử hay chưa.
-3. **Lệnh thành công và client nhận phản hồi:** ứng dụng biết Redis đã xử lý lệnh trên máy chủ phản hồi, nhưng bảo đảm dữ liệu tồn tại sau restart/failover còn phụ thuộc persistence và replication.
+1. **The command was never sent to Redis:** the application may resend if there is solid proof it was not sent.
+2. **The command may have executed but the response was lost:** it is unknown whether `LPOP` already removed the element or `RPUSH` already added it.
+3. **The command succeeded and the client received the response:** the application knows Redis processed the command on the responding server, though data survival after restart/failover still depends on persistence and replication.
 
-Nếu `RPUSH queue job-1` đã thêm phần tử nhưng phản hồi mất, retry `RPUSH` có thể tạo **hai bản sao** của `job-1`. Nếu `LPOP` đã xóa việc nhưng phản hồi mất, retry `LPOP` có thể lấy **việc tiếp theo**, gây mất liên hệ giữa request và kết quả.
+If `RPUSH queue job-1` already added the element but the response was lost, retrying `RPUSH` can create **two copies** of `job-1`. If `LPOP` already removed the job but the response was lost, retrying `LPOP` may retrieve **the next job**, breaking the link between request and result.
 
-**Không áp dụng retry vô điều kiện cho các lệnh push/pop chỉ vì client gặp timeout.** Với dữ liệu cần chính xác, sử dụng job ID, cơ chế chống xử lý trùng, trạng thái nghiệp vụ và quy tắc khôi phục khi kết quả thao tác không rõ.
+**Do not apply unconditional retries to push/pop commands simply because the client timed out.** For data requiring accuracy, use job IDs, duplicate-processing prevention, business state, and recovery rules when an operation outcome is ambiguous.
 
-## 12. Từ hàng đợi đơn giản đến xử lý có khôi phục
+## 12. From Simple Queues to Recoverable Processing
 
-Đối với queue cần tránh mất job khi consumer chết, Redis hỗ trợ di chuyển phần tử **nguyên tử giữa hai List** qua `LMOVE`; biến thể blocking là `BLMOVE` (được hỗ trợ ở các phiên bản Redis hiện đại, từ Redis 6.2).
+For queues that need to avoid losing jobs when a consumer crashes, Redis supports **atomically** moving elements **between two Lists** via `LMOVE`; the blocking variant is `BLMOVE` (supported in modern Redis versions, starting from Redis 6.2).
 
-Ý tưởng:
+Concept:
 
 ```mermaid
 flowchart LR
     P["Producer"] -->|"RPUSH"| R["jobs:ready"]
     R -->|"LMOVE RIGHT LEFT"| W["jobs:processing"]
-    W --> C["Consumer xử lý"]
-    C -->|"hoàn tất: xác nhận/xóa"| X["Đã hoàn tất"]
-    W -->|"khôi phục job quá hạn"| R
+    W --> C["Consumer processes"]
+    C -->|"complete: ack/remove"| X["Completed"]
+    W -->|"recover expired job"| R
 ```
 
-Quy trình minh họa:
+Illustrative workflow:
 
 ```redis
 RPUSH jobs:ready "job-001" "job-002"
@@ -465,29 +465,29 @@ LRANGE jobs:ready 0 -1
 LRANGE jobs:processing 0 -1
 ```
 
-Nếu producer dùng `RPUSH` (việc cũ ở trái), `LMOVE ... LEFT RIGHT` lấy việc cũ nhất ở đầu trái của hàng đợi chờ rồi đưa vào đầu phải của danh sách đang xử lý. Redis thực hiện việc lấy và đưa sang danh sách khác trong cùng một lệnh, tránh khoảng trống có thể gây mất phần tử giữa hai lệnh pop và push rời rạc.
+If the producer uses `RPUSH` (oldest job on the left), `LMOVE ... LEFT RIGHT` takes the oldest job from the left head of the waiting queue and inserts it at the right tail of the processing list. Redis performs the pop and push to the other list in a single command, avoiding the gap that could lose an element between two separate pop and push commands.
 
-Khi consumer hoàn thành nghiệp vụ và có bằng chứng đáng tin cậy, nó có thể xác nhận bằng thao tác quản lý danh sách đang xử lý, chẳng hạn `LREM jobs:processing 1 "job-001"` **nếu nội dung job là định danh duy nhất**, có quy tắc quản lý cạnh tranh và không có bản sao không phân biệt được. Trong hệ thống thật, khôi phục còn cần mốc lease/timeout, trạng thái xử lý, chống trùng và cơ chế đối soát.
+When the consumer finishes business processing and has reliable proof, it can acknowledge by managing the processing list, such as `LREM jobs:processing 1 "job-001"` **if the job content is a unique identifier**, with concurrency rules and no indistinguishable duplicates. In real systems, recovery also needs lease/timeout timestamps, processing state, deduplication, and reconciliation mechanisms.
 
-Chú ý:
+Notes:
 
-- `LMOVE` bảo vệ bước **di chuyển hai List**; nó không làm toàn bộ công việc bên ngoài Redis trở thành một transaction.
-- Nếu consumer hoàn tất tác động nghiệp vụ rồi chết trước khi xác nhận, job có thể được xử lý lại; cần idempotency.
-- Nếu consumer bị treo, job nằm lại ở `jobs:processing`; cần tiến trình kiểm tra và đưa về hàng đợi một cách có kiểm soát.
-- Nếu timeout xảy ra trước khi client nhận kết quả `LMOVE`, client cần đối soát trạng thái; retry bừa có thể di chuyển job tiếp theo.
-- Với Redis Cluster, hai khóa của `LMOVE` phải nằm **cùng hash slot**; có thể dùng quy ước khóa như `jobs:{tenant42}:ready` và `jobs:{tenant42}:processing`.
+- `LMOVE` protects the **two-List move** step; it does not turn all external work outside Redis into a single transaction.
+- If a consumer completes the business side effect and crashes before acknowledging, the job may be processed again; idempotency is required.
+- If a consumer hangs, the job remains in `jobs:processing`; a process is needed to inspect and return it to the queue in a controlled way.
+- If a timeout occurs before the client receives the `LMOVE` result, the client must reconcile state; blind retry could move the next job.
+- With Redis Cluster, both keys of `LMOVE` must reside in **the same hash slot**; you can use a key convention like `jobs:{tenant42}:ready` and `jobs:{tenant42}:processing`.
 
-Nếu muốn đồng thời **chờ** có job rồi di chuyển, có thể sử dụng:
+If you want to simultaneously **wait** for a job and move it, you can use:
 
 ```redis
 BLMOVE jobs:{tenant42}:ready jobs:{tenant42}:processing LEFT RIGHT 5
 ```
 
-Tham số `5` là thời gian chờ tối đa tính bằng giây. Đối với workflow cần consumer group, ID message, theo dõi pending và nhận lại thông điệp, **Redis Streams** thường cung cấp cơ chế phù hợp hơn việc tự xây hàng đợi đáng tin cậy chỉ từ List.
+The parameter `5` is the maximum wait time in seconds. For workflows requiring consumer groups, message IDs, pending tracking, and redelivery, **Redis Streams** generally provide a better-suited mechanism than building a reliable queue solely from Lists.
 
-## 13. TTL, bộ nhớ, Redis Cluster và giới hạn mô hình
+## 13. TTL, Memory, Redis Cluster, and Model Limitations
 
-### 13.1. TTL áp dụng cho **cả List**
+### 13.1. TTL applies to the **entire List**
 
 ```redis
 RPUSH demo:temporary "a" "b"
@@ -495,31 +495,31 @@ EXPIRE demo:temporary 600
 TTL demo:temporary
 ```
 
-Thời hạn ở đây thuộc về Redis key `demo:temporary`. Khi hết hạn, **toàn bộ List** không còn hợp lệ; Redis không tự đặt TTL 10 phút riêng cho `"a"` hoặc `"b"`.
+The expiration here belongs to the Redis key `demo:temporary`. When it expires, **the entire List** becomes invalid; Redis does not set separate 10-minute TTLs for `"a"` or `"b"`.
 
-Thêm hoặc bớt phần tử trong List còn tồn tại thường **giữ TTL** của khóa. Khi pop phần tử cuối cùng, List trở nên rỗng và khóa bị loại bỏ. Nếu chương trình cần vòng đời riêng cho từng job hoặc log entry, phải lưu timestamp/expiry trong payload và có cơ chế xử lý thích hợp, hoặc chọn cấu trúc dữ liệu khác.
+Adding or removing elements in an existing List normally **preserves** the key's TTL. When the last element is popped, the List becomes empty and the key is removed. If the program needs an individual lifecycle for each job or log entry, it must store a timestamp/expiry in the payload and handle it appropriately, or choose another data structure.
 
-### 13.2. Redis Cluster phân phối theo key
+### 13.2. Redis Cluster distributes by key
 
-Toàn bộ một Redis List nằm dưới **một Redis key**, vì vậy List thuộc một hash slot và được phục vụ bởi node đang sở hữu slot đó. Redis Cluster không tự chia phần tử của một List đơn lẻ ra nhiều shard.
+An entire Redis List resides under **a single Redis key**, so the List belongs to one hash slot and is served by the node owning that slot. Redis Cluster does not automatically split the elements of a single List across multiple shards.
 
-Nếu một queue có lưu lượng rất lớn, một key duy nhất có thể là điểm nóng. Có thể cần phân vùng theo tenant, nhóm công việc, hash tag hoặc thiết kế hàng đợi khác. Việc phân vùng đổi lại khiến thứ tự FIFO **toàn cục** không còn đơn giản; từng phân vùng có thể giữ thứ tự riêng của nó.
+If a queue has very high traffic, a single key can become a hotspot. You may need to partition by tenant, work group, hash tag, or another queue design. Partitioning in turn means **global** FIFO order is no longer simple; each partition can maintain its own order.
 
-### 13.3. Hiệu năng và kích thước phần tử
+### 13.3. Performance and element size
 
-Redis sử dụng tổ chức nội bộ tối ưu để thao tác ở hai đầu List; các phiên bản hiện đại sử dụng những cấu trúc như quicklist với các nút chứa dữ liệu được đóng gói. Chi tiết này có thể thay đổi theo phiên bản và cấu hình, nên ứng dụng nên dựa vào **hợp đồng lệnh và phép đo thực tế**.
+Redis uses an optimized internal organization for operations at both ends of a List; modern versions use structures such as quicklist with nodes holding packed data. These details can vary by version and configuration, so applications should rely on **command contracts and actual measurements**.
 
-Một số nguyên tắc:
+Some principles:
 
-- Giữ payload vừa phải; các phần tử rất lớn tăng chi phí mạng, bộ nhớ và thời gian serialize.
-- Tránh đọc toàn bộ queue lớn bằng `LRANGE 0 -1` chỉ để biết có việc; `LLEN` đủ để đếm, còn `LPOP`/`BLPOP` đủ để lấy việc.
-- Khi cần lịch sử giới hạn, sử dụng `LTRIM` thích hợp để không tăng bộ nhớ vô hạn.
-- Đặt chính sách `maxmemory` và eviction phù hợp. Redis có thể loại bỏ khóa theo chính sách bộ nhớ, vì vậy không nên tự mặc định một queue trong Redis là nguồn dữ liệu bền vững tuyệt đối.
-- Đánh giá replication/persistence, restart và failover nếu công việc không được phép mất.
+- Keep payloads moderate; very large elements increase network, memory, and serialization costs.
+- Avoid reading an entire large queue with `LRANGE 0 -1` just to check for work; `LLEN` suffices for counting, and `LPOP`/`BLPOP` suffices for fetching work.
+- When bounded history is needed, use `LTRIM` appropriately so memory does not grow unbounded.
+- Set appropriate `maxmemory` and eviction policies. Redis may evict keys based on memory policy, so do not assume an in-Redis queue is an unconditionally durable source of truth.
+- Evaluate replication/persistence, restarts, and failover if jobs must not be lost.
 
-## 14. Ví dụ với Java và Lettuce
+## 14. Example with Java and Lettuce
 
-Ví dụ dùng Lettuce và một Redis thử nghiệm chạy tại `localhost:6379`. Thư viện và cách quản lý connection phải được cấu hình phù hợp trong dự án thật.
+This example uses Lettuce and a test Redis running at `localhost:6379`. Library and connection management must be configured appropriately in a real project.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -535,7 +535,7 @@ public final class RedisListDemo {
             RedisCommands<String, String> redis = connection.sync();
             String key = "demo:java:list";
 
-            redis.del(key); // Chi dung cho key demo trong moi truong thu nghiem
+            redis.del(key); // Only for demo key in test environment
 
             Long length = redis.rpush(key, "task-1", "task-2", "task-3");
             List<String> snapshot = redis.lrange(key, 0, -1);
@@ -553,40 +553,40 @@ public final class RedisListDemo {
 }
 ```
 
-Ở đây:
+Here:
 
-1. `rpush` thêm các phần tử theo thứ tự nhập vào bên phải, thích hợp cho FIFO khi consumer dùng `lpop`.
-2. `lrange(key, 0, -1)` đọc toàn List, chỉ phù hợp ví dụ nhỏ; thực tế cần giới hạn đoạn.
-3. `lpop` xóa phần tử đã lấy, vì vậy kết quả `lrange` trước đó chỉ là một **snapshot tại thời điểm đọc**.
-4. `llen` trả số phần tử tại thời điểm Redis xử lý lệnh, không khóa danh sách để dành việc cho thread khác.
-5. Cấu hình ứng dụng thật cần xử lý timeout, reconnect, xác thực và TLS; không tạo RedisClient mới cho từng job.
+1. `rpush` adds elements in input order on the right, suitable for FIFO when the consumer uses `lpop`.
+2. `lrange(key, 0, -1)` reads the entire List, suitable only for small examples; in practice you must bound the range.
+3. `lpop` deletes the retrieved element, so the earlier `lrange` result is only a **snapshot at read time**.
+4. `llen` returns the element count at the time Redis processes the command, without locking the list to reserve work for another thread.
+5. Real application configuration must handle timeouts, reconnects, authentication, and TLS; do not create a new RedisClient per job.
 
-### 14.1. Viết consumer cần chú ý điều gì?
+### 14.1. What should you watch out for when writing a consumer?
 
-Nếu dùng `BLPOP` trong Java, chương trình thường phải quản lý connection chờ riêng, thời gian timeout phù hợp và vòng đời dừng worker. Không nên gọi blocking liên tục trên một connection dùng chung để phục vụ request nhạy cảm độ trễ. Trong trường hợp Redis không trả lời hoặc kết nối ngắt, xử lý ngoại lệ mà **không kết luận lệnh pop chắc chắn chưa chạy**.
+If using `BLPOP` in Java, the program typically must manage a dedicated waiting connection, an appropriate timeout, and a clean worker shutdown lifecycle. Do not continuously call blocking operations on a shared connection serving latency-sensitive requests. If Redis stops responding or the connection drops, handle the exception **without concluding that the pop command definitely did not run**.
 
-Khi job có giá trị nghiệp vụ, giữ job ID ổn định, lưu trạng thái xử lý có thể đối soát và chỉ thừa nhận “xử lý hoàn tất” khi tác động thực tế được xác nhận. Đây là điểm quan trọng hơn việc chọn một API List thuận tiện.
+When jobs have business value, keep stable job IDs, persist reconcilable processing state, and only mark "processing complete" once the actual side effect is confirmed. This is more important than choosing a convenient List API.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Dùng `LPUSH A B C` rồi kỳ vọng `[A,B,C]` | Thứ tự bị đảo | Nhớ mỗi giá trị đi vào đầu trái; dùng `RPUSH` nếu muốn giữ thứ tự đầu vào |
-| Dùng `RPUSH` và `RPOP` cho FIFO | Lấy phần tử mới nhất trước | Dùng hai đầu khác nhau: `RPUSH` + `LPOP` |
-| Gọi `LPOP` chỉ để “xem” | Phần tử bị xóa | Dùng `LINDEX` hoặc `LRANGE` |
-| Xem `LLEN > 0` như một bảo đảm sẽ pop được | Race condition với consumer khác | Pop và xử lý nil; dùng blocking khi cần chờ |
-| Cho rằng List tự loại trùng | Hai job cùng payload vẫn được thêm hai lần | Đặt request/job ID và kiểm soát trùng ở tầng nghiệp vụ |
-| Gọi `LRANGE 0 -1` cho List khổng lồ | Tốn mạng, CPU, bộ nhớ và latency | Chỉ đọc đoạn cần dùng, hoặc duyệt/thiết kế lại |
-| Gán TTL cho cả List nhưng tưởng mỗi phần tử có hạn riêng | Job mới cũng mất khi key hết hạn | Thiết kế expiry cấp phần tử ở lớp nghiệp vụ/cấu trúc phù hợp |
-| Retry `RPUSH` hoặc `LPOP` sau timeout không rõ kết quả | Job trùng hoặc pop nhầm job tiếp theo | Phân loại trạng thái không rõ, áp dụng idempotency/đối soát |
-| Dùng `BLPOP` như một hệ thống ack | Consumer chết làm mất job khỏi queue | Dùng processing list có khôi phục hoặc Streams |
-| Dùng một List duy nhất cho tải rất lớn trên Cluster | Một key tạo hotspot | Phân vùng hoặc chọn giải pháp hàng đợi phù hợp |
+| Using `LPUSH A B C` and expecting `[A,B,C]` | Order is reversed | Remember each value goes to the left head; use `RPUSH` to preserve input order |
+| Using `RPUSH` and `RPOP` for FIFO | Retrieves newest element first | Use opposite ends: `RPUSH` + `LPOP` |
+| Calling `LPOP` just to "peek" | Element is removed | Use `LINDEX` or `LRANGE` |
+| Treating `LLEN > 0` as a guarantee a pop will succeed | Race condition with other consumers | Pop and handle nil; use blocking when waiting is needed |
+| Assuming List automatically deduplicates | Two jobs with identical payload are still added twice | Assign request/job IDs and deduplicate at the business layer |
+| Calling `LRANGE 0 -1` on a huge List | Wastes network, CPU, memory, and latency | Read only the needed slice, or paginate/redesign |
+| Setting TTL on the entire List while thinking each element expires individually | New jobs also disappear when key expires | Design per-element expiry in the business layer or suitable structure |
+| Retrying `RPUSH` or `LPOP` after an ambiguous timeout | Duplicate job or accidentally popping the next job | Handle ambiguous states explicitly, apply idempotency/reconciliation |
+| Using `BLPOP` as an ack system | Consumer crash loses the job from the queue | Use a processing list with recovery or Streams |
+| Using a single List for very high load on Cluster | One key creates a hotspot | Partition or choose a suitable queueing solution |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài 1 — Dự đoán thứ tự push
+### Exercise 1 — Predict push order
 
-Cho danh sách ban đầu không tồn tại:
+Given a list that initially does not exist:
 
 ```redis
 LPUSH x A B
@@ -595,32 +595,32 @@ LPUSH x E
 LRANGE x 0 -1
 ```
 
-**Đáp án:** `[E, B, A, C, D]`.
+**Answer:** `[E, B, A, C, D]`.
 
-Giải thích: `LPUSH x A B` tạo `[B, A]`; `RPUSH x C D` tạo `[B, A, C, D]`; `LPUSH x E` đưa `E` lên đầu trái.
+Explanation: `LPUSH x A B` produces `[B, A]`; `RPUSH x C D` produces `[B, A, C, D]`; `LPUSH x E` puts `E` at the left head.
 
-### Bài 2 — Xác định mô hình FIFO hay LIFO
+### Exercise 2 — Identify FIFO or LIFO
 
-Một service gọi `LPUSH jobs j1` rồi `LPUSH jobs j2`, consumer gọi `LPOP jobs`. Consumer nhận việc nào trước?
+A service calls `LPUSH jobs j1` then `LPUSH jobs j2`, and the consumer calls `LPOP jobs`. Which job does the consumer receive first?
 
-**Đáp án:** `j2`. Đây là LIFO vì thêm và lấy cùng một đầu. Nếu muốn `j1` trước, có thể thay consumer bằng `RPOP` hoặc producer bằng `RPUSH`.
+**Answer:** `j2`. This is LIFO because both insertion and retrieval happen at the same end. To get `j1` first, either change the consumer to `RPOP` or the producer to `RPUSH`.
 
-### Bài 3 — Chỉ số âm và khoảng bao gồm
+### Exercise 3 — Negative indices and inclusive range
 
-Giả sử `LRANGE k 0 -1` trả `[a, b, c, d, e]`. Hãy xác định:
+Suppose `LRANGE k 0 -1` returns `[a, b, c, d, e]`. Determine:
 
 - `LINDEX k -1`.
 - `LRANGE k 1 3`.
 - `LRANGE k -3 -1`.
 - `LLEN k`.
 
-**Đáp án:** `e`; `[b,c,d]`; `[c,d,e]`; `5`.
+**Answer:** `e`; `[b,c,d]`; `[c,d,e]`; `5`.
 
-### Bài 4 — Giữ 3 mục gần nhất
+### Exercise 4 — Keep the 3 most recent items
 
-Ứng dụng thêm các sự kiện `m1`, `m2`, `m3`, `m4` theo thời gian. Hãy viết các lệnh giữ tối đa ba sự kiện mới nhất với `LPUSH`.
+An application adds events `m1`, `m2`, `m3`, `m4` over time. Write commands to keep at most the three newest events using `LPUSH`.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```redis
 LPUSH recent m1
@@ -634,38 +634,38 @@ LTRIM recent 0 2
 LRANGE recent 0 -1
 ```
 
-Kết quả là `[m4,m3,m2]`. Trong hệ thống nhiều producer, nên gom `LPUSH` và `LTRIM` theo cơ chế nguyên tử phù hợp.
+The result is `[m4,m3,m2]`. In a multi-producer system, bundle `LPUSH` and `LTRIM` using an appropriate atomic mechanism.
 
-### Bài 5 — Mất job sau pop
+### Exercise 5 — Job loss after pop
 
-Consumer nhận `job-1` bằng `BLPOP`, rồi tiến trình chết trước khi lưu kết quả vào database. Redis còn giữ `job-1` trong List chờ không?
+A consumer receives `job-1` via `BLPOP`, then the process crashes before saving the result to the database. Does Redis still keep `job-1` in the waiting List?
 
-**Đáp án:** Không. `BLPOP` lấy và xóa phần tử. Để khôi phục, cần xử lý theo mô hình processing/ack, hoặc cân nhắc Redis Streams và consumer group.
+**Answer:** No. `BLPOP` retrieves and removes the element. To recover, you need a processing/ack pattern, or consider Redis Streams and consumer groups.
 
-### Bài 6 — Nhiều consumer có bảo đảm hoàn tất theo FIFO?
+### Exercise 6 — Do multiple consumers guarantee FIFO completion?
 
-Consumer A pop `job-1`, consumer B pop `job-2` và B xử lý xong trước A. Điều này có vi phạm thứ tự pop của Redis không?
+Consumer A pops `job-1`, consumer B pops `job-2`, and B finishes processing before A. Does this violate Redis's pop order?
 
-**Đáp án:** Không. Redis duy trì thứ tự **lấy ra khỏi List**; thời điểm hoàn tất nghiệp vụ nằm bên ngoài thao tác pop và có thể khác nhau. Muốn kết quả hoàn tất theo thứ tự cần một cơ chế điều phối khác.
+**Answer:** No. Redis maintains the order of **popping from the List**; business completion time happens outside the pop operation and can differ. Ordering completion requires another coordination mechanism.
 
-### Bài 7 — TTL của List
+### Exercise 7 — TTL of a List
 
-Sau khi `RPUSH q A` và `EXPIRE q 60`, ứng dụng `RPUSH q B` ở giây thứ 30. Phần tử B có thêm 60 giây TTL riêng không?
+After `RPUSH q A` and `EXPIRE q 60`, the application runs `RPUSH q B` at second 30. Does element B get its own extra 60 seconds of TTL?
 
-**Đáp án:** Không. TTL thuộc khóa `q`, không thuộc phần tử. Thông thường `RPUSH` không gia hạn TTL, nên cả List hết hạn tại thời điểm đã đặt ban đầu nếu không có lệnh đổi hạn khác.
+**Answer:** No. TTL belongs to key `q`, not to elements. Normally `RPUSH` does not extend TTL, so the entire List expires at the originally set time unless another command modifies the expiration.
 
-## 17. Checklist trước khi dùng Redis List
+## 17. Checklist Before Using Redis List
 
-- [ ] Đã xác định rõ bên trái và bên phải, quy ước producer/consumer, FIFO hay LIFO.
-- [ ] Không nhầm `LPUSH` nhiều giá trị với thứ tự thêm bằng `RPUSH`.
-- [ ] Đã phân biệt thao tác đọc (`LINDEX`, `LRANGE`, `LLEN`) với thao tác lấy và xóa (`LPOP`, `RPOP`).
-- [ ] Đã hiểu chỉ số âm và `stop` của `LRANGE` là **bao gồm**.
-- [ ] Đã xác định List cho phép phần tử trùng; có job ID khi cần nhận diện công việc.
-- [ ] Đã giới hạn kích thước List hoặc có chính sách dọn phù hợp.
-- [ ] Không dùng `LLEN` rồi tự giả định phần tử sẽ còn trong các lệnh tiếp theo.
-- [ ] Với queue, đã xem xét khác biệt giữa polling, blocking và bảo đảm xử lý có xác nhận.
-- [ ] Đã xét tác động của timeout, retry, restart và failover đối với lệnh push/pop.
-- [ ] Đã hiểu TTL ở cấp **toàn List**, giới hạn một key/slot trong Redis Cluster và nguy cơ hotspot.
-- [ ] Nếu cần consumer group hoặc theo dõi pending message, đã đánh giá Redis Streams trước khi tự xây thêm logic.
+- [ ] Clearly defined left and right ends, producer/consumer convention, FIFO vs. LIFO.
+- [ ] Do not confuse `LPUSH` with multiple values with `RPUSH` insertion order.
+- [ ] Distinguished read operations (`LINDEX`, `LRANGE`, `LLEN`) from pop-and-remove operations (`LPOP`, `RPOP`).
+- [ ] Understood negative indices and that `stop` in `LRANGE` is **inclusive**.
+- [ ] Recognized that List allows duplicate elements; use job IDs when identifying work items.
+- [ ] Bounded List size or established an appropriate cleanup policy.
+- [ ] Avoided checking `LLEN` and assuming elements will still be there for subsequent commands.
+- [ ] For queues, evaluated differences between polling, blocking, and acknowledged processing guarantees.
+- [ ] Accounted for impacts of timeouts, retries, restarts, and failover on push/pop commands.
+- [ ] Understood **whole-List** TTL, single-key/slot constraint in Redis Cluster, and hotspot risks.
+- [ ] If consumer groups or pending message tracking are needed, evaluated Redis Streams before building custom logic.
 
-**Ghi nhớ:** Redis List là **một dãy có thứ tự, cho phép trùng lặp và thao tác nhanh ở hai đầu**. `LPUSH`/`RPUSH` quyết định đầu thêm phần tử; `LPOP`/`RPOP` quyết định đầu lấy ra. Từ bốn lệnh này có thể xây stack, queue và deque đơn giản. Khi mở rộng thành hệ thống xử lý công việc thực tế, cần thiết kế riêng tính bền vững, chống trùng, khôi phục lỗi và điều phối nhiều consumer.
+**Key takeaway:** A Redis List is **an ordered sequence that allows duplicates and supports fast operations at both ends**. `LPUSH`/`RPUSH` determine which end elements are added to; `LPOP`/`RPOP` determine which end they are popped from. From these four commands you can build simple stacks, queues, and deques. When scaling to a real job processing system, you must explicitly design durability, deduplication, failure recovery, and multi-consumer coordination.

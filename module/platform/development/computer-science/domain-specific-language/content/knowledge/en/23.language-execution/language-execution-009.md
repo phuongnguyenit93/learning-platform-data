@@ -1,37 +1,37 @@
-# Quan sát và ghi log
+# Observability and Logging
 
-## 1. Observability trong thực thi DSL
+## 1. Observability in DSL Execution
 
-Một DSL (*Domain-Specific Language*) thường được thực thi bởi interpreter, virtual machine, rule engine hoặc workflow runtime. Khi một chương trình DSL chạy, người vận hành cần biết nó đã đi qua những bước nào, vì sao một rule được chọn, dữ liệu nào dẫn đến kết quả, thời gian được tiêu thụ ở đâu và lỗi phát sinh tại vị trí nào.
+A DSL (*Domain-Specific Language*) is typically executed by an interpreter, virtual machine, rule engine, or workflow runtime. When a DSL program runs, operators need to know which steps it took, why a rule was selected, which data led to the result, where time was spent, and where errors occurred.
 
-**Quan sát hệ thống (*observability*)** là khả năng suy ra trạng thái và hành vi bên trong của hệ thống từ những tín hiệu mà hệ thống phát ra. Trong runtime DSL, observability giúp trả lời các câu hỏi như:
+**Observability** is the ability to infer the internal state and behavior of a system from the signals it emits. In a DSL runtime, observability helps answer questions such as:
 
-- Lần thực thi nào đang chạy và chạy trên phiên bản DSL nào?
-- Rule hoặc workflow step nào đã được đánh giá?
-- Điều kiện của rule cho kết quả true hay false?
-- Hành động nào đã được gọi và mất bao lâu?
-- Dữ liệu nào được đọc hoặc thay đổi?
-- Vì sao execution thất bại, bị retry, timeout hoặc bị hủy?
-- Một request chậm do parser, semantic evaluation, host service hay database?
-- Người dùng hoặc hệ thống nào đã thay đổi rule và triển khai phiên bản đó?
+- Which execution is running and on which DSL version?
+- Which rules or workflow steps were evaluated?
+- Did a rule's condition evaluate to true or false?
+- Which actions were invoked and how long did they take?
+- Which data was read or modified?
+- Why did an execution fail, retry, time out, or get cancelled?
+- Was a slow request caused by the parser, semantic evaluation, host service, or database?
+- Which user or system modified a rule and deployed that version?
 
-Ba tín hiệu thường được dùng là **logs, metrics và traces**:
+Three commonly used signals are **logs, metrics, and traces**:
 
-| Tín hiệu | Trả lời câu hỏi | Ví dụ trong DSL |
+| Signal | Question Answered | Example in DSL |
 |---|---|---|
-| Logs | Điều gì đã xảy ra tại một thời điểm? | Rule discount-rule được đánh giá và trả false |
-| Metrics | Hành vi thay đổi theo thời gian ra sao? | Số lần chạy, tỷ lệ lỗi, p95 execution duration |
-| Traces | Một request đi qua những thành phần nào? | API → DSL runtime → rule → inventory service |
+| Logs | What happened at a point in time? | Rule `discount-rule` evaluated and returned false |
+| Metrics | How does behavior change over time? | Run counts, error rates, p95 execution duration |
+| Traces | Which components did a request traverse? | API → DSL runtime → rule → inventory service |
 
-Ba tín hiệu bổ sung cho nhau. Log cung cấp sự kiện chi tiết, metric cho thấy xu hướng và mức độ, trace cho biết quan hệ thời gian giữa các bước trong một lần xử lý.
+The three signals complement one another. Logs provide detailed events, metrics reveal trends and magnitudes, and traces show timing relationships across steps within a single request.
 
-Quan sát và ghi log là một phần của thiết kế runtime. Nếu chỉ bổ sung log sau khi hệ thống gặp sự cố, có thể đã thiếu execution ID, source mapping hoặc thông tin phiên bản cần thiết để tái dựng hành vi.
+Observability and logging are part of runtime design. If logging is added only after an incident occurs, execution IDs, source mappings, or version info needed to reconstruct behavior may already be missing.
 
-## 2. Phân biệt log, metric, trace và audit
+## 2. Distinguishing Logs, Metrics, Traces, and Audits
 
-### 2.1. Log
+### 2.1. Logs
 
-Log là bản ghi một sự kiện hoặc trạng thái tại một thời điểm. Ví dụ:
+A log is a record of an event or state at a point in time. Example:
 
 ~~~json
 {
@@ -45,27 +45,27 @@ Log là bản ghi một sự kiện hoặc trạng thái tại một thời đi�
 }
 ~~~
 
-Log thường có timestamp, severity, event name, context và dữ liệu mô tả. Structured log lưu dữ liệu theo field để có thể lọc và truy vấn.
+Logs typically contain a timestamp, severity, event name, context, and descriptive data. Structured logs store data in fields so they can be filtered and queried.
 
-### 2.2. Metric
+### 2.2. Metrics
 
-Metric là số liệu được tổng hợp theo thời gian hoặc theo nhóm. Ví dụ:
+Metrics are numerical measurements aggregated over time or by group. Examples:
 
-- Số lần DSL execution mỗi phút.
-- Tỷ lệ execution thành công.
-- Số lỗi theo rule ID.
-- Thời gian đánh giá rule.
-- Số lần retry.
-- Độ dài queue.
-- Số execution đang hoạt động.
+- DSL executions per minute.
+- Execution success rate.
+- Error counts by rule ID.
+- Rule evaluation duration.
+- Retry counts.
+- Queue depth.
+- Active execution count.
 
-Metric thường được lưu dưới dạng time series. Không nên tạo metric label có giá trị thay đổi liên tục như execution ID hoặc user ID vì số lượng time series có thể tăng không giới hạn (*high cardinality*).
+Metrics are typically stored as time series. Metric labels should not use unboundedly varying values such as execution ID or user ID, because the number of time series can grow without bound (*high cardinality*).
 
-### 2.3. Trace
+### 2.3. Traces
 
-Trace biểu diễn hành trình của một request hoặc execution qua nhiều component. Trace gồm các span; mỗi span có thời gian bắt đầu, kết thúc, quan hệ cha-con và metadata.
+A trace represents the journey of a request or execution across multiple components. A trace consists of spans; each span has start and end times, parent-child relationships, and metadata.
 
-Ví dụ:
+Example:
 
 ~~~text
 HTTP request
@@ -76,41 +76,41 @@ HTTP request
        └── Evaluate rule: apply-discount
 ~~~
 
-Trace giúp nhận ra thời gian bị tiêu thụ ở đâu và một lỗi downstream ảnh hưởng đến execution nào.
+Traces help pinpoint where time is consumed and which executions are impacted by downstream failures.
 
-### 2.4. Audit record
+### 2.4. Audit Records
 
-Audit record ghi lại hành động quan trọng cần có khả năng truy cứu, ví dụ:
-- Ai tạo hoặc sửa rule.
-- Ai phê duyệt và triển khai phiên bản mới.
-- Phiên bản nào được kích hoạt hoặc rollback.
-- Ai thay đổi capability hoặc quyền.
-- Một hành động nghiệp vụ nhạy cảm được yêu cầu bởi execution nào.
+Audit records capture significant actions requiring accountability, such as:
+- Who created or edited a rule.
+- Who approved and deployed a new version.
+- Which version was activated or rolled back.
+- Who modified capabilities or permissions.
+- Which execution requested a sensitive business action.
 
-Audit phục vụ trách nhiệm giải trình và điều tra. Nó có yêu cầu về tính toàn vẹn, quyền truy cập và thời gian lưu khác với log vận hành thông thường.
+Auditing serves accountability and investigation. It carries different integrity, access-control, and retention requirements than ordinary operational logs.
 
-Không nên xem log thông thường là audit trail đáng tin cậy nếu log có thể bị sửa hoặc xóa mà không có kiểm soát.
+Ordinary logs should not be treated as a trustworthy audit trail if they can be modified or deleted without controls.
 
-## 3. Mục tiêu quan sát ở cấp DSL runtime
+## 3. Observability Goals at the DSL Runtime Level
 
-Runtime nên cung cấp đủ tín hiệu để người dùng và đội vận hành hiểu hành vi mà không phải đọc toàn bộ mã nguồn implementation.
+The runtime should emit enough signals for users and operations teams to understand behavior without reading the entire implementation source code.
 
-Các mục tiêu chính:
+Key goals:
 
-1. **Theo dõi vòng đời:** biết execution bắt đầu, kết thúc, thất bại, timeout hoặc bị hủy.
-2. **Giải thích quyết định:** biết rule nào được xét, điều kiện cho kết quả gì và nhánh nào được chọn.
-3. **Định vị lỗi:** liên kết exception với rule, expression, source file và line/column.
-4. **Đo hiệu năng:** phân biệt thời gian parse, evaluate, gọi host function và I/O.
-5. **Theo dõi side effect:** biết capability nào được gọi và kết quả ở mức được phép ghi nhận.
-6. **Hỗ trợ audit:** liên kết hành động quan trọng với actor, version và execution.
-7. **Phát hiện bất thường:** nhận biết error rate, timeout, retry hoặc resource usage tăng.
-8. **Tái lập sự cố:** lưu đủ metadata để hiểu lại điều kiện thực thi khi sự cố xảy ra.
+1. **Lifecycle tracking:** know when executions start, finish, fail, time out, or are cancelled.
+2. **Decision explanation:** know which rules were considered, what conditions produced, and which branches were taken.
+3. **Error localization:** link exceptions to rules, expressions, source files, and line/column numbers.
+4. **Performance measurement:** distinguish time spent parsing, evaluating, calling host functions, and doing I/O.
+5. **Side-effect tracking:** know which capabilities were called and their outcomes at a permitted recording level.
+6. **Audit support:** tie critical actions to actors, versions, and executions.
+7. **Anomaly detection:** recognize spikes in error rates, timeouts, retries, or resource usage.
+8. **Incident reproduction:** persist enough metadata to reconstruct execution conditions when incidents happen.
 
-Mức chi tiết nên phụ thuộc môi trường. Development có thể bật trace từng expression; production thường dùng log sự kiện và trace có chọn lọc để kiểm soát chi phí và dữ liệu.
+Detail level should depend on the environment. Development can enable per-expression tracing; production typically uses event logs and selective tracing to control cost and data volume.
 
-## 4. Vòng đời một lần thực thi
+## 4. Lifecycle of an Execution
 
-Một execution DSL có thể đi qua các trạng thái:
+A DSL execution can pass through these states:
 
 ~~~text
 CREATED
@@ -127,12 +127,12 @@ RUNNING
    v                    v
 SUCCEEDED             FAILED
    |
-   +----> CANCELLED (nếu bị hủy trong lúc chạy)
+   +----> CANCELLED (if cancelled while running)
 ~~~
 
-Tùy runtime, có thể có thêm trạng thái RETRYING, TIMED_OUT, REJECTED hoặc PARTIALLY_COMPLETED. Cần định nghĩa rõ trạng thái kết thúc và chuyển trạng thái hợp lệ.
+Depending on the runtime, states like `RETRYING`, `TIMED_OUT`, `REJECTED`, or `PARTIALLY_COMPLETED` may also exist. Terminal states and valid state transitions must be clearly defined.
 
-Một event log cho vòng đời:
+An event log for a lifecycle:
 
 ~~~json
 {"event":"execution.created","execution_id":"exec-7f31"}
@@ -140,79 +140,79 @@ Một event log cho vòng đời:
 {"event":"execution.succeeded","execution_id":"exec-7f31","duration_ms":18.7}
 ~~~
 
-Mỗi execution nên có định danh ổn định để liên kết các event. Nếu một request tạo nhiều child execution, cần thêm parent execution ID hoặc trace ID.
+Each execution needs a stable identifier to correlate events. If one request spawns multiple child executions, a parent execution ID or trace ID should be included.
 
 ### 4.1. Execution ID
 
-Execution ID nhận diện một lần chạy cụ thể. Không dùng tên rule làm execution ID vì cùng một rule có thể được chạy đồng thời nhiều lần.
+The execution ID identifies a specific run. Do not use a rule name as an execution ID because the same rule can run concurrently many times.
 
-ID có thể được tạo tại API gateway hoặc DSL runtime. Nó cần được truyền qua các component và xuất hiện trong log, trace và error report.
+The ID can be generated at the API gateway or DSL runtime. It must propagate across components and appear in logs, traces, and error reports.
 
-### 4.2. Trace ID và span ID
+### 4.2. Trace ID and Span ID
 
-Trace ID liên kết các span thuộc cùng một request phân tán. Span ID nhận diện một operation cụ thể. Execution ID là định danh miền DSL; Trace ID là định danh observability. Hai ID có thể được liên kết nhưng không nên mặc định là một.
+A Trace ID links spans belonging to the same distributed request. A Span ID identifies a specific operation. Execution ID is a DSL domain identifier; Trace ID is an observability identifier. The two IDs can be linked, though they should not be assumed identical by default.
 
-### 4.3. Parent-child execution
+### 4.3. Parent-Child Executions
 
-Một workflow có thể gọi sub-workflow hoặc rule khác. Khi đó:
-- Parent execution ID xác định execution gọi.
-- Child execution ID xác định execution con.
-- Trace parent span xác định quan hệ thời gian.
-- Rule/workflow version cho biết nội dung nào được thực thi.
+A workflow can invoke sub-workflows or other rules. In that case:
+- Parent execution ID identifies the calling execution.
+- Child execution ID identifies the child execution.
+- Trace parent span establishes timing relationships.
+- Rule/workflow version identifies which content ran.
 
-Điều này giúp phân biệt gọi lồng nhau với nhiều execution độc lập.
+This distinguishes nested calls from independent executions.
 
-## 5. Thiết kế event model cho DSL
+## 5. Designing an Event Model for a DSL
 
-Thay vì ghi log bằng câu văn tùy ý ở mọi nơi, runtime nên xác định một tập event có tên và schema ổn định.
+Rather than logging free-form sentences everywhere, the runtime should define a set of events with stable names and schemas.
 
-Một số event phổ biến:
+Common events:
 
-| Event | Khi phát | Field hữu ích |
+| Event | When Emitted | Useful Fields |
 |---|---|---|
-| execution.created | Tạo execution | execution_id, actor, request_id |
-| execution.started | Bắt đầu chạy | dsl_version, runtime_version |
-| execution.completed | Hoàn tất | status, duration_ms |
-| execution.failed | Thất bại | error_code, phase, source_location |
-| rule.matched | Pattern rule khớp | rule_id, match_count |
-| rule.evaluated | Điều kiện được đánh giá | rule_id, result, duration_ms |
-| step.started | Workflow step bắt đầu | step_id, attempt |
-| step.completed | Step hoàn tất | step_id, duration_ms |
-| capability.called | Gọi host capability | capability, duration_ms |
-| state.changed | State thay đổi | entity_type, changed_fields |
-| execution.cancelled | Execution bị hủy | reason, actor |
-| resource.limit_exceeded | Vượt giới hạn | limit_name, observed_value |
+| `execution.created` | Execution created | `execution_id`, `actor`, `request_id` |
+| `execution.started` | Execution starts | `dsl_version`, `runtime_version` |
+| `execution.completed` | Execution finishes | `status`, `duration_ms` |
+| `execution.failed` | Execution fails | `error_code`, `phase`, `source_location` |
+| `rule.matched` | Rule pattern matches | `rule_id`, `match_count` |
+| `rule.evaluated` | Condition evaluated | `rule_id`, `result`, `duration_ms` |
+| `step.started` | Workflow step starts | `step_id`, `attempt` |
+| `step.completed` | Step finishes | `step_id`, `duration_ms` |
+| `capability.called` | Host capability called | `capability`, `duration_ms` |
+| `state.changed` | State mutated | `entity_type`, `changed_fields` |
+| `execution.cancelled` | Execution cancelled | `reason`, `actor` |
+| `resource.limit_exceeded` | Limit exceeded | `limit_name`, `observed_value` |
 
-Tên event cần nhất quán giữa phiên bản runtime. Khi đổi schema, cần version hoặc chính sách tương thích để consumer không bị hỏng.
+Event names must stay consistent across runtime versions. When schemas change, versioning or compatibility policies are needed so consumers do not break.
 
-### 5.1. Event không đồng nghĩa với log line
+### 5.1. Events Are Not Synonymous with Log Lines
 
-Một event là dữ liệu có cấu trúc và ý nghĩa ổn định. Nó có thể được gửi đến logger, tracing system, message broker hoặc audit store. Một log line chỉ là một cách xuất event.
+An event is structured data with stable meaning. It can be sent to a logger, tracing system, message broker, or audit store. A log line is merely one representation of an event.
 
-Thiết kế event model trước giúp runtime có thể thay backend logging mà không thay đổi semantics của DSL.
+Designing the event model first lets the runtime swap logging backends without changing DSL semantics.
 
-### 5.2. Không ghi mọi node theo mặc định
+### 5.2. Do Not Log Every Node by Default
 
-AST có thể chứa hàng nghìn node. Ghi một log cho mọi node trong production có thể tạo lượng dữ liệu lớn, tăng latency và làm chi phí lưu trữ cao.
+An AST can contain thousands of nodes. Writing a log entry for every node in production generates massive data volume, raises latency, and inflates storage costs.
 
-Nên chọn mức instrumentation:
-- Execution-level events cho mọi lần chạy.
-- Rule/step events cho những phần có giá trị chẩn đoán.
-- Expression-level trace chỉ bật theo sampling, debug mode hoặc execution được chọn.
+Choose appropriate instrumentation levels:
+- Execution-level events for every run.
+- Rule/step events for diagnostically valuable points.
+- Expression-level traces enabled only via sampling, debug mode, or targeted executions.
 
-## 6. Structured logging
+## 6. Structured Logging
 
-### 6.1. Vì sao cần log có cấu trúc?
+### 6.1. Why Structured Logs?
 
-Log dạng văn bản:
+Plain-text logs:
 
 ~~~text
 Rule large-order evaluated true in 2.4ms for execution exec-7f31
 ~~~
 
-dễ đọc nhưng khó truy vấn ổn định. Nếu format thay đổi, parser log có thể thất bại.
+are readable but hard to query reliably. If formatting changes, log parsers can break.
 
-Structured log lưu field riêng:
+Structured logs store distinct fields:
 
 ~~~json
 {
@@ -224,81 +224,81 @@ Structured log lưu field riêng:
 }
 ~~~
 
-Có thể lọc theo rule ID, đếm kết quả true/false hoặc tổng hợp thời gian mà không phải phân tích câu văn.
+You can filter by rule ID, count true/false outcomes, or aggregate durations without parsing prose.
 
-### 6.2. Field chuẩn
+### 6.2. Standard Fields
 
-Một schema log runtime có thể gồm:
+A runtime log schema may include:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| timestamp | Thời điểm sự kiện |
-| level | Mức độ nghiêm trọng |
-| event | Tên event ổn định |
-| service | Service hoặc runtime phát event |
-| environment | dev, staging, production |
-| execution_id | Lần chạy DSL |
-| trace_id | Trace phân tán |
-| span_id | Span hiện tại |
-| parent_execution_id | Execution cha nếu có |
-| dsl_version | Phiên bản ngôn ngữ hoặc module |
-| rule_id | Rule đang được xử lý |
-| step_id | Workflow step |
-| source_uri | File hoặc resource nguồn |
-| source_range | Vị trí trong source |
-| duration_ms | Thời lượng |
-| status | Kết quả |
-| error_code | Mã lỗi ổn định |
+| `timestamp` | Time of event |
+| `level` | Severity level |
+| `event` | Stable event name |
+| `service` | Service or runtime emitting the event |
+| `environment` | `dev`, `staging`, `production` |
+| `execution_id` | DSL run |
+| `trace_id` | Distributed trace |
+| `span_id` | Current span |
+| `parent_execution_id` | Parent execution if any |
+| `dsl_version` | Language or module version |
+| `rule_id` | Rule being processed |
+| `step_id` | Workflow step |
+| `source_uri` | Source file or resource |
+| `source_range` | Location in source |
+| `duration_ms` | Duration |
+| `status` | Outcome |
+| `error_code` | Stable error code |
 
-Không phải event nào cũng cần mọi field. Schema nên yêu cầu field cốt lõi và cho phép field bổ sung có kiểm soát.
+Not every event needs every field. Schemas should require core fields and allow controlled optional fields.
 
-### 6.3. Context propagation
+### 6.3. Context Propagation
 
-Context gồm thông tin cần truyền xuyên qua các lời gọi:
+Context includes information that must propagate across calls:
 - Execution ID.
 - Trace/span context.
-- Tenant hoặc workspace ID ở dạng định danh được phép.
-- Actor hoặc service identity.
+- Tenant or workspace ID in an authorized identifier form.
+- Actor or service identity.
 - DSL version.
-- Deadline và cancellation signal.
+- Deadline and cancellation signal.
 
-Khi DSL gọi host function, context nên được truyền tự động hoặc qua API rõ ràng. Không nên yêu cầu mỗi helper tự tạo lại execution ID vì có thể làm đứt liên kết log.
+When the DSL calls host functions, context should propagate automatically or through an explicit API. Individual helpers should not regenerate execution IDs, which breaks log correlation.
 
 ### 6.4. Correlation ID
 
-Correlation ID giúp liên kết các log của một yêu cầu nghiệp vụ qua nhiều service. Nó có thể được nhận từ request header hoặc tạo tại biên hệ thống.
+A Correlation ID links logs of a business request across multiple services. It can be read from request headers or generated at the system edge.
 
-Cần xác thực và giới hạn độ dài của ID do client cung cấp. Không đưa trực tiếp chuỗi tùy ý vào log nếu chưa escape hoặc kiểm tra, vì có thể gây log injection.
+Client-supplied IDs must be validated and length-bounded. Do not insert arbitrary unescaped or unvalidated strings directly into logs, as that enables log injection.
 
-## 7. Log level và chính sách sử dụng
+## 7. Log Levels and Usage Policies
 
-Các mức thường gặp:
+Common levels:
 
-| Level | Dùng khi | Ví dụ |
+| Level | When Used | Example |
 |---|---|---|
-| TRACE | Chi tiết từng bước rất nhỏ | Giá trị trung gian của expression trong debug |
-| DEBUG | Thông tin phục vụ phát triển | Rule match và scope lookup |
-| INFO | Sự kiện vận hành bình thường | Execution hoàn tất |
-| WARN | Tình huống bất thường nhưng vẫn tiếp tục | Rule bị bỏ qua do optional field thiếu |
-| ERROR | Một operation thất bại | Execution thất bại vì capability timeout |
-| FATAL | Runtime không thể tiếp tục phục vụ | Runtime initialization thất bại nghiêm trọng |
+| `TRACE` | Very fine-grained step details | Intermediate expression values during debugging |
+| `DEBUG` | Development diagnostics | Rule matches and scope lookups |
+| `INFO` | Normal operational events | Execution completed |
+| `WARN` | Unusual situation that continues | Rule skipped due to missing optional field |
+| `ERROR` | An operation failed | Execution failed due to capability timeout |
+| `FATAL` | Runtime cannot continue serving | Critical runtime initialization failure |
 
-Không nên ghi mọi kết quả false của rule ở mức WARN. Điều kiện false có thể là hành vi bình thường của business rule. Level phản ánh mức độ bất thường hoặc cần hành động, không phải giá trị Boolean.
+Do not log every false rule evaluation at `WARN`. A false condition can be completely normal business rule behavior. Log levels reflect abnormality or actionability, not Boolean outcomes.
 
-Một chính sách hợp lý:
-- INFO cho vòng đời execution và các hành động quan trọng.
-- DEBUG cho quyết định rule và thông tin scope.
-- TRACE cho expression-level details.
-- WARN cho retry, fallback hoặc cấu hình thiếu có thể phục hồi.
-- ERROR cho execution hoặc operation thất bại.
+A sensible policy:
+- `INFO` for execution lifecycle and significant actions.
+- `DEBUG` for rule decisions and scope details.
+- `TRACE` for expression-level details.
+- `WARN` for retries, fallbacks, or recoverable missing configuration.
+- `ERROR` for failed executions or operations.
 
-Mức log có thể thay đổi theo môi trường, nhưng không nên thay đổi ngữ nghĩa của chương trình.
+Log levels can vary by environment, yet must never alter program semantics.
 
-## 8. Quan sát rule engine
+## 8. Observing Rule Engines
 
-Rule engine cần giải thích vì sao rule được chọn hoặc không được chọn.
+A rule engine needs to explain why a rule was selected or not selected.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "eligible-customer" {
@@ -307,26 +307,26 @@ rule "eligible-customer" {
 }
 ~~~
 
-Một trace chi tiết có thể ghi:
-- Rule ID và version.
-- Thời điểm bắt đầu đánh giá.
-- Kết quả của từng predicate nếu debug được bật.
-- Kết quả tổng hợp của điều kiện.
-- Action được gọi hoặc bị bỏ qua.
-- Thời gian đánh giá.
-- Diagnostic nếu biểu thức thất bại.
+A detailed trace can record:
+- Rule ID and version.
+- Evaluation start time.
+- Outcome of each predicate when debug is enabled.
+- Combined condition outcome.
+- Whether the action was invoked or skipped.
+- Evaluation duration.
+- Diagnostics if an expression fails.
 
-### 8.1. Rule matched và rule fired
+### 8.1. Rule Matched vs. Rule Fired
 
-Hai khái niệm cần phân biệt:
-- **Matched:** pattern hoặc điều kiện tìm kiếm dữ liệu thỏa điều kiện để rule được xem xét.
-- **Fired:** action của rule thực sự được thực thi.
+Two concepts must be distinguished:
+- **Matched:** the pattern or lookup condition matched data so the rule is considered.
+- **Fired:** the rule's action actually executed.
 
-Một rule có thể matched nhưng không fired do guard false, priority, conflict resolution hoặc chính sách salience. Log nên thể hiện giai đoạn cụ thể để người vận hành hiểu vì sao action không chạy.
+A rule may match without firing due to a false guard, priority, conflict resolution, or salience policies. Logs should indicate the specific stage so operators understand why the action did not run.
 
-### 8.2. Giải thích điều kiện
+### 8.2. Explaining Conditions
 
-Có thể cung cấp execution explanation:
+An execution explanation can be provided:
 
 ~~~text
 Rule: eligible-customer
@@ -336,30 +336,30 @@ overall condition = false
 action = skipped
 ~~~
 
-Explanation này hữu ích khi debug rule nghiệp vụ. Tuy nhiên, giá trị dữ liệu có thể nhạy cảm; production nên ưu tiên ghi kết quả và field name, chỉ hiển thị giá trị khi được phép.
+This explanation helps debug business rules. However, data values can be sensitive; production should prefer recording outcomes and field names, displaying raw values only when authorized.
 
-### 8.3. Priority và conflict resolution
+### 8.3. Priority and Conflict Resolution
 
-Nếu nhiều rule cùng match, engine có thể chọn theo priority hoặc conflict set. Event nên ghi:
-- Rule candidates.
-- Rule được chọn.
-- Lý do rule khác bị trì hoãn hoặc bỏ qua.
-- Thứ tự thực thi nếu có ý nghĩa.
+If multiple rules match simultaneously, the engine may select by priority or conflict set. Events should record:
+- Candidate rules.
+- Selected rule.
+- Reason other rules were deferred or skipped.
+- Execution order if meaningful.
 
-Không cần ghi toàn bộ candidate set ở mọi execution nếu khối lượng lớn. Có thể bật trace chi tiết cho execution được điều tra.
+There is no need to log the entire candidate set on every execution under high volume. Detailed tracing can be enabled selectively for executions under investigation.
 
-## 9. Quan sát workflow và state machine
+## 9. Observing Workflows and State Machines
 
-Workflow có nhiều step, transition và trạng thái. Các event cần cho biết:
-- Step nào bắt đầu.
-- Step nào hoàn thành.
-- Transition nào được chọn.
-- Retry lần thứ mấy.
+Workflows have multiple steps, transitions, and states. Events should reveal:
+- Which step started.
+- Which step completed.
+- Which transition was taken.
+- Retry attempt number.
 - Timeout deadline.
-- Compensation nào được gọi.
-- Workflow đang ở trạng thái nào.
+- Which compensation was called.
+- Which state the workflow is currently in.
 
-Ví dụ log:
+Log example:
 
 ~~~json
 {"event":"step.started","execution_id":"exec-91","step_id":"reserve-stock","attempt":1}
@@ -369,80 +369,80 @@ Ví dụ log:
 {"event":"step.started","execution_id":"exec-91","step_id":"release-stock","attempt":1,"kind":"COMPENSATION"}
 ~~~
 
-### 9.1. Retry
+### 9.1. Retries
 
-Khi retry, cần phân biệt:
-- Một execution duy nhất với nhiều attempt.
-- Một step có nhiều attempt.
-- Một retry mới tạo execution ID mới hay giữ ID cũ.
+During retries, distinguish:
+- A single execution with multiple attempts.
+- A single step with multiple attempts.
+- Whether a retry creates a new execution ID or keeps the old ID.
 
-Thông thường có thể giữ execution ID và tăng attempt number, đồng thời tạo span mới cho từng attempt. Điều này giúp tính tỷ lệ retry và thời gian tổng.
+Typically, one retains the execution ID, increments the attempt number, and opens a new span per attempt. This enables calculating retry rates and total durations.
 
-### 9.2. Timeout và cancellation
+### 9.2. Timeouts and Cancellation
 
-Timeout và cancellation là hai nguyên nhân khác nhau:
-- Timeout: deadline đã hết.
-- Cancellation: actor hoặc parent execution yêu cầu dừng.
+Timeouts and cancellations are different causes:
+- Timeout: the deadline expired.
+- Cancellation: an actor or parent execution requested stopping.
 
-Log nên có reason, deadline, actor hoặc parent signal nếu có. Không nên chỉ ghi chung là execution failed.
+Logs should include reason, deadline, actor, or parent signal if available. Do not log everything generically as "execution failed".
 
-### 9.3. Durable workflow
+### 9.3. Durable Workflows
 
-Workflow có thể chạy trong nhiều giờ hoặc nhiều ngày. Không nên giữ một span mở liên tục trong toàn bộ thời gian nếu tracing backend có giới hạn. Có thể tạo span theo từng segment, lưu execution state và liên kết bằng trace ID hoặc workflow ID.
+A workflow can run for hours or days. Do not keep a single span open continuously for the entire duration if the tracing backend imposes limits. Create spans per execution segment, persist execution state, and correlate via Trace ID or Workflow ID.
 
-## 10. Đo hiệu năng bằng metrics
+## 10. Measuring Performance with Metrics
 
-### 10.1. Các metric cốt lõi
+### 10.1. Core Metrics
 
-| Metric | Loại thường dùng | Ý nghĩa |
+| Metric | Typical Type | Meaning |
 |---|---|---|
-| dsl_executions_total | Counter | Tổng số execution |
-| dsl_execution_failures_total | Counter | Tổng số execution thất bại |
-| dsl_execution_duration_seconds | Histogram | Phân bố thời gian chạy |
-| dsl_rule_evaluations_total | Counter | Số lần đánh giá rule |
-| dsl_rule_duration_seconds | Histogram | Thời gian đánh giá rule |
-| dsl_step_retries_total | Counter | Số lần retry step |
-| dsl_active_executions | Gauge | Số execution đang chạy |
-| dsl_queue_depth | Gauge | Số execution chờ |
-| dsl_capability_calls_total | Counter | Số lần gọi capability |
-| dsl_resource_limit_hits_total | Counter | Số lần chạm giới hạn |
+| `dsl_executions_total` | Counter | Total number of executions |
+| `dsl_execution_failures_total` | Counter | Total number of failed executions |
+| `dsl_execution_duration_seconds` | Histogram | Distribution of run durations |
+| `dsl_rule_evaluations_total` | Counter | Number of rule evaluations |
+| `dsl_rule_duration_seconds` | Histogram | Rule evaluation duration |
+| `dsl_step_retries_total` | Counter | Number of step retries |
+| `dsl_active_executions` | Gauge | Currently running executions |
+| `dsl_queue_depth` | Gauge | Queued executions |
+| `dsl_capability_calls_total` | Counter | Number of capability invocations |
+| `dsl_resource_limit_hits_total` | Counter | Number of resource limit hits |
 
-Metric cần có đơn vị và semantics rõ. Ví dụ duration dùng seconds trong hệ thống metrics để dễ kết hợp và tổng hợp.
+Metrics need clear units and semantics. For example, durations use seconds in metrics systems for easy aggregation and consistency.
 
-### 10.2. Counter, gauge và histogram
+### 10.2. Counters, Gauges, and Histograms
 
-- **Counter:** chỉ tăng, ví dụ số execution hoàn tất.
-- **Gauge:** có thể tăng hoặc giảm, ví dụ số execution đang hoạt động.
-- **Histogram:** ghi phân bố quan sát, ví dụ execution duration.
+- **Counter:** monotonically increasing, e.g., completed execution count.
+- **Gauge:** can go up or down, e.g., active execution count.
+- **Histogram:** records observation distributions, e.g., execution duration.
 
-Histogram cho phép tính percentile như p50, p95 và p99 tùy hệ thống. Trung bình có thể che khuất các execution rất chậm, vì vậy cần theo dõi tail latency.
+Histograms allow computing percentiles like p50, p95, and p99 depending on the system. Averages can hide very slow executions, so tail latency must be monitored.
 
 ### 10.3. Cardinality
 
-Metric label nên dùng các giá trị có tập hữu hạn hoặc được kiểm soát:
+Metric labels should use bounded or controlled sets of values:
 - Environment.
 - Runtime version.
 - Result status.
 - Rule group.
 - Error category.
 
-Tránh dùng execution ID, trace ID, raw user ID hoặc giá trị input làm label. Các giá trị này phù hợp hơn trong logs hoặc traces có kiểm soát.
+Avoid using execution ID, trace ID, raw user ID, or input values as labels. Those belong in controlled logs or traces.
 
-### 10.4. SLO và alert
+### 10.4. SLOs and Alerts
 
-Một SLO có thể quy định:
-- 99.9% execution hoàn tất thành công trong khoảng thời gian xác định.
-- p95 duration dưới một ngưỡng.
-- Tỷ lệ timeout dưới giới hạn.
-- Queue delay không vượt quá thời gian cho phép.
+An SLO may specify:
+- 99.9% of executions complete successfully within a defined window.
+- p95 duration stays below a threshold.
+- Timeout rate remains below a limit.
+- Queue delay does not exceed an allowable duration.
 
-Alert nên gắn với hành động vận hành cụ thể. Alert theo từng lỗi đơn lẻ có thể gây nhiễu; nên dùng tỷ lệ, cửa sổ thời gian và mức ảnh hưởng.
+Alerts should tie to concrete operational actions. Alerting on every single failure causes noise; use rates, time windows, and impact thresholds.
 
-## 11. Distributed tracing và host capability
+## 11. Distributed Tracing and Host Capabilities
 
-DSL runtime thường gọi service hoặc API của ứng dụng chủ. Trace giúp liên kết thời gian xử lý trong DSL với thời gian xử lý ở service ngoài.
+DSL runtimes often call host application services or APIs. Tracing connects processing time inside the DSL with time spent in external services.
 
-Ví dụ:
+Example:
 
 ~~~text
 HTTP /orders
@@ -454,29 +454,29 @@ HTTP /orders
             └── HTTP payment service
 ~~~
 
-### 11.1. Span boundaries
+### 11.1. Span Boundaries
 
-Nên tạo span cho operation có ý nghĩa:
-- Toàn bộ DSL execution.
-- Mỗi workflow step quan trọng.
-- Mỗi capability call.
-- Các thao tác I/O hoặc truy vấn có thời gian đáng kể.
+Create spans for meaningful operations:
+- The overall DSL execution.
+- Each significant workflow step.
+- Each capability call.
+- Significant I/O or query operations.
 
-Không nhất thiết tạo span cho mọi arithmetic expression vì overhead và số span có thể rất lớn.
+It is unnecessary to create spans for every arithmetic expression because overhead and span counts can become huge.
 
-### 11.2. Context propagation qua capability
+### 11.2. Context Propagation Across Capabilities
 
-Khi runtime gọi capability, truyền trace context đến client library để downstream service tiếp tục cùng trace. Nếu không truyền context, trace bị tách thành nhiều phần không liên hệ.
+When the runtime invokes a capability, pass trace context to the client library so downstream services continue the same trace. Without context propagation, traces fragment into unrelated pieces.
 
-### 11.3. Exception và span status
+### 11.3. Exceptions and Span Status
 
-Khi operation thất bại, span cần ghi status/error theo convention của tracing system. Cần giữ error code ổn định và tránh đưa toàn bộ payload nhạy cảm vào exception event.
+When an operation fails, the span must record status/error per tracing system conventions. Keep error codes stable and avoid placing full sensitive payloads into exception events.
 
-## 12. Source mapping và execution explanation
+## 12. Source Mapping and Execution Explanations
 
-Một runtime hữu ích cần liên kết execution data với vị trí trong DSL source.
+A useful runtime connects execution data back to locations in DSL source.
 
-Ví dụ:
+Example:
 
 ~~~text
 rules/pricing.dsl:18:9
@@ -485,24 +485,24 @@ when order.total >= threshold
      ^^^^^^^^^^^^^^^^^^^^^^^^^
 ~~~
 
-### 12.1. Source span
+### 12.1. Source Spans
 
-AST node nên giữ:
-- Source URI hoặc file ID.
+AST nodes should retain:
+- Source URI or file ID.
 - Start offset.
 - End offset.
-- Line và column.
-- Có thể có mapping về macro hoặc generated source.
+- Line and column.
+- Optional mappings back to macros or generated source.
 
-Khi interpreter đánh giá node, runtime có thể đính source span vào event hoặc diagnostic.
+When the interpreter evaluates a node, the runtime can attach the source span to events or diagnostics.
 
-### 12.2. Compiled artifact
+### 12.2. Compiled Artifacts
 
-Nếu DSL được compile sang bytecode hoặc native code, cần debug metadata ánh xạ instruction về source node. Nếu optimizer gộp hoặc loại bỏ node, mapping có thể là nhiều-một hoặc không có vị trí trực tiếp.
+If the DSL compiles to bytecode or native code, debug metadata is needed to map instructions back to source nodes. If an optimizer merges or eliminates nodes, mappings may be many-to-one or lack a direct single position.
 
 ### 12.3. Explain API
 
-Runtime có thể cung cấp API trả explanation có cấu trúc:
+The runtime can expose an API returning structured explanations:
 
 ~~~json
 {
@@ -519,13 +519,13 @@ Runtime có thể cung cấp API trả explanation có cấu trúc:
 }
 ~~~
 
-Explain API hữu ích cho UI quản trị và hỗ trợ khách hàng. Nó nên tách khỏi raw debug log để có schema ổn định và kiểm soát quyền truy cập.
+An Explain API is valuable for admin UIs and customer support. It should be separated from raw debug logs to maintain a stable schema and access control.
 
-## 13. Ghi log lỗi và exception
+## 13. Logging Errors and Exceptions
 
-### 13.1. Error categories
+### 13.1. Error Categories
 
-Nên phân loại lỗi theo giai đoạn:
+Categorize errors by phase:
 - Parse error.
 - Semantic validation error.
 - Type error.
@@ -536,11 +536,11 @@ Nên phân loại lỗi theo giai đoạn:
 - Resource limit exceeded.
 - Internal runtime failure.
 
-Mã lỗi nên ổn định qua các phiên bản để dashboard và automation có thể phân loại.
+Error codes should remain stable across versions so dashboards and automation can classify them.
 
-### 13.2. Diagnostic fields
+### 13.2. Diagnostic Fields
 
-Một error event có thể gồm:
+An error event may include:
 
 ~~~json
 {
@@ -556,143 +556,143 @@ Một error event có thể gồm:
 }
 ~~~
 
-Không nhất thiết log stack trace đầy đủ ở mọi nơi. Stack trace có thể chứa thông tin nội bộ, đường dẫn file hoặc dữ liệu nhạy cảm. Nên lưu exception detail ở nơi được kiểm soát và log reference ID.
+Full stack traces need not be logged everywhere. Stack traces can leak internal details, file paths, or sensitive data. Store detailed exceptions in a controlled location and log a reference ID.
 
-### 13.3. Root cause và cascading errors
+### 13.3. Root Causes and Cascading Errors
 
-Một capability timeout có thể làm step thất bại, workflow thất bại và request trả lỗi. Nếu log mỗi lớp như một lỗi độc lập, dashboard có thể đếm một sự cố thành nhiều lỗi.
+A capability timeout can fail a step, fail a workflow, and cause a request to return an error. If every layer logs independently as an unrelated error, dashboards may count one incident as many errors.
 
-Nên liên kết cause chain:
+Link the cause chain:
 - Root error code.
 - Parent operation.
 - Child span.
 - Retry attempt.
 - Final execution status.
 
-Có thể ghi một event error gốc và các event trạng thái cấp cao hơn tham chiếu cùng cause ID.
+One root error event can be logged alongside higher-level status events referencing the same cause ID.
 
-### 13.4. Retryable và non-retryable
+### 13.4. Retryable vs. Non-Retryable
 
-Error event nên cho biết có thể retry hay không theo chính sách runtime. Tuy nhiên, retry cần xét idempotency và side effect. Một payment capture đã thành công ở phía provider nhưng response bị timeout có thể không an toàn nếu gọi lại mà không có idempotency key.
+Error events should indicate whether retrying is permitted by runtime policy. However, retries must account for idempotency and side effects. A payment capture that succeeded on the provider side before the response timed out may be unsafe to call again without an idempotency key.
 
-## 14. Privacy và bảo vệ dữ liệu trong log
+## 14. Privacy and Data Protection in Logs
 
-Log có thể vô tình lưu dữ liệu cá nhân, bí mật hoặc thông tin nghiệp vụ nhạy cảm. Observability cần được thiết kế theo nguyên tắc tối thiểu dữ liệu.
+Logs can inadvertently store personal data, secrets, or sensitive business information. Observability must follow data minimization principles.
 
-### 14.1. Data minimization
+### 14.1. Data Minimization
 
-Chỉ ghi những field cần thiết để vận hành và điều tra. Ví dụ:
-- Ghi customer reference đã được token hóa thay vì email hoặc số điện thoại.
-- Ghi số lượng item thay vì toàn bộ danh sách sản phẩm.
-- Ghi kết quả predicate thay vì toàn bộ object input.
-- Ghi capability name và status thay vì request body.
+Log only the fields needed for operations and investigation. Examples:
+- Log a tokenized customer reference instead of email or phone number.
+- Log item count instead of the entire product list.
+- Log predicate outcomes instead of the entire input object.
+- Log capability name and status instead of request bodies.
 
-### 14.2. Redaction và masking
+### 14.2. Redaction and Masking
 
-Có thể dùng schema-aware redaction:
-- Ẩn password, token và API key.
-- Mask một phần email hoặc số tài khoản nếu thực sự cần nhận diện.
-- Loại bỏ header xác thực.
-- Chặn các field được phân loại secret.
-- Escape newline và control characters để tránh log injection.
+Schema-aware redaction can be applied:
+- Hide passwords, tokens, and API keys.
+- Partially mask emails or account numbers if identification is genuinely required.
+- Strip authentication headers.
+- Block fields classified as secret.
+- Escape newlines and control characters to prevent log injection.
 
-Redaction nên được thực hiện trước khi dữ liệu được gửi ra backend log, không chỉ ở dashboard.
+Redaction should happen before data leaves for the log backend, not merely in the dashboard UI.
 
-### 14.3. Access control
+### 14.3. Access Control
 
-Phân quyền theo vai trò:
-- Operator xem execution status và metric.
-- Developer xem diagnostics và source mapping.
-- Security/audit role xem audit record.
-- Người dùng tenant chỉ xem execution thuộc tenant được phép.
+Enforce role-based access:
+- Operators view execution statuses and metrics.
+- Developers view diagnostics and source mappings.
+- Security/audit roles view audit records.
+- Tenant users view only executions belonging to authorized tenants.
 
-Không nên giả định mọi người có quyền xem log đều có quyền xem source DSL hoặc dữ liệu context.
+Do not assume everyone permitted to view logs is permitted to view DSL source or context data.
 
-### 14.4. Retention và deletion
+### 14.4. Retention and Deletion
 
-Quy định:
-- Thời gian lưu log vận hành.
-- Thời gian lưu audit record.
-- Cách xóa hoặc ẩn dữ liệu theo yêu cầu hợp lệ.
-- Cách xử lý bản sao trong backup và archive.
-- Cách giữ trace link khi dữ liệu chi tiết đã hết hạn.
+Specify:
+- Operational log retention duration.
+- Audit record retention duration.
+- How to delete or anonymize data upon valid request.
+- How copies in backups and archives are handled.
+- How trace links are preserved after detailed data expires.
 
-Retention nên phù hợp mục đích và chính sách dữ liệu của hệ thống.
+Retention should match system purpose and data governance policies.
 
-## 15. Log injection và dữ liệu không tin cậy
+## 15. Log Injection and Untrusted Data
 
-DSL source, identifier, string literal và input context có thể do người dùng cung cấp. Nếu nối trực tiếp vào log text, ký tự newline hoặc escape có thể giả mạo log entry.
+DSL source, identifiers, string literals, and input contexts can be user-supplied. If concatenated directly into log text, newline or escape characters can forge log entries.
 
-Ví dụ một identifier hoặc string chứa newline có thể tạo dòng log giả nếu logger không encode đúng.
+For example, an identifier or string containing a newline can inject a fake log line if the logger does not encode it properly.
 
-Biện pháp:
-- Dùng structured logging thay vì nối chuỗi.
+Mitigations:
+- Use structured logging instead of string concatenation.
 - Escape control characters.
-- Giới hạn độ dài field.
-- Chuẩn hóa encoding.
-- Không đưa raw source vào log mặc định.
-- Kiểm tra dữ liệu do client cung cấp trước khi dùng làm correlation ID hoặc label.
-- Không cho phép source text ghi đè field hệ thống như severity hoặc timestamp.
+- Cap field lengths.
+- Normalize encoding.
+- Omit raw source from logs by default.
+- Validate client-supplied data before using it as a correlation ID or label.
+- Prevent source text from overwriting system fields like severity or timestamp.
 
-Log backend cũng cần giới hạn quyền ghi và chống giả mạo khi audit yêu cầu tính toàn vẹn.
+The log backend also needs write restrictions and tamper resistance when audits require integrity.
 
-## 16. Sampling và kiểm soát chi phí
+## 16. Sampling and Cost Control
 
-Trace và debug log chi tiết có thể tạo lượng dữ liệu lớn.
+Detailed traces and debug logs can produce large volumes of data.
 
-### 16.1. Head-based sampling
+### 16.1. Head-Based Sampling
 
-Quyết định sampling được đưa ra ở đầu trace. Ví dụ chỉ lấy một tỷ lệ nhỏ request thành công, nhưng luôn lấy request có điều kiện ưu tiên được xác định từ trước.
+Sampling decisions are made at the start of a trace. For instance, capture a small fraction of successful requests, while always capturing requests matching predefined priority criteria.
 
-Ưu điểm là đơn giản và giảm chi phí sớm. Hạn chế là chưa biết request có lỗi trước khi quyết định.
+The advantage is simplicity and early cost reduction. The limitation is not knowing whether a request will fail before deciding.
 
-### 16.2. Tail-based sampling
+### 16.2. Tail-Based Sampling
 
-Quyết định sau khi trace đã có đủ dữ liệu. Có thể ưu tiên:
-- Trace có error.
-- Trace vượt latency threshold.
-- Trace có retry nhiều lần.
-- Trace thuộc nhóm điều tra.
+Decisions are made after the trace has complete data. Priority can favor:
+- Traces with errors.
+- Traces exceeding latency thresholds.
+- Traces with multiple retries.
+- Traces belonging to an investigation group.
 
-Cách này hữu ích nhưng cần buffer và tài nguyên để giữ trace trước khi quyết định.
+This is effective, though it requires buffering and resources to hold traces until the decision is made.
 
-### 16.3. Log sampling
+### 16.3. Log Sampling
 
-Có thể sample các event lặp lại có tần suất cao, nhưng cần giữ:
+High-frequency repetitive events can be sampled, while retaining:
 - Error events.
-- State transitions quan trọng.
+- Important state transitions.
 - Audit records.
-- Event đánh dấu giới hạn tài nguyên.
-- Một số mẫu success để có baseline.
+- Resource-limit events.
+- A sample of successes as a baseline.
 
-Audit record không nên bị loại ngẫu nhiên bởi sampling nếu chính sách yêu cầu ghi đầy đủ.
+Audit records must never be randomly dropped by sampling if policy requires complete recording.
 
-### 16.4. Dynamic verbosity
+### 16.4. Dynamic Verbosity
 
-Runtime có thể cho phép bật debug theo:
-- Một execution ID.
-- Một rule ID.
-- Một tenant đã được phê duyệt.
-- Một khoảng thời gian ngắn.
-- Một request điều tra.
+The runtime can allow enabling debug logging for:
+- A specific execution ID.
+- A specific rule ID.
+- An approved tenant.
+- A short time window.
+- An investigation request.
 
-Cần có thời hạn tự tắt và giới hạn quyền để tránh vô tình bật trace chi tiết trên toàn hệ thống.
+Auto-expiration timeouts and permission limits are required to avoid accidentally leaving verbose tracing enabled system-wide.
 
-## 17. Tách log vận hành, debug và audit
+## 17. Separating Operational Logs, Debug Traces, and Audits
 
-Ba luồng dữ liệu có mục tiêu khác nhau:
+These three data streams serve distinct purposes:
 
-| Loại | Mục tiêu | Đặc tính |
+| Kind | Goal | Characteristics |
 |---|---|---|
-| Operational logs | Vận hành và xử lý sự cố | Có thể sample, retention ngắn hơn |
-| Debug traces | Phân tích chi tiết execution | Có thể rất lớn, bật có chọn lọc |
-| Audit records | Trách nhiệm giải trình | Toàn vẹn, kiểm soát quyền, retention theo chính sách |
+| Operational logs | Operations and incident handling | Can be sampled, shorter retention |
+| Debug traces | Detailed execution analysis | Can be very large, enabled selectively |
+| Audit records | Accountability | Integrity-protected, access-controlled, policy-governed retention |
 
-Không nên dùng cùng một storage policy cho cả ba. Audit có thể cần append-only hoặc integrity protection; debug trace có thể chỉ giữ trong thời gian ngắn.
+Do not apply the same storage policy to all three. Audits may need append-only storage or integrity protection; debug traces may only need short retention.
 
-## 18. Ví dụ: structured logging cho DSL runtime
+## 18. Example: Structured Logging for a DSL Runtime
 
-Một interface khái niệm:
+A conceptual interface:
 
 ~~~java
 interface DslObserver {
@@ -703,7 +703,7 @@ interface DslObserver {
 }
 ~~~
 
-Runtime phát event:
+The runtime emits events:
 
 ~~~java
 observer.onExecutionStarted(context);
@@ -727,33 +727,33 @@ try {
 }
 ~~~
 
-Đây là mã minh họa. Observer nên không làm thay đổi kết quả DSL. Nếu backend log bị lỗi, runtime cần chính sách rõ: bỏ event, buffer, retry có giới hạn hay fail execution. Thông thường, lỗi ghi log không nên làm thay đổi semantics nghiệp vụ, trừ khi event đó là audit bắt buộc và hệ thống chủ ý dùng fail-closed.
+This is illustrative code. The observer must not alter DSL outcomes. If the log backend fails, the runtime needs a clear policy: drop the event, buffer, bounded retry, or fail the execution. Normally, logging failures should not change business semantics, unless the event is a mandatory audit and the system intentionally fails closed.
 
-### 18.1. Observer overhead
+### 18.1. Observer Overhead
 
-Instrumentation có chi phí:
-- Tạo event object.
-- Đọc clock.
-- Serialize field.
-- Gửi qua queue.
-- Lưu hoặc truyền network.
+Instrumentation has costs:
+- Allocating event objects.
+- Reading clocks.
+- Serializing fields.
+- Sending over queues.
+- Persisting or transmitting over the network.
 
-Nên đo overhead và dùng asynchronous exporter có bounded queue. Nếu queue đầy, cần chính sách drop hoặc backpressure rõ ràng.
+Measure overhead and use asynchronous exporters with bounded queues. When queues fill, an explicit drop or backpressure policy is needed.
 
-### 18.2. Không làm thay đổi semantics
+### 18.2. Do Not Alter Semantics
 
-Observer không nên:
-- Sửa biến DSL.
-- Thay đổi thứ tự rule.
-- Gọi lại capability.
-- Giữ lock lâu làm thay đổi concurrency.
-- Ném exception ngẫu nhiên vào execution path.
+An observer must not:
+- Mutate DSL variables.
+- Change rule order.
+- Re-invoke capabilities.
+- Hold long locks that alter concurrency.
+- Throw arbitrary exceptions onto the execution path.
 
-Nếu instrumentation có thể tác động đến thời gian hoặc thứ tự side effect, cần xem xét kỹ để tránh thay đổi hành vi quan sát được của chương trình.
+If instrumentation could affect timing or side-effect ordering, examine it carefully to avoid changing observable program behavior.
 
-## 19. Kiến trúc observability cho DSL runtime
+## 19. Observability Architecture for a DSL Runtime
 
-Một kiến trúc khái niệm:
+A conceptual architecture:
 
 ~~~text
 DSL Program
@@ -772,25 +772,25 @@ DSL Runtime
     +---- Diagnostics ----------> Error API / IDE
 ~~~
 
-Các thành phần:
-- **Instrumentation API:** nơi runtime phát event, metric và span.
-- **Context provider:** quản lý execution ID, trace context và version.
-- **Logger/exporter:** serialize và gửi log.
-- **Metrics recorder:** cập nhật counter, gauge và histogram.
-- **Tracer:** tạo span và liên kết parent-child.
-- **Audit pipeline:** lưu sự kiện cần bảo đảm toàn vẹn.
-- **Diagnostic service:** trả lỗi cho API hoặc IDE.
-- **Policy layer:** áp dụng redaction, sampling, retention và access control.
+Components:
+- **Instrumentation API:** where the runtime emits events, metrics, and spans.
+- **Context provider:** manages execution ID, trace context, and versions.
+- **Logger/exporter:** serializes and dispatches logs.
+- **Metrics recorder:** updates counters, gauges, and histograms.
+- **Tracer:** creates spans and links parent-child relationships.
+- **Audit pipeline:** stores events requiring integrity guarantees.
+- **Diagnostic service:** returns errors to APIs or IDEs.
+- **Policy layer:** enforces redaction, sampling, retention, and access control.
 
-Có thể dùng OpenTelemetry làm API và convention chung cho traces, metrics và logs nếu hệ sinh thái hỗ trợ. Không nhất thiết runtime phải phụ thuộc trực tiếp vào một vendor backend.
+OpenTelemetry can serve as a common API and convention for traces, metrics, and logs if the ecosystem supports it. The runtime does not have to couple directly to a single vendor backend.
 
-## 20. Dashboard và truy vấn vận hành
+## 20. Dashboards and Operational Queries
 
-Dashboard nên trả lời câu hỏi cụ thể, không chỉ hiển thị nhiều biểu đồ.
+Dashboards should answer specific questions, not just display numerous charts.
 
-Một số dashboard hữu ích:
+Useful dashboards include:
 
-### 20.1. Runtime overview
+### 20.1. Runtime Overview
 
 - Executions per second.
 - Success/error rate.
@@ -799,27 +799,27 @@ Một số dashboard hữu ích:
 - Queue depth.
 - Resource limit hits.
 
-### 20.2. Rule performance
+### 20.2. Rule Performance
 
-- Top rule theo tổng thời gian.
-- Rule có p95 cao.
-- Rule có error rate cao.
-- Rule được đánh giá nhiều nhưng hiếm khi fire.
-- Tỷ lệ cache hit nếu có compiled rule cache.
+- Top rules by total duration.
+- Rules with high p95 latency.
+- Rules with high error rates.
+- Rules evaluated frequently yet rarely firing.
+- Cache hit rate if compiled rule caching is used.
 
-### 20.3. Workflow health
+### 20.3. Workflow Health
 
 - Step failure rate.
-- Retry count.
-- Timeout count.
-- Thời gian chờ giữa các step.
-- Compensation execution.
-- Workflow stuck hoặc quá thời hạn.
+- Retry counts.
+- Timeout counts.
+- Wait time between steps.
+- Compensation executions.
+- Stuck or overdue workflows.
 
-### 20.4. Error investigation
+### 20.4. Error Investigation
 
-Một truy vấn điều tra thường đi từ:
-1. Error code hoặc execution status.
+An investigation query typically walks from:
+1. Error code or execution status.
 2. Execution ID.
 3. Trace ID.
 4. Rule/step ID.
@@ -827,107 +827,106 @@ Một truy vấn điều tra thường đi từ:
 6. Source location.
 7. Downstream capability span.
 
-Cần giữ các field liên kết này nhất quán để chuyển từ dashboard sang log và trace mà không phải đoán.
+Keep these linking fields consistent so operators can pivot from dashboards to logs and traces without guessing.
 
-## 21. Logging khi thực thi song song
+## 21. Logging During Parallel Execution
 
-DSL runtime có thể chạy nhiều rule hoặc workflow step đồng thời. Log cần giữ được quan hệ mà không phụ thuộc thứ tự dòng log.
+A DSL runtime can run multiple rules or workflow steps concurrently. Logs must preserve relationships without relying on log-line arrival order.
 
-Các nguyên tắc:
-- Gắn execution ID và span ID cho từng event.
-- Có parent-child relation.
-- Dùng timestamp có độ chính xác phù hợp.
-- Không giả định event đến backend theo thứ tự phát.
-- Ghi attempt number và worker ID nếu cần.
-- Dùng event sequence number trong một execution nếu thứ tự logic quan trọng.
-- Tránh dùng một mutable logging context dùng chung giữa các thread.
+Principles:
+- Attach execution ID and span ID to every event.
+- Include parent-child relationships.
+- Use timestamps of adequate precision.
+- Do not assume events reach the backend in emission order.
+- Record attempt number and worker ID when needed.
+- Use an event sequence number within an execution if logical order matters.
+- Avoid sharing a single mutable logging context across threads.
 
-Với concurrency, thứ tự timestamp có thể khác thứ tự logic do buffering hoặc clock skew. Trace parent-child và sequence metadata đáng tin cậy hơn việc chỉ sắp xếp log line theo timestamp.
+Under concurrency, timestamp order can differ from logical order due to buffering or clock skew. Parent-child traces and sequence metadata are more reliable than sorting log lines by timestamp alone.
 
-## 22. Replay và tái lập sự cố
+## 22. Replay and Incident Reproduction
 
-Để tái lập execution, có thể cần:
-- DSL source hoặc artifact version.
+To reproduce an execution, the following may be needed:
+- DSL source or artifact version.
 - Runtime version.
-- Transformation/compiler version nếu có.
-- Input context đã được lưu theo chính sách dữ liệu.
-- Clock hoặc timestamp logic.
-- Random seed nếu dùng random.
-- External response snapshot hoặc reference.
-- Capability version/configuration.
-- Execution policy và resource limits.
+- Transformation/compiler version if any.
+- Input context persisted per data policy.
+- Clock or logical timestamp.
+- Random seed if randomness is used.
+- External response snapshots or references.
+- Capability versions/configuration.
+- Execution policies and resource limits.
 
-Không phải mọi execution đều nên lưu toàn bộ input. Có thể lưu hash, reference đến immutable event store hoặc dữ liệu đã được redaction.
+Not every execution should store full inputs. Store hashes, references to immutable event stores, or redacted data instead.
 
-Replay cần phân biệt:
-- **Deterministic replay:** cùng input và dependency snapshot tạo cùng hành vi.
-- **Diagnostic replay:** chạy lại để quan sát, có thể dùng mock hoặc sandbox.
-- **Live retry:** gọi lại service thật, có thể tạo side effect mới.
+Replay must distinguish:
+- **Deterministic replay:** identical inputs and dependency snapshots reproduce identical behavior.
+- **Diagnostic replay:** re-running to observe, potentially using mocks or a sandbox.
+- **Live retry:** re-invoking live services, which can produce new side effects.
 
-Không dùng replay như retry nghiệp vụ nếu chưa kiểm soát idempotency.
+Do not use replay as a business retry without controlling idempotency.
 
-## 23. Kiểm thử observability
+## 23. Testing Observability
 
-Instrumentation cũng cần được kiểm thử để tránh log thiếu hoặc sai context.
+Instrumentation must also be tested to avoid missing logs or incorrect context.
 
-Các loại test:
-- Execution thành công phát started và completed.
-- Execution thất bại phát error với đúng error code.
-- Rule matched và fired được phân biệt.
-- Trace ID được truyền qua capability.
-- Source location đúng với AST node.
-- Redaction loại bỏ secret.
-- Log field có schema và kiểu ổn định.
-- Metrics counter chỉ tăng theo event tương ứng.
-- Retry có attempt number và parent context đúng.
-- Observer failure không làm thay đổi kết quả nếu policy yêu cầu non-blocking.
-- Sampling không loại bỏ audit record bắt buộc.
-- Concurrent executions không trộn context.
+Test types:
+- Successful executions emit `started` and `completed`.
+- Failed executions emit `error` with the right error code.
+- Rule `matched` and `fired` are distinguished.
+- Trace ID propagates across capabilities.
+- Source locations match AST nodes.
+- Redaction strips secrets.
+- Log fields keep stable schemas and types.
+- Metrics counters increment only on matching events.
+- Retries carry accurate attempt numbers and parent contexts.
+- Observer failures do not alter outcomes if policy mandates non-blocking behavior.
+- Sampling never drops mandatory audit records.
+- Concurrent executions do not mix contexts.
 
-Có thể dùng in-memory exporter hoặc test observer để xác nhận event được phát. Không nên kiểm tra bằng cách so sánh toàn bộ câu log nếu message có thể được bản địa hóa; hãy kiểm tra event name và field ổn định.
+Use in-memory exporters or test observers to verify emitted events. Avoid asserting on full log sentences if messages can be localized; assert on event names and stable fields instead.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Mistakes
 
-1. **Chỉ ghi text log:** khó truy vấn, tổng hợp và liên kết giữa service.
-2. **Không có execution ID:** không thể gom các event thuộc cùng một lần chạy.
-3. **Dùng rule ID làm execution ID:** nhiều lần chạy đồng thời bị trộn.
-4. **Ghi log mọi AST node trong production:** tạo overhead và dữ liệu quá lớn.
-5. **Không giữ source mapping:** lỗi runtime không trỏ được về DSL source.
-6. **Gộp matched với fired:** người vận hành không hiểu vì sao action không chạy.
-7. **Dùng ID động làm metric label:** cardinality tăng mạnh.
-8. **Ghi raw input và secret:** tạo rủi ro rò rỉ dữ liệu.
-9. **Không escape dữ liệu:** có thể bị log injection.
-10. **Coi log thường là audit:** thiếu tính toàn vẹn và quyền kiểm soát.
-11. **Không phân biệt timeout và cancellation:** điều tra sai nguyên nhân.
-12. **Không liên kết root cause:** một lỗi downstream bị đếm thành nhiều lỗi độc lập.
-13. **Sampling cả audit:** mất bằng chứng cần thiết.
-14. **Observer làm chậm hoặc thay đổi execution:** instrumentation ảnh hưởng semantics.
-15. **Không đo overhead:** logging trở thành nguyên nhân gây latency.
+1. **Logging only plain text:** hard to query, aggregate, and correlate across services.
+2. **Missing execution IDs:** impossible to group events from the same run.
+3. **Using rule ID as execution ID:** concurrent runs get mixed together.
+4. **Logging every AST node in production:** creates excessive overhead and data volume.
+5. **Dropping source mappings:** runtime errors cannot point back to DSL source.
+6. **Conflating `matched` with `fired`:** operators cannot tell why actions did not run.
+7. **Using dynamic IDs as metric labels:** causes cardinality explosions.
+8. **Logging raw inputs and secrets:** creates data leakage risks.
+9. **Not escaping data:** exposes systems to log injection.
+10. **Treating ordinary logs as audits:** lacks integrity and access controls.
+11. **Not distinguishing timeouts from cancellations:** misleads root-cause investigation.
+12. **Not linking root causes:** one downstream failure gets counted as multiple independent errors.
+13. **Sampling audits:** loses required accountability evidence.
+14. **Letting observers slow or alter execution:** instrumentation affects semantics.
+15. **Not measuring overhead:** logging itself becomes a source of latency.
 
-## 25. Quy trình triển khai quan sát và ghi log
+## 25. Implementing Observability and Logging
 
-Có thể thực hiện theo các bước:
+Implementation can follow these steps:
 
-1. **Liệt kê câu hỏi vận hành:** xác định đội phát triển và vận hành cần biết điều gì về execution.
-2. **Định nghĩa execution context:** execution ID, trace ID, parent ID, actor, tenant và DSL version.
-3. **Thiết kế event schema:** event name, field, severity và version.
-4. **Chọn điểm instrumentation:** execution lifecycle, rule, step, capability và error boundary.
-5. **Thiết lập metrics:** counter, gauge, histogram và cardinality policy.
-6. **Tích hợp tracing:** span boundaries và context propagation.
-7. **Thiết kế diagnostics:** error code, source span, cause chain và retryability.
-8. **Tách audit:** xác định event bắt buộc, integrity và retention.
-9. **Áp dụng privacy controls:** minimization, masking, redaction, access control và retention.
-10. **Thiết lập sampling:** ưu tiên lỗi và latency cao, giữ audit theo chính sách.
-11. **Tạo dashboard và alert:** gắn với SLO và hành động cụ thể.
-12. **Kiểm thử instrumentation:** schema, context, source mapping, concurrency và observer failure.
-13. **Đo overhead:** latency, throughput, memory và lượng dữ liệu phát ra.
-14. **Quản lý tương thích:** version event schema và giữ field liên kết ổn định.
+1. **List operational questions:** determine what developers and operators need to know about executions.
+2. **Define execution context:** execution ID, trace ID, parent ID, actor, tenant, and DSL version.
+3. **Design event schema:** event names, fields, severities, and versioning.
+4. **Pick instrumentation points:** execution lifecycle, rules, steps, capabilities, and error boundaries.
+5. **Configure metrics:** counters, gauges, histograms, and cardinality policies.
+6. **Integrate tracing:** span boundaries and context propagation.
+7. **Design diagnostics:** error codes, source spans, cause chains, and retryability.
+8. **Separate audits:** identify mandatory events, integrity, and retention.
+9. **Apply privacy controls:** minimization, masking, redaction, access control, and retention.
+10. **Configure sampling:** prioritize errors and high latency, preserve audits per policy.
+11. **Build dashboards and alerts:** tie to SLOs and actionable steps.
+12. **Test instrumentation:** schemas, context, source mapping, concurrency, and observer failures.
+13. **Measure overhead:** latency, throughput, memory, and emitted data volume.
+14. **Manage compatibility:** version event schemas and keep correlation fields stable.
 
-Bắt đầu với lifecycle events, error codes, execution ID và một vài metrics cốt lõi thường tạo nền tảng tốt. Sau đó có thể thêm rule trace chi tiết hoặc sampling theo nhu cầu điều tra.
+Starting with lifecycle events, error codes, execution IDs, and a few core metrics usually builds a solid foundation. Detailed rule tracing or sampling can be added later based on investigation needs.
 
-## 26. Kết luận
+## 26. Conclusion
 
-Quan sát và ghi log giúp hiểu được điều gì xảy ra trong runtime DSL, vì sao rule hoặc workflow tạo ra kết quả và phần nào của hệ thống gây lỗi hoặc chậm. Logs ghi sự kiện, metrics đo xu hướng và mức độ, traces liên kết các bước trong một execution, còn audit records lưu lại hành động cần trách nhiệm giải trình.
+Observability and logging explain what happens inside a DSL runtime, why rules or workflows produce specific outcomes, and which parts of the system cause errors or latency. Logs record events, metrics measure trends and magnitudes, traces connect steps within an execution, and audit records preserve actions requiring accountability.
 
-Một thiết kế observability tốt cần execution context và ID ổn định, event schema có cấu trúc, source mapping, log level hợp lý, metric cardinality được kiểm soát, trace propagation, diagnostics rõ ràng và chính sách bảo vệ dữ liệu. Instrumentation phải được kiểm thử và đo overhead để cung cấp thông tin hữu ích mà không làm thay đổi hành vi của DSL hoặc tạo thêm rủi ro vận hành.
-
+Good observability design requires stable execution contexts and IDs, structured event schemas, source mappings, sensible log levels, controlled metric cardinality, trace propagation, clear diagnostics, and data protection policies. Instrumentation must be tested and measured for overhead so it supplies useful visibility without altering DSL behavior or creating additional operational risks.

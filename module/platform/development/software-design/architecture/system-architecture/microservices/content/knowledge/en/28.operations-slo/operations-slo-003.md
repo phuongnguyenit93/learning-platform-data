@@ -1,50 +1,50 @@
-# Thiết kế cảnh báo theo tác động thay vì chỉ theo tài nguyên
+# Designing Impact-Based Alerts Instead of Resource-Only Alerts
 
-## 1. Vấn đề: Hệ thống “đỏ” không đồng nghĩa người dùng bị ảnh hưởng
+## 1. Problem: A "Red" System Does Not Equal Impacted Users
 
-Trong hệ thống nhiều dịch vụ, dashboard thường chứa hàng trăm chỉ số như CPU, RAM, disk, connection pool, request per second, queue depth, restart count và latency. Một số đội tạo cảnh báo theo kiểu “CPU trên 80% thì page”, “RAM trên 70% thì page”, “Pod restart thì page” hoặc “Kafka consumer lag vượt 1.000 thì page”. Những quy tắc này có thể hữu ích trong một số hoàn cảnh, nhưng **tài nguyên tăng cao không tự chứng minh người dùng bị ảnh hưởng**, và **tài nguyên bình thường không đảm bảo hệ thống cung cấp được kết quả nghiệp vụ**.
+In a multi-service system, dashboards often contain hundreds of metrics such as CPU, RAM, disk, connection pools, requests per second, queue depth, restart counts, and latency. Some teams set alerts like "page if CPU > 80%", "page if RAM > 70%", "page on Pod restart", or "page if Kafka consumer lag > 1,000." Those rules can be useful in certain contexts, yet **elevated resource utilization does not by itself prove users are affected**, and **normal resource levels do not guarantee the system is delivering business outcomes**.
 
-Ví dụ:
+For example:
 
-- CPU của một replica tăng lên 90% khi đang xử lý batch hợp lệ, nhưng P99 latency, error rate và business outcomes đều nằm trong SLO. Đánh thức on-call lúc 2 giờ sáng có thể không tạo giá trị.
-- CPU của tất cả Pod chỉ 20%, nhưng Payment Service trả 503 vì nhà cung cấp thanh toán từ chối kết nối. Khách không đặt hàng được; một dashboard dựa trên CPU vẫn “xanh”.
-- Queue backlog của Notification tăng sau một chiến dịch, nhưng email sẽ được gửi trong 10 phút và cam kết là một giờ. Đây có thể là hành vi bình thường.
-- Queue backlog của §OrderPaid§ tăng trong hai phút và 200 đơn đã thu tiền chưa giữ kho, vượt cam kết 30 giây. Đây là ảnh hưởng nghiệp vụ nghiêm trọng dù queue depth chưa tới ngưỡng chung.
+- A replica's CPU rises to 90% while processing a legitimate batch, yet P99 latency, error rate, and business outcomes stay within SLO. Waking on-call at 2:00 AM may create zero value.
+- All Pods sit at 20% CPU, yet Payment Service returns 503 because the payment provider refuses connections. Customers cannot place orders; a CPU-based dashboard stays "green."
+- Notification queue backlog grows after a campaign, yet emails will finish within 10 minutes against a one-hour commitment. This can be normal behavior.
+- §OrderPaid§ queue backlog grows over two minutes and 200 paid orders have not reserved inventory, exceeding a 30-second commitment. This is severe business impact even if queue depth has not hit a generic threshold.
 
-**Cảnh báo theo tác động (impact-based alerting)** bắt đầu từ câu hỏi: người dùng, đối tác hoặc một quy trình nghiệp vụ thiết yếu đang không nhận được kết quả nào, trong bao lâu, trên phạm vi bao nhiêu, với hậu quả gì? Sau đó mới dùng metric tài nguyên và thành phần để chẩn đoán nguyên nhân, phòng ngừa sự cố hoặc lập kế hoạch năng lực.
+**Impact-based alerting** starts with the question: which users, partners, or essential business processes are failing to receive which outcome, for how long, across what scope, and with what consequences? Resource and component metrics are then used to diagnose causes, prevent outages, or plan capacity.
 
-Tài liệu thuộc nhóm **Vận hành và SLO**, tập trung thiết kế cảnh báo hành động được cho microservices, ứng dụng API, event-driven workflows và dependencies. Ví dụ xuyên suốt là hệ thống thương mại điện tử có API Gateway, Order, Payment, Inventory, Fulfillment, Notification, database và message broker.
+This document belongs to the **Operations and SLO** track and focuses on designing actionable alerts for microservices, API applications, event-driven workflows, and dependencies. The running example is an e-commerce system with an API Gateway, Order, Payment, Inventory, Fulfillment, Notification, databases, and a message broker.
 
-### Sau khi học, bạn có thể
+### Learning Outcomes
 
-1. Phân biệt triệu chứng của người dùng với chỉ số tài nguyên và nguyên nhân kỹ thuật.
-2. Chọn Service Level Indicators (SLIs) bám kết quả quan trọng thay vì chỉ infrastructure utilization.
-3. Biến SLO thành error budget, burn-rate alert và ngưỡng hành động phù hợp.
-4. Đánh giá độ nghiêm trọng theo tác động, số lượng người bị ảnh hưởng, rủi ro tài chính và tính cấp bách.
-5. Thiết kế dashboard, alert routing, deduplication, inhibition, runbook và escalation.
-6. Viết các truy vấn PromQL minh họa cho request reliability và asynchronous workflow.
-7. Xử lý traffic thấp, missing data, long-running jobs, dependency outage, retry amplification và báo động giả.
-8. Đánh giá chất lượng cảnh báo thông qua noise, precision, recall, thời gian phát hiện và kết quả incident.
+1. Distinguish user symptoms from resource metrics and technical causes.
+2. Select Service Level Indicators (SLIs) anchored on critical outcomes rather than infrastructure utilization alone.
+3. Translate SLOs into error budgets, burn-rate alerts, and actionable thresholds.
+4. Classify severity by impact, affected user volume, financial risk, and urgency.
+5. Design dashboards, alert routing, deduplication, inhibition, runbooks, and escalation.
+6. Write illustrative PromQL queries for request reliability and asynchronous workflows.
+7. Handle low traffic, missing data, long-running jobs, dependency outages, retry amplification, and false alarms.
+8. Evaluate alert quality via noise, precision, recall, detection latency, and incident outcomes.
 
-## 2. Phân tầng tín hiệu: outcome, triệu chứng, nguyên nhân
+## 2. Signal Layering: Outcomes, Symptoms, Causes
 
-Không phải mọi metric cần cùng mức độ khẩn cấp.
+Not every metric warrants the same urgency.
 
-| Tầng | Câu hỏi | Ví dụ | Thường dùng để |
+| Layer | Question | Examples | Typical Use |
 |---|---|---|---|
-| **Tác động người dùng/nghiệp vụ** | Khách có đạt kết quả đúng và đúng hạn không? | Checkout success, payment outcome, paid orders stuck | Page hoặc incident khi vi phạm SLO/rủi ro |
-| **Triệu chứng dịch vụ** | API hoặc workflow đang không đáp ứng contract? | 5xx, timeout, P99, queue age, stale projection | Page nếu phản ánh mất dịch vụ; điều tra |
-| **Khả năng chịu tải** | Thành phần đang gần giới hạn không? | DB pool saturation, disk forecast, CPU throttling | Ticket/warning, đôi khi page nếu sắp gây sự cố tức thời |
-| **Nguyên nhân kỹ thuật** | Vì sao hệ thống bị ảnh hưởng? | OOM, lock waits, broker rebalances, network errors | Dashboard, alert liên kết, runbook |
-| **Tình trạng observability** | Có tin được số liệu không? | Metrics scrape failures, data freshness, missing events | Cảnh báo riêng về mù quan sát |
+| **User/business impact** | Are customers getting accurate outcomes on time? | Checkout success, payment outcome, paid orders stuck | Page or incident when violating SLO/risk |
+| **Service symptoms** | Is the API or workflow failing its contract? | 5xx, timeouts, P99, queue age, stale projections | Page if reflecting service loss; investigate |
+| **Saturation / headroom** | Is a component nearing its limit? | DB pool saturation, disk forecast, CPU throttling | Ticket/warning, sometimes page if imminent outage |
+| **Technical causes** | Why is the system impacted? | OOM, lock waits, broker rebalances, network errors | Dashboards, linked alerts, runbooks |
+| **Observability health** | Can we trust our metrics? | Metrics scrape failures, data freshness, missing events | Dedicated alert for observability blindness |
 
-Một cảnh báo tốt thường nói được cả **tác động** và **bằng chứng liên quan**: “Checkout requests lỗi 5% trong 10 phút tại region APAC, có 2.400 attempts bị ảnh hưởng; Payment gateway 503 tăng sau release R42”. Nó hữu ích hơn “CPU payment-service > 80%”.
+A good alert communicates both **impact** and **related evidence**: "Checkout requests failing at 5% over 10 minutes in APAC, 2,400 attempts impacted; Payment gateway 503s increased after release R42." That is far more useful than "CPU payment-service > 80%."
 
-Tuy nhiên không có nghĩa **xóa hết alert tài nguyên**. Các tín hiệu dự báo sự cố có thể đáng cảnh báo sớm: disk còn 10 phút trước khi đầy, TLS certificate sắp hết hạn, database replication lag vượt RPO, quota thanh toán sắp cạn, hoặc bộ nhớ tăng theo tốc độ chắc chắn dẫn tới OOM. Lý do cảnh báo là **dự báo tác động trong thời gian hành động được**, chứ không phải tài nguyên cao một cách trừu tượng.
+However, this does not mean **deleting all resource alerts**. Predictive signals can warrant early alerting: disk 10 minutes from full, TLS certificate about to expire, database replication lag exceeding RPO, payment quota nearly exhausted, or memory growing at a rate certain to OOM. The reason to alert is **predicted impact within an actionable window**, not abstract high utilization.
 
-## 3. Định nghĩa tác động trong microservices
+## 3. Defining Impact in Microservices
 
-Một luồng đặt hàng có thể gồm:
+An order placement flow may look like:
 
 ~~~mermaid
 flowchart LR
@@ -62,60 +62,60 @@ flowchart LR
     F --> T
 ~~~
 
-Nếu §POST /orders§ trả §202 Accepted§, chưa thể coi checkout hoàn tất. Một sự kiện §OrderPlaced§ có thể dẫn đến §PaymentAuthorized§, §InventoryReserved§ và trạng thái terminal sau đó. Cảnh báo phải bám **định nghĩa success của domain**.
+If §POST /orders§ returns §202 Accepted§, checkout cannot yet be considered complete. An §OrderPlaced§ event may lead to §PaymentAuthorized§, §InventoryReserved§, and subsequent terminal states. Alerts must track **the domain definition of success**.
 
-### 3.1. Từ hành trình đến SLI
+### 3.1. From Journeys to SLIs
 
-| Hành trình / khả năng | Điều người dùng cần | SLI đo đúng nghĩa |
+| Journey / Capability | What Users Need | Meaningful SLI |
 |---|---|---|
-| Đăng nhập | Vào tài khoản hợp lệ | % login attempts hợp lệ có kết quả thành công hoặc lỗi xác thực rõ đúng hạn |
-| Xem danh mục | Nhận dữ liệu sản phẩm | % requests hợp lệ phục vụ thành công dưới latency threshold |
-| Đặt hàng | Đơn được tạo và có trạng thái rõ | % checkout workflows đạt outcome được chấp nhận trong deadline |
-| Thanh toán | Thu tiền an toàn, không double charge | % payment intents đạt terminal outcome đúng hạn; số duplicate charges |
-| Giữ hàng | Không bán vượt tồn | % orders giữ hàng hợp lệ; số oversell |
-| Hoàn tiền | Tiền được hoàn trong cam kết | % refunds hoàn tất trong SLA; pending quá hạn |
-| Giao hàng | Đơn giao đúng thời hạn hứa | % orders đủ điều kiện delivered đúng deadline |
-| Thông báo | Khách được thông báo theo cam kết | % notifications delivered/accepted theo semantics của provider |
+| Sign in | Access valid account | % valid login attempts producing success or clear auth error on time |
+| Browse catalog | Receive product data | % valid requests served successfully under latency threshold |
+| Place order | Order created with clear status | % checkout workflows reaching accepted outcome within deadline |
+| Payment | Safe charge, no double charge | % payment intents reaching terminal outcome on time; duplicate charge count |
+| Reserve inventory | No overselling | % orders validly reserving inventory; oversell count |
+| Refunds | Money returned within commitment | % refunds completed within SLA; overdue pending count |
+| Delivery | Orders delivered by promised time | % eligible orders delivered within deadline |
+| Notifications | Customers notified per commitment | % notifications delivered/accepted per provider semantics |
 
-**SLI phải có tử số, mẫu số, cửa sổ thời gian và quy tắc loại trừ.** “Payment success” có thể đo mỗi HTTP request, mỗi attempt, payment intent hoặc mỗi order; các phép đếm này không tương đương.
+**An SLI must specify numerator, denominator, time window, and exclusion rules.** "Payment success" can be measured per HTTP request, per attempt, per payment intent, or per order; these counts are not equivalent.
 
-### 3.2. User-visible failure khác business decline hợp lệ
+### 3.2. User-Visible Failures vs. Legitimate Business Declines
 
-Một giao dịch bị ngân hàng từ chối do không đủ tiền không nhất thiết là reliability failure của hệ thống thanh toán. Nhưng nếu Payment Service không trả về trạng thái từ chối rõ ràng đúng hạn, đó là reliability failure. Tách:
+A transaction declined by a bank for insufficient funds is not necessarily a reliability failure of the payment system. However, if Payment Service fails to return a clear decline status on time, that is a reliability failure. Separate:
 
-- **Technical failure:** timeout, 5xx, connection reset, event mất.
-- **Business decline:** thẻ hết hạn, hết hàng, chính sách chống gian lận hợp lệ.
-- **Uncertain outcome:** PSP đã nhận nhưng ứng dụng chưa biết thành công hay thất bại.
-- **Compensated outcome:** thao tác ban đầu không thành, hệ thống đã hoàn tiền/hủy reservation an toàn.
-- **User success:** quy trình đạt kết quả được cam kết.
+- **Technical failure:** timeouts, 5xx, connection resets, dropped events.
+- **Business decline:** expired card, out of stock, valid anti-fraud policy.
+- **Uncertain outcome:** PSP accepted or processed, yet the application does not know success or failure.
+- **Compensated outcome:** initial step failed and the system safely refunded/released reservations.
+- **User success:** workflow reached the committed outcome.
 
-Cần kết hợp reliability SLI với các chỉ số chất lượng kinh doanh; không ép một tỷ lệ “success” chứa mọi ý nghĩa.
+Combine reliability SLIs with business quality metrics; do not force a single "success" ratio to carry every meaning.
 
-## 4. SLI, SLO, SLA và error budget
+## 4. SLI, SLO, SLA, and Error Budget
 
-- **SLI (Service Level Indicator):** số đo một thuộc tính dịch vụ, ví dụ tỷ lệ request tốt.
-- **SLO (Service Level Objective):** mục tiêu SLI trong một cửa sổ, ví dụ 99,9% request checkout được xử lý đúng hạn trong 30 ngày.
-- **SLA (Service Level Agreement):** thỏa thuận cam kết với hệ quả nếu không đạt; không đồng nhất với SLO nội bộ.
-- **Error budget:** phần request/workflow được phép không đạt mục tiêu trong cửa sổ SLO.
+- **SLI (Service Level Indicator):** measurement of a service property, e.g., ratio of good requests.
+- **SLO (Service Level Objective):** target for an SLI over a window, e.g., 99.9% of checkout requests handled on time over 30 days.
+- **SLA (Service Level Agreement):** formal agreement with consequences if missed; not identical to internal SLOs.
+- **Error budget:** fraction of requests/workflows allowed to miss the target within the SLO window.
 
-Ví dụ SLO request-based:
+Example request-based SLO:
 
 \[
 \text{AvailabilitySLI} =
 \frac{\text{Good requests}}{\text{Eligible requests}}
 \]
 
-Nếu mục tiêu SLO là 99,9% trong 30 ngày thì tỷ lệ bad requests được phép là:
+If the SLO target is 99.9% over 30 days, the allowed bad-request fraction is:
 
 \[
 1 - 0.999 = 0.001 = 0.1\%
 \]
 
-Với 1.000.000 requests đủ điều kiện trong cửa sổ, error budget tương đương 1.000 bad requests. Với dịch vụ có traffic ổn định, trực giác availability 99,9% của 30 ngày tương đương khoảng 43,2 phút outage toàn phần; **cách quy đổi này chỉ để hình dung**, vì SLO request-based không nhất thiết đo thời gian outage.
+With 1,000,000 eligible requests in the window, the error budget corresponds to 1,000 bad requests. For a service with steady traffic, 99.9% availability over 30 days intuitively corresponds to about 43.2 minutes of full outage; **this conversion is only for intuition**, because a request-based SLO does not necessarily measure outage duration.
 
-### 4.1. Tại sao alert theo error budget có ích?
+### 4.1. Why Alert on Error Budgets?
 
-Một tỷ lệ lỗi 1% có vẻ nhỏ hay lớn tùy SLO. Với SLO 99,9%, error rate 1% tiêu thụ budget nhanh gấp 10 lần tốc độ cho phép. Với SLO 95%, cùng error rate có thể vẫn trong mức mục tiêu. Burn rate biến câu hỏi “error rate có cao không?” thành “nếu tiếp diễn, budget sẽ bị ăn nhanh đến mức nào?”.
+Whether a 1% error rate is small or large depends on the SLO. With a 99.9% SLO, a 1% error rate burns budget 10 times faster than allowed. With a 95% SLO, the same error rate may still meet the target. Burn rate reframes "is the error rate high?" into "if this continues, how fast will the budget be exhausted?".
 
 \[
 \text{BurnRate} =
@@ -123,148 +123,148 @@ Một tỷ lệ lỗi 1% có vẻ nhỏ hay lớn tùy SLO. Với SLO 99,9%, err
 {1-\text{SLO target}}
 \]
 
-Ví dụ với target 99,9%:
+Example with a 99.9% target:
 
-| Bad-event ratio đang quan sát | Burn rate | Diễn giải |
+| Observed Bad-Event Ratio | Burn Rate | Interpretation |
 |---|---:|---|
-| 0,05% | 0,5× | Thấp hơn tốc độ budget cho phép |
-| 0,1% | 1× | Bằng tốc độ budget theo mục tiêu |
-| 0,6% | 6× | Tiêu thụ budget nhanh gấp sáu |
-| 1,44% | 14,4× | Tiêu thụ budget rất nhanh |
-| 10% | 100× | Sự cố nghiêm trọng |
+| 0.05% | 0.5× | Slower than allowed budget pace |
+| 0.1% | 1× | Equal to target budget pace |
+| 0.6% | 6× | Consuming budget six times faster |
+| 1.44% | 14.4× | Consuming budget very rapidly |
+| 10% | 100× | Severe outage |
 
-Đây là tỷ lệ dựa trên cùng một SLI/denominator. Không dùng bảng này cho chỉ số như CPU utilization hoặc latency P99 nếu chưa biến chúng thành **good/bad event SLI** hợp lệ.
+These ratios assume the same SLI and denominator. Do not apply this table to metrics like CPU utilization or P99 latency without first converting them into valid **good/bad event SLIs**.
 
-## 5. Nguyên tắc thiết kế cảnh báo có thể hành động
+## 5. Principles for Designing Actionable Alerts
 
-Một alert nên trả lời:
+An alert should answer:
 
-1. **Ai bị ảnh hưởng?** Người dùng, đối tác, nhóm khách hàng, luồng giao dịch, region hay tenant scope.
-2. **Ảnh hưởng gì?** Không đăng nhập, checkout lỗi, tiền đã thu nhưng chưa xử lý, đơn giao trễ.
-3. **Quy mô bao nhiêu?** Tỷ lệ, số lượng tuyệt đối, giá trị tiền/rủi ro, thời gian kéo dài.
-4. **Mức cấp bách?** Còn bao lâu trước SLA breach, data loss hoặc rủi ro tài chính.
-5. **Bằng chứng nào?** SLI/burn rate, dashboard, các metric kỹ thuật liên quan.
-6. **Ai chịu trách nhiệm?** Service/domain owner, on-call rotation, escalation backup.
-7. **Hành động đầu tiên?** Điều tra, rollback, hạn chế tải, disable flag, activate DR.
-8. **Làm sao biết đã phục hồi?** User outcome và backlog trở lại mục tiêu, không chỉ Pod Ready.
+1. **Who is affected?** Users, partners, customer segments, transaction flows, region, or tenant scope.
+2. **What is the impact?** Unable to sign in, checkout failing, money captured without fulfillment, delayed order delivery.
+3. **What is the scale?** Rate, absolute count, monetary/risk value, duration.
+4. **How urgent is it?** Time remaining before SLA breach, data loss, or financial risk.
+5. **What is the evidence?** SLI/burn rate, dashboards, related technical metrics.
+6. **Who owns it?** Service/domain owner, on-call rotation, backup escalation.
+7. **What is the first action?** Investigate, rollback, shed load, disable flag, activate DR.
+8. **How do we know it recovered?** User outcomes and backlogs return to target, not just Pod Ready.
 
-Một **page** chỉ hợp lý khi cần người can thiệp khẩn cấp, có khả năng hành động và rủi ro đủ lớn. Nếu hành động chỉ có thể thực hiện vào giờ làm việc hoặc không có runbook hữu ích, alert có thể là ticket/email/report thay vì page.
+A **page** is justified only when urgent human intervention is needed, actionable steps exist, and risk is sufficiently high. If action can only happen during business hours or there is no useful runbook, the alert belongs in a ticket/email/report rather than a page.
 
-### 5.1. Dấu hiệu cảnh báo chưa tốt
+### 5.1. Signs of Poorly Designed Alerts
 
-- Chỉ có tên §CPUHigh§ mà không nói service/region và ảnh hưởng.
-- Không có owner, runbook hoặc dashboard.
-- Cảnh báo nhấp nháy liên tục vì ngưỡng sát baseline.
-- On-call thường xuyên acknowledge rồi bỏ qua.
-- Alert được gửi dù hành vi là expected như batch peak.
-- Cùng một outage gửi hàng trăm page từ Pod/instance và dependency.
-- Incident nghiêm trọng xảy ra nhưng không có alert do chỉ đo tài nguyên.
-- Một alert cứ còn active sau khi business outcomes đã phục hồi vì metric dư âm không cần hành động.
+- Named only §CPUHigh§ without service/region or impact.
+- Missing owner, runbook, or dashboard.
+- Flapping continuously because thresholds sit right near baseline.
+- On-call routinely acknowledges and ignores it.
+- Fires during expected behavior such as scheduled batch peaks.
+- A single outage sends hundreds of pages across Pods/instances and dependencies.
+- Severe incidents occur with zero alerts because only resources were monitored.
+- An alert stays active after business outcomes recover due to lingering non-actionable metrics.
 
-## 6. Tín hiệu nên page, nên ticket hay chỉ dashboard?
+## 6. Page, Ticket, or Dashboard Only?
 
-| Tín hiệu | Mức phản ứng thường phù hợp | Lý do |
+| Signal | Typically Appropriate Response | Reason |
 |---|---|---|
-| Checkout SLI bad nhanh, nhiều khách không đặt được | Page | Tác động hiện tại, cần xử lý ngay |
-| Paid orders không có kết cục trong thời hạn, rủi ro charge | Page / escalation domain | Rủi ro tài chính và trust |
-| Không có endpoint phục vụ ở một region quan trọng | Page | User-facing outage |
-| API P99 vượt SLO kéo dài ở traffic đủ lớn | Page hoặc urgent tùy SLO | Trải nghiệm suy giảm |
-| Disk dự báo đầy trong 20 phút | Page | Tác động sắp xảy ra, cần hành động |
-| Certificate hết hạn trong 20 ngày | Ticket sớm, escalation theo deadline | Có thời gian xử lý |
-| CPU 85% trong peak nhưng SLI khỏe, có headroom | Dashboard hoặc capacity ticket | Chưa có ảnh hưởng/hạn gần |
-| Pod restart một lần sau rolling deploy | Dashboard | Có thể là hành vi deployment |
-| Queue depth tăng nhưng oldest age vẫn dưới SLA và drain được | Dashboard/warning | Cần xét độ trễ nghiệp vụ, không chỉ số phần tử |
-| Notification delivery failure khiến OTP không tới | Page | Một capability quan trọng bị mất |
-| Một worker không quan trọng chậm 3 phút, SLA nhiều giờ | Ticket | Chưa cần đánh thức on-call |
-| Telemetry mất trên dịch vụ cấp 1 | Monitoring page riêng | Mù quan sát có thể che outage |
+| Checkout SLI burning fast, many customers unable to order | Page | Active impact requiring immediate response |
+| Paid orders missing outcomes past deadline, charge risk | Page / domain escalation | Financial and trust risk |
+| No serving endpoints in a critical region | Page | User-facing outage |
+| API P99 violating SLO sustainably at sufficient traffic | Page or urgent depending on SLO | Degraded experience |
+| Disk forecast to fill in 20 minutes | Page | Imminent impact requiring action |
+| Certificate expiring in 20 days | Early ticket, deadline-based escalation | Time available to act |
+| CPU at 85% during peak while SLIs healthy, with headroom | Dashboard or capacity ticket | No current impact or near-term limit |
+| Single Pod restart after rolling deploy | Dashboard | Normal deployment behavior |
+| Queue depth rising yet oldest age stays under SLA and draining | Dashboard/warning | Evaluate business lag, not item count alone |
+| Notification delivery failure blocking OTPs | Page | Critical capability lost |
+| Non-critical worker delayed 3 minutes against a multi-hour SLA | Ticket | No need to wake on-call |
+| Telemetry lost on a Tier-1 service | Dedicated monitoring page | Blindness can hide an outage |
 
-Mức độ tùy hệ thống và chính sách. Ví dụ “notification” có thể là marketing email ít cấp bách, nhưng OTP hoặc cảnh báo gian lận là chức năng trọng yếu; dùng chung label §notification_failure§ để page sẽ không chính xác.
+Severity depends on the system and policy. For example, "notification" could be low-urgency marketing email, whereas OTP or fraud alerts are critical capabilities; paging generically on §notification_failure§ is imprecise.
 
-## 7. Phân loại mức độ nghiêm trọng theo tác động
+## 7. Classifying Severity by Impact
 
-Một mẫu severity dựa trên **blast radius, business criticality, thời gian và khả năng phục hồi**:
+A severity model based on **blast radius, business criticality, duration, and recoverability**:
 
-| Mức | Điều kiện minh họa | Phản ứng |
+| Level | Illustrative Criteria | Response |
 |---|---|---|
-| **SEV1** | Checkout toàn vùng không hoạt động, data integrity/duplicate charge hoặc nguy cơ mất tiền lớn | Incident ngay, incident commander, page domain + platform |
-| **SEV2** | Capability chính lỗi ở một phần đáng kể người dùng, burn rate cao kéo dài | Page owner, giảm tác động, cập nhật trạng thái |
-| **SEV3** | Lỗi giới hạn phạm vi, có workaround và không có rủi ro ngay | Ticket ưu tiên, theo dõi |
-| **SEV4** | Cảnh báo capacity, debt, xu hướng chưa ảnh hưởng SLO | Backlog/capacity planning |
+| **SEV1** | Region-wide checkout down, data integrity/duplicate charge, or major financial risk | Immediate incident, incident commander, page domain + platform |
+| **SEV2** | Core capability failing for a substantial user segment, sustained high burn rate | Page owner, mitigate impact, post status updates |
+| **SEV3** | Scoped failure with workaround and no immediate risk | Prioritized ticket, monitor |
+| **SEV4** | Capacity warning, debt, trends not yet impacting SLO | Backlog/capacity planning |
 
-Không tự gán severity chỉ dựa trên metric threshold. Một lỗi chiếm 0,1% traffic nhưng gây **double charge** có thể nghiêm trọng hơn 5% lỗi của một tính năng phụ không tạo side effect. Một thay đổi tác động một tenant chiến lược theo hợp đồng đặc biệt cũng có thể cần escalation dù tỷ lệ toàn hệ thống nhỏ.
+Never assign severity solely from a raw metric threshold. A bug affecting 0.1% of traffic that causes **double charges** can be far more severe than 5% errors on an optional feature with no side effects. A change impacting a strategic tenant with special contractual terms may also require escalation despite a small global percentage.
 
-### 7.1. Ma trận tác động
+### 7.1. Impact Matrix
 
-Có thể dùng bảng định tính:
+A qualitative matrix can be used:
 
-| Chiều | Nhẹ | Vừa | Nặng |
+| Dimension | Minor | Moderate | Severe |
 |---|---|---|---|
-| Người dùng | <1% route phụ | Một segment/region | Capability chính toàn vùng |
-| Thời gian | Vài giây, tự hồi phục | Vượt latency target | Vượt SLA/RTO |
-| Dữ liệu/tiền | Không side effect | Có backlog cần đối soát | Sai dữ liệu, mất tiền, duplicate charge |
-| Workaround | Tự động | Có thao tác vận hành | Không có workaround |
-| Khôi phục | Hệ thống tự cân bằng | Cần rollback | Cần incident phối hợp nhiều team |
+| Users | <1% secondary route | One segment/region | Core capability across a region |
+| Duration | Seconds, self-recovering | Violating latency target | Violating SLA/RTO |
+| Data/money | No side effects | Backlog needing reconciliation | Corrupted data, lost money, duplicate charges |
+| Workaround | Automatic | Operational procedure available | No workaround |
+| Recovery | Self-balancing system | Rollback required | Multi-team coordinated incident |
 
-Các ngưỡng phải được phê duyệt theo chính sách của tổ chức, không lấy ví dụ này như chuẩn toàn ngành.
+Thresholds must be approved by organizational policy; do not treat these examples as industry-wide standards.
 
-## 8. Thiết kế multi-window, multi-burn-rate alerts
+## 8. Designing Multi-Window, Multi-Burn-Rate Alerts
 
-Alert chỉ dựa trên tỷ lệ lỗi 5 phút có thể nhấp nháy khi traffic thấp. Alert chỉ dựa trên một giờ có thể phát hiện chậm một outage nặng. **Multi-window, multi-burn-rate** kết hợp một cửa sổ dài xác định mức tiêu thụ budget và một cửa sổ ngắn xác nhận lỗi đang còn tiếp diễn.
+Alerting solely on a 5-minute error rate flaps under low traffic. Alerting solely on a 1-hour window is slow to catch major outages. **Multi-window, multi-burn-rate** pairs a long window measuring budget consumption with a short window confirming the issue is still active.
 
-Với SLO 99,9% trong 30 ngày, các ngưỡng minh họa:
+For a 99.9% SLO over 30 days, illustrative thresholds:
 
-| Tầng | Cửa sổ dài | Cửa sổ ngắn | Burn rate | Cách phản ứng |
+| Tier | Long Window | Short Window | Burn Rate | Response |
 |---|---|---|---:|---|
-| Fast burn | 1 giờ | 5 phút | >14,4× ở cả hai | Page |
-| Medium burn | 6 giờ | 30 phút | >6× ở cả hai | Page |
-| Slow burn | 24 giờ | 2 giờ | >3× ở cả hai | Ticket/urgent review |
+| Fast burn | 1 hour | 5 minutes | >14.4× in both | Page |
+| Medium burn | 6 hours | 30 minutes | >6× in both | Page |
+| Slow burn | 24 hours | 2 hours | >3× in both | Ticket/urgent review |
 
-Ý nghĩa budget tiêu thụ nếu duy trì mức burn đó trên cửa sổ dài:
+Fraction of budget consumed if that burn rate persists over the long window:
 
 \[
 \text{Budget fraction consumed} =
 \text{burn rate} \times \frac{\text{window duration}}{\text{SLO duration}}
 \]
 
-Với 30 ngày = 720 giờ:
+With 30 days = 720 hours:
 
-- 14,4× trong 1 giờ ≈ 2% budget.
-- 6× trong 6 giờ ≈ 5% budget.
-- 3× trong 24 giờ ≈ 10% budget.
+- 14.4× over 1 hour ≈ 2% of budget.
+- 6× over 6 hours ≈ 5% of budget.
+- 3× over 24 hours ≈ 10% of budget.
 
-Đây là ví dụ thiết kế; cần thay theo SLO, mục tiêu paging, volume, false-positive tolerance và workflow maturity. Các công thức đúng khi xét cùng good/bad-event definition và cửa sổ calendar/rolling tương thích.
+These are design examples; adjust for SLO, paging goals, volume, false-positive tolerance, and workflow maturity. The formulas hold when using the same good/bad-event definitions and compatible calendar/rolling windows.
 
-### 8.1. Vì sao điều kiện “cả hai cửa sổ”?
+### 8.1. Why "Both Windows"?
 
-Nếu một sự cố đã kết thúc, tỷ lệ lỗi trong cửa sổ dài có thể còn cao, nhưng cửa sổ ngắn đã bình thường; không nên tiếp tục đánh thức on-call về lỗi không còn diễn ra. Ngược lại, một spike 10 giây ở traffic nhỏ có thể làm cửa sổ ngắn đỏ nhưng chưa tiêu thụ đủ budget cửa sổ dài; nên chờ thêm bằng chứng trước khi page, trừ những bất biến tuyệt đối như double charge.
+If an incident has ended, the long window's error rate may still be elevated while the short window has returned to normal; on-call should not be paged for an issue that is no longer happening. Conversely, a 10-second spike on low traffic can turn the short window red without burning substantial budget in the long window; wait for confirmation before paging, except for absolute invariants like double charges.
 
-### 8.2. Burn-rate không thay thế absolute safeguards
+### 8.2. Burn Rate Does Not Replace Absolute Safeguards
 
-Các sự cố đặc biệt nên có guardrail riêng:
+Special failures warrant dedicated guardrails:
 
-- Xác nhận **duplicate charge** dù chỉ một giao dịch.
-- Dữ liệu bị mất/hỏng hoặc cross-tenant data exposure.
-- Bất kỳ đơn đã capture tiền nào không thể truy vết state.
-- Certificate hoặc credential hết hạn rất gần gây outage chắc chắn.
-- Không có telemetry cho toàn bộ một capability cấp 1.
+- Confirmed **duplicate charge**, even for a single transaction.
+- Lost/corrupted data or cross-tenant data exposure.
+- Any captured-payment order whose state cannot be traced.
+- Imminently expiring certificates or credentials guaranteed to cause an outage.
+- Total loss of telemetry for a Tier-1 capability.
 
-Đừng dùng % error budget trên hàng triệu requests để che một lỗi tính đúng đắn tài chính hiếm nhưng nghiêm trọng.
+Do not hide a rare but severe financial correctness bug behind a percentage error budget over millions of requests.
 
-## 9. Định nghĩa good/bad request trước khi viết PromQL
+## 9. Defining Good/Bad Requests Before Writing PromQL
 
-Giả sử Checkout API nhận request §POST /checkout§. Có thể định nghĩa:
+Suppose the Checkout API receives §POST /checkout§ requests. We can define:
 
-- **Eligible:** request hợp lệ đã qua auth/validation, thuộc traffic người dùng thực được đo SLO.
-- **Good:** service trả outcome đúng contract trong 800 ms hoặc latency target đã chọn.
-- **Bad:** 5xx, timeout, lỗi không có kết quả hoặc response quá thời hạn.
-- **Excluded:** health checks, synthetic probes, load test traffic hoặc các request không đủ điều kiện theo chính sách đã công bố.
-- **Business decline:** ví dụ thẻ bị từ chối hợp lệ; có thể được tính good về reliability nếu phản hồi đúng và đúng hạn.
+- **Eligible:** valid requests passing auth/validation, representing real user traffic covered by the SLO.
+- **Good:** service returns a contract-compliant outcome within 800 ms or the chosen latency target.
+- **Bad:** 5xx, timeouts, failed outcomes, or responses exceeding the deadline.
+- **Excluded:** health checks, synthetic probes, load-test traffic, or requests ineligible under published policy.
+- **Business decline:** e.g., validly declined card; can be counted as good for reliability if answered accurately and on time.
 
-Không tự coi mọi 4xx là tốt; một số 4xx có thể là lỗi policy/auth sai của hệ thống. Nhưng cũng không tính mọi 4xx là failure; validation rejection có thể là hành vi đúng.
+Do not blindly treat every 4xx as good; some 4xx responses stem from faulty system auth/policy config. Nor should every 4xx count as failure; valid input rejections can be correct behavior.
 
-### 9.1. Metrics đề xuất
+### 9.1. Proposed Metrics
 
-Một cách instrument:
+One instrumentation approach:
 
 ~~~text
 sli_checkout_requests_total{service="checkout",outcome="good|bad",region="apac"}
@@ -277,13 +277,13 @@ workflow_compensation_pending{workflow="checkout"}
 observability_data_freshness_seconds{source="payment-events"}
 ~~~
 
-Đây là tên minh họa, không mặc định có sẵn từ Kubernetes/Spring Boot. Ưu tiên label **giá trị hữu hạn** như environment, region, route template, service, outcome và reason code. Không đưa §order_id§, §workflow_id§, email, token, user ID hoặc raw URL làm label metrics vì cardinality và quyền riêng tư.
+These are illustrative names, not provided out of the box by Kubernetes/Spring Boot. Prefer **bounded-cardinality** labels such as environment, region, route template, service, outcome, and reason code. Never put §order_id§, §workflow_id§, email, tokens, user IDs, or raw URLs in metric labels due to cardinality and privacy.
 
-## 10. PromQL cho SLI request reliability
+## 10. PromQL for Request Reliability SLIs
 
-Giả sử metric §sli_checkout_requests_total§ đã được instrument đúng nghĩa, mỗi request đủ điều kiện tăng **một lần** ở outcome §good§ hoặc §bad§.
+Assuming §sli_checkout_requests_total§ is instrumented properly, each eligible request increments **once** under outcome §good§ or §bad§.
 
-### 10.1. Tỷ lệ bad requests trên 5 phút
+### 10.1. Bad Request Ratio over 5 Minutes
 
 ~~~promql
 sum(rate(sli_checkout_requests_total{
@@ -296,9 +296,9 @@ sum(rate(sli_checkout_requests_total{
 }[5m]))
 ~~~
 
-Mẫu số có thể bằng 0 khi không có traffic, trả NaN/không có giá trị có nghĩa. Không tự ép §0/0§ thành 0% lỗi rồi kết luận hệ thống khỏe; cần trạng thái “no traffic” hoặc một điều kiện riêng.
+The denominator can be 0 when there is no traffic, yielding NaN/no meaningful value. Do not force §0/0§ to 0% error and conclude the system is healthy; use a "no traffic" state or a separate condition.
 
-### 10.2. Burn rate với target 99,9%
+### 10.2. Burn Rate with a 99.9% Target
 
 ~~~promql
 (
@@ -313,11 +313,11 @@ Mẫu số có thể bằng 0 khi không có traffic, trả NaN/không có giá 
 / 0.001
 ~~~
 
-Số 0,001 là budget fraction của 99,9% SLO, không phải một ngưỡng chung cho mọi service. Để triển khai production, tạo recording rules cho tỉ lệ lỗi theo cửa sổ 5m, 30m, 1h, 2h, 6h, 24h để PromQL và alert dễ đọc.
+`0.001` is the budget fraction for a 99.9% SLO, not a universal threshold for every service. For production use, create recording rules for error ratios across 5m, 30m, 1h, 2h, 6h, and 24h windows so PromQL and alerts stay readable.
 
-### 10.3. Fast burn: điều kiện hai cửa sổ
+### 10.3. Fast Burn: Two-Window Condition
 
-Với recording rules giả định:
+With hypothetical recording rules:
 
 ~~~promql
 checkout:sli_bad_ratio:1h > 0.0144
@@ -325,9 +325,9 @@ and
 checkout:sli_bad_ratio:5m > 0.0144
 ~~~
 
-Khi target 99,9%, bad ratio 0,0144 tương đương 14,4× error budget rate. Nếu recording rules có label region/payment_method, phải đảm bảo hai vector được match đúng label; có thể dùng §on(...)§/§ignoring(...)§ khi cần. Quyết định aggregate trên toàn vùng hoặc theo vùng dựa trên SLO và incident policy, tránh aggregate quá rộng che lỗi nhỏ nhưng nghiêm trọng.
+With a 99.9% target, a bad ratio of 0.0144 equals 14.4× the error budget pace. If recording rules carry region/payment_method labels, ensure both vectors align labels properly; use §on(...)§/§ignoring(...)§ where needed. Decide whether to aggregate globally or per region based on SLO and incident policy, avoiding over-aggregation that masks localized severe failures.
 
-### 10.4. Ví dụ PrometheusRule
+### 10.4. Example PrometheusRule
 
 ~~~yaml
 apiVersion: monitoring.coreos.com/v1
@@ -354,23 +354,23 @@ spec:
             runbook_url: "https://runbooks.example.invalid/checkout-slo"
 ~~~
 
-Manifest yêu cầu Prometheus Operator tương ứng và recording rules đã tồn tại. URL là placeholder. §for: 2m§ yêu cầu điều kiện tiếp diễn tối thiểu hai phút; trong outage rất nghiêm trọng có thể cần giảm độ trễ, nhưng phải cân bằng alert noise. Mẫu này chưa bao gồm routing, labels theo region, no-data behavior hoặc low-traffic guard.
+The manifest requires a compatible Prometheus Operator and existing recording rules. The URL is a placeholder. §for: 2m§ requires the condition to persist for at least two minutes; during severe outages you may lower delay, balancing against alert noise. This example omits routing, per-region labels, no-data handling, and low-traffic guards.
 
-### 10.5. Một bẫy thường gặp khi dùng §rate§
+### 10.5. A Common Pitfall When Using §rate§
 
-Một request mất 10 giây chưa hoàn thành có thể chưa tăng counter outcome tới lúc kết thúc; trong một outage nơi mọi request treo, bad ratio đo từ completed requests có thể **đến chậm**. Cần thêm timeout/cancellation event, in-flight age, queue age hoặc synthetic transaction SLI. Đừng coi tỉ lệ lỗi dựa trên response hoàn tất là toàn bộ bức tranh.
+A request taking 10 seconds that has not yet finished may not increment the outcome counter until completion; during an outage where all requests hang, bad ratios measured from completed requests can **arrive late**. Supplement with timeout/cancellation events, in-flight age, queue age, or synthetic transaction SLIs. Never treat failure rates from completed responses alone as the full picture.
 
-## 11. Cảnh báo latency theo trải nghiệm thay vì CPU
+## 11. Experience-Based Latency Alerting Instead of CPU
 
-Latency-based SLO thường được thiết kế bằng **good/bad events**:
+Latency-based SLOs are commonly designed using **good/bad events**:
 
 \[
 \text{LatencySLI} =
-\frac{\text{requests hoàn tất dưới threshold}}
+\frac{\text{requests completed under threshold}}
 {\text{eligible requests}}
 \]
 
-Ví dụ 99% requests đủ điều kiện phải nhận outcome trong 800 ms. Nếu app tạo histogram latency:
+For example, 99% of eligible requests must receive an outcome within 800 ms. If the application exposes a latency histogram:
 
 ~~~promql
 sum(rate(http_server_requests_seconds_bucket{
@@ -382,49 +382,49 @@ sum(rate(http_server_requests_seconds_count{
 }[5m]))
 ~~~
 
-Cú pháp metric/label tùy exporter/framework và histogram bucket được cấu hình. Chỉ sử dụng bucket §le="0.8"§ nếu đúng là có bucket đó hoặc một ngưỡng tương ứng. Nếu endpoint xuất Prometheus/OpenTelemetry qua Micrometer, xác minh tên metric thực và route template; đừng để raw URL path tạo cardinality cao.
+Metric/label syntax depends on the exporter/framework and configured histogram buckets. Only use bucket §le="0.8"§ if that exact bucket or an aligned threshold exists. If endpoints expose Prometheus/OpenTelemetry via Micrometer, verify actual metric names and route templates; never let raw URL paths create high cardinality.
 
-### 11.1. Tại sao không page chỉ vì P99 lớn?
+### 11.1. Why Not Page Solely Because P99 Is High?
 
-P99 rất hữu ích để điều tra, nhưng với số mẫu thấp có thể dao động mạnh; một request 20 giây trong 10 requests có thể làm P99 xấu. Nếu người dùng thực sự bị ảnh hưởng theo SLO, alert dựa trên tỷ lệ requests vượt thời hạn và volume thường rõ hơn. Dùng P99 trong dashboard và alert nơi nó phản ánh đúng experience contract, kèm minimum sample/traffic guard.
+P99 is great for diagnostics, yet at low sample counts it swings wildly; one 20-second request out of 10 makes P99 look terrible. When users are genuinely impacted per the SLO, alerts based on the ratio of requests breaching the deadline plus volume are usually clearer. Use P99 on dashboards and alerts where it accurately reflects the experience contract, guarded by minimum sample/traffic thresholds.
 
-### 11.2. Khi throughput thấp
+### 11.2. When Throughput Is Low
 
-Một API chỉ có 10 requests/giờ có thể nhận 1 lỗi gây tỷ lệ 10%, nhưng chưa chắc đủ để kết luận outage diện rộng. Có thể dùng:
+An API with only 10 requests/hour can hit a 10% error rate from a single error, which does not necessarily indicate a widespread outage. Options include:
 
-- Một điều kiện minimum eligible events.
-- Synthetic probes từ nhiều location.
-- Absolute bad-event count và cửa sổ dài hơn.
-- State-based alert cho công việc chưa hoàn tất.
-- Alert riêng cho high-value transaction/data integrity.
-- Policy “unknown/no traffic” phân biệt với healthy.
+- A minimum eligible-events condition.
+- Synthetic probes from multiple locations.
+- Absolute bad-event counts and longer windows.
+- State-based alerts for unfinished work.
+- Dedicated alerts for high-value transactions/data integrity.
+- An "unknown/no traffic" policy distinct from healthy.
 
-Không được “chặn mọi alert ít traffic” nếu một lỗi đơn lẻ gây mất tiền hoặc vi phạm cam kết quan trọng.
+Never "suppress all low-traffic alerts" if a single failure causes financial loss or breaches a critical commitment.
 
-## 12. Cảnh báo cho quy trình bất đồng bộ
+## 12. Alerting for Asynchronous Workflows
 
-Hệ thống event-driven có thể trả 202 Accepted và làm việc phía sau. Chỉ số request 2xx rất dễ đánh lừa on-call. Với workflow, cần đo trạng thái bền vững:
+Event-driven systems can return 202 Accepted and do work asynchronously. Request 2xx metrics easily mislead on-call. For workflows, measure durable state:
 
-- Distinct workflows bắt đầu và đạt terminal outcome.
-- Số §PAID§ chưa §INVENTORY_RESERVED§ quá thời hạn.
-- §oldest_age§ của item đang chờ, không chỉ queue depth.
-- Số compensation/refund pending quá SLA.
-- Tốc độ backlog tăng hay giảm khi traffic thay đổi.
-- Tỷ lệ event ingestion failure và dead-letter queue.
-- Thời gian từ event xảy ra đến khi consumer áp dụng.
-- Khoảng thời gian từ start đến terminal outcome theo cohort.
+- Distinct workflows started versus reaching terminal outcomes.
+- Count of §PAID§ orders not yet §INVENTORY_RESERVED§ past deadline.
+- §oldest_age§ of pending items, not just queue depth.
+- Count of compensations/refunds pending past SLA.
+- Whether backlog grows or drains as traffic changes.
+- Event ingestion failure rates and dead-letter queues.
+- Time from event emission to consumer application.
+- Duration from start to terminal outcome by cohort.
 
-### 12.1. Queue depth không luôn là tác động
+### 12.1. Queue Depth Does Not Always Equal Impact
 
-Giả sử một queue có 50.000 email marketing, consumer xử lý 5.000 emails/phút, SLA gửi trong 30 phút, oldest age 8 phút và throughput ổn định. Queue depth cao nhưng không đòi page.
+Suppose a queue holds 50,000 marketing emails, consumers process 5,000 emails/minute, delivery SLA is one hour (30-minute target), oldest age is 8 minutes, and throughput is steady. Queue depth is high, yet does not warrant a page.
 
-Ngược lại queue chỉ có 30 messages nhưng tất cả là §PaymentCaptured§ cần xác nhận tồn kho trong 15 giây, oldest age 3 phút: ảnh hưởng rõ ràng. Cảnh báo nên dựa trên **độ tuổi công việc, trạng thái nghiệp vụ, deadline và khả năng drain**.
+Conversely, suppose a queue holds only 30 messages, yet all are §PaymentCaptured§ requiring inventory reservation within 15 seconds, and oldest age is 3 minutes: the impact is clear. Alerts should evaluate **work age, business state, deadlines, and drain capability**.
 
-### 12.2. Dùng thời gian theo trạng thái, không chỉ broker lag
+### 12.2. Track Age by State, Not Just Broker Lag
 
-Một message có thể đã được consumer ACK nhưng workflow vẫn stuck vì DB transaction lỗi hoặc PSP callback không về. Metric §consumer_lag§ giảm không chứng minh order đã hoàn tất. Tạo durable workflow projection để đếm §workflow_stuck_paid_active§ và §workflow_oldest_pending_seconds§; khi Pod restart, gauge phải được tái dựng từ nguồn dữ liệu bền vững.
+A message can be ACKed by a consumer while the workflow remains stuck because a DB transaction failed or a PSP callback never arrived. Falling §consumer_lag§ does not prove orders completed. Maintain a durable workflow projection to count §workflow_stuck_paid_active§ and §workflow_oldest_pending_seconds§; when Pods restart, gauges must reconstruct from durable storage.
 
-### 12.3. Ví dụ rule cho đơn đã thu tiền bị kẹt
+### 12.3. Example Rule for Stuck Paid Orders
 
 ~~~yaml
 - alert: PaidOrdersStuckAfterInventoryDeadline
@@ -440,40 +440,40 @@ Một message có thể đã được consumer ACK nhưng workflow vẫn stuck v
     runbook_url: "https://runbooks.example.invalid/paid-orders"
 ~~~
 
-Ngưỡng 20 và ba phút là minh họa. Trong hệ thống có volume thấp hoặc giá trị đơn cao, một đơn stuck có thể đã đủ điều kiện incident. Cần quyết định xem “stuck” là paid orders chưa terminal theo tuổi, workflow cần reconcile hay case đã có owner; không đếm trùng event.
+The threshold of 20 and three minutes are illustrative. In low-volume or high-order-value systems, even one stuck order may qualify as an incident. Define whether "stuck" means non-terminal paid orders past age, workflows needing reconciliation, or cases already owned; avoid double-counting events.
 
-### 12.4. SLO của workflow dài ngày
+### 12.4. Long-Running Workflow SLOs
 
-Giao hàng có thể kéo dài nhiều ngày. Không lấy số đơn giao hôm nay chia số đơn đặt hôm nay rồi page conversion. Dùng **matured cohorts** đã đủ thời gian quan sát, hoặc metric active-state với deadline. Cho các hành trình có user-visible latency trong vài giây và business completion nhiều ngày, nên có hai SLO khác nhau.
+Shipping can span multiple days. Do not divide orders delivered today by orders placed today and page on conversion. Use **matured cohorts** that have had sufficient observation time, or active-state metrics with deadlines. For journeys mixing second-scale user-visible latency with multi-day business completion, maintain two separate SLOs.
 
-## 13. Cảnh báo theo rủi ro dữ liệu và tiền
+## 13. Alerting on Data and Financial Risk
 
-Một số bất biến nghiệp vụ cần alert riêng, có thể nghiêm trọng dù không vượt tỷ lệ lỗi toàn hệ thống:
+Certain business invariants require dedicated alerts and can be critical regardless of global error ratios:
 
-| Bất biến | Điều đo | Phản ứng |
+| Invariant | What to Measure | Response |
 |---|---|---|
-| No duplicate charge | PSP charges trùng logical payment intent | Page an ninh/tài chính hoặc Payment on-call |
-| No oversell | Reservations vượt available theo contract | Incident, hạn chế thao tác ghi, đối soát |
-| No lost paid order | Captured payments không có order/recovery record | Page, reconciliation |
-| Cross-tenant data isolation | Truy cập dữ liệu sai tenant đã xác nhận | Security incident |
-| Audit log không được mất | Critical action thiếu audit trail | Escalation compliance/security |
-| Refund theo cam kết | RefundPending vượt deadline | Page/ticket tùy SLA và số lượng |
-| Data freshness | Projection/ledger lag vượt ngưỡng quyết định | Alert khi quyết định tài chính bị ảnh hưởng |
+| No duplicate charge | Duplicate PSP charges for one logical payment intent | Page security/finance or Payment on-call |
+| No oversell | Reservations exceeding available stock per contract | Incident, restrict writes, reconcile |
+| No lost paid order | Captured payments lacking an order/recovery record | Page, reconciliation |
+| Cross-tenant data isolation | Confirmed access to another tenant's data | Security incident |
+| Audit log durability | Critical actions missing audit trail | Compliance/security escalation |
+| Timely refunds | `RefundPending` exceeding deadline | Page/ticket per SLA and volume |
+| Data freshness | Projection/ledger lag exceeding decision threshold | Alert when financial decisions are affected |
 
-Cảnh báo **không nên tự động hoàn tiền hoặc thu lại tiền** khi chưa có giao thức an toàn. Runbook cần kiểm payment intent, provider state, idempotency key và ledger trước khi thao tác; phản ứng vội có thể tạo side effect kép.
+Alerts **must never automatically issue refunds or re-charge** without a safe protocol. Runbooks must verify payment intent, provider state, idempotency key, and ledger before acting; hasty actions can trigger double side effects.
 
-## 14. Resource alerts: khi nào thật sự cần đánh thức?
+## 14. Resource Alerts: When Should They Actually Wake Someone?
 
-Cảnh báo tài nguyên có hai vai trò:
+Resource alerts serve two roles:
 
-1. **Supporting evidence:** CPU, memory, lock waits, pool starvation giải thích một SLI bị ảnh hưởng.
-2. **Predictive guardrails:** tài nguyên sắp cạn trong thời gian không đủ để xử lý bằng ticket.
+1. **Supporting evidence:** CPU, memory, lock waits, and pool starvation explain an affected SLI.
+2. **Predictive guardrails:** resources about to exhaust with insufficient lead time for a ticket.
 
-### 14.1. Disk usage
+### 14.1. Disk Usage
 
-“Disk > 80%” không nói đủ. Một ổ 1 TB còn 200 GB có thể dùng được nhiều tuần, còn ổ 10 GB tăng 1 GB/phút sẽ đầy sớm dù mới 70%. Kết hợp dung lượng còn lại và xu hướng tăng.
+"Disk > 80%" says too little. A 1 TB drive with 200 GB free can last weeks, whereas a 10 GB drive growing 1 GB/minute will fill imminently even at 70%. Combine remaining free space with growth rate.
 
-Ví dụ PromQL cho node filesystem, cần lọc filesystem phù hợp và loại pseudo-filesystems:
+Example PromQL for node filesystems (filter appropriate mounts and exclude pseudo-filesystems):
 
 ~~~promql
 predict_linear(
@@ -484,131 +484,131 @@ predict_linear(
 ) < 0
 ~~~
 
-Truy vấn dự báo filesystem availability sau 1 giờ dưới 0 dựa trên xu hướng hai giờ. Đây là mô hình tuyến tính đơn giản, có thể nhiễu khi workload bursty, mountpoint đổi hoặc disk usage nhảy bậc; kết hợp absolute free bytes và trend validation trước khi page.
+This query forecasts filesystem availability dropping below 0 in 1 hour based on a two-hour trend. This is a simple linear model that can be noisy under bursty workloads, changing mountpoints, or step-function disk spikes; combine with absolute free bytes and trend validation before paging.
 
-### 14.2. Certificate và secret expiry
+### 14.2. Certificate and Secret Expiry
 
-Nếu certificate hết hạn trong 24 giờ và rotation thất bại, outage là gần như chắc chắn. Page/urgent escalation hợp lý dù traffic hiện vẫn tốt. Với cảnh báo từ sớm (ví dụ 30 ngày), dùng ticket và escalation theo deadline. Quan trọng là alert tạo hành động cụ thể và đủ lead time.
+If a certificate expires within 24 hours and rotation failed, an outage is almost certain. Paging/urgent escalation is warranted even if current traffic looks fine. For early warnings (e.g., 30 days), use tickets and deadline-driven escalation. What matters is that the alert triggers specific action with enough lead time.
 
-### 14.3. Memory và OOM
+### 14.3. Memory and OOM
 
-Memory 85% không nhất thiết xấu nếu page cache hoặc JVM heap được quản lý. Cần nhìn OOM risk, working set, GC pause, allocation rate, limit, leak trend và latency/error. Nếu OOMKill lặp lại đang làm request fail hoặc rollout không đủ capacity, page dựa trên availability/impact và nguyên nhân OOM.
+Memory at 85% is not necessarily bad if page cache or JVM heap is well-managed. Watch OOM risk, working set, GC pauses, allocation rate, limits, leak trends, and latency/errors. If repeated OOMKills are failing requests or rollouts lack capacity, page on availability/impact plus the OOM cause.
 
 ### 14.4. CPU
 
-CPU cao có thể là tận dụng tài nguyên hiệu quả. Cần quan sát throttling, request queue wait, latency, HPA headroom, node capacity và error. Khi CPU 90% nhưng throughput và SLO ổn định, ticket capacity có thể đủ; khi CPU throttling kéo P99 vượt SLO, đó là incident user impact.
+High CPU can mean efficient resource utilization. Observe throttling, request queue waits, latency, HPA headroom, node capacity, and errors. When CPU sits at 90% with stable throughput and SLOs, a capacity ticket may suffice; when CPU throttling pushes P99 past the SLO, it is a user-impact incident.
 
-### 14.5. DB connection pool
+### 14.5. DB Connection Pools
 
-Pool utilization 95% có thể bình thường ở burst ngắn; khi threads bị chặn chờ connection và request latency vượt SLO, impact rõ. Một DB dùng chung quá tải có thể ảnh hưởng nhiều service; nên group alert theo root cause và vẫn hiển thị những user journeys bị ảnh hưởng.
+95% pool utilization can be normal during brief bursts; when threads block waiting for connections and request latency breaches SLO, impact is clear. An overloaded shared DB can affect multiple services; group alerts by root cause while keeping impacted user journeys visible.
 
-## 15. Dependency outage và common-mode failure
+## 15. Dependency Outages and Common-Mode Failures
 
-Giả sử Payment Service gọi PSP. PSP chậm/timeout, các Pod vẫn live, CPU thấp, DB bình thường nhưng khách không thể checkout. Cần:
+Suppose Payment Service calls a PSP. The PSP slows down/times out; Pods remain live, CPU stays low, DB looks normal, yet customers cannot check out. You need:
 
-- SLI của payment intent: terminal outcome đúng thời hạn.
-- Error/timeout rate theo provider và payment method.
-- Circuit breaker state, retry attempts, backoff và in-flight operations.
-- Số payment attempts có kết quả không rõ.
-- Khả năng dùng provider dự phòng/đường degrade hợp lệ.
-- Mức ảnh hưởng ở Order checkout success.
-- Escalation tới PSP và người chịu trách nhiệm đối soát.
+- Payment intent SLI: terminal outcomes on time.
+- Error/timeout rates by provider and payment method.
+- Circuit breaker state, retry attempts, backoff, and in-flight operations.
+- Count of payment attempts with unknown outcomes.
+- Availability of fallback providers/valid degradation paths.
+- Impact on Order checkout success.
+- Escalation to the PSP and reconciliation owners.
 
-Một sự cố DB dùng chung có thể khiến Order, Inventory và Billing đồng loạt page; cần grouping và inhibition để tránh **alert storm**, nhưng không làm mất visibility tác động của từng capability.
+A shared DB outage can cause Order, Inventory, and Billing to page simultaneously; use grouping and inhibition to prevent an **alert storm**, without hiding per-capability impact visibility.
 
-### 15.1. Không restart mọi Pod khi dependency lỗi
+### 15.1. Do Not Restart Every Pod When a Dependency Fails
 
-Liveness probe không nên phụ thuộc trực tiếp tới DB/PSP. Nếu PSP lỗi và liveness fail, mọi Pod restart chỉ tăng cold start, retry storm và trì hoãn recovery. Readiness có thể tùy thiết kế khi dependency cốt lõi mất, nhưng vẫn cần xử lý timeout, circuit breaker và traffic shedding ở application.
+Liveness probes should not directly depend on DBs/PSPs. If a PSP fails and liveness fails, restarting all Pods merely creates cold starts, retry storms, and slower recovery. Readiness can reflect loss of a core dependency depending on design, yet applications still need timeouts, circuit breakers, and load shedding.
 
-### 15.2. Alert có thể là dẫn xuất của nhiều tín hiệu
+### 15.2. Alerts Can Derive from Multiple Signals
 
-Ví dụ:
+Examples:
 
-- Page nếu checkout burn rate nhanh và PSP timeout tăng.
-- Vẫn page checkout burn rate dù PSP timeout không tăng, vì nguyên nhân có thể khác.
-- PSP timeout tăng nhưng checkout có provider fallback và user SLI khỏe: ticket hoặc warning tùy khả năng chịu lỗi.
-- PSP credential sẽ hết hạn trong vài giờ: urgent alert dù user SLI hiện khỏe.
+- Page if checkout burn rate is fast and PSP timeouts spike.
+- Still page on checkout burn rate even if PSP timeouts do not spike, since the cause may lie elsewhere.
+- PSP timeouts rise yet checkout has a fallback provider and user SLIs stay healthy: ticket or warning depending on resilience headroom.
+- PSP credentials expire in a few hours: urgent alert even while user SLIs are currently healthy.
 
-Đừng làm alert user impact **phụ thuộc tuyệt đối** vào một metric nguyên nhân; nếu giả thuyết nguyên nhân sai, alert sẽ bỏ lỡ outage.
+Never make a user-impact alert **strictly conditional** on a single cause metric; if the cause hypothesis is wrong, the alert will miss the outage.
 
-## 16. SLO aggregation và các chiều phân tích
+## 16. SLO Aggregation and Analysis Dimensions
 
-Metric aggregate toàn hệ thống có thể che sự cố ở một vùng hoặc phân khúc nhỏ.
+System-wide aggregate metrics can mask outages in a region or small segment.
 
-Ví dụ: tổng checkout success là 99,95% nhưng region EU chỉ 90% trên 0,5% traffic. Aggregate global vẫn gần xanh, trong khi EU khách hàng bị ảnh hưởng lớn. Nên thiết kế:
+Example: global checkout success is 99.95%, yet the EU region is at 90% on 0.5% of traffic. The global aggregate remains nearly green while EU customers suffer severely. Design:
 
-- SLO toàn service/capability.
-- SLO theo region khi region là failure domain.
-- SLO theo payment provider hoặc method nếu có giá trị vận hành.
-- SLO theo tier/tenant khi có hợp đồng khác biệt và số liệu đủ tin cậy.
-- Guardrail cho high-value, fraud/data integrity risk.
+- Overall service/capability SLOs.
+- Per-region SLOs where regions are failure domains.
+- Per-payment-provider or method SLOs where operationally valuable.
+- Per-tier/tenant SLOs when contracts differ and data is statistically reliable.
+- Guardrails for high-value, fraud, or data-integrity risks.
 
-Tránh tạo hàng nghìn alert per user/tenant tùy ý. Cardinality làm chi phí tăng, on-call quá tải và có thể rò thông tin nhạy cảm. Có thể dùng group theo §region§, §channel§, §payment_method_family§ và dùng warehouse/logs để drill down ID chi tiết.
+Avoid creating thousands of arbitrary per-user/tenant alerts. High cardinality drives up cost, overwhelms on-call, and risks leaking sensitive data. Group by §region§, §channel§, or §payment_method_family§, and use warehouses/logs to drill down to specific IDs.
 
-### 16.1. Traffic mix và Simpson's paradox
+### 16.1. Traffic Mix and Simpson's Paradox
 
-Conversion toàn hệ thống có thể giảm vì tỷ trọng traffic của kênh khó chuyển đổi tăng, dù conversion trong mỗi kênh không đổi. Khi dùng business outcome làm alert, cần phân biệt seasonal baseline, campaigns, payment method distribution và release cohort. SLI reliability nên được thiết kế để hạn chế nhầm lẫn giữa **business behavior change** và **platform unreliability**.
+Overall conversion can drop simply because a lower-converting channel gained traffic share, even while conversion within every channel held steady. When using business outcomes for alerts, separate seasonal baselines, campaigns, payment-method distributions, and release cohorts. Design reliability SLIs to avoid confusing **business behavior shifts** with **platform unreliability**.
 
-## 17. Low traffic, missing data và synthetic probes
+## 17. Low Traffic, Missing Data, and Synthetic Probes
 
-### 17.1. Low traffic
+### 17.1. Low Traffic
 
-Nếu service chỉ nhận 20 requests mỗi giờ, một lỗi tạo 5% bad ratio. Cần xét risk của lỗi và số mẫu. Dùng cửa sổ dài hơn, synthetic checks, absolute count, hoặc alert theo state cho workflows quan trọng. Không đặt minimum traffic guard khiến mọi outage của dịch vụ ít sử dụng bị bỏ qua.
+If a service receives only 20 requests per hour, one error yields a 5% bad ratio. Weigh failure risk and sample size. Use longer windows, synthetic checks, absolute counts, or state-based alerts for critical workflows. Never set a minimum traffic guard that silences every outage on low-volume services.
 
-### 17.2. No traffic khác no errors
+### 17.2. No Traffic Is Not No Errors
 
-Một service không nhận request có thể do nhu cầu thấp, gateway routing lỗi, DNS sai, exporter mất hoặc pipeline metric hỏng. Không có series §http_requests_total§ không chứng minh 100% availability. Cần tín hiệu traffic expectation, black-box probe, scraper health và routing tests.
+A service receiving zero requests could mean low demand, broken gateway routing, bad DNS, dead exporters, or a broken metric pipeline. Missing §http_requests_total§ series does not prove 100% availability. Combine traffic expectations, black-box probes, scraper health, and routing tests.
 
-### 17.3. Synthetic monitoring
+### 17.3. Synthetic Monitoring
 
-Một transaction giả chạy từ ngoài hệ thống có thể phát hiện DNS/ingress/auth/checkout lỗi ngay cả khi traffic người dùng thấp. Cần:
+An external synthetic transaction can detect broken DNS/ingress/auth/checkout even during low user traffic. Requirements:
 
-- Account/test data riêng, không phát sinh charge/giao hàng thật.
-- Kịch bản đại diện các đường quan trọng, không chỉ §GET /health§.
-- Nhiều location/failure domains để tránh alert vì một điểm đo lỗi.
-- Alert theo quorum hoặc mức độ tác động thật.
-- Theo dõi quota, rate limits và phụ thuộc sandbox.
+- Dedicated test accounts/data, never generating real charges or shipments.
+- Scenarios exercising critical paths, not just §GET /health§.
+- Multiple locations/failure domains to avoid paging on one broken probe node.
+- Quorum-based alerting or real impact correlation.
+- Tracking quotas, rate limits, and sandbox dependencies.
 
-Synthetic success không bảo đảm mọi cohort khách hàng đều tốt; kết hợp với real-user metrics và durable business events.
+Synthetic success does not guarantee all customer cohorts are healthy; combine with real-user metrics and durable business events.
 
-### 17.4. Data freshness
+### 17.4. Data Freshness
 
-Một metric pipeline ngừng cập nhật có thể khiến dashboard giữ giá trị cũ. Giám sát §last_successful_event_ingestion§, scrape failures, gaps và age của workflow projection. Nếu mù quan sát trên capability quan trọng, phải có alert riêng và quy trình xác minh thay thế.
+A stalled metrics pipeline can leave dashboards frozen on stale values. Monitor §last_successful_event_ingestion§, scrape failures, gaps, and workflow projection age. If observability goes blind on a Tier-1 capability, fire a dedicated alert and follow an alternate verification procedure.
 
-## 18. Nhiễu cảnh báo: dedup, grouping, inhibition, silence
+## 18. Alert Noise: Deduplication, Grouping, Inhibition, Silence
 
-Một outage duy nhất có thể tạo:
+A single outage can trigger:
 
-- 20 alerts từ từng Pod restart.
-- 5 alerts từ CPU/connection pool.
-- 3 alerts do service A/B/C timeout.
-- 1 alert checkout user impact.
+- 20 alerts from individual Pod restarts.
+- 5 alerts from CPU/connection pools.
+- 3 alerts from timeouts in services A/B/C.
+- 1 alert for checkout user impact.
 
-Nếu tất cả cùng page một on-call, nhóm mất thời gian phân biệt triệu chứng và root cause. Cần tổ chức alert có chiến lược.
+If all of these page on-call simultaneously, the team wastes time separating symptoms from root causes. Structure alerts strategically.
 
 ### 18.1. Grouping
 
-Nhóm các alert có chung service, environment, region, incident class hoặc dependency. Gửi một notification chứa các affected capabilities và tình trạng, thay vì page theo từng Pod instance.
+Group alerts sharing the same service, environment, region, incident class, or dependency. Send one notification listing affected capabilities and status, rather than paging per Pod instance.
 
 ### 18.2. Deduplication
 
-Khi một incident tiếp tục diễn ra, không tạo page mới mỗi chu kỳ scrape. Dùng stable labels/fingerprint và notification policy. Một alert đổi labels động mỗi phút sẽ phá dedup; đừng đưa timestamp, order ID, exception message hoặc raw URL vào labels.
+While an incident continues, do not fire a fresh page on every scrape cycle. Use stable labels/fingerprints and notification policies. Changing alert labels every minute breaks deduplication; never put timestamps, order IDs, exception messages, or raw URLs in labels.
 
 ### 18.3. Inhibition
 
-Khi đã có alert §RegionIngressDown§ đáng tin, các alert per-Pod §UpstreamRequestFailed§ có thể bị suppress ở kênh paging nhưng vẫn hiện trong dashboards/incident details. Tránh rule inhibition quá rộng che một sự cố độc lập.
+Once a reliable §RegionIngressDown§ alert is active, per-Pod §UpstreamRequestFailed§ alerts can be suppressed on paging channels while remaining visible on dashboards/incident details. Avoid overly broad inhibition rules that mask independent failures.
 
-### 18.4. Silence / maintenance windows
+### 18.4. Silence / Maintenance Windows
 
-Trong planned deployment, có thể silence alerts kỹ thuật đã dự kiến theo thời gian, owner và scope. **Không silence mọi business impact** một cách rộng rãi: rollout có thể gây lỗi thật và cần dừng. Mọi silence nên có hạn, lý do và audit.
+During planned deployments, expected technical alerts can be silenced with bounded duration, owner, and scope. **Never broadly silence all business-impact alerts**: rollouts can cause real outages and must be halted. Every silence needs an expiration, reason, and audit trail.
 
-### 18.5. Escalation và routing
+### 18.5. Escalation and Routing
 
-Mỗi alert phải có service owner và backup on-call. Rủi ro dữ liệu/tiền có thể cần Payment, Finance hoặc Security; capacity ticket có thể tới Platform. Có quy tắc escalation nếu người đầu tiên không phản hồi và kênh liên lạc dự phòng cho hệ thống alerting lỗi.
+Every alert must have a service owner and backup on-call. Data/financial risks may route to Payment, Finance, or Security; capacity tickets may go to Platform. Define escalation rules when the first responder does not acknowledge, plus a fallback communication channel if the alerting system itself fails.
 
-## 19. Thiết kế payload cảnh báo cho on-call
+## 19. Designing Alert Payloads for On-Call
 
-Một notification nên chứa:
+A notification should include:
 
 ~~~text
 TITLE: Checkout fast error-budget burn – APAC
@@ -626,11 +626,11 @@ First action: Confirm SLI freshness and whether R42 is a factor
 Recovery: SLI burn falls, pending paid orders reconcile, backlog drains
 ~~~
 
-Các URL, số liệu và timestamp ở đây chỉ là ví dụ. Không đưa PII, raw token, order ID hoặc secret vào notification. Nếu dữ liệu evidence chưa xác nhận, ghi “suspected” thay vì khẳng định nguyên nhân.
+URLs, numbers, and timestamps here are examples. Never include PII, raw tokens, order IDs, or secrets in notifications. If evidence is not yet confirmed, mark context as "suspected" rather than asserting cause.
 
-### 19.1. Alert title theo triệu chứng tác động
+### 19.1. Impact-Symptom Alert Titles
 
-Tên nên đủ ổn định để grouping:
+Names should be stable enough for grouping:
 
 - §CheckoutHighErrorBudgetBurn§
 - §PaymentsUnknownOutcomeBacklog§
@@ -639,40 +639,40 @@ Tên nên đủ ổn định để grouping:
 - §CriticalTelemetryMissing§
 - §DiskWillFillBeforeResponseWindow§
 
-Tránh tên như §BadThingsHappening§ hoặc §CPUOver80Pod-123§. Ngay trong tên đã nên thấy capability hoặc tác động.
+Avoid names like §BadThingsHappening§ or §CPUOver80Pod-123§. The capability or impact should be obvious right from the title.
 
-## 20. Runbook: từ alert tới quyết định xử lý
+## 20. Runbooks: From Alert to Resolution Decision
 
-Một runbook tốt không chỉ nói “kiểm logs”. Nó đưa **thứ tự kiểm tra, ranh giới an toàn và điều kiện phục hồi**.
+A good runbook does not merely say "check logs." It provides **an inspection order, safety boundaries, and recovery criteria**.
 
-### 20.1. Mẫu runbook
+### 20.1. Runbook Template
 
-1. **Xác minh tín hiệu:** metric có mới không, numerator/denominator đủ mẫu không, có maintenance không?
-2. **Định lượng impact:** bao nhiêu users/workflows/regions bị ảnh hưởng, đang tăng hay giảm, có rủi ro data/money không?
-3. **Xác định thời điểm bắt đầu:** đối chiếu deploy, config, flag, provider incident, scaling, network changes.
-4. **Khoanh vùng:** một route, một region, một provider hay mọi service?
-5. **Xem triệu chứng kỹ thuật:** 5xx, timeout, traces, queue lag, saturation, dependency health.
-6. **Giảm tác động:** rollback, disable flag, failover, rate limit hoặc load shedding đúng contract.
-7. **Bảo vệ dữ liệu:** không retry thanh toán mù; đối soát attempts và bảo đảm idempotency.
-8. **Theo dõi phục hồi:** SLI ổn định, backlog drain, terminal workflows hoàn tất, error budget burn giảm.
-9. **Cập nhật incident:** trạng thái, owner, timeline, next action và khách hàng bị ảnh hưởng.
-10. **Post-incident:** sửa detection, docs, capacity, tests, alert noise và root cause.
+1. **Verify the signal:** are metrics fresh, are numerator/denominator samples sufficient, is maintenance underway?
+2. **Quantify impact:** how many users/workflows/regions are affected, rising or falling, any data/money risk?
+3. **Pinpoint onset:** correlate deploys, configs, flags, provider incidents, scaling, network changes.
+4. **Isolate scope:** one route, one region, one provider, or all services?
+5. **Inspect technical symptoms:** 5xx, timeouts, traces, queue lag, saturation, dependency health.
+6. **Mitigate impact:** rollback, disable flag, failover, rate limit, or load shed per contract.
+7. **Protect data:** never blindly retry payments; reconcile attempts and enforce idempotency.
+8. **Monitor recovery:** SLIs stabilize, backlogs drain, terminal workflows complete, error-budget burn subsides.
+9. **Update incident:** status, owner, timeline, next action, and impacted customers.
+10. **Post-incident:** fix detection, docs, capacity, tests, alert noise, and root cause.
 
-### 20.2. Hành động khác nhau theo loại cảnh báo
+### 20.2. Different First Actions by Alert Type
 
-| Loại | Hành động đầu tiên | Cấm suy luận vội |
+| Type | First Action | Forbidden Hasty Assumption |
 |---|---|---|
-| Checkout burn | Kiểm error trend, release, PSP/DB dependency | CPU thấp nghĩa không có outage |
-| Paid orders stuck | Đối soát Payment/Inventory workflow states | Timeout nghĩa chưa charge |
-| High DB lock wait | Kiểm transaction/query/slow request | Tăng replica API chắc sẽ tốt |
-| Queue age beyond SLA | Kiểm producer/consumer/poison event | Queue depth cao luôn có lỗi |
-| Disk forecast | Kiểm mount, growth, retention, cleanup an toàn | Xóa ngẫu nhiên logs hoặc DB files |
-| Certificate expiry | Xác minh owner, renewal path, expiry và rollout | Đợi tới lúc hết hạn mới xử lý |
-| Telemetry missing | Kiểm collector, scrape, exporter, synthetic | No errors == healthy |
+| Checkout burn | Check error trend, releases, PSP/DB dependencies | Low CPU means no outage |
+| Paid orders stuck | Reconcile Payment/Inventory workflow states | Timeout means not charged |
+| High DB lock wait | Inspect transactions/queries/slow requests | Adding API replicas will surely help |
+| Queue age beyond SLA | Inspect producers/consumers/poison events | High queue depth always equals failure |
+| Disk forecast | Check mount, growth, retention, safe cleanup | Randomly deleting logs or DB files |
+| Certificate expiry | Verify owner, renewal path, expiry, rollout | Wait until expiration to act |
+| Telemetry missing | Check collector, scrape, exporter, synthetics | No errors == healthy |
 
-## 21. Cảnh báo trong quá trình triển khai
+## 21. Alerting During Deployments
 
-Một phiên bản mới có thể làm regression trước khi CPU hoặc memory thay đổi đáng kể. Kết hợp progressive delivery với impact SLI:
+A new version can introduce regressions before CPU or memory shifts noticeably. Combine progressive delivery with impact SLIs:
 
 ~~~mermaid
 flowchart TD
@@ -686,104 +686,104 @@ flowchart TD
     G --> H[Verify SLI and workflow recovery]
 ~~~
 
-Một canary 1% traffic có thể không đủ số mẫu để kết luận trong năm phút, đặc biệt ở endpoint hiếm. Có thể bổ sung synthetic tests, functional assertions hoặc kéo dài thời gian. Đừng tự động tiếp tục rollout chỉ vì “không có alert” khi metric thiếu dữ liệu.
+A 1% traffic canary may lack enough samples to conclude within five minutes, especially on low-volume endpoints. Supplement with synthetic tests, functional assertions, or longer observation windows. Never auto-promote a rollout simply because "no alert fired" when metrics lack data.
 
-### 21.1. Tách alert phục vụ deployment gate và alert page
+### 21.1. Separate Deployment-Gate Alerts from Paging Alerts
 
-Một signal có thể đủ để **pause canary** nhưng chưa đủ để page toàn công ty. Ví dụ tăng 2% error rate ở cohort 1% traffic có thể là lý do rollback nhanh tự động; alert tổng toàn hệ thống vẫn chưa vượt ngưỡng paging. Tạo các ngưỡng cho quyết định khác nhau, không ép một alert làm mọi việc.
+A signal may justify **pausing a canary** without paging the whole company. For example, a 2% error spike in a 1% traffic cohort warrants fast automated rollback even while the global alert stays below paging thresholds. Tune separate thresholds for distinct decisions rather than forcing one alert to do everything.
 
-### 21.2. Alert context cần version
+### 21.2. Alert Context Needs Versions
 
-Gắn app version, config revision, feature flag revision, region và deployment generation vào release events và dashboard. Không cần nhét các giá trị động này vào mọi time-series label nếu gây cardinality; có thể dùng annotations hoặc incident context. Khi triệu chứng bắt đầu sau release, đó là giả thuyết, không phải bằng chứng nguyên nhân nếu chưa kiểm tra.
+Attach app version, config revision, feature-flag revision, region, and deployment generation to release events and dashboards. Avoid stuffing dynamic fields into every time-series label if it explodes cardinality; use annotations or incident context instead. When symptoms start after a release, treat that as a hypothesis, not proof of cause without verification.
 
-## 22. Alerting cho dependencies và shared platform
+## 22. Alerting for Dependencies and Shared Platforms
 
-Khi DB hoặc gateway chung lỗi, hàng chục services có thể bị ảnh hưởng. Một hệ thống paging tốt cần:
+When a shared DB or gateway fails, dozens of services can be affected. Good paging requires:
 
-- Một alert root-level đủ rõ về dependency.
-- Những impact SLI của các capabilities vẫn được quan sát, không bị xóa.
-- Routing cho platform owner và domain owner đúng mức.
-- Grouping theo failure domain: region/cluster/provider.
-- Inhibition chỉ suppress duplication, không che các sự cố độc lập.
-- Trang incident tổng hợp timeline và blast radius.
+- A clear root-level alert for the dependency.
+- Impact SLIs for affected capabilities remain visible, not erased.
+- Proper routing to both platform owners and domain owners.
+- Grouping by failure domain: region/cluster/provider.
+- Inhibition suppressing only duplicates, not hiding independent incidents.
+- An incident view summarizing timeline and blast radius.
 
-Ví dụ mất DB gây checkout và inventory errors. Platform cần sửa DB; Order/Payment cần xử lý workflow dở dang, đối soát và trả kết quả cho người dùng. Có thể một incident commander điều phối thay vì ba nhóm cùng page không có phối hợp.
+For example, a DB outage breaks checkout and inventory. Platform fixes the DB; Order/Payment handles stalled workflows, reconciles states, and surfaces outcomes to users. One incident commander coordinates instead of three teams paging independently without alignment.
 
-## 23. Thời điểm cảnh báo: delay, §for§ và hysteresis
+## 23. Alert Timing: Delays, §for§, and Hysteresis
 
-Một metric ngắn hạn có thể dao động quanh ngưỡng, tạo flapping. Có thể dùng:
+Short-term metrics can oscillate around thresholds, causing flapping. Techniques include:
 
-- **§for§ duration:** điều kiện phải kéo dài trước khi fire.
-- **Multi-window conditions:** cửa sổ dài và ngắn cùng vượt.
-- **Hysteresis:** ngưỡng vào/ra khác nhau nếu alert logic hỗ trợ.
-- **Min samples:** tránh tỷ lệ 100% từ một request không quan trọng.
-- **Grouping/dedup:** giảm notification lặp.
-- **Seasonal baseline:** áp dụng cho throughput/conversion khi lịch giao dịch biến động.
-- **Deadlines:** workflow state age vượt SLA đúng nghĩa.
+- **§for§ duration:** condition must persist before firing.
+- **Multi-window conditions:** both long and short windows exceed threshold.
+- **Hysteresis:** distinct enter and exit thresholds if supported by alerting logic.
+- **Min samples:** avoid 100% error ratios from a single unimportant request.
+- **Grouping/dedup:** curb repeated notifications.
+- **Seasonal baselines:** apply to throughput/conversion when traffic calendars vary.
+- **Deadlines:** workflow state age exceeding true SLAs.
 
-Đừng thêm delay tùy ý làm alert đến quá muộn. Nếu một chứng chỉ còn 10 phút sẽ hết hạn hoặc đã xảy ra double charge, xử lý khẩn ngay có thể đúng. Sự cân bằng giữa detection delay và false positives phải dựa trên tác động.
+Never add arbitrary delays that make alerts arrive too late. If a certificate expires in 10 minutes or a double charge occurred, immediate urgent handling may be right. Balance detection delay against false positives based on impact.
 
-### 23.1. Observability latency
+### 23.1. Observability Latency
 
-Phát hiện phụ thuộc vào:
+Detection time depends on:
 
 \[
 T_{\text{detect}} =
 T_{\text{event}} + T_{\text{ingest}} + T_{\text{evaluate}} + T_{\text{for}} + T_{\text{notify}}
 \]
 
-Các thành phần có thể chồng nhau tùy pipeline; đây là mô hình tư duy, không nhất thiết tổng cộng chính xác. Nếu event được ghi vào warehouse sau 15 phút, không thể kỳ vọng alert realtime trong 30 giây nếu chỉ dựa vào báo cáo warehouse. Cần instrument operational SLI ở đường nhanh và dùng reconciliation/reporting ở đường bền vững cho business correctness.
+Components may overlap depending on the pipeline; this is a mental model, not necessarily an exact sum. If events land in a warehouse after 15 minutes, you cannot expect 30-second real-time alerts from warehouse reports alone. Instrument operational SLIs on the fast path and use durable reconciliation/reporting for business correctness.
 
-## 24. Chi phí và độ tin cậy của hệ thống cảnh báo
+## 24. Cost and Reliability of the Alerting System
 
-Alerting system cũng cần SLO vận hành:
+The alerting system itself needs operational SLOs:
 
-- Prometheus/metric pipeline có đang scrape đủ targets?
-- Alert manager có gửi notification không?
-- Escalation tới người trực có được xác nhận không?
-- Nếu metric pipeline lỗi, có black-box/synthetic monitor độc lập không?
-- Có quá nhiều alerts cùng lúc khiến notification rate limit không?
-- Runbook URL có truy cập được trong lúc nội bộ network outage?
-- Có fallback channel khi paging provider lỗi không?
+- Is the Prometheus/metrics pipeline scraping all targets?
+- Is Alertmanager delivering notifications?
+- Are escalations reaching on-call responders?
+- If the metrics pipeline fails, is there an independent black-box/synthetic monitor?
+- Can alert floods hit notification rate limits?
+- Are runbook URLs reachable during an internal network outage?
+- Is there a fallback channel if the paging provider fails?
 
-Trong một outage lớn, giám sát nội bộ phụ thuộc cùng cluster/DB có thể chết theo hệ thống chính. Tùy mức độ quan trọng, dùng external synthetic checks hoặc đường thông báo độc lập.
+During a major outage, internal monitoring sharing the same cluster/DB can go down with the primary system. Depending on criticality, maintain external synthetic checks and independent notification paths.
 
-### 24.1. Alert fatigue là rủi ro thực tế
+### 24.1. Alert Fatigue Is a Real Risk
 
-Nếu on-call nhận 80 pages mỗi tuần và 70 pages không cần hành động, xác suất bỏ qua sự cố quan trọng tăng lên. Ghi và cải tiến:
+If on-call receives 80 pages a week and 70 require no action, the probability of missing a critical incident rises. Track and improve:
 
-- Số pages mỗi ca trực.
-- Tỷ lệ actionable pages.
-- Tỷ lệ repeated/flapping.
-- Time-to-acknowledge, time-to-mitigate.
-- Số user-impact incidents không được alert phát hiện sớm.
-- Các alert phải silence thủ công.
-- Tỷ lệ incident do monitoring/noise so với root user impact.
-- Số runbook stale hoặc không có owner.
+- Pages per shift.
+- Actionable page rate.
+- Repeated/flapping rate.
+- Time-to-acknowledge and time-to-mitigate.
+- User-impact incidents missed by early alerts.
+- Alerts manually silenced.
+- Ratio of monitoring/noise incidents versus real user-impact incidents.
+- Stale or ownerless runbooks.
 
-Giảm alert noise không có nghĩa tắt hết cảnh báo; mục tiêu là **on-call tin được tín hiệu quan trọng**.
+Reducing alert noise does not mean disabling alerts; the goal is **ensuring on-call trusts important signals**.
 
-## 25. Thiết kế dashboard hỗ trợ alert theo tác động
+## 25. Designing Dashboards to Support Impact-Based Alerts
 
-Một dashboard hữu ích có ba lớp:
+An effective dashboard has three layers:
 
-### 25.1. Lớp user experience và SLO
+### 25.1. User Experience and SLO Layer
 
-- Eligible requests/workflows và bad-event ratio.
-- Error budget remaining và burn rate.
-- Latency/availability SLI, theo region/route quan trọng.
-- Business completion, paid orders stuck, refund pending.
-- Synthetic transaction success và data freshness.
+- Eligible requests/workflows and bad-event ratio.
+- Remaining error budget and burn rate.
+- Latency/availability SLIs by key region/route.
+- Business completions, stuck paid orders, pending refunds.
+- Synthetic transaction success and data freshness.
 
-### 25.2. Lớp service / workflow
+### 25.2. Service / Workflow Layer
 
-- Request/error rate, P95/P99.
-- Queue oldest age, backlog và terminal throughput.
-- Retry/circuit breaker, failure reasons.
+- Request/error rates, P95/P99.
+- Oldest queue age, backlog, and terminal throughput.
+- Retries/circuit breakers, failure reasons.
 - Dependency latency/errors.
-- Active workflow state và compensation.
+- Active workflow states and compensations.
 
-### 25.3. Lớp infrastructure
+### 25.3. Infrastructure Layer
 
 - CPU, throttling, memory, OOM, GC.
 - DB connections, lock waits, disk and IOPS.
@@ -791,218 +791,218 @@ Một dashboard hữu ích có ba lớp:
 - Pod/node status, autoscaling, restarts.
 - Network and gateway health.
 
-**Đặt tác động ở trên cùng, nguyên nhân ở dưới.** Khi mở từ alert, on-call nên thấy ngay user impact và một đường drill down đủ ngắn để tìm bằng chứng kỹ thuật.
+**Place impact at the top, causes below.** When opening from an alert, on-call should immediately see user impact and a short drill-down path to technical evidence.
 
-## 26. Trường hợp áp dụng: checkout outage nhưng CPU bình thường
+## 26. Case Study: Checkout Outage While CPU Is Normal
 
-### 26.1. Tình huống
+### 26.1. Scenario
 
-Lúc 10:00, PSP gặp lỗi kết nối. Payment Service timeout khi gọi authorize; API Gateway vẫn có CPU 25%; Order Pod vẫn Ready. Gateway có thể trả §202§ cho nhiều request, nhưng order không tiến tới terminal outcome.
+At 10:00, the PSP suffers connectivity failures. Payment Service times out calling authorize; API Gateway CPU stays at 25%; Order Pods remain Ready. Gateway may return §202§ for many requests, yet orders never reach terminal outcomes.
 
-**Alert tài nguyên sai:** không page vì CPU/memory không quá ngưỡng.
+**Bad resource alert:** no page because CPU/memory stay below thresholds.
 
-**Alert impact đúng:** trong 5 phút, số payment intents chưa có outcome vượt deadline tăng, checkout bad ratio vượt fast burn và paid orders stuck tăng.
+**Good impact alert:** within 5 minutes, payment intents missing outcomes past deadline spike, checkout bad ratio breaches fast burn, and stuck paid orders climb.
 
-### 26.2. Hành động
+### 26.2. Actions
 
-1. Xác minh metric freshness và traffic/eligible denominators.
-2. Phân tích theo payment method/region/provider.
-3. Kiểm PSP timeout, circuit breaker, retry attempts, error budget burn.
-4. Ngừng retry vô hạn, áp budget/backoff và failover nếu hợp đồng cho phép.
-5. Không tạo charge mới cho payment attempts chưa rõ kết quả.
-6. Liên hệ PSP/đối soát, đồng thời thông báo user trạng thái phù hợp.
-7. Theo dõi terminal outcomes và paid-order backlog sau khi PSP phục hồi.
-8. Xác minh completion, not just HTTP 200 hoặc CPU.
+1. Verify metric freshness and traffic/eligible denominators.
+2. Slice by payment method/region/provider.
+3. Inspect PSP timeouts, circuit breakers, retry attempts, and error-budget burn.
+4. Halt unbounded retries, apply budgets/backoff and failover if contract permits.
+5. Never create new charges for payment attempts with unknown outcomes.
+6. Engage PSP/reconciliation while communicating accurate pending status to users.
+7. Track terminal outcomes and paid-order backlogs once the PSP recovers.
+8. Verify completion, not merely HTTP 200 or CPU.
 
-### 26.3. Bài học
+### 26.3. Lesson
 
-Một metric tài nguyên không thể suy ra tác động nếu bottleneck nằm ngoài ứng dụng hoặc trong chuỗi workflow async. SLO-based paging và business state metrics cần được thiết kế từ đầu.
+Resource metrics cannot infer user impact when bottlenecks sit outside the app or inside async workflows. SLO-based paging and business-state metrics must be designed up front.
 
-## 27. Trường hợp áp dụng: CPU 95% nhưng không cần page
+## 27. Case Study: 95% CPU Without Paging
 
-### 27.1. Tình huống
+### 27.1. Scenario
 
-Một service recommendation chạy batch preprocessing lúc 2 giờ sáng. CPU 95%, memory ổn định, không OOM, online request latency và error trong SLO, batch dự kiến hoàn tất trong 20 phút.
+A recommendation service runs batch preprocessing at 2:00 AM. CPU hits 95%, memory is steady, no OOMs, online request latency and errors stay inside SLO, and the batch finishes in 20 minutes.
 
-**Alert CPU>80% page:** tạo false positive, phá giấc ngủ on-call nhưng không có hành động hữu ích.
+**CPU > 80% page alert:** creates a false positive, disrupts on-call sleep, and yields no useful action.
 
-### 27.2. Thiết kế tốt hơn
+### 27.2. Better Design
 
-- Giữ resource metrics trên dashboard và đặt capacity warning theo headroom.
-- Page nếu online recommendation latency/error vượt SLO, hoặc batch sắp trễ deadline quan trọng.
-- Nếu high CPU kéo dài kèm memory pressure, ETA/forecast vượt mức, tạo ticket hoặc escalation phù hợp.
-- Tách workload batch và online bằng quotas/bulkheads/scheduling nếu cạnh tranh gây ảnh hưởng.
-- Khi batch kết thúc, xác minh KPI và resource trend.
+- Keep resource metrics on dashboards and set capacity warnings by headroom.
+- Page only if online recommendation latency/errors breach SLO, or the batch risks missing a critical deadline.
+- If high CPU persists alongside memory pressure or bad forecasts, create a ticket or appropriate escalation.
+- Separate batch and online workloads via quotas/bulkheads/scheduling if contention causes impact.
+- Once the batch finishes, verify KPIs and resource trends.
 
-**CPU cao là một nguyên nhân tiềm năng, không phải mặc định là một incident.**
+**High CPU is a potential cause, not automatically an incident.**
 
-## 28. Trường hợp áp dụng: queue depth cao nhưng khách vẫn ổn
+## 28. Case Study: High Queue Depth While Customers Are Fine
 
-### 28.1. Tình huống
+### 28.1. Scenario
 
-Notification Service có 100.000 emails marketing chờ gửi, nhưng throughput 10.000/phút, oldest age bảy phút, SLA gửi trong một giờ. Không có OTP hoặc thông báo giao dịch bị trễ.
+Notification Service has 100,000 marketing emails queued, yet throughput is 10,000/minute, oldest age is seven minutes, and delivery SLA is one hour. No OTP or transactional notifications are delayed.
 
-Một alert §queue_depth > 50_000§ sẽ page không cần thiết. Alert nên xét §oldest_age§, per-message-class SLA, drain rate, failure rate và tách các queue theo criticality.
+A §queue_depth > 50_000§ alert would page unnecessarily. Alerts should evaluate §oldest_age§, per-message-class SLAs, drain rates, failure rates, and separate queues by criticality.
 
-### 28.2. Biến thể nguy hiểm
+### 28.2. Dangerous Variant
 
-Nếu cùng queue chứa OTP với deadline 30 giây và oldest age 90 giây, người dùng không đăng nhập được. Cần tách queue/workers hoặc ưu tiên hợp lý; alert theo OTP completion SLI, không theo tổng queue depth.
+If the same queue carries OTPs with a 30-second deadline and oldest age hits 90 seconds, users cannot log in. Isolate queues/workers or prioritize properly; alert on the OTP completion SLI, not aggregate queue depth.
 
-## 29. Trường hợp áp dụng: ít lỗi nhưng rủi ro tiền lớn
+## 29. Case Study: Few Errors Yet Major Financial Risk
 
-Một payment intent bị capture hai lần do client retry sau timeout. Dù hệ thống xử lý một triệu requests/ngày và lỗi chỉ là một case, đây vẫn là **vi phạm bất biến** cần escalation.
+A payment intent is captured twice due to client retries after a timeout. Even though the system handles one million requests/day and the bug is a single case, it is an **invariant violation** requiring escalation.
 
-Thiết kế:
+Design:
 
-- Durable metric/event cho duplicate side effect đã xác nhận.
-- Phương pháp đối soát PSP, payment attempts và ledger.
-- Alert tức thời tới Payment + Finance/Incident theo policy.
-- Runbook khóa đường gây duplicate, tránh tự refund cả hai mà chưa kiểm trạng thái.
-- Post-incident thêm idempotency test, unique constraints và replay checks.
-- Không lấy “error rate < 0.1%” làm lý do bỏ qua sự cố integrity.
+- Durable metrics/events for confirmed duplicate side effects.
+- Cross-reconciliation of PSP, payment attempts, and ledger.
+- Immediate alerts to Payment + Finance/Incident per policy.
+- Runbooks locking down duplicate paths, avoiding blind refunds of both charges without checking state.
+- Post-incident additions of idempotency tests, unique constraints, and replay checks.
+- Never cite "error rate < 0.1%" to dismiss a data-integrity incident.
 
-## 30. Quản trị metric definition
+## 30. Governing Metric Definitions
 
-Một SLI được dùng để page phải có owner và tài liệu:
+An SLI used for paging must have an owner and documentation:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
 | Metric name | §checkout_request_reliability§ |
-| Definition | Eligible attempts nhận kết quả kỹ thuật đúng hạn |
+| Definition | Eligible attempts receiving technical outcome on time |
 | Numerator | Good attempts |
 | Denominator | All eligible attempts |
-| Window | Rolling 30 days cho SLO; 5m/1h/6h cho alert |
-| Target | 99,9% minh họa |
-| Exclusions | Health probes, internal synthetic traffic tùy chính sách |
-| Low traffic behavior | Synthetic + minimum count + severity rules |
-| Data source | Gateway/app metrics đã được đối soát |
+| Window | Rolling 30 days for SLO; 5m/1h/6h for alerts |
+| Target | 99.9% illustrative |
+| Exclusions | Health probes, internal synthetic traffic per policy |
+| Low traffic behavior | Synthetics + minimum count + severity rules |
+| Data source | Reconciled gateway/app metrics |
 | Owner | Checkout team |
 | Routing | Checkout on-call, backup platform |
-| Runbook | URL và phiên bản cập nhật |
-| Change governance | Review khi thay numerator/denominator hoặc instrumentation |
+| Runbook | URL and revision date |
+| Change governance | Review whenever numerator/denominator or instrumentation changes |
 
-Thay đổi định nghĩa eligible request có thể làm metric tốt hơn hoặc xấu đi mà hệ thống không thay đổi. Vì vậy metric definitions cần versioning và annotation trên dashboard, kèm thời điểm schema/contract thay đổi.
+Changing the definition of eligible requests can make metrics look better or worse without the system changing. Metric definitions therefore need versioning and dashboard annotations alongside schema/contract change timestamps.
 
-### 30.1. Không tự tối ưu để “qua alert”
+### 30.1. Do Not Game Metrics to "Pass Alerts"
 
-Một số phản tác dụng thường gặp:
+Common counterproductive practices:
 
-- Bỏ các requests chậm khỏi denominator.
-- Chuyển 5xx thành 200 với body báo lỗi rồi coi là success.
-- Đưa tất cả requests vào async queue để trả 202 nhanh nhưng không đo completion.
-- Tăng timeout vô hạn để giảm 5xx nhưng làm người dùng chờ lâu hơn.
-- Tắt alerts thay vì sửa root cause.
-- Lấy traffic test vào numerator để làm tỷ lệ đẹp.
-- Không đếm cancelled/unknown outcomes một cách rõ ràng.
+- Dropping slow requests from the denominator.
+- Turning 5xx into 200 with an error body and counting it as success.
+- Pushing all requests into an async queue to return 202 fast without measuring completion.
+- Increasing timeouts indefinitely to cut 5xx while making users wait longer.
+- Muting alerts instead of fixing root causes.
+- Mixing test traffic into the numerator to inflate ratios.
+- Leaving cancelled/unknown outcomes unaccounted for.
 
-SLO phải đo điều người dùng cần, không chỉ đo một giao thức dễ tối ưu hình thức.
+SLOs must measure what users need, not a protocol trick that is easy to game.
 
-## 31. Checklist thiết kế và nghiệm thu alert
+## 31. Alert Design and Acceptance Checklist
 
-### Trước khi tạo rule
+### Before Creating a Rule
 
-- [ ] Có user journey hoặc business capability rõ.
-- [ ] Xác định ảnh hưởng thực tế, mức độ rủi ro và owner.
-- [ ] SLI có numerator/denominator, unit và cửa sổ.
-- [ ] SLO/Error budget được phê duyệt và có baseline.
-- [ ] Có quy tắc phân loại business decline khác technical error.
-- [ ] Có state-based guardrail cho data integrity/payment nếu cần.
-- [ ] Chọn page/ticket/dashboard phù hợp urgency và khả năng hành động.
+- [ ] Clear user journey or business capability identified.
+- [ ] Real impact, risk level, and owner defined.
+- [ ] SLI has numerator/denominator, unit, and window.
+- [ ] SLO/Error budget approved with a baseline.
+- [ ] Rules separating business declines from technical errors.
+- [ ] State-based guardrails for data integrity/payments if needed.
+- [ ] Page/ticket/dashboard matched to urgency and actionability.
 
-### Khi triển khai
+### During Implementation
 
-- [ ] PromQL/metric names dựa trên dữ liệu có thật; no-data được xử lý.
-- [ ] Low traffic và minimum sample không che incident quan trọng.
-- [ ] Có fast/medium/slow burn hoặc cơ chế phù hợp với loại SLI.
-- [ ] Alert labels ổn định, không chứa PII hoặc ID động.
-- [ ] Grouping, dedup, inhibition và silence có scope rõ.
-- [ ] Có severity, owner, dashboard, runbook và escalation.
-- [ ] Có synthetic/telemetry freshness nếu SLI chính dễ mù.
-- [ ] Có drill down từ business impact xuống dependency/resource cause.
-- [ ] Có giới hạn cardinality và chi phí telemetry.
-- [ ] Alert rule được thử trên test incidents và dữ liệu lịch sử.
+- [ ] PromQL/metric names grounded in real data; no-data handled.
+- [ ] Low traffic and minimum samples do not hide critical incidents.
+- [ ] Fast/medium/slow burn or mechanism suited to SLI type.
+- [ ] Alert labels stable, free of PII or dynamic IDs.
+- [ ] Grouping, dedup, inhibition, and silences have clear scopes.
+- [ ] Severity, owner, dashboard, runbook, and escalation present.
+- [ ] Synthetics/telemetry freshness covered if primary SLI can go blind.
+- [ ] Drill-down from business impact to dependency/resource causes.
+- [ ] Cardinality and telemetry costs bounded.
+- [ ] Alert rules tested against simulated incidents and historical data.
 
-### Sau khi chạy thực tế
+### In Live Operation
 
-- [ ] Đo actionable page rate, false positive/negative và alert fatigue.
-- [ ] Có review định kỳ threshold, SLO và business impact.
-- [ ] Incident không được phát hiện đã trở thành test case.
-- [ ] Runbook được chỉnh sau sự cố và có owner.
-- [ ] Recovery phải xác nhận user outcomes và backlog, không chỉ health xanh.
-- [ ] Thay đổi release/config/feature flag được liên kết timeline.
-- [ ] Không lặp alert storm khi một dependency chung lỗi.
-- [ ] Triggers capacity dự báo được đưa vào ticket trước khi ảnh hưởng hiện tại.
-- [ ] Guardrail data integrity còn hoạt động dù aggregate error ratio thấp.
+- [ ] Measure actionable page rate, false positives/negatives, and alert fatigue.
+- [ ] Periodically review thresholds, SLOs, and business impact.
+- [ ] Missed incidents converted into test cases.
+- [ ] Runbooks updated post-incident with assigned owners.
+- [ ] Recovery verifies user outcomes and backlogs, not just green health.
+- [ ] Release/config/feature-flag changes linked to timelines.
+- [ ] No repeat alert storms when shared dependencies fail.
+- [ ] Predictive capacity triggers routed to tickets before active impact.
+- [ ] Data-integrity guardrails remain active even when aggregate error ratios stay low.
 
-## 32. Bài tập thực hành
+## 32. Practice Exercises
 
-### Bài A — Phân loại 10 alert
+### Exercise A — Classifying 10 Alerts
 
-Cho các tín hiệu: CPU 95% trong 10 phút; disk đầy trong 30 phút theo forecast; checkout bad ratio 3%; P99 của search tăng nhưng volume rất thấp; paid orders quá SLA; email marketing queue 200.000; OTP queue age 90 giây; một Pod restart sau deploy; duplicate charge xác nhận; metrics pipeline không có data ở Payment.
+Given signals: 95% CPU for 10 minutes; disk full in 30 minutes per forecast; 3% checkout bad ratio; search P99 elevated at very low volume; paid orders exceeding SLA; 200,000 marketing emails queued; OTP queue age 90 seconds; single Pod restart post-deploy; confirmed duplicate charge; missing metrics pipeline data for Payment.
 
-Hãy xếp thành Page/Ticket/Dashboard, xác định impact, first action và lý do. Chú ý điều kiện “CPU cao nhưng SLI khỏe” và “một sự cố tài chính dù tỷ lệ nhỏ”.
+Classify each into Page/Ticket/Dashboard, identifying impact, first action, and rationale. Pay special attention to "high CPU with healthy SLIs" and "single financial incident despite tiny ratio."
 
-### Bài B — Tính error budget
+### Exercise B — Error Budget Calculation
 
-SLO checkout 99,9% trong 30 ngày. Một khoảng 1 giờ có 100.000 eligible requests, trong đó 1.500 bad requests. Tính bad-event ratio và burn rate. Nếu duy trì một giờ, khoảng bao nhiêu phần trăm budget 30 ngày đã bị tiêu thụ theo mô hình rate ổn định?
+Checkout SLO is 99.9% over 30 days. A 1-hour interval has 100,000 eligible requests with 1,500 bad requests. Calculate bad-event ratio and burn rate. If sustained for one hour, roughly what percentage of the 30-day budget is consumed under a constant-rate model?
 
-**Gợi ý:** bad ratio = 1.500/100.000 = 1,5%; burn = 0,015 / 0,001 = 15×; budget fraction ≈ 15/720 ≈ 2,08%.
+**Hint:** bad ratio = 1,500/100,000 = 1.5%; burn = 0.015 / 0.001 = 15×; budget fraction ≈ 15/720 ≈ 2.08%.
 
-### Bài C — Viết PromQL
+### Exercise C — Writing PromQL
 
-Dựa trên §sli_checkout_requests_total{outcome="good|bad",region="..."}§, viết recording rules cho 5m và 1h; alert khi burn rate vượt 14,4× ở cả hai. Nêu cách tránh mismatch labels giữa hai vector và khi denominator bằng 0.
+Using §sli_checkout_requests_total{outcome="good|bad",region="..."}§, write recording rules for 5m and 1h; alert when burn rate exceeds 14.4× across both. Explain how to avoid label mismatches between vectors and handle zero denominators.
 
-### Bài D — Thiết kế alert cho async workflow
+### Exercise D — Designing Async Workflow Alerts
 
-Order API trả 202 trong 100 ms nhưng 40 đơn đã capture tiền vẫn chưa có Inventory outcome sau 15 phút. Thiết kế workflow state projection và alert sử dụng §workflow_id§ trong data store, không dùng nó làm metric label. Xác định severity, owner và điều kiện recovery.
+Order API returns 202 in 100 ms, yet 40 captured-payment orders still lack an Inventory outcome after 15 minutes. Design a workflow state projection and alert using §workflow_id§ in the data store without placing it in metric labels. Determine severity, owner, and recovery criteria.
 
-### Bài E — Giảm noise sau một outage
+### Exercise E — Reducing Post-Outage Noise
 
-DB chung lỗi, tạo 150 alerts từ Pod, pool, service errors và queue. Đề xuất grouping, inhibition và incident dashboard sao cho on-call chỉ nhận một vài notifications có ý nghĩa, vẫn giữ khả năng thấy tác động tới Checkout/Inventory/Payments.
+A shared DB fails, firing 150 alerts across Pods, pools, service errors, and queues. Propose grouping, inhibition, and an incident dashboard so on-call receives a handful of meaningful notifications while preserving visibility into Checkout/Inventory/Payments impact.
 
-### Bài F — Đo chất lượng alert
+### Exercise F — Measuring Alert Quality
 
-Một tháng có 80 pages, trong đó 12 pages cần hành động. Có ba user-impact incidents nghiêm trọng, hai trong số đó được phát hiện đầu tiên bởi người dùng. Tính actionable page rate và thảo luận precision/recall, độ trễ phát hiện và mục tiêu cải tiến.
+One month sees 80 pages, 12 of which are actionable. Three major user-impact incidents occurred, two discovered first by users. Calculate actionable page rate and discuss precision/recall, detection latency, and improvement targets.
 
-**Gợi ý:** 12/80 = 15% actionable. Đừng chỉ xóa alerts; cần tìm lý do hai incidents quan trọng bị bỏ sót và bổ sung SLI/synthetic checks.
+**Hint:** 12/80 = 15% actionable. Do not simply delete alerts; investigate why the two major incidents were missed and add SLIs/synthetic checks.
 
-### Bài G — Viết runbook
+### Exercise G — Writing a Runbook
 
-Viết runbook một trang cho §CheckoutHighErrorBudgetBurn§: impact, dashboard, sample count, traffic/freshness, các dependency cần kiểm, deployment correlation, safe rollback, payment idempotency, xác nhận backlog và truyền thông incident.
+Write a one-page runbook for §CheckoutHighErrorBudgetBurn§: impact, dashboard, sample count, traffic/freshness, dependencies to check, deployment correlation, safe rollback, payment idempotency, backlog verification, and incident communications.
 
-## 33. Các lỗi thiết kế cảnh báo thường gặp
+## 33. Common Alert Design Mistakes
 
-1. **Page theo CPU/RAM tuyệt đối:** không biết người dùng bị ảnh hưởng hay không.
-2. **Chỉ dùng một cửa sổ ngắn:** dễ flapping khi traffic thấp.
-3. **Chỉ dùng cửa sổ dài:** phát hiện outage lớn chậm.
-4. **Không có mẫu số:** “100 lỗi” không có ý nghĩa nếu không biết traffic.
-5. **Không xử lý no traffic/no data:** mù observability bị hiểu thành healthy.
-6. **Gộp 4xx nghiệp vụ và 5xx hạ tầng:** reliability SLI không phản ánh contract.
-7. **Chỉ đo API 202:** bỏ sót async workflow stuck.
-8. **Không đo dữ liệu/tiền:** hiếm nhưng rủi ro cao không được page.
-9. **Mọi alert cùng severity:** on-call không phân biệt khẩn cấp.
-10. **Không có runbook/owner:** page không dẫn đến hành động.
-11. **Không dedup/group:** một root cause thành hàng trăm notifications.
-12. **Inhibit quá rộng:** một outage che thêm các sự cố độc lập.
-13. **Silence không có expiry:** lỗi thật bị che trong nhiều ngày.
-14. **Metric labels chứa order/user ID:** cardinality và privacy risk.
-15. **Alert SLO aggregate global:** sự cố một region nhỏ bị che.
-16. **Không kiểm dữ liệu trễ:** dashboard kết luận sai sau pipeline outage.
-17. **Chỉ xem P99 không xét mẫu:** nhiễu ở low traffic.
-18. **Tạo page khi không thể hành động:** alert fatigue.
-19. **Đo phục hồi bằng Pod Ready:** không kiểm pending workflows và compensation.
-20. **Không đánh giá alert sau incident:** liên tục lặp cùng false positives và missed incidents.
+1. **Paging on absolute CPU/RAM:** fails to show whether users are impacted.
+2. **Using only a short window:** prone to flapping on low traffic.
+3. **Using only a long window:** slow to detect major outages.
+4. **Missing denominators:** "100 errors" means nothing without traffic context.
+5. **Ignoring no traffic/no data:** observability blindness mistaken for health.
+6. **Mixing business 4xx and infra 5xx:** reliability SLI fails to reflect contract.
+7. **Measuring only API 202s:** misses stalled async workflows.
+8. **Not measuring data/money:** rare high-risk errors go unpaged.
+9. **Giving every alert the same severity:** on-call cannot distinguish urgency.
+10. **Missing runbooks/owners:** pages lead nowhere.
+11. **No dedup/grouping:** one root cause spawns hundreds of notifications.
+12. **Overly broad inhibition:** one outage masks independent incidents.
+13. **Silences without expiry:** real failures stay muted for days.
+14. **Metric labels with order/user IDs:** cardinality and privacy risk.
+15. **Alerting only on global aggregate SLOs:** localized regional outages get hidden.
+16. **Not checking data freshness:** dashboards mislead after pipeline outages.
+17. **Looking at P99 without sample guards:** noisy at low traffic.
+18. **Paging when no action is possible:** causes alert fatigue.
+19. **Measuring recovery by Pod Ready:** ignores pending workflows and compensation.
+20. **Not reviewing alerts post-incident:** repeatedly suffering the same false positives and missed incidents.
 
-## 34. Ghi nhớ cốt lõi
+## 34. Core Takeaways
 
-Một hệ thống cảnh báo tốt **đánh thức đúng người khi một khả năng quan trọng đang hoặc sắp không đáp ứng cam kết và cần hành động ngay**. Muốn đạt được điều đó, hãy thiết kế theo thứ tự:
+A good alerting system **wakes the right person when a critical capability is failing or about to fail its commitment and requires immediate action**. To achieve that, design in order:
 
-1. **User journey và business invariants:** điều gì phải hoạt động đúng?
-2. **SLI và SLO:** phép đo nào cho thấy mức độ đáp ứng?
-3. **Error budget/burn rate:** đang mất độ tin cậy nhanh đến đâu?
-4. **Impact/severity/urgency:** ai bị ảnh hưởng, có rủi ro tài chính hay dữ liệu không?
-5. **Actionable routing và runbook:** ai làm gì và xác nhận phục hồi ra sao?
-6. **Technical signals:** CPU, RAM, DB pool, queue lag và traces dùng để chẩn đoán, dự báo và phòng ngừa.
-7. **Continuous review:** phát hiện missed incidents và giảm alert fatigue.
+1. **User journeys and business invariants:** what must work accurately?
+2. **SLIs and SLOs:** which measurements show fulfillment?
+3. **Error budgets/burn rates:** how fast is reliability eroding?
+4. **Impact/severity/urgency:** who is affected, and is money or data at risk?
+5. **Actionable routing and runbooks:** who acts and how is recovery verified?
+6. **Technical signals:** CPU, RAM, DB pools, queue lag, and traces used for diagnosis, forecasting, and prevention.
+7. **Continuous review:** catch missed incidents and cut alert fatigue.
 
-Đừng hỏi “CPU có cao không?” trước khi hỏi “**người dùng có bị ảnh hưởng không, kết quả nào bị mất, và hệ thống còn bao lâu trước khi vi phạm cam kết?**”. Cảnh báo theo tác động không bỏ qua tài nguyên; nó đặt tài nguyên vào đúng vai trò trong chuỗi quyết định vận hành.
+Never ask "is CPU high?" before asking **"are users impacted, which outcomes are lost, and how long until commitments break?"**. Impact-based alerting does not ignore resources; it places resources in their proper role within operational decision-making.

@@ -1,81 +1,81 @@
-# Quan hệ hỗ trợ hoặc xung đột giữa các tiêu chí
+# Synergies and Trade-Offs Among Quality Criteria
 
-Trong một hệ thống phần mềm, chất lượng không phải một con số duy nhất. Mã chạy đúng nhưng khó thay đổi vẫn có thể làm dự án chậm lại; mã rất dễ đọc nhưng xử lý sai dữ liệu vẫn không đáng tin cậy; một tối ưu hiệu năng có thể khiến hành vi trở nên khó kiểm chứng. Vì vậy, đánh giá chất lượng cần xem **các tiêu chí ảnh hưởng lẫn nhau như thế nào** thay vì cố tối đa hóa từng tiêu chí một cách riêng lẻ.
+In a software system, quality is not a single number. Code that runs accurately yet is hard to change can still slow a project down; highly readable code that corrupts data remains unreliable; a performance optimization can make behavior hard to verify. Therefore, evaluating quality requires looking at **how criteria influence one another** rather than trying to maximize each criterion in isolation.
 
-Bài học thuộc chương **Các chiều chất lượng** của **CODE_QUALITY_FUNDAMENTALS**. Mục tiêu của module là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Ở đây, ta sẽ nhận diện các quan hệ hỗ trợ, quan hệ xung đột và cách chọn đánh đổi có căn cứ bằng ví dụ Java.
+This lesson belongs to the **Quality Dimensions** chapter of **CODE_QUALITY_FUNDAMENTALS**. The module's goal is understanding the attributes that determine whether source code is **reliable, understandable, and easy to change**. Here, we identify synergistic relationships, conflicting trade-offs, and how to make evidence-based trade-off choices with Java examples.
 
-## 1. Các tiêu chí chất lượng cùng tồn tại trong một quyết định
+## 1. Quality Criteria Co-Exist in Every Decision
 
-Một số chiều chất lượng thường gặp:
+Common quality dimensions include:
 
-| Tiêu chí | Câu hỏi thực tế | Bằng chứng thường dùng |
+| Criterion | Practical question | Typical evidence |
 | --- | --- | --- |
-| **Tính đúng đắn (correctness)** | Đầu ra và trạng thái hệ thống có tuân thủ yêu cầu, quy tắc nghiệp vụ không? | Kiểm thử với trường hợp thường, biên, bất biến nghiệp vụ |
-| **Độ tin cậy (reliability)** | Hệ thống có tiếp tục cung cấp hành vi mong đợi trong điều kiện sử dụng và sự cố đã xét không? | Tỷ lệ lỗi, khả năng khôi phục, thử nghiệm sự cố, giám sát |
-| **Bảo mật (security)** | Có bảo vệ dữ liệu, quyền truy cập và tài nguyên trước các hành vi không được phép không? | Kiểm tra phân quyền, kiểm thử bảo mật, rà soát phụ thuộc |
-| **Hiệu năng và hiệu quả tài nguyên (performance/resource efficiency)** | Có đáp ứng thời gian, thông lượng, bộ nhớ, chi phí tài nguyên theo mục tiêu không? | p95/p99 độ trễ, thông lượng, CPU, heap, kết quả benchmark |
-| **Khả năng đọc hiểu (readability)** | Người khác có nắm được ý định, luồng xử lý và điều kiện quan trọng không? | Review, sự rõ ràng của tên, cấu trúc và tài liệu cần thiết |
-| **Khả năng bảo trì và thay đổi (maintainability/modifiability)** | Thay một yêu cầu có thể thực hiện an toàn, với phạm vi ảnh hưởng kiểm soát được không? | Thời gian sửa đổi, mức kết dính, phụ thuộc, số điểm cần sửa |
-| **Khả năng kiểm thử (testability)** | Có thể cô lập hành vi, điều khiển dữ liệu đầu vào và quan sát kết quả không? | Kiểm thử có tính quyết định, dễ dựng fixture, ít phụ thuộc ngoài |
-| **Khả năng quan sát (observability)** | Khi hệ thống sai hoặc chậm, có đủ tín hiệu để hiểu nguyên nhân không? | Log, metric, trace, correlation ID phù hợp |
-| **Tính đơn giản (simplicity)** | Giải pháp có tránh được cơ chế và giả định chưa cần thiết không? | Số khái niệm phải hiểu, nhánh logic, mức phức tạp phù hợp |
+| **Correctness** | Do outputs and system state obey requirements and business rules? | Tests with normal cases, boundaries, business invariants |
+| **Reliability** | Does the system continue delivering expected behavior under examined operating and failure conditions? | Error rates, recovery capability, fault testing, monitoring |
+| **Security** | Are data, access rights, and resources protected against unauthorized actions? | Authorization checks, security testing, dependency reviews |
+| **Performance and resource efficiency** | Does it meet time, throughput, memory, and resource-cost targets? | p95/p99 latency, throughput, CPU, heap, benchmark results |
+| **Readability** | Can others grasp intent, processing flow, and key conditions? | Reviews, clarity of names, structure, necessary documentation |
+| **Maintainability and modifiability** | Can a requirement change be made safely with controlled blast radius? | Edit time, coupling, dependencies, number of edit points |
+| **Testability** | Can behavior be isolated, input data controlled, and outputs observed? | Deterministic tests, easy fixture setup, few external dependencies |
+| **Observability** | When the system errs or slows, are signals sufficient to understand causes? | Appropriate logs, metrics, traces, correlation IDs |
+| **Simplicity** | Does the solution avoid unnecessary mechanisms and assumptions? | Concepts to grasp, logic branches, proportional complexity |
 
-Các tiêu chí này khác nhau về **đối tượng đo** và **thời điểm thể hiện**. Một phép kiểm thử chứng minh hành vi tại những trường hợp đã kiểm tra; nó không tự chứng minh hệ thống an toàn trước mọi tấn công. Mã ít dòng cũng không tự chứng minh dễ bảo trì.
+These criteria differ in **what they measure** and **when they show up**. A test verifies behavior on tested cases; it does not automatically prove security against every attack. Fewer lines of code do not automatically prove maintainability either.
 
-Để nói về “hỗ trợ” hoặc “xung đột”, phải nêu rõ **bối cảnh**, **phương án được so sánh** và **đặc tính thay đổi**. Ví dụ, tăng kiểm tra đầu vào có thể làm phát sinh một chút thời gian xử lý, nhưng giảm lỗi và giúp người vận hành hiểu dữ liệu sai nằm ở đâu. Kết luận phải dựa trên tác động thực, không chỉ dựa trên nhãn tiêu chí.
+To talk about "synergy" or "conflict," specify the **context**, **compared options**, and **nature of the change**. For example, adding input validation may add tiny processing time while cutting bugs and helping operators see where bad data entered. Conclusions must rest on actual impact, not just criterion labels.
 
-## 2. Bốn kiểu quan hệ cần phân biệt
+## 2. Four Relationships to Distinguish
 
-### 2.1. Hỗ trợ lẫn nhau (synergy)
+### 2.1. Mutual Reinforcement (Synergy)
 
-Một thay đổi cải thiện nhiều tiêu chí cùng lúc.
+One change improves multiple criteria simultaneously.
 
-Ví dụ: tách phần tính phí vận chuyển khỏi phần gọi cơ sở dữ liệu có thể làm quy tắc **dễ đọc hơn**, **dễ kiểm thử hơn**, đồng thời giảm nguy cơ làm hỏng kết nối dữ liệu khi sửa nghiệp vụ. Việc dùng một tên có nghĩa như **freeShippingThresholdVnd** thay cho số **500_000** rải rác cũng giúp đọc hiểu và thay đổi an toàn.
+Example: separating shipping-fee calculation from database calls can make rules **easier to read**, **easier to test**, and lower the risk of breaking data connections when editing business logic. Using a meaningful name like **freeShippingThresholdVnd** instead of scattered **500_000** literals also improves readability and safe change together.
 
-Hiệu quả hỗ trợ không mặc nhiên xảy ra: tách quá nhiều lớp vụn có thể khiến người đọc phải đi qua nhiều tệp mà không tăng độ rõ ràng.
+Synergy is not automatic: splitting into too many tiny layers can force readers across excessive files without adding clarity.
 
-### 2.2. Xung đột hoặc đánh đổi (trade-off)
+### 2.2. Conflict or Trade-Off
 
-Một phương án có thể cải thiện tiêu chí này nhưng làm xấu đi tiêu chí khác trong **một điều kiện cụ thể**.
+An option improves one criterion while worsening another under **a specific condition**.
 
-Ví dụ: cache giá sản phẩm giảm số lần truy vấn, có thể cải thiện độ trễ, nhưng nếu giá thay đổi mà cache không làm mới đúng lúc thì tính đúng đắn suy giảm. Khắc phục cần chính sách nhất quán, hết hạn hoặc gắn phiên bản, thường làm tăng độ phức tạp.
+Example: caching product prices cuts query counts and can improve latency, yet if prices change without timely cache invalidation, correctness suffers. Fixing that requires consistency policies, expiration, or versioning, typically increasing complexity.
 
-Đánh đổi không có nghĩa “muốn nhanh thì bắt buộc phải sai”. Nó có nghĩa **phương án cụ thể đang chuyển chi phí hoặc rủi ro sang một chiều khác**; có thể tồn tại phương án tốt hơn cả hai.
+A trade-off does not mean "to be fast, you must be wrong." It means **a particular option shifts cost or risk onto another dimension**; a better option for both may still exist.
 
-### 2.3. Xung đột biểu kiến
+### 2.3. Apparent Conflict
 
-Đôi khi hai mục tiêu chỉ có vẻ mâu thuẫn vì giải pháp ban đầu chưa hợp lý hoặc phép đo chưa phù hợp.
+Sometimes two goals only look contradictory because the initial design was suboptimal or the measurement was flawed.
 
-Ví dụ: biểu thức lồng nhiều toán tử được viết trên một dòng không chắc nhanh hơn vài câu lệnh rõ ràng; trình biên dịch Java thường tối ưu nhiều cấu trúc tương đương. Việc đặt tên biến và tách hàm nhỏ có thể nâng cao khả năng đọc mà không tạo khác biệt hiệu năng đáng kể. Muốn kết luận phải đo trên đường chạy quan trọng.
+Example: an expression cramming multiple operators onto one line is not necessarily faster than a few clear statements; the Java compiler routinely optimizes equivalent structures. Naming variables and extracting small helpers can boost readability without noticeable performance difference. Conclusions require measuring on critical paths.
 
-### 2.4. Đánh đổi thay đổi theo thời gian và quy mô
+### 2.4. Trade-Offs Evolve with Time and Scale
 
-Một quyết định có thể tốt lúc bắt đầu nhưng trở thành gánh nặng sau khi dữ liệu, nhóm hoặc yêu cầu tăng. Ngược lại, trừu tượng hóa quá sớm tạo chi phí ban đầu trong khi giá trị tái sử dụng chưa xuất hiện.
+A decision can be great early on yet turn into a burden once data, team size, or requirements grow. Conversely, premature abstraction incurs upfront cost before reuse value materializes.
 
-Ví dụ: một ứng dụng nội bộ ban đầu chỉ có một nguồn dữ liệu; thêm giao diện tổng quát cho mười loại nguồn khi chưa có nhu cầu có thể giảm tính đơn giản. Khi thực sự tích hợp thêm nhiều nguồn với quy tắc độc lập, ranh giới đó có thể giúp thay đổi an toàn hơn.
+Example: an internal app initially has one data source; adding generic interfaces for ten source types before any need arises reduces simplicity. Once multiple sources with independent rules genuinely integrate, that boundary makes changes safer.
 
-## 3. Bản đồ những quan hệ thường gặp
+## 3. Map of Common Criterion Relationships
 
-| Cặp tiêu chí | Quan hệ thường thấy | Cơ chế ảnh hưởng | Điều kiện cần lưu ý |
+| Criterion pair | Typical relationship | Mechanism of influence | Conditions to watch |
 | --- | --- | --- | --- |
-| Dễ đọc ↔ Dễ bảo trì | Thường hỗ trợ | Ý định rõ, người mới giảm thời gian hiểu trước khi sửa | Mã dài dòng hoặc chia nhỏ quá mức có thể phản tác dụng |
-| Kiểm thử được ↔ Đúng đắn, tin cậy | Thường hỗ trợ | Dễ viết ca biên và phát hiện hồi quy | Kiểm thử kém chất lượng có thể gây tự tin sai |
-| Ranh giới mô-đun ↔ Dễ thay đổi | Thường hỗ trợ | Giới hạn phạm vi phụ thuộc, tách trách nhiệm | Quá nhiều abstraction làm tăng chi phí điều hướng |
-| Kiểm tra đầu vào ↔ Tin cậy, bảo mật | Thường hỗ trợ | Từ chối sớm dữ liệu không hợp lệ | Cần phân biệt kiểm tra ở ranh giới và kiểm tra lặp vô ích |
-| Log chi tiết ↔ Khả năng chẩn đoán | Thường hỗ trợ | Có dữ kiện điều tra lỗi sản xuất | Có nguy cơ lộ thông tin và tăng I/O |
-| Cache ↔ Độ trễ, tính nhất quán | Có thể xung đột | Giảm truy vấn nhưng dữ liệu có thể cũ | TTL, vô hiệu hóa và phiên bản dữ liệu phải rõ |
-| Song song hóa ↔ Thông lượng, tính quyết định | Có thể xung đột | Nhiều tác vụ chạy đồng thời, khó tái hiện thứ tự | Race condition, lock contention, tính idempotent |
-| Tái sử dụng ↔ Đơn giản, tính độc lập | Có thể xung đột | Gộp logic giảm lặp nhưng tạo phụ thuộc chung | Chỉ trừu tượng hóa khi ý nghĩa và nhịp thay đổi thực sự giống nhau |
-| Sao chép phòng vệ ↔ Cô lập trạng thái, bộ nhớ | Có thể xung đột | Tránh bị sửa ngoài ý muốn nhưng tăng cấp phát | Dữ liệu lớn hoặc đường chạy nóng cần đo |
-| Kiểm soát bảo mật ↔ Độ trễ/tiện dụng | Có thể xung đột | Xác thực, mã hóa, phân quyền có chi phí thực thi | Không được hạ chuẩn bảo vệ bắt buộc chỉ để đạt benchmark |
+| Readability ↔ Maintainability | Usually synergistic | Clear intent shortens comprehension time before edits | Verbose code or over-fragmentation can backfire |
+| Testability ↔ Correctness, reliability | Usually synergistic | Easy to write boundary tests and catch regressions | Poor-quality tests can breed false confidence |
+| Module boundaries ↔ Modifiability | Usually synergistic | Limits dependency scope, separates responsibilities | Too many abstractions add navigation cost |
+| Input validation ↔ Reliability, security | Usually synergistic | Rejects invalid data early | Distinguish boundary checks from pointless duplicate checks |
+| Detailed logging ↔ Diagnosability | Usually synergistic | Provides facts to investigate production bugs | Risks exposing sensitive data and increasing I/O |
+| Caching ↔ Latency, consistency | Can conflict | Cuts queries, yet data may go stale | TTL, invalidation, and data versioning must be clear |
+| Parallelism ↔ Throughput, determinism | Can conflict | Multiple tasks run concurrently; order harder to reproduce | Race conditions, lock contention, idempotency |
+| Reuse ↔ Simplicity, independence | Can conflict | Consolidates logic to cut duplication, yet adds shared coupling | Abstract only when semantics and change cadence truly align |
+| Defensive copying ↔ State isolation, memory | Can conflict | Prevents unintended mutation, yet raises allocations | Measure on large data or hot paths |
+| Security controls ↔ Latency / convenience | Can conflict | Auth, encryption, authorization carry execution cost | Never weaken mandatory protections just to win a benchmark |
 
-Các hàng trong bảng là **giả thuyết để kiểm tra**, không phải định luật. Trên một đường chạy, cache có thể giảm cả độ trễ lẫn tải cơ sở dữ liệu nên làm hệ thống ổn định hơn; trên đường chạy khác nó có thể tạo lỗi dữ liệu cũ. Cùng một kỹ thuật, kết quả khác nhau vì yêu cầu và ranh giới hệ thống khác nhau.
+Rows in this table are **hypotheses to test**, not laws. On one path, caching can cut both latency and database load, making the system steadier; on another path, it can cause stale-data bugs. The same technique yields different outcomes because requirements and system boundaries differ.
 
-## 4. Quan hệ hỗ trợ: rõ ràng hơn có thể làm thay đổi an toàn hơn
+## 4. Synergy: Greater Clarity Can Make Changes Safer
 
-Xét một hàm tính chiết khấu. Mục tiêu nghiệp vụ: khách VIP được giảm 10% nếu đơn hàng từ 1.000.000 VND trở lên. Để minh họa, giá trị tiền là số nguyên VND, đơn hàng không âm.
+Consider a discount function. Business goal: VIP customers get 10% off on orders of 1,000,000 VND or more. For illustration, money is integer VND and order total is non-negative.
 
-Một phiên bản cô đọng nhưng khó hiểu:
+A terse yet hard-to-read version:
 
 ~~~java
 static long discount(long x, boolean y) {
@@ -83,9 +83,9 @@ static long discount(long x, boolean y) {
 }
 ~~~
 
-Mã có thể đúng với các đầu vào hợp lệ, nhưng tên **x**, **y** buộc người đọc tự đoán, điều kiện biên và hành vi với giá trị âm không được diễn đạt rõ.
+The code may work on valid inputs, yet names **x** and **y** force readers to guess, and boundary conditions plus negative-value behavior are not clearly expressed.
 
-Có thể cải thiện mà không cần thêm tầng kiến trúc:
+This can be improved without adding architectural layers:
 
 ~~~java
 final class DiscountPolicy {
@@ -105,14 +105,14 @@ final class DiscountPolicy {
 }
 ~~~
 
-Thay đổi này hỗ trợ đồng thời:
+This change supports multiple criteria at once:
 
-- **Dễ đọc:** tên biến và hằng số giúp nhận ra chính sách nghiệp vụ.
-- **Đúng đắn:** từ chối dữ liệu âm theo giả định đầu vào; điều kiện ở ngưỡng 1.000.000 được biểu đạt rõ.
-- **Dễ kiểm thử:** phương thức thuần với đầu vào và đầu ra xác định, không gọi hệ thống ngoài.
-- **Dễ thay đổi:** nếu ngưỡng thay đổi, có một nơi thể hiện chính sách.
+- **Readability:** variable and constant names reveal the business policy.
+- **Correctness:** rejects negative inputs per assumptions; the 1,000,000 threshold condition is stated explicitly.
+- **Testability:** pure method with deterministic inputs and outputs, no external calls.
+- **Modifiability:** if the threshold changes, one place expresses the policy.
 
-Một vài bài kiểm thử JUnit 5 có thể khóa hành vi quan trọng:
+A few JUnit 5 tests can lock in the key behaviors:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -147,11 +147,11 @@ class DiscountPolicyTest {
 }
 ~~~
 
-Đây là ví dụ về **quan hệ cộng hưởng**: tăng rõ ràng và kiểm chứng giúp sửa đổi ít rủi ro hơn. Tuy nhiên, bộ kiểm thử chỉ xác nhận các ca được viết; nếu nghiệp vụ quy định làm tròn khác hoặc cần xử lý giá trị tiền vượt giới hạn, vẫn phải bổ sung yêu cầu và ca kiểm thử tương ứng. Không nên kết luận “đã tuyệt đối đúng” từ vài trường hợp.
+This exemplifies **synergy**: greater clarity and verification make edits less risky. Still, the test suite only confirms written cases; if the business specifies different rounding or needs handling beyond type limits, corresponding requirements and tests must be added. Never conclude "100% bug-free" from a few cases.
 
-## 5. Quan hệ xung đột: tối ưu độ trễ nhưng làm dữ liệu có thể cũ
+## 5. Conflict: Optimizing Latency While Risking Stale Data
 
-Một dịch vụ đọc giá hàng hóa từ nguồn dữ liệu. Để giảm độ trễ, nhóm thêm cache.
+A service reads product prices from a data source. To lower latency, the team adds a cache.
 
 ~~~java
 import java.math.BigDecimal;
@@ -178,16 +178,16 @@ interface PriceRepository {
 }
 ~~~
 
-Phần cache có thể giúp giảm truy vấn cho cùng **sku**. Nhưng **computeIfAbsent** chỉ nạp lần đầu và không tự làm mới giá khi nguồn thay đổi. Nếu yêu cầu là “giá hiển thị phải phản ánh phiên bản bảng giá đang hiệu lực”, phương án này có thể tạo lỗi nghiệp vụ dù độ trễ tốt.
+The cache reduces queries for the same **sku**. Yet **computeIfAbsent** loads only once and never refreshes when the source updates. If the requirement is "displayed price must reflect the active price-table version," this option creates business bugs despite low latency.
 
-Phải làm rõ hợp đồng trước khi sửa:
+Clarify the contract before fixing:
 
-- Giá được phép cũ tối đa bao lâu?
-- Một đơn hàng phải dùng giá tại thời điểm nào: lúc xem, lúc đặt hay lúc xác nhận?
-- Ai phát hành thay đổi giá và làm thế nào các instance nhận biết?
-- Cache cần xử lý giới hạn bộ nhớ, thời gian hết hạn và tải đồng thời ra sao?
+- How stale is a price allowed to be at most?
+- Which timestamp's price must an order use: view time, placement time, or confirmation time?
+- Who publishes price updates and how do instances learn about them?
+- How must the cache handle memory limits, expiration, and concurrent load?
 
-Một lựa chọn là cache theo **phiên bản bảng giá bất biến**, nếu nguồn dữ liệu thật sự hỗ trợ truy vấn giá theo phiên bản:
+One option is caching by **immutable catalog version**, provided the data source truly supports querying prices by version:
 
 ~~~java
 import java.math.BigDecimal;
@@ -226,190 +226,190 @@ final class VersionedPriceService {
 }
 ~~~
 
-**Điều kiện để ví dụ này đúng:** **catalogVersion** đại diện cho một snapshot nhất quán, dữ liệu giá theo phiên bản không bị sửa, và thành phần gọi biết phiên bản cần áp dụng. Nếu những điều kiện đó không được đáp ứng, đưa phiên bản vào khóa cache **không giải quyết được tính đúng đắn**. Đây cũng chỉ là mã minh họa; cache có thể tăng không giới hạn nên hệ thống thực cần chính sách giới hạn kích thước/loại bỏ mục cũ hoặc giải pháp tương ứng.
+**Conditions for this example to be valid:** **catalogVersion** represents a consistent snapshot, versioned price data is immutable, and callers know which version applies. If those conditions do not hold, putting the version in the cache key **does not solve correctness**. This is also illustrative code only; an unbounded cache can grow endlessly, so a real system needs size bounds/eviction or a corresponding solution.
 
-Bài học rút ra: có thể đạt **hiệu năng** và **độ nhất quán** bằng một hợp đồng dữ liệu rõ ràng, nhưng phải chấp nhận **chi phí thiết kế, vận hành và bộ nhớ**. Quyết định tốt là quyết định đáp ứng mức nhất quán thực sự cần, được kiểm chứng bằng bài kiểm thử và số đo tải thực tế.
+Lesson learned: you can achieve both **performance** and **consistency** through an explicit data contract, at the accepted cost of **design, operational, and memory overhead**. A good decision satisfies the required consistency level, backed by tests and real load measurements.
 
-## 6. Xung đột khác: quan sát nhiều hơn có thể tăng rủi ro bảo mật
+## 6. Another Conflict: More Observability Can Raise Security Risk
 
-Log giúp chẩn đoán lỗi, hỗ trợ vận hành và phát hiện hành vi bất thường. Nhưng ghi toàn bộ request có thể vô tình lưu:
+Logs aid debugging, operations, and anomaly detection. Yet logging entire requests can accidentally capture:
 
-- Mật khẩu, token truy cập hoặc khóa API.
-- Thông tin định danh cá nhân, số thẻ hoặc dữ liệu nhạy cảm.
-- Payload lớn làm tăng I/O, chi phí lưu trữ và thời gian phản hồi.
-- Quá nhiều thông báo trùng lặp, che khuất dấu hiệu quan trọng.
+- Passwords, access tokens, or API keys.
+- Personal identifiers, card numbers, or sensitive data.
+- Large payloads increasing I/O, storage cost, and response latency.
+- Excessive duplicate messages obscuring real signals.
 
-Giải pháp thường là **ghi các trường cần cho việc điều tra** thay vì toàn bộ dữ liệu:
+A common solution is **logging selected fields needed for investigation** instead of whole payloads:
 
 ~~~java
-// Minh họa: không log token hoặc dữ liệu thanh toán.
+// Illustration: do not log tokens or payment details.
 logger.info("orderAccepted orderId={} result={}",
         orderId, "ACCEPTED");
 ~~~
 
-Ngay cả **orderId** cũng cần được đánh giá theo chính sách dữ liệu và quyền truy cập log của hệ thống. Có thể ưu tiên correlation ID không chứa thông tin cá nhân, che dữ liệu theo quy định và giới hạn thời gian lưu. Khi cần điều tra sâu, việc tăng mức log nên có kiểm soát, giới hạn thời gian và kiểm tra quyền truy cập.
+Even **orderId** must be evaluated against data policies and log access permissions. Prefer non-PII correlation IDs, mask regulated fields, and enforce retention limits. When deeper debugging is needed, raising log levels should be controlled, time-bounded, and access-checked.
 
-Ở đây có sự hỗ trợ giữa **observability** và **reliability** nhưng cũng có rủi ro đối với **security/privacy** và **performance**. Phương án hợp lý bảo toàn lượng thông tin cần thiết mà không làm lộ dữ liệu hoặc tạo gánh nặng tài nguyên không cần thiết.
+Here **observability** and **reliability** reinforce each other, yet carry risks for **security/privacy** and **performance**. A sound approach preserves needed diagnostic info without leaking data or imposing unnecessary resource overhead.
 
-## 7. Tái sử dụng và đơn giản: giảm trùng lặp chưa chắc giảm chi phí thay đổi
+## 7. Reuse and Simplicity: Cutting Duplication Does Not Always Cut Change Cost
 
-Hai hàm có vài dòng giống nhau có thể đại diện cho hai khái niệm độc lập:
+Two functions sharing a few similar lines may represent two independent concepts:
 
-- Một dịch vụ tính **phí hủy đơn** theo hợp đồng khách hàng.
-- Một dịch vụ tính **phí hoàn hàng** theo chính sách kho vận.
+- One service calculates **order cancellation fees** per customer contract.
+- One service calculates **return restocking fees** per warehouse policy.
 
-Hôm nay cả hai cùng nhân một tỷ lệ 5%. Nếu đưa chúng vào một hàm “tính phí chung” chỉ vì công thức giống nhau, yêu cầu mới của một nghiệp vụ có thể buộc sửa logic dùng chung và làm hỏng nghiệp vụ kia.
+Today both apply a 5% rate. Putting them into one "shared fee calculator" merely because the formula matches can force changes for one business rule to edit shared logic and break the other.
 
-Lựa chọn phù hợp phụ thuộc vào **nguyên nhân thay đổi**:
+The right choice depends on the **reason for change**:
 
-| Quan sát | Hành động cân nhắc | Lý do |
+| Observation | Action to consider | Rationale |
 | --- | --- | --- |
-| Hai đoạn dùng cùng một quy tắc nghiệp vụ và phải luôn đồng bộ | Tập trung hóa quy tắc, kiểm thử dùng chung | Giảm nguy cơ sửa thiếu |
-| Hai đoạn tình cờ có công thức tương tự nhưng chính sách độc lập | Giữ ranh giới, có thể chấp nhận ít lặp | Tránh phụ thuộc không mong muốn |
-| Có hai cách lấy dữ liệu với hợp đồng giống nhau | Trừu tượng hóa khi cần thay thế nguồn | Giúp kiểm thử và thay đổi triển khai |
-| Chỉ có một cách triển khai và chưa có tín hiệu mở rộng | Giữ thiết kế đơn giản, ghi nhận giả thiết | Tránh tạo nhiều tầng trước nhu cầu |
+| Both snippets implement the exact same business rule and must stay synced | Centralize the rule, share tests | Cuts risk of missing one edit site |
+| Both coincidentally share a formula yet follow independent policies | Keep separate, tolerate minor duplication | Avoids unwanted coupling |
+| Two data-retrieval paths share the same contract | Abstract when source swapping is needed | Aids testing and implementation changes |
+| Only one implementation exists with no expansion signals | Keep design simple, document assumptions | Avoids premature layers |
 
-**DRY (Don't Repeat Yourself)** nên tập trung vào trùng lặp **tri thức hoặc quy tắc** hơn là trùng lặp từng ký tự. Mặt khác, việc giữ mọi thứ tách biệt bằng cách sao chép cùng một quy tắc thật sự có thể tăng nợ kỹ thuật. Quan hệ giữa tái sử dụng và dễ bảo trì cần được đánh giá theo bối cảnh thay đổi.
+**DRY (Don't Repeat Yourself)** should focus on duplicating **knowledge or rules** rather than character-by-character text. Conversely, keeping things separate by duplicating the exact same real rule increases technical debt. Evaluate reuse versus maintainability in change context.
 
-## 8. Song song hóa: thông lượng cao có thể làm kiểm thử và chẩn đoán khó hơn
+## 8. Parallelism: High Throughput Can Complicate Testing and Diagnosis
 
-Giả sử một job xử lý tuần tự 10.000 tác vụ độc lập. Chạy nhiều tác vụ đồng thời có thể tăng thông lượng nếu phần lớn thời gian chờ I/O. Nhưng nếu các tác vụ cùng cập nhật một số dư hoặc một bản ghi tổng hợp mà không có cơ chế đồng bộ thích hợp, hệ thống có thể gặp **race condition**.
+Suppose a job sequentially processes 10,000 independent tasks. Running tasks concurrently can raise throughput if most time goes to I/O waits. Yet if tasks update a shared balance or aggregate record without proper synchronization, the system risks **race conditions**.
 
-Song song hóa có thể tạo chi phí mới:
+Parallelism introduces new costs:
 
-- Trạng thái chia sẻ và thứ tự thực thi khó dự đoán.
-- Lỗi không dễ tái hiện vì phụ thuộc vào lịch chạy.
-- Timeout, retry và xử lý trùng có thể phát sinh lỗi nghiệp vụ.
-- Lock, điều phối và tranh chấp tài nguyên có thể làm thông lượng không tăng như kỳ vọng.
+- Shared state and unpredictable execution order.
+- Hard-to-reproduce bugs dependent on scheduling.
+- Timeouts, retries, and duplicate processing causing business errors.
+- Locks, coordination, and resource contention preventing expected throughput gains.
 
-Không nên chọn concurrency chỉ từ số core CPU. Cần xác định tác vụ có độc lập không, yêu cầu nhất quán là gì, giới hạn tài nguyên ở đâu và tác dụng của retry. Với nghiệp vụ ghi dữ liệu, cơ chế giao dịch, điều kiện cập nhật, khóa hoặc **idempotency** phải phù hợp với dữ liệu và nền tảng đang sử dụng.
+Do not pick concurrency purely from CPU core counts. Check whether tasks are independent, what consistency is required, where resource bottlenecks lie, and how retries behave. For data-writing flows, transactions, conditional updates, locks, or **idempotency** must match the data and platform.
 
-Lựa chọn tối ưu có thể là **song song hóa phần tính toán thuần** trong khi giữ **điểm cập nhật trạng thái** có kiểm soát. Như vậy, có thể cải thiện thông lượng mà vẫn quản lý được tính đúng đắn và khả năng kiểm thử.
+An effective compromise can be **parallelizing pure computation** while keeping **state-update points** controlled. That improves throughput while keeping correctness and testability manageable.
 
-## 9. Xác định ưu tiên: có tiêu chí bắt buộc và tiêu chí được tối ưu
+## 9. Setting Priorities: Mandatory Constraints vs. Optimization Goals
 
-Đánh đổi có căn cứ thường bắt đầu bằng cách tách hai loại mục tiêu.
+Reasoned trade-offs usually begin by separating two kinds of targets.
 
-**Ràng buộc bắt buộc (must-have):** yêu cầu không được vi phạm. Ví dụ: dữ liệu phải được phân quyền đúng, số tiền không được tính sai, kết quả phải đáp ứng hợp đồng API và điều kiện lưu trữ bắt buộc. Không được đánh đổi một vi phạm rõ ràng để lấy vài mili giây độ trễ.
+**Mandatory constraints (must-have):** requirements that must never be violated. Examples: data must be properly authorized, money never miscalculated, outputs satisfy API contracts and required storage rules. Never trade an explicit constraint violation for a few milliseconds of latency.
 
-**Mục tiêu tối ưu (optimize):** được cải thiện trong phạm vi các ràng buộc. Ví dụ: giảm p95 độ trễ từ 350 ms xuống 200 ms, giảm dung lượng heap, giảm thời gian bổ sung một loại báo cáo mới.
+**Optimization goals (optimize):** targets improved within those constraints. Examples: cutting p95 latency from 350 ms to 200 ms, shrinking heap footprint, reducing time to add a new report type.
 
-Cách lập tiêu chí thực tế:
+Practical ways to state criteria:
 
-| Mục tiêu | Cách diễn đạt thiếu rõ ràng | Cách diễn đạt có thể kiểm chứng |
+| Goal | Vague phrasing | Verifiable phrasing |
 | --- | --- | --- |
-| Đúng đắn | “Tính phí phải chuẩn” | “Áp dụng đúng chính sách phí tại phiên bản được xác định; kiểm thử trường hợp biên và hoàn tiền” |
-| Hiệu năng | “API thật nhanh” | “p95 thời gian xử lý dưới 250 ms tại tải 100 yêu cầu/giây trong môi trường thử nghiệm xác định” |
-| Tin cậy | “Không bị lỗi” | “Job được chạy lại an toàn, có thông báo lỗi và không tạo bản ghi trùng khi retry theo hợp đồng” |
-| Dễ thay đổi | “Kiến trúc sạch” | “Thêm một phương thức thanh toán mới mà không cần sửa logic của những phương thức hiện có, ngoài điểm đăng ký tích hợp” |
-| Quan sát | “Log đầy đủ” | “Có request ID, loại lỗi và thời gian xử lý, không lưu bí mật hoặc dữ liệu không cần thiết” |
+| Correctness | "Fee calculation must be accurate" | "Applies exact fee policy for the specified version; passes boundary and refund tests" |
+| Performance | "Really fast API" | "p95 processing latency under 250 ms at 100 req/s in the defined test environment" |
+| Reliability | "Never fails" | "Job is safely re-runnable, reports errors, and creates no duplicate records under contracted retries" |
+| Modifiability | "Clean architecture" | "Add a new payment method without editing logic of existing methods, apart from integration registration" |
+| Observability | "Complete logs" | "Includes request ID, error type, and duration, without storing secrets or unneeded data" |
 
-Các con số hiệu năng là **ví dụ**; dự án thật phải đặt ngưỡng từ yêu cầu người dùng, khả năng hạ tầng và dữ liệu đo đạc.
+Performance numbers are **examples**; real projects must derive thresholds from user needs, infrastructure limits, and measured data.
 
-Một phương án chỉ đáng được xem là cải thiện nếu giữ được **các ràng buộc bắt buộc**. Trong nhóm phương án còn lại, nhóm mới so sánh chi phí xây dựng, độ phức tạp, tốc độ thay đổi và lợi ích hiệu năng.
+An option only counts as an improvement if it preserves **all mandatory constraints**. Among remaining candidates, weigh build cost, complexity, change speed, and performance gains.
 
-## 10. Phương pháp đánh giá một đánh đổi kỹ thuật
+## 10. Method for Evaluating a Technical Trade-Off
 
-### Bước 1 — Mô tả tác vụ và bối cảnh
+### Step 1 — Describe the Task and Context
 
-Đây là mã thử nghiệm, công cụ nội bộ hay dịch vụ được duy trì lâu dài? Ai sử dụng và hậu quả khi sai là gì? Nơi nào là đường chạy nóng và nơi nào chỉ thỉnh thoảng được dùng? Một tối ưu cho hệ thống phục vụ hàng triệu request khác với tối ưu cho script chạy một lần mỗi tháng.
+Is this throwaway experimental code, an internal tool, or a long-lived service? Who uses it and what is the cost of failure? Which paths are hot paths and which run rarely? Optimizations for a system handling millions of requests differ from a monthly script.
 
-### Bước 2 — Chốt ràng buộc, ưu tiên và thước đo
+### Step 2 — Lock Constraints, Priorities, and Metrics
 
-Nêu rõ yêu cầu bắt buộc, mục tiêu mong muốn và cách đo. Ví dụ: “không trả giá của phiên bản bảng giá khác”, “p95 dưới ngưỡng đã thống nhất”, “người bảo trì có thể kiểm thử offline”. Đừng lấy số dòng mã hoặc điểm lint làm thước đo duy nhất cho khả năng bảo trì.
+State mandatory requirements, desired goals, and how to measure them. Example: "never return prices from a different catalog version," "p95 under agreed threshold," "maintainers can test offline." Never use line counts or lint scores as the sole metric of maintainability.
 
-### Bước 3 — Đề xuất ít nhất hai phương án thực tế
+### Step 3 — Propose at Least Two Realistic Options
 
-Nên có **phương án giữ nguyên** để so sánh, cùng một hoặc vài thay đổi hợp lý. Mỗi phương án ghi lợi ích, rủi ro, phụ thuộc và chi phí triển khai. Tránh tạo một phương án giả yếu để phương án yêu thích luôn thắng.
+Include **keeping the current approach** as a baseline, alongside one or more plausible alternatives. Note benefits, risks, dependencies, and implementation cost for each. Avoid inventing a weak strawman so your preferred option wins automatically.
 
-### Bước 4 — Thu thập bằng chứng cân xứng với rủi ro
+### Step 4 — Gather Evidence Proportionate to Risk
 
-Dùng benchmark phù hợp, kiểm thử hợp đồng, kiểm thử hồi quy, code review, spike kỹ thuật hoặc dữ liệu vận hành. Với Java, benchmark vi mô có thể cần công cụ chuyên dụng như JMH, warm-up và cấu hình JVM hợp lý; đồng hồ đo thời gian cho một lần chạy thường không đủ kết luận về hiệu năng.
+Use appropriate benchmarks, contract tests, regression tests, code reviews, technical spikes, or operational data. In Java, microbenchmarks may require dedicated tools like JMH, warm-up, and sound JVM config; wall-clock timing a single run rarely suffices for performance conclusions.
 
-### Bước 5 — So sánh các phương án và chấp nhận hậu quả rõ ràng
+### Step 5 — Compare Options and Accept Consequences Explicitly
 
-Một bảng quyết định ngắn có thể dùng:
+A concise decision table can help:
 
-| Phương án | Độ trễ | Tính đúng đắn | Chi phí bảo trì | Nhận xét |
+| Option | Latency | Correctness | Maintenance cost | Notes |
 | --- | --- | --- | --- | --- |
-| Truy vấn trực tiếp, chưa có cache | Cao hơn nhưng đo được | Nguồn dữ liệu mới nhất theo hợp đồng | Ít cơ chế | Thích hợp nếu đã đạt SLO |
-| Cache không có chính sách làm mới | Có thể thấp | Rủi ro dữ liệu cũ không kiểm soát | Thấp ban đầu, tăng khi gặp sự cố | Không phù hợp nếu vi phạm yêu cầu nhất quán |
-| Cache có hợp đồng phiên bản và giới hạn dung lượng | Có thể thấp | Có thể kiểm chứng theo snapshot | Thêm quản lý phiên bản và cache | Cân nhắc khi số đo chứng minh lợi ích |
+| Direct query, no cache | Higher, yet measurable | Latest data source per contract | Minimal mechanism | Suitable if already meeting SLO |
+| Cache with no refresh policy | Likely low | Uncontrolled stale-data risk | Low initially, rises during incidents | Unsuitable if violating consistency needs |
+| Versioned, bounded cache | Likely low | Verifiable per snapshot | Adds version and cache management | Consider when measurements prove value |
 
-Các nhận xét trong bảng là định tính. Khi quyết định thật, cần thay bằng kết quả đo trong cùng môi trường và điều kiện thử.
+Remarks in the table are qualitative. For real decisions, substitute measurements gathered in identical environments and test conditions.
 
-### Bước 6 — Ghi giả thiết và tín hiệu cần đánh giá lại
+### Step 6 — Record Assumptions and Re-Evaluation Triggers
 
-Ví dụ: “Giữ truy vấn trực tiếp vì p95 hiện dưới 250 ms tại tải sản xuất; xem lại nếu p95 vượt 250 ms trong 7 ngày hoặc số truy vấn cơ sở dữ liệu vượt ngân sách.” Cần nêu ai theo dõi, nguồn số đo và hành động khi ngưỡng xuất hiện.
+Example: "Keep direct queries since p95 is currently under 250 ms at production load; revisit if p95 exceeds 250 ms for 7 days or DB query count breaches budget." Specify who monitors, metric sources, and actions when triggers fire.
 
-Điều kiện xem lại là **điểm kích hoạt phân tích**, không tự động là lệnh triển khai thay đổi. Nếu bối cảnh đổi, nhóm đo lại và đưa ra quyết định mới.
+Review triggers are **prompts to re-analyze**, not automatic orders to deploy changes. If context shifts, re-measure and make a fresh decision.
 
-## 11. Nhìn mối quan hệ theo thời gian: hôm nay và lần thay đổi tiếp theo
+## 11. Viewing Relationships Over Time: Today and the Next Change
 
-Chất lượng không chỉ đo tại thời điểm chạy. Chi phí của một quyết định còn xuất hiện trong những lần bổ sung tính năng, xử lý sự cố và bàn giao.
+Quality is not measured solely at runtime. A decision's cost also appears when adding features, handling incidents, and onboarding teammates.
 
-Một số đánh đổi thường gặp:
+Common longitudinal trade-offs:
 
-- **Ít tầng trừu tượng:** tăng tính đơn giản và tốc độ triển khai trong phạm vi nhỏ, nhưng có thể khiến quy tắc bị phân tán khi tính năng mở rộng.
-- **Nhiều tầng trừu tượng:** có thể cô lập thay đổi ở hệ thống phức tạp, nhưng tăng chi phí hiểu và điều hướng nếu ranh giới chưa có nhu cầu thật.
-- **Kiểm thử tự động:** tốn công ban đầu, có thể giảm rủi ro hồi quy và thời gian xác minh qua nhiều lần sửa; kiểm thử quá bám vào chi tiết triển khai lại gây khó refactor.
-- **Thiết kế cho khả năng cấu hình:** hỗ trợ thay đổi thường xuyên khi số cấu hình có ý nghĩa, nhưng có thể tạo trạng thái kết hợp khó kiểm thử nếu mở rộng vô hạn.
-- **Tối ưu hóa sớm:** đôi khi giúp xử lý giới hạn chắc chắn đã biết, nhưng thường thêm độ phức tạp khi nút thắt chưa được xác nhận.
+- **Fewer abstraction layers:** increases simplicity and build speed at small scale, yet can scatter rules as features expand.
+- **More abstraction layers:** isolates change in complex systems, yet raises comprehension and navigation costs if boundaries lack real need.
+- **Automated tests:** costs effort upfront, reduces regression risk and verification time across future edits; tests tied tightly to implementation details hinder refactoring.
+- **Configurability:** supports frequent changes when options are meaningful, yet creates hard-to-test combinatorial states if expanded without limit.
+- **Early optimization:** occasionally addresses known hard limits, yet often adds complexity before bottlenecks are confirmed.
 
-Vì vậy, “mã dễ bảo trì” phải được hiểu là mã **dễ thay đổi theo kiểu thay đổi có khả năng xảy ra**. Nếu không có bằng chứng, ưu tiên giải pháp đúng, đơn giản, có kiểm thử và đủ điểm mở rộng hợp lý; bổ sung cơ chế phức tạp khi yêu cầu và số đo thực sự đòi hỏi.
+Thus, "maintainable code" means code **easy to change along likely axes of change**. Absent evidence, favor correct, simple, well-tested solutions with sensible extension points; add complex mechanisms when requirements and measurements genuinely demand them.
 
-## 12. Tình huống luyện tập và gợi ý phân tích
+## 12. Practice Scenarios and Analysis Hints
 
-### Tình huống A — Nên bật cache cho danh mục sản phẩm?
+### Scenario A — Enable Caching for Product Catalog?
 
-API đọc danh mục mất 180 ms ở p95, trong khi yêu cầu là dưới 300 ms. Một nhóm đề xuất thêm cache phức tạp để giảm còn khoảng 80 ms.
+A catalog-read API takes 180 ms at p95, while the requirement is under 300 ms. One group proposes adding complex caching to drop it to around 80 ms.
 
-**Cần hỏi:** người dùng có thực sự cần giảm nữa không? Giá, tồn kho và danh mục phải tươi ở mức nào? Cần thêm bao nhiêu mã, test, bộ nhớ và cách quan sát cache?
+**Questions to ask:** do users genuinely need further reduction? How fresh must prices, inventory, and catalog items be? How much code, testing, memory, and cache observability must be added?
 
-**Gợi ý:** nếu API đã đáp ứng mục tiêu và chưa có nút thắt, có thể giữ thiết kế đơn giản. Nếu tải dự kiến tăng hoặc truy vấn gây nghẽn, thử cache với hợp đồng dữ liệu rõ ràng và đo lại. Không kết luận chỉ từ một số p95.
+**Hint:** if the API already meets targets without a bottleneck, keeping the simpler design may win. If load is projected to climb or queries bottleneck, test caching with an explicit data contract and re-measure. Never decide from one p95 number alone.
 
-### Tình huống B — Có nên ghi nguyên payload để điều tra lỗi?
+### Scenario B — Log Raw Payloads to Investigate Errors?
 
-Đội vận hành khó tái hiện một số lỗi nhập liệu và đề xuất log toàn bộ request.
+Operations struggles to reproduce input bugs and suggests logging full requests.
 
-**Cần hỏi:** payload có bí mật hoặc dữ liệu cá nhân không? Có thể chỉ log schema version, request ID, mã loại lỗi và trường vi phạm không? Ai có quyền xem log và dữ liệu lưu bao lâu?
+**Questions to ask:** do payloads hold secrets or personal data? Can we log only schema version, request ID, error code, and the violating field? Who can view logs and how long are they kept?
 
-**Gợi ý:** cải thiện quan sát bằng dữ liệu có chọn lọc, bảo vệ thông tin cần bảo vệ và đo ảnh hưởng I/O. Tối đa hóa độ chi tiết log không đồng nghĩa tối đa hóa chất lượng.
+**Hint:** improve observability with selective data, protect sensitive info, and measure I/O impact. Maximizing log verbosity does not maximize quality.
 
-### Tình huống C — Có nên gom hai chính sách cùng công thức?
+### Scenario C — Merge Two Policies Sharing a Formula?
 
-Chính sách chiết khấu cho đối tác và chiết khấu nội bộ hiện cùng 5%, được lưu ở hai vị trí.
+Partner discount and internal staff discount are both currently 5%, stored in two places.
 
-**Cần hỏi:** chúng có chung nguồn quy tắc không, hay có thể thay đổi độc lập? Ai phê duyệt mỗi chính sách? Nếu một chính sách tăng lên 7%, chính sách kia phải thay đổi không?
+**Questions to ask:** do they share one rule source, or can they change independently? Who approves each policy? If one rises to 7%, must the other change too?
 
-**Gợi ý:** nếu bản chất độc lập, giữ chúng tách biệt có thể giúp thay đổi an toàn; nếu bắt buộc đồng bộ, trùng lặp gây rủi ro sửa thiếu. Phân tích ý nghĩa nghiệp vụ trước khi trừu tượng hóa.
+**Hint:** if inherently independent, keeping them separate supports safe change; if required to stay synced, duplication risks incomplete edits. Analyze business semantics before abstracting.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-**“Tăng một tiêu chí chắc chắn phải giảm tiêu chí khác.”** Không đúng. Đặt tên rõ ràng, bỏ điều kiện dư thừa hoặc tách logic thuần có thể giúp nhiều tiêu chí đồng thời.
+**"Improving one criterion must worsen another."** False. Clear naming, removing redundant conditions, or separating pure logic can lift multiple criteria at once.
 
-**“Mã có hiệu năng tốt là mã chất lượng cao.”** Chưa đủ. Phải kiểm tra tính đúng đắn, bảo mật, khả năng khôi phục và khả năng thay đổi theo nhu cầu.
+**"High-performance code is high-quality code."** Insufficient. You must still check correctness, security, recoverability, and adaptability to changing needs.
 
-**“Càng có nhiều lớp thì càng dễ bảo trì.”** Không nhất thiết. Abstraction chỉ có giá trị khi nó thể hiện ranh giới có ý nghĩa và giúp kiểm soát thay đổi.
+**"More layers mean easier maintenance."** Not necessarily. Abstractions only add value when representing meaningful boundaries that contain change.
 
-**“Có nhiều bài kiểm thử nên chắc chắn đáng tin cậy.”** Số lượng test không đảm bảo bao phủ đúng rủi ro. Kiểm thử bỏ sót trường hợp biên, phụ thuộc thật hoặc tình huống lỗi vẫn có thể để lọt sự cố.
+**"Having many tests guarantees reliability."** Test count does not ensure proper risk coverage. Suites missing boundaries, real dependencies, or failure cases still let incidents slip through.
 
-**“Chỉ cần nhìn code để biết lựa chọn nào nhanh hơn.”** Nhiều kết luận hiệu năng cần dữ liệu chạy thực tế và benchmark đúng cách. Thuật toán có độ phức tạp tốt hơn về lý thuyết cũng có thể không hiệu quả hơn với dữ liệu nhỏ hoặc chi phí triển khai thực tế.
+**"Just reading code tells you which option is faster."** Many performance conclusions require live execution data and sound benchmarks. Theoretically better Big-O algorithms can underperform on small inputs or real deployment overheads.
 
-**“Chỉ số càng nhiều càng dễ ra quyết định.”** Quá nhiều số đo không gắn với nhu cầu có thể làm nhiễu. Nên chọn tiêu chí biểu đạt hành vi mong muốn, giá trị cho người dùng và rủi ro thiết yếu.
+**"More metrics make decisions easier."** Too many measurements disconnected from actual needs create noise. Pick metrics reflecting desired behavior, user value, and core risks.
 
-**“Một giải pháp tốt cho mọi dự án.”** Không đúng. Tác động của lỗi, quy mô, tuổi thọ, năng lực vận hành và dạng thay đổi quyết định giá trị của từng tiêu chí.
+**"One solution fits every project."** False. Cost of failure, scale, lifespan, operational maturity, and change patterns determine each criterion's value.
 
-## 14. Bộ câu hỏi dùng khi review quyết định kỹ thuật
+## 14. Questions for Reviewing Technical Decisions
 
-Trước một đề xuất “cải thiện chất lượng”, hãy hỏi:
+Before any "quality improvement" proposal, ask:
 
-1. **Đang muốn nâng cao tiêu chí gì?** Diễn đạt bằng hành vi và bằng chứng cụ thể.
-2. **Điều gì không được phép xấu đi?** Ghi các ràng buộc về đúng đắn, an toàn dữ liệu, bảo mật, tương thích.
-3. **Có tiêu chí nào cùng được hưởng lợi?** Tìm cơ hội đơn giản hóa, cô lập phụ thuộc hoặc tăng khả năng kiểm thử.
-4. **Chi phí bị chuyển sang đâu?** Độ phức tạp, bộ nhớ, I/O, thao tác vận hành, thời gian onboarding?
-5. **Đã đo hay mới suy đoán?** Phân biệt dữ kiện, giả thiết và dự báo.
-6. **Giải pháp có phù hợp với bối cảnh hiện tại?** Đang thử nghiệm ngắn hạn, vận hành nội bộ hay duy trì lâu dài?
-7. **Khi nào cần xem lại?** Nêu điều kiện kích hoạt, người phụ trách và cách thu thập số đo.
+1. **Which criterion are we trying to raise?** State it through concrete behaviors and evidence.
+2. **What must not degrade?** Record constraints on correctness, data safety, security, and compatibility.
+3. **Which other criteria benefit together?** Look for chances to simplify, isolate dependencies, or raise testability.
+4. **Where is cost shifted?** Complexity, memory, I/O, operational effort, onboarding time?
+5. **Measured or assumed?** Separate facts, hypotheses, and projections.
+6. **Does the solution fit current context?** Short-term prototype, internal tool, or long-term core service?
+7. **When should we revisit?** State trigger conditions, owner, and data-collection method.
 
-Quan hệ giữa các tiêu chí chất lượng là **động**, có thể đổi khi yêu cầu và quy mô thay đổi. Thực hành tốt trong **CODE_QUALITY_FUNDAMENTALS** là xác định ràng buộc không thể vi phạm, ưu tiên lợi ích có thể kiểm chứng, chấp nhận đánh đổi có lý do và ghi điều kiện xem lại. Nhờ đó, mã nguồn có thể đồng thời **đáng tin cậy, dễ hiểu và dễ thay đổi** trong bối cảnh mà nó thực sự phục vụ.
+Relationships among quality criteria are **dynamic** and shift as requirements and scale evolve. Sound practice in **CODE_QUALITY_FUNDAMENTALS** means establishing inviolable constraints, prioritizing verifiable gains, accepting justified trade-offs, and recording review triggers. That way, source code remains simultaneously **reliable, understandable, and easy to change** within the context it actually serves.

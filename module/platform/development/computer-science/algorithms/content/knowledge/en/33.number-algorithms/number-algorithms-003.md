@@ -1,150 +1,150 @@
-# Tìm kiếm tam phân trên hàm đơn đỉnh và giới hạn áp dụng
+# Ternary Search on Unimodal Functions and Applicability Limits
 
-**Tìm kiếm tam phân (ternary search)** là kỹ thuật **thu hẹp khoảng tìm cực trị** của một hàm có cấu trúc **đơn đỉnh (unimodal)**. Trên một đoạn, nếu hàm giảm rồi tăng đúng một lần thì ta có thể tìm **cực tiểu toàn cục**; nếu hàm tăng rồi giảm thì tìm **cực đại toàn cục**. Ở mỗi bước, thuật toán chọn hai điểm bên trong đoạn và so sánh giá trị hàm tại hai điểm đó để loại phần chắc chắn không chứa cực trị.
+**Ternary search** is a technique for **narrowing the interval containing an extremum** of a function with a **unimodal** structure. On an interval, if a function decreases then increases once, we can find the **global minimum**; if it increases then decreases, we find the **global maximum**. At each step, the algorithm picks two interior points in the interval and compares function values at those two points to discard a portion guaranteed not to contain the extremum.
 
-Kỹ thuật này thường được trình bày với công thức chia đoạn thành **ba phần**. Nhưng việc dùng được hay không **không nằm ở con số ba**: điều quyết định là liệu **hình dạng hàm có cho phép suy ra nhánh chứa nghiệm từ hai giá trị**.
+This technique is often presented with formulas dividing the interval into **three parts**. However, whether it works **does not lie in the number three**: what decides validity is whether **the function's shape allows deducing the branch containing the solution from two values**.
 
-Bài học thuộc nhóm **Thuật toán số**, tập trung vào:
+This lesson belongs to the **Numerical Algorithms** group, focusing on:
 
-- Định nghĩa đơn đỉnh cho hàm liên tục và dãy rời rạc, trường hợp cực tiểu/cực đại.
-- Công thức chọn m₁,m₂, quy tắc bỏ đoạn và chứng minh an toàn.
-- Triển khai cho **miền số thực** và **miền số nguyên**.
-- Cách xử lý hai giá trị **bằng nhau**, đoạn cực trị phẳng và các plateau khác.
-- Phân biệt **hàm lồi**, **hàm đơn đỉnh nghiêm ngặt**, **hàm đơn đỉnh yếu**.
-- Độ phức tạp theo số lần gọi hàm; sai số số thực và tràn số chỉ số.
-- Khi nào **binary search theo độ dốc** phù hợp hơn tam phân.
-- Phản ví dụ cho tính đơn đỉnh không đủ mạnh, hàm nhiều cực trị, hàm rời rạc có nhiễu.
-- Chương trình **Java 17+ độc lập**, kết quả chạy mẫu và kiểm thử bằng oracle.
+- Definition of unimodality for continuous functions and discrete sequences, minimum/maximum cases.
+- Formulas for choosing m₁,m₂, segment-discarding rules, and safety proofs.
+- Implementations for **real domains** and **integer domains**.
+- Handling **equal** values, flat extremum segments, and other plateaus.
+- Distinguishing **convex functions**, **strictly unimodal functions**, and **weakly unimodal functions**.
+- Complexity in terms of function calls; floating-point error and index overflow.
+- When **slope binary search** is more appropriate than ternary search.
+- Counterexamples for insufficiently strong unimodality, multimodal functions, and noisy discrete functions.
+- Standalone **Java 17+** program, sample run output, and oracle-based verification.
 
-**Cảnh báo quan trọng:** không được coi mọi hàm “không tăng rồi không giảm” là một trường hợp có thể tùy ý thu hẹp đoạn khi **f(m₁)=f(m₂)**. Nếu có plateau ở ngoài đáy, hai điểm bằng nhau có thể đều nằm trên một đoạn cao, trong khi cực tiểu nằm ngoài khoảng giữa chúng. Một cách cài đặt tam phân thông thường khi đó có thể **trả kết quả sai**.
+**Important warning:** do not treat every “non-increasing then non-decreasing” function as a case where you can arbitrarily shrink the interval when **f(m₁)=f(m₂)**. If there is a plateau outside the valley floor, two equal points may both lie on a high flat segment while the minimum lies outside the interval between them. A conventional ternary search implementation can then **return the wrong answer**.
 
-## 1. Bài toán tối ưu một biến trên một đoạn
+## 1. Single-Variable Optimization on an Interval
 
-Cho một hàm f và đoạn đầu vào:
+Given a function f and an input interval:
 
-**[L,R]**, với L≤R.
+**[L,R]**, with L≤R.
 
-Ta có thể cần:
+We may need:
 
-- **argmin f(x):** một giá trị x tại đó f(x) nhỏ nhất trên đoạn.
-- **min f(x):** giá trị nhỏ nhất của hàm.
-- **argmax f(x):** một giá trị x tại đó f(x) lớn nhất.
-- **max f(x):** giá trị lớn nhất.
+- **argmin f(x):** a value x at which f(x) is smallest on the interval.
+- **min f(x):** the smallest value of the function.
+- **argmax f(x):** a value x at which f(x) is largest.
+- **max f(x):** the largest value.
 
-Hai bài toán **trả vị trí** và **trả giá trị** khác nhau: hàm có thể có nhiều điểm tối ưu. Nếu đề yêu cầu **điểm tối ưu nhỏ nhất theo chỉ số**, phải có quy tắc xử lý tie rõ ràng.
+**Returning the position** and **returning the value** are different tasks: a function can have multiple optimal points. If the problem requires the **optimal point with the smallest index**, there must be an explicit tie-breaking rule.
 
-Ví dụ:
+Example:
 
-**f(x)=(x−7)²+3** trên các số nguyên từ −20 đến 20.
+**f(x)=(x−7)²+3** over integers from −20 to 20.
 
-Cực tiểu duy nhất là **x=7**, giá trị **3**.
+The unique minimum is **x=7**, value **3**.
 
-Ví dụ cực đại:
+Maximum example:
 
 **g(x)=100−(x+4)²**.
 
-Cực đại duy nhất là **x=−4**, giá trị **100**.
+The unique maximum is **x=−4**, value **100**.
 
-Các hàm bậc hai này là các trường hợp đơn đỉnh điển hình, nhưng không phải mọi hàm đều có cùng cấu trúc ấy.
+These quadratic functions are classic unimodal cases, though not every function shares that same structure.
 
-## 2. Đơn đỉnh nghiêm ngặt và đơn đỉnh yếu
+## 2. Strictly Unimodal and Weakly Unimodal
 
-Với mục tiêu **tìm cực tiểu**, một định nghĩa mạnh, dễ chứng minh thuật toán là:
+For the goal of **finding a minimum**, a strong definition that makes algorithmic proofs straightforward is:
 
-Tồn tại x* sao cho:
+There exists x* such that:
 
-- f **giảm nghiêm ngặt** khi x tăng trên phần [L,x*].
-- f **tăng nghiêm ngặt** khi x tăng trên phần [x*,R].
+- f **strictly decreases** as x increases on [L,x*].
+- f **strictly increases** as x increases on [x*,R].
 
-Ta gọi đây là **đơn đỉnh nghiêm ngặt cho cực tiểu**. Trường hợp x*=L hoặc x*=R được chấp nhận: khi đó hàm có thể chỉ tăng hoặc chỉ giảm trên cả đoạn.
+We call this **strictly unimodal for a minimum**. The cases x*=L or x*=R are allowed: then the function may be purely increasing or purely decreasing over the whole interval.
 
-Với cực đại, đảo hai chiều:
+For a maximum, reverse both directions:
 
-- **Tăng nghiêm ngặt** tới x*.
-- Sau đó **giảm nghiêm ngặt**.
+- **Strictly increasing** up to x*.
+- Then **strictly decreasing**.
 
-Đây là loại hàm mà cách so sánh hai điểm và thu hẹp ba đoạn hoạt động rõ ràng.
+This is the class of functions where comparing two points and narrowing three segments works cleanly.
 
-### Đơn đỉnh yếu
+### Weakly Unimodal
 
-Định nghĩa yếu hơn cho cực tiểu:
+A weaker definition for a minimum:
 
-- f **không tăng** tới một khoảng/điểm đáy.
-- Sau đó f **không giảm**.
+- f is **non-increasing** up to a bottom point/interval.
+- Then f is **non-decreasing**.
 
-Nó cho phép các **đoạn phẳng** ở nhiều mức cao khác nhau. Các đoạn phẳng này có thể nằm **trước hoặc sau** cực tiểu.
+It allows **flat segments** at various heights. These flat segments can lie **before or after** the minimum.
 
-Với định nghĩa yếu, việc so sánh hai điểm bằng nhau **không đủ chứng minh** cực tiểu nằm ở giữa. Đây là một trong những giới hạn dễ bị bỏ qua nhất của ternary search.
+Under the weak definition, comparing two equal values **is insufficient to prove** the minimum lies between them. This is one of the most easily overlooked limitations of ternary search.
 
-### Đáy phẳng nhưng hai phía nghiêm ngặt
+### Flat Bottom Yet Strict on Both Sides
 
-Một trường hợp trung gian rất hữu ích:
+A very useful intermediate case:
 
-- f giảm nghiêm ngặt trước một khoảng đáy [a,b].
-- f đạt cùng giá trị nhỏ nhất tại mọi điểm trong [a,b].
-- f tăng nghiêm ngặt sau khoảng đáy.
+- f strictly decreases before a bottom interval [a,b].
+- f attains the same minimum value at every point in [a,b].
+- f strictly increases after the bottom interval.
 
-Tam phân có thể tìm được **một** điểm tối ưu khi xử lý bằng nhau hợp lý. Nhưng nó **không tự bảo đảm tìm được điểm tối ưu có chỉ số nhỏ nhất** trong toàn bộ [a,b].
+Ternary search can find **one** optimal point when equality is handled properly. However, it **does not automatically guarantee finding the optimal point with the smallest index** in all of [a,b].
 
-## 3. Hàm lồi và tính đơn đỉnh
+## 3. Convex Functions and Unimodality
 
-Một hàm **lồi (convex)** trên đoạn thỏa:
+A **convex** function on an interval satisfies:
 
 **f(λx+(1−λ)y) ≤ λf(x)+(1−λ)f(y)**
 
-cho mọi x,y trong đoạn và λ∈[0,1].
+for all x,y in the interval and λ∈[0,1].
 
-Hàm lồi trên một đoạn có thể có:
+A convex function on an interval can have:
 
-- Cực tiểu duy nhất.
-- Một đoạn cực tiểu phẳng.
-- Cực tiểu ở đầu hoặc cuối đoạn.
+- A unique minimum.
+- A flat minimum interval.
+- A minimum at the left or right endpoint.
 
-Với hàm lồi hữu hạn trên đoạn, các giá trị bằng nhau tại m₁<m₂ không cho phép một cực tiểu **thấp hơn** nằm hẳn bên trái m₁ hoặc hẳn bên phải m₂; có thể giữ lại [m₁,m₂] để tìm một cực tiểu. Đây là thuộc tính mạnh hơn điều kiện đơn đỉnh yếu nói chung.
+For a finite convex function on an interval, equal values at m₁<m₂ do not permit a **strictly lower** minimum to lie strictly left of m₁ or strictly right of m₂; we can keep [m₁,m₂] to find a minimum. This is a stronger property than general weak unimodality.
 
-**Hàm lồi không đồng nghĩa với hàm đơn đỉnh nghiêm ngặt.** Hàm hằng là lồi nhưng có vô số điểm cực tiểu.
+**Convex does not mean strictly unimodal.** A constant function is convex yet has infinitely many minimum points.
 
-### Hàm đơn đỉnh không nhất thiết lồi
+### A Unimodal Function Is Not Necessarily Convex
 
-Ví dụ f(x)=|x|^(1/2) có cực tiểu tại x=0 và giảm rồi tăng trên một đoạn chứa 0. Nó có thể dùng để minh họa tìm cực tiểu bằng phép so sánh, nhưng không lồi trên toàn đoạn.
+For instance, f(x)=|x|^(1/2) has a minimum at x=0 and decreases then increases on an interval containing 0. It can illustrate comparison-based minimum finding, yet is not convex on the whole interval.
 
-Vì vậy có thể sử dụng ternary search cho nhiều hàm **đơn đỉnh nghiêm ngặt** mà không cần chứng minh lồi. Ngược lại, khi chứng minh được **lồi**, có thêm công cụ như tìm theo độ dốc hoặc đạo hàm.
+Thus ternary search can be used for many **strictly unimodal** functions without proving convexity. Conversely, when **convexity** is proven, additional tools like slope search or derivatives become available.
 
-### Cực đại của hàm lõm
+### Maximum of a Concave Function
 
-Nếu g lõm (concave), thì −g lồi. Tìm max g tương đương tìm min (−g) nếu phép đổi dấu tính toán an toàn.
+If g is concave, then −g is convex. Finding max g is equivalent to finding min (−g) if negation is computationally safe.
 
-Trong code, có thể dùng một cờ **maximize** và đảo hướng so sánh, không cần thực sự lấy −g; cách này tránh overflow nếu g là long bằng Long.MIN_VALUE.
+In code, one can use a **maximize** flag and reverse comparison direction without actually computing −g; this avoids overflow if g returns a `long` equal to Long.MIN_VALUE.
 
-## 4. Hai điểm m₁ và m₂ chia đoạn thành ba phần
+## 4. Two Points m₁ and m₂ Dividing the Interval into Three Parts
 
-Với miền số thực:
+For the real domain:
 
 **m₁=L+(R−L)/3**.
 
 **m₂=R−(R−L)/3**.
 
-Ta có:
+We have:
 
-**L<m₁<m₂<R**, miễn đoạn đủ rộng và phép tính floating-point còn phân biệt được các số.
+**L<m₁<m₂<R**, as long as the interval is wide enough and floating-point arithmetic still distinguishes the numbers.
 
-Ba phần là:
+The three parts are:
 
 **[L,m₁]**, **[m₁,m₂]**, **[m₂,R]**.
 
-Đối với **tìm cực tiểu** của hàm đơn đỉnh nghiêm ngặt, so:
+For **finding a minimum** of a strictly unimodal function, compare:
 
-- **f(m₁)>f(m₂):** cực tiểu không nằm ở bên trái m₁; giữ **[m₁,R]**.
-- **f(m₁)<f(m₂):** cực tiểu không nằm ở bên phải m₂; giữ **[L,m₂]**.
-- **f(m₁)=f(m₂):** cực tiểu nằm trong **[m₁,m₂]** nếu giả thiết hình dạng đủ mạnh (ví dụ đơn đỉnh nghiêm ngặt hoặc hàm lồi); giữ đoạn giữa.
+- **f(m₁)>f(m₂):** the minimum cannot lie left of m₁; keep **[m₁,R]**.
+- **f(m₁)<f(m₂):** the minimum cannot lie right of m₂; keep **[L,m₂]**.
+- **f(m₁)=f(m₂):** the minimum lies in **[m₁,m₂]** if the shape assumption is strong enough (e.g., strictly unimodal or convex); keep the middle segment.
 
-Đối với **tìm cực đại**, đảo dấu của hai trường hợp bất đẳng thức:
+For **finding a maximum**, flip the signs of the two inequality cases:
 
-- **f(m₁)<f(m₂):** giữ [m₁,R].
-- **f(m₁)>f(m₂):** giữ [L,m₂].
-- **Bằng nhau:** giữ [m₁,m₂] chỉ nếu giả thiết bảo đảm tính an toàn của trường hợp bằng nhau.
+- **f(m₁)<f(m₂):** keep [m₁,R].
+- **f(m₁)>f(m₂):** keep [L,m₂].
+- **Equal:** keep [m₁,m₂] only if assumptions guarantee safety of the equality branch.
 
-### Pseudocode liên tục
+### Continuous Pseudocode
 
 ~~~text
 TERNARY_MIN_REAL(f, L, R):
@@ -165,234 +165,234 @@ TERNARY_MIN_REAL(f, L, R):
     return (L+R)/2
 ~~~
 
-Pseudocode là mô hình toán học; một bản triển khai floating-point còn phải kiểm tra **NaN, vô cực, mất tiến triển và sai số**.
+Pseudocode is a mathematical model; a floating-point implementation must also check **NaN, infinity, loss of progress, and error**.
 
-## 5. Vì sao nhánh f(m₁)>f(m₂) an toàn?
+## 5. Why Is the f(m₁)>f(m₂) Branch Safe?
 
-Giả sử f giảm nghiêm ngặt rồi tăng nghiêm ngặt và ta đang tìm min.
+Suppose f strictly decreases then strictly increases and we seek the min.
 
-Cho L<m₁<m₂<R và **f(m₁)>f(m₂)**.
+Let L<m₁<m₂<R and **f(m₁)>f(m₂)**.
 
-Nếu x*≤m₁, toàn đoạn [m₁,m₂] sẽ nằm phía **không giảm** sau điểm tối ưu, nên:
+If x*≤m₁, the entire segment [m₁,m₂] would lie on the **non-decreasing** side after the optimum, so:
 
 **f(m₁)≤f(m₂)**.
 
-Điều này trái với **f(m₁)>f(m₂)**.
+This contradicts **f(m₁)>f(m₂)**.
 
-Vậy x*>m₁, và giữ **[m₁,R]** không loại mất nghiệm.
+Thus x*>m₁, and keeping **[m₁,R]** does not discard the solution.
 
-Với định nghĩa **đơn đỉnh yếu**, nhánh bất đẳng thức nghiêm ngặt cũng vẫn an toàn: nếu một cực tiểu nằm bên trái m₁, f phải không giảm từ m₁ tới m₂, không thể có f(m₁)>f(m₂).
+Even under **weak unimodality**, the strict-inequality branch remains safe: if a minimum lay left of m₁, f would be non-decreasing from m₁ to m₂, making f(m₁)>f(m₂) impossible.
 
-### Nhánh f(m₁)<f(m₂)
+### The f(m₁)<f(m₂) Branch
 
-Đối xứng: nếu x*≥m₂, f phải không tăng từ m₁ tới m₂. Khi thấy f(m₁)<f(m₂), điều này không thể xảy ra. Do đó giữ **[L,m₂]** an toàn.
+Symmetrically: if x*≥m₂, f must be non-increasing from m₁ to m₂. Observing f(m₁)<f(m₂) makes this impossible. Hence keeping **[L,m₂]** is safe.
 
-### Trường hợp bằng nhau cần điều kiện bổ sung
+### Equality Case Requires Additional Conditions
 
-Với giả thiết **giảm nghiêm ngặt rồi tăng nghiêm ngặt**, nếu x*<m₁ thì f(m₁)<f(m₂); nếu x*>m₂ thì f(m₁)>f(m₂). Vì vậy:
+Under **strictly decreasing then strictly increasing**, if x*<m₁ then f(m₁)<f(m₂); if x*>m₂ then f(m₁)>f(m₂). Therefore:
 
 **f(m₁)=f(m₂) ⇒ x*∈[m₁,m₂]**.
 
-Tương tự, với f lồi, có thể chứng minh tồn tại một cực tiểu ở [m₁,m₂]. Nhưng với đơn đỉnh yếu **không có tính lồi hoặc nghiêm ngặt ở hai phía**, mệnh đề này có thể sai.
+Similarly, for convex f, one can prove a minimum exists in [m₁,m₂]. But for weak unimodality **without convexity or strictness on both sides**, this implication can be false.
 
-## 6. Phản ví dụ: plateau cao che giấu cực tiểu
+## 6. Counterexample: High Plateau Hiding the Minimum
 
-Xét dãy trên chỉ số **0..11**:
+Consider a sequence over indices **0..11**:
 
 ~~~text
 index:  0  1  2  3  4  5  6  7  8  9 10 11
 f(i):  10 10 10 10 10 10 10 10 10  0  1  2
 ~~~
 
-Dãy này **không tăng** từ 0 đến 9, sau đó **tăng** từ 9 đến 11, nên nó thỏa định nghĩa **đơn đỉnh yếu** cho cực tiểu.
+This sequence is **non-increasing** from 0 to 9, then **increasing** from 9 to 11, so it satisfies the **weakly unimodal** definition for a minimum.
 
-Điểm tối ưu duy nhất là **i=9**, f(9)=0.
+The unique optimal point is **i=9**, f(9)=0.
 
-Tam phân trên [0,11]:
+Ternary search on [0,11]:
 
 **m₁=0+floor(11/3)=3**.
 
 **m₂=11−floor(11/3)=8**.
 
-Ta thấy:
+We see:
 
 **f(3)=f(8)=10**.
 
-Nếu cài đặt theo nhánh bằng nhau:
+If implemented with the equality branch:
 
 **L=m₁=3**, **R=m₂=8**,
 
-thì ta đã **loại mất i=9**, điểm tối ưu thật.
+we have **discarded i=9**, the true optimum.
 
-Kết quả của một thuật toán tiếp tục tìm trên đoạn [3,8] chắc chắn không thể là nghiệm đúng.
+The result of an algorithm continuing to search on [3,8] certainly cannot be the right answer.
 
-### Đây không phải lỗi làm tròn
+### This Is Not a Rounding Error
 
-Mọi giá trị đều là số nguyên nhỏ và được tính chính xác. Nguyên nhân là **giả thiết về hình dạng hàm chưa đủ mạnh**.
+All values are small integers and computed exactly. The root cause is that **the function-shape assumption was not strong enough**.
 
-Cũng có phản ví dụ đối xứng với một plateau cao nằm phía phải, cực tiểu nằm bên trái m₁. Do đó không thể luôn chọn bỏ phần trái hay phải khi hai giá trị bằng nhau mà vẫn đúng trên **mọi** dãy đơn đỉnh yếu.
+There is also a symmetric counterexample with a high plateau on the right and the minimum left of m₁. Therefore one cannot always choose to discard either the left or right part when two values are equal and still be correct on **every** weakly unimodal sequence.
 
-### Bài học thực hành
+### Practical Lesson
 
-Không nên viết “ternary search luôn đúng với mọi dãy giảm không nghiêm ngặt rồi tăng không nghiêm ngặt” nếu không bổ sung quy tắc/giả thiết xử lý plateau.
+Do not write “ternary search is always correct for any non-increasing then non-decreasing sequence” without adding rules/assumptions for plateau handling.
 
-Nếu chỉ biết một dãy **đơn đỉnh yếu** và có thể có plateau cao ở bất kỳ đâu, cách an toàn tổng quát là **quét O(n)** hoặc thu thập thêm cấu trúc để chứng minh thuật toán nhanh hơn. Trường hợp gần như mọi phần tử bằng nhau và chỉ một phần tử thấp hơn có thể buộc tìm kiếm kiểm tra rất nhiều vị trí.
+If you only know a sequence is **weakly unimodal** and high plateaus can appear anywhere, the general safe approach is an **O(n) scan** or acquiring more structure to prove a faster algorithm. A case where nearly all elements are equal and only one element is lower can force a search to inspect very many positions.
 
-## 7. Ví dụ liên tục: hàm bậc hai có đáy tại x=2,5
+## 7. Continuous Example: Quadratic Function with Minimum at x=2.5
 
-Xét:
+Consider:
 
-**f(x)=(x−2,5)²+1**.
+**f(x)=(x−2.5)²+1**.
 
-Hàm giảm nghiêm ngặt trước 2,5 và tăng nghiêm ngặt sau 2,5.
+The function strictly decreases before 2.5 and strictly increases after 2.5.
 
-Cực tiểu chính xác:
+Exact minimum:
 
-**x*=2,5**, **f(x*)=1**.
+**x*=2.5**, **f(x*)=1**.
 
-Trên đoạn [−20,20], chia thành ba phần ở hai điểm. Lần đầu:
+On [−20,20], trisect at two points. First turn:
 
-**m₁=−20+40/3≈−6,6667**.
+**m₁=−20+40/3≈−6.6667**.
 
-**m₂=20−40/3≈6,6667**.
+**m₂=20−40/3≈6.6667**.
 
-Tính:
+Evaluate:
 
-**f(m₁)≈85,0278**.
+**f(m₁)≈85.0278**.
 
-**f(m₂)≈18,3611**.
+**f(m₂)≈18.3611**.
 
-Vì **f(m₁)>f(m₂)**, bỏ phần bên trái m₁; cực tiểu vẫn nằm trong đoạn mới [m₁,20].
+Since **f(m₁)>f(m₂)**, discard the part left of m₁; the minimum still lies in the new interval [m₁,20].
 
-Lặp lại quá trình, đoạn chứa nghiệm thu hẹp dần quanh 2,5.
+Repeating the process narrows the enclosing interval around 2.5.
 
-### Đầu ra thực tế nên hiểu là xấp xỉ
+### Practical Output Should Be Understood as an Approximation
 
-Ở miền số thực, chương trình dùng double. Giá trị trả về thường **rất gần 2,5**, không phải cam kết biểu diễn đúng tuyệt đối mọi x* vô tỉ hoặc mọi hàm số.
+In the real domain, the program uses double. The returned value is usually **very close to 2.5**, not a pledge to represent every irrational x* or every function with absolute exactness.
 
-Ví dụ in sáu chữ số thập phân:
+For example, printing to six decimal places:
 
 ~~~text
 Continuous minimum: x=2.500000, value=1.000000
 ~~~
 
-Để tránh gây nhầm lẫn, “đúng đến sáu chữ số” chỉ mô tả format và ca thử minh họa; độ chính xác của thuật toán trong bài toán bất kỳ phải được phân tích theo điều kiện số học và shape của f.
+To avoid confusion, “accurate to six digits” only describes the formatting and illustrative test case; the accuracy of the algorithm on an arbitrary problem must be analyzed based on arithmetic conditions and the shape of f.
 
-## 8. Ví dụ tìm cực đại
+## 8. Maximum Finding Example
 
-Cho:
+Given:
 
 **g(x)=12−(x+3)²**.
 
-Đây là một parabol quay xuống, tăng trước x=−3 và giảm sau đó. Cực đại toàn cục trên đoạn chứa −3 là:
+This is a downward-opening parabola, increasing before x=−3 and decreasing afterward. Global maximum on any interval containing −3:
 
 **x*=−3**, **g(x*)=12**.
 
-Khi chạy tìm cực đại:
+When running maximum search:
 
-- Nếu **g(m₁)<g(m₂)**, điểm tốt hơn ở bên phải, giữ [m₁,R].
-- Nếu **g(m₁)>g(m₂)**, điểm tốt hơn ở bên trái, giữ [L,m₂].
-- Nếu bằng nhau, với hình dạng đủ mạnh, giữ [m₁,m₂].
+- If **g(m₁)<g(m₂)**, better points are on the right, keep [m₁,R].
+- If **g(m₁)>g(m₂)**, better points are on the left, keep [L,m₂].
+- If equal, under sufficiently strong shape, keep [m₁,m₂].
 
-Ví dụ in:
+Example output:
 
 ~~~text
 Continuous maximum: x=-3.000000, value=12.000000
 ~~~
 
-### Không cần nhân giá trị hàm với −1
+### No Need to Multiply Function Values by −1
 
-Có thể chuyển bài max g thành min (−g), nhưng nếu g trả **long** gần Long.MIN_VALUE, phép đổi dấu có thể overflow.
+One could turn max g into min (−g), but if g returns a **long** near Long.MIN_VALUE, negation can overflow.
 
-Một hàm tổng quát với cờ **maximize** và **đổi chiều so sánh** giúp tránh thao tác −g khi không cần.
+A general function with a **maximize** flag and **reversed comparisons** avoids the −g operation when unnecessary.
 
-## 9. Trường hợp cực trị nằm ở biên
+## 9. Extremum at the Boundary
 
-Hàm đơn điệu trên cả đoạn cũng có thể được xem là dạng đơn đỉnh có cực trị ở biên.
+A monotonic function over the entire interval can also be viewed as a unimodal case with an extremum at the boundary.
 
-Ví dụ:
+Example:
 
-**f(x)=2x+3** trên [−5,5].
+**f(x)=2x+3** on [−5,5].
 
-Hàm tăng nghiêm ngặt, nên cực tiểu tại:
+The function is strictly increasing, so the minimum is at:
 
 **x=−5**, **f(−5)=−7**.
 
-Tam phân liên tục liên tục giữ phần bên trái và hội tụ về biên trái.
+Continuous ternary search keeps the left part repeatedly and converges to the left boundary.
 
-Trường hợp ngược lại, nếu hàm giảm nghiêm ngặt trên cả đoạn, cực tiểu nằm tại **biên phải**.
+In the opposite case, if the function strictly decreases over the entire interval, the minimum lies at the **right boundary**.
 
-### Không loại endpoints khi quét dãy rời rạc
+### Do Not Skip Endpoints When Scanning Discrete Sequences
 
-Với miền nguyên, thuật toán phải kiểm tra cả **L và R** nếu còn nằm trong đoạn cuối. Chỉ xét các điểm ở giữa rồi loại endpoints có thể bỏ đáp án chính xác.
+In the integer domain, the algorithm must check both **L and R** if they remain in the final interval. Checking only interior points and dropping endpoints can miss the exact answer.
 
-Nếu chỉ có một điểm L=R, trả trực tiếp điểm đó; không cần tính m₁,m₂.
+If only one point L=R remains, return that point directly; no need to compute m₁,m₂.
 
-## 10. Sai số số thực, EPS và số vòng lặp
+## 10. Floating-Point Error, EPS, and Iteration Count
 
-Đối với miền liên tục, hai cách dừng phổ biến:
+For the continuous domain, two common stopping methods:
 
-1. **Lặp số lần cố định**, ví dụ 120–200 lần với double trong bài có tọa độ vừa phải.
-2. **Dừng khi R−L≤EPS**.
+1. **Fixed number of iterations**, e.g., 120–200 iterations for double on problems with moderate coordinates.
+2. **Stop when R−L≤EPS**.
 
-Cách thứ nhất dễ viết, nhưng không có nghĩa mọi bài đều cần 200 vòng. Cách thứ hai trực tiếp liên hệ đến **độ chính xác theo trục x**.
+The first is easy to write, though not every problem needs 200 turns. The second relates directly to **x-axis accuracy**.
 
-### Tốc độ co đoạn
+### Interval Contraction Rate
 
-Nếu luôn giữ [m₁,R] hoặc [L,m₂], độ dài đoạn mới xấp xỉ:
+If we always keep [m₁,R] or [L,m₂], the new interval length is approximately:
 
-**2/3 độ dài cũ**.
+**2/3 of the old length**.
 
-Sau k vòng:
+After k iterations:
 
 **width_k≤(2/3)^k·width_0**,
 
-trong số học thực lý tưởng.
+in ideal real arithmetic.
 
-Muốn width_k≤EPS, cần khoảng:
+To get width_k≤EPS, we need roughly:
 
 **k≥log(width_0/EPS)/log(3/2)**.
 
-Vì vậy số vòng là:
+Hence the iteration count is:
 
 **O(log((R−L)/EPS))**.
 
-### Sai số của x không đồng nghĩa sai số f(x)
+### Error in x Does Not Equal Error in f(x)
 
-Nếu f có hằng số Lipschitz K trên đoạn quan tâm:
+If f has Lipschitz constant K on the interval of interest:
 
 **|f(x)−f(y)|≤K|x−y|**,
 
-thì khoảng sai số x có thể suy ra cận sai số giá trị hàm theo K. Nếu không có điều kiện trơn hoặc cận thay đổi, chỉ từ “đoạn đã ngắn” không được tự suy ra sai số f(x) nhỏ một cách định lượng.
+then an x error bound can yield a function-value error bound via K. Without smoothness conditions or variation bounds, “short interval” alone does not quantitatively imply small f(x) error.
 
-### Double có giới hạn độ phân giải
+### Double Has Resolution Limits
 
-Khi L,R rất gần nhau so với độ lớn tuyệt đối của chúng, có thể xảy ra:
+When L,R are very close relative to their absolute magnitudes, it can happen that:
 
-- m₁ làm tròn thành L.
-- m₂ làm tròn thành R.
-- m₁ và m₂ bị làm tròn thành cùng một số.
-- f(m₁) và f(m₂) trở thành cùng một giá trị double dù toán học khác nhau.
+- m₁ rounds to L.
+- m₂ rounds to R.
+- m₁ and m₂ round to the same number.
+- f(m₁) and f(m₂) become the same double value despite differing mathematically.
 
-Chương trình minh họa kiểm tra các điểm phải **phân biệt rõ** rồi mới cập nhật. Nếu không, việc thu hẹp có thể ngừng tiến triển hoặc vòng lặp lặp lại cùng bộ giá trị.
+The demo program checks that the points must be **strictly distinct** before updating. Otherwise narrowing can stall or the loop can repeat the same set of values.
 
-### Quy tắc đặt EPS
+### Rule for Setting EPS
 
-EPS nên xuất phát từ **yêu cầu đáp án và thang đo dữ liệu**, không phải copy một hằng số máy móc. Với tọa độ cỡ 10^15, EPS=10^−12 có thể nhỏ hơn khoảng cách giữa hai số double lân cận; yêu cầu ấy có thể không khả thi bằng double thông thường.
+EPS should derive from **answer requirements and data scale**, not copying a constant mechanically. With coordinates around 10^15, EPS=10^−12 may be smaller than the gap between adjacent doubles; such a requirement may be infeasible in standard double.
 
-## 11. Miền số nguyên: không thể chỉ dùng EPS
+## 11. Integer Domain: Cannot Use EPS Alone
 
-Với miền rời rạc:
+For a discrete domain:
 
 **x∈{L,L+1,...,R}**.
 
-Không có khái niệm “dừng khi độ dài nhỏ hơn 10^−9 rồi lấy trung điểm” để trả chính xác chỉ số nguyên. Ta phải:
+There is no notion of “stop when length is smaller than 10^−9 and take midpoint” to return an exact integer index. We must:
 
-1. Thu hẹp đoạn bằng các chỉ số nguyên m₁,m₂.
-2. Bảo đảm số phần tử giảm thật sự sau mỗi vòng.
-3. Khi còn rất ít chỉ số, **duyệt tất cả** và chọn giá trị f tốt nhất.
+1. Narrow the interval using integer indices m₁,m₂.
+2. Guarantee the number of elements strictly decreases after each turn.
+3. When very few indices remain, **scan all of them** and pick the best f value.
 
-Công thức:
+Formula:
 
 **third=floor((R−L)/3)**.
 
@@ -400,75 +400,75 @@ Công thức:
 
 **m₂=R−third**.
 
-Khi R−L>3, ta có ít nhất third≥1 và m₁<m₂, nên hai điểm không chồng nhau.
+When R−L>3, we have at least third≥1 and m₁<m₂, so the two points do not overlap.
 
-### Quy tắc cho min rời rạc
+### Rule for Discrete Min
 
-Với hàm đơn đỉnh nghiêm ngặt hoặc một lớp hàm đủ mạnh như **hàm lồi rời rạc**:
+For a strictly unimodal function or a sufficiently strong function class like **discrete convex functions**:
 
-- f(m₁)>f(m₂) ⇒ bỏ các chỉ số ≤m₁, giữ **[m₁+1,R]**.
-- f(m₁)<f(m₂) ⇒ bỏ các chỉ số ≥m₂, giữ **[L,m₂−1]**.
-- f(m₁)=f(m₂) ⇒ giữ **[m₁,m₂]** theo giả thiết bảo đảm tồn tại điểm tối ưu trong đoạn này.
+- f(m₁)>f(m₂) ⇒ discard indices ≤m₁, keep **[m₁+1,R]**.
+- f(m₁)<f(m₂) ⇒ discard indices ≥m₂, keep **[L,m₂−1]**.
+- f(m₁)=f(m₂) ⇒ keep **[m₁,m₂]** under assumptions guaranteeing an optimum exists in this segment.
 
-Khi **R−L≤3**, còn tối đa **4 chỉ số**; quét trực tiếp chúng để lấy đáp án.
+When **R−L≤3**, at most **4 indices** remain; scan them directly to get the answer.
 
-### Vì sao được dùng +1 hoặc −1?
+### Why Can +1 or −1 Be Used?
 
-Khi **f(m₁)>f(m₂)**, m₁ **không thể là điểm cực tiểu** vì ngay tại m₂ đã có giá trị nhỏ hơn. Ta có thể loại m₁.
+When **f(m₁)>f(m₂)**, m₁ **cannot be a minimum point** because m₂ already has a smaller value. We can discard m₁.
 
-Đối xứng, nếu f(m₁)<f(m₂) thì m₂ không thể là điểm cực tiểu.
+Symmetrically, if f(m₁)<f(m₂) then m₂ cannot be a minimum point.
 
-Điều này chỉ đúng nếu phép so sánh/truy xuất hàm thật sự chính xác và hàm đáp ứng điều kiện hình dạng phù hợp.
+This is only valid if function comparisons/evaluations are genuinely exact and the function meets appropriate shape conditions.
 
-## 12. Đáy phẳng trong miền số nguyên
+## 12. Flat Bottom in the Integer Domain
 
-Xét hàm:
+Consider the function:
 
 **f(x)=2+dist(x,[4,6])²**,
 
-với dist(x,[4,6]) bằng:
+with dist(x,[4,6]) equal to:
 
-- 4−x nếu x<4.
-- 0 nếu 4≤x≤6.
-- x−6 nếu x>6.
+- 4−x if x<4.
+- 0 if 4≤x≤6.
+- x−6 if x>6.
 
-Hàm có các điểm tối ưu:
+The function has optimal points:
 
-**x=4,5,6**, cùng giá trị **2**.
+**x=4,5,6**, all with value **2**.
 
-Nó giảm nghiêm ngặt trước 4, phẳng tại đáy và tăng nghiêm ngặt sau 6; đồng thời là một hàm lồi rời rạc.
+It strictly decreases before 4, is flat at the bottom, and strictly increases after 6; it is also a discrete convex function.
 
-Một phép tìm kiếm tam phân hợp lệ có thể trả **4, 5 hoặc 6**.
+A valid ternary search may return **4, 5, or 6**.
 
-Nếu bài yêu cầu **bất kỳ argmin**, cả ba đều đúng.
+If the problem asks for **any argmin**, all three are right.
 
-Nếu bài yêu cầu **argmin nhỏ nhất**, đáp án bắt buộc là **4**, nhưng quy tắc thu hẹp [m₁,m₂] khi bằng nhau có thể bỏ qua các điểm tối ưu ở rìa trái của plateau.
+If the problem asks for the **smallest argmin**, the answer must be **4**, yet the narrowing rule [m₁,m₂] on equality can discard optimal points on the left edge of the plateau.
 
-### Quy tắc tie-break ở đoạn quét cuối
+### Tie-Break Rule in the Final Scan
 
-Trong code, khi hai giá trị bằng nhau, vòng quét cuối chỉ cập nhật khi giá trị **tốt hơn nghiêm ngặt**. Điều này giữ chỉ số nhỏ nhất **trong đoạn cuối còn lại**.
+In code, when two values are equal, the final scan loop only updates on a **strictly better** value. This keeps the smallest index **within the remaining final interval**.
 
-Nó **không** bảo đảm chỉ số tối ưu nhỏ nhất của **toàn bộ đoạn ban đầu** nếu quá trình co đoạn đã bỏ các điểm tối ưu khác.
+It does **not** guarantee the smallest optimal index of the **entire initial interval** if interval shrinking already discarded other optimal points.
 
-Để tìm **đầu trái của plateau cực tiểu**, nếu f là lồi rời rạc, dùng binary search theo quan hệ f(mid)≤f(mid+1) được trình bày ở phần sau.
+To find the **left end of a minimum plateau**, if f is discrete convex, use binary search via f(mid)≤f(mid+1) presented in the next section.
 
-## 13. Hàm lồi rời rạc và độ dốc
+## 13. Discrete Convex Functions and Slope
 
-Một dãy f trên chỉ số nguyên là **lồi rời rạc** nếu sai phân tiến:
+A sequence f over integer indices is **discrete convex** if its forward differences:
 
 **Δf(i)=f(i+1)−f(i)**
 
-không giảm khi i tăng.
+are non-decreasing as i increases.
 
-Tức là:
+That is:
 
 **Δf(i+1)≥Δf(i)**.
 
-Với hàm lồi rời rạc, những sai phân có thể âm, rồi bằng 0, rồi dương; thứ tự không đảo ngược lại.
+For a discrete convex function, differences can be negative, then 0, then positive; the order never reverses.
 
-### Binary search tìm argmin trái nhất
+### Binary Search for the Leftmost argmin
 
-Trên đoạn [L,R] gồm chỉ số nguyên:
+On an interval [L,R] of integer indices:
 
 ~~~text
 while L < R:
@@ -482,117 +482,117 @@ while L < R:
 return L
 ~~~
 
-Vì các sai phân không giảm, khi f(mid)≤f(mid+1), một điểm cực tiểu trái nhất nằm ở hoặc trước mid. Ngược lại, nếu f(mid)>f(mid+1), tất cả điểm cực tiểu nằm sau mid.
+Since the differences are non-decreasing, when f(mid)≤f(mid+1), a leftmost minimum lies at or before mid. Conversely, if f(mid)>f(mid+1), all minima lie after mid.
 
-Đây là **O(log(R−L+1)) lần so sánh**, mỗi lần dùng hai giá trị hàm.
+This takes **O(log(R−L+1)) comparisons**, each using two function values.
 
-### Vì sao không áp dụng cho mọi unimodal yếu?
+### Why Does This Not Apply to Every Weakly Unimodal Sequence?
 
-Với phản ví dụ plateau cao:
+With the high-plateau counterexample:
 
 ~~~text
 10 10 10 10 10 10 10 10 10 0 1 2
 ~~~
 
-f(mid)=f(mid+1) trên vùng phẳng cao. Quy tắc ≤ có thể cắt bỏ phần bên phải nơi cực tiểu thật sự nằm.
+f(mid)=f(mid+1) on the high flat region. The ≤ rule can cut off the right side where the true minimum lies.
 
-Dãy đó **không lồi rời rạc** vì sai phân đang 0 rồi bất ngờ thành −10: dãy sai phân đã giảm.
+That sequence is **not discrete convex** because the differences are 0 and then suddenly drop to −10: the difference sequence decreased.
 
-**Chứng minh lồi rời rạc** mới là cơ sở hợp lệ cho binary search độ dốc khi có những đoạn phẳng tùy ý.
+**Proof of discrete convexity** is required as valid grounds for slope binary search when arbitrary flat segments exist.
 
-## 14. Vì sao tam phân cần tính hàm ít lần hơn/khác với tìm kiếm đạo hàm?
+## 14. Why Does Ternary Search Need Fewer/Different Function Evaluations Than Derivative Search?
 
-Ternary search tìm cực trị **chỉ từ giá trị f**, không đòi:
+Ternary search finds an extremum **solely from f values**, without requiring:
 
-- Công thức đạo hàm.
-- Gradient.
-- Khả năng tính sai phân một cách ổn định nếu hàm liên tục phức tạp.
+- A derivative formula.
+- Gradients.
+- Stable finite-difference computation for complex continuous functions.
 
-Mỗi vòng thường gọi f tại **hai điểm**. Với những hàm có chi phí đánh giá lớn (ví dụ một lần chạy mô phỏng), số lần gọi hàm có thể quan trọng hơn vài phép cộng/nhân.
+Each iteration typically evaluates f at **two points**. For functions with high evaluation cost (e.g., running a simulation), the number of function calls can matter more than a few additions/multiplications.
 
-### Binary search theo dấu đạo hàm
+### Binary Search by Derivative Sign
 
-Nếu f khả vi và **f' có tính đơn điệu phù hợp**, có thể tìm nghiệm f'(x)=0 bằng binary search trên dấu đạo hàm. Nhưng:
+If f is differentiable and **f' has appropriate monotonicity**, one can solve f'(x)=0 via binary search on the sign of the derivative. However:
 
-- Đạo hàm có thể không tồn tại tại cực tiểu dạng |x|.
-- Đạo hàm có thể khó hoặc tốn kém để tính.
-- Nếu f có nhiều cực trị, dấu đạo hàm không đủ để suy ra cực trị toàn cục.
+- The derivative might not exist at minima like |x|.
+- The derivative might be hard or expensive to compute.
+- If f has multiple extrema, derivative sign alone cannot deduce a global extremum.
 
-### Golden-section search
+### Golden-Section Search
 
-**Golden-section search** cũng thu hẹp khoảng chứa cực trị cho hàm đơn đỉnh và có thể **tái sử dụng một giá trị hàm** từ vòng trước, giúp giảm số lần đánh giá f khi đánh giá rất đắt.
+**Golden-section search** also narrows an extremum-enclosing interval for unimodal functions and can **reuse one function value** from the previous iteration, reducing f evaluations when evaluations are very expensive.
 
-Ternary search chia ba theo công thức đơn giản, dễ chứng minh và lập trình; không nhất thiết tối ưu số lần evaluation trong mọi bối cảnh.
+Ternary search divides by three using a simple formula, easy to prove and implement; it is not necessarily optimal in evaluation count for every setting.
 
-Cần chọn theo điều kiện bài: số lượng queries, chi phí f, sai số và shape, không chọn chỉ vì thuật toán có tên ngắn.
+Choose based on problem conditions: query count, cost of f, error, and shape, not just because an algorithm has a short name.
 
-## 15. Hàm có nhiều cực trị: tam phân không bảo đảm toàn cục
+## 15. Multimodal Functions: Ternary Search Does Not Guarantee Global Optimum
 
-Ví dụ:
+Example:
 
-**f(x)=sin(x)** trên [0,10π].
+**f(x)=sin(x)** on [0,10π].
 
-Hàm có nhiều cực tiểu và cực đại. Khi so hai điểm m₁,m₂, vị trí có giá trị tốt hơn **không đủ cho biết** cực tiểu toàn cục cần tìm đang ở phần nào.
+The function has many minima and maxima. Comparing two points m₁,m₂, the position with the better value **is insufficient to tell** which part contains the desired global minimum.
 
-Một nhánh bị loại có thể chứa cực tiểu toàn cục khác.
+A discarded branch may contain another global minimum.
 
-Tương tự, nếu f có hai “thung lũng” ngăn nhau bởi một “đồi”, việc loại một phía theo hai mẫu thử có thể bỏ đáp án.
+Similarly, if f has two “valleys” separated by a “hill”, discarding one side from two probe samples can miss the answer.
 
-### Không phải cứ liên tục là đơn đỉnh
+### Continuous Does Not Mean Unimodal
 
-Tính liên tục chỉ bảo đảm (dưới điều kiện đoạn đóng bị chặn) có cực trị theo định lý Weierstrass. Nó **không bảo đảm cấu trúc một đáy hoặc một đỉnh**.
+Continuity only guarantees (on a closed bounded interval) that extrema exist by Weierstrass's theorem. It **does not guarantee a single-valley or single-peak structure**.
 
-Muốn dùng ternary search, cần có **chứng minh từ công thức**, từ tính lồi/lõm, đạo hàm, hoặc cấu trúc bài toán rằng hình dạng đúng trên **toàn đoạn đang xét**.
+To use ternary search, one needs a **proof from the formula**, from convexity/concavity, derivatives, or problem structure that the shape holds across **the entire interval considered**.
 
-### Không phải cứ biểu đồ “nhìn như một đỉnh” là đủ
+### A Plot “Looking Like One Peak” Is Not Enough
 
-Dữ liệu lấy mẫu ít điểm có thể bỏ qua một cực trị hẹp. Một số hàm có nhiễu, gián đoạn hoặc đo lường sai cũng có thể phá điều kiện đơn đỉnh.
+Sampling a few points can miss a narrow extremum. Noise, discontinuities, or measurement errors can also break unimodality.
 
-Nếu không chứng minh được shape, thuật toán cần một chiến lược khác: quét, chia đoạn dựa trên cấu trúc, tối ưu hóa toàn cục có giả định hoặc phương pháp số chuyên biệt.
+If the shape cannot be proven, the algorithm needs another strategy: scanning, structure-based interval splitting, global optimization with assumptions, or specialized numerical methods.
 
-## 16. Các ứng dụng có thể gặp
+## 16. Potential Applications
 
-### Tối ưu một đại lượng hình học theo tham số
+### Optimizing a Geometric Quantity by a Parameter
 
-Ví dụ điểm P di chuyển dọc một đường thẳng, cần chọn tham số t để **tổng bình phương khoảng cách** đến một nhóm điểm là nhỏ nhất. Hàm mục tiêu bậc hai theo t, lồi và có một đáy.
+For example, point P moves along a line, and we want to pick parameter t to minimize the **sum of squared distances** to a set of points. The objective function is quadratic in t, convex, and has one valley.
 
-Nếu bài cần cực tiểu một chiều và công thức mục tiêu xác định, ternary search là một lựa chọn dễ triển khai.
+If the problem needs a 1D minimum and the objective formula is defined, ternary search is easy to implement.
 
-### Chọn thời điểm làm tổng chi phí thấp nhất
+### Choosing a Time Minimizing Total Cost
 
-Một chi phí có thể gồm một phần **giảm theo thời gian** và một phần **tăng theo thời gian**. Tổng không tự động đơn đỉnh chỉ vì từng thành phần đơn điệu ngược chiều; cần xem **tốc độ thay đổi** hoặc chứng minh lồi/đơn đỉnh.
+A cost might consist of one part **decreasing with time** and one part **increasing with time**. The sum is not automatically unimodal just because components have opposite monotonicities; check **rates of change** or prove convexity/unimodality.
 
-Ví dụ:
+Example:
 
-**f(t)=a(t−t₀)²+c** với a>0 là lồi và có cực tiểu t=t₀.
+**f(t)=a(t−t₀)²+c** with a>0 is convex and has minimum t=t₀.
 
-### Tối ưu độ dài/giá trị trong một dãy rời rạc
+### Optimizing Length/Value in a Discrete Sequence
 
-Nếu điểm số theo chỉ số k thực sự tăng rồi giảm nghiêm ngặt, có thể tam phân để tìm **đỉnh** thay vì duyệt toàn bộ.
+If a score by index k truly strictly increases then strictly decreases, ternary search can find the **peak** instead of scanning all elements.
 
-Nhưng nếu điểm số sinh từ một quy hoạch động phức tạp, không được tự suy đoán tính đơn đỉnh chỉ từ vài test nhỏ.
+However, if the score comes from complex dynamic programming, do not guess unimodality from just a few small tests.
 
-### Trường hợp không nên dùng
+### When Not to Use
 
-- Hàm có nhiều vùng tăng giảm.
-- Có điều kiện ràng buộc tạo **nhiều đoạn khả thi rời rạc**.
-- Dãy chỉ biết “không tăng rồi không giảm” nhưng có plateau cao trước cực tiểu.
-- Đánh giá f tốn thời gian mà không có bound số lần gọi.
-- Đề đòi sai số quá nhỏ so với độ phân giải double.
-- Bài rời rạc cần **toàn bộ các vị trí cực tiểu** hoặc tie-break biên trái mà tam phân không bảo toàn.
+- Functions with multiple increasing/decreasing regions.
+- Constraints creating **multiple disjoint feasible intervals**.
+- Sequences known only to be “non-increasing then non-decreasing” that may have high plateaus before the minimum.
+- Evaluating f is expensive without a call-count bound.
+- Problem requires error smaller than double resolution.
+- Discrete problems needing **all minimum positions** or left-boundary tie-breaking that ternary search does not preserve.
 
-## 17. Java 17+ hoàn chỉnh: liên tục, rời rạc, lồi và phản ví dụ
+## 17. Complete Java 17+: Continuous, Discrete, Convex, and Counterexample
 
-Chương trình độc lập gồm:
+The standalone program contains:
 
-1. **ternaryReal** cho hàm số thực nghiêm ngặt một đáy/đỉnh hoặc trường hợp có bảo đảm thu hẹp tương đương; trả một vị trí x xấp xỉ và giá trị f(x).
-2. **ternaryInt** cho miền int đóng [left,right], dùng phép trừ chỉ số trên long để tránh overflow và **quét tối đa bốn điểm** cuối.
-3. **leftmostConvexMin** cho một dãy lồi rời rạc, trả **vị trí nhỏ nhất** đạt cực tiểu.
-4. Các ví dụ bậc hai, hàm trị tuyệt đối, cực trị tại biên, plateau cực tiểu và trường hợp **plateau cao** cố tình vi phạm điều kiện an toàn.
+1. **ternaryReal** for real functions strictly unimodal or cases with equivalent contraction guarantees; returns an approximate x and f(x).
+2. **ternaryInt** for closed int intervals [left,right], using long index subtraction to avoid overflow and **scanning at most four final points**.
+3. **leftmostConvexMin** for a discrete convex sequence, returning the **smallest index** attaining the minimum.
+4. Examples of quadratics, absolute value, boundary extrema, minimum plateau, and the **high plateau** case intentionally violating safety conditions.
 
-Cả hai hàm tam phân đều **dựa trên hợp đồng hình dạng**: caller phải cung cấp một hàm có tính đơn đỉnh đủ mạnh. Chúng **không tự nhận diện hoặc chứng minh tính đơn đỉnh** của f.
+Both ternary functions **rely on a shape contract**: the caller must provide a function with sufficiently strong unimodality. They **do not automatically detect or prove unimodality** of f.
 
-**Lưu tệp: TernarySearchUnimodalDemo.java**
+**Save file: TernarySearchUnimodalDemo.java**
 
 ~~~java
 import java.util.Locale;
@@ -835,14 +835,14 @@ public class TernarySearchUnimodalDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac -encoding UTF-8 TernarySearchUnimodalDemo.java
 java TernarySearchUnimodalDemo
 ~~~
 
-**Đầu ra mẫu chính xác theo chương trình:**
+**Exact sample output from the program:**
 
 ~~~text
 Continuous minimum: x=2.500000, value=1.000000
@@ -858,147 +858,147 @@ Convex leftmost flat minimum: arg=4, value=2
 Weak counterexample: f(3)=10, f(8)=10, ternary arg=4, ternary value=10, true arg=9, true value=0
 ~~~
 
-Dòng cuối là **minh họa lỗi có chủ đích**: một hàm chỉ đáp ứng đơn đỉnh yếu có plateau cao **không nằm trong hợp đồng của hàm ternaryInt**. Chương trình chạy và cho thấy kết quả của ternaryInt không tối ưu, không phải ví dụ “thành công” của thuật toán.
+The last line is an **intentional failure illustration**: a function that is only weakly unimodal with a high plateau **is not within the contract of `ternaryInt`**. The program runs and shows that ternaryInt's result is suboptimal, not a “success” example of the algorithm.
 
-### Tại sao ternaryInt dùng long cho phép tính chỉ số?
+### Why Does ternaryInt Use long for Index Arithmetic?
 
-Nếu right=Integer.MAX_VALUE và left=Integer.MIN_VALUE, hiệu **right−left** không vừa int.
+If right=Integer.MAX_VALUE and left=Integer.MIN_VALUE, the difference **right−left** does not fit in int.
 
-Code dùng:
+The code uses:
 
 ~~~java
 (long) right - left
 ~~~
 
-để tính span, và cast sau khi đã tính hai điểm trong phạm vi hợp lệ. Vòng quét cuối dùng **long x** để tránh overflow khi tăng x qua Integer.MAX_VALUE.
+to compute the span, and casts after computing the two points within valid range. The final scan loop uses **long x** to avoid overflow when incrementing x past Integer.MAX_VALUE.
 
-### Tại sao không lấy Math.abs(f(x)) hay −f(x) cho cực đại?
+### Why Not Take Math.abs(f(x)) or −f(x) for Maximum?
 
-Cực đại không đồng nghĩa cực tiểu của trị tuyệt đối. Và với long, −Long.MIN_VALUE overflow.
+Maximum is not equivalent to minimum of the absolute value. And with long, −Long.MIN_VALUE overflows.
 
-Code thực hiện **so sánh đảo chiều khi maximize=true**, giữ nguyên giá trị gốc của hàm.
+The code performs **reversed comparisons when maximize=true**, preserving the original function values.
 
-### Chi phí của hàm mục tiêu
+### Cost of the Objective Function
 
-Trong demo, f chỉ là vài phép toán, nhưng trong bài thực tế f có thể là một phép mô phỏng tốn O(K), do đó tổng chi phí tam phân rời rạc là:
+In the demo, f is just a few arithmetic operations, but in real problems f can be a simulation costing O(K), so total discrete ternary search cost is:
 
 **O(K·log N)**,
 
-với N=R−L+1, cộng việc quét tối đa 4 điểm cuối.
+with N=R−L+1, plus scanning at most 4 final points.
 
-Trong miền liên tục, nếu dùng T vòng thì cần O(T) lần gọi f; với mỗi f tốn O(K), tổng O(KT).
+In the continuous domain, using T iterations requires O(T) calls to f; with each f taking O(K), total is O(KT).
 
-## 18. Chi tiết triển khai miền rời rạc và số nguyên lớn
+## 18. Discrete-Domain Implementation Details and Large Integers
 
-Với miền int, số lượng chỉ số tối đa khoảng 2³² dù mỗi chỉ số là signed int. Chênh lệch phải tính trên **long**, như code.
+For an int domain, the maximum number of indices is about 2³² even though each index is a signed int. Differences must be computed in **long**, as in the code.
 
-Nếu miền là long từ Long.MIN_VALUE đến Long.MAX_VALUE, hiệu R−L cũng có thể vượt long. Khi đó cần:
+If the domain is long from Long.MIN_VALUE to Long.MAX_VALUE, the difference R−L can also exceed long. In that case, one must:
 
-- Dùng BigInteger cho chỉ số/các phép cộng chia ba, hoặc
-- Biến đổi bài toán để giảm miền về số phần tử không gây overflow, hoặc
-- Dùng công thức midpoint/third có kiểm tra toán học phù hợp.
+- Use BigInteger for indices/trisection arithmetic, or
+- Transform the problem to reduce the domain to an element count that does not overflow, or
+- Use a midpoint/third formula with appropriate mathematical checks.
 
-Không được chỉ đổi kiểu m₁,m₂ sang long rồi cho rằng mọi phép trừ long đều an toàn.
+Do not merely change m₁,m₂ types to long and assume every long subtraction is safe.
 
-### Tràn số trong f
+### Overflow in f
 
-Bản code trả **long value**. Nếu f tự tính:
+The code returns **long value**. If f itself computes:
 
 ~~~java
 return (x - 7) * (x - 7);
 ~~~
 
-với x là int, hai phép tính có thể diễn ra ở int và overflow trước khi trả về long.
+with x as int, both operations can execute in int and overflow before returning long.
 
-Đúng hơn:
+Better:
 
 ~~~java
 long d = x - 7L;
 return d * d;
 ~~~
 
-và vẫn phải bảo đảm d*d nằm trong long. Với input hoặc giá trị f vượt long, có thể dùng **BigInteger** và so qua compareTo, hoặc chứng minh một bound an toàn.
+and still must ensure d*d fits in long. For inputs or f values exceeding long, **BigInteger** and `compareTo` can be used, or a safe bound proven.
 
-### Không cần lưu toàn bộ f(i)
+### No Need to Store All f(i)
 
-Ternary search chỉ gọi f ở những chỉ số được chọn, không cần tạo một mảng giá trị đầy đủ. Nếu f rất đắt và một chỉ số có thể được hỏi lại, có thể memoize kết quả, nhưng bộ nhớ đánh đổi theo số distinct queries.
+Ternary search only evaluates f at chosen indices, without building a full array of values. If f is very expensive and an index might be queried again, results can be memoized, trading memory for distinct queries.
 
-## 19. Kịch bản nhiều điểm tối ưu và quy tắc chọn đáp án
+## 19. Multiple Optima Scenarios and Answer Selection Rules
 
-Nếu f(x)=0 cho mọi x trong đoạn, thì:
+If f(x)=0 for all x in the interval, then:
 
-**Mọi x là argmin và argmax**.
+**Every x is an argmin and argmax**.
 
-Với hàm lồi phẳng hoàn toàn, tam phân giữ đoạn giữa ở mỗi lần bằng nhau và cuối cùng trả một điểm ở giữa. Điều đó **vẫn tối ưu theo giá trị** nhưng không phải vị trí **nhỏ nhất** trong đoạn.
+For a completely flat convex function, ternary search keeps the middle segment on every equality and eventually returns a point in the middle. That is **still optimal in value** though not the **smallest** index in the interval.
 
-Nếu đề cần:
+If the problem needs:
 
-- **Một điểm tối ưu:** tam phân phù hợp với giả thiết shape mạnh.
-- **Điểm tối ưu trái nhất/phải nhất:** cần phương pháp tìm biên của plateau theo cấu trúc đơn điệu của đạo hàm/sai phân, ví dụ leftmostConvexMin.
-- **Số lượng điểm tối ưu:** cần tìm hai biên của tập nghiệm nếu tập ấy liên tiếp và có cách tìm biên chính xác.
-- **Tất cả điểm tối ưu:** có thể phải xuất O(K) kết quả, không thể tốt hơn kích thước output.
+- **One optimal point:** ternary search fits strong shape assumptions.
+- **Leftmost/rightmost optimal point:** need a method finding the plateau boundary via monotonic derivative/difference structure, e.g., leftmostConvexMin.
+- **Count of optimal points:** need to find both boundaries of the solution set if it is contiguous and exact boundary-finding exists.
+- **All optimal points:** may have to output O(K) results, cannot beat output size.
 
-### Tie không phải “luôn bỏ đoạn giữa”
+### Ties Are Not “Always Discard Outside the Middle”
 
-Với các so sánh bằng nhau, nên có một chứng minh cụ thể bảo đảm đoạn giữ lại còn ít nhất một điểm tối ưu. Không có một quy tắc xử lý equality nào tự động đúng trên mọi dãy không tăng rồi không giảm.
+For equal comparisons, there should be a concrete proof ensuring the retained segment still contains at least one optimum. No equality-handling rule is automatically valid on every non-increasing then non-decreasing sequence.
 
-## 20. Khi hàm không xác định ở một số điểm
+## 20. When the Function Is Undefined at Some Points
 
-Trong tối ưu một biến có thể có các giá trị x **không hợp lệ**, ví dụ chia cho 0 hoặc vi phạm một ràng buộc.
+In single-variable optimization, there may be **invalid** x values, such as division by 0 or constraint violations.
 
-Nếu miền khả thi là **một đoạn liên tục** [L,R] và f đơn đỉnh trên đoạn ấy, có thể tìm trực tiếp trong miền đó.
+If the feasible region is **a single contiguous interval** [L,R] and f is unimodal on that interval, one can search directly in that domain.
 
-Nhưng nếu miền khả thi gồm nhiều đoạn rời nhau:
+But if the feasible region consists of multiple disjoint intervals:
 
-**[a,b] ∪ [c,d]** với b<c,
+**[a,b] ∪ [c,d]** with b<c,
 
-thì không thể gọi ternary search trên toàn khoảng [a,d] rồi lấy f tại vùng không hợp lệ.
+one cannot call ternary search over [a,d] and evaluate f in invalid regions.
 
-Các cách xử lý:
+Ways to handle:
 
-- Tách các thành phần khả thi, tối ưu riêng từng phần, so kết quả.
-- Biến đổi bài toán để hàm luôn xác định và bảo toàn cấu trúc đơn đỉnh.
-- Sử dụng phương pháp tối ưu có xử lý ràng buộc phù hợp.
+- Split into feasible components, optimize each separately, compare results.
+- Transform the problem so the function is always defined and preserves unimodality.
+- Use constrained optimization methods as appropriate.
 
-### NaN và vô cực
+### NaN and Infinity
 
-Trong Java:
+In Java:
 
-- **Double.NaN** không có thứ tự thông thường; các phép so >, < với NaN đều false.
-- **Double.POSITIVE_INFINITY** và NEGATIVE_INFINITY có thể làm hai nhánh so sánh kém ý nghĩa nếu không nằm trong hợp đồng hàm.
-- Các phép cộng/trừ khi tính midpoint cũng có thể overflow thành Infinity.
+- **Double.NaN** has no ordinary ordering; >, < comparisons with NaN all return false.
+- **Double.POSITIVE_INFINITY** and NEGATIVE_INFINITY can render the two comparison branches less meaningful unless part of the function contract.
+- Additions/subtractions when computing midpoints can also overflow to Infinity.
 
-Bản demo từ chối input interval không hữu hạn và giá trị hàm không hữu hạn tại các điểm thử. Với bài thực tế có infinity như một “giá trị cấm”, nên thiết kế API rõ thay vì để logic ternary tự rẽ nhánh dựa trên NaN.
+The demo rejects non-finite interval inputs and non-finite function values at sample points. In practical problems using infinity as a “forbidden value”, design a clear API instead of letting ternary logic branch on NaN.
 
-## 21. Độ phức tạp và số phép gọi hàm
+## 21. Complexity and Function Call Count
 
-### Miền liên tục
+### Continuous Domain
 
-Sau mỗi vòng, đoạn có độ dài tối đa 2/3 đoạn trước trong số học thực, nên để đạt khoảng rộng EPS cần:
+After each iteration, the interval has length at most 2/3 of the previous in real arithmetic, so reaching width EPS requires:
 
-**O(log((R−L)/EPS)) vòng**.
+**O(log((R−L)/EPS)) iterations**.
 
-Mỗi vòng đánh giá f(m₁), f(m₂), tức **hai phép gọi f** nếu không cache, cộng một phép gọi khi trả giá trị tại điểm cuối.
+Each iteration evaluates f(m₁), f(m₂), i.e., **two calls to f** if uncached, plus one call when returning the final point's value.
 
-Nếu số vòng cố định là T, số lần đánh giá là **O(T)**.
+If a fixed iteration count T is used, the number of evaluations is **O(T)**.
 
-### Miền nguyên
+### Integer Domain
 
-Gọi N=R−L+1.
+Let N=R−L+1.
 
-Khi span>3, các nhánh an toàn giảm số vị trí còn lại theo một tỉ lệ hằng số. Vì vậy cần **O(log N) vòng**, cộng O(1) phép đánh giá trong đoạn cuối.
+When span>3, safe branches reduce remaining positions by a constant factor. Hence **O(log N) iterations** are needed, plus O(1) evaluations in the final segment.
 
-Nếu f tính mất O(K), tổng thời gian **O(K log N)**.
+If evaluating f takes O(K), total time is **O(K log N)**.
 
-Bộ nhớ phụ **O(1)** cho bản lặp khi biểu diễn chỉ số và giá trị hàm bằng các kiểu cố định.
+Auxiliary space is **O(1)** for the iterative version when representing indices and function values with fixed-width types.
 
-### Cảnh báo về dữ liệu lặp
+### Warning on Iterative Data
 
-Ngay cả khi có hàng triệu phần tử, không nên tự động kết luận tam phân sẽ đúng. **Độ phức tạp thấp không thay thế được giả thiết tính đúng**. Một thuật toán O(log N) nhưng loại nhầm cực tiểu không phải lời giải hợp lệ.
+Even with millions of elements, do not automatically assume ternary search will be correct. **Low complexity does not replace correctness assumptions**. An O(log N) algorithm that accidentally discards the minimum is not a valid solution.
 
-## 22. Kiểm thử bằng oracle vét cạn
+## 22. Verification with Brute-Force Oracles
 
-Đối với miền nguyên và các hàm f có cấu trúc đã biết, oracle dễ nhất là quét toàn bộ:
+For integer domains and functions f with known structure, the easiest oracle is a full scan:
 
 ~~~text
 BRUTE_MIN(f, L, R):
@@ -1009,183 +1009,183 @@ BRUTE_MIN(f, L, R):
     return (best, f(best))
 ~~~
 
-Tương tự, với max dùng >.
+Similarly, use > for max.
 
-Khi có nhiều điểm tối ưu, so **giá trị tối ưu** và kiểm tra chỉ số trả về thật sự đạt giá trị ấy. Không bắt buộc so vị trí argmin bằng nhau trừ khi đề yêu cầu cùng tie-break.
+When there are multiple optima, compare the **optimal value** and verify the returned index actually attains that value. Do not require argmin indices to match unless the problem specifies the same tie-break.
 
-### Bộ test có giá trị
+### Valuable Test Suite
 
-1. f(x)=(x−c)²+d, với c là số nguyên ngẫu nhiên trong đoạn.
-2. g(x)=d−(x−c)², để thử cực đại.
-3. Hàm chữ V f(x)=|x−c|, có cực tiểu duy nhất.
-4. Hàm đáy phẳng: distance(x,[a,b])²+d.
-5. Hàm đơn điệu tăng/giảm, cực trị tại biên.
-6. Đoạn chỉ có **một** hoặc **hai** chỉ số.
-7. Miền chứa số âm.
-8. Miền có chỉ số gần Integer.MIN_VALUE hoặc Integer.MAX_VALUE, với hàm f được tính tránh tràn.
-9. Hàm hằng trên đoạn: một điểm tối ưu bất kỳ hợp lệ, nhưng không chắc là leftmost.
-10. Phản ví dụ **plateau cao**: dùng để xác nhận tài liệu không tuyên bố sai về miền áp dụng.
+1. f(x)=(x−c)²+d, with c a random integer in the interval.
+2. g(x)=d−(x−c)², to test maximum.
+3. V-shaped function f(x)=|x−c|, having a unique minimum.
+4. Flat-bottom function: distance(x,[a,b])²+d.
+5. Strictly increasing/decreasing functions, extremum at boundary.
+6. Interval with only **one** or **two** indices.
+7. Domain containing negative numbers.
+8. Domain with indices near Integer.MIN_VALUE or Integer.MAX_VALUE, with overflow-safe f calculation.
+9. Constant function on the interval: any optimal point is valid, though not guaranteed leftmost.
+10. **High-plateau** counterexample: used to confirm documentation makes no false applicability claims.
 
-### So với binary search convex
+### Comparison with Convex Binary Search
 
-Với hàm lồi rời rạc, so:
+For discrete convex functions, compare:
 
-- Giá trị tối ưu của ternaryInt.
-- Giá trị tối ưu từ brute.
-- Chỉ số **trái nhất** từ leftmostConvexMin.
+- Optimal value from ternaryInt.
+- Optimal value from brute force.
+- **Leftmost** index from leftmostConvexMin.
 
-Điều này kiểm tra cả hai API với hai hợp đồng hơi khác nhau.
+This tests both APIs with their slightly different contracts.
 
-## 23. Kiểm thử miền liên tục
+## 23. Continuous-Domain Testing
 
-Với hàm có nghiệm giải tích, có thể so x được trả về với đáp án đã biết:
+For functions with analytical solutions, returned x can be compared with the known answer:
 
 - f(x)=(x−c)²+d ⇒ argmin=c.
 - f(x)=|x−c| ⇒ argmin=c.
 - g(x)=d−(x−c)² ⇒ argmax=c.
-- f(x)=ax+b với a>0 ⇒ min ở L, max ở R.
-- f(x)=ax+b với a<0 ⇒ min ở R, max ở L.
+- f(x)=ax+b with a>0 ⇒ min at L, max at R.
+- f(x)=ax+b with a<0 ⇒ min at R, max at L.
 
-Thử nhiều c ngẫu nhiên nằm trong đoạn, nhiều độ rộng [L,R] và kiểm tra **độ sai lệch của x**.
+Try many random c inside the interval, various widths [L,R], and check **x deviation**.
 
-### Chọn ngưỡng test phù hợp
+### Choosing Appropriate Test Thresholds
 
-Nếu in sáu chữ số thập phân, ngưỡng so x có thể là 10^−5 trong các test tọa độ vừa phải. Nhưng nếu c hoặc miền đầu vào rất lớn, tolerance tuyệt đối như thế có thể không khả thi do giới hạn double.
+If printing six decimal places, an x comparison threshold can be 10^−5 for moderate-coordinate tests. But if c or the input domain is huge, such an absolute tolerance may be infeasible due to double limits.
 
-Không nên dùng điều kiện:
+Do not use:
 
 ~~~java
 actual == expected
 ~~~
 
-cho mọi đáp án số thực. Thay vào đó, kiểm tra **|actual−expected|≤EPS** với EPS được chọn theo đặc tả và tính điều kiện của bài.
+for general floating-point answers. Instead, check **|actual−expected|≤EPS** with EPS chosen per specification and problem conditioning.
 
-### Đừng suy diễn từ random test
+### Do Not Over-Infer from Random Tests
 
-Random test có thể bắt nhiều lỗi indexing nhưng **không chứng minh** một hàm tùy ý luôn đơn đỉnh. Điều đó cần chứng minh từ toán học hoặc hợp đồng bài toán.
+Random tests can catch many indexing bugs, **but do not prove** an arbitrary function is always unimodal. That requires mathematical proof or the problem contract.
 
-Đặc biệt, các phép thử ngẫu nhiên trên parabol không thể phát hiện lỗi khi code được áp dụng cho **plateau cao** nếu không có một test có chủ đích.
+In particular, random trials on parabolas cannot detect bugs when code is applied to a **high plateau** without a targeted test.
 
-## 24. Những lỗi thường gặp
+## 24. Common Mistakes
 
-1. **Áp dụng tam phân cho hàm nhiều cực trị**, bỏ mất cực trị toàn cục.
-2. **Nhầm đơn đỉnh yếu với đơn đỉnh nghiêm ngặt**, cho phép plateau cao che giấu nghiệm.
-3. **Khi f(m₁)=f(m₂), luôn giữ [m₁,m₂]** mà không chứng minh điều kiện shape đủ mạnh.
-4. **Coi f(m₁)>f(m₂) trong bài min là phải dịch R**, thực tế phải dịch L.
-5. **Không đảo chiều khi tìm max**, nên tối ưu sai hướng.
-6. **Lấy −f(x) trên long để chuyển max thành min**, có thể overflow với Long.MIN_VALUE.
-7. **Chỉ xét m₁,m₂ mà không duyệt các điểm cuối trong miền nguyên**, bỏ nghiệm ở biên.
-8. **Dừng miền nguyên bằng EPS**, không bảo đảm trả chỉ số chính xác.
-9. **Dùng while(left<right) với m₁=m₂ hoặc m₁=left**, vòng không tiến triển.
-10. **Tính right−left bằng int** khi hai đầu gần cực trị signed int, overflow.
-11. **Cho cả hai điểm m₁,m₂ bằng nhau do làm tròn double** nhưng vẫn cập nhật, có thể lặp vô hạn.
-12. **Dùng Double.NaN trong phép so sánh** mà không kiểm tra, mọi nhánh quan hệ có thể sai.
-13. **Đánh giá f có overflow long**, thuật toán so sánh những giá trị đã sai.
-14. **Quên rằng f có thể tốn O(K)**, báo O(log N) thời gian tổng sai khi K lớn.
-15. **Cho rằng ternaryInt luôn trả argmin trái nhất khi có plateau**, không có bảo đảm.
-16. **Áp dụng binary slope search cho dãy yếu có plateau cao**, sai dù không dùng ternary.
-17. **Không chứng minh giá trị f(mid) và f(mid+1) có quan hệ đơn điệu**, suy ra nhánh sai.
-18. **Quên trường hợp L=R**, truy cập chỉ số ngoài đoạn.
-19. **Dùng midpoint (L+R)/2 trên int** mà không chống overflow.
-20. **Đặt EPS nhỏ hơn độ phân giải double quanh miền xét**, gây tiêu chí dừng không khả thi.
-21. **Nhầm sai số của x với sai số của f(x)** khi không có cận thay đổi của f.
-22. **Coi hàm liên tục là mặc nhiên đơn đỉnh**, trong khi có thể có nhiều cực trị.
-23. **Coi tất cả bài có dạng “đầu tiên giảm rồi tăng” cho phép bất kỳ cách xử lý equality**, không xét nghiêm ngặt.
-24. **Tối ưu trên cả đoạn có điểm không hợp lệ**, dẫn tới NaN hoặc Infinity.
-25. **Đặt điểm m₁=L+(R−L)/2 và m₂ giống m₁**, không còn đủ hai phép so sánh tam phân.
-26. **Không duy trì đoạn chứa nghiệm**, làm sai chứng minh invariant.
-27. **Cho rằng ternary search luôn tốt hơn binary search**, dù bài có tính lồi và sai phân đơn điệu.
-28. **Xác nhận thuật toán bằng vài ví dụ parabola nhưng không thử cực trị ở biên**, bỏ lỗi off-by-one.
-29. **Mong một điểm cực trị trả về chính xác toán học bằng double**, bỏ qua làm tròn số thực.
-30. **Không phân biệt local optimum và global optimum**, tin một cực trị bất kỳ là đáp án.
-31. **Không giới hạn số lần gọi hàm tốn kém**, có thể vượt thời gian dù chỉ O(log N) vòng.
-32. **Không nói rõ miền giả thiết là toàn đoạn [L,R]**, một hàm có thể đơn đỉnh trên đoạn hẹp nhưng không đơn đỉnh trên miền rộng.
-33. **Bỏ qua dấu bằng khi so sánh** hoặc xử lý nhánh bằng nhau tùy tiện, khiến mất nghiệm trong trường hợp plateau.
-34. **Giữ f(m₁) nhưng so sai với f(R) thay vì f(m₂)**, không đúng với công thức chứng minh.
-35. **Đánh giá hàm không thuần (stateful/random) ở các điểm khác nhau**, so sánh không đại diện cùng một hàm tĩnh.
-36. **Không kiểm tra hằng số đầu vào hữu hạn**, m₁,m₂ có thể là NaN/Infinity.
-37. **Nhầm thuật toán tối ưu hoá 1D bằng tam phân với tìm kiếm ternary trong cây tìm kiếm**, hai khái niệm không giống nhau.
-38. **Không xử lý yêu cầu output nhiều vị trí cực trị**, trong khi thuật toán chỉ trả một điểm.
+1. **Applying ternary search to multimodal functions**, missing the global extremum.
+2. **Confusing weak unimodality with strict unimodality**, allowing a high plateau to hide the solution.
+3. **Always keeping [m₁,m₂] when f(m₁)=f(m₂)** without proving a strong enough shape condition.
+4. **Thinking f(m₁)>f(m₂) in min means moving R**, when in fact L must move.
+5. **Forgetting to flip comparison direction for max**, optimizing the wrong way.
+6. **Taking −f(x) on long to convert max to min**, risking overflow on Long.MIN_VALUE.
+7. **Checking only m₁,m₂ without scanning endpoints in integer domain**, missing boundary solutions.
+8. **Stopping integer domain by EPS**, failing to guarantee exact index return.
+9. **Using while(left<right) with m₁=m₂ or m₁=left**, causing non-advancing loop.
+10. **Computing right−left in int** when endpoints are near signed int extremes, causing overflow.
+11. **Letting both m₁,m₂ become equal due to double rounding** yet still updating, risking infinite loop.
+12. **Using Double.NaN in comparisons** unchecked, breaking relational branches.
+13. **Evaluating f with long overflow**, causing comparisons on corrupted values.
+14. **Forgetting f can cost O(K)**, misreporting total time as O(log N) when K is large.
+15. **Assuming ternaryInt always returns the leftmost argmin on plateaus**, without guarantee.
+16. **Applying binary slope search to a weak sequence with a high plateau**, failing even without ternary search.
+17. **Failing to prove f(mid) and f(mid+1) have monotonic relation**, picking the wrong branch.
+18. **Forgetting the L=R case**, accessing out-of-bounds indices.
+19. **Using midpoint (L+R)/2 on int** without overflow protection.
+20. **Setting EPS smaller than double resolution around the domain**, creating an unachievable stopping criterion.
+21. **Confusing error in x with error in f(x)** without variation bounds on f.
+22. **Assuming continuous functions are automatically unimodal**, when multiple extrema may exist.
+23. **Assuming any “first decreases then increases” shape allows arbitrary equality handling**, ignoring strictness.
+24. **Optimizing over an interval containing invalid points**, leading to NaN or Infinity.
+25. **Setting m₁=L+(R−L)/2 and m₂ equal to m₁**, losing two distinct ternary probes.
+26. **Failing to maintain the solution-enclosing interval**, invalidating the invariant proof.
+27. **Assuming ternary search is always better than binary search**, even when convexity and monotonic differences hold.
+28. **Validating only with parabola examples without testing boundary extrema**, missing off-by-one bugs.
+29. **Expecting an exact mathematical extremum in double**, ignoring floating-point rounding.
+30. **Failing to distinguish local optimum from global optimum**, trusting an arbitrary extremum as the answer.
+31. **Failing to cap expensive function calls**, risking timeouts despite O(log N) iterations.
+32. **Failing to specify the assumed domain is all of [L,R]**, as a function may be unimodal on a narrow subinterval but not on a wider domain.
+33. **Ignoring equality in comparisons** or handling the equality branch arbitrarily, losing solutions on plateaus.
+34. **Keeping f(m₁) yet wrongly comparing against f(R) instead of f(m₂)**, violating the proof formula.
+35. **Evaluating an impure (stateful/random) function at different points**, where comparisons do not reflect a static function.
+36. **Failing to validate finite input constants**, letting m₁,m₂ become NaN/Infinity.
+37. **Confusing 1D optimization ternary search with searching in a ternary search tree**, two unrelated concepts.
+38. **Failing to handle requirements to output all extremum positions**, when the algorithm returns only one point.
 
-## 25. Câu hỏi và bài tập tự luyện
+## 25. Self-Study Questions and Exercises
 
-**Câu 1.** Ternary search tìm min cần giả thiết gì?  
-**Đáp án:** Hàm có cấu trúc giảm rồi tăng đủ mạnh để loại một phần đoạn dựa trên hai phép so sánh; với equality cần bảo đảm giữ đoạn vẫn chứa một argmin, ví dụ đơn đỉnh nghiêm ngặt hoặc lồi.
+**Q1.** What assumptions does ternary search for min require?  
+**Answer:** The function must have a decreasing-then-increasing structure strong enough to discard part of the interval from two comparisons; for equality, it must guarantee the retained segment still holds an argmin, such as strict unimodality or convexity.
 
-**Câu 2.** Công thức m₁,m₂ trên [L,R]?  
-**Đáp án:** m₁=L+(R−L)/3, m₂=R−(R−L)/3.
+**Q2.** Formulas for m₁,m₂ on [L,R]?  
+**Answer:** m₁=L+(R−L)/3, m₂=R−(R−L)/3.
 
-**Câu 3.** Nếu f(m₁)>f(m₂) trong bài min, giữ phía nào?  
-**Đáp án:** Giữ [m₁,R] trong miền thực; trong miền nguyên có thể giữ [m₁+1,R] dưới giả thiết thích hợp.
+**Q3.** If f(m₁)>f(m₂) in min, which side is kept?  
+**Answer:** Keep [m₁,R] in the real domain; in the integer domain, [m₁+1,R] can be kept under suitable assumptions.
 
-**Câu 4.** Nếu f(m₁)<f(m₂) trong bài max?  
-**Đáp án:** Giữ [m₁,R].
+**Q4.** If f(m₁)<f(m₂) in max?  
+**Answer:** Keep [m₁,R].
 
-**Câu 5.** Có phải mọi hàm “không tăng rồi không giảm” đều xử lý equality bằng đoạn giữa được không?  
-**Đáp án:** Không; plateau cao có thể nằm trước một cực tiểu hẹp.
+**Q5.** Can every “non-increasing then non-decreasing” function handle equality by keeping the middle segment?  
+**Answer:** No; a high plateau can lie before a narrow minimum.
 
-**Câu 6.** Vì sao dãy [10,10,10,10,10,10,10,10,10,0,1,2] là phản ví dụ?  
-**Đáp án:** m₁=3,m₂=8 có giá trị bằng 10 nhưng min tại i=9, bị loại nếu giữ [3,8].
+**Q6.** Why is the sequence [10,10,10,10,10,10,10,10,10,0,1,2] a counterexample?  
+**Answer:** m₁=3,m₂=8 both have value 10 while min is at i=9, which gets discarded if [3,8] is kept.
 
-**Câu 7.** Hàm f(x)=(x−7)²+3 trên số nguyên có argmin nào?  
-**Đáp án:** x=7, giá trị 3.
+**Q7.** What is argmin of f(x)=(x−7)²+3 over integers?  
+**Answer:** x=7, value 3.
 
-**Câu 8.** Hàm g(x)=100−(x+4)² có argmax nào?  
-**Đáp án:** x=−4, giá trị 100.
+**Q8.** What is argmax of g(x)=100−(x+4)²?  
+**Answer:** x=−4, value 100.
 
-**Câu 9.** Nếu chỉ còn bốn chỉ số nguyên, cách an toàn nhất?  
-**Đáp án:** Quét cả bốn chỉ số và chọn giá trị tối ưu.
+**Q9.** If only four integer indices remain, what is the safest approach?  
+**Answer:** Scan all four indices and pick the optimal value.
 
-**Câu 10.** Nếu f hằng trên cả đoạn, tất cả điểm có tối ưu không?  
-**Đáp án:** Có; một điểm bất kỳ đều tối ưu nhưng không tự động là leftmost.
+**Q10.** If f is constant on the whole interval, are all points optimal?  
+**Answer:** Yes; any point is optimal, though not automatically the leftmost.
 
-**Câu 11.** Điều kiện lồi rời rạc theo sai phân?  
-**Đáp án:** Δf(i)=f(i+1)−f(i) là dãy không giảm.
+**Q11.** Discrete convexity condition via differences?  
+**Answer:** Δf(i)=f(i+1)−f(i) is a non-decreasing sequence.
 
-**Câu 12.** Nếu f lồi rời rạc và f(mid)≤f(mid+1), leftmost argmin nằm đâu?  
-**Đáp án:** Không nằm sau mid; có thể giữ [L,mid].
+**Q12.** If f is discrete convex and f(mid)≤f(mid+1), where is the leftmost argmin?  
+**Answer:** Not after mid; [L,mid] can be kept.
 
-**Câu 13.** Với miền thực, số vòng để đạt width≤EPS?  
-**Đáp án:** O(log((R−L)/EPS)) dưới mô hình số học thực và nhánh thu hẹp hợp lệ.
+**Q13.** In the real domain, how many iterations to reach width≤EPS?  
+**Answer:** O(log((R−L)/EPS)) under the real-arithmetic model and valid shrinking branches.
 
-**Câu 14.** Khi f được tính trong O(K), chi phí tam phân nguyên?  
-**Đáp án:** O(K log N) với N số chỉ số trong đoạn.
+**Q14.** When f takes O(K) to evaluate, what is the cost of integer ternary search?  
+**Answer:** O(K log N) with N indices in the interval.
 
-**Câu 15.** Tại sao phải dùng long để tính (intRight−intLeft)?  
-**Đáp án:** Hiệu của hai số int hợp lệ có thể vượt giới hạn int.
+**Q15.** Why use long to compute (intRight−intLeft)?  
+**Answer:** The difference of two valid ints can exceed int limits.
 
-**Câu 16.** Một hàm sin(x) trên đoạn nhiều chu kỳ có thích hợp không?  
-**Đáp án:** Không, vì có nhiều cực trị, không thỏa đơn đỉnh trên toàn đoạn.
+**Q16.** Is sin(x) over multiple periods suitable?  
+**Answer:** No, because it has multiple extrema, not unimodal across the whole interval.
 
-**Câu 17.** Tại sao chọn EPS theo x chưa chắc bảo đảm sai số f nhỏ?  
-**Đáp án:** Cần thêm cận biến thiên của f, ví dụ Lipschitz, để suy ra sai số giá trị.
+**Q17.** Why does choosing EPS in x not guarantee small error in f?  
+**Answer:** A variation bound on f, such as Lipschitz, is additionally required to infer value error.
 
-**Câu 18.** Nếu hàm có plateau cực tiểu, tam phân chắc trả điểm trái nhất không?  
-**Đáp án:** Không. Với lồi rời rạc, có thể dùng binary slope để tìm trái nhất.
+**Q18.** If a function has a minimum plateau, does ternary search guarantee the leftmost point?  
+**Answer:** No. For discrete convex functions, binary slope search can be used to find the leftmost.
 
-**Câu 19.** Nếu DoubleUnaryOperator trả NaN tại một điểm thử thì sao?  
-**Đáp án:** Phải xử lý theo hợp đồng API; code minh họa báo lỗi, không tiếp tục so sánh vô nghĩa.
+**Q19.** What if DoubleUnaryOperator returns NaN at a probe point?  
+**Answer:** Handle according to API contract; the demo code throws an error instead of continuing meaningless comparisons.
 
-**Câu 20.** Khi nào nên quét O(n) thay vì tam phân?  
-**Đáp án:** Khi không đủ giả thiết loại đoạn an toàn, chẳng hạn một dãy đơn đỉnh yếu có plateau cao ẩn trước cực tiểu.
+**Q20.** When should an O(n) scan be used instead of ternary search?  
+**Answer:** When assumptions are insufficient to safely discard intervals, such as a weakly unimodal sequence with a high plateau hiding a minimum.
 
-## 26. Checklist giải bài và kết luận
+## 26. Problem-Solving Checklist and Conclusion
 
-Trước khi dùng tìm kiếm tam phân:
+Before using ternary search:
 
-1. **Xác định rõ miền:** số thực hay số nguyên, đoạn đóng hay miền rời.
-2. **Xác định cực trị:** min hay max; trả một argopt hay cần leftmost/rightmost.
-3. **Chứng minh hình dạng f:** nghiêm ngặt, lồi/lõm, hoặc điều kiện khác bảo đảm các nhánh cắt đúng.
-4. **Kiểm tra equality:** nếu f(m₁)=f(m₂), chứng minh còn một nghiệm trong [m₁,m₂]. Đừng dựa vào tên “unimodal” mà bỏ qua plateau.
-5. **Duy trì khoảng chứa nghiệm:** m₁,m₂ nằm đúng bên trong và sau mỗi vòng đoạn phải ngắn đi.
-6. **Miền nguyên:** dùng phép tính chỉ số chống overflow, dừng khi còn ít điểm và quét hết.
-7. **Miền thực:** chọn EPS/iteration count hợp lý, chặn NaN/Infinity và phát hiện không tiến triển do làm tròn.
-8. **Nếu f là lồi rời rạc**, cân nhắc binary search theo f(mid)≤f(mid+1) để tìm trái nhất.
-9. **Nếu f có nhiều cực trị hoặc miền khả thi rời nhau**, không áp dụng tam phân mù quáng.
-10. **Kiểm soát chi phí đánh giá f**, nhất là khi mỗi điểm là một bài toán con lớn.
-11. **Kiểm thử bằng brute-force** trên miền nguyên nhỏ và nghiệm giải tích trên hàm thực có công thức.
-12. **Thử ca phản chứng plateau cao**, không chỉ parabola và các hàm trơn điển hình.
-13. **Trả đúng điều đề yêu cầu**: giá trị tối ưu, vị trí tối ưu, sai số cho phép và tie-breaking.
-14. **Ghi rõ giả thiết** trong comment hoặc lời giải: O(log N) chỉ có ý nghĩa khi thuật toán được chứng minh giữ lại nghiệm.
+1. **Identify the domain clearly:** real or integer, closed interval or discrete set.
+2. **Identify the extremum:** min or max; returning any argopt or needing leftmost/rightmost.
+3. **Prove the shape of f:** strict, convex/concave, or another condition ensuring cut branches are valid.
+4. **Check equality:** if f(m₁)=f(m₂), prove a solution remains in [m₁,m₂]. Do not rely on the word “unimodal” and overlook plateaus.
+5. **Maintain the solution-enclosing interval:** m₁,m₂ lie strictly inside and the interval must shrink after every turn.
+6. **Integer domain:** use overflow-safe index arithmetic, stop when few points remain, and scan all of them.
+7. **Real domain:** pick reasonable EPS/iteration count, guard against NaN/Infinity, and detect rounding-induced stall.
+8. **If f is discrete convex**, consider binary search via f(mid)≤f(mid+1) to find the leftmost.
+9. **If f has multiple extrema or disjoint feasible domains**, do not apply ternary search blindly.
+10. **Control f evaluation cost**, especially when each probe is a large subproblem.
+11. **Test with brute force** on small integer domains and analytical solutions on formula-based real functions.
+12. **Test the high-plateau counterexample**, not just parabolas and typical smooth functions.
+13. **Return exactly what is asked**: optimal value, optimal position, allowed tolerance, and tie-breaking.
+14. **Document assumptions** in comments or solutions: O(log N) is meaningful only when the algorithm is proven to retain the solution.
 
-**Kết luận:** tìm kiếm tam phân là kỹ thuật thu hẹp khoảng nhanh cho hàm một biến có cực trị được cấu trúc hóa. Nó đơn giản, trực quan và hiệu quả khi **hình dạng hàm đủ mạnh**. Giới hạn quan trọng nhất là **không thể dựa vào hai giá trị bằng nhau để loại đoạn trên mọi hàm đơn đỉnh yếu**; việc chứng minh điều kiện co đoạn và xử lý plateau quan trọng hơn bản thân ba phép chia khoảng.
+**Conclusion:** Ternary search is a fast interval-narrowing technique for single-variable functions with structured extrema. It is simple, intuitive, and effective when **the function's shape is sufficiently strong**. Its most important limitation is that **two equal values cannot be used to discard segments on arbitrary weakly unimodal functions**; proving contraction conditions and handling plateaus matter more than the three-way split itself.

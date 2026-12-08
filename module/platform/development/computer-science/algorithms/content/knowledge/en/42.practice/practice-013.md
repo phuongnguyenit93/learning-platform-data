@@ -1,90 +1,90 @@
-# So sánh nhiều lời giải trên cùng hợp đồng đầu vào–đầu ra
+# Comparing Multiple Solutions Under the Same Input–Output Contract
 
-## 1. Vì sao phải so sánh trên cùng một hợp đồng?
+## 1. Why Compare Under the Same Contract?
 
-Một đề thuật toán có thể có nhiều lời giải đều đúng, nhưng chúng có thể khác nhau rất nhiều về thời gian, bộ nhớ, khả năng mở rộng và độ phức tạp khi cài đặt. Muốn so sánh công bằng, trước hết phải bảo đảm **mọi lời giải đang giải cùng một bài toán**.
+An algorithmic problem may have many correct solutions, yet they can differ dramatically in runtime, memory, scalability, and implementation complexity. To compare fairly, you must first ensure **every solution is solving the exact same problem**.
 
-Một lời giải dùng endpoint đóng `[L,R]`, lời giải khác dùng `[L,R)`; một lời giải trả một đáp án bất kỳ, lời giải kia trả vị trí đầu tiên; một lời giải chấp nhận số âm, lời giải kia giả định số không âm. Dù cùng được gọi là “range query”, chúng chưa chắc có cùng hợp đồng.
+One solution uses closed endpoints `[L,R]` while another uses `[L,R)`; one returns any valid witness while another returns the first position; one accepts negatives while another assumes non-negative values. Even if all are called "range queries", they do not necessarily share a contract.
 
-**Hợp đồng đầu vào–đầu ra (input/output contract)** xác định chính xác:
-- Dữ liệu đầu vào, kiểu dữ liệu, miền giá trị và giới hạn kích thước.
-- Các thao tác và thứ tự xuất hiện của chúng.
-- Ý nghĩa của từng query, bao gồm quy ước chỉ số và endpoint.
-- Kết quả cần trả, thứ tự kết quả và cách xử lý trường hợp biên.
-- Các giả định bắt buộc để thuật toán đúng.
+An **input/output contract** specifies precisely:
+- Input data, types, value domains, and size bounds.
+- Operations and the order in which they arrive.
+- Semantics of each query, including index base and endpoint conventions.
+- Required outputs, output ordering, and boundary handling.
+- Mandatory preconditions for correctness.
 
-Sau khi cố định hợp đồng, ta mới có thể hỏi: lời giải nào đúng, nhanh hơn ở workload nào, dùng ít bộ nhớ hơn, dễ bảo trì hơn và có rủi ro triển khai nào?
+Only after fixing the contract can we ask: which solution is correct, which is faster for which workload, which uses less memory, which is easier to maintain, and what implementation risks exist?
 
-Bài này dùng cùng một hợp đồng **tính tổng các đoạn trên mảng tĩnh** để so sánh ba cách: quét trực tiếp, prefix sums và Fenwick Tree. Cả ba nhận cùng `long[]`, cùng danh sách query inclusive `[L,R]`, và đều trả một `long[]` theo thứ tự query ban đầu.
+This lesson uses a single contract—**range sums on a static array**—to compare three approaches: direct scan, prefix sums, and Fenwick Tree. All three accept the same `long[]`, the same list of inclusive `[L,R]` queries, and return a `long[]` in the original query order.
 
-## 2. Viết hợp đồng trước khi viết lời giải
+## 2. Write the Contract Before Writing Solutions
 
-Ví dụ hợp đồng được dùng xuyên suốt:
+Example contract used throughout:
 
 ~~~text
 Input:
-  n: so phan tu, n >= 0
-  a: mang long co n phan tu
-  q: so query, q >= 0
-  queries: q cap (L,R), 0 <= L <= R < n
+  n: number of elements, n >= 0
+  a: long array of n elements
+  q: number of queries, q >= 0
+  queries: q pairs (L,R), 0 <= L <= R < n
 
 Operation:
   SUM(L,R) = a[L] + ... + a[R]
-  Endpoint inclusive, index 0-based.
-  Mang khong thay doi trong khi xu ly.
+  Inclusive endpoints, 0-based indexing.
+  Array does not change during processing.
 
 Output:
-  q so long, moi phan tu la ket qua query tuong ung.
-  Giu nguyen thu tu query dau vao.
+  q longs, each equal to the corresponding query result.
+  Preserve the original input query order.
 
 Numeric contract:
-  Moi tong doan phai nam trong mien long.
-  Neu khong the bao dam, can dung BigInteger hoac
-  mo hinh so hoc khac.
+  Every range sum must fit within the long domain.
+  If this cannot be guaranteed, use BigInteger or
+  another arithmetic model.
 
 Edge cases:
-  n=0 chi hop le khi q=0.
-  Query sai chi so phai bi tu choi.
+  n=0 is valid only when q=0.
+  Out-of-bounds queries must be rejected.
 ~~~
 
-### Những điều phải chốt rõ
+### Key Details to Lock Down
 
-- **Inclusive hay half-open?** `[L,R]` gồm cả R; `[L,R)` không gồm R. Công thức và điều kiện hợp lệ khác nhau.
-- **0-based hay 1-based?** Cùng một cặp số có thể trỏ tới hai đoạn khác nhau.
-- **Static hay có update?** Prefix sums tĩnh không tự hỗ trợ cập nhật nhanh.
-- **SET hay ADD?** Thay giá trị khác với cộng delta.
-- **Có cần output theo thứ tự input?** Nếu xử lý offline hoặc song song, phải giữ query ID.
-- **Kiểu số nào?** Tổng `int` có thể overflow; ví dụ này dùng `long` và yêu cầu tổng nằm trong miền `long`.
+- **Inclusive or half-open?** `[L,R]` includes R; `[L,R)` excludes R. Formulas and validity checks differ.
+- **0-based or 1-based?** The same pair of integers can denote different slices.
+- **Static or with updates?** Static prefix sums do not natively support fast updates.
+- **SET or ADD?** Replacing a value differs from adding a delta.
+- **Must output preserve input query order?** If processing offline or in parallel, preserve query IDs.
+- **Which numeric type?** Sums of `int`s can overflow; this example uses `long` and requires sums to fit in `long`.
 
-Nếu hai chương trình không cùng tuân theo các điều kiện này, so sánh thời gian của chúng không có ý nghĩa.
+If two programs do not share these conditions, timing comparisons between them are meaningless.
 
-## 3. Cùng hợp đồng, nhiều chiến lược
+## 3. Same Contract, Multiple Strategies
 
-Với mảng tĩnh và các query `SUM(L,R)`, có ba ứng viên tự nhiên:
+For a static array and `SUM(L,R)` queries, there are three natural candidates:
 
-| Lời giải | Ý tưởng | Tiền xử lý | Mỗi query |
+| Solution | Idea | Preprocessing | Per query |
 | --- | --- | --- | --- |
-| Brute force | Cộng từng phần tử trong đoạn | O(1) | O(R−L+1), worst O(n) |
-| Prefix sums | Lưu tổng tiền tố | O(n) | O(1) |
-| Fenwick Tree | Lưu tổng các khối theo bit | O(n) với linear build | O(log n) |
+| Brute force | Sum each element in the range | O(1) | O(R−L+1), worst O(n) |
+| Prefix sums | Store prefix totals | O(n) | O(1) |
+| Fenwick Tree | Store bit-aligned block sums | O(n) with linear build | O(log n) |
 
-Cả ba cùng trả đúng q tổng theo thứ tự query. Sự khác biệt nằm ở cách tổ chức dữ liệu và chi phí phải trả.
+All three return the exact same q sums in query order. They differ in data organization and cost trade-offs.
 
-### Brute force không phải lời giải “xấu” trong mọi trường hợp
+### Brute Force Is Not Always a "Bad" Solution
 
-Nếu q rất nhỏ hoặc các đoạn thường rất ngắn, quét trực tiếp có thể đủ nhanh và dễ kiểm chứng. Nó không cần cấu trúc phụ O(n). Nếu q lớn và nhiều đoạn dài, tổng số phần tử phải duyệt tăng mạnh.
+If q is tiny or queried ranges are very short, direct scanning can be fast enough and trivial to audit. It needs no O(n) auxiliary structure. When q is large and many ranges are long, total elements scanned explodes.
 
-### Prefix sums phù hợp workload tĩnh
+### Prefix Sums Fit Static Workloads
 
-Ta trả trước chi phí O(n) để tạo mảng `prefix`. Sau đó mỗi query dùng hai lần truy cập và một phép trừ. Khi input không thay đổi và có nhiều query, đây thường là lựa chọn đơn giản, nhanh.
+You pay O(n) upfront to build the `prefix` array. Thereafter each query performs two lookups and one subtraction. When input is static and queries are plentiful, this is usually simplest and fastest.
 
-### Fenwick Tree có thêm khả năng cập nhật
+### Fenwick Tree Adds Update Capability
 
-Fenwick trả range sum bằng hiệu hai prefix sum, mỗi prefix mất O(log n). Nó hỗ trợ point add trong O(log n), nên phù hợp nếu workload sau này có cập nhật điểm. Với hợp đồng tĩnh hiện tại, lợi ích đó chưa được sử dụng và query chậm hơn prefix sums về mặt tiệm cận.
+Fenwick answers range sums as the difference of two prefix sums, each taking O(log n). It supports O(log n) point additions, making it suitable if future workloads add point updates. Under the current static contract, that update ability goes unused while queries remain asymptotically slower than prefix sums.
 
-## 4. Lời giải 1: quét trực tiếp từng đoạn
+## 4. Solution 1: Direct Range Scan
 
-Với mỗi query `[L,R]`, duyệt từ L tới R và cộng:
+For each query `[L,R]`, loop from L to R and sum:
 
 ~~~text
 sum = 0
@@ -93,33 +93,33 @@ for i = L..R:
 answer = sum
 ~~~
 
-### Độ phức tạp
+### Complexity
 
-Một query tốn O(R−L+1). Với q query, tổng chính xác theo độ dài đoạn là:
+One query costs O(R−L+1). Across q queries, the exact cost in range lengths is:
 
 ~~~text
 O(sum over queries (R-L+1))
 ~~~
 
-Cận xấu nhất là O(nq), khi mọi query có thể phủ gần toàn mảng. Bộ nhớ phụ O(1) ngoài mảng kết quả O(q).
+Worst case is O(nq), when queries span most of the array. Auxiliary space is O(1) beyond the O(q) output array.
 
-### Khi nào brute force hợp lý?
+### When Does Brute Force Make Sense?
 
-- q nhỏ.
-- Đoạn query rất ngắn.
-- n nhỏ và cần baseline dễ hiểu.
-- Dùng làm oracle để kiểm tra lời giải tối ưu trên input nhỏ.
-- Chi phí tiền xử lý không đáng so với số query thực tế.
+- q is small.
+- Queried ranges are very short.
+- n is small and a clear baseline is needed.
+- Used as an oracle to verify optimized solutions on small inputs.
+- Preprocessing cost is not amortized by actual query count.
 
-### Khi nào không hợp lý?
+### When Does It Fail?
 
-Nếu n và q đều lớn, ví dụ 200.000 query mỗi query phủ phần lớn mảng, số lượt đọc có thể lên tới hàng chục tỷ. Đúng về mặt logic không có nghĩa là đáp ứng time limit.
+If both n and q are large—e.g., 200,000 queries each spanning most of the array—element reads can reach tens of billions. Logical correctness does not mean meeting time limits.
 
-Brute force là baseline quan trọng: dễ chứng minh, dễ debug và hữu ích cho differential testing. Đừng loại nó khỏi bộ kiểm thử chỉ vì nó không phải lời giải production tối ưu.
+Brute force remains an important baseline: easy to prove, easy to debug, and great for differential testing. Do not discard it from tests just because it is not the optimal production algorithm.
 
-## 5. Lời giải 2: prefix sums
+## 5. Solution 2: Prefix Sums
 
-Định nghĩa:
+Define:
 
 ~~~text
 prefix[0] = 0
@@ -128,9 +128,9 @@ prefix[i+1] = prefix[i] + a[i]
 SUM(L,R) = prefix[R+1] - prefix[L]
 ~~~
 
-`prefix[k]` là tổng của k phần tử đầu tiên, tức `a[0]` tới `a[k−1]`.
+`prefix[k]` is the sum of the first k elements, i.e., `a[0]` through `a[k−1]`.
 
-### Ví dụ
+### Example
 
 ~~~text
 a      = [5, -2, 7, 1, 0, 4]
@@ -146,30 +146,30 @@ SUM(1,4)
 = 6
 ~~~
 
-### Vì sao công thức đúng?
+### Why Is the Formula Correct?
 
-`prefix[R+1]` chứa tổng từ `a[0]` đến `a[R]`. `prefix[L]` chứa tổng từ `a[0]` đến `a[L−1]`. Trừ hai phần chung, còn đúng các phần tử từ L đến R.
+`prefix[R+1]` holds the sum from `a[0]` to `a[R]`. `prefix[L]` holds the sum from `a[0]` to `a[L−1]`. Subtracting the shared prefix leaves exactly elements L through R.
 
-### Độ phức tạp
+### Complexity
 
-- Build: O(n) thời gian.
-- Mỗi query: O(1).
-- Tổng: O(n+q).
-- Bộ nhớ phụ: O(n) cho prefix, cộng O(q) cho output.
+- Build: O(n) time.
+- Per query: O(1).
+- Total: O(n+q).
+- Auxiliary space: O(n) for prefix, plus O(q) for output.
 
-### Lưu ý số học
+### Arithmetic Note
 
-Nếu tổng prefix vượt `long`, phép cộng hoặc trừ có thể overflow và trả kết quả sai. Dùng `long` chỉ đúng khi constraints chứng minh mọi prefix và range sum nằm trong miền `long`. Nếu không, cân nhắc `BigInteger`, checked arithmetic hoặc một biểu diễn phù hợp.
+If prefix totals exceed `long`, addition or subtraction can overflow and return wrong answers. Use `long` only when constraints prove every prefix and range sum fits in `long`. Otherwise consider `BigInteger`, checked arithmetic, or an appropriate representation.
 
-### Update làm thay đổi lựa chọn
+### Updates Change the Choice
 
-Khi `a[i]` đổi, mọi prefix từ i+1 đến n có thể cần cập nhật. Nếu update xen kẽ query, prefix array cơ bản có thể tốn O(n) cho mỗi lần sửa. Khi ấy Fenwick hoặc Segment Tree thường hợp lý hơn.
+When `a[i]` changes, every prefix from i+1 to n may need updating. If updates interleave with queries, a basic prefix array can cost O(n) per update. Then Fenwick or Segment Tree is usually more appropriate.
 
-## 6. Lời giải 3: Fenwick Tree
+## 6. Solution 3: Fenwick Tree
 
-Fenwick Tree (Binary Indexed Tree) biểu diễn tổng tiền tố bằng các khối có kích thước liên quan tới bit thấp nhất của chỉ số.
+A Fenwick Tree (Binary Indexed Tree) represents prefix sums using blocks sized by the lowest set bit of each index.
 
-Với chỉ số nội bộ 1-based:
+With 1-based internal indexing:
 
 ~~~text
 lowbit(i) = i & (-i)
@@ -181,15 +181,15 @@ prefixSum(k):
   return total
 ~~~
 
-Range sum inclusive:
+Inclusive range sum:
 
 ~~~text
 SUM(L,R) = prefixSum(R+1) - prefixSum(L)
 ~~~
 
-### Linear build O(n)
+### Linear O(n) Build
 
-Có thể xây Fenwick trong O(n), không cần gọi point-add O(log n) cho từng phần tử:
+A Fenwick Tree can be built in O(n) without calling O(log n) point-add per element:
 
 ~~~text
 for i = 1..n:
@@ -199,44 +199,44 @@ for i = 1..n:
         tree[parent] += tree[i]
 ~~~
 
-Khi xử lý i theo thứ tự tăng, `tree[i]` đã nhận đóng góp từ các con có chỉ số nhỏ hơn; ta truyền khối đó lên parent. Mỗi vị trí được xử lý số lần hằng số.
+Iterating i ascending, `tree[i]` has already received contributions from all smaller child blocks; we propagate its total to `parent`. Each index is processed a constant number of times.
 
-### Độ phức tạp
+### Complexity
 
 - Linear build: O(n).
 - Prefix sum: O(log n).
-- Range sum: hai prefix sum, vẫn O(log n).
+- Range sum: two prefix sums, still O(log n).
 - Point add: O(log n).
-- Bộ nhớ phụ: O(n), cộng O(q) cho output.
+- Auxiliary space: O(n), plus O(q) for output.
 
-### Vì sao dùng Fenwick trong bài tĩnh?
+### Why Include Fenwick in a Static Problem?
 
-Nó là một ứng viên có cùng output contract, và là lựa chọn tốt nếu workload dự kiến có point updates. Nhưng khi hợp đồng chắc chắn static, prefix sums thường có query O(1) và code ngắn hơn. So sánh phải tính đúng workload hiện tại, không cộng lợi ích giả định của update nếu đề không có update.
+It is a candidate fulfilling the exact same output contract, and the right choice if the workload later adds point updates. However, when the contract is strictly static, prefix sums offer O(1) queries and simpler code. Comparisons must reflect the actual workload rather than crediting hypothetical future updates not in the spec.
 
-## 7. Đặt ba lời giải cạnh nhau
+## 7. Side-by-Side Comparison
 
-| Tiêu chí | Brute force | Prefix sums | Fenwick Tree |
+| Criterion | Brute force | Prefix sums | Fenwick Tree |
 | --- | --- | --- | --- |
-| Cùng input/output contract | Có | Có | Có |
-| Build | Không | O(n) | O(n) linear |
-| Query range sum | O(độ dài đoạn) | O(1) | O(log n) |
-| Point update | Không cần cấu trúc | O(n) trong cách cơ bản | O(log n) |
-| Bộ nhớ cấu trúc phụ | O(1) | O(n) | O(n) |
-| Code | Rất đơn giản | Đơn giản | Nhiều chi tiết hơn |
-| Static nhiều query | Có thể chậm | Thường phù hợp nhất | Có overhead query |
-| Dynamic point updates | Quét lại dữ liệu | Cập nhật tốn kém | Phù hợp |
+| Same input/output contract | Yes | Yes | Yes |
+| Build | None | O(n) | O(n) linear |
+| Range sum query | O(range length) | O(1) | O(log n) |
+| Point update | No structure needed | O(n) basic | O(log n) |
+| Auxiliary structure memory | O(1) | O(n) | O(n) |
+| Code complexity | Very simple | Simple | More intricate |
+| Static, many queries | Can be slow | Usually best fit | Higher query overhead |
+| Dynamic point updates | Rescans data | Expensive updates | Suitable |
 
-### Không so complexity bằng một con số đơn lẻ
+### Never Compare Complexity by a Single Number
 
-Brute force có chi phí phụ thuộc độ dài từng đoạn, không phải lúc nào cũng đúng n. Nếu tất cả query chỉ dài một phần tử, nó có thể rất tốt.
+Brute force depends on individual query lengths, not always n. If every query has length 1, it can be excellent.
 
-Prefix sums cần build trước. Với q=0, build toàn bộ prefix có thể là công việc không cần thiết. Một chương trình có thể chỉ chọn build khi biết sẽ có đủ query để bù chi phí.
+Prefix sums must build upfront. When q=0, building the entire prefix array is wasted work. A program might build only when enough queries arrive to amortize construction.
 
-Fenwick có nhiều thao tác bit và truy cập phụ thuộc chỉ số; O(log n) không cho biết latency cụ thể trên mọi máy. Tuy nhiên nó tạo được đường cập nhật hiệu quả khi workload cần.
+Fenwick uses bit operations and index-dependent jumps; O(log n) alone does not predict exact hardware latency. Still, it provides efficient updates when the workload demands them.
 
-## 8. Ví dụ chung để đối chiếu
+## 8. Shared Example for Cross-Checking
 
-Dùng một input duy nhất:
+Use a single input:
 
 ~~~text
 a = [5, -2, 7, 1, 0, 4, -3, 8, 2, -6, 9, 3]
@@ -250,34 +250,34 @@ queries:
 (3,3)
 ~~~
 
-Mọi query đều là đoạn đóng `[L,R]`, 0-based. Kết quả kỳ vọng:
+All queries are inclusive `[L,R]`, 0-based. Expected results:
 
-| ID | Query | Phép tính | Kết quả |
+| ID | Query | Calculation | Result |
 | ---: | --- | --- | ---: |
-| 0 | (0,11) | Toàn bộ mảng | 28 |
+| 0 | (0,11) | Whole array | 28 |
 | 1 | (0,0) | 5 | 5 |
 | 2 | (2,5) | 7+1+0+4 | 12 |
 | 3 | (4,9) | 0+4−3+8+2−6 | 5 |
 | 4 | (7,11) | 8+2−6+9+3 | 16 |
 | 5 | (3,3) | 1 | 1 |
 
-Do cả ba thuật toán cùng thực hiện đúng sáu query trên cùng mảng, output phải là:
+Since all three algorithms execute the exact same six queries on the same array, output must be:
 
 ~~~text
 [28, 5, 12, 5, 16, 1]
 ~~~
 
-Nếu kết quả của một phương pháp khác, hãy kiểm tra contract và implementation trước khi kết luận thuật toán không phù hợp.
+If one method differs, check the contract and implementation before concluding the algorithm is unsuitable.
 
-## 9. So sánh số thao tác một cách có trách nhiệm
+## 9. Comparing Operation Counts Responsibly
 
-Chương trình Java ở phần sau đếm một số thao tác có ý nghĩa để làm rõ cách mỗi phương pháp hoạt động.
+The Java program below counts meaningful operations to clarify how each approach works.
 
-Với sample:
+On the sample:
 
-- Brute force đọc 29 phần tử từ mảng trong sáu query.
-- Prefix build đọc 12 phần tử input; sáu query đọc 12 giá trị prefix (hai giá trị mỗi query).
-- Fenwick build đọc 12 phần tử input; sáu query thực hiện 17 lần đọc node trong Fenwick Tree.
+- Brute force reads 29 array elements across six queries.
+- Prefix build reads 12 input elements; six queries read 12 prefix values (two per query).
+- Fenwick build reads 12 input elements; six queries perform 17 tree-node reads in the Fenwick Tree.
 
 ~~~text
 brute query element reads = 29
@@ -287,58 +287,58 @@ fenwick build input reads = 12
 fenwick query tree-node reads = 17
 ~~~
 
-### Các counter không cùng một đơn vị chi phí
+### Counters Do Not Share Equal Cost Units
 
-Một lần đọc `a[i]`, một lần đọc `prefix[k]` và một lần đọc `tree[k]` không nhất thiết có cùng chi phí trên CPU. Các số trên mô tả **cấu trúc công việc** và giúp kiểm tra hành vi code; chúng không phải benchmark và không được cộng tùy tiện thành một điểm hiệu năng.
+One read of `a[i]`, one read of `prefix[k]`, and one read of `tree[k]` do not necessarily cost the same on a CPU. These counts illustrate **work structure** and help validate code behavior; they are not benchmarks and must never be summed arbitrarily into a single performance score.
 
-Build prefix và build Fenwick còn có các lần ghi cấu trúc phụ, phép cộng, truy cập bộ nhớ và overhead khác. Muốn kết luận thời gian, phải benchmark trong điều kiện kiểm soát.
+Prefix build and Fenwick build also incur auxiliary writes, additions, memory traffic, and other overheads. To draw timing conclusions, benchmark under controlled conditions.
 
-### Tách build và query
+### Separate Build and Query
 
-Nếu có một triệu query trên cùng một mảng, chi phí build được phân bổ trên nhiều query. Nếu chỉ có một query, chi phí tiền xử lý có thể không đáng. Hãy so:
+If a million queries hit the same array, build cost amortizes over many queries. If only one query runs, preprocessing may not pay off. Compare:
 
 ~~~text
 totalCost = buildCost + q * queryCost
 ~~~
 
-Với workload có update, cộng thêm số update nhân chi phí update; không so query cost một mình.
+For workloads with updates, add `u * updateCost`; never compare query cost in isolation.
 
-## 10. Kiểm tra tính đúng trước khi so tốc độ
+## 10. Verify Correctness Before Comparing Speed
 
-Mỗi lời giải phải đáp ứng cùng hậu điều kiện:
+Every solution must satisfy the same postconditions:
 
-1. Output có đúng q phần tử.
-2. Phần tử output[i] là tổng đúng của `a[L_i..R_i]`.
-3. Thứ tự output trùng thứ tự query input.
-4. Không sửa mảng input.
-5. Query không hợp lệ bị từ chối theo cùng quy tắc.
-6. Kết quả không overflow theo numeric contract.
+1. Output has exact length q.
+2. `output[i]` equals the exact sum of `a[L_i..R_i]`.
+3. Output order matches input query order.
+4. Input array is not mutated.
+5. Invalid queries are rejected under the same rules.
+6. Results do not overflow per the numeric contract.
 
-### Chứng minh ngắn
+### Brief Proofs
 
-**Brute force:** vòng lặp cộng lần lượt từng phần tử từ L đến R, nên cộng đúng mỗi phần tử của đoạn một lần.
+**Brute force:** loop adds each element from L to R once, summing the exact slice.
 
-**Prefix sums:** hiệu `prefix[R+1]−prefix[L]` loại bỏ phần prefix chung `[0,L)`, còn đúng `[L,R]`.
+**Prefix sums:** difference `prefix[R+1]−prefix[L]` cancels the shared `[0,L)` prefix, leaving `[L,R]`.
 
-**Fenwick:** cấu trúc phân rã prefix thành các khối không giao nhau; `prefixSum(k)` cộng đủ các khối phủ `[0,k)`. Hiệu hai prefix cho đúng đoạn `[L,R]`.
+**Fenwick:** decomposes prefixes into disjoint blocks; `prefixSum(k)` sums the blocks covering `[0,k)`. Subtracting two prefixes yields `[L,R]`.
 
-### Differential testing
+### Differential Testing
 
-Chạy ba lời giải trên cùng dữ liệu và so output từng phần tử. Nếu có khác biệt, brute force trên input nhỏ là oracle dễ hiểu để xác định lỗi ở prefix/Fenwick.
+Run all three solutions on identical inputs and compare every output element. On any discrepancy, brute force on small inputs serves as an easy-to-audit oracle to pinpoint bugs in prefix/Fenwick.
 
-Đừng dùng duy nhất một sample. Duplicate, số âm, mảng rỗng, đoạn một phần tử, đoạn toàn mảng và giá trị lớn đều cần được kiểm tra.
+Do not rely on a single sample. Duplicates, negative numbers, empty arrays, single-element slices, full-array slices, and large values must all be tested.
 
-## 11. Java 17: ba lời giải cùng một API
+## 11. Java 17: Three Solutions Behind One API
 
-Chương trình sau dùng một kiểu `Query(left,right)` cho cả ba phương pháp. Mỗi phương pháp trả một `Execution` chứa `long[] answers` và hai counter có ý nghĩa riêng: số input reads trong build và số cấu trúc được đọc khi trả query.
+The program below uses one `Query(left,right)` type for all three methods. Each method returns an `Execution` containing `long[] answers` and two domain-specific counters: input reads during build and structure reads during queries.
 
-- `bruteForce` không build cấu trúc; query đọc từng phần tử.
-- `prefixSums` build prefix array một lần; query đọc hai prefix.
-- `fenwick` build tree tuyến tính; query đọc các node cần cho hai prefix.
-- `verifyExhaustive` liệt kê tất cả mảng có độ dài 0..6, phần tử thuộc −2..2, rồi thử toàn bộ đoạn `[L,R]`.
-- `rejectsInvalidRange` xác nhận cả ba cách từ chối query sai.
+- `bruteForce` builds nothing; queries read array elements directly.
+- `prefixSums` builds the prefix array once; queries read two prefix entries.
+- `fenwick` builds the tree in linear time; queries read tree nodes for two prefixes.
+- `verifyExhaustive` enumerates every array of length 0..6 over −2..2 and checks every `[L,R]` range.
+- `rejectsInvalidRange` confirms all three reject invalid queries.
 
-Lưu mã thành `CompareRangeSumSolutions.java`:
+Save as `CompareRangeSumSolutions.java`:
 
 ~~~java
 import java.util.ArrayList;
@@ -650,16 +650,16 @@ public class CompareRangeSumSolutions {
 }
 ~~~
 
-## 12. Biên dịch, chạy và stdout dự kiến
+## 12. Compile, Run, and Expected Stdout
 
-Biên dịch bằng Java 17:
+Compile with Java 17:
 
 ~~~bash
 javac CompareRangeSumSolutions.java
 java CompareRangeSumSolutions
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 input n = 12
@@ -681,18 +681,18 @@ exhaustive range queries checked = 382080
 all checks passed = true
 ~~~
 
-Các counter là số lần đọc theo đúng vị trí code tăng biến đếm. Chúng làm kết quả tái lập và có thể kiểm lại bằng tay. Chúng **không phải số chu kỳ CPU**, không đo cache miss và không thay benchmark.
+These counters track reads exactly where the code increments them, making results reproducible and verifiable by hand. They are **not CPU cycle counts**, do not measure cache misses, and do not replace benchmarking.
 
-### Vì sao test exhaustive có đúng số lượng này?
+### Why Does the Exhaustive Test Have These Exact Counts?
 
-Số mảng độ dài n trên alphabet 5 giá trị là `5^n`. Tổng với n=0..6:
+The number of arrays of length n over a 5-value alphabet is `5^n`. Summing for n=0..6:
 
 ~~~text
 1 + 5 + 25 + 125 + 625 + 3125 + 15625
 = 19531 arrays
 ~~~
 
-Một mảng độ dài n có `n(n+1)/2` đoạn đóng không rỗng. Tổng số query được thử trên toàn bộ các mảng:
+An array of length n has `n(n+1)/2` non-empty closed ranges. Total queries tested across all arrays:
 
 ~~~text
 5*1 + 25*3 + 125*6 + 625*10
@@ -700,21 +700,21 @@ Một mảng độ dài n có `n(n+1)/2` đoạn đóng không rỗng. Tổng s�
 = 382080 queries
 ~~~
 
-Mảng rỗng có 0 query hợp lệ. Với mỗi mảng, cả ba phương pháp phải trả cùng một mảng kết quả.
+An empty array has 0 valid queries. For every array, all three methods must return identical result arrays.
 
-## 13. Đánh giá complexity theo workload thực tế
+## 13. Evaluating Complexity Under Real Workloads
 
-### Khi q nhỏ
+### When q Is Small
 
-Nếu chỉ có một query, brute force có thể rẻ hơn build O(n) prefix hoặc Fenwick. Nếu đoạn ngắn, số phần tử thực sự đọc còn ít hơn n. Chọn theo q và độ dài query, không chỉ theo n.
+With only one query, brute force can be cheaper than an O(n) prefix or Fenwick build. If ranges are short, actual elements read are fewer than n. Choose based on q and query lengths, not n alone.
 
-### Khi q lớn và input static
+### When q Is Large and Input Is Static
 
-Prefix sums thường thắng về mô hình chi phí: O(n+q), mỗi query O(1). Build được chia sẻ cho toàn bộ query. Đây là ứng viên mặc định mạnh cho nhiều range sum trên dữ liệu bất biến.
+Prefix sums typically win on cost model: O(n+q), O(1) per query. Build cost is amortized across all queries. It is the strong default for repeated range sums on immutable data.
 
-### Khi có point update
+### When Point Updates Occur
 
-Nếu hợp đồng mở rộng thành:
+If the contract expands to:
 
 ~~~text
 ADD(i, delta)
@@ -724,15 +724,15 @@ SUM(L,R)
 ...
 ~~~
 
-Fenwick có update O(log n), query O(log n). Prefix array cơ bản cần cập nhật O(n) hoặc phải xây lại. Khi workload dynamic, Fenwick có thể là lựa chọn phù hợp hơn dù query đơn lẻ chậm hơn prefix.
+Fenwick supports O(log n) updates and O(log n) queries. A basic prefix array requires O(n) updates or rebuilding. In dynamic workloads, Fenwick can be the right choice even though single queries are slower than static prefix sums.
 
-### Khi cần nhiều loại query
+### When Multiple Query Types Are Needed
 
-Nếu cần sum, min, max, assignment hoặc range updates, Segment Tree có thể phù hợp hơn. Không chọn Fenwick chỉ vì một loại thao tác có vẻ giống tổng tiền tố; hãy xác định phép gộp và update cần hỗ trợ.
+If sums, minimums, maximums, assignments, or range updates are needed, a Segment Tree may fit better. Do not pick Fenwick merely because one operation resembles prefix sums; identify all combine operations and updates required.
 
-### Tổng chi phí
+### Total Cost
 
-Với build một lần và q query:
+With one build and q queries:
 
 ~~~text
 brute:
@@ -745,168 +745,168 @@ Fenwick:
   O(n + q log n)
 ~~~
 
-Nếu có u point updates:
+With u point updates:
 
 ~~~text
 Fenwick:
   O(n + (q+u) log n)  // linear build
 ~~~
 
-Các biểu thức bỏ qua hằng số và đặc điểm phần cứng, nhưng giúp loại cách làm không thể đáp ứng giới hạn.
+These expressions omit constant factors and hardware effects, yet rule out solutions that cannot meet constraints.
 
-## 14. Benchmark công bằng giữa nhiều lời giải
+## 14. Fair Benchmarking Between Solutions
 
-Một benchmark chỉ có giá trị khi các candidate nhận **cùng input, cùng số query, cùng semantics và cùng điều kiện môi trường**.
+A benchmark is meaningful only when candidates receive **the same input, same queries, same semantics, and same runtime environment**.
 
-### Quy trình benchmark
+### Benchmarking Workflow
 
-1. Sinh hoặc cố định một bộ dữ liệu; lưu seed và cách tạo.
-2. Xác nhận tất cả candidate trả cùng output trước khi đo.
-3. Chạy warm-up để JVM biên dịch JIT và ổn định đường thực thi.
-4. Đo nhiều lần; dùng phân vị hoặc thống kê phù hợp, không chỉ một mẫu.
-5. Giữ cùng JVM, heap settings, máy, phiên bản code và tải nền.
-6. Không in log hoặc tạo output console lớn trong vùng đo.
-7. Đảm bảo kết quả được tiêu thụ để tránh đo code đã bị tối ưu loại bỏ.
-8. Đo cả thời gian build và query; tách riêng khi workload cho phép tái sử dụng cấu trúc.
-9. Đo memory/allocations khi đó là ràng buộc của bài.
-10. Ghi rõ input distribution và tỷ lệ query/update.
+1. Fix or generate a test dataset; save the seed and generation parameters.
+2. Verify all candidates produce identical outputs before timing.
+3. Run warm-up iterations so the JVM JIT compiles and stabilizes execution paths.
+4. Run multiple iterations; use percentiles or suitable summary statistics rather than a single sample.
+5. Hold JVM, heap settings, hardware, code revision, and background load constant.
+6. Avoid logging or heavy console output inside timed regions.
+7. Consume results (e.g., via Blackhole) so dead-code elimination does not optimize away work.
+8. Measure build and query separately when structure reuse matches the workload.
+9. Measure memory/allocations when memory is constrained.
+10. Document input distribution and query/update ratios.
 
-### Vì sao `System.nanoTime()` chưa đủ?
+### Why `System.nanoTime()` Alone Is Not Enough
 
-Một vòng đo đơn giản có thể hữu ích khi học, nhưng dễ bị nhiễu bởi JIT, GC, OS scheduling, CPU frequency và cache state. Java Microbenchmark Harness (JMH) giúp kiểm soát warm-up, forks, iterations và consumption tốt hơn cho benchmark nghiêm túc.
+A simple timing loop helps during learning, yet is noisy due to JIT, GC, OS scheduling, CPU frequency scaling, and cache state. Java Microbenchmark Harness (JMH) manages warm-up, forks, iterations, and result consumption reliably for serious benchmarks.
 
-### Không benchmark một lời giải với input thuận lợi riêng
+### Do Not Benchmark Each Solution on Its Own Favorable Input
 
-Nếu brute chỉ nhận query ngắn còn prefix nhận query dài, so sánh không công bằng. Nếu một phương pháp build một lần còn phương pháp khác build lại cho từng query, phải nói rõ workload và vòng đời cấu trúc.
+If brute force gets short ranges while prefix gets long ranges, the comparison is unfair. If one method builds once while another rebuilds per query, state the workload and lifecycle explicitly.
 
-### Đo những gì?
+### What to Measure
 
-- Wall-clock latency và throughput.
-- Thời gian build/initialization.
-- Số phép toán hoặc lượt truy cập có định nghĩa rõ.
-- Heap allocation, peak memory, GC.
-- CPU/cache/I/O khi có công cụ phù hợp.
-- Độ biến thiên qua nhiều lần chạy.
+- Wall-clock latency and throughput.
+- Build/initialization time.
+- Well-defined operation or access counts.
+- Heap allocations, peak memory, GC activity.
+- CPU/cache/I/O counters when tooling permits.
+- Variance across multiple runs.
 
-Không kết luận “nhanh hơn 3 lần” từ counter khác đơn vị hoặc một lần chạy.
+Never claim "3× faster" from unit-mismatched counters or a single run.
 
-## 15. Tách correctness, performance và maintainability
+## 15. Separating Correctness, Performance, and Maintainability
 
-Một quyết định tốt phải xem ba chiều riêng:
+Good engineering evaluates three dimensions independently:
 
-**Correctness:** candidate có đáp ứng chính xác contract trên toàn miền input hợp lệ không? Có proof hoặc invariant? Có edge cases và oracle?
+**Correctness:** does the candidate satisfy the contract across all valid inputs? Are there proofs or invariants, edge cases, and an oracle?
 
-**Performance:** tổng build + query + update có phù hợp constraints? Peak memory và allocation có vừa giới hạn? Có bottleneck thực tế nào?
+**Performance:** do total build + query + update costs meet constraints? Do peak memory and allocations fit limits? Are there practical bottlenecks?
 
-**Maintainability:** code có dễ đọc, dễ sửa, dễ kiểm thử và ít giả định ẩn? API có thể diễn đạt đúng semantics? Độ phức tạp triển khai có xứng đáng với lợi ích?
+**Maintainability:** is code readable, modifiable, testable, and free of hidden assumptions? Does the API express semantics cleanly? Is implementation complexity justified by the benefit?
 
-Một lời giải O(log n) có thể không đáng dùng cho q=3 và n=20. Một lời giải O(nq) có thể không thể chạy khi q,n đều lớn. Không có lựa chọn tốt nếu chưa biết constraints.
+An O(log n) solution may not be worth the complexity for q=3 and n=20. An O(nq) solution cannot run when both q and n are large. No choice is good without knowing constraints.
 
-### Ma trận quyết định cho ví dụ
+### Decision Matrix for the Example
 
-| Tình huống | Lựa chọn thường hợp lý | Lý do |
+| Situation | Usually appropriate choice | Reason |
 | --- | --- | --- |
-| n nhỏ, q rất ít | Brute force | Code ngắn, không build |
-| n lớn, q lớn, không update | Prefix sums | O(1) query |
-| Point updates xen kẽ query | Fenwick | Update/query O(log n) |
-| Nhiều loại range operations | Segment Tree hoặc cấu trúc chuyên biệt | Hỗ trợ semantics rộng hơn |
-| Cần oracle cho test nhỏ | Brute force | Dễ đối chiếu độc lập |
+| Small n, very small q | Brute force | Short code, no build |
+| Large n, large q, no updates | Prefix sums | O(1) query |
+| Interleaved point updates and queries | Fenwick | O(log n) update/query |
+| Diverse range operations | Segment Tree or specialized structure | Supports broader semantics |
+| Oracle for small tests | Brute force | Easy independent cross-check |
 
-Đây là gợi ý dựa trên contract đã nêu; workload thật có thể khiến lựa chọn đổi.
+These are guidelines under the stated contract; real workloads can shift the choice.
 
-## 16. Những lỗi thường gặp khi so sánh
+## 16. Common Comparison Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Candidate dùng endpoint khác nhau | Kết quả không cùng semantics | Chốt inclusive/half-open |
-| Một lời giải trả first match, lời giải kia trả any match | Output contract khác | Định nghĩa rõ output |
-| Candidate nhận input khác nhau | Benchmark không công bằng | Dùng cùng fixture |
-| Chỉ so thời gian query | Bỏ qua build cost | Đo tổng build + query |
-| Bỏ qua update workload | Chọn cấu trúc sai | Liệt kê operation theo thứ tự |
-| So O(log n) với O(1) mà bỏ q | Kết luận thiếu ngữ cảnh | Tính tổng chi phí |
-| Dùng sample nhỏ làm bằng chứng | Bỏ qua edge cases | Test và proof |
-| Chỉ so checksum | Có thể bỏ sót sai lệch | So từng output |
-| Dùng `int` cho tổng lớn | Overflow | Chứng minh bound, dùng long |
-| Không kiểm mảng input bị sửa | Side effect ẩn | So snapshot trước/sau |
-| Không kiểm query order | Trả đáp án lệch ID | Giữ thứ tự/ID |
-| Build lại cấu trúc mỗi query | Tăng chi phí giả tạo | Xác định lifecycle |
-| Dùng counter khác đơn vị như benchmark | Diễn giải sai | Counter chỉ để chẩn đoán |
-| Chạy một lần rồi kết luận | Nhiễu môi trường | Warm-up và lặp |
-| Bỏ qua GC/allocation | Runtime khác kỳ vọng | Đo memory |
-| Chọn Fenwick khi chỉ cần static RMQ | Không khớp phép gộp | Kiểm algebra |
-| Chọn prefix khi có update dày | Update tốn O(n) | Fenwick/Segment Tree |
-| Không có brute oracle | Khó tìm bug tối ưu | Differential testing |
-| Không xác định overflow semantics | Các candidate có thể khác | Chốt numeric contract |
-| Cố chọn một winner cho mọi workload | Quyết định cứng nhắc | Gắn lựa chọn với constraints |
+| Candidates use different endpoints | Different semantics | Lock down inclusive vs. half-open |
+| One returns first match, another returns any match | Different output contracts | Define output explicitly |
+| Candidates receive different inputs | Unfair benchmark | Share exact fixtures |
+| Comparing only query time | Ignores build cost | Measure total build + query |
+| Ignoring update workload | Picks wrong structure | List operations in sequence |
+| Comparing O(log n) vs. O(1) ignoring q | Context-free conclusion | Compute total cost |
+| Treating a small sample as proof | Misses edge cases | Use tests and proofs |
+| Comparing checksums only | Can miss subtle mismatches | Compare every output |
+| Using `int` for large sums | Overflow | Prove bounds, use `long` |
+| Not checking input mutability | Hidden side effects | Compare before/after snapshots |
+| Ignoring query order | Misaligned query IDs | Preserve order/IDs |
+| Rebuilding structure per query | Artificial overhead | Clarify lifecycle |
+| Treating unit-mismatched counters as benchmarks | Misleading conclusions | Use counters only for diagnostics |
+| Drawing conclusions from one run | Environment noise | Warm up and repeat |
+| Ignoring GC/allocations | Unexpected runtime | Measure memory |
+| Choosing Fenwick for static RMQ | Mismatched operation algebra | Check algebraic properties |
+| Choosing prefix when updates are frequent | O(n) updates | Fenwick/Segment Tree |
+| Missing brute-force oracle | Hard to find optimization bugs | Differential testing |
+| Unspecified overflow semantics | Candidates diverge | Lock numeric contract |
+| Forcing one winner for all workloads | Rigid decisions | Tie choice to constraints |
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-1. Viết input/output contract cho bài range sum.
-2. Đổi hợp đồng sang endpoint half-open và sửa cả ba lời giải.
-3. Nêu vì sao hai contract khác endpoint không thể benchmark trực tiếp.
-4. Tính brute visits cho ba query có độ dài 1, 5 và 10.
-5. Tính prefix build cost khi q=0.
-6. Tìm q tại đó prefix bắt đầu có lợi về mặt mô hình so với scan toàn đoạn.
-7. Chứng minh prefix formula cho inclusive `[L,R]`.
-8. Chuyển công thức sang half-open `[L,R)`.
-9. Xây Fenwick bằng point-add và so với linear build.
-10. Chứng minh linear Fenwick build truyền đúng block lên parent.
-11. Tính số node Fenwick được đọc cho một prefix.
-12. Tại sao range sum cần hai prefix queries?
-13. So O(nq) với O(n+q) khi n=q=100.000.
-14. So memory của prefix và Fenwick.
-15. Thêm point update vào contract rồi chọn lại candidate.
-16. Cài `ADD(i,delta)` cho Fenwick.
-17. Thử SET bằng cách tính delta từ giá trị cũ.
-18. Nêu vì sao prefix array cơ bản cập nhật tốn O(n).
-19. Mở rộng sang range minimum và đánh giá prefix min.
-20. Vì sao min không có phép trừ prefix?
-21. Chọn Segment Tree cho point set + range minimum.
-22. Viết brute oracle cho range minimum.
-23. Sinh mảng có số âm và duplicate.
-24. Kiểm tra tổng có thể overflow int.
-25. Chứng minh giới hạn để tổng nằm trong long.
-26. Chuyển sang BigInteger khi contract cần tổng chính xác lớn hơn long.
-27. Kiểm input rỗng và query rỗng.
-28. Kiểm query L<0, R>=n và L>R.
-29. Kiểm thứ tự kết quả khi query được sắp xếp offline.
-30. Thêm query ID rồi khôi phục output order.
-31. Tạo một test mà hai candidate trả khác nhau vì off-by-one.
-32. Dùng differential testing để tìm lỗi Fenwick.
-33. Tính số mảng độ dài 0..6 trên alphabet 5 giá trị.
-34. Tính tổng số đoạn được test là 382.080.
-35. Mở rộng exhaustive test lên độ dài 7 và ước lượng công việc.
-36. Tạo randomized test với seed cố định.
-37. Viết property test cho range sum bằng hiệu prefix.
-38. Viết property test cho Fenwick so với brute.
-39. Benchmark build riêng và query riêng.
-40. Thiết kế warm-up và nhiều iteration cho JVM.
-41. Nêu các nguồn nhiễu khi dùng nanoTime.
-42. Giải thích vai trò JMH.
-43. Vì sao không được cộng các counter khác đơn vị?
-44. So throughput và latency cho workload khác nhau.
-45. Đo peak heap và allocations.
-46. Chọn brute khi q rất nhỏ và giải thích.
-47. Chọn prefix khi q lớn, input static.
-48. Chọn Fenwick khi có point updates.
-49. Chọn Segment Tree khi operation đa dạng.
-50. Viết báo cáo so sánh candidate có contract, proof, complexity, test và benchmark.
+1. Write an input/output contract for range sum queries.
+2. Change the contract to half-open `[L,R)` endpoints and update all three solutions.
+3. Explain why two contracts with different endpoints cannot be benchmarked directly against each other.
+4. Count brute-force visits for three queries of lengths 1, 5, and 10.
+5. Compute prefix build cost when q=0.
+6. Find the q threshold where prefix sums outperform full-range brute scans in the cost model.
+7. Prove the prefix formula for inclusive `[L,R]`.
+8. Convert the formula to half-open `[L,R)`.
+9. Build a Fenwick Tree via point-add and compare against linear build.
+10. Prove linear Fenwick build propagates blocks accurately to parents.
+11. Count Fenwick tree nodes read for a prefix query.
+12. Why does range sum require two prefix queries?
+13. Compare O(nq) against O(n+q) when n=q=100,000.
+14. Compare memory of prefix sums and Fenwick Tree.
+15. Add point updates to the contract and re-evaluate candidates.
+16. Implement `ADD(i,delta)` for Fenwick.
+17. Implement `SET` by computing delta from current values.
+18. Explain why updating a basic prefix array costs O(n).
+19. Extend to range minimum and evaluate prefix minimums.
+20. Why does minimum lack prefix subtraction?
+21. Choose Segment Tree for point set + range minimum.
+22. Write a brute-force oracle for range minimum.
+23. Generate arrays with negative values and duplicates.
+24. Check when sums can overflow `int`.
+25. Prove a bound ensuring sums fit within `long`.
+26. Switch to `BigInteger` when the contract requires exact sums beyond `long`.
+27. Test empty input and empty query lists.
+28. Test queries with L<0, R>=n, and L>R.
+29. Verify output order when queries are sorted offline.
+30. Add query IDs and restore original output order.
+31. Construct a test where two candidates differ due to an off-by-one bug.
+32. Use differential testing to catch a Fenwick bug.
+33. Compute the number of arrays of length 0..6 over a 5-value alphabet.
+34. Verify total tested range queries equals 382,080.
+35. Extend exhaustive testing to length 7 and estimate the workload.
+36. Build fixed-seed randomized tests.
+37. Write a property test checking range sums via prefix difference.
+38. Write a property test comparing Fenwick against brute force.
+39. Benchmark build and query separately.
+40. Design warm-up and multi-iteration JVM benchmarks.
+41. List sources of noise when timing with `nanoTime`.
+42. Explain the role of JMH.
+43. Why must counters with different units never be added?
+44. Compare throughput vs. latency across workloads.
+45. Measure peak heap and allocations.
+46. Choose brute force when q is tiny and justify it.
+47. Choose prefix sums when q is large and input is static.
+48. Choose Fenwick when point updates occur.
+49. Choose Segment Tree when operations are diverse.
+50. Write a candidate comparison report covering contract, proof, complexity, tests, and benchmarks.
 
-## 18. Checklist trước khi kết luận lời giải nào tốt hơn
+## 18. Checklist Before Concluding One Solution Is Better
 
-- Mọi candidate có cùng **input/output contract**?
-- Endpoint, index base, duplicate và ordering đã thống nhất?
-- Static/dynamic, query/update và thứ tự thao tác đã rõ?
-- Numeric type và overflow semantics đã được chứng minh?
-- Mỗi candidate có cùng input fixture và output semantics?
-- Correctness đã được kiểm bằng proof/invariant và oracle?
-- Có edge cases, invalid input và exhaustive/random tests?
-- Đã tính build cost, query cost và update cost?
-- Complexity tổng có đáp ứng n, q và memory limit?
-- Đã đo peak memory/allocation khi cần?
-- Benchmark có warm-up, nhiều lần chạy và cùng môi trường?
-- Counter có được diễn giải đúng đơn vị?
-- Lựa chọn cuối có gắn với workload thực tế?
-- Code có đủ đơn giản để người khác bảo trì?
+- Do all candidates share the exact same **input/output contract**?
+- Are endpoints, index base, duplicates, and ordering consistent?
+- Are static/dynamic mode, queries/updates, and operation order explicit?
+- Are numeric types and overflow semantics proved?
+- Does each candidate run on identical input fixtures and output semantics?
+- Is correctness verified via proofs/invariants and an oracle?
+- Are edge cases, invalid inputs, and exhaustive/random tests covered?
+- Have build, query, and update costs all been accounted for?
+- Does total complexity fit n, q, and memory limits?
+- Have peak memory and allocations been measured where needed?
+- Do benchmarks include warm-up, multiple iterations, and identical environments?
+- Are diagnostic counters interpreted in their true units?
+- Does the final choice match the real workload?
+- Is the code simple enough for others to maintain?
 
-**Kết luận:** so sánh nhiều lời giải chỉ có ý nghĩa khi tất cả giải cùng một hợp đồng đầu vào–đầu ra. Chốt semantics và constraints trước, sau đó so correctness, tổng chi phí build/query/update, bộ nhớ, độ phức tạp triển khai và benchmark công bằng. Với range sum tĩnh, brute force là baseline, prefix sums thường phù hợp khi có nhiều query, còn Fenwick hữu ích khi cần point updates. Không có một winner độc lập với workload; quyết định phải dựa trên hợp đồng thật và bằng chứng kiểm thử.
+**Conclusion:** Comparing multiple solutions is meaningful only when all of them solve the exact same input–output contract. Lock down semantics and constraints first, then compare correctness, total build/query/update cost, memory, implementation complexity, and fair benchmarks. For static range sums, brute force provides the baseline, prefix sums fit many static queries, and Fenwick helps when point updates arrive. No single winner exists independent of workload; every decision should rest on the real contract and solid test evidence.

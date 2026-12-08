@@ -1,23 +1,23 @@
-# Thư mục làm việc, tệp tạm và tác dụng phụ của tác vụ
+# Working Directories, Temporary Files, and Task Side Effects
 
-Một Gradle task có thể đọc file đầu vào, ghi file kết quả, gọi một chương trình bên ngoài, tạo dữ liệu trung gian hoặc tương tác với hệ thống khác. Những thao tác này đều phụ thuộc vào vị trí chạy và trạng thái môi trường. Nếu đường dẫn không rõ ràng, tệp tạm không được quản lý hoặc tác dụng phụ xảy ra ngoài task graph, build dễ tạo ra kết quả khác nhau giữa máy phát triển và CI.
+A Gradle task may read input files, write output files, invoke an external program, create intermediate data, or interact with other systems. All of these operations depend on execution location and environmental state. If paths are ambiguous, temporary files are unmanaged, or side effects occur outside the task graph, a build can easily produce different results between a developer's machine and CI.
 
-Khi thiết kế task, cần xác định rõ bốn điều: **task đọc dữ liệu ở đâu, chạy tiến trình trong thư mục nào, ghi đầu ra vào đâu và những thay đổi bên ngoài nào có thể xảy ra**. Gradle cung cấp mô hình thư mục, API task input/output và thư mục tạm để các quyết định đó được thể hiện trong cấu hình build.
+When designing a task, clearly determine four things: **where the task reads data from, which directory processes execute in, where outputs are written, and what external changes may occur**. Gradle provides directory models, task input/output APIs, and temporary directories so those decisions can be expressed directly in build configuration.
 
-## 1. Phân biệt các loại thư mục trong Gradle
+## 1. Distinguishing Directory Types in Gradle
 
-Một Gradle build có thể gồm một project hoặc nhiều project. Mỗi project có thư mục riêng, trong khi toàn bộ build có một thư mục gốc. Ngoài ra, từng project thường có thư mục dành cho kết quả build.
+A Gradle build may consist of a single project or multiple projects. Each project has its own directory, while the overall build has one root directory. In addition, each project typically has a directory reserved for build outputs.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| `settingsDir` | Thuộc tính của `Settings` trong settings script, chỉ thư mục chứa settings file của build. |
-| `rootDir` | Thư mục gốc của Gradle build. |
-| `projectDir` | Thư mục của project hiện tại; trong multi-project build, mỗi subproject có thể có một thư mục riêng. |
-| `layout.projectDirectory` | `Directory` provider đại diện cho thư mục của project hiện tại. |
-| `layout.buildDirectory` | `DirectoryProperty` đại diện cho thư mục chứa đầu ra build của project. |
-| `temporaryDir` của task | Thư mục tạm dành cho task cụ thể. |
+| `settingsDir` | Property on `Settings` in the settings script, pointing to the directory containing the build's settings file. |
+| `rootDir` | Root directory of the Gradle build. |
+| `projectDir` | Directory of the current project; in a multi-project build, each subproject can have its own directory. |
+| `layout.projectDirectory` | `Directory` provider representing the current project's directory. |
+| `layout.buildDirectory` | `DirectoryProperty` representing the directory holding the project's build outputs. |
+| `temporaryDir` of a task | Temporary directory dedicated to a specific task. |
 
-Ví dụ một build nhiều project:
+Example of a multi-project build:
 
 ```text
 workspace/
@@ -31,18 +31,18 @@ workspace/
     └── src/
 ```
 
-Ở cấu trúc này, `rootDir` trỏ đến `workspace/`; `projectDir` của project `app` trỏ đến `workspace/app/`; `projectDir` của project `shared` trỏ đến `workspace/shared/`. Không nên mặc định mọi task trong build đều làm việc từ cùng một thư mục project.
+In this structure, `rootDir` points to `workspace/`; `projectDir` for `app` points to `workspace/app/`; `projectDir` for `shared` points to `workspace/shared/`. Never assume every task in a build operates from the same project directory.
 
-### 1.1. Tạo đường dẫn từ project directory
+### 1.1. Resolving Paths from the Project Directory
 
-Trong build script, có thể dùng `layout.projectDirectory` để mô tả vị trí file thuộc project:
+In build scripts, you can use `layout.projectDirectory` to describe project-relative file locations:
 
 ```groovy
 def sourceFile = layout.projectDirectory.file('src/data/input.json')
 def configFile = layout.projectDirectory.file('config/tool.properties')
 ```
 
-`layout.projectDirectory.file(...)` trả về một `RegularFile` mô tả vị trí file; việc lấy đối tượng `File` không đọc nội dung file. Nội dung chỉ được đọc khi task thực hiện thao tác đọc:
+`layout.projectDirectory.file(...)` returns a `RegularFile` describing the file's location; obtaining the `File` reference does not read file contents. Contents are only read when a task performs a read operation:
 
 ```groovy
 tasks.register('inspectInput') {
@@ -56,20 +56,20 @@ tasks.register('inspectInput') {
 }
 ```
 
-Với API `Project.file('relative/path')`, đường dẫn tương đối cũng được phân giải từ `projectDir` của project đang cấu hình. Nếu cần tham chiếu file thuộc root project từ một subproject, hãy thể hiện rõ ý định bằng `rootProject.layout.projectDirectory.file(...).asFile` hoặc `rootProject.file(...)`.
+With the `Project.file('relative/path')` API, relative paths are likewise resolved against the `projectDir` of the project being configured. When referencing a root-project file from a subproject, state your intent explicitly via `rootProject.layout.projectDirectory.file(...).asFile` or `rootProject.file(...)`.
 
-Không nên ghép chuỗi đường dẫn dựa trên giả định về thư mục hiện hành của terminal. Cùng một lệnh `./gradlew` có thể được gọi từ nhiều vị trí khác nhau, trong khi Gradle project directory vẫn được xác định bởi cấu trúc build. Dùng `layout.projectDirectory`, `rootProject` và `layout.buildDirectory` giúp đường dẫn ổn định hơn.
+Avoid concatenating path strings based on assumptions about the terminal's current working directory. The same `./gradlew` command can be invoked from various locations, while the Gradle project directory remains anchored by the build layout. Using `layout.projectDirectory`, `rootProject`, and `layout.buildDirectory` keeps paths stable.
 
-### 1.2. Đặt đầu ra vào build directory
+### 1.2. Placing Outputs in the Build Directory
 
-File được tạo ra bởi build nên thường nằm trong `build/` của project tương ứng. Dùng `layout.buildDirectory` để tạo provider cho đầu ra:
+Files generated by the build should normally live inside the corresponding project's `build/` directory. Use `layout.buildDirectory` to create output providers:
 
 ```groovy
 def generatedFile = layout.buildDirectory.file('generated/reports/summary.json')
 def generatedDirectory = layout.buildDirectory.dir('generated/classes')
 ```
 
-Ví dụ trên mô tả hai vị trí:
+The example above describes two locations:
 
 ```text
 <projectDir>/build/
@@ -79,19 +79,19 @@ Ví dụ trên mô tả hai vị trí:
     └── classes/
 ```
 
-Gradle có thể được cấu hình để đổi build directory. Vì vậy, nên lấy đường dẫn qua `layout.buildDirectory` thay vì tự ghép chuỗi `projectDir + '/build'`. Đầu ra đặt trong build directory cũng dễ được quản lý bởi task `clean` của project.
+Gradle can be configured to relocate the build directory. Therefore, derive paths via `layout.buildDirectory` rather than concatenating `projectDir + '/build'`. Outputs placed in the build directory are also easily managed by the project's `clean` task.
 
-Nếu một task tạo file dùng làm đầu vào cho task khác, hãy khai báo quan hệ đó qua provider và task dependency phù hợp. Không nên dựa vào việc task tình cờ chạy trước vì thứ tự trong terminal hoặc vì file đã tồn tại từ lần build cũ.
+If one task creates a file used as input by another task, declare that relationship via appropriate providers and task dependencies. Do not rely on one task happening to run first due to terminal invocation order or because a file lingered from a previous build.
 
-## 2. Thư mục làm việc của tiến trình
+## 2. Process Working Directories
 
-Thư mục làm việc (working directory) là thư mục hiện hành mà một tiến trình sử dụng khi xử lý đường dẫn tương đối. Nó ảnh hưởng đến lệnh đọc file như `./config.json`, nơi chương trình ghi log tương đối, cách công cụ tìm cấu hình mặc định và một số lệnh phụ thuộc vào vị trí repository.
+A **working directory** is the current directory a process uses when resolving relative paths. It affects file reads such as `./config.json`, where a program writes relative logs, how tools locate default configuration, and certain commands tied to repository location.
 
-Cần phân biệt thư mục của Gradle project với working directory của chương trình do task khởi chạy. Một task `Exec` hoặc `JavaExec` có thể gọi chương trình bên ngoài; chương trình đó có working directory do task cấu hình. Không nên suy luận working directory chỉ từ nơi người dùng mở terminal hoặc từ vị trí file build script.
+Distinguish between a Gradle project's directory and the working directory of a program launched by a task. An `Exec` or `JavaExec` task can invoke an external program; that program has a working directory configured by the task. Never infer the working directory merely from where the user opened their terminal or where the build script lives.
 
-### 2.1. Chỉ định working directory cho `Exec`
+### 2.1. Specifying the Working Directory for `Exec`
 
-Task `Exec` chạy một tiến trình hệ điều hành. Có thể chỉ định rõ thư mục làm việc:
+An `Exec` task runs an operating system process. You can explicitly set its working directory:
 
 ```groovy
 tasks.register('showRepositoryStatus', Exec) {
@@ -100,13 +100,13 @@ tasks.register('showRepositoryStatus', Exec) {
 }
 ```
 
-Trong ví dụ, lệnh Git chạy từ thư mục project hiện tại. Nếu project là một subproject nhưng lệnh cần chạy tại root repository, hãy đặt `workingDir` thành `rootProject.layout.projectDirectory.asFile`.
+In this example, the Git command executes from the current project directory. If the project is a subproject yet the command must run at the repository root, set `workingDir` to `rootProject.layout.projectDirectory.asFile`.
 
-Đường dẫn đầu vào và đầu ra của chương trình ngoài cũng cần được xác định rõ. Nếu truyền đường dẫn tương đối qua `commandLine`, chương trình thường diễn giải chúng theo working directory của tiến trình. Khi có thể, truyền đường dẫn tuyệt đối được lấy từ Gradle layout provider để giảm sự phụ thuộc vào thư mục hiện hành.
+Input and output paths passed to external programs must also be unambiguous. If relative paths are passed in `commandLine`, the program generally interprets them relative to the process working directory. Whenever possible, pass absolute paths obtained from Gradle layout providers to reduce reliance on the current directory.
 
-### 2.2. Chỉ định working directory cho `JavaExec`
+### 2.2. Specifying the Working Directory for `JavaExec`
 
-`JavaExec` khởi chạy một lớp Java trong JVM riêng. Task cũng có thuộc tính `workingDir`:
+`JavaExec` launches a Java class in a separate JVM. The task also has a `workingDir` property:
 
 ```groovy
 tasks.register('runDataTool', JavaExec) {
@@ -117,23 +117,23 @@ tasks.register('runDataTool', JavaExec) {
 }
 ```
 
-Lớp `DataTool` nhận đường dẫn file đầu vào làm tham số. Việc đặt working directory tường minh giúp các đường dẫn tương đối mà chương trình sử dụng có ý nghĩa nhất quán.
+`DataTool` receives the input file path as an argument. Setting `workingDir` explicitly ensures that any relative paths the program uses have consistent meaning.
 
-Nếu chương trình Java được viết để chạy ở nhiều môi trường, nên truyền cấu hình hoặc đường dẫn cần thiết qua tham số, system properties hoặc biến môi trường thay vì để chương trình tự suy đoán vị trí file theo working directory.
+If a Java program is written to run across multiple environments, pass configuration or required paths via arguments, system properties, or environment variables rather than letting the program guess file locations relative to the working directory.
 
-### 2.3. Đừng nhầm working directory với classpath
+### 2.3. Do Not Confuse Working Directory with Classpath
 
-Classpath cho biết JVM tìm lớp và tài nguyên Java ở đâu. Working directory cho biết tiến trình phân giải các đường dẫn file tương đối từ đâu. Hai khái niệm độc lập.
+The **classpath** tells the JVM where to find Java classes and classpath resources. The **working directory** tells the process where to resolve relative filesystem paths from. The two concepts are independent.
 
-Ví dụ, một lớp có thể được nạp thành công từ `build/classes/java/main` nhưng khi mở `config/app.yml` bằng đường dẫn tương đối thì vẫn thất bại vì file cấu hình không nằm dưới working directory. Khi điều tra lỗi “file not found”, hãy kiểm tra cả classpath lẫn working directory và đường dẫn thực tế mà chương trình đang mở.
+For example, a class can load successfully from `build/classes/java/main` yet still fail when opening `config/app.yml` via a relative path because the configuration file does not sit under the working directory. When diagnosing "file not found" errors, inspect the classpath, the working directory, and the actual path the program attempts to open.
 
-## 3. Tệp tạm và thư mục tạm của task
+## 3. Temporary Files and Task Temporary Directories
 
-Tệp tạm chứa dữ liệu trung gian chỉ cần trong một giai đoạn xử lý, chẳng hạn file đã giải nén, nội dung chuyển đổi trước khi ghi kết quả cuối cùng, danh sách file trung gian hoặc dữ liệu trao đổi với một công cụ ngoài.
+Temporary files hold intermediate data needed only during one processing stage—such as extracted archives, converted content prior to writing the final output, intermediate file lists, or data exchanged with an external tool.
 
-Gradle cung cấp `temporaryDir` trên task. Mỗi task có một thư mục tạm riêng; theo cấu hình mặc định, thư mục này nằm dưới `build/tmp/` của project và có tên gắn với task. Có thể dùng nó để tránh việc nhiều task ghi đè lên cùng một file tạm.
+Gradle provides `temporaryDir` on each task. Every task gets its own dedicated temporary directory; by default, it resides under the project's `build/tmp/` named after the task. You can use it to prevent multiple tasks from overwriting the same temporary file.
 
-Ví dụ:
+Example:
 
 ```groovy
 tasks.register('prepareIntermediateData') {
@@ -148,13 +148,13 @@ tasks.register('prepareIntermediateData') {
 }
 ```
 
-`temporaryDir` là vị trí dành cho dữ liệu trung gian của task, không phải vị trí mặc định cho artifact cuối cùng. Nếu một task khác cần dùng kết quả lâu dài, hãy ghi kết quả vào một đường dẫn output được khai báo rõ ràng. Không nên bắt task khác đọc trực tiếp file tạm nội bộ nếu file đó không được mô hình hóa thành output của task tạo ra.
+`temporaryDir` is meant for a task's scratch data, not as the default home for final artifacts. If another task needs to consume a lasting result, write that result to a clearly declared output path. Avoid making other tasks read internal temporary files directly unless those files are modeled as outputs of the producing task.
 
-### 3.1. Tạo file tạm duy nhất
+### 3.1. Creating Unique Temporary Files
 
-Khi nhiều lần chạy hoặc nhiều task có thể hoạt động đồng thời, không nên dùng tên file tạm cố định trong một thư mục chung như `/tmp/output.tmp`. Hai tiến trình có thể ghi đè hoặc đọc nhầm dữ liệu của nhau.
+When multiple runs or multiple tasks may execute concurrently, never use a fixed temporary filename inside a shared directory like `/tmp/output.tmp`. Two processes could overwrite or misread each other's data.
 
-Java NIO cung cấp API tạo file và thư mục tạm có tên duy nhất:
+Java NIO provides APIs for creating uniquely named temporary files and directories:
 
 ```java
 import java.io.IOException;
@@ -169,53 +169,53 @@ public class TemporaryFiles {
 }
 ```
 
-Trong Gradle task, có thể truyền `temporaryDir.toPath()` làm thư mục đích. API tạo file tạm sẽ sinh tên không trùng với file đã tồn tại tại thời điểm tạo, giảm nguy cơ xung đột giữa các lần chạy.
+Inside a Gradle task, you can pass `temporaryDir.toPath()` as the target directory. The temporary file API generates a name that does not collide with existing files at creation time, reducing collision risk across concurrent runs.
 
-### 3.2. Dọn dẹp file tạm
+### 3.2. Cleaning Up Temporary Files
 
-Không nên giả định file tạm sẽ tự biến mất ngay sau khi task kết thúc. Task có thể chạy lại, bị dừng giữa chừng hoặc để lại dữ liệu cần kiểm tra. Hãy xác định rõ vòng đời file tạm và dọn dẹp trong `finally` khi file chỉ có ý nghĩa trong một lần thực thi.
+Do not assume temporary files vanish automatically right after a task finishes. A task might re-run, abort midway, or leave behind data requiring inspection. Clearly define temporary file lifecycles and clean up in a `finally` block when a file is only meaningful for a single execution.
 
-Ví dụ Java:
+Java example:
 
 ```java
 Path tempFile = Files.createTempFile("conversion-", ".tmp");
 try {
-    // Ghi và xử lý dữ liệu trung gian.
+    // Write and process intermediate data.
 } finally {
     Files.deleteIfExists(tempFile);
 }
 ```
 
-Nếu cần giữ file để chẩn đoán khi task thất bại, có thể chỉ xóa khi thành công hoặc cung cấp một tùy chọn debug có chủ đích. Khi đó cần ghi rõ nơi lưu, thời hạn giữ và cách xóa dữ liệu cũ để tránh thư mục tạm tăng vô hạn.
+If files must be kept for failure diagnosis, delete only on success or provide an explicit debug option. In that case, document where files are stored, retention duration, and how stale data is purged so temporary directories do not grow without bound.
 
-Task `clean` của Gradle thường xóa build directory của project, do đó các file trong `build/tmp/` và các đầu ra nằm trong build directory được dọn theo. File đặt trong thư mục tạm của hệ điều hành, thư mục người dùng hoặc vị trí bên ngoài build directory không tự động thuộc phạm vi đó. Muốn dọn chúng, task phải tự quản lý vòng đời hoặc dùng cơ chế cleanup riêng.
+Gradle's `clean` task normally deletes the project's build directory, so files inside `build/tmp/` and outputs inside the build directory are cleaned along with it. Files placed in the OS temp directory, user home directory, or locations outside the build directory do not automatically fall under that scope. To clean them, the task must manage its own lifecycle or use a dedicated cleanup mechanism.
 
-### 3.3. Dùng thư mục tạm của hệ điều hành khi phù hợp
+### 3.3. Using the OS Temporary Directory When Appropriate
 
-Java cung cấp `java.io.tmpdir` để lấy thư mục tạm do môi trường runtime cấu hình. Có thể dùng `Files.createTempFile` hoặc `Files.createTempDirectory` mà không chỉ định thư mục để hệ điều hành chọn vị trí.
+Java exposes `java.io.tmpdir` to obtain the temporary directory configured by the runtime environment. You can call `Files.createTempFile` or `Files.createTempDirectory` without specifying a parent directory to let the operating system choose the location.
 
 ```java
 Path tempDirectory = Files.createTempDirectory("my-tool-");
 ```
 
-Đây là lựa chọn phù hợp khi công cụ cần một vùng tạm độc lập với build directory hoặc cần tuân theo chính sách của môi trường. Tuy nhiên, phải tự quản lý việc xóa file và thư mục. Nếu dữ liệu trung gian chỉ phục vụ một Gradle task, `temporaryDir` thường giúp ownership và cleanup rõ ràng hơn.
+This is a suitable choice when a tool needs scratch space independent of the build directory or must follow environment policies. However, you must manage file and directory deletion yourself. If intermediate data serves only a single Gradle task, `temporaryDir` generally keeps ownership and cleanup clearer.
 
-## 4. Khai báo đầu vào và đầu ra của task
+## 4. Declaring Task Inputs and Outputs
 
-Gradle cần biết task phụ thuộc vào file, thư mục và giá trị nào để xác định khi nào task cần chạy lại. Task cũng cần công bố những file hoặc thư mục mà nó tạo ra. Các khai báo này là cơ sở cho incremental build, up-to-date checking và build cache.
+Gradle needs to know which files, directories, and values a task depends on to decide when the task must re-run. The task must also advertise which files or directories it creates. These declarations form the basis for incremental builds, up-to-date checking, and the build cache.
 
-Trong task có thể khai báo:
+Inside a task, you can declare:
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| `inputs.file(...)` | Khai báo một file đầu vào. |
-| `inputs.files(...)` | Khai báo một tập file đầu vào. |
-| `inputs.dir(...)` | Khai báo một thư mục đầu vào. |
-| `inputs.property(...)` | Khai báo một giá trị ảnh hưởng đến kết quả task. |
-| `outputs.file(...)` | Khai báo file đầu ra. |
-| `outputs.dir(...)` | Khai báo thư mục đầu ra. |
+| `inputs.file(...)` | Declares a single input file. |
+| `inputs.files(...)` | Declares a collection of input files. |
+| `inputs.dir(...)` | Declares an input directory. |
+| `inputs.property(...)` | Declares a value affecting the task's outcome. |
+| `outputs.file(...)` | Declares an output file. |
+| `outputs.dir(...)` | Declares an output directory. |
 
-Ví dụ task chuyển đổi file dữ liệu:
+Example of a data-transformation task:
 
 ```groovy
 def sourceFile = layout.projectDirectory.file('src/data/input.txt')
@@ -235,13 +235,13 @@ tasks.register('normalizeData') {
 }
 ```
 
-Task khai báo file nguồn và file kết quả trước khi thực thi. Khi file nguồn thay đổi, Gradle có thể xác định đầu vào đã thay đổi và chạy lại task. Nếu đầu vào không đổi và đầu ra vẫn hợp lệ, task có thể được đánh dấu `UP-TO-DATE`.
+The task declares its source file and result file prior to execution. When the source file changes, Gradle detects the changed input and re-runs the task. If inputs are unchanged and outputs remain valid, the task can be marked `UP-TO-DATE`.
 
-### 4.1. Đầu vào phải bao gồm mọi yếu tố ảnh hưởng kết quả
+### 4.1. Inputs Must Include Every Factor Affecting the Outcome
 
-Nếu task đọc thêm một file cấu hình, sử dụng một tham số mode hoặc phụ thuộc vào một thư mục dữ liệu khác, các yếu tố đó cũng phải được khai báo. Nếu không, Gradle có thể không nhận ra kết quả đã lỗi thời.
+If a task also reads a configuration file, uses a mode parameter, or depends on another data directory, those factors must also be declared. Otherwise, Gradle may fail to recognize that the output is stale.
 
-Ví dụ khai báo thêm giá trị cấu hình:
+Example declaring an additional configuration value:
 
 ```groovy
 def mode = providers.gradleProperty('normalizeMode').orElse('standard')
@@ -253,50 +253,50 @@ tasks.register('normalizeData') {
 
     doLast {
         logger.lifecycle("Normalization mode: ${mode.get()}")
-        // Thực hiện chuyển đổi theo mode.
+        // Perform transformation according to mode.
     }
 }
 ```
 
-`Provider` giúp Gradle nhận giá trị theo cách lazy, tức là chỉ cần lấy giá trị khi task thực sự thực thi. Khi một property ảnh hưởng đến đầu ra, hãy đưa nó vào tập input. Nếu task còn đọc biến môi trường, file bên ngoài hoặc thông tin phiên bản công cụ, cần cân nhắc cách mô hình hóa chúng để thay đổi có thể làm mất hiệu lực kết quả cũ.
+`Provider` lets Gradle obtain values lazily—meaning the value only needs to be resolved when the task actually executes. Whenever a property affects output, include it in the input set. If the task also reads environment variables, external files, or tool versions, consider how to model them so changes invalidate stale results.
 
-Không nên đưa bí mật như mật khẩu hoặc access token vào log. Với tác vụ phụ thuộc credential, cần quản lý bí mật qua môi trường hoặc secret store phù hợp và đánh giá riêng khả năng cache. Tránh ghi credential vào file đầu ra hoặc thư mục tạm tồn tại lâu.
+Do not print secrets such as passwords or access tokens to logs. For credential-dependent tasks, manage secrets via the environment or an appropriate secret store and evaluate caching separately. Avoid writing credentials to output files or persistent temporary directories.
 
-### 4.2. Đầu ra phải là sản phẩm ổn định của task
+### 4.2. Outputs Must Be Stable Products of the Task
 
-Đầu ra cần được ghi vào vị trí xác định, có quan hệ rõ với task và có thể tái tạo từ các input đã khai báo. Không nên ghi artifact vào một thư mục tùy ý trên máy người dùng rồi mong Gradle tự theo dõi.
+Outputs should be written to a deterministic location, clearly tied to the task, and reproducible from declared inputs. Do not write artifacts to an arbitrary directory on a user's machine and expect Gradle to track them automatically.
 
-Nếu task tạo nhiều file cùng thuộc một sản phẩm, có thể khai báo `outputs.dir(...)`. Nếu chỉ tạo một file kết quả, dùng `outputs.file(...)`. Nếu file output cần được task khác sử dụng, hãy nối provider output với input của task tiếp theo để Gradle hiểu quan hệ phụ thuộc.
+If a task creates multiple files belonging to one product, declare `outputs.dir(...)`. If it creates a single output file, use `outputs.file(...)`. If an output file is consumed by another task, wire the output provider into the downstream task's input so Gradle understands the dependency relationship.
 
-Không khai báo một output giả chỉ để task có vẻ up-to-date. Output phải là dữ liệu thực sự do task sở hữu. Một task ghi dữ liệu ra database hoặc gửi request đến dịch vụ ngoài không thể được mô tả đầy đủ chỉ bằng một file đánh dấu rỗng.
+Never declare a fake output merely to make a task appear up-to-date. An output must be genuine data owned by the task. A task that writes to a database or sends requests to an external service cannot be faithfully modeled solely with an empty marker file.
 
-## 5. Tác dụng phụ của tác vụ là gì?
+## 5. What Are Task Side Effects?
 
-Tác dụng phụ (side effect) là thay đổi mà task gây ra ngoài việc tính toán một giá trị nội bộ. Các ví dụ thường gặp:
+A **side effect** is any change a task causes beyond computing an internal value. Common examples:
 
-- Tạo, sửa hoặc xóa file trên hệ thống file.
-- Gọi chương trình bên ngoài hoặc thực hiện lệnh shell.
-- Khởi động hoặc dừng service, container hay tiến trình nền.
-- Ghi dữ liệu vào database, message broker hoặc object storage.
-- Gửi HTTP request, upload artifact hoặc triển khai ứng dụng.
-- Thay đổi trạng thái của tài nguyên dùng chung trong môi trường build.
+- Creating, modifying, or deleting files on the filesystem.
+- Invoking external programs or running shell commands.
+- Starting or stopping services, containers, or background processes.
+- Writing data to databases, message brokers, or object storage.
+- Sending HTTP requests, uploading artifacts, or deploying applications.
+- Mutating the state of shared resources in the build environment.
 
-Không phải tác dụng phụ nào cũng xấu. Build thường cần tạo file, chạy compiler và đóng gói artifact. Vấn đề xuất hiện khi side effect không được thể hiện rõ trong task, xảy ra ngoài phạm vi lệnh người dùng yêu cầu hoặc khiến build không thể chạy lặp lại một cách an toàn.
+Not all side effects are bad. Builds naturally need to write files, run compilers, and package artifacts. Problems arise when side effects are hidden from the task model, execute outside the scope of what the user requested, or prevent the build from running safely on repeat invocations.
 
-### 5.1. Chỉ thực hiện side effect trong task action
+### 5.1. Perform Side Effects Only Inside Task Actions
 
-Gradle có giai đoạn cấu hình và giai đoạn thực thi task. Trong giai đoạn cấu hình, build script và plugin được đánh giá để tạo task graph. Trong giai đoạn thực thi, Gradle chạy action của những task cần thiết.
+Gradle has a configuration phase and a task execution phase. During configuration, build scripts and plugins are evaluated to construct the task graph. During execution, Gradle runs the actions of required tasks.
 
-Không nên ghi file, gọi mạng hoặc chạy chương trình bên ngoài ngay trong phần cấu hình của build script. Nếu làm vậy, side effect có thể xảy ra ngay cả khi task tương ứng không được yêu cầu, hoặc lặp lại trong quá trình cấu hình nhiều project.
+Never write files, make network calls, or run external processes directly in the configuration block of a build script. Doing so causes side effects even when the corresponding task was not requested, or repeats them across multi-project configuration.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ```groovy
-// Side effect xảy ra ngay khi build script được cấu hình.
+// Side effect happens immediately when the build script is configured.
 file('build/generated.txt').text = 'generated'
 ```
 
-Hãy chuyển thao tác vào task action:
+Move the operation into a task action:
 
 ```groovy
 tasks.register('generateText') {
@@ -311,13 +311,13 @@ tasks.register('generateText') {
 }
 ```
 
-Khi đó thao tác ghi file chỉ được thực hiện nếu task `generateText` nằm trong task graph và cần thực thi. Đây cũng là cách tổ chức phù hợp hơn với configuration cache và các cơ chế tối ưu build của Gradle.
+Now the file write occurs only if `generateText` is in the task graph and needs to execute. This structure also aligns better with the configuration cache and Gradle's build optimizations.
 
-### 5.2. Tách xử lý dữ liệu khỏi thao tác bên ngoài
+### 5.2. Separate Data Processing from External Operations
 
-Một task vừa chuyển đổi dữ liệu, vừa upload kết quả, vừa cập nhật trạng thái dịch vụ sẽ khó kiểm soát. Nếu upload thất bại sau khi file đã được tạo, lần chạy tiếp theo có thể lặp lại toàn bộ công việc và tạo trạng thái không nhất quán.
+A single task that transforms data, uploads the result, and updates external service state is hard to control. If the upload fails after the file is written, the next run may repeat all the work and leave inconsistent state.
 
-Nên chia thành các task có trách nhiệm rõ:
+Split into tasks with clear responsibilities:
 
 ```mermaid
 flowchart TD
@@ -327,57 +327,57 @@ flowchart TD
     D --> E[External system updated]
 ```
 
-- `generateArtifact` xử lý input và tạo artifact trong build directory. Đây thường là tác vụ có thể theo dõi input/output và có thể phù hợp với cache nếu thực sự xác định được toàn bộ input.
-- `verifyArtifact` kiểm tra artifact đã tạo, ví dụ cấu trúc, checksum hoặc định dạng.
-- `publishArtifact` thực hiện upload hoặc thay đổi hệ thống ngoài. Đây là side effect cần được gọi có chủ đích và có quy tắc retry/idempotency riêng.
+- `generateArtifact` processes inputs and produces the artifact in the build directory. This is normally trackable via inputs/outputs and eligible for caching if all inputs are genuinely deterministic.
+- `verifyArtifact` validates the generated artifact—for instance, structure, checksums, or format.
+- `publishArtifact` performs the upload or mutates external systems. This is a side effect that should be invoked deliberately with its own retry and idempotency rules.
 
-Việc tách task giúp có thể chạy lại bước tạo artifact mà không nhất thiết upload lại, hoặc điều tra artifact trước khi thực hiện thao tác xuất bản.
+Separating tasks lets you re-run artifact creation without necessarily re-uploading, or inspect the artifact prior to publishing.
 
-### 5.3. Side effect cần có tính idempotent khi có thể
+### 5.3. Make Side Effects Idempotent Whenever Possible
 
-Một thao tác idempotent có thể được thực hiện lặp lại mà không làm trạng thái cuối khác đi ngoài kết quả mong muốn. Ví dụ, ghi đè một file được tạo hoàn toàn từ input xác định thường dễ lặp lại hơn thao tác nối thêm nội dung vào cuối file ở mỗi lần chạy.
+An **idempotent** operation can be repeated without altering the final state beyond the intended result. For instance, overwriting a file generated entirely from deterministic inputs is much safer to repeat than appending lines to the end of a file on every run.
 
-Với thao tác ngoài như tạo tài nguyên cloud, gửi dữ liệu hoặc upload artifact, cần thiết kế khóa định danh, kiểm tra trạng thái hiện tại hoặc API upsert nếu hệ thống hỗ trợ. Nếu request bị timeout sau khi dịch vụ đã xử lý, client có thể không biết thao tác đã thành công hay chưa; retry mù có thể tạo bản ghi hoặc tài nguyên trùng lặp.
+For external operations such as provisioning cloud resources, sending payloads, or uploading artifacts, design identifier keys, check current state, or use upsert APIs if supported. If a request times out after the service processed it, the client may not know whether it succeeded; blind retries can create duplicate records or resources.
 
-Khi không thể làm thao tác idempotent, cần xác định rõ cơ chế kiểm tra trước/sau, xử lý lỗi một phần và cách phục hồi. Không nên coi việc chạy lại Gradle task luôn an toàn đối với side effect bên ngoài.
+When an operation cannot be made idempotent, explicitly define pre/post-checks, partial-failure handling, and recovery procedures. Never assume re-running a Gradle task is always safe for external side effects.
 
-## 6. Side effect và up-to-date checking/build cache
+## 6. Side Effects, Up-to-Date Checking, and the Build Cache
 
-Gradle quyết định một task có cần chạy hay không dựa trên trạng thái task, input và output đã khai báo. Nếu task có output được khai báo và input/output không thay đổi, task có thể được đánh dấu `UP-TO-DATE`. Nếu task đủ điều kiện cache và có kết quả phù hợp, Gradle có thể khôi phục output từ build cache.
+Gradle decides whether a task needs to run based on task state and declared inputs and outputs. If a task has declared outputs and inputs/outputs have not changed, the task can be marked `UP-TO-DATE`. If the task is eligible for caching and a match exists, Gradle can restore outputs from the build cache.
 
-Điều này rất hữu ích với tác vụ tạo artifact thuần túy. Tuy nhiên, nó có thể gây lỗi nếu task có side effect ngoài mà Gradle không thể quan sát.
+This is great for pure artifact-producing tasks. However, it can cause bugs if a task has external side effects that Gradle cannot observe.
 
-Ví dụ, task upload artifact có thể được cấu hình với một file output đánh dấu. Lần đầu task upload thành công và tạo file đánh dấu. Lần sau Gradle thấy output còn nguyên và bỏ qua task. Dịch vụ đích có thể đã bị xóa artifact, credential có thể đã thay đổi hoặc người dùng muốn publish lại, nhưng Gradle không biết vì những trạng thái đó không nằm trong input/output đã khai báo.
+For instance, an artifact-upload task might be configured with a marker output file. On the first run, the upload succeeds and writes the marker file. On the next run, Gradle sees the marker file intact and skips the task. The remote service might have deleted the artifact, credentials might have rotated, or the user might want to re-publish—yet Gradle has no idea because those states are not in the declared inputs/outputs.
 
-Với tác vụ tương tác hệ thống ngoài:
+For tasks interacting with external systems:
 
-- Không đánh dấu task là cacheable nếu khôi phục output không tái tạo được side effect cần thiết.
-- Không dùng file đánh dấu giả làm bằng chứng duy nhất rằng trạng thái dịch vụ ngoài vẫn đúng.
-- Nếu task phải luôn thực hiện, có thể không khai báo output up-to-date giả; với task có output thực sự nhưng cần chạy mỗi lần, cần cấu hình điều kiện up-to-date phù hợp, chẳng hạn `outputs.upToDateWhen { false }`.
-- Thiết kế thao tác kiểm tra trạng thái đích, retry và idempotency theo khả năng của hệ thống ngoài.
-- Ghi log kết quả và định danh thao tác đủ để điều tra, nhưng không ghi secret.
+- Do not mark a task cacheable if restoring outputs fails to reproduce the necessary side effect.
+- Do not use a fake marker file as the sole proof that external service state remains valid.
+- If a task must always execute, omit fake up-to-date marker outputs; for tasks with real outputs that still must run every time, configure an appropriate up-to-date condition such as `outputs.upToDateWhen { false }`.
+- Design target state checks, retries, and idempotency tailored to the external system's capabilities.
+- Log results and operation IDs sufficiently for investigation, without logging secrets.
 
-Task không có output được khai báo thường không được Gradle coi là up-to-date dựa trên output, nên action sẽ được thực thi khi task được yêu cầu. Dù vậy, vẫn phải xem xét task có bị disable, bị loại khỏi task graph hoặc bị bỏ qua do điều kiện khác hay không.
+Tasks without declared outputs are normally not considered up-to-date by Gradle based on outputs, so their actions run whenever requested. Even then, verify that the task is not disabled, excluded from the task graph, or skipped due to other conditions.
 
-## 7. Quản lý file an toàn và khả năng chạy song song
+## 7. Safe File Management and Parallel Execution
 
-Các task có thể chạy song song nếu Gradle xác định được quan hệ phụ thuộc và build bật khả năng song song. Nếu hai task cùng ghi vào một file tạm hoặc cùng sửa một thư mục mà không có quan hệ điều phối, kết quả có thể bị hỏng hoặc phụ thuộc vào thứ tự thực thi.
+Tasks can run in parallel if Gradle determines their dependency graph allows it and parallel execution is enabled. If two tasks write to the same temporary file or mutate the same directory without coordination, results can be corrupted or depend on execution order.
 
-Một số nguyên tắc giúp tránh xung đột:
+Principles to avoid conflicts:
 
-- Mỗi task dùng `temporaryDir` riêng thay vì một tên file tạm dùng chung.
-- Mỗi task ghi vào output riêng, hoặc có quan hệ phụ thuộc rõ nếu cần chia sẻ output.
-- Không để nhiều task cùng sửa một file cấu hình hoặc manifest.
-- Tạo thư mục cha trước khi ghi file và xử lý lỗi quyền truy cập.
-- Đóng stream, file handle và process sau khi sử dụng.
-- Dọn dẹp dữ liệu trung gian trong `finally` hoặc cơ chế cleanup tương ứng.
-- Tránh để task đọc một file đang được task khác ghi mà không có dependency.
+- Give each task its own `temporaryDir` rather than a shared temporary filename.
+- Have each task write to its own output, or declare explicit dependencies if an output is shared downstream.
+- Never allow multiple tasks to edit the same configuration file or manifest concurrently.
+- Create parent directories before writing files and handle permission errors properly.
+- Close streams, file handles, and processes after use.
+- Clean up intermediate data in `finally` blocks or equivalent cleanup hooks.
+- Avoid having one task read a file while another task is writing it without a task dependency.
 
-Nếu cần cập nhật một file quan trọng, có thể ghi dữ liệu hoàn chỉnh vào file tạm rồi thay thế file đích sau khi ghi thành công. Cách này giảm khả năng để lại file đích ở trạng thái nửa chừng khi thao tác ghi bị lỗi. Việc thay thế nguyên tử còn phụ thuộc hệ thống file và vị trí file; không nên giả định mọi filesystem đều hỗ trợ mọi tùy chọn atomic move.
+When updating an important file, write the complete contents to a temporary file first and replace the target file once writing succeeds. This reduces the chance of leaving a half-written target file if a write fails. Atomic replacement also depends on the filesystem and file location; do not assume every filesystem supports all atomic move options.
 
-## 8. Ví dụ tổng hợp: tạo artifact qua file tạm
+## 8. Comprehensive Example: Producing an Artifact via a Temporary File
 
-Ví dụ sau minh họa một task có input, output và thư mục tạm riêng. Task đọc dữ liệu nguồn, chuẩn hóa nội dung vào file tạm rồi chuyển file tạm thành output cuối cùng.
+The following example illustrates a task with explicit inputs, outputs, and its own temporary directory. The task reads source data, normalizes content into a temporary file, and moves the temporary file to the final output.
 
 ```groovy
 def sourceFile = layout.projectDirectory.file('src/data/input.txt')
@@ -415,55 +415,55 @@ tasks.register('generateNormalizedData') {
 }
 ```
 
-Các điểm đáng chú ý:
+Key highlights:
 
-1. `sourceFile` lấy từ project directory nên không phụ thuộc thư mục terminal hiện tại.
-2. `resultFile` nằm dưới build directory và được khai báo là output của task.
-3. `temporaryDir` dành riêng cho task nên file trung gian ít có nguy cơ xung đột với task khác.
-4. File tạm chỉ được chuyển thành output sau khi đã ghi xong.
-5. Khối `finally` xóa file tạm kể cả khi quá trình chuyển đổi gặp lỗi.
-6. Gradle có thể so sánh input/output để quyết định task có cần chạy lại hay không.
+1. `sourceFile` comes from `layout.projectDirectory`, so it does not depend on the terminal's current directory.
+2. `resultFile` sits under the build directory and is declared as a task output.
+3. `temporaryDir` is dedicated to this task, minimizing collision risks with other tasks.
+4. The temporary file is moved to the final output only after writing completes.
+5. The `finally` block deletes the temporary file even if transformation fails.
+6. Gradle can compare inputs and outputs to decide whether the task needs to re-run.
 
-Đây là ví dụ minh họa cho file transformation. Nếu task gọi dịch vụ ngoài hoặc upload kết quả, nên tách side effect đó thành task khác và không coi file output cục bộ là bằng chứng đầy đủ cho trạng thái của dịch vụ đích.
+This example illustrates file transformation. If a task calls an external service or uploads results, extract that side effect into a separate task and do not treat a local output file as sufficient proof of the remote service's state.
 
-## 9. Điều tra lỗi liên quan đến đường dẫn và tác dụng phụ
+## 9. Investigating Errors Related to Paths and Side Effects
 
-Khi task báo không tìm thấy file, ghi sai vị trí hoặc tạo output không như mong đợi, hãy kiểm tra theo từng lớp:
+When a task reports a missing file, writes to the wrong location, or produces unexpected outputs, inspect layer by layer:
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| File tương đối không được tìm thấy | Đường dẫn được phân giải từ project directory hoặc working directory khác với dự kiến. | In đường dẫn tuyệt đối; kiểm tra `projectDir`, `rootDir` và `workingDir`. |
-| Chạy được trên máy cá nhân nhưng lỗi trên CI | Đường dẫn tuyệt đối, chữ hoa/thường, quyền hoặc cấu trúc thư mục khác nhau. | Dùng layout provider, kiểm tra quyền và tránh hard-code path theo máy. |
-| Task không chạy lại sau khi input thay đổi | Input chưa được khai báo hoặc task đọc dữ liệu ngoài tập input. | Khai báo đầy đủ file, thư mục và property ảnh hưởng đầu ra. |
-| Output cũ vẫn còn sau khi thay đổi cấu hình | Output/input chưa mô hình hóa đúng hoặc task ghi ra vị trí khác với output đã khai báo. | Kiểm tra output path và task action; không dựa vào file cũ. |
-| File tạm bị ghi đè hoặc nội dung lẫn nhau | Nhiều task/process dùng chung tên file hoặc thư mục tạm. | Dùng `temporaryDir` và tên file duy nhất. |
-| Build bị thay đổi dù task không được yêu cầu | Side effect xảy ra trong giai đoạn cấu hình. | Chuyển thao tác vào task action. |
-| Publish không chạy dù task được gọi | Task bị `UP-TO-DATE` hoặc output đánh dấu không phản ánh trạng thái đích. | Xem task outcome và thiết kế lại điều kiện up-to-date/cache. |
-| Chạy song song gây lỗi ngẫu nhiên | Nhiều task cùng đọc/ghi tài nguyên dùng chung mà thiếu dependency. | Tách output hoặc khai báo quan hệ phụ thuộc rõ ràng. |
-| File tạm còn lại sau build | File nằm ngoài build directory hoặc task không có cleanup. | Kiểm tra `temporaryDir`, `java.io.tmpdir` và cơ chế cleanup. |
+| Relative file not found | Path resolved against a different project directory or working directory than expected. | Print absolute path; check `projectDir`, `rootDir`, and `workingDir`. |
+| Works locally but fails on CI | Differences in absolute paths, case sensitivity, permissions, or directory structure. | Use layout providers, check permissions, and avoid machine-specific hardcoded paths. |
+| Task does not re-run after input changes | Input was undeclared or task reads data outside declared inputs. | Declare all files, directories, and properties affecting outputs. |
+| Stale output persists after config changes | Outputs/inputs modeled improperly or task writes elsewhere than declared output. | Inspect output path and task action; do not rely on leftover files. |
+| Temporary files overwritten or contents mixed | Multiple tasks/processes share a temporary filename or directory. | Use `temporaryDir` and unique filenames. |
+| Build mutates state even when task not requested | Side effect executes during the configuration phase. | Move the operation into a task action. |
+| Publish does not run even when task is invoked | Task marked `UP-TO-DATE` or marker output does not reflect target state. | Check task outcome and redesign up-to-date/cache conditions. |
+| Random failures under parallel execution | Multiple tasks read/write shared resources without a dependency. | Separate outputs or declare explicit task dependencies. |
+| Temporary files left behind after build | Files live outside the build directory or task lacks cleanup. | Check `temporaryDir`, `java.io.tmpdir`, and cleanup logic. |
 
-Để quan sát task graph và trạng thái task, có thể dùng:
+To observe the task graph and task states, use:
 
 ```bash
 ./gradlew generateNormalizedData --info
 ./gradlew generateNormalizedData --dry-run
 ```
 
-`--info` cung cấp thêm log về quá trình thực thi. `--dry-run` cho biết các task dự kiến nằm trong task graph mà không thực hiện action của chúng; vì vậy nó hữu ích để xem phạm vi công việc, nhưng không xác minh file có được tạo đúng hay side effect có thành công hay không.
+`--info` provides extra execution logs. `--dry-run` shows which tasks are planned in the task graph without executing their actions; it is useful for inspecting scope, though it does not verify that files are generated properly or side effects succeed.
 
-Khi cần xác minh vị trí file, hãy in đường dẫn tuyệt đối trong log và kiểm tra file ở chính đường dẫn đó. Không nên chỉ kiểm tra một file cùng tên ở thư mục hiện hành vì có thể đang xem nhầm artifact từ lần chạy cũ.
+When verifying file locations, print the absolute path in logs and inspect the file at that exact path. Do not simply check a same-named file in the current directory, as you might accidentally inspect a stale artifact from a prior run.
 
-## 10. Nguyên tắc thiết kế task có trách nhiệm rõ ràng
+## 10. Principles for Designing Well-Scoped Tasks
 
-- **Đường dẫn có nguồn gốc:** dùng `layout.projectDirectory`, `rootProject` và `layout.buildDirectory` để thể hiện file thuộc project nào.
-- **Working directory tường minh:** đặt `workingDir` cho `Exec` và `JavaExec` khi lệnh phụ thuộc vào file tương đối.
-- **Temporary file có ownership:** dùng `temporaryDir` hoặc API tạo file tạm duy nhất; tránh tên file chung giữa các task.
-- **Cleanup xác định:** xóa file tạm trong `finally` khi không cần giữ để debug; không dựa vào việc hệ điều hành tự dọn.
-- **Input/output đầy đủ:** khai báo mọi dữ liệu ảnh hưởng kết quả và mọi artifact do task tạo ra.
-- **Side effect đúng thời điểm:** chỉ thực hiện thao tác thay đổi trạng thái trong task action, không chạy trong giai đoạn cấu hình.
-- **Tách xử lý và publish:** giữ tác vụ tạo artifact có thể tái lập riêng khỏi thao tác tương tác hệ thống ngoài.
-- **Cache đúng bản chất:** chỉ cache task khi output có thể được tái tạo đầy đủ từ input đã khai báo; không cache side effect không thể phát lại.
-- **An toàn khi chạy song song:** tránh chia sẻ file ghi và trạng thái mutable nếu không có dependency hoặc cơ chế đồng bộ.
-- **Khả năng phục hồi:** thiết kế thao tác ngoài có idempotency, retry và log phù hợp.
+- **Anchored paths:** use `layout.projectDirectory`, `rootProject`, and `layout.buildDirectory` to express which project owns each file.
+- **Explicit working directories:** set `workingDir` on `Exec` and `JavaExec` when commands depend on relative files.
+- **Owned temporary files:** use `temporaryDir` or unique temp-file APIs; avoid shared filenames across tasks.
+- **Deterministic cleanup:** delete temporary files in `finally` when not retained for debugging; do not rely on OS cleanup.
+- **Complete inputs/outputs:** declare all data affecting results and all artifacts generated by the task.
+- **Well-timed side effects:** execute state-changing operations only inside task actions, never during configuration.
+- **Separate processing from publishing:** keep reproducible artifact generation separate from external system interactions.
+- **Honest caching:** cache a task only when outputs can be fully reproduced from declared inputs; never cache un-replayable side effects.
+- **Parallel safety:** avoid shared writes and mutable state without dependencies or synchronization.
+- **Resilience:** design external operations with idempotency, retries, and appropriate logging.
 
-Thư mục làm việc xác định cách tiến trình diễn giải đường dẫn tương đối; thư mục tạm cung cấp nơi chứa dữ liệu trung gian; khai báo input/output giúp Gradle hiểu task phụ thuộc vào gì và tạo ra gì; còn quản lý side effect bảo đảm thao tác thay đổi trạng thái diễn ra đúng lúc và có thể điều tra. Khi bốn phần này được thiết kế rõ ràng, task dễ chạy ổn định trên máy cá nhân, CI và trong một build có nhiều project hoặc nhiều task song song.
+The working directory governs how a process resolves relative paths; the temporary directory provides space for intermediate data; input/output declarations tell Gradle what a task depends on and creates; and side-effect management ensures state changes happen at the right time and remain traceable. When these four aspects are clearly designed, tasks run reliably locally, on CI, and inside multi-project or parallel builds.

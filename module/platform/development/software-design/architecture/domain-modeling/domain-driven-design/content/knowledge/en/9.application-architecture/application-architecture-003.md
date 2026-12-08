@@ -1,41 +1,41 @@
-# Kiến trúc lục giác: cổng, bộ chuyển đổi và ranh giới với hệ thống bên ngoài
+# Hexagonal Architecture: Ports, Adapters, and Boundaries with External Systems
 
-Một mô hình miền có thể được thiết kế rất rõ ràng nhưng vẫn nhanh chóng trở nên phụ thuộc vào framework web, cơ sở dữ liệu, message broker hoặc dịch vụ của nhà cung cấp nếu các công nghệ đó đi thẳng vào phần lõi. Khi giao diện thay đổi, nhóm phải sửa logic nghiệp vụ; khi đổi database, các quy tắc miền bị ảnh hưởng; khi kiểm thử, nhóm phải khởi động nhiều hệ thống bên ngoài chỉ để gọi một hành vi đơn giản.
+A domain model can be designed very clearly yet quickly become coupled to a web framework, database, message broker, or vendor service if those technologies penetrate directly into the core. When the UI changes, the team must modify business logic; when the database changes, domain rules are affected; when testing, the team must start multiple external systems just to invoke a simple behavior.
 
-**Kiến trúc lục giác (Hexagonal Architecture)**, còn được gọi là **Ports and Adapters (Cổng và Bộ chuyển đổi)**, là cách tổ chức ứng dụng để phần lõi giữ được tính độc lập trước các tác nhân và công nghệ bên ngoài. Phần lõi định nghĩa những cổng thể hiện cách nó nhận yêu cầu và những khả năng nó cần từ bên ngoài. Các bộ chuyển đổi ở ranh giới triển khai những cổng đó bằng giao thức và công nghệ cụ thể.
+**Hexagonal Architecture**, also known as **Ports and Adapters**, is a way of organizing an application so the core remains independent of external actors and technologies. The core defines ports representing how it receives requests and what capabilities it needs from outside. Adapters at the boundary implement those ports using specific protocols and technologies.
 
-Trong Domain-Driven Design (DDD), cách tổ chức này hỗ trợ bảo vệ domain model và ngôn ngữ của bounded context. Nó giúp nhóm thay đổi cách giao tiếp, lưu trữ hoặc tích hợp mà không phải viết lại các quy tắc nghiệp vụ cốt lõi. Bài học này trình bày ý tưởng, cấu phần, luồng phụ thuộc, ví dụ Java, kiểm thử và những quyết định cần cân nhắc khi áp dụng.
+In Domain-Driven Design (DDD), this organization helps protect the domain model and the language of the bounded context. It enables the team to change communication, storage, or integration mechanisms without rewriting core business rules. This lesson presents the concept, components, dependency flow, Java examples, testing, and decisions to consider when applying it.
 
-## 1. Vấn đề kiến trúc lục giác giải quyết
+## 1. The Problem Hexagonal Architecture Solves
 
-Hãy hình dung một ứng dụng đặt hàng ban đầu được xây dựng với một framework web và một cơ sở dữ liệu quan hệ. Controller nhận HTTP request, kiểm tra dữ liệu, tính tổng tiền, kiểm tra tồn kho, lưu đơn và gọi cổng thanh toán. Theo thời gian, nhóm bổ sung giao diện quản trị, xử lý đơn qua message queue và tác vụ tự động hết hạn đơn hàng.
+Imagine an ordering application initially built with a web framework and a relational database. Controllers receive HTTP requests, validate data, calculate totals, check inventory, save orders, and call a payment gateway. Over time, the team adds an admin interface, order processing via a message queue, and a scheduled job to expire orders automatically.
 
-Nếu mọi đường đi đều gọi trực tiếp controller, ORM, SDK và API của nhà cung cấp, logic nghiệp vụ sẽ phân tán ở nhiều nơi. Một số vấn đề có thể xuất hiện:
+If every path directly calls controllers, ORMs, SDKs, and vendor APIs, business logic becomes scattered across many places. Several issues can arise:
 
-- Quy tắc xác nhận đơn bị lặp lại trong REST controller, consumer và tác vụ nền.
-- Entity miền kế thừa lớp của ORM hoặc mang annotation của framework persistence.
-- Domain service gọi trực tiếp HTTP client hoặc SDK thanh toán.
-- Muốn kiểm thử một quy tắc phải dựng database, message broker và dịch vụ bên ngoài.
-- Đổi giao thức từ REST sang message hoặc đổi nhà cung cấp buộc phải sửa phần lõi.
-- Một lỗi của framework hoặc hệ thống ngoài lan vào logic nghiệp vụ.
+- Order confirmation rules are duplicated across REST controllers, consumers, and background jobs.
+- Domain entities extend ORM classes or carry persistence framework annotations.
+- Domain services directly call HTTP clients or payment SDKs.
+- Testing a single rule requires standing up a database, message broker, and external services.
+- Changing protocols from REST to messaging or switching vendors forces changes to the core.
+- A bug in a framework or external system leaks into business logic.
 
-Vấn đề cốt lõi là hướng phụ thuộc bị đảo ngược: phần nghiệp vụ cần phục vụ tổ chức lại phụ thuộc vào cách một công nghệ cụ thể hoạt động. Kiến trúc lục giác đưa phần lõi về vị trí trung tâm và yêu cầu các chi tiết bên ngoài thích nghi với nó.
+The root problem is inverted dependencies: the business logic serving the organization depends on how a specific technology works. Hexagonal architecture puts the core at the center and requires external details to adapt to it.
 
-## 2. Ý tưởng trung tâm: phần lõi và ranh giới
+## 2. Core Idea: The Core and the Boundary
 
-Trong kiến trúc lục giác, hình lục giác chỉ là cách minh họa. Nó nhấn mạnh rằng ứng dụng có thể có nhiều loại giao tiếp và nhiều adapter xung quanh, không phải chỉ có sáu thành phần hay sáu cổng.
+In hexagonal architecture, the hexagon is merely an illustration. It emphasizes that an application can have many types of communication and many adapters around it, not literally six components or six ports.
 
-Phần lõi chứa năng lực ứng dụng và các quy tắc nghiệp vụ cần được bảo vệ. Bên ngoài là các tác nhân và công nghệ có thể tương tác với lõi, ví dụ:
+The core contains application capabilities and business rules that must be protected. Outside are the actors and technologies that can interact with the core, for example:
 
-- Người dùng thông qua giao diện web hoặc ứng dụng di động.
-- Hệ thống khác gọi REST API hoặc GraphQL.
-- Message broker chuyển sự kiện hoặc command.
-- Scheduler kích hoạt tác vụ theo thời gian.
-- Cơ sở dữ liệu lưu và truy xuất trạng thái.
-- Dịch vụ thanh toán, vận chuyển hoặc định danh do bên ngoài cung cấp.
-- Công cụ dòng lệnh hoặc bộ kiểm thử gọi trực tiếp use case.
+- Users via a web UI or mobile app.
+- Other systems calling a REST API or GraphQL.
+- A message broker delivering events or commands.
+- A scheduler triggering tasks on a schedule.
+- A database storing and retrieving state.
+- Payment, shipping, or identity services provided externally.
+- Command-line tools or test suites directly invoking use cases.
 
-Các tác nhân này không cần biết cách phần lõi được tổ chức. Chúng giao tiếp qua những cổng được định nghĩa rõ. Phần lõi cũng không cần biết chi tiết HTTP, SQL, JSON, Kafka hay SDK của nhà cung cấp.
+These actors do not need to know how the core is organized. They communicate through clearly defined ports. The core likewise does not need to know details of HTTP, SQL, JSON, Kafka, or vendor SDKs.
 
 ```text
         REST / Web UI        Message Consumer       Scheduler
@@ -73,27 +73,27 @@ Các tác nhân này không cần biết cách phần lõi được tổ chức.
                 Database         Payment API        Message Broker
 ```
 
-Sơ đồ mô tả luồng giao tiếp khái quát. Một ứng dụng có thể có nhiều input port và output port, và một port có thể có nhiều adapter triển khai hoặc sử dụng tùy mục tiêu.
+The diagram illustrates the high-level communication flow. An application can have multiple input ports and output ports, and one port can have multiple adapters implementing or using it depending on the goal.
 
-## 3. Port là gì?
+## 3. What Is a Port?
 
-**Port (cổng)** là một điểm giao tiếp được định nghĩa theo nhu cầu hoặc khả năng của ứng dụng. Port thể hiện một hợp đồng: ai có thể yêu cầu điều gì từ ứng dụng, hoặc ứng dụng cần điều gì từ một thành phần bên ngoài.
+A **Port** is a communication point defined according to the needs or capabilities of the application. A port expresses a contract: what someone can ask of the application, or what the application needs from an external component.
 
-Port nên được đặt tên theo ngôn ngữ và mục đích của phần lõi, không theo công nghệ đang dùng. Ví dụ:
+Ports should be named in the language and purpose of the core, not after the technology currently in use. For example:
 
-- `PlaceOrderUseCase`: ứng dụng cung cấp khả năng đặt hàng.
-- `CancelOrderUseCase`: ứng dụng cung cấp khả năng hủy đơn.
-- `OrderRepository`: ứng dụng cần khả năng tải và lưu đơn hàng.
-- `PaymentPort`: ứng dụng cần khả năng thu tiền hoặc hoàn tiền.
-- `NotificationPort`: ứng dụng cần khả năng gửi thông báo.
+- `PlaceOrderUseCase`: the application provides the capability to place an order.
+- `CancelOrderUseCase`: the application provides the capability to cancel an order.
+- `OrderRepository`: the application needs the capability to load and save orders.
+- `PaymentPort`: the application needs the capability to capture or refund money.
+- `NotificationPort`: the application needs the capability to send notifications.
 
-Một port thường được biểu diễn bằng interface hoặc hợp đồng tương đương, nhưng không phải mọi interface trong codebase đều là port. Một interface chỉ trở thành port theo nghĩa kiến trúc khi nó xác định ranh giới giao tiếp giữa phần lõi và một tác nhân hoặc hệ thống bên ngoài.
+A port is typically represented by an interface or equivalent contract, though not every interface in a codebase is a port. An interface only becomes a port in the architectural sense when it defines a communication boundary between the core and an external actor or system.
 
-### 3.1. Input port: ứng dụng cung cấp khả năng gì?
+### 3.1. Input Port: What Capabilities Does the Application Provide?
 
-**Input port** (còn gọi là primary port hoặc driving port) định nghĩa những hành vi mà ứng dụng cho phép tác nhân bên ngoài yêu cầu. Nó thể hiện API của ứng dụng ở mức use case.
+An **input port** (also called a primary port or driving port) defines the behaviors the application allows external actors to request. It represents the application's API at the use-case level.
 
-Ví dụ:
+For example:
 
 ```java
 public interface PlaceOrderUseCase {
@@ -101,11 +101,11 @@ public interface PlaceOrderUseCase {
 }
 ```
 
-Hợp đồng này không nói request đến từ HTTP, giao diện di động, message hay dòng lệnh. Nó chỉ mô tả khả năng nghiệp vụ mà ứng dụng cung cấp.
+This contract does not say whether the request arrives from HTTP, a mobile UI, a message, or a command line. It only describes the business capability the application provides.
 
-### 3.2. Output port: ứng dụng cần khả năng gì từ bên ngoài?
+### 3.2. Output Port: What Capabilities Does the Application Need from Outside?
 
-**Output port** (còn gọi là secondary port hoặc driven port) định nghĩa những khả năng mà phần lõi cần một thành phần bên ngoài cung cấp. Ví dụ, ứng dụng cần lưu aggregate, gọi dịch vụ thanh toán hoặc công bố một thông báo.
+An **output port** (also called a secondary port or driven port) defines the capabilities the core needs an external component to supply. For example, the application needs to save an aggregate, call a payment service, or publish a notification.
 
 ```java
 public interface OrderRepository {
@@ -118,71 +118,71 @@ public interface PaymentPort {
 }
 ```
 
-Application service sử dụng các hợp đồng này mà không cần biết adapter nào sẽ thực hiện. Một adapter có thể dùng JPA, JDBC, REST client hoặc một fake trong kiểm thử.
+The application service uses these contracts without needing to know which adapter will fulfill them. An adapter may use JPA, JDBC, a REST client, or a fake in tests.
 
-### 3.3. Port được định nghĩa ở đâu?
+### 3.3. Where Are Ports Defined?
 
-Port thường được định nghĩa ở phía trong ranh giới mà nó phục vụ, vì hợp đồng cần phản ánh nhu cầu của phần lõi. Input port mô tả use case mà ứng dụng cung cấp. Output port mô tả điều ứng dụng cần từ bên ngoài.
+Ports are typically defined on the inside of the boundary they serve, because the contract must reflect the core's needs. Input ports describe use cases the application provides. Output ports describe what the application needs from outside.
 
-Vị trí package cụ thể tùy cách tổ chức dự án. Output port truy xuất aggregate có thể thuộc application layer hoặc domain layer tùy hợp đồng và quy tắc của repository. Điều quan trọng là interface không phụ thuộc vào kiểu dữ liệu hoặc framework của adapter.
+Specific package placement depends on project organization. An output port accessing an aggregate may belong to the application layer or domain layer depending on the repository contract and rules. What matters is that the interface does not depend on adapter data types or frameworks.
 
-## 4. Adapter là gì?
+## 4. What Is an Adapter?
 
-**Adapter (bộ chuyển đổi)** là thành phần ở bên ngoài port, chịu trách nhiệm kết nối một công nghệ hoặc tác nhân cụ thể với hợp đồng mà phần lõi hiểu.
+An **Adapter** is a component outside a port responsible for connecting a specific technology or actor to the contract understood by the core.
 
-Adapter chuyển đổi giữa giao thức bên ngoài và mô hình của ứng dụng. Nó có thể ánh xạ HTTP request thành command, chuyển dữ liệu từ database thành aggregate, hoặc biến yêu cầu nội bộ thành request của dịch vụ thanh toán.
+An adapter translates between an external protocol and the application's model. It may map an HTTP request to a command, convert database data into an aggregate, or turn an internal request into a payment service request.
 
-Có hai nhóm adapter chính.
+There are two main groups of adapters.
 
-### 4.1. Primary adapter: đưa yêu cầu vào ứng dụng
+### 4.1. Primary Adapter: Driving Requests Into the Application
 
-Primary adapter còn được gọi là driving adapter hoặc inbound adapter. Nó nhận kích hoạt từ bên ngoài, chuyển đổi dữ liệu sang hợp đồng của input port và gọi use case.
+A primary adapter is also called a driving adapter or inbound adapter. It receives an external trigger, converts data to the input port's contract, and invokes the use case.
 
-Ví dụ:
+Examples:
 
-- REST controller nhận HTTP request.
-- GraphQL resolver nhận truy vấn hoặc mutation.
-- Message consumer nhận message từ broker.
-- CLI command nhận tham số từ terminal.
-- Scheduler kích hoạt use case theo lịch.
+- A REST controller receiving an HTTP request.
+- A GraphQL resolver receiving a query or mutation.
+- A message consumer receiving a message from a broker.
+- A CLI command receiving arguments from a terminal.
+- A scheduler triggering a use case on a schedule.
 
-Primary adapter không nên chứa quy tắc nghiệp vụ cốt lõi. Nó có thể thực hiện xác thực giao thức, kiểm tra cấu trúc đầu vào, ánh xạ kiểu dữ liệu và chuyển lỗi ứng dụng thành phản hồi phù hợp.
+A primary adapter should not contain core business rules. It can perform protocol authentication, input structure validation, data type mapping, and translating application errors into appropriate responses.
 
-### 4.2. Secondary adapter: thực hiện điều mà ứng dụng cần
+### 4.2. Secondary Adapter: Fulfilling What the Application Needs
 
-Secondary adapter còn được gọi là driven adapter hoặc outbound adapter. Nó triển khai output port bằng một công nghệ cụ thể.
+A secondary adapter is also called a driven adapter or outbound adapter. It implements an output port using a specific technology.
 
-Ví dụ:
+Examples:
 
-- JPA adapter triển khai `OrderRepository` bằng ORM.
-- JDBC adapter lưu aggregate vào cơ sở dữ liệu quan hệ.
-- HTTP adapter gọi dịch vụ thanh toán.
-- Message publisher gửi integration event đến broker.
-- File adapter đọc hoặc ghi dữ liệu theo định dạng của đối tác.
+- A JPA adapter implementing `OrderRepository` using an ORM.
+- A JDBC adapter saving aggregates into a relational database.
+- An HTTP adapter calling a payment service.
+- A message publisher sending integration events to a broker.
+- A file adapter reading or writing data in a partner's format.
 
-Secondary adapter không quyết định quy tắc nghiệp vụ. Nó thực hiện hợp đồng mà phần lõi yêu cầu và chuyển kết quả trở lại kiểu dữ liệu mà phần lõi hiểu.
+A secondary adapter does not decide business rules. It fulfills the contract requested by the core and converts results back into data types understood by the core.
 
-## 5. Driving và driven: hiểu hướng giao tiếp
+## 5. Driving and Driven: Understanding Communication Direction
 
-Hai từ driving và driven mô tả vai trò trong một tương tác:
+The two terms driving and driven describe roles in an interaction:
 
-- **Driving side:** tác nhân khởi tạo tương tác và yêu cầu ứng dụng thực hiện một use case. Primary adapter nằm ở phía này.
-- **Driven side:** thành phần được ứng dụng gọi để đáp ứng nhu cầu của use case. Secondary adapter nằm ở phía này.
+- **Driving side:** the actor initiating the interaction and asking the application to execute a use case. Primary adapters sit on this side.
+- **Driven side:** the component called by the application to fulfill a use case's need. Secondary adapters sit on this side.
 
-Ví dụ khi khách đặt hàng qua web:
+For example, when a customer places an order via the web:
 
-1. Trình duyệt gửi HTTP request.
-2. REST controller là primary adapter, chuyển request thành `PlaceOrderCommand`.
-3. Controller gọi input port `PlaceOrderUseCase`.
-4. Application service thực thi use case và gọi `OrderRepository` cùng `PaymentPort`.
-5. JPA adapter và payment adapter triển khai các output port.
-6. Kết quả được trả về application service, rồi controller chuyển thành HTTP response.
+1. The browser sends an HTTP request.
+2. The REST controller is the primary adapter, converting the request into `PlaceOrderCommand`.
+3. The controller calls the input port `PlaceOrderUseCase`.
+4. The application service executes the use case and calls `OrderRepository` and `PaymentPort`.
+5. The JPA adapter and payment adapter implement the output ports.
+6. The result is returned to the application service, and the controller converts it into an HTTP response.
 
-Khi một message consumer kích hoạt cùng use case, nó là một primary adapter khác. Phần lõi không cần tạo một phiên bản logic đặt hàng riêng cho message.
+When a message consumer triggers the same use case, it is another primary adapter. The core does not need to create a separate version of order placement logic for messaging.
 
-## 6. Hướng phụ thuộc: chi tiết hướng vào phần lõi
+## 6. Dependency Direction: Details Point Inward to the Core
 
-Một nguyên tắc quan trọng của kiến trúc lục giác là **hướng phụ thuộc mã nguồn hướng vào phần lõi**. Adapter có thể phụ thuộc vào port và kiểu dữ liệu của phần lõi. Phần lõi không nên phụ thuộc vào implementation của adapter.
+An important principle of hexagonal architecture is that **source code dependencies point inward toward the core**. Adapters may depend on ports and the core's data types. The core should not depend on adapter implementations.
 
 ```text
 Primary adapter  ----->  Input port  ----->  Application core
@@ -190,23 +190,23 @@ Primary adapter  ----->  Input port  ----->  Application core
 Application core ----->  Output port <-----  Secondary adapter
 ```
 
-Ở nhánh output, application core gọi interface do nó định nghĩa; secondary adapter triển khai interface đó. Mặc dù tại runtime lời gọi đi từ core ra adapter, dependency trong mã nguồn vẫn hướng vào abstraction ở phía trong.
+On the output branch, the application core calls an interface it defines; the secondary adapter implements that interface. Although at runtime calls go from the core out to the adapter, dependencies in source code still point inward toward the inner abstraction.
 
-Điều này giúp:
+This makes it possible to:
 
-- Thay REST bằng message hoặc CLI mà không thay use case.
-- Thay JPA bằng JDBC hoặc một kho lưu trữ khác mà không sửa domain model.
-- Thay nhà cung cấp thanh toán bằng adapter mới nếu hợp đồng nghiệp vụ vẫn phù hợp.
-- Kiểm thử use case bằng fake hoặc stub thay cho hệ thống thật.
-- Giữ domain model không bị phụ thuộc vào annotation, exception và kiểu dữ liệu của framework.
+- Replace REST with messaging or CLI without changing the use case.
+- Replace JPA with JDBC or another data store without modifying the domain model.
+- Swap payment providers with a new adapter if the business contract still fits.
+- Test use cases with fakes or stubs instead of real systems.
+- Keep the domain model free from framework annotations, exceptions, and types.
 
-Dependency Injection thường được dùng để nối các interface với implementation tại composition root. Framework có thể khởi tạo controller, application service và adapter, nhưng nó chỉ là cơ chế lắp ráp. Quy tắc phụ thuộc của kiến trúc vẫn cần được giữ trong mã nguồn.
+Dependency Injection is commonly used to bind interfaces to implementations at the composition root. The framework can instantiate controllers, application services, and adapters, but it is only an assembly mechanism. The architectural dependency rule must still be preserved in source code.
 
-## 7. Ví dụ Java: use case đặt hàng qua các port
+## 7. Java Example: Order Placement Use Case Through Ports
 
-Giả sử một ứng dụng cho phép khách đặt hàng. Khi nhận yêu cầu, hệ thống cần kiểm tra dữ liệu, tạo đơn, yêu cầu thanh toán và lưu trạng thái đơn. Ta muốn use case không phụ thuộc vào HTTP, JPA hoặc SDK của cổng thanh toán.
+Suppose an application allows customers to place orders. Upon receiving a request, the system needs to validate data, create an order, request payment, and save the order status. We want the use case to be independent of HTTP, JPA, or the payment gateway SDK.
 
-### 7.1. Cấu trúc package gợi ý
+### 7.1. Suggested Package Structure
 
 ```text
 com.example.order
@@ -238,9 +238,9 @@ com.example.order
             └── HttpPaymentAdapter.java
 ```
 
-Đây là một cách tổ chức tham khảo. Dự án có thể chia module hoặc package khác, miễn là ranh giới phụ thuộc vẫn rõ.
+This is a reference layout. Projects may split modules or packages differently, provided dependency boundaries remain clear.
 
-### 7.2. Định nghĩa input port
+### 7.2. Defining the Input Port
 
 ```java
 public interface PlaceOrderUseCase {
@@ -264,9 +264,9 @@ public record PlaceOrderResult(
 ) {}
 ```
 
-Command là dữ liệu đầu vào của use case. Nó không nên mang `HttpServletRequest`, `ResponseEntity` hoặc kiểu đặc thù của framework web. Kết quả cũng nên được định nghĩa theo ứng dụng để nhiều primary adapter có thể sử dụng.
+The command is input data for the use case. It should not carry `HttpServletRequest`, `ResponseEntity`, or web-framework-specific types. Results should also be defined in application terms so multiple primary adapters can use them.
 
-### 7.3. Định nghĩa output port
+### 7.3. Defining Output Ports
 
 ```java
 public interface OrderRepository {
@@ -288,9 +288,9 @@ public record PaymentResult(
 ) {}
 ```
 
-Các hợp đồng này thể hiện nhu cầu của use case. `PaymentPort` không nói ứng dụng đang dùng nhà cung cấp nào hoặc giao thức nào. Adapter sẽ đảm nhiệm chi tiết đó.
+These contracts express the needs of the use case. `PaymentPort` does not state which provider or protocol the application uses. The adapter handles those details.
 
-### 7.4. Triển khai application service
+### 7.4. Implementing the Application Service
 
 ```java
 public final class PlaceOrderService implements PlaceOrderUseCase {
@@ -330,9 +330,9 @@ public final class PlaceOrderService implements PlaceOrderUseCase {
 }
 ```
 
-Đây là mã minh họa luồng phụ thuộc, không phải một chính sách thanh toán hoàn chỉnh. Trong ứng dụng thật, cần xác định rõ thời điểm xác nhận đơn, giữ hàng, ghi nhận giao dịch, xử lý lỗi mạng và bù trừ khi một bước thành công còn bước khác thất bại. Không nên giả định một transaction database có thể bao trùm giao dịch với cổng thanh toán bên ngoài.
+This code illustrates dependency flow, not a complete payment policy. In a real application, you must clearly define when the order is confirmed, when inventory is reserved, how transactions are recorded, how network errors are handled, and how compensation works when one step succeeds and another fails. Never assume a database transaction can span a transaction with an external payment gateway.
 
-### 7.5. Primary adapter: REST controller
+### 7.5. Primary Adapter: REST Controller
 
 ```java
 @RestController
@@ -365,11 +365,11 @@ public class OrderController {
 }
 ```
 
-Controller chỉ chuyển đổi HTTP request thành command, gọi input port và ánh xạ kết quả thành HTTP response. Các kiểu `PlaceOrderRequest` và `PlaceOrderResponse` thuộc adapter web; chúng không cần xuất hiện trong domain model.
+The controller only converts the HTTP request into a command, invokes the input port, and maps the result to an HTTP response. `PlaceOrderRequest` and `PlaceOrderResponse` belong to the web adapter; they do not need to appear in the domain model.
 
-### 7.6. Secondary adapter: persistence và payment
+### 7.6. Secondary Adapters: Persistence and Payment
 
-Một JPA adapter triển khai `OrderRepository`:
+A JPA adapter implementing `OrderRepository`:
 
 ```java
 @Repository
@@ -392,7 +392,7 @@ public class JpaOrderRepositoryAdapter implements OrderRepository {
 }
 ```
 
-Một payment adapter triển khai `PaymentPort` bằng HTTP client hoặc SDK:
+A payment adapter implementing `PaymentPort` via an HTTP client or SDK:
 
 ```java
 @Component
@@ -421,13 +421,13 @@ public class HttpPaymentAdapter implements PaymentPort {
 }
 ```
 
-`SpringDataOrderRepository`, `OrderPersistenceMapper`, `PaymentApiClient` và các kiểu `Provider...` là thành phần kỹ thuật của adapter. Chúng không nên bị kéo vào phần lõi chỉ để tiện gọi.
+`SpringDataOrderRepository`, `OrderPersistenceMapper`, `PaymentApiClient`, and the `Provider...` types are technical components of the adapters. They should not be pulled into the core merely for convenience when calling.
 
-## 8. Composition root: lắp ráp các adapter và port
+## 8. Composition Root: Wiring Adapters and Ports
 
-Các port và adapter cần được nối với nhau khi ứng dụng khởi động. Vị trí thực hiện việc này thường được gọi là **composition root**. Đây là nơi cấu hình Dependency Injection, tạo các implementation và cung cấp chúng cho application service.
+Ports and adapters must be connected when the application starts. The place where this is done is commonly called the **composition root**. This is where Dependency Injection is configured, implementations are instantiated, and they are supplied to application services.
 
-Với Spring, framework có thể tự lắp ráp thông qua constructor injection và component scanning. Với ứng dụng nhỏ hoặc công cụ dòng lệnh, nhóm có thể tự tạo object trong một lớp bootstrap.
+With Spring, the framework can wire components automatically via constructor injection and component scanning. For small applications or command-line tools, the team can instantiate objects manually in a bootstrap class.
 
 ```java
 public class ApplicationBootstrap {
@@ -443,13 +443,13 @@ public class ApplicationBootstrap {
 }
 ```
 
-Các phương thức `create...` và `startHttpServer` chỉ mang tính minh họa. Điểm cần nhớ là quyết định chọn adapter cụ thể được thực hiện ở lớp lắp ráp, không được rải trong domain model hoặc use case.
+The `create...` and `startHttpServer` methods are illustrative only. The key point to remember is that decisions about selecting concrete adapters are made in the assembly layer, not scattered inside the domain model or use cases.
 
-## 9. Kiểm thử nhờ các port
+## 9. Testing Thanks to Ports
 
-Một lợi ích lớn của kiến trúc lục giác là có thể kiểm thử phần lõi mà không cần khởi động toàn bộ hạ tầng. Vì application service phụ thuộc vào port, kiểm thử có thể cung cấp implementation giả để điều khiển kết quả.
+A major benefit of hexagonal architecture is the ability to test the core without starting the entire infrastructure. Because the application service depends on ports, tests can supply fake implementations to control outcomes.
 
-### 9.1. Unit test use case với fake adapter
+### 9.1. Unit Testing Use Cases with Fake Adapters
 
 ```java
 class PlaceOrderServiceTest {
@@ -478,57 +478,57 @@ class PlaceOrderServiceTest {
 }
 ```
 
-`InMemoryOrderRepository` là fake lưu aggregate trong bộ nhớ; `approvedPayment` là fake adapter trả kết quả đã xác định. Các object này giúp kiểm tra hành vi của use case mà không cần database hoặc cổng thanh toán thật.
+`InMemoryOrderRepository` is a fake that stores aggregates in memory; `approvedPayment` is a fake adapter returning a deterministic result. These objects allow verifying use-case behavior without needing a real database or payment gateway.
 
-### 9.2. Kiểm thử adapter riêng
+### 9.2. Testing Adapters Separately
 
-Adapter cần được kiểm thử với công nghệ mà nó kết nối:
+Adapters must be tested against the technology they connect to:
 
-- Persistence adapter được kiểm thử với database hoặc test container để xác nhận ánh xạ, truy vấn và transaction.
-- HTTP adapter được kiểm thử với mock server hoặc sandbox để xác nhận request, response, timeout và lỗi.
-- Message adapter được kiểm thử với schema, serialization và hành vi broker phù hợp.
-- REST adapter được kiểm thử để xác nhận HTTP status, validation, serialization và ánh xạ lỗi.
+- Persistence adapters are tested with a database or test container to verify mapping, queries, and transactions.
+- HTTP adapters are tested with a mock server or sandbox to verify requests, responses, timeouts, and errors.
+- Message adapters are tested for schema, serialization, and appropriate broker behavior.
+- REST adapters are tested to verify HTTP statuses, validation, serialization, and error mapping.
 
-Việc tách kiểm thử giúp biết lỗi nằm ở quy tắc use case, bộ chuyển đổi hay giao thức bên ngoài.
+Separating tests helps identify whether a bug lies in use-case rules, the adapter, or the external protocol.
 
-### 9.3. Contract test và integration test
+### 9.3. Contract Tests and Integration Tests
 
-Unit test không chứng minh adapter tương thích với hệ thống thật. Khi tích hợp với một dịch vụ hoặc bounded context khác, contract test giúp xác nhận hai bên thống nhất về schema và hành vi. Integration test kiểm tra việc lắp ráp các thành phần trong một môi trường gần thực tế.
+Unit tests do not prove an adapter is compatible with a real system. When integrating with another service or bounded context, contract tests help verify that both sides agree on schema and behavior. Integration tests verify the wiring of components in a realistic environment.
 
-Không cần đưa mọi kiểm thử qua toàn bộ hệ thống. Hãy chọn đúng mức kiểm thử để phát hiện lỗi với chi phí phù hợp.
+There is no need to route every test through the entire system. Choose the right level of testing to catch bugs at an appropriate cost.
 
-## 10. Giao dịch và tính nhất quán khi có hệ thống bên ngoài
+## 10. Transactions and Consistency with External Systems
 
-Kiến trúc lục giác làm rõ ranh giới giao tiếp nhưng không tự giải quyết giao dịch phân tán. Một use case có thể cần lưu đơn vào database và đồng thời gọi cổng thanh toán. Nếu thanh toán thành công nhưng ghi database thất bại, hoặc database lưu thành công nhưng phản hồi thanh toán bị timeout, hệ thống cần một chính sách xử lý rõ ràng.
+Hexagonal architecture clarifies communication boundaries but does not automatically solve distributed transactions. A use case may need to save an order to the database and simultaneously call a payment gateway. If payment succeeds but the database write fails, or the database saves successfully but the payment response times out, the system needs a clear handling policy.
 
-Nhóm cần xác định:
+The team needs to determine:
 
-- Thứ tự các bước và thời điểm trạng thái nghiệp vụ được xác nhận.
-- Request có thể gửi lại an toàn hay cần idempotency key.
-- Kết quả chưa rõ do timeout được đối soát như thế nào.
-- Khi một bước thất bại, có cần hủy giữ hàng, void giao dịch hoặc hoàn tiền không.
-- Quy trình có cần saga/process manager hoặc outbox để phối hợp các bước bất đồng bộ không.
-- Những trạng thái trung gian nào cần được mô hình hóa và hiển thị.
+- The sequence of steps and the moment business state is confirmed.
+- Whether requests can be safely retried or require an idempotency key.
+- How uncertain outcomes caused by timeouts are reconciled.
+- When a step fails, whether inventory reservations must be released, transactions voided, or refunds issued.
+- Whether the workflow requires a saga/process manager or outbox to coordinate asynchronous steps.
+- Which intermediate states must be modeled and displayed.
 
-Ví dụ, nếu ứng dụng lưu `OrderCreated` và cần phát message, Transactional Outbox có thể giúp lưu thay đổi nghiệp vụ và thông điệp trong cùng transaction database; một tiến trình riêng gửi message sau đó. Nếu cần phối hợp thanh toán, kho và giao hàng qua nhiều bước, saga hoặc process manager có thể điều phối các hành động và bù trừ. Đây là các cơ chế bổ sung, không phải thành phần bắt buộc của mọi kiến trúc lục giác.
+For example, if the application saves `OrderCreated` and needs to publish a message, a Transactional Outbox can help save business changes and the message within the same database transaction; a separate process sends the message afterward. If payment, inventory, and shipping must be coordinated across multiple steps, a saga or process manager can coordinate actions and compensation. These are supplementary mechanisms, not mandatory components of every hexagonal architecture.
 
-Không nên đặt toàn bộ quy trình phân tán vào một adapter chỉ để giữ application service ngắn. Quy tắc về trạng thái, thứ tự và bù trừ cần có chủ sở hữu rõ trong application/domain model phù hợp.
+Avoid placing the entire distributed workflow inside one adapter just to keep the application service short. Rules about state, ordering, and compensation need a clear owner in the appropriate application/domain model.
 
-## 11. Phân biệt kiến trúc lục giác với layered architecture và Clean Architecture
+## 11. Distinguishing Hexagonal Architecture from Layered Architecture and Clean Architecture
 
-Các kiến trúc này có chung mục tiêu giảm phụ thuộc vào chi tiết kỹ thuật, nhưng cách diễn đạt và trọng tâm có khác nhau.
+These architectures share the goal of reducing coupling to technical details, though their phrasing and emphasis differ.
 
-| Cách tiếp cận | Trọng tâm | Điểm cần chú ý |
+| Approach | Focus | Points to Watch |
 | --- | --- | --- |
-| Layered Architecture | Chia hệ thống thành các tầng như presentation, application, domain, infrastructure | Nếu chỉ gọi từ tầng trên xuống tầng dưới, domain có thể vẫn phụ thuộc ngược vào hạ tầng qua kiểu dữ liệu hoặc framework |
-| Hexagonal Architecture | Định nghĩa port ở ranh giới và adapter để kết nối tác nhân/hệ thống | Làm rõ ai driving, ai driven và hướng phụ thuộc vào phần lõi |
-| Clean Architecture | Tổ chức các vòng phụ thuộc hướng vào business rules, thường mô tả entity, use case, interface adapter và framework | Cùng tinh thần dependency rule; nhấn mạnh các vòng và ranh giới trách nhiệm |
+| Layered Architecture | Divides the system into layers such as presentation, application, domain, infrastructure | If calls simply go top-down, the domain can still depend backward on infrastructure through types or frameworks |
+| Hexagonal Architecture | Defines ports at the boundary and adapters to connect actors/systems | Clarifies what is driving, what is driven, and dependency direction into the core |
+| Clean Architecture | Organizes dependency rings pointing inward toward business rules, often describing entities, use cases, interface adapters, and frameworks | Shares the same dependency rule spirit; emphasizes rings and responsibility boundaries |
 
-Các cách tiếp cận có thể kết hợp. Một ứng dụng có thể tổ chức package theo layer, định nghĩa port và adapter theo kiến trúc lục giác, đồng thời áp dụng dependency rule của Clean Architecture. Không nên tranh luận tên gọi thay cho việc kiểm tra phụ thuộc thực tế.
+The approaches can be combined. An application can organize packages by layers, define ports and adapters following hexagonal architecture, and apply Clean Architecture's dependency rule. Do not debate naming instead of checking actual dependencies.
 
-## 12. Cách tổ chức module và package
+## 12. Organizing Modules and Packages
 
-Có nhiều cách tổ chức code. Một cách phổ biến là gom theo bounded context hoặc feature trước, sau đó đặt port và adapter bên trong phạm vi đó.
+There are many ways to organize code. A common approach is grouping by bounded context or feature first, then placing ports and adapters within that scope.
 
 ```text
 order
@@ -552,93 +552,93 @@ order
         └── messaging
 ```
 
-Với hệ thống lớn, các nhóm có thể tách thành module build riêng để giới hạn dependency. Ví dụ, module `order-domain` không phụ thuộc Spring; `order-application` phụ thuộc domain và định nghĩa port; `order-adapter-web` phụ thuộc application; `order-adapter-persistence` phụ thuộc application/domain cùng framework persistence; module bootstrap lắp ráp tất cả.
+For large systems, teams can split into separate build modules to restrict dependencies. For example, the `order-domain` module does not depend on Spring; `order-application` depends on domain and defines ports; `order-adapter-web` depends on application; `order-adapter-persistence` depends on application/domain plus persistence frameworks; the bootstrap module wires everything together.
 
-Không có một cấu trúc package duy nhất phù hợp mọi dự án. Hãy chọn cách tổ chức khiến người đọc dễ nhận ra ranh giới và có thể kiểm tra dependency bằng build hoặc kiến trúc test.
+There is no single package structure fitting every project. Choose an organization that makes boundaries easy for readers to recognize and allows dependencies to be verified via builds or architecture tests.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Định nghĩa port theo giao thức như `HttpOrderPort` trong phần lõi | Use case bị gắn với cách giao tiếp cụ thể | Đặt tên port theo năng lực hoặc nhu cầu nghiệp vụ |
-| Để domain model import framework web hoặc ORM | Quy tắc miền phụ thuộc hạ tầng | Đưa annotation và kiểu kỹ thuật về adapter khi có thể |
-| Đưa logic nghiệp vụ vào controller | Nhiều adapter có thể thực hiện quy tắc khác nhau | Đặt hành vi trong domain model hoặc use case phù hợp |
-| Gọi SDK bên ngoài trực tiếp từ domain service | Nhà cung cấp chi phối mô hình và khó kiểm thử | Định nghĩa output port và triển khai adapter |
-| Xem mọi interface là port | Ranh giới kiến trúc trở nên khó hiểu | Chỉ gọi là port khi nó xác định hợp đồng qua ranh giới |
-| Tạo quá nhiều port và adapter không có giá trị | Tăng số lớp và chi phí điều hướng mã | Tạo abstraction khi có ranh giới hoặc lý do thay đổi thực sự |
-| Đưa DTO của adapter vào use case | Phần lõi phụ thuộc cấu trúc giao tiếp | Dùng command/result hoặc kiểu nội bộ ổn định |
-| Cho rằng kiến trúc lục giác tự giải quyết transaction phân tán | Có thể mất dữ liệu hoặc tạo giao dịch trùng | Thiết kế idempotency, outbox, saga và đối soát khi cần |
-| Chỉ kiểm thử use case bằng mock | Không phát hiện lỗi ánh xạ hoặc hợp đồng tích hợp | Kiểm thử adapter, contract và integration ở mức phù hợp |
+| Defining protocol-named ports like `HttpOrderPort` in the core | The use case becomes tied to a specific communication method | Name ports after business capabilities or needs |
+| Letting domain models import web frameworks or ORMs | Domain rules depend on infrastructure | Move annotations and technical types to adapters when possible |
+| Putting business logic into controllers | Different adapters may execute different rules | Place behavior in the appropriate domain model or use case |
+| Calling external SDKs directly from domain services | Vendors dictate the model and testing becomes hard | Define an output port and implement an adapter |
+| Treating every interface as a port | Architectural boundaries become confusing | Only call something a port when it defines a contract across a boundary |
+| Creating too many ports and adapters with no value | Increases class count and code navigation overhead | Create abstractions when there is a real boundary or reason to change |
+| Passing adapter DTOs into use cases | The core depends on communication structure | Use commands/results or stable internal types |
+| Assuming hexagonal architecture solves distributed transactions | Data may be lost or duplicate transactions created | Design idempotency, outbox, sagas, and reconciliation when needed |
+| Testing use cases only with mocks | Fails to catch mapping bugs or integration contract mismatches | Test adapters, contracts, and integrations at the appropriate level |
 
-Một dấu hiệu cần xem lại là khi thay đổi một framework buộc nhóm sửa các quy tắc nghiệp vụ, hoặc khi thêm một cách kích hoạt use case phải sao chép logic. Khi đó, ranh giới port/adapter có thể chưa được đặt đúng.
+A sign to revisit the design is when changing a framework forces the team to edit business rules, or when adding a new way to trigger a use case requires duplicating logic. When that happens, port/adapter boundaries may not be placed properly.
 
-## 14. Quy trình áp dụng kiến trúc lục giác
+## 14. Process for Applying Hexagonal Architecture
 
-Có thể áp dụng theo các bước sau cho một bounded context hoặc một use case cụ thể.
+You can apply the following steps to a specific bounded context or use case.
 
-### Bước 1: Xác định use case và quy tắc miền
+### Step 1: Identify Use Cases and Domain Rules
 
-Mô tả hành vi mà ứng dụng cần cung cấp, actor, kết quả và các bất biến. Xác định phần nào là logic nghiệp vụ cần giữ ổn định khi công nghệ thay đổi.
+Describe the behaviors the application must provide, actors, outcomes, and invariants. Identify which parts are business logic that must remain stable when technologies change.
 
-### Bước 2: Xác định input port
+### Step 2: Identify Input Ports
 
-Định nghĩa hợp đồng mà ứng dụng cung cấp. Dùng command, query hoặc kiểu dữ liệu phù hợp với use case. Không đưa HTTP request, message envelope hoặc DTO của nhà cung cấp vào hợp đồng nếu chúng không thuộc ngôn ngữ của ứng dụng.
+Define the contracts the application exposes. Use commands, queries, or data types tailored to the use case. Do not put HTTP requests, message envelopes, or vendor DTOs into the contract if they do not belong to the application's language.
 
-### Bước 3: Xác định output port
+### Step 3: Identify Output Ports
 
-Liệt kê những khả năng bên ngoài mà use case cần: lưu aggregate, đọc dữ liệu, thu tiền, gửi thông báo hoặc công bố sự kiện. Định nghĩa hợp đồng tối thiểu đáp ứng nhu cầu của phần lõi.
+List the external capabilities the use case needs: saving aggregates, reading data, collecting payment, sending notifications, or publishing events. Define minimal contracts meeting the core's needs.
 
-### Bước 4: Triển khai application service và domain behavior
+### Step 4: Implement Application Services and Domain Behavior
 
-Application service điều phối use case qua các port. Quy tắc và bất biến thuộc domain model được đặt trong entity, value object, aggregate hoặc domain service phù hợp.
+Application services orchestrate the use case through ports. Rules and invariants belonging to the domain model are placed in the appropriate entities, value objects, aggregates, or domain services.
 
-### Bước 5: Viết primary adapter
+### Step 5: Write Primary Adapters
 
-Chọn các cách kích hoạt cần thiết như REST, message consumer, CLI hoặc scheduler. Adapter chuyển dữ liệu giao tiếp thành command/query và gọi input port.
+Choose the required triggers such as REST, message consumer, CLI, or scheduler. Adapters convert communication data into commands/queries and invoke the input port.
 
-### Bước 6: Viết secondary adapter
+### Step 6: Write Secondary Adapters
 
-Triển khai output port bằng database, API, broker hoặc hệ thống ngoài. Chuyển đổi dữ liệu tại ranh giới và giữ chi tiết công nghệ bên ngoài phần lõi.
+Implement output ports using databases, APIs, brokers, or external systems. Translate data at the boundary and keep technological details outside the core.
 
-### Bước 7: Lắp ráp tại composition root
+### Step 7: Wire at the Composition Root
 
-Kết nối port với adapter thông qua Dependency Injection hoặc bootstrap. Tránh khởi tạo implementation cụ thể bên trong domain model hoặc use case.
+Connect ports to adapters through Dependency Injection or bootstrap code. Avoid instantiating concrete implementations inside the domain model or use cases.
 
-### Bước 8: Kiểm thử các ranh giới
+### Step 8: Test the Boundaries
 
-Kiểm thử use case với fake, kiểm thử adapter với công nghệ tương ứng và kiểm thử hợp đồng/integration ở những nơi cần thiết. Xác nhận hướng phụ thuộc bằng module boundary hoặc kiến trúc test nếu dự án có quy mô phù hợp.
+Test use cases with fakes, test adapters with their respective technologies, and test contracts/integrations where needed. Verify dependency direction using module boundaries or architecture tests if the project is at an appropriate scale.
 
-### Bước 9: Theo dõi và điều chỉnh
+### Step 9: Monitor and Adjust
 
-Khi thêm giao thức, thay nhà cung cấp hoặc thay đổi nghiệp vụ, kiểm tra xem port còn phản ánh đúng nhu cầu của phần lõi không. Không giữ abstraction cũ chỉ vì nó đã tồn tại nếu hợp đồng không còn phù hợp.
+When adding protocols, swapping vendors, or changing business rules, check whether ports still accurately reflect the core's needs. Do not keep an old abstraction merely because it exists if the contract no longer fits.
 
-## 15. Nguyên tắc thực hành
+## 15. Practical Guidelines
 
-Khi áp dụng kiến trúc lục giác trong DDD, nhóm nên duy trì các nguyên tắc sau:
+When applying hexagonal architecture in DDD, the team should maintain the following principles:
 
-- **Để phần lõi định nghĩa hợp đồng.** Port thể hiện khả năng ứng dụng cung cấp hoặc nhu cầu ứng dụng cần, không sao chép API của framework.
-- **Đặt adapter ở ranh giới.** HTTP, SQL, broker, SDK và giao thức nằm trong thành phần chuyển đổi tương ứng.
-- **Giữ dependency hướng vào trong.** Adapter phụ thuộc vào port và mô hình nội bộ; domain model không phụ thuộc adapter.
-- **Đặt quy tắc đúng nơi.** Controller chuyển đổi request, application service điều phối use case, domain model bảo vệ bất biến, adapter xử lý giao tiếp kỹ thuật.
-- **Không tạo abstraction vô ích.** Port nên phản ánh một ranh giới hoặc lý do thay đổi thực tế.
-- **Lắp ráp ở composition root.** Quyết định implementation cụ thể được tập trung tại bootstrap hoặc cấu hình DI.
-- **Kiểm thử theo ranh giới.** Dùng fake cho use case và kiểm thử adapter với hệ thống mà nó kết nối.
-- **Thiết kế cho tính nhất quán phân tán.** Khi có nhiều hệ thống, xử lý idempotency, outbox, retry và bù trừ theo nhu cầu nghiệp vụ.
-- **Giữ ngôn ngữ bounded context.** Port và command/result nên dùng thuật ngữ mà chuyên gia nghiệp vụ và nhóm phát triển đã thống nhất.
+- **Let the core define contracts.** Ports express capabilities the application provides or needs it requires, rather than copying framework APIs.
+- **Place adapters at the boundary.** HTTP, SQL, brokers, SDKs, and protocols belong in their corresponding translation components.
+- **Keep dependencies pointing inward.** Adapters depend on ports and internal models; domain models do not depend on adapters.
+- **Put rules in the right place.** Controllers translate requests, application services orchestrate use cases, domain models protect invariants, and adapters handle technical communication.
+- **Do not create useless abstractions.** Ports should reflect an actual boundary or reason to change.
+- **Assemble in the composition root.** Concrete implementation choices are centralized at bootstrap or in DI configuration.
+- **Test along boundaries.** Use fakes for use cases and test adapters against the systems they connect to.
+- **Design for distributed consistency.** When multiple systems are involved, handle idempotency, outboxes, retries, and compensation according to business needs.
+- **Preserve the bounded context language.** Ports and commands/results should use the terminology agreed upon by domain experts and the development team.
 
-Kiến trúc lục giác tạo ra một ranh giới rõ giữa mô hình ứng dụng và thế giới bên ngoài. Port mô tả hợp đồng, adapter chuyển đổi giữa hợp đồng và công nghệ cụ thể, còn phần lõi giữ trách nhiệm thực thi use case và bảo vệ quy tắc miền. Khi hướng phụ thuộc được giữ đúng và các ranh giới được thiết kế theo nhu cầu thật, ứng dụng có thể thay đổi cách giao tiếp và lưu trữ mà không làm mất đi mô hình nghiệp vụ.
+Hexagonal architecture creates a clear boundary between the application model and the outside world. Ports describe contracts, adapters translate between contracts and specific technologies, and the core retains responsibility for executing use cases and protecting domain rules. When dependency direction is maintained properly and boundaries are designed around real needs, the application can change communication and storage mechanisms without losing its business model.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Kiến trúc lục giác giải quyết vấn đề gì khi phần lõi phụ thuộc trực tiếp vào framework và hệ thống bên ngoài?
-2. Port là gì? Vì sao không phải mọi interface đều là port?
-3. Phân biệt input port và output port bằng ví dụ đặt hàng.
-4. Primary adapter và secondary adapter khác nhau như thế nào về vai trò?
-5. Vì sao dependency trong mã nguồn cần hướng vào phần lõi dù application service gọi secondary adapter tại runtime?
-6. REST controller nên thực hiện những trách nhiệm nào và những quy tắc nào cần nằm trong use case hoặc domain model?
-7. Vì sao output port nên được đặt tên theo nhu cầu của ứng dụng thay vì theo nhà cung cấp kỹ thuật?
-8. Composition root có trách nhiệm gì trong kiến trúc lục giác?
-9. Những loại kiểm thử nào phù hợp cho use case, adapter và hợp đồng tích hợp?
-10. Vì sao transaction database không thể tự bảo đảm tính nguyên tử khi use case gọi một cổng thanh toán bên ngoài?
-11. Phân biệt trọng tâm của Layered Architecture, Hexagonal Architecture và Clean Architecture.
-12. Hãy chọn một use case trong hệ thống của bạn, xác định input port, output port, primary adapter, secondary adapter và vẽ hướng phụ thuộc giữa chúng.
+1. What problems does hexagonal architecture solve when the core directly depends on frameworks and external systems?
+2. What is a port? Why is not every interface a port?
+3. Distinguish between an input port and an output port using an ordering example.
+4. How do a primary adapter and a secondary adapter differ in role?
+5. Why must source-code dependencies point inward toward the core even though the application service invokes secondary adapters at runtime?
+6. Which responsibilities should a REST controller perform, and which rules belong in a use case or domain model?
+7. Why should an output port be named after the application's need rather than the technical vendor?
+8. What is the responsibility of the composition root in hexagonal architecture?
+9. Which types of tests are appropriate for use cases, adapters, and integration contracts?
+10. Why cannot a database transaction alone guarantee atomicity when a use case calls an external payment gateway?
+11. Distinguish the focus of Layered Architecture, Hexagonal Architecture, and Clean Architecture.
+12. Choose a use case in your system, identify its input port, output port, primary adapter, and secondary adapter, and draw the dependency direction between them.

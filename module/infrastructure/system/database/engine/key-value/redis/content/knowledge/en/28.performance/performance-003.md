@@ -1,129 +1,129 @@
-# redis-benchmark và giới hạn của kết quả đo mẫu
+# redis-benchmark and the Limits of Synthetic Benchmark Results
 
-Khi đánh giá Redis, ta thường bắt đầu bằng một câu hỏi ngắn: **“Máy Redis này xử lý được bao nhiêu request mỗi giây?”** Công cụ `redis-benchmark` đi kèm hệ sinh thái Redis giúp tạo tải, đo tốc độ thực thi lệnh và quan sát thời gian phản hồi trong một điều kiện thử cụ thể. Đây là bước khởi đầu hữu ích để tìm giới hạn thô của CPU, network, kết nối hoặc một nhóm Redis commands.
+When evaluating Redis, we often start with a short question: **"How many requests per second can this Redis machine handle?"** The `redis-benchmark` tool included in the Redis ecosystem helps generate load, measure command execution rates, and observe response times under specific test conditions. It is a useful starting point for finding raw limits of CPU, network, connections, or a group of Redis commands.
 
-Nhưng một kết quả như **“300.000 requests/second”** không có nghĩa ứng dụng Java đạt 300.000 nghiệp vụ mỗi giây, cũng không chứng minh p99 luôn thấp, Redis Cluster đã cân bằng tải, dữ liệu sẽ không bị mất hoặc hệ thống giữ nguyên hiệu năng khi AOF rewrite/failover. Kết quả của `redis-benchmark` chỉ có ý nghĩa khi ta biết **thử lệnh nào, dữ liệu gì, bao nhiêu client, có pipelining hay không, đo trong bao lâu, đặt tải ở đâu và server đang ở trạng thái nào**.
+However, a result like **"300,000 requests/second"** does not mean a Java application achieves 300,000 business operations per second, nor does it prove p99 is always low, Redis Cluster is balanced, data will not be lost, or the system preserves performance during AOF rewrite/failover. Results from `redis-benchmark` are only meaningful when we know **which commands were tested, what dataset was used, how many clients, whether pipelining was enabled, how long it ran, where load originated, and what state the server was in**.
 
-Bài thuộc chương **Hiệu năng** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`, trong bối cảnh sử dụng Redis với String, Hash, Set, Sorted Set, Streams, TTL, persistence, replication, Redis Cluster và Java clients. Trọng tâm không phải chạy thật nhiều lệnh rồi chọn con số đẹp nhất, mà là **thiết kế thí nghiệm có thể lặp lại, đọc đúng metric và nhận ra những giới hạn của benchmark tổng hợp (*synthetic benchmark*)**.
+This lesson belongs to the **Performance** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, in the context of using Redis with String, Hash, Set, Sorted Set, Streams, TTL, persistence, replication, Redis Cluster, and Java clients. The focus is not running as many commands as possible and picking the prettiest number, but **designing repeatable experiments, reading metrics accurately, and recognizing the limits of a *synthetic benchmark***.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Sử dụng các tham số quan trọng của `redis-benchmark`: `-n`, `-c`, `-P`, `-d`, `-r`, `-t`, `-q` và các chế độ đầu ra được phiên bản công cụ hỗ trợ.
-2. Giải thích throughput, request latency, p50/p95/p99, tail latency, concurrency, pipelining và tác động của RTT.
-3. Phân biệt **benchmark một lệnh Redis** với **benchmark một nghiệp vụ end-to-end của Java/Spring Boot**.
-4. Hiểu tại sao keyspace, hot keys, hit/miss, TTL, eviction, network, persistence, replication và Cluster topology làm thay đổi kết quả.
-5. Thiết kế A/B benchmark có warmup, giai đoạn đo rõ ràng, nhiều lần lặp, đo baseline và ghi nhận tài nguyên.
-6. Tránh biến một số RPS ở laptop thành SLA hoặc capacity planning cho production.
-7. Xây runbook từ benchmark tổng hợp tới load test ứng dụng và chẩn đoán nút thắt.
+1. Use key `redis-benchmark` flags: `-n`, `-c`, `-P`, `-d`, `-r`, `-t`, `-q`, and output modes supported by your tool version.
+2. Explain throughput, request latency, p50/p95/p99, tail latency, concurrency, pipelining, and RTT impact.
+3. Distinguish **benchmarking a single Redis command** from **benchmarking an end-to-end Java/Spring Boot business operation**.
+4. Understand why keyspace, hot keys, hit/miss, TTL, eviction, network, persistence, replication, and Cluster topology alter results.
+5. Design A/B benchmarks with warmup, explicit measurement windows, multiple runs, baselines, and resource recording.
+6. Avoid turning a laptop RPS number into an SLA or production capacity plan.
+7. Build a runbook from synthetic benchmarks to application load testing and bottleneck diagnosis.
 
-## 1. redis-benchmark là công cụ gì?
+## 1. What Is redis-benchmark?
 
-`redis-benchmark` là một chương trình **tạo tải từ phía client** để gửi những Redis commands tới server và đo thời gian nhận phản hồi. Redis cung cấp các bài đo mẫu cho các lệnh phổ biến; người dùng cũng có thể thử câu lệnh tùy chỉnh nếu bản công cụ hỗ trợ.
+`redis-benchmark` is a **client-side load generator** that sends Redis commands to a server and measures response times. Redis provides built-in tests for common commands; users can also test custom commands if supported by the tool version.
 
 ```text
 Benchmark client
-    ├─ Tạo nhiều kết nối (concurrency)
-    ├─ Gửi Redis command hoặc pipeline
-    ├─ Nhận và kiểm tra reply theo cơ chế công cụ
-    └─ Tính thống kê throughput/latency
+    ├─ Create multiple connections (concurrency)
+    ├─ Send Redis commands or pipelines
+    ├─ Receive and check replies per tool mechanism
+    └─ Compute throughput/latency statistics
                     |
                     v
                 Redis server
 ```
 
-Mỗi request trong phép đo thường tương ứng với một **Redis command** của kịch bản benchmark. Nó không tự tương đương với HTTP request, một transaction cơ sở dữ liệu hay một operation xử lý đơn hàng.
+Each request in the measurement typically corresponds to one **Redis command** in the benchmark scenario. It is not automatically equivalent to an HTTP request, a database transaction, or an order-processing operation.
 
-### 1.1. Redis CLI và redis-benchmark khác nhau
+### 1.1. Redis CLI vs. redis-benchmark
 
-| Công cụ | Mục đích chính | Không tự cung cấp |
+| Tool | Primary purpose | Does not provide on its own |
 | --- | --- | --- |
-| `redis-cli` | Gửi lệnh, kiểm tra cấu hình, điều tra Redis | Mô phỏng tải lớn có thống kê benchmark toàn diện chỉ bằng vài lệnh lẻ |
-| `redis-benchmark` | Tạo lệnh lặp với nhiều kết nối và đo tải | Đầy đủ logic Java, cache fallback, DB, HTTP, broker |
-| Java load test / HTTP load generator | Đo service/application path thực tế | Phân tích chính xác từng nút Redis nếu không có instrumentation |
-| `INFO`/`SLOWLOG`/`LATENCY` | Quan sát Redis và chẩn đoán triệu chứng | Tự tạo workload đại diện cho người dùng |
+| `redis-cli` | Send commands, inspect config, investigate Redis | Large-scale load simulation with comprehensive benchmark stats via ad-hoc commands |
+| `redis-benchmark` | Generate repeated commands over multiple connections and measure load | Full Java logic, cache fallback, DB, HTTP, broker |
+| Java load test / HTTP load generator | Measure the actual service/application path | Exact per-node Redis breakdown without instrumentation |
+| `INFO`/`SLOWLOG`/`LATENCY` | Observe Redis and diagnose symptoms | User-representative workload generation |
 
-Các công cụ nên **bổ sung** cho nhau, thay vì dùng duy nhất một bảng RPS để kết luận toàn hệ thống.
+These tools should **complement** one another rather than relying on a single RPS table to draw system-wide conclusions.
 
-### 1.2. Kiểm tra phiên bản công cụ trước khi dùng
+### 1.2. Check Tool Version Before Use
 
 ```bash
 redis-benchmark --help
 redis-cli INFO server
 ```
 
-Danh sách cờ, định dạng percentiles, hỗ trợ TLS/Cluster và cách xuất thống kê có thể khác giữa các bản Redis hoặc bản phân phối. Một câu lệnh ví dụ trong bài cần được kiểm tra với `redis-benchmark --help` **trên đúng máy sẽ chạy thử**, không suy từ phiên bản Java client.
+Flag lists, percentile formatting, TLS/Cluster support, and statistic output can vary across Redis releases or distributions. Any example command in this lesson must be verified against `redis-benchmark --help` **on the exact machine running the test**, rather than inferred from the Java client version.
 
-## 2. Cách đọc một dòng lệnh redis-benchmark cơ bản
+## 2. How to Read a Basic redis-benchmark Command Line
 
-Ví dụ thử `SET` và `GET` trên Redis local riêng:
+Example testing `SET` and `GET` on an isolated local Redis:
 
 ```bash
 redis-benchmark -h 127.0.0.1 -p 16379 \
   -t set,get -n 50000 -c 16 -P 1 -d 128
 ```
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `-h 127.0.0.1` | Host Redis đích |
-| `-p 16379` | Cổng Redis đích |
-| `-t set,get` | Chọn các phép đo dựng sẵn cho SET và GET |
-| `-n 50000` | Tổng số request dự kiến **cho mỗi phép thử** |
-| `-c 16` | Số kết nối/client đồng thời do benchmark tạo |
-| `-P 1` | Độ sâu pipeline một command, gần cách request–response không pipeline |
-| `-d 128` | Kích thước payload dữ liệu mẫu, tính theo byte, khi phép thử dùng tham số đó |
+| `-h 127.0.0.1` | Target Redis host |
+| `-p 16379` | Target Redis port |
+| `-t set,get` | Select built-in tests for SET and GET |
+| `-n 50000` | Total target requests **for each test** |
+| `-c 16` | Number of concurrent connections/clients created by the benchmark |
+| `-P 1` | Pipeline depth of one command, close to unpipelined request–response |
+| `-d 128` | Sample data payload size in bytes, for tests using that parameter |
 
-Lệnh sẽ phát sinh **tải ghi/đọc thực** trên Redis đích. Chỉ chạy với môi trường lab hoặc endpoint được cho phép; không coi `redis-benchmark` là lệnh quan sát an toàn chỉ đọc.
+The command generates **real read/write load** on the target Redis. Only run against a lab environment or authorized endpoint; do not treat `redis-benchmark` as a safe read-only observation command.
 
-### 2.1. Vì sao -n không phải số giây?
+### 2.1. Why -n Is Not Seconds
 
-`-n 50000` quy định **số request**, không phải thời gian chạy 50.000 ms. Thời gian hoàn tất phụ thuộc server, network, concurrency và pipeline.
+`-n 50000` specifies **request count**, not a 50,000 ms run duration. Completion time depends on server, network, concurrency, and pipelining.
 
-Nếu dùng `-t set,get`, công cụ có thể chạy từng bài riêng, mỗi bài với số request mục tiêu. Không suy tổng cả hai bài vẫn chỉ là 50.000 thao tác.
+When using `-t set,get`, the tool may run each test separately, each with its target request count. Do not assume the combined total across both tests is still 50,000 operations.
 
-### 2.2. Vì sao -c khác -P?
+### 2.2. Why -c Differs from -P
 
-`-c` kiểm soát **bao nhiêu kết nối/client cùng tạo tải**. `-P` kiểm soát **bao nhiêu command có thể được gửi thành pipeline trên một connection** trước khi phải đợi phản hồi.
+`-c` controls **how many client connections generate load simultaneously**. `-P` controls **how many commands can be pipelined on one connection** before waiting for replies.
 
 ```text
 -c 16 -P 1:
-  16 connections, mỗi connection tối đa gần 1 request outstanding
+  16 connections, each connection up to ~1 outstanding request
 
 -c 16 -P 8:
-  16 connections, mỗi connection có thể pipeline nhiều commands
+  16 connections, each connection can pipeline multiple commands
 ```
 
-Hai phép thử này **không có cùng mô hình tải**. So sánh RPS mà bỏ qua `-P` có thể gây hiểu nhầm rất lớn.
+These two tests **do not share the same load model**. Comparing RPS while ignoring `-P` can be deeply misleading.
 
-## 3. Những tùy chọn quan trọng và bẫy khi sử dụng
+## 3. Important Options and Usage Pitfalls
 
-| Tùy chọn | Tác dụng | Bẫy diễn giải |
+| Option | Effect | Interpretation pitfall |
 | --- | --- | --- |
-| `-n N` | Số request trong một test | N quá nhỏ gây kết quả phụ thuộc warmup |
-| `-c N` | Số client connections song song | Không có nghĩa N threads Java hay N người dùng thật |
-| `-P N` | Pipeline depth | RPS cao lên nhưng request/response pattern đã thay đổi |
-| `-d N` | Kích thước data payload cho test thích hợp | Không phản ánh payload JSON/List/Stream lớn của hệ thống |
-| `-r N` | Dải random key theo cơ chế test/custom command | Không tự tạo phân bố key giống production |
-| `-t set,get` | Lọc test dựng sẵn | Không đại diện toàn bộ command mix |
-| `-q` | In báo cáo ngắn | Dễ che mất phân bố latency và ngữ cảnh |
-| `--csv` | Xuất dạng CSV nếu bản công cụ hỗ trợ | Chỉ là định dạng, không tạo tính đại diện |
-| `-k 1` / `-k 0` | Giữ/không giữ connection alive theo khả năng công cụ | Thay đổi chi phí kết nối, handshake, TLS |
-| `--threads N` | Dùng thêm threads ở bản hỗ trợ | Số threads tạo tải khác số kết nối |
-| `--cluster` | Chế độ nhận biết Redis Cluster ở bản hỗ trợ | Phải kiểm tra command/key-slot distribution và client routing |
+| `-n N` | Number of requests in a test | Too small N makes results depend on warmup |
+| `-c N` | Number of parallel client connections | Does not mean N Java threads or N real users |
+| `-P N` | Pipeline depth | Higher RPS, but the request/response pattern has changed |
+| `-d N` | Data payload size for applicable tests | Does not reflect large JSON/List/Stream payloads in your system |
+| `-r N` | Random key range per test/custom command mechanism | Does not automatically create production-like key skew |
+| `-t set,get` | Filter built-in tests | Does not represent the full command mix |
+| `-q` | Print brief summary | Easily hides latency distribution and context |
+| `--csv` | Export CSV if supported by version | Formatting only, does not create representativeness |
+| `-k 1` / `-k 0` | Keep/do not keep connections alive per tool support | Alters connection setup, handshake, and TLS costs |
+| `--threads N` | Use additional threads where supported | Generator thread count differs from connection count |
+| `--cluster` | Redis Cluster-aware mode where supported | Must verify command/key-slot distribution and client routing |
 
-**Quy tắc:** ghi lại **nguyên câu lệnh** cùng phiên bản tool/server trong báo cáo. Không chỉ lưu ảnh chụp dòng throughput.
+**Rule:** record the **exact full command** plus tool/server versions in reports. Never save only a screenshot of the throughput line.
 
-### 3.1. Dùng -q khi nào?
+### 3.1. When to Use -q?
 
 ```bash
 redis-benchmark -h 127.0.0.1 -p 16379 \
   -t get -n 50000 -c 16 -P 1 -q
 ```
 
-`-q` hữu ích để xem nhanh throughput, nhưng **không nên là bằng chứng duy nhất** khi đánh giá SLO p95/p99. Chạy lần đo có đầu ra latency chi tiết hoặc dùng hệ thống đo latency riêng trước khi kết luận.
+`-q` is handy for a quick throughput check, but **should not be the sole evidence** when evaluating p95/p99 SLOs. Run a measurement with detailed latency output or use a separate latency measurement system before drawing conclusions.
 
-### 3.2. -r và phân bố key ngẫu nhiên
+### 3.2. -r and Random Key Distribution
 
-Trong các workload có hỗ trợ random key, `-r` điều chỉnh miền giá trị mà công cụ có thể dùng để thay phần ngẫu nhiên trong tên key. Với custom command, chuỗi placeholder `__rand_int__` thường được dùng cùng `-r`:
+In workloads supporting key randomization, `-r` adjusts the value range the tool can use to substitute the random portion of key names. With custom commands, the `__rand_int__` placeholder string is commonly paired with `-r`:
 
 ```bash
 redis-benchmark -h 127.0.0.1 -p 16379 \
@@ -131,140 +131,140 @@ redis-benchmark -h 127.0.0.1 -p 16379 \
   SET perf:003:object:__rand_int__ payload
 ```
 
-Ở ví dụ này, dải key có thể được lựa chọn lặp lại. **50.000 lần SET không tự tạo đúng 50.000 key duy nhất**; các lần random có thể trùng key. Hơn nữa random đều không giống hot-key/skew của traffic thực.
+In this example, keys in the range can be picked repeatedly. **50,000 SETs do not automatically create 50,000 unique keys**; random draws collide. Furthermore, uniform randomness does not resemble hot-key/skew patterns of real traffic.
 
-### 3.3. Không lộ thông tin xác thực trong benchmark report
+### 3.3. Never Leak Credentials in Benchmark Reports
 
-Nếu Redis yêu cầu ACL/TLS, dùng các phương thức cấu hình được Redis client và nền tảng hỗ trợ. Không viết password thật vào Markdown, ảnh terminal, shell history, shared CI log hay command-line args có thể xuất hiện trong process list. Cũng không tắt TLS chỉ để tạo một kết quả RPS đẹp rồi dùng số đó đại diện cho production bật TLS.
+If Redis requires ACL/TLS, use configuration methods supported by the Redis client and platform. Never write real passwords into Markdown, terminal screenshots, shell history, shared CI logs, or command-line arguments visible in process lists. Also do not disable TLS just to produce a pretty RPS number and present it as capacity for TLS-enabled production.
 
-## 4. Requests per second là gì?
+## 4. What Is Requests Per Second?
 
-Throughput thường được báo dưới dạng **requests per second (RPS)** hoặc operations/second:
+Throughput is commonly reported as **requests per second (RPS)** or operations/second:
 
 \[
 \text{Throughput (ops/s)}
 =
-\frac{\text{số thao tác hoàn tất trong cửa sổ đo}}
-{\text{thời gian đo (giây)}}
+\frac{\text{completed operations in the measurement window}}
+{\text{measurement duration (seconds)}}
 \]
 
-Ví dụ toán học **giả định, không phải dữ liệu đo Redis**: hoàn tất 100.000 thao tác trong 2 giây tương ứng trung bình 50.000 ops/s.
+**Hypothetical mathematical example, not measured Redis data**: completing 100,000 operations in 2 seconds corresponds to an average of 50,000 ops/s.
 
-Nhưng con số này chưa cho biết:
+Yet this number alone does not tell you:
 
-- Mỗi thao tác là `PING`, `GET`, `SET` hay `XADD`?
-- Một key nhỏ hay một Hash rất lớn?
-- Có bao nhiêu client và pipeline depth?
-- Bao nhiêu request lỗi, timeout hoặc redirect?
-- Latency p99 có tăng cùng throughput không?
-- Redis server có còn đủ RAM/CPU cho hệ thống khác không?
-- Hệ thống có giữ throughput sau vài giờ hay chỉ ở một burst ngắn?
+- Whether each operation was `PING`, `GET`, `SET`, or `XADD`?
+- A tiny key or a huge Hash?
+- How many clients and what pipeline depth?
+- How many requests failed, timed out, or redirected?
+- Whether p99 latency increased alongside throughput?
+- Whether the Redis server still has enough RAM/CPU for other systems?
+- Whether the system sustains that throughput for hours or only during a brief burst?
 
-### 4.1. RPS không phải số nghiệp vụ mỗi giây
+### 4.1. RPS Is Not Business Operations Per Second
 
-Một API `POST /orders` có thể gồm:
+A `POST /orders` API might include:
 
 ```text
 1. HTTP authentication
-2. SELECT database
-3. Gọi Redis GET cho cache/config
-4. Ghi DB transaction
-5. Redis SET hoặc XADD
+2. Database SELECT
+3. Redis GET for cache/config
+4. Database transaction write
+5. Redis SET or XADD
 6. Publish notification
-7. Trả JSON HTTP
+7. Return JSON HTTP response
 ```
 
-Vậy **một request HTTP có thể tương ứng nhiều Redis commands hoặc không có Redis command nào**. Một benchmark `GET` đơn lẻ không đo transaction DB, ORM, TLS tại ingress, JSON serialization hay error handling.
+Thus **one HTTP request may correspond to many Redis commands or none at all**. A standalone `GET` benchmark does not measure DB transactions, ORM, ingress TLS, JSON serialization, or error handling.
 
-### 4.2. Benchmark không luôn đạt tốc độ server tối đa
+### 4.2. Benchmarks Do Not Always Reach Maximum Server Speed
 
-RPS quan sát là kết quả của **cả client tạo tải và server**, bao gồm network. Nếu máy client chỉ dùng một CPU nhỏ, không mở đủ connections hoặc bị giới hạn throughput, điểm bão hòa có thể nằm ở load generator **trước khi Redis server đạt giới hạn thực**.
+Observed RPS is the result of **both the load-generating client and the server**, including the network. If the client machine only uses a small CPU, cannot open enough connections, or is throughput-limited, saturation may happen on the load generator **before the Redis server hits its true limit**.
 
-## 5. Latency trung bình và tail latency
+## 5. Average Latency and Tail Latency
 
-**Latency** là thời gian một request mất từ mốc bắt đầu theo phương pháp đo đến khi hoàn tất. Thống kê thường dùng:
+**Latency** is the duration a request takes from the chosen start point to completion. Common statistics:
 
-| Chỉ số | Ý nghĩa | Điều dễ bỏ sót |
+| Metric | Meaning | What is easily missed |
 | --- | --- | --- |
-| Mean/average | Trung bình thời gian phản hồi | Vài request rất chậm có thể bị che bởi số lượng lớn request nhanh |
-| Median/p50 | 50% request không vượt mức này | Không phản ánh trải nghiệm của nhóm request chậm |
-| p95 | 95% request không vượt mức này | 5% request còn lại có thể ảnh hưởng dịch vụ lớn |
-| p99 | 99% request không vượt mức này | 1% tail có thể rất nghiêm trọng ở QPS cao |
-| Max | Lần chậm nhất được quan sát | Nhạy với số mẫu, sự kiện ngẫu nhiên và thời gian đo |
+| Mean/average | Average response time | A few very slow requests can be hidden by many fast ones |
+| Median/p50 | 50% of requests do not exceed this level | Does not reflect the experience of slow requests |
+| p95 | 95% of requests do not exceed this level | The remaining 5% can affect a large service |
+| p99 | 99% of requests do not exceed this level | A 1% tail is severe at high QPS |
+| Max | Slowest observed sample | Sensitive to sample count, random events, and duration |
 
-Ví dụ **phân bố minh họa, không phải số đo**:
+**Illustrative distribution example, not measured data**:
 
 ```text
-10.000 request:
-  9.500 request hoàn thành <= 1 ms
-    400 request hoàn thành từ 1 đến 10 ms
-    100 request hoàn thành từ 10 đến 100 ms
+10,000 requests:
+  9,500 requests finish <= 1 ms
+    400 requests finish between 1 and 10 ms
+    100 requests finish between 10 and 100 ms
 ```
 
-Median có thể rất đẹp trong khi tail 1% chịu độ trễ cao. Nếu ứng dụng có 10 Redis calls tuần tự trên một request, xác suất gặp ít nhất một call thuộc vùng tail có thể đáng kể; **không** được suy bằng cách lấy p99 Redis nhân 10 rồi coi đó là p99 HTTP chính xác.
+Median can look great while the 1% tail suffers high latency. If an app makes 10 sequential Redis calls per request, the probability of hitting at least one tail call can be substantial; **do not** estimate HTTP p99 simply by multiplying Redis p99 by 10.
 
-### 5.1. Cần xác định latency được đo ở đâu
+### 5.1. Identify Where Latency Is Measured
 
-`redis-benchmark` thường phản ánh thời gian nhìn từ phía chương trình benchmark, **không đồng nghĩa** với:
+`redis-benchmark` generally reflects time seen from the benchmark tool's perspective, **not equivalent to**:
 
-- Thời gian xử lý nội bộ Redis server thuần túy.
-- Latency của HTTP API ở Java.
-- Thời gian chờ connection pool của Lettuce/Jedis.
-- Thời gian query DB khi Redis miss.
-- Thời gian transaction nghiệp vụ đã commit.
+- Pure internal Redis server processing time.
+- Java HTTP API latency.
+- Lettuce/Jedis connection pool wait time.
+- DB query time on Redis cache miss.
+- Business transaction commit time.
 
-Trong ứng dụng production, hãy đo **client-side Redis command latency** và **application end-to-end latency** riêng.
+In production apps, measure **client-side Redis command latency** and **application end-to-end latency** separately.
 
-### 5.2. p99 phải đi kèm khoảng thời gian và số mẫu
+### 5.2. p99 Must Be Accompanied by Duration and Sample Count
 
-Với 100 request, p99 rất dễ chịu ảnh hưởng của một quan sát đơn lẻ. Với triệu request trên nhiều lần chạy, số liệu ổn định hơn, nhưng phải xét sự thay đổi workload và correlation theo thời gian.
+With 100 requests, p99 is easily skewed by one observation. With millions of requests across multiple runs, numbers stabilize, but you must still examine workload shifts and time correlation.
 
-Không ghi “p99 = 1 ms” nếu chỉ có một benchmark rất ngắn, không biết mức tải, không kiểm tra lỗi và không lặp lại.
+Do not report "p99 = 1 ms" from a tiny benchmark without stating load level, error checks, and repeated runs.
 
-## 6. Mối quan hệ giữa concurrency, latency và throughput
+## 6. Relationship Between Concurrency, Latency, and Throughput
 
-Trong một hệ thống ổn định, định luật Little cho ta trực giác:
+In a stable system, Little's Law gives intuition:
 
 \[
 L \approx \lambda W
 \]
 
-Trong đó `L` là số công việc đang ở trong hệ thống, `λ` là tốc độ hoàn tất trung bình, `W` là thời gian ở trong hệ thống trung bình, khi điều kiện đo phù hợp.
+Where `L` is work items in the system, `λ` is average completion rate, and `W` is average residence time in the system, under appropriate measurement conditions.
 
-Trong một workload request–response đóng với nhiều client, tăng `-c` có thể giúp server bận hơn thay vì đợi RTT giữa các request. Nhưng tăng concurrency **không tự làm CPU của một Redis primary mạnh hơn**:
+In a closed request–response workload with multiple clients, increasing `-c` can keep the server busier instead of waiting on RTT between requests. However, increasing concurrency **does not automatically make one Redis primary's CPU faster**:
 
 ```text
-Concurrency nhỏ:
-    server có thể rảnh vì client đợi network
+Low concurrency:
+    server may sit idle while clients wait on network
 
-Concurrency vừa:
-    server bận hơn, throughput tăng
+Moderate concurrency:
+    server stays busier, throughput rises
 
-Concurrency quá lớn:
-    queue, context switching, buffers, contention tăng
-    throughput không tăng tương ứng
-    p95/p99 có thể xấu đi
+Excessive concurrency:
+    queues, context switching, buffers, and contention grow
+    throughput stops scaling proportionally
+    p95/p99 can degrade
 ```
 
-### 6.1. Đường cong throughput–latency quan trọng hơn một điểm
+### 6.1. The Throughput–Latency Curve Matters More Than One Point
 
-Thay vì một lần `-c 50`, hãy thử nhiều mức tải trên cùng điều kiện:
+Instead of one `-c 50` run, test multiple load levels under identical conditions:
 
 ```text
 -c 1, 8, 16, 32, 64, 128
 ```
 
-Đối với mỗi mức, ghi throughput, p50/p95/p99, errors, CPU, network, RSS, client utilization. Điểm hữu ích là nơi latency còn nằm trong SLO và server có **headroom**, không nhất thiết nơi RPS đạt cực đại.
+For each level, record throughput, p50/p95/p99, errors, CPU, network, RSS, and client utilization. The useful operating point is where latency stays within SLO and the server retains **headroom**, not necessarily where RPS peaks.
 
-### 6.2. Không áp dụng định luật Little bằng p99
+### 6.2. Do Not Apply Little's Law Using p99
 
-Biểu thức `L = λW` liên hệ các **giá trị trung bình** ở điều kiện ổn định. Thay `W` bằng p99 rồi suy một “capacity bảo đảm” là sai về mặt thống kê. Sử dụng p99 để đánh giá tail SLO, và dùng mô hình queueing/capacity riêng nếu cần.
+`L = λW` relates **average values** in steady state. Substituting `W` with p99 to claim a "guaranteed capacity" is statistically invalid. Use p99 to evaluate tail SLOs, and use separate queueing/capacity models when needed.
 
-## 7. Pipelining: vì sao RPS tăng mạnh?
+## 7. Pipelining: Why Does RPS Surge?
 
-Không pipeline, client thường phải gửi command rồi chờ reply trước khi gửi tiếp trên một connection. Mỗi vòng đó có thể chịu network RTT.
+Without pipelining, a client typically sends a command and waits for the reply before sending the next on a connection. Each round incurs network RTT.
 
-Với Redis pipelining, client **gửi nhiều command liên tiếp mà không chờ từng reply**. Redis có thể xử lý chúng theo thứ tự trên connection, giúp giảm round trips và tăng hiệu quả network.
+With Redis pipelining, the client **sends multiple consecutive commands without waiting for each reply**. Redis processes them sequentially on the connection, cutting round trips and improving network efficiency.
 
 ```mermaid
 sequenceDiagram
@@ -286,21 +286,21 @@ sequenceDiagram
     R-->>C: reply6
 ```
 
-### 7.1. Hai câu lệnh tạo tải khác nhau
+### 7.1. Two Commands Generating Different Load
 
 ```bash
-# Mô hình ít pipelining.
+# Low-pipelining model.
 redis-benchmark -h 127.0.0.1 -p 16379 \
   -t get -n 100000 -c 32 -P 1
 
-# Mô hình cho phép pipeline sâu hơn.
+# Model allowing deeper pipelining.
 redis-benchmark -h 127.0.0.1 -p 16379 \
   -t get -n 100000 -c 32 -P 16
 ```
 
-Phép thử thứ hai **có thể** đạt RPS cao hơn do giảm thời gian chờ RTT, nhưng không chứng minh một API Java chỉ gọi một `GET` cho mỗi request sẽ đạt RPS tương tự.
+The second test **may** reach higher RPS by cutting RTT wait time, but it does not prove a Java API issuing only one `GET` per request will reach similar RPS.
 
-### 7.2. Pipeline không phải giao dịch nguyên tử
+### 7.2. A Pipeline Is Not an Atomic Transaction
 
 ```text
 SET k1 v1
@@ -308,49 +308,49 @@ SET k2 v2
 INCR counter
 ```
 
-Gửi ba command bằng pipeline **không** tự tạo `MULTI`/`EXEC`. Nếu command thứ hai trả `WRONGTYPE` hoặc OOM, hai command còn lại có thể vẫn đã chạy theo thứ tự. Mất kết nối trước reply khiến một số command có **UNKNOWN outcome**.
+Sending three commands via pipeline **does not** automatically create a `MULTI`/`EXEC` transaction. If the second command returns `WRONGTYPE` or OOM, the other two may still execute in order. Dropping the connection before replies arrive leaves some commands with an **UNKNOWN outcome**.
 
-### 7.3. Rủi ro pipeline quá sâu
+### 7.3. Risks of Overly Deep Pipelining
 
-- Output buffers tăng vì nhiều replies chưa được tiêu thụ.
-- Độ trễ hoàn tất một batch có thể lớn dù throughput cao.
-- Phạm vi command không biết kết quả tăng khi connection bị ngắt.
-- Server và JVM có thể giữ nhiều in-flight payload/bytes hơn.
-- Redis Cluster cần xử lý routing và responses từ nhiều primary.
+- Output buffers grow as unconsumed replies accumulate.
+- Completion latency of a single batch can be high despite high throughput.
+- The blast radius of commands with unknown outcomes grows on disconnect.
+- Both server and JVM hold more in-flight payload/bytes.
+- Redis Cluster must handle routing and responses across multiple primaries.
 
-Vì vậy `-P 64` không mặc định tốt hơn `-P 8` cho mọi workload. Phải đo tail latency, memory/buffers và khả năng xử lý lỗi từng command.
+Thus `-P 64` is not inherently better than `-P 8` for every workload. Measure tail latency, memory/buffers, and per-command error handling.
 
-## 8. Keep-alive, TLS và connection lifecycle
+## 8. Keep-Alive, TLS, and Connection Lifecycle
 
-Các phép đo thường dùng kết nối Redis tồn tại lâu. Nếu trong ứng dụng Java một request phải mở TCP/TLS connection mới, số đo `redis-benchmark` với keep-alive không phản ánh đủ chi phí thực tế.
+Benchmarks typically reuse long-lived Redis connections. If a Java application opens a new TCP/TLS connection per request, `redis-benchmark` numbers with keep-alive omit real setup costs.
 
-### 8.1. Connection reuse
+### 8.1. Connection Reuse
 
 ```bash
-# Ví dụ khi phiên bản redis-benchmark hỗ trợ -k.
+# Example when the redis-benchmark version supports -k.
 redis-benchmark -h 127.0.0.1 -p 16379 \
   -t ping -n 30000 -c 16 -k 1
 ```
 
-So sánh với chế độ không reuse connection nếu được hỗ trợ trong lab sẽ cho thấy chi phí setup connection có thể chiếm đáng kể, nhất là khi có TLS.
+Comparing against non-reused connections where supported in a lab reveals how heavy connection setup overhead can be, especially with TLS.
 
-### 8.2. TLS có thể đổi bài toán CPU
+### 8.2. TLS Can Change the CPU Equation
 
-Khi production sử dụng TLS, benchmark cũng nên sử dụng TLS/certificate/authentication tương ứng. Chi phí handshake, encryption, record sizes, CPU crypto và đường đi qua proxy/load balancer đều có thể thay đổi kết quả.
+When production uses TLS, benchmarks should use matching TLS/certificates/authentication. Handshakes, encryption, record sizes, crypto CPU, and proxy/load balancer hops can all change results.
 
-**Không công bố một số đo plaintext localhost như capacity của production Redis qua TLS và nhiều network hops.**
+**Do not report a plaintext localhost measurement as the capacity of production Redis over TLS and multiple network hops.**
 
-### 8.3. Connection pool trong Java
+### 8.3. Connection Pools in Java
 
-Lettuce có thể multiplex commands trên một connection trong nhiều trường hợp, còn Jedis/client abstraction khác có thể dùng pool theo mô hình khác. Cấu hình connection pool, event-loop threads, bounded in-flight requests và retry đều ảnh hưởng throughput.
+Lettuce can multiplex commands over one connection in many cases, whereas Jedis/other client abstractions may pool differently. Pool sizing, event-loop threads, bounded in-flight requests, and retries all influence throughput.
 
-Không suy `-c 100` bằng Java có 100 HTTP threads hay 100 Redis TCP connections: kiến trúc I/O có thể rất khác nhau.
+Do not equate `-c 100` to Java having 100 HTTP threads or 100 Redis TCP connections: I/O architectures can differ drastically.
 
-## 9. Dung lượng payload và cấu trúc dữ liệu
+## 9. Payload Size and Data Structures
 
-Một benchmark `SET` với payload 3 bytes không tương đương `SET` một JSON 32 KiB, `HGETALL` Hash 1.000 fields hoặc `ZRANGE` trả 10.000 members.
+A `SET` with a 3-byte payload is not equivalent to `SET` of a 32 KiB JSON, `HGETALL` of a 1,000-field Hash, or `ZRANGE` returning 10,000 members.
 
-### 9.1. Test kích thước value
+### 9.1. Testing Value Sizes
 
 ```bash
 redis-benchmark -h 127.0.0.1 -p 16379 \
@@ -360,11 +360,11 @@ redis-benchmark -h 127.0.0.1 -p 16379 \
   -t set,get -n 50000 -c 32 -P 1 -d 4096
 ```
 
-Giữ các điều kiện khác tương đương và đo throughput/latency/network bytes. Các test dựng sẵn có thể có cách dùng payload/GET khác nhau theo phiên bản; phải xác minh command/đối tượng thực tế thay vì suy từ `-d` một cách máy móc.
+Hold other factors equal and measure throughput/latency/network bytes. Built-in tests may handle payloads/GETs differently across versions; verify the actual commands/objects used rather than blindly relying on `-d`.
 
-### 9.2. Test custom command gần nghiệp vụ
+### 9.2. Testing Business-Like Custom Commands
 
-Ví dụ đã chuẩn bị một Redis key String:
+Suppose a Redis String key has been prepared:
 
 ```bash
 redis-cli -p 16379 SET perf:003:hot "cached-value"
@@ -373,164 +373,164 @@ redis-benchmark -h 127.0.0.1 -p 16379 \
   -n 50000 -c 32 -P 1 GET perf:003:hot
 ```
 
-Đây là phép đo **hot GET một key cố định**. Nó có thể hữu ích để đo cận trên cho một kiểu truy cập, nhưng không đại diện cho hệ thống có hàng triệu key, hit/miss thay đổi và payload size không đồng đều.
+This measures a **hot GET on one fixed key**. It can help find an upper bound for one access pattern, but does not represent a system with millions of keys, varying hit/miss ratios, and uneven payload sizes.
 
-Với Hash/Sorted Set/Streams, cần custom commands đúng dữ liệu/keys đã seed. Ví dụ `HGETALL` một Hash nhỏ **khác bản chất** `ZRANGE` trả tập lớn. Không đánh đồng mọi Redis commands với thao tác `GET` đơn giản có thời gian O(1) thường gặp.
+For Hash/Sorted Set/Streams, run custom commands against seeded data/keys. For instance, `HGETALL` on a small Hash **fundamentally differs** from `ZRANGE` returning a large slice. Do not equate all Redis commands with a simple O(1) `GET`.
 
-### 9.3. Complexity của lệnh quan trọng
+### 9.3. Command Complexity Matters
 
-| Lệnh/nhóm | Workload ảnh hưởng mạnh |
+| Command/group | Primary workload drivers |
 | --- | --- |
-| `GET` String nhỏ | Key lookup, size reply, network |
-| `HGET` | Hash field lookup và cấu trúc Hash |
-| `HGETALL` | Số field/value phải trả |
-| `SMEMBERS` | Kích thước Set và reply |
-| `ZRANGE` | Số members trả và cách truy vấn |
-| `LRANGE` | Độ dài phần cần trả |
-| `XADD` | Stream storage, indexing, trimming và persistence |
-| `XREADGROUP` | Consumer group/pending state, blocking và workload |
-| Lua/Functions | Logic, số commands, số key và thời gian server bị chiếm |
+| Small String `GET` | Key lookup, reply size, network |
+| `HGET` | Hash field lookup and Hash encoding |
+| `HGETALL` | Number of fields/values returned |
+| `SMEMBERS` | Set size and reply |
+| `ZRANGE` | Returned member count and query mode |
+| `LRANGE` | Length of slice returned |
+| `XADD` | Stream storage, indexing, trimming, and persistence |
+| `XREADGROUP` | Consumer group/pending state, blocking, and workload |
+| Lua/Functions | Logic, command count, key count, and server hold time |
 
-Một benchmark tổng hợp nên mô phỏng **đúng các lệnh và kích thước reply**, không chỉ kết quả của test mặc định.
+A synthetic benchmark should mirror **the real commands and reply sizes**, not just default test outputs.
 
-## 10. Keyspace nhỏ và hot key làm benchmark đẹp bất thường
+## 10. Small Keyspaces and Hot Keys Make Benchmarks Look Unusually Fast
 
-Một GET lặp lại trên một key có thể được hệ thống xử lý với đặc tính rất khác GET trải đều trên một bộ key lớn:
+Repeated GETs on a single key behave very differently from GETs spread across a large keyspace:
 
 ```text
 Case A: GET perf:003:hot
-        1 key, hit gần như 100%, working set rất nhỏ
+        1 key, ~100% hit, tiny working set
 
 Case B: GET user:{userId}:profile
-        5.000.000 key, payload khác nhau, hit/miss biến động
+        5,000,000 keys, varying payloads, fluctuating hit/miss
 ```
 
-Case B còn có chi phí network, serializer, expiry, eviction và truy cập DB khi cache miss. Vì vậy kết quả Case A **không tự nói** về Case B.
+Case B also involves network, serialization, expiry, eviction, and DB access on misses. Therefore, Case A results **do not speak for** Case B.
 
-### 10.1. Random đều và Zipfian khác nhau
+### 10.1. Uniform Random vs. Zipfian
 
-Một số workload production có phân phối **Zipfian**: ít key rất hot, rất nhiều key ít được truy cập. `-r` random đều có thể tạo pattern khác, khiến LFU/LRU, hot slot và tỷ lệ hit thay đổi.
+Many production workloads follow a **Zipfian** distribution: a few very hot keys and many rarely accessed keys. Uniform `-r` randomness creates a different pattern, altering LFU/LRU behavior, hot slots, and hit rates.
 
-Nếu cần benchmark representative, người học có thể xây load generator theo histogram key/payload thực đã được ẩn danh, thay vì cố ép `redis-benchmark` mô phỏng một distribution nó không có sẵn.
+To benchmark representatively, learners can build a load generator driven by anonymized production key/payload histograms instead of forcing `redis-benchmark` to fake a distribution it lacks.
 
-### 10.2. Random GET có thể chủ yếu đo cache miss
+### 10.2. Random GETs May Mostly Measure Cache Misses
 
-Nếu chỉ nạp 20.000 key ngẫu nhiên trong một miền 200.000 rồi GET ngẫu nhiên trên toàn miền, nhiều GET có thể trả `nil`. Một request `GET` trả nil có thể có kích thước reply và thời gian khác GET trả JSON thực. Không được gọi đó là benchmark “100% cache hit”.
+If only 20,000 random keys are loaded across a 200,000-key range and random GETs span the full range, many GETs return `nil`. A `GET` returning nil has different reply size and timing than a `GET` returning real JSON. Never call that a "100% cache hit" benchmark.
 
-**Phải ghi rõ hit ratio của dataset trước khi so sánh policy hoặc client.**
+**Always document the dataset hit ratio before comparing policies or clients.**
 
-## 11. Dataset phải được chuẩn bị có chủ đích
+## 11. Datasets Must Be Prepared Intentionally
 
-Một benchmark đáng tin thường gồm:
+A credible benchmark generally involves:
 
-1. **Seed dữ liệu** để tạo working set mong muốn.
-2. **Warmup** hệ thống, nhất là JIT/connection pool/cache client nếu benchmark end-to-end.
-3. **Ổn định trạng thái** Redis, memory usage, replica sync và background jobs.
-4. **Đo cửa sổ riêng** với số request và thời lượng phù hợp.
-5. **Ghi counters trước/sau** thay vì đọc tích lũy từ lúc Redis khởi động.
-6. **Khôi phục dataset ban đầu** trước khi thử policy/cấu hình khác.
+1. **Seeding data** to build the desired working set.
+2. **Warming up** the system, especially JIT/connection pools/client caches in end-to-end tests.
+3. **Stabilizing state**: Redis memory usage, replica sync, and background jobs.
+4. **Measuring an isolated window** with suitable request counts and duration.
+5. **Capturing before/after counters** instead of reading cumulative totals since server startup.
+6. **Resetting the initial dataset** before testing a different policy/configuration.
 
-### 11.1. Read-only benchmark không nhất thiết không tác động
+### 11.1. Read-Only Benchmarks Are Not Automatically Impact-Free
 
-GET làm tăng counters, cập nhật metadata truy cập được LRU/LFU sử dụng và tiêu thụ CPU/network. Một phép thử GET hàng triệu lần có thể **thay đổi heat** của cache, ảnh hưởng eviction về sau.
+GET increments counters, updates recency/frequency metadata used by LRU/LFU, and consumes CPU/network. Millions of GETs can **alter cache heat**, affecting future evictions.
 
-`redis-benchmark` có thể trở thành một workload gây ảnh hưởng cho hệ thống chia sẻ dù bạn chỉ dùng GET. Không benchmark production giờ cao điểm nếu không có kế hoạch vận hành được phê duyệt.
+`redis-benchmark` can create disruptive load on shared systems even when running only GETs. Never benchmark production during peak hours without an approved operational plan.
 
-### 11.2. Write benchmark làm dataset thay đổi
+### 11.2. Write Benchmarks Mutate the Dataset
 
-SET với key mới có thể làm:
+SET with new keys can:
 
-- Tăng `used_memory` và RSS.
-- Gây eviction nếu `maxmemory` đã chạm giới hạn.
-- Làm AOF tăng và khiến RDB/AOF rewrite có thể xảy ra.
-- Tăng replication backlog/lag.
-- Đổi hit/miss của GET test chạy sau.
+- Increase `used_memory` and RSS.
+- Trigger eviction if `maxmemory` is reached.
+- Grow AOF and trigger RDB/AOF rewrites.
+- Increase replication backlog/lag.
+- Change hit/miss rates of subsequent GET tests.
 
-Vì thế run SET rồi GET **trong một lần benchmark** không tự bảo đảm GET có dữ liệu giống production hoặc trạng thái giống lần benchmark trước.
+Thus running SET then GET **in one benchmark pass** does not guarantee GET sees production-like data or the same state as a previous run.
 
-## 12. TTL, eviction và cache misses làm sai lệch kết quả thế nào?
+## 12. How TTL, Eviction, and Cache Misses Skew Results
 
-`maxmemory-policy` ảnh hưởng mạnh đến số liệu benchmark khi working set lớn hơn RAM dataset:
+`maxmemory-policy` strongly shapes benchmark metrics when the working set exceeds dataset RAM:
 
-| Trường hợp | Điều có thể thấy |
+| Case | Observable effect |
 | --- | --- |
-| `allkeys-lru` | SET có thể đẩy key cũ ra, GET tăng miss, backend DB có thể tăng tải |
-| `allkeys-lfu` | Key hot có thể được giữ tốt hơn với workload phù hợp, nhưng không có bảo đảm tuyệt đối |
-| `volatile-lru` | Chỉ key có TTL eligible; key không TTL chiếm RAM có thể khiến write OOM |
-| `noeviction` | Write cần thêm memory có thể trả OOM; GET vẫn có thể chạy |
-| TTL ngắn | Cache miss do expiration tăng trong lúc đo |
+| `allkeys-lru` | SETs evict older keys, GET misses rise, backend DB load rises |
+| `allkeys-lfu` | Hot keys may stay cached better on matching workloads, without absolute guarantees |
+| `volatile-lru` | Only keys with TTL are eligible; non-TTL keys occupying RAM can cause write OOMs |
+| `noeviction` | Writes needing memory return OOM; GETs may still run |
+| Short TTL | Expiration-driven cache misses rise during the run |
 
-### 12.1. Không chỉ báo RPS khi có lỗi
+### 12.1. Never Report RPS Alone When Errors Occur
 
-Một phép thử đạt RPS cao nhưng 10% ghi bị OOM **không tương đương** một phép thử có RPS thấp hơn nhưng 100% ghi thành công. Cần báo:
+A run achieving high RPS while 10% of writes fail with OOM **is not equivalent** to a lower-RPS run with 100% successful writes. Report:
 
 ```text
 offered requests/s
 completed-success requests/s
-errors/s và phân loại lỗi
+errors/s and error breakdown
 timeouts/s
-latency distribution cho request thành công và thất bại
-cache hit/miss nếu là cache workload
+latency distribution for both successful and failed requests
+cache hit/miss if testing a cache workload
 ```
 
-Không loại bỏ các request lỗi rồi chỉ lấy latency của nhóm thành công để chứng minh hệ thống đạt SLO.
+Do not strip failed requests and report only success latencies to claim the system meets SLOs.
 
-## 13. RDB/AOF và replication làm thay đổi kết quả
+## 13. RDB/AOF and Replication Change Results
 
-Một Redis lab tắt persistence có thể cho latency rất đẹp. Redis production bật AOF, tạo snapshots và replication có workload I/O/network khác.
+A Redis lab with persistence disabled can show pristine latency. Production Redis with AOF enabled, snapshots, and replication has different I/O and network load.
 
 ### 13.1. AOF
 
-Với AOF:
+With AOF:
 
-- Ghi có thêm chi phí append và chính sách `appendfsync`.
-- `always`, `everysec` và `no` có đánh đổi về độ bền/chi phí I/O.
-- `BGREWRITEAOF` có thể tiêu thụ CPU, I/O và copy-on-write memory.
-- Độ trễ có thể có các đỉnh theo thời gian chứ không đều.
+- Writes incur append costs and the `appendfsync` policy.
+- `always`, `everysec`, and `no` trade off durability vs. I/O cost.
+- `BGREWRITEAOF` consumes CPU, I/O, and copy-on-write memory.
+- Latency can show periodic spikes rather than staying flat.
 
-Không mặc định “AOF everysec chỉ mất đúng 1 giây dữ liệu” hoặc “tắt AOF ở benchmark vẫn đại diện cho production có AOF”.
+Never assume "AOF everysec loses strictly 1 second of data" or "disabling AOF in benchmarks still represents AOF-enabled production".
 
 ### 13.2. RDB
 
-`BGSAVE` có thể tạo fork và copy-on-write, ảnh hưởng RSS và tail latency. Một phép thử chạy đúng lúc không có snapshot có thể bỏ sót chậm đột biến do persistence.
+`BGSAVE` triggers fork and copy-on-write, impacting RSS and tail latency. A test run that happens to avoid snapshots misses persistence-induced latency spikes.
 
 ### 13.3. Replication
 
-Một primary có hai replica phải truyền replication stream; mạng/replica yếu có thể gây lag hoặc buffer tăng. Benchmark chỉ trên primary một mình không đánh giá đủ:
+A primary with two replicas must stream replication updates; weak networks or slow replicas cause lag or buffer growth. Benchmarking a standalone primary misses:
 
-- Chi phí replication network.
-- Tình trạng replicas online/full sync.
-- Hiệu năng khi `WAIT` hoặc `WAITAOF` được dùng.
-- Dữ liệu có tồn tại sau failover hay không.
+- Replication network overhead.
+- Online/full-sync replica states.
+- Performance when `WAIT` or `WAITAOF` is used.
+- Whether data survives failover.
 
-### 13.4. Không nhầm throughput với durability
+### 13.4. Do Not Confuse Throughput with Durability
 
-`redis-benchmark` không chứng minh một `SET` đã được fsync hoặc replicated tới mọi node. RPS/p99 và RPO/RTO là **những loại bằng chứng khác nhau**; phải kiểm thử durability/failover bằng kịch bản phù hợp và có phép đối soát dữ liệu.
+`redis-benchmark` does not prove a `SET` was fsynced or replicated to every node. RPS/p99 and RPO/RTO are **different categories of evidence**; test durability/failover with dedicated scenarios and data reconciliation.
 
-## 14. Redis Cluster: benchmark đúng slot và đúng topology
+## 14. Redis Cluster: Benchmark the Right Slots and Topology
 
-Redis Cluster chia 16.384 slots giữa các primary. Một Redis client có Cluster support sẽ định tuyến command theo key slot; nhưng nếu benchmark chỉ lặp trên một key, toàn bộ phép đo có thể chạy trên **một primary duy nhất**.
+Redis Cluster divides 16,384 slots across primaries. A Cluster-aware Redis client routes commands by key slot; however, if a benchmark repeats a single key, the entire run hits **one primary only**.
 
 ```mermaid
 flowchart TD
     C["Benchmark generator"] --> K{"Key distribution"}
-    K -->|"Một key hoặc cùng hash tag"| A["Primary A hot"]
-    K -->|"Nhiều slots phân bố"| B["Primary A/B/C theo slot owners"]
-    A --> MA["Số đo chủ yếu của một primary"]
-    B --> MB["Số đo có thể phản ánh nhiều primary"]
+    K -->|"Single key or same hash tag"| A["Primary A hot"]
+    K -->|"Distributed across many slots"| B["Primary A/B/C by slot owners"]
+    A --> MA["Metrics mostly reflect one primary"]
+    B --> MB["Metrics can reflect multiple primaries"]
 ```
 
-### 14.1. Chế độ Cluster-aware cần xác minh
+### 14.1. Cluster-Aware Mode Must Be Verified
 
-Một số phiên bản `redis-benchmark` hỗ trợ tùy chọn `--cluster`. Trước khi dùng:
+Some `redis-benchmark` versions support `--cluster`. Before using:
 
 ```bash
 redis-benchmark --help
 ```
 
-Nếu có hỗ trợ, thử trên **Cluster lab** với random keyspace đủ rộng, kiểm tra distribution các keys/requests theo slot và thống kê per-primary. Không mặc định thêm `--cluster` sẽ tự khiến workload cân bằng hoàn hảo hay mọi command nhiều key trở thành hợp lệ.
+If supported, test on a **lab Cluster** with a wide random keyspace, inspect key/request distribution across slots, and check per-primary stats. Never assume adding `--cluster` automatically balances workloads perfectly or makes every multi-key command valid.
 
-### 14.2. Hot hash tag
+### 14.2. Hot Hash Tags
 
 ```text
 user:{tenant42}:cache:1
@@ -538,29 +538,29 @@ user:{tenant42}:cache:2
 user:{tenant42}:cache:3
 ```
 
-Tất cả tên trên có cùng hash tag `tenant42` nên cùng slot. Một benchmark chạm hàng triệu key nhưng đều trong một hash tag vẫn có thể chỉ tạo tải cho **một shard**, không phải toàn cluster.
+All these keys share the `{tenant42}` hash tag and therefore map to the same slot. A benchmark touching millions of keys under one hash tag still loads only **one shard**, not the whole cluster.
 
-### 14.3. Multi-key commands và CROSSSLOT
+### 14.3. Multi-Key Commands and CROSSSLOT
 
-`MGET`, `MSET`, transaction và Lua/Functions với nhiều key thường phải tôn trọng ràng buộc cùng slot. Benchmark cross-slot có thể tạo lỗi `CROSSSLOT` thay vì đo hiệu năng lệnh hợp lệ; không được coi error RPS là thông lượng nghiệp vụ.
+`MGET`, `MSET`, transactions, and multi-key Lua/Functions often require keys to share a slot. Cross-slot benchmarks may trigger `CROSSSLOT` errors instead of measuring valid command performance; never count error RPS as business throughput.
 
-### 14.4. Reshard và failover
+### 14.4. Resharding and Failover
 
-Khi slot chuyển owner, client có thể nhận `MOVED`/`ASK`/`TRYAGAIN`. Benchmark một cụm khỏe ổn định chưa phản ánh:
+When slot ownership moves, clients can receive `MOVED`/`ASK`/`TRYAGAIN`. Benchmarking a healthy, static cluster misses:
 
 - Topology refresh.
-- Retry và request outcome UNKNOWN khi mất connection.
-- Thời gian client reconnect.
-- Khả năng mất ghi chưa replicate.
+- Retries and UNKNOWN request outcomes on disconnect.
+- Client reconnect times.
+- Potential loss of unreplicated writes.
 
-Nếu cần đánh giá availability, phải có chaos/failover test độc lập trên staging, không tự chạy `CLUSTER FAILOVER` hoặc `CLUSTER RESET` trên production.
+To evaluate availability, run dedicated chaos/failover tests in staging—never run `CLUSTER FAILOVER` or `CLUSTER RESET` in production just to test.
 
-## 15. Benchmark không đo Redis Lua và business transaction bằng GET
+## 15. Do Not Benchmark Redis Lua and Business Transactions with GET
 
-Một Lua script thực hiện kiểm tra tồn kho, cập nhật counter và tạo marker idempotency có thể mất CPU và memory khác `SET` một key.
+A Lua script checking inventory, updating a counter, and writing an idempotency marker uses different CPU and memory than a simple `SET`.
 
 ```lua
--- Minh họa script trong một hash slot:
+-- Illustrative script within one hash slot:
 -- KEYS[1]: stock:{tenant42:sku9}
 -- ARGV[1]: quantity
 local stock = tonumber(redis.call('GET', KEYS[1]) or '0')
@@ -575,93 +575,93 @@ redis.call('DECRBY', KEYS[1], quantity)
 return 1
 ```
 
-Đo kịch bản script có ý nghĩa cần chuẩn bị tồn kho, phân bố các SKU, tỷ lệ đủ/không đủ hàng và mức contention, chứ không chỉ phát một triệu script vào cùng key với stock khởi tạo thấp (sau vài request sẽ chỉ chạy nhánh nhanh “hết hàng”).
+Meaningful script benchmarks require seeding realistic stock, SKU distributions, in-stock/out-of-stock ratios, and contention—not firing a million scripts at one key with low initial stock (after a few requests it only executes the fast "out of stock" branch).
 
-**Lưu ý:** Redis Lua trên Cluster cần khai báo đúng `KEYS`/`ARGV`, key cùng slot và client routing phù hợp. Script atomic trong một node **không có nghĩa** outcome bền vững qua mọi failover.
+**Note:** Redis Lua on Cluster requires declaring `KEYS`/`ARGV` properly, keeping keys in the same slot, and proper client routing. Atomic script execution on one node **does not guarantee** durability across all failovers.
 
-## 16. Load test dạng closed-loop và sai lệch coordinated omission
+## 16. Closed-Loop Load Tests and Coordinated Omission Bias
 
-Nhiều công cụ benchmark cổ điển hoạt động theo dạng **closed-loop**: một client phát request, đợi tiến độ hoặc reply rồi mới phát request tiếp theo. Khi Redis đột ngột chậm, load generator cũng chậm phát request, làm **tải được đề nghị giảm xuống ngay trong lúc server đang tắc**.
+Many classic benchmark tools operate **closed-loop**: a client issues a request, waits for progress or a reply, and only then sends the next request. When Redis suddenly stalls, the load generator also slows down, causing **offered load to drop right while the server is congested**.
 
 ```text
-Tải mong muốn: 10.000 requests/s liên tục
+Target load: 10,000 requests/s continuously
 
-Server ngừng đáp ứng 2 giây:
-  closed-loop generator có thể giảm phát request
-  -> ít request thực sự được gửi trong 2 giây tắc
-  -> số liệu latency có thể bỏ sót phần thời gian chờ
-     mà người dùng ở hệ thống tải đến độc lập phải chịu
+Server stalls for 2 seconds:
+  closed-loop generator slows down sending requests
+  -> fewer requests actually sent during the 2-second stall
+  -> latency stats can miss the queueing wait
+     that users under an independent arrival load would suffer
 ```
 
-Đây là dạng sai lệch thường được thảo luận dưới tên **coordinated omission**. Mức độ xảy ra phụ thuộc cách công cụ lập lịch và tính latency, không phải mọi phép đo `redis-benchmark` đều sai theo cùng mức.
+This bias is widely discussed as **coordinated omission**. Its severity depends on how the tool schedules requests and records latency—not every `redis-benchmark` run errs by the exact same margin.
 
-### 16.1. Open-loop giúp đặt câu hỏi khác
+### 16.1. Open-Loop Answers a Different Question
 
-Một load generator **open-loop/constant arrival rate** cố gắng phát request theo lịch độc lập với thời gian hoàn tất. Khi server không theo kịp, backlog và thời gian chờ được thể hiện rõ hơn.
+An **open-loop / constant arrival rate** load generator attempts to dispatch requests on schedule regardless of completion time. When the server falls behind, backlogs and wait times become clearly visible.
 
-Muốn biết ứng dụng chịu một arrival rate cụ thể có giữ SLO không, cần một công cụ/methodology phát tải phù hợp, đo cả **thời gian từ lúc request dự kiến đến lúc hoàn tất**, số request không thể khởi tạo và queueing ở client.
+To know whether an app meets SLOs at a given arrival rate, use an appropriate load tool/methodology that measures **time from scheduled request start to completion**, failed-to-start requests, and client-side queueing.
 
-### 16.2. Dùng redis-benchmark để làm gì khi có giới hạn này?
+### 16.2. Given This Limit, What Is redis-benchmark Good For?
 
-`redis-benchmark` rất hữu ích cho:
+`redis-benchmark` is very useful for:
 
-- So sánh tương đối một cấu hình Redis khi giữ workload tương đương.
-- Thử ảnh hưởng của pipeline/concurrency/payload.
-- Phát hiện nút thắt thô về CPU, network, buffers.
-- Khảo sát một số command đơn giản.
+- Relative comparisons of Redis configs under matching workloads.
+- Testing impacts of pipelining/concurrency/payload size.
+- Finding coarse CPU, network, and buffer bottlenecks.
+- Exploring simple individual commands.
 
-Nhưng **không nên một mình dùng nó** để cam kết tail latency của API trước một arrival rate và burst distribution của production.
+However, **it should not be used alone** to guarantee API tail latency under production arrival rates and burst distributions.
 
-## 17. Cẩn trọng khi đọc p99 trong benchmark pipelined
+## 17. Be Careful Reading p99 in Pipelined Benchmarks
 
-Khi pipeline nhiều command, **thời điểm gửi** và **thời điểm reply** được đo theo cách công cụ quản lý in-flight requests. Số đo latency không còn hoàn toàn tương đương với một Java request gửi lệnh rồi đợi riêng reply.
+When pipelining multiple commands, **send timestamps** and **reply timestamps** are tracked according to how the tool manages in-flight requests. Latency figures no longer directly match a Java request sending a command and waiting for its own reply.
 
-### 17.1. Những câu hỏi nên hỏi
+### 17.1. Questions to Ask
 
-- Latency công cụ báo theo mỗi command hay theo batch?
-- Đã tính thời gian command chờ trong hàng đợi client chưa?
-- Có giữ cùng concurrency/pipeline depth giữa hai lần test không?
-- Có bao gồm reconnect/handshake không?
-- Có request chưa hoàn tất hoặc lỗi bị loại khỏi báo cáo không?
+- Does the tool report latency per command or per batch?
+- Is time spent waiting in the client queue included?
+- Were concurrency and pipeline depth held identical between two runs?
+- Are reconnects/handshakes included?
+- Were incomplete or failed requests excluded from the report?
 
-Nếu không biết cách phiên bản công cụ xử lý các chi tiết này, tránh phát biểu “p99 Redis production là X ms” từ output benchmark.
+If you do not know how your tool version handles these details, avoid stating "production Redis p99 is X ms" from benchmark output.
 
-### 17.2. p99 tại tải tối đa có thể rất khác p99 trong điều kiện bình thường
+### 17.2. p99 at Peak Load Differs Sharply from Normal Load
 
-Khi đạt vùng bão hòa, một thay đổi rất nhỏ của arrival rate hoặc CPU quota có thể gây tăng mạnh queueing delay. Vì vậy báo cáo capacity nên chỉ rõ **điểm tải mà p99 còn trong SLO**, không lấy RPS lớn nhất sau khi p99 đã tăng đột biến.
+Near saturation, tiny increases in arrival rate or drops in CPU quota trigger steep queueing delays. Capacity reports should identify **the load point where p99 still satisfies the SLO**, rather than taking the highest RPS after p99 has exploded.
 
-## 18. Benchmark từ localhost khác benchmark qua mạng thật
+## 18. Localhost Benchmarks Differ from Real Network Benchmarks
 
-Phép thử local:
+A local test:
 
 ```bash
 redis-benchmark -h 127.0.0.1 -p 16379 \
   -t get -n 50000 -c 32 -P 1
 ```
 
-có thể bỏ qua:
+can skip:
 
-- Network RTT giữa hai availability zones.
-- NAT, proxy, service mesh, TLS termination.
-- Packet loss, jitter, MTU, bandwidth cap.
-- Container networking và CNI.
-- Các subnet/firewall policies.
+- Network RTT across availability zones.
+- NAT, proxies, service meshes, TLS termination.
+- Packet loss, jitter, MTU, bandwidth caps.
+- Container networking and CNI.
+- Subnet/firewall policies.
 
-### 18.1. Không đặt benchmark trên cùng CPU rồi hiểu sai
+### 18.1. Do Not Co-Locate Benchmark and Server on the Same CPU and Misread Results
 
-Khi Redis và load generator chạy trên cùng laptop, cả hai cùng tranh CPU. Một máy khác nhưng kết nối LAN tốt có thể tạo tải khác; một máy cách xa nhiều vùng mạng có RTT cao lại cho kết quả khác nữa.
+When Redis and the load generator run on the same laptop, they compete for CPU. Another machine over a good LAN drives different load; a host across multiple network zones with high RTT yields yet another result.
 
-Nên đo tối thiểu:
+Measure at least three layers:
 
-1. Client và Redis cùng host (microbenchmark).
-2. Client ở đúng network path của ứng dụng (realistic command benchmark).
-3. Tải end-to-end qua service/API Java.
+1. Client and Redis on the same host (microbenchmark).
+2. Client along the application's actual network path (realistic command benchmark).
+3. End-to-end load through the Java service/API.
 
-Ba lớp này trả lời **ba câu hỏi khác nhau**. Không nên cố ép chúng cho ra cùng một con số.
+These three layers answer **three different questions**. Do not expect them to yield the exact same number.
 
-## 19. Quan sát Redis khi benchmark bằng INFO
+## 19. Observing Redis During Benchmarks with INFO
 
-Chỉ nhìn console benchmark là chưa đủ. Cần thu thập thông tin server **trước, trong và sau** phép thử, bằng quyền quan sát phù hợp.
+Watching only the benchmark console is not enough. Collect server stats **before, during, and after** the test using authorized monitoring access.
 
 ```bash
 redis-cli -p 16379 INFO stats
@@ -673,36 +673,36 @@ redis-cli -p 16379 INFO persistence
 redis-cli -p 16379 INFO replication
 ```
 
-| Nguồn | Câu hỏi chính |
+| Source | Primary question |
 | --- | --- |
 | `INFO stats` | Commands processed, hits/misses, expired/evicted keys, counters |
-| `INFO commandstats` | Lệnh nào chiếm thời gian xử lý theo thống kê Redis? |
-| `INFO cpu` | CPU user/system của Redis thay đổi thế nào? |
-| `INFO memory` | `used_memory`, RSS, buffers và fragmentation ra sao? |
-| `INFO clients` | Số kết nối, blocked clients, client buffers có tăng? |
-| `INFO persistence` | RDB/AOF/rewrite/fsync có ảnh hưởng trong lúc test? |
-| `INFO replication` | Replica có bắt kịp, backlog/lag và trạng thái link? |
+| `INFO commandstats` | Which commands consume processing time per Redis stats? |
+| `INFO cpu` | How do Redis user/system CPU change? |
+| `INFO memory` | What are `used_memory`, RSS, buffers, and fragmentation? |
+| `INFO clients` | Are connection counts, blocked clients, or client buffers growing? |
+| `INFO persistence` | Did RDB/AOF/rewrite/fsync interfere during the test? |
+| `INFO replication` | Are replicas keeping up, and how are backlog/lag and link status? |
 
-### 19.1. Đọc delta thay vì counters tích lũy
+### 19.1. Read Deltas Instead of Cumulative Counters
 
-Ví dụ `total_commands_processed` hoặc `evicted_keys` thường là counters tích lũy của tiến trình Redis. Muốn biết trong 60 giây benchmark có bao nhiêu eviction:
+For example, `total_commands_processed` and `evicted_keys` are cumulative process counters. To find how many evictions happened during a 60-second benchmark:
 
 ```text
 evictions_in_window =
     evicted_keys_after - evicted_keys_before
 ```
 
-Nếu Redis restart giữa hai lần đo, counter có thể reset: chênh lệch âm/khác thường phải được xử lý theo vòng đời process, không trừ máy móc.
+If Redis restarted between snapshots, counters reset: negative or anomalous deltas must be handled per process lifecycle rather than subtracted blindly.
 
-### 19.2. Server command time và client latency khác nhau
+### 19.2. Server Command Time vs. Client Latency
 
-`INFO commandstats` phản ánh thống kê thực thi lệnh **trên server** theo cách Redis hạch toán. Nó không tự bao gồm RTT mạng, thời gian đợi trong Java connection pool, serialized payload hoặc thời gian callback ứng dụng.
+`INFO commandstats` reflects **server-side** command execution statistics as accounted by Redis. It does not automatically include network RTT, Java connection pool waits, payload serialization, or application callbacks.
 
-Nếu `commandstats` cho thời gian lệnh trung bình thấp nhưng benchmark latency cao, hãy điều tra network, client, queueing và response size trước khi kết luận Redis command chậm.
+If `commandstats` shows low average command duration while benchmark latency is high, investigate network, client, queueing, and response sizes before blaming Redis commands.
 
-## 20. SLOWLOG, LATENCY và vấn đề công cụ quan sát
+## 20. SLOWLOG, LATENCY, and Observability Caveats
 
-Các lệnh điều tra hữu ích trên môi trường được phép:
+Useful diagnostic commands in authorized environments:
 
 ```bash
 redis-cli -p 16379 SLOWLOG GET 10
@@ -710,25 +710,25 @@ redis-cli -p 16379 LATENCY DOCTOR
 redis-cli -p 16379 CONFIG GET latency-monitor-threshold
 ```
 
-### 20.1. SLOWLOG không đo request end-to-end
+### 20.1. SLOWLOG Does Not Measure End-to-End Requests
 
-`SLOWLOG` ghi nhận những lệnh có thời gian thực thi trên Redis vượt ngưỡng được cấu hình. Nó thường không đo toàn bộ network RTT hoặc thời gian client chờ trong hàng đợi ứng dụng.
+`SLOWLOG` records commands whose execution time on Redis exceeds the configured threshold. It generally excludes full network RTT and client queue waiting.
 
-Một `GET` không xuất hiện trong SLOWLOG **không chứng minh** người dùng không có p99 cao. Những yếu tố chậm có thể nằm ngoài thời gian thực thi lệnh Redis.
+No `GET` entries in SLOWLOG **does not prove** users lack high p99. Bottlenecks can sit outside Redis command execution.
 
-### 20.2. LATENCY DOCTOR phụ thuộc cấu hình
+### 20.2. LATENCY DOCTOR Depends on Configuration
 
-`LATENCY DOCTOR` tổng hợp các sự kiện latency monitor mà Redis đã ghi khi được cấu hình. Nếu monitor không bật hoặc threshold không ghi nhận sự kiện, output trống/ít dữ liệu **không chứng minh** không có spike.
+`LATENCY DOCTOR` summarizes latency monitor events captured by Redis when configured. If monitoring is off or the threshold misses events, empty/sparse output **does not prove** there were no spikes.
 
-Không bật logging/monitoring quá nặng trên production mà chưa đánh giá overhead.
+Do not enable heavy logging/monitoring in production without evaluating overhead.
 
-### 20.3. MONITOR không dùng làm benchmark mặc định
+### 20.3. Do Not Use MONITOR as a Default Benchmark Tool
 
-Lệnh `MONITOR` có thể tạo lượng dữ liệu rất lớn, tăng CPU/network và gây lộ payload nhạy cảm. Không chạy `MONITOR` lâu trên Redis production chỉ để quan sát từng lệnh trong một benchmark tải cao.
+`MONITOR` can generate massive data volume, consume CPU/network, and expose sensitive payloads. Never leave `MONITOR` running in production just to inspect commands during a high-load benchmark.
 
-## 21. Đo latency Java: từ Redis command tới HTTP request
+## 21. Measuring Java Latency: From Redis Command to HTTP Request
 
-Ứng dụng Java/Spring Data Redis có thêm nhiều lớp:
+Java/Spring Data Redis applications add several layers:
 
 ```mermaid
 flowchart LR
@@ -739,25 +739,25 @@ flowchart LR
     NET --> R["Redis command"]
     R --> NET
     NET --> DEC["Decode response"]
-    DEC --> DB["DB fallback khi cache miss"]
+    DEC --> DB["DB fallback on cache miss"]
     DB --> RESP["Business processing + HTTP response"]
 ```
 
-Một phép đo `redis-benchmark` gần Redis command không bao gồm mọi đoạn trên. Một API đạt 2.000 RPS vẫn có thể sử dụng Redis đạt 100.000 GET/s trong microbenchmark; **không có mâu thuẫn**.
+A `redis-benchmark` run close to the Redis command excludes all of those layers. An API sustaining 2,000 RPS can easily run on a Redis instance that reaches 100,000 GET/s in a microbenchmark; **there is no contradiction**.
 
-### 21.1. Phân tách metric Java
+### 21.1. Break Down Java Metrics
 
-Đo riêng:
+Measure separately:
 
 - HTTP request rate, error rate, p50/p95/p99.
-- Redis command rate/latency theo `GET`, `SET`, `HGET`, `XADD`...
-- Redis connection acquisition/wait, reconnect, timeouts.
-- Serialization/deserialization time và payload bytes.
+- Redis command rate/latency per `GET`, `SET`, `HGET`, `XADD`, etc.
+- Redis connection acquisition/wait, reconnects, timeouts.
+- Serialization/deserialization time and payload bytes.
 - Cache hit/miss, fallback DB QPS/latency.
 - JVM CPU, GC pauses, threads, in-flight operations.
-- Business transaction success/rollback và idempotency/retry.
+- Business transaction success/rollback and idempotency/retries.
 
-### 21.2. Ví dụ Java đo một GET đơn giản
+### 21.2. Java Example Measuring a Simple GET
 
 ```java
 import java.util.Optional;
@@ -781,84 +781,84 @@ public final class RedisReadProbe {
             long elapsedNanos = System.nanoTime() - started;
             long elapsedMicros =
                 TimeUnit.NANOSECONDS.toMicros(elapsedNanos);
-            // Minh họa: phát metric có histogram theo command.
-            // Tránh log mỗi request hoặc đưa key chứa PII làm label.
+            // Illustrative: emit histogram metric per command.
+            // Avoid logging every request or using PII keys as labels.
             recordRedisGetLatencyMicros(elapsedMicros);
         }
     }
 
     private void recordRedisGetLatencyMicros(long micros) {
-        // Tích hợp Micrometer/OpenTelemetry tại ứng dụng thực.
+        // Integrate Micrometer/OpenTelemetry in real apps.
     }
 }
 ```
 
-**Giới hạn:** mẫu chỉ minh họa vị trí bắt đầu/kết thúc thời gian call. Nó bao gồm nhiều chi phí phía client nhưng chưa phân biệt các pha nội bộ, chưa bắt lỗi riêng, không có histogram thật và không thể thay thế load test. Trên production, không gán label theo raw Redis key vì **cardinality bùng nổ** và có thể lộ dữ liệu.
+**Limitations:** this snippet only illustrates where to place call start/end timing. It captures many client-side costs without separating internal phases, lacks specific error classification, has no real histogram, and does not replace load testing. In production, never use raw Redis keys as metric labels due to **cardinality explosion** and data leakage risks.
 
-### 21.3. Không đo bằng System.currentTimeMillis cho request cực ngắn
+### 21.3. Do Not Use System.currentTimeMillis for Very Short Requests
 
-`System.nanoTime()` phù hợp hơn để đo **khoảng thời gian trôi qua** trong một JVM. Không dùng wall-clock tuyệt đối để cộng/trừ giữa hai máy trong một phép đo latency nếu đồng hồ chưa được đồng bộ và công cụ chưa thiết kế cho trường hợp đó.
+`System.nanoTime()` is better suited for measuring **elapsed duration** within a JVM. Never subtract absolute wall-clock timestamps across two machines in a latency test unless clocks are synchronized and tooling is explicitly built for it.
 
-## 22. Tại sao benchmark nhiều lần mới đáng tin?
+## 22. Why Multiple Benchmark Runs Are Needed for Trustworthy Results
 
-Một phép thử duy nhất có thể vô tình chạy khi:
+A single run might accidentally execute when:
 
-- Redis vừa load dataset.
-- CPU của host vừa được boost cao tạm thời.
-- Docker container chưa bị throttling.
-- AOF rewrite chưa xuất hiện.
-- Network ít traffic.
-- JVM load generator còn cold JIT hoặc đã warm sẵn.
-- Page cache của OS ở trạng thái khác.
+- Redis just finished loading a dataset.
+- Host CPU had temporary turbo boost.
+- The Docker container had not yet hit throttling.
+- AOF rewrite had not triggered yet.
+- Network traffic was unusually quiet.
+- JVM load generator had cold JIT vs. warm JIT.
+- OS page cache was in a different state.
 
-### 22.1. Quy trình lặp
+### 22.1. Repeated Run Procedure
 
-1. Ghi lại phiên bản, hardware, CPU quota, cgroup, topology và cấu hình persistence.
-2. Chuẩn bị dataset tương đương trước mỗi cấu hình.
-3. Warmup hợp lý và loại rõ giai đoạn warmup khỏi phép đo chính nếu methodology yêu cầu.
-4. Chạy nhiều lần độc lập trên thời lượng đủ để thấy biến động.
-5. Ghi median giữa các run, range/variance và p95/p99 của từng run.
-6. Đánh dấu mọi sự kiện đặc biệt (fork, failover, CPU throttling, OOM, packet loss).
-7. Thử lại ở peak traffic shape hoặc giới hạn tài nguyên tương tự production.
+1. Record versions, hardware, CPU quotas, cgroups, topology, and persistence settings.
+2. Prepare equivalent datasets before each configuration.
+3. Warm up properly and exclude warmup from main metrics if required by methodology.
+4. Run multiple independent iterations long enough to reveal variance.
+5. Report median across runs, range/variance, and p95/p99 of each run.
+6. Flag all special events (fork, failover, CPU throttling, OOM, packet loss).
+7. Re-test under peak traffic shapes or production-like resource limits.
 
-### 22.2. Đừng chọn lần chạy tốt nhất
+### 22.2. Do Not Cherry-Pick the Best Run
 
 ```text
-Run 1: bình thường
+Run 1: normal
 Run 2: CPU throttling
 Run 3: AOF rewrite
-Run 4: bình thường
+Run 4: normal
 Run 5: packet loss
 ```
 
-Chọn duy nhất Run 4 vì RPS cao nhất che giấu chính những vấn đề mà production có thể gặp. Tốt hơn là báo **phân bố nhiều lần chạy và điều kiện sinh ra các outliers**.
+Picking only Run 4 because it had the highest RPS hides the exact issues production will face. Report **the distribution across multiple runs and the conditions that produced outliers**.
 
-## 23. Công bằng khi so sánh hai cấu hình
+## 23. Fairness When Comparing Two Configurations
 
-Khi đánh giá A/B, **chỉ thay đổi một biến quan trọng** hoặc ghi rõ thiết kế thực nghiệm nếu nhiều biến không tránh được.
+In A/B evaluations, **change only one key variable**, or explicitly document experimental design when multiple changes are unavoidable.
 
-Ví dụ so sánh `-P 1` với `-P 8` phải giữ:
+For example, comparing `-P 1` with `-P 8` must keep constant:
 
-- Cùng version Redis/tool/client.
-- Cùng keyspace, payload, read/write ratio.
-- Cùng `-c`, `-n` hoặc cùng measurement window phù hợp.
-- Cùng network path, TLS, CPU quota.
-- Cùng trạng thái AOF/RDB/replication.
-- Cùng Redis maxmemory/eviction và baseline.
+- Same Redis/tool/client versions.
+- Same keyspace, payload, read/write ratio.
+- Same `-c`, `-n`, or matching measurement window.
+- Same network path, TLS, CPU quota.
+- Same AOF/RDB/replication state.
+- Same Redis maxmemory/eviction and baseline.
 
-### 23.1. Pipeline làm thay đổi workload nên không thể gọi là apples-to-apples tuyệt đối
+### 23.1. Pipelining Changes the Workload, So It Is Not Strictly Apples-to-Apples
 
-Giữ mọi thứ khác giống nhau có thể đánh giá **ảnh hưởng của pipeline depth**. Nhưng nó vẫn là **hai workload có in-flight pattern khác nhau**. Kết quả trả lời “khi tăng pipeline, throughput biến đổi thế nào”, không phải “Redis bản B nhanh hơn bản A với cùng cách ứng dụng dùng Redis” nếu ứng dụng B không pipeline.
+Keeping everything else equal evaluates **the effect of pipeline depth**. Yet those are still **two workloads with different in-flight patterns**. Results answer "how does throughput shift when pipelining increases", not "system B is faster than A under the app's existing usage" if app B does not pipeline.
 
-### 23.2. Sai lệch do thứ tự test
+### 23.2. Test Order Bias
 
-Nếu chạy `allkeys-lru` trước rồi đổi sang `allkeys-lfu` trên cùng dataset đã được làm nóng, lần hai có thể thừa hưởng keyspace/counters khác. Cần reset/seed và warmup theo cùng protocol, hoặc thiết kế randomized/repeated runs để giảm ảnh hưởng thứ tự.
+If you run `allkeys-lru` first and switch to `allkeys-lfu` on the same warmed dataset, the second run inherits altered keyspace/counters. Reset/seed and warm up using the same protocol, or randomize/alternate run order to reduce ordering bias.
 
-## 24. Lab cô lập: Redis local với giới hạn tài nguyên
+## 24. Isolated Lab: Local Redis with Resource Limits
 
-Phần này là **hướng dẫn người học thực hành**, không phải yêu cầu chạy Docker/Gradle/Python hoặc tạo thêm tệp trong workspace đang biên soạn. Chỉ thực hiện trên máy lab có quyền và đảm bảo tên container/cổng không trùng môi trường đang phục vụ dữ liệu quan trọng.
+This section is a **learner practice guide**, not a requirement to run Docker/Gradle/Python or create files in the authoring workspace. Run only on an authorized lab machine and ensure container names/ports do not collide with environments serving important data.
 
-### 24.1. Khởi động Redis lab
+### 24.1. Start the Lab Redis
 
 ```bash
 docker run -d --name redis-perf-003 \
@@ -871,9 +871,9 @@ docker run -d --name redis-perf-003 \
     --maxmemory-policy allkeys-lru
 ```
 
-`redis:7.4` chỉ là ví dụ image Redis 7.x cho lab, không phải tuyên bố đây là bản mới nhất. Lab tắt RDB/AOF, không có replication, dùng `maxmemory 256mb` và container memory 512 MiB để giảm nguy cơ vượt giới hạn khi lưu lượng nhỏ. **Con số headroom này không phải khuyến nghị production**.
+`redis:7.4` is just an example Redis 7.x lab image, not a claim that it is the latest release. The lab disables RDB/AOF, has no replication, and sets `maxmemory 256mb` inside a 512 MiB container to reduce out-of-memory risks under light load. **These headroom figures are not production recommendations.**
 
-Kiểm tra:
+Verify:
 
 ```bash
 redis-cli -p 16379 PING
@@ -882,16 +882,16 @@ redis-cli -p 16379 INFO stats
 redis-benchmark --help
 ```
 
-### 24.2. Baseline: GET và SET với pipeline thấp
+### 24.2. Baseline: GET and SET with Low Pipelining
 
 ```bash
 redis-benchmark -h 127.0.0.1 -p 16379 \
   -t set,get -n 50000 -c 16 -P 1 -d 128
 ```
 
-Ghi lại throughput, latency, lỗi và Redis CPU/memory. Bài `SET` thay đổi dữ liệu và có thể ảnh hưởng `GET` tiếp theo; tránh kết luận về hit ratio nếu chưa kiểm tra dataset.
+Record throughput, latency, errors, and Redis CPU/memory. The `SET` test modifies data and can affect subsequent `GET`s; avoid drawing hit-ratio conclusions without inspecting the dataset.
 
-### 24.3. Benchmark hot GET
+### 24.3. Hot GET Benchmark
 
 ```bash
 redis-cli -p 16379 SET perf:003:hot "cached-value"
@@ -900,9 +900,9 @@ redis-benchmark -h 127.0.0.1 -p 16379 \
   -n 100000 -c 16 -P 1 GET perf:003:hot
 ```
 
-Lặp lại với `-c 1`, `-c 32`, `-c 64`; giữ nguyên payload, key và pipeline. Ghi diễn biến RPS/p99 và server CPU. Đây là **hot-key benchmark**, không phải benchmark keyspace đa dạng.
+Repeat with `-c 1`, `-c 32`, `-c 64`; keep payload, key, and pipeline constant. Record RPS/p99 trends and server CPU. This is a **hot-key benchmark**, not a diverse-keyspace benchmark.
 
-### 24.4. Đo tác động của pipeline
+### 24.4. Measure Pipelining Impact
 
 ```bash
 redis-benchmark -h 127.0.0.1 -p 16379 \
@@ -915,9 +915,9 @@ redis-benchmark -h 127.0.0.1 -p 16379 \
   -n 100000 -c 32 -P 32 GET perf:003:hot
 ```
 
-Mục đích là quan sát **cách pipeline thay đổi in-flight workload**, throughput và tail latency. Không cố chứng minh kết quả một chiều rằng `-P 32` phải nhanh nhất: nó có thể gây overhead/buffer hoặc biến động nếu bottleneck đã bão hòa.
+The goal is observing **how pipelining alters in-flight workload**, throughput, and tail latency. Do not force a one-sided conclusion that `-P 32` must be fastest: it can introduce buffer overhead or variance if the bottleneck is already saturated.
 
-### 24.5. Đo random keys
+### 24.5. Measure Random Keys
 
 ```bash
 redis-benchmark -h 127.0.0.1 -p 16379 \
@@ -925,11 +925,11 @@ redis-benchmark -h 127.0.0.1 -p 16379 \
   SET perf:003:random:__rand_int__ value
 ```
 
-Đo thêm `INFO memory`, `INFO stats` và số key nếu cần. Các lần SET có thể cập nhật lại key đã có vì random collisions; **không** suy đây là 100.000 key duy nhất.
+Also inspect `INFO memory`, `INFO stats`, and key counts if needed. Repeated SETs may overwrite existing keys due to random collisions; **do not** assume 100,000 unique keys exist.
 
-Để thử GET trên random keys, cần biết dải key thực sự được seed, phân bố truy cập và tỷ lệ miss. Đừng so sánh `GET perf:003:hot` 100% hit với `GET random` nhiều miss rồi kết luận chính sách cache A chậm hơn.
+To test GET on random keys, you must know the actually seeded key range, access distribution, and miss rate. Never compare 100%-hit `GET perf:003:hot` against miss-heavy `GET random` and conclude cache policy A is slower.
 
-### 24.6. Quan sát server trước/sau
+### 24.6. Observe Server Before/After
 
 ```bash
 redis-cli -p 16379 INFO commandstats
@@ -939,193 +939,193 @@ redis-cli -p 16379 INFO stats
 redis-cli -p 16379 SLOWLOG GET 10
 ```
 
-Ghi các counter **delta** trong một cửa sổ và chú thích nếu server restart. Đặc biệt đừng dùng bản `used_memory_peak` của lần trước để đánh giá ngay một test mới mà không hiểu vòng đời process.
+Record counter **deltas** over the window and note any server restarts. Specifically, do not use `used_memory_peak` from an earlier run to evaluate a new test without accounting for process lifetime.
 
-### 24.7. Dọn lab
+### 24.7. Clean Up Lab
 
 ```bash
 docker stop redis-perf-003
 docker rm redis-perf-003
 ```
 
-Chỉ dừng/xóa **container lab do bạn sở hữu**. Không chạy `FLUSHALL`/`FLUSHDB`, không đổi policy Redis production để “đặt lại” dataset cho benchmark.
+Only stop/remove **lab containers you own**. Never run `FLUSHALL`/`FLUSHDB` or alter production Redis policies to "reset" a dataset for benchmarking.
 
-## 25. Mẫu bảng báo cáo benchmark đúng nghĩa
+## 25. Template for a Proper Benchmark Report
 
-Không chỉ ghi:
+Do not just write:
 
 ```text
 Redis: 300,000 RPS
 ```
 
-Một báo cáo có thể dùng cấu trúc:
+A report can follow this structure:
 
-| Nhóm | Thông tin cần lưu |
+| Category | Information to record |
 | --- | --- |
-| Hệ thống | Redis version, mode standalone/Cluster, primary count, replicas |
-| Môi trường | CPU/vCPU, quota, RAM/cgroup, network RTT, TLS, client host |
-| Cấu hình | maxmemory, eviction, RDB/AOF, appendfsync, replication |
+| System | Redis version, standalone/Cluster mode, primary count, replicas |
+| Environment | CPU/vCPU, quota, RAM/cgroup, network RTT, TLS, client host |
+| Configuration | maxmemory, eviction, RDB/AOF, appendfsync, replication |
 | Workload | Commands, key distribution, payload sizes, read/write ratio, TTL/hit rate |
-| Generator | redis-benchmark version, câu lệnh, `-n`, `-c`, `-P`, `-r`, threads |
-| Thời gian | Warmup, measurement duration, số runs, thời điểm và các sự kiện |
-| Thông lượng | Offered/completed-success ops/s, failed ops/s |
-| Latency | Mean, p50/p95/p99/max, histogram nếu có |
+| Generator | redis-benchmark version, full command, `-n`, `-c`, `-P`, `-r`, threads |
+| Timing | Warmup, measurement duration, run count, timestamps, and events |
+| Throughput | Offered/completed-success ops/s, failed ops/s |
+| Latency | Mean, p50/p95/p99/max, histogram if available |
 | Server | CPU, RSS, used_memory, commandstats, eviction/expiration, replication lag |
-| Application | HTTP p99, fallback DB, JVM GC, error rate nếu có |
-| Kết luận | Workload nào đạt SLO ở mức tải nào, còn headroom bao nhiêu, điều gì chưa kiểm thử |
+| Application | HTTP p99, DB fallback, JVM GC, error rate if applicable |
+| Conclusion | Which workloads meet SLO at what load, remaining headroom, what remains untested |
 
-### 25.1. Bảng kết quả điền sau khi đo
+### 25.1. Result Table to Fill After Measurement
 
 | Test | Clients | Pipeline | Successful ops/s | p95 | p99 | Errors/s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Hot GET | 16 | 1 | *Đo thực tế* | *Đo* | *Đo* | *Đo* |
-| Hot GET | 32 | 1 | *Đo thực tế* | *Đo* | *Đo* | *Đo* |
-| Hot GET | 32 | 8 | *Đo thực tế* | *Đo* | *Đo* | *Đo* |
-| Random SET | 32 | 1 | *Đo thực tế* | *Đo* | *Đo* | *Đo* |
+| Hot GET | 16 | 1 | *Measure* | *Measure* | *Measure* | *Measure* |
+| Hot GET | 32 | 1 | *Measure* | *Measure* | *Measure* | *Measure* |
+| Hot GET | 32 | 8 | *Measure* | *Measure* | *Measure* | *Measure* |
+| Random SET | 32 | 1 | *Measure* | *Measure* | *Measure* | *Measure* |
 
-Các ô cố tình để **“Đo thực tế”**: không bịa RPS/p99 rồi trình bày như kết quả đo trên hệ thống của người học.
+Cells intentionally say **"Measure"**: never invent RPS/p99 values and present them as real measurements from the learner's system.
 
-### 25.2. Kết luận mẫu có trách nhiệm
+### 25.2. Sample Responsible Conclusion
 
-> Trong điều kiện Redis 7.x standalone trên lab với 32 connections, pipeline depth 8, GET một key cố định và dataset đã warm, phép thử đạt throughput và latency như bảng. Kết quả chỉ đại diện cho **hot GET nhỏ trong môi trường này**; chưa bao gồm Redis Cluster routing, AOF, replica sync, TLS production, lỗi mạng, cache misses hoặc HTTP/Java business logic. Cần load test end-to-end trước khi đặt SLO.
+> Under Redis 7.x standalone in the lab with 32 connections, pipeline depth 8, GET on one fixed key, and a warmed dataset, the test achieved the throughput and latency shown in the table. Results only represent **small hot GETs in this environment**; they do not include Redis Cluster routing, AOF, replica sync, production TLS, network errors, cache misses, or HTTP/Java business logic. End-to-end load testing is required before setting SLOs.
 
-## 26. Tiêu chí chọn một benchmark đủ “đại diện”
+## 26. Criteria for a Sufficiently "Representative" Benchmark
 
-Một benchmark có tính đại diện không có nghĩa nó chứa mọi kịch bản có thể xảy ra. Nó nên thể hiện **những yếu tố quyết định** hiệu năng ứng dụng:
+A representative benchmark does not need to include every conceivable scenario. It should capture **the decisive drivers** of application performance:
 
-1. Tập commands đúng tỷ lệ, ví dụ `GET`/`SET`/`HGETALL`/`XADD` và Lua.
-2. Keyspace distribution, hot keys và tỷ lệ hit/miss gần workload quan sát được.
-3. Payload/response sizes thực tế (p50/p95/max).
-4. TTL/eviction, memory pressure và thời gian warming.
+1. Accurate command mix, e.g., `GET`/`SET`/`HGETALL`/`XADD` and Lua.
+2. Keyspace distribution, hot keys, and hit/miss ratio close to observed workloads.
+3. Realistic payload/response sizes (p50/p95/max).
+4. TTL/eviction, memory pressure, and warming duration.
 5. Redis Cluster slot topology, replica count, AOF/RDB.
-6. Network/TLS và Java client connection reuse/pool.
-7. Arrival rate, burst pattern, concurrency và thời gian test.
-8. Error/retry/fallback path.
-9. SLO HTTP và Redis command p99, không chỉ max RPS.
+6. Network/TLS and Java client connection reuse/pooling.
+7. Arrival rate, burst patterns, concurrency, and test duration.
+8. Error/retry/fallback paths.
+9. HTTP SLOs and Redis command p99, not just max RPS.
 
-### 26.1. Tách ba loại phép thử
+### 26.1. Separate Three Types of Tests
 
-| Loại | Câu hỏi | Công cụ |
+| Type | Question | Tool |
 | --- | --- | --- |
-| **Microbenchmark Redis** | Một nhóm Redis commands chạy đến đâu trong điều kiện có kiểm soát? | `redis-benchmark` |
-| **Component benchmark** | Client Java + Redis + serializer/connection pool đạt mức nào? | Java test harness/instrumentation |
-| **End-to-end load test** | Người dùng/API/business workflow có đạt SLO khi có DB, cache và network không? | HTTP/load generator + tracing/metrics |
+| **Redis microbenchmark** | How fast does a group of Redis commands run under controlled conditions? | `redis-benchmark` |
+| **Component benchmark** | What level do Java client + Redis + serializer/connection pool reach? | Java test harness/instrumentation |
+| **End-to-end load test** | Do users/APIs/business workflows meet SLOs with DB, cache, and network? | HTTP/load generator + tracing/metrics |
 
-Ba loại phải **liên kết bằng bằng chứng** chứ không thay thế nhau. Nếu E2E chậm hơn microbenchmark, đây là tín hiệu để phân rã latency, không phải bằng chứng Redis “bị lỗi” ngay lập tức.
+The three types should **connect through evidence**, not replace one another. If E2E is slower than the microbenchmark, that is a signal to decompose latency—not immediate proof that Redis is "broken".
 
-## 27. Runbook khi benchmark nhanh nhưng production chậm
+## 27. Runbook When Benchmarks Are Fast but Production Is Slow
 
-**Bước 1 — Xác định metric:** production chậm là Redis command p99, HTTP p99, cache miss rate hay error/timeout rate? Không so sánh nhầm RPS với latency.
+**Step 1 — Identify the metric:** is production slow in Redis command p99, HTTP p99, cache miss rate, or error/timeout rate? Do not confuse RPS with latency.
 
-**Bước 2 — Kiểm tra workload:** production có payload/keyspace/ratio lệnh khác benchmark không? Có hot key, `HGETALL` lớn hoặc Lua chặn server không?
+**Step 2 — Check the workload:** does production have a different payload/keyspace/command ratio than the benchmark? Are there hot keys, large `HGETALL`s, or server-blocking Lua scripts?
 
-**Bước 3 — Kiểm tra đường mạng và client:** Redis endpoint qua TLS/proxy/zone khác, connection pool cạn, event loop bị chặn hoặc Java GC pause?
+**Step 3 — Check network path and client:** does the Redis endpoint traverse TLS/proxies/cross-zone links, is the connection pool exhausted, is an event loop blocked, or are there Java GC pauses?
 
-**Bước 4 — Đọc Redis INFO:** CPU, commandstats, clients, memory, keyspace hits/misses, expired/evicted keys, OOM, persistence/replication.
+**Step 4 — Read Redis INFO:** CPU, commandstats, clients, memory, keyspace hits/misses, expired/evicted keys, OOM, persistence/replication.
 
-**Bước 5 — Kiểm tra background activity:** AOF rewrite, RDB snapshot, fork copy-on-write, replica full sync, failover/reshard.
+**Step 5 — Check background activity:** AOF rewrite, RDB snapshot, fork copy-on-write, replica full sync, failover/reshard.
 
-**Bước 6 — So sánh cấu hình:** Redis version, maxmemory, eviction policy, pipelines, `-c`, `-P`, keyspace, TTL và TLS.
+**Step 6 — Compare configurations:** Redis version, maxmemory, eviction policy, pipelines, `-c`, `-P`, keyspace, TTL, and TLS.
 
-**Bước 7 — Đo tail latency:** p95/p99 theo phút, request failures và offered load; không dùng duy nhất average.
+**Step 7 — Measure tail latency:** per-minute p95/p99, request failures, and offered load; never rely solely on averages.
 
-**Bước 8 — Cô lập nút thắt:** giảm một lớp overhead trong staging khi được phép, ví dụ test localhost để ước tính RTT, sau đó thử lại đường mạng thực.
+**Step 8 — Isolate the bottleneck:** strip one layer of overhead in staging when authorized, e.g., test localhost to estimate RTT, then re-test the real network path.
 
-**Bước 9 — Điều chỉnh có kiểm soát:** thay một biến và benchmark lặp, có rollback plan, không chỉnh production bừa.
+**Step 9 — Tune safely:** change one variable and run repeated benchmarks with a rollback plan; never tweak production blindly.
 
-**Bước 10 — Kiểm chứng người dùng:** sau khi cải thiện Redis microbenchmark, phải đo lại API/Java load test và quan sát DB fallback cùng cost.
+**Step 10 — Verify user experience:** after improving a Redis microbenchmark, re-run the API/Java load test and observe DB fallback and cost.
 
-### 27.1. Một số dấu hiệu và nguyên nhân
+### 27.1. Some Symptoms and Candidate Causes
 
-| Triệu chứng | Khả năng đáng kiểm tra |
+| Symptom | Likely areas to check |
 | --- | --- |
-| RPS tăng mạnh khi `-P` tăng | RTT/pipelining chi phối bài đo cũ |
-| RPS không tăng dù tăng `-c` | Server CPU, network, client load generator hoặc contention đã bão hòa |
-| CPU server thấp nhưng latency cao | Network RTT, pool waits, client throttling, blocked replies |
-| Redis GET nhanh nhưng HTTP chậm | DB fallback, serialization, authentication, downstream services |
-| p99 tăng theo chu kỳ | RDB/AOF, GC, host scheduling, network interference |
-| Cache misses tăng kèm DB QPS | TTL/eviction, working set lớn hơn RAM, phân bố truy cập đổi |
-| Redis Cluster có một primary nóng | Hash tags/hot slot, routing mất cân bằng |
-| Nhiều `MOVED`/`ASK` | Reshard/failover/topology cache |
-| SET lỗi OOM khi RPS vẫn cao | maxmemory-policy/eligible keys; phải xem successful ops/s |
-| Benchmark khác nhau giữa runs | Warmup, dataset, CPU quota, thời điểm background jobs, noise |
+| RPS jumps when `-P` increases | RTT/pipelining dominated the earlier test |
+| RPS stalls despite raising `-c` | Server CPU, network, client load generator, or contention saturated |
+| Low server CPU yet high latency | Network RTT, pool waits, client throttling, blocked replies |
+| Fast Redis GET yet slow HTTP | DB fallback, serialization, authentication, downstream services |
+| Periodic p99 spikes | RDB/AOF, GC, host scheduling, network interference |
+| Cache misses rise alongside DB QPS | TTL/eviction, working set larger than RAM, shifted access distribution |
+| One hot primary in Redis Cluster | Hash tags/hot slot, imbalanced routing |
+| Frequent `MOVED`/`ASK` | Resharding/failover/stale topology cache |
+| SET fails with OOM while RPS looks high | maxmemory-policy/eligible keys; inspect successful ops/s |
+| Benchmark varies across runs | Warmup, dataset, CPU quota, background job timing, noise |
 
-## 28. Những hiểu nhầm phổ biến
+## 28. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Reality |
 | --- | --- |
-| “redis-benchmark đo performance ứng dụng Java.” | Chủ yếu đo Redis command path theo workload synthetic |
-| “RPS cao nhất là cấu hình tốt nhất.” | Phải xét p99, error rate, headroom và SLO |
-| “-n 100000 là chạy 100 giây.” | `-n` là số request |
-| “-c 100 có nghĩa 100 business transactions.” | Là mức kết nối/concurrency tạo tải |
-| “-P 16 giữ nguyên workload như -P 1.” | Pipeline thay đổi số in-flight commands/RTT |
-| “Pipeline là transaction nguyên tử.” | Không, mỗi command vẫn có reply/lỗi riêng |
-| “GET một key giống GET hàng triệu key.” | Hit distribution, memory/eviction/slot có thể khác |
-| “-r tạo đúng N key duy nhất.” | Random có collision; N không phải distinct key count |
-| “Dùng -q là đủ đánh giá latency.” | Cần xem phân bố p95/p99/errors |
-| “Average 1 ms nghĩa mọi request dưới 1 ms.” | Tail latency có thể cao |
-| “p99 của 100 request là SLA đáng tin.” | Số mẫu/thời gian quan sát có thể không đủ |
-| “RPS của PING bằng RPS của XADD.” | Commands và payload/complexity khác |
-| “Benchmark local plaintext đại diện production TLS.” | Thiếu crypto/network/proxy overhead |
-| “Benchmark client không thể là nút thắt.” | Load generator có giới hạn CPU, mạng, threads |
-| “Redis có 10 primary thì một hot key scale gấp 10.” | Một key/slot vẫn do một primary xử lý |
-| “--cluster tự chia đều mọi request.” | Phải kiểm tra key distribution và topology |
-| “Benchmark không thay đổi dữ liệu vì chỉ là test.” | SET tạo/ghi đè key, GET cũng thay metadata recency |
-| “RPS cao kể cả khi write OOM là kết quả tốt.” | Phải đo successful throughput và error rate |
-| “Evictions cao luôn là Redis lỗi.” | Với cache có giới hạn RAM, eviction có thể là thiết kế |
-| “Tắt AOF lúc test vẫn đo đúng production bật AOF.” | Thay đổi I/O/durability/copy-on-write |
-| “SLOWLOG không có lệnh nghĩa không có latency.” | Network/client queueing không nằm trong SLOWLOG |
-| “LATENCY DOCTOR trống nghĩa p99 luôn tốt.” | Monitor có thể chưa được cấu hình/không có sự kiện ghi nhận |
-| “Một run đẹp là đủ kết luận.” | Cần warmup, lặp lại, ghi biến động |
-| “Mỗi benchmark phải làm RPS tăng khi tăng concurrency.” | Có thể bão hòa và p99 xấu đi |
-| “Không cần ghi số lỗi nếu đã có p99.” | Tail đo trên thành công không thay thế error budget |
-| “WAIT đạt ACK làm throughput cao hơn.” | Chờ replica có thể tăng độ trễ, thay đổi durability tradeoff |
-| “Benchmark throughput chứng minh zero data loss.” | Phải kiểm thử persistence/failover riêng |
-| “Cứ tăng -P là Java API nhanh tương ứng.” | Phải kiểm tra Java có pipeline/batching thực sự không |
-| “Tăng timeout để benchmark hết lỗi là sửa server.” | Có thể chỉ che overload và tăng time-to-fail |
-| “Tất cả số đo ở các môi trường có thể so trực tiếp.” | Phải chuẩn hóa hardware, workload, network, config |
+| "redis-benchmark measures Java app performance." | Primarily measures the Redis command path under synthetic load |
+| "Highest RPS is the best configuration." | Must evaluate p99, error rate, headroom, and SLOs |
+| "-n 100000 runs for 100 seconds." | `-n` is the request count |
+| "-c 100 means 100 business transactions." | It is the connection/concurrency level generating load |
+| "-P 16 keeps the same workload as -P 1." | Pipelining changes in-flight commands/RTT behavior |
+| "A pipeline is an atomic transaction." | No, each command still has its own reply/error |
+| "GET on one key equals GET across millions of keys." | Hit distribution, memory/eviction/slots differ |
+| "-r creates exactly N unique keys." | Random draws collide; N is not the distinct key count |
+| "Using -q is enough to evaluate latency." | Must examine p95/p99 distributions and errors |
+| "Average 1 ms means every request is under 1 ms." | Tail latency can still be high |
+| "p99 over 100 requests is a reliable SLA." | Sample count and window may be insufficient |
+| "RPS of PING equals RPS of XADD." | Commands, payloads, and complexities differ |
+| "Local plaintext benchmark represents TLS production." | Lacks crypto/network/proxy overhead |
+| "The benchmark client cannot be the bottleneck." | Load generators have CPU, network, and thread limits |
+| "10 Redis primaries scale one hot key 10x." | One key/slot is still handled by one primary |
+| "--cluster automatically spreads all requests evenly." | Must check key distribution and topology |
+| "Benchmarks don't alter data because it's just a test." | SET creates/overwrites keys; GET also updates recency metadata |
+| "High RPS even with write OOMs is a good result." | Must measure successful throughput and error rate |
+| "High evictions always mean Redis is broken." | For RAM-bounded caches, eviction can be expected behavior |
+| "Disabling AOF in tests still measures AOF production accurately." | Changes I/O, durability, and copy-on-write |
+| "Empty SLOWLOG means zero latency." | Network/client queueing does not appear in SLOWLOG |
+| "Empty LATENCY DOCTOR means p99 is always good." | Monitor may not be configured or no events recorded |
+| "One good run proves everything." | Requires warmup, repeated runs, and variance reporting |
+| "Every benchmark must increase RPS when concurrency rises." | Can saturate and degrade p99 |
+| "No need to report errors if p99 is shown." | Success-only tail does not replace the error budget |
+| "WAIT reaching ACK yields higher throughput." | Waiting for replicas can increase latency and alter durability tradeoffs |
+| "Throughput benchmarks prove zero data loss." | Persistence/failover must be tested separately |
+| "Raising -P makes the Java API faster proportionally." | Must verify Java actually pipelines/batches in production |
+| "Increasing timeouts to eliminate errors fixes the server." | May merely mask overload and raise time-to-fail |
+| "Numbers from different environments can be compared directly." | Must normalize hardware, workload, network, and config |
 
-## 29. Câu hỏi tự kiểm tra và bài tập
+## 29. Self-Check Questions and Exercises
 
-1. `redis-benchmark` đo điều gì và không đo những thành phần nào của Java/Spring Boot API?
-2. Viết lệnh benchmark `GET` với 50.000 requests, 16 clients và pipeline depth 1.
-3. `-n`, `-c` và `-P` khác nhau thế nào?
-4. Vì sao `-t set,get -n 50000` không có nghĩa tổng cộng chỉ 50.000 Redis commands?
-5. `-d 64` và `-d 4096` giúp kiểm tra ảnh hưởng nào?
-6. `-r` và `__rand_int__` có bảo đảm tạo đúng số lượng key duy nhất không?
-7. Vì sao một phép đo hot GET của một key không đại diện một hệ thống cache nhiều triệu key?
-8. RPS/ops/s được tính như thế nào? Tại sao cần loại trừ hoặc phân loại lỗi?
-9. Mean, p50, p95 và p99 phản ánh các khía cạnh nào?
-10. Tại sao p99 của Redis không thể suy trực tiếp thành p99 của HTTP API?
-11. Trong trường hợp nào tăng `-c` cải thiện throughput? Khi nào làm p99 xấu đi?
-12. Pipelining giúp giảm overhead gì? Những rủi ro về memory/in-flight và error handling nào tăng?
-13. Tại sao pipeline không thay thế `MULTI`/`EXEC`?
-14. Giải thích sai lệch coordinated omission trong closed-loop benchmark.
-15. Khi nào cần load generator với constant arrival rate thay vì chỉ dùng benchmark đóng?
-16. Redis command latency và commandstats time khác nhau ở đâu?
-17. Vì sao `redis-cli SLOWLOG GET` không phản ánh toàn bộ network RTT?
-18. `INFO stats`, `INFO cpu` và `INFO memory` giúp chẩn đoán những vấn đề nào?
-19. Một benchmark GET trả chủ yếu nil có đại diện cache hit workload 99% không?
-20. Những đặc điểm workload nào cần cố định khi so sánh `allkeys-lru` và `allkeys-lfu`?
-21. Tại sao RDB snapshot và AOF rewrite có thể làm kết quả benchmark dao động?
-22. Kết quả benchmark Redis tắt AOF có đủ để kết luận tốc độ của production bật AOF `always` không?
-23. Redis Cluster nhiều primary nhưng benchmark dùng một hash tag duy nhất: điều gì xảy ra?
-24. Lỗi `CROSSSLOT`, `MOVED` và `ASK` nên được diễn giải khác nhau ra sao khi đo?
-25. Vì sao `redis-benchmark --cluster` vẫn cần kiểm tra per-primary distribution?
-26. Java Lettuce connection reuse khác mô hình mỗi request mở connection thế nào?
-27. Vì sao TLS, service mesh và khác availability zone có thể tăng latency dù Redis server CPU thấp?
-28. Khi nào `evicted_keys` tăng là chấp nhận được? Khi nào đó là triệu chứng SLO bị ảnh hưởng?
-29. Trường hợp Redis trả OOM nhưng throughput tổng vẫn cao, báo cáo nên nêu thêm thông số gì?
-30. Thiết kế thí nghiệm A/B so sánh `-P 1` và `-P 8` với các biến còn lại được kiểm soát.
-31. Hãy xây bộ metric Java đo Redis command histogram và HTTP p99, tránh dùng raw Redis key làm label.
-32. Với một Redis Stream có consumer groups, tại sao benchmark `GET` không cho thấy hiệu năng `XREADGROUP` và pending recovery?
-33. Thiết kế lab để so sánh hot key và random keyspace; ghi rõ phương pháp seed và hit ratio.
-34. Một kết quả GET đạt RPS rất cao nhưng CPU client đạt 100%, server còn rảnh: nút thắt ở đâu?
-35. Đặt một tiêu chí chọn **capacity point** dựa vào throughput, error budget, p99 và headroom thay vì max RPS.
-36. Vì sao benchmark nhiều lần, warmup và reset dataset giúp tăng độ tin cậy của kết luận?
-37. Lập báo cáo có Redis version, command mix, payload, `-c`, `-P`, p50/p95/p99, errors và CPU/RSS.
-38. Viết runbook cho trường hợp production chậm nhưng Redis GET trên laptop benchmark rất nhanh.
-39. Phân biệt kiểm thử performance và kiểm thử durability/failover: mỗi loại cần bằng chứng gì?
-40. Với hệ thống Redis cache + DB + Java HTTP API, đề xuất ba lớp test từ microbenchmark tới end-to-end.
+1. What does `redis-benchmark` measure, and which Java/Spring Boot API components does it omit?
+2. Write a benchmark command for `GET` with 50,000 requests, 16 clients, and pipeline depth 1.
+3. How do `-n`, `-c`, and `-P` differ?
+4. Why does `-t set,get -n 50000` not mean only 50,000 total Redis commands?
+5. What effect do `-d 64` and `-d 4096` help test?
+6. Do `-r` and `__rand_int__` guarantee creating that exact number of unique keys?
+7. Why does a single-key hot GET test fail to represent a multi-million-key cache system?
+8. How is RPS/ops/s calculated? Why must errors be excluded or categorized separately?
+9. What aspects do mean, p50, p95, and p99 capture?
+10. Why can Redis p99 not be equated directly to HTTP API p99?
+11. When does raising `-c` improve throughput? When does it worsen p99?
+12. What overhead does pipelining reduce? What memory/in-flight and error-handling risks increase?
+13. Why does pipelining not replace `MULTI`/`EXEC`?
+14. Explain coordinated omission bias in closed-loop benchmarks.
+15. When is a constant-arrival-rate load generator needed instead of a closed benchmark alone?
+16. How do Redis command latency and `commandstats` time differ?
+17. Why does `redis-cli SLOWLOG GET` not reflect full network RTT?
+18. Which issues do `INFO stats`, `INFO cpu`, and `INFO memory` help diagnose?
+19. Does a GET benchmark returning mostly nil represent a 99% cache-hit workload?
+20. Which workload characteristics must be held constant when comparing `allkeys-lru` and `allkeys-lfu`?
+21. Why can RDB snapshots and AOF rewrites cause benchmark results to fluctuate?
+22. Is a benchmark with AOF disabled sufficient to infer the speed of production with AOF `always`?
+23. Redis Cluster has multiple primaries, yet the benchmark uses a single hash tag: what happens?
+24. How should `CROSSSLOT`, `MOVED`, and `ASK` be interpreted differently during measurements?
+25. Why does `redis-benchmark --cluster` still require checking per-primary distribution?
+26. How does Java Lettuce connection reuse differ from opening a connection per request?
+27. Why can TLS, service meshes, and cross-AZ hops raise latency even when Redis CPU is low?
+28. When is rising `evicted_keys` acceptable? When is it a symptom of SLO violation?
+29. When Redis returns OOM yet total throughput looks high, what extra metrics must the report include?
+30. Design an A/B experiment comparing `-P 1` and `-P 8` with all other variables controlled.
+31. Build a Java metric setup capturing Redis command histograms and HTTP p99 without using raw Redis keys as labels.
+32. For a Redis Stream with consumer groups, why does benchmarking `GET` fail to reveal `XREADGROUP` and pending recovery performance?
+33. Design a lab comparing a hot key vs. a random keyspace; specify seeding and hit-ratio tracking.
+34. A GET run reaches high RPS while client CPU hits 100% and server stays mostly idle: where is the bottleneck?
+35. Define a **capacity point** criterion based on throughput, error budget, p99, and headroom rather than max RPS.
+36. Why do multiple runs, warmup, and dataset resets increase conclusion reliability?
+37. Build a report containing Redis version, command mix, payload, `-c`, `-P`, p50/p95/p99, errors, and CPU/RSS.
+38. Write a runbook for when production is slow despite Redis GET being super fast on a laptop benchmark.
+39. Distinguish performance testing from durability/failover testing: what evidence does each require?
+40. For a system with Redis cache + DB + Java HTTP API, propose three test layers from microbenchmark to end-to-end.
 
-**Ghi nhớ:** `redis-benchmark` là công cụ **đo tải tổng hợp ở mức Redis commands**, không phải phép đo tự động của toàn bộ ứng dụng Java. RPS và latency chỉ có ý nghĩa khi đi kèm **command mix, `-n`/`-c`/`-P`, payload, keyspace/hit rate, network/TLS, Redis version, persistence, replication, memory/eviction và lỗi**. Pipeline làm tăng in-flight commands và có thể nâng throughput nhưng **không** tạo transaction hay bảo đảm latency của request đơn. Một kết quả “GET cực nhanh” trên localhost/hot key không đại diện cho Cluster nhiều shard, API có DB fallback hoặc workload chịu AOF/failover. Hãy đọc **p95/p99, successful throughput, errors, CPU/RSS, INFO commandstats và kết quả nhiều runs**, kiểm soát warmup/dataset, và dùng **Java component test + HTTP end-to-end load test** để kết luận về SLO thực sự. Benchmark là **bằng chứng trong một điều kiện thử**, không phải lời hứa hiệu năng cho mọi điều kiện vận hành.
+**Key takeaway:** `redis-benchmark` is a **synthetic load tool at the Redis command level**, not an automatic measurement of an entire Java application. RPS and latency are only meaningful alongside **command mix, `-n`/`-c`/`-P`, payload, keyspace/hit rate, network/TLS, Redis version, persistence, replication, memory/eviction, and errors**. Pipelining increases in-flight commands and can boost throughput, yet **does not** create transactions or guarantee single-request latency. A "blazing fast GET" on localhost/hot key does not represent a multi-shard Cluster, DB-fallback APIs, or workloads enduring AOF/failovers. Read **p95/p99, successful throughput, errors, CPU/RSS, INFO commandstats, and multi-run results**, control warmup/datasets, and pair with **Java component tests + HTTP end-to-end load tests** to validate real SLOs. A benchmark is **evidence under one test condition**, not a performance promise for all operating conditions.

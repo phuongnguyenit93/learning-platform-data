@@ -1,59 +1,59 @@
-# Tiền tệ, số lượng, địa chỉ và khoảng giá trị trong mô hình nghiệp vụ
+# Money, Quantity, Address, and Range in Domain Modeling
 
-## Vì sao cần mô hình hóa giá trị có ý nghĩa?
+## Why Model Meaningful Values?
 
-Trong một hệ thống nghiệp vụ, nhiều thông tin trông giống các kiểu dữ liệu đơn giản nhưng thực chất mang theo quy tắc quan trọng. Một số tiền luôn gắn với đơn vị tiền tệ; một số lượng phải có đơn vị đo; một địa chỉ tuân theo cách biểu diễn của quốc gia và mục đích sử dụng; một khoảng giá trị phải xác định rõ giới hạn có được tính vào hay không. Nếu chỉ dùng `double`, `int` hoặc `String`, các quy tắc này dễ bị bỏ quên và mỗi nơi có thể xử lý một kiểu khác nhau.
+In a business system, many pieces of information look like simple data types yet actually carry critical rules. A monetary amount is always bound to a currency; a quantity must have a unit of measure; an address follows the representation of a country and its intended purpose; a range must explicitly state whether its bounds are inclusive or exclusive. If only `double`, `int`, or `String` are used, these rules are easily overlooked and different places may handle them inconsistently.
 
-Domain-Driven Design (DDD) sử dụng **Value Object (đối tượng giá trị)** để biểu diễn những khái niệm được xác định bằng các giá trị cấu thành và quy tắc của chúng. Value Object giúp đưa ý nghĩa nghiệp vụ vào mô hình: tiền tệ nào được phép cộng với nhau, số lượng nào hợp lệ, địa chỉ nào đủ thông tin cho một dịch vụ, hay một mức giá có nằm trong khoảng áp dụng hay không.
+Domain-Driven Design (DDD) uses **Value Objects** to represent concepts defined by their constituent values and rules. Value Objects bring business meaning into the model: which currencies may be added together, which quantities are valid, which address contains enough information for a service, or whether a price falls within an applicable bracket.
 
-Bài học tập trung vào bốn nhóm giá trị thường gặp: **tiền tệ (Money), số lượng (Quantity), địa chỉ (Address) và khoảng giá trị (Range)**. Đây là những ví dụ cụ thể để luyện cách thiết kế value object có ý nghĩa, tính hợp lệ và hành vi rõ ràng trước khi quyết định cách lưu trữ.
+This lesson focuses on four common value categories: **Money, Quantity, Address, and Range**. These are concrete examples for practicing how to design value objects with clear meaning, validity, and behavior before deciding how to persist them.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao một giá trị nghiệp vụ nên được biểu diễn bằng Value Object thay vì kiểu nguyên thủy.
-- Thiết kế `Money` có tiền tệ, phép toán an toàn và chính sách làm tròn rõ ràng.
-- Thiết kế `Quantity` gắn với đơn vị đo và ngăn phép toán giữa các đại lượng không tương thích.
-- Mô hình hóa `Address` phù hợp với quốc gia, mục đích sử dụng và ngữ cảnh nghiệp vụ.
-- Mô hình hóa khoảng số hoặc ngày với quy tắc biên bao gồm và không bao gồm.
-- Kiểm tra tính bất biến, equality, validation và cách ánh xạ value object sang nơi lưu trữ.
+- Explain why a business value should be represented by a Value Object instead of a primitive type.
+- Design `Money` with currency, safe arithmetic, and an explicit rounding policy.
+- Design `Quantity` tied to a unit of measure and prevent operations between incompatible magnitudes.
+- Model `Address` suited to country, intended purpose, and business context.
+- Model numeric or date ranges with inclusive and exclusive boundary rules.
+- Verify immutability, equality, validation, and how value objects map to persistence.
 
-## Đặc điểm chung của Value Object
+## Common Characteristics of Value Objects
 
-Value Object không có danh tính độc lập trong mô hình. Hai giá trị được xem là tương đương khi những thành phần có ý nghĩa đối với nghiệp vụ của chúng tương đương. Chẳng hạn, `Money(100, VND)` khác `Money(100, USD)` vì tiền tệ là một phần bản chất của giá trị. Hai địa chỉ có cùng các thành phần theo quy tắc so sánh của miền có thể được xem là cùng giá trị, dù chúng được tạo ở hai thời điểm khác nhau.
+Value Objects have no independent identity in the model. Two values are considered equivalent when the components meaningful to the business are equivalent. For instance, `Money(100, VND)` differs from `Money(100, USD)` because currency is an essential part of the value. Two addresses with the same components under the domain's comparison rules can be considered the same value, even if created at different times.
 
-Một value object được thiết kế tốt thường có các đặc điểm sau:
+A well-designed value object typically has the following characteristics:
 
-1. **Ý nghĩa rõ ràng:** tên kiểu cho biết giá trị đại diện cho điều gì, chẳng hạn `Money`, `Weight`, `PostalAddress` hoặc `DateRange`.
-2. **Tính hợp lệ được bảo vệ:** constructor hoặc factory từ chối giá trị vi phạm quy tắc miền.
-3. **Bất biến (immutable):** sau khi tạo, giá trị không bị thay đổi tại chỗ; thay đổi tạo ra một value object mới.
-4. **So sánh theo giá trị:** `equals` và `hashCode` phản ánh những thành phần quyết định ý nghĩa của giá trị.
-5. **Hành vi gần dữ liệu:** các phép tính và kiểm tra có ý nghĩa với giá trị được đặt trong chính value object khi phù hợp.
-6. **Không phụ thuộc cách lưu trữ:** value object có thể được nhúng, lưu thành nhiều cột, serialize hoặc tính toán; hình thức lưu không quyết định bản chất miền.
+1. **Clear meaning:** the type name tells you what the value represents, such as `Money`, `Weight`, `PostalAddress`, or `DateRange`.
+2. **Protected validity:** constructors or factories reject values that violate domain rules.
+3. **Immutable:** after creation, the value is not modified in place; changes produce a new value object.
+4. **Value-based comparison:** `equals` and `hashCode` reflect the components that define the value's meaning.
+5. **Behavior close to data:** calculations and checks meaningful to the value live in the value object itself when appropriate.
+6. **Storage-independent:** value objects can be embedded, stored across multiple columns, serialized, or computed; storage format does not determine domain nature.
 
-Không phải cứ gom vài trường vào một class là đã có value object. Nhóm cần xác định ý nghĩa, điều kiện hợp lệ và quy tắc so sánh. Một `String` có thể đủ cho ghi chú tự do; nhưng nếu một mã bưu chính, địa chỉ email hoặc số tài khoản có quy tắc định dạng và hành vi riêng, một kiểu miền chuyên biệt có thể phù hợp hơn.
+Simply grouping a few fields into a class does not make a value object. The team must define meaning, validity conditions, and comparison rules. A `String` may suffice for free-form notes; however, if a postal code, email address, or account number has specific formatting rules and behavior, a dedicated domain type may be a better fit.
 
-## Money: Tiền luôn đi cùng tiền tệ
+## Money: Amounts Always Travel with Currency
 
-### Vì sao không dùng số thực cho tiền?
+### Why Not Use Floating-Point Numbers for Money?
 
-Tiền là một đại lượng có đơn vị. `100` không đủ ý nghĩa nếu chưa biết đó là 100 đồng, 100 đô la Mỹ hay 100 euro. Vì vậy, `Money` cần ít nhất hai thành phần: số tiền và tiền tệ.
+Money is a quantity with a unit. `100` lacks sufficient meaning without knowing whether it is 100 VND, 100 USD, or 100 EUR. Therefore, `Money` requires at least two components: an amount and a currency.
 
-Không nên dùng `float` hoặc `double` để biểu diễn số tiền cần tính toán chính xác. Đây là các kiểu dấu phẩy động nhị phân; nhiều số thập phân không thể biểu diễn chính xác bằng dạng nhị phân. Sai số nhỏ có thể tích lũy qua phép cộng, nhân, chia hoặc làm tròn. Trong Java, `BigDecimal` thường phù hợp hơn cho phép tính tiền tệ, đi cùng một chính sách scale và rounding được xác định rõ.
+You should not use `float` or `double` to represent monetary amounts requiring exact calculations. These are binary floating-point types; many decimal numbers cannot be represented accurately in binary form. Small errors can accumulate through addition, multiplication, division, or rounding. In Java, `BigDecimal` is usually more suitable for monetary calculations, paired with a clearly defined scale and rounding policy.
 
-### Các quy tắc nghiệp vụ của Money
+### Business Rules for Money
 
-Trước khi viết class `Money`, hãy xác nhận:
+Before writing a `Money` class, confirm:
 
-- Tiền tệ được xác định bằng mã nào và có nằm trong danh sách được hỗ trợ không?
-- Có cho phép số tiền âm không? Khoản điều chỉnh, bút toán hoặc hoàn tiền có thể cần số âm; số tiền thanh toán đầu vào có thể phải dương.
-- Phép cộng và so sánh có yêu cầu cùng tiền tệ không?
-- Khi nhân với tỷ lệ hoặc chia, làm tròn ở bước nào và theo quy tắc nào?
-- Có lưu số chữ số thập phân theo tiền tệ, theo sản phẩm hay theo quy định nghiệp vụ không?
-- Khi đổi tiền, tỷ giá nào được dùng, có hiệu lực tại thời điểm nào và nguồn tỷ giá là ai?
+- By which code is the currency identified, and is it on the supported list?
+- Are negative amounts allowed? Adjustments, journal entries, or refunds may need negative numbers; incoming payment amounts may need to be positive.
+- Do addition and comparison require the same currency?
+- When multiplying by a rate or dividing, at which step do we round and by which rule?
+- Should decimal places be stored per currency, per product, or per business regulation?
+- When converting currencies, which exchange rate is used, at what effective timestamp, and from which rate source?
 
-Không có một quy tắc làm tròn đúng cho mọi nghiệp vụ. Một hệ thống có thể làm tròn từng dòng hàng, hệ thống khác chỉ làm tròn tổng hóa đơn; một nghiệp vụ tài chính có thể cần quy tắc riêng cho từng loại giao dịch. Chính sách phải được xác nhận với chuyên gia nghiệp vụ và quy định áp dụng.
+There is no single rounding rule that fits every business. One system may round per line item, another only on the invoice total; a financial domain may require distinct rules per transaction type. Policies must be confirmed with domain experts and applicable regulations.
 
-### Ví dụ Money trong Java
+### Money Example in Java
 
 ```java
 import java.math.BigDecimal;
@@ -67,7 +67,7 @@ public record Money(BigDecimal amount, Currency currency)
     public Money {
         Objects.requireNonNull(amount, "amount");
         Objects.requireNonNull(currency, "currency");
-        // Chuẩn hóa scale để 10.0 và 10.00 có cùng biểu diễn giá trị.
+        // Normalize scale so 10.0 and 10.00 have the same value representation.
         amount = amount.stripTrailingZeros();
     }
 
@@ -113,13 +113,13 @@ public record Money(BigDecimal amount, Currency currency)
 }
 ```
 
-Đây là ví dụ value object tối giản. `record` tạo `equals` và `hashCode` dựa trên các thành phần; việc chuẩn hóa `BigDecimal` trong constructor giúp tránh khác biệt scale không mong muốn khi so sánh bằng `equals`. Phép `compareTo` kiểm tra tiền tệ trước, vì so sánh 100 USD với 100 VND không có ý nghĩa nếu chưa quy đổi.
+This is a minimal value object example. A `record` generates `equals` and `hashCode` based on its components; normalizing `BigDecimal` in the constructor avoids unintended scale differences when comparing with `equals`. `compareTo` checks the currency first, because comparing 100 USD with 100 VND is meaningless without conversion.
 
-Phương thức `multiply` yêu cầu bên gọi truyền scale và `RoundingMode` để chính sách làm tròn không bị ẩn. Trong hệ thống thực tế, nhóm thường đóng gói chính sách này vào một service hoặc value object chuyên biệt như `TaxAmount`, `UnitPrice` hay `SettlementAmount`, tùy quy tắc miền. Không nên tùy tiện dùng `Currency.getDefaultFractionDigits()` làm chính sách duy nhất nếu nghiệp vụ có quy tắc làm tròn riêng.
+The `multiply` method requires the caller to pass `scale` and `RoundingMode` so the rounding policy is never hidden. In real systems, teams typically encapsulate this policy into a service or specialized value object such as `TaxAmount`, `UnitPrice`, or `SettlementAmount`, depending on domain rules. Do not arbitrarily treat `Currency.getDefaultFractionDigits()` as the sole policy if the business has custom rounding rules.
 
-### Đổi tiền là một hành vi khác với cộng tiền
+### Currency Conversion Is Different from Adding Money
 
-Không thể cộng trực tiếp `Money(100, USD)` với `Money(100, EUR)`. Muốn quy đổi, cần một tỷ giá có nguồn, thời điểm hiệu lực và chiều quy đổi rõ ràng. Có thể mô hình hóa tỷ giá như một value object:
+You cannot directly add `Money(100, USD)` and `Money(100, EUR)`. To convert, you need an exchange rate with a clear source, effective time, and conversion direction. An exchange rate can be modeled as a value object:
 
 ```java
 import java.math.BigDecimal;
@@ -145,38 +145,38 @@ public record ExchangeRate(
 }
 ```
 
-Ví dụ chỉ thể hiện cặp tiền và tỷ giá. Một mô hình giao dịch thực tế thường cần thêm thời điểm áp dụng, nguồn tỷ giá, loại tỷ giá và chính sách làm tròn. Không nên tự lấy tỷ giá mới nhất khi đọc lại giao dịch cũ nếu nghiệp vụ yêu cầu giữ tỷ giá tại thời điểm phát sinh.
+This example shows only the currency pair and rate. A real transaction model usually also needs the effective timestamp, rate source, rate type, and rounding policy. You should not fetch the latest exchange rate when re-reading past transactions if the business requires preserving the rate at the time the transaction occurred.
 
-### Những lỗi thường gặp với Money
+### Common Mistakes with Money
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ lưu số tiền dạng `double` | Sai số thập phân và thiếu đơn vị tiền | Dùng `BigDecimal` cùng tiền tệ |
-| Cộng hai số tiền khác tiền tệ | Kết quả không có ý nghĩa | Kiểm tra cùng tiền tệ hoặc thực hiện quy đổi có tỷ giá rõ ràng |
-| Làm tròn ở mọi bước mà không có chính sách | Sai lệch tổng tiền và khó đối soát | Xác định điểm và phương thức làm tròn theo nghiệp vụ |
-| Coi mọi số tiền đều không âm | Không biểu diễn được điều chỉnh hoặc bút toán âm | Đặt quy tắc ở kiểu miền cụ thể như `PaymentAmount` hoặc `RefundAmount` |
-| Dùng số tiền hiện tại để dựng lại giao dịch cũ | Mất giá trị đã cam kết tại thời điểm giao dịch | Lưu snapshot giá và tiền tệ theo chính sách |
+| Storing monetary amounts as `double` | Decimal precision errors and missing currency unit | Use `BigDecimal` paired with currency |
+| Adding two amounts of different currencies | Meaningless result | Enforce same currency or perform explicit conversion with a defined rate |
+| Rounding at every step without policy | Total discrepancies and hard reconciliation | Define rounding point and mode per business rules |
+| Treating all money as non-negative | Unable to represent adjustments or negative entries | Place rules on specific domain types like `PaymentAmount` or `RefundAmount` |
+| Using current prices to reconstruct past transactions | Loses committed value at transaction time | Store price and currency snapshots per policy |
 
-## Quantity: Số lượng phải có đơn vị đo
+## Quantity: Quantities Must Have a Unit of Measure
 
-### Con số không đủ để mô tả số lượng
+### A Number Alone Cannot Describe a Quantity
 
-`5` có thể là 5 chiếc, 5 kilogram, 5 lít hoặc 5 giờ. Nếu chỉ lưu một con số, hệ thống có thể cộng hoặc so sánh những đại lượng không cùng bản chất. Một `Quantity` cần gắn số lượng với đơn vị đo và quy tắc chuyển đổi phù hợp.
+`5` could mean 5 pieces, 5 kilograms, 5 liters, or 5 hours. If only a number is stored, the system may add or compare quantities of incompatible natures. A `Quantity` must pair the numeric value with a unit of measure and appropriate conversion rules.
 
-Đơn vị thường thuộc một **chiều đo (dimension)** như số đếm, khối lượng, thể tích, chiều dài hoặc thời gian. Chỉ các đơn vị cùng chiều đo mới có thể quy đổi hoặc cộng với nhau. 500 gram có thể đổi thành 0,5 kilogram; 500 gram không thể cộng với 0,5 lít.
+Units typically belong to a **dimension** such as count, mass, volume, length, or time. Only units of the same dimension can be converted or added together. 500 grams can be converted to 0.5 kilograms; 500 grams cannot be added to 0.5 liters.
 
-### Các câu hỏi nghiệp vụ cần xác nhận
+### Business Questions to Confirm
 
-- Số lượng có được bằng 0 hoặc âm không? Số lượng đặt hàng thường phải lớn hơn 0, trong khi tồn kho hoặc chênh lệch kiểm kê có thể bằng 0 hay âm tùy cách mô hình.
-- Có cho phép phần lẻ không? Sản phẩm bán theo chiếc có thể yêu cầu số nguyên; hàng cân có thể cho phép phần thập phân.
-- Đơn vị nào được chấp nhận cho từng sản phẩm hoặc dịch vụ?
-- Quy đổi đơn vị có chính xác tuyệt đối hay cần độ chính xác và làm tròn?
-- Đơn vị cơ sở được chọn theo nghiệp vụ, theo kho hay theo nhà cung cấp?
-- Một đơn vị đóng gói như thùng có chứa số chiếc cố định hay phụ thuộc lô hàng?
+- Can a quantity be zero or negative? Order quantities usually must be greater than 0, whereas inventory or stock count discrepancies may be 0 or negative depending on the model.
+- Are fractional parts allowed? Items sold by the piece may require integers; weighed goods may allow decimals.
+- Which units are accepted for each product or service?
+- Are unit conversions exact or do they require precision and rounding?
+- Is the base unit chosen by business rule, warehouse, or supplier?
+- Does a packaging unit like a box contain a fixed number of pieces or depend on the batch?
 
-Không nên xây một kiểu `Quantity` dùng chung với mọi quy tắc nếu các khái niệm có chính sách khác nhau. `OrderQuantity`, `StockQuantity`, `Duration` hoặc `Weight` có thể là các value object riêng, dù cùng chứa một số và một đơn vị.
+Do not build one shared `Quantity` type with identical rules if different concepts have different policies. `OrderQuantity`, `StockQuantity`, `Duration`, or `Weight` can be separate value objects, even though each contains a number and a unit.
 
-### Ví dụ Quantity với chiều đo và quy đổi
+### Quantity Example with Dimensions and Conversion
 
 ```java
 import java.math.BigDecimal;
@@ -235,43 +235,43 @@ public record Quantity(BigDecimal amount, Unit unit) {
 }
 ```
 
-Trong ví dụ, `GRAM` và `KILOGRAM` cùng chiều khối lượng; `MILLILITER` và `LITER` cùng chiều thể tích. `convertTo` chuyển qua đơn vị cơ sở của chiều đo, sau đó chuyển sang đơn vị đích. `MathContext.DECIMAL128` là lựa chọn độ chính xác minh họa; ứng dụng cần xác định độ chính xác, scale và cách làm tròn tại điểm nghiệp vụ phù hợp.
+In this example, `GRAM` and `KILOGRAM` share the mass dimension; `MILLILITER` and `LITER` share the volume dimension. `convertTo` converts through the dimension's base unit, then into the target unit. `MathContext.DECIMAL128` is an illustrative precision choice; the application must determine precision, scale, and rounding at the appropriate business boundary.
 
-Constructor cho phép số lượng bằng 0 và từ chối số âm. Nếu số lượng đặt hàng bắt buộc lớn hơn 0, có thể tạo kiểu `OrderQuantity` riêng để áp dụng quy tắc đó. Nếu hệ thống cần biểu diễn điều chỉnh tồn kho âm, hãy dùng một khái niệm như `StockDelta` thay vì nới lỏng quy tắc của mọi loại quantity.
+The constructor allows a quantity of 0 and rejects negative numbers. If an order quantity must be strictly greater than 0, create a separate `OrderQuantity` type to enforce that rule. If the system needs to represent negative inventory adjustments, use a concept like `StockDelta` rather than relaxing rules for every quantity type.
 
-Ví dụ enum chỉ là tập đơn vị nhỏ. Hệ thống thực tế có thể cần đơn vị đóng gói, hệ đo khác nhau, hệ số chuyển đổi theo sản phẩm hoặc quy đổi không cố định. Chẳng hạn, một thùng có thể chứa 12 hoặc 24 sản phẩm tùy quy cách; hệ số đó thuộc thông tin quy cách đóng gói, không nên nhét vào hệ số chuyển đổi toàn cục của `Unit`.
+The enum example has only a small set of units. Real systems may require packaging units, different measurement systems, product-specific conversion factors, or variable conversions. For instance, a box may hold 12 or 24 items depending on packaging specs; that factor belongs to packaging specifications, not to a global conversion factor on `Unit`.
 
-### Những lỗi thường gặp với Quantity
+### Common Mistakes with Quantity
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ lưu số lượng mà không lưu đơn vị | Không biết đại lượng đang đo gì | Gắn quantity với unit và dimension |
-| Cộng khối lượng với thể tích | Kết quả vô nghĩa | Chỉ cho phép phép toán giữa các chiều đo tương thích |
-| Mặc định mọi quantity phải là số nguyên | Không biểu diễn được cân nặng hoặc thể tích lẻ | Xác định độ chính xác theo loại hàng và quy trình |
-| Dùng một kiểu quantity cho mọi nghiệp vụ | Quy tắc âm, zero và làm tròn bị trộn lẫn | Tạo kiểu miền cụ thể khi chính sách khác nhau |
-| Quy đổi đơn vị đóng gói bằng hệ số cố định toàn cục | Sai khi quy cách phụ thuộc sản phẩm hoặc lô | Đưa quy cách vào mô hình sở hữu nó |
+| Storing quantity without unit | Unknown what magnitude is being measured | Pair quantity with unit and dimension |
+| Adding mass and volume | Meaningless result | Permit operations only across compatible dimensions |
+| Assuming all quantities are integers | Cannot represent fractional weights or volumes | Determine precision by item type and workflow |
+| Using one quantity type for all use cases | Negative, zero, and rounding rules get mixed | Create dedicated domain types when policies differ |
+| Converting packaging units via global fixed factors | Wrong when pack size depends on product or batch | Place pack specification on the model that owns it |
 
-## Address: Địa chỉ phụ thuộc quốc gia và mục đích sử dụng
+## Address: Addresses Depend on Country and Purpose
 
-### Không có một cấu trúc địa chỉ đúng cho mọi nơi
+### No Single Address Structure Fits Everywhere
 
-Địa chỉ thường được biểu diễn bằng nhiều thành phần như dòng địa chỉ, phường/xã, quận/huyện, tỉnh/thành, mã bưu chính và quốc gia. Nhưng thứ tự, tên gọi và trường bắt buộc khác nhau giữa các quốc gia. Một số nơi dùng mã bưu chính làm thông tin định tuyến chính; nơi khác có thể không dùng mã bưu chính. Có địa chỉ cần tên tòa nhà, tầng, căn hộ hoặc chỉ dẫn giao hàng.
+Addresses are often represented with multiple components such as address lines, ward/commune, district, province/city, postal code, and country. Yet order, naming, and required fields vary by country. Some places rely on postal codes for primary routing; others may not use postal codes. Some addresses need building names, floors, apartment numbers, or delivery instructions.
 
-Vì vậy, `Address` nên phản ánh mục đích của bounded context. Địa chỉ giao hàng trong đơn hàng có thể là snapshot tại thời điểm đặt. Địa chỉ liên hệ của khách hàng có thể được cập nhật và xác minh trong CRM. Địa điểm giao nhận có thể có danh tính, tọa độ, lịch hoạt động và vòng đời riêng; khi đó nó có thể là entity thay vì value object.
+Therefore, `Address` should reflect the purpose of its bounded context. A shipping address on an order can be a snapshot at the time of placement. A customer's contact address may be updated and verified in CRM. A pickup/drop-off location may have an identity, coordinates, operating hours, and its own lifecycle; in that case it may be an entity rather than a value object.
 
-### Các quyết định cần làm rõ
+### Decisions to Clarify
 
-- Địa chỉ được dùng để giao hàng, xuất hóa đơn, liên hệ, xác minh hay định tuyến?
-- Quốc gia nào được hỗ trợ và trường nào bắt buộc ở từng quốc gia?
-- Có cho phép nhiều dòng địa chỉ không?
-- Có cần lưu nguyên văn nội dung người dùng nhập để đối soát không?
-- Có chuẩn hóa khoảng trắng, chữ hoa/thường, dấu câu hoặc viết tắt không?
-- Việc chuẩn hóa có làm thay đổi cách viết chính thức hoặc khả năng giao hàng không?
-- Địa chỉ có cần được xác minh bởi dịch vụ bên ngoài không? Kết quả xác minh có phải là một giá trị riêng?
+- Is the address used for shipping, invoicing, contact, verification, or routing?
+- Which countries are supported and which fields are required in each country?
+- Are multiple address lines allowed?
+- Does the raw user input need to be stored verbatim for reconciliation?
+- Should whitespace, letter casing, punctuation, or abbreviations be normalized?
+- Could normalization alter official spellings or deliverability?
+- Does the address need verification by an external service? Is the verification result a separate value?
 
-Không nên tự động loại bỏ dấu, thay viết tắt hoặc chuẩn hóa tên địa danh nếu điều đó có thể làm sai địa chỉ thực tế. Chuẩn hóa nên được thực hiện theo quy tắc rõ ràng và giữ lại dữ liệu gốc khi cần.
+You should not automatically strip accents, expand abbreviations, or normalize place names if doing so could distort the real address. Normalization should follow explicit rules and retain raw data when needed.
 
-### Ví dụ PostalAddress
+### PostalAddress Example
 
 ```java
 import java.util.List;
@@ -326,23 +326,23 @@ public record PostalAddress(
 }
 ```
 
-Đây là ví dụ đơn giản dùng mã quốc gia hai chữ cái. Nó không cố áp đặt `locality`, `region` hoặc `postalCode` là bắt buộc, vì các trường này có thể tùy chọn theo quốc gia. Trong sản phẩm thực tế, nên có chính sách xác thực theo quốc gia và mục đích sử dụng thay vì xem constructor trên là bộ quy tắc toàn cầu.
+This is a simple example using a two-letter country code. It avoids forcing `locality`, `region`, or `postalCode` to be mandatory, as these fields can be optional depending on the country. In a production system, validate according to country and intended purpose rather than treating this constructor as a global rule set.
 
-`List.copyOf` hoặc `Stream.toList()` giúp danh sách dòng địa chỉ không bị sửa qua tham chiếu bên ngoài; trong ví dụ này `toList()` trả về danh sách không thể sửa. Việc cắt khoảng trắng đầu cuối là chuẩn hóa nhẹ. Equality của record vẫn dựa trên các trường đã chuẩn hóa đó; nếu nghiệp vụ muốn xem hai cách viết khác nhau là cùng địa chỉ, cần định nghĩa rõ thuật toán canonicalization hoặc một quy trình xác minh, không nên tự suy ra chỉ từ chuỗi gần giống nhau.
+`List.copyOf` or `Stream.toList()` prevents the address line list from being mutated via external references; in this example `toList()` returns an unmodifiable list. Trimming leading/trailing whitespace is light normalization. The record's equality relies on those normalized fields; if the business wants to treat two different spellings as the same address, define an explicit canonicalization algorithm or verification workflow rather than inferring sameness solely from similar strings.
 
-### Address có luôn là Value Object không?
+### Is Address Always a Value Object?
 
-Không. Trong đơn hàng, địa chỉ giao hàng thường là giá trị được chụp lại để giữ bằng chứng khách đã yêu cầu giao đến đâu tại thời điểm đặt. Thay địa chỉ tạo một giá trị mới trong đơn theo chính sách. Trong một hệ thống quản lý địa điểm, một địa điểm có thể có `LocationId`, trạng thái xác minh, lịch sử thay đổi và được nhiều quy trình tham chiếu; khái niệm đó có thể là entity. Hãy xác định theo ngữ cảnh và vòng đời.
+No. On an order, the shipping address is typically a captured value preserving proof of where the customer requested delivery at placement time. Changing the address creates a new value on the order according to policy. In a location management system, a location may have a `LocationId`, verification status, change history, and be referenced by many workflows; that concept may be an entity. Decide based on context and lifecycle.
 
-## Range: Khoảng giá trị phải có quy tắc biên
+## Range: Ranges Must Specify Boundary Rules
 
-### Khoảng không chỉ có hai con số
+### A Range Is Not Just Two Numbers
 
-Một khoảng giá trị cần xác định ít nhất giới hạn dưới, giới hạn trên và việc mỗi giới hạn có được tính vào hay không. Khoảng từ 10 đến 20 có thể mang nghĩa `[10, 20]`, `[10, 20)`, `(10, 20]` hoặc `(10, 20)`. Các ký hiệu này lần lượt cho biết biên dưới và biên trên là bao gồm (`[`, `]`) hay không bao gồm (`(`, `)`).
+A range must specify at least a lower bound, an upper bound, and whether each bound is included. The interval from 10 to 20 could mean `[10, 20]`, `[10, 20)`, `(10, 20]`, or `(10, 20)`. These notations indicate whether the lower and upper bounds are inclusive (`[`, `]`) or exclusive (`(`, `)`).
 
-Quy tắc biên có thể thay đổi kết quả nghiệp vụ. Nếu hai mức giá được chia thành `0 đến dưới 100` và `100 đến dưới 500`, giá trị đúng 100 chỉ thuộc khoảng thứ hai. Nếu cả hai khoảng đều bao gồm 100, một giá trị có thể khớp hai mức cùng lúc.
+Boundary rules can change business outcomes. If two pricing tiers are split into `0 up to under 100` and `100 up to under 500`, the exact value 100 belongs only to the second tier. If both ranges included 100, a single value would match two tiers simultaneously.
 
-### Ví dụ Range tổng quát
+### Generic Range Example
 
 ```java
 import java.util.Objects;
@@ -380,9 +380,9 @@ public record Range<T extends Comparable<? super T>>(
 }
 ```
 
-`Range` yêu cầu kiểu `T` có thể so sánh và không cho phép biên null. Khoảng có hai biên bằng nhau chỉ hợp lệ khi cả hai biên đều bao gồm; khi đó khoảng chứa đúng một giá trị. Nếu nghiệp vụ cần khoảng mở không giới hạn hoặc khoảng rỗng, hãy mở rộng mô hình với quy tắc rõ ràng thay vì dùng `null` với ý nghĩa ngầm định.
+`Range` requires type `T` to be comparable and disallows null bounds. A range with equal bounds is valid only when both bounds are inclusive; in that case the range contains exactly one value. If the business needs unbounded open ranges or empty ranges, extend the model with explicit rules rather than using `null` with implicit meaning.
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 import java.math.BigDecimal;
@@ -402,35 +402,35 @@ Range<LocalDate> bookingWindow = new Range<>(
 );
 ```
 
-Với giá trị tiền, có thể dùng `Range<Money>` vì `Money` triển khai `Comparable` và kiểm tra tiền tệ khi so sánh. Hai biên và giá trị truy vấn phải cùng tiền tệ; nếu khác, phép so sánh sẽ bị từ chối. Nếu miền cần khoảng giá luôn cùng một loại tiền, một `MoneyRange` chuyên biệt có thể kiểm tra điều kiện đó ngay khi tạo.
+For monetary values, you can use `Range<Money>` because `Money` implements `Comparable` and checks currency during comparison. Both bounds and the queried value must share the same currency; otherwise comparison is rejected. If the domain requires price ranges to always share a single currency, a dedicated `MoneyRange` can enforce that condition upon creation.
 
-### Khoảng ngày và thời gian
+### Date and Time Ranges
 
-Với lịch đặt chỗ, khoảng nửa mở `[start, end)` thường hữu ích: ngày bắt đầu được tính, ngày kết thúc không được tính. Hai lượt đặt `09:00–10:00` và `10:00–11:00` có thể liền nhau mà không chồng lấn. Tuy nhiên, một chính sách thuê thiết bị có thể tính cả ngày trả; một hợp đồng có thể có ngày kết thúc bao gồm. Phải xác nhận quy tắc với nghiệp vụ.
+For booking schedules, half-open intervals `[start, end)` are often useful: the start date is included, and the end date is excluded. Two bookings `09:00–10:00` and `10:00–11:00` can sit back-to-back without overlapping. However, an equipment rental policy might charge for the return day too; a contract may have an inclusive end date. Always confirm the rule with the business.
 
-Phân biệt `LocalDate`, `LocalDateTime` và `Instant` theo ý nghĩa:
+Distinguish `LocalDate`, `LocalDateTime`, and `Instant` by meaning:
 
-- `LocalDate` biểu diễn ngày lịch, không có giờ hoặc múi giờ.
-- `LocalDateTime` biểu diễn ngày giờ địa phương, chưa xác định một thời điểm duy nhất trên toàn cầu.
-- `Instant` biểu diễn một thời điểm trên dòng thời gian toàn cầu.
+- `LocalDate` represents a calendar date without time or time zone.
+- `LocalDateTime` represents a local date and time without identifying a unique point on the global timeline.
+- `Instant` represents a specific point on the global timeline.
 
-Nếu khoảng thời gian liên quan đến đặt lịch tại một địa điểm, múi giờ và quy tắc giờ mùa hè có thể ảnh hưởng đến cách diễn giải. Không nên chọn kiểu thời gian chỉ dựa trên định dạng hiển thị.
+If a time range involves scheduling at a physical location, time zones and daylight saving time rules can affect interpretation. Do not choose a temporal type based merely on display format.
 
-### Khoảng giá trị trong chính sách
+### Ranges in Policies
 
-Range có thể được dùng để mô hình hóa:
+`Range` can be used to model:
 
-- Ngưỡng chiết khấu theo tổng giá trị đơn hàng.
-- Khoảng tuổi đủ điều kiện tham gia chương trình.
-- Khoảng ngày hiệu lực của hợp đồng hoặc chính sách.
-- Giới hạn trọng lượng hoặc kích thước kiện hàng.
-- Ngưỡng cảnh báo tồn kho.
+- Discount thresholds based on order total.
+- Eligible age brackets for a program.
+- Effective date ranges for a contract or policy.
+- Weight or package dimension limits.
+- Inventory alert thresholds.
 
-Một tập các range trong chính sách thường cần thêm quy tắc không chồng lấn, không bỏ sót giá trị, thứ tự ưu tiên hoặc khoảng vô hạn. `Range.contains()` chỉ trả lời một giá trị có nằm trong một khoảng hay không; nó chưa bảo đảm toàn bộ tập khoảng là nhất quán. Việc kiểm tra các khoảng trong một tập nên thuộc về value object hoặc aggregate quản lý chính sách đó.
+A set of ranges in a policy often needs additional rules for non-overlapping intervals, no gaps, priority ordering, or unbounded intervals. `Range.contains()` only answers whether a value lies in a single range; it does not guarantee that an entire set of ranges is consistent. Validating a collection of ranges belongs to the value object or aggregate managing that policy.
 
-## Kết hợp các Value Object trong một mô hình nghiệp vụ
+## Combining Value Objects in a Domain Model
 
-Các value object thường phối hợp để biểu diễn một quy tắc hoàn chỉnh. Ví dụ, một dòng hàng có số lượng, đơn giá và tổng tiền. Nếu số lượng có đơn vị đo và đơn giá là tiền cho một đơn vị, phép nhân cần bảo đảm đơn vị tương thích và chính sách làm tròn được áp dụng đúng.
+Value objects often work together to represent a complete rule. For example, a line item has a quantity, unit price, and line total. If quantity has a unit of measure and unit price is money per unit, multiplication must ensure unit compatibility and proper rounding policy.
 
 ```java
 public record OrderLineValue(
@@ -458,75 +458,75 @@ public record OrderLineValue(
 }
 ```
 
-Đoạn mã trên chỉ minh họa việc kết hợp các value object; nó giả định `quantity.amount()` là số lượng có thể nhân trực tiếp với đơn giá và không xét chuyển đổi đơn vị. Một mô hình thực tế cần xác định đơn giá là tiền trên đơn vị nào, ví dụ VND/kg hoặc USD/chiếc, và xác định chính sách làm tròn cho dòng hàng. Không phải mọi `Quantity` đều có thể nhân với mọi `Money` một cách hợp lệ.
+This snippet only illustrates combining value objects; it assumes `quantity.amount()` can be multiplied directly by the unit price and ignores unit conversion. A real model needs to specify which unit the unit price applies to, such as VND/kg or USD/piece, and define the rounding policy for the line item. Not every `Quantity` can be validly multiplied by every `Money`.
 
-Một cách diễn đạt rõ hơn trong miền có thể là `UnitPrice` chứa tiền trên một đơn vị đo cụ thể, hoặc một hành vi trên `OrderLine` biết cách tính tổng tiền theo chính sách. Tên kiểu miền nên làm rõ đơn vị và ý nghĩa thay vì để người đọc suy đoán từ phép nhân hai con số.
+A clearer expression in the domain could be a `UnitPrice` carrying money per specific unit of measure, or a behavior on `OrderLine` that computes the total according to policy. Domain type names should clarify units and meaning rather than leaving readers to guess from multiplying two numbers.
 
-## Chọn nơi đặt quy tắc và nơi lưu trữ
+## Choosing Where to Place Rules and Where to Persist
 
-### Quy tắc thuộc về Value Object
+### Rules Belonging to the Value Object
 
-Đưa vào value object những quy tắc trực tiếp xác định tính hợp lệ hoặc phép toán của chính giá trị đó:
+Put rules that directly define the validity or operations of the value itself inside the value object:
 
-- `Money` kiểm tra tiền tệ, phép cộng cùng tiền tệ và phép so sánh.
-- `Quantity` kiểm tra đơn vị tương thích và quy đổi trong cùng chiều đo.
-- `PostalAddress` kiểm tra cấu trúc tối thiểu và chuẩn hóa an toàn theo chính sách.
-- `Range` kiểm tra thứ tự biên và xác định một giá trị có thuộc khoảng hay không.
+- `Money` checks currency, same-currency addition, and comparisons.
+- `Quantity` checks unit compatibility and conversion within the same dimension.
+- `PostalAddress` checks minimal structure and safe policy-based normalization.
+- `Range` checks boundary ordering and determines whether a value falls within the range.
 
-### Quy tắc thuộc về Entity hoặc Aggregate
+### Rules Belonging to the Entity or Aggregate
 
-Những quy tắc phụ thuộc trạng thái và quan hệ của nhiều khái niệm nên nằm ở entity hoặc aggregate có trách nhiệm:
+Rules that depend on the state and relationships of multiple concepts should live in the responsible entity or aggregate:
 
-- Đơn hàng có được xác nhận hay không phụ thuộc trạng thái đơn và các dòng hàng.
-- Mức chiết khấu nào được áp dụng có thể phụ thuộc hạng khách hàng, thời điểm, sản phẩm và chính sách khuyến mãi.
-- Một địa chỉ có được dùng cho giao hàng hay không có thể phụ thuộc vùng phục vụ và dịch vụ vận chuyển.
-- Một khoảng giá có được thêm vào bảng giá hay không có thể phụ thuộc các khoảng hiện có và quy tắc không chồng lấn.
+- Whether an order can be confirmed depends on order status and its line items.
+- Which discount tier applies may depend on customer tier, timing, products, and promotion policies.
+- Whether an address can be used for delivery may depend on service zones and shipping carriers.
+- Whether a price tier can be added to a price list may depend on existing brackets and non-overlap rules.
 
-Không đưa mọi chính sách vào constructor của value object. Value object nên tự bảo vệ tính hợp lệ nội tại; quyết định phụ thuộc dữ liệu hoặc trạng thái bên ngoài cần được thực hiện bởi thành phần sở hữu quy tắc đó.
+Do not put every policy into a value object's constructor. A value object should protect its own intrinsic validity; decisions depending on external data or state should be handled by the component that owns that rule.
 
-### Ánh xạ Value Object sang lưu trữ
+### Mapping Value Objects to Persistence
 
-Value Object không bắt buộc tương ứng một bảng riêng. Tùy cơ sở dữ liệu và nhu cầu truy vấn, có thể:
+Value Objects do not have to correspond to separate tables. Depending on the database and query needs, you can:
 
-- Lưu `Money` bằng hai cột số tiền và mã tiền tệ trong bảng của entity sở hữu.
-- Lưu `Address` bằng các cột nhúng hoặc một cấu trúc JSON nếu phù hợp với nhu cầu truy vấn và kiểm soát schema.
-- Lưu `Quantity` bằng số lượng và mã đơn vị; bảo đảm mã đơn vị và quy tắc quy đổi được quản lý nhất quán.
-- Lưu `Range` bằng các cột biên và cờ inclusive/exclusive, hoặc biểu diễn bằng cấu trúc phù hợp với kho dữ liệu.
+- Store `Money` as two columns for amount and currency code in the owning entity's table.
+- Store `Address` as embedded columns or a JSON structure if suited to query needs and schema control.
+- Store `Quantity` as amount and unit code; ensure unit codes and conversion rules are managed consistently.
+- Store `Range` as boundary columns and inclusive/exclusive flags, or represent it with a structure suited to the data store.
 
-Khi lưu snapshot, hãy xác định dữ liệu nào cần giữ để tái hiện quyết định tại thời điểm giao dịch. Ví dụ, đơn hàng có thể cần giữ địa chỉ giao hàng và đơn giá đã chốt ngay cả khi hồ sơ khách hàng hoặc catalog thay đổi sau đó.
+When storing snapshots, determine what data must be retained to reconstruct the decision at transaction time. For instance, an order may need to keep the locked-in shipping address and unit price even if the customer profile or catalog changes later.
 
-Không nên để annotation ORM, cấu trúc bảng hoặc JSON quyết định ngược lại ý nghĩa của value object. Domain model nên thể hiện quy tắc; lớp persistence mapper chịu trách nhiệm chuyển đổi sang cấu trúc lưu trữ.
+Do not let ORM annotations, table layouts, or JSON dictate the meaning of a value object in reverse. The domain model should express the rules; the persistence mapper translates to the storage structure.
 
-## Những sai lầm thường gặp khi thiết kế Value Object
+## Common Mistakes When Designing Value Objects
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Dùng kiểu nguyên thủy cho mọi giá trị | Mất đơn vị, ngữ nghĩa và quy tắc | Tạo value object có tên miền rõ ràng |
-| Dùng `double` cho tiền | Sai số biểu diễn và làm tròn khó kiểm soát | Dùng `BigDecimal` với chính sách rõ ràng |
-| Cho phép cộng tiền khác tiền tệ | Kết quả không có ý nghĩa | Yêu cầu cùng tiền tệ hoặc quy đổi bằng tỷ giá xác định |
-| Dùng một `Quantity` không có dimension | Có thể cộng những đại lượng khác nhau | Gắn đơn vị và chiều đo |
-| Coi địa chỉ có cùng cấu trúc ở mọi quốc gia | Từ chối địa chỉ hợp lệ hoặc làm mất thông tin | Xác thực theo quốc gia và mục đích sử dụng |
-| Chuẩn hóa địa chỉ quá mạnh | Có thể đổi tên chính thức hoặc làm sai chỉ dẫn giao hàng | Chỉ chuẩn hóa theo chính sách được xác nhận và giữ dữ liệu gốc khi cần |
-| Không quy định biên của Range | Giá trị biên bị áp dụng hai lần hoặc không được áp dụng | Chọn inclusive/exclusive và kiểm tra toàn bộ tập khoảng |
-| Cho value object phụ thuộc vào cơ sở dữ liệu | Khó tái sử dụng và kiểm thử quy tắc miền | Giữ domain model độc lập với persistence |
-| Đưa chính sách toàn hệ thống vào một value object | Giá trị trở nên phụ thuộc vào nhiều trạng thái bên ngoài | Đặt quy tắc ở aggregate hoặc domain service phù hợp |
+| Using primitives for every value | Loses units, semantics, and rules | Create value objects with clear domain names |
+| Using `double` for money | Representation errors and hard-to-control rounding | Use `BigDecimal` with an explicit policy |
+| Allowing addition of different currencies | Meaningless result | Require same currency or convert with an explicit exchange rate |
+| Using a `Quantity` without a dimension | Can add incompatible magnitudes | Attach unit and dimension |
+| Assuming addresses share one structure across all countries | Rejects valid addresses or loses data | Validate by country and intended purpose |
+| Over-normalizing addresses | May alter official names or corrupt delivery instructions | Normalize only per confirmed policy and keep raw input when needed |
+| Failing to specify `Range` boundaries | Boundary values get applied twice or skipped | Choose inclusive/exclusive and validate the entire set of ranges |
+| Making value objects depend on a database | Hard to reuse and test domain rules | Keep the domain model independent of persistence |
+| Putting system-wide policies into a value object | Value becomes coupled to external state | Place rules in the appropriate aggregate or domain service |
 
-## Checklist rà soát Value Object
+## Value Object Review Checklist
 
-Trước khi dùng một value object trong mô hình, hãy kiểm tra:
+Before using a value object in the model, check:
 
-- [ ] Tên kiểu diễn đạt rõ ý nghĩa nghiệp vụ.
-- [ ] Các thành phần cấu thành giá trị đã được xác định đầy đủ.
-- [ ] Constructor hoặc factory từ chối trạng thái không hợp lệ.
-- [ ] Equality và hash code dựa trên những giá trị có ý nghĩa.
-- [ ] Đối tượng bất biến hoặc có cơ chế bảo vệ thay đổi rõ ràng.
-- [ ] Các phép toán kiểm tra đơn vị, tiền tệ và điều kiện tương thích.
-- [ ] Chính sách làm tròn và độ chính xác được xác định tại đúng ranh giới.
-- [ ] Các biên của khoảng được mô tả rõ là bao gồm hay không bao gồm.
-- [ ] Quy tắc phụ thuộc vào trạng thái bên ngoài nằm ở entity, aggregate hoặc domain service thích hợp.
-- [ ] Mô hình không bị chi phối bởi cách ORM hoặc cơ sở dữ liệu lưu dữ liệu.
-- [ ] Có ví dụ và trường hợp biên để kiểm chứng với chuyên gia nghiệp vụ.
+- [ ] The type name clearly expresses business meaning.
+- [ ] All components constituting the value are fully identified.
+- [ ] Constructors or factories reject invalid states.
+- [ ] Equality and hash code are based on meaningful values.
+- [ ] The object is immutable or has clear mutation safeguards.
+- [ ] Operations validate units, currencies, and compatibility conditions.
+- [ ] Rounding and precision policies are defined at the right boundaries.
+- [ ] Range boundaries are explicitly described as inclusive or exclusive.
+- [ ] Rules depending on external state live in the appropriate entity, aggregate, or domain service.
+- [ ] The model is not driven by how an ORM or database stores data.
+- [ ] Examples and edge cases exist to verify with domain experts.
 
-## Kết luận
+## Conclusion
 
-Money, Quantity, Address và Range cho thấy Value Object có thể bảo vệ những quy tắc rất cụ thể của miền nghiệp vụ. Tiền cần tiền tệ và chính sách tính toán; số lượng cần đơn vị và chiều đo; địa chỉ cần cấu trúc phù hợp với quốc gia và mục đích; khoảng giá trị cần quy tắc biên rõ ràng. Khi các quy tắc này được đặt trong những kiểu miền bất biến, có equality và hành vi phù hợp, mô hình trở nên dễ hiểu và đáng tin cậy hơn. Sau đó, nhóm có thể ánh xạ các giá trị sang cơ sở dữ liệu theo nhu cầu mà không làm mất ý nghĩa nghiệp vụ.
+Money, Quantity, Address, and Range demonstrate that Value Objects can protect highly specific domain rules. Money needs currency and calculation policies; quantities need units and dimensions; addresses need structures suited to country and purpose; ranges need explicit boundary rules. When these rules live inside immutable domain types with proper equality and behavior, the model becomes easier to understand and far more reliable. Afterward, the team can map values to databases as needed without losing business meaning.

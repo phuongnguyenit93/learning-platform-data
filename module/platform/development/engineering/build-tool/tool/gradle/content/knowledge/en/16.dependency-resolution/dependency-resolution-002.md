@@ -1,48 +1,48 @@
-# Xung đột phiên bản và nguyên tắc lựa chọn mặc định trong Gradle
+# Version Conflicts and Default Selection Rules in Gradle
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong ứng dụng Java, bạn có thể chỉ khai báo **demo:engine:1.0**, nhưng một thư viện khác lại phụ thuộc bắc cầu vào **demo:engine:2.0**. Khi biên dịch hoặc chạy, Gradle cần quyết định **phiên bản nào của cùng một module** sẽ xuất hiện trong dependency graph của một configuration. Nếu không hiểu quy tắc này, bạn rất dễ nhầm rằng phiên bản ghi trực tiếp luôn được giữ, thư viện khai báo trước luôn thắng, hoặc Gradle tự bảo đảm tương thích ngược khi chọn bản mới.
+In a Java application, you might declare only **demo:engine:1.0**, while another library transitively depends on **demo:engine:2.0**. At compile or runtime, Gradle must decide **which version of the same module** appears in a configuration's dependency graph. Without understanding this rule, it is easy to mistakenly think that a directly declared version is always kept, that the first declared library always wins, or that Gradle automatically guarantees backward compatibility when choosing a newer version.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **version conflict** theo định danh module **group:name** và phân biệt nó với **capability conflict**.
-2. Đọc dependency graph gồm yêu cầu trực tiếp và **transitive dependencies**; hiểu **configuration** được phân giải riêng.
-3. Mô tả quy tắc thông thường: **Gradle chọn phiên bản cao nhất phù hợp trong các phiên bản được yêu cầu**, sau khi xét constraints, rules, metadata và các hạn chế khác.
-4. Phân biệt **version được yêu cầu** với **version cuối cùng được chọn**; giải thích các ký hiệu **1.0 -> 2.0**, **(*)** và các lý do selection trong **dependencyInsight**.
-5. Hiểu tại sao “version cố định” kiểu **group:name:1.0** thông thường là **require**, không phải **pin tuyệt đối**.
-6. Sử dụng **dependency constraints**, **strictly**, **prefer**, **require**, **reject**, **platform/BOM**, **failOnVersionConflict** và biết rủi ro của **force**.
-7. Tạo một ví dụ **Java 17 + Gradle Groovy DSL chạy được** với repository Maven cục bộ, trong đó hai dependency bắc cầu yêu cầu **1.0** và **2.0**.
-8. Chẩn đoán và xử lý xung đột mà không vội **exclude** những dependency vẫn cần tại runtime.
+1. Explain a **version conflict** by module identifier **group:name** and distinguish it from a **capability conflict**.
+2. Read a dependency graph consisting of direct requests and **transitive dependencies**; understand that each **configuration** is resolved separately.
+3. Describe the usual rule: **Gradle selects the highest compatible version among the requested versions**, after accounting for constraints, rules, metadata, and other restrictions.
+4. Distinguish the **requested version** from the **final selected version**; explain notations like **1.0 -> 2.0**, **(*)**, and selection reasons in **dependencyInsight**.
+5. Understand why a “fixed version” like **group:name:1.0** is normally a **require**, not an **absolute pin**.
+6. Use **dependency constraints**, **strictly**, **prefer**, **require**, **reject**, **platform/BOM**, **failOnVersionConflict**, and know the risks of **force**.
+7. Create a **runnable Java 17 + Gradle Groovy DSL example** with a local Maven repository where two transitive dependencies request **1.0** and **2.0**.
+8. Diagnose and resolve conflicts without prematurely **excluding** dependencies that are still needed at runtime.
 
-Bài chủ yếu dùng **build.gradle (Groovy DSL)**. Các đoạn **build.gradle.kts** chỉ rõ điểm khác ở Kotlin DSL. Các tọa độ **demo:** dùng trong lab là giả định do chính bạn tạo, không phải thư viện công khai cần tải từ Internet.
+This lesson mainly uses **build.gradle (Groovy DSL)**. **build.gradle.kts** snippets highlight Kotlin DSL differences. The **demo:** coordinates used in the lab are hypothetical ones you create yourself, not public libraries downloaded from the Internet.
 
-## 1. Xung đột phiên bản là gì?
+## 1. What Is a Version Conflict?
 
-Một module bên ngoài Gradle được định danh phổ biến bằng:
+An external module in Gradle is commonly identified by:
 
 ~~~text
 group:name
 ~~~
 
-Version là thuộc tính được yêu cầu cho module:
+The version is the requested attribute for the module:
 
 ~~~text
 group:name:version
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~text
 com.acme:codec:1.0
 com.acme:codec:2.0
 ~~~
 
-Hai tọa độ trên mô tả **cùng module com.acme:codec** nhưng có **hai version khác nhau**. Khi cùng xuất hiện trong graph của một configuration, Gradle phải chọn một version được phép.
+The two coordinates describe the **same module com.acme:codec** with **two different versions**. When both appear in a configuration's graph, Gradle must select one permitted version.
 
-### 1.1. Sơ đồ dependency graph
+### 1.1. Dependency Graph Diagram
 
-Giả sử:
+Suppose:
 
 ~~~text
 :app
@@ -52,9 +52,9 @@ Giả sử:
     └── com.acme:codec:2.0
 ~~~
 
-Hai nhánh đều yêu cầu **com.acme:codec**. Nếu không có constraint mạnh hay rule thay đổi lựa chọn, Gradle chọn **codec:2.0** theo mặc định.
+Both branches request **com.acme:codec**. Without a stronger constraint or a rule altering selection, Gradle selects **codec:2.0** by default.
 
-Graph sau resolution có ý nghĩa:
+The post-resolution graph means:
 
 ~~~text
 :app
@@ -64,27 +64,27 @@ Graph sau resolution có ý nghĩa:
     └── codec:2.0
 ~~~
 
-**codec:1.0 -> 2.0** nghĩa là **yêu cầu 1.0 được điều chỉnh thành version 2.0 đã chọn**; không phải Gradle tải cả hai JAR và nạp chúng cạnh nhau cho cùng một module trong configuration này.
+**codec:1.0 -> 2.0** means **the request for 1.0 was resolved to the selected version 2.0**; Gradle does not download both JARs and load them side by side for the same module in this configuration.
 
-### 1.2. Cùng group:name mới là version conflict thông thường
+### 1.2. Only the Same group:name Is a Standard Version Conflict
 
-| Yêu cầu A | Yêu cầu B | Nhận định |
+| Request A | Request B | Assessment |
 | --- | --- | --- |
-| **demo:engine:1.0** | **demo:engine:2.0** | Cùng group/name, khác version → version conflict |
-| **demo:engine:1.0** | **demo:parser:2.0** | Hai module khác tên → không phải version conflict trực tiếp |
-| **demo:engine:1.0** | **other:engine:2.0** | Group khác nhau → hai module khác nhau |
-| **demo:engine:1.0** | **demo:engine:1.0** | Cùng version; thường không tạo version conflict |
-| Hai thư viện khác GAV nhưng cùng cung cấp một **capability** | — | Có thể gây **capability conflict**, cần cơ chế khác |
+| **demo:engine:1.0** | **demo:engine:2.0** | Same group/name, different versions → version conflict |
+| **demo:engine:1.0** | **demo:parser:2.0** | Two different module names → not a direct version conflict |
+| **demo:engine:1.0** | **other:engine:2.0** | Different groups → two different modules |
+| **demo:engine:1.0** | **demo:engine:1.0** | Same version; normally creates no version conflict |
+| Two libraries with different GAVs providing the same **capability** | — | May cause a **capability conflict**, requiring a different mechanism |
 
-Gradle có hệ thống **capabilities/variant selection** để nhận biết hai module cung cấp cùng một chức năng. Khi hai module khác nhau có cùng capability, Gradle không đơn thuần “chọn version cao nhất của group:name”, mà có thể báo conflict và yêu cầu rule chọn implementation.
+Gradle has a **capabilities/variant selection** system to recognize when two modules provide the same functionality. When two different modules share a capability, Gradle does not simply “pick the highest version of group:name”, but can report a conflict and require a rule to choose an implementation.
 
-**Phạm vi chính của bài này** là **version conflict của cùng module**, không phải giải quyết mọi trường hợp JAR trùng class hoặc conflict giữa implementations.
+**The primary scope of this lesson** is **version conflicts of the same module**, not resolving all cases of duplicate classes across JARs or conflicts between implementations.
 
-## 2. Quy tắc mặc định: chọn phiên bản cao nhất được chấp nhận
+## 2. Default Rule: Select the Highest Acceptable Version
 
-Theo cơ chế giải quyết graph, Gradle xét **những yêu cầu về version** từ tất cả nhánh liên quan, gồm direct dependencies, transitive dependencies và constraints. Trong trường hợp thông thường có nhiều version cố định được yêu cầu cho **cùng một module**, Gradle chọn **version cao nhất** trong những lựa chọn không bị cấm.
+Under graph resolution, Gradle evaluates **version requests** from all relevant branches, including direct dependencies, transitive dependencies, and constraints. In the usual case where multiple fixed versions are requested for the **same module**, Gradle selects the **highest version** among those that are not disallowed.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 dependencies {
@@ -93,47 +93,47 @@ dependencies {
 }
 ~~~
 
-Nếu cả hai version tồn tại, module có metadata/artifact hợp lệ, không có rule đặc biệt và không có strict constraint mâu thuẫn, version cuối cùng thường là **2.0**.
+If both versions exist, the module has valid metadata/artifacts, there are no special rules, and no conflicting strict constraints, the final version is normally **2.0**.
 
-Điều này có ba hệ quả quan trọng:
+This has three important consequences:
 
-1. **Không phải “version khai báo đầu tiên thắng”.** Đảo hai dòng dependency không làm **1.0** thắng.
-2. **Không phải “dependency trực tiếp thắng transitive”.** Direct **1.0** có thể bị nâng thành **2.0** do nhánh transitive.
-3. **Không phải “thư viện yêu cầu nhiều lần hơn thắng”.** Một lần yêu cầu **2.0** vẫn có thể vượt nhiều lần yêu cầu **1.0**.
+1. **It is not “the first declared version wins.”** Swapping the two dependency lines does not make **1.0** win.
+2. **It is not “direct dependency beats transitive.”** A direct **1.0** can still be upgraded to **2.0** by a transitive branch.
+3. **It is not “the version requested more times wins.”** A single request for **2.0** can still override multiple requests for **1.0**.
 
-Gradle không tự biết **2.0** có binary compatibility với API của **1.0** hay không. Quy tắc chọn version giải quyết graph, **không thay thế kiểm thử biên dịch/runtime**.
+Gradle does not automatically know whether **2.0** is binary-compatible with **1.0**'s API. The version selection rule resolves the graph; it **does not replace compile/runtime testing**.
 
-### 2.1. Cụm “cao nhất” có ngoại lệ về constraint/range
+### 2.1. “Highest” Has Constraint/Range Exceptions
 
-Không thể rút gọn Gradle thành một hàm **Math.max** với mọi version:
+Gradle cannot be reduced to a simple **Math.max** over all versions:
 
-- Một dependency có **strictly('1.0')** không chấp nhận version **2.0**.
-- Một **reject('2.0')** loại **2.0** khỏi tập ứng viên được phép.
-- **version ranges** có thể giới hạn hoặc tác động tới ứng viên.
-- **platform/BOM**, dependency constraints và resolution rules có thể nâng, hạ hoặc chặn một version.
-- Module metadata có **variants/capabilities** có thể làm lựa chọn phức tạp hơn.
-- Dynamic versions như **1.+** cần tìm candidate trên repositories và phụ thuộc cache thời điểm.
+- A dependency with **strictly('1.0')** does not accept version **2.0**.
+- A **reject('2.0')** excludes **2.0** from the allowed candidates.
+- **Version ranges** can limit or influence candidates.
+- **platform/BOM**, dependency constraints, and resolution rules can upgrade, downgrade, or block a version.
+- Module metadata with **variants/capabilities** can make selection more complex.
+- Dynamic versions like **1.+** require discovering candidates from repositories and depend on cache state at that moment.
 
-Vì thế, cách nói chính xác là: **quy tắc mặc định chọn highest acceptable candidate, trong giới hạn version requirements và các cơ chế resolution đang có hiệu lực**.
+Therefore, the accurate phrasing is: **the default rule selects the highest acceptable candidate, within the bounds of active version requirements and resolution mechanisms**.
 
-### 2.2. Một graph đã chọn version không có nghĩa mọi configuration cùng chọn
+### 2.2. One Graph Selecting a Version Does Not Mean All Configurations Select the Same
 
-Trong Java plugin, các configuration như:
+In the Java plugin, configurations such as:
 
 - **compileClasspath**
 - **runtimeClasspath**
 - **testCompileClasspath**
 - **testRuntimeClasspath**
 
-có tập dependency, variants và phạm vi khác nhau. Chẳng hạn **testImplementation** thêm thư viện chỉ cho test; vì vậy version của một module có thể khác giữa compile và test graph.
+have different dependency sets, variants, and scopes. For example, **testImplementation** adds libraries only for tests; thus a module's version can differ between compile and test graphs.
 
-Khi kiểm tra version, luôn hỏi: **module nào, project nào, configuration nào?** Không đọc kết quả **runtimeClasspath** rồi mặc định **testRuntimeClasspath** giống hệt.
+When checking a version, always ask: **which module, which project, which configuration?** Do not read **runtimeClasspath** and assume **testRuntimeClasspath** is identical.
 
-## 3. Trực tiếp hay bắc cầu: một yêu cầu version thường không phải pin
+## 3. Direct vs. Transitive: A Version Request Is Usually Not a Pin
 
-### 3.1. Direct dependency không có quyền ưu tiên tự động
+### 3.1. Direct Dependencies Do Not Get Automatic Priority
 
-Ví dụ:
+Example:
 
 ~~~groovy
 plugins {
@@ -146,31 +146,31 @@ dependencies {
 }
 ~~~
 
-Giả sử metadata của **demo:client:1.0** nói rằng nó phụ thuộc **demo:engine:2.0**. Khi phân giải **runtimeClasspath**, nếu không có hạn chế mạnh hơn, Gradle thường chọn engine **2.0**.
+Suppose the metadata of **demo:client:1.0** states that it depends on **demo:engine:2.0**. When resolving **runtimeClasspath**, absent stronger restrictions, Gradle usually selects engine **2.0**.
 
-Câu **implementation 'demo:engine:1.0'** không nói “chỉ được dùng đúng 1.0”. Nó đặt một **required version** theo nghĩa có thể được nâng do conflict resolution. Một version cố định trong notation không đồng nghĩa một strict pin.
+The line **implementation 'demo:engine:1.0'** does not mean “only exact 1.0 is allowed.” It sets a **required version** in the sense that it can be upgraded by conflict resolution. A fixed version in notation does not equal a strict pin.
 
-### 3.2. Transitive dependency đến từ metadata
+### 3.2. Transitive Dependencies Come from Metadata
 
-Một thư viện từ Maven repository thường có file **POM** mô tả dependencies của nó. Gradle cũng hỗ trợ **Gradle Module Metadata** có variants/constraints giàu thông tin hơn. Vì vậy:
+A library from a Maven repository typically has a **POM** file describing its dependencies. Gradle also supports **Gradle Module Metadata** with richer variants/constraints. Therefore:
 
-- Project của bạn có thể không khai báo **engine** nhưng engine vẫn xuất hiện qua client.
-- Version **2.0** có thể đến từ nhiều nhánh transitive, không hẳn từ một dòng trong build.gradle.
-- Một dependency constraint có thể tham gia chọn version **mà không tự thêm module** vào graph.
+- Your project might not declare **engine** at all, yet engine still appears via client.
+- Version **2.0** might arrive from multiple transitive branches rather than a single line in build.gradle.
+- A dependency constraint can participate in version selection **without adding the module** to the graph by itself.
 
-Để biết thật sự version nào đang được yêu cầu bởi những nhánh nào, cần dùng **dependencies** hoặc **dependencyInsight**, không đoán từ tên thư viện.
+To know which versions are actually requested by which branches, use **dependencies** or **dependencyInsight**—never guess from library names.
 
-### 3.3. Tại sao Gradle thường dùng một version của module?
+### 3.3. Why Does Gradle Normally Use One Version of a Module?
 
-Trên một Java classpath, hai JAR cung cấp cùng package/class ở hai version có thể dẫn tới hành vi phụ thuộc thứ tự classloader và lỗi linkage. Gradle cố gắng tạo graph thống nhất cho một module trong một configuration. Đây là lý do **version conflict** được giải quyết thay vì tải mọi version riêng lẻ.
+On a single Java classpath, two JARs providing the same packages/classes at two versions can lead to classloader-order-dependent behavior and linkage errors. Gradle strives to produce a unified graph per module within a configuration. That is why **version conflicts** are resolved rather than loading every version separately.
 
-Tuy vậy, Gradle không thể bảo đảm tránh tất cả **duplicate classes**. Hai module khác GAV có thể cùng chứa một class; một JAR “shaded” có thể có code trùng; custom classloaders có thể nạp các version khác nhau ở runtime. Đó là những vấn đề rộng hơn version conflict của một module.
+However, Gradle cannot guarantee avoiding all **duplicate classes**. Two modules with different GAVs might contain the same class; a “shaded” JAR might contain duplicated code; custom classloaders might load different versions at runtime. Those are broader issues than a single module's version conflict.
 
-## 4. Cách Gradle so sánh phiên bản
+## 4. How Gradle Compares Versions
 
-Gradle có **version ordering** riêng; không được áp dụng so sánh chuỗi ký tự đơn thuần.
+Gradle has its own **version ordering**; you must not apply simple lexicographical string comparison.
 
-### 4.1. Thứ tự phiên bản số
+### 4.1. Numeric Version Ordering
 
 ~~~text
 1.9 < 1.10
@@ -178,21 +178,21 @@ Gradle có **version ordering** riêng; không được áp dụng so sánh chu�
 2.0 < 10.0
 ~~~
 
-Dù string **"1.9"** có thể lớn hơn **"1.10"** trong một phép so từ điển, Gradle phân tách các phần phiên bản và so phần số thích hợp.
+Even though the string **"1.9"** is greater than **"1.10"** in lexicographical order, Gradle splits version parts and compares numeric segments appropriately.
 
-### 4.2. Qualifiers và stability
+### 4.2. Qualifiers and Stability
 
-Version có thể chứa hậu tố như **-alpha**, **-beta**, **-rc**, **-SNAPSHOT**, **-final**, **-release**. Gradle có quy tắc so sánh những qualifier, ưu tiên bản phát hành không qualifier khi các ứng viên có cùng base version trong những trường hợp thông thường.
+Versions can include suffixes such as **-alpha**, **-beta**, **-rc**, **-SNAPSHOT**, **-final**, **-release**. Gradle has rules for comparing these qualifiers, generally preferring a release without a qualifier over qualified candidates with the same base version in typical cases.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 1.0-beta < 1.0
 ~~~
 
-Nhưng đừng nghĩ Gradle là một bộ kiểm tra **Semantic Versioning** đầy đủ hoặc tự phát hiện API-breaking changes. Những version như **1.0.0-jre** và **1.0.0-android**, hoặc timestamp/SNAPSHOT, cần đánh giá theo quy tắc version ordering, metadata và status thực tế.
+Do not treat Gradle as a full **Semantic Versioning** validator or assume it automatically detects API-breaking changes. Versions such as **1.0.0-jre** and **1.0.0-android**, or timestamps/SNAPSHOTs, must be evaluated against actual version ordering rules, metadata, and statuses.
 
-### 4.3. Dynamic version khác xung đột giữa hai version cố định
+### 4.3. Dynamic Versions vs. Conflicts Between Two Fixed Versions
 
 ~~~groovy
 dependencies {
@@ -200,22 +200,22 @@ dependencies {
 }
 ~~~
 
-Dạng **1.+** yêu cầu Gradle chọn một version phù hợp với prefix đó từ các version có trong repository. Bởi vậy:
+A notation like **1.+** asks Gradle to choose a version matching that prefix from the versions available in repositories. Thus:
 
-- **Version động** cần khám phá danh sách version từ metadata/repositories.
-- Kết quả có thể thay đổi khi repository publish version mới hoặc cache hết TTL.
-- Nếu module còn bị một nhánh khác yêu cầu version cụ thể, conflict resolution lại xem toàn bộ yêu cầu.
-- Không nên chỉ viết **1.+** rồi kỳ vọng classpath được ghim vĩnh viễn.
+- **Dynamic versions** require discovering the version list from metadata/repositories.
+- Results can change when a repository publishes a new version or a cache TTL expires.
+- If another branch also requests a specific version of the module, conflict resolution evaluates all requests together.
+- You should not simply write **1.+** and expect the classpath to remain pinned forever.
 
-Trong build cần reproducibility, ưu tiên version được kiểm soát, dependency locking/verification, và hạn chế dynamic versions.
+In builds requiring reproducibility, prefer controlled versions, dependency locking/verification, and limit dynamic versions.
 
-## 5. Đọc dependency report: requested version và selected version
+## 5. Reading Dependency Reports: Requested Version vs. Selected Version
 
-Gradle cung cấp task **dependencies** và **dependencyInsight** để bạn kiểm tra chính xác.
+Gradle provides the **dependencies** and **dependencyInsight** tasks so you can inspect the exact graph.
 
-### 5.1. dependencies cho toàn graph
+### 5.1. dependencies for the Full Graph
 
-Ví dụ trên Linux/macOS:
+Example on Linux/macOS:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -227,7 +227,7 @@ Windows PowerShell:
 .\gradlew.bat dependencies --configuration runtimeClasspath
 ~~~
 
-Một đoạn report **minh họa**, không nhất thiết trùng byte với output của mọi bản Gradle:
+An **illustrative** report snippet, not necessarily byte-identical to every Gradle version's output:
 
 ~~~text
 runtimeClasspath - Runtime classpath of source set 'main'.
@@ -237,19 +237,19 @@ runtimeClasspath - Runtime classpath of source set 'main'.
      \--- demo:engine:2.0
 ~~~
 
-Các ký hiệu cần biết:
+Notations to know:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 | --- | --- |
-| **1.0 -> 2.0** | Yêu cầu **1.0**, nhưng version chọn là **2.0** |
-| **(*)** | Nhánh con đã được hiển thị ở vị trí khác; report bỏ lặp |
-| **(c)** | Dependency constraint, không tự thêm module vào graph |
-| **(n)** | Dependency chưa được phân giải ở vị trí report đó |
-| **FAILED** | Phân giải ở nút tương ứng thất bại |
+| **1.0 -> 2.0** | Requested **1.0**, but selected version is **2.0** |
+| **(*)** | Subtree already displayed elsewhere; the report omits duplication |
+| **(c)** | Dependency constraint; does not add the module to the graph by itself |
+| **(n)** | Dependency not resolved at that report location |
+| **FAILED** | Resolution failed at the corresponding node |
 
-Không nhất thiết mọi nhánh của report đều in được URL repository; report tập trung vào graph và version selection.
+Not every branch in the report prints repository URLs; the report focuses on the graph and version selection.
 
-### 5.2. dependencyInsight cho một module
+### 5.2. dependencyInsight for a Single Module
 
 ~~~bash
 ./gradlew dependencyInsight --dependency demo:engine --configuration runtimeClasspath
@@ -261,52 +261,52 @@ PowerShell:
 .\gradlew.bat dependencyInsight --dependency demo:engine --configuration runtimeClasspath
 ~~~
 
-Ở project multi-module, chỉ định đúng project:
+In a multi-module project, specify the right project:
 
 ~~~bash
 ./gradlew :app:dependencyInsight --dependency demo:engine --configuration runtimeClasspath
 ~~~
 
-Báo cáo có thể nêu:
+The report may state:
 
 - **By conflict resolution: between versions 1.0 and 2.0**.
-- **By constraint** nếu một constraint tác động.
-- **By ancestor** nếu strict version ở một nhánh áp dụng.
-- **Forced** nếu có force/enforced platform.
-- **Selected by rule** nếu custom resolution rule thay đổi lựa chọn.
-- Các đường dẫn dependency đưa phiên bản vào graph.
+- **By constraint** if a constraint took effect.
+- **By ancestor** if a strict version on an ancestor branch applied.
+- **Forced** if force/enforced platform is active.
+- **Selected by rule** if a custom resolution rule changed the choice.
+- The dependency paths that brought the version into the graph.
 
-**Không chỉ xem “selected version”**: cần biết **ai yêu cầu phiên bản khác** và **vì sao Gradle chọn version ấy**.
+**Do not look only at “selected version”**: you need to know **who requested the other version** and **why Gradle selected that version**.
 
-### 5.3. Phân tích phiên bản được chọn từ góc nhìn an toàn
+### 5.3. Analyzing the Selected Version from a Safety Perspective
 
-Nếu report cho thấy **1.0 -> 2.0**, cần kiểm tra:
+If the report shows **1.0 -> 2.0**, check:
 
-1. **Compile:** code của project còn biên dịch với API 2.0 không?
-2. **Runtime:** các thư viện transitive vẫn tương thích nhị phân với 2.0 không?
-3. **Tests:** unit/integration/smoke tests đã chạy trên resolved graph thật chưa?
-4. **Security:** version chọn có thuộc danh sách bị từ chối, thiếu bản vá hoặc source không tin cậy không?
-5. **Publishing:** nếu project là thư viện, constraints/metadata có được xuất bản nhất quán cho người tiêu dùng không?
+1. **Compile:** does the project's code still compile against the 2.0 API?
+2. **Runtime:** are transitive libraries still binary-compatible with 2.0?
+3. **Tests:** have unit/integration/smoke tests run against the actual resolved graph?
+4. **Security:** is the selected version on a rejected list, missing patches, or from an untrusted source?
+5. **Publishing:** if the project is a library, are constraints/metadata published consistently for consumers?
 
-Chọn phiên bản mới hơn là một **quy tắc graph**, không phải bằng chứng version mới an toàn với mọi caller.
+Selecting the newer version is a **graph rule**, not proof that the new version is safe for every caller.
 
-## 6. Bài thực hành Java 17: hai nhánh yêu cầu hai version của cùng module
+## 6. Java 17 Lab: Two Branches Requesting Two Versions of the Same Module
 
-Mục tiêu là tạo **local Maven repository** chứa:
+The goal is to create a **local Maven repository** containing:
 
 ~~~text
 demo:client-a:1.0 -> demo:engine:1.0
 demo:client-b:1.0 -> demo:engine:2.0
 ~~~
 
-Đồng thời repository chứa **engine 1.0** và **engine 2.0** với hai file JAR khác nhau, class chung **demo.Engine**:
+At the same time, the repository contains **engine 1.0** and **engine 2.0** with two different JAR files, sharing the class **demo.Engine**:
 
-- Engine **1.0**: **Engine.version()** trả về **"1.0"**.
-- Engine **2.0**: **Engine.version()** trả về **"2.0"**.
+- Engine **1.0**: **Engine.version()** returns **"1.0"**.
+- Engine **2.0**: **Engine.version()** returns **"2.0"**.
 
-Project app phụ thuộc trực tiếp **client-a** và **client-b**, không phụ thuộc trực tiếp engine ở lần chạy đầu. Gradle phải phân giải transitive conflict. **Không cần Maven Central cho dependencies của lab**; chỉ cần Gradle Wrapper, JDK 17 tương thích và các file được tạo bên dưới.
+The app project directly depends on **client-a** and **client-b**, with no direct dependency on engine on the first run. Gradle must resolve the transitive conflict. **Maven Central is not needed for the lab's dependencies**; you only need a Gradle Wrapper, a compatible JDK 17, and the files generated below.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ~~~text
 gradle-conflict-lab/
@@ -319,7 +319,7 @@ gradle-conflict-lab/
 │   ├── gradle-wrapper.jar
 │   └── gradle-wrapper.properties
 ├── src/main/java/demo/App.java
-└── lab-repo/                    # sẽ được tạo từ FixtureGenerator
+└── lab-repo/                    # will be generated by FixtureGenerator
     └── demo/
         ├── engine/1.0/
         │   ├── engine-1.0.pom
@@ -335,7 +335,7 @@ gradle-conflict-lab/
             └── client-b-1.0.jar
 ~~~
 
-**Wrapper hợp lệ** phải được lấy từ một project đã khởi tạo hoặc tạo bằng Gradle đã cài; không tự dựng **gradle-wrapper.jar** bằng mã này. Có thể đặt các files của lab trong một thư mục mới và dùng Wrapper từ project tin cậy cùng phiên bản Gradle/JDK phù hợp.
+A **valid Wrapper** must be taken from an initialized project or created using an installed Gradle; do not build **gradle-wrapper.jar** with this code. You can place the lab files in a new directory and use the Wrapper from a trusted project with a compatible Gradle/JDK version.
 
 ### 6.2. settings.gradle
 
@@ -343,9 +343,9 @@ gradle-conflict-lab/
 rootProject.name = 'gradle-conflict-lab'
 ~~~
 
-### 6.3. Tạo fixture Maven bằng Java 17 (không cần thư viện ngoài)
+### 6.3. Generating Maven Fixtures with Java 17 (No External Libraries Needed)
 
-Lưu chương trình dưới tên **FixtureGenerator.java** ở root project:
+Save the program as **FixtureGenerator.java** at the project root:
 
 ~~~java
 import java.io.IOException;
@@ -420,7 +420,7 @@ public final class FixtureGenerator {
         Path module = modulePath(name, "1.0");
         writePom(module, name, "1.0", engineVersion);
 
-        // JAR rỗng nhưng hợp lệ: client chỉ mang dependency metadata.
+        // Empty but valid JAR: the client only carries dependency metadata.
         try (JarOutputStream ignored = new JarOutputStream(
                 Files.newOutputStream(module.resolve(name + "-1.0.jar")))) {
             // No class entries are necessary for the lab.
@@ -473,28 +473,28 @@ public final class FixtureGenerator {
 }
 ~~~
 
-**Tại sao fixture này hợp lệ?**
+**Why is this fixture valid?**
 
-- **JavaCompiler** thuộc JDK, được dùng để biên dịch hai bản **Engine.class** khác nhau.
-- Maven layout gồm **demo/engine/1.0/engine-1.0.pom** và **demo/engine/2.0/engine-2.0.pom**.
-- Mỗi **client** có POM khai báo dependency trên engine với một version riêng.
-- **client-a/client-b** có JAR rỗng nhưng hợp lệ; nhiệm vụ của chúng trong lab là mang **metadata dependency**.
-- **Gradle đọc POM**, tạo graph, rồi xác định engine version; không cần tải framework bên ngoài.
+- **JavaCompiler** comes with the JDK and is used to compile two different versions of **Engine.class**.
+- The Maven layout includes **demo/engine/1.0/engine-1.0.pom** and **demo/engine/2.0/engine-2.0.pom**.
+- Each **client** has a POM declaring a dependency on engine with its own version.
+- **client-a/client-b** have empty yet valid JARs; their job in the lab is to carry **dependency metadata**.
+- **Gradle reads the POMs**, builds the graph, and determines the engine version; no external framework downloads are needed.
 
-Cách chạy trên Linux/macOS/PowerShell (có JDK 17+):
+How to run on Linux/macOS/PowerShell (with JDK 17+):
 
 ~~~bash
 javac FixtureGenerator.java
 java FixtureGenerator
 ~~~
 
-Stdout khi thành công:
+Stdout on success:
 
 ~~~text
 Generated four local Maven modules.
 ~~~
 
-### 6.4. build.gradle — cấu hình application
+### 6.4. build.gradle — Application Configuration
 
 ~~~groovy
 plugins {
@@ -524,7 +524,7 @@ java {
 }
 ~~~
 
-**Không có mavenCentral()**: hai client và hai version engine được cung cấp từ thư mục **lab-repo**. Nếu Gradle Wrapper hoặc Java toolchain cần tải lần đầu, bước thiết lập môi trường có thể cần kết nối mạng; điều đó độc lập với dependency resolution trong lab.
+**No mavenCentral()**: both clients and both engine versions are supplied from the **lab-repo** directory. If the Gradle Wrapper or Java toolchain needs to download on first run, that environment setup step may require network access; that is independent of dependency resolution inside the lab.
 
 ### 6.5. src/main/java/demo/App.java
 
@@ -538,9 +538,9 @@ public final class App {
 }
 ~~~
 
-**App.java** tham chiếu **demo.Engine** từ module **demo:engine** được kéo vào classpath qua dependencies của clients. Nó không import version trực tiếp, vì version là thông tin phân giải của Gradle, không phải một phần tên package Java.
+**App.java** references **demo.Engine** from the **demo:engine** module pulled onto the classpath through the clients' dependencies. It does not import a version directly, because the version is Gradle resolution information, not part of a Java package name.
 
-### 6.6. Quan sát kết quả mặc định
+### 6.6. Observing the Default Result
 
 Linux/macOS:
 
@@ -558,35 +558,35 @@ Windows PowerShell:
 .\gradlew.bat run
 ~~~
 
-Trong graph **runtimeClasspath**, bạn sẽ thấy hai yêu cầu **demo:engine:1.0** và **demo:engine:2.0**; report thể hiện yêu cầu **1.0** được chọn thành **2.0**.
+In the **runtimeClasspath** graph, you will see two requests **demo:engine:1.0** and **demo:engine:2.0**; the report shows the **1.0** request resolved to **2.0**.
 
-Dòng do **App** in ra:
+The line printed by **App**:
 
 ~~~text
 Selected engine: 2.0
 ~~~
 
-Gradle còn in thông tin task và trạng thái build; đây chỉ là stdout của **App**.
+Gradle also prints task and build status information; this is only **App**'s stdout.
 
-### 6.7. Thêm direct dependency engine:1.0 có thay kết quả không?
+### 6.7. Does Adding a Direct Dependency engine:1.0 Change the Result?
 
-Thêm vào **dependencies** của build.gradle:
+Add to **dependencies** in build.gradle:
 
 ~~~groovy
 dependencies {
     implementation 'demo:client-a:1.0'
     implementation 'demo:client-b:1.0'
-    implementation 'demo:engine:1.0'  // Yêu cầu trực tiếp
+    implementation 'demo:engine:1.0'  // Direct request
 }
 ~~~
 
-Trong graph vẫn có yêu cầu **engine:2.0** từ client-b. Nếu không có strict constraint/rule khác, Gradle tiếp tục chọn **engine:2.0**. Dòng **Selected engine: 2.0** không đổi.
+The graph still contains the request for **engine:2.0** from client-b. Without another strict constraint or rule, Gradle continues to select **engine:2.0**. The line **Selected engine: 2.0** remains unchanged.
 
-**Bài học:** một dòng khai báo trực tiếp **1.0** thông thường không pin version đó khi transitive graph có version cao hơn.
+**Takeaway:** an ordinary direct declaration of **1.0** does not pin that version when the transitive graph has a higher version.
 
-### 6.8. Đổi thứ tự hai client có thay version không?
+### 6.8. Does Swapping the Order of the Two Clients Change the Version?
 
-Thử hoán đổi:
+Try swapping:
 
 ~~~groovy
 dependencies {
@@ -595,25 +595,25 @@ dependencies {
 }
 ~~~
 
-Trong ví dụ không có rule đặc biệt, engine vẫn được chọn **2.0**, vì Gradle không giải quyết version conflict chỉ bằng thứ tự dòng declaration.
+In this example with no special rules, engine is still resolved to **2.0**, because Gradle does not resolve version conflicts solely by declaration line order.
 
-### 6.9. Kiểm chứng không phụ thuộc vào mạng ngoài
+### 6.9. Verifying Offline Without External Network Dependencies
 
-Thư mục **lab-repo** có đầy đủ POM/JAR cho tất cả tọa độ lab. Nếu lệnh thất bại:
+The **lab-repo** directory contains all POMs/JARs for all lab coordinates. If a command fails:
 
-- Kiểm tra đã chạy **java FixtureGenerator** trước chưa.
-- Kiểm tra đường dẫn **lab-repo/demo/engine/2.0/engine-2.0.jar**.
-- Kiểm tra JDK 17+ được cung cấp cho toolchain.
-- Kiểm tra thực sự đang chạy từ root project chứa **settings.gradle**.
-- Kiểm tra Gradle Wrapper được cài đặt/khởi tạo hợp lệ.
+- Check whether **java FixtureGenerator** was run first.
+- Check the path **lab-repo/demo/engine/2.0/engine-2.0.jar**.
+- Check that JDK 17+ is available to the toolchain.
+- Check that you are actually running from the root project containing **settings.gradle**.
+- Check that the Gradle Wrapper is properly installed/initialized.
 
-Nếu hệ thống có cache cũ cho cùng GAV từ một lab khác, nên dùng **Gradle User Home riêng** hoặc tọa độ fixture khác trong môi trường thử nghiệm; đừng xóa cache chung của mọi project một cách tùy tiện.
+If the system has stale caches for the same GAV from another lab, use a **dedicated Gradle User Home** or different fixture coordinates in your test environment; do not arbitrarily delete the shared cache used by all projects.
 
-## 7. Tùy chỉnh hành vi: failOnVersionConflict
+## 7. Customizing Behavior: failOnVersionConflict
 
-Mặc định Gradle giải quyết conflict bằng một selected version. Nhưng một tổ chức có thể muốn **build thất bại ngay khi có hai yêu cầu version khác nhau**, trước khi lựa chọn ngầm tạo ra hành vi khó dự đoán.
+By default, Gradle resolves conflicts to a selected version. However, an organization might want **the build to fail immediately whenever two different version requests exist**, before an implicit choice creates unpredictable behavior.
 
-Trong **build.gradle**:
+In **build.gradle**:
 
 ~~~groovy
 configurations.configureEach {
@@ -621,26 +621,26 @@ configurations.configureEach {
 }
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Với lab ở mục 6, có **hai yêu cầu engine 1.0 và 2.0**, việc resolution có thể dừng với lỗi conflict thay vì báo graph chọn 2.0. Đây là **hành vi có chủ đích của policy**, không phải thư viện thiếu.
+With the lab in Section 6, which has **two requests engine 1.0 and 2.0**, resolution can stop with a conflict error instead of reporting a graph selecting 2.0. This is **intentional policy behavior**, not a missing library.
 
-### 7.1. Vì sao không luôn bật failOnVersionConflict cho mọi build?
+### 7.1. Why Not Always Enable failOnVersionConflict for Every Build?
 
-- Một dependency graph lớn có thể có nhiều yêu cầu cũ/mới vốn đã được test chạy với version cao hơn.
-- Bật strict conflict reporting có thể làm build chuyển từ thành công sang thất bại mà chưa cung cấp chiến lược nâng cấp thư viện.
-- Một số ecosystem dùng BOM/platform để phối hợp version; cần đánh giá cách policy tương tác với các module hiện có.
-- Nếu muốn đảm bảo dependency graph đáng tin cậy, bạn còn cần dependency locking, verification và test runtime, không chỉ phát hiện conflict.
+- A large dependency graph can have many older/newer requests that have already been tested to run with the higher version.
+- Enabling strict conflict reporting can turn a passing build into a failing one without yet providing a library upgrade strategy.
+- Some ecosystems use BOMs/platforms to coordinate versions; you need to evaluate how the policy interacts with existing modules.
+- To ensure a trustworthy dependency graph, you also need dependency locking, verification, and runtime tests—not just conflict detection.
 
-Dùng **failOnVersionConflict** khi team muốn xem mọi version disagreement là lỗi cần giải quyết tường minh. Để bắt đầu, có thể áp dụng cho một số configurations phù hợp thay vì áp cho tất cả rồi phải xử lý ngay hàng trăm xung đột lịch sử.
+Use **failOnVersionConflict** when a team wants to treat every version disagreement as an error requiring explicit resolution. To start, you can apply it to appropriate configurations rather than applying it everywhere and having to deal with hundreds of historical conflicts at once.
 
-### 7.2. Giới hạn chính sách theo configuration
+### 7.2. Limiting the Policy by Configuration
 
-Ví dụ:
+Example:
 
 ~~~groovy
 configurations.named('runtimeClasspath') {
@@ -648,13 +648,13 @@ configurations.named('runtimeClasspath') {
 }
 ~~~
 
-Dạng này chỉ tác động tới **runtimeClasspath** của project hiện tại. Nếu cần testRuntimeClasspath hoặc các project khác, phải cấu hình riêng hoặc dùng convention plugin chung.
+This form only affects **runtimeClasspath** of the current project. If you need testRuntimeClasspath or other projects, configure them explicitly or use a shared convention plugin.
 
-## 8. Dependency constraints: đưa ra yêu cầu mà không thêm module mới
+## 8. Dependency Constraints: Imposing Requirements Without Adding New Modules
 
-Constraint nói: **nếu module X xuất hiện trong graph, version của nó phải đáp ứng một điều kiện**. Constraint **không tự thêm** X nếu không có dependency khác cần nó.
+A constraint says: **if module X appears in the graph, its version must satisfy a condition**. A constraint **does not add X by itself** if no other dependency needs it.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 dependencies {
@@ -669,20 +669,20 @@ dependencies {
 }
 ~~~
 
-**Constraint** này giúp ghi rõ version yêu cầu, nhưng vẫn là một **requirement có thể bị nâng** nếu graph có yêu cầu cao hơn và không có chặn. Nếu cả hai client bị loại khỏi graph và không có direct engine, constraint không tự bổ sung engine JAR.
+This **constraint** documents the requested version, yet it remains a **requirement that can be upgraded** if the graph has a higher request and nothing blocks it. If both clients are removed from the graph and there is no direct engine dependency, the constraint does not pull in the engine JAR on its own.
 
-### 8.1. Vì sao cần constraint thay vì thêm dependency trực tiếp?
+### 8.1. Why Use a Constraint Instead of Adding a Direct Dependency?
 
-Khi ứng dụng không gọi API của một module trực tiếp nhưng module đó là transitive dependency, thêm **implementation 'module:version'** vào build để áp policy có thể làm module xuất hiện dù nhánh transitive đã không còn cần nó. **Constraint** chỉ có tác dụng khi module thực sự được yêu cầu bởi một dependency.
+When an application does not call a module's API directly, but that module is a transitive dependency, adding **implementation 'module:version'** to enforce a policy can keep the module around even if the transitive branch no longer needs it. A **constraint** only takes effect when the module is actually requested by a dependency.
 
-Đây đặc biệt hữu ích khi:
+This is especially useful when:
 
-- Cần nâng transitive dependency để có bản vá.
-- Cần loại version lỗi mà không luôn thêm module mới.
-- Cần mô tả giới hạn tương thích cho library consumers.
-- Cần quản lý nhóm version bằng **java-platform** và published metadata.
+- You need to upgrade a transitive dependency for a patch.
+- You need to exclude a buggy version without always adding a new module.
+- You need to describe compatibility boundaries for library consumers.
+- You need to manage groups of versions with **java-platform** and published metadata.
 
-### 8.2. Bare constraint không phải pin
+### 8.2. A Bare Constraint Is Not a Pin
 
 ~~~groovy
 dependencies {
@@ -692,22 +692,22 @@ dependencies {
 }
 ~~~
 
-Dòng trên thông thường tương tự **require 1.0** và có thể bị graph nâng lên **2.0**. Nếu thật sự không thể dùng 2.0, cần dùng **strictly** hoặc một constraint thích hợp, không nghĩ bare version sẽ chặn upgrade.
+The line above normally behaves like **require 1.0** and can be upgraded by the graph to **2.0**. If you truly cannot use 2.0, you must use **strictly** or an appropriate constraint—do not assume a bare version will block an upgrade.
 
-## 9. Rich versions: require, strictly, prefer, reject
+## 9. Rich Versions: require, strictly, prefer, reject
 
-Gradle có các cấp độ version declaration để diễn đạt **mức độ bắt buộc**.
+Gradle has version declaration levels to express **strength of requirement**.
 
-| Khai báo | Ý nghĩa căn bản | Có thể bị nâng? |
+| Declaration | Basic Meaning | Can Be Upgraded? |
 | --- | --- | --- |
-| **require('1.0')** | Version phải đáp ứng tối thiểu 1.0 theo nghĩa default requirement | **Có**, bởi constraint/conflict resolution |
-| **prefer('1.0')** | Ưu tiên mềm nếu không có yêu cầu mạnh hơn | **Có** |
-| **strictly('1.0')** | Chỉ chấp nhận đúng 1.0 (hoặc range nếu khai báo range) | **Không** cho version ngoài phạm vi |
-| **reject('2.0')** | Không chấp nhận version 2.0 | Phải chọn version khác hoặc thất bại |
+| **require('1.0')** | Version must meet at least 1.0 in the default requirement sense | **Yes**, by constraint/conflict resolution |
+| **prefer('1.0')** | Soft preference if no stronger requirement exists | **Yes** |
+| **strictly('1.0')** | Only accepts exact 1.0 (or range if a range is declared) | **No** for versions outside the range |
+| **reject('2.0')** | Disallows version 2.0 | Must pick another version or fail |
 
-### 9.1. strictly: yêu cầu thực sự chặt
+### 9.1. strictly: A Truly Strict Requirement
 
-Trong lab:
+In the lab:
 
 ~~~groovy
 dependencies {
@@ -725,11 +725,11 @@ dependencies {
 }
 ~~~
 
-Ở đây client-b **require engine 2.0**, còn constraint chỉ chấp nhận **engine 1.0**. Trong tình huống này, Gradle có thể **thất bại vì version requirements không tương thích**, thay vì tự chọn 1.0 rồi bỏ qua yêu cầu tối thiểu 2.0.
+Here client-b **requires engine 2.0**, while the constraint only accepts **engine 1.0**. In this situation, Gradle can **fail because the version requirements are incompatible**, rather than picking 1.0 and silently ignoring the minimum 2.0 requirement.
 
-**Đừng dùng strictly chỉ để “ép cho build chạy”** khi một thư viện thực sự yêu cầu API của version cao hơn. Nếu muốn downgrade, cần đánh giá compatibility và thay đổi dependency graph hoặc module phù hợp.
+**Do not use strictly just to “force the build to run”** when a library genuinely requires a higher version's API. If you want to downgrade, evaluate compatibility and change the dependency graph or module accordingly.
 
-### 9.2. strictly với range linh hoạt
+### 9.2. strictly with a Flexible Range
 
 ~~~groovy
 dependencies {
@@ -745,13 +745,13 @@ dependencies {
 }
 ~~~
 
-- **[1.0, 2.0[** nghĩa là nhận **1.0** trở lên nhưng loại **2.0** và các version cao hơn.
-- **prefer 1.5** là ứng viên ưu tiên mềm nếu có; nó không bắt buộc repository phải tồn tại 1.5 nếu dependency graph có cách chọn version khác hợp lệ trong range.
-- Nếu nhánh khác bắt buộc **engine:2.0**, strict range có thể dẫn tới resolution error.
+- **[1.0, 2.0[** means accepting **1.0** and above while excluding **2.0** and higher versions.
+- **prefer 1.5** is a soft preferred candidate if available; it does not require 1.5 to exist in the repository if the dependency graph can choose another valid version in the range.
+- If another branch mandates **engine:2.0**, the strict range can lead to a resolution error.
 
-Trong thư viện được xuất bản cho bên thứ ba, **strict range** thường uyển chuyển hơn strict exact version vì không ép mọi consumer dùng đúng một bản.
+In libraries published to third parties, a **strict range** is generally more flexible than a strict exact version because it avoids forcing every consumer onto a single release.
 
-### 9.3. reject: loại version lỗi
+### 9.3. reject: Excluding Buggy Versions
 
 ~~~groovy
 dependencies {
@@ -767,11 +767,11 @@ dependencies {
 }
 ~~~
 
-Khi chọn version trong phạm vi thích hợp, Gradle loại ứng viên **1.5** khỏi tập chấp nhận. **reject** không tự có nghĩa “chọn đúng 1.4”; nó chỉ cấm những version đã nêu. Nếu không còn candidate phù hợp, resolution có thể thất bại.
+When selecting a version within the appropriate range, Gradle excludes candidate **1.5** from the acceptable set. **reject** does not automatically mean “pick exact 1.4”; it only forbids the stated versions. If no suitable candidate remains, resolution can fail.
 
-Đối với CVE/bug, hãy nêu **version nào thực sự bị lỗi** và **đã có bản vá ở version nào** dựa trên thông tin đáng tin cậy, không sao chép ví dụ version giả định này như advisory an ninh.
+For CVEs/bugs, state **which versions are actually affected** and **which versions contain the fix** based on reliable sources; do not copy these hypothetical version examples as security advisories.
 
-### 9.4. prefer: gợi ý, không phải cưỡng chế
+### 9.4. prefer: A Hint, Not Enforcement
 
 ~~~groovy
 dependencies {
@@ -785,21 +785,21 @@ dependencies {
 }
 ~~~
 
-Nếu graph có yêu cầu mạnh hơn **2.0**, **prefer 1.0** không bảo đảm chọn 1.0. Đây là điểm khác với **strictly**.
+If the graph has a stronger requirement for **2.0**, **prefer 1.0** does not guarantee selecting 1.0. This is the key difference from **strictly**.
 
-### 9.5. require và upper bound trong range
+### 9.5. require and Range Upper Bounds
 
-Có sự tinh tế với **require('[1.0, 2.0[')**: theo cơ chế Gradle, một yêu cầu **require** không nhất thiết cấm nâng lên version nằm trên upper bound nếu xung đột với một yêu cầu version cao hơn. Nếu mục tiêu là **chặn hoàn toàn 2.x**, hãy dùng **strictly('[1.0, 2.0[')**.
+There is a subtlety with **require('[1.0, 2.0[')**: under Gradle's semantics, a **require** constraint does not necessarily forbid upgrading above the upper bound if it conflicts with a higher version request. If the goal is to **completely block 2.x**, use **strictly('[1.0, 2.0[')**.
 
-**Mẹo ghi nhớ:** 
-- **require**: mức yêu cầu thông thường.
-- **prefer**: đề nghị.
-- **strictly**: giới hạn cứng.
-- **reject**: danh sách phiên bản không chấp nhận.
+**Mnemonic:** 
+- **require**: ordinary requirement level.
+- **prefer**: suggestion.
+- **strictly**: hard boundary.
+- **reject**: list of disallowed versions.
 
-## 10. Force, eachDependency và các resolution rules: dùng có cân nhắc
+## 10. Force, eachDependency, and Resolution Rules: Use with Care
 
-Gradle có API cũ hoặc chuyên biệt để override resolution khi bạn không thể sửa metadata/declarations gốc.
+Gradle provides legacy or specialized APIs to override resolution when you cannot modify the original metadata/declarations.
 
 ### 10.1. resolutionStrategy.force
 
@@ -809,13 +809,13 @@ configurations.configureEach {
 }
 ~~~
 
-**force** bảo Gradle ưu tiên version 1.0 cho module engine bất kể yêu cầu khác. Nếu client-b được biên dịch với API chỉ có ở engine 2.0, việc ép 1.0 có thể làm ứng dụng ném **NoSuchMethodError**, **NoClassDefFoundError** hoặc lỗi runtime tương tự.
+**force** tells Gradle to prefer version 1.0 for the engine module regardless of other requests. If client-b was compiled against an API only present in engine 2.0, forcing 1.0 can cause the application to throw **NoSuchMethodError**, **NoClassDefFoundError**, or similar runtime errors.
 
-Trong lab hiện tại class Engine vẫn có method **version()** ở hai version nên force 1.0 có thể tạo stdout **Selected engine: 1.0**. Nhưng đó **không chứng minh mọi trường hợp force downgrade đều an toàn**.
+In the current lab, the Engine class has the **version()** method in both versions, so forcing 1.0 can produce stdout **Selected engine: 1.0**. However, that **does not prove that every force downgrade is safe**.
 
-Tài liệu Gradle hiện đại khuyến nghị ưu tiên **rich versions/strictly** và dependency constraints hơn force cho các build mới, vì chúng diễn đạt yêu cầu version rõ hơn và có thể được truyền qua Gradle Module Metadata.
+Modern Gradle documentation recommends preferring **rich versions/strictly** and dependency constraints over force for new builds, because they express version requirements more clearly and can be propagated via Gradle Module Metadata.
 
-### 10.2. eachDependency khi thật sự cần rule động
+### 10.2. eachDependency When Dynamic Rules Are Truly Needed
 
 ~~~groovy
 configurations.configureEach {
@@ -829,22 +829,22 @@ configurations.configureEach {
 }
 ~~~
 
-Đây là **rule xử lý lựa chọn dependency**. Nó có thể phù hợp khi mapping version theo chính sách tổ chức không thể biểu đạt bằng constraint đơn giản, nhưng có nhược điểm:
+This is a **dependency selection rule**. It can be appropriate when mapping versions according to organizational policy cannot be expressed by simple constraints, but it has drawbacks:
 
-- Logic ẩn trong một rule toàn cục khó tìm hơn khai báo dependency.
-- Có thể thay version mà người tiêu dùng không ngờ.
-- Cần áp dụng đúng scope configuration và test kết quả.
-- Không nên dùng để che dependency metadata sai; cân nhắc component metadata rules và sửa publishing ở nguồn.
+- Logic hidden in a global rule is harder to discover than dependency declarations.
+- It can change versions unexpectedly for consumers.
+- It requires applying the right configuration scope and testing the result.
+- It should not be used to mask bad dependency metadata; consider component metadata rules and fixing publishing at the source.
 
-Bài này không khuyến nghị đồng thời **force**, **strictly**, **eachDependency**, **platform** cho cùng một module chỉ để tìm một tổ hợp “vừa chạy”. Hãy chọn **một cơ chế chính có mục tiêu rõ ràng**, kiểm tra insight và tests.
+This lesson does not recommend combining **force**, **strictly**, **eachDependency**, and **platform** for the same module just to find a combination that “happens to run.” Choose **one primary mechanism with a clear goal**, then verify with insight and tests.
 
-## 11. Platform/BOM và version catalog: đừng nhầm vai trò
+## 11. Platform/BOM and Version Catalog: Do Not Confuse Their Roles
 
-Trong ứng dụng lớn, nhiều module phải dùng version phối hợp. Gradle hỗ trợ **platform** và **Maven BOM**.
+In large applications, many modules must use coordinated versions. Gradle supports **platforms** and **Maven BOMs**.
 
-### 11.1. platform mang constraints vào graph
+### 11.1. platform Brings Constraints into the Graph
 
-Ví dụ Maven BOM:
+Maven BOM example:
 
 ~~~groovy
 dependencies {
@@ -854,11 +854,11 @@ dependencies {
 }
 ~~~
 
-Các tọa độ **org.example** ở đây **chỉ minh họa**, không có nghĩa bom này tồn tại công khai. Nếu BOM thật được import, các constraints trong BOM góp phần chọn version của các module liên quan.
+The **org.example** coordinates here are **for illustration only** and do not imply this BOM exists publicly. When a real BOM is imported, the constraints in the BOM help select versions of the related modules.
 
-**Một platform thường đưa ra version recommendations/constraints**, có thể được nâng bởi yêu cầu từ dependencies khác (trừ các **strict constraints** trong platform được endorsement theo semantics của Gradle).
+**A platform typically supplies version recommendations/constraints**, which can be upgraded by requests from other dependencies (except for **strict constraints** in the platform endorsed under Gradle semantics).
 
-### 11.2. enforcedPlatform có sức ép mạnh hơn
+### 11.2. enforcedPlatform Has Stronger Enforcement
 
 ~~~groovy
 dependencies {
@@ -866,13 +866,13 @@ dependencies {
 }
 ~~~
 
-**enforcedPlatform** làm version constraints của BOM có tính cưỡng chế mạnh, có thể override yêu cầu khác. Điều đó hữu ích khi ứng dụng cần một bộ version đã kiểm thử thống nhất, nhưng có thể ảnh hưởng consumer nếu bạn **xuất bản thư viện** và để constraints lan truyền.
+**enforcedPlatform** makes the BOM's version constraints strongly enforced, capable of overriding other requests. This is useful when an application needs a single uniformly tested set of versions, but it can affect consumers if you **publish a library** and let the constraints propagate.
 
-Không dùng **enforcedPlatform** tùy tiện trong library dùng chung chỉ để tránh đọc dependency graph. Nếu cần, xem cả ảnh hưởng transitive cho người tiêu dùng.
+Do not use **enforcedPlatform** casually in a shared library just to avoid reading the dependency graph. If needed, evaluate transitive impact on consumers as well.
 
-### 11.3. Version catalog không tự giải quyết conflict
+### 11.3. Version Catalog Does Not Automatically Resolve Conflicts
 
-Tệp **gradle/libs.versions.toml**:
+File **gradle/libs.versions.toml**:
 
 ~~~toml
 [versions]
@@ -882,7 +882,7 @@ engine = "1.0"
 engine = { module = "demo:engine", version.ref = "engine" }
 ~~~
 
-Và trong build.gradle:
+And in build.gradle:
 
 ~~~groovy
 dependencies {
@@ -890,15 +890,15 @@ dependencies {
 }
 ~~~
 
-Catalog giúp **đặt alias và tái sử dụng tọa độ/version declaration**, nhưng không tự pin classpath. Nếu graph có **demo:engine:2.0** transitive và không có strict constraint/rule khác, Gradle vẫn có thể chọn **2.0**.
+A catalog helps **alias and reuse coordinates/version declarations**, but it does not automatically pin the classpath. If the graph has transitive **demo:engine:2.0** and no strict constraint/rule exists, Gradle can still select **2.0**.
 
-Đây là một nhầm lẫn rất phổ biến: **đồng bộ file catalog** không đồng nghĩa **đồng bộ version đã resolved**. Hãy xem **dependencyInsight** và dùng platforms/constraints khi cần mô hình hóa version policy.
+This is a very common misconception: **syncing the catalog file** is not synonymous with **syncing the resolved version**. Check **dependencyInsight** and use platforms/constraints when you need to model version policy.
 
-## 12. Dependency locking: khóa kết quả resolution cho build tái lập
+## 12. Dependency Locking: Locking Resolution Results for Reproducible Builds
 
-Khi dependency graph có version động, changing modules hoặc nhiều nhánh yêu cầu version khác nhau, kết quả có thể thay đổi theo thời gian nếu metadata và cache thay đổi. **Dependency locking** giúp kiểm soát version cuối cùng đã phân giải, thay vì chỉ ghi version yêu cầu.
+When a dependency graph contains dynamic versions, changing modules, or multiple branches requesting different versions, results can change over time as metadata and caches change. **Dependency locking** controls the final resolved versions, rather than just recording requested versions.
 
-Ví dụ trong **build.gradle**:
+Example in **build.gradle**:
 
 ~~~groovy
 dependencyLocking {
@@ -906,35 +906,35 @@ dependencyLocking {
 }
 ~~~
 
-Để tạo/ghi lock state cho configuration phù hợp:
+To generate/write lock state for the appropriate configuration:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath --write-locks
 ~~~
 
-Việc này tạo/cập nhật lock file theo cơ chế Gradle của bản đang dùng. **Cần review và commit lock file** nếu policy của repo yêu cầu khóa dependency để CI dùng cùng kết quả.
+This creates/updates lock files according to the active Gradle version's mechanism. **Review and commit the lock file** if repository policy requires locking dependencies so CI uses the same result.
 
-Đừng ghi lock file chỉ dựa vào artifact không đáng tin cậy; **locking chọn version**, không tự xác minh checksum hoặc tính an toàn của binary.
+Do not write lock files based on untrusted artifacts; **locking chooses versions**, it does not verify checksums or binary safety on its own.
 
-### 12.1. Khi graph yêu cầu nâng version nhưng lock giữ bản cũ
+### 12.1. When the Graph Requests an Upgrade While the Lock Holds an Older Version
 
-Gradle áp dụng locked versions như các **strict constraints** trong resolution. Nếu dependency trực tiếp mới có yêu cầu **tối thiểu cao hơn** locked version, resolution có thể thất bại. Đây là tín hiệu cần **update locks có chủ đích**, không xóa file lock để Gradle tự chọn version khác mà không review.
+Gradle applies locked versions as **strict constraints** during resolution. If a new direct dependency has a **minimum requirement higher** than the locked version, resolution can fail. This is a signal to **intentionally update locks**, not to delete the lock file so Gradle picks another version unreviewed.
 
-### 12.2. Dependency verification khác dependency locking
+### 12.2. Dependency Verification vs. Dependency Locking
 
-| Cơ chế | Kiểm soát |
+| Mechanism | What It Controls |
 | --- | --- |
-| Version declaration | Yêu cầu version khi khai báo dependency |
-| Constraint/strict/platform | Version nào được chấp nhận khi graph resolution |
-| Dependency locking | Các version **đã chọn** được giữ nhất quán |
-| Dependency verification | Bytes/metadata được tải có checksum/signature đáng tin |
-| Repositories policy | Nguồn nào được phép cung cấp module |
+| Version declaration | Version requested when declaring a dependency |
+| Constraint/strict/platform | Which versions are acceptable during graph resolution |
+| Dependency locking | Ensures **selected** versions remain consistent |
+| Dependency verification | Ensures downloaded bytes/metadata have trusted checksums/signatures |
+| Repositories policy | Which sources are allowed to provide modules |
 
-Nhiều biện pháp kết hợp mới tạo build có thể kiểm chứng. Không có một lệnh **force** hay **lockAllConfigurations** nào tự giải quyết tất cả supply-chain risks.
+Multiple measures combined create a verifiable build. No single **force** or **lockAllConfigurations** setting resolves all supply-chain risks by itself.
 
-## 13. Exclude không phải công cụ đầu tiên để sửa version conflict
+## 13. Exclude Is Not the First Tool for Fixing Version Conflicts
 
-Khi report có **demo:engine:1.0 -> 2.0**, một cách phản xạ sai là xóa engine transitive từ client-b:
+When a report shows **demo:engine:1.0 -> 2.0**, a common bad reflex is to exclude transitive engine from client-b:
 
 ~~~groovy
 dependencies {
@@ -944,30 +944,30 @@ dependencies {
 }
 ~~~
 
-Đoạn này loại yêu cầu engine đi qua **một nhánh**. Nhưng nếu client-b thực sự gọi API của engine, việc loại dependency có thể gây **NoClassDefFoundError** hoặc **NoSuchMethodError** ở runtime. Nếu engine còn được kéo từ nhánh khác, exclude ở một nơi **không nhất thiết xóa hoàn toàn module khỏi graph**.
+This removes the engine request along **one branch**. However, if client-b actually calls engine's API, removing the dependency can cause **NoClassDefFoundError** or **NoSuchMethodError** at runtime. If engine is also pulled in from another branch, excluding it in one place **does not necessarily remove the module from the graph completely**.
 
-**Ưu tiên điều tra trước:**
+**Prioritize investigation first:**
 
-1. Xác định client-b có thật sự cần engine không.
-2. Kiểm tra version 2.0 có tương thích với client-a và App không.
-3. Nếu vấn đề là metadata sai, sửa metadata ở nguồn hoặc dùng metadata rules phù hợp.
-4. Nếu là version policy, dùng constraint/strict/version catalog + platform đúng vai trò.
-5. Chỉ exclude module khi nó thật sự không cần, hoặc có implementation thay thế đã được kiểm chứng; giữ scope exclude càng hẹp càng tốt.
+1. Determine whether client-b truly needs engine.
+2. Check whether version 2.0 is compatible with client-a and App.
+3. If the issue is incorrect metadata, fix metadata at the source or use appropriate metadata rules.
+4. If it is a version policy issue, use constraints/strict/version catalog + platform appropriately.
+5. Only exclude a module when it is genuinely unneeded or has a verified replacement implementation; keep the exclude scope as narrow as possible.
 
-### 13.1. Exclude khác version reject
+### 13.1. Exclude vs. Version Reject
 
-- **exclude** loại dependency edge/module khỏi một phần graph.
-- **reject** loại **candidate version** khỏi tập version có thể chọn.
-- **strictly** giới hạn tập **version chấp nhận**.
-- **force** cưỡng chế version lựa chọn trên configuration.
+- **exclude** removes a dependency edge/module from part of the graph.
+- **reject** removes a **candidate version** from the set of selectable versions.
+- **strictly** restricts the set of **acceptable versions**.
+- **force** forces a version choice on a configuration.
 
-Nếu bạn chỉ muốn tránh **engine 1.5** bị lỗi, **reject 1.5** hợp lý hơn một global exclude xóa toàn bộ engine.
+If you only want to avoid a buggy **engine 1.5**, **reject 1.5** makes far more sense than a global exclude removing engine altogether.
 
-## 14. Capability conflicts và variant conflicts là một nhóm khác
+## 14. Capability Conflicts and Variant Conflicts Are a Different Category
 
-Gradle cũng có xung đột khi **hai component khác nhau cung cấp cùng capability**, chẳng hạn hai logging implementations. Trường hợp này không nhất thiết có cùng group:name, nên không dùng mặc định highest version của một module để “giải quyết”.
+Gradle also encounters conflicts when **two different components provide the same capability**, such as two logging implementations. Such cases do not necessarily share the same group:name, so the default “highest version of one module” does not apply to “resolve” them.
 
-Ví dụ minh họa rule chọn capability:
+Illustrative capability selection rule example:
 
 ~~~groovy
 configurations.configureEach {
@@ -978,68 +978,68 @@ configurations.configureEach {
 }
 ~~~
 
-Đây chỉ là **ví dụ API** cần có các components thật sự khai báo capability **com.example:logging**. Không nên thêm nó vào lab nếu chưa có metadata capability phù hợp. Trong thực tế, chọn một implementation logging thường cần xem semantics và dependency metadata, không mặc định version cao hơn luôn an toàn.
+This is only an **API example** requiring components that actually declare the **com.example:logging** capability. Do not add it to the lab unless matching capability metadata exists. In practice, choosing a logging implementation requires checking semantics and dependency metadata, rather than assuming a higher version is always safe.
 
-**Variant conflict** có thể liên quan attributes như Java API/runtime, target JVM version, platform, capabilities. Gradle phân giải **component/variant** chứ không chỉ chọn JAR theo tên file. Khi lỗi cho thấy **No matching variant**, kiểm tra attributes/JDK/plugin trước, đừng giải thích mọi lỗi resolve bằng version conflict.
+**Variant conflicts** can involve attributes like Java API/runtime, target JVM version, platform, and capabilities. Gradle resolves **components/variants**, not just JARs by filename. When an error shows **No matching variant**, check attributes/JDK/plugins first rather than explaining every resolution error as a version conflict.
 
-## 15. Chẩn đoán lỗi: loại nào, tại đâu, nguyên nhân gì?
+## 15. Troubleshooting: Which Type, Where, and What Cause?
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 | --- | --- | --- |
-| **1.0 -> 2.0** trong dependency tree | Conflict của cùng module; rule mặc định chọn 2.0 | Dùng dependencyInsight xác định nhánh yêu cầu 2.0 |
-| Version khai báo trực tiếp 1.0 nhưng runtime là 2.0 | Direct version thông thường là require, không phải pin | Kiểm tra yêu cầu transitive; dùng constraint khi có policy |
-| **failOnVersionConflict** làm build hỏng | Có ít nhất hai version requirements khác nhau | Quyết định version policy và sửa graph, đừng tắt kiểm tra nếu team cần nó |
-| **strictly('1.0')** gây không resolve | Nhánh khác require ít nhất 2.0 | Nâng cấp code/nhánh, đổi constraint hợp lý, không ép chạy không tương thích |
-| Lockfile 1.0, dependency mới require 2.0 | Lock strict cũ không còn tương thích | Update locks qua quy trình review |
-| **Force** giúp resolve nhưng app báo NoSuchMethodError | Downgrade phá API mà thư viện khác cần | Chọn version tương thích, test integration, bỏ force sai |
-| Bản được chọn có qualifier bất ngờ | Gradle version ordering/status và version ranges | Kiểm tra metadata, dependencyInsight, chính sách version |
-| **Could not find demo:engine:2.0** | Repository không có metadata/artifact version được chọn | Kiểm tra source repository và publication; đừng tự coi là conflict selection lỗi |
-| Report compile và runtime khác nhau | Configuration scopes có dependency graph khác | Chạy report trên đúng compileClasspath/runtimeClasspath |
-| Test chạy nhưng app production lỗi | testRuntimeClasspath khác runtimeClasspath | So sánh graphs, bổ sung runtime/integration tests |
-| **enforcedPlatform** override version | BOM constraints bị enforce | Xem BOM version, selection reasons, cân nhắc regular platform |
-| Version catalog ghi 1.0 nhưng resolved 2.0 | Catalog chỉ là alias/notation | Xem constraints/platform/graph, không coi catalog là pin |
-| Hai module khác GAV có cùng class | Không phải version conflict cùng module; shading/duplicate classes | Kiểm tra dependency contents/capabilities, chọn implementation đúng |
-| Dynamic **1.+** đổi kết quả | Repository có version mới, TTL/cache thay đổi | Dùng fixed version, locking, có policy update |
-| Dependency bị loại bằng exclude nhưng runtime lỗi | Đã xóa transitive module vẫn cần | Khôi phục dependency, sửa constraint/version thay vì exclude mù |
-| **No matching variant** | Metadata/attributes/JVM compatibility không phù hợp | Xem variant selection; không quy mọi lỗi về version max |
-| **dependencyInsight** không thấy module | Sai project/configuration hoặc module không trong graph | Chọn đúng **:module**, configuration và dependency pattern |
+| **1.0 -> 2.0** in dependency tree | Conflict for the same module; default rule chose 2.0 | Use dependencyInsight to identify the branch requesting 2.0 |
+| Direct version declared as 1.0 but runtime has 2.0 | Ordinary direct version is a require, not a pin | Check transitive requests; use constraints when policy applies |
+| **failOnVersionConflict** breaks the build | At least two different version requirements exist | Decide version policy and fix the graph; do not disable the check if the team needs it |
+| **strictly('1.0')** fails resolution | Another branch requires at least 2.0 | Upgrade code/branch, adjust constraint reasonably; do not force incompatible runs |
+| Lockfile has 1.0, new dependency requires 2.0 | Old strict lock is no longer compatible | Update locks through a review workflow |
+| **Force** resolves but app throws NoSuchMethodError | Downgrade broke an API needed by another library | Choose a compatible version, run integration tests, remove incorrect force |
+| Selected release has an unexpected qualifier | Gradle version ordering/status and version ranges | Check metadata, dependencyInsight, and version policy |
+| **Could not find demo:engine:2.0** | Repository lacks metadata/artifact for selected version | Check repository source and publication; do not assume a conflict selection bug |
+| Compile and runtime reports differ | Configuration scopes have different dependency graphs | Run reports on the right compileClasspath/runtimeClasspath |
+| Tests pass but production app fails | testRuntimeClasspath differs from runtimeClasspath | Compare graphs, add runtime/integration tests |
+| **enforcedPlatform** overrides version | BOM constraints are enforced | Check BOM version, selection reasons, consider regular platform |
+| Version catalog shows 1.0 but resolved 2.0 | Catalog is only an alias/notation | Check constraints/platform/graph; do not treat catalog as a pin |
+| Two different GAV modules contain the same class | Not a single-module version conflict; shading/duplicate classes | Inspect dependency contents/capabilities, pick the right implementation |
+| Dynamic **1.+** changes results | Repository published a new version, TTL/cache changed | Use fixed versions, locking, and an update policy |
+| Dependency removed via exclude but runtime fails | Removed a transitive module that was still needed | Restore dependency, fix constraint/version instead of blind exclude |
+| **No matching variant** | Metadata/attributes/JVM compatibility mismatch | Inspect variant selection; do not blame max-version selection for all errors |
+| **dependencyInsight** does not find module | Wrong project/configuration or module not in graph | Select the right **:module**, configuration, and dependency pattern |
 
-### 15.1. Quy trình debug 8 bước
+### 15.1. 8-Step Debugging Workflow
 
-1. **Ghi lại module group:name** thực sự có vấn đề, không chỉ tên class báo lỗi.
-2. **Chọn đúng project và configuration**: **:app:runtimeClasspath** cho runtime của app, hoặc compile/test tương ứng.
-3. **Chạy dependencies** để xem nhánh nào yêu cầu những version khác nhau.
-4. **Chạy dependencyInsight** cho đúng group:name để thấy **selection reasons**.
-5. **Tìm policy đã áp dụng**: constraint, strict, forced, rule, platform/BOM, lockfile.
-6. **Phân biệt version selection với missing metadata/artifact**, capability/variant conflicts.
-7. **Đề xuất thay đổi nhỏ, có nguyên nhân**: cập nhật module nguồn, constraint phù hợp, BOM, hoặc code tương thích.
-8. **Kiểm chứng lại** bằng dependencyInsight, Java compile/tests, integration/runtime tests và lock/verification metadata nếu có.
+1. **Note the actual group:name module** having the issue, not just the failing class name.
+2. **Select the right project and configuration**: **:app:runtimeClasspath** for app runtime, or the corresponding compile/test configuration.
+3. **Run dependencies** to see which branches request different versions.
+4. **Run dependencyInsight** for the exact group:name to see **selection reasons**.
+5. **Identify applied policies**: constraints, strict, forced, rules, platform/BOM, lockfile.
+6. **Distinguish version selection from missing metadata/artifacts** and capability/variant conflicts.
+7. **Propose a small, reasoned change**: update source module, appropriate constraint, BOM, or compatible code.
+8. **Re-verify** with dependencyInsight, Java compile/tests, integration/runtime tests, and lock/verification metadata if present.
 
-## 16. Một số trường hợp lựa chọn nhanh
+## 16. Quick Decision Scenarios
 
-### Trường hợp A — Version mới hơn có bản vá và tương thích
+### Case A — Newer Version Has a Patch and Is Compatible
 
-Giả sử **client-a** yêu cầu engine 1.0 nhưng app cần 2.0 để có bản vá. Nếu 2.0 đã được kiểm thử, có thể dùng **constraint require 2.0** hoặc nâng dependency trực tiếp liên quan. **Không cần force** nếu graph đã chọn 2.0 và policy cho phép.
+Suppose **client-a** requests engine 1.0 while app needs 2.0 for a patch. If 2.0 has been tested, you can use a **require 2.0 constraint** or upgrade the relevant direct dependency. **No force is needed** if the graph already selects 2.0 and policy permits it.
 
-### Trường hợp B — Không thể dùng version 2.0 do API breaking
+### Case B — Cannot Use Version 2.0 Due to Breaking API
 
-Dùng **strictly** hoặc strict range để diễn đạt giới hạn, nhưng phải chấp nhận build **báo lỗi** nếu một dependency khác thực sự yêu cầu tối thiểu 2.0. Cách giải quyết bền vững có thể là **đổi client-b sang version tương thích**, refactor code, hoặc dùng implementation thay thế; không phải chỉ hạ engine mà bỏ qua yêu cầu.
+Use **strictly** or a strict range to express the boundary, while accepting that the build **will fail** if another dependency genuinely requires at least 2.0. Sustainable solutions may be **changing client-b to a compatible version**, refactoring code, or using an alternative implementation—not merely downgrading engine and ignoring the requirement.
 
-### Trường hợp C — Hai module khác nhau cùng cung cấp logging implementation
+### Case C — Two Different Modules Provide Logging Implementations
 
-Đây là capability/duplicate implementation issue. Cần xác định nguồn nào cần giữ, dùng capabilities hoặc exclude đúng scope. **“Chọn max version của module” không giải quyết được hai module group:name khác nhau**.
+This is a capability/duplicate implementation issue. You need to decide which source to keep, using capabilities or properly scoped excludes. **“Picking the max version of a module” does not resolve two modules with different group:name**.
 
-### Trường hợp D — Một nhóm thư viện phải dùng version đồng bộ
+### Case D — A Group of Libraries Must Share Synchronized Versions
 
-Dùng **platform/BOM** để phối hợp constraints và quản lý tập module. Trong application, khi cần exact set đã test có thể cân nhắc **enforcedPlatform**; trong library xuất bản cho bên ngoài, cẩn trọng với strict constraints lan truyền.
+Use a **platform/BOM** to coordinate constraints and manage the module set. In applications, when an exact tested set is required, **enforcedPlatform** can be considered; in libraries published externally, be cautious of strict constraints propagating.
 
-### Trường hợp E — CI cần tái lập kết quả giống nhau
+### Case E — CI Needs Reproducible Identical Results
 
-Dùng **dependency locking** cho version selection, verification cho artifact bytes và chính sách repositories. **--refresh-dependencies** không phải cơ chế cố định version; nó chỉ yêu cầu tái kiểm tra resolution khi phù hợp.
+Use **dependency locking** for version selection, verification for artifact bytes, and repository policies. **--refresh-dependencies** is not a version-pinning mechanism; it only asks Gradle to recheck resolution when appropriate.
 
-## 17. Bài tập tự kiểm tra có đáp án
+## 17. Self-Check Exercises with Answers
 
-### Bài 1 — Xác định version conflict
+### Exercise 1 — Identifying a Version Conflict
 
 ~~~text
 :app
@@ -1047,11 +1047,11 @@ Dùng **dependency locking** cho version selection, verification cho artifact by
 └── demo:beta:1.0  -> demo:engine:2.0
 ~~~
 
-Hỏi: theo mặc định, engine version nào được chọn?
+Question: by default, which engine version is selected?
 
-**Đáp án:** **2.0**, khi cả hai version hợp lệ và không có rules/constraints loại nó. Số lần yêu cầu hay thứ tự các nhánh không làm 1.0 thắng.
+**Answer:** **2.0**, assuming both versions are valid and no rules/constraints exclude it. Neither request count nor branch order makes 1.0 win.
 
-### Bài 2 — Direct dependency có ghim version không?
+### Exercise 2 — Does a Direct Dependency Pin the Version?
 
 ~~~groovy
 dependencies {
@@ -1060,15 +1060,15 @@ dependencies {
 }
 ~~~
 
-Client-b yêu cầu engine 2.0. Hỏi: engine version nào thường được chọn?
+Client-b requests engine 2.0. Question: which engine version is normally selected?
 
-**Đáp án:** **2.0**. Direct **1.0** là một version requirement thông thường, có thể được nâng do conflict resolution.
+**Answer:** **2.0**. Direct **1.0** is an ordinary version requirement that can be upgraded by conflict resolution.
 
-### Bài 3 — Khi nào failOnVersionConflict có ích?
+### Exercise 3 — When Is failOnVersionConflict Useful?
 
-Nếu team muốn mọi trường hợp hai version requirements khác nhau phải được xem xét thủ công, bật **resolutionStrategy.failOnVersionConflict()** ở những configurations mục tiêu. **Đáp án:** Gradle sẽ không im lặng chọn max cho conflict này, mà báo lỗi để người phụ trách chỉnh graph/policy.
+If a team wants every case of two differing version requirements to be manually reviewed, enable **resolutionStrategy.failOnVersionConflict()** on target configurations. **Answer:** Gradle will not silently pick the max for that conflict, instead failing so maintainers can adjust the graph/policy.
 
-### Bài 4 — Constraint có tự thêm engine?
+### Exercise 4 — Does a Constraint Add engine by Itself?
 
 ~~~groovy
 dependencies {
@@ -1078,42 +1078,42 @@ dependencies {
 }
 ~~~
 
-Không có dependency nào khác yêu cầu engine. **Đáp án:** constraint không tự thêm engine vào graph. Nó chỉ tác động khi engine được kéo vào bằng một dependency thật.
+No other dependency requests engine. **Answer:** the constraint does not add engine to the graph on its own. It only takes effect when engine is pulled in by a real dependency.
 
-### Bài 5 — strictly 1.0 gặp require 2.0
+### Exercise 5 — strictly 1.0 Meets require 2.0
 
-Constraint **strictly('1.0')**, client-b require **engine:2.0**. **Đáp án:** hai yêu cầu không tương thích; resolution có thể thất bại. Không coi strictly là lệnh “bỏ qua tất cả requirements” một cách an toàn.
+Constraint **strictly('1.0')**, client-b requires **engine:2.0**. **Answer:** the two requirements are incompatible; resolution can fail. Do not treat strictly as a command to safely “ignore all other requirements.”
 
-### Bài 6 — prefer có ghim version không?
+### Exercise 6 — Does prefer Pin a Version?
 
-Constraint **prefer('1.0')**, client-b require **2.0**. **Đáp án:** không. Prefer mềm, không tự cấm chọn 2.0.
+Constraint **prefer('1.0')**, client-b requires **2.0**. **Answer:** no. Prefer is soft and does not prevent selecting 2.0.
 
-### Bài 7 — Xung đột phiên bản hay capability?
+### Exercise 7 — Version Conflict or Capability Conflict?
 
-**logger-a:1.0** và **logger-b:2.0** cùng thực thi một API logging nhưng khác group:name. **Đáp án:** không phải version conflict thông thường của cùng module; nếu metadata khai báo cùng capability, đây có thể là capability conflict. Cách xử lý phụ thuộc implementation nào thực sự mong muốn.
+**logger-a:1.0** and **logger-b:2.0** both implement a logging API but have different group:name. **Answer:** not a standard single-module version conflict; if metadata declares the same capability, this may be a capability conflict. How to handle it depends on which implementation is actually desired.
 
-### Bài 8 — Đọc ký hiệu ->
+### Exercise 8 — Reading the -> Notation
 
-Report ghi **demo:engine:1.0 -> 2.0**. **Đáp án:** dependency edge yêu cầu engine 1.0, nhưng selected version của module trong configuration là 2.0. **Không phải hai version đã được tải như hai phần độc lập trong graph đó.**
+The report reads **demo:engine:1.0 -> 2.0**. **Answer:** the dependency edge requested engine 1.0, while the selected version of the module in the configuration is 2.0. **Two versions were not loaded as separate parts in that graph.**
 
-### Bài 9 — Why not exclude?
+### Exercise 9 — Why Not Exclude?
 
-App cần engine qua client-b. Một người định exclude engine khỏi client-b để chỉ còn 1.0. **Đáp án:** phải xác minh client-b có thể chạy thiếu engine hay không. Exclude loại edge, không áp version policy, nên có thể gây lỗi runtime. Thường nên xem constraint/version compatibility trước.
+App needs engine via client-b. Someone plans to exclude engine from client-b so only 1.0 remains. **Answer:** you must verify whether client-b can run without engine. Exclude removes an edge rather than applying a version policy, so it can cause runtime errors. Usually you should check constraints/version compatibility first.
 
-### Bài 10 — Tại sao compile và test có thể khác?
+### Exercise 10 — Why Can Compile and Test Differ?
 
-**testImplementation** có thêm một thư viện yêu cầu engine 3.0. **Đáp án:** testRuntimeClasspath có graph khác runtimeClasspath của production, nên version đã chọn có thể khác. Cần chạy dependencyInsight trên cả hai configuration.
+**testImplementation** adds a library requesting engine 3.0. **Answer:** testRuntimeClasspath has a different graph from production runtimeClasspath, so the selected version may differ. Run dependencyInsight on both configurations.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle — Dependency Constraints and Conflict Resolution](https://docs.gradle.org/current/userguide/dependency_constraints_conflicts.html): hai loại conflicts và lựa chọn version mặc định.
-- [Gradle — Graph Resolution](https://docs.gradle.org/current/userguide/graph_resolution.html): version conflict, candidate ordering, metadata và rich versions.
+- [Gradle — Dependency Constraints and Conflict Resolution](https://docs.gradle.org/current/userguide/dependency_constraints_conflicts.html): two types of conflicts and default version selection.
+- [Gradle — Graph Resolution](https://docs.gradle.org/current/userguide/graph_resolution.html): version conflict, candidate ordering, metadata, and rich versions.
 - [Gradle — Declaring Dependency Versions](https://docs.gradle.org/current/userguide/dependency_versions.html): version ordering, rich versions, **require/strictly/prefer/reject**, dynamic/changing.
-- [Gradle — Dependency Constraints](https://docs.gradle.org/current/userguide/dependency_constraints.html): constraints và precedence trong transitive graph.
+- [Gradle — Dependency Constraints](https://docs.gradle.org/current/userguide/dependency_constraints.html): constraints and precedence in the transitive graph.
 - [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): **dependencies**, **dependencyInsight**, selection reasons.
 - [Gradle — ResolutionStrategy Javadoc](https://docs.gradle.org/current/javadoc/org/gradle/api/artifacts/ResolutionStrategy.html): **failOnVersionConflict**, **force**, rules.
-- [Gradle — Platforms/BOM](https://docs.gradle.org/current/userguide/platforms.html): regular/enforced platform, phối hợp versions.
-- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): khóa phiên bản đã resolved.
-- [Gradle — Excluding Transitive Dependencies](https://docs.gradle.org/current/userguide/how_to_exclude_transitive_dependencies.html): cách exclude an toàn và rủi ro.
+- [Gradle — Platforms/BOM](https://docs.gradle.org/current/userguide/platforms.html): regular/enforced platform, coordinating versions.
+- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): locking resolved versions.
+- [Gradle — Excluding Transitive Dependencies](https://docs.gradle.org/current/userguide/how_to_exclude_transitive_dependencies.html): safe excludes and risks.
 
-**Tổng kết:** Xung đột phiên bản xảy ra khi **cùng một module group:name được yêu cầu bởi nhiều version** trong một graph. **Mặc định Gradle chọn version cao nhất phù hợp**, không thiên vị declaration trực tiếp hay dòng khai báo trước. Muốn thay đổi kết quả, phải hiểu toàn graph và sử dụng **constraint/rich versions/platform/rule** phù hợp, rồi xác minh bằng **dependencyInsight** và tests. **Một graph phân giải thành công chưa tự chứng minh các thư viện tương thích nhị phân hoặc an toàn khi chạy.**
+**Summary:** A version conflict occurs when **the same group:name module is requested with multiple versions** in a graph. **By default Gradle selects the highest compatible version**, showing no bias toward direct declarations or earlier lines. To alter the outcome, understand the entire graph and use appropriate **constraints/rich versions/platforms/rules**, then verify with **dependencyInsight** and tests. **A successfully resolved graph does not automatically prove that the libraries are binary-compatible or safe at runtime.**

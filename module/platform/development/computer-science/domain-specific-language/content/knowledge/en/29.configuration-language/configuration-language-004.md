@@ -1,30 +1,30 @@
-# Profile môi trường
+# Environment Profiles
 
-Trong một DSL cấu hình, cùng một ứng dụng thường phải chạy ở nhiều môi trường như development, test, staging và production. Mỗi môi trường có thể dùng endpoint, database, giới hạn tài nguyên, logging level hoặc feature flag khác nhau. **Profile môi trường (environment profile)** là một tập cấu hình có tên, mô tả những giá trị và chính sách cần áp dụng khi ứng dụng chạy trong một môi trường cụ thể.
+In a configuration DSL, the same application typically needs to run across multiple environments such as `development`, `test`, `staging`, and `production`. Each environment may use different endpoints, databases, resource limits, logging levels, or feature flags. An **environment profile** is a named set of configurations describing the values and policies to apply when the application runs in a specific environment.
 
-Profile giúp giữ cấu hình dùng chung ở một nơi, đồng thời tách những khác biệt theo môi trường thành các lớp có thể lựa chọn rõ ràng. Thay vì sao chép toàn bộ cấu hình cho từng môi trường, người viết DSL có thể định nghĩa cấu hình cơ sở rồi ghi đè một số trường trong profile `development`, `staging` hoặc `production`.
+Profiles keep shared configuration in one place while separating environment-specific differences into clearly selectable layers. Rather than duplicating the entire configuration for every environment, DSL authors can define a base configuration and override selected fields within `development`, `staging`, or `production` profiles.
 
-Ví dụ, cấu hình cơ sở có thể định nghĩa port, timeout và tên dịch vụ; profile production chỉ thay endpoint, bật TLS, tăng số replica và tắt debug. Khi triển khai, hệ thống chọn profile phù hợp, hợp nhất các lớp cấu hình, thay thế tham số môi trường, kiểm tra schema và tạo cấu hình hiệu lực (effective configuration).
+For example, a base configuration may define port, timeout, and service name; the `production` profile changes only the endpoint, enables TLS, increases replicas, and disables debug mode. During deployment, the system selects the appropriate profile, merges configuration layers, substitutes environment parameters, validates the schema, and produces the effective configuration.
 
-## 1. Profile môi trường là gì?
+## 1. What Is an Environment Profile?
 
-Profile môi trường là một nhóm thiết lập được đặt tên để biểu diễn một cách cấu hình ứng dụng hoặc một dịch vụ trong một bối cảnh vận hành. Profile có thể bao gồm:
+An environment profile is a named group of settings representing how an application or service is configured within a specific operational context. A profile may include:
 
-- Endpoint của dịch vụ ngoài và database.
-- Tên database, connection pool và timeout.
-- Logging level, tracing và metrics.
-- Feature flags và giới hạn chức năng.
-- Số worker, replica, concurrency và tài nguyên.
-- Chính sách retry, cache và circuit breaker.
-- TLS, authentication và quyền truy cập.
-- Tham chiếu đến secret hoặc credential.
-- Các giới hạn và chính sách đặc thù của môi trường.
+- External service and database endpoints.
+- Database names, connection pools, and timeouts.
+- Logging levels, tracing, and metrics.
+- Feature flags and capability limits.
+- Worker counts, replicas, concurrency, and resource allocations.
+- Retry, cache, and circuit breaker policies.
+- TLS, authentication, and access permissions.
+- References to secrets or credentials.
+- Environment-specific limits and policies.
 
-Profile không nhất thiết tương ứng một-một với hạ tầng vật lý. Một nhóm có thể có nhiều profile cho các mục tiêu khác nhau, ví dụ `local`, `ci`, `integration`, `staging` và `production`; một môi trường cũng có thể kích hoạt nhiều profile theo các chiều cấu hình nếu DSL hỗ trợ composition.
+Profiles do not necessarily map one-to-one with physical infrastructure. A team may have profiles for different purposes such as `local`, `ci`, `integration`, `staging`, and `production`; an environment may also activate multiple profiles along independent configuration dimensions if the DSL supports composition.
 
-### 1.1. Cấu hình cơ sở và cấu hình theo môi trường
+### 1.1. Base Configuration vs. Environment Configuration
 
-Cấu hình cơ sở (base configuration) chứa các giá trị đúng cho phần lớn môi trường. Profile chỉ mô tả khác biệt cần thiết.
+The base configuration contains values valid across most environments. Profiles describe only the necessary differences.
 
 ```text
 config service {
@@ -43,48 +43,48 @@ profile production {
 }
 ```
 
-Khi chọn `development`, hệ thống giữ `port` và `requestTimeout` từ cấu hình cơ sở nhưng đổi logging level thành `DEBUG`. Khi chọn `production`, timeout thành `10s` và logging level thành `WARN`.
+When `development` is selected, the system retains `port` and `requestTimeout` from the base configuration while changing the logging level to `DEBUG`. When `production` is selected, the timeout becomes `10s` and the logging level becomes `WARN`.
 
-### 1.2. Profile không phải bản sao toàn bộ cấu hình
+### 1.2. A Profile Is Not a Full Copy of Configuration
 
-Nếu mỗi môi trường chứa một bản sao đầy đủ, các giá trị chung dễ bị lệch khi ứng dụng phát triển. Base plus overlay giúp giảm trùng lặp và làm nổi bật chính xác những điểm khác nhau.
+If every environment keeps a complete copy, shared values tend to drift apart as the application evolves. Base plus overlay reduces duplication and highlights the exact differences.
 
-### 1.3. Profile không thay thế validation
+### 1.3. Profiles Do Not Replace Validation
 
-Profile chỉ mô tả giá trị. Hệ thống vẫn cần kiểm tra kiểu, trường bắt buộc, quan hệ giữa trường và chính sách bảo mật trước khi dùng cấu hình. Một profile tên `production` không tự động làm cấu hình an toàn.
+Profiles only describe values. The system still needs to validate types, required fields, cross-field relationships, and security policies before using the configuration. Naming a profile `production` does not automatically make a configuration safe.
 
-## 2. Vì sao cần tách profile môi trường?
+## 2. Why Separate Environment Profiles?
 
-Các môi trường có mục đích khác nhau. Development cần phản hồi nhanh và thông tin debug; test cần dữ liệu xác định và dịch vụ giả lập; staging cần gần production để kiểm tra triển khai; production cần tính sẵn sàng, bảo mật và khả năng quan sát.
+Environments serve different goals. Development needs fast feedback and debug visibility; test needs deterministic data and mock services; staging needs to resemble production to test deployments; production needs availability, security, and observability.
 
-| Môi trường | Mục tiêu thường gặp | Cấu hình có thể khác |
+| Environment | Common Goal | Configuration Differences |
 |---|---|---|
-| Local/development | Phát triển nhanh, debug | Debug logging, mock service, database local |
-| Test/CI | Kết quả lặp lại, chạy tự động | Database tạm, clock giả, retry ngắn |
-| Integration | Kiểm tra kết nối hệ thống | Endpoint sandbox, credentials thử nghiệm |
-| Staging | Mô phỏng production | Quy mô nhỏ hơn, dữ liệu kiểm thử, telemetry đầy đủ |
-| Production | Phục vụ người dùng thật | TLS, secret thật, giới hạn chặt, replica và monitoring |
+| Local/development | Fast iteration, debugging | Debug logging, mock services, local database |
+| Test/CI | Repeatable, automated runs | Temporary database, fake clocks, short retries |
+| Integration | Testing system connectivity | Sandbox endpoints, test credentials |
+| Staging | Simulating production | Smaller scale, test data, full telemetry |
+| Production | Serving real users | TLS, real secrets, strict limits, replicas and monitoring |
 
-Việc tách profile giúp:
+Separating profiles helps:
 
-- Tránh hard-code endpoint và credential vào mã nguồn.
-- Làm rõ cấu hình nào thay đổi theo môi trường.
-- Hạn chế dùng nhầm tài nguyên production trong test.
-- Tạo cấu hình có thể kiểm tra và review trước khi triển khai.
-- Hỗ trợ cùng một artifact chạy ở nhiều môi trường.
-- Giảm nguy cơ cấu hình phát triển vô tình được triển khai production.
+- Avoid hardcoding endpoints and credentials into source code.
+- Clarify which settings vary by environment.
+- Prevent tests from accidentally using production resources.
+- Produce configurations that can be checked and reviewed before deployment.
+- Support running the same artifact across multiple environments.
+- Reduce the risk of development settings accidentally deploying to production.
 
-### 2.1. Cấu hình là một phần của hợp đồng triển khai
+### 2.1. Configuration Is Part of the Deployment Contract
 
-Ứng dụng không chỉ phụ thuộc vào code. Nó còn phụ thuộc vào database, endpoint, quyền, timeout và feature flags. Profile là một phần của hợp đồng giữa ứng dụng, runtime và môi trường triển khai.
+An application does not depend solely on code. It also depends on databases, endpoints, permissions, timeouts, and feature flags. Profiles form part of the contract between the application, runtime, and deployment environment.
 
-### 2.2. Tránh phân nhánh logic theo môi trường trong code
+### 2.2. Avoid Branching Logic by Environment in Code
 
-Nếu code chứa nhiều điều kiện như `if production` hoặc `if development`, cấu hình dễ bị phân tán. Nên để profile cung cấp các giá trị hoặc capability cần thiết, còn logic nghiệp vụ dùng một interface thống nhất. Một số hành vi thật sự khác nhau vẫn có thể cần policy riêng, nhưng phải được mô hình hóa rõ.
+If code contains scattered conditionals like `if production` or `if development`, configuration logic becomes fragmented. Let profiles supply the required values or capabilities while business logic uses a unified interface. Genuinely distinct behaviors may still require dedicated policies, but those should be modeled explicitly.
 
-## 3. Cấu trúc một profile
+## 3. Structure of a Profile
 
-Một profile thường có tên, metadata tùy chọn và một tập cấu hình. DSL có thể dùng cú pháp block:
+A profile typically has a name, optional metadata, and a set of configuration entries. A DSL may use block syntax:
 
 ```text
 profile staging {
@@ -105,38 +105,38 @@ profile staging {
 }
 ```
 
-Các thành phần thường gặp:
+Common components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Profile name | Định danh profile để kích hoạt |
-| Base/parent | Nguồn cấu hình được kế thừa |
-| Sections | Nhóm cấu hình theo dịch vụ hoặc miền |
-| Overrides | Các giá trị thay thế cấu hình trước |
-| Parameters | Giá trị được cung cấp lúc triển khai |
-| Secret references | Tham chiếu đến secret store |
-| Constraints | Điều kiện profile phải thỏa |
-| Metadata | Mô tả, owner, version hoặc mục đích |
+| Profile name | Identifier used to activate the profile |
+| Base/parent | Inherited configuration source |
+| Sections | Groupings by service or domain |
+| Overrides | Values replacing prior configuration |
+| Parameters | Values supplied at deployment time |
+| Secret references | References to a secret store |
+| Constraints | Conditions the profile must satisfy |
+| Metadata | Description, owner, version, or purpose |
 
-### 3.1. Tên profile
+### 3.1. Profile Names
 
-Tên nên ổn định, dễ hiểu và không phụ thuộc máy cá nhân. Nên dùng quy ước thống nhất như chữ thường và dấu gạch ngang: `development`, `test`, `staging`, `production`.
+Names should be stable, understandable, and independent of personal machines. Use consistent conventions such as lowercase with hyphens: `development`, `test`, `staging`, `production`.
 
-Không nên dùng tên mơ hồ như `new`, `temp` hoặc `latest` cho profile triển khai quan trọng. Nếu có profile theo khách hàng hoặc vùng địa lý, nên thể hiện chiều đó rõ ràng, ví dụ `production-eu`.
+Avoid vague names like `new`, `temp`, or `latest` for critical deployment profiles. If profiles are organized by customer or region, reflect that dimension explicitly, such as `production-eu`.
 
-### 3.2. Section
+### 3.2. Sections
 
-Section nhóm các trường có liên quan như `database`, `logging`, `http`, `cache` hoặc `security`. Nhóm cấu hình giúp validation theo schema và quản lý ownership tốt hơn.
+Sections group related fields such as `database`, `logging`, `http`, `cache`, or `security`. Grouping improves schema validation and ownership management.
 
 ### 3.3. Metadata
 
-Metadata có thể mô tả mục đích, người sở hữu, ngày hết hạn hoặc phạm vi sử dụng. Metadata không nên được dùng để thay thế cấu hình runtime hoặc chứa secret.
+Metadata can describe purpose, owner, expiration date, or scope of use. Metadata should not replace runtime configuration or contain secrets.
 
-## 4. Base profile và kế thừa
+## 4. Base Profiles and Inheritance
 
-Profile có thể kế thừa cấu hình từ một profile cơ sở hoặc profile cha. Cấu hình con chỉ cần ghi các trường khác biệt.
+A profile can inherit configuration from a base or parent profile. The child profile only needs to specify differing fields.
 
-Ví dụ:
+For example:
 
 ```text
 profile base {
@@ -159,33 +159,33 @@ profile production extends base {
 }
 ```
 
-Khi chọn `development`, các giá trị từ `base` được kế thừa rồi các giá trị của `development` được áp dụng. `production` cũng kế thừa `base`, nhưng có override riêng.
+When `development` is selected, values from `base` are inherited and then `development`'s values are applied. `production` also inherits from `base`, with its own overrides.
 
-### 4.1. Kế thừa một cấp và nhiều cấp
+### 4.1. Single-Level vs. Multi-Level Inheritance
 
-Có thể cho phép profile kế thừa trực tiếp một profile cha hoặc tạo chuỗi nhiều cấp:
+Profiles can inherit directly from one parent or form a multi-level chain:
 
 ```text
 base -> cloud -> production -> production-eu
 ```
 
-Chuỗi dài có thể giảm lặp lại nhưng làm khó truy vết nguồn của giá trị cuối. Nên giới hạn độ sâu hoặc yêu cầu công cụ hiển thị effective configuration cùng nguồn gốc từng trường.
+Long chains reduce duplication but make it harder to trace where final values came from. Limit nesting depth or provide tooling to display the effective configuration alongside each field's provenance.
 
-### 4.2. Phát hiện vòng lặp kế thừa
+### 4.2. Detecting Inheritance Cycles
 
-Ví dụ `A extends B`, `B extends C`, `C extends A` tạo chu trình. Resolver phải phát hiện vòng lặp và báo lỗi trước khi hợp nhất. Không nên để kết quả phụ thuộc thứ tự duyệt.
+For example, `A extends B`, `B extends C`, `C extends A` forms a cycle. The resolver must detect cycles and report an error before merging. Never let results depend on traversal order.
 
-### 4.3. Nhiều parent profile
+### 4.3. Multiple Parent Profiles
 
-Một số hệ thống cho phép composition nhiều profile, ví dụ kết hợp `cloud`, `region-eu` và `production`. Khi đó phải xác định precedence giữa các parent. Nếu hai parent cùng định nghĩa một trường với giá trị khác nhau, hệ thống cần báo conflict hoặc áp dụng thứ tự ưu tiên đã khai báo.
+Some systems allow composing multiple profiles, such as combining `cloud`, `region-eu`, and `production`. In such cases, precedence among parents must be defined. If two parents define the same field with different values, the system must report a conflict or apply a declared priority order.
 
-### 4.4. Kế thừa không đồng nghĩa với copy
+### 4.4. Inheritance Is Not Copying
 
-Profile con tham chiếu đến cấu hình cha theo mô hình composition. Khi base thay đổi, effective configuration của profile con có thể thay đổi theo. Điều này cần được xem xét khi review thay đổi và quản lý version.
+A child profile references the parent configuration via a composition model. When the base changes, the child profile's effective configuration can change as well. This must be accounted for during change reviews and version management.
 
-## 5. Overlay và thứ tự ưu tiên
+## 5. Overlays and Precedence Order
 
-Ngoài kế thừa, cấu hình thường được ghép từ nhiều lớp (overlay). Một thứ tự phổ biến:
+Beyond inheritance, configuration is commonly assembled from multiple layers (overlays). A typical ordering:
 
 ```text
 Built-in defaults
@@ -206,64 +206,64 @@ Runtime environment variables
 Effective configuration
 ```
 
-Đây chỉ là một ví dụ. Một hệ thống có thể đặt secret resolution trước hoặc sau overlay, hoặc tách chúng thành bước riêng. Điều quan trọng là precedence phải được định nghĩa và kiểm tra.
+This is only an example. A system may place secret resolution before or after overlays, or separate it into a distinct step. What matters is that precedence is clearly defined and tested.
 
-### 5.1. Quy tắc ưu tiên
+### 5.1. Precedence Rules
 
-Có thể định nghĩa nguồn ở phía sau ghi đè nguồn phía trước:
+Later sources can be defined to override earlier sources:
 
 ```text
 defaults < base < profile < deployment < runtime
 ```
 
-Ví dụ, base đặt `logging.level = INFO`, profile production đặt `WARN`, còn biến môi trường runtime đặt `ERROR`. Kết quả cuối là `ERROR` nếu policy cho phép runtime override trường này.
+For example, base sets `logging.level = INFO`, the `production` profile sets `WARN`, and a runtime environment variable sets `ERROR`. The final result is `ERROR` if policy permits runtime overrides for that field.
 
-### 5.2. Không để precedence ngầm
+### 5.2. Avoid Implicit Precedence
 
-Nếu precedence chỉ dựa vào thứ tự file được đọc, kết quả có thể thay đổi theo môi trường hoặc thứ tự filesystem. Nên khai báo danh sách nguồn và thứ tự rõ ràng.
+If precedence depends only on file read order, outcomes can vary by environment or filesystem ordering. Declare source lists and ordering explicitly.
 
-### 5.3. Field-level precedence
+### 5.3. Field-Level Precedence
 
-Không phải nguồn nào cũng có quyền ghi đè mọi trường. Ví dụ, deployment layer có thể được phép thay endpoint nhưng không được thay `security.requireTls`. Có thể định nghĩa quyền ghi đè theo section hoặc field.
+Not every source has permission to override every field. For instance, the deployment layer may change endpoints without being allowed to change `security.requireTls`. Override permissions can be defined per section or per field.
 
-### 5.4. Conflict khi hai lớp cùng định nghĩa
+### 5.4. Conflicts When Two Layers Define the Same Field
 
-Với các trường có tính chất bảo mật hoặc invariant quan trọng, thay vì âm thầm chọn nguồn cuối, hệ thống có thể yêu cầu khai báo override tường minh hoặc báo conflict.
+For security-sensitive fields or critical invariants, rather than silently picking the last source, the system can require explicit override declarations or report a conflict.
 
-## 6. Kích hoạt profile
+## 6. Activating Profiles
 
-Runtime hoặc deployment system cần biết profile nào sẽ được áp dụng. Cách kích hoạt có thể gồm:
+The runtime or deployment system must know which profile to apply. Activation mechanisms may include:
 
-- Tham số dòng lệnh như `--profile production`.
-- Biến môi trường như `APP_PROFILE=staging`.
-- Thuộc tính JVM hoặc tham số runtime.
-- Cấu hình trong manifest triển khai.
-- API của ứng dụng hoặc bootstrap code.
-- Profile được chọn bởi orchestrator hoặc nền tảng hosting.
+- Command-line flags such as `--profile production`.
+- Environment variables such as `APP_PROFILE=staging`.
+- JVM properties or runtime arguments.
+- Settings in a deployment manifest.
+- Application API or bootstrap code.
+- Profiles selected by an orchestrator or hosting platform.
 
-### 6.1. Chọn profile một cách tường minh
+### 6.1. Explicit Profile Selection
 
-Đối với môi trường quan trọng, nên chọn profile tường minh thay vì suy đoán từ hostname hoặc địa chỉ IP. Suy đoán dễ tạo lỗi khi ứng dụng chạy trong container, proxy hoặc môi trường cloud có topology thay đổi.
+For critical environments, select profiles explicitly rather than guessing from hostnames or IP addresses. Guessing breaks easily when applications run in containers, behind proxies, or in dynamic cloud topologies.
 
-### 6.2. Default profile
+### 6.2. Default Profiles
 
-Có thể có profile mặc định như `development` khi chạy local. Tuy nhiên, production nên yêu cầu khai báo profile hoặc deployment mode rõ ràng để tránh vô tình chạy với cấu hình phát triển.
+A local default profile like `development` can be convenient during local runs. However, production should require explicit profile or deployment mode selection to avoid accidentally running with development settings.
 
-### 6.3. Một hay nhiều profile hoạt động?
+### 6.3. One or Multiple Active Profiles?
 
-Một số ứng dụng chỉ cho phép một profile môi trường chính; hệ thống khác cho phép ghép nhiều profile độc lập, chẳng hạn `production` cùng `region-eu` và `feature-preview`.
+Some applications allow only one primary environment profile; others allow composing multiple independent profiles, such as `production` together with `region-eu` and `feature-preview`.
 
-Nếu cho phép nhiều profile, cần định nghĩa thứ tự, tính tương thích và cách xử lý conflict. Không nên coi danh sách profile là tập hợp không có thứ tự nếu thứ tự ảnh hưởng kết quả.
+If multiple profiles are permitted, define ordering, compatibility rules, and conflict handling. Never treat an active profile list as an unordered set if order affects the outcome.
 
-### 6.4. Kiểm tra profile không tồn tại
+### 6.4. Checking Non-Existent Profiles
 
-Nếu yêu cầu kích hoạt `prodution` do lỗi chính tả, runtime không nên âm thầm quay về default. Cần báo profile không tồn tại và liệt kê các profile gần giống nếu có.
+If activating `prodution` is requested due to a typo, the runtime must not silently fall back to default. Report that the profile does not exist and list close matches if available.
 
-## 7. Biến môi trường và tham số triển khai
+## 7. Environment Variables and Deployment Parameters
 
-Profile thường chứa placeholder hoặc biểu thức lấy giá trị từ môi trường runtime.
+Profiles often contain placeholders or expressions reading values from the runtime environment.
 
-Ví dụ:
+For example:
 
 ```text
 profile production {
@@ -273,44 +273,44 @@ profile production {
 }
 ```
 
-Biến môi trường hữu ích để truyền cấu hình ở thời điểm triển khai mà không phải sửa file DSL.
+Environment variables are useful for supplying deployment-time configuration without editing DSL files.
 
-### 7.1. Required và optional parameters
+### 7.1. Required vs. Optional Parameters
 
-Một tham số bắt buộc phải có giá trị trước khi ứng dụng khởi động. Tham số tùy chọn có thể có default.
+A required parameter must have a value before the application starts. Optional parameters can have defaults.
 
 ```text
 parameter DATABASE_URL: String required
 parameter HTTP_PORT: Integer default 8080
 ```
 
-Validation nên phát hiện tham số bắt buộc bị thiếu trước khi mở kết nối hoặc thực hiện tác dụng phụ.
+Validation should detect missing required parameters before opening connections or producing side effects.
 
-### 7.2. Chuyển đổi kiểu
+### 7.2. Type Conversion
 
-Biến môi trường thường là chuỗi. Nếu schema yêu cầu integer, Boolean, duration hoặc URI, resolver phải chuyển đổi và báo lỗi nếu giá trị không hợp lệ.
+Environment variables are typically strings. If the schema requires an integer, boolean, duration, or URI, the resolver must convert them and report errors on invalid values.
 
-Ví dụ `HTTP_PORT=abc` cần tạo diagnostic chỉ rõ tham số và kiểu mong đợi, không để lỗi xuất hiện muộn ở tầng network.
+For example, `HTTP_PORT=abc` should generate a diagnostic identifying the parameter and expected type, rather than failing later in the networking layer.
 
-### 7.3. Placeholder và interpolation
+### 7.3. Placeholders and Interpolation
 
-DSL có thể cho phép tham chiếu một giá trị trong chuỗi:
+A DSL may support referencing values inside strings:
 
 ```text
 service.url = "https://${HOST}:${PORT}/api"
 ```
 
-Cần xác định interpolation xảy ra lúc parse, lúc resolve profile hay lúc runtime. Nếu cho phép biểu thức lồng nhau, cần kiểm soát chu trình tham chiếu và escape literal `${...}` khi muốn giữ nguyên văn bản.
+Specify whether interpolation runs during parsing, profile resolution, or runtime. If nested expressions are permitted, guard against reference cycles and support escaping literal `${...}` when plain text is intended.
 
-### 7.4. Không đưa giá trị môi trường vào log tùy tiện
+### 7.4. Never Arbitrarily Log Environment Values
 
-Biến môi trường có thể chứa credential hoặc thông tin nhạy cảm. Diagnostic nên chỉ ra tên biến bị thiếu hoặc sai định dạng, tránh in giá trị secret vào log.
+Environment variables may hold credentials or sensitive information. Diagnostics should report the missing or malformed variable name without printing secret values to logs.
 
-## 8. Secret và thông tin nhạy cảm
+## 8. Secrets and Sensitive Information
 
-Profile production có thể cần database password, API token, private key hoặc credential. Những giá trị này không nên được ghi trực tiếp vào tệp DSL được lưu trong repository.
+Production profiles may require database passwords, API tokens, private keys, or credentials. These values should never be written directly into DSL files stored in a repository.
 
-Thay vào đó, profile lưu tham chiếu đến secret store:
+Instead, profiles store references to a secret store:
 
 ```text
 profile production {
@@ -320,33 +320,33 @@ profile production {
 }
 ```
 
-Runtime lấy giá trị từ secret manager hoặc nền tảng triển khai khi có quyền phù hợp.
+The runtime fetches values from a secret manager or deployment platform when authorized.
 
-### 8.1. Secret reference khác secret value
+### 8.1. Secret References vs. Secret Values
 
-File DSL chỉ chứa định danh secret. Giá trị thật được cung cấp ở runtime hoặc trong một bước cấp phát an toàn. Điều này giúp review cấu hình mà không làm lộ credential.
+DSL files hold only secret identifiers. Actual values are supplied at runtime or during a secure provisioning step. This allows reviewing configurations without exposing credentials.
 
-### 8.2. Quyền truy cập theo môi trường
+### 8.2. Per-Environment Access Control
 
-Credential production chỉ nên được cấp cho workload production. Profile development không nên có khả năng truy cập secret production chỉ vì dùng chung một file cấu hình.
+Production credentials should only be granted to production workloads. A development profile should never be able to access production secrets merely because they share the same configuration file.
 
 ### 8.3. Rotation
 
-Secret có thể được xoay vòng. Runtime cần quy định lấy secret lúc khởi động hay refresh định kỳ, cách xử lý khi secret bị thu hồi và có cần restart dịch vụ không.
+Secrets can be rotated. Runtimes need to specify whether secrets are fetched once at startup or refreshed periodically, how revocations are handled, and whether service restarts are needed.
 
 ### 8.4. Redaction
 
-Khi hiển thị effective configuration, log hoặc diagnostic, các trường secret phải được che giá trị. Có thể hiển thị `****` hoặc chỉ báo nguồn secret đã được resolve thành công.
+When displaying effective configuration, logs, or diagnostics, secret fields must be masked. Display `****` or simply report that the secret source resolved successfully.
 
-### 8.5. Không commit secret vào profile
+### 8.5. Never Commit Secrets into Profiles
 
-Ngay cả file tên `production.local` hoặc `secrets.yml` cũng có thể bị commit nhầm. Nên dùng secret store, file mount được quản lý an toàn hoặc cơ chế credential của nền tảng.
+Even files named `production.local` or `secrets.yml` can be committed by mistake. Use a secret store, securely mounted files, or the platform's credential mechanism.
 
-## 9. Schema và validation của profile
+## 9. Profile Schemas and Validation
 
-Profile là dữ liệu cấu hình có cấu trúc nên cần schema. Schema mô tả trường được phép, kiểu, cardinality, default, giá trị hợp lệ và quan hệ giữa các trường.
+Profiles are structured configuration data and therefore need a schema. A schema describes allowed fields, types, cardinality, defaults, valid values, and cross-field relationships.
 
-Ví dụ schema khái niệm:
+Conceptual schema example:
 
 ```text
 ServiceConfig {
@@ -364,46 +364,46 @@ DatabaseConfig {
 }
 ```
 
-### 9.1. Kiểm tra kiểu
+### 9.1. Type Checking
 
-Giá trị phải đúng kiểu yêu cầu. `poolSize = "ten"` cần bị từ chối nếu schema yêu cầu Integer.
+Values must match the required type. `poolSize = "ten"` must be rejected if the schema expects an Integer.
 
-### 9.2. Required fields
+### 9.2. Required Fields
 
-Profile production có thể yêu cầu database URL, TLS và secret reference. Nếu trường bắt buộc không được cung cấp sau khi hợp nhất tất cả lớp, validation phải thất bại.
+A production profile may require a database URL, TLS, and secret references. If a required field remains missing after merging all layers, validation must fail.
 
-### 9.3. Range và enum
+### 9.3. Ranges and Enums
 
-Port phải nằm trong miền hợp lệ; logging level có thể chỉ nhận `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`. Kiểm tra cần diễn ra sau khi resolve placeholder và merge.
+Ports must fall within valid bounds; logging level might only accept `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`. Checks must run after placeholder resolution and merging.
 
-### 9.4. Cross-field constraints
+### 9.4. Cross-Field Constraints
 
-Một số điều kiện phụ thuộc nhiều trường:
+Some conditions span multiple fields:
 
-- Nếu `tls.enabled = true`, phải có certificate hoặc tham chiếu đến certificate.
-- Nếu `replicas > 1`, storage/session state phải hỗ trợ chia sẻ hoặc replication.
-- Nếu `debug = true`, production profile có thể không được phép.
-- Nếu retry bật, `maxAttempts` và `backoff` phải nằm trong giới hạn.
+- If `tls.enabled = true`, a certificate or certificate reference must be present.
+- If `replicas > 1`, storage/session state must support sharing or replication.
+- If `debug = true`, the production profile may forbid it.
+- If retries are enabled, `maxAttempts` and `backoff` must lie within bounds.
 
-Các điều kiện này nên được biểu diễn thành validation rules thay vì chỉ dựa vào tài liệu.
+These conditions should be expressed as validation rules rather than relying solely on documentation.
 
-### 9.5. Unknown fields
+### 9.5. Unknown Fields
 
-Khi profile có trường không thuộc schema, hệ thống có thể từ chối để bắt lỗi chính tả, hoặc cho phép extension namespace. Bỏ qua unknown fields âm thầm có thể khiến người dùng nghĩ một cấu hình đã được áp dụng trong khi runtime không sử dụng nó.
+When a profile contains a field outside the schema, the system can reject it to catch typos, or allow an extension namespace. Silently ignoring unknown fields can mislead users into thinking a setting took effect when the runtime ignores it.
 
-## 10. Effective configuration
+## 10. Effective Configuration
 
-Effective configuration là kết quả cuối cùng sau khi:
+Effective configuration is the final result after:
 
-1. Nạp default và base configuration.
-2. Chọn profile hoạt động.
-3. Áp dụng parent profiles hoặc overlays.
-4. Resolve tham số và biến môi trường.
-5. Resolve secret references theo quyền.
-6. Chuyển đổi kiểu.
-7. Validate schema và invariant.
+1. Loading defaults and base configuration.
+2. Selecting active profiles.
+3. Applying parent profiles or overlays.
+4. Resolving parameters and environment variables.
+5. Resolving secret references according to permissions.
+6. Converting types.
+7. Validating schemas and invariants.
 
-Ví dụ:
+For example:
 
 ```text
 base:       logging.level = INFO
@@ -413,15 +413,15 @@ runtime:    LOG_LEVEL = ERROR
 effective:  logging.level = ERROR
 ```
 
-Kết quả có thể được biểu diễn thành immutable configuration object để ứng dụng sử dụng. Nếu runtime cho phép thay đổi cấu hình động, cần xác định phần nào được cập nhật và thời điểm thay đổi có hiệu lực.
+The result can be represented as an immutable configuration object for the application. If the runtime supports dynamic configuration updates, specify which parts can update and when changes take effect.
 
-### 10.1. Xem effective configuration
+### 10.1. Inspecting Effective Configuration
 
-Công cụ CLI hoặc IDE có thể hiển thị cấu hình cuối cùng sau merge. Đây là cách hữu ích để kiểm tra vì sao một giá trị cụ thể được chọn.
+CLI or IDE tools can display the final merged configuration. This helps verify why a particular value was chosen.
 
-### 10.2. Nguồn gốc từng giá trị
+### 10.2. Value Provenance
 
-Ngoài giá trị, công cụ nên hiển thị provenance:
+Besides values, tools should display provenance:
 
 ```text
 http.port = 8080
@@ -432,17 +432,17 @@ logging.level = WARN
   overrides: base.dsl
 ```
 
-Với secret, chỉ hiển thị tên secret reference hoặc trạng thái đã resolve, không hiển thị nội dung.
+For secrets, show only the secret reference name or resolved status, never the contents.
 
-### 10.3. Không sửa trực tiếp effective output
+### 10.3. Do Not Edit Effective Output Directly
 
-Effective configuration thường là artifact được tính toán. Nếu cần thay đổi, người dùng nên sửa base, profile, deployment parameter hoặc nguồn tương ứng, sau đó tạo lại kết quả.
+Effective configuration is typically a computed artifact. When changes are needed, edit the base, profile, deployment parameter, or corresponding source and regenerate the result.
 
-## 11. Profile và cấu hình nhiều lớp
+## 11. Profiles and Multi-Layered Configuration
 
-Một hệ thống thực tế có thể cần nhiều chiều cấu hình hơn chỉ tên môi trường.
+Real-world systems may require more dimensions than just an environment name.
 
-Ví dụ:
+For example:
 
 ```text
 environment = production
@@ -451,29 +451,29 @@ tenant = acme
 deployment = blue
 ```
 
-Có thể tổ chức thành các lớp:
+These can be organized as layers:
 
 - Base application profile.
-- Environment profile như `production`.
-- Region profile như `eu-west`.
-- Tenant profile như `acme`.
-- Deployment slot như `blue` hoặc `green`.
+- Environment profile such as `production`.
+- Region profile such as `eu-west`.
+- Tenant profile such as `acme`.
+- Deployment slot such as `blue` or `green`.
 
-### 11.1. Tránh tạo quá nhiều tổ hợp profile
+### 11.1. Avoid Combinatorial Profile Explosion
 
-Nếu tạo một profile cho mọi tổ hợp environment × region × tenant × feature, số lượng profile tăng rất nhanh. Composition giúp tách các chiều độc lập.
+Creating a separate profile for every combination of `environment × region × tenant × feature` causes the number of profiles to grow rapidly. Composition separates independent dimensions.
 
-### 11.2. Tương thích giữa các chiều
+### 11.2. Compatibility Across Dimensions
 
-Không phải mọi tổ hợp đều hợp lệ. Ví dụ `production` có thể không cho phép `debug-preview`; một region có thể không hỗ trợ một database engine. Cần khai báo constraints cho tổ hợp profile.
+Not every combination is valid. For example, `production` may disallow `debug-preview`; a region may not support a specific database engine. Declare constraints over profile combinations.
 
-### 11.3. Precedence đa chiều
+### 11.3. Multi-Dimensional Precedence
 
-Khi nhiều profile cùng cung cấp một field, cần thứ tự ưu tiên. Có thể quy định environment trước tenant, hoặc tenant trước region, tùy quyền sở hữu dữ liệu. Nên dùng một quy tắc được công bố và có thể xem trong effective configuration.
+When multiple profiles provide the same field, an ordering rule is needed. You might specify environment before tenant, or tenant before region, depending on data ownership. Use a published rule inspectable in effective configuration.
 
-## 12. Profile và feature flags
+## 12. Profiles and Feature Flags
 
-Feature flag bật/tắt một chức năng. Profile có thể cung cấp giá trị mặc định cho flag theo môi trường:
+Feature flags toggle functionality on or off. Profiles can provide per-environment defaults for flags:
 
 ```text
 profile development {
@@ -485,21 +485,21 @@ profile production {
 }
 ```
 
-Feature flag khác với profile: profile chọn một nhóm cấu hình, còn flag là một giá trị điều khiển tính năng. Flag có thể được quản lý động bởi hệ thống riêng và thay đổi khi ứng dụng đang chạy.
+Feature flags differ from profiles: a profile selects a configuration group, whereas a flag is a value controlling a feature. Flags may be managed dynamically by a separate service and changed while the application runs.
 
-### 12.1. Static flags và dynamic flags
+### 12.1. Static Flags vs. Dynamic Flags
 
-Static flag được xác định lúc khởi động hoặc triển khai. Dynamic flag có thể được cập nhật qua service mà không redeploy. DSL cần phân biệt hai loại và không giả định mọi flag đều nằm trong file profile.
+Static flags are determined at startup or deployment. Dynamic flags can be updated via a service without redeploying. The DSL must distinguish the two and never assume all flags reside in profile files.
 
-### 12.2. Không dùng profile để thay thế authorization
+### 12.2. Do Not Use Profiles to Replace Authorization
 
-Tắt một feature trong production không phải biện pháp bảo mật đủ mạnh. Quyền truy cập phải được kiểm tra bằng authorization policy ở runtime. Feature flag chỉ điều khiển khả năng hiển thị hoặc thực thi tính năng theo mục đích đã định.
+Disabling a feature in production is not a sufficient security control. Access rights must be enforced by runtime authorization policies. Feature flags only control intended visibility or execution of features.
 
-## 13. Profile và môi trường triển khai
+## 13. Profiles and Deployment Environments
 
-Profile được dùng trong pipeline triển khai để tạo cấu hình phù hợp với môi trường đích.
+Profiles are used in deployment pipelines to produce configurations suited to the target environment.
 
-Quy trình điển hình:
+Typical workflow:
 
 ```text
 DSL source + profile files
@@ -526,29 +526,29 @@ Generate deployment artifacts
 Deploy to target environment
 ```
 
-### 13.1. Build once, configure per environment
+### 13.1. Build Once, Configure per Environment
 
-Một nguyên tắc hữu ích là tạo cùng một application artifact rồi cung cấp cấu hình theo môi trường khi triển khai. Điều này giảm khác biệt giữa binary chạy ở staging và production.
+A helpful principle is building a single application artifact and supplying environment-specific configuration at deployment time. This minimizes differences between binaries tested in staging and run in production.
 
-Không phải mọi hệ thống đều có thể tách hoàn toàn build-time và runtime configuration. Một số giá trị cần compile vào artifact; nếu vậy, phải ghi rõ vì chúng làm artifact phụ thuộc môi trường.
+Not every system can completely separate build-time and runtime configuration. Some values must be compiled into artifacts; when so, document them clearly because they couple the artifact to the environment.
 
-### 13.2. Promotion giữa các môi trường
+### 13.2. Promotion Across Environments
 
-Có thể promote cùng artifact từ test sang staging rồi production. Profile được chọn ở mỗi bước; không nên rebuild artifact khác nhau nếu mục tiêu là kiểm tra đúng artifact sẽ chạy production.
+The same artifact can be promoted from test to staging to production. Profiles are selected at each step; avoid rebuilding different artifacts if the goal is validating the exact artifact bound for production.
 
-### 13.3. Staging parity
+### 13.3. Staging Parity
 
-Staging nên mô phỏng các đặc điểm quan trọng của production như phiên bản dịch vụ, database engine, TLS và observability. Quy mô có thể nhỏ hơn, nhưng khác biệt cần được ghi nhận.
+Staging should mirror key production characteristics such as service versions, database engines, TLS, and observability. Scale can be smaller, but differences should be documented.
 
-### 13.4. Drift detection
+### 13.4. Drift Detection
 
-Configuration drift xảy ra khi cấu hình thực tế khác với profile hoặc khai báo mong muốn. Hệ thống có thể so sánh desired configuration với runtime state và báo khác biệt. Cần phân biệt drift được phép (ví dụ autoscaling) với drift ngoài chính sách.
+Configuration drift happens when actual running configuration diverges from the profile or desired declaration. Systems can compare desired configuration against runtime state and report differences. Distinguish permitted drift (such as autoscaling) from out-of-policy drift.
 
-## 14. Profile trong container và orchestration
+## 14. Profiles in Containers and Orchestration
 
-Trong môi trường container, profile có thể được kích hoạt bằng environment variable, command argument hoặc manifest. Giá trị thực tế thường được cung cấp qua ConfigMap, mounted file hoặc secret manager.
+In container environments, profiles can be activated via environment variables, command arguments, or manifests. Actual values are typically supplied through ConfigMaps, mounted files, or secret managers.
 
-Ví dụ manifest khái niệm:
+Conceptual manifest example:
 
 ```yaml
 containers:
@@ -561,143 +561,143 @@ containers:
         value: "8080"
 ```
 
-Profile `production` được chọn khi container khởi động. `PORT` có thể override port nếu schema và policy cho phép.
+The `production` profile is selected when the container starts. `PORT` can override the port if permitted by schema and policy.
 
-### 14.1. ConfigMap và Secret
+### 14.1. ConfigMaps and Secrets
 
-ConfigMap hoặc cấu hình tương đương phù hợp với giá trị không nhạy cảm. Secret resource hoặc secret manager phù hợp với credential. Không nên đưa secret vào image hoặc manifest văn bản được chia sẻ rộng.
+ConfigMaps or equivalent constructs fit non-sensitive settings. Secret resources or secret managers fit credentials. Never bake secrets into images or broadly shared plain-text manifests.
 
-### 14.2. Read-only configuration
+### 14.2. Read-Only Configuration
 
-Ứng dụng nên biết nguồn cấu hình nào được mount read-only. Nếu runtime sửa file profile trong container, thay đổi có thể mất khi container được tạo lại và làm khó kiểm soát desired state.
+Applications should know which configuration sources are mounted read-only. If the runtime modifies profile files inside a container, changes can be lost when the container is recreated and make desired state hard to control.
 
-### 14.3. Reload cấu hình
+### 14.3. Configuration Reloading
 
-Có thể reload profile khi file hoặc secret thay đổi. Cần xác định thành phần nào hỗ trợ reload, cách validate trước khi áp dụng và hành vi nếu cấu hình mới không hợp lệ. Thường nên giữ cấu hình cũ nếu reload thất bại.
+Profiles can be reloaded when files or secrets change. Define which components support reloading, how validation runs before applying, and behavior if the new configuration is invalid. Generally keep the old configuration if reload fails.
 
-## 15. Bảo mật profile môi trường
+## 15. Security of Environment Profiles
 
-Profile production có thể điều khiển quyền, network, credential và hành vi bảo mật. Vì vậy, việc chọn và merge profile là một ranh giới bảo mật.
+Production profiles can control permissions, networking, credentials, and security behavior. Consequently, selecting and merging profiles represents a security boundary.
 
-### 15.1. Least privilege
+### 15.1. Least Privilege
 
-Workload chỉ nên nhận secret và quyền cần thiết cho nhiệm vụ. Profile development không nên có quyền truy cập tài nguyên production.
+Workloads should receive only the secrets and permissions needed for their tasks. Development profiles must not have access to production resources.
 
-### 15.2. Cấm cấu hình nguy hiểm trong production
+### 15.2. Forbid Dangerous Settings in Production
 
-Có thể đặt policy như:
+Policies can enforce rules such as:
 
-- `debug` phải false.
-- TLS bắt buộc cho endpoint bên ngoài.
-- Không cho phép anonymous access.
-- Không cho phép wildcard CORS nếu policy không chấp nhận.
-- Secret phải đến từ secret manager được duyệt.
-- Logging không được ghi dữ liệu nhạy cảm.
+- `debug` must be `false`.
+- TLS is mandatory for external endpoints.
+- Anonymous access is disallowed.
+- Wildcard CORS is forbidden unless explicitly accepted by policy.
+- Secrets must come from an approved secret manager.
+- Logging must not record sensitive data.
 
-Những điều kiện này cần được validation tự động.
+These conditions should be validated automatically.
 
-### 15.3. Profile activation phải được bảo vệ
+### 15.3. Profile Activation Must Be Protected
 
-Người dùng hoặc service không được tùy ý kích hoạt profile có quyền cao hơn. Quyền chọn profile production hoặc profile chứa capability đặc biệt cần được kiểm soát bởi deployment pipeline và access policy.
+Users or services must not arbitrarily activate higher-privilege profiles. Permission to select the `production` profile or profiles with special capabilities must be governed by deployment pipelines and access policies.
 
-### 15.4. Không tin profile từ nguồn không xác thực
+### 15.4. Do Not Trust Profiles from Unverified Sources
 
-Profile tải từ repository, artifact store hoặc API bên ngoài cần xác thực nguồn và version. Nếu profile có thể chứa resolver hoặc expression thực thi code, chỉ cho phép thành phần đã đăng ký và giới hạn quyền.
+Profiles fetched from external repositories, artifact stores, or APIs require source and version verification. If profiles can contain resolvers or code-executing expressions, allow only registered components with restricted permissions.
 
-### 15.5. Audit
+### 15.5. Auditing
 
-Ghi lại profile nào được kích hoạt, version nào được dùng, ai hoặc pipeline nào chọn nó và hash của effective configuration. Không ghi secret value vào audit.
+Record which profile was activated, which version was used, who or which pipeline selected it, and the hash of the effective configuration. Never write secret values to audit logs.
 
-## 16. Thay đổi profile và reload runtime
+## 16. Profile Changes and Runtime Reloading
 
-Không phải mọi trường cấu hình đều có thể thay đổi khi ứng dụng đang chạy.
+Not every configuration field can be changed while an application is running.
 
-Có thể chia:
+Fields can be categorized as:
 
-- **Startup-only:** port, database pool, thread model hoặc cấu trúc runtime cần khởi động lại.
-- **Reloadable:** logging level, một số feature flags hoặc danh sách endpoint.
-- **Dynamic external:** giá trị được truy vấn từ service cấu hình hoặc secret manager.
+- **Startup-only:** ports, database pools, thread models, or runtime structures requiring a restart.
+- **Reloadable:** logging levels, selected feature flags, or endpoint lists.
+- **Dynamic external:** values queried from a configuration service or secret manager.
 
-### 16.1. Phân loại reloadability
+### 16.1. Classifying Reloadability
 
-Schema có thể đánh dấu field là `startupOnly` hoặc `reloadable`. Nếu profile thay đổi một trường startup-only, deployment system cần restart hoặc rolling update.
+Schemas can mark fields as `startupOnly` or `reloadable`. If a profile changes a startup-only field, the deployment system must perform a restart or rolling update.
 
-### 16.2. Validate trước khi áp dụng
+### 16.2. Validate Before Applying
 
-Runtime nên tạo effective configuration mới, resolve đầy đủ và validate trước. Chỉ khi toàn bộ cấu hình hợp lệ mới chuyển sang trạng thái mới.
+The runtime should construct the new effective configuration, fully resolve it, and validate it beforehand. Transition to the new state only when the entire configuration is valid.
 
-### 16.3. Atomic swap
+### 16.3. Atomic Swap
 
-Có thể tạo immutable configuration snapshot rồi thay reference hiện tại một cách nguyên tử. Request đang chạy có thể tiếp tục dùng snapshot cũ, request mới dùng snapshot mới. Cách này tránh đọc một cấu hình bị cập nhật dở dang.
+Create an immutable configuration snapshot and atomically swap the active reference. In-flight requests can continue using the old snapshot, while new requests use the new snapshot. This avoids reading a partially updated configuration.
 
 ### 16.4. Rollback
 
-Nếu cấu hình mới gây lỗi, hệ thống có thể khôi phục snapshot trước hoặc quay lại profile version đã biết là tốt. Cần lưu version/hash để xác định trạng thái nào được khôi phục.
+If a new configuration causes failures, the system can restore the prior snapshot or revert to a known-good profile version. Store versions/hashes to identify the exact state being restored.
 
-## 17. Versioning và quản lý profile
+## 17. Versioning and Managing Profiles
 
-Profile thay đổi theo ứng dụng, schema và hạ tầng. Nên quản lý version hoặc revision để biết chính xác cấu hình nào đã được triển khai.
+Profiles evolve alongside applications, schemas, and infrastructure. Manage versions or revisions so you know precisely which configuration was deployed.
 
-### 17.1. Profile version
+### 17.1. Profile Versions
 
-Có thể gắn version hoặc revision ID cho profile. Khi schema thay đổi, profile cũ có thể cần migration hoặc được đánh dấu không còn tương thích.
+Attach version or revision IDs to profiles. When schemas change, older profiles may require migration or be marked incompatible.
 
-### 17.2. Schema compatibility
+### 17.2. Schema Compatibility
 
-Khi đổi tên field, thay kiểu hoặc thay default, cần xem xét các profile hiện có. CI có thể validate toàn bộ profile mẫu theo schema mới để phát hiện lỗi trước khi triển khai.
+When renaming fields, changing types, or altering defaults, review existing profiles. CI can validate all sample profiles against new schemas to catch errors before deployment.
 
-### 17.3. Immutable release configuration
+### 17.3. Immutable Release Configuration
 
-Đối với deployment quan trọng, nên tạo artifact hoặc snapshot cấu hình bất biến cho một lần release. Thay đổi sau đó tạo revision mới thay vì sửa ngầm nội dung của revision đã triển khai.
+For critical deployments, produce an immutable configuration artifact or snapshot per release. Subsequent changes create new revisions rather than silently altering the contents of an already-deployed revision.
 
 ### 17.4. Deprecation
 
-Profile hoặc field cũ có thể được đánh dấu deprecated, phát warning và thời hạn loại bỏ. Không nên xóa ngay nếu môi trường đang chạy vẫn phụ thuộc vào chúng.
+Older profiles or fields can be marked deprecated with warnings and removal timelines. Avoid removing them immediately while live environments still depend on them.
 
-## 18. Kiểm tra và kiểm thử profile
+## 18. Testing and Validating Profiles
 
-Profile cần được kiểm tra độc lập và trong tổ hợp cấu hình thực tế.
+Profiles should be tested both independently and in realistic configuration combinations.
 
-Các loại kiểm tra hữu ích:
+Useful checks:
 
-1. Parse và syntax validation của mọi file profile.
-2. Schema validation cho từng profile.
-3. Kiểm tra profile parent tồn tại và không có inheritance cycle.
-4. Kiểm tra conflict giữa nhiều parent hoặc overlay.
-5. Resolve tất cả parameter bắt buộc.
-6. Kiểm tra secret reference có định dạng và quyền hợp lệ.
-7. Validate cross-field constraints.
-8. Kiểm tra profile production không chứa cấu hình debug nguy hiểm.
-9. Snapshot effective configuration cho từng môi trường.
-10. Kiểm tra profile composition hợp lệ.
-11. Kiểm thử reload và rollback nếu runtime hỗ trợ.
-12. Kiểm tra cùng artifact hoạt động trong các profile mục tiêu.
+1. Parse and syntax validation of all profile files.
+2. Schema validation for each profile.
+3. Verifying parent profiles exist and have no inheritance cycles.
+4. Checking conflicts across multiple parents or overlays.
+5. Resolving all required parameters.
+6. Verifying secret references have valid formats and permissions.
+7. Validating cross-field constraints.
+8. Checking that production profiles contain no dangerous debug settings.
+9. Snapshot-testing effective configuration for each environment.
+10. Verifying profile composition validity.
+11. Testing reload and rollback if supported by the runtime.
+12. Verifying the same artifact runs under target profiles.
 
-### 18.1. Unit tests cho merge
+### 18.1. Unit Tests for Merging
 
-Có thể kiểm tra base plus profile tạo effective values như mong đợi. Test cần xác nhận cả giá trị được kế thừa lẫn giá trị bị override.
+Verify that `base` plus `profile` yields the expected effective values. Tests should assert both inherited values and overridden values.
 
-### 18.2. Profile matrix
+### 18.2. Profile Matrices
 
-Với nhiều chiều như environment, region và tenant, có thể tạo ma trận các tổ hợp được hỗ trợ. Không cần test mọi tổ hợp nếu số lượng lớn; có thể test từng chiều và các tổ hợp quan trọng, đồng thời có validation ngăn tổ hợp bị cấm.
+Across dimensions like environment, region, and tenant, build a matrix of supported combinations. You do not need to test every combination if the space is large; test individual dimensions and critical combinations, while enforcing validation against forbidden combinations.
 
-### 18.3. Snapshot tests
+### 18.3. Snapshot Tests
 
-Snapshot effective configuration giúp phát hiện thay đổi ngoài ý muốn. Secret cần được redact trước khi snapshot để không ghi credential vào test artifact.
+Effective configuration snapshots help catch unintended changes. Redact secrets before snapshotting so credentials are never saved in test artifacts.
 
-### 18.4. Integration tests
+### 18.4. Integration Tests
 
-Có thể khởi chạy service với profile test, database tạm và endpoint giả lập để xác nhận ứng dụng thực sự đọc đúng cấu hình và kết nối đúng tài nguyên.
+Start the service with a test profile, temporary database, and mock endpoints to confirm the application actually reads the right configuration and connects to the right resources.
 
-### 18.5. Không dùng dữ liệu production trong test
+### 18.5. Never Use Production Data in Tests
 
-Test nên dùng secret và dữ liệu riêng. Profile test không được trỏ nhầm đến database hoặc API production.
+Tests should use dedicated secrets and data. Test profiles must never accidentally point to production databases or APIs.
 
-## 19. Diagnostic cho lỗi profile
+## 19. Diagnostics for Profile Errors
 
-Khi profile không hợp lệ, thông báo cần chỉ rõ tên profile, field, nguồn và nguyên nhân.
+When a profile is invalid, messages should pinpoint the profile name, field, source, and cause.
 
-Ví dụ:
+For example:
 
 ```text
 Invalid value for profile "production":
@@ -706,7 +706,7 @@ Expected: Integer greater than 0
 Source: profiles/production.dsl:12
 ```
 
-Hoặc:
+Or:
 
 ```text
 Cannot resolve required parameter "DATABASE_URL"
@@ -714,17 +714,17 @@ Profile: staging
 Source: environment parameter declaration
 ```
 
-Diagnostic hữu ích nên gồm:
+Useful diagnostics should include:
 
-- Profile và field liên quan.
-- Giá trị mong đợi hoặc constraint bị vi phạm.
-- Nguồn cấu hình đã cung cấp giá trị.
-- Nguồn nào đã override giá trị trước đó.
-- Gợi ý sửa nếu có.
+- Relevant profile and field.
+- Expected value or violated constraint.
+- Configuration source that supplied the value.
+- Any source that overrode an earlier value.
+- Fix suggestions if applicable.
 
-Với secret, không in giá trị thực tế. Với conflict, nên chỉ rõ các nguồn đang đưa ra giá trị khác nhau và policy được áp dụng hoặc còn thiếu.
+For secrets, never print the actual value. For conflicts, clearly show the sources providing differing values and which policy applied or was missing.
 
-## 20. Ví dụ tổng hợp: cấu hình ứng dụng theo môi trường
+## 20. Comprehensive Example: Configuring an Application by Environment
 
 Base profile:
 
@@ -777,59 +777,59 @@ profile production extends orderService {
 }
 ```
 
-Khi kích hoạt production, hệ thống hợp nhất base với profile, resolve database URL và secret reference, chuyển kiểu, rồi validate các ràng buộc. Chỉ sau khi thành công mới tạo effective configuration và khởi động dịch vụ.
+When activating `production`, the system merges base with the profile, resolves the database URL and secret references, converts types, and validates constraints. Only upon success does it produce the effective configuration and start the service.
 
-### 20.1. Một số invariant của ví dụ
+### 20.1. Example Invariants
 
-- `http.port` phải nằm trong khoảng 1 đến 65535.
-- `database.pool.min` không lớn hơn `database.pool.max`.
-- `database.url` phải là URI hợp lệ.
-- Production phải bật TLS.
-- `security.debugEndpoints` phải false trong production.
-- Secret phải đến từ nguồn được phê duyệt.
+- `http.port` must lie between `1` and `65535`.
+- `database.pool.min` must not exceed `database.pool.max`.
+- `database.url` must be a valid URI.
+- Production must enable TLS.
+- `security.debugEndpoints` must be `false` in production.
+- Secrets must originate from approved sources.
 
-Nếu một invariant không thỏa, ứng dụng nên từ chối khởi động hoặc deployment pipeline phải dừng trước khi triển khai.
+If any invariant fails, the application should refuse to start or the deployment pipeline must halt before deploying.
 
-## 21. Các lỗi thiết kế thường gặp
+## 21. Common Design Pitfalls
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Sao chép toàn bộ cấu hình cho từng môi trường | Các giá trị chung dần lệch nhau | Dùng base profile và overlay |
-| Không định nghĩa precedence | Giá trị cuối phụ thuộc thứ tự nạp tình cờ | Khai báo thứ tự và policy rõ |
-| Dùng development làm default ở production | Dịch vụ có thể chạy debug hoặc dùng tài nguyên sai | Yêu cầu profile production tường minh |
-| Ghi secret trực tiếp trong file | Credential có thể bị commit hoặc lộ log | Dùng secret reference và secret store |
-| Không validate sau merge | Profile riêng lẻ hợp lệ nhưng kết quả cuối sai | Validate effective configuration |
-| Coi absent và null giống nhau | Giá trị bị xóa hoặc giữ ngoài ý muốn | Định nghĩa rõ semantics của missing/null |
-| Cho phép override mọi field | Lớp ít tin cậy có thể hạ bảo mật | Field-level policy và protected settings |
-| Không phát hiện profile cycle | Resolver có thể lặp vô hạn hoặc kết quả không rõ | Kiểm tra đồ thị kế thừa |
-| Quá nhiều profile tổ hợp | Khó hiểu và khó kiểm thử | Composition theo các chiều độc lập |
-| Không quản lý version | Không tái tạo được cấu hình đã triển khai | Lưu revision và schema version |
-| Reload không nguyên tử | Request có thể đọc cấu hình nửa cũ nửa mới | Snapshot và atomic swap |
-| Không theo dõi drift | Runtime khác desired state mà không ai biết | So sánh effective profile với runtime state |
+| Duplicating full config per environment | Shared values gradually diverge | Use base profiles and overlays |
+| Undefined precedence | Final values depend on accidental load order | Declare ordering and explicit policies |
+| Defaulting to development in production | Services may run debug mode or wrong resources | Require explicit production profile |
+| Writing secrets directly in files | Credentials may be committed or leaked in logs | Use secret references and secret stores |
+| Skipping post-merge validation | Individual profiles valid, merged result broken | Validate effective configuration |
+| Treating absent and null identically | Values unexpectedly cleared or retained | Define clear missing/null semantics |
+| Allowing every field to be overridden | Less trusted layers can weaken security | Field-level policies and protected settings |
+| Ignoring profile cycles | Resolver can loop infinitely or return unclear results | Validate the inheritance graph |
+| Combinatorial profile explosion | Hard to understand and test | Compose across independent dimensions |
+| No version management | Cannot reproduce deployed configurations | Store revisions and schema versions |
+| Non-atomic reloads | Requests may see half-old, half-new config | Use snapshots and atomic swaps |
+| Not tracking drift | Runtime diverges from desired state unnoticed | Compare effective profiles against runtime state |
 
-## 22. Nguyên tắc thiết kế profile môi trường cho DSL
+## 22. Design Principles for Environment Profiles in a DSL
 
-Khi thiết kế cơ chế profile, có thể áp dụng các nguyên tắc sau:
+When designing a profile mechanism, apply the following principles:
 
-1. **Tách base khỏi khác biệt môi trường.** Chỉ override những giá trị thực sự khác.
-2. **Dùng tên profile ổn định.** Mô tả rõ mục đích và phạm vi.
-3. **Định nghĩa inheritance và overlay.** Quy định chu trình, nhiều parent và precedence.
-4. **Kích hoạt tường minh.** Không suy đoán production từ hostname hoặc điều kiện không ổn định.
-5. **Phân biệt absent, null và default.** Mỗi trạng thái phải có semantics rõ.
-6. **Dùng tham số có kiểu.** Chuyển đổi và validate biến môi trường trước khi runtime sử dụng.
-7. **Tham chiếu secret an toàn.** Không lưu credential trực tiếp trong repository.
-8. **Validate effective configuration.** Kiểm tra cả field riêng lẻ lẫn invariant giữa nhiều trường.
-9. **Bảo vệ trường nhạy cảm.** Không cho overlay ít tin cậy ghi đè chính sách bảo mật.
-10. **Giữ provenance.** Có thể biết giá trị cuối đến từ file, profile hay runtime parameter nào.
-11. **Quản lý version và drift.** Tái tạo được cấu hình đã triển khai và phát hiện khác biệt.
-12. **Thiết kế reload có kiểm soát.** Validate trước, áp dụng nguyên tử và có rollback khi cần.
-13. **Kiểm thử profile matrix.** Bao phủ môi trường và các tổ hợp được hỗ trợ.
-14. **Giữ artifact và cấu hình tách biệt khi có thể.** Cùng một binary có thể được cấu hình khác nhau khi triển khai.
+1. **Separate base from environment differences.** Override only values that genuinely differ.
+2. **Use stable profile names.** Clearly describe purpose and scope.
+3. **Define inheritance and overlays.** Specify cycles, multiple parents, and precedence.
+4. **Activate explicitly.** Never guess `production` from hostnames or unstable conditions.
+5. **Distinguish absent, null, and default.** Each state must have clear semantics.
+6. **Use typed parameters.** Convert and validate environment variables before runtime consumption.
+7. **Reference secrets safely.** Never store credentials directly in repositories.
+8. **Validate effective configuration.** Check both individual fields and cross-field invariants.
+9. **Protect sensitive fields.** Do not let less-trusted overlays override security policies.
+10. **Maintain provenance.** Trace final values back to their file, profile, or runtime parameter.
+11. **Manage versions and drift.** Reproduce deployed configurations and detect divergence.
+12. **Design controlled reloads.** Validate first, apply atomically, and support rollback when needed.
+13. **Test the profile matrix.** Cover environments and supported combinations.
+14. **Keep artifacts and configuration separate when possible.** The same binary can be configured differently at deployment.
 
-## 23. Kết luận
+## 23. Conclusion
 
-Profile môi trường là một tập cấu hình có tên dùng để điều chỉnh ứng dụng theo bối cảnh development, test, staging, production hoặc các chiều triển khai khác. Trong DSL cấu hình, profile thường kết hợp với base configuration, kế thừa và overlay để tránh sao chép toàn bộ thiết lập.
+Environment profiles are named configuration sets used to adapt an application to `development`, `test`, `staging`, `production`, or other deployment dimensions. In configuration DSLs, profiles commonly combine with base configurations, inheritance, and overlays to avoid duplicating full setups.
 
-Một hệ thống profile đáng tin cậy cần quy định rõ cách kích hoạt, thứ tự ưu tiên, semantics của giá trị thiếu/null, tham số môi trường, secret reference và validation sau merge. Effective configuration nên có thể xem, truy vết nguồn gốc, version hóa và kiểm thử trước khi ứng dụng hoặc deployment system sử dụng.
+A reliable profile system clearly specifies activation, precedence ordering, missing/`null` value semantics, environment parameters, secret references, and post-merge validation. Effective configurations should be inspectable, traceable to their origins, versioned, and validated before the application or deployment system consumes them.
 
-Khi profile được quản lý như một phần của hợp đồng triển khai, nhóm có thể dùng cùng artifact qua nhiều môi trường, hạn chế cấu hình sai, bảo vệ credential và tái tạo chính xác trạng thái đã phát hành. Điều quan trọng là mọi khác biệt theo môi trường phải được khai báo có chủ đích, kiểm tra tự động và có thể giải thích.
+When profiles are managed as part of the deployment contract, teams can promote the same artifact across environments, prevent misconfigurations, protect credentials, and accurately reproduce released states. Crucially, every environment difference should be declared intentionally, validated automatically, and remain explainable.

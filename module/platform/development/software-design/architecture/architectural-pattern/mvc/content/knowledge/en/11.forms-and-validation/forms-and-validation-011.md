@@ -1,89 +1,89 @@
-# Thiết kế thông báo lỗi rõ nghĩa và hỗ trợ nhiều ngôn ngữ
+# Designing Clear and Multilingual Error Messages
 
-Thông báo lỗi là một phần của hợp đồng tương tác giữa ứng dụng MVC và người dùng. Khi biểu mẫu không hợp lệ, người dùng không có quyền thực hiện thao tác hoặc hệ thống gặp sự cố, View cần giải thích điều gì đã xảy ra và hướng dẫn bước tiếp theo. Một thông báo tốt phải đủ cụ thể để người dùng hành động, nhất quán giữa các màn hình và có thể hiển thị bằng ngôn ngữ phù hợp.
+Error messages are part of the interaction contract between an MVC application and its users. When a form is invalid, a user lacks permission for an action, or the system encounters a fault, the View must explain what happened and guide the next step. A good message is specific enough for users to act on, consistent across screens, and displayable in the appropriate language.
 
-Trong MVC (Model–View–Controller), Controller tiếp nhận request và điều phối xử lý; Model hoặc dịch vụ nghiệp vụ xác định thao tác có hợp lệ hay không; View trình bày lỗi theo ngữ cảnh. Để hỗ trợ nhiều ngôn ngữ, phần xử lý nên phát ra mã lỗi hoặc loại lỗi ổn định, còn adapter trình bày chọn thông điệp tương ứng với locale. Nhờ vậy, quy tắc nghiệp vụ không phụ thuộc vào câu chữ của một ngôn ngữ cụ thể và cùng một lỗi có thể được trình bày nhất quán trên trang HTML hoặc API.
+In MVC (Model–View–Controller), the Controller receives requests and orchestrates processing; the Model or business service determines whether an operation is valid; the View presents errors in context. To support multiple languages, processing logic should emit stable error codes or typed errors, while the presentation adapter selects messages matching the locale. Thus, business rules do not depend on wording in any single language, and the same error can be rendered consistently on HTML pages or APIs.
 
-## 1. Thế nào là một thông báo lỗi rõ nghĩa?
+## 1. What Makes an Error Message Clear?
 
-Một thông báo hữu ích giúp người dùng trả lời được ba câu hỏi:
+A helpful message answers three questions for the user:
 
-1. **Điều gì không đúng?** Nêu trường, thao tác hoặc trạng thái đang có vấn đề.
-2. **Vì sao thao tác chưa hoàn tất?** Giải thích nguyên nhân ở mức người dùng có thể hiểu.
-3. **Có thể làm gì tiếp theo?** Đưa ra hành động sửa dữ liệu, kiểm tra lại, đăng nhập, xin quyền hoặc thử lại khi phù hợp.
+1. **What is wrong?** State the affected field, action, or status.
+2. **Why could the action not complete?** Explain the cause in terms the user understands.
+3. **What can be done next?** Suggest fixing input, rechecking, signing in, requesting permission, or retrying when appropriate.
 
-Ví dụ:
+Examples:
 
-| Thông báo kém hữu ích | Thông báo rõ nghĩa hơn |
+| Unhelpful Message | Clearer Message |
 |---|---|
-| Dữ liệu không hợp lệ. | Nhập địa chỉ email theo dạng `ten@example.com`. |
-| Lỗi xảy ra. | Không thể lưu địa chỉ vì mã bưu chính cần có 5 chữ số. |
-| Không thành công. | Đơn hàng đã được giao nên không thể hủy. |
-| Access denied. | Bạn không có quyền chỉnh sửa hồ sơ này. Hãy liên hệ người quản lý nếu cần hỗ trợ. |
-| Server error. | Dịch vụ đang tạm thời không khả dụng. Vui lòng thử lại sau. |
+| Invalid data. | Enter an email address in the format `name@example.com`. |
+| An error occurred. | Could not save address because the postal code requires 5 digits. |
+| Failed. | This order has already been shipped and cannot be cancelled. |
+| Access denied. | You do not have permission to edit this profile. Contact your manager if you need access. |
+| Server error. | The service is temporarily unavailable. Please try again later. |
 
-Thông báo không nhất thiết phải dài. Nó cần cụ thể, đúng sự thật và phù hợp với khả năng khắc phục của người dùng. Không nên đổ lỗi cho người dùng bằng những câu như “Bạn nhập sai”; hãy mô tả điều cần sửa một cách trung lập.
+Messages do not need to be long. They need to be specific, accurate, and aligned with what the user can fix. Avoid blaming the user with phrases like "You entered it wrong"; describe what needs adjusting neutrally.
 
-### 1.1. Đặt lỗi gần nơi người dùng cần xử lý
+### 1.1. Place Errors Near Where the User Acts
 
-Với lỗi validation, đặt thông báo ngay cạnh trường liên quan để người dùng biết cần sửa gì. Nếu có nhiều lỗi, hiển thị thêm phần tóm tắt ở đầu biểu mẫu để người dùng có thể nhận ra toàn bộ vấn đề và điều hướng đến từng trường.
+For validation errors, place the message right next to the related field so users know what to change. When there are multiple errors, show an additional summary at the top of the form so users can see all issues and jump to each field.
 
-Với lỗi không gắn với trường, như phiên đăng nhập hết hạn hoặc hệ thống không thể lưu dữ liệu, dùng vùng thông báo chung ở đầu biểu mẫu hoặc khu vực nội dung. Không gắn lỗi hệ thống vào một trường bất kỳ chỉ để tận dụng giao diện lỗi có sẵn.
+For non-field errors—such as an expired login session or a failure to save—use a global banner at the top of the form or content area. Never attach a system error to an arbitrary field just to reuse an existing field-error widget.
 
-### 1.2. Phân biệt lỗi có thể sửa và lỗi cần hỗ trợ
+### 1.2. Distinguish Fixable Errors from Support-Needed Errors
 
-- Lỗi dữ liệu đầu vào thường cần hướng dẫn sửa trường hoặc thay đổi lựa chọn.
-- Lỗi quy tắc nghiệp vụ cần giải thích trạng thái hiện tại và điều kiện cần đáp ứng.
-- Lỗi xác thực cần hướng dẫn đăng nhập lại hoặc làm mới phiên.
-- Lỗi phân quyền cần nói rõ người dùng không thể thực hiện thao tác, có thể chỉ dẫn liên hệ quản trị viên.
-- Lỗi hạ tầng thường cần thông báo ngắn gọn, có thể cung cấp mã tham chiếu và hướng dẫn thử lại sau.
+- Input data errors usually need instructions on fixing a field or changing a choice.
+- Business rule errors need an explanation of current state and required conditions.
+- Authentication errors need guidance to sign in again or refresh the session.
+- Authorization errors should clearly state the user cannot perform the action, optionally directing them to an administrator.
+- Infrastructure errors usually need a concise notice, optionally with a reference code and guidance to retry later.
 
-Không nên cung cấp nút “Thử lại” cho lỗi dữ liệu không hợp lệ hoặc lỗi thiếu quyền. Retry chỉ có ích khi nguyên nhân có thể tạm thời và việc gửi lại an toàn.
+Do not offer a "Retry" button for invalid input or missing permissions. Retrying helps only when the failure may be transient and resending is safe.
 
-## 2. Phân loại lỗi trước khi tạo thông báo
+## 2. Classifying Errors Before Crafting Messages
 
-Một ứng dụng thường có nhiều nguồn phát sinh lỗi. Phân loại chúng giúp chọn thông báo, vị trí hiển thị và cách xử lý phù hợp.
+An application has many error sources. Classifying them helps choose the right message, display location, and handling strategy.
 
-| Nhóm lỗi | Ví dụ | Cách phản hồi cho người dùng |
+| Error Group | Example | How to Respond to Users |
 |---|---|---|
-| Binding hoặc cú pháp request | Không chuyển được chuỗi thành số; thiếu body bắt buộc | Nêu dữ liệu hoặc cấu trúc không hợp lệ, yêu cầu gửi lại đúng định dạng |
-| Validation trường | Email sai định dạng; mật khẩu quá ngắn | Hiển thị lỗi ngay cạnh trường và hướng dẫn sửa |
-| Validation liên trường | Ngày kết thúc sớm hơn ngày bắt đầu | Hiển thị lỗi chung cho nhóm trường liên quan |
-| Quy tắc nghiệp vụ | Đơn đã giao không thể hủy | Giải thích trạng thái hiện tại và điều kiện thao tác |
-| Xác thực | Chưa đăng nhập hoặc phiên hết hạn | Yêu cầu đăng nhập lại theo luồng an toàn |
-| Phân quyền | Người dùng không có quyền cập nhật tài nguyên | Thông báo không đủ quyền, không tiết lộ dữ liệu hạn chế |
-| Xung đột dữ liệu | Bản ghi đã được người khác cập nhật | Yêu cầu tải lại hoặc xem lại thay đổi trước khi lưu |
-| Lỗi hệ thống | Database timeout hoặc dịch vụ ngoài không phản hồi | Thông báo sự cố tạm thời và mã tham chiếu nếu cần |
+| Binding or request syntax | Cannot convert string to number; missing required body | State invalid data or structure; ask to resend in proper format |
+| Field validation | Malformed email; password too short | Display error right beside the field with fix instructions |
+| Cross-field validation | End date earlier than start date | Display a shared error for the related group of fields |
+| Business rule | Shipped order cannot be cancelled | Explain current state and operation rules |
+| Authentication | Not signed in or session expired | Prompt re-authentication through a secure flow |
+| Authorization | User lacks permission to update resource | State insufficient permission without leaking restricted data |
+| Data conflict | Record was updated elsewhere | Ask user to reload or review changes before saving |
+| System error | Database timeout or unresponsive external service | Report temporary issue and provide a reference ID if needed |
 
-Mã HTTP là tín hiệu ở ranh giới giao thức, không phải toàn bộ nội dung lỗi. `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, `409 Conflict`, `422 Unprocessable Content` và `5xx` có thể được ánh xạ thành thông báo khác nhau tùy hợp đồng API. Không nên biến mọi exception thành lỗi “Dữ liệu không hợp lệ”.
+HTTP status codes are signals at the protocol boundary, not the entire error payload. `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, `409 Conflict`, `422 Unprocessable Content`, and `5xx` can be mapped to distinct messages per the API contract. Never turn every exception into "Invalid input".
 
-### 2.1. Validation cấu trúc và validation nghiệp vụ
+### 2.1. Structural Validation vs. Business Validation
 
-Validation cấu trúc có thể kiểm tra ngay tại ranh giới Controller: trường bắt buộc, độ dài chuỗi, định dạng email, số lượng dương hoặc danh sách không rỗng. Validation nghiệp vụ cần trạng thái và ngữ cảnh ứng dụng: khách hàng có được đặt hàng không, đơn hàng có thể hủy không, tài khoản có đủ hạn mức không.
+Structural validation can be checked immediately at the Controller boundary: required fields, string lengths, email format, positive quantities, or non-empty lists. Business validation requires application state and context: whether the customer is eligible to order, whether the order can be cancelled, or whether the account has sufficient quota.
 
-Thông báo cho hai nhóm này có thể cùng xuất hiện trên biểu mẫu, nhưng nơi phát sinh phải rõ ràng. Controller hoặc framework web xử lý lỗi binding; Model và dịch vụ nghiệp vụ xác định điều kiện miền; lớp ánh xạ lỗi chuyển kết quả sang thông điệp phù hợp. Không đặt quy tắc nghiệp vụ chỉ trong JavaScript hoặc annotation ở biểu mẫu vì request có thể được gửi trực tiếp đến server.
+Messages from both groups may appear together on a form, yet their origin must stay clear. The Controller or web framework handles binding errors; the Model and business services enforce domain conditions; an error-mapping layer translates outcomes into appropriate messages. Do not put business rules solely in JavaScript or form annotations because requests can be sent directly to the server.
 
-### 2.2. Lỗi trường và lỗi tổng thể
+### 2.2. Field Errors and Global Errors
 
-Một biểu mẫu có thể có lỗi ở nhiều trường cùng lúc. Ví dụ, địa chỉ giao hàng thiếu tên đường và mã bưu chính; đồng thời ngày giao hàng được chọn không còn khả dụng. Hai lỗi đầu gắn với trường, lỗi cuối có thể gắn với toàn bộ yêu cầu.
+A form can fail on multiple fields simultaneously. For instance, a shipping address lacks street name and postal code, while the chosen delivery date is no longer available. The first two bind to fields; the last applies to the entire request.
 
-Nên biểu diễn hai loại riêng:
+Represent both kinds distinctly:
 
-- `fieldErrors`: danh sách lỗi có `field`, `code` và thông điệp đã dịch.
-- `globalErrors`: lỗi không thuộc một trường cụ thể, có mã và thông điệp riêng.
+- `fieldErrors`: list of errors containing `field`, `code`, and translated message.
+- `globalErrors`: errors not tied to a single field, with their own code and message.
 
-Không nên chỉ trả về một chuỗi lỗi tổng thể nếu người dùng cần sửa nhiều trường. Cũng không nên giả định mỗi trường chỉ có một lỗi; một trường có thể vi phạm nhiều ràng buộc.
+Do not return only one global string when the user must fix multiple fields. Likewise, do not assume each field can have at most one error; a single field can violate multiple constraints.
 
-## 3. Tách mã lỗi khỏi câu thông báo
+## 3. Separating Error Codes from Message Text
 
-Mã lỗi và thông điệp phục vụ hai mục đích khác nhau:
+Error codes and messages serve two distinct roles:
 
-- **Mã lỗi (error code):** định danh ổn định để chương trình, log, kiểm thử và client nhận diện loại lỗi.
-- **Thông điệp (message):** câu chữ dành cho người dùng, được chọn theo ngôn ngữ và ngữ cảnh.
+- **Error code:** a stable identifier allowing code, logs, tests, and clients to recognize the error type.
+- **Message:** human-readable prose selected by language and context.
 
-Ví dụ:
+Examples:
 
-| Error code | Tiếng Việt | English |
+| Error Code | Vietnamese | English |
 |---|---|---|
 | `VALIDATION_EMAIL_INVALID` | Địa chỉ email chưa đúng định dạng. | Enter a valid email address. |
 | `VALIDATION_REQUIRED` | Trường này không được để trống. | This field is required. |
@@ -92,30 +92,30 @@ Ví dụ:
 | `RESOURCE_VERSION_CONFLICT` | Dữ liệu đã được cập nhật ở nơi khác. Hãy tải lại trước khi lưu. | This item was changed elsewhere. Reload it before saving. |
 | `SYSTEM_TEMPORARILY_UNAVAILABLE` | Dịch vụ đang tạm thời không khả dụng. Vui lòng thử lại sau. | The service is temporarily unavailable. Please try again later. |
 
-Client nên dựa vào `code` để quyết định hành vi như focus trường lỗi, mở luồng đăng nhập hoặc hiển thị nút thử lại. Không nên dựa vào việc so sánh chuỗi tiếng Việt hoặc tiếng Anh vì nội dung có thể thay đổi theo bản dịch.
+Clients should inspect `code` to drive behavior—such as focusing an invalid field, starting a login flow, or showing a retry button. Never compare localized Vietnamese or English sentences, as wording can change across translations.
 
-### 3.1. Mã lỗi cần ổn định và có phạm vi
+### 3.1. Error Codes Must Be Stable and Scoped
 
-Một mã lỗi tốt:
+A good error code:
 
-- Có ý nghĩa rõ và không phụ thuộc câu chữ của một ngôn ngữ.
-- Không thay đổi chỉ vì đội nội dung sửa cách diễn đạt.
-- Có phạm vi phân biệt đủ để client xử lý đúng.
-- Không chứa dữ liệu người dùng, thông tin bí mật hoặc chi tiết triển khai.
+- Has clear meaning independent of any single language's phrasing.
+- Does not change simply because writers refine copy.
+- Has enough granularity for clients to react accurately.
+- Contains no user data, secrets, or implementation details.
 
-Tránh dùng tên exception Java như `IllegalArgumentException` làm mã API công khai. Exception có thể được đổi tên hoặc thay thế khi refactor; mã lỗi công khai cần thuộc hợp đồng ứng dụng. Cũng tránh dùng một mã `ERROR` chung cho mọi trường hợp vì client không thể quyết định cách khắc phục.
+Avoid exposing Java exception names like `IllegalArgumentException` as public API codes. Exceptions get renamed or replaced during refactoring; public error codes belong to the application contract. Also avoid a single generic `ERROR` code for all cases, which leaves clients unable to decide recovery steps.
 
-### 3.2. Không đưa thông điệp đã dịch vào Model nghiệp vụ
+### 3.2. Keep Translated Messages Out of the Business Model
 
-Model nghiệp vụ nên biểu đạt lỗi bằng loại lỗi, mã hoặc kết quả có ý nghĩa miền, chẳng hạn `OrderCannotBeCancelled`. Nó không nên trả câu tiếng Việt hoặc tiếng Anh đã dịch. Nếu Model giữ chuỗi hiển thị, quy tắc nghiệp vụ sẽ phụ thuộc vào ngôn ngữ và khó được dùng lại ở API, tác vụ nền hoặc ứng dụng khác.
+The business Model should express failures via typed errors, codes, or domain-meaningful results such as `OrderCannotBeCancelled`. It should not return translated Vietnamese or English sentences. If the Model holds display strings, business logic becomes coupled to a language and harder to reuse in APIs, background jobs, or other apps.
 
-Adapter web hoặc tầng trình bày nhận mã lỗi và tham số, sau đó dùng message catalog để tạo thông điệp theo locale. Với lỗi validation, framework có thể giữ message key trong metadata của lỗi và chỉ phân giải thành câu chữ khi tạo phản hồi.
+The web adapter or presentation layer receives the error code and arguments, then uses a message catalog to produce locale-appropriate text. For validation errors, the framework can hold a message key in error metadata and resolve it to prose only when building the response.
 
-## 4. Thiết kế message catalog cho nhiều ngôn ngữ
+## 4. Designing a Multilingual Message Catalog
 
-Message catalog là tập hợp các khóa thông điệp và bản dịch theo từng locale. Mỗi ý nghĩa có một khóa ổn định; mỗi ngôn ngữ cung cấp nội dung tương ứng.
+A message catalog is a collection of message keys and per-locale translations. Each meaning has one stable key; each language supplies its corresponding text.
 
-Ví dụ cấu trúc trong ứng dụng Spring Boot:
+Example layout in a Spring Boot application:
 
 ```text
 src/main/resources/
@@ -124,9 +124,9 @@ src/main/resources/
 └── messages_en.properties
 ```
 
-`messages.properties` có thể chứa ngôn ngữ mặc định hoặc các khóa dự phòng. `messages_vi.properties` và `messages_en.properties` chứa bản dịch theo locale. Nếu dự án chọn tiếng Việt làm mặc định, cần cấu hình và kiểm thử fallback nhất quán, không dựa vào ngôn ngữ hệ điều hành của máy chủ.
+`messages.properties` can hold the default language or fallback keys. `messages_vi.properties` and `messages_en.properties` hold locale-specific translations. If a project picks a default language, configure and test fallback behavior explicitly rather than relying on the server OS locale.
 
-### 4.1. Ví dụ bản dịch
+### 4.1. Translation Examples
 
 `messages_vi.properties`:
 
@@ -150,13 +150,13 @@ error.validation.title=Please review the information you entered.
 error.system.unavailable=The service is temporarily unavailable. Please try again later.
 ```
 
-Placeholder phải được quy định rõ và có giá trị tương ứng khi định dạng.
+Placeholders must be clearly specified and populated with matching arguments when formatted.
 
-Khóa nên được nhóm theo ngữ cảnh hoặc loại lỗi. Tránh đặt tên khóa theo câu tiếng Việt, ví dụ `email-sai-dinh-dang`, vì tên khóa cần ổn định khi nội dung được viết lại hoặc bổ sung ngôn ngữ mới.
+Keys should be grouped by context or error category. Avoid naming keys after source-language phrasing (such as `email-sai-dinh-dang`), since keys must remain stable when copy is rewritten or new languages are added.
 
-### 4.2. Cấu hình Spring Boot
+### 4.2. Spring Boot Configuration
 
-Với Spring Boot, có thể cấu hình message bundle trong `application.properties`:
+In Spring Boot, message bundles can be configured in `application.properties`:
 
 ```properties
 spring.messages.basename=messages
@@ -164,36 +164,36 @@ spring.messages.encoding=UTF-8
 spring.messages.fallback-to-system-locale=false
 ```
 
-`basename` chỉ định tên bundle; encoding xác định cách đọc file; tắt fallback theo locale hệ thống giúp kết quả không thay đổi bất ngờ theo cấu hình máy chủ. Cần chọn một locale mặc định rõ ràng và cung cấp bản dịch dự phòng cho những khóa bắt buộc.
+`basename` specifies the bundle name; `encoding` specifies file character encoding; disabling system-locale fallback prevents results from shifting unexpectedly across server environments. Choose an explicit default locale and provide fallback translations for required keys.
 
-### 4.3. Chọn locale cho request
+### 4.3. Selecting the Locale for a Request
 
-Locale có thể đến từ nhiều nguồn: lựa chọn ngôn ngữ trong hồ sơ người dùng, tùy chọn lưu trong cookie/session, tham số URL hoặc header `Accept-Language`. Ứng dụng cần quy định thứ tự ưu tiên. Một chính sách phổ biến là:
+Locale can come from several sources: user profile preference, cookie/session selection, URL parameter, or the `Accept-Language` header. The application must define a clear precedence order. A common policy is:
 
-1. Ngôn ngữ người dùng đã chọn và lưu trong hồ sơ hoặc phiên.
-2. Tùy chọn ngôn ngữ được ứng dụng cho phép trong cookie hoặc URL.
-3. Ngôn ngữ phù hợp nhất trong `Accept-Language`.
-4. Locale mặc định của ứng dụng.
+1. Language chosen by the user and saved in their profile or session.
+2. Allowed language preference in a cookie or URL.
+3. Best matching language from `Accept-Language`.
+4. Default application locale.
 
-Không nên hỗ trợ mọi locale mà trình duyệt gửi nếu ứng dụng chỉ có một số bản dịch. Hãy chuẩn hóa và đối chiếu với danh sách locale được hỗ trợ; nếu không khớp, dùng fallback đã định nghĩa.
+Do not support arbitrary locales sent by browsers if the application maintains only specific translations. Normalize and match against supported locales; if none match, use the defined fallback.
 
-Trong Spring MVC, `LocaleResolver` hoặc `LocaleContextResolver` có thể xác định locale cho request. Với API, có thể chọn locale theo `Accept-Language` và trả `Content-Language` để client biết ngôn ngữ của thông điệp. Nếu API không cam kết thông điệp bản địa hóa, có thể chỉ trả mã lỗi ổn định để client tự dịch.
+In Spring MVC, `LocaleResolver` or `LocaleContextResolver` determines the request locale. For APIs, select locale from `Accept-Language` and return `Content-Language` so clients know the message language. If an API does not guarantee localized messages, it can return only stable error codes for clients to translate.
 
-### 4.4. Fallback khi thiếu bản dịch
+### 4.4. Fallback When a Translation Is Missing
 
-Nếu thiếu khóa ở locale được chọn, ứng dụng cần có hành vi dự phòng:
+If a key is missing in the selected locale, the application needs defined fallback behavior:
 
-- Dùng bản dịch của locale mặc định nếu có.
-- Nếu vẫn thiếu, hiển thị thông báo chung an toàn và ghi log để nhóm phát triển bổ sung khóa.
-- Trong môi trường phát triển hoặc CI, có thể coi khóa bắt buộc bị thiếu là lỗi kiểm tra.
+- Use the default locale's translation if present.
+- If still missing, display a safe generic message and log the gap so developers can add the key.
+- In development or CI, treat missing required keys as check failures.
 
-Không nên hiển thị nguyên key kỹ thuật như `order.cancel.already-shipped` cho người dùng cuối. Cũng không nên trả về nội dung exception thô chỉ vì không tìm được bản dịch.
+Never display raw technical keys like `order.cancel.already-shipped` to end users. Nor should you fall back to raw exception messages just because a translation was missing.
 
-## 5. Placeholder, số nhiều và định dạng theo locale
+## 5. Placeholders, Plurals, and Locale-Aware Formatting
 
-Thông điệp thường cần chèn dữ liệu như tên trường, giới hạn ký tự hoặc số lượng. Dùng placeholder có tên hoặc tham số có thứ tự thay vì nối chuỗi thủ công.
+Messages often interpolate data such as field names, character limits, or counts. Use named or positional placeholders instead of manual string concatenation.
 
-Ví dụ:
+Example:
 
 ```java
 String message = messageSource.getMessage(
@@ -203,54 +203,54 @@ String message = messageSource.getMessage(
 );
 ```
 
-Không nên tạo câu bằng cách nối các mảnh như `"Có " + count + " đơn hàng"`, vì trật tự từ và cách biến đổi theo số nhiều khác nhau giữa ngôn ngữ. Với thông điệp có số nhiều, giống ngữ pháp hoặc cấu trúc phức tạp, dùng cơ chế hỗ trợ pluralization như ICU MessageFormat hoặc thư viện i18n tương ứng. Mỗi ngôn ngữ có thể có nhiều quy tắc số nhiều hơn hai dạng “một/nhiều”.
+Do not construct sentences by concatenating fragments like `"There are " + count + " orders"`, as word order and plural rules vary across languages. For messages involving plurals, grammatical gender, or complex grammar, use pluralization mechanisms like ICU `MessageFormat` or corresponding i18n libraries. Languages can have more than just two singular/plural forms.
 
-Ngày, giờ, số thập phân và tiền tệ cũng cần định dạng theo locale và ngữ cảnh dữ liệu. Locale quyết định cách viết dấu phân cách và thứ tự ngày; múi giờ phải đến từ quy ước nghiệp vụ hoặc tùy chọn người dùng; currency phải lấy từ giá trị tiền tệ, không suy ra chỉ từ ngôn ngữ.
+Dates, times, decimals, and currencies also require locale- and context-aware formatting. Locale dictates separators and date component order; time zones must come from business rules or user preferences; currency must come from the monetary value itself, never inferred solely from language.
 
-### 5.1. Placeholder phải an toàn và có ngữ nghĩa
+### 5.1. Keep Placeholders Safe and Meaningful
 
-Chỉ truyền dữ liệu cần thiết để giải thích lỗi. Không đưa nội dung người dùng nhập trực tiếp vào thông báo nếu không cần thiết. Nếu cần hiển thị giá trị, phải escape khi render HTML và không dùng chuỗi đó để tạo markup hoặc SQL.
+Pass only the data needed to explain the error. Avoid inserting arbitrary user-entered text into messages unless necessary. When displaying user values, escape them when rendering HTML and never use them to build markup or SQL.
 
-Nên đặt tên placeholder theo ý nghĩa, ví dụ `{min}`, `{max}`, `{orderNumber}`. Tất cả bản dịch của cùng một key phải giữ cùng tập tham số và ý nghĩa tương đương. Kiểm tra tự động có thể phát hiện bản dịch thiếu placeholder.
+Name placeholders semantically, e.g. `{min}`, `{max}`, `{orderNumber}`. All translations of a key must preserve the same parameter set and equivalent meaning. Automated checks can catch translations missing placeholders.
 
-## 6. Tạo thông báo lỗi trong luồng MVC
+## 6. Generating Error Messages in the MVC Flow
 
-Một cách tổ chức phù hợp là giữ lỗi có cấu trúc ở tầng ứng dụng, rồi chuyển thành thông điệp ở adapter web.
+A clean structure keeps structured errors in the application layer and converts them to prose in the web adapter.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant C as Controller
     participant S as Application Service
-    participant M as Model nghiệp vụ
+    participant M as Business Model
     participant H as Error Handler / MessageSource
-    participant V as View hoặc API Response
-    User->>C: Gửi biểu mẫu
-    C->>C: Binding và validation đầu vào
-    alt Lỗi cấu trúc hoặc validation
+    participant V as View or API Response
+    User->>C: Submit form
+    C->>C: Binding and input validation
+    alt Structural or validation error
         C->>H: Field errors + locale
-        H->>V: Thông điệp đã dịch
-    else Dữ liệu qua validation đầu vào
-        C->>S: Gửi command
-        S->>M: Thực hiện quy tắc nghiệp vụ
-        M-->>S: Kết quả hoặc lỗi miền
-        alt Lỗi nghiệp vụ
+        H->>V: Translated messages
+    else Input passes validation
+        C->>S: Send command
+        S->>M: Execute business rules
+        M-->>S: Result or domain error
+        alt Business error
             S-->>C: Error code / typed exception
             C->>H: Error code + arguments + locale
-            H->>V: Thông điệp đã dịch
-        else Thành công
+            H->>V: Translated messages
+        else Success
             S-->>C: Application result
-            C->>V: View Model hoặc response thành công
+            C->>V: View Model or success response
         end
     end
-    V-->>User: Phản hồi theo ngôn ngữ phù hợp
+    V-->>User: Response in appropriate language
 ```
 
-Controller chịu trách nhiệm tiếp nhận request và chọn phản hồi. Dịch vụ hoặc Model phát biểu lỗi ở mức nghiệp vụ. Error handler tra message catalog bằng locale hiện tại, sau đó View trình bày thông điệp. Dịch vụ không cần biết người dùng đang dùng tiếng Việt hay tiếng Anh.
+The Controller receives requests and selects responses. The service or Model expresses failures at the business level. The error handler consults the message catalog with the active locale, and the View presents the messages. The service does not need to know whether the user speaks Vietnamese or English.
 
-### 6.1. Validation message trong Bean Validation
+### 6.1. Validation Messages in Bean Validation
 
-Có thể dùng message key trong annotation thay vì viết câu chữ trực tiếp:
+Use message keys inside annotations rather than literal sentences:
 
 ```java
 public record RegisterRequest(
@@ -267,11 +267,11 @@ public record RegisterRequest(
 ) {}
 ```
 
-Bean Validation sử dụng message key để tìm bản dịch theo locale. Cần kiểm tra cấu hình `MessageSource` và validation provider để bảo đảm bundle được phân giải theo cùng chính sách locale của ứng dụng. Không nên ghi câu tiếng Việt trực tiếp vào annotation nếu ứng dụng cần hỗ trợ nhiều ngôn ngữ.
+Bean Validation uses message keys to look up locale-specific translations. Verify `MessageSource` and validation provider wiring so bundles resolve under the same locale policy as the rest of the application. Do not hardcode single-language text directly in annotations if the application needs multilingual support.
 
-### 6.2. Ánh xạ lỗi validation trong Spring MVC
+### 6.2. Mapping Validation Errors in Spring MVC
 
-Với API dùng `@Valid @RequestBody`, lỗi validation thường được báo trước khi phương thức Controller xử lý xong. Một `@RestControllerAdvice` có thể chuyển các `FieldError` thành cấu trúc response nhất quán:
+For APIs using `@Valid @RequestBody`, validation errors are typically raised before the Controller method body finishes. A `@RestControllerAdvice` can map `FieldError` entries into a consistent response structure:
 
 ```java
 public record FieldViolation(
@@ -321,13 +321,13 @@ public class ApiErrorHandler {
 }
 ```
 
-Đây là ví dụ rút gọn; ứng dụng thực tế cần tạo `traceId` từ cơ chế theo dõi request, xử lý lỗi toàn cục và bảo đảm mã lỗi của từng constraint ổn định. `error.getCode()` có thể phản ánh tên constraint như `NotBlank` hoặc `Email`; nếu API cần mã công khai ổn định, hãy ánh xạ constraint nội bộ sang mã riêng thay vì phụ thuộc trực tiếp vào tên framework.
+This is a condensed example; production apps should populate `traceId` from request tracing, handle global errors, and ensure constraint error codes stay stable. `error.getCode()` may reflect constraint names like `NotBlank` or `Email`; if the API requires stable public codes, map internal constraint names to dedicated codes rather than exposing framework names directly.
 
-Với biểu mẫu HTML, Controller có thể trả lại cùng View với `BindingResult` để template hiển thị lỗi cạnh trường. Cả HTML và API có thể dùng chung message catalog nhưng có cấu trúc phản hồi khác nhau.
+For HTML forms, the Controller can return the same View with `BindingResult` so the template displays field-adjacent errors. Both HTML and APIs can share one message catalog while returning different response structures.
 
-### 6.3. Lỗi nghiệp vụ và exception handler
+### 6.3. Business Errors and Exception Handlers
 
-Giả sử Model phát sinh `OrderAlreadyShippedException` khi người dùng yêu cầu hủy đơn đã giao. Exception hoặc kết quả ứng dụng nên mang loại lỗi ổn định, có thể kèm mã đơn làm tham số; không chứa câu đã dịch.
+Suppose the Model throws `OrderAlreadyShippedException` when a user tries to cancel a shipped order. The exception or application result should carry a stable error type—optionally with the order number as an argument—not a translated sentence.
 
 ```java
 @ExceptionHandler(OrderAlreadyShippedException.class)
@@ -351,80 +351,80 @@ public ResponseEntity<ApiError> orderAlreadyShipped(
 }
 ```
 
-Nếu dùng exception, nên xử lý exception ở ranh giới web hoặc một lớp ánh xạ tập trung. Không để Controller bắt mọi exception rồi trả `exception.getMessage()` cho client. Nội dung exception có thể chứa chi tiết kỹ thuật hoặc dữ liệu không được phép tiết lộ.
+When using exceptions, handle them at the web boundary or in a centralized mapping layer. Never let Controllers catch arbitrary exceptions and return `exception.getMessage()` to clients. Exception messages may expose technical details or restricted data.
 
-## 7. Hợp đồng lỗi cho API và giao diện HTML
+## 7. Error Contracts for APIs and HTML Views
 
-API và HTML có nhu cầu trình bày khác nhau dù cùng một lỗi.
+APIs and HTML have different presentation needs for the exact same error.
 
-API nên cung cấp mã lỗi ổn định, danh sách lỗi trường và thông điệp đã dịch nếu hợp đồng yêu cầu server bản địa hóa. Ví dụ:
+APIs should expose stable error codes, field error lists, and translated messages if the contract specifies server-side localization. Example:
 
 ```json
 {
   "code": "VALIDATION_FAILED",
-  "message": "Vui lòng kiểm tra lại thông tin.",
+  "message": "Please review the information you entered.",
   "fieldErrors": [
     {
       "field": "email",
       "code": "VALIDATION_EMAIL_INVALID",
-      "message": "Địa chỉ email chưa đúng định dạng."
+      "message": "Enter a valid email address."
     }
   ],
   "traceId": "req-7f3a"
 }
 ```
 
-Trong ví dụ, `traceId` là mã tham chiếu không nhạy cảm; không đưa stack trace hoặc thông tin hạ tầng vào response. Client có thể dùng `fieldErrors.field` để gắn lỗi vào trường và `fieldErrors.code` để chọn hành vi phù hợp.
+Here, `traceId` is a non-sensitive correlation ID; never include stack traces or infrastructure info in responses. Clients can use `fieldErrors.field` to bind messages to inputs and `fieldErrors.code` to select behavior.
 
-Với HTML server-rendered, View thường nhận một cấu trúc chứa global errors và field errors. Template hiển thị tiêu đề chung, phần tóm tắt và thông báo gần từng trường. Khi người dùng gửi lại biểu mẫu, dữ liệu hợp lệ đã nhập nên được giữ lại để họ không phải điền lại từ đầu.
+In server-rendered HTML, the View typically receives global errors and field errors. Templates show a global header, a summary, and inline messages beside each field. When resubmitting forms, valid user inputs should be retained so users do not retype everything.
 
-### 7.1. Chọn nơi bản địa hóa: server hay client?
+### 7.1. Choosing Where to Localize: Server or Client?
 
-Có hai cách thường gặp:
+Two common strategies exist:
 
-- **Server trả thông điệp đã dịch:** phù hợp với HTML server-rendered và API muốn cung cấp thông báo trực tiếp cho người dùng. Server cần xác định locale cho request.
-- **Server chỉ trả mã lỗi và tham số:** phù hợp khi client sở hữu toàn bộ giao diện và message catalog. Client tự dịch theo ngôn ngữ đang chọn.
+- **Server returns translated messages:** fits server-rendered HTML and APIs that deliver ready-to-display user messages. The server must resolve the request locale.
+- **Server returns only error codes and arguments:** fits architectures where the client owns the entire UI and message catalog and translates according to its active language.
 
-Một API có thể trả cả mã và thông điệp. Mã là phần ổn định để xử lý; thông điệp chỉ phục vụ hiển thị và có thể thay đổi theo locale. Cần quy định rõ client có được phép tự dịch thay cho message server hay không để tránh hiển thị hai thông báo khác nhau.
+An API can return both codes and messages. The code is the stable part for programmatic handling; the message is for display and varies by locale. Clarify whether clients are allowed to override server prose with their own translations to prevent mismatched messages.
 
-Không nên gửi một câu tiếng Việt rồi yêu cầu client đoán ngôn ngữ hoặc dịch ngược. Hãy dùng locale tường minh hoặc mã lỗi.
+Never return text in one language and expect the client to guess the language or reverse-translate it. Use explicit locales or error codes.
 
-## 8. Giữ thông báo an toàn và không tiết lộ nội bộ
+## 8. Keeping Messages Safe and Avoiding Internal Leaks
 
-Thông báo cần hữu ích nhưng không được tiết lộ thông tin có thể hỗ trợ tấn công hoặc xâm phạm quyền riêng tư.
+Messages must be helpful without revealing information that aids attackers or violates privacy.
 
-| Không nên hiển thị | Cách trình bày an toàn hơn |
+| Avoid Displaying | Safer Presentation |
 |---|---|
-| `SQLIntegrityConstraintViolationException: duplicate key on customer_email` | Email này đã được sử dụng. Hãy đăng nhập hoặc dùng địa chỉ khác nếu phù hợp với chính sách tài khoản. |
-| `Connection refused db-prod-03:5432` | Dịch vụ đang tạm thời không khả dụng. Vui lòng thử lại sau. |
-| `NullPointerException at OrderService.java:87` | Chưa thể xử lý yêu cầu. Hãy thử lại sau hoặc liên hệ hỗ trợ với mã tham chiếu. |
-| `User 1287 does not own order 9912` | Bạn không có quyền thực hiện thao tác này. |
+| `SQLIntegrityConstraintViolationException: duplicate key on customer_email` | This email is already in use. Sign in or use another address if permitted by account policy. |
+| `Connection refused db-prod-03:5432` | The service is temporarily unavailable. Please try again later. |
+| `NullPointerException at OrderService.java:87` | Unable to process the request right now. Please try again later or contact support with your reference code. |
+| `User 1287 does not own order 9912` | You do not have permission to perform this action. |
 
-Không nên tiết lộ tài khoản có tồn tại hay không trong những luồng nhạy cảm như khôi phục mật khẩu nếu điều đó giúp dò tìm tài khoản. Thông báo có thể trung tính: “Nếu địa chỉ này đã được đăng ký, hướng dẫn tiếp theo sẽ được gửi.”
+Avoid revealing whether an account exists in sensitive flows like password recovery if doing so enables account enumeration. A neutral phrasing works better: "If this address is registered, further instructions will be sent."
 
-Chi tiết kỹ thuật nên được ghi vào log phía server với correlation ID/trace ID. Log cần tránh ghi mật khẩu, token, dữ liệu thanh toán hoặc nội dung nhạy cảm. Mã tham chiếu gửi cho người dùng phải đủ để bộ phận hỗ trợ tra cứu mà không tiết lộ thông tin nội bộ.
+Log technical details server-side with a correlation ID / trace ID. Avoid logging passwords, tokens, payment details, or sensitive content. The reference code sent to users should let support look up the event without exposing internal data.
 
-### 8.1. Escape nội dung khi render
+### 8.1. Escape Content When Rendering
 
-Thông điệp có placeholder không đồng nghĩa dữ liệu được chèn vào đã an toàn cho HTML. Nếu thông báo có tên người dùng, mã đơn hoặc nội dung do client gửi, template phải escape theo ngữ cảnh. Không ghép message thành HTML tùy ý hoặc đưa trực tiếp vào `innerHTML`.
+Messages using placeholders do not guarantee interpolated values are HTML-safe. If a message includes a username, order code, or client-supplied value, the template must escape it per context. Never assemble messages as arbitrary HTML or inject directly into `innerHTML`.
 
-Không nên cho phép bản dịch chứa HTML tùy ý chỉ để tạo liên kết hoặc định dạng. Nếu cần liên kết hành động, View nên dựng cấu trúc liên kết riêng và giữ thông điệp văn bản an toàn.
+Do not allow translations to contain arbitrary HTML just for links or styling. If an action link is needed, have the View construct the link explicitly while keeping message text safe.
 
-## 9. Khả năng tiếp cận và trải nghiệm người dùng
+## 9. Accessibility and User Experience
 
-Thông báo lỗi cần được người dùng nhìn thấy, đọc được bằng công nghệ hỗ trợ và liên kết đúng với trường.
+Error messages must be visible, readable by assistive technologies, and clearly associated with fields.
 
-- Dùng văn bản cùng màu sắc hoặc biểu tượng; không chỉ tô viền đỏ để biểu thị lỗi.
-- Gắn lỗi trường bằng `aria-describedby` và đặt `aria-invalid="true"` khi phù hợp.
-- Dùng vùng thông báo có ngữ nghĩa như `role="alert"` cho lỗi cần được thông báo ngay hoặc `role="status"` cho cập nhật ít khẩn cấp.
-- Đưa focus đến phần tóm tắt lỗi hoặc trường đầu tiên có lỗi sau khi gửi form thất bại, tùy thiết kế.
-- Giữ thứ tự đọc hợp lý và không làm mất dữ liệu người dùng đã nhập.
-- Dùng ngôn ngữ đơn giản, tránh viết tắt kỹ thuật và câu quá dài.
+- Pair text with color or icons; never use red outlines alone to indicate errors.
+- Associate field errors via `aria-describedby` and set `aria-invalid="true"` where appropriate.
+- Use semantic live regions like `role="alert"` for urgent errors or `role="status"` for less urgent updates.
+- Move focus to the error summary or first invalid field after a failed form submission, per design.
+- Keep reading order logical and never wipe out valid user inputs.
+- Use plain language; avoid technical jargon and overly long sentences.
 
-Ví dụ:
+Example:
 
 ```html
-<label for="email">Địa chỉ email</label>
+<label for="email">Email Address</label>
 <input
   id="email"
   name="email"
@@ -433,51 +433,51 @@ Ví dụ:
   aria-describedby="email-error"
 >
 <p id="email-error" class="field-error">
-  Địa chỉ email chưa đúng định dạng. Ví dụ: ten@example.com.
+  Enter a valid email address. Example: name@example.com.
 </p>
 ```
 
-Trong ứng dụng đa ngôn ngữ, nội dung label, placeholder, mô tả trợ năng và thông báo lỗi đều cần được dịch đồng bộ. Không nên dịch thông báo lỗi nhưng bỏ nguyên nhãn trường hoặc tên nút bằng ngôn ngữ khác.
+In multilingual apps, labels, placeholders, accessibility descriptions, and error messages must all be translated together. Never translate error messages while leaving field labels or button captions in another language.
 
-## 10. Nguyên tắc biên tập nội dung đa ngôn ngữ
+## 10. Principles for Writing Multilingual Copy
 
-### 10.1. Dịch theo ý nghĩa, không dịch từng từ
+### 10.1. Translate Meaning, Not Word-for-Word
 
-Thông điệp cần giữ đúng ý nghĩa và hành động ở mọi ngôn ngữ. Một câu dịch sát chữ có thể nghe không tự nhiên hoặc quá trực tiếp. Nên cung cấp ngữ cảnh cho người dịch: thông báo xuất hiện ở trường nào, người dùng cần làm gì, có giới hạn ký tự hay không và placeholder đại diện cho giá trị nào.
+Messages should preserve intent and clear next steps in every language. Literal word-for-word translations can sound unnatural or overly blunt. Give translators context: which field displays the message, what the user should do, whether character limits apply, and what each placeholder represents.
 
-### 10.2. Không ghép câu bằng nhiều mảnh
+### 10.2. Do Not Concatenate Sentence Fragments
 
-Không tạo thông điệp bằng cách ghép tiền tố, số lượng và hậu tố vì thứ tự ngữ pháp khác nhau. Hãy cung cấp cả câu với placeholder hoặc dùng cơ chế pluralization. Ví dụ, tiếng Anh có dạng số ít/số nhiều đơn giản hơn một số ngôn ngữ khác; một quy tắc `count == 1` không đủ cho mọi locale.
+Never build messages by concatenating a prefix, count, and suffix, as grammatical word order differs across languages. Provide complete sentences with placeholders or use pluralization rules. For example, English has simpler singular/plural rules than several other languages; a `count == 1` check does not generalize to all locales.
 
-### 10.3. Độ dài và bố cục
+### 10.3. Length and Layout
 
-Một bản dịch có thể dài hơn đáng kể so với bản gốc. Thiết kế form, toast, dialog và nút cần cho phép nội dung co giãn, xuống dòng và không bị cắt. Không đặt chiều rộng cố định quá hẹp cho thông báo hoặc giả định mọi ngôn ngữ có cùng số ký tự.
+Translations can be significantly longer than the source text. Design forms, toasts, dialogs, and buttons to wrap, expand, and avoid truncation. Never set tight fixed widths on messages or assume all languages use similar character counts.
 
-### 10.4. Thuật ngữ nhất quán
+### 10.4. Consistent Terminology
 
-Các thuật ngữ như “đơn hàng”, “hồ sơ”, “tài khoản”, “lưu”, “gửi” cần được dùng nhất quán giữa nhãn, hướng dẫn, thông báo lỗi và tài liệu trợ giúp. Nên có glossary hoặc quy ước thuật ngữ cho sản phẩm khi số lượng thông điệp tăng.
+Terms like "order", "profile", "account", "save", and "submit" must be used consistently across labels, hints, error messages, and help docs. Maintain a product glossary or terminology guide as message counts grow.
 
-### 10.5. Định dạng theo locale và ngữ cảnh
+### 10.5. Format by Locale and Data Context
 
-Locale có thể quyết định thứ tự ngày tháng, dấu thập phân và cách viết số. Tuy nhiên, múi giờ và currency là dữ liệu/ngữ cảnh riêng. Ví dụ, người dùng dùng giao diện tiếng Việt vẫn có thể xem giao dịch bằng USD; không được đổi currency sang VND chỉ vì locale là `vi-VN`.
+Locale determines date order, decimal separators, and number formatting. However, time zones and currency belong to data/context. For example, a user viewing a Vietnamese UI may still view transactions in USD; never switch currency to VND just because the locale is `vi-VN`.
 
-## 11. Kiểm thử thông báo và bản dịch
+## 11. Testing Messages and Translations
 
-Kiểm thử cần bao phủ cả nội dung, mã lỗi, locale và hành vi của View.
+Testing should cover content, error codes, locales, and View behavior.
 
-| Phạm vi | Trường hợp kiểm tra |
+| Scope | What to Verify |
 |---|---|
-| Message catalog | Mọi key bắt buộc có bản dịch ở locale được hỗ trợ |
-| Placeholder | Các bản dịch có cùng tham số và không làm mất dữ liệu khi định dạng |
-| Locale resolution | Hồ sơ, cookie/session, `Accept-Language` và fallback hoạt động đúng thứ tự |
-| Validation | Lỗi trường và lỗi tổng thể được ánh xạ đúng key |
-| Business error | Mã lỗi ổn định được chuyển thành thông điệp phù hợp |
-| Security | Không có stack trace, SQL, token hoặc dữ liệu nhạy cảm trong response |
-| Accessibility | Lỗi được liên kết với trường và trình đọc màn hình nhận biết được |
-| Layout | Bản dịch dài không bị cắt hoặc làm vỡ bố cục |
-| Regression | Sửa câu chữ không làm thay đổi error code hoặc hành vi client |
+| Message catalog | Every required key has translations in all supported locales |
+| Placeholders | Translations share identical parameters and lose no data when formatted |
+| Locale resolution | Profile, cookie/session, `Accept-Language`, and fallback follow priority order |
+| Validation | Field errors and global errors map to the right keys |
+| Business errors | Stable error codes resolve to appropriate messages |
+| Security | No stack traces, SQL, tokens, or sensitive data in responses |
+| Accessibility | Errors link to fields and are announced by screen readers |
+| Layout | Long translations do not clip or break UI layout |
+| Regression | Editing prose does not alter error codes or client behavior |
 
-Ví dụ unit test cho message source:
+Unit test example for a message source:
 
 ```java
 class ErrorMessageTest {
@@ -507,56 +507,56 @@ class ErrorMessageTest {
 }
 ```
 
-`createMessageSource()` đại diện cho cấu hình bundle của ứng dụng. Ngoài unit test, nên có kiểm tra tự động đọc toàn bộ key và so sánh placeholder giữa các locale. Những key thiếu bản dịch cần được phát hiện trong CI thay vì chỉ xuất hiện khi người dùng mở đúng màn hình.
+`createMessageSource()` represents the application's bundle configuration. Beyond unit tests, run automated checks reading all keys and comparing placeholders across locales. Missing translations should fail CI rather than surface only when a user opens a rare screen.
 
-### 11.1. Kiểm thử locale fallback
+### 11.1. Testing Locale Fallback
 
-Kiểm thử các trường hợp:
+Test these scenarios:
 
-- Locale được hỗ trợ có bản dịch đầy đủ.
-- Locale được hỗ trợ nhưng một key mới chưa có bản dịch.
-- Locale không được hỗ trợ.
-- `Accept-Language` có nhiều lựa chọn và quality value.
-- Người dùng đổi ngôn ngữ trong khi đang ở biểu mẫu có lỗi.
+- Supported locale with complete translations.
+- Supported locale missing a newly added key.
+- Unsupported locale.
+- `Accept-Language` with multiple choices and quality values.
+- User switching language while on a form showing errors.
 
-Kết quả phải tuân theo chính sách fallback đã công bố. Không nên để locale của máy chủ hoặc môi trường triển khai quyết định ngôn ngữ người dùng nhìn thấy.
+Results must follow the published fallback policy. Never allow the server's host locale or deployment environment to dictate what language users see.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-**Viết câu thông báo trực tiếp trong Controller hoặc Model.** Cách này làm nội dung khó quản lý và gắn logic với một ngôn ngữ. Hãy dùng mã lỗi hoặc message key rồi phân giải ở tầng trình bày.
+**Hardcoding message prose in Controllers or Models.** This makes copy hard to maintain and couples logic to a single language. Use error codes or message keys and resolve them in the presentation layer.
 
-**Dùng chuỗi thông báo làm mã lỗi.** Client phải so sánh câu chữ và sẽ hỏng khi dịch hoặc biên tập. Hãy cung cấp mã lỗi ổn định riêng.
+**Using message prose as the error code.** Clients end up comparing text and break whenever copy is edited or translated. Provide separate, stable error codes.
 
-**Dùng một thông báo chung cho mọi lỗi.** Người dùng không biết cần sửa trường, đăng nhập, xin quyền hay thử lại. Hãy phân loại lỗi và đưa hướng dẫn phù hợp.
+**Using one generic message for every error.** Users cannot tell whether to fix a field, sign in, request access, or retry. Classify errors and give tailored guidance.
 
-**Trả nguyên exception hoặc lỗi database cho client.** Nội dung có thể tiết lộ stack trace, schema, máy chủ hoặc dữ liệu nhạy cảm. Hãy ánh xạ sang mã lỗi và thông báo an toàn.
+**Returning raw exceptions or database errors to clients.** Content can leak stack traces, schemas, hostnames, or sensitive data. Map them to safe error codes and messages.
 
-**Chỉ dịch thông báo, bỏ quên label và nội dung trợ năng.** Giao diện vẫn khó hiểu nếu trường, nút hoặc mô tả không cùng ngôn ngữ. Hãy quản lý toàn bộ chuỗi UI trong cùng quy trình i18n.
+**Translating errors while forgetting labels and accessibility text.** Interfaces remain confusing when inputs, buttons, or descriptions stay in a different language. Manage all UI strings in the same i18n workflow.
 
-**Ghép câu bằng chuỗi và số.** Cách này dễ sai ngữ pháp và pluralization. Dùng placeholder hoặc thư viện hỗ trợ số nhiều theo locale.
+**Concatenating strings and numbers into sentences.** This breaks grammar and pluralization. Use placeholders or locale-aware pluralization libraries.
 
-**Không kiểm tra bản dịch thiếu.** Lỗi chỉ xuất hiện trong một locale hoặc một nhánh hiếm. Hãy kiểm tra catalog tự động và có fallback an toàn.
+**Failing to check for missing translations.** Gaps surface only in specific locales or rare branches. Validate catalogs automatically and enforce safe fallbacks.
 
-**Đưa dữ liệu nhạy cảm vào placeholder.** Thông báo có thể bị ghi log, chụp màn hình hoặc gửi qua kênh hỗ trợ. Chỉ hiển thị thông tin tối thiểu và escape khi render.
+**Putting sensitive data into placeholders.** Messages may end up in logs, screenshots, or support tickets. Display only minimal data and escape on render.
 
-**Coi locale là currency hoặc timezone.** Ngôn ngữ giao diện không quyết định đơn vị tiền hay múi giờ của dữ liệu. Hãy dùng ngữ cảnh riêng cho từng giá trị.
+**Treating locale as currency or timezone.** UI language does not determine monetary currency or time zone of data. Track context separately for each value.
 
-## 13. Checklist thiết kế thông báo lỗi đa ngôn ngữ
+## 13. Checklist for Multilingual Error Messages
 
-Khi thêm một lỗi hoặc trường validation, hãy tự hỏi:
+When adding a new error or validation rule, ask:
 
-1. Lỗi thuộc nhóm binding, validation, nghiệp vụ, xác thực, phân quyền, xung đột hay hệ thống?
-2. Người dùng cần biết điều gì và có thể làm gì tiếp theo?
-3. Lỗi có mã ổn định tách khỏi câu chữ không?
-4. Thông báo có gắn đúng trường hoặc vùng nội dung không?
-5. Message key có bản dịch ở tất cả locale được hỗ trợ không?
-6. Placeholder có cùng ý nghĩa và đủ dữ liệu ở mọi bản dịch không?
-7. Có xử lý số nhiều, ngày giờ, số và tiền tệ theo locale/ngữ cảnh không?
-8. Locale được chọn và fallback có nhất quán giữa HTML và API không?
-9. Response có tránh tiết lộ exception, SQL, token và dữ liệu nhạy cảm không?
-10. View có hỗ trợ trình đọc màn hình, bàn phím và bản dịch dài không?
-11. Có kiểm thử message key, placeholder, fallback, mã lỗi và hành vi hiển thị không?
+1. Does this error belong to binding, validation, business rules, authentication, authorization, conflict, or system failure?
+2. What does the user need to know, and what can they do next?
+3. Does the error have a stable code decoupled from prose?
+4. Is the message placed next to the right field or content area?
+5. Does the message key have translations in every supported locale?
+6. Do placeholders preserve identical meaning and arguments across all translations?
+7. Are plurals, dates/times, numbers, and currencies formatted per locale/context?
+8. Are locale selection and fallback consistent between HTML and APIs?
+9. Do responses avoid leaking exceptions, SQL, tokens, and sensitive data?
+10. Does the View support screen readers, keyboard navigation, and longer translations?
+11. Are message keys, placeholders, fallbacks, error codes, and display behavior tested?
 
-## Kết luận
+## Conclusion
 
-Thông báo lỗi rõ nghĩa giúp người dùng hiểu vấn đề và biết cách xử lý; hỗ trợ nhiều ngôn ngữ đòi hỏi nội dung được quản lý qua message key, locale và message catalog thay vì viết cứng trong Controller hoặc Model. Trong MVC, tầng ứng dụng phát biểu lỗi bằng mã hoặc loại lỗi ổn định, Controller/error handler ánh xạ lỗi sang phản hồi theo hợp đồng, còn View trình bày câu chữ phù hợp với ngôn ngữ và ngữ cảnh. Khi tách mã lỗi khỏi thông điệp, kiểm soát fallback, placeholder, bảo mật và khả năng tiếp cận, ứng dụng có thể giữ hành vi nhất quán trong khi nội dung được dịch và cải thiện độc lập.
+Clear error messages help users understand problems and take corrective action; multilingual support requires managing content via message keys, locales, and message catalogs rather than hardcoding text in Controllers or Models. In MVC, the application layer emits failures via stable codes or typed errors, the Controller/error handler maps them into responses per contract, and the View presents wording suited to language and context. Separating error codes from messages while controlling fallbacks, placeholders, security, and accessibility keeps application behavior consistent as copy is translated and refined independently.

@@ -1,785 +1,785 @@
-# Xác minh migration, cấu hình và khả năng tương thích khi triển khai
+# Verifying Migrations, Configurations, and Compatibility During Deployment
 
-**Chương:** Phát hành và vận hành  
-**Phạm vi module:** `VALIDATION_TESTING_STRATEGY`
+**Chapter:** Release and Operations  
+**Module Scope:** `VALIDATION_TESTING_STRATEGY`
 
-Một bản phát hành có thể vượt qua unit test, integration test và kiểm thử hồi quy nhưng vẫn gây sự cố khi triển khai. Nguyên nhân thường nằm ở những điều kiện chỉ xuất hiện khi phiên bản ứng dụng mới gặp schema dữ liệu hiện có, cấu hình của môi trường đích, dịch vụ phụ thuộc hoặc các phiên bản ứng dụng đang chạy song song. Migration thiếu an toàn có thể làm mất dữ liệu; cấu hình sai có thể khiến dịch vụ kết nối nhầm endpoint; thay đổi hợp đồng không tương thích có thể làm hỏng consumer chưa được cập nhật.
+A release can pass unit tests, integration tests, and regression testing yet still cause an outage during deployment. Causes often lie in conditions that only appear when a new application version meets an existing data schema, target environment configuration, dependent services, or concurrently running application versions. An unsafe migration can cause data loss; a misconfiguration can point a service to the wrong endpoint; an incompatible contract change can break un-updated consumers.
 
-Xác minh migration, cấu hình và khả năng tương thích là hoạt động kiểm thử có chủ đích trước, trong và sau triển khai. Nhóm cần chứng minh rằng dữ liệu có thể chuyển đổi an toàn, ứng dụng nhận đúng cấu hình, phiên bản mới và cũ có thể phối hợp trong giai đoạn chuyển tiếp, và hệ thống có phương án phục hồi phù hợp khi triển khai không đạt yêu cầu.
+Verifying migrations, configurations, and compatibility is deliberate testing before, during, and after deployment. Teams must prove that data can transform safely, the application receives the right configuration, old and new versions can coexist during transition periods, and the system has suitable recovery options if deployment fails to meet requirements.
 
-Bài học này trình bày cách phân tích rủi ro migration, thiết kế thay đổi schema theo từng giai đoạn, kiểm tra cấu hình và secret, xác minh tương thích giữa phiên bản ứng dụng và dữ liệu, lựa chọn chiến lược triển khai, kiểm tra sau triển khai và chuẩn bị rollback hoặc roll-forward. Nội dung nhấn mạnh bằng chứng kiểm thử và các quyết định cần được đưa ra trước khi phát hành.
+This lesson covers analyzing migration risks, designing phased schema changes, checking configurations and secrets, verifying compatibility between application versions and data, selecting deployment strategies, validating post-deployment behavior, and preparing rollback or roll-forward plans. The content emphasizes test evidence and decisions that must be made prior to release.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Nhận diện rủi ro khi thay đổi schema, dữ liệu, cấu hình và hợp đồng tích hợp.
-- Thiết kế migration có thể kiểm tra, quan sát và phục hồi.
-- Xác minh khả năng tương thích giữa phiên bản ứng dụng cũ, mới và schema trong giai đoạn triển khai.
-- Kiểm tra cấu hình môi trường, feature flag, secret và quyền truy cập.
-- Xây dựng ma trận kiểm thử cho rolling, blue-green hoặc canary deployment.
-- Phân biệt rollback ứng dụng với rollback dữ liệu và lựa chọn roll-forward khi cần.
-- Thiết kế kiểm tra trước/sau triển khai, tiêu chí dừng và điều kiện chấp nhận phát hành.
-- Ghi nhận bằng chứng, rủi ro còn lại và quyết định vận hành có thể truy vết.
+- Identify risks when changing schemas, data, configurations, and integration contracts.
+- Design migrations that are testable, observable, and recoverable.
+- Verify compatibility between old and new application versions and schemas during deployment.
+- Check environment configurations, feature flags, secrets, and access permissions.
+- Build a test matrix for rolling, blue-green, or canary deployments.
+- Distinguish application rollback from data rollback and choose roll-forward when necessary.
+- Design pre-/post-deployment checks, stop criteria, and release acceptance conditions.
+- Record traceable evidence, residual risks, and operational decisions.
 
-## 1. Vì sao cần xác minh migration, cấu hình và tương thích?
+## 1. Why Verify Migrations, Configurations, and Compatibility?
 
-Triển khai là thời điểm nhiều thành phần thay đổi hoặc tương tác đồng thời. Phiên bản mới có thể chạy cùng phiên bản cũ trong một khoảng thời gian; database có thể đang ở schema cũ hoặc đã được migration một phần; cấu hình có thể được cập nhật trước hoặc sau khi ứng dụng khởi động; consumer và provider có thể được phát hành theo lịch khác nhau.
+Deployment is the moment when multiple components change or interact simultaneously. A new version may run alongside an old version for a period; the database may be on the old schema or partially migrated; configuration may update before or after the application starts; consumers and providers may release on different schedules.
 
-Những tình huống này tạo ra rủi ro khác với lỗi logic đơn lẻ:
+These situations create risks distinct from isolated logic bugs:
 
-- Ứng dụng mới đọc trường dữ liệu chưa tồn tại hoặc diễn giải dữ liệu theo quy tắc mới.
-- Migration làm khóa bảng lâu, vượt cửa sổ triển khai hoặc gây tải lớn.
-- Backfill chỉ cập nhật một phần dữ liệu, khiến hai phiên bản ứng dụng nhìn thấy trạng thái khác nhau.
-- Cấu hình thiếu hoặc sai khiến ứng dụng kết nối nhầm môi trường, dịch vụ hoặc tenant.
-- Secret được xoay vòng không đồng bộ giữa ứng dụng và nhà cung cấp.
-- API hoặc event schema bị thay đổi trước khi tất cả consumer sẵn sàng.
-- Rollback ứng dụng không tương thích với schema mới hoặc dữ liệu đã chuyển đổi.
-- Triển khai thành công về mặt kỹ thuật nhưng hành trình nghiệp vụ vẫn lỗi.
+- The new application reads a field that does not yet exist or interprets data under new rules.
+- Migration holds long table locks, exceeds the deployment window, or causes heavy load.
+- Backfill updates only part of the data, causing two application versions to observe inconsistent state.
+- Missing or wrong configuration causes the application to connect to the wrong environment, service, or tenant.
+- Secrets rotate out of sync between the application and provider.
+- API or event schemas change before all consumers are ready.
+- Rolling back the application is incompatible with the new schema or transformed data.
+- Deployment succeeds technically while business journeys still fail.
 
-Kiểm thử trước triển khai cần bao phủ cả trạng thái trung gian, không chỉ trạng thái cuối cùng sau khi mọi thành phần đã được cập nhật. Kiểm thử sau triển khai cần xác minh hành vi thực tế trên môi trường đích và có khả năng phát hiện sớm sai lệch.
+Pre-deployment testing must cover intermediate states, not just the final state after every component is updated. Post-deployment checks must verify live behavior in the target environment and detect deviations early.
 
-## 2. Lập bản đồ thay đổi và rủi ro triển khai
+## 2. Mapping Changes and Deployment Risks
 
-Trước khi chọn test, hãy xác định những gì thay đổi và những thành phần có thể bị ảnh hưởng.
+Before selecting tests, determine what is changing and which components may be impacted.
 
-### 2.1. Phân loại thay đổi
+### 2.1. Classifying Changes
 
-| Loại thay đổi | Ví dụ | Rủi ro cần kiểm tra |
+| Change Type | Examples | Risks to Verify |
 |---|---|---|
-| Schema database | Thêm cột, đổi kiểu, index, constraint, bảng | Tương thích phiên bản, lock, hiệu năng truy vấn, tính toàn vẹn |
-| Dữ liệu | Backfill, chuẩn hóa, chuyển mã, hợp nhất bản ghi | Mất dữ liệu, sai mapping, trùng lặp, tính đầy đủ |
-| Cấu hình | Endpoint, timeout, pool size, feature flag | Sai môi trường, giá trị mặc định, cấu hình thiếu hoặc lệch |
-| Secret và danh tính | Xoay API key, chứng thư, quyền service account | Xác thực thất bại, quyền quá rộng, thời gian chuyển tiếp |
-| API/event | Thêm hoặc đổi trường, mã trạng thái, version | Consumer cũ không tương thích, sự kiện không đọc được |
-| Runtime/hạ tầng | JDK, image, broker, database version | Khác biệt runtime, giao thức, tài nguyên và vận hành |
-| Chiến lược triển khai | Rolling, blue-green, canary | Phiên bản cùng tồn tại, định tuyến, rollback và quan sát |
+| Database schema | Add column, change type, index, constraint, table | Version compatibility, locks, query performance, integrity |
+| Data | Backfill, normalization, re-encoding, record merging | Data loss, wrong mapping, duplication, completeness |
+| Configuration | Endpoint, timeout, pool size, feature flag | Wrong environment, default values, missing or drifted config |
+| Secrets and identity | API key rotation, certificates, service account permissions | Auth failures, overly broad permissions, transition windows |
+| API/event | Add or change fields, status codes, versions | Incompatible old consumers, unreadable events |
+| Runtime/infrastructure | JDK, image, broker, database version | Runtime differences, protocols, resources, and operations |
+| Deployment strategy | Rolling, blue-green, canary | Version coexistence, routing, rollback, and observability |
 
-### 2.2. Xác định trạng thái trước, trong và sau triển khai
+### 2.2. Identifying Pre-, During-, and Post-Deployment States
 
-Với mỗi thay đổi, ghi rõ:
+For each change, specify:
 
-- Trạng thái hiện tại của ứng dụng, schema, dữ liệu và cấu hình.
-- Trạng thái mong muốn sau triển khai.
-- Các trạng thái trung gian có thể xuất hiện.
-- Phiên bản nào có thể chạy đồng thời.
-- Thứ tự triển khai và điều kiện phụ thuộc.
-- Những thao tác không thể đảo ngược hoặc có tác dụng phụ.
-- Cách xác minh và phục hồi nếu từng bước thất bại.
+- Current state of application, schema, data, and configuration.
+- Target state after deployment.
+- Intermediate states that may arise.
+- Which versions may run concurrently.
+- Deployment order and dependency conditions.
+- Irreversible operations or operations with side effects.
+- How to verify and recover if each step fails.
 
-Ví dụ, khi thêm trường `delivery_zone` vào bảng đơn hàng, trạng thái trung gian có thể là schema đã có cột nhưng ứng dụng cũ chưa ghi trường này; backfill đang chạy; ứng dụng mới đã đọc trường nhưng dữ liệu cũ chưa hoàn chỉnh. Test chỉ trên database đã backfill xong sẽ bỏ qua các trạng thái quan trọng đó.
+For example, when adding a `delivery_zone` field to an orders table, intermediate states may include the schema having the column while the old application does not write it yet; backfill running; and the new application reading the field while older records remain incomplete. Testing only on a fully backfilled database misses those critical states.
 
-### 2.3. Phân tích tác động và chủ sở hữu
+### 2.3. Impact Analysis and Ownership
 
-Liên kết thay đổi với service, bảng dữ liệu, API, event, job nền, báo cáo, consumer và nhóm vận hành. Mỗi thay đổi rủi ro cao cần có chủ sở hữu kỹ thuật và người quyết định phát hành. Nếu không xác định được consumer hoặc phụ thuộc, mở rộng đánh giá trước khi phê duyệt.
+Link changes to services, data tables, APIs, events, background jobs, reports, consumers, and operations teams. Every high-risk change needs a technical owner and a release decision-maker. If consumers or dependencies cannot be identified, expand review before approving.
 
-## 3. Thiết kế migration database an toàn
+## 3. Designing Safe Database Migrations
 
-Migration là thay đổi có kiểm soát đối với schema hoặc dữ liệu. Một migration tốt cần có thể kiểm tra trước, thực thi theo thứ tự, quan sát tiến độ và có phương án xử lý khi thất bại.
+A migration is a controlled change to schema or data. A sound migration must be pre-testable, ordered in execution, observable in progress, and equipped with a failure handling plan.
 
-### 3.1. Phân biệt schema migration và data migration
+### 3.1. Distinguishing Schema Migrations from Data Migrations
 
-- **Schema migration:** thay đổi cấu trúc như bảng, cột, kiểu dữ liệu, index, constraint hoặc view.
-- **Data migration:** chuyển đổi giá trị, chuẩn hóa dữ liệu, backfill trường mới, hợp nhất hoặc phân tách bản ghi.
+- **Schema migration:** structural changes such as tables, columns, data types, indexes, constraints, or views.
+- **Data migration:** transforming values, normalizing data, backfilling new fields, merging, or splitting records.
 
-Hai loại có thể được triển khai cùng nhau nhưng có rủi ro khác nhau. Thêm một cột nullable có thể nhanh; cập nhật hàng triệu bản ghi hoặc tạo index trên bảng lớn có thể gây tải, lock hoặc kéo dài thời gian.
+Both may deploy together yet carry different risks. Adding a nullable column may be fast; updating millions of rows or building an index on a large table can cause load, locks, or long execution times.
 
-### 3.2. Ưu tiên thay đổi cộng thêm trước (expand-contract)
+### 3.2. Prefer Additive Changes First (Expand-Contract)
 
-Với hệ thống cần triển khai liên tục hoặc có nhiều phiên bản cùng chạy, cách tiếp cận expand-contract giúp giảm phụ thuộc vào một lần phát hành nguyên khối.
+For systems requiring continuous deployment or concurrent versions, an expand-contract approach reduces reliance on a monolithic single-step release.
 
-1. **Expand:** thêm cấu trúc mới theo cách tương thích ngược, ví dụ thêm cột nullable hoặc trường API mới tùy chọn.
-2. **Deploy compatible code:** phát hành ứng dụng có thể hoạt động với cả cấu trúc cũ và mới.
-3. **Backfill:** chuyển dữ liệu cũ theo lô, có thể chạy lại an toàn và theo dõi tiến độ.
-4. **Switch reads/writes:** chuyển dần ứng dụng sang dùng cấu trúc mới; xác minh dữ liệu và hành vi.
-5. **Enforce:** thêm constraint hoặc loại bỏ đường ghi cũ sau khi xác nhận mọi consumer đã chuyển.
-6. **Contract:** xóa cột, endpoint hoặc logic cũ ở một đợt triển khai sau khi không còn phiên bản nào cần dùng.
+1. **Expand:** add new structures in a backward-compatible way, e.g., adding a nullable column or optional new API field.
+2. **Deploy compatible code:** release application code that works with both old and new structures.
+3. **Backfill:** migrate old data in batches safely, idempotently, and with progress tracking.
+4. **Switch reads/writes:** gradually shift the application to use the new structure; verify data and behavior.
+5. **Enforce:** add constraints or remove old write paths after confirming all consumers have switched.
+6. **Contract:** drop old columns, endpoints, or legacy logic in a later deployment once no version needs them.
 
-Không phải mọi thay đổi đều cần đủ sáu bước. Nhưng với thay đổi phá vỡ tương thích, cần chủ động chia giai đoạn và xác minh từng trạng thái.
+Not every change needs all six steps. However, for breaking changes, proactively phase steps and verify each state.
 
-### 3.3. Tránh đổi tên hoặc xóa trường ngay trong một lần phát hành
+### 3.3. Avoid Renaming or Dropping Fields in a Single Release
 
-Nếu ứng dụng cũ vẫn đọc `customer_name` và ứng dụng mới chuyển sang `full_name`, việc đổi tên hoặc xóa cột ngay có thể làm phiên bản cũ lỗi trong lúc rolling deployment.
+If the old application still reads `customer_name` and the new application switches to `full_name`, renaming or dropping the column immediately can break the old version during a rolling deployment.
 
-Một trình tự an toàn hơn:
+A safer sequence:
 
-- Thêm `full_name` mà vẫn giữ `customer_name`.
-- Phát hành ứng dụng có thể đọc dữ liệu cũ và mới, đồng thời ghi theo quy tắc chuyển tiếp.
-- Backfill `full_name` từ dữ liệu cũ và xác minh đầy đủ.
-- Chuyển consumer sang trường mới.
-- Theo dõi việc đọc/ghi trường cũ; chỉ loại bỏ sau khi mọi consumer đã ngừng dùng.
+- Add `full_name` while keeping `customer_name`.
+- Deploy application code able to read old and new data and write according to transition rules.
+- Backfill `full_name` from legacy data and verify completeness.
+- Migrate consumers to the new field.
+- Monitor reads/writes on the old field; remove it only after all consumers stop using it.
 
-### 3.4. Thiết kế migration có thể chạy lại an toàn
+### 3.4. Designing Idempotent Migrations
 
-Migration hoặc backfill có thể bị gián đoạn giữa chừng. Cần xác định hành vi khi chạy lại:
+Migrations or backfills can be interrupted midway. Define behavior on rerun:
 
-- Kiểm tra trạng thái hiện tại trước khi thay đổi.
-- Dùng điều kiện cập nhật để tránh ghi đè dữ liệu đã được xử lý đúng.
-- Chia batch có giới hạn và lưu checkpoint nếu phù hợp.
-- Tránh tạo bản ghi trùng khi job chạy lại.
-- Xác minh số lượng và tính nhất quán sau mỗi batch.
-- Ghi nhận lỗi theo bản ghi hoặc batch để có thể tiếp tục có kiểm soát.
+- Check current state before modifying.
+- Use conditional updates to avoid overwriting correctly processed data.
+- Split into bounded batches and save checkpoints where appropriate.
+- Prevent duplicate records when a job reruns.
+- Verify counts and consistency after each batch.
+- Log errors per record or batch so execution can resume cleanly.
 
-Idempotency không có nghĩa là bỏ qua mọi lỗi. Nếu dữ liệu đầu vào không hợp lệ, migration cần dừng hoặc đưa bản ghi vào danh sách xử lý riêng, không âm thầm coi như đã hoàn tất.
+Idempotency does not mean ignoring every error. If input data is invalid, the migration should halt or route records to a quarantine/exception list rather than silently marking completion.
 
-### 3.5. Quản lý lock, thời gian và tải
+### 3.5. Managing Locks, Duration, and Load
 
-Migration có thể gây lock bảng, tăng I/O, làm chậm truy vấn hoặc ảnh hưởng replica. Cần kiểm tra:
+Migrations can lock tables, spike I/O, slow queries, or impact replicas. Check:
 
-- Thời gian chạy trên dữ liệu có kích thước đại diện.
-- Loại lock và thời gian giữ lock.
-- Tác động đến truy vấn đang chạy.
-- Kích thước batch và khoảng nghỉ giữa các batch.
-- Dung lượng đĩa, transaction log và replication lag.
-- Khả năng tạm dừng, tiếp tục hoặc hủy an toàn.
+- Runtime on a representative data volume.
+- Lock types and lock hold durations.
+- Impact on concurrent active queries.
+- Batch size and pause intervals between batches.
+- Disk capacity, transaction logs, and replication lag.
+- Ability to pause, resume, or cancel safely.
 
-Không giả định migration chạy nhanh trên database nhỏ sẽ có cùng hành vi trên dữ liệu production. Kiểm thử hiệu năng migration cần dùng dữ liệu tổng hợp có quy mô và phân bố gần thực tế, trong môi trường được phê duyệt.
+Do not assume a migration that runs fast on a small database behaves identically on production data. Migration performance tests must use synthetic data matching production scale and distribution in an approved environment.
 
-## 4. Kiểm thử migration trước khi triển khai
+## 4. Testing Migrations Prior to Deployment
 
-Migration cần được kiểm thử trên nhiều trạng thái dữ liệu và phiên bản schema. Chỉ chạy migration trên database mới, rỗng thường không đủ.
+Migrations must be tested across multiple data states and schema versions. Running migrations solely on a fresh, empty database is rarely sufficient.
 
-### 4.1. Kiểm tra đường cài đặt mới
+### 4.1. Testing Fresh Installation Paths
 
-Khởi tạo database từ đầu, áp dụng toàn bộ migration theo thứ tự và xác minh:
+Initialize a database from scratch, apply all migrations in order, and verify:
 
-- Schema cuối cùng đúng như mong đợi.
-- Constraint, index, default, trigger và view cần thiết tồn tại.
-- Seed hoặc dữ liệu khởi tạo có cấu trúc hợp lệ.
-- Ứng dụng khởi động và thực hiện các thao tác cơ bản.
+- Final schema matches expectations.
+- Required constraints, indexes, defaults, triggers, and views exist.
+- Seeds or initial data have valid structure.
+- The application starts and performs basic operations.
 
-### 4.2. Kiểm tra nâng cấp từ các phiên bản được hỗ trợ
+### 4.2. Testing Upgrade Paths from Supported Versions
 
-Tạo database từ một hoặc nhiều schema cũ đại diện, nạp dữ liệu có các trạng thái quan trọng rồi chạy chuỗi migration. Kiểm tra các đường nâng cấp mà sản phẩm cam kết hỗ trợ, không chỉ phiên bản gần nhất nếu khách hàng có thể nâng cấp từ xa hơn.
+Build databases from one or more representative legacy schemas, populate records covering key states, and run the migration sequence. Test upgrade paths the product commits to supporting, not just the immediately preceding version if customers can upgrade from older releases.
 
-### 4.3. Kiểm tra dữ liệu biên và bất thường
+### 4.3. Testing Edge and Anomalous Data
 
-Chuẩn bị dữ liệu có:
+Prepare datasets containing:
 
-- Giá trị null, rỗng hoặc thiếu.
-- Chuỗi dài, ký tự Unicode và dữ liệu không theo định dạng chuẩn.
-- Giá trị trùng hoặc quan hệ tham chiếu không hợp lệ.
-- Số âm, số lớn, phần thập phân và giá trị sát giới hạn kiểu dữ liệu.
-- Bản ghi cũ không còn theo quy tắc hiện tại.
-- Bản ghi được tạo hoặc cập nhật đồng thời trong lúc backfill.
+- Null, empty, or missing values.
+- Long strings, Unicode characters, and non-standard formats.
+- Duplicate values or broken referential relationships.
+- Negative numbers, large numbers, decimals, and data-type boundary values.
+- Legacy records violating current rules.
+- Records created or updated concurrently during backfill.
 
-Không tự ý sửa hoặc loại bỏ dữ liệu bất thường chỉ để migration đạt. Cần xác định quy tắc chuyển đổi, báo cáo ngoại lệ và được chủ sở hữu dữ liệu phê duyệt.
+Do not arbitrarily alter or delete anomalous data just to make a migration pass. Define transformation rules, report exceptions, and obtain data owner approval.
 
-### 4.4. Kiểm tra tính đầy đủ và chính xác
+### 4.4. Checking Completeness and Accuracy
 
-Sau migration, xác minh:
+After migration, verify:
 
-- Số bản ghi trước và sau theo quy tắc chuyển đổi.
-- Tổng hợp số lượng theo trạng thái hoặc nhóm quan trọng.
-- Quan hệ khóa ngoại và tính duy nhất.
-- Giá trị được chuyển đổi theo expected mapping độc lập.
-- Không mất bản ghi hoặc tạo bản ghi trùng ngoài dự kiến.
-- Các ngoại lệ được ghi nhận và có cách xử lý.
+- Before and after record counts per transformation rules.
+- Aggregated counts by status or key categories.
+- Foreign key relationships and uniqueness.
+- Values transformed against an independent expected mapping.
+- No unexpected record loss or duplicate creation.
+- Exceptions logged with a handling plan.
 
-Với dữ liệu lớn, có thể dùng checksum, aggregate hoặc đối chiếu theo partition/batch. Cần hiểu giới hạn của phép kiểm tra: tổng số bản ghi bằng nhau không chứng minh từng giá trị đều đúng.
+For large datasets, use checksums, aggregates, or partition/batch reconciliation. Understand the limits of checks: matching total row counts does not prove every field value is accurate.
 
-### 4.5. Kiểm tra gián đoạn và chạy lại
+### 4.5. Testing Interruption and Rerun
 
-Thử dừng migration ở các điểm kiểm soát được, khởi động lại và xác minh:
+Intentionally stop the migration at controllable checkpoints, restart it, and verify:
 
-- Không có trạng thái dữ liệu không nhất quán ngoài quy định.
-- Batch đã hoàn tất không bị áp dụng sai lần nữa.
-- Batch chưa hoàn tất có thể tiếp tục.
-- Checkpoint và log phản ánh đúng tiến độ.
-- Job không để lại lock hoặc transaction treo ngoài dự kiến.
+- No unintended inconsistent data states exist.
+- Completed batches are not misapplied a second time.
+- Incomplete batches can resume.
+- Checkpoints and logs accurately reflect progress.
+- The job leaves no unexpected locks or hanging transactions.
 
-Chỉ mô phỏng gián đoạn trong môi trường kiểm thử phù hợp. Không thử thao tác phá hoại trên dữ liệu thật nếu chưa có kế hoạch và phê duyệt riêng.
+Simulate interruptions only in suitable test environments. Never run destructive tests on live data without a dedicated plan and approval.
 
-## 5. Xác minh tương thích giữa ứng dụng và schema
+## 5. Verifying Application-to-Schema Compatibility
 
-Trong rolling deployment, ứng dụng cũ và mới có thể cùng truy cập một database. Do đó cần kiểm tra ma trận phiên bản, không chỉ một cặp ứng dụng mới và schema mới.
+During rolling deployments, old and new application code may access the same database simultaneously. Thus, test a version matrix rather than only pairing new application with new schema.
 
-### 5.1. Ma trận tương thích
+### 5.1. Compatibility Matrix
 
-Với thay đổi schema, cân nhắc các tổ hợp:
+For schema changes, consider these combinations:
 
-| Ứng dụng | Schema cũ | Schema mới đang expand | Schema sau contract |
+| Application | Old Schema | Expanding New Schema | Post-Contract Schema |
 |---|---|---|---|
-| Phiên bản cũ | Trạng thái hiện tại cần hoạt động | Phải tiếp tục hoạt động nếu rolling yêu cầu | Không được triển khai nếu còn phụ thuộc trường đã xóa |
-| Phiên bản chuyển tiếp | Có thể cần hỗ trợ để triển khai theo thứ tự | Trạng thái mục tiêu thường được xác minh | Chỉ tương thích nếu code đã ngừng dùng cấu trúc cũ |
-| Phiên bản mới | Có thể cần tương thích trong giai đoạn chuyển tiếp | Phải hoạt động | Hoạt động sau khi contract hoàn tất |
+| Old version | Current state must work | Must continue working if rolling requires | Must not run if still dependent on dropped fields |
+| Transition version | May need support for ordered rollout | Target state usually verified | Compatible only if code stopped using legacy structures |
+| New version | May need compatibility during transition | Must work | Works after contract completes |
 
-Ma trận thực tế phụ thuộc kiến trúc và chiến lược phát hành. Hãy xác định tổ hợp nào có thể tồn tại đồng thời và kiểm tra chúng trên môi trường phù hợp.
+The actual matrix depends on architecture and release strategy. Identify which combinations can coexist and test them in a suitable environment.
 
-### 5.2. Tương thích ngược và tương thích xuôi
+### 5.2. Backward and Forward Compatibility
 
-- **Tương thích ngược:** phiên bản mới có thể làm việc với dữ liệu hoặc hợp đồng cũ trong phạm vi cần hỗ trợ.
-- **Tương thích xuôi:** phiên bản cũ có thể tiếp tục hoạt động khi gặp dữ liệu hoặc hợp đồng mới theo quy tắc được thiết kế.
+- **Backward compatibility:** the new version can work with old data or old contracts within the supported scope.
+- **Forward compatibility:** the old version can keep working when encountering new data or contracts under designed rules.
 
-Không phải mọi hệ thống đều cần hỗ trợ cả hai hướng vô thời hạn. Nhưng trong giai đoạn chuyển tiếp, cần biết hướng nào bắt buộc và có bằng chứng.
+Not every system must support both directions indefinitely. However, during transitions, know which direction is mandatory and collect evidence.
 
-### 5.3. Kiểm tra hành vi đọc/ghi kép
+### 5.3. Testing Dual-Read/Dual-Write Behavior
 
-Nếu phiên bản chuyển tiếp ghi cả trường cũ và mới, cần xác minh:
+If a transition version writes both old and new fields, verify:
 
-- Hai giá trị được cập nhật nhất quán.
-- Thất bại giữa hai thao tác được xử lý rõ.
-- Không có ghi đè từ phiên bản cũ làm mất dữ liệu mới.
-- Backfill không ghi đè thay đổi mới hơn.
-- Có cách đối chiếu và phát hiện sai lệch.
+- Both values update consistently.
+- Failures between the two operations are handled cleanly.
+- Old-version overwrites do not lose new data.
+- Backfill does not overwrite newer changes.
+- Reconciliation and drift detection exist.
 
-Dual-write có thể tạo trạng thái không đồng nhất nếu hai thao tác không cùng transaction hoặc một bên thất bại. Cần thiết kế thứ tự, retry, reconciliation và quan sát phù hợp.
+Dual-write can create inconsistent states if the two writes are not atomic or one fails. Design ordering, retries, reconciliation, and observability carefully.
 
-### 5.4. Xác minh consumer còn dùng cấu trúc cũ
+### 5.4. Verifying Consumers Still Using Old Structures
 
-Trước khi xóa cột hoặc endpoint cũ, cần có bằng chứng rằng:
+Before dropping old columns or endpoints, obtain evidence that:
 
-- Không còn phiên bản ứng dụng đang chạy cần cấu trúc cũ.
-- Job nền, báo cáo, script vận hành và công cụ hỗ trợ đã được cập nhật.
-- Consumer bên ngoài đã chuyển hoặc có thời hạn hỗ trợ rõ.
-- Log/metric truy cập cấu trúc cũ không còn hoạt động trong khoảng quan sát phù hợp.
+- No running application version needs the old structure.
+- Background jobs, reports, operational scripts, and support tools are updated.
+- External consumers have migrated or have clear support deadlines.
+- Access logs/metrics for the old structure show zero activity over an adequate observation window.
 
-Không nên chỉ dựa vào tìm kiếm mã nguồn của một repository nếu có consumer bên ngoài hoặc job được triển khai độc lập.
+Do not rely solely on searching source code in one repository if external consumers or independently deployed jobs exist.
 
-## 6. Xác minh cấu hình triển khai
+## 6. Verifying Deployment Configuration
 
-Cấu hình ảnh hưởng trực tiếp đến hành vi ứng dụng. Cùng một artifact có thể hoạt động khác nhau khi endpoint, timeout, pool size, feature flag hoặc profile thay đổi.
+Configuration directly controls application behavior. The same artifact can behave differently when endpoints, timeouts, pool sizes, feature flags, or profiles change.
 
-### 6.1. Phân loại cấu hình
+### 6.1. Categorizing Configuration
 
-- **Cấu hình môi trường:** endpoint, tên database, broker, region hoặc storage bucket.
-- **Cấu hình hành vi:** timeout, retry, batch size, giới hạn kết nối và mức song song.
-- **Feature flag:** bật/tắt chức năng hoặc chuyển luồng xử lý.
-- **Cấu hình bảo mật:** issuer, audience, certificate reference, quyền và chính sách xác thực.
-- **Secret:** password, token, API key, private key hoặc credential.
-- **Cấu hình vận hành:** log level, health check, sampling, alert và telemetry.
+- **Environment config:** endpoints, database names, brokers, regions, or storage buckets.
+- **Behavioral config:** timeouts, retries, batch sizes, connection limits, and concurrency.
+- **Feature flags:** toggling features or routing execution paths.
+- **Security config:** issuer, audience, certificate references, permissions, and auth policies.
+- **Secrets:** passwords, tokens, API keys, private keys, or credentials.
+- **Operational config:** log levels, health checks, sampling, alerts, and telemetry.
 
-### 6.2. Xác minh cấu hình bắt buộc và giá trị mặc định
+### 6.2. Verifying Required Config and Default Values
 
-Ứng dụng nên kiểm tra cấu hình bắt buộc khi khởi động hoặc trước khi dùng tính năng. Thiếu endpoint hoặc credential cần tạo lỗi rõ ràng, không âm thầm dùng giá trị mặc định có thể trỏ đến môi trường sai.
+Applications should validate required configurations at startup or prior to feature use. Missing endpoints or credentials should produce clear errors rather than silently falling back to defaults that might point to the wrong environment.
 
-Kiểm tra:
+Verify:
 
-- Tên biến hoặc key cấu hình đúng.
-- Kiểu dữ liệu và phạm vi giá trị hợp lệ.
-- Giá trị mặc định có an toàn không.
-- Cấu hình trùng hoặc xung đột được xử lý thế nào.
-- Cấu hình có được áp dụng đúng tiến trình và instance không.
-- Lỗi validation có thông báo đủ rõ nhưng không tiết lộ secret.
+- Variable names or config keys are accurate.
+- Data types and valid value ranges.
+- Whether defaults are safe.
+- How duplicate or conflicting configs are resolved.
+- Whether configs apply to the right processes and instances.
+- Validation errors are clear without leaking secrets.
 
-### 6.3. Kiểm tra tính nhất quán giữa môi trường
+### 6.3. Checking Cross-Environment Consistency
 
-Không phải mọi giá trị phải giống nhau giữa dev, test, staging và production. Endpoint, credential và tài nguyên thường khác nhau. Điều cần thống nhất là cấu trúc cấu hình, kiểu dữ liệu, quy tắc validation và các tham số có ảnh hưởng đến hành vi cần kiểm tra.
+Not every value should match across dev, test, staging, and production. Endpoints, credentials, and resources normally differ. What must align is config structure, data types, validation rules, and parameters affecting tested behavior.
 
-Nên quản lý cấu hình theo phiên bản hoặc có cơ chế ghi nhận snapshot đã làm sạch để biết instance đang chạy với cấu hình nào. Không đưa giá trị secret vào snapshot hoặc log.
+Manage configurations with versioning or record sanitized snapshots so you know which config an instance runs. Never place secret values into snapshots or logs.
 
-### 6.4. Kiểm tra feature flag
+### 6.4. Checking Feature Flags
 
-Với mỗi flag quan trọng, xác định:
+For each critical flag, establish:
 
-- Giá trị mặc định và giá trị ở từng môi trường.
-- Ai có quyền thay đổi.
-- Phạm vi áp dụng: toàn hệ thống, tenant, nhóm người dùng hay phần trăm lưu lượng.
-- Hành vi khi flag không đọc được.
-- Cách rollback bằng flag và giới hạn của biện pháp đó.
-- Thời điểm loại bỏ flag sau khi chức năng ổn định.
+- Default value and per-environment values.
+- Who holds authority to change it.
+- Scope: global, tenant, user group, or traffic percentage.
+- Behavior when the flag cannot be read.
+- How to roll back via the flag and the limits of doing so.
+- When the flag will be removed after stabilization.
 
-Test cả hai nhánh khi chúng còn được hỗ trợ. Với flag thay đổi dữ liệu hoặc hợp đồng, cần kiểm tra tương thích giữa các phiên bản và trạng thái dữ liệu.
+Test both branches while both are supported. For flags altering data or contracts, check compatibility across versions and data states.
 
-### 6.5. Kiểm tra secret và xoay vòng credential
+### 6.5. Checking Secrets and Credential Rotation
 
-Secret cần được cấp từ cơ chế quản lý phù hợp, không lưu trong repository hoặc image. Khi xoay vòng:
+Secrets must be provisioned via an approved secret manager, never stored in repositories or images. During rotation:
 
-1. Cấp credential mới theo cơ chế được hỗ trợ.
-2. Xác minh ứng dụng có thể sử dụng credential mới.
-3. Nếu cần chuyển tiếp, duy trì thời gian hai credential cùng hợp lệ.
-4. Cập nhật các instance và job liên quan.
-5. Xác minh không còn sử dụng credential cũ.
-6. Thu hồi credential cũ theo quy trình.
+1. Issue the new credential via the supported mechanism.
+2. Verify the application can use the new credential.
+3. If transition is required, maintain dual validity for both credentials temporarily.
+4. Update relevant instances and jobs.
+5. Verify the old credential is no longer used.
+6. Revoke the old credential per procedure.
 
-Test cần kiểm tra lỗi xác thực, quyền tối thiểu và hành vi khi credential hết hạn. Không in secret hoặc payload xác thực trong log.
+Tests must verify auth errors, least-privilege permissions, and expired-credential behavior. Never print secrets or auth payloads in logs.
 
-### 6.6. Phát hiện cấu hình lệch (configuration drift)
+### 6.6. Detecting Configuration Drift
 
-Cấu hình thực tế có thể khác cấu hình được quản lý do chỉnh sửa thủ công, cập nhật không đồng bộ hoặc secret reference cũ. Cần so sánh cấu hình đã khai báo với cấu hình instance đang chạy, nhưng phải loại bỏ giá trị nhạy cảm. Mọi thay đổi ngoài quy trình cần được điều tra và đưa về nguồn quản lý chuẩn.
+Live configuration can diverge from managed configuration due to manual edits, out-of-sync updates, or stale secret references. Compare declared config against running instance config while stripping sensitive values. Investigate any out-of-band changes and restore the canonical managed source.
 
-## 7. Kiểm tra tương thích API, event và dữ liệu trao đổi
+## 7. Testing API, Event, and Data-Exchange Compatibility
 
-Tương thích không chỉ giới hạn ở database. Các service có thể được phát hành độc lập nên hợp đồng giao tiếp cần hỗ trợ giai đoạn chuyển tiếp.
+Compatibility extends beyond the database. Services deploy independently, so communication contracts must support transition windows.
 
-### 7.1. Thêm trường và thay đổi trường
+### 7.1. Adding and Changing Fields
 
-Thêm trường tùy chọn thường ít rủi ro hơn đổi tên hoặc xóa trường, nhưng vẫn cần kiểm tra consumer có xử lý trường không biết hay không. Một số consumer có thể từ chối payload chứa trường mới nếu schema hoặc parser quá chặt.
+Adding optional fields is usually less risky than renaming or removing fields, yet you must verify whether consumers handle unknown fields. Some consumers reject payloads with new fields if schemas or parsers are strict.
 
-Kiểm tra:
+Verify:
 
-- Trường mới có giá trị mặc định hoặc quy tắc khi thiếu không?
-- Consumer cũ có bỏ qua trường lạ an toàn không?
-- Provider có tiếp tục trả trường cũ trong thời gian chuyển tiếp không?
-- Kiểu dữ liệu, format và nullability có thay đổi không?
-- Enum mới có làm consumer cũ lỗi không?
+- Does the new field have a default value or missing-field rule?
+- Do older consumers safely ignore unknown fields?
+- Does the provider continue returning legacy fields during transition?
+- Have data types, formats, and nullability changed?
+- Do new enum values break older consumers?
 
-### 7.2. Event và message schema
+### 7.2. Event and Message Schemas
 
-Với event bất đồng bộ, kiểm tra producer mới với consumer cũ và producer cũ với consumer mới nếu hai phiên bản có thể cùng tồn tại. Xem xét thứ tự, lặp, replay, dead-letter và khả năng đọc message tồn đọng sau triển khai.
+For asynchronous events, test new producers with old consumers and old producers with new consumers if both versions can coexist. Examine ordering, duplication, replay, dead-letter queues, and reading backlogged messages after deployment.
 
-Không xóa hoặc đổi nghĩa trường event khi message cũ vẫn còn trong queue hoặc có thể được replay. Cần có versioning và chính sách tương thích rõ.
+Do not remove or repurpose event fields while legacy messages remain in queues or may be replayed. Maintain clear versioning and compatibility policies.
 
-### 7.3. Contract test và consumer verification
+### 7.3. Contract Tests and Consumer Verification
 
-Contract test giúp xác minh provider và consumer thống nhất về request, response, schema và lỗi. Chạy contract verification trước phát hành khi có thay đổi hợp đồng. Tuy nhiên, contract test không tự chứng minh toàn bộ hành vi runtime, tải hoặc cấu hình mạng; vẫn cần integration test phù hợp.
+Contract tests verify that providers and consumers agree on requests, responses, schemas, and errors. Run contract verification before release when contracts change. However, contract tests alone do not prove full runtime behavior, load handling, or network config; pair them with appropriate integration tests.
 
-### 7.4. Phiên bản API và thời gian ngừng hỗ trợ
+### 7.4. API Versioning and Deprecation Windows
 
-Nếu cần breaking change, dùng version mới hoặc giai đoạn chuyển tiếp theo chính sách sản phẩm. Thông báo consumer, theo dõi mức sử dụng phiên bản cũ và chỉ loại bỏ khi đã đáp ứng điều kiện ngừng hỗ trợ.
+If a breaking change is needed, use a new version or transition phase per product policy. Notify consumers, track old-version usage, and retire it only when deprecation criteria are met.
 
-## 8. Kiểm thử các chiến lược triển khai
+## 8. Testing Deployment Strategies
 
-Chiến lược triển khai quyết định những phiên bản nào cùng chạy và cách lưu lượng được chuyển đổi. Test cần mô phỏng đúng trình tự và trạng thái trung gian.
+The deployment strategy dictates which versions run together and how traffic shifts. Tests must simulate the exact sequence and intermediate states.
 
-### 8.1. Rolling deployment
+### 8.1. Rolling Deployment
 
-Rolling deployment thay thế từng nhóm instance. Trong một khoảng thời gian, phiên bản cũ và mới cùng phục vụ request.
+Rolling deployment replaces instances in batches. For a period, old and new versions serve requests concurrently.
 
-Kiểm tra:
+Verify:
 
-- Hai phiên bản có tương thích với schema và hợp đồng trong giai đoạn đồng thời không?
-- Request có thể đi đến bất kỳ phiên bản nào mà vẫn xử lý nhất quán không?
-- Session, cache và dữ liệu chia sẻ có tương thích không?
-- Instance mới có readiness check trước khi nhận traffic không?
-- Instance cũ có được drain request và kết thúc an toàn không?
-- Nếu rollout dừng giữa chừng, hệ thống có trạng thái vận hành rõ không?
+- Are both versions compatible with schemas and contracts during overlap?
+- Can requests hit either version and still process consistently?
+- Are sessions, caches, and shared data compatible?
+- Do new instances pass readiness checks before receiving traffic?
+- Do old instances drain requests and terminate gracefully?
+- If rollout pauses midway, is the system in a clear operational state?
 
-### 8.2. Blue-green deployment
+### 8.2. Blue-Green Deployment
 
-Blue-green duy trì hai môi trường hoặc nhóm instance: môi trường đang phục vụ và môi trường mới được chuẩn bị. Khi xác minh đạt, lưu lượng được chuyển sang nhóm mới.
+Blue-green maintains two environments or instance groups: the active serving one and the newly prepared one. Once verified, traffic cuts over to the new group.
 
-Kiểm tra:
+Verify:
 
-- Môi trường mới có cấu hình, secret và kết nối đúng không?
-- Dữ liệu hoặc schema có được chia sẻ và tương thích không?
-- Health check và smoke test có chạy trước khi chuyển traffic không?
-- Việc chuyển traffic có giữ session và xử lý request đang chạy không?
-- Có thể chuyển traffic về môi trường cũ không?
-- Môi trường cũ có còn tương thích với dữ liệu đã được ghi bởi môi trường mới không?
+- Does the new environment have correct config, secrets, and connectivity?
+- Are data or schemas shared and compatible?
+- Do health checks and smoke tests run before shifting traffic?
+- Does traffic switching preserve sessions and in-flight requests?
+- Can traffic switch back to the old environment?
+- Is the old environment still compatible with data written by the new environment?
 
-Blue-green không tự làm cho rollback an toàn nếu phiên bản mới đã ghi dữ liệu mà phiên bản cũ không hiểu.
+Blue-green does not automatically make rollback safe if the new version wrote data the old version cannot understand.
 
-### 8.3. Canary deployment
+### 8.3. Canary Deployment
 
-Canary chuyển một phần lưu lượng hoặc nhóm người dùng sang phiên bản mới trước khi mở rộng.
+Canary routes a portion of traffic or a user group to the new version before expanding.
 
-Kiểm tra:
+Verify:
 
-- Cách chọn nhóm canary và khả năng định tuyến đúng.
-- Tỷ lệ lỗi, latency, throughput và chỉ số nghiệp vụ được theo dõi.
-- Có thể phân biệt traffic của phiên bản mới và cũ không?
-- Điều kiện mở rộng hoặc dừng rollout được xác định trước không?
-- Có thể chuyển traffic về phiên bản ổn định khi vượt ngưỡng không?
-- Dữ liệu được ghi bởi canary có tương thích với phiên bản cũ không?
+- Canary selection criteria and accurate routing.
+- Monitored error rates, latency, throughput, and business metrics.
+- Ability to distinguish traffic between new and old versions.
+- Predefined conditions to expand or stop rollout.
+- Ability to route traffic back to the stable version when thresholds breach.
+- Compatibility of canary-written data with the old version.
 
-Canary cần ngưỡng và khoảng quan sát đủ đại diện. Chuyển một tỷ lệ nhỏ traffic trong vài giây có thể không phát hiện lỗi chỉ xuất hiện ở chu kỳ nghiệp vụ dài.
+Canary requires representative thresholds and observation windows. Shifting a tiny slice of traffic for a few seconds may miss defects that appear only over longer business cycles.
 
-### 8.4. So sánh chiến lược
+### 8.4. Strategy Comparison
 
-| Chiến lược | Đặc điểm | Rủi ro cần kiểm tra |
+| Strategy | Characteristics | Risks to Verify |
 |---|---|---|
-| Rolling | Phiên bản cũ và mới cùng chạy trong quá trình thay instance | Tương thích chéo phiên bản, drain, readiness và trạng thái giữa chừng |
-| Blue-green | Chuẩn bị nhóm mới rồi chuyển traffic | Đồng bộ dữ liệu, chuyển traffic, session và rollback |
-| Canary | Chuyển dần một phần traffic | Định tuyến, chỉ số theo phiên bản, ngưỡng dừng và tác động dữ liệu |
-| Recreate/downtime | Dừng phiên bản cũ rồi triển khai phiên bản mới | Thời gian gián đoạn, backup, khởi động và phục hồi |
+| Rolling | Old and new versions run concurrently while replacing instances | Cross-version compatibility, draining, readiness, and mid-rollout states |
+| Blue-green | Prepare new group then switch traffic | Data sync, traffic cutover, sessions, and rollback |
+| Canary | Gradually shift part of traffic | Routing, per-version metrics, stop thresholds, and data impact |
+| Recreate/downtime | Stop old version then deploy new version | Downtime duration, backups, startup, and recovery |
 
-Không có chiến lược tối ưu cho mọi hệ thống. Lựa chọn cần xét kiến trúc, yêu cầu sẵn sàng, khả năng tương thích dữ liệu và năng lực vận hành.
+No single strategy fits every system. Selection must consider architecture, availability requirements, data compatibility, and operational maturity.
 
-## 9. Rollback, roll-forward và phục hồi dữ liệu
+## 9. Rollback, Roll-Forward, and Data Recovery
 
-Rollback ứng dụng và rollback dữ liệu là hai hoạt động khác nhau. Một bản triển khai có thể quay lại phiên bản code cũ nhưng không thể đơn giản đảo ngược migration hoặc dữ liệu đã được chuyển đổi.
+Application rollback and data rollback are distinct operations. A deployment can revert to older code, yet cannot simply undo migrations or transformed data.
 
-### 9.1. Xác định khả năng đảo ngược
+### 9.1. Identifying Reversibility
 
-Với mỗi bước, phân loại:
+For each step, classify:
 
-- Có thể đảo ngược trực tiếp.
-- Có thể khôi phục từ backup hoặc snapshot.
-- Cần migration bù (compensating migration).
-- Không thể đảo ngược hoàn toàn vì đã phát sinh tác dụng phụ hoặc dữ liệu mới.
+- Directly reversible.
+- Restorable from backup or snapshot.
+- Requires a compensating migration.
+- Not fully reversible due to side effects or new data generated.
 
-Ghi rõ điều kiện và thời gian cần để phục hồi. Không coi việc có file migration `down` là bằng chứng rollback an toàn; thao tác đảo ngược có thể mất dữ liệu hoặc không thể khôi phục ý nghĩa nghiệp vụ.
+State conditions and recovery time needed. Do not treat the mere existence of a `down` migration file as proof of safe rollback; reversing operations can lose data or fail to restore business semantics.
 
-### 9.2. Rollback ứng dụng
+### 9.2. Application Rollback
 
-Trước khi quay về phiên bản cũ, xác minh:
+Before reverting to an older version, verify:
 
-- Schema hiện tại có còn tương thích với code cũ không?
-- Dữ liệu mới đã được ghi theo format mà code cũ hiểu chưa?
-- Event hoặc message mới có đang tồn tại không?
-- Cấu hình và secret có còn phù hợp với phiên bản cũ không?
-- Có cần chuyển traffic, dừng worker hoặc drain queue không?
+- Is the current schema still compatible with old code?
+- Was new data written in a format old code understands?
+- Do new events or messages still exist in queues?
+- Are configs and secrets still valid for the old version?
+- Must traffic shift, workers stop, or queues drain first?
 
-Nếu không bảo đảm tương thích, rollback code có thể làm sự cố nặng hơn.
+Without verified compatibility, rolling back code can worsen the incident.
 
-### 9.3. Roll-forward
+### 9.3. Roll-Forward
 
-Roll-forward là phát hành bản sửa tiếp theo để đưa hệ thống về trạng thái đúng. Đây có thể là lựa chọn an toàn hơn khi schema hoặc dữ liệu đã thay đổi theo cách không thể đảo ngược.
+Roll-forward deploys a follow-up fix to bring the system to a valid state. It can be safer when schemas or data changed in ways that cannot be reversed.
 
-Kế hoạch roll-forward cần có:
+A roll-forward plan requires:
 
-- Bản sửa hoặc migration bù đã được chuẩn bị và kiểm thử.
-- Điều kiện triển khai và thứ tự phụ thuộc.
-- Cách xác minh dữ liệu và hành vi sau sửa.
-- Tiêu chí dừng nếu bản sửa tiếp tục thất bại.
-- Người chịu trách nhiệm và kênh điều phối.
+- Prepared and tested fix or compensating migration.
+- Deployment conditions and dependency order.
+- Post-fix data and behavior verification.
+- Stop criteria if the fix also fails.
+- Owner and coordination channel.
 
-### 9.4. Backup và restore
+### 9.4. Backup and Restore
 
-Nếu phục hồi dựa vào backup, cần kiểm tra khả năng khôi phục chứ không chỉ xác nhận job backup đã chạy. Xác minh:
+If recovery relies on backups, test recoverability rather than merely confirming the backup job ran. Verify:
 
-- Backup có đúng phạm vi và thời điểm không?
-- Có thể restore vào môi trường kiểm thử không?
-- Dữ liệu sau restore có đầy đủ và nhất quán không?
-- Thời gian restore có đáp ứng mục tiêu phục hồi không?
-- Các thay đổi phát sinh sau điểm backup được xử lý thế nào?
+- Does the backup cover the right scope and point in time?
+- Can it restore into a test environment?
+- Is restored data complete and consistent?
+- Does restore duration meet recovery objectives?
+- How are changes occurring after the backup point handled?
 
-Không thử restore phá hủy trên production như một phần kiểm thử thông thường. Dùng môi trường và quy trình diễn tập được phê duyệt.
+Never perform destructive restore tests on production as routine validation. Use approved rehearsal environments and procedures.
 
-### 9.5. Tiêu chí kích hoạt rollback
+### 9.5. Rollback Trigger Criteria
 
-Đặt trước các điều kiện có thể đo được, ví dụ:
+Predefine measurable conditions, such as:
 
-- Tỷ lệ lỗi vượt ngưỡng trong khoảng quan sát.
-- Lỗi dữ liệu hoặc giao dịch nghiêm trọng.
-- Health check hoặc dependency readiness thất bại.
-- Canary có latency hoặc error rate vượt ngưỡng đã thống nhất.
-- Migration không hoàn tất trong cửa sổ cho phép.
-- Không thể xác minh tính toàn vẹn dữ liệu.
+- Error rate exceeding threshold over an observation window.
+- Severe data or transaction errors.
+- Health check or dependency readiness failures.
+- Canary latency or error rate breaching agreed thresholds.
+- Migration failing to finish within the allowed window.
+- Inability to verify data integrity.
 
-Ngưỡng phải phù hợp với hệ thống và được xác định trước, không đặt tùy ý khi sự cố đang xảy ra.
+Thresholds must fit the system and be set upfront, not invented ad hoc mid-incident.
 
-## 10. Kiểm tra trước triển khai
+## 10. Pre-Deployment Checks
 
-Pre-deployment validation giúp phát hiện điều kiện thiếu trước khi thay đổi môi trường đang phục vụ.
+Pre-deployment validation catches missing prerequisites before altering a live environment.
 
-### 10.1. Xác minh artifact và nguồn gốc
+### 10.1. Verifying Artifacts and Provenance
 
-- Đúng commit, build và phiên bản đã được phê duyệt.
-- Artifact không bị thay đổi sau kiểm thử.
-- Dependency và image đúng phiên bản.
-- Chữ ký hoặc checksum được xác minh theo quy trình nếu có.
-- Release notes và danh sách thay đổi khớp với artifact.
+- Matches approved commit, build, and version.
+- Artifact unaltered after testing.
+- Dependencies and images at exact expected versions.
+- Signatures or checksums verified per process where applicable.
+- Release notes and change lists match the artifact.
 
-### 10.2. Xác minh migration
+### 10.2. Verifying Migrations
 
-- Migration đã được review và chạy thử trên dữ liệu đại diện.
-- Thứ tự migration đúng và không bỏ qua phiên bản trung gian cần thiết.
-- Thời gian, lock và tài nguyên nằm trong giới hạn.
-- Backfill có checkpoint, log và cách chạy lại.
-- Kiểm tra dữ liệu sau migration được xác định.
-- Backup/restore hoặc roll-forward plan đã được chuẩn bị theo rủi ro.
+- Migrations reviewed and tested on representative data.
+- Migration order correct without skipping required intermediate versions.
+- Duration, locks, and resources within limits.
+- Backfill includes checkpoints, logging, and rerun capability.
+- Post-migration data checks defined.
+- Backup/restore or roll-forward plan prepared according to risk.
 
-### 10.3. Xác minh cấu hình
+### 10.3. Verifying Configuration
 
-- Cấu hình bắt buộc có đủ và hợp lệ.
-- Endpoint trỏ đúng môi trường.
-- Secret reference và quyền truy cập hoạt động.
-- Feature flag có giá trị đúng và người sở hữu rõ.
-- Timeout, retry, pool và giới hạn tài nguyên phù hợp.
-- Không có cấu hình debug hoặc quyền rộng ngoài dự kiến.
+- Required configs complete and valid.
+- Endpoints point to the target environment.
+- Secret references and access permissions work.
+- Feature flags have correct values and clear owners.
+- Timeouts, retries, pools, and resource limits are appropriate.
+- No debug settings or unintended broad permissions exist.
 
-### 10.4. Xác minh tương thích
+### 10.4. Verifying Compatibility
 
-- Phiên bản cũ và mới có thể cùng chạy theo chiến lược đã chọn.
-- API/event/schema tương thích với consumer được hỗ trợ.
-- Job nền và worker tương thích với dữ liệu mới.
-- Migration không loại bỏ trường còn được dùng.
-- Có test cho các trạng thái chuyển tiếp quan trọng.
+- Old and new versions can coexist under the chosen strategy.
+- APIs/events/schemas compatible with supported consumers.
+- Background jobs and workers compatible with new data.
+- Migrations do not drop fields still in use.
+- Tests exist for critical transition states.
 
-### 10.5. Xác minh vận hành
+### 10.5. Verifying Operations
 
-- Health check, readiness và liveness được cấu hình.
-- Log, metric, trace và alert có thể quan sát.
-- Runbook và người trực phát hành đã sẵn sàng.
-- Cửa sổ triển khai và phụ thuộc được xác nhận.
-- Điều kiện dừng, rollback hoặc roll-forward được thống nhất.
+- Health checks, readiness, and liveness configured.
+- Logs, metrics, traces, and alerts observable.
+- Runbooks and release on-call ready.
+- Deployment window and dependencies confirmed.
+- Stop, rollback, or roll-forward criteria agreed upon.
 
-## 11. Kiểm tra sau triển khai
+## 11. Post-Deployment Checks
 
-Triển khai thành công không đồng nghĩa ứng dụng hoạt động đúng. Post-deployment validation cần xác minh cả sức khỏe kỹ thuật lẫn hành vi nghiệp vụ.
+Deployment success does not guarantee the application works correctly. Post-deployment validation must verify both technical health and business behavior.
 
-### 11.1. Health check và readiness
+### 11.1. Health Checks and Readiness
 
-Kiểm tra tiến trình, kết nối database, broker và dịch vụ bắt buộc. Readiness cần phản ánh instance có thể phục vụ request; không chỉ kiểm tra process còn sống.
+Verify processes, database connections, brokers, and required services. Readiness must reflect whether an instance can serve requests, not merely whether the process is alive.
 
-### 11.2. Smoke test sau triển khai
+### 11.2. Post-Deployment Smoke Tests
 
-Chạy một tập kiểm tra ngắn nhưng đại diện:
+Run a short but representative set of checks:
 
-- Đăng nhập hoặc xác thực cơ bản.
-- Đọc/ghi một dữ liệu thử nghiệm an toàn.
-- Gọi API quan trọng.
-- Thực hiện luồng nghiệp vụ tối thiểu trong phạm vi cho phép.
-- Kiểm tra kết nối phụ thuộc và trạng thái migration.
+- Basic login or authentication.
+- Safe test-data read/write.
+- Key API calls.
+- Minimal business flow within safe boundaries.
+- Dependency connectivity and migration status checks.
 
-Smoke test cần tránh tác dụng phụ lên dữ liệu hoặc khách hàng thật. Nếu phải thực hiện thao tác có tác dụng phụ, dùng tài khoản và dữ liệu được thiết kế cho kiểm tra vận hành.
+Smoke tests must avoid side effects on real data or customers. If side-effect operations are unavoidable, use dedicated accounts and data designed for operational testing.
 
-### 11.3. Xác minh dữ liệu sau migration
+### 11.3. Post-Migration Data Verification
 
-Kiểm tra số lượng, aggregate, constraint, bản ghi ngoại lệ và các luồng đọc/ghi của ứng dụng. Với backfill dài, theo dõi tiến độ và sai lệch theo batch cho đến khi hoàn tất.
+Check row counts, aggregates, constraints, exception records, and application read/write flows. For long backfills, track progress and anomalies per batch until completion.
 
-### 11.4. Theo dõi chỉ số theo phiên bản
+### 11.4. Per-Version Metric Monitoring
 
-Quan sát:
+Observe:
 
-- Error rate và loại lỗi.
-- Latency theo percentile.
-- Throughput và số request.
-- Tỷ lệ timeout, retry và lỗi dependency.
-- Tỷ lệ thành công của hành vi nghiệp vụ quan trọng.
-- Số lượng bản ghi lỗi, message tồn đọng hoặc dead-letter.
-- Trạng thái migration, backfill và replication lag.
+- Error rates and error types.
+- Latency percentiles.
+- Throughput and request counts.
+- Timeout, retry, and dependency error rates.
+- Success rates of critical business behaviors.
+- Failed record counts, queue backlogs, or dead-letter counts.
+- Migration status, backfill progress, and replication lag.
 
-Phân đoạn theo phiên bản, instance hoặc nhóm canary để phát hiện lỗi chỉ xuất hiện ở phiên bản mới.
+Segment by version, instance, or canary group to catch defects unique to the new release.
 
-### 11.5. Kiểm tra sau khi chuyển traffic
+### 11.5. Checks After Traffic Shift
 
-Với blue-green hoặc canary, xác minh traffic thực sự đi đến nhóm mong muốn, phiên bản cũ được drain đúng và không có request bị xử lý hai lần. Kiểm tra session, cache và dữ liệu ghi trong giai đoạn chuyển tiếp.
+With blue-green or canary, verify traffic actually reaches the intended group, old instances drain cleanly, and requests are not double-processed. Check sessions, caches, and data written during the transition.
 
-### 11.6. Kết thúc theo dõi tăng cường
+### 11.6. Ending Enhanced Observation
 
-Chỉ kết thúc giai đoạn theo dõi tăng cường khi các tiêu chí ổn định đã đạt trong khoảng quan sát phù hợp, migration hoàn tất, cảnh báo không có bất thường và người chịu trách nhiệm xác nhận. Không kết thúc chỉ vì deployment job báo thành công.
+Only end enhanced monitoring when stability criteria hold over an adequate observation window, migrations finish, alerts are clear, and the responsible owner confirms. Do not conclude merely because the deployment job reported success.
 
-## 12. Ví dụ migration thay đổi cấu trúc địa chỉ giao hàng
+## 12. Example: Migration Changing Shipping Address Structure
 
-Giả sử hệ thống hiện lưu `shipping_address` dưới dạng một chuỗi. Phiên bản mới cần các trường `street`, `ward_code` và `province_code` để hỗ trợ định tuyến.
+Suppose a system currently stores `shipping_address` as a single string. The new version needs separate `street`, `ward_code`, and `province_code` fields to support routing.
 
-### 12.1. Phân tích rủi ro
+### 12.1. Risk Analysis
 
-- Ứng dụng cũ vẫn đọc và ghi `shipping_address`.
-- Ứng dụng mới cần các trường tách riêng.
-- Dữ liệu cũ có thể thiếu mã phường hoặc tỉnh.
-- Backfill có thể không phân tích được một số địa chỉ tự do.
-- Job báo cáo và dịch vụ vận chuyển có thể còn đọc trường cũ.
-- Rollback code mới cần giữ khả năng đọc dữ liệu đã chuyển đổi.
+- Old application still reads and writes `shipping_address`.
+- New application requires separated fields.
+- Legacy data may lack ward or province codes.
+- Backfill may fail to parse some free-form addresses.
+- Reporting jobs and shipping services may still read the legacy field.
+- Code rollback must preserve ability to read converted data.
 
-### 12.2. Trình tự thay đổi
+### 12.2. Change Sequence
 
-1. Thêm các cột mới ở trạng thái cho phép null.
-2. Triển khai code có thể đọc dữ liệu mới nếu có, nếu không thì dùng trường cũ theo quy tắc chuyển tiếp.
-3. Ghi dữ liệu mới theo cơ chế dual-write hoặc một đường ghi đã được thiết kế và kiểm tra.
-4. Chạy backfill theo batch cho dữ liệu cũ.
-5. Đối chiếu số bản ghi, dữ liệu phân tích được và danh sách ngoại lệ.
-6. Chuyển consumer sang các trường mới và theo dõi việc đọc trường cũ.
-7. Sau thời gian hỗ trợ và xác minh không còn consumer cũ, áp dụng constraint phù hợp.
-8. Loại bỏ trường cũ ở một đợt triển khai riêng.
+1. Add new columns as nullable.
+2. Deploy code that reads new data if present, otherwise falling back to the legacy field per transition rules.
+3. Write new data via dual-write or a designed, tested single write path.
+4. Run batched backfill on legacy data.
+5. Reconcile record counts, parsed fields, and exception lists.
+6. Switch consumers to new fields and monitor reads on the legacy field.
+7. After the support window and verifying no legacy consumers remain, enforce suitable constraints.
+8. Remove the legacy field in a separate deployment.
 
-### 12.3. Các test cần có
+### 12.3. Required Tests
 
-- Migration từ database rỗng và từ schema cũ.
-- Dữ liệu địa chỉ đầy đủ, thiếu, sai định dạng và Unicode.
-- Backfill chạy lại sau khi bị dừng giữa batch.
-- Ứng dụng cũ hoạt động khi cột mới đã được thêm.
-- Ứng dụng mới đọc dữ liệu cũ và mới theo quy tắc chuyển tiếp.
-- Dual-write không tạo sai lệch khi một thao tác thất bại.
-- Consumer vận chuyển và báo cáo đọc đúng trường.
-- Rollback code trong giai đoạn schema mở rộng.
-- Contract migration sau khi không còn consumer trường cũ.
+- Migration from an empty database and from legacy schemas.
+- Complete, missing, malformed, and Unicode address data.
+- Backfill rerun after mid-batch interruption.
+- Old application operating after new columns are added.
+- New application reading old and new data per transition rules.
+- Dual-write causing no divergence when one operation fails.
+- Shipping and reporting consumers reading the right fields.
+- Code rollback during the expanded schema phase.
+- Contract migration after legacy field consumers are gone.
 
-### 12.4. Tiêu chí hoàn tất
+### 12.4. Completion Criteria
 
-Migration chỉ được coi là hoàn tất khi dữ liệu đã được xử lý hoặc ngoại lệ được chấp nhận có chủ đích, các consumer được xác minh, chỉ số vận hành ổn định và điều kiện loại bỏ cấu trúc cũ được đáp ứng. Không chỉ dựa vào việc script backfill kết thúc với exit code thành công.
+The migration is complete only when data is processed or exceptions are intentionally accepted, consumers are verified, operational metrics are stable, and conditions for removing legacy structures are met. Do not rely solely on the backfill script exiting with a zero status code.
 
-## 13. Ví dụ kiểm tra cấu hình và xoay vòng secret
+## 13. Example: Checking Configuration and Secret Rotation
 
-Giả sử dịch vụ đơn hàng chuyển từ API đối tác `partner-v1` sang `partner-v2` và nhà cung cấp yêu cầu xoay API key.
+Suppose an order service switches from partner API `partner-v1` to `partner-v2` and the provider requires API key rotation.
 
-### 13.1. Rủi ro
+### 13.1. Risks
 
-- Endpoint mới có thể sai môi trường.
-- API key mới chưa được cấp cho tất cả instance.
-- Một số instance vẫn dùng key cũ trong rolling deployment.
-- Response schema mới có trường hoặc mã lỗi khác.
-- Timeout hoặc retry khác có thể tạo request trùng.
+- New endpoint may target the wrong environment.
+- New API key not yet provisioned to all instances.
+- Some instances still use the old key during rolling deployment.
+- New response schema has different fields or error codes.
+- Different timeouts or retries may generate duplicate requests.
 
-### 13.2. Kiểm tra trước triển khai
+### 13.2. Pre-Deployment Checks
 
-- Xác minh endpoint test và credential mới trong sandbox.
-- Chạy contract test với schema v2.
-- Kiểm tra ứng dụng xử lý response và lỗi mới.
-- Xác minh quyền key mới đúng phạm vi.
-- Xác định thời gian hai key cùng hợp lệ nếu nhà cung cấp hỗ trợ.
-- Xác minh cấu hình timeout và idempotency.
+- Verify test endpoint and new credentials in sandbox.
+- Run contract tests against v2 schema.
+- Check application handling of new responses and errors.
+- Verify new key permissions match required scope.
+- Determine overlap window where both keys are valid if supported by provider.
+- Verify timeout and idempotency settings.
 
-### 13.3. Kiểm tra trong triển khai
+### 13.3. During-Deployment Checks
 
-- Cập nhật secret reference và xác nhận instance nhận cấu hình mới.
-- Theo dõi lỗi xác thực theo phiên bản/instance.
-- Xác minh request thực sự dùng endpoint v2.
-- Giữ khả năng chuyển về endpoint/key cũ trong khoảng chuyển tiếp được phê duyệt.
-- Chỉ thu hồi key cũ sau khi xác nhận không còn sử dụng.
+- Update secret references and confirm instances pick up new config.
+- Monitor auth errors by version/instance.
+- Verify requests actually hit the v2 endpoint.
+- Retain ability to revert to old endpoint/key during the approved transition window.
+- Revoke the old key only after confirming zero usage.
 
-### 13.4. Kiểm tra sau triển khai
+### 13.4. Post-Deployment Checks
 
-Chạy smoke test an toàn qua sandbox hoặc giao dịch thử nghiệm được phê duyệt, đối chiếu request/response đã làm sạch, theo dõi lỗi và xác minh không phát sinh tác dụng phụ trùng. Nếu lỗi xác thực tăng, dừng rollout theo ngưỡng đã định và thực hiện phương án phục hồi.
+Run safe smoke tests via sandbox or approved test transactions, inspect sanitized requests/responses, monitor errors, and verify no duplicate side effects occur. If auth errors spike, halt rollout at defined thresholds and execute recovery.
 
-## 14. Ma trận kiểm thử phát hành
+## 14. Release Verification Matrix
 
-Ma trận giúp nhóm nhìn thấy điều kiện nào đã được kiểm tra và bằng chứng còn thiếu.
+A matrix helps the team see which conditions are tested and which evidence is still missing.
 
-| Giai đoạn | Migration/schema | Cấu hình/secret | Tương thích | Vận hành |
+| Phase | Migration/Schema | Config/Secrets | Compatibility | Operations |
 |---|---|---|---|---|
-| Trước triển khai | Upgrade path, dữ liệu biên, thời gian và lock | Validation, endpoint, flag, quyền | Contract, phiên bản cũ/mới | Artifact, backup, runbook, ngưỡng dừng |
-| Trong triển khai | Trạng thái migration, backfill, consistency | Cấu hình instance và secret rotation | Rolling/blue-green/canary compatibility | Readiness, traffic, error rate, tiến độ |
-| Sau triển khai | Đối chiếu dữ liệu và ngoại lệ | Cấu hình thực tế, drift | Consumer, API/event, job nền | Smoke, SLI, alert, rollback/roll-forward readiness |
+| Pre-deployment | Upgrade paths, edge data, runtime and locks | Validation, endpoints, flags, permissions | Contracts, old/new versions | Artifacts, backups, runbooks, stop thresholds |
+| During deployment | Migration status, backfill, consistency | Instance config and secret rotation | Rolling/blue-green/canary compatibility | Readiness, traffic, error rate, progress |
+| Post-deployment | Data reconciliation and exceptions | Live config, drift | Consumers, API/events, background jobs | Smoke, SLIs, alerts, rollback/roll-forward readiness |
 
-### 14.1. Phân loại kết quả
+### 14.1. Result Classification
 
-Với từng kiểm tra, dùng trạng thái rõ ràng:
+For each check, use clear statuses:
 
-- `PASS`: đã chạy và đáp ứng tiêu chí.
-- `FAIL`: đã chạy và phát hiện sai lệch.
-- `BLOCKED`: không thể chạy do thiếu điều kiện.
-- `NOT RUN`: chưa được thực hiện.
-- `INCONCLUSIVE`: có chạy nhưng bằng chứng chưa đủ để kết luận.
+- `PASS`: executed and met criteria.
+- `FAIL`: executed and detected a deviation.
+- `BLOCKED`: unable to run due to missing prerequisites.
+- `NOT RUN`: not yet executed.
+- `INCONCLUSIVE`: executed, but evidence is insufficient to conclude.
 
-Không gộp `BLOCKED`, `NOT RUN` hoặc `INCONCLUSIVE` thành `PASS`. Nếu phát hành cần tiếp tục dù có ngoại lệ, ghi rõ rủi ro, biện pháp giảm thiểu và người có thẩm quyền chấp nhận.
+Never collapse `BLOCKED`, `NOT RUN`, or `INCONCLUSIVE` into `PASS`. If release must proceed despite exceptions, record the risk, mitigations, and authorized acceptor.
 
-## 15. Tiêu chí dừng, rollback và roll-forward
+## 15. Stop, Rollback, and Roll-Forward Criteria
 
-Quyết định phục hồi cần được chuẩn bị trước khi triển khai. Trong sự cố, người vận hành cần biết ai có quyền dừng rollout, ngưỡng nào kích hoạt hành động và cách xác minh trạng thái sau phục hồi.
+Recovery decisions must be prepared before deployment. During an incident, operators need to know who holds stop authority, which thresholds trigger action, and how to verify post-recovery state.
 
-### 15.1. Ví dụ tiêu chí dừng rollout
+### 15.1. Example Rollout Stop Criteria
 
-- Migration báo lỗi hoặc trạng thái schema không xác định.
-- Backfill tạo sai lệch dữ liệu vượt ngưỡng được phê duyệt.
-- Error rate hoặc latency của phiên bản mới vượt ngưỡng trong khoảng quan sát.
-- Lỗi xác thực hoặc kết nối dependency tăng bất thường.
-- Luồng nghiệp vụ quan trọng thất bại.
-- Có dấu hiệu mất dữ liệu, giao dịch trùng hoặc vi phạm quyền.
+- Migration errors or schema enters an indeterminate state.
+- Backfill creates data discrepancies exceeding approved thresholds.
+- New-version error rate or latency exceeds thresholds during observation window.
+- Auth errors or dependency connection failures spike abnormally.
+- Critical business flows fail.
+- Signs of data loss, duplicate transactions, or permission violations appear.
 
-Ngưỡng số cụ thể cần lấy từ baseline và SLO của hệ thống. Không áp dụng một tỷ lệ chung cho mọi dịch vụ.
+Exact numerical thresholds must come from system baselines and SLOs. Never apply a single universal ratio to every service.
 
-### 15.2. Bảng quyết định phục hồi
+### 15.2. Recovery Decision Table
 
-| Tình huống | Hướng xử lý có thể phù hợp | Kiểm tra bắt buộc |
+| Scenario | Potentially Suitable Action | Mandatory Verification |
 |---|---|---|
-| Code mới lỗi, schema mở rộng vẫn tương thích code cũ | Rollback code hoặc chuyển traffic về phiên bản cũ | Xác minh dữ liệu mới vẫn đọc được bởi code cũ |
-| Migration thất bại trước khi thay đổi dữ liệu | Dừng, sửa nguyên nhân và chạy lại theo quy trình | Schema và transaction ở trạng thái xác định |
-| Backfill chạy một phần | Tiếp tục hoặc chạy lại theo checkpoint | Idempotency, số lượng và tính nhất quán |
-| Dữ liệu đã chuyển đổi theo format mới | Có thể cần roll-forward hoặc migration bù | Khả năng đọc dữ liệu của phiên bản đích |
-| Cấu hình/secret sai | Khôi phục cấu hình đã xác minh hoặc cấp lại secret | Kết nối, quyền và trạng thái instance |
-| Consumer không tương thích | Dừng mở rộng rollout, khôi phục hợp đồng hoặc phát hành consumer tương thích | Queue, message tồn đọng và dữ liệu đã ghi |
+| New code buggy; expanded schema still compatible with old code | Roll back code or shift traffic to old version | Verify new data remains readable by old code |
+| Migration fails before modifying data | Stop, fix root cause, and rerun per procedure | Schema and transactions in deterministic state |
+| Backfill partially completed | Resume or rerun from checkpoint | Idempotency, counts, and consistency |
+| Data already converted to new format | May need roll-forward or compensating migration | Target version's ability to read data |
+| Misconfiguration/wrong secret | Restore verified config or reissue secret | Connections, permissions, and instance state |
+| Incompatible consumer | Stop rollout expansion, restore contract, or deploy compatible consumer | Queues, backlogged messages, and written data |
 
-### 15.3. Xác minh sau phục hồi
+### 15.3. Post-Recovery Verification
 
-Sau rollback hoặc roll-forward, kiểm tra lại health, luồng nghiệp vụ, dữ liệu, queue, trạng thái migration và các chỉ số. Ghi nhận khoảng thời gian ảnh hưởng, thao tác đã thực hiện và phần dữ liệu cần đối soát.
+After rollback or roll-forward, recheck health, business flows, data, queues, migration state, and metrics. Record the impact window, actions taken, and data requiring reconciliation.
 
-## 16. Bằng chứng và hồ sơ phát hành
+## 16. Release Evidence and Records
 
-Mỗi quyết định phát hành cần truy vết được đến phiên bản, migration, cấu hình và kết quả kiểm tra.
+Every release decision must trace back to versions, migrations, configurations, and check results.
 
-Hồ sơ nên có:
+Records should include:
 
-- Commit, build, artifact và image version/digest theo chính sách.
-- Danh sách migration và thứ tự thực thi.
-- Kết quả migration test trên schema/dữ liệu đại diện.
-- Báo cáo kiểm tra tính đầy đủ và chính xác dữ liệu.
-- Cấu hình không nhạy cảm hoặc fingerprint/snapshot đã làm sạch.
-- Phiên bản contract/API và kết quả compatibility test.
-- Chiến lược triển khai, tỷ lệ canary hoặc thứ tự rolling.
-- Kết quả pre-deployment và post-deployment checks.
-- Log, metric, trace và test run ID liên quan.
-- Quyết định go/no-go, ngoại lệ và người chấp nhận rủi ro.
-- Kế hoạch rollback/roll-forward và kết quả diễn tập nếu có.
+- Commits, builds, artifacts, and image versions/digests per policy.
+- List of migrations and execution order.
+- Migration test results on representative schemas/data.
+- Data completeness and accuracy verification reports.
+- Non-sensitive configuration or sanitized fingerprints/snapshots.
+- Contract/API versions and compatibility test results.
+- Deployment strategy, canary percentages, or rolling order.
+- Pre-deployment and post-deployment check results.
+- Relevant logs, metrics, traces, and test run IDs.
+- Go/no-go decision, exceptions, and risk acceptors.
+- Rollback/roll-forward plans and rehearsal results if available.
 
-Không lưu secret, token hoặc dữ liệu nhạy cảm trong artifact phát hành. Áp dụng quyền truy cập và thời hạn lưu phù hợp với chính sách tổ chức.
+Never store secrets, tokens, or sensitive data in release artifacts. Apply access controls and retention periods matching organizational policy.
 
-## 17. Quy trình xác minh triển khai từ đầu đến cuối
+## 17. End-to-End Deployment Verification Process
 
-Một quy trình tham khảo:
+A reference process:
 
-1. **Tiếp nhận release candidate:** xác định artifact, commit, phạm vi và người sở hữu.
-2. **Phân tích thay đổi:** liệt kê schema, dữ liệu, cấu hình, secret, API/event và phụ thuộc.
-3. **Đánh giá rủi ro:** xác định hậu quả, trạng thái trung gian và phiên bản có thể cùng tồn tại.
-4. **Thiết kế kiểm thử:** chọn upgrade path, data validation, compatibility, config và operational checks.
-5. **Chạy thử migration:** dùng dữ liệu đại diện, đo lock/thời gian và kiểm tra khả năng chạy lại.
-6. **Xác minh cấu hình:** kiểm tra endpoint, secret, flag, quyền và giá trị mặc định.
-7. **Xác minh tương thích:** kiểm tra consumer/provider, schema và các tổ hợp phiên bản.
-8. **Diễn tập triển khai:** chạy theo chiến lược dự kiến, bao gồm trạng thái trung gian và phục hồi.
-9. **Pre-deployment gate:** xác nhận artifact, backup, runbook, quan sát và tiêu chí dừng.
-10. **Triển khai có kiểm soát:** theo dõi migration, instance, traffic và lỗi.
-11. **Post-deployment validation:** chạy smoke, đối chiếu dữ liệu và theo dõi chỉ số theo phiên bản.
-12. **Quyết định tiếp tục hoặc phục hồi:** dựa trên ngưỡng và bằng chứng đã thống nhất.
-13. **Kết thúc theo dõi:** xác nhận ổn định, lưu hồ sơ và ghi nhận vấn đề cần cải thiện.
+1. **Intake release candidate:** identify artifact, commit, scope, and owner.
+2. **Analyze changes:** list schema, data, config, secrets, API/events, and dependencies.
+3. **Assess risks:** determine consequences, intermediate states, and coexisting versions.
+4. **Design tests:** choose upgrade paths, data validation, compatibility, config, and operational checks.
+5. **Test migrations:** use representative data, measure locks/runtime, and verify rerun safety.
+6. **Verify configuration:** check endpoints, secrets, flags, permissions, and defaults.
+7. **Verify compatibility:** test consumer/provider contracts, schemas, and version combinations.
+8. **Rehearse deployment:** execute under planned strategy, including intermediate states and recovery.
+9. **Pre-deployment gate:** confirm artifacts, backups, runbooks, observability, and stop criteria.
+10. **Controlled deployment:** monitor migrations, instances, traffic, and errors.
+11. **Post-deployment validation:** run smoke tests, reconcile data, and track per-version metrics.
+12. **Decide to proceed or recover:** based on agreed thresholds and evidence.
+13. **Conclude observation:** confirm stability, archive records, and log improvement items.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-### 18.1. Chỉ kiểm tra migration trên database rỗng
+### 18.1. Testing Migrations Only on Empty Databases
 
-Database mới không đại diện cho dữ liệu cũ, dữ liệu bất thường hoặc quy mô production. Cần kiểm tra upgrade path và dữ liệu có phân bố phù hợp.
+Fresh databases fail to represent legacy data, edge-case anomalies, or production scale. Test upgrade paths and data with realistic distributions.
 
-### 18.2. Thêm constraint trước khi dữ liệu sẵn sàng
+### 18.2. Adding Constraints Before Data Is Ready
 
-Constraint mới có thể thất bại hoặc chặn ghi nếu dữ liệu cũ chưa được backfill. Hãy kiểm tra dữ liệu, xử lý ngoại lệ và áp dụng constraint theo giai đoạn.
+New constraints can fail or block writes if legacy data is not backfilled. Audit data, handle exceptions, and enforce constraints in phases.
 
-### 18.3. Xóa cấu trúc cũ trong cùng lần phát hành
+### 18.3. Removing Old Structures in the Same Release
 
-Rolling deployment có thể còn instance hoặc consumer dùng trường cũ. Dùng expand-contract và xác minh không còn consumer trước khi contract.
+Rolling deployments may still have instances or consumers reading old fields. Use expand-contract and confirm zero remaining consumers before contracting.
 
-### 18.4. Giả định migration có thể rollback tự động
+### 18.4. Assuming Migrations Can Auto-Rollback
 
-Một thao tác chuyển đổi dữ liệu có thể mất thông tin hoặc không thể đảo ngược. Kiểm tra backup, restore, compensating migration và roll-forward thay vì chỉ dựa vào script down.
+Data transformations can lose information or be irreversible. Verify backups, restores, compensating migrations, and roll-forward instead of relying solely on down scripts.
 
-### 18.5. Kiểm tra cấu hình bằng cách in toàn bộ môi trường
+### 18.5. Checking Configuration by Printing the Entire Environment
 
-Log có thể làm lộ credential và dữ liệu nhạy cảm. Chỉ ghi tên key, trạng thái validation và giá trị không nhạy cảm đã được phê duyệt.
+Logs can expose credentials and sensitive data. Log only key names, validation statuses, and approved non-sensitive values.
 
-### 18.6. Không kiểm tra phiên bản cùng tồn tại
+### 18.6. Skipping Coexistence Version Testing
 
-Test chỉ trên phiên bản mới sau khi mọi instance đã cập nhật có thể bỏ sót lỗi trong rolling deployment. Kiểm tra các tổ hợp phiên bản và schema có thể xuất hiện thật.
+Testing only the new version after all instances update misses defects during rolling deployments. Test real coexisting version and schema combinations.
 
-### 18.7. Coi deployment job thành công là phát hành thành công
+### 18.7. Treating Deployment Job Success as Release Success
 
-Job có thể hoàn tất trong khi hành vi nghiệp vụ, dữ liệu hoặc dependency vẫn lỗi. Cần smoke test, post-deployment checks và theo dõi chỉ số.
+Jobs can finish while business behavior, data, or dependencies remain broken. Require smoke tests, post-deployment checks, and metric monitoring.
 
-### 18.8. Không kiểm tra dữ liệu sau backfill
+### 18.8. Skipping Post-Backfill Data Verification
 
-Script kết thúc không chứng minh mọi bản ghi đã được chuyển đổi đúng. Đối chiếu số lượng, mapping, ngoại lệ và tính nhất quán.
+A script finishing cleanly does not prove every row transformed accurately. Reconcile counts, mappings, exceptions, and consistency.
 
-### 18.9. Canary nhưng không phân đoạn chỉ số
+### 18.9. Running Canary Without Segmented Metrics
 
-Nếu không phân biệt traffic của phiên bản mới và cũ, lỗi canary có thể bị che bởi tổng số liệu. Gắn version/instance vào telemetry và định nghĩa ngưỡng dừng.
+Without separating new and old version traffic, canary errors are masked by aggregate metrics. Tag telemetry with version/instance and define stop thresholds.
 
-### 18.10. Rollback code nhưng quên dữ liệu và message
+### 18.10. Rolling Back Code While Forgetting Data and Messages
 
-Code cũ có thể không đọc được dữ liệu mới hoặc message mới đã phát. Đánh giá schema, payload, queue và tác dụng phụ trước khi quay lại phiên bản cũ.
+Old code may fail to read new data or emitted new messages. Evaluate schemas, payloads, queues, and side effects before reverting to an older version.
 
-## 19. Danh sách rà soát trước và sau triển khai
+## 19. Pre- and Post-Deployment Review Checklist
 
-### 19.1. Trước triển khai
+### 19.1. Pre-Deployment
 
-- [ ] Phạm vi thay đổi và phụ thuộc đã được lập bản đồ.
-- [ ] Migration schema và data được review, chạy thử và có thứ tự rõ.
-- [ ] Đã kiểm tra upgrade path từ các phiên bản được hỗ trợ.
-- [ ] Dữ liệu biên, dữ liệu bất thường và tính đầy đủ được xác minh.
-- [ ] Migration có giới hạn thời gian, lock và tài nguyên phù hợp.
-- [ ] Backfill có checkpoint, khả năng chạy lại và báo cáo ngoại lệ.
-- [ ] Ứng dụng cũ/mới tương thích trong giai đoạn cùng tồn tại.
-- [ ] API, event và consumer được kiểm tra theo hợp đồng.
-- [ ] Cấu hình, endpoint, feature flag và secret được xác minh an toàn.
-- [ ] Artifact và image đúng phiên bản, nguồn gốc được truy vết.
-- [ ] Backup/restore hoặc roll-forward plan phù hợp rủi ro.
-- [ ] Health check, telemetry, runbook và người chịu trách nhiệm sẵn sàng.
-- [ ] Tiêu chí go/no-go và dừng rollout được thống nhất.
+- [ ] Change scope and dependencies are mapped.
+- [ ] Schema and data migrations are reviewed, tested, and clearly ordered.
+- [ ] Upgrade paths from supported versions have been tested.
+- [ ] Edge data, anomalous data, and completeness are verified.
+- [ ] Migrations have appropriate runtime, lock, and resource bounds.
+- [ ] Backfills have checkpoints, rerun safety, and exception reporting.
+- [ ] Old/new applications are compatible during coexistence.
+- [ ] APIs, events, and consumers are verified against contracts.
+- [ ] Configuration, endpoints, feature flags, and secrets are safely verified.
+- [ ] Artifacts and images match exact versions with traceable provenance.
+- [ ] Backup/restore or roll-forward plans match risk levels.
+- [ ] Health checks, telemetry, runbooks, and owners are ready.
+- [ ] Go/no-go and rollout stop criteria are agreed upon.
 
-### 19.2. Trong và sau triển khai
+### 19.2. During and Post-Deployment
 
-- [ ] Thứ tự migration và triển khai đúng kế hoạch.
-- [ ] Trạng thái schema và backfill được theo dõi.
-- [ ] Instance mới đạt readiness trước khi nhận traffic.
-- [ ] Phiên bản cũ/mới hoạt động đúng trong thời gian chuyển tiếp.
-- [ ] Cấu hình và secret có hiệu lực trên các instance.
-- [ ] Smoke test và luồng nghiệp vụ quan trọng đạt.
-- [ ] Dữ liệu sau migration được đối chiếu.
-- [ ] Error rate, latency, dependency và chỉ số nghiệp vụ nằm trong ngưỡng.
-- [ ] Traffic được chuyển đúng và instance cũ được drain an toàn.
-- [ ] Không có message, giao dịch hoặc tác dụng phụ trùng ngoài dự kiến.
-- [ ] Ngoại lệ và rủi ro còn lại được ghi nhận, có người chấp nhận.
-- [ ] Hồ sơ phát hành và bằng chứng được lưu an toàn.
+- [ ] Migration and deployment order matches plan.
+- [ ] Schema state and backfill progress are monitored.
+- [ ] New instances pass readiness before receiving traffic.
+- [ ] Old/new versions function properly during transition.
+- [ ] Configs and secrets are effective across instances.
+- [ ] Smoke tests and critical business flows pass.
+- [ ] Post-migration data is reconciled.
+- [ ] Error rates, latency, dependencies, and business metrics are within thresholds.
+- [ ] Traffic shifts cleanly and old instances drain safely.
+- [ ] No unexpected duplicate messages, transactions, or side effects occur.
+- [ ] Exceptions and residual risks are recorded with assigned acceptors.
+- [ ] Release records and evidence are stored securely.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Xác minh migration, cấu hình và khả năng tương thích là phần thiết yếu của chiến lược kiểm thử phát hành. Migration cần được kiểm tra trên dữ liệu và schema đại diện, có thứ tự triển khai rõ, có khả năng chạy lại và có cách xác minh tính đầy đủ. Cấu hình cần được validation, tách theo môi trường và quản lý secret an toàn. Tương thích cần được đánh giá cho các phiên bản ứng dụng, schema, API và consumer có thể cùng tồn tại trong giai đoạn chuyển tiếp.
+Verifying migrations, configurations, and compatibility is an essential component of a release testing strategy. Migrations must be tested on representative data and schemas, ordered clearly for deployment, safe to rerun, and verifiable for completeness. Configurations require validation, environment separation, and secure secret handling. Compatibility must be evaluated across application versions, schemas, APIs, and consumers that may coexist during transitions.
 
-Nhóm cần kiểm tra trước, trong và sau triển khai; chuẩn bị tiêu chí dừng, rollback hoặc roll-forward; và theo dõi cả sức khỏe kỹ thuật lẫn hành vi nghiệp vụ. Thành công của một deployment job chỉ là một phần bằng chứng. Quyết định phát hành đáng tin cậy phải dựa trên trạng thái dữ liệu, cấu hình thực tế, khả năng tương thích, kết quả smoke/regression và các chỉ số vận hành đã được xác định trước. Khi mọi điều kiện và ngoại lệ được ghi nhận minh bạch, nhóm có thể triển khai thay đổi an toàn hơn và phục hồi có kiểm soát khi điều kiện không đạt.
+Teams must verify before, during, and after deployment; prepare stop, rollback, or roll-forward criteria; and monitor both technical health and business behavior. A deployment job succeeding is only one piece of evidence. Reliable release decisions must rest on data state, live configuration, compatibility, smoke/regression results, and predefined operational metrics. When all conditions and exceptions are recorded transparently, teams can deploy changes more safely and recover under control when conditions are not met.

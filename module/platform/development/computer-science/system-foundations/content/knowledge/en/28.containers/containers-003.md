@@ -1,79 +1,79 @@
-# cgroup: kế toán, giới hạn CPU, bộ nhớ và I/O
+# cgroup: Accounting and Limiting CPU, Memory, and I/O
 
-Trong module **Computer Science System Foundations**, container giúp đóng gói ứng dụng và các phụ thuộc để chạy nhất quán trên nhiều môi trường. Một container vẫn dùng chung kernel Linux với các tiến trình khác trên máy. Vì vậy, hệ thống cần cơ chế theo dõi và kiểm soát lượng tài nguyên mà từng nhóm tiến trình sử dụng. **Control groups (cgroup)** là cơ chế của Linux để tổ chức tiến trình thành các nhóm phân cấp, kế toán mức sử dụng và áp dụng giới hạn hoặc phân phối tài nguyên.
+In the **Computer Science System Foundations** module, containers help package applications and dependencies to run consistently across environments. A container still shares the Linux kernel with other processes on the machine. Therefore, the system needs a mechanism to track and control the amount of resources each process group consumes. **Control groups (cgroup)** are Linux's mechanism for organizing processes into hierarchical groups, accounting usage, and applying resource limits or allocations.
 
-cgroup là nền tảng quan trọng phía dưới nhiều runtime container và nền tảng điều phối như Docker, containerd và Kubernetes. cgroup có thể theo dõi CPU time, bộ nhớ và I/O của một nhóm tiến trình; đồng thời có thể giới hạn lượng CPU, bộ nhớ hoặc băng thông I/O mà nhóm được sử dụng. Hiểu sự khác nhau giữa kế toán (*accounting*), phân phối tương đối (*weight*) và giới hạn cứng (*limit*) giúp giải thích vì sao một container bị throttling CPU, bị OOM kill hoặc ghi đĩa chậm khi tải tăng.
+cgroups are a critical foundation beneath many container runtimes and orchestration platforms such as Docker, containerd, and Kubernetes. cgroups can track CPU time, memory, and I/O for a group of processes; they can also limit the CPU, memory, or I/O bandwidth a group may use. Understanding the difference between accounting (*accounting*), relative allocation (*weight*), and hard limits (*limit*) helps explain why a container gets CPU-throttled, OOM-killed, or experiences slow disk writes under load.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích cgroup là gì và vì sao container cần cơ chế quản lý tài nguyên theo nhóm.
-- Phân biệt kế toán tài nguyên, giới hạn cứng và phân phối tương đối.
-- Mô tả cấu trúc phân cấp của cgroup và vai trò của controller.
-- Phân biệt cgroup v1 với cgroup v2 ở mức kiến trúc và tên các giao diện chính.
-- Đọc các chỉ số CPU như `cpu.stat`, `cpu.max` và `cpu.weight`.
-- Giải thích `memory.current`, `memory.high`, `memory.max`, `memory.events` và giới hạn swap.
-- Mô tả cách `io.stat`, `io.weight` và `io.max` phản ánh hoặc kiểm soát I/O.
-- Phân tích hiện tượng CPU throttling, memory pressure, OOM và I/O bottleneck.
-- Đọc các tệp cgroup trên Linux và liên hệ chúng với cấu hình container.
+- Explain what cgroups are and why containers need group-based resource management.
+- Distinguish resource accounting, hard limits, and relative distribution.
+- Describe the hierarchical structure of cgroups and the role of controllers.
+- Distinguish cgroup v1 from cgroup v2 at the architectural level and by primary interface names.
+- Read CPU metrics such as `cpu.stat`, `cpu.max`, and `cpu.weight`.
+- Explain `memory.current`, `memory.high`, `memory.max`, `memory.events`, and swap limits.
+- Describe how `io.stat`, `io.weight`, and `io.max` reflect or control I/O.
+- Analyze CPU throttling, memory pressure, OOM, and I/O bottlenecks.
+- Read cgroup files on Linux and relate them to container configuration.
 
-## 1. Vì sao cần cgroup?
+## 1. Why Are cgroups Needed?
 
-Một máy chủ có thể chạy nhiều dịch vụ cùng lúc. Nếu một dịch vụ tạo quá nhiều luồng, cấp phát quá nhiều bộ nhớ hoặc ghi đĩa liên tục, nó có thể ảnh hưởng đến các dịch vụ khác. Chỉ giới hạn số tiến trình không đủ để quản lý những tài nguyên dùng chung như CPU, RAM và thiết bị lưu trữ.
+A server may run multiple services simultaneously. If one service spawns too many threads, allocates too much memory, or writes continuously to disk, it can impact other services. Limiting only the number of processes is insufficient for managing shared resources such as CPU, RAM, and storage devices.
 
-cgroup cho phép kernel nhóm các tiến trình và áp dụng chính sách tài nguyên cho từng nhóm. Ví dụ:
+cgroups let the kernel group processes and apply resource policies per group. For example:
 
-- Một container web được giới hạn tối đa 1,5 CPU tương đương.
-- Một tiến trình xử lý ảnh chỉ được dùng tối đa 1 GiB bộ nhớ.
-- Một dịch vụ nền được phân phối ít CPU hơn dịch vụ tương tác khi hai nhóm cùng tranh chấp CPU.
-- Một container ghi dữ liệu lớn bị giới hạn tốc độ ghi vào một thiết bị block cụ thể.
-- Một nhóm tiến trình được theo dõi tổng CPU time và số byte I/O đã sử dụng.
+- A web container is limited to at most 1.5 CPU equivalents.
+- An image-processing process may use at most 1 GiB of memory.
+- A background service receives a smaller share of CPU than an interactive service when the two groups contend for CPU.
+- A container writing large amounts of data is rate-limited when writing to a specific block device.
+- A group of processes has its total CPU time and I/O bytes tracked.
 
-cgroup giải quyết vấn đề quản lý tài nguyên ở cấp kernel. Nó không tự đóng gói filesystem, không tạo địa chỉ mạng riêng và không thay thế cơ chế cô lập tiến trình. Những chức năng đó thường được kết hợp với namespaces, filesystem riêng, capabilities, seccomp và các cơ chế bảo mật khác.
+cgroups solve resource management at the kernel level. They do not package a filesystem, create isolated network addresses, or replace process isolation mechanisms. Those functions are typically combined with namespaces, separate filesystems, capabilities, seccomp, and other security mechanisms.
 
-### cgroup và container
+### cgroup and Containers
 
-Container là cách triển khai ứng dụng dựa trên nhiều tính năng của kernel. Runtime thường tạo một cgroup cho container hoặc cho một nhóm workload, đưa tiến trình vào nhóm đó rồi cấu hình các controller tương ứng.
+Containers are a deployment model built on multiple kernel features. The runtime typically creates a cgroup for a container or workload group, places processes into that group, and configures the corresponding controllers.
 
 ```mermaid
 flowchart TD
     HOST[Linux kernel] --> CG[cgroup hierarchy]
-    CG --> A[cgroup của container A]
-    CG --> B[cgroup của container B]
-    A --> A1[Tiến trình ứng dụng và tiến trình con]
-    B --> B1[Tiến trình ứng dụng và tiến trình con]
+    CG --> A[Container A cgroup]
+    CG --> B[Container B cgroup]
+    A --> A1[Application process and child processes]
+    B --> B1[Application process and child processes]
     A --> AC[CPU / memory / I/O controllers]
     B --> BC[CPU / memory / I/O controllers]
 ```
 
-Các tiến trình trong cùng cgroup chịu chính sách tài nguyên của nhóm. Nhóm con có thể có chính sách riêng, nhưng vẫn bị ràng buộc bởi giới hạn của nhóm cha. Điều này cho phép quản lý theo nhiều cấp: toàn máy, nhóm dịch vụ, container và các nhóm tiến trình con.
+Processes in the same cgroup are subject to the group's resource policies. A child group can have its own policies, but it remains constrained by the parent group's limits. This enables multi-level management: entire machine, service group, container, and sub-process groups.
 
-## 2. Kế toán và kiểm soát tài nguyên
+## 2. Resource Accounting and Control
 
-Hai chức năng chính của cgroup cần được phân biệt:
+Two primary cgroup functions must be distinguished:
 
-- **Kế toán tài nguyên (accounting):** ghi nhận nhóm đã dùng bao nhiêu CPU time, bộ nhớ hoặc I/O.
-- **Kiểm soát tài nguyên (control):** đặt giới hạn hoặc trọng số để kernel điều tiết việc sử dụng tài nguyên.
+- **Resource accounting:** recording how much CPU time, memory, or I/O a group has used.
+- **Resource control:** setting limits or weights so the kernel regulates resource usage.
 
-Một tệp kế toán thường cho biết điều đã xảy ra; một tệp điều khiển thường nhận giá trị cấu hình mà kernel dùng để quyết định hành vi tiếp theo. Đọc `cpu.stat` cho biết nhóm đã tiêu thụ CPU bao nhiêu, còn ghi `cpu.max` đặt giới hạn băng thông CPU cho nhóm.
+An accounting file typically reports what has happened; a control file typically accepts configuration values that the kernel uses to govern subsequent behavior. Reading `cpu.stat` shows how much CPU the group has consumed, whereas writing `cpu.max` sets the CPU bandwidth limit for the group.
 
-Không phải mọi controller đều kiểm soát theo cùng cách:
+Not every controller regulates resources in the same way:
 
-| Cơ chế | Ý nghĩa | Ví dụ |
+| Mechanism | Meaning | Example |
 |---|---|---|
-| Accounting | Đo mức sử dụng đã xảy ra | CPU time, memory current, số byte I/O |
-| Relative weight | Chia tài nguyên tương đối khi có tranh chấp | `cpu.weight`, `io.weight` |
-| Hard limit / quota | Giới hạn lượng tài nguyên nhóm có thể dùng | `cpu.max`, `memory.max`, `io.max` |
-| Protection / pressure threshold | Bảo vệ một mức tài nguyên hoặc kích hoạt hành vi khi vượt ngưỡng | `memory.min`, `memory.low`, `memory.high` |
+| Accounting | Measures usage that has occurred | CPU time, memory current, I/O bytes |
+| Relative weight | Splits resources proportionally under contention | `cpu.weight`, `io.weight` |
+| Hard limit / quota | Limits the amount of a resource the group can use | `cpu.max`, `memory.max`, `io.max` |
+| Protection / pressure threshold | Protects a resource level or triggers behavior when a threshold is exceeded | `memory.min`, `memory.low`, `memory.high` |
 
-Một nhóm có thể có accounting mà không có giới hạn cứng. Ví dụ, hệ thống chỉ theo dõi CPU time để phân tích mà không đặt `cpu.max`. Ngược lại, một giới hạn có thể được áp dụng nhưng cần đọc thêm các chỉ số để biết nhóm có thường xuyên chạm giới hạn hay không.
+A group can have accounting without a hard limit. For instance, the system may track CPU time for analysis without setting `cpu.max`. Conversely, a limit may be enforced, yet additional metrics must be read to know whether the group frequently hits the limit.
 
-## 3. Cấu trúc phân cấp và controller
+## 3. Hierarchy and Controllers
 
-cgroup được tổ chức thành một cây phân cấp. Mỗi nhóm có thể chứa tiến trình và nhóm con. Chính sách tài nguyên của nhóm cha có thể giới hạn tổng tài nguyên mà các nhóm con sử dụng.
+cgroups are organized into a hierarchical tree. Each group can contain processes and child groups. A parent group's resource policy can constrain the total resources used by its child groups.
 
-Ví dụ một máy chủ có cây nhóm:
+For example, a server has the following group tree:
 
 ```text
 /
@@ -86,206 +86,206 @@ Ví dụ một máy chủ có cây nhóm:
         └── background-jobs
 ```
 
-Tên nhóm thực tế phụ thuộc systemd, runtime và cấu hình hệ thống. Sơ đồ chỉ minh họa quan hệ cha-con. Nếu `system.slice` bị giới hạn tổng CPU, các dịch vụ con không thể cộng lại để vượt quá ngân sách CPU của nhóm cha, dù từng dịch vụ có giới hạn riêng rộng hơn.
+Actual group names depend on systemd, the runtime, and system configuration. The diagram merely illustrates parent-child relationships. If `system.slice` has a cap on total CPU, child services cannot sum together to exceed the parent group's CPU budget, even if individual services have higher separate limits.
 
-**Controller** là thành phần kernel cung cấp chức năng kế toán hoặc kiểm soát một loại tài nguyên. Các controller phổ biến trong cgroup v2 gồm:
+A **controller** is a kernel component that provides accounting or control for a specific resource type. Common controllers in cgroup v2 include:
 
-- `cpu`: kế toán CPU time và phân phối/giới hạn băng thông CPU.
-- `memory`: kế toán và kiểm soát bộ nhớ, swap và áp lực bộ nhớ.
-- `io`: kế toán và giới hạn I/O của thiết bị block.
-- `cpuset`: giới hạn CPU hoặc NUMA node mà tiến trình được phép sử dụng.
-- `pids`: giới hạn số lượng tiến trình/task trong nhóm.
+- `cpu`: CPU time accounting and CPU bandwidth distribution/limiting.
+- `memory`: accounting and control of memory, swap, and memory pressure.
+- `io`: accounting and limiting of block device I/O.
+- `cpuset`: restricting which CPUs or NUMA nodes processes are allowed to use.
+- `pids`: limiting the number of processes/tasks in the group.
 
-Controller phải được kernel hỗ trợ và được bật trong cây cgroup phù hợp. Vì thế, một hệ thống có thể không hiển thị mọi tệp controller ở mọi thư mục. Quyền quản trị và cách runtime/systemd tổ chức cây cũng ảnh hưởng đến việc có thể thay đổi cấu hình hay không.
+A controller must be supported by the kernel and enabled in the appropriate cgroup tree. Therefore, a system may not expose every controller file in every directory. Administrative privileges and how the runtime/systemd organizes the tree also affect whether configurations can be changed.
 
-## 4. cgroup v1 và cgroup v2
+## 4. cgroup v1 and cgroup v2
 
-Linux đã có hai thế hệ giao diện cgroup phổ biến:
+Linux has had two common generations of cgroup interfaces:
 
-| Đặc điểm | cgroup v1 | cgroup v2 |
+| Characteristic | cgroup v1 | cgroup v2 |
 |---|---|---|
-| Tổ chức | Nhiều hierarchy riêng; controller có thể gắn vào các cây khác nhau | Một unified hierarchy thống nhất |
-| Giao diện | Tên tệp và ngữ nghĩa khác nhau theo controller | Giao diện thống nhất hơn, ví dụ `cpu.max`, `memory.max`, `io.max` |
-| CPU | Thường gặp `cpu.shares`, `cpu.cfs_quota_us`, `cpuacct.usage` | Thường gặp `cpu.weight`, `cpu.max`, `cpu.stat` |
+| Organization | Multiple separate hierarchies; controllers can attach to different trees | A single unified hierarchy |
+| Interface | File names and semantics vary by controller | More uniform interface, e.g., `cpu.max`, `memory.max`, `io.max` |
+| CPU | Commonly `cpu.shares`, `cpu.cfs_quota_us`, `cpuacct.usage` | Commonly `cpu.weight`, `cpu.max`, `cpu.stat` |
 | Memory | `memory.limit_in_bytes`, `memory.usage_in_bytes`, `memory.stat` | `memory.max`, `memory.current`, `memory.stat`, `memory.events` |
-| Block I/O | Controller `blkio`, các tệp `blkio.*` | Controller `io`, các tệp `io.*` |
-| Phân cấp | Có thể có các cây controller độc lập | Controller được quản lý trong cây hợp nhất và tuân thủ quy tắc phân cấp chặt chẽ hơn |
+| Block I/O | `blkio` controller, `blkio.*` files | `io` controller, `io.*` files |
+| Hierarchy | Can have independent controller trees | Controllers are managed in a unified tree with stricter hierarchical rules |
 
-cgroup v2 là mô hình thống nhất được khuyến nghị trên các hệ thống Linux hiện đại. Tuy vậy, nhiều máy chủ và hệ thống cũ vẫn có thể dùng v1 hoặc chế độ hybrid. Trước khi đọc hoặc thay đổi tệp, cần xác định phiên bản đang được mount; không nên áp dụng tên tệp v2 lên một hệ thống v1.
+cgroup v2 is the recommended unified model on modern Linux systems. However, many older servers and systems may still use v1 or hybrid mode. Before reading or modifying files, determine which version is mounted; do not apply v2 file names to a v1 system.
 
-Trên nhiều bản phân phối Linux, có thể kiểm tra mount cgroup bằng:
+On many Linux distributions, you can check cgroup mounts with:
 
 ```bash
 mount | grep cgroup
 ```
 
-Với cgroup v2, cây unified thường được mount tại `/sys/fs/cgroup`. Sự hiện diện của tệp `cgroup.controllers` ở root là dấu hiệu thường gặp của v2. Cấu hình cụ thể vẫn phụ thuộc bản phân phối và cách khởi động hệ thống.
+With cgroup v2, the unified tree is typically mounted at `/sys/fs/cgroup`. The presence of `cgroup.controllers` at the root is a common indicator of v2. Specific configuration still depends on the distribution and how the system boots.
 
-## 5. CPU: kế toán, weight và quota
+## 5. CPU: Accounting, Weight, and Quota
 
-Controller `cpu` trong cgroup v2 cung cấp thông tin sử dụng CPU và cơ chế phân phối CPU khi các nhóm tranh chấp. Hai cơ chế điều khiển quan trọng là **weight** và **quota**.
+The `cpu` controller in cgroup v2 provides CPU usage information and mechanisms to distribute CPU when groups contend. Two key control mechanisms are **weight** and **quota**.
 
-### CPU accounting
+### CPU Accounting
 
-Tệp `cpu.stat` thường chứa các trường như:
+The `cpu.stat` file typically contains fields such as:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `usage_usec` | Tổng thời gian CPU mà các tiến trình trong nhóm đã sử dụng, tính bằng microsecond |
-| `user_usec` | Thời gian CPU ở user mode |
-| `system_usec` | Thời gian CPU ở kernel mode |
-| `nr_periods` | Số chu kỳ quota đã trôi qua khi cơ chế giới hạn được áp dụng |
-| `nr_throttled` | Số chu kỳ mà nhóm bị throttling |
-| `throttled_usec` | Tổng thời gian nhóm bị throttling, nếu kernel cung cấp trường này |
+| `usage_usec` | Total CPU time used by processes in the group, in microseconds |
+| `user_usec` | CPU time in user mode |
+| `system_usec` | CPU time in kernel mode |
+| `nr_periods` | Number of quota periods elapsed when limiting is applied |
+| `nr_throttled` | Number of periods during which the group was throttled |
+| `throttled_usec` | Total time the group was throttled, if provided by the kernel |
 
-CPU time là tổng thời gian các luồng thực sự chạy trên CPU, không phải thời gian đồng hồ thực (*wall-clock time*). Một chương trình chờ mạng 2 giây có thể chỉ tiêu thụ vài mili giây CPU. Ngược lại, một nhóm có nhiều luồng chạy song song có thể tích lũy hơn một giây CPU trong một giây thời gian thực.
+CPU time is the total time threads actually execute on a CPU, not wall-clock time (*wall-clock time*). A program waiting 2 seconds on the network may consume only a few milliseconds of CPU. Conversely, a group with multiple threads running in parallel can accumulate more than one second of CPU time within one second of real time.
 
-### CPU weight: phân phối tương đối
+### CPU Weight: Relative Distribution
 
-`cpu.weight` đặt trọng số tương đối của một cgroup so với các nhóm cùng cấp khi chúng cùng tranh chấp CPU. Trong cgroup v2, giá trị thường nằm trong khoảng 1 đến 10000, mặc định 100.
+`cpu.weight` sets the relative weight of a cgroup compared to sibling groups when they contend for CPU. In cgroup v2, values typically range from 1 to 10000, defaulting to 100.
 
-Weight không phải phần trăm CPU cố định và không bảo đảm một nhóm luôn nhận được một tỷ lệ CPU nhất định. Nếu các nhóm khác không dùng CPU, một nhóm có weight thấp vẫn có thể dùng CPU nhàn rỗi. Khi có tranh chấp, scheduler phân phối thời gian CPU theo trọng số và các yếu tố khác của hệ thống.
+Weight is not a fixed CPU percentage and does not guarantee a group always receives a specific share of CPU. If other groups are not using CPU, a low-weight group can still use idle CPU. Under contention, the scheduler distributes CPU time according to weights and other system factors.
 
-### CPU max: giới hạn băng thông CPU
+### CPU Max: Limiting CPU Bandwidth
 
-`cpu.max` đặt quota CPU trong một chu kỳ. Cú pháp gồm hai giá trị:
+`cpu.max` sets a CPU quota over a period. Its syntax consists of two values:
 
 ```text
 MAX PERIOD
 ```
 
-Hai giá trị tính bằng microsecond. `MAX` là tổng lượng CPU time nhóm được phép dùng trong một chu kỳ `PERIOD`; giá trị `max` ở vị trí đầu biểu thị không đặt quota.
+Both values are in microseconds. `MAX` is the total CPU time the group is allowed to use in each `PERIOD`; the value `max` in the first position indicates no quota is set.
 
-Ví dụ:
+Example:
 
 ```text
 50000 100000
 ```
 
-Nhóm được dùng tối đa 50.000 microsecond CPU trong mỗi chu kỳ 100.000 microsecond. Tỷ lệ quota tương đương:
+The group may use at most 50,000 microseconds of CPU in every 100,000-microsecond period. Equivalent quota ratio:
 
 \[
-\text{CPU quota} = \frac{50.000}{100.000} = 0{,}5\ \text{CPU}
+\text{CPU quota} = \frac{50,000}{100,000} = 0.5\ \text{CPU}
 \]
 
-Giá trị này tương đương nửa năng lực của một CPU logic trong dài hạn. Nếu nhóm có nhiều luồng chạy song song, chúng có thể tiêu thụ quota nhanh hơn trong một phần chu kỳ rồi bị throttling cho đến chu kỳ tiếp theo. Quota không ghim nhóm vào một lõi cụ thể.
+This equals half the capacity of one logical CPU over the long run. If the group has multiple threads running in parallel, they can consume the quota faster during part of the period and then get throttled until the next period. Quota does not pin the group to a specific core.
 
-### Weight khác quota như thế nào?
+### How Does Weight Differ from Quota?
 
-| Cơ chế | Điều khiển | Hành vi khi tài nguyên nhàn rỗi |
+| Mechanism | Controls | Behavior when resources are idle |
 |---|---|---|
-| `cpu.weight` | Tỷ lệ tương đối khi tranh chấp | Nhóm có thể dùng CPU nhàn rỗi dù weight thấp |
-| `cpu.max` | Ngân sách CPU time trong mỗi chu kỳ | Nhóm vẫn bị giới hạn bởi quota, dù CPU khác đang rảnh |
-| `cpuset.cpus` | Tập CPU mà nhóm được phép chạy | Nhóm không chạy ngoài tập CPU đã chỉ định |
+| `cpu.weight` | Relative share under contention | A group can use idle CPU even with low weight |
+| `cpu.max` | CPU time budget per period | The group remains capped by quota, even if other CPUs are idle |
+| `cpuset.cpus` | Set of CPUs the group is allowed to run on | The group does not run outside the specified CPU set |
 
-Ba cơ chế giải quyết ba vấn đề khác nhau: chia sẻ tương đối, giới hạn tổng lượng CPU và giới hạn nơi được phép chạy. Chúng có thể được kết hợp nhưng không thay thế cho nhau.
+The three mechanisms solve three different problems: relative sharing, limiting total CPU amount, and restricting where execution is permitted. They can be combined, but they do not substitute for one another.
 
-### CPU throttling
+### CPU Throttling
 
-Khi nhóm tiêu thụ hết quota trước khi chu kỳ kết thúc, scheduler có thể tạm ngừng các task thuộc nhóm. Đây là **CPU throttling**. Tác động thường thấy là latency tăng, đặc biệt khi ứng dụng có đợt tải ngắn nhưng cần phản hồi nhanh.
+When a group exhausts its quota before the period ends, the scheduler can pause tasks in the group. This is **CPU throttling**. The commonly observed effect is increased latency, especially when an application has short bursts that require fast response times.
 
-Khi chẩn đoán, không nên chỉ nhìn phần trăm CPU hiện tại. Hãy xem `cpu.stat`, đặc biệt `nr_throttled` và `throttled_usec`, đồng thời đối chiếu với latency và tốc độ yêu cầu. Một container có thể không dùng hết một lõi trung bình nhưng vẫn bị throttling trong các đợt burst do quota theo chu kỳ.
+When diagnosing, do not look only at current CPU percentage. Check `cpu.stat`, especially `nr_throttled` and `throttled_usec`, and correlate them with latency and request rate. A container might use less than one core on average yet still suffer throttling during bursts due to per-period quotas.
 
-## 6. Bộ nhớ: current, high, max và swap
+## 6. Memory: current, high, max, and swap
 
-Controller `memory` kế toán và kiểm soát lượng bộ nhớ được tính cho một cgroup. Khác CPU, giới hạn bộ nhớ có thể dẫn đến thu hồi trang nhớ, từ chối cấp phát hoặc OOM kill nếu nhóm không thể giảm mức sử dụng đủ nhanh.
+The `memory` controller accounts for and controls the amount of memory charged to a cgroup. Unlike CPU, memory limits can lead to page reclamation, allocation failures, or OOM kills if the group cannot reduce its usage quickly enough.
 
-### Các tệp bộ nhớ thường gặp trong cgroup v2
+### Common Memory Files in cgroup v2
 
-| Tệp | Ý nghĩa |
+| File | Meaning |
 |---|---|
-| `memory.current` | Lượng bộ nhớ hiện đang được tính cho cgroup và các nhóm con |
-| `memory.peak` | Mức sử dụng đỉnh, nếu kernel hỗ trợ |
-| `memory.max` | Giới hạn cứng bộ nhớ; `max` nghĩa là không đặt giới hạn ở cấp này |
-| `memory.high` | Ngưỡng áp lực; vượt ngưỡng khiến tiến trình chịu reclaim/throttling mạnh hơn |
-| `memory.low` | Mức bảo vệ mềm, best-effort khi reclaim bộ nhớ |
-| `memory.min` | Mức bảo vệ mạnh hơn cho bộ nhớ được tính, trong giới hạn bảo vệ của cấp cha |
-| `memory.swap.current` | Lượng swap hiện dùng bởi cgroup |
-| `memory.swap.max` | Giới hạn swap của cgroup |
-| `memory.events` | Bộ đếm sự kiện như `high`, `max`, `oom` và `oom_kill` |
-| `memory.stat` | Phân rã bộ nhớ theo loại như anonymous, file/page cache và kernel memory |
+| `memory.current` | Amount of memory currently charged to the cgroup and its child groups |
+| `memory.peak` | Peak usage, if supported by the kernel |
+| `memory.max` | Hard memory limit; `max` means no limit set at this level |
+| `memory.high` | Pressure threshold; exceeding it subjects processes to stronger reclaim/throttling |
+| `memory.low` | Soft protection level, best-effort during memory reclaim |
+| `memory.min` | Stronger protection for charged memory, bounded by parent protection limits |
+| `memory.swap.current` | Amount of swap currently used by the cgroup |
+| `memory.swap.max` | Swap limit of the cgroup |
+| `memory.events` | Event counters such as `high`, `max`, `oom`, and `oom_kill` |
+| `memory.stat` | Memory breakdown by type such as anonymous, file/page cache, and kernel memory |
 
-`memory.current` không chỉ là kích thước heap của ứng dụng. Nó có thể bao gồm anonymous memory, page cache và một số loại bộ nhớ kernel được tính cho cgroup. Cần đọc `memory.stat` để hiểu thành phần nào đang chiếm bộ nhớ; chi tiết accounting có thể thay đổi theo kernel.
+`memory.current` is not just the application's heap size. It can include anonymous memory, page cache, and certain types of kernel memory charged to the cgroup. Read `memory.stat` to understand which components are consuming memory; accounting details may vary by kernel.
 
-### memory.high: ngưỡng gây áp lực
+### memory.high: Pressure Threshold
 
-`memory.high` là ngưỡng mà khi vượt qua, các tiến trình trong cgroup có thể phải chịu reclaim trực tiếp và bị làm chậm để giảm mức sử dụng bộ nhớ. Nó thường được dùng để tạo áp lực trước khi chạm giới hạn cứng. Vượt `memory.high` không tự động có nghĩa kernel sẽ OOM kill tiến trình.
+`memory.high` is a threshold beyond which processes in the cgroup may undergo direct reclaim and be slowed down to reduce memory usage. It is often used to apply pressure before hitting the hard limit. Exceeding `memory.high` does not automatically mean the kernel will OOM-kill a process.
 
-Ví dụ, đặt `memory.high` ở 768 MiB có thể khiến nhóm bị reclaim mạnh khi sử dụng vượt mức đó. Nếu workload có working set lớn hơn nhiều, thời gian reclaim có thể làm latency tăng.
+For example, setting `memory.high` at 768 MiB can subject the group to aggressive reclaim when usage exceeds that level. If the workload has a much larger working set, reclaim overhead can increase latency.
 
-### memory.max: giới hạn cứng
+### memory.max: Hard Limit
 
-`memory.max` đặt giới hạn cứng cho tổng lượng bộ nhớ được tính vào cgroup. Khi vượt ngưỡng, kernel cố gắng thu hồi bộ nhớ. Nếu không thể thu hồi đủ, một tiến trình trong cgroup có thể bị chọn để OOM kill. Chính sách và phạm vi xử lý OOM phụ thuộc cấu hình kernel và cgroup, nhưng giới hạn này có thể làm ứng dụng nhận lỗi cấp phát hoặc bị kết thúc.
+`memory.max` sets a hard limit on total memory charged to the cgroup. When exceeded, the kernel attempts to reclaim memory. If enough cannot be reclaimed, a process in the cgroup may be selected for OOM kill. Exact policy and OOM handling scope depend on kernel and cgroup configuration, but this limit can cause allocation errors or process termination.
 
-Ví dụ, `memory.max` bằng 1 GiB có nghĩa nhóm và các nhóm con bị giới hạn trong ngân sách đó. Nếu container chạy nhiều tiến trình, tất cả cùng tiêu thụ ngân sách của nhóm; không phải mỗi tiến trình đều có 1 GiB riêng.
+For example, `memory.max` equal to 1 GiB means the group and its child groups are constrained within that budget. If a container runs multiple processes, they all consume the group's budget together; each process does not get its own separate 1 GiB.
 
-### memory.low và memory.min
+### memory.low and memory.min
 
-`memory.low` và `memory.min` thể hiện mức bộ nhớ được bảo vệ khỏi reclaim trong điều kiện thiếu bộ nhớ. `memory.low` là bảo vệ mềm, kernel có thể reclaim khi cần; `memory.min` cung cấp bảo vệ mạnh hơn nhưng vẫn bị ràng buộc bởi mức bảo vệ được cấp từ nhóm cha và tổng ngân sách hệ thống. Chúng không phải cam kết cấp phát trước hoặc reservation vật lý độc lập.
+`memory.low` and `memory.min` express levels of memory protected from reclaim under memory shortage. `memory.low` is soft protection that the kernel may reclaim if necessary; `memory.min` provides stronger protection, though still constrained by protection granted by parent groups and total system budget. They are not pre-allocated guarantees or independent physical reservations.
 
-### Swap và sự kiện OOM
+### Swap and OOM Events
 
-`memory.swap.max` giới hạn lượng swap cgroup có thể dùng. Đặt bằng `0` có thể ngăn nhóm sử dụng swap, nhưng không làm RAM tăng lên; nếu working set vượt khả năng chứa trong RAM, áp lực reclaim hoặc OOM có thể đến sớm hơn.
+`memory.swap.max` limits how much swap a cgroup can use. Setting it to `0` prevents the group from using swap, but does not increase RAM; if the working set exceeds what fits in RAM, reclaim pressure or OOM may occur sooner.
 
-`memory.events` giúp phân biệt nhóm đã chạm ngưỡng high, max hay gặp OOM. Khi thấy `oom_kill` tăng, cần đối chiếu log kernel và trạng thái container để xác định tiến trình nào bị kết thúc. Không nên chỉ dựa vào thông báo ứng dụng thoát bất thường để kết luận nguyên nhân là thiếu bộ nhớ.
+`memory.events` helps distinguish whether a group hit `high`, `max`, or experienced OOM. When `oom_kill` increases, correlate with kernel logs and container state to identify which process was terminated. Do not rely solely on an abnormal application exit message to conclude the cause was out-of-memory.
 
-## 7. I/O: kế toán và giới hạn thiết bị block
+## 7. I/O: Accounting and Limiting Block Devices
 
-Controller `io` trong cgroup v2 theo dõi và điều tiết I/O đến các thiết bị block như SSD hoặc HDD. Nó có thể đặt trọng số tương đối hoặc giới hạn tốc độ và số thao tác I/O theo từng thiết bị.
+The `io` controller in cgroup v2 tracks and regulates I/O to block devices such as SSDs or HDDs. It can set relative weights or limit I/O throughput and operations per device.
 
-### io.stat: kế toán I/O
+### io.stat: I/O Accounting
 
-`io.stat` thường có một dòng cho mỗi thiết bị, định danh bằng major:minor. Các trường phổ biến gồm:
+`io.stat` typically contains one line per device, identified by `major:minor`. Common fields include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `rbytes` | Số byte đọc được tính cho cgroup |
-| `wbytes` | Số byte ghi được tính cho cgroup |
-| `rios` | Số thao tác đọc |
-| `wios` | Số thao tác ghi |
-| `dbytes`, `dios` | Byte và số thao tác discard nếu được hỗ trợ |
+| `rbytes` | Bytes read charged to the cgroup |
+| `wbytes` | Bytes written charged to the cgroup |
+| `rios` | Number of read operations |
+| `wios` | Number of write operations |
+| `dbytes`, `dios` | Discard bytes and operations, if supported |
 
-Các bộ đếm này là số liệu kế toán của block I/O. Chúng không nhất thiết bằng số byte mà ứng dụng yêu cầu ở API cấp cao, vì cache, gom lô, metadata và writeback có thể làm thay đổi lượng I/O thực tế đến thiết bị.
+These counters are block I/O accounting metrics. They do not necessarily equal the bytes requested by the application via high-level APIs, because caching, batching, metadata, and writeback can change the actual I/O reaching the device.
 
-### io.weight: phân phối tương đối
+### io.weight: Relative Distribution
 
-`io.weight` đặt trọng số I/O tương đối giữa các cgroup cùng cấp khi chúng cùng truy cập một thiết bị. Trong cgroup v2, giá trị thường nằm trong khoảng 1 đến 10000, mặc định 100. Cơ chế này hữu ích khi nhiều nhóm cùng tranh chấp thiết bị, nhưng hiệu lực cụ thể phụ thuộc loại thiết bị và bộ lập lịch I/O.
+`io.weight` sets the relative I/O weight among sibling cgroups accessing the same device. In cgroup v2, values typically range from 1 to 10000, defaulting to 100. This mechanism is useful when multiple groups contend on a device, though actual effectiveness depends on the device type and I/O scheduler.
 
-Weight không phải giới hạn byte/giây cố định. Nếu thiết bị không bị tranh chấp, nhóm có weight thấp vẫn có thể sử dụng phần năng lực còn rảnh.
+Weight is not a fixed bytes-per-second limit. If the device is uncontended, a low-weight group can still use remaining idle capacity.
 
-### io.max: giới hạn băng thông và IOPS
+### io.max: Limiting Bandwidth and IOPS
 
-`io.max` đặt giới hạn theo từng thiết bị block. Mỗi dòng dùng major:minor và các tham số như `rbps`, `wbps`, `riops`, `wiops`.
+`io.max` sets per-block-device limits. Each line uses `major:minor` and parameters such as `rbps`, `wbps`, `riops`, and `wiops`.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 8:0 rbps=10485760 wbps=5242880 riops=max wiops=max
 ```
 
-Với thiết bị `8:0`, giới hạn đọc là 10 MiB/s và ghi là 5 MiB/s; số thao tác đọc/ghi mỗi giây không bị giới hạn bởi các trường `riops` và `wiops` trong ví dụ. `max` nghĩa là không đặt giới hạn cho trường tương ứng.
+For device `8:0`, the read limit is 10 MiB/s and the write limit is 5 MiB/s; read/write operations per second are unlimited by `riops` and `wiops` in this example. `max` means no limit is set for that field.
 
-Giới hạn I/O được áp dụng ở đường block I/O và phụ thuộc khả năng của thiết bị, driver và kernel. Đọc dữ liệu đã nằm trong page cache có thể không tạo I/O đọc tương ứng xuống thiết bị; ghi buffered có thể được writeback sau đó. Vì vậy, `io.max` không đồng nghĩa giới hạn trực tiếp mọi lời gọi `read()` hoặc `write()` ở tầng ứng dụng.
+I/O limits are applied on the block I/O path and depend on device, driver, and kernel capabilities. Reading data already in the page cache may not generate corresponding read I/O to the device; buffered writes may undergo writeback later. Therefore, `io.max` does not directly cap every application-level `read()` or `write()` call.
 
-### I/O weight khác I/O max
+### I/O Weight vs. I/O Max
 
-| Cơ chế | Ý nghĩa | Khi phù hợp |
+| Mechanism | Meaning | When appropriate |
 |---|---|---|
-| `io.weight` | Chia sẻ tương đối khi có tranh chấp I/O | Ưu tiên dịch vụ quan trọng hơn workload nền |
-| `io.max` | Giới hạn byte/giây hoặc IOPS trên thiết bị | Ngăn một nhóm chiếm quá nhiều năng lực thiết bị |
-| `io.stat` | Đo lượng I/O đã được tính cho nhóm | Quan sát và phân tích workload |
+| `io.weight` | Relative sharing under I/O contention | Prioritizing critical services over background workloads |
+| `io.max` | Limiting bytes/sec or IOPS on a device | Preventing one group from consuming too much device capacity |
+| `io.stat` | Measuring I/O charged to the group | Observing and analyzing workloads |
 
-Một container có thể không chạm giới hạn I/O nhưng vẫn chậm do thiết bị bận, hàng đợi sâu, độ trễ flash, filesystem hoặc network storage. Cần đối chiếu số liệu cgroup với metric của thiết bị và latency ứng dụng.
+A container may not hit its I/O limit yet still be slow due to a busy device, deep queues, flash latency, filesystem overhead, or network storage. Cross-reference cgroup metrics with device metrics and application latency.
 
-## 8. Ví dụ đọc các chỉ số cgroup v2
+## 8. Examples of Reading cgroup v2 Metrics
 
-Trên hệ thống Linux dùng cgroup v2, cây unified thường nằm dưới `/sys/fs/cgroup`. Đường dẫn cgroup của một tiến trình có thể được xem trong `/proc/<pid>/cgroup`. Ví dụ:
+On Linux systems using cgroup v2, the unified tree is typically under `/sys/fs/cgroup`. A process's cgroup path can be inspected in `/proc/<pid>/cgroup`. For example:
 
 ```bash
 cat /proc/1234/cgroup
 ```
 
-Trong cgroup v2, dòng thường có dạng `0::/đường/dẫn/cgroup`. Sau khi xác định đúng thư mục nhóm, có thể đọc các tệp kế toán:
+In cgroup v2, the line usually has the form `0::/path/to/cgroup`. After identifying the group directory, you can read accounting files:
 
 ```bash
 cat /sys/fs/cgroup/<group>/cpu.stat
@@ -294,9 +294,9 @@ cat /sys/fs/cgroup/<group>/memory.events
 cat /sys/fs/cgroup/<group>/io.stat
 ```
 
-Đường dẫn `<group>` chỉ là chỗ giữ chỗ; cần thay bằng đường dẫn thực tế lấy từ `/proc/<pid>/cgroup` hoặc công cụ quản lý container. Với systemd, đường dẫn thường nằm trong các nhánh như `system.slice` hoặc `user.slice`; runtime container có thể tạo tên nhóm riêng.
+`<group>` is only a placeholder; replace it with the actual path from `/proc/<pid>/cgroup` or your container management tool. With systemd, paths often lie under branches such as `system.slice` or `user.slice`; container runtimes may create their own group names.
 
-Các giá trị điều khiển thường được biểu diễn bằng nội dung tệp:
+Control values are typically represented as file contents:
 
 ```text
 cpu.max       -> 50000 100000
@@ -307,31 +307,31 @@ memory.swap.max -> 0
 io.max        -> 8:0 rbps=10485760 wbps=5242880
 ```
 
-Đây là ví dụ cấu hình, không phải lệnh ghi tự động. Thay đổi tệp cgroup thường cần quyền quản trị và phải tuân thủ quy tắc phân cấp, controller đã bật và cách runtime/systemd quản lý nhóm. Không nên sửa trực tiếp cgroup do runtime sở hữu khi container đang chạy nếu không hiểu tác động đến bộ điều phối.
+These are configuration examples, not automatic write commands. Modifying cgroup files usually requires administrative privileges and must obey hierarchy rules, enabled controllers, and how the runtime/systemd manages groups. Do not directly edit cgroups owned by a runtime while containers are running unless you understand the impact on the orchestrator.
 
-## 9. Ví dụ tính và phân tích giới hạn CPU
+## 9. Example: Calculating and Analyzing CPU Limits
 
-Giả sử một nhóm có `cpu.max` là:
+Suppose a group has `cpu.max` set to:
 
 ```text
 150000 100000
 ```
 
-Tỷ lệ quota tương đương:
+Equivalent quota ratio:
 
 \[
-\frac{150.000}{100.000} = 1{,}5\ \text{CPU}
+\frac{150,000}{100,000} = 1.5\ \text{CPU}
 \]
 
-Nhóm có thể tiêu thụ tổng cộng 150 ms CPU trong mỗi chu kỳ 100 ms. Điều này cho phép nhóm sử dụng tương đương 1,5 CPU trong dài hạn. Nếu có bốn luồng cùng chạy trên bốn lõi, nhóm có thể tiêu thụ quota nhanh và bị throttling trước khi chu kỳ kết thúc.
+The group can consume a total of 150 ms of CPU in each 100 ms period. This allows the group to use the equivalent of 1.5 CPUs over the long run. If four threads run concurrently on four cores, the group can exhaust its quota quickly and be throttled before the period ends.
 
-Giả sử `cpu.stat` cho thấy `nr_periods` tăng 1.000, `nr_throttled` tăng 700 và `throttled_usec` tăng đáng kể. Đây là dấu hiệu nhóm thường xuyên chạm quota. Nếu latency ứng dụng cũng tăng trong cùng thời gian, giới hạn CPU có thể là một nguyên nhân. Tuy nhiên, cần kiểm tra thêm CPU usage thực tế, runnable queue và các giới hạn của nhóm cha.
+Suppose `cpu.stat` shows `nr_periods` increasing by 1,000, `nr_throttled` increasing by 700, and `throttled_usec` rising significantly. This indicates the group frequently hits its quota. If application latency also rises during the same interval, CPU limits may be a contributing cause. However, you should also check actual CPU usage, runnable queues, and parent group limits.
 
-Nếu chỉ tăng `cpu.weight`, nhóm có thể nhận phần CPU lớn hơn khi tranh chấp nhưng vẫn bị giới hạn bởi `cpu.max` nếu quota còn hiệu lực. Để xử lý throttling, cần xem xét quota, burst behavior, số luồng và workload thay vì chỉ thay đổi weight.
+If you only increase `cpu.weight`, the group may receive a larger CPU share during contention, but it remains capped by `cpu.max` while the quota is active. To address throttling, review quota, burst behavior, thread count, and workload rather than merely changing weight.
 
-## 10. Ví dụ phân tích áp lực bộ nhớ
+## 10. Example: Analyzing Memory Pressure
 
-Giả sử một container có:
+Suppose a container has:
 
 ```text
 memory.high = 768 MiB
@@ -339,92 +339,92 @@ memory.max  = 1 GiB
 memory.swap.max = 0
 ```
 
-Khi `memory.current` tăng vượt 768 MiB, kernel có thể buộc các tiến trình trong nhóm thực hiện reclaim mạnh hơn. Nếu working set vẫn tiếp tục tăng và không thể thu hồi đủ trước khi đạt 1 GiB, cấp phát có thể thất bại hoặc cgroup có thể gặp OOM.
+When `memory.current` rises above 768 MiB, the kernel can force processes in the group to perform aggressive reclaim. If the working set continues growing and cannot be reclaimed sufficiently before reaching 1 GiB, allocations may fail or the cgroup may encounter OOM.
 
-Khi điều tra, cần đọc cùng lúc:
+When investigating, read together:
 
-- `memory.current` để biết mức sử dụng hiện tại.
-- `memory.stat` để xem anonymous memory, file cache và các thành phần khác.
-- `memory.events` để biết số lần chạm high/max và OOM.
-- Log kernel hoặc trạng thái runtime để xác định có tiến trình bị OOM kill hay không.
+- `memory.current` for current usage.
+- `memory.stat` to inspect anonymous memory, file cache, and other components.
+- `memory.events` to see how many times `high`, `max`, and OOM were hit.
+- Kernel logs or runtime state to determine whether a process was OOM-killed.
 
-Nếu `memory.current` chủ yếu là page cache, một phần bộ nhớ có thể được reclaim khi hệ thống cần. Nếu chủ yếu là anonymous memory đang hoạt động, khả năng reclaim có thể thấp hơn và OOM dễ xảy ra hơn. Cần xem workload và trạng thái thực tế thay vì coi toàn bộ memory.current là heap không thể thu hồi.
+If `memory.current` is mostly page cache, part of that memory can be reclaimed when the system needs it. If it is mostly active anonymous memory, reclaimability may be lower and OOM is more likely. Examine the actual workload and state rather than assuming all of `memory.current` is non-reclaimable heap.
 
-## 11. cgroup trong Docker và Kubernetes
+## 11. cgroups in Docker and Kubernetes
 
-Runtime container thường tạo và cấu hình cgroup để thực thi các giới hạn được khai báo ở tầng quản lý cao hơn.
+Container runtimes typically create and configure cgroups to enforce limits declared at higher management layers.
 
 ### Docker
 
-Docker có thể đặt giới hạn CPU, memory và I/O cho container. Các tùy chọn như `--cpus`, `--memory` hoặc `--device-read-bps` được runtime ánh xạ xuống controller cgroup phù hợp, tùy phiên bản Docker, kernel và chế độ cgroup v1/v2.
+Docker can set CPU, memory, and I/O limits on containers. Options such as `--cpus`, `--memory`, or `--device-read-bps` are mapped by the runtime to appropriate cgroup controllers depending on Docker version, kernel, and cgroup v1/v2 mode.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```bash
 docker run --cpus="1.5" --memory="1g" --name demo my-image
 ```
 
-Lệnh đặt giới hạn CPU và bộ nhớ cho container theo cấu hình Docker. Nó không có nghĩa container được cấp sẵn 1,5 lõi vật lý hoặc 1 GiB RAM riêng; đây là giới hạn sử dụng được kernel thực thi thông qua cgroup.
+The command sets CPU and memory limits for the container per Docker's configuration. It does not mean the container is pre-allocated 1.5 dedicated physical cores or 1 GiB of exclusive RAM; these are usage limits enforced by the kernel via cgroups.
 
 ### Kubernetes
 
-Trong Kubernetes, CPU và memory requests/limits có ý nghĩa ở tầng scheduler và runtime:
+In Kubernetes, CPU and memory requests/limits have distinct meanings at the scheduler and runtime layers:
 
-- **Request** là lượng tài nguyên được dùng khi scheduler đặt Pod lên node và có thể ảnh hưởng trọng số chia sẻ CPU.
-- **Limit** là ngưỡng runtime thực thi cho container; CPU limit thường ánh xạ thành quota, còn memory limit thường ánh xạ thành giới hạn bộ nhớ.
+- **Request** is the resource amount used by the scheduler when placing a Pod onto a node and can affect CPU sharing weights.
+- **Limit** is the threshold enforced by the runtime for the container; a CPU limit typically maps to quota, while a memory limit typically maps to a memory limit.
 
-Container vượt CPU limit thường bị throttling thay vì bị kết thúc ngay. Container vượt memory limit có thể bị OOM kill khi kernel không thể duy trì giới hạn. Hành vi chi tiết phụ thuộc cgroup version, kernel, QoS class, runtime và cấu hình node.
+A container exceeding its CPU limit is usually throttled rather than immediately terminated. A container exceeding its memory limit can be OOM-killed when the kernel cannot maintain the limit. Exact behavior depends on cgroup version, kernel, QoS class, runtime, and node configuration.
 
-Các công cụ như `docker stats`, `kubectl top` hoặc metric từ hệ thống giám sát cung cấp góc nhìn thuận tiện, nhưng cách tổng hợp và độ trễ cập nhật có thể khác các tệp cgroup thô. Khi cần điều tra sâu, nên đối chiếu metric cấp runtime với `cpu.stat`, `memory.events` và `io.stat`.
+Tools such as `docker stats`, `kubectl top`, or monitoring metrics provide convenient views, though aggregation methods and update latency may differ from raw cgroup files. For deep investigation, cross-reference runtime-level metrics with `cpu.stat`, `memory.events`, and `io.stat`.
 
-## 12. cgroup không thay thế namespaces và cơ chế bảo mật
+## 12. cgroups Do Not Replace Namespaces and Security Mechanisms
 
-cgroup và namespaces giải quyết hai khía cạnh khác nhau của container:
+cgroups and namespaces solve two different aspects of containers:
 
-| Cơ chế | Vai trò chính | Ví dụ |
+| Mechanism | Primary role | Example |
 |---|---|---|
-| cgroup | Kế toán và kiểm soát tài nguyên theo nhóm | CPU quota, memory limit, I/O throttle |
-| PID namespace | Cô lập cách nhìn về PID | Tiến trình trong container thấy PID namespace riêng |
-| Mount namespace | Cô lập danh sách mount | Filesystem view riêng |
-| Network namespace | Cô lập giao diện, route và network stack | Container có interface và địa chỉ mạng riêng |
-| User namespace | Ánh xạ user/group ID giữa namespace | Root trong container có thể được ánh xạ thành user không đặc quyền trên host |
-| Seccomp/capabilities | Giảm quyền và giới hạn system call | Chặn syscall hoặc loại bỏ quyền kernel không cần thiết |
+| cgroup | Group-based resource accounting and control | CPU quota, memory limit, I/O throttle |
+| PID namespace | Isolates PID visibility | Processes in the container see a separate PID namespace |
+| Mount namespace | Isolates mount lists | Separate filesystem view |
+| Network namespace | Isolates interfaces, routes, and network stack | Container has its own interface and network address |
+| User namespace | Maps user/group IDs between namespaces | Root inside a container can be mapped to an unprivileged user on the host |
+| Seccomp/capabilities | Reduces privileges and restricts system calls | Blocking syscalls or dropping unnecessary kernel privileges |
 
-Một cgroup giới hạn CPU không tự làm tiến trình không thể nhìn thấy tiến trình khác. Ngược lại, PID namespace không giới hạn CPU mà tiến trình được sử dụng. Container an toàn cần phối hợp nhiều cơ chế, cùng với cấu hình quyền và filesystem phù hợp.
+A CPU-limiting cgroup does not prevent a process from seeing other processes. Conversely, a PID namespace does not limit how much CPU a process can consume. Secure containers require combining multiple mechanisms along with proper permissions and filesystem configuration.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-**Cho rằng `cpu.weight=100` nghĩa là dùng tối đa 100% CPU.** Weight là trọng số tương đối khi tranh chấp, không phải quota hoặc phần trăm cố định.
+**Assuming `cpu.weight=100` means using at most 100% CPU.** Weight is a relative sharing weight under contention, not a quota or fixed percentage.
 
-**Cho rằng `cpu.max` ghim tiến trình vào một lõi.** `cpu.max` giới hạn tổng CPU time theo chu kỳ. Muốn giới hạn tập CPU được phép chạy, cần xem controller `cpuset`.
+**Assuming `cpu.max` pins processes to one core.** `cpu.max` limits total CPU time per period. To restrict the set of allowed CPUs, look at the `cpuset` controller.
 
-**Cho rằng CPU time bằng thời gian thực.** CPU time cộng dồn thời gian thực thi trên CPU của các luồng. Thời gian chờ I/O không được tính như CPU time.
+**Assuming CPU time equals wall-clock time.** CPU time accumulates actual execution time on CPUs across threads. Time spent waiting on I/O is not counted as CPU time.
 
-**Cho rằng `memory.high` và `memory.max` giống nhau.** `memory.high` tạo áp lực reclaim/throttling; `memory.max` là giới hạn cứng có thể dẫn đến OOM.
+**Assuming `memory.high` and `memory.max` are the same.** `memory.high` creates reclaim/throttling pressure; `memory.max` is a hard limit that can lead to OOM.
 
-**Cho rằng memory.current chỉ là heap ứng dụng.** Bộ nhớ được tính có thể bao gồm page cache và các thành phần kernel khác. Hãy xem `memory.stat` để hiểu cơ cấu.
+**Assuming `memory.current` is only application heap.** Charged memory can include page cache and other kernel components. Check `memory.stat` to understand the breakdown.
 
-**Cho rằng giới hạn I/O áp dụng cho mọi thao tác đọc/ghi ở tầng ứng dụng.** `io.max` điều tiết block I/O; cache và writeback có thể làm khác biệt giữa byte ứng dụng yêu cầu và byte đi đến thiết bị.
+**Assuming I/O limits apply directly to every application-level read/write.** `io.max` regulates block I/O; caching and writeback can create differences between bytes requested by the application and bytes reaching the device.
 
-**Cho rằng cgroup v1 và v2 dùng cùng tên tệp.** Tên và ngữ nghĩa controller khác nhau. Phải xác định phiên bản trước khi đọc hoặc cấu hình.
+**Assuming cgroup v1 and v2 use the same file names.** Controller names and semantics differ. Identify the version before reading or configuring.
 
-**Cho rằng cgroup là toàn bộ cơ chế container.** cgroup quản lý tài nguyên; namespaces và các cơ chế khác cung cấp những dạng cô lập khác.
+**Assuming cgroups are the entirety of container isolation.** cgroups manage resources; namespaces and other mechanisms provide other forms of isolation.
 
-## 14. Quy trình chẩn đoán container bị giới hạn tài nguyên
+## 14. Procedure for Diagnosing Resource-Constrained Containers
 
-Khi container chậm, bị kill hoặc không đạt throughput mong đợi, hãy phân tích theo trình tự:
+When a container is slow, killed, or failing to achieve expected throughput, analyze in sequence:
 
-1. **Xác định cgroup:** tìm PID của tiến trình và đọc `/proc/<pid>/cgroup` để xác định nhóm đang áp dụng.
-2. **Xác định phiên bản:** kiểm tra hệ thống đang dùng cgroup v1, v2 hay hybrid để chọn đúng giao diện.
-3. **Kiểm tra controller và giới hạn:** đọc `cpu.max`, `cpu.weight`, `memory.high`, `memory.max`, `memory.swap.max`, `io.max` nếu các tệp tồn tại.
-4. **Đọc accounting:** xem `cpu.stat`, `memory.current`, `memory.stat`, `memory.events` và `io.stat`.
-5. **Đối chiếu triệu chứng:** CPU throttling với latency; memory events với OOM/restart; I/O bytes và queue với độ trễ lưu trữ.
-6. **Kiểm tra cấp cha:** giới hạn của cgroup cha có thể làm nhóm con bị hạn chế dù giới hạn trực tiếp của nhóm con còn rộng.
-7. **Kiểm tra tài nguyên host:** CPU toàn máy, áp lực bộ nhớ, swap, thiết bị block và workload khác có thể ảnh hưởng.
-8. **Điều chỉnh có kiểm soát:** thay đổi một giới hạn hoặc weight, đo lại cùng workload và theo dõi ảnh hưởng đến các nhóm khác.
+1. **Identify the cgroup:** find the process PID and read `/proc/<pid>/cgroup` to determine the applied group.
+2. **Identify the version:** check whether the system uses cgroup v1, v2, or hybrid to select the right interface.
+3. **Check controllers and limits:** read `cpu.max`, `cpu.weight`, `memory.high`, `memory.max`, `memory.swap.max`, and `io.max` if present.
+4. **Read accounting:** inspect `cpu.stat`, `memory.current`, `memory.stat`, `memory.events`, and `io.stat`.
+5. **Correlate symptoms:** CPU throttling with latency; memory events with OOM/restarts; I/O bytes and queues with storage latency.
+6. **Check parent levels:** parent cgroup limits can constrain child groups even when the child's direct limit is generous.
+7. **Check host resources:** machine-wide CPU, memory pressure, swap, block devices, and other workloads can have an effect.
+8. **Adjust in a controlled manner:** change one limit or weight, re-measure the same workload, and monitor effects on other groups.
 
-Một giới hạn tài nguyên có thể là chính sách đúng để bảo vệ node. Mục tiêu điều tra là xác định giới hạn nào đang tác động, liệu nó có phù hợp với nhu cầu dịch vụ hay không và thay đổi nào tạo ra đánh đổi tốt nhất giữa độ trễ, thông lượng và mức cô lập.
+A resource limit may be an intentional policy to protect the node. The goal of investigation is to identify which limit is taking effect, whether it matches the service's needs, and what change yields the best trade-off between latency, throughput, and isolation.
 
-## Ghi nhớ
+## Key Takeaways
 
-cgroup là cơ chế Linux để nhóm tiến trình theo cấu trúc phân cấp, kế toán và kiểm soát tài nguyên. Accounting cho biết nhóm đã dùng bao nhiêu; weight phân phối tương đối khi có tranh chấp; quota hoặc max đặt giới hạn. Trong cgroup v2, `cpu.stat`, `cpu.weight` và `cpu.max` giúp phân tích CPU; `memory.current`, `memory.high`, `memory.max`, `memory.events` và các tệp swap giúp phân tích bộ nhớ; `io.stat`, `io.weight` và `io.max` giúp theo dõi và điều tiết block I/O. Giới hạn của nhóm con còn chịu ảnh hưởng từ nhóm cha. Runtime container và Kubernetes thường ánh xạ cấu hình tài nguyên xuống cgroup, trong khi namespaces và các cơ chế khác đảm nhiệm những khía cạnh cô lập riêng. Khi chẩn đoán, cần đọc đúng phiên bản cgroup, kết hợp accounting với giới hạn và đối chiếu triệu chứng ứng dụng cùng trạng thái host.
+cgroups are Linux's mechanism for grouping processes hierarchically, accounting usage, and controlling resources. Accounting reports how much a group has used; weight distributes proportionally under contention; quota or max sets limits. In cgroup v2, `cpu.stat`, `cpu.weight`, and `cpu.max` help analyze CPU; `memory.current`, `memory.high`, `memory.max`, `memory.events`, and swap files help analyze memory; `io.stat`, `io.weight`, and `io.max` help monitor and regulate block I/O. A child group's limits are also affected by parent groups. Container runtimes and Kubernetes typically map resource configurations down to cgroups, while namespaces and other mechanisms handle separate isolation aspects. When diagnosing, read the right cgroup version, combine accounting with limits, and correlate application symptoms with host state.

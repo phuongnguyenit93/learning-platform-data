@@ -1,18 +1,18 @@
-# Cây Fenwick cho tổng tiền tố và các phép biến đổi truy vấn
+# Fenwick Trees for Prefix Sums and Query Transformations
 
-## 1. Bài toán và tư duy dùng tổng tiền tố
+## 1. The problem and prefix-sum thinking
 
-Trong chủ đề **Truy vấn và ngoại tuyến**, một dạng bài căn bản là duy trì dãy số a[0..n−1] và thực hiện nhiều thao tác hỏi hoặc cập nhật:
+In **Queries and Offline**, a fundamental problem type is maintaining a sequence `a[0..n−1]` under repeated queries and updates:
 
-- **Point add:** tăng một phần tử a[i] thêm một lượng delta.
-- **Point set:** đặt a[i] thành giá trị mới.
-- **Prefix sum:** tính tổng các phần tử từ đầu mảng đến một điểm.
-- **Range sum:** tính tổng trên đoạn đóng [L,R].
-- **Range add:** tăng đồng loạt mọi phần tử thuộc đoạn đóng [L,R].
-- **Point get:** hỏi giá trị hiện tại tại đúng một vị trí.
-- **Prefix lower bound:** tìm vị trí đầu tiên có tổng tiền tố đạt một ngưỡng, trong các tình huống tổng tiền tố đơn điệu.
+- **Point add:** increase an element `a[i]` by `delta`.
+- **Point set:** set `a[i]` to a new value.
+- **Prefix sum:** compute the sum of elements from the start of the array up to a point.
+- **Range sum:** compute the sum over closed range `[L,R]`.
+- **Range add:** uniformly add a value to every element in closed range `[L,R]`.
+- **Point get:** query the current value at a single position.
+- **Prefix lower bound:** find the first position whose prefix sum reaches a threshold, in cases where prefix sums are monotone.
 
-Nếu mảng **không thay đổi**, prefix sum tĩnh là đủ:
+If the array **does not change**, a static prefix sum suffices:
 
 ~~~text
 prefix[0] = 0
@@ -21,35 +21,35 @@ prefix[i+1] = prefix[i] + a[i]
 sum(L,R) = prefix[R+1] - prefix[L]
 ~~~
 
-Xây prefix một lần O(n), hỏi đoạn O(1). Nhưng khi cập nhật a[i], nhiều prefix phía sau thay đổi. Nếu mỗi lần sửa lại tất cả prefix, có thể phải tốn O(n) cho một update.
+Building the prefix once takes O(n), and range queries take O(1). However, when `a[i]` is updated, many trailing prefixes change. Rebuilding all prefixes every time could cost O(n) per update.
 
-**Cây Fenwick (Fenwick Tree, Binary Indexed Tree, BIT)** là cấu trúc gọn nhẹ cho các tổng nhóm động, hỗ trợ cập nhật điểm và tổng tiền tố trong **O(log n)** thời gian, với **O(n)** bộ nhớ.
+A **Fenwick Tree (Binary Indexed Tree, BIT)** is a compact structure for dynamic group sums, supporting point updates and prefix sums in **O(log n)** time using **O(n)** memory.
 
-Điểm quan trọng của bài này không chỉ là thuộc hai vòng lặp `i += i & -i` và `i -= i & -i`: chúng ta còn học **phép biến đổi truy vấn bằng mảng sai phân**, cho phép cùng ý tưởng Fenwick giải ba mô hình:
+The key takeaway of this lesson is not just memorizing the two loops `i += i & -i` and `i -= i & -i`: we also learn **query transformation via difference arrays**, enabling the same Fenwick idea to solve three models:
 
-| Cập nhật | Truy vấn | Công cụ |
+| Update | Query | Tool |
 | --- | --- | --- |
-| Cộng một điểm | Tổng một đoạn | Một BIT trên a |
-| Cộng một đoạn | Giá trị một điểm | Một BIT trên sai phân d |
-| Cộng một đoạn | Tổng một đoạn | Hai BIT trên sai phân có trọng số |
-| Đặt một điểm | Tổng một đoạn | Một BIT trên a và mảng giá trị hiện tại |
-| Không có cập nhật | Tổng một đoạn | Prefix sum tĩnh có thể đơn giản hơn |
+| Point add | Range sum | One BIT on `a` |
+| Range add | Point value | One BIT on differences `d` |
+| Range add | Range sum | Two BITs on weighted differences |
+| Point set | Range sum | One BIT on `a` plus current value array |
+| No updates | Range sum | Static prefix sum may be simpler |
 
-Cần chọn **mô hình thao tác chính xác** trước khi áp dụng công thức. Một BIT tổng thông thường **không tự động** hỗ trợ range add/range sum nếu không chuyển đổi trạng thái.
+Choose the **exact operation model** before applying formulas. A standard sum BIT **does not automatically** support range add / range sum without transforming the stored state.
 
-## 2. Fenwick Tree là gì?
+## 2. What is a Fenwick Tree?
 
-Fenwick Tree lưu các **tổng của những khối liên tiếp** trong mảng. Nó thường được cài bằng một mảng một chiều tên `bit`, không cần tạo các đối tượng nút cây hay con trỏ.
+A Fenwick Tree stores **sums of contiguous blocks** of the array. It is typically implemented as a single 1D array named `bit`, without creating tree node objects or pointers.
 
-Cấu trúc nội bộ dùng **chỉ số 1-based**. Với một số nguyên dương i:
+Its internal structure uses **1-based indexing**. For a positive integer i:
 
 ~~~text
 lowbit(i) = i & (-i)
 ~~~
 
-`lowbit(i)` giữ lại bit 1 thấp nhất trong biểu diễn nhị phân của i. Ví dụ:
+`lowbit(i)` isolates the lowest set 1-bit in the binary representation of i. Examples:
 
-| i | Nhị phân | lowbit(i) | Đoạn do bit[i] lưu (1-based) |
+| i | Binary | lowbit(i) | Range stored by `bit[i]` (1-based) |
 | ---: | --- | ---: | --- |
 | 1 | 0001 | 1 | [1,1] |
 | 2 | 0010 | 2 | [1,2] |
@@ -60,7 +60,7 @@ lowbit(i) = i & (-i)
 | 7 | 0111 | 1 | [7,7] |
 | 8 | 1000 | 8 | [1,8] |
 
-**Bất biến lưu trữ**:
+**Storage invariant**:
 
 ~~~text
 bit[i] = sum of a[j] for
@@ -68,33 +68,33 @@ bit[i] = sum of a[j] for
          using 1-based a
 ~~~
 
-Khi sử dụng `int[]` hay `long[]` của Java, ta vẫn nhận chỉ số ngoài **0-based**, rồi cộng 1 trước khi đi vào BIT. Việc tách hai hệ chỉ số này cần được nói rõ để tránh lỗi off-by-one.
+When using Java `int[]` or `long[]`, our external API still accepts **0-based** indices and adds 1 before entering the BIT. Separating these two indexing systems must be explicit to prevent off-by-one bugs.
 
-### Vì sao mỗi điểm chỉ liên quan O(log n) khối?
+### Why does each point touch only O(log n) blocks?
 
-Các khối có kích thước theo lũy thừa của hai. Một tổng tiền tố được tách thành tối đa O(log n) khối không giao nhau. Khi cập nhật một phần tử, ta đi qua tối đa O(log n) khối chứa phần tử đó.
+Block sizes are powers of two. Any prefix sum decomposes into at most O(log n) disjoint blocks. Updating one element traverses at most O(log n) blocks containing that element.
 
-Số khối không phụ thuộc vào giá trị của các phần tử, nên số âm và số dương đều xử lý được đối với bài toán tổng thông thường.
+The block count does not depend on element values, so both negative and positive values work for standard sum queries.
 
-### BIT không chỉ là “cây nhị phân tìm kiếm”
+### A BIT is not a "binary search tree"
 
-Fenwick Tree không sắp xếp khóa như BST. Nó là một cách tổ chức **các tổng tiền tố** theo cấu trúc bit của chỉ số, thích hợp khi phép gộp có thuộc tính cần thiết cho loại truy vấn đang dùng.
+A Fenwick Tree does not order keys like a BST. It is an organization of **prefix sums** over the bit structure of indices, suitable whenever the combining operation has the properties required by the query type.
 
-## 3. Quy ước 0-based và prefixExclusive
+## 3. 0-based convention and `prefixExclusive`
 
-Để chương trình dễ sử dụng, toàn bộ API bài học dùng:
+To make the program ergonomic, the entire lesson API uses:
 
 ~~~text
 a[0], a[1], ..., a[n-1]
 
 prefixExclusive(end) = a[0]+...+a[end-1]
-                       (end tu 0 den n)
+                       (end from 0 to n)
 
 sumInclusive(L,R)   = a[L]+...+a[R]
                        (0 <= L <= R < n)
 ~~~
 
-Do đó:
+Hence:
 
 ~~~text
 sumInclusive(L,R)
@@ -102,37 +102,37 @@ sumInclusive(L,R)
     - prefixExclusive(L)
 ~~~
 
-Tổng tiền tố rỗng có end=0 bằng 0. Tổng cả mảng có end=n.
+The empty prefix at `end=0` is 0. The full array sum is at `end=n`.
 
-### Đổi chỉ số vào Fenwick
+### Mapping indices into the Fenwick Tree
 
-Để cập nhật a[index] ở API 0-based, vị trí BIT đầu tiên cần sửa là:
+To update `a[index]` in the 0-based API, the first BIT slot to modify is:
 
 ~~~text
 i = index + 1
 ~~~
 
-Để lấy prefixExclusive(end), ta bắt đầu từ:
+To compute `prefixExclusive(end)`, we start at:
 
 ~~~text
 i = end
 ~~~
 
-Không cần cộng 1 khi hỏi tổng với đầu cuối **exclusive**, bởi `end` chính là số phần tử đầu tiên cần gộp.
+No `+1` is needed when querying with an **exclusive** right endpoint, because `end` itself is the count of leading elements to sum.
 
-### Tại sao điều kiện biên quan trọng?
+### Why boundary conditions matter
 
-- n=0: `prefixExclusive(0)=0` hợp lệ; không có điểm nào hợp lệ để cập nhật hay hỏi đoạn không rỗng.
-- `sumInclusive(0,0)` hợp lệ khi n≥1.
-- `sumInclusive(L,R)` với L>R bị từ chối trong demo; nếu bài cho phép đoạn rỗng, phải định nghĩa lại API và trả 0 một cách nhất quán.
-- `prefixExclusive(n)` hợp lệ, nhưng `prefixExclusive(n+1)` không hợp lệ.
-- `[L,R]` là đoạn đóng, không được quên R+1 khi tính tổng.
+- `n=0`: `prefixExclusive(0)=0` is valid; there are no valid points to update or nonempty ranges to query.
+- `sumInclusive(0,0)` is valid when `n≥1`.
+- `sumInclusive(L,R)` with `L>R` is rejected in the demo; if a problem permits empty ranges, redefine the API to return 0 consistently.
+- `prefixExclusive(n)` is valid, while `prefixExclusive(n+1)` is invalid.
+- `[L,R]` is closed; do not forget `R+1` when summing.
 
-## 4. Cộng một điểm và hỏi tổng tiền tố
+## 4. Point add and prefix sum query
 
-Mỗi lần tăng a[index] một lượng delta, ta phải tăng cùng delta cho **mọi khối Fenwick chứa a[index]**.
+Whenever `a[index]` increases by `delta`, we must add `delta` to **every Fenwick block containing `a[index]`**.
 
-Giả mã cập nhật:
+Update pseudocode:
 
 ~~~text
 add(index, delta):
@@ -144,7 +144,7 @@ add(index, delta):
         i += lowbit(i)
 ~~~
 
-Giả mã tổng tiền tố:
+Prefix sum pseudocode:
 
 ~~~text
 prefixExclusive(end):
@@ -159,40 +159,40 @@ prefixExclusive(end):
     return answer
 ~~~
 
-### Giải thích bước nhảy khi cập nhật
+### Explaining the update jump
 
-Từ một chỉ số BIT i, bước `i += lowbit(i)` chuyển tới một khối lớn hơn cũng chứa phần tử vừa sửa. Tiếp tục cho đến khi i>n.
+From BIT index i, `i += lowbit(i)` moves to a larger block that also contains the modified element. Continue until `i>n`.
 
-### Giải thích bước nhảy khi lấy prefix
+### Explaining the prefix jump
 
-Bước `i -= lowbit(i)` loại bỏ chính khối `[i-lowbit(i)+1, i]` đã cộng vào kết quả, rồi tiếp tục với phần tiền tố còn lại. Các khối cộng lại không chồng nhau và phủ đúng `[1,end]`.
+`i -= lowbit(i)` strips off the exact block `[i-lowbit(i)+1, i]` just added to the result, continuing with the remaining prefix. The summed blocks are disjoint and cover `[1,end]` exactly.
 
-### Thời gian
+### Runtime
 
-Số bước tăng hoặc giảm chỉ số hữu hạn và tăng theo O(log n). Với n=1, mỗi thao tác chỉ cần một khối. Khi n lớn, BIT thường có hằng số nhỏ và bộ nhớ gọn.
+The number of index increments or decrements is finite and grows as O(log n). For `n=1`, each operation touches only one block. For large n, BITs typically have small constant factors and compact memory.
 
-### Một vòng lặp sai nguy hiểm
+### A dangerous infinite loop bug
 
-Nếu dùng chỉ số BIT **1-based** nhưng gọi `add(0,delta)` và viết:
+If using **1-based** BIT indexing yet calling `add(0,delta)` and writing:
 
 ~~~java
 for (int i = 0; i <= n; i += i & -i) {
-    // i van bang 0, khong bao gio tien
+    // i stays 0, never advances
 }
 ~~~
 
-thì `lowbit(0)=0`, vòng lặp không tiến. Vì vậy code ngoài dùng 0-based nhưng luôn chuyển sang `i=index+1`.
+then `lowbit(0)=0`, so the loop never progresses. That is why external code uses 0-based indices and always converts to `i=index+1`.
 
-## 5. Mô phỏng BIT với một mảng nhỏ
+## 5. Tracing the BIT on a small array
 
-Cho:
+Given:
 
 ~~~text
 a = [2, -1, 3, 0, 4]
 n = 5
 ~~~
 
-Các khối Fenwick:
+Fenwick blocks:
 
 ~~~text
 bit[1] = a[0]                       = 2
@@ -202,7 +202,7 @@ bit[4] = a[0]+a[1]+a[2]+a[3]       = 4
 bit[5] = a[4]                       = 4
 ~~~
 
-Tổng tiền tố độc quyền:
+Exclusive prefix sums:
 
 ~~~text
 prefixExclusive(0) = 0
@@ -213,7 +213,7 @@ prefixExclusive(4) = 4
 prefixExclusive(5) = 8
 ~~~
 
-Tổng đoạn `[1,3]`:
+Sum of range `[1,3]`:
 
 ~~~text
 a[1]+a[2]+a[3] = -1+3+0 = 2
@@ -223,7 +223,7 @@ prefixExclusive(4) - prefixExclusive(1)
 = 2
 ~~~
 
-Nếu cập nhật **SET(2,7)**, giá trị a[2] tăng từ 3 lên 7, tức delta=4:
+If we perform **SET(2,7)**, `a[2]` rises from 3 to 7, so `delta=4`:
 
 ~~~text
 a = [2, -1, 7, 0, 4]
@@ -232,18 +232,18 @@ sumInclusive(1,3) = -1+7+0 = 6
 sumInclusive(0,4) = 12
 ~~~
 
-Sau đó **ADD(0,−2)**:
+Then **ADD(0,−2)**:
 
 ~~~text
 a = [0, -1, 7, 0, 4]
 sumInclusive(0,4) = 10
 ~~~
 
-Cả hai loại thao tác chỉ sửa O(log n) khối, không cần xây lại toàn bộ cây.
+Both operations modify only O(log n) blocks without rebuilding the entire tree.
 
-## 6. Xây Fenwick: O(n log n) và O(n)
+## 6. Building Fenwick: O(n log n) vs. O(n)
 
-Một cách đơn giản để xây BIT ban đầu là:
+A simple way to build the initial BIT is:
 
 ~~~text
 fenwick = empty BIT(n)
@@ -252,9 +252,9 @@ for i = 0..n-1:
     fenwick.add(i, a[i])
 ~~~
 
-Do mỗi `add` O(log n), tổng là **O(n log n)**. Cách này dễ hiểu và phù hợp khi n không quá lớn.
+Since each `add` takes O(log n), the total is **O(n log n)**. This is easy to understand and fine when n is moderate.
 
-Tuy nhiên có thể **build tuyến tính O(n)**. Đầu tiên lưu a[i−1] tại bit[i], rồi truyền tổng của mỗi khối tới khối cha theo thứ tự chỉ số tăng:
+However, a **linear O(n) build** is possible. First place `a[i−1]` in `bit[i]`, then propagate each block's sum to its parent in increasing index order:
 
 ~~~text
 for i = 1..n:
@@ -265,31 +265,31 @@ for i = 1..n:
         bit[parent] += bit[i]
 ~~~
 
-**Bất biến của build tuyến tính:** khi xét i, `bit[i]` đã gom các đóng góp của những chỉ số nhỏ hơn có khối chuyển đến i. Đưa `bit[i]` lên `parent` giúp tổng ở parent tăng đủ một nhóm con; các nhóm được lan truyền theo i tăng dần.
+**Linear build invariant:** when visiting i, `bit[i]` has already gathered contributions from all smaller indices whose blocks forward to i. Pushing `bit[i]` to `parent` adds one child group to `parent`; groups propagate as i increases.
 
-Ví dụ n=5, sau khi build:
+Example for `n=5`, after building:
 
 ~~~text
 bit = [unused, 2, 1, 3, 4, 4]
 ~~~
 
-Việc so sánh `prefixExclusive(end)` giữa bản build O(n) và bản thêm từng phần tử O(n log n) cho mọi end là một test tốt.
+Comparing `prefixExclusive(end)` between the O(n) build and O(n log n) element-by-element build for all `end` makes a great test.
 
-### Khi nào cách build tuyến tính không áp dụng trực tiếp?
+### When doesn't linear build apply directly?
 
-Cách trên giả định ta đã có **giá trị của mảng trạng thái Fenwick cần đại diện** tại mọi chỉ số. Nếu trạng thái là một mảng sai phân hoặc dữ liệu đã biến đổi, phải build từ **mảng biến đổi đúng**, không lấy mảng gốc theo thói quen.
+The technique assumes you already have the **values of the state array the Fenwick tree represents** at every index. If the state is a difference array or transformed data, you must build from the **properly transformed array**, not blindly from the raw input array.
 
-Với trường hợp hai BIT ở phần sau, có thể xây nhanh từ sai phân d và mảng j·d[j], nhưng mã demo cố ý dùng các cập nhật cơ sở để dễ giải thích.
+For the dual-BIT case later, linear building from differences `d` and `j·d[j]` is possible, though the demo code intentionally uses primitive updates for clarity.
 
-## 7. POINT SET, POINT ADD và sự khác biệt
+## 7. POINT SET, POINT ADD, and the difference
 
-Một BIT chuẩn chỉ biết cộng delta vào các tổng khối. Nếu đề yêu cầu:
+A standard BIT only knows how to add `delta` to block sums. If a problem requires:
 
 ~~~text
 SET(index, newValue)
 ~~~
 
-thì phải biết giá trị a[index] hiện hành:
+you must know the current `a[index]`:
 
 ~~~text
 delta = newValue - a[index]
@@ -297,40 +297,40 @@ fenwick.add(index, delta)
 a[index] = newValue
 ~~~
 
-Nếu chỉ gọi `fenwick.add(index,newValue)`, chương trình thực hiện **cộng thêm** newValue chứ không phải **thay bằng** newValue.
+If you simply call `fenwick.add(index,newValue)`, the program **adds** `newValue` rather than **replacing** with `newValue`.
 
-### Ví dụ
+### Example
 
 ~~~text
-Ban dau a[2]=3
+Initially a[2]=3
 SET(2,7)
 
 delta = 7-3 = 4
 ~~~
 
-Điều này tương đương `ADD(2,4)` nhưng **không** tương đương `ADD(2,7)`.
+This is equivalent to `ADD(2,4)`, **not** `ADD(2,7)`.
 
-### Bộ nhớ
+### Memory
 
-Để hỗ trợ SET tiện lợi, ta lưu thêm **mảng giá trị hiện hành** bên cạnh BIT. Tổng vẫn O(n) bộ nhớ.
+To support `SET` conveniently, we store an auxiliary **current-values array** alongside the BIT. Memory stays O(n).
 
-### Tràn số khi tính delta
+### Overflow when computing delta
 
-Nếu `newValue` và `oldValue` là `int`, phải ép sang `long` **trước phép trừ**:
+If `newValue` and `oldValue` are `int`, cast to `long` **before subtracting**:
 
 ~~~java
 long delta = (long) newValue - oldValue;
 ~~~
 
-Nếu viết `(long)(newValue - oldValue)`, phép trừ đã có thể overflow trong `int` trước khi ép.
+If written as `(long)(newValue - oldValue)`, subtraction can already overflow in `int` before casting.
 
-Mã dưới dùng `long` cho cả giá trị và tổng. Nó giả định kết quả mọi phép cộng/trừ/nhân vẫn nằm trong miền `long`; với dữ liệu có thể vượt 64-bit, cần kiểm tràn hoặc dùng kiểu số rộng hơn theo yêu cầu.
+The code below uses `long` for both values and sums. It assumes all addition/subtraction/multiplication results fit within `long`; for data that could exceed 64 bits, add overflow checks or wider numeric types as needed.
 
-## 8. Mảng sai phân: biến cộng đoạn thành cộng điểm
+## 8. Difference array: turning range add into point add
 
-Một phép biến đổi rất quan trọng là **difference array (mảng sai phân)**.
+A very important transformation is the **difference array**.
 
-Với a[0..n−1], định nghĩa:
+Given `a[0..n−1]`, define:
 
 ~~~text
 d[0] = a[0]
@@ -338,18 +338,18 @@ d[0] = a[0]
 d[i] = a[i] - a[i-1],  i >= 1
 ~~~
 
-Từ đó:
+Hence:
 
 ~~~text
 a[i] = d[0] + d[1] + ... + d[i]
      = prefixInclusive(d,i)
 ~~~
 
-Nói cách khác, **giá trị tại một điểm của a** chính là **tổng tiền tố của d**.
+In other words, **a point value of `a`** equals a **prefix sum of `d`**.
 
-### Phép cộng cả đoạn
+### Range add operation
 
-Muốn tăng tất cả a[i] với i∈[L,R] thêm delta:
+To increment all `a[i]` for `i∈[L,R]` by `delta`:
 
 ~~~text
 d[L] += delta
@@ -358,17 +358,17 @@ if R+1 < n:
     d[R+1] -= delta
 ~~~
 
-Tại mọi vị trí i:
+For every position i:
 
-- Nếu i<L, tổng tiền tố của d không thêm gì.
-- Nếu L≤i≤R, tổng tiền tố có +delta nhưng chưa gặp −delta.
-- Nếu i>R, cả +delta và −delta đã xuất hiện, triệt tiêu nhau.
+- If `i<L`, the prefix sum of `d` gains nothing.
+- If `L≤i≤R`, the prefix sum includes `+delta` but not yet `−delta`.
+- If `i>R`, both `+delta` and `−delta` appear and cancel out.
 
-Đó chính là hiệu ứng range add mong muốn.
+That is the exact desired range-add effect.
 
-### Ý nghĩa đối với Fenwick
+### Implications for Fenwick
 
-Nếu BIT lưu **d** chứ không phải a:
+If the BIT stores **`d`** instead of `a`:
 
 ~~~text
 rangeAdd(L,R,delta):
@@ -380,31 +380,31 @@ pointGet(i):
     return bitD.prefixExclusive(i+1)
 ~~~
 
-Mỗi rangeAdd dùng nhiều nhất hai thao tác điểm, mỗi pointGet dùng một tổng tiền tố, nên cả hai đều **O(log n)**.
+Each `rangeAdd` performs at most two point updates, and each `pointGet` performs one prefix sum, so both are **O(log n)**.
 
-### Đây là trạng thái khác BIT thông thường
+### This stores a different state than a normal BIT
 
-BIT trên a: lấy prefix để ra **tổng của a**.
+BIT on `a`: taking prefix yields **the sum of `a`**.
 
-BIT trên d: lấy prefix để ra **một giá trị a[i]**.
+BIT on `d`: taking prefix yields **a single value `a[i]`**.
 
-Nếu hỏi tổng đoạn của a bằng `BIT(d).sumInclusive(L,R)`, ta đang cộng các **sai phân**, không phải cộng các giá trị gốc, nên sẽ nhận đáp án sai.
+Querying a range sum of `a` via `BIT(d).sumInclusive(L,R)` sums **differences**, not original values, producing the wrong answer.
 
-## 9. Mô phỏng cộng đoạn – hỏi điểm
+## 9. Tracing range add – point get
 
-Lấy lại:
+Reusing:
 
 ~~~text
 a = [2, -1, 3, 0, 4]
 ~~~
 
-Sai phân:
+Differences:
 
 ~~~text
 d = [2, -3, 4, -3, 4]
 ~~~
 
-Kiểm tra:
+Check:
 
 ~~~text
 prefix(d,0) = 2
@@ -414,7 +414,7 @@ prefix(d,3) = 0
 prefix(d,4) = 4
 ~~~
 
-Cộng +5 vào đoạn `[1,3]`:
+Add `+5` to range `[1,3]`:
 
 ~~~text
 d[1] += 5
@@ -426,11 +426,11 @@ pointGet(2) = 8
 pointGet(4) = 4
 ~~~
 
-Sau đó cộng −2 vào **toàn mảng** `[0,4]`:
+Then add `−2` to the **entire array** `[0,4]`:
 
 ~~~text
 d[0] -= 2
-R+1 = 5 == n => khong co vi tri de tru phia sau
+R+1 = 5 == n => no trailing position to subtract
 
 a = [0, 2, 6, 3, 2]
 
@@ -438,39 +438,39 @@ pointGet(0) = 0
 pointGet(3) = 3
 ~~~
 
-Bước không ghi dấu −delta tại n là chủ ý: mảng chỉ có các vị trí 0..n−1, hiệu ứng ngoài cuối mảng không cần lưu.
+Skipping `−delta` at `n` is intentional: the array only has indices `0..n−1`, so effects past the end do not need storing.
 
-### Vì sao không thể bớt một đầu cập nhật?
+### Why can't you skip the second endpoint update?
 
-Nếu chỉ cộng `d[L]+=delta` mà quên trừ `d[R+1]`, các phần tử **sau R** cũng tăng. Đây là lỗi “range add bị lan tới cuối mảng” rất thường gặp.
+If you only do `d[L]+=delta` and omit subtracting `d[R+1]`, elements **past R** also increase. This is the classic "range add leaks to the end of the array" bug.
 
-## 10. Hai Fenwick: cộng đoạn và hỏi tổng đoạn
+## 10. Two Fenwick trees: range add and range sum
 
-Mô hình khó hơn:
+Harder model:
 
 ~~~text
 rangeAdd(L,R,delta)
 rangeSum(L,R)
 ~~~
 
-Cả hai thao tác đều tác động hoặc đọc **một đoạn**. BIT đơn trên a không cập nhật đoạn nhanh; BIT đơn trên d chỉ trả **pointGet** nhanh. Ta cần một phép biến đổi sâu hơn dùng **hai BIT**.
+Both operations affect or read **a range**. A single BIT over `a` cannot update a range fast; a single BIT over `d` only answers **`pointGet`** fast. We need a deeper transformation using **two BITs**.
 
-### Dẫn xuất từ sai phân
+### Derivation from differences
 
-Với d như phần trước:
+With `d` as before:
 
 ~~~text
 a[i] = SUM_{j=0..i} d[j]
 ~~~
 
-Gọi P(e) là tổng **e phần tử đầu** của a:
+Let `P(e)` be the sum of the **first `e` elements** of `a`:
 
 ~~~text
 P(e) = SUM_{i=0..e-1} a[i]
      = SUM_{i=0..e-1} SUM_{j=0..i} d[j]
 ~~~
 
-Đổi thứ tự tổng: mỗi d[j] với j<e xuất hiện trong a[j],...,a[e−1], tức **e−j lần**:
+Swap summation order: each `d[j]` with `j<e` appears in `a[j],...,a[e−1]`, i.e., **`e−j` times**:
 
 ~~~text
 P(e) = SUM_{j=0..e-1} (e-j)*d[j]
@@ -479,18 +479,18 @@ P(e) = SUM_{j=0..e-1} (e-j)*d[j]
        - SUM_{j=0..e-1} j*d[j]
 ~~~
 
-Ta xây:
+We construct:
 
 ~~~text
-B1: BIT luu d[j]
-B2: BIT luu j*d[j]    // j la chi so 0-based
+B1: BIT storing d[j]
+B2: BIT storing j*d[j]    // j is 0-based index
 
 prefixExclusive(e)
     = e * B1.prefixExclusive(e)
       - B2.prefixExclusive(e)
 ~~~
 
-Và từ đó:
+And therefore:
 
 ~~~text
 sumInclusive(L,R)
@@ -498,16 +498,16 @@ sumInclusive(L,R)
       - prefixExclusive(L)
 ~~~
 
-### Biến đổi rangeAdd vào hai BIT
+### Translating `rangeAdd` onto two BITs
 
-Một thao tác cộng delta trên a[L..R] thay đổi sai phân ở tối đa hai vị trí:
+Adding `delta` over `a[L..R]` changes differences at most at two positions:
 
 ~~~text
 d[L] += delta
-d[R+1] -= delta  (neu R+1<n)
+d[R+1] -= delta  (if R+1<n)
 ~~~
 
-Nên cập nhật:
+So update:
 
 ~~~text
 B1.add(L, +delta)
@@ -518,35 +518,35 @@ if R+1 < n:
     B2.add(R+1, -delta*(R+1))
 ~~~
 
-**Đây là công thức 0-based.** Nếu đọc tài liệu viết nội bộ 1-based, nhiều công thức sẽ dùng `(L−1)` hoặc `R` ở BIT thứ hai; các phiên bản đó có thể tương đương sau đổi hệ chỉ số, nhưng **không được trộn hai công thức**.
+**This is the 0-based formula.** In literature written internally 1-based, many formulas use `(L−1)` or `R` in the second BIT; those versions are equivalent after index conversion, but **never mix the two formulas**.
 
-### Độ phức tạp
+### Complexity
 
-- Cập nhật đoạn: tối đa bốn `BIT.add`, O(log n).
-- Tổng tiền tố: hai `BIT.prefix`, O(log n).
-- Tổng đoạn: hai tiền tố, O(log n).
-- Bộ nhớ: hai mảng BIT mỗi mảng n+1, vẫn **O(n)**.
+- Range update: at most four `BIT.add` calls, O(log n).
+- Prefix sum: two `BIT.prefix` calls, O(log n).
+- Range sum: two prefix sums, O(log n).
+- Memory: two BIT arrays of size `n+1` each, still **O(n)**.
 
-### Điều kiện số học
+### Arithmetic conditions
 
-B2 chứa các tích `j*d[j]`; P(e) chứa tích `e*prefix(B1)`. Tổng trung gian có thể lớn hơn từng phần tử và thậm chí lớn hơn đáp án cuối. Nếu ràng buộc đầu vào cho phép vượt 64-bit, phải xem xét **overflow trong tính toán trung gian**, không chỉ overflow của đáp án. Bài Java giả định mọi phép tính trung gian nằm trong `long`.
+`B2` stores products `j*d[j]`; `P(e)` computes `e*prefix(B1)`. Intermediate sums can exceed individual elements and even exceed the final answer. If input constraints can exceed 64 bits, analyze **overflow in intermediate computations**, not just in the final answer. The Java lesson assumes all intermediate calculations stay within `long`.
 
-## 11. Ví dụ số cho hai BIT
+## 11. Numerical example for two BITs
 
-Khởi tạo:
+Initialize:
 
 ~~~text
 a = [2, -1, 3, 0, 4]
 total = 8
 ~~~
 
-Cập nhật:
+Update:
 
 ~~~text
 rangeAdd(1,3,+5)
 ~~~
 
-Sau update:
+After update:
 
 ~~~text
 a = [2,4,8,5,4]
@@ -555,7 +555,7 @@ sumInclusive(0,4) = 23
 sumInclusive(1,3) = 17
 ~~~
 
-Kiểm qua công thức sai phân:
+Verify via the difference formula:
 
 ~~~text
 d = [2, 2, 4, -3, -1]
@@ -573,7 +573,7 @@ P(1) = 1*2 - 0 = 2
 sumInclusive(1,3) = P(4)-P(1) = 17
 ~~~
 
-Sau đó:
+Then:
 
 ~~~text
 rangeAdd(0,4,-2)
@@ -585,52 +585,52 @@ sumInclusive(0,2) = 8
 sumInclusive(3,4) = 5
 ~~~
 
-Một đoạn chạm ranh giới cuối `[0,n−1]` vẫn hợp lệ: chỉ cập nhật sai phân ở L vì R+1 ngoài mảng. Đoạn chỉ có một điểm `[i,i]` cũng hợp lệ và tương đương cộng một điểm.
+A range touching the trailing boundary `[0,n−1]` is still valid: only `L` is updated in the difference array because `R+1` is out of bounds. A single-point range `[i,i]` is also valid and equivalent to a point add.
 
-### Nếu chỉ cần range add/point get
+### If you only need range add / point get
 
-Không nên tự động dùng hai BIT khi bài chỉ hỏi pointGet. Một BIT sai phân ở phần 8 đơn giản hơn và tiết kiệm hằng số/bộ nhớ.
+Do not default to two BITs when the problem only asks `pointGet`. A single difference BIT from Section 8 is simpler and saves constant factors/memory.
 
-## 12. Tìm vị trí đầu tiên có tổng tiền tố đủ lớn
+## 12. Finding the first position with a sufficient prefix sum
 
-Một ứng dụng nâng cao của Fenwick: mảng a chứa **tần suất hoặc trọng số không âm**, và muốn tìm vị trí nhỏ nhất `i` thỏa:
+An advanced Fenwick application: array `a` holds **nonnegative frequencies or weights**, and we want the smallest index `i` such that:
 
 ~~~text
 a[0] + ... + a[i] >= target
 ~~~
 
-Đây là thao tác kiểu **order statistic / find kth** cho các tần suất, ví dụ tìm phần tử thứ k trong multiset được lưu theo chỉ số đã nén.
+This is an **order statistic / find k-th** operation over frequencies, such as finding the k-th element in a multiset stored at compressed indices.
 
-### Điều kiện tiên quyết
+### Precondition
 
-Tất cả giá trị đóng góp phải **không âm** để tổng tiền tố không giảm. Nếu có giá trị âm, tổng tiền tố có thể tăng rồi giảm, thuật toán đi theo khối kiểu binary lifting không còn bảo đảm tìm vị trí đầu tiên thỏa ngưỡng.
+All contributing values must be **nonnegative** so that prefix sums are nondecreasing. If negative values exist, prefix sums can rise and fall, and binary lifting over BIT blocks is no longer guaranteed to find the first position meeting the threshold.
 
-Giả sử:
+Suppose:
 
 ~~~text
 freq = [0,2,0,3,1]
 prefix inclusive = [0,2,2,5,6]
 ~~~
 
-Kết quả:
+Results:
 
-| target | Chỉ số 0-based đầu tiên với prefix ≥ target |
+| target | First 0-based index with prefix ≥ target |
 | ---: | ---: |
 | 1 | 1 |
 | 2 | 1 |
 | 3 | 3 |
 | 5 | 3 |
 | 6 | 4 |
-| 7 | Không tồn tại |
+| 7 | Does not exist |
 
-Mã demo trả `−1` nếu `target > tổng tần suất` và từ chối `target≤0`. Điều kiện target dương giúp định nghĩa rõ thứ tự phần tử thứ k.
+The demo code returns `−1` if `target > total frequency` and rejects `target≤0`. Requiring positive `target` makes the k-th element rank well-defined.
 
-### Binary lifting trên các khối BIT
+### Binary lifting on BIT blocks
 
-Duy trì một prefix đã chắc chắn có tổng **nhỏ hơn target**. Thử nhảy các lũy thừa hai từ lớn xuống nhỏ; nếu nối thêm khối mới mà tổng vẫn nhỏ hơn target, chấp nhận bước nhảy và trừ tổng khối khỏi ngưỡng còn lại.
+Maintain a prefix whose sum is guaranteed **strictly less than `target`**. Try powers of two from largest to smallest; if appending the next block still keeps the sum strictly below `target`, accept the jump and subtract that block's sum from the remaining threshold.
 
 ~~~text
-position = 0    // so luong phan tu da bo qua
+position = 0    // number of elements skipped so far
 remaining = target
 
 for jump = highest power of two <= n; jump > 0; jump /= 2:
@@ -640,78 +640,78 @@ for jump = highest power of two <= n; jump > 0; jump /= 2:
         position = next
         remaining -= bit[next]
 
-return position   // chi so 0-based
+return position   // 0-based index
 ~~~
 
-Trước đó phải kiểm `target<=total`; nếu vượt, trả −1.
+Beforehand check `target<=total`; if exceeded, return `−1`.
 
-Thuật toán không gọi `prefixExclusive` O(log n) ở mỗi bước tìm kiếm, mà tận dụng trực tiếp các tổng khối `bit[next]`, nên tìm được trong **O(log n)**, sau khi đã biết tổng hiện tại của cây.
+The algorithm avoids calling O(log n) `prefixExclusive` at every search step by using `bit[next]` block sums directly, finishing in **O(log n)** once the tree's total is known.
 
-### Khác với binary search trên prefix
+### Difference from binary search on prefix
 
-Một cách khác là binary search chỉ số và gọi `prefixExclusive(mid)`, mất O(log² n). Binary lifting Fenwick có thể đạt O(log n). Cả hai vẫn đòi tổng tiền tố đơn điệu.
+An alternative is binary searching the index and calling `prefixExclusive(mid)`, costing O(log² n). Fenwick binary lifting achieves O(log n). Both still require monotone prefix sums.
 
-## 13. Khi phép biến đổi áp dụng được và khi không
+## 13. When the transformation applies and when it doesn't
 
-Fenwick cho tổng dựa trên các tính chất của phép cộng:
+Fenwick for sums relies on properties of addition:
 
-- Kết hợp: `(a+b)+c=a+(b+c)`.
-- Phần tử đơn vị 0.
-- Có phép nghịch đảo của cộng: để lấy tổng đoạn từ hai tổng tiền tố, ta **trừ** được.
-- Khi update, có thể lan truyền lượng thay đổi delta vào các khối liên quan.
+- Associativity: `(a+b)+c=a+(b+c)`.
+- Identity element 0.
+- Inverse of addition: to extract a range sum from two prefix sums, we **subtract**.
+- On updates, we can propagate `delta` into affected blocks.
 
-Với phép **XOR**, các ý tưởng tổng tiền tố và nghịch đảo cũng có biến thể tương tự vì XOR tự nghịch đảo. Nhưng công thức **hai BIT cho range add/range sum** trong bài được dẫn xuất cho **phép cộng số học** và trọng số chỉ số; không được tự thay `+` bằng XOR trong mọi công thức.
+For **XOR**, prefix sums and inversion have an analogous variant because XOR is self-inverse. However, the **two-BIT range add / range sum** formula here was derived for **arithmetic addition** and index weights; never blindly replace `+` with XOR across all formulas.
 
-### Vì sao range minimum khác range sum?
+### Why is range minimum different from range sum?
 
-Nếu chỉ lưu min của các prefix, bạn không thể lấy min(L,R) bằng cách trừ hai min prefix. Với phép min, không tồn tại nghịch đảo tương ứng cho kiểu truy vấn này.
+If you only store prefix minimums, you cannot get `min(L,R)` by subtracting two prefix minimums. Minimum lacks the corresponding inverse for this query pattern.
 
-Có những biến thể BIT đặc biệt hỗ trợ các loại min/monotone update, nhưng chúng có điều kiện riêng; một BIT tổng cơ bản **không cho range min với point assignment tùy ý**.
+Specialized BIT variants support certain monotone/prefix min queries under specific constraints; a basic sum BIT **does not support range min with arbitrary point assignments**.
 
-### Khi nên dùng Segment Tree
+### When to use a Segment Tree
 
-Segment Tree thích hợp hơn nếu bài yêu cầu:
+A Segment Tree is better when the problem requires:
 
-- Range min/max với point set.
+- Range min/max with point set.
 - Range assign + range sum.
 - Range add + range min/max.
-- Các truy vấn gộp phức tạp cần lưu nhiều thông tin.
-- Lazy propagation với các loại update không biến đổi thành hai phép add trên sai phân một cách đơn giản.
+- Complex aggregate queries storing richer metadata.
+- Lazy propagation for updates that do not reduce cleanly to two difference additions.
 
-**Không nên** ưu tiên BIT chỉ vì code ngắn nếu trạng thái cần duy trì không phù hợp.
+**Do not** favor a BIT purely for shorter code if the state it maintains does not fit the operations.
 
-## 14. Chọn cấu trúc theo bảng thao tác
+## 14. Choosing a structure by operation table
 
-| Dữ liệu và thao tác | Cấu trúc tự nhiên | Chi phí chính |
+| Data and operations | Natural structure | Main cost |
 | --- | --- | --- |
-| Mảng tĩnh, chỉ hỏi tổng đoạn | Prefix sum | Build O(n), query O(1) |
-| Point add + prefix sum | Một BIT | Mỗi thao tác O(log n) |
-| Point set + range sum | BIT + mảng hiện hành | Update/query O(log n) |
-| Range add + point get | BIT trên sai phân | Update/query O(log n) |
-| Range add + range sum | Hai BIT | Update/query O(log n) |
-| Point add + range min | Segment Tree phù hợp hơn | O(log n) |
-| Range assign + range sum | Segment Tree lazy | O(log n) thường gặp |
-| Static range minimum | Sparse Table cho RMQ | Tiền xử lý, query O(1) với min |
-| Thêm/bớt tần suất theo khóa nén, hỏi phần tử thứ k | BIT tần suất | Update và find kth O(log n) |
-| Truy vấn theo tọa độ lớn nhưng số vị trí ít | Coordinate compression + BIT | Nén rồi dùng BIT |
-| Đếm phần tử theo ngưỡng, batch biết trước | Sort offline + BIT | Phụ thuộc số sự kiện/query |
+| Static array, range sum queries only | Prefix sum | Build O(n), query O(1) |
+| Point add + prefix sum | Single BIT | Each op O(log n) |
+| Point set + range sum | BIT + current value array | Update/query O(log n) |
+| Range add + point get | BIT over differences | Update/query O(log n) |
+| Range add + range sum | Two BITs | Update/query O(log n) |
+| Point add + range min | Segment Tree is better | O(log n) |
+| Range assign + range sum | Lazy Segment Tree | Typically O(log n) |
+| Static range minimum | Sparse Table for RMQ | Preprocessing, O(1) min query |
+| Add/remove frequencies by compressed key, find k-th | Frequency BIT | Update and find k-th O(log n) |
+| Queries over huge coordinates with few positions | Coordinate compression + BIT | Compress then BIT |
+| Threshold counting, full batch known | Offline sort + BIT | Depends on event/query count |
 
-Không phải công cụ nào có O(log n) cũng giống nhau. So cả **hợp đồng thao tác**, độ phức tạp bộ nhớ, khả năng online, kích thước code, cách xử lý dữ liệu âm và nhu cầu khôi phục trạng thái.
+Not every O(log n) tool is identical. Compare **operation contracts**, memory complexity, online capability, code footprint, handling of negative values, and state reconstruction needs.
 
-## 15. Java 17: các biến thể BIT trong một chương trình độc lập
+## 15. Java 17: BIT variants in one standalone program
 
-Chương trình `FenwickTransformDemo.java` bao gồm:
+`FenwickTransformDemo.java` includes:
 
-1. `Fenwick`: point add, prefixExclusive, rangeInclusive, build tuyến tính, lowerBound trên tần suất không âm.
-2. `PointSetRangeSum`: giữ bản sao mảng và hỗ trợ point SET, point ADD, range SUM.
-3. `RangeAddPointGet`: một BIT trên sai phân, cộng đoạn và hỏi điểm.
-4. `RangeAddRangeSum`: hai BIT, cộng đoạn và lấy tổng đoạn.
-5. Một demo có giá trị âm, đoạn chạm hai đầu, SET/ADD, find kth và các trường hợp invalid.
-6. Bộ test vét cạn độc lập trên mảng nhỏ và tần suất, không cần thư viện bên ngoài Java 17.
+1. `Fenwick`: point add, `prefixExclusive`, `rangeInclusive`, linear build, `lowerBound` on nonnegative frequencies.
+2. `PointSetRangeSum`: keeps an array copy and supports point SET, point ADD, and range SUM.
+3. `RangeAddPointGet`: one BIT over differences, range add and point get.
+4. `RangeAddRangeSum`: two BITs, range add and range sum.
+5. A demo with negative values, boundary-touching ranges, SET/ADD, find k-th, and invalid input checks.
+6. An independent exhaustive test suite on small arrays and frequencies, requiring no libraries outside Java 17.
 
-**Quy ước thống nhất**: tất cả chỉ số API 0-based; `prefixExclusive(end)` không lấy phần tử tại `end`; các đoạn `[left,right]` là đoạn đóng. Giá trị và tổng dùng `long` trong những miền không gây overflow ở kết quả **và phép tính trung gian**.
+**Unified conventions**: all API indices are 0-based; `prefixExclusive(end)` excludes `end`; `[left,right]` ranges are closed. Values and sums use `long` within ranges that do not overflow either results **or intermediate arithmetic**.
 
-Lưu toàn bộ thành **`FenwickTransformDemo.java`**:
+Save the complete program as **`FenwickTransformDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -1253,14 +1253,14 @@ public class FenwickTransformDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and run
 
 ~~~bash
 javac FenwickTransformDemo.java
 java FenwickTransformDemo
 ~~~
 
-**Stdout được tính xác định từ các ví dụ và các vòng test exhaustive:**
+**Deterministic stdout from the examples and exhaustive loops:**
 
 ~~~text
 initial prefix 5 = 8
@@ -1289,22 +1289,22 @@ exhaustive rank checks = 7108
 all checks passed = true
 ~~~
 
-### Hợp đồng của mã demo
+### Demo code contract
 
-- Đây là chương trình **độc lập**, không phải các đoạn mã thiếu lớp.
-- Mọi input dùng cho test nằm trong miền số nhỏ, đủ để các phép tính long không overflow.
-- Những phương pháp private được gọi ngay từ `main` để xác nhận cơ chế, không cần thư viện test.
-- Việc dùng `long[]` không có nghĩa các tích `index*delta` hay tổng nhóm không thể tràn; người dùng phải áp dụng ràng buộc dữ liệu phù hợp.
-- Nếu một thao tác invalid, chương trình ném exception trước khi thay đổi các BIT của thao tác đó; các phép tính overflow ngoài hợp đồng thì không có cơ chế rollback transaction.
-- `lowerBound` chỉ đúng khi tần suất không âm; code không kiểm tính không âm tại mỗi lời gọi vì đó là **tiền điều kiện thuật toán**.
+- This is a **standalone** program, not incomplete code snippets.
+- All test inputs lie in small numeric ranges so `long` computations do not overflow.
+- Private helper checks are invoked directly from `main` to verify behavior without an external test library.
+- Using `long[]` does not mean products `index*delta` or block sums can never overflow; users must enforce appropriate data bounds.
+- When an operation is invalid, the program throws an exception before mutating BITs for that operation; out-of-contract arithmetic overflow has no transaction rollback mechanism.
+- `lowerBound` is only valid when frequencies are nonnegative; the code does not verify nonnegativity on every call because that is an **algorithmic precondition**.
 
-## 16. Kiểm thử exhaustive bằng oracle khác ý tưởng
+## 16. Exhaustive testing with an independent-idea oracle
 
-Một test đáng tin không chỉ chạy một ví dụ rồi nhìn tổng. Bài này xây **oracle** bằng phép cộng vòng lặp trực tiếp trên mảng thường, không dùng logic Fenwick để tính kết quả mong muốn.
+A trustworthy test does not just run one example and eyeball a total. Here we build an **oracle** using direct loop summation on a plain array, without using Fenwick logic to compute expected results.
 
-### Bộ mảng tổng và cập nhật
+### Sum and update test suite
 
-Sinh mọi mảng độ dài n=0..5, mỗi phần tử lấy trong {−1,0,1}:
+Generate every array of length `n=0..5`, each element drawn from `{−1,0,1}`:
 
 ~~~text
 3^0 + 3^1 + 3^2 + 3^3 + 3^4 + 3^5
@@ -1312,99 +1312,99 @@ Sinh mọi mảng độ dài n=0..5, mỗi phần tử lấy trong {−1,0,1}:
 = 364 arrays
 ~~~
 
-Mỗi mảng độ dài n có:
+Each array of length n has:
 
 ~~~text
 n*(n+1)/2
 ~~~
 
-đoạn đóng không rỗng.
+nonempty closed ranges.
 
-Các nhóm kiểm:
+Test groups:
 
-1. **Build tuyến tính** so với build add từng điểm trên mọi prefix.
-2. **Point SET** tuần tự từng vị trí về 2, sau mỗi SET kiểm mọi tổng đoạn bằng phép cộng trực tiếp.
-3. **Range add/point get:** với mọi [L,R] hợp lệ của mảng ban đầu, tạo cấu trúc riêng, cộng +2 trên đoạn, rồi so từng pointGet với mảng sửa bằng vòng lặp.
-4. **Range add/range sum:** tương tự, với mỗi cập nhật đoạn, kiểm tổng của **mọi** đoạn hỏi sau cập nhật bằng phép cộng trực tiếp.
+1. **Linear build** vs. point-add build on every prefix.
+2. **Point SET** sequentially setting each position to 2; after each SET, verify all range sums via direct summation.
+3. **Range add/point get:** for every valid `[L,R]` on the initial array, create a fresh structure, add `+2` over the range, and compare every `pointGet` against a loop-updated array.
+4. **Range add/range sum:** similarly, after each range update, check the sum of **every** query range via direct summation.
 
-Số lượng được đếm độc lập:
+Independently counted totals:
 
-| Chỉ tiêu | Số lần |
+| Metric | Count |
 | --- | ---: |
-| Mảng giá trị n≤5 | 364 |
-| Đoạn gốc [L,R] | 4.647 |
-| Tổng đoạn online trước và sau từng SET | 26.655 |
-| Trường hợp cập nhật một đoạn | 4.647 |
-| Giá trị một điểm sau cập nhật đoạn | 22.008 |
-| Tổng đoạn hai BIT sau cập nhật đoạn | 63.831 |
+| Value arrays `n≤5` | 364 |
+| Original ranges `[L,R]` | 4,647 |
+| Online range sums before & after each SET | 26,655 |
+| Single-range update cases | 4,647 |
+| Point values after range updates | 22,008 |
+| Dual-BIT range sums after range updates | 63,831 |
 
-Dù mảng ngắn, số trường hợp đủ đa dạng để phát hiện lỗi off-by-one, cập nhật nhầm đầu phải, dùng sai d thay vì a hoặc tính sai hệ số của BIT thứ hai.
+Even though arrays are short, the cases are diverse enough to catch off-by-one bugs, wrong right-endpoint updates, mixing up `d` vs. `a`, or wrong multipliers on the second BIT.
 
-### Bộ lowerBound tần suất
+### Frequency `lowerBound` suite
 
-Sinh mọi mảng độ dài 0..6, mỗi tần suất thuộc {0,1,2}:
+Generate every array of length `0..6`, each frequency in `{0,1,2}`:
 
 ~~~text
 1+3+9+27+81+243+729
 = 1093 frequency arrays
 ~~~
 
-Với mỗi mảng, kiểm mọi target từ 1 đến `total+1`, so `Fenwick.lowerBound` với một vòng duyệt prefix từ trái qua phải.
+For each array, test every `target` from 1 to `total+1`, comparing `Fenwick.lowerBound` against a left-to-right prefix scan loop.
 
-Tổng số phép đối chứng:
+Total comparisons:
 
 ~~~text
 7108 lowerBound comparisons
 ~~~
 
-Nhờ có nhiều giá trị 0, test bao gồm các đoạn tổng tiền tố bằng nhau, là nơi binary lifting dễ mắc lỗi dùng `<=` thay vì `<`.
+Because many frequencies are 0, tests include flat prefix-sum segments, where binary lifting easily trips over `<=` vs. `<`.
 
-### Không nhầm exhaustive với một chứng minh tổng quát
+### Do not confuse exhaustive testing with a general proof
 
-Bộ test liệt kê toàn bộ dữ liệu có miền giá trị và độ dài nhỏ cụ thể; nó **không thể tự chứng minh** đúng trên mọi n hoặc không có overflow cho mọi giá trị long. Chứng minh tổng quát phải dựa trên các bất biến khối BIT và các phép biến đổi sai phân đã trình bày.
+Exhaustive testing enumerates all inputs of specific small domains and lengths; it **cannot by itself prove** correctness for all n or overflow-freedom for all `long` values. A general proof must rest on BIT block invariants and difference-array derivations.
 
-## 17. Độ phức tạp và yếu tố triển khai
+## 17. Complexity and implementation considerations
 
-Với n phần tử, m thao tác point update/query và q thao tác range update/query:
+For n elements, m point updates/queries, and q range updates/queries:
 
-| Thành phần | Thời gian | Bộ nhớ |
+| Component | Time | Memory |
 | --- | ---: | ---: |
-| Fenwick rỗng | O(n) để cấp phát và zero-initialize | O(n) |
-| Build từ n lần point add | O(n log n) | O(n) |
-| Build tuyến tính | O(n) | O(n) |
-| Point add | O(log n) | O(1) phụ |
-| Prefix sum | O(log n) | O(1) phụ |
-| Range sum từ hai prefix | O(log n) | O(1) phụ |
-| Range add + point get với một BIT sai phân | O(log n)/thao tác | O(n) |
-| Range add + range sum với hai BIT | O(log n)/thao tác | O(n) |
-| LowerBound bằng binary lifting | O(log n) | O(1) phụ |
-| q query tổng trên mảng tĩnh bằng prefix | O(n+q) tổng | O(n) |
+| Empty Fenwick | O(n) to allocate and zero-initialize | O(n) |
+| Build via n point adds | O(n log n) | O(n) |
+| Linear build | O(n) | O(n) |
+| Point add | O(log n) | O(1) auxiliary |
+| Prefix sum | O(log n) | O(1) auxiliary |
+| Range sum from two prefixes | O(log n) | O(1) auxiliary |
+| Range add + point get with one diff BIT | O(log n)/op | O(n) |
+| Range add + range sum with two BITs | O(log n)/op | O(n) |
+| LowerBound via binary lifting | O(log n) | O(1) auxiliary |
+| q sum queries on static array via prefix | O(n+q) total | O(n) |
 
-### Bộ nhớ ẩn
+### Hidden memory
 
-Phiên bản `PointSetRangeSum` giữ thêm bản sao mảng để hỗ trợ SET. `RangeAddPointGet` giữ BIT sai phân, không giữ bản sao mảng gốc. `RangeAddRangeSum` giữ hai BIT.
+`PointSetRangeSum` keeps an extra copy of the array to support `SET`. `RangeAddPointGet` keeps the difference BIT without keeping a copy of the original array. `RangeAddRangeSum` keeps two BITs.
 
-Cả ba đều O(n), nhưng **hằng số bộ nhớ khác nhau**. Nếu n cực lớn, lựa chọn cấu trúc và kiểu số (`int` hay `long`) có thể ảnh hưởng đáng kể đến RAM.
+All three are O(n), but **their memory constants differ**. For huge n, choosing the structure and numeric type (`int` vs. `long`) can significantly affect RAM usage.
 
-### Khi n=0
+### When `n=0`
 
-Build vẫn hợp lệ và tổng tiền tố 0 bằng 0. Nhưng không thể `add(0,...)`, `pointGet(0)` hoặc hỏi đoạn `[0,0]`. Việc xử lý n=0 rõ ràng tránh vòng lặp bất thường và truy cập ra ngoài mảng.
+Building is still valid and prefix sum 0 equals 0. However, you cannot call `add(0,...)`, `pointGet(0)`, or query `[0,0]`. Handling `n=0` explicitly avoids anomalous loops and out-of-bounds accesses.
 
-### Khi n quá lớn hoặc giá trị quá rộng
+### When `n` is too large or values are too wide
 
-Mảng Java có giới hạn chỉ số và bộ nhớ; việc cấp phát `long[n+1]` có thể vượt RAM hoặc gây overflow biểu thức n+1 ở miền biên rất lớn. Trong các bài thuật toán tiêu chuẩn, n phải được giới hạn phù hợp với khả năng cấp phát; giải pháp sparse/coordinate compression có thể phù hợp khi miền tọa độ lớn nhưng số điểm cần lưu ít.
+Java arrays have index and memory limits; allocating `long[n+1]` can exceed RAM or overflow `n+1` at extreme bounds. In standard algorithmic problems, n must be bounded to fit allocation limits; sparse/coordinate-compression approaches may suit large coordinate domains with few stored points.
 
-`long` cho tổng là lựa chọn phổ biến, nhưng **không thay thế kiểm tra overflow** nếu nghiệp vụ có đầu vào 64-bit cực trị. Khi cần, dùng `Math.addExact`, `Math.multiplyExact` cho các phép tính nguyên có điều kiện, hoặc `BigInteger` nếu miền số đòi hỏi.
+`long` for sums is a common choice, yet **does not replace overflow checks** if domain inputs have extreme 64-bit values. Where needed, use `Math.addExact`, `Math.multiplyExact` for checked integer math, or `BigInteger` if the numeric range demands it.
 
-## 18. Fenwick trong truy vấn ngoại tuyến và nén tọa độ
+## 18. Fenwick in offline queries and coordinate compression
 
-Fenwick là **cấu trúc dữ liệu online**, nghĩa là khi đã biết hệ chỉ số, nó có thể nhận update/query theo thứ tự thực tế. Nhưng nó cũng là **công cụ bên trong** rất nhiều thuật toán offline.
+Fenwick is an **online data structure**, meaning once the index system is known, it handles updates/queries in real-time order. Yet it is also an **internal workhorse** inside many offline algorithms.
 
-### Ví dụ đếm nghịch thế
+### Inversion counting example
 
-Với mảng a, một cặp (i,j) là nghịch thế nếu i<j nhưng a[i]>a[j]. Quét từ trái sang phải, giữ số lần xuất hiện những giá trị đã thấy bằng BIT tần suất.
+Given array `a`, a pair `(i,j)` is an inversion if `i<j` and `a[i]>a[j]`. Sweep left to right, tracking counts of seen values in a frequency BIT.
 
-Tại a[i]:
+At `a[i]`:
 
 ~~~text
 number of previous values > a[i]
@@ -1412,145 +1412,145 @@ number of previous values > a[i]
       - count(previous values <= a[i])
 ~~~
 
-Vì giá trị có thể âm/lớn, trước đó nén tọa độ:
+Since values may be negative or huge, coordinate-compress first:
 
-1. Lấy các giá trị phân biệt và sort.
-2. Gán mỗi giá trị một rank 0..d−1.
-3. Dùng BIT trên d rank để lưu tần suất.
-4. Khi xử lý a[i], hỏi số giá trị nhỏ hơn/bằng hoặc lớn hơn theo rank, rồi `add(rank,1)`.
+1. Extract distinct values and sort them.
+2. Assign each value a rank `0..d−1`.
+3. Use a BIT over the `d` ranks to store frequencies.
+4. When processing `a[i]`, query how many values are `<=` or `>` by rank, then `add(rank,1)`.
 
-Tổng thời gian O(n log n), bộ nhớ O(n). Nếu dữ liệu đã nằm trong miền chỉ số nhỏ, có thể bỏ bước nén.
+Total time O(n log n), memory O(n). If input values already lie in a small index range, skip compression.
 
-### Ví dụ đếm distinct trên đoạn offline
+### Offline range distinct count example
 
-Nếu đã biết trước các query `[L,R]`, có thể sort query theo R rồi quét mảng. Duy trì đánh dấu 1 ở **lần xuất hiện cuối cùng** của mỗi giá trị, xóa dấu ở lần trước, rồi dùng BIT trả tổng các dấu trên `[L,R]`.
+If `[L,R]` queries are known up front, sort queries by R and sweep the array. Maintain a mark of 1 at the **last occurrence** of each value, unmarking the previous occurrence, and use a BIT to sum marks on `[L,R]`.
 
-Đây là một kỹ thuật **sắp xếp lại thứ tự xử lý query** để tận dụng update điểm + tổng đoạn. BIT bản thân không biết các query sẽ đến theo R; chính thuật toán offline tạo thứ tự phù hợp.
+This is a technique of **reordering query processing** to leverage point updates + range sums. The BIT itself has no idea queries arrive sorted by R; the offline algorithm creates that ordering.
 
-### Phân biệt hai bước thiết kế
+### Distinguishing two design steps
 
-- **Phép biến đổi dữ liệu/truy vấn:** biến bài toán gốc về các update và prefix/range sum.
-- **Cấu trúc Fenwick:** thực hiện nhanh các phép update và prefix sum sau biến đổi.
+- **Data/query transformation:** reduces the original problem to updates and prefix/range sums.
+- **Fenwick structure:** executes those transformed updates and prefix sums quickly.
 
-Nếu phép biến đổi không đúng, BIT cài hoàn hảo vẫn trả đáp án sai cho bài gốc.
+If the transformation is wrong, a flawlessly implemented BIT still gives wrong answers for the original problem.
 
-## 19. Lỗi phổ biến và các giới hạn
+## 19. Common mistakes and limitations
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng BIT i=0 trong vòng cập nhật 1-based | Vòng lặp không tiến | Dùng index+1 |
-| Nhầm `[L,R]` với `[L,R)` | Sai một phần tử | Dùng prefix(R+1)−prefix(L) |
-| Xây BIT từ sai phân nhưng hỏi như BIT trên a | Đáp án không phải tổng a | Định nghĩa lại trạng thái |
-| Range add chỉ cập nhật d[L] | Tăng cả phần sau R | Trừ d[R+1] nếu hợp lệ |
-| Cập nhật d[n] khi R=n−1 | Vượt mảng | Bỏ cập nhật ngoài miền |
-| Point SET bị viết thành ADD(newValue) | Cộng sai delta | Dùng newValue−oldValue |
-| Build tuyến tính đảo thứ tự duyệt | Chưa gom đủ khối trước khi lan lên cha | Duyệt i tăng |
-| Hai BIT trộn công thức 0/1-based | Sai hệ số | Dẫn xuất từ d[j] và j·d[j] |
-| Bỏ hệ số j trong B2 | Tổng đoạn sai | B2 lưu j*d[j] |
-| Hỏi prefix(e) khi e<0 hoặc e>n | Ngoài miền | Validate |
-| Dùng lowerBound khi có tần suất âm | Prefix không đơn điệu | Yêu cầu mọi frequency≥0 |
-| `lowerBound` dùng `<=` sai tại target bằng prefix | Bỏ qua vị trí đầu tiên | Giữ điều kiện `< target` |
-| Tưởng một BIT tổng hỗ trợ min/max tùy ý | Thiếu phép nghịch đảo | Chọn Segment Tree |
-| Dùng int cho tổng lớn | Overflow | Dùng long và ràng buộc |
-| Tích index*delta vượt long | Overflow ở B2 | Kiểm miền hoặc kiểu lớn |
-| Test mã bằng mã tự tính cùng trạng thái | Có thể cùng sai | Oracle brute bằng mảng thường |
-| Sort mảng gốc để nén tọa độ | Thay đổi thứ tự của các query đoạn | Nén trên bản sao/phép ánh xạ |
-| Dùng 2 BIT khi chỉ cần range add/point get | Phức tạp thừa | Một BIT sai phân đủ |
-| Không xét giá trị bằng nhau trong tìm rank | Sai thứ tự xuất hiện | Nén đồng nhất giá trị |
-| Cập nhật và hỏi nhầm snapshot thời gian | Kết quả cũ/mới lẫn lộn | Giữ đúng thứ tự thao tác |
-| Claim O(1) mọi thao tác Fenwick | Sai chi phí | O(log n), ngoại trừ build đặc biệt O(n) |
-| Tưởng biết trước mọi query là điều kiện bắt buộc của BIT | Nhầm thuật toán và cấu trúc | BIT hỗ trợ online |
-| Dùng dữ liệu cực lớn mà không kiểm RAM | OutOfMemoryError | Chọn nén/sparse/thiết kế khác |
+| Using BIT `i=0` in a 1-based update loop | Loop stalls | Use `index+1` |
+| Confusing `[L,R]` with `[L,R)` | Off-by-one element | Use `prefix(R+1)−prefix(L)` |
+| Building BIT from differences yet querying like BIT over `a` | Answer is not sum of `a` | Redefine stored state |
+| Range add updating only `d[L]` | Increases everything after R too | Subtract `d[R+1]` if in bounds |
+| Updating `d[n]` when `R=n−1` | Out-of-bounds access | Skip out-of-range update |
+| Writing point SET as `ADD(newValue)` | Adds wrong delta | Use `newValue−oldValue` |
+| Reversing loop order in linear build | Parent propagates before collecting all children | Iterate increasing i |
+| Mixing 0/1-based dual-BIT formulas | Wrong multipliers | Derive from `d[j]` and `j·d[j]` |
+| Dropping factor `j` in B2 | Wrong range sums | B2 stores `j*d[j]` |
+| Querying `prefix(e)` with `e<0` or `e>n` | Out of bounds | Validate |
+| Using `lowerBound` with negative frequencies | Prefix not monotone | Require all `frequency≥0` |
+| `lowerBound` using `<=` fails when target equals prefix | Skips first valid index | Keep `< target` condition |
+| Assuming one sum BIT supports arbitrary min/max | Missing inverse | Choose Segment Tree |
+| Using `int` for large sums | Overflow | Use `long` and bounds |
+| Product `index*delta` overflowing `long` | Overflow in B2 | Check bounds or use wider type |
+| Testing code against code computing the same state | Shared bugs slip through | Brute-force oracle on plain array |
+| Sorting original array for coordinate compression | Scrambles positional range queries | Compress on a copy / mapping |
+| Using 2 BITs when only range add / point get is needed | Unnecessary complexity | One difference BIT suffices |
+| Ignoring duplicate values in rank assignment | Wrong occurrence order | Map equal values identically |
+| Mixing up update and query snapshot times | Stale/future results mixed | Preserve operation order |
+| Claiming O(1) for all Fenwick ops | Wrong complexity | O(log n), except O(n) linear build |
+| Assuming all queries must be known up front for BIT | Confusing algorithm and structure | BIT works online |
+| Using huge data without checking RAM | `OutOfMemoryError` | Use compression/sparse/other design |
 
-### Kiểm tra thường xuyên bằng bất biến
+### Regular invariant checks
 
-Khi debug một update, có thể tính lại một vài prefix bằng vòng lặp mảng gốc. Khi debug hai BIT, kiểm:
+When debugging an update, recompute a few prefixes via a loop over the original array. When debugging two BITs, check:
 
 ~~~text
 P(e) = e*sum(B1,0..e-1) - sum(B2,0..e-1)
 ~~~
 
-với e=0,1,n và các điểm biên update. Với n nhỏ, duyệt mọi `[L,R]` sau **mỗi** update sẽ phát hiện rất nhiều lỗi chuyển đổi.
+at `e=0,1,n` and update boundary points. For small n, scanning every `[L,R]` after **every** update catches most transformation bugs.
 
-## 20. Bài tập thực hành và tổng kết
+## 20. Practice exercises and summary
 
-### Bài tập
+### Exercises
 
-1. Giải thích vì sao prefix sum tĩnh không phù hợp khi có nhiều point update.
-2. Tính lowbit(i) cho i từ 1 đến 16.
-3. Vẽ phạm vi mỗi `bit[i]` của Fenwick khi n=8.
-4. Chứng minh `bit[i]` lưu tổng đoạn `[i−lowbit(i)+1,i]` trong hệ 1-based.
-5. Viết vòng `add(index,delta)` với API 0-based.
-6. Giải thích tại sao raw 1-based update với i=0 có thể lặp vô hạn.
-7. Viết `prefixExclusive(end)` và mô phỏng các bước trừ lowbit.
-8. Tính các bit trên mảng `[2,-1,3,0,4]`.
-9. Tính `prefixExclusive(5)` và `sumInclusive(1,3)`.
-10. Mô phỏng SET(2,7) bằng delta=4.
-11. Phân biệt point ADD và point SET.
-12. Chứng minh việc build bằng n lần add có O(n log n).
-13. Cài build Fenwick tuyến tính O(n) và đối chiếu mọi prefix.
-14. Nêu bất biến lan truyền `bit[i]` lên `parent`.
-15. Tạo mảng sai phân d cho `[2,-1,3,0,4]`.
-16. Chứng minh `a[i]=prefixInclusive(d,i)`.
-17. Thực hiện `rangeAdd(1,3,+5)` bằng hai điểm trên d.
-18. Giải thích tại sao R+1=n không được ghi vào BIT.
-19. Cài range add/point get bằng một BIT trên d.
-20. Tìm phản ví dụ cho việc chỉ cập nhật d[L] mà không trừ d[R+1].
-21. Dẫn xuất tổng P(e) bằng cách đổi thứ tự hai dấu tổng.
-22. Chứng minh `P(e)=e*prefix(B1,e)-prefix(B2,e)` với B2 lưu j*d[j].
-23. Cài range add/range sum với hai BIT cho chỉ số 0-based.
-24. Giải thích hệ số L và R+1 trong các cập nhật B2.
-25. Tính bằng tay tổng sau hai update `[1,3]+5`, `[0,4]−2`.
-26. So một BIT sai phân và hai BIT về chức năng/bộ nhớ.
-27. Trình bày tiền điều kiện không âm của Fenwick lowerBound.
-28. Tìm chỉ số rank 1,2,3,5,6 của `[0,2,0,3,1]`.
-29. Giải thích vì sao rank 7 không tồn tại.
-30. Cài lowerBound bằng binary lifting trong O(log n).
-31. So lowerBound Fenwick với binary search + prefix O(log² n).
-32. Tạo phản ví dụ khi có giá trị âm làm prefix không đơn điệu.
-33. Giải thích vì sao min prefix không cho range min bằng phép trừ.
-34. Chọn cấu trúc cho range assign + range sum.
-35. Mở rộng API mảng rỗng với chỉ prefixExclusive(0).
-36. Thiết kế kiểm thử cho đoạn một phần tử và hai đầu mảng.
-37. Duyệt mọi mảng độ dài 0..5 với giá trị −1,0,1.
-38. Kiểm point SET và mọi tổng đoạn bằng oracle cộng trực tiếp.
-39. Với mỗi đoạn của mảng nhỏ, cộng +2 rồi kiểm range-add point-get.
-40. Với cùng input, kiểm mọi range sum qua hai BIT sau update.
-41. Giải thích ý nghĩa các con số 364, 4.647, 26.655, 22.008, 63.831.
-42. Duyệt tần suất không âm dài 0..6, kiểm 7.108 truy vấn lowerBound.
-43. Nêu một bài đếm nghịch thế dùng nén tọa độ và BIT tần suất.
-44. Nêu một bài distinct đoạn offline dùng lần xuất hiện cuối và BIT.
-45. Khi update xảy ra xen giữa query, trình bày yêu cầu giữ đúng thời gian.
-46. Thiết kế API trả exception cho chỉ số và đoạn không hợp lệ.
-47. Chọn kiểu số/kiểm tràn cho `delta*index` trong hai BIT.
-48. So Fenwick, prefix tĩnh, Segment Tree và Mo theo workload cụ thể.
-49. Chứng minh tính đúng của point add/prefix bằng các khối không chồng nhau.
-50. Chứng minh tính đúng của hai BIT từ d[j] cho mọi đoạn hợp lệ.
+1. Explain why static prefix sums do not fit workloads with many point updates.
+2. Compute `lowbit(i)` for i from 1 to 16.
+3. Draw the range of every `bit[i]` in a Fenwick tree when `n=8`.
+4. Prove `bit[i]` stores the sum of `[i−lowbit(i)+1,i]` in 1-based indexing.
+5. Write the `add(index,delta)` loop for a 0-based API.
+6. Explain why a raw 1-based update with `i=0` can loop infinitely.
+7. Write `prefixExclusive(end)` and trace the `lowbit` subtraction steps.
+8. Compute the `bit` entries for `[2,-1,3,0,4]`.
+9. Compute `prefixExclusive(5)` and `sumInclusive(1,3)`.
+10. Trace `SET(2,7)` using `delta=4`.
+11. Distinguish point ADD and point SET.
+12. Prove that building via n adds takes O(n log n).
+13. Implement the O(n) linear Fenwick build and verify all prefixes.
+14. State the invariant for propagating `bit[i]` to `parent`.
+15. Construct the difference array `d` for `[2,-1,3,0,4]`.
+16. Prove `a[i]=prefixInclusive(d,i)`.
+17. Perform `rangeAdd(1,3,+5)` via two points on `d`.
+18. Explain why `R+1=n` must not be written into the BIT.
+19. Implement range add / point get using one BIT on `d`.
+20. Find a counterexample when updating `d[L]` without subtracting `d[R+1]`.
+21. Derive `P(e)` by swapping the order of two summations.
+22. Prove `P(e)=e*prefix(B1,e)-prefix(B2,e)` with `B2` storing `j*d[j]`.
+23. Implement range add / range sum with two BITs for 0-based indices.
+24. Explain the coefficients `L` and `R+1` in `B2` updates.
+25. Compute the sums by hand after two updates `[1,3]+5`, `[0,4]−2`.
+26. Compare a single difference BIT against dual BITs in functionality and memory.
+27. State the nonnegativity precondition of Fenwick `lowerBound`.
+28. Find indices for ranks 1, 2, 3, 5, 6 of `[0,2,0,3,1]`.
+29. Explain why rank 7 does not exist.
+30. Implement `lowerBound` via binary lifting in O(log n).
+31. Compare Fenwick `lowerBound` with binary search + prefix in O(log² n).
+32. Construct a counterexample where negative values make prefixes non-monotone.
+33. Explain why prefix minimums do not give range min via subtraction.
+34. Choose a structure for range assign + range sum.
+35. Extend the API to empty arrays with only `prefixExclusive(0)`.
+36. Design tests for single-element ranges and both array endpoints.
+37. Exhaustively enumerate all arrays of length `0..5` over `−1,0,1`.
+38. Verify point SET and all range sums with a direct-summation oracle.
+39. For every range on small arrays, add `+2` and verify range-add point-get.
+40. With the same inputs, verify all range sums via two BITs after updates.
+41. Explain the meaning of the numbers 364; 4,647; 26,655; 22,008; 63,831.
+42. Enumerate nonnegative frequency arrays of length `0..6` and verify 7,108 `lowerBound` queries.
+43. Describe an inversion counting problem using coordinate compression and a frequency BIT.
+44. Describe an offline range distinct problem using last occurrence and a BIT.
+45. When updates interleave with queries, explain the requirement to preserve time order.
+46. Design an API throwing exceptions for invalid indices and ranges.
+47. Choose numeric types / overflow checks for `delta*index` in dual BITs.
+48. Compare Fenwick, static prefix, Segment Tree, and Mo's for a concrete workload.
+49. Prove correctness of point add / prefix via disjoint blocks.
+50. Prove correctness of dual BITs from `d[j]` for every valid range.
 
-### Checklist cuối
+### Final checklist
 
-- Bài yêu cầu **point add, point set, range add, point get hay range sum**?
-- Mảng có update hay chỉ query tĩnh?
-- API dùng **0-based** bên ngoài và **1-based** bên trong BIT chưa?
-- Truy vấn đoạn là `[L,R]` hay `[L,R)`?
-- Có dùng `prefixExclusive(R+1)-prefixExclusive(L)` đúng chưa?
-- Trạng thái BIT đang lưu **a**, **d**, hay **j·d[j]**?
-- Nếu point SET, đã dùng delta từ giá trị hiện hành chưa?
-- Nếu rangeAdd, đã xử lý cả d[L] và d[R+1] khi hợp lệ chưa?
-- Nếu hai BIT, công thức có phù hợp hệ chỉ số không?
-- Nếu find kth, mọi tần suất có không âm và target>0 không?
-- Đã xử lý n=0, đoạn một phần tử, cập nhật chạm cuối mảng chưa?
-- Có biết bound số để tránh overflow ở BIT và tích trọng số?
-- Đã thử exhaustive bằng mảng oracle đơn giản độc lập chưa?
-- Với truy vấn ngoại tuyến, đã chứng minh cách sort/biến đổi không thay đổi đáp án chưa?
+- Does the problem require **point add, point set, range add, point get, or range sum**?
+- Does the array receive updates or only static queries?
+- Does the API use **0-based** externally and **1-based** internally in the BIT?
+- Are range queries `[L,R]` or `[L,R)`?
+- Are you using `prefixExclusive(R+1)-prefixExclusive(L)` correctly?
+- Does the BIT state store **`a`**, **`d`**, or **`j·d[j]`**?
+- For point SET, did you compute delta from the current value?
+- For `rangeAdd`, did you handle both `d[L]` and `d[R+1]` when in bounds?
+- For dual BITs, does the formula match your indexing convention?
+- For find k-th, are all frequencies nonnegative and `target>0`?
+- Have you handled `n=0`, single-element ranges, and updates touching the array end?
+- Do you know the numeric bounds to avoid overflow in the BIT and weighted products?
+- Have you run exhaustive tests against an independent, simple array oracle?
+- For offline queries, have you proven that sorting/transforming leaves answers unchanged?
 
-**Kết luận:** Cây Fenwick duy trì các tổng khối để thực hiện **cộng điểm và hỏi tổng tiền tố O(log n)**. Phép biến đổi **sai phân** đổi **cộng đoạn → hai cập nhật điểm**, từ đó một BIT hỗ trợ **cộng đoạn/hỏi điểm**. Dẫn xuất lại tổng tiền tố từ sai phân cho công thức:
+**Conclusion:** A Fenwick Tree maintains block sums to perform **point adds and prefix sums in O(log n)**. The **difference array** transformation converts **range add → two point updates**, enabling one BIT to support **range add / point get**. Re-deriving prefix sums from differences gives:
 
 ~~~text
 P(e) = e*prefix(B1,e) - prefix(B2,e)
 
-B1 luu d[j]
-B2 luu j*d[j]          // j = 0-based
+B1 stores d[j]
+B2 stores j*d[j]       // j = 0-based
 ~~~
 
-giúp hai BIT hỗ trợ cả **cộng đoạn và hỏi tổng đoạn O(log n)**. Khi mảng tĩnh chỉ có truy vấn tổng, prefix sum O(1) mỗi query có thể tốt hơn. Khi thao tác cần min/max, range assignment hoặc trạng thái phức tạp, Segment Tree hay cấu trúc khác có thể hợp lý hơn. Điều quan trọng nhất không phải học thuộc mẫu vòng BIT, mà là **biết đang lưu đại lượng gì, chứng minh phép biến đổi truy vấn và thống nhất hệ chỉ số**.
+which lets two BITs support both **range add and range sum in O(log n)**. When a static array only receives sum queries, an O(1)-per-query prefix sum can be better. When operations need min/max, range assignment, or complex states, a Segment Tree or another structure may be more appropriate. The most important thing is not memorizing BIT loop templates, but **knowing what quantity you store, proving the query transformation, and keeping indexing conventions consistent**.

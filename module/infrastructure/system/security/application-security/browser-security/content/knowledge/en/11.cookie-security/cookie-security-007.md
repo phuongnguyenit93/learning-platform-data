@@ -1,85 +1,85 @@
-# Cookie size limit: giới hạn kích thước và tác động tới ứng dụng web
+# Cookie size limits: size constraints and impact on web applications
 
-## 1. Vì sao kích thước cookie quan trọng?
+## 1. Why does cookie size matter?
 
-Cookie thường được dùng để lưu session ID, tùy chọn giao diện, mã định danh theo dõi hoặc một lượng nhỏ trạng thái mà server cần nhận lại trong các request tiếp theo. Cookie có vẻ nhỏ và tiện lợi, nhưng trình duyệt, máy chủ web, reverse proxy và CDN đều có giới hạn đối với header HTTP.
+Cookies are commonly used to store session IDs, UI preferences, tracking identifiers, or a small amount of state the server needs back on subsequent requests. Cookies look small and convenient, yet browsers, web servers, reverse proxies, and CDNs all enforce limits on HTTP headers.
 
-Nếu cookie quá lớn, trình duyệt có thể từ chối lưu cookie, loại bỏ cookie cũ theo chính sách quota, hoặc gửi một request có header quá lớn khiến server/proxy từ chối. Ngay cả khi cookie vẫn được chấp nhận, nó có thể làm tăng băng thông vì được gửi lặp lại trên nhiều request phù hợp.
+If a cookie is too large, the browser may refuse to store it, evict older cookies under quota policies, or send a request with headers too large, causing the server/proxy to reject it. Even when accepted, large cookies increase bandwidth usage because they are sent repeatedly across many matching requests.
 
-**Cookie size limit** là giới hạn về kích thước của một cookie và tổng dữ liệu cookie được gửi trong header. Không có một con số duy nhất bảo đảm áp dụng giống hệt cho mọi trình duyệt, server, proxy và CDN. RFC 6265 đặt ra mức hỗ trợ tối thiểu được khuyến nghị cho user agent, còn triển khai thực tế và giới hạn hạ tầng có thể khác nhau.
+A **cookie size limit** constrains the size of an individual cookie and the total cookie data sent in headers. There is no single number guaranteed to apply identically across every browser, server, proxy, and CDN. RFC 6265 specifies recommended minimum support levels for user agents, while real-world implementations and infrastructure limits vary.
 
-Trong mô hình bảo mật trình duyệt, cần hiểu kích thước cookie cùng với domain/path scope, Secure, HttpOnly, SameSite, quản lý session và giới hạn HTTP header. Sau bài học, bạn có thể:
+In the browser security model, cookie size must be understood alongside domain/path scope, `Secure`, `HttpOnly`, `SameSite`, session management, and HTTP header limits. After this lesson, you will be able to:
 
-- Phân biệt giới hạn một cookie với giới hạn tổng request header.
-- Hiểu vì sao cần đo bằng byte thay vì số ký tự.
-- Nhận diện lỗi lưu cookie, eviction và HTTP 431.
-- Thiết kế cookie phiên nhỏ gọn và an toàn.
-- Kiểm tra kích thước Set-Cookie/Cookie trong DevTools và hạ tầng.
+- Distinguish a per-cookie limit from a total request header limit.
+- Explain why size must be measured in bytes rather than character counts.
+- Identify cookie storage failures, eviction, and HTTP 431 errors.
+- Design compact and secure session cookies.
+- Inspect `Set-Cookie`/`Cookie` sizes in DevTools and infrastructure layers.
 
-## 2. Giới hạn kích thước một cookie
+## 2. Per-cookie size limits
 
-RFC 6265 khuyến nghị user agent hỗ trợ tối thiểu **4096 byte cho mỗi cookie**, tính theo tổng độ dài của tên, giá trị và các thuộc tính cookie. Đây là mức hỗ trợ tối thiểu được khuyến nghị trong tiêu chuẩn, không nên hiểu là mọi trình duyệt và mọi tầng hạ tầng đều có cùng một hard limit chính xác.
+RFC 6265 recommends that user agents support at least **4096 bytes per cookie**, measured across the combined length of name, value, and cookie attributes. This is a recommended minimum support level in the standard, not a guarantee that every browser and every infrastructure layer shares the exact same hard limit.
 
-Trong thực tế, khoảng **4 KiB cho một cookie** là mốc thường được dùng khi thiết kế tương thích. Cách tính và xử lý khi vượt giới hạn có thể khác theo trình duyệt. Một số triển khai giới hạn phần tên/giá trị; các triển khai khác xét cách biểu diễn cookie và thuộc tính. Vì vậy, ứng dụng nên để dư khoảng an toàn và kiểm tra trên những browser được hỗ trợ.
+In practice, roughly **4 KiB per cookie** is a common compatibility benchmark. Exact accounting and behavior when exceeding the limit differ across browsers. Some implementations limit the name/value portion; others consider the representation of the cookie and attributes. Therefore, applications should leave a generous safety margin and test across supported browsers.
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: session=abc123; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cookie trên có:
+This cookie has:
 
-- Tên: `session`.
-- Giá trị: `abc123`.
-- Thuộc tính: `Path`, `Secure`, `HttpOnly`, `SameSite`.
+- Name: `session`.
+- Value: `abc123`.
+- Attributes: `Path`, `Secure`, `HttpOnly`, `SameSite`.
 
-Khi tính ngân sách kích thước, không chỉ nhìn riêng giá trị `abc123`. Tên và phần biểu diễn thuộc tính cũng có thể đóng góp vào kích thước cookie được lưu theo cách triển khai hoặc tiêu chí của tiêu chuẩn.
+When budgeting size, do not look only at the value `abc123`. The name and attribute representations can also contribute to the stored cookie size depending on implementation or specification criteria.
 
-**Quy tắc thực hành:** giữ cookie nhỏ hơn đáng kể so với mốc 4 KiB thay vì thiết kế sát giới hạn. Ví dụ, có thể đặt ngân sách nội bộ khoảng 2–3 KiB cho tên và giá trị để dành chỗ cho thuộc tính, khác biệt triển khai và thay đổi trong tương lai. Đây là mục tiêu kỹ thuật thận trọng, không phải giới hạn chuẩn bắt buộc.
+**Practical rule:** keep cookies significantly smaller than the 4 KiB mark rather than designing close to the limit. For instance, set an internal budget of around 2–3 KiB for name and value to leave room for attributes, implementation differences, and future changes. This is a conservative engineering target, not a mandatory standard cap.
 
-## 3. Byte khác với ký tự
+## 3. Bytes differ from characters
 
-Giới hạn kích thước được đo bằng **byte (octet)**, không phải số ký tự hiển thị. Với nội dung chỉ gồm ASCII, số ký tự thường trùng số byte. Với Unicode hoặc dữ liệu được mã hóa, số byte có thể lớn hơn.
+Size limits are measured in **bytes (octets)**, not visible character counts. For ASCII-only content, character count usually matches byte count. For Unicode or encoded data, the byte count can be larger.
 
-Ví dụ:
+Examples:
 
-| Nội dung | Số ký tự | Kích thước UTF-8 |
+| Content | Character count | UTF-8 size |
 | --- | ---: | ---: |
-| `hello` | 5 | 5 byte |
-| `café` | 4 | 5 byte |
-| `Xin chào` | 8 | 9 byte |
-| Một emoji ngoài BMP | 1 ký tự hiển thị | Thường 4 byte UTF-8 |
+| `hello` | 5 | 5 bytes |
+| `café` | 4 | 5 bytes |
+| `Xin chào` | 8 | 9 bytes |
+| One non-BMP emoji | 1 visible character | Typically 4 UTF-8 bytes |
 
-JavaScript `string.length` đếm đơn vị mã UTF-16, không phải số byte UTF-8:
+JavaScript's `string.length` counts UTF-16 code units, not UTF-8 bytes:
 
 ```javascript
 const value = "Xin chào 🌱";
 
-console.log(value.length); // Số UTF-16 code units
-console.log(new TextEncoder().encode(value).length); // Số byte UTF-8
+console.log(value.length); // Number of UTF-16 code units
+console.log(new TextEncoder().encode(value).length); // Number of UTF-8 bytes
 ```
 
-Cookie value có tập ký tự được phép theo cú pháp cookie. Ứng dụng thường encode dữ liệu không phải ASCII trước khi đặt vào cookie. Ví dụ `encodeURIComponent` biến nhiều ký tự thành chuỗi phần trăm mã hóa; chuỗi kết quả dùng các ký tự ASCII nhưng có thể dài hơn đáng kể.
+Cookie values have an allowed character set under cookie syntax. Applications often encode non-ASCII data before placing it into a cookie. For example, `encodeURIComponent` turns many characters into percent-encoded sequences; the resulting string uses ASCII characters but can become considerably longer.
 
-### 3.1 Base64 cũng làm dữ liệu dài hơn
+### 3.1 Base64 also increases data size
 
-Nếu dữ liệu nhị phân được chuyển sang Base64, kích thước tăng khoảng một phần ba so với dữ liệu gốc, chưa tính tên và thuộc tính cookie:
+If binary data is converted to Base64, the size grows by roughly one-third over the raw data, before counting the cookie name and attributes:
 
 ```javascript
 const bytes = new Uint8Array(1024);
 const binary = String.fromCharCode(...bytes);
 const base64 = btoa(binary);
 
-console.log(bytes.byteLength); // 1024 byte
-console.log(base64.length);    // khoảng 1368 ký tự
+console.log(bytes.byteLength); // 1024 bytes
+console.log(base64.length);    // around 1368 characters
 ```
 
-Không nên nhét ảnh, file, object JSON lớn hoặc dữ liệu nhị phân vào cookie chỉ vì có thể encode chúng thành chuỗi. Mã hóa không làm dữ liệu nhỏ đi; Base64 còn làm tăng kích thước.
+Do not stuff images, files, large JSON objects, or binary payloads into cookies just because they can be string-encoded. Encoding does not shrink data; Base64 actually expands it.
 
-### 3.2 Đo kích thước chuỗi cookie trong JavaScript
+### 3.2 Measuring cookie string size in JavaScript
 
-Có thể dùng hàm đơn giản để ước lượng byte UTF-8 của một chuỗi:
+You can use a simple helper to estimate the UTF-8 byte length of a string:
 
 ```javascript
 function utf8Bytes(value) {
@@ -93,13 +93,13 @@ const nameValue = name + "=" + value;
 console.log("Name/value bytes:", utf8Bytes(nameValue));
 ```
 
-Đây là phép đo phần tên/giá trị theo UTF-8 để theo dõi ngân sách ứng dụng. Nó **không thay thế thuật toán giới hạn cookie riêng của từng trình duyệt** và chưa tính mọi thuộc tính trong Set-Cookie.
+This measures the name/value portion in UTF-8 to track application budgets. It **does not replace each browser's specific cookie-limit algorithm** and does not yet include all `Set-Cookie` attributes.
 
-## 4. Giới hạn một cookie khác giới hạn tổng Cookie header
+## 4. Per-cookie limits vs. total `Cookie` header limits
 
-Một ứng dụng thường có nhiều cookie: session, CSRF state, ngôn ngữ, tùy chọn, phân tích truy cập và cookie của các thành phần khác. Mỗi cookie có thể nằm dưới giới hạn riêng, nhưng tổng các cookie phù hợp vẫn có thể làm request header quá lớn.
+An application often sets multiple cookies: session, CSRF state, language, preferences, analytics, and component cookies. Each individual cookie may stay under its limit, yet the sum of matching cookies can still make the request header too large.
 
-Ví dụ:
+Example:
 
 ```http
 GET /account HTTP/1.1
@@ -107,88 +107,88 @@ Host: app.example.com
 Cookie: session=...; preferences=...; analytics=...; feature-state=...
 ```
 
-Header `Cookie` chứa các cặp tên/giá trị được trình duyệt chọn gửi cho request đó. Các thuộc tính như `Secure`, `HttpOnly`, `SameSite`, `Path` và `Domain` không được gửi lặp lại trong request header Cookie.
+The `Cookie` header contains the name/value pairs selected by the browser for that request. Attributes such as `Secure`, `HttpOnly`, `SameSite`, `Path`, and `Domain` are not sent repeatedly in the `Cookie` request header.
 
-Phân biệt hai giới hạn:
+Distinguish the limits:
 
-| Loại giới hạn | Đo lường | Hậu quả có thể xảy ra |
+| Limit type | Measurement | Possible consequence |
 | --- | --- | --- |
-| Kích thước một cookie | Một cookie riêng lẻ khi lưu/được xử lý. | Trình duyệt từ chối cookie hoặc xử lý theo chính sách triển khai. |
-| Tổng Cookie header | Tất cả cookie được gửi cùng request. | Server, proxy hoặc CDN từ chối request do header quá lớn. |
-| Tổng request headers | Cookie cộng với Authorization, User-Agent, tracing và các header khác. | Vượt giới hạn header tổng của một tầng hạ tầng. |
-| Response Set-Cookie headers | Các header Set-Cookie và header response khác. | Server/proxy có thể từ chối hoặc cắt response header quá lớn. |
+| Single cookie size | One individual cookie when stored/processed. | The browser rejects the cookie or handles it per implementation policy. |
+| Total `Cookie` header | All cookies sent with a request. | Server, proxy, or CDN rejects the request due to oversized headers. |
+| Total request headers | `Cookie` plus `Authorization`, `User-Agent`, tracing, and other headers. | Exceeds total header limits of an infrastructure layer. |
+| Response `Set-Cookie` headers | `Set-Cookie` headers and other response headers. | Server/proxy may reject or truncate oversized response headers. |
 
-Giới hạn tổng header thường do web server, reverse proxy, load balancer, WAF hoặc CDN đặt ra. Chúng có thể khác nhau ngay trong cùng một hệ thống. Vì vậy, cookie nhỏ vẫn có thể góp phần gây lỗi nếu có quá nhiều cookie hoặc các header khác đã chiếm phần lớn ngân sách.
+Total header limits are typically enforced by web servers, reverse proxies, load balancers, WAFs, or CDNs. They can differ even within the same system. Thus, small cookies can still contribute to errors if there are too many cookies or other headers already consume most of the budget.
 
-## 5. Điều gì xảy ra khi cookie hoặc header quá lớn?
+## 5. What happens when cookies or headers are too large?
 
-### 5.1 Trình duyệt không lưu cookie
+### 5.1 The browser does not store the cookie
 
-Khi response gửi Set-Cookie vượt giới hạn mà trình duyệt áp dụng, trình duyệt có thể bỏ qua cookie đó. Ứng dụng có thể thấy:
+When a response sends a `Set-Cookie` exceeding browser-enforced limits, the browser may ignore that cookie. The application may observe:
 
-- Người dùng đăng nhập xong nhưng request tiếp theo không có session cookie.
-- Cookie mới không xuất hiện trong Application/Storage.
-- Cookie cũ vẫn tồn tại vì cookie mới không được chấp nhận hoặc không thay thế nó.
-- Hành vi khác nhau giữa các trình duyệt hoặc phiên bản.
+- A user logs in, yet the next request lacks the session cookie.
+- The new cookie does not appear in Application/Storage.
+- An old cookie remains because the new cookie was not accepted or did not replace it.
+- Behavior differs across browsers or versions.
 
-Không nên dựa vào việc một browser chấp nhận cookie lớn để kết luận browser khác cũng sẽ làm như vậy.
+Never assume that because one browser accepts a large cookie, other browsers will do the same.
 
-### 5.2 Cookie bị eviction do quota
+### 5.2 Cookies are evicted due to quota
 
-Trình duyệt còn quản lý số lượng cookie và tổng dung lượng cookie theo host/domain hoặc các vùng lưu trữ liên quan. Khi vượt quota, trình duyệt có thể xóa cookie theo chính sách eviction. Thứ tự xóa không phải lúc nào cũng giống nhau và có thể phụ thuộc tuổi cookie, thời điểm truy cập, mức ưu tiên hoặc triển khai cụ thể.
+Browsers also manage cookie counts and total cookie storage per host/domain or related storage partitions. When quotas are exceeded, browsers can delete cookies under eviction policies. Eviction order is not always identical and may depend on cookie age, last access time, priority, or specific implementation.
 
-Điều đó có nghĩa cookie chưa vượt giới hạn kích thước riêng lẻ vẫn có thể biến mất khi ứng dụng tạo quá nhiều cookie hoặc sử dụng quá nhiều dung lượng. Ứng dụng không nên coi cookie là một kho lưu trữ bền vững.
+This means a cookie well under the individual size limit can still vanish if the application creates too many cookies or uses excessive storage. Applications should never rely on cookies as durable storage.
 
-### 5.3 Server trả lỗi 431 hoặc 400
+### 5.3 Server returns 431 or 400 errors
 
-Nếu tổng request header vượt giới hạn, server có thể trả:
+If total request headers exceed limits, the server may return:
 
 ```http
 HTTP/1.1 431 Request Header Fields Too Large
 ```
 
-Một số hệ thống có thể trả 400 Bad Request hoặc mã lỗi riêng. Lỗi cũng có thể xuất hiện ở reverse proxy trước khi request tới ứng dụng. Do đó, log của backend có thể không ghi nhận request bị chặn ở tầng proxy.
+Some systems return `400 Bad Request` or a custom error code. The error can also occur at a reverse proxy before the request reaches the application. Consequently, backend logs may have no record of requests blocked at the proxy layer.
 
-Response header quá lớn cũng có thể bị từ chối bởi server hoặc proxy. Vì vậy, cần kiểm tra cả kích thước request Cookie lẫn tổng các header Set-Cookie mà server trả.
+Oversized response headers can likewise be rejected by servers or proxies. Always check both request `Cookie` sizes and the combined `Set-Cookie` headers returned by the server.
 
-## 6. Vì sao cookie lớn gây tốn băng thông?
+## 6. Why do large cookies waste bandwidth?
 
-Cookie được gửi tự động trên mọi request thỏa domain/host, path, secure transport và các điều kiện khác. Nếu cookie session có 3 KiB và trang tải 40 tài nguyên cùng host với phạm vi path phù hợp, lượng dữ liệu cookie được gửi lặp lại có thể lên tới khoảng 120 KiB chỉ cho cookie đó, chưa tính header khác.
+Cookies are sent automatically on every request matching domain/host, path, secure transport, and other conditions. If a session cookie is 3 KiB and a page loads 40 same-host resources within matching path scope, repeated cookie data can reach around 120 KiB for that cookie alone, before counting other headers.
 
-Ví dụ:
+Example:
 
 ```text
-Một cookie lớn:          3 KiB
-Số request phù hợp:      40
-Tổng dữ liệu lặp lại:   120 KiB
+One large cookie:        3 KiB
+Matching requests:       40
+Total repeated data:     120 KiB
 ```
 
-Đây là phép tính minh họa, không tính nén header, kết nối, cache hoặc các chi tiết giao thức khác. HTTP/2 và HTTP/3 có nén header, nhưng điều đó không làm biến mất giới hạn header, chi phí xử lý, cookie store quota hoặc nguy cơ dữ liệu bị gửi tới nhiều endpoint.
+This is an illustrative calculation, excluding header compression, connections, caching, or other protocol details. HTTP/2 and HTTP/3 compress headers, yet that does not eliminate header limits, parsing overhead, cookie store quotas, or the risk of sending data to numerous endpoints.
 
-Cookie lớn có thể:
+Large cookies can:
 
-- Tăng byte truyền trên mạng và độ trễ, nhất là trên kết nối di động.
-- Làm tăng chi phí parse header ở proxy và ứng dụng.
-- Tăng nguy cơ vượt giới hạn request header.
-- Gửi dữ liệu không cần thiết tới endpoint tĩnh trên cùng phạm vi host/path.
-- Tăng phạm vi dữ liệu nhạy cảm bị lộ nếu log hoặc hệ thống giám sát ghi lại Cookie header.
+- Increase network bytes transferred and latency, especially on mobile connections.
+- Increase header parsing cost at proxies and applications.
+- Raise the likelihood of exceeding request header limits.
+- Send unnecessary data to static endpoints within the same host/path scope.
+- Broaden the exposure of sensitive data if logs or monitoring capture `Cookie` headers.
 
-## 7. Không dùng cookie như một kho lưu trữ ứng dụng
+## 7. Do not use cookies as an application data store
 
-Cookie được thiết kế cho dữ liệu nhỏ mà trình duyệt gửi cùng request. Không nên dùng nó để lưu toàn bộ trạng thái ứng dụng hoặc object lớn.
+Cookies are designed for small pieces of data that the browser sends with requests. Never use them to store full application state or large objects.
 
-### 7.1 Tránh lưu JSON lớn
+### 7.1 Avoid storing large JSON
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ```javascript
-// Không nên: lưu toàn bộ trạng thái hồ sơ vào cookie.
+// Anti-pattern: storing the entire profile state in a cookie.
 const profile = {
   id: "user-123",
   displayName: "Lan",
   roles: ["admin", "billing", "support"],
-  preferences: { /* nhiều cấu hình */ },
-  recentOrders: [ /* danh sách lớn */ ]
+  preferences: { /* many settings */ },
+  recentOrders: [ /* large list */ ]
 };
 
 document.cookie =
@@ -196,23 +196,23 @@ document.cookie =
   "; Path=/; Secure; SameSite=Lax";
 ```
 
-Những vấn đề:
+Problems:
 
-- Kích thước JSON và phần encode tăng nhanh.
-- Cookie được gửi lại trên nhiều request, kể cả khi endpoint không cần profile.
-- Client có thể sửa dữ liệu cookie; server không được tin nội dung chỉ vì nó đã được lưu ở browser.
-- Nếu ký hoặc mã hóa payload, kích thước vẫn lớn và việc quản lý khóa/rotation phức tạp hơn.
-- Thay đổi cấu trúc dữ liệu có thể tạo lỗi tương thích giữa phiên bản frontend và backend.
+- JSON and percent-encoded size grow rapidly.
+- The cookie is re-sent on many requests, even when endpoints do not need the profile.
+- Clients can tamper with cookie data; the server must never trust content merely because it was stored in the browser.
+- Signing or encrypting the payload keeps size large and complicates key management/rotation.
+- Data schema changes can cause compatibility errors between frontend and backend versions.
 
-### 7.2 Dùng session ID nhỏ gọn
+### 7.2 Use a compact session ID
 
-Mô hình thường phù hợp hơn là lưu một mã phiên ngẫu nhiên trong cookie:
+A generally better model stores a random session identifier in the cookie:
 
 ```http
 Set-Cookie: __Host-session=Qm9...opaque-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Server dùng session ID để tra cứu trạng thái phiên ở kho lưu trữ phía server:
+The server uses the session ID to look up session state in server-side storage:
 
 ```text
 Browser
@@ -227,17 +227,17 @@ Application server
         └─ Process request
 ```
 
-Cookie chỉ mang mã tham chiếu nhỏ; dữ liệu hồ sơ, quyền, giỏ hàng và trạng thái nghiệp vụ được lưu phía server hoặc hệ thống phù hợp. Server có thể thu hồi session mà không phải chờ cookie payload cũ hết hạn.
+The cookie carries only a small reference identifier; profile data, permissions, shopping carts, and business state live on the server or appropriate systems. The server can revoke sessions without waiting for an old cookie payload to expire.
 
-### 7.3 JWT trong cookie cũng có giới hạn
+### 7.3 JWTs in cookies also have size limits
 
-JWT có thể được đặt trong cookie, nhưng token thường chứa header, claims và chữ ký đã được encode. Nhiều claim hoặc dữ liệu profile làm JWT lớn; nếu cookie gửi JWT trên mọi request, header sẽ phình ra.
+JWTs can be placed in cookies, yet tokens contain encoded headers, claims, and signatures. Numerous claims or profile fields make JWTs large; if cookies send a JWT on every request, headers bloat.
 
-Không nên đưa danh sách quyền dài, dữ liệu cá nhân hoặc dữ liệu nghiệp vụ biến đổi thường xuyên vào JWT chỉ để tránh truy vấn session. Hãy cân nhắc token ngắn gọn, claim tối thiểu, thời hạn phù hợp và cơ chế thu hồi/rotation. Chữ ký JWT đảm bảo tính toàn vẹn theo thuật toán, không tự mã hóa payload thành bí mật.
+Do not stuff long permission lists, personal data, or frequently changing business data into a JWT just to avoid session lookups. Prefer concise tokens, minimal claims, appropriate lifetimes, and revocation/rotation mechanisms. A JWT signature guarantees integrity under the algorithm; it does not encrypt the payload into a secret.
 
-## 8. Cookie chunking có phải giải pháp?
+## 8. Is cookie chunking a solution?
 
-Một số thư viện chia payload lớn thành nhiều cookie nhỏ, ví dụ:
+Some libraries split large payloads across multiple small cookies, for example:
 
 ```http
 Set-Cookie: session.0=part-one; Path=/; Secure; HttpOnly
@@ -245,60 +245,60 @@ Set-Cookie: session.1=part-two; Path=/; Secure; HttpOnly
 Set-Cookie: session.2=part-three; Path=/; Secure; HttpOnly
 ```
 
-Kỹ thuật này được gọi là **cookie chunking**. Nó có thể giúp một thư viện vượt giới hạn một cookie trong một số triển khai, nhưng không làm giảm tổng dữ liệu:
+This technique is called **cookie chunking**. It can help a library bypass a single-cookie limit in some implementations, yet it does not reduce total data:
 
-- Tất cả chunk vẫn được gửi trong Cookie header nếu cùng phạm vi.
-- Tổng header vẫn có thể vượt giới hạn server/proxy.
-- Nhiều cookie tiêu thụ quota số lượng và dung lượng của browser.
-- Nếu thiếu một chunk hoặc chunk cũ còn sót lại, ứng dụng có thể không tái tạo được payload.
-- Việc cập nhật/thu hồi phải xóa mọi chunk với thuộc tính Domain/Path phù hợp.
+- All chunks are still sent in the `Cookie` header when sharing the same scope.
+- Total headers can still exceed server/proxy limits.
+- Multiple cookies consume browser count and storage quotas.
+- If one chunk is missing or stale chunks remain, the application may fail to reconstruct the payload.
+- Updating/revoking requires deleting every chunk with matching `Domain`/`Path` attributes.
 
-Cookie chunking vì vậy không phải lựa chọn mặc định cho session hoặc JWT lớn. Trước hết hãy giảm dữ liệu; nếu payload vẫn lớn, chuyển dữ liệu về server-side store và chỉ giữ một opaque ID trong cookie.
+Cookie chunking is therefore not the default choice for large sessions or JWTs. First reduce the data; if the payload remains large, move data to a server-side store and keep only an opaque ID in the cookie.
 
-## 9. Cookie size và các thuộc tính bảo mật
+## 9. Cookie size and security attributes
 
-Các thuộc tính bảo mật không làm cookie “nhỏ hơn” theo cùng một cách, nhưng chúng có thể thêm vài byte vào phần Set-Cookie và quan trọng hơn là xác định cách cookie được bảo vệ.
+Security attributes do not make a cookie "smaller" in the same way, yet they add a few bytes to `Set-Cookie` and, more importantly, define how the cookie is protected.
 
-| Thuộc tính | Vai trò | Tác động liên quan đến kích thước |
+| Attribute | Role | Size-related impact |
 | --- | --- | --- |
-| `Secure` | Chỉ gửi qua kênh an toàn như HTTPS. | Thêm một token thuộc tính trong Set-Cookie; không được gửi lại trong Cookie request header. |
-| `HttpOnly` | Ngăn JavaScript đọc cookie qua document.cookie. | Thêm thuộc tính trong Set-Cookie; không được gửi lại trong Cookie request header. |
-| `SameSite` | Điều khiển gửi cookie trong ngữ cảnh same-site/cross-site. | Thêm giá trị thuộc tính trong Set-Cookie. |
-| `Domain` | Mở rộng cookie tới domain/subdomain phù hợp. | Thêm domain vào Set-Cookie; không xuất hiện trong Cookie request header. |
-| `Path` | Giới hạn path phù hợp. | Thêm path trong Set-Cookie; không xuất hiện trong Cookie request header. |
-| `Max-Age` / `Expires` | Kiểm soát thời hạn. | Thêm thuộc tính trong Set-Cookie. |
-| Prefix `__Host-` | Ràng buộc Secure, Path=/ và không có Domain. | Prefix làm tên cookie dài hơn, đổi lại có ràng buộc scope tốt hơn. |
+| `Secure` | Sends only over secure channels such as HTTPS. | Adds one attribute token in `Set-Cookie`; not sent back in `Cookie` request headers. |
+| `HttpOnly` | Prevents JavaScript from reading cookies via `document.cookie`. | Adds an attribute in `Set-Cookie`; not sent back in `Cookie` request headers. |
+| `SameSite` | Controls sending cookies in same-site/cross-site contexts. | Adds the attribute value in `Set-Cookie`. |
+| `Domain` | Expands the cookie to matching domains/subdomains. | Adds the domain in `Set-Cookie`; does not appear in `Cookie` request headers. |
+| `Path` | Restricts matching paths. | Adds the path in `Set-Cookie`; does not appear in `Cookie` request headers. |
+| `Max-Age` / `Expires` | Controls expiration. | Adds the attribute in `Set-Cookie`. |
+| `__Host-` prefix | Enforces `Secure`, `Path=/`, and no `Domain`. | The prefix lengthens the cookie name in exchange for stronger scope constraints. |
 
-Không loại bỏ `Secure`, `HttpOnly` hoặc `SameSite` chỉ để tiết kiệm vài byte. Hãy tối ưu payload và số cookie, không hy sinh thuộc tính bảo mật thiết yếu.
+Never remove `Secure`, `HttpOnly`, or `SameSite` merely to save a few bytes. Optimize payload and cookie count instead of sacrificing essential security attributes.
 
-Cookie không được phân vùng theo port như origin. Vì vậy, nhiều ứng dụng trên cùng hostname có thể chia sẻ một số cookie phù hợp dù chạy ở port khác nhau. Path cũng không phải ranh giới bảo mật mạnh; đừng dùng Path để thay thế hostname riêng khi cần cô lập ứng dụng.
+Cookies are not partitioned by port like origins. Therefore, multiple applications on the same hostname can share certain matching cookies even when running on different ports. `Path` is not a strong security boundary either; never use `Path` in place of separate hostnames when application isolation is needed.
 
-## 10. Kiểm tra kích thước và chẩn đoán lỗi
+## 10. Measuring size and diagnosing errors
 
 ### 10.1 DevTools Application/Storage
 
-Trong Chrome/Chromium:
+In Chrome/Chromium:
 
-1. Mở DevTools → **Application** → **Storage → Cookies**.
-2. Chọn host đang kiểm tra.
-3. Quan sát tên, domain, path, kích thước hoặc giá trị cookie (giao diện có thể khác theo phiên bản).
-4. Kiểm tra các cookie cũ, cookie trùng tên nhưng khác Path/Domain và cookie không cần thiết.
-5. Không copy hoặc chia sẻ giá trị session cookie; che dữ liệu nhạy cảm trong ảnh chụp.
+1. Open DevTools → **Application** → **Storage → Cookies**.
+2. Select the host under inspection.
+3. Observe name, domain, path, size, or value (UI varies by version).
+4. Inspect stale cookies, same-named cookies with different `Path`/`Domain`, and unnecessary cookies.
+5. Never copy or share session cookie values; redact sensitive data in screenshots.
 
 ### 10.2 DevTools Network
 
-1. Mở tab **Network**, bật Preserve log nếu cần.
-2. Tải trang hoặc gọi endpoint gây lỗi.
-3. Chọn request → **Headers**.
-4. Kiểm tra request header `Cookie` và response header `Set-Cookie`.
-5. Xem response status, đặc biệt `431 Request Header Fields Too Large` hoặc `400 Bad Request`.
-6. Kiểm tra request nào đang gửi cookie lớn và cookie đó có thực sự cần cho endpoint hay không.
+1. Open the **Network** tab and enable Preserve log if needed.
+2. Load the page or trigger the failing endpoint.
+3. Select the request → **Headers**.
+4. Inspect the `Cookie` request header and `Set-Cookie` response headers.
+5. Check the response status, especially `431 Request Header Fields Too Large` or `400 Bad Request`.
+6. Check which requests are sending large cookies and whether the endpoint actually needs them.
 
-Lưu ý: trình duyệt có thể ẩn hoặc giới hạn hiển thị một số chi tiết Set-Cookie trong JavaScript; `Set-Cookie` là forbidden response-header name và không được expose cho frontend qua Fetch API.
+Note: browsers may hide or restrict exposing certain `Set-Cookie` details to JavaScript; `Set-Cookie` is a forbidden response-header name and is not exposed to frontend code via the Fetch API.
 
-### 10.3 Đo kích thước phía server
+### 10.3 Measuring size on the server
 
-Backend hoặc reverse proxy có thể ghi log **độ dài** Cookie header mà không ghi giá trị:
+The backend or reverse proxy can log the **length** of the `Cookie` header without logging its value:
 
 ```javascript
 function cookieHeaderBytes(req) {
@@ -306,55 +306,55 @@ function cookieHeaderBytes(req) {
   return Buffer.byteLength(value, "utf8");
 }
 
-// Chỉ log kích thước, không log nội dung cookie.
+// Log size only, never cookie content.
 console.log({
   cookieHeaderBytes: cookieHeaderBytes(req)
 });
 ```
 
-Đo tổng header ở đúng tầng nhận request nếu có thể. Middleware ứng dụng không nhìn thấy request đã bị load balancer hoặc reverse proxy từ chối trước đó. Tránh ghi raw Cookie header vào log vì có thể làm lộ session ID.
+Measure total headers at the exact layer receiving the request when possible. Application middleware will not see requests already rejected earlier by a load balancer or reverse proxy. Avoid writing raw `Cookie` headers to logs because that can expose session IDs.
 
-### 10.4 Quy trình xử lý lỗi 431
+### 10.4 Workflow for handling HTTP 431 errors
 
-Khi nhận 431 hoặc lỗi header tương tự:
+When encountering HTTP 431 or similar header errors:
 
-1. Xác định tầng trả lỗi: CDN, WAF, reverse proxy, web server hay ứng dụng.
-2. Đo tổng request header và riêng Cookie header.
-3. Liệt kê cookie theo domain/path; tìm cookie lớn, cookie trùng tên, chunk cũ hoặc cookie hết nhu cầu.
-4. Giảm payload và xóa cookie dư bằng Set-Cookie có cùng tên, Domain và Path phù hợp.
-5. Chuyển dữ liệu nghiệp vụ sang server-side store; giữ opaque session ID nhỏ.
-6. Kiểm tra lại các request tĩnh/API và luồng đăng nhập sau khi thay đổi.
+1. Identify which layer returned the error: CDN, WAF, reverse proxy, web server, or application.
+2. Measure total request headers and the `Cookie` header specifically.
+3. Inventory cookies by domain/path; locate oversized cookies, duplicate names, stale chunks, or obsolete cookies.
+4. Shrink payloads and clear redundant cookies using `Set-Cookie` with matching name, `Domain`, and `Path`.
+5. Move business data into server-side storage; keep a small opaque session ID.
+6. Re-test page loads, APIs, static assets, and login flows after changes.
 
-Không tăng giới hạn header ở proxy như giải pháp duy nhất. Điều đó có thể che vấn đề và tăng bộ nhớ/bề mặt từ chối dịch vụ. Chỉ điều chỉnh giới hạn khi đã hiểu ngân sách, có lý do và cấu hình đồng nhất trên các tầng.
+Do not increase proxy header limits as the sole fix. That can mask the root issue and increase memory consumption and denial-of-service exposure. Only adjust limits once you understand the budget, have a clear rationale, and configure tiers consistently.
 
-## 11. Checklist thiết kế cookie gọn và an toàn
+## 11. Checklist for compact and secure cookie design
 
-- [ ] Cookie chỉ chứa dữ liệu cần gửi lại tự động trong request.
-- [ ] Session cookie dùng một ID ngẫu nhiên, không chứa profile hoặc quyền dài.
-- [ ] Kích thước được đo bằng byte; có khoảng dự phòng dưới giới hạn triển khai.
-- [ ] Không lưu JSON lớn, file, ảnh hoặc payload nhị phân trong cookie.
-- [ ] Không tạo quá nhiều cookie và dọn cookie/chunk cũ khi cập nhật.
-- [ ] Cookie phiên có `Secure` và `HttpOnly`.
-- [ ] `SameSite` được chọn theo luồng nghiệp vụ và CSRF threat model.
-- [ ] Cookie host-only được ưu tiên khi không cần chia sẻ giữa subdomain.
-- [ ] Xem xét prefix `__Host-` cho session cookie.
-- [ ] Không log giá trị Cookie hoặc Set-Cookie.
-- [ ] Đã kiểm tra giới hạn ở browser, CDN, proxy và web server.
-- [ ] Đã thử các request tải trang, API và tài nguyên tĩnh để phát hiện header bloat.
+- [ ] Cookies contain only data that must be sent automatically with requests.
+- [ ] Session cookies use a random ID, containing no profile data or long permission lists.
+- [ ] Sizes are measured in bytes with headroom below deployment limits.
+- [ ] No large JSON, files, images, or binary payloads are stored in cookies.
+- [ ] Avoid creating too many cookies and clean up old cookies/chunks on updates.
+- [ ] Session cookies have `Secure` and `HttpOnly`.
+- [ ] `SameSite` is chosen based on business flows and the CSRF threat model.
+- [ ] Host-only cookies are preferred when subdomain sharing is unnecessary.
+- [ ] Consider the `__Host-` prefix for session cookies.
+- [ ] Never log `Cookie` or `Set-Cookie` values.
+- [ ] Verify limits across browsers, CDNs, proxies, and web servers.
+- [ ] Test page-load, API, and static resource requests to catch header bloat.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. RFC 6265 khuyến nghị user agent hỗ trợ ít nhất bao nhiêu byte cho mỗi cookie, và vì sao không nên xem đó là giới hạn giống hệt ở mọi tầng?
-2. Vì sao `string.length` không đủ để đo kích thước cookie có Unicode?
-3. Cookie riêng lẻ dưới 4 KiB nhưng request vẫn có thể bị 431 vì lý do gì?
-4. Vì sao cookie được gửi lặp lại trên nhiều request có thể làm tăng băng thông?
-5. Cookie chunking giải quyết được giới hạn nào và không giải quyết được giới hạn nào?
-6. Vì sao JWT lớn trong cookie có thể làm header phình ra dù JWT đã được ký?
-7. Khi điều tra 431, vì sao cần kiểm tra cả CDN/reverse proxy thay vì chỉ log ứng dụng?
-8. Vì sao không nên bỏ Secure hoặc HttpOnly để tiết kiệm kích thước?
+1. At least how many bytes per cookie does RFC 6265 recommend user agents support, and why should you not treat that as an identical limit across every layer?
+2. Why is `string.length` insufficient to measure the size of a cookie containing Unicode?
+3. If every individual cookie is under 4 KiB, why can a request still fail with HTTP 431?
+4. Why can repeatedly sending cookies across many requests increase bandwidth consumption?
+5. Which limit does cookie chunking work around, and which limits does it fail to solve?
+6. Why can a large JWT in a cookie bloat headers even though the JWT is signed?
+7. When investigating HTTP 431, why should you inspect CDN/reverse proxy layers rather than only application logs?
+8. Why should you never drop `Secure` or `HttpOnly` to save size?
 
-## 13. Tổng kết
+## 13. Summary
 
-Cookie có giới hạn kích thước riêng và còn góp phần vào giới hạn tổng HTTP header. RFC 6265 khuyến nghị user agent hỗ trợ ít nhất 4096 byte cho mỗi cookie theo cách đo của tiêu chuẩn, nhưng browser và hạ tầng có thể có cách xử lý khác nhau. Kích thước phải được xem theo byte, không chỉ theo số ký tự; tổng nhiều cookie có thể làm request vượt giới hạn và nhận lỗi 431 hoặc 400.
+Cookies have individual size limits and also contribute to total HTTP header limits. RFC 6265 recommends that user agents support at least 4096 bytes per cookie under the standard's measurement rules, though browsers and infrastructure may handle limits differently. Size must be tracked in bytes rather than character counts; multiple cookies combined can push a request past header limits and trigger 431 or 400 errors.
 
-Thiết kế tốt là giữ cookie nhỏ, chỉ chứa một session ID opaque hoặc dữ liệu trạng thái tối thiểu. Tránh JSON/JWT lớn, cookie chunking không cần thiết và Domain quá rộng. Đo request/response header tại DevTools và các tầng hạ tầng, không log giá trị cookie; đồng thời giữ nguyên Secure, HttpOnly, SameSite và các kiểm soát session/CSRF cần thiết. Cookie là phương tiện mang một lượng nhỏ trạng thái, không phải kho lưu trữ ứng dụng.
+Good design keeps cookies small, holding only an opaque session ID or minimal state. Avoid large JSON/JWT payloads, unnecessary cookie chunking, and overly broad `Domain` values. Measure request/response headers in DevTools and infrastructure layers, avoid logging cookie values, and keep `Secure`, `HttpOnly`, `SameSite`, and required session/CSRF controls intact. Cookies are a transport for a small amount of state, not an application database.

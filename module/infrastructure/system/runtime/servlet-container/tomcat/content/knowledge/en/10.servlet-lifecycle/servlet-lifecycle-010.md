@@ -1,29 +1,29 @@
-# Phạm vi request, session và application
+# Request, Session, and Application Scope
 
-## 1. Vì sao Servlet có nhiều phạm vi dữ liệu?
+## 1. Why do Servlets have multiple data scopes?
 
-Một ứng dụng web phục vụ nhiều request từ nhiều người dùng cùng lúc. Có dữ liệu chỉ cần tồn tại trong một lần xử lý request, có dữ liệu cần giữ giữa các request của cùng một người dùng, và có dữ liệu dùng chung cho toàn bộ ứng dụng. Servlet API cung cấp ba phạm vi thường gặp để quản lý những vòng đời này:
+A web application serves many requests from many users concurrently. Some data only needs to exist during a single request execution, some must persist across requests from the same user, and some is shared across the entire application. The Servlet API provides three common scopes to manage these lifetimes:
 
-- **Request scope:** dữ liệu gắn với một đối tượng `ServletRequest`/`HttpServletRequest`, tồn tại trong vòng đời xử lý request đó.
-- **Session scope:** dữ liệu gắn với một `HttpSession`, thường đại diện cho một phiên tương tác của người dùng trong một web application.
-- **Application scope:** dữ liệu gắn với `ServletContext`, được chia sẻ giữa các request và session trong cùng một web application.
+- **Request scope:** data attached to a `ServletRequest`/`HttpServletRequest` object, lasting for the lifecycle of handling that request.
+- **Session scope:** data attached to an `HttpSession`, typically representing one user interaction session within a web application.
+- **Application scope:** data attached to `ServletContext`, shared across all requests and sessions within the same web application.
 
-Ba phạm vi khác nhau về thời gian sống, phạm vi chia sẻ và cách xử lý đồng thời. Chọn sai phạm vi có thể gây rò rỉ dữ liệu giữa người dùng, mất trạng thái, giữ bộ nhớ quá lâu hoặc tạo lỗi race condition.
+These three scopes differ in lifetime, sharing boundaries, and concurrency behavior. Picking the wrong scope can leak data across users, lose state, retain memory too long, or introduce race conditions.
 
-Ví dụ, kết quả tìm kiếm trung gian chỉ dùng khi forward từ Servlet sang JSP phù hợp với request scope. Giỏ hàng của người dùng có thể thuộc session scope. Danh sách cấu hình bất biến hoặc cache dùng chung có thể thuộc application scope, nếu có chính sách đồng bộ và làm mới phù hợp.
+For example, intermediate search results passed when forwarding from a Servlet to a JSP fit request scope. A user's shopping cart may belong in session scope. Immutable configuration lists or shared caches may reside in application scope, provided proper synchronization and refresh policies exist.
 
-## 2. So sánh ba phạm vi
+## 2. Comparing the three scopes
 
-| Tiêu chí | Request | Session | Application |
+| Criterion | Request | Session | Application |
 |---|---|---|---|
-| API chính | `ServletRequest` / `HttpServletRequest` | `HttpSession` | `ServletContext` |
-| Cách truy cập attribute | `request.setAttribute()` / `getAttribute()` | `session.setAttribute()` / `getAttribute()` | `servletContext.setAttribute()` / `getAttribute()` |
-| Phạm vi chia sẻ | Các thành phần xử lý cùng request | Các request thuộc cùng session trong một Context | Tất cả request/session trong cùng Context |
-| Vòng đời | Một request, có thể kéo dài qua async processing | Từ khi tạo đến invalidate hoặc hết hạn | Từ khi Context khởi tạo đến khi Context bị hủy |
-| Phù hợp với | Dữ liệu tạm, kết quả xử lý, thông tin truyền qua forward/include | Trạng thái người dùng qua nhiều request | Dữ liệu dùng chung, cache, service registry nội bộ ứng dụng |
-| Rủi ro chính | Dùng sau khi request kết thúc hoặc tạo trạng thái phụ thuộc thread | Truy cập đồng thời, session fixation, tiêu thụ bộ nhớ | Race condition, chia sẻ nhầm dữ liệu, rò rỉ tài nguyên |
+| Primary API | `ServletRequest` / `HttpServletRequest` | `HttpSession` | `ServletContext` |
+| Attribute access | `request.setAttribute()` / `getAttribute()` | `session.setAttribute()` / `getAttribute()` | `servletContext.setAttribute()` / `getAttribute()` |
+| Sharing scope | Components handling the same request | Requests belonging to the same session in one Context | All requests/sessions within the same Context |
+| Lifecycle | One request, potentially spanning async processing | From creation until invalidation or expiration | From Context initialization until Context destruction |
+| Best suited for | Temporary data, processing results, data passed across forward/include | User state across multiple requests | Shared data, caches, internal application service registries |
+| Primary risks | Using after request ends or creating thread-dependent state | Concurrent access, session fixation, memory consumption | Race conditions, accidental data sharing, resource leaks |
 
-Sơ đồ phạm vi:
+Scope diagram:
 
 ```text
 Tomcat instance
@@ -41,18 +41,18 @@ Tomcat instance
         └── request B2 -> request attributes
 ```
 
-Sơ đồ cho thấy nhiều request có thể dùng chung một session, và nhiều session cùng truy cập một ServletContext. Mỗi request vẫn có request object riêng. Application scope không có nghĩa là dữ liệu được chia sẻ giữa mọi ứng dụng trong cùng Tomcat: mỗi web application Context có `ServletContext` riêng.
+The diagram shows multiple requests sharing a single session, and multiple sessions accessing one `ServletContext`. Each request still has its own request object. Application scope does not mean data is shared across all applications in Tomcat: each web application Context owns its own `ServletContext`.
 
-## 3. Request scope: dữ liệu của một lần xử lý
+## 3. Request scope: data for a single execution
 
-Request scope phù hợp với dữ liệu chỉ có ý nghĩa trong quá trình xử lý một request. Ví dụ:
+Request scope fits data meaningful only while processing one request. Examples:
 
-- Kết quả xác thực hoặc phân loại request đã được filter thực hiện.
-- DTO hoặc kết quả truy vấn được chuyển từ Servlet sang JSP.
-- Thông báo lỗi hoặc dữ liệu validation để render lại form.
-- Correlation ID, thông tin trace hoặc metadata nội bộ của request.
+- Authentication or request classification results set by a Filter.
+- DTOs or query results passed from a Servlet to a JSP.
+- Validation errors or input data for re-rendering a form.
+- Correlation IDs, trace details, or internal request metadata.
 
-Servlet API lưu dữ liệu request-scoped bằng request attributes:
+The Servlet API stores request-scoped data via request attributes:
 
 ```java
 request.setAttribute("order", order);
@@ -63,22 +63,22 @@ RequestDispatcher dispatcher =
 dispatcher.forward(request, response);
 ```
 
-Trong JSP, các attribute có thể được truy cập qua EL, ví dụ `${order}` hoặc `${pageTitle}`. Vì forward sử dụng cùng request, các attribute đã đặt trước đó vẫn có thể được thành phần đích đọc.
+Inside the JSP, attributes can be accessed via EL such as `${order}` or `${pageTitle}`. Because `forward` reuses the same request, attributes set earlier remain readable by the target resource.
 
-Request attribute khác request parameter:
+Request attributes differ from request parameters:
 
-| Khái niệm | Nguồn | API |
+| Concept | Source | API |
 |---|---|---|
-| Request parameter | Query string hoặc form body được container parse | `getParameter()`, `getParameterValues()` |
-| Request attribute | Được filter, Servlet hoặc framework đặt trong lúc xử lý | `setAttribute()`, `getAttribute()` |
+| Request parameter | Query string or form body parsed by container | `getParameter()`, `getParameterValues()` |
+| Request attribute | Set by Filter, Servlet, or framework during processing | `setAttribute()`, `getAttribute()` |
 
-Parameter là dữ liệu đầu vào do client gửi và cần được xác thực. Attribute thường là dữ liệu nội bộ do các thành phần server truyền cho nhau, nhưng vẫn cần xem xét nguồn gốc nếu nó được đặt từ input client.
+Parameters are client-supplied input and must be validated. Attributes are typically internal data passed between server components, though provenance still matters if populated from client input.
 
-## 4. Request scope qua filter, forward và include
+## 4. Request scope across filter, forward, and include
 
-Một request có thể đi qua nhiều filter và servlet. Các thành phần đó có thể dùng request attribute để trao đổi dữ liệu mà không cần thêm parameter vào URL hoặc lưu tạm trong session.
+One request can pass through multiple Filters and Servlets. Those components can use request attributes to exchange data without adding URL parameters or storing temporary data in sessions.
 
-Ví dụ filter gắn correlation ID:
+Example Filter attaching a correlation ID:
 
 ```java
 import jakarta.servlet.Filter;
@@ -102,19 +102,19 @@ public class CorrelationIdFilter implements Filter {
 }
 ```
 
-Servlet hoặc JSP ở phía sau có thể đọc cùng attribute. Trong thực tế, nếu hệ thống đã có trace ID từ gateway hoặc tracing framework, nên xác thực và tiếp nhận ID đó theo chính sách thống nhất thay vì tạo ID mới ở mọi tầng.
+Downstream Servlets or JSPs can read the same attribute. In practice, if a gateway or tracing framework already supplies a trace ID, validate and adopt it under a consistent policy rather than generating fresh IDs at every tier.
 
-`RequestDispatcher.forward()` chuyển xử lý nội bộ sang tài nguyên khác trong server. `include()` chèn output của tài nguyên được gọi vào response hiện tại. Cả hai đều dùng cùng request object nên request attributes được giữ trong quá trình dispatch.
+`RequestDispatcher.forward()` transfers internal handling to another server resource. `include()` embeds the target resource's output into the current response. Both share the same request object, so request attributes persist throughout the dispatch.
 
-Redirect thì khác: server trả status và `Location`, browser tạo một request mới. Request attributes không tự động đi theo redirect. Nếu dữ liệu cần tồn tại qua redirect, hãy dùng một cơ chế có vòng đời phù hợp, chẳng hạn session cho flash message ngắn hạn, hoặc lưu dữ liệu phía server rồi chuyển một mã tham chiếu an toàn.
+Redirects behave differently: the server returns a status and `Location` header, and the browser sends a brand-new request. Request attributes do not automatically survive redirects. If data must span a redirect, use a scope with an appropriate lifetime, such as short-lived session flash messages, or persist server-side and pass a safe reference key.
 
-Không dùng request attribute để lưu dữ liệu cần tồn tại sau khi response hoàn tất. Request object và các attribute thuộc về vòng đời request; giữ tham chiếu đến chúng trong static field, application cache hoặc background thread có thể giữ lại dữ liệu không cần thiết và gây lỗi khi request đã kết thúc.
+Do not use request attributes to hold data meant to outlive response completion. The request object and its attributes belong to the request lifecycle; holding references in static fields, application caches, or background threads retains unnecessary data and breaks once the request ends.
 
-## 5. Request scope và xử lý bất đồng bộ
+## 5. Request scope and asynchronous processing
 
-Với Servlet asynchronous processing, request có thể tồn tại lâu hơn thời gian thực thi của thread ban đầu. Khi Servlet gọi `request.startAsync()`, container giữ request/response cho đến khi async context hoàn tất hoặc dispatch lại. Request scope vẫn gắn với request đó trong khoảng thời gian async còn hiệu lực.
+With Servlet asynchronous processing, a request can outlive the execution of the initial thread. When a Servlet calls `request.startAsync()`, the container preserves the request/response until the async context completes or dispatches again. Request scope remains tied to that request for as long as the async cycle stays valid.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```java
 AsyncContext async = request.startAsync();
@@ -130,15 +130,15 @@ async.start(() -> {
 });
 ```
 
-Đoạn code minh họa luồng async, nhưng trong ứng dụng thật cần xử lý timeout, lỗi, hủy tác vụ và bảo đảm dispatch/complete đúng một lần. Không truy cập request hoặc response sau khi async lifecycle đã hoàn tất. Khi dùng executor riêng, phải quản lý vòng đời executor và tránh giữ request lâu hơn cần thiết.
+This snippet illustrates the async flow, though real applications must handle timeouts, errors, task cancellation, and guarantee single dispatch/completion. Never access the request or response after the async lifecycle completes. When using custom executors, manage executor lifecycles and avoid holding requests open longer than necessary.
 
-Không giả định thread xử lý async giống thread ban đầu. Thread-local không tự đi theo request khi tác vụ chuyển sang thread khác. Nếu cần truyền trace context, security context hoặc thông tin giao dịch, dùng cơ chế context propagation được thiết kế rõ ràng.
+Do not assume the thread handling async work matches the original thread. Thread-locals do not automatically follow the request across thread handoffs. If trace context, security context, or transaction metadata must be carried across, use an explicit context propagation mechanism.
 
-## 6. Session scope: trạng thái qua nhiều request
+## 6. Session scope: state across multiple requests
 
-`HttpSession` cho phép ứng dụng giữ trạng thái giữa nhiều request của cùng một session. Tomcat thường gửi session identifier qua cookie `JSESSIONID`; browser gửi lại cookie trong request sau. Server dùng identifier để tìm session tương ứng trong Context.
+`HttpSession` enables an application to preserve state across multiple requests belonging to the same session. Tomcat typically sends the session identifier in a `JSESSIONID` cookie; the browser returns the cookie on subsequent requests, allowing the server to look up the matching session in the Context.
 
-Ví dụ lưu giỏ hàng:
+Example storing a shopping cart:
 
 ```java
 HttpSession session = request.getSession();
@@ -148,7 +148,7 @@ ShoppingCart currentCart =
         (ShoppingCart) session.getAttribute("cart");
 ```
 
-`request.getSession()` tạo session nếu chưa có. Nếu chỉ muốn kiểm tra session hiện hữu, dùng `request.getSession(false)` để tránh tạo session mới không cần thiết:
+`request.getSession()` creates a session if none exists. When you only want to check for an existing session, use `request.getSession(false)` to avoid creating unnecessary sessions:
 
 ```java
 HttpSession session = request.getSession(false);
@@ -158,41 +158,41 @@ if (session == null) {
 }
 ```
 
-Session thường phù hợp với:
+Sessions typically fit:
 
-- Định danh người dùng đã đăng nhập hoặc thông tin tham chiếu đến principal.
-- Giỏ hàng hoặc trạng thái quy trình nhiều bước.
-- Flash message cần hiển thị ở request kế tiếp.
-- Tùy chọn tạm thời theo phiên, nếu không phù hợp lưu ở profile lâu dài.
+- Authenticated user identifiers or principal references.
+- Shopping carts or multi-step workflow state.
+- Flash messages displayed on the next request.
+- Temporary per-session preferences inappropriate for long-term profiles.
 
-Không nên lưu toàn bộ entity graph, file upload lớn, connection database, request/response object hoặc dữ liệu có thể truy vấn lại dễ dàng vào session. Session tồn tại lâu và có thể nhân bản/serialize trong môi trường cluster; object lớn làm tăng heap, thời gian serialization và chi phí replication.
+Do not store entire entity graphs, large uploaded files, database connections, request/response objects, or easily re-queried data in sessions. Sessions are long-lived and may be replicated/serialized in clusters; oversized objects inflate heap usage, serialization time, and replication overhead.
 
-## 7. Phạm vi session gắn với web application
+## 7. Session scope is tied to a web application
 
-Một `HttpSession` thuộc về một web application Context. Nếu cùng Tomcat có `/shop` và `/admin`, mỗi Context có session manager và namespace riêng. Cùng một người dùng có thể có một session ở `/shop` và một session khác ở `/admin`; cookie path, tên cookie và cấu hình chia sẻ có thể ảnh hưởng đến việc browser gửi identifier, nhưng không làm hai session trở thành một đối tượng dùng chung.
+An `HttpSession` belongs to a single web application Context. If the same Tomcat instance hosts `/shop` and `/admin`, each Context maintains its own session manager and namespace. A single user can hold one session in `/shop` and a separate session in `/admin`; cookie paths, cookie names, and sharing settings can affect which identifier the browser sends, but they do not merge two sessions into one shared object.
 
-Hai Context cũng có `ServletContext` riêng. Việc chúng cùng nằm dưới một Host hoặc cùng chạy trong một JVM không tự động tạo ra application scope chung. Nếu cần chia sẻ dữ liệu giữa ứng dụng, nên dùng một dịch vụ hoặc kho dữ liệu có hợp đồng rõ ràng như database, cache hoặc API nội bộ.
+Two Contexts also have separate `ServletContext` instances. Co-locating under one Host or inside one JVM does not automatically create a shared application scope. To share data across applications, use a service or data store with explicit contracts such as a database, cache, or internal API.
 
-Không dùng static field để lách ranh giới Context. Static field thuộc classloader đã nạp lớp đó: lớp trong `WEB-INF/classes` thường thuộc classloader của ứng dụng, trong khi lớp đặt ở thư viện dùng chung có thể được nhiều ứng dụng nhìn thấy. Phạm vi thực tế phụ thuộc vị trí và classloader của lớp; đây không phải cơ chế chia sẻ session an toàn.
+Do not use static fields to bypass Context boundaries. Static fields belong to the classloader that loaded the class: classes in `WEB-INF/classes` belong to the application classloader, whereas classes in shared libraries may be visible to multiple applications. Actual visibility depends on placement and classloaders; this is not a safe session-sharing mechanism.
 
-## 8. Vòng đời HttpSession
+## 8. HttpSession lifecycle
 
-Session có thể được tạo khi ứng dụng gọi `getSession()` hoặc khi một cơ chế khác yêu cầu tạo session. Session kết thúc khi ứng dụng gọi `invalidate()`, session hết hạn theo timeout hoặc Context bị hủy. Container có thể hỗ trợ lưu trữ/persistence session tùy Manager được cấu hình.
+A session is created when the application calls `getSession()` or another mechanism triggers session creation. A session ends when the application calls `invalidate()`, the session hits its inactivity timeout, or the Context is destroyed. Containers may support session persistence depending on the configured `Manager`.
 
-Các API thường dùng:
+Common APIs:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `getId()` | Lấy session identifier. Không ghi giá trị này vào log công khai. |
-| `getCreationTime()` | Thời điểm tạo session, dạng epoch milliseconds. |
-| `getLastAccessedTime()` | Thời điểm request gần nhất gắn với session được truy cập. |
-| `getMaxInactiveInterval()` | Thời gian không hoạt động tối đa tính bằng giây. |
-| `setMaxInactiveInterval(seconds)` | Đặt timeout không hoạt động cho session cụ thể. |
-| `isNew()` | Cho biết client chưa xác nhận session trong request trước theo trạng thái container. |
-| `invalidate()` | Hủy session và các attribute của nó. |
-| `getAttributeNames()` | Liệt kê tên attribute trong session. |
+| `getId()` | Retrieves the session identifier. Never write this value to public logs. |
+| `getCreationTime()` | Session creation timestamp in epoch milliseconds. |
+| `getLastAccessedTime()` | Timestamp of the most recent request accessing this session. |
+| `getMaxInactiveInterval()` | Maximum inactivity duration in seconds. |
+| `setMaxInactiveInterval(seconds)` | Sets inactivity timeout for a specific session. |
+| `isNew()` | Indicates whether the client has not yet confirmed the session per container state. |
+| `invalidate()` | Destroys the session and its attributes. |
+| `getAttributeNames()` | Enumerates attribute names in the session. |
 
-Có thể đặt timeout mặc định trong `WEB-INF/web.xml`:
+Default timeout can be set in `WEB-INF/web.xml`:
 
 ```xml
 <session-config>
@@ -200,26 +200,26 @@ Có thể đặt timeout mặc định trong `WEB-INF/web.xml`:
 </session-config>
 ```
 
-Giá trị trong ví dụ là 30 phút. Có thể đặt timeout riêng trong code:
+The value in this example is 30 minutes. Per-session timeouts can be set in code:
 
 ```java
 session.setMaxInactiveInterval(15 * 60);
 ```
 
-Giá trị `0` hoặc số âm thường biểu thị session không hết hạn do inactivity theo hợp đồng Servlet; cần cân nhắc kỹ vì session vô thời hạn có thể làm tăng bộ nhớ và rủi ro bảo mật. Thời điểm hết hạn không nhất thiết được xử lý chính xác ngay tại giây timeout; container có thể kiểm tra và dọn session theo chu kỳ.
+Values of `0` or negative integers typically indicate the session does not expire due to inactivity per the Servlet contract; consider carefully before using them, as immortal sessions increase memory consumption and security exposure. Expiration does not necessarily fire at the exact second the timeout elapses; the container sweeps and cleans expired sessions periodically.
 
-## 9. Bảo vệ session identifier
+## 9. Protecting session identifiers
 
-Session identifier là bearer token: người có được ID hợp lệ có thể có khả năng sử dụng session tương ứng. Vì vậy cần bảo vệ cookie session:
+A session identifier is a bearer token: anyone possessing a valid ID can potentially use the corresponding session. Therefore, protect session cookies:
 
-- Dùng HTTPS và thuộc tính `Secure` để browser chỉ gửi cookie qua kết nối bảo mật.
-- Bật `HttpOnly` để JavaScript thông thường không đọc được session cookie.
-- Chọn `SameSite` phù hợp với luồng đăng nhập, SSO và callback; không xem SameSite là biện pháp CSRF duy nhất.
-- Hạn chế Domain và Path theo nhu cầu thực tế.
-- Không đưa session ID vào URL, log, analytics, email hoặc thông báo lỗi.
-- Đặt timeout không hoạt động phù hợp và invalidate session khi logout.
+- Use HTTPS and the `Secure` attribute so browsers only send cookies over encrypted connections.
+- Enable `HttpOnly` so standard JavaScript cannot read the session cookie.
+- Pick `SameSite` appropriately for login, SSO, and callback flows; do not treat `SameSite` as your sole CSRF defense.
+- Restrict `Domain` and `Path` to actual requirements.
+- Never place session IDs in URLs, logs, analytics, emails, or error messages.
+- Configure reasonable inactivity timeouts and invalidate sessions on logout.
 
-Sau khi xác thực người dùng, nên đổi session ID để giảm nguy cơ session fixation:
+After authenticating a user, rotate the session ID to mitigate session fixation:
 
 ```java
 HttpSession session = request.getSession();
@@ -227,9 +227,9 @@ request.changeSessionId();
 session.setAttribute("userId", authenticatedUserId);
 ```
 
-`changeSessionId()` có trong các phiên bản Servlet hỗ trợ. Kiểm tra API và phiên bản Tomcat mục tiêu. Nếu session chưa tồn tại, hãy tạo hoặc lấy session theo luồng xác thực trước khi đổi ID.
+`changeSessionId()` is available in supported Servlet versions. Check your target API and Tomcat version. If no session exists yet, obtain or create it within the authentication flow before rotating the ID.
 
-Logout cần hủy trạng thái phía server:
+Logout must destroy server-side state:
 
 ```java
 HttpSession session = request.getSession(false);
@@ -238,31 +238,31 @@ if (session != null) {
 }
 ```
 
-Nếu cần xóa cookie ở browser, gửi `Set-Cookie` hết hạn với cùng tên, Domain và Path đã dùng khi tạo cookie. Chỉ xóa cookie phía client mà không invalidate session không đảm bảo session cũ đã bị hủy ở server.
+If clearing the browser cookie as well, send an expired `Set-Cookie` matching the original name, `Domain`, and `Path`. Deleting only the client-side cookie without invalidating the session does not ensure the old session is destroyed on the server.
 
-## 10. Truy cập session đồng thời
+## 10. Concurrent session access
 
-Một điểm dễ bị bỏ qua là nhiều request của cùng người dùng có thể chạy đồng thời. Ví dụ người dùng mở hai tab, trình duyệt gửi hai request gần như cùng lúc với cùng `JSESSIONID`. Tomcat có thể xử lý chúng trên hai worker thread khác nhau, cùng truy cập một `HttpSession`.
+An easily overlooked fact is that multiple requests from the same user can execute concurrently. For example, a user opens two tabs and the browser fires two simultaneous requests carrying the same `JSESSIONID`. Tomcat may dispatch them on two different worker threads, both accessing the same `HttpSession`.
 
-Servlet container không bảo đảm object được lưu trong session là thread-safe. Nếu hai request cùng sửa một giỏ hàng mutable, có thể xảy ra lost update hoặc trạng thái không nhất quán. Việc `setAttribute()` và `getAttribute()` thành công không làm cho object bên trong tự an toàn khi nhiều thread sửa.
+The Servlet container does not guarantee that objects stored inside a session are thread-safe. If two requests mutate a mutable shopping cart simultaneously, lost updates or inconsistent state can result. Calling `setAttribute()` and `getAttribute()` safely does not make the stored object itself safe under concurrent modification.
 
-Ví dụ thao tác không an toàn:
+Unsafe operation example:
 
 ```java
 ShoppingCart cart =
         (ShoppingCart) session.getAttribute("cart");
-cart.add(product); // Có thể được gọi đồng thời từ request khác
+cart.add(product); // May be invoked concurrently by another request
 ```
 
-Các cách xử lý phù hợp tùy loại dữ liệu:
+Suitable remedies depending on data type:
 
-- Dùng object immutable và thay thế attribute bằng phiên bản mới.
-- Dùng collection/thread-safe data structure nếu semantics phù hợp.
-- Đồng bộ thao tác đọc-sửa-ghi bằng lock có phạm vi hợp lý.
-- Đưa cập nhật quan trọng vào database với transaction, version column hoặc optimistic locking.
-- Thiết kế thao tác idempotent để request retry không tạo trạng thái trùng lặp.
+- Use immutable objects and replace the attribute with a new version.
+- Use thread-safe collections/data structures where semantics fit.
+- Synchronize read-modify-write sequences with an appropriately scoped lock.
+- Move critical updates into a database using transactions, version columns, or optimistic locking.
+- Design operations idempotently so request retries do not duplicate state.
 
-Ví dụ dùng synchronized trên một object giỏ hàng:
+Example using `synchronized` on a cart object:
 
 ```java
 ShoppingCart cart =
@@ -273,11 +273,11 @@ synchronized (cart) {
 }
 ```
 
-Đây chỉ là minh họa cho thao tác trong một JVM. Nếu session được replicate giữa nhiều Tomcat node, `synchronized` không tạo distributed lock và không bảo vệ thao tác trên node khác. Với dữ liệu nghiệp vụ quan trọng, nên dùng cơ chế transaction/concurrency ở tầng lưu trữ.
+This illustrates single-JVM handling only. If sessions are replicated across multiple Tomcat nodes, `synchronized` does not provide a distributed lock and will not protect concurrent mutations on other nodes. For critical business state, rely on storage-layer transactions and concurrency controls.
 
-## 11. Application scope: dữ liệu dùng chung trong ServletContext
+## 11. Application scope: shared data in ServletContext
 
-`ServletContext` đại diện cho một web application đang được triển khai trong Tomcat. Application-scoped attributes được truy cập bằng `getAttribute()`, `setAttribute()` và `removeAttribute()`:
+`ServletContext` represents a web application deployed in Tomcat. Application-scoped attributes are accessed via `getAttribute()`, `setAttribute()`, and `removeAttribute()`:
 
 ```java
 ServletContext context = getServletContext();
@@ -287,22 +287,22 @@ CatalogVersion current =
         (CatalogVersion) context.getAttribute("catalogVersion");
 ```
 
-Các request và session thuộc cùng Context có thể truy cập attribute đó. Những trường hợp sử dụng phù hợp:
+Requests and sessions within the same Context can access that attribute. Appropriate use cases:
 
-- Cấu hình ứng dụng đã được kiểm tra và không thay đổi thường xuyên.
-- Cache dùng chung trong một JVM, có chính sách giới hạn dung lượng và hết hạn.
-- Service object hoặc registry nội bộ ứng dụng.
-- Thông tin khởi tạo được tạo một lần khi Context khởi động.
+- Validated application configuration that rarely changes.
+- In-JVM shared caches with bounded capacity and expiration policies.
+- Application-internal service objects or registries.
+- Startup data computed once when the Context initializes.
 
-Không lưu dữ liệu riêng của người dùng vào `ServletContext`. Nếu đặt `currentUser`, `shoppingCart` hoặc request-specific state ở application scope, các request của người dùng khác có thể đọc/ghi cùng dữ liệu và gây rò rỉ thông tin nghiêm trọng.
+Never store user-specific data in `ServletContext`. Placing `currentUser`, `shoppingCart`, or request-specific state in application scope lets other users' requests read or overwrite it, causing severe data leaks.
 
-Application scope chỉ chia sẻ trong một web application Context của một JVM. Nó không tự chia sẻ giữa hai Tomcat instance hoặc các node trong cluster. Khi deploy lại Context, ServletContext mới được tạo; attribute cũ không nên được xem là dữ liệu bền vững.
+Application scope is shared only within one web application Context inside a single JVM. It is not automatically shared across separate Tomcat instances or cluster nodes. When a Context redeploys, a fresh `ServletContext` is created; old attributes must not be treated as durable persistence.
 
-## 12. Application scope và xử lý đồng thời
+## 12. Application scope and concurrency
 
-Nhiều request thread cùng truy cập một ServletContext. Do đó object được đặt trong application scope cần được thiết kế cho concurrency. Một cấu hình immutable được khởi tạo đầy đủ trước khi publish thường dễ quản lý hơn một object mutable bị nhiều request sửa tự do.
+Many request threads access the same `ServletContext` concurrently. Thus, objects placed in application scope must be designed for concurrency. An immutable configuration object fully initialized before publishing is far easier to manage than a mutable object freely edited by concurrent requests.
 
-Ví dụ dùng `ConcurrentHashMap` cho cache đơn giản:
+Example using `ConcurrentHashMap` for a simple cache:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -316,15 +316,15 @@ Product product = cache.computeIfAbsent(
         productId, id -> productService.load(id));
 ```
 
-Đoạn code giả định cache đã được tạo và đặt vào ServletContext trong giai đoạn khởi tạo. `ConcurrentHashMap` bảo vệ thao tác trên map, nhưng không tự làm cho object `Product` mutable bên trong trở nên thread-safe. Cũng cần kiểm soát cache size, eviction, thời gian sống và lỗi khi tải dữ liệu.
+This snippet assumes the cache was created and stored in `ServletContext` during initialization. `ConcurrentHashMap` protects map operations, yet does not automatically make mutable `Product` objects inside it thread-safe. You must also manage cache size, eviction, TTL, and error handling when loading entries.
 
-Không dùng `synchronized(context)` như một khóa toàn cục cho mọi request nếu không có lý do rõ ràng. Khóa rộng có thể tuần tự hóa nhiều request và làm giảm throughput. Dùng lock ở đúng vùng dữ liệu cần bảo vệ hoặc chọn cấu trúc dữ liệu concurrent phù hợp.
+Do not use `synchronized(context)` as a global lock across every request without a compelling reason. Coarse locking serializes concurrent requests and hurts throughput. Lock only the specific data region requiring protection, or select appropriate concurrent data structures.
 
-## 13. Khởi tạo và dọn dẹp application scope
+## 13. Initializing and cleaning up application scope
 
-`ServletContextListener` cho phép ứng dụng khởi tạo tài nguyên khi Context bắt đầu và giải phóng chúng khi Context bị hủy.
+`ServletContextListener` allows an application to initialize resources when the Context starts and release them when the Context is destroyed.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.servlet.ServletContext;
@@ -357,29 +357,29 @@ public class ApplicationResourcesListener
 }
 ```
 
-Ví dụ minh họa việc đặt executor vào application scope và dọn dẹp khi Context dừng. Trong production, cần chờ executor kết thúc trong thời gian giới hạn, xử lý tác vụ còn lại, tránh tạo thread không daemon bị bỏ quên và không đóng executor dùng chung do container hoặc nền tảng khác quản lý.
+This example shows placing an executor in application scope and shutting it down when the Context stops. In production, await termination with a bounded timeout, handle remaining tasks, avoid leaked non-daemon threads, and never shut down shared executors managed by the container or another platform layer.
 
-Không khởi tạo thread pool mới trong mỗi request hoặc mỗi lần gọi Servlet. Nếu dùng executor riêng, nó phải có vòng đời gắn với ứng dụng và được dừng đúng cách khi Context undeploy/reload. Nếu tác vụ nền có thể tiếp tục sau khi Context bị hủy, phải hủy tác vụ và ngăn nó truy cập class hoặc tài nguyên đã bị giải phóng.
+Never create a new thread pool per request or per Servlet invocation. If using a custom executor, tie its lifecycle to the application and shut it down cleanly on Context undeploy/reload. If background tasks might outlive Context destruction, cancel them and prevent access to unloaded classes or closed resources.
 
-`ServletContextListener` là nơi phù hợp cho tài nguyên cấp ứng dụng. `HttpSessionListener` phù hợp để theo dõi session được tạo/hủy; `ServletRequestListener` theo dõi vòng đời request. Các listener không thay thế việc quản lý resource lifecycle của datasource hoặc executor nếu chúng được container/framework quản lý riêng.
+`ServletContextListener` fits application-level resources. `HttpSessionListener` tracks session creation/destruction; `ServletRequestListener` tracks request lifecycles. Listeners do not replace lifecycle management for container/framework-managed DataSources or executors.
 
-## 14. Các listener gắn với từng phạm vi
+## 14. Listeners tied to each scope
 
-Servlet API cung cấp listener để quan sát các sự kiện vòng đời:
+The Servlet API provides listeners to observe lifecycle events:
 
-| Listener | Sự kiện | Phạm vi |
+| Listener | Events | Scope |
 |---|---|---|
-| `ServletRequestListener` | Request được khởi tạo và kết thúc | Request |
-| `ServletRequestAttributeListener` | Request attribute được thêm, thay đổi hoặc xóa | Request |
-| `HttpSessionListener` | Session được tạo hoặc hủy | Session |
-| `HttpSessionAttributeListener` | Session attribute được thêm, thay đổi hoặc xóa | Session |
-| `HttpSessionIdListener` | Session ID thay đổi | Session |
-| `ServletContextListener` | Context khởi tạo hoặc bị hủy | Application |
-| `ServletContextAttributeListener` | Application attribute được thêm, thay đổi hoặc xóa | Application |
+| `ServletRequestListener` | Request initialized and destroyed | Request |
+| `ServletRequestAttributeListener` | Request attribute added, replaced, or removed | Request |
+| `HttpSessionListener` | Session created or destroyed | Session |
+| `HttpSessionAttributeListener` | Session attribute added, replaced, or removed | Session |
+| `HttpSessionIdListener` | Session ID changed | Session |
+| `ServletContextListener` | Context initialized or destroyed | Application |
+| `ServletContextAttributeListener` | Application attribute added, replaced, or removed | Application |
 
-Listener hữu ích cho logging, metric, cleanup hoặc đồng bộ trạng thái nội bộ. Không nên dùng listener để thực hiện công việc nặng hoặc gọi dịch vụ bên ngoài đồng bộ trong mọi request/session event nếu điều đó làm tăng latency.
+Listeners are useful for logging, metrics, cleanup, or internal state synchronization. Avoid doing heavy work or synchronous external calls in every request/session event if doing so adds latency.
 
-Ví dụ theo dõi số session đang hoạt động:
+Example tracking active sessions:
 
 ```java
 import jakarta.servlet.annotation.WebListener;
@@ -407,84 +407,84 @@ public class ActiveSessionListener implements HttpSessionListener {
 }
 ```
 
-Counter trên chỉ là ví dụ trong một JVM và classloader. Khi có nhiều Tomcat instance, mỗi node có counter riêng; đây không phải số session toàn cluster. Khi ứng dụng reload, static counter được tạo lại. Metric production nên gắn nhãn node/context và dùng hệ thống giám sát tổng hợp phù hợp.
+This counter only tracks a single JVM and classloader. With multiple Tomcat instances, each node maintains its own counter; this is not a cluster-wide session count. When the application reloads, static counters reset. Production metrics should be tagged by node/context and aggregated via proper monitoring systems.
 
-## 15. Phân biệt scope của Servlet với scope của framework
+## 15. Distinguishing Servlet scopes from framework scopes
 
-Các framework như Spring có khái niệm request scope, session scope và application scope. Chúng có thể ánh xạ lên Servlet request, `HttpSession` và `ServletContext`, nhưng vòng đời bean, proxy và cách inject là cơ chế của framework.
+Frameworks like Spring define request scope, session scope, and application scope. These can map onto Servlet requests, `HttpSession`, and `ServletContext`, though bean lifecycles, proxies, and injection mechanics belong to the framework.
 
-Ví dụ:
+For example:
 
-- Spring request-scoped bean thường được phân giải theo request hiện tại.
-- Spring session-scoped bean thường gắn với session hiện tại.
-- Spring application-scoped bean thường gắn với `ServletContext` của web application.
+- A Spring request-scoped bean is typically resolved per active request.
+- A Spring session-scoped bean typically binds to the active session.
+- A Spring application-scoped bean typically binds to the web application's `ServletContext`.
 
-Không nên cho rằng mọi object singleton của Spring là object application-scoped theo nghĩa mọi ứng dụng trong Tomcat đều chia sẻ. Singleton thường chỉ là một instance trong một Spring ApplicationContext; một Tomcat có nhiều web application có thể có nhiều Spring ApplicationContext khác nhau.
+Do not assume every Spring singleton bean is application-scoped in the sense of being shared across every application in Tomcat. A singleton usually means one instance per Spring `ApplicationContext`; a single Tomcat running multiple web applications can host multiple independent Spring `ApplicationContext` instances.
 
-Khi dùng framework, cần hiểu cả scope Servlet và scope của framework. Một bean singleton chứa mutable state có thể được nhiều request thread dùng đồng thời. Một bean request-scoped được truyền vào singleton thường cần proxy hoặc cơ chế provider để phân giải đúng instance theo request hiện hành.
+When using a framework, understand both Servlet scopes and framework scopes. A singleton bean holding mutable state can be accessed concurrently by many request threads. Injecting a request-scoped bean into a singleton typically requires a proxy or provider to resolve the right instance per active request.
 
-## 16. Session trong môi trường nhiều node
+## 16. Sessions in multi-node environments
 
-Khi chạy nhiều Tomcat instance sau load balancer, session scope đặt ra câu hỏi: request tiếp theo của người dùng sẽ đến node nào và node đó có tìm được session không?
+When running multiple Tomcat instances behind a load balancer, session scope raises a key question: which node will receive the user's next request, and will that node find the session?
 
-Các chiến lược phổ biến:
+Common strategies:
 
-1. **Sticky session/session affinity:** load balancer cố định một client/session vào một node trong một khoảng thời gian. Cách này giảm nhu cầu replicate mỗi thay đổi session, nhưng node hỏng có thể làm mất session nếu không có persistence/replication.
-2. **Session replication:** các node truyền trạng thái session cho nhau theo cơ chế cluster. Cần tính đến serialization, network overhead, latency và tương thích class giữa node.
-3. **External session store:** lưu session ở kho bên ngoài như distributed cache hoặc database thông qua cơ chế tích hợp. Các node có thể đọc trạng thái chung, nhưng cần xử lý latency, availability và concurrency.
-4. **Stateless application:** tránh giữ trạng thái nghiệp vụ trong session; mỗi request mang thông tin xác thực phù hợp và dữ liệu cần thiết được lấy từ kho dùng chung. Cách này giảm phụ thuộc session affinity nhưng không loại bỏ mọi trạng thái server-side.
+1. **Sticky sessions / session affinity:** the load balancer pins a client/session to one node for a period. This reduces the need to replicate every session change, though a node crash loses sessions lacking persistence/replication.
+2. **Session replication:** nodes synchronize session state across a cluster. Requires accounting for serialization, network overhead, latency, and class compatibility across nodes.
+3. **External session store:** sessions reside in an external store like a distributed cache or database via integration. Any node can read shared state, though latency, availability, and concurrency must be managed.
+4. **Stateless applications:** avoid keeping business state in sessions; each request carries valid authentication tokens and required data is fetched from shared stores. This lowers affinity coupling without eliminating all server-side state.
 
-Tomcat có các loại Session Manager và cơ chế clustering khác nhau theo phiên bản. Cấu hình `Manager`, `Cluster`, replication và persistence cần theo tài liệu đúng phiên bản, không sao chép cấu hình cũ mà không kiểm tra. Nếu session attributes cần serialize, các object lưu trong session phải đáp ứng yêu cầu serialization và có phiên bản class tương thích giữa node.
+Tomcat provides different Session Managers and clustering mechanisms across versions. Configure `Manager`, `Cluster`, replication, and persistence strictly according to your exact version's documentation rather than copying legacy snippets blindly. When session attributes require serialization, stored objects must satisfy serialization rules and remain class-compatible across nodes.
 
-Sticky session không phải high availability hoàn chỉnh. Nếu node mất đột ngột và session chỉ nằm trong heap node đó, người dùng có thể phải đăng nhập lại hoặc mất trạng thái phiên. Với dữ liệu quan trọng như đơn hàng, thanh toán hoặc quyền truy cập, database vẫn phải là nguồn dữ liệu bền vững; session chỉ nên giữ trạng thái tạm hoặc tham chiếu.
+Sticky sessions alone do not provide complete high availability. If a node fails abruptly while sessions live solely in its heap, users may need to log in again or lose session state. For critical data such as orders, payments, or access permissions, the database must remain the durable source of truth; sessions should only hold transient state or references.
 
-## 17. Ranh giới giữa session và application trong cluster
+## 17. Boundaries between session and application in a cluster
 
-Application scope là bộ nhớ của một `ServletContext` trong một JVM. Nếu có ba Tomcat node, mỗi node có một bản ServletContext và các application attributes riêng. Không có cơ chế tự động đồng bộ chúng.
+Application scope lives in the memory of one `ServletContext` inside one JVM. With three Tomcat nodes, each node holds its own `ServletContext` and application attributes; there is no automatic synchronization between them.
 
-Session scope có thể được sticky, replicate hoặc externalize theo cấu hình. Dù chọn cách nào, không giả định object trong application scope sẽ đi theo session hoặc được chia sẻ giữa node. Một cache trong ServletContext cần chính sách invalidation hoặc cập nhật riêng; không dựa vào việc session replication để đồng bộ cache.
+Session scope can be configured as sticky, replicated, or externalized. Regardless of strategy, never assume objects in application scope travel with sessions or synchronize across nodes. A cache inside `ServletContext` requires its own invalidation or refresh policy; do not expect session replication to synchronize caches.
 
-Nếu nhiều node cùng cập nhật một dữ liệu dùng chung, dùng kho dữ liệu hoặc hệ thống coordination có semantics rõ ràng. Static field, `synchronized` và `ConcurrentHashMap` chỉ giải quyết concurrency trong phạm vi JVM/classloader phù hợp; chúng không tạo khóa hoặc dữ liệu dùng chung trên toàn cluster.
+When multiple nodes update shared data concurrently, use a data store or coordination system with clear semantics. Static fields, `synchronized`, and `ConcurrentHashMap` only resolve concurrency within a single JVM/classloader; they do not establish cluster-wide locks or shared state.
 
-## 18. Lỗi thường gặp khi chọn sai scope
+## 18. Common bugs from choosing the wrong scope
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Dữ liệu người dùng A xuất hiện với người dùng B | Lưu dữ liệu riêng người dùng trong ServletContext hoặc static mutable field dùng chung. | Chuyển sang session/request hoặc kho dữ liệu có khóa người dùng rõ ràng; rà soát cache key. |
-| Dữ liệu biến mất sau redirect | Đặt dữ liệu trong request attribute rồi redirect tạo request mới. | Dùng session flash attribute hoặc lưu server-side rồi chuyển reference. |
-| Hai tab cập nhật giỏ hàng làm mất sản phẩm | Nhiều request đồng thời sửa cùng session object mutable. | Đồng bộ thao tác, dùng immutable update hoặc transaction ở database. |
-| Session mất sau khi deploy/restart | Session chỉ nằm trong memory hoặc Context bị reload. | Xác định yêu cầu persistence; dùng session store/replication hoặc thiết kế stateless. |
-| Người dùng phải đăng nhập lại khi request đổi node | Sticky session chưa bật hoặc session chưa được chia sẻ. | Kiểm tra affinity, replication/external store và cookie session. |
-| Heap tăng theo số người dùng | Session lưu object lớn hoặc timeout quá dài. | Giảm dữ liệu session, đặt timeout, theo dõi session count và heap. |
-| Thread tăng sau reload ứng dụng | Executor/timer/background thread không được dừng khi Context bị hủy. | Dọn dẹp trong lifecycle listener và dùng executor có vòng đời rõ ràng. |
-| Cache giữa node không đồng nhất | Dùng ServletContext attribute như thể nó là shared cluster state. | Dùng distributed cache hoặc cơ chế invalidation đồng bộ. |
-| Request attribute không có ở trang đích | Redirect thay vì forward, hoặc code tạo request mới. | Dùng forward/include nếu cần cùng request; nếu redirect, lưu dữ liệu theo cơ chế khác. |
+| User A sees User B's data | User-specific data stored in `ServletContext` or shared static mutable field | Move to session/request scope or user-keyed data store; audit cache keys |
+| Data vanishes after redirect | Stored in request attribute, then redirect issued a new request | Use session flash attributes or persist server-side and pass a reference |
+| Two tabs updating cart drop items | Concurrent requests mutating the same session object | Synchronize operations, use immutable updates, or use database transactions |
+| Sessions vanish after deploy/restart | Sessions lived only in memory or Context reloaded | Determine persistence needs; use external session store/replication or stateless design |
+| Users forced to re-login on node switch | Sticky sessions disabled or sessions not shared | Check affinity, replication/external store, and session cookies |
+| Heap grows with user count | Sessions hold large objects or overly long timeouts | Trim session payloads, set timeouts, monitor session counts and heap |
+| Thread count grows after reload | Executors/timers/background threads not stopped on Context destruction | Clean up in lifecycle listeners and bind executors to lifecycle |
+| Caches diverge across nodes | Treated `ServletContext` attributes as cluster-shared state | Use a distributed cache or synchronized invalidation mechanism |
+| Request attribute missing at destination | Used redirect instead of forward, or code issued a new request | Use forward/include to stay in the same request; use another mechanism across redirects |
 
-## 19. Kiểm tra và giám sát các phạm vi
+## 19. Monitoring and inspecting scopes
 
-Khi vận hành, cần quan sát từng phạm vi bằng metric phù hợp:
+In operations, observe each scope with appropriate metrics:
 
-| Phạm vi | Metric/log hữu ích | Câu hỏi vận hành |
+| Scope | Useful metrics/logs | Operational questions |
 |---|---|---|
-| Request | Request count, latency, error rate, async timeout, correlation ID | Request nào chậm hoặc thất bại? Có attribute/context propagation sai không? |
-| Session | Active session count, creation/destruction rate, timeout, session size, replication failures | Session có tăng không kiểm soát? Người dùng có mất session khi đổi node? |
-| Application | Context startup/reload, cache size/hit rate, executor state, resource lifecycle | Cache có tăng vô hạn? Tài nguyên có được giải phóng khi undeploy? |
+| Request | Request count, latency, error rate, async timeouts, correlation ID | Which requests are slow or failing? Is attribute/context propagation broken? |
+| Session | Active session count, creation/destruction rates, timeouts, session size, replication failures | Are sessions growing unbounded? Are users losing sessions across nodes? |
+| Application | Context startup/reload, cache size/hit rate, executor state, resource lifecycle | Is cache memory unbounded? Are resources released on undeploy? |
 
-Tomcat có thể cung cấp thông tin session manager qua JMX tùy Manager và phiên bản. Các metric như active sessions, maximum active sessions, session creation/expiration và processing time giúp phát hiện xu hướng. Nếu cần số liệu toàn cluster, phải tổng hợp từ từng node hoặc dùng hệ thống quản lý session bên ngoài.
+Tomcat can expose session manager metrics via JMX depending on the Manager and version. Metrics like active sessions, max active sessions, session creation/expiration counts, and processing time highlight trends. Cluster-wide totals require aggregating across nodes or querying external session management systems.
 
-Không ghi session ID, cookie, token hoặc dữ liệu cá nhân vào log. Nếu cần liên kết log theo session, dùng mã tham chiếu đã được che hoặc băm theo chính sách bảo mật, và bảo đảm không thể dùng giá trị log để chiếm session.
+Never log session IDs, cookies, tokens, or personal data. When correlating logs by session, use a masked or hashed reference compliant with security policy, ensuring logged values cannot be used to hijack sessions.
 
-## 20. Checklist lựa chọn phạm vi
+## 20. Scope selection checklist
 
-- Dữ liệu chỉ cần trong một lần xử lý và qua forward/include: dùng request attribute.
-- Dữ liệu cần tồn tại giữa các request của cùng người dùng: cân nhắc session.
-- Dữ liệu dùng chung giữa các request trong một web application: cân nhắc ServletContext/application scope.
-- Dữ liệu cần tồn tại qua restart hoặc deploy: lưu ở kho bền vững, không chỉ ở request/session/application memory.
-- Dữ liệu cần chia sẻ giữa các Context hoặc Tomcat node: dùng dịch vụ/kho dữ liệu chung có hợp đồng rõ ràng.
-- Mọi mutable object trong session/application scope phải có chiến lược concurrency.
-- Không giữ request/response object hoặc thread-local qua ranh giới vòng đời.
-- Bảo vệ session ID, đổi ID sau xác thực và invalidate khi logout.
-- Dọn dẹp executor, timer, listener và resource khi Context dừng.
-- Theo dõi session count, session size, cache size, request latency và lifecycle events.
+- Data needed only during a single execution and across forward/include: use request attributes.
+- Data needed across multiple requests from the same user: consider session scope.
+- Data shared across requests within one web application: consider `ServletContext`/application scope.
+- Data needing to survive restarts or deployments: store in durable persistence rather than request/session/application memory alone.
+- Data needing to be shared across Contexts or Tomcat nodes: use a shared service/data store with explicit contracts.
+- Every mutable object in session/application scope must have a concurrency strategy.
+- Never retain request/response objects or thread-locals across lifecycle boundaries.
+- Protect session IDs, rotate IDs after authentication, and invalidate on logout.
+- Clean up executors, timers, listeners, and resources when the Context stops.
+- Monitor session count, session size, cache size, request latency, and lifecycle events.
 
-Request, session và application scope mô tả ba vòng đời dữ liệu khác nhau trong một Servlet web application. Request scope truyền dữ liệu trong một lần xử lý; session scope giữ trạng thái theo phiên người dùng; application scope chia sẻ dữ liệu trong một Context. Khi chọn đúng phạm vi, quản lý concurrency và hiểu giới hạn giữa Context/JVM/node, ứng dụng Tomcat sẽ tránh được rò rỉ dữ liệu, lỗi trạng thái và vấn đề tài nguyên trong production.
+Request, session, and application scopes define three distinct data lifetimes in a Servlet web application. Request scope carries data through a single execution; session scope preserves per-user session state; application scope shares data within one Context. By choosing the right scope, managing concurrency, and respecting Context/JVM/node boundaries, Tomcat applications avoid data leaks, state corruption, and resource issues in production.

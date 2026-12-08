@@ -1,74 +1,74 @@
-# Truyền tham số, giá trị trả về và bảo toàn thanh ghi theo ABI
+# Parameter Passing, Return Values, and Register Preservation under the ABI
 
-Khi một hàm gọi hàm khác, hai bên phải thống nhất cách truyền đối số, nơi đặt giá trị trả về, thanh ghi nào được phép thay đổi và cách tổ chức stack. Quy ước này được gọi là **calling convention**. Nó là một phần quan trọng của **Application Binary Interface (ABI)**, giúp mã được biên dịch từ các file hoặc thư viện khác nhau có thể gọi lẫn nhau đúng cách.
+When one function calls another, both sides must agree on how arguments are passed, where the return value is placed, which registers may be modified, and how the stack is organized. This convention is called a **calling convention**. It is a crucial part of the **Application Binary Interface (ABI)**, enabling code compiled from different files or libraries to call each other properly.
 
-ABI quy định hợp đồng ở mức nhị phân. Một hàm có thể chạy đúng thuật toán nhưng vẫn làm hỏng chương trình nếu vi phạm ABI, chẳng hạn ghi đè thanh ghi callee-saved, làm sai stack alignment hoặc đọc đối số từ sai thanh ghi. Vì vậy, khi đọc assembly, viết hàm assembly hoặc liên kết thư viện, cần biết rõ ABI của nền tảng đang dùng.
+An ABI specifies a binary-level contract. A function may implement the right algorithm and still break the program if it violates the ABI—for instance, by overwriting a callee-saved register, breaking stack alignment, or reading arguments from the wrong register. Therefore, when reading assembly, writing assembly functions, or linking libraries, you must clearly know the ABI of the target platform.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt ISA, ABI và calling convention.
-- Mô tả chu trình gọi hàm, truyền đối số, tạo stack frame và trả về.
-- Xác định thanh ghi truyền đối số và thanh ghi nhận giá trị trả về trên các ABI phổ biến.
-- Phân biệt caller-saved và callee-saved registers.
-- Giải thích trách nhiệm bảo toàn thanh ghi của caller và callee.
-- Áp dụng quy tắc stack alignment và hiểu vai trò của shadow space/red zone.
-- Giải thích cách ABI xử lý đối số floating-point, đối số trên stack, hàm variadic và aggregate return.
-- Đọc ví dụ assembly x86-64 System V và Windows x64.
-- Nhận diện lỗi ABI thường gặp khi viết assembly hoặc gọi thư viện.
-- Dùng compiler output và debugger để kiểm tra cách truyền tham số thực tế.
+- Distinguish ISA, ABI, and calling convention.
+- Describe the function call cycle, argument passing, stack frame setup, and return.
+- Identify argument-passing registers and return-value registers across common ABIs.
+- Distinguish caller-saved and callee-saved registers.
+- Explain register-preservation responsibilities of caller and callee.
+- Apply stack alignment rules and understand the roles of shadow space/red zone.
+- Explain how an ABI handles floating-point arguments, stack arguments, variadic functions, and aggregate returns.
+- Read x86-64 System V and Windows x64 assembly examples.
+- Identify common ABI bugs when writing assembly or calling libraries.
+- Use compiler output and a debugger to inspect actual parameter passing.
 
-## 1. ISA, ABI và calling convention
+## 1. ISA, ABI, and calling convention
 
-Ba khái niệm liên quan nhưng không đồng nghĩa:
+Three related but non-synonymous concepts:
 
-- **Instruction Set Architecture (ISA):** tập lệnh mà CPU hiểu, các thanh ghi kiến trúc, kiểu dữ liệu, chế độ địa chỉ và hành vi lệnh. Ví dụ: x86-64 và AArch64.
-- **Application Binary Interface (ABI):** hợp đồng để các thành phần đã biên dịch có thể tương tác ở mức nhị phân. ABI có thể quy định calling convention, kích thước/căn chỉnh kiểu dữ liệu, quy tắc symbol/linking, object format, exception/unwind và một số quy tắc hệ thống.
-- **Calling convention:** phần quy định cụ thể cách gọi hàm: đối số đi qua thanh ghi hay stack, giá trị trả về nằm ở đâu, thanh ghi nào caller/callee phải bảo toàn và stack phải căn chỉnh ra sao.
+- **Instruction Set Architecture (ISA):** the instruction set understood by the CPU, architectural registers, data types, addressing modes, and instruction behavior. Examples: x86-64 and AArch64.
+- **Application Binary Interface (ABI):** the contract allowing compiled components to interact at the binary level. An ABI can specify the calling convention, data-type sizes/alignment, symbol/linking rules, object format, exception/unwind rules, and certain system rules.
+- **Calling convention:** the specific part governing how functions are called: whether arguments pass via registers or the stack, where return values live, which registers the caller/callee must preserve, and how the stack must be aligned.
 
-Hai hệ thống cùng dùng ISA x86-64 vẫn có thể dùng ABI khác nhau. Ví dụ, Linux và nhiều hệ Unix dùng System V AMD64 ABI; Windows dùng Microsoft x64 calling convention. Một hàm assembly tuân theo quy tắc của Linux không thể mặc định được gọi an toàn theo ABI Windows.
+Two systems sharing the x86-64 ISA can still use different ABIs. For example, Linux and many Unix systems use the System V AMD64 ABI; Windows uses the Microsoft x64 calling convention. An assembly function following Linux rules cannot by default be safely called under the Windows ABI.
 
-### Vì sao cần một hợp đồng chung?
+### Why is a shared contract needed?
 
-Giả sử chương trình C gọi một hàm được viết bằng assembly. Compiler của C cần biết đối số đầu tiên nằm ở đâu, giá trị trả về đọc từ đâu và thanh ghi nào còn giữ giá trị sau lệnh `call`. Hàm assembly cần làm đúng những điều đó. Nếu hai bên không cùng tuân theo ABI, chương trình có thể lỗi dù từng đoạn mã riêng lẻ có vẻ hợp lý.
+Suppose a C program calls a function written in assembly. The C compiler needs to know where the first argument sits, where to read the return value from, and which registers remain intact after `call`. The assembly function must adhere to those exact rules. If the two sides do not follow the same ABI, the program can fail even if each individual code snippet looks reasonable.
 
-ABI cũng cho phép thư viện được biên dịch độc lập với ứng dụng. Khi cả hai dùng cùng ABI và các điều kiện tương thích khác, linker có thể nối các object file thành chương trình thực thi.
+An ABI also allows libraries to be compiled independently from applications. When both use the same ABI and meet other compatibility conditions, the linker can combine object files into an executable program.
 
-## 2. Chu trình gọi và trả về của một hàm
+## 2. Call and return cycle of a function
 
-Một lời gọi hàm thông thường có thể được hình dung qua các bước:
+A typical function call can be pictured through these steps:
 
-1. Caller chuẩn bị đối số theo calling convention.
-2. Caller bảo vệ những giá trị trong caller-saved registers mà nó còn cần sau lời gọi.
-3. Caller thực hiện lệnh gọi, chẳng hạn `call` trên x86-64 hoặc `bl` trên AArch64.
-4. Callee nhận đối số, có thể lưu thanh ghi callee-saved mà nó sẽ sử dụng và tạo vùng stack cần thiết.
-5. Callee thực hiện công việc, đặt kết quả vào vị trí ABI quy định.
-6. Callee khôi phục các thanh ghi callee-saved đã thay đổi và trả quyền điều khiển về caller.
-7. Caller đọc kết quả và tiếp tục.
+1. The caller prepares arguments according to the calling convention.
+2. The caller protects any values in caller-saved registers that it still needs after the call.
+3. The caller executes the call instruction, such as `call` on x86-64 or `bl` on AArch64.
+4. The callee receives arguments, may save callee-saved registers it plans to use, and allocates required stack space.
+5. The callee performs its work and places the result in the ABI-designated location.
+6. The callee restores any callee-saved registers it modified and returns control to the caller.
+7. The caller reads the result and continues.
 
 ```mermaid
 sequenceDiagram
     participant Caller
-    participant ABI as Quy ước gọi hàm
+    participant ABI as Calling Convention
     participant Callee
-    Caller->>Caller: Chuẩn bị đối số
+    Caller->>Caller: Prepare arguments
     Caller->>Callee: call / bl
-    Note over Caller,Callee: Đối số ở register hoặc stack theo ABI
-    Callee->>Callee: Prologue, lưu thanh ghi cần bảo toàn
-    Callee->>Callee: Thực thi thân hàm
-    Callee->>Callee: Đặt giá trị trả về
-    Callee-->>Caller: ret / ret tương ứng
-    Caller->>Caller: Đọc kết quả và tiếp tục
+    Note over Caller,Callee: Arguments in registers or stack per ABI
+    Callee->>Callee: Prologue, save preserved registers
+    Callee->>Callee: Execute function body
+    Callee->>Callee: Place return value
+    Callee-->>Caller: corresponding ret
+    Caller->>Caller: Read result and continue
 ```
 
-Trình biên dịch có thể tối ưu hoặc loại bỏ một số bước. Hàm leaf không gọi hàm khác có thể không cần lưu địa chỉ trả về ra stack ngoài cơ chế của lệnh gọi; compiler cũng có thể bỏ frame pointer hoặc dùng tail call. Dù cách triển khai thay đổi, hợp đồng ABI vẫn phải được giữ.
+The compiler may optimize away or eliminate some steps. A leaf function that calls no other functions may not need to save the return address onto the stack beyond the call instruction's mechanism; the compiler may also omit the frame pointer or perform a tail call. Even when the implementation changes, the ABI contract must still be upheld.
 
-## 3. Truyền đối số bằng thanh ghi và stack
+## 3. Passing arguments via registers and the stack
 
-CPU có số lượng thanh ghi hữu hạn nhưng hàm có thể nhận nhiều đối số. ABI thường ưu tiên truyền các đối số đầu qua thanh ghi để giảm truy cập bộ nhớ. Khi số lượng hoặc loại đối số vượt khả năng thanh ghi, phần còn lại được đặt trên stack hoặc truyền qua vùng nhớ theo quy tắc ABI.
+A CPU has a finite number of registers, yet a function can take many arguments. ABIs typically prioritize passing initial arguments through registers to reduce memory accesses. When the count or type of arguments exceeds register capacity, the remainder are placed on the stack or passed via memory according to ABI rules.
 
-Ví dụ hàm C:
+C function example:
 
 ```c
 long combine(long a, long b, long c) {
@@ -76,93 +76,93 @@ long combine(long a, long b, long c) {
 }
 ```
 
-Compiler cần ánh xạ `a`, `b`, `c` vào các vị trí mà caller và callee cùng hiểu. Trên x86-64 System V, ba đối số integer/pointer đầu thường nằm trong `RDI`, `RSI`, `RDX`. Trên Windows x64, chúng thường nằm trong `RCX`, `RDX`, `R8`.
+The compiler must map `a`, `b`, `c` into locations understood by both caller and callee. On x86-64 System V, the first three integer/pointer arguments usually live in `RDI`, `RSI`, `RDX`. On Windows x64, they usually live in `RCX`, `RDX`, `R8`.
 
-Đối số vượt số thanh ghi được quy định sẽ nằm trên stack. Vị trí, padding và alignment phụ thuộc ABI; không nên tự suy ra bằng cách đếm số lệnh `push` trong một hàm đã tối ưu.
+Arguments exceeding the designated registers go on the stack. Exact positions, padding, and alignment depend on the ABI; do not deduce them simply by counting `push` instructions in an optimized function.
 
-### Đối số không nhất thiết đều là integer
+### Arguments are not necessarily all integers
 
-ABI thường phân loại đối số theo kiểu dữ liệu:
+ABIs typically classify arguments by data type:
 
-- Integer và pointer.
+- Integer and pointer.
 - Floating-point.
 - Vector/SIMD.
-- Aggregate như `struct` hoặc `union`.
+- Aggregates such as `struct` or `union`.
 
-Một số ABI có nhóm thanh ghi riêng cho floating-point/vector. Aggregate có thể được chia thành các phần và đặt vào nhiều thanh ghi, hoặc được truyền qua stack/vùng nhớ. Quy tắc cụ thể phải tra đúng ABI và kiểu dữ liệu.
+Some ABIs have separate register groups for floating-point/vector values. Aggregates may be split into parts and placed into multiple registers, or passed via the stack/memory. Exact rules must be checked against the right ABI and data type.
 
-## 4. Caller-saved và callee-saved registers
+## 4. Caller-saved and callee-saved registers
 
-Đây là một trong những quy tắc quan trọng nhất khi gọi hàm.
+This is one of the most important rules when calling a function.
 
 ### Caller-saved (volatile) registers
 
-Caller-saved là các thanh ghi mà **callee được phép ghi đè**. Nếu caller đang giữ giá trị cần dùng sau lời gọi, caller phải tự lưu giá trị đó trước khi gọi và khôi phục sau khi hàm trả về.
+Caller-saved registers are registers that **the callee is permitted to overwrite**. If the caller holds a value it needs after the call, the caller must save that value before the call and restore it after the function returns.
 
-Ví dụ: caller giữ biến tạm trong `R10`, rồi gọi hàm khác. Nếu ABI quy định `R10` là caller-saved, caller không được giả định `R10` còn nguyên sau `call`.
+Example: the caller keeps a temporary variable in `R10`, then calls another function. If the ABI defines `R10` as caller-saved, the caller cannot assume `R10` remains intact after `call`.
 
 ### Callee-saved (non-volatile) registers
 
-Callee-saved là các thanh ghi mà **callee phải khôi phục giá trị ban đầu** nếu callee sử dụng và làm thay đổi chúng. Caller có thể dựa vào việc các thanh ghi này còn nguyên sau khi hàm trả về.
+Callee-saved registers are registers whose **original values the callee must restore** if the callee uses and modifies them. The caller can rely on these registers remaining intact after the function returns.
 
-Nếu callee không dùng một thanh ghi callee-saved, nó không cần lưu/khôi phục thanh ghi đó. Nếu có dùng, cách phổ biến là lưu vào stack ở prologue và khôi phục ở epilogue.
+If the callee does not use a callee-saved register, it does not need to save or restore it. If it does use one, the common pattern is to save it to the stack in the prologue and restore it in the epilogue.
 
-### So sánh trách nhiệm
+### Responsibility comparison
 
-| Loại thanh ghi | Ai chịu trách nhiệm bảo toàn? | Caller được giả định điều gì sau call? |
+| Register Category | Who is responsible for preservation? | What may the caller assume after `call`? |
 |---|---|---|
-| Caller-saved / volatile | Caller lưu nếu còn cần giá trị | Giá trị có thể đã thay đổi |
-| Callee-saved / non-volatile | Callee khôi phục nếu đã thay đổi | Giá trị ban đầu được giữ nguyên |
+| Caller-saved / volatile | Caller saves if it still needs the value | The value may have changed |
+| Callee-saved / non-volatile | Callee restores if it modified it | The original value is preserved |
 
-Quy tắc này không nói thanh ghi nào “quan trọng hơn”. Nó chia chi phí lưu trạng thái giữa hai phía để compiler có thể tối ưu theo cách sử dụng thực tế.
+This rule does not mean some registers are "more important." It splits the cost of state preservation between both sides so the compiler can optimize according to actual usage.
 
-## 5. Ví dụ caller-saved và callee-saved trên x86-64
+## 5. Caller-saved and callee-saved example on x86-64
 
-Giả sử một hàm cần giữ giá trị tạm qua lời gọi hàm khác. Compiler có thể đặt giá trị đó vào thanh ghi callee-saved, hoặc spill ra stack nếu phù hợp.
+Suppose a function needs to keep a temporary value across a call to another function. The compiler may place that value in a callee-saved register, or spill it to the stack if appropriate.
 
-Ví dụ assembly theo System V AMD64:
+Assembly example under System V AMD64:
 
 ```asm
 ; long wrapper(long x)
 ; long helper(long x)
 ;
-; SysV: x được truyền trong RDI, kết quả trong RAX.
+; SysV: x is passed in RDI, result in RAX.
 
 wrapper:
-    push    rbx             ; RBX là callee-saved: lưu giá trị cũ
-    lea     rbx, [rdi + 1]  ; giữ x + 1 qua lời gọi helper
-    call    helper          ; helper có thể ghi đè caller-saved
-    add     rax, rbx        ; kết quả helper + giá trị đã giữ
-    pop     rbx             ; khôi phục RBX của caller
+    push    rbx             ; RBX is callee-saved: save old value
+    lea     rbx, [rdi + 1]  ; preserve x + 1 across call to helper
+    call    helper          ; helper may overwrite caller-saved regs
+    add     rax, rbx        ; helper result + preserved value
+    pop     rbx             ; restore caller's RBX
     ret
 ```
 
-Ở ví dụ này, `wrapper` thay đổi `RBX`, nên phải khôi phục `RBX` trước khi trả về. `RDI` là caller-saved, nhưng không cần lưu vì wrapper không dùng lại đối số sau lệnh gọi `helper`. `RAX` chứa kết quả trả về của `helper` và cũng là thanh ghi caller-saved; wrapper dùng kết quả ngay sau call.
+In this example, `wrapper` modifies `RBX`, so it must restore `RBX` before returning. `RDI` is caller-saved, but does not need saving because `wrapper` does not reuse the argument after calling `helper`. `RAX` holds the return value of `helper` and is also caller-saved; `wrapper` uses the result immediately after the call.
 
-`push rbx` làm stack pointer giảm 8 byte. Khi vào hàm theo SysV AMD64, `RSP` thường có giá trị lệch 8 byte so với biên 16 byte vì lệnh `call` đã đẩy return address. Push thêm 8 byte làm `RSP` căn chỉnh về 16 byte trước lệnh `call helper`, đáp ứng yêu cầu alignment trong ví dụ này.
+`push rbx` decreases the stack pointer by 8 bytes. Upon entering a function under SysV AMD64, `RSP` is normally offset by 8 bytes from a 16-byte boundary because `call` pushed the return address. Pushing another 8 bytes aligns `RSP` to 16 bytes before `call helper`, satisfying the alignment requirement in this example.
 
-Nếu hàm lưu nhiều thanh ghi hoặc cấp phát local variables, compiler tính toàn bộ kích thước prologue sao cho stack vẫn đúng alignment tại mọi điểm cần thiết.
+If a function saves multiple registers or allocates local variables, the compiler calculates the total prologue size so that the stack remains properly aligned at every required point.
 
-## 6. System V AMD64 ABI trên Linux và nhiều hệ Unix
+## 6. System V AMD64 ABI on Linux and many Unix systems
 
-System V AMD64 ABI là calling convention phổ biến cho chương trình x86-64 trên Linux và nhiều hệ Unix-like. Bảng sau mô tả quy tắc cơ bản cho lời gọi hàm thông thường; aggregate, vector, variadic và một số kiểu đặc biệt có quy tắc phân loại bổ sung.
+The System V AMD64 ABI is the common calling convention for x86-64 programs on Linux and many Unix-like systems. The tables below describe baseline rules for ordinary calls; aggregates, vectors, variadics, and special types have additional classification rules.
 
-### Thanh ghi truyền đối số
+### Argument-passing registers
 
-| Nhóm đối số | Thanh ghi theo thứ tự |
+| Argument Group | Registers in Order |
 |---|---|
 | Integer/pointer | `RDI`, `RSI`, `RDX`, `RCX`, `R8`, `R9` |
-| Floating-point | `XMM0` đến `XMM7` |
+| Floating-point | `XMM0` through `XMM7` |
 
-Hai nhóm thanh ghi được phân bổ độc lập theo phân loại đối số. Ví dụ:
+The two register groups are allocated independently based on argument classification. Example:
 
 ```c
 long calculate(long a, double scale, int mode, float bias, long count);
 ```
 
-Với các kiểu scalar đơn giản, ánh xạ thường là:
+For simple scalar types, the mapping is typically:
 
-| Đối số | Vị trí |
+| Argument | Location |
 |---|---|
 | `a` (`long`) | `RDI` |
 | `scale` (`double`) | `XMM0` |
@@ -170,73 +170,73 @@ Với các kiểu scalar đơn giản, ánh xạ thường là:
 | `bias` (`float`) | `XMM1` |
 | `count` (`long`) | `RDX` |
 
-Nếu hết thanh ghi phù hợp hoặc aggregate không thể phân vào thanh ghi theo quy tắc ABI, đối số có thể được truyền qua stack. Không thể chỉ nhìn vị trí thứ nhất/thứ hai trong danh sách tham số để suy ra một thanh ghi duy nhất cho mọi loại dữ liệu.
+If suitable registers run out or an aggregate cannot be assigned to registers per ABI rules, arguments may be passed on the stack. You cannot simply look at the first/second position in the parameter list to deduce a single register across all data types.
 
-### Thanh ghi giá trị trả về
+### Return-value registers
 
-| Kiểu kết quả phổ biến | Vị trí trả về |
+| Common Result Type | Return Location |
 |---|---|
 | Integer/pointer scalar | `RAX` |
-| Một số kết quả integer rộng hơn 64 bit | `RDX:RAX` theo quy tắc kiểu |
+| Certain integer results wider than 64 bits | `RDX:RAX` per type rules |
 | `float`/`double` | `XMM0` |
-| Một số aggregate nhỏ | Một hoặc nhiều thanh ghi integer/SSE theo phân loại ABI |
+| Certain small aggregates | One or more integer/SSE registers per ABI classification |
 
-Aggregate lớn hoặc aggregate thuộc loại memory có thể được trả qua **hidden structure-return pointer**: caller cấp vùng nhớ, truyền địa chỉ vùng đó như đối số ẩn, callee ghi kết quả vào vùng nhớ và thường trả lại chính con trỏ trong `RAX`. Việc dùng thanh ghi hay hidden pointer phụ thuộc kích thước và phân loại aggregate, không chỉ dựa vào tên `struct`.
+Large aggregates or aggregates classified as memory may be returned via a **hidden structure-return pointer**: the caller allocates memory, passes its address as a hidden argument, the callee writes the result into that memory, and normally returns the pointer itself in `RAX`. Whether registers or a hidden pointer are used depends on aggregate size and classification, not merely the `struct` keyword.
 
-### Caller-saved và callee-saved
+### Caller-saved and callee-saved
 
-| Nhóm | Thanh ghi tiêu biểu |
+| Group | Typical Registers |
 |---|---|
-| Caller-saved | `RAX`, `RCX`, `RDX`, `RSI`, `RDI`, `R8`–`R11` và các thanh ghi vector theo quy tắc SysV |
+| Caller-saved | `RAX`, `RCX`, `RDX`, `RSI`, `RDI`, `R8`–`R11` and vector registers per SysV rules |
 | Callee-saved | `RBX`, `RBP`, `R12`–`R15`, `RSP` |
 
-Các thanh ghi vector XMM/YMM/ZMM thông thường là volatile theo SysV AMD64. ABI còn có quy tắc cho thanh ghi điều khiển floating-point, trạng thái vector và một số thanh ghi đặc biệt; khi viết mã assembly dùng SIMD hoặc floating-point nâng cao, cần tra đúng phiên bản ABI và target ISA.
+Vector registers XMM/YMM/ZMM are normally volatile under SysV AMD64. The ABI also has rules for floating-point control registers, vector state, and special registers; when writing assembly using SIMD or advanced floating-point features, consult the exact ABI version and target ISA.
 
 ### Stack alignment
 
-Với lời gọi hàm SysV AMD64 thông thường:
+For a standard SysV AMD64 function call:
 
-- Caller căn chỉnh `RSP` theo biên 16 byte trước khi thực hiện `call`.
-- Lệnh `call` đẩy return address 8 byte.
-- Khi callee bắt đầu, thông thường `RSP mod 16 = 8`.
-- Sau prologue, callee phải tổ chức stack đúng alignment trước khi tự gọi hàm khác hoặc dùng lệnh yêu cầu alignment.
+- The caller aligns `RSP` to a 16-byte boundary before executing `call`.
+- The `call` instruction pushes an 8-byte return address.
+- When the callee starts, normally `RSP mod 16 = 8`.
+- After the prologue, the callee must organize the stack with proper alignment before calling another function or executing instructions requiring alignment.
 
-Một số trường hợp truyền vector qua stack có thể yêu cầu alignment lớn hơn, chẳng hạn 32 byte cho một số đối số stack chứa `__m256`. Vì vậy 16 byte là quy tắc nền tảng, nhưng không phải mọi trường hợp đều chỉ cần 16 byte.
+Some cases passing vectors on the stack may require stricter alignment, such as 32 bytes for stack arguments containing `__m256`. Thus 16 bytes is the baseline rule, not the only alignment ever required.
 
 ### Red zone
 
-SysV AMD64 dành một **red zone 128 byte** ngay dưới địa chỉ `RSP` hiện tại cho mã user-space. Hàm leaf có thể dùng vùng này cho dữ liệu tạm mà không cần dịch `RSP`, vì ABI bảo vệ vùng đó khỏi bị signal/interrupt handler ở user-space ghi đè theo quy tắc nền tảng.
+SysV AMD64 reserves a **128-byte red zone** directly below the current `RSP` address for user-space code. A leaf function can use this region for temporary data without adjusting `RSP`, because the ABI protects this region from being overwritten by user-space signal/interrupt handlers under baseline rules.
 
-Red zone không phù hợp cho kernel code hoặc môi trường không tuân theo quy tắc user-space ABI. Khi biên dịch kernel hoặc mã đặc biệt, compiler thường được cấu hình không dùng red zone.
+The red zone is unsuitable for kernel code or environments that do not follow the user-space ABI. When compiling kernel or special code, compilers are usually configured not to use the red zone.
 
 ## 7. Windows x64 calling convention
 
-Windows x64 dùng một quy tắc khác System V AMD64, dù cùng ISA x86-64. Khác biệt này rất quan trọng khi gọi DLL, viết assembly trên Windows hoặc liên kết mã giữa các môi trường.
+Windows x64 uses a different rule set from System V AMD64, even on the same x86-64 ISA. This difference matters when calling DLLs, writing assembly on Windows, or linking code across environments.
 
-### Bốn vị trí đối số đầu
+### First four argument positions
 
-Windows x64 dùng bốn vị trí thanh ghi theo **vị trí tham số**:
+Windows x64 uses four register slots by **parameter position**:
 
-| Vị trí tham số | Integer/pointer | Floating-point |
+| Parameter Position | Integer/pointer | Floating-point |
 |---:|---|---|
 | 1 | `RCX` | `XMM0` |
 | 2 | `RDX` | `XMM1` |
 | 3 | `R8` | `XMM2` |
 | 4 | `R9` | `XMM3` |
 
-Khác với SysV, đây là các slot theo vị trí. Nếu tham số thứ nhất là integer và tham số thứ hai là double, chúng thường dùng `RCX` và `XMM1`, không phải `RCX` và `XMM0`.
+Unlike SysV, these are positional slots. If the first parameter is an integer and the second is a double, they normally use `RCX` and `XMM1`, not `RCX` and `XMM0`.
 
-Các tham số sau bốn vị trí đầu được truyền qua stack theo layout và alignment của ABI.
+Parameters beyond the first four positions are passed on the stack per ABI layout and alignment rules.
 
 ### Shadow space (home space)
 
-Caller phải dành **32 byte shadow space** trên stack cho bốn vị trí đối số thanh ghi trước mỗi lời gọi hàm. Callee có thể dùng vùng này để spill các đối số thanh ghi nếu cần. Caller cũng dành vùng stack cho các đối số bổ sung.
+The caller must reserve **32 bytes of shadow space** on the stack for the four register argument positions before every function call. The callee may use this region to spill register arguments if needed. The caller also allocates stack space for any additional arguments.
 
-Tại entry của callee, return address nằm ở `[RSP]`; vùng shadow space thường bắt đầu ở `[RSP+8]` và chiếm 32 byte tiếp theo. Đối số thứ năm trở đi nằm sau vùng đó theo layout stack của ABI.
+At callee entry, the return address sits at `[RSP]`; the shadow space normally starts at `[RSP+8]` and occupies the next 32 bytes. The fifth argument onward follows after that region per ABI stack layout.
 
-### Thanh ghi trả về và bảo toàn
+### Return and preserved registers
 
-| Loại | Quy tắc phổ biến |
+| Category | Common Rule |
 |---|---|
 | Integer/pointer return | `RAX` |
 | Floating-point return | `XMM0` |
@@ -245,66 +245,66 @@ Tại entry của callee, return address nằm ở `[RSP]`; vùng shadow space t
 | Caller-saved vector | `XMM0`–`XMM5` |
 | Callee-saved vector | `XMM6`–`XMM15` |
 
-Các kiểu aggregate và vector trả về có quy tắc riêng; một số struct được trả trong `RAX` hoặc cặp thanh ghi, một số cần hidden return pointer. Cần tra Microsoft x64 ABI cho kiểu cụ thể.
+Aggregate and vector return types have their own rules; some structs are returned in `RAX` or a register pair, while others require a hidden return pointer. Consult the Microsoft x64 ABI for specific types.
 
-### Stack alignment và red zone
+### Stack alignment and red zone
 
-Windows x64 yêu cầu stack được căn chỉnh 16 byte tại các điểm gọi hàm theo quy ước. Khi vào callee sau lệnh `call`, return address làm `RSP` lệch 8 byte so với biên 16 byte. Caller phải cấp shadow space và vùng đối số stack; callee tổ chức prologue/epilogue phù hợp.
+Windows x64 requires the stack to be 16-byte aligned at call sites per convention. Upon entering the callee after `call`, the return address leaves `RSP` offset by 8 bytes from a 16-byte boundary. The caller must allocate shadow space and stack argument space; the callee structures an appropriate prologue/epilogue.
 
-Windows x64 **không có red zone** tương đương SysV. Không được dùng vùng dưới `RSP` như vùng local tạm mà không điều chỉnh stack theo ABI.
+Windows x64 **does not have a red zone** equivalent to SysV. You must not use the area below `RSP` as temporary local storage without adjusting the stack per the ABI.
 
 ### Variadic functions
 
-Với hàm variadic như `printf`, Windows x64 yêu cầu một số đối số floating-point trong bốn vị trí đầu được nhân đôi vào thanh ghi integer tương ứng để hỗ trợ quy tắc varargs. Đây là khác biệt cần lưu ý khi viết lời gọi assembly trực tiếp.
+For variadic functions like `printf`, Windows x64 requires floating-point arguments in the first four positions to be duplicated into the corresponding integer registers to support varargs rules. This is an important difference to remember when writing direct assembly calls.
 
-## 8. So sánh nhanh System V AMD64 và Windows x64
+## 8. Quick comparison: System V AMD64 vs. Windows x64
 
-| Thuộc tính | System V AMD64 | Windows x64 |
+| Attribute | System V AMD64 | Windows x64 |
 |---|---|---|
-| Đối số integer/pointer đầu | `RDI`, `RSI`, `RDX`, `RCX`, `R8`, `R9` | `RCX`, `RDX`, `R8`, `R9` theo bốn vị trí |
-| Đối số FP đầu | `XMM0`–`XMM7`, phân bổ độc lập | `XMM0`–`XMM3` theo vị trí tham số |
-| Thanh ghi integer trả về | `RAX` | `RAX` |
-| Thanh ghi FP trả về | `XMM0` | `XMM0` |
-| Shadow space | Không có vùng 32 byte bắt buộc kiểu Windows | Caller dành 32 byte |
-| Red zone | 128 byte trong user-space ABI | Không có |
-| Callee-saved GPR tiêu biểu | `RBX`, `RBP`, `R12`–`R15`, `RSP` | `RBX`, `RBP`, `RDI`, `RSI`, `R12`–`R15`, `RSP` |
-| Callee-saved vector tiêu biểu | Vector registers thông thường volatile | `XMM6`–`XMM15` |
+| First integer/pointer args | `RDI`, `RSI`, `RDX`, `RCX`, `R8`, `R9` | `RCX`, `RDX`, `R8`, `R9` across four positions |
+| First FP args | `XMM0`–`XMM7`, allocated independently | `XMM0`–`XMM3` by parameter position |
+| Integer return register | `RAX` | `RAX` |
+| FP return register | `XMM0` | `XMM0` |
+| Shadow space | No Windows-style mandatory 32-byte region | Caller reserves 32 bytes |
+| Red zone | 128 bytes in user-space ABI | None |
+| Typical callee-saved GPRs | `RBX`, `RBP`, `R12`–`R15`, `RSP` | `RBX`, `RBP`, `RDI`, `RSI`, `R12`–`R15`, `RSP` |
+| Typical callee-saved vectors | Vector registers normally volatile | `XMM6`–`XMM15` |
 
-Không được trộn hai cột. Một hàm assembly nhận đối số đầu trong `RDI` nhưng được gọi theo Windows x64 sẽ đọc sai dữ liệu nếu caller đã đặt đối số vào `RCX`.
+Never mix the two columns. An assembly function expecting its first argument in `RDI` but called under Windows x64 will read wrong data if the caller placed the argument in `RCX`.
 
-## 9. Tổng quan AArch64 (ARM 64-bit)
+## 9. Overview of AArch64 (ARM 64-bit)
 
-Trên AArch64, AAPCS64 là quy ước thủ tục phổ biến trong hệ sinh thái ARM. Với các đối số scalar thông thường:
+On AArch64, AAPCS64 is the standard procedure call convention in the ARM ecosystem. For ordinary scalar arguments:
 
-| Mục đích | Thanh ghi |
+| Purpose | Registers |
 |---|---|
-| Đối số integer/pointer | `X0`–`X7` |
-| Đối số floating-point/SIMD | `V0`–`V7` |
-| Giá trị integer trả về | `X0` (một số kết quả rộng dùng thêm `X1`) |
-| Giá trị FP/vector trả về | `V0` (một số kết quả dùng thêm `V1`) |
-| Callee-saved GPR tiêu biểu | `X19`–`X29` và `SP` theo quy tắc AAPCS64 |
+| Integer/pointer arguments | `X0`–`X7` |
+| Floating-point/SIMD arguments | `V0`–`V7` |
+| Integer return value | `X0` (some wide results also use `X1`) |
+| FP/vector return value | `V0` (some results also use `V1`) |
+| Typical callee-saved GPRs | `X19`–`X29` and `SP` per AAPCS64 rules |
 
-`X30` là link register (LR), được lệnh `BL` ghi địa chỉ trở về. Hàm leaf có thể trả về trực tiếp bằng `RET`; hàm non-leaf cần giữ địa chỉ trở về nếu sẽ gọi hàm khác và làm thay đổi LR, thường bằng cách lưu LR vào stack trong prologue.
+`X30` is the link register (LR), written with the return address by `BL`. A leaf function can return directly via `RET`; a non-leaf function must preserve the return address if it calls another function that overwrites LR, usually by saving LR onto the stack in the prologue.
 
-Stack pointer AArch64 phải giữ alignment 16 byte tại các điểm giao tiếp công khai theo AAPCS64. Các quy tắc chi tiết cho SIMD, scalable vector, aggregate, `X18` và platform register phụ thuộc ABI/platform; khi viết assembly cần dùng đúng AAPCS64 variant của hệ điều hành.
+The AArch64 stack pointer must maintain 16-byte alignment at public interfaces per AAPCS64. Detailed rules for SIMD, scalable vectors, aggregates, `X18`, and the platform register depend on the ABI/platform; when writing assembly, use the exact AAPCS64 variant of the operating system.
 
-## 10. Truyền đối số trên stack và stack frame
+## 10. Stack arguments and stack frames
 
-Khi số lượng đối số vượt thanh ghi được cấp, ABI đặt phần còn lại trên stack. Stack thường tăng trưởng xuống địa chỉ thấp hơn trên x86-64 và AArch64, nhưng cách sắp xếp đối số, padding và alignment được quy định bởi ABI.
+When the number of arguments exceeds available registers, the ABI places the rest on the stack. The stack usually grows downward toward lower addresses on x86-64 and AArch64, while argument layout, padding, and alignment are specified by the ABI.
 
-Stack frame của một hàm có thể chứa:
+A function's stack frame may contain:
 
-- Return address (được lệnh gọi lưu hoặc được lưu trong link register tùy ISA).
-- Thanh ghi callee-saved cần khôi phục.
-- Local variables và temporary values.
-- Spill slots khi compiler cần đưa giá trị từ register ra stack.
-- Vùng outgoing arguments cho các hàm mà callee sẽ gọi.
-- Shadow/home space theo ABI Windows x64.
+- Return address (saved by the call instruction or stored in the link register depending on ISA).
+- Callee-saved registers that must be restored.
+- Local variables and temporary values.
+- Spill slots when the compiler moves values from registers to the stack.
+- Outgoing arguments area for functions the callee will call.
+- Shadow/home space under the Windows x64 ABI.
 
 ```text
-Địa chỉ cao
+High addresses
 ┌──────────────────────────────┐
-│ Đối số được truyền trên stack│
+│ Arguments passed on stack    │
 ├──────────────────────────────┤
 │ Return address / saved LR    │
 ├──────────────────────────────┤
@@ -314,52 +314,52 @@ Stack frame của một hàm có thể chứa:
 ├──────────────────────────────┤
 │ Spill slots / outgoing args  │
 └──────────────────────────────┘
-Địa chỉ thấp (stack thường tăng xuống)
+Low addresses (stack usually grows down)
 ```
 
-Đây là hình minh họa, không phải layout cố định cho mọi hàm. Compiler có thể bỏ frame pointer, dùng register cho local variables hoặc tái sử dụng vùng stack khi lifetime của biến không chồng lấp.
+This is an illustration, not a fixed layout for every function. Compilers may omit the frame pointer, keep local variables in registers, or reuse stack space when variable lifetimes do not overlap.
 
-### Frame pointer không bắt buộc trong mọi hàm
+### Frame pointer is not mandatory in every function
 
-`RBP` trên x86-64 hoặc `X29` trên AArch64 thường có thể dùng làm frame pointer, nhưng compiler có thể dùng thanh ghi đó cho mục đích khác khi tối ưu bỏ frame pointer. Debugger vẫn có thể unwind stack nhờ metadata unwind hoặc quy tắc ABI nếu được tạo đầy đủ.
+`RBP` on x86-64 or `X29` on AArch64 can often serve as a frame pointer, yet compilers may use that register for other purposes when optimizing frame-pointer omission. Debuggers can still unwind the stack using unwind metadata or ABI rules if properly generated.
 
-## 11. Stack alignment và lỗi khó tìm
+## 11. Stack alignment and hard-to-find bugs
 
-Một số lệnh SIMD hoặc mã thư viện giả định stack được căn chỉnh theo ABI. Nếu hàm assembly làm sai `RSP`, lời gọi tiếp theo có thể crash hoặc đọc/ghi sai vùng nhớ.
+Certain SIMD instructions or library routines assume the stack is aligned per the ABI. If an assembly function misaligns `RSP`, subsequent calls may crash or read/write wrong memory locations.
 
-Ví dụ lỗi thường gặp trên SysV AMD64:
+Common bug example on SysV AMD64:
 
 ```asm
 bad_function:
     sub     rsp, 16
-    call    helper          ; có thể gọi helper với stack sai alignment
+    call    helper          ; may call helper with misaligned stack
     add     rsp, 16
     ret
 ```
 
-Ở entry SysV AMD64 thông thường, `RSP mod 16 = 8`. Trừ 16 không đổi phần dư, nên `RSP` vẫn lệch 8 byte ngay trước `call`; đây là lỗi alignment. Nếu chỉ cần cấp 8 byte trong trường hợp entry chuẩn, `sub rsp, 8` sẽ đưa `RSP` về bội số 16. Tuy nhiên, phải tính toàn bộ các lệnh push/cấp phát của prologue, không copy một đoạn chỉnh stack mà không kiểm tra trạng thái hiện tại.
+At a standard SysV AMD64 entry, `RSP mod 16 = 8`. Subtracting 16 does not change the remainder, so `RSP` remains 8 bytes off immediately before `call`; this is an alignment bug. If only 8 bytes were needed at standard entry, `sub rsp, 8` would bring `RSP` to a multiple of 16. However, you must account for all pushes and allocations in the prologue rather than blindly copying a stack-adjustment snippet without checking the current state.
 
-Quy tắc thực tế: xác định alignment tại entry, tính số byte đã push/cấp phát, rồi bảo đảm `RSP` đạt alignment yêu cầu ngay trước mỗi lệnh call. Khôi phục chính xác stack trước khi return.
+Practical rule: determine alignment at entry, sum all bytes pushed/allocated, and ensure `RSP` achieves the required alignment immediately before every `call` instruction. Restore the stack accurately before returning.
 
-## 12. Hàm variadic và default argument promotions
+## 12. Variadic functions and default argument promotions
 
-Hàm variadic nhận số lượng đối số thay đổi, ví dụ:
+Variadic functions accept a variable number of arguments, for example:
 
 ```c
 printf("count=%d value=%.2f\n", count, value);
 ```
 
-Compiler và callee phải tuân theo quy tắc ABI cho phần đối số cố định và phần biến thiên. Trong C, default argument promotions áp dụng cho đối số sau dấu `...`: `float` được nâng thành `double`, các kiểu integer hẹp được integer-promote thường thành `int` hoặc `unsigned int`.
+The compiler and callee must follow ABI rules for both fixed and variable arguments. In C, default argument promotions apply to arguments after `...`: `float` is promoted to `double`, and narrow integer types undergo integer promotion, typically to `int` or `unsigned int`.
 
-Trên SysV AMD64, `%al` truyền **giới hạn trên** của số thanh ghi vector được dùng để truyền đối số cho lời gọi variadic theo quy tắc ABI. Trên Windows x64, floating-point arguments trong các vị trí register đầu được nhân đôi vào register integer tương ứng cho lời gọi variadic. Đây là lý do không nên tự viết lời gọi `printf` bằng assembly nếu chưa nắm ABI cụ thể.
+On SysV AMD64, `%al` passes an **upper bound** on the number of vector registers used to pass arguments for a variadic call per ABI rules. On Windows x64, floating-point arguments in the first register slots are duplicated into corresponding integer registers for variadic calls. This is why you should not hand-write a `printf` call in assembly without knowing the specific ABI.
 
-Đối số variadic phải khớp với format string và kiểu mà callee đọc. Nếu format string yêu cầu `double` nhưng caller truyền sai kiểu, hành vi có thể không xác định hoặc gây lỗi dữ liệu.
+Variadic arguments must match the format string and types read by the callee. If the format string expects a `double` while the caller passes the wrong type, behavior can be undefined or produce corrupted data.
 
-## 13. Aggregate, struct và hidden return pointer
+## 13. Aggregates, structs, and hidden return pointers
 
-Với hàm trả về scalar, vị trí kết quả thường đơn giản như `RAX` hoặc `XMM0`. Với `struct`, `union` hoặc vector lớn, ABI cần quy định cách phân loại và truyền kết quả.
+For functions returning scalars, the result location is straightforward, such as `RAX` or `XMM0`. For `struct`, `union`, or large vectors, the ABI specifies how results are classified and returned.
 
-Ví dụ:
+Example:
 
 ```c
 struct Pair {
@@ -370,37 +370,37 @@ struct Pair {
 struct Pair make_pair(long a, long b);
 ```
 
-Trên một ABI, `Pair` nhỏ có thể được trả qua hai thanh ghi. Với aggregate lớn hơn hoặc bị phân loại là memory, caller có thể cấp vùng nhớ và truyền con trỏ ẩn cho callee ghi kết quả. Con trỏ ẩn này có thể làm thay đổi vị trí các đối số tường minh.
+Under one ABI, a small `Pair` may be returned across two registers. For larger aggregates or those classified as memory, the caller may allocate memory and pass a hidden pointer for the callee to write the result. This hidden pointer can shift the positions of explicit arguments.
 
-Do quy tắc aggregate khác nhau giữa SysV, Windows và AArch64, không nên viết assembly dựa trên kích thước struct một cách cảm tính. Hãy kiểm tra ABI và compiler output cho đúng target.
+Because aggregate rules differ across SysV, Windows, and AArch64, do not write assembly based on guesswork about struct size. Check the ABI and compiler output for your exact target.
 
-## 14. Caller và callee cần làm gì?
+## 14. What do caller and callee need to do?
 
-### Trách nhiệm của caller
+### Caller responsibilities
 
-1. Đặt đối số vào thanh ghi hoặc stack theo đúng thứ tự/phân loại ABI.
-2. Cấp shadow space hoặc vùng stack cần thiết nếu ABI yêu cầu.
-3. Căn chỉnh stack đúng trước lệnh gọi.
-4. Lưu các giá trị trong caller-saved registers nếu còn cần sau call.
-5. Giả định caller-saved registers có thể bị thay đổi sau call.
-6. Đọc kết quả từ đúng thanh ghi hoặc vùng nhớ trả về.
+1. Place arguments into registers or stack in the proper ABI order/classification.
+2. Allocate shadow space or required stack area if mandated by the ABI.
+3. Align the stack properly before the call instruction.
+4. Save values in caller-saved registers if still needed after the call.
+5. Assume caller-saved registers may change across the call.
+6. Read the result from the proper return register or memory area.
 
-### Trách nhiệm của callee
+### Callee responsibilities
 
-1. Đọc đối số theo đúng ABI.
-2. Nếu dùng thanh ghi callee-saved, lưu giá trị cũ và khôi phục trước khi return.
-3. Duy trì stack alignment và stack pointer theo quy tắc ABI.
-4. Đặt kết quả vào đúng thanh ghi hoặc vùng nhớ.
-5. Khôi phục stack frame và các trạng thái cần bảo toàn.
-6. Trả quyền điều khiển đúng cách.
+1. Read arguments according to the ABI.
+2. If using callee-saved registers, save old values and restore them before returning.
+3. Maintain stack alignment and stack pointer per ABI rules.
+4. Place the result in the proper register or memory location.
+5. Restore the stack frame and all preserved state.
+6. Return control properly.
 
-### Vì sao không phải callee lưu tất cả thanh ghi?
+### Why doesn't the callee save all registers?
 
-Nếu callee phải lưu mọi thanh ghi, mỗi lời gọi sẽ tốn nhiều thao tác memory không cần thiết. Nếu caller phải lưu mọi thanh ghi, chi phí cũng tăng. ABI chọn một tập volatile và non-volatile để mỗi phía chỉ trả chi phí cho trạng thái mà nó thực sự cần giữ.
+If the callee had to save every register, every call would incur many unnecessary memory operations. If the caller had to save every register, overhead would likewise rise. ABIs choose a split of volatile and non-volatile registers so each side pays only for the state it actually needs to keep.
 
-## 15. Gọi hàm từ C và xem assembly
+## 15. Calling functions from C and inspecting assembly
 
-Tạo file `abi_demo.c`:
+Create `abi_demo.c`:
 
 ```c
 long add3(long a, long b, long c) {
@@ -418,34 +418,34 @@ int main(void) {
 }
 ```
 
-Trên Linux x86-64, biên dịch assembly để quan sát:
+On Linux x86-64, compile to assembly to inspect:
 
 ```bash
 gcc -O0 -S -masm=intel abi_demo.c -o abi_demo.s
 gcc -O2 -S -masm=intel abi_demo.c -o abi_demo_opt.s
 ```
 
-Ở mức `-O0`, compiler thường tạo stack frame dễ quan sát hơn. Ở `-O2`, compiler có thể inline hàm, giữ giá trị trong register hoặc loại bỏ lời gọi nếu có thể chứng minh kết quả. Vì vậy hai file assembly có thể khác đáng kể dù cùng mã C.
+At `-O0`, the compiler usually produces a stack frame that is easier to observe. At `-O2`, the compiler may inline functions, keep values in registers, or eliminate calls if it can prove the result. Thus the two assembly files can differ significantly despite identical C source.
 
-Để kiểm tra binary đã liên kết:
+To inspect a linked binary:
 
 ```bash
 objdump -d -Mintel ./abi_demo
 readelf -Ws ./abi_demo
 ```
 
-`objdump` hiển thị lệnh máy; `readelf` hiển thị symbol và metadata ELF. Trên Windows có thể dùng Visual Studio Developer Command Prompt với `dumpbin /DISASM` hoặc debugger tương ứng.
+`objdump` displays machine instructions; `readelf` displays symbols and ELF metadata. On Windows, you can use the Visual Studio Developer Command Prompt with `dumpbin /DISASM` or the corresponding debugger.
 
-## 16. Quan sát thanh ghi bằng debugger
+## 16. Observing registers with a debugger
 
-Với GDB trên Linux:
+With GDB on Linux:
 
 ```bash
 gcc -g -O0 abi_demo.c -o abi_demo
 gdb ./abi_demo
 ```
 
-Trong GDB:
+Inside GDB:
 
 ```text
 break add3
@@ -454,84 +454,84 @@ info registers rdi rsi rdx rax rsp rbp
 disassemble /m add3
 ```
 
-Khi dừng ở đầu `add3` theo SysV AMD64, có thể quan sát ba đối số trong `RDI`, `RSI`, `RDX`. Sau khi chạy đến lệnh `ret` hoặc đặt breakpoint ở caller sau lời gọi, kiểm tra `RAX` để thấy kết quả. Compiler optimization có thể làm vị trí và thứ tự lệnh thay đổi; dùng `-O0` cho lần quan sát đầu tiên.
+When stopped at the start of `add3` under SysV AMD64, you can observe the three arguments in `RDI`, `RSI`, `RDX`. After stepping to `ret` or setting a breakpoint in the caller after the call, inspect `RAX` to see the result. Compiler optimizations can change register locations and instruction ordering; use `-O0` for initial observation.
 
-## 17. ABI của function call khác ABI của system call
+## 17. Function call ABI vs. system call ABI
 
-Lời gọi hàm trong cùng tiến trình dùng calling convention của ABI ngôn ngữ/nền tảng. System call chuyển từ user mode sang kernel mode và dùng quy ước riêng của hệ điều hành.
+Function calls within the same process use the language/platform calling convention ABI. System calls transition from user mode to kernel mode and use an operating-system-specific convention.
 
-Ví dụ trên Linux x86-64:
+Example on Linux x86-64:
 
-- Số hiệu system call đặt trong `RAX`.
-- Các đối số thường đi qua `RDI`, `RSI`, `RDX`, `R10`, `R8`, `R9`.
-- Lệnh `syscall` ghi đè `RCX` và `R11` theo quy tắc kiến trúc.
-- Kết quả hoặc mã lỗi được trả trong `RAX` theo Linux syscall ABI.
+- System call number goes in `RAX`.
+- Arguments normally go through `RDI`, `RSI`, `RDX`, `R10`, `R8`, `R9`.
+- The `syscall` instruction overwrites `RCX` and `R11` per architectural rules.
+- The result or error code is returned in `RAX` per the Linux syscall ABI.
 
-Điểm khác đáng chú ý là đối số thứ tư của Linux x86-64 syscall nằm trong `R10`, trong khi function call System V AMD64 thông thường dùng `RCX` cho đối số integer thứ tư. Không được dùng bảng thanh ghi của function call để tự viết syscall trực tiếp.
+A notable difference is that the fourth argument of a Linux x86-64 syscall resides in `R10`, whereas a regular System V AMD64 function call uses `RCX` for the fourth integer argument. Never use the function-call register table to write direct syscalls by hand.
 
-## 18. Các lỗi ABI thường gặp
+## 18. Common ABI mistakes
 
-**Đọc đối số từ sai thanh ghi.** Assembly viết cho SysV đọc `RDI`, nhưng caller Windows đặt đối số đầu trong `RCX`.
+**Reading arguments from the wrong registers.** Assembly written for SysV reads `RDI`, while a Windows caller placed the first argument in `RCX`.
 
-**Không khôi phục callee-saved register.** Hàm assembly thay đổi `RBX` hoặc `R12` rồi return mà không phục hồi, làm hỏng trạng thái caller.
+**Failing to restore callee-saved registers.** An assembly function modifies `RBX` or `R12` and returns without restoring it, corrupting the caller's state.
 
-**Giả định caller-saved vẫn giữ nguyên.** Caller giữ dữ liệu trong `R10`, gọi hàm rồi dùng lại `R10` mà không lưu; callee có quyền ghi đè.
+**Assuming caller-saved registers stay intact.** The caller holds data in `R10`, calls a function, then reuses `R10` without saving it; the callee is allowed to overwrite it.
 
-**Sai stack alignment.** Prologue push/cấp phát số byte không phù hợp khiến lời gọi tiếp theo vi phạm ABI hoặc làm lệnh SIMD gặp lỗi.
+**Misaligned stack.** A prologue pushes/allocates an inappropriate number of bytes, causing subsequent calls to violate the ABI or SIMD instructions to fault.
 
-**Quên shadow space trên Windows x64.** Caller tự viết assembly gọi hàm nhưng không dành 32 byte home space.
+**Forgetting shadow space on Windows x64.** A caller hand-written in assembly calls a function without reserving 32 bytes of home space.
 
-**Dùng red zone trên Windows hoặc kernel.** Red zone 128 byte là quy tắc user-space của SysV AMD64, không phải quy tắc chung của mọi môi trường.
+**Using the red zone on Windows or in kernel code.** The 128-byte red zone is a SysV AMD64 user-space rule, not a universal rule across environments.
 
-**Nhầm vị trí đối số FP giữa hai ABI.** SysV phân bổ nhóm integer và FP độc lập; Windows x64 dùng slot theo vị trí tham số.
+**Mixing up FP argument slots between ABIs.** SysV allocates integer and FP groups independently; Windows x64 uses positional slots.
 
-**Trả struct sai cách.** Callee đặt kết quả vào `RAX` dù ABI yêu cầu hidden return pointer hoặc nhiều thanh ghi.
+**Returning structs incorrectly.** The callee places a result in `RAX` even though the ABI requires a hidden return pointer or multiple registers.
 
-**Viết lời gọi variadic sai.** Caller bỏ qua default promotions hoặc metadata thanh ghi mà ABI yêu cầu.
+**Writing variadic calls incorrectly.** The caller omits default promotions or register metadata required by the ABI.
 
-**Dùng nhầm function ABI cho system call.** Các thanh ghi đối số và clobber rule có thể khác.
+**Using the function ABI for system calls.** Argument registers and clobber rules can differ.
 
-## 19. Quy trình đọc một hàm assembly
+## 19. Procedure for reading an assembly function
 
-Khi phân tích một hàm, hãy lần lượt:
+When analyzing a function, step through:
 
-1. Xác định target ISA và ABI từ hệ điều hành, compiler target hoặc binary format.
-2. Đọc prototype C/C++ nếu có để biết số lượng và kiểu đối số.
-3. Ánh xạ từng đối số vào register/stack theo đúng ABI.
-4. Xác định register nào là caller-saved và callee-saved.
-5. Đọc prologue: push, sub stack pointer, lưu frame pointer hoặc thanh ghi cần bảo toàn.
-6. Theo dõi giá trị qua các lệnh và lời gọi hàm lồng nhau.
-7. Xác định vị trí kết quả trả về.
-8. Đọc epilogue: khôi phục thanh ghi, stack pointer và lệnh return.
-9. Kiểm tra alignment tại mọi lệnh call.
-10. Nếu có aggregate, vector hoặc variadic, tra quy tắc phân loại cụ thể.
+1. Identify the target ISA and ABI from the OS, compiler target, or binary format.
+2. Read the C/C++ prototype if available to know argument counts and types.
+3. Map each argument to registers/stack per the proper ABI.
+4. Identify which registers are caller-saved and callee-saved.
+5. Read the prologue: pushes, stack pointer subtraction, saving frame pointer or preserved registers.
+6. Track values through instructions and nested function calls.
+7. Identify the location of the return value.
+8. Read the epilogue: restoring registers, stack pointer, and return instruction.
+9. Check alignment at every call instruction.
+10. If aggregates, vectors, or variadics appear, consult the specific classification rules.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. ISA và ABI khác nhau ở điểm nào?
-2. Caller-saved register có nghĩa là callee bắt buộc phải lưu nó không?
-3. Nếu callee thay đổi `RBX` theo SysV AMD64, nó phải làm gì trước khi return?
-4. Ba đối số integer đầu của hàm theo SysV AMD64 được truyền trong những thanh ghi nào?
-5. Bốn vị trí đối số đầu của Windows x64 dùng cặp thanh ghi integer/FP nào?
-6. Shadow space trên Windows x64 dùng để làm gì?
-7. Vì sao stack alignment quan trọng trước một lệnh `call`?
-8. Vì sao một hàm trả `struct` có thể nhận thêm hidden pointer?
-9. Đối số thứ tư của Linux x86-64 syscall khác function call SysV ở đâu?
-10. Vì sao không thể lấy quy tắc truyền đối số của Windows x64 áp dụng cho Linux x86-64?
+1. How do ISA and ABI differ?
+2. Does a caller-saved register mean the callee is required to save it?
+3. If a callee modifies `RBX` under SysV AMD64, what must it do before returning?
+4. In which registers are the first three integer arguments passed under SysV AMD64?
+5. Which integer/FP register pairs do the first four argument slots on Windows x64 use?
+6. What is Windows x64 shadow space used for?
+7. Why does stack alignment matter before a `call` instruction?
+8. Why might a function returning a `struct` receive an extra hidden pointer?
+9. How does the fourth argument of a Linux x86-64 syscall differ from a SysV function call?
+10. Why can Windows x64 argument-passing rules not be applied to Linux x86-64?
 
-### Gợi ý trả lời
+### Answer Hints
 
-- ISA quy định tập lệnh và trạng thái kiến trúc; ABI quy định hợp đồng nhị phân giữa các thành phần, trong đó có calling convention.
-- Caller-saved nghĩa là callee được phép ghi đè; caller tự lưu nếu còn cần giá trị.
-- Callee phải lưu giá trị `RBX` cũ và khôi phục trước khi return.
-- SysV AMD64 dùng `RDI`, `RSI`, `RDX` cho ba đối số integer/pointer đầu.
-- Windows x64 dùng các slot `RCX/XMM0`, `RDX/XMM1`, `R8/XMM2`, `R9/XMM3` theo vị trí.
-- Shadow space là 32 byte caller dành để callee có thể spill/home bốn đối số thanh ghi.
-- Stack alignment đáp ứng giả định của callee và lệnh truy cập dữ liệu có yêu cầu căn chỉnh.
-- Aggregate lớn hoặc phân loại memory có thể được trả qua vùng nhớ caller cấp, địa chỉ truyền ẩn.
-- Linux x86-64 syscall dùng `R10` cho đối số thứ tư; function call SysV dùng `RCX`.
-- Hai môi trường cùng ISA nhưng ABI khác nhau nên vị trí đối số, register preservation và stack layout khác.
+- The ISA specifies the instruction set and architectural state; the ABI specifies the binary contract between components, including the calling convention.
+- Caller-saved means the callee is permitted to overwrite it; the caller saves it if it still needs the value.
+- The callee must save the old `RBX` value and restore it before returning.
+- SysV AMD64 uses `RDI`, `RSI`, `RDX` for the first three integer/pointer arguments.
+- Windows x64 uses the slots `RCX/XMM0`, `RDX/XMM1`, `R8/XMM2`, `R9/XMM3` by position.
+- Shadow space is 32 bytes reserved by the caller so the callee can spill/home the four register arguments.
+- Stack alignment satisfies callee assumptions and data-access instructions that require alignment.
+- Large aggregates or memory-classified aggregates may be returned via caller-allocated memory whose address is passed invisibly.
+- Linux x86-64 syscalls use `R10` for the fourth argument; SysV function calls use `RCX`.
+- Both environments share the same ISA yet have different ABIs, so argument locations, register preservation, and stack layout differ.
 
-## Ghi nhớ
+## Key Takeaways
 
-ABI là hợp đồng nhị phân giúp caller và callee phối hợp về đối số, giá trị trả về, thanh ghi và stack. Caller-saved registers có thể bị callee ghi đè, nên caller phải lưu nếu còn cần; callee-saved registers phải được callee khôi phục nếu đã thay đổi. System V AMD64 và Windows x64 cùng chạy trên x86-64 nhưng khác cách truyền đối số, shadow space, red zone và tập thanh ghi được bảo toàn. AArch64 dùng AAPCS64 với các nhóm thanh ghi riêng. Stack alignment, aggregate return và variadic calls cũng tuân theo quy tắc ABI cụ thể. Khi đọc hoặc viết assembly, hãy xác định đúng ABI trước, rồi kiểm tra từng đối số, thanh ghi clobber, stack frame và đường trả về.
+The ABI is a binary contract enabling caller and callee to coordinate arguments, return values, registers, and the stack. Caller-saved registers may be overwritten by the callee, so the caller must save them if still needed; callee-saved registers must be restored by the callee if modified. System V AMD64 and Windows x64 both run on x86-64 yet differ in argument passing, shadow space, red zone, and preserved register sets. AArch64 uses AAPCS64 with its own register groups. Stack alignment, aggregate returns, and variadic calls also obey specific ABI rules. When reading or writing assembly, identify the right ABI first, then check each argument, register clobber, stack frame, and return path.

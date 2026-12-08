@@ -1,8 +1,8 @@
-# Cây phác thảo
+# Outline Tree
 
-Trong trình soạn thảo cho một ngôn ngữ miền đặc thù (Domain-Specific Language — DSL), người dùng thường làm việc với tài liệu dài gồm nhiều khai báo, kiểu, quy tắc, workflow, hàm và cấu trúc lồng nhau. Khi chỉ nhìn vào văn bản từ trên xuống dưới, việc tìm một thành phần, hiểu quan hệ cha–con hoặc chuyển nhanh đến một khai báo có thể mất thời gian. **Cây phác thảo** (*outline tree* hoặc *document outline*) là thành phần giao diện trình bày cấu trúc logic của tài liệu dưới dạng cây để người dùng quan sát, điều hướng và thao tác với các thành phần đó.
+In an editor for a Domain-Specific Language (DSL), users often work with long documents containing many declarations, types, rules, workflows, functions, and nested structures. Scanning text from top to bottom to find an element, understand parent–child relationships, or jump quickly to a declaration can be time-consuming. An **outline tree** (or *document outline*) is a user interface component that presents the logical structure of a document as a tree so users can inspect, navigate, and interact with those elements.
 
-Ví dụ, một tài liệu DSL mô tả đơn hàng có thể chứa:
+For example, a DSL document describing orders might contain:
 
 ~~~text
 module Sales {
@@ -28,25 +28,25 @@ module Sales {
 }
 ~~~
 
-Cây phác thảo có thể hiển thị `Sales` ở cấp cao nhất, bên dưới là `Customer`, `Order`, `OrderApproval` và `FulfillOrder`. Mỗi phần tử có thể mở rộng để xem các thuộc tính, điều kiện hoặc bước con. Khi người dùng chọn `OrderApproval`, editor đưa con trỏ đến khai báo tương ứng; khi con trỏ đang ở trong `createShipment`, cây có thể tự chọn node `FulfillOrder` hoặc node hành động đó.
+The outline tree can show `Sales` at the top level, with `Customer`, `Order`, `OrderApproval`, and `FulfillOrder` underneath. Each item can expand to reveal properties, conditions, or child steps. When the user selects `OrderApproval`, the editor moves the cursor to the corresponding declaration; when the cursor is inside `createShipment`, the tree can automatically select `FulfillOrder` or that action node.
 
-Cây phác thảo giúp người dùng hiểu cấu trúc của tài liệu mà không phải đọc toàn bộ nội dung. Nó thường được xây dựng từ AST, semantic model hoặc symbol information do language service cung cấp. Một outline tốt phải phản ánh đúng cấu trúc mà DSL công bố, cập nhật khi tài liệu thay đổi, giữ vị trí điều hướng chính xác và hỗ trợ tài liệu chưa hoàn chỉnh trong lúc người dùng đang gõ.
+The outline tree helps users understand document structure without reading all the content. It is usually built from the AST, semantic model, or symbol information provided by the language service. A good outline must accurately reflect the structure exposed by the DSL, update as the document changes, keep navigation positions accurate, and handle incomplete documents while the user types.
 
-## 1. Cây phác thảo là gì?
+## 1. What Is an Outline Tree?
 
-Cây phác thảo là một biểu diễn phân cấp của các phần tử có ý nghĩa trong tài liệu. Mỗi node thường đại diện cho một khai báo hoặc cấu trúc có thể được đặt tên, chẳng hạn module, namespace, entity, type, function, policy, rule, workflow, task hoặc section.
+An outline tree is a hierarchical representation of meaningful elements in a document. Each node typically represents a named declaration or construct such as a module, namespace, entity, type, function, policy, rule, workflow, task, or section.
 
-Một node outline thường có:
+An outline node typically has:
 
-- Tên hiển thị.
-- Loại phần tử hoặc biểu tượng phân biệt.
-- Vị trí nguồn để điều hướng đến khai báo.
-- Quan hệ cha–con với các node khác.
-- Thông tin phụ như kiểu, tham số, trạng thái hoặc phạm vi.
-- Khả năng mở rộng và thu gọn.
-- Có thể có range bao trùm để hỗ trợ folding hoặc chọn node theo con trỏ.
+- A display name.
+- An element kind or distinguishing icon.
+- A source location for navigating to the declaration.
+- Parent–child relationships with other nodes.
+- Secondary info such as type, parameters, status, or visibility scope.
+- Expand and collapse capability.
+- Optionally a full range to support folding or cursor-based selection.
 
-Ví dụ cây phác thảo:
+Example outline tree:
 
 ~~~text
 Sales
@@ -64,85 +64,85 @@ Sales
     └── createShipment
 ~~~
 
-Đây là cách trình bày cấu trúc, không phải bản sao nguyên văn của tài liệu. Một số chi tiết cú pháp như dấu ngoặc, dấu chấm phẩy hoặc comment có thể không xuất hiện trong outline vì chúng không tạo thành node cấu trúc độc lập.
+This is a structural view, not a verbatim copy of the document. Syntactic details such as brackets, semicolons, or comments usually do not appear in the outline because they do not form independent structural nodes.
 
-### Cây phác thảo khác gì Project Explorer?
+### How Does an Outline Tree Differ from a Project Explorer?
 
-Project Explorer thường trình bày cấu trúc file và thư mục của workspace. Cây phác thảo trình bày cấu trúc logic bên trong một tài liệu hoặc một mô hình.
+A Project Explorer typically presents the file and folder hierarchy of the workspace. An outline tree presents the logical structure inside a single document or model.
 
-| Thành phần | Cấu trúc hiển thị | Ví dụ node |
+| Component | Structure Displayed | Node Examples |
 |---|---|---|
-| Project Explorer | Workspace, folder, file | `models/`, `order.dsl` |
-| Document Outline | Khai báo và cấu trúc trong tài liệu hiện tại | `Order`, `OrderApproval` |
-| Symbol Browser | Symbol trên nhiều file/module | `Sales.Order`, `Finance.Invoice` |
-| Call Hierarchy | Quan hệ gọi hàm hoặc action | `FulfillOrder` gọi `reserveInventory` |
-| Type Hierarchy | Quan hệ kế thừa hoặc triển khai | `PreferredCustomer extends Customer` |
+| Project Explorer | Workspace, folders, files | `models/`, `order.dsl` |
+| Document Outline | Declarations and constructs in the current document | `Order`, `OrderApproval` |
+| Symbol Browser | Symbols across multiple files/modules | `Sales.Order`, `Finance.Invoice` |
+| Call Hierarchy | Function or action call relationships | `FulfillOrder` calls `reserveInventory` |
+| Type Hierarchy | Inheritance or implementation relationships | `PreferredCustomer extends Customer` |
 
-Các thành phần này có thể dùng chung symbol index nhưng phục vụ những câu hỏi khác nhau. Không nên biến document outline thành một bản sao của toàn bộ cây thư mục hoặc toàn bộ symbol graph.
+These views may share a symbol index, yet they answer different questions. Do not turn the document outline into a duplicate of the directory tree or the full symbol graph.
 
-### Cây phác thảo khác gì AST Viewer?
+### How Does an Outline Tree Differ from an AST Viewer?
 
-AST Viewer thường hiển thị chi tiết node cú pháp phục vụ developer compiler: `IfExpression`, `IdentifierToken`, `BlockNode`, source span và các node trung gian. Outline hướng đến người viết DSL nên chọn các cấu trúc có ý nghĩa điều hướng và trình bày tên dễ hiểu.
+An AST Viewer typically displays low-level syntax tree nodes intended for compiler developers: `IfExpression`, `IdentifierToken`, `BlockNode`, source spans, and intermediate nodes. An outline targets DSL authors, so it selects constructs meaningful for navigation and displays readable names.
 
-Một `BinaryExpression` thường không cần xuất hiện như một node riêng trong outline, nhưng `Policy`, `Rule` hoặc `Workflow` có thể cần. Một DSL đồ họa hoặc DSL mô hình có thể có outline dựa trên semantic model thay vì AST văn bản.
+A `BinaryExpression` usually does not need its own outline node, whereas `Policy`, `Rule`, or `Workflow` may need one. A graphical or model-driven DSL can base its outline on a semantic model rather than a textual AST.
 
-## 2. Mục đích của cây phác thảo trong editor
+## 2. Purpose of the Outline Tree in an Editor
 
-### Điều hướng nhanh
+### Fast Navigation
 
-Người dùng có thể chọn một khai báo trong outline để đi đến vị trí nguồn, thay vì tìm thủ công bằng cuộn trang hoặc tìm chuỗi.
+Users can select a declaration in the outline to jump straight to its source location instead of scrolling manually or searching text.
 
-### Hiểu cấu trúc tổng thể
+### Understanding Overall Structure
 
-Outline cho thấy tài liệu chứa những module, entity, policy hoặc workflow nào và các thành phần được lồng nhau ra sao. Đây là cách nhanh để nắm bố cục của một tài liệu chưa quen thuộc.
+The outline reveals which modules, entities, policies, or workflows a document contains and how they are nested. It offers a quick way to grasp the layout of an unfamiliar document.
 
-### Nhận biết vị trí hiện tại
+### Recognizing Current Position
 
-Khi con trỏ di chuyển, editor có thể đồng bộ lựa chọn trong outline để người dùng biết mình đang ở trong module, function hoặc rule nào.
+As the cursor moves, the editor can sync selection in the outline so users know which module, function, or rule they are inside.
 
-### Thu gọn và mở rộng
+### Collapsing and Expanding
 
-Người dùng có thể thu gọn các nhóm không cần xem, giữ tập trung vào phần đang chỉnh sửa và giảm nhiễu trong tài liệu lớn.
+Users can collapse groups they are not inspecting, stay focused on the section being edited, and reduce clutter in large documents.
 
-### Khám phá symbol
+### Symbol Exploration
 
-Outline có thể hiển thị loại, visibility, tham số, kiểu trả về hoặc trạng thái của phần tử để người dùng hiểu nhanh nội dung mà không phải mở từng khai báo.
+The outline can show kind, visibility, parameters, return type, or status so users understand declarations at a glance without jumping into each one.
 
-### Hỗ trợ các thao tác biên tập
+### Supporting Editing Operations
 
-Một số editor cho phép đổi tên, di chuyển, tạo phần tử con hoặc xóa node từ outline. Các thao tác này phải dựa trên semantic identity và áp dụng thay đổi vào nguồn theo quy tắc DSL.
+Some editors allow renaming, moving, creating child elements, or deleting nodes directly from the outline. Such operations must rely on semantic identity and apply edits to source according to DSL rules.
 
-## 3. Những phần tử nào nên xuất hiện trong outline?
+## 3. Which Elements Should Appear in the Outline?
 
-Không phải mọi node AST đều nên trở thành node outline. Một phần tử phù hợp thường có tên hoặc vai trò rõ ràng, có thể điều hướng đến, và có ý nghĩa với người viết DSL.
+Not every AST node belongs in the outline. A suitable element usually has a clear name or role, is navigable, and is meaningful to DSL authors.
 
-Các phần tử thường xuất hiện:
+Elements that commonly appear:
 
-- Module, package và namespace.
-- Entity, record, class, type hoặc schema.
-- Field, property và association.
-- Function, procedure và action.
-- Policy, rule và constraint.
-- Workflow, state machine và task.
-- Event, command và query.
-- Section hoặc block có tên.
-- Test case hoặc scenario nếu DSL hỗ trợ.
-- Resource, connector hoặc declaration có định danh.
+- Modules, packages, and namespaces.
+- Entities, records, classes, types, or schemas.
+- Fields, properties, and associations.
+- Functions, procedures, and actions.
+- Policies, rules, and constraints.
+- Workflows, state machines, and tasks.
+- Events, commands, and queries.
+- Named sections or blocks.
+- Test cases or scenarios if supported by the DSL.
+- Resources, connectors, or identifiable declarations.
 
-Các phần tử thường không cần hiển thị riêng:
+Elements that usually do not need separate entries:
 
-- Dấu ngoặc và dấu phân cách.
-- Token punctuation.
-- Literal đơn lẻ bên trong biểu thức.
-- Node biểu thức trung gian không có tên.
-- Comment thông thường, trừ khi comment được dùng làm documentation node.
-- Node lỗi tạm thời không có cấu trúc ổn định.
+- Brackets and separators.
+- Punctuation tokens.
+- Standalone literals inside expressions.
+- Unnamed intermediate expression nodes.
+- Ordinary comments, unless comments serve as documentation nodes.
+- Temporary error nodes without stable structure.
 
-### Outline theo ngữ nghĩa của DSL
+### Semantic Outline Tailored to the DSL
 
-Một DSL workflow có thể ưu tiên workflow và các bước; DSL mô hình dữ liệu ưu tiên entity, field và relation; DSL quy tắc ưu tiên policy và rule. Không nên áp dụng cùng một cây cho mọi loại DSL nếu cấu trúc miền khác nhau.
+A workflow DSL might prioritize workflows and steps; a data-modeling DSL might prioritize entities, fields, and relations; a rule DSL might prioritize policies and rules. Avoid forcing the same tree layout onto every DSL when domain structures differ.
 
-Ví dụ outline cho DSL truy vấn:
+Example outline for a query DSL:
 
 ~~~text
 CustomerReport
@@ -155,7 +155,7 @@ CustomerReport
     └── totalRevenue
 ~~~
 
-Ví dụ outline cho DSL workflow:
+Example outline for a workflow DSL:
 
 ~~~text
 OrderFulfillment
@@ -168,11 +168,11 @@ OrderFulfillment
 └── CreateShipment
 ~~~
 
-## 4. Mô hình dữ liệu của một outline node
+## 4. Data Model of an Outline Node
 
-Outline nên dùng một mô hình dữ liệu ổn định, không phụ thuộc trực tiếp vào widget giao diện hoặc class AST nội bộ.
+The outline should use a stable data model that does not depend directly on UI widgets or internal AST classes.
 
-Một node có thể gồm:
+A node may include:
 
 ~~~text
 OutlineNode
@@ -189,27 +189,27 @@ OutlineNode
   tags
 ~~~
 
-Ý nghĩa các trường:
+Field meanings:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `id` | Identity ổn định trong snapshot hoặc symbol index. |
-| `name` | Tên chính hiển thị trong cây. |
-| `kind` | Loại phần tử như module, entity, action hoặc rule. |
-| `detail` | Thông tin phụ như kiểu, tham số hoặc signature. |
-| `parentId` | Node cha trong outline. |
-| `children` | Các node con theo cấu trúc DSL. |
-| `selectionRange` | Range nhỏ dùng khi chọn node hoặc điều hướng. |
-| `fullRange` | Range bao trùm node và nội dung con. |
-| `sourceId` | Tài liệu hoặc nguồn chứa phần tử. |
-| `version` | Phiên bản nguồn mà vị trí và node tham chiếu. |
-| `tags` | Trạng thái phụ như deprecated, private hoặc generated. |
+| `id` | Stable identity within a snapshot or symbol index. |
+| `name` | Primary display name in the tree. |
+| `kind` | Element type such as module, entity, action, or rule. |
+| `detail` | Secondary info such as type, parameters, or signature. |
+| `parentId` | Parent node in the outline. |
+| `children` | Child nodes following DSL structure. |
+| `selectionRange` | Narrow range used when selecting the node or navigating. |
+| `fullRange` | Range enclosing the node and its child contents. |
+| `sourceId` | Document or source containing the element. |
+| `version` | Source version referenced by positions and nodes. |
+| `tags` | Secondary flags such as deprecated, private, or generated. |
 
-### Selection range và full range
+### Selection Range and Full Range
 
-Hai range này phục vụ mục đích khác nhau. `selectionRange` thường bao trùm tên khai báo để khi chọn node, editor đặt con trỏ vào đúng tên. `fullRange` bao trùm toàn bộ cấu trúc để xác định node chứa con trỏ hoặc hỗ trợ folding.
+These two ranges serve different purposes. `selectionRange` typically covers the declaration name so selecting the node places the cursor right on the name. `fullRange` covers the entire construct to determine which node contains the cursor or to support folding.
 
-Ví dụ:
+For example:
 
 ~~~text
 entity Order {
@@ -220,21 +220,21 @@ entity Order {
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ~~~
 
-Range tên `Order` có thể là selection range; range từ `entity` đến dấu `}` là full range. Cách chọn range cần nhất quán giữa provider, editor và các thao tác điều hướng.
+The span of `Order` can be the `selectionRange`; the span from `entity` to `}` is the `fullRange`. Range choices must be consistent across the provider, editor, and navigation actions.
 
-### ID và tên hiển thị
+### ID and Display Name
 
-Không nên dùng tên hiển thị làm identity duy nhất. Hai function có thể cùng tên trong hai namespace khác nhau; rename cũng làm tên thay đổi nhưng node vẫn là cùng một symbol. ID có thể là symbol identity, node ID trong document hoặc khóa kết hợp với source identity.
+Do not use display name as the sole identity. Two functions can share a name in different namespaces; renaming changes the name while the node remains the same symbol. An ID can be a symbol identity, a per-document node ID, or a composite key with source identity.
 
-### Node có thể không có tên
+### Potentially Unnamed Nodes
 
-Một số cấu trúc có vai trò nhưng không có identifier, chẳng hạn nhánh `else`, khối `catch` hoặc section ẩn danh. Có thể hiển thị nhãn suy ra như `Else branch` hoặc `Catch PaymentError`, nhưng ID và source range vẫn phải phân biệt được.
+Some constructs have a role without an identifier, such as an `else` branch, `catch` block, or anonymous section. You can display a derived label like `Else branch` or `Catch PaymentError`, while keeping IDs and source ranges distinct.
 
-## 5. Xây dựng cây từ AST hoặc semantic model
+## 5. Building the Tree from an AST or Semantic Model
 
-Parser tạo AST phản ánh cú pháp. Semantic analysis bổ sung symbol, kiểu và reference. Outline provider chuyển những dữ liệu đó thành một cây gọn dành cho giao diện.
+The parser builds an AST reflecting syntax. Semantic analysis adds symbols, types, and references. The outline provider transforms that data into a compact tree for the UI.
 
-Quy trình khái quát:
+High-level pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -247,27 +247,27 @@ flowchart TD
     G --> H[Navigation / reveal / folding]
 ~~~
 
-### Dùng AST
+### Using the AST
 
-Nếu outline chỉ cần khai báo cú pháp, AST có thể đủ. Provider duyệt các node như `ModuleDeclaration`, `EntityDeclaration`, `FunctionDeclaration` và tạo node outline.
+If the outline only needs syntactic declarations, the AST may suffice. The provider walks nodes such as `ModuleDeclaration`, `EntityDeclaration`, and `FunctionDeclaration` and creates outline nodes.
 
-### Dùng semantic model
+### Using the Semantic Model
 
-Nếu outline cần symbol đã resolve, loại, visibility hoặc quan hệ cross-file, semantic model phù hợp hơn. Ví dụ, một node action có thể hiển thị signature sau khi type resolution hoàn tất.
+If the outline needs resolved symbols, types, visibility, or cross-file relationships, a semantic model is more suitable. For example, an action node can show its full signature after type resolution completes.
 
-### Kết hợp AST và semantic metadata
+### Combining AST and Semantic Metadata
 
-Một lựa chọn phổ biến là dùng AST để xác định vị trí và cấu trúc, sau đó bổ sung metadata từ semantic model. Cách này giữ được source range chính xác và cung cấp thông tin ngữ nghĩa phong phú.
+A common choice is using the AST to establish positions and structure, then enriching nodes with metadata from the semantic model. This preserves accurate source ranges while delivering rich semantic details.
 
-### Không để UI tự phân tích DSL
+### Do Not Let the UI Parse the DSL Directly
 
-Widget outline không nên tự dùng regex để tìm `entity`, `workflow` hoặc `policy`. Regex dễ sai với comment, string, nested block, escaped identifier và cấu trúc chưa hoàn chỉnh. Parsing nên thuộc language service; UI chỉ trình bày model đã được cung cấp.
+The outline widget should never run its own regexes to find `entity`, `workflow`, or `policy`. Regexes break easily on comments, strings, nested blocks, escaped identifiers, and incomplete constructs. Parsing belongs to the language service; the UI only renders the supplied model.
 
-## 6. Quy tắc phân cấp cha–con
+## 6. Parent–Child Hierarchy Rules
 
-Quan hệ cha–con trong outline phải phản ánh cấu trúc logic được DSL định nghĩa.
+Parent–child relationships in the outline must reflect the logical structure defined by the DSL.
 
-Ví dụ:
+For example:
 
 ~~~text
 module Sales {
@@ -278,7 +278,7 @@ module Sales {
 }
 ~~~
 
-Cây có thể là:
+The tree can be:
 
 ~~~text
 Sales
@@ -287,47 +287,47 @@ Sales
     └── total
 ~~~
 
-Một số quyết định cần được quy định:
+Several design decisions must be defined:
 
-- Field là con trực tiếp của entity hay gom trong nhóm `Properties`?
-- Rule nằm dưới policy hay hiển thị cùng cấp với policy?
-- Workflow step lồng theo block hay chỉ hiển thị bước cấp cao?
-- Local function nằm dưới function chứa nó hay ở cấp module?
-- Import và reference có phải node outline hay chỉ là metadata?
-- Anonymous block có được hiển thị hay được làm phẳng?
+- Are fields direct children of an entity or grouped under a `Properties` node?
+- Are rules nested under policies or shown at the same level?
+- Are workflow steps nested by blocks or shown only as top-level steps?
+- Are local functions nested under their enclosing function or at the module level?
+- Are imports and references outline nodes or metadata only?
+- Are anonymous blocks displayed or flattened?
 
-### Cây cấu trúc và cây tham chiếu
+### Structural Trees vs. Reference Trees
 
-Outline thường biểu diễn containment hoặc lexical nesting. Một symbol có thể tham chiếu đến symbol khác mà không trở thành con của nó. Ví dụ `Order.customer` tham chiếu đến `Customer`, nhưng `Customer` không nên xuất hiện như node con của `Order` chỉ vì có quan hệ tham chiếu.
+An outline typically represents containment or lexical nesting. One symbol can reference another without becoming its child. For example, `Order.customer` references `Customer`, but `Customer` should not appear as a child of `Order` merely due to a reference relationship.
 
-Nếu cần xem quan hệ tham chiếu, có thể cung cấp panel riêng như References, Call Hierarchy hoặc Dependency Graph. Trộn mọi reference vào outline có thể tạo vòng lặp hoặc cây khó hiểu.
+To inspect reference relationships, provide dedicated panels like References, Call Hierarchy, or Dependency Graph. Mixing all references into the outline can create cycles or confusing trees.
 
 ### Flattening
 
-Một số node cú pháp chỉ làm cây sâu hơn nhưng không giúp điều hướng. Provider có thể bỏ qua node wrapper và đưa con lên cấp cha, miễn là không làm mất ngữ nghĩa hoặc khiến tên node trở nên mơ hồ.
+Some wrapper syntax nodes deepen the tree without aiding navigation. The provider can skip wrapper nodes and lift children to the parent, provided it does not lose semantics or make node names ambiguous.
 
-## 7. Sắp xếp node trong cây
+## 7. Ordering Nodes in the Tree
 
-Thứ tự node có ảnh hưởng đến khả năng hiểu và điều hướng.
+Node ordering affects comprehensibility and navigation.
 
-Các chiến lược phổ biến:
+Common strategies:
 
-- **Source order:** giữ đúng thứ tự khai báo trong tài liệu.
-- **Alphabetical:** sắp xếp theo tên.
-- **Kind grouping:** nhóm entity, function, rule hoặc workflow theo loại.
-- **Custom order:** theo quy tắc miền hoặc metadata do người dùng khai báo.
+- **Source order:** preserve declaration order from the document.
+- **Alphabetical:** sort by name.
+- **Kind grouping:** group entities, functions, rules, or workflows by kind.
+- **Custom order:** follow domain rules or user-declared metadata.
 
-### Source order
+### Source Order
 
-Đây thường là mặc định dễ hiểu nhất cho document outline vì người dùng nhìn thấy cây tương ứng với thứ tự văn bản. Nó cũng giúp so sánh outline với tài liệu nguồn.
+This is usually the most intuitive default for a document outline because users see the tree matching the textual order. It also makes comparing the outline with the source document straightforward.
 
-### Alphabetical order
+### Alphabetical Order
 
-Sắp xếp theo tên giúp tìm symbol trong tài liệu có nhiều khai báo, nhưng vị trí cây không còn phản ánh thứ tự thực thi hoặc thứ tự khai báo. Có thể cung cấp như một chế độ tùy chọn.
+Sorting by name helps locate symbols in documents with many declarations, though tree positions no longer reflect execution or declaration order. It can be offered as an optional mode.
 
-### Kind grouping
+### Kind Grouping
 
-Có thể nhóm thành:
+Nodes can be grouped as:
 
 ~~~text
 Sales
@@ -340,19 +340,19 @@ Sales
     └── FulfillOrder
 ~~~
 
-Nhóm tổng hợp như `Entities` có thể là node ảo do UI tạo, không có source range. Cần phân biệt node ảo với node nguồn thật để thao tác điều hướng và selection không bị nhầm.
+Synthetic groups like `Entities` may be virtual UI nodes with no source range. Distinguish virtual nodes from real source nodes so navigation and selection do not misfire.
 
-### Thứ tự ngữ nghĩa
+### Semantic Order
 
-Với DSL workflow, thứ tự step thường quan trọng. Không được sắp xếp các step theo tên nếu điều đó làm người dùng hiểu sai thứ tự thực thi. Nếu cung cấp sort mode, cần biểu thị rõ đó là cách trình bày và giữ khả năng quay về source order.
+In workflow DSLs, step order is often significant. Never sort steps alphabetically if doing so misleads users about execution order. If sort modes are offered, clearly indicate that sorting is purely presentational and keep a way to return to source order.
 
-## 8. Nhãn, biểu tượng và thông tin phụ
+## 8. Labels, Icons, and Secondary Info
 
-Node outline cần đủ thông tin để phân biệt các phần tử mà không làm cây quá rộng.
+Outline nodes need enough information to distinguish elements without making the tree overly wide.
 
 ### Label
 
-Label thường gồm tên khai báo. Nếu có overload, có thể thêm signature:
+The label usually consists of the declaration name. With overloads, you can include the signature:
 
 ~~~text
 calculateTotal(items: List<Item>): Money
@@ -361,73 +361,73 @@ calculateTotal(order: Order): Money
 
 ### Detail
 
-Detail là thông tin phụ hiển thị sau tên, ví dụ `: Money`, `public`, `deprecated` hoặc số lượng rule. Không nên đưa toàn bộ source text vào detail.
+`detail` is secondary info shown after the name, such as `: Money`, `public`, `deprecated`, or a rule count. Avoid dumping entire source text into `detail`.
 
 ### Icon
 
-Icon có thể phân biệt loại node:
+Icons can distinguish node kinds:
 
-| Loại | Ý nghĩa biểu tượng |
+| Kind | Icon Meaning |
 |---|---|
-| Module | Nhóm namespace hoặc package. |
-| Entity | Mô hình dữ liệu. |
-| Field | Thuộc tính. |
-| Function | Hàm có giá trị trả về. |
-| Action | Hành động có thể được gọi. |
-| Policy | Tập quy tắc. |
-| Rule | Một quy tắc cụ thể. |
-| Workflow | Quy trình nhiều bước. |
-| Event | Sự kiện. |
-| Type | Kiểu dữ liệu. |
+| Module | Namespace or package group. |
+| Entity | Data model. |
+| Field | Property. |
+| Function | Function returning a value. |
+| Action | Callable action. |
+| Policy | Set of rules. |
+| Rule | Specific rule. |
+| Workflow | Multi-step process. |
+| Event | Event. |
+| Type | Data type. |
 
-Icon nên có tooltip hoặc nhãn trợ năng để người dùng không phải dựa vào màu hoặc hình dạng đơn thuần.
+Icons should have tooltips or accessibility labels so users do not rely on color or shape alone.
 
-### Trạng thái node
+### Node Status
 
-Outline có thể hiển thị badge hoặc decoration cho deprecated, private, abstract, generated, unresolved hoặc có diagnostic. Cần tránh quá nhiều màu và biểu tượng làm cây khó đọc.
+The outline can display badges or decorations for deprecated, private, abstract, generated, unresolved, or diagnostic-flagged nodes. Avoid excessive colors and icons that clutter the tree.
 
-### Không làm lộ dữ liệu nhạy cảm
+### Avoiding Exposing Sensitive Data
 
-Nếu label hoặc detail được suy ra từ giá trị dữ liệu runtime, không nên hiển thị thông tin nhạy cảm trong outline. Outline nên chủ yếu hiển thị cấu trúc và metadata khai báo.
+If labels or details are derived from runtime data values, do not display sensitive information in the outline. The outline should primarily reflect structure and declaration metadata.
 
-## 9. Điều hướng từ outline đến editor
+## 9. Navigating from the Outline to the Editor
 
-Chọn một node outline thường đưa người dùng đến vị trí khai báo trong editor.
+Selecting an outline node usually navigates the user to its declaration in the editor.
 
-Quy trình:
+Flow:
 
-1. Người dùng chọn node.
-2. UI lấy source ID và selection range của node.
-3. Editor xác định đúng tài liệu hoặc tab.
-4. Editor chuyển con trỏ đến range.
-5. Editor cuộn để range hiển thị.
-6. Có thể chọn tên khai báo hoặc highlight tạm thời.
+1. User selects a node.
+2. UI retrieves the node's `sourceId` and `selectionRange`.
+3. Editor identifies the target document or tab.
+4. Editor moves the cursor to the range.
+5. Editor scrolls to reveal the range.
+6. Optionally selects the declaration name or highlights it briefly.
 
-### Điều hướng đến selection range
+### Navigating to Selection Range
 
-Thông thường, chọn node `Order` nên đưa con trỏ đến tên `Order`, không nhất thiết đến đầu file hoặc toàn block. Đây là lý do selection range cần được lưu riêng.
+Usually, selecting `Order` should place the cursor on the name `Order`, not necessarily at the top of the file or across the entire block. That is why `selectionRange` must be stored separately.
 
-### Tài liệu chưa mở
+### Unopened Documents
 
-Nếu node đến từ tài liệu khác, editor cần mở đúng URI hoặc resource. Nếu tài liệu không còn tồn tại, UI nên báo trạng thái không thể điều hướng thay vì nhảy đến một offset trong file hiện tại.
+If a node comes from another document, the editor must open the right URI or resource. If the document no longer exists, the UI should indicate that navigation failed rather than jumping to an offset in the current file.
 
-### Nhiều editor group
+### Multiple Editor Groups
 
-Trong IDE có nhiều tab hoặc editor group, cần quy định mở trong editor đang hoạt động, mở tab mới hay chuyển sang editor đã có. Việc chọn node không nên vô tình thay đổi layout theo cách bất ngờ.
+In IDEs with multiple tabs or editor groups, define whether to open in the active editor, open a new tab, or switch to an existing editor. Selecting a node should not unexpectedly alter the layout.
 
-### Điều hướng lịch sử
+### Navigation History
 
-Outline navigation có thể được tích hợp với back/forward navigation. Người dùng có thể quay lại vị trí trước khi chọn node. History cần lưu document identity và range, không chỉ một số dòng.
+Outline navigation can integrate with back/forward history so users can return to their previous location. History must store document identity and range, not just a line number.
 
-## 10. Đồng bộ con trỏ và lựa chọn node hiện tại
+## 10. Syncing the Cursor and Active Node Selection
 
-Khi con trỏ di chuyển trong tài liệu, outline có thể tự chọn node chứa vị trí đó. Tính năng này thường được gọi là *follow cursor*, *reveal active symbol* hoặc *synchronize outline*.
+As the cursor moves through a document, the outline can automatically select the node containing that position. This is commonly called *follow cursor*, *reveal active symbol*, or *synchronize outline*.
 
-### Tìm node chứa vị trí
+### Finding the Containing Node
 
-Giả sử con trỏ đang ở offset `p`. Provider có thể tìm node có `fullRange` chứa `p`, rồi chọn node cụ thể nhất theo quy tắc ưu tiên.
+Suppose the cursor is at offset `p`. The provider can find nodes whose `fullRange` contains `p`, then select the most specific node according to priority rules.
 
-Ví dụ:
+For example:
 
 ~~~text
 Workflow FulfillOrder {
@@ -437,100 +437,100 @@ Workflow FulfillOrder {
 }
 ~~~
 
-Nếu con trỏ nằm trong lời gọi `createShipment`, node active có thể là `FulfillOrder` nếu outline chỉ hiển thị workflow. Nếu outline hiển thị từng step, node active có thể là `createShipment` và cha của nó là workflow.
+If the cursor is inside the `createShipment` call, the active node can be `FulfillOrder` if the outline only displays workflows. If the outline displays individual steps, the active node can be `createShipment` with the workflow as its parent.
 
-### Chọn node sâu nhất
+### Selecting the Deepest Node
 
-Khi nhiều range lồng nhau chứa vị trí, thường chọn node có range nhỏ nhất hoặc node sâu nhất trong cây. Tuy nhiên, nếu một node không được hiển thị, cần tìm ancestor gần nhất đang có trong outline.
+When multiple nested ranges contain the position, typically select the node with the smallest range or deepest level in the tree. However, if that node is hidden from view, walk up to the nearest visible ancestor in the outline.
 
-### Tránh nhảy lựa chọn liên tục
+### Avoiding Jittery Selection Jumps
 
-Khi người dùng gõ gần ranh giới hai node, active selection có thể thay đổi nhanh. Có thể dùng debounce nhẹ hoặc chỉ cập nhật khi caret ổn định, nhưng phải giữ cảm giác phản hồi nhanh.
+When typing near the boundary between two nodes, active selection may flip rapidly. Light debouncing or updating only when the caret settles can help, while keeping responsiveness snappy.
 
-### Không cuộn outline ngoài ý muốn
+### Avoiding Unwanted Outline Scrolling
 
-Việc đồng bộ node active không nhất thiết phải mở mọi ancestor hoặc cuộn outline mỗi lần caret di chuyển. Người dùng có thể đang duyệt cây ở một vị trí khác. Nên có tùy chọn theo dõi con trỏ và hành vi reveal được kiểm soát.
+Syncing the active node should not necessarily expand every ancestor or scroll the outline on every caret move. The user may be browsing another part of the tree. Provide an option for follow-cursor and controlled reveal behavior.
 
-## 11. Mở rộng, thu gọn và folding
+## 11. Expanding, Collapsing, and Folding
 
-Outline tree có thể mở rộng hoặc thu gọn node để kiểm soát lượng thông tin hiển thị.
+The outline tree can expand or collapse nodes to control how much information is shown.
 
-### Expand và collapse
+### Expand and Collapse
 
-- Expand hiển thị các node con.
-- Collapse ẩn node con nhưng giữ node cha.
-- Expand all mở mọi cấp.
-- Collapse all thu gọn về cấp gốc hoặc cấp đã định nghĩa.
+- Expand shows child nodes.
+- Collapse hides child nodes while keeping the parent visible.
+- Expand all opens every level.
+- Collapse all collapses back to root or a configured depth.
 
-### Giữ trạng thái mở rộng
+### Preserving Expansion State
 
-Trạng thái mở rộng có thể được giữ khi tài liệu cập nhật. Nếu chỉ dùng vị trí dòng làm khóa, chèn dòng ở đầu có thể làm trạng thái gắn nhầm node. Nên dùng stable node ID hoặc symbol identity khi có thể.
+Expansion state can be preserved when the document updates. If keyed solely by line numbers, inserting lines at the top can attach states to wrong nodes. Use stable node IDs or symbol identities whenever possible.
 
-### Folding trong editor
+### Folding in the Editor
 
-Outline collapse và code folding là hai tính năng liên quan nhưng khác nhau. Collapse outline chỉ ẩn node trong cây; folding ẩn một đoạn văn bản trong editor. Cùng `fullRange` có thể hỗ trợ cả hai, nhưng thao tác và trạng thái phải độc lập.
+Outline collapse and code folding are related but distinct. Outline collapse hides nodes in the tree view; code folding hides text spans in the editor. The same `fullRange` can power both, but their actions and states must remain independent.
 
-### Folding range
+### Folding Ranges
 
-Một khai báo có thể tạo folding range từ dòng mở đến dòng đóng. DSL có thể có folding cho module, entity, function, policy, workflow, comment nhiều dòng hoặc region đặc biệt.
+A declaration can generate a folding range from its opening line to its closing line. A DSL may fold modules, entities, functions, policies, workflows, multiline comments, or special regions.
 
-### Range lồng nhau
+### Nested Ranges
 
-Khi các folding range lồng nhau, editor cần xử lý thứ tự và quy tắc overlap. Parser nên cung cấp range hợp lệ; UI không nên tự suy đoán dấu ngoặc bằng tìm kiếm chuỗi.
+When folding ranges nest, the editor must enforce ordering and overlap rules. The parser should supply valid ranges; the UI should not guess brackets via string searches.
 
-## 12. Tìm kiếm và lọc trong cây phác thảo
+## 12. Searching and Filtering in the Outline Tree
 
-Với tài liệu có nhiều khai báo, tìm kiếm outline giúp thu hẹp danh sách node.
+For documents with many declarations, outline search helps narrow down the node list.
 
-Các cách lọc phổ biến:
+Common filters:
 
-- Theo tên hoặc prefix.
-- Theo loại node như entity, function, policy hoặc workflow.
-- Theo visibility hoặc trạng thái deprecated.
-- Theo phạm vi namespace.
-- Chỉ hiển thị node cấp cao hoặc tất cả node.
+- By name or prefix.
+- By node kind such as entity, function, policy, or workflow.
+- By visibility or deprecated status.
+- By namespace scope.
+- Showing top-level nodes only vs. all nodes.
 
-### Fuzzy search
+### Fuzzy Search
 
-Fuzzy search cho phép gõ một phần tên hoặc ký tự đầu để tìm node. Ví dụ gõ `fo` có thể tìm `FulfillOrder`. Kết quả nên hiển thị breadcrumb hoặc tên cha để phân biệt các symbol trùng tên.
+Fuzzy search allows typing partial names or initials to locate nodes. For instance, typing `fo` can match `FulfillOrder`. Results should show breadcrumbs or parent names to disambiguate identically named symbols.
 
-### Filter không thay đổi dữ liệu nguồn
+### Filtering Without Mutating Source Data
 
-Lọc chỉ ảnh hưởng cách trình bày cây. Không nên làm mất node khỏi semantic model hoặc thay đổi thứ tự source. Khi bỏ filter, cây phải khôi phục được trạng thái phù hợp.
+Filtering affects only tree presentation. It must never drop nodes from the semantic model or reorder source. When the filter is cleared, the tree must restore an appropriate state.
 
-### Search result và navigation
+### Search Results and Navigation
 
-Khi chọn kết quả, editor điều hướng đến đúng source range. Nếu có nhiều kết quả trùng tên, hiển thị namespace, signature hoặc parent path.
+Selecting a search result navigates to its source range. When multiple matches share a name, show namespace, signature, or parent path.
 
-## 13. Cây phác thảo cho tài liệu nhiều file
+## 13. Outline Trees for Multi-File Documents
 
-Document outline thường chỉ hiển thị file hiện tại. Một số IDE có thể cung cấp workspace symbol tree hoặc module outline trên nhiều file.
+Document outline typically shows only the current file. Some IDEs also offer a workspace symbol tree or multi-file module outline.
 
-### Document scope
+### Document Scope
 
-Chỉ hiển thị phần tử được khai báo trong tài liệu đang mở. Đây là phạm vi đơn giản và phù hợp với panel Outline thông thường.
+Displays only elements declared in the currently open document. This is the simplest scope and fits a standard Outline panel.
 
-### Workspace symbol tree
+### Workspace Symbol Tree
 
-Hiển thị symbol trên nhiều file và module. Cần có source identity, project boundary, dependency và khả năng tải/lập chỉ mục.
+Displays symbols across multiple files and modules. Requires source identity, project boundaries, dependency awareness, and indexing/loading support.
 
 ### Imports
 
-Import có thể xuất hiện như node trong outline của file, nhưng symbol được import không nhất thiết là con của file. Nếu muốn hiển thị, cần phân biệt imported symbol với declaration local.
+Imports can appear as nodes in a file's outline, though imported symbols are not necessarily children of that file. If shown, clearly distinguish imported symbols from local declarations.
 
-### External symbol
+### External Symbols
 
-Một symbol từ dependency ngoài có thể được hiển thị trong browser riêng. Document outline không nên tự động mở rộng toàn bộ dependency graph vì có thể rất lớn.
+Symbols from external dependencies can appear in a separate browser. The document outline should not automatically expand the entire dependency graph, as it can be huge.
 
-### Namespace và module
+### Namespaces and Modules
 
-Với DSL có module lồng nhau, outline cần hiển thị đường dẫn đủ rõ để phân biệt `Sales.Order` và `Warehouse.Order`.
+In DSLs with nested modules, the outline must show clear paths to distinguish `Sales.Order` from `Warehouse.Order`.
 
-## 14. Cây phác thảo cho DSL đồ họa và model-driven
+## 14. Outline Trees for Graphical and Model-Driven DSLs
 
-Không phải DSL nào cũng có source text. Trong DSL đồ họa, outline có thể trình bày node, edge, layer, group hoặc state machine.
+Not every DSL uses source text. In a graphical DSL, the outline can present nodes, edges, layers, groups, or state machines.
 
-Ví dụ workflow graph:
+Example workflow graph:
 
 ~~~text
 OrderProcess
@@ -545,54 +545,54 @@ OrderProcess
 └── End: Completed
 ~~~
 
-### Node và edge
+### Nodes and Edges
 
-Outline có thể hiển thị node theo containment hoặc theo graph traversal. Edge thường không phải con của node nguồn theo nghĩa ownership; có thể nhóm trong `Connections` hoặc hiển thị dưới node như một mục điều hướng riêng.
+The outline can display nodes by containment or graph traversal. Edges are usually not owned children of their source node; they can be grouped under `Connections` or shown as separate navigation entries under a node.
 
-### Group và layer
+### Groups and Layers
 
-Một diagram có thể có group hoặc layer. Cây có thể phản ánh cấu trúc group, trong khi edge cross-link được biểu diễn riêng để tránh tạo cây giả từ graph.
+A diagram may have groups or layers. The tree can mirror group structure while representing cross-links separately to avoid building fake trees from arbitrary graphs.
 
-### Selection đồng bộ canvas
+### Syncing Selection with the Canvas
 
-Chọn node trong outline có thể highlight node trên canvas; chọn node trên canvas có thể reveal node trong outline. Cả hai hướng cần dùng cùng stable element ID.
+Selecting a node in the outline can highlight it on the canvas; selecting a node on the canvas can reveal it in the outline. Both directions must share the same stable element ID.
 
-### Phần tử bị ẩn hoặc lọc trên canvas
+### Hidden or Filtered Canvas Elements
 
-Nếu layer đang ẩn, chọn node trong outline có thể tạm thời reveal hoặc thông báo node đang ẩn. Không nên âm thầm bỏ chọn hoặc thay đổi model chỉ vì canvas filter.
+If a layer is hidden, selecting its node in the outline can temporarily reveal it or inform the user that it is hidden. Do not silently deselect or mutate the model just because of a canvas filter.
 
-## 15. Cây phác thảo và symbol hierarchy
+## 15. Outline Trees and Symbol Hierarchy
 
-Outline có thể tận dụng symbol table để hiển thị các khai báo và quan hệ lexical nesting. Tuy nhiên, symbol hierarchy và outline tree không hoàn toàn giống nhau.
+The outline can leverage the symbol table to show declarations and lexical nesting. However, the symbol hierarchy and outline tree are not completely identical.
 
-### Symbol identity
+### Symbol Identity
 
-Symbol có identity độc lập với tên. Rename có thể giữ symbol ID; overload có thể tạo nhiều symbol cùng tên; namespace xác định phạm vi tên.
+Symbols have identity independent of name. Renaming preserves symbol ID; overloading creates distinct symbols sharing a name; namespaces establish name scopes.
 
-### Overload
+### Overloads
 
-Ví dụ:
+For example:
 
 ~~~text
 function calculateTotal(items: List<Item>): Money;
 function calculateTotal(order: Order): Money;
 ~~~
 
-Outline có thể hiển thị hai node cùng tên nhưng detail khác nhau. Dùng ID riêng để lựa chọn và điều hướng chính xác.
+The outline can show two nodes with the same name but different details. Use distinct IDs for accurate selection and navigation.
 
 ### Inheritance
 
-Một type có thể kế thừa type khác. Đây là quan hệ tham chiếu chứ không nhất thiết là containment. Có thể cung cấp Type Hierarchy riêng thay vì đưa type cha thành node con hoặc node cha trong document outline.
+One type can inherit from another. This is a reference relationship rather than containment. Provide a separate Type Hierarchy view instead of nesting base types as parents or children inside the document outline.
 
-### References và usages
+### References and Usages
 
-Outline tập trung vào khai báo. Find References tập trung vào nơi sử dụng. Hai view có thể dùng chung symbol index nhưng không nên nhập nhằng mục tiêu.
+The outline focuses on declarations. Find References focuses on usage sites. Both views can share a symbol index without conflating their goals.
 
-## 16. Outline cho tài liệu chưa hoàn chỉnh
+## 16. Outlines for Incomplete Documents
 
-Trong editor, parser thường được gọi khi người dùng đang gõ. Tài liệu có thể thiếu dấu ngoặc, thiếu tên, có node chưa hoàn tất hoặc có lỗi cú pháp tạm thời. Outline cần giữ các phần cấu trúc còn nhận diện được.
+In an editor, the parser is frequently invoked while the user types. Documents may lack closing braces, lack names, have half-written nodes, or contain temporary syntax errors. The outline should retain whatever structure can still be recognized.
 
-Ví dụ người dùng đang nhập:
+Suppose the user is typing:
 
 ~~~text
 entity Order {
@@ -600,293 +600,293 @@ entity Order {
     total:
 ~~~
 
-Parser có thể tạo node `Order` và field `total` chưa có type hoàn chỉnh. Outline vẫn nên hiển thị `Order` và có thể hiển thị field `total` với trạng thái incomplete.
+The parser can produce the `Order` node and an incomplete `total` field lacking a type. The outline should still show `Order` and may show `total` marked as incomplete.
 
-### Error-tolerant parsing
+### Error-Tolerant Parsing
 
-Parser phục hồi lỗi có thể tạo AST một phần. Outline provider nên bỏ qua node không có identity hoặc range đáng tin cậy, hoặc hiển thị node tạm với trạng thái lỗi nếu có ích.
+An error-recovering parser can produce a partial AST. The outline provider should skip nodes lacking reliable identity or ranges, or display temporary nodes with an error indicator if helpful.
 
-### Giữ node ổn định khi gõ
+### Keeping Nodes Stable While Typing
 
-Nếu người dùng sửa một ký tự trong tên `Order`, UI không nên xóa toàn bộ cây rồi tạo lại khiến selection và expansion state mất. Incremental parse hoặc reconciliation theo ID/range có thể giữ node ổn định.
+If the user edits one character in `Order`, the UI should not tear down and recreate the entire tree, losing selection and expansion state. Incremental parsing or reconciliation by ID/range keeps nodes stable.
 
-### Node thiếu tên
+### Missing Names
 
-Nếu người dùng mới gõ `function (` và chưa nhập tên, provider có thể không tạo node cho function đó cho đến khi cấu trúc đủ nhận diện. Không nên tạo label rỗng hoặc node trùng lặp.
+If the user has only typed `function (` without a name, the provider can omit the node until the structure is recognizable. Avoid creating blank labels or duplicate nodes.
 
-### Diagnostic trong outline
+### Diagnostics in the Outline
 
-Node có thể hiển thị trạng thái error/warning nếu diagnostic giao với range của nó hoặc node con. Cần quy định lỗi được gắn lên node gần nhất, node cha hay cả hai để tránh lặp badge quá nhiều.
+Nodes can display error/warning indicators if a diagnostic intersects their range or child nodes. Define whether errors attach to the nearest node, parent nodes, or both to avoid badge clutter.
 
-## 17. Cập nhật outline theo thay đổi tài liệu
+## 17. Updating the Outline on Document Changes
 
-Khi văn bản thay đổi, outline cần được cập nhật để phản ánh cấu trúc mới.
+When text changes, the outline must update to reflect the new structure.
 
-### Full refresh
+### Full Refresh
 
-Provider phân tích lại toàn bộ tài liệu và tạo cây mới. Cách này đơn giản, phù hợp với tài liệu nhỏ hoặc DSL ít thay đổi. Nhưng có thể tốn thời gian và làm mất trạng thái UI nếu cây bị thay hoàn toàn.
+The provider re-parses the whole document and builds a fresh tree. This is simple and suitable for small documents or infrequently edited DSLs, though it can be slow and drop UI state if the tree is replaced wholesale.
 
-### Incremental update
+### Incremental Updates
 
-Provider nhận token/AST delta và chỉ cập nhật các node bị ảnh hưởng. Cách này phù hợp với tài liệu lớn hoặc editor có yêu cầu phản hồi nhanh.
+The provider receives token/AST deltas and updates only affected nodes. This suits large documents or editors demanding fast feedback.
 
 ### Reconciliation
 
-Sau khi có cây mới, UI có thể so sánh với cây cũ theo stable ID, symbol identity hoặc một khóa tạm ổn định. Node không đổi giữ expansion state; node đổi tên có thể giữ identity nếu parser/semantic model xác định được.
+Once a new tree is built, the UI can reconcile it against the old tree using stable IDs, symbol identities, or semi-stable keys. Unchanged nodes preserve expansion state; renamed nodes can keep identity if the parser/semantic model tracks them.
 
-### Debounce và cancellation
+### Debouncing and Cancellation
 
-Nhiều edit liên tiếp có thể được gộp trước khi yêu cầu outline mới. Nếu tác vụ cũ chưa hoàn tất và document version đã tăng, kết quả cũ cần bị bỏ qua. Debounce không nên khiến outline chậm rõ rệt khi người dùng dừng gõ.
+Rapid consecutive edits can be coalesced before requesting a new outline. If an older task is still running when the document version increases, discard the stale result. Debouncing should not make the outline feel sluggish once typing pauses.
 
-### Version consistency
+### Version Consistency
 
-Mỗi outline result phải gắn với document version. Khi áp dụng range, editor cần chắc chắn range thuộc đúng version hoặc đã được ánh xạ sang version hiện tại.
+Every outline result must carry a document version. When applying ranges, the editor must verify the range belongs to the current version or has been mapped to it.
 
-## 18. Đồng bộ với Language Server Protocol
+## 18. Synchronization with the Language Server Protocol
 
-Với IDE sử dụng Language Server Protocol (LSP), outline thường được cung cấp qua document symbols.
+In IDEs using the Language Server Protocol (LSP), outlines are typically supplied via document symbols.
 
-LSP định nghĩa hai dạng phổ biến:
+LSP defines two common formats:
 
-- `DocumentSymbol`: biểu diễn phân cấp, có `range`, `selectionRange` và `children`.
-- `SymbolInformation`: biểu diễn symbol phẳng với location và container name.
+- `DocumentSymbol`: hierarchical representation with `range`, `selectionRange`, and `children`.
+- `SymbolInformation`: flat representation with `location` and container name.
 
-DocumentSymbol phù hợp hơn khi editor cần cây cha–con trực tiếp. SymbolInformation hữu ích cho một số client hoặc provider chỉ cung cấp danh sách symbol.
+`DocumentSymbol` is better suited when the editor needs a direct parent–child tree. `SymbolInformation` is useful for clients or providers that only emit flat symbol lists.
 
-### Các trường của DocumentSymbol
+### Fields of `DocumentSymbol`
 
-Một document symbol có thể gồm:
+A document symbol may contain:
 
-- `name`: tên hiển thị.
-- `kind`: loại symbol như class, function, property hoặc namespace.
-- `detail`: thông tin phụ.
-- `range`: phạm vi toàn node.
-- `selectionRange`: phạm vi chọn node.
-- `children`: các symbol con.
-- `tags`: metadata như deprecated.
-- `deprecated`: trường legacy ở một số phiên bản giao thức.
+- `name`: display name.
+- `kind`: symbol kind such as class, function, property, or namespace.
+- `detail`: secondary information.
+- `range`: full span of the node.
+- `selectionRange`: selection span of the node.
+- `children`: child symbols.
+- `tags`: metadata such as deprecated.
+- `deprecated`: legacy field in some protocol versions.
 
-### Đồng bộ version
+### Version Synchronization
 
-LSP document change notification mang version của tài liệu. Language server cần gắn outline result với snapshot đã phân tích và không công bố kết quả lỗi thời sau khi document đã thay đổi.
+LSP document change notifications carry the document version. The language server must tie outline results to the analyzed snapshot and never publish stale results after the document changes.
 
-### Dynamic registration và client capability
+### Dynamic Registration and Client Capabilities
 
-Server cần kiểm tra capability của client và phiên bản giao thức. Không phải client nào cũng hỗ trợ mọi symbol kind hoặc mọi metadata. Provider nên gửi loại symbol phù hợp và có fallback hợp lý.
+The server must inspect client capabilities and protocol version. Not all clients support every symbol kind or metadata field. Providers should emit supported symbol kinds and provide sensible fallbacks.
 
 ### Source URI
 
-Document symbols thường thuộc document URI đang được yêu cầu. Với workspace symbol hoặc cross-file outline, mỗi location cần URI riêng. Không nên suy ra URI từ tên file hiển thị.
+Document symbols normally belong to the requested document URI. For workspace symbols or cross-file outlines, each location must include its own URI. Never infer URIs from display filenames.
 
-## 19. Tích hợp với các tính năng editor khác
+## 19. Integrating with Other Editor Features
 
-Outline có thể chia sẻ dữ liệu với nhiều tính năng nhưng mỗi tính năng có hợp đồng riêng.
+The outline can share data with many features, while each feature retains its own contract.
 
 ### Go to Definition
 
-Chọn node trong outline điều hướng đến declaration. Go to Definition từ một reference đi theo symbol binding và có thể mở file khác.
+Selecting a node in the outline navigates to its declaration. Go to Definition from a reference follows symbol bindings and may open another file.
 
 ### Breadcrumbs
 
-Breadcrumbs hiển thị đường dẫn cấu trúc từ root đến vị trí hiện tại, chẳng hạn `Sales > OrderApproval > Rule 1`. Breadcrumbs thường dùng cùng symbol hierarchy nhưng trình bày theo một dòng.
+Breadcrumbs display the structural path from root to the current position, such as `Sales > OrderApproval > Rule 1`. Breadcrumbs typically use the same symbol hierarchy presented in a single line.
 
-### Code folding
+### Code Folding
 
-Full range của node có thể hỗ trợ folding. Tuy nhiên, outline expand/collapse không nhất thiết đồng bộ trực tiếp với folding state trong editor.
+A node's `fullRange` can drive folding. However, outline expansion/collapse does not necessarily sync directly with editor folding state.
 
-### Rename symbol
+### Rename Symbol
 
-Rename cần semantic identity và reference index. Chọn node trong outline có thể mở rename action, nhưng không nên chỉ thay text trong label mà không cập nhật source và references.
+Rename requires semantic identity and a reference index. Selecting an outline node can trigger rename, which must update source and references rather than editing only the label text.
 
 ### Find References
 
-Từ một node outline, người dùng có thể mở danh sách references. Danh sách này có thể được nhóm theo file và hiển thị vị trí sử dụng.
+From an outline node, users can open a list of references grouped by file with usage locations.
 
 ### Diagnostics
 
-Outline có thể hiển thị node có lỗi bằng icon hoặc decoration. Chọn diagnostic trong Problems panel có thể reveal node tương ứng trong outline.
+The outline can mark nodes containing errors with icons or decorations. Selecting a diagnostic in the Problems panel can reveal the matching node in the outline.
 
-### Documentation hover
+### Documentation Hover
 
-Hover lên node có thể hiển thị documentation comment, signature, type hoặc metadata. Nội dung nên được cung cấp bởi language service thay vì tự suy ra từ tên.
+Hovering over a node can show documentation comments, signatures, types, or metadata. This content should come from the language service rather than being guessed from the name.
 
-## 20. Thao tác chỉnh sửa từ outline
+## 20. Editing Operations from the Outline
 
-Một số editor cho phép thao tác trực tiếp trên cây.
+Some editors allow direct editing actions from the tree.
 
 ### Rename
 
-Rename thay đổi tên khai báo và các reference theo symbol identity. Nếu DSL có overload hoặc shadowing, cần xác định đúng symbol được chọn.
+Renames the declaration and resolved references by symbol identity. If the DSL has overloads or shadowing, identify the exact selected symbol.
 
-### Create child
+### Create Child
 
-Tạo field trong entity, rule trong policy hoặc step trong workflow. Editor cần sinh cú pháp đúng vị trí, indent, separator và version của DSL.
+Creates a field in an entity, rule in a policy, or step in a workflow. The editor must generate valid syntax at the right position, indentation, separators, and DSL version.
 
 ### Delete
 
-Xóa node cần xác định source range và tác động đến reference. Nếu xóa một declaration còn được sử dụng, IDE có thể cảnh báo hoặc cung cấp refactoring xử lý references.
+Deleting a node requires determining the source range and reference impact. If deleting a declaration still in use, the IDE can warn or offer refactorings to handle references.
 
-### Move hoặc reorder
+### Move or Reorder
 
-Di chuyển node có thể thay đổi lexical scope, execution order hoặc dependency. Không phải loại node nào cũng được di chuyển tự do. Editor cần kiểm tra ràng buộc ngữ nghĩa trước khi áp dụng.
+Moving a node can alter lexical scope, execution order, or dependencies. Not every node kind can move freely. The editor must run semantic validation before applying changes.
 
-### Drag and drop
+### Drag and Drop
 
-Drag-and-drop trực quan nhưng cần xác định rõ vùng thả, quan hệ cha–con được phép và semantics reorder. Với workflow, di chuyển step có thể thay đổi hành vi thực thi nên cần preview hoặc undo rõ ràng.
+Drag-and-drop is intuitive but requires clear drop targets, allowed parent–child relations, and reorder semantics. In workflows, moving steps can change execution behavior, so show previews or clear undo support.
 
-### Undo và redo
+### Undo and Redo
 
-Mọi thao tác từ outline nên đi qua edit transaction của editor để undo/redo khôi phục đúng source, selection và metadata liên quan.
+All outline edits should go through the editor's edit transaction system so undo/redo cleanly restores source, selection, and related metadata.
 
-## 21. Cây phác thảo và documentation comments
+## 21. Outline Tree and Documentation Comments
 
-DSL có thể hỗ trợ comment tài liệu gắn với khai báo.
+A DSL may support documentation comments attached to declarations.
 
 ~~~text
-/// Tạo một đơn hàng mới từ yêu cầu hợp lệ.
+/// Creates a new order from a valid request.
 action CreateOrder(request: OrderRequest): Order;
 ~~~
 
-Outline có thể hiển thị documentation trong tooltip hoặc panel detail khi node được chọn.
+The outline can show documentation in a tooltip or detail pane when a node is selected.
 
-### Documentation không phải label
+### Documentation Is Not the Label
 
-Tên node nên ngắn và ổn định. Documentation có thể dài, chứa Markdown hoặc liên kết. Không nên đưa toàn bộ comment vào cây vì làm node cao và khó quét.
+Node names should stay short and stable. Documentation can be long and include Markdown or links. Do not embed full comments inside tree rows, as tall nodes make scanning hard.
 
-### Inherited documentation
+### Inherited Documentation
 
-Một method hoặc action có thể kế thừa documentation từ interface hoặc type cha. Nếu hiển thị, cần phân biệt nội dung khai báo trực tiếp với nội dung kế thừa.
+A method or action may inherit documentation from an interface or parent type. When displayed, distinguish directly declared docs from inherited docs.
 
-### Documentation lỗi thời
+### Outdated Documentation
 
-Nếu symbol bị deprecated hoặc documentation chứa reference không còn hợp lệ, có thể hiển thị metadata phù hợp. Outline không nên trở thành nơi thực hiện toàn bộ kiểm tra tài liệu; đó là nhiệm vụ của documentation validator.
+If a symbol is deprecated or its docs contain broken references, display appropriate metadata. The outline should not take over full documentation validation; that belongs to a documentation validator.
 
-## 22. Accessibility và khả năng sử dụng
+## 22. Accessibility and Usability
 
-Cây phác thảo cần hoạt động tốt với bàn phím, screen reader và nhiều chế độ hiển thị.
+The outline tree must work well with keyboards, screen readers, and varied display settings.
 
-### Điều hướng bàn phím
+### Keyboard Navigation
 
-Các thao tác thường cần hỗ trợ:
+Typical supported actions:
 
-- Up/Down để chuyển node.
-- Left để collapse hoặc chuyển đến parent.
-- Right để expand hoặc chuyển đến child.
-- Enter để điều hướng đến source.
-- Home/End để đến đầu/cuối danh sách.
-- Phím gõ để tìm node nếu UI hỗ trợ type-ahead.
+- Up/Down to move between nodes.
+- Left to collapse or move to parent.
+- Right to expand or move to child.
+- Enter to navigate to source.
+- Home/End to jump to first/last item.
+- Typing characters to jump to nodes if type-ahead is supported.
 
-### Screen reader
+### Screen Readers
 
-Node cần có role treeitem, level, expanded/collapsed state và accessible name. Nếu node có detail hoặc trạng thái lỗi, thông tin này cần được đọc theo cách có thể hiểu.
+Nodes need `treeitem` roles, levels, expanded/collapsed states, and accessible names. If a node has details or error states, expose them clearly to assistive technology.
 
-### Không chỉ dựa vào màu
+### Not Relying on Color Alone
 
-Deprecated, error hoặc unresolved không nên chỉ được biểu thị bằng màu đỏ hoặc xám. Cần icon, text label hoặc accessibility description.
+Deprecated, error, or unresolved states should not be shown solely via red or gray colors. Include icons, text labels, or accessibility descriptions.
 
-### Focus management
+### Focus Management
 
-Khi chọn node và điều hướng sang editor, focus có thể chuyển sang editor. Khi quay lại outline, cần khôi phục focus hợp lý. Không nên làm người dùng bàn phím mất vị trí đang duyệt.
+Selecting a node and navigating to the editor can transfer focus to the editor. When returning to the outline, restore focus sensibly so keyboard users do not lose their place.
 
-### Cây lớn
+### Large Trees
 
-Với hàng nghìn node, cần hỗ trợ tìm kiếm, virtual scrolling hoặc lazy expansion. Screen reader vẫn phải nhận được cấu trúc và số cấp hợp lý.
+With thousands of nodes, support search, virtual scrolling, or lazy expansion. Screen readers must still receive sensible structure and level counts.
 
-## 23. Hiệu năng và khả năng mở rộng
+## 23. Performance and Scalability
 
-Một outline cho tài liệu lớn cần tránh tạo object và render quá nhiều node không cần thiết.
+An outline for large documents should avoid creating and rendering excessive unnecessary objects.
 
-### Lazy expansion
+### Lazy Expansion
 
-Node con có thể chỉ được tạo hoặc nạp khi người dùng mở rộng node cha. Điều này giảm chi phí khởi tạo nếu tài liệu có nhiều cấu trúc lồng sâu.
+Child nodes can be built or loaded only when the user expands a parent node. This reduces startup cost in deeply nested documents.
 
 ### Virtualization
 
-UI chỉ render các node đang nằm trong vùng nhìn thấy. Virtualization giúp cây lớn không tạo hàng nghìn DOM/widget cùng lúc.
+The UI renders only nodes visible within the viewport. Virtualization prevents huge trees from instantiating thousands of DOM/widget elements at once.
 
-### Index theo range
+### Indexing by Range
 
-Để đồng bộ caret, provider cần tìm node chứa offset nhanh. Có thể dùng interval tree, range index hoặc cấu trúc tương đương thay vì duyệt toàn bộ cây mỗi lần caret di chuyển.
+For caret sync, the provider needs fast lookup of the node containing an offset. Use an interval tree, range index, or equivalent structure instead of scanning the entire tree on every caret move.
 
-### Incremental reconciliation
+### Incremental Reconciliation
 
-Giữ node không đổi theo identity và chỉ thay phần bị ảnh hưởng giúp giảm render, giữ selection và expansion state.
+Keeping unchanged nodes by identity and replacing only modified subtrees reduces rendering overhead and preserves selection and expansion state.
 
-### Cache outline model
+### Caching the Outline Model
 
-Có thể cache outline theo document version và semantic fingerprint. Khi dependency thay đổi, chỉ invalidate metadata cần thiết. Không nên dùng outline cache từ version cũ để điều hướng với source range đã lỗi thời.
+The outline can be cached by document version and semantic fingerprint. When dependencies change, invalidate only affected metadata. Never use a cached outline from an older version to navigate with stale source ranges.
 
-### Đo lường
+### Metrics
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Thời gian từ document change đến outline update.
-- Thời gian tìm node chứa caret.
-- Số node được tạo và render.
-- Số lần refresh bị hủy do version mới.
-- Bộ nhớ của tree model và range index.
-- Độ trễ khi expand/collapse và fuzzy search.
+- Time from document change to outline update.
+- Time to look up the node containing the caret.
+- Number of nodes created and rendered.
+- Number of refreshes canceled due to newer versions.
+- Memory footprint of the tree model and range index.
+- Latency of expand/collapse and fuzzy search.
 
-## 24. Xử lý lỗi và trạng thái không đầy đủ
+## 24. Error Handling and Incomplete States
 
-Outline có thể gặp lỗi khi parser thất bại, language server mất kết nối hoặc tài liệu bị xóa.
+The outline may encounter failures when the parser fails, the language server disconnects, or a document is deleted.
 
-Các trạng thái có thể gồm:
+Possible states include:
 
-- Loading: đang tạo outline.
-- Ready: outline hiện tại đã đồng bộ với document version.
-- Partial: chỉ nhận diện được một phần cấu trúc.
-- Empty: tài liệu không có phần tử outline.
-- Stale: kết quả thuộc version cũ và đang chờ cập nhật.
-- Error: không thể lấy outline do lỗi provider hoặc server.
+- Loading: building the outline.
+- Ready: current outline is synced with the document version.
+- Partial: only part of the structure could be recognized.
+- Empty: the document contains no outline elements.
+- Stale: results belong to an older version and await update.
+- Error: outline could not be obtained due to provider or server failure.
 
-### Không đồng nhất empty với error
+### Do Not Confuse Empty with Error
 
-Tài liệu chỉ có biểu thức hoặc comment có thể hợp lệ nhưng không có node outline. Đây là empty state, không phải lỗi.
+A document containing only expressions or comments can be valid while having no outline nodes. That is an empty state, not an error.
 
-### Partial outline
+### Partial Outlines
 
-Parser phục hồi có thể cung cấp một phần node. UI nên cho biết dữ liệu chưa đầy đủ nếu cần, nhưng vẫn cho phép điều hướng đến các khai báo hợp lệ đã nhận diện.
+An error-recovering parser can still deliver partial nodes. The UI can indicate incomplete data if needed while allowing navigation to valid recognized declarations.
 
-### Server disconnect
+### Server Disconnects
 
-Nếu language server mất kết nối, editor có thể giữ cây gần nhất nhưng đánh dấu stale. Khi kết nối lại, yêu cầu outline mới và xác minh document version.
+If the language server disconnects, the editor can keep the last known tree marked as stale. Upon reconnection, request a fresh outline and verify the document version.
 
-### Node không còn tồn tại
+### Nodes That No Longer Exist
 
-Nếu node được chọn bị xóa trong lúc người dùng đang tương tác, UI cần loại bỏ selection hoặc chuyển đến ancestor hợp lệ. Không nên giữ một node mồ côi với range không còn đúng.
+If a selected node is deleted while the user interacts with it, the UI must clear selection or fall back to a valid ancestor. Do not keep an orphaned node pointing to invalid ranges.
 
-## 25. Bảo đảm tính nhất quán giữa outline và source
+## 25. Ensuring Consistency Between Outline and Source
 
-Outline là view được suy ra từ tài liệu. Source hoặc canonical model thường là nguồn sự thật; outline phải phản ánh đúng version tương ứng.
+The outline is a view derived from the document. Source or the canonical model is typically the source of truth; the outline must match the corresponding version.
 
-### Versioned snapshot
+### Versioned Snapshots
 
-Mỗi lần phân tích tài liệu tạo snapshot có version. Outline node giữ version đó. Khi source thay đổi, range cũ chỉ được dùng nếu có mapping hợp lệ.
+Each analysis produces a versioned snapshot. Outline nodes carry that version. When source changes, old ranges can be used only if valid edit mapping exists.
 
-### Race condition
+### Race Conditions
 
-Ví dụ:
+For example:
 
-1. Editor ở version 10, yêu cầu outline A.
-2. Người dùng sửa tài liệu, editor chuyển version 11.
-3. Editor yêu cầu outline B.
-4. Outline B hoàn tất trước.
-5. Outline A hoàn tất sau.
+1. Editor is at version 10 and requests outline A.
+2. User edits document; editor advances to version 11.
+3. Editor requests outline B.
+4. Outline B finishes first.
+5. Outline A finishes later.
 
-Nếu UI áp dụng A sau B, cây sẽ lùi về cấu trúc cũ. Cần kiểm tra version trước khi publish result và bỏ kết quả cũ.
+If the UI applies A after B, the tree reverts to stale structure. Always check versions before publishing and discard stale results.
 
-### Source mapping sau edit
+### Source Mapping After Edits
 
-Nếu hệ thống muốn giữ selection trong outline sau edit, cần ánh xạ symbol identity hoặc source range. Không nên chỉ giữ offset tuyệt đối vì chèn/xóa phía trước có thể làm offset dịch chuyển.
+To preserve outline selection across edits, map by symbol identity or tracked source ranges. Do not keep raw absolute offsets, as insertions or deletions above shift offsets.
 
-### Undo/redo
+### Undo/Redo
 
-Undo/redo tạo version mới dù nội dung có thể giống một version trước. Outline cần cập nhật theo version hiện tại và không dùng nhầm range của snapshot khác.
+Undo/redo produces a new version even if text matches an earlier version. The outline must update for the current version without reusing stale ranges from another snapshot.
 
-## 26. Ví dụ outline cho một DSL hoàn chỉnh
+## 26. Complete DSL Outline Example
 
-Giả sử tài liệu:
+Suppose the document is:
 
 ~~~text
 module Commerce {
@@ -922,7 +922,7 @@ module Commerce {
 }
 ~~~
 
-Outline có thể là:
+The outline might look like:
 
 ~~~text
 Commerce
@@ -943,125 +943,125 @@ Commerce
         └── createShipment
 ~~~
 
-Khi chọn `TrustedCustomer`, editor đưa con trỏ đến tên rule. Khi caret nằm trong `createShipment`, outline có thể mở `Commerce` và `FulfillOrder`, đồng thời chọn node step tương ứng nếu provider hiển thị các statement con.
+Selecting `TrustedCustomer` moves the editor cursor to the rule name. When the caret is inside `createShipment`, the outline can expand `Commerce` and `FulfillOrder` and select the step node if the provider exposes child statements.
 
-## 27. Quy trình triển khai outline provider
+## 27. Workflow for Implementing an Outline Provider
 
-Một quy trình thực tế có thể gồm:
+A practical workflow includes:
 
-1. **Xác định mục tiêu view:** document outline, workspace symbols hay outline cho mô hình đồ họa.
-2. **Liệt kê phần tử:** xác định declaration/node nào có giá trị điều hướng với người viết DSL.
-3. **Định nghĩa hierarchy:** quy tắc cha–con, flattening và nhóm ảo.
-4. **Định nghĩa node model:** ID, label, kind, detail, source identity, selection range và full range.
-5. **Chọn nguồn dữ liệu:** AST, semantic model hoặc kết hợp cả hai.
-6. **Xây dựng provider:** chuyển cấu trúc ngôn ngữ thành outline node theo source order hoặc sort policy.
-7. **Tích hợp editor/LSP:** trả document symbols, điều hướng, reveal và active-node synchronization.
-8. **Cập nhật theo version:** full refresh hoặc incremental reconciliation; bỏ kết quả lỗi thời.
-9. **Tích hợp thao tác:** folding, rename, find references, diagnostics và documentation hover.
-10. **Thiết kế UX:** expand/collapse, search, filter, icon, detail và accessibility.
-11. **Tối ưu:** lazy expansion, virtualization, range index và cache theo version.
-12. **Kiểm thử:** nesting, overload, duplicate names, incomplete source, multi-file, Unicode và race condition.
+1. **Define view goals:** document outline, workspace symbols, or graphical model outline.
+2. **List elements:** decide which declarations/nodes have navigation value for DSL authors.
+3. **Define hierarchy:** parent–child rules, flattening, and virtual grouping.
+4. **Define node model:** ID, label, kind, detail, source identity, selection range, and full range.
+5. **Choose data sources:** AST, semantic model, or both.
+6. **Build the provider:** transform language structures into outline nodes in source order or configured sort policy.
+7. **Integrate editor/LSP:** return document symbols, navigation, reveal, and active-node sync.
+8. **Update by version:** full refresh or incremental reconciliation; discard stale results.
+9. **Integrate actions:** folding, rename, find references, diagnostics, and documentation hover.
+10. **Design UX:** expand/collapse, search, filter, icons, details, and accessibility.
+11. **Optimize:** lazy expansion, virtualization, range indexing, and versioned caching.
+12. **Test:** nesting, overloads, duplicate names, incomplete source, multi-file, Unicode, and race conditions.
 
-## 28. Kiểm thử cây phác thảo
+## 28. Testing the Outline Tree
 
-Outline cần được kiểm thử cả dữ liệu cấu trúc lẫn hành vi điều hướng.
+The outline must be tested for both structural data and navigation behavior.
 
-| Nhóm kiểm thử | Trường hợp |
+| Test Group | Cases |
 |---|---|
-| Cấu trúc cơ bản | Một module, entity, field, function và workflow. |
-| Nesting | Module lồng, function lồng hoặc rule trong policy. |
-| Symbol trùng tên | Cùng tên ở namespace khác nhau hoặc overload. |
-| Source range | Selection range bao tên; full range bao cấu trúc. |
-| Source order | Node xuất hiện đúng thứ tự khai báo. |
-| Sorting | Alphabetical hoặc kind grouping không làm đổi semantics. |
-| Caret sync | Node sâu nhất hoặc ancestor phù hợp được chọn. |
-| Navigation | Chọn node mở đúng file và đúng range. |
-| Incomplete source | Thiếu dấu ngoặc, thiếu type hoặc khai báo đang gõ. |
-| Incremental update | Rename, insert, delete và move node. |
-| Version race | Kết quả parse cũ đến sau kết quả mới. |
-| Multi-file | Symbol local, import và external reference. |
-| Folding | Range lồng nhau và comment nhiều dòng. |
-| Accessibility | Keyboard, screen reader và focus restore. |
-| Large document | Hàng nghìn node, lazy expand và virtual render. |
-| Error state | Empty, partial, stale và server unavailable. |
+| Basic structure | Single module, entity, field, function, and workflow. |
+| Nesting | Nested modules, nested functions, or rules in policies. |
+| Duplicate symbol names | Same name in different namespaces or overloads. |
+| Source ranges | Selection range covers the name; full range covers the construct. |
+| Source order | Nodes appear in exact declaration order. |
+| Sorting | Alphabetical or kind grouping does not alter semantics. |
+| Caret sync | Deepest node or appropriate ancestor is selected. |
+| Navigation | Selecting a node opens the right file and range. |
+| Incomplete source | Missing braces, missing types, or mid-typed declarations. |
+| Incremental updates | Rename, insert, delete, and move nodes. |
+| Version races | Older parse results arriving after newer results. |
+| Multi-file | Local symbols, imports, and external references. |
+| Folding | Nested ranges and multiline comments. |
+| Accessibility | Keyboard, screen readers, and focus restoration. |
+| Large documents | Thousands of nodes, lazy expansion, and virtual rendering. |
+| Error states | Empty, partial, stale, and server unavailable. |
 
-### Kiểm thử provider độc lập UI
+### Testing the Provider Independently of the UI
 
-Có thể tạo AST fixture và xác nhận provider tạo đúng cây node, label, kind và range. Điều này giúp tách lỗi chuyển đổi cấu trúc khỏi lỗi render giao diện.
+Build AST fixtures and assert that the provider generates expected node trees, labels, kinds, and ranges. This separates structural transformation bugs from UI rendering bugs.
 
-### Kiểm thử điều hướng
+### Testing Navigation
 
-Với mỗi node, xác nhận chọn node đưa editor đến selection range đúng trong document version tương ứng. Kiểm thử cần có Unicode, CRLF và tài liệu nhiều file nếu hệ thống hỗ trợ.
+For each node, verify that selecting it moves the editor to the right `selectionRange` in the matching document version. Include Unicode, CRLF, and multi-file cases if supported.
 
-### Kiểm thử incremental
+### Testing Incremental Updates
 
-Tạo outline ở version đầu, sửa một khai báo rồi cập nhật. Xác nhận node bị xóa biến mất, node mới xuất hiện, node không đổi giữ identity và expansion state được bảo toàn theo chính sách.
+Generate an outline for an initial version, edit a declaration, and update. Verify deleted nodes vanish, new nodes appear, unchanged nodes preserve identity, and expansion state behaves according to policy.
 
-## 29. Những lỗi thiết kế thường gặp
+## 29. Common Design Mistakes
 
-**Dùng regex để xây outline.** Regex không hiểu nested syntax, comment, string, escape và cấu trúc chưa hoàn chỉnh. Nên lấy cấu trúc từ parser hoặc language service.
+**Using regex to build the outline.** Regex cannot handle nested syntax, comments, strings, escapes, or incomplete constructs. Derive structure from a parser or language service.
 
-**Hiển thị mọi AST node.** Cây quá chi tiết khiến người dùng khó tìm khai báo quan trọng. Outline cần lọc theo semantics và mục đích điều hướng.
+**Displaying every AST node.** Overly detailed trees make important declarations hard to spot. Filter nodes by semantics and navigation usefulness.
 
-**Dùng tên làm ID.** Rename hoặc overload có thể khiến selection và expansion state gắn sai node.
+**Using names as IDs.** Renaming or overloading causes selection and expansion states to attach to wrong nodes.
 
-**Nhầm containment với reference.** Đưa mọi symbol được tham chiếu thành node con có thể tạo cây sai nghĩa hoặc chu kỳ.
+**Confusing containment with references.** Making every referenced symbol a child node creates misleading trees or cycles.
 
-**Dùng một range cho mọi thao tác.** Selection range và full range phục vụ điều hướng và containment khác nhau.
+**Using a single range for all actions.** Selection ranges and full ranges serve different roles in navigation and containment.
 
-**Không gắn document version.** Kết quả cũ có thể đưa con trỏ đến offset sai sau khi người dùng sửa tài liệu.
+**Omitting document versions.** Stale results can move the cursor to wrong offsets after edits.
 
-**Refresh toàn bộ cây sau mỗi phím.** Có thể gây giật, mất expansion state và làm UI chậm trên tài liệu lớn.
+**Refreshing the entire tree on every keystroke.** Causes UI flicker, loses expansion state, and degrades performance on large documents.
 
-**Đồng bộ caret gây cuộn ngoài ý muốn.** Tự động reveal liên tục có thể làm người dùng mất vị trí đang duyệt cây.
+**Caret sync causing unwanted scrolling.** Continuous auto-reveal pulls users away while they browse elsewhere in the tree.
 
-**Sắp xếp sai semantics.** Sắp xếp workflow step theo alphabet có thể khiến thứ tự thực thi bị hiểu sai.
+**Sorting with wrong semantics.** Sorting workflow steps alphabetically can mislead users about execution order.
 
-**Không hỗ trợ tài liệu lỗi một phần.** Outline biến mất hoàn toàn khi người dùng đang gõ một cấu trúc chưa hoàn chỉnh.
+**Failing on partially invalid documents.** The outline vanishes completely whenever the user types an incomplete construct.
 
-**Trộn document outline với workspace symbol browser.** Cây có thể quá lớn và khó hiểu; cần phân biệt phạm vi.
+**Mixing document outline with workspace symbol browser.** Trees grow unmanageably large; keep scopes distinct.
 
-**Chỉ dùng màu để thể hiện trạng thái.** Người dùng screen reader hoặc người khó phân biệt màu có thể bỏ lỡ thông tin.
+**Relying on color alone for states.** Screen reader users and color-blind users may miss critical status cues.
 
-**Không xử lý symbol trùng tên.** Node cùng tên cần detail, namespace hoặc breadcrumb để phân biệt.
+**Not distinguishing identically named symbols.** Same-named nodes need details, namespaces, or breadcrumbs to tell apart.
 
-## 30. Checklist cho một cây phác thảo mới
+## 30. Checklist for a New Outline Tree
 
-Khi thêm outline cho một DSL, cần xác định:
+When adding an outline for a DSL, confirm:
 
-- View là document outline, workspace symbols hay model outline?
-- Những loại declaration nào cần xuất hiện?
-- Node nào là cấu trúc cha–con, node nào chỉ là reference?
-- Có node ảo để nhóm theo kind không?
-- Thứ tự mặc định là source order hay thứ tự khác?
-- Node có stable ID và source identity không?
-- Selection range và full range được xác định thế nào?
-- Label, detail, icon và trạng thái phụ gồm những gì?
-- Chọn node có mở đúng document và vị trí không?
-- Caret sync chọn node sâu nhất hay ancestor gần nhất?
-- Có thể tắt tự động reveal hoặc giữ selection thủ công không?
-- Outline cập nhật full hay incremental?
-- Kết quả có gắn document version và bỏ kết quả stale không?
-- Tài liệu chưa hoàn chỉnh được trình bày thế nào?
-- Search, filter, expand/collapse và folding hoạt động ra sao?
-- Có hỗ trợ keyboard, screen reader và cây lớn không?
-- Multi-file, import và external symbol được phân biệt thế nào?
-- Rename, delete, move và reorder có semantic validation không?
-- Có kiểm thử range, version race, Unicode và accessibility không?
+- Is the view a document outline, workspace symbols, or model outline?
+- Which declaration kinds should appear?
+- Which nodes form parent–child containment vs. references?
+- Are virtual nodes used to group by kind?
+- Is the default order source order or another order?
+- Do nodes have stable IDs and source identities?
+- How are `selectionRange` and `fullRange` determined?
+- What should label, detail, icon, and secondary states display?
+- Does selecting a node open the right document and position?
+- Does caret sync pick the deepest node or nearest ancestor?
+- Can users disable auto-reveal or preserve manual selection?
+- Does the outline update via full refresh or incrementally?
+- Are results tagged with document versions and stale responses dropped?
+- How are incomplete documents presented?
+- How do search, filtering, expand/collapse, and folding behave?
+- Are keyboard navigation, screen readers, and large trees supported?
+- How are multi-file, imported, and external symbols distinguished?
+- Do rename, delete, move, and reorder perform semantic validation?
+- Are ranges, version races, Unicode, and accessibility tested?
 
-## 31. Kết quả cần có sau khi thiết kế cây phác thảo
+## 31. Deliverables After Designing an Outline Tree
 
-Một thiết kế outline hoàn chỉnh thường cung cấp:
+A complete outline design typically delivers:
 
-- **Danh sách node được hỗ trợ:** module, entity, field, function, action, policy, rule, workflow và cấu trúc miền khác.
-- **Hierarchy contract:** quy tắc cha–con, flattening, grouping và phân biệt containment/reference.
-- **Outline node model:** ID, label, kind, detail, source ID, selection range, full range, version và metadata.
-- **Provider:** chuyển AST/semantic model thành cây có thứ tự xác định.
-- **Navigation contract:** chọn node, reveal, active-node synchronization và history.
-- **Update strategy:** full refresh hoặc incremental reconciliation, cancellation và version check.
-- **Editor integration:** folding, breadcrumbs, rename, find references, diagnostics và documentation.
-- **UX/accessibility:** expand/collapse, search/filter, keyboard, screen reader và focus management.
-- **Performance strategy:** lazy expansion, virtualization, range index và cache.
-- **Test suite:** cấu trúc, range, navigation, incomplete source, multi-file, incremental update, accessibility và tài liệu lớn.
+- **Supported node list:** modules, entities, fields, functions, actions, policies, rules, workflows, and other domain constructs.
+- **Hierarchy contract:** parent–child rules, flattening, grouping, and containment vs. reference separation.
+- **Outline node model:** ID, label, kind, detail, `sourceId`, `selectionRange`, `fullRange`, version, and metadata.
+- **Provider:** converts AST/semantic models into deterministically ordered trees.
+- **Navigation contract:** node selection, reveal, active-node sync, and history.
+- **Update strategy:** full refresh or incremental reconciliation, cancellation, and version checks.
+- **Editor integration:** folding, breadcrumbs, rename, find references, diagnostics, and documentation.
+- **UX/accessibility:** expand/collapse, search/filter, keyboard, screen readers, and focus management.
+- **Performance strategy:** lazy expansion, virtualization, range indexing, and caching.
+- **Test suite:** structure, ranges, navigation, incomplete source, multi-file, incremental updates, accessibility, and large documents.
 
-Cây phác thảo giúp người viết DSL nhìn thấy cấu trúc logic của tài liệu và điều hướng trực tiếp đến phần cần chỉnh sửa. Để hữu ích và đáng tin cậy, nó cần được xây dựng từ AST hoặc semantic model, phân biệt rõ containment với reference, sử dụng identity và source range ổn định, đồng thời đồng bộ theo đúng document version. Một outline tốt giữ được node hữu ích ngay cả khi tài liệu đang viết dở, hỗ trợ tìm kiếm và điều hướng bàn phím, và cập nhật đủ nhanh trên tài liệu lớn. Khi được tích hợp đúng với language service, editor, folding, diagnostics và symbol navigation, cây phác thảo trở thành một công cụ quan trọng giúp người dùng hiểu và quản lý các DSL có cấu trúc phức tạp.
+An outline tree helps DSL authors see the logical structure of a document and jump directly to what needs editing. To remain helpful and reliable, it must be built from an AST or semantic model, separate containment from references, use stable identities and source ranges, and stay synchronized with document versions. A good outline preserves useful nodes even while a document is half-written, supports search and keyboard navigation, and updates fast on large documents. Integrated cleanly with language services, the editor, folding, diagnostics, and symbol navigation, the outline tree becomes an essential tool for understanding and managing complex DSLs.

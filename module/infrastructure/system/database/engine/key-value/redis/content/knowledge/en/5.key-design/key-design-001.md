@@ -1,21 +1,21 @@
-# Quy ước đặt tên khóa và phân chia không gian tên trong Redis
+# Key Naming Conventions and Namespace Partitioning in Redis
 
-## 1. Vì sao cần thiết kế tên khóa?
+## 1. Why Does Key Naming Design Matter?
 
-Redis lưu dữ liệu theo cặp **key–value**. Key có thể trỏ tới String, Hash, List, Set, Sorted Set, Stream hoặc các kiểu dữ liệu khác; với mỗi key, Redis chỉ lưu **một giá trị thuộc một kiểu tại một thời điểm**. Khi ứng dụng phát triển, hàng triệu key có thể cùng tồn tại. Nếu đặt tên tùy hứng, hai tính năng dễ ghi đè dữ liệu của nhau, việc điều tra lỗi trở nên khó khăn và thao tác dọn dẹp có thể ảnh hưởng ngoài phạm vi dự kiến.
+Redis stores data as **key–value** pairs. A key can point to a String, Hash, List, Set, Sorted Set, Stream, or other data types; for each key, Redis stores **only one value of one type at a time**. As an application grows, millions of keys can coexist. If names are chosen arbitrarily, two features can easily overwrite each other's data, troubleshooting becomes difficult, and cleanup operations can affect keys outside the intended scope.
 
-Ví dụ, một ứng dụng thương mại điện tử có cache sản phẩm, giỏ hàng, phiên đăng nhập và giới hạn tốc độ đăng nhập. Các key `123`, `user42` hay `data` không thể hiện ai sở hữu hoặc dữ liệu phục vụ việc gì. Một quy ước tên có cấu trúc sẽ làm rõ:
+For example, an e-commerce application has product caches, shopping carts, login sessions, and login rate limits. Keys like `123`, `user42`, or `data` do not show who owns them or what purpose the data serves. A structured naming convention makes clear:
 
-- **Phạm vi sở hữu:** môi trường, dịch vụ, tenant (nếu có) và tính năng.
-- **Đối tượng:** sản phẩm, người dùng, đơn hàng hay phiên làm việc được tham chiếu.
-- **Mục đích:** chi tiết sản phẩm, mục giỏ hàng, bộ đếm, khóa đồng bộ hay luồng sự kiện.
-- **Vòng đời:** dữ liệu được lưu lâu dài, có thời hạn (TTL) hay cần di trú khi đổi cấu trúc.
+- **Ownership scope:** environment, service, tenant (if any), and feature.
+- **Entity:** the product, user, order, or session being referenced.
+- **Purpose:** product details, cart items, counter, synchronization lock, or event stream.
+- **Lifecycle:** whether the data is persisted long-term, has an expiration (TTL), or requires migration when its structure changes.
 
-Mục tiêu của bài là tự thiết kế được tên key nhất quán, tách namespace theo phạm vi nghiệp vụ, tránh va chạm và hiểu ảnh hưởng của cách đặt tên đến vận hành Redis, bao gồm Redis Cluster và ứng dụng Java.
+The goal of this lesson is to design consistent key names, separate namespaces by business scope, avoid collisions, and understand how naming affects Redis operations, including Redis Cluster and Java applications.
 
-## 2. Namespace trong Redis là quy ước logic
+## 2. Namespaces in Redis Are a Logical Convention
 
-Redis có một **không gian key phẳng** trong từng database. Dấu hai chấm (`:`) không tạo thư mục, bảng hay namespace vật lý; đó chỉ là một ký tự trong tên key. Chẳng hạn:
+Redis has a **flat keyspace** within each database. The colon (`:`) does not create directories, tables, or physical namespaces; it is simply a character in the key name. For example:
 
 ```text
 prod:shop:catalog:product:p104:detail
@@ -24,74 +24,74 @@ prod:shop:cart:t_t7:u42:items
 prod:shop:auth:session:s_a83f
 ```
 
-Mọi dòng trên vẫn là một key độc lập. Nhờ quy ước prefix, người đọc có thể nhận ra nhóm `prod:shop:catalog:*` là dữ liệu catalog của dịch vụ `shop` trong môi trường `prod`. Redis không tự hiểu `catalog`, không tự phân quyền và không tự đặt TTL cho tất cả key cùng prefix.
+Every line above is still an independent key. Thanks to the prefix convention, a reader can recognize that the `prod:shop:catalog:*` group is catalog data for the `shop` service in the `prod` environment. Redis does not inherently understand `catalog`, does not automatically enforce access control, and does not automatically apply a TTL to all keys sharing a prefix.
 
-**Phân biệt ba cơ chế dễ nhầm lẫn:**
+**Distinguishing three easily confused mechanisms:**
 
-| Cơ chế | Ý nghĩa | Giới hạn cần nhớ |
+| Mechanism | Meaning | Limits to Remember |
 | --- | --- | --- |
-| Prefix trong tên key | Gom nhóm logic, hỗ trợ đặt quy ước, tìm kiếm và áp dụng chính sách ở phía ứng dụng | Không tạo cách ly bộ nhớ hoặc quyền truy cập một cách tự động |
-| Redis logical database (`SELECT 0`, `SELECT 1`, …) | Các không gian key tách nhau trong một Redis standalone nếu cấu hình cho phép | Không phải ranh giới bảo mật hoặc tài nguyên độc lập; Redis Cluster chỉ hỗ trợ database 0 |
-| Instance/cluster riêng | Tách tài nguyên, cấu hình, khả năng vận hành và có thể tách quyền truy cập ở mức hạ tầng | Tốn chi phí vận hành hơn; phù hợp khi cần cách ly mạnh |
+| Prefix in key name | Logical grouping; supports conventions, searching, and policy enforcement on the application side | Does not automatically create memory isolation or access control |
+| Redis logical database (`SELECT 0`, `SELECT 1`, …) | Separate keyspaces within a standalone Redis instance if configuration allows | Not a security boundary or independent resource pool; Redis Cluster only supports database 0 |
+| Separate instance/cluster | Separates resources, configuration, operability, and enables infrastructure-level access control | Higher operational cost; suitable when strong isolation is required |
 
-Với dữ liệu production quan trọng, namespace nên đi kèm kiểm soát quyền tại ứng dụng/Redis ACL và phương án cách ly hạ tầng phù hợp. Chỉ thêm prefix `prod:` không bảo vệ dữ liệu production khỏi một client có quyền ghi toàn bộ Redis.
+For critical production data, namespaces should be accompanied by access control at the application/Redis ACL layer and appropriate infrastructure isolation. Simply adding the `prod:` prefix does not protect production data from a client with write permissions across all of Redis.
 
-## 3. Xây dựng một ngữ pháp tên key chung
+## 3. Building a Common Key Naming Grammar
 
-Một mẫu tham khảo:
+A reference pattern:
 
 ```text
 <environment>:<service>:<domain>:<resource>:<id>[:<purpose>][:vN]
 ```
 
-Các phần trong ngoặc nhọn góc là **chỗ giữ chỗ**, không phải ký tự phải nhập vào tên key. Không phải tính năng nào cũng cần đầy đủ mọi phần: giỏ hàng có thể có tenant và user ID; bộ đếm rate limit có thể có loại hành động và định danh actor; Stream có thể chỉ cần tên luồng. Điều quan trọng là mọi nhóm key có **một mẫu đã thống nhất** và sử dụng nhất quán.
+Parts in angle brackets are **placeholders**, not literal characters to type into key names. Not every feature needs every part: a shopping cart might include a tenant and user ID; a rate-limit counter might include an action type and actor identifier; a Stream might only need a stream name. What matters is that every key group has **an agreed-upon pattern** and uses it consistently.
 
-| Thành phần | Câu hỏi trả lời | Ví dụ |
+| Component | Question Answered | Examples |
 | --- | --- | --- |
-| `environment` | Key thuộc môi trường nào? | `dev`, `staging`, `prod` |
-| `service` | Dịch vụ nào sở hữu và chịu trách nhiệm? | `shop`, `payment` |
-| `domain` | Key phục vụ lĩnh vực/tính năng nào? | `catalog`, `cart`, `auth` |
-| `resource` | Key mô tả loại thực thể nào? | `product`, `session`, `order` |
-| `id` | Bản ghi cụ thể nào? | `p104`, `o983`, `s_a83f` |
-| `purpose` | Biến thể dữ liệu gì của thực thể? | `detail`, `items`, `meta`, `count` |
-| `vN` (tùy chọn) | Phiên bản định dạng dữ liệu nào? | `v1`, `v2` |
+| `environment` | Which environment does the key belong to? | `dev`, `staging`, `prod` |
+| `service` | Which service owns and is responsible for it? | `shop`, `payment` |
+| `domain` | Which domain/feature does the key serve? | `catalog`, `cart`, `auth` |
+| `resource` | Which entity type does the key describe? | `product`, `session`, `order` |
+| `id` | Which specific record? | `p104`, `o983`, `s_a83f` |
+| `purpose` | Which data variant of the entity? | `detail`, `items`, `meta`, `count` |
+| `vN` (optional) | Which data format version? | `v1`, `v2` |
 
-### Quy ước ký tự và độ dài
+### Character and Length Conventions
 
-1. Dùng **chữ thường, ASCII** cho các thành phần cố định như `prod`, `shop`, `cart`, `items`. Chọn một kiểu duy nhất cho tên nhiều từ, chẳng hạn `rate-limit`, rồi áp dụng đồng nhất.
-2. Dùng dấu `:` làm ranh giới giữa các thành phần. Đối với ID động, không cho nhập trực tiếp dấu `:` hoặc phải mã hóa theo quy tắc có thể giải mã; tránh làm hỏng cách tách tên.
-3. Giữ tên **đủ diễn đạt nhưng không dài vô ích**. Tên key chiếm bộ nhớ ở mỗi bản ghi; thêm 20 byte vào một triệu key tương đương ít nhất 20 MB cho phần chuỗi tên tăng thêm, chưa tính overhead của Redis và bộ cấp phát.
-4. Quy định cách chuẩn hóa ID ngay từ đầu. Redis phân biệt `User42` với `user42`. Không chuyển chữ hoa/thường tùy tiện với mã định danh mà hệ thống nguồn coi là phân biệt.
-5. Tránh đưa email, số điện thoại, token xác thực, mật khẩu, dữ liệu người dùng dạng thô vào tên key. Tên key có thể xuất hiện trong log, công cụ quản trị, bản sao lưu và kết quả quét. Dùng ID nội bộ không nhạy cảm hoặc định danh đã xử lý thích hợp; với dữ liệu ít entropy như IP, băm SHA-256 thuần không mặc nhiên bảo đảm ẩn danh.
-6. Với ID do người dùng cung cấp, xác thực hoặc mã hóa thành phần trước khi ghép tên. Các ký tự `*`, `?`, `[`, `]` có ý nghĩa trong mẫu quét; `{` và `}` còn liên quan đến Redis Cluster hash tags.
+1. Use **lowercase ASCII** for fixed segments such as `prod`, `shop`, `cart`, `items`. Pick one consistent style for multi-word names, such as `rate-limit`, and apply it uniformly.
+2. Use `:` as the delimiter between segments. For dynamic IDs, disallow direct `:` input or encode it using a reversible rule to avoid breaking key parsing.
+3. Keep names **expressive enough without being needlessly long**. Key names consume memory in every entry; adding 20 bytes to one million keys equals at least 20 MB for the extra key string data alone, excluding Redis and allocator overhead.
+4. Define ID normalization rules from the start. Redis distinguishes `User42` from `user42`. Do not arbitrarily change casing on identifiers that the source system treats as case-sensitive.
+5. Avoid placing emails, phone numbers, auth tokens, passwords, or raw user data in key names. Key names may appear in logs, admin tools, backups, and scan outputs. Use non-sensitive internal IDs or appropriately processed identifiers; for low-entropy data such as IP addresses, plain SHA-256 hashing does not by itself guarantee anonymization.
+6. For user-supplied IDs, validate or encode the segment before assembling the key. Characters `*`, `?`, `[`, `]` have special meaning in scan patterns; `{` and `}` also relate to Redis Cluster hash tags.
 
-Redis cho phép key dạng nhị phân, nhưng tên có cấu trúc và đọc được thường tốt hơn cho ứng dụng nghiệp vụ. Đừng mã hóa payload dài hoặc nội dung JSON vào key.
+Redis allows binary-safe keys, but structured, human-readable names are generally better for business applications. Do not encode long payloads or JSON contents into key names.
 
-## 4. Phân chia namespace theo trách nhiệm
+## 4. Partitioning Namespaces by Responsibility
 
-Giả sử hệ thống `shop` có những nhóm dữ liệu sau:
+Suppose the `shop` system has the following data groups:
 
-| Nhóm và mẫu key | Kiểu Redis điển hình | Ý nghĩa và vòng đời |
+| Key Group and Pattern | Typical Redis Type | Meaning and Lifecycle |
 | --- | --- | --- |
-| `prod:shop:catalog:product:p104:detail` | String lưu JSON/chuỗi | Cache thông tin sản phẩm; có thể TTL vài phút |
-| `prod:shop:cart:t_t7:u42:items` | Hash | Các mục hàng trong giỏ của user `u42` thuộc tenant `t7` |
-| `prod:shop:auth:session:s_a83f` | String hoặc Hash | Trạng thái phiên theo ID ngẫu nhiên, không chứa token bí mật trong tên |
-| `prod:shop:rate-limit:login:actor:a91c` | String (counter) | Số lần thử đăng nhập trong một cửa sổ thời gian |
-| `prod:shop:ranking:weekly:2026w48` | Sorted Set | Bảng xếp hạng theo tuần |
-| `prod:shop:events:order-created` | Stream | Luồng sự kiện đơn hàng; cần chính sách retention/trim |
-| `prod:shop:lock:order:o983:confirm` | String | Key khóa đồng bộ có TTL và quy trình sở hữu/giải phóng phù hợp |
+| `prod:shop:catalog:product:p104:detail` | String storing JSON/text | Product info cache; can have a TTL of a few minutes |
+| `prod:shop:cart:t_t7:u42:items` | Hash | Cart items for user `u42` in tenant `t7` |
+| `prod:shop:auth:session:s_a83f` | String or Hash | Session state by random ID, without secret tokens in the key name |
+| `prod:shop:rate-limit:login:actor:a91c` | String (counter) | Login attempt count within a time window |
+| `prod:shop:ranking:weekly:2026w48` | Sorted Set | Weekly leaderboard |
+| `prod:shop:events:order-created` | Stream | Order event stream; needs a retention/trim policy |
+| `prod:shop:lock:order:o983:confirm` | String | Synchronization lock key with TTL and proper ownership/release workflow |
 
-Các TTL trong bảng là **gợi ý theo loại dữ liệu**, không phải mặc định mà Redis tự suy ra từ tên. Dữ liệu tồn tại vĩnh viễn hay có thời hạn phải được quyết định dựa trên nghiệp vụ, tính đúng đắn và nguồn dữ liệu gốc.
+The TTLs in the table are **suggestions by data category**, not defaults that Redis infers from the key name. Whether data persists indefinitely or expires must be decided based on business requirements, correctness, and the authoritative data source.
 
-### Cấp service và cấp domain
+### Service Level and Domain Level
 
-Nên giao **một service chịu trách nhiệm chính** cho từng prefix. Ví dụ, `prod:shop:*` thuộc dịch vụ Shop; `prod:payment:*` thuộc Payment. Nếu hai service dùng chung Redis, cả hai vẫn không nên tùy ý ghi lên namespace của nhau. Việc chia sẻ key cần một hợp đồng dữ liệu rõ ràng và quyền truy cập thích hợp.
+Assign **one primary owning service** to each prefix. For example, `prod:shop:*` belongs to the Shop service; `prod:payment:*` belongs to Payment. If two services share a Redis instance, neither should arbitrarily write into the other's namespace. Sharing keys requires an explicit data contract and appropriate access permissions.
 
-Trong service, nhóm theo **khái niệm nghiệp vụ** (`catalog`, `cart`, `auth`) hoặc một quy tắc cache đã được chuẩn hóa. Tránh tạo các tên tùy tiện như `temp1`, `user-data`, `mycache` chỉ để ứng dụng chạy được trước mắt. Khi thay đổi kiểu Redis của một giá trị, không nhất thiết phải đổi tên từ `:hash` sang `:string`; tên nên thể hiện chức năng, còn kiểu lưu trữ là một phần của hợp đồng dữ liệu.
+Within a service, group by **business concept** (`catalog`, `cart`, `auth`) or a standardized caching convention. Avoid creating ad-hoc names like `temp1`, `user-data`, or `mycache` just to get the application working in the short term. When changing the Redis type of a value, it is not strictly necessary to rename `:hash` to `:string`; the name should express function, while the storage type is part of the data contract.
 
-### Cấp tenant trong hệ thống đa thuê bao
+### Tenant Level in Multi-Tenant Systems
 
-Nếu nhiều tenant dùng chung Redis, chèn tenant ID vào mọi nhóm key chứa dữ liệu riêng theo tenant:
+If multiple tenants share Redis, insert the tenant ID into every key group containing tenant-specific data:
 
 ```text
 prod:shop:cart:t_t7:u42:items
@@ -100,21 +100,21 @@ prod:shop:catalog:t_t7:product:p104:detail
 prod:shop:catalog:t_t9:product:p104:detail
 ```
 
-Hai tenant có thể cùng dùng ID người dùng `u42` hoặc sản phẩm `p104` nhưng key vẫn khác nhau. Tenant ID phải đến từ ngữ cảnh xác thực/ủy quyền đã được kiểm tra, không đơn thuần tin vào tham số client truyền lên. Prefix theo tenant hỗ trợ tránh nhầm dữ liệu; nó **không thay thế** việc kiểm tra quyền ở lớp ứng dụng hoặc cách ly Redis khi yêu cầu bảo mật cao.
+Two tenants can both use user ID `u42` or product `p104`, yet the keys remain distinct. The tenant ID must come from a verified authentication/authorization context, rather than trusting a parameter passed from the client. Tenant prefixes help prevent data mix-ups; they **do not replace** application-layer authorization checks or Redis isolation when security requirements are high.
 
-Một số dữ liệu thực sự dùng chung toàn hệ thống, ví dụ danh mục cấu hình công khai, có thể có namespace riêng như `prod:shop:shared:...`, nhưng cần định nghĩa rõ phạm vi được dùng chung.
+Some data genuinely shared system-wide, such as public configuration catalogs, can have a dedicated namespace like `prod:shop:shared:...`, provided the shared scope is clearly defined.
 
-## 5. Tránh va chạm và đặt tên cho nhiều giá trị của cùng thực thể
+## 5. Avoiding Collisions and Naming Multiple Values of the Same Entity
 
-Một key Redis không thể đồng thời đóng vai trò Hash chứa chi tiết đơn hàng và String chứa tổng tiền của đơn hàng. Ví dụ thiếu rõ ràng:
+A single Redis key cannot simultaneously serve as a Hash holding order details and a String holding the order total. An unclear example:
 
 ```text
 prod:shop:order:o983
 ```
 
-Nhóm A dùng key này với `HSET`, nhóm B gọi `SET` lên cùng tên sẽ thay giá trị, phá vỡ giả định về kiểu và nội dung của nhóm A. Các lệnh đọc tiếp theo có thể nhận lỗi `WRONGTYPE` hoặc dữ liệu sai.
+If Team A uses this key with `HSET` and Team B calls `SET` on the same name, it replaces the value, breaking Team A's assumptions about type and content. Subsequent read commands may receive `WRONGTYPE` errors or corrupted data.
 
-Hãy tách vai trò:
+Separate roles instead:
 
 ```text
 prod:shop:order:o983:detail
@@ -122,28 +122,28 @@ prod:shop:order:o983:total
 prod:shop:order:o983:status
 ```
 
-Nếu toàn bộ trường luôn được đọc/ghi như một đơn vị, một Hash `...:detail` với nhiều field có thể phù hợp hơn nhiều key nhỏ. Không tách chỉ vì có nhiều thuộc tính: số lượng key, khả năng đọc/ghi nguyên tử, kích thước dữ liệu và chính sách TTL cần cùng được cân nhắc.
+If all fields are always read/written as a single unit, one Hash `...:detail` with multiple fields may be more suitable than many small keys. Do not split keys solely because an entity has many attributes: key count, atomic read/write capability, data size, and TTL policy must all be weighed together.
 
-### Tên theo thực thể hay theo truy vấn?
+### Naming by Entity or by Query?
 
-Đặt tên `...:product:p104:detail` cho phép truy cập trực tiếp khi biết product ID. Redis không có cơ chế truy vấn tùy ý theo từng thành phần tên key. Khi cần tìm tất cả sản phẩm của một category trong đường xử lý chính, hãy cân nhắc duy trì một Set/Sorted Set hoặc cấu trúc index phù hợp, thay vì thường xuyên quét toàn bộ prefix `...:product:*`.
+Naming `...:product:p104:detail` allows direct access when the product ID is known. Redis has no mechanism for arbitrary querying across individual segments of a key name. When you need to find all products in a category on the main request path, consider maintaining a Set/Sorted Set or an appropriate index structure instead of repeatedly scanning the entire `...:product:*` prefix.
 
-Đối với cache được xác định bằng nhiều tham số, hãy chỉ dùng các thành phần đã được chuẩn hóa. Ví dụ `prod:shop:catalog:search:q_6d3e:v2` có thể biểu diễn cache của một bộ tham số truy vấn được canonicalize rồi tạo digest; nên tài liệu hóa cách sinh digest và tránh coi digest là một cơ chế ẩn danh mặc định.
+For caches keyed by multiple parameters, use only canonicalized components. For example, `prod:shop:catalog:search:q_6d3e:v2` can represent a cache for a set of query parameters that are canonicalized and digested; document how the digest is generated and avoid treating a digest as an anonymization mechanism by default.
 
-## 6. Namespace, TTL và chính sách vòng đời
+## 6. Namespaces, TTLs, and Lifecycle Policies
 
-Redis cấp TTL **cho từng key**, không có lệnh gán TTL hàng loạt cho cả một prefix như một thư mục. Cùng namespace có thể chứa các key với tuổi thọ khác nhau; ứng dụng phải đặt TTL khi tạo/cập nhật theo chính sách của dữ liệu.
+Redis assigns TTLs **per key**; there is no command to assign a TTL in bulk to an entire prefix like a directory. The same namespace can contain keys with different lifetimes; the application must set the TTL upon creation/update according to the data's policy.
 
-| Dữ liệu | Ví dụ chính sách | Điều cần kiểm soát |
+| Data | Policy Example | What Needs Control |
 | --- | --- | --- |
-| Cache sản phẩm | Hết hạn sau vài phút; ví dụ `EX 300` | Dữ liệu gốc là nguồn sự thật, cần xử lý invalidation |
-| Session | Hết hạn theo thời gian phiên; ví dụ 30 phút | Gia hạn và thu hồi phiên phải theo thiết kế xác thực |
-| Rate limit | TTL theo cửa sổ, ví dụ 60 giây | Tính nguyên tử khi tăng counter và khởi tạo hạn sử dụng |
-| Khóa đồng bộ | TTL ngắn, theo thời gian thao tác thực tế | Cần token sở hữu và giải phóng an toàn; TTL chỉ là một phần cơ chế |
-| Stream sự kiện | Giới hạn độ dài/retention bằng chính sách trim | TTL của cả key khác với việc xóa các entry cũ |
-| Index hoặc dữ liệu cần lưu lâu | Có thể không đặt TTL | Phải có chiến lược cập nhật/xóa theo nghiệp vụ |
+| Product cache | Expires after a few minutes; e.g., `EX 300` | Source database is the source of truth; invalidation must be handled |
+| Session | Expires according to session duration; e.g., 30 minutes | Session renewal and revocation must follow authentication design |
+| Rate limit | Window-based TTL, e.g., 60 seconds | Atomicity when incrementing the counter and initializing expiration |
+| Synchronization lock | Short TTL based on actual operation duration | Requires an ownership token and safe release; TTL is only part of the mechanism |
+| Event stream | Limit length/retention via trim policies | Key-level TTL differs from deleting old entries |
+| Index or long-lived data | May have no TTL | Must have a business-driven update/deletion strategy |
 
-Ví dụ thao tác tại Redis CLI:
+Example operations in Redis CLI:
 
 ```redis
 SET prod:shop:catalog:product:p104:detail '{"id":"p104","name":"Áo thun"}' EX 300
@@ -151,44 +151,44 @@ TYPE prod:shop:catalog:product:p104:detail
 TTL prod:shop:catalog:product:p104:detail
 ```
 
-`TTL` trả về số giây còn lại; `-1` nghĩa là key tồn tại nhưng không có hạn sử dụng, `-2` nghĩa là key không tồn tại. Lệnh `SET` thông thường có thể xóa TTL cũ nếu ghi đè mà không chỉ định tùy chọn bảo toàn TTL phù hợp, nên logic cập nhật phải được kiểm tra theo từng trường hợp.
+`TTL` returns the remaining seconds; `-1` means the key exists with no expiration, and `-2` means the key does not exist. A regular `SET` command can clear an existing TTL if it overwrites the key without specifying the appropriate TTL-preservation option, so update logic must be verified case by case.
 
-**Không đưa thời gian hết hạn trực tiếp vào tên key** nếu không có lý do về nghiệp vụ. Chẳng hạn `cache:product:p104:expires_at_...` khiến việc tìm key trở nên khó và không thay thế được TTL. Ngược lại, `ranking:weekly:2026w48` là hợp lý vì tuần là một phần định danh của bảng xếp hạng.
+**Do not embed expiration timestamps directly into key names** without a business reason. For example, `cache:product:p104:expires_at_...` makes looking up the key difficult and does not replace TTL. Conversely, `ranking:weekly:2026w48` makes sense because the week is part of the leaderboard's identity.
 
-## 7. Redis Cluster: hash tags và chọn slot có chủ đích
+## 7. Redis Cluster: Hash Tags and Intentional Slot Selection
 
-Redis Cluster phân bổ key theo **hash slot**, không dựa vào phần prefix ngăn bởi dấu `:`. Hai key cùng tiền tố `prod:shop:cart:` vẫn có thể nằm ở hai slot khác nhau. Một số lệnh đa key hoặc giao dịch đòi hỏi các key liên quan cùng hash slot; nếu không, có thể nhận lỗi `CROSSSLOT`.
+Redis Cluster distributes keys by **hash slot**, not by colon-delimited prefixes. Two keys sharing the prefix `prod:shop:cart:` can still reside in different slots. Certain multi-key commands or transactions require the involved keys to be in the same hash slot; otherwise, a `CROSSSLOT` error may occur.
 
-Redis Cluster hỗ trợ **hash tag**: khi key chứa cặp ngoặc nhọn hợp lệ với nội dung không rỗng, phần bên trong `{...}` được dùng để tính slot. Ví dụ hai key:
+Redis Cluster supports **hash tags**: when a key contains a valid pair of curly braces with non-empty content, the substring inside `{...}` is used to compute the slot. For example, these two keys:
 
 ```text
 prod:shop:cart:t_t7:{t7|u42}:items
 prod:shop:cart:t_t7:{t7|u42}:meta
 ```
 
-đều có hash tag `t7|u42`, vì thế cùng slot. Dù `items` và `meta` là các Hash riêng, thao tác đa key hỗ trợ cùng slot như:
+both share the hash tag `t7|u42`, and therefore map to the same slot. Even though `items` and `meta` are separate Hashes, same-slot multi-key operations such as:
 
 ```redis
 EXISTS prod:shop:cart:t_t7:{t7|u42}:items prod:shop:cart:t_t7:{t7|u42}:meta
 ```
 
-có thể thực hiện theo yêu cầu cùng slot của Cluster. Với dữ liệu String, hai key có cùng hash tag cũng có thể được dùng trong lệnh như `MGET`. Hash tag **không làm các key thành một đối tượng, không tự bảo đảm nguyên tử cho chuỗi thao tác riêng lẻ** và không thay thế thiết kế transaction/script khi cần.
+can execute in accordance with Cluster's same-slot requirement. For String data, two keys sharing a hash tag can also be used in commands like `MGET`. A hash tag **does not merge keys into one object, does not automatically make a sequence of separate operations atomic**, and does not replace transaction/script design when atomicity is required.
 
-**Nguyên tắc chọn hash tag:**
+**Principles for choosing hash tags:**
 
-- Chỉ nhóm những key thực sự cần thao tác đa key trên cùng slot, ví dụ các key của một giỏ hàng cụ thể.
-- Nên đưa đủ định danh để tránh gom quá nhiều đối tượng: `{t7|u42}` tốt hơn `{t7}` nếu mỗi giỏ hàng độc lập. Dùng duy nhất `{t7}` sẽ đẩy mọi key của tenant `t7` vào cùng một slot, dễ gây lệch phân phối và điểm nóng.
-- Không đặt `{prod}` hoặc `{shop}` lên tất cả key của ứng dụng; việc này gần như vô hiệu hóa phân phối ngang của Cluster.
-- Chuẩn hóa dấu ngoặc nhọn trong ID động. Một key có nhiều cặp ngoặc hoặc ngoặc rỗng có thể dẫn đến cách chọn tag ngoài dự kiến.
-- Đừng tối ưu slot chỉ vì các key có cùng prefix. Nhiều lệnh chỉ cần một key; mặc định để Cluster tự phân phối là hợp lý.
+- Group only keys that genuinely require multi-key operations on the same slot, such as keys belonging to a specific shopping cart.
+- Include enough identifiers to avoid grouping too many entities: `{t7|u42}` is better than `{t7}` if each cart is independent. Using `{t7}` alone pushes every key for tenant `t7` into a single slot, risking uneven distribution and hot spots.
+- Never put `{prod}` or `{shop}` on all application keys; doing so effectively disables Cluster horizontal distribution.
+- Sanitize curly braces in dynamic IDs. A key with multiple brace pairs or empty braces can lead to unexpected tag selection.
+- Do not optimize slot placement just because keys share a prefix. Many commands operate on a single key; letting Cluster distribute them by default is appropriate.
 
-Hash tag là công cụ tối ưu **phân bố và tính hợp lệ của thao tác đa key**; chính sách đặt prefix để tổ chức namespace vẫn cần được thiết kế riêng.
+Hash tags are a tool for optimizing **data placement and validity of multi-key operations**; prefix policies for organizing namespaces still need to be designed separately.
 
-## 8. Áp dụng quy ước trong ứng dụng Java
+## 8. Applying Conventions in a Java Application
 
-Không nên ghép key bằng các chuỗi rải rác ở controller, service và job. Một lớp tạo key dùng chung giúp phát hiện ID sai định dạng sớm và bảo đảm cùng một thực thể luôn có cùng cách đặt tên.
+Do not assemble keys via scattered string concatenation across controllers, services, and jobs. A shared key-builder class catches malformed IDs early and guarantees that the same entity always gets the same naming.
 
-Ví dụ dưới đây dùng Java tiêu chuẩn. Các ID đầu vào được yêu cầu là token chữ thường, số, gạch dưới hoặc gạch nối, độ dài từ 1 đến 64; nếu ID nguồn có dạng khác, hãy chuẩn hóa/mã hóa bằng quy tắc thống nhất trước khi gọi:
+The example below uses standard Java. Input IDs must be lowercase alphanumeric, underscore, or hyphen tokens from 1 to 64 characters long; if source IDs have another format, normalize/encode them using a consistent rule before calling:
 
 ```java
 import java.util.regex.Pattern;
@@ -231,7 +231,7 @@ public final class RedisKeys {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 RedisKeys keys = new RedisKeys("prod", "shop");
@@ -242,26 +242,26 @@ String metaKey  = keys.cartMeta("t7", "u42");
 // prod:shop:cart:t_t7:{t7|u42}:meta
 ```
 
-Cả hai key giỏ hàng có cùng hash tag và cùng convention. Dấu `|` dùng để phân tách hai ID bên trong hash tag không xuất hiện trong `tenantId` hoặc `userId` do quy tắc kiểm tra đầu vào, vì thế không nhập nhằng giữa các cặp ID. Ở hệ thống thực, hãy lấy `environment` và `service` từ cấu hình triển khai, chọn ID đã xác thực của tenant, và bổ sung hàm tạo key cho từng domain.
+Both cart keys share the same hash tag and the same convention. The `|` character used to separate the two IDs inside the hash tag cannot appear in `tenantId` or `userId` due to the input validation rule, preventing ambiguity between ID pairs. In a real system, obtain `environment` and `service` from deployment configuration, select the authenticated tenant ID, and add key-builder methods for each domain.
 
-**Hợp đồng key nên được tài liệu hóa cùng code:** mẫu tên, chủ sở hữu, kiểu Redis, nguồn ID, TTL, hành vi đọc/ghi, chính sách quyền và cách xóa/di trú. Nếu dùng Lettuce, Jedis hoặc Spring Data Redis, lớp tạo key vẫn có thể dùng chung vì không phụ thuộc client cụ thể.
+**Key contracts should be documented alongside the code:** naming pattern, owner, Redis type, ID sources, TTL, read/write behavior, access policy, and deletion/migration strategy. Whether using Lettuce, Jedis, or Spring Data Redis, the key-builder class can still be shared because it does not depend on a specific client.
 
-## 9. Quan sát, tìm kiếm và dọn dẹp theo namespace
+## 9. Observing, Searching, and Cleaning Up by Namespace
 
-Prefix nhất quán giúp nhân viên vận hành tìm key liên quan, nhưng **không nên dùng lệnh quét làm truy vấn nghiệp vụ thường xuyên**. Để khảo sát key của giỏ hàng, có thể dùng:
+Consistent prefixes help operators locate related keys, but **scan commands should not be used for routine business queries**. To inspect cart keys, you can run:
 
 ```bash
 redis-cli --scan --pattern 'prod:shop:cart:*'
 ```
 
-Tùy phiên bản/cấu hình client, cú pháp kết nối, xác thực và TLS sẽ cần được bổ sung phù hợp. Lệnh quét từ `redis-cli` sử dụng `SCAN` theo con trỏ thay vì một lệnh `KEYS` quét đồng bộ cả tập key. Khi làm việc trực tiếp với `SCAN`:
+Depending on client version and configuration, connection, authentication, and TLS flags will need to be added accordingly. Scanning via `redis-cli` uses cursor-based `SCAN` rather than a `KEYS` command that synchronously scans the entire keyspace. When working directly with `SCAN`:
 
-- Lặp đến khi cursor trở về `0`. Tham số `COUNT` chỉ là **gợi ý lượng công việc**, không bảo đảm mỗi lần trả về đúng số key đó.
-- Một key có thể xuất hiện nhiều lần; key được thêm/xóa trong lúc quét có thể khiến kết quả không là một ảnh chụp nhất quán. Logic xử lý phải chịu được trùng lặp.
-- `MATCH` chỉ lọc tên key; không làm dữ liệu tự phân vùng theo prefix. Với Redis Cluster, một lệnh `SCAN` trên một node chỉ duyệt dữ liệu node đó; cần xử lý từng primary khi muốn khảo sát toàn cluster.
-- Tránh `KEYS prod:shop:*` trên hệ thống có lượng key lớn vì lệnh có thể gây chặn xử lý và ảnh hưởng độ trễ.
+- Iterate until the cursor returns to `0`. The `COUNT` parameter is only a **work hint**, with no guarantee of returning that exact number of keys per iteration.
+- A key may appear multiple times; keys added or removed during the scan mean the output is not a consistent snapshot. Processing logic must tolerate duplicates.
+- `MATCH` only filters key names; it does not partition data by prefix. In Redis Cluster, a `SCAN` command on one node only traverses data on that node; each primary must be scanned when inspecting the entire cluster.
+- Avoid `KEYS prod:shop:*` on systems with large key counts because the command can block execution and degrade latency.
 
-Để kiểm tra một key đã biết, các lệnh như sau thường an toàn và dễ diễn giải hơn:
+To inspect a known key, the following commands are generally safer and easier to interpret:
 
 ```redis
 TYPE prod:shop:catalog:product:p104:detail
@@ -269,47 +269,47 @@ TTL prod:shop:catalog:product:p104:detail
 MEMORY USAGE prod:shop:catalog:product:p104:detail
 ```
 
-Tên key cũng hỗ trợ cấu hình pattern cho Redis ACL, ví dụ nhóm `prod:shop:*` có thể được dùng trong chính sách key pattern nếu được thiết kế đúng. Tuy nhiên quyền truy cập còn phụ thuộc command/category được cấp và cấu hình hệ thống; ACL phải được kiểm thử. Không coi quy tắc tên là cơ chế bảo mật độc lập.
+Key names also support pattern configuration for Redis ACLs—for example, `prod:shop:*` can be used in key-pattern rules if properly designed. However, access permissions also depend on granted commands/categories and system configuration; ACLs must be tested. Never treat naming conventions as a standalone security mechanism.
 
-Khi xóa cache theo prefix, cần có quy trình kiểm tra phạm vi, giới hạn tốc độ và xử lý an toàn trên Cluster. Không nên ghép `KEYS` với thao tác xóa hàng loạt ngay trên production. Nếu yêu cầu là dọn theo sản phẩm hoặc tenant, có thể cần một index hoặc kế hoạch invalidation chuyên biệt thay vì phụ thuộc hoàn toàn vào quét tên.
+When deleting caches by prefix, you need scope verification, rate limiting, and Cluster-safe handling. Do not combine `KEYS` with bulk deletion directly in production. If cleanup is required per product or tenant, a dedicated index or invalidation plan may be needed rather than relying entirely on key-name scanning.
 
-## 10. Đổi tên, thay schema và quản lý phiên bản
+## 10. Renaming, Schema Changes, and Versioning
 
-Sửa namespace trên một ứng dụng đã chạy là **thay đổi hợp đồng dữ liệu**: code cũ, job nền và các bản triển khai chưa nâng cấp có thể vẫn đọc/ghi key theo mẫu cũ. Tốt nhất là lên kế hoạch:
+Changing namespaces in a running application is a **data contract change**: older code, background jobs, and un-upgraded deployments may still read/write keys under the old pattern. It is best to plan ahead:
 
-1. Xác định mẫu tên hiện hành, dữ liệu cần giữ lại, TTL và mọi nơi đọc/ghi.
-2. Định nghĩa tên mới có quy tắc duy nhất. Khi định dạng giá trị đổi không tương thích, dùng hậu tố rõ ràng như `:v2` nếu hai phiên bản phải cùng tồn tại.
-3. Triển khai tương thích có kiểm soát: đọc key mới trước, nếu cần thì fallback về key cũ; ghi/cập nhật hoặc tái tạo cache theo chính sách nhất quán.
-4. Giám sát tỷ lệ truy cập key cũ, lỗi sai kiểu và dung lượng key của hai phiên bản; chỉ dừng hỗ trợ key cũ khi mọi client liên quan đã chuyển đổi.
-5. Dọn dữ liệu cũ theo TTL hoặc quy trình migration an toàn. Với trạng thái nghiệp vụ không thể tái tạo, cần kế hoạch chuyển dữ liệu rõ ràng trước khi bỏ key cũ.
+1. Identify the current naming pattern, data to retain, TTLs, and all read/write sites.
+2. Define a unique new naming rule. When value formats change incompatibly, use an explicit suffix such as `:v2` if both versions must coexist.
+3. Roll out compatibility in a controlled manner: read the new key first and fall back to the old key if needed; write/update or rebuild the cache under a consistent policy.
+4. Monitor old-key hit rates, wrong-type errors, and key sizes for both versions; retire old-key support only after all relevant clients have migrated.
+5. Clean up legacy data via TTL or a safe migration workflow. For non-reconstructible business state, establish a clear data migration plan before dropping old keys.
 
-Ví dụ:
+Example:
 
 ```text
 prod:shop:catalog:product:p104:detail:v1
 prod:shop:catalog:product:p104:detail:v2
 ```
 
-Không cần thêm `v1` vào mọi key ngay từ đầu. Chỉ version hóa nơi có hợp đồng cần phân biệt; quy định thống nhất vị trí phần phiên bản để công cụ kiểm tra và migration có thể dự đoán được.
+There is no need to add `v1` to every key from day one. Only version where contracts need to be distinguished; standardize the placement of the version segment so inspection and migration tools can predict it.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-| Cách làm dễ lỗi | Vì sao có vấn đề | Cách điều chỉnh |
+| Error-Prone Practice | Why It Is Problematic | How to Fix |
 | --- | --- | --- |
-| Tên `user:1` được nhiều service dùng | Va chạm tên, không biết ai sở hữu | Thêm prefix service/domain và purpose |
-| Lúc dùng `cart:42`, lúc dùng `Cart:42` | Redis phân biệt hai key, dữ liệu bị tách không chủ ý | Chuẩn hóa và tập trung xây dựng key |
-| Ghép email/token trực tiếp vào key | Có thể lộ dữ liệu trong log, monitor hoặc truy vấn key | Dùng ID an toàn, kiểm soát truy cập và log |
-| Cho client gửi tenant ID tùy ý | Có nguy cơ đọc/ghi dữ liệu giữa tenant | Lấy tenant từ ngữ cảnh đã xác thực/ủy quyền |
-| Mọi key đều có `{shop}` trong Cluster | Dồn key vào một slot, gây điểm nóng | Chỉ gắn hash tag cho nhóm key thực sự cần cùng slot |
-| Dùng `KEYS` để tìm key theo tiền tố trong request | Quét tập key lớn có thể làm tăng độ trễ | Truy cập trực tiếp theo ID hoặc duy trì index; dùng `SCAN` cho vận hành |
-| Tin rằng `cache:*` tự hết hạn | Namespace không chứa chính sách TTL | Đặt và kiểm tra TTL trên từng key |
-| Đổi từ `:v1` sang `:v2` trong một lần deploy | Client cũ có thể mất dữ liệu hoặc đọc sai schema | Có giai đoạn tương thích và migration |
+| Multiple services using `user:1` | Name collisions; unclear ownership | Add service/domain prefixes and purpose |
+| Using `cart:42` in some places and `Cart:42` in others | Redis treats them as two distinct keys; data splits unintentionally | Standardize and centralize key construction |
+| Embedding email/token directly in key names | May expose sensitive data in logs, monitors, or key queries | Use safe IDs; control access and logging |
+| Letting clients supply arbitrary tenant IDs | Risk of cross-tenant data reads/writes | Derive tenant from authenticated/authorized context |
+| Putting `{shop}` on every key in Cluster | Concentrates keys into one slot, creating hot spots | Apply hash tags only to key groups that truly require the same slot |
+| Using `KEYS` to find keys by prefix inside requests | Scanning large keyspaces can spike latency | Access directly by ID or maintain an index; use `SCAN` for operations |
+| Assuming `cache:*` expires automatically | Namespaces do not carry TTL policies | Set and verify TTLs on individual keys |
+| Switching `:v1` to `:v2` in a single deploy | Older clients may lose data or read the wrong schema | Include a compatibility and migration phase |
 
-## 12. Bài tập thiết kế
+## 12. Design Exercise
 
-**Tình huống:** Dịch vụ `shop` chạy ở `prod`. Tenant `t7` có người dùng `u42`. Hệ thống cần hai key cho giỏ hàng (các mặt hàng và metadata), cache thông tin sản phẩm `p104` phiên bản schema `v2`, và một bộ đếm rate limit theo một actor đã được định danh an toàn. Hai key giỏ hàng cần có thể tham gia lệnh đa key trên Redis Cluster.
+**Scenario:** The `shop` service runs in `prod`. Tenant `t7` has user `u42`. The system needs two keys for the shopping cart (items and metadata), a cache for product `p104` with schema version `v2`, and a rate-limit counter keyed by a safely identified actor. The two cart keys must be able to participate in multi-key commands on Redis Cluster.
 
-**Đề xuất tên:**
+**Proposed names:**
 
 ```text
 prod:shop:cart:t_t7:{t7|u42}:items
@@ -318,22 +318,22 @@ prod:shop:catalog:product:p104:detail:v2
 prod:shop:rate-limit:login:actor:a91c
 ```
 
-**Giải thích:** Hai key `items` và `meta` có chung hash tag `t7|u42`, đồng thời tenant xuất hiện trong namespace để tránh đụng tên với tenant khác. Cache sản phẩm có hậu tố `v2` vì schema được yêu cầu phân biệt. Bộ đếm rate limit nằm ở domain riêng; ID `a91c` ở đây chỉ là ví dụ minh họa cho định danh đã được xử lý phù hợp. Cache và bộ đếm cần TTL theo chính sách; giỏ hàng cần chính sách thời hạn và dữ liệu gốc rõ ràng. Nếu giỏ hàng là nguồn dữ liệu duy nhất, không thể chỉ giả định Redis tự bảo vệ nó khỏi eviction hoặc mất dữ liệu.
+**Explanation:** The two keys `items` and `meta` share the hash tag `t7|u42`, while the tenant also appears in the namespace to prevent collisions with other tenants. The product cache has the `v2` suffix because the schema must be distinguished. The rate-limit counter resides in its own domain; the ID `a91c` here is merely an illustrative example of an appropriately processed identifier. Both cache and counter require policy-driven TTLs; the cart requires a clear expiration policy and authoritative data source. If the cart is the sole data source, you cannot simply assume Redis protects it from eviction or data loss.
 
-Tự kiểm tra thiết kế bằng các câu hỏi: Mỗi key có owner không? Có trùng key giữa hai tenant không? Các thao tác đa key cần cùng slot đã có hash tag phù hợp chưa? Kiểu dữ liệu và TTL có được ghi rõ trong hợp đồng không? Có thành phần nào làm lộ bí mật hoặc cần truy vấn bằng cách quét toàn bộ namespace không?
+Self-check your design with these questions: Does each key have an owner? Could keys collide across two tenants? Do multi-key operations requiring the same slot have proper hash tags? Are data types and TTLs documented in the contract? Do any segments leak secrets or require full-namespace scans for queries?
 
-## 13. Quy tắc áp dụng cho nhóm phát triển
+## 13. Team Governance Rules
 
-Để quy ước không chỉ tồn tại trên giấy, mỗi nhóm key mới nên được xem xét theo một mẫu khai báo ngắn:
+To ensure conventions do not remain merely on paper, every new key group should be reviewed using a short declaration template:
 
 ```yaml
 name: cart-items
 owner: shop
 key_pattern: "prod:shop:cart:t_<tenant>:{<tenant>|<user>}:items"
 redis_type: hash
-id_sources: "tenant và user đã xác thực, đã chuẩn hóa"
-ttl_policy: "theo vòng đời giỏ hàng do sản phẩm quy định"
+id_sources: "authenticated, normalized tenant and user"
+ttl_policy: "per product-defined cart lifecycle"
 cluster_hash_tag: "<tenant>|<user>"
 ```
 
-Đây là ví dụ **tài liệu hợp đồng**, không phải cấu hình Redis tự thực thi. Trong code, nên dùng một key factory chung, review các key mới như review API và kiểm tra hành vi TTL/Cluster khi triển khai. Nhờ vậy tên key vừa dễ đọc khi vận hành, vừa đủ ổn định để nhiều thành phần phát triển và nâng cấp độc lập.
+This is an example of **contract documentation**, not a self-enforcing Redis configuration. In code, use a shared key factory, review new keys like API reviews, and verify TTL/Cluster behavior during deployment. That way, key names stay readable in operations while remaining stable enough for multiple components to evolve and upgrade independently.

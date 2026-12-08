@@ -1,22 +1,22 @@
-# Maven: Phân biệt `skipTests` với `maven.test.skip`
+# Maven: Distinguishing `skipTests` from `maven.test.skip`
 
-> **Build Tool Maven · Kiểm thử đơn vị**  
-> Phạm vi: Maven 3.x, Java 17, Maven Compiler Plugin 3.14.1, Maven Surefire Plugin 3.6.1 và JUnit Jupiter 5.11.4. Với integration tests, bài giải thích thêm thay đổi quan trọng của Maven Failsafe từ phiên bản 3.6.0.
+> **Build Tool Maven · Unit Testing**  
+> Scope: Maven 3.x, Java 17, Maven Compiler Plugin 3.14.1, Maven Surefire Plugin 3.6.1, and JUnit Jupiter 5.11.4. For integration tests, this lesson also explains an important change in Maven Failsafe starting in version 3.6.0.
 
-## 1. Hai cờ gần giống nhau nhưng phạm vi rất khác
+## 1. Two similar-looking flags with very different scopes
 
-Hãy so sánh:
+Compare:
 
 ```bash
 mvn clean package -DskipTests=true
 mvn clean package -Dmaven.test.skip=true
 ```
 
-**`-DskipTests=true`** yêu cầu **Maven Surefire Plugin không thực thi unit tests**, nhưng **Maven Compiler Plugin vẫn biên dịch mã test**. Nếu `src/test/java` có syntax error, type mismatch hoặc import thư viện không tồn tại trên test compile classpath, build vẫn có thể lỗi trước lúc tới phase `package`.
+**`-DskipTests=true`** instructs **Maven Surefire Plugin not to execute unit tests**, while **Maven Compiler Plugin still compiles test code**. If `src/test/java` contains a syntax error, type mismatch, or missing library import on the test compile classpath, the build still fails before reaching the `package` phase.
 
-**`-Dmaven.test.skip=true`** yêu cầu **Maven Compiler Plugin bỏ test compilation** và **Surefire không chạy tests**. Đây là lựa chọn rộng hơn: build có thể thành công **dù mã Java trong test sources không biên dịch được**, bởi vì mã ấy chưa được compiler đọc trong invocation đó.
+**`-Dmaven.test.skip=true`** instructs **Maven Compiler Plugin to skip test compilation** and **Surefire not to run tests**. This is the broader option: the build can succeed **even if Java code in test sources cannot compile**, because the compiler never reads those sources during that invocation.
 
-Một cách nhớ ngắn:
+A quick way to remember:
 
 ```text
 skipTests=true
@@ -30,52 +30,52 @@ maven.test.skip=true
     -> execute unit tests (Surefire): NO
 ```
 
-**Hai cờ này không xóa các Maven lifecycle phases.** Chúng làm những plugin có hỗ trợ property thay đổi hành vi. Những plugin khác bind vào cùng phase vẫn có thể chạy; việc skip test không đồng nghĩa bỏ cả `generate-test-sources`, `process-test-resources`, `package`, `verify` hoặc mọi bước static analysis.
+**Neither flag removes Maven lifecycle phases.** They cause supporting plugins to alter their behavior. Other plugins bound to the same phases can still run; skipping tests does not skip `generate-test-sources`, `process-test-resources`, `package`, `verify`, or static analysis steps.
 
-### 1.1. Bảng đối chiếu trực tiếp
+### 1.1. Side-by-side comparison table
 
-| Nội dung | Không skip | `-DskipTests=true` | `-Dmaven.test.skip=true` |
+| Aspect | No skip | `-DskipTests=true` | `-Dmaven.test.skip=true` |
 | --- | --- | --- | --- |
-| Compile `src/main/java` | Có | Có | Có |
-| Compile `src/test/java` | Có | **Có** | **Không** |
-| Chạy JUnit unit tests qua Surefire | Có nếu tests được phát hiện | **Không** | **Không** |
-| Phát hiện lỗi cú pháp trong test Java | Có | **Có** | **Không** nếu compiler thật sự skip |
-| Phát hiện test assertion thất bại | Có khi tests chạy | Không | Không |
-| Tạo main JAR ở `package` | Có nếu các bước trước PASS | Có nếu các bước trước PASS | Có nếu các bước trước PASS |
-| Tạo Surefire reports từ test execution hiện tại | Có | Không có báo cáo test mới | Không có báo cáo test mới |
-| Có thể nói “unit tests đã PASS”? | Chỉ nếu tests thực sự chạy và PASS | **Không** | **Không** |
-| Bỏ qua toàn bộ các phases liên quan test | Không | Không | Không |
-| Mặc định tác động tới Failsafe 3.6.1 | IT chạy nếu đã bind | **Không tự skip IT** | Failsafe hỗ trợ broad skip |
+| Compiles `src/main/java` | Yes | Yes | Yes |
+| Compiles `src/test/java` | Yes | **Yes** | **No** |
+| Runs JUnit unit tests via Surefire | Yes if tests are discovered | **No** | **No** |
+| Catches Java syntax errors in tests | Yes | **Yes** | **No** if compiler actually skips |
+| Catches failing test assertions | Yes when tests run | No | No |
+| Builds main JAR at `package` | Yes if earlier steps PASS | Yes if earlier steps PASS | Yes if earlier steps PASS |
+| Generates Surefire reports from current run | Yes | No fresh test reports | No fresh test reports |
+| Can you say "unit tests PASSED"? | Only if tests actually ran and PASSED | **No** | **No** |
+| Skips all test-related lifecycle phases | No | No | No |
+| Default impact on Failsafe 3.6.1 | ITs run if bound | **Does not auto-skip ITs** | Failsafe supports broad skip |
 
-**Điều kiện:** bảng áp dụng cho Maven Compiler/Surefire/Failsafe thông dụng khi không có `<configuration>`, profile hoặc plugin khác cố tình ghi đè tham số. Nếu project nhiều modules có cấu hình riêng, cần kiểm chứng từng module thay vì suy ra từ một dòng lệnh.
+**Conditions:** this table applies to standard Maven Compiler/Surefire/Failsafe behavior without `<configuration>`, profiles, or custom plugins overriding parameters. In multi-module projects with per-module configuration, verify each module rather than extrapolating from one command line.
 
-### 1.2. Cú pháp CLI chính xác
+### 1.2. Exact CLI syntax
 
-Các cách viết sau đều biểu thị user property Boolean true trong Maven thông thường:
+Both forms below express Boolean `true` for the user property in standard Maven:
 
 ```bash
 mvn package -DskipTests
 mvn package -DskipTests=true
 ```
 
-Với property còn lại:
+For the other property:
 
 ```bash
 mvn package -Dmaven.test.skip=true
 ```
 
-Không viết nhầm `maven.test.skipTests`, `skipTest`, `skip.tests` hoặc cho rằng `skipTests` và `maven.test.skip` là alias. Đây là **hai property khác nhau**:
+Do not mistype `maven.test.skipTests`, `skipTest`, or `skip.tests`, and do not assume `skipTests` and `maven.test.skip` are aliases. They are **two separate properties**:
 
 ```text
 skipTests
 maven.test.skip
 ```
 
-`-DskipTests=false` có thể dùng để bật lại Surefire test execution khi POM sử dụng đúng user property đó và **không** có cấu hình khác bật `maven.test.skip=true`.
+`-DskipTests=false` can re-enable Surefire test execution when the POM references that user property and **no** other configuration enables `maven.test.skip=true`.
 
-## 2. Vì sao hành vi khác nhau? Đọc lifecycle
+## 2. Why does behavior differ? Reading the lifecycle
 
-Đối với Java project có `<packaging>jar</packaging>`, chuỗi `default` lifecycle đơn giản hóa:
+For a Java project with `<packaging>jar</packaging>`, a simplified `default` lifecycle chain looks like:
 
 ```text
 validate
@@ -99,115 +99,115 @@ install
 deploy
 ```
 
-Sơ đồ này **lược bỏ** một số phases như `process-resources`, `process-test-resources`, `prepare-package`, `integration-test` để tập trung vào phân biệt compile và execute. Maven vẫn thực thi tất cả phases liên quan trong lifecycle theo thứ tự thực tế.
+This diagram **omits** several phases such as `process-resources`, `process-test-resources`, `prepare-package`, and `integration-test` to keep focus on compiling vs. executing. Maven still runs all relevant lifecycle phases in actual order.
 
-- **`compile`**: compiler chuyển mã chính thành `.class` ở `target/classes`.
-- **`test-compile`**: compiler chuyển mã Java test thành `.class` ở `target/test-classes`.
-- **`test`**: Surefire tìm test classes có framework/provider phù hợp, rồi **thực thi** tests.
-- **`package`**: JAR plugin đóng gói main classes thành artifact. Unit test classes thường **không** nằm trong main JAR.
+- **`compile`**: compiler turns main sources into `.class` files in `target/classes`.
+- **`test-compile`**: compiler turns Java test sources into `.class` files in `target/test-classes`.
+- **`test`**: Surefire locates test classes matching its framework/provider and **executes** tests.
+- **`package`**: JAR plugin packages main classes into the artifact. Unit test classes normally **do not** go into the main JAR.
 
-Khi chạy:
+When running:
 
 ```bash
 mvn clean package
 ```
 
-Maven đi qua cả các bước biên dịch main/test, thực thi test rồi package. Khi thêm `-DskipTests`, `compiler:testCompile` **vẫn được gọi**. Khi thêm `-Dmaven.test.skip`, Compiler Plugin nhận skip flag ở testCompile, nên không biên dịch test sources.
+Maven steps through main/test compilation, test execution, and packaging. Adding `-DskipTests` **still invokes `compiler:testCompile`**. Adding `-Dmaven.test.skip` triggers the Compiler Plugin's skip flag on `testCompile`, so test sources are not compiled.
 
-### 2.1. Một test class có hai trạng thái độc lập
+### 2.1. A test class has two independent states
 
-Giả sử có:
+Suppose you have:
 
 ```text
 src/test/java/org/example/CalculatorTest.java
 ```
 
-Khi biên dịch thành công, thường có:
+When compiled successfully, you normally get:
 
 ```text
 target/test-classes/org/example/CalculatorTest.class
 ```
 
-Tuy nhiên `.class` tồn tại **không có nghĩa test đã chạy**. Surefire có thể không execute test vì `skipTests=true`, vì không discover đúng framework, hoặc vì test bị filter/exclude. Ngược lại, không có `.class` sau một `mvn clean package -Dmaven.test.skip=true` không chứng minh test source sai; đơn giản nó **chưa được compile**.
+Yet the existence of `.class` **does not mean the test ran**. Surefire might skip execution due to `skipTests=true`, fail to discover the framework, or drop it via filters/excludes. Conversely, the absence of `.class` after `mvn clean package -Dmaven.test.skip=true` does not prove test source is invalid; it simply **was never compiled**.
 
-Nên kiểm chứng cả:
+Verify all four items:
 
-1. `compiler:testCompile` thực sự làm gì?
-2. `surefire:test` có thực thi tests nào không?
-3. `target/test-classes/...` có class của lần build hiện tại không?
-4. `target/surefire-reports/...` có report mới cho lần build đó không?
+1. What did `compiler:testCompile` actually do?
+2. Did `surefire:test` execute any tests?
+3. Does `target/test-classes/...` contain classes from the current build?
+4. Does `target/surefire-reports/...` contain fresh reports for that build?
 
-### 2.2. `mvn compile` không phải lệnh tốt để kiểm chứng skipTests
+### 2.2. `mvn compile` is not a valid way to test `skipTests`
 
-Nếu chỉ chạy:
+If you run only:
 
 ```bash
 mvn compile -DskipTests=true
 ```
 
-lifecycle dừng trước `test-compile` và `test`, nên Surefire **không có cơ hội chạy**. Không thể suy ra `-DskipTests` đúng hay sai chỉ vì không thấy thông báo skip trong lệnh này.
+the lifecycle stops before `test-compile` and `test`, so Surefire **never gets a chance to run**. You cannot verify whether `-DskipTests` worked just because no skip message appeared in this command.
 
-Để so sánh nên chạy đến `test`, `package` hoặc `verify`, tốt nhất có `clean`:
+To compare behaviors, run up to `test`, `package`, or `verify`, ideally with `clean`:
 
 ```bash
 mvn clean test -DskipTests=true
 mvn clean test -Dmaven.test.skip=true
 ```
 
-`clean` giúp xóa compiled classes và reports cũ, tránh nhìn nhầm output của invocation trước.
+`clean` removes old compiled classes and reports so you do not mistake output from an earlier invocation.
 
-## 3. Plugin nào đọc property nào?
+## 3. Which plugin reads which property?
 
 ### 3.1. Maven Surefire Plugin
 
-Trong bản **3.6.1**, goal `surefire:test` có những parameter quan trọng:
+In version **3.6.1**, the `surefire:test` goal provides key parameters:
 
-| Parameter | User property | Chức năng |
+| Parameter | User property | Function |
 | --- | --- | --- |
-| `skipTests` | `skipTests` | Không chạy tests, **test sources vẫn compile** |
-| `skip` | `maven.test.skip` | Không chạy Surefire tests |
-| `test` | `test` | Chọn tests qua pattern, ví dụ `CalculatorTest` |
-| `failIfNoTests` | `failIfNoTests` | Có thể fail khi không có tests phù hợp |
-| `testFailureIgnore` | `maven.test.failure.ignore` | Cho phép bỏ qua tác động của test failure; **khác skip** |
+| `skipTests` | `skipTests` | Skips running tests; **test sources still compile** |
+| `skip` | `maven.test.skip` | Skips running Surefire tests |
+| `test` | `test` | Selects tests by pattern, e.g., `CalculatorTest` |
+| `failIfNoTests` | `failIfNoTests` | Can fail if no matching tests are found |
+| `testFailureIgnore` | `maven.test.failure.ignore` | Ignores test failures for build outcome; **not a skip** |
 
-Surefire không trực tiếp là compiler. Chính Maven Compiler Plugin hoặc công cụ test compiler phù hợp sinh test `.class` trước khi Surefire đọc chúng.
+Surefire itself is not a compiler. Maven Compiler Plugin or another suitable test compiler generates test `.class` files before Surefire reads them.
 
-**Chú ý về `skip` và `skipTests` trong Surefire:** hai parameter này đều giúp không thực thi tests ở mức runner, nhưng tên user property khác nhau. `maven.test.skip` còn ảnh hưởng Compiler Plugin, là điểm phân biệt cốt lõi.
+**Note on `skip` vs. `skipTests` in Surefire:** both prevent test execution at the runner level, yet they bind to different user properties. `maven.test.skip` also affects the Compiler Plugin, which is the core difference.
 
 ### 3.2. Maven Compiler Plugin
 
-Goal:
+The goal:
 
 ```text
 org.apache.maven.plugins:maven-compiler-plugin:3.14.1:testCompile
 ```
 
-có parameter `<skip>` với:
+has a `<skip>` parameter with:
 
 ```text
 User Property: maven.test.skip
 ```
 
-Bật `-Dmaven.test.skip=true` khiến Compiler Plugin bỏ biên dịch test sources. Compiler Plugin **không** coi `skipTests` là một lệnh tương đương cho testCompile. Vì vậy `-DskipTests` không che lỗi Java compiler trong `src/test/java`.
+Setting `-Dmaven.test.skip=true` makes the Compiler Plugin skip compiling test sources. The Compiler Plugin **does not** treat `skipTests` as an equivalent flag for `testCompile`. That is why `-DskipTests` never hides Java compiler errors in `src/test/java`.
 
-Maven Compiler Plugin thường chạy qua default lifecycle của JAR project. Nếu dự án dùng Kotlin/Scala/Groovy test compiler hoặc code generation plugins khác, mỗi plugin có tham số skip riêng; không bảo đảm `maven.test.skip` được tất cả tools bên ngoài hiểu.
+Maven Compiler Plugin runs through the default lifecycle of a JAR project. If a project uses Kotlin/Scala/Groovy test compilers or other code-generation plugins, each plugin has its own skip parameter; do not assume `maven.test.skip` is honored by every third-party tool.
 
 ### 3.3. Maven Failsafe Plugin (integration tests)
 
-Failsafe là plugin phổ biến để chạy integration tests trong các phases `integration-test` và `verify` khi được bind đúng. Đối với **Failsafe 3.6.0 trở lên**:
+Failsafe is the standard plugin for running integration tests in the `integration-test` and `verify` phases when properly bound. Starting with **Failsafe 3.6.0 and above**:
 
-- CLI `-DskipTests=true` **không còn tự skip Failsafe integration tests**. Nó là user property của Surefire.
-- Để skip integration tests, dùng `-DskipITs=true`.
-- `-Dmaven.test.skip=true` vẫn được Failsafe hỗ trợ cho broad skip, đồng thời compiler bỏ biên dịch test sources.
-- Trong Failsafe vẫn có parameter `<skipTests>` được hỗ trợ khi cấu hình **tường minh**, nhưng nó **deprecated** và không còn bind tới user property `skipTests` như trước.
+- CLI `-DskipTests=true` **no longer automatically skips Failsafe integration tests**. It is a Surefire user property.
+- To skip integration tests, use `-DskipITs=true`.
+- `-Dmaven.test.skip=true` is still supported by Failsafe for broad skipping while also telling the compiler to skip test compilation.
+- Failsafe still supports `<skipTests>` when configured **explicitly** in XML, though it is **deprecated** and no longer binds to the `skipTests` user property as before.
 
-Một số bài viết cũ cho Failsafe 2.x nói `-DskipTests` bỏ cả unit và integration tests. Đó không còn là kết luận đúng cho dự án dùng Failsafe 3.6.1. Khi làm với dự án legacy, phải đọc **version chính xác** trong effective POM và tài liệu của phiên bản ấy.
+Older articles for Failsafe 2.x state that `-DskipTests` skips both unit and integration tests. That is no longer accurate for projects on Failsafe 3.6.1. In legacy projects, check the **exact version** in the effective POM and its matching documentation.
 
-## 4. Project Java 17 + JUnit 5 đầy đủ để thực hành
+## 4. Complete Java 17 + JUnit 5 hands-on project
 
-Xây một project `maven-test-skip-demo` với một hàm tính tổng và một JUnit Jupiter test. Đây là dự án **runnable độc lập**, không cần database, HTTP server hoặc môi trường cloud.
+Let's build a `maven-test-skip-demo` project with an addition method and one JUnit Jupiter test. This is a **self-contained runnable project** needing no database, HTTP server, or cloud environment.
 
-### 4.1. Cấu trúc thư mục
+### 4.1. Directory structure
 
 ```text
 maven-test-skip-demo/
@@ -226,9 +226,9 @@ maven-test-skip-demo/
                     └── CalculatorTest.java
 ```
 
-Đảm bảo JDK 17+, Maven 3.x và truy cập được repository để tải Compiler Plugin, Surefire Plugin và JUnit.
+Ensure JDK 17+, Maven 3.x, and repository access to download Compiler Plugin, Surefire Plugin, and JUnit.
 
-### 4.2. `pom.xml` hoàn chỉnh
+### 4.2. Complete `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -274,13 +274,13 @@ maven-test-skip-demo/
 </project>
 ```
 
-Ý nghĩa:
+Explanation:
 
-- Version Compiler Plugin và Surefire được ghim để tránh thay đổi theo môi trường Maven.
-- JUnit Jupiter `5.11.4` ở scope `test`: không cần đưa JUnit API vào runtime classpath của chương trình chính.
-- `maven.compiler.release=17` đặt Java compile target.
-- Không cấu hình skip mặc định trong POM, để phép thử CLI **chủ động** bật từng lựa chọn.
-- Surefire 3.6.1 hỗ trợ JUnit Jupiter/JUnit Platform và sẽ tìm test theo default includes; `CalculatorTest` là tên đúng convention.
+- Compiler Plugin and Surefire versions are pinned to avoid Maven environment drift.
+- JUnit Jupiter `5.11.4` in `test` scope keeps the JUnit API out of the main application runtime classpath.
+- `maven.compiler.release=17` sets the Java compilation target.
+- No default skips are configured in the POM so CLI experiments **explicitly** enable each flag.
+- Surefire 3.6.1 supports JUnit Jupiter/JUnit Platform and discovers tests via default includes; `CalculatorTest` follows convention.
 
 ### 4.3. `src/main/java/org/example/Calculator.java`
 
@@ -297,7 +297,7 @@ public final class Calculator {
 }
 ```
 
-Class ứng dụng không phụ thuộc vào JUnit.
+The application class does not depend on JUnit.
 
 ### 4.4. `src/main/java/org/example/Main.java`
 
@@ -314,13 +314,13 @@ public final class Main {
 }
 ```
 
-Vì main code chỉ dùng các class trong `target/classes`, có thể chạy bằng Java CLI mà không cần thêm thư viện bên ngoài:
+Since main code uses only classes in `target/classes`, you can run it via Java CLI with no external libraries:
 
 ```bash
 java -cp target/classes org.example.Main
 ```
 
-**Stdout chính xác** sau compile:
+**Exact stdout** after compilation:
 
 ```text
 2 + 3 = 5
@@ -343,11 +343,11 @@ class CalculatorTest {
 }
 ```
 
-JUnit Jupiter cho phép test class và test method package-private như mẫu. Test này không in dòng `"2 + 3 = 5"`; nó chỉ kiểm tra assertion. Khi Surefire chạy một test thành công, bạn sẽ thấy test summary trong Maven logs và report dưới `target/surefire-reports`.
+JUnit Jupiter allows package-private test classes and methods as shown. This test does not print `"2 + 3 = 5"`; it only verifies the assertion. When Surefire executes the test successfully, you see the test summary in Maven logs and reports under `target/surefire-reports`.
 
-## 5. Thử nghiệm A — không skip gì
+## 5. Experiment A — no skipping
 
-Tại thư mục `maven-test-skip-demo/`:
+From `maven-test-skip-demo/`:
 
 ```bash
 java -version
@@ -356,21 +356,21 @@ mvn -version
 mvn clean package
 ```
 
-Các hành vi dự kiến:
+Expected behavior:
 
-1. Compiler Plugin biên dịch `Calculator.java` và `Main.java`.
-2. Compiler Plugin biên dịch `CalculatorTest.java`.
-3. Surefire thực thi `addReturnsSum()`.
-4. Assertion `5 == 5` thành công.
-5. Maven JAR Plugin đóng gói main classes.
+1. Compiler Plugin compiles `Calculator.java` and `Main.java`.
+2. Compiler Plugin compiles `CalculatorTest.java`.
+3. Surefire executes `addReturnsSum()`.
+4. Assertion `5 == 5` succeeds.
+5. Maven JAR Plugin packages main classes.
 
-Surefire có thể in dòng tóm tắt:
+Surefire typically prints a summary line:
 
 ```text
 Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-Đây là **dòng trọng tâm dự kiến**, không phải toàn bộ log theo mọi phiên bản. File quan trọng:
+This is the **key expected line**, not the full log across all versions. Key generated files:
 
 ```text
 target/classes/org/example/Calculator.class
@@ -380,32 +380,32 @@ target/surefire-reports/TEST-org.example.CalculatorTest.xml
 target/maven-test-skip-demo-1.0.0.jar
 ```
 
-Có thể còn file `org.example.CalculatorTest.txt` trong thư mục reports. Tên main JAR theo tọa độ POM; JAR mẫu chưa có manifest `Main-Class`, vì thế không giả định `java -jar` sẽ chạy được. Lệnh `java -cp target/classes org.example.Main` là cách đơn giản và đáng tin.
+`org.example.CalculatorTest.txt` may also appear in the reports directory. The main JAR name matches POM coordinates; the sample JAR lacks a `Main-Class` manifest entry, so do not assume `java -jar` works. `java -cp target/classes org.example.Main` is simple and reliable.
 
-### 5.1. Dấu hiệu test thực sự chạy
+### 5.1. Signs that tests actually ran
 
-**Đừng chỉ nhìn `BUILD SUCCESS`**. Để nói unit test đã chạy, cần xem `surefire:test` logs, test count và report của build **hiện tại**. Trong project multi-module, kiểm tra reports **theo module**, vì một module có thể có 0 tests hoặc cấu hình skip riêng.
+**Do not look only at `BUILD SUCCESS`**. To confirm unit tests ran, check `surefire:test` logs, test counts, and reports from the **current** build. In multi-module projects, check reports **per module**, as one module might have 0 tests or its own skip configuration.
 
-Nếu một lần chạy không có report do tests không được discover, `BUILD SUCCESS` không tự chứng minh có test suite.
+If a run lacks reports because tests were not discovered, `BUILD SUCCESS` does not prove a passing test suite.
 
-## 6. Thử nghiệm B — chỉ `skipTests`
+## 6. Experiment B — `skipTests` only
 
-Chạy:
+Run:
 
 ```bash
 mvn clean package -DskipTests=true
 ```
 
-Kỳ vọng:
+Expectations:
 
 ```text
-compiler:compile       -> CHẠY
-compiler:testCompile   -> CHẠY
-surefire:test          -> SKIP thực thi
-jar:jar                -> CHẠY nếu phần khác hợp lệ
+compiler:compile       -> RUNS
+compiler:testCompile   -> RUNS
+surefire:test          -> SKIPS execution
+jar:jar                -> RUNS if everything else is valid
 ```
 
-Các file có thể quan sát sau `clean package`:
+Files observable after `clean package`:
 
 ```text
 target/classes/org/example/Calculator.class
@@ -414,56 +414,56 @@ target/test-classes/org/example/CalculatorTest.class
 target/maven-test-skip-demo-1.0.0.jar
 ```
 
-**Class `CalculatorTest.class` vẫn được tạo.** Đó là bằng chứng chính của `-DskipTests`: tests bị bỏ chạy nhưng test Java **vẫn phải compile**.
+**`CalculatorTest.class` is still created.** That is the primary proof of `-DskipTests`: running tests is skipped, yet test Java **must still compile**.
 
-Để xác minh bằng JDK tool:
+Verify with the JDK tool:
 
 ```bash
 javap -classpath target/test-classes org.example.CalculatorTest
 ```
 
-Nếu class được biên dịch, `javap` tìm thấy và hiển thị chữ ký class. Nó không thực thi JUnit test. Có thể thấy Surefire log như:
+If the class compiled, `javap` finds it and displays its class signature. It does not execute JUnit tests. You may see a Surefire log message such as:
 
 ```text
 [INFO] Tests are skipped.
 ```
 
-Không dựa vào câu log chính xác từng dấu; hãy xem plugin execution và `.class`. Sau `clean`, Surefire **không tạo test execution report mới** cho `CalculatorTest`.
+Do not rely on exact punctuation in that log line; check the plugin execution and `.class` file. After `clean`, Surefire **produces no fresh test execution report** for `CalculatorTest`.
 
-### 6.1. Lợi ích của chế độ này
+### 6.1. Benefits of this mode
 
-- Tiết kiệm thời gian **chạy** test suite.
-- Vẫn bắt được lỗi compiler trong `src/test/java`.
-- Có thể thích hợp tạo artifact tạm để kiểm tra classpath, packaging hoặc cấu hình không liên quan tới behavior tests.
+- Saves time spent **running** the test suite.
+- Still catches compilation errors in `src/test/java`.
+- Can be useful for creating a temporary artifact to inspect classpath, packaging, or non-behavioral configuration.
 
-### 6.2. Hạn chế nghiêm trọng
+### 6.2. Serious limitations
 
-- Không chạy assertion, không phát hiện regression từ tests.
-- Không tạo dữ liệu coverage mới do unit tests thực thi.
-- Không chạy test fixtures/initialization có tác dụng kiểm tra hệ thống.
-- Test compilation có thể vẫn tốn thời gian đáng kể nếu dự án có rất nhiều test classes/annotation processors.
-- Maven vẫn có thể phải resolve JUnit/Mockito/test compile dependencies vì test compiler vẫn cần chúng.
+- Executes no assertions and catches no regressions from tests.
+- Produces no fresh coverage data from unit test execution.
+- Runs no test fixtures or system initialization checks.
+- Test compilation can still take substantial time in projects with thousands of test classes or annotation processors.
+- Maven still resolves JUnit/Mockito/test compile dependencies because the test compiler requires them.
 
-**Không đánh dấu “tests passed”** chỉ vì lệnh với `skipTests` trả exit code 0.
+**Never mark "tests passed"** just because a command with `skipTests` returned exit code 0.
 
-## 7. Thử nghiệm C — `maven.test.skip`
+## 7. Experiment C — `maven.test.skip`
 
-Chạy từ trạng thái sạch:
+Run from a clean state:
 
 ```bash
 mvn clean package -Dmaven.test.skip=true
 ```
 
-Kỳ vọng:
+Expectations:
 
 ```text
-compiler:compile       -> CHẠY
-compiler:testCompile   -> SKIP biên dịch test sources
-surefire:test          -> SKIP
-jar:jar                -> CHẠY nếu build còn lại hợp lệ
+compiler:compile       -> RUNS
+compiler:testCompile   -> SKIPS compiling test sources
+surefire:test          -> SKIPS
+jar:jar                -> RUNS if the rest of the build is valid
 ```
 
-Files mong đợi:
+Expected files:
 
 ```text
 target/classes/org/example/Calculator.class
@@ -471,27 +471,27 @@ target/classes/org/example/Main.class
 target/maven-test-skip-demo-1.0.0.jar
 ```
 
-**Không có** test `.class` do compiler mới tạo:
+There is **no** newly compiled test `.class`:
 
 ```text
 target/test-classes/org/example/CalculatorTest.class
 ```
 
-Đây là dấu hiệu phân biệt quyết định. Trong project thực, một plugin khác có thể tạo thư mục `target/test-classes` hoặc copy files vào đó; đừng chỉ dựa trên **sự tồn tại của thư mục**. Hãy kiểm tra chính test class cần biên dịch và log `compiler:testCompile`.
+This is the decisive distinction. In real projects, another plugin might still create `target/test-classes` or copy files into it; do not judge solely by **whether the directory exists**. Check for the specific compiled test class and the `compiler:testCompile` log.
 
-Maven vẫn có thể chạy các goals khác gắn vào những phases liên quan test (ví dụ generator/test resources) **nếu các goals đó không tự skip**. `maven.test.skip` không phải nút “bỏ mọi thứ có chữ test”.
+Maven may still execute other goals bound to test-related phases (such as source generators or test resources) **if those goals do not honor the skip flag**. `maven.test.skip` is not a "skip everything containing the word test" switch.
 
-### 7.1. Khi nào có thể dùng?
+### 7.1. When is it appropriate?
 
-Chỉ trong nhu cầu có chủ đích như đóng gói artifact tạm khi không cần kiểm tra test Java source, và phải có một job khác **bắt buộc** compile/run tests trước merge/release. Đây là lựa chọn nhanh nhưng **mất nhiều tín hiệu chất lượng hơn `skipTests`**.
+Only for intentional needs such as packaging a temporary artifact when verifying test Java sources is unnecessary, provided another **mandatory** job compiles and runs tests before merge or release. It is faster yet **gives up more quality signals than `skipTests`**.
 
-Không lưu `maven.test.skip=true` trong parent POM hoặc `.mvn/maven.config` của mọi build nếu tiêu chí nhóm là CI luôn kiểm tra tests.
+Never store `maven.test.skip=true` in a parent POM or `.mvn/maven.config` across all builds when team policy requires CI to verify tests.
 
-## 8. Thí nghiệm cố tình làm test compile lỗi
+## 8. Experiment intentionally breaking test compilation
 
-Thí nghiệm này cho thấy khác biệt **ngay cả khi không chạy một test assertion nào**.
+This experiment demonstrates the difference **even without running a single test assertion**.
 
-**Chỉ trong project demo hoặc branch riêng**, tạo tạm:
+**Only in the demo project or an isolated branch**, temporarily create:
 
 `src/test/java/org/example/BrokenTest.java`
 
@@ -506,99 +506,99 @@ final class BrokenTest {
 }
 ```
 
-Đây là **mã Java cố ý sai**: `String` không gán được cho biến `int`. Không phải nội dung production và không được để lại sau thí nghiệm.
+This is **intentionally invalid Java**: a `String` cannot be assigned to an `int` variable. It is not production content and must not remain after the experiment.
 
-### 8.1. Chạy với skipTests
+### 8.1. Running with skipTests
 
 ```bash
 mvn clean package -DskipTests=true
 ```
 
-**Kết quả kỳ vọng: build FAIL ở `compiler:testCompile`.** Java compiler thấy `BrokenTest.java` và báo lỗi tương tự:
+**Expected outcome: build FAILS at `compiler:testCompile`.** The Java compiler inspects `BrokenTest.java` and reports an error similar to:
 
 ```text
 incompatible types: java.lang.String cannot be converted to int
 ```
 
-Đây là **mẫu thông điệp lỗi**, không phải log đầy đủ cố định. Vì test compilation thất bại ở phase trước package, Maven không hoàn tất packaging cho invocation đó.
+This is an **example error message**, not fixed verbatim full logging. Because test compilation failed before `package`, Maven does not finish packaging for that run.
 
-**Kết luận:** `skipTests` không che compile error trong test code.
+**Conclusion:** `skipTests` does not hide compilation errors in test code.
 
-### 8.2. Chạy với maven.test.skip
+### 8.2. Running with maven.test.skip
 
 ```bash
 mvn clean package -Dmaven.test.skip=true
 ```
 
-**Kết quả kỳ vọng: main code vẫn compile và JAR được package**, nếu không có lỗi khác, vì test compilation đã bị skip. Nhưng `BrokenTest.java` vẫn sai; bạn **chưa sửa lỗi**, chỉ bỏ qua bước có thể phát hiện nó.
+**Expected outcome: main code compiles and the JAR gets packaged**, assuming no other errors, because test compilation was skipped. Yet `BrokenTest.java` is still broken; you **did not fix the error**, you only bypassed the step that catches it.
 
-**Kết luận:** `maven.test.skip` che cả lỗi compilation của tests và lỗi assertion/runtime tests.
+**Conclusion:** `maven.test.skip` masks both test compilation errors and test assertion/runtime failures.
 
-### 8.3. Khôi phục
+### 8.3. Restoring
 
-Xóa **chỉ file `BrokenTest.java` tạo cho thí nghiệm**, rồi:
+Delete **only the `BrokenTest.java` file created for the experiment**, then run:
 
 ```bash
 mvn clean verify
 ```
 
-Kỳ vọng dự án gốc lại biên dịch test sources và Surefire chạy `CalculatorTest` thành công. Không kết thúc bài tập với source sai hoặc trạng thái skip đang được lưu trong POM.
+Expected outcome: the original project compiles test sources again and Surefire runs `CalculatorTest` successfully. Never end the exercise with broken sources or persistent skip settings saved in the POM.
 
-## 9. Quan trọng khi dùng Failsafe 3.6.1: Unit test và integration test không còn dùng chung skipTests CLI
+## 9. Crucial detail with Failsafe 3.6.1: unit tests and integration tests no longer share CLI skipTests
 
-Đây là sự khác biệt theo version đặc biệt quan trọng trong các build mới.
+This version-specific change is especially important in modern builds.
 
-**Surefire** thông thường chạy unit tests trong phase `test`.
+**Surefire** normally runs unit tests in the `test` phase.
 
-**Failsafe** thường chạy integration tests tại `integration-test` và `verify` nếu bạn khai báo plugin executions. Tên tests mặc định có thể có dạng `*IT.java`, `IT*.java`, `*ITCase.java`; cần có test framework/engine phù hợp.
+**Failsafe** typically runs integration tests during `integration-test` and `verify` when plugin executions are declared. Default test names look like `*IT.java`, `IT*.java`, or `*ITCase.java`, with an appropriate test framework/engine.
 
-### 9.1. Hành vi theo phiên bản
+### 9.1. Behavior by version
 
-Từ **Failsafe 3.6.0**, plugin không còn liên kết `<skipTests>` của Failsafe với Maven user property `skipTests`. Vì thế:
+Starting in **Failsafe 3.6.0**, the plugin no longer binds Failsafe's `<skipTests>` to the `skipTests` Maven user property. Therefore:
 
 ```bash
 mvn verify -DskipTests=true
 ```
 
-**bỏ unit tests chạy bằng Surefire**, nhưng **integration tests của Failsafe 3.6.1 vẫn có thể chạy** nếu đã được bind và không có tham số skip khác.
+**skips unit tests run by Surefire**, yet **Failsafe 3.6.1 integration tests can still run** if bound and no other skip parameter applies.
 
-Muốn skip ITs:
+To skip ITs:
 
 ```bash
 mvn verify -DskipITs=true
 ```
 
-Muốn skip cả unit và integration test executions nhưng **vẫn compile test sources**:
+To skip both unit and integration test executions while **still compiling test sources**:
 
 ```bash
 mvn verify -DskipTests=true -DskipITs=true
 ```
 
-Muốn broad skip cả test compilation và test execution được các plugin hỗ trợ:
+To broad-skip both test compilation and test execution across supporting plugins:
 
 ```bash
 mvn verify -Dmaven.test.skip=true
 ```
 
-**Failsafe trước 3.6.0 có thể có semantics khác:** trước đây CLI `skipTests` được chia sẻ với Failsafe và Surefire. Nếu project có bản cũ, đừng suy theo bảng của 3.6.1; đọc tài liệu đúng version/plugin descriptor.
+**Failsafe versions prior to 3.6.0 behaved differently:** previously the `skipTests` CLI property applied to both Failsafe and Surefire. For legacy projects, do not apply 3.6.1 rules blindly; read the documentation/plugin descriptor for that exact version.
 
-### 9.2. Bảng lựa chọn khi cả hai plugin đều chạy
+### 9.2. Decision table when both plugins run
 
-Giả sử Surefire **3.6.1**, Failsafe **3.6.1**, có test source hợp lệ và Failsafe được bind:
+Assuming Surefire **3.6.1**, Failsafe **3.6.1**, valid test sources, and Failsafe bound:
 
-| Lệnh Maven tới `verify` | Surefire UT | Failsafe IT | Test source compilation |
+| Maven command through `verify` | Surefire UT | Failsafe IT | Test source compilation |
 | --- | --- | --- | --- |
-| Không có skip | Chạy | Chạy | Có |
-| `-DskipTests=true` | Skip | Chạy | Có |
-| `-DskipITs=true` | Chạy | Skip | Có |
-| `-DskipTests=true -DskipITs=true` | Skip | Skip | Có |
-| `-Dmaven.test.skip=true` | Skip | Skip | **Không** |
+| No skip | Runs | Runs | Yes |
+| `-DskipTests=true` | Skipped | Runs | Yes |
+| `-DskipITs=true` | Runs | Skipped | Yes |
+| `-DskipTests=true -DskipITs=true` | Skipped | Skipped | Yes |
+| `-Dmaven.test.skip=true` | Skipped | Skipped | **No** |
 
-Bảng nói về **skip semantics**, không bảo đảm project thực tế có ITs: Failsafe phải được cấu hình/bind. Chỉ đặt version Failsafe trong `<pluginManagement>` không tự khiến nó chạy tests.
+This table covers **skip semantics**, not proof that a project actually has ITs: Failsafe must be configured/bound. Putting Failsafe's version inside `<pluginManagement>` alone does not run any tests.
 
-### 9.3. Failsafe plugin configuration minh họa
+### 9.3. Illustrative Failsafe plugin configuration
 
-Đây là **fragment POM bổ sung**, **không cần cho demo unit test ở mục 4**:
+This is an **additional POM fragment**, **unnecessary for the unit test demo in Section 4**:
 
 ```xml
 <plugin>
@@ -616,44 +616,44 @@ Bảng nói về **skip semantics**, không bảo đảm project thực tế có
 </plugin>
 ```
 
-Thêm fragment vào `<build><plugins>` nếu project thực sự có integration tests và cơ chế chuẩn bị/kết thúc môi trường phù hợp. Goal Failsafe `integration-test`/`verify` có default phase bindings tương ứng. Không dùng `mvn test` để kiểm chứng Failsafe ở phase sau package, vì invocation chưa tới đó.
+Add this fragment under `<build><plugins>` when the project genuinely has integration tests and proper environment setup/teardown. Failsafe's `integration-test` and `verify` goals bind to matching default phases. Do not run `mvn test` to test Failsafe in post-package phases, because `mvn test` stops before reaching them.
 
-Một class tên `CalculatorIT` dùng JUnit Jupiter có thể được Failsafe phát hiện khi có engine, nhưng gọi nó là *integration test thật* chỉ khi nó kiểm tra sự tương tác với nhiều thành phần như database, server hoặc filesystem như dự án đặt ra.
+A class named `CalculatorIT` using JUnit Jupiter can be discovered by Failsafe when an engine is present, yet it counts as a real *integration test* only when testing integration across components like a database, server, or filesystem per project design.
 
-## 10. Phân biệt skip với các cờ liên quan khác
+## 10. Distinguishing skips from other related flags
 
-| Cấu hình/lệnh | Ý nghĩa | Không nên nhầm với |
+| Config / command | Meaning | Do not confuse with |
 | --- | --- | --- |
-| `-DskipTests=true` | Surefire không chạy unit tests, test code vẫn compile | `maven.test.skip` |
-| `-Dmaven.test.skip=true` | Compiler bỏ testCompile; Surefire/Failsafe skip tests | “Bỏ mọi Maven phase liên quan tests” |
-| `-DskipITs=true` | Failsafe skip integration test execution | Bỏ unit tests Surefire |
-| `-Dtest=CalculatorTest` | Chọn một test class cho Surefire | Skip toàn bộ tests |
-| `-Dtest=CalculatorTest#addReturnsSum` | Chọn một test method | Không compile test sources |
-| `-Dmaven.test.failure.ignore=true` | Tests vẫn có thể chạy nhưng failures không làm fail build | Skip test execution |
-| `-DfailIfNoTests=true` | Fail nếu không có test nào phù hợp trong Surefire theo option | Bật tests bị skip |
-| `mvn test-compile` | Biên dịch test sources, **không** chạy test phase | `mvn test` |
-| `mvn compile` | Chỉ compile main (và phases trước đó) | Chạy tests |
-| `mvn verify` | Chạy tới verify; tác động phụ thuộc plugin bindings | “Chắc chắn đã chạy integration tests” |
+| `-DskipTests=true` | Surefire skips unit tests; test code still compiles | `maven.test.skip` |
+| `-Dmaven.test.skip=true` | Compiler skips `testCompile`; Surefire/Failsafe skip tests | "Skips all test-related Maven phases" |
+| `-DskipITs=true` | Failsafe skips integration test execution | Skipping Surefire unit tests |
+| `-Dtest=CalculatorTest` | Selects one test class for Surefire | Skipping all tests |
+| `-Dtest=CalculatorTest#addReturnsSum` | Selects one test method | Skipping compilation of test sources |
+| `-Dmaven.test.failure.ignore=true` | Tests still run, yet failures do not fail the build | Skipping test execution |
+| `-DfailIfNoTests=true` | Fails if Surefire finds no tests matching configuration | Re-enabling skipped tests |
+| `mvn test-compile` | Compiles test sources; **does not** run the `test` phase | `mvn test` |
+| `mvn compile` | Compiles main only (and earlier phases) | Running tests |
+| `mvn verify` | Runs through `verify`; behavior depends on plugin bindings | "Guaranteed integration tests ran" |
 
-**Không dùng `maven.test.failure.ignore` như một cách viết khác của `skipTests`.** Nó có thể chạy tests, ghi lỗi assertion và report, rồi không làm Maven build thất bại. Về quality gates, đó là loại rủi ro khác nhưng vẫn có thể khiến `BUILD SUCCESS` không phản ánh test suite khỏe.
+**Never use `maven.test.failure.ignore` as a synonym for `skipTests`.** It still runs tests, logs assertion failures and reports, and then avoids failing the Maven build. In quality gates, that introduces a different risk where `BUILD SUCCESS` hides an unhealthy test suite.
 
-### 10.1. Khi `-DskipTests=false` vẫn không chạy tests
+### 10.1. When `-DskipTests=false` still does not run tests
 
-Xem liệu bạn đang có:
+Check whether you ran:
 
 ```bash
 mvn test -DskipTests=false -Dmaven.test.skip=true
 ```
 
-Trường hợp này Compiler Plugin vẫn skip test compilation theo `maven.test.skip=true`. `skipTests=false` **không** tự tắt một property **khác tên**. Tương tự, POM có thể hardcode `<skipTests>true</skipTests>`, hoặc một profile có skip khác.
+Here the Compiler Plugin still skips test compilation due to `maven.test.skip=true`. `skipTests=false` **does not** disable a **differently named** property. Similarly, the POM might hardcode `<skipTests>true</skipTests>`, or a profile might supply another skip setting.
 
-Phải kiểm tra **tham số hiệu lực** trong plugin thực tế chứ không chỉ nhìn lệnh CLI.
+Verify the **effective parameters** on the actual plugins rather than judging from CLI flags alone.
 
-## 11. Đặt skip trong POM: mặc định nào là tốt?
+## 11. Setting skip defaults in the POM: what is a good default?
 
-Trong phần lớn project, **nên để tests bật mặc định** và chỉ skip qua một invocation được ghi rõ lý do. Nếu thực sự có cấu hình skip theo property, có thể dùng hai fragments sau.
+In most projects, **keep tests enabled by default** and skip only for an explicit, documented invocation. If you genuinely need property-driven skip configuration, use these two fragments:
 
-### 11.1. Property cấp project
+### 11.1. Project-level property
 
 ```xml
 <properties>
@@ -674,16 +674,16 @@ Trong phần lớn project, **nên để tests bật mặc định** và chỉ s
 </plugin>
 ```
 
-Hai blocks là **fragments ở hai vị trí khác nhau** trong POM. Chúng liên kết property `skipTests` với tham số của Surefire. Khi không có override khác:
+These two blocks are **fragments in two different parts** of the POM. They wire the `skipTests` property to Surefire's parameter. Without other overrides:
 
 ```bash
 mvn clean test -DskipTests=true
 mvn clean test -DskipTests=false
 ```
 
-đều có ý nghĩa nhất quán.
+behave consistently.
 
-**Không nên** hardcode:
+**Avoid** hardcoding:
 
 ```xml
 <configuration>
@@ -691,11 +691,11 @@ mvn clean test -DskipTests=false
 </configuration>
 ```
 
-rồi quên rằng Surefire tests sẽ không chạy ở mọi build. Nếu team dùng parent POM, tác động có thể lan tới các child modules do inheritance. Xem effective POM từng module để tìm nguồn skip.
+and forgetting that Surefire tests are disabled on every build. With a parent POM, inheritance propagates that effect across child modules. Inspect each module's effective POM to find skip sources.
 
-### 11.3. Cẩn trọng với parent property
+### 11.3. Beware of parent properties
 
-Parent POM đặt:
+A parent POM setting:
 
 ```xml
 <properties>
@@ -703,39 +703,39 @@ Parent POM đặt:
 </properties>
 ```
 
-có thể khiến toàn bộ children kế thừa broad skip nếu Compiler/Surefire/Failsafe nhận property. Một reactor lớn có thể package thành công với test code hoàn toàn không được kiểm tra. Đây không nên là mặc định cho release/merge quality gates.
+can cause all children to inherit a broad skip across Compiler/Surefire/Failsafe. A large reactor can package successfully with test code completely unverified. This must never be the default for release or merge quality gates.
 
-Nếu có profile dành cho đóng gói nhanh, hãy bảo đảm có job CI khác **bắt buộc** compile và run tests, và không vô tình bật profile skip trong release pipeline.
+If a fast-packaging profile exists, ensure another CI job **mandates** compiling and running tests, and never enable the skip profile accidentally in a release pipeline.
 
-## 12. CI/CD: khi nào có thể skip?
+## 12. CI/CD: when is skipping acceptable?
 
-### 12.1. Build để kiểm chứng thay đổi
+### 12.1. Build verifying changes
 
-Ví dụ merge gate:
+Merge gate example:
 
 ```bash
 mvn -B clean verify
 ```
 
-Kết quả cần đọc từ từng module và test runner: số tests, failures, errors, skipped tests (theo JUnit), exit code, integration tests nếu có và coverage. `BUILD SUCCESS` ở cuối không đủ nếu Surefire/Failsafe bị skip từ cấu hình.
+Inspect per-module and test-runner results: test counts, failures, errors, skipped tests (per JUnit), exit code, integration tests if present, and coverage. `BUILD SUCCESS` at the end is insufficient if Surefire/Failsafe were skipped in config.
 
-### 12.2. Build tạm để kiểm tra artifact
+### 12.2. Temporary build to inspect artifacts
 
-Khi bạn chỉ cần JAR để kiểm tra manifest/package content và test suite đang chạy ở job khác:
+When you only need a JAR to inspect its manifest or package layout and tests run in a separate job:
 
 ```bash
 mvn -B clean package -DskipTests=true
 ```
 
-Đây thường là lựa chọn **ít mất kiểm tra hơn** so với `maven.test.skip` vì vẫn compile test Java source. Nhưng lệnh này vẫn chưa chứng minh assertions PASS.
+This usually **loses fewer checks** than `maven.test.skip` because test Java sources still compile. Yet it still does not prove assertions PASS.
 
-### 12.3. Lựa chọn mạnh chỉ trong tình huống thật sự cần
+### 12.3. Strong option only when genuinely justified
 
 ```bash
 mvn -B clean package -Dmaven.test.skip=true
 ```
 
-Đây là lựa chọn bỏ cả test compilation. Cần ghi nhãn rõ trong pipeline/report:
+This skips test compilation as well. Label the pipeline/report status explicitly:
 
 ```text
 Main compilation: PASS
@@ -746,69 +746,69 @@ Artifact packaging: PASS
 Quality gate based on tests: NOT RUN
 ```
 
-**Không** gom kết quả thành “All tests passed”. Nếu yêu cầu phát hành gồm test/coverage gates, lệnh này không đáp ứng yêu cầu ấy.
+**Never** summarize this outcome as "All tests passed." If release rules require test/coverage gates, this command does not satisfy them.
 
-### 12.4. Vì sao `skipTests` có thể không tiết kiệm nhiều?
+### 12.4. Why might `skipTests` save less time than expected?
 
-Với dự án có hàng nghìn test classes:
+In projects with thousands of test classes:
 
-- Test compilation vẫn phải chạy.
-- Maven vẫn có thể resolve JUnit/Mockito/test-scoped dependencies.
-- Annotation processors và generated test sources có thể tiêu tốn thời gian.
-- Test resources và plugin goals khác có thể vẫn chạy.
-- Multi-module build cần qua nhiều module.
+- Test compilation still runs.
+- Maven still resolves JUnit/Mockito/test-scoped dependencies.
+- Annotation processors and generated test sources still consume time.
+- Test resources and other plugin goals may still run.
+- Multi-module builds still traverse every module.
 
-`skipTests` chủ yếu cắt **thời gian thực thi tests**. Nếu test compilation mới là nút thắt, nó sẽ không nhanh như broad skip. Tuy vậy, **tắt compile tests để tối ưu tốc độ** cần đánh đổi chất lượng có chủ đích và job kiểm tra độc lập.
+`skipTests` primarily cuts **test execution time**. If test compilation is the bottleneck, it will not be as fast as a broad skip. Even then, **turning off test compilation for speed** is an intentional quality tradeoff requiring an independent verification job.
 
-### 12.5. Test reports có thể cũ khi không clean
+### 12.5. Test reports can go stale without `clean`
 
-Nếu chạy `mvn package -DskipTests=true` **không có `clean`**, thư mục `target/surefire-reports` có thể giữ XML từ lần trước. Một dashboard đọc file cũ có thể hiển thị tests xanh dù commit hiện tại không chạy test.
+Running `mvn package -DskipTests=true` **without `clean`** can leave old XML files in `target/surefire-reports`. A dashboard reading leftover files might display green tests even though the current commit ran zero tests.
 
-Khi chẩn đoán skip và trong CI, dùng workspace/cache có quy tắc rõ và tránh lẫn test results giữa invocations. Trong demo, luôn chạy `mvn clean ...` để đối chiếu chắc chắn.
+When diagnosing skips and running CI, enforce strict workspace/cache hygiene and never mix test results across invocations. In the demo, always run `mvn clean ...` for reliable comparisons.
 
-## 13. Multi-module, code generation và plugin khác
+## 13. Multi-module builds, code generation, and other plugins
 
-Các property skip thường được Maven truyền vào reactor projects trong **cùng invocation**, nhưng hiệu ứng khác nhau theo module:
+Skip properties are normally passed by Maven across reactor projects in the **same invocation**, yet effects vary by module:
 
-- Module A có JUnit tests và Surefire `3.6.1`: `skipTests` bỏ chạy UT, compiler vẫn compile tests.
-- Module B không có test sources: build có thể thành công dù testCompile không có gì để compile; không thể suy ra skip chỉ từ câu `No sources to compile`.
-- Module C có Failsafe `3.6.1` đã bind: `-DskipTests` **không tự bỏ ITs**; cần `-DskipITs`.
-- Module D dùng một compiler/plugin khác không hỗ trợ `maven.test.skip`: có thể tiếp tục compile tests theo cơ chế của nó.
+- Module A with JUnit tests and Surefire `3.6.1`: `skipTests` skips UTs while compiler compiles tests.
+- Module B with no test sources: build succeeds with nothing for `testCompile` to compile; do not infer a skip solely from `No sources to compile`.
+- Module C with Failsafe `3.6.1` bound: `-DskipTests` **does not skip ITs**; `-DskipITs` is needed.
+- Module D using another compiler/plugin that ignores `maven.test.skip`: may still compile tests under its own rules.
 
-Trong các project có generated test sources:
+In projects with generated test sources:
 
 ```text
 generate-test-sources
-    -> code generator tạo .java
+    -> code generator emits .java
 test-compile
     -> compiler:testCompile
 test
     -> surefire:test
 ```
 
-`-Dmaven.test.skip` có thể bỏ compiler:testCompile, **nhưng code generator vẫn chạy** nếu nó không có skip option tương ứng. Vì vậy đừng định nghĩa broad skip như “mọi task test đều không chạy”, đặc biệt nếu có JaCoCo, Checkstyle, Enforcer, source generators hoặc code-analysis plugins bind riêng.
+`-Dmaven.test.skip` can skip `compiler:testCompile`, **while the code generator still runs** unless it has its own skip flag. Never define broad skip as "no test-related tasks run," especially when JaCoCo, Checkstyle, Enforcer, source generators, or code-analysis plugins are bound separately.
 
-### 13.1. Một POM có thể dùng pluginManagement nhưng không chạy test
+### 13.1. A POM may configure pluginManagement without running tests
 
-`<pluginManagement>` quản lý version/configuration khi plugin được dùng; nó không tự bind mọi plugin goal vào lifecycle. Surefire thường có binding mặc định trong Java JAR lifecycle; Failsafe thường cần explicit execution cho goals integration-test/verify. Khi phân tích reports, xem `<build><plugins>` và `<executions>` hiệu lực ở từng module.
+`<pluginManagement>` manages versions and defaults when a plugin is used; it does not bind plugin goals into the lifecycle. Surefire normally gets a default binding in the Java JAR lifecycle, whereas Failsafe usually needs explicit executions for `integration-test`/`verify`. When auditing reports, inspect effective `<build><plugins>` and `<executions>` in each module.
 
-### 13.2. Properties có thể đến từ nhiều nơi
+### 13.2. Properties can come from many places
 
-Các nguồn cần xem:
+Sources to check:
 
 1. CLI `-D...`.
 2. `pom.xml` properties/configuration.
 3. Parent POM inheritance.
 4. Active profiles.
 5. `.mvn/maven.config`.
-6. Maven runner settings/IDE/CI arguments.
-7. Plugin-specific skip parameters và version compatibility.
+6. Maven runner settings, IDE, or CI arguments.
+7. Plugin-specific skip parameters and version compatibility.
 
-**Đừng đoán override precedence** nếu một POM ghi `<skipTests>true</skipTests>` cứng, trong khi CLI đặt `-DskipTests=false`. Hãy xem effective POM và plugin logs trong invocation thực tế.
+**Never guess override precedence** if a POM hardcodes `<skipTests>true</skipTests>` while the CLI passes `-DskipTests=false`. Inspect the effective POM and plugin logs for the actual invocation.
 
-## 14. Lệnh kiểm tra và chẩn đoán
+## 14. Verification and diagnostic commands
 
-Tại root project:
+At the project root:
 
 ```bash
 mvn -version
@@ -819,7 +819,7 @@ mvn clean package -Dmaven.test.skip=true
 mvn -X clean test -DskipTests=true
 ```
 
-Trong log, tìm:
+In the logs, look for:
 
 ```text
 maven-compiler-plugin:...:compile
@@ -829,142 +829,142 @@ Tests are skipped
 Tests run: ...
 ```
 
-Các dòng trên là **pattern cần tìm**, không phải cam kết từng bản Maven in nguyên văn. `-X` tạo debug logs rất dài và có thể chứa URL nội bộ hoặc dữ liệu nhạy cảm; không đăng công khai toàn bộ nếu chưa kiểm tra.
+These lines are **patterns to search for**, not a promise every Maven version prints verbatim identical phrasing. `-X` produces verbose debug logs that may expose internal URLs or sensitive data; never post full debug logs publicly without redacting.
 
-Trong demo, kiểm tra chính test class:
+In the demo, inspect the test class itself:
 
 ```bash
 javap -classpath target/test-classes org.example.CalculatorTest
 ```
 
-Sau `-DskipTests`, lệnh kỳ vọng tìm được compiled class. Sau `maven.test.skip` và `clean`, lệnh có thể báo class không tồn tại (đó là điều phù hợp với việc compiler bỏ test compilation).
+After `-DskipTests`, this command should find the compiled class. After `maven.test.skip` and `clean`, it should report the class missing (matching skipped test compilation).
 
-### 14.1. Phân biệt `Tests run: 0` với test skip
+### 14.1. Distinguishing `Tests run: 0` from skipped tests
 
-Test count 0 có thể do:
+A zero test count can occur because:
 
-- Không có test class nào.
-- Tên test class không khớp Surefire include patterns.
-- Thiếu JUnit engine/provider tương thích.
-- Test bị `@Disabled`, tag/filter hoặc exclusion.
-- Sources không nằm trong `src/test/java` và chưa được đăng ký test root.
-- `-Dtest=...` lọc hết tests.
-- Tests đã bị skip.
-- Maven chưa chạy tới phase `test`.
+- No test classes exist.
+- Test class names do not match Surefire include patterns.
+- Compatible JUnit engine/provider is missing.
+- Tests are `@Disabled`, tag/filter-excluded, or excluded by config.
+- Sources sit outside `src/test/java` without a registered test source root.
+- `-Dtest=...` filtered out every test.
+- Tests were skipped.
+- Maven stopped before the `test` phase.
 
-Vì vậy **không** chẩn đoán `Tests run: 0` thành `maven.test.skip` một cách tự động. Cần phối hợp report, plugin version, compiled test `.class`, execution log và flags CLI.
+Therefore **never** jump straight from `Tests run: 0` to `maven.test.skip`. Check reports, plugin versions, compiled test `.class` files, execution logs, and CLI flags together.
 
-### 14.2. `No tests were executed` trong CI
+### 14.2. `No tests were executed` in CI
 
-Surefire có parameter `failIfNoTests`; cấu hình strict có thể giúp phát hiện module **đáng ra phải có tests** nhưng không discover gì. Tuy nhiên trong reactor cũng có modules không cần test suite, vì vậy áp chính sách theo module thích hợp. Nếu build chủ động skip, không dùng `failIfNoTests` như cách chứng minh tests đã chạy.
+Surefire provides `failIfNoTests`; strict configuration catches modules **expected to have tests** that discovered none. However, reactors also contain modules that legitimately lack test suites, so apply the policy to appropriate modules. When a build intentionally skips tests, never treat `failIfNoTests` as proof tests ran.
 
-### 14.3. Kết quả Java main không chứng minh kết quả JUnit
+### 14.3. Java main output does not prove JUnit results
 
-Chạy:
+Running:
 
 ```bash
 java -cp target/classes org.example.Main
 ```
 
-sẽ in:
+prints:
 
 ```text
 2 + 3 = 5
 ```
 
-Dù Surefire đã chạy hay bị skip, chương trình chính vẫn có thể in đúng dòng đó. Nó chỉ kiểm tra logic khi chạy main, **không thay thế JUnit test report**. Đây là một minh chứng thực hành rằng “ứng dụng chạy” và “unit test suite PASS” là hai tuyên bố khác nhau.
+Whether Surefire ran or was skipped, the main program can still print that exact line. It verifies main execution logic, **not JUnit test reports**. This practically demonstrates that "the application runs" and "the unit test suite PASSED" are two separate claims.
 
-## 15. Bảng lỗi thường gặp
+## 15. Common errors table
 
-| Hiện tượng | Nguyên nhân thường gặp | Xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `-DskipTests` vẫn có lỗi Java ở test sources | Test compilation không bị skip | Đúng hành vi; sửa test code |
-| `-Dmaven.test.skip` build xanh dù test code sai | Compiler không testCompile | Không công bố tests PASS; chạy lại đầy đủ |
-| `BUILD SUCCESS` nhưng không có Surefire XML mới | Skip, no tests discovered hoặc chưa tới test phase | Xem logs, test class và report timestamps |
-| `-DskipTests=true` vẫn chạy ITs | Failsafe **3.6.0+** đã tách khỏi user property này | Dùng `-DskipITs=true` |
-| `mvn test -DskipTests=false` vẫn không compile tests | `maven.test.skip=true` còn hiệu lực | Tắt broad skip và kiểm tra effective config |
-| `-DskipITs` không có tác dụng | Project không dùng/bind Failsafe, hoặc plugin version khác | Xem executions và plugin version |
-| `-DskipTests` ít tăng tốc | Test compilation và dependency resolution vẫn chạy | Xác định bottleneck, tránh tắt tests bừa |
-| `target/test-classes` còn sau broad skip | Output cũ hoặc goal khác tạo | `clean`, kiểm tra `.class` cụ thể |
-| Report cũ hiện xanh khi skip | Không clean hoặc pipeline trộn artifacts | Tách reports/workspaces, timestamp |
-| Test methods có `@Test` nhưng không chạy | Surefire provider/naming/filter/version | Kiểm tra JUnit Jupiter engine và test discovery |
-| `mvn compile` không in `Tests are skipped` | Surefire chưa được gọi | Chạy tới phase `test` |
-| Build vẫn fail vì Enforcer/Checkstyle | Skip property không điều khiển mọi plugins | Sửa lỗi plugin tương ứng |
-| Dùng `maven.test.failure.ignore` mà build xanh với failures | Tests vẫn chạy nhưng failure impact bị bỏ qua | Xem Surefire reports, tránh trên release |
-| Parent bật skip ngoài ý muốn | Property/configuration được kế thừa | Xem effective POM từng module |
-| Test `.class` có nhưng JAR không có test class | Đúng default packaging JAR | Test classes ở `target/test-classes`, không phải main JAR |
-| Muốn skip UT nhưng vẫn chạy IT | Cần Surefire3.6+ và Failsafe3.6+ semantics | `-DskipTests=true` rồi `mvn verify` |
-| Muốn skip IT nhưng chạy UT | Failsafe hiểu `skipITs` | `-DskipITs=true` rồi `mvn verify` |
-| Main compile error dù `maven.test.skip=true` | Main compilation không bị skip | Sửa main source/dependency |
-| Skip test vẫn tải plugins | Maven vẫn resolve plugins được bind | Kiểm tra network/repository; skip không sửa lỗi download |
+| `-DskipTests` still shows Java errors in test sources | Test compilation is not skipped | Expected behavior; fix the test code |
+| `-Dmaven.test.skip` builds green despite broken test code | Compiler skipped `testCompile` | Do not claim tests PASSED; re-run full verification |
+| `BUILD SUCCESS` with no fresh Surefire XML | Skipped, zero tests discovered, or `test` phase not reached | Check logs, test classes, and report timestamps |
+| `-DskipTests=true` still runs ITs | Failsafe **3.6.0+** decoupled from that user property | Use `-DskipITs=true` |
+| `mvn test -DskipTests=false` still skips compiling tests | `maven.test.skip=true` remains active | Disable broad skip and inspect effective config |
+| `-DskipITs` has no effect | Project does not use/bind Failsafe, or uses a different version | Check executions and plugin version |
+| `-DskipTests` barely speeds up the build | Test compilation and dependency resolution still run | Profile the bottleneck; avoid skipping tests blindly |
+| `target/test-classes` remains after broad skip | Stale output or created by another goal | Run `clean` and check for specific `.class` files |
+| Old report shows green while skipping | Missing `clean` or pipeline mixing artifacts | Isolate reports/workspaces and check timestamps |
+| Test methods have `@Test` yet do not run | Surefire provider/naming/filter/version mismatch | Check JUnit Jupiter engine and test discovery |
+| `mvn compile` never prints `Tests are skipped` | Surefire was never invoked | Run through the `test` phase |
+| Build still fails due to Enforcer/Checkstyle | Skip properties do not govern every plugin | Fix the failing plugin's check |
+| `maven.test.failure.ignore` turns failing build green | Tests ran yet failure status was ignored | Check Surefire reports; avoid on release gates |
+| Parent accidentally enables skipping | Inherited property or configuration | Inspect effective POM per module |
+| Test `.class` exists yet JAR lacks test classes | Expected default JAR packaging | Test classes go to `target/test-classes`, not main JAR |
+| Need to skip UT while running IT | Requires Surefire 3.6+ and Failsafe 3.6+ semantics | `-DskipTests=true` with `mvn verify` |
+| Need to skip IT while running UT | Failsafe honors `skipITs` | `-DskipITs=true` with `mvn verify` |
+| Main compile error despite `maven.test.skip=true` | Main compilation is not skipped | Fix main source or dependencies |
+| Skipping tests still downloads plugins | Maven still resolves bound plugins | Fix network/repository issues; skipping does not bypass downloads |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**1.** `skipTests` khác `maven.test.skip` ở điểm nào?  
-**Đáp án:** `skipTests` bỏ chạy Surefire unit tests nhưng vẫn biên dịch test sources; `maven.test.skip` bỏ cả test compilation (Compiler Plugin) và test execution được các plugin hỗ trợ.
+**1.** How does `skipTests` differ from `maven.test.skip`?  
+**Answer:** `skipTests` skips running Surefire unit tests while still compiling test sources; `maven.test.skip` skips both test compilation (Compiler Plugin) and test execution across supporting plugins.
 
-**2.** Vì sao một lỗi `int x = "hi";` trong `src/test/java` vẫn làm `mvn package -DskipTests` lỗi?  
-**Đáp án:** Vì Compiler Plugin vẫn chạy testCompile và phát hiện type mismatch.
+**2.** Why does `int x = "hi";` inside `src/test/java` still break `mvn package -DskipTests`?  
+**Answer:** Because the Compiler Plugin still runs `testCompile` and catches the type mismatch.
 
-**3.** Cùng lỗi, vì sao `mvn package -Dmaven.test.skip` có thể tạo JAR?  
-**Đáp án:** Vì test compilation đã bị bỏ qua, không phải code được sửa.
+**3.** With the same bug, why can `mvn package -Dmaven.test.skip` produce a JAR?  
+**Answer:** Because test compilation was skipped, not because the code was fixed.
 
-**4.** `-DskipTests=true` có nghĩa Surefire tests PASS?  
-**Đáp án:** Không. Surefire không thực thi chúng trong invocation đó.
+**4.** Does `-DskipTests=true` mean Surefire tests PASSED?  
+**Answer:** No. Surefire did not execute them in that invocation.
 
-**5.** `-Dmaven.test.skip` có bỏ compiler:compile của main Java source?  
-**Đáp án:** Không. Nó nhằm test compilation/execution.
+**5.** Does `-Dmaven.test.skip` skip `compiler:compile` of main Java sources?  
+**Answer:** No. It targets test compilation and test execution.
 
-**6.** Failsafe 3.6.1 có skip ITs khi chỉ có `-DskipTests=true`?  
-**Đáp án:** Không tự skip; dùng `-DskipITs=true` cho Failsafe.
+**6.** Does Failsafe 3.6.1 skip ITs when only `-DskipTests=true` is passed?  
+**Answer:** Not automatically; use `-DskipITs=true` for Failsafe.
 
-**7.** Failsafe 2.x chắc chắn có hành vi giống 3.6.1?  
-**Đáp án:** Không. Các bản trước 3.6.0 từng dùng chung user property `skipTests`; kiểm tra docs đúng version.
+**7.** Is Failsafe 2.x guaranteed to behave like 3.6.1?  
+**Answer:** No. Versions prior to 3.6.0 shared the `skipTests` user property; check docs for your exact version.
 
-**8.** `mvn compile -DskipTests` có thể dùng chứng minh Surefire skip?  
-**Đáp án:** Không, vì phase test chưa chạy.
+**8.** Can `mvn compile -DskipTests` prove Surefire skipped tests?  
+**Answer:** No, because the `test` phase never ran.
 
-**9.** File nào là bằng chứng test compilation trong demo?  
-**Đáp án:** `target/test-classes/org/example/CalculatorTest.class`.
+**9.** Which file proves test compilation occurred in the demo?  
+**Answer:** `target/test-classes/org/example/CalculatorTest.class`.
 
-**10.** Thư mục `target/surefire-reports` còn file từ hôm trước có chứng minh test hôm nay chạy?  
-**Đáp án:** Không; phải kiểm tra reports mới và logs, tốt nhất sau clean.
+**10.** Does an old file in `target/surefire-reports` from yesterday prove tests ran today?  
+**Answer:** No; verify fresh reports and logs, ideally after `clean`.
 
-**11.** `-Dmaven.test.failure.ignore` có giống skipTests?  
-**Đáp án:** Không. Nó có thể vẫn chạy tests, nhưng bỏ qua failure impact.
+**11.** Is `-Dmaven.test.failure.ignore` the same as `skipTests`?  
+**Answer:** No. Tests still execute, yet failure impacts on the build are ignored.
 
-**12.** Dùng `-DskipTests=false -Dmaven.test.skip=true` có compile tests không?  
-**Đáp án:** Compiler Plugin vẫn có thể skip vì `maven.test.skip` vẫn true.
+**12.** Will `mvn test -DskipTests=false -Dmaven.test.skip=true` compile tests?  
+**Answer:** The Compiler Plugin still skips test compilation because `maven.test.skip` remains `true`.
 
-**13.** Nếu muốn chỉ bỏ ITs và giữ UTs, dùng lệnh nào?  
-**Đáp án:** `mvn verify -DskipITs=true` với Failsafe đã bind.
+**13.** Which command skips ITs while keeping UTs?  
+**Answer:** `mvn verify -DskipITs=true` when Failsafe is bound.
 
-**14.** Một plugin generator test-source có tự skip theo `maven.test.skip` không?  
-**Đáp án:** Không mặc định; phụ thuộc plugin. Cờ này không phải cơ chế tắt mọi plugin.
+**14.** Does a test-source generator plugin automatically skip when `maven.test.skip` is set?  
+**Answer:** Not by default; it depends on the plugin. That flag does not disable all plugins.
 
-**15.** Khi nào dùng `maven.test.skip` an toàn hơn?  
-**Đáp án:** Chỉ khi nhiệm vụ thực sự không cần xác minh test code, có lý do rõ và một job khác bắt buộc compile/run tests trước merge/release.
+**15.** When is `maven.test.skip` relatively safe to use?  
+**Answer:** Only when a task genuinely needs no test code verification, has a clear rationale, and another mandatory job compiles and runs tests before merge/release.
 
-## 17. Checklist ứng dụng
+## 17. Application checklist
 
-- [ ] Xác định rõ mục tiêu: không chạy tests hay không biên dịch cả tests.
-- [ ] Dùng `-DskipTests=true` khi chỉ cần bỏ unit test **execution**.
-- [ ] Hiểu rằng test compile errors vẫn có thể chặn build với `skipTests`.
-- [ ] Dùng `-Dmaven.test.skip=true` chỉ khi chấp nhận bỏ cả test compilation.
-- [ ] Không coi build có skip là bằng chứng tests PASS.
-- [ ] Ghim Maven Compiler/Surefire/Failsafe versions và kiểm tra semantics theo version.
-- [ ] Biết Failsafe 3.6.0+ tách `-DskipTests` khỏi IT skip; dùng `-DskipITs`.
-- [ ] Với project có cả Surefire/Failsafe, biết loại tests nào vẫn chạy đến verify.
-- [ ] Dùng `mvn clean ...` để không nhầm test `.class`/XML report cũ.
-- [ ] Kiểm tra test class thực sự tồn tại sau skipTests và không tồn tại sau broad skip.
-- [ ] Không nhầm test selection `-Dtest=...` với test skipping.
-- [ ] Không nhầm `maven.test.failure.ignore` với `skipTests`.
-- [ ] Không hardcode skip=true vào parent mà mọi modules kế thừa ngoài ý muốn.
-- [ ] Nếu có codegen/test roots, kiểm tra từng plugin có tự skip hay không.
-- [ ] Thiết kế CI bắt buộc unit/integration tests và coverage phù hợp trước merge/release.
-- [ ] Kết thúc thử nghiệm bằng `mvn clean verify` không skip và xem report mới.
+- [ ] Clarify the goal: skip running tests, or skip compiling tests as well.
+- [ ] Use `-DskipTests=true` when only skipping unit test **execution**.
+- [ ] Understand that test compile errors still block the build under `skipTests`.
+- [ ] Use `-Dmaven.test.skip=true` only when skipping test compilation too is acceptable.
+- [ ] Never treat a build with skips as proof that tests PASSED.
+- [ ] Pin Maven Compiler/Surefire/Failsafe versions and verify version-specific semantics.
+- [ ] Remember Failsafe 3.6.0+ separates `-DskipTests` from IT skipping; use `-DskipITs`.
+- [ ] In projects using both Surefire and Failsafe, know which test suites still run through `verify`.
+- [ ] Use `mvn clean ...` to avoid mistaking stale test `.class` files or XML reports.
+- [ ] Verify compiled test classes exist after `skipTests` and are absent after broad skip.
+- [ ] Do not confuse test selection `-Dtest=...` with test skipping.
+- [ ] Do not confuse `maven.test.failure.ignore` with `skipTests`.
+- [ ] Never hardcode `skip=true` in a parent POM where child modules inherit it unexpectedly.
+- [ ] With codegen or extra test roots, verify whether each plugin honors skip flags.
+- [ ] Configure CI to enforce unit/integration tests and appropriate coverage before merge/release.
+- [ ] Finish experiments with an unskipped `mvn clean verify` and inspect fresh reports.
 
-## 18. Tài liệu chính thức
+## 18. Official documentation
 
 1. [Apache Maven Surefire Plugin — Skipping Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/skipping-tests.html)
 2. [Apache Maven Surefire Plugin — surefire:test (skipTests, skip)](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html)
@@ -976,4 +976,4 @@ Dù Surefire đã chạy hay bị skip, chương trình chính vẫn có thể i
 8. [Maven Central — JUnit Jupiter 5.11.4](https://central.sonatype.com/artifact/org.junit.jupiter/junit-jupiter/5.11.4)
 9. [Apache Maven Surefire — Using JUnit Platform](https://maven.apache.org/surefire/maven-surefire-plugin/examples/junit-platform.html)
 
-**Kết luận:** **`skipTests` = vẫn compile tests, không chạy Surefire unit tests. `maven.test.skip` = không compile tests và không chạy tests qua các plugins hỗ trợ.** Khi có integration tests, kiểm tra Failsafe version: với **3.6.0+**, `-DskipTests` không tự bỏ ITs, còn `-DskipITs` mới là cờ bỏ integration test execution. Bất kỳ build nào đã skip các bước test đều phải được gắn nhãn rõ ràng, không thay thế một lần `mvn clean verify` kiểm thử đầy đủ.
+**Conclusion:** **`skipTests` = still compiles tests, skips Surefire unit tests. `maven.test.skip` = neither compiles tests nor runs tests across supporting plugins.** When integration tests are present, verify the Failsafe version: in **3.6.0+**, `-DskipTests` does not automatically skip ITs; `-DskipITs` is the flag for skipping integration test execution. Any build that skipped testing steps must be labeled explicitly and never substituted for a full `mvn clean verify`.

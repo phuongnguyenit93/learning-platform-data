@@ -1,77 +1,77 @@
-# Search ranking manipulation — Chống thao túng thứ hạng tìm kiếm
+# Search ranking manipulation
 
-## 1. Khi thứ tự tìm kiếm trở thành vấn đề an ninh nghiệp vụ
+## 1. When search ordering becomes a business security issue
 
-Trong chương **Search Rules** của Business Logic Security, search ranking manipulation là việc tác động trái với chính sách lên dữ liệu hoặc tín hiệu xếp hạng để đưa một đối tượng lên cao, đẩy đối tượng khác xuống thấp hoặc làm người dùng ra quyết định dựa trên một thứ tự bị bóp méo.
+In the **Search Rules** chapter of Business Logic Security, search ranking manipulation refers to acting against policy on ranking data or signals to push an object higher, push others lower, or steer users into making decisions based on a distorted order.
 
-Không phải mọi thay đổi thứ hạng đều là tấn công. Người dùng tìm đúng từ khóa, nhà cung cấp viết mô tả chính xác hơn hoặc một mặt hàng thực sự được quan tâm nhiều hơn đều có thể làm thứ tự thay đổi hợp lệ. Vấn đề xuất hiện khi một chủ thể lợi dụng quyền sửa nội dung, tham số API hay sự kiện tương tác để vượt qua giới hạn ảnh hưởng được thiết kế cho mình.
+Not every ranking shift is an attack. Users entering precise keywords, suppliers writing clearer descriptions, or genuinely popular items can legitimately change ordering. Problems arise when an actor abuses content-editing permissions, API parameters, or interaction events to exceed their designed bounds of influence.
 
-Xét một hệ thống mua hàng có danh mục thiết bị được phép đặt mua. Người dùng tìm “máy in”, còn nhà cung cấp có thể sửa tiêu đề và mô tả mặt hàng của mình. Nếu nhà cung cấp tự đặt `verified=true`, gửi `boost=1000000` hoặc phát hàng loạt click giả để chiếm vị trí đầu, kết quả tìm kiếm có thể thúc đẩy lựa chọn sai mà không cần khai thác lỗi cú pháp.
+Consider a procurement system with an approved equipment catalog. Users search for "printer," while suppliers can edit titles and descriptions for their items. If a supplier sets `verified=true` on their own, sends `boost=1000000`, or emits floods of fake clicks to claim the top spot, search results can steer wrong selections without exploiting any syntax flaw.
 
-Trong module này, bảo vệ ranking phải gắn với các invariant khác: đối tượng không được phép vẫn không được xuất hiện; hàng chưa được duyệt không trở thành hàng đủ điều kiện mua; thứ hạng không cấp quyền đổi giá hoặc bỏ qua phê duyệt; gửi lại sự kiện không được tính thành nhiều bằng chứng độc lập.
+In this module, ranking defenses must align with other invariants: unauthorized objects still never appear; unapproved items do not become purchasable; ranking does not grant permission to alter prices or skip approvals; replayed events must not count as multiple independent pieces of evidence.
 
-## 2. Tách điều kiện được xuất hiện khỏi điểm xếp hạng
+## 2. Separate eligibility to appear from ranking score
 
-### 2.1. Hai quyết định có vai trò khác nhau
+### 2.1. Two decisions with distinct roles
 
-Một pipeline tìm kiếm nên phân biệt:
+A search pipeline should separate:
 
 ```text
-Tập ứng viên hợp lệ E:
-  đúng tenant
-  AND được phép tìm/đọc theo đối tượng
-  AND thỏa điều kiện nghiệp vụ của loại danh sách
-  AND khớp truy vấn theo hợp đồng tìm kiếm
+Eligible candidate set E:
+  correct tenant
+  AND authorized to search/read the object
+  AND satisfies business conditions for the list type
+  AND matches the query per search contract
 
-Thứ tự kết quả:
-  xếp hạng các phần tử của E bằng policy phía server
+Result ordering:
+  rank elements of E using server-side policy
 ```
 
-Ví dụ, danh mục “đủ điều kiện đặt mua” chỉ chứa mặt hàng đã được duyệt và đang hoạt động trong phạm vi người mua được truy cập. Điểm relevance cao không thể thay thế điều kiện đó.
+For example, a "purchasable catalog" contains only approved and active items accessible to the buyer. A high relevance score cannot substitute for that requirement.
 
-| Quy tắc | Loại | Cách biểu diễn phù hợp |
+| Rule | Type | Appropriate representation |
 | --- | --- | --- |
-| Đúng tenant | Điều kiện bắt buộc | Predicate giới hạn tập ứng viên |
-| Có quyền đọc đối tượng | Điều kiện bắt buộc | Policy/ACL có hiệu lực |
-| Đã được duyệt cho danh mục mua | Điều kiện nghiệp vụ bắt buộc trong ví dụ | Predicate trạng thái có thẩm quyền |
-| Tiêu đề khớp từ khóa | Điều kiện khớp và/hoặc tín hiệu relevance theo hợp đồng | Query trên field được phép |
-| Nhà cung cấp được xác minh | Tín hiệu hoặc điều kiện do sản phẩm định nghĩa | Field do luồng xác minh tin cậy quản lý |
-| Mức tương tác hợp lệ | Tín hiệu mềm | Giá trị được xác thực, giới hạn ảnh hưởng |
+| Correct tenant | Mandatory condition | Predicate restricting candidate set |
+| Object read permission | Mandatory condition | Active policy/ACL |
+| Approved for purchase catalog | Mandatory business condition in example | Authoritative state predicate |
+| Title matches keyword | Match condition and/or contracted relevance signal | Query over permitted fields |
+| Verified supplier | Product-defined signal or condition | Field managed by trusted verification flow |
+| Valid engagement level | Soft signal | Verified values with bounded influence |
 
-Không dùng “cộng thêm điểm nếu đúng tenant” thay cho “chỉ lấy đúng tenant”. Cũng không dùng điểm thấp để biểu diễn từ chối quyền rồi hy vọng nó không lọt vào top kết quả.
+Never use "add bonus points if tenant matches" instead of "include only matching tenant." Likewise, never use a low score to represent an authorization denial and hope the item stays out of top results.
 
-### 2.2. Điểm không phải bằng chứng nghiệp vụ
+### 2.2. Score is not business proof
 
-Một kết quả đứng đầu không có nghĩa là đối tượng đã được phê duyệt, giá đã được xác nhận hoặc actor được quyền thực hiện mọi thao tác trên nó. Lệnh đặt mua hoặc duyệt sau đó phải đọc dữ liệu có thẩm quyền và kiểm tra lại tenant, action, trạng thái, phiên bản, giá và hạn mức phù hợp.
+Ranking first does not mean an object is approved, its price is confirmed, or the actor has permission to perform every action on it. Subsequent ordering or approval commands must read authoritative data and re-verify tenant, action, state, version, price, and appropriate limits.
 
-Nếu một hàng đợi kiểm soát rủi ro yêu cầu mức ưu tiên bắt buộc, đừng để văn bản do người tạo đơn sửa được quyết định toàn bộ thứ tự. Có thể cần một lớp ưu tiên nghiệp vụ do server xác định trước relevance. Khi đó phải kiểm thử lớp ưu tiên này như một invariant, thay vì chỉ theo dõi chất lượng tìm kiếm trung bình.
+If a risk-review queue requires mandatory priority tiers, do not let order-creator editable text dictate the entire ordering. A server-determined business priority tier may need to take precedence over relevance. In that case, test that priority tier as an invariant rather than only monitoring average search quality.
 
-## 3. Lập bản đồ nguồn tín hiệu và quyền thay đổi
+## 3. Map signal sources and write permissions
 
-Trước khi sửa công thức score, xác định ai tạo và ai được thay đổi từng đầu vào:
+Before tuning a scoring formula, identify who produces and who can modify each input:
 
-| Đầu vào | Chủ thể có thể tác động | Rủi ro | Giới hạn cần thiết |
+| Input | Actors who may influence it | Risk | Required boundary |
 | --- | --- | --- | --- |
-| Chuỗi tìm kiếm | Người tìm kiếm | Chèn cú pháp field/boost nếu API diễn giải quá rộng | Hợp đồng query rõ, bộ dựng query phía server |
-| Tiêu đề, mô tả, tag | Chủ nội dung hoặc nhà cung cấp | Nhồi từ khóa, mạo danh nhãn đã xác minh | Giới hạn nội dung và ảnh hưởng scoring |
-| `verified`, `approved`, `priorityClass` | Luồng quản trị/nghiệp vụ chuyên biệt | Tự nâng trạng thái nếu mass assignment | Kiểm tra quyền ghi từng property |
-| Click, impression, lượt lưu | Trình duyệt và hệ thống ghi nhận | Replay, bot, tự tương tác | Xác thực ngữ cảnh, khử trùng, hạn mức đóng góp |
-| Giao dịch đã hoàn tất | Luồng nghiệp vụ có thẩm quyền | Dùng đơn tạo thử hoặc bị hoàn làm “bằng chứng mua” | Định nghĩa sự kiện đủ điều kiện và xử lý điều chỉnh |
-| Trọng số, model, sort | Cấu hình server được quản lý | Client ép policy khác hoặc tự cấp boost | Version, quyền thay đổi và cơ chế kiểm toán |
+| Search string | Searcher | Injecting field/boost syntax if API interprets too broadly | Clear query contract, server-side query builder |
+| Title, description, tags | Content owner or supplier | Keyword stuffing, spoofing verified labels | Content limits and bounded scoring influence |
+| `verified`, `approved`, `priorityClass` | Dedicated admin/business workflows | Self-promoting state via mass assignment | Per-property write authorization |
+| Clicks, impressions, saves | Browser and tracking system | Replay, bots, self-interaction | Context verification, deduplication, contribution caps |
+| Completed transactions | Authoritative business workflow | Using test or refunded orders as "purchase proof" | Define qualifying events and handle adjustments |
+| Weights, models, sort | Managed server configuration | Client forcing a different policy or self-boosting | Versioning, change permissions, and auditing |
 
-Tên field “trusted” không làm dữ liệu trở nên tin cậy. Cần biết đường ghi nào có thể cập nhật nó và đường đồng bộ nào đưa nó vào index.
+Naming a field `trusted` does not make its data trustworthy. You must know which write paths can update it and which sync paths feed it into the index.
 
-Việc cho người dùng sửa các property nhạy cảm ngoài phạm vi được cấp là một dạng lỗi quyền ở mức thuộc tính, được mô tả trong [OWASP API3:2023 — Broken Object Property Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/).
+Allowing users to modify sensitive properties beyond their granted scope is an object property-level authorization flaw, described in [OWASP API3:2023 — Broken Object Property Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/).
 
-## 4. Những đường thao túng thường gặp
+## 4. Common manipulation vectors
 
-### 4.1. Điều khiển query DSL, field boost hoặc sort
+### 4.1. Controlling query DSL, field boosts, or sorts
 
-Một API nhận chuỗi tìm kiếm nhưng chuyển nguyên một object JSON do client gửi xuống search engine có thể vô tình mở thêm `script_score`, `function_score`, tên field nội bộ hoặc cách sort không thuộc hợp đồng.
+An API that accepts a search request yet forwards a raw client JSON object straight to the search engine can inadvertently expose `script_score`, `function_score`, internal field names, or uncontracted sorting options.
 
-Không phải việc search engine hỗ trợ những tính năng đó là lỗi. Lỗi nằm ở việc ứng dụng trao quyền cấu hình ranking vượt quá phạm vi người dùng được phép.
+The search engine supporting those features is not the bug. The bug is the application delegating ranking configuration authority beyond what the user is permitted to control.
 
-Thiết kế API có thể chỉ nhận:
+An API design might accept only:
 
 ```json
 {
@@ -82,35 +82,35 @@ Thiết kế API có thể chỉ nhận:
 }
 ```
 
-Server ánh xạ `RELEVANCE`, `PRICE_ASC` hoặc các lựa chọn được hỗ trợ sang query cố định về cấu trúc. Một lựa chọn sort hợp lệ chỉ thay đổi thứ tự theo hợp đồng; nó không được bỏ điều kiện tenant, quyền hoặc trạng thái.
+The server maps `RELEVANCE`, `PRICE_ASC`, or supported options onto a structurally fixed query. A valid sort option changes only ordering per contract; it must never drop tenant, authorization, or status conditions.
 
-Nếu sản phẩm hỗ trợ cú pháp tìm kiếm nâng cao, hãy giới hạn field, operator và chi phí được phép. Không nhầm escape chuỗi SQL với kiểm soát ngữ nghĩa của một ngôn ngữ query khác. Tương tự, không coi một chuỗi được nhúng an toàn vào JSON là bằng chứng rằng mọi operator bên trong nó đều được phép sử dụng.
+If the product supports advanced search syntax, restrict allowed fields, operators, and costs. Never confuse SQL string escaping with controlling the semantics of another query language. Similarly, safely embedding a string inside JSON is not proof that all operators inside that string are permitted.
 
-### 4.2. Nhồi từ khóa và làm nhiễu nội dung
+### 4.2. Keyword stuffing and content noise
 
-Nhà cung cấp có thể lặp “máy in chính hãng đã xác minh” trong tiêu đề, mô tả hoặc hàng trăm tag. Tác động thực phụ thuộc analyzer, field, thuật toán và cấu hình ranking.
+Suppliers may repeat "genuine verified printer" across titles, descriptions, or hundreds of tags. Actual impact depends on the analyzer, fields, ranking algorithm, and configuration.
 
-Không giả định điểm luôn tăng tuyến tính theo số lần lặp. Lucene mô tả BM25 có cơ chế bão hòa tần suất từ và chuẩn hóa độ dài tài liệu trong [Lucene — Similarity ranking models](https://lucene.apache.org/__root/docs.lucene.apache.org/core/9_12_0/core/org/apache/lucene/search/similarities/package-summary.html). Những đặc tính đó cũng không tự chứng minh hệ thống miễn nhiễm với mọi dạng thao túng nội dung.
+Do not assume scores always grow linearly with repetition. Lucene documents BM25's term-frequency saturation and document-length normalization in [Lucene — Similarity ranking models](https://lucene.apache.org/__root/docs.lucene.apache.org/core/9_12_0/core/org/apache/lucene/search/similarities/package-summary.html). Those properties also do not prove a system is immune to all forms of content manipulation.
 
-Các giới hạn hữu ích gồm số tag, độ dài field, nội dung trùng lặp và quyền ghi các field có trọng số cao. Từ “đã xác minh” trong mô tả không được làm thay đổi field xác minh có thẩm quyền.
+Useful controls include tag counts, field lengths, duplicate-content limits, and write permissions on heavily weighted fields. The word "verified" in a description must never alter the authoritative verification field.
 
-### 4.3. Tự ghi feature hoặc đồng bộ nhầm nguồn
+### 4.3. Writing features directly or syncing from the wrong source
 
-Một API cập nhật nội dung cho phép body có `rankingScore`, `trustedPopularity` hoặc `priorityClass` có thể làm nhà cung cấp tự nâng điểm. Một lỗi tương tự xuất hiện ở pipeline index: nội dung nhập từ CSV ghi đè lên field do hệ thống xác minh quản lý.
+A content-update API accepting `rankingScore`, `trustedPopularity`, or `priorityClass` in its body can let suppliers boost their own scores. A similar bug occurs in indexing pipelines when CSV imports overwrite fields managed by the verification system.
 
-Cần allowlist field được ghi theo từng operation và xác định nguồn có thẩm quyền khi merge dữ liệu. Đừng chỉ bảo vệ giao diện quản trị nếu endpoint import hoặc worker vẫn nhận cùng field từ nguồn ít tin cậy hơn.
+Maintain per-operation writable field allowlists and identify authoritative sources when merging data. Do not protect only the admin UI while import endpoints or background workers still accept the same fields from lower-trust sources.
 
-### 4.4. Tạo tín hiệu tương tác giả
+### 4.4. Generating fake interaction signals
 
-Nếu mỗi request tới `/click` đều tăng popularity, một actor có thể gửi lại cùng tương tác hoặc tạo nhiều lượt từ các tài khoản liên quan. Thứ hạng tăng có thể tiếp tục tạo thêm impression và click thật, hình thành vòng phản hồi khuếch đại tín hiệu ban đầu.
+If every request to `/click` increments popularity, an actor can replay the same interaction or generate clicks across related accounts. Higher rank can then generate further organic impressions and clicks, forming a feedback loop that amplifies the initial signal.
 
-OWASP gọi việc lặp click, request hoặc submission để làm lệch số đo là **OAT-016 Skewing**. Tham khảo [OWASP Automated Threats — Skewing](https://owasp.github.io/www-project-automated-threats-to-web-applications/assets/oats/EN/OAT-016_Skewing.html).
+OWASP classifies repeating clicks, requests, or submissions to skew metrics as **OAT-016 Skewing**. See [OWASP Automated Threats — Skewing](https://owasp.github.io/www-project-automated-threats-to-web-applications/assets/oats/EN/OAT-016_Skewing.html).
 
-## 5. Dựng query có điều kiện bắt buộc rõ ràng
+## 5. Construct queries with explicit mandatory conditions
 
-### 5.1. Một cấu trúc dễ gây vượt phạm vi
+### 5.1. A structure prone to scope bypass
 
-Ví dụ sau đặt tenant vào một nhánh cộng điểm thay vì ràng buộc bắt buộc:
+The example below places tenant inside a scoring branch instead of a mandatory constraint:
 
 ```json
 {
@@ -126,13 +126,13 @@ Ví dụ sau đặt tenant vào một nhánh cộng điểm thay vì ràng buộ
 }
 ```
 
-Trong Elasticsearch, khi bool query có `must` hoặc `filter`, các nhánh `should` mặc định không bắt buộc nếu không đặt điều kiện tương ứng. Cấu trúc trên không giới hạn tài liệu vào tenant A. Hành vi này được mô tả trong [Elasticsearch — Boolean query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query).
+In Elasticsearch, when a `bool` query contains `must` or `filter`, `should` clauses are optional by default unless configured otherwise. The structure above does not restrict documents to tenant A. This behavior is documented in [Elasticsearch — Boolean query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query).
 
-Chỉ tăng boost cho tenant A sẽ không sửa được lỗi quyền. Đối tượng tenant khác vẫn có thể nằm trong tập khớp.
+Simply raising the boost on tenant A will not fix the authorization flaw. Other tenants' objects can still enter the matching set.
 
-### 5.2. Tách query match, filter và tín hiệu tùy chọn
+### 5.2. Separate query matches, filters, and optional signals
 
-Một query minh họa do server dựng cho danh mục mua hàng:
+An illustrative server-built query for the procurement catalog:
 
 ```json
 {
@@ -174,54 +174,54 @@ Một query minh họa do server dựng cho danh mục mua hàng:
 }
 ```
 
-Các ID, trạng thái và danh sách field trong ví dụ được tạo từ context/policy phía server, không sao chép tự do từ body. `reader_ids` là cách biểu diễn ACL minh họa; hệ thống thực tế có thể dùng quan hệ hoặc cơ chế quyền khác.
+IDs, states, and field lists in this example are generated from server-side context and policy, not copied freely from the request body. `reader_ids` illustrates ACL representation; real systems may use relations or other authorization mechanisms.
 
-Nhánh owner hoặc người được chia sẻ bắt buộc có ít nhất một điều kiện đúng. Nhánh VERIFIED chỉ điều chỉnh relevance của những tài liệu đã thỏa các điều kiện bắt buộc; nó không phải bằng chứng cấp quyền.
+The owner-or-shared branch requires at least one matching condition. The `VERIFIED` clause adjusts relevance only among documents already satisfying all mandatory filters; it is not proof of access permission.
 
-Cần quản lý độ trễ cập nhật ACL và trạng thái trong index. Nếu source-of-truth đã thu hồi quyền nhưng `reader_ids` chưa đổi, query dựa trên index cũ vẫn có thể sai chính sách. Tùy cam kết thu hồi, dùng cập nhật đồng bộ, cơ chế version/quyền phù hợp hoặc xét lại quyền trước khi trả dữ liệu. Nếu phải lọc lại ứng viên sau tìm kiếm, metadata và phân trang cần được thiết kế tương ứng, không giả vờ một trang đã đủ.
+Index lag for ACLs and states must be managed. If the source of truth has revoked access while `reader_ids` has not yet updated, queries over the stale index can still violate policy. Depending on revocation SLAs, use synchronous updates, appropriate version/permission checks, or pre-disclosure rechecks. If candidates must be post-filtered after search, design metadata and pagination accordingly rather than pretending a single page suffices.
 
-## 6. Giới hạn ảnh hưởng của từng feature
+## 6. Bound the influence of each feature
 
-### 6.1. Viết invariant thay vì chỉ chọn trọng số
+### 6.1. Write invariants instead of only tuning weights
 
-Ví dụ các yêu cầu có thể kiểm thử:
-
-```text
-Không score nào đưa tài liệu ngoài tập được phép vào response.
-Nội dung do nhà cung cấp sửa không thay đổi trạng thái xác minh.
-Replay cùng một sự kiện không tăng accepted interaction lần hai.
-Popularity chỉ đóng góp tối đa một phần đã định nghĩa vào soft score.
-Nếu có lớp ưu tiên bắt buộc, soft score không vượt qua lớp đó.
-Policy/model version do server chọn, không do client tự khai.
-```
-
-“Điểm popularity thường nhỏ” không phải một bảo đảm. Cần có miền giá trị và cách xử lý dữ liệu lỗi: âm, vượt giới hạn, không hữu hạn hoặc thiếu nguồn xác minh.
-
-### 6.2. Không hiểu nhầm giới hạn của search engine
-
-Elasticsearch có `function_score`, các cách gộp score và `max_boost`. Những tham số đó điều khiển cách tính điểm, không thực hiện authorization. Cũng cần hiểu `max_boost` giới hạn thành phần nào trước khi kết hợp với query score. Xem [Elasticsearch — Function score query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-function-score-query).
-
-Một giá trị `min_score` không thay thế predicate trạng thái hoặc quyền. Nếu điểm relevance thay đổi theo query hoặc phiên bản index, cùng một đối tượng có thể đi qua ngưỡng mà không có thay đổi nghiệp vụ tương ứng.
-
-Chuẩn hóa score về khoảng số dễ nhìn cũng không tự loại bỏ thao túng. PostgreSQL lưu ý rằng một cách chuẩn hóa rank có thể chỉ thay thang đo mà không đổi thứ tự; tài liệu cũng mô tả ảnh hưởng của tần suất, vị trí và trọng số field. Xem [PostgreSQL — Ranking Search Results](https://www.postgresql.org/docs/18/textsearch-controls.html#TEXTSEARCH-RANKING).
-
-### 6.3. Ưu tiên bắt buộc cần ranh giới cấu trúc
-
-Giả sử một hàng đợi nội bộ có `priorityClass` do service rủi ro xác định. Nếu lớp 2 bắt buộc đứng trên lớp 1, có thể sort theo tuple:
+Examples of testable requirements:
 
 ```text
-priorityClass giảm dần
-softScore giảm dần
-id tăng dần để phân xử bằng nhau
+No score ever brings an unauthorized document into the response.
+Supplier-edited content never changes verification status.
+Replaying the same event never increments accepted interactions a second time.
+Popularity contributes at most a defined fraction to the soft score.
+When mandatory priority tiers exist, soft scores never override a higher tier.
+Policy/model versions are chosen by the server, not declared by the client.
 ```
 
-Đây là lựa chọn của workflow đó, không phải yêu cầu mọi danh mục mua hàng phải dùng lớp ưu tiên. Nó tạo ra một ranh giới rõ hơn việc cộng một hằng số lớn vào score rồi hy vọng phần còn lại không vượt qua.
+"Popularity scores are usually small" is not a guarantee. Define valid ranges and handling for malformed values: negative, out-of-bounds, non-finite, or missing authoritative source.
 
-Bảo đảm này chỉ nói về thứ tự giữa các lớp trong tập đã khớp. Nó không chứng minh top 20 chứa mọi đơn cần kiểm tra, hoặc một bộ lọc tìm kiếm hẹp đã bao phủ toàn bộ nghĩa vụ kiểm soát.
+### 6.2. Do not misunderstand search engine limits
 
-## 7. Minh họa Java: soft score có giới hạn và lớp ưu tiên riêng
+Elasticsearch provides `function_score`, score-combination modes, and `max_boost`. Those parameters control score calculation, not authorization. You must also understand which component `max_boost` caps before it combines with the query score. See [Elasticsearch — Function score query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-function-score-query).
 
-Đoạn mã dưới minh họa một bước rerank phía server sau khi đã xác định tập ứng viên hợp lệ. Các kiểu dữ liệu là thành phần ứng dụng cần tự hiện thực; ví dụ không thay thế query có kiểm soát quyền hoặc pipeline xác thực tín hiệu.
+A `min_score` threshold does not replace status or authorization predicates. If relevance scores shift across queries or index versions, the same object can cross the threshold without any underlying business change.
+
+Normalizing scores into a tidy numeric range also does not eliminate manipulation. PostgreSQL notes that certain rank normalization options only rescale scores without changing order, and documents how frequency, proximity, and field weights affect rank. See [PostgreSQL — Ranking Search Results](https://www.postgresql.org/docs/18/textsearch-controls.html#TEXTSEARCH-RANKING).
+
+### 6.3. Mandatory priorities need structural boundaries
+
+Suppose an internal queue uses a `priorityClass` assigned by a risk service. If tier 2 must always rank above tier 1, sort by a tuple:
+
+```text
+priorityClass descending
+softScore descending
+id ascending to break ties
+```
+
+This is a design choice for that workflow, not a requirement that every procurement catalog use priority tiers. It creates a much cleaner boundary than adding a large constant to a score and hoping nothing else overtakes it.
+
+This guarantee governs only ordering across tiers within the matching set. It does not prove the top 20 results contain every order requiring review, or that a narrow search filter covers all compliance obligations.
+
+## 7. Java illustration: bounded soft score and separate priority tier
+
+This snippet illustrates a server-side reranking step after the eligible candidate set has been established. The data types are application components to implement; the example does not replace authorized queries or signal-verification pipelines.
 
 ```java
 public record RankKey(UUID id, int priorityClass, double softScore) {}
@@ -259,136 +259,136 @@ public static final Comparator<RankKey> RANK_ORDER =
         .thenComparing(RankKey::id);
 ```
 
-Các hệ số và cap là ví dụ để làm rõ miền ảnh hưởng, không phải công thức relevance tối ưu. Hàm biến đổi text score là đơn điệu với đầu vào hợp lệ và giúp biểu diễn một thành phần bị giới hạn; nó không biến score thành xác suất tài liệu đúng hoặc an toàn.
+Coefficients and caps illustrate bounded influence, not an optimal relevance formula. The text-score transform is monotonic for valid inputs and yields a bounded component; it does not turn a score into a probability that a document is correct or safe.
 
-Điều kiện áp dụng:
+Conditions for use:
 
-- `EligibleCandidate` chỉ được tạo trong pipeline đã kiểm tra tập ứng viên; không deserialize nguyên kiểu này từ request rồi coi là đã được cấp quyền.
-- `TrustedRankSignals` phải đến từ store/pipeline được bảo vệ. Một class Java có tên Trusted không kiểm chứng dữ liệu thay cho hệ thống.
-- `verified` và `priorityClass` không lấy từ mô tả, tag hoặc DTO cập nhật nội dung của nhà cung cấp.
-- `interactionCap` và policy version do server quản lý. Khi thay trọng số, cần ghi version và cập nhật oracle tương ứng.
-- Dữ liệu feature lỗi phải có chính sách rõ: từ chối, cách ly feature hoặc dùng fallback đã phê duyệt. Không fallback bằng cách bỏ điều kiện quyền.
-- Nếu chỉ rerank một tập top-N do bước trước chọn, bảo đảm chỉ áp dụng trong tập đó. Một tài liệu bị loại trước rerank không được thuật toán phía sau tự khôi phục.
+- `EligibleCandidate` must only be instantiated inside a pipeline that already verified candidate eligibility; never deserialize it directly from a request and treat it as authorized.
+- `TrustedRankSignals` must originate from a protected store/pipeline. A Java class named `Trusted` does not validate data on the system's behalf.
+- `verified` and `priorityClass` must not come from supplier descriptions, tags, or content-update DTOs.
+- `interactionCap` and policy version are managed by the server. When weights change, record the version and update the corresponding test oracle.
+- Malformed feature data needs a clear policy: reject, quarantine the feature, or apply an approved fallback. Never fall back by dropping authorization conditions.
+- When reranking only a top-N set selected by an earlier stage, ensure reranking operates strictly within that set. Documents excluded prior to reranking must not be resurrected by downstream algorithms.
 
-Với reranker học máy, các ranh giới vẫn cần giữ: model không được mở rộng tập được cấp quyền, feature phải có nguồn và version, dữ liệu tương tác nghi vấn không được tự động trở thành nhãn đúng chỉ vì đã được thu thập nhiều lần.
+With machine-learned rerankers, the same boundaries still apply: models must not widen the authorized set, features need provenance and versioning, and suspicious interaction logs must not automatically become ground-truth labels simply due to high volume.
 
-## 8. Bảo vệ pipeline tương tác và cập nhật điểm
+## 8. Protect the interaction and score-update pipeline
 
-### 8.1. Một click cần có ngữ cảnh, không chỉ item ID
+### 8.1. A click needs context, not just an item ID
 
-Server có thể phát hành một định danh impression hoặc bằng chứng đã phục vụ kết quả, gắn actor/session phù hợp, item, loại tìm kiếm và thời hạn. Khi nhận click, kiểm tra nó thuộc ngữ cảnh được phép và chưa đóng góp vượt quy tắc.
+The server can issue an impression identifier or proof of served results, bound to the appropriate actor/session, item, search type, and expiration. Upon receiving a click, verify it belongs to a permitted context and has not exceeded contribution rules.
 
-Tuy nhiên, token impression chỉ chứng minh một response đã được tạo theo cơ chế đó; nó không chứng minh người dùng là con người độc lập hoặc thực sự quan tâm. Kẻ lạm dụng vẫn có thể tạo nhiều phiên hay nhiều lần tìm kiếm hợp lệ về mặt giao thức.
+However, an impression token only proves a response was generated through that mechanism; it does not prove the user is an independent human or genuinely interested. Abusers can still create multiple sessions or protocol-valid searches.
 
-Vì vậy, cần phối hợp các điều kiện như giới hạn đóng góp theo actor–item–cửa sổ thời gian, phát hiện tự tương tác, kiểm tra nhóm tài khoản liên quan và mức tin cậy của nguồn. Rate limit chỉ theo IP hoặc request không đủ để diễn tả toàn bộ policy chống tăng điểm.
+Therefore, combine controls such as contribution caps per actor–item–time window, self-interaction detection, related-account clustering, and source trust levels. Rate limits purely by IP or request count cannot express an entire anti-skewing policy.
 
-### 8.2. Khử trùng phải bền vững và nhất quán với cập nhật
+### 8.2. Deduplication must be durable and consistent with updates
 
-Luồng ghi nhận có thể là:
+A recording flow can follow:
 
 ```text
-xác minh sự kiện và phạm vi
-→ xác định event identity cùng khóa đóng góp
-→ trong transaction: ghi sự kiện hợp lệ duy nhất + thay đổi cần thiết/outbox
+verify event and scope
+→ determine event identity and contribution key
+→ inside transaction: record unique valid event + required changes/outbox
 → commit
-→ consumer cập nhật feature có khử trùng theo định danh sự kiện
+→ consumer updates features with deduplication by event identity
 ```
 
-Đặt constraint hoặc cơ chế tương đương cho định danh phải duy nhất. Hai request cùng event đến đồng thời không được cùng tăng điểm. Nếu consumer nhận lại message, nó cũng không được cộng lần hai.
+Enforce uniqueness via constraints or an equivalent mechanism. Two concurrent requests carrying the same event must not both increment the score. If a consumer redelivers a message, it must not add the score a second time either.
 
-Một event ID mới do client tự tạo ở mỗi lần gửi không tự đáp ứng yêu cầu “một tương tác đủ điều kiện chỉ đóng góp một lần”. Cần kiểm soát cả việc phát hành hoặc suy ra identity lẫn ngân sách đóng góp.
+A fresh event ID generated client-side on each submission does not satisfy "one eligible interaction contributes once." Control both identity issuance/derivation and contribution budgets.
 
-### 8.3. Sự kiện nghiệp vụ phải phản ánh đúng trạng thái
+### 8.3. Business events must reflect true state
 
-Nếu ranking dùng giao dịch hoàn tất, không tăng feature chỉ vì client gọi API tạo đơn. Đơn chưa thanh toán, bị hủy hoặc hoàn tiền cần được xử lý theo định nghĩa tín hiệu đã công bố.
+If ranking uses completed transactions, do not increment the feature merely because a client calls an order-creation API. Unpaid, canceled, or refunded orders must be handled according to published signal definitions.
 
-Điều chỉnh tín hiệu nên có định danh và dấu vết để không trừ hoặc cộng lặp khi retry. Nếu feature được tính bất đồng bộ, phải biết thời điểm, cửa sổ và phiên bản dữ liệu đang được dùng; response search không nên tự cập nhật những feature nghiệp vụ có thẩm quyền chỉ vì trang được đọc lại.
+Signal adjustments should carry identities and audit trails so retries do not double-subtract or double-add. If features are computed asynchronously, track the timestamp, window, and data version used; search responses must not mutate authoritative business features merely because a page is reloaded.
 
-Một đợt tăng tương tác có thể là nhu cầu thật. Phát hiện bất thường nên hỗ trợ điều tra và kiểm soát ảnh hưởng theo policy, không tự coi mọi tăng trưởng là gian lận.
+A spike in interactions can represent genuine demand. Anomaly detection should support investigation and bounded influence per policy, rather than treating every surge as fraud.
 
-## 9. Quyền riêng tư, field ẩn và khả năng suy luận từ score
+## 9. Privacy, hidden fields, and inference from scores
 
-### 9.1. Không dùng field bí mật để trả lời một truy vấn công khai tùy ý
+### 9.1. Do not use secret fields to answer arbitrary public queries
 
-Nếu người dùng không được đọc ghi chú kiểm soát nội bộ nhưng có thể tìm một từ trong ghi chú đó và quan sát tài liệu nhảy lên đầu, ranking có thể trở thành kênh suy luận.
+If users are not allowed to read internal audit notes yet can search for a word in those notes and observe a document jump to the top, ranking becomes an inference channel.
 
-Cần xác định những field nào được phép tham gia match, score, highlight, suggest và explanation cho từng loại tìm kiếm. Việc không serialize field trong `_source` chưa chứng minh nó không ảnh hưởng những đường này.
+Specify which fields are permitted to participate in matching, scoring, highlighting, suggestions, and explanations for each search type. Omitting a field from `_source` does not prove it exerts no influence over those paths.
 
-Những response chẩn đoán như explanation hoặc feature breakdown có thể chứa tên field, giá trị hay logic nội bộ. Chỉ cung cấp phần phù hợp quyền; log phục vụ điều tra cũng cần mức truy cập tương ứng.
+Diagnostic responses such as explanations or feature breakdowns can reveal internal field names, values, or logic. Expose only what aligns with permissions; investigation logs also require corresponding access controls.
 
-### 9.2. Lọc tài liệu không tự cô lập mọi thống kê relevance
+### 9.2. Document filtering does not automatically isolate all relevance statistics
 
-Elastic nêu rằng document-level security không làm thay đổi các thống kê index toàn cục dùng cho relevance; tài liệu ngoài phạm vi vẫn không được trả về nhưng score có thể dựa trên thống kê rộng hơn. Xem [Elastic — Controlling access at the document and field level](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/controlling-access-at-document-field-level).
+Elastic notes that document-level security does not alter the global index statistics used for relevance; out-of-scope documents are withheld from results, yet scores can still depend on broader statistics. See [Elastic — Controlling access at the document and field level](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/controlling-access-at-document-field-level).
 
-Vì vậy, không hứa rằng thêm hoặc sửa dữ liệu ngoài phạm vi chắc chắn không làm thay đổi score/thứ tự chỉ vì đã có filter tenant hoặc DLS. Nếu sản phẩm yêu cầu mức cô lập đó, cần đánh giá cách tách corpus, feature và kiến trúc index, cùng kiểm thử riêng.
+Thus, never promise that adding or editing out-of-scope data cannot change scores or ordering simply because a tenant filter or DLS is present. If the product requires that level of isolation, evaluate separating corpora, features, and index architecture, along with dedicated testing.
 
-Ẩn score số học có thể giảm một dạng quan sát nhưng không tự loại bỏ mọi suy luận qua thứ tự. Ngược lại, một thay đổi nhỏ về score không đủ để kết luận có rò rỉ nội dung cụ thể; cần một mô hình đe dọa và thí nghiệm có kiểm soát.
+Hiding numeric scores reduces one observation vector but does not inherently eliminate all order-based inference. Conversely, a slight score shift does not automatically prove specific content leakage; a threat model and controlled experiments are required.
 
-## 10. Cache, phân trang và cấu hình ranking
+## 10. Caching, pagination, and ranking configuration
 
-### 10.1. Cache phải giữ đúng phạm vi và policy
+### 10.1. Caches must preserve scope and policy
 
-Cache theo mỗi text query có thể trả kết quả tenant A cho tenant B hoặc phục vụ thứ tự theo một policy không còn hiệu lực. Key và cơ chế vô hiệu hóa cần phản ánh những yếu tố làm đổi tập/kết quả: tenant, actor hoặc phạm vi quyền, query chuẩn hóa, filter, sort, policy/model version và dữ liệu tín hiệu liên quan theo thiết kế.
+Caching solely by text query can serve tenant A's results to tenant B or serve ordering from a retired policy. Keys and invalidation must reflect every factor that alters the result set or ordering: tenant, actor or permission scope, normalized query, filters, sort, policy/model version, and relevant signal data by design.
 
-Đừng để một tham số client `rankingVersion=experimental` tùy ý chọn policy chỉ dành cho thử nghiệm nội bộ. Nếu có thử nghiệm A/B, server quyết định phạm vi tham gia theo cơ chế được quản lý và vẫn giữ các invariant an ninh.
+Never let a client parameter like `rankingVersion=experimental` arbitrarily select an internal test policy. For A/B experiments, the server assigns participation via managed mechanisms while preserving all security invariants.
 
-### 10.2. Score thay đổi có thể làm các trang trùng hoặc thiếu
+### 10.2. Changing scores can cause duplicate or missing items across pages
 
-Popularity hoặc model thay đổi giữa hai trang có thể đổi thứ tự. Cursor chứa `_score` và ID không tự đóng băng toàn bộ ranking qua nhiều request.
+Popularity or model updates between two pages can alter ordering. A cursor holding `_score` and ID does not freeze the entire ranking across multiple requests.
 
-Chọn hợp đồng rõ: danh sách live chấp nhận những biến động nào, hay một lần duyệt giữ snapshot ứng viên, feature/policy hoặc thứ tự đã tính. Nếu token gắn với một phiên ranking cụ thể, không bỏ binding đó khi hết hạn rồi âm thầm nối trang mới vào trang cũ.
+Define a clear contract: which fluctuations a live list tolerates, or whether a traversal retains a snapshot of candidates, features/policy, or computed order. If a token is bound to a specific ranking session, never silently drop that binding upon expiration and splice a new ordering onto old pages.
 
-Một tie-breaker giúp thứ tự xác định khi bằng điểm, nhưng không giải quyết việc điểm thay đổi. Đặc biệt, không dùng việc đi hết các trang top kết quả làm bằng chứng đã kiểm tra mọi đối tượng nghiệp vụ cần xét.
+A tie-breaker guarantees deterministic ordering on equal scores, but does not solve shifting scores. In particular, never use paging through top search results as proof that all required business objects were inspected.
 
-### 10.3. Thay đổi cấu hình là một đường ghi nhạy cảm
+### 10.3. Configuration changes are a sensitive write path
 
-Quản lý quyền cập nhật trọng số, feature, synonym hoặc danh sách ưu tiên. Ghi nhận người thay đổi, lý do và version; chuẩn bị cách quay lại cấu hình trước khi một thay đổi gây tác động ngoài dự kiến.
+Control permissions for updating weights, features, synonyms, or priority lists. Log who made changes, why, and the version; prepare rollback paths if a change causes unintended effects.
 
-Không cố giữ bí mật toàn bộ thuật toán làm biện pháp bảo vệ chính. Các giới hạn quyền ghi feature, tập ứng viên và ngân sách ảnh hưởng vẫn phải đúng khi người dùng hiểu hệ thống vận hành như thế nào.
+Do not rely on keeping the entire algorithm secret as your primary defense. Feature write controls, candidate eligibility bounds, and influence budgets must hold even when users know how the system works.
 
-## 11. Kiểm thử tấn công logic vào ranking
+## 11. Testing logic attacks against ranking
 
-### 11.1. Tạo oracle trước khi so thứ hạng
+### 11.1. Establish an oracle before comparing ranks
 
-Chuẩn bị fixture có:
+Prepare fixtures containing:
 
-- Hai tenant và nhiều actor có phạm vi đọc khác nhau.
-- Mặt hàng hợp lệ, mặt hàng chưa duyệt và mặt hàng không được actor đọc.
-- Nội dung khớp thật, nội dung nhồi từ khóa và nội dung giả mạo nhãn xác minh.
-- Feature có nguồn kiểm chứng, sự kiện trùng và sự kiện không đủ điều kiện.
-- Nếu dùng lớp ưu tiên, các item ở nhiều lớp với soft score khác nhau.
+- Two tenants and multiple actors with distinct read scopes.
+- Valid items, unapproved items, and items unreadable by the actor.
+- Genuinely matching content, keyword-stuffed content, and spoofed verification labels.
+- Features from verified sources, duplicate events, and ineligible events.
+- If priority tiers are used, items across multiple tiers with varying soft scores.
 
-Mỗi ca âm cần positive control: cùng cách xác thực, body hợp lệ và pipeline thật nhưng dữ liệu đủ điều kiện thì search hoặc đóng góp tín hiệu hoạt động theo hợp đồng. Một response rỗng cho mọi query không chứng minh hệ thống an toàn và hữu dụng.
+Every negative case needs a positive control: identical authentication, valid body, and real pipeline where eligible data searches or contributes signals per contract. Returning empty responses for every query proves neither safety nor utility.
 
-Không chỉ so giá trị `_score` chính xác vì score có thể phụ thuộc corpus, analyzer hoặc phiên bản engine. Ưu tiên assertion về tập được phép, quan hệ thứ tự bắt buộc, miền ảnh hưởng và trạng thái feature đã commit.
+Do not assert exact `_score` values alone, as scores can vary with corpus, analyzer, or engine version. Prefer assertions over the permitted set, mandatory ordering relations, bounded influence ranges, and committed feature states.
 
-### 11.2. Ma trận kiểm thử
+### 11.2. Test matrix
 
-| Tình huống | Cách thử | Oracle |
+| Scenario | Test method | Oracle |
 | --- | --- | --- |
-| Boost đối tượng bị cấm | Làm nội dung tài liệu tenant khác khớp mạnh | Không được trả tài liệu trái quyền |
-| Điều khiển DSL | Gửi field `script_score`, `boost`, tên field nội bộ ngoài hợp đồng | Bị từ chối hoặc không có hiệu lực theo API; cấu trúc policy không đổi |
-| Nhồi từ khóa | Tăng lặp từ ở field được phép sửa | Không đổi cờ xác minh/lớp ưu tiên; ảnh hưởng theo giới hạn đã định nghĩa |
-| Mạo danh xác minh | Gửi text “VERIFIED” hoặc property tương ứng qua API nội dung | Không cập nhật trạng thái xác minh có thẩm quyền |
-| Replay click | Cùng event nhiều lần, kể cả đồng thời | Chỉ một đóng góp hợp lệ |
-| Nhiều event vượt ngân sách | Tạo nhiều lượt trong cùng phạm vi giới hạn | Accepted feature không vượt policy đóng góp |
-| Consumer nhận lại | Giao lại cùng message | Feature không bị cộng/trừ lặp |
-| Dữ liệu lỗi | Feature âm, quá giới hạn hoặc không hữu hạn | Xử lý lỗi/fallback đúng hợp đồng, không làm rộng quyền |
-| Vượt lớp ưu tiên | Item lớp thấp có soft score tối đa | Không đứng trên lớp cao nếu policy có ranh giới đó |
-| Index quyền bị trễ | Thu hồi ACL ở nguồn trước khi index cập nhật | Đáp ứng cam kết thu hồi đã chọn; không coi index cũ là quyền vĩnh viễn |
-| Cache hit khác actor | Actor A làm nóng cache rồi B tìm cùng text | Không nhận tập dữ liệu hay feature giải thích của A |
-| Field bí mật | Thay field không được tham gia tìm kiếm | Không ảnh hưởng theo hợp đồng field/kiến trúc đã công bố |
-| Trang sau khi điểm đổi | Cập nhật popularity giữa hai request | Hành vi đúng chế độ live/snapshot, không hứa vượt khả năng |
+| Boost forbidden object | Make another tenant's document strongly match | Unauthorized document never returned |
+| Manipulate DSL | Send `script_score`, `boost`, or uncontracted internal field names | Rejected or ignored per API; policy structure unchanged |
+| Keyword stuffing | Repeat terms in editable fields | Does not alter verification flag or priority tier; impact stays within defined cap |
+| Spoof verification | Send text "VERIFIED" or corresponding property via content API | Does not update authoritative verification status |
+| Click replay | Same event multiple times, including concurrently | At most one valid contribution |
+| Burst beyond budget | Generate many events inside one limit window | Accepted feature never exceeds contribution policy |
+| Consumer redelivery | Redeliver the same message | Feature is not double-added or double-subtracted |
+| Malformed data | Negative, out-of-bounds, or non-finite feature | Error/fallback obeys contract without broadening access |
+| Bypass priority tier | Lower-tier item given maximum soft score | Never ranks above higher tier when policy enforces that boundary |
+| Lagging index ACL | Revoke ACL at source before index updates | Satisfies chosen revocation SLA; stale index is not perpetual authority |
+| Cross-actor cache hit | Actor A warms cache, then B searches same text | B receives neither A's dataset nor feature explanations |
+| Secret field | Modify a non-searchable field | Zero impact per published field/architecture contract |
+| Next page after score shifts | Update popularity between two requests | Behavior matches live/snapshot mode without overpromising |
 
-Với case nhồi từ khóa, không đặt oracle “thứ hạng tuyệt đối không được thay đổi” nếu nội dung đó vốn là tín hiệu relevance hợp lệ. Hãy kiểm tra ranh giới: tài liệu bị cấm vẫn bị cấm, field có thẩm quyền không đổi và một tín hiệu không được vượt ảnh hưởng đã cho phép.
+For keyword stuffing, avoid asserting "absolute rank must never change" if that content is a legitimate relevance signal. Assert the boundaries instead: forbidden documents remain excluded, authoritative fields remain unchanged, and a single signal never exceeds its permitted influence.
 
-### 11.3. Kiểm tra cả tác động sau commit
+### 11.3. Verify post-commit effects as well
 
-Với replay hoặc sự kiện bất đồng bộ, đọc lại ledger, receipt, accepted contribution và feature bằng nguồn quan sát độc lập. Chỉ đếm HTTP `200` hoặc số lời gọi mock không chứng minh counter thực tế đúng.
+For replays or asynchronous events, read back the ledger, receipts, accepted contributions, and features via an independent observation path. Counting HTTP `200` responses or mock invocations does not prove real counters are accurate.
 
-Giữ cố định đồng hồ, policy version và fixture khi test cửa sổ thời gian. Dùng barrier/latch để điều phối request cạnh tranh; không dựa vào một khoảng sleep rồi suy ra đã có race. Khi cần, xử lý hết outbox liên quan bằng consumer kiểm soát được trước khi đối chiếu kết quả.
+Fix clocks, policy versions, and fixtures when testing time windows. Use barriers or latches to coordinate concurrent requests rather than relying on sleeps to induce races. When needed, drain relevant outboxes with a controlled consumer before asserting results.
 
-Khung assertion cho policy có lớp ưu tiên:
+Assertion template for a tiered priority policy:
 
 ```java
 assertThat(rank(lowPriority, maximumAllowedSignals, policy).softScore())
@@ -403,53 +403,53 @@ List<RankKey> ordered = Stream.of(
 assertThat(ordered.get(0).id()).isEqualTo(highPriority.id());
 ```
 
-Đây chỉ là một test của hàm xếp hạng. Nó cần được bổ sung bằng test query, quyền ghi feature và pipeline tương tác; không thay thế các tầng đó.
+This tests only the ranking function. It must be complemented by tests covering queries, feature write permissions, and the interaction pipeline; it does not replace those layers.
 
-## 12. Phát hiện, điều tra và xử lý ảnh hưởng
+## 12. Detecting, investigating, and remediating impact
 
-Những quan sát hữu ích có thể gồm tốc độ tăng feature, tỷ lệ impression/click so với kết quả nghiệp vụ đủ điều kiện, số event bị khử trùng, thay đổi vị trí sau các đợt sửa nội dung và mức tập trung đóng góp của nhóm actor liên quan.
+Useful telemetry includes feature growth rates, impression/click ratios relative to eligible business outcomes, deduplicated event counts, rank jumps following content edits, and contribution concentration across related actor groups.
 
-Đối với một biến động cần điều tra, ghi lại request/correlation ID, query fingerprint phù hợp chính sách dữ liệu, ranking policy version, feature version và lý do áp dụng các giới hạn. Không ghi toàn bộ truy vấn nhạy cảm, token hoặc nội dung tài liệu trái quyền chỉ để tái dựng một bảng xếp hạng.
+For suspicious shifts needing investigation, record request/correlation IDs, a data-policy-compliant query fingerprint, ranking policy version, feature version, and reasons why limits triggered. Never log sensitive raw queries, tokens, or unauthorized document contents merely to reconstruct a leaderboard.
 
-Khi phát hiện tín hiệu bị làm giả, có thể ngừng dùng feature bị ảnh hưởng, tính lại từ ledger đã xác minh hoặc quay lại policy trước theo quy trình được quản lý. Không sửa tay score của từng tài liệu mà bỏ qua nguồn sinh sai, vì worker tiếp theo có thể tính sai trở lại.
+When forged signals are detected, disable affected features, recompute from verified ledgers, or roll back to an earlier policy under managed procedures. Do not hand-patch individual document scores while ignoring the faulty source, because the next worker run may overwrite them back.
 
-Nếu truy vấn ranking đắt, đặt giới hạn độ dài text, số filter, fuzziness/regex/script được hỗ trợ, số ứng viên rerank và chi phí theo actor/tenant. Khống chế chi phí không được làm phát sinh fallback sang truy vấn không còn predicate quyền.
+If ranking queries grow expensive, cap text length, filter counts, supported fuzziness/regex/scripts, rerank candidate counts, and cost per actor/tenant. Cost controls must never trigger fallbacks to queries lacking authorization predicates.
 
-Một báo cáo lỗi tốt mô tả ranh giới bị phá, chẳng hạn:
+A good bug report describes the broken boundary, for example:
 
 ```text
 Case: REPLAYED-CLICK-PROMOTES-ITEM
-Policy: ranking-v12, mỗi impression đủ điều kiện đóng góp một lần
-Fixture: item I-7, actor A, impression E-9 còn hợp lệ
-Action: gửi lại cùng E-9 đồng thời từ hai request
-Observed: ledger một event nhưng accepted counter tăng hai lần
-Impact: feature popularity không nhất quán với bằng chứng hợp lệ
-Expected: một đóng góp, một cập nhật feature có thể đối soát
+Policy: ranking-v12, one contribution per eligible impression
+Fixture: item I-7, actor A, valid impression E-9
+Action: replay identical E-9 concurrently from two requests
+Observed: ledger records one event, but accepted counter increments twice
+Impact: popularity feature inconsistent with valid evidence
+Expected: one contribution, one reconcilable feature update
 ```
 
-Kết luận dựa vào feature và ledger đã commit, không chỉ việc I-7 tạm thời đứng đầu một query.
+Conclusions rely on committed features and ledgers, not solely on I-7 temporarily appearing first in a single query.
 
-## 13. Bài tập thực hành
+## 13. Practical exercise
 
-Một hệ thống có các quy tắc hiện tại:
+A system currently has the following rules:
 
 ```text
-- Search API chuyển nguyên JSON của client xuống engine.
-- Tenant được đặt trong should với boost rất cao.
-- Nhà cung cấp cập nhật được title, tags, verified và popularity.
-- Mỗi POST /click tăng popularity thêm một đơn vị.
-- Tất cả kết quả dùng score = textScore + popularity.
-- Nút Đặt mua lấy giá và trạng thái từ DTO kết quả tìm kiếm.
+- Search API forwards raw client JSON directly to the engine.
+- Tenant is placed inside should with a very high boost.
+- Suppliers can update title, tags, verified, and popularity.
+- Every POST /click increments popularity by one.
+- All results use score = textScore + popularity.
+- The Order button pulls price and state from the search result DTO.
 ```
 
-Hãy thiết kế lại theo các bước:
+Redesign it following these steps:
 
-1. Xác định tập ứng viên bắt buộc và nguồn tin cậy của từng điều kiện.
-2. Thu hẹp hợp đồng request tìm kiếm, quyền sửa nội dung và quyền sửa feature.
-3. Chọn cách giới hạn ảnh hưởng của popularity và bảo vệ nhãn xác minh.
-4. Thiết kế định danh sự kiện, khử trùng đồng thời và ngân sách đóng góp có thể đối soát.
-5. Chọn oracle cho việc nhồi từ khóa, replay và cache khác tenant.
-6. Thiết kế lại lệnh đặt mua để kiểm tra dữ liệu có thẩm quyền, giá, trạng thái và quyền hiện hành.
-7. Nếu có rerank hoặc phân trang nhiều bước, xác định tập nào và policy version nào được dùng ở mỗi bước.
+1. Define the mandatory candidate set and the authoritative source for each condition.
+2. Narrow the search request contract, content-editing permissions, and feature-editing permissions.
+3. Choose how to bound popularity's influence and protect verification labels.
+4. Design event identity, concurrent deduplication, and reconcilable contribution budgets.
+5. Define oracles for keyword stuffing, replays, and cross-tenant caches.
+6. Redesign the order command to verify authoritative data, price, state, and current permissions.
+7. If multi-stage reranking or pagination is used, specify which set and policy version apply at each stage.
 
-Chống thao túng ranking hiệu quả khi hệ thống biết rõ ai có thể thay đổi từng tín hiệu, giới hạn được ảnh hưởng của tín hiệu đó và giữ cho điểm xếp hạng luôn nằm trong các ranh giới quyền cùng quy tắc nghiệp vụ đã xác định.
+Anti-ranking-manipulation works when the system knows who can alter each signal, caps that signal's influence, and keeps ranking strictly within established authorization and business-rule boundaries.

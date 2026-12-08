@@ -1,34 +1,34 @@
-# So sánh Elasticsearch với cơ sở dữ liệu quan hệ và công cụ tìm kiếm khác
+# Comparing Elasticsearch with Relational Databases and Other Search Engines
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, Elasticsearch được nghiên cứu như một hệ thống **lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document**. Để lựa chọn kiến trúc đúng, trước tiên cần phân biệt vai trò của Elasticsearch với cơ sở dữ liệu quan hệ (RDBMS) và những hệ thống tìm kiếm khác.
+In the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, Elasticsearch is studied as a system for **indexing, full-text search, and document analytics**. To make sound architectural choices, you first need to distinguish Elasticsearch's role from relational databases (RDBMS) and other search engines.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích sự khác nhau giữa **lưu trữ giao dịch** và **lập chỉ mục phục vụ tìm kiếm**.
-- So sánh cấu trúc dữ liệu, truy vấn, độ nhất quán, khả năng mở rộng và vận hành của Elasticsearch với PostgreSQL/MySQL.
-- Phân biệt Elasticsearch với OpenSearch, Apache Solr, PostgreSQL Full Text Search, Meilisearch, Typesense, Algolia và các hệ thống tìm kiếm vector.
-- Chọn giải pháp theo yêu cầu thực tế và thiết kế luồng đồng bộ dữ liệu từ ứng dụng Java/Spring Boot đến Elasticsearch.
+- Explain the difference between **transactional storage** and **indexing for search**.
+- Compare data structures, querying, consistency, scalability, and operations of Elasticsearch versus PostgreSQL/MySQL.
+- Distinguish Elasticsearch from OpenSearch, Apache Solr, PostgreSQL Full Text Search, Meilisearch, Typesense, Algolia, and vector search systems.
+- Select a solution based on practical requirements and design a data sync flow from a Java/Spring Boot application to Elasticsearch.
 
-> **Nguyên tắc chọn công cụ:** Hãy bắt đầu từ loại truy vấn, ràng buộc nhất quán, quy mô, độ phức tạp vận hành và năng lực đội ngũ. Không có hệ thống nào mặc nhiên nhanh hơn hoặc tốt hơn trong mọi tình huống.
+> **Tool selection principle:** Start from query patterns, consistency constraints, scale, operational complexity, and team capability. No system is inherently faster or better in every scenario.
 
-## 1. Vì sao Elasticsearch và RDBMS thường cùng xuất hiện?
+## 1. Why Do Elasticsearch and an RDBMS Often Appear Together?
 
-Xét một ứng dụng thương mại điện tử có bảng sản phẩm, thương hiệu, danh mục, kho hàng và đơn hàng. Người dùng thực hiện hai loại thao tác rất khác nhau:
+Consider an e-commerce application with tables for products, brands, categories, inventory, and orders. Users perform two very different kinds of operations:
 
-1. **Giao dịch:** Đặt mua hai sản phẩm, trừ tồn kho, ghi thanh toán và tạo đơn hàng. Các thay đổi liên quan cần thỏa mãn ràng buộc dữ liệu và có thể rollback khi thất bại.
-2. **Khám phá:** Tìm “tai nghe bluetooth chống ồn”, chấp nhận biến thể cách viết, ưu tiên kết quả phù hợp, lọc mức giá, lọc thương hiệu, hiển thị số lượng sản phẩm theo từng nhóm.
+1. **Transactional:** Order two products, deduct stock, record payment, and create an order. Related changes must satisfy data constraints and roll back on failure.
+2. **Exploratory:** Search “tai nghe bluetooth chống ồn”, tolerate spelling variations, rank relevant matches first, filter by price range and brand, and display counts per group.
 
-PostgreSQL hoặc MySQL (với bộ máy lưu trữ giao dịch như InnoDB) phù hợp để quản lý đơn hàng, tồn kho và các ràng buộc ACID. Elasticsearch đặc biệt hữu ích khi ứng dụng cần kết hợp **full-text search + relevance ranking + bộ lọc + aggregation** trên lượng document lớn.
+PostgreSQL or MySQL (with a transactional storage engine such as InnoDB) fits managing orders, inventory, and ACID constraints. Elasticsearch is particularly valuable when an application needs to combine **full-text search + relevance ranking + filters + aggregations** across large document sets.
 
-Điều này không có nghĩa cơ sở dữ liệu quan hệ không thể tìm kiếm văn bản: PostgreSQL có `tsvector`, `tsquery`, chỉ mục GIN, `pg_trgm` và cả phần mở rộng vector. Quyết định đưa thêm Elasticsearch cần dựa trên nhu cầu đo được, thay vì chỉ vì có ô tìm kiếm trong giao diện.
+This does not mean relational databases cannot search text: PostgreSQL offers `tsvector`, `tsquery`, GIN indexes, `pg_trgm`, and vector extensions. The decision to introduce Elasticsearch should be driven by measurable needs rather than merely having a search box in the UI.
 
-### Dữ liệu quan hệ và document phục vụ tìm kiếm
+### Relational Data vs. Search-Serving Documents
 
-Trong RDBMS, một sản phẩm có thể liên kết đến `products`, `brands`, `categories` và `inventories`. Khi tìm kiếm, hệ thống cần nối hoặc tra cứu các bảng đó.
+In an RDBMS, a product may link across `products`, `brands`, `categories`, and `inventories`. When searching, the system has to join or look up those tables.
 
-Trong Elasticsearch, một document có thể chứa các trường đã được gom sẵn để phục vụ màn hình tìm kiếm:
+In Elasticsearch, a single document can hold pre-assembled fields tailored to the search screen:
 
 ```json
 {
@@ -44,86 +44,86 @@ Trong Elasticsearch, một document có thể chứa các trường đã đượ
 }
 ```
 
-Document này là một **hình chiếu dữ liệu (read model)** được tối ưu cho tìm kiếm. Dữ liệu gốc vẫn có thể nằm trong RDBMS. Khi tên thương hiệu, giá hoặc tồn kho thay đổi, hệ thống phải cập nhật document tương ứng; đây là chi phí của việc phi chuẩn hóa.
+This document is a **data projection (read model)** optimized for search. Source data can still live in the RDBMS. When a brand name, price, or stock changes, the system must update the corresponding document; that is the cost of denormalization.
 
-## 2. Khác biệt cốt lõi trong cách lưu và truy vấn
+## 2. Core Differences in Storage and Querying
 
-### 2.1. Chỉ mục đảo và tìm kiếm theo độ liên quan
+### 2.1. Inverted Index and Relevance-Based Search
 
-B-tree index trong RDBMS thường rất phù hợp với phép so sánh chính xác, khoảng giá trị và sắp xếp theo khóa. Elasticsearch xây dựng trên **Apache Lucene**, trong đó *inverted index* ánh xạ các term đã phân tích đến những document chứa term đó.
+B-tree indexes in an RDBMS are typically well suited for exact comparisons, value ranges, and sorting by keys. Elasticsearch is built on **Apache Lucene**, where an *inverted index* maps analyzed terms to the documents containing them.
 
-Ví dụ giản lược:
+Simplified example:
 
-| Term sau phân tích | Document phù hợp |
+| Analyzed Term | Matching Documents |
 |---|---|
 | `tai` | P001, P003 |
 | `nghe` | P001, P003 |
 | `bluetooth` | P001, P002 |
 | `chong`, `on` | P001 |
 
-Khi người dùng tìm “tai nghe bluetooth”, Elasticsearch có thể tìm các document liên quan rồi xếp hạng kết quả bằng **BM25** (mặc định trong nhiều trường hợp tìm kiếm văn bản), dựa trên các tín hiệu như tần suất term, độ dài field và mức độ phổ biến của term trong tập document. Điểm `_score` dùng để **xếp hạng cho một truy vấn**, không phải xác suất sản phẩm đúng hay thước đo tuyệt đối để so sánh giữa các truy vấn khác nhau.
+When a user searches “tai nghe bluetooth”, Elasticsearch locates relevant documents and ranks them using **BM25** (the default in many text search cases), based on signals such as term frequency, field length, and term rarity across the document set. `_score` is used to **rank results for a single query**, not as a probability that a product is right or an absolute metric comparable across different queries.
 
-Một truy vấn Elasticsearch thường có hai phần:
+An Elasticsearch query commonly has two parts:
 
-- **Query theo độ liên quan** như `match` hoặc `multi_match`: phân tích văn bản và tính điểm phù hợp.
-- **Filter chính xác** như `term` và `range`: giới hạn danh sách document mà thông thường không tính thêm điểm liên quan.
+- **Relevance queries** such as `match` or `multi_match`: analyze text and calculate fitness scores.
+- **Exact filters** such as `term` and `range`: narrow the document list without normally adding to relevance scores.
 
-### 2.2. Mapping, analyzer và kiểu dữ liệu
+### 2.2. Mapping, Analyzers, and Data Types
 
-Elasticsearch lưu document dưới dạng JSON, nhưng vẫn cần **mapping** để chỉ rõ cách mỗi field được lập chỉ mục:
+Elasticsearch stores documents as JSON, yet still needs a **mapping** to specify how each field is indexed:
 
-| Kiểu field | Công dụng điển hình | Lưu ý |
+| Field Type | Typical Use | Notes |
 |---|---|---|
-| `text` | Tên, mô tả, nội dung tài liệu | Được analyzer tách thành term; phù hợp `match`, `multi_match` |
-| `keyword` | Mã định danh, trạng thái, thương hiệu | Giữ giá trị để lọc chính xác, nhóm và sắp xếp |
-| `long`, `double`, `scaled_float` | Số lượng, giá, điểm đo | Chọn kiểu phù hợp độ chính xác; giá nguyên đồng có thể lưu `long` |
-| `date` | Thời điểm cập nhật, xuất bản | Hỗ trợ lọc theo khoảng thời gian |
-| `nested` | Mảng object cần giữ quan hệ giữa các field trong từng phần tử | Đúng ngữ nghĩa nhưng tốn tài nguyên hơn mảng object thường |
-| `dense_vector` | Embedding cho tìm kiếm ngữ nghĩa | Cần đánh giá chiều vector, mô hình embedding, bộ nhớ và chất lượng truy hồi |
+| `text` | Names, descriptions, article content | Tokenized by an analyzer; fits `match`, `multi_match` |
+| `keyword` | Identifiers, statuses, brands | Keeps values for exact filtering, grouping, and sorting |
+| `long`, `double`, `scaled_float` | Quantities, prices, measurements | Choose type for required precision; integer VND prices can use `long` |
+| `date` | Update or publish timestamps | Supports time-range filtering |
+| `nested` | Object arrays needing correlation preserved across fields within each element | Semantically accurate but costlier than regular object arrays |
+| `dense_vector` | Embeddings for semantic search | Requires evaluating vector dimensions, embedding model, memory, and retrieval quality |
 
-Ví dụ: `name` là `text` để tìm kiếm nội dung nhưng `name.raw` có thể là `keyword` để sắp xếp chính xác. Phân tích văn bản ở **thời điểm lập chỉ mục** và **thời điểm truy vấn** phải tương thích; thay analyzer trên dữ liệu đã lập chỉ mục thường đòi hỏi tạo index mới và reindex.
+For example, `name` can be `text` for content search while `name.raw` is `keyword` for exact sorting. Text analysis at **index time** and **query time** must be compatible; changing an analyzer on already-indexed data usually requires creating a new index and reindexing.
 
-Với tiếng Việt, `lowercase` và `asciifolding` giúp chuẩn hóa chữ hoa và dấu trong các trường hợp đơn giản, nhưng **không tự giải quyết đầy đủ bài toán tách từ tiếng Việt**, từ đồng nghĩa, lỗi gõ và ngữ cảnh ngữ nghĩa. Cần kiểm thử bằng tập truy vấn tiếng Việt thực tế và cân nhắc analyzer/tokenizer chuyên dụng khi cần.
+For Vietnamese, `lowercase` and `asciifolding` normalize letter case and diacritics in simple cases, yet **do not fully solve Vietnamese word segmentation**, synonyms, typos, or semantic context. Test with a realistic Vietnamese query set and consider specialized analyzers/tokenizers when needed.
 
-### 2.3. Tính nhất quán và giao dịch
+### 2.3. Consistency and Transactions
 
-RDBMS giao dịch hỗ trợ các yêu cầu như:
+A transactional RDBMS supports requirements such as:
 
-- Trừ tồn kho và tạo đơn hàng trong một transaction.
-- Khóa, ràng buộc khóa ngoại, tính duy nhất và rollback.
-- Truy vấn dữ liệu cần phản ánh đúng trạng thái giao dịch đã cam kết, tùy mức isolation.
+- Deducting inventory and creating an order in one transaction.
+- Locks, foreign-key constraints, uniqueness, and rollback.
+- Queries reflecting committed transactional state depending on isolation level.
 
-Elasticsearch hỗ trợ cập nhật document, điều khiển phiên bản và xử lý cạnh tranh, nhưng **không cung cấp transaction ACID đa document và khóa ngoại như RDBMS**. Một document có thể được thay thế/cập nhật nguyên tử, còn nhiều document liên quan không tạo thành một transaction quan hệ chung.
+Elasticsearch supports document updates, versioning, and concurrency control, but **does not provide multi-document ACID transactions and foreign keys like an RDBMS**. A single document can be replaced/updated atomically, whereas multiple related documents do not form a shared relational transaction.
 
-Elasticsearch cũng có tính chất **near real-time** cho tìm kiếm: thao tác ghi có thể đã thành công nhưng document mới chỉ xuất hiện trong kết quả `_search` sau một lần `refresh`. API `GET` theo ID và hành vi `_search` có ngữ nghĩa hiển thị khác nhau. Tùy nhu cầu, có thể dùng cơ chế `refresh=wait_for`, nhưng không nên ép refresh liên tục trên từng lần ghi vì chi phí hiệu năng.
+Elasticsearch also has **near real-time** search semantics: a write may have succeeded, yet the new document only appears in `_search` results after a `refresh`. The `GET` by ID API and `_search` behave differently regarding visibility. Depending on needs, `refresh=wait_for` can be used, though continuous forced refreshes on every write carry performance costs.
 
-**Hệ quả thực tế:** Kiểm tra tồn kho tại thời điểm chốt đơn hoặc thực hiện chuyển tiền phải dựa vào nguồn dữ liệu giao dịch có cơ chế bảo vệ tính đúng đắn, không chỉ dựa vào một kết quả tìm kiếm Elasticsearch có thể trễ.
+**Practical implication:** Checking inventory at checkout or transferring funds must rely on the transactional data source with correctness guards, not solely on an Elasticsearch search result that may lag.
 
-## 3. Bảng so sánh Elasticsearch với RDBMS
+## 3. Comparison Table: Elasticsearch vs. RDBMS
 
-| Tiêu chí | PostgreSQL / MySQL | Elasticsearch |
+| Criterion | PostgreSQL / MySQL | Elasticsearch |
 |---|---|---|
-| Vai trò thường gặp | Lưu trữ giao dịch, dữ liệu nghiệp vụ có ràng buộc | Lập chỉ mục và truy hồi document, tìm kiếm và phân tích |
-| Mô hình dữ liệu | Bảng, hàng, quan hệ; chuẩn hóa | JSON document; thường phi chuẩn hóa theo nhu cầu đọc |
-| Truy vấn chủ đạo | SQL: `SELECT`, `JOIN`, `GROUP BY`, transaction | Query DSL, full-text queries, filter, sorting, aggregation |
-| Khóa ngoại và quan hệ | Hỗ trợ rõ ràng trong hệ quản trị phù hợp | Có `nested`, `join`/parent-child trong phạm vi đặc thù; không thay cho JOIN tổng quát |
-| Giao dịch nhiều bản ghi | Mạnh với RDBMS giao dịch | Không có transaction ACID đa document tương đương |
-| Toàn văn và xếp hạng | Có thể làm tốt với Full Text Search và extension phù hợp | Là năng lực trung tâm; analyzer, BM25, highlighting, synonyms, rescoring |
-| Phân tích/aggregation | SQL aggregation linh hoạt, đặc biệt khi có JOIN | Aggregation trực tiếp trên tập document tìm kiếm, phù hợp facet và analytics truy vấn |
-| Độ tươi dữ liệu tìm kiếm | Theo transaction/isolation của hệ DB | Near real-time, phụ thuộc refresh và luồng đồng bộ |
-| Mở rộng | Có replication, partitioning, sharding tùy sản phẩm và kiến trúc | Shard và replica là cơ chế nền tảng của cụm phân tán |
-| Vector search | Có extension/sản phẩm hỗ trợ, chẳng hạn `pgvector` | Hỗ trợ vector indexing, kNN và kết hợp tìm kiếm văn bản |
-| Độ phức tạp vận hành | Tối ưu transaction, index, vacuum/backup, HA | Quản lý shard, replica, heap, disk, mapping, reindex, snapshot và độ trễ indexing |
+| Typical role | Transactional storage, business data with constraints | Document indexing and retrieval, search, and analytics |
+| Data model | Tables, rows, relations; normalized | JSON documents; typically denormalized for read needs |
+| Primary queries | SQL: `SELECT`, `JOIN`, `GROUP BY`, transactions | Query DSL, full-text queries, filters, sorting, aggregations |
+| Foreign keys and relations | Explicitly enforced in suitable DBMSs | Offers `nested` and `join`/parent-child for narrow scopes; not a general JOIN replacement |
+| Multi-record transactions | Strong in transactional RDBMSs | No equivalent multi-document ACID transactions |
+| Full-text and ranking | Capable with Full Text Search and suitable extensions | Core capability: analyzers, BM25, highlighting, synonyms, rescoring |
+| Analytics/aggregations | Flexible SQL aggregations, especially with JOINs | Aggregations directly over search hit sets, suited for facets and query analytics |
+| Search data freshness | Follows DB transaction/isolation semantics | Near real-time, dependent on refresh and sync pipeline |
+| Scaling | Replication, partitioning, sharding depending on engine and architecture | Shards and replicas are foundational distributed cluster mechanics |
+| Vector search | Supported via extensions/products such as `pgvector` | Supports vector indexing, kNN, and hybrid text search |
+| Operational complexity | Tuning transactions, indexes, vacuum/backup, HA | Managing shards, replicas, heap, disk, mappings, reindexing, snapshots, and indexing lag |
 
-Các giá trị trong bảng là **định hướng kiến trúc**, không phải phép so sánh tốc độ tuyệt đối. Một truy vấn `SELECT ... WHERE id = ?` có thể phù hợp và nhanh hơn nhiều nếu chạy ngay trên RDBMS. Ngược lại, tìm hàng triệu document theo nhiều từ khóa, chấm điểm liên quan và tính các facet động có thể phù hợp hơn với Elasticsearch. Mọi quyết định hiệu năng cần dựa vào benchmark cùng dữ liệu, phần cứng và truy vấn thực tế.
+Values in this table provide **architectural guidance**, not an absolute speed comparison. A query like `SELECT ... WHERE id = ?` is typically cleaner and much faster directly on an RDBMS. Conversely, searching millions of documents across multiple keywords, scoring relevance, and computing dynamic facets often fits Elasticsearch better. All performance decisions should be grounded in benchmarks using realistic data, hardware, and queries.
 
-## 4. Thực hành: cùng một yêu cầu trên SQL và Elasticsearch
+## 4. Practice: The Same Requirement in SQL and Elasticsearch
 
-**Yêu cầu:** Tìm sản phẩm thuộc danh mục `audio`, còn hàng, giá không quá 2 triệu đồng, có nội dung liên quan đến “tai nghe không dây”; ưu tiên sản phẩm khớp từ khóa và trả về thống kê số lượng theo thương hiệu.
+**Requirement:** Find products in the `audio` category, in stock, priced at most 2 million VND, related to “tai nghe không dây”; prioritize keyword matches and return counts by brand.
 
-### 4.1. Cách tiếp cận SQL ban đầu
+### 4.1. Initial SQL Approach
 
-Ví dụ với PostgreSQL:
+Example with PostgreSQL:
 
 ```sql
 SELECT p.id, p.name, p.price, p.brand_id
@@ -139,11 +139,11 @@ ORDER BY p.price ASC
 LIMIT 20;
 ```
 
-Đây là lọc chuỗi tương đối đơn giản; `ILIKE` không mặc nhiên đem lại xếp hạng theo độ liên quan, hiểu từ đồng nghĩa hay chịu lỗi gõ. PostgreSQL có thể nâng cấp bằng `tsvector`/`tsquery`, `ts_rank`, chỉ mục GIN, `pg_trgm` và `unaccent` (khi có cấu hình thích hợp). Với sản phẩm nhỏ hoặc yêu cầu đơn giản, những tính năng này có thể đáp ứng tốt mà không phải vận hành thêm search cluster.
+This is relatively simple string filtering; `ILIKE` does not automatically provide relevance ranking, synonym awareness, or typo tolerance. PostgreSQL can be upgraded with `tsvector`/`tsquery`, `ts_rank`, GIN indexes, `pg_trgm`, and `unaccent` (when properly configured). For smaller products or simple requirements, these features can work well without operating a separate search cluster.
 
-### 4.2. Tạo index Elasticsearch có mapping chủ động
+### 4.2. Creating an Elasticsearch Index with Explicit Mapping
 
-Ví dụ sau dùng HTTP API của Elasticsearch; những lệnh bắt đầu bằng `PUT` hoặc `GET` có thể chạy trong Kibana Dev Tools hay công cụ HTTP tương thích.
+The example below uses Elasticsearch's HTTP API; commands starting with `PUT` or `GET` can run in Kibana Dev Tools or a compatible HTTP client.
 
 ```http
 PUT /products_search_v1
@@ -178,9 +178,9 @@ PUT /products_search_v1
 }
 ```
 
-Vì ví dụ tính giá theo đơn vị **đồng**, dùng `long` để tránh sai số của số thực trong thao tác giá cơ bản. Với hệ thống có tiền tệ và đơn vị nhỏ nhất khác, cần thiết kế lại mô hình tiền tệ phù hợp.
+Because this example prices items in **VND**, it uses `long` to avoid floating-point errors in basic price operations. For currencies with smaller fractional units, design an appropriate currency representation.
 
-Thêm một document mẫu:
+Add a sample document:
 
 ```http
 PUT /products_search_v1/_doc/P001
@@ -196,7 +196,7 @@ PUT /products_search_v1/_doc/P001
 }
 ```
 
-Thực hiện tìm kiếm kết hợp full-text, filter và aggregation:
+Execute a search combining full-text, filters, and aggregations:
 
 ```http
 GET /products_search_v1/_search
@@ -231,146 +231,146 @@ GET /products_search_v1/_search
 }
 ```
 
-Giải thích các thành phần:
+Explanation of components:
 
-- `multi_match` dùng analyzer trên `name` và `description` để tìm văn bản. `name^3` tăng trọng số khớp trong tên sản phẩm so với mô tả.
-- Các điều kiện `term`/`range` đặt trong `filter` chỉ giới hạn tập kết quả. `term` phù hợp với `keyword`, không dùng như phép tìm từ khóa tự nhiên trên `text`.
-- `_score` xếp hạng độ liên quan; `price` dùng để sắp xếp phụ khi cần.
-- `aggs.brands` tính số document khớp truy vấn theo `brand_id`; không chỉ tính trên 20 hit được trả về. Số bucket hiển thị bị giới hạn bởi `size: 10`.
-- Chỉ có một document mẫu nên kết quả chỉ có ý nghĩa minh họa. Muốn đánh giá chất lượng tìm kiếm phải nạp bộ dữ liệu đủ đa dạng và kiểm tra nhiều câu truy vấn.
+- `multi_match` uses the analyzers on `name` and `description` to search text. `name^3` boosts matches in the product name compared to the description.
+- `term`/`range` conditions inside `filter` only narrow the result set. `term` fits `keyword` and should not be used as natural keyword search on `text`.
+- `_score` ranks relevance; `price` provides secondary tie-break sorting when needed.
+- `aggs.brands` counts documents matching the query by `brand_id`; it does not compute solely over the 20 returned hits. Returned buckets are capped by `size: 10`.
+- Having only one sample document means results are purely illustrative. Evaluating search quality requires ingesting a diverse dataset and testing many queries.
 
-**Chú ý:** Trong ví dụ, `vi_basic` có thể giúp truy vấn không dấu khớp nội dung có dấu nhờ `asciifolding`, nhưng đây chưa phải bộ phân tích tiếng Việt đầy đủ. Nếu bài toán yêu cầu tách từ, phát hiện sai chính tả, synonym và autocomplete, phải bổ sung thiết kế analyzer, cấu trúc field và kiểm thử chuyên biệt.
+**Caution:** In this example, `vi_basic` lets accentless queries match accented text via `asciifolding`, yet this is not a full Vietnamese analyzer. If the problem requires word segmentation, typo detection, synonyms, and autocomplete, you must add dedicated analyzer design, field structures, and specialized testing.
 
-## 5. Elasticsearch so với các công cụ tìm kiếm khác
+## 5. Elasticsearch vs. Other Search Engines
 
-Elasticsearch là một trong nhiều lựa chọn. Sự khác biệt chính thường nằm ở trọng tâm sản phẩm, độ phức tạp triển khai, bộ tính năng và khả năng vận hành.
+Elasticsearch is one of several options. Key differences usually lie in product focus, deployment complexity, feature set, and operational demands.
 
-| Công cụ | Điểm mạnh / hướng sử dụng điển hình | Điều cần cân nhắc |
+| Engine | Strengths / Typical Use Cases | Considerations |
 |---|---|---|
-| **Elasticsearch** | Full-text nâng cao, Query DSL, relevance, aggregation, vector/hybrid search, quản lý cụm phân tán | Cần hiểu shard, mapping, refresh, tài nguyên, bảo mật và vận hành; điều kiện giấy phép/sản phẩm phụ thuộc phiên bản, cách triển khai |
-| **OpenSearch** | Hệ thống tìm kiếm và phân tích phân tán dựa trên Lucene, có gốc tách từ Elasticsearch | Là sản phẩm phát triển độc lập; API, plugin và tính năng không luôn tương thích giữa mọi phiên bản |
-| **Apache Solr / SolrCloud** | Nền tảng tìm kiếm trưởng thành dựa trên Lucene, nhiều cơ chế facet, phân tích và điều chỉnh truy vấn | Cần học cách cấu hình, triển khai và quản trị SolrCloud; so sánh dựa vào workload cụ thể |
-| **PostgreSQL Full Text Search + `pg_trgm`** | Tận dụng dữ liệu và transaction sẵn có; lập chỉ mục tìm kiếm ngay trong một hệ DB | Độ linh hoạt truy vấn, relevance và mở rộng có thể đòi hỏi thiết kế/tuning thêm khi bài toán tìm kiếm phức tạp |
-| **Meilisearch** | Tập trung trải nghiệm tìm kiếm ứng dụng, triển khai đơn giản, typo tolerance và tìm kiếm tức thời | Cần đối chiếu khả năng truy vấn/aggregation, mở rộng, backup, tính năng và phiên bản với yêu cầu thực tế |
-| **Typesense** | Tìm kiếm sản phẩm/ứng dụng có độ trễ thấp, hỗ trợ typo tolerance, facet và autocomplete | Đánh giá mức linh hoạt của truy vấn, ranking và vận hành khi workload phức tạp |
-| **Algolia** | Dịch vụ search được quản lý, tích hợp và tinh chỉnh trải nghiệm tìm kiếm nhanh | Chi phí theo sử dụng, quyền kiểm soát hệ thống, di chuyển nhà cung cấp và yêu cầu về dữ liệu |
-| **Vespa** | Phục vụ truy vấn và ranking phức tạp, có thể kết hợp lexical, vector và học máy | Đường cong học tập và thiết kế/vận hành có thể cao hơn cho bài toán nhỏ |
-| **Vector database** (ví dụ Qdrant, Milvus, Weaviate) | Tập trung truy hồi embedding/k-nearest neighbors, filtering và các khả năng vector khác tùy sản phẩm | Không nên suy ra mọi sản phẩm đều có full-text, transaction hay aggregation tương đương Elasticsearch; cần benchmark chức năng và chất lượng |
+| **Elasticsearch** | Advanced full-text, Query DSL, relevance, aggregations, vector/hybrid search, distributed cluster management | Requires understanding shards, mappings, refresh, resources, security, and ops; licensing/product terms depend on version and deployment mode |
+| **OpenSearch** | Distributed search and analytics engine on Lucene, forked from Elasticsearch | Developed independently; APIs, plugins, and features are not always compatible across every version |
+| **Apache Solr / SolrCloud** | Mature search platform on Lucene with rich faceting, analysis, and query tuning mechanisms | Requires learning SolrCloud configuration, deployment, and administration; compare on concrete workloads |
+| **PostgreSQL Full Text Search + `pg_trgm`** | Reuses existing data and transactions; search indexing within a single DB | Query flexibility, relevance, and scaling may require extra design/tuning for complex search tasks |
+| **Meilisearch** | Focused on app search experience, simple setup, typo tolerance, and instant search | Compare query/aggregation features, scaling, backup, features, and versions against real requirements |
+| **Typesense** | Low-latency product/app search with typo tolerance, facets, and autocomplete | Evaluate query flexibility, ranking, and operations under complex workloads |
+| **Algolia** | Managed search service for fast integration and search UX tuning | Usage-based pricing, system control, vendor migration, and data requirements |
+| **Vespa** | Serves complex queries and ranking, combining lexical, vector, and ML models | Learning curve and design/ops overhead may be higher for small problems |
+| **Vector databases** (e.g., Qdrant, Milvus, Weaviate) | Focused on embedding/k-nearest neighbor retrieval, filtering, and product-specific vector features | Do not assume every product offers Elasticsearch-equivalent full-text, transactions, or aggregations; benchmark functionality and quality |
 
-**Lucene khác Elasticsearch:** Apache Lucene là **thư viện lập chỉ mục và tìm kiếm**, còn Elasticsearch, Solr và OpenSearch cung cấp thêm lớp máy chủ, API, phân phối dữ liệu và vận hành. Nếu ứng dụng tự nhúng Lucene, đội phát triển phải tự giải quyết nhiều phần việc mà search server đã đóng gói.
+**Lucene differs from Elasticsearch:** Apache Lucene is an **indexing and search library**, whereas Elasticsearch, Solr, and OpenSearch provide the server layer, APIs, data distribution, and operations. Embedding Lucene directly forces developers to build many features already packaged by a search server.
 
-### 5.1. Elasticsearch và OpenSearch
+### 5.1. Elasticsearch and OpenSearch
 
-Cả hai đều thuộc nhóm công cụ tìm kiếm/phân tích phân tán trên Lucene và có nhiều khái niệm tương đồng: index, mapping, shard, replica, Query DSL và aggregation. Tuy nhiên, hai dự án đã phát triển riêng; cú pháp, tính năng, client và cách quản lý cụm có thể khác nhau.
+Both belong to distributed Lucene-based search/analytics engines and share many similar concepts: index, mapping, shard, replica, Query DSL, and aggregations. However, the two projects have evolved separately; syntax, features, clients, and cluster management can differ.
 
-Khi so sánh hoặc di chuyển, cần **khóa phiên bản cụ thể** rồi kiểm tra sự tương thích của API, mapping, vector, bảo mật, snapshot, client Java, plugin và điều khoản sử dụng. Không nên giả định có thể thay endpoint là mọi mã nguồn sẽ hoạt động tương đương.
+When comparing or migrating, **pin specific versions** and verify compatibility for APIs, mappings, vectors, security, snapshots, Java clients, plugins, and licensing terms. Never assume swapping an endpoint will keep all code working identically.
 
-### 5.2. Elasticsearch và PostgreSQL Full Text Search
+### 5.2. Elasticsearch and PostgreSQL Full Text Search
 
-PostgreSQL là lựa chọn khởi đầu có giá trị khi dữ liệu đã nằm trong PostgreSQL, đội ngũ quen SQL và nhu cầu tìm kiếm nằm trong phạm vi có thể kiểm soát bằng index. Một hệ thống nhỏ cần tìm bài viết theo tiêu đề, nhãn và ngày tạo chưa chắc cần Elasticsearch.
+PostgreSQL is a strong starting option when data already resides in PostgreSQL, the team knows SQL, and search needs stay manageable with indexes. A small site searching articles by title, tags, and creation date may not need Elasticsearch.
 
-Elasticsearch đáng cân nhắc hơn khi có yêu cầu phối hợp analyzer tùy biến, xếp hạng phức tạp, tìm kiếm trên nhiều loại tài liệu, facet/aggregation động hoặc mở rộng độc lập cho luồng truy vấn tìm kiếm. Đổi lại là độ trễ đồng bộ và một hệ thống riêng phải vận hành.
+Elasticsearch becomes more compelling when you need custom analyzer pipelines, complex ranking, cross-type document search, dynamic facets/aggregations, or independent scaling for search traffic. The trade-off is sync lag and operating a separate system.
 
-### 5.3. Elasticsearch và công cụ tìm kiếm tức thời
+### 5.3. Elasticsearch and Instant Search Engines
 
-Meilisearch, Typesense và dịch vụ như Algolia thường hấp dẫn khi mục tiêu là cung cấp trải nghiệm “gõ đến đâu, thấy kết quả đến đó” nhanh cho một ứng dụng. Nếu sản phẩm yêu cầu Query DSL phức tạp, pipeline xử lý dữ liệu linh hoạt, custom scoring hay phân tích dữ liệu kết hợp, cần so sánh trực tiếp với Elasticsearch.
+Meilisearch, Typesense, and hosted services like Algolia are often attractive when the goal is fast “search-as-you-type” experiences for an application. If a product needs complex Query DSL, flexible ingestion pipelines, custom scoring, or combined analytics, compare directly against Elasticsearch.
 
-Không lựa chọn theo tên gọi “nhanh” hoặc “nhẹ”: phải kiểm thử độ trễ P95/P99, tỷ lệ tìm đúng, tải ghi, cập nhật chỉ mục, dữ liệu tiếng Việt và khả năng khôi phục.
+Do not pick based on marketing labels like “fast” or “lightweight”: benchmark P95/P99 latency, recall/precision, write throughput, index updates, Vietnamese text handling, and recovery.
 
-### 5.4. Elasticsearch và vector database
+### 5.4. Elasticsearch and Vector Databases
 
-Vector search trả lời câu hỏi “document nào có biểu diễn ngữ nghĩa gần câu hỏi?” dựa trên embedding; full-text truyền thống trả lời theo từ/ngữ và thống kê term. Trong tìm kiếm tài liệu và RAG, hai cách thường được **kết hợp**: lexical retrieval, kNN retrieval rồi hợp nhất hoặc rerank.
+Vector search answers “which documents are semantically close to the question?” using embeddings; traditional full-text answers by words/phrases and term statistics. In document search and RAG, the two are often **combined**: lexical retrieval, kNN retrieval, followed by fusion or reranking.
 
-Elasticsearch có năng lực vector search và có thể xây dựng tìm kiếm hybrid. Vector database chuyên dụng có thể phù hợp nếu truy hồi vector là workload trung tâm hoặc có yêu cầu rất riêng về embedding, ANN index hay vận hành. Ngược lại, nếu ứng dụng cần đồng thời lọc theo thuộc tính, full-text và aggregation, Elasticsearch hoặc PostgreSQL + `pgvector` cũng là ứng viên đáng thử nghiệm.
+Elasticsearch supports vector search and hybrid retrieval. Dedicated vector databases may fit better when vector retrieval is the primary workload or has specialized requirements for embeddings, ANN indexes, or operations. Conversely, if an application needs attribute filtering, full-text, and aggregations together, Elasticsearch or PostgreSQL + `pgvector` are also strong candidates to test.
 
-## 6. Kiến trúc kết hợp RDBMS và Elasticsearch trong Spring Boot
+## 6. Combining RDBMS and Elasticsearch in Spring Boot Architecture
 
-Một thiết kế thông dụng sử dụng RDBMS làm **nguồn dữ liệu có thẩm quyền** và Elasticsearch làm **chỉ mục đọc để tìm kiếm**:
+A common design uses an RDBMS as the **authoritative data source** and Elasticsearch as a **read index for search**:
 
 ```mermaid
 flowchart LR
-    UI[Ứng dụng Web / Mobile] --> API[Spring Boot API]
-    API -->|Ghi nghiệp vụ và transaction| DB[(PostgreSQL)]
-    DB -->|Outbox / CDC| EVT[Luồng sự kiện]
+    UI[Web / Mobile App] --> API[Spring Boot API]
+    API -->|Business writes & transactions| DB[(PostgreSQL)]
+    DB -->|Outbox / CDC| EVT[Event stream]
     EVT --> IDX[Indexer worker]
     IDX -->|Upsert / Delete document| ES[(Elasticsearch)]
-    API -->|Tìm kiếm Query DSL| ES
-    ES -->|Document ID, score, facet| API
+    API -->|Query DSL search| ES
+    ES -->|Document IDs, scores, facets| API
 ```
 
-Trình tự quan trọng:
+Key sequence:
 
-1. API kiểm tra và ghi dữ liệu nghiệp vụ trong transaction của PostgreSQL.
-2. Một sự kiện thay đổi được lưu bằng **transactional outbox** hoặc phát qua cơ chế CDC thích hợp.
-3. Worker lấy sự kiện, biến đổi dữ liệu quan hệ thành document và gửi thao tác lập chỉ mục vào Elasticsearch.
-4. API dùng Elasticsearch cho màn hình tìm kiếm; khi cần xác nhận dữ liệu nhạy với thời điểm (giá cuối cùng, tồn kho, quyền thao tác), API đối chiếu nguồn dữ liệu có thẩm quyền.
+1. The API validates and writes business data inside a PostgreSQL transaction.
+2. A change event is persisted via a **transactional outbox** or emitted via a suitable CDC mechanism.
+3. A worker consumes events, transforms relational records into search documents, and sends indexing operations to Elasticsearch.
+4. The API queries Elasticsearch for search screens; when time-sensitive data must be confirmed (final price, inventory, authorization), the API checks the authoritative source.
 
-**Vì sao dùng outbox/CDC?** Nếu ứng dụng ghi PostgreSQL thành công nhưng ghi Elasticsearch thất bại, hai hệ thống tạm thời lệch nhau. Outbox đảm bảo sự kiện được lưu cùng transaction nghiệp vụ; worker có thể thử lại để đưa search index về trạng thái đúng.
+**Why use outbox/CDC?** If the application writes to PostgreSQL successfully but the Elasticsearch write fails, the two systems temporarily drift out of sync. Outbox ensures the event is stored in the same business transaction; the worker can retry to converge the search index to the right state.
 
-Các yêu cầu cần xử lý rõ:
+Requirements to handle explicitly:
 
-- **Định danh và idempotency:** Dùng mã nghiệp vụ ổn định làm `_id`. Thiết kế thao tác upsert/delete an toàn khi sự kiện được gửi lại; xử lý sự kiện đến sai thứ tự bằng version hoặc quy tắc cập nhật có thứ tự.
-- **Độ trễ đồng bộ:** Theo dõi từ lúc commit trong DB đến lúc document có thể tìm được. Nêu rõ cho người dùng nếu hệ thống cho phép dữ liệu tìm kiếm trễ vài giây.
-- **Xóa dữ liệu:** Sự kiện xóa cũng phải xóa document tìm kiếm; đừng chỉ xử lý create/update.
-- **Sự cố:** Có retry, giới hạn số lần thử, dead-letter queue hoặc cơ chế lưu sự kiện lỗi và công cụ replay.
-- **Thay đổi mapping:** Tạo index phiên bản mới (`products_search_v2`), reindex và chuyển alias khi đã kiểm tra, thay vì thay mapping không tương thích trực tiếp trên index đang phục vụ.
-- **Java/Spring Data Elasticsearch:** Tách lớp persistence của RDBMS với model tìm kiếm; có thể dùng Elasticsearch Java API Client hoặc Spring Data Elasticsearch tùy yêu cầu. Hai model khác nhau giúp tránh ràng buộc cấu trúc bảng vào search index.
+- **Identity and idempotency:** Use a stable business key as `_id`. Design upsert/delete operations to be safe under redelivery; handle out-of-order events using versions or ordered update rules.
+- **Sync lag:** Measure from DB commit until the document becomes searchable. Communicate clearly in the UI if search data may lag by a few seconds.
+- **Deletions:** Delete events must also remove search documents; do not only handle creates/updates.
+- **Failures:** Implement bounded retries, dead-letter queues or failed-event persistence, and replay tooling.
+- **Mapping changes:** Create a versioned index (`products_search_v2`), reindex, and switch aliases after verification, rather than applying incompatible mapping changes directly to a live index.
+- **Java/Spring Data Elasticsearch:** Separate the RDBMS persistence layer from the search model; use Elasticsearch Java API Client or Spring Data Elasticsearch as needed. Distinct models prevent coupling table schemas directly into search indexes.
 
-Nếu hệ thống yêu cầu “ghi xong phải tìm thấy ngay”, cần thiết kế rõ chính sách read-after-write; tham số refresh hoặc đọc dữ liệu mới từ DB chỉ xử lý một phần yêu cầu và có chi phí riêng. Không nên hứa độ nhất quán mạnh toàn hệ thống chỉ nhờ `refresh=wait_for`.
+If the system requires “searchable immediately after write”, design an explicit read-after-write policy; the refresh parameter or falling back to DB reads addresses only parts of that requirement and carries its own cost. Never promise system-wide strong consistency solely on the basis of `refresh=wait_for`.
 
-## 7. Cách ra quyết định theo tình huống
+## 7. Scenario-Based Decision Guide
 
-| Tình huống | Điểm xuất phát hợp lý | Vì sao |
+| Scenario | Reasonable Starting Point | Why |
 |---|---|---|
-| Chuyển tiền, ghi sổ, quản lý tồn kho cần invariant chặt | RDBMS giao dịch | Transaction, ràng buộc và kiểm soát ghi quan trọng nhất |
-| Website nhỏ cần tìm bài viết theo tiêu đề/nội dung | PostgreSQL Full Text Search hoặc công cụ tìm kiếm ứng dụng gọn | Tránh thêm cụm tìm kiếm khi nhu cầu có thể giải quyết trong hệ hiện tại |
-| Sàn thương mại điện tử nhiều điều kiện lọc, xếp hạng và facet | RDBMS cho giao dịch + Elasticsearch/OpenSearch/Solr cho tìm kiếm | Tách yêu cầu ghi đúng khỏi yêu cầu tìm kiếm và khám phá |
-| Ứng dụng cần autocomplete, typo tolerance và triển khai nhanh | Đánh giá Typesense, Meilisearch, Algolia cùng Elasticsearch | Chú trọng trải nghiệm gõ tìm kiếm, chi phí tích hợp và vận hành |
-| Kho tài liệu cần keyword search, semantic search và lọc metadata | Thử Elasticsearch hybrid, PostgreSQL + `pgvector` hoặc vector DB phù hợp | Chất lượng retrieval và chi phí cần được đo trên tập câu hỏi thực |
-| Log hoặc dữ liệu sự kiện cần tìm và tổng hợp linh hoạt | Elasticsearch/OpenSearch và các nền tảng phân tích chuyên dụng | Full-text, time filter, aggregation, lifecycle và phân tích vận hành |
+| Money transfers, ledgers, inventory requiring strict invariants | Transactional RDBMS | Transactions, constraints, and write safety matter most |
+| Small website searching articles by title/body | PostgreSQL Full Text Search or lightweight app search | Avoids adding a search cluster when existing infra suffices |
+| E-commerce marketplace with multi-filters, ranking, facets | RDBMS for transactions + Elasticsearch/OpenSearch/Solr for search | Separates write correctness from search/discovery needs |
+| App needing autocomplete, typo tolerance, rapid setup | Evaluate Typesense, Meilisearch, Algolia alongside Elasticsearch | Focuses on search-as-you-type UX, integration cost, and ops |
+| Document repository needing keyword + semantic search + metadata filters | Test Elasticsearch hybrid, PostgreSQL + `pgvector`, or vector DB | Retrieval quality and cost must be measured on real queries |
+| Logs or event streams needing flexible search and aggregation | Elasticsearch/OpenSearch and dedicated analytics platforms | Full-text, time filters, aggregations, lifecycle, operational analytics |
 
-Trước khi lựa chọn, trả lời năm câu hỏi: **(1)** Dữ liệu nào là nguồn chân lý? **(2)** Truy vấn quan trọng nhất là gì? **(3)** Chấp nhận độ trễ dữ liệu bao lâu? **(4)** Mục tiêu về chất lượng tìm kiếm và P95/P99 là gì? **(5)** Nhóm có thể vận hành, sao lưu, bảo mật và nâng cấp hệ thống tới đâu?
+Before choosing, answer five questions: **(1)** Which system holds the source of truth? **(2)** What are the most important queries? **(3)** How much data lag is acceptable? **(4)** What are the search quality and P95/P99 targets? **(5)** How well can the team operate, back up, secure, and upgrade the system?
 
-## 8. Những sai lầm thường gặp và cách kiểm chứng
+## 8. Common Mistakes and Verification Practices
 
-| Sai lầm | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng Elasticsearch thay transaction database cho mọi nghiệp vụ | Khó giữ nhất quán liên document, khó thực hiện ràng buộc quan hệ | Giữ logic giao dịch trong RDBMS; định nghĩa rõ search index là read model |
-| Áp `term` lên field `text` để tìm nguyên câu | Kết quả thiếu hoặc bất ngờ vì văn bản đã bị analyzer tách | Dùng `match`/`multi_match` cho toàn văn, `keyword` + `term` cho lọc chính xác |
-| Chọn analyzer tiếng Anh mặc định cho mọi dữ liệu tiếng Việt | Chất lượng khớp từ, dấu, đồng nghĩa và gõ sai kém | Kiểm thử analyzer bằng `_analyze` và bộ truy vấn tiếng Việt thực tế |
-| Tạo quá nhiều shard nhỏ | Tốn bộ nhớ, metadata và chi phí điều phối | Chọn shard theo kích thước dữ liệu, tốc độ ghi, nhu cầu phục hồi và benchmark |
-| Bỏ qua thay đổi/xóa dữ liệu từ hệ gốc | Search trả về tài liệu cũ hoặc đã bị xóa | Có CDC/outbox, retry, xử lý delete và đo replication lag |
-| Đánh giá chỉ qua tốc độ truy vấn trung bình | Bỏ sót trường hợp chậm và giảm chất lượng tìm kiếm | Đo P50/P95/P99, throughput, indexing lag, precision/recall và độ ổn định |
-| Cho truy cập search cluster trực tiếp từ Internet không kiểm soát | Lộ dữ liệu, rủi ro truy vấn tốn tài nguyên và lạm dụng | Dùng TLS, xác thực, quyền tối thiểu, mạng riêng và giới hạn API phù hợp |
-| Không có chiến lược sao lưu và phục hồi | Có thể phải index lại toàn bộ khi sự cố | Sử dụng snapshot/restore phù hợp và định kỳ thử khôi phục; bản sao replica không thay cho backup |
+| Using Elasticsearch as a transactional database for everything | Hard to maintain cross-document consistency and relational constraints | Keep transactional logic in RDBMS; define search index clearly as a read model |
+| Applying `term` on a `text` field to match a whole sentence | Missing or surprising results because text was tokenized | Use `match`/`multi_match` for full-text, `keyword` + `term` for exact filters |
+| Using the default English analyzer for all Vietnamese text | Poor matching for diacritics, compounds, synonyms, and typos | Test analyzers with `_analyze` and real Vietnamese queries |
+| Creating too many tiny shards | Wastes memory, metadata, and coordination overhead | Size shards by data volume, write rate, recovery needs, and benchmarks |
+| Ignoring updates/deletes from the source system | Search returns stale or already-deleted documents | Implement CDC/outbox, retries, delete handling, and monitor replication lag |
+| Evaluating only average query speed | Misses tail latency spikes and poor search quality | Measure P50/P95/P99, throughput, indexing lag, precision/recall, and stability |
+| Exposing the search cluster directly to the public Internet | Data leaks, expensive query abuse, security risks | Use TLS, authentication, least-privilege roles, private networks, and API limits |
+| Lacking a backup and recovery strategy | May force a full reindex from scratch after an incident | Use snapshot/restore and periodically drill restores; replicas do not replace backups |
 
-### Bộ tiêu chí benchmark tối thiểu
+### Minimum Benchmark Criteria
 
-Để so sánh công bằng giữa PostgreSQL Full Text Search, Elasticsearch và một công cụ khác:
+To fairly compare PostgreSQL Full Text Search, Elasticsearch, and another engine:
 
-1. Dùng **cùng tập dữ liệu**, cùng số trường và tập truy vấn thật (từ khóa có dấu, không dấu, gõ sai, nhiều bộ lọc).
-2. Đo **chất lượng**: các kết quả top-k có đúng ý người dùng không? Có thể dùng `Precision@k`, `Recall@k`, `nDCG@k` nếu có bộ nhãn đánh giá.
-3. Đo **hiệu năng**: P50/P95/P99, throughput, mức sử dụng CPU/RAM/đĩa, dung lượng index và thời gian nhập/cập nhật dữ liệu.
-4. Kiểm tra **độ tươi và lỗi**: sau khi đổi giá hoặc xóa document, bao lâu kết quả tìm kiếm phản ánh thay đổi? Điều gì xảy ra khi một node hay worker lỗi?
-5. Ước tính **chi phí vòng đời**: chi phí dịch vụ, hạ tầng, kỹ năng vận hành, nâng cấp phiên bản, giám sát, bảo mật và phục hồi.
+1. Use the **same dataset**, same fields, and realistic queries (with/without diacritics, typos, multi-filters).
+2. Measure **quality**: do top-k results match user intent? Use `Precision@k`, `Recall@k`, `nDCG@k` if labeled evaluation sets exist.
+3. Measure **performance**: P50/P95/P99 latency, throughput, CPU/RAM/disk usage, index size, and ingestion/update time.
+4. Check **freshness and failures**: after updating a price or deleting a document, how quickly does search reflect it? What happens when a node or worker fails?
+5. Estimate **lifecycle cost**: service/infra costs, operational expertise, version upgrades, monitoring, security, and recovery.
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-**Bài 1 — Thiết kế dữ liệu.** Với hệ thống quản lý khóa học, phác thảo ba bảng `courses`, `instructors`, `categories` và một document `course_search`. Nêu rõ trường nào được lặp lại để tìm kiếm nhanh và sự kiện nào phải kích hoạt cập nhật index.
+**Exercise 1 — Data design.** For a course management system, sketch three tables `courses`, `instructors`, `categories` and one `course_search` document. Specify which fields are duplicated for fast search and which events must trigger index updates.
 
-**Bài 2 — So sánh truy vấn.** Viết một truy vấn PostgreSQL lọc khóa học theo học phí và danh mục, sau đó viết Query DSL có thêm tìm kiếm “Java Spring Boot”, boost tiêu đề và aggregation theo cấp độ. Giải thích vì sao `match` và `term` có vai trò khác nhau.
+**Exercise 2 — Query comparison.** Write a PostgreSQL query filtering courses by fee and category, then write Query DSL adding a search for “Java Spring Boot”, title boosting, and an aggregation by level. Explain why `match` and `term` serve different roles.
 
-**Bài 3 — Kiểm tra analyzer.** Dùng `_analyze` thử các chuỗi “tai nghe chống ồn” và “tai nghe chong on” với analyzer mặc định, rồi với `vi_basic`. Ghi nhận token tạo ra và nêu giới hạn của cách xử lý dấu tiếng Việt.
+**Exercise 3 — Analyzer inspection.** Use `_analyze` on “tai nghe chống ồn” and “tai nghe chong on” with the default analyzer and then with `vi_basic`. Record the generated tokens and note the limitations of this diacritic handling.
 
-**Bài 4 — Kiểm tra đồng bộ.** Giả lập cập nhật giá trong PostgreSQL rồi trì hoãn consumer cập nhật Elasticsearch. Thiết kế cách hiển thị kết quả tìm kiếm và cách xác nhận giá tại bước chốt đơn, đồng thời mô tả retry và xử lý sự kiện đến sai thứ tự.
+**Exercise 4 — Sync testing.** Simulate updating a price in PostgreSQL and delaying the Elasticsearch consumer. Design how search results are displayed and how price is verified at checkout, while describing retries and out-of-order event handling.
 
-**Bài 5 — Chọn công nghệ.** Với ba phương án `PostgreSQL FTS`, `Elasticsearch` và `Typesense`, chọn công cụ cho một website có 20.000 bài viết và công cụ cho một sàn có nhiều triệu sản phẩm. Nêu giả định về traffic, chất lượng tìm kiếm, nhân lực vận hành và cách benchmark. Không chấm chọn chỉ dựa trên số lượng bản ghi.
+**Exercise 5 — Technology selection.** Among `PostgreSQL FTS`, `Elasticsearch`, and `Typesense`, choose tools for a 20,000-article website and a multi-million-product marketplace. State assumptions about traffic, search quality, operational staffing, and benchmarking—do not decide based solely on record counts.
 
-### Tự kiểm tra
+### Self-Check
 
-- Tôi có phân biệt **dữ liệu gốc có transaction** với **search index có thể tái tạo** không?
-- Tôi có giải thích được vì sao `text`, `keyword`, analyzer và BM25 ảnh hưởng trực tiếp đến kết quả tìm kiếm không?
-- Tôi có hiểu rủi ro khi một thay đổi ở RDBMS chưa được phản ánh trong Elasticsearch không?
-- Tôi có thể nêu tiêu chí chọn giữa Elasticsearch, các search server khác, RDBMS Full Text Search và vector database không?
+- Do I clearly distinguish **transactional source data** from a **rebuildable search index**?
+- Can I explain why `text`, `keyword`, analyzers, and BM25 directly impact search outcomes?
+- Do I understand the risks when a change in the RDBMS has not yet propagated to Elasticsearch?
+- Can I articulate selection criteria across Elasticsearch, other search servers, RDBMS Full Text Search, and vector databases?
 
-**Kết luận:** Elasticsearch có giá trị nổi bật khi ứng dụng cần truy hồi document theo độ liên quan, lọc nhiều chiều và phân tích ngay trên kết quả tìm kiếm. RDBMS vẫn là lựa chọn cốt lõi cho giao dịch và quan hệ dữ liệu; những công cụ tìm kiếm khác có thể phù hợp hơn tùy phạm vi và chi phí. Thiết kế tốt bắt đầu từ workload và các yêu cầu đúng đắn của dữ liệu, rồi mới chọn cách lập chỉ mục và công nghệ triển khai.
+**Conclusion:** Elasticsearch shines when applications need document retrieval by relevance, multi-dimensional filtering, and analytics over search results. RDBMSs remain core for transactions and relational integrity; other search tools may fit better depending on scope and cost. Sound architecture starts with workload and data correctness requirements before picking indexing models and technologies.

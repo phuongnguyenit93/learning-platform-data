@@ -1,130 +1,130 @@
-# Cây đoạn động cho miền chỉ số lớn và thưa
+# Dynamic Segment Trees for Large and Sparse Index Domains
 
-Một hệ thống có thể cần lưu số lượt truy cập theo ID người dùng từ 0 đến một tỷ, số sự kiện theo timestamp 64-bit, hoặc điểm số trên một lưới tọa độ rất rộng. Mảng thông thường phải dành chỗ cho toàn bộ miền chỉ số, dù phần lớn vị trí chưa từng được sử dụng. **Cây đoạn động (dynamic segment tree)** giải quyết vấn đề này bằng cách chỉ tạo các nút cần thiết khi có cập nhật.
+A system may need to track visit counts by user ID from 0 to one billion, event counts by 64-bit timestamp, or scores across a very wide coordinate grid. Regular arrays must allocate space for the entire index domain, even if most positions are never used. A **dynamic segment tree** solves this by creating only the nodes needed when updates occur.
 
-Cây đoạn động còn được gọi là *implicit segment tree* hoặc *sparse segment tree*. Mỗi nút đại diện cho một đoạn của miền chỉ số; hai con đại diện cho nửa trái và nửa phải. Nếu một vùng chưa có dữ liệu và chưa từng được cập nhật, ta có thể để nút tương ứng ở trạng thái chưa cấp phát và hiểu nó như một đoạn chứa giá trị mặc định.
+A dynamic segment tree is also known as an *implicit segment tree* or *sparse segment tree*. Each node represents a range of the index domain; its two children represent the left half and right half. If a region has no data and has never been updated, its corresponding node can remain unallocated and be interpreted as a range holding default values.
 
-Bài này dùng ví dụ cây đoạn động hỗ trợ **cộng một giá trị trên đoạn và truy vấn tổng đoạn** trên miền số nguyên lớn. Cây dùng lazy propagation để cập nhật đoạn trong O(log U), truy vấn tổng trong O(log U), và chỉ cấp phát nút trên những nhánh cần thiết. Truy vấn không tạo nút mới: khi gặp một nhánh chưa được cấp phát, thuật toán tính đóng góp của nó từ giá trị lazy kế thừa.
+This lesson uses a dynamic segment tree supporting **range addition and range sum queries** over a large integer domain. The tree uses lazy propagation for O(log U) range updates, O(log U) sum queries, and allocates nodes only along required branches. Queries create no new nodes: when encountering an unallocated branch, the algorithm computes its contribution from inherited lazy values.
 
-Bài thuộc chương **Truy vấn đoạn** của mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**, tập trung vào bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào miền chỉ số rất lớn nhưng chỉ một phần nhỏ được cập nhật, cách cấp phát nút theo nhu cầu, lazy propagation, phân tích bộ nhớ và lựa chọn giữa cây đoạn động với nén tọa độ hoặc các cấu trúc khác.
+This lesson belongs to the **Range Queries** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations through **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, focusing on invariants, operations, and time/space complexity to select appropriate structures. This lesson focuses on very large index domains where only a small portion is updated, on-demand node allocation, lazy propagation, memory analysis, and choosing between dynamic segment trees versus coordinate compression or other structures.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao mảng và cây đoạn cấp phát đầy đủ có thể lãng phí bộ nhớ trên miền chỉ số lớn và thưa.
-2. Mô tả cây đoạn động bằng các nút đại diện cho những đoạn lồng nhau.
-3. Dùng miền nửa mở [lo, hi) để định nghĩa các đoạn và chia đôi miền.
-4. Cài đặt cây đoạn động chỉ cấp phát nút khi cập nhật đi tới nhánh đó.
-5. Dùng lazy propagation để hỗ trợ cộng trên đoạn và truy vấn tổng.
-6. Trả lời truy vấn trên nhánh chưa cấp phát mà không tạo nút.
-7. Phân tích thời gian O(log U) và bộ nhớ O(Q log U) trong đó U là độ rộng miền và Q là số cập nhật.
-8. Phân biệt cây đoạn động với cây đoạn cấp phát đầy đủ, Fenwick tree và nén tọa độ.
-9. Nhận diện khi nào nén tọa độ đơn giản hơn, và khi nào phải giữ độ dài thực của các đoạn.
-10. Chọn cấu trúc phù hợp cho cập nhật trực tuyến trên miền tọa độ lớn.
+1. Explain why arrays and fully allocated segment trees waste memory on large and sparse index domains.
+2. Describe a dynamic segment tree via nodes representing nested intervals.
+3. Use a half-open domain [lo, hi) to define ranges and halve the domain.
+4. Implement a dynamic segment tree that allocates nodes only when an update visits that branch.
+5. Use lazy propagation to support range addition and range sum queries.
+6. Answer queries over unallocated branches without creating nodes.
+7. Analyze O(log U) time and O(Q log U) space, where U is domain width and Q is the number of updates.
+8. Distinguish dynamic segment trees from fully allocated segment trees, Fenwick trees, and coordinate compression.
+9. Recognize when coordinate compression is simpler, and when real segment lengths must be preserved.
+10. Choose a suitable structure for online updates on large coordinate domains.
 
-## 2. Vì sao cần cây đoạn động?
+## 2. Why Use a Dynamic Segment Tree?
 
-### 2.1. Miền chỉ số lớn nhưng dữ liệu thưa
+### 2.1. Large Index Domain with Sparse Data
 
-Giả sử cần lưu tổng số sự kiện theo ID nguyên từ 0 đến 1.000.000.000. Chỉ có vài nghìn ID xuất hiện.
+Suppose we need to store total events by integer ID from 0 to 1,000,000,000. Only a few thousand IDs actually appear.
 
-Nếu dùng một mảng có một tỷ phần tử, phần lớn bộ nhớ được dành cho các vị trí bằng 0. Một cây đoạn thông thường cấp phát đầy đủ cũng có số nút tỷ lệ với kích thước miền:
+Using an array of one billion elements allocates most memory for zero-valued slots. A regular fully allocated segment tree also has node count proportional to domain size:
 
 \[
 O(U)
 \]
 
-với U là số vị trí có thể có.
+where U is the number of possible positions.
 
-Cây đoạn động chỉ tạo các nút trên những đường đi cần thiết. Nếu có Q vị trí được cập nhật, số nút thường chỉ ở cỡ O(Q log U), thay vì O(U).
+A dynamic segment tree creates nodes only along necessary paths. If Q positions are updated, the number of nodes is typically on the order of O(Q log U), rather than O(U).
 
-### 2.2. Ví dụ ứng dụng
+### 2.2. Application Examples
 
-- Bộ đếm sự kiện theo timestamp 64-bit.
-- Số lượng giao dịch theo mã sản phẩm có miền ID rất rộng.
-- Điểm số theo tọa độ trong game hoặc mô phỏng.
-- Bộ đếm tần suất theo khóa số nguyên lớn.
-- Truy vấn tổng trên các khoảng thời gian được cập nhật trực tuyến.
-- Một số bài toán hình học, sweep line hoặc xử lý tọa độ trong miền lớn.
+- Event counters by 64-bit timestamp.
+- Transaction counts by product code with a huge ID domain.
+- Scores by coordinates in games or simulations.
+- Frequency counters by large integer keys.
+- Sum queries over time intervals updated online.
+- Geometry problems, sweep-line algorithms, or coordinate processing on large domains.
 
-Điểm chung là miền chỉ số có thể rất rộng, nhưng mỗi thời điểm chỉ có một phần nhỏ các vùng được cập nhật.
+The common trait is a very wide index domain where only a small fraction of regions is updated at any time.
 
-### 2.3. Cây đoạn động không làm miền chỉ số nhỏ lại
+### 2.3. Dynamic Segment Trees Do Not Shrink the Logical Domain
 
-Cây vẫn đại diện cho toàn bộ miền [lo, hi). Nó không bỏ qua các chỉ số chưa dùng về mặt logic; các vùng chưa cấp phát được hiểu là đang mang giá trị mặc định.
+The tree still represents the entire domain [lo, hi). Logically, it does not discard unused indices; unallocated regions are interpreted as holding the default value.
 
-Ví dụ nếu chưa cập nhật bất kỳ vị trí nào, root có thể là None. Về mặt bài toán, mọi phần tử vẫn tồn tại và có giá trị 0; về mặt bộ nhớ, chưa cần tạo một nút cho từng phần tử.
+For example, before any updates occur, root can be None. In the problem model, every element exists with value 0; in memory, no node needs to be created for individual elements yet.
 
-## 3. Mô hình miền và cấu trúc nút
+## 3. Domain Model and Node Structure
 
-### 3.1. Miền nửa mở [lo, hi)
+### 3.1. Half-Open Domain [lo, hi)
 
-Bài dùng miền số nguyên:
+This lesson uses the integer domain:
 
 \[
 [lo,hi)=\{lo,lo+1,\ldots,hi-1\}.
 \]
 
-Độ rộng miền:
+Domain width:
 
 \[
 U=hi-lo.
 \]
 
-Điều kiện khởi tạo:
+Initialization condition:
 
 \[
 lo<hi.
 \]
 
-Mỗi cập nhật hoặc truy vấn đoạn phải nằm trong miền:
+Every range update or query must lie within the domain:
 
 \[
 lo\le L\le R\le hi.
 \]
 
-Đoạn [L,R) có độ dài R−L. Cập nhật điểm tại chỉ số x tương ứng đoạn [x,x+1).
+Range [L,R) has length R−L. A point update at index x corresponds to range [x,x+1).
 
-Miền không nhất thiết bắt đầu từ 0 và cũng không cần có độ rộng là lũy thừa của hai. Cây chia đôi bằng midpoint cho tới khi đoạn có độ dài 1.
+The domain need not start at 0, nor does its width have to be a power of two. The tree halves via midpoint until reaching a segment of length 1.
 
-### 3.2. Một nút lưu gì?
+### 3.2. What Does a Node Store?
 
-Trong ví dụ range add/range sum, mỗi nút lưu:
+In the range add/range sum example, each node stores:
 
-- total: tổng giá trị của toàn bộ đoạn nút quản lý.
-- lazy: giá trị cộng đang chờ được truyền xuống hai con.
-- left: con trái, có thể chưa được cấp phát.
-- right: con phải, có thể chưa được cấp phát.
+- total: total value across the entire range managed by the node.
+- lazy: addition value pending propagation down to both children.
+- left: left child, possibly unallocated.
+- right: right child, possibly unallocated.
 
-Nếu nút quản lý [a,b), midpoint là:
+If a node manages [a,b), the midpoint is:
 
 \[
 mid=a+\lfloor(b-a)/2\rfloor.
 \]
 
-Hai con đại diện:
+The two children represent:
 
-- Con trái: [a, mid).
-- Con phải: [mid, b).
+- Left child: [a, mid).
+- Right child: [mid, b).
 
-Mọi chỉ số nguyên trong đoạn cha nằm trong đúng một trong hai đoạn con.
+Every integer index in the parent's range belongs to exactly one of the two child ranges.
 
-### 3.3. Nút chưa cấp phát có ý nghĩa gì?
+### 3.3. What Does an Unallocated Node Mean?
 
-Trong ví dụ này, giá trị ban đầu của mọi vị trí là 0. Vì thế:
+In this example, the initial value at every position is 0. Therefore:
 
-- Một nhánh None không chứa cập nhật riêng nào.
-- Nếu không có lazy từ tổ tiên, tổng của nhánh đó là 0.
-- Nếu tổ tiên có lazy chưa đẩy xuống, nhánh None vẫn nhận phần cộng đó trên từng vị trí.
+- A None branch holds no dedicated updates.
+- Without lazy tags from ancestors, the sum of that branch is 0.
+- If an ancestor holds an unpushed lazy tag, the None branch still receives that addition at every position.
 
-Điểm thứ ba rất quan trọng. Không thể luôn coi nhánh thiếu là tổng 0 nếu một nút cha đang giữ lazy tag chưa được truyền xuống.
+The third point is crucial. You cannot always treat a missing branch as having sum 0 if a parent node holds a pending lazy tag.
 
-## 4. Cách cây được tạo theo nhu cầu
+## 4. How the Tree Grows on Demand
 
-### 4.1. Chỉ tạo đường đi tới vùng cập nhật
+### 4.1. Creating Only Paths to Updated Regions
 
-Giả sử miền [0,16) và ta cập nhật điểm 13.
+Suppose the domain is [0,16) and we update point 13.
 
 ~~~text
 [0,16)
@@ -138,13 +138,13 @@ Giả sử miền [0,16) và ta cập nhật điểm 13.
              [13,14)
 ~~~
 
-Chỉ những nút trên đường đi tới lá [13,14) cần được tạo. Những nhánh không liên quan vẫn là None.
+Only nodes on the path to leaf [13,14) need to be created. Unrelated branches remain None.
 
-Nếu cập nhật một đoạn lớn phủ toàn bộ [0,16), chỉ cần tạo root và lưu lazy tại root; chưa cần tạo hai con.
+If an update covers the entire [0,16), we only create root and store lazy at root; neither child needs to be created yet.
 
-### 4.2. Chia đôi miền không cần lũy thừa hai
+### 4.2. Halving Domains Without Powers of Two
 
-Với miền [0,10):
+For domain [0,10):
 
 ~~~text
              [0,10)
@@ -154,74 +154,74 @@ Với miền [0,10):
       [0,2) [2,5) [5,7) [7,10)
 ~~~
 
-Độ sâu lớn nhất vẫn O(log U), vì mỗi lần chia, độ rộng đoạn giảm gần một nửa.
+Maximum depth remains O(log U), because each split roughly halves the range width.
 
-### 4.3. Khác với cây đoạn cấp phát đầy đủ
+### 4.3. Difference from Fully Allocated Segment Trees
 
-Cây đoạn cấp phát đầy đủ tạo trước các nút cho toàn miền, kể cả vùng chưa có dữ liệu. Cây đoạn động chỉ tạo nút khi thao tác cần đi vào vùng đó.
+A fully allocated segment tree preallocates nodes for the entire domain, including unused regions. A dynamic segment tree creates nodes only when an operation enters that region.
 
-| Đặc điểm | Cây đoạn đầy đủ | Cây đoạn động |
+| Property | Full segment tree | Dynamic segment tree |
 | --- | --- | --- |
-| Miền chỉ số | Thường vừa phải | Có thể rất lớn |
-| Nút ban đầu | Cấp phát theo toàn miền | Có thể chỉ có root hoặc chưa có nút |
-| Bộ nhớ | O(U) | Theo số vùng đã chạm, thường O(Q log U) |
-| Cập nhật/truy vấn | O(log U) | O(log U) |
-| Vùng chưa dùng | Vẫn chiếm chỗ | Không cần cấp phát |
-| Cập nhật trực tuyến | Có | Có |
+| Index domain | Typically moderate | Can be huge |
+| Initial nodes | Allocated for entire domain | Can be just root or no nodes |
+| Memory | O(U) | Proportional to touched regions, typically O(Q log U) |
+| Update/query | O(log U) | O(log U) |
+| Unused regions | Still occupy space | Not allocated |
+| Online updates | Yes | Yes |
 
-Dynamic ở đây nói tới việc cấp phát cấu trúc trong lúc chạy và hỗ trợ cập nhật. Nó không có nghĩa cây tự động giữ mọi phiên bản lịch sử; persistence là một biến thể riêng.
+Dynamic here refers to allocating structure at runtime and supporting updates. It does not mean the tree automatically preserves historical versions; persistence is a separate variant.
 
-## 5. Lazy propagation cho range add và range sum
+## 5. Lazy Propagation for Range Add and Range Sum
 
-### 5.1. Hai thao tác
+### 5.1. Two Operations
 
-Ta hỗ trợ:
+We support:
 
-- range_add(L, R, delta): cộng delta vào mọi phần tử trong [L,R).
-- range_sum(L, R): trả tổng các phần tử trong [L,R).
+- range_add(L, R, delta): add delta to every element in [L,R).
+- range_sum(L, R): return the sum of elements in [L,R).
 
-Nếu một nút quản lý đoạn [a,b) và cộng delta lên toàn đoạn, tổng tăng:
+If a node manages [a,b) and delta is added to the whole range, the sum increases by:
 
 \[
 delta\cdot(b-a).
 \]
 
-Ta cập nhật total ngay và cộng delta vào lazy. Chưa cần đi xuống hai con.
+We update total immediately and add delta to lazy. No need to descend to both children yet.
 
-### 5.2. Ý nghĩa lazy tag
+### 5.2. Meaning of the Lazy Tag
 
-Lazy tag cho biết một lượng cộng đã được áp dụng cho toàn đoạn nút quản lý nhưng chưa được phản ánh trong các nút con.
+The lazy tag indicates an addition already applied to the node's entire range that has not yet been reflected in its child nodes.
 
-Ví dụ:
+Example:
 
 ~~~text
-Nút [0,8):
+Node [0,8):
 total = 24
 lazy  = 3
 
-Điều đó có nghĩa mỗi vị trí trong [0,8) đã được cộng thêm 3.
-Tổng tăng 3 * 8 = 24.
+This means every position in [0,8) has had 3 added.
+Total increased by 3 * 8 = 24.
 ~~~
 
-Các con có thể chưa tồn tại hoặc chưa phản ánh lượng cộng này. Khi một cập nhật cần đi sâu vào một phần của đoạn, ta đẩy lazy xuống hai con.
+The children may not exist yet or may not reflect this addition. When an update needs to descend into part of the range, we push lazy down to both children.
 
-### 5.3. Đẩy lazy (push)
+### 5.3. Pushing Lazy Down
 
-Nếu node quản lý [a,b) có lazy = d và b−a > 1:
+If a node managing [a,b) has lazy = d and b−a > 1:
 
-1. Tạo con trái và con phải nếu chúng chưa tồn tại.
-2. Cộng d × độ dài đoạn trái vào tổng con trái.
-3. Cộng d vào lazy của con trái.
-4. Làm tương tự với con phải.
-5. Đặt lazy của node cha về 0.
+1. Create left and right children if they do not exist yet.
+2. Add d × left range length to the left child's total.
+3. Add d to the left child's lazy.
+4. Do the same for the right child.
+5. Reset the parent node's lazy to 0.
 
-Sau đó hai con đã phản ánh đầy đủ phần cập nhật trước đây. Ta có thể tiếp tục cập nhật một nhánh mà không làm mất ảnh hưởng của các lần cộng cũ.
+Afterward, both children fully reflect previous updates. We can proceed to update one branch without losing the effect of earlier additions.
 
-## 6. Cài đặt cây đoạn động trong Python
+## 6. Dynamic Segment Tree Implementation in Python
 
-### 6.1. Nút và lớp DynamicSegmentTree
+### 6.1. Node and DynamicSegmentTree Class
 
-Cài đặt dưới đây dùng miền số nguyên cố định [lo, hi), giá trị ban đầu bằng 0 và hỗ trợ range add/range sum.
+The implementation below uses a fixed integer domain [lo, hi), initial values of 0, and supports range add/range sum.
 
 ~~~python
 class _Node:
@@ -237,9 +237,9 @@ class _Node:
 class DynamicSegmentTree:
     def __init__(self, lo, hi):
         if not isinstance(lo, int) or not isinstance(hi, int):
-            raise TypeError("lo và hi phải là số nguyên")
+            raise TypeError("lo and hi must be integers")
         if lo >= hi:
-            raise ValueError("miền phải thỏa lo < hi")
+            raise ValueError("domain must satisfy lo < hi")
 
         self.lo = lo
         self.hi = hi
@@ -323,13 +323,13 @@ class DynamicSegmentTree:
             return 0
 
         if node is None:
-            # Nhánh chưa cấp phát nhận lazy từ tổ tiên,
-            # nên mỗi vị trí có giá trị carry.
+            # Unallocated branch inherits lazy from ancestors,
+            # so every position has value carry.
             return carry * (overlap_hi - overlap_lo)
 
         if ql <= seg_lo and seg_hi <= qr:
-            # node.total đã gồm lazy của chính node,
-            # carry chỉ chứa lazy chưa đẩy từ tổ tiên.
+            # node.total already includes this node's own lazy;
+            # carry only holds unpushed lazy from ancestors.
             return node.total + carry * (seg_hi - seg_lo)
 
         carry += node.lazy
@@ -359,24 +359,24 @@ class DynamicSegmentTree:
 
     def _check_range(self, left, right):
         if not isinstance(left, int) or not isinstance(right, int):
-            raise TypeError("biên truy vấn phải là số nguyên")
+            raise TypeError("query boundaries must be integers")
         if not self.lo <= left <= right <= self.hi:
-            raise IndexError("đoạn phải nằm trong miền [lo, hi)")
+            raise IndexError("range must lie within domain [lo, hi)")
 ~~~
 
-### 6.2. Vì sao truy vấn không cần tạo nút?
+### 6.2. Why Don't Queries Need to Create Nodes?
 
-Trong _range_sum, nếu node là None, thuật toán trả:
+In _range_sum, if node is None, the algorithm returns:
 
 \[
-carry\times\text{độ dài phần giao}.
+carry\times\text{overlap length}.
 \]
 
-carry là tổng các lazy tag từ những tổ tiên chưa đẩy xuống. Vì nhánh chưa cấp phát không có cập nhật riêng, mọi vị trí trong nhánh có cùng giá trị mặc định cộng với carry.
+carry is the sum of lazy tags from ancestors that have not been pushed down. Because an unallocated branch has no individual updates, every position in the branch has the default value plus carry.
 
-Truy vấn chỉ đọc cây. Nó không gọi _push, không tạo node và không thay đổi lazy tag. Điều này giúp số nút không tăng chỉ vì có nhiều truy vấn trên các vùng chưa từng cập nhật.
+Queries only read the tree. They do not call _push, create nodes, or mutate lazy tags. This ensures node count does not grow merely from many queries over untouched regions.
 
-Ví dụ, sau khi cộng 2 lên toàn miền, root giữ lazy = 2 nhưng hai con vẫn có thể chưa tồn tại. Truy vấn nửa trái sẽ trả 2 nhân với độ dài nửa trái; nó không cần tạo con trái.
+For instance, after adding 2 across the entire domain, root holds lazy = 2 while both children may still not exist. Querying the left half returns 2 times the left half's length without creating the left child.
 
 ~~~python
 lazy_tree = DynamicSegmentTree(0, 16)
@@ -387,7 +387,7 @@ assert lazy_tree.range_sum(0, 8) == 16
 assert lazy_tree.root.left is None
 ~~~
 
-### 6.3. Ví dụ trên miền một tỷ chỉ số
+### 6.3. Example on a One-Billion Index Domain
 
 ~~~python
 tree = DynamicSegmentTree(0, 1_000_000_000)
@@ -406,370 +406,370 @@ assert tree.range_sum(10, 25) == 46
 assert tree.range_sum(0, 1_000_000_000) == 46
 ~~~
 
-Giải thích:
+Explanation:
 
-- Lần đầu cộng 3 vào 10 vị trí, tổng tăng 30.
-- Lần sau cộng 2 vào 10 vị trí, tổng tăng thêm 20.
-- Đoạn [15,20) nhận cả hai lần cộng, mỗi vị trí có giá trị 5, tổng là 25.
-- point_set(17, 1) đổi vị trí 17 từ 5 thành 1, tổng toàn miền giảm 4 còn 46.
+- First add 3 to 10 positions; sum increases by 30.
+- Next add 2 to 10 positions; sum increases by another 20.
+- Range [15,20) received both additions, so each position has value 5, total 25.
+- point_set(17, 1) changes position 17 from 5 to 1; total domain sum drops by 4 to 46.
 
-Mặc dù miền có một tỷ vị trí, các thao tác chỉ tạo những nút cần thiết trên các nhánh liên quan tới hai đoạn cập nhật.
+Even though the domain has one billion positions, operations create only the necessary nodes along branches covering the two updated ranges.
 
-### 6.4. Cập nhật điểm và gán điểm
+### 6.4. Point Updates and Point Assignment
 
-- point_add(x, delta) tương đương range_add(x, x+1, delta).
-- point_value(x) tương đương truy vấn tổng [x,x+1).
-- point_set(x, value) đọc giá trị cũ rồi cộng phần chênh lệch.
+- point_add(x, delta) is equivalent to range_add(x, x+1, delta).
+- point_value(x) is equivalent to querying sum [x,x+1).
+- point_set(x, value) reads the old value and adds the difference.
 
-point_set dùng hai thao tác O(log U), nên vẫn là O(log U).
+point_set uses two O(log U) operations, so it remains O(log U).
 
-## 7. Bất biến và tính đúng đắn
+## 7. Invariants and Correctness
 
-### 7.1. Bất biến tổng của node
+### 7.1. Node Sum Invariant
 
-Với node quản lý đoạn [a,b), total luôn bằng tổng giá trị logic của mọi vị trí trong đoạn đó, bao gồm cả các cập nhật đã lưu trong lazy. Khi lazy chưa được đẩy xuống, bất biến là:
+For a node managing [a,b), total always equals the sum of logical values at all positions in that range, including updates stored in lazy. When lazy has not been pushed down, the invariant is:
 
 \[
 node.total=sum(left)+sum(right)+node.lazy\cdot(b-a),
 \]
 
-trong đó một con chưa cấp phát đóng góp 0 vào hai tổng con. Sau khi push lazy, các con nhận phần cộng còn chờ, lazy của cha bằng 0 và tổng hai con bằng tổng cha.
+where an unallocated child contributes 0 to the two child sums. After pushing lazy, the children receive the pending addition, the parent's lazy becomes 0, and the sum of the two children equals the parent's total.
 
-### 7.2. Bất biến lazy
+### 7.2. Lazy Invariant
 
-lazy = d nghĩa là mọi vị trí trong đoạn node quản lý đã nhận thêm d, nhưng các nút con chưa nhận phần cộng đó.
+lazy = d means every position in the range managed by the node has received +d, while its child nodes have not yet received that addition.
 
-Khi đẩy lazy, mỗi con nhận cùng d. Vì tổng con tăng theo độ dài đoạn con, tổng tăng của hai con cộng lại đúng bằng:
+When pushing lazy, each child receives the same d. Because child totals grow proportionally to their subrange lengths, the total increases of both children sum to:
 
 \[
 d\cdot(mid-a)+d\cdot(b-mid)=d\cdot(b-a).
 \]
 
-Do đó việc push giữ nguyên tổng logic của node.
+Thus pushing preserves the node's logical total.
 
-### 7.3. Bất biến của nhánh chưa cấp phát
+### 7.3. Unallocated Branch Invariant
 
-Nếu một nhánh là None, nhánh đó chưa có cập nhật riêng. Mọi ảnh hưởng từ tổ tiên được truyền dưới dạng carry.
+If a branch is None, that branch has no individual updates. Any influence from ancestors is carried via the carry parameter.
 
-Vì vậy, trên phần giao có độ dài t, tổng của nhánh thiếu là:
+Therefore, over an overlap of length t, the missing branch's sum is:
 
 \[
 carry\cdot t.
 \]
 
-Đây là lý do truy vấn có thể trả kết quả chính xác mà không cần tạo node.
+This is why queries return exact answers without creating nodes.
 
-### 7.4. Cập nhật một phần đoạn
+### 7.4. Partial Range Update
 
-Khi cập nhật chỉ phủ một phần node:
+When an update only partially covers a node:
 
-1. Push lazy của node xuống con nếu cần.
-2. Cập nhật đệ quy những con giao với đoạn truy vấn.
-3. Tính lại tổng node bằng tổng hai con.
+1. Push the node's lazy down to children if needed.
+2. Recursively update children intersecting the query range.
+3. Recompute the node's total as the sum of its two children.
 
-Nhờ bất biến tổng và lazy, mọi cập nhật giữ đúng kết quả cho các truy vấn tiếp theo.
+Thanks to the total and lazy invariants, every update preserves exact results for subsequent queries.
 
-## 8. Độ phức tạp
+## 8. Complexity
 
-Gọi U = hi−lo là số vị trí nguyên trong miền, Q là số thao tác cập nhật và H = O(log U) là chiều cao cây.
+Let U = hi−lo be the number of integer positions in the domain, Q be the number of update operations, and H = O(log U) be the tree height.
 
-### 8.1. Thời gian
+### 8.1. Time
 
-| Thao tác | Độ phức tạp |
+| Operation | Complexity |
 | --- | --- |
-| Khởi tạo | O(1) |
-| Cập nhật đoạn cộng | O(log U) |
-| Truy vấn tổng đoạn | O(log U) |
-| Cập nhật điểm | O(log U) |
-| Đọc một điểm | O(log U) |
-| Gán một điểm | O(log U) |
+| Initialization | O(1) |
+| Range-add update | O(log U) |
+| Range sum query | O(log U) |
+| Point update | O(log U) |
+| Point read | O(log U) |
+| Point assignment | O(log U) |
 
-Mỗi thao tác đi qua một số nút tỷ lệ với chiều cao cây. Cập nhật đoạn với lazy propagation chỉ thăm các nút biên và những nút phủ hoàn toàn; số nút được thăm là O(log U).
+Each operation traverses a number of nodes proportional to tree height. Range updates with lazy propagation only visit boundary nodes and fully covered nodes; the number of visited nodes is O(log U).
 
-### 8.2. Bộ nhớ
+### 8.2. Space
 
-Mỗi lần cập nhật chỉ cần tạo các nút trên những nhánh được chạm. Với Q cập nhật, cận trên thường dùng là:
+Each update only needs to create nodes along touched branches. For Q updates, a standard upper bound is:
 
 \[
 O(Q(1+\log U)).
 \]
 
-Số nút cũng không thể vượt quá số nút của cây đầy đủ trên U lá, có bậc O(U). Có thể mô tả cận tổng quát là:
+The number of nodes also cannot exceed that of a full tree over U leaves, which is O(U). A general bound can be written as:
 
 \[
 O(\min(U,Q(1+\log U)))
 \]
 
-cho chuỗi Q cập nhật đoạn trong mô hình này, bỏ qua hằng số và overhead object.
+for a sequence of Q range updates in this model, ignoring constant factors and object overhead.
 
-Nếu nhiều cập nhật lặp lại cùng vùng, các nút cũ được tái sử dụng nên số nút thực tế có thể nhỏ hơn nhiều. Truy vấn không cấp phát nút.
+If many updates repeatedly hit the same region, existing nodes are reused so actual node count can be much smaller. Queries allocate no nodes.
 
-### 8.3. So với cây đoạn cấp phát đầy đủ
+### 8.3. Comparison with Fully Allocated Segment Trees
 
-Cây đoạn đầy đủ cần O(U) nút ngay từ đầu. Cây đoạn động chỉ dùng bộ nhớ theo các vùng đã được chạm.
+A full segment tree requires O(U) nodes upfront. A dynamic segment tree only consumes memory for touched regions.
 
-Khi dữ liệu dày hoặc phần lớn miền được cập nhật, cây động có thể dần tiến gần kích thước O(U) và không còn lợi thế bộ nhớ. Khi đó một mảng hoặc cây đoạn cấp phát đầy đủ có thể đơn giản và nhanh hơn.
+When data becomes dense or most of the domain gets updated, a dynamic tree can approach O(U) size and lose its memory advantage. In that case, a flat array or fully allocated segment tree is simpler and faster.
 
-## 9. So sánh với nén tọa độ
+## 9. Comparison with Coordinate Compression
 
-### 9.1. Nén tọa độ là gì?
+### 9.1. What Is Coordinate Compression?
 
-Nếu biết trước tất cả tọa độ sẽ xuất hiện, ta có thể sắp xếp các tọa độ phân biệt và ánh xạ chúng thành chỉ số 0,1,2,...
+If all coordinates that will appear are known ahead of time, we can sort the distinct coordinates and map them to indices 0,1,2,...
 
-Ví dụ:
-
-~~~text
-Tọa độ gốc:  [10, 1000, 1000000000]
-Chỉ số nén:  [ 0,    1,          2]
-~~~
-
-Khi chỉ cần lưu giá trị tại các tọa độ đã biết, nén tọa độ biến miền rất lớn thành miền nhỏ có kích thước bằng số tọa độ phân biệt.
-
-### 9.2. Khi nào nén tọa độ tốt hơn?
-
-- Biết trước tất cả điểm cập nhật và truy vấn.
-- Số tọa độ phân biệt nhỏ.
-- Muốn dùng segment tree/Fenwick tree thông thường.
-- Cần giảm chiều sâu hoặc giảm overhead cấp phát node.
-
-Nếu có K tọa độ phân biệt và K nhỏ, cây đoạn trên miền nén dùng O(K) bộ nhớ, có thể đơn giản hơn cây đoạn động trên U rất lớn.
-
-### 9.3. Cẩn thận với độ dài thực của đoạn
-
-Nén tọa độ giữ thứ tự nhưng không giữ khoảng cách giữa các tọa độ.
-
-Ví dụ:
+Example:
 
 ~~~text
-Tọa độ:  [10, 1000, 1000000000]
-Chỉ số:  [ 0,    1,          2]
+Original coords:   [10, 1000, 1000000000]
+Compressed index:  [ 0,    1,          2]
 ~~~
 
-Khoảng cách giữa 10 và 1000 không bằng khoảng cách giữa 1000 và 1.000.000.000. Nếu bài toán cộng một giá trị lên **mọi số nguyên trong một khoảng** rồi hỏi tổng theo số điểm nguyên, không thể coi mỗi chỉ số nén có trọng số 1.
+When we only need to store values at known coordinates, coordinate compression shrinks a huge domain into a small domain equal to the number of distinct coordinates.
 
-Cần chia trục thành các đoạn cơ sở giữa những biên đã nén và lưu độ dài thực của mỗi đoạn. Khi cập nhật cộng d trên một đoạn có độ dài L, tổng tăng d×L.
+### 9.2. When Is Coordinate Compression Better?
 
-Nén tọa độ đơn giản hơn khi các phần tử được xem như các điểm rời rạc; với cập nhật trên khoảng liên tục hoặc số nguyên có độ dài quan trọng, phải giữ trọng số độ dài.
+- All update and query points are known upfront.
+- The number of distinct coordinates is small.
+- You want to use a standard segment tree or Fenwick tree.
+- You need to reduce tree depth or node allocation overhead.
 
-### 9.4. Cây đoạn động và nén tọa độ
+If there are K distinct coordinates and K is small, a segment tree on the compressed domain uses O(K) space, which can be simpler than a dynamic segment tree over a huge U.
 
-| Tiêu chí | Cây đoạn động | Nén tọa độ + cây đoạn |
+### 9.3. Beware of Real Segment Lengths
+
+Coordinate compression preserves order but does not preserve distances between coordinates.
+
+Example:
+
+~~~text
+Coordinates:  [10, 1000, 1000000000]
+Indices:      [ 0,    1,          2]
+~~~
+
+The gap between 10 and 1000 is not equal to the gap between 1000 and 1,000,000,000. If a problem adds a value to **every integer in an interval** and queries the sum over integer points, you cannot treat each compressed index as having weight 1.
+
+You must split the axis into elementary intervals between compressed boundaries and store the real length of each interval. When adding d across a segment of length L, the sum increases by d×L.
+
+Coordinate compression is simpler when elements are treated as discrete points; for updates over continuous intervals or integers where length matters, real length weights must be preserved.
+
+### 9.4. Dynamic Segment Tree vs. Coordinate Compression
+
+| Criterion | Dynamic segment tree | Coordinate compression + segment tree |
 | --- | --- | --- |
-| Biết trước tọa độ | Không bắt buộc | Thường cần |
-| Cập nhật trực tuyến tọa độ mới | Tự nhiên trong miền cố định | Cần xây lại hoặc cấu trúc khác |
-| Miền chỉ số | Rất lớn, liên tục | K tọa độ đã biết |
-| Bộ nhớ | Theo vùng được chạm | O(K) |
-| Khoảng cách thực | Giữ trực tiếp theo miền | Phải lưu độ dài nếu cần |
-| Cài đặt | Phức tạp hơn | Thường đơn giản hơn |
+| Known coordinates upfront | Not required | Usually required |
+| Online updates at new coordinates | Natural within fixed domain | Needs rebuilding or another structure |
+| Index domain | Very large, continuous | K known coordinates |
+| Memory | Proportional to touched regions | O(K) |
+| Real distances | Preserved directly by domain | Must store lengths if needed |
+| Implementation | More complex | Usually simpler |
 
-## 10. So sánh với Fenwick tree và các cấu trúc khác
+## 10. Comparison with Fenwick Trees and Other Structures
 
-### 10.1. Fenwick tree
+### 10.1. Fenwick Tree
 
-Fenwick tree thường dùng mảng kích thước U và có O(log U) cho cập nhật điểm/truy vấn tổng tiền tố. Nếu U rất lớn, mảng Fenwick đầy đủ vẫn cần O(U) bộ nhớ.
+A Fenwick tree typically uses an array of size U and runs in O(log U) for point updates and prefix sum queries. If U is huge, a full Fenwick array still needs O(U) memory.
 
-Có thể xây Fenwick thưa bằng hash map để chỉ lưu các chỉ số nội bộ đã chạm, nhưng việc quản lý chỉ số và miền lớn cần cẩn thận. Với range add/range sum và miền thưa, cây đoạn động là một lựa chọn tổng quát, dễ mở rộng lazy tag hơn.
+A sparse Fenwick tree can be built using a hash map to store only touched internal indices, though managing indices and large domains requires care. For range add/range sum on a sparse domain, a dynamic segment tree is a more general option and easier to extend with lazy tags.
 
-### 10.2. Segment tree thông thường
+### 10.2. Standard Segment Tree
 
-Nếu U vừa phải, cây đoạn cấp phát đầy đủ có ưu điểm:
+If U is moderate, a fully allocated segment tree offers advantages:
 
-- Mảng liên tục, ít overhead object.
-- Truy cập cache tốt.
-- Không cần kiểm tra node None.
-- Cài đặt và gỡ lỗi đơn giản.
+- Contiguous array, low object overhead.
+- Good cache locality.
+- No None node checks needed.
+- Simpler to implement and debug.
 
-Chỉ nên trả chi phí phức tạp của cây động khi miền lớn hoặc sparse allocation đem lại lợi ích rõ ràng.
+Only pay the complexity cost of a dynamic tree when a large domain or sparse allocation yields clear benefits.
 
-### 10.3. Persistent dynamic segment tree
+### 10.3. Persistent Dynamic Segment Tree
 
-Cây đoạn động trong bài là cấu trúc mutable: cập nhật thay đổi root hiện tại. Một biến thể persistent tạo các nút mới trên đường đi cập nhật và chia sẻ những nhánh không đổi với phiên bản trước.
+The dynamic segment tree in this lesson is mutable: updates modify the current root. A persistent variant creates new nodes along the update path and shares unchanged branches with prior versions.
 
-Persistent dynamic segment tree hữu ích khi cần truy vấn nhiều phiên bản lịch sử, nhưng tốn thêm bộ nhớ theo số nút mới của mỗi phiên bản. Không nên nhầm cấp phát động với persistence: cấp phát động tiết kiệm vùng chưa dùng; persistence giữ lại trạng thái cũ.
+A persistent dynamic segment tree is useful when querying multiple historical versions, at the cost of extra memory for newly created nodes per version. Do not confuse dynamic allocation with persistence: dynamic allocation saves space on unused regions; persistence retains old states.
 
-## 11. Mở rộng: miền lớn, dữ liệu mặc định và lazy tag
+## 11. Extensions: Large Domains, Default Data, and Lazy Tags
 
-### 11.1. Giá trị mặc định khác 0
+### 11.1. Non-Zero Default Values
 
-Nếu mọi vị trí ban đầu có giá trị c, một nhánh chưa cấp phát không còn có tổng 0. Tổng mặc định của đoạn [a,b) là:
+If every initial position has value c, an unallocated branch no longer has sum 0. The default sum of range [a,b) is:
 
 \[
 c\cdot(b-a).
 \]
 
-Có thể thay hàm tổng của node thiếu bằng tổng mặc định đó, đồng thời điều chỉnh lazy tag theo định nghĩa. Cần giữ nhất quán giữa giá trị nền và phần cập nhật cộng thêm.
+We can replace the missing-node sum function with that default sum and adjust lazy tags accordingly. Maintain consistency between base values and additive updates.
 
-### 11.2. Phép toán khác tổng
+### 11.2. Operations Other Than Sum
 
-Cây đoạn động không chỉ dành cho tổng. Mỗi node có thể lưu min, max, gcd hoặc một aggregate khác nếu có phép kết hợp phù hợp.
+A dynamic segment tree is not limited to sums. Each node can store min, max, gcd, or another aggregate given a suitable associative combine operation.
 
-Tuy nhiên, cách xử lý node thiếu phụ thuộc identity/default của phép toán. Ví dụ:
+However, handling missing nodes depends on the operation's identity/default. For example:
 
-- Tổng: identity 0.
-- Min: thường cần +∞ nếu chưa có giá trị.
-- Max: thường cần −∞.
+- Sum: identity 0.
+- Min: typically needs +∞ if no values exist yet.
+- Max: typically needs −∞.
 - GCD: identity 0.
 
-Nếu cập nhật đoạn, lazy tag phải có cách tác động đúng lên aggregate. Không thể thay công thức tăng tổng bằng cùng công thức cho mọi phép toán.
+With range updates, the lazy tag must act properly on the aggregate. You cannot reuse the sum-increment formula for every operation.
 
-### 11.3. Lazy assignment và các loại cập nhật khác
+### 11.3. Lazy Assignment and Other Update Types
 
-Ngoài range add, có thể hỗ trợ:
+Besides range add, we can support:
 
-- Gán toàn bộ đoạn thành một giá trị.
-- Cộng rồi gán theo một thứ tự xác định.
-- Các phép biến đổi affine x ↦ ax+b.
+- Assigning a whole range to a single value.
+- Adding and assigning in a specified order.
+- Affine transformations x ↦ ax+b.
 
-Khi có nhiều loại tag, phải xác định quy tắc **hợp thành lazy tag**: tag mới áp dụng trước hay sau tag cũ, và tag kết hợp được biểu diễn bằng công thức nào. Thứ tự sai sẽ tạo lỗi khi push xuống con.
+With multiple tag types, define **lazy tag composition** rules: whether the new tag applies before or after the old tag, and the formula for the combined tag. Wrong order causes bugs when pushing down to children.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-**Lỗi 1 — Cấp phát toàn bộ cây ngay từ đầu.** Làm mất lợi ích chính của dynamic segment tree trên miền lớn.
+**Mistake 1 — Preallocating the entire tree upfront.** Defeats the main benefit of a dynamic segment tree on large domains.
 
-**Lỗi 2 — Quên rằng node None vẫn có thể chịu lazy từ tổ tiên.** Trả 0 cho mọi nhánh thiếu sẽ sai sau khi có cập nhật toàn đoạn ở một nút cha.
+**Mistake 2 — Forgetting that a None node can still inherit lazy from ancestors.** Returning 0 for every missing branch fails after a full-range update at a parent node.
 
-**Lỗi 3 — Query gọi push và tạo node.** Có thể đúng về kết quả nhưng làm truy vấn thay đổi bộ nhớ; nếu muốn query read-only, mang lazy của tổ tiên bằng biến carry.
+**Mistake 3 — Query calling push and creating nodes.** Results may be right, but queries mutate memory; if read-only queries are desired, pass ancestor lazy via a carry parameter.
 
-**Lỗi 4 — Push lazy nhưng không cập nhật tổng hai con theo độ dài đoạn.** Mỗi con phải tăng delta × chiều dài đoạn con.
+**Mistake 4 — Pushing lazy without scaling child sums by segment length.** Each child must increase by delta × child segment length.
 
-**Lỗi 5 — Quên xóa lazy ở cha sau khi push.** Nếu không đặt lazy cha về 0, các truy vấn sau có thể cộng cùng một tag hai lần.
+**Mistake 5 — Forgetting to clear parent lazy after push.** Without resetting parent lazy to 0, subsequent queries can double-count the same tag.
 
-**Lỗi 6 — Sau cập nhật một phần không tính lại tổng node.** Tổng cha phải bằng tổng hai con sau khi lazy đã được đẩy.
+**Mistake 6 — Not recomputing node total after a partial update.** Parent total must equal the sum of both children once lazy has been pushed.
 
-**Lỗi 7 — Dùng sai miền đóng và nửa mở.** Bài này dùng [lo,hi), nên chỉ số lớn nhất là hi−1 và độ dài đoạn là hi−lo.
+**Mistake 7 — Mixing up closed and half-open domains.** This lesson uses [lo,hi), so the largest index is hi−1 and segment length is hi−lo.
 
-**Lỗi 8 — Chia miền sai midpoint.** Dùng midpoint nằm giữa hai nửa và đảm bảo miền con giảm độ rộng; không để đệ quy lặp lại cùng đoạn.
+**Mistake 8 — Computing midpoint wrongly.** Use a midpoint strictly between both halves so child domains shrink; never let recursion repeat the same segment.
 
-**Lỗi 9 — Dùng None vừa biểu thị vùng chưa cấp phát vừa biểu thị giá trị hợp lệ.** Node thiếu là trạng thái cấu trúc, không phải một giá trị dữ liệu; cần định nghĩa rõ giá trị mặc định.
+**Mistake 9 — Using None for both unallocated regions and valid data values.** A missing node is a structural state, not a data value; define default values explicitly.
 
-**Lỗi 10 — Cho rằng nén tọa độ luôn giữ độ dài.** Nén thứ tự không giữ khoảng cách; cập nhật trên đoạn cần độ dài thực phải lưu trọng số độ dài.
+**Mistake 10 — Assuming coordinate compression preserves lengths.** Order compression does not preserve distances; range updates needing real length must store length weights.
 
-**Lỗi 11 — Chọn cây động dù miền nhỏ.** Cây đầy đủ có thể nhanh và tiết kiệm overhead hơn khi U vừa phải.
+**Mistake 11 — Choosing a dynamic tree despite a small domain.** A full tree can be faster and have less overhead when U is moderate.
 
-**Lỗi 12 — Quên giới hạn miền.** Mọi cập nhật và truy vấn phải nằm trong [lo,hi); chỉ số ngoài miền cần bị từ chối hoặc xử lý theo chính sách rõ ràng.
+**Mistake 12 — Forgetting domain bounds.** All updates and queries must lie within [lo,hi); out-of-domain indices must be rejected or handled per an explicit policy.
 
-**Lỗi 13 — Nghĩ persistent và dynamic là một khái niệm.** Dynamic nói về cấp phát nút theo nhu cầu; persistent nói về giữ nhiều phiên bản.
+**Mistake 13 — Thinking persistent and dynamic are the same concept.** Dynamic refers to on-demand node allocation; persistent refers to retaining multiple versions.
 
-**Lỗi 14 — Không kiểm thử cập nhật toàn đoạn rồi truy vấn một phần.** Đây là trường hợp dễ phát hiện lỗi truyền lazy qua nhánh chưa cấp phát.
+**Mistake 14 — Not testing a full-domain update followed by a partial query.** This case readily catches bugs in propagating lazy across unallocated child branches.
 
-## 13. Bài tập vận dụng có đáp án
+## 13. Practice Exercises with Answers
 
-Dùng cây đoạn động trên miền [0, 16), ban đầu mọi giá trị bằng 0.
+Use a dynamic segment tree over domain [0, 16), initially all zeros.
 
-### Bài 1 — Miền chỉ số
+### Exercise 1 — Index Domain
 
-Những chỉ số nguyên nào hợp lệ trong [0,16)?
+Which integer indices are valid in [0,16)?
 
-**Đáp án:** Từ 0 đến 15.
+**Answer:** 0 through 15.
 
-### Bài 2 — Cập nhật điểm
+### Exercise 2 — Point Update
 
-Gọi point_add(5, 7). Giá trị tại chỉ số 5 là bao nhiêu?
+Call point_add(5, 7). What is the value at index 5?
 
-**Đáp án:** 7.
+**Answer:** 7.
 
-### Bài 3 — Truy vấn đoạn
+### Exercise 3 — Range Query
 
-Sau cập nhật trên, range_sum(0, 8) trả về bao nhiêu?
+After the update above, what does range_sum(0, 8) return?
 
-**Đáp án:** 7.
+**Answer:** 7.
 
-### Bài 4 — Cập nhật đoạn
+### Exercise 4 — Range Update
 
-Gọi range_add(4, 10, 3). Tổng trên [4,10) tăng bao nhiêu?
+Call range_add(4, 10, 3). By how much does the sum on [4,10) increase?
 
-**Đáp án:** 6 vị trí × 3 = 18.
+**Answer:** 6 positions × 3 = 18.
 
-### Bài 5 — Hai cập nhật chồng lấp
+### Exercise 5 — Two Overlapping Updates
 
-Sau Bài 2 và Bài 4, giá trị tại chỉ số 5 là bao nhiêu?
+After Exercise 2 and Exercise 4, what is the value at index 5?
 
-**Đáp án:** 10, vì nhận 7 từ cập nhật điểm và thêm 3 từ cập nhật đoạn.
+**Answer:** 10, receiving 7 from the point update plus 3 from the range update.
 
-### Bài 6 — Tổng đoạn
+### Exercise 6 — Range Sum
 
-Sau hai cập nhật trên, range_sum(4,10) bằng bao nhiêu?
+After both updates above, what is range_sum(4,10)?
 
-**Đáp án:** 25: sáu vị trí nhận 3, riêng vị trí 5 nhận thêm 7.
+**Answer:** 25: six positions receive 3, and position 5 additionally receives 7.
 
-### Bài 7 — Nhánh chưa cấp phát
+### Exercise 7 — Unallocated Branch
 
-Nếu root có lazy = 2 trên toàn [0,16) nhưng con trái chưa được tạo, tổng logic của [0,8) là bao nhiêu?
+If root has lazy = 2 across all of [0,16) while its left child has not been created, what is the logical sum of [0,8)?
 
-**Đáp án:** 2 × 8 = 16. Nhánh thiếu vẫn nhận lazy từ tổ tiên.
+**Answer:** 2 × 8 = 16. A missing branch still inherits lazy from its ancestors.
 
-### Bài 8 — Query có tạo node không?
+### Exercise 8 — Does Query Create Nodes?
 
-Trong cài đặt của bài, gọi range_sum trên vùng chưa cập nhật có tạo node mới không?
+In this lesson's implementation, does calling range_sum on an untouched region create new nodes?
 
-**Đáp án:** Không. Hàm query truyền carry và trả tổng của nhánh None trực tiếp.
+**Answer:** No. The query function passes carry and returns the sum of a None branch directly.
 
-### Bài 9 — Độ sâu
+### Exercise 9 — Depth
 
-Miền có U = 1.024 vị trí. Chiều cao cây có bậc bao nhiêu?
+A domain has U = 1,024 positions. What is the order of tree height?
 
-**Đáp án:** O(log₂ 1.024) = O(10), tức khoảng 10 lần chia đôi từ root tới lá.
+**Answer:** O(log₂ 1,024) = O(10), roughly 10 halvings from root to leaf.
 
-### Bài 10 — Bộ nhớ
+### Exercise 10 — Memory
 
-Nếu có Q điểm cập nhật khác nhau, cận bộ nhớ thường dùng là gì?
+If there are Q distinct point updates, what is the typical memory bound?
 
-**Đáp án:** O(Q log U) nút, đồng thời không vượt quá O(U) nút của cây đầy đủ.
+**Answer:** O(Q log U) nodes, while never exceeding the O(U) nodes of a full tree.
 
-### Bài 11 — Nén tọa độ
+### Exercise 11 — Coordinate Compression
 
-Có ba tọa độ 10, 1000, 1.000.000.000. Sau nén, khoảng cách giữa các chỉ số liên tiếp có bằng nhau không?
+There are three coordinates: 10, 1000, 1,000,000,000. After compression, are the gaps between consecutive indices equal?
 
-**Đáp án:** Không. Nén giữ thứ tự, không giữ khoảng cách thực.
+**Answer:** No. Compression preserves order, not actual distances.
 
-### Bài 12 — Chọn cấu trúc
+### Exercise 12 — Choosing a Structure
 
-Nếu biết trước toàn bộ K tọa độ và K rất nhỏ, lựa chọn nào thường đơn giản?
+If all K coordinates are known upfront and K is very small, which choice is usually simpler?
 
-**Đáp án:** Nén tọa độ rồi dùng Fenwick tree hoặc segment tree trên K chỉ số.
+**Answer:** Compress coordinates and use a Fenwick tree or segment tree over K indices.
 
-### Bài 13 — Persistence
+### Exercise 13 — Persistence
 
-Cây đoạn động mutable trong bài có tự giữ phiên bản trước mỗi cập nhật không?
+Does the mutable dynamic segment tree in this lesson automatically retain versions prior to each update?
 
-**Đáp án:** Không. Muốn truy vấn nhiều phiên bản cần persistent segment tree hoặc cơ chế lưu phiên bản riêng.
+**Answer:** No. Querying multiple versions requires a persistent segment tree or a separate versioning mechanism.
 
-### Bài 14 — Kiểm thử lazy
+### Exercise 14 — Testing Lazy
 
-Vì sao cần kiểm thử cập nhật toàn miền rồi truy vấn một nửa miền?
+Why should you test a full-domain update followed by querying half the domain?
 
-**Đáp án:** Để kiểm tra query có mang lazy từ cha qua nhánh con chưa cấp phát chính xác hay không.
+**Answer:** To verify whether the query properly carries parent lazy across unallocated child branches.
 
-## 14. Quy trình chọn cây đoạn động
+## 14. Workflow for Choosing a Dynamic Segment Tree
 
-Trước khi chọn cấu trúc, hãy xác định:
+Before selecting a structure, determine:
 
-1. **Miền chỉ số U:** Có quá lớn để cấp phát mảng hoặc cây đầy đủ không?
-2. **Mức độ thưa:** Có bao nhiêu vị trí hoặc vùng thực sự được cập nhật?
-3. **Tính trực tuyến:** Có biết trước mọi tọa độ hay cập nhật mới có thể xuất hiện bất kỳ lúc nào?
-4. **Loại thao tác:** Point update, range update, range sum, min/max hay truy vấn khác?
-5. **Giá trị mặc định:** Một nhánh chưa cấp phát đại diện cho dữ liệu nào?
-6. **Lazy tag:** Cập nhật có thể được áp dụng lên aggregate mà không đi xuống từng lá không?
-7. **Độ dài thực:** Nếu dùng nén tọa độ, khoảng cách giữa các tọa độ có ảnh hưởng kết quả không?
-8. **Bộ nhớ:** O(Q log U) có nhỏ hơn cấp phát O(U) trong workload dự kiến không?
-9. **Phiên bản:** Có cần giữ trạng thái cũ để truy vấn đồng thời không? Nếu có, cân nhắc persistence.
-10. **Kiểm thử:** Cập nhật toàn miền, cập nhật một điểm, hai đoạn chồng lấp, truy vấn vùng chưa tạo, miền một phần tử và biên [lo,hi).
+1. **Index domain U:** Is it too large to allocate a full array or tree?
+2. **Sparsity:** How many positions or regions are actually updated?
+3. **Online nature:** Are all coordinates known upfront or can new updates arrive anytime?
+4. **Operation types:** Point update, range update, range sum, min/max, or other queries?
+5. **Default value:** What data does an unallocated branch represent?
+6. **Lazy tag:** Can updates be applied to aggregates without descending to every leaf?
+7. **Real length:** If using coordinate compression, do distances between coordinates affect results?
+8. **Memory:** Is O(Q log U) smaller than O(U) allocation in the expected workload?
+9. **Versioning:** Must old states be retained for concurrent querying? If so, consider persistence.
+10. **Testing:** Full-domain update, single-point update, two overlapping ranges, querying uncreated regions, single-element domain, and [lo,hi) boundaries.
 
-Quy tắc thực hành:
+Rules of thumb:
 
-- Dùng **cây đoạn động** khi miền liên tục rất lớn, tọa độ có thể đến trực tuyến và chỉ một phần nhỏ vùng được chạm.
-- Dùng **nén tọa độ + cây đoạn/Fenwick** khi biết trước tập tọa độ và số tọa độ phân biệt nhỏ.
-- Dùng **cây đoạn cấp phát đầy đủ** khi miền vừa phải hoặc phần lớn miền được dùng.
-- Dùng **Fenwick tree** cho các bài toán tổng tiền tố/điểm cập nhật đơn giản nếu miền sau nén vừa đủ.
-- Dùng **persistent segment tree** khi cần giữ nhiều phiên bản.
-- Định nghĩa rõ giá trị mặc định và cách lazy tác động lên đoạn thiếu trước khi thêm phép toán mới.
+- Use a **dynamic segment tree** when the continuous domain is huge, coordinates may arrive online, and only a small portion of regions is touched.
+- Use **coordinate compression + segment tree/Fenwick** when the coordinate set is known upfront and the number of distinct coordinates is small.
+- Use a **fully allocated segment tree** when the domain is moderate or most of the domain is used.
+- Use a **Fenwick tree** for simple prefix sum / point update problems if the compressed domain is small enough.
+- Use a **persistent segment tree** when multiple versions must be retained.
+- Explicitly define default values and how lazy affects missing ranges before adding new operations.
 
-## 15. Tổng kết
+## 15. Summary
 
-**Cây đoạn động** biểu diễn một miền chỉ số lớn bằng các nút được tạo theo nhu cầu. Mỗi nút quản lý một đoạn; hai con quản lý hai nửa. Các nhánh chưa cấp phát đại diện cho vùng chưa có cập nhật riêng và được diễn giải bằng giá trị mặc định cùng lazy tag từ tổ tiên.
+A **dynamic segment tree** represents a large index domain with nodes created on demand. Each node manages a range; two children manage the two halves. Unallocated branches represent regions without dedicated updates and are interpreted using default values plus ancestor lazy tags.
 
-Với ví dụ range add/range sum, một cập nhật đoạn và một truy vấn đoạn đều mất O(log U). Nếu có Q cập nhật, số nút thường ở cỡ O(Q log U), thay vì phải cấp phát O(U) nút ngay từ đầu. Truy vấn có thể giữ nguyên cấu trúc bằng cách truyền lazy của tổ tiên qua biến carry, không cần tạo nút cho nhánh thiếu.
+In the range add/range sum example, both range updates and range queries take O(log U). With Q updates, the node count is typically O(Q log U), rather than preallocating O(U) nodes upfront. Queries can preserve tree structure by passing ancestor lazy via carry without creating nodes for missing branches.
 
-Cây đoạn động phù hợp khi miền lớn, dữ liệu thưa và cập nhật có thể đến trực tuyến. Nếu biết trước các tọa độ, nén tọa độ có thể đơn giản và tiết kiệm hơn; nếu miền nhỏ, cây đoạn đầy đủ thường ít overhead hơn; nếu cần nhiều phiên bản, hãy cân nhắc persistent segment tree.
+Dynamic segment trees fit when the domain is large, data is sparse, and updates arrive online. If coordinates are known upfront, coordinate compression can be simpler and leaner; if the domain is small, a full segment tree usually has less overhead; if multiple versions are needed, consider a persistent segment tree.
 
-Hãy nhớ ba điểm: **chỉ cấp phát vùng cần thiết, không bỏ qua lazy của tổ tiên ở nhánh thiếu, và chọn cây động khi lợi ích tiết kiệm bộ nhớ lớn hơn chi phí quản lý node**.
+Remember three points: **allocate only necessary regions, do not ignore ancestor lazy on missing branches, and choose a dynamic tree when memory savings outweigh node management overhead**.

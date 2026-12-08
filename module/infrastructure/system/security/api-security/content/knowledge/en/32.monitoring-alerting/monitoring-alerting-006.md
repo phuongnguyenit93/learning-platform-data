@@ -1,30 +1,30 @@
-# Tương quan edge, gateway và application telemetry
+# Correlating Edge, Gateway, and Application Telemetry
 
-Khi một request đi qua CDN/WAF, load balancer, API gateway rồi tới nhiều service, mỗi lớp thường tạo log, metric và trace riêng. Nếu các lớp không chia sẻ context và không thống nhất cách đặt tên field, người vận hành khó trả lời những câu hỏi cơ bản: request nào bị chặn ở edge, gateway đã route tới service nào, application có nhận request không, downstream nào chậm và response cuối cùng được tạo ở đâu?
+When a request traverses a CDN/WAF, load balancer, API gateway, and multiple backend services, each layer typically emits its own logs, metrics, and traces. If layers do not share context and consistent field naming, operators struggle to answer basic questions: which request was blocked at the edge, which service did the gateway route to, did the application receive the request, which downstream call was slow, and which layer generated the final response?
 
-Tương quan telemetry (telemetry correlation) là khả năng nối các sự kiện ở nhiều lớp thành cùng một hành trình xử lý. Nó dựa trên request ID, trace ID/span ID, route identity, timestamp, trạng thái và một schema field nhất quán. Những giá trị này hỗ trợ điều tra và vận hành; chúng không phải bằng chứng xác thực người dùng, không cấp quyền và không được dùng thay authorization.
+Telemetry correlation is the ability to link events across multiple layers into a single execution journey. It relies on request IDs, trace IDs/span IDs, route identities, timestamps, statuses, and a consistent field schema. These identifiers support investigation and operations; they do not prove user identity, grant permissions, or substitute for authorization.
 
-Trong module `SECURITY_API_SECURITY`, quan sát phải phản ánh được trust boundary từ Internet tới application và dependency. Bài này hướng dẫn thiết kế correlation context cho edge, gateway và application; dùng W3C Trace Context/OpenTelemetry; giữ đúng nguồn của identity, client IP và status; truyền context qua retry/async; đồng bộ thời gian; đồng thời kiểm soát sampling, cardinality và dữ liệu nhạy cảm.
+Within `SECURITY_API_SECURITY`, observability must accurately reflect trust boundaries from the Internet down to applications and dependencies. This lesson explains how to design correlation context across edge, gateway, and application layers; use W3C Trace Context and OpenTelemetry properly; preserve authoritative sources for identity, client IP, and status codes; propagate context across retries and asynchronous flows; synchronize clocks; and control sampling, cardinality, and sensitive data.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Giải thích khác nhau giữa request ID, correlation ID, trace ID và span ID.
-- Thiết kế đường đi của context qua CDN/WAF, load balancer, gateway và application.
-- Sử dụng `traceparent`, `tracestate` và OpenTelemetry propagation đúng mục đích.
-- Phân biệt thông tin do client khai báo với thông tin do trusted proxy hoặc application xác minh.
-- Chuẩn hóa field để đối chiếu edge log, gateway log, application log, metric và trace.
-- Xử lý retry, redirect, fan-out và asynchronous message mà không làm mất quan hệ nhân quả.
-- Hiểu tác động của clock skew, sampling, dropped telemetry và high-cardinality labels.
-- Bảo vệ PII, credential và security context trong telemetry.
-- Điều tra một request bị chặn, timeout hoặc có dấu hiệu tấn công xuyên nhiều lớp.
+- Explain the differences between request ID, correlation ID, trace ID, and span ID.
+- Design context propagation across CDN/WAF, load balancer, gateway, and application layers.
+- Properly use `traceparent`, `tracestate`, and OpenTelemetry propagation.
+- Distinguish client-supplied metadata from values verified by trusted proxies or applications.
+- Standardize fields to correlate edge logs, gateway logs, application logs, metrics, and traces.
+- Handle retries, redirects, fan-out, and asynchronous messaging without losing causal relationships.
+- Understand the impact of clock skew, sampling, dropped telemetry, and high-cardinality labels.
+- Protect PII, credentials, and security context within telemetry.
+- Investigate blocked requests, timeouts, or multi-layer attack patterns.
 
-## 1. Vì sao cần tương quan telemetry?
+## 1. Why Correlate Telemetry?
 
-### 1.1. Một request, nhiều quan sát
+### 1.1. One Request, Multiple Observations
 
-Một request Internet có thể đi qua các lớp:
+An Internet request may traverse the following layers:
 
 ```mermaid
 flowchart LR
@@ -37,77 +37,77 @@ flowchart LR
     S --> X[External provider]
 ```
 
-Mỗi lớp trả lời một phần khác nhau:
+Each layer answers a different part of the story:
 
-- **Edge:** request đến từ đâu theo network view của edge, có bị WAF/rate policy chặn không, TLS và bot policy có kết quả gì?
-- **Load balancer/ingress:** request được chuyển tới backend/target nào, có lỗi kết nối hoặc health check không?
-- **Gateway:** route nào được chọn, authentication/plugin/rate policy có kết quả gì, upstream nào được gọi?
-- **Application:** handler nào chạy, principal nào đã xác thực, authorization decision nào được đưa ra, nghiệp vụ có hoàn tất không?
-- **Dependency:** database/cache/partner call mất bao lâu, lỗi nào xảy ra và có retry không?
+- **Edge:** where the request originated from the edge's network view, whether WAF/rate policies blocked it, and TLS/bot policy outcomes.
+- **Load balancer / ingress:** which backend target received the request, connection errors, and health check state.
+- **Gateway:** which route matched, auth/plugin/rate-limit outcomes, and which upstream was called.
+- **Application:** which handler ran, which principal was authenticated, what authorization decision was made, and whether business logic completed.
+- **Dependencies:** how long database/cache/partner calls took, which errors occurred, and whether retries happened.
 
-Không lớp nào một mình nhìn thấy toàn bộ hành trình. Nếu chỉ có timestamp và IP, các request đồng thời có thể bị ghép nhầm; nếu mỗi lớp tự sinh ID mà không truyền context, người vận hành phải tìm thủ công và dễ bỏ sót hop.
+No single layer sees the full journey alone. Matching solely on timestamps and IP addresses mixes up concurrent requests; generating independent IDs at each layer forces manual searching and easily misses hops.
 
-### 1.2. Các câu hỏi cần trả lời khi điều tra
+### 1.2. Questions to Answer During an Investigation
 
-Một hệ thống có correlation tốt cần giúp trả lời:
+Strong correlation enables answering:
 
-1. Request được edge nhận lúc nào và được xử lý theo policy nào?
-2. Edge đã forward request hay chặn trước gateway?
-3. Gateway có nhận đúng request ID/trace context không?
-4. Gateway route đến service/cluster/version nào?
-5. Application đã xác thực caller chưa; nếu có, principal nào được xác minh?
-6. Authorization đã allow/deny action trên resource nào?
-7. Application gọi dependency nào, theo thứ tự nào và bao nhiêu lần?
-8. Có retry, redirect, timeout hoặc circuit breaker không?
-9. Response status cuối cùng do edge, gateway hay application tạo?
-10. Có dữ liệu nào bị redacted, sampled hoặc mất trong pipeline?
+1. When did the edge receive the request, and which policies ran?
+2. Did the edge forward the request or block it before the gateway?
+3. Did the gateway receive the authoritative request ID and trace context?
+4. Which service, cluster, and version did the gateway route to?
+5. Did the application authenticate the caller, and if so, which principal was verified?
+6. Did authorization allow or deny the action on the target resource?
+7. Which dependencies did the application invoke, in what order, and how many times?
+8. Were there retries, redirects, timeouts, or circuit breakers?
+9. Was the final HTTP status generated by the edge, gateway, or application?
+10. Was any telemetry redacted, sampled out, or dropped in the pipeline?
 
-Correlation không yêu cầu ghi toàn bộ request/response. Thông thường route template, IDs, event name, status, duration và reason code đã đủ để nối các lớp mà không lưu payload nhạy cảm.
+Correlation does not require logging full request or response payloads. Route templates, IDs, event names, status codes, durations, and reason codes are usually enough to connect layers without capturing sensitive bodies.
 
-### 1.3. Không nhầm correlation với authentication
+### 1.3. Never Confuse Correlation with Authentication
 
-`X-Request-ID`, `traceparent`, trace ID, span ID và baggage đều có thể được gửi hoặc tác động bởi thành phần bên ngoài. Chúng giúp nối telemetry, nhưng không chứng minh danh tính caller.
+`X-Request-ID`, `traceparent`, trace IDs, span IDs, and baggage can all be supplied or influenced by external parties. They link telemetry together, but they do not prove caller identity.
 
-Không được:
+Never:
 
-- Cho request đi qua chỉ vì nó có trace ID hợp lệ.
-- Tin `X-User-Id`, `X-Tenant-Id` hoặc `X-Authenticated` chỉ vì chúng xuất hiện trong log context.
-- Dùng trace ID làm khóa authorization hoặc làm secret truy cập dữ liệu.
-- Cho phép client đặt severity, event name hoặc security decision trong telemetry.
+- Permit a request merely because it carries a valid trace ID.
+- Trust `X-User-Id`, `X-Tenant-Id`, or `X-Authenticated` simply because they appear in log context.
+- Use a trace ID as an authorization key or a secret granting data access.
+- Allow clients to dictate severity, event names, or security decisions in telemetry.
 
-Authentication phải dựa trên credential được xác minh; authorization phải dựa trên principal, action, resource và policy ở server. Telemetry chỉ ghi lại kết quả đã xác minh cùng nguồn của nó.
+Authentication must rely on verified credentials; authorization must rely on server-side evaluation of principal, action, resource, and policy. Telemetry simply records verified outcomes alongside their authoritative source.
 
-## 2. Phân biệt các loại ID
+## 2. Distinguishing Identifier Types
 
 ### 2.1. Request ID
 
-Request ID là định danh cho một request ở một API boundary hoặc một request lifecycle theo quy ước của hệ thống. Nó hữu ích khi tìm log theo một lần gọi HTTP cụ thể.
+A request ID identifies a single inbound request at an API boundary or over a defined request lifecycle. It is invaluable when searching logs for a specific HTTP call.
 
-Một request ID có thể được tạo tại edge rồi truyền qua gateway/application. Nếu hệ thống có nhiều hop hoặc retry, cần quy định rõ ID này đại diện cho logical request hay một lần attempt. Thực tế thường giữ request ID ổn định cho logical inbound request và tạo attempt/span riêng cho từng lần gọi upstream.
+A request ID may be generated at the edge and forwarded through the gateway and application. Where hops or retries occur, define clearly whether the ID represents the logical inbound request or an individual upstream attempt. Commonly, one stable request ID identifies the logical inbound request while separate attempt IDs or spans track individual upstream retries.
 
-Request ID nên:
+A request ID should:
 
-- Được tạo bằng nguồn ngẫu nhiên/unique phù hợp ở trusted boundary.
-- Có charset và length giới hạn.
-- Không chứa thông tin cá nhân, token hoặc dữ liệu nghiệp vụ.
-- Không mang ý nghĩa quyền truy cập.
-- Được log ở mọi lớp có nhận context.
+- Be generated using suitable randomness/uniqueness at a trusted boundary.
+- Enforce a bounded character set and length.
+- Contain no PII, tokens, or business data.
+- Carry no access-control privileges.
+- Be logged at every layer that receives the context.
 
-Nếu client gửi `X-Request-ID`, hãy xem nó là client correlation hint. Có thể lưu riêng sau khi validate, nhưng không để nó ghi đè ID nội bộ hoặc quyết định trust.
+If a client sends `X-Request-ID`, treat it as a client correlation hint. You may validate and store it in a separate field, but never allow it to overwrite internal IDs or influence trust decisions.
 
 ### 2.2. Correlation ID
 
-Correlation ID là định danh dùng để nhóm nhiều event có quan hệ nghiệp vụ hoặc vận hành. Tùy hệ thống, nó có thể bao phủ một request, một workflow, một transaction hoặc một job bất đồng bộ.
+A correlation ID groups related events across a broader business or operational workflow. Depending on the system, it may span one request, a multi-step workflow, a transaction, or an asynchronous job.
 
-Ví dụ một lần tạo đơn hàng có thể phát sinh request HTTP, event publish, worker xử lý và callback. Một `correlation_id` nghiệp vụ có thể giữ xuyên workflow, trong khi mỗi HTTP request có `request_id` riêng và trace có thể nối qua message propagation hoặc span link.
+For example, placing an order might involve an HTTP request, a published event, a background worker, and a webhook callback. A business `correlation_id` can span the workflow while each HTTP request keeps its own `request_id` and traces connect via message propagation or span links.
 
-Không nên mặc định correlation ID luôn giống request ID hoặc trace ID. Chọn semantics rõ ràng và đặt tên field theo ý nghĩa.
+Do not assume correlation ID, request ID, and trace ID are always identical. Define explicit semantics and name fields accordingly.
 
-### 2.3. Trace ID và span ID
+### 2.3. Trace ID and Span ID
 
-Distributed trace gồm một trace chứa nhiều span. Trace ID định danh toàn trace; span ID định danh một operation cụ thể trong trace. Span thường có parent span, start/end time, attributes, events và status.
+A distributed trace contains multiple spans. The trace ID identifies the entire trace; each span ID identifies a specific operation within that trace. Spans typically capture a parent span ID, start/end timestamps, attributes, events, and status.
 
-Ví dụ:
+Example:
 
 ```text
 Trace: 4bf92f3577b34da6a3ce929d0e0e4736
@@ -118,35 +118,35 @@ Trace: 4bf92f3577b34da6a3ce929d0e0e4736
         Span payment.call 00f067aa0ba902ba
 ```
 
-Các ID trong ví dụ chỉ minh họa. Trace ID cho biết các span thuộc cùng trace; span ID cho biết operation cụ thể. Khi log trong một span, ghi cả `trace_id` và `span_id` nếu SDK/context có sẵn.
+These IDs are illustrative. The trace ID ties spans to the same execution; the span ID identifies the specific operation. When logging inside an active span, emit both `trace_id` and `span_id` if available from the SDK context.
 
-### 2.4. Attempt ID và event ID
+### 2.4. Attempt ID and Event ID
 
-Retry tạo nhiều lần attempt cho cùng một logical operation. Có thể dùng span riêng cho mỗi attempt hoặc thêm `attempt`/`retry_count` trong span attributes. Event ID dùng để định danh một audit/log event duy nhất, hữu ích cho deduplication và đối chiếu pipeline.
+Retries create multiple attempts for a single logical operation. Emit separate child spans per attempt or record `attempt` / `retry_count` in span attributes. An event ID uniquely identifies a single audit or log event, enabling deduplication and pipeline reconciliation.
 
-Không tái sử dụng cùng một span ID cho nhiều attempt độc lập. Không dùng request ID làm event ID nếu một request tạo nhiều event.
+Never reuse the same span ID across independent retry attempts. Never use the request ID as an event ID if a single request emits multiple events.
 
-### 2.5. Bảng so sánh
+### 2.5. Comparison Table
 
-| ID | Phạm vi | Ai thường tạo | Dùng để |
+| ID | Scope | Typically generated by | Used for |
 |---|---|---|---|
-| `client_request_id` | Giá trị client đề xuất | Client | Hỗ trợ support nếu đã validate; không dùng làm trust anchor |
-| `request_id` | Một inbound request theo boundary contract | Edge hoặc gateway tin cậy | Tìm log của request |
-| `correlation_id` | Một workflow/transaction | Service khởi tạo workflow | Nối request và event nghiệp vụ liên quan |
-| `trace_id` | Một distributed trace | Tracing SDK hoặc inbound trace context | Nối các span qua nhiều process |
-| `span_id` | Một operation trong trace | Tracing SDK | Xác định hop/operation cụ thể |
-| `event_id` | Một telemetry/audit event | Producer event | Deduplicate và đối chiếu event |
-| `attempt` | Một lần thử gọi operation | Caller thực hiện retry | Phân biệt retry và lần gọi đầu |
+| `client_request_id` | Client-proposed hint | Client | Assisting support if validated; never a trust anchor |
+| `request_id` | Single inbound request per boundary contract | Trusted edge or gateway | Searching request logs |
+| `correlation_id` | Business workflow or transaction | Workflow-initiating service | Linking related requests and business events |
+| `trace_id` | Single distributed trace | Tracing SDK or inbound trace context | Connecting spans across processes |
+| `span_id` | Single operation within a trace | Tracing SDK | Identifying a specific hop or operation |
+| `event_id` | Single telemetry/audit event | Event producer | Deduplicating and reconciling events |
+| `attempt` | Single execution attempt | Retrying caller | Distinguishing retries from the initial call |
 
-## 3. Thiết kế context xuyên edge, gateway và application
+## 3. Designing Context Across Edge, Gateway, and Application
 
-### 3.1. Chọn trusted boundary để tạo request ID
+### 3.1. Choosing the Trusted Boundary for Request ID Creation
 
-Một thiết kế phổ biến là edge tạo `request_id` nội bộ cho mỗi inbound request. Edge xóa hoặc ghi đè header nội bộ do Internet gửi, rồi forward ID đã tạo tới gateway. Gateway và application giữ nguyên ID này cho logical request.
+A common pattern generates the authoritative internal `request_id` at the edge for every inbound request. The edge strips or overwrites untrusted external headers, then forwards the generated ID to the gateway. Both gateway and application preserve that ID across the logical request.
 
-Nếu CDN/WAF không thể tạo ID, gateway có thể là nơi đầu tiên tạo ID. Điều quan trọng là phải có một owner rõ ràng và không để client tùy ý chọn giá trị được xem là authoritative.
+If the CDN/WAF cannot generate IDs, the gateway becomes the authoritative origin. The essential requirement is a clear owner so clients can never dictate authoritative internal IDs.
 
-Ví dụ luồng:
+Example flow:
 
 ```mermaid
 sequenceDiagram
@@ -166,221 +166,221 @@ sequenceDiagram
     E-->>C: Final response + safe request ID
 ```
 
-Response có thể trả `X-Request-ID` để người dùng gửi cho support. Chỉ trả một ID opaque, không trả trace baggage, internal hostname hoặc actor/tenant metadata.
+Responses may return `X-Request-ID` so users can share it with support. Return only an opaque ID—never trace baggage, internal hostnames, or actor/tenant metadata.
 
-### 3.2. Xử lý header do client gửi
+### 3.2. Handling Client-Supplied Headers
 
-Client có thể gửi `X-Request-ID`, `traceparent`, `tracestate`, `baggage`, `X-Forwarded-For` và các header custom. Cần có policy riêng cho từng header:
+Clients may send `X-Request-ID`, `traceparent`, `tracestate`, `baggage`, `X-Forwarded-For`, and custom headers. Define explicit policies for each:
 
-- `X-Request-ID`: strip/replace tại trusted edge hoặc validate và lưu riêng dưới dạng client-provided ID.
-- `traceparent`/`tracestate`: xử lý theo W3C Trace Context và tracing SDK; không dùng để xác thực.
-- `baggage`: chỉ propagate field allowlisted, giới hạn kích thước và không chứa secret/PII.
-- `Forwarded`/`X-Forwarded-*`: chỉ tin giá trị do proxy nằm trong trusted proxy chain ghi/chuẩn hóa.
-- `X-User-*`/`X-Tenant-*`: không tin làm identity trừ khi được tạo bởi một trusted identity propagation mechanism đã xác minh.
+- `X-Request-ID`: strip/replace at the trusted edge, or validate and store separately as a client-provided hint.
+- `traceparent`/`tracestate`: parse via W3C Trace Context and the tracing SDK; never use for authentication.
+- `baggage`: propagate only allowlisted keys with strict size limits and zero secrets/PII.
+- `Forwarded`/`X-Forwarded-*`: trust only values appended or normalized by proxies inside a configured trusted proxy chain.
+- `X-User-*`/`X-Tenant-*`: never trust as identity unless produced by a verified, cryptographically authenticated propagation mechanism.
 
-Proxy đầu tiên phải loại bỏ các header forwarding do client tự khai báo hoặc ghi đè theo cấu hình. Backend chỉ nên đọc forwarding metadata từ các hop đã được cấu hình tin cậy; nếu backend có thể truy cập trực tiếp từ Internet, không thể mặc định header đó đáng tin.
+The outermost proxy must strip or overwrite client-spoofed forwarding headers. Backends should parse forwarding metadata only from configured trusted hops; if backends are directly reachable from the Internet, forwarding headers cannot be trusted by default.
 
-### 3.3. Tạo ID mới hay giữ ID được truyền?
+### 3.3. Propagate Existing IDs or Generate New Ones?
 
-Giữ request ID khi các hop đang xử lý cùng một inbound request và có cùng trust boundary contract. Tạo request ID mới khi một client bắt đầu request độc lập hoặc khi một hệ thống tiếp nhận công việc mới mà không thể tin ID được gửi tới.
+Preserve the request ID across hops handling the same inbound request under a shared trust boundary. Generate a new request ID when a client initiates an independent outbound request or when a system ingests new work whose inbound ID cannot be trusted.
 
-Đối với trace context, tracing SDK thường tiếp tục trace hợp lệ bằng cách tạo child span. Nếu không có context hợp lệ, nó tạo trace mới. Với context từ Internet, có thể tiếp tục trace để hỗ trợ observability, nhưng cần giới hạn sampling và tránh coi trace flags/tracestate là chỉ thị bảo mật. Một tổ chức có thể chọn tạo trace mới tại một trust boundary nhạy cảm và lưu link tới upstream context theo policy.
+For trace context, tracing SDKs typically continue valid incoming traces by creating a child span, or start a new trace if no valid context exists. For Internet-facing requests, continuing incoming traces can aid observability, provided sampling budgets are enforced and trace flags/tracestate are never treated as security directives. Organizations may choose to start fresh root traces at sensitive trust boundaries while recording a span link to the upstream context.
 
-### 3.4. Không ghi đè context đã xác minh
+### 3.4. Never Overwrite Verified Security Context
 
-Application có thể nhận request ID từ gateway, nhưng actor/tenant phải được xác minh bằng authentication context. Nếu gateway forward user context, phải dùng token/delegation context có issuer, audience, signature và expiry phù hợp; không dùng header text tự do.
+An application may accept a request ID from the gateway, yet actor and tenant identities must still be verified via authentication context. If the gateway forwards user context, use signed tokens or delegation contexts with verified issuer, audience, signature, and expiration—never plain text headers.
 
-Khi application tạo telemetry event, phân biệt rõ:
+When applications emit telemetry events, keep fields distinct:
 
-- `request_id`: correlation ID do trusted edge/gateway cấp.
-- `trace_id`/`span_id`: context từ tracing SDK.
-- `actor_id`: principal đã xác thực tại application.
-- `client_ip`: địa chỉ client được xác định từ trusted proxy chain.
-- `tenant_id`: tenant context được kiểm tra theo authorization policy.
+- `request_id`: correlation ID issued by the trusted edge/gateway.
+- `trace_id`/`span_id`: context managed by the tracing SDK.
+- `actor_id`: principal authenticated by the application.
+- `client_ip`: client address derived from the trusted proxy chain.
+- `tenant_id`: tenant context verified by authorization policy.
 
-Không điền các field này bằng cùng một giá trị hoặc lấy tất cả từ request header.
+Never populate these fields with the same value or copy them indiscriminately from request headers.
 
-## 4. W3C Trace Context và OpenTelemetry
+## 4. W3C Trace Context and OpenTelemetry
 
 ### 4.1. `traceparent`
 
-W3C Trace Context định nghĩa header `traceparent` để truyền trace context giữa các process. Dạng version `00` phổ biến có cấu trúc:
+W3C Trace Context defines the `traceparent` header for cross-process trace propagation. Version `00` uses the format:
 
 ```http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ```
 
-Các phần gồm:
+Its fields are:
 
 - Version: `00`.
-- Trace ID: 32 ký tự hex (16 byte), không được toàn số 0.
-- Parent ID: 16 ký tự hex (8 byte), không được toàn số 0.
-- Trace flags: 2 ký tự hex; bit sampled phổ biến là bit thấp nhất.
+- Trace ID: 32 hex characters (16 bytes), must not be all zeros.
+- Parent ID: 16 hex characters (8 bytes), must not be all zeros.
+- Trace flags: 2 hex characters; the lowest bit indicates `sampled`.
 
-Header malformed hoặc version không hỗ trợ cần được xử lý theo W3C specification/SDK. Không tự parse bằng substring rồi tin mọi giá trị. Dùng propagator của OpenTelemetry hoặc implementation tương thích.
+Malformed headers or unsupported versions must be handled per the W3C specification and SDK. Never parse with custom substring slicing and blindly trust values. Use OpenTelemetry's built-in propagators or compliant libraries.
 
 ### 4.2. `tracestate`
 
-`tracestate` mang vendor-specific trace information. Nó có thể được nối/điều chỉnh qua các hệ thống tracing. Không đưa dữ liệu nhạy cảm hoặc thông tin authorization vào `tracestate`; không dùng giá trị vendor-specific làm policy quyết định quyền truy cập.
+`tracestate` carries vendor-specific tracing metadata and may be modified across tracing systems. Never place sensitive data or authorization claims in `tracestate`, and never use vendor-specific values in access-control policies.
 
-Giữ giới hạn kích thước và số member theo W3C specification. Khi qua trust boundary, chỉ forward nếu policy cho phép và SDK xử lý đúng grammar.
+Enforce W3C size and entry-count limits. Across trust boundaries, forward `tracestate` only if policy allows and the SDK validates grammar strictly.
 
-### 4.3. Trace flags không phải security policy
+### 4.3. Trace Flags Are Not Security Policies
 
-Trace flag sampled do upstream gửi không phải quyền yêu cầu hệ thống phải thu thập toàn bộ trace. Nếu public client có thể đặt sampled bit và hệ thống tin tuyệt đối, attacker có thể làm tăng telemetry cost.
+An upstream `sampled` flag does not grant callers the right to force full trace collection. If public clients can set the `sampled` bit and your backend obeys blindly, attackers can inflate telemetry storage and ingestion costs.
 
-Sampler ở edge/gateway/SDK cần có policy riêng: parent-based sampling có thể tôn trọng parent decision trong trusted environment, nhưng với inbound public context cần cân nhắc sampler override, rate/cost limit hoặc tail sampling. Không dùng sampling decision để allow/deny request.
+Configure edge/gateway/SDK samplers with explicit policies: parent-based sampling makes sense inside trusted internal environments, whereas public inbound contexts should use sampler overrides, rate/cost limits, or tail sampling. Never let sampling flags affect allow/deny decisions.
 
 ### 4.4. Baggage
 
-W3C Baggage truyền key-value context ngoài traceparent. Baggage có thể hữu ích cho tenant tier hoặc workflow classification, nhưng được propagate tới nhiều downstream service và có nguy cơ lộ dữ liệu.
+W3C Baggage propagates arbitrary key-value context outside `traceparent`. While helpful for tenant tier or workflow classification, baggage travels across many downstream services and creates data-leak risks.
 
-Chỉ propagate field allowlisted. Không đưa email, username, access token, session ID, payment detail hoặc secret vào baggage. Đặt giới hạn số field và tổng bytes; strip field không được phép tại edge. Application vẫn phải xác minh tenant/actor từ security context thay vì tin baggage.
+Propagate only allowlisted keys. Never put emails, usernames, access tokens, session IDs, payment details, or secrets into baggage. Cap entry counts and total byte size, and strip unauthorized keys at the edge. Applications must still resolve tenant and actor from verified security contexts rather than trusting baggage.
 
-### 4.5. OpenTelemetry propagation
+### 4.5. OpenTelemetry Propagation
 
-OpenTelemetry SDK dùng propagator để inject/extract trace context qua HTTP, gRPC và message carrier. Dùng W3C Trace Context propagator mặc định khi phù hợp và thống nhất cấu hình giữa các service.
+OpenTelemetry SDKs use propagators to inject and extract trace context across HTTP, gRPC, and messaging carriers. Standardize on the W3C Trace Context propagator across services where appropriate.
 
-Các nguyên tắc:
+Core guidelines:
 
-- Tạo server span ở ingress/application server.
-- Tạo client span khi gọi dependency hoặc upstream service.
-- Inject context vào outbound request/message bằng SDK.
-- Extract context ở receiver bằng SDK.
-- Ghi `trace_id`/`span_id` vào log bằng log correlation integration hoặc bridge phù hợp.
-- Không tự tạo span ID bằng UUID hoặc request ID.
-- Không tạo duplicate server/client spans do instrumentation thủ công trùng với auto-instrumentation.
+- Create a server span at ingress and application servers.
+- Create a client span when calling dependencies or upstream services.
+- Inject context into outbound requests/messages using the SDK.
+- Extract context on the receiving side using the SDK.
+- Write `trace_id`/`span_id` into structured logs using OpenTelemetry log correlation integrations.
+- Never synthesize span IDs using UUIDs or request IDs.
+- Avoid creating duplicate server/client spans by mixing manual instrumentation with auto-instrumentation.
 
-Tên semantic convention thay đổi theo phiên bản OpenTelemetry; cần dùng schema/semantic conventions tương ứng phiên bản SDK và backend đang triển khai.
+Semantic convention names evolve across OpenTelemetry versions; align with the schema and semantic conventions matching your deployed SDKs and backends.
 
-## 5. Field schema dùng chung giữa edge, gateway và application
+## 5. Shared Field Schema Across Edge, Gateway, and Application
 
-### 5.1. Field bắt buộc và field theo lớp
+### 5.1. Core and Layer-Specific Fields
 
-Không phải mọi lớp đều có đủ mọi field. Hãy thống nhất tên và semantics, cho phép field vắng mặt khi lớp đó chưa biết thông tin.
+Not every layer has visibility into every field. Standardize field names and semantics, allowing fields to remain absent when unknown at a given layer.
 
-| Field | Ý nghĩa | Nguồn có thẩm quyền |
+| Field | Meaning | Authoritative source |
 |---|---|---|
-| `timestamp` | Thời điểm event được tạo | Clock của process ghi event |
-| `service.name` | Tên service/workload | Deployment/resource attributes |
-| `service.version` | Phiên bản release | Deployment metadata |
+| `timestamp` | Time event was emitted | Emitting process clock |
+| `service.name` | Service or workload name | Deployment/resource attributes |
+| `service.version` | Release version | Deployment metadata |
 | `deployment.environment` | Environment | Runtime/deployment config |
-| `request.id` | ID logical inbound request | Trusted edge/gateway |
-| `trace_id` | Distributed trace | Tracing SDK |
-| `span_id` | Operation hiện tại | Tracing SDK |
-| `event.name` | Loại event | Code/policy cố định |
-| `http.request.method` | HTTP method | Request đã parse |
+| `request.id` | Logical inbound request ID | Trusted edge/gateway |
+| `trace_id` | Distributed trace ID | Tracing SDK |
+| `span_id` | Current operation span ID | Tracing SDK |
+| `event.name` | Event classification | Static code/policy constant |
+| `http.request.method` | HTTP method | Parsed request |
 | `http.route` | Route template | Gateway/application router |
-| `url.path` | Path theo policy | Lớp sở hữu URL parsing; thường nên tránh raw path có ID |
-| `http.response.status_code` | Status trả ở lớp ghi event | Response tại lớp đó |
-| `upstream.status_code` | Status nhận từ upstream | Proxy/gateway |
-| `duration_ms` | Thời lượng tại lớp đó | Monotonic timer trong process |
-| `network.peer.address` | Peer trực tiếp kết nối | Socket/proxy hop hiện tại |
-| `client.address` | Client address theo trusted proxy policy | Edge hoặc proxy chain đã xác minh |
-| `user.id`/`actor.id` | Principal đã xác thực | Application authentication context |
-| `tenant.id` | Tenant đã được xác minh/authorize | Application policy context |
-| `error.type` | Nhóm lỗi ổn định | Code/framework mapping |
+| `url.path` | Path per privacy policy | URL-parsing layer; typically avoid raw IDs |
+| `http.response.status_code` | Status returned by the emitting layer | Emitting layer's response |
+| `upstream.status_code` | Status received from upstream | Proxy/gateway |
+| `duration_ms` | Duration measured at this layer | In-process monotonic timer |
+| `network.peer.address` | Immediate TCP peer | Current socket/proxy hop |
+| `client.address` | Client IP per trusted proxy policy | Edge or verified proxy chain |
+| `user.id` / `actor.id` | Authenticated principal | Application auth context |
+| `tenant.id` | Verified/authorized tenant | Application policy context |
+| `error.type` | Stable error classification | Code/framework mapping |
 
-Các tên field ở trên là schema minh họa. Nếu dùng OpenTelemetry semantic conventions, ưu tiên tên attribute chuẩn theo phiên bản; không tự đổi nghĩa của một attribute chuẩn.
+These field names are illustrative. When adopting OpenTelemetry semantic conventions, use the standard attribute names for your target version and never alter their standard meanings.
 
-### 5.2. Phân biệt status theo từng hop
+### 5.2. Distinguishing Status Codes per Hop
 
-Edge có thể trả `403` do WAF dù gateway không nhận request. Gateway có thể trả `502` vì upstream connection thất bại trong khi application không tạo response. Application có thể trả `200` nhưng edge trả `504` do timeout ở phía client. Nếu mọi lớp ghi một field `status`, người vận hành có thể hiểu nhầm.
+The edge may return `403` from a WAF rule without ever reaching the gateway. The gateway may return `502` on an upstream connection failure when the application never responded. The application may return `200` while the edge emits `499`/`504` due to client disconnect or timeout. If every layer writes to a generic `status` field, investigators will misread outcomes.
 
-Ghi status của chính lớp đó trong field chuẩn và bổ sung field riêng như `upstream.status_code` khi cần. Trong dashboard, phân biệt:
+Record each layer's own status in its canonical field and add `upstream.status_code` where proxying occurs. On dashboards, clearly separate:
 
-- `edge.response.status_code` — response edge gửi client.
-- `gateway.response.status_code` — response gateway tạo/forward.
-- `application.response.status_code` — response application tạo.
-- `upstream.status_code` — status upstream mà proxy nhận được.
+- `edge.response.status_code` — response sent by the edge to the client.
+- `gateway.response.status_code` — response generated or forwarded by the gateway.
+- `application.response.status_code` — response produced by the application.
+- `upstream.status_code` — status received by a proxy from its upstream.
 
-Đừng ghi status của application vào event edge nếu edge chỉ biết status cuối cùng. Khi gateway trả 502, ghi `upstream.connect_error` hoặc `upstream.status_code` vắng mặt thay vì bịa status application.
+Never record an application status in an edge event if the edge only knows its own final response. When the gateway returns 502, record `upstream.connect_error` or omit `upstream.status_code` rather than fabricating an application status.
 
-### 5.3. Route template thay cho raw URL
+### 5.3. Route Templates Instead of Raw URLs
 
-Metric label và phần lớn log index nên dùng route template như `/api/orders/{orderId}` thay vì raw path `/api/orders/ord_123...`. Raw URL có thể chứa PII, token hoặc identifier có cardinality rất cao.
+Metrics labels and most log indexes should store route templates like `/api/orders/{orderId}` instead of raw paths like `/api/orders/ord_123...`. Raw URLs can expose PII, tokens, or high-cardinality identifiers.
 
-Query string thường không cần ghi đầy đủ. Nếu cần chẩn đoán, ghi tên parameter allowlisted hoặc boolean presence; không log token, email, search text hoặc signed URL. Gateway có thể dùng route ID, application dùng route template; duy trì mapping để đối chiếu.
+Query strings rarely need full logging. If diagnostics require them, log allowlisted parameter names or boolean presence—never tokens, emails, search queries, or signed URLs. Where gateways use route IDs and applications use route templates, maintain a mapping between them.
 
-### 5.4. Schema version và naming
+### 5.4. Schema Versioning and Naming
 
-Định nghĩa schema version cho log/event khi field thay đổi. Giữ naming convention nhất quán (ví dụ snake_case hoặc OpenTelemetry attribute names), kiểu dữ liệu ổn định và semantics không thay đổi theo service.
+Assign a schema version to logs and events whenever fields evolve. Enforce consistent naming (such as `snake_case` or OpenTelemetry attribute names), stable data types, and uniform semantics across all services.
 
-Không dùng một field lúc là milliseconds, lúc là seconds; lúc là status cuối, lúc là status upstream. Nếu cần migrate, hỗ trợ version hoặc dual-write trong thời gian chuyển đổi và cập nhật parser/dashboard có kế hoạch.
+Never let a single field mean milliseconds in one service and seconds in another, or final status in one layer and upstream status in another. When migrating schemas, use version tags or dual-write periods and update parsers and dashboards deliberately.
 
-## 6. Trách nhiệm telemetry theo từng lớp
+## 6. Telemetry Responsibilities per Layer
 
-### 6.1. Edge/CDN/WAF
+### 6.1. Edge / CDN / WAF
 
-Edge thường là nơi nhìn thấy kết nối Internet đầu tiên. Nó nên ghi:
+The edge typically sees the initial Internet connection. It should record:
 
-- Request ID nội bộ và trace context đã xử lý.
-- Timestamp nhận request và duration edge.
-- Host/route rule đã match theo allowlist.
-- Method, protocol/TLS metadata cần thiết.
-- Kết quả WAF/bot/rate policy bằng stable rule ID và action.
-- Client network address theo trusted edge view.
-- Response status edge gửi client và bytes theo chiều vào/ra.
-- Upstream target/route nếu edge có forward request.
+- Internal `request_id` and handled trace context.
+- Request arrival timestamp and edge duration.
+- Matched host and route rule per allowlist.
+- Method and relevant protocol/TLS metadata.
+- WAF/bot/rate-limit policy outcomes using stable rule IDs and actions.
+- Client network address per the trusted edge view.
+- Response status returned to the client and inbound/outbound byte counts.
+- Upstream target/route when forwarded.
 
-Không log raw Authorization/Cookie, request body hoặc toàn bộ query string. Với WAF, ghi rule ID/category và action; hạn chế ghi matched payload vì có thể chứa secret/PII hoặc tạo log injection. Nếu cần forensic sample, dùng store riêng có quyền và retention chặt.
+Never log raw `Authorization` headers, `Cookie` headers, request bodies, or full query strings. For WAF hits, log rule ID/category and action; avoid logging matched raw payloads that may contain secrets/PII or introduce log injection. If forensic samples are required, isolate them in a tightly restricted, short-retention store.
 
-### 6.2. Load balancer/ingress
+### 6.2. Load Balancer / Ingress
 
-Load balancer/ingress nên ghi target/backend, connection outcome, retry/health selection, TLS handshake error và timing ở lớp của nó. Cần phân biệt lỗi client disconnect, backend connect failure và backend response.
+Load balancers and ingress controllers should log backend targets, connection outcomes, retry/health-check selection, TLS handshake errors, and layer timing. Clearly separate client disconnects, backend connection failures, and backend responses.
 
-Nếu load balancer tự tạo request ID, xác định nó có phải authoritative ID của toàn hệ thống không. Tránh có ba header khác nhau cùng tên `request_id` nhưng semantics khác nhau.
+If the load balancer generates a request ID, clarify whether it is system-authoritative. Avoid having three layers emit three different headers all claiming to be `request_id` with conflicting semantics.
 
-### 6.3. API gateway
+### 6.3. API Gateway
 
-Gateway ghi route ID, upstream service/cluster, auth plugin decision, rate/quota result, transformation, retry và status ở gateway. Nếu gateway thực hiện authentication, nó cần ghi issuer/client identity theo kết quả xác minh; application vẫn phải xác minh token/delegation context phù hợp với boundary của nó.
+Gateways record route ID, upstream service/cluster, auth plugin decision, rate/quota outcomes, transformations, retries, and gateway status. When performing authentication, record the verified issuer/client identity; the application must still verify token/delegation contexts appropriate to its own trust boundary.
 
-Gateway không nên khẳng định user đã được authorize trên object nếu application là nơi sở hữu resource và thực hiện object-level authorization. Có thể log `gateway.authn.result=success` nhưng không ghi `object.authorization=allow` khi gateway chưa kiểm tra object.
+Gateways must not assert object-level authorization if the application owns the resource and evaluates object policies. Logging `gateway.authn.result=success` is accurate; logging `object.authorization=allow` when the gateway never inspected object ownership is misleading.
 
 ### 6.4. Application
 
-Application biết handler, business action, authenticated principal, tenant context và object authorization. Nó nên ghi:
+Applications have visibility into handlers, business actions, authenticated principals, tenant contexts, and object authorization. Record:
 
-- Route template và operation/action.
-- Request ID, trace ID và span ID.
-- Actor/principal ID đã xác minh (theo data policy).
-- Authorization decision, policy/reason code và resource reference ở mức cần thiết.
-- Business outcome hoặc state transition quan trọng.
-- Dependency span/latency và error category.
-- Response status do application tạo.
+- Route template and operation/action.
+- Request ID, trace ID, and span ID.
+- Verified actor/principal ID (per data policy).
+- Authorization decision, policy/reason code, and necessary resource references.
+- Key business outcomes or state transitions.
+- Dependency spans, latencies, and error categories.
+- Application-generated response status.
 
-Không ghi raw object, request body hoặc dữ liệu nhạy cảm chỉ để nối trace. Nếu cần audit, dùng event audit riêng với schema, integrity và retention phù hợp.
+Never log raw domain objects, request bodies, or sensitive fields solely for trace correlation. Use dedicated audit events with appropriate schemas, integrity, and retention for formal auditing.
 
-### 6.5. Dependency và data store
+### 6.5. Dependencies and Data Stores
 
-Database/cache/partner instrumentation nên tạo child span và ghi operation type, peer/service, duration, status/error type. Tránh ghi raw SQL với literal values, query parameter chứa PII, connection string hoặc secret. Dùng statement summary/fingerprint và database system attributes phù hợp.
+Database, cache, and partner instrumentation should emit child spans capturing operation type, peer/service, duration, and status/error type. Avoid logging raw SQL with literal values, query parameters holding PII, connection strings, or secrets. Use normalized statement summaries/fingerprints and standard database attributes.
 
-## 7. Client IP và forwarding chain
+## 7. Client IP and Forwarding Chains
 
-### 7.1. `X-Forwarded-For` không tự đáng tin
+### 7.1. `X-Forwarded-For` Is Not Inherently Trustworthy
 
-`X-Forwarded-For` có thể chứa nhiều IP. Client có thể tự gửi header này; mỗi proxy có thể append hoặc rewrite theo cấu hình. Nếu application lấy phần tử đầu tiên mà không xác định trusted proxy chain, attacker có thể giả mạo client IP trong log hoặc rate-limit key.
+`X-Forwarded-For` can carry a list of IPs. Clients can spoof this header directly, and intermediate proxies append or rewrite entries depending on configuration. If an application blindly reads the first IP without validating its trusted proxy chain, attackers can spoof client IPs in logs or rate-limit keys.
 
-Chỉ tin forwarding header từ proxy nằm trong trusted proxy configuration. Edge cần xóa/ghi đè header do client gửi; gateway/application chỉ phân tích chain theo danh sách proxy tin cậy và quy tắc deployment.
+Trust forwarding headers exclusively from proxies listed in your trusted proxy configuration. The edge must strip or overwrite client-supplied forwarding headers; gateways and applications must walk the chain strictly according to trusted proxy lists and deployment topology.
 
-### 7.2. Ghi cả peer trực tiếp và client đã suy ra
+### 7.2. Recording Both Immediate Peer and Derived Client IP
 
-Để điều tra, có thể ghi hai field khác nhau:
+For thorough investigation, record two distinct fields:
 
-- `network.peer.address`: địa chỉ TCP peer trực tiếp kết nối tới process.
-- `client.address`: client address được suy ra theo trusted proxy chain.
+- `network.peer.address`: the immediate TCP peer connected to the process.
+- `client.address`: the client address derived from the trusted proxy chain.
 
-Không ghi `X-Forwarded-For` raw như thể nó là client IP đã xác minh. Nếu cần lưu chain, ghi riêng dưới dạng metadata đã giới hạn và chỉ cho nhóm có nhu cầu điều tra.
+Never log raw `X-Forwarded-For` as if it were a verified client IP. If you need the forwarding chain for diagnostics, store it in a bounded metadata field restricted to authorized investigators.
 
-### 7.3. IPv4, IPv6 và NAT
+### 7.3. IPv4, IPv6, and NAT
 
-Địa chỉ client có thể là IPv4, IPv6, NAT gateway, corporate proxy hoặc mobile carrier. Một IP không phải identity duy nhất của user. Tránh dùng IP làm actor ID; rate limit cần kết hợp identity đã xác minh, route và network signals theo threat model.
+Client addresses may represent IPv4, IPv6, NAT gateways, corporate proxies, or mobile carriers. An IP is never a unique user identity. Avoid using IP as an actor ID; combine verified identity, route, and network signals in rate limiting according to your threat model.
 
-## 8. Retry, redirect và fan-out
+## 8. Retries, Redirects, and Fan-Out
 
-### 8.1. Một logical request có nhiều upstream attempts
+### 8.1. Multiple Upstream Attempts per Logical Request
 
-Gateway có thể retry khi upstream trả 503 hoặc connection reset. Cùng một request ID có thể xuất hiện trong nhiều attempt. Cần ghi retry count, upstream target và span riêng cho từng attempt.
+A gateway may retry when an upstream returns 503 or resets the connection. A single `request_id` will appear across multiple attempts. Log the retry count, upstream target, and a dedicated span per attempt.
 
 ```mermaid
 flowchart TD
@@ -393,135 +393,135 @@ flowchart TD
     A3 -->|200| O[Response to client]
 ```
 
-Log gateway nên giúp phân biệt response cuối cùng với status từng attempt. Application có thể nhận một, hai hoặc ba request tùy nơi retry xảy ra; nếu operation không idempotent, retry có thể tạo side effect lặp. Telemetry giúp phát hiện nhưng idempotency phải được xử lý ở application/business layer.
+Gateway logs should clearly distinguish the final client response from each individual attempt's status. Depending on where retries happen, the application might receive one, two, or three requests; for non-idempotent operations, retries can cause duplicate side effects. Telemetry reveals the retries, while idempotency must be enforced in the application/business layer.
 
-### 8.2. Redirect
+### 8.2. Redirects
 
-Redirect tạo request mới từ client, thường có request ID mới và trace context có thể không được browser giữ qua navigation. Nếu cần nối workflow, dùng correlation ID nghiệp vụ hoặc server-side state; không kỳ vọng browser luôn forward custom headers.
+Redirects trigger fresh requests from clients, usually receiving new request IDs, and browsers often drop custom trace headers across navigations. To track multi-step flows across redirects, rely on business correlation IDs or server-side state rather than expecting browsers to preserve custom headers.
 
-Không forward Authorization, Cookie hoặc baggage nhạy cảm sang host khác chỉ để giữ trace. Trace context có thể được gửi theo policy, nhưng credential phải tuân theo origin/audience boundary.
+Never forward `Authorization`, `Cookie`, or sensitive baggage across hosts simply to preserve traces. Trace context may cross boundaries per policy, but credentials must respect origin and audience boundaries.
 
-### 8.3. Fan-out
+### 8.3. Fan-Out
 
-Một application request có thể gọi nhiều downstream service song song. Các span con có cùng trace ID nhưng span ID khác nhau. Không ép các dependency call thành một chuỗi tuần tự giả. Dùng span parent-child hoặc span link đúng semantics và ghi dependency name ổn định.
+A single application request may call multiple downstream services concurrently. Child spans share the trace ID while holding distinct span IDs. Never force concurrent calls to appear sequential in telemetry. Use accurate parent-child or span-link relationships with stable dependency names.
 
-### 8.4. Retry ở nhiều lớp
+### 8.4. Multi-Layer Retries
 
-Nếu edge, gateway, application client và SDK đều retry, tổng số attempt có thể nhân lên. Correlation cần thể hiện layer thực hiện retry, retry count và final outcome. Đặt retry budget và timeout deadline end-to-end để tránh retry storm.
+When the edge, gateway, application HTTP client, and SDK all perform retries, total attempts multiply rapidly. Correlation must identify which layer retried, the attempt count, and the final outcome. Enforce retry budgets and end-to-end deadlines to prevent retry storms.
 
-## 9. Asynchronous message và background job
+## 9. Asynchronous Messages and Background Jobs
 
-### 9.1. Truyền trace context qua message
+### 9.1. Propagating Trace Context Over Messages
 
-Khi application publish event/job, inject trace context vào message headers bằng OpenTelemetry propagator. Consumer extract context và tạo consumer/process span. Giữ `job_id` hoặc `correlation_id` riêng để truy vấn workflow kể cả khi trace đã kết thúc hoặc telemetry bị sampled out.
+When publishing an event or background job, inject trace context into message headers via the OpenTelemetry propagator. Consumers extract that context and start a consumer/process span. Also carry a dedicated `job_id` or `correlation_id` so workflows remain queryable even after traces expire or if traces were sampled out.
 
-Không copy toàn bộ HTTP headers vào message. Chỉ truyền trace context và các metadata được allowlist; không truyền Authorization/Cookie hoặc raw baggage không được kiểm soát.
+Never copy all HTTP headers into messages. Propagate only trace context and explicitly allowlisted metadata—never `Authorization`, `Cookie`, or unvalidated baggage.
 
-### 9.2. Parent-child hay span link?
+### 9.2. Parent-Child vs. Span Links
 
-Với một message xử lý đơn giản, consumer span có thể tiếp tục context của producer theo instrumentation semantics. Với batch consumer gom nhiều message hoặc một job được kích hoạt bởi nhiều event, span link thường phù hợp hơn một parent duy nhất. Với job chạy lâu, không nên giữ một span mở hàng giờ/ngày; tạo span cho từng phase và liên kết bằng job/correlation ID hoặc span link.
+For simple 1:1 message processing, the consumer span can act as a child of the producer span per standard instrumentation semantics. For batch consumers aggregating multiple messages, or jobs triggered by multiple events, span links are usually cleaner than a single parent. For long-running jobs lasting hours or days, do not keep a single span open indefinitely; emit spans per execution phase connected via `job_id`, `correlation_id`, or span links.
 
-### 9.3. Queue redelivery và duplicate event
+### 9.3. Queue Redelivery and Duplicate Events
 
-Message có thể được redeliver. Ghi `message.id`, `job.id`, `delivery_attempt` hoặc retry count theo semantics của broker. Không dùng trace ID để deduplicate side effect; deduplication cần event/job/business idempotency key và storage logic phù hợp.
+Brokers may redeliver messages. Record `message.id`, `job.id`, `delivery_attempt`, or retry counts per broker semantics. Never use `trace_id` to deduplicate business side effects; deduplication requires explicit event, job, or business idempotency keys backed by durable state.
 
-### 9.4. Context không phải quyền
+### 9.4. Context Is Not Authorization
 
-Trace baggage hoặc message attribute không thể cấp tenant/user permission. Consumer phải xác minh producer identity, message schema, job record và actor/delegation context theo policy. Nếu user bị revoke sau khi enqueue, revalidation phải theo business rule; trace propagation không quyết định điều đó.
+Trace baggage or message headers never grant tenant or user permissions. Consumers must verify producer identity, message schema, job records, and actor/delegation context per security policy. If a user's access is revoked after enqueuing a job, revalidation follows business rules—not trace propagation.
 
-## 10. Clock, duration và ordering
+## 10. Clocks, Durations, and Ordering
 
-### 10.1. Đồng bộ clock
+### 10.1. Clock Synchronization
 
-Các host nên đồng bộ thời gian bằng NTP hoặc dịch vụ time synchronization của nền tảng. Ghi timestamp theo UTC/RFC 3339/ISO 8601 với timezone rõ. Tránh local time không có offset vì log ở nhiều region khó đối chiếu.
+Synchronize all host clocks via NTP or platform time services. Emit timestamps in UTC using RFC 3339 / ISO 8601 with explicit timezone offsets. Avoid offset-less local timestamps, which complicate cross-region correlation.
 
-Clock sync không hoàn hảo. Có thể có clock skew giữa edge, gateway, application và database. Một child span có timestamp sớm hơn parent vài mili giây không nhất thiết có nghĩa trace context sai.
+Clock sync is imperfect; minor skew may exist between edge, gateway, application, and database hosts. A child span timestamp appearing a few milliseconds earlier than its parent does not necessarily indicate broken trace context.
 
-### 10.2. Dùng monotonic clock cho duration
+### 10.2. Use Monotonic Clocks for Duration
 
-Duration trong một process nên được đo bằng monotonic clock (`System.nanoTime()` trong Java), không trừ hai wall-clock timestamp có thể bị chỉnh bởi NTP hoặc clock step.
+Measure in-process durations using monotonic clocks (such as `System.nanoTime()` in Java), rather than subtracting two wall-clock timestamps vulnerable to NTP jumps or clock steps.
 
-Ghi start/end timestamp để đối chiếu cross-system; ghi duration đo local để đo latency chính xác hơn. Không so sánh trực tiếp duration của hai host nếu chúng dùng đơn vị/semantics khác nhau.
+Record start/end wall-clock timestamps for cross-system alignment, and locally measured monotonic durations for accurate latency metrics. Never directly compare durations from different hosts if their units or semantics differ.
 
-### 10.3. Ordering không chỉ dựa vào timestamp
+### 10.3. Do Not Rely Solely on Timestamps for Ordering
 
-Khi điều tra distributed trace, dùng parent-child relation, span links, request/job/event IDs và sequence của broker để hiểu nhân quả. Timestamp giúp định vị thời gian nhưng không phải total order toàn hệ thống.
+When analyzing distributed traces, rely on parent-child links, span links, request/job/event IDs, and broker sequences to establish causality. Timestamps narrow the timeframe but do not establish a strict global order.
 
-Nếu cần event ordering nghiệp vụ, lưu sequence/version do aggregate hoặc broker cấp. Không dùng timestamp client gửi làm event order tin cậy.
+Where business ordering matters, persist sequence or version numbers issued by the aggregate or broker. Never trust client-supplied timestamps for authoritative event ordering.
 
-## 11. Sampling, missing telemetry và trace completeness
+## 11. Sampling, Missing Telemetry, and Trace Completeness
 
-### 11.1. Head sampling và tail sampling
+### 11.1. Head Sampling vs. Tail Sampling
 
-Head sampling quyết định sớm khi trace bắt đầu. Nó tiết kiệm tài nguyên nhưng có thể bỏ qua trace trước khi biết request có lỗi hay không. Tail sampling quyết định sau khi thu thập một phần/toàn bộ trace và có thể ưu tiên error/slow trace, nhưng cần collector/buffer có tài nguyên và chính sách rõ.
+Head sampling decides at trace start. It saves overhead but can discard traces before knowing whether an error or slow call occurred. Tail sampling decides after collecting partial or full traces, allowing retention of slow or failed traces, though collectors require sufficient memory/buffering and clear policies.
 
-Với API public, không để client ép sampled flag gây tăng chi phí vô hạn. Có thể dùng sampler ở edge hoặc collector để áp rate/cost budget và ưu tiên một số security event.
+On public APIs, never let external clients force the `sampled` flag to drive up costs. Apply edge or collector samplers with rate/cost budgets and priority rules for security-relevant events.
 
-### 11.2. Log, metric và trace có sampling khác nhau
+### 11.2. Logs, Metrics, and Traces Sample Independently
 
-Không giả định mọi log đều có trace tương ứng. Có thể log được giữ nhưng trace bị sampled out; metric thường aggregate và không chứa trace ID. Một số nền tảng hỗ trợ exemplars để nối histogram metric với trace mẫu.
+Never assume every log entry has a matching trace. Logs may be retained while traces are sampled out; metrics are aggregated and omit trace IDs. Some platforms support exemplars linking histogram buckets to sample traces.
 
-Security audit event quan trọng không nên phụ thuộc hoàn toàn vào trace sampling. Audit log cần retention/integrity riêng. Metrics nên aggregate, không mang ID cá nhân.
+Critical security audit events must never depend on trace sampling. Maintain separate durable audit logs with strict retention and integrity. Keep metrics aggregated and free of individual identifiers.
 
-### 11.3. Trace bị đứt đoạn
+### 11.3. Broken Traces
 
-Trace có thể thiếu span do:
+Traces can miss spans due to:
 
-- Service chưa instrument hoặc propagator không đồng nhất.
-- Header bị proxy strip/rename.
-- Async context không được inject/extract.
-- Collector/exporter bị mất dữ liệu hoặc sampling.
-- Timeout/crash trước khi flush span.
-- Cross-vendor propagation không tương thích.
+- Uninstrumented services or mismatched propagators.
+- Proxies stripping or renaming trace headers.
+- Missing inject/extract calls across async boundaries.
+- Collector/exporter drops or aggressive sampling.
+- Timeouts or crashes before span flushing.
+- Incompatible cross-vendor propagation formats.
 
-Không kết luận service không chạy chỉ vì trace không có span. Đối chiếu access log, gateway log, metric, broker event và application log.
+Never assume a service did not execute merely because its span is absent. Cross-check access logs, gateway logs, metrics, broker events, and application logs.
 
-### 11.4. Giữ trace ID trong log
+### 11.4. Retaining Trace IDs in Logs
 
-Khi log trong context có active span, thêm `trace_id` và `span_id` vào structured log. Không tự tạo giá trị nếu không có context; để field vắng mặt hoặc dùng trạng thái rõ ràng. Log correlation integration của OpenTelemetry có thể tự inject field, nhưng phải kiểm tra format/field name và tránh ghi duplicate IDs.
+When logging inside an active span, attach `trace_id` and `span_id` to structured logs. Do not fabricate dummy values when no span exists; leave the fields absent or explicitly marked. OpenTelemetry log correlation integrations can auto-inject these fields, provided formats and field names are verified and duplicate IDs are avoided.
 
-## 12. Privacy, security và cardinality
+## 12. Privacy, Security, and Cardinality
 
-### 12.1. Không đưa secret vào correlation context
+### 12.1. Keep Secrets Out of Correlation Context
 
-Không dùng:
+Never include:
 
-- Access token, refresh token, API key, session ID.
-- Cookie hoặc authorization header.
-- Email, phone, full name hoặc địa chỉ trong baggage.
-- Raw query string, signed URL hoặc password reset link.
-- Request body, payment data hoặc file content.
+- Access tokens, refresh tokens, API keys, or session IDs.
+- Cookies or `Authorization` headers.
+- Emails, phone numbers, full names, or addresses in baggage.
+- Raw query strings, signed URLs, or password reset links.
+- Request bodies, payment details, or file contents.
 
-IDs nên opaque, không chứa dữ liệu có thể đọc ngược. Nếu actor/tenant ID cần ghi, áp dụng data classification, pseudonymization hoặc access restriction. Tracing backend thường có nhiều người đọc hơn database nghiệp vụ.
+IDs should be opaque and non-reversible. Where actor or tenant IDs must be logged, enforce data classification, pseudonymization, or strict access controls. Tracing backends often have broader read access than transactional databases.
 
-### 12.2. Cardinality trong metric
+### 12.2. Metric Cardinality
 
-Không dùng request ID, trace ID, user ID, tenant ID, raw URL hoặc IP làm metric label thông thường. Những field này tạo cardinality rất cao, làm tăng memory/storage và khiến query chậm.
+Never use request IDs, trace IDs, user IDs, tenant IDs, raw URLs, or raw IPs as standard metric labels. High-cardinality dimensions inflate memory/storage and degrade query performance.
 
-Metric labels nên dùng dimension bounded như:
+Restrict metric labels to bounded dimensions such as:
 
 - Service, environment, region.
-- Route template/route ID.
-- HTTP method và status class/status code theo policy.
+- Route template / route ID.
+- HTTP method and policy-compliant status class / status code.
 - Upstream service name.
-- Error type/reason code allowlisted.
-- WAF action/rule category ở mức ổn định.
+- Allowlisted error type / reason code.
+- Stable WAF action / rule category.
 
-ID chi tiết thuộc log/trace có quyền kiểm soát; metric giữ aggregate. Nếu cần tenant-level usage, dùng tier/cohort hoặc một dimension bounded đã được phê duyệt.
+Granular IDs belong in access-controlled logs and traces; metrics stay aggregated. For tenant-level breakdowns, use tiers/cohorts or explicitly approved bounded dimensions.
 
-### 12.3. Log injection và header length
+### 12.3. Log Injection and Header Length
 
-Correlation header là input. Validate charset/length, strip control characters và không đưa raw header vào text log. JSON serializer bảo vệ JSON syntax nhưng không thay redaction hoặc sink-specific encoding. Giới hạn baggage và `tracestate` theo W3C rules để tránh header bloat.
+Correlation headers are untrusted input. Validate character sets and lengths, strip control characters, and avoid concatenating raw headers into plain-text logs. JSON serializers preserve syntax safety but do not replace redaction or sink-specific encoding. Cap baggage and `tracestate` per W3C limits to prevent header bloat.
 
-### 12.4. Trust boundary và sampling abuse
+### 12.4. Trust Boundaries and Sampling Abuse
 
-Client có thể tạo nhiều trace ID, đổi sampled flag hoặc gửi baggage lớn. Edge/gateway cần giới hạn header size, số field, sampling rate và trace creation cost. Không cho telemetry context làm thay đổi rate-limit identity hoặc authorization principal.
+Clients can forge trace IDs, flip sampled flags, or bloat baggage headers. Gateways and edges must cap header sizes, field counts, sampling rates, and trace creation costs. Never let telemetry headers influence rate-limit keys or authorization principals.
 
-## 13. Ví dụ Java/Spring Boot với OpenTelemetry
+## 13. Java / Spring Boot Example with OpenTelemetry
 
-### 13.1. Lấy trace/span ID từ active span
+### 13.1. Reading Trace/Span IDs from the Active Span
 
-Ví dụ dùng OpenTelemetry API:
+Example using the OpenTelemetry API:
 
 ```java
 SpanContext spanContext = Span.current().getSpanContext();
@@ -531,9 +531,9 @@ if (spanContext.isValid()) {
 }
 ```
 
-Đây là minh họa cho log text. Trong production, ưu tiên structured logger hoặc OpenTelemetry log correlation integration để field được serialize đúng và không nối chuỗi tùy tiện.
+This illustrates plain-text logging. In production, use structured loggers or OpenTelemetry log correlation bridges so fields serialize cleanly without unsafe string concatenation.
 
-### 13.2. Tạo custom span cho business operation
+### 13.2. Creating Custom Spans for Business Operations
 
 ```java
 Span span = tracer.spanBuilder("order.authorize")
@@ -559,11 +559,11 @@ try (Scope scope = span.makeCurrent()) {
 }
 ```
 
-Không đưa raw order ID, email hoặc PII vào span attribute nếu không cần. Với resource identifier, đánh giá cardinality và data access policy; có thể dùng loại resource hoặc opaque internal ID ở nơi phù hợp. Không đánh dấu mọi authorization deny là application fault nếu observability convention của hệ thống phân loại denial riêng.
+Do not put raw order IDs, emails, or PII into span attributes unnecessarily. Evaluate resource identifiers against cardinality and data access policies—using resource types or opaque internal IDs where suitable. Avoid marking every authorization denial as an application error if your observability conventions separate policy denials from system faults.
 
-### 13.3. Propagation qua HTTP client
+### 13.3. HTTP Client Propagation
 
-Khi dùng OpenTelemetry auto-instrumentation cho Spring MVC/WebClient/RestClient, SDK có thể tự tạo server/client span và inject/extract context. Nếu tự instrument, dùng `TextMapPropagator` thay vì tự nối `traceparent`:
+With OpenTelemetry auto-instrumentation for Spring MVC/WebClient/RestClient, the SDK manages server/client spans and context propagation automatically. When instrumenting manually, use `TextMapPropagator` rather than hand-crafting `traceparent`:
 
 ```java
 TextMapPropagator propagator = openTelemetry.getPropagators().getTextMapPropagator();
@@ -571,11 +571,11 @@ propagator.inject(Context.current(), requestHeaders, (carrier, key, value) ->
     carrier.put(key, value));
 ```
 
-`requestHeaders` cần là carrier mà HTTP client thực sự gửi. Chỉ inject trace context đã được SDK xử lý; không copy toàn bộ inbound headers. Tránh tạo duplicate instrumentation nếu agent/library đã tự inject.
+Ensure `requestHeaders` is the actual outbound carrier. Inject only SDK-managed trace context; never blindly copy inbound headers. Avoid duplicate spans when an agent or library already auto-instruments the client.
 
-### 13.4. Request ID filter
+### 13.4. Request ID Filter
 
-Ví dụ tạo ID nội bộ khi chưa có ID từ trusted upstream:
+Example generating an internal ID when none arrives from a trusted upstream:
 
 ```java
 public class RequestIdFilter extends OncePerRequestFilter {
@@ -600,31 +600,31 @@ public class RequestIdFilter extends OncePerRequestFilter {
 }
 ```
 
-Đây là pseudocode minh họa: `trustedUpstream` phải dựa trên network/mTLS/service identity đã xác minh, không dựa vào header do client tự khai. `validatedInternalRequestId` phải từ chối/chuẩn hóa giá trị sai format/length. Nếu application chỉ nhận request từ gateway và gateway luôn tạo ID, cấu hình có thể đơn giản hơn; vẫn cần bảo vệ direct-origin access.
+This is illustrative pseudocode: `trustedUpstream` must verify network/mTLS/service identity rather than trusting client headers, and `validatedInternalRequestId` must reject or normalize invalid formats and lengths. If the application only accepts gateway traffic and the gateway always sets the ID, this filter can be simpler, though direct-origin access must still be blocked.
 
-### 13.5. Correlation trong Spring Security
+### 13.5. Correlation in Spring Security
 
-Filter tạo request ID không nên đọc actor từ header. Sau authentication, application có thể ghi principal ID từ `SecurityContext` vào log context ở filter/interceptor phù hợp. Cần dọn MDC trong `finally`, đặc biệt khi dùng thread pool.
+The request ID filter should never extract actor identities from headers. After authentication succeeds, an application filter or interceptor can place the verified principal reference from `SecurityContext` into the logging context. Always clear `MDC` inside a `finally` block, especially under thread pools.
 
-Authorization decision cần log từ nơi policy được thực thi. Gateway authn event và application object authorization event nên là hai event riêng với field semantics rõ.
+Log authorization decisions at the policy enforcement point. Keep gateway authentication events and application object-authorization events separate with distinct, unambiguous field semantics.
 
-## 14. Điều tra request xuyên nhiều lớp
+## 14. Investigating Requests Across Layers
 
-### 14.1. Bắt đầu từ request ID
+### 14.1. Starting from a Request ID
 
-Khi support nhận được `X-Request-ID`, tìm ID trong edge log trước:
+When support provides an `X-Request-ID`, query edge logs first:
 
-1. Xác định edge action: allow, block, challenge, rate limit hay error.
-2. Nếu edge forward, tìm cùng `request_id` ở load balancer/gateway.
-3. Đọc route ID, upstream target, status và attempt count.
-4. Tìm application log theo request ID và trace ID.
-5. Mở trace để xem span duration, parent-child relation và dependency error.
-6. Nếu có async job, tìm `job_id`/`correlation_id` trong producer/consumer log.
-7. Đối chiếu status từng lớp và response cuối cùng.
+1. Check the edge action: allow, block, challenge, rate limit, or error.
+2. If forwarded, search load balancer and gateway logs for the same `request_id`.
+3. Inspect route ID, upstream target, status, and attempt count.
+4. Search application logs by `request_id` and `trace_id`.
+5. Open the trace to inspect span durations, parent-child structure, and dependency errors.
+6. For async flows, query producer/consumer logs using `job_id` or `correlation_id`.
+7. Compare per-layer status codes against the final client response.
 
-Nếu edge chặn request, không có application span là điều bình thường. Nếu gateway có request nhưng application không có, kiểm tra upstream connect, service mesh, routing và collector gap.
+If the edge blocked the request, having zero application spans is expected. If the gateway logged the request while the application has no record, inspect upstream connectivity, service mesh routing, and telemetry collector drops.
 
-### 14.2. Ví dụ event liên kết
+### 14.2. Linked Event Example
 
 ```json
 {
@@ -642,111 +642,111 @@ Nếu edge chặn request, không có application span là điều bình thườ
 }
 ```
 
-Application có thể ghi event cùng `request.id` và `trace_id`, nhưng có `service.name`, `span_id`, `http.route`, actor/authorization result riêng. Không copy toàn bộ event gateway sang application rồi đổi service name.
+The application emits its own event sharing `request.id` and `trace_id`, while carrying its own `service.name`, `span_id`, `http.route`, and actor/authorization outcomes. Never copy gateway events wholesale into the application and merely swap `service.name`.
 
-### 14.3. Ví dụ request bị WAF chặn
+### 14.3. Example: Request Blocked by WAF
 
-Nếu edge ghi `action=block`, `rule_id=WAF-942xxx`, `status=403` và không có gateway event, đó có thể là kết quả đúng. Không coi việc thiếu gateway log là logging outage nếu edge chưa forward request. Cần kiểm tra edge telemetry completeness và WAF policy decision.
+If edge logs show `action=block`, `rule_id=WAF-942xxx`, `status=403` and no gateway events exist, that is expected behavior. Do not mistake missing gateway logs for a logging outage when the edge never forwarded the request. Verify edge telemetry completeness and the WAF decision instead.
 
-### 14.4. Ví dụ gateway timeout
+### 14.4. Example: Gateway Timeout
 
-Gateway có `504`, upstream attempt có timeout và application không có response. Có thể application đã nhận request nhưng response không về kịp; cần tìm app span theo trace ID hoặc request ID. Nếu không có span, đối chiếu load balancer access log, network telemetry và app request counter để phân biệt request chưa tới app với telemetry bị mất.
+The gateway logs `504`, the upstream attempt shows a timeout, and no application response appears. The application may have received the request without replying in time; search for application spans by `trace_id` or `request_id`. If none exist, cross-check load balancer access logs, network telemetry, and application request counters to separate unreached requests from dropped telemetry.
 
-### 14.5. Ví dụ status không khớp
+### 14.5. Example: Mismatched Status Codes
 
-Application trả `200` nhưng edge trả `499` do client đóng kết nối hoặc edge timeout; application event và edge event đều đúng theo góc nhìn riêng. Dashboard phải hiển thị status theo lớp và final client outcome, không ghi đè một status lên tất cả.
+The application returns `200` while the edge logs `499` due to client disconnect or edge timeout; both events are accurate from their respective vantage points. Dashboards must display per-layer status codes alongside the final client outcome rather than overwriting one status across all layers.
 
-## 15. Metrics, logs và traces bổ sung cho nhau
+## 15. How Metrics, Logs, and Traces Complement Each Other
 
-| Loại telemetry | Trả lời câu hỏi | Dùng ID thế nào |
+| Telemetry | Answers | How IDs are used |
 |---|---|---|
-| Metrics | Điều gì đang tăng/giảm theo thời gian? | Không dùng request/trace ID làm label; có thể dùng exemplar |
-| Logs | Sự kiện cụ thể nào đã xảy ra? | Ghi request ID, trace ID/span ID và event ID khi có |
-| Traces | Một request/workflow đi qua những operation nào? | Trace ID và span ID là định danh chính |
-| Audit events | Ai thực hiện action nào trên resource và quyết định ra sao? | Ghi actor/resource/request reference theo policy, integrity riêng |
+| Metrics | What is increasing or decreasing over time? | Never put request/trace IDs in labels; exemplars may link sample traces |
+| Logs | Which specific event occurred? | Record `request_id`, `trace_id`/`span_id`, and `event_id` when available |
+| Traces | Which operations did a request/workflow traverse? | `trace_id` and `span_id` are the primary identifiers |
+| Audit events | Who performed which action on which resource, and what was decided? | Store actor/resource/request references per policy with dedicated integrity |
 
-Không dùng trace thay audit log. Trace có thể sampled out, retention ngắn hoặc thiếu business decision. Không dùng log làm metric aggregate nếu query phải scan dữ liệu lớn. Không đưa high-cardinality IDs vào metric labels.
+Never substitute traces for audit logs: traces may be sampled out, expire quickly, or omit business decisions. Never use raw log scans as a substitute for metrics on large datasets. Never put high-cardinality IDs into metric labels.
 
-## 16. Kiểm thử correlation và telemetry propagation
+## 16. Testing Correlation and Telemetry Propagation
 
-### 16.1. Test matrix
+### 16.1. Test Matrix
 
-| Nhóm | Kịch bản | Kết quả mong đợi |
+| Area | Scenario | Expected result |
 |---|---|---|
-| Client request ID | Client gửi ID hợp lệ hoặc malformed | Edge tạo ID authoritative; client value lưu riêng hoặc bị bỏ |
-| Header spoofing | Client gửi `X-User-Id`, `X-Tenant-Id`, `X-Forwarded-For` giả | Không thay đổi identity/client address đã xác minh |
-| Trace context | `traceparent` hợp lệ | SDK tiếp tục trace và tạo span mới |
-| Malformed trace | Trace ID/parent ID zero hoặc grammar sai | Context bị bỏ/được xử lý theo SDK; request vẫn qua auth bình thường |
-| Trace flags | Client đặt sampled bit | Sampling policy của hệ thống vẫn kiểm soát chi phí |
-| Baggage | Gửi secret/PII hoặc baggage quá lớn | Field bị strip/deny; không propagate tùy tiện |
-| Edge block | WAF chặn trước gateway | Có edge event; không yêu cầu app span phải tồn tại |
-| Gateway forward | Request được forward | Request ID và trace context được truyền theo contract |
-| Direct origin | Gọi application bỏ qua gateway | Network/auth controls chặn hoặc request ID được tạo theo policy; không tin header giả |
-| Retry | Gateway retry nhiều upstream attempts | Mỗi attempt có span/attempt rõ; request ID logical giữ nhất quán |
-| Fan-out | App gọi nhiều dependency song song | Child spans có chung trace ID và parent/link đúng |
-| Async | Publish message rồi consumer xử lý | Trace context được inject/extract; job/correlation ID giữ xuyên workflow |
-| Redelivery | Broker gửi message lặp | Delivery attempt/event ID rõ; không dùng trace ID để deduplicate side effect |
-| Clock skew | Host clocks lệch trong ngưỡng kiểm thử | Duration local vẫn đúng; trace ordering dựa thêm parent/link |
-| Sampling | Trace bị sample out nhưng security audit cần giữ | Audit event vẫn được ghi theo policy riêng |
-| Status mapping | Edge/gateway/app status khác nhau | Field từng lớp không bị ghi đè hoặc nhầm nghĩa |
-| Privacy | Header/body có token, cookie, email | Không xuất hiện trong log, trace attribute hoặc baggage |
-| Cardinality | Nhiều request/trace ID | Metrics không tạo label theo từng ID |
-| Pipeline loss | Collector drop hoặc exporter down | Có metric/alert về dropped telemetry và ingestion lag |
+| Client request ID | Client sends valid or malformed ID | Edge issues authoritative ID; client value stored separately or discarded |
+| Header spoofing | Client sends fake `X-User-Id`, `X-Tenant-Id`, `X-Forwarded-For` | Verified identity and client address remain unaffected |
+| Trace context | Valid `traceparent` | SDK continues trace and creates child span |
+| Malformed trace | All-zero trace/parent ID or invalid grammar | Context ignored/handled per SDK; auth proceeds normally |
+| Trace flags | Client sets `sampled` bit | System sampling policy continues governing cost |
+| Baggage | Secret/PII or oversized baggage sent | Unauthorized keys stripped/rejected; never propagated blindly |
+| Edge block | WAF blocks before gateway | Edge event recorded; no app span expected |
+| Gateway forward | Request forwarded | Request ID and trace context propagated per contract |
+| Direct origin | Request bypasses gateway straight to app | Network/auth blocks it, or policy creates ID without trusting spoofed headers |
+| Retry | Gateway retries multiple upstream attempts | Separate span/attempt per retry; logical `request_id` stays constant |
+| Fan-out | App invokes parallel dependencies | Child spans share `trace_id` with proper parent/links |
+| Async | Message published and consumed | Trace context injected/extracted; `job_id`/`correlation_id` preserved |
+| Redelivery | Broker redelivers message | `delivery_attempt`/`event_id` clear; `trace_id` never used to dedup side effects |
+| Clock skew | Host clocks skewed within test tolerance | Local durations stay accurate; ordering uses parent/links too |
+| Sampling | Trace sampled out on security-relevant call | Mandatory audit event still persisted per audit policy |
+| Status mapping | Edge, gateway, and app statuses differ | Layer fields never overwrite or distort each other |
+| Privacy | Headers/body contain tokens, cookies, emails | None appear in logs, span attributes, or baggage |
+| Cardinality | High volume of distinct request/trace IDs | Metrics create zero per-ID time series |
+| Pipeline loss | Collector drops or exporter goes down | Metrics/alerts report dropped telemetry and ingestion lag |
 
-### 16.2. Integration test end-to-end
+### 16.2. End-to-End Integration Testing
 
-Tạo một request test qua edge/gateway/application với ID test đã biết và xác minh:
+Send a synthetic test request through edge, gateway, and application with known test IDs and verify:
 
-1. Edge phát một request ID authoritative.
-2. Gateway và application log cùng request ID.
-3. Trace có cùng trace ID, span ID khác nhau theo operation.
-4. Route/status/duration mang semantics của từng lớp.
-5. Actor/tenant chỉ xuất hiện sau authentication/authorization phù hợp.
-6. Raw token, cookie, query secret và body không xuất hiện.
-7. Retry có attempt span riêng; async có message context/job ID.
-8. Dashboard/search có thể tìm từ request ID sang trace và ngược lại.
+1. Edge generates an authoritative `request_id`.
+2. Gateway and application log the exact same `request_id`.
+3. Traces share `trace_id` with distinct per-operation `span_id` values.
+4. Route, status, and duration match each layer's semantics.
+5. Actor and tenant appear only after proper authentication/authorization.
+6. Raw tokens, cookies, query secrets, and payloads are absent.
+7. Retries emit separate attempt spans; async flows preserve message context and `job_id`.
+8. Dashboards and search tools pivot cleanly from `request_id` to trace and back.
 
-Chạy thêm test WAF block, gateway timeout, direct-origin request, malformed trace header và collector outage. Một test chỉ kiểm tra application log không chứng minh edge-to-app correlation hoạt động.
+Also test WAF blocks, gateway timeouts, direct-origin bypass attempts, malformed trace headers, and collector outages. Testing only application logs does not prove edge-to-app correlation works.
 
-## 17. Monitoring chất lượng telemetry
+## 17. Monitoring Telemetry Quality
 
-Theo dõi chính hệ thống quan sát:
+Monitor the observability pipeline itself:
 
-- Tỷ lệ request edge có request ID hợp lệ.
-- Tỷ lệ gateway/app event thiếu request ID hoặc trace context khi kỳ vọng phải có.
-- Tỷ lệ trace có span edge/gateway/app theo route/service.
-- Propagation failure, malformed trace context và baggage rejected.
-- Collector/exporter queue depth, dropped records/spans và ingestion lag.
-- Tỷ lệ log không parse được hoặc schema version không hỗ trợ.
-- Sampling rate theo environment/route và số trace bị drop do budget.
-- Clock offset/NTP health và timestamp outlier.
-- Cardinality growth, metric series churn và index/storage cost.
+- Percentage of edge requests with a valid `request_id`.
+- Percentage of gateway/app events missing expected `request_id` or trace context.
+- Percentage of traces containing expected edge/gateway/app spans per route/service.
+- Propagation failures, malformed trace contexts, and rejected baggage.
+- Collector/exporter queue depth, dropped records/spans, and ingestion lag.
+- Unparseable log rate or unsupported schema versions.
+- Effective sampling rate by environment/route and traces dropped due to budget caps.
+- Clock offset / NTP health and timestamp outliers.
+- Cardinality growth, time-series churn, and index/storage cost.
 
-Đặt alert theo mức ảnh hưởng: mất toàn bộ gateway telemetry có thể là incident; một route legacy thiếu span có thể là warning. Không cảnh báo chỉ vì một request bị WAF chặn hoặc trace bị sample out theo policy.
+Alert according to impact: losing all gateway telemetry may be an incident; a legacy route missing spans may be a warning. Never alert simply because the WAF blocked a request or a trace was sampled out by policy.
 
-## 18. Checklist trước khi phát hành
+## 18. Pre-Release Checklist
 
-- [ ] Có owner rõ cho `request_id` authoritative và contract truyền ID giữa các lớp.
-- [ ] Client-supplied request ID được validate/lưu riêng; không thể ghi đè trusted ID.
-- [ ] Trace ID/span ID do OpenTelemetry/tracing SDK quản lý.
-- [ ] `traceparent`/`tracestate` được parse/propagate bằng W3C-compatible propagator.
-- [ ] Trace flags từ Internet không thể ép sampling cost vượt budget.
-- [ ] Baggage có allowlist, size limit và không chứa secret/PII.
-- [ ] Edge strip/overwrite spoofed forwarding headers; trusted proxy chain được cấu hình.
-- [ ] Application không dùng trace/request ID làm authentication hoặc authorization.
-- [ ] Actor/tenant chỉ được log từ security context đã xác minh.
-- [ ] Edge, gateway và app dùng schema/field naming nhất quán với semantics rõ.
-- [ ] Status của edge/gateway/application/upstream được phân biệt.
-- [ ] Route template/route ID được dùng thay raw URL trong metric và phần lớn log index.
-- [ ] Retry/attempt/fan-out được biểu diễn bằng span/attempt riêng.
-- [ ] Async producer/consumer propagate trace context và giữ job/correlation ID riêng.
-- [ ] Monotonic clock được dùng cho duration; host clocks đồng bộ UTC.
-- [ ] Sampling không làm mất audit event bắt buộc.
-- [ ] Metrics không dùng request ID, trace ID, user ID hoặc raw IP làm label.
-- [ ] Logs/traces không chứa Authorization, Cookie, raw body, signed URL hoặc baggage nhạy cảm.
-- [ ] Có integration test từ edge qua gateway tới application và dependency.
-- [ ] Có monitoring cho propagation failure, missing spans, dropped telemetry, clock skew và cardinality.
+- [ ] Authoritative `request_id` owner and cross-layer propagation contract are clearly defined.
+- [ ] Client-supplied request IDs are validated/stored separately and never overwrite trusted IDs.
+- [ ] Trace IDs and span IDs are managed by OpenTelemetry / the tracing SDK.
+- [ ] `traceparent` and `tracestate` are parsed/propagated via W3C-compliant propagators.
+- [ ] Public trace flags cannot force sampling costs past budget.
+- [ ] Baggage enforces allowlists, size limits, and zero secrets/PII.
+- [ ] Edge strips/overwrites spoofed forwarding headers; trusted proxy chains are explicitly configured.
+- [ ] Applications never use trace or request IDs for authentication or authorization.
+- [ ] Actor and tenant are logged exclusively from verified security contexts.
+- [ ] Edge, gateway, and application share consistent field naming and semantics.
+- [ ] Edge, gateway, application, and upstream status codes are kept distinct.
+- [ ] Route templates/route IDs replace raw URLs in metrics and most log indexes.
+- [ ] Retries, attempts, and fan-out are represented with distinct spans/attempt attributes.
+- [ ] Async producers/consumers propagate trace context and retain dedicated job/correlation IDs.
+- [ ] Monotonic clocks measure durations; host clocks synchronize to UTC.
+- [ ] Sampling never drops mandatory security audit events.
+- [ ] Metrics exclude request IDs, trace IDs, user IDs, and raw IPs from labels.
+- [ ] Logs and traces exclude `Authorization`, `Cookie`, raw bodies, signed URLs, and sensitive baggage.
+- [ ] End-to-end integration tests cover edge, gateway, application, and dependencies.
+- [ ] Monitoring tracks propagation failures, missing spans, dropped telemetry, clock skew, and cardinality.
 
-## Kết luận
+## Conclusion
 
-Tương quan edge, gateway và application telemetry cần một contract rõ về ID, trace context, field semantics và trust boundary. Request ID giúp tìm một inbound request; trace ID/span ID mô tả các operation phân tán; correlation/job ID nối workflow nghiệp vụ. Truyền context bằng W3C Trace Context và OpenTelemetry, nhưng xác minh actor, tenant, client IP và quyền bằng cơ chế bảo mật riêng. Khi status từng lớp, retry, async, clock, sampling và privacy được biểu diễn đúng, đội vận hành có thể tái dựng hành trình request mà không biến telemetry thành một nguồn tin cậy sai hoặc nơi rò rỉ dữ liệu.
+Correlating edge, gateway, and application telemetry requires an explicit contract covering IDs, trace contexts, field semantics, and trust boundaries. Request IDs locate individual inbound calls; trace/span IDs trace distributed execution; correlation/job IDs link business workflows. Propagate trace context using W3C Trace Context and OpenTelemetry, while verifying actor, tenant, client IP, and permissions through dedicated security mechanisms. When per-layer statuses, retries, async flows, clocks, sampling, and privacy are modeled properly, operations teams can reconstruct full request journeys without turning telemetry into a misplaced trust anchor or a data leak vector.

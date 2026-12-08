@@ -1,108 +1,108 @@
-# Giao tiếp chặn, không chặn và các điều kiện đánh thức
+# Blocking, Nonblocking Communication, and Wake-Up Conditions
 
-Khi hai tiến trình trao đổi dữ liệu, thao tác gửi hoặc nhận có thể phải chờ. Một tiến trình đọc pipe khi chưa có dữ liệu, nhận message từ hàng đợi đang rỗng hoặc gọi accept khi chưa có kết nối đến đều có thể phải đợi một điều kiện xảy ra. Cách hệ điều hành xử lý thời gian chờ ảnh hưởng trực tiếp tới khả năng phản hồi, mức sử dụng CPU và số lượng kết nối mà chương trình phục vụ được.
+When two processes exchange data, send or receive operations may have to wait. A process reading an empty pipe, receiving a message from an empty queue, or calling `accept` when no connection has arrived may all need to wait for a condition to occur. How the operating system handles waiting time directly affects responsiveness, CPU utilization, and the number of connections a program can serve.
 
-Hai chế độ thường gặp là **blocking (chặn)** và **nonblocking (không chặn)**. Với blocking, lời gọi có thể đưa luồng vào trạng thái ngủ cho tới khi thao tác tiến triển hoặc có một sự kiện khác làm lời gọi kết thúc. Với nonblocking, lời gọi trả về sớm nếu hiện tại chưa thể hoàn tất, thường bằng lỗi EAGAIN hoặc EWOULDBLOCK. Chương trình phải chủ động thử lại hoặc chờ readiness notification.
+Two common modes are **blocking** and **nonblocking**. With blocking, a call may put the thread to sleep until the operation can make progress or another event terminates the call. With nonblocking, the call returns early if it cannot complete immediately, typically with `EAGAIN` or `EWOULDBLOCK`. The program must actively retry or wait for a readiness notification.
 
-Bài này thuộc chương **Giao tiếp tiến trình** trong lộ trình nền tảng hệ thống máy tính. Người học sẽ hiểu điều kiện khiến một thao tác IPC chặn, cách kernel đánh thức luồng đang chờ, cách dùng O_NONBLOCK, poll, select và epoll, phân biệt readiness với completion, rồi áp dụng các mẫu xử lý EINTR, EAGAIN, timeout và backpressure.
+This lesson belongs to the **Interprocess Communication** chapter in the Computer Science System Foundations track. Learners will understand the conditions that cause an IPC operation to block, how the kernel wakes a waiting thread, how to use `O_NONBLOCK`, `poll`, `select`, and `epoll`, distinguish readiness from completion, and apply patterns for handling `EINTR`, `EAGAIN`, timeouts, and backpressure.
 
-## 1. Blocking và nonblocking giải quyết vấn đề gì?
+## 1. What Problem Do Blocking and Nonblocking Solve?
 
-Giả sử tiến trình A gửi dữ liệu qua pipe cho tiến trình B. Nếu B chưa đọc và pipe chưa có dữ liệu, lời gọi read ở B phải quyết định:
+Suppose process A sends data to process B over a pipe. If B has not read yet and the pipe has no data, a `read` call in B must decide:
 
-- Chờ cho tới khi có dữ liệu hoặc pipe kết thúc.
-- Trả về ngay để B làm việc khác, rồi thử đọc lại sau.
+- Wait until data arrives or the pipe closes.
+- Return immediately so B can do other work, and try reading again later.
 
-Đó là khác biệt cơ bản giữa blocking và nonblocking.
+That is the fundamental difference between blocking and nonblocking.
 
 ~~~mermaid
 flowchart TD
-    CALL["Tiến trình gọi read()"] --> MODE{"Chế độ I/O"}
-    MODE -->|"Blocking"| WAIT["Chờ khi chưa có dữ liệu"]
-    WAIT --> READY["Dữ liệu tới / EOF / signal"]
-    READY --> RETURN1["Lời gọi tiếp tục và trả kết quả"]
-    MODE -->|"Nonblocking"| NOW{"Có dữ liệu ngay?"}
-    NOW -->|"Có"| RETURN2["Trả số byte đã đọc"]
-    NOW -->|"Chưa"| EAGAIN["Trả -1, errno = EAGAIN"]
-    EAGAIN --> WORK["Tiến trình làm việc khác hoặc chờ sự kiện"]
+    CALL["Process calls read()"] --> MODE{"I/O Mode"}
+    MODE -->|"Blocking"| WAIT["Wait when no data is available"]
+    WAIT --> READY["Data arrives / EOF / signal"]
+    READY --> RETURN1["Call resumes and returns result"]
+    MODE -->|"Nonblocking"| NOW{"Data available now?"}
+    NOW -->|"Yes"| RETURN2["Return bytes read"]
+    NOW -->|"No"| EAGAIN["Return -1, errno = EAGAIN"]
+    EAGAIN --> WORK["Process does other work or waits for events"]
 ~~~
 
-Blocking không có nghĩa cả máy tính dừng lại. Luồng đang chờ có thể ngủ để scheduler chạy luồng khác. Nonblocking cũng không tự làm thao tác hoàn tất nhanh hơn; nó chỉ thay đổi cách lời gọi phản ứng khi điều kiện chưa sẵn sàng.
+Blocking does not mean the entire computer freezes. The waiting thread can sleep so the scheduler can run other threads. Nor does nonblocking automatically make an operation finish faster; it only changes how the call reacts when the condition is not yet ready.
 
-## 2. Luồng bị chặn trong kernel
+## 2. Threads Blocked in the Kernel
 
-Khi một system call cần chờ, kernel có thể đặt luồng vào một hàng đợi chờ (wait queue) gắn với tài nguyên hoặc sự kiện. Luồng chuyển sang trạng thái ngủ có thể đánh thức; scheduler chọn luồng khác để chạy trên CPU.
+When a system call needs to wait, the kernel can place the thread onto a wait queue associated with a resource or event. The thread transitions to an interruptible sleep state; the scheduler picks another thread to run on the CPU.
 
-Một trình tự khái quát:
+A general sequence:
 
-1. Luồng gọi read, recv, accept hoặc một thao tác có thể chặn.
-2. Kernel kiểm tra điều kiện. Nếu đã sẵn sàng, thao tác tiếp tục.
-3. Nếu chưa sẵn sàng và lời gọi ở chế độ blocking, kernel đăng ký luồng vào hàng đợi chờ.
-4. Scheduler cho luồng khác sử dụng CPU.
-5. Khi sự kiện liên quan xảy ra, kernel đánh thức một hoặc nhiều luồng đang chờ.
-6. Luồng được đánh thức trở lại trạng thái runnable, được scheduler cấp CPU và tiếp tục kiểm tra điều kiện.
+1. The thread calls `read`, `recv`, `accept`, or another potentially blocking operation.
+2. The kernel checks the condition. If already ready, the operation proceeds.
+3. If not ready and the call is in blocking mode, the kernel registers the thread on a wait queue.
+4. The scheduler gives the CPU to another thread.
+5. When the relevant event occurs, the kernel wakes one or more waiting threads.
+6. The woken thread becomes runnable, gets scheduled onto a CPU, and rechecks the condition.
 
 ~~~mermaid
 sequenceDiagram
-    participant T as Luồng đang đọc
+    participant T as Reading thread
     participant K as Kernel
     participant S as Scheduler
-    participant P as Tiến trình ghi
+    participant P as Writing process
     T->>K: read(pipe_fd)
-    K->>K: Pipe chưa có dữ liệu
-    K->>S: Đưa T vào wait queue
-    S-->>T: Chọn luồng khác chạy
+    K->>K: Pipe has no data
+    K->>S: Place T on wait queue
+    S-->>T: Select another thread to run
     P->>K: write(pipe_fd, data)
-    K->>K: Cập nhật pipe buffer
-    K->>S: Đánh thức T
-    S-->>T: T trở thành runnable
-    T->>K: Tiếp tục read và nhận dữ liệu
+    K->>K: Update pipe buffer
+    K->>S: Wake T
+    S-->>T: T becomes runnable
+    T->>K: Resume read and receive data
 ~~~
 
-Luồng được đánh thức không nhất thiết chạy ngay. Nó chỉ trở thành runnable và phải chờ scheduler cấp CPU. Một luồng khác có thể nhận dữ liệu trước hoặc điều kiện có thể thay đổi trước khi luồng này chạy; vì vậy, sau khi thức dậy vẫn phải kiểm tra kết quả thật của thao tác.
+A woken thread does not necessarily run immediately. It merely becomes runnable and must wait for the scheduler to grant CPU time. Another thread may consume the data first or the condition may change before this thread runs; therefore, after waking, the actual outcome of the operation must still be verified.
 
-## 3. Điều kiện đánh thức là gì?
+## 3. What Is a Wake-Up Condition?
 
-**Wake-up condition** là điều kiện hoặc sự kiện khiến kernel có thể đánh thức luồng đang chờ. Điều kiện cụ thể phụ thuộc loại IPC và thao tác:
+A **wake-up condition** is a condition or event that enables the kernel to wake a waiting thread. The exact condition depends on the IPC mechanism and operation:
 
-| Thao tác đang chờ | Điều kiện có thể làm thao tác tiến triển |
+| Waiting Operation | Condition That Allows Progress |
 |---|---|
-| read pipe/FIFO rỗng | Có byte được ghi, mọi writer đóng khiến EOF xuất hiện, hoặc có signal |
-| write pipe đầy | Reader lấy bớt dữ liệu, giải phóng chỗ trong buffer |
-| recv socket | Có dữ liệu, peer đóng/half-close, lỗi hoặc signal |
-| send socket | Send buffer có thêm chỗ, peer/network state thay đổi hoặc lỗi |
-| accept socket | Có kết nối mới trong listen queue hoặc socket lỗi |
-| mq_receive | Có message trong hàng đợi hoặc queue bị đóng/lỗi theo API |
-| semaphore wait | Giá trị semaphore được post và có thể cấp token |
-| condition variable wait | Thread khác báo hiệu; predicate cần được kiểm tra lại |
-| waitpid | Child đổi trạng thái, kết thúc hoặc bị signal theo tùy chọn |
+| `read` on empty pipe/FIFO | Bytes written, all writers close causing EOF, or a signal arrives |
+| `write` on full pipe | Reader drains data, freeing space in the buffer |
+| `recv` on socket | Data arrives, peer closes/half-closes, error, or signal |
+| `send` on socket | Send buffer gains free space, peer/network state changes, or error |
+| `accept` on socket | New connection in listen queue or socket error |
+| `mq_receive` | Message arrives in queue or queue closes/errors per API |
+| Semaphore wait | Semaphore value is posted and can grant a token |
+| Condition variable wait | Another thread signals; predicate must be rechecked |
+| `waitpid` | Child changes state, exits, or is signaled per options |
 
-Wake-up chỉ báo rằng luồng nên tiếp tục kiểm tra. Nó không nhất thiết bảo đảm dữ liệu còn nguyên hoặc thao tác chắc chắn thành công. Với nhiều consumer cùng chờ, một consumer có thể lấy hết dữ liệu trước khi consumer khác được chạy.
+A wake-up only indicates that the thread should continue checking. It does not guarantee data is still present or that the operation will succeed. With multiple waiting consumers, one consumer may drain all data before another runs.
 
-## 4. Blocking I/O trên pipe
+## 4. Blocking I/O on Pipes
 
-Pipe là kênh byte một chiều thường dùng giữa các tiến trình có quan hệ hoặc các tiến trình chia sẻ file descriptor. Pipe có buffer hữu hạn.
+A pipe is a unidirectional byte channel commonly used between related processes or processes sharing file descriptors. Pipes have finite buffers.
 
-Đối với pipe:
+For a pipe:
 
-- read khi buffer rỗng và vẫn còn ít nhất một đầu ghi mở thường chặn cho tới khi có dữ liệu.
-- read khi buffer rỗng và mọi đầu ghi đã đóng trả về 0, biểu thị EOF.
-- write khi buffer đầy có thể chặn cho tới khi reader lấy bớt dữ liệu.
-- write khi không còn đầu đọc thường phát SIGPIPE; nếu signal bị bỏ qua hoặc xử lý, write thất bại với EPIPE.
+- `read` on an empty buffer with at least one open write end normally blocks until data arrives.
+- `read` on an empty buffer when all write ends are closed returns `0`, indicating EOF.
+- `write` on a full buffer can block until a reader consumes some data.
+- `write` with no open read ends typically raises `SIGPIPE`; if the signal is ignored or handled, `write` fails with `EPIPE`.
 
 ~~~mermaid
 flowchart LR
-    WRITER["Process A: write()"] --> BUF["Pipe buffer hữu hạn"]
+    WRITER["Process A: write()"] --> BUF["Finite pipe buffer"]
     BUF --> READER["Process B: read()"]
-    FULL["Buffer đầy"] -.->|"writer phải chờ"| WRITER
-    EMPTY["Buffer rỗng"] -.->|"reader phải chờ"| READER
+    FULL["Buffer full"] -.->|"writer must wait"| WRITER
+    EMPTY["Buffer empty"] -.->|"reader must wait"| READER
 ~~~
 
-EOF không phải một byte đặc biệt nằm trong pipe. Nó là trạng thái được trả về khi buffer đã rỗng và không còn file descriptor ghi nào đang mở. Vì vậy, nếu tiến trình cha quên đóng bản sao write end sau fork, reader có thể chờ mãi vì kernel vẫn thấy còn một writer.
+EOF is not a special byte sitting inside the pipe. It is the status returned when the buffer is empty and no write file descriptors remain open. Thus, if a parent process forgets to close its copy of the write end after `fork`, the reader may wait forever because the kernel still sees an active writer.
 
-## 5. Ví dụ pipe blocking
+## 5. Blocking Pipe Example
 
-Ví dụ sau tạo pipe, fork một tiến trình con ghi dữ liệu sau một khoảng chờ; tiến trình cha đọc. Lời gọi read ở cha sẽ chặn nếu chạy trước khi con ghi.
+The following example creates a pipe and forks a child process that writes data after a delay; the parent reads. The parent's `read` call blocks if it runs before the child writes.
 
 ~~~c
 #define _POSIX_C_SOURCE 200809L
@@ -152,18 +152,18 @@ int main(void) {
 }
 ~~~
 
-Điểm cần quan sát:
+Points to observe:
 
-- Cha đóng write end của pipe vì cha không ghi.
-- Con đóng read end vì con không đọc.
-- Cha có thể chờ trong read cho tới khi con ghi dữ liệu.
-- Con đóng write end sau khi ghi; khi buffer rỗng và không còn writer, read tiếp theo sẽ trả 0.
+- The parent closes the write end of the pipe because the parent does not write.
+- The child closes the read end because the child does not read.
+- The parent can block in `read` until the child writes data.
+- The child closes the write end after writing; once the buffer is empty and no writers remain, a subsequent `read` returns `0`.
 
-Ví dụ đọc một lần chỉ để minh họa blocking. Chương trình thực tế cần vòng lặp để xử lý partial read, nhiều message và EOF.
+A single-read example only illustrates blocking. Real programs need a loop to handle partial reads, multiple messages, and EOF.
 
-## 6. Chế độ nonblocking và O_NONBLOCK
+## 6. Nonblocking Mode and `O_NONBLOCK`
 
-Với các file descriptor hỗ trợ nonblocking, có thể bật cờ O_NONBLOCK bằng fcntl:
+For file descriptors that support nonblocking mode, the `O_NONBLOCK` flag can be enabled via `fcntl`:
 
 ~~~c
 #include <fcntl.h>
@@ -177,38 +177,38 @@ int set_nonblocking(int fd) {
 }
 ~~~
 
-Khi thao tác chưa thể tiến triển ngay, lời gọi thường trả -1 và đặt errno thành EAGAIN hoặc EWOULDBLOCK. Trên nhiều hệ thống hai macro có cùng giá trị, nhưng code portable nên kiểm tra cả hai.
+When an operation cannot progress immediately, the call usually returns `-1` and sets `errno` to `EAGAIN` or `EWOULDBLOCK`. On many systems the two macros have the same value, yet portable code should check both.
 
-O_NONBLOCK là file status flag gắn với open file description trên hệ Unix. Các descriptor được tạo bằng dup hoặc kế thừa qua fork có thể chia sẻ trạng thái này nếu cùng tham chiếu open file description. Vì vậy, thay đổi cờ qua một descriptor có thể ảnh hưởng descriptor khác đang chia sẻ trạng thái mở.
+`O_NONBLOCK` is a file status flag attached to the open file description on Unix systems. Descriptors created via `dup` or inherited across `fork` may share this state if they reference the same open file description. Therefore, changing flags on one descriptor can affect another descriptor sharing that open state.
 
-Không phải mọi loại file đều có hành vi nonblocking giống nhau. Cờ này đặc biệt hữu ích với pipe, FIFO, socket và một số thiết bị; với regular file, thao tác đọc/ghi thường vẫn có thể chờ I/O lưu trữ dù O_NONBLOCK được đặt.
+Not all file types exhibit identical nonblocking behavior. This flag is especially useful for pipes, FIFOs, sockets, and certain devices; for regular files, read/write operations may still block waiting on storage I/O even when `O_NONBLOCK` is set.
 
-## 7. EAGAIN và EWOULDBLOCK không phải lỗi nghiêm trọng
+## 7. `EAGAIN` and `EWOULDBLOCK` Are Not Fatal Errors
 
-Với descriptor nonblocking:
+With a nonblocking descriptor:
 
-- read/recv có thể trả -1, errno = EAGAIN hoặc EWOULDBLOCK khi hiện chưa có dữ liệu.
-- write/send có thể trả -1 với EAGAIN/EWOULDBLOCK khi send buffer hoặc pipe buffer chưa có chỗ.
-- accept có thể trả EAGAIN/EWOULDBLOCK khi không có kết nối đang chờ.
-- connect trên socket nonblocking thường trả EINPROGRESS để báo kết nối đang được thiết lập.
+- `read`/`recv` may return `-1` with `errno = EAGAIN` or `EWOULDBLOCK` when no data is currently available.
+- `write`/`send` may return `-1` with `EAGAIN`/`EWOULDBLOCK` when the send buffer or pipe buffer lacks space.
+- `accept` may return `EAGAIN`/`EWOULDBLOCK` when no pending connections are waiting.
+- `connect` on a nonblocking socket usually returns `EINPROGRESS` to indicate the connection is being established.
 
-EAGAIN có nghĩa ứng dụng cần chờ điều kiện thích hợp rồi thử lại. Không nên ghi log như một lỗi hệ thống nghiêm trọng mỗi lần nhận EAGAIN trong event loop bình thường.
+`EAGAIN` means the application should wait for the right condition and retry. Do not log it as a critical system failure every time `EAGAIN` appears in a normal event loop.
 
-Một lỗi thường gặp là vòng lặp:
+A common mistake is writing a loop like:
 
 ~~~c
 for (;;) {
     ssize_t n = read(fd, buffer, sizeof(buffer));
     if (n == -1 && (errno == EAGAIN || errno == EWOULDBLOCK))
-        continue; /* Busy loop: không có chờ sự kiện */
+        continue; /* Busy loop: no event waiting */
 }
 ~~~
 
-Đoạn này có thể tiêu thụ CPU liên tục trong khi không có dữ liệu. Nonblocking cần kết hợp với poll/select/epoll, timer hoặc một nguồn sự kiện khác để tránh busy waiting.
+This snippet can burn CPU continuously while no data is present. Nonblocking I/O must be paired with `poll`/`select`/`epoll`, timers, or another event source to avoid busy waiting.
 
-## 8. Đọc pipe nonblocking
+## 8. Nonblocking Pipe Read
 
-Có thể bật O_NONBLOCK ở read end. Khi pipe chưa có dữ liệu nhưng vẫn có writer, read trả EAGAIN thay vì ngủ:
+`O_NONBLOCK` can be enabled on the read end. When the pipe has no data yet still has a writer, `read` returns `EAGAIN` instead of sleeping:
 
 ~~~c
 #include <errno.h>
@@ -250,17 +250,17 @@ int main(void) {
 }
 ~~~
 
-Trong ví dụ, write end vẫn mở nhưng chưa có dữ liệu, nên read thường trả EAGAIN. Nếu đóng mọi write end trước khi read, kết quả là 0 chứ không phải EAGAIN. Hai trạng thái này khác nhau: “chưa có dữ liệu nhưng có thể có sau” và “không còn nguồn ghi”.
+In this example, the write end is still open with no data yet, so `read` usually returns `EAGAIN`. If every write end were closed before `read`, the result would be `0` rather than `EAGAIN`. These two states differ: "no data yet, but more may arrive" versus "no write sources remain."
 
-## 9. Partial read và partial write
+## 9. Partial Reads and Partial Writes
 
-Một lời gọi read hoặc write không nhất thiết xử lý hết số byte được yêu cầu:
+A `read` or `write` call does not necessarily process all requested bytes:
 
-- read trả số byte hiện có, có thể nhỏ hơn kích thước buffer.
-- write có thể ghi một phần vì buffer, tín hiệu hoặc giới hạn tài nguyên.
-- Nonblocking thường làm partial I/O xuất hiện rõ hơn khi buffer chỉ còn một phần chỗ trống.
+- `read` returns currently available bytes, which may be fewer than the buffer size.
+- `write` may write a partial amount due to buffers, signals, or resource limits.
+- Nonblocking mode makes partial I/O surface more noticeably when a buffer only has partial room.
 
-Ứng dụng phải cập nhật offset và tiếp tục phần còn lại khi phù hợp. Không được giả định một lần send tương ứng một message nguyên vẹn ở đầu nhận trên TCP stream.
+The application must track offsets and continue with the remainder when appropriate. Never assume one `send` produces one intact message at the receiver on a TCP stream.
 
 ~~~c
 #include <errno.h>
@@ -288,78 +288,78 @@ int write_all_blocking(int fd, const void *data, size_t length) {
 }
 ~~~
 
-Hàm trên dành cho descriptor blocking và tiếp tục khi write bị ngắt trước khi ghi byte nào. Với nonblocking, nếu nhận EAGAIN, hàm cần giữ lại vị trí sent và chờ descriptor writable trước khi tiếp tục; không thể chỉ lặp ngay lập tức.
+The function above is for blocking descriptors and retries when `write` is interrupted before writing any bytes. With nonblocking descriptors, upon receiving `EAGAIN`, the function must preserve the `sent` position and wait until the descriptor becomes writable before resuming; it cannot simply loop immediately.
 
-## 10. PIPE_BUF và tính nguyên tử của write trên pipe
+## 10. `PIPE_BUF` and Write Atomicity on Pipes
 
-Pipe là byte stream, nhưng POSIX quy định tính nguyên tử cho một số lần write nhỏ:
+Pipes are byte streams, yet POSIX guarantees atomicity for certain small writes:
 
-- Một lần write có kích thước không vượt PIPE_BUF được bảo vệ khỏi việc byte của lần write đó bị xen kẽ với byte từ writer khác.
-- Với blocking pipe, write không vượt PIPE_BUF có thể chờ tới khi đủ chỗ để ghi nguyên tử.
-- Với nonblocking pipe, write không vượt PIPE_BUF thường ghi toàn bộ hoặc trả EAGAIN nếu chưa đủ chỗ.
-- Write lớn hơn PIPE_BUF có thể bị chia nhỏ và xen kẽ với dữ liệu từ writer khác; có thể trả partial write trong chế độ nonblocking.
+- A `write` no larger than `PIPE_BUF` is protected against having its bytes interleaved with bytes from another writer.
+- On a blocking pipe, a `write` within `PIPE_BUF` may wait until enough room exists to write atomically.
+- On a nonblocking pipe, a `write` within `PIPE_BUF` typically writes the entire amount or returns `EAGAIN` if sufficient space is unavailable.
+- Writes larger than `PIPE_BUF` may be split and interleaved with data from other writers, and may return partial writes in nonblocking mode.
 
-PIPE_BUF là giới hạn về atomicity, không phải tổng dung lượng pipe buffer. Kích thước pipe buffer có thể lớn hơn và phụ thuộc hệ thống.
+`PIPE_BUF` is an atomicity threshold, not the total pipe buffer capacity. The pipe buffer capacity can be larger and is system-dependent.
 
-## 11. Socket blocking và nonblocking
+## 11. Blocking and Nonblocking Sockets
 
-Với TCP socket:
+For TCP sockets:
 
-- accept trên listening socket blocking chờ kết nối mới.
-- recv/read trên socket blocking chờ dữ liệu khi receive buffer rỗng và kết nối chưa kết thúc.
-- send/write có thể chờ khi send buffer không còn chỗ; lời gọi cũng có thể trả partial write.
-- Khi peer đóng chiều gửi, recv có thể trả 0 sau khi dữ liệu đã nhận được đọc hết.
+- `accept` on a blocking listening socket waits for a new connection.
+- `recv`/`read` on a blocking socket waits for data when the receive buffer is empty and the connection has not ended.
+- `send`/`write` may wait when the send buffer has no room; the call can also perform a partial write.
+- When the peer closes its sending half, `recv` may return `0` after all received data has been read.
 
-Với socket nonblocking:
+For nonblocking sockets:
 
-- accept trả EAGAIN/EWOULDBLOCK nếu chưa có kết nối chờ.
-- recv trả EAGAIN/EWOULDBLOCK nếu chưa có dữ liệu.
-- send có thể trả EAGAIN hoặc ghi một phần nếu buffer chưa đủ chỗ.
-- connect thường trả EINPROGRESS; ứng dụng theo dõi writable/error rồi kiểm tra SO_ERROR để biết kết quả kết nối.
+- `accept` returns `EAGAIN`/`EWOULDBLOCK` if no connection is waiting.
+- `recv` returns `EAGAIN`/`EWOULDBLOCK` if no data is ready.
+- `send` may return `EAGAIN` or write partially if buffer space is insufficient.
+- `connect` typically returns `EINPROGRESS`; the application monitors writable/error events and then checks `SO_ERROR` to determine the connection outcome.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server socket
-    C->>S: SYN / kết nối tới
-    Note over S: Kết nối vào listen queue
-    S->>S: accept() được đánh thức
-    S-->>C: Kết nối được chấp nhận
-    C->>S: Gửi dữ liệu
-    Note over S: recv() có dữ liệu để đọc
+    C->>S: SYN / incoming connection
+    Note over S: Connection enters listen queue
+    S->>S: accept() wakes up
+    S-->>C: Connection accepted
+    C->>S: Send data
+    Note over S: recv() has data to read
 ~~~
 
-Writable không luôn có nghĩa connect thành công. Với nonblocking connect, sau khi poll báo writable hoặc error, phải gọi getsockopt(SOL_SOCKET, SO_ERROR) để lấy lỗi kết nối thực tế.
+Writable does not always mean `connect` succeeded. With a nonblocking `connect`, after `poll` reports writable or error, you must call `getsockopt(SOL_SOCKET, SO_ERROR)` to obtain the actual connection error.
 
-## 12. Message queue và semaphore
+## 12. Message Queues and Semaphores
 
-POSIX message queue cung cấp message có ranh giới riêng, khác byte stream của pipe/socket:
+POSIX message queues provide boundary-preserving messages, unlike the byte streams of pipes/sockets:
 
-- mq_receive trên queue rỗng có thể chặn.
-- mq_send trên queue đầy có thể chặn.
-- Khi queue được mở với O_NONBLOCK, thao tác chưa thể tiến triển trả EAGAIN.
-- mq_notify có thể thông báo khi message xuất hiện theo quy tắc đăng ký của API; cần quản lý đăng ký và race đúng cách.
+- `mq_receive` on an empty queue can block.
+- `mq_send` on a full queue can block.
+- When the queue is opened with `O_NONBLOCK`, operations that cannot proceed return `EAGAIN`.
+- `mq_notify` can signal when a message arrives per the API's registration rules; registration and races must be managed carefully.
 
-Semaphore dùng bộ đếm để điều phối quyền truy cập hoặc số lượng tài nguyên:
+Semaphores use counters to coordinate access or resource availability:
 
-- sem_wait giảm giá trị nếu giá trị dương.
-- Nếu giá trị bằng 0, sem_wait blocking chờ.
-- sem_post tăng giá trị và có thể đánh thức một waiter.
-- sem_trywait trả ngay EAGAIN nếu không lấy được token.
-- sem_wait có thể bị ngắt bởi signal và trả EINTR; ứng dụng cần xử lý theo chính sách retry hoặc hủy.
+- `sem_wait` decrements the value if positive.
+- If the value is `0`, blocking `sem_wait` waits.
+- `sem_post` increments the value and may wake a waiter.
+- `sem_trywait` returns `EAGAIN` immediately if no token is available.
+- `sem_wait` can be interrupted by a signal and return `EINTR`; the application must handle this per its retry or cancellation policy.
 
-Semaphore không tự mang payload; nó đồng bộ quyền truy cập. Dữ liệu thường nằm trong shared memory hoặc một vùng lưu trữ khác.
+Semaphores do not carry payloads; they synchronize access rights. Data usually resides in shared memory or another storage area.
 
-## 13. Shared memory không tự cung cấp điều kiện chờ
+## 13. Shared Memory Does Not Provide Wait Conditions Automatically
 
-Shared memory cho phép nhiều tiến trình truy cập cùng vùng dữ liệu, nhưng thao tác load/store thông thường không tự tạo một cơ chế chờ hoặc đánh thức tiến trình khác.
+Shared memory lets multiple processes access the same data region, yet ordinary load/store operations do not create a waiting or wake-up mechanism for other processes.
 
-Nếu producer ghi dữ liệu vào shared memory, consumer cần một cơ chế đồng bộ để biết khi nào dữ liệu sẵn sàng:
+If a producer writes data into shared memory, the consumer needs a synchronization mechanism to know when data is ready:
 
-- POSIX semaphore.
-- Process-shared mutex và condition variable.
-- Futex (primitive đồng bộ đặc thù Linux).
-- eventfd (Linux) hoặc một descriptor dùng để báo hiệu cho event loop.
+- POSIX semaphores.
+- Process-shared mutexes and condition variables.
+- Futexes (a Linux-specific synchronization primitive).
+- `eventfd` (Linux) or a descriptor used to signal an event loop.
 
 ~~~mermaid
 flowchart LR
@@ -367,16 +367,16 @@ flowchart LR
     P --> SIG["Semaphore / eventfd / condition"]
     SHM --> C["Consumer process"]
     SIG --> C
-    C --> CHECK["Kiểm tra predicate và đọc payload"]
+    C --> CHECK["Check predicate and read payload"]
 ~~~
 
-Payload và tín hiệu là hai phần khác nhau. Tín hiệu báo consumer nên kiểm tra trạng thái; dữ liệu vẫn phải được bảo vệ bằng quy tắc đồng bộ và memory ordering phù hợp.
+The payload and the signal are two separate components. The signal notifies the consumer to inspect state; data must still be protected with proper synchronization rules and memory ordering.
 
-## 14. Condition variable và predicate
+## 14. Condition Variables and Predicates
 
-Condition variable cho phép một thread ngủ cho tới khi một điều kiện chia sẻ có thể đã thay đổi. Điều kiện thực tế thường được biểu diễn bằng một **predicate** trên dữ liệu bảo vệ bởi mutex.
+A condition variable lets a thread sleep until a shared condition may have changed. The actual condition is typically expressed as a **predicate** over data protected by a mutex.
 
-Ví dụ consumer chờ queue không rỗng:
+Example of a consumer waiting for a non-empty queue:
 
 ~~~c
 pthread_mutex_lock(&mutex);
@@ -396,140 +396,140 @@ pthread_cond_signal(&not_empty);
 pthread_mutex_unlock(&mutex);
 ~~~
 
-pthread_cond_wait atomically nhả mutex và đưa thread vào trạng thái chờ theo hợp đồng của API; khi được đánh thức, nó lấy lại mutex trước khi trả về. Thread phải kiểm tra predicate trong vòng while vì:
+`pthread_cond_wait` atomically releases the mutex and places the thread into wait state per the API contract; upon waking, it reacquires the mutex before returning. The thread must check the predicate in a `while` loop because:
 
-- Có thể có spurious wakeup.
-- Một thread khác có thể lấy item trước.
-- Signal không lưu lại như một token nếu chưa có waiter.
-- Predicate có thể thay đổi trước khi waiter giành lại mutex.
+- Spurious wakeups can happen.
+- Another thread might take the item first.
+- A signal is not saved like a token if no waiter was listening yet.
+- The predicate can change before the waiter reacquires the mutex.
 
-Không dùng if thay cho while nếu logic cần predicate vẫn đúng sau khi thức dậy.
+Do not use `if` instead of `while` when logic requires the predicate to hold after waking.
 
-## 15. Lost wakeup và cách tránh
+## 15. Lost Wakeups and How to Avoid Them
 
-Lost wakeup xảy ra khi consumer kiểm tra điều kiện, producer thay đổi điều kiện và phát signal, rồi consumer mới bắt đầu chờ. Nếu thao tác kiểm tra và đăng ký chờ không được phối hợp đúng, tín hiệu có thể bị bỏ lỡ và consumer ngủ dù điều kiện đã đúng.
+A lost wakeup happens when the consumer checks the condition, the producer changes the condition and emits a signal, and only then does the consumer start waiting. If checking and registering to wait are not coordinated properly, the signal can be missed and the consumer sleeps even though the condition is already true.
 
-Mẫu an toàn với condition variable:
+Safe pattern with a condition variable:
 
-1. Consumer khóa mutex.
-2. Consumer kiểm tra predicate dưới mutex.
-3. Nếu predicate sai, consumer gọi pthread_cond_wait; thao tác nhả mutex và đăng ký chờ là nguyên tử theo hợp đồng.
-4. Producer khóa cùng mutex, thay đổi predicate, rồi signal/broadcast.
-5. Consumer thức dậy, lấy lại mutex và kiểm tra predicate lần nữa.
+1. Consumer locks the mutex.
+2. Consumer checks the predicate under the mutex.
+3. If the predicate is false, consumer calls `pthread_cond_wait`; releasing the mutex and entering wait are atomic per contract.
+4. Producer locks the same mutex, modifies the predicate, and calls signal/broadcast.
+5. Consumer wakes up, reacquires the mutex, and rechecks the predicate.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Consumer
     participant M as Mutex + predicate
     participant P as Producer
-    C->>M: lock và kiểm tra queue rỗng
+    C->>M: lock and check queue empty
     C->>M: cond_wait: atomically unlock + wait
     P->>M: lock
-    P->>M: thêm item vào queue
-    P->>M: signal và unlock
-    M-->>C: đánh thức consumer
-    C->>M: lock lại và kiểm tra predicate
-    C->>M: lấy item, unlock
+    P->>M: push item to queue
+    P->>M: signal and unlock
+    M-->>C: wake consumer
+    C->>M: relock and check predicate
+    C->>M: pop item, unlock
 ~~~
 
-Signal không thay thế dữ liệu trạng thái. Predicate mới là nguồn sự thật; condition variable chỉ giúp chờ hiệu quả khi predicate chưa đúng.
+Signals do not replace state data. The predicate is the source of truth; condition variables simply allow efficient waiting while the predicate is false.
 
-## 16. Process-shared synchronization
+## 16. Process-Shared Synchronization
 
-Mutex và condition variable mặc định thường dùng giữa các thread trong cùng process. Nếu muốn đồng bộ giữa các process, đối tượng đồng bộ phải nằm trong vùng nhớ chia sẻ và được cấu hình process-shared theo API.
+Default mutexes and condition variables usually work only between threads in the same process. To synchronize across processes, synchronization objects must reside in shared memory and be configured as process-shared per the API.
 
-Với pthread:
+With pthreads:
 
-- Dùng pthread_mutexattr_setpshared(..., PTHREAD_PROCESS_SHARED) cho mutex dùng chung giữa process.
-- Dùng pthread_condattr_setpshared(..., PTHREAD_PROCESS_SHARED) cho condition variable dùng chung giữa process.
-- Đặt các đối tượng đồng bộ trong shared memory mà các process cùng ánh xạ.
+- Use `pthread_mutexattr_setpshared(..., PTHREAD_PROCESS_SHARED)` for mutexes shared across processes.
+- Use `pthread_condattr_setpshared(..., PTHREAD_PROCESS_SHARED)` for condition variables shared across processes.
+- Place the synchronization objects inside shared memory mapped by all participating processes.
 
-Không đặt một mutex process-shared trong vùng heap riêng tư của một process rồi mong process khác truy cập cùng đối tượng. Các process phải nhìn thấy cùng vùng lưu trữ và tuân theo cùng vòng đời đối tượng.
+Never place a process-shared mutex on a single process's private heap and expect another process to access the same object. Processes must see the exact same storage region and follow the same object lifecycle.
 
-Robust mutex là một tùy chọn khác trên các hệ hỗ trợ: nếu owner chết khi giữ mutex, waiter có thể nhận EOWNERDEAD. Sau khi sửa trạng thái được bảo vệ, waiter phải gọi pthread_mutex_consistent() trước khi mở khóa để đánh dấu mutex đã nhất quán. Nếu mở khóa mà không khôi phục trạng thái nhất quán, các lần khóa sau có thể nhận ENOTRECOVERABLE. Đây không phải mặc định của mọi mutex và không thay thế thiết kế phục hồi dữ liệu.
+Robust mutexes are another option on supported systems: if the owner dies while holding the mutex, a waiter may receive `EOWNERDEAD`. After repairing the protected state, the waiter must call `pthread_mutex_consistent()` before unlocking to mark the mutex consistent again. If unlocked without restoring consistency, subsequent locks may receive `ENOTRECOVERABLE`. This is not the default for all mutexes and does not replace data-recovery design.
 
-## 17. select(), poll() và readiness notification
+## 17. `select()`, `poll()`, and Readiness Notification
 
-Một event loop có thể quản lý nhiều descriptor mà không cần một thread blocking riêng cho từng kết nối. Nó đăng ký các descriptor muốn theo dõi, chờ kernel thông báo descriptor nào có khả năng thực hiện I/O mà không block.
+An event loop can manage many descriptors without dedicating a separate blocking thread to each connection. It registers descriptors to monitor and waits for the kernel to notify which descriptors can perform I/O without blocking.
 
-Các API phổ biến:
+Common APIs:
 
-| API | Đặc điểm |
+| API | Characteristics |
 |---|---|
-| select | Theo dõi read/write/exception set; có giới hạn FD_SETSIZE trên nhiều hệ thống và cần chuẩn bị lại fd_set mỗi lần |
-| poll | Dùng mảng pollfd; không có giới hạn fd_set cố định kiểu select nhưng thường quét danh sách descriptor mỗi lần |
-| epoll (Linux) | Kernel duy trì interest list và ready list; phù hợp event loop với nhiều descriptor |
+| `select` | Monitors read/write/exception sets; limited by `FD_SETSIZE` on many systems and requires rebuilding `fd_set` each call |
+| `poll` | Uses an array of `pollfd`; lacks `select`'s fixed `fd_set` limit, though typically scans the descriptor list each call |
+| `epoll` (Linux) | Kernel maintains an interest list and ready list; suits event loops with many descriptors |
 
-Readiness là tín hiệu rằng thao tác tương ứng có thể tiến triển mà không phải chờ theo trạng thái quan sát được. Nó không phải lời hứa rằng một lần read/write sẽ xử lý toàn bộ dữ liệu hoặc không bao giờ trả EAGAIN.
+Readiness is a notification that the corresponding operation can make progress without waiting based on observed state. It is not a promise that a single `read`/`write` will process all data or never return `EAGAIN`.
 
 ~~~mermaid
 flowchart TD
     LOOP["Event loop"] --> WAIT["select / poll / epoll_wait"]
-    WAIT --> READY["Danh sách FD có sự kiện"]
-    READY --> HANDLE["Gọi accept / recv / send"]
-    HANDLE --> UPDATE["Cập nhật trạng thái kết nối"]
+    WAIT --> READY["List of FDs with events"]
+    READY --> HANDLE["Call accept / recv / send"]
+    HANDLE --> UPDATE["Update connection state"]
     UPDATE --> LOOP
 ~~~
 
-Với socket hoặc pipe trong event loop, thường đặt descriptor ở nonblocking để xử lý race giữa lúc nhận readiness và lúc thực hiện syscall.
+For sockets or pipes in an event loop, descriptors are usually set to nonblocking to handle races between receiving readiness and executing the syscall.
 
-## 18. Level-triggered và edge-triggered
+## 18. Level-Triggered and Edge-Triggered
 
-epoll trên Linux hỗ trợ hai kiểu thông báo chính:
+`epoll` on Linux supports two main notification modes:
 
-- **Level-triggered (LT):** nếu descriptor vẫn còn điều kiện sẵn sàng, kernel tiếp tục báo ở các lần chờ sau.
-- **Edge-triggered (ET):** kernel báo khi trạng thái sẵn sàng chuyển đổi theo quy tắc edge. Nếu ứng dụng chỉ đọc một phần dữ liệu rồi quay lại chờ, có thể không nhận edge mới vì descriptor vẫn sẵn sàng.
+- **Level-triggered (LT):** if the descriptor still satisfies the readiness condition, the kernel continues reporting it on subsequent waits.
+- **Edge-triggered (ET):** the kernel reports when readiness transitions according to edge rules. If the application only reads part of the data and goes back to wait, it may not get another edge because the descriptor remains ready.
 
-Với edge-triggered, mẫu thông dụng là đặt FD nonblocking và đọc/ghi lặp cho tới khi nhận EAGAIN/EWOULDBLOCK. Khi đó ứng dụng đã xử lý hết lượng dữ liệu hiện có tại thời điểm đó và có thể chờ edge tiếp theo.
+With edge-triggered mode, the standard pattern is setting the FD nonblocking and reading/writing in a loop until receiving `EAGAIN`/`EWOULDBLOCK`. At that point, the application has drained all currently available data and can safely wait for the next edge.
 
 ~~~mermaid
 flowchart LR
-    DATA["Dữ liệu đến"] --> EDGE["EPOLLET phát edge"]
-    EDGE --> READ["read() lặp"]
-    READ --> MORE{"read còn dữ liệu?"}
-    MORE -->|"Có"| READ
-    MORE -->|"EAGAIN"| WAIT["Quay lại epoll_wait"]
+    DATA["Data arrives"] --> EDGE["EPOLLET fires edge"]
+    EDGE --> READ["read() loop"]
+    READ --> MORE{"More data from read?"}
+    MORE -->|"Yes"| READ
+    MORE -->|"EAGAIN"| WAIT["Return to epoll_wait"]
 ~~~
 
-Level-triggered dễ bắt đầu hơn vì descriptor còn sẵn sàng sẽ tiếp tục được báo. Edge-triggered có thể giảm số lần thông báo nhưng yêu cầu quản lý trạng thái cẩn thận. Cả hai đều cần xử lý lỗi, EOF và partial I/O.
+Level-triggered is easier to start with because ready descriptors continue to be reported. Edge-triggered can reduce notification overhead, yet demands careful state management. Both must handle errors, EOF, and partial I/O.
 
-## 19. Readiness khác completion
+## 19. Readiness vs. Completion
 
-Readiness notification và asynchronous I/O completion là hai mô hình khác nhau:
+Readiness notification and asynchronous I/O completion are two distinct models:
 
-- **Readiness:** kernel báo thao tác có thể tiến triển; ứng dụng vẫn gọi read/recv/write/send để thực hiện I/O.
-- **Completion:** ứng dụng gửi một yêu cầu I/O; sau đó nhận thông báo khi yêu cầu đã hoàn tất hoặc thất bại.
+- **Readiness:** the kernel signals that an operation can proceed; the application still calls `read`/`recv`/`write`/`send` to perform I/O.
+- **Completion:** the application submits an I/O request and later receives a notification when the request has finished or failed.
 
-select, poll và epoll chủ yếu là API readiness. Một completion API như io_uring có mô hình submission/completion riêng trên Linux. Không nên coi epoll báo readable là dữ liệu đã được copy vào buffer của ứng dụng; ứng dụng vẫn phải gọi recv/read.
+`select`, `poll`, and `epoll` are primarily readiness APIs. A completion API like `io_uring` uses its own submission/completion model on Linux. Do not mistake `epoll` reporting readable for data already copied into the application's buffer; the application still must call `recv`/`read`.
 
-## 20. accept và connect ở chế độ nonblocking
+## 20. `accept` and `connect` in Nonblocking Mode
 
-Listening socket nonblocking:
+Nonblocking listening socket:
 
 ~~~c
 int client_fd = accept(listen_fd, NULL, NULL);
 if (client_fd == -1) {
     if (errno == EAGAIN || errno == EWOULDBLOCK) {
-        /* Chưa có kết nối đang chờ; quay lại event loop */
+        /* No pending connection; return to event loop */
     } else if (errno == EINTR) {
-        /* Thử lại hoặc quay lại vòng lặp theo chính sách */
+        /* Retry or return to loop per policy */
     } else {
         perror("accept");
     }
 }
 ~~~
 
-Nonblocking connect:
+Nonblocking `connect`:
 
 ~~~c
 int rc = connect(fd, (struct sockaddr *)&addr, addrlen);
 if (rc == -1 && errno == EINPROGRESS) {
-    /* Theo dõi writable/error bằng poll hoặc epoll */
-    /* Khi có sự kiện, gọi getsockopt(SOL_SOCKET, SO_ERROR) */
+    /* Monitor writable/error with poll or epoll */
+    /* Once signaled, call getsockopt(SOL_SOCKET, SO_ERROR) */
 }
 ~~~
 
-Khi poll báo writable, kết nối có thể đã thành công hoặc đã thất bại. Kiểm tra SO_ERROR:
+When `poll` reports writable, the connection may have succeeded or failed. Check `SO_ERROR`:
 
 ~~~c
 int error = 0;
@@ -537,103 +537,103 @@ socklen_t len = sizeof(error);
 if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &len) == -1) {
     perror("getsockopt");
 } else if (error != 0) {
-    /* error là mã lỗi kết nối */
+    /* error is the connection error code */
 }
 ~~~
 
-Không xem EINPROGRESS là kết nối thất bại; nó báo thao tác kết nối chưa hoàn tất và sẽ được kiểm tra sau.
+Do not treat `EINPROGRESS` as a failed connection; it means the connection attempt is in progress and its outcome will be checked later.
 
-## 21. EINTR và tín hiệu
+## 21. `EINTR` and Signals
 
-Một system call blocking có thể bị ngắt bởi signal. Nếu syscall trả -1 và errno = EINTR, ứng dụng cần quyết định:
+A blocking system call can be interrupted by a signal. If a syscall returns `-1` with `errno = EINTR`, the application must decide:
 
-- Thử lại nếu thao tác vẫn cần thực hiện.
-- Xử lý tín hiệu rồi tiếp tục.
-- Kết thúc thao tác nếu signal yêu cầu hủy hoặc deadline đã hết.
+- Retry if the operation still needs to proceed.
+- Handle the signal and then continue.
+- Abort the operation if the signal requests cancellation or the deadline expired.
 
-Một số system call có thể được tự động restart tùy signal handler và cờ SA_RESTART; không nên giả định mọi lời gọi đều tự restart.
+Certain system calls can be restarted automatically depending on the signal handler and `SA_RESTART` flag; do not assume all calls auto-restart.
 
-Nếu syscall đã truyền một phần dữ liệu trước khi bị ngắt, nó có thể trả số byte đã xử lý thay vì -1/EINTR. Vì vậy, kiểm tra giá trị trả về trước, chỉ xem errno khi hàm báo lỗi.
+If a syscall already transferred part of the data before being interrupted, it may return the byte count transferred instead of `-1`/`EINTR`. Therefore, inspect the return value first, and only check `errno` when the call reports an error.
 
-Với timeout, nên tính deadline bằng clock monotonic và tính lại thời gian còn lại sau EINTR. Nếu mỗi lần retry lại chờ nguyên timeout ban đầu, tổng thời gian chờ có thể vượt deadline mong muốn.
+With timeouts, compute a deadline using a monotonic clock and recalculate remaining time after `EINTR`. If every retry waits the full initial timeout again, total wait time can exceed the desired deadline.
 
-## 22. Timeout và điều kiện chờ có thời hạn
+## 22. Timeouts and Bounded Waiting
 
-Blocking vô thời hạn có thể khiến một thread hoặc request giữ tài nguyên quá lâu nếu peer không bao giờ gửi dữ liệu. Timeout giúp giới hạn thời gian chờ:
+Indefinite blocking can leave a thread or request holding resources far too long if the peer never sends data. Timeouts bound wait durations:
 
-- poll nhận timeout tính bằng millisecond.
-- select nhận timeout qua timeval và có thể sửa giá trị timeout theo hệ thống.
-- epoll_wait nhận timeout tính bằng millisecond.
-- pthread_cond_timedwait nhận absolute timeout theo clock được cấu hình.
-- Socket có SO_RCVTIMEO/SO_SNDTIMEO trên các hệ hỗ trợ; semantics cần xem tài liệu nền tảng.
+- `poll` accepts a timeout in milliseconds.
+- `select` accepts a timeout via `timeval` and may modify the timeout struct depending on the OS.
+- `epoll_wait` accepts a timeout in milliseconds.
+- `pthread_cond_timedwait` takes an absolute timeout relative to the configured clock.
+- Sockets support `SO_RCVTIMEO`/`SO_SNDTIMEO` on supported systems; check platform documentation for exact semantics.
 
-Timeout không chứng minh peer đã chết. Nó chỉ nói điều kiện chưa xảy ra trong thời gian chờ. Ứng dụng cần quyết định retry, hủy request, báo lỗi hoặc giữ trạng thái để tiếp tục sau.
+A timeout does not prove the peer is dead. It only says the condition did not occur within the wait window. The application must decide whether to retry, cancel the request, report an error, or keep state to resume later.
 
-## 23. Backpressure và điều kiện ghi
+## 23. Backpressure and Write Conditions
 
-Buffer pipe và socket có kích thước hữu hạn. Nếu producer tạo dữ liệu nhanh hơn consumer xử lý, buffer đầy và writer có thể bị chặn hoặc nhận EAGAIN trong chế độ nonblocking. Đây là **backpressure**: tốc độ của bên gửi bị giới hạn bởi khả năng tiếp nhận của bên nhận.
+Pipe and socket buffers have finite sizes. If a producer generates data faster than the consumer processes it, buffers fill up and the writer may block or receive `EAGAIN` in nonblocking mode. This is **backpressure**: the sender's speed is constrained by the receiver's capacity to accept data.
 
 ~~~mermaid
 flowchart LR
-    PRODUCER["Producer nhanh"] --> BUFFER["Buffer hữu hạn"]
-    BUFFER --> CONSUMER["Consumer chậm"]
-    BUFFER --> FULL{"Buffer đầy?"}
-    FULL -->|"Blocking"| PAUSE["Producer ngủ/chờ"]
-    FULL -->|"Nonblocking"| EAGAIN["Producer nhận EAGAIN"]
+    PRODUCER["Fast producer"] --> BUFFER["Finite buffer"]
+    BUFFER --> CONSUMER["Slow consumer"]
+    BUFFER --> FULL{"Buffer full?"}
+    FULL -->|"Blocking"| PAUSE["Producer sleeps/waits"]
+    FULL -->|"Nonblocking"| EAGAIN["Producer gets EAGAIN"]
     PAUSE --> CONSUMER
-    EAGAIN --> RETRY["Chờ writable rồi thử lại"]
+    EAGAIN --> RETRY["Wait for writable and retry"]
     RETRY --> CONSUMER
 ~~~
 
-Không nên bỏ qua dữ liệu khi gặp EAGAIN nếu giao thức yêu cầu tin cậy. Event loop thường giữ phần dữ liệu chưa gửi trong output queue của ứng dụng và chỉ đăng ký writable interest khi queue không rỗng. Khi gửi hết, có thể bỏ writable interest để tránh event loop liên tục nhận thông báo rằng socket luôn writable.
+Do not drop data upon `EAGAIN` if the protocol requires reliability. Event loops typically retain unsent data in an application output queue and only register writable interest while that queue is non-empty. Once drained, disable writable interest so the event loop does not fire endlessly just because the socket is writable.
 
-Backpressure cần có giới hạn bộ nhớ: nếu output queue trong ứng dụng tăng vô hạn, hệ thống có thể hết RAM dù socket nonblocking.
+Backpressure needs memory bounds: if the application's output queue grows unboundedly, the system can run out of RAM even with nonblocking sockets.
 
-## 24. Thundering herd và đánh thức nhiều waiter
+## 24. Thundering Herd and Waking Multiple Waiters
 
-Nếu nhiều thread cùng chờ một socket hoặc một tài nguyên, một sự kiện có thể đánh thức nhiều thread dù chỉ một thread lấy được dữ liệu. Các thread còn lại thức dậy, tranh khóa hoặc gọi read rồi nhận EAGAIN. Hiện tượng đánh thức thừa này thường được gọi là **thundering herd**.
+If multiple threads wait on the same socket or resource, a single event can wake many threads even though only one thread can acquire the data. The remaining threads wake up, contend on locks, or call `read` only to get `EAGAIN`. This unnecessary wakeup storm is commonly called **thundering herd**.
 
-Các cách giảm:
+Ways to reduce it:
 
-- Chỉ một event loop/thread sở hữu một nhóm descriptor.
-- Dùng cơ chế phân phối accept phù hợp, chẳng hạn EPOLLEXCLUSIVE trên Linux khi áp dụng được.
-- Chọn signal một waiter thay vì broadcast nếu chỉ một consumer cần tiến triển.
-- Chia workload hoặc listener để giảm tranh chấp.
-- Dùng queue và semaphore với quy tắc ownership rõ.
+- Have a single event loop/thread own a given set of descriptors.
+- Use appropriate accept distribution mechanisms, such as `EPOLLEXCLUSIVE` on Linux when applicable.
+- Prefer signaling one waiter instead of broadcasting if only one consumer needs to proceed.
+- Partition workloads or listeners to reduce contention.
+- Use queues and semaphores with clear ownership rules.
 
-Không phải lúc nào broadcast cũng sai. Khi một thay đổi làm predicate của nhiều waiter cùng đúng, broadcast có thể cần thiết. Hãy chọn số waiter được đánh thức theo semantics của tài nguyên.
+Broadcasting is not always wrong. When a state change satisfies the predicate for many waiters simultaneously, broadcasting may be necessary. Choose how many waiters to wake based on resource semantics.
 
-## 25. Tránh deadlock khi chờ IPC
+## 25. Avoiding Deadlocks When Waiting on IPC
 
-Blocking có thể tạo deadlock nếu các tiến trình chờ lẫn nhau. Ví dụ A ghi vào pipe đầy và chờ B đọc; B lại chờ A gửi message trên một pipe khác trước khi đọc pipe đầu tiên.
+Blocking can cause deadlocks if processes wait on each other. For example, A writes into a full pipe waiting for B to read, while B waits for A to send a message on another pipe before reading the first pipe.
 
-Nguyên tắc:
+Principles:
 
-- Xác định thứ tự gửi/nhận giữa các tiến trình.
-- Đóng đúng các đầu pipe không dùng.
-- Tránh giữ mutex trong khi chờ một tiến trình khác cần chính mutex đó.
-- Dùng timeout hoặc giao thức hủy để phá chờ vô hạn khi phù hợp.
-- Với socket hai chiều, thiết kế framing và giới hạn buffer rõ ràng.
-- Theo dõi queue depth và thời gian chờ để phát hiện tắc nghẽn.
+- Define send/receive ordering between processes.
+- Properly close unused pipe ends.
+- Avoid holding a mutex while waiting on another process that needs that same mutex.
+- Use timeouts or cancellation protocols to break indefinite waits when appropriate.
+- For bidirectional sockets, design clear framing and buffer bounds.
+- Monitor queue depths and wait durations to spot stalls.
 
-Nonblocking không tự loại bỏ deadlock logic. Một ứng dụng có thể không block trong syscall nhưng vẫn chờ vô hạn trong state machine vì không còn sự kiện nào có thể làm tiến trình tiến triển.
+Nonblocking I/O does not eliminate logical deadlocks. An application might never block in a syscall yet still stall forever in its state machine because no event can advance progress.
 
-## 26. Chọn blocking hay nonblocking
+## 26. Choosing Blocking vs. Nonblocking
 
-| Tình huống | Blocking thường phù hợp | Nonblocking/event-driven thường phù hợp |
+| Scenario | Blocking Often Fits | Nonblocking / Event-Driven Often Fits |
 |---|---|---|
-| Chương trình đơn giản, ít kết nối | Code tuần tự dễ hiểu | Có thể tăng độ phức tạp không cần thiết |
-| Một thread phục vụ nhiều socket | Một socket chậm có thể chặn các socket khác | Event loop theo dõi nhiều FD |
-| Pipe giữa hai tiến trình có giao thức đơn giản | read/write blocking dễ dùng | Hữu ích khi cần multiplex nhiều nguồn |
-| Server nhiều kết nối đồng thời | Thread-per-connection hoặc thread pool có giới hạn | Event loop giảm số thread chờ |
-| Shared memory producer/consumer | Semaphore/condition wait | Try-wait + event loop nếu cần |
-| Xử lý có deadline | Blocking có timeout | Nonblocking kết hợp timer/event loop |
+| Simple program, few connections | Sequential code is easy to read | May add unnecessary complexity |
+| One thread serving multiple sockets | One slow socket can stall all others | Event loop monitors many FDs |
+| Pipe between two processes with simple protocol | Blocking `read`/`write` is easy to use | Useful when multiplexing multiple sources |
+| Server with many concurrent connections | Thread-per-connection or bounded thread pool | Event loop reduces waiting threads |
+| Shared memory producer/consumer | Semaphore/condition wait | Try-wait + event loop if needed |
+| Processing with deadlines | Blocking with timeout | Nonblocking combined with timers/event loop |
 
-Blocking có thể là lựa chọn tốt nếu số lượng kết nối nhỏ, logic đơn giản và thread pool được giới hạn. Nonblocking phù hợp khi một thread cần quản lý nhiều descriptor hoặc cần phản hồi các sự kiện khác trong lúc chờ. Cả hai đều cần thiết kế timeout, cancellation và backpressure.
+Blocking can be a strong choice when connection counts are small, logic is straightforward, and thread pools are bounded. Nonblocking fits when one thread must manage many descriptors or stay responsive to other events while waiting. Both require careful design of timeouts, cancellation, and backpressure.
 
-## 27. Mẫu event loop poll đơn giản
+## 27. Simple `poll` Event Loop Pattern
 
-Ví dụ sau minh họa chờ một pipe read end bằng poll. Khi pipe chưa có dữ liệu, poll ngủ thay vì lặp read liên tục:
+The following example shows waiting on a pipe read end with `poll`. When the pipe has no data, `poll` sleeps rather than calling `read` in a tight loop:
 
 ~~~c
 #define _POSIX_C_SOURCE 200809L
@@ -721,30 +721,30 @@ int main(void) {
 }
 ~~~
 
-Tiến trình con ghi một message sau một giây rồi đóng write end. Tiến trình cha chờ poll trên read end nonblocking, sau đó đọc cho tới EAGAIN hoặc EOF. POLLHUP có thể xuất hiện cùng POLLIN khi vẫn còn dữ liệu cần đọc trước EOF. Trong server thật, poll thường theo dõi nhiều FD và vòng lặp xử lý tất cả revents.
+The child process writes one message after one second and closes the write end. The parent waits with `poll` on the nonblocking read end, then drains until `EAGAIN` or EOF. `POLLHUP` may appear alongside `POLLIN` while buffered data still remains to be read before EOF. In real servers, `poll` typically monitors many FDs and loops over all `revents`.
 
-## 28. Những nhầm lẫn thường gặp
+## 28. Common Misconceptions
 
-1. **Cho rằng blocking làm cả hệ thống dừng:** chỉ luồng đang chờ bị ngủ; scheduler có thể chạy luồng khác.
-2. **Cho rằng nonblocking tự làm I/O bất đồng bộ:** nó chỉ trả về sớm khi chưa sẵn sàng; ứng dụng vẫn phải thử lại hoặc chờ event.
-3. **Cho rằng EAGAIN là lỗi nghiêm trọng:** với nonblocking, đây thường là trạng thái bình thường.
-4. **Busy loop khi nhận EAGAIN:** lặp ngay không chờ sự kiện có thể làm CPU bận 100%.
-5. **Cho rằng readiness là completion:** readable/writable chỉ báo thao tác có thể tiến triển; vẫn phải gọi read/write.
-6. **Cho rằng một lần read nhận đủ message:** pipe và TCP là byte stream; read có thể trả partial data.
-7. **Cho rằng EOF là byte đặc biệt:** EOF là kết quả read khi buffer rỗng và không còn writer.
-8. **Quên đóng write end sau fork:** reader có thể không bao giờ nhận EOF.
-9. **Cho rằng condition signal lưu lại như semaphore token:** signal có thể không có tác dụng nếu không có waiter; predicate mới là trạng thái cần kiểm tra.
-10. **Dùng if thay cho while với condition variable:** spurious wakeup hoặc waiter khác có thể làm predicate sai trở lại.
-11. **Cho rằng mọi syscall tự restart sau signal:** hành vi phụ thuộc syscall, signal handler và SA_RESTART.
-12. **Cho rằng poll writable nghĩa connect thành công:** cần kiểm tra SO_ERROR sau nonblocking connect.
-13. **Cho rằng O_NONBLOCK tác động riêng từng integer FD:** cờ trạng thái mở có thể được chia sẻ qua dup/fork.
-14. **Cho rằng nonblocking loại bỏ deadlock:** deadlock có thể nằm trong giao thức và state machine, không chỉ trong syscall.
+1. **Thinking blocking freezes the whole system:** only the waiting thread sleeps; the scheduler can run other threads.
+2. **Thinking nonblocking automatically makes I/O asynchronous:** it only returns early when not ready; the application still has to retry or wait for events.
+3. **Thinking `EAGAIN` is a fatal error:** in nonblocking mode, this is normally an expected state.
+4. **Busy looping upon `EAGAIN`:** retrying immediately without waiting for events can pin CPU usage at 100%.
+5. **Thinking readiness equals completion:** readable/writable only reports that an operation can proceed; `read`/`write` still must be called.
+6. **Thinking one `read` gets a full message:** pipes and TCP are byte streams; `read` may return partial data.
+7. **Thinking EOF is a special byte:** EOF is the `read` result when the buffer is empty and no writers remain.
+8. **Forgetting to close the write end after `fork`:** the reader may never observe EOF.
+9. **Thinking a condition signal is stored like a semaphore token:** a signal can have no effect if no waiter is present; the predicate holds the actual state to check.
+10. **Using `if` instead of `while` with condition variables:** spurious wakeups or another waiter may falsify the predicate again.
+11. **Thinking every syscall auto-restarts after a signal:** behavior depends on the syscall, signal handler, and `SA_RESTART`.
+12. **Thinking `poll` writable means `connect` succeeded:** you must inspect `SO_ERROR` after a nonblocking `connect`.
+13. **Thinking `O_NONBLOCK` affects each integer FD independently:** open file status flags can be shared across `dup`/`fork`.
+14. **Thinking nonblocking eliminates deadlocks:** deadlocks can live in protocols and state machines, not just inside syscalls.
 
-## 29. Bài tập thực hành
+## 29. Practice Exercises
 
-Thực hiện trong môi trường Linux:
+Perform in a Linux environment:
 
-Lưu ví dụ C ở mục 5 thành file blocking_pipe.c và ví dụ ở mục 27 thành file poll_pipe.c trong thư mục lab trước khi chạy các lệnh sau.
+Save the C example in Section 5 as `blocking_pipe.c` and the example in Section 27 as `poll_pipe.c` in a lab directory before running the following commands.
 
 ~~~bash
 gcc -std=c11 -Wall -Wextra -O2 blocking_pipe.c -o blocking_pipe
@@ -754,42 +754,42 @@ gcc -std=c11 -Wall -Wextra -O2 poll_pipe.c -o poll_pipe
 ./poll_pipe
 
 mkfifo /tmp/ipc-demo.fifo
-# Terminal 1: chay lenh doc va de no cho
+# Terminal 1: run reader and let it wait
 cat /tmp/ipc-demo.fifo
-# Terminal 2: chay dong ghi trong mot shell khac
+# Terminal 2: run writer in another shell
 printf 'hello from fifo\n' > /tmp/ipc-demo.fifo
-# Sau khi ca hai lenh ket thuc
+# After both commands finish
 rm /tmp/ipc-demo.fifo
 ~~~
 
-Để thử FIFO, chạy lệnh cat ở terminal thứ nhất và lệnh printf ở terminal thứ hai; cat sẽ chờ tới khi writer mở FIFO và gửi dữ liệu. Thực hiện các lệnh theo thứ tự phù hợp: tạo FIFO trước, mở cat ở terminal thứ nhất, ghi từ terminal thứ hai, rồi xóa FIFO sau khi cả hai lệnh kết thúc. Không dùng đường dẫn FIFO đang được ứng dụng khác sử dụng.
+To test the FIFO, run `cat` in the first terminal and `printf` in the second; `cat` will wait until a writer opens the FIFO and sends data. Run the commands in the right order: create the FIFO first, open `cat` in the first terminal, write from the second terminal, and delete the FIFO after both commands exit. Do not use a FIFO path already used by another application.
 
-1. Chạy ví dụ pipe blocking và quan sát thời gian cha chờ trước khi con ghi.
-2. Thay read end bằng O_NONBLOCK; đọc trước khi writer ghi và quan sát EAGAIN.
-3. Đóng write end ở mọi tiến trình rồi đọc pipe rỗng; xác nhận read trả 0.
-4. Tạo FIFO bằng mkfifo; chạy một tiến trình đọc và một tiến trình ghi ở hai terminal.
-5. Dùng poll để chờ FIFO readable; so sánh với vòng lặp read nonblocking không có poll.
-6. Viết TCP server dùng nonblocking accept; khi accept trả EAGAIN, quay lại event loop.
-7. Với nonblocking connect, chờ writable rồi kiểm tra SO_ERROR.
-8. Tạo producer/consumer dùng shared memory và process-shared semaphore hoặc condition variable.
-9. Thêm timeout cho thao tác chờ và ghi nhận thời gian thực tế khi bị EINTR.
-10. Tạo tình huống output queue tăng khi consumer chậm; giới hạn queue và áp dụng backpressure.
+1. Run the blocking pipe example and observe how long the parent waits before the child writes.
+2. Switch the read end to `O_NONBLOCK`; read before the writer writes and observe `EAGAIN`.
+3. Close the write end in all processes and read the empty pipe; confirm `read` returns `0`.
+4. Create a FIFO with `mkfifo`; run one reader process and one writer process in two terminals.
+5. Use `poll` to wait for the FIFO to become readable; compare with a nonblocking `read` loop without `poll`.
+6. Write a TCP server using nonblocking `accept`; when `accept` returns `EAGAIN`, return to the event loop.
+7. For a nonblocking `connect`, wait for writable and then check `SO_ERROR`.
+8. Build a producer/consumer using shared memory and a process-shared semaphore or condition variable.
+9. Add a timeout to a wait operation and record actual elapsed time when interrupted by `EINTR`.
+10. Create a scenario where an output queue grows with a slow consumer; bound the queue and apply backpressure.
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-1. Vì sao read trên pipe rỗng có thể chặn nhưng read trên pipe đã mất mọi writer trả 0?
-2. Tại sao nonblocking không đồng nghĩa với asynchronous I/O?
-3. Khi nào cần dùng poll/epoll thay vì lặp read?
-4. Vì sao edge-triggered event loop phải đọc tới EAGAIN?
-5. Tại sao condition variable phải dùng chung mutex với predicate?
-6. Một luồng vừa được đánh thức có chắc chắn lấy được dữ liệu không? Vì sao?
-7. Khi nào nên dùng signal một waiter và khi nào nên broadcast?
-8. Vì sao connect trả EINPROGRESS nhưng socket sau đó writable vẫn có thể thất bại?
+1. Why can `read` on an empty pipe block while `read` on a pipe with no writers left returns `0`?
+2. Why is nonblocking not synonymous with asynchronous I/O?
+3. When should you use `poll`/`epoll` instead of looping on `read`?
+4. Why must an edge-triggered event loop read until `EAGAIN`?
+5. Why must a condition variable share a mutex with its predicate?
+6. Is a newly woken thread guaranteed to obtain data? Why or why not?
+7. When should you signal one waiter versus broadcast?
+8. Why can `connect` return `EINPROGRESS` and yet fail later when the socket reports writable?
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-Blocking cho phép một lời gọi chờ điều kiện tiến triển; kernel có thể đưa luồng vào wait queue để scheduler chạy công việc khác. Nonblocking trả về sớm khi thao tác chưa sẵn sàng, thường bằng EAGAIN/EWOULDBLOCK. Những điều kiện đánh thức phụ thuộc tài nguyên: dữ liệu tới, buffer có chỗ, kết nối mới xuất hiện, peer đóng, semaphore được post hoặc predicate của condition variable thay đổi.
+Blocking lets a call wait for a progress condition; the kernel can place the thread on a wait queue so the scheduler can run other work. Nonblocking returns early when an operation is not ready, typically via `EAGAIN`/`EWOULDBLOCK`. Wake-up conditions depend on the resource: incoming data, free buffer space, new connections, peer closure, semaphore posts, or predicate changes on a condition variable.
 
-Nonblocking cần kết hợp readiness notification như select, poll hoặc epoll để tránh busy waiting. Readiness khác completion; ứng dụng vẫn phải thực hiện read/write và xử lý partial I/O, EOF, EINTR, EAGAIN, timeout và lỗi. Với condition variable, luôn kiểm tra predicate trong vòng while và phối hợp predicate với mutex để tránh lost wakeup. Shared memory cần primitive đồng bộ riêng; bản thân vùng nhớ dùng chung không tự đánh thức tiến trình.
+Nonblocking I/O must be combined with readiness notifications such as `select`, `poll`, or `epoll` to avoid busy waiting. Readiness differs from completion; applications must still invoke `read`/`write` and handle partial I/O, EOF, `EINTR`, `EAGAIN`, timeouts, and errors. With condition variables, always check predicates in a `while` loop and pair predicates with a mutex to prevent lost wakeups. Shared memory requires its own synchronization primitives; shared memory regions themselves do not wake waiting processes.
 
-**Hãy chọn blocking hay nonblocking theo số lượng kết nối, mô hình luồng và yêu cầu phản hồi; sau đó xác định rõ điều kiện chờ, cách đánh thức, timeout và backpressure để mọi tiến trình đều có đường tiến triển khi hệ thống hoạt động bình thường hoặc gặp lỗi.**
+**Choose blocking or nonblocking based on connection counts, threading model, and responsiveness requirements; then clearly define wait conditions, wake-up mechanisms, timeouts, and backpressure so every process has a path to make progress both during normal operation and when errors occur.**

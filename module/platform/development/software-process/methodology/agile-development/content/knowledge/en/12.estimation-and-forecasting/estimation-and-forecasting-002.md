@@ -1,596 +1,596 @@
-# Phân biệt công sức, độ phức tạp, thời gian theo lịch và bất định
+# Distinguishing Effort, Complexity, Calendar Time, and Uncertainty
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt bốn khái niệm **công sức (effort)**, **độ phức tạp (complexity)**, **thời gian theo lịch (elapsed/calendar time)** và **bất định (uncertainty)** trong phát triển phần mềm Agile.
-- Giải thích vì sao hai công việc tốn công sức tương đương vẫn có thể hoàn thành vào những thời điểm rất khác nhau.
-- Đọc một ước lượng hoặc dự báo mà không nhầm **story points**, **giờ công**, **ngày làm việc**, **ngày trên lịch** và **mức tin cậy**.
-- Phân tích tác động của phụ thuộc, số người, thời gian chờ, công việc dở dang (WIP), lịch nghỉ, kiểm thử và rủi ro lên ngày giao.
-- Dùng ví dụ từ sản phẩm học trực tuyến để tính thử tổng công sức, lập trình tự công việc, dự báo theo thông lượng và nêu rõ giả định.
-- Giao tiếp dự báo bằng **khoảng, điều kiện và xác suất được hiệu chỉnh bằng dữ liệu** khi có cơ sở; cập nhật dự báo sau mỗi vòng phản hồi.
+- Distinguish the four concepts of **effort**, **complexity**, **elapsed/calendar time**, and **uncertainty** in Agile software development.
+- Explain why two pieces of work with similar effort can still finish at very different times.
+- Read an estimate or forecast without confusing **story points**, **person-hours**, **working days**, **calendar days**, and **confidence levels**.
+- Analyze the effects of dependencies, team size, waiting time, Work in Progress (WIP), holidays, testing, and risks on delivery dates.
+- Use an e-learning product example to calculate sample total effort, sequence work, forecast via throughput, and explicitly state assumptions.
+- Communicate forecasts using **ranges, conditions, and data-calibrated probabilities** when justified; update forecasts after each feedback loop.
 
-## 1. Một yêu cầu “mất bao lâu?” có thể hỏi bốn điều khác nhau
+## 1. A Request Asking "How Long Will It Take?" Can Mean Four Different Things
 
-Giả sử Product Owner hỏi nhóm phát triển nền tảng học trực tuyến:
+Suppose a Product Owner asks an e-learning platform team:
 
-> “Tính năng tiếp tục bài học đang dở mất bao lâu?”
+> "How long will the resume-in-progress-lesson feature take?"
 
-Người trả lời có thể đang nói đến những thứ khác nhau:
+Respondents may actually be referring to different things:
 
-- **Công sức:** tổng số giờ mà các thành viên thực sự cần làm để phân tích, thiết kế, lập trình, kiểm thử và đưa hạng mục tới trạng thái hoàn thành.
-- **Độ phức tạp:** mức khó để hiểu, thiết kế và hiện thực hành vi, gồm quan hệ phụ thuộc, số trường hợp, rủi ro tích hợp và chi phí suy luận.
-- **Thời gian theo lịch:** khoảng thời gian thực tế trôi qua từ một mốc bắt đầu tới mốc kết thúc đã định, bao gồm thời gian làm, chờ, phối hợp, ngày nghỉ và gián đoạn.
-- **Bất định:** mức độ chúng ta **chưa biết hoặc không dự đoán chắc** về phạm vi, cách thực hiện, công sức và thời gian; được phản ánh bằng giả định, khoảng giá trị và độ tin cậy.
+- **Effort:** the total hours team members actively need to analyze, design, code, test, and bring the item to Done.
+- **Complexity:** how difficult it is to understand, design, and implement the behavior, including dependencies, edge cases, integration risks, and cognitive load.
+- **Calendar / elapsed time:** the actual time that passes from a defined start milestone to a defined end milestone, including active work, waiting, coordination, non-working days, and interruptions.
+- **Uncertainty:** how much we **do not know or cannot predict reliably** regarding scope, implementation approach, effort, and time; reflected through assumptions, ranges, and confidence levels.
 
-Bốn khái niệm liên quan nhưng **không thể dùng thay thế cho nhau**.
+These four concepts are related, yet **cannot be used interchangeably**.
 
-| Khái niệm | Câu hỏi cần trả lời | Đơn vị hoặc cách diễn đạt thường gặp | Không nên nhầm với |
+| Concept | Question to answer | Common units or expressions | Do not confuse with |
 | --- | --- | --- | --- |
-| **Công sức** (effort) | Tổng lượng lao động chủ động cần bỏ ra là bao nhiêu? | Giờ công, ngày công theo quy ước rõ ràng | Số ngày trên lịch để giao |
-| **Độ phức tạp** (complexity) | Bài toán có bao nhiêu tương tác, điều kiện khó và khó khăn kỹ thuật? | Nhận định định tính, bậc tương đối; đôi khi phản ánh trong ước lượng tương đối | Tổng số giờ công hoặc số dòng mã |
-| **Thời gian theo lịch** (elapsed time) | Từ lúc bắt đầu đếm đến lúc hoàn thành mất bao nhiêu thời gian? | Ngày làm việc, ngày lịch, tuần; phải ghi rõ mốc | Tổng công sức của nhiều người |
-| **Bất định** (uncertainty) | Chúng ta chưa biết điều gì và dự báo có thể sai lệch đến mức nào? | Giả định, kịch bản, khoảng, phân bố và độ tin cậy | Một con số “dự phòng” tùy ý |
-| **Dự báo** (forecast) | Với dữ liệu và điều kiện hiện tại, khả năng giao là khi nào/bao nhiêu? | Khoảng ngày, kịch bản, xác suất có căn cứ | Cam kết chắc chắn tuyệt đối |
+| **Effort** | How much active labor is required? | Person-hours, person-days under an explicit convention | Calendar days until delivery |
+| **Complexity** | How many interactions, tricky conditions, and technical challenges exist? | Qualitative assessment, relative tiers; sometimes reflected in relative estimates | Total person-hours or lines of code |
+| **Elapsed time** | How much time passes from start of measurement to completion? | Working days, calendar days, weeks; milestones must be stated | Combined effort across multiple people |
+| **Uncertainty** | What do we not know and how far off could the forecast be? | Assumptions, scenarios, ranges, distributions, confidence levels | An arbitrary "buffer" number |
+| **Forecast** | Given current data and conditions, when/how much is likely to be delivered? | Date range, scenarios, evidence-based probability | An absolute guarantee |
 
-Ví dụ, một công việc cần **40 giờ công** không đồng nghĩa “sẽ xong sau năm ngày”. Hai người có thể cùng làm một số phần; các phần khác phải đợi nhau. Người có chuyên môn có thể chỉ rảnh vào một số ngày. Tài khoản tích hợp của đối tác có thể được cấp sau hai tuần. Thời gian trôi qua vì vậy không suy ra trực tiếp từ số giờ công.
+For example, a job requiring **40 person-hours** does not mean "it will finish in five days." Two people can work on some parts in parallel, while other parts must wait for each other. A specialist may only be available on certain days. A partner's integration credentials might take two weeks to provision. Elapsed time therefore cannot be inferred directly from person-hours.
 
-## 2. Công sức: tổng lượng việc chủ động cần hoàn thành
+## 2. Effort: Total Active Work Required
 
-**Công sức (effort)** mô tả lao động thực tế cần để đưa một hạng mục tới mức hoàn thành đã thỏa thuận. Trong một cách đo theo giờ, tổng công sức bằng tổng thời gian làm việc thực tế của những người tham gia:
+**Effort** describes the active labor needed to bring an item to an agreed state of completion. Under an hour-based measure, total effort equals the sum of active working time across contributors:
 
 ```text
-Tổng công sức = công sức phân tích + thiết kế + phát triển
-              + tích hợp + kiểm thử + công việc cần thiết khác
+Total effort = analysis effort + design effort + development effort
+             + integration + testing + other required work
 ```
 
-Đây là phép cộng **giờ/ngày công**, không phải công thức tính lịch giao hàng. Nếu hai người làm tám giờ mỗi người trong cùng một ngày, họ tạo ra **16 giờ công** trong **một ngày theo lịch làm việc**.
+This adds **person-hours/person-days**; it is not a delivery-schedule formula. If two people each work eight hours on the same day, they contribute **16 person-hours** within **one working calendar day**.
 
-### 2.1. Ví dụ tính công sức
+### 2.1. Effort Calculation Example
 
-Để tạo một lát cắt tính năng “Học viên mở lại bài chưa hoàn thành gần nhất”, nhóm đưa ra bảng **minh họa**, chưa phải kết quả ước lượng đã kiểm chứng:
+To build a slice for "Learner reopens the most recent incomplete lesson," the team creates an **illustrative** table—not yet a verified estimate:
 
-| Phần việc cần thiết | Công sức giả định |
+| Required piece of work | Assumed effort |
 | --- | ---: |
-| Làm rõ quy tắc “bài đang dở” và các trường hợp ngoại lệ | 4 giờ công |
-| Điều chỉnh dữ liệu tiến độ và API | 16 giờ công |
-| Xây giao diện và xử lý trạng thái người dùng | 12 giờ công |
-| Kiểm thử tích hợp, hồi quy và xử lý lỗi phát hiện | 12 giờ công |
-| Kiểm thử khám phá, hướng dẫn vận hành cần thiết | 8 giờ công |
-| **Tổng cộng** | **52 giờ công** |
+| Clarify "in-progress lesson" rules and edge cases | 4 person-hours |
+| Update progress data model and API | 16 person-hours |
+| Build UI and handle user state | 12 person-hours |
+| Integration testing, regression, and fixing discovered bugs | 12 person-hours |
+| Exploratory testing and essential operational guidance | 8 person-hours |
+| **Total** | **52 person-hours** |
 
-Con số 52 giờ công nghĩa là **tổng lao động được dự kiến**, không có nghĩa công việc sẽ xong sau **52 giờ đồng hồ liên tục**, cũng không mặc nhiên là 6,5 ngày lịch. Mức công sức còn phụ thuộc vào **tiêu chí chấp nhận** và **Definition of Done**. Nếu bỏ phần kiểm thử để báo thấp hơn, đó là thay đổi phạm vi chất lượng, không phải tự nhiên trở nên nhanh hơn.
+The figure of 52 person-hours means **projected total labor**—not that the work finishes in **52 consecutive clock hours**, nor automatically in 6.5 calendar days. Effort also depends on **acceptance criteria** and the **Definition of Done**. Cutting testing to report a lower number changes quality scope, rather than making the team genuinely faster.
 
-### 2.2. Ngày công khác ngày lịch
+### 2.2. Person-Days Differ from Calendar Days
 
-Quy ước “1 ngày công = 8 giờ” chỉ có ý nghĩa nếu tổ chức thỏa thuận như vậy. Khi dùng, phải nêu rõ:
+The convention "1 person-day = 8 hours" is only meaningful if the organization agrees to it. When using it, specify:
 
-- Một người có mấy giờ làm việc có thể dành cho hạng mục mỗi ngày?
-- Có bao gồm trao đổi, đánh giá mã và sửa lỗi sau kiểm thử không?
-- “Ngày” được hiểu là **ngày công**, **ngày làm việc** hay **ngày lịch**?
-- Có phải công việc của nhiều người đều có thể làm song song không?
+- How many hours per day can a person actually dedicate to this item?
+- Does it include discussions, code review, and post-testing bug fixes?
+- Does "day" mean **person-day**, **working day**, or **calendar day**?
+- Can multi-person tasks actually run in parallel?
 
-Trong ví dụ trên, 52 giờ công theo quy ước 8 giờ/ngày tương đương **6,5 ngày công cộng dồn**. Nếu nhóm chỉ có một người và người đó thật sự dành trọn tám giờ mỗi ngày cho hạng mục, thời lượng thực hiện *có thể* xấp xỉ 6,5 ngày làm việc trước khi xét chờ đợi và phát sinh. Nhưng với nhiều vai trò, lịch thực tế phải tính riêng.
+In the example above, 52 person-hours at 8 hours/day equals **6.5 cumulative person-days**. If only one person works on it and genuinely devotes eight full hours daily, active execution time *might* be around 6.5 working days before accounting for waiting and surprises. With multiple roles, actual schedules must be modeled separately.
 
-### 2.3. Công sức không tuyến tính với số người
+### 2.3. Effort Does Not Scale Linearly with Headcount
 
-Một hiểu lầm là “nếu một người làm 10 ngày, hai người chắc chắn làm 5 ngày”. Điều này chỉ có thể gần đúng khi công việc **có thể chia độc lập**, mọi người đủ năng lực, và chi phí phối hợp không đáng kể.
+A common misconception is "if one person takes 10 days, two people will surely take 5 days." This approximates reality only when work is **independently splittable**, everyone has the required skills, and coordination overhead is negligible.
 
-Trong sản phẩm phần mềm, nhiều công việc có thứ tự bắt buộc: phải thống nhất quy tắc trước khi chốt hành vi; dữ liệu và API phải đủ ổn định trước khi kiểm chứng toàn luồng; các thành viên phải trao đổi và tích hợp phần làm chung. Thêm người có thể giúp, nhưng cũng tạo **thời gian làm quen, giao tiếp, kiểm tra và hợp nhất**.
+In software products, many tasks have mandatory ordering: business rules must be agreed before finalizing behavior; data and APIs must be stable enough before end-to-end verification; members must communicate and integrate shared components. Adding people can help, yet also introduces **ramp-up, communication, review, and merge time**.
 
-Một công thức tính nhanh mang tính khái niệm:
+A conceptual rule of thumb:
 
 ```text
-Thời gian triển khai theo lịch
-  phụ thuộc vào: khối lượng công việc
-               + năng lực thực có ở từng thời điểm
-               + thứ tự phụ thuộc
-               + thời gian chờ và gián đoạn
-               + công việc phải làm lại
+Calendar delivery time
+  depends on: workload
+            + actual available capacity over time
+            + dependency sequence
+            + waiting time and interruptions
+            + rework required
 ```
 
-Vì vậy, không thể lấy tổng công sức rồi chia cho số người để coi như một lời hứa về ngày hoàn thành.
+Therefore, you cannot divide total effort by headcount and treat the result as a promised completion date.
 
-## 3. Độ phức tạp: mức khó của vấn đề, không chỉ lượng việc
+## 3. Complexity: Problem Difficulty, Not Just Volume of Work
 
-**Độ phức tạp (complexity)** xuất hiện khi một công việc có nhiều thành phần và quan hệ tương tác khiến khó hiểu, khó thay đổi hoặc khó kiểm chứng toàn bộ hành vi.
+**Complexity** arises when work involves many interacting parts and relationships that make behavior hard to understand, change, or verify completely.
 
-Các dấu hiệu thường gặp:
+Common indicators include:
 
-- Có nhiều **quy tắc nghiệp vụ** và trường hợp ngoại lệ tác động qua lại.
-- Các thành phần phần mềm **phụ thuộc chặt** hoặc có hành vi đồng thời.
-- Phải phối hợp giữa nhiều dịch vụ, đối tác hay hệ thống dữ liệu.
-- Việc thay đổi một chỗ dễ tạo **hệ quả ngoài dự kiến** ở chỗ khác.
-- Khó kiểm thử đầy đủ vì nhiều trạng thái, luồng và dữ liệu biên.
-- Nhóm phải giải quyết lựa chọn thiết kế với những đánh đổi khó.
+- Multiple interacting **business rules** and edge cases.
+- Software components with **tight coupling** or concurrent behavior.
+- Coordination across multiple services, partners, or data stores.
+- Changing one place easily causing **unintended side effects** elsewhere.
+- Difficulty testing thoroughly due to numerous states, flows, and boundary data.
+- Difficult design trade-offs the team must resolve.
 
-Độ phức tạp có thể góp phần làm tăng công sức, nhưng **không có phép đổi chung “độ phức tạp X = Y giờ”**.
+Complexity can increase effort, but there is **no universal conversion such as "complexity X = Y hours."**
 
-### 3.1. Bốn công việc dễ gây nhầm lẫn
+### 3.1. Four Easily Confused Types of Work
 
-| Công việc | Công sức có thể có | Độ phức tạp | Lý do thời gian theo lịch hoặc bất định có thể khác |
+| Work item | Likely effort | Complexity | Why calendar time or uncertainty can differ |
 | --- | --- | --- | --- |
-| Nhập lại và kiểm tra thủ công nhiều bản ghi học viên | Cao vì nhiều thao tác lặp lại | Có thể thấp nếu quy tắc đơn giản | Công việc lớn nhưng có thể chia lô, tự động hóa hoặc làm song song |
-| Sửa lỗi hiếm gặp khi hai học viên tranh chỗ cuối | Chưa rõ; có thể nhỏ hoặc lớn | Cao vì đồng thời, giao dịch và trạng thái dữ liệu | Khó tái hiện, phải thử nhiều phương án và kiểm chứng tính nhất quán |
-| Tích hợp dịch vụ cấp chứng chỉ bên ngoài | Phần mã có thể ngắn | Trung bình hoặc cao tùy giao thức | Có thể chờ đối tác cấp quyền, tài liệu hoặc môi trường kiểm thử |
-| Thay nhãn nút “Ghi danh” sau khi đã chốt câu chữ | Thấp | Thấp | Có thể được triển khai nhanh nếu pipeline và quy trình sẵn sàng |
+| Manually re-entering and checking many learner records | High due to repetitive volume | May be low if rules are simple | Large volume, yet batchable, automatable, or parallelizable |
+| Fixing a rare bug when two learners compete for the last seat | Unknown; could be small or large | High due to concurrency, transactions, and data state | Hard to reproduce; requires testing multiple approaches and verifying consistency |
+| Integrating an external certificate-issuing service | Code itself may be short | Medium to high depending on protocol | May wait on partner permissions, documentation, or test environment |
+| Changing an "Enroll" button label after copy is finalized | Low | Low | Can deploy quickly if pipeline and process are ready |
 
-Một chức năng có vài dòng mã vẫn có thể **phức tạp** nếu phải bảo đảm giao dịch dữ liệu không bị sai khi nhiều người dùng cùng thao tác. Ngược lại, chuyển đổi hàng nghìn bản ghi theo quy tắc rõ ràng có thể **tốn nhiều công sức** nhưng ít phức tạp về suy luận.
+A feature with only a few lines of code can still be **complex** if it must preserve data transaction integrity under concurrent users. Conversely, migrating thousands of records under clear rules may take **high effort** while being low in reasoning complexity.
 
-### 3.2. Độ phức tạp và kích thước tương đối
+### 3.2. Complexity and Relative Sizing
 
-Nhiều đội dùng **story points**, kích thước áo (*T-shirt sizing*: S/M/L/XL) hoặc thang tương đối để thảo luận hạng mục lớn hay khó so với những hạng mục đã biết. Tùy thỏa thuận của đội, đánh giá tương đối có thể phản ánh **công sức, độ phức tạp, rủi ro hoặc bất định** ở những mức khác nhau.
+Many teams use **story points**, *T-shirt sizing* (S/M/L/XL), or relative scales to discuss how large or difficult an item is compared to known items. Depending on team conventions, relative assessments may reflect **effort, complexity, risk, or uncertainty** to varying degrees.
 
-Điều quan trọng:
+Key points:
 
-- **Story point không có định nghĩa quy đổi toàn ngành sang giờ hoặc ngày công.**
-- Hai đội dùng cùng nhãn “5 points” chưa chắc đang mô tả cùng một lượng công việc.
-- Một hạng mục 8 points không có nghĩa luôn hoàn thành gấp đôi thời gian hạng mục 4 points.
-- **Scrum Guide không bắt buộc story points, Planning Poker hoặc velocity**. Đó là những kỹ thuật tùy chọn ngoài các yêu cầu cốt lõi của Scrum.
+- **Story points have no industry-wide conversion into hours or person-days.**
+- Two teams using the label "5 points" are not necessarily describing the same amount of work.
+- An 8-point item does not always take twice as long as a 4-point item.
+- **The Scrum Guide does not require story points, Planning Poker, or velocity.** These are optional techniques outside Scrum's core requirements.
 
-Khi sử dụng điểm tương đối, nhóm cần **thống nhất mình đang đánh giá cái gì**, dùng ví dụ tham chiếu và không biến điểm thành thước đo năng suất cá nhân.
+When using relative points, the team must **agree on what they are evaluating**, use reference examples, and avoid turning points into individual productivity metrics.
 
-## 4. Thời gian theo lịch: vì sao giờ công chưa cho biết ngày giao?
+## 4. Elapsed Time: Why Person-Hours Do Not Tell You the Delivery Date
 
-**Thời gian theo lịch (elapsed time)** đo khoảng thời gian trôi qua giữa **hai mốc được định nghĩa rõ**. Ví dụ: “từ lúc một user story bắt đầu được triển khai tới lúc đáp ứng Definition of Done”. Nếu tính bằng ngày lịch, khoảng này gồm cả cuối tuần, ngày nghỉ và thời gian chờ. Nếu báo bằng ngày làm việc, cần nêu rõ cách loại trừ các ngày nghỉ.
+**Elapsed time** measures the time that passes between **two clearly defined milestones**—for example, "from when implementation starts on a user story until it meets the Definition of Done." If measured in calendar days, it includes weekends, holidays, and waiting time. If reported in working days, state how non-working days are excluded.
 
-Một số yếu tố làm tăng thời gian theo lịch dù công sức trực tiếp không thay đổi:
+Factors that increase elapsed time even when direct effort stays unchanged:
 
-1. **Phụ thuộc tuần tự:** bước B phải chờ A mới có thể làm đúng.
-2. **Năng lực không liên tục:** chuyên gia hoặc kiểm thử viên chia thời gian cho nhiều hạng mục.
-3. **Hàng đợi:** công việc chờ rà soát, chờ môi trường, chờ phê duyệt.
-4. **Giới hạn WIP và đổi ngữ cảnh:** nhiều việc đang mở làm tăng thời gian chờ hoàn thành.
-5. **Gián đoạn:** xử lý sự cố, nghỉ phép, họp và công việc vận hành bắt buộc.
-6. **Tích hợp và kiểm chứng:** cần thời gian kiểm tra hệ thống thực tế, dữ liệu và quyền truy cập.
+1. **Sequential dependencies:** step B must wait for A before it can be done properly.
+2. **Intermittent capacity:** specialists or QA engineers split time across multiple items.
+3. **Queues:** work waiting for review, test environments, or approval.
+4. **High WIP and context switching:** too many open items increases waiting time before completion.
+5. **Interruptions:** incident response, leave, meetings, and mandatory operational work.
+6. **Integration and verification:** time needed to verify real systems, data, and access controls.
 
-### 4.1. Cùng 52 giờ công nhưng hai lịch hoàn thành khác nhau
+### 4.1. Same 52 Person-Hours, Two Different Completion Timelines
 
-Với ví dụ “Tiếp tục học” ở phần trước, giả sử API và giao diện có thể thực hiện phần lớn song song sau khi thống nhất quy tắc. Việc kiểm thử toàn luồng vẫn cần hai phần được tích hợp.
+Using the "Resume learning" example above, suppose API and UI work can mostly run in parallel once rules are agreed. End-to-end testing still requires both parts integrated.
 
-**Kịch bản A — ít chờ đợi:** người liên quan có mặt đúng lúc, công việc ít bị ngắt, môi trường sẵn và nhóm có thể hoàn tất một phần sau phần khác. Nhóm có thể đi từ làm rõ tới tích hợp, kiểm thử và hoàn thành trong **khoảng một đến hai tuần làm việc**, tùy lịch phân bổ thực tế.
+**Scenario A — minimal waiting:** stakeholders are available promptly, work has few interruptions, environments are ready, and the team completes steps cleanly one after another. The team might move from clarification through integration, testing, and completion in **roughly one to two working weeks**, depending on actual allocation schedules.
 
-**Kịch bản B — có phụ thuộc ngoài nhóm:** công sức phát triển vẫn khoảng 52 giờ, nhưng yêu cầu phải chờ chuyên gia quyền truy cập xem xét một tuần và môi trường thử nghiệm chỉ sẵn sàng vào tuần kế tiếp. Ngày hoàn thành có thể **muộn hơn đáng kể**, dù số giờ lao động trực tiếp gần như không đổi.
+**Scenario B — external dependencies:** development effort remains around 52 hours, yet the team must wait one week for an access-control specialist's review, and the test environment is only available the following week. Completion date can slip **significantly later**, even though direct labor hours barely changed.
 
-Khoảng thời gian trong hai kịch bản là **giả định minh họa**, không phải kết quả dự báo đáng tin cho mọi dự án. Để đưa ra ngày giao thật, nhóm cần lịch năng lực, phụ thuộc, dữ liệu quá khứ và định nghĩa trạng thái hoàn thành.
+Timeframes in both scenarios are **illustrative assumptions**, not reliable forecasts for any real project. A real delivery date requires capacity schedules, dependencies, historical data, and a clear Done definition.
 
-### 4.2. Đường găng và việc song song
+### 4.2. Critical Path and Parallel Work
 
-Hãy nhìn một lát cắt công việc:
+Consider a work slice:
 
 ```mermaid
 flowchart LR
-    A[Làm rõ nghiệp vụ] --> B[API và dữ liệu]
-    A --> C[Giao diện]
-    B --> D[Tích hợp và kiểm thử]
+    A[Clarify business rules] --> B[API and data]
+    A --> C[User interface]
+    B --> D[Integration and testing]
     C --> D
-    D --> E[Đáp ứng tiêu chí hoàn thành]
+    D --> E[Meet completion criteria]
 ```
 
-B và C có thể làm đồng thời, nhưng D phụ thuộc **cả B và C**. Nhánh chậm hơn có thể quyết định khi nào kiểm thử tích hợp bắt đầu. Việc thêm người vào nhánh vốn đã nhanh hơn chưa chắc giúp ngày giao sớm hơn.
+B and C can proceed concurrently, yet D depends on **both B and C**. The slower branch determines when integration testing can begin. Adding people to the branch that is already faster will not necessarily move the delivery date earlier.
 
-Đây là lý do cần xem **cấu trúc phụ thuộc**, không chỉ cộng tổng giờ rồi chia cho số thành viên.
+This is why teams must inspect **dependency structure**, not just divide total hours by headcount.
 
-### 4.3. Lead time và cycle time phải có mốc cụ thể
+### 4.3. Lead Time and Cycle Time Require Specific Milestones
 
-Trong thực hành quản lý dòng công việc, người ta thường dùng:
+In workflow management practices, teams commonly use:
 
-- **Lead time:** thời gian từ một mốc đầu vào đã thỏa thuận, chẳng hạn yêu cầu được cam kết xử lý, đến khi hoàn thành theo định nghĩa của đội.
-- **Cycle time:** thời gian từ khi thực sự bắt đầu thực hiện đến khi hoàn thành theo định nghĩa của đội.
+- **Lead time:** time from an agreed entry point, such as when a request is committed for work, until completion under the team's definition.
+- **Cycle time:** time from when active work genuinely begins until completion under the team's definition.
 
-Các tổ chức có thể chọn **mốc bắt đầu khác nhau**. Vì vậy, luôn ghi rõ trạng thái đầu và cuối khi đo. Không nên so sánh cycle time của đội A (từ “In progress”) với lead time của đội B (từ “Requested”) rồi kết luận ai làm nhanh hơn.
+Organizations may choose **different starting points**. Always record the exact start and end states when measuring. Never compare Team A's cycle time (from "In progress") with Team B's lead time (from "Requested") and conclude who is faster.
 
-Một hạng mục có thể cần **12 giờ công**, nhưng cycle time dài **10 ngày làm việc** vì chờ phê duyệt, kiểm thử và phối hợp. Con số đó không mâu thuẫn: chúng đo hai hiện tượng khác nhau.
+An item may require **12 person-hours**, yet have a cycle time of **10 working days** due to waiting for approvals, testing, and coordination. Those numbers do not contradict each other: they measure two different phenomena.
 
-## 5. Bất định: điều chúng ta chưa biết và biên độ có thể xảy ra
+## 5. Uncertainty: What We Do Not Know and the Possible Spread
 
-**Bất định (uncertainty)** không chỉ là “công việc khó”. Nó mô tả giới hạn của hiểu biết và độ biến thiên của tương lai. Hai công việc có mức phức tạp tương đương vẫn có bất định khác nhau nếu một việc nhóm đã thực hiện nhiều lần, còn việc kia phụ thuộc công nghệ chưa thử nghiệm.
+**Uncertainty** is not merely "hard work." It describes the limits of our knowledge and future variability. Two items of similar complexity can carry very different uncertainty if the team has built one many times before, while the other relies on untested technology.
 
-Có thể phân biệt hai nguồn theo mục đích học:
+For learning purposes, we can distinguish two sources:
 
-| Nguồn bất định | Bản chất | Cách giảm hoặc quản lý |
+| Source of uncertainty | Nature | How to reduce or manage |
 | --- | --- | --- |
-| **Thiếu hiểu biết** (*epistemic*) | Chưa biết quy tắc nghiệp vụ, chất lượng API ngoài, khả năng chịu tải hoặc thiết kế phù hợp. | Phỏng vấn, thử nghiệm, spike, bản mẫu, kiểm thử tích hợp sớm. |
-| **Biến thiên vốn có** (*aleatory*) | Số yêu cầu hỗ trợ, sự cố bất ngờ, thời gian phản hồi người dùng hoặc đối tác dao động. | Thu thập dữ liệu phân bố, duy trì năng lực dự phòng, giảm phụ thuộc và theo dõi thường xuyên. |
+| **Lack of knowledge** (*epistemic*) | Unclear business rules, external API quality, load capacity, or suitable design. | Interviews, experiments, spikes, prototypes, early integration tests. |
+| **Inherent variability** (*aleatory*) | Fluctuating support requests, unexpected incidents, varying user or partner response times. | Collect distribution data, maintain buffer capacity, reduce dependencies, monitor regularly. |
 
-Việc phân biệt này là **công cụ suy nghĩ**, không phải luôn tách bạch tuyệt đối. Một lần thử nghiệm có thể làm giảm phần “chưa biết”, nhưng không xóa hết biến thiên tự nhiên.
+This distinction is a **thinking tool**, not always an absolute boundary. An experiment can reduce the "unknown" part, yet cannot erase natural operational variability.
 
-### 5.1. Độ phức tạp cao chưa chắc bất định cao
+### 5.1. High Complexity Does Not Always Mean High Uncertainty
 
-Một hệ thống thanh toán có nhiều quy tắc, nhiều trạng thái và yêu cầu bảo mật có thể **phức tạp**, nhưng nếu nhóm đã xây các hệ thống tương tự nhiều lần, có chuyên gia và kiểm thử tốt thì bất định của một thay đổi nhỏ có thể tương đối thấp.
+A payment system with complex rules, many states, and strict security requirements may be **complex**, yet if the team has built similar systems repeatedly with domain experts and solid tests, the uncertainty of a small change can be relatively low.
 
-Ngược lại, tích hợp một API tưởng đơn giản có thể có **bất định cao** nếu tài liệu thiếu, đối tác chưa cấp môi trường và chưa ai từng thử luồng lỗi.
+Conversely, integrating a seemingly simple API can have **high uncertainty** if documentation is incomplete, the partner has not provisioned a sandbox, and no one has tested error flows.
 
-Hãy hỏi riêng:
+Ask separately:
 
-1. Việc này **khó về mặt kỹ thuật/nghiệp vụ** đến mức nào?
-2. Chúng ta **hiểu vấn đề** đến đâu?
-3. Chúng ta có **dữ liệu quá khứ phù hợp** không?
-4. Những phụ thuộc có **nằm trong khả năng chủ động của nhóm** không?
-5. Điều gì có thể khiến ước lượng hiện tại sai nhiều nhất?
+1. How **technically/business-wise difficult** is this work?
+2. How well do we **understand the problem**?
+3. Do we have **relevant historical data**?
+4. Are dependencies **within the team's control**?
+5. What could cause the current estimate to be **off the most**?
 
-### 5.2. Điểm ước lượng là một giả định, không phải định luật
+### 5.2. An Estimate Is an Assumption, Not a Law
 
-Câu “hạng mục này 3 ngày” thường che giấu nhiều giả định. Đội có thể trình bày rõ hơn:
+Saying "this item is 3 days" hides many assumptions. A team can state it more clearly:
 
-> “Nếu API đối tác hoạt động đúng theo tài liệu, dữ liệu thử sẵn sàng và không cần thêm bước phê duyệt, phần triển khai dự kiến mất khoảng 2–4 ngày làm việc chủ động. Thời gian giao phụ thuộc ngày cấp quyền tích hợp và kết quả kiểm thử. Nhóm sẽ cập nhật sau khi thử kết nối.”
+> "Assuming the partner API behaves as documented, test data is ready, and no additional approval step is needed, implementation is projected to take roughly 2–4 active working days. Delivery timing depends on when integration credentials are issued and on test results. The team will update after testing the connection."
 
-Cách nói này tách **điều ước lượng được**, **điều chưa biết** và **mốc cập nhật thông tin**.
+This phrasing separates **what can be estimated**, **what remains unknown**, and **when information will be updated**.
 
-### 5.3. Giảm bất định bằng một phép thử nhỏ
+### 5.3. Reducing Uncertainty Through a Small Test
 
-Giả sử chưa biết hệ thống học tập có lưu vị trí bài học chính xác trên hai thiết bị hay không. Thay vì ước lượng ngay toàn bộ tính năng đồng bộ, nhóm có thể thực hiện một **spike có giới hạn**:
+Suppose it is unclear whether the learning platform accurately preserves lesson position across two devices. Instead of estimating the entire sync feature immediately, the team can run a **bounded spike**:
 
-- **Câu hỏi cần trả lời:** hai thiết bị cập nhật cùng tiến độ thì trạng thái nào được giữ?
-- **Phạm vi:** dựng luồng dữ liệu thử cho một học viên, hai thiết bị và hai kiểu cập nhật.
-- **Giới hạn nỗ lực:** một khoảng công việc nhỏ, được nhóm thỏa thuận trước.
-- **Đầu ra mong đợi:** kết quả kiểm thử, lựa chọn thiết kế khả thi và các rủi ro còn mở.
-- **Điểm ra quyết định:** tiếp tục làm lát nhỏ, cần thêm thử nghiệm hay thay phương án.
+- **Question to answer:** when two devices update the same progress, which state is kept?
+- **Scope:** build a test data flow for one learner, two devices, and two update patterns.
+- **Effort cap:** a small block of work agreed upon upfront.
+- **Expected output:** test findings, viable design options, and remaining open risks.
+- **Decision point:** proceed with a small slice, run another experiment, or change approach.
 
-Spike tạo **kiến thức**, chưa nhất thiết tạo chức năng người dùng có thể sử dụng. Nó có thể làm thay đổi đáng kể dự báo sau đó. Nhóm nên đánh giá spike theo câu hỏi đã được giải đáp, không chỉ theo số dòng mã viết ra.
+A spike produces **knowledge**, not necessarily user-facing functionality. It can substantially change subsequent forecasts. Evaluate spikes by whether the question was answered, not just by lines of code written.
 
-## 6. Ước lượng khác với dự báo
+## 6. Estimates Differ from Forecasts
 
-Hai từ dễ bị dùng lẫn nhau:
+Two terms are frequently conflated:
 
-**Ước lượng (estimate)** là đánh giá gần đúng về một đại lượng chưa biết, chẳng hạn lượng công sức của một tính năng hoặc mức kích thước tương đối của một hạng mục. Ước lượng có thể dựa vào chuyên gia, so sánh công việc tương tự hoặc phân tích các phần cần làm.
+An **estimate** is an approximate judgment of an unknown quantity, such as the effort of a feature or the relative size of an item. Estimates can rely on expert judgment, analogous past work, or decomposition.
 
-**Dự báo (forecast)** là nhận định về **kết quả tương lai trong một điều kiện cụ thể**, chẳng hạn khi nào một tập backlog items có khả năng hoàn thành hoặc nhóm có thể giao bao nhiêu việc trong khoảng thời gian nhất định. Dự báo cần đưa vào **năng lực, dòng công việc, lịch, phụ thuộc và bất định**.
+A **forecast** is a statement about a **future outcome under specific conditions**, such as when a set of backlog items is likely to finish or how much work a team can deliver within a timeframe. Forecasts must incorporate **capacity, workflow, calendar schedules, dependencies, and uncertainty**.
 
-| Câu hỏi | Phù hợp với | Cần bổ sung |
+| Question | Fits best as | What must be added |
 | --- | --- | --- |
-| “Cần bao nhiêu giờ công để triển khai API?” | Ước lượng công sức | Phạm vi và DoD rõ |
-| “Story này tương đối lớn hơn story đã làm không?” | Ước lượng tương đối | Mốc so sánh chung của đội |
-| “Với 20 hạng mục và tốc độ hoàn thành thực tế, khi nào có thể xong?” | Dự báo hoàn thành | Dữ liệu throughput, đặc điểm backlog, bất định |
-| “Có khả năng giao lát sản phẩm trước mốc X không?” | Dự báo có điều kiện | Phân bố thời gian, điều kiện hiện tại và mức tin cậy |
-| “Nếu một chuyên gia chỉ rảnh hai ngày mỗi tuần thì khi nào xong?” | Dự báo lịch và năng lực | Lịch chuyên gia, phụ thuộc, ưu tiên công việc |
+| "How many person-hours to implement the API?" | Effort estimate | Clear scope and DoD |
+| "Is this story relatively bigger than the one we did?" | Relative estimate | Team's shared reference benchmarks |
+| "With 20 items and our actual completion pace, when might we finish?" | Completion forecast | Throughput data, backlog traits, uncertainty |
+| "Can we deliver a product slice before milestone X?" | Conditional forecast | Time distribution, current conditions, confidence level |
+| "If a specialist is only free two days a week, when will it finish?" | Schedule and capacity forecast | Specialist calendar, dependencies, work priorities |
 
-Một ước lượng công sức tốt vẫn chưa đủ để suy ra ngày giao. Ngược lại, một đội có dữ liệu dòng công việc ổn định đôi khi có thể đưa ra **dự báo hữu ích mà không cần gán story points cho từng hạng mục**.
+Even a good effort estimate is not enough to derive a delivery date. Conversely, a team with stable workflow data can sometimes produce **useful forecasts without assigning story points to every item**.
 
-## 7. Các cách ước lượng thường gặp trong Agile
+## 7. Common Estimation Methods in Agile
 
-Agile không yêu cầu một đơn vị hay kỹ thuật ước lượng duy nhất. Công cụ phù hợp tùy mục đích, độ bất định, dữ liệu có sẵn và chi phí để ước lượng.
+Agile does not mandate a single unit or estimation technique. The right tool depends on purpose, uncertainty, available data, and estimation cost.
 
-### 7.1. Ước lượng tương đối
+### 7.1. Relative Estimation
 
-Đội so sánh hạng mục mới với những hạng mục đã hoàn thành:
+The team compares new items against completed ones:
 
-- S: nhỏ, đã rõ và ít phụ thuộc.
-- M: vừa, có vài trường hợp cần giải quyết.
-- L: lớn, nhiều tương tác hoặc cần chia.
-- XL: quá lớn/chưa rõ, nên tìm cách tách hoặc giảm bất định.
+- S: small, clear, and few dependencies.
+- M: medium, with some edge cases to resolve.
+- L: large, many interactions or needs splitting.
+- XL: too large/unclear; look for ways to split or reduce uncertainty.
 
-Các nhãn này **do đội quy ước**. Story points cũng là dạng đánh giá tương đối khi được đội sử dụng. Điểm mạnh là nhóm tập trung thảo luận sự khác biệt và rủi ro, không bị buộc tạo ra một số giờ công có vẻ chính xác ngay khi còn ít thông tin.
+These labels are **team conventions**. Story points are also a form of relative sizing when adopted by a team. Their strength is focusing discussion on differences and risks rather than forcing seemingly exact hour counts when little is known.
 
-Hạn chế: kích thước tương đối **không tự cung cấp ngày trên lịch**. Sự thay đổi nhân sự, công nghệ hoặc cách phân loại có thể làm dữ liệu điểm qua các kỳ không còn so sánh tốt.
+Limitations: relative sizes **do not automatically yield calendar dates**. Changes in team members, technology, or categorization can make historical points less comparable across periods.
 
-### 7.2. Planning Poker và thảo luận bất đồng
+### 7.2. Planning Poker and Discussing Disagreement
 
-Với **Planning Poker**, các thành viên cân nhắc và đưa ra đánh giá tương đối độc lập, sau đó thảo luận các chênh lệch lớn. Giá trị của hoạt động không nằm ở việc bỏ phiếu cho một con số “đúng”, mà ở việc **phát hiện thông tin hoặc giả định khác nhau**.
+In **Planning Poker**, team members consider and select relative ratings independently, then discuss major gaps. Its value lies not in voting on a "right" number, but in **surfacing differing information or assumptions**.
 
-Ví dụ người A chọn “3” vì nghĩ hệ thống đã có API lưu tiến độ; người B chọn “8” vì biết API chưa xử lý khi nhiều thiết bị cập nhật đồng thời. Cuộc trao đổi này quan trọng hơn việc lấy trung bình 5,5. Nhóm nên làm rõ API, quyết định phạm vi và chỉ sau đó mới đánh giá lại.
+For instance, Person A picks "3" assuming an API already saves progress; Person B picks "8" knowing the API does not yet handle concurrent updates from multiple devices. That conversation matters far more than averaging to 5.5. The team should clarify the API, decide scope, and only then re-evaluate.
 
-### 7.3. Ước lượng theo công việc tương tự hoặc phân rã
+### 7.3. Analogous Estimation or Decomposition
 
-Khi có công việc lặp lại tương đối ổn định, đội có thể dùng dữ liệu từ những lần trước. Với hạng mục mới nhưng đủ rõ, đội có thể **phân rã để nhìn công việc còn thiếu**, cộng một ước lượng có điều kiện và kiểm tra phụ thuộc.
+For fairly steady, repeatable work, a team can use data from prior cycles. For new yet sufficiently clear items, the team can **decompose to spot missing tasks**, sum a conditional estimate, and check dependencies.
 
-Tránh phân rã thành hàng chục tác vụ chỉ để giả vờ chắc chắn. Nếu một rủi ro lớn chưa giải quyết, cộng các con số nhỏ vẫn không làm mất rủi ro đó.
+Avoid breaking work into dozens of micro-tasks just to pretend certainty. If a major unresolved risk exists, summing small numbers will not remove that risk.
 
-### 7.4. Khi nào không đáng ước lượng chi tiết?
+### 7.4. When Is Detailed Estimation Not Worth It?
 
-Nếu hạng mục rất nhỏ, có quy tắc rõ và có thể hoàn thành nhanh, **chi phí họp để ước lượng** có thể lớn hơn lợi ích. Nếu đội có dữ liệu luồng công việc tốt, họ có thể chọn dùng **kích thước tương đối đơn giản, throughput hoặc cycle time** để dự báo.
+If an item is very small, has clear rules, and can finish quickly, **the meeting cost of estimating** can exceed its benefit. If the team has strong workflow data, they can opt to use **simple relative sizes, throughput, or cycle time** to forecast.
 
-Tuy nhiên, không ước lượng chi tiết cũng **không có nghĩa không quản lý rủi ro hoặc không giao tiếp ngày dự kiến**. Cần lựa chọn cách dự báo phù hợp và công khai giới hạn của nó.
+However, skipping detailed estimation **does not mean skipping risk management or communicating projected dates**. Choose an appropriate forecasting method and make its limitations transparent.
 
-## 8. Dự báo bằng dữ liệu dòng công việc
+## 8. Forecasting with Workflow Data
 
-Các thước đo thường được dùng trong Kanban và các đội Agile khác:
+Common metrics used in Kanban and other Agile teams:
 
-| Thước đo | Định nghĩa thực hành | Cần chú ý |
+| Metric | Practical definition | Watch out for |
 | --- | --- | --- |
-| **Throughput** | Số hạng mục hoàn thành trong một khoảng thời gian. | Hạng mục có quá chênh kích thước không? Định nghĩa “hoàn thành” có ổn định không? |
-| **Cycle time** | Thời gian hạng mục ở trạng thái bắt đầu xử lý đến hoàn thành theo workflow đã định. | Bao gồm chờ/gián đoạn trong khoảng đo; không phải giờ công thuần. |
-| **Work item age** | Thời gian công việc đang dở đã trôi qua từ mốc bắt đầu tới hiện tại. | Công việc già có thể là dấu hiệu tắc nghẽn cần xem xét. |
-| **WIP** | Số hạng mục đang thực hiện theo ranh giới workflow. | WIP cao có thể làm tăng chờ và phân tán tập trung. |
-| **Lead time** | Thời gian từ mốc yêu cầu/được cam kết tới hoàn thành theo định nghĩa của nhóm. | Phải ghi rõ mốc đo; không mặc định giống cycle time. |
+| **Throughput** | Number of items completed within a time period. | Do item sizes vary wildly? Is the "Done" definition stable? |
+| **Cycle time** | Time an item spends from starting active work to completion per defined workflow. | Includes waiting/interruptions within the window; not pure work hours. |
+| **Work item age** | Elapsed time an in-progress item has spent from start milestone until now. | Aging items may signal bottlenecks needing attention. |
+| **WIP** | Number of items currently in progress within workflow boundaries. | High WIP can increase waiting and scatter focus. |
+| **Lead time** | Time from request/commitment milestone to completion as defined by the team. | State measurement points explicitly; do not assume it equals cycle time. |
 
-### 8.1. Ví dụ dự báo sơ bộ theo throughput
+### 8.1. Preliminary Throughput-Based Forecast Example
 
-Một đội đo số hạng mục hoàn thành trong **10 tuần liên tiếp** theo cùng quy ước “Done”:
+A team measures completed items over **10 consecutive weeks** under the same "Done" rule:
 
 ```text
-Tuần:        1  2  3  4  5  6  7  8  9  10
-Hoàn thành:  3  4  5  2  6  4  5  3  4   4
-Tổng: 40 hạng mục / 10 tuần = 4 hạng mục/tuần (trung bình)
+Week:       1  2  3  4  5  6  7  8  9  10
+Completed:  3  4  5  2  6  4  5  3  4   4
+Total: 40 items / 10 weeks = 4 items/week (average)
 ```
 
-Giả sử còn **20 hạng mục tương tự**, nhóm không có thay đổi lớn về năng lực, chính sách Done hoặc loại việc. Phép chia **20 / 4 = 5 tuần** cho một **ước lượng điểm để định hướng thảo luận**.
+Suppose **20 similar items** remain, with no major shifts in capacity, Done policy, or work type. Dividing **20 / 4 = 5 weeks** gives a **point estimate to anchor discussion**.
 
-**Không nên kết luận “chắc chắn sau đúng 5 tuần sẽ xong”.** Dữ liệu cho thấy từng tuần đã hoàn thành từ 2 đến 6 hạng mục. Phần backlog còn lại có thể khác độ lớn; có thể xuất hiện công việc khẩn hoặc sự cố. Nếu lấy tốc độ 2 hạng mục/tuần, phép chia cho **10 tuần**; nếu dùng 6 hạng mục/tuần thì cần ít nhất **4 tuần trọn** để vượt 20. Đây là **kịch bản theo nhịp giả định**, không phải khoảng tin cậy thống kê.
+**Do not conclude "it will definitely finish in exactly 5 weeks."** Data shows individual weeks ranged from 2 to 6 items. The remaining backlog might differ in size; urgent work or incidents might appear. At 2 items/week, division yields **10 weeks**; at 6 items/week, at least **4 full weeks** are needed to clear 20. These are **assumed-pace scenarios**, not statistical confidence intervals.
 
-Một câu giao tiếp chính xác hơn:
+A more accurate communication statement:
 
-> “Với dữ liệu 10 tuần vừa qua, thông lượng trung bình là bốn hạng mục/tuần nên mốc trung tâm sơ bộ cho 20 hạng mục tương tự là khoảng năm tuần. Chúng ta chưa có đủ phân tích về phân bố và phụ thuộc để khẳng định xác suất hoàn thành ở mốc này. Dự báo sẽ được cập nhật khi backlog được tinh chỉnh và có thêm số liệu.”
+> "Based on the past 10 weeks, average throughput is four items/week, so a preliminary central mark for 20 similar items is around five weeks. We do not yet have sufficient distribution and dependency analysis to state a completion probability at that mark. The forecast will be updated as the backlog is refined and more data arrives."
 
-### 8.2. Dự báo xác suất bằng mô phỏng
+### 8.2. Probabilistic Forecasting via Simulation
 
-Khi có đủ lịch sử phù hợp, nhóm có thể dùng **mô phỏng Monte Carlo** để xem nhiều kịch bản giao hàng, thay vì giả định một tuần điển hình luôn bằng trung bình.
+With sufficient relevant history, teams can run **Monte Carlo simulations** to explore many delivery scenarios, rather than assuming every week hits the average.
 
-Một quy trình khái niệm:
+A conceptual process:
 
-1. Thu thập throughput theo những khoảng thời gian nhất quán trong điều kiện vận hành tương đối so sánh được.
-2. Xác định số hạng mục còn lại và mức độ tương đồng với dữ liệu lịch sử.
-3. Lấy mẫu các kỳ throughput từ phân bố lịch sử hoặc mô hình phù hợp.
-4. Trong từng lần mô phỏng, cộng số hạng mục hoàn thành cho tới khi đủ số cần giao; ghi lại thời gian.
-5. Lặp lại đủ nhiều lần để quan sát phân bố kết quả; chọn các mốc phù hợp với rủi ro ra quyết định.
-6. Kiểm tra lại giả định sau khi thay đổi năng lực, WIP, quy trình, loại việc hoặc phạm vi backlog.
+1. Collect throughput across consistent intervals under comparable operating conditions.
+2. Determine remaining item count and similarity to historical data.
+3. Sample weekly throughput values from the historical distribution or a fitting model.
+4. In each simulation run, accumulate completed items until reaching the target count; record the elapsed time.
+5. Repeat enough times to observe the outcome distribution; pick thresholds matching decision risk tolerance.
+6. Re-check assumptions after changes to capacity, WIP, process, work type, or backlog scope.
 
-Nếu mô phỏng đã được hiệu chỉnh và kiểm chứng phù hợp, nhóm có thể phát biểu, chẳng hạn: **“mốc T tương ứng khoảng 85% kịch bản mô phỏng hoàn thành trước hoặc tại T”**. Đây là xác suất **theo mô hình và dữ liệu giả định**, không phải bảo đảm chắc chắn về thực tế.
+Once a simulation is calibrated and validated, a team might state, for example: **"milestone T corresponds to roughly 85% of simulated scenarios completing on or before T."** This is a probability **under the model and assumed data**, not a real-world guarantee.
 
-**Không gán nhãn P50, P85 hoặc 95% chỉ vì đã cộng thêm vài ngày dự phòng.** Những nhãn xác suất cần có cơ sở phân bố, phương pháp ước lượng và kiểm tra hiệu chỉnh phù hợp.
+**Never slap P50, P85, or 95% labels onto an estimate just because you added a few buffer days.** Probability labels require a distributional basis, estimation method, and appropriate calibration checks.
 
-### 8.3. Điều kiện khiến forecast theo throughput kém tin cậy
+### 8.3. Conditions That Make Throughput Forecasts Unreliable
 
-- Thay đổi lớn về **kích thước hoặc loại hạng mục** giữa dữ liệu quá khứ và backlog sắp làm.
-- Thời gian đo quá ngắn hoặc có ít dữ liệu.
-- Thay đổi cách định nghĩa “Done”, trạng thái workflow hoặc cách đếm một hạng mục.
-- Có nhiều **phụ thuộc tuần tự bắt buộc**, mốc bên ngoài hoặc nhóm chuyên gia hiếm.
-- Công việc chưa được chia nhỏ, một hạng mục lớn chi phối toàn bộ thời gian.
-- Nhóm vừa thay đổi thành viên, công nghệ, chính sách WIP hoặc lịch năng lực.
+- Major shifts in **item size or type** between historical data and upcoming backlog.
+- Observation period too short or sparse data.
+- Changes in the "Done" definition, workflow states, or how items are counted.
+- Many **mandatory sequential dependencies**, external milestones, or scarce specialists.
+- Unsplit work where one massive item dominates the entire period.
+- Recent changes in team membership, technology, WIP policies, or capacity schedules.
 
-Trong những trường hợp này, nên **giảm độ tự tin**, phân đoạn dữ liệu, xem xét dự báo theo tình huống hoặc làm rõ vấn đề trước. Mô phỏng với dữ liệu không phù hợp chỉ tạo ra nhiều con số từ những giả định yếu.
+In such cases, **lower confidence**, segment the data, consider scenario-based forecasts, or clarify the unknowns first. Simulating poor data only generates many numbers from weak assumptions.
 
-## 9. Little's Law và giới hạn khi suy luận thời gian
+## 9. Little's Law and Limits on Inferring Time
 
-Một quan hệ phổ biến trong lý thuyết hàng đợi là **Little's Law**:
+A well-known relationship in queuing theory is **Little's Law**:
 
 ```text
 L = λ × W
 
-L: số hạng mục trung bình trong hệ thống
-λ: tốc độ hoàn thành/đến trung bình khi hệ thống ổn định
-W: thời gian trung bình trong hệ thống
+L: average number of items in the system
+λ: average arrival/completion rate when the system is stable
+W: average time spent in the system
 ```
 
-Nếu một workflow được xác định rõ, đủ ổn định và dữ liệu phù hợp, có thể diễn giải gần đúng trong ngữ cảnh Kanban:
+If a workflow is well-defined, sufficiently stable, and data is suitable, it can be interpreted approximately in Kanban terms as:
 
 ```text
-WIP trung bình ≈ Throughput trung bình × Cycle time trung bình
+Average WIP ≈ Average Throughput × Average Cycle Time
 ```
 
-Ví dụ **minh họa**: hệ thống trung bình có 12 hạng mục đang xử lý và hoàn thành 3 hạng mục mỗi tuần trong trạng thái ổn định, thì thời gian trong hệ thống trung bình có thể khoảng **12 / 3 = 4 tuần**.
+**Illustrative** example: a system averaging 12 items in progress and completing 3 items per week in a steady state corresponds to an average system time of roughly **12 / 3 = 4 weeks**.
 
-Đây **không phải cách chứng minh** mọi hạng mục sẽ xong trong 4 tuần hoặc rằng giảm WIP một nửa luôn làm giảm mọi lead time một nửa. Điều kiện áp dụng và định nghĩa ranh giới phải phù hợp; các số trung bình che giấu độ biến thiên và hạng mục bất thường. Dùng quan hệ này để **đặt câu hỏi về dòng chảy**, không biến thành cam kết cho một story cụ thể.
+This is **not proof** that every item finishes in 4 weeks or that cutting WIP in half always cuts every lead time in half. Boundary conditions and definitions must hold; averages conceal variation and outliers. Use this relationship to **ask questions about flow**, not as a commitment for a specific story.
 
-## 10. Trường hợp đầy đủ: từ ước lượng đến lịch giao tính năng
+## 10. Full Case Study: From Estimate to Feature Delivery Schedule
 
-Xét yêu cầu trên nền tảng học trực tuyến:
+Consider an e-learning platform requirement:
 
-> “Là một học viên, tôi muốn tiếp tục bài học đang dở gần nhất để không mất thời gian tìm lại nội dung.”
+> "As a learner, I want to resume my most recent unfinished lesson so I do not waste time searching for content."
 
-### 10.1. Làm rõ phạm vi trước khi đo
+### 10.1. Clarify Scope Before Measuring
 
-Nhóm xác nhận:
+The team confirms:
 
-- Bản đầu hỗ trợ một khóa học đang theo dõi và định nghĩa thế nào là “bài chưa hoàn thành gần nhất”.
-- Khi chưa bắt đầu bài nào, hệ thống hiển thị “Bắt đầu học”.
-- Quyền truy cập khóa và dữ liệu tiến độ phải chính xác.
-- Các trường hợp nhiều thiết bị, lỗi đồng bộ và nhiều khóa đang học cần được **đánh giá rủi ro**, không mặc định bỏ qua nếu hệ thống thực tế có chúng.
-- Hạng mục chỉ “Done” khi đạt tiêu chí chấp nhận và chuẩn chất lượng đã thỏa thuận.
+- The first version supports one tracked course and defines what "most recent incomplete lesson" means.
+- When no lesson has started, the system shows "Start learning."
+- Course access permissions and progress data must be accurate.
+- Multi-device cases, sync failures, and multiple active courses must undergo **risk assessment**, not be ignored by default if the real system supports them.
+- An item is "Done" only when it meets acceptance criteria and agreed quality standards.
 
-Một vài ví dụ nghiệp vụ:
+A few business examples:
 
 ```gherkin
-Feature: Tiếp tục bài đang học
+Feature: Resume in-progress lesson
 
-  Scenario: Có bài chưa hoàn thành
-    Given Lan đã đăng nhập và có quyền truy cập khóa "Java căn bản"
-    And Lan có một bài đã bắt đầu nhưng chưa hoàn thành
-    When Lan mở trang khóa học
-    Then hệ thống hiển thị lựa chọn "Tiếp tục học"
-    And lựa chọn đó dẫn đến đúng bài chưa hoàn thành theo quy tắc đã thống nhất
+  Scenario: Incomplete lesson exists
+    Given Lan is logged in and has access to the course "Java Fundamentals"
+    And Lan has a lesson started but not completed
+    When Lan opens the course page
+    Then the system displays the "Continue learning" option
+    And that option navigates to the exact incomplete lesson per agreed rules
 
-  Scenario: Chưa bắt đầu bài nào
-    Given Lan đã ghi danh khóa "Java căn bản"
-    And Lan chưa bắt đầu bài nào
-    When Lan mở trang khóa học
-    Then hệ thống hiển thị lựa chọn "Bắt đầu học"
+  Scenario: No lesson started yet
+    Given Lan is enrolled in the course "Java Fundamentals"
+    And Lan has not started any lesson
+    When Lan opens the course page
+    Then the system displays the "Start learning" option
 ```
 
-### 10.2. Phân tích theo bốn khái niệm
+### 10.2. Analysis Across the Four Concepts
 
-| Góc nhìn | Đánh giá minh họa | Lưu ý khi trao đổi |
+| Perspective | Illustrative assessment | Notes for communication |
 | --- | --- | --- |
-| **Công sức** | Khoảng 52 giờ công theo các phần việc đã liệt kê ở mục 2. | Tổng lao động giả định, có thể sửa khi phạm vi và kiểm thử thay đổi. |
-| **Độ phức tạp** | Trung bình cho luồng một thiết bị; tăng nếu tiến độ đồng bộ đồng thời hoặc dữ liệu di trú phức tạp. | Cần xem số tương tác và trường hợp ngoại lệ, không chỉ số màn hình. |
-| **Thời gian theo lịch** | Phụ thuộc lịch của các vai trò, thời gian tích hợp và mức chờ phê duyệt/kiểm thử. | Không suy ra bằng 52 giờ / số thành viên. |
-| **Bất định** | Chưa biết rõ tính nhất quán tiến độ trên các thiết bị và quy tắc khi mất kết nối. | Có thể cần spike hoặc kiểm thử sớm để giảm bất định. |
+| **Effort** | Roughly 52 person-hours across the tasks listed in section 2. | Assumed total labor; revisable if scope and testing change. |
+| **Complexity** | Moderate for single-device flow; rises with concurrent sync or complex data migration. | Check interactions and edge cases, not just screen count. |
+| **Calendar time** | Depends on role schedules, integration timing, and approval/testing waits. | Do not derive via 52 hours / headcount. |
+| **Uncertainty** | Unclear progress consistency across devices and offline behavior rules. | May need a spike or early testing to reduce uncertainty. |
 
-### 10.3. Xây thứ tự phụ thuộc và rà soát năng lực
+### 10.3. Map Dependency Sequence and Review Capacity
 
-Nhóm có hai lập trình viên và một kỹ sư chất lượng hỗ trợ theo lịch chia sẻ. Họ không giả định ba người đều sẵn sàng trọn ngày cho cùng hạng mục. Từ sơ đồ phụ thuộc ở mục 4, nhóm xác định:
+The team has two developers and one QA engineer supporting on a shared schedule. They do not assume all three are available full-time on this item. From the dependency diagram in section 4, the team notes:
 
-- Làm rõ quy tắc trước những quyết định API/giao diện quan trọng.
-- API và giao diện có thể làm song song ở phần không phụ thuộc.
-- Kiểm thử tích hợp toàn luồng cần kết nối được hai phía.
-- Kiểm thử khám phá và rà soát quyền truy cập cần có thời gian của người phụ trách phù hợp.
-- Những ngày không có chuyên gia hoặc môi trường kiểm thử sẽ tạo chờ đợi.
+- Clarify rules before critical API/UI decisions.
+- API and UI can proceed in parallel on independent parts.
+- End-to-end integration testing requires both sides connected.
+- Exploratory testing and access-control review require time from the appropriate owners.
+- Days without the specialist or test environment create waiting time.
 
-Nhóm **không thể** kết luận ngày giao chỉ từ tổng 52 giờ công. Họ xem thêm lịch phân bổ, lịch nghỉ, các công việc đang làm dở và thời gian chờ lịch sử để hình thành dự báo.
+The team **cannot** conclude a delivery date from the 52-hour sum alone. They review allocation calendars, leave, work in progress, and historical waiting times to form a forecast.
 
-### 10.4. Dùng dự báo có điều kiện thay vì ngày hứa vô căn cứ
+### 10.4. Use Conditional Forecasts Instead of Unfounded Promises
 
-Một câu trao đổi phù hợp:
+An appropriate communication statement:
 
-> “Đây là lát cắt có công sức sơ bộ khoảng 52 giờ và có rủi ro ở cách lưu tiến độ. Nếu quy tắc được thống nhất, môi trường sẵn và các vai trò có thời gian theo kế hoạch, chúng tôi sẽ kiểm tra nhịp hoàn thành hiện tại để dự báo mốc giao. Sau thử nghiệm dữ liệu đồng bộ và khi có lịch hỗ trợ kiểm thử, chúng tôi sẽ cập nhật khoảng thời gian và độ tin cậy.”
+> "This slice has preliminary effort around 52 hours and carries risk in how progress is persisted. Assuming rules are agreed, environments are ready, and roles have planned availability, we will check current completion pace to project a delivery window. After testing data sync and confirming QA support schedules, we will update the timeframe and confidence level."
 
-Khi đã có dữ liệu tương tự phù hợp, nhóm có thể bổ sung **khoảng ngày dự báo** và giải thích mốc đó tương ứng kịch bản nào. Không tự gắn một mức xác suất khi chưa có cơ sở.
+When comparable historical data exists, the team can add a **forecast date range** and explain which scenario each boundary reflects. Never attach a probability number without basis.
 
-### 10.5. Sau một vòng phản hồi
+### 10.5. After One Feedback Loop
 
-Giả sử spike xác nhận dữ liệu tiến độ trên thiết bị hiện tại hoạt động ổn nhưng phát hiện vấn đề tranh chấp cập nhật từ hai thiết bị. Nhóm có thể:
+Suppose a spike confirms current single-device progress persistence works fine, yet uncovers update conflicts between two devices. The team can:
 
-1. Làm rõ đối tượng và phạm vi mà lát phát hành phải hỗ trợ.
-2. Nếu đa thiết bị thuộc phạm vi hiện tại, bổ sung công việc bảo toàn dữ liệu, cập nhật công sức và rủi ro.
-3. Nếu được phép giới hạn lát đầu, ghi rõ điều kiện và bảo đảm ứng dụng không gây hư hại dữ liệu người đang sử dụng thiết bị khác.
-4. Cập nhật dự báo theo thông tin mới; không che giấu thay đổi chỉ vì đã nói một con số cũ.
-5. Sau phát hành, quan sát người học quay lại bài dở và các lỗi liên quan.
+1. Clarify which users and scenarios the release slice must support.
+2. If multi-device is in current scope, add data-preservation work and update effort and risks.
+3. If allowed to constrain the first slice, document the condition and ensure the app does not corrupt data for users on another device.
+4. Update the forecast with the new information; never hide changes just to protect an old number.
+5. After release, monitor learners returning to unfinished lessons and related errors.
 
-Cách làm này thể hiện đúng tinh thần **ước lượng và dự báo thích ứng**: dùng phản hồi để ra quyết định tốt hơn, không dùng ước lượng ban đầu như một cam kết không thể xem lại.
+This embodies **adaptive estimation and forecasting**: using feedback to make better decisions, rather than treating initial estimates as unchangeable commitments.
 
-## 11. Giao tiếp ước lượng và dự báo rõ ràng
+## 11. Communicating Estimates and Forecasts Clearly
 
-Một thông điệp chất lượng nên trả lời **bốn câu hỏi**:
+A quality message should answer **four questions**:
 
-1. **Đang nói về đại lượng nào?** 40 giờ công, 5 story points, 8 ngày làm việc hay ngày phát hành dự kiến?
-2. **Mốc và phạm vi nào?** Từ “Ready” đến “Done”, từ bắt đầu Sprint đến hết Sprint hay tới lúc người dùng có thể sử dụng?
-3. **Giả định/ràng buộc là gì?** Năng lực hiện tại, đối tác cấp quyền, các rủi ro bảo mật, mức độ hoàn chỉnh của backlog?
-4. **Độ tin cậy và lúc xem lại?** Đây là kịch bản, khoảng ước lượng, hay phân bố đã được kiểm tra bằng dữ liệu?
+1. **What quantity are we discussing?** 40 person-hours, 5 story points, 8 working days, or projected release date?
+2. **Which milestones and scope?** From "Ready" to "Done," Sprint start to Sprint end, or until users can access it?
+3. **What are the assumptions/constraints?** Current capacity, partner access provisioning, security risks, backlog readiness?
+4. **What is the confidence level and review point?** Is this a scenario, an estimate range, or a data-checked distribution?
 
-| Cách nói dễ gây hiểu lầm | Cách diễn đạt hữu ích hơn |
+| Easily misunderstood phrasing | More helpful phrasing |
 | --- | --- |
-| “Việc này mất 5 ngày.” | “Chúng tôi ước lượng khoảng 5 ngày công; thời gian giao phụ thuộc lịch QA và tích hợp.” |
-| “8 điểm nên sẽ mất 8 ngày.” | “8 điểm là kích thước tương đối của đội; chúng tôi sẽ dùng dữ liệu giao việc thực tế để dự báo ngày.” |
-| “Có hai người thì thời gian còn một nửa.” | “Một số phần có thể làm song song, nhưng vẫn có bước phụ thuộc và chi phí phối hợp.” |
-| “Chắc chắn giao thứ Sáu.” | “Theo điều kiện hiện tại, chúng tôi dự kiến mốc X; cần xác minh phụ thuộc Y để biết mức chắc chắn.” |
-| “Dự phòng 30%, nên xác suất đúng là 90%.” | “30% là giả định dự phòng quản lý, chưa phải một xác suất đã hiệu chỉnh bằng dữ liệu.” |
-| “Dự báo đã sai nên đội phải làm nhanh hơn.” | “Ta sẽ xem phạm vi, phụ thuộc, nguồn bất định và cập nhật mô hình dự báo từ dữ liệu thực tế.” |
+| "This work takes 5 days." | "We estimate roughly 5 person-days of effort; delivery timing depends on QA and integration schedules." |
+| "It's 8 points, so it will take 8 days." | "8 points is the team's relative size; we will use actual delivery data to forecast dates." |
+| "With two people, time is cut in half." | "Some parts can run in parallel, though sequential steps and coordination overhead remain." |
+| "Definitely delivering Friday." | "Under current conditions, we project milestone X; we need to verify dependency Y to gauge certainty." |
+| "30% buffer, so 90% chance of hitting it." | "30% is a management buffer assumption, not a data-calibrated probability." |
+| "The forecast was wrong, so the team must work faster." | "Let's inspect scope, dependencies, sources of uncertainty, and update our forecast model with real data." |
 
-### Mẫu trao đổi ngắn với người liên quan
+### Brief Stakeholder Communication Template
 
 ```text
-Hạng mục / mục tiêu: [Tên và giá trị người dùng]
-Phạm vi được tính: [Luồng chính, các trường hợp quan trọng, DoD]
-Công sức ước lượng: [Số/ khoảng + đơn vị, hoặc chưa thể ước lượng đáng tin]
-Độ phức tạp: [Điểm khó và phụ thuộc cụ thể]
-Dự báo thời gian: [Khoảng / kịch bản / ngày; mốc bắt đầu và kết thúc]
-Bằng chứng sử dụng: [Việc tương tự, dữ liệu throughput/cycle time, lịch năng lực]
-Bất định chính: [Điều chưa biết, tác động nếu giả định sai]
-Phương án giảm bất định: [Spike, phỏng vấn, thử nghiệm hoặc xử lý phụ thuộc]
-Mốc cập nhật: [Khi có kết quả nào hoặc sau chu kỳ nào]
-Người chịu trách nhiệm ra quyết định: [Vai trò phù hợp]
+Item / Goal: [Name and user value]
+Included scope: [Main flow, key edge cases, DoD]
+Estimated effort: [Number/range + unit, or not yet reliably estimable]
+Complexity: [Specific technical/business difficulties and dependencies]
+Time forecast: [Range / scenarios / dates; start and end milestones]
+Evidence used: [Similar work, throughput/cycle time data, capacity schedule]
+Key uncertainties: [Unknowns and impact if assumptions fail]
+Uncertainty reduction plan: [Spike, interviews, experiment, or dependency handling]
+Update trigger: [After which result or cadence]
+Decision owner: [Appropriate role]
 ```
 
-Không cần điền bảng lớn cho một thay đổi rất nhỏ. Chọn độ chi tiết tương xứng với **tác động của quyết định**. Với mốc giao ảnh hưởng hợp đồng hoặc nhiều đội, minh bạch các giả định càng quan trọng.
+Do not fill out a heavy form for a tiny change. Match detail level to **decision impact**. For milestones affecting contracts or multiple teams, explicit assumptions are even more critical.
 
-## 12. Những hiểu lầm thường gặp
+## 12. Common Misconceptions
 
-### “Công sức 10 ngày công nghĩa là giao sau 10 ngày”
+### "10 person-days of effort means delivery in 10 days"
 
-Sai vì ngày công là tổng lao động, còn lịch giao gồm thời gian chờ, phụ thuộc, thứ tự thực hiện, lịch nghỉ và mức tập trung. Muốn dự báo ngày cần xem hệ thống công việc thực tế.
+False, because person-days measure total labor, whereas delivery schedules include waiting, dependencies, execution order, leave, and focus availability. Forecasting dates requires looking at the actual work system.
 
-### “Độ phức tạp tăng gấp đôi thì giờ công chắc chắn tăng gấp đôi”
+### "Doubling complexity surely doubles person-hours"
 
-Không có quan hệ tuyến tính chung như vậy. Một quy tắc đồng thời phức tạp có thể được giải bằng một thay đổi nhỏ sau khi hiểu rõ; hoặc một thay đổi ít dòng mã lại kéo theo nhiều kiểm chứng.
+No such universal linear relationship exists. A complex concurrency rule might be resolved with a small change once understood; or a few lines of code might trigger extensive verification.
 
-### “Story points là thời gian được mã hóa”
+### "Story points are encoded time"
 
-Không có quy đổi chuẩn giữa points và giờ. Nếu một đội cố định ngầm “1 point = 1 ngày”, cần gọi rõ đây là **quy ước của đội**, không phải bản chất bắt buộc của story points hay Scrum.
+There is no standard conversion between points and hours. If a team implicitly pins "1 point = 1 day," name it explicitly as a **team convention**, not an inherent property of story points or Scrum.
 
-### “Ước lượng càng chi tiết thì dự báo càng chắc”
+### "More detailed estimates always produce surer forecasts"
 
-Chi tiết có thể giúp phát hiện công việc bị thiếu, nhưng không xóa bất định về nhu cầu, kỹ thuật và phụ thuộc. Một bảng 30 tác vụ với độ chính xác đến nửa giờ có thể tạo **cảm giác chắc chắn giả tạo**.
+Detail can reveal missing tasks, yet cannot erase uncertainty in requirements, technology, or dependencies. A 30-task breakdown precise to half-hour increments can create an **illusion of certainty**.
 
-### “Thêm người luôn rút ngắn thời gian”
+### "Adding people always shortens the timeline"
 
-Không đúng khi công việc bị giới hạn bởi phụ thuộc tuần tự, chuyên gia hiếm, lịch đối tác hoặc chi phí phối hợp. Hãy tìm **nút thắt và việc có thể làm song song** trước khi tăng nhân lực.
+False when work is gated by sequential dependencies, scarce specialists, partner schedules, or coordination overhead. Look for **bottlenecks and parallelizable work** before adding headcount.
 
-### “Velocity cao nghĩa là nhóm hiệu quả hơn đội khác”
+### "Higher velocity means a team is more effective than another"
 
-Velocity dựa trên **quy ước điểm của từng đội** và các hạng mục mà đội đó hoàn thành. Nó không phù hợp để xếp hạng chéo các nhóm và không tự chứng minh giá trị người dùng. Việc tăng điểm bằng cách thay thang đo cũng không làm sản phẩm giao nhanh hơn.
+Velocity reflects **each team's own point conventions** and the items they completed. It is unsuitable for cross-team ranking and does not prove user value. Inflating points by shifting the scale does not deliver software any faster.
 
-### “Một ngày dự báo là một cam kết chắc chắn”
+### "A forecast date is a firm commitment"
 
-Dự báo là nhận định có điều kiện; **cam kết** là quyết định quản lý trách nhiệm, phạm vi và rủi ro. Hai điều có thể liên quan nhưng không tự đồng nhất. Khi cần cam kết, các bên phải hiểu điều kiện, mức rủi ro chấp nhận và cách xử lý khi thông tin mới xuất hiện.
+A forecast is a conditional projection; a **commitment** is a decision governing responsibility, scope, and risk. They may inform each other but are not identical. When a commitment is required, parties must understand conditions, accepted risk, and how changes will be handled.
 
-### “Mô phỏng ra P85 thì chắc chắn giao đúng”
+### "A simulated P85 guarantees on-time delivery"
 
-P85, nếu được tạo đúng, chỉ mô tả **xác suất trong mô hình và dữ liệu đã dùng**. Nếu backlog thay đổi hoặc dữ liệu không đại diện, độ tin cậy thực tế có thể khác. Cần cập nhật và kiểm tra hiệu chỉnh dự báo.
+P85, when properly generated, only describes **probability within the model and data used**. If the backlog shifts or data is unrepresentative, real-world reliability will differ. Forecasts require continuous updating and calibration checks.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài tập A: Phân loại bốn khái niệm
+### Exercise A: Categorize the Four Concepts
 
-Với từng tình huống, hãy chỉ ra **công sức, độ phức tạp, thời gian theo lịch và bất định** khác nhau thế nào:
+For each situation, explain how **effort, complexity, calendar time, and uncertainty** differ:
 
-1. Một người chuyển 2.000 bản ghi học viên theo quy tắc đã rõ, với công cụ kiểm tra kết quả.
-2. Nhóm sửa lỗi rất hiếm khi hai người cùng ghi danh chỗ cuối.
-3. Lập trình viên hoàn thành mã tích hợp trong một ngày nhưng phải chờ đối tác cấp chứng chỉ số thêm hai tuần.
-4. Tính năng mới dùng thư viện chưa ai trong nhóm thử, đặc tả API bên ngoài đang thay đổi.
+1. One person migrates 2,000 learner records following clear rules with a validation tool.
+2. The team fixes a very rare race condition when two users enroll for the last spot simultaneously.
+3. A developer finishes integration code in one day but waits two more weeks for a partner's digital certificate.
+4. A new feature uses a library no one on the team has tried, and the external API spec is still changing.
 
-**Gợi ý:** (1) có thể nhiều công sức nhưng ít phức tạp nếu quy tắc đơn giản; (2) có thể phức tạp cao và khó ước lượng; (3) công sức và lịch giao chênh lớn do thời gian chờ; (4) bất định cao, nên có thử nghiệm giảm rủi ro.
+**Hint:** (1) may be high effort yet low complexity if rules are simple; (2) may be high complexity and hard to estimate; (3) large gap between effort and calendar time due to waiting; (4) high uncertainty, warranting a risk-reducing experiment.
 
-### Bài tập B: Tính công sức nhưng không đánh đồng lịch
+### Exercise B: Calculate Effort Without Equating It to Calendar Time
 
-Một lát chức năng ghi danh khóa học được phân rã:
+A course-enrollment feature slice is broken down:
 
-| Công việc | Công sức giả định | Phụ thuộc |
+| Task | Assumed effort | Dependency |
 | --- | ---: | --- |
-| Làm rõ quy tắc | 6 giờ | Không |
-| API ghi danh | 18 giờ | Sau làm rõ |
-| Giao diện | 12 giờ | Sau làm rõ |
-| Kiểm thử tích hợp | 14 giờ | Sau API và giao diện |
-| Kiểm thử khám phá/đánh giá cuối | 10 giờ | Sau tích hợp |
+| Clarify rules | 6 hours | None |
+| Enrollment API | 18 hours | After clarification |
+| User interface | 12 hours | After clarification |
+| Integration testing | 14 hours | After API and UI |
+| Exploratory testing / final review | 10 hours | After integration |
 
-Hãy trả lời:
+Answer:
 
-1. Tổng công sức bao nhiêu **giờ công**?
-2. Nếu quy ước 8 giờ một ngày công, tổng cộng bao nhiêu **ngày công**?
-3. Vì sao không thể khẳng định ngày giao chỉ từ hai con số trên?
-4. Công việc nào có thể song song và công việc nào nằm sau những phụ thuộc?
-5. Nêu ba dữ liệu bổ sung cần có để dự báo ngày theo lịch.
+1. What is total effort in **person-hours**?
+2. Assuming 8 hours per person-day, what is the total in **person-days**?
+3. Why can we not assert a delivery date from those two numbers alone?
+4. Which tasks can run in parallel and which sit behind dependencies?
+5. List three additional pieces of data needed to forecast a calendar date.
 
-**Đáp án định hướng:** tổng **60 giờ công**, tương đương **7,5 ngày công** theo quy ước 8 giờ/ngày. API và giao diện có thể làm song song sau bước làm rõ; kiểm thử tích hợp phải chờ cả hai. Cần lịch năng lực, trạng thái công việc đang dở, phụ thuộc môi trường/kiểm thử và dữ liệu dòng công việc để dự báo thời gian giao.
+**Reference guide:** total **60 person-hours**, equal to **7.5 person-days** at 8 hours/day. API and UI can run in parallel after clarification; integration testing must wait for both. You need capacity schedules, work in progress, environment/QA dependencies, and workflow data to forecast delivery time.
 
-### Bài tập C: Phân biệt dự báo điểm và khoảng có cơ sở
+### Exercise C: Distinguish Point Forecasts from Grounded Ranges
 
-Một nhóm đã hoàn thành **40 hạng mục trong 10 tuần**; tuần cao nhất có 6, tuần thấp nhất có 2. Họ còn 20 hạng mục.
+A team completed **40 items in 10 weeks**; the highest week had 6, the lowest had 2. They have 20 items remaining.
 
-1. Trung bình throughput là bao nhiêu hạng mục/tuần?
-2. Nếu dùng trung bình làm phép chia đơn giản, mốc sơ bộ là bao nhiêu tuần?
-3. Vì sao không thể tự gọi mốc đó là “P85”?
-4. Những thay đổi nào về backlog hoặc năng lực có thể làm dự báo sai?
-5. Nếu cần mốc giao có mức tin cậy xác định, bạn sẽ đề xuất phương pháp và dữ liệu nào?
+1. What is average throughput in items/week?
+2. Using simple division by the average, what is the preliminary mark in weeks?
+3. Why can that mark not automatically be called "P85"?
+4. What changes in backlog or capacity could invalidate the forecast?
+5. If a delivery date with a defined confidence level is required, what method and data would you propose?
 
-**Đáp án định hướng:** trung bình **4 hạng mục/tuần**, mốc phép chia **5 tuần**. Để có P85 cần một phân bố dự báo và giả định phù hợp, có thể từ mô phỏng dựa trên lịch sử và kiểm tra hiệu chỉnh; không suy ra P85 từ phép chia trung bình.
+**Reference guide:** average **4 items/week**, simple division **5 weeks**. Deriving P85 requires a forecast distribution and appropriate assumptions, such as from a historical simulation and calibration check; do not infer P85 from dividing by the average.
 
-### Bài tập D: Nêu bất định và cách giảm
+### Exercise D: State Uncertainties and Reduction Steps
 
-Một tính năng “Tiếp tục học trên hai thiết bị” có các thông tin:
+A "Resume learning across two devices" feature has these facts:
 
-- Hai thiết bị có thể cập nhật cùng một tiến độ.
-- Nhóm chưa biết hệ thống xử lý xung đột dữ liệu hiện tại ra sao.
-- Đội vận hành chỉ có một môi trường kiểm thử tích hợp chia sẻ.
-- Người học cần giữ tiến độ chính xác để không bị mất kết quả.
+- Two devices can update the same progress record.
+- The team does not yet know how the current system resolves data conflicts.
+- Operations only maintains one shared integration test environment.
+- Learners need accurate progress retention without losing completions.
 
-Hãy liệt kê các **nguồn bất định**, rủi ro kỹ thuật/nghiệp vụ, một **spike giới hạn** để học sớm và điều kiện cập nhật ước lượng sau spike. Trình bày một câu dự báo có điều kiện mà không tự gán xác suất khi chưa có dữ liệu.
+List the **sources of uncertainty**, technical/business risks, a **bounded spike** to learn early, and conditions for updating the estimate after the spike. Write a conditional forecast statement without inventing probabilities where data is lacking.
 
-### Bảng tự kiểm tra sau bài tập
+### Post-Exercise Self-Check Table
 
-| Câu hỏi | Dấu hiệu hiểu đúng |
+| Question | Sign of accurate understanding |
 | --- | --- |
-| Có tách effort và elapsed time không? | Không suy ra ngày giao bằng phép chia giờ công đơn giản. |
-| Có mô tả complexity bằng điều khó cụ thể không? | Nêu tương tác, quy tắc, đồng thời, dữ liệu và phụ thuộc. |
-| Có nhận diện uncertainty không? | Ghi giả định, điều chưa biết và cách giảm hoặc quản lý. |
-| Có nguồn cho forecast không? | Nêu lịch năng lực, dữ liệu luồng hoặc cơ sở mô phỏng thích hợp. |
-| Có phân biệt ước lượng với cam kết không? | Nêu điều kiện, rủi ro và mốc cần xem lại. |
-| Có giữ mục tiêu Agile không? | Dùng phản hồi và chất lượng thực tế để điều chỉnh dự báo và phạm vi. |
+| Did I separate effort and elapsed time? | Did not infer delivery date by simple division of person-hours. |
+| Did I describe complexity via specific difficulties? | Named interactions, rules, concurrency, data, and dependencies. |
+| Did I identify uncertainty? | Recorded assumptions, unknowns, and ways to reduce or manage them. |
+| Did I ground the forecast? | Cited capacity schedules, flow data, or appropriate simulation bases. |
+| Did I distinguish estimation from commitment? | Stated conditions, risks, and reassessment triggers. |
+| Did I preserve Agile intent? | Used real feedback and quality to adjust forecasts and scope. |
 
-## 14. Ghi nhớ cốt lõi
+## 14. Core Takeaways
 
-- **Công sức** là lượng lao động chủ động; **độ phức tạp** là mức khó; **thời gian theo lịch** là thời gian trôi qua giữa hai mốc; **bất định** là mức chưa biết và biến thiên của kết quả.
-- **Không có công thức chuyển đổi phổ quát** giữa story points, giờ công và ngày giao. Mọi quy đổi đều cần phạm vi, dữ liệu và giả định rõ ràng.
-- Công việc có thể làm song song nhưng cũng phải chịu **phụ thuộc, thời gian chờ, lịch năng lực và giới hạn WIP**. Giảm chờ đợi đôi khi cải thiện thời gian giao hơn tăng tốc thao tác cá nhân.
-- **Ước lượng** giúp thảo luận kích thước, công sức và rủi ro; **dự báo** dùng hiểu biết hiện có và dữ liệu vận hành để mô tả thời điểm hoặc khối lượng có khả năng giao.
-- **Bất định cần được quản lý bằng học hỏi sớm**: chia nhỏ lát giá trị, làm rõ yêu cầu, spike, kiểm thử, phát hành tăng dần và nhận phản hồi.
-- Khi cần xác suất, hãy dùng **phân bố và mô hình có căn cứ**, kiểm tra các giả định và cập nhật theo dữ liệu. Đừng gắn nhãn P50/P85 cho một số ngày dự phòng tùy ý.
+- **Effort** is active labor; **complexity** is difficulty; **calendar time** is time elapsed between two milestones; **uncertainty** is what is unknown and outcome variability.
+- **There is no universal conversion formula** among story points, person-hours, and delivery dates. Any conversion requires explicit scope, data, and assumptions.
+- Work can run in parallel yet remains constrained by **dependencies, waiting time, capacity calendars, and WIP limits**. Reducing waits often improves delivery times more than speeding up individual typing.
+- **Estimation** supports discussing size, effort, and risk; **forecasting** uses current understanding and operational data to describe likely timing or delivery volume.
+- **Manage uncertainty through early learning:** split valuable slices, clarify requirements, run spikes, test, release incrementally, and gather feedback.
+- When probabilities are needed, use **grounded distributions and models**, check assumptions, and update with data. Never attach P50/P85 labels to arbitrary buffer days.
 
-Trong một nhóm Agile, câu trả lời tốt cho “bao giờ xong?” không chỉ là một con số. Đó là **đại lượng đang nói đến, điều kiện để đạt kết quả, bằng chứng cho dự báo và điều gì sẽ khiến nhóm cập nhật dự báo**.
+On an Agile team, a good answer to "when will it be done?" is never just a number. It states **what quantity is being discussed, conditions for achieving the outcome, evidence backing the forecast, and what will trigger a forecast update**.
 
-## Nguồn tham khảo
+## References
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — các giá trị Agile về phần mềm hoạt động được, phản hồi và thích nghi.
-- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — giao sản phẩm thường xuyên, tốc độ bền vững và liên tục cải tiến.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — empiricism, Product Backlog, Sprint Planning và Sprint Goal; không quy định phải sử dụng story points.
-- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/) — Work in Progress, throughput, work item age và cycle time.
-- John D. C. Little, “A Proof for the Queuing Formula: L = λW”, *Operations Research* (1961) — cơ sở lý thuyết về mối quan hệ giữa lượng việc trong hệ thống, thông lượng và thời gian trung bình trong hệ thống.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — Agile values regarding working software, feedback, and adaptation.
+- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — frequent delivery, sustainable pace, and continuous improvement.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — empiricism, Product Backlog, Sprint Planning, and Sprint Goal; does not require story points.
+- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/) — Work in Progress, throughput, work item age, and cycle time.
+- John D. C. Little, "A Proof for the Queuing Formula: L = λW", *Operations Research* (1961) — theoretical foundation for the relationship among items in a system, throughput, and average system time.

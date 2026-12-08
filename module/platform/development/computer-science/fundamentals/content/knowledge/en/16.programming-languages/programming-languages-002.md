@@ -1,92 +1,92 @@
-# Từ vựng, phân tích cú pháp và cây cú pháp ở mức khái niệm
+# Lexical Analysis, Parsing, and Syntax Trees at a Conceptual Level
 
-> **Chương:** Ngôn ngữ lập trình  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối các khái niệm với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+> **Chapter:** Programming Languages  
+> **Course:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting concepts to how programs operate across operating systems, networks, databases, and real-world problems.
 
-Khi nhìn vào đoạn mã `2 + 3 * 4`, con người thường đọc ngay thành “hai cộng ba nhân bốn”. Nhưng đối với một chương trình dịch hoặc thông dịch, đầu vào ban đầu chỉ là **một chuỗi ký tự**: `'2'`, dấu cách, `'+'`, `'3'`, `'*'`, `'4'`. Muốn xác định đây là biểu thức có nghĩa, hệ thống phải trả lời lần lượt:
+When humans see the code `2 + 3 * 4`, we immediately read it as "two plus three times four". Yet to a compiler or interpreter, the initial input is just **a sequence of characters**: `'2'`, space, `'+'`, `'3'`, `'*'`, `'4'`. To decide whether this is a meaningful expression, the system must answer in turn:
 
-1. **Những nhóm ký tự nào hợp thành đơn vị từ vựng?** Ví dụ `12` là **một** số nguyên, không phải hai số `1` và `2`.
-2. **Những đơn vị nào có thể xuất hiện cạnh nhau theo quy tắc ngôn ngữ?** Ví dụ dấu `+` cần có biểu thức phù hợp ở hai phía nếu nó là phép cộng nhị phân.
-3. **Các thành phần được nhóm vào nhau thế nào?** Phép nhân thường được nhóm trước phép cộng, nên `2 + 3 * 4` có dạng `2 + (3 * 4)`, không phải `(2 + 3) * 4`.
-4. **Cấu trúc hợp lệ này có nghĩa gì?** Nếu `x` chưa được định nghĩa, `x + 1` có thể **đúng cú pháp nhưng sai về ngữ nghĩa** trong một ngôn ngữ yêu cầu tên phải được khai báo.
+1. **Which groups of characters form lexical units?** For example, `12` is **one** integer, not two numbers `1` and `2`.
+2. **Which units may appear next to each other under the language rules?** For example, `+` needs valid expressions on both sides if it is binary addition.
+3. **How are components grouped together?** Multiplication usually binds tighter than addition, so `2 + 3 * 4` has the form `2 + (3 * 4)`, not `(2 + 3) * 4`.
+4. **What does this valid structure mean?** If `x` is undefined, `x + 1` can be **syntactically valid yet semantically invalid** in a language requiring names to be declared.
 
-Ba tầng quan trọng nhất của bài này là **phân tích từ vựng** (*lexical analysis*) → **phân tích cú pháp** (*parsing*) → **cây cú pháp** (*syntax tree*). Ta sẽ học khái niệm, minh họa bằng một ngôn ngữ nhỏ, và thấy cách các kết quả ấy phục vụ bước kiểm tra ngữ nghĩa hoặc thực thi tiếp theo.
+The three central layers of this lesson are **lexical analysis** → **parsing** → **syntax trees**. We will learn the concepts, illustrate them with a small language, and see how these outputs serve subsequent semantic checking or execution steps.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **ký tự, chuỗi con nguồn (*lexeme*), token và loại token**.
-2. Giải thích quy tắc nhận diện tên biến, số, toán tử, từ khóa, dấu phân cách, khoảng trắng và chú thích.
-3. Hiểu vai trò của quy tắc **khớp dài nhất** (*maximal munch*) và vị trí dòng/cột khi báo lỗi.
-4. Đọc được một **ngữ pháp phi ngữ cảnh** (*context-free grammar*) viết theo BNF hoặc EBNF cơ bản.
-5. Phân biệt **cây phân tích cú pháp đầy đủ** (*parse tree/CST*) và **cây cú pháp trừu tượng** (*AST*).
-6. Tự dựng cây cho biểu thức có **độ ưu tiên, tính kết hợp và dấu ngoặc**.
-7. Theo dõi một **parser đệ quy đi xuống** (*recursive-descent parser*) dựa trên token.
-8. Nhận diện lỗi từ vựng, lỗi cú pháp, lỗi ngữ nghĩa và lỗi khi thực thi ở những giai đoạn khác nhau.
-9. Liên hệ với compiler, interpreter, công cụ phân tích mã, ngôn ngữ truy vấn và thiết kế bộ xử lý đầu vào an toàn.
+1. Distinguish **characters, source substrings (*lexemes*), tokens, and token kinds**.
+2. Explain rules for recognizing identifiers, numbers, operators, keywords, delimiters, whitespace, and comments.
+3. Understand the role of **longest match** (*maximal munch*) and line/column positions in error reporting.
+4. Read a **context-free grammar** written in basic BNF or EBNF.
+5. Distinguish a **complete parse tree / concrete syntax tree (CST)** from an **abstract syntax tree (AST)**.
+6. Manually construct trees for expressions with **operator precedence, associativity, and parentheses**.
+7. Trace a token-driven **recursive-descent parser**.
+8. Identify lexical errors, syntax errors, semantic errors, and runtime errors across different stages.
+9. Connect these concepts to compilers, interpreters, code analysis tools, query languages, and safe input-processor design.
 
-## 1. Toàn cảnh: từ văn bản nguồn đến một chương trình có cấu trúc
+## 1. The Big Picture: From Source Text to a Structured Program
 
-Giả sử ta thiết kế một ngôn ngữ học tập cho phép khai báo biến nguyên bằng `let`, dùng các phép toán `+`, `-`, `*` và dấu ngoặc. Đầu vào:
+Suppose we design a teaching language that supports declaring integer variables with `let`, using `+`, `-`, `*`, and parentheses. Input:
 
 ~~~text
 let x = 4;
 let total = 2 + 3 * (x + 1);
 ~~~
 
-Một luồng xử lý có thể được mô tả:
+A processing pipeline can be illustrated as:
 
 ~~~text
-VĂN BẢN NGUỒN
+SOURCE TEXT
    "let x = 4; let total = 2 + 3 * (x + 1);"
                       |
                       v
-        PHÂN TÍCH TỪ VỰNG (lexer/scanner)
+        LEXICAL ANALYSIS (lexer/scanner)
                       |
                       v
     LET IDENT EQUAL INT SEMI LET IDENT EQUAL
     INT PLUS INT STAR LPAREN IDENT PLUS INT RPAREN SEMI EOF
                       |
                       v
-             PHÂN TÍCH CÚ PHÁP (parser)
+             PARSING (parser)
                       |
                       v
-           CÂY CÚ PHÁP (parse tree / AST)
+           SYNTAX TREE (parse tree / AST)
                       |
                       v
-         KIỂM TRA NGỮ NGHĨA (nếu có)
-         - tên x đã được khai báo?
-         - phép toán có đúng kiểu?
+         SEMANTIC CHECKS (if present)
+         - has name x been declared?
+         - are operations well-typed?
                       |
                       v
-       THỰC THI HOẶC BIÊN DỊCH SANG DẠNG KHÁC
+       EXECUTION OR COMPILATION TO ANOTHER FORM
                       |
                       v
                 x = 4, total = 17
 ~~~
 
-Phân chia thành **các giai đoạn** giúp mỗi bước có một hợp đồng:
+Splitting into **stages** gives each step a clear contract:
 
-| Giai đoạn | Nhận đầu vào | Tạo đầu ra | Câu hỏi chính |
+| Stage | Input | Output | Primary Question |
 |---|---|---|---|
-| Đọc nguồn | Byte hoặc ký tự đã giải mã | Chuỗi ký tự | Nguồn dùng encoding gì? |
-| Lexer | Chuỗi ký tự | Dãy token | Đơn vị từ vựng nào xuất hiện? |
-| Parser | Dãy token | Cấu trúc cây | Dãy token có tuân ngữ pháp không? |
-| Kiểm tra ngữ nghĩa | Cây + môi trường khai báo | Cây đã chú giải hoặc lỗi | Tên, kiểu, quy tắc phạm vi có hợp lệ? |
-| Interpreter/compiler | Cây hoặc biểu diễn trung gian | Kết quả hoặc mã đích | Chương trình được tính hoặc chuyển đổi ra sao? |
+| Source reading | Bytes or decoded characters | Character stream | What encoding does the source use? |
+| Lexer | Character stream | Token sequence | Which lexical units appear? |
+| Parser | Token sequence | Tree structure | Does the token stream conform to the grammar? |
+| Semantic checking | Tree + declaration environment | Annotated tree or errors | Are names, types, and scope rules valid? |
+| Interpreter/compiler | Tree or intermediate representation | Result or target code | How is the program evaluated or transformed? |
 
-Không phải mọi ngôn ngữ hay công cụ đều tổ chức thành đúng năm mô-đun độc lập. Một parser có thể kết hợp phân tích từ vựng; trình biên dịch có thể thực hiện nhiều lượt biến đổi trên AST hoặc biểu diễn trung gian. Bảng là **mô hình khái niệm** để phân biệt trách nhiệm, không phải tiêu chuẩn bắt buộc về kiến trúc.
+Not every language or tool is organized into five strictly separate modules. A parser may integrate lexical analysis; a compiler may run multiple passes over an AST or intermediate representation. This table is a **conceptual model** for separating responsibilities, not a mandatory architectural standard.
 
-## 2. Ký tự, lexeme và token: ba cấp độ khác nhau
+## 2. Characters, Lexemes, and Tokens: Three Distinct Levels
 
-Hãy xem nguồn:
+Consider the source:
 
 ~~~text
 let count = 123 + value;
 ~~~
 
-Các **ký tự** là từng đơn vị trong chuỗi nguồn: `l`, `e`, `t`, dấu cách, `c`, v.v.
+**Characters** are individual units in the source string: `l`, `e`, `t`, space, `c`, etc.
 
-**Lexeme** là đoạn văn bản gốc được nhận diện như một đơn vị, chẳng hạn:
+A **lexeme** is a slice of original text recognized as a single unit, such as:
 
 - `let`
 - `count`
@@ -96,76 +96,76 @@ Các **ký tự** là từng đơn vị trong chuỗi nguồn: `l`, `e`, `t`, d�
 - `value`
 - `;`
 
-**Token** là thông tin trừu tượng mà lexer cung cấp cho parser. Một token thường có **loại** (*kind/type*), **lexeme** hoặc giá trị đã chuyển đổi, và **vị trí** trong nguồn.
+A **token** is the abstract unit that the lexer provides to the parser. A token typically carries a **kind/type**, the **lexeme** or converted value, and its **source position**.
 
-| Lexeme | Loại token ví dụ | Giá trị/ý nghĩa |
+| Lexeme | Example token kind | Value/meaning |
 |---|---|---|
-| `let` | `LET` | Từ khóa khai báo |
-| `count` | `IDENT` | Tên định danh |
-| `=` | `EQUAL` | Dấu gán trong câu lệnh |
-| `123` | `INT` | Giá trị nguyên 123 |
-| `+` | `PLUS` | Toán tử cộng |
-| `value` | `IDENT` | Tên định danh |
-| `;` | `SEMI` | Dấu kết thúc câu lệnh |
+| `let` | `LET` | Declaration keyword |
+| `count` | `IDENT` | Identifier name |
+| `=` | `EQUAL` | Assignment symbol in statement |
+| `123` | `INT` | Integer value 123 |
+| `+` | `PLUS` | Addition operator |
+| `value` | `IDENT` | Identifier name |
+| `;` | `SEMI` | Statement terminator |
 
-**Không nhầm hai thông tin:** token `INT` chỉ **nhóm** “đây là số nguyên”, còn lexeme `"123"` hoặc giá trị số 123 cho biết **đó là số nào**. Hai chuỗi `123` và `456` cùng loại `INT` nhưng mang giá trị khác nhau.
+**Do not confuse the two pieces of information:** token kind `INT` only indicates the **category** "this is an integer", while the lexeme `"123"` or numeric value 123 tells **which number it is**. Both `123` and `456` share kind `INT`, yet carry different values.
 
-### 2.1. Tại sao lexer không trả trực tiếp “mã đã có nghĩa”?
+### 2.1. Why Doesn't the Lexer Return "Meaningful Code" Directly?
 
-Lexical analysis thường chưa biết `count` có được khai báo không, `value` thuộc kiểu gì hoặc phép cộng có hợp lệ về kiểu không. Lexer chỉ xác định các **đơn vị ký hiệu** theo quy tắc từ vựng.
+Lexical analysis usually does not know whether `count` is declared, what type `value` has, or whether an addition is type-valid. The lexer only identifies **symbolic units** according to lexical rules.
 
-Ví dụ `let total = unknown + 1;` có thể được tách thành token hoàn toàn hợp lệ. Chỉ ở giai đoạn **ngữ nghĩa hoặc thực thi**, ta mới nhận ra `unknown` chưa được định nghĩa theo quy tắc ngôn ngữ đã chọn.
+For instance, `let total = unknown + 1;` can be split into completely valid tokens. Only at the **semantic or execution** stage do we discover that `unknown` is undefined under the chosen language rules.
 
-### 2.2. Vị trí nguồn và khoảng ký tự
+### 2.2. Source Positions and Character Spans
 
-Thông tin **dòng, cột, độ lệch ký tự** (*offset*) giúp chỉ ra lỗi:
+Information about **line, column, and character offset** helps pinpoint errors:
 
 ~~~text
 let result = 2 + * 3;
                  ^
-Parser: cần một biểu thức sau dấu '+', nhưng gặp '*'
+Parser: expected an expression after '+', but encountered '*'
 ~~~
 
-Một lexer hữu dụng trong công cụ thật thường lưu cả **vị trí bắt đầu** và **vị trí kết thúc** của token, có thể dưới dạng **khoảng nửa mở** `[start, end)`. Ví dụ token dài 3 ký tự bắt đầu ở offset 5 sẽ có khoảng `[5,8)`.
+A practical lexer in real tooling often stores both the **start position** and **end position** of a token, commonly as a **half-open interval** `[start, end)`. For example, a 3-character token starting at offset 5 has span `[5,8)`.
 
-Ở mức nâng cao, cần phân biệt offset theo **byte UTF-8**, **code point Unicode**, **UTF-16 code unit** và **cột hiển thị** (tab, emoji, ký tự kết hợp). Chúng không luôn bằng nhau. Bài này chọn quy ước đơn giản: dòng/cột đếm theo các ký tự Python trong một văn bản đã giải mã; dấu xuống dòng `\\n` bắt đầu dòng mới.
+At an advanced level, one must distinguish offsets by **UTF-8 bytes**, **Unicode code points**, **UTF-16 code units**, and **visual display columns** (tabs, emoji, combining characters). They are not always equal. This lesson uses a simple convention: line/column counted by Python characters in decoded text, where newline `\n` starts a new line.
 
-## 3. Quy tắc từ vựng: tên, số, từ khóa, toán tử
+## 3. Lexical Rules: Names, Numbers, Keywords, Operators
 
-Mỗi ngôn ngữ định nghĩa một **tập token** và quy tắc để nhận diện. Đối với ngôn ngữ học tập của bài này, ta chọn:
+Every language defines a **token set** and rules to recognize them. For this lesson's teaching language, we choose:
 
-| Loại | Mẫu lexeme | Ví dụ |
+| Kind | Lexeme pattern | Examples |
 |---|---|---|
-| `LET` | Đúng chuỗi `let` | `let` |
-| `IDENT` | Chữ ASCII hoặc `_` mở đầu, sau đó chữ/số/`_` | `x`, `count2`, `_temp` |
-| `INT` | Một hoặc nhiều chữ số ASCII `0`–`9` | `0`, `42`, `007` |
+| `LET` | Exact string `let` | `let` |
+| `IDENT` | ASCII letter or `_` first, then letters/digits/`_` | `x`, `count2`, `_temp` |
+| `INT` | One or more ASCII digits `0`–`9` | `0`, `42`, `007` |
 | `EQUAL` | `=` | `=` |
 | `PLUS` | `+` | `+` |
 | `MINUS` | `-` | `-` |
 | `STAR` | `*` | `*` |
 | `LPAREN`, `RPAREN` | `(`, `)` | `(x)` |
 | `SEMI` | `;` | `;` |
-| `EOF` | Token kết thúc do lexer thêm | Không có ký tự nguồn tương ứng |
+| `EOF` | End-of-file token added by the lexer | No corresponding source characters |
 
-**Phạm vi có chủ đích:** tên định danh chỉ dùng ASCII; bài học không triển khai tên biến Unicode, số thực, chuỗi literal, so sánh `==`, chia, lệnh điều kiện hay hàm tự định nghĩa. Đó là lựa chọn để thấy rõ nguyên tắc, **không phải** nhận định rằng các ngôn ngữ lập trình thực chỉ hỗ trợ các token này.
+**Intentional scope:** identifiers use ASCII only; the lesson does not implement Unicode identifiers, floating-point numbers, string literals, `==` comparison, division, conditionals, or user-defined functions. This is a choice to keep the principles clear, **not** a claim that real programming languages only support these tokens.
 
-### 3.1. Token đơn và token nhiều ký tự
+### 3.1. Single-Character and Multi-Character Tokens
 
-Nhận diện một ký tự `+` khá đơn giản. Với toán tử nhiều ký tự như `>=`, `==`, `+=` ở các ngôn ngữ khác, lexer cần quyết định **bao nhiêu ký tự thuộc cùng một token**.
+Recognizing a single `+` character is straightforward. For multi-character operators such as `>=`, `==`, and `+=` in other languages, the lexer must decide **how many characters belong to one token**.
 
-Ví dụ trong một ngôn ngữ có `>` và `>=`, nguồn `a >= b` phải được tách thành:
+For example, in a language with both `>` and `>=`, the source `a >= b` must be tokenized as:
 
 ~~~text
 IDENT("a") GE(">=") IDENT("b")
 ~~~
 
-chứ không phải `GT(">")` rồi `EQUAL("=")`, nếu quy tắc ngôn ngữ chọn toán tử `>=` có nghĩa riêng.
+rather than `GT(">")` followed by `EQUAL("=")`, if the language defines `>=` as its own operator.
 
-### 3.2. Quy tắc khớp dài nhất (*maximal munch*)
+### 3.2. Longest-Match Rule (*Maximal Munch*)
 
-Quy tắc phổ biến là khi có nhiều token hợp lệ bắt đầu ở cùng vị trí, lấy **lexeme dài nhất** theo tập quy tắc của ngôn ngữ, sau đó dùng thứ tự ưu tiên quy tắc nếu vẫn còn hòa.
+A common rule is that when multiple valid tokens begin at the same position, pick the **longest lexeme** allowed by the language rules, then break ties using rule priority.
 
-Ví dụ với từ khóa `let` và định danh:
+For example, with keyword `let` and identifiers:
 
 ~~~text
 let      → LET("let")
@@ -173,123 +173,123 @@ letter   → IDENT("letter")
 let2     → IDENT("let2")
 ~~~
 
-Không nên chia `letter` thành `LET("let")` và `IDENT("ter")`: từ vựng định danh cho phép nhận cả chuỗi `letter` dài hơn. Sau khi nhận trọn định danh, lexer mới xét **toàn bộ lexeme** có bằng một từ khóa dành riêng hay không.
+We should not split `letter` into `LET("let")` and `IDENT("ter")`: the identifier rule accepts the longer sequence `letter`. Only after scanning the complete identifier does the lexer check whether the **entire lexeme** equals a reserved keyword.
 
-**Lưu ý:** maximal munch là một quy tắc thiết kế phổ biến, không phải định luật chung cho mọi ngôn ngữ. Có ngôn ngữ dùng ngữ cảnh hoặc quy tắc chuyên biệt để phân tách ký hiệu.
+**Note:** maximal munch is a common design convention, not a universal law for every language. Some languages use context or specialized rules to split symbols.
 
-### 3.3. Từ khóa so với định danh
+### 3.3. Keywords vs. Identifiers
 
-`let` là **từ khóa dành riêng** (*reserved keyword*) trong ngôn ngữ này: không được dùng làm tên biến. `Let` hoặc `LET` là định danh vì ta chọn quy tắc **phân biệt chữ hoa–thường**.
+`let` is a **reserved keyword** in this language: it cannot be used as a variable name. `Let` or `LET` is an identifier because we chose **case-sensitive** rules.
 
-Một ngôn ngữ khác có thể dùng **từ khóa theo ngữ cảnh** (*contextual keyword*): cùng lexeme được hiểu là từ khóa ở vị trí này nhưng là định danh ở vị trí khác. Khi đó lexer và parser phải phối hợp thêm.
+Another language may use **contextual keywords**: the same lexeme acts as a keyword in one syntactic position and as an identifier in another. In that case, the lexer and parser must coordinate further.
 
-### 3.4. Dấu trừ và số âm
+### 3.4. Minus Sign and Negative Numbers
 
-Nguồn `-12` trong ngôn ngữ minh họa được nhận là:
+In our illustrative language, `-12` is tokenized as:
 
 ~~~text
 MINUS("-") INT("12")
 ~~~
 
-Không phải một token `INT("-12")`. Bước **parser** sẽ ghép thành biểu thức **phủ định một ngôi**. Thiết kế này làm rõ `1-2` là phép trừ nhị phân, còn `-2` là dấu trừ một ngôi.
+Not as a single `INT("-12")` token. The **parser** later groups it into a **unary negation** expression. This design clarifies why `1-2` is binary subtraction while `-2` is unary minus.
 
-Một lexer khác có thể nhận số âm theo quy tắc riêng. Khi thiết kế ngôn ngữ, lựa chọn này ảnh hưởng tới cách phân tích `1-2`, `x*-3` và cách xử lý khoảng trắng; không được tùy tiện đổi quy tắc giữa lexer và parser.
+Another lexer might recognize negative literals directly under different rules. When designing a language, this choice affects how `1-2`, `x*-3`, and whitespace are parsed; you cannot arbitrarily change the rules between lexer and parser.
 
-## 4. Khoảng trắng, chú thích và lỗi từ vựng
+## 4. Whitespace, Comments, and Lexical Errors
 
-Trong ngôn ngữ ví dụ:
+In our example language:
 
-- Dấu cách, tab và xuống dòng **phân cách token nhưng không tự tạo token có ý nghĩa cú pháp**.
-- Chú thích bắt đầu bằng `#` và kéo dài đến trước dấu xuống dòng.
-- Lexer bỏ qua khoảng trắng và chú thích khi tạo dãy token cho parser.
+- Spaces, tabs, and newlines **separate tokens without producing syntactically significant tokens**.
+- Comments start with `#` and run until before the newline character.
+- The lexer skips whitespace and comments when producing the token stream for the parser.
 
-Hai nguồn:
+Two inputs:
 
 ~~~text
 let x = 3 + 4;
 ~~~
 
-và:
+and:
 
 ~~~text
-# Một phép tính đơn giản
+# A simple calculation
 let    x = 3
-  + 4;      # tiếp tục cùng biểu thức
+  + 4;      # continues the same expression
 ~~~
 
-tạo cùng chuỗi token có ý nghĩa trong **ngôn ngữ của bài**, vì xuống dòng không kết thúc câu lệnh; dấu `;` mới đóng câu lệnh.
+produce the same meaningful token stream in **this lesson's language**, because newlines do not terminate statements; `;` ends a statement.
 
-### 4.1. Khi nào khoảng trắng quan trọng?
+### 4.1. When Does Whitespace Matter?
 
-Không phải ngôn ngữ nào cũng bỏ qua mọi xuống dòng/indentation. Trong Python, **thụt lề** tham gia xác định khối lệnh; trong một số ngôn ngữ, xuống dòng có thể kết thúc câu lệnh. Do đó lexer có thể phải sinh token như `NEWLINE`, `INDENT`, `DEDENT`, hoặc parser tham gia xử lý khoảng trắng.
+Not every language ignores all newlines or indentation. In Python, **indentation** participates in defining blocks; in some languages, newlines can terminate statements. Consequently, a lexer may emit tokens such as `NEWLINE`, `INDENT`, `DEDENT`, or the parser may handle whitespace.
 
-Ngoài ra, nếu xóa khoảng trắng **giữa hai định danh** mà không giữ ranh giới từ vựng, `a b` sẽ trở thành `ab`: bản thân việc phân cách ký hiệu đã thay đổi. “Bỏ qua khoảng trắng” có nghĩa bỏ qua **sau khi đã dùng nó để nhận diện ranh giới**, không phải nối mọi đoạn chữ lại.
+Moreover, removing whitespace **between two identifiers** without preserving lexical boundaries turns `a b` into `ab`: token separation itself changes. "Ignoring whitespace" means ignoring it **after using it to find boundaries**, not gluing all text together.
 
-### 4.2. Lỗi từ vựng
+### 4.2. Lexical Errors
 
-Nếu lexer chưa được thiết kế để nhận ký tự `@`, nguồn:
+If the lexer is not designed to recognize `@`, the source:
 
 ~~~text
 let x = 3 @ 4;
 ~~~
 
-gây **lỗi từ vựng** tại `@`: không có quy tắc token nào khớp. Ngược lại, `let x = 3 + * 4;` chỉ dùng token đã biết, nên lexer có thể thành công; **parser** mới phát hiện chuỗi không đúng cấu trúc.
+causes a **lexical error** at `@`: no token rule matches. By contrast, `let x = 3 + * 4;` uses only known tokens, so lexing succeeds; the **parser** then detects the invalid structural sequence.
 
-### 4.3. Một lexer còn cần quyết định gì?
+### 4.3. What Else Must a Lexer Decide?
 
-Một thiết kế thực tế thường phải làm rõ:
+A real-world design usually clarifies:
 
-1. **Mã hóa ký tự:** UTF-8, Unicode normalization, ký tự không hợp lệ.
-2. **Literal:** số ở cơ số nào, số thực có dấu mũ, chuỗi có escape.
-3. **Chú thích:** một dòng hay nhiều dòng, có lồng nhau không.
-4. **Dấu phân cách:** khoảng trắng có ý nghĩa không.
-5. **Báo lỗi:** dừng ngay hoặc thử phục hồi.
-6. **Giới hạn tài nguyên:** độ dài token, kích thước tệp nguồn.
+1. **Character encoding:** UTF-8, Unicode normalization, invalid characters.
+2. **Literals:** numeric bases, scientific notation floats, string escapes.
+3. **Comments:** single-line or multi-line, whether nested.
+4. **Delimiters:** whether whitespace is significant.
+5. **Error reporting:** stop immediately or attempt recovery.
+6. **Resource limits:** token length, source file size.
 
-Không nên dùng một biểu thức chính quy vội vàng rồi cho rằng đã mô tả chính xác mọi cú pháp của một ngôn ngữ công nghiệp.
+Avoid writing a hasty regular expression and assuming it accurately describes the full lexical syntax of an industrial language.
 
-## 5. Từ dãy token đến ngữ pháp
+## 5. From Token Sequence to Grammar
 
-Lexer cho biết **các ký hiệu là gì**, parser cho biết **các ký hiệu có tạo thành cấu trúc hợp lệ không**. Quy tắc cấu trúc được mô tả bằng một **ngữ pháp** (*grammar*).
+The lexer tells **what the symbols are**; the parser tells **whether those symbols form a valid structure**. Structural rules are described by a **grammar**.
 
-Trong **ngữ pháp phi ngữ cảnh** (*context-free grammar, CFG*), một luật có dạng:
+In a **context-free grammar (CFG)**, a production rule has the form:
 
 \[
 A\longrightarrow\alpha,
 \]
 
-với \(A\) là **ký hiệu không kết thúc** (*nonterminal*), còn \(\alpha\) là một dãy các ký hiệu kết thúc hoặc không kết thúc, có thể rỗng nếu ngữ pháp cho phép.
+where \(A\) is a **nonterminal**, and \(\alpha\) is a sequence of terminals or nonterminals, possibly empty if the grammar allows it.
 
-Ví dụ:
+Example:
 
 ~~~text
 Expression → Number
 Expression → "(" Expression ")"
 ~~~
 
-`Expression` là nonterminal; `Number`, `"("`, `")"` là các ký hiệu mà parser nhận được từ lexer. Ngữ pháp này tạo được `7`, `(7)`, `((7))`, nhưng chưa tạo được phép cộng.
+`Expression` is a nonterminal; `Number`, `"("`, `")"` are symbols the parser receives from the lexer. This grammar generates `7`, `(7)`, `((7))`, though not addition yet.
 
-### 5.1. BNF và EBNF
+### 5.1. BNF and EBNF
 
-**BNF** mô tả luật sinh bằng ký hiệu như `::=` và `|`; **EBNF** thường bổ sung ký hiệu rút gọn như:
+**BNF** writes production rules using symbols like `::=` and `|`; **EBNF** typically adds shorthand notations such as:
 
-- `{ X }`: lặp lại X **0 hoặc nhiều lần**.
-- `[ X ]`: X **không bắt buộc**, xuất hiện 0 hoặc 1 lần.
-- `( A | B )`: chọn một trong các khả năng.
+- `{ X }`: repeat X **0 or more times**.
+- `[ X ]`: X is **optional**, appearing 0 or 1 time.
+- `( A | B )`: choose one of the alternatives.
 
-Ví dụ:
+For example:
 
 ~~~ebnf
 expression = term, { ("+" | "-"), term } ;
 ~~~
 
-có nghĩa **một term** theo sau bởi **0 hoặc nhiều** cặp “phép cộng/trừ + một term”. Dấu `;` ngoài cùng ở đây là **ký pháp kết thúc quy tắc EBNF** trong cách viết này, không phải token dấu chấm phẩy của ngôn ngữ học tập.
+means **one term** followed by **0 or more** pairs of "plus/minus + one term". The trailing `;` here is the **EBNF rule-termination punctuation** in this notation, not the semicolon token of our teaching language.
 
-**Cảnh báo:** không có một biến thể ký hiệu EBNF duy nhất được dùng trong mọi sách/công cụ. Trong bài, dấu `"` bao quanh token **nguyên văn**, ngoặc nhọn là **phép lặp của EBNF**, không phải dấu ngoặc xuất hiện trong mã nguồn.
+**Warning:** there is no single EBNF variant used across all textbooks and tools. In this lesson, quotes `"` wrap **literal** tokens, and curly braces denote **EBNF repetition**, not braces appearing in source code.
 
-## 6. Ngữ pháp hoàn chỉnh cho ngôn ngữ mini
+## 6. Complete Grammar for the Mini Language
 
-Ta định nghĩa một ngôn ngữ nhỏ chỉ gồm khai báo biến với `let`, số nguyên, phép cộng/trừ/nhân, phủ định một ngôi và dấu ngoặc.
+We define a small language consisting only of `let` variable declarations, integers, addition/subtraction/multiplication, unary negation, and parentheses.
 
 ~~~ebnf
 program      = { statement }, EOF ;
@@ -300,52 +300,52 @@ unary        = "-", unary | primary ;
 primary      = INT | IDENT | "(", expression, ")" ;
 ~~~
 
-Trong quy ước trên:
+Under these conventions:
 
-- `"let"`, `"="`, `";"`, `"+"`, `"-"`, `"*"`, `"("`, `")"` là **terminal**, về mặt triển khai tương ứng với các token `LET`, `EQUAL`, `SEMI`, v.v.
-- `INT`, `IDENT` là những **loại token** do lexer cung cấp.
-- `program`, `statement`, `expression`, `term`, `unary`, `primary` là **nonterminal**.
-- `EOF` là dấu kết thúc token stream, do lexer thêm; nó không phải lexeme được nhập.
+- `"let"`, `"="`, `";"`, `"+"`, `"-"`, `"*"`, `"("`, `")"` are **terminals**, corresponding in implementation to tokens `LET`, `EQUAL`, `SEMI`, etc.
+- `INT`, `IDENT` are **token kinds** supplied by the lexer.
+- `program`, `statement`, `expression`, `term`, `unary`, `primary` are **nonterminals**.
+- `EOF` is the end-of-token-stream marker added by the lexer; it is not a typed lexeme.
 
-### 6.1. Đọc ngữ pháp theo thứ tự
+### 6.1. Reading the Grammar Step by Step
 
-Một `program` gồm **không hoặc nhiều** `statement`, rồi phải đến `EOF`. Mỗi `statement` có dạng:
+A `program` consists of **zero or more** `statement`s, followed by `EOF`. Each `statement` has the form:
 
 ~~~text
-let <tên biến> = <biểu thức> ;
+let <variable name> = <expression> ;
 ~~~
 
-Một `expression` gồm các `term` được nối bằng `+` hoặc `-`.
+An `expression` consists of `term`s joined by `+` or `-`.
 
-Một `term` gồm các `unary` được nối bằng `*`.
+A `term` consists of `unary` elements joined by `*`.
 
-Một `unary` là dấu `-` đặt trước `unary` khác, hoặc một `primary`.
+A `unary` is a `-` placed before another `unary`, or a `primary`.
 
-Một `primary` là số nguyên, tên biến, hoặc biểu thức được bao bằng cặp ngoặc.
+A `primary` is an integer, a variable name, or an expression enclosed in parentheses.
 
-### 6.2. Ví dụ hợp lệ và không hợp lệ
+### 6.2. Valid and Invalid Examples
 
-| Mã nguồn | Kết quả cú pháp theo ngữ pháp |
+| Source code | Syntactic result under the grammar |
 |---|---|
-| `let x = 4;` | Hợp lệ |
-| `let y = x + 2 * 3;` | Hợp lệ về cú pháp; cần kiểm tra x về ngữ nghĩa |
-| `let y = -(x + 2);` | Hợp lệ |
-| `let x = - - 3;` | Hợp lệ: phủ định lồng nhau |
-| `let x = (2 + 3) * 4;` | Hợp lệ |
-| `let x = 2 + ;` | Sai: thiếu toán hạng sau `+` |
-| `x = 2;` | Sai: `statement` phải bắt đầu bằng `let` |
-| `let = 3;` | Sai: thiếu `IDENT` |
-| `let x = 2` | Sai: thiếu `;` |
-| `let x = 2 / 3;` | Sai trong ngôn ngữ này: chưa có token `/` |
-| `let x = 3; let y = x * 2;` | Hợp lệ |
+| `let x = 4;` | Valid |
+| `let y = x + 2 * 3;` | Syntactically valid; x must be checked semantically |
+| `let y = -(x + 2);` | Valid |
+| `let x = - - 3;` | Valid: nested negation |
+| `let x = (2 + 3) * 4;` | Valid |
+| `let x = 2 + ;` | Invalid: missing operand after `+` |
+| `x = 2;` | Invalid: `statement` must start with `let` |
+| `let = 3;` | Invalid: missing `IDENT` |
+| `let x = 2` | Invalid: missing `;` |
+| `let x = 2 / 3;` | Invalid in this language: no `/` token exists |
+| `let x = 3; let y = x * 2;` | Valid |
 
-Ở bảng này, **“hợp lệ về cú pháp” không bảo đảm chạy thành công**. Ví dụ `let y = unknown + 1;` có dạng câu lệnh hợp lệ, nhưng môi trường ngữ nghĩa có thể từ chối tên `unknown`.
+In this table, **"syntactically valid" does not guarantee successful execution**. For instance, `let y = unknown + 1;` has a valid statement shape, yet the semantic environment may reject `unknown`.
 
-## 7. Cây phân tích cú pháp đầy đủ (*parse tree*)
+## 7. Complete Parse Tree (*Parse Tree*)
 
-Parser dùng các luật ngữ pháp để xác định token stream có thể được **sinh từ ký hiệu bắt đầu** (*start symbol*) hay không. Nếu có, ta có thể biểu diễn quá trình kết hợp bằng một **cây phân tích cú pháp**.
+The parser uses grammar rules to determine whether a token stream can be **derived from the start symbol**. If so, we can represent that derivation as a **parse tree**.
 
-Xét biểu thức `2 + 3 * 4`, giả sử đặt `expression` làm ký hiệu bắt đầu của phân tích biểu thức:
+Consider `2 + 3 * 4`, assuming `expression` is the start symbol for expression parsing:
 
 ~~~text
 expression
@@ -364,28 +364,28 @@ expression
             └── INT("4")
 ~~~
 
-Sơ đồ hiển thị **những nonterminal đã mở rộng** cùng các terminal chính. Trong một cây phân tích đầy đủ đúng theo một dạng EBNF đã triển khai, còn có thể biểu diễn **nút lặp**, các sản phẩm rỗng và thông tin vị trí; cách vẽ phụ thuộc vào công cụ parser và cách biến EBNF thành CFG.
+The diagram shows the **expanded nonterminals** along with the key terminals. In a full parse tree strictly matching an implemented EBNF variant, **repetition nodes**, empty productions, and span metadata may also appear; exact rendering depends on the parser tool and how EBNF is lowered to CFG.
 
-### 7.1. Lá là token, nút trong là cấu trúc
+### 7.1. Leaves Are Tokens, Internal Nodes Are Structure
 
-Một parse tree thường giữ nhiều chi tiết cú pháp:
+A parse tree typically retains fine-grained syntactic detail:
 
-- Nonterminal `expression`, `term`, `primary`.
-- Toán tử và dấu phân cách.
-- Vị trí xuất hiện của terminal.
-- Dấu ngoặc `(`, `)` ở nơi được nhập.
+- Nonterminals `expression`, `term`, `primary`.
+- Operators and delimiters.
+- Terminal occurrences.
+- Parentheses `(`, `)` where written.
 
-Điều này có ích cho **trình soạn thảo, formatter, công cụ refactor và thông báo lỗi** vì chúng có thể cần giữ lại hình thức nguồn.
+This is useful for **editors, formatters, refactoring tools, and error messages** because they often need to preserve source formatting.
 
-### 7.2. Cây là sự biểu diễn của cấu trúc, không phải lệnh thực thi
+### 7.2. A Tree Represents Structure, Not Execution
 
-Ở giai đoạn này, cây mô tả phép cộng có một toán hạng là phép nhân. **Việc xây cây** chưa nhất thiết tính ra kết quả `14`. Một interpreter có thể **duyệt AST** để tính; compiler có thể dịch cây sang dạng khác trước khi sinh mã máy.
+At this stage, the tree represents an addition whose right operand is a multiplication. **Building the tree** does not yet evaluate the result `14`. An interpreter may **traverse the AST** to compute it; a compiler may lower the tree into another representation before generating machine code.
 
-## 8. Cây cú pháp trừu tượng (*AST*) và sự khác biệt với parse tree
+## 8. Abstract Syntax Tree (*AST*) and How It Differs from a Parse Tree
 
-**Abstract syntax tree (AST)** giữ **những thành phần có ý nghĩa cấu trúc** và thường bỏ bớt các nút trung gian chỉ nhằm phục vụ ngữ pháp.
+An **abstract syntax tree (AST)** keeps **structurally meaningful components** and usually omits intermediate nodes that existed purely to express grammar rules.
 
-Với `2 + 3 * 4`, AST có thể là:
+For `2 + 3 * 4`, an AST might be:
 
 ~~~text
         Binary("+")
@@ -395,7 +395,7 @@ Với `2 + 3 * 4`, AST có thể là:
            Number(3)    Number(4)
 ~~~
 
-Một dạng biểu diễn ngắn:
+A compact textual representation:
 
 ~~~text
 Add(
@@ -404,22 +404,22 @@ Add(
 )
 ~~~
 
-### 8.1. Cây cú pháp đầy đủ và AST khác gì?
+### 8.1. How Do a Parse Tree and an AST Differ?
 
-| Khía cạnh | Parse tree / CST | AST |
+| Aspect | Parse tree / CST | AST |
 |---|---|---|
-| Mục đích | Thể hiện cấu trúc theo ngữ pháp bề mặt | Thể hiện cấu trúc ý nghĩa để xử lý tiếp |
-| Nút nonterminal `term`, `primary` | Thường có | Thường loại bỏ nếu không mang ý nghĩa riêng |
-| Dấu ngoặc | Có thể giữ nguyên | Thường được phản ánh qua cách nhóm cây, không cần nút ngoặc |
-| Khoảng trắng/chú thích | CST *lossless* có thể giữ | AST tối giản thường bỏ qua |
-| Chỉnh sửa/formatter | Rất hữu ích khi cần giữ nguồn | Cần thêm thông tin nếu muốn giữ định dạng |
-| Kiểm tra ngữ nghĩa, tối ưu, thực thi | Có thể dùng nhưng thường nhiều chi tiết hơn | Thường thuận tiện hơn |
+| Purpose | Shows structure per surface grammar | Shows semantic structure for downstream passes |
+| Nonterminals `term`, `primary` | Usually present | Usually omitted if they carry no separate meaning |
+| Parentheses | May be kept explicitly | Typically reflected by tree grouping, without paren nodes |
+| Whitespace/comments | A *lossless* CST can keep them | Minimal ASTs usually omit them |
+| Editing/formatting | Very helpful when preserving source | Needs extra metadata to preserve formatting |
+| Semantic checks, optimization, execution | Usable, though often more verbose | Usually more convenient |
 
-Đừng hiểu “AST luôn xóa mọi chú thích”: một công cụ có thể gắn **vị trí nguồn**, **chú thích**, **token dẫn/trailing trivia**, hoặc metadata khác vào AST. Sự khác biệt là **mục tiêu trừu tượng hóa**, không phải một tập trường bắt buộc áp dụng cho mọi triển khai.
+Do not assume "an AST always strips every comment": a tool may attach **source spans**, **comments**, **leading/trailing trivia**, or other metadata to AST nodes. The distinction lies in the **abstraction goal**, not a fixed set of fields enforced on every implementation.
 
-### 8.2. Cùng AST với các hình thức nguồn khác nhau
+### 8.2. Same AST from Different Surface Forms
 
-Ví dụ:
+Example:
 
 ~~~text
 2 + 3 * 4
@@ -427,25 +427,25 @@ Ví dụ:
 2  +  ( 3 * 4 )
 ~~~
 
-Nếu bỏ qua khoảng trắng và dấu ngoặc chỉ dùng để diễn đạt **cùng cách nhóm**, cả ba có thể tạo cùng cấu trúc AST:
+Ignoring whitespace and parentheses that express the **same grouping**, all three can produce the same AST structure:
 
 ~~~text
 Add(2, Multiply(3, 4))
 ~~~
 
-Ngược lại, `(2 + 3) * 4` phải cho AST khác:
+Conversely, `(2 + 3) * 4` must produce a different AST:
 
 ~~~text
 Multiply(Add(2, 3), 4)
 ~~~
 
-**Không được bỏ ngoặc trước khi phân tích tác động của nó.** Lexer/parser dùng dấu ngoặc để quyết định cách nhóm; AST có thể không giữ nút ngoặc riêng **sau khi** cấu trúc nhóm đã được xác lập.
+**Never discard parentheses before analyzing their effect.** The lexer/parser uses parentheses to decide grouping; the AST may omit explicit paren nodes **only after** the grouping structure is established.
 
-## 9. Ngữ pháp mơ hồ, độ ưu tiên và tính kết hợp
+## 9. Ambiguous Grammars, Precedence, and Associativity
 
-Một ngữ pháp **mơ hồ** (*ambiguous*) khi tồn tại ít nhất một chuỗi terminal hợp lệ có **nhiều hơn một cây phân tích** theo chính ngữ pháp ấy.
+A grammar is **ambiguous** when at least one valid terminal string has **more than one parse tree** under that grammar.
 
-Ví dụ một ngữ pháp biểu thức quá đơn giản:
+Example of an overly naive expression grammar:
 
 ~~~bnf
 E ::= E "+" E
@@ -454,10 +454,10 @@ E ::= E "+" E
     | INT
 ~~~
 
-Với `2 + 3 * 4`, có hai cách nhóm:
+For `2 + 3 * 4`, two groupings exist:
 
 ~~~text
-Cách 1:                    Cách 2:
+Way 1:                     Way 2:
 
       +                           *
      / \                         / \
@@ -465,69 +465,69 @@ Cách 1:                    Cách 2:
        / \                     / \
       3   4                   2   3
 
-Giá trị: 2 + (3*4) = 14      Giá trị: (2+3)*4 = 20
+Value: 2 + (3*4) = 14        Value: (2+3)*4 = 20
 ~~~
 
-Nếu ngôn ngữ muốn toán tử `*` có ưu tiên cao hơn `+`, parser phải có cách chọn cấu trúc thứ nhất. **Không thể chỉ dựa vào vị trí xuất hiện của ký tự** để hiểu đúng cấu trúc nếu ngữ pháp chưa mô tả quy tắc nhóm.
+If the language intends `*` to have higher precedence than `+`, the parser must have a way to choose the first structure. **You cannot rely merely on character order** to infer the right structure unless the grammar encodes grouping rules.
 
-### 9.1. Độ ưu tiên (*precedence*)
+### 9.1. Precedence
 
-Trong ngôn ngữ mini:
+In our mini language:
 
-| Mức ưu tiên | Cấu trúc | Ví dụ | Cách nhóm |
+| Precedence level | Construct | Example | Grouping |
 |---|---|---|---|
-| Cao nhất trong nhóm phép toán | Dấu ngoặc | `(2+3)*4` | `(2+3)*4` |
-| Cao | Phủ định một ngôi | `-2*3` | `(-2)*3` |
-| Trung | Nhân | `2+3*4` | `2+(3*4)` |
-| Thấp | Cộng/trừ nhị phân | `8-3+1` | `(8-3)+1` |
+| Highest among operators | Parentheses | `(2+3)*4` | `(2+3)*4` |
+| High | Unary negation | `-2*3` | `(-2)*3` |
+| Medium | Multiplication | `2+3*4` | `2+(3*4)` |
+| Low | Binary addition/subtraction | `8-3+1` | `(8-3)+1` |
 
-Điều này được mã hóa bằng các nonterminal **`expression → term → unary → primary`**:
+This is encoded through the nonterminals **`expression → term → unary → primary`**:
 
-- `expression` kết hợp các **term** bằng cộng/trừ.
-- Mỗi `term` tự hoàn tất các phép nhân trước khi trở thành toán hạng của cộng/trừ.
-- `unary` cho phép dấu trừ một ngôi bó chặt với toán hạng của nó.
-- `primary` buộc cặp ngoặc chứa **một expression hoàn chỉnh**.
+- `expression` combines **terms** with addition/subtraction.
+- Each `term` completes all multiplications before becoming an operand of addition/subtraction.
+- `unary` binds unary minus tightly to its operand.
+- `primary` requires parentheses to wrap a **complete expression**.
 
-**Lưu ý:** các ngôn ngữ thật có thể đặt dấu trừ một ngôi tương quan với lũy thừa hoặc toán tử khác theo quy tắc riêng; bảng này **chỉ là đặc tả của ngôn ngữ học tập**.
+**Note:** real languages may position unary minus relative to exponentiation or other operators using their own rules; this table is **solely the specification of our teaching language**.
 
-### 9.2. Tính kết hợp (*associativity*)
+### 9.2. Associativity
 
-Nếu các phép cộng/trừ có cùng mức ưu tiên, ta còn phải xác định cách nhóm:
+When addition/subtraction operators share the same precedence level, we must also define grouping:
 
 ~~~text
 10 - 3 - 2
 ~~~
 
-**Kết hợp trái** (*left-associative*):
+**Left-associative**:
 
 \[
 (10-3)-2=5.
 \]
 
-**Kết hợp phải** (*right-associative*):
+**Right-associative**:
 
 \[
 10-(3-2)=9.
 \]
 
-Ngôn ngữ mini chọn phép `+`, `-`, `*` **kết hợp trái**, ví dụ:
+The mini language makes `+`, `-`, `*` **left-associative**, for instance:
 
 ~~~text
 20 - 4 - 3  → (20 - 4) - 3
 2 * 3 * 4   → (2 * 3) * 4
 ~~~
 
-Đối với số nguyên không tràn, phép cộng/nhân có tính kết hợp về giá trị toán học, nhưng không phải mọi toán tử đều vậy. Với số thực dấu phẩy động, thậm chí việc nhóm phép cộng có thể ảnh hưởng kết quả do làm tròn, nên **cây nhóm** vẫn có ý nghĩa ngay cả khi phép toán thường được xem là kết hợp trên số thực lý tưởng.
+For non-overflowing integers, addition and multiplication are mathematically associative in value, but not every operator is. For floating-point numbers, even grouping additions can affect the result due to rounding, so the **grouping tree** still matters even when an operation is normally considered associative over ideal reals.
 
-### 9.3. Dấu trừ một ngôi kết hợp theo cách đệ quy
+### 9.3. Recursive Unary Minus
 
-Quy tắc:
+The rule:
 
 ~~~ebnf
 unary = "-", unary | primary ;
 ~~~
 
-cho phép:
+allows:
 
 ~~~text
 -5       → Negate(Number(5))
@@ -535,17 +535,17 @@ cho phép:
 -(2+3)   → Negate(Add(Number(2), Number(3)))
 ~~~
 
-Trong quy ước bài này, `-2*3` được nhóm thành `(-2)*3`; cú pháp phủ định không “nuốt” toán tử nhân ở ngoài cặp `unary`.
+Under this lesson's convention, `-2*3` groups as `(-2)*3`; unary negation does not "swallow" the multiplication operator outside `unary`.
 
-### 9.4. Quy tắc ưu tiên không phải phép tối ưu
+### 9.4. Precedence Rules Are Not an Optimization Pass
 
-Một compiler không được tự ý đổi `2 + 3 * 4` thành `(2 + 3) * 4` để thuận tiện cài đặt. Parser phải xây đúng **ý nghĩa cú pháp đã định nghĩa** trước khi bước tối ưu hóa, nếu có, thực hiện những biến đổi được chứng minh là bảo toàn ngữ nghĩa tương ứng.
+A compiler must not arbitrarily rewrite `2 + 3 * 4` into `(2 + 3) * 4` for implementation convenience. The parser must build the **defined syntactic meaning** before any optimization pass performs transformations proven to preserve the corresponding semantics.
 
-## 10. Xây lexer nhỏ bằng Python: từ ký tự sang token
+## 10. Building a Small Lexer in Python: From Characters to Tokens
 
-Để biến khái niệm thành cụ thể, dưới đây là lexer Python 3 cho **đúng tập từ vựng đã mô tả**. Lexer đi từ trái sang phải, nhận **chuỗi số**, **định danh** hoặc **một trong các dấu đơn**, bỏ khoảng trắng và chú thích, rồi thêm `EOF`.
+To make the concepts concrete, below is a Python 3 lexer for the **exact lexical specification described**. It scans left to right, recognizes **digit sequences**, **identifiers**, or **single-character symbols**, skips whitespace and comments, and appends `EOF`.
 
-Các đoạn mã từ mục 10 đến mục 13 được thiết kế để có thể **ghép theo đúng thứ tự** vào một tệp Python 3.10+ minh họa. Bài học **không chạy mã để báo cáo kết quả**; những biểu thức `assert` nêu các kỳ vọng có thể kiểm tra.
+The snippets from section 10 through section 13 are designed so they can be **concatenated in order** into an illustrative Python 3.10+ file. The lesson **does not claim to have executed the code to report results**; the `assert` statements express checkable expectations.
 
 ~~~python
 from dataclasses import dataclass
@@ -595,7 +595,7 @@ def tokenize(source: str) -> list[Token]:
     while i < len(source):
         ch = source[i]
 
-        # Khoảng trắng: trong ngôn ngữ này chúng không là token.
+        # Whitespace: in this language, it does not form tokens.
         if ch in " \t\r":
             i += 1
             column += 1
@@ -606,7 +606,7 @@ def tokenize(source: str) -> list[Token]:
             column = 1
             continue
 
-        # Chú thích kéo dài tới trước dấu xuống dòng.
+        # Comments extend up to before the newline character.
         if ch == "#":
             while i < len(source) and source[i] != "\n":
                 i += 1
@@ -650,10 +650,10 @@ def tokenize(source: str) -> list[Token]:
     return tokens
 ~~~
 
-### 10.1. Truy vết một ví dụ
+### 10.1. Tracing an Example
 
 ~~~python
-sample = "let letter = -12 + 3; # ghi chú"
+sample = "let letter = -12 + 3; # comment"
 tokens = tokenize(sample)
 
 assert [(t.kind, t.lexeme) for t in tokens] == [
@@ -669,35 +669,35 @@ assert [(t.kind, t.lexeme) for t in tokens] == [
 ]
 ~~~
 
-Điểm đáng quan sát:
+Notable points:
 
-1. `let` được nhận là `LET`.
-2. `letter` được nhận **trọn vẹn** là `IDENT`, không bị chia thành từ khóa.
-3. `-12` được tách thành `MINUS` và `INT`.
-4. Nội dung sau `#` không tạo token.
-5. Token `EOF` đánh dấu **đã hết nguồn**, giúp parser biết khi nào phải dừng.
+1. `let` is recognized as `LET`.
+2. `letter` is recognized **in full** as `IDENT`, not split at the keyword.
+3. `-12` is separated into `MINUS` and `INT`.
+4. Content after `#` produces no tokens.
+5. `EOF` marks the **end of source**, letting the parser know when to stop.
 
-### 10.2. Những giới hạn có chủ đích của lexer
+### 10.2. Intentional Limitations of This Lexer
 
-- Lexer chỉ hỗ trợ chữ ASCII cho định danh, không hỗ trợ Unicode identifier.
-- Chỉ chấp nhận số nguyên thập phân gồm các chữ số ASCII, không có số thực, `0x`, dấu gạch dưới trong literal hay hậu tố kiểu.
-- Nguồn `007` được nhận là `INT("007")`, và bước chuyển sang `int` sẽ cho **7** theo Python; ngôn ngữ mini cho phép cách viết này.
-- Nguồn `12abc` được tách thành `INT("12")`, `IDENT("abc")` rồi thường bị parser từ chối tùy vị trí; ta **chưa** đặt quy tắc lexer cấm số đứng sát chữ.
-- Tab được tăng cột **một đơn vị ký tự**, không quy đổi theo độ rộng hiển thị; `\\r\\n` được bỏ như `\\r` rồi xử lý `\\n`.
-- Lexer báo lỗi ở ký tự đầu tiên không thuộc token nào, chưa cố thu thập nhiều lỗi từ vựng trong một lượt.
+- The lexer supports ASCII letters only for identifiers, not Unicode identifiers.
+- It accepts only decimal integers made of ASCII digits, with no floats, `0x`, underscores in literals, or type suffixes.
+- Source `007` is scanned as `INT("007")`, and converting to `int` yields **7** per Python; our mini language allows this notation.
+- Source `12abc` splits into `INT("12")`, `IDENT("abc")` and will typically be rejected by the parser depending on position; we **have not** added a lexer rule forbidding digits adjacent to letters.
+- Tab increments column by **one character unit**, not visual tab width; `\r\n` skips `\r` and handles `\n`.
+- The lexer fails on the first unrecognized character rather than collecting multiple lexical errors in one pass.
 
-Những điểm này là phần **đặc tả triển khai minh họa**, không nên lầm với hành vi bắt buộc của Python hay của compiler công nghiệp.
+These points are part of the **illustrative implementation spec**, not to be confused with mandatory behavior of Python or industrial compilers.
 
-## 11. Định nghĩa AST bằng các kiểu nút có cấu trúc
+## 11. Defining the AST with Structured Node Types
 
-Ta dùng các lớp `dataclass` để mô hình hóa những thành phần có ý nghĩa:
+We use `dataclass` classes to model meaningful components:
 
-- `IntLiteral`: số nguyên.
-- `Identifier`: tham chiếu tới tên biến.
-- `Negate`: phủ định một biểu thức.
-- `Binary`: phép toán nhị phân với hai biểu thức con.
-- `Let`: một câu lệnh khai báo biến.
-- `Program`: tập câu lệnh theo thứ tự.
+- `IntLiteral`: an integer.
+- `Identifier`: a reference to a variable name.
+- `Negate`: negation of an expression.
+- `Binary`: a binary operation with two child expressions.
+- `Let`: a variable declaration statement.
+- `Program`: an ordered tuple of statements.
 
 ~~~python
 @dataclass(frozen=True)
@@ -736,9 +736,9 @@ class Program:
     statements: tuple[Let, ...]
 ~~~
 
-Các kiểu này **không chứa token dấu ngoặc hoặc dấu `;`** vì sau khi xác định cách nhóm và ranh giới câu lệnh, ta không cần các dấu ấy để tính kết quả. Nhưng chúng **không tự kiểm tra toàn bộ bất biến của AST** nếu ai đó tạo trực tiếp một `Binary` với toán tử lạ; parser là một đường tạo AST đã được ràng buộc theo ngữ pháp.
+These types **do not store parenthesis or `;` tokens** because once grouping and statement boundaries are established, we do not need those symbols to compute results. However, they **do not automatically enforce every AST invariant** if someone constructs a `Binary` directly with an arbitrary operator; the parser is a path that constructs ASTs constrained by the grammar.
 
-### 11.1. Một biểu thức được biểu diễn bằng đối tượng
+### 11.1. An Expression Represented as Objects
 
 ~~~python
 example_ast = Binary(
@@ -748,21 +748,21 @@ example_ast = Binary(
 )
 ~~~
 
-Đây là cấu trúc dữ liệu, **không phải chuỗi nguồn**. Ta có thể duyệt cây để kiểm tra tính chất, tính giá trị, chuyển đổi hoặc sinh mã. AST chính là **cầu nối** giữa dạng văn bản người lập trình viết và một dạng cấu trúc chương trình máy dễ xử lý.
+This is a data structure, **not a source string**. We can traverse the tree to check properties, evaluate values, transform it, or generate code. The AST is the **bridge** between human-written text and a machine-friendly structured program form.
 
-### 11.2. AST khác cây dữ liệu tùy ý như thế nào?
+### 11.2. How Does an AST Differ from an Arbitrary Data Tree?
 
-Về mặt lưu trữ, AST cũng là **cây có nút và cạnh**, nhưng mỗi loại nút có **ý nghĩa ngữ pháp cụ thể**:
+In storage, an AST is also a **tree of nodes and edges**, but each node kind has **specific syntactic meaning**:
 
-- `Binary("+", L, R)` có đúng **hai** biểu thức con.
-- `Negate(E)` có đúng **một** biểu thức con.
-- `Let(name,E)` gắn **tên khai báo** với **biểu thức tạo giá trị**.
+- `Binary("+", L, R)` has exactly **two** child expressions.
+- `Negate(E)` has exactly **one** child expression.
+- `Let(name,E)` binds a **declared name** to a **value-producing expression**.
 
-Những ràng buộc cấu trúc giúp các giai đoạn sau không phải tự đoán liệu các dấu `(`, `)`, toán tử và toán hạng ghép lại có tạo cú pháp hợp lệ hay không.
+These structural constraints spare downstream passes from guessing whether `(`, `)`, operators, and operands form valid syntax.
 
-## 12. Parser đệ quy đi xuống: mỗi nonterminal một hàm
+## 12. Recursive-Descent Parser: One Function per Nonterminal
 
-**Recursive descent** là phương pháp cài parser bằng các hàm tương ứng với từng nonterminal. Với ngữ pháp mini đã được tổ chức theo mức ưu tiên, parser có thể nhìn **token hiện tại** để quyết định bước tiếp theo.
+**Recursive descent** implements a parser using functions corresponding to each nonterminal. With the mini grammar organized by precedence levels, the parser can inspect the **current token** to decide the next step.
 
 ~~~python
 class ParseError(SyntaxError):
@@ -848,47 +848,47 @@ class Parser:
         )
 ~~~
 
-### 12.1. Các hàm bám sát ngữ pháp như thế nào?
+### 12.1. How the Functions Mirror the Grammar
 
-| Quy tắc | Hàm | Cách thực hiện |
+| Rule | Function | Implementation |
 |---|---|---|
-| `program = { statement } EOF` | `parse_program` | Lặp đến EOF |
-| `statement = let IDENT = expression ;` | `parse_statement` | Lần lượt `take` token bắt buộc |
-| `expression = term {(+|- ) term}` | `parse_expression` | Dùng vòng `while`, gộp cây từ trái |
-| `term = unary { * unary }` | `parse_term` | Dùng vòng `while` cho phép nhân |
-| `unary = - unary | primary` | `parse_unary` | Dùng đệ quy cho dấu trừ một ngôi |
-| `primary = INT | IDENT | (expression)` | `parse_primary` | Chọn theo loại token đầu |
+| `program = { statement } EOF` | `parse_program` | Loop until EOF |
+| `statement = let IDENT = expression ;` | `parse_statement` | Sequentially `take` required tokens |
+| `expression = term {(+|-) term}` | `parse_expression` | `while` loop, folding tree from the left |
+| `term = unary { * unary }` | `parse_term` | `while` loop for multiplication |
+| `unary = - unary \| primary` | `parse_unary` | Recursion for unary minus |
+| `primary = INT \| IDENT \| (expression)` | `parse_primary` | Dispatch by leading token kind |
 
-Chức năng `take(expected)` vừa **kiểm tra** vừa **tiêu thụ token**. Nếu gặp loại khác loại mong đợi, nó phát sinh `ParseError` cùng dòng/cột token hiện tại.
+`take(expected)` both **checks** and **consumes a token**. If it encounters a different kind than expected, it raises `ParseError` with the current token's line and column.
 
-### 12.2. Vì sao `parse_term` thể hiện ưu tiên của phép nhân?
+### 12.2. Why Does `parse_term` Express Multiplication Precedence?
 
-Khi `parse_expression` bắt đầu, nó gọi `parse_term()` để **hoàn thành toàn bộ phép nhân** trước. Chỉ sau khi `parse_term` trả cây, vòng lặp cộng/trừ mới kết hợp cây ấy với các term tiếp theo.
+When `parse_expression` starts, it calls `parse_term()` to **finish all multiplications** first. Only after `parse_term` returns a subtree does the addition/subtraction loop combine that subtree with subsequent terms.
 
-Đối với `2 + 3 * 4`:
+For `2 + 3 * 4`:
 
-1. `parse_term()` đầu trả `IntLiteral(2)`.
-2. `parse_expression` thấy `+`, tiếp tục gọi `parse_term()` cho phần bên phải.
-3. `parse_term` dựng `Binary("*", 3, 4)`.
-4. `parse_expression` dựng `Binary("+", 2, Binary("*",3,4))`.
+1. The first `parse_term()` returns `IntLiteral(2)`.
+2. `parse_expression` sees `+`, and calls `parse_term()` for the right-hand side.
+3. `parse_term` builds `Binary("*", 3, 4)`.
+4. `parse_expression` builds `Binary("+", 2, Binary("*",3,4))`.
 
-Vậy chính **cấu trúc hàm parser và ngữ pháp** thực hiện quy tắc ưu tiên, không phải phép tính sau này tự sửa cây sai.
+Thus **the structure of parser functions and the grammar** enforces precedence, rather than having a later pass patch an incorrect tree.
 
-### 12.3. Vì sao vòng `while` cho kết hợp trái?
+### 12.3. Why Does a `while` Loop Produce Left-Associativity?
 
-Với `10 - 3 - 2`, `parse_expression`:
+For `10 - 3 - 2`, `parse_expression`:
 
 ~~~text
-Khởi đầu:
+Initially:
     node = Number(10)
 
-Gặp "- 3":
+Sees "- 3":
     node = Binary("-", Number(10), Number(3))
 
-Gặp "- 2":
-    node = Binary("-", node trước, Number(2))
+Sees "- 2":
+    node = Binary("-", previous node, Number(2))
 
-Kết quả:
+Result:
           "-"
          /   \
         "-"   2
@@ -896,17 +896,17 @@ Kết quả:
       10    3
 ~~~
 
-AST là `(10-3)-2`, đúng quy ước kết hợp trái. Nếu vô tình tạo cây từ phải sang trái, phép trừ có thể cho kết quả khác.
+The AST is `(10-3)-2`, matching left-associativity. Accidentally building the tree from right to left would give a different result for subtraction.
 
-### 12.4. Dấu ngoặc và phủ định một ngôi
+### 12.4. Parentheses and Unary Negation
 
-Với `-(2 + 3) * 4`, parser sẽ:
+For `-(2 + 3) * 4`, the parser will:
 
-1. Gặp `-` ở `parse_unary`: tạo `Negate(...)`.
-2. Bên trong gặp `(`: phân tích một **expression** đầy đủ `2+3` đến `)`.
-3. Quay lên `parse_term`, gặp `*`, gộp với `4`.
+1. See `-` in `parse_unary`: construct `Negate(...)`.
+2. Inside, see `(`: parse a complete **expression** `2+3` up to `)`.
+3. Return up to `parse_term`, see `*`, and combine with `4`.
 
-AST tương đương:
+Equivalent AST:
 
 ~~~text
 Multiply(
@@ -915,19 +915,19 @@ Multiply(
 )
 ~~~
 
-Giá trị tương ứng là **−20**, không phải `-(2+3*4) = -14`.
+The corresponding value is **−20**, not `-(2+3*4) = -14`.
 
-## 13. Diễn giải AST: một interpreter tối giản
+## 13. Interpreting the AST: A Minimal Interpreter
 
-Parser đã xây cấu trúc; muốn tính kết quả, ta định nghĩa **ngữ nghĩa** của các loại nút:
+The parser built the structure; to compute results, we define the **semantics** of each node kind:
 
-- `IntLiteral(n)`: có giá trị n.
-- `Identifier(name)`: đọc giá trị của tên trong môi trường.
-- `Negate(expr)`: lấy đối của giá trị biểu thức con.
-- `Binary`: tính hai biểu thức con rồi áp dụng toán tử.
-- `Let(name, expr)`: gán giá trị biểu thức vào môi trường dưới tên mới.
+- `IntLiteral(n)`: has value n.
+- `Identifier(name)`: reads the name's value from the environment.
+- `Negate(expr)`: takes the arithmetic negation of the sub-expression's value.
+- `Binary`: evaluates both sub-expressions and applies the operator.
+- `Let(name, expr)`: binds the expression's value in the environment under a new name.
 
-Đây là **quy ước riêng của interpreter học tập**. Nó chọn chỉ cho khai báo tên một lần, thực thi các câu lệnh theo thứ tự và dùng kiểu `int` không giới hạn độ rộng theo mô hình số nguyên Python.
+This is the **specific convention of our teaching interpreter**. It chooses to allow each name to be declared only once, execute statements sequentially, and use unbounded-precision integers following Python's `int` model.
 
 ~~~python
 def evaluate(expr: Expr, environment: dict[str, int]) -> int:
@@ -977,7 +977,7 @@ result = execute(program)
 assert result == {"x": 4, "total": 17}
 ~~~
 
-### 13.1. Chức năng của từng lớp trong ví dụ
+### 13.1. Role of Each Layer in the Example
 
 ~~~text
 source: "let total = 2 + 3 * (x + 1);"
@@ -990,67 +990,67 @@ lexer: LET IDENT EQUAL INT PLUS INT STAR LPAREN
 parser: Let("total", Binary("+", 2, Binary("*",3,...)))
                     |
                     v
-evaluator: tra tên x, tính x+1, nhân 3, cộng 2
+evaluator: look up x, compute x+1, multiply by 3, add 2
                     |
                     v
-giá trị total = 17 (với x đã có giá trị 4)
+value total = 17 (with x already bound to 4)
 ~~~
 
-Parser không cần **thực hiện phép nhân** để xác định nút `Binary("*",...)`. Evaluator không cần **quét lại văn bản** để tìm dấu ngoặc: AST đã mã hóa cấu trúc nhóm.
+The parser does not need to **perform multiplication** to form `Binary("*",...)`. The evaluator does not need to **rescan text** for parentheses: the AST already encodes grouping.
 
-### 13.2. Tại sao `let y = x + 1;` vẫn được parse?
+### 13.2. Why Does `let y = x + 1;` Still Parse?
 
-Trong ngữ pháp, `x` là `IDENT` và `IDENT` được phép làm `primary`. Parser **không cần biết** `x` đã được khai báo chưa. Interpreter mới gặp `Identifier("x")` và kiểm tra trong `environment`.
+In the grammar, `x` is an `IDENT`, and `IDENT` is allowed as a `primary`. The parser **does not need to know** whether `x` was previously declared. Only the interpreter encounters `Identifier("x")` and checks `environment`.
 
-Một compiler khác có thể chạy **bộ phân tích tên** (*name resolution*) trước khi thực thi, phát hiện `x` chưa khai báo và báo lỗi tĩnh. Cả hai cách đều có thể dùng cùng lexer/parser về mặt khái niệm.
+Another compiler might run a **name resolution** pass before execution, detect undeclared `x`, and report a static error. Conceptually, both can use the same lexer and parser.
 
-### 13.3. Thay đổi chính sách ngữ nghĩa không nhất thiết đổi lexer
+### 13.3. Changing Semantic Policy Without Changing the Lexer
 
-Nếu muốn cho phép `let x = 1; let x = 2;` nghĩa là cập nhật lại tên, có thể sửa quy tắc ở evaluator để cho phép ghi đè. Lexer và parser vẫn nhận đúng các token/cấu trúc cũ.
+If we want `let x = 1; let x = 2;` to mean reassigning the name, we can modify the evaluator's rule to allow overwriting. The lexer and parser still recognize the exact same tokens and structures.
 
-Nếu muốn hỗ trợ **một cú pháp mới**, ví dụ `x = x + 1;` không có `let`, phải bổ sung **ngữ pháp câu lệnh** và xử lý AST tương ứng. Đây là hai kiểu thay đổi khác nhau: **thay ngữ nghĩa** với một cấu trúc có sẵn, hoặc **mở rộng cú pháp**.
+If we want to support a **new syntax**, such as `x = x + 1;` without `let`, we must add a **statement grammar rule** and corresponding AST handling. These are two different kinds of changes: **changing semantics** for an existing construct, versus **extending syntax**.
 
-## 14. Ba loại lỗi thường gặp: từ vựng, cú pháp và ngữ nghĩa
+## 14. Three Common Error Categories: Lexical, Syntactic, and Semantic
 
-Một thông báo “SyntaxError” của ngôn ngữ lập trình thực có thể bao gồm nhiều lỗi ở ranh giới lexer/parser. Trong việc học cấu trúc, ta chủ động phân loại theo **tầng phát hiện**.
+A "SyntaxError" message in a real programming language may cover multiple errors near the lexer/parser boundary. When studying structure, we intentionally classify by **detection layer**.
 
-| Mã nguồn minh họa | Lỗi | Tầng chủ yếu phát hiện | Vì sao |
+| Illustrative source | Error | Primary detection layer | Why |
 |---|---|---|---|
-| `let x = 2 @ 3;` | Từ vựng | Lexer | Ký tự `@` chưa được định nghĩa thành token |
-| `let x = 2 + ;` | Cú pháp | Parser | Sau `+` phải là một `term` |
-| `let x = (2 + 3;` | Cú pháp | Parser | Thiếu dấu `)` |
-| `let = 3;` | Cú pháp | Parser | Thiếu tên `IDENT` |
-| `let x = 2; let x = 3;` | Ngữ nghĩa | Phân tích tên hoặc evaluator | Chính sách bài học cấm khai báo trùng |
-| `let y = x + 1;` | Ngữ nghĩa | Phân tích tên hoặc evaluator | Tên `x` chưa được định nghĩa |
-| `let x = 2 * 3;` | Hợp lệ | Các tầng tương ứng | Có token, cấu trúc và ý nghĩa xác định |
+| `let x = 2 @ 3;` | Lexical | Lexer | Character `@` is not defined as a token |
+| `let x = 2 + ;` | Syntactic | Parser | After `+` there must be a `term` |
+| `let x = (2 + 3;` | Syntactic | Parser | Missing `)` |
+| `let = 3;` | Syntactic | Parser | Missing `IDENT` name |
+| `let x = 2; let x = 3;` | Semantic | Name analysis or evaluator | Lesson policy forbids duplicate declarations |
+| `let y = x + 1;` | Semantic | Name analysis or evaluator | Name `x` is undefined |
+| `let x = 2 * 3;` | Valid | Respective layers | Has defined tokens, structure, and meaning |
 
-### 14.1. Lỗi từ vựng: không nhận diện được lexeme
+### 14.1. Lexical Error: Unrecognized Lexeme
 
-Ví dụ `@` không có quy tắc token trong lexer mini. Lexer có thể dừng và báo:
+For example, `@` has no token rule in our mini lexer. The lexer can stop and report:
 
 ~~~text
 LexicalError: Unknown character '@' at 1:11
 ~~~
 
-Nếu mở rộng ngôn ngữ để có phép toán `@`, ta cần cập nhật **tập token**, sau đó cập nhật **ngữ pháp** và **ngữ nghĩa** tương ứng. Chỉ cho lexer nhận `@` mà parser không có quy tắc dùng token ấy thì lỗi sẽ chuyển từ lexical sang syntactic, chứ chưa tạo ra phép toán hợp lệ.
+If we extend the language to include an `@` operator, we must update the **token set**, then update the **grammar** and **semantics** accordingly. Letting the lexer recognize `@` without giving the parser a rule using that token merely shifts the failure from lexical to syntactic rather than creating a valid operator.
 
-### 14.2. Lỗi cú pháp: token hợp lệ nhưng sai cấu trúc
+### 14.2. Syntax Error: Valid Tokens, Invalid Structure
 
-Với:
+With:
 
 ~~~text
 let x = 2 + ;
 ~~~
 
-Lexer có thể trả toàn token hợp lệ. Nhưng sau dấu `+`, `parse_expression` sẽ gọi `parse_term`, dẫn tới `parse_primary`. Token hiện tại là `SEMI`, trong khi `primary` phải bắt đầu bằng `INT`, `IDENT` hoặc `LPAREN`. Parser vì thế phát hiện lỗi.
+the lexer returns completely valid tokens. Yet after `+`, `parse_expression` calls `parse_term`, leading to `parse_primary`. The current token is `SEMI`, whereas `primary` must begin with `INT`, `IDENT`, or `LPAREN`. Hence the parser detects the error.
 
-### 14.3. Lỗi ngữ nghĩa: cây có cấu trúc nhưng thiếu ý nghĩa hợp lệ
+### 14.3. Semantic Error: Valid Tree Structure, Missing Valid Meaning
 
 ~~~text
 let total = missing + 1;
 ~~~
 
-AST có thể được tạo thành công:
+The AST is built successfully:
 
 ~~~text
 Let(
@@ -1059,100 +1059,100 @@ Let(
 )
 ~~~
 
-Tuy nhiên, `missing` chưa có giá trị trong môi trường. Theo cách cài interpreter ở mục 13, chương trình phát sinh `NameError`. Một compiler có phân tích ngữ nghĩa tĩnh có thể báo lỗi này **trước khi chạy**.
+However, `missing` has no value in the environment. Under the interpreter in section 13, the program raises `NameError`. A compiler with static semantic analysis can report this error **before running**.
 
-### 14.4. Lỗi khi thực thi hoặc tài nguyên
+### 14.4. Runtime or Resource Errors
 
-Ngay cả chương trình đúng cú pháp và tên biến hợp lệ cũng có thể gặp sự cố **khi thực thi**, chẳng hạn:
+Even a syntactically valid program with valid variable names can still fail **at runtime**, for instance:
 
-- Vượt giới hạn stack khi biểu thức lồng quá sâu được xử lý đệ quy.
-- Hết bộ nhớ khi tạo AST cực lớn.
-- Tràn số nguyên trong ngôn ngữ dùng kiểu số nguyên cố định (khác với giả định số nguyên Python trong bài).
-- Lỗi chia cho 0 nếu một phiên bản ngôn ngữ mở rộng thêm phép chia.
-- Lỗi I/O nếu ngôn ngữ mở rộng thêm lệnh đọc tệp hoặc gọi mạng.
+- Exceeding the call stack limit when deeply nested expressions are parsed or evaluated recursively.
+- Running out of memory when constructing an enormous AST.
+- Integer overflow in languages with fixed-width integer types (unlike the Python integer assumption here).
+- Division by zero if an extended language adds division.
+- I/O errors if an extended language adds file reads or network calls.
 
-**Không đồng nhất các tầng:** lexer nhận biết ký tự, parser nhận biết cấu trúc, phân tích ngữ nghĩa kiểm tra những ràng buộc bổ sung, và runtime chịu các điều kiện khi chương trình thực sự vận hành.
+**Do not conflate layers:** the lexer recognizes characters, the parser recognizes structure, semantic analysis checks additional constraints, and the runtime bears the conditions of actual execution.
 
-## 15. Tại sao ngữ pháp chưa diễn đạt được mọi quy tắc ngôn ngữ?
+## 15. Why Can't a Grammar Express Every Language Rule?
 
-Một ngữ pháp phi ngữ cảnh làm tốt việc mô tả **hình dạng câu lệnh** và **cách lồng biểu thức**, nhưng một số tính chất cần thêm thông tin.
+A context-free grammar excels at describing **statement shapes** and **expression nesting**, yet some properties require extra information.
 
-Ví dụ:
+Example:
 
 ~~~text
 let x = 10;
 let y = x + 1;
 ~~~
 
-Để biết `x` có hợp lệ ở câu thứ hai, cần biết **các khai báo trước đó**. Ngữ pháp chỉ biết `x` là `IDENT`; không mang theo danh sách tên đã được khai báo.
+To know whether `x` is valid in the second statement, we need to know **prior declarations**. The grammar only knows `x` is an `IDENT`; it does not carry a table of declared names.
 
-### 15.1. Bảng ký hiệu (*symbol table*)
+### 15.1. Symbol Table
 
-Một compiler/interpreter có thể quản lý **bảng ký hiệu** để lưu:
+A compiler/interpreter can maintain a **symbol table** to store:
 
-| Tên | Thông tin ví dụ | Vai trò |
+| Name | Example info | Role |
 |---|---|---|
-| `x` | Biến nguyên, đã khai báo | Cho phép tra cứu `x` |
-| `total` | Biến nguyên, đã khai báo | Chống khai báo trùng theo quy tắc |
-| `foo` | Hàm nhận hai đối số | Kiểm tra lời gọi hàm |
+| `x` | Integer variable, declared | Allows lookup of `x` |
+| `total` | Integer variable, declared | Prevents duplicate declarations per rules |
+| `foo` | Function taking two arguments | Checks function calls |
 
-Trong interpreter mini, `environment: dict[str,int]` vừa lưu **tên** vừa lưu **giá trị**. Trong compiler thực tế, bảng ký hiệu có thể chứa cả **kiểu**, **phạm vi**, **khả năng thay đổi**, **liên kết tới khai báo**, thông tin bộ nhớ hoặc những metadata khác.
+In the mini interpreter, `environment: dict[str,int]` stores both **names** and **values**. In a real compiler, the symbol table may also hold **types**, **scope**, **mutability**, **links to declarations**, memory layout info, or other metadata.
 
-### 15.2. Kiểu dữ liệu và phép toán
+### 15.2. Data Types and Operations
 
-Giả sử ngôn ngữ mở rộng có `STRING` và phép cộng chuỗi. Parser vẫn có thể chấp nhận:
+Suppose the language is extended with `STRING` and string addition. The parser can still accept:
 
 ~~~text
 "abc" + 3
 ~~~
 
-vì cấu trúc là “biểu thức cộng biểu thức”. Nhưng nó có đúng kiểu hay không phụ thuộc quy tắc: có ngôn ngữ cấm, có ngôn ngữ tự chuyển kiểu, có ngôn ngữ định nghĩa phép nối chuỗi riêng.
+because the structure is "expression plus expression". Whether it is type-valid depends on semantic rules: some languages forbid it, some coerce implicitly, and some define separate string concatenation.
 
-**Cú pháp quyết định các thành phần có được ghép về mặt hình dạng; ngữ nghĩa quyết định phép ghép đó có nghĩa gì và có hợp lệ không.**
+**Syntax decides whether parts can be combined in shape; semantics decides what that combination means and whether it is valid.**
 
-### 15.3. Phạm vi tên (*scope*) và ràng buộc ngữ cảnh
+### 15.3. Name Scope and Context Binding
 
-Trong các ngôn ngữ có hàm hoặc khối lệnh, cùng tên `x` có thể tham chiếu những khai báo khác nhau tùy **phạm vi**. Một cây AST thường giữ các nút `Identifier("x")`; bước **name resolution** ánh xạ mỗi lần sử dụng tên tới khai báo thích hợp.
+In languages with functions or blocks, the same name `x` can refer to different declarations depending on **scope**. An AST often keeps `Identifier("x")` nodes; the **name resolution** pass binds each occurrence to the appropriate declaration.
 
-Ngôn ngữ mini hiện chỉ có **một phạm vi toàn chương trình** và **không cho khai báo trùng**. Đây là đơn giản hóa để phân biệt parser và ngữ nghĩa; không đại diện cho mọi cơ chế lexical scope, dynamic scope hay closure.
+Our mini language currently has only **one program-wide scope** and **disallows duplicate declarations**. That is a simplification to separate parsing from semantics; it does not represent all mechanisms of lexical scope, dynamic scope, or closures.
 
-### 15.4. Cây đúng cú pháp không có nghĩa mọi giá trị đã được biết
+### 15.4. A Syntactically Valid Tree Does Not Mean Values Are Known
 
-Một compiler có thể xây AST từ `let y = x + 1;` mà chưa có giá trị cụ thể của `x`, nhưng vẫn biết `x` được khai báo là số nguyên. Điều này cho phép **kiểm tra tên/kiểu tĩnh** mà không tính `y` ngay. Vì vậy cần phân biệt:
+A compiler can build an AST for `let y = x + 1;` without knowing the concrete runtime value of `x`, yet still know `x` is declared as an integer. This enables **static name/type checking** without evaluating `y` immediately. Thus we distinguish:
 
-- **Phân tích cú pháp**: xây cấu trúc biểu thức.
-- **Giải tên/kiểm tra kiểu**: xác định biểu thức có hợp lệ theo ràng buộc.
-- **Đánh giá biểu thức**: tính giá trị tại thời điểm chạy nếu cần.
+- **Parsing**: building expression structure.
+- **Name resolution/type checking**: determining whether the expression satisfies constraints.
+- **Expression evaluation**: computing runtime values if needed.
 
-## 16. Đệ quy trái và lý do chọn ngữ pháp thích hợp cho parser
+## 16. Left Recursion and Choosing a Parser-Friendly Grammar
 
-Một ngữ pháp biểu thức có thể được viết như:
+An expression grammar can be written as:
 
 ~~~bnf
 Expression ::= Expression "+" Term
              | Term
 ~~~
 
-Nó diễn tả cấu trúc cộng kết hợp trái trong một số bối cảnh, nhưng **không phù hợp để triển khai trực tiếp bằng recursive descent ngây thơ**:
+It expresses left-associative addition in some settings, but is **unsuitable for direct implementation by naive recursive descent**:
 
 ~~~python
 def parse_expression_bad():
-    # Ý tưởng sai: gọi lại chính nó mà chưa tiêu thụ token nào.
+    # Wrong idea: calls itself before consuming any token.
     left = parse_expression_bad()
-    # ... rồi mới mong gặp dấu '+'
+    # ... hoping to see '+' later
 ~~~
 
-Lời gọi đệ quy xảy ra **trước khi tiêu thụ token**, dẫn tới đệ quy không dừng hoặc tràn stack. Vấn đề này gọi là **đệ quy trái** (*left recursion*).
+The recursive call occurs **before consuming any token**, causing infinite recursion or stack overflow. This issue is called **left recursion**.
 
-### 16.1. Biến đổi về dạng lặp
+### 16.1. Rewriting into Iterative Form
 
-Với toán tử cộng kết hợp trái, ta có thể dùng:
+For a left-associative addition operator, we can use:
 
 ~~~ebnf
 expression = term, { "+", term } ;
 ~~~
 
-Hàm tương ứng:
+Corresponding function:
 
 ~~~python
 def parse_addition_conceptually():
@@ -1164,94 +1164,94 @@ def parse_addition_conceptually():
     return node
 ~~~
 
-Đây là **mã giả Python minh họa**, không chạy độc lập vì các hàm `parse_term`, `current_token_is_plus`, `consume_plus` chưa được định nghĩa trong block này. Bản triển khai hoạt động thật nằm ở `Parser.parse_expression` mục 12.
+This is **illustrative Python pseudocode**, not standalone runnable code because `parse_term`, `current_token_is_plus`, and `consume_plus` are not defined in this block. The working implementation is in `Parser.parse_expression` in section 12.
 
-Vòng lặp vừa tránh đệ quy trái trực tiếp, vừa gộp biểu thức theo **kết hợp trái** bằng cách để cây đã có trở thành nhánh trái của nút mới.
+The loop both avoids direct left recursion and folds expressions with **left-associativity** by making the existing tree the left child of the new node.
 
-### 16.2. Không phải parser nào cũng cấm ngữ pháp đệ quy trái
+### 16.2. Not Every Parser Forbids Left-Recursive Grammars
 
-Một số kỹ thuật parser, như các họ **LR**, có thể xử lý đệ quy trái rất tự nhiên. Một số biến thể **packrat/PEG** cũng có cơ chế hỗ trợ đệ quy trái theo thiết kế cụ thể. Vì vậy phát biểu chính xác là:
+Some parsing techniques, such as the **LR** family, handle left recursion naturally. Some **packrat/PEG** variants also include mechanisms supporting left recursion by design. Therefore, the accurate statement is:
 
-> **Đệ quy trái trực tiếp là vấn đề đối với recursive descent kiểu ngây thơ không có cơ chế xử lý đệ quy trái**, không phải ngữ pháp đệ quy trái là vô nghĩa hoặc tất cả parser đều không dùng được.
+> **Direct left recursion is a problem for naive recursive descent without left-recursion handling**, not that left-recursive grammars are meaningless or unusable by all parsers.
 
-### 16.3. Lookahead và lựa chọn luật
+### 16.3. Lookahead and Rule Selection
 
-Parser `parse_primary` chỉ cần nhìn token hiện tại:
+`parse_primary` only needs to inspect the current token:
 
-- `INT`: đọc số nguyên.
-- `IDENT`: đọc tham chiếu tên.
-- `LPAREN`: đọc biểu thức trong ngoặc.
-- Loại khác: báo lỗi.
+- `INT`: read an integer.
+- `IDENT`: read a name reference.
+- `LPAREN`: read a parenthesized expression.
+- Any other kind: report an error.
 
-Những tập token bắt đầu các nhánh này **không giao nhau**, giúp chọn luật đơn giản. Trong một ngôn ngữ có nhiều câu lệnh cùng bắt đầu bằng `IDENT` (ví dụ gọi hàm, gán biến hoặc khai báo có cú pháp gần nhau), parser có thể cần **nhìn trước nhiều token, backtracking, hoặc thuật toán khác**.
+The starter token sets for these branches **are disjoint**, making rule selection straightforward. In a language where multiple statements begin with `IDENT` (e.g., function calls, assignments, or declarations with similar prefixes), the parser may require **multi-token lookahead, backtracking, or another parsing algorithm**.
 
-## 17. Chi phí của lexer, parser và AST
+## 17. Cost of Lexer, Parser, and AST
 
-Gọi:
+Let:
 
-- \(L\) là số ký tự trong nguồn đã giải mã.
-- \(T\) là số token do lexer tạo (tính cả EOF nếu cần).
-- \(N\) là số nút AST được tạo.
-- \(d\) là độ sâu lồng lớn nhất của biểu thức.
+- \(L\) be the number of characters in the decoded source.
+- \(T\) be the number of tokens produced by the lexer (including EOF if needed).
+- \(N\) be the number of AST nodes created.
+- \(d\) be the maximum nesting depth of expressions.
 
-Với lexer ở mục 10, mỗi ký tự được duyệt theo chiều tiến và không quay lui trên nguồn. Bỏ qua chi phí tạo chuỗi con, chuyển chuỗi số rất dài thành số nguyên và những chi phí phân bổ đặc thù của runtime, số bước **quét ký tự** là:
+With the lexer in section 10, each character is scanned forward without backtracking over the source. Ignoring substring allocation costs, converting very long digit strings into integers, and runtime-specific allocation costs, the number of **character-scanning steps** is:
 
 \[
 \boxed{O(L).}
 \]
 
-Vì mỗi token tiêu thụ ít nhất một ký tự nguồn trừ EOF, \(T\le L+1\). Một parser đệ quy đi xuống theo ngữ pháp không nhập nhằng của bài, không backtrack, tiêu thụ token theo chiều tiến; số thao tác cấu trúc đơn giản có thể được chặn bởi:
+Since each token consumes at least one source character except EOF, \(T\le L+1\). A recursive-descent parser for this unambiguous grammar, without backtracking, consumes tokens sequentially; simple structural operations can be bounded by:
 
 \[
 \boxed{O(T).}
 \]
 
-Độ lớn AST là \(N=O(T)\); mỗi toán tử, literal hoặc khai báo tạo một số hữu hạn nút. Nếu đi qua toàn bộ AST một lần để tính kết quả, chi phí theo **số nút được thăm** là \(O(N)\) với giả định phép toán số nguyên và tra cứu biến có chi phí hằng số.
+AST size is \(N=O(T)\); each operator, literal, or declaration creates a bounded number of nodes. Traversing the entire AST once to evaluate it has cost in **visited nodes** of \(O(N)\), assuming integer operations and environment lookups take constant time.
 
-### 17.1. Ngăn xếp đệ quy và biểu thức lồng sâu
+### 17.1. Recursion Stack and Deeply Nested Expressions
 
-Với biểu thức:
+For an expression like:
 
 ~~~text
 ((((((1))))))
 ~~~
 
-parser phải gọi `parse_expression` thông qua `parse_primary` nhiều tầng. Một chuỗi phủ định:
+the parser calls `parse_expression` through `parse_primary` across many levels. A chain of negations:
 
 ~~~text
 ---------1
 ~~~
 
-cũng tạo chuỗi gọi `parse_unary` lồng nhau. Chi phí stack có thể tăng theo độ sâu \(d\); ở Python, đầu vào đủ sâu có thể gây `RecursionError`. **Độ phức tạp tuyến tính theo tổng kích thước không đồng nghĩa bộ nhớ ngăn xếp luôn hằng số.**
+similarly creates nested calls to `parse_unary`. Stack usage grows with depth \(d\); in Python, sufficiently deep input can trigger `RecursionError`. **Linear time complexity in total input size does not mean constant stack memory.**
 
-### 17.2. Chi phí số nguyên lớn
+### 17.2. Large Integer Costs
 
-Các phép `+` và `*` trên số nguyên Python độ chính xác tùy ý **không luôn là O(1) theo kích thước bit**. Nếu biểu thức tạo số có hàng triệu chữ số, chi phí chuyển literal, nhân và lưu giá trị có thể lớn hơn phân tích theo số token. Kết luận \(O(T)\) cho việc đánh giá cần hiểu là **mô hình phép toán cơ bản chi phí đơn vị**, không phải bảo đảm thời gian thực trong mọi đầu vào.
+`+` and `*` on Python arbitrary-precision integers **are not always O(1) in bit size**. If an expression builds numbers with millions of digits, literal conversion, multiplication, and storage costs can dominate token-count analysis. The \(O(T)\) bound for evaluation must be understood under a **unit-cost basic-operation model**, not a real-time guarantee for all inputs.
 
-### 17.3. Bảng tóm tắt mô hình chi phí
+### 17.3. Cost Model Summary Table
 
-| Bước | Đại lượng chính | Kết luận trong mô hình đơn giản | Giới hạn |
+| Step | Primary measure | Result in simple model | Caveats |
 |---|---|---|---|
-| Lexer | L ký tự | Quét tiến: \(O(L)\) | Chi phí copy lexeme và chuyển số |
-| Parser | T token | \(O(T)\) | Phụ thuộc ngữ pháp/thuật toán, không phải mọi parser |
-| Xây AST | N nút | \(O(N)\) lưu nút, với \(N=O(T)\) | Metadata và cách cấp phát |
-| Đánh giá AST | N nút | \(O(N)\) số lượt duyệt | Phép toán lớn và lookup môi trường |
-| Stack parser/evaluator | Độ sâu d | Có thể \(O(d)\) | Giới hạn đệ quy của runtime |
+| Lexer | L characters | Forward scan: \(O(L)\) | Lexeme copying and number parsing costs |
+| Parser | T tokens | \(O(T)\) | Depends on grammar/algorithm, not true of all parsers |
+| AST construction | N nodes | \(O(N)\) storage, with \(N=O(T)\) | Metadata and allocation overhead |
+| AST evaluation | N nodes | \(O(N)\) traversals | Big-integer arithmetic and environment lookup |
+| Parser/evaluator stack | Depth d | Can be \(O(d)\) | Runtime recursion limit |
 
-**Không áp dụng máy móc:** parser cho một ngữ pháp khác có thể cần backtracking, lookahead nhiều token hoặc xử lý nhập nhằng, có chi phí khác. Cần phân tích **thuật toán parser được chọn**, không chỉ đếm token.
+**Do not apply mechanically:** a parser for a different grammar may require backtracking, multi-token lookahead, or ambiguity handling with different costs. You must analyze the **chosen parsing algorithm**, not merely count tokens.
 
-## 18. Dữ liệu vị trí nguồn và thông báo lỗi hữu ích
+## 18. Source Location Data and Helpful Error Messages
 
-Với parser dùng trong trình soạn thảo hoặc compiler, thông báo “Expected expression” chưa đủ nếu không biết **ở đâu** và **người lập trình có thể sửa gì**.
+For a parser used in an editor or compiler, "Expected expression" is insufficient without knowing **where** the problem occurred and **what the programmer can fix**.
 
-Một thông báo tốt thường có:
+A good message usually includes:
 
-1. **Vị trí** dòng/cột hoặc khoảng nguồn của token gây lỗi.
-2. **Loại cấu trúc đang được phân tích** (biểu thức, câu lệnh, danh sách tham số).
-3. **Điều mong đợi** và **điều thực tế nhận được**.
-4. **Gợi ý có căn cứ**, không tự ý phỏng đoán nhiều đến mức gây hiểu sai.
+1. **Position** (line/column or source span) of the offending token.
+2. **Construct being parsed** (expression, statement, parameter list).
+3. **What was expected** and **what was actually found**.
+4. **Grounded suggestion**, without over-guessing to the point of misleading the user.
 
-Ví dụ:
+Example:
 
 ~~~text
 2 | let answer = (2 + 3;
@@ -1259,11 +1259,11 @@ Ví dụ:
 Syntax error at 2:20: expected ')', found ';'
 ~~~
 
-Vị trí chỉ mang tính minh họa; việc đếm cột trong hiện thực cụ thể phụ thuộc quy ước code point/byte và tab. Parser trong mục 12 sẽ báo **loại token và dòng/cột**, nhưng chưa triển khai trích dòng nguồn và vẽ dấu `^`.
+The position here is illustrative; exact column counting in a specific implementation depends on code-point/byte and tab conventions. The parser in section 12 reports **token kind and line/column**, though it does not yet extract source lines or draw `^` markers.
 
-### 18.1. Gắn khoảng nguồn vào AST
+### 18.1. Attaching Source Spans to the AST
 
-Một AST sử dụng cho IDE có thể gắn:
+An AST designed for an IDE may attach spans:
 
 ~~~text
 Binary(
@@ -1274,32 +1274,32 @@ Binary(
 )
 ~~~
 
-Trong ví dụ này, `span` là khoảng offset **nửa mở** theo một quy ước đã thống nhất. Thông tin ấy cho phép công cụ tìm vùng cần gạch chân, đổi tên hoặc tạo cảnh báo mà không cần tìm lại ký tự bằng các biểu thức chính quy mơ hồ.
+Here, `span` is a **half-open** offset interval under an agreed convention. That metadata lets tools pinpoint where to place squiggles, rename symbols, or emit warnings without re-searching raw characters with fragile regular expressions.
 
-### 18.2. Khôi phục lỗi (*error recovery*)
+### 18.2. Error Recovery
 
-Parser minh họa **dừng ở lỗi đầu tiên**. Compiler hoặc IDE thực tế thường muốn báo nhiều lỗi trong một lượt. Một chiến lược đơn giản:
+Our illustrative parser **stops at the first error**. Real compilers or IDEs often aim to report multiple errors in a single pass. A simple strategy:
 
 ~~~text
-Gặp lỗi trong một statement
-    → bỏ qua token cho tới ';' hoặc EOF
-    → tiếp tục phân tích statement tiếp theo
+Encounter error inside a statement
+    → skip tokens until ';' or EOF
+    → continue parsing the next statement
 ~~~
 
-Cách này được gọi là một dạng **panic-mode recovery**, dùng dấu `;` làm điểm đồng bộ. Nó cần được hiện thực cẩn thận:
+This is a form of **panic-mode recovery**, using `;` as a synchronization point. It must be implemented carefully:
 
-- Không được vô tình bỏ qua quá nhiều mã hợp lệ.
-- Cần bảo đảm sau lỗi luôn **tiến thêm token** để tránh vòng lặp vô hạn.
-- Các lỗi sau có thể là **lỗi dây chuyền** do một lỗi trước, không phải vấn đề độc lập.
-- Việc trả về AST bị thiếu/chưa hoàn chỉnh cần được đánh dấu rõ cho những bước sau.
+- Do not accidentally skip too much valid code.
+- Ensure the parser always **advances at least one token** after an error to prevent infinite loops.
+- Subsequent errors may be **cascading errors** caused by an earlier mistake rather than independent issues.
+- Returning an incomplete/partial AST must be clearly flagged for later stages.
 
-Một công cụ soạn thảo có thể chọn ưu tiên **khôi phục cấu trúc tốt** hơn là từ chối ngay tại lỗi đầu tiên. Nhưng điều đó không có nghĩa chấp nhận chương trình lỗi như chương trình hợp lệ để thực thi.
+An editor tool may prioritize **graceful structural recovery** over rejecting on the very first error. That does not mean accepting a broken program as valid for execution.
 
-## 19. Một AST có thể được duyệt theo nhiều mục đích
+## 19. An AST Can Be Traversed for Many Purposes
 
-AST là cấu trúc dữ liệu, vì vậy không chỉ evaluator mới dùng được. Ta có thể viết những **phép duyệt cây** để phân tích mã, tìm các biến được sử dụng, đếm phép toán, chuyển sang biểu diễn khác hoặc kiểm tra quy tắc.
+Because an AST is a data structure, not just an evaluator can use it. We can write **tree traversals** to analyze code, find referenced variables, count operations, convert to another representation, or check rules.
 
-### 19.1. Đếm số nút toán tử nhị phân
+### 19.1. Counting Binary Operator Nodes
 
 ~~~python
 def count_binary_operators(expr: Expr) -> int:
@@ -1324,17 +1324,17 @@ ast = Binary(
 assert count_binary_operators(ast) == 2
 ~~~
 
-Hàm này **không cần biết giá trị biểu thức bằng bao nhiêu**. Nó chỉ quan sát **loại nút và cấu trúc con**, phù hợp với công cụ phân tích mã tĩnh.
+This function **does not need to know the expression's value**. It inspects only **node types and child structure**, which suits static code analysis tools.
 
-### 19.2. Chuyển AST thành ký pháp hậu tố
+### 19.2. Converting an AST to Postfix Notation
 
-Biểu thức `2 + 3 * 4` có ký pháp hậu tố (*postfix notation*):
+The expression `2 + 3 * 4` has *postfix notation*:
 
 ~~~text
 2 3 4 * +
 ~~~
 
-Từ AST, duyệt **trái → phải → toán tử** với các nút nhị phân:
+From the AST, traverse **left → right → operator** for binary nodes:
 
 ~~~python
 def to_postfix(expr: Expr) -> list[str]:
@@ -1356,9 +1356,9 @@ def to_postfix(expr: Expr) -> list[str]:
 assert to_postfix(ast) == ["2", "3", "4", "*", "+"]
 ~~~
 
-Ký pháp hậu tố hữu ích khi giải thích **máy ngăn xếp** hoặc một dạng mã trung gian. Nếu có toán tử phủ định, ví dụ này dùng ký hiệu riêng `NEG` để phân biệt phủ định một ngôi với phép trừ nhị phân.
+Postfix notation is helpful when explaining **stack machines** or certain intermediate representations. With unary negation, this example uses a distinct `NEG` symbol to distinguish unary negation from binary subtraction.
 
-### 19.3. Tìm các tên biến xuất hiện trong biểu thức
+### 19.3. Finding Variable Names Referenced in an Expression
 
 ~~~python
 def referenced_names(expr: Expr) -> set[str]:
@@ -1377,142 +1377,142 @@ example = Binary("*", Identifier("x"), Identifier("y"))
 assert referenced_names(example) == {"x", "y"}
 ~~~
 
-Một công cụ có thể dùng tập tên này để **phát hiện tham chiếu chưa khai báo** hoặc xây thông tin phụ thuộc. Tuy nhiên, để giải tên chính xác trong ngôn ngữ có **nhiều phạm vi và shadowing**, chỉ có một `set[str]` là chưa đủ; cần gắn mỗi tham chiếu với đúng khai báo tương ứng.
+A tool can use this name set to **detect undeclared references** or build dependency information. However, to resolve names accurately in languages with **multiple scopes and shadowing**, a mere `set[str]` is not enough; each reference must be linked to its exact declaration.
 
-### 19.4. Tính chất cấu trúc của phép duyệt
+### 19.4. Structural Nature of Traversals
 
-Ba hàm trên đều có cùng khuôn mẫu:
+All three functions follow the same pattern:
 
-1. Trường hợp **lá**: số nguyên hoặc tên.
-2. Trường hợp **một con**: phủ định.
-3. Trường hợp **hai con**: toán tử nhị phân.
-4. Kết hợp kết quả các cây con theo mục đích riêng.
+1. **Leaf cases**: integer or identifier.
+2. **Single-child case**: negation.
+3. **Two-child case**: binary operator.
+4. Combine subtree results according to the task.
 
-Đây là tư duy **đệ quy cấu trúc** (*structural recursion*): hình dạng dữ liệu quyết định cách viết thuật toán. Cũng là mối liên hệ giữa **ngữ pháp ngôn ngữ** và **cấu trúc dữ liệu cây**.
+This is **structural recursion**: the shape of the data dictates the shape of the algorithm. It is also the link between **language grammar** and **tree data structures**.
 
-## 20. Parse tree, AST và các hướng tiếp cận parser khác
+## 20. Parse Trees, ASTs, and Other Parsing Approaches
 
-Trong một compiler, parser có thể được viết bằng tay hoặc tạo tự động từ ngữ pháp. Mỗi phương pháp có các ưu/nhược khác nhau:
+In a compiler, a parser can be handwritten or automatically generated from a grammar. Each approach has trade-offs:
 
-| Hướng tiếp cận | Ý tưởng | Khi nào hữu ích |
+| Approach | Idea | When useful |
 |---|---|---|
-| **Recursive descent** | Một hàm cho mỗi nonterminal, tiêu thụ token trực tiếp | Ngữ pháp vừa phải, muốn thông báo lỗi tùy biến và kiểm soát rõ |
-| **LL/predictive parsing** | Xây phân tích từ trái sang phải, suy diễn trái nhất với lookahead theo quy tắc phù hợp | Ngữ pháp có thể tổ chức thành dạng dự đoán |
-| **LR parsing** | Xây cây từ những thành phần đã đọc, dựa trên trạng thái parser | Ngữ pháp nhiều cấu trúc, có thể xử lý đệ quy trái |
-| **Pratt parsing** | Phân tích biểu thức theo mức ràng buộc (*binding power*) của toán tử | Ngôn ngữ có nhiều toán tử, độ ưu tiên/kết hợp phong phú |
-| **PEG/packrat** | Dùng quy tắc lựa chọn có thứ tự, có thể memoize kết quả phân tích | Cú pháp và kiến trúc parser theo kiểu PEG |
+| **Recursive descent** | One function per nonterminal, consuming tokens directly | Moderate grammars wanting custom error messages and clear control |
+| **LL/predictive parsing** | Left-to-right parsing, leftmost derivation with lookahead under suitable rules | Grammars expressible in predictive form |
+| **LR parsing** | Bottom-up tree construction from read tokens, driven by parser states | Rich grammars, handles left recursion natively |
+| **Pratt parsing** | Parses expressions using operator *binding power* | Languages with many operators and rich precedence/associativity |
+| **PEG/packrat** | Uses ordered choice rules, optionally memoizing parse results | Syntax and parser architectures following PEG semantics |
 
-Đây là **giới thiệu mức khái niệm**, không phải danh sách đầy đủ hay bảng khẳng định một thuật toán luôn nhanh hơn thuật toán khác.
+This is a **conceptual overview**, not an exhaustive list or a claim that one algorithm is always faster than another.
 
-### 20.1. Parser viết tay và parser generator
+### 20.1. Handwritten Parsers vs. Parser Generators
 
-Với parser viết tay, bạn trực tiếp quyết định:
+With a handwritten parser, you directly control:
 
-- Cách đọc token và ghi vị trí nguồn.
-- Cách báo lỗi.
-- Nơi tạo AST.
-- Cách xử lý các cấu trúc đặc biệt.
+- How tokens are read and source positions recorded.
+- How errors are reported.
+- Where AST nodes are built.
+- How special constructs are handled.
 
-Một **parser generator** nhận ngữ pháp hoặc mô tả hình thức, rồi sinh mã parser theo một thuật toán được hỗ trợ. Nó giúp quản lý những ngữ pháp lớn và có thể phát hiện **xung đột hoặc nhập nhằng** trong phạm vi phân tích của công cụ, nhưng người thiết kế vẫn phải:
+A **parser generator** takes a grammar or formal description and generates parser code using a supported algorithm. It helps manage large grammars and can detect **conflicts or ambiguities** within the tool's analysis scope, yet the language designer still must:
 
-- Chọn quy tắc ngôn ngữ chính xác.
-- Xác định ưu tiên/kết hợp toán tử.
-- Xây dựng AST và quy tắc ngữ nghĩa.
-- Viết kiểm thử và xử lý thông báo lỗi.
+- Choose accurate language rules.
+- Define operator precedence and associativity.
+- Build the AST and semantic rules.
+- Write tests and craft error messages.
 
-**Có công cụ sinh parser không có nghĩa ngôn ngữ đã được đặc tả đúng.**
+**Having a parser generator does not mean the language is correctly specified.**
 
-### 20.2. Sự khác nhau giữa CFG và PEG
+### 20.2. Difference Between CFG and PEG
 
-Trong ngữ pháp phi ngữ cảnh thông thường, phép chọn `A | B` diễn tả các khả năng thay thế về mặt sinh chuỗi; khi nhiều luật cùng tạo một chuỗi, có thể xuất hiện **nhập nhằng**.
+In a conventional context-free grammar, alternation `A | B` expresses unordered alternatives for generating strings; when multiple rules can derive the same string, **ambiguity** arises.
 
-Trong nhiều dạng **PEG**, lựa chọn được định nghĩa **có thứ tự**: thử nhánh trước; nếu nó thành công theo ngữ nghĩa PEG, nhánh sau không được chọn. Vì vậy, không nên lấy cùng ký hiệu `|` ở hai hệ ngữ pháp rồi tự cho rằng ngữ nghĩa lựa chọn giống nhau.
+In many **PEG** formalisms, choice is **ordered**: try the first branch; if it succeeds under PEG semantics, the second branch is not tried. Therefore, you should not treat the same `|` symbol across both systems as having identical choice semantics.
 
-### 20.3. Phân tích biểu thức và phần còn lại của ngôn ngữ
+### 20.3. Parsing Expressions vs. the Rest of a Language
 
-Một parser biểu thức tốt chưa phải parser cho cả một ngôn ngữ lập trình. Các tính năng như khai báo hàm, khối lệnh, generic types, lambda, toán tử theo ngữ cảnh, cú pháp mẫu hoặc tiền xử lý có thể tạo thêm các bài toán thiết kế khó hơn. Nên **mở rộng ngôn ngữ từng tính năng**, kèm theo cập nhật bộ token, ngữ pháp, AST, ngữ nghĩa và kiểm thử.
+A good expression parser is not yet a parser for an entire programming language. Features like function declarations, blocks, generic types, lambdas, contextual operators, pattern syntax, or preprocessing introduce harder design problems. You should **extend the language feature by feature**, updating tokens, grammar, AST, semantics, and tests together.
 
-## 21. Từ cây cú pháp tới compiler và runtime
+## 21. From Syntax Tree to Compiler and Runtime
 
-Một mô hình phổ biến:
+A common model:
 
 ~~~text
-MÃ NGUỒN
+SOURCE CODE
     |
     v
 Lexer → Parser → AST
                     |
                     v
-        Kiểm tra tên, kiểu, ràng buộc
+        Name, type, constraint checks
                     |
                     v
-          Biểu diễn trung gian (IR)
+          Intermediate Representation (IR)
                     |
                     v
-       Tối ưu / Biến đổi bảo toàn ngữ nghĩa
+       Optimizations / Semantics-preserving transforms
                     |
                     v
-       Bytecode hoặc mã máy / dạng đích
+       Bytecode or machine code / target form
                     |
                     v
-         Runtime / Hệ điều hành / CPU
+         Runtime / Operating System / CPU
 ~~~
 
-**Interpreter** có thể duyệt AST trực tiếp như mục 13, hoặc thực thi bytecode đã được biên dịch. **Compiler** có thể tạo mã máy, bytecode, WebAssembly, SQL hoặc một biểu diễn khác, tùy mục tiêu. Ranh giới “biên dịch” và “thông dịch” có thể kết hợp trong một hệ thống (ví dụ có JIT), nên không nên xem chúng là hai thế giới hoàn toàn tách biệt.
+An **interpreter** may walk the AST directly as in section 13, or execute compiled bytecode. A **compiler** may emit machine code, bytecode, WebAssembly, SQL, or another representation, depending on target. "Compilation" and "interpretation" can coexist in one system (for example, with a JIT), so they should not be treated as two mutually exclusive worlds.
 
-### 21.1. Tối ưu AST: ví dụ gấp hằng số
+### 21.1. AST Optimization: Constant Folding Example
 
-Một cây:
+A tree:
 
 ~~~text
 Binary("+", Number(2), Binary("*", Number(3), Number(4)))
 ~~~
 
-có thể được biến đổi thành:
+can be transformed into:
 
 ~~~text
 Number(14)
 ~~~
 
-nếu mọi toán hạng là literal và ngữ nghĩa phép toán trên các literal **được bảo toàn**. Kỹ thuật này gọi là **constant folding**.
+provided all operands are literals and operator semantics on those literals **are preserved**. This technique is called **constant folding**.
 
-Nhưng trong ngôn ngữ khác, việc rút gọn:
+Yet in another language, simplifying:
 
 ~~~text
 x * 0 → 0
 ~~~
 
-**không luôn hợp lệ** nếu đánh giá `x` có tác dụng phụ, phát sinh ngoại lệ, không kết thúc, hoặc phép nhân có hành vi đặc biệt với kiểu số. Một tối ưu phải bảo toàn **hành vi quan sát được theo ngữ nghĩa ngôn ngữ**, không chỉ thay biểu thức bằng một đẳng thức số học trong trường hợp lý tưởng.
+is **not always valid** if evaluating `x` has side effects, raises an exception, fails to terminate, or multiplication behaves specially on numeric types (such as `NaN` or infinity). An optimization must preserve **observable behavior under language semantics**, not just replace expressions with idealized algebraic identities.
 
-### 21.2. AST không phải là mã máy
+### 21.2. An AST Is Not Machine Code
 
-AST là **cấu trúc trừu tượng**. Máy tính không tự hiểu nút `Binary("+", ...)` chỉ vì nó được lưu trong RAM. Một interpreter phải đọc nút và thực hiện phép cộng; một compiler phải chuyển ý nghĩa của nút thành những thao tác trong hệ đích.
+An AST is an **abstract structure**. A computer does not natively understand a `Binary("+", ...)` node simply because it resides in RAM. An interpreter must inspect the node and perform addition; a compiler must translate the node's meaning into operations in the target system.
 
-Liên hệ với các khái niệm nền tảng:
+Connections to core CS concepts:
 
-- **Thuật toán:** cách biến đổi AST hoặc đánh giá nó.
-- **Cấu trúc dữ liệu:** AST là một cây chứa nút có loại và con.
-- **Logic và tính đúng:** ngữ pháp, bất biến AST và phép biến đổi có nghĩa.
-- **Độ phức tạp:** kích thước nguồn, số token, số nút, độ sâu cây.
-- **Hệ điều hành/runtime:** cách mã đã dịch được nạp, cấp phát và tương tác với tài nguyên.
+- **Algorithms:** how to transform or evaluate an AST.
+- **Data structures:** an AST is a typed tree with children.
+- **Logic and correctness:** grammar, AST invariants, and valid transformations.
+- **Complexity:** source size, token count, node count, tree depth.
+- **OS/runtime:** how compiled code is loaded, allocated, and interacts with resources.
 
-### 21.3. Compiler front end và back end
+### 21.3. Compiler Front End and Back End
 
-Một cách chia thường gặp:
+A common division:
 
-- **Front end**: đọc nguồn, tách token, parse, kiểm tra tên/kiểu, tạo cấu trúc trung gian.
-- **Middle end**: thực hiện các biến đổi và tối ưu trên dạng trung gian.
-- **Back end**: ánh xạ sang kiến trúc máy hoặc đích cụ thể, lựa chọn lệnh, bố trí tài nguyên và sinh mã.
+- **Front end**: reads source, tokenizes, parses, checks names/types, builds intermediate representation.
+- **Middle end**: performs transformations and optimizations on the IR.
+- **Back end**: maps to a specific machine architecture or target, selects instructions, allocates resources, and emits code.
 
-Không phải công cụ nào cũng có các tầng y hệt nhau. Điều quan trọng đối với bài này là **đầu ra của lexer và parser có hợp đồng rõ ràng**, để các bước sau có thể xử lý cấu trúc chứ không phải đoán ý nghĩa trực tiếp từ chuỗi ký tự.
+Not every tool has these exact layers. What matters for this lesson is that **the outputs of the lexer and parser have clear contracts**, allowing later stages to operate on structured data rather than guessing meaning directly from raw characters.
 
-## 22. Ứng dụng ngoài mã nguồn: truy vấn, cấu hình và ngôn ngữ miền cụ thể
+## 22. Applications Beyond Programming Source Code: Queries, Configs, and DSLs
 
-Các ý tưởng **token, grammar, AST** xuất hiện trong nhiều hệ thống không được gọi là “compiler ngôn ngữ lập trình”.
+The ideas of **tokens, grammars, and ASTs** appear in many systems not usually called "programming language compilers".
 
-### 22.1. Truy vấn cơ sở dữ liệu
+### 22.1. Database Queries
 
-Ví dụ truy vấn SQL:
+Example SQL query:
 
 ~~~sql
 SELECT name
@@ -1521,13 +1521,13 @@ WHERE price_cents >= 10000
 ORDER BY name;
 ~~~
 
-Hệ quản trị phải nhận diện từ khóa, tên bảng/trường, phép so sánh, số literal và cấu trúc `SELECT ... FROM ... WHERE ... ORDER BY ...`. Một cây biểu diễn truy vấn có thể giúp **kiểm tra ngữ nghĩa**, **rút ra điều kiện lọc** và **lập kế hoạch thực thi**.
+The DBMS must recognize keywords, table/column names, comparisons, numeric literals, and the `SELECT ... FROM ... WHERE ... ORDER BY ...` structure. A query tree enables **semantic checks**, **filter extraction**, and **execution planning**.
 
-Nhưng parser SQL không tự bảo đảm bảng `products` có tồn tại, người dùng có quyền đọc, hoặc chỉ mục phù hợp được sử dụng. Những điều ấy thuộc **kiểm tra tên/quyền** và **tối ưu thực thi** trên trạng thái cơ sở dữ liệu.
+Yet the SQL parser does not guarantee that table `products` exists, that the user has read permission, or that an appropriate index is used. Those belong to **name/permission checking** and **execution optimization** over database state.
 
-### 22.2. JSON và cấu trúc dữ liệu phân cấp
+### 22.2. JSON and Hierarchical Data Structures
 
-Văn bản JSON:
+JSON text:
 
 ~~~json
 {
@@ -1537,21 +1537,21 @@ Văn bản JSON:
 }
 ~~~
 
-có **cú pháp** cho object, array, chuỗi, số, Boolean và null. Parser JSON biến văn bản thành **cấu trúc dữ liệu lồng nhau**. Sau khi parse thành công, ứng dụng vẫn phải kiểm tra **schema/miền**: `quantity` có phải số nguyên dương không, `product` có tồn tại không.
+has **syntax** for objects, arrays, strings, numbers, Booleans, and null. A JSON parser turns text into **nested data structures**. After successful parsing, the application still must validate **schema/domain**: is `quantity` a positive integer, does `product` exist?
 
-Một JSON hợp lệ về cú pháp **không đương nhiên hợp lệ với API nghiệp vụ**.
+Syntactically valid JSON **is not automatically valid for a business API**.
 
-### 22.3. Ngôn ngữ miền cụ thể (*DSL*)
+### 22.3. Domain-Specific Languages (*DSL*)
 
-Một hệ thống có thể hỗ trợ cú pháp lọc đơn giản:
+A system might support a simple filter syntax:
 
 ~~~text
 price >= 10000 AND stock > 0
 ~~~
 
-Thay vì cho người dùng gửi mã Python tùy ý để lọc dữ liệu, hệ thống có thể định nghĩa một **DSL có những loại token và phép toán được cho phép**, parse thành AST, kiểm tra tên trường, kiểu và quyền truy cập rồi đánh giá theo logic riêng.
+Instead of letting users submit arbitrary Python code to filter data, a system can define a **DSL with allowed token types and operators**, parse it into an AST, validate field names, types, and permissions, and evaluate it under controlled logic.
 
-Một AST DSL có thể dùng:
+A DSL AST might use:
 
 ~~~text
 And(
@@ -1560,21 +1560,21 @@ And(
 )
 ~~~
 
-Đây là sơ đồ khái niệm cho **một DSL khác**, không phải ngữ pháp `let` đã xây trong mục 6. Nếu muốn hiện thực nó, phải xây dựng bộ token/ngữ pháp/ngữ nghĩa tương ứng.
+This is a conceptual diagram for a **different DSL**, not the `let` grammar built in section 6. Implementing it requires building its corresponding tokens, grammar, and semantics.
 
-### 22.4. Biên dịch một câu lệnh và giao tiếp hệ thống
+### 22.4. Compiling a Statement and System Interfacing
 
-Trong một ứng dụng thật, AST có thể được dùng để tạo truy vấn tham số hóa, biểu thức lọc, kế hoạch tính toán hoặc code cho môi trường đích. Cấu trúc AST giúp **xác định ranh giới giữa dữ liệu và thao tác**, nhưng không tự cấp quyền hoặc tự làm các thành phần an toàn; cần kiểm tra ngữ nghĩa, ràng buộc và quyền hạn ở những điểm nối thích hợp.
+In real applications, an AST can generate parameterized queries, filter expressions, execution plans, or target-environment code. The AST structure helps **define the boundary between data and operations**, though it does not grant permissions or make components safe on its own; semantic checks, constraints, and authorization are still required at integration boundaries.
 
-## 23. Phân tích cú pháp và an toàn dữ liệu đầu vào
+## 23. Parsing and Input Data Safety
 
-Việc xây parser không chỉ phục vụ compiler. Khi một hệ thống nhận **chuỗi do người dùng cung cấp**, cần phân biệt rõ **dữ liệu** và **cú pháp điều khiển**.
+Building parsers is not only for compilers. Whenever a system receives **user-supplied strings**, it must clearly separate **data** from **control syntax**.
 
-### 23.1. Không dùng `eval` để thay thế parser tùy ý
+### 23.1. Do Not Use `eval` as a Substitute for a Custom Parser
 
-Không nên biến một biểu thức không tin cậy thành mã Python để thực thi bằng `eval` hoặc `exec` rồi coi đó là cách “parse nhanh”. Các cơ chế này có thể tạo ra năng lực thực thi **vượt xa ngôn ngữ mini** nếu không được kiểm soát theo mô hình an toàn thích hợp.
+You should not turn an untrusted expression into Python code executed with `eval` or `exec` as a "quick parser". Those mechanisms expose execution capabilities **far beyond the intended mini language** unless strictly contained under an appropriate security model.
 
-Trong ví dụ của bài, evaluator chỉ hỗ trợ:
+In this lesson's example, the evaluator supports only:
 
 ~~~text
 IntLiteral
@@ -1583,244 +1583,244 @@ Negate
 Binary("+", "-", "*")
 ~~~
 
-Nó không có nút gọi hàm tùy ý, truy cập thuộc tính, import, mở tệp hoặc gọi shell. Đây là **giới hạn phạm vi thực thi**, giúp mô tả chính xác ngôn ngữ nhận vào.
+It has no nodes for arbitrary function calls, attribute access, imports, file opening, or shell commands. This is an **execution scope restriction** that precisely specifies the accepted language.
 
-**Dù vậy, parser giới hạn phép toán không đồng nghĩa hệ thống đã an toàn trước mọi đầu vào:** chuỗi cực dài, số nguyên nhiều chữ số, biểu thức lồng sâu hay số phép nhân lớn vẫn có thể gây tiêu hao tài nguyên.
+**Even so, a parser restricting operators does not automatically make a system safe against all inputs:** huge strings, multi-million-digit integers, deeply nested expressions, or massive multiplications can still exhaust resources.
 
-### 23.2. Tránh ghép chuỗi để tạo SQL
+### 23.2. Avoid String Concatenation to Build SQL
 
-Một truy vấn tạo bằng cách nối **dữ liệu người dùng** vào **cú pháp SQL** có thể mở đường cho SQL injection nếu dữ liệu bị diễn giải như một phần câu lệnh.
+A query constructed by concatenating **user data** into **SQL syntax** opens the door to SQL injection if the data is interpreted as part of the command.
 
-Thay vì tạo truy vấn bằng nối chuỗi tự do, ứng dụng nên dùng **truy vấn tham số hóa** và cơ chế binding của driver phù hợp. Cơ chế đó để CSDL phân biệt **cấu trúc truy vấn** với **giá trị đầu vào**.
+Instead of free-form string concatenation, applications should use **parameterized queries** and driver binding mechanisms. Those mechanisms let the database separate **query structure** from **input values**.
 
-Ý tưởng này tương đồng với việc parser dùng AST: cấu trúc được xác định theo một **ngữ pháp có kiểm soát**, còn giá trị không tự được đối xử như cú pháp điều khiển. Tuy nhiên, parameter binding không thể tự thay thế **kiểm soát quyền**, giới hạn tài nguyên và logic nghiệp vụ.
+This idea parallels how a parser uses an AST: structure is determined by a **controlled grammar**, while values are never treated as control syntax. Still, parameter binding alone does not replace **authorization**, resource limits, and business logic.
 
-### 23.3. Giới hạn tài nguyên cho parser
+### 23.3. Resource Limits for Parsers
 
-Với nguồn không tin cậy, thiết kế hệ thống nên xét:
+For untrusted sources, system design should consider:
 
-- Giới hạn **kích thước nguồn**, số token và độ dài literal.
-- Giới hạn **độ sâu ngoặc và AST**.
-- Ngân sách thời gian và bộ nhớ khi parse/đánh giá.
-- Giới hạn độ lớn số nguyên và phép nhân/lặp nếu có.
-- Quy tắc Unicode, chuẩn hóa ký tự và xử lý lỗi không nhất quán.
-- Phân quyền với các thao tác truy cập tài nguyên bên ngoài.
+- Limits on **source size**, token count, and literal length.
+- Limits on **parenthesis and AST depth**.
+- Time and memory budgets for parsing and evaluation.
+- Bounds on integer magnitude and repeated multiplications if present.
+- Unicode rules, character normalization, and consistent error handling.
+- Permissions for operations accessing external resources.
 
-Trong Python, `RecursionError` do cây quá sâu là một triệu chứng dễ thấy. Tăng vô hạn giới hạn đệ quy **không phải giải pháp tổng quát**; có thể cần parser/evaluator lặp, hạn mức rõ ràng hoặc cách xử lý lỗi từ chối an toàn.
+In Python, `RecursionError` from an overly deep tree is an obvious symptom. Raising the recursion limit arbitrarily **is not a general fix**; you may need an iterative parser/evaluator, explicit quotas, or safe rejection handling.
 
-### 23.4. Cấu trúc đúng không đồng nghĩa hành vi được phép
+### 23.4. Valid Structure Does Not Mean Authorized Behavior
 
-Giả sử người dùng gửi một biểu thức hợp lệ theo ngữ pháp lọc:
+Suppose a user submits an expression valid under a filter grammar:
 
 ~~~text
 salary > 100000
 ~~~
 
-Chỉ vì parser tạo được AST không có nghĩa người dùng có quyền truy vấn trường `salary`. **Authorization** và **schema validation** vẫn là nghĩa vụ riêng. Đây là liên hệ giữa **ngôn ngữ lập trình, hợp đồng dữ liệu và an toàn hệ thống**.
+Simply because the parser builds an AST does not mean the user is authorized to query the `salary` field. **Authorization** and **schema validation** remain separate responsibilities. This connects **programming languages, data contracts, and system security**.
 
-## 24. Những nhầm lẫn phổ biến
+## 24. Common Misconceptions
 
-| Nhầm lẫn | Vì sao chưa đúng | Cách hiểu đúng |
+| Misconception | Why it is inaccurate | Accurate understanding |
 |---|---|---|
-| “Lexer hiểu ý nghĩa chương trình.” | Lexer thường chỉ nhận diện token theo mẫu | Ngữ nghĩa tên/kiểu thuộc tầng khác |
-| “Token và lexeme là một.” | Lexeme là đoạn nguồn, token là đơn vị có loại/giá trị/vị trí | `INT("123")` có loại `INT`, lexeme `"123"` |
-| “Mỗi chữ số là một token.” | Số `123` thường là một literal | Lexer nhận toàn dãy chữ số |
-| “Mỗi định danh bắt đầu bằng `let` phải tách từ khóa.” | `letter` là một lexeme dài hơn | Nhận định danh trọn vẹn rồi kiểm tra từ khóa |
-| “Dấu trừ trong `-3` luôn thuộc token số.” | Tùy quy tắc từ vựng | Trong bài: `MINUS`, `INT`; parser tạo `Negate` |
-| “Parser phải tính ngay giá trị biểu thức.” | Parser chỉ cần xây cấu trúc | Evaluator/compiler xử lý tiếp |
-| “Đúng cú pháp là chạy đúng.” | Tên có thể chưa khai báo hoặc sai kiểu | Cần kiểm tra ngữ nghĩa và điều kiện runtime |
-| “Parse tree giống hệt AST.” | Parse tree có nhiều chi tiết ngữ pháp; AST trừu tượng hóa | Chọn cây theo mục tiêu sử dụng |
-| “Ngoặc luôn phải là nút AST.” | Ngoặc có thể chỉ để định hình cách nhóm | AST giữ cấu trúc nhóm, không nhất thiết giữ ký tự ngoặc |
-| “Thứ tự token đã quyết định duy nhất AST.” | Ngữ pháp có thể mơ hồ | Cần định nghĩa ưu tiên, kết hợp hoặc quy tắc chọn |
-| “Toán tử ở trước phải tính trước.” | Vị trí xuất hiện khác quan hệ ưu tiên | `2+3*4` nhóm thành `2+(3*4)` |
-| “Mọi toán tử cùng ưu tiên đều kết hợp trái.” | Kết hợp là quy tắc của ngôn ngữ | Phải quy định cho từng nhóm toán tử |
-| “CFG kiểm tra được mọi quan hệ tên/kiểu.” | Nhiều tính chất cần môi trường khai báo | Symbol table và semantic analysis |
-| “Đệ quy trái là ngữ pháp sai.” | Nó có thể hợp lệ với parser LR | Vấn đề của recursive descent ngây thơ |
-| “Một parser được sinh tự động luôn đúng.” | Ngữ pháp đầu vào có thể sai hoặc mơ hồ | Kiểm thử và xác minh đặc tả |
-| “Có AST thì an toàn khi thực thi mọi đầu vào.” | AST vẫn có thể yêu cầu tác vụ nguy hiểm hoặc tiêu hao tài nguyên | Giới hạn loại nút, quyền và tài nguyên |
-| “`eval` là parser tiện lợi cho mọi DSL.” | Nó có thể thực thi ngôn ngữ rộng hơn ý định | Xây cú pháp và evaluator giới hạn rõ |
-| “Parser tuyến tính nghĩa là toàn compiler tuyến tính.” | Kiểm tra ngữ nghĩa, tối ưu và sinh mã có chi phí riêng | Phân tích từng giai đoạn và mô hình số học |
-| “Thông báo lỗi không cần vị trí nguồn.” | Khó định vị mã sai hoặc hỗ trợ IDE | Giữ source spans và dòng/cột |
+| "The lexer understands program meaning." | A lexer typically just matches token patterns | Name/type semantics belong to later layers |
+| "Token and lexeme are the same." | A lexeme is raw source text; a token has kind/value/position | `INT("123")` has kind `INT`, lexeme `"123"` |
+| "Each digit is one token." | Number `123` is usually one literal | The lexer scans the whole digit sequence |
+| "Any identifier starting with `let` must split off the keyword." | `letter` is a longer lexeme | Scan full identifier first, then check keywords |
+| "The minus in `-3` always belongs to the number token." | Depends on lexical rules | Here: `MINUS`, `INT`; parser builds `Negate` |
+| "The parser must evaluate the expression immediately." | The parser only needs to build structure | Evaluator/compiler processes it next |
+| "Valid syntax means it runs correctly." | Names may be undeclared or types incompatible | Semantic checks and runtime conditions are required |
+| "Parse tree and AST are identical." | Parse trees keep surface grammar details; ASTs abstract them | Choose the tree matching your goal |
+| "Parentheses must always be AST nodes." | Parentheses often exist only to dictate grouping | The AST keeps the grouping, not necessarily paren tokens |
+| "Token order uniquely determines the AST." | Grammars can be ambiguous | Precedence, associativity, or disambiguation rules are needed |
+| "The leftmost operator executes first." | Appearance order differs from precedence | `2+3*4` groups as `2+(3*4)` |
+| "All operators of equal precedence are left-associative." | Associativity is a language rule | Must be specified per operator group |
+| "CFGs check all name/type relationships." | Many properties need a declaration environment | Symbol tables and semantic analysis handle them |
+| "Left recursion is an invalid grammar." | It is valid for LR parsers | It breaks naive recursive descent |
+| "An auto-generated parser is always right." | The input grammar may be wrong or ambiguous | Test and verify against the specification |
+| "Having an AST makes executing any input safe." | ASTs can still request dangerous actions or exhaust resources | Restrict node kinds, permissions, and resources |
+| "`eval` is a handy parser for any DSL." | It exposes far more of the host language than intended | Build dedicated syntax and bounded evaluators |
+| "A linear parser means a linear compiler." | Semantic checks, optimization, and codegen have separate costs | Analyze each stage and arithmetic model |
+| "Error messages don't need source positions." | Hard to locate faulty code or support IDEs | Keep source spans and line/column info |
 
-## 25. Quy trình thiết kế một ngôn ngữ nhỏ có thể kiểm thử
+## 25. A Testable Process for Designing a Small Language
 
-Nếu bạn cần xây một ngôn ngữ cấu hình, biểu thức số học hay bộ lọc dữ liệu, có thể bắt đầu theo các bước:
+If you need to build a configuration language, arithmetic expression evaluator, or data filter, you can follow these steps:
 
-**Bước 1 — Phát biểu mục đích.** Ngôn ngữ được dùng để tính biểu thức, cấu hình hệ thống hay lọc dữ liệu? Đầu vào đến từ lập trình viên tin cậy hay người dùng bên ngoài?
+**Step 1 — State the purpose.** Is the language for evaluating expressions, configuring a system, or filtering data? Do inputs come from trusted developers or external users?
 
-**Bước 2 — Liệt kê ví dụ hợp lệ và không hợp lệ.** Bao gồm trường hợp rỗng, dấu ngoặc, toán tử, từ khóa, tên dài, số lớn và ký tự lạ.
+**Step 2 — List valid and invalid examples.** Include empty input, parentheses, operators, keywords, long names, large numbers, and invalid characters.
 
-**Bước 3 — Định nghĩa từ vựng.** Viết quy tắc token cho từ khóa, định danh, literal, toán tử, khoảng trắng và chú thích. Quyết định maximal munch, phân biệt hoa–thường và phạm vi Unicode.
+**Step 3 — Define lexical rules.** Specify tokens for keywords, identifiers, literals, operators, whitespace, and comments. Decide maximal munch, case sensitivity, and Unicode scope.
 
-**Bước 4 — Viết ngữ pháp.** Chọn ký hiệu bắt đầu, định nghĩa câu lệnh/biểu thức, mức ưu tiên, tính kết hợp và dấu phân cách. Tự kiểm tra một số chuỗi có khả năng nhập nhằng.
+**Step 4 — Write the grammar.** Pick the start symbol, define statements/expressions, precedence levels, associativity, and delimiters. Check sample strings for potential ambiguity.
 
-**Bước 5 — Chọn cấu trúc AST.** Mỗi loại nút phải có vai trò rõ ràng. Phân biệt những ký hiệu bề mặt có thể bỏ và thông tin cần giữ cho ngữ nghĩa hoặc công cụ.
+**Step 5 — Choose AST node structures.** Every node type should have a clear role. Separate surface punctuation that can be dropped from info needed for semantics or tooling.
 
-**Bước 6 — Cài lexer và parser.** Dùng parser đệ quy đi xuống khi ngữ pháp phù hợp; nếu có đệ quy trái hoặc nhiều nhánh khó phân biệt, thiết kế lại ngữ pháp hoặc chọn thuật toán parser khác.
+**Step 6 — Implement the lexer and parser.** Use recursive descent when the grammar fits; if left recursion or overlapping prefixes arise, redesign the grammar or pick another parsing algorithm.
 
-**Bước 7 — Định nghĩa ngữ nghĩa.** Quy định tên biến, kiểu, cách tính, thứ tự đánh giá, lỗi, overflow và trạng thái môi trường. Chỉ sau bước này mới có thể khẳng định **một AST cụ thể mang nghĩa gì**.
+**Step 7 — Define semantics.** Specify variable names, types, evaluation rules, evaluation order, errors, overflow, and environment state. Only after this step can you state **what a given AST means**.
 
-**Bước 8 — Viết kiểm thử theo từng tầng.** Test token độc lập, AST độc lập, kiểm tra ngữ nghĩa độc lập và cả đường **source → result**.
+**Step 8 — Write layered tests.** Test tokens independently, ASTs independently, semantic checks independently, and end-to-end **source → result**.
 
-**Bước 9 — Thiết kế thông báo lỗi.** Ghi vị trí token, ngữ cảnh, thông tin cần thiết để người học/người dùng sửa nguồn.
+**Step 9 — Design error messages.** Include token location, context, and details needed for learners/users to fix the source.
 
-**Bước 10 — Giới hạn tài nguyên và quyền.** Nhất là với đầu vào không tin cậy: kích thước, độ sâu, số bước, khả năng I/O và các thao tác được phép.
+**Step 10 — Bound resources and permissions.** Especially for untrusted input: size, depth, step count, I/O capabilities, and allowed operations.
 
-### 25.1. Bảng kiểm thử nhanh cho ngôn ngữ `let`
+### 25.1. Quick Test Table for the `let` Language
 
-| Đầu vào | Lexer | Parser | Kết quả ngữ nghĩa theo ví dụ |
+| Input | Lexer | Parser | Semantic outcome per example |
 |---|---|---|---|
-| `""` | Đạt, chỉ EOF | Đạt, chương trình rỗng | Trả môi trường rỗng |
-| `"let x=0;"` | Đạt | Đạt | `x=0` |
-| `"let x=2+3*4;"` | Đạt | Đạt | `x=14` |
-| `"let x=(2+3)*4;"` | Đạt | Đạt | `x=20` |
-| `"let x=10-3-2;"` | Đạt | Đạt | `x=5` |
-| `"let x=-(-3);"` | Đạt | Đạt | `x=3` |
-| `"let x = 2 + ;"` | Đạt | Không đạt | Không đánh giá |
-| `"let x = 2 @ 3;"` | Không đạt | Không chạy | Không đánh giá |
-| `"let x = missing;"` | Đạt | Đạt | Tên chưa định nghĩa |
-| `"let x=1;let x=2;"` | Đạt | Đạt | Tên bị khai báo trùng |
-| `"let x=2"` | Đạt | Không đạt | Thiếu dấu `;` |
-| `"let x=007;"` | Đạt | Đạt | `x=7` theo quy tắc bài |
+| `""` | Pass, EOF only | Pass, empty program | Returns empty environment |
+| `"let x=0;"` | Pass | Pass | `x=0` |
+| `"let x=2+3*4;"` | Pass | Pass | `x=14` |
+| `"let x=(2+3)*4;"` | Pass | Pass | `x=20` |
+| `"let x=10-3-2;"` | Pass | Pass | `x=5` |
+| `"let x=-(-3);"` | Pass | Pass | `x=3` |
+| `"let x = 2 + ;"` | Pass | Fail | Not evaluated |
+| `"let x = 2 @ 3;"` | Fail | Does not run | Not evaluated |
+| `"let x = missing;"` | Pass | Pass | Undefined name |
+| `"let x=1;let x=2;"` | Pass | Pass | Duplicate declaration |
+| `"let x=2"` | Pass | Fail | Missing `;` |
+| `"let x=007;"` | Pass | Pass | `x=7` per lesson rules |
 
-Các giá trị trong bảng là **kỳ vọng thiết kế từ mã minh họa**, chưa phải kết quả chạy một vòng kiểm thử tự động trong quá trình biên soạn.
+Values in this table are **design expectations from the illustrative code**, not the output of running an automated test suite during authoring.
 
-### 25.2. Kiểm tra các bất biến của từng giai đoạn
+### 25.2. Checking Invariants of Each Stage
 
 **Lexer:**
 
-- Token có thứ tự theo vị trí xuất hiện.
-- Mỗi token thường có lexeme thuộc mẫu của loại token tương ứng.
-- Token `EOF` chỉ xuất hiện một lần ở cuối.
-- Khoảng trắng và chú thích được xử lý đúng theo đặc tả.
+- Tokens are ordered by occurrence position.
+- Each token has a lexeme matching its token kind pattern.
+- `EOF` appears exactly once at the end.
+- Whitespace and comments are handled strictly per specification.
 
 **Parser:**
 
-- Nếu báo thành công, toàn bộ chương trình đã được tiêu thụ tới EOF.
-- Cây tạo thành chỉ chứa những loại nút và cấu trúc hợp lệ của ngữ pháp.
-- Phép nhân nhóm trước cộng/trừ; các toán tử nhị phân cùng mức kết hợp trái.
-- Dấu ngoặc thay đổi cấu trúc đúng như người viết yêu cầu.
+- On success, the entire program has been consumed up to EOF.
+- The resulting tree contains only valid node kinds and structures allowed by the grammar.
+- Multiplication binds tighter than addition/subtraction; equal-precedence binary operators associate left.
+- Parentheses alter structure exactly as written.
 
 **Evaluator:**
 
-- Mỗi tên phải có giá trị trong môi trường trước khi dùng.
-- Mỗi khai báo chỉ thực hiện một lần theo chính sách bài.
-- Phép toán trả kết quả theo cây, không phân tích lại văn bản.
-- Chỉ những toán tử `+`, `-`, `*` đã định nghĩa được đánh giá.
+- Every name must exist in the environment before use.
+- Each declaration occurs at most once under the lesson policy.
+- Operations evaluate from the tree without re-parsing text.
+- Only the defined `+`, `-`, `*` operators are evaluated.
 
-Các **bất biến cục bộ** này giúp giới hạn nơi cần tìm lỗi: nếu token sai, sửa lexer; nếu token đúng nhưng cây nhóm sai, sửa parser/ngữ pháp; nếu cây đúng nhưng giá trị sai, sửa ngữ nghĩa hoặc evaluator.
+These **local invariants** help isolate bugs: if tokens are wrong, fix the lexer; if tokens are right but grouping is wrong, fix the parser/grammar; if the tree is right but the value is wrong, fix semantics or the evaluator.
 
-## 26. Bài tập vận dụng
+## 26. Practice Exercises
 
-Các bài tập dùng **ngôn ngữ mini** của mục 6, không phải cú pháp Python đầy đủ. Khi cần tính toán, giả sử các câu lệnh chạy theo thứ tự và mọi biến được khai báo trước khi dùng.
+Exercises use the **mini language** from section 6, not full Python syntax. When computing results, assume statements execute sequentially and every variable is declared before use.
 
-**Bài 1 — Phân biệt ba khái niệm.** Trong nguồn `let price = 1200;`, ký tự, lexeme và token khác nhau thế nào? Hãy liệt kê toàn bộ loại token, kể cả EOF.
+**Exercise 1 — Distinguish three concepts.** In `let price = 1200;`, how do characters, lexemes, and tokens differ? List all token kinds, including EOF.
 
-**Bài 2 — Từ khóa dài nhất.** Lexer phải tách `letter`, `let2` và `let` thành loại token nào? Vì sao không tách `letter` thành `LET` và phần còn lại?
+**Exercise 2 — Longest keyword match.** What token kinds must the lexer produce for `letter`, `let2`, and `let`? Why shouldn't `letter` split into `LET` and the rest?
 
-**Bài 3 — Số âm.** Trong ngôn ngữ bài học, `let x=-42;` có các token gì? AST của phần `-42` ra sao?
+**Exercise 3 — Negative numbers.** In the lesson language, what tokens does `let x=-42;` produce? What is the AST for `-42`?
 
-**Bài 4 — Bỏ khoảng trắng.** Hai nguồn `let x=2+3;` và `let   x = 2 + 3 ;` có cùng dãy token có ý nghĩa không? Còn `a b` và `ab` có giống nhau không?
+**Exercise 4 — Ignoring whitespace.** Do `let x=2+3;` and `let   x = 2 + 3 ;` produce the same meaningful token sequence? What about `a b` and `ab`?
 
-**Bài 5 — Chú thích.** Viết dãy token của `let x = 2; # test`. Phần `# test` có được truyền tới parser trong hiện thực bài không?
+**Exercise 5 — Comments.** Write the token sequence for `let x = 2; # test`. Is `# test` passed to the parser in the lesson implementation?
 
-**Bài 6 — Ngữ pháp EBNF.** Diễn giải ý nghĩa của `{ statement }` trong `program`, và ý nghĩa của `{ ("+"|"-"), term }` trong `expression`.
+**Exercise 6 — EBNF grammar.** Interpret `{ statement }` in `program`, and `{ ("+"|"-"), term }` in `expression`.
 
-**Bài 7 — Ưu tiên.** Vẽ AST của `2 + 3 * 4` và tính kết quả; so sánh với `(2 + 3) * 4`.
+**Exercise 7 — Precedence.** Draw the AST of `2 + 3 * 4` and compute its value; compare with `(2 + 3) * 4`.
 
-**Bài 8 — Tính kết hợp.** Xây AST bằng ký pháp hàm cho `10 - 3 - 2`. Nếu kết hợp phải thay vì trái, kết quả sẽ khác thế nào?
+**Exercise 8 — Associativity.** Write the AST in functional notation for `10 - 3 - 2`. If it were right-associative instead of left-associative, how would the result change?
 
-**Bài 9 — Phủ định.** Xây AST của `-(2 + 3) * 4` và tính giá trị.
+**Exercise 9 — Negation.** Build the AST of `-(2 + 3) * 4` and compute its value.
 
-**Bài 10 — Dấu trừ liên tiếp.** `let x = --5;` có đúng ngữ pháp không? Vì sao? Giá trị là bao nhiêu?
+**Exercise 10 — Consecutive minus signs.** Is `let x = --5;` syntactically valid? Why? What is its value?
 
-**Bài 11 — Parse tree và AST.** Nêu hai chi tiết parse tree thường giữ lại mà AST tối giản có thể bỏ đi. Vì sao công cụ formatter có thể cần CST hoặc AST giữ trivia?
+**Exercise 11 — Parse tree and AST.** Name two details a parse tree usually keeps that a minimal AST may omit. Why might a formatter need a CST or an AST retaining trivia?
 
-**Bài 12 — Ngữ pháp mơ hồ.** Với `E ::= E + E | E * E | INT`, nêu hai cách nhóm biểu thức `2+3*4` và giá trị của từng cách.
+**Exercise 12 — Ambiguous grammar.** Given `E ::= E + E | E * E | INT`, show two ways to group `2+3*4` and the value of each.
 
-**Bài 13 — Lỗi từ vựng.** Nguồn `let x = 7 @ 2;` bị lỗi ở tầng nào? Nếu thêm token `AT` nhưng không thêm quy tắc ngữ pháp, lỗi chuyển sang đâu?
+**Exercise 13 — Lexical error.** At which layer does `let x = 7 @ 2;` fail? If we add token `AT` without adding a grammar rule, where does the error move?
 
-**Bài 14 — Lỗi cú pháp.** Vì sao `let x = 2 + ;` không hợp lệ, dù tất cả ký hiệu đều có loại token?
+**Exercise 14 — Syntax error.** Why is `let x = 2 + ;` invalid even though every symbol has a valid token kind?
 
-**Bài 15 — Lỗi ngữ nghĩa.** `let y = x + 1;` có thể được parse không? Khi nào nó chạy được? Nêu tình huống tương ứng.
+**Exercise 15 — Semantic error.** Can `let y = x + 1;` be parsed? When can it execute? Give an example scenario.
 
-**Bài 16 — Khai báo trùng.** `let x=1; let x=2;` bị từ chối ở lexer, parser hay evaluator minh họa? Muốn cho phép gán lại, cần thay đổi giai đoạn nào?
+**Exercise 16 — Duplicate declaration.** Is `let x=1; let x=2;` rejected by the illustrative lexer, parser, or evaluator? Which stage must change to allow reassignment?
 
-**Bài 17 — Recursive descent.** Vì sao viết `Expression → Expression "+" Term | Term` rồi gọi `parse_expression` ngay đầu hàm có thể gây lặp vô hạn? Viết dạng EBNF phù hợp hơn.
+**Exercise 17 — Recursive descent.** Why does writing `Expression → Expression "+" Term | Term` and calling `parse_expression` immediately at the start of the function cause infinite recursion? Write a better EBNF form.
 
-**Bài 18 — Mã lexer.** Theo quy tắc identifier chỉ ASCII, `let a2 = 10;` có hợp lệ không? `let tên = 10;` sẽ gặp vấn đề nào với lexer minh họa?
+**Exercise 18 — Lexer code.** Under the ASCII-only identifier rule, is `let a2 = 10;` valid? What problem does `let tên = 10;` encounter in the illustrative lexer?
 
-**Bài 19 — Dấu ngoặc thiếu.** Trong `let x = (2 + 3;`, parser sẽ chờ token gì sau khi đọc biểu thức trong ngoặc? Token thật gặp là gì?
+**Exercise 19 — Missing parenthesis.** In `let x = (2 + 3;`, which token does the parser expect after reading the parenthesized expression? What token does it actually find?
 
-**Bài 20 — Truy vết toàn luồng.** Với:
+**Exercise 20 — Full pipeline trace.** Given:
 
 ~~~text
 let x = 4;
 let total = 2 + 3 * (x + 1);
 ~~~
 
-hãy mô tả loại token chính, AST của câu lệnh thứ hai và giá trị cuối của `total`.
+describe the main token kinds, the AST of the second statement, and the final value of `total`.
 
-**Bài 21 — Duyệt AST.** `count_binary_operators` trả gì cho biểu thức `1 + 2 * 3 - 4`? Hãy nhóm theo ưu tiên/kết hợp của bài.
+**Exercise 21 — AST traversal.** What does `count_binary_operators` return for `1 + 2 * 3 - 4`? Group it according to the lesson's precedence/associativity.
 
-**Bài 22 — Hậu tố.** Chuyển `(2 + 3) * 4` thành ký pháp hậu tố. Dạng hậu tố của `2 + 3 * 4` khác ở đâu?
+**Exercise 22 — Postfix.** Convert `(2 + 3) * 4` to postfix notation. How does it differ from the postfix form of `2 + 3 * 4`?
 
-**Bài 23 — Chi phí.** Với nguồn dài L ký tự sinh T token, vì sao lexer quét tiến có thể đạt O(L) bước và parser dự đoán đơn giản có thể đạt O(T)? Những giả định nào làm kết luận về thời gian thực không còn chính xác?
+**Exercise 23 — Cost.** Given a source of L characters yielding T tokens, why can a forward-scanning lexer take O(L) steps and a simple predictive parser take O(T)? What assumptions make actual runtime deviate from unit-step predictions?
 
-**Bài 24 — An toàn.** Vì sao không dùng `eval` Python để xử lý tùy ý một DSL do người dùng nhập? AST giới hạn loại nút giúp ích thế nào, và còn cần giới hạn tài nguyên gì?
+**Exercise 24 — Safety.** Why shouldn't Python's `eval` process an arbitrary user-supplied DSL? How does an AST restricting node kinds help, and what resource limits are still needed?
 
-**Bài 25 — Ngôn ngữ mở rộng.** Muốn thêm phép chia `/` cùng ưu tiên với `*`, cần sửa những tầng nào? Những quyết định ngữ nghĩa nào bắt buộc phải nêu?
+**Exercise 25 — Extending the language.** To add division `/` at the same precedence as `*`, which layers must change? What semantic decisions must be specified?
 
-### Gợi ý đáp án và lập luận
+### Answer Hints and Reasoning
 
-1. **Ký tự** là từng chữ/dấu; **lexeme** là `let`, `price`, `=`, `1200`, `;`; các token lần lượt là **LET, IDENT, EQUAL, INT, SEMI, EOF**. `INT` là loại, `1200` là lexeme.
-2. `letter` và `let2` là **IDENT**, còn `let` là **LET**. Lexer nhận lexeme định danh dài nhất trước khi so sánh **toàn bộ** lexeme với từ khóa dành riêng.
-3. **LET, IDENT, EQUAL, MINUS, INT, SEMI, EOF**. AST biểu thức là `Negate(IntLiteral(42))`; dấu trừ **không** thuộc lexeme `INT`.
-4. Hai câu khai báo tạo **cùng dãy loại/giá trị token** theo quy tắc bỏ khoảng trắng. `a b` là **hai IDENT**, `ab` là **một IDENT**, nên không giống nhau.
-5. Dãy token chính là **LET, IDENT, EQUAL, INT, SEMI, EOF**. Chú thích sau `#` được lexer bỏ, không truyền tới parser minh họa.
-6. `{ statement }` nghĩa là **0 hoặc nhiều câu lệnh**. `{ ("+"|"-"), term }` nghĩa là **0 hoặc nhiều cặp** gồm phép cộng/trừ và một `term`.
-7. `2+3*4` có AST `Binary("+", IntLiteral(2), Binary("*", IntLiteral(3), IntLiteral(4)))`, kết quả **14**. `(2+3)*4` tạo cây tương đương `Multiply(Add(2,3),4)`, kết quả **20**.
-8. AST là `Binary("-", Binary("-", IntLiteral(10), IntLiteral(3)), IntLiteral(2))`; kết hợp trái cho **5**, kết hợp phải `10-(3-2)` cho **9**.
-9. AST tương đương `Multiply(Negate(Add(2,3)),4)`; giá trị **−20**.
-10. **Đúng**, vì `unary → "-" unary` có thể dùng nhiều lần. AST `Negate(Negate(IntLiteral(5)))`; giá trị **5**.
-11. Parse tree thường giữ các nút `term/primary` và token ngoặc/dấu phân cách. Formatter cần khoảng trắng/chú thích và vị trí nguồn để tái tạo đúng hình thức hoặc giữ ý định trình bày.
-12. `2+(3*4)` cho **14**, `(2+3)*4` cho **20**. Ngữ pháp ban đầu chưa ấn định mức ưu tiên.
-13. Gặp `@` chưa có token nên **lexer** báo lỗi. Nếu thêm `AT` mà không có luật dùng token, lexer qua nhưng **parser** báo cấu trúc không hợp lệ.
-14. Sau `+` cần `term`, mà `term` phải bắt đầu bằng `unary`/ `primary` thích hợp; token `SEMI` không đáp ứng.
-15. **Có thể parse**, vì `x` là IDENT hợp lệ. Nó chạy được nếu có **khai báo x trước** và môi trường chứa x, ví dụ `let x=4; let y=x+1;`.
-16. Lexer/parser **thành công**; `execute` từ chối do **chính sách khai báo trùng**. Muốn cho phép ghi đè cho cùng cú pháp, sửa ngữ nghĩa/evaluator; nếu muốn thêm câu gán không có `let`, phải sửa cả ngữ pháp và AST.
-17. Nó tự gọi lại **trước khi tiêu thụ token**, dẫn đến đệ quy không tiến triển. Dạng phù hợp cho cộng kết hợp trái là `expression = term, { "+", term } ;`, sau đó dùng vòng lặp gộp cây từ trái.
-18. `a2` hợp lệ: chữ bắt đầu, chữ số được phép theo sau. Ký tự `ê` trong `tên` không thuộc bộ ký tự identifier ASCII và không là token đơn, nên lexer minh họa báo **LexicalError**.
-19. Sau khi parse `2+3`, parser cần **RPAREN**, nhưng gặp **SEMI**. Vị trí lỗi nằm ở dấu `;`, không phải vì số 3 sai.
-20. Có `LET/IDENT/EQUAL/INT/SEMI` cho câu đầu; câu sau có các token toán tử và ngoặc. AST câu thứ hai là `Let("total", Binary("+", IntLiteral(2), Binary("*", IntLiteral(3), Binary("+", Identifier("x"), IntLiteral(1)))))`; với **x=4**, total bằng **17**.
-21. Biểu thức nhóm thành `(1+(2*3))-4`; có các toán tử **`+`, `*`, `-`**, nên hàm đếm trả **3**.
-22. `(2+3)*4` → **`2 3 + 4 *`**; `2+3*4` → **`2 3 4 * +`**. Sự khác nhau phản ánh **cấu trúc AST**.
-23. Lexer duyệt các ký tự theo chiều tiến, parser tiêu thụ token mà không backtrack với ngữ pháp bài. Chi phí chuyển literal thành số nguyên lớn, cấp phát/chép chuỗi, số học đa độ chính xác và độ sâu đệ quy có thể làm thời gian/bộ nhớ thực khác mô hình bước đơn vị.
-24. `eval` có thể cho phép nhiều thao tác của Python ngoài DSL mong muốn. Parser riêng chỉ tạo **nút AST thuộc tập cho phép**, evaluator chỉ thực thi các nút ấy. Vẫn cần giới hạn **độ dài nguồn, số token, độ sâu, độ lớn số và thời gian đánh giá**, cùng kiểm soát quyền nếu có I/O.
-25. Bổ sung token `SLASH` và nhận `/` trong lexer; cập nhật `term` để cho phép `*` và `/`; mở rộng nút/toán tử mà parser tạo và evaluator xử lý. Cần nêu **chia nguyên hay chia thực, chia cho 0, làm tròn/tràn số, thứ tự đánh giá và miền kiểu dữ liệu**.
+1. **Characters** are individual letters/symbols; **lexemes** are `let`, `price`, `=`, `1200`, `;`; tokens in order are **LET, IDENT, EQUAL, INT, SEMI, EOF**. `INT` is the kind, `1200` is the lexeme.
+2. `letter` and `let2` are **IDENT**, while `let` is **LET**. The lexer scans the longest identifier lexeme before comparing the **entire** lexeme against reserved keywords.
+3. **LET, IDENT, EQUAL, MINUS, INT, SEMI, EOF**. The expression AST is `Negate(IntLiteral(42))`; the minus sign **does not** belong to the `INT` lexeme.
+4. Both declarations produce the **same sequence of token kinds/values** under whitespace-skipping rules. `a b` is **two IDENTs**, `ab` is **one IDENT**, so they are not the same.
+5. The token sequence is **LET, IDENT, EQUAL, INT, SEMI, EOF**. The `# test` comment is skipped by the lexer and not passed to the illustrative parser.
+6. `{ statement }` means **0 or more statements**. `{ ("+"|"-"), term }` means **0 or more pairs** of an addition/subtraction operator and a `term`.
+7. `2+3*4` has AST `Binary("+", IntLiteral(2), Binary("*", IntLiteral(3), IntLiteral(4)))`, value **14**. `(2+3)*4` yields the tree equivalent to `Multiply(Add(2,3),4)`, value **20**.
+8. The AST is `Binary("-", Binary("-", IntLiteral(10), IntLiteral(3)), IntLiteral(2))`; left-associativity gives **5**, whereas right-associative `10-(3-2)` gives **9**.
+9. The AST corresponds to `Multiply(Negate(Add(2,3)),4)`; value **−20**.
+10. **Valid**, because `unary → "-" unary` can apply repeatedly. AST `Negate(Negate(IntLiteral(5)))`; value **5**.
+11. Parse trees typically keep `term/primary` nodes and parenthesis/delimiter tokens. Formatters need whitespace/comments and source spans to reconstruct exact formatting or preserve layout intent.
+12. `2+(3*4)` gives **14**, `(2+3)*4` gives **20**. The naive grammar does not establish precedence.
+13. `@` lacks a token rule so the **lexer** errors. Adding `AT` without a grammar rule lets lexing pass, and the **parser** reports invalid structure.
+14. After `+`, a `term` is needed, which must begin with an appropriate `unary`/`primary`; `SEMI` does not qualify.
+15. **It can parse**, because `x` is a valid IDENT. It can run if **x was declared earlier** and exists in the environment, e.g., `let x=4; let y=x+1;`.
+16. Lexing and parsing **succeed**; `execute` rejects it due to the **duplicate-declaration policy**. Allowing reassignment under the same syntax modifies semantics/evaluator; adding assignment without `let` requires changing grammar and AST as well.
+17. It calls itself **before consuming any token**, causing non-progressing recursion. A suitable EBNF form for left-associative addition is `expression = term, { "+", term } ;`, then folding from the left with a loop.
+18. `a2` is valid: starts with a letter, followed by a digit. The character `ê` in `tên` is not in the ASCII identifier set nor a single-character token, so the illustrative lexer raises **LexicalError**.
+19. After parsing `2+3`, the parser expects **RPAREN**, but encounters **SEMI**. The error position is at `;`, not because `3` is wrong.
+20. First statement has `LET/IDENT/EQUAL/INT/SEMI`; second adds operator and parenthesis tokens. The second AST is `Let("total", Binary("+", IntLiteral(2), Binary("*", IntLiteral(3), Binary("+", Identifier("x"), IntLiteral(1)))))`; with **x=4**, total equals **17**.
+21. Expression groups as `(1+(2*3))-4`; there are operators **`+`, `*`, `-`**, so the count returns **3**.
+22. `(2+3)*4` → **`2 3 + 4 *`**; `2+3*4` → **`2 3 4 * +`**. The difference reflects **AST structure**.
+23. The lexer scans characters forward once, and the parser consumes tokens without backtracking on the lesson grammar. Converting huge literals to integers, string copying/allocating, arbitrary-precision arithmetic, and recursion depth can make real time/memory deviate from a unit-step model.
+24. `eval` exposes broad Python capabilities beyond the intended DSL. A custom parser only constructs **allowed AST nodes**, and the evaluator executes only those nodes. You still need limits on **source length, token count, depth, numeric magnitude, and evaluation time**, plus permissions if I/O exists.
+25. Add token `SLASH` and scan `/` in the lexer; update `term` to allow `*` and `/`; extend AST/parser nodes and evaluator handling. You must specify **integer vs. real division, division by zero, rounding/overflow, evaluation order, and data-type domain**.
 
-## 27. Checklist tự đánh giá
+## 27. Self-Assessment Checklist
 
-- [ ] Tôi phân biệt được **ký tự**, **lexeme**, **token**, loại token và giá trị token.
-- [ ] Tôi hiểu lexer xử lý **khoảng trắng, chú thích, định danh, từ khóa, literal và toán tử** theo đặc tả cụ thể.
-- [ ] Tôi giải thích được quy tắc **khớp dài nhất** và vì sao `letter` không bị chia thành `let` + `ter`.
-- [ ] Tôi biết dấu trừ một ngôi có thể là **một token riêng** rồi được parser gắn vào AST.
-- [ ] Tôi phân biệt **terminal** và **nonterminal** trong ngữ pháp.
-- [ ] Tôi đọc được quy tắc EBNF có **`{}`**, **`[]`** và **`|`**.
-- [ ] Tôi mô tả được cú pháp của ngôn ngữ `let` bằng các tầng `statement`, `expression`, `term`, `unary`, `primary`.
-- [ ] Tôi dựng đúng AST cho phép cộng/nhân/trừ và dấu ngoặc.
-- [ ] Tôi phân biệt **độ ưu tiên** với **tính kết hợp** của toán tử.
-- [ ] Tôi biết ngữ pháp **mơ hồ** là gì và cho được phản ví dụ.
-- [ ] Tôi phân biệt parse tree/CST và AST theo mức độ giữ chi tiết nguồn.
-- [ ] Tôi hiểu parser recursive descent tiêu thụ token và tạo nút AST như thế nào.
-- [ ] Tôi biết vì sao **đệ quy trái trực tiếp** gây vấn đề với recursive descent ngây thơ.
-- [ ] Tôi tách được lỗi **từ vựng**, **cú pháp**, **ngữ nghĩa** và **thực thi**.
-- [ ] Tôi hiểu vai trò của môi trường tên và **symbol table**.
-- [ ] Tôi biết một AST có thể dùng để **đánh giá, duyệt, phân tích, tối ưu và sinh mã**.
-- [ ] Tôi biết biểu thức đúng cú pháp có thể **sai kiểu hoặc dùng tên chưa khai báo**.
-- [ ] Tôi phân tích được chi phí lexer/parser theo số ký tự, token và độ sâu biểu thức dưới các giả định rõ ràng.
-- [ ] Tôi hiểu vai trò của **vị trí nguồn, lỗi có ngữ cảnh và phục hồi lỗi**.
-- [ ] Tôi biết tại sao một DSL không nên tự động thực thi bằng `eval` trên đầu vào không tin cậy.
-- [ ] Tôi liên hệ được lexer/parser/AST với compiler, interpreter, SQL, JSON và công cụ phát triển phần mềm.
+- [ ] I can distinguish **character**, **lexeme**, **token**, token kind, and token value.
+- [ ] I understand how a lexer handles **whitespace, comments, identifiers, keywords, literals, and operators** per a specification.
+- [ ] I can explain the **longest-match** rule and why `letter` is not split into `let` + `ter`.
+- [ ] I know unary minus can be a **separate token** attached to the AST by the parser.
+- [ ] I can distinguish **terminals** and **nonterminals** in a grammar.
+- [ ] I can read EBNF rules using **`{}`**, **`[]`**, and **`|`**.
+- [ ] I can describe the `let` language syntax via `statement`, `expression`, `term`, `unary`, and `primary`.
+- [ ] I can build the right AST for addition/multiplication/subtraction and parentheses.
+- [ ] I distinguish operator **precedence** from **associativity**.
+- [ ] I know what an **ambiguous** grammar is and can give a counterexample.
+- [ ] I distinguish parse tree/CST from AST by how much surface detail they retain.
+- [ ] I understand how a recursive-descent parser consumes tokens and creates AST nodes.
+- [ ] I know why **direct left recursion** causes problems for naive recursive descent.
+- [ ] I can separate **lexical**, **syntactic**, **semantic**, and **runtime** errors.
+- [ ] I understand the role of name environments and **symbol tables**.
+- [ ] I know an AST can be used for **evaluation, traversal, analysis, optimization, and code generation**.
+- [ ] I know a syntactically valid expression can still be **ill-typed or reference undeclared names**.
+- [ ] I can analyze lexer/parser costs in character count, token count, and expression depth under clear assumptions.
+- [ ] I understand the role of **source positions, contextual errors, and error recovery**.
+- [ ] I know why a DSL should not automatically run untrusted input through `eval`.
+- [ ] I can connect lexer/parser/AST concepts to compilers, interpreters, SQL, JSON, and software tooling.
 
-**Điểm cốt lõi:** **phân tích từ vựng** biến ký tự nguồn thành các token có loại và vị trí; **phân tích cú pháp** kiểm tra token theo ngữ pháp và xác định cách các thành phần được nhóm lại; **cây cú pháp** lưu cấu trúc đó để các bước kiểm tra ngữ nghĩa, thông dịch, biên dịch hoặc phân tích mã có thể làm việc trên dữ liệu có hình dạng rõ ràng. Hiểu ba tầng này giúp giải thích vì sao `2+3*4` khác `(2+3)*4`, vì sao một chương trình có thể đúng cú pháp nhưng sai ý nghĩa, và vì sao việc thiết kế một ngôn ngữ tin cậy phải đi từ **quy tắc token → ngữ pháp → AST → hợp đồng ngữ nghĩa**, không chỉ từ việc xử lý một chuỗi văn bản.
+**Key takeaway:** **lexical analysis** turns source characters into typed, positioned tokens; **parsing** checks tokens against a grammar and determines how parts group together; **syntax trees** store that structure so semantic checks, interpretation, compilation, or static analysis can operate on well-defined data. Understanding these three layers explains why `2+3*4` differs from `(2+3)*4`, why a program can be syntactically valid yet semantically wrong, and why designing a reliable language must progress from **token rules → grammar → AST → semantic contracts**, not merely string manipulation.

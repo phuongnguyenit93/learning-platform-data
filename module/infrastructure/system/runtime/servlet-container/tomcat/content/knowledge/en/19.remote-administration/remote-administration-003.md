@@ -1,53 +1,53 @@
-# Vai trò quản trị, tài khoản và giới hạn nguồn truy cập
+# Administrative Roles, Accounts, and Access Source Restrictions
 
-Apache Tomcat là **servlet container** cho các ứng dụng Java web, nhưng một Tomcat instance còn có thể cung cấp giao diện **quản trị từ xa**. Khi cài và bật ứng dụng **Manager** hoặc **Host Manager**, người vận hành có thể xem trạng thái, triển khai hoặc dừng WAR, kiểm tra thông tin JVM và quản lý virtual host. Những khả năng này rất hữu ích cho vận hành, song cũng tạo thành một bề mặt tấn công có quyền cao: tài khoản quản trị bị lộ có thể dẫn tới thay đổi ứng dụng đang chạy, lộ thông tin hệ thống hoặc chiếm quyền trong phạm vi process Tomcat.
+Apache Tomcat is a **servlet container** for Java web applications, and a Tomcat instance can also provide **remote administration** interfaces. When the **Manager** or **Host Manager** applications are installed and enabled, operators can inspect status, deploy or stop WARs, inspect JVM information, and manage virtual hosts. These capabilities are highly useful operationally, but they also create a high-privilege attack surface: a compromised admin account can lead to modifying running applications, leaking system information, or gaining execution within the Tomcat process scope.
 
-Bài này thuộc chương **Quản trị từ xa** của module `RUNTIME_SERVLET_CONTAINER_TOMCAT`: tìm hiểu kiến trúc và vận hành Apache Tomcat, từ Connector, lifecycle và triển khai WAR tới TLS, logging, giám sát, hiệu năng và xử lý sự cố production. Chủ đề trọng tâm là **phân quyền theo role của Manager/Host Manager, quản lý tài khoản, giới hạn nguồn truy cập và thiết kế đường quản trị tin cậy**.
+This lesson belongs to the **Remote Administration** chapter of the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module: exploring Apache Tomcat architecture and operations, from Connectors, lifecycle, and WAR deployment to TLS, logging, monitoring, performance, and production troubleshooting. The core focus is **role-based access control for Manager/Host Manager, account management, source access restrictions, and designing trusted administrative paths**.
 
-**Nguyên tắc cốt lõi:** chỉ những người và hệ thống đã được cấp quyền cụ thể mới được truy cập giao diện quản trị, qua đường mạng được kiểm soát, với tài khoản có quyền tối thiểu, TLS hợp lệ và dấu vết kiểm toán. **Không công khai Manager/Host Manager trên Internet rồi chỉ dựa vào mật khẩu.**
+**Core principle:** only specifically authorized individuals and systems may access administrative interfaces, over controlled network paths, using least-privilege accounts, valid TLS, and audit trails. **Never expose Manager/Host Manager to the Internet and rely solely on passwords.**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt ứng dụng Manager, Host Manager và giao diện quản trị nền tảng khác.
-2. Giải thích các role `manager-gui`, `manager-script`, `manager-jmx`, `manager-status`, `admin-gui` và `admin-script`.
-3. Thiết kế account cho người vận hành, pipeline deploy và monitoring theo nguyên tắc **least privilege**.
-4. Phân biệt cơ chế authentication của Realm với mạng truy cập và phân quyền role.
-5. Cấu hình nguồn truy cập theo IP/CIDR bằng `RemoteCIDRValve` hoặc `RemoteAddrValve` trong đúng Context.
-6. Giải thích rủi ro khi Tomcat chạy sau reverse proxy và địa chỉ client có thể bị diễn giải lại.
-7. Đề xuất đường quản trị qua VPN/bastion/SSH tunnel hoặc mạng nội bộ, có TLS và logging phù hợp.
-8. Kiểm thử các tình huống cho phép và từ chối mà không làm gián đoạn production.
-9. Xử lý sự cố 401/403, sai role, sai địa chỉ IP, TLS, access log và credentials.
+1. Distinguish the Manager application, Host Manager, and other platform management interfaces.
+2. Explain the `manager-gui`, `manager-script`, `manager-jmx`, `manager-status`, `admin-gui`, and `admin-script` roles.
+3. Design accounts for operators, deployment pipelines, and monitoring following the **least privilege** principle.
+4. Distinguish Realm authentication mechanisms from network access controls and role authorization.
+5. Configure IP/CIDR source restrictions using `RemoteCIDRValve` or `RemoteAddrValve` in the right Context.
+6. Explain risks when Tomcat runs behind a reverse proxy and how client addresses can be reinterpreted.
+7. Propose administrative paths over VPN/bastion/SSH tunnel or internal networks with appropriate TLS and logging.
+8. Test allow and deny scenarios without disrupting production.
+9. Troubleshoot 401/403 errors, wrong roles, wrong IP addresses, TLS, access logs, and credentials.
 
-## 2. Quản trị từ xa của Tomcat là gì?
+## 2. What Is Tomcat Remote Administration?
 
-Quản trị từ xa ở đây là truy cập các endpoint quản lý Tomcat từ một trình duyệt, công cụ HTTP, pipeline hoặc mạng khác với máy chủ. Có nhiều phương tiện:
+Remote administration here refers to accessing Tomcat management endpoints from a browser, HTTP tool, pipeline, or network other than the server itself. Multiple mechanisms exist:
 
-| Thành phần | Công dụng | Bề mặt rủi ro |
+| Component | Purpose | Risk Surface |
 |---|---|---|
-| **Manager web application** | Xem status, deploy/undeploy/start/stop/reload ứng dụng; text API và JMX proxy theo role | Quyền tác động trực tiếp đến WAR/Context và runtime |
-| **Host Manager web application** | Quản lý virtual host trong Engine theo role | Thay đổi khả năng phục vụ ứng dụng theo Host |
-| **JMX/RMI hay monitoring agent** | Truy xuất/điều khiển MBeans và metric, tùy endpoint | Có thể rất mạnh; không phải URL của Manager |
-| **SSH/RDP/terminal trên server** | Quản trị file, service và tiến trình hệ điều hành | Quyền OS; cần IAM, network policy và audit riêng |
-| **CI/CD deployment API** | Gọi text Manager API hoặc nền tảng deploy ngoài Tomcat | Service account có thể triển khai mã lên container |
+| **Manager web application** | View status, deploy/undeploy/start/stop/reload apps; text API and JMX proxy by role | Direct ability to affect WARs/Contexts and runtime |
+| **Host Manager web application** | Manage virtual hosts in the Engine by role | Alters application serving availability by Host |
+| **JMX/RMI or monitoring agent** | Retrieve/control MBeans and metrics, depending on endpoint | Can be very powerful; not a Manager URL |
+| **SSH/RDP/terminal on server** | Manage OS files, services, and processes | OS privileges; requires separate IAM, network policy, and audit |
+| **CI/CD deployment API** | Calls text Manager API or external deployment platform | Service account can deploy code into the container |
 
-Bài tập trung vào **HTTP management web applications** có sẵn trong một số Tomcat distributions. Các ứng dụng này thường có context path:
+This lesson focuses on the **HTTP management web applications** bundled with some Tomcat distributions. These applications typically have context paths:
 
 ~~~text
 /manager
 /host-manager
 ~~~
 
-Chúng không phải phần bắt buộc của Servlet specification và không nhất thiết được cài trong mọi image hoặc distribution. Nếu không cần remote administration, **không cài hoặc gỡ/không deploy** các webapp quản trị theo quy trình tổ chức là biện pháp giảm bề mặt tấn công mạnh hơn việc chỉ ẩn link trên trang chủ.
+They are not a mandatory part of the Servlet specification and are not necessarily installed in every image or distribution. If remote administration is unnecessary, **not installing or undeploying/not deploying** these management webapps per organizational procedure reduces the attack surface far more effectively than hiding links on a homepage.
 
-### 2.1. Quản trị ứng dụng khác quản trị hệ điều hành
+### 2.1. Application Management vs. OS Administration
 
-Một tài khoản có `manager-script` không mặc nhiên là tài khoản Windows/Linux có quyền quản trị server. Ngược lại, nếu người dùng deploy được WAR chứa mã tùy ý thì mã đó có thể chạy với quyền của **process Tomcat**. Vì thế, quyền deploy là quyền nhạy cảm và cần bảo vệ tương đương một khả năng triển khai code vào môi trường chạy.
+An account with `manager-script` is not inherently a Windows/Linux account with server admin privileges. Conversely, if a user can deploy a WAR containing arbitrary code, that code can run with the privileges of the **Tomcat process**. Therefore, deployment rights are sensitive privileges and must be protected on par with the ability to deploy code into the runtime environment.
 
-Hạn chế quyền OS của user chạy Tomcat, quyền đọc secrets/keystore, kết nối mạng outbound và quyền ghi file giúp giảm thiệt hại nếu kênh quản trị bị lạm dụng. Cơ chế role của Tomcat **không thay thế** hardening của hệ điều hành và container platform.
+Restricting the OS permissions of the Tomcat service user, read access to secrets/keystores, outbound network connections, and file write permissions limits blast radius if the management channel is abused. Tomcat's role system **does not replace** OS and container platform hardening.
 
-### 2.2. Các lớp phòng vệ cùng lúc
+### 2.2. Simultaneous Defense Layers
 
 ~~~mermaid
 flowchart TD
@@ -62,90 +62,90 @@ flowchart TD
     A --> LOG[Audit logs + change records]
 ~~~
 
-Sơ đồ mô tả các lớp kiểm soát khuyến nghị. Tùy kiến trúc, một vài lớp có thể nằm ở VPN gateway hoặc reverse proxy, nhưng điều đó phải được chứng minh bằng trust boundary và cấu hình thực tế. **Không lớp nào nên bị bỏ qua chỉ vì một lớp khác có vẻ đang hoạt động.**
+This diagram illustrates recommended control layers. Depending on architecture, some layers may reside at a VPN gateway or reverse proxy, but that must be proven by trust boundaries and actual configuration. **No layer should be omitted simply because another layer appears to be working.**
 
-## 3. Những interface của Manager và role tương ứng
+## 3. Manager Interfaces and Their Corresponding Roles
 
-Tomcat Manager có nhiều interface phục vụ đối tượng khác nhau. **Role quyết định interface nào được phép dùng**, không chỉ quyết định “có thể đăng nhập Manager hay không”.
+Tomcat Manager provides multiple interfaces for different audiences. **The role determines which interface may be used**, not merely "whether someone can log into Manager."
 
-| Role | Quyền / interface điển hình | Nên cấp cho |
+| Role | Typical Privileges / Interface | Should Be Granted To |
 |---|---|---|
-| `manager-gui` | HTML Manager interface và status pages có thể truy cập từ GUI | Người vận hành dùng trình duyệt theo quy trình |
-| `manager-script` | Text-based Manager API, deploy/undeploy và các action script | Service account CI/CD được phê duyệt |
-| `manager-jmx` | JMX proxy của Manager qua HTTP | Công cụ quản trị JMX chuyên dụng; quyền rất nhạy cảm |
-| `manager-status` | Trang/status API hiển thị tình trạng server trong phạm vi được hỗ trợ | Tài khoản monitoring chỉ cần quan sát |
+| `manager-gui` | HTML Manager interface and status pages accessible from GUI | Operators using a browser under approved procedures |
+| `manager-script` | Text-based Manager API, deploy/undeploy, and script actions | Approved CI/CD service accounts |
+| `manager-jmx` | Manager's JMX proxy over HTTP | Specialized JMX admin tools; highly sensitive privilege |
+| `manager-status` | Server status page/API within supported scope | Monitoring accounts needing read-only observation |
 
-Không hiểu `manager-status` là quyền “được xem mọi thứ” hoặc `manager-jmx` là “chỉ được xem metric”. JMX proxy có thể cho phép thao tác vượt quá chỉ đọc tùy MBean và operation được gọi. `manager-script` có khả năng thay đổi deployment, nên cũng phải được coi là quyền cao.
+Do not interpret `manager-status` as "view everything" or `manager-jmx` as "read-only metrics." JMX proxy can permit actions beyond read-only depending on the MBean and operation invoked. `manager-script` can alter deployments and must likewise be treated as high privilege.
 
-### 3.1. Đường dẫn tiêu biểu
+### 3.1. Representative Paths
 
-| Interface | URL ví dụ (nếu ứng dụng được cài ở path mặc định) | Role |
+| Interface | Example URL (if installed at default path) | Role |
 |---|---|---|
 | HTML Manager | `/manager/html` | `manager-gui` |
 | Text Manager | `/manager/text/list` | `manager-script` |
-| JMX proxy | `/manager/jmxproxy/` và query tương ứng | `manager-jmx` |
-| Server status | `/manager/status` hoặc `/manager/status/all` theo interface | `manager-status` hoặc role tương ứng có quyền status |
+| JMX proxy | `/manager/jmxproxy/` and corresponding query | `manager-jmx` |
+| Server status | `/manager/status` or `/manager/status/all` per interface | `manager-status` or a role with status privilege |
 
-Các URL trên là ví dụ về **interface**, không phải danh sách mọi endpoint/action. Tomcat có thể áp dụng quy tắc role kết hợp trên một số đường dẫn; cần đối chiếu tài liệu đúng version để xác định capability chính xác. Context path có thể được đổi theo deployment. Trước khi dùng API thực, kiểm tra endpoint và privilege requirement của bản đang chạy.
+These URLs are examples of **interfaces**, not an exhaustive list of all endpoints/actions. Tomcat may apply combined role rules on certain paths; check documentation for your exact version to confirm capabilities. Context paths can also be customized per deployment. Before using an API in practice, verify the endpoints and privilege requirements of the running version.
 
-### 3.2. Vì sao phải tách manager-gui khỏi manager-script?
+### 3.2. Why Separate `manager-gui` from `manager-script`?
 
-Tomcat Manager HTML interface có cơ chế giảm rủi ro **CSRF** cho thao tác thay đổi trạng thái. Ngược lại, **text API và JMX proxy thường không có bảo vệ CSRF kiểu HTML** vì chúng được thiết kế cho script/client máy. Nếu **cùng một tài khoản trình duyệt** được cấp `manager-gui` lẫn `manager-script` hoặc `manager-jmx`, một yêu cầu độc hại có thể cố khai thác giao diện không được bảo vệ CSRF tương ứng khi trình duyệt đang có HTTP authentication/session.
+The Tomcat Manager HTML interface has **CSRF** mitigation mechanisms for state-changing actions. By contrast, **the text API and JMX proxy generally lack HTML-style CSRF protection** because they are designed for scripts and machine clients. If **the same browser-used account** holds both `manager-gui` and `manager-script` or `manager-jmx`, a malicious request could attempt to exploit the unprotected text/JMX interface while the browser holds an active HTTP authentication/session.
 
-Vì vậy, tài liệu Tomcat khuyến nghị **không cấp `manager-script` hoặc `manager-jmx` cho user có `manager-gui`**. Tách tài khoản là một **ranh giới an toàn quan trọng**, không chỉ là phép chia role để dễ kiểm toán.
+Accordingly, Tomcat documentation recommends **not granting `manager-script` or `manager-jmx` to users who hold `manager-gui`**. Account separation is a **critical security boundary**, not merely role organization for easier auditing.
 
-Ví dụ tổ chức:
+Organizational example:
 
 ~~~text
 human-ops-gui     -> manager-gui
 ci-deployer       -> manager-script
 metric-observer   -> manager-status
-controlled-jmx    -> manager-jmx (chỉ khi có nhu cầu rõ)
+controlled-jmx    -> manager-jmx (only when clearly needed)
 ~~~
 
-Không đưa `manager-gui,manager-script,manager-jmx` vào cùng một account “admin tổng hợp” cho tiện.
+Do not combine `manager-gui,manager-script,manager-jmx` into a single "all-in-one admin" account for convenience.
 
-## 4. Host Manager: admin-gui và admin-script
+## 4. Host Manager: `admin-gui` and `admin-script`
 
-**Host Manager** khác Manager:
+**Host Manager** differs from Manager:
 
-- Manager quản trị các web applications/Context trong phạm vi được cấu hình.
-- Host Manager quản trị **virtual hosts** (Host) trong Engine và có thể thay đổi topology phục vụ request.
+- Manager administers web applications/Contexts within its configured scope.
+- Host Manager administers **virtual hosts** (Host) within the Engine and can alter request-serving topology.
 
-Hai role thường gặp:
+Two common roles:
 
-| Role | Interface | Rủi ro cần xét |
+| Role | Interface | Risks to Consider |
 |---|---|---|
-| `admin-gui` | HTML Host Manager | Người dùng có thể quản lý Host trong phạm vi được cho phép |
-| `admin-script` | Text Host Manager API | Automation có thể thêm/xóa/thay đổi Host; tác động lớn |
+| `admin-gui` | HTML Host Manager | Users can manage Hosts within allowed scope |
+| `admin-script` | Text Host Manager API | Automation can add/remove/modify Hosts; high impact |
 
-URL ví dụ:
+Example URLs:
 
 ~~~text
 /host-manager/html
 /host-manager/text/list
 ~~~
 
-Cũng nên **tách account dùng GUI và account dùng script**, tránh tạo cầu nối CSRF và khó audit. Trong phần lớn CI/CD triển khai WAR, **không cần** role Host Manager: pipeline chỉ cần quyền `manager-script` ở đúng phạm vi Tomcat/Host đã được quy hoạch. Không cấp `admin-script` chỉ vì pipeline đang gặp lỗi deploy ứng dụng.
+You should also **separate GUI accounts from script accounts** to avoid CSRF bridges and simplify auditing. In most WAR-deploying CI/CD pipelines, Host Manager roles are **not needed**: the pipeline only needs `manager-script` scoped to the planned Tomcat/Host. Do not grant `admin-script` just because a pipeline encounters an application deploy error.
 
-Việc có quyền Host Manager cũng không đồng nghĩa container sẽ thay đổi được DNS record, firewall, certificate bên ngoài hay các route reverse proxy. Host là một thành phần trong cấu trúc Tomcat; mạng và hệ thống định tuyến bên ngoài vẫn phải được quản trị riêng.
+Having Host Manager privileges also does not mean the container can modify DNS records, firewalls, external certificates, or reverse proxy routes. A Host is a component inside Tomcat's structure; external networking and routing still require separate administration.
 
-## 5. Nguồn xác thực: Realm và UserDatabase
+## 5. Authentication Sources: Realm and UserDatabase
 
-Manager và Host Manager thường dựa vào hệ thống **Tomcat Realm** để xác minh tài khoản và lấy role. Bản cài mặc định có thể dùng `UserDatabaseRealm` hoặc cấu hình Realm khác theo Engine/Host/Context.
+Manager and Host Manager typically rely on **Tomcat Realms** to verify accounts and retrieve roles. A default installation may use `UserDatabaseRealm` or another Realm configured at Engine/Host/Context level.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `tomcat-users.xml` | User, role và mapping theo cấu hình user database tương ứng |
-| `UserDatabase` resource | Cung cấp kho tài khoản cho UserDatabaseRealm |
-| `UserDatabaseRealm` | Xác thực user và trả về role thông qua resource user database |
-| `JNDIRealm` / `DataSourceRealm` / Realm khác | Có thể tích hợp identity store ngoài Tomcat theo chính sách |
-| `CredentialHandler` | Kiểm tra credential bằng thuật toán/định dạng được cấu hình |
-| Manager application security constraints | Dùng role để quyết định user được gọi interface nào |
+| `tomcat-users.xml` | Users, roles, and mappings per corresponding user database config |
+| `UserDatabase` resource | Supplies the account store for `UserDatabaseRealm` |
+| `UserDatabaseRealm` | Authenticates users and returns roles via the user database resource |
+| `JNDIRealm` / `DataSourceRealm` / other Realms | Can integrate external identity stores per policy |
+| `CredentialHandler` | Verifies credentials using the configured algorithm/format |
+| Manager application security constraints | Uses roles to decide which interfaces a user may call |
 
-**Quan trọng:** việc khai user trong `tomcat-users.xml` chỉ có hiệu lực nếu Realm đang áp dụng thực sự đọc kho user đó. Nếu ứng dụng chạy trong Context/Host có Realm khác, file XML này có thể không phải nguồn xác thực cho request.
+**Important:** declaring a user in `tomcat-users.xml` only takes effect if the active Realm actually reads that user store. If the application runs in a Context/Host with a different Realm, this XML file may not be the authentication source for the request.
 
-### 5.1. Mẫu tomcat-users.xml chỉ cho môi trường lab
+### 5.1. Sample `tomcat-users.xml` for Lab Environments Only
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -168,91 +168,91 @@ Manager và Host Manager thường dựa vào hệ thống **Tomcat Realm** đ�
 </tomcat-users>
 ~~~
 
-**Đây không phải cấu hình production.** Mật khẩu minh họa là placeholder; không tạo các account này trên hệ thống đang phục vụ thật. Với Realm/credential handler tương ứng, mật khẩu nên lưu theo dạng băm được hỗ trợ và đáp ứng policy của tổ chức; cấu hình cần có quyền file, rotation, audit và cơ chế thu hồi. Những account quản trị mạnh không nên dùng chung mật khẩu hoặc tái sử dụng tài khoản cá nhân.
+**This is not a production configuration.** Illustrative passwords are placeholders; never create these accounts on live systems. With the corresponding Realm/credential handler, passwords should be stored in a supported hashed form meeting organizational policy; configurations need proper file permissions, rotation, auditing, and revocation mechanisms. High-privilege admin accounts must not share passwords or reuse personal accounts.
 
-### 5.2. Roles không phải user groups tùy ý
+### 5.2. Roles Are Not Arbitrary User Groups
 
-Tên `manager-script`, `manager-gui`, `manager-jmx`, `manager-status`, `admin-gui`, `admin-script` là những role mà management webapps nhận biết. Role nghiệp vụ như `ORDER_ADMIN` của ứng dụng orders **không tự cho phép** truy cập Manager. Cần ngăn việc đồng bộ nhóm IAM hoặc mapping role thiếu kiểm soát vô tình cấp quyền quản trị Tomcat cho các tài khoản nghiệp vụ.
+`manager-script`, `manager-gui`, `manager-jmx`, `manager-status`, `admin-gui`, and `admin-script` are the role names recognized by the management webapps. Business roles such as `ORDER_ADMIN` from an orders application **do not automatically grant** access to Manager. Prevent uncontrolled IAM group syncs or role mappings from accidentally granting Tomcat admin privileges to business accounts.
 
-### 5.3. Đặt Realm ở Engine, Host hay Context
+### 5.3. Placing the Realm at Engine, Host, or Context Level
 
-Realm ở cấp cao có thể được các thành phần con sử dụng theo quy tắc kế thừa khi không cấu hình Realm riêng. Có thể tách nguồn xác thực quản trị khỏi ứng dụng nghiệp vụ bằng Realm hoặc topology phù hợp.
+A Realm at a higher level can be inherited by child components when no dedicated Realm is configured. You can separate administrative authentication sources from business applications using appropriate Realms or topologies.
 
-- **Engine-level Realm:** nhiều Host/Context có thể cùng dùng; thay đổi có phạm vi ảnh hưởng rộng.
-- **Host-level Realm:** giới hạn theo Host trong cấu trúc Tomcat.
-- **Context-level Realm:** giúp một ứng dụng dùng Realm riêng khi được cấu hình.
+- **Engine-level Realm:** multiple Hosts/Contexts may share it; changes have broad impact.
+- **Host-level Realm:** scoped to a Host in Tomcat's structure.
+- **Context-level Realm:** allows a single application to use its own Realm when configured.
 
-Không giả định mọi tài khoản trong một Realm đều được dùng ở mọi ứng dụng: deployment descriptor của từng webapp vẫn quyết định role/constraint. Tuy nhiên, **nhầm phạm vi Realm** có thể khiến quyền quản trị rộng hơn dự kiến.
+Do not assume every account in a Realm works in every application: each webapp's deployment descriptor still controls roles/constraints. However, **misplaced Realm scope** can make administrative privileges broader than intended.
 
-### 5.4. Không coi tomcat-users.xml là secret manager
+### 5.4. Do Not Treat `tomcat-users.xml` as a Secret Manager
 
-File cấu hình tài khoản là một phần của cấu hình vận hành Tomcat. Không lưu mật khẩu plaintext trên repository hay đưa file đó vào WAR hoặc artifact công khai. Các môi trường có IAM/LDAP/credential store thường cần quản trị account lifecycle, MFA ở lớp truy cập và chính sách mật khẩu/rotation độc lập với deployment.
+The account configuration file is part of Tomcat's operational configuration. Never store plaintext passwords in repositories or bundle the file into WARs or public artifacts. Environments with IAM/LDAP/credential stores generally require account lifecycle management, MFA at the access layer, and password/rotation policies independent of deployment.
 
-Nên duy trì bản ghi: ai yêu cầu account, ai phê duyệt, những role nào, nguồn IP/mạng nào, ngày hiệu lực và cách thu hồi.
+Maintain records of: who requested the account, who approved it, which roles, which IP/network sources, validity dates, and revocation procedures.
 
-## 6. Thiết kế account theo quyền tối thiểu
+## 6. Designing Accounts with Least Privilege
 
-Một phương án phân tách dễ vận hành:
+An easy-to-operate separation scheme:
 
-| Đối tượng | Account | Role cần thiết | Kênh truy cập | Phạm vi |
+| Subject | Account | Required Role | Access Channel | Scope |
 |---|---|---|---|---|
-| Operator kiểm tra GUI | Tài khoản người dùng riêng | `manager-gui` | VPN + HTTPS + MFA ở gateway | Tomcat instance được phân công |
-| Pipeline triển khai ứng dụng | Service account riêng | `manager-script` | Private CI runner + HTTPS/mTLS | Endpoint deploy được kiểm soát |
-| Monitoring chỉ đọc | Tài khoản quan sát | `manager-status` nếu cần | Monitoring subnet; tốt hơn là metrics chuyên dụng khi phù hợp | Status, không deploy |
-| JMX administration | Account chuyên trách | `manager-jmx` chỉ khi thật cần | Kênh quản trị riêng, logging chi tiết | MBeans được phê duyệt |
-| Virtual host operator | Human account riêng | `admin-gui` | Bastion/VPN + HTTPS | Host Manager theo quyền |
-| Host automation | Service account riêng | `admin-script` chỉ khi cần quản lý Host | CI/IaC runner giới hạn mạng | Host-management API |
+| Operator checking GUI | Individual user account | `manager-gui` | VPN + HTTPS + gateway MFA | Assigned Tomcat instances |
+| Application deploy pipeline | Dedicated service account | `manager-script` | Private CI runner + HTTPS/mTLS | Controlled deploy endpoint |
+| Read-only monitoring | Observer account | `manager-status` if needed | Monitoring subnet; dedicated metrics preferred where suitable | Status, no deploy |
+| JMX administration | Dedicated account | `manager-jmx` only when truly needed | Dedicated admin channel, detailed logging | Approved MBeans |
+| Virtual host operator | Individual human account | `admin-gui` | Bastion/VPN + HTTPS | Host Manager per permission |
+| Host automation | Dedicated service account | `admin-script` only when managing Hosts | Network-restricted CI/IaC runner | Host-management API |
 
-MFA thường được thực thi ở VPN/SSO/proxy hoặc IdP; **không mặc định** Tomcat Manager BASIC authentication tự có MFA. Nếu policy yêu cầu MFA cho người vận hành, phải có một lớp thực thi MFA thực sự hoặc cơ chế xác thực tích hợp đã kiểm chứng.
+MFA is typically enforced at the VPN/SSO/proxy or IdP; **do not assume** Tomcat Manager BASIC authentication natively includes MFA. If policy requires MFA for human operators, an actual MFA enforcement layer or verified integrated auth mechanism must exist.
 
-### 6.1. Service account không phải người dùng thông thường
+### 6.1. Service Accounts Are Not Regular User Accounts
 
-Service account cần:
+A service account needs:
 
-- Một owner/team chịu trách nhiệm, không có user chia sẻ danh tính.
-- Chỉ role tối thiểu phục vụ tác vụ đã được phê duyệt.
-- Credential lưu trong CI secret store, không hardcode script, không đưa qua URL.
-- Rotation và revoke có thử nghiệm.
-- Giới hạn nguồn truy cập theo runner/network và TTL nếu hạ tầng hỗ trợ.
-- Audit phân biệt pipeline, ứng dụng, môi trường và release ID.
+- An accountable owner/team, with no shared human identities.
+- Only the minimum role needed for the approved task.
+- Credentials stored in a CI secret store, never hardcoded in scripts or passed in URLs.
+- Tested rotation and revocation.
+- Access restricted by runner/network source and TTL if supported by infrastructure.
+- Auditing distinguishing pipeline, application, environment, and release ID.
 
-Nếu một script chỉ cần status, không cấp `manager-script`. Nếu pipeline cần deploy một ứng dụng trong một Host, không cấp `admin-script`.
+If a script only needs status, do not grant `manager-script`. If a pipeline only deploys one app on a Host, do not grant `admin-script`.
 
-### 6.2. Chia môi trường
+### 6.2. Environment Separation
 
-Không dùng cùng account/credential giữa dev, staging và production. Một credential bị lộ ở môi trường test không được trở thành quyền deploy production. Mỗi môi trường nên có network boundary, Realm/credential store và cấp quyền khác nhau theo mức rủi ro.
+Never share accounts/credentials across dev, staging, and production. A credential leaked in a test environment must never unlock production deployment rights. Each environment should have distinct network boundaries, Realms/credential stores, and privilege levels commensurate with risk.
 
-### 6.3. Phê duyệt quyền và quyền “khẩn cấp”
+### 6.3. Privilege Approval and "Emergency" Access
 
-Tài khoản break-glass có thể cần để ứng phó sự cố nhưng nên:
+Break-glass accounts may be necessary for incident response, but should:
 
-- Được bảo vệ bằng secret vault và quy trình phê duyệt hai người khi phù hợp.
-- Có log truy cập, thời hạn sử dụng và rotate sau sự kiện.
-- Không được dùng cho hoạt động deploy thường ngày.
-- Có runbook thu hồi, xác minh người chịu trách nhiệm và post-incident review.
+- Be protected by a secret vault and two-person approval where appropriate.
+- Have access logs, limited validity duration, and rotation after the event.
+- Never be used for routine daily deployments.
+- Have a revocation runbook, accountable owner verification, and post-incident review.
 
-Không tạo “superuser vĩnh viễn” không kiểm toán được chỉ để tránh rắc rối với role.
+Do not create an unaudited "permanent superuser" simply to avoid dealing with roles.
 
-## 7. Giới hạn nguồn truy cập bằng IP và CIDR
+## 7. Restricting Access Sources with IP and CIDR
 
-Phân quyền role trả lời **“người dùng được phép làm gì?”**; giới hạn địa chỉ nguồn trả lời **“request từ kết nối/mạng nào có thể đi đến giao diện quản trị?”**. Một người có đúng tài khoản nhưng kết nối từ mạng Internet công khai không nên được phép truy cập Manager nếu policy chỉ cho phép VPN hoặc subnet quản trị.
+Role authorization answers **"what is the user allowed to do?"**; source address restriction answers **"from which connections/networks can requests reach the admin interface?"**. Someone holding valid credentials but connecting from the public Internet must not be allowed to reach Manager if policy permits only VPN or admin subnets.
 
-Tomcat hỗ trợ các Valve kiểm soát địa chỉ request:
+Tomcat supports request address control Valves:
 
-- `org.apache.catalina.valves.RemoteCIDRValve`: danh sách địa chỉ/subnet theo CIDR.
-- `org.apache.catalina.valves.RemoteAddrValve`: biểu thức chính quy khớp địa chỉ được nhìn thấy từ request.
+- `org.apache.catalina.valves.RemoteCIDRValve`: CIDR-based list of addresses/subnets.
+- `org.apache.catalina.valves.RemoteAddrValve`: regular expression matching the address seen from the request.
 
-Chúng có thể được cấu hình ở cấp Context để chỉ giới hạn Manager hoặc Host Manager, thay vì áp dụng nhầm tới mọi WAR.
+They can be configured at Context level to restrict only Manager or Host Manager, rather than accidentally applying to every WAR.
 
-### 7.1. Ví dụ RemoteCIDRValve cho Manager
+### 7.1. `RemoteCIDRValve` Example for Manager
 
-Giả sử môi trường lab có các nguồn được cho phép:
+Suppose a lab environment allows these sources:
 
-- Loopback IPv4: `127.0.0.0/8`.
-- Loopback IPv6: `::1/128`.
-- Một management workstation được mô tả bằng IP ví dụ: `198.51.100.10/32`.
+- IPv4 loopback: `127.0.0.0/8`.
+- IPv6 loopback: `::1/128`.
+- One management workstation represented by documentation IP: `198.51.100.10/32`.
 
-Trong **Context descriptor của ứng dụng Manager**:
+In **the Manager application's Context descriptor**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -262,19 +262,19 @@ Trong **Context descriptor của ứng dụng Manager**:
 </Context>
 ~~~
 
-`198.51.100.10` thuộc dải địa chỉ ví dụ dành cho tài liệu, **không phải địa chỉ vận hành thật**. Thay bằng địa chỉ/VPN egress CIDR đã được phê duyệt. Các mạng không có trong allowlist sẽ bị từ chối theo cơ chế Valve; quyền role/Realm vẫn cần được kiểm tra đối với request từ mạng được phép.
+`198.51.100.10` belongs to a documentation example range, **not a real operational address**. Replace it with approved addresses/VPN egress CIDRs. Networks absent from the allowlist are rejected by the Valve; Realm/role checks still apply to requests from allowed networks.
 
-Đặt Valve ở Context riêng của Manager, chẳng hạn descriptor do tổ chức quản lý ở:
+Place the Valve in Manager's own Context, such as an organization-managed descriptor at:
 
 ~~~text
 $CATALINA_BASE/conf/Catalina/localhost/manager.xml
 ~~~
 
-Đường dẫn trên là dạng mặc định Engine `Catalina`/Host `localhost`; Host hoặc tên Engine thực tế có thể khác. External Context descriptor phải được xây theo quy tắc deploy của Tomcat; cần xác minh `docBase`/appBase và tránh vô tình tạo hai deployment của cùng Manager. Không copy bừa descriptor từ ví dụ vào một server đã có external descriptor với Resource/Valve khác: phải **hợp nhất** các policy một cách có kiểm soát.
+The path above is the default form for Engine `Catalina`/Host `localhost`; actual Host or Engine names may differ. External Context descriptors must follow Tomcat deployment rules; verify `docBase`/`appBase` and avoid accidentally creating duplicate deployments of Manager. Do not blindly copy an example descriptor onto a server that already has an external descriptor with other Resources/Valves: policies must be **merged** carefully.
 
-### 7.2. Giới hạn Host Manager riêng
+### 7.2. Restricting Host Manager Separately
 
-Host Manager là một Context khác. Nếu nó được cài, áp dụng giới hạn riêng cho Host Manager:
+Host Manager is a separate Context. If installed, apply separate restrictions for Host Manager:
 
 ~~~xml
 <Context>
@@ -283,17 +283,17 @@ Host Manager là một Context khác. Nếu nó được cài, áp dụng giới
 </Context>
 ~~~
 
-Descriptor thường có đường dẫn tương ứng:
+The descriptor usually lives at the corresponding path:
 
 ~~~text
 $CATALINA_BASE/conf/Catalina/localhost/host-manager.xml
 ~~~
 
-Account và nguồn được phép của Host Manager nên hẹp hơn hoặc tương đương quyền cao của nó. **Cho phép IP Manager không có nghĩa đã bảo vệ Host Manager**; kiểm tra riêng cả hai Context và mọi endpoint quản trị khác đã được triển khai.
+Allowed accounts and sources for Host Manager should be narrower than or equal to its high privilege level. **Restricting Manager IPs does not automatically protect Host Manager**; check both Contexts and every other deployed admin endpoint individually.
 
-### 7.3. RemoteAddrValve bằng regular expression
+### 7.3. `RemoteAddrValve` Using Regular Expressions
 
-Nếu chính sách cần khớp địa chỉ theo pattern thay vì CIDR:
+If policy requires pattern matching instead of CIDR:
 
 ~~~xml
 <Context>
@@ -302,35 +302,35 @@ Nếu chính sách cần khớp địa chỉ theo pattern thay vì CIDR:
 </Context>
 ~~~
 
-Đây chỉ là ví dụ ưu tiên loopback. Với subnet IPv4/IPv6 thông thường, `RemoteCIDRValve` thường dễ hiểu và ít lỗi hơn regex. Cần kiểm tra cách Java regex, địa chỉ IPv4-mapped IPv6 và format địa chỉ thực tế được Tomcat nhìn thấy.
+This example prioritizes loopback only. For standard IPv4/IPv6 subnets, `RemoteCIDRValve` is generally clearer and less error-prone than regex. Verify Java regex behavior, IPv4-mapped IPv6 addresses, and the actual address format seen by Tomcat.
 
-**Không đặt regex allow quá rộng** như `.*`, không tin cách so khớp chuỗi một prefix IP không có boundary, và không giả định source IP luôn là địa chỉ workstation khi có NAT/proxy ở giữa.
+**Do not set overly broad allow regexes** like `.*`, do not rely on unanchored IP prefix string matches, and do not assume the source IP is always the workstation address when NAT/proxies sit in between.
 
-### 7.4. Đặt Valve ở cấp nào?
+### 7.4. At Which Level Should the Valve Be Placed?
 
-| Vị trí | Phạm vi ảnh hưởng | Khi nào cân nhắc |
+| Location | Impact Scope | When to Consider |
 |---|---|---|
-| Context Manager | `/manager` | Giới hạn riêng webapp Manager |
-| Context Host Manager | `/host-manager` | Giới hạn riêng Host Manager |
-| Host | Mọi Context dưới Host | Khi Host hoàn toàn dành cho quản trị |
-| Engine | Nhiều Host | Chỉ khi policy thực sự áp dụng toàn Engine |
+| Manager Context | `/manager` | Restricting only the Manager webapp |
+| Host Manager Context | `/host-manager` | Restricting only Host Manager |
+| Host | All Contexts under Host | When the Host is dedicated entirely to administration |
+| Engine | Multiple Hosts | Only when policy genuinely applies Engine-wide |
 
-Nếu áp một deny-by-default Valve ở Host chung chứa cả API công khai và Manager, bạn có thể chặn nhầm người dùng ứng dụng nghiệp vụ. **Chính sách cần áp dụng đúng scope** thay vì giả định một cấu hình “càng cao càng an toàn”.
+Applying a deny-by-default Valve to a shared Host containing both public APIs and Manager can accidentally block business application users. **Apply policy at the right scope** rather than assuming "higher is safer."
 
-### 7.5. Chặn ở lớp mạng trước khi tới Valve
+### 7.5. Blocking at the Network Layer Before Reaching the Valve
 
-Valve chỉ chạy sau khi request đã tới Tomcat; nó không thay thế firewall/security group/ingress policy. Phòng vệ mạnh hơn gồm:
+A Valve only runs after a request reaches Tomcat; it does not replace firewalls, security groups, or ingress policies. Stronger defense includes:
 
-1. Không công bố port quản trị ra public Internet.
-2. Chỉ cho phép subnet VPN/bastion/CI runner đã được duyệt.
-3. Dùng reverse proxy có authentication/MFA hoặc mTLS nếu phù hợp.
-4. Cuối cùng, để Context Valve kiểm tra nguồn mà Tomcat nhìn thấy.
+1. Never publishing management ports to the public Internet.
+2. Allowing only approved VPN/bastion/CI runner subnets.
+3. Using a reverse proxy with authentication/MFA or mTLS where appropriate.
+4. Finally, having the Context Valve check the source seen by Tomcat.
 
-Các lớp này có thể tồn tại đồng thời mà không cần mở thêm một cổng quản trị public.
+These layers can coexist without opening an extra public admin port.
 
-## 8. Reverse proxy làm thay đổi “địa chỉ nguồn” ra sao?
+## 8. How Does a Reverse Proxy Change the "Source Address"?
 
-Đây là nguyên nhân phổ biến khiến rule IP allowlist có vẻ không hoạt động:
+This is a common reason IP allowlist rules appear to fail:
 
 ~~~mermaid
 flowchart LR
@@ -340,17 +340,17 @@ flowchart LR
     TC --> V[RemoteCIDRValve]
 ~~~
 
-Nếu proxy thiết lập TCP connection tới Tomcat, địa chỉ peer mà Tomcat nhìn thấy ban đầu thường là **IP của proxy**, không phải IP workstation. Do đó:
+When a proxy establishes the TCP connection to Tomcat, the peer address initially seen by Tomcat is normally **the proxy's IP**, not the workstation's IP. Consequently:
 
-- Nếu chỉ allow `198.51.100.10/32` mà không có cơ chế xác thực nguồn forwarded đúng cách, request qua proxy có thể bị chặn.
-- Nếu allow toàn bộ `10.0.0.0/8` để “sửa lỗi”, mọi nguồn khác đi qua hạ tầng cùng mạng có thể được phép vào lớp IP, tùy topology.
-- Nếu tin vô điều kiện `X-Forwarded-For` từ client, attacker có thể thử giả mạo IP nguồn.
+- Allowing only `198.51.100.10/32` without proper forwarded-source validation can block requests arriving via the proxy.
+- Allowing the entire `10.0.0.0/8` range as a "quick fix" may permit any other source sharing that infrastructure network through the IP layer, depending on topology.
+- Unconditionally trusting `X-Forwarded-For` from clients allows attackers to attempt source IP spoofing.
 
-### 8.1. RemoteIpValve và forwarded headers
+### 8.1. `RemoteIpValve` and Forwarded Headers
 
-Tomcat có `RemoteIpValve` để xử lý một số forwarded headers từ **proxy đáng tin cậy**. Nó có thể thay đổi địa chỉ remote được trình bày cho các thành phần phía sau, tùy vị trí Valve và cấu hình.
+Tomcat provides `RemoteIpValve` to process certain forwarded headers from **trusted proxies**. It can rewrite the remote address presented to downstream components, depending on Valve placement and configuration.
 
-Ví dụ minh họa ở cấp Host trong **môi trường chỉ có một proxy tin cậy**:
+Illustrative Host-level example in an **environment with a single trusted proxy**:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.RemoteIpValve"
@@ -359,31 +359,31 @@ Ví dụ minh họa ở cấp Host trong **môi trường chỉ có một proxy 
        internalProxies="10\.0\.0\.5" />
 ~~~
 
-Các địa chỉ/regex là ví dụ. Thực tế phải xác định đầy đủ danh sách proxy nội bộ, proxy trusted, hop chain, cách proxy ghi đè hoặc loại bỏ header do client cung cấp và thứ tự thực thi Valve.
+Addresses/regexes are illustrative. In practice, you must determine the complete list of internal/trusted proxies, hop chains, how proxies overwrite or strip client-supplied headers, and Valve execution order.
 
-**Nguyên tắc:** chỉ coi địa chỉ nguồn đã được diễn giải từ forwarded headers là đáng tin khi **Tomcat chỉ nhận request từ proxy tin cậy**, proxy kiểm soát header và lớp mạng chặn client nối trực tiếp backend. Nếu không, allowlist based on forged headers có thể bị bypass.
+**Principle:** only trust source addresses derived from forwarded headers when **Tomcat accepts requests exclusively from trusted proxies**, proxies sanitize/control headers, and the network blocks direct client connections to the backend. Otherwise, allowlists based on forged headers can be bypassed.
 
-### 8.2. Thứ tự Valve và lớp tin cậy
+### 8.2. Valve Order and Trust Layers
 
-`RemoteCIDRValve` xét địa chỉ mà request biểu diễn **tại thời điểm nó được thực thi**. Nếu `RemoteIpValve` đã diễn giải client IP và được áp dụng trước ở pipeline phù hợp, nó có thể thay đổi địa chỉ dùng cho phép so CIDR. Nếu chưa, check IP có thể nhìn thấy proxy peer.
+`RemoteCIDRValve` evaluates the address presented on the request **at the moment it executes**. If `RemoteIpValve` has already resolved the client IP and runs earlier in the appropriate pipeline, it can change the address checked against the CIDR list. Otherwise, the IP check may see the proxy peer.
 
-Không giả định mọi đặt Valve ở Engine/Host/Context sẽ cho cùng kết quả. Kiểm tra thứ tự xử lý của cấu hình thực tế và quan sát `request.getRemoteAddr()` trong môi trường staging. Cấu hình có thể khác khi app chạy sau nhiều proxy hoặc service mesh.
+Do not assume placing Valves at Engine/Host/Context yields identical results. Test actual execution order and observe `request.getRemoteAddr()` in staging. Behavior can differ behind multiple proxies or service meshes.
 
-### 8.3. Mẫu threat model tối thiểu
+### 8.3. Minimal Threat Model Matrix
 
-| Đường vào | Biện pháp nên có |
+| Entry Path | Recommended Controls |
 |---|---|
-| Laptop quản trị qua VPN | VPN/SSO có MFA, chỉ allow subnet quản trị, HTTPS tới endpoint |
-| CI runner trong private network | Service account `manager-script`, egress IP cố định, TLS/mTLS, audit |
-| Reverse proxy quản trị | Chỉ proxy được nối backend; proxy sanitize forwarded identity/IP headers |
-| Public Internet tới Connector | Không route `/manager` hoặc `/host-manager`; tốt hơn không triển khai webapps này |
-| SSH tunnel loopback | Chặn external listener, account SSH có kiểm soát và allow loopback tại Context |
+| Admin laptop via VPN | VPN/SSO with MFA, allow admin subnet only, HTTPS to endpoint |
+| CI runner in private network | `manager-script` service account, fixed egress IP, TLS/mTLS, audit |
+| Management reverse proxy | Only proxy can reach backend; proxy sanitizes forwarded identity/IP headers |
+| Public Internet to Connector | Do not route `/manager` or `/host-manager`; better yet, do not deploy these webapps |
+| Loopback SSH tunnel | Block external listener, controlled SSH account, allow loopback at Context |
 
-Chỉ chặn URL `/manager` trên proxy **không đủ** nếu client còn đường TCP trực tiếp tới Tomcat backend và webapp vẫn được deploy. Phải kiểm thử bypass path và firewall.
+Blocking `/manager` only on the proxy **is not enough** if clients still have a direct TCP path to the Tomcat backend and the webapp remains deployed. Test for bypass paths and verify firewalls.
 
-## 9. Thiết kế đường quản trị qua VPN, bastion hoặc SSH tunnel
+## 9. Designing Administrative Paths via VPN, Bastion, or SSH Tunnel
 
-### 9.1. Mô hình khuyến nghị
+### 9.1. Recommended Model
 
 ~~~mermaid
 flowchart TD
@@ -397,80 +397,80 @@ flowchart TD
     R --> L[Audit + release records]
 ~~~
 
-Sử dụng **management plane riêng** giúp tách endpoint quản trị khỏi dữ liệu ứng dụng công khai. Không nên phục vụ cùng endpoint quản trị như một đường dẫn thuận tiện trên public domain của ứng dụng.
+Using a **separate management plane** isolates admin endpoints from public application traffic. Do not serve admin endpoints as convenient paths on the application's public domain.
 
-### 9.2. SSH local port forwarding (lab)
+### 9.2. SSH Local Port Forwarding (Lab)
 
-Với quyền SSH hợp lệ và Tomcat chỉ cho phép truy cập từ loopback trên host:
+With valid SSH access and Tomcat allowing only loopback access on the host:
 
 ~~~bash
 ssh -N -L 18443:127.0.0.1:8443 ops@bastion.example.test
 ~~~
 
-Lệnh mở local tunnel từ port `18443` của workstation tới `127.0.0.1:8443` **trên máy kết thúc SSH**. Nó chỉ đúng nếu Tomcat hoặc proxy đích chạy trên máy `bastion.example.test`; nếu bastion là máy nhảy riêng, phải thay destination bằng private hostname/IP backend mà bastion có thể truy cập.
+This opens a local tunnel from workstation port `18443` to `127.0.0.1:8443` **on the SSH termination host**. That only works if the target Tomcat or proxy runs on `bastion.example.test`; if the bastion is a separate jump box, replace the destination with the backend's private hostname/IP reachable from the bastion.
 
-Truy cập qua tunnel đến một HTTPS endpoint có thể gặp lỗi certificate hostname nếu certificate được cấp cho management hostname nhưng URL dùng `localhost`. **Không vô hiệu hóa certificate validation trong production**. Có thể cấu hình cách truy cập giữ đúng hostname/SNI hoặc truststore và tunnel phù hợp để xác thực server thực sự.
+Accessing an HTTPS endpoint over a tunnel can trigger certificate hostname errors if the certificate was issued for a management hostname while the URL uses `localhost`. **Do not disable certificate validation in production**. Configure access methods that preserve the proper hostname/SNI or appropriate truststore and tunnel to genuinely verify the server.
 
-Port forward giới hạn đường mạng nhưng **không thay thế** Realm role/password. SSH credential phải được bảo vệ và account quyền port-forward được audit.
+Port forwarding restricts the network path but **does not replace** Realm roles/passwords. SSH credentials must be protected and accounts with port-forwarding rights audited.
 
-### 9.3. Chú ý về Connector bind address
+### 9.3. Note on Connector Bind Address
 
-Tomcat Connector có thuộc tính `address` để bind socket tới interface cụ thể, ví dụ loopback trong môi trường test:
+Tomcat Connectors support an `address` attribute to bind the socket to a specific interface, e.g., loopback in test environments:
 
 ~~~xml
 <Connector address="127.0.0.1"
            port="8443"
            protocol="org.apache.coyote.http11.Http11NioProtocol"
            SSLEnabled="true">
-    <!-- SSLHostConfig / Certificate phải được cấu hình đầy đủ. -->
+    <!-- SSLHostConfig / Certificate must be fully configured. -->
 </Connector>
 ~~~
 
-Đây là **mẫu rút gọn**, không đủ để tạo HTTPS listener vì chưa có certificate. Quan trọng hơn: **Connector được chia sẻ bởi các Context trong Engine/Host**, nên thêm một Connector bind loopback không đảm bảo Manager không còn truy cập được qua **một Connector public khác** của cùng Engine. Cần bảo vệ Context, Host, proxy và firewall; nếu muốn cách ly mạnh, có thể dùng **Tomcat instance riêng cho management plane** hoặc không triển khai Manager trong instance public.
+This is an **abbreviated sample** and is insufficient for an HTTPS listener without certificates. More importantly: **Connectors are shared across Contexts in the Engine/Host**, so adding a loopback-bound Connector does not guarantee Manager is unreachable via **another public Connector** on the same Engine. Protect Contexts, Hosts, proxies, and firewalls; for strong isolation, use a **dedicated Tomcat instance for the management plane** or do not deploy Manager in public-facing instances.
 
-### 9.4. TLS và mTLS
+### 9.4. TLS and mTLS
 
-Đường quản trị thường dùng HTTP Basic authentication hoặc session browser. Không truyền credential qua HTTP cleartext. Dùng HTTPS với certificate hợp lệ, hostname/SNI đúng và TLS hiện đại. Khi dùng mTLS ở proxy/gateway hoặc Tomcat, xác minh cả client certificate và policy ánh xạ account; không nhầm “client có cert” với “được phép deploy”.
+Administrative paths typically use HTTP Basic authentication or browser sessions. Never transmit credentials over cleartext HTTP. Use HTTPS with valid certificates, proper hostname/SNI, and modern TLS. When using mTLS at a proxy/gateway or Tomcat, verify both the client certificate and account mapping policy; do not confuse "client has a cert" with "authorized to deploy."
 
-Nếu TLS terminate ở proxy, bảo vệ chặng proxy→Tomcat theo threat model, và không dựa vào header `X-Forwarded-Proto` như bằng chứng xác thực danh tính.
+If TLS terminates at a proxy, secure the proxy→Tomcat hop according to your threat model, and never treat the `X-Forwarded-Proto` header as proof of identity authentication.
 
-## 10. Kiểm thử role, account và allowlist theo từng lớp
+## 10. Layer-by-Layer Testing of Roles, Accounts, and Allowlists
 
-Cần test ít nhất bốn loại kết quả:
+Test at least four outcome categories:
 
-1. **Client ngoài mạng cho phép** không truy cập được Management endpoint (firewall) hoặc bị Valve từ chối.
-2. **Client từ mạng cho phép, không có credential** nhận challenge hoặc không được xem nội dung được bảo vệ.
-3. **Client có credential hợp lệ nhưng thiếu role** không được sử dụng interface.
-4. **Client từ mạng được phép, credential và role phù hợp** chỉ dùng được đúng interface theo policy.
+1. **Client outside allowed networks** cannot reach the management endpoint (firewall) or is rejected by the Valve.
+2. **Client on allowed network without credentials** receives a challenge or cannot view protected content.
+3. **Client with valid credentials lacking the role** cannot use the interface.
+4. **Client on allowed network with proper credentials and role** can use only the policy-allowed interface.
 
-Một ma trận thử nghiệm:
+Test matrix:
 
-| Nguồn | Tài khoản | Endpoint | Kết quả mong đợi |
+| Source | Account | Endpoint | Expected Result |
 |---|---|---|---|
-| Public Internet | Không có | `/manager/html` | Không tới được endpoint hoặc bị deny |
-| VPN được duyệt | Không có | `/manager/html` | Bị yêu cầu xác thực |
-| VPN được duyệt | `lab-operator` / `manager-gui` | `/manager/html` | Có thể vào GUI |
-| VPN được duyệt | `lab-operator` / `manager-gui` | `/manager/text/list` | Không được quyền text API |
-| CI subnet được duyệt | `lab-deployer` / `manager-script` | `/manager/text/list` | Được liệt kê ứng dụng |
-| CI subnet được duyệt | `lab-deployer` / `manager-script` | `/host-manager/text/list` | Không có quyền Host Manager |
-| Monitoring subnet | `lab-monitor` / `manager-status` | Status endpoint | Được xem thông tin được phép |
-| Monitoring subnet | `lab-monitor` / `manager-status` | Text deploy endpoint | Bị từ chối |
-| Nguồn không trong CIDR | Account quản trị hợp lệ | Bất kỳ Manager endpoint | Bị chặn bởi network/Valve |
+| Public Internet | None | `/manager/html` | Unreachable or denied |
+| Approved VPN | None | `/manager/html` | Prompted for authentication |
+| Approved VPN | `lab-operator` / `manager-gui` | `/manager/html` | Can access GUI |
+| Approved VPN | `lab-operator` / `manager-gui` | `/manager/text/list` | Denied text API access |
+| Approved CI subnet | `lab-deployer` / `manager-script` | `/manager/text/list` | Can list applications |
+| Approved CI subnet | `lab-deployer` / `manager-script` | `/host-manager/text/list` | Denied Host Manager access |
+| Monitoring subnet | `lab-monitor` / `manager-status` | Status endpoint | Can view permitted info |
+| Monitoring subnet | `lab-monitor` / `manager-status` | Text deploy endpoint | Denied |
+| Source outside CIDR | Valid admin account | Any Manager endpoint | Blocked by network/Valve |
 
-`lab-*` là tài khoản ví dụ, không phải account thật. HTTP status cụ thể có thể là `401`, `403` hoặc fail ở network layer tùy điểm chặn. Khi giao diện HTML dùng redirect/login flow, phải xét cả Location và WWW-Authenticate; không dùng duy nhất “có HTTP 200 hay không” để xác nhận quyền.
+`lab-*` are example accounts, not real accounts. Exact HTTP status may be `401`, `403`, or a network-layer failure depending on the blocking point. When the HTML interface uses redirect/login flows, inspect both Location and WWW-Authenticate; do not rely solely on "HTTP 200 or not" to confirm permissions.
 
-### 10.1. Dùng curl kiểm thử read-only endpoint
+### 10.1. Using `curl` to Test Read-Only Endpoints
 
-Kiểm tra Text Manager API với tài khoản `manager-script` trong lab:
+Testing the Text Manager API with a `manager-script` account in a lab:
 
 ~~~bash
 curl --show-error --silent --user lab-deployer \
   "https://tomcat-admin.example.test/manager/text/list"
 ~~~
 
-Khi chỉ truyền username cho `--user`, curl có thể hỏi password tương tác; không đặt password sau dấu `:` trong lệnh lưu ở shell history. Tùy công cụ tự động, credential cần được lấy từ secret store và truyền qua cơ chế an toàn đã kiểm tra. Đừng bật verbose tracing làm lộ Authorization header trong CI logs.
+When passing only the username to `--user`, curl prompts interactively for the password; avoid putting passwords after `:` in commands saved to shell history. In automation tools, retrieve credentials from a secret store and pass them through an audited secure mechanism. Do not enable verbose tracing that leaks Authorization headers in CI logs.
 
-Khi thành công, text API thường trả nội dung kiểu:
+On success, the text API typically returns output like:
 
 ~~~text
 OK - Listed applications for virtual host [localhost]
@@ -478,141 +478,141 @@ OK - Listed applications for virtual host [localhost]
 /orders:running:12:orders
 ~~~
 
-Các dòng chỉ **minh họa**, format và session count phụ thuộc phiên bản và trạng thái Tomcat. Không tự động parse output text bằng giả định bất biến nếu công cụ deploy phải hỗ trợ nhiều phiên bản Tomcat.
+These lines are **illustrative**; format and session counts depend on the Tomcat version and state. Do not hardcode text output parsing under invariant assumptions if deployment tooling must support multiple Tomcat versions.
 
-### 10.2. Kiểm thử quyền GUI không bằng script credential
+### 10.2. Do Not Test GUI Permissions with Script Credentials
 
-Với người vận hành `manager-gui`, đăng nhập qua trình duyệt hoặc một flow test riêng. **Không dùng cùng account của CI/CD** để kiểm tra GUI, vì nó phá nguyên tắc tách `manager-gui` và `manager-script`.
+For `manager-gui` operators, log in via browser or a separate test flow. **Do not use the CI/CD account** to test GUI access, as this violates the separation between `manager-gui` and `manager-script`.
 
-Nếu dùng browser, hãy xác nhận Manager HTML đã áp dụng CSRF protection cho các action thay đổi trạng thái; không lấy một GET/POST tùy ý rồi coi đó là mô phỏng đầy đủ workflow người dùng.
+When using a browser, verify that Manager HTML enforces CSRF protection on state-changing actions; do not take an arbitrary GET/POST and treat it as a full simulation of the user workflow.
 
-### 10.3. Tránh chạy thử thao tác phá hủy
+### 10.3. Avoid Running Destructive Operations in Tests
 
-Để kiểm tra role, ưu tiên các endpoint status/list trong môi trường lab. Không gọi các action như deploy, undeploy, stop, delete hoặc đổi Host trực tiếp trên production chỉ để chứng minh account có quyền. Với test cần viết, dùng Tomcat instance cô lập và application giả.
+To verify roles, prefer status/list endpoints in a lab environment. Never invoke actions like deploy, undeploy, stop, delete, or modify Hosts directly in production just to prove an account has permissions. For write tests, use an isolated Tomcat instance and a dummy application.
 
-## 11. Những giới hạn quan trọng của role Manager
+## 11. Important Limitations of Manager Roles
 
-Một thiết kế quản trị tốt không chỉ biết những role có sẵn, mà còn biết **chúng không giới hạn được điều gì**.
+Good administration design knows not only what roles exist, but **what they cannot restrict**.
 
-### 11.1. manager-script không phải quyền deploy một WAR cụ thể
+### 11.1. `manager-script` Is Not Permission for One Specific WAR
 
-`manager-script` cấp khả năng dùng Text Manager API theo chính sách của ứng dụng Manager. Nó **không mặc định** biểu diễn permission kiểu:
+`manager-script` grants access to the Text Manager API per the Manager application's policy. It **does not natively** express permissions like:
 
 ~~~text
-CI account A chỉ được deploy /orders
-CI account B chỉ được deploy /reports
+CI account A may only deploy /orders
+CI account B may only deploy /reports
 ~~~
 
-Nếu hai WAR thuộc cùng một Host và cùng một Manager có khả năng quản trị các Context đó, role `manager-script` có thể tạo phạm vi rộng hơn chỉ một ứng dụng. Đừng tuyên bố “pipeline chỉ có quyền deploy /orders” khi chưa có một thành phần thực sự áp dụng giới hạn path/operation.
+If two WARs belong to the same Host and the same Manager can administer those Contexts, `manager-script` can have broader scope than a single application. Never claim "the pipeline can only deploy `/orders`" unless a component actually enforces path/operation restrictions.
 
-Khi cần cô lập theo ứng dụng, có thể:
+When per-application isolation is needed, you can:
 
-- Chạy các workload nhạy cảm trên Tomcat instances/Hosts được tách rõ, với Manager endpoint riêng.
-- Dùng deployment controller/platform có authorization policy theo ứng dụng và audit, không để pipeline trực tiếp gọi mọi Manager action.
-- Giới hạn CI runner, credential và approval theo môi trường.
-- Kiểm thử đường đi trực tiếp tới Manager bị khóa khi một gateway là lớp áp dụng per-app policy.
+- Run sensitive workloads on separate Tomcat instances/Hosts with dedicated Manager endpoints.
+- Use a deployment controller/platform with per-application authorization policies and auditing, rather than letting pipelines call arbitrary Manager actions directly.
+- Scope CI runners, credentials, and approvals by environment.
+- Test that direct paths to Manager are locked down when a gateway enforces per-app policy.
 
-Một proxy chặn một số URL action không tự bảo đảm toàn bộ Text/JMX/HTML capability đã được giảm quyền; policy phải bao phủ đầy đủ HTTP methods, query parameters và các endpoint tương đương.
+A proxy blocking a few action URLs does not automatically guarantee the entire Text/JMX/HTML capability set is restricted; policies must cover all HTTP methods, query parameters, and equivalent endpoints.
 
-### 11.2. manager-jmx không phải tài khoản giám sát chỉ đọc
+### 11.2. `manager-jmx` Is Not a Read-Only Monitoring Account
 
-JMX proxy có thể cho phép gọi operation hoặc thay đổi attribute tùy MBean. Vì thế, **không cấp `manager-jmx` chỉ vì muốn đọc heap/threads** nếu một API metrics hoặc `manager-status` đã đáp ứng. Với JMX quản trị thực sự, tách network, tài khoản, kiểm toán và danh sách operation được phê duyệt.
+JMX proxy can allow invoking operations or modifying attributes depending on the MBean. Therefore, **do not grant `manager-jmx` just to read heap/threads** when a metrics API or `manager-status` already suffices. For genuine administrative JMX, separate networks, accounts, audits, and approved operation lists.
 
-### 11.3. manager-status vẫn cần hạn chế
+### 11.3. `manager-status` Still Needs Restriction
 
-Status interface có thể tiết lộ phiên bản server, thông tin cấu hình, session/application statistics hoặc những metadata vận hành khác tùy Tomcat release. Những thông tin này hữu ích cho operator và attacker. Không công khai status page chỉ vì “không deploy được WAR”.
+The status interface can disclose server version, configuration details, session/application statistics, or other operational metadata depending on the Tomcat release. Such data is useful to both operators and attackers. Do not make status pages public merely because they "cannot deploy WARs."
 
-Nếu cần health check public, ứng dụng có thể cung cấp một endpoint health tối thiểu, không yêu cầu công khai Manager. Endpoint health nên chỉ trả trạng thái cần thiết; dữ liệu metrics nhạy cảm đặt sau authentication/network policy.
+If a public health check is needed, the application can expose a minimal health endpoint without exposing Manager. Health endpoints should return only required status; place sensitive metrics behind authentication/network policies.
 
-### 11.4. Quyền Host Manager có thể lan rộng
+### 11.4. Host Manager Privileges Can Cascade
 
-Tạo/xóa Host và thay cấu hình virtual host có thể ảnh hưởng nhiều ứng dụng; xét quyền `admin-script` là quyền thay đổi hạ tầng, không phải tiện ích bổ sung cho pipeline WAR thông thường. Giới hạn thật ở mức Engine/Host/instance phải được xác nhận bằng kiến trúc Tomcat đã triển khai.
+Creating/deleting Hosts and modifying virtual host configuration can affect many applications; treat `admin-script` as an infrastructure-modifying privilege, not an add-on for ordinary WAR pipelines. Actual isolation at Engine/Host/instance level must be verified against the deployed Tomcat architecture.
 
-## 12. Hardening Manager và Host Manager
+## 12. Hardening Manager and Host Manager
 
-### 12.1. Tắt hoặc không triển khai giao diện không cần thiết
+### 12.1. Disable or Omit Unnecessary Interfaces
 
-Đặt câu hỏi: “Nếu không có Manager trong production, pipeline có cách deploy khác không?” Nhiều tổ chức sử dụng orchestration, immutable image hoặc rolling replacement và **không cần Manager webapp** trên production.
+Ask: "If Manager is absent from production, does the pipeline have another way to deploy?" Many organizations use orchestration, immutable images, or rolling replacements and **do not need the Manager webapp** in production.
 
-Nếu không dùng:
+If unused:
 
-1. Không deploy Manager/Host Manager từ distribution vào runtime image được phát hành.
-2. Giảm endpoint quản trị được route bởi ingress và reverse proxy.
-3. Xác minh không còn context `/manager`, `/host-manager` phục vụ request.
-4. Giữ công cụ quản trị/monitoring cần thiết ở kênh khác có policy riêng.
+1. Do not deploy Manager/Host Manager from the distribution into released runtime images.
+2. Remove management endpoint routes from ingress and reverse proxies.
+3. Verify `/manager` and `/host-manager` contexts no longer serve requests.
+4. Keep needed admin/monitoring tools on separate channels with dedicated policies.
 
-Nếu đã dùng:
+If used:
 
-1. Chỉ bật những management apps/interface cần thiết.
-2. Giới hạn truy cập ở network, proxy, Context Valve và Realm.
-3. Không giữ tài khoản mặc định/demo hoặc mật khẩu dễ đoán.
-4. Tách account GUI/script/JMX/Host Manager.
-5. Duy trì bản vá Tomcat và dependency, giám sát đăng nhập thất bại.
+1. Enable only the required management apps/interfaces.
+2. Restrict access at network, proxy, Context Valve, and Realm layers.
+3. Keep no default/demo accounts or guessable passwords.
+4. Separate GUI/script/JMX/Host Manager accounts.
+5. Maintain Tomcat and dependency patches, and monitor failed logins.
 
-Không chỉ đổi context path từ `/manager` thành `/secret-manager` rồi coi đó là bảo vệ. Đổi URL chỉ giảm tính dễ đoán, không phải access control.
+Do not merely rename the context path from `/manager` to `/secret-manager` and consider it protected. Renaming URLs only reduces guessability; it is not access control.
 
-### 12.2. Đúng version và patch level
+### 12.2. Proper Version and Patch Level
 
-Manager/Host Manager là ứng dụng thuộc hệ sinh thái Tomcat. Khi phát hiện lỗ hổng liên quan HTTP handling, deployment hoặc authentication, cần đối chiếu security advisories và nâng bản được hỗ trợ.
+Manager/Host Manager are applications within the Tomcat ecosystem. When vulnerabilities involving HTTP handling, deployment, or authentication are disclosed, review security advisories and upgrade to supported releases.
 
-Không được giả định dùng Manager của một nhánh Tomcat khác có thể “vá riêng giao diện” mà không ảnh hưởng runtime. Dùng distribution và version được nhà cung cấp hỗ trợ; kiểm thử staging trước khi nâng production.
+Do not assume taking Manager from another Tomcat branch lets you "patch just the UI" without affecting the runtime. Use vendor-supported distributions and versions; test in staging before upgrading production.
 
-### 12.3. Quyền file và keystore
+### 12.3. File and Keystore Permissions
 
-Tài khoản OS chạy Tomcat chỉ cần quyền tối thiểu với:
+The OS account running Tomcat needs only minimal permissions on:
 
-- `conf/` và file credential/user database.
-- TLS private keys/keystore.
-- Logs, temp, work, appBase và directory deploy.
-- Các thư mục secret hoặc JNDI resources.
+- `conf/` and credential/user database files.
+- TLS private keys/keystores.
+- Logs, temp, work, `appBase`, and deployment directories.
+- Secret directories or JNDI resources.
 
-Không chạy Tomcat dưới quyền `root`/Administrator khi không cần. Không cấp quyền ghi tùy ý tới các đường dẫn có thể thực thi mã (JAR, WAR, shared library). Nếu account quản trị từ xa bị lộ, OS permissions sẽ giới hạn một phần phạm vi hậu quả.
+Do not run Tomcat as `root`/Administrator unless required. Do not grant arbitrary write permissions to executable code paths (JARs, WARs, shared libraries). If a remote admin account is compromised, OS permissions constrain part of the fallout.
 
-### 12.4. Login brute force và MFA
+### 12.4. Login Brute Force and MFA
 
-Realm có thể hỗ trợ các cơ chế bảo vệ như `LockOutRealm` tùy cấu hình, nhưng cũng cần:
+Realms can support protections such as `LockOutRealm` depending on configuration, alongside:
 
-- Rate limiting ở gateway/proxy.
-- MFA cho access path của human operator.
-- Cảnh báo mật khẩu sai hàng loạt.
-- Cơ chế revoke và reset credential.
-- Đánh giá rủi ro lockout DoS: attacker có thể cố khóa account vận hành.
+- Rate limiting at the gateway/proxy.
+- MFA on human operator access paths.
+- Alerts on bursts of incorrect passwords.
+- Credential revocation and reset procedures.
+- Evaluation of lockout DoS risk: attackers may try to lock out operator accounts.
 
-Tomcat Manager chỉ hỗ trợ những gì được cấu hình trên auth layer; **đừng coi giao diện HTML có password là đã đáp ứng MFA**.
+Tomcat Manager supports only what is configured in the auth layer; **do not treat a password-protected HTML interface as satisfying MFA**.
 
-### 12.5. Các lớp HTTP và session
+### 12.5. HTTP and Session Layers
 
-Quản trị GUI có thể dùng HTTP authentication, cookies hoặc phiên tùy configuration. Hãy áp dụng:
+GUI administration may use HTTP authentication, cookies, or sessions depending on configuration. Apply:
 
-- HTTPS end-to-end hoặc đoạn kết nối được bảo vệ hợp lý.
-- Cookie `Secure`, `HttpOnly`, `SameSite` theo flow nếu có cookie quản trị.
-- CSRF controls của GUI và tuyệt đối không trộn role script/JMX vào account browser.
-- HSTS khi domain và subdomains đáp ứng chính sách HTTPS.
-- Không cache response nhạy cảm tại shared proxy/browser theo cấu hình.
-- Không ghi Authorization header, password, cookie hay token vào access log.
+- End-to-end HTTPS or properly secured connection segments.
+- `Secure`, `HttpOnly`, `SameSite` cookie attributes per flow if admin cookies exist.
+- GUI CSRF controls and strictly never mix script/JMX roles into browser accounts.
+- HSTS when domains and subdomains meet HTTPS policy.
+- Prevent caching sensitive responses in shared proxies/browsers per config.
+- Never log Authorization headers, passwords, cookies, or tokens in access logs.
 
-Nếu reverse proxy có SSO, phải xác minh Tomcat Manager **thực sự chấp nhận** principal đã xác thực qua cơ chế đáng tin; thêm một header `X-User` không tự tích hợp Realm. Lớp proxy authentication và Realm của Tomcat có thể vẫn độc lập nếu chưa có connector/Valve/authenticator phù hợp.
+If a reverse proxy performs SSO, verify that Tomcat Manager **genuinely accepts** the authenticated principal via a trusted mechanism; simply adding an `X-User` header does not automatically integrate with a Realm. Proxy authentication and Tomcat's Realm remain independent unless an appropriate connector/Valve/authenticator is configured.
 
-## 13. Logging, audit và observability
+## 13. Logging, Auditing, and Observability
 
-Một hành động thay đổi deployment từ Manager cần được liên kết với **ai**, **từ đâu**, **lúc nào**, **endpoint nào**, **kết quả gì** và **release nào**.
+Any deployment-modifying action from Manager should be tied to **who**, **from where**, **when**, **which endpoint**, **what result**, and **which release**.
 
-| Trường nên ghi | Ví dụ mang tính minh họa | Mục đích |
+| Recommended Field | Illustrative Example | Purpose |
 |---|---|---|
-| Timestamp UTC | `2026-11-28T10:00:00Z` | Điều tra và so sánh hệ thống |
-| Request ID / trace ID | `mgmt-a92d` | Liên kết proxy, Tomcat và CI |
-| Principal / service account | `ci-deployer` | Quy trách nhiệm |
-| Source IP đáng tin | `198.51.100.10` | Kiểm tra network policy |
-| HTTP method + endpoint pattern | `GET /manager/text/list` | Phân loại read/action |
-| Outcome | `SUCCESS`, `DENIED`, `AUTH_FAILURE` | Cảnh báo |
-| Target app/Host | `/orders` | Xác định phạm vi ảnh hưởng |
-| CI build/release identifier | `release-2026.11` | Truy vết artifact |
+| UTC Timestamp | `2026-11-28T10:00:00Z` | Investigation and cross-system correlation |
+| Request ID / trace ID | `mgmt-a92d` | Correlate proxy, Tomcat, and CI |
+| Principal / service account | `ci-deployer` | Accountability |
+| Trusted source IP | `198.51.100.10` | Verify network policy |
+| HTTP method + endpoint pattern | `GET /manager/text/list` | Classify read vs. action |
+| Outcome | `SUCCESS`, `DENIED`, `AUTH_FAILURE` | Alerting |
+| Target app/Host | `/orders` | Identify blast radius |
+| CI build/release identifier | `release-2026.11` | Artifact traceability |
 
-Không ghi các giá trị nhạy cảm như password, HTTP Authorization header, session ID hoặc private key. Cần giới hạn quyền đọc log, thời gian lưu trữ và cơ chế chuyển log tới hệ thống tập trung.
+Do not log sensitive values such as passwords, HTTP Authorization headers, session IDs, or private keys. Restrict log read permissions, set retention periods, and forward logs to a centralized system.
 
-### 13.1. AccessLogValve
+### 13.1. `AccessLogValve`
 
-Tomcat có `AccessLogValve` để ghi request metadata. Ví dụ **minh họa** đặt trong một Host quản trị riêng:
+Tomcat has `AccessLogValve` to record request metadata. Illustrative example placed inside a dedicated management Host:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -622,110 +622,110 @@ Tomcat có `AccessLogValve` để ghi request metadata. Ví dụ **minh họa** 
        pattern="%a %u %t &quot;%r&quot; %s %D" />
 ~~~
 
-Pattern trên dùng `%a` (remote IP), `%u` (authenticated user nếu có), `%t` (timestamp), `%r` (request line), `%s` (status) và `%D` (duration) theo format Tomcat AccessLogValve. Phải đối chiếu syntax với version đang chạy.
+This pattern uses `%a` (remote IP), `%u` (authenticated user if any), `%t` (timestamp), `%r` (request line), `%s` (status), and `%D` (duration) per Tomcat AccessLogValve formatting. Verify syntax against the running version.
 
-**Lưu ý URL query:** `%r` có thể bao gồm request target và query string. Một số management action có thông tin nhạy cảm trong query (ví dụ path/config parameter). Đừng ghi request line đầy đủ nếu hệ thống có URL chứa secrets hoặc thông tin nhạy cảm; thiết kế log pattern và log redaction theo chính sách thực tế.
+**URL query note:** `%r` may include the request target and query string. Some management actions pass sensitive details in the query (e.g., path/config parameters). Do not log full request lines if URLs can carry secrets or sensitive data; design log patterns and redaction per actual policy.
 
-### 13.2. Có đủ log để xác nhận một deploy?
+### 13.2. Are Logs Alone Enough to Confirm a Deploy?
 
-Access log có thể cho thấy một request gọi Text API trả HTTP 200, nhưng **không bảo đảm** deployment thành công ở mức ứng dụng. Text Manager API có thể trả một message body báo lỗi hoặc kết quả `FAIL` dù transport hoạt động. Hãy kết hợp:
+An access log may show a Text API request returning HTTP 200, yet **that does not guarantee** application-level deployment success. The Text Manager API can return an error message body or `FAIL` result even though transport succeeded. Combine:
 
-1. Response body/status của action Manager.
-2. Log deploy của Context/Host.
-3. Version/checksum của artifact đã triển khai.
-4. Health/readiness của ứng dụng.
-5. Audit record từ CI/CD.
+1. Response body/status from the Manager action.
+2. Context/Host deploy logs.
+3. Deployed artifact version/checksum.
+4. Application health/readiness.
+5. Audit records from CI/CD.
 
-Không cho phép pipeline đánh dấu release “thành công” chỉ vì URL Manager trả HTTP status 200 nếu nội dung API cho biết thao tác thất bại.
+Do not allow pipelines to mark a release "successful" solely because a Manager URL returned HTTP status 200 if the API body indicates the operation failed.
 
-### 13.3. Alert có ý nghĩa
+### 13.3. Meaningful Alerts
 
-Nên cảnh báo khi:
+Alert on:
 
-- Nhiều lần authentication failure từ một nguồn hoặc trên một account.
-- Login thành công từ network chưa từng được phê duyệt.
-- Account `manager-script` được dùng ngoài giờ/pipeline ngoài dự kiến.
-- Gọi endpoint deploy/undeploy/stop không có change request.
-- Vai trò hoặc danh sách user được chỉnh sửa.
-- Bất ngờ xuất hiện Manager/Host Manager ở một instance không được phép có.
-- Source IP allowlist hoặc cấu hình proxy tin cậy bị thay đổi.
+- Multiple authentication failures from one source or on one account.
+- Successful logins from previously unapproved networks.
+- `manager-script` accounts used outside expected hours/pipelines.
+- Deploy/undeploy/stop endpoints called without a change request.
+- Modifications to roles or user lists.
+- Unexpected appearance of Manager/Host Manager on an instance where it is disallowed.
+- Changes to source IP allowlists or trusted proxy settings.
 
-Cần baseline để giảm false positive khi monitoring hợp lệ đang truy vấn status thường xuyên.
+Establish baselines to reduce false positives when legitimate monitoring frequently queries status.
 
-## 14. Quản lý vòng đời tài khoản và credentials
+## 14. Account and Credential Lifecycle Management
 
-### 14.1. Cấp quyền
+### 14.1. Provisioning Access
 
-Một account mới cần có:
+Every new account needs:
 
-1. Người sở hữu và mục đích sử dụng rõ ràng.
-2. Môi trường và instance được phép.
-3. Role tối thiểu đã xét rủi ro (GUI/script/JMX/Host).
-4. Nguồn IP/mạng và phương thức truy cập.
-5. Kho credential, MFA/approval và ngày hết hạn hoặc kỳ review.
-6. Test chỉ được gọi endpoint phù hợp, và không được gọi interface ngoài role.
+1. A clear owner and purpose.
+2. Allowed environments and instances.
+3. Least-privilege role after risk review (GUI/script/JMX/Host).
+4. Source IP/network and access method.
+5. Credential store, MFA/approval, and expiration or review date.
+6. Testing confirming allowed endpoints work and interfaces outside the role are denied.
 
-### 14.2. Thu hồi quyền
+### 14.2. Revoking Access
 
-Khi nhân sự rời đội, CI runner bị thay thế hoặc credential bị nghi lộ:
+When personnel leave, CI runners are replaced, or credentials are suspected compromised:
 
-- Disable/remove account hoặc role ở identity store **đang được Realm dùng thực sự**.
-- Rotate secret/credential và cập nhật CI secret store an toàn.
-- Thu hồi quyền VPN/bastion/SSH, certificate/SSO sessions khi cần.
-- Kiểm tra cache/Realm reload, HTTP authentication và session/connection đã tồn tại: **đừng giả định thay file user là lập tức hủy mọi phiên**.
-- Kiểm tra lại một request bằng credential cũ phải thất bại.
-- Audit deployment và Host changes trong khoảng nghi ngờ.
+- Disable/remove the account or role in the identity store **actually used by the Realm**.
+- Rotate secrets/credentials and update the CI secret store safely.
+- Revoke VPN/bastion/SSH access, certificates, and SSO sessions as needed.
+- Check caches/Realm reloads, HTTP authentication, and existing sessions/connections: **do not assume editing a user file immediately terminates all active sessions**.
+- Verify a request using the old credentials fails.
+- Audit deployments and Host changes during the suspected window.
 
-### 14.3. Chuyển sang hashed password
+### 14.3. Migrating to Hashed Passwords
 
-Nếu sử dụng Realm dựa trên mật khẩu, hãy cấu hình `CredentialHandler` và dạng mật khẩu lưu trữ được hỗ trợ để tránh plaintext. Thuật toán và parameter (cost, salt, iteration) phải hợp lý với policy/JDK và tải xác thực; không tự tạo hàm hash tùy ý.
+When using password-based Realms, configure a `CredentialHandler` and supported hashed password storage format to avoid plaintext. Algorithms and parameters (cost, salt, iterations) must fit policy/JDK and auth load; do not invent custom hash functions.
 
-Không sao chép hash có sẵn từ tài liệu sang môi trường thật. Tạo credential riêng, quản lý rotation và kiểm tra toàn bộ flow với Realm đang được bật.
+Do not copy sample hashes from documentation into live environments. Generate unique credentials, manage rotation, and test the entire flow with the active Realm.
 
-### 14.4. Cấu hình account không được đồng nhất trên mọi node?
+### 14.4. Inconsistent Account Config Across Nodes?
 
-Nếu chạy nhiều Tomcat nodes trong một cụm, account/password/role khác nhau giữa các node có thể gây 401/403 ngẫu nhiên tùy load balancer. Quản lý cấu hình qua một nguồn chuẩn hoặc identity backend tập trung, nhưng giữ quyền theo môi trường/instance có chủ đích.
+When running multiple Tomcat nodes in a cluster, differing accounts/passwords/roles across nodes can cause random 401/403 responses depending on the load balancer. Manage configs from a single authoritative source or centralized identity backend, while keeping intentional per-environment/instance scoping.
 
-Điều này không có nghĩa phải dùng một password cho mọi node và mọi môi trường. Có thể dùng cùng IAM policy nhưng secret riêng và luồng rollout có xác minh.
+This does not mean sharing one password across every node and environment. Use consistent IAM policy with separate secrets and verified rollout pipelines.
 
-## 15. Troubleshooting: 401, 403 và các lỗi truy cập
+## 15. Troubleshooting: 401, 403, and Access Errors
 
-### 15.1. Hiểu mã HTTP trong bối cảnh quản trị
+### 15.1. Understanding HTTP Codes in an Admin Context
 
-| Biểu hiện | Diễn giải thường gặp | Bước kiểm tra đầu |
+| Symptom | Common Interpretation | First Check |
 |---|---|---|
-| TCP connection refused/time out | Firewall, route, listener/Connector không mở, VPN không tới | Host/IP/port, network policy, Connector bind |
-| TLS handshake/certificate error | SNI, hostname, chain, certificate hết hạn, client TLS không tương thích | Certificate validation, TLS logs, đúng endpoint |
-| `401 Unauthorized` và `WWW-Authenticate` | Chưa có credential hoặc authentication thất bại | Realm nào, account, password, auth scheme |
-| `403 Forbidden` | Thiếu role hoặc bị Valve/network policy từ chối | Role mapping, source IP, RemoteCIDRValve logs |
-| `404 Not Found` | Manager không được deploy, context path sai hoặc proxy không route | Danh sách deployed Context, proxy route |
-| `405 Method Not Allowed` | Gọi nhầm HTTP method | Tài liệu API của đúng Tomcat version |
-| HTTP 200 nhưng text body `FAIL` | Text Manager API báo thao tác lỗi ở mức ứng dụng | Nội dung response và log deploy |
-| GUI hiện nhưng Text API bị 403 | Account chỉ có `manager-gui` | Tách account script theo thiết kế |
-| Text API được nhưng GUI bị 403 | Account chỉ có `manager-script` | Dùng account riêng cho GUI |
-| Qua VPN được, qua proxy không | IP nhìn thấy là proxy hoặc header trust chain sai | RemoteIpValve, RemoteCIDRValve và firewall |
-| Chỉ một node từ chối | Realm, credential, Valve hoặc deployment khác node | So sánh config và log từng instance |
+| TCP connection refused/timed out | Firewall, route, listener/Connector closed, VPN unreachable | Host/IP/port, network policy, Connector bind |
+| TLS handshake/certificate error | SNI, hostname, chain, expired certificate, incompatible client TLS | Certificate validation, TLS logs, correct endpoint |
+| `401 Unauthorized` and `WWW-Authenticate` | Missing credentials or authentication failed | Which Realm, account, password, auth scheme |
+| `403 Forbidden` | Missing role or denied by Valve/network policy | Role mapping, source IP, `RemoteCIDRValve` logs |
+| `404 Not Found` | Manager not deployed, wrong context path, or proxy not routing | Deployed Context list, proxy route |
+| `405 Method Not Allowed` | Wrong HTTP method called | API docs for exact Tomcat version |
+| HTTP 200 but text body `FAIL` | Text Manager API reports application-level operation failure | Response content and deploy logs |
+| GUI works but Text API gives 403 | Account only has `manager-gui` | Separate script account per design |
+| Text API works but GUI gives 403 | Account only has `manager-script` | Use dedicated account for GUI |
+| Works over VPN, fails through proxy | Visible IP is proxy or header trust chain is wrong | `RemoteIpValve`, `RemoteCIDRValve`, and firewall |
+| Only one node denies access | Realm, credentials, Valve, or deployment differs on that node | Compare configs and logs per instance |
 
-HTTP 403 **không chứng minh** đúng một lớp nào đã chặn request. Proxy, Tomcat Valve và security-constraint của Manager đều có thể tạo kết quả tương tự. Cần biết request có tới Tomcat không và response do thành phần nào tạo ra.
+HTTP 403 **does not prove** which specific layer blocked the request. Proxies, Tomcat Valves, and Manager's `security-constraint` can all produce similar results. Determine whether the request reached Tomcat and which component generated the response.
 
-### 15.2. Từng bước kiểm tra an toàn
+### 15.2. Step-by-Step Safe Troubleshooting
 
-1. **Chọn đường hợp lệ:** đang dùng public IP, VPN, bastion hay CI runner? Không kiểm thử bypass bằng một đường ngoài policy.
-2. **Xác nhận hostname/port/TLS:** certificate được xác minh, request tới đúng virtual Host.
-3. **Kiểm tra firewall/proxy trước:** request có tới đúng Tomcat instance không?
-4. **Xác định nguồn IP thực:** Tomcat thấy peer hay client IP sau RemoteIpValve?
-5. **Kiểm tra Manager/Host Manager có được deploy:** tránh hiểu sai 404 thành password sai.
-6. **Xác định Realm hiệu lực:** `UserDatabaseRealm` hay nguồn identity khác?
-7. **Kiểm tra role và interface:** GUI, script, JMX hay Host Manager.
-8. **Kiểm tra logs:** HTTP status, Tomcat Manager response body, Authenticator/Realm errors và proxy deny logs.
-9. **Sửa từng lớp một trong staging:** không đổi password, role, VPN và allowlist cùng lúc.
-10. **Regression test:** chứng minh người được phép truy cập đúng mức, người không được phép vẫn bị chặn.
+1. **Use an authorized path:** public IP, VPN, bastion, or CI runner? Do not test by bypassing policy.
+2. **Verify hostname/port/TLS:** certificate verified, request hits the intended virtual Host.
+3. **Check firewall/proxy first:** did the request reach the right Tomcat instance?
+4. **Determine actual source IP:** does Tomcat see the peer or client IP after `RemoteIpValve`?
+5. **Confirm Manager/Host Manager is deployed:** avoid misdiagnosing 404 as a bad password.
+6. **Identify effective Realm:** `UserDatabaseRealm` or another identity source?
+7. **Check role and interface:** GUI, script, JMX, or Host Manager.
+8. **Inspect logs:** HTTP status, Tomcat Manager response body, Authenticator/Realm errors, and proxy deny logs.
+9. **Change one layer at a time in staging:** do not change passwords, roles, VPN, and allowlists simultaneously.
+10. **Regression test:** prove authorized access works at the intended level and unauthorized access stays blocked.
 
-Không “giải quyết 403” bằng cách cấp tất cả management roles. Điều đó có thể chuyển một lỗi configuration nhỏ thành quyền triển khai mã hoặc thao tác JMX quá rộng.
+Do not "solve 403" by granting every management role. That can turn a minor config bug into arbitrary code deployment or broad JMX privileges.
 
-### 15.3. Ví dụ case: CI deploy nhận 403 sau chuyển sang reverse proxy
+### 15.3. Case Study: CI Deploy Receives 403 After Moving Behind a Reverse Proxy
 
-Bối cảnh:
+Context:
 
 ~~~text
 CI runner 10.44.1.9
@@ -737,66 +737,66 @@ Management proxy 10.44.0.5
 Tomcat /manager
 ~~~
 
-Trước đây CI gọi thẳng Tomcat và RemoteCIDRValve allow `10.44.1.9/32`. Sau chuyển proxy, Tomcat nhìn thấy `10.44.0.5` là peer, nên Valve không còn khớp.
+Previously CI called Tomcat directly and `RemoteCIDRValve` allowed `10.44.1.9/32`. After introducing the proxy, Tomcat sees `10.44.0.5` as the peer, so the Valve no longer matches.
 
-Cách xử lý **không phải** tự động allow toàn bộ `10.0.0.0/8`. Thay vào đó:
+The fix **is not** automatically allowing all of `10.0.0.0/8`. Instead:
 
-- Xác nhận proxy là nguồn được quản trị và backend chỉ nhận traffic từ proxy.
-- Chọn policy kiểm soát nguồn tại proxy và backend; nếu diễn giải client IP qua RemoteIpValve, cấu hình trusted proxies rõ ràng và test header spoofing.
-- Giữ account `manager-script` chỉ cho CI.
-- Kiểm tra lại request từ IP không được duyệt vẫn bị từ chối.
+- Confirm the proxy is a managed source and the backend only accepts traffic from the proxy.
+- Choose a source-control policy at proxy and backend; if resolving client IP via `RemoteIpValve`, explicitly configure trusted proxies and test header spoofing.
+- Keep the `manager-script` account dedicated to CI.
+- Re-test that requests from unapproved IPs are still denied.
 
-### 15.4. Ví dụ case: tài khoản GUI được thêm manager-script cho “tiện”
+### 15.4. Case Study: `manager-script` Added to a GUI Account for "Convenience"
 
-Một người vận hành có `manager-gui`, sau đó thêm `manager-script` để gọi Text API từ browser test. Dù thao tác thành công, sự kết hợp này tạo một bề mặt rủi ro vì text API không có CSRF protection kiểu HTML.
+An operator holding `manager-gui` later adds `manager-script` to call the Text API from a browser test. Although it works, this combination creates risk because the text API lacks HTML-style CSRF protection.
 
-Cách sửa:
+Remediation:
 
-1. Gỡ `manager-script` khỏi tài khoản dùng browser.
-2. Tạo service account `manager-script` cho client/automation có kiểm soát.
-3. Giới hạn service account theo source network và lưu secret ngoài browser profile.
-4. Kiểm thử GUI account bị từ chối ở text API và script account không vào GUI.
-5. Review access logs trong khoảng account đã có quyền chồng chéo.
+1. Remove `manager-script` from the browser-used account.
+2. Create a `manager-script` service account for controlled clients/automation.
+3. Restrict the service account by source network and store its secret outside browser profiles.
+4. Test that the GUI account is denied at the text API and the script account cannot access the GUI.
+5. Review access logs covering the period when the account held overlapping roles.
 
-### 15.5. Ví dụ case: tài khoản manager-status bị dùng để xem thông tin nhạy cảm
+### 15.5. Case Study: `manager-status` Account Used to View Sensitive Details
 
-Monitoring có role `manager-status` và status URL bị proxy route public. Dù không thể deploy WAR, thông tin status có thể hỗ trợ reconnaissance cho attacker. Cần hạn chế monitoring endpoint ở subnet riêng, không quảng bá public, cân nhắc xuất metrics qua agent có policy riêng và kiểm tra trường thông tin nào thực sự cần.
+Monitoring has the `manager-status` role and the status URL is publicly routed by a proxy. Even though it cannot deploy WARs, status data can aid attacker reconnaissance. Restrict monitoring endpoints to a private subnet, do not expose publicly, consider exporting metrics via an agent with dedicated policy, and review which fields are actually needed.
 
-### 15.6. Ví dụ case: reset mật khẩu nhưng credential cũ vẫn có vẻ hoạt động
+### 15.6. Case Study: Password Reset Yet Old Credentials Still Seem to Work
 
-Nguyên nhân có thể:
+Possible causes:
 
-- Chỉnh `tomcat-users.xml` nhưng Realm hiệu lực đọc LDAP/DataSource khác.
-- UserDatabase không reload ngay hoặc có credential/session cache.
-- Browser/curl đang sử dụng thông tin xác thực được cache.
-- Request được gửi tới node chưa cập nhật cấu hình.
-- Reverse proxy thực thi authentication độc lập với Tomcat.
+- Edited `tomcat-users.xml` while the effective Realm reads another LDAP/DataSource.
+- `UserDatabase` did not reload immediately or credential/session caching exists.
+- Browser/curl is reusing cached authentication details.
+- Requests are hitting a node whose configuration has not been updated.
+- A reverse proxy enforces authentication independently of Tomcat.
 
-Điều tra bằng cách xác định **chính xác Realm và node xử lý request**, không tăng quyền file hay restart toàn bộ cụm khi chưa biết nguồn sự thật.
+Investigate by identifying the **exact Realm and node handling requests**, rather than relaxing file permissions or restarting the entire cluster before knowing the source of truth.
 
-## 16. Runbook khi nghi credential quản trị bị lộ
+## 16. Runbook When Admin Credentials Are Suspected Compromised
 
-Tài khoản có `manager-script` hoặc `admin-script` bị lộ có thể là sự cố bảo mật nghiêm trọng. Quy trình phản ứng cần phối hợp IAM, security, operations và release engineering:
+A compromised account with `manager-script` or `admin-script` can be a critical security incident. Response requires coordination across IAM, security, operations, and release engineering:
 
-1. **Khoanh vùng:** xác định account, Realm, scope Host/instance và thời gian nghi lộ.
-2. **Chặn truy cập:** thu hồi/disable account ở identity source hiệu lực, giới hạn network và giảm bề mặt management endpoint; bảo đảm có kênh khẩn cấp an toàn để vận hành.
-3. **Rotate secrets:** đổi credential, certificate hoặc token liên quan; tránh ghi secret mới vào log/ticket.
-4. **Xác định hành động đã thực hiện:** rà soát Text Manager/Host Manager/JMX requests, deployment history và system logs.
-5. **Đối chiếu artifact:** kiểm tra checksum/version WAR và cấu hình Host/Context so với bản phát hành được phê duyệt.
-6. **Kiểm tra dấu hiệu persistence:** webapps bất thường, account mới, JAR trong lib, Valve/Realm/Connector bị thay đổi và các background tasks lạ theo phạm vi điều tra.
-7. **Khôi phục tin cậy:** redeploy từ artifact đã xác minh, cập nhật bản vá, khởi động lại instance khi cần và theo quy trình incident response.
-8. **Giám sát:** tăng audit ở kênh quản trị, theo dõi hoạt động bất thường và xác minh credential cũ không còn dùng được.
-9. **Postmortem:** sửa thiếu sót quyền tối thiểu, IP restriction, secret storage hoặc audit; đưa regression test vào quy trình.
+1. **Scope:** identify the account, Realm, Host/instance scope, and suspected exposure window.
+2. **Contain access:** revoke/disable the account at the effective identity source, tighten network controls, and reduce management endpoint exposure; ensure a safe emergency channel remains for operations.
+3. **Rotate secrets:** replace affected credentials, certificates, or tokens; avoid recording new secrets in logs/tickets.
+4. **Determine actions taken:** review Text Manager/Host Manager/JMX requests, deployment history, and system logs.
+5. **Verify artifacts:** compare WAR checksums/versions and Host/Context configurations against approved releases.
+6. **Check for persistence:** unexpected webapps, new accounts, JARs in `lib`, altered Valves/Realms/Connectors, and unfamiliar background tasks within investigation scope.
+7. **Restore trust:** redeploy from verified artifacts, apply patches, restart instances if needed, and follow incident response procedures.
+8. **Monitor:** heighten auditing on admin channels, watch for anomalous activity, and verify old credentials no longer work.
+9. **Postmortem:** remediate gaps in least privilege, IP restrictions, secret storage, or auditing; add regression tests to workflows.
 
-Không chỉ đổi mật khẩu rồi đóng sự cố nếu credential đã có quyền deploy. Cần xác minh liệu ứng dụng hoặc cấu hình đang chạy đã bị thay đổi hay chưa.
+Do not simply change the password and close the incident if the credential had deployment privileges. Verify whether running applications or configurations were altered.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-Các bài dưới đây dành cho **lab Tomcat cô lập** với account giả, không dùng Manager/Host Manager production. Mục tiêu là hiểu hiệu lực của các lớp kiểm soát, không phải khai thác endpoint quản trị.
+These exercises are for an **isolated Tomcat lab** with dummy accounts, never production Manager/Host Manager. The goal is understanding how control layers work, not exploiting administrative endpoints.
 
-### Bài 1: Ma trận role Manager
+### Exercise 1: Manager Role Matrix
 
-Tạo ba tài khoản với role riêng `manager-gui`, `manager-script`, `manager-status` trong user database lab. Với mỗi tài khoản, thử:
+Create three accounts with separate roles `manager-gui`, `manager-script`, and `manager-status` in the lab user database. For each account, test:
 
 ~~~text
 GET /manager/html
@@ -804,38 +804,38 @@ GET /manager/text/list
 GET /manager/status
 ~~~
 
-Lập bảng response HTTP, response body và kết quả role check. Giải thích vì sao không nên cấp cả GUI và script cho một account. Đừng thực hiện deploy/undeploy trong bài đầu.
+Tabulate HTTP responses, response bodies, and role-check outcomes. Explain why both GUI and script should not be granted to one account. Do not perform deploy/undeploy in this first exercise.
 
-### Bài 2: Tách Host Manager
+### Exercise 2: Separating Host Manager
 
-Trong lab có Host Manager, tạo account `admin-gui` và account `admin-script` **riêng**. Xác nhận tài khoản `manager-script` của Manager không tự được quyền dùng Host Manager API. Phân tích rủi ro nếu pipeline deploy WAR được cấp thêm quyền quản lý Host.
+In a lab with Host Manager, create **separate** `admin-gui` and `admin-script` accounts. Confirm that Manager's `manager-script` account is not automatically authorized to call the Host Manager API. Analyze the risk if a WAR deployment pipeline is also given Host management privileges.
 
-### Bài 3: Allowlist RemoteCIDRValve
+### Exercise 3: `RemoteCIDRValve` Allowlist
 
-Đặt `RemoteCIDRValve` chỉ trong Context Manager, cho phép loopback và một nguồn lab. Kiểm tra:
+Place `RemoteCIDRValve` only inside the Manager Context, allowing loopback and one lab source. Test:
 
-- Request từ nguồn được phép, không credential.
-- Request từ nguồn được phép, credential đúng role.
-- Request từ nguồn không được phép, kể cả credential đúng.
-- Một WAR nghiệp vụ trên cùng Host có bị ảnh hưởng hay không.
+- Request from an allowed source, no credentials.
+- Request from an allowed source, credentials with the right role.
+- Request from a disallowed source, even with valid credentials.
+- Whether a business WAR on the same Host is affected.
 
-Kết luận **scope** của Valve bằng kết quả thực tế. Không chỉnh Host/Engine nếu policy chỉ dành cho Context Manager.
+Conclude the Valve's **scope** from actual observations. Do not modify Host/Engine if policy applies only to the Manager Context.
 
-### Bài 4: Proxy và IP nguồn
+### Exercise 4: Proxy and Source IP
 
-Đặt một reverse proxy lab trước Manager. Kiểm tra IP Tomcat ghi trong access log và so sánh với IP workstation. Sau đó thiết lập trusted proxy handling có kiểm soát, thử request có forwarded header giả **chỉ trong lab** để chứng minh proxy phải sanitize header và backend phải chặn đường vào trực tiếp.
+Place a lab reverse proxy in front of Manager. Check the IP Tomcat logs in its access log and compare it with the workstation IP. Then configure controlled trusted-proxy handling and test a request with a forged forwarded header **strictly in the lab** to demonstrate why proxies must sanitize headers and backends must block direct entry.
 
-### Bài 5: Tách account người và máy
+### Exercise 5: Separating Human and Machine Accounts
 
-Giả lập một release pipeline chỉ dùng endpoint `/manager/text/list` và một người vận hành dùng `/manager/html`. Mỗi phía có account, role, nguồn IP và secret lifecycle riêng. Mô tả cách thu hồi account pipeline mà không khóa người vận hành, và ngược lại.
+Simulate a release pipeline using only `/manager/text/list` and an operator using `/manager/html`. Each side has its own account, role, IP source, and secret lifecycle. Describe how to revoke the pipeline account without locking out the human operator, and vice versa.
 
-### Bài 6: Diễn tập credential rotation
+### Exercise 6: Credential Rotation Drill
 
-Trên lab, thay credential của tài khoản `manager-script`; xác minh credential cũ không còn được chấp nhận trên mọi node đã dự kiến. Ghi nhận thời gian hiệu lực và khác biệt nếu dùng Realm file so với identity store ngoài. Kiểm tra log không chứa password.
+In the lab, rotate the `manager-script` account's credentials; verify the old credentials are no longer accepted on all intended nodes. Record propagation latency and differences between file-based Realms and external identity stores. Verify logs contain no passwords.
 
-### Bài 7: Review một kiến trúc chưa an toàn
+### Exercise 7: Review an Insecure Architecture
 
-Cho topology:
+Given the topology:
 
 ~~~text
 Internet -> public Tomcat:8080
@@ -848,48 +848,48 @@ Account ops-all:
     admin-gui, admin-script
 ~~~
 
-Yêu cầu đề xuất kiến trúc cải tiến: có cần Manager public không, tách tài khoản ra sao, ngăn truy cập từ mạng không tin cậy bằng cách nào, và kiểm thử permission như thế nào. Đánh giá việc chỉ đổi context path hoặc tăng độ dài password có đủ không.
+Propose an improved architecture: whether Manager should be public, how accounts should be separated, how to block untrusted networks, and how to test permissions. Evaluate whether merely changing the context path or increasing password length is sufficient.
 
-## 18. Checklist triển khai thực tế
+## 18. Practical Deployment Checklist
 
-- [ ] Quản trị từ xa có lý do nghiệp vụ rõ ràng; Manager/Host Manager không cần thì không deploy.
-- [ ] Xác nhận chính xác các Context quản trị đang được deploy trên từng instance.
-- [ ] Chỉ cho phép kết nối từ VPN/bastion/CI/monitoring network đã được duyệt.
-- [ ] Firewall và proxy ngăn client public nối thẳng backend.
-- [ ] Context Manager và Host Manager có allowlist IP/CIDR riêng khi cần.
-- [ ] `RemoteCIDRValve`/`RemoteAddrValve` cấu hình ở đúng Context, không vô tình chặn toàn Host.
-- [ ] Khi dùng proxy, xác minh `getRemoteAddr()`, RemoteIpValve và thứ tự Valve theo môi trường.
-- [ ] Proxy loại bỏ/ghi đè untrusted forwarded headers; không tin IP từ header do client tạo.
-- [ ] Dùng HTTPS hợp lệ, kiểm tra certificate, DNS/SNI và renewal.
-- [ ] Không truyền credential qua HTTP; không tắt certificate verification trong production.
-- [ ] Realm đang dùng được xác định đúng; kho tài khoản, CredentialHandler và secret storage bảo vệ.
-- [ ] Tài khoản human GUI không có `manager-script`/`manager-jmx`.
-- [ ] Host Manager GUI/script account được tách riêng.
-- [ ] Account monitoring không có quyền deploy; account CI không có quyền Host Manager nếu không cần.
-- [ ] Kiểm tra phạm vi `manager-script` thực tế; không tuyên bố per-app deploy permission nếu chưa enforce.
-- [ ] Mỗi account có owner, thời hạn review, rotation/revoke runbook.
-- [ ] MFA/SSO/VPN policy cho human administrator được thực thi ở lớp phù hợp.
-- [ ] Logs ghi principal/source/method/endpoint/result có redaction; không log credentials.
-- [ ] CI deploy xác minh cả kết quả API lẫn application health, checksum release.
-- [ ] Test positive và negative paths: ngoài CIDR, sai mật khẩu, thiếu role, sai interface.
-- [ ] Đánh giá quyền OS và cập nhật bản vá Tomcat/Manager.
-- [ ] Có runbook nếu credential bị lộ hoặc xuất hiện WAR/Host lạ.
+- [ ] Remote administration has a clear business justification; unused Manager/Host Manager are not deployed.
+- [ ] Exact administrative Contexts deployed on each instance are confirmed.
+- [ ] Connections are permitted only from approved VPN/bastion/CI/monitoring networks.
+- [ ] Firewalls and proxies prevent public clients from connecting directly to the backend.
+- [ ] Manager and Host Manager Contexts have separate IP/CIDR allowlists when needed.
+- [ ] `RemoteCIDRValve`/`RemoteAddrValve` is configured on the exact Context without accidentally blocking the whole Host.
+- [ ] When using a proxy, `getRemoteAddr()`, `RemoteIpValve`, and Valve ordering are verified for the environment.
+- [ ] Proxies strip/overwrite untrusted forwarded headers; client-crafted IP headers are never trusted.
+- [ ] Valid HTTPS is used, with certificate, DNS/SNI, and renewal checks.
+- [ ] Credentials are never sent over HTTP; certificate verification is never disabled in production.
+- [ ] The active Realm is accurately identified; account stores, `CredentialHandler`, and secret storage are protected.
+- [ ] Human GUI accounts lack `manager-script`/`manager-jmx`.
+- [ ] Host Manager GUI/script accounts are separated.
+- [ ] Monitoring accounts have no deploy privileges; CI accounts lack Host Manager privileges unless required.
+- [ ] Effective `manager-script` scope is verified; per-app deploy permissions are not claimed unless enforced.
+- [ ] Each account has an owner, review period, and rotation/revocation runbook.
+- [ ] MFA/SSO/VPN policies for human administrators are enforced at the appropriate layer.
+- [ ] Logs capture principal/source/method/endpoint/result with redaction; credentials are never logged.
+- [ ] CI deployments verify both API results and application health plus release checksums.
+- [ ] Positive and negative paths are tested: outside CIDR, wrong password, missing role, wrong interface.
+- [ ] OS privileges and Tomcat/Manager patches are regularly reviewed.
+- [ ] A runbook exists for compromised credentials or unauthorized WARs/Hosts.
 
-## 19. Ghi nhớ
+## 19. Key Reminders
 
-**Quản trị từ xa Tomcat là một khả năng quyền cao, không chỉ là một trang web tiện ích.** Manager và Host Manager có interface khác nhau, với role khác nhau: `manager-gui` cho trình duyệt, `manager-script` cho Text API, `manager-jmx` cho JMX proxy, `manager-status` cho status; `admin-gui` và `admin-script` cho Host Manager. Vì rủi ro CSRF của các API dành cho script, **không gộp tài khoản GUI với script/JMX**.
+**Tomcat remote administration is a high-privilege capability, not just a utility web page.** Manager and Host Manager have distinct interfaces with distinct roles: `manager-gui` for browsers, `manager-script` for the Text API, `manager-jmx` for JMX proxy, `manager-status` for status; `admin-gui` and `admin-script` for Host Manager. Because of CSRF risks on script-oriented APIs, **do not combine GUI accounts with script/JMX**.
 
-**Role không thay thế giới hạn nguồn truy cập.** Giữ management endpoint trên mạng riêng hoặc qua VPN/bastion, dùng firewall/proxy và `RemoteCIDRValve`/`RemoteAddrValve` ở scope đúng. Khi có reverse proxy, Tomcat có thể nhìn thấy IP proxy thay vì IP người dùng: chỉ tin client IP từ forwarded headers khi trusted proxy chain và backend network đã được cấu hình đúng.
+**Roles do not replace source access restrictions.** Keep management endpoints on private networks or behind VPN/bastion, using firewalls/proxies and `RemoteCIDRValve`/`RemoteAddrValve` at the proper scope. With a reverse proxy, Tomcat may see the proxy IP instead of the user IP: trust client IPs from forwarded headers only when the trusted proxy chain and backend network are properly configured.
 
-Với production, nguyên tắc là **ít tài khoản nhất, ít role nhất, ít nguồn IP nhất, ít endpoint quản trị nhất**, có TLS, log kiểm toán, rotation, kiểm thử quyền từ chối và quy trình phản ứng khi credential bị lộ. Nếu không cần web administration, **không deploy Manager/Host Manager** là lựa chọn nên ưu tiên.
+For production, the rule is **fewest accounts, fewest roles, fewest source IPs, fewest management endpoints**, with TLS, audit logs, rotation, negative permission testing, and a credential-compromise response plan. If web administration is unnecessary, **not deploying Manager/Host Manager** is the preferred choice.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat – Manager App HOW-TO](https://tomcat.apache.org/tomcat-11.0-doc/manager-howto.html): role Manager, HTML/Text/JMX interfaces, tài khoản và lưu ý CSRF.
-- [Apache Tomcat – Host Manager App HOW-TO](https://tomcat.apache.org/tomcat-11.0-doc/host-manager-howto.html): role `admin-gui`/`admin-script` và quản lý virtual hosts.
-- [Apache Tomcat – Valve Component](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html): `RemoteAddrValve`, `RemoteCIDRValve`, `RemoteIpValve` và AccessLogValve.
-- [Apache Tomcat – Realm Configuration HOW-TO](https://tomcat.apache.org/tomcat-11.0-doc/realm-howto.html): các Realm, nguồn identity/role và CredentialHandler.
-- [Apache Tomcat – Security Considerations](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html): hardening Tomcat, ví dụ ứng dụng mặc định và những lưu ý vận hành.
-- [Apache Tomcat – Context Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/context.html): phạm vi Context descriptor, deployment và inheritance.
+- [Apache Tomcat – Manager App HOW-TO](https://tomcat.apache.org/tomcat-11.0-doc/manager-howto.html): Manager roles, HTML/Text/JMX interfaces, accounts, and CSRF notes.
+- [Apache Tomcat – Host Manager App HOW-TO](https://tomcat.apache.org/tomcat-11.0-doc/host-manager-howto.html): `admin-gui`/`admin-script` roles and virtual host management.
+- [Apache Tomcat – Valve Component](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html): `RemoteAddrValve`, `RemoteCIDRValve`, `RemoteIpValve`, and `AccessLogValve`.
+- [Apache Tomcat – Realm Configuration HOW-TO](https://tomcat.apache.org/tomcat-11.0-doc/realm-howto.html): Realms, identity/role sources, and `CredentialHandler`.
+- [Apache Tomcat – Security Considerations](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html): Tomcat hardening, default application notes, and operational guidance.
+- [Apache Tomcat – Context Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/context.html): Context descriptor scope, deployment, and inheritance.
 
-Các đường dẫn tham khảo dùng nhánh Tomcat 11. Khi vận hành Tomcat 9/10.1/11 hoặc một distribution đã tùy biến, cần đối chiếu **đúng tài liệu của phiên bản đang chạy**, cách Manager/Host Manager được deploy, Realm hiệu lực và các thuộc tính Valve/Connector thực tế. Những IP, hostname, account, password và URL trong bài đều là ví dụ cho môi trường học tập, không phải cấu hình có thể áp dụng nguyên trạng vào production.
+Reference links use the Tomcat 11 branch. When operating Tomcat 9/10.1/11 or a customized distribution, consult **the exact documentation for the running version**, how Manager/Host Manager are deployed, the active Realm, and actual Valve/Connector attributes. All IPs, hostnames, accounts, passwords, and URLs in this lesson are learning examples, not configurations to apply verbatim in production.

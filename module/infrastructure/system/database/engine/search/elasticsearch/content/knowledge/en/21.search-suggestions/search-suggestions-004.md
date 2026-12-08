@@ -1,50 +1,50 @@
-# Term suggester và Phrase suggester
+# Term Suggester and Phrase Suggester
 
-**Chương:** Gợi ý tìm kiếm  
+**Chapter:** Search Suggestions  
 **Module:** DATABASE_ENGINE_SEARCH_ELASTICSEARCH  
-**Phạm vi:** Sử dụng Term suggester để đề xuất cách sửa từng từ và Phrase suggester để đề xuất cụm từ phù hợp ngữ cảnh; hiểu analyzer, từ điển term, shingle/ngram, direct_generator, confidence, suggest_mode và collate; thiết kế REST API, đánh giá chất lượng gợi ý và tích hợp Java/Spring Data Elasticsearch.
+**Scope:** Using the Term suggester to suggest per-word corrections and the Phrase suggester to suggest context-aware phrases; understanding analyzers, term dictionaries, shingles/n-grams, `direct_generator`, `confidence`, `suggest_mode`, and `collate`; designing REST APIs, evaluating suggestion quality, and integrating with Java/Spring Data Elasticsearch.
 
-## 1. Bài toán: người dùng gõ sai nhưng vẫn muốn tìm đúng
+## 1. The Problem: Users Make Typos but Still Want the Right Results
 
-Một người dùng nhập:
+A user types:
 
 - elastisearch
 - spring data elsticsearch
 - distrubuted search
 - how to tunning relevnce
 
-Hệ thống có thể không tìm thấy tài liệu nào hoặc trả về kết quả không đúng ý. Một trải nghiệm tìm kiếm tốt có thể đưa ra gợi ý:
+The system might find no documents or return irrelevant results. A good search experience can offer suggestions:
 
 - “elastisearch” → “elasticsearch”
 - “elsticsearch” → “elasticsearch”
 - “distrubuted search” → “distributed search”
 - “how to tunning relevnce” → “how to tuning relevance”
 
-Có hai cấp độ gợi ý khác nhau:
+There are two levels of suggestion:
 
-- **Term suggester:** đề xuất từ thay thế cho từng token dựa trên các term đã được index và độ tương tự chuỗi. Nó không hiểu đầy đủ ngữ cảnh cả câu.
-- **Phrase suggester:** đề xuất cụm từ dựa trên xác suất các n-gram/shingle xuất hiện trong dữ liệu. Nó dùng ngữ cảnh các từ lân cận để chọn cụm từ có khả năng hợp lý hơn.
+- **Term suggester:** proposes replacement words per token based on indexed terms and string similarity. It does not understand full-sentence context.
+- **Phrase suggester:** proposes whole phrases based on probabilities of n-grams/shingles appearing in the corpus. It uses neighboring-word context to choose more plausible phrases.
 
-Cả hai đều là suggesters trong Search API. Chúng trả về các lựa chọn gợi ý; ứng dụng quyết định hiển thị, cho người dùng chấp nhận hoặc gửi lại truy vấn đã sửa. Suggester không tự động thay đổi truy vấn search ban đầu và không bảo đảm gợi ý đúng ý định.
+Both are suggesters inside the Search API. They return suggestion choices; the application decides whether to display them, let the user accept one, or resubmit the corrected query. Suggesters do not automatically alter the original search query and do not guarantee capturing the user's true intent.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích khác biệt giữa Term suggester và Phrase suggester.
-- Tạo field và analyzer phù hợp cho spelling suggestions.
-- Dùng suggest API ở cấp search request và đọc response.
-- Tuning suggest_mode, max_edits, prefix_length, min_word_length, sort và size.
-- Hiểu phrase suggester dùng shingle/ngram language model.
-- Cấu hình direct_generator, gram_size, confidence và max_errors.
-- Dùng collate để kiểm tra phrase suggestion có khớp tài liệu hay không.
-- Phân biệt suggestion với fuzzy query, completion suggester và search_as_you_type.
-- Thiết kế trải nghiệm an toàn cho tiếng Việt và dữ liệu đa ngôn ngữ.
-- Tích hợp suggest request/response trong Java/Spring Data Elasticsearch.
+- Explain the differences between the Term suggester and Phrase suggester.
+- Create fields and analyzers suitable for spelling suggestions.
+- Use the suggest API inside a search request and read its response.
+- Tune `suggest_mode`, `max_edits`, `prefix_length`, `min_word_length`, `sort`, and `size`.
+- Understand how the Phrase suggester uses a shingle/n-gram language model.
+- Configure `direct_generator`, `gram_size`, `confidence`, and `max_errors`.
+- Use `collate` to verify whether a phrase suggestion matches documents.
+- Distinguish suggestions from fuzzy queries, the completion suggester, and `search_as_you_type`.
+- Design a safe experience for Vietnamese and multilingual data.
+- Integrate suggest requests/responses in Java/Spring Data Elasticsearch.
 
-## 2. Suggest API hoạt động ở đâu?
+## 2. Where Does the Suggest API Operate?
 
-Suggesters được gửi trong Search API request, thông thường trong trường suggest ở cấp cao nhất:
+Suggesters are sent inside a Search API request, typically under the top-level `suggest` field:
 
 ~~~http
 POST /articles/_search
@@ -61,15 +61,15 @@ POST /articles/_search
 }
 ~~~
 
-Trong request:
+In the request:
 
-- title_suggest là tên do ứng dụng đặt cho suggest result.
-- text là nội dung cần gợi ý.
-- term chọn Term suggester.
-- field là field được dùng làm từ điển term.
-- size: 0 bỏ qua search hits cấp cao nhất khi chỉ cần suggestion response.
+- `title_suggest` is the application-chosen name for the suggest result.
+- `text` is the input to generate suggestions for.
+- `term` selects the Term suggester.
+- `field` is the field used as the term dictionary.
+- `size: 0` omits top-level search hits when only the suggestion response is needed.
 
-Có thể gửi cả query và suggest trong cùng request:
+You can send both `query` and `suggest` in the same request:
 
 ~~~http
 POST /articles/_search
@@ -90,16 +90,16 @@ POST /articles/_search
 }
 ~~~
 
-Response có hai phần độc lập:
+The response has two independent sections:
 
-- hits: kết quả tìm kiếm theo query.
-- suggest: các gợi ý được tạo từ suggest request.
+- `hits`: search results matching `query`.
+- `suggest`: suggestions produced from the `suggest` request.
 
-Ứng dụng có thể hiển thị hits hiện tại cùng một dòng “Bạn có muốn tìm…?” nếu có suggestion phù hợp. Nếu người dùng chọn gợi ý, ứng dụng gửi một Search API request mới với text đã sửa.
+The application can render current `hits` alongside a “Did you mean…?” prompt if a suitable suggestion exists. When the user clicks the suggestion, the application issues a new Search API request with the corrected text.
 
-### 2.1. Text ở cấp toàn cục và text theo suggester
+### 2.1. Global Text vs. Per-Suggester Text
 
-Có thể khai báo text chung cho tất cả suggesters:
+You can declare a shared `text` for all suggesters:
 
 ~~~json
 {
@@ -119,11 +119,11 @@ Có thể khai báo text chung cho tất cả suggesters:
 }
 ~~~
 
-Hoặc khai báo text riêng trong từng suggester. Text riêng hữu ích khi cùng một request cần gợi ý cho nhiều field hoặc nhiều nội dung khác nhau.
+Or declare `text` separately inside each suggester. Per-suggester `text` is helpful when a single request generates suggestions across multiple fields or different inputs.
 
-### 2.2. Nhiều suggester trong một request
+### 2.2. Multiple Suggesters in One Request
 
-Ví dụ chạy term suggestion cho title và phrase suggestion cho body:
+Example running term suggestion on `title` and phrase suggestion on `body`:
 
 ~~~http
 POST /articles/_search
@@ -148,11 +148,11 @@ POST /articles/_search
 }
 ~~~
 
-Tên suggest result do client chọn và sẽ xuất hiện tương ứng trong response. Không nên đặt tên trùng nhau trong cùng một suggest object.
+Suggest entry names are chosen by the client and echoed in the response. Avoid duplicate entry names within the same `suggest` object.
 
-## 3. Chuẩn bị index và dữ liệu ví dụ
+## 3. Preparing the Sample Index and Data
 
-Ta tạo index tài liệu kỹ thuật với title, body và một subfield dùng cho phrase suggestion.
+We create a technical documentation index with `title`, `body`, and a subfield for phrase suggestions.
 
 ~~~http
 PUT /articles-suggest-lab
@@ -215,17 +215,17 @@ PUT /articles-suggest-lab
 }
 ~~~
 
-### 3.1. Vì sao tạo field body.trigram?
+### 3.1. Why Create `body.trigram`?
 
-Phrase suggester sử dụng thống kê term và các cụm từ liền nhau. Shingle token filter tạo các token ghép từ nhiều token liên tiếp:
+The Phrase suggester relies on term statistics and adjacent-word sequences. The `shingle` token filter combines consecutive tokens into multi-word tokens:
 
-Ví dụ đầu vào sau lowercase và standard tokenizer:
+For example, input after `lowercase` and the `standard` tokenizer:
 
 ~~~text
 Elasticsearch supports distributed search
 ~~~
 
-Shingle với min_shingle_size 2, max_shingle_size 3 và output_unigrams true có thể tạo các token:
+A shingle filter with `min_shingle_size` 2, `max_shingle_size` 3, and `output_unigrams` true can emit tokens:
 
 ~~~text
 elasticsearch
@@ -239,11 +239,11 @@ distributed search
 search
 ~~~
 
-Các unigram, bigram và trigram cung cấp thông tin ngữ cảnh để phrase suggester đánh giá cụm từ. Đây là token stream minh họa; thứ tự và vị trí token thực tế cần kiểm tra bằng Analyze API với analyzer của index.
+Unigrams, bigrams, and trigrams supply context for the Phrase suggester to evaluate phrases. This is an illustrative token stream; verify actual token order and positions using the Analyze API with the index's analyzer.
 
-Field body gốc vẫn dùng cho search thông thường. Subfield body.trigram dành cho phrase suggestion, tránh buộc toàn bộ query search phải dùng analyzer shingle.
+The root `body` field remains for regular search. Subfield `body.trigram` is dedicated to phrase suggestions, avoiding forcing all search queries through a shingle analyzer.
 
-### 3.2. Nạp tài liệu mẫu
+### 3.2. Loading Sample Documents
 
 ~~~http
 POST /articles-suggest-lab/_bulk
@@ -261,20 +261,20 @@ POST /articles-suggest-lab/_bulk
 {"article_id":"a-106","title":"Elasticsearch operations","body":"Operate Elasticsearch clusters, monitor nodes and maintain index lifecycle policies.","category":"operations","published_at":"2026-10-15T00:00:00Z"}
 ~~~
 
-Kiểm tra Bulk response rồi refresh:
+Check the Bulk response and refresh:
 
 ~~~http
 POST /articles-suggest-lab/_refresh
 GET /articles-suggest-lab/_count
 ~~~
 
-Kỳ vọng sáu document nếu mọi item Bulk thành công.
+Expect six documents if all Bulk items succeeded.
 
-## 4. Term suggester: sửa từng từ
+## 4. Term Suggester: Correcting Individual Words
 
-Term suggester tạo đề xuất cho từng token trong text. Nó sử dụng các term có trong field đã index, tính độ tương tự giữa từ đầu vào và các term ứng viên, sau đó xếp hạng lựa chọn.
+The Term suggester produces suggestions for each token in `text`. It uses terms present in the indexed field, computes similarity between the input word and candidate terms, and ranks choices.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /articles-suggest-lab/_search
@@ -292,11 +292,11 @@ POST /articles-suggest-lab/_search
 }
 ~~~
 
-Nếu term gần với một từ đã xuất hiện trong title, response có thể đưa Elasticsearch thành candidate. Kết quả phụ thuộc vocabulary trong index, analyzer và các option của suggester.
+If the input is close to a word appearing in `title`, the response can return `elasticsearch` as a candidate. Results depend on the index vocabulary, analyzer, and suggester options.
 
-### 4.1. Cấu trúc response
+### 4.1. Response Structure
 
-Response term suggestion có dạng rút gọn:
+Abbreviated term suggestion response:
 
 ~~~json
 {
@@ -319,31 +319,31 @@ Response term suggestion có dạng rút gọn:
 }
 ~~~
 
-Các giá trị trên chỉ minh họa:
+Values above are illustrative:
 
-- text: token đầu vào.
-- offset: vị trí bắt đầu trong chuỗi gốc.
-- length: độ dài đoạn token đầu vào.
-- options: danh sách candidate.
-- options[].text: term được đề xuất.
-- options[].score: độ tương tự chuỗi theo thuật toán suggester.
-- options[].freq: tần suất document của candidate trong field.
+- `text`: input token.
+- `offset`: starting offset in the original string.
+- `length`: length of the input token span.
+- `options`: candidate list.
+- `options[].text`: suggested term.
+- `options[].score`: string similarity score per the suggester algorithm.
+- `options[].freq`: document frequency of the candidate in the field.
 
-Không hiểu score của term suggester như _score của Search API. Đây là điểm đánh giá candidate suggestion, không phải relevance score của một document search hit.
+Do not interpret the Term suggester's `score` as the Search API's `_score`. This is a suggestion candidate score, not the relevance score of a document search hit.
 
-### 4.2. Chọn field làm từ điển
+### 4.2. Choosing the Dictionary Field
 
-Term suggester lấy vocabulary từ field đã index. Nên chọn field có tokenization và nội dung phù hợp:
+The Term suggester pulls vocabulary from the indexed field. Choose a field with appropriate tokenization and content:
 
-- title: thuật ngữ trong tiêu đề, thường ít nhiễu.
-- body: vocabulary rộng hơn nhưng có thể chứa nhiều từ hiếm, mã và tên riêng.
-- dedicated suggest field: có thể chỉ index từ đã được biên tập hoặc chuẩn hóa cho spelling.
+- `title`: terminology in headings, usually less noisy.
+- `body`: broader vocabulary, but may contain rare words, codes, and proper names.
+- Dedicated suggest field: can index only curated or normalized terms for spelling.
 
-Không chọn keyword field nguyên chuỗi nếu mong muốn sửa từng từ trong câu; keyword analyzer thường giữ cả chuỗi thành một term.
+Do not pick a whole-string `keyword` field if you want per-word correction in a sentence; the `keyword` analyzer usually keeps the entire string as one term.
 
-### 4.3. Analyzer của term suggester
+### 4.3. Term Suggester Analyzer
 
-Có thể chỉ định analyzer cho text đầu vào:
+You can specify an analyzer for the input text:
 
 ~~~http
 POST /articles-suggest-lab/_search
@@ -362,9 +362,9 @@ POST /articles-suggest-lab/_search
 }
 ~~~
 
-Nếu không chỉ định analyzer, suggester dùng analyzer mặc định phù hợp với field. Analyzer quyết định text được tách thành token như thế nào trước khi so sánh.
+If omitted, the suggester uses the field's default analyzer. The analyzer determines how `text` is tokenized prior to comparison.
 
-Hãy kiểm tra analyzer bằng Analyze API:
+Inspect the analyzer with the Analyze API:
 
 ~~~http
 POST /articles-suggest-lab/_analyze
@@ -374,19 +374,19 @@ POST /articles-suggest-lab/_analyze
 }
 ~~~
 
-Kết quả Analyze API giúp xác nhận tokenization và lowercase. Analyzer không tự biết từ nào đúng về mặt ngôn ngữ; nó chỉ chuẩn hóa và tách token theo cấu hình.
+Analyze API output confirms tokenization and lowercasing. The analyzer does not linguistically know which words are valid; it solely normalizes and tokenizes per its configuration.
 
-### 4.4. suggest_mode
+### 4.4. `suggest_mode`
 
-Term suggester hỗ trợ ba chế độ phổ biến:
+The Term suggester supports three common modes:
 
-| suggest_mode | Ý nghĩa |
+| `suggest_mode` | Meaning |
 |---|---|
-| missing | Chỉ gợi ý khi term đầu vào không có trong từ điển field |
-| popular | Chỉ gợi ý candidate phổ biến hơn term đầu vào |
-| always | Luôn tìm candidate, kể cả khi term đầu vào đã tồn tại |
+| `missing` | Suggest only when the input token is absent from the field dictionary |
+| `popular` | Suggest only candidates more frequent than the input token |
+| `always` | Always search for candidates, even if the input token already exists |
 
-Ví dụ missing:
+`missing` example:
 
 ~~~json
 {
@@ -397,9 +397,9 @@ Ví dụ missing:
 }
 ~~~
 
-Nếu term gõ vào đã tồn tại trong field, missing không đề xuất sửa term đó. Đây là chế độ thường phù hợp với chức năng “Bạn có muốn tìm…?” khi từ gõ sai không có trong vocabulary.
+If the typed term already exists in the field, `missing` will not suggest corrections for it. This mode typically fits “Did you mean…?” when a typo is absent from the vocabulary.
 
-Ví dụ popular:
+`popular` example:
 
 ~~~json
 {
@@ -410,9 +410,9 @@ Ví dụ popular:
 }
 ~~~
 
-Popular hữu ích khi muốn sửa một từ ít phổ biến thành một từ phổ biến hơn. Tuy nhiên, một từ hiếm có thể là tên sản phẩm, mã hoặc tên riêng đúng; không nên tự động thay thế chỉ vì candidate phổ biến hơn.
+`popular` is useful when correcting a rare word to a more common one. However, a rare word may be a valid product name, code, or proper noun; do not automatically replace it simply because a candidate is more frequent.
 
-Ví dụ always:
+`always` example:
 
 ~~~json
 {
@@ -423,19 +423,19 @@ Ví dụ always:
 }
 ~~~
 
-Always hữu ích khi muốn xem candidate ngay cả khi term gốc đã có trong index, ví dụ thử nghiệm hoặc giao diện gợi ý chủ động. Chế độ này có thể tạo nhiều gợi ý không cần thiết.
+`always` is useful when you want candidates even when the original term exists in the index—for instance, during testing or in proactive suggestion UIs. This mode can generate unnecessary suggestions.
 
-### 4.5. max_edits và prefix_length
+### 4.5. `max_edits` and `prefix_length`
 
-Các tham số điều khiển candidate generation:
+Parameters controlling candidate generation:
 
-- max_edits: khoảng cách chỉnh sửa tối đa; giá trị hỗ trợ là 1 hoặc 2.
-- prefix_length: số ký tự đầu phải khớp chính xác trước khi xét phần còn lại.
-- min_word_length: chỉ xem xét token đủ độ dài.
-- size: số candidate tối đa trả về cho mỗi token.
-- sort: xếp candidate theo score hoặc frequency.
+- `max_edits`: maximum edit distance; supported values are `1` or `2`.
+- `prefix_length`: number of leading characters that must match exactly before examining the rest.
+- `min_word_length`: consider only tokens meeting this minimum length.
+- `size`: maximum candidates returned per token.
+- `sort`: rank candidates by `score` or `frequency`.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /articles-suggest-lab/_search
@@ -458,16 +458,16 @@ POST /articles-suggest-lab/_search
 }
 ~~~
 
-Max edits lớn hơn làm tăng phạm vi candidate và có thể tăng nhiễu/chi phí. Giới hạn ở 1 hoặc 2 edit là một thiết kế có chủ đích của term suggester; nó không phải bộ sửa lỗi tùy ý cho từ rất khác.
+Higher `max_edits` widens the candidate pool and can increase noise and cost. Capping edits at 1 or 2 is an intentional design choice of the Term suggester; it is not an arbitrary corrector for vastly different words.
 
-Prefix length giúp giảm candidate bằng cách yêu cầu phần đầu giống nhau. Nhưng nếu lỗi nằm ở ký tự đầu, prefix_length lớn có thể loại candidate đúng. Hãy chọn theo đặc điểm lỗi gõ thực tế.
+`prefix_length` prunes candidates by requiring identical prefixes. However, if the typo occurs in the first character, a larger `prefix_length` can exclude the right candidate. Choose based on real typo patterns.
 
-### 4.6. sort: score hay frequency
+### 4.6. `sort`: `score` or `frequency`
 
-- score: ưu tiên candidate có độ tương tự chuỗi cao hơn.
-- frequency: ưu tiên candidate xuất hiện thường xuyên hơn trong field.
+- `score`: prioritizes candidates with higher string similarity.
+- `frequency`: prioritizes candidates appearing more frequently in the field.
 
-Với spelling correction, score thường là lựa chọn dễ bắt đầu. Frequency có thể hữu ích khi muốn từ phổ biến đứng trước, nhưng dễ ưu tiên từ phổ biến sai ngữ cảnh.
+For spelling correction, `score` is usually the safer starting point. `frequency` can help surface common words first, but it risks favoring frequent words that fit poorly in context.
 
 ~~~json
 {
@@ -479,32 +479,32 @@ Với spelling correction, score thường là lựa chọn dễ bắt đầu. F
 }
 ~~~
 
-### 4.7. min_doc_freq và max_term_freq
+### 4.7. `min_doc_freq` and `max_term_freq`
 
-Hai tham số giúp kiểm soát vocabulary:
+Two parameters for controlling vocabulary:
 
-- min_doc_freq: bỏ candidate quá hiếm theo document frequency.
-- max_term_freq: giới hạn tần suất của term đầu vào; term đầu vào đã quá phổ biến có thể được xem là đúng và không cần đề xuất sửa.
+- `min_doc_freq`: ignores candidates that are too rare by document frequency.
+- `max_term_freq`: limits input term frequency; input terms that are already very common can be assumed correct and skipped.
 
-Chúng giúp giảm candidate không đáng tin cậy và chi phí. Cần kiểm tra semantics và giá trị mặc định của phiên bản Elasticsearch đang dùng trước khi tuning; ngưỡng quá cao có thể loại tên riêng hoặc thuật ngữ domain chỉ xuất hiện trong ít tài liệu.
+They help curb unreliable candidates and overhead. Check the semantics and defaults of your Elasticsearch version before tuning; thresholds set too high can exclude proper names or domain terms appearing in only a few documents.
 
-### 4.8. shard_size và phân tán
+### 4.8. `shard_size` and Distribution
 
-Term candidates được tìm trên shard. shard_size điều khiển số candidate được lấy từ mỗi shard trước khi hợp nhất kết quả. Tăng shard_size có thể cải thiện khả năng tìm candidate tốt trong index nhiều shard, nhưng làm tăng công việc và dữ liệu trao đổi.
+Term candidates are searched per shard. `shard_size` controls how many candidates are fetched from each shard before merging results. Raising `shard_size` can improve finding good candidates in multi-shard indices at the expense of extra work and data transfer.
 
-Bắt đầu với mặc định, sau đó benchmark trên index có số shard và vocabulary gần production. Không tăng shard_size một cách máy móc.
+Start with the default, then benchmark on an index whose shard count and vocabulary resemble production. Do not raise `shard_size` blindly.
 
-### 4.9. string_distance
+### 4.9. `string_distance`
 
-Term suggester hỗ trợ các thuật toán đo độ tương tự chuỗi như:
+The Term suggester supports string similarity algorithms such as:
 
-- internal: thuật toán nội bộ được Elasticsearch tối ưu.
-- damerau_levenshtein: xét chèn, xóa, thay thế và hoán đổi hai ký tự liền kề.
-- levenshtein: xét chèn, xóa và thay thế.
-- jarowinkler: hữu ích cho một số kiểu khác biệt chuỗi, đặc biệt ở tiền tố.
-- ngram: so sánh dựa trên các đoạn ký tự.
+- `internal`: Elasticsearch's optimized internal algorithm.
+- `damerau_levenshtein`: counts insertions, deletions, substitutions, and adjacent character transpositions.
+- `levenshtein`: counts insertions, deletions, and substitutions.
+- `jarowinkler`: useful for certain string variations, especially at prefixes.
+- `ngram`: compares based on character chunks.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -516,13 +516,13 @@ Ví dụ:
 }
 ~~~
 
-Thuật toán distance không thay thế vocabulary hay ngữ cảnh ngôn ngữ. Một candidate gần về ký tự chưa chắc đúng về nghĩa. Giữ thuật toán mặc định trừ khi có bộ query/typo test chứng minh một lựa chọn khác tốt hơn.
+Distance algorithms do not replace vocabulary or linguistic context. A character-close candidate is not guaranteed to be semantically right. Keep the default algorithm unless a typo test suite proves another choice performs better.
 
-## 5. Phrase suggester: sửa cả cụm từ theo ngữ cảnh
+## 5. Phrase Suggester: Context-Aware Phrase Correction
 
-Term suggester đánh giá từng token riêng. Với câu có nhiều từ sai, sửa từng token có thể tạo ra một cụm không tự nhiên.
+The Term suggester evaluates each token independently. On multi-word queries with several typos, fixing each token separately can produce an unnatural phrase.
 
-Ví dụ:
+Example:
 
 ~~~text
 Input:  distrubuted seach archtecture
@@ -530,15 +530,15 @@ Term-level candidates:
         distributed / search / architecture
 ~~~
 
-Phrase suggester dùng mô hình n-gram dựa trên thống kê các term liền nhau để chọn cụm có khả năng xuất hiện trong corpus. Nó có thể cân nhắc cả những token đã tồn tại nhưng ghép với nhau không phổ biến.
+The Phrase suggester uses an n-gram model built from co-occurring terms to choose phrases likely to appear in the corpus. It can even reconsider tokens that exist in the vocabulary but rarely appear together.
 
-### 5.1. Vì sao cần shingle field?
+### 5.1. Why Is a Shingle Field Needed?
 
-Phrase suggester cần field có các shingle/ngram để tính xác suất cụm từ. Trong lab, field body.trigram đã được tạo bằng shingle filter với bigram và trigram.
+The Phrase suggester needs a field containing shingles/n-grams to compute phrase probabilities. In the lab, `body.trigram` was created using a `shingle` filter emitting bigrams and trigrams.
 
-Nếu chỉ dùng field text bình thường mà không có shingle terms phù hợp, phrase suggester không có đầy đủ thống kê phrase model như mong đợi. Hãy thiết kế mapping trước khi index dữ liệu và reindex nếu cần thay analyzer index-time.
+If you point it at an ordinary `text` field lacking appropriate shingle terms, the Phrase suggester lacks the expected phrase model statistics. Design mappings before indexing data and reindex if index-time analyzers need to change.
 
-### 5.2. Request phrase cơ bản
+### 5.2. Basic Phrase Request
 
 ~~~http
 POST /articles-suggest-lab/_search
@@ -557,14 +557,14 @@ POST /articles-suggest-lab/_search
 }
 ~~~
 
-- phrase chọn Phrase suggester.
-- field trỏ tới field có shingle/ngram.
-- size là số phrase candidate tối đa trả về.
-- gram_size nên tương ứng với kích thước shingle lớn nhất được index.
+- `phrase` selects the Phrase suggester.
+- `field` points to the shingle/n-gram field.
+- `size` is the maximum number of phrase candidates returned.
+- `gram_size` should match the largest indexed shingle size.
 
-### 5.3. direct_generator
+### 5.3. `direct_generator`
 
-Phrase suggester cần candidate term cho từng token. direct_generator cấu hình cách tạo candidate, thường dựa trên Term suggester ở field gốc:
+The Phrase suggester needs term candidates for each token. `direct_generator` configures how candidates are generated, often targeting the original field like a Term suggester:
 
 ~~~http
 POST /articles-suggest-lab/_search
@@ -592,19 +592,19 @@ POST /articles-suggest-lab/_search
 }
 ~~~
 
-direct_generator có thể có nhiều cấu hình field khác nhau. Ví dụ một generator dùng field title, một generator dùng body; điều này hữu ích khi vocabulary của title có tên sản phẩm và body có thuật ngữ rộng hơn.
+`direct_generator` can list multiple field configurations—for example, one generator using `title` and another using `body`; this helps when `title` holds product names and `body` holds broader terminology.
 
-Nếu generator dùng field không phù hợp analyzer hoặc vocabulary, candidate có thể thiếu hoặc quá nhiều. Hãy kiểm tra từng generator bằng term suggester trước khi thêm vào phrase suggester.
+If a generator uses a field with an unsuitable analyzer or vocabulary, candidates may be missing or excessive. Test each generator via a term suggester before adding it to the phrase suggester.
 
-### 5.4. confidence
+### 5.4. `confidence`
 
-confidence điều chỉnh ngưỡng điểm cần đạt so với phrase đầu vào. Candidate thường chỉ được giữ khi score của nó đủ cao so với score của input theo hệ số confidence.
+`confidence` sets the score threshold relative to the input phrase. A candidate is typically kept only when its score sufficiently exceeds the input score by the `confidence` factor.
 
-- confidence cao: thận trọng hơn, giảm số gợi ý yếu.
-- confidence thấp: dễ đưa thêm candidate có score thấp hơn.
-- confidence bằng 1.0: dùng score đầu vào làm ngưỡng tham chiếu.
+- Higher `confidence`: more conservative, fewer weak suggestions.
+- Lower `confidence`: allows more lower-scoring candidates.
+- `confidence` of `1.0`: uses the input's score as the baseline threshold.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -616,15 +616,15 @@ Ví dụ:
 }
 ~~~
 
-Không hiểu confidence là xác suất đúng tuyệt đối. Nó là ngưỡng tương đối trong mô hình scoring của phrase suggester; không phải calibration score 0–1 giống xác suất phân loại.
+Do not interpret `confidence` as an absolute correctness probability. It is a relative threshold inside the phrase suggester's scoring model, not a calibrated 0–1 probability like a classifier score.
 
-### 5.5. max_errors
+### 5.5. `max_errors`
 
-max_errors xác định mức lỗi tối đa mà phrase suggester có thể chấp nhận khi thay token trong câu. Có thể biểu diễn số lỗi tối đa hoặc tỷ lệ so với số token trong phrase.
+`max_errors` defines the maximum errors the phrase suggester may accept when replacing tokens in the phrase. It can be expressed as an integer count or a fraction of tokens in the phrase.
 
-Giá trị lớn hơn cho phép thay nhiều token hơn và tăng khả năng tạo candidate khác xa input. Điều này có thể hữu ích với câu dài có nhiều lỗi, nhưng dễ sinh phrase không còn giữ ý định ban đầu.
+Larger values allow replacing more tokens, enabling candidates further from the input. This can help on long queries with multiple typos, but risks producing phrases that drift from the original intent.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -636,17 +636,17 @@ Ví dụ:
 }
 ~~~
 
-Chọn max_errors dựa trên độ dài truy vấn và mức độ chấp nhận sửa. Với truy vấn ngắn, thay một token có thể đã làm thay đổi đáng kể ý nghĩa.
+Choose `max_errors` based on query length and edit tolerance. On short queries, altering a single token can dramatically change meaning.
 
-### 5.6. gram_size
+### 5.6. `gram_size`
 
-gram_size là kích thước n-gram lớn nhất được dùng trong phrase model. Nếu analyzer tạo bigram và trigram, gram_size 3 là cấu hình tương ứng.
+`gram_size` is the maximum n-gram size used in the phrase model. If the analyzer produces bigrams and trigrams, `gram_size: 3` is the matching configuration.
 
-Nếu gram_size nhỏ hơn shingle lớn nhất, một phần thống kê đã index có thể không được tận dụng. Nếu lớn hơn kích thước shingle đã index, model không có đủ gram tương ứng. Hãy giữ mapping analyzer và phrase options nhất quán.
+If `gram_size` is smaller than the largest shingle, some indexed statistics go unused. If larger than the indexed shingle size, the model lacks corresponding grams. Keep mapping analyzers and phrase options aligned.
 
-### 5.7. highlight
+### 5.7. `highlight`
 
-Phrase suggester có thể trả chuỗi được đánh dấu phần khác biệt:
+The Phrase suggester can return strings highlighting changed portions:
 
 ~~~http
 POST /articles-suggest-lab/_search
@@ -669,11 +669,11 @@ POST /articles-suggest-lab/_search
 }
 ~~~
 
-Response có thể chứa trường highlighted trong mỗi option. Dùng nó để trình bày phần được đề xuất; không render HTML không tin cậy trực tiếp. Nếu dùng pre_tag/post_tag tùy chỉnh, hãy escape phần text còn lại ở tầng UI.
+The response can include a `highlighted` field on each option. Use it to emphasize suggested edits; never render untrusted HTML directly. If using custom `pre_tag`/`post_tag`, escape the surrounding text at the UI layer.
 
-### 5.8. collate: kiểm tra phrase suggestion có khớp tài liệu
+### 5.8. `collate`: Verifying Phrase Suggestions Against Documents
 
-Một phrase candidate có thể hợp lý theo thống kê n-gram nhưng không có tài liệu nào thực sự chứa cụm đó. collate cho phép chạy một query template với suggestion đã thay vào để kiểm tra có tài liệu match hay không.
+A phrase candidate may look plausible statistically yet match no actual documents. `collate` runs a query template with the candidate substituted in to check whether any documents match.
 
 ~~~http
 POST /articles-suggest-lab/_search
@@ -709,52 +709,52 @@ POST /articles-suggest-lab/_search
 }
 ~~~
 
-Cách hoạt động:
+How it works:
 
-1. Phrase suggester tạo candidate.
-2. Elasticsearch thay placeholder suggestion trong query template bằng phrase candidate.
-3. Query được chạy để kiểm tra có document nào match.
-4. Với prune true, candidate không match được loại khỏi danh sách gợi ý.
-5. Response có thể cung cấp collate_match để biểu thị candidate có match hay không.
+1. The Phrase suggester generates candidates.
+2. Elasticsearch substitutes the `{{suggestion}}` placeholder in the query template with the phrase candidate.
+3. The query runs to check if any document matches.
+4. With `prune: true`, non-matching candidates are dropped from the suggestion list.
+5. The response can include `collate_match` indicating whether the candidate matched.
 
-collate là bước kiểm tra theo dữ liệu hiện có; nó không chứng minh phrase đúng về ngữ nghĩa. Nếu index thiếu tài liệu hoặc query match_phrase quá chặt, candidate hữu ích có thể bị loại.
+`collate` checks against existing indexed data; it does not prove semantic correctness. If the index lacks documents or `match_phrase` is too strict, useful candidates may be pruned.
 
-Collate có thể chạy thêm query cho các candidate, nên tăng chi phí. Dùng khi lợi ích lọc suggestion không có kết quả đủ lớn và giới hạn size phù hợp.
+`collate` runs extra queries for candidates, increasing cost. Use it when filtering zero-result suggestions justifies the overhead, and keep `size` bounded.
 
-## 6. Term và Phrase suggester: chọn đúng công cụ
+## 6. Term vs. Phrase Suggester: Choosing the Right Tool
 
-| Tiêu chí | Term suggester | Phrase suggester |
+| Criterion | Term suggester | Phrase suggester |
 |---|---|---|
-| Đơn vị gợi ý | Từng token | Cả cụm từ |
-| Cơ sở candidate | Term vocabulary và string distance | Candidate term kết hợp n-gram language model |
-| Ngữ cảnh từ lân cận | Hạn chế | Có |
-| Field | Field có term phù hợp | Field được index shingle/ngram |
-| Tuning nổi bật | max_edits, prefix_length, suggest_mode, sort | gram_size, direct_generator, confidence, max_errors |
-| Collate | Không có theo cách phrase suggester cung cấp | Có |
-| Chi phí | Thường đơn giản hơn | Có thể cao hơn do phrase scoring và collate |
-| Ví dụ | elastisearch → elasticsearch | distrubuted seach → distributed search |
+| Suggestion unit | Individual token | Whole phrase |
+| Candidate basis | Term vocabulary and string distance | Term candidates combined with n-gram language model |
+| Neighboring-word context | Limited | Yes |
+| Field | Field with suitable terms | Field indexed with shingles/n-grams |
+| Key tuning options | `max_edits`, `prefix_length`, `suggest_mode`, `sort` | `gram_size`, `direct_generator`, `confidence`, `max_errors` |
+| Collate | Not available in the phrase suggester form | Yes |
+| Cost | Typically simpler | Higher due to phrase scoring and `collate` |
+| Example | `elastisearch` → `elasticsearch` | `distrubuted seach` → `distributed search` |
 
-Một chiến lược thường dùng:
-- Dùng Term suggester để sửa một từ đơn giản.
-- Dùng Phrase suggester khi câu có nhiều token và cần ngữ cảnh.
-- Chạy cả hai trong giai đoạn thử nghiệm để đo chất lượng trên query set thực tế.
-- Chọn một chiến lược production dựa trên latency, precision của suggestion và hành vi chấp nhận của người dùng.
+A common strategy:
+- Use the Term suggester to correct simple single words.
+- Use the Phrase suggester when queries have multiple tokens and require context.
+- Run both during evaluation to measure quality on a real query set.
+- Pick a production strategy based on latency, suggestion precision, and user acceptance behavior.
 
-## 7. Suggesters khác gì fuzzy query, completion và search_as_you_type?
+## 7. How Do Suggesters Differ from Fuzzy Query, Completion, and `search_as_you_type`?
 
-Các cơ chế này giải quyết những nhu cầu khác nhau:
+These mechanisms solve different needs:
 
-| Cơ chế | Mục đích | Đặc điểm |
+| Mechanism | Purpose | Characteristics |
 |---|---|---|
-| Term suggester | Sửa token có thể gõ sai | Trả candidate term, dựa trên vocabulary |
-| Phrase suggester | Sửa cụm từ | Dùng n-gram context để xếp phrase candidate |
-| Fuzzy query | Tìm document có term gần giống input | Là query tìm document, không phải danh sách suggestion riêng |
-| Completion suggester | Gợi ý khi người dùng đang nhập tiền tố | Dựa trên completion field/prefix-oriented lookup |
-| search_as_you_type | Tìm khi nhập từng phần | Field mapping hỗ trợ prefix/infix-like search-as-you-type |
+| Term suggester | Correct potentially misspelled tokens | Returns candidate terms based on vocabulary |
+| Phrase suggester | Correct phrases | Uses n-gram context to rank phrase candidates |
+| Fuzzy query | Find documents with terms similar to input | Document search query, not a separate suggestion list |
+| Completion suggester | Suggest as user types a prefix | Based on `completion` field / prefix-oriented lookup |
+| `search_as_you_type` | Search while typing incrementally | Field mapping supporting prefix/infix-like search-as-you-type |
 
-### 7.1. Fuzzy query
+### 7.1. Fuzzy Query
 
-Fuzzy query dùng edit distance để match các term gần giống. Kết quả là search hits:
+A fuzzy query uses edit distance to match similar terms. Results are search hits:
 
 ~~~http
 POST /articles-suggest-lab/_search
@@ -770,112 +770,112 @@ POST /articles-suggest-lab/_search
 }
 ~~~
 
-Nếu mục tiêu là tìm document ngay cả khi có lỗi gõ, fuzzy query có thể phù hợp. Nếu muốn UI hiển thị một candidate sửa chính tả trước khi search lại, suggesters phù hợp hơn.
+If the goal is retrieving documents despite typos, a fuzzy query may fit. If you want the UI to show a spelling correction candidate before re-searching, suggesters are more appropriate.
 
-### 7.2. Completion suggester
+### 7.2. Completion Suggester
 
-Completion suggester thường dùng cho autocomplete tên sản phẩm, địa điểm hoặc tiêu đề khi người dùng đang gõ prefix. Nó cần mapping completion field và có cách index input riêng. Không dùng term/phrase suggester để thay autocomplete prefix.
+The Completion suggester is typically used for autocompleting product names, places, or titles as the user types a prefix. It requires a `completion` field mapping and dedicated input indexing. Do not use term/phrase suggesters as a replacement for prefix autocomplete.
 
 ### 7.3. Search-as-you-type
 
-search_as_you_type tạo các subfield phục vụ truy vấn trong lúc người dùng nhập. Nó giải quyết matching prefix/word-order khác với việc phát hiện từ gõ sai. Một sản phẩm có thể kết hợp search_as_you_type cho autocomplete và phrase suggester cho spelling correction.
+`search_as_you_type` creates subfields for querying while the user types. It addresses prefix/word-order matching rather than typo detection. A product can combine `search_as_you_type` for autocomplete with the Phrase suggester for spelling correction.
 
-## 8. Gợi ý cho tiếng Việt và dữ liệu đa ngôn ngữ
+## 8. Suggestions for Vietnamese and Multilingual Data
 
-Với tiếng Việt, lỗi gõ có thể gồm:
-- Thiếu hoặc sai dấu thanh.
-- Nhầm ký tự có dấu và không dấu.
-- Gõ thiếu ký tự, đảo ký tự.
-- Dính/tách từ không đúng.
-- Viết tắt, tên sản phẩm, tên địa danh.
-- Trộn tiếng Việt và tiếng Anh trong cùng truy vấn.
+In Vietnamese, typing errors can include:
+- Missing or wrong tone marks.
+- Mixing accented and unaccented letters.
+- Omitted or transposed characters.
+- Incorrect spacing/splitting of words.
+- Abbreviations, product names, and place names.
+- Mixing Vietnamese and English within the same query.
 
-Term suggester dựa trên token vocabulary của field và thuật toán string distance. Nó không tự hiểu quan hệ ngôn ngữ giữa từ có dấu và không dấu, cũng không tự giải quyết mọi lỗi tách từ tiếng Việt.
+The Term suggester relies on the field's token vocabulary and string distance algorithms. It does not inherently understand linguistic equivalence between accented and unaccented words, nor does it solve all Vietnamese word segmentation errors.
 
-### 8.1. Không giả định lowercase là đủ
+### 8.1. Do Not Assume `lowercase` Is Enough
 
-Standard analyzer và lowercase có thể chuẩn hóa chữ hoa/thường và tách token theo quy tắc tokenizer. Nó không tự động biến mọi từ tiếng Việt có dấu thành không dấu hoặc bảo đảm tách từ theo đơn vị từ vựng tiếng Việt.
+The `standard` analyzer and `lowercase` normalize letter case and split tokens by tokenizer rules. They do not automatically convert accented Vietnamese words into unaccented forms or guarantee lexical Vietnamese word segmentation.
 
-Nếu sản phẩm cần hỗ trợ không dấu:
-- Xây dựng field riêng đã chuẩn hóa theo chính sách bỏ dấu được kiểm thử.
-- Giữ field gốc có dấu để search chính xác và hiển thị.
-- Có thể dùng multi-fields hoặc ingest pipeline để index song song.
-- Đánh giá collision khi nhiều từ khác nghĩa trở thành cùng dạng không dấu.
-- Không tự động thay query gốc nếu confidence của gợi ý chưa đủ.
+If your product needs to support unaccented queries:
+- Build a separate field normalized according to a tested diacritic-stripping policy.
+- Keep the original accented field for exact search and display.
+- Use multi-fields or an ingest pipeline to index both in parallel.
+- Evaluate collisions when distinct words collapse into the same unaccented form.
+- Do not automatically replace the original query if suggestion confidence is insufficient.
 
-### 8.2. Dùng field riêng cho suggestion
+### 8.2. Dedicated Fields for Suggestions
 
-Có thể tạo các field:
-- title: nội dung gốc phục vụ search.
-- title.suggest: vocabulary đã chuẩn hóa cho term suggestion.
-- body.trigram: shingle field cho phrase suggestion.
-- title.raw: keyword phục vụ sort/filter.
+You can create separate fields:
+- `title`: original content for search.
+- `title.suggest`: normalized vocabulary for term suggestions.
+- `body.trigram`: shingle field for phrase suggestions.
+- `title.raw`: `keyword` for sorting/filtering.
 
-Không nhất thiết dùng một analyzer cho mọi mục đích. Search relevance, sorting và spelling suggestion có yêu cầu khác nhau.
+You do not need a single analyzer for every purpose. Search relevance, sorting, and spelling suggestions have different requirements.
 
-### 8.3. Tên riêng và từ hiếm
+### 8.3. Proper Names and Rare Words
 
-Một từ hiếm có thể là tên người, địa danh, SKU hoặc tên API đúng. Popular mode có thể ưu tiên từ phổ biến hơn nhưng lại làm sai tên riêng. Cần:
-- Dùng missing hoặc always theo UX.
-- Giữ original query để người dùng quay lại.
-- Không auto-correct tên riêng chỉ dựa vào tần suất.
-- Có dictionary/domain vocabulary nếu sản phẩm cần.
-- Theo dõi tỷ lệ người dùng chấp nhận/bỏ qua suggestion.
+A rare word may be a person's name, place name, SKU, or valid API name. `popular` mode can favor more frequent words and mistakenly alter proper nouns. You should:
+- Use `missing` or `always` depending on UX.
+- Keep the original query so users can revert.
+- Never auto-correct proper nouns solely by frequency.
+- Maintain a domain dictionary/vocabulary if needed.
+- Track user acceptance and dismissal rates.
 
-### 8.4. Multi-language
+### 8.4. Multi-Language
 
-Nếu corpus có nhiều ngôn ngữ:
-- Dùng field hoặc index có analyzer phù hợp từng ngôn ngữ.
-- Định tuyến suggestion theo locale hoặc language detection.
-- Không gộp vocabulary khác ngôn ngữ nếu tạo candidate gây nhiễu.
-- Kiểm thử query code-switching (trộn nhiều ngôn ngữ).
-- Ghi nhận locale để đánh giá chất lượng theo nhóm.
+If a corpus spans multiple languages:
+- Use fields or indices with language-appropriate analyzers.
+- Route suggestions by locale or language detection.
+- Avoid mixing vocabularies across languages if it creates noisy candidates.
+- Test code-switching queries (mixing multiple languages).
+- Record locale to evaluate quality per segment.
 
-## 9. Thiết kế trải nghiệm người dùng
+## 9. Designing the User Experience
 
-Một suggestion tốt không chỉ có score cao. Nó cần đúng intent, dễ hiểu và không làm mất query gốc.
+A good suggestion does not merely have a high score. It must align with user intent, stay understandable, and avoid discarding the original query.
 
-Luồng gợi ý:
+Suggestion flow:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng nhập query"] --> B["Gửi search + suggest"]
-    B --> C["Nhận hits và suggestion options"]
-    C --> D{"Có suggestion đủ tin cậy?"}
-    D -- "Không" --> E["Hiển thị kết quả gốc"]
-    D -- "Có" --> F["Hiển thị 'Bạn có muốn tìm...'"]
-    F --> G{"Người dùng chọn?"}
-    G -- "Không" --> E
-    G -- "Có" --> H["Gửi search mới với query đã chọn"]
-    H --> I["Hiển thị kết quả mới"]
+    A["User enters query"] --> B["Send search + suggest"]
+    B --> C["Receive hits and suggestion options"]
+    C --> D{"Confident suggestion available?"}
+    D -- "No" --> E["Display original results"]
+    D -- "Yes" --> F["Show 'Did you mean...'"]
+    F --> G{"User selects?"}
+    G -- "No" --> E
+    G -- "Yes" --> H["Send new search with selected query"]
+    H --> I["Display new results"]
 ~~~
 
-Các nguyên tắc:
-- Giữ nguyên query người dùng đã nhập.
-- Hiển thị suggestion như lựa chọn, trừ khi sản phẩm có chính sách auto-correction đã được đánh giá kỹ.
-- Nếu suggestion thay đổi nhiều từ, hiển thị toàn bộ cụm để người dùng nhận biết.
-- Tránh hiển thị quá nhiều lựa chọn; thường 1–3 lựa chọn đủ cho UI.
-- Ghi nhận suggestion impression, acceptance và reformulation theo chính sách privacy.
-- Không xem click suggestion là nhãn relevance tuyệt đối; vị trí hiển thị và wording cũng ảnh hưởng hành vi.
+Principles:
+- Preserve the query the user entered.
+- Present suggestions as selectable choices unless your product has a carefully evaluated auto-correction policy.
+- If a suggestion modifies multiple words, show the full phrase so the user recognizes the change.
+- Avoid showing too many options; 1–3 choices are usually enough for the UI.
+- Log suggestion impressions, acceptances, and reformulations under privacy policies.
+- Do not treat suggestion clicks as absolute relevance labels; display position and wording also affect behavior.
 
-### 9.1. Không gộp suggestion với search hit
+### 9.1. Do Not Mix Suggestions with Search Hits
 
-Suggestion không phải document. Response suggest chứa candidate text và metadata; hits chứa document và _score. UI nên có mô hình DTO riêng để không nhầm option suggestion với kết quả tìm kiếm.
+A suggestion is not a document. The `suggest` response contains candidate text and metadata; `hits` contains documents and `_score`. Use distinct DTO models in the UI so suggestion options are not confused with search results.
 
-### 9.2. Ngưỡng hiển thị
+### 9.2. Display Thresholds
 
-Có thể bắt đầu bằng chính sách:
-- Term suggestion chỉ hiển thị khi token gốc không tồn tại hoặc candidate vượt ngưỡng kiểm thử.
-- Phrase suggestion chỉ hiển thị top 1–3 candidate và collate match nếu yêu cầu phải có tài liệu.
-- Nếu nhiều candidate có score gần nhau, không tự chọn một đáp án duy nhất.
-- Nếu candidate không khác input, không hiển thị dòng “Bạn có muốn tìm…?”.
-- Đo tỷ lệ accept, query reformulation và zero-result sau khi chọn suggestion.
+You can start with a policy like:
+- Show term suggestions only when the original token is absent or a candidate exceeds a tested threshold.
+- Show only the top 1–3 phrase candidates, with `collate` match if documents must exist.
+- When multiple candidates have close scores, do not auto-pick a single winner.
+- If a candidate is identical to the input, hide the “Did you mean…?” prompt.
+- Measure acceptance rate, query reformulation, and zero-result rate after selecting a suggestion.
 
-Các ngưỡng cần hiệu chỉnh bằng dữ liệu thật, không dùng một số score cố định cho mọi ngôn ngữ hoặc field.
+Calibrate thresholds with real data rather than using a single hardcoded score across all languages or fields.
 
-## 10. Lab 1 — Term suggester
+## 10. Lab 1 — Term Suggester
 
-### Bước 1 — Kiểm tra dữ liệu và analyzer
+### Step 1 — Verify Data and Analyzer
 
 ~~~http
 GET /articles-suggest-lab/_count
@@ -886,9 +886,9 @@ POST /articles-suggest-lab/_analyze
 }
 ~~~
 
-Xác nhận index có dữ liệu và analyzer tạo token như dự kiến.
+Confirm the index holds data and the analyzer produces the expected tokens.
 
-### Bước 2 — Tìm candidate cho một từ sai
+### Step 2 — Find Candidates for a Misspelled Word
 
 ~~~http
 POST /articles-suggest-lab/_search
@@ -911,39 +911,39 @@ POST /articles-suggest-lab/_search
 }
 ~~~
 
-Quan sát:
-- Token đầu vào trong suggest response.
-- Các options candidate.
-- Score và frequency.
-- Sự khác nhau khi đổi sort sang frequency.
+Observe:
+- Input token in the `suggest` response.
+- Candidate `options`.
+- `score` and `freq`.
+- Differences when switching `sort` to `frequency`.
 
-Không giả định candidate chính xác sẽ luôn xuất hiện: nó phụ thuộc vocabulary, shard và dữ liệu đã index.
+Do not assume the exact candidate will always appear: it depends on vocabulary, shards, and indexed data.
 
-### Bước 3 — So sánh suggest_mode
+### Step 3 — Compare `suggest_mode`
 
-Chạy lại request với:
-- missing
-- popular
-- always
+Re-run the request with:
+- `missing`
+- `popular`
+- `always`
 
-Thử một từ chắc chắn có trong title và một từ sai chính tả. Ghi lại trường hợp mỗi mode trả về hoặc không trả về options.
+Test a word definitely present in `title` and a misspelled word. Record when each mode returns or omits options.
 
-### Bước 4 — Thử prefix_length và max_edits
+### Step 4 — Test `prefix_length` and `max_edits`
 
-So sánh:
-- max_edits 1 và 2.
-- prefix_length 0 và 2.
-- min_word_length 3 và 5.
+Compare:
+- `max_edits` 1 and 2.
+- `prefix_length` 0 and 2.
+- `min_word_length` 3 and 5.
 
-Ghi nhận số candidate, candidate đúng và candidate nhiễu. Đừng chỉ chọn cấu hình có nhiều gợi ý nhất.
+Record candidate counts, true candidates, and noisy candidates. Do not simply pick the configuration yielding the most suggestions.
 
-### Bước 5 — Thử field vocabulary
+### Step 5 — Test Field Vocabulary
 
-Chạy cùng một input với field title và body. So sánh candidate. Field body có thể có vocabulary rộng hơn nhưng cũng có nhiều thuật ngữ hiếm hơn.
+Run the same input against `title` and `body`. Compare candidates. `body` may offer a wider vocabulary alongside more rare terms.
 
-## 11. Lab 2 — Phrase suggester với shingle và collate
+## 11. Lab 2 — Phrase Suggester with Shingles and Collate
 
-### Bước 1 — Xác nhận analyzer shingle
+### Step 1 — Verify the Shingle Analyzer
 
 ~~~http
 POST /articles-suggest-lab/_analyze
@@ -953,9 +953,9 @@ POST /articles-suggest-lab/_analyze
 }
 ~~~
 
-Quan sát unigram, bigram và trigram trong token output. Nếu không thấy shingle như mong đợi, kiểm tra analyzer, filter và mapping subfield.
+Observe unigrams, bigrams, and trigrams in the token output. If shingles do not appear as expected, check the analyzer, filter, and subfield mapping.
 
-### Bước 2 — Chạy Phrase suggester
+### Step 2 — Run the Phrase Suggester
 
 ~~~http
 POST /articles-suggest-lab/_search
@@ -986,9 +986,9 @@ POST /articles-suggest-lab/_search
 }
 ~~~
 
-Quan sát phrase options, score và highlighted phrase nếu được trả về.
+Inspect phrase `options`, `score`, and `highlighted` phrases if returned.
 
-### Bước 3 — Thêm collate
+### Step 3 — Add `collate`
 
 ~~~http
 POST /articles-suggest-lab/_search
@@ -1024,70 +1024,70 @@ POST /articles-suggest-lab/_search
 }
 ~~~
 
-So sánh options trước và sau collate. Candidate không có document match có thể bị loại khi prune true. Thử đổi match_phrase sang match để thấy sự khác nhau về điều kiện collate; chọn loại query phản ánh đúng yêu cầu sản phẩm.
+Compare `options` before and after `collate`. Candidates with no matching documents can be dropped when `prune: true`. Try switching `match_phrase` to `match` to see how the collate condition changes; choose the query type reflecting product requirements.
 
-### Bước 4 — Tuning confidence và max_errors
+### Step 4 — Tuning `confidence` and `max_errors`
 
-Thử các giá trị confidence và max_errors khác nhau trên cùng query set. Ghi:
-- Số candidate trả về.
-- Candidate người đánh giá xác nhận đúng.
-- Candidate sai nghĩa hoặc thay đổi intent.
-- Latency của suggest request.
+Test different `confidence` and `max_errors` values on the same query set. Record:
+- Number of candidates returned.
+- Candidates confirmed accurate by evaluators.
+- Candidates that distort meaning or alter intent.
+- Latency of the suggest request.
 
-Không tối ưu chỉ theo số lượng options. Một suggestion ít nhưng chính xác thường hữu ích hơn một danh sách dài nhiều nhiễu.
+Do not optimize solely for option count. Fewer, accurate suggestions are usually far more helpful than a long, noisy list.
 
-## 12. Đánh giá chất lượng suggestion
+## 12. Evaluating Suggestion Quality
 
-Cần một query set có nhãn tương tự đánh giá ranking, nhưng đơn vị đánh giá là suggestion.
+You need a labeled query set similar to ranking evaluation, except the unit evaluated is the suggestion.
 
-Một bản ghi đánh giá có thể chứa:
+An evaluation record can contain:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| query_id | ID truy vấn |
-| original_text | Query gốc |
-| expected_correction | Cụm sửa mong muốn hoặc tập đáp án chấp nhận |
-| suggestion_text | Candidate hệ thống trả |
-| rank | Vị trí candidate |
-| accepted | Người dùng có chọn không (nếu đo online) |
-| locale | Ngôn ngữ/vùng |
-| intent | Ý định truy vấn |
+| `query_id` | Query identifier |
+| `original_text` | Original query |
+| `expected_correction` | Desired correction phrase or set of acceptable answers |
+| `suggestion_text` | Candidate returned by the system |
+| `rank` | Candidate position |
+| `accepted` | Whether the user selected it (if measured online) |
+| `locale` | Language/region |
+| `intent` | Query intent |
 
-Các metric có thể dùng:
-- Suggestion Precision@k: tỷ lệ candidate trong top k được đánh giá đúng.
-- Suggestion Recall@k: tỷ lệ query có ít nhất một đáp án đúng trong top k hoặc tỷ lệ đáp án được tìm thấy, tùy định nghĩa dataset.
-- MRR: vị trí candidate đúng đầu tiên.
-- Acceptance rate: tỷ lệ người dùng chọn suggestion được hiển thị.
-- Reformulation success: tỷ lệ query sau sửa có kết quả phù hợp hơn theo nhãn/feedback.
-- Zero-result reduction: mức giảm query không có kết quả sau khi chọn suggestion.
+Metrics you can use:
+- Suggestion Precision@k: fraction of top-k candidates judged correct.
+- Suggestion Recall@k: fraction of queries with at least one right answer in top k, or fraction of right answers found, depending on dataset definition.
+- MRR: position of the first correct candidate.
+- Acceptance rate: fraction of users selecting a displayed suggestion.
+- Reformulation success: fraction of corrected queries yielding better results per labels/feedback.
+- Zero-result reduction: drop in zero-result queries after selecting a suggestion.
 
-Cần định nghĩa rõ đơn vị đo và ground truth. Acceptance rate chịu ảnh hưởng của UI, vị trí, wording và thói quen người dùng; không thể xem nó là độ chính xác tuyệt đối.
+Define measurement units and ground truth clearly. Acceptance rate is influenced by UI, placement, wording, and user habits; do not treat it as absolute accuracy.
 
-### 12.1. Tách theo nhóm
+### 12.1. Segment Breakdown
 
-Đánh giá riêng:
-- Query ngắn và dài.
-- Một lỗi và nhiều lỗi.
-- Tiếng Việt có dấu/không dấu.
-- Tiếng Anh và code-switching.
-- Tên riêng, SKU, mã API.
-- Query phổ biến và long-tail.
-- Field title và body.
+Evaluate separately:
+- Short vs. long queries.
+- Single-typo vs. multi-typo queries.
+- Accented vs. unaccented Vietnamese.
+- English and code-switching.
+- Proper nouns, SKUs, and API names.
+- Popular vs. long-tail queries.
+- `title` vs. `body` fields.
 
-### 12.2. Offline và online
+### 12.2. Offline and Online
 
-Offline test giúp so sánh analyzer/options trên tập query có nhãn cố định. Online experiment giúp biết suggestion có thực sự hữu ích trong UI hay không. Kết hợp cả hai trước khi tự động thay query gốc.
+Offline tests compare analyzers/options on a fixed labeled query set. Online experiments verify whether suggestions are genuinely helpful in the UI. Combine both before enabling automatic query replacement.
 
-## 13. Java và Spring Data Elasticsearch
+## 13. Java and Spring Data Elasticsearch
 
-### 13.1. Gửi suggest bằng Elasticsearch Java API Client
+### 13.1. Sending Suggestions with the Elasticsearch Java API Client
 
-REST JSON là cách dễ đối chiếu request nhất. Java API Client có typed builders cho SearchRequest và Suggest, nhưng tên class/builder phụ thuộc phiên bản client.
+REST JSON is the easiest reference for requests. The Java API Client provides typed builders for `SearchRequest` and `Suggest`, though exact class and builder names vary by client version.
 
 Pseudocode:
 
 ~~~java
-// PSEUDOCODE: tên builder/generated type thay đổi theo Elasticsearch Java API Client version.
+// PSEUDOCODE: builder/generated type names vary by Elasticsearch Java API Client version.
 SearchRequest request = SearchRequest.of(s -> s
     .index("articles-suggest-lab")
     .size(0)
@@ -1109,14 +1109,14 @@ SearchResponse<Void> response =
     elasticsearchClient.search(request, Void.class);
 ~~~
 
-Đoạn trên mô tả cấu trúc request; generated API có thể dùng kiểu Suggestion/TermSuggest hoặc overload khác. Kiểm tra phiên bản dependency và dùng IDE/compiler để xác định chính xác builder đang có. Không coi pseudocode là source code đảm bảo biên dịch nguyên trạng.
+The snippet illustrates request structure; generated APIs may use `Suggestion`/`TermSuggest` types or different overloads. Check your dependency version and use your IDE/compiler to confirm the exact builders available. Do not treat pseudocode as guaranteed-compilable source code verbatim.
 
-### 13.2. Phrase suggester
+### 13.2. Phrase Suggester
 
-Pseudocode cấu trúc:
+Structural pseudocode:
 
 ~~~java
-// PSEUDOCODE: kiểm tra tên builder phrase/directGenerator/collate theo client version.
+// PSEUDOCODE: verify phrase/directGenerator/collate builder names for your client version.
 SearchRequest request = buildSearchRequestWithPhraseSuggestion(
     "articles-suggest-lab",
     "distrubuted seach",
@@ -1129,23 +1129,23 @@ SearchResponse<Void> response =
     elasticsearchClient.search(request, Void.class);
 ~~~
 
-Trong ứng dụng thực tế, có thể tạo request bằng typed Java API Client hoặc dùng REST client phù hợp phiên bản để gửi JSON. Dù dùng cách nào, cần test request serialization và parse response.
+In practice, build requests via the typed Java API Client or send JSON via a version-compatible REST client. Either way, test request serialization and response parsing.
 
 ### 13.3. Spring Data Elasticsearch
 
-Spring Data Elasticsearch cung cấp ElasticsearchOperations và NativeQuery cho query native. Suggest API có thể cần dùng Elasticsearch Java API Client/transport bên dưới tùy version; không giả định mọi repository abstraction đều có API suggest chuyên biệt giống nhau.
+Spring Data Elasticsearch provides `ElasticsearchOperations` and `NativeQuery` for native queries. The Suggest API may require using the underlying Elasticsearch Java API Client/transport depending on version; do not assume every repository abstraction offers identical dedicated suggest APIs.
 
-Một kiến trúc service phù hợp:
+A suitable service architecture:
 
-1. SuggestionService nhận original query và locale.
-2. Query validator giới hạn độ dài, số token và loại input.
-3. Analyzer/field resolver chọn field suggestion theo locale.
-4. Suggest query builder tạo term hoặc phrase request.
-5. Elasticsearch client thực thi request.
-6. Response mapper chuyển options thành Suggestion DTO.
-7. UI hiển thị candidate; khi người dùng chọn, SearchService chạy query mới.
+1. `SuggestionService` receives the original query and locale.
+2. Query validator enforces length, token count, and input type limits.
+3. Analyzer/field resolver picks the suggestion field for the locale.
+4. Suggest query builder constructs the term or phrase request.
+5. Elasticsearch client executes the request.
+6. Response mapper transforms options into Suggestion DTOs.
+7. UI displays candidates; when the user selects one, `SearchService` runs a new query.
 
-### 13.4. DTO response
+### 13.4. Response DTOs
 
 ~~~java
 public record SuggestionOption(
@@ -1162,107 +1162,106 @@ public record SuggestionResponse(
 ) {}
 ~~~
 
-DTO là mô hình ứng dụng minh họa. Term options có thể có frequency; phrase options có thể có highlighted/collate_match. Mapper nên xử lý khác biệt response theo từng suggester thay vì giả định mọi option có cùng field.
+These DTOs are illustrative application models. Term options may include `frequency`; phrase options may include `highlighted`/`collate_match`. The mapper should handle response differences across suggesters rather than assuming every option carries identical fields.
 
-### 13.5. Kiểm soát đầu vào và quyền truy cập
+### 13.5. Input Validation and Access Control
 
-- Giới hạn độ dài query và số token.
-- Allowlist field/analyzer theo locale.
-- Không cho client truyền index hoặc field tùy ý.
-- Giữ tenant/security filters khi chạy search sau suggestion.
-- Không log nguyên văn query nếu có thể chứa dữ liệu cá nhân/nhạy cảm.
-- Rate limit endpoint suggestion vì autocomplete/suggest có thể được gọi thường xuyên.
-- Cache chỉ khi key bao gồm các yếu tố ảnh hưởng kết quả như locale, tenant, field và phiên bản dữ liệu phù hợp.
+- Limit query length and token count.
+- Allowlist fields and analyzers per locale.
+- Never let clients pass arbitrary index or field names.
+- Preserve tenant/security filters when running searches after a suggestion.
+- Do not log verbatim queries if they may contain personal or sensitive data.
+- Rate-limit suggestion endpoints because autocomplete/suggest can be called frequently.
+- Cache only when keys include all result-affecting factors such as locale, tenant, field, and appropriate data version.
 
-## 14. Lỗi thường gặp
+## 14. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Không có candidate | Từ điển field không chứa term phù hợp | Kiểm tra field, analyzer và dữ liệu đã index |
-| Candidate sai ngôn ngữ | Trộn vocabulary nhiều ngôn ngữ | Tách field/index theo locale |
-| Từ gõ sai nhưng missing không trả gợi ý | Token đầu vào vẫn tồn tại trong field vocabulary | Thử popular/always theo UX |
-| Từ đúng bị sửa thành từ phổ biến | Dùng popular hoặc always không kiểm soát | Giữ original và chỉ gợi ý có ngưỡng |
-| Candidate quá nhiều | max_edits/prefix/min length quá rộng | Giảm edit distance, tăng prefix hoặc min length |
-| Không sửa được lỗi ở ký tự đầu | prefix_length quá lớn | Giảm prefix_length |
-| Phrase suggester trả kết quả yếu | Field không có shingle/ngram phù hợp | Tạo shingle field và kiểm tra Analyze API |
-| Phrase model thiếu trigram | gram_size không khớp analyzer | Đồng bộ gram_size với max_shingle_size |
-| Phrase candidate không khớp document | Chưa dùng collate hoặc corpus thiếu tài liệu | Dùng collate phù hợp và kiểm tra qrels/corpus |
-| Collate loại candidate hữu ích | Query collate quá chặt hoặc index chưa đủ | Điều chỉnh match/match_phrase và prune policy |
-| Suggestion score bị hiểu như _score | Nhầm score candidate với relevance document | Xử lý response theo đúng loại score |
-| Query gốc tự đổi ngoài ý muốn | Ứng dụng tự động thay text từ options | Giữ original, yêu cầu người dùng chọn hoặc có policy rõ |
-| Latency tăng | Phrase scoring/collate hoặc nhiều suggester cùng lúc | Giảm size, candidate và collate; benchmark |
-| Tên riêng bị sửa | Vocabulary frequency không phản ánh domain | Dictionary/domain field, allowlist và đánh giá riêng |
+| No candidates | Field dictionary lacks matching terms | Check field, analyzer, and indexed data |
+| Wrong-language candidates | Mixed vocabularies across languages | Separate fields/indices by locale |
+| Typo exists, yet `missing` returns nothing | Input token exists in field vocabulary | Try `popular`/`always` per UX |
+| Valid word corrected to common word | Uncontrolled `popular` or `always` | Preserve original and suggest only above threshold |
+| Too many candidates | `max_edits`/`prefix`/`min_word_length` too permissive | Lower edit distance, increase prefix or min length |
+| First-character typo not fixed | `prefix_length` too large | Lower `prefix_length` |
+| Phrase suggester returns weak results | Field lacks appropriate shingles/n-grams | Create shingle field and inspect Analyze API |
+| Phrase model misses trigrams | `gram_size` mismatches analyzer | Align `gram_size` with `max_shingle_size` |
+| Phrase candidate matches no documents | Missing `collate` or sparse corpus | Use `collate` appropriately and verify qrels/corpus |
+| Collate prunes useful candidates | Collate query too strict or incomplete index | Adjust `match`/`match_phrase` and `prune` policy |
+| Suggestion `score` treated like `_score` | Confusing candidate score with document relevance | Handle responses according to their score semantics |
+| Original query changes unexpectedly | Application auto-replaces text from options | Keep original, require selection, or define clear policy |
+| Latency rises | Phrase scoring/`collate` or multiple simultaneous suggesters | Reduce `size`, candidates, and `collate`; benchmark |
+| Proper nouns get altered | Vocabulary frequency does not reflect domain | Dedicated domain field/dictionary, allowlist, and targeted evaluation |
 
-## 15. Checklist trước khi đưa vào production
+## 15. Production Readiness Checklist
 
-- [ ] Đã xác định cần sửa từng token hay cả phrase?
-- [ ] Field suggestion có analyzer và vocabulary phù hợp?
-- [ ] Phrase field đã index shingle/ngram đúng kích thước?
-- [ ] Analyze API xác nhận token stream?
-- [ ] suggest_mode phù hợp UX?
-- [ ] max_edits, prefix_length, min_word_length và size đã được benchmark?
-- [ ] Field title/body/dedicated suggestion đã được chọn có chủ đích?
-- [ ] Phrase gram_size khớp analyzer?
-- [ ] confidence và max_errors được đánh giá bằng query set?
-- [ ] collate có thật sự cần và query template đúng?
-- [ ] Original query luôn được giữ lại?
-- [ ] Candidate không tự động thay query nếu chưa có chính sách?
-- [ ] Locale và vocabulary đa ngôn ngữ được tách phù hợp?
-- [ ] Tên riêng, mã sản phẩm và thuật ngữ hiếm đã được kiểm thử?
-- [ ] Có metric offline và online để đo suggestion quality?
-- [ ] Endpoint có rate limit, input validation và privacy policy?
-- [ ] Đã đo latency và payload trên dữ liệu gần production?
+- [ ] Decided whether per-token or whole-phrase correction is needed?
+- [ ] Suggestion field has suitable analyzer and vocabulary?
+- [ ] Phrase field indexes shingles/n-grams at the right size?
+- [ ] Analyze API verified the token stream?
+- [ ] `suggest_mode` matches the UX?
+- [ ] `max_edits`, `prefix_length`, `min_word_length`, and `size` benchmarked?
+- [ ] `title`/`body`/dedicated suggestion field chosen deliberately?
+- [ ] Phrase `gram_size` matches analyzer?
+- [ ] `confidence` and `max_errors` evaluated on a query set?
+- [ ] Confirmed `collate` is genuinely needed and its query template is right?
+- [ ] Original query always preserved?
+- [ ] Candidates never auto-replace the query without explicit policy?
+- [ ] Locales and multilingual vocabularies appropriately separated?
+- [ ] Proper nouns, product codes, and rare terms tested?
+- [ ] Offline and online metrics in place to measure suggestion quality?
+- [ ] Endpoint has rate limiting, input validation, and privacy policies?
+- [ ] Latency and payload measured on production-like data?
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Term suggester và Phrase suggester khác nhau ở đơn vị gợi ý nào?
-2. Vì sao Term suggester không hiểu đầy đủ ngữ cảnh câu?
-3. suggest_mode missing, popular và always khác nhau thế nào?
-4. max_edits có các giá trị hỗ trợ nào?
-5. prefix_length có thể làm mất candidate đúng trong trường hợp nào?
-6. sort score khác sort frequency thế nào?
-7. Vì sao không nên dùng keyword field nguyên chuỗi làm field sửa từng token?
-8. Shingle filter tạo ra những token gì?
-9. Phrase suggester cần field nào và vì sao?
-10. gram_size nên liên hệ với cấu hình shingle ra sao?
-11. direct_generator có nhiệm vụ gì?
-12. confidence có phải xác suất candidate đúng không?
-13. max_errors ảnh hưởng số token có thể được sửa thế nào?
-14. collate chạy query gì và prune true có tác dụng gì?
-15. Vì sao collate có thể làm tăng latency?
-16. Fuzzy query khác suggest API ở loại kết quả trả về nào?
-17. Completion suggester khác phrase suggester ra sao?
-18. Vì sao lowercase không đủ để xử lý mọi lỗi tiếng Việt?
-19. Acceptance rate có phải precision tuyệt đối không?
-20. Ứng dụng nên xử lý original query và suggestion options thế nào?
+1. At what suggestion unit do the Term suggester and Phrase suggester differ?
+2. Why does the Term suggester lack full sentence-context awareness?
+3. How do `suggest_mode` values `missing`, `popular`, and `always` differ?
+4. What values does `max_edits` support?
+5. In what scenario can `prefix_length` drop a valid candidate?
+6. How does `sort: score` differ from `sort: frequency`?
+7. Why should a whole-string `keyword` field not be used for per-token correction?
+8. What tokens does a `shingle` filter produce?
+9. What kind of field does the Phrase suggester require, and why?
+10. How should `gram_size` relate to the shingle configuration?
+11. What is the role of `direct_generator`?
+12. Is `confidence` the probability that a candidate is correct?
+13. How does `max_errors` affect how many tokens can be corrected?
+14. What query does `collate` run, and what does `prune: true` do?
+15. Why can `collate` increase latency?
+16. How does a fuzzy query differ from the suggest API in the type of results returned?
+17. How does the Completion suggester differ from the Phrase suggester?
+18. Why is `lowercase` insufficient for handling all Vietnamese typos?
+19. Is acceptance rate a measure of absolute precision?
+20. How should an application handle the original query and suggestion options?
 
-### Bài tập tình huống
+### Scenario Exercise
 
-Một cổng tài liệu kỹ thuật có truy vấn tiếng Việt, tiếng Anh và code-switching. Người dùng thường gõ sai tên công nghệ, tên API, từ chuyên môn và cụm từ dài. Nhóm sản phẩm muốn hiển thị tối đa hai gợi ý, giữ nguyên query gốc và không làm thay đổi kết quả nếu người dùng không chọn.
+A technical documentation portal receives queries in Vietnamese, English, and code-switching. Users frequently mistype technology names, API names, domain terminology, and long phrases. The product team wants to display at most two suggestions, keep the original query intact, and leave results unchanged unless the user selects a suggestion.
 
-Hãy thiết kế:
+Design:
 
-1. Mapping cho title, body, dedicated term-suggest field và body shingle field.
-2. Analyzer cho từng locale và quy tắc chọn field.
-3. Term suggester cho typo một token.
-4. Phrase suggester với direct_generator và gram_size.
-5. Confidence, max_errors và collate policy.
-6. Query set có nhãn cho tiếng Việt có dấu/không dấu, tiếng Anh, code-switching và tên riêng.
-7. DTO Java/Spring cho term options và phrase options.
-8. UI flow giữ original query và gửi search mới khi người dùng chọn.
-9. Offline metrics, acceptance rate, zero-result reduction và latency guardrails.
-10. Chính sách bảo vệ query text trong log và analytics.
+1. Mappings for `title`, `body`, a dedicated term-suggest field, and a `body` shingle field.
+2. Analyzers per locale and field-selection rules.
+3. Term suggester for single-token typos.
+4. Phrase suggester with `direct_generator` and `gram_size`.
+5. `confidence`, `max_errors`, and `collate` policy.
+6. Labeled query set covering accented/unaccented Vietnamese, English, code-switching, and proper nouns.
+7. Java/Spring DTOs for term options and phrase options.
+8. UI flow preserving the original query and dispatching a new search upon selection.
+9. Offline metrics, acceptance rate, zero-result reduction, and latency guardrails.
+10. Policy protecting query text in logs and analytics.
 
-Giải thích vì sao không thể chọn suggestion chỉ theo tần suất hoặc tự động thay mọi từ hiếm bằng từ phổ biến hơn.
+Explain why suggestions cannot be chosen solely by frequency or by automatically replacing every rare word with a more common one.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Term suggester](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters#term-suggester) — candidate term, suggest_mode, edit distance và các option.
-- [Phrase suggester](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters#phrase-suggester) — n-gram language model, direct_generator, confidence và collate.
-- [Suggesters](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters) — cấu trúc suggest API và các loại suggester.
-- [Shingle token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-shingle-tokenfilter) — tạo n-gram token liền nhau.
-- [Fuzzy query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-fuzzy-query) — tìm kiếm term theo edit distance.
-- [Completion suggester](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters#completion-suggester) — autocomplete theo prefix.
+- [Term suggester](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters#term-suggester) — term candidates, `suggest_mode`, edit distance, and options.
+- [Phrase suggester](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters#phrase-suggester) — n-gram language model, `direct_generator`, `confidence`, and `collate`.
+- [Suggesters](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters) — suggest API structure and suggester types.
+- [Shingle token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-shingle-tokenfilter) — generating contiguous token n-grams.
+- [Fuzzy query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-fuzzy-query) — term search by edit distance.
+- [Completion suggester](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters#completion-suggester) — prefix autocomplete.
 
-**Tiêu chí hoàn thành:** Người học chạy được Term suggester để đề xuất candidate cho từng token; cấu hình Phrase suggester với shingle field, direct_generator và collate; giải thích được suggest_mode, max_edits, prefix_length, confidence và max_errors; phân biệt suggesters với fuzzy/completion/search_as_you_type; thiết kế được trải nghiệm giữ nguyên query gốc; và tích hợp được request/response vào Java/Spring Data Elasticsearch với kiểm soát locale, hiệu năng và quyền riêng tư.
-
+**Completion criteria:** Learners can run the Term suggester to propose per-token candidates; configure the Phrase suggester with a shingle field, `direct_generator`, and `collate`; explain `suggest_mode`, `max_edits`, `prefix_length`, `confidence`, and `max_errors`; distinguish suggesters from fuzzy/completion/`search_as_you_type`; design a UX that preserves the original query; and integrate requests/responses in Java/Spring Data Elasticsearch with locale, performance, and privacy controls.

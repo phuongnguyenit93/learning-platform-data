@@ -1,66 +1,66 @@
-# Phân biệt một dịch vụ logic với nhiều thể hiện đang chạy
+# Distinguishing a Logical Service from Multiple Running Instances
 
-## 1. Vấn đề: Một tên dịch vụ có thể xuất hiện nhiều lần
+## 1. The Problem: One Service Name Can Appear Many Times
 
-Trong kiến trúc Microservices, ta thường nói “Order Service xử lý đơn hàng”, “Payment Service xác nhận thanh toán” hoặc “Inventory Service kiểm tra tồn kho”. Những tên gọi này diễn tả **dịch vụ theo trách nhiệm nghiệp vụ**. Nhưng khi triển khai thực tế, một dịch vụ có thể có **một, ba, mười hoặc nhiều tiến trình đang chạy đồng thời**.
+In microservices architecture, we often say "Order Service processes orders", "Payment Service confirms payments", or "Inventory Service checks stock". These names describe **services by business responsibility**. Yet in real deployments, a single service may have **one, three, ten, or many processes running concurrently**.
 
-Đây là hai cấp độ khác nhau:
+These are two different levels:
 
-- **Dịch vụ logic (logical service):** đơn vị chức năng có trách nhiệm, hợp đồng giao tiếp và ranh giới dữ liệu rõ ràng; ví dụ Order Service quản lý vòng đời đơn hàng.
-- **Thể hiện đang chạy (service instance):** một bản thực thi cụ thể của dịch vụ tại một thời điểm; ví dụ một process Java chạy Order Service trong container trên một máy, có địa chỉ mạng và định danh riêng.
+- **Logical service:** a functional unit with clear responsibilities, communication contracts, and data boundaries; for example, Order Service managing the order lifecycle.
+- **Service instance:** a specific running execution of that service at a point in time; for example, a Java process running Order Service inside a container on a host, with its own network address and identity.
 
-Một Order Service có ba instance vẫn là **một dịch vụ logic**, không trở thành ba Microservices nghiệp vụ khác nhau. Ngược lại, ba dịch vụ Order, Payment và Inventory là **ba dịch vụ logic riêng biệt**, dù mỗi dịch vụ hiện chỉ chạy một instance.
+An Order Service with three instances is still **one logical service**, not three distinct business microservices. Conversely, Order, Payment, and Inventory are **three separate logical services**, even if each currently runs only one instance.
 
-Bài học giúp bạn đọc đúng sơ đồ hệ thống, hiểu cách mở rộng và chịu lỗi, và tránh đặt trạng thái nghiệp vụ tại một instance bất kỳ rồi vô tình làm mất hoặc lệch dữ liệu khi tăng số lượng bản chạy.
+This lesson helps you read system diagrams accurately, understand scaling and fault tolerance, and avoid storing business state inside an arbitrary instance where data can be lost or diverge as instance counts change.
 
-## 2. Minh họa trực quan
+## 2. Visual Illustration
 
-Giả sử website bán hàng gọi API lấy thông tin đơn ORD-1001. Trong thiết kế hệ thống, ta có thể vẽ duy nhất một ô “Order Service”. Nhưng ở hạ tầng chạy thật, một bộ cân bằng tải có thể phân phối request đến ba instance.
+Suppose an e-commerce website calls an API to retrieve order `ORD-1001`. In system design diagrams, we might draw a single box labeled "Order Service". In live infrastructure, a load balancer can distribute requests across three instances.
 
 ~~~mermaid
 flowchart TB
     C[Web / Mobile Client] --> G[API Gateway / Load Balancer]
-    G --> S[Order Service - tên logic]
-    S -. triển khai thành .-> A[Order Instance A<br/>10.0.1.11:8080]
-    S -. triển khai thành .-> B[Order Instance B<br/>10.0.1.12:8080]
-    S -. triển khai thành .-> D[Order Instance C<br/>10.0.1.13:8080]
+    G --> S[Order Service - logical name]
+    S -. deployed as .-> A[Order Instance A<br/>10.0.1.11:8080]
+    S -. deployed as .-> B[Order Instance B<br/>10.0.1.12:8080]
+    S -. deployed as .-> D[Order Instance C<br/>10.0.1.13:8080]
     A --> DB[(Order Database)]
     B --> DB
     D --> DB
 ~~~
 
-**Sơ đồ là mô hình khái niệm.** Trong đường mạng thật, Gateway hoặc bộ định tuyến có thể chọn instance trực tiếp; request không nhất thiết đi qua một chương trình “Order Service” trung gian. Ô “Order Service - tên logic” ở đây đại diện cho tập hợp instance cùng cung cấp hợp đồng dịch vụ.
+**The diagram is a conceptual model.** On an actual network path, a Gateway or router can pick an instance directly; requests do not necessarily pass through an intermediary "Order Service" program. The "Order Service - logical name" box represents the group of instances jointly providing the service contract.
 
-Khi đọc sơ đồ:
+When reading the diagram:
 
-1. Client cần **khả năng tạo hoặc đọc đơn hàng**, không cần biết máy nào đang chạy.
-2. Bộ định tuyến có danh sách các endpoint của các instance sẵn sàng nhận lưu lượng.
-3. Một request cụ thể được chuyển đến **một instance** phù hợp; request kế tiếp có thể đến instance khác.
-4. Cả ba instance đều thực thi logic Order Service và truy cập nguồn dữ liệu đơn hàng được thiết kế chung.
-5. Khi instance B mất khả năng phục vụ, A và C vẫn có thể tiếp tục xử lý request mới nếu hạ tầng và phụ thuộc bên dưới còn hoạt động.
+1. The client needs the **capability to create or read orders**, without needing to know which machine is running.
+2. The router holds a list of endpoints for instances ready to accept traffic.
+3. A specific request is forwarded to **one** suitable instance; the next request may go to a different instance.
+4. All three instances execute Order Service logic and access the shared designed order data source.
+5. When instance B becomes unable to serve, A and C can continue handling new requests if underlying infrastructure and dependencies remain operational.
 
-Hình trên **không ngụ ý** rằng mọi instance phải kết nối trực tiếp vào cùng một máy database. Cơ sở dữ liệu có thể có leader, replica, proxy hoặc cụm phân tán; điểm chính là các instance cùng tuân theo **một ranh giới sở hữu dữ liệu nghiệp vụ của Order Service**.
+The figure **does not imply** that every instance must connect directly to a single database machine. The database may have leaders, replicas, proxies, or a distributed cluster; the key point is that instances share **Order Service's business data ownership boundary**.
 
-## 3. Bảng phân biệt các khái niệm dễ nhầm
+## 3. Table Distinguishing Easily Confused Concepts
 
-| Thuật ngữ | Bản chất | Ví dụ | Có đồng nghĩa với Microservice không? |
+| Term | Nature | Example | Synonymous with Microservice? |
 | --- | --- | --- | --- |
-| Dịch vụ logic | Khả năng/nghiệp vụ và hợp đồng giao tiếp | Order Service | Đây là cấp độ kiến trúc dịch vụ |
-| Codebase / module | Mã nguồn xây dựng dịch vụ | Repository hoặc module Order | Một codebase có thể sinh nhiều bản chạy |
-| Artifact / image | Bản đóng gói có thể triển khai | Image order-service:1.4.0 | Là bản phát hành, chưa phải instance |
-| Deployment | Khai báo mong muốn chạy một phiên bản và số replica | Deployment order-service, replicas=3 | Quản lý các bản chạy của một workload |
-| Instance | Một quá trình thực thi cụ thể đang sống | Order tại 10.0.1.12:8080 | Là bản thực thi của dịch vụ |
-| Container | Môi trường thực thi đóng gói process | Container JVM order-service | Thường chứa một instance ứng dụng, nhưng không bắt buộc một-một |
-| Pod (Kubernetes) | Đơn vị lập lịch chứa một hoặc nhiều container | Pod order-service-abc | Một pod có thể gồm app container và sidecar |
-| Endpoint | Địa chỉ có thể định tuyến đến thực thể phục vụ | IP:port của pod hoặc máy | Là điểm kết nối kỹ thuật |
-| Kubernetes Service | Đối tượng mạng cung cấp địa chỉ và chọn backend | order-service.default.svc | Là cơ chế khám phá/định tuyến, không phải ranh giới nghiệp vụ |
-| Replica | Một bản chạy mong muốn hoặc thực tế trong workload | replicas=3 | Liên quan số lượng instance, không nói có bao nhiêu dịch vụ logic |
+| Logical service | Business capability and communication contract | Order Service | This is the service architecture level |
+| Codebase / module | Source code building the service | Order repository or module | One codebase can produce many running instances |
+| Artifact / image | Deployable packaged build | Image `order-service:1.4.0` | A release package, not yet an instance |
+| Deployment | Declaration of desired version and replica count | Deployment `order-service`, `replicas=3` | Manages running copies of a workload |
+| Instance | A live running execution | Order at `10.0.1.12:8080` | A running execution of the service |
+| Container | Execution environment packaging a process | JVM container `order-service` | Often holds one app instance, though not strictly 1-to-1 |
+| Pod (Kubernetes) | Scheduling unit containing one or more containers | Pod `order-service-abc` | A pod can contain an app container plus sidecars |
+| Endpoint | Routable address to a serving entity | IP:port of pod or host | A technical connection endpoint |
+| Kubernetes Service | Network object providing stable address and selecting backends | `order-service.default.svc` | A discovery/routing mechanism, not a business boundary |
+| Replica | A desired or actual running copy in a workload | `replicas=3` | Relates to instance count, not logical service count |
 
-Các tên trên thường liên hệ với nhau, nhưng không có quy tắc mọi **process = container = pod = deployment = dịch vụ logic**. Một pod có thể chứa nhiều container; một dịch vụ logic có thể có nhiều deployment hoặc phiên bản chạy đồng thời; một process có thể chứa nhiều thành phần ứng dụng. Khi thiết kế, hãy diễn đạt rõ cấp độ đang nói đến.
+These terms relate to one another, yet there is no rule that **process = container = pod = deployment = logical service**. One pod can run multiple containers; one logical service can have multiple deployments or concurrent versions; one process can host multiple application components. When designing, state explicitly which level you mean.
 
-## 4. Ví dụ cụ thể: Order Service có ba instance
+## 4. Concrete Example: Order Service with Three Instances
 
-Order Service định nghĩa các API minh họa:
+Order Service defines illustrative APIs:
 
 ~~~http
 POST /orders
@@ -68,35 +68,35 @@ GET /orders/{orderId}
 POST /orders/{orderId}/cancel
 ~~~
 
-Các instance A, B và C cùng chạy phiên bản tương thích của ứng dụng, cung cấp hợp đồng API tương đương. Tuy nhiên, mỗi instance có trạng thái vận hành riêng:
+Instances A, B, and C run compatible versions of the application, offering equivalent API contracts. However, each instance maintains its own operational state:
 
-| Thuộc tính | Instance A | Instance B | Instance C |
+| Property | Instance A | Instance B | Instance C |
 | --- | --- | --- | --- |
-| Dịch vụ logic | Order Service | Order Service | Order Service |
-| Phiên bản ứng dụng (ban đầu) | 1.4.0 | 1.4.0 | 1.4.0 |
-| Endpoint ví dụ | 10.0.1.11:8080 | 10.0.1.12:8080 | 10.0.1.13:8080 |
-| Instance ID | order-a | order-b | order-c |
-| Heap JVM và thread pool | Riêng | Riêng | Riêng |
-| Bộ nhớ cache local | Riêng | Riêng | Riêng |
-| Kết nối tới hạ tầng dữ liệu | Pool kết nối riêng | Pool kết nối riêng | Pool kết nối riêng |
-| Dữ liệu đơn ORD-1001 | Đọc/ghi qua nguồn dữ liệu thuộc Order | Tương tự | Tương tự |
+| Logical service | Order Service | Order Service | Order Service |
+| Initial app version | 1.4.0 | 1.4.0 | 1.4.0 |
+| Example endpoint | `10.0.1.11:8080` | `10.0.1.12:8080` | `10.0.1.13:8080` |
+| Instance ID | `order-a` | `order-b` | `order-c` |
+| JVM heap and thread pools | Separate | Separate | Separate |
+| Local in-memory cache | Separate | Separate | Separate |
+| Connections to data infra | Separate connection pool | Separate connection pool | Separate connection pool |
+| Order data `ORD-1001` | Read/written via Order's data source | Same | Same |
 
-Hai người dùng cùng gọi GET /orders/ORD-1001 có thể được chuyển đến hai instance khác nhau. Kết quả nghiệp vụ cần phản ánh **cùng một đơn** dựa trên dữ liệu có thẩm quyền, dù địa chỉ của instance xử lý khác nhau.
+Two users calling `GET /orders/ORD-1001` may be routed to two different instances. The business result must reflect **the same order** from the authoritative data source, regardless of which instance address handles the call.
 
-Giả sử:
+Suppose:
 
-- 10:00:00 — request tạo đơn đến instance A; A lưu ORD-1001 thành công.
-- 10:00:01 — request đọc đơn đến instance C; C truy vấn Order Database và trả ORD-1001.
-- 10:00:02 — instance A bị dừng; request tiếp theo đến instance B.
-- 10:00:03 — instance B vẫn đọc được ORD-1001 từ nguồn dữ liệu chung.
+- 10:00:00 — create-order request hits instance A; A persists `ORD-1001` successfully.
+- 10:00:01 — read-order request hits instance C; C queries Order Database and returns `ORD-1001`.
+- 10:00:02 — instance A stops; the next request hits instance B.
+- 10:00:03 — instance B can still read `ORD-1001` from the shared data source.
 
-Nếu ORD-1001 chỉ được cất trong một Map ở bộ nhớ của A, C và B sẽ không thấy dữ liệu đó. Đây là lỗi điển hình khi lấy thiết kế chạy một process làm giả định cho hệ thống nhiều instance.
+If `ORD-1001` were stored only in an in-memory `Map` inside A, C and B would not see that data. This is a classic bug caused by carrying single-process assumptions into a multi-instance system.
 
-**Sự khác nhau cần nhớ:** cùng code và cùng trách nhiệm không đồng nghĩa cùng bộ nhớ RAM, cùng bộ đếm cục bộ, cùng socket, cùng thread hoặc cùng tiến trình lỗi.
+**Key distinction to remember:** same code and same responsibility do not mean same RAM, same local counters, same sockets, same threads, or same failure process.
 
-## 5. Một request được định tuyến đến instance nào?
+## 5. Which Instance Does a Request Route To?
 
-Một request HTTP gọi đến tên logic như api.shop.example/orders thường trải qua một tầng định tuyến: DNS, ingress, API Gateway, reverse proxy hoặc load balancer. Tầng này chọn một trong các backend hiện có thể phục vụ.
+An HTTP request calling a logical name like `api.shop.example/orders` typically passes through a routing layer: DNS, ingress, API Gateway, reverse proxy, or load balancer. That layer selects one of the currently available backends.
 
 ~~~mermaid
 sequenceDiagram
@@ -108,19 +108,19 @@ sequenceDiagram
     participant B as Order B
     participant D as Order DB
 
-    G->>R: Lấy danh sách backend sẵn sàng (hoặc đã được cập nhật trước)
+    G->>R: Fetch ready backends (or pre-updated list)
     R-->>G: A, B
     U->>G: GET /orders/ORD-1001
-    G->>B: Chuyển request
+    G->>B: Forward request
     B->>D: SELECT order ORD-1001
-    D-->>B: Dữ liệu đơn
+    D-->>B: Order data
     B-->>G: 200 OK
     G-->>U: 200 OK
 ~~~
 
-Danh sách endpoint có thể được quản lý động. Bộ cân bằng tải có thể dùng round-robin, least-connections, weighted routing hoặc thuật toán khác. **Không có bảo đảm** rằng request của cùng một người dùng sẽ luôn đi vào cùng instance, trừ khi hệ thống cố tình dùng cơ chế affinity/sticky routing.
+The endpoint list can be managed dynamically. Load balancers may use round-robin, least-connections, weighted routing, or other algorithms. There is **no guarantee** that requests from the same user always hit the same instance unless the system deliberately configures affinity/sticky routing.
 
-Chẳng hạn với một chuỗi request:
+For instance, a sequence of requests:
 
 ~~~text
 Request 1: GET /orders/1001  -> Order A
@@ -129,121 +129,121 @@ Request 3: POST /orders      -> Order B
 Request 4: GET /orders/1002  -> Order A
 ~~~
 
-Chuỗi này chỉ minh họa khả năng phân phối; không phải lịch round-robin bắt buộc. Kết quả còn phụ thuộc connection reuse, thuật toán, health và chính sách mạng.
+This sequence merely illustrates distribution possibilities; it is not a mandatory round-robin schedule. Actual routing also depends on connection reuse, algorithms, health, and network policies.
 
-### Hai cách phổ biến để chọn backend
+### Two Common Backend Selection Patterns
 
-**Server-side load balancing:** Client gọi một địa chỉ ổn định; proxy, Gateway, ingress hoặc Service trong nền tảng chọn instance. Ví dụ client gọi Order Service qua một DNS nội bộ.
+**Server-side load balancing:** Clients call a stable address; a proxy, Gateway, ingress, or platform Service picks the instance. For example, a client calls Order Service via an internal DNS name.
 
-**Client-side load balancing:** Client hoặc SDK nắm danh sách endpoint từ service discovery và tự chọn instance. Cách này xuất hiện ở một số stack Java/Spring, nhưng không phải lựa chọn mặc định cho mọi hệ thống.
+**Client-side load balancing:** Clients or SDKs obtain the endpoint list from service discovery and select an instance themselves. This appears in some Java/Spring stacks, though it is not the default for every system.
 
-Cả hai đều giải quyết bài toán “tên dịch vụ logic → endpoint instance đang phục vụ”. Quyết định sử dụng cách nào phụ thuộc nền tảng, khả năng quan sát, bảo mật, vận hành và nhu cầu xử lý lỗi.
+Both solve the problem of mapping "logical service name → active serving instance endpoint". Choosing between them depends on platform, observability, security, operations, and failure-handling needs.
 
-## 6. Service Discovery: tên ổn định và danh sách động
+## 6. Service Discovery: Stable Names and Dynamic Lists
 
-Nếu chỉ có một instance, bạn có thể tạm cấu hình địa chỉ cố định. Khi tăng lên nhiều instance, các IP/port có thể thay đổi vì:
+With only one instance, you might temporarily hardcode a fixed address. As you scale to multiple instances, IPs/ports can change because:
 
-- Pod được tạo lại sau lỗi hoặc sau một lần triển khai.
-- Autoscaler tăng hoặc giảm số replica.
-- Workload di chuyển giữa các máy.
-- Phiên bản mới được triển khai song song với phiên bản cũ.
-- Một instance chưa sẵn sàng hoặc đã bắt đầu quá trình shutdown.
+- Pods are recreated after failures or deployments.
+- Autoscalers increase or decrease replica counts.
+- Workloads move across hosts.
+- A new version runs alongside an old version.
+- An instance is not yet ready or has begun shutting down.
 
-**Service Discovery** giúp tầng gọi tìm đúng endpoint hiện hành. Có ba mô hình cần phân biệt:
+**Service Discovery** helps callers find current valid endpoints. Three models to distinguish:
 
-1. **Cấu hình tĩnh:** địa chỉ IP/host được khai báo thủ công; đơn giản nhưng khó theo kịp các thay đổi tự động.
-2. **Registry chuyên dụng:** instance hoặc nền tảng đăng ký, gia hạn, hủy đăng ký; client/proxy tra cứu registry và áp dụng health policy.
-3. **Nền tảng điều phối như Kubernetes:** Deployment tạo/duy trì các pod, Service chọn các pod phù hợp qua label và cung cấp tên DNS ổn định; EndpointSlice/định tuyến của cluster cập nhật backend khả dụng.
+1. **Static configuration:** IPs/hosts are declared manually; simple, but struggles to keep up with automated changes.
+2. **Dedicated registry:** instances or the platform register, renew leases, and deregister; clients/proxies query the registry and apply health policies.
+3. **Orchestration platforms like Kubernetes:** Deployments create/maintain pods, Services select matching pods via labels and provide a stable DNS name, and cluster EndpointSlices/routing update available backends.
 
-Ví dụ trong Kubernetes, service bên gọi có thể sử dụng:
+For example, in Kubernetes, a calling service might use:
 
 ~~~text
 http://order-service.default.svc.cluster.local
 ~~~
 
-Tên trên **không** phải địa chỉ của một JVM cố định. Nó là tên mạng trỏ đến dịch vụ Kubernetes; hệ thống mạng đưa lưu lượng đến backend phù hợp với selector và trạng thái readiness.
+That name is **not** the address of a fixed JVM. It is a network name pointing to a Kubernetes Service; cluster networking routes traffic to backends matching the selector and readiness state.
 
-Cũng cần phân biệt tên DNS, tên service logic, tên Deployment và tên container image: chúng có thể trùng cho dễ vận hành nhưng là các thực thể khác loại.
+Also distinguish DNS names, logical service names, Deployment names, and container image names: they may match for operational convenience, yet they are distinct types of entities.
 
-## 7. Mở rộng số instance không làm thay đổi ranh giới nghiệp vụ
+## 7. Scaling Instance Count Does Not Change Business Boundaries
 
-Giả sử Order Service đang nhận lượng truy cập tăng. Một cách mở rộng theo chiều ngang là thay đổi số lượng instance:
+Suppose Order Service receives increased traffic. One way to scale horizontally is changing the instance count:
 
 ~~~text
-Trước cao điểm:  Order Service -> 1 instance
-Trong cao điểm:  Order Service -> 4 instances
-Sau cao điểm:    Order Service -> 2 instances
+Before peak:  Order Service -> 1 instance
+During peak:  Order Service -> 4 instances
+After peak:   Order Service -> 2 instances
 ~~~
 
-Đây là **horizontal scaling** (scale out / scale in). Ta thay đổi **sức xử lý của cùng một dịch vụ logic**, không tách thêm trách nhiệm Order thành những dịch vụ khác.
+This is **horizontal scaling** (scale out / scale in). We adjust the **processing capacity of the same logical service**, without splitting Order's responsibilities into separate services.
 
-Ngược lại, **vertical scaling** tăng CPU/RAM cho instance hiện có. Hai cách có thể kết hợp, nhưng mỗi cách có giới hạn khác nhau.
+By contrast, **vertical scaling** increases CPU/RAM for existing instances. Both approaches can be combined, each with different trade-offs.
 
-Tăng instance có thể cải thiện:
+Adding instances can improve:
 
-- Số lượng request có thể xử lý song song.
-- Khả năng thay thế một instance khi hỏng.
-- Khả năng rollout cập nhật từng phần mà vẫn giữ dịch vụ phục vụ.
+- The number of requests handled concurrently.
+- Resilience via replacing a failed instance.
+- Ability to roll out updates incrementally while keeping the service available.
 
-Nhưng tăng replica **không tự động** tăng gấp đôi throughput. Nếu mọi instance cùng phụ thuộc database quá tải, cổng thanh toán bị giới hạn request, lock tranh chấp hoặc queue chung bị nghẽn, bottleneck vẫn còn. Tổng connection pool cũng có thể tăng mạnh: 10 instance × 20 kết nối mỗi instance có thể tạo 200 kết nối database, chưa kể các thành phần khác.
+However, adding replicas **does not automatically** double throughput. If all instances depend on an overloaded database, a rate-limited payment gateway, contended locks, or a congested shared queue, the bottleneck remains. Total connection pool size can also surge: 10 instances × 20 connections each can open 200 database connections, before counting other components.
 
-### Tách hai loại chỉ số
+### Separating Two Types of Metrics
 
-**Chỉ số cấp dịch vụ logic:** tỷ lệ lỗi tổng, p95/p99 latency tổng, request rate, SLO của Order API, tỷ lệ tạo đơn thành công.
+**Logical service-level metrics:** overall error rate, overall p95/p99 latency, request rate, Order API SLOs, order creation success rate.
 
-**Chỉ số cấp instance:** CPU, heap, GC, thread pool, số request đang xử lý, connection pool, restart count, tình trạng readiness của từng instance.
+**Instance-level metrics:** CPU, heap, GC, thread pools, active requests, connection pools, restart count, and readiness status of each individual instance.
 
-Một service có thể báo lỗi tổng tăng vì **một instance cụ thể** rò rỉ bộ nhớ. Ngược lại, mọi instance cùng chậm có thể do **phụ thuộc chung** như database hoặc broker.
+A service's aggregate error rate may spike because **one specific instance** has a memory leak. Conversely, all instances slowing down together may point to a **shared dependency** like a database or broker.
 
-## 8. Health check và vòng đời của instance
+## 8. Health Checks and Instance Lifecycle
 
-“Process đang chạy” không đồng nghĩa “instance đã sẵn sàng nhận request”. Cần hiểu ba loại kiểm tra thường dùng trong môi trường điều phối container:
+"Process is running" does not mean "instance is ready to serve requests". Understand the three check types commonly used in container orchestration:
 
-| Kiểm tra | Câu hỏi | Tác động thường gặp |
+| Check | Question | Typical Effect |
 | --- | --- | --- |
-| Startup probe | Ứng dụng có đang khởi động thành công trong thời gian cho phép? | Tránh xử lý lỗi khởi động chậm như liveness thất bại quá sớm |
-| Readiness probe | Instance có thể phục vụ lưu lượng mới ngay lúc này? | Không đưa backend chưa sẵn sàng vào tập nhận traffic |
-| Liveness probe | Ứng dụng có còn hoạt động đúng ở mức kiểm tra sống? | Có thể kích hoạt khởi động lại instance bị kẹt |
+| Startup probe | Is the app starting up within the allowed time? | Prevents slow startup from being prematurely treated as liveness failure |
+| Readiness probe | Can this instance serve new traffic right now? | Keeps unready backends out of traffic-receiving endpoints |
+| Liveness probe | Is the application still alive at the liveness check level? | Can trigger restarting a wedged instance |
 
-Trong Kubernetes, liveness failure có thể khiến container bị restart, còn readiness failure thường loại pod khỏi các endpoint đang nhận traffic mà không nhất thiết restart. Không nên biến liveness thành một bài kiểm tra phụ thuộc xa quá nặng; database chập chờn có thể làm mọi pod bị restart liên tục và khiến sự cố xấu hơn.
+In Kubernetes, a liveness failure can trigger a container restart, whereas a readiness failure typically removes the pod from traffic-receiving endpoints without necessarily restarting it. Avoid turning liveness into a heavy external-dependency check; a flaky database could cause all pods to restart continuously and worsen an outage.
 
-Ví dụ khi triển khai phiên bản mới:
+Example when deploying a new version:
 
-1. Nền tảng tạo Order instance D với image mới.
-2. D khởi động JVM, cấu hình, kết nối các phụ thuộc cần thiết và chưa nhận traffic cho đến khi ready.
-3. Readiness thành công; load balancer có thể đưa D vào tập backend.
-4. Instance cũ A bắt đầu shutdown; hệ thống ngừng định tuyến request mới đến A và cho request đang xử lý thời gian hoàn tất.
-5. A kết thúc; các instance còn lại tiếp tục phục vụ.
+1. The platform starts Order instance D with the new image.
+2. D starts its JVM, loads config, connects to required dependencies, and receives no traffic until ready.
+3. Readiness succeeds; the load balancer adds D to the backend pool.
+4. Old instance A begins shutting down; the system stops routing new requests to A and gives in-flight requests time to finish.
+5. A terminates; remaining instances continue serving.
 
-Quy trình thực tế còn phụ thuộc rolling-update strategy, termination grace period, connection draining và cấu hình health check. Cần bảo đảm phiên bản cũ/mới tương thích khi cùng chạy trong một giai đoạn.
+Actual execution also depends on rolling-update strategy, termination grace period, connection draining, and health check settings. Ensure old and new versions remain compatible while coexisting during rollout.
 
-## 9. Dữ liệu dùng chung và trạng thái cục bộ
+## 9. Shared Data and Local State
 
-Một instance có thể giữ bộ nhớ tạm để tăng tốc, nhưng phải xác định rõ dữ liệu đó có phải **nguồn sự thật nghiệp vụ** hay không.
+An instance may keep temporary in-memory data for performance, but you must be clear whether that data is the **business source of truth**.
 
-### 9.1. Những gì thường nằm ở cấp instance
+### 9.1. What Typically Lives at the Instance Level
 
-- Heap, stack, thread, socket đang mở.
-- Cache trong process, connection pool, bộ đếm không đồng bộ.
-- File tạm, log cục bộ, thông tin request đang xử lý.
-- Mã định danh instance, hostname/pod name, PID.
+- Heap, stack, threads, open sockets.
+- In-process caches, connection pools, non-synchronized counters.
+- Temporary files, local logs, in-flight request context.
+- Instance identifier, hostname/pod name, PID.
 
-Chúng có thể biến mất khi process restart hoặc node bị thay thế. Một instance khác không tự nhìn thấy những dữ liệu này.
+These can vanish when a process restarts or a node is replaced. Another instance cannot automatically see this data.
 
-### 9.2. Những gì cần có nguồn nhất quán theo dịch vụ
+### 9.2. What Needs a Consistent Service-Wide Source
 
-- Đơn hàng, thanh toán, tồn kho và trạng thái giao hàng.
-- Quy tắc idempotency để tránh tạo đơn/thu tiền nhiều lần.
-- Job hoặc lịch chạy cần không bị thực hiện trùng ngoài ý muốn.
-- Phiên làm việc khi hệ thống yêu cầu người dùng đi qua nhiều instance.
-- Trạng thái nghiệp vụ dài hạn và dữ liệu phục vụ audit/reconciliation.
+- Orders, payments, inventory, and shipment statuses.
+- Idempotency rules to prevent duplicate orders/charges.
+- Scheduled jobs that must not run redundantly by accident.
+- User sessions when users traverse multiple instances.
+- Long-lived business state and audit/reconciliation data.
 
-Giải pháp tùy tính chất dữ liệu: database thuộc service, distributed cache thích hợp, lưu trữ dùng chung, message broker hoặc cơ chế điều phối. **Stateless instance** không có nghĩa “ứng dụng không có trạng thái”; nó nghĩa là trạng thái cần tồn tại xuyên request/instance không bị phụ thuộc vào duy nhất bộ nhớ cục bộ của một process.
+Solutions depend on data characteristics: a service-owned database, appropriate distributed cache, shared storage, message broker, or coordination mechanism. **Stateless instance** does not mean "the application has no state"; it means state that must persist across requests/instances does not depend solely on one process's local memory.
 
-### Ví dụ sai: biến static giữ đơn hàng
+### Incorrect Example: A `static` Variable Holding Orders
 
 ~~~java
-// Ví dụ KHÔNG phù hợp với nhiều instance:
+// Example NOT suitable for multiple instances:
 private static final Map<String, Order> ORDERS = new ConcurrentHashMap<>();
 
 public void save(Order order) {
@@ -251,9 +251,9 @@ public void save(Order order) {
 }
 ~~~
 
-A ghi ORD-1001 vào ORDERS của A; B có Map riêng nên không đọc được. ConcurrentHashMap chỉ giúp nhiều thread **trong cùng một JVM** truy cập an toàn; nó không biến dữ liệu thành phân tán.
+A writes `ORD-1001` into A's `ORDERS`; B has its own `Map` and cannot read it. `ConcurrentHashMap` only makes concurrent thread access safe **within a single JVM**; it does not make data distributed.
 
-### Cách tiếp cận phù hợp hơn
+### Better Approach
 
 ~~~java
 @Service
@@ -278,82 +278,82 @@ public class OrderApplicationService {
 }
 ~~~
 
-Đoạn code là **ví dụ cấu trúc**: interface repository, constructor, command, domain model và exception cần được định nghĩa nếu chạy thật. Điểm chính là các instance sử dụng một lớp truy cập dữ liệu bền vững và giao dịch cục bộ phù hợp. Khi nhiều instance cùng cập nhật đơn, cần thêm **kiểm soát đồng thời** như optimistic locking/version hoặc update điều kiện để tránh lost update.
+This snippet is a **structural example**: the repository interface, constructor, command, domain model, and exception must be defined to run. The key point is that instances use a durable data access layer and appropriate local transactions. When multiple instances update the same order concurrently, add **concurrency control** such as optimistic locking/versioning or conditional updates to prevent lost updates.
 
-## 10. Nhiều instance làm lộ ra các lỗi trước đây không thấy
+## 10. Multiple Instances Expose Previously Hidden Bugs
 
-### 10.1. Đếm số đơn trong biến cục bộ
+### 10.1. Counting Orders in a Local Variable
 
-Nếu A có counter=10 và B có counter=8, không thể cộng/đọc một biến của một instance rồi xem đó là “tổng số đơn của service” mà không có thiết kế tổng hợp. Chỉ số telemetry nên được thu từ từng instance và tổng hợp theo label; dữ liệu nghiệp vụ cần nguồn có thẩm quyền.
+If A has `counter=10` and B has `counter=8`, you cannot read one instance's variable and treat it as "total service orders" without aggregation design. Telemetry metrics should be collected per instance and aggregated by labels; business counts require an authoritative source.
 
-### 10.2. Dùng khóa trong process để bảo vệ tài nguyên chung
+### 10.2. Using In-Process Locks to Protect Shared Resources
 
 ~~~java
 synchronized void reserveStock(String sku) {
-    // ... thay đổi tồn kho ...
+    // ... modify stock ...
 }
 ~~~
 
-Từ khóa synchronized chỉ bảo vệ các thread dùng **cùng monitor trong một JVM**. Với A và B, hai lời gọi có thể chạy cùng lúc trên hai monitor khác nhau. Bất biến “không bán quá số lượng khả dụng” phải được bảo vệ tại ranh giới dữ liệu phù hợp: giao dịch database, optimistic lock, atomic update, serialized actor/queue hoặc cơ chế có tính chất tương đương.
+The `synchronized` keyword only protects threads sharing **the same monitor inside one JVM**. Across A and B, two calls can execute concurrently on two separate monitors. The invariant "never oversell available stock" must be enforced at the appropriate data boundary: database transactions, optimistic locks, atomic updates, serialized actors/queues, or equivalent mechanisms.
 
-### 10.3. Bấm thanh toán lại sau timeout
+### 10.3. Retrying Payment After Timeout
 
-Request ban đầu có thể đã được xử lý tại A, nhưng phản hồi thất lạc. Lần retry có thể đi vào B. Nếu idempotency chỉ ghi nhận trong RAM của A, B có thể thu tiền lần thứ hai.
+The original request may have been processed on A, with the response lost. The retry may land on B. If idempotency was only recorded in A's RAM, B may charge a second time.
 
-Cần idempotency key có **phạm vi và lưu trữ dùng chung**, gắn với tác vụ nghiệp vụ; Payment Service còn phải dùng hoặc đối soát idempotency tại cổng thanh toán bên ngoài.
+You need an idempotency key with **shared scope and shared storage** tied to the business operation; Payment Service must also use or reconcile idempotency at the external payment gateway.
 
-### 10.4. Lưu session đăng nhập trong RAM của một instance
+### 10.4. Storing Login Sessions in One Instance's RAM
 
-Lượt đăng nhập đi vào A, request sau đi vào C và C không thấy session. Biện pháp phù hợp thường là cơ chế xác thực không dựa vào instance cụ thể hoặc session store dùng chung. Sticky session có thể làm giảm biểu hiện lỗi trong ngắn hạn nhưng không giải quyết trường hợp A chết hoặc scale in.
+Login hits A, the next request hits C, and C cannot find the session. Appropriate remedies include instance-independent authentication mechanisms or a shared session store. Sticky sessions can mask symptoms briefly, but fail when A dies or during scale-in.
 
-### 10.5. Cron job được khởi động trong mọi replica
+### 10.5. Cron Jobs Triggering in Every Replica
 
-Nếu mỗi instance có lịch “gửi báo cáo mỗi đêm” thì triển khai bốn replica có thể gửi bốn bản. Cần thiết kế job owner riêng, distributed lease/lock có fencing phù hợp, scheduler tập trung hoặc thao tác idempotent. Không giả định “một dịch vụ logic” đồng nghĩa “một tiến trình chạy lịch”.
+If every instance runs a "send nightly report" schedule, deploying four replicas can send four copies. Use a dedicated job owner, distributed leases/locks with proper fencing, a centralized scheduler, or idempotent operations. Never assume "one logical service" means "one scheduled process".
 
-### 10.6. Consumer cùng đọc broker
+### 10.6. Multiple Consumers Reading a Broker
 
-Nhiều instance của một consumer có thể tham gia cùng **consumer group**, chia các partition/message theo cơ chế của broker. Tăng instance không đồng nghĩa mọi instance đều nhận một bản riêng của mọi event; cũng không đảm bảo throughput tăng nếu chỉ có ít partition. Consumer phải chống xử lý trùng và giữ thứ tự theo khóa nghiệp vụ khi cần.
+Multiple consumer instances can join the same **consumer group**, sharing partitions/messages per broker mechanics. Adding instances does not mean every instance receives a separate copy of every event; nor does it increase throughput if there are too few partitions. Consumers must still guard against duplicates and preserve ordering by business key when needed.
 
-### 10.7. Cache không nhất quán giữa instance
+### 10.7. Inconsistent Caches Across Instances
 
-A cập nhật cache local cho ORD-1001, B vẫn giữ dữ liệu cũ. Các lựa chọn gồm TTL thích hợp, cơ chế invalidation/event, distributed cache hoặc không cache dữ liệu nhạy về độ mới. Không xem một local cache là bản gốc nghiệp vụ.
+A updates its local cache for `ORD-1001`, while B still holds stale data. Options include appropriate TTLs, invalidation events, distributed caching, or not caching freshness-sensitive data. Never treat a local cache as the business source of truth.
 
-## 11. Điều gì xảy ra khi một instance bị lỗi?
+## 11. What Happens When an Instance Fails?
 
-Giả sử có ba instance Order A/B/C và bộ định tuyến nhận thấy B không còn healthy.
+Suppose Order has instances A/B/C and the router detects B is no longer healthy.
 
 ~~~mermaid
 flowchart LR
     CL[Client] --> LB[Gateway / LB]
     LB --> A[Order A - ready]
-    LB -. loại khỏi tuyến .-> B[Order B - lỗi]
+    LB -. removed from route .-> B[Order B - failed]
     LB --> C[Order C - ready]
     A --> DB[(Order DB)]
     C --> DB
 ~~~
 
-Request **mới** có thể được chuyển đến A hoặc C. Tuy nhiên, request **đang chạy trên B** có thể bị mất kết nối, trả 502/503/504 hoặc đã commit kết quả trước khi phản hồi bị mất.
+**New** requests can be routed to A or C. However, requests **already in flight on B** may lose connections, return 502/503/504, or have already committed their result before the response was lost.
 
-Tình huống này cho thấy hai mục tiêu khác nhau:
+This scenario highlights two distinct goals:
 
-1. **Availability:** còn instance khỏe để nhận lưu lượng.
-2. **Correctness:** retry hoặc tiếp tục xử lý không được tạo hai đơn, trừ tồn kho hai lần hay thu tiền hai lần.
+1. **Availability:** healthy instances remain to accept traffic.
+2. **Correctness:** retries or continued processing must not create two orders, deduct stock twice, or charge twice.
 
-Cân bằng tải và health check hỗ trợ availability; lưu trữ bền vững, giao dịch cục bộ, idempotency, event/outbox và reconciliation hỗ trợ correctness. Có nhiều instance không tự bảo đảm toàn hệ thống không có điểm lỗi chung: database, broker, DNS, load balancer hoặc vùng hạ tầng vẫn có thể bị lỗi.
+Load balancing and health checks support availability; durable storage, local transactions, idempotency, events/outbox, and reconciliation support correctness. Having multiple instances does not automatically eliminate shared points of failure: databases, brokers, DNS, load balancers, or infrastructure zones can still fail.
 
-### Một ví dụ retry an toàn
+### Example of a Safe Retry
 
-1. Client gửi POST /orders với Idempotency-Key=checkout-abc.
-2. A lưu ORD-1001 và khóa idempotency vào nguồn dữ liệu bền vững, nhưng mất kết nối trước khi trả phản hồi.
-3. Client retry cùng request và cùng key; lần này đến C.
-4. C tra cứu idempotency key và trả về kết quả gắn với ORD-1001, không tạo ORD-1002.
-5. Client tiếp tục tra cứu trạng thái ORD-1001.
+1. Client sends `POST /orders` with `Idempotency-Key=checkout-abc`.
+2. A saves `ORD-1001` and the idempotency key to durable storage, then loses connection before responding.
+3. Client retries the same request and key; this time it reaches C.
+4. C looks up the idempotency key and returns the result linked to `ORD-1001` without creating `ORD-1002`.
+5. Client continues querying the status of `ORD-1001`.
 
-Cơ chế này yêu cầu ràng buộc unique/transaction phù hợp để hai instance không cùng thắng một race condition. Một bước “kiểm tra đã có key chưa” rồi “insert” tách rời, không có kiểm soát đồng thời, vẫn có thể tạo trùng.
+This mechanism requires proper unique constraints/transactions so two instances cannot both win a race condition. A separate "check if key exists" followed by "insert" without concurrency control can still produce duplicates.
 
-## 12. Triển khai minh họa với Kubernetes
+## 12. Illustrative Kubernetes Deployment
 
-Ví dụ sau diễn đạt **một dịch vụ logic với ba replica**. Image và cấu hình health endpoint là ví dụ, cần thay bằng artifact thực tế khi thử nghiệm. Cấu hình tối giản được tách thành Deployment quản lý pod và Service chọn backend.
+The example below expresses **one logical service with three replicas**. Images and health endpoints are illustrative and must be replaced with real artifacts when testing. The minimal configuration separates a Deployment managing pods from a Service selecting backends.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -400,20 +400,20 @@ spec:
       targetPort: 8080
 ~~~
 
-Ở đây:
+Here:
 
-- **replicas: 3** yêu cầu bộ điều phối cố gắng duy trì ba pod cho Deployment.
-- **selector/matchLabels** giúp Deployment quản lý đúng tập pod của mình.
-- **Service selector** chọn các pod có label app=order-service.
-- **port 80 / targetPort 8080** cho phép client gọi cổng 80 của Service, ứng dụng chạy cổng 8080 trong container.
-- **readinessProbe** quyết định khi nào pod có thể được đưa vào tập endpoint phục vụ.
-- **livenessProbe** kiểm tra tình trạng sống của app container.
+- **`replicas: 3`** asks the orchestrator to maintain three pods for the Deployment.
+- **`selector/matchLabels`** ensures the Deployment manages the right set of pods.
+- **Service `selector`** selects pods carrying the label `app=order-service`.
+- **`port 80 / targetPort 8080`** lets clients call port 80 on the Service while the application listens on port 8080 inside the container.
+- **`readinessProbe`** determines when a pod can enter the serving endpoint pool.
+- **`livenessProbe`** checks whether the app container is alive.
 
-Trong môi trường Spring Boot, hai đường dẫn /actuator/health/readiness và /actuator/health/liveness chỉ hoạt động khi cấu hình Actuator và health probes tương ứng đã được bật và expose phù hợp. Manifest trên không bao gồm Secret, resource limits, security context, pod disruption budget hay cấu hình production đầy đủ.
+In Spring Boot, `/actuator/health/readiness` and `/actuator/health/liveness` work only when Actuator and corresponding health probes are enabled and exposed appropriately. The manifest omits Secrets, resource limits, security contexts, pod disruption budgets, and full production configuration.
 
-### Xem số lượng và danh tính các bản chạy
+### Viewing Running Instance Counts and Identities
 
-Ví dụ các lệnh quan sát trong namespace hiện tại:
+Example observation commands in the current namespace:
 
 ~~~bash
 kubectl get deployment order-service
@@ -422,27 +422,27 @@ kubectl get service order-service
 kubectl get endpointslice -l kubernetes.io/service-name=order-service
 ~~~
 
-Kết quả mong đợi ở mức khái niệm là **một Deployment**, **một Service object** và khoảng **ba pod** đã sẵn sàng sau khi triển khai ổn định. Khi đang rollout hoặc có lỗi, số pod thực tế và số ready có thể khác giá trị mong muốn.
+Conceptually, you expect **one Deployment**, **one Service object**, and roughly **three ready pods** once stabilized. During rollouts or faults, actual and ready pod counts may differ from desired values.
 
-Thử đổi số replica:
+Trying a replica change:
 
 ~~~bash
 kubectl scale deployment order-service --replicas=5
 kubectl get pods -l app=order-service
 ~~~
 
-Bạn thay đổi số replica của workload; không tạo thêm năm dịch vụ nghiệp vụ Order. Lưu ý lệnh scale này có tác động đến cluster nên chỉ chạy trong môi trường thử nghiệm được phép quản lý.
+You change the workload's replica count; you do not create five separate Order business services. Note that scaling modifies the cluster, so run it only in authorized test environments.
 
-## 13. Giao tiếp giữa các dịch vụ logic
+## 13. Communication Between Logical Services
 
-Một Order Service có thể cần gọi Payment Service. Giả sử:
+Order Service may need to call Payment Service. Suppose:
 
 ~~~text
 Order Service  ->  Payment Service
 3 instances       2 instances
 ~~~
 
-Không có quan hệ “Order A chỉ gọi Payment A” hoặc “phải có số replica bằng nhau”. Một request từ Order B có thể được chọn chuyển đến Payment A, request tiếp theo đến Payment B. Mỗi service có quy mô, mục tiêu SLO và vòng đời riêng.
+There is no rule that "Order A only calls Payment A" or "both must have equal replica counts". A request from Order B may be routed to Payment A, and the next request to Payment B. Each service has its own scale, SLO targets, and lifecycle.
 
 ~~~mermaid
 flowchart LR
@@ -453,23 +453,23 @@ flowchart LR
     PR --> PB[Payment B]
 ~~~
 
-Điều quan trọng khi gọi xuyên service là **contract**. Các instance Payment phải cùng đáp ứng phiên bản giao thức mà caller đang dùng; trong rolling deployment có thể tồn tại hai phiên bản phần mềm song song. Do đó nên dùng thay đổi API tương thích ngược, hoặc điều phối migration/schema/event version khi không thể giữ tương thích.
+What matters in cross-service calls is the **contract**. Payment instances must all honor the protocol version the caller expects; during rolling deployments two software versions may run simultaneously. Therefore, favor backward-compatible API changes, or coordinate schema/event version migrations when compatibility cannot be preserved.
 
-Khi Payment A lỗi, Order B có thể retry qua Payment B; nhưng với thao tác **tạo thanh toán**, retry chỉ an toàn nếu bảo đảm idempotency và đã xác minh kết quả trước đó. Không tự kết luận thao tác đã thất bại chỉ vì kết nối timeout.
+When Payment A fails, Order B may retry via Payment B; however, for **payment creation**, retrying is safe only with idempotency and prior outcome verification. Never assume an operation failed merely because a connection timed out.
 
-## 14. Theo dõi dịch vụ logic và instance đúng cấp
+## 14. Monitoring Logical Services and Instances at the Right Level
 
-Khi hệ thống chậm, câu hỏi ban đầu có thể là “Order Service có đang lỗi không?”. Để xác định nguyên nhân cần drill down đến instance:
+When the system slows down, the initial question may be "Is Order Service failing?". Pinpointing root cause requires drilling down to the instance level:
 
-| Tầng quan sát | Thông tin nên có | Giúp phát hiện |
+| Observation Layer | Useful Information | What It Detects |
 | --- | --- | --- |
-| Service logic | service.name=order-service, traffic, error rate, latency | Người dùng đang bị ảnh hưởng mức nào |
-| Deployment / version | phiên bản image, thời điểm rollout, desired/ready replicas | Lỗi có bắt đầu sau khi phát hành? |
-| Instance | instance.id/pod name, node, CPU, heap, GC, thread pool | Một bản chạy cụ thể có bất thường không |
-| Request / trace | traceId, spanId, requestId, orderId an toàn | Request đi qua instance và phụ thuộc nào |
-| Dependency | DB connections, queue lag, downstream timeout | Sự cố có phải từ tài nguyên chung không |
+| Logical service | `service.name=order-service`, traffic, error rate, latency | Degree of user impact |
+| Deployment / version | image version, rollout timestamps, desired/ready replicas | Whether errors started after a release |
+| Instance | `instance.id`/pod name, node, CPU, heap, GC, thread pool | Whether one specific running instance is abnormal |
+| Request / trace | `traceId`, `spanId`, `requestId`, safe `orderId` | Which instances and dependencies a request traversed |
+| Dependency | DB connections, queue lag, downstream timeouts | Whether the issue stems from shared resources |
 
-Ví dụ log minh họa:
+Illustrative log lines:
 
 ~~~text
 service=order-service instance=order-a traceId=t-001 orderId=ORD-1001 status=200
@@ -477,75 +477,75 @@ service=order-service instance=order-c traceId=t-002 orderId=ORD-1001 status=200
 service=order-service instance=order-b traceId=t-003 orderId=ORD-1002 status=503
 ~~~
 
-Nếu chỉ lọc service=order-service, bạn sẽ thấy tỷ lệ lỗi của cả nhóm. Nếu nhóm theo instance, bạn có thể nhận ra B đang gây phần lớn 503. Nếu cả A/B/C đều lỗi khi gọi database, nguyên nhân có thể là phụ thuộc chung.
+Filtering solely by `service=order-service` reveals the group's aggregate error rate. Grouping by `instance` highlights that B is causing most 503s. If A, B, and C all fail on database calls, the culprit is likely a shared dependency.
 
-Định danh **service.name** nên ổn định giữa các lần triển khai để tổng hợp số liệu; **instance.id** phải đủ khác biệt giữa các bản chạy để hỗ trợ debug. Sau khi restart, một pod hoặc tiến trình mới có thể nhận định danh khác. Không dùng địa chỉ IP như mã định danh nghiệp vụ của đơn hàng.
+The **`service.name`** identifier should remain stable across deployments for aggregation; **`instance.id`** must distinguish running copies for debugging. After a restart, a new pod or process may receive a new identifier. Never use an IP address as a business identifier for an order.
 
-## 15. Các lỗi tư duy thường gặp
+## 15. Common Conceptual Mistakes
 
-**“Tôi đã tạo ba pod nên tôi có ba Microservices.”** Nếu chúng đều chạy Order API và cùng đảm nhận một bounded context, bạn có ba instance của **một** Microservice.
+**"I created three pods, so I have three microservices."** If all three run the Order API and share a single bounded context, you have three instances of **one** microservice.
 
-**“Mỗi instance phải có database riêng.”** Ranh giới sở hữu dữ liệu thường nằm ở **dịch vụ logic**. Tự chia mỗi instance một database độc lập mà không có chiến lược đồng bộ/sharding sẽ làm cùng một đơn xuất hiện không nhất quán. Một hệ thống phân tán có thể có shard/replica database, nhưng đó là bài toán dữ liệu riêng.
+**"Every instance must have its own database."** Data ownership boundaries belong at the **logical service** level. Giving each instance an independent database without synchronization/sharding causes the same order to appear inconsistently. Distributed systems may use database shards/replicas, which is a separate data-architecture concern.
 
-**“Chỉ cần tăng replicas là hết lỗi.”** Replica thêm năng lực xử lý ở tầng ứng dụng, nhưng không giải quyết nghẽn phụ thuộc hoặc lỗi logic bị nhân bản trên mọi instance.
+**"Just adding replicas will fix errors."** Replicas add application-tier capacity, not relief for saturated downstream dependencies or logic bugs replicated across every instance.
 
-**“Một request luôn ở cùng server vì client giữ kết nối.”** Điều này phụ thuộc proxy, connection reuse, HTTP version, load-balancing và session affinity. Ứng dụng nghiệp vụ không nên đặt tính đúng đắn vào giả định ngầm đó.
+**"A client's requests always stay on the same server because it keeps a connection open."** This depends on proxies, connection reuse, HTTP versions, load balancing, and session affinity. Business correctness must never rely on that implicit assumption.
 
-**“Readiness và liveness giống nhau.”** Readiness trả lời có nên gửi lưu lượng mới hay không; liveness phục vụ phát hiện tình trạng cần restart. Dùng sai có thể gây restart hàng loạt.
+**"Readiness and liveness are the same."** Readiness answers whether to send new traffic; liveness detects wedged states requiring restart. Misconfiguring them can cause mass restarts.
 
-**“Có synchronized rồi nên không còn race condition.”** synchronized chỉ khóa trong cùng JVM. Nhiều instance cần cơ chế kiểm soát đồng thời ở tài nguyên chung.
+**"I used `synchronized`, so there are no race conditions."** `synchronized` locks only within a single JVM. Multiple instances require concurrency control at shared resources.
 
-**“Restart instance không thể mất dữ liệu.”** Dữ liệu chỉ được bảo toàn nếu đã được lưu trong hạ tầng bền vững hoặc cơ chế phù hợp. Bộ nhớ process, file tạm và request đang xử lý có thể mất.
+**"Restarting an instance cannot lose data."** Data survives only if written to durable storage or appropriate mechanisms. Process memory, temporary files, and in-flight requests can be lost.
 
-**“Kubernetes Service là một tiến trình chạy nghiệp vụ.”** Kubernetes Service thường là đối tượng định tuyến ổn định đến backend pod; mã xử lý Order nằm trong các app container.
+**"A Kubernetes Service is a process running business logic."** A Kubernetes Service is typically a stable routing object pointing to backend pods; Order processing code runs inside the app containers.
 
-## 16. Bài thực hành suy luận
+## 16. Reasoning Exercises
 
-### Bài A — Đếm đúng thực thể
+### Exercise A — Counting Entities Accurately
 
-Một hệ thống có:
+A system has:
 
-- Order Service: 4 pod chạy cùng Order API.
-- Payment Service: 2 pod chạy cùng Payment API.
-- Inventory Service: 3 pod chạy cùng Inventory API.
+- Order Service: 4 pods running the same Order API.
+- Payment Service: 2 pods running the same Payment API.
+- Inventory Service: 3 pods running the same Inventory API.
 
-Hỏi: Có bao nhiêu dịch vụ logic? Có bao nhiêu pod ứng dụng theo mô tả? Nếu Order tăng từ 4 lên 8 pod thì số dịch vụ logic là bao nhiêu?
+Questions: How many logical services are there? How many application pods are described? If Order scales from 4 to 8 pods, how many logical services are there?
 
-**Gợi ý:** Đếm **trách nhiệm/hợp đồng nghiệp vụ** để có số dịch vụ logic; đếm **bản chạy** để có số pod. Ở trạng thái mô tả ban đầu có **3 dịch vụ logic và 9 pod ứng dụng**; khi Order tăng lên 8 pod, vẫn có **3 dịch vụ logic**, tổng cộng **13 pod ứng dụng** (giả sử các nhóm khác không đổi và một pod tương ứng một bản chạy app trong bài toán).
+**Hint:** Count **business responsibilities/contracts** for logical services; count **running copies** for pods. Initially there are **3 logical services and 9 application pods**; scaling Order to 8 pods leaves **3 logical services** and **13 application pods** total (assuming other groups stay unchanged and one pod corresponds to one app instance here).
 
-### Bài B — Dữ liệu biến mất
+### Exercise B — Disappearing Data
 
-A nhận POST tạo đơn và lưu vào HashMap local. B nhận GET đọc đơn ngay sau đó nhưng trả 404. Hãy chỉ ra nguyên nhân và cách sửa ở cấp kiến trúc.
+A receives a POST to create an order and stores it in a local `HashMap`. B receives a GET for that order moments later and returns 404. Identify the root cause and architectural fix.
 
-**Gợi ý:** Hai JVM không chia sẻ HashMap. Lưu đơn vào nguồn dữ liệu có thẩm quyền thuộc Order Service; cân nhắc transaction, cache consistency và idempotency.
+**Hint:** Two JVMs do not share a `HashMap`. Persist orders in an authoritative data source owned by Order Service; consider transactions, cache consistency, and idempotency.
 
-### Bài C — Một pod bị lỗi
+### Exercise C — A Pod Fails
 
-Order có ba instance A/B/C. B bị lỗi; Gateway dừng gửi request mới đến B. Vậy mọi request đang chạy trên B có chắc chắn thành công không? Nếu POST /orders đã commit nhưng mất phản hồi, phải retry thế nào?
+Order has three instances A/B/C. B fails; the Gateway stops routing new requests to B. Are all requests already running on B guaranteed to succeed? If `POST /orders` already committed but its response was lost, how must retries work?
 
-**Gợi ý:** Health routing chỉ xử lý request mới. Dùng idempotency key có lưu trữ và kiểm soát đồng thời dùng chung để retry không tạo đơn trùng.
+**Hint:** Health routing handles only new requests. Use stored idempotency keys and shared concurrency control so retries do not create duplicate orders.
 
-### Bài D — Số replica tăng nhưng hiệu năng không đổi
+### Exercise D — Replicas Increase, Performance Does Not
 
-Order tăng từ 2 lên 10 instances nhưng p95 latency vẫn tăng và database đạt giới hạn kết nối. Cần quan sát chỉ số nào? Giảm connection pool, tối ưu query, cache, giới hạn concurrency hoặc scale database có thể giúp trong điều kiện nào?
+Order scales from 2 to 10 instances, yet p95 latency keeps climbing and the database hits its connection limit. Which metrics should be observed? Under what conditions can reducing pool size, optimizing queries, caching, limiting concurrency, or scaling the database help?
 
-**Gợi ý:** Đo request rate, p95 latency, DB pool usage, query latency, lock contention và total connection count. Không đánh giá hiệu năng chỉ qua số pod.
+**Hint:** Measure request rate, p95 latency, DB pool usage, query latency, lock contention, and total connection count. Never evaluate performance solely by pod count.
 
-### Bài E — Lịch chạy ban đêm
+### Exercise E — Nightly Scheduled Job
 
-Ứng dụng Order có cron gửi email tổng kết mỗi ngày. Khi tăng từ một lên bốn instance, email được gửi bốn lần. Hãy đề xuất cơ chế bảo đảm tác vụ logic chỉ thực hiện theo chính sách một lần hoặc xử lý trùng an toàn.
+Order runs a daily summary-email cron job. When scaled from one to four instances, emails are sent four times. Propose a mechanism ensuring the logical task executes once per policy or handles duplicates safely.
 
-**Gợi ý:** Đưa lịch vào một thành phần scheduler có quản lý sở hữu, hoặc dùng distributed lease và idempotency key theo ngày/đối tượng. Cần xử lý cả trường hợp worker chết giữa chừng.
+**Hint:** Move scheduling to a single-owner scheduler component, or use distributed leases and daily/entity-scoped idempotency keys. Handle mid-execution worker crashes as well.
 
-## 17. Kiểm tra nhanh
+## 17. Quick Check
 
-1. Một tên dịch vụ logic có thể trỏ đến bao nhiêu instance?
-2. Hai instance cùng chạy một image có chia sẻ biến static Java không?
-3. Kubernetes Deployment, Pod và Service object khác nhau thế nào?
-4. Vì sao readiness failure có thể làm giảm số backend nhận traffic mà không cần xóa dịch vụ logic?
-5. Khi tăng replica, những tài nguyên dùng chung nào có thể trở thành bottleneck?
-6. Tại sao idempotency lưu trong RAM của một instance không đủ an toàn cho retry?
-7. Service discovery và load balancer giải quyết hai phần nào của bài toán định tuyến?
-8. Chỉ số nào nên gắn với service.name, chỉ số nào cần instance.id?
+1. How many instances can a single logical service name point to?
+2. Do two instances running the same image share Java `static` variables?
+3. How do a Kubernetes Deployment, Pod, and Service object differ?
+4. Why can a readiness failure reduce traffic-receiving backends without deleting the logical service?
+5. When increasing replicas, which shared resources can become bottlenecks?
+6. Why is storing idempotency keys in one instance's RAM unsafe for retries?
+7. Which two parts of the routing problem do service discovery and load balancers solve?
+8. Which metrics belong with `service.name`, and which need `instance.id`?
 
-Bạn nắm được chủ đề khi có thể giải thích rằng **dịch vụ logic là “ai chịu trách nhiệm và cung cấp hợp đồng gì”, còn instance là “bản thực thi cụ thể nào đang phục vụ tại thời điểm này”**. Thiết kế một dịch vụ có thể chạy nhiều instance đòi hỏi xử lý rõ việc định tuyến, quản lý trạng thái, lỗi giữa chừng, tương thích phiên bản, dữ liệu dùng chung và quan sát hệ thống.
+You have mastered this topic when you can explain that **a logical service defines "who owns the responsibility and what contract it offers", while an instance defines "which concrete execution is serving right now"**. Designing a service to run across multiple instances requires explicit handling of routing, state management, mid-flight failures, version compatibility, shared data, and observability.

@@ -1,117 +1,117 @@
-# Chọn kích thước nút theo trang lưu trữ và chi phí I/O
+# Sizing Nodes for Storage Pages and I/O Cost
 
-## 1. Vì sao kích thước nút ảnh hưởng tốc độ tìm kiếm?
+## 1. Why Does Node Size Affect Search Speed?
 
-Một cây tìm kiếm nhiều nhánh gom nhiều khóa phân cách và con trỏ con vào cùng một nút. Thiết kế này giúp một lần đọc nút có thể chọn trong nhiều khoảng khóa. Nhưng số khóa và số con trỏ trong một nút không thể tăng tùy ý: nút phải được lưu ở đâu đó, thường là trong một **trang lưu trữ** (*storage page*).
+A multiway search tree groups multiple separator keys and child pointers into the same node. This design allows a single node read to choose among many key intervals. However, the number of keys and pointers in a node cannot grow arbitrarily: a node must be stored somewhere, usually inside a **storage page**.
 
-Khi chỉ mục lớn hơn bộ nhớ chính, tìm kiếm phải đưa các trang từ thiết bị lưu trữ vào RAM. Mỗi lần đọc một trang có thể tốn nhiều thời gian hơn nhiều phép so sánh khóa. Vì vậy, câu hỏi thiết kế không chỉ là “một nút có bao nhiêu khóa?” mà còn là:
+When an index is larger than main memory, search must bring pages from storage into RAM. Each page read can cost far more time than many key comparisons. Therefore, the design question is not merely "how many keys does a node hold?" but also:
 
-- Một nút nên chiếm bao nhiêu byte?
-- Nút có vừa trong một trang lưu trữ không?
-- Trang chứa được bao nhiêu khóa và con trỏ?
-- Fanout thực tế là bao nhiêu và chiều cao cây thay đổi thế nào?
-- Kích thước trang lớn hơn có làm tăng dữ liệu đọc thừa hoặc áp lực cache không?
-- Cần chừa bao nhiêu chỗ trống để chèn thêm mà không phải split ngay?
+- How many bytes should a node occupy?
+- Does the node fit within a storage page?
+- How many keys and pointers can a page hold?
+- What is the resulting fanout and how does tree height change?
+- Do larger page sizes increase wasted data read or cache pressure?
+- How much free space should be reserved for insertions without splitting immediately?
 
-Một nút quá nhỏ làm fanout thấp, cây cao và có thể phải đọc nhiều trang. Một nút quá lớn có thể làm tăng lượng dữ liệu phải đọc cho mỗi lần truy cập, tốn RAM trong buffer pool và làm thao tác chèn/xóa trong nút đắt hơn.
+A node that is too small yields low fanout, tall trees, and potentially many page reads. A node that is too large can increase bytes read per access, consume RAM in the buffer pool, and make in-node insertions/deletions more expensive.
 
-Trong chương **Cây nhiều nhánh** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, bài này xây dựng cách chọn kích thước nút từ dung lượng trang, kích thước khóa và con trỏ, rồi phân tích ảnh hưởng tới fanout, chiều cao và chi phí I/O. Các nguyên tắc này giúp hiểu vì sao B-tree và B+ tree được dùng rộng rãi cho chỉ mục lớn trong cơ sở dữ liệu và hệ thống tệp.
+In the **Multiway Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, this lesson develops how to size nodes from page capacity, key size, and pointer size, and analyzes the impact on fanout, height, and I/O cost. These principles explain why B-trees and B+ trees are widely used for large indexes in databases and file systems.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt kích thước trang, kích thước nút và lượng dữ liệu thực sự dùng trong một nút.
-2. Lập công thức dung lượng nút từ header, khóa, slot và con trỏ.
-3. Ước lượng fanout tối đa và số khóa phân cách có thể chứa.
-4. Giải thích tác động của kích thước nút tới chiều cao cây và số lần đọc trang.
-5. Phân biệt chi phí CPU, page I/O, read amplification và write amplification.
-6. Chọn fill factor và kích thước nút phù hợp với workload, đồng thời hiểu các giới hạn của mô hình ước lượng.
+1. Distinguish page size, node size, and bytes actually used in a node.
+2. Formulate node capacity from headers, keys, slots, and pointers.
+3. Estimate maximum fanout and the number of separator keys a node can hold.
+4. Explain the impact of node size on tree height and page reads.
+5. Distinguish CPU cost, page I/O, read amplification, and write amplification.
+6. Choose fill factor and node size suited to a workload while understanding the limits of estimation models.
 
-## 2. Trang lưu trữ và nút cây là hai khái niệm liên quan
+## 2. Storage Pages and Tree Nodes Are Related Concepts
 
-**Trang lưu trữ** (*page*) là đơn vị dữ liệu mà hệ thống lưu trữ hoặc hệ quản trị cơ sở dữ liệu đọc/ghi như một khối. Một trang thường có kích thước cố định trong một cấu hình cụ thể, chẳng hạn 4 KiB, 8 KiB hoặc 16 KiB.
+A **storage page** is the unit of data that a storage system or database management system reads/writes as a block. A page usually has a fixed size in a specific configuration, such as 4 KiB, 8 KiB, or 16 KiB.
 
-**Nút cây** (*tree node*) là đơn vị logic của cấu trúc cây. Với chỉ mục B-tree/B+ tree trên đĩa, một nút thường được bố trí để nằm gọn trong một trang. Như vậy, một lần truy cập nút có thể tương ứng với một lần đọc trang nếu trang chưa có trong cache.
+A **tree node** is the logical unit of the tree structure. For disk-based B-tree/B+ tree indexes, a node is usually laid out to fit neatly inside one page. Thus, one node access can correspond to one page read if the page is not already cached.
 
-Hai khái niệm này không bắt buộc luôn giống hệt nhau:
+The two concepts need not always be identical:
 
-- Một nút logic có thể dùng nhiều trang nếu nó quá lớn, nhưng điều đó làm mất lợi ích “một nút, một lần đọc trang”.
-- Một trang có thể chứa nhiều bản ghi nhỏ hoặc nhiều slot, nhưng thường được quản lý như một đơn vị cấp phát/đọc/ghi.
-- Một hệ thống có thể dùng kích thước trang khác nhau cho dữ liệu, chỉ mục, log hoặc tầng lưu trữ khác nhau.
+- A logical node can span multiple pages if too large, though that forfeits the "one node, one page read" benefit.
+- A page can hold many small records or slots, yet is usually managed as a single allocation/read/write unit.
+- A system may use different page sizes for data, indexes, logs, or different storage tiers.
 
-Trong bài, ta xét trường hợp phổ biến: **một nút chỉ mục được thiết kế để vừa trong một trang**.
+In this lesson, we examine the common case: **an index node designed to fit in a single page**.
 
-### 2.1. Page I/O là gì?
+### 2.1. What Is Page I/O?
 
-Khi truy cập một nút:
+When accessing a node:
 
-1. CPU xác định địa chỉ trang chứa nút.
-2. Nếu trang đã nằm trong buffer pool hoặc cache, hệ thống có thể đọc trực tiếp từ RAM.
-3. Nếu chưa có, hệ thống yêu cầu thiết bị lưu trữ đọc trang vào RAM.
-4. CPU mới có thể xử lý các khóa và con trỏ trong trang.
+1. The CPU determines the address of the page holding the node.
+2. If the page already resides in the buffer pool or cache, the system can read directly from RAM.
+3. If not cached, the system requests storage to read the page into RAM.
+4. Only then can the CPU process keys and pointers inside the page.
 
-Một lần đọc trang từ thiết bị lưu trữ được gọi là **page read** hoặc **page I/O**. Tương tự, khi cập nhật nút, hệ thống có thể đánh dấu trang bẩn và ghi nó xuống thiết bị ở một thời điểm thích hợp.
+Reading a page from storage is called a **page read** or **page I/O**. Similarly, when updating a node, the system may mark the page dirty and flush it to storage at an appropriate time.
 
-Do đó, khi nói tìm kiếm cần 3 lần I/O, ta thường đang giả định các trang trên đường tìm kiếm chưa có trong cache và mỗi nút nằm trong một trang riêng.
+Consequently, saying a search takes 3 I/Os assumes pages along the search path are not cached and each node resides on a separate page.
 
-### 2.2. Cache làm thay đổi số I/O thực tế
+### 2.2. Caching Changes Actual I/O
 
-Trong cây nhiều nhánh, trang gốc và một số trang tầng trên thường được truy cập rất thường xuyên. Chúng có thể được giữ trong RAM. Khi đó một truy vấn không nhất thiết phải đọc lại tất cả các trang từ thiết bị lưu trữ.
+In a multiway tree, the root page and upper-level pages are accessed very frequently. They can be kept resident in RAM. Then a query does not necessarily re-read every page from storage.
 
-Phân tích chiều cao cho ta số trang tối đa hoặc số trang phải đi qua trên đường tìm kiếm trong trường hợp lạnh (*cold cache*). Số lần đọc thiết bị thực tế có thể thấp hơn nhờ cache, nhưng cây thấp vẫn giúp giảm số lần truy cập và áp lực quản lý cache.
+Height analysis gives the maximum or traversed page count along a search path in a *cold cache* scenario. Physical storage reads can be lower due to caching, yet a shallower tree still reduces accesses and cache-management pressure.
 
-## 3. Các thành phần chiếm dung lượng trong một nút
+## 3. Components Occupying Space in a Node
 
-Một nút chỉ mục thường có các thành phần sau:
+An index node typically contains the following components:
 
-| Thành phần | Vai trò | Ví dụ kích thước |
+| Component | Role | Example size |
 | --- | --- | ---: |
-| Header | Loại nút, số khóa, cờ, phiên bản, thông tin quản lý | Vài chục byte |
-| Khóa phân cách | Giá trị dùng để định tuyến tìm kiếm | 4, 8, 16 byte hoặc biến độ dài |
-| Slot/offset | Vị trí bản ghi trong trang nếu dữ liệu không liên tiếp | Vài byte mỗi mục |
-| Con trỏ con | ID trang hoặc địa chỉ nút con | 4 hoặc 8 byte |
-| Metadata mỗi mục | Cờ, độ dài, thông tin so sánh hoặc phiên bản | Tùy thiết kế |
-| Khoảng trống | Dành cho chèn, cập nhật và phân mảnh | Phần còn lại |
-| Trailer/checksum | Kiểm tra tính toàn vẹn hoặc thông tin cuối trang | Tùy hệ thống |
+| Header | Node type, key count, flags, version, management info | Tens of bytes |
+| Separator keys | Values used for search routing | 4, 8, 16 bytes or variable length |
+| Slots/offsets | Locations of entries within page if data is non-contiguous | A few bytes per entry |
+| Child pointers | Page ID or address of child node | 4 or 8 bytes |
+| Per-entry metadata | Flags, length, comparison or version info | Design-dependent |
+| Free space | Reserved for inserts, updates, and fragmentation | Remainder |
+| Trailer/checksum | Integrity verification or page footer info | System-dependent |
 
-Kích thước nút không chỉ là tổng kích thước các khóa. Cần tính cả header, con trỏ, slot directory, alignment, checksum và vùng trống mà hệ thống muốn giữ lại.
+Node size is not merely the sum of key sizes. You must account for header, pointers, slot directory, alignment, checksum, and space the system wants to keep free.
 
-### 3.1. Nút trong và nút lá có thể có layout khác nhau
+### 3.1. Internal Nodes and Leaf Nodes May Have Different Layouts
 
-Trong B-tree, nút trong có thể chứa khóa và bản ghi; trong B+ tree, nút trong chủ yếu chứa **separator và con trỏ định tuyến**, còn bản ghi hoặc con trỏ tới bản ghi thường nằm ở lá.
+In a B-tree, internal nodes can hold keys and records; in a B+ tree, internal nodes mainly hold **separators and routing pointers**, while records or record pointers reside in leaves.
 
-Vì vậy:
+Therefore:
 
-- Nút trong thường chứa nhiều con trỏ trang và khóa phân cách.
-- Nút lá có thể chứa khóa cùng row ID, con trỏ bản ghi, hoặc payload.
-- Một khóa ở lá có thể lớn hơn khóa separator rút gọn trong nút trong.
-- Sức chứa của nút trong và lá không nhất thiết bằng nhau.
+- Internal nodes typically hold many page pointers and separator keys.
+- Leaf nodes can hold keys alongside row IDs, record pointers, or payloads.
+- A key in a leaf can be larger than a truncated separator in an internal node.
+- Capacities of internal and leaf nodes need not be equal.
 
-Khi ước lượng fanout, phải xác định đang tính **fanout của nút trong** hay số bản ghi chứa được ở **nút lá**.
+When estimating fanout, specify whether you are computing **internal-node fanout** or the number of records fitting in a **leaf node**.
 
-## 4. Công thức dung lượng nút với khóa có kích thước cố định
+## 4. Node Capacity Formula with Fixed-Size Keys
 
-Giả sử một nút trong có:
+Suppose an internal node has:
 
-- `m` con trỏ con.
-- `m-1` khóa phân cách.
-- Mỗi con trỏ chiếm `P` byte.
-- Mỗi khóa chiếm `K` byte.
-- Mỗi slot hoặc metadata cho khóa chiếm `S` byte.
-- Header và phần cố định chiếm `H` byte.
+- `m` child pointers.
+- `m-1` separator keys.
+- Each pointer takes `P` bytes.
+- Each key takes `K` bytes.
+- Each slot or per-key metadata takes `S` bytes.
+- Header and fixed overhead take `H` bytes.
 
-Dung lượng nút đầy theo mô hình đơn giản:
+Full node size under a simple model:
 
 \[
 B_{node}=H+mP+(m-1)(K+S).
 \]
 
-Nếu toàn bộ nút phải nằm trong một trang có `B` byte, điều kiện là:
+If the entire node must fit inside a page of `B` bytes, the condition is:
 
 \[
 H+mP+(m-1)(K+S)\le B.
 \]
 
-Giải theo `m`:
+Solving for `m`:
 
 \[
 \boxed{m\le
@@ -120,115 +120,115 @@ Giải theo `m`:
 \right\rfloor}
 \]
 
-Ở đây `m` là số con tối đa; số khóa phân cách tối đa là `m-1`.
+Here `m` is the maximum number of children; the maximum number of separator keys is `m-1`.
 
-### 4.1. Vì sao `m` con cần `m-1` khóa?
+### 4.1. Why Do `m` Children Need `m-1` Keys?
 
-`m-1` khóa phân cách chia trục thứ tự thành `m` khoảng. Mỗi khoảng cần một con trỏ tới cây con tương ứng:
+`m-1` separator keys partition the ordered axis into `m` intervals. Each interval needs one pointer to its corresponding subtree:
 
 ```text
                k1       k2       k3
                 |        |        |
       C0 < k1 < C1 < k2 < C2 < k3 < C3
 
-3 khóa phân cách → 4 khoảng → 4 con trỏ.
+3 separator keys → 4 intervals → 4 pointers.
 ```
 
-Nếu một nút có `m` con, nó cần tối đa `m-1` khóa để phân cách các khoảng đó. Công thức dung lượng phải tính số lượng hai loại phần tử theo quan hệ này.
+If a node has `m` children, it needs at most `m-1` keys to separate those intervals. Space formulas must count both item types according to this relationship.
 
-### 4.2. Dùng dung lượng hữu dụng thay cho toàn bộ trang
+### 4.2. Using Usable Space Instead of the Entire Page
 
-Không nên mặc định toàn bộ `B` byte đều có thể dành cho khóa và con trỏ. Có thể cần:
+Do not assume all `B` bytes are available for keys and pointers. Space may be needed for:
 
-- Dành chỗ cho header và checksum.
-- Dành chỗ cho slot directory.
-- Chừa khoảng trống để chèn và cập nhật.
-- Chấp nhận một phần phân mảnh hoặc padding do alignment.
+- Header and checksum.
+- Slot directory.
+- Free space for insertions and updates.
+- Fragmentation or alignment padding.
 
-Ta có thể định nghĩa `U` là dung lượng tối đa dự kiến cho phần nội dung nút sau khi đã trừ các khoản cố định, hoặc dùng hệ số sử dụng `α`:
+We can define `U` as the maximum intended space for node contents after deducting fixed items, or apply a utilization factor `α`:
 
 \[
 U=\lfloor \alpha B\rfloor,\qquad 0<\alpha\le1.
 \]
 
-Khi đó thay `B` trong công thức bằng `U`, nhưng phải tránh trừ header hai lần. Một cách nhất quán là dùng:
+Then replace `B` in the formula with `U`, being careful not to subtract the header twice. A consistent approach is:
 
 \[
 H+mP+(m-1)(K+S)\le\alpha B.
 \]
 
-Trong ví dụ tiếp theo, `α` biểu diễn tỷ lệ dung lượng trang tối đa dành cho toàn bộ layout, bao gồm header.
+In the next example, `α` represents the maximum fraction of page capacity allocated to the whole layout, including the header.
 
-## 5. Ví dụ ước lượng fanout cho trang 16 KiB
+## 5. Example: Estimating Fanout for a 16 KiB Page
 
-Giả sử một hệ thống minh họa dùng trang 16 KiB:
+Suppose an illustrative system uses 16 KiB pages:
 
-- Kích thước trang `B = 16.384` byte.
-- Header và phần cố định `H = 144` byte.
-- Mỗi con trỏ trang `P = 8` byte.
-- Mỗi khóa separator `K = 16` byte.
-- Slot cho mỗi khóa `S = 4` byte.
-- Mục tiêu sử dụng tối đa `α = 0,80` (80% trang).
+- Page size `B = 16,384` bytes.
+- Header and fixed overhead `H = 144` bytes.
+- Each page pointer `P = 8` bytes.
+- Each separator key `K = 16` bytes.
+- Slot per key `S = 4` bytes.
+- Target maximum utilization `α = 0.80` (80% of page).
 
-Dung lượng mục tiêu:
+Target capacity:
 
 \[
-U=\lfloor0,80\times16.384\rfloor=13.107\text{ byte}.
+U=\lfloor0.80\times16,384\rfloor=13,107\text{ bytes}.
 \]
 
-Điều kiện:
+Condition:
 
 \[
-144+8m+(16+4)(m-1)\le13.107.
+144+8m+(16+4)(m-1)\le13,107.
 \]
 
-Rút gọn:
+Simplify:
 
 \[
-144+8m+20m-20\le13.107
-\]
-
-\[
-28m+124\le13.107
+144+8m+20m-20\le13,107
 \]
 
 \[
-m\le\frac{12.983}{28}\approx463,67.
+28m+124\le13,107
 \]
 
-Do đó:
+\[
+m\le\frac{12,983}{28}\approx463.67.
+\]
 
-- Tối đa `m = 463` con trỏ.
-- Tối đa `m-1 = 462` khóa separator.
-- Dung lượng theo công thức là `144 + 8×463 + 20×462 = 13.088` byte, không vượt mục tiêu 13.107 byte.
+Thus:
 
-Đây không phải cấu hình khuyến nghị cho mọi cơ sở dữ liệu. Nó chỉ cho thấy cách tính từ layout. Một hệ thống thật có thể cần nhiều metadata hơn, khóa biến độ dài, con trỏ lớn hơn, page directory, checksum, hoặc chọn fill ratio thấp hơn.
+- At most `m = 463` pointers.
+- At most `m-1 = 462` separator keys.
+- Used size per formula is `144 + 8×463 + 20×462 = 13,088` bytes, not exceeding the 13,107-byte target.
 
-## 6. Kích thước khóa ảnh hưởng fanout ra sao?
+This is not a universal recommendation for all databases. It simply demonstrates layout calculation. Real systems may need more metadata, variable-length keys, larger pointers, page directories, checksums, or a lower fill ratio.
 
-Giữ nguyên trang và con trỏ, nếu khóa separator lớn hơn thì mỗi nút chứa được ít khóa hơn, fanout giảm.
+## 6. How Does Key Size Affect Fanout?
 
-Ví dụ vẫn dùng:
+Keeping page size and pointer size fixed, larger separator keys mean fewer keys fit per node, reducing fanout.
 
-- Trang 16 KiB.
-- Header 144 byte.
-- Con trỏ 8 byte.
-- Slot 4 byte.
-- Dùng tối đa 80% trang.
+Using the same setup:
 
-| Kích thước khóa `K` | Byte mỗi separator gồm slot | Fanout ước lượng `m` |
+- 16 KiB page.
+- 144-byte header.
+- 8-byte pointers.
+- 4-byte slots.
+- Up to 80% page utilization.
+
+| Key size `K` | Bytes per separator incl. slot | Estimated fanout `m` |
 | ---: | ---: | ---: |
-| 4 byte | 8 byte | 810 |
-| 8 byte | 12 byte | 648 |
-| 16 byte | 20 byte | 463 |
-| 32 byte | 36 byte | 295 |
-| 64 byte | 68 byte | 171 |
+| 4 bytes | 8 bytes | 810 |
+| 8 bytes | 12 bytes | 648 |
+| 16 bytes | 20 bytes | 463 |
+| 32 bytes | 36 bytes | 295 |
+| 64 bytes | 68 bytes | 171 |
 
-Kết quả là xấp xỉ theo cùng công thức, giả định khóa cố định và mọi con trỏ đều 8 byte. Khi khóa dài hơn, số tầng của cây có thể tăng vì fanout giảm.
+Results are approximate under the same formula, assuming fixed keys and 8-byte pointers. When keys get longer, tree height can increase because fanout shrinks.
 
-### 6.1. Separator rút gọn và prefix compression
+### 6.1. Truncated Separators and Prefix Compression
 
-Một số chỉ mục không cần lưu toàn bộ khóa ở nút trong. Nếu khóa là chuỗi có chung tiền tố, có thể lưu separator ngắn nhất đủ để phân biệt các khoảng. Ví dụ các khóa:
+Some indexes do not need to store full keys in internal nodes. If keys are strings sharing common prefixes, the tree can store the shortest separator sufficient to distinguish intervals. For example:
 
 ```text
 customer-000123
@@ -236,48 +236,48 @@ customer-000178
 customer-000245
 ```
 
-Một separator rút gọn có thể chỉ cần một phần tiền tố khác biệt, tùy quy tắc so sánh. Prefix compression giúp tăng số separator trong trang, nhưng phải giải mã hoặc so sánh theo định dạng nén và bảo đảm thứ tự khóa.
+A truncated separator might only need the distinguishing prefix part, depending on comparison rules. Prefix compression packs more separators into a page, though keys must be decoded or compared in compressed format while preserving ordering.
 
-Không phải mọi cấu trúc đều có thể nén separator tùy ý. Việc nén phải giữ đủ thông tin để phân biệt khoảng và xử lý đúng khi chèn/xóa.
+Not every structure can compress separators arbitrarily. Compression must retain enough information to separate intervals and update cleanly on inserts/deletes.
 
-## 7. Khóa biến độ dài và cách ước lượng an toàn
+## 7. Variable-Length Keys and Safe Estimation
 
-Với khóa là chuỗi, JSON path hoặc cấu trúc phức hợp, kích thước mỗi khóa có thể khác nhau. Khi đó công thức dùng một `K` cố định chỉ là xấp xỉ.
+For string keys, JSON paths, or composite structures, each key can take a different byte length. Formulas assuming a fixed `K` are only approximations.
 
-Có ba cách lập kế hoạch:
+There are three planning approaches:
 
-1. **Worst-case sizing:** dùng độ dài khóa tối đa được phép. Cách này an toàn về dung lượng nhưng có thể đánh giá thấp fanout nếu khóa thực tế ngắn.
-2. **Average/percentile sizing:** dùng độ dài trung bình hoặc phân vị 90/95/99 từ dữ liệu đại diện. Cách này phản ánh workload hơn nhưng không bảo đảm mọi tổ hợp đều vừa trang.
-3. **Variable-page layout:** lưu slot directory và dữ liệu biến độ dài trong trang, kiểm tra số byte còn lại mỗi lần chèn. Khi hết chỗ, split trang.
+1. **Worst-case sizing:** use the maximum allowed key length. Safe for capacity, though it can underestimate fanout if actual keys are short.
+2. **Average/percentile sizing:** use average or 90th/95th/99th percentile lengths from representative data. Better reflects workload yet does not guarantee every combination fits a page.
+3. **Variable-page layout:** store a slot directory and variable-length entries on the page, checking remaining bytes on each insertion. Split the page when space runs out.
 
-Nếu hệ thống dùng compression, phải đo kích thước sau nén trên dữ liệu thực tế. Không nên dùng một tỷ lệ nén giả định để bảo đảm an toàn dung lượng.
+If compression is used, measure compressed sizes on real data. Never rely on an assumed compression ratio for capacity guarantees.
 
-### 7.1. Overflow key và bản ghi lớn
+### 7.1. Overflow Keys and Large Records
 
-Một số hệ thống có thể lưu giá trị lớn ngoài trang chỉ mục, còn nút chỉ giữ khóa ngắn và con trỏ tới payload. Cách này giúp fanout ổn định hơn, nhưng truy vấn cần lấy payload có thể phát sinh thêm I/O.
+Some systems store large values outside index pages, keeping only short keys and payload pointers inside nodes. This stabilizes fanout, though queries needing the payload may incur extra I/O.
 
-Vì thế cần phân biệt:
+Distinguish therefore:
 
-- I/O để tìm vị trí khóa trong chỉ mục.
-- I/O để đọc bản ghi hoặc payload sau khi đã tìm thấy khóa.
+- I/O to locate the key in the index.
+- I/O to read the record or payload after finding the key.
 
-Một chỉ mục có thể có chiều cao thấp nhưng truy vấn vẫn tốn nhiều I/O nếu phải đọc nhiều trang dữ liệu không liên tiếp.
+An index can have low height yet queries still incur high I/O if fetching many non-contiguous data pages.
 
-## 8. Từ fanout đến chiều cao cây
+## 8. From Fanout to Tree Height
 
-Gọi `m` là số con tối đa của một nút. Nếu cây được lấp đầy gần mức tối đa, mỗi tầng có thể mở rộng khoảng `m` lần. Số tầng tìm kiếm có xu hướng giảm theo:
+Let `m` be a node's maximum child count. If the tree is nearly full, each level expands roughly by factor `m`. Search levels tend to decrease as:
 
 \[
 h=O(\log_m n).
 \]
 
-Trong B-tree, các nút không phải gốc còn phải đạt số con tối thiểu. Với bậc tối thiểu `t`, nút trong không phải gốc có ít nhất `t` con và tối đa `2t` con; số khóa tối thiểu là `t-1`, tối đa `2t-1`. Nhờ occupancy tối thiểu, chiều cao được chặn theo logarithm với cơ số liên quan tới `t`.
+In a B-tree, non-root nodes must also meet a minimum child count. With minimum degree `t`, non-root internal nodes have at least `t` children and at most `2t` children; min keys is `t-1`, max is `2t-1`. Minimum occupancy bounds height logarithmically with a base tied to `t`.
 
-### 8.1. Một ước lượng số tầng
+### 8.1. Level Count Estimate
 
-Giả sử cần phân nhánh tới khoảng một triệu vùng:
+Suppose we need to branch to about one million regions:
 
-| Fanout `m` | `ceil(log_m 1.000.000)` |
+| Fanout `m` | `ceil(log_m 1,000,000)` |
 | ---: | ---: |
 | 2 | 20 |
 | 4 | 10 |
@@ -285,161 +285,161 @@ Giả sử cần phân nhánh tới khoảng một triệu vùng:
 | 64 | 4 |
 | 256 | 3 |
 
-Đây là phép tính minh họa cho cây đầy đủ, không phải số tầng chính xác của một B-tree cụ thể. B-tree có mức chiếm dụng tối thiểu, ngoại lệ gốc và số khóa ở lá khác nhau. Điều cần rút ra là **fanout lớn làm giảm số tầng theo logarit cơ số lớn hơn**.
+This is an illustrative calculation for a full tree, not the exact level count of a specific B-tree. B-trees have minimum occupancy, root exceptions, and varying leaf counts. The takeaway is that **higher fanout reduces levels via a larger logarithm base**.
 
-### 8.2. Tại sao không chỉ tăng fanout vô hạn?
+### 8.2. Why Not Increase Fanout Indefinitely?
 
-Fanout bị giới hạn bởi số byte của trang. Tăng số con đồng nghĩa:
+Fanout is bounded by page byte size. Increasing children means:
 
-- Tăng số con trỏ.
-- Tăng số separator.
-- Có thể tăng metadata/slot.
-- Tăng lượng dữ liệu CPU phải xét trong một nút.
-- Có thể làm giảm số trang khác cùng nằm trong buffer pool hoặc cache.
+- More pointers.
+- More separators.
+- Potentially more metadata/slots.
+- More data the CPU must inspect inside a node.
+- Potentially fewer distinct pages fitting in the buffer pool or cache.
 
-Do đó, chọn fanout là bài toán cân bằng giữa số tầng và chi phí xử lý từng nút.
+Choosing fanout is thus balancing tree levels against per-node processing cost.
 
-## 9. Chi phí I/O của một lần tìm kiếm
+## 9. I/O Cost of a Single Search
 
-Giả sử:
+Assume:
 
-- Mỗi nút nằm gọn trong một trang.
-- Một truy vấn đi qua một đường từ gốc tới lá.
-- Không trang nào trên đường đi có sẵn trong cache.
+- Each node fits inside one page.
+- A query traverses one path from root to leaf.
+- No page on the path is cached.
 
-Nếu cây có `h` cạnh từ gốc tới lá, đường tìm kiếm đọc tối đa khoảng `h+1` trang:
+If the tree has `h` edges from root to leaf, the search path reads roughly up to `h+1` pages:
 
 \[
 \boxed{\text{Page reads}\approx h+1.}
 \]
 
-Đối với B-tree/B+ tree cân bằng, `h` là logarithm theo fanout tối thiểu. Vì vậy số lần đọc trang có thể rất nhỏ ngay cả khi số khóa lớn.
+For a balanced B-tree/B+ tree, `h` is logarithmic in minimum fanout. Page reads remain very small even when total keys are huge.
 
-### 9.1. Ví dụ so sánh
+### 9.1. Comparative Example
 
-Giả sử một BST nhị phân cân bằng có khoảng 1 triệu khóa và một chỉ mục nhiều nhánh có fanout lớn. Chỉ để minh họa:
+Suppose a balanced binary BST and a high-fanout multiway index each hold about 1 million keys. Purely for illustration:
 
-- BST nhị phân có thể cần khoảng 20 tầng.
-- Một cây nhiều nhánh có fanout 100 có thể chỉ cần khoảng 3–4 tầng trong mô hình phân nhánh gần đầy.
+- Binary BST might require around 20 levels.
+- A multiway tree with fanout 100 might need around 3–4 levels under a nearly full branching model.
 
-Nếu mỗi tầng tương ứng một trang chưa cache, khác biệt về số lần đọc trang có thể rất đáng kể.
+If each level corresponds to an uncached page, the difference in page reads can be substantial.
 
-Đây không phải so sánh tuyệt đối giữa hai implementation. Cách bố trí nút, occupancy, cache, kích thước bản ghi và số tầng thực tế mới quyết định số I/O.
+This is not an absolute comparison across implementations. Node layout, occupancy, caching, record size, and actual levels determine real I/O.
 
-### 9.2. Trang gốc và tầng trên thường được cache
+### 9.2. Root and Upper-Level Pages Are Often Cached
 
-Trong chỉ mục hoạt động lâu dài, gốc và các trang gần gốc thường được truy cập trong hầu hết truy vấn. Hệ thống có thể giữ chúng trong RAM.
+In a long-running index, the root and pages near the root are accessed by nearly every query. The system can keep them in RAM.
 
-Khi đó:
+Then:
 
-- Số lần đọc thiết bị có thể ít hơn `h+1`.
-- Số lần truy cập logic tới nút vẫn có thể là `h+1`.
-- Cache hit không đồng nghĩa CPU không phải xử lý khóa và con trỏ.
+- Physical storage reads can be fewer than `h+1`.
+- Logical node accesses can still be `h+1`.
+- Cache hits do not eliminate CPU work to scan keys and pointers.
 
-Phân tích hiệu năng nên đo riêng **logical page access**, **cache hit/miss** và **physical read I/O**.
+Performance analysis should separately track **logical page accesses**, **cache hits/misses**, and **physical read I/O**.
 
-## 10. Read amplification và dữ liệu đọc thừa
+## 10. Read Amplification and Excess Bytes Read
 
-**Read amplification** là lượng dữ liệu phải đọc so với lượng dữ liệu hữu ích mà truy vấn thực sự cần. Nếu một truy vấn chỉ cần một khóa nhưng hệ thống đọc cả trang 16 KiB, phần lớn byte trong trang có thể chưa được dùng ở truy vấn đó.
+**Read amplification** is the amount of data read relative to the useful data a query actually needs. If a query only needs one key yet reads an entire 16 KiB page, most bytes on that page may go unused for that query.
 
-Tuy nhiên, đọc cả trang không hoàn toàn lãng phí:
+However, reading a whole page is not pure waste:
 
-- Các khóa lân cận có thể được dùng ngay để định tuyến.
-- Trang có thể được tái sử dụng cho truy vấn kế tiếp.
-- Một lần đọc trang thay thế nhiều lần đọc nhỏ rời rạc.
+- Nearby keys can be used immediately for routing.
+- The page can be reused by subsequent queries.
+- One page read replaces many scattered small reads.
 
-Vấn đề là trang quá lớn có thể khiến truy vấn ngẫu nhiên đọc nhiều byte không cần thiết và làm giảm số trang có thể giữ trong RAM.
+The downside is that overly large pages can cause random queries to read excessive unused bytes and reduce how many pages fit in RAM.
 
-### 10.1. Truy vấn điểm và truy vấn khoảng
+### 10.1. Point Lookups vs. Range Scans
 
-- **Point lookup:** tìm một khóa cụ thể. Trang lớn có thể đọc nhiều dữ liệu không cần thiết nếu không tận dụng locality.
-- **Range scan:** đọc một dải khóa liên tiếp. Trang lá lớn và liên kết lá có thể giúp đọc tuần tự hiệu quả hơn.
+- **Point lookup:** finding one specific key. Large pages can read much unnecessary data if locality is not leveraged.
+- **Range scan:** reading a contiguous range of keys. Large leaf pages and leaf links can make sequential reading more efficient.
 
-Kích thước trang tốt cho range scan có thể khác lựa chọn tối ưu cho point lookup có tính ngẫu nhiên cao.
+An optimal page size for range scans may differ from the optimal choice for highly random point lookups.
 
-## 11. Write amplification và chi phí split
+## 11. Write Amplification and Split Cost
 
-Chèn vào một nút chưa đầy có thể chỉ cần ghi lại một trang sau khi dịch khóa và con trỏ. Nhưng nếu nút đầy, hệ thống có thể phải:
+Inserting into a non-full node may only rewrite one page after shifting keys and pointers. Yet if the node is full, the system may have to:
 
-1. Cấp phát một trang mới.
-2. Phân chia khóa và con trỏ giữa hai trang.
-3. Cập nhật separator ở trang cha.
-4. Nếu cha đầy, split tiếp lên trên.
-5. Nếu gốc đầy, tạo gốc mới.
-6. Ghi các trang thay đổi và có thể ghi thêm log để bảo đảm phục hồi.
+1. Allocate a new page.
+2. Partition keys and pointers across the two pages.
+3. Update the separator on the parent page.
+4. If parent is full, split upward.
+5. If root is full, allocate a new root.
+6. Write modified pages and potentially write logs for recovery.
 
-**Write amplification** mô tả lượng dữ liệu hệ thống phải ghi so với lượng dữ liệu logic mà ứng dụng cập nhật. Một lần chèn một khóa có thể khiến nhiều trang thay đổi, đặc biệt khi split lan lên cha.
+**Write amplification** describes how much data the system writes relative to the logical data the application updates. Inserting a single key can modify multiple pages, especially when splits propagate up to parents.
 
-Kích thước trang lớn có thể làm mỗi lần ghi/split chuyển nhiều byte hơn. Nhưng fanout lớn lại giảm số tầng và có thể giảm số trang cha cần cập nhật trong một đường đi. Đánh đổi phụ thuộc workload và cơ chế ghi của hệ thống.
+Larger page sizes make each write/split transfer more bytes. Yet higher fanout shrinks levels and can reduce how many parent pages update along a path. The trade-off depends on workload and the system's write mechanics.
 
-### 11.1. Split không phải lúc nào cũng xảy ra ở mọi lần chèn
+### 11.1. Splits Do Not Happen on Every Insert
 
-Nếu trang còn đủ chỗ, chèn chỉ sửa một trang lá và có thể một số metadata. Split chỉ xảy ra khi không thể chứa thêm mục theo layout hiện tại. **Fill factor** và khoảng trống dự phòng giúp giảm tần suất split ngay sau khi tạo hoặc bulk-load chỉ mục.
+If a page has room, insertion updates only one leaf page and perhaps some metadata. Splits occur only when no more entries fit under the current layout. **Fill factor** and spare room help reduce split frequency right after index creation or bulk-loading.
 
-## 12. Fill factor và khoảng trống dự phòng
+## 12. Fill Factor and Spare Capacity
 
-**Fill factor** là tỷ lệ dung lượng trang được lấp đầy tại một thời điểm hoặc sau một thao tác xây dựng chỉ mục, theo định nghĩa cụ thể của hệ thống.
+**Fill factor** is the percentage of page capacity filled at a given point or after index construction, as defined by the specific system.
 
-Ví dụ fill factor 80% nghĩa là mục tiêu ban đầu chỉ dùng khoảng 80% dung lượng có thể dùng, chừa lại khoảng trống cho cập nhật. Đây không phải quy tắc bắt buộc cho mọi B-tree.
+For example, an 80% fill factor means initially targeting roughly 80% of usable space, leaving room for future updates. This is not a mandatory rule for all B-trees.
 
-### 12.1. Workload chèn ngẫu nhiên
+### 12.1. Random Insertion Workload
 
-Nếu khóa mới thường xuất hiện ở nhiều vị trí trong cây:
+If new keys arrive at scattered positions across the tree:
 
-- Khoảng trống trong nhiều trang lá giúp trì hoãn split.
-- Fill factor thấp hơn có thể giảm split sớm.
-- Đổi lại, số trang cần dùng tăng và fanout hữu dụng có thể giảm.
+- Free space across many leaf pages delays splits.
+- A lower fill factor can reduce early splits.
+- In return, total page count rises and effective fanout may drop.
 
-### 12.2. Workload chèn tăng dần
+### 12.2. Ascending Insertion Workload
 
-Nếu khóa luôn tăng:
+If keys always increase:
 
-- Các lần chèn chủ yếu đi tới trang lá phải cùng.
-- Chừa chỗ ở mọi trang cũ có thể không giúp nhiều vì trang mới ở cuối được tạo dần.
-- Một số hệ thống có chiến lược append/right-edge insertion để xử lý trường hợp này.
+- Inserts primarily hit the rightmost leaf page.
+- Leaving space in all older pages helps little because new trailing pages are appended sequentially.
+- Some systems employ append / right-edge insertion strategies for this pattern.
 
-Vì vậy, fill factor nên dựa trên **phân bố khóa và hướng cập nhật**, không chỉ chọn một tỷ lệ chung.
+Thus, fill factor should be based on **key distribution and update direction**, rather than picking one generic ratio.
 
-### 12.3. Occupancy tối thiểu khác fill factor
+### 12.3. Minimum Occupancy Differs from Fill Factor
 
-Hai khái niệm không giống nhau:
+The two concepts are not identical:
 
-- **Fill factor** là mục tiêu sử dụng dung lượng ở một thời điểm hoặc khi tạo chỉ mục.
-- **Minimum occupancy** là ràng buộc cấu trúc để cây duy trì chiều cao và cân bằng.
+- **Fill factor** is a utilization target at a moment or during index build.
+- **Minimum occupancy** is a structural constraint keeping tree height and balance intact.
 
-B-tree có thể split một nút đầy thành các nút con gần mức tối thiểu cho phép. Việc chừa 20% trang khi bulk-load không thay thế các quy tắc split/merge và occupancy của B-tree.
+A B-tree can split a full node into children near the minimum permitted level. Leaving 20% free during bulk-load does not replace B-tree split/merge and occupancy rules.
 
-## 13. Nút trong và nút lá cần tính riêng
+## 13. Internal and Leaf Nodes Need Separate Calculations
 
-Trong B+ tree, nút trong thường chỉ lưu separator và con trỏ tới trang con. Nút lá lưu khóa và thông tin bản ghi, đồng thời có thể chứa con trỏ tới lá kế tiếp.
+In a B+ tree, internal nodes usually store only separators and child pointers. Leaves store keys and record info, and may also store next-leaf pointers.
 
-Do đó nên tính hai sức chứa:
+Hence calculate two capacities:
 
-### 13.1. Fanout nút trong
+### 13.1. Internal-Node Fanout
 
-Với `m` con trỏ và `m-1` separator:
+With `m` pointers and `m-1` separators:
 
 \[
 H_i+mP+(m-1)(K_i+S_i)\le U_i.
 \]
 
-Trong đó:
+Where:
 
-- `H_i`: header nút trong.
-- `P`: kích thước con trỏ trang.
-- `K_i`: kích thước separator.
-- `S_i`: slot/metadata cho separator.
-- `U_i`: dung lượng hữu dụng của trang trong.
+- `H_i`: internal-node header.
+- `P`: page pointer size.
+- `K_i`: separator size.
+- `S_i`: slot/metadata per separator.
+- `U_i`: usable space of an internal page.
 
-### 13.2. Sức chứa nút lá
+### 13.2. Leaf-Node Capacity
 
-Nếu một lá lưu `q` mục, mỗi mục gồm khóa, row pointer và metadata:
+If a leaf holds `q` entries, each consisting of key, row pointer, and metadata:
 
 \[
 H_l+q(K_l+R+S_l)+L\le U_l.
 \]
 
-Trong đó `L` là dung lượng cho liên kết lá hoặc metadata riêng. Số mục tối đa:
+Where `L` is space for leaf links or dedicated metadata. Maximum entries:
 
 \[
 q\le\left\lfloor
@@ -447,60 +447,60 @@ q\le\left\lfloor
 \right\rfloor.
 \]
 
-Fanout nút trong quyết định số trang con một tầng có thể mở ra; sức chứa lá quyết định số bản ghi lưu trong mỗi trang lá. Cả hai cùng ảnh hưởng số tầng và tổng số trang.
+Internal-node fanout determines how many child pages one level opens; leaf capacity determines how many records fit on each leaf page. Both jointly affect tree levels and total page count.
 
-## 14. Kích thước trang ảnh hưởng buffer pool và cache
+## 14. Page Size Affects the Buffer Pool and Cache
 
-Buffer pool giữ các trang đang dùng trong RAM. Nếu mỗi trang lớn hơn:
+The buffer pool holds active pages in RAM. If each page is larger:
 
-- Mỗi cache frame chiếm nhiều byte hơn.
-- Với cùng lượng RAM, buffer pool chứa được ít trang hơn.
-- Một page read mang về nhiều dữ liệu hơn, có thể có lợi cho truy cập tuần tự.
-- Truy cập ngẫu nhiên có thể đọc nhiều dữ liệu không cần thiết.
+- Each cache frame takes more bytes.
+- For the same RAM budget, the buffer pool holds fewer pages.
+- One page read brings more data, favoring sequential access.
+- Random access may read excessive unused data.
 
-Ở CPU cache, kích thước trang lưu trữ thường lớn hơn cache line nhiều lần. Nút lớn có thể cần đọc nhiều cache line để tìm một separator. Một nút có fanout cao làm giảm số tầng nhưng tăng số dữ liệu phải xử lý trong mỗi tầng.
+In CPU caches, storage page size is usually many times larger than a cache line. Large nodes may span many cache lines when searching for a separator. High fanout lowers levels yet increases work per level.
 
-Vì thế không nên chỉ tối ưu số lần page I/O mà bỏ qua:
+Therefore, never optimize solely for page I/O while ignoring:
 
-- Tỷ lệ cache hit.
-- Dung lượng RAM dành cho buffer pool.
-- Số truy vấn đồng thời.
-- Mức locality của workload.
-- Số byte trung bình thực sự đọc cho mỗi truy vấn.
+- Cache hit rate.
+- RAM allocated to the buffer pool.
+- Concurrent query volume.
+- Workload locality.
+- Average bytes actually read per query.
 
-## 15. Mô hình chọn kích thước nút theo workload
+## 15. Model for Sizing Nodes by Workload
 
-Trước khi chọn page size hoặc node layout, hãy mô tả workload:
+Before selecting page size or node layout, characterize the workload:
 
-| Câu hỏi | Ảnh hưởng tới thiết kế |
+| Question | Design impact |
 | --- | --- |
-| Khóa cố định hay biến độ dài? | Quyết định cách ước lượng sức chứa |
-| Point lookup hay range scan? | Cân bằng read amplification và locality |
-| Tỷ lệ chèn/xóa cao không? | Quyết định khoảng trống dự phòng và split cost |
-| Khóa tăng dần hay phân bố ngẫu nhiên? | Ảnh hưởng phân bố trang lá và split |
-| Dữ liệu lớn hơn RAM bao nhiêu? | Quyết định mức quan trọng của page I/O |
-| Trang gốc/tầng trên có cache tốt không? | Ảnh hưởng số lần đọc thiết bị thực tế |
-| Có yêu cầu ghi bền vững hoặc logging không? | Ảnh hưởng write amplification |
-| Có quét nhiều bản ghi liên tiếp không? | Tăng giá trị của liên kết lá và trang lá dày |
+| Fixed or variable-length keys? | Determines how capacity is estimated |
+| Point lookups or range scans? | Balances read amplification and locality |
+| High insert/delete rate? | Governs spare space and split cost |
+| Ascending or random keys? | Affects leaf page distribution and splits |
+| How much larger is data than RAM? | Determines importance of page I/O |
+| Are root/upper pages well cached? | Affects actual storage reads |
+| Are durability or logging required? | Affects write amplification |
+| Are many consecutive records scanned? | Increases value of leaf links and dense leaf pages |
 
-### 15.1. Quy trình chọn ban đầu
+### 15.1. Initial Sizing Workflow
 
-1. Chọn đơn vị trang theo hệ thống lưu trữ và engine đang dùng.
-2. Xác định layout riêng cho nút trong và nút lá.
-3. Đo hoặc giới hạn kích thước khóa, con trỏ, row ID và metadata.
-4. Trừ header, slot directory, checksum và các trường cố định.
-5. Chọn fill factor dựa trên tỷ lệ cập nhật dự kiến.
-6. Tính fanout và sức chứa lá.
-7. Ước lượng chiều cao theo occupancy tối thiểu.
-8. Ước lượng số page reads cho point lookup và range scan.
-9. Đo split rate, cache hit, bytes read và write volume trên dữ liệu đại diện.
-10. Điều chỉnh kích thước trang hoặc layout nếu số đo cho thấy bottleneck.
+1. Choose the page unit based on the storage system and engine.
+2. Define separate layouts for internal and leaf nodes.
+3. Measure or bound sizes of keys, pointers, row IDs, and metadata.
+4. Deduct header, slot directory, checksum, and fixed fields.
+5. Choose fill factor based on expected update rate.
+6. Compute fanout and leaf capacity.
+7. Estimate height under minimum occupancy.
+8. Estimate page reads for point lookups and range scans.
+9. Measure split rate, cache hits, bytes read, and write volume on representative data.
+10. Tune page size or layout if measurements reveal bottlenecks.
 
-Đây là quy trình thiết kế/đánh giá, không phải công thức tự động cho ra một kích thước tối ưu duy nhất.
+This is a design/evaluation workflow, not an automatic formula yielding a single optimal size.
 
-## 16. Hàm ước lượng fanout bằng Python
+## 16. Python Function to Estimate Fanout
 
-Đoạn code sau tính số con tối đa theo mô hình khóa và con trỏ có kích thước cố định. Nó dùng fill ratio để chừa dung lượng và kiểm tra rằng nút vừa trong mục tiêu.
+The following code computes maximum children under a fixed-size key and pointer model. It uses a fill ratio to reserve capacity and verifies the node fits within target bounds.
 
 ```python
 from math import floor
@@ -515,13 +515,13 @@ def estimate_internal_fanout(
     fill_ratio=0.80,
 ):
     if not 0 < fill_ratio <= 1:
-        raise ValueError("fill_ratio phải thuộc (0, 1]")
+        raise ValueError("fill_ratio must be in (0, 1]")
     if min(page_bytes, pointer_bytes, separator_bytes) <= 0:
-        raise ValueError("Page, pointer và separator phải có kích thước dương")
+        raise ValueError("Page, pointer, and separator sizes must be positive")
     if slot_bytes < 0:
-        raise ValueError("slot_bytes không được âm")
+        raise ValueError("slot_bytes cannot be negative")
     if header_bytes < 0:
-        raise ValueError("header_bytes không được âm")
+        raise ValueError("header_bytes cannot be negative")
 
     usable = floor(page_bytes * fill_ratio)
     per_separator = separator_bytes + slot_bytes
@@ -532,7 +532,7 @@ def estimate_internal_fanout(
     max_children = floor(numerator / denominator)
 
     if max_children < 2:
-        raise ValueError("Trang không đủ chỗ cho nút trong hợp lệ")
+        raise ValueError("Page does not have enough room for a valid internal node")
 
     used = (
         header_bytes
@@ -568,155 +568,155 @@ print(result)
 # }
 ```
 
-Hàm này chỉ là **máy tính ước lượng cho khóa cố định**. Nó chưa tính alignment, checksum riêng, biến độ dài, nén, page directory phức tạp, fragmentation hoặc khác biệt layout giữa nút trong và nút lá.
+This function is strictly a **fixed-key estimator**. It excludes alignment, separate checksums, variable lengths, compression, complex page directories, fragmentation, or layout differences between internal and leaf nodes.
 
-### 16.1. Kiểm tra công thức bằng bất đẳng thức
+### 16.1. Verifying the Formula via Inequality
 
-Với kết quả trên:
+With the result above:
 
-- `m = 463` cho tổng 13.088 byte, nhỏ hơn hoặc bằng 13.107 byte.
-- Nếu tăng lên `m = 464`, dung lượng sẽ tăng thêm 28 byte thành 13.116 byte, vượt mục tiêu.
+- `m = 463` totals 13,088 bytes, less than or equal to 13,107 bytes.
+- Increasing to `m = 464` adds 28 bytes to 13,116 bytes, exceeding the target.
 
-Do đó `463` là fanout lớn nhất theo các giả định đã khai báo.
+Thus `463` is the largest fanout under the stated assumptions.
 
-## 17. Ước lượng số page reads
+## 17. Estimating Page Reads
 
-Nếu đã biết chiều cao cây theo cạnh `h`, một tìm kiếm đi qua `h+1` nút. Nếu mỗi nút nằm trong một trang:
+Given tree height in edges `h`, a search traverses `h+1` nodes. If each node resides on one page:
 
 ```python
 def cold_search_page_reads(height_edges):
     if height_edges < 0:
-        return 0  # Cây rỗng.
+        return 0  # Empty tree.
     return height_edges + 1
 
 
-print(cold_search_page_reads(0))  # 1 trang
-print(cold_search_page_reads(2))  # 3 trang
+print(cold_search_page_reads(0))  # 1 page
+print(cold_search_page_reads(2))  # 3 pages
 ```
 
-Hàm này đếm số trang trên đường đi khi cache lạnh và mỗi tầng là một trang riêng. Nó không dự đoán cache hit, prefetch, I/O song song hoặc việc nhiều nút có thể cùng nằm trong một trang.
+This function counts pages along the path when the cache is cold and each level is a distinct page. It does not model cache hits, prefetching, parallel I/O, or packing multiple nodes into one page.
 
-### 17.1. Range scan trên B+ tree
+### 17.1. Range Scan on a B+ Tree
 
-Với truy vấn khoảng trả về `r` bản ghi, nếu mỗi trang lá chứa khoảng `q` bản ghi và các lá được liên kết, chi phí I/O gần đúng gồm:
+For a range query returning `r` records, if each leaf page holds about `q` records and leaves are linked, approximate I/O cost includes:
 
-- Các trang trên đường tìm lá đầu tiên.
-- Các trang lá tiếp theo để đọc hết vùng kết quả.
+- Pages along the path to the first leaf.
+- Subsequent leaf pages to finish reading the result region.
 
-Một mô hình xấp xỉ:
+An approximate model:
 
 \[
 O(\log_m n+\lceil r/q\rceil)
 \]
 
-page reads, bỏ qua một số hằng số biên và giả định các trang lá được đọc tuần tự. Nếu bản ghi thực nằm ở trang heap riêng, còn có thể phát sinh I/O đọc dữ liệu bổ sung.
+page reads, ignoring boundary constants and assuming sequential leaf reads. If actual records reside on separate heap pages, additional data reads may occur.
 
-## 18. So sánh các lựa chọn kích thước trang
+## 18. Comparing Page Size Trade-offs
 
-Không có một kích thước trang tối ưu cho mọi workload. Bảng dưới đây nêu các xu hướng thường gặp:
+No single page size is optimal for every workload. The table summarizes common tendencies:
 
-| Trang nhỏ hơn | Trang lớn hơn |
+| Smaller pages | Larger pages |
 | --- | --- |
-| Ít byte đọc thừa cho point lookup ngẫu nhiên | Có thể tăng fanout và giảm chiều cao |
-| Nhiều trang hơn cho cùng dữ liệu | Ít trang hơn nếu sức chứa tăng |
-| Có thể tăng số tầng và số lần I/O | Mỗi lần đọc/ghi có thể chuyển nhiều byte hơn |
-| Buffer pool chứa được nhiều trang hơn | Cùng RAM chứa được ít trang hơn |
-| Split có thể ít byte hơn mỗi trang | Split/ghi trang có thể tốn nhiều byte hơn |
-| Có thể phù hợp với workload ngẫu nhiên, khóa nhỏ | Có thể phù hợp với range scan hoặc fanout cần cao |
+| Fewer excess bytes read for random point lookups | Can raise fanout and shrink height |
+| More pages for the same data | Fewer pages if capacity grows |
+| Can increase levels and I/Os | Each read/write transfers more bytes |
+| Buffer pool holds more distinct pages | Same RAM holds fewer pages |
+| Splits transfer fewer bytes per page | Splits/page writes can move more bytes |
+| May suit random workloads, small keys | May suit range scans or high-fanout needs |
 
-Đây là xu hướng, không phải quy luật tuyệt đối. Compression, cache, thiết bị, concurrency và layout cụ thể có thể làm kết quả thay đổi.
+These are tendencies, not absolutes. Compression, caching, hardware, concurrency, and exact layouts can shift outcomes.
 
-## 19. Các lỗi thường gặp
+## 19. Common Mistakes
 
-### Lỗi 1 — Đồng nhất page size với kích thước khóa
+### Mistake 1 — Equating page size with key size
 
-Trang chứa header, khóa, con trỏ, slot, metadata và khoảng trống. Không thể lấy page size chia cho key size rồi coi đó là fanout.
+A page holds header, keys, pointers, slots, metadata, and free space. You cannot divide page size by key size and call that fanout.
 
-### Lỗi 2 — Quên quan hệ `m` con và `m-1` khóa
+### Mistake 2 — Forgetting the `m` children and `m-1` keys relation
 
-Một nút trong có `m` con cần `m-1` separator. Tính sai số lượng này làm kết quả fanout sai.
+An internal node with `m` children needs `m-1` separators. Getting this count wrong breaks fanout estimates.
 
-### Lỗi 3 — Dùng toàn bộ dung lượng trang
+### Mistake 3 — Using the full page capacity
 
-Header, checksum, slot directory, alignment và free space làm dung lượng hữu dụng nhỏ hơn page size.
+Headers, checksums, slot directories, alignment, and free space make usable space smaller than page size.
 
-### Lỗi 4 — Dùng kích thước khóa trung bình như một bảo đảm
+### Mistake 4 — Treating average key size as a guarantee
 
-Khóa biến độ dài có thể lớn hơn trung bình. Nếu không có cơ chế overflow/split, nút có thể vượt trang.
+Variable-length keys can exceed the average. Without overflow/split handling, a node can exceed the page.
 
-### Lỗi 5 — Cho rằng fanout tối đa quyết định chính xác chiều cao
+### Mistake 5 — Thinking maximum fanout dictates exact height
 
-Chiều cao còn phụ thuộc occupancy tối thiểu, ngoại lệ gốc và phân bố khóa. Cần dùng giới hạn dưới của số con để lập bảo đảm.
+Height also depends on minimum occupancy, root exceptions, and key distribution. Use lower bounds on child counts for guarantees.
 
-### Lỗi 6 — Chỉ đếm CPU comparisons
+### Mistake 6 — Counting only CPU comparisons
 
-Với dữ liệu ngoài RAM, page I/O có thể là chi phí chính. Cần tách số phép so sánh khỏi số trang đọc/ghi.
+For out-of-RAM data, page I/O can dominate cost. Separate comparison counts from page reads/writes.
 
-### Lỗi 7 — Cho rằng trang lớn luôn tốt
+### Mistake 7 — Assuming larger pages are always better
 
-Trang lớn có thể tăng read amplification, chiếm buffer pool và làm split tốn byte hơn.
+Large pages can increase read amplification, crowd out the buffer pool, and make splits transfer more bytes.
 
-### Lỗi 8 — Cho rằng trang nhỏ luôn tốt
+### Mistake 8 — Assuming smaller pages are always better
 
-Trang nhỏ có thể làm fanout thấp, cây cao và tăng số lần đọc trang.
+Small pages can lower fanout, increase tree height, and drive up page reads.
 
-### Lỗi 9 — Nhầm fill factor với occupancy tối thiểu
+### Mistake 9 — Confusing fill factor with minimum occupancy
 
-Fill factor là mục tiêu sử dụng dung lượng; occupancy tối thiểu là ràng buộc cấu trúc giúp cây giữ chiều cao.
+Fill factor is a utilization target; minimum occupancy is a structural constraint preserving tree height.
 
-### Lỗi 10 — Bỏ qua layout riêng của nút lá
+### Mistake 10 — Ignoring distinct leaf layouts
 
-Nút lá có thể chứa row pointer, payload hoặc liên kết lá. Sức chứa lá không nhất thiết bằng số separator trong nút trong.
+Leaf nodes may store row pointers, payloads, or leaf links. Leaf capacity need not match internal separator counts.
 
-### Lỗi 11 — Quên chi phí split lan lên cha
+### Mistake 11 — Forgetting split propagation costs
 
-Một lần chèn có thể thay đổi nhiều trang khi split lan lên. Phải tính cả chi phí đọc/ghi và logging liên quan.
+A single insertion can modify multiple pages as splits propagate up. Account for related reads/writes and logging.
 
-### Lỗi 12 — Đánh giá range scan như point lookup
+### Mistake 12 — Evaluating range scans like point lookups
 
-Range scan đọc nhiều trang lá liên tiếp; kích thước trang và liên kết lá ảnh hưởng locality khác với point lookup.
+Range scans read consecutive leaf pages; page size and leaf links affect locality differently than point lookups.
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-**Bài 1 — Layout.** Một nút trong có `m` con trỏ. Nó cần bao nhiêu khóa separator? Vì sao?
+**Exercise 1 — Layout.** An internal node has `m` child pointers. How many separator keys does it need? Why?
 
-**Bài 2 — Tính fanout.** Trang có 8.192 byte, header 128 byte, con trỏ 8 byte, separator 12 byte và slot 4 byte. Nếu dùng tối đa 75% trang, hãy tính số con tối đa theo công thức trong bài.
+**Exercise 2 — Computing fanout.** A page is 8,192 bytes, header 128 bytes, pointers 8 bytes, separators 12 bytes, and slots 4 bytes. Using at most 75% of the page, compute the maximum number of children per the lesson's formula.
 
-**Bài 3 — Thay đổi kích thước khóa.** Giữ các thông số khác, nếu khóa tăng từ 8 lên 32 byte thì fanout thay đổi theo hướng nào? Giải thích.
+**Exercise 3 — Changing key size.** Keeping other parameters fixed, if key size grows from 8 to 32 bytes, which direction does fanout shift? Explain.
 
-**Bài 4 — Page I/O.** Một cây có chiều cao 3 cạnh, mỗi nút nằm trong một trang và cache lạnh. Một lần tìm kiếm đi qua tối đa bao nhiêu trang?
+**Exercise 4 — Page I/O.** A tree has height 3 edges, each node fits on one page, and cache is cold. At most how many pages does a search traverse?
 
-**Bài 5 — Cache.** Nếu gốc và tầng ngay dưới gốc đã có trong buffer pool, một tìm kiếm vẫn đi qua 4 nút nhưng có thể cần bao nhiêu lần đọc thiết bị trong trường hợp đường đi chỉ còn một trang lá chưa cache?
+**Exercise 5 — Caching.** If the root and the level right below it are already in the buffer pool, a search still traverses 4 nodes but how many device reads might it need if only one leaf page on the path is uncached?
 
-**Bài 6 — Fill factor.** Vì sao workload chèn ngẫu nhiên có thể hưởng lợi từ khoảng trống dự phòng trong các trang lá? Đánh đổi là gì?
+**Exercise 6 — Fill factor.** Why might a random-insertion workload benefit from spare space in leaf pages? What is the trade-off?
 
-**Bài 7 — Nút trong và lá.** Vì sao không nên dùng cùng một công thức sức chứa cho nút trong và nút lá của B+ tree nếu layout hai loại trang khác nhau?
+**Exercise 7 — Internal vs. leaf.** Why shouldn't the same capacity formula be used for internal and leaf nodes in a B+ tree if their layouts differ?
 
-**Bài 8 — Range scan.** Một truy vấn bắt đầu ở lá đầu tiên và trả 2.500 bản ghi; mỗi trang lá chứa 250 bản ghi. Bỏ qua trang đầu/cuối biên, cần khoảng bao nhiêu trang lá?
+**Exercise 8 — Range scan.** A query starts at the first leaf and returns 2,500 records; each leaf page holds 250 records. Ignoring partial boundary pages, roughly how many leaf pages are needed?
 
-**Bài 9 — Read amplification.** Một point lookup chỉ cần khóa 8 byte nhưng phải đọc một trang 16 KiB. Vì sao phần dữ liệu còn lại không nhất thiết hoàn toàn lãng phí?
+**Exercise 9 — Read amplification.** A point lookup needs only an 8-byte key yet reads a 16 KiB page. Why isn't the rest of the page necessarily completely wasted?
 
-**Bài 10 — Split.** Khi một trang lá đầy, vì sao có thể phải cập nhật trang cha? Nếu cha cũng đầy thì chuyện gì xảy ra tiếp?
+**Exercise 10 — Split.** When a leaf page is full, why might the parent page need updating? What happens next if the parent is also full?
 
-**Bài 11 — Kích thước trang.** Nêu hai lợi ích và hai chi phí có thể có khi tăng page size.
+**Exercise 11 — Page size.** State two potential benefits and two potential costs of increasing page size.
 
-**Bài 12 — Chọn thiết kế.** Một workload chủ yếu point lookup ngẫu nhiên, khóa ngắn, dữ liệu lớn hơn RAM. Một workload khác chủ yếu quét khoảng dài. Những yếu tố nào có thể khiến lựa chọn page size/fill factor khác nhau?
+**Exercise 12 — Design choice.** One workload is mostly random point lookups with short keys and data larger than RAM. Another is mostly long range scans. What factors might lead to different page-size/fill-factor choices?
 
-### Gợi ý đáp án chọn lọc
+### Selected Answer Hints
 
-- **Bài 1:** `m-1` separator; chúng chia trục thứ tự thành `m` khoảng, mỗi khoảng ứng với một con.
-- **Bài 2:** dung lượng mục tiêu `floor(0,75×8192)=6144`; công thức `128 + 8m + 16(m-1) ≤ 6144`, suy ra `24m+112≤6144`, nên `m≤251`; tối đa 251 con và 250 separator.
-- **Bài 3:** fanout giảm vì mỗi separator chiếm nhiều byte hơn.
-- **Bài 4:** tối đa `h+1=4` trang.
-- **Bài 5:** có thể chỉ cần 1 lần đọc thiết bị cho trang lá nếu các trang trên đường đi đã cache.
-- **Bài 6:** khoảng trống trì hoãn split ở nhiều vị trí; đánh đổi là trang dùng chưa đầy và số trang tổng có thể tăng.
-- **Bài 7:** nút lá còn lưu row pointer/payload và liên kết lá; header và metadata cũng có thể khác.
-- **Bài 8:** khoảng `ceil(2500/250)=10` trang lá trong mô hình đơn giản.
-- **Bài 9:** các khóa lân cận có thể được dùng cho định tuyến hoặc truy vấn kế tiếp; đọc tuần tự cả trang có thể rẻ hơn nhiều lần đọc nhỏ.
-- **Bài 10:** cha cần separator mới để định tuyến tới hai trang sau split; nếu cha đầy, split tiếp có thể lan lên gốc.
-- **Bài 11:** lợi ích: fanout tăng, chiều cao giảm; chi phí: đọc thừa nhiều byte hơn, ít trang nằm trong buffer pool hơn, split/ghi trang có thể đắt hơn.
-- **Bài 12:** point lookup ngẫu nhiên quan tâm read amplification và cache footprint; range scan hưởng lợi từ trang lá dày và đọc tuần tự. Cần đo khóa, cache, thiết bị và tỷ lệ cập nhật.
+- **Exercise 1:** `m-1` separators; they partition the ordered axis into `m` intervals, one per child.
+- **Exercise 2:** target capacity `floor(0.75×8192)=6144`; formula `128 + 8m + 16(m-1) ≤ 6144`, giving `24m+112≤6144`, so `m≤251`; at most 251 children and 250 separators.
+- **Exercise 3:** fanout drops because each separator occupies more bytes.
+- **Exercise 4:** at most `h+1=4` pages.
+- **Exercise 5:** possibly just 1 device read for the leaf page if upper pages on the path are cached.
+- **Exercise 6:** free space delays splits at scattered locations; trade-off is underutilized pages and higher total page count.
+- **Exercise 7:** leaf nodes also store row pointers/payloads and leaf links; headers and metadata may also differ.
+- **Exercise 8:** roughly `ceil(2500/250)=10` leaf pages in a simple model.
+- **Exercise 9:** neighboring keys may be used for routing or subsequent queries; reading one whole page sequentially can beat many tiny reads.
+- **Exercise 10:** the parent needs a new separator to route to the two split pages; if the parent is full, splits can propagate up to the root.
+- **Exercise 11:** benefits: higher fanout, lower height; costs: more excess bytes read, fewer pages in buffer pool, potentially costlier page writes/splits.
+- **Exercise 12:** random point lookups care about read amplification and cache footprint; range scans benefit from dense leaf pages and sequential reads. Measure keys, cache, storage hardware, and update rates.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-Chọn kích thước nút bắt đầu từ **dung lượng trang và layout thực tế**: header, khóa separator, slot, con trỏ, metadata và khoảng trống. Với nút trong có `m` con, cần `m-1` khóa; công thức dung lượng giúp ước lượng fanout tối đa. Fanout lớn thường làm chiều cao và số page reads giảm, nhưng nút lớn cũng đọc nhiều byte hơn, chiếm buffer pool, tăng công việc trong nút và có thể làm split/ghi tốn kém. Cần tính riêng nút trong và nút lá, phân biệt fill factor với occupancy tối thiểu, và đánh giá point lookup, range scan, cache hit, split rate cùng write amplification trên workload đại diện. Không có page size tối ưu chung; lựa chọn tốt là lựa chọn phù hợp với trang lưu trữ, kích thước khóa, bộ nhớ và kiểu truy vấn thực tế.
+Sizing nodes starts from **page capacity and actual layout**: header, separator keys, slots, pointers, metadata, and free space. For an internal node with `m` children, `m-1` keys are needed; space formulas estimate maximum fanout. High fanout generally reduces height and page reads, yet large nodes read more bytes, occupy buffer-pool RAM, increase in-node work, and can make splits/writes costlier. Separate internal and leaf calculations, distinguish fill factor from minimum occupancy, and evaluate point lookups, range scans, cache hits, split rates, and write amplification on representative workloads. There is no universal optimal page size; the right choice matches storage pages, key sizes, memory, and real query patterns.

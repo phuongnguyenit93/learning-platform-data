@@ -1,132 +1,132 @@
-# Thiết kế tương tác cho bàn phím và các phương thức hỗ trợ
+# Designing Interactions for Keyboard and Assistive Modalities
 
-## 1. Vì sao phải thiết kế cho nhiều cách nhập liệu?
+## 1. Why Must We Design for Multiple Input Methods?
 
-Trong tương tác người và máy (Human–Computer Interaction, HCI), giao diện tốt phải cho phép người dùng hoàn thành mục tiêu bằng các cách tương tác phù hợp với khả năng, thiết bị và hoàn cảnh của họ. Chuột và màn hình cảm ứng chỉ là hai phương thức. Nhiều người thao tác bằng bàn phím, trình đọc màn hình (screen reader), điều khiển bằng giọng nói, công tắc (switch), bàn phím ảo hoặc thiết bị theo dõi ánh mắt.
+In Human–Computer Interaction (HCI), a good interface must allow users to accomplish their goals using interaction methods suited to their abilities, devices, and circumstances. Mice and touchscreens are only two modalities. Many people operate via keyboard, screen reader, voice control, switch devices, on-screen keyboards, or eye-tracking hardware.
 
-Ví dụ, trên nền tảng học tập, người dùng cần mở bài học, chuyển giữa các phần nội dung, làm câu hỏi trắc nghiệm, xem phản hồi và quay lại danh sách bài. Nếu thao tác “Nộp bài” chỉ chạy khi nhấp chuột, hoặc khi mở hộp thoại không thể thoát bằng bàn phím, luồng học bị gián đoạn. Vấn đề này cũng ảnh hưởng đến người bị chấn thương tạm thời, người dùng laptop không có chuột và người muốn thao tác nhanh bằng phím.
+For instance, on a learning platform, a user needs to open a lesson, move between content sections, answer quiz questions, view feedback, and return to the lesson list. If the "Submit" action only runs on mouse click, or if opening a dialog makes it impossible to exit via keyboard, the learning flow breaks. This issue also affects people with temporary injuries, laptop users without a mouse, and users who want fast keyboard workflows.
 
-Thiết kế tương tác tiếp cận được còn là một bài toán khoa học máy tính: hệ thống nhận **sự kiện đầu vào**, duy trì **trạng thái**, chuyển **focus** giữa các phần tử và phát ra **phản hồi** nhất quán. HTML ngữ nghĩa, trình duyệt, hệ điều hành và API trợ năng cùng tham gia xử lý bài toán đó.
+Accessible interaction design is also a computer science problem: the system receives **input events**, maintains **state**, moves **focus** across elements, and emits consistent **feedback**. Semantic HTML, the browser, the operating system, and accessibility APIs collaborate to solve this problem.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích sự khác nhau giữa thao tác bằng bàn phím, focus của trình duyệt và tương tác qua công nghệ hỗ trợ.
-2. Chọn phần tử HTML và quy ước phím phù hợp cho các thao tác phổ biến.
-3. Quản lý thứ tự focus, trạng thái thành phần và thông báo thay đổi khi giao diện cập nhật.
-4. Thiết kế phương án thay thế khả dụng cho thao tác kéo thả, hover và cử chỉ phức tạp.
-5. Kiểm thử một luồng chức năng thực tế mà không cần chuột.
+1. Explain the differences between keyboard operation, browser focus, and interaction through assistive technologies.
+2. Select appropriate HTML elements and keyboard conventions for common interactions.
+3. Manage focus order, component states, and change announcements when the UI updates dynamically.
+4. Design usable alternatives for drag-and-drop, hover, and complex gestures.
+5. Test a real functional flow without using a mouse.
 
-## 2. Mô hình nền tảng: sự kiện, focus và ngữ nghĩa
+## 2. Foundational Model: Events, Focus, and Semantics
 
-### 2.1. Bàn phím gửi sự kiện; focus xác định nơi nhận
+### 2.1. The Keyboard Sends Events; Focus Determines the Target
 
-Khi người dùng bấm phím, hệ điều hành và trình duyệt diễn giải sự kiện rồi phân phối đến thành phần đang hoạt động. Trong trang web, **focus** là phần tử đang nhận tương tác từ bàn phím. Chẳng hạn, nếu focus đang ở ô nhập, phím chữ thường được nhập vào ô đó; nếu focus ở nút, **Enter** hoặc **Space** kích hoạt nút theo hành vi mặc định.
+When a user presses a key, the operating system and browser interpret the event and dispatch it to the active component. On a web page, **focus** identifies the element currently receiving keyboard input. For example, if focus is on a text input, character keys type into that field; if focus is on a button, **Enter** or **Space** activates the button by default.
 
-Ba khái niệm cần phân biệt:
+Three concepts to distinguish:
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ |
+| Concept | Question It Answers | Example |
 | --- | --- | --- |
-| **Focus bàn phím** | Phần tử nào đang nhận thao tác? | Nút “Kiểm tra đáp án” có viền focus |
-| **Thứ tự focus** | Khi bấm **Tab**, người dùng đi đến đâu? | Liên kết bài học → ô chọn đáp án → nút nộp |
-| **Tên, vai trò và trạng thái trợ năng** | Công nghệ hỗ trợ hiểu phần tử là gì và đang ở trạng thái nào? | “Lưu bài, nút”; “Đã chọn, tab, 2 trên 3” |
+| **Keyboard focus** | Which element is currently receiving input? | The "Check answer" button has a focus outline |
+| **Focus order** | When pressing **Tab**, where does the user go next? | Lesson link → answer option → submit button |
+| **Accessible name, role, and state** | What does assistive technology understand the element to be and what state is it in? | "Save work, button"; "Selected, tab, 2 of 3" |
 
-Khi giao diện cập nhật bằng JavaScript, nội dung nhìn thấy có thể thay đổi nhưng focus vẫn ở phần tử cũ. Người thiết kế phải quyết định: giữ focus tại chỗ, chuyển sang nội dung mới hay trả về phần tử đã mở giao diện. Quyết định này cần xuất phát từ tác vụ của người dùng.
+When the UI updates via JavaScript, visible content may change while focus stays on an old element. Designers must decide: keep focus in place, move it to new content, or return it to the element that opened the view. This decision must follow the user's task.
 
-### 2.2. Lớp ngữ nghĩa là giao diện giữa chương trình và công nghệ hỗ trợ
+### 2.2. The Semantic Layer Is the Interface Between Code and Assistive Tech
 
-Một phần tử HTML ngữ nghĩa như <code>&lt;button&gt;</code>, <code>&lt;a href&gt;</code>, <code>&lt;input&gt;</code> hay <code>&lt;select&gt;</code> mang sẵn hành vi phím và thông tin về vai trò. Trình duyệt chuyển thông tin phù hợp sang **cây trợ năng** (accessibility tree) để trình đọc màn hình và công nghệ hỗ trợ có thể hiểu.
+Semantic HTML elements such as <code>&lt;button&gt;</code>, <code>&lt;a href&gt;</code>, <code>&lt;input&gt;</code>, and <code>&lt;select&gt;</code> come with built-in keyboard behavior and role information. The browser translates relevant details into the **accessibility tree** so screen readers and assistive tools can understand them.
 
 ~~~mermaid
 flowchart LR
-    A["Người dùng và thiết bị nhập"] --> B["Hệ điều hành"]
-    B --> C["Trình duyệt / ứng dụng"]
-    C --> D["DOM, sự kiện và focus"]
-    C --> E["Cây trợ năng"]
-    E --> F["Trình đọc màn hình và công nghệ hỗ trợ"]
+    A["Users and input devices"] --> B["Operating system"]
+    B --> C["Browser / application"]
+    C --> D["DOM, events, and focus"]
+    C --> E["Accessibility tree"]
+    E --> F["Screen readers and assistive technology"]
 ~~~
 
-Sơ đồ là mô hình khái niệm: công nghệ hỗ trợ cũng có thể gửi lệnh điều khiển qua hệ điều hành hoặc API trợ năng. Vì vậy, **bắt được sự kiện phím chưa đồng nghĩa với tiếp cận được**. Một nút tự vẽ có thể phản hồi khi bấm Enter nhưng vẫn không có tên hoặc vai trò để công nghệ hỗ trợ nhận biết.
+This diagram is a conceptual model: assistive technologies can also send control commands via the OS or accessibility APIs. Therefore, **handling keyboard events does not automatically make something accessible**. A custom-drawn button might respond to Enter yet still lack a name or role for assistive tools to recognize.
 
-Một số trình đọc màn hình còn có chế độ duyệt nội dung bằng con trỏ ảo. Con trỏ đọc nội dung này không luôn trùng với focus bàn phím; không nên coi việc nhấn **Tab** là cách duy nhất để người dùng trình đọc màn hình khám phá trang.
+Some screen readers also offer a virtual cursor mode for browsing content. This reading cursor does not always match keyboard focus; pressing **Tab** should not be assumed as the only way screen reader users explore a page.
 
-## 3. Những nguyên tắc thiết kế cốt lõi
+## 3. Core Design Principles
 
-### 3.1. Mọi chức năng quan trọng phải vận hành được bằng bàn phím
+### 3.1. Every Important Function Must Be Operable by Keyboard
 
-Từng tác vụ cần có một chuỗi thao tác bàn phím khả thi: truy cập, kích hoạt, chỉnh sửa, xác nhận và hủy nếu thích hợp. Tránh đặt chức năng độc quyền trong thao tác hover, kéo thả hoặc vuốt. Những thao tác phụ thuộc quỹ đạo nhập liên tục, như vẽ tự do, có thể cần phương án thay thế đáp ứng cùng mục tiêu.
+Each task needs a feasible keyboard workflow: reach, activate, edit, confirm, and cancel where appropriate. Avoid locking functionality exclusively behind hover, drag-and-drop, or swipe gestures. Interactions relying on continuous path input, such as freehand drawing, may need alternative methods achieving the same goal.
 
-**Ví dụ:** Thay vì bắt người học kéo đáp án để sắp xếp thứ tự, cung cấp nút “Chuyển lên” và “Chuyển xuống” cho từng mục. Bàn phím, thiết bị công tắc và điều khiển giọng nói đều có thể kích hoạt các nút đó.
+**Example:** Instead of forcing learners to drag answers into order, provide "Move up" and "Move down" buttons for each item. Keyboards, switch devices, and voice control can all activate those buttons.
 
-### 3.2. Không tạo bẫy bàn phím
+### 3.2. No Keyboard Traps
 
-Người dùng phải vào và rời thành phần bằng một thao tác có thể dự đoán. Nếu hộp thoại mở ra, focus nên vào nội dung thích hợp của hộp thoại; **Tab** và **Shift+Tab** hoạt động trong phạm vi hộp thoại đang mở; có cách đóng rõ ràng, thường bao gồm **Escape**, rồi focus quay về nơi hợp lý. Đừng bắt một chuỗi phím không được hướng dẫn để thoát.
+Users must be able to enter and leave components predictably. When a dialog opens, focus should move into appropriate content inside the dialog; **Tab** and **Shift+Tab** circulate within the open dialog; there must be a clear way to close it—usually including **Escape**—and focus should return to a sensible place afterward. Never require an undocumented key sequence to escape.
 
-### 3.3. Focus có thứ tự hợp lý và luôn được nhận biết
+### 3.3. Focus Has a Logical Order and Is Always Visible
 
-Thứ tự focus thường nên đi theo cấu trúc nội dung và luồng tác vụ. Nếu CSS thay đổi vị trí trực quan nhưng thứ tự DOM không thay đổi, người dùng có thể thấy focus “nhảy” qua lại khó hiểu. Cần kiểm tra thứ tự trên cả màn hình rộng và hẹp.
+Focus order should generally follow content structure and task flow. If CSS rearranges visual layout without changing DOM order, users may see focus "jump" around confusingly. Check focus order on both wide and narrow viewports.
 
-Không xóa viền focus mà không tạo phương án thay thế. Vùng focus phải nhìn rõ trên nền thực tế, kể cả khi giao diện có thanh tiêu đề cố định, menu nổi hoặc vùng cuộn. Đối với mục tiêu tiêu chuẩn, các yêu cầu liên quan trong WCAG 2.2 gồm **2.1.1 Keyboard**, **2.1.2 No Keyboard Trap**, **2.4.3 Focus Order**, **2.4.7 Focus Visible** và **2.4.11 Focus Not Obscured (Minimum)**.
+Never remove focus outlines without providing an alternative. Focus indicators must be clearly visible against actual backgrounds, even when the UI has sticky headers, floating menus, or scrollable regions. For standard targets, relevant WCAG 2.2 criteria include **2.1.1 Keyboard**, **2.1.2 No Keyboard Trap**, **2.4.3 Focus Order**, **2.4.7 Focus Visible**, and **2.4.11 Focus Not Obscured (Minimum)**.
 
-### 3.4. Dùng đúng ngữ nghĩa trước khi viết mã xử lý phím
+### 3.4. Use Proper Semantics Before Writing Key Handlers
 
-Ưu tiên:
+Prefer:
 
-- Liên kết <code>&lt;a href="..."&gt;</code> khi **đi đến một địa chỉ/tài nguyên**.
-- Nút <code>&lt;button&gt;</code> khi **thực hiện hành động**.
-- Ô nhập và <code>&lt;label&gt;</code> khi **thu thập dữ liệu**.
-- <code>&lt;fieldset&gt;</code> và <code>&lt;legend&gt;</code> khi **nhóm các lựa chọn chung một câu hỏi**.
-- Phần tử <code>&lt;dialog&gt;</code> khi cần **hộp thoại thực sự**, kết hợp điều khiển mở/đóng phù hợp.
+- Links <code>&lt;a href="..."&gt;</code> when **navigating to an address/resource**.
+- Buttons <code>&lt;button&gt;</code> when **performing an action**.
+- Inputs and <code>&lt;label&gt;</code> when **collecting data**.
+- <code>&lt;fieldset&gt;</code> and <code>&lt;legend&gt;</code> when **grouping options sharing one question**.
+- The <code>&lt;dialog&gt;</code> element when a **true modal/dialog** is needed, paired with proper open/close controls.
 
-Không dùng <code>&lt;div onclick="..."&gt;</code> để mô phỏng một nút nếu có thể dùng <code>&lt;button&gt;</code>. Nút HTML chuẩn đã có focus, kích hoạt bằng phím và vai trò trợ năng. Thêm <code>role="button"</code> vào <code>&lt;div&gt;</code> chỉ bổ sung một phần thông tin; lập trình viên vẫn phải tự xử lý focus, Enter, Space, trạng thái vô hiệu hóa và nhiều chi tiết khác.
+Never use <code>&lt;div onclick="..."&gt;</code> to mimic a button when <code>&lt;button&gt;</code> works. A native HTML button already provides focus, keyboard activation, and an accessible role. Adding <code>role="button"</code> to a <code>&lt;div&gt;</code> supplies only partial semantics; developers still have to implement focus, Enter, Space, disabled states, and many other details manually.
 
-### 3.5. Mọi thay đổi phải có phản hồi dễ nhận biết
+### 3.5. Every Change Must Have Perceivable Feedback
 
-Các thông báo như “Đã lưu”, “Đáp án đúng” hoặc “Có 2 lỗi cần sửa” phải có cách tiếp cận cho người không nhìn thấy màn hình. Với phản hồi không khẩn cấp, có thể cập nhật một vùng <code>role="status"</code>. Với lỗi form, cần liên kết lỗi với trường tương ứng; khi gửi form có nhiều lỗi, có thể chuyển focus đến phần tóm tắt lỗi và cung cấp liên kết đến từng trường.
+Announcements like "Saved", "Correct answer", or "2 errors need fixing" must be reachable by users who cannot see the screen. For non-urgent feedback, you can update a <code>role="status"</code> region. For form errors, associate errors with their respective fields; when submitting a form with multiple errors, consider moving focus to an error summary with links to each field.
 
-Không tự động chuyển focus sau mọi cập nhật nhỏ. Việc chuyển đột ngột khiến người đang đọc hoặc nhập dữ liệu mất vị trí.
+Do not move focus automatically after every minor update. Abrupt focus shifts disorient users who are reading or typing.
 
-## 4. Quy ước bàn phím thường gặp
+## 4. Common Keyboard Conventions
 
-Không phải thành phần nào cũng cần người dùng bấm **Tab** qua tất cả mục con. Những thành phần tổng hợp (composite widgets) như nhóm tab, menu và lưới thường có **một điểm vào trong thứ tự Tab**, sau đó dùng các phím mũi tên để điều hướng bên trong.
+Not every component requires pressing **Tab** through every sub-item. Composite widgets such as tab lists, menus, and grids typically have **one entry point in the Tab order**, then use arrow keys for internal navigation.
 
-| Thành phần | Cách nhập và điều khiển phổ biến | Điều cần lưu ý |
+| Component | Common Input and Control Pattern | Key Considerations |
 | --- | --- | --- |
-| Liên kết | **Tab** đến liên kết, **Enter** để mở | Dùng <code>href</code> hợp lệ; không ép Space thành phím mở liên kết |
-| Nút | **Tab** đến nút, **Enter/Space** kích hoạt | Nút HTML chuẩn đã thực hiện hành vi này |
-| Checkbox | **Tab** đến ô, **Space** bật/tắt | Có nhãn mô tả rõ ràng |
-| Nhóm radio | **Tab** vào nhóm; phím mũi tên thường di chuyển lựa chọn, **Space** chọn tùy ngữ cảnh | Dùng radio gốc và kiểm tra trình duyệt thực tế |
-| Danh sách tab | **Tab** đến tab đang được chọn; **←/→** đổi tab; **Home/End** thường đến đầu/cuối | Cần đồng bộ focus, <code>aria-selected</code> và panel |
-| Accordion | **Tab** đến tiêu đề dạng nút; **Enter/Space** mở/đóng | Nút phản ánh trạng thái qua <code>aria-expanded</code> |
-| Hộp thoại modal | Focus đi vào khi mở; **Tab/Shift+Tab** di chuyển trong hộp thoại; thường dùng **Escape** để đóng | Có nút đóng dễ thấy và khôi phục focus |
-| Trình đơn tùy chỉnh | Phím mũi tên di chuyển mục; **Enter/Space** chọn; **Escape** đóng | Chỉ dùng quy ước menu khi thực sự là menu tương tác |
+| Link | **Tab** to link, **Enter** to open | Use valid <code>href</code>; do not force Space to open links |
+| Button | **Tab** to button, **Enter/Space** activates | Native HTML buttons include this behavior |
+| Checkbox | **Tab** to box, **Space** toggles | Provide a clear descriptive label |
+| Radio group | **Tab** into group; arrow keys typically move selection, **Space** selects depending on context | Use native radios and test in real browsers |
+| Tab list | **Tab** to active tab; **←/→** switches tabs; **Home/End** usually go to first/last | Synchronize focus, <code>aria-selected</code>, and panels |
+| Accordion | **Tab** to button heading; **Enter/Space** expands/collapses | Button reflects state via <code>aria-expanded</code> |
+| Modal dialog | Focus enters on open; **Tab/Shift+Tab** cycles inside dialog; typically **Escape** closes | Include a visible close button and restore focus |
+| Custom menu | Arrow keys move across items; **Enter/Space** chooses; **Escape** closes | Use menu patterns only for true interactive menus |
 
-Các phím có thể khác theo nền tảng hoặc mẫu giao diện. Hãy làm theo quy ước của phần tử chuẩn và mẫu thiết kế tương ứng trong **WAI-ARIA Authoring Practices**, thay vì tự đặt quy tắc bất ngờ.
+Key bindings can vary by platform or UI pattern. Follow native element conventions and established patterns in the **WAI-ARIA Authoring Practices Guide** rather than inventing surprising shortcuts.
 
-### Focus và thuộc tính tabindex
+### Focus and the tabindex Attribute
 
-| Giá trị | Ý nghĩa | Khi nào dùng |
+| Value | Meaning | When to Use |
 | --- | --- | --- |
-| Không khai báo | Trình duyệt quyết định theo phần tử | Lựa chọn mặc định cho link, button, input |
-| <code>tabindex="0"</code> | Đưa phần tử vào thứ tự Tab tự nhiên | Một điểm vào cho thành phần tùy chỉnh nếu thật sự cần |
-| <code>tabindex="-1"</code> | Cho phép focus bằng chương trình, nhưng không thêm điểm Tab | Tiêu đề sau chuyển trang, panel cần nhận focus hoặc các mục không đang hoạt động trong tablist |
-| Số dương | Ưu tiên thứ tự Tab thủ công | Nên tránh vì dễ phá vỡ thứ tự đọc và khó bảo trì |
+| Omitted | Browser decides based on element type | Default choice for links, buttons, inputs |
+| <code>tabindex="0"</code> | Adds element to natural Tab order | Single entry point for a custom widget when genuinely needed |
+| <code>tabindex="-1"</code> | Allows programmatic focus without adding a Tab stop | Headings after route change, focusable panels, or inactive tabs in a tablist |
+| Positive integer | Manual Tab priority override | Avoid, as it breaks reading order and is hard to maintain |
 
-**Không chặn phím Tab bằng JavaScript** để mô phỏng điều hướng trang. Xử lý các phím mũi tên chỉ trong thành phần có quy ước bàn phím tương ứng, và chỉ dùng <code>preventDefault()</code> khi cần tránh hành vi mặc định gây xung đột.
+**Do not intercept Tab with JavaScript** to simulate page navigation. Handle arrow keys only inside widgets following that keyboard convention, and call <code>preventDefault()</code> only when avoiding conflicting default browser behavior.
 
-## 5. Ví dụ 1: một câu hỏi trắc nghiệm có thể dùng không cần chuột
+## 5. Example 1: A Multiple-Choice Quiz Usable Without a Mouse
 
-Giả sử bài học hỏi “Cấu trúc dữ liệu nào hoạt động theo nguyên tắc FIFO?”. Thiết kế phù hợp gồm một nhóm radio, nút kiểm tra và vùng phản hồi. HTML ngữ nghĩa cho phép trình duyệt lo phần lớn công việc bàn phím.
+Suppose a lesson asks: "Which data structure follows the FIFO principle?" A good design uses a radio group, a check button, and a feedback region. Semantic HTML lets the browser handle most keyboard mechanics.
 
 ~~~html
-<a class="skip-link" href="#main">Bỏ qua điều hướng</a>
+<a class="skip-link" href="#main">Skip navigation</a>
 
 <main id="main" tabindex="-1">
-  <h1>Kiểm tra kiến thức</h1>
+  <h1>Knowledge check</h1>
   <form id="quiz">
     <fieldset>
-      <legend>Cấu trúc dữ liệu nào hoạt động theo nguyên tắc FIFO?</legend>
+      <legend>Which data structure follows the FIFO principle?</legend>
       <label>
         <input type="radio" name="answer" value="stack">
         Stack
@@ -141,7 +141,7 @@ Giả sử bài học hỏi “Cấu trúc dữ liệu nào hoạt động theo 
       </label>
     </fieldset>
 
-    <button type="submit">Kiểm tra đáp án</button>
+    <button type="submit">Check answer</button>
     <p id="feedback" role="status"></p>
   </form>
 </main>
@@ -155,18 +155,18 @@ Giả sử bài học hỏi “Cấu trúc dữ liệu nào hoạt động theo 
     const selected = form.querySelector('input[name="answer"]:checked');
 
     if (!selected) {
-      feedback.textContent = "Hãy chọn một đáp án trước khi kiểm tra.";
+      feedback.textContent = "Please choose an answer before checking.";
       return;
     }
 
     feedback.textContent = selected.value === "queue"
-      ? "Chính xác. Queue lấy phần tử vào trước ra trước."
-      : "Chưa đúng. Hãy nhớ nguyên tắc vào trước, ra trước.";
+      ? "Correct. A Queue removes the first element inserted."
+      : "Not quite. Remember first-in, first-out.";
   });
 </script>
 ~~~
 
-Để hiện focus rõ ràng, có thể dùng CSS như sau:
+To show clear focus, CSS like the following can be used:
 
 ~~~css
 .skip-link {
@@ -189,54 +189,54 @@ Giả sử bài học hỏi “Cấu trúc dữ liệu nào hoạt động theo 
 }
 
 html {
-  scroll-padding-top: 5rem; /* Tránh header cố định che nội dung focus */
+  scroll-padding-top: 5rem; /* Prevent fixed header from hiding focused content */
 }
 ~~~
 
-Trong ví dụ, **Tab** giúp tìm nhóm lựa chọn và nút, phím mũi tên hỗ trợ đổi lựa chọn trong nhóm radio theo hành vi trình duyệt, và nút nộp hoạt động bằng Enter/Space. Vùng <code>role="status"</code> cung cấp phản hồi cho nhiều trình đọc màn hình khi nội dung đổi. Màu viền và kích thước hiển thị cần được kiểm tra với giao diện thực tế; đoạn CSS chỉ là mẫu khởi đầu.
+In this example, **Tab** reaches the option group and button, arrow keys change the selection inside the radio group via native browser behavior, and the submit button works with Enter/Space. The <code>role="status"</code> region notifies many screen readers when content updates. Outline colors and sizes must be tested against the real interface; this CSS is only a starting pattern.
 
-**Điểm quan trọng:** Thao tác đúng vẫn cần tên có nghĩa. Nếu viết “Nhấn vào đây” thay cho “Kiểm tra đáp án”, người dùng duyệt danh sách nút bằng trình đọc màn hình sẽ khó hiểu tác dụng.
+**Key point:** Working interaction still needs meaningful names. Writing "Click here" instead of "Check answer" makes it hard for screen reader users browsing a list of buttons to tell what it does.
 
-## 6. Ví dụ 2: thiết kế nhóm tab bằng mô hình trạng thái
+## 6. Example 2: Designing a Tab Group With a State Model
 
-Nhóm tab là ví dụ rõ về mối liên hệ giữa **cấu trúc dữ liệu**, **máy trạng thái** và HCI. Tại một thời điểm, có đúng một tab được chọn; tab đó thường là điểm nhận **Tab** từ bên ngoài nhóm. Khi người dùng bấm mũi tên, ứng dụng cập nhật ba giá trị gắn liền với nhau:
+A tab group clearly illustrates how **data structures**, **state machines**, and HCI connect. At any moment, exactly one tab is selected; that tab is normally the **Tab** entry point from outside the group. When users press arrow keys, the application updates three coupled values together:
 
-1. Tab nào đang được chọn (<code>aria-selected</code>).
-2. Tab nào nằm trong thứ tự Tab (<code>tabIndex</code>).
-3. Panel nội dung nào hiển thị (<code>hidden</code>).
+1. Which tab is selected (<code>aria-selected</code>).
+2. Which tab sits in the Tab order (<code>tabIndex</code>).
+3. Which content panel is visible (<code>hidden</code>).
 
-Đây là một mẫu **roving tabindex**. Ví dụ dưới đây dùng **kích hoạt tự động**: chuyển focus bằng mũi tên đồng thời chuyển panel. Chỉ nên dùng khi nội dung panel đã sẵn có và xuất hiện ngay; nếu mỗi lần đổi tab phải tải dữ liệu lâu, hãy cân nhắc chế độ kích hoạt thủ công bằng Enter/Space.
+This is the **roving tabindex** pattern. The example below uses **automatic activation**: moving focus with arrow keys also switches panels immediately. Use this only when panel content is already available and renders instantly; if each tab switch triggers a slow data fetch, consider manual activation via Enter/Space.
 
 ~~~html
-<div id="lesson-tabs" role="tablist" aria-label="Nội dung bài học">
+<div id="lesson-tabs" role="tablist" aria-label="Lesson sections">
   <button id="tab-theory" type="button" role="tab"
           aria-selected="true" aria-controls="panel-theory" tabindex="0">
-    Lý thuyết
+    Theory
   </button>
   <button id="tab-example" type="button" role="tab"
           aria-selected="false" aria-controls="panel-example" tabindex="-1">
-    Ví dụ
+    Examples
   </button>
   <button id="tab-practice" type="button" role="tab"
           aria-selected="false" aria-controls="panel-practice" tabindex="-1">
-    Luyện tập
+    Practice
   </button>
 </div>
 
 <section id="panel-theory" role="tabpanel"
          aria-labelledby="tab-theory" tabindex="0">
-  <h2>Lý thuyết</h2>
-  <p>Focus xác định vị trí nhận thao tác bàn phím.</p>
+  <h2>Theory</h2>
+  <p>Focus determines where keyboard input is received.</p>
 </section>
 <section id="panel-example" role="tabpanel"
          aria-labelledby="tab-example" tabindex="0" hidden>
-  <h2>Ví dụ</h2>
-  <p>Tab di chuyển giữa các điểm vào trên trang.</p>
+  <h2>Examples</h2>
+  <p>Tab moves across entry points on the page.</p>
 </section>
 <section id="panel-practice" role="tabpanel"
          aria-labelledby="tab-practice" tabindex="0" hidden>
-  <h2>Luyện tập</h2>
-  <p>Hãy thử thao tác mà không dùng chuột.</p>
+  <h2>Practice</h2>
+  <p>Try operating the page without a mouse.</p>
 </section>
 
 <script>
@@ -284,62 +284,62 @@ Nhóm tab là ví dụ rõ về mối liên hệ giữa **cấu trúc dữ liệ
 </script>
 ~~~
 
-Mẫu này giả định một nhóm tab nằm ngang. Với tab dọc, cần khai báo hướng thích hợp và điều khiển bằng **ArrowUp/ArrowDown**. Trong ứng dụng thực, nên đóng gói thành component, quản lý thay đổi danh sách tab và kiểm tra với trình đọc màn hình. Không nên áp dụng <code>role="tab"</code> cho mọi nhóm liên kết điều hướng; khi mục đích là chuyển sang trang khác, liên kết bình thường thường phù hợp hơn.
+This pattern assumes horizontal tabs. For vertical tabs, declare the proper orientation and handle **ArrowUp/ArrowDown**. In production apps, encapsulate this into a component, manage dynamic tab lists, and verify with screen readers. Do not apply <code>role="tab"</code> to arbitrary navigation link bars; when the goal is navigating to another page, standard links are usually more appropriate.
 
-### 6.1. Nhìn dưới góc độ thuật toán
+### 6.1. From an Algorithmic Perspective
 
-Giả sử có <code>n</code> tab với chỉ số chọn <code>i</code>. Khi bấm phải, chỉ số mới được tính bằng <code>(i + 1) mod n</code>; khi bấm trái, bằng <code>(i - 1 + n) mod n</code>. Ta thu được chuyển trạng thái tuần hoàn, không vượt giới hạn mảng.
+Suppose there are <code>n</code> tabs with selected index <code>i</code>. Pressing right computes the new index as <code>(i + 1) mod n</code>; pressing left computes <code>(i - 1 + n) mod n</code>. This yields cyclic state transitions without out-of-bounds array access.
 
-Ví dụ minh họa đang cập nhật toàn bộ <code>n</code> tab/panel mỗi lần chuyển, nên chi phí là **O(n)**. Với nhóm tab nhỏ, giải pháp đơn giản và dễ kiểm tra. Khi xây dựng bảng dữ liệu hoặc lưới rất lớn, cần cân nhắc quản lý focus và cập nhật cục bộ để tránh xử lý thừa. Dù tối ưu thế nào, các bất biến vẫn phải được giữ:
+This illustrative code updates all <code>n</code> tabs/panels on each switch, costing **O(n)**. For small tab groups, that is simple and easy to verify. When building massive data tables or grids, consider localized focus and state updates to avoid redundant work. Regardless of optimization, these invariants must hold:
 
-- Đúng một tab có <code>aria-selected="true"</code>.
-- Đúng một tab của nhóm có <code>tabIndex=0</code>.
-- Nội dung đang mở khớp với tab được chọn.
-- Focus vẫn đi theo quy ước bàn phím.
+- Exactly one tab has <code>aria-selected="true"</code>.
+- Exactly one tab in the group has <code>tabIndex=0</code>.
+- The open panel matches the selected tab.
+- Focus follows expected keyboard conventions.
 
-## 7. Phương thức hỗ trợ và những điều mỗi phương thức cần
+## 7. Assistive Modalities and What Each Requires
 
-| Phương thức | Cách người dùng tương tác | Yêu cầu quan trọng khi thiết kế |
+| Modality | How Users Interact | Critical Design Requirements |
 | --- | --- | --- |
-| **Trình đọc màn hình** | Nghe tên, vai trò, trạng thái; dùng lệnh duyệt và kích hoạt | Heading, nhãn, quan hệ form, thứ tự đọc và thông báo trạng thái phải có ngữ nghĩa |
-| **Bàn phím hoặc bàn phím ảo** | Tab, phím mũi tên, Enter, Space và phím tắt | Focus rõ; không cần chuột; không chặn nhập liệu |
-| **Điều khiển bằng công tắc** | Quét tuần tự rồi kích hoạt phần tử đang chọn | Số điểm dừng hợp lý, nhãn rõ, thao tác không đòi nhiều phím đồng thời |
-| **Điều khiển bằng giọng nói** | Phát âm tên lệnh hoặc tên điều khiển | Tên truy cập (accessible name) nên chứa văn bản hiển thị trên nút |
-| **Theo dõi ánh mắt / thiết bị trỏ thay thế** | Chọn mục tiêu bằng trỏ hoặc thời gian giữ | Vùng bấm đủ lớn, khoảng cách hợp lý, tránh phụ thuộc thao tác chính xác |
-| **Phóng đại màn hình** | Xem một phần nhỏ của trang ở tỷ lệ lớn | Focus không bị che, nội dung không mất, tránh cần cuộn đồng thời theo hai chiều |
+| **Screen readers** | Listen to name, role, state; use browse commands and activation | Headings, labels, form relationships, reading order, and status announcements must be semantic |
+| **Keyboards or on-screen keyboards** | Tab, arrow keys, Enter, Space, and shortcuts | Clear focus; no mouse required; never block text entry |
+| **Switch control** | Sequential scanning then activating focused element | Reasonable number of stops, clear labels, no multi-key chords required |
+| **Voice control** | Speak command names or control labels | Accessible name should contain the visible button text |
+| **Eye tracking / alternative pointers** | Select targets via gaze or dwell time | Sufficient target size and spacing; avoid requiring pinpoint accuracy |
+| **Screen magnification** | View a small slice of the page zoomed in | Focus never obscured, content not clipped, avoid requiring simultaneous 2D scrolling |
 
-Các phương thức này không hoạt động giống hệt nhau. Ví dụ, phần mềm điều khiển giọng nói có thể nhận diện nút theo chữ “Nộp bài” đang hiển thị; nếu nhãn truy cập lại là “Xác nhận 7”, người dùng có thể khó gọi đúng nút. Mẫu giao diện tốt bắt đầu từ cấu trúc và tên rõ ràng thay vì tạo phím tắt riêng cho từng công nghệ hỗ trợ.
+These modalities do not work identically. For example, voice control software recognizes a button by the visible "Submit" label; if the underlying accessible name is "Confirm 7", users struggle to invoke it by voice. Good UI patterns start from clear structure and labels rather than inventing custom shortcuts for every assistive device.
 
-### 7.1. Phím tắt: hữu ích nhưng dễ xung đột
+### 7.1. Keyboard Shortcuts: Useful Yet Conflict-Prone
 
-Phím tắt có thể giúp người học chuyển nhanh sang tìm kiếm hoặc phần câu hỏi. Tuy nhiên, phím tắt một ký tự như “S” có thể xung đột với lệnh của trình đọc màn hình, việc gõ vào ô nhập hoặc chức năng trình duyệt. Nếu cung cấp phím tắt ký tự đơn, phải có cơ chế phù hợp để tắt, đổi tổ hợp hoặc chỉ kích hoạt khi một thành phần liên quan đang có focus theo yêu cầu WCAG 2.1.4.
+Shortcuts can help learners jump quickly to search or quiz sections. However, single-character shortcuts like "S" can conflict with screen reader commands, typing in inputs, or browser shortcuts. If offering single-character shortcuts, provide a way to disable them, remap them, or restrict them to when a relevant component holds focus, matching WCAG 2.1.4.
 
-Không bắt sự kiện toàn trang rồi gọi <code>preventDefault()</code> cho tất cả phím. Khi có trình soạn thảo hoặc bộ gõ tiếng Việt, cần tránh kích hoạt lệnh trong quá trình nhập và xử lý tổ hợp ký tự (IME). Thuộc tính <code>aria-keyshortcuts</code> có thể mô tả phím tắt cho công nghệ hỗ trợ nhưng **không tự cài đặt hành vi phím**.
+Never attach a page-wide listener calling <code>preventDefault()</code> on all keys. When rich editors or input method editors (IMEs) such as Vietnamese keyboards are active, avoid triggering commands during composition events. The <code>aria-keyshortcuts</code> attribute documents shortcuts for assistive tech but **does not implement key behavior**.
 
-### 7.2. Thao tác thay thế cho kéo thả và cử chỉ
+### 7.2. Alternatives to Drag-and-Drop and Gestures
 
-Giả sử một bài tập yêu cầu sắp xếp các bước của thuật toán tìm kiếm. Ngoài kéo thả, hãy cung cấp các hành động:
+Suppose an exercise asks learners to order the steps of a search algorithm. Alongside drag-and-drop, provide actions:
 
-1. Chọn một bước bằng **Tab** hoặc bằng lệnh chọn của công nghệ hỗ trợ.
-2. Kích hoạt “Chuyển bước này lên” hoặc “Chuyển bước này xuống”.
-3. Sau thao tác, giữ focus ở điều khiển hợp lý và thông báo “Đã chuyển bước 3 lên vị trí 2”.
-4. Cập nhật thứ tự nhìn thấy lẫn thứ tự DOM hoặc cấu trúc trợ năng một cách nhất quán.
+1. Select a step via **Tab** or assistive selection commands.
+2. Activate "Move this step up" or "Move this step down".
+3. Afterward, keep focus on a sensible control and announce "Moved step 3 up to position 2".
+4. Update visual order, DOM order, and accessibility structure consistently.
 
-Để tránh người dùng nghe quá nhiều thông báo, chỉ phát thông báo ngắn cho thay đổi có ý nghĩa. Phản hồi có thể đặt trong vùng <code>role="status"</code>; không cần chuyển focus đến thông báo sau mỗi lần đổi vị trí.
+To avoid overwhelming users with chatter, announce only meaningful changes. Place feedback in a <code>role="status"</code> region; do not jump focus to the status message after every reorder.
 
-## 8. Quản lý focus trong luồng tác vụ thực tế
+## 8. Managing Focus in Real Task Flows
 
-### 8.1. Mở và đóng hộp thoại
+### 8.1. Opening and Closing Dialogs
 
-Khi học viên bấm “Xem hướng dẫn”, hộp thoại hiện ra với các lựa chọn. Khi mở, focus phải đến nội dung hoặc điều khiển phù hợp; khi đóng, focus nên quay lại nút đã mở nếu nút còn tồn tại. Với ứng dụng web hiện đại, có thể dùng phần tử <code>&lt;dialog&gt;</code> và phương thức <code>showModal()</code> để dùng cơ chế modal của trình duyệt.
+When a learner clicks "View instructions", a dialog opens with options. On open, focus must move into appropriate dialog content or controls; on close, focus should return to the trigger button if it still exists. In modern web apps, the <code>&lt;dialog&gt;</code> element and <code>showModal()</code> leverage native browser modal handling.
 
 ~~~html
-<button id="open-guide" type="button">Xem hướng dẫn</button>
+<button id="open-guide" type="button">View instructions</button>
 <dialog id="guide" aria-labelledby="guide-title">
-  <h2 id="guide-title">Hướng dẫn làm bài</h2>
-  <p>Dùng Tab để đến lựa chọn, sau đó chọn đáp án phù hợp.</p>
+  <h2 id="guide-title">Exercise instructions</h2>
+  <p>Use Tab to reach choices, then select the right answer.</p>
   <form method="dialog">
-    <button type="submit">Đóng hướng dẫn</button>
+    <button type="submit">Close instructions</button>
   </form>
 </dialog>
 
@@ -354,80 +354,80 @@ Khi học viên bấm “Xem hướng dẫn”, hộp thoại hiện ra với c�
 </script>
 ~~~
 
-Khi triển khai thật, kiểm tra focus ban đầu, hành vi **Escape**, các thành phần phía sau modal và trường hợp nút mở bị xóa do thay đổi giao diện. Hộp thoại yêu cầu hành động nghiêm trọng không nên đóng bất ngờ nếu làm mất dữ liệu; lựa chọn đóng/hủy vẫn phải rõ ràng.
+In production, verify initial focus, **Escape** behavior, inertness of background elements, and what happens if the trigger button is removed during UI updates. Dialogs guarding critical actions should not dismiss accidentally if data would be lost; close/cancel options must remain explicit.
 
-### 8.2. Sau chuyển trang hoặc cập nhật động
+### 8.2. After Page Navigation or Dynamic Updates
 
-Trong ứng dụng một trang (SPA), nút “Bài tiếp theo” có thể thay nội dung chính mà không tải lại trang. Nếu focus cứ ở nút cũ hoặc rơi vào phần tử đã bị xóa, người dùng bàn phím sẽ không biết họ đang ở đâu. Một chiến lược hợp lý là cập nhật tiêu đề trang và chuyển focus có chủ đích đến tiêu đề chính (có <code>tabindex="-1"</code>), sau khi nội dung mới đã hiện.
+In a single-page application (SPA), clicking "Next lesson" may swap main content without a full page reload. If focus stays on the old button or lands on a removed element, keyboard users lose track of where they are. A solid strategy is updating the document title and intentionally moving focus to the main heading (with <code>tabindex="-1"</code>) once new content renders.
 
-Ngược lại, khi người dùng chỉ chọn đáp án hoặc mở rộng một đoạn giải thích, thường nên **giữ focus** ở điều khiển đã kích hoạt. Quy tắc tổng quát là: chuyển focus khi **ngữ cảnh tác vụ thay đổi**, và giữ focus khi chỉ có **phản hồi cục bộ**.
+Conversely, when users merely select an answer or expand an explanation, usually **keep focus** on the activated control. The general rule is: move focus when **task context changes**, and keep focus when only **local feedback** updates.
 
-### 8.3. Lỗi form và thông báo
+### 8.3. Form Errors and Announcements
 
-Nếu nhiều trường không hợp lệ, hãy trình bày tóm tắt lỗi ở đầu form, cho phép đến từng trường sai và liên kết thông báo với trường bằng <code>aria-describedby</code> hoặc cơ chế nhãn thích hợp. Không dựa duy nhất vào màu đỏ; người dùng cần biết lỗi nằm ở đâu, lỗi gì và cách sửa. Khi bắt buộc nhập liệu, thông báo phải giúp người học hoàn tất việc nhập chứ không chỉ ghi “Dữ liệu sai”.
+If multiple fields are invalid, display an error summary at the top of the form, allow jumping to each invalid field, and link error text to inputs via <code>aria-describedby</code> or proper labeling. Never rely solely on red styling; users need to know where the error is, what went wrong, and how to fix it. When input is required, messages should help learners complete entry rather than just saying "Invalid data".
 
-## 9. Các lỗi triển khai thường gặp và cách sửa
+## 9. Common Implementation Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ xử lý <code>click</code> trên một thẻ <code>&lt;div&gt;</code> | Không thể truy cập hoặc kích hoạt nhất quán bằng bàn phím | Thay bằng <code>&lt;button&gt;</code> |
-| Dùng <code>outline: none</code> mà không có dấu focus khác | Người dùng không biết focus ở đâu | Dùng <code>:focus-visible</code> với viền đủ rõ |
-| Gán <code>tabindex</code> dương cho nhiều phần tử | Tab đi sai thứ tự nội dung | Sắp DOM theo luồng hợp lý; dùng thứ tự Tab tự nhiên |
-| Dùng <code>role="button"</code> như giải pháp duy nhất | Có vai trò nhưng thiếu hành vi kích hoạt mặc định | Dùng phần tử gốc hoặc triển khai đầy đủ hành vi phím |
-| Khi đóng modal, focus rơi về đầu trang | Người dùng mất chỗ đang làm | Khôi phục focus đến nút mở hoặc vị trí thay thế hợp lý |
-| Nội dung chỉ xuất hiện khi hover | Người dùng bàn phím và cảm ứng khó tiếp cận | Hỗ trợ focus/nhấp, hiển thị được thông tin cốt lõi mà không cần hover |
-| Chỉ hiển thị thông báo trực quan sau khi nộp | Trình đọc màn hình có thể không biết kết quả | Dùng thông báo ngữ nghĩa, phù hợp mức độ ưu tiên |
-| Dùng phím tắt toàn cục một ký tự | Cản nhập liệu hoặc xung đột với công nghệ hỗ trợ | Cho tắt/đổi tổ hợp hoặc giới hạn vào vùng focus thích hợp |
+| Attaching only <code>click</code> to a <code>&lt;div&gt;</code> | Cannot be reached or activated consistently via keyboard | Replace with <code>&lt;button&gt;</code> |
+| Setting <code>outline: none</code> with no replacement | Users cannot see where focus is | Use <code>:focus-visible</code> with a clear outline |
+| Assigning positive <code>tabindex</code> to many elements | Tab jumps out of content order | Arrange DOM logically; rely on natural Tab order |
+| Adding <code>role="button"</code> as the only fix | Has role but lacks built-in activation behavior | Use native elements or implement complete keyboard semantics |
+| Focus resets to top of page when closing modal | Users lose their place | Restore focus to the trigger button or sensible fallback |
+| Content appears only on hover | Keyboard and touch users struggle to access it | Support focus/click and keep core info visible without hover |
+| Showing only visual messages after submit | Screen readers may miss the result | Use semantic announcements matching urgency |
+| Global single-key shortcuts | Interferes with typing or conflicts with assistive tools | Allow disabling/remapping or scope to focused component |
 
-## 10. Quy trình kiểm thử có thể lặp lại
+## 10. A Repeatable Testing Process
 
-Kiểm thử bằng chuột không chứng minh được khả năng dùng bàn phím. Hãy kiểm tra theo **luồng người dùng hoàn chỉnh**, không chỉ từng nút riêng lẻ.
+Mouse testing proves nothing about keyboard usability. Test **complete user flows**, not isolated buttons.
 
-### 10.1. Kịch bản kiểm thử: học một bài và nộp câu hỏi
+### 10.1. Test Scenario: Study a Lesson and Submit a Quiz
 
-1. Tải trang, cất chuột và chỉ dùng bàn phím. Bấm **Tab** để tìm “Bỏ qua điều hướng”, liên kết bài học và phần nội dung chính; quan sát dấu focus.
-2. Bấm **Shift+Tab** để xác nhận có thể quay lui; kiểm tra không có điểm focus bị ẩn dưới header hoặc modal khác.
-3. Mở từng tab nội dung bằng **Enter/Space** hoặc phím mũi tên theo thiết kế; xác nhận panel đang hiển thị khớp với tab được công bố là đã chọn.
-4. Chọn đáp án bằng nhóm radio; nộp bằng **Enter/Space**. Xác nhận phản hồi có nội dung rõ ràng và focus không tự chuyển bất ngờ.
-5. Mở hộp thoại hướng dẫn, duyệt các phần tử trong hộp thoại, đóng bằng nút hoặc **Escape** nếu được hỗ trợ; xác nhận focus quay lại vị trí hợp lý.
-6. Thử thu phóng trang, độ rộng màn hình nhỏ và các phần tử nằm gần cuối vùng cuộn; focus vẫn nhìn thấy và nội dung không bị cắt khó sử dụng.
+1. Load the page, set the mouse aside, and use only the keyboard. Press **Tab** to check "Skip navigation", lesson links, and main content; inspect focus visibility.
+2. Press **Shift+Tab** to verify backward navigation; confirm no focusable element hides beneath fixed headers or overlays.
+3. Open each content tab using **Enter/Space** or arrow keys as designed; verify the visible panel matches the announced selected tab.
+4. Pick an answer in the radio group and submit with **Enter/Space**. Verify feedback is clear and focus does not jump unexpectedly.
+5. Open the instructions dialog, navigate controls inside it, and close via button or **Escape** if supported; verify focus returns sensibly.
+6. Test page zoom, narrow viewport widths, and items near the bottom of scroll containers; focus stays visible and content is not clipped into unusability.
 
-Sau đó chạy lại luồng bằng **trình đọc màn hình** kết hợp bàn phím. Kiểm tra trình đọc có thông báo đúng tên nút, nhãn câu hỏi, trạng thái radio/tab, tiêu đề và phản hồi hay không. Có thể thử với NVDA/JAWS trên Windows hoặc VoiceOver trên macOS/iOS tùy thiết bị; kết quả giữa trình duyệt và công nghệ hỗ trợ cần được ghi rõ.
+Then re-run the flow using a **screen reader** paired with the keyboard. Check that it announces button names, question legends, radio/tab states, headings, and feedback accurately. Test with NVDA/JAWS on Windows or VoiceOver on macOS/iOS depending on target platforms; explicitly document browser and assistive-technology combinations tested.
 
-### 10.2. Ma trận kiểm thử tối thiểu
+### 10.2. Minimum Testing Matrix
 
-| Nhóm kiểm thử | Điều kiện đạt |
+| Test Area | Pass Condition |
 | --- | --- |
-| Truy cập chức năng | Mọi thao tác thiết yếu đạt được và kích hoạt bằng bàn phím |
-| Thứ tự điều hướng | Focus theo luồng có nghĩa, thuận chiều và ngược chiều |
-| Hiển thị focus | Dấu focus dễ nhận thấy, không bị che khuất |
-| Thành phần phức hợp | Phím mũi tên, Enter, Space, Home/End, Escape phù hợp với kiểu thành phần |
-| Tên/vai trò/trạng thái | Công nghệ hỗ trợ công bố đúng thông tin cần thiết |
-| Thay đổi động | Thông báo được nhận biết, focus được giữ hoặc chuyển có chủ đích |
-| Phương án thay thế | Có cách hoàn thành thao tác kéo thả, hover hoặc cử chỉ mà không cần phương thức đó |
-| Tính nhất quán | Hành vi vẫn hiểu được khi thay đổi kích thước màn hình và phương thức nhập |
+| Functional reach | All essential actions can be reached and activated by keyboard |
+| Navigation order | Focus follows a meaningful sequence forward and backward |
+| Focus visibility | Focus indicator is clearly visible and never obscured |
+| Composite widgets | Arrow keys, Enter, Space, Home/End, Escape match widget conventions |
+| Name / role / state | Assistive tools announce all necessary semantics accurately |
+| Dynamic updates | Status changes are perceivable; focus stays or moves purposefully |
+| Alternatives | Drag-and-drop, hover, and gestures have non-pointer equivalents |
+| Consistency | Behavior remains understandable across viewport sizes and input modes |
 
-Các công cụ tự động có thể phát hiện thiếu nhãn, lỗi cấu trúc hoặc một số lỗi thuộc tính ARIA, nhưng không thể tự xác nhận toàn bộ thứ tự focus, quy ước phím, cảm giác điều hướng hay chất lượng phản hồi. Vì vậy, kiểm thử thủ công là bắt buộc để đánh giá trải nghiệm.
+Automated tools catch missing labels, structural mistakes, or certain ARIA bugs, yet cannot verify complete focus order, keyboard patterns, navigation ergonomics, or feedback clarity. Manual testing is therefore mandatory for evaluating real experience.
 
-## 11. Bài tập vận dụng
+## 11. Applied Exercise
 
-**Tình huống:** Một trang học tập có ba khu vực “Lý thuyết”, “Ví dụ”, “Luyện tập”; một câu hỏi trắc nghiệm; hộp thoại gợi ý; và bài tập sắp xếp các bước thuật toán bằng kéo thả.
+**Scenario:** A learning page has three sections ("Theory", "Examples", "Practice"), a multiple-choice question, a hints dialog, and an exercise to order algorithm steps via drag-and-drop.
 
-Hãy thiết kế:
+Design:
 
-1. **Sơ đồ focus:** Liệt kê các điểm dừng bằng Tab theo thứ tự từ đầu đến cuối, và quy tắc phím mũi tên bên trong nhóm tab.
-2. **Bảng trạng thái:** Với mỗi thành phần, ghi trạng thái có thể có (ví dụ: tab đã chọn/chưa chọn, modal mở/đóng), sự kiện làm chuyển trạng thái và phản hồi cho người dùng.
-3. **Phương án thay thế kéo thả:** Cung cấp nút điều chỉnh thứ tự và thông báo kết quả khi chuyển một bước.
-4. **Kịch bản kiểm thử:** Nêu cách hoàn thành bài mà không dùng chuột; chỉ rõ sau mỗi lần mở/đóng modal hoặc thay trang, focus nên đặt ở đâu.
+1. **Focus map:** List Tab stops in order from start to end, plus arrow-key rules inside the tab group.
+2. **State table:** For each component, list possible states (e.g., selected/unselected tab, open/closed modal), transition triggers, and user feedback.
+3. **Drag-and-drop alternative:** Provide reorder buttons and announce outcomes when moving a step.
+4. **Test script:** Describe how to complete the lesson without a mouse; specify where focus should land after opening/closing the modal or changing sections.
 
-**Tiêu chí tự đánh giá:** Luồng nhiệm vụ hoàn thành được bằng bàn phím; không có bẫy; người dùng luôn biết focus ở đâu; tên, vai trò và trạng thái có ngữ nghĩa; công nghệ hỗ trợ nhận được thông tin cần thiết mà không bị gián đoạn.
+**Self-evaluation criteria:** The task flow finishes via keyboard alone; no traps exist; users always know where focus is; name, role, and state carry proper semantics; assistive technologies receive needed information without disruption.
 
-## 12. Ghi nhớ và tài liệu tham khảo
+## 12. Key Takeaways and References
 
-Thiết kế tương tác cho bàn phím và công nghệ hỗ trợ bắt đầu từ **mục tiêu của người dùng**, sau đó chọn **phần tử ngữ nghĩa**, xác định **quy tắc focus và trạng thái**, rồi kiểm thử trên **luồng tác vụ**. Các khái niệm sự kiện, máy trạng thái, cấu trúc DOM và độ phức tạp thuật toán giúp giải thích vì sao một thành phần vận hành đúng; còn quan sát thực tế với người dùng và công nghệ hỗ trợ giúp xác nhận nó dễ sử dụng.
+Designing interactions for keyboard and assistive modalities begins with **user goals**, then selects **semantic elements**, defines **focus and state rules**, and tests across **end-to-end task flows**. Concepts like events, state machines, DOM structure, and algorithmic complexity explain why components work correctly; real observation with users and assistive tools confirms they are genuinely usable.
 
-Tham khảo chuẩn và các mẫu thiết kế:
+Standards and pattern references:
 
-- [W3C – Web Content Accessibility Guidelines (WCAG) 2.2](https://www.w3.org/TR/WCAG22/): các tiêu chí về bàn phím, thứ tự focus, hiển thị focus, tên/vai trò/trạng thái.
-- [W3C – WAI-ARIA Authoring Practices Guide](https://www.w3.org/WAI/ARIA/apg/): mẫu tương tác bàn phím và ARIA cho tab, accordion, dialog, menu, grid và các thành phần khác.
-- [W3C – WAI Tutorials](https://www.w3.org/WAI/tutorials/): hướng dẫn áp dụng ngữ nghĩa, nhãn form, cấu trúc trang và những mẫu giao diện phổ biến.
+- [W3C – Web Content Accessibility Guidelines (WCAG) 2.2](https://www.w3.org/TR/WCAG22/): criteria for keyboard access, focus order, focus visibility, and name/role/state.
+- [W3C – WAI-ARIA Authoring Practices Guide](https://www.w3.org/WAI/ARIA/apg/): keyboard and ARIA interaction patterns for tabs, accordions, dialogs, menus, grids, and more.
+- [W3C – WAI Tutorials](https://www.w3.org/WAI/tutorials/): practical guides for semantics, form labels, page structure, and common UI components.

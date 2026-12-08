@@ -1,95 +1,95 @@
-# Phạm vi kiến thức và thứ tự học từ mô hình đến ứng dụng
+# Knowledge scope and learning sequence from model to application
 
-Reactive Programming trong Java là cách tổ chức xử lý quanh các luồng dữ liệu và sự kiện có thể đến theo thời gian. Người học cần hiểu cách một nguồn phát dữ liệu, cách consumer đăng ký nhận dữ liệu, cách điều tiết tốc độ và cách pipeline kết thúc khi hoàn tất, gặp lỗi hoặc bị hủy. Trên nền tảng đó, Reactor cung cấp `Mono` và `Flux` để kết hợp các bước bất đồng bộ; các framework và thư viện Java giúp đưa pipeline vào ứng dụng thực tế.
+Reactive Programming in Java is a way of organizing processing around data and event streams that may arrive over time. Learners need to understand how a source emits data, how consumers subscribe to receive data, how rates are regulated, and how a pipeline ends upon completion, error, or cancellation. On that foundation, Reactor provides `Mono` and `Flux` to compose asynchronous steps; Java frameworks and libraries help bring pipelines into real-world applications.
 
-Phạm vi học tập của module này đi từ mô hình đến ứng dụng: nắm tư duy reactive và hợp đồng Reactive Streams, làm việc với kiểu dữ liệu và toán tử Reactor, điều khiển thực thi, thiết kế chính sách lỗi, tích hợp I/O, rồi kiểm thử và đánh giá một pipeline hoàn chỉnh. Thứ tự này có chủ đích. Nếu bắt đầu bằng cách ghép toán tử mà chưa hiểu subscription, demand hoặc tín hiệu kết thúc, người học dễ tạo ra mã chạy được trong ví dụ nhỏ nhưng khó kiểm soát khi tải tăng hoặc một dịch vụ phụ thuộc gặp sự cố.
+The learning scope of this module moves from model to application: grasping reactive thinking and the Reactive Streams contract, working with Reactor data types and operators, controlling execution, designing error policies, integrating I/O, and finally testing and evaluating a complete pipeline. This sequence is intentional. Starting by chaining operators without understanding subscription, demand, or terminal signals often leads to code that works in small examples but becomes difficult to control when load increases or a dependent service fails.
 
-## 1. Mục tiêu và ranh giới kiến thức
+## 1. Objectives and knowledge boundaries
 
-Sau khi hoàn thành lộ trình, người học có thể:
+After completing the learning path, learners will be able to:
 
-- Giải thích khi nào mô hình reactive có ích, chi phí đi kèm và trường hợp mô hình imperative đơn giản hơn là lựa chọn phù hợp.
-- Phân biệt luồng dữ liệu, sự kiện nghiệp vụ và tín hiệu của Reactive Streams.
-- Mô tả vai trò của `Publisher`, `Subscriber`, `Subscription`, demand, backpressure, cancellation, `onComplete` và `onError`.
-- Chọn `Mono` hoặc `Flux` theo số lượng phần tử và compose pipeline mà không chặn luồng thực thi một cách tùy tiện.
-- Dùng các toán tử biến đổi, lọc, kết hợp, tuần tự hóa, điều tiết và xử lý lỗi theo ngữ nghĩa nghiệp vụ.
-- Chọn scheduler và ranh giới chuyển thread phù hợp; nhận diện và cô lập lời gọi blocking.
-- Tích hợp publisher với các thành phần I/O reactive trong hệ sinh thái Java, đồng thời nhận biết ranh giới blocking trong hệ thống.
-- Kiểm thử giá trị, thứ tự, thời gian, lỗi, cancellation và demand; đánh giá pipeline bằng số liệu vận hành.
+- Explain when the reactive model is beneficial, its associated costs, and when a simpler imperative model is the better choice.
+- Distinguish data streams, business events, and Reactive Streams signals.
+- Describe the roles of `Publisher`, `Subscriber`, `Subscription`, demand, backpressure, cancellation, `onComplete`, and `onError`.
+- Choose `Mono` or `Flux` based on element cardinality and compose pipelines without arbitrarily blocking execution threads.
+- Use transformation, filtering, combining, serialization, throttling, and error-handling operators according to business semantics.
+- Select appropriate schedulers and thread-switching boundaries; identify and isolate blocking calls.
+- Integrate publishers with reactive I/O components in the Java ecosystem while recognizing blocking boundaries in the system.
+- Test values, ordering, timing, errors, cancellation, and demand; evaluate pipelines using operational metrics.
 
-Module tập trung vào tư duy reactive, Reactive Streams và thực hành Reactor trong ứng dụng Java. Các kiến thức nền về Java, lập trình hướng đối tượng, generic, lambda, exception, HTTP và concurrency vẫn cần thiết. Những chủ đề như thiết kế toàn bộ kiến trúc event-driven phân tán, vận hành sâu một message broker, thuật toán phân tán hay tối ưu JVM chuyên sâu có thể hỗ trợ khi triển khai hệ thống, nhưng không thay thế các mục tiêu cốt lõi của module.
+The module focuses on reactive thinking, Reactive Streams, and practical Reactor usage in Java applications. Foundational knowledge of Java, object-oriented programming, generics, lambdas, exceptions, HTTP, and concurrency remains necessary. Topics such as designing entire distributed event-driven architectures, deep operation of message brokers, distributed algorithms, or advanced JVM tuning can support system deployment, but do not replace the core goals of the module.
 
-## 2. Bản đồ học tập
+## 2. Learning map
 
-Lộ trình được chia thành các chặng có quan hệ phụ thuộc. Mỗi chặng trả lời một câu hỏi và tạo ra nền tảng cho chặng tiếp theo.
+The roadmap is divided into dependent stages. Each stage answers a question and builds the foundation for the next stage.
 
 ```mermaid
 flowchart TD
-    A[1. Tư duy reactive và luồng dữ liệu] --> B[2. Reactive Streams và backpressure]
-    B --> C[3. Mono, Flux và vòng đời subscription]
-    C --> D[4. Toán tử và kết hợp pipeline]
-    D --> E[5. Scheduler, concurrency và context]
-    E --> F[6. Lỗi, timeout, retry và cancellation]
-    F --> G[7. Tích hợp I/O trong ứng dụng Java]
-    G --> H[8. Kiểm thử và quan sát pipeline]
-    H --> I[9. Xây dựng và đánh giá ứng dụng]
+    A[1. Reactive thinking and data streams] --> B[2. Reactive Streams and backpressure]
+    B --> C[3. Mono, Flux, and subscription lifecycle]
+    C --> D[4. Operators and pipeline composition]
+    D --> E[5. Schedulers, concurrency, and context]
+    E --> F[6. Errors, timeouts, retries, and cancellation]
+    F --> G[7. I/O integration in Java applications]
+    G --> H[8. Testing and observing pipelines]
+    H --> I[9. Building and evaluating applications]
 ```
 
-Thứ tự trên là đường học đề xuất. Khi thực hành một dự án cụ thể, có thể quay lại một chặng trước để điều chỉnh mô hình, demand hoặc chính sách lỗi. Không nên xem việc hoàn thành một ví dụ cú pháp là đã nắm được toàn bộ chặng đó; mỗi phần cần được kiểm tra bằng một tình huống có hành vi quan sát được.
+The order above is the recommended learning path. When working on a specific project, you can revisit an earlier stage to adjust the model, demand, or error policy. Completing a syntax example should not be mistaken for mastering an entire stage; each part should be verified through a scenario with observable behavior.
 
-## 3. Chặng 1 — Hiểu vấn đề và tư duy reactive
+## 3. Stage 1 — Understanding the problem and reactive thinking
 
-Trước tiên, hãy so sánh cách xử lý đồng bộ với cách xử lý bất đồng bộ. Trong mã imperative thông thường, caller gọi hàm và nhận kết quả trước khi đi tiếp. Khi thao tác phải chờ mạng hoặc cơ sở dữ liệu, thread có thể bị giữ trong thời gian chờ. Mô hình bất đồng bộ cho phép đăng ký công việc và xử lý kết quả khi nó sẵn sàng; mô hình reactive bổ sung cách biểu diễn luồng tín hiệu, compose các bước và điều tiết lượng dữ liệu tiêu thụ.
+First, compare synchronous processing with asynchronous processing. In typical imperative code, the caller invokes a function and receives the result before proceeding. When an operation must wait on a network or database, the thread may be held for the duration of the wait. The asynchronous model allows registering work and handling the result when ready; the reactive model adds a way to represent signal streams, compose steps, and regulate consumed data volume.
 
-Ở chặng này cần học:
+In this stage, study:
 
-- Vì sao I/O đồng thời và dữ liệu đến liên tục có thể tạo áp lực lên thread, bộ nhớ và hàng đợi.
-- Khác biệt giữa bất đồng bộ, non-blocking và reactive.
-- Khái niệm luồng dữ liệu hữu hạn/liên tục, sự kiện nghiệp vụ và tín hiệu giao thức.
-- Lợi ích, chi phí và những trường hợp không phù hợp với reactive.
+- Why concurrent I/O and continuously arriving data can put pressure on threads, memory, and queues.
+- Differences between asynchronous, non-blocking, and reactive.
+- Concepts of finite/continuous data streams, business events, and protocol signals.
+- Benefits, costs, and cases unsuitable for reactive.
 
-Ví dụ thực tế: một API tổng hợp thông tin khách hàng từ hồ sơ và đơn hàng. Hai lời gọi HTTP có thể chờ độc lập; một pipeline reactive có thể phối hợp chúng mà không giữ một thread riêng để chờ từng phản hồi. Tuy nhiên, lợi ích chỉ xuất hiện nếu client HTTP và các thành phần I/O quan trọng hỗ trợ non-blocking. Nếu bên trong vẫn gọi JDBC blocking trên event-loop, thiết kế cần được xem lại.
+Practical example: an API aggregating customer information from profiles and orders. Two HTTP calls can wait independently; a reactive pipeline can coordinate them without holding a separate thread waiting for each response. However, the benefit only materializes if the HTTP client and critical I/O components support non-blocking execution. If blocking JDBC is still called inside an event loop, the design must be revisited.
 
-**Kết quả cần đạt:** có thể mô tả vấn đề mà reactive đang giải quyết, xác định phần nào chủ yếu chờ I/O, phần nào tính toán CPU, và giải thích vì sao chọn hoặc không chọn reactive cho một luồng xử lý.
+**Expected outcome:** able to describe the problem reactive solves, identify which parts mainly wait on I/O versus CPU computation, and explain why to choose or not choose reactive for a processing flow.
 
-## 4. Chặng 2 — Nắm hợp đồng Reactive Streams
+## 4. Stage 2 — Mastering the Reactive Streams contract
 
-Sau khi hiểu lý do cần mô hình reactive, hãy học giao thức nền tảng trước khi đi sâu vào Reactor. Reactive Streams chuẩn hóa cách publisher và subscriber trao đổi dữ liệu, đặc biệt là cách subscriber công bố nhu cầu nhận dữ liệu.
+Once you understand why the reactive model is needed, learn the underlying protocol before diving deeply into Reactor. Reactive Streams standardizes how publishers and subscribers exchange data, especially how subscribers declare data reception demand.
 
-Các thành phần cần nắm:
+Components to grasp:
 
-| Thành phần hoặc tín hiệu | Vai trò |
+| Component or signal | Role |
 | --- | --- |
-| `Publisher<T>` | Nguồn phát không hoặc nhiều phần tử kiểu `T` |
-| `Subscriber<T>` | Bên đăng ký để nhận tín hiệu và xử lý phần tử |
-| `Subscription` | Liên kết cho phép subscriber gọi `request(n)` và `cancel()` |
-| `onSubscribe` | Trao subscription cho subscriber sau khi đăng ký |
-| `request(n)` | Công bố demand, tức số phần tử subscriber sẵn sàng nhận thêm |
-| `onNext(value)` | Phát một phần tử dữ liệu |
-| `onComplete()` | Kết thúc luồng bình thường |
-| `onError(error)` | Kết thúc luồng do lỗi |
-| `cancel()` | Yêu cầu dừng nhận dữ liệu qua subscription |
+| `Publisher<T>` | Source emitting zero or more elements of type `T` |
+| `Subscriber<T>` | Party subscribing to receive signals and process elements |
+| `Subscription` | Link allowing the subscriber to call `request(n)` and `cancel()` |
+| `onSubscribe` | Delivers the subscription to the subscriber after subscribing |
+| `request(n)` | Declares demand, i.e., how many more elements the subscriber is ready to receive |
+| `onNext(value)` | Emits one data element |
+| `onComplete()` | Terminates the stream normally |
+| `onError(error)` | Terminates the stream due to an error |
+| `cancel()` | Requests to stop receiving data through the subscription |
 
-Backpressure là phần quan trọng của hợp đồng này. Khi consumer xử lý chậm, demand giúp điều tiết số phần tử được chuyển giao. Nhưng không phải nguồn nào cũng có thể bị làm chậm: callback hoặc thiết bị bên ngoài có thể không hỗ trợ demand. Adapter khi đó phải có chính sách rõ ràng như buffer giới hạn, bỏ phần tử, giữ giá trị mới nhất hoặc báo quá tải.
+Backpressure is an essential part of this contract. When a consumer processes slowly, demand helps regulate the number of elements transferred. However, not every source can be slowed down: callbacks or external devices may not support demand. Adapters must then apply explicit policies such as bounded buffering, dropping elements, keeping the latest value, or signaling overload.
 
-Người học cũng cần phân biệt tín hiệu terminal với dữ liệu nghiệp vụ. `onComplete` và `onError` kết thúc subscription; chúng không phải các phần tử được phát qua `onNext`. Sau chặng này, có thể đọc một sơ đồ vòng đời publisher–subscriber và giải thích điều gì xảy ra khi subscriber yêu cầu thêm dữ liệu hoặc hủy subscription.
+Learners must also distinguish terminal signals from business data. `onComplete` and `onError` terminate the subscription; they are not elements emitted via `onNext`. After this stage, you should be able to read a publisher–subscriber lifecycle diagram and explain what happens when a subscriber requests more data or cancels a subscription.
 
-**Kết quả cần đạt:** mô tả đúng thứ tự đăng ký, demand, phát dữ liệu, hoàn tất, lỗi và cancellation; nêu được rủi ro khi consumer chậm hơn producer.
+**Expected outcome:** accurately describe the sequence of subscription, demand, data emission, completion, errors, and cancellation; identify risks when the consumer is slower than the producer.
 
-## 5. Chặng 3 — Làm quen với Mono, Flux và subscription
+## 5. Stage 3 — Getting familiar with Mono, Flux, and subscription
 
-Reactor cung cấp hai kiểu publisher thường dùng:
+Reactor provides two commonly used publisher types:
 
-| Kiểu | Số phần tử | Ví dụ |
+| Type | Number of elements | Examples |
 | --- | --- | --- |
-| `Mono<T>` | Không hoặc một | Tìm một tài khoản, lấy cấu hình, lưu một đơn hàng |
-| `Flux<T>` | Không, một hoặc nhiều | Đọc danh sách, xử lý chuỗi sự kiện, phát dữ liệu theo từng phần |
+| `Mono<T>` | Zero or one | Finding an account, fetching configuration, saving an order |
+| `Flux<T>` | Zero, one, or many | Reading a list, processing an event sequence, streaming data in chunks |
 
-Học cách tạo publisher từ giá trị, collection, range, callable, nguồn rỗng và lỗi. Đồng thời, phân biệt ba thời điểm: khai báo pipeline, đăng ký subscription và phát tín hiệu. Nhiều pipeline Reactor có tính lazy: tạo `Mono` hoặc `Flux` chưa đồng nghĩa với việc lời gọi I/O đã chạy. Subscription kích hoạt quá trình phát dữ liệu.
+Learn how to create publishers from values, collections, ranges, callables, empty sources, and errors. Also distinguish three moments in time: pipeline declaration, subscription registration, and signal emission. Many Reactor pipelines are lazy: creating a `Mono` or `Flux` does not mean the I/O call has executed. Subscription triggers data emission.
 
-Các khái niệm cold và hot cũng thuộc chặng này. Cold publisher thường tạo luồng riêng cho mỗi subscriber; hot publisher chia sẻ luồng đang diễn ra và subscriber đến muộn có thể bỏ lỡ dữ liệu đã phát nếu nguồn không replay. Khi dùng `share`, `publish`, `replay` hoặc `Sinks`, cần hiểu số subscriber, thời điểm bắt đầu, buffer và vòng đời nguồn.
+Cold and hot concepts also belong to this stage. A cold publisher typically creates a separate stream for each subscriber; a hot publisher shares an ongoing stream, and late subscribers may miss already-emitted data if the source does not replay. When using `share`, `publish`, `replay`, or `Sinks`, understand subscriber counts, start timing, buffers, and source lifecycles.
 
-Ví dụ về các kết quả khác nhau:
+Examples of different outcomes:
 
 ```java
 Mono<String> found = Mono.just("account-42");
@@ -100,24 +100,24 @@ Flux<Integer> finite = Flux.range(1, 3);
 Flux<Integer> empty = Flux.empty();
 ```
 
-`Mono.empty()` là hoàn tất bình thường không có giá trị; `Mono.error` kết thúc bằng lỗi. Reactive Streams không cho phép phát `null` qua `onNext`, vì vậy cần dùng publisher rỗng hoặc một kiểu dữ liệu thể hiện rõ sự vắng mặt.
+`Mono.empty()` is normal completion with no value; `Mono.error` terminates with an error. Reactive Streams forbids emitting `null` via `onNext`, so use an empty publisher or a data type explicitly representing absence.
 
-**Kết quả cần đạt:** chọn đúng `Mono` hoặc `Flux`, giải thích được lazy subscription, phân biệt empty với error và dự đoán hành vi cơ bản của cold/hot publisher.
+**Expected outcome:** choose `Mono` or `Flux` correctly, explain lazy subscription, distinguish empty from error, and predict basic behavior of cold/hot publishers.
 
-## 6. Chặng 4 — Compose pipeline bằng toán tử
+## 6. Stage 4 — Composing pipelines with operators
 
-Khi đã hiểu kiểu publisher và vòng đời subscription, hãy học cách nối các bước xử lý. Mỗi toán tử tạo một publisher mới từ publisher upstream và cung cấp kết quả cho downstream.
+Once you understand publisher types and subscription lifecycles, learn how to chain processing steps. Each operator creates a new publisher from an upstream publisher and supplies results downstream.
 
-| Nhóm | Toán tử tiêu biểu | Câu hỏi cần trả lời |
+| Group | Representative operators | Questions to answer |
 | --- | --- | --- |
-| Biến đổi và lọc | `map`, `filter`, `handle` | Giá trị nào được biến đổi hoặc giữ lại? |
-| Chuyển publisher | `flatMap`, `concatMap`, `flatMapSequential` | Các tác vụ con chạy đồng thời hay tuần tự? Có giữ thứ tự không? |
-| Kết hợp nguồn | `zip`, `merge`, `concat`, `when` | Các nguồn được ghép theo cặp, xen kẽ hay theo thứ tự? |
-| Gom và chia dữ liệu | `collectList`, `buffer`, `window`, `groupBy` | Có cần giữ dữ liệu trong bộ nhớ hoặc tạo nhóm không? |
-| Giới hạn luồng | `take`, `limitRate`, `onBackpressureBuffer` | Khi nào dừng nhận, giới hạn demand hoặc xử lý quá tải? |
-| Quan sát | `doOnNext`, `doOnError`, `doFinally` | Cần ghi nhận tín hiệu nào để debug và đo lường? |
+| Transform and filter | `map`, `filter`, `handle` | Which values are transformed or retained? |
+| Switch publisher | `flatMap`, `concatMap`, `flatMapSequential` | Do inner tasks run concurrently or sequentially? Is order preserved? |
+| Combine sources | `zip`, `merge`, `concat`, `when` | Are sources paired, interleaved, or sequenced? |
+| Collect and split data | `collectList`, `buffer`, `window`, `groupBy` | Is it necessary to hold data in memory or create groups? |
+| Limit stream | `take`, `limitRate`, `onBackpressureBuffer` | When to stop receiving, cap demand, or handle overflow? |
+| Observe | `doOnNext`, `doOnError`, `doFinally` | Which signals should be recorded for debugging and metrics? |
 
-Ví dụ, hai lời gọi độc lập có thể được kết hợp bằng `Mono.zip`:
+For example, two independent calls can be combined with `Mono.zip`:
 
 ```java
 Mono<User> user = userClient.findById(userId);
@@ -127,64 +127,64 @@ Mono<UserOverview> overview = Mono.zip(user, orders)
     .map(tuple -> new UserOverview(tuple.getT1(), tuple.getT2()));
 ```
 
-Đoạn mã mô tả hai nguồn cần có giá trị để tạo `UserOverview`. Trong dự án thật, cần xác định hành vi khi một nguồn rỗng, lỗi hoặc chậm hơn thời hạn của request. `flatMap` hữu ích khi một giá trị dẫn đến publisher khác; `concatMap` phù hợp khi các publisher con phải được xử lý tuần tự và giữ thứ tự theo nguồn. Không chọn toán tử chỉ vì cú pháp ngắn: hãy bắt đầu từ yêu cầu về thứ tự, concurrency và bộ nhớ.
+This snippet describes two sources that both need values to build a `UserOverview`. In real projects, define behavior when a source is empty, errors, or is slower than the request deadline. `flatMap` is useful when one value leads to another publisher; `concatMap` fits when inner publishers must execute sequentially and preserve source order. Do not choose an operator simply for concise syntax: start from requirements on ordering, concurrency, and memory.
 
-**Kết quả cần đạt:** tự xây được pipeline gồm nguồn, biến đổi, lọc và kết hợp; giải thích được thứ tự phát, concurrency và hệ quả của các thao tác gom dữ liệu.
+**Expected outcome:** build pipelines combining sources, transformations, filters, and compositions; explain emission order, concurrency, and implications of collection-gathering operations.
 
-## 7. Chặng 5 — Scheduler, concurrency và context
+## 7. Stage 5 — Schedulers, concurrency, and context
 
-Reactive không tự động tạo một thread cho mỗi toán tử. Nhiều bước chạy trên thread đang phát tín hiệu cho đến khi pipeline đi qua ranh giới scheduler. Vì vậy, người học cần biết công việc nào đang chạy ở đâu và khi nào cần chuyển thread.
+Reactive does not automatically allocate a thread per operator. Many steps run on the signal-emitting thread until the pipeline crosses a scheduler boundary. Therefore, learners need to know where work is running and when to switch threads.
 
-Các scheduler thường gặp trong Reactor:
+Common schedulers in Reactor:
 
-| Scheduler | Mục đích thường gặp | Lưu ý |
+| Scheduler | Common purpose | Notes |
 | --- | --- | --- |
-| `Schedulers.parallel()` | Công việc CPU-bound có thể chạy song song | Không dùng để chờ I/O blocking |
-| `Schedulers.boundedElastic()` | Cô lập lời gọi blocking khó loại bỏ | Có giới hạn tài nguyên; cần quan sát tải và hàng đợi |
-| `Schedulers.single()` | Công việc cần thực thi tuần tự trên một luồng | Có thể trở thành nút thắt |
-| `Schedulers.immediate()` | Thực thi trên thread hiện tại | Không tạo ranh giới chuyển thread |
+| `Schedulers.parallel()` | CPU-bound work that can run in parallel | Do not use for blocking I/O waits |
+| `Schedulers.boundedElastic()` | Isolating hard-to-remove blocking calls | Resource-bounded; monitor load and queues |
+| `Schedulers.single()` | Work requiring sequential execution on one thread | Can become a bottleneck |
+| `Schedulers.immediate()` | Executes on the current thread | Creates no thread-switching boundary |
 
-`subscribeOn` ảnh hưởng đến nơi subscription bắt đầu và quá trình upstream được khởi động. `publishOn` chuyển việc thực thi các toán tử downstream kể từ vị trí đặt nó. Dùng scheduler cần có lý do cụ thể; chuyển thread quá nhiều có thể tạo overhead, còn chạy blocking trên event-loop có thể làm nghẽn nhiều request.
+`subscribeOn` affects where subscription begins and upstream initialization runs. `publishOn` switches execution of downstream operators from the point where it is placed. Using a scheduler needs a specific reason; excessive thread switching creates overhead, while running blocking work on an event loop can stall many requests.
 
-Khi chưa thể thay thư viện blocking, có thể cô lập lời gọi đó:
+When a blocking library cannot yet be replaced, that call can be isolated:
 
 ```java
 Mono<LegacyResult> result = Mono.fromCallable(() -> legacyClient.fetch(key))
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Đây là biện pháp cô lập; lời gọi `legacyClient.fetch` vẫn blocking. Song song với scheduler, cần hiểu cách truyền context như correlation ID, tracing, bảo mật và transaction qua các ranh giới bất đồng bộ. Không mặc định rằng `ThreadLocal` luôn có mặt trên mọi thread.
+This is an isolation measure; the `legacyClient.fetch` call itself remains blocking. Alongside schedulers, learn how to propagate context such as correlation IDs, tracing, security, and transactions across asynchronous boundaries. Never assume `ThreadLocal` is always present across every thread.
 
-**Kết quả cần đạt:** phân biệt CPU-bound, I/O non-blocking và I/O blocking; giải thích vị trí tác dụng của `publishOn` và `subscribeOn`; tránh chặn event-loop và biết cách quan sát context.
+**Expected outcome:** distinguish CPU-bound, non-blocking I/O, and blocking I/O; explain where `publishOn` and `subscribeOn` take effect; avoid blocking event loops and know how to observe context.
 
-## 8. Chặng 6 — Lỗi, timeout, retry và cancellation
+## 8. Stage 6 — Errors, timeouts, retries, and cancellation
 
-Trong Reactive Streams, `onError` là tín hiệu terminal. Nếu cần phục hồi, pipeline phải chuyển lỗi thành một publisher khác hoặc một giá trị thay thế bằng chính sách rõ ràng. Reactor cung cấp các toán tử như `onErrorMap`, `onErrorResume`, `onErrorReturn`, `retryWhen`, `timeout` và `doFinally`.
+In Reactive Streams, `onError` is a terminal signal. To recover, the pipeline must convert the error into another publisher or replacement value using an explicit policy. Reactor provides operators such as `onErrorMap`, `onErrorResume`, `onErrorReturn`, `retryWhen`, `timeout`, and `doFinally`.
 
-Học cách phân biệt:
+Learn to distinguish:
 
-- Lỗi nghiệp vụ không nên retry, chẳng hạn dữ liệu đầu vào không hợp lệ.
-- Lỗi hạ tầng có thể tạm thời, có thể retry có giới hạn nếu thao tác an toàn.
-- Timeout là giới hạn thời gian chờ; timeout không chứng minh rằng hệ thống đích chưa thực hiện tác vụ.
-- Cancellation là yêu cầu ngừng tiêu thụ; khả năng dừng công việc thực tế phụ thuộc publisher và adapter.
+- Business errors should not be retried, such as invalid input data.
+- Infrastructure errors may be transient and can be retried with bounds if the operation is safe.
+- A timeout is a wait deadline; a timeout does not prove the target system has not executed the operation.
+- Cancellation is a request to stop consuming; actual ability to halt work depends on the publisher and adapter.
 
-Retry một thao tác có side effect có thể tạo kết quả trùng nếu lần đầu đã thành công ở phía server nhưng phản hồi bị mất. Do đó, cần xem xét idempotency, loại lỗi, số lần thử, backoff, jitter, timeout tổng và giới hạn tải. `onErrorResume` quá rộng có thể biến lỗi nghiêm trọng thành kết quả có vẻ hợp lệ; mọi fallback cần phản ánh đúng ngữ nghĩa nghiệp vụ.
+Retrying an operation with side effects can produce duplicate outcomes if the first attempt succeeded server-side but the response was lost. Thus, evaluate idempotency, error types, attempt counts, backoff, jitter, total timeout, and load limits. An overly broad `onErrorResume` can turn severe failures into seemingly valid results; every fallback must reflect proper business semantics.
 
-**Kết quả cần đạt:** xây dựng được chính sách lỗi có giới hạn, giải thích rủi ro retry, đặt timeout phù hợp và xử lý cancellation khi client không còn cần kết quả.
+**Expected outcome:** design bounded error policies, explain retry risks, set appropriate timeouts, and handle cancellation when clients no longer need results.
 
-## 9. Chặng 7 — Tích hợp I/O trong hệ sinh thái Java
+## 9. Stage 7 — I/O integration in the Java ecosystem
 
-Sau khi nắm được publisher, toán tử, scheduler và lỗi, hãy đưa pipeline vào ranh giới ứng dụng. Một ứng dụng reactive thường kết hợp nhiều thành phần: HTTP server, HTTP client, kho dữ liệu, message broker, cache và các dịch vụ nội bộ.
+After mastering publishers, operators, schedulers, and errors, bring pipelines to application boundaries. A reactive application typically combines multiple components: HTTP server, HTTP client, data stores, message brokers, caches, and internal services.
 
-Các điểm tích hợp cần tìm hiểu:
+Integration points to explore:
 
-1. **Web endpoint:** Spring WebFlux có thể nhận và trả kiểu reactive như `Mono<T>` hoặc `Flux<T>`. Cần hiểu cách framework quản lý subscription và cancellation gắn với vòng đời request.
-2. **HTTP client:** WebClient cung cấp API reactive để gọi dịch vụ bên ngoài, chuyển body thành `Mono` hoặc `Flux`, đặt timeout và chuyển lỗi HTTP thành lỗi ứng dụng.
-3. **Cơ sở dữ liệu:** R2DBC cung cấp API truy cập quan hệ theo hướng reactive khi driver tương ứng hỗ trợ. JDBC/JPA là blocking; trả `Mono` bao quanh một truy vấn JDBC không biến truy vấn đó thành non-blocking.
-4. **Message broker và nguồn callback:** adapter có thể chuyển message hoặc callback thành publisher. Cần kiểm tra semantics của acknowledgement, redelivery, ordering, demand và buffer của từng công nghệ.
-5. **Transaction và context:** transaction reactive cần được quản lý theo context reactive của framework tương ứng. Không giả định transaction gắn với một thread như cách làm imperative truyền thống.
+1. **Web endpoints:** Spring WebFlux can accept and return reactive types like `Mono<T>` or `Flux<T>`. Understand how the framework manages subscription and cancellation tied to the request lifecycle.
+2. **HTTP clients:** WebClient provides a reactive API for calling external services, converting bodies into `Mono` or `Flux`, setting timeouts, and mapping HTTP errors to application errors.
+3. **Databases:** R2DBC provides a reactive relational access API when supported by the corresponding driver. JDBC/JPA is blocking; returning a `Mono` wrapped around a JDBC query does not make that query non-blocking.
+4. **Message brokers and callback sources:** adapters can convert messages or callbacks into publishers. Check each technology's semantics for acknowledgment, redelivery, ordering, demand, and buffering.
+5. **Transactions and context:** reactive transactions must be managed via the corresponding framework's reactive context. Do not assume transactions bind to a single thread as in traditional imperative code.
 
-Ví dụ một service tổng hợp kết quả từ hai nguồn WebClient:
+Example of a service aggregating results from two WebClient sources:
 
 ```java
 public Mono<CustomerSummary> getSummary(String customerId) {
@@ -205,15 +205,15 @@ public Mono<CustomerSummary> getSummary(String customerId) {
 }
 ```
 
-Đây là ví dụ minh họa; các client, kiểu miền và import cần được khai báo trong ứng dụng. Service trả publisher để caller hoặc framework quản lý subscription. Cần bổ sung chính sách ánh xạ lỗi, fallback nếu phù hợp và quan sát timeout. Tránh gọi `block()` giữa pipeline hoặc `subscribe()` tùy tiện trong service vì chúng có thể làm mất quyền kiểm soát lifecycle, lỗi và cancellation của caller.
+This is an illustrative example; clients, domain types, and imports must be declared in the application. The service returns a publisher so the caller or framework manages the subscription. Add error-mapping policies, fallbacks if appropriate, and timeout observability. Avoid calling `block()` inside pipelines or `subscribe()` arbitrarily in services, as they can strip the caller of control over lifecycle, errors, and cancellation.
 
-**Kết quả cần đạt:** xây được một luồng request reactive từ endpoint qua client và service, nhận diện được phụ thuộc blocking, và giải thích ranh giới chịu trách nhiệm quản lý subscription.
+**Expected outcome:** build a reactive request flow from endpoint through client and service, identify blocking dependencies, and explain boundaries responsible for subscription management.
 
-## 10. Chặng 8 — Kiểm thử và quan sát pipeline
+## 10. Stage 8 — Testing and observing pipelines
 
-Kiểm thử reactive cần xác minh các tín hiệu theo thời gian, không chỉ kiểm tra giá trị cuối cùng. Reactor Test cung cấp `StepVerifier` để đăng ký publisher và kiểm tra các phần tử, lỗi, hoàn tất, demand và cancellation. Với pipeline dùng delay hoặc timer, `withVirtualTime` giúp kiểm thử thời gian mà không phải chờ thật lâu.
+Reactive testing must verify signals over time, not just check a final value. Reactor Test provides `StepVerifier` to subscribe to a publisher and inspect elements, errors, completion, demand, and cancellation. For pipelines using delays or timers, `withVirtualTime` allows testing time without long real-world waits.
 
-Ví dụ kiểm thử một publisher:
+Example of testing a publisher:
 
 ```java
 StepVerifier.create(Flux.just("created", "paid"))
@@ -226,60 +226,60 @@ StepVerifier.create(Mono.error(new NotFoundException()))
     .verify();
 ```
 
-Ngoài giá trị và lỗi, cần kiểm tra thứ tự, giới hạn concurrency, retry, timeout, cancellation và backpressure theo yêu cầu của pipeline. Không nên dùng `Thread.sleep` để đồng bộ test nếu có thể kiểm tra tín hiệu bằng `StepVerifier` hoặc virtual time.
+Beyond values and errors, test ordering, concurrency limits, retries, timeouts, cancellation, and backpressure according to pipeline requirements. Avoid using `Thread.sleep` to synchronize tests when signals can be verified with `StepVerifier` or virtual time.
 
-Quan sát ở môi trường chạy cần kết hợp log có cấu trúc, correlation ID, distributed tracing và metric. Các số liệu hữu ích gồm thông lượng, độ trễ p95/p99, số kết nối, số thread, CPU, heap, kích thước buffer/hàng đợi, timeout, retry và tỷ lệ lỗi. Khi có scheduler riêng hoặc adapter nguồn, cần quan sát mức sử dụng và tình trạng quá tải của chúng.
+Runtime observability must combine structured logging, correlation IDs, distributed tracing, and metrics. Useful metrics include throughput, p95/p99 latency, connection counts, thread counts, CPU, heap, buffer/queue sizes, timeouts, retries, and error rates. When dedicated schedulers or source adapters are used, monitor their utilization and overload states.
 
-**Kết quả cần đạt:** viết test xác minh cả success và failure, kiểm thử timer bằng virtual time khi phù hợp, và chọn được số liệu giúp phát hiện nghẽn hoặc tăng hàng đợi.
+**Expected outcome:** write tests verifying both success and failure, test timers with virtual time when appropriate, and choose metrics capable of detecting bottlenecks or growing queues.
 
-## 11. Chặng 9 — Hoàn thiện một ứng dụng reactive
+## 11. Stage 9 — Completing a reactive application
 
-Chặng cuối kết hợp các kiến thức trước thành một lát cắt ứng dụng có thể chạy và đánh giá. Có thể chọn bài toán tổng hợp dữ liệu khách hàng, API theo dõi trạng thái đơn hàng hoặc luồng thông báo trực tiếp. Phạm vi bài thực hành nên đủ nhỏ để quan sát từng quyết định, nhưng có cả I/O, lỗi và nhu cầu tiêu thụ.
+The final stage combines prior knowledge into a runnable and evaluable application slice. You can pick a customer data aggregation problem, an order status tracking API, or a live notification stream. The practice scope should be small enough to inspect every decision, yet include I/O, errors, and consumption demand.
 
-Một quy trình triển khai gợi ý:
+A suggested implementation workflow:
 
-1. **Xác định yêu cầu:** dữ liệu nào được phát, nguồn nào tạo dữ liệu, số request đồng thời, thứ tự nghiệp vụ và độ trễ mục tiêu.
-2. **Chọn mô hình:** quyết định chỗ dùng `Mono`, chỗ dùng `Flux`, và xác định phụ thuộc nào có API non-blocking.
-3. **Thiết kế pipeline:** nối nguồn, toán tử và các nhánh kết hợp; quy định concurrency, thứ tự và giới hạn buffer.
-4. **Thiết kế vòng đời:** xác định ai đăng ký, ai sở hữu subscription, khi nào hoàn tất, xử lý lỗi và hủy công việc ra sao.
-5. **Thiết kế thực thi:** đặt scheduler tại ranh giới cần thiết; cô lập lời gọi blocking và truyền context.
-6. **Thiết kế lỗi:** đặt timeout, retry có giới hạn và fallback phù hợp với idempotency cũng như yêu cầu nghiệp vụ.
-7. **Kiểm thử:** xác minh dữ liệu, thứ tự, terminal signal, demand, cancellation và hành vi khi phụ thuộc chậm hoặc lỗi.
-8. **Đo lường:** chạy tải đại diện, theo dõi latency, throughput, CPU, heap, thread, connection pool và hàng đợi.
+1. **Define requirements:** what data is emitted, which sources produce data, concurrent request counts, business ordering, and target latency.
+2. **Choose the model:** decide where to use `Mono`, where to use `Flux`, and identify which dependencies have non-blocking APIs.
+3. **Design the pipeline:** connect sources, operators, and combining branches; specify concurrency, ordering, and buffer limits.
+4. **Design lifecycle:** determine who subscribes, who owns the subscription, when completion occurs, how errors are handled, and how work is canceled.
+5. **Design execution:** place schedulers at necessary boundaries; isolate blocking calls and propagate context.
+6. **Design error handling:** set timeouts, bounded retries, and fallbacks matching idempotency and business requirements.
+7. **Test:** verify data, ordering, terminal signals, demand, cancellation, and behavior when dependencies are slow or failing.
+8. **Measure:** run representative load, tracking latency, throughput, CPU, heap, threads, connection pools, and queues.
 
-Một ứng dụng được xem là hoàn thành phần thực hành khi có thể giải thích đường đi của dữ liệu từ nguồn đến consumer, chứng minh các giới hạn tài nguyên, kiểm thử được các nhánh quan trọng và chỉ ra cách phát hiện sự cố trong lúc vận hành. Việc chỉ trả về `Mono` từ controller chưa chứng minh toàn bộ đường đi đã non-blocking hoặc chịu tải tốt.
+A practical application is considered complete when you can explain the data path from source to consumer, justify resource bounds, test critical branches, and show how to detect incidents in production. Merely returning `Mono` from a controller does not prove the entire path is non-blocking or handles load well.
 
-## 12. Cách học và thực hành theo từng chặng
+## 12. How to study and practice stage by stage
 
-Mỗi chặng nên được học theo chu trình: đọc mô hình, dự đoán hành vi, viết ví dụ nhỏ, quan sát tín hiệu, rồi thay đổi một điều kiện để xem kết quả. Ví dụ, khi học demand, hãy thay số phần tử được yêu cầu; khi học `flatMap`, hãy tạo publisher con có thời gian hoàn tất khác nhau; khi học timeout, mô phỏng một nguồn phản hồi chậm; khi học cancellation, hủy subscription trước khi nguồn hoàn tất.
+Each stage should be studied in a cycle: read the model, predict behavior, write a small example, observe signals, and change one condition to inspect the outcome. For example, when learning demand, vary the requested element count; when learning `flatMap`, create inner publishers with differing completion times; when learning timeouts, simulate a slow source; when learning cancellation, cancel a subscription before the source completes.
 
-Không cần đưa mọi toán tử Reactor vào bộ nhớ. Quan trọng hơn là biết tra cứu toán tử theo ngữ nghĩa, hiểu tác động đến thứ tự và demand, rồi kiểm chứng bằng test. Khi gặp một pipeline khó đọc, hãy chia nó thành các bước có tên, xác định upstream/downstream, đánh dấu ranh giới scheduler và tìm nơi subscription được sở hữu.
+There is no need to memorize every Reactor operator. It is more important to know how to look up operators by semantics, understand impacts on ordering and demand, and verify with tests. When encountering a hard-to-read pipeline, split it into named steps, identify upstream/downstream, mark scheduler boundaries, and find where the subscription is owned.
 
-| Dấu hiệu đã nắm chặng | Cách tự xác minh |
+| Signs of stage mastery | How to self-verify |
 | --- | --- |
-| Hiểu mô hình | Giải thích được lý do chọn reactive cho một tải cụ thể và nêu được trường hợp không nên chọn |
-| Hiểu Reactive Streams | Vẽ được vòng đời subscription và giải thích demand, terminal signal, cancellation |
-| Dùng Mono/Flux | Phân biệt empty/error, cold/hot và assembly/subscription |
-| Compose toán tử | Dự đoán được thứ tự, concurrency, kết quả zip và tác động của thao tác gom dữ liệu |
-| Điều khiển thực thi | Chỉ ra thread/scheduler phù hợp và cô lập được lời gọi blocking |
-| Xử lý lỗi | Thiết kế timeout, retry có giới hạn và fallback không làm sai ngữ nghĩa |
-| Tích hợp ứng dụng | Theo dõi được publisher qua endpoint, client và kho dữ liệu |
-| Kiểm thử/vận hành | Có test tín hiệu và metric giúp phát hiện quá tải, timeout, lỗi |
+| Understands the model | Can explain why reactive fits a specific workload and cite cases where it should not be chosen |
+| Understands Reactive Streams | Can draw the subscription lifecycle and explain demand, terminal signals, and cancellation |
+| Uses Mono/Flux | Distinguishes empty/error, cold/hot, and assembly/subscription |
+| Composes operators | Predicts ordering, concurrency, zip results, and impact of collection-gathering operations |
+| Controls execution | Identifies appropriate threads/schedulers and isolates blocking calls |
+| Handles errors | Designs timeouts, bounded retries, and fallbacks without distorting semantics |
+| Integrates applications | Traces publishers across endpoints, clients, and data stores |
+| Tests/operates | Has signal tests and metrics detecting overload, timeouts, and errors |
 
-## 13. Những lỗi học tập và thiết kế cần tránh
+## 13. Learning and design mistakes to avoid
 
-- Học toán tử trước khi hiểu publisher, subscriber và subscription, dẫn đến việc không biết ai kích hoạt hoặc sở hữu công việc.
-- Cho rằng mọi API trả `Mono`/`Flux` đều non-blocking, dù bên trong vẫn gọi thư viện blocking.
-- Dùng `block()` để lấy kết quả giữa pipeline hoặc tự `subscribe()` trong service mà không có chủ sở hữu lifecycle rõ ràng.
-- Dùng `flatMap` khi nghiệp vụ yêu cầu thứ tự tuần tự, hoặc tăng concurrency mà không có giới hạn.
-- Gom toàn bộ luồng vào bộ nhớ bằng `collectList` hoặc buffer không giới hạn khi nguồn có thể rất lớn.
-- Retry mọi lỗi mà không xét idempotency, backoff, timeout và tải của dịch vụ đích.
-- Bỏ qua cancellation, khiến công việc tiếp tục chạy dù client không còn cần kết quả.
-- Chỉ kiểm thử đường đi thành công, không kiểm tra lỗi, timeout, demand và hành vi khi nguồn chậm.
-- Đánh giá hiệu năng bằng một benchmark đơn giản mà không quan sát độ trễ, heap, thread, connection pool và hàng đợi dưới tải thực tế.
+- Learning operators before understanding publisher, subscriber, and subscription, resulting in uncertainty about who triggers or owns the work.
+- Assuming every API returning `Mono`/`Flux` is non-blocking, even when blocking libraries are called underneath.
+- Using `block()` to extract results mid-pipeline or calling `subscribe()` in services without clear lifecycle ownership.
+- Using `flatMap` when business rules require sequential ordering, or raising concurrency without bounds.
+- Gathering an entire stream into memory with `collectList` or unbounded buffers when the source can be very large.
+- Retrying every error without considering idempotency, backoff, timeouts, and target service load.
+- Ignoring cancellation, causing work to continue even when clients no longer need results.
+- Testing only the happy path without checking errors, timeouts, demand, and slow-source behavior.
+- Evaluating performance with a simple benchmark without observing latency, heap, threads, connection pools, and queues under realistic load.
 
-## 14. Tiêu chí hoàn thành module
+## 14. Module completion criteria
 
-Người học hoàn thành module khi có thể giải thích mô hình Reactive Streams bằng ngôn ngữ của mình, xây dựng pipeline `Mono`/`Flux` cho một bài toán thực tế, kết hợp toán tử theo yêu cầu thứ tự và concurrency, chọn scheduler đúng chỗ, thiết kế xử lý lỗi có giới hạn, tích hợp I/O reactive, và viết test kiểm tra tín hiệu quan trọng. Người học cũng cần chỉ ra được nơi nào còn blocking, demand được xử lý thế nào, cancellation có tác dụng ra sao và metric nào giúp đánh giá hệ thống.
+Learners complete the module when they can explain the Reactive Streams model in their own words, build `Mono`/`Flux` pipelines for a practical problem, combine operators according to ordering and concurrency requirements, place schedulers appropriately, design bounded error handling, integrate reactive I/O, and write tests checking key signals. Learners must also be able to pinpoint where blocking remains, how demand is handled, how cancellation takes effect, and which metrics evaluate the system.
 
-Trình tự từ mô hình đến ứng dụng giúp mỗi kỹ thuật có chỗ đứng rõ ràng: hợp đồng giải thích cách dữ liệu được trao đổi; `Mono` và `Flux` biểu diễn publisher; toán tử mô tả biến đổi và phối hợp; scheduler xác định nơi thực thi; chính sách lỗi và cancellation quản lý vòng đời; tích hợp, kiểm thử và quan sát chứng minh pipeline hoạt động trong ứng dụng Java. Đây là nền tảng để tiếp tục học các chủ đề reactive nâng cao mà vẫn giữ được khả năng giải thích và kiểm soát hành vi của hệ thống.
+The progression from model to application gives each technique a clear place: the contract explains how data is exchanged; `Mono` and `Flux` represent publishers; operators describe transformations and coordination; schedulers determine where execution runs; error policies and cancellation manage lifecycle; integration, testing, and observability prove the pipeline works in a Java application. This provides the foundation for advancing to deeper reactive topics while retaining the ability to explain and control system behavior.

@@ -1,84 +1,84 @@
-# Exchange rate freshness: bảo vệ độ mới của tỷ giá
+# Exchange rate freshness: protecting rate recency
 
-## 1. Tỷ giá đúng định dạng vẫn có thể sai về nghiệp vụ
+## 1. A well-formed rate can still be wrong in business logic
 
-Trong chương **Currency Handling**, *exchange rate freshness* là khả năng xác định một tỷ giá còn đủ mới để dùng cho một hành động cụ thể hay không. Câu hỏi cần trả lời không chỉ là “tỷ giá bằng bao nhiêu”, mà còn là:
+In the **Currency Handling** chapter, *exchange rate freshness* is the ability to determine whether an exchange rate is still recent enough to be used for a specific action. The question to answer is not just "what is the rate," but also:
 
-> Tỷ giá này phản ánh dữ liệu vào thời điểm nào, lấy từ nguồn nào, và hệ thống còn được phép chấp nhận một giao dịch mới dựa trên nó đến lúc nào?
+> What point in time does this rate reflect, which source did it come from, and until when is the system still allowed to accept a new transaction based on it?
 
-Một tỷ giá có thể dương, có đủ chữ số thập phân và đến từ nhà cung cấp hợp lệ nhưng đã quá cũ. Nếu backend tiếp tục chấp nhận, người dùng có thể chọn thời điểm có lợi để mua bằng giá cũ, giữ một báo giá quá lâu rồi thực hiện, hoặc gửi lại yêu cầu đã hết hạn. Đây là rủi ro logic nghiệp vụ: các request riêng lẻ đều hợp lệ về cú pháp nhưng làm sai điều kiện mà sản phẩm đã cam kết.
+A rate can be positive, have sufficient decimal places, and come from a valid provider yet already be too stale. If the backend keeps accepting it, users can pick advantageous times to buy at an old price, hold a quote for too long before executing, or resubmit expired requests. This is a business logic risk: individual requests are syntactically valid yet violate the terms the product committed to.
 
-Ví dụ minh họa, không phải dữ liệu thị trường:
+Illustrative example, not market data:
 
-- Dữ liệu tham chiếu nói `1 USD = 25.000 VND` tại `09:00:00Z`.
-- Chính sách sản phẩm cho phép dùng dữ liệu đó để tạo và chấp nhận báo giá mới trong tối đa 120 giây.
-- Lúc `09:05:00Z`, cache vẫn trả về cùng giá trị.
-- Nếu backend chỉ kiểm tra cache hit và tỷ giá lớn hơn không, người gọi vẫn có thể giao dịch theo dữ liệu đã vượt giới hạn.
+- Reference data states `1 USD = 25,000 VND` at `09:00:00Z`.
+- Product policy allows using that data to create and accept new quotes for at most 120 seconds.
+- At `09:05:00Z`, the cache still returns the same value.
+- If the backend only checks for a cache hit and `rate > 0`, a caller can still trade on data past its limit.
 
-Độ mới của tỷ giá gắn với business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử lạm dụng. Nó không phải một thuộc tính giao diện có thể bảo vệ bằng đồng hồ đếm ngược trên trình duyệt.
+Rate freshness ties into business invariants, state machines, object-level authorization, transactions, idempotency, and abuse testing. It is not a UI property that can be enforced with a countdown timer in the browser.
 
-Bài này xét hai tình huống cần phân biệt: báo giá chỉ được chấp nhận khi dữ liệu còn đủ mới, và báo giá đã được bảo đảm bằng một cam kết riêng. Không mặc định rằng mọi hệ thống có cùng quy tắc hết hạn.
+This lesson examines two situations that must be distinguished: quotes accepted only while data remains fresh, and quotes backed by a separate guarantee commitment. Do not assume all systems share the same expiration rules.
 
-## 2. Phân biệt các mốc thời gian và loại giá
+## 2. Distinguishing timestamps and price types
 
-### 2.1. Một trường timestamp không đủ
+### 2.1. A single timestamp field is not enough
 
-| Mốc thời gian | Ý nghĩa | Điều không chứng minh được |
+| Timestamp | Meaning | What it does not prove |
 |---|---|---|
-| `observedAt` | Thời điểm tỷ giá phản ánh một quan sát hoặc lần xác định giá theo định nghĩa của nguồn | Không nhất thiết là thời điểm backend vừa nhận dữ liệu |
-| `publishedAt` | Thời điểm nguồn công bố bản dữ liệu, nếu có | Công bố lại không chắc là một quan sát mới |
-| `receivedAt` | Thời điểm connector hoặc backend nhận bản dữ liệu | Không làm dữ liệu nguồn mới hơn |
-| `cachedAt` | Thời điểm ghi vào cache | Không được dùng để thay thế tuổi của dữ liệu thị trường |
-| `quoteCreatedAt` | Thời điểm server tạo báo giá cho một nghiệp vụ | Không chứng minh tỷ giá đầu vào còn mới |
-| `expiresAt` | Hạn cuối được chấp nhận của báo giá theo chính sách | Không mặc nhiên có giá trị nếu client tự gửi |
-| `acceptedAt` | Thời điểm hệ thống quyết định chấp nhận lệnh theo giao thức đã định nghĩa | Không nhất thiết trùng thời điểm commit hoặc quyết toán bên ngoài |
+| `observedAt` | Time the rate reflects an observation or price determination per source definition | Not necessarily when the backend just received the data |
+| `publishedAt` | Time the source published the data record, if provided | Republishing does not guarantee a fresh observation |
+| `receivedAt` | Time the connector or backend received the data record | Does not make the source data any fresher |
+| `cachedAt` | Time written into the cache | Must not replace the age of market data |
+| `quoteCreatedAt` | Time the server created a quote for a business action | Does not prove the input rate is still fresh |
+| `expiresAt` | Final deadline for accepting the quote under policy | Not implicitly valid if supplied by the client |
+| `acceptedAt` | Time the system decides to accept the order per defined protocol | Does not necessarily match commit time or external settlement |
 
-Hợp đồng dữ liệu phải nói rõ `observedAt` là thời điểm giao dịch gần nhất, lần chụp giá, bản fixing theo ngày hay thời điểm giá bắt đầu có hiệu lực. Không thể đổi tên mọi timestamp của nhà cung cấp thành `observedAt` rồi suy ra cùng một ý nghĩa.
+The data contract must clarify whether `observedAt` is the latest trade time, snapshot time, daily fixing, or effective start time. You cannot rename every provider timestamp to `observedAt` and infer the same meaning.
 
-Nếu nguồn chỉ cung cấp thời gian nhận mà không có thông tin đáng tin cậy về thời gian của dữ liệu, hệ thống không thể khẳng định tuổi thật của tỷ giá chỉ từ timestamp cục bộ. Cần chính sách riêng dựa trên cam kết về độ trễ đầu nguồn, loại dữ liệu và mức rủi ro; không tự gán thời gian hiện tại để làm dữ liệu có vẻ mới.
+If a source provides only receipt time without reliable information about the data's own timestamp, the system cannot assert the rate's true age from local timestamps alone. A dedicated policy is needed based on upstream latency commitments, data type, and risk level; never stamp current time onto old data to make it look fresh.
 
-### 2.2. Giá tham chiếu khác giá thực hiện
+### 2.2. Reference rate vs. executable rate
 
-- **Reference rate:** giá tham chiếu để định giá, hiển thị hoặc làm đầu vào.
-- **Executable rate:** tỷ giá thực hiện theo chiều mua hoặc bán, có thể đã phản ánh spread và điều kiện sản phẩm.
-- **Quote:** báo giá cho một giao dịch cụ thể, gắn với số tiền, cặp tiền, chiều đổi, phí, cách làm tròn và thời hạn.
-- **Guaranteed quote:** báo giá được bảo đảm theo một cam kết có hiệu lực riêng, chẳng hạn cơ chế giữ giá hoặc khóa giá.
+- **Reference rate:** an indicative price used for pricing, display, or as an input.
+- **Executable rate:** an actionable rate for buying or selling, potentially reflecting spreads and product terms.
+- **Quote:** a price offer for a specific transaction, bound to an amount, currency pair, direction, fees, rounding rules, and expiration.
+- **Guaranteed quote:** a quote backed by a separately effective commitment, such as a rate-hold or rate-lock mechanism.
 
-Một giá tham chiếu mới không tự động là mức giá mà hệ thống được phép giao dịch không giới hạn. Báo giá phải gắn với số tiền hoặc hạn mức phù hợp. Một quote còn hạn cũng không chứng minh rằng dữ liệu nguồn vẫn đáp ứng quy tắc độ mới, trừ khi cách tính hạn đã bảo đảm điều đó hoặc một cam kết riêng cho phép.
+A fresh reference rate does not automatically become a rate at which the system can trade without limit. Quotes must bind to appropriate amounts or limits. Nor does an unexpired quote prove the source data still satisfies freshness rules, unless the expiration formula guaranteed that or a separate commitment permits it.
 
-### 2.3. Cache TTL khác hạn chấp nhận nghiệp vụ
+### 2.3. Cache TTL differs from business acceptance expiry
 
-Cache TTL quản lý thời gian lưu hoặc thời gian có thể tái sử dụng một bản ghi trong cache. Hạn nghiệp vụ quyết định có được tạo ra nghĩa vụ tiền tệ hay không.
+Cache TTL governs how long a cache entry is stored or can be reused. Business expiry governs whether a monetary obligation may be created.
 
-Ví dụ, TTL cache là 5 phút để phục vụ hiển thị, nhưng tuổi dữ liệu tối đa cho một giao dịch chỉ là 30 giây. Backend không được chấp nhận giao dịch trong toàn bộ 5 phút chỉ vì cache chưa hết hạn.
+For example, a cache TTL might be 5 minutes for display purposes, while the maximum data age for a transaction is only 30 seconds. The backend must not accept transactions across the full 5 minutes simply because the cache has not expired.
 
-Chiều ngược lại cũng cần chú ý: cache có TTL 10 giây nhưng dữ liệu nhận từ nguồn đã cũ 20 phút. Làm mới cache liên tục không biến dữ liệu đó thành mới.
+The reverse also requires attention: a cache with a 10-second TTL holding data that was already 20 minutes old when received from the source. Refreshing the cache continuously does not make that data fresh.
 
-## 3. Định nghĩa invariant và chính sách độ mới
+## 3. Defining invariants and freshness policies
 
-### 3.1. Mô hình nghiêm ngặt dùng trong ví dụ
+### 3.1. Strict model used in the examples
 
-Bài này dùng mô hình **báo giá không có cam kết giữ giá riêng**, với các điều kiện:
+This lesson uses a **quote without a separate rate-hold commitment** model, with these conditions:
 
 ~~~text
-source được phép dùng cho loại nghiệp vụ
-cặp tiền và chiều tỷ giá khớp với lệnh
+source is allowed for the operation type
+currency pair and rate direction match the order
 rate > 0
 observedAt <= receivedAt <= decisionTime
 decisionTime < observedAt + maxRateAge
 decisionTime < quote.expiresAt
-quote thuộc đúng actor hoặc chủ thể được phép sử dụng
-quote chưa được dùng cho một lệnh nghiệp vụ khác
-nội dung lệnh khớp nội dung quote bất biến
+quote belongs to the authorized actor or subject
+quote has not been used for another business order
+order contents match the immutable quote contents
 ~~~
 
-`decisionTime` là thời gian server dùng để quyết định chấp nhận. Trong mô hình này, timestamp tương lai bị từ chối thay vì tự kéo dài tuổi thọ dữ liệu. Hệ thống thực tế có thể cho phép một sai lệch đồng hồ nhỏ, nhưng phải định nghĩa rõ dung sai và cách tính hạn bảo thủ; không mặc nhiên cộng dung sai vào thời hạn giao dịch.
+`decisionTime` is the server timestamp used for the acceptance decision. In this model, future timestamps are rejected rather than extending data lifetime. Real systems may tolerate slight clock skew, but must explicitly define the tolerance and compute conservative deadlines; never implicitly add clock tolerance onto the trading window.
 
-Thời gian và khoảng thời gian phải dùng đơn vị, múi giờ và độ chính xác nhất quán. Có thể biểu diễn bằng instant UTC để trao đổi, rồi định dạng theo múi giờ người dùng khi hiển thị. Không so sánh chuỗi giờ địa phương thiếu ngày hoặc thiếu offset.
+Timestamps and durations must use consistent units, timezones, and precision. Exchange using UTC instants and format in the user's timezone only for display. Never compare local time strings lacking date or offset.
 
-### 3.2. Tuổi dữ liệu và hạn quote
+### 3.2. Data age and quote expiration
 
-Với quy tắc không có giữ giá riêng:
+Under rules without separate rate holds:
 
 ~~~text
 rateDeadline = observedAt + maxRateAge
@@ -87,44 +87,44 @@ quote.expiresAt =
     min(quoteCreatedAt + quoteTtl, rateDeadline)
 ~~~
 
-Nếu cần chừa thời gian cho độ lệch đồng hồ hoặc xử lý, có thể trừ một khoảng dự phòng đã định nghĩa khỏi hạn phù hợp. Khoảng dự phòng phải nhỏ hơn cửa sổ được phép và được quản lý như chính sách, không phải một hằng số tùy tiện ở mỗi service.
+If slack is needed for clock skew or processing, subtract a defined buffer from the appropriate deadline. The buffer must be smaller than the allowed window and managed as policy, not an arbitrary constant hardcoded per service.
 
-Ví dụ:
+Example:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative value |
 |---|---|
 | `observedAt` | `09:00:00Z` |
 | `receivedAt` | `09:00:02Z` |
-| `maxRateAge` | 120 giây |
+| `maxRateAge` | 120 seconds |
 | `quoteCreatedAt` | `09:01:45Z` |
-| `quoteTtl` | 60 giây |
-| Hạn theo tuổi dữ liệu | `09:02:00Z` |
-| Hạn theo TTL quote | `09:02:45Z` |
-| `quote.expiresAt` thực tế | `09:02:00Z` |
+| `quoteTtl` | 60 seconds |
+| Deadline by data age | `09:02:00Z` |
+| Deadline by quote TTL | `09:02:45Z` |
+| Effective `quote.expiresAt` | `09:02:00Z` |
 
-Quote này chỉ còn 15 giây để được chấp nhận. Nếu sản phẩm yêu cầu mỗi quote phải có ít nhất 20 giây sử dụng, server cần lấy dữ liệu mới hoặc từ chối tạo quote; không được kéo `expiresAt` vượt `rateDeadline`.
+This quote has only 15 seconds remaining to be accepted. If the product requires every quote to have at least 20 usable seconds, the server must fetch fresher data or decline to issue the quote; it must never push `expiresAt` past `rateDeadline`.
 
-Dùng khoảng nửa mở: hợp lệ khi `decisionTime < expiresAt`, hết hạn khi `decisionTime >= expiresAt`. Các thành phần phải thống nhất cùng quy ước, kể cả tại đúng mili giây hết hạn.
+Use a half-open interval: valid when `decisionTime < expiresAt`, expired when `decisionTime >= expiresAt`. All components must agree on the same convention, including at the exact expiration millisecond.
 
-### 3.3. Chọn thời điểm mà hệ thống cam kết
+### 3.3. Choosing the commitment timestamp
 
-Trong ví dụ của bài, hiệu lực được đánh giá tại `acceptedAt`, được xác lập trong vùng xử lý có khóa hoặc cập nhật có điều kiện rồi lưu cùng giao dịch.
+In the lesson's example, validity is evaluated at `acceptedAt`, established inside a locked region or conditional update and saved with the transaction.
 
-Nếu lệnh được chấp nhận tại `09:01:59Z` và commit tại `09:02:01Z`, nó có thể vẫn hợp lệ theo chính sách “chấp nhận trước hạn”. Không được mô tả thiết kế này là bảo đảm “commit trước hạn”.
+If an order is accepted at `09:01:59Z` and commits at `09:02:01Z`, it can still be valid under an "accepted before deadline" policy. Do not describe this design as guaranteeing "committed before deadline."
 
-Ngược lại, chỉ nhận HTTP request vào hàng đợi lúc `09:01:59Z` chưa có nghĩa là đã chấp nhận báo giá. Nếu worker chỉ quyết định lúc `09:02:10Z`, worker phải kiểm tra hạn tại thời điểm đó.
+Conversely, merely enqueueing an HTTP request at `09:01:59Z` does not mean the quote was accepted. If the worker only decides at `09:02:10Z`, the worker must check the deadline at that time.
 
-Nếu sản phẩm yêu cầu một mốc khác, như được nhà cung cấp xác nhận trước hạn, cần giao thức tương ứng với nhà cung cấp. Một lần so sánh đồng hồ ở API không đủ bảo đảm điều kiện đó.
+If the product requires a different milestone—such as confirmation by the provider before the deadline—an appropriate protocol with the provider is required. An API-level clock comparison alone cannot guarantee that condition.
 
-### 3.4. Freshness không đồng nghĩa với giá hợp lý
+### 3.4. Freshness does not imply a reasonable price
 
-Dữ liệu có thể mới nhưng sai chiều cặp tiền, sai nguồn, sai đơn vị hoặc có giá trị bất thường. Dữ liệu cũng có thể nằm trong giới hạn tuổi nhưng thị trường đã biến động mạnh trong khoảng đó.
+Data can be fresh yet have the wrong pair direction, wrong source, wrong units, or an anomalous value. Data can also be within the age limit even while the market moved sharply during that window.
 
-Vì vậy, cần kiểm tra cả nguồn, chiều tỷ giá, phạm vi giá trị, loại nghiệp vụ và các ngưỡng biến động mà sản phẩm định nghĩa. Giới hạn tuổi không thay thế các kiểm soát đó. Một ngưỡng phát hiện bất thường cũng không cho phép dùng dữ liệu vô thời hạn.
+Therefore, also check source, rate direction, value bounds, operation type, and product-defined volatility thresholds. Age limits do not replace those controls. Nor does an anomaly detector authorize using data indefinitely.
 
-## 4. Mô hình dữ liệu: rate snapshot và quote bất biến
+## 4. Data model: rate snapshot and immutable quote
 
-Có thể tách bản dữ liệu nguồn khỏi báo giá nghiệp vụ:
+Source data records can be separated from business quotes:
 
 ~~~text
 RateSnapshot
@@ -135,7 +135,7 @@ RateSnapshot
   quoteCurrency
   rate
   observedAt
-  publishedAt (nếu nguồn có)
+  publishedAt (if provided by source)
   receivedAt
   sourceKind
   qualityStatus
@@ -143,9 +143,9 @@ RateSnapshot
 FxQuote
   quoteId
   tenantId
-  actorId hoặc subjectId có quyền sử dụng
+  actorId or authorized subjectId
   sourceAccountId
-  destinationAccountId hoặc beneficiaryReference
+  destinationAccountId or beneficiaryReference
   sourceCurrency
   targetCurrency
   sourceAmount
@@ -161,62 +161,61 @@ FxQuote
   version
 ~~~
 
-Một dòng quote có thể chỉ lưu số tiền đã làm tròn cuối cùng và các tham chiếu đủ để tái dựng cách tính. Thiết kế cụ thể tùy sản phẩm, nhưng phải giữ được bằng chứng về giá và điều kiện đã được chấp thuận.
+A quote row can store just the final rounded amounts and enough references to reconstruct the calculation. Exact design depends on the product, but it must preserve evidence of the accepted price and terms.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-Chiều tỷ giá: 1 USD đổi được 25.000 VND ở giá tham chiếu.
-Chính sách giá ví dụ: executableRate = referenceRate × 0,996.
-Executable rate: 24.900 VND/USD.
+Rate direction: 1 USD converts to 25,000 VND at reference rate.
+Example pricing policy: executableRate = referenceRate × 0.996.
+Executable rate: 24,900 VND/USD.
 
-Source amount được đem đổi: 100 USD.
-Phí thu thêm ở tài khoản nguồn: 1 USD.
-Tổng ghi nợ: 101 USD.
-Số tiền nhận: 2.490.000 VND.
+Source amount to convert: 100 USD.
+Additional fee on source account: 1 USD.
+Total debit: 101 USD.
+Target amount received: 2,490,000 VND.
 ~~~
 
-Các con số và công thức spread chỉ phục vụ minh họa. Nếu phí được trừ vào số tiền đem đổi hoặc thu bằng loại tiền khác, quote phải biểu diễn đúng cách tính đó. Cần làm tròn theo quy tắc được lưu cùng chính sách, không để từng client tự quyết.
+These numbers and spread formula are purely illustrative. If the fee is deducted from the converted amount or charged in another currency, the quote must represent that calculation accurately. Rounding must follow rules stored with the policy, not left for each client to decide.
 
-Sau khi tạo quote, không cập nhật tỷ giá hoặc số tiền của quote đó tại chỗ. Khi điều kiện giá thay đổi, tạo quote mới có ID mới. Người dùng cần được xác nhận lại nếu giá, phí hoặc số tiền nhận thay đổi ngoài điều kiện đã chấp thuận.
+Once a quote is created, do not update its rate or amounts in place. When pricing terms change, create a new quote with a new ID. The user must re-confirm if price, fees, or target amount change outside accepted terms.
 
-Quote phải gắn với tài khoản nguồn và điều kiện sử dụng để người có một quote tốt không thể áp dụng nó cho tài khoản, người nhận hoặc số tiền khác. Quyền đọc quote cũng cần được bảo vệ, vì quote có thể chứa thông tin giao dịch hoặc tài khoản.
+Quotes must bind to the source account and usage conditions so that someone holding a favorable quote cannot apply it to another account, recipient, or amount. Read access to quotes must also be protected, as quotes may contain transaction or account details.
 
+## 5. From source data to acceptance decision
 
-## 5. Từ dữ liệu nguồn đến quyết định chấp nhận
+### 5.1. Validating on receipt
 
-### 5.1. Kiểm tra khi nhận dữ liệu
+The connector must confirm the source is allowed and verify:
 
-Connector cần xác nhận nguồn được phép sử dụng và kiểm tra:
+- Currency pair and rate direction are mapped unambiguously.
+- Numeric value is valid, positive, and within processable range.
+- Timestamp makes sense under the source contract and is not in the future beyond policy.
+- Sequence or revision is valid, if supplied by the source.
+- Late updates do not accidentally overwrite a newer snapshot with an older one.
+- Quality status permits transactional use, rather than display or analytics only.
 
-- Cặp tiền và chiều tỷ giá được ánh xạ rõ ràng.
-- Giá trị số hợp lệ, dương, trong phạm vi xử lý được.
-- Timestamp có ý nghĩa theo hợp đồng nguồn, không nằm tương lai ngoài chính sách.
-- Sequence hoặc revision phù hợp, nếu nguồn có cung cấp.
-- Bản cập nhật đến muộn không vô tình ghi đè snapshot mới bằng snapshot cũ.
-- Trạng thái chất lượng cho phép dùng vào giao dịch, thay vì chỉ cho hiển thị hoặc phân tích.
+If the provider supports restating published data, a new revision may correct the price for the same observation time. Corrections must be recorded and updated according to source rules; naively comparing timestamps and dropping equal timestamps can discard valid corrections.
 
-Nếu provider hỗ trợ chỉnh sửa dữ liệu đã công bố, một revision mới có thể sửa giá của cùng thời điểm quan sát. Cần lưu được sự kiện sửa và cập nhật theo quy tắc của nguồn; chỉ so sánh timestamp rồi bỏ mọi bản có timestamp bằng nhau có thể làm mất bản sửa hợp lệ.
+Store both the source timestamp and receipt timestamp. Upstream-to-system latency is an operational signal, not permission to rewrite observation history.
 
-Lưu cả thời điểm nguồn và thời điểm nhận. Độ trễ từ nguồn đến hệ thống là tín hiệu vận hành, nhưng không được dùng để viết lại lịch sử quan sát.
+### 5.2. Validating at quote creation
 
-### 5.2. Kiểm tra khi tạo quote
+When a user requests a conversion:
 
-Khi người dùng yêu cầu đổi tiền:
+1. Authenticate identity, tenant, and permissions on the source account.
+2. Normalize currency pair, conversion direction, amount, and fee policy.
+3. Select a snapshot matching the source, data type, and quality conditions.
+4. Check data age right when creating the quote.
+5. Compute final amounts with deterministic precision and rounding.
+6. Compute `expiresAt` from both data age and quote TTL.
+7. Save the immutable quote and return its ID and terms for user confirmation.
 
-1. Xác thực danh tính, tenant và quyền trên tài khoản nguồn.
-2. Chuẩn hóa cặp tiền, chiều đổi, số tiền và chính sách phí.
-3. Chọn snapshot đúng nguồn, loại dữ liệu và điều kiện chất lượng.
-4. Kiểm tra tuổi dữ liệu ngay lúc tạo quote.
-5. Tính số tiền cuối cùng với độ chính xác và làm tròn xác định.
-6. Tính `expiresAt` từ cả tuổi dữ liệu và thời hạn quote.
-7. Lưu quote bất biến và trả về ID cùng các điều kiện để người dùng xác nhận.
+Checking only at the connector leaves the snapshot able to go stale before the user requests a quote. Checking only at quote creation lets the user wait too long before confirming.
 
-Nếu chỉ kiểm tra ở connector, snapshot có thể đã cũ trước lúc người dùng yêu cầu quote. Nếu chỉ kiểm tra lúc tạo quote, người dùng có thể chờ quá lâu trước khi xác nhận.
+### 5.3. Re-checking at acceptance
 
-### 5.3. Kiểm tra lại khi chấp nhận
-
-Một lệnh xác nhận có thể chỉ cần:
+A confirmation command may only need:
 
 ~~~http
 POST /fx-conversions
@@ -229,41 +228,41 @@ Content-Type: application/json
 }
 ~~~
 
-Backend không cần nhận lại tỷ giá như một giá trị có quyền quyết định. Nếu request có thêm các trường dùng để người dùng xác nhận số tiền, chúng phải khớp với quote đã lưu; không được ghi đè quote.
+The backend does not need to receive the rate again as an authoritative value. If the request includes user-seen amounts for verification, they must match the stored quote; they must never overwrite the quote.
 
-Trong transaction chấp nhận, backend cần:
+Inside the acceptance transaction, the backend must:
 
-- Kiểm tra quyền đọc và sử dụng quote trong đúng phạm vi.
-- Kiểm tra trạng thái và hạn tại thời điểm quyết định sau khi đã chờ các khóa cần thiết.
-- Kiểm tra lại quyền ghi nợ, trạng thái tài khoản, tiền khả dụng, phê duyệt và hạn mức.
-- Ràng buộc quote với đúng lệnh, ngăn tiêu thụ hai lần.
-- Ghi nợ, ghi có hoặc ghi nhận nghĩa vụ đổi tiền theo mô hình sản phẩm.
-- Lưu ledger, kết quả idempotency và sự kiện cần gửi theo cùng ranh giới nguyên tử cục bộ.
+- Check read and usage permission for the quote in the proper scope.
+- Check state and expiry at the decision timestamp after waiting on required locks.
+- Re-check debit permission, account status, available funds, approvals, and limits.
+- Bind the quote to the exact order, preventing double consumption.
+- Debit, credit, or record the conversion obligation per the product model.
+- Persist ledger entries, idempotency result, and outbound events within the same local atomic boundary.
 
-Freshness không tạo quyền ghi nợ. Một quote còn hạn vẫn phải bị từ chối nếu quyền chi tiêu đã bị thu hồi theo giao thức đồng thời của hệ thống.
+Freshness does not grant debit permission. An unexpired quote must still be rejected if spending permissions were revoked under the system's concurrency protocol.
 
-### 5.4. State machine của quote
+### 5.4. Quote state machine
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Tạo quote hợp lệ
-    ACTIVE --> CONSUMED: Chấp nhận đúng quyền và trước hạn
-    ACTIVE --> EXPIRED: Đã tới hạn sử dụng
-    ACTIVE --> CANCELLED: Hủy theo chính sách
-    ACTIVE --> REPLACED: Tạo quote thay thế và vô hiệu quote cũ
+    [*] --> ACTIVE: Create valid quote
+    ACTIVE --> CONSUMED: Accepted with authority before expiry
+    ACTIVE --> EXPIRED: Usage deadline reached
+    ACTIVE --> CANCELLED: Cancelled per policy
+    ACTIVE --> REPLACED: Replacement quote created and old invalidated
     CONSUMED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
     REPLACED --> [*]
 ~~~
 
-Không phải hệ thống nào cũng cần lưu mọi trạng thái như trên. `EXPIRED` có thể được suy ra khi đọc dựa trên `expiresAt`. Dù có job đánh dấu hết hạn hay không, đường chấp nhận vẫn phải kiểm tra timestamp; job chạy chậm không được kéo dài hiệu lực.
+Not every system needs to persist every state above. `EXPIRED` can be derived on read from `expiresAt`. Whether or not an expiration job runs, the acceptance path must still check the timestamp; a lagging job must never extend validity.
 
-Tạo một quote mới không tự động làm quote cũ hết hiệu lực. Nếu sản phẩm chỉ cho phép một quote hoạt động cho một ý định giao dịch, cần lưu quan hệ thay thế và thực thi điều kiện đó nguyên tử. Nếu cho phép nhiều quote còn hạn, phải chủ động chấp nhận rủi ro người dùng chọn quote thuận lợi trong cửa sổ đã cam kết.
+Creating a new quote does not automatically invalidate old quotes. If the product allows only one active quote per transaction intent, persist the superseding relationship and enforce it atomically. If multiple valid quotes are allowed, explicitly accept the risk of the user picking the most favorable quote within the committed window.
 
-## 6. Java minh họa cách đánh giá độ mới
+## 6. Java illustration of freshness evaluation
 
-Đoạn mã sau là thành phần minh họa cho mô hình nghiêm ngặt ở trên. Nó không bao gồm repository, kiểm tra quyền, transaction, đầy đủ xử lý lỗi đầu vào hoặc tích hợp provider.
+The following snippet illustrates the strict model above. It omits repositories, authorization checks, transactions, full input error handling, and provider integration.
 
 ~~~java
 import java.math.BigDecimal;
@@ -300,7 +299,7 @@ final class RateFreshness {
             throw new IllegalArgumentException("Invalid exchange rate");
         }
 
-        // Mô hình nghiêm ngặt: không chấp nhận timestamp tương lai.
+        // Strict model: do not accept future timestamps.
         if (rate.observedAt().isAfter(rate.receivedAt())
                 || rate.receivedAt().isAfter(createdAt)) {
             throw new IllegalArgumentException("Invalid rate timestamps");
@@ -326,7 +325,7 @@ final class RateFreshness {
             FreshnessPolicy effectivePolicy,
             Instant acceptedAt) {
 
-        // Áp dụng cả giới hạn hiện hành nếu chính sách sản phẩm yêu cầu.
+        // Also enforce current limit if product policy requires it.
         Instant currentRateDeadline =
                 rate.observedAt().plus(effectivePolicy.maxRateAge());
 
@@ -340,47 +339,47 @@ final class RateFreshness {
 }
 ~~~
 
-Các điều kiện không thể suy ra chỉ từ đoạn mã:
+Conditions that cannot be inferred from the snippet alone:
 
-- Snapshot phải lấy từ kho dữ liệu tin cậy, đúng nguồn và cặp tiền; client không được tự tạo một `RateSnapshot` có timestamp mới.
-- Cấu hình phải được kiểm tra đầy đủ, kể cả giá trị rỗng, khoảng thời gian vượt phạm vi, giới hạn tối đa và lỗi phân tích timestamp. Lỗi thời gian phải từ chối giao dịch, không chuyển thành “bỏ qua freshness”.
-- `effectivePolicy` phải là chính sách có hiệu lực do server xác định. Không nhận `maxRateAge` hoặc `quoteTtl` từ request.
-- Trong ví dụ, chính sách hiện hành có thể rút ngắn cửa sổ khi chấp nhận, nhưng không tự kéo dài `storedQuoteExpiresAt`. Nếu sản phẩm bảo đảm chính sách tại lúc phát hành quote, cần cơ chế phiên bản và cam kết tương ứng, thay vì áp dụng tùy tiện quy tắc mới.
-- `acceptedAt` phải lấy sau khi chờ khóa và ngay tại điểm quyết định. Không truyền vào thời điểm lấy từ client, lúc bắt đầu request hoặc một giá trị cũ trước khi chờ hàng đợi.
+- Snapshots must come from a trusted store matching the source and currency pair; clients must never forge a `RateSnapshot` with fresh timestamps.
+- Configuration must be thoroughly validated, including null values, out-of-range durations, maximum caps, and timestamp parse errors. Time errors must reject the transaction, not degrade to "skip freshness."
+- `effectivePolicy` must be the effective policy determined by the server. Never accept `maxRateAge` or `quoteTtl` from the request.
+- In the example, the current policy can shorten the acceptance window, but never extends `storedQuoteExpiresAt`. If a product guarantees the policy active at quote issuance, appropriate versioning and commitment mechanics are needed rather than arbitrarily applying new rules.
+- `acceptedAt` must be sampled after acquiring locks and right at the decision point. Never pass a client timestamp, request-arrival timestamp, or stale value from before queue waiting.
 
-Nên truyền `Clock` hoặc một nguồn thời gian có thể kiểm soát vào tầng nghiệp vụ để kiểm thử. Khi dùng thời gian của cơ sở dữ liệu, cần biết hàm thời gian đang lấy thời điểm thực thi câu lệnh hay thời điểm bắt đầu transaction. Một giá trị bị cố định từ đầu transaction có thể đã cũ sau khi chờ khóa.
+Pass a `Clock` or controllable time source into the domain layer for testing. When using database time, know whether the DB function returns statement execution time or transaction start time. A value frozen at transaction start may already be stale after waiting on locks.
 
-Một nguyên tắc triển khai là dùng cùng nguồn thời gian chuẩn cho cả việc kiểm tra và lưu `acceptedAt`. Hệ thống nhiều node vẫn cần theo dõi độ lệch đồng hồ; định dạng UTC không tự đồng bộ hóa các đồng hồ vật lý.
+A solid implementation principle is using the same authoritative time source for both validating and persisting `acceptedAt`. Multi-node systems must also monitor clock drift; using UTC formatting does not synchronize physical clocks.
 
-## 7. Chấp nhận nguyên tử và xử lý retry
+## 7. Atomic acceptance and retry handling
 
-### 7.1. Không tách kiểm tra hạn khỏi việc tiêu thụ quote
+### 7.1. Do not separate expiry checks from quote consumption
 
-Luồng nguy hiểm:
+Dangerous flow:
 
 ~~~text
-Đọc quote → thấy còn hạn.
-Chờ khóa tài khoản hoặc gọi dịch vụ ngoài.
-Một khoảng thời gian trôi qua.
-Đánh dấu quote đã dùng và chuyển tiền mà không kiểm tra lại.
+Read quote → looks unexpired.
+Wait for account locks or call external service.
+Time elapses.
+Mark quote used and transfer funds without re-checking.
 ~~~
 
-Có thể khắc phục bằng một giao thức như:
+Fix with a protocol such as:
 
 ~~~text
 BEGIN
-  Nhận quyền xử lý idempotency trong đúng phạm vi.
-  Khóa quote, tài khoản và dữ liệu quyền theo thứ tự thống nhất.
-  Lấy decisionTime mới.
-  Kiểm tra quyền, nội dung quote, trạng thái, hạn và tuổi dữ liệu.
-  Tiêu thụ quote bằng thay đổi trạng thái có điều kiện.
-  Ghi nhận chuyển đổi, ledger, hạn mức, kết quả lệnh và outbox.
+  Claim idempotency right within the proper scope.
+  Lock quote, accounts, and authorization data in consistent order.
+  Sample fresh decisionTime.
+  Check permissions, quote contents, state, expiry, and data age.
+  Consume quote via conditional state transition.
+  Record conversion, ledger, limits, command result, and outbox.
 COMMIT
 ~~~
 
-Khóa quote ngăn hai transaction tiêu thụ cùng quote, nhưng không làm thời gian ngừng trôi. Kiểm tra hạn phải nằm ở điểm quyết định đã chọn sau thời gian chờ cần thiết. Các đường ghi khác cũng phải tuân theo cùng cơ chế bảo vệ trạng thái.
+Locking the quote stops two transactions from consuming the same quote, but does not freeze time. Expiry validation must sit at the chosen decision point after any required waits. All other write paths must follow the same state protection mechanism.
 
-SQL minh họa cho phần chuyển trạng thái sau khi đã giải quyết các điều kiện còn lại:
+Illustrative SQL for the state transition once remaining conditions are satisfied:
 
 ~~~sql
 UPDATE fx_quote
@@ -396,239 +395,238 @@ WHERE quote_id = :quote_id
   AND version = :expected_version;
 ~~~
 
-Ví dụ dùng quote gắn với một actor cá nhân. Với tài khoản tổ chức hoặc quyền đại diện, cần thay điều kiện `actor_id` bằng chính sách đối tượng tương ứng. Không bỏ kiểm tra quyền chỉ để hỗ trợ nhiều người dùng.
+The example binds the quote to an individual actor. For corporate accounts or delegated authority, replace the `actor_id` predicate with the appropriate object policy. Never drop authorization checks simply to support multiple users.
 
-Số dòng cập nhật phải bằng một. Câu lệnh không kiểm tra toàn bộ tuổi dữ liệu, quyền chi tiêu hoặc tiền khả dụng; các điều kiện đó vẫn phải được bảo vệ trong cùng giao thức. Nếu ghi tiền thất bại, thay đổi trạng thái quote cũng phải rollback.
+Affected rows must equal one. The statement does not check full data age, spending authority, or available funds; those conditions must still be guarded in the same protocol. If financial posting fails, the quote state change must also roll back.
 
-### 7.2. Retry sau hết hạn không luôn là lệnh mới
+### 7.2. Retries after expiry are not always new commands
 
-Giả sử conversion đã commit trước hạn nhưng client không nhận được response. Client retry sau `expiresAt`:
+Suppose a conversion committed before expiry, yet the client never received the response. The client retries after `expiresAt`:
 
-- Nếu đó là cùng lệnh đã commit, trả lại kết quả cũ sau kiểm tra quyền truy cập; không định giá lại, không chuyển tiền thêm.
-- Nếu lệnh chưa từng được chấp nhận thành công, quote hết hạn phải bị từ chối.
-- Nếu cùng khóa idempotency nhưng đổi `quoteId` hoặc nội dung ảnh hưởng đến lệnh, trả xung đột.
+- If it is the same already-committed command, return the prior result after read-authorization checks; do not reprice or move funds again.
+- If the command was never successfully accepted, the expired quote must be rejected.
+- If the same idempotency key is reused with a different `quoteId` or command-affecting content, return a conflict.
 
-Một khóa idempotency nên có phạm vi phù hợp, chẳng hạn:
+An idempotency key should have an appropriate scope, such as:
 
 ~~~text
 unique(tenantId, actorId, operationType, idempotencyKey)
-fingerprint = biểu diễn chuẩn hóa của quoteId và nội dung lệnh liên quan
+fingerprint = canonical representation of quoteId and relevant command contents
 ~~~
 
-Ràng buộc một quote chỉ được tiêu thụ cho một conversion vẫn cần tồn tại độc lập. Nếu chỉ dựa vào idempotency key của request, người gọi có thể gửi khóa mới để cố tiêu thụ quote lần nữa.
+The constraint that a quote can only be consumed for one conversion must still exist independently. Relying solely on the request's idempotency key lets a caller supply a new key to attempt consuming the quote again.
 
-Không tự tạo một quote mới dưới cùng khóa rồi thực hiện với số tiền nhận khác. Việc chấp nhận một giá mới phải tuân theo sự đồng ý hoặc giới hạn biến động giá mà người dùng đã cấp.
+Never silently create a new quote under the same key and execute with a different target amount. Accepting a new price must abide by user consent or price-tolerance limits granted by the user.
 
-### 7.3. Phê duyệt không làm quote sống mãi
+### 7.3. Approval does not make a quote live forever
 
-Trong luồng tổ chức, yêu cầu có thể chờ người phê duyệt lâu hơn tuổi thọ quote. Cần chọn một trong các chính sách rõ ràng:
+In organizational workflows, a request may wait for an approver longer than the quote's lifetime. Choose one of the clear policies:
 
-- Chỉ phê duyệt khi quote còn hạn và vẫn kiểm tra lại tại lúc chấp nhận.
-- Phê duyệt ý định hoặc hạn mức, sau đó tạo quote mới và xác nhận lại điều kiện giá theo quy tắc được định nghĩa.
-- Dùng một cơ chế giữ giá thực sự có đủ thời hạn và căn cứ bảo đảm.
+- Allow approval only while the quote is unexpired, and still re-check at acceptance time.
+- Approve the intent or limit, then generate a new quote and re-confirm pricing terms per defined rules.
+- Use a true rate-hold mechanism with sufficient duration and backing guarantee.
 
-Không đổi timestamp của quote sau khi được phê duyệt. Không để một phê duyệt cho 100 USD và một người nhận cụ thể áp dụng tự động cho số tiền hoặc bên nhận khác.
+Never alter a quote's timestamp after approval. Never allow an approval for 100 USD and a specific recipient to apply automatically to another amount or recipient.
 
+## 8. When may a quote outlive its source data?
 
-## 8. Khi nào một quote được phép sống lâu hơn dữ liệu nguồn?
+Not every quote must expire at `observedAt + maxRateAge`. A quote may be backed by a separate agreement valid for longer. In that case, old data is not being "refreshed"; the system is relying on **a different commitment basis**.
 
-Không phải mọi báo giá đều phải hết hạn tại `observedAt + maxRateAge`. Một báo giá có thể được bảo đảm bằng một thỏa thuận riêng có hiệu lực lâu hơn. Khi đó, dữ liệu cũ không được “làm mới”; hệ thống đang dựa vào **một căn cứ cam kết khác**.
-
-Cần lưu được các điều kiện như:
+You must store terms such as:
 
 ~~~text
 guaranteeReference
 guaranteeingParty
-guaranteedRate hoặc số tiền nhận được bảo đảm
-guaranteedSourceAmount hoặc hạn mức
+guaranteedRate or guaranteed target amount
+guaranteedSourceAmount or cap
 validUntil
-quyền sử dụng và điều kiện hủy
-providerQuoteId (nếu có)
-trạng thái đã giữ, đã dùng, đã hủy hoặc chưa rõ kết quả
+usage authority and cancellation conditions
+providerQuoteId (if any)
+state: reserved, used, cancelled, or uncertain outcome
 ~~~
 
-Invariant trở thành: giao dịch phải dùng đúng cam kết còn hiệu lực, đúng đối tượng, đúng số tiền và đúng điều kiện thực thi. Không chỉ thêm `guaranteed=true` do client gửi rồi bỏ kiểm tra tuổi dữ liệu.
+The invariant becomes: the transaction must use the exact valid commitment, matching subject, matching amount, and matching execution terms. Never just accept a client-sent `guaranteed=true` flag and skip data-age checks.
 
-Nếu chính hệ thống chịu rủi ro giữ giá, cần mô hình hóa ngân sách, hạn mức và nghĩa vụ tương ứng. Nếu nhà cung cấp bảo đảm, cần biết khi nào nhà cung cấp xem lệnh là đã được chấp nhận. Được API nội bộ chấp nhận trước hạn không tự chứng minh nhà cung cấp cũng sẽ thực hiện sau đó.
+If the system itself bears the rate-hold risk, model the corresponding budget, limits, and obligations. If a provider guarantees it, know when the provider considers an order accepted. Being accepted by an internal API before the deadline does not prove the provider will execute it later.
 
-Ví dụ, một worker đọc outbox chậm 30 giây có thể gửi lệnh sau thời hạn của provider. Outbox bảo đảm lưu được ý định gửi cùng transaction cục bộ; nó không kéo dài hiệu lực cam kết bên ngoài.
+For example, an outbox worker lagging 30 seconds may dispatch the order past the provider's deadline. An outbox guarantees persisting the intent to send alongside the local transaction; it does not extend an external commitment's validity.
 
-Khi kết quả bên ngoài chưa rõ vì timeout, không tự kết luận rằng quote chưa dùng rồi cho phép một lệnh đổi tiền thứ hai. Cần truy vấn, đối soát hoặc tiếp tục cùng định danh lệnh theo cơ chế của nhà cung cấp. Thay giá, hoàn tác hay giải phóng tiền đều phải có căn cứ trạng thái, tránh vừa thực hiện ngoài hệ thống vừa hoàn tiền trong hệ thống.
+When the external outcome is unclear due to a timeout, do not assume the quote was unused and allow a second conversion order. Query, reconcile, or continue with the same command identifier per the provider's mechanism. Repricing, reversing, or releasing funds must all be grounded in state evidence to avoid both executing externally and refunding internally.
 
-## 9. Cache, nguồn dự phòng và lịch thị trường
+## 9. Caches, fallback sources, and market schedules
 
-### 9.1. Nguyên tắc dùng dữ liệu cũ
+### 9.1. Principles for using stale data
 
-| Tình huống | Cách xử lý phù hợp |
+| Situation | Appropriate handling |
 |---|---|
-| Cache hit nhưng dữ liệu quá tuổi cho giao dịch | Không chấp nhận lệnh mới dựa trên snapshot đó |
-| Nguồn lỗi nhưng snapshot còn trong giới hạn đã định nghĩa | Có thể dùng nếu chính sách nguồn và chất lượng vẫn cho phép |
-| Snapshot đã quá tuổi, chưa có nguồn dự phòng hợp lệ | Tạm ngừng tạo hoặc chấp nhận báo giá theo luồng nghiêm ngặt |
-| Giao diện chỉ hiển thị thông tin tham khảo | Có thể hiển thị dữ liệu cũ nếu sản phẩm cho phép và ghi rõ thời điểm, tình trạng |
-| Có cam kết giữ giá riêng còn hiệu lực | Xử lý theo cam kết và trạng thái của nó, không đổi tuổi dữ liệu nguồn |
-| Nguồn có bản mới nhưng đến muộn hoặc sai thứ tự | Áp dụng quy tắc sequence, revision và thời điểm theo hợp đồng nguồn |
+| Cache hit, but data is too old for transactions | Do not accept new orders based on that snapshot |
+| Source failed, yet snapshot is still within defined bounds | May use if source policy and quality still allow |
+| Snapshot expired with no valid fallback source | Pause creating or accepting quotes under the strict flow |
+| UI showing reference information only | May display stale data if product allows and time/status are clearly labeled |
+| Separate valid rate-hold commitment exists | Handle per commitment and its state; do not alter source data age |
+| Source delivers newer record late or out of order | Apply sequence, revision, and timestamp rules per source contract |
 
-Một tác vụ refresh mỗi phút không chứng minh dữ liệu luôn mới dưới một phút. Tác vụ có thể lỗi, nguồn có thể trả lại bản cũ hoặc hàng đợi có thể bị chậm.
+A refresh task running every minute does not prove data is always under one minute old. The task can fail, the source can return stale records, or queues can lag.
 
-Cơ chế “trả bản cũ trong lúc tải bản mới” có thể hữu ích cho hiển thị, nhưng không được tự động trở thành chính sách chấp nhận giao dịch tiền tệ. Cần tách luồng có thể dùng dữ liệu cũ khỏi luồng có ràng buộc tuổi.
+A "serve stale while revalidating" pattern can help display flows, but must not automatically become the acceptance policy for monetary transactions. Separate flows that tolerate stale data from flows with strict age bounds.
 
-### 9.2. Nguồn dự phòng cần tương thích về nghĩa
+### 9.2. Fallback sources must be semantically compatible
 
-Không thay nguồn A bằng nguồn B chỉ vì B trả một con số mới hơn. Cần so khớp:
+Do not swap source A for source B simply because B returns a fresher number. Match:
 
-- Cùng cặp tiền và chiều quy đổi.
-- Cùng loại giá, chẳng hạn tham chiếu, mua, bán hoặc giá được phép thực hiện.
-- Ý nghĩa timestamp và độ trễ nguồn.
-- Chính sách spread, phí, hạn mức và làm tròn.
-- Điều kiện chấp nhận nguồn và ngưỡng chất lượng.
+- Same currency pair and conversion direction.
+- Same rate type, such as reference, bid, ask, or executable rate.
+- Timestamp semantics and source latency.
+- Spread, fee, limit, and rounding policies.
+- Source acceptance criteria and quality thresholds.
 
-Nếu phải nghịch đảo tỷ giá, cần định nghĩa đúng chiều và làm tròn theo chính sách. Không lấy giá mua của một chiều rồi mặc định nghịch đảo của nó chính là giá bán có thể thực hiện ở chiều ngược lại.
+If a rate must be inverted, define direction and rounding per policy. Never take the bid price of one direction and assume its reciprocal is the executable ask price in the opposite direction.
 
-Quote đã phát hành phải giữ nguồn và điều kiện giá của chính nó. Chuyển nguồn cho các quote mới không được sửa âm thầm quote cũ.
+Issued quotes must retain their own source and pricing terms. Switching sources for new quotes must not silently modify existing quotes.
 
-### 9.3. Không dùng sai lịch thị trường
+### 9.3. Do not misuse market schedules
 
-Một nguồn có thể công bố giá theo phiên, theo ngày hoặc chỉ khi có sự kiện. Trong khoảng không có phiên mới, một giá cũ theo thời gian thực có thể vẫn là bản công bố mới nhất.
+A source may publish prices per session, daily, or event-driven. Outside active sessions, a clock-time-old price may still be the latest published record.
 
-“Bản mới nhất” và “đủ mới để giao dịch” là hai khái niệm khác nhau. Sản phẩm phải định nghĩa có cho phép dùng giá đóng cửa hoặc fixing ngoài phiên hay không, trong thời gian nào, với loại nghiệp vụ và hạn mức nào.
+"Latest published" and "fresh enough to trade" are two different concepts. The product must define whether closing or fixing prices are allowed out-of-hours, during which windows, for which operation types, and under what limits.
 
-Nếu cho phép, lưu `sourceKind` và chính sách tương ứng để không gắn nhãn dữ liệu đó thành giá thị trường trực tiếp vừa được quan sát. Không nới ngưỡng tùy tiện chỉ vì hệ thống gặp lỗi nguồn; lịch dự kiến và sự cố nguồn là hai tình huống cần được nhận diện riêng.
+If allowed, store `sourceKind` and the corresponding policy so that data is not labeled as a freshly observed live market price. Never loosen thresholds arbitrarily during a source outage; planned market schedules and source outages are two distinct situations that must be identified separately.
 
-### 9.4. Phát hiện đồng hồ và độ trễ bất thường
+### 9.4. Detecting anomalous clocks and latency
 
-Nên theo dõi ít nhất:
+Monitor at least:
 
-- Tuổi snapshot được dùng để tạo quote và chấp nhận conversion.
-- Khoảng trễ giữa thời điểm nguồn và thời điểm nhận.
-- Thời gian từ lúc nhận dữ liệu tới lúc quote được dùng.
-- Độ trễ hàng đợi và thời gian chờ khóa.
-- Tần suất timestamp tương lai hoặc dữ liệu sai thứ tự.
-- Số lần từ chối vì stale rate, quote hết hạn hoặc nguồn không hợp lệ.
-- Tỷ lệ fallback và những lần nguồn dự phòng không đạt điều kiện.
+- Age of snapshots used to create quotes and accept conversions.
+- Delay between source timestamp and receipt timestamp.
+- Elapsed time from data receipt until quote consumption.
+- Queue lag and lock wait times.
+- Frequency of future timestamps or out-of-order records.
+- Rejection counts for stale rates, expired quotes, or invalid sources.
+- Fallback rate and instances where fallback sources fail criteria.
 
-Những chỉ số này giúp phân biệt “provider đang chậm” với “worker xử lý chậm” hoặc “đồng hồ node bị lệch”. Ngưỡng cảnh báo phải xuất phát từ cửa sổ chấp nhận thực tế của sản phẩm, không chỉ từ tỷ lệ lỗi HTTP.
+These metrics distinguish "provider is slow" from "worker is lagging" or "node clock drifted." Alert thresholds must derive from the product's actual acceptance window, not just HTTP error rates.
 
-Trong audit của conversion, lưu quote ID, snapshot ID, nguồn, phiên bản chính sách, `observedAt`, `expiresAt` và `acceptedAt`. Không chỉ lưu con số tỷ giá, vì con số đó không chứng minh giao dịch đã được chấp nhận đúng thời hạn.
+In conversion audit records, store quote ID, snapshot ID, source, policy version, `observedAt`, `expiresAt`, and `acceptedAt`. Storing only the numeric rate does not prove the transaction was accepted within its deadline.
 
-## 10. Những cách lạm dụng cần nhận diện
+## 10. Abuse patterns to recognize
 
-### 10.1. Sửa tỷ giá hoặc thời hạn trong request
+### 10.1. Altering rate or deadline in the request
 
-Người gọi gửi `rate` có lợi hơn, kéo dài `expiresAt` hoặc đổi `observedAt` thành hiện tại.
+The caller sends a more favorable `rate`, extends `expiresAt`, or changes `observedAt` to the current time.
 
-Biện pháp bảo vệ là dùng quote đã lưu hoặc nội dung quote được bảo vệ toàn vẹn bằng cơ chế server kiểm chứng. Dữ liệu do client trả lại chỉ là tham chiếu hoặc nội dung cần đối chiếu. Chữ ký hợp lệ của quote vẫn không thay thế kiểm tra trạng thái chưa dùng, quyền theo đối tượng và thời hạn hiện tại.
+The defense is using server-stored quotes or quote contents integrity-protected by a server-verified mechanism. Client-returned data serves only as a reference or comparison check. Even a valid quote signature does not replace checking unused state, object-level permission, and current expiration.
 
-Nếu dùng quote tự chứa được ký, phải xác thực khóa, phạm vi sử dụng, phiên bản, hết hạn và các trường đã ràng buộc. Vẫn cần cơ chế tiêu thụ hoặc định danh nghiệp vụ để ngăn phát lại khi sản phẩm yêu cầu quote dùng một lần.
+If using self-contained signed quotes, verify the key, usage scope, version, expiry, and bound fields. You still need a consumption mechanism or business identifier to prevent replay when the product requires single-use quotes.
 
-### 10.2. Làm mới timestamp mà không có quan sát mới
+### 10.2. Refreshing timestamps without a new observation
 
-Một tiến trình đọc cache cũ rồi ghi lại `cachedAt=now`. Service sau dùng `cachedAt` để tính tuổi tỷ giá, khiến dữ liệu sống mãi.
+A process reads a stale cache entry and rewrites `cachedAt=now`. Downstream services then use `cachedAt` to compute rate age, keeping the data alive forever.
 
-Giữ nguyên timestamp nguồn và nguồn gốc dữ liệu qua mọi lớp cache. Mỗi lần copy không được trở thành một lần quan sát giá mới.
+Preserve the source timestamp and data provenance across all cache layers. Copying a value must never count as a new price observation.
 
-### 10.3. Giữ nhiều quote rồi chọn quote có lợi
+### 10.3. Holding multiple quotes and picking the best one
 
-Người dùng liên tục xin quote ở nhiều thời điểm và chỉ sử dụng quote tốt nhất khi thị trường đã đổi. Trong giới hạn mà sản phẩm đã chấp thuận, đây có thể là hành vi hợp lệ; nhưng nếu mô hình giá không dự tính quyền lựa chọn đó, hệ thống sẽ chịu rủi ro ngoài dự kiến.
+A user repeatedly requests quotes at different times and only executes the best one after the market moves. Within limits approved by the product, this may be legitimate behavior; if the pricing model did not price in that optionality, the system faces unexpected exposure.
 
-Cần quy định thời hạn, số lượng quote hoạt động, phạm vi số tiền, điều kiện thay thế hoặc chi phí giữ giá. Giới hạn tần suất có thể giảm lạm dụng tài nguyên, nhưng không thay thế điều kiện hết hạn và phạm vi quote.
+Define expirations, active-quote counts, amount scopes, replacement rules, or rate-hold costs. Rate limiting reduces resource abuse, yet does not replace expiry and quote-scope controls.
 
-### 10.4. Bỏ qua phê duyệt hoặc dùng quote của người khác
+### 10.4. Bypassing approval or using another user's quote
 
-Một người lấy `quoteId` từ log, lịch sử hoặc tài khoản khác, rồi xác nhận bằng danh tính của mình. Một người khác thay tài khoản nguồn sau khi quote đã được duyệt.
+Someone extracts a `quoteId` from logs, history, or another account and confirms it under their own identity. Another changes the source account after a quote was approved.
 
-Backend phải kiểm tra quan hệ đối tượng, quyền chi tiền và nội dung đã phê duyệt. Quote khó đoán không tạo ra quyền sử dụng. Những thay đổi ảnh hưởng tới nghĩa vụ tiền tệ phải làm mất hiệu lực chấp thuận cũ hoặc đi qua quy trình sửa đổi đã định nghĩa.
+The backend must verify object relationships, spending permission, and approved contents. An unpredictable quote ID does not grant permission to use it. Changes affecting the monetary obligation must invalidate prior approvals or pass through a defined amendment workflow.
 
-### 10.5. Đẩy request vào hàng đợi trước hạn
+### 10.5. Flooding the queue before expiration
 
-Người gọi gửi hàng loạt request gần hết hạn và kỳ vọng chỉ cần timestamp lúc nhận HTTP là đủ. Nếu worker dùng thời gian đó thay vì điểm quyết định, quote có thể được chấp nhận lâu sau cửa sổ cho phép.
+Callers submit bursts of requests right before expiry expecting the HTTP arrival timestamp to suffice. If workers use that timestamp instead of the decision point, quotes can be accepted long after the allowed window.
 
-Ghi tách `requestReceivedAt` và `acceptedAt`. Không dùng mốc thứ nhất thay cho mốc thứ hai trong mô hình của bài.
+Record `requestReceivedAt` and `acceptedAt` separately. Never substitute the first for the second in this lesson's model.
 
-### 10.6. Dùng lỗi nguồn để kéo dài giá cũ
+### 10.6. Exploiting feed errors to extend stale prices
 
-Người dùng chờ lúc provider gián đoạn hoặc cố gây áp lực lên refresh để tận dụng quy tắc “nếu lỗi thì dùng giá gần nhất mãi mãi”.
+Users wait for a provider outage or try to stress refresh pipelines to exploit a "on error, use the last known price indefinitely" rule.
 
-Không kéo dài hạn khi lỗi. Nếu sản phẩm có chế độ giá dự phòng được phê duyệt, nó phải có giới hạn tuổi, hạn mức, nguồn và điều kiện riêng, đồng thời được ghi nhận trong audit.
+Never extend deadlines on error. If the product has an approved fallback pricing mode, it must carry its own age limits, caps, source, and conditions, and be recorded in the audit log.
 
-## 11. Kiểm thử tình huống tấn công và ranh giới thời gian
+## 11. Testing attack scenarios and time boundaries
 
-Các ví dụ dưới đây dùng đồng hồ điều khiển được, không cần chờ thời gian thực. Cố định dữ liệu ở `09:00:00Z`, `maxRateAge=120s`, quote được tạo lúc `09:01:45Z` với `quoteTtl=60s`. Hạn hợp lệ là `09:02:00Z`.
+The examples below use a controllable clock rather than waiting in real time. Fix the data at `09:00:00Z`, `maxRateAge=120s`, quote created at `09:01:45Z` with `quoteTtl=60s`. The valid deadline is `09:02:00Z`.
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Result to prove |
 |---|---|
-| Tạo quote từ dữ liệu đã quá tuổi | Bị từ chối; không phát hành quote có hiệu lực giả |
-| Tạo quote lúc 09:01:45 | Hạn là 09:02:00, không phải 09:02:45 |
-| Chấp nhận ngay trước 09:02:00 | Có thể thành công nếu mọi điều kiện khác hợp lệ |
-| Chấp nhận đúng 09:02:00 | Bị từ chối theo quy tắc hết hạn tại biên |
-| Chấp nhận sau 09:02:00 | Bị từ chối; không có biến động tiền |
-| Client kéo dài `expiresAt` hoặc sửa `observedAt` | Không ảnh hưởng điều kiện server |
-| Client chỉnh đồng hồ hoặc múi giờ | Không kéo dài quote |
-| Dữ liệu nguồn có timestamp tương lai | Bị từ chối hoặc cách ly theo chính sách đã chọn, không nhận tuổi âm là còn mới |
-| Cache vừa được ghi lại từ snapshot cũ | `observedAt` không đổi; dữ liệu vẫn bị coi là cũ |
-| Provider trả lại cùng bản cũ sau refresh | Không được xem đó là một quan sát mới |
-| Snapshot cũ đến sau snapshot mới | Không làm cache hoặc kho dữ liệu lùi về bản cũ ngoài quy tắc revision |
-| Quote được gửi trước hạn nhưng worker quyết định sau hạn | Bị từ chối trong mô hình chấp nhận của bài |
-| Request chờ khóa qua thời điểm hết hạn | Kiểm tra sau khi có khóa và từ chối |
-| Người khác dùng quote còn hạn | Bị từ chối theo quyền đối tượng; không lộ chi tiết ngoài phạm vi |
-| Thay số tiền, chiều tiền hoặc tài khoản sau khi duyệt | Không dùng lại quote và phê duyệt cũ trái chính sách |
-| Hai request đồng thời tiêu thụ cùng quote | Chỉ một conversion có thể được chấp nhận |
-| Dùng khóa idempotency khác để tiêu thụ lại quote | Không tạo conversion thứ hai |
-| Retry sau hết hạn với lệnh đã commit | Trả kết quả cũ theo quyền đọc, không chuyển tiền thêm |
-| Retry sau hết hạn với lệnh chưa được chấp nhận | Bị từ chối; không dùng timestamp request cũ |
-| Cùng khóa idempotency nhưng đổi quote | Báo xung đột, không thay lệnh âm thầm |
-| Lỗi ghi ledger hoặc ghi có trong transaction | Rollback cả biến động tiền, tiêu thụ quote và dữ liệu hạn mức liên quan |
-| Provider gián đoạn, snapshot đã quá tuổi | Không tạo hoặc chấp nhận lệnh mới theo luồng nghiêm ngặt |
-| Fallback có chiều tỷ giá hoặc loại giá khác | Bị từ chối trước khi tạo nghĩa vụ tiền tệ |
-| Provider timeout sau khi có thể đã thực hiện | Không tự tạo lệnh thứ hai hoặc tự kết luận chưa đổi tiền |
-| Quote được bảo đảm nhưng cam kết đã hết hạn hoặc sai số tiền | Bị từ chối dù snapshot lịch sử vẫn được lưu |
-| Hạn mức độ mới được siết trong lúc quote đang hoạt động | Tuân theo chính sách phiên bản đã công bố; không tự kéo dài hạn đã lưu |
+| Create quote from already-stale data | Rejected; no pseudo-valid quote issued |
+| Create quote at 09:01:45 | Expiry is 09:02:00, not 09:02:45 |
+| Accept right before 09:02:00 | Can succeed if all other conditions are valid |
+| Accept at exact 09:02:00 | Rejected under boundary expiration rule |
+| Accept after 09:02:00 | Rejected; no monetary movement |
+| Client extends `expiresAt` or edits `observedAt` | No impact on server conditions |
+| Client shifts clock or timezone | Does not extend quote |
+| Source data has future timestamp | Rejected or quarantined per policy; negative age is not treated as fresh |
+| Cache just rewritten from old snapshot | `observedAt` unchanged; data still treated as stale |
+| Provider returns same old record after refresh | Not treated as a new observation |
+| Older snapshot arrives after newer snapshot | Does not roll back cache or store outside revision rules |
+| Quote submitted before deadline, worker decides after deadline | Rejected in this lesson's acceptance model |
+| Request waits on lock past expiration | Checked after acquiring lock and rejected |
+| Another user uses an unexpired quote | Rejected by object authorization; no out-of-scope details leaked |
+| Change amount, direction, or account after approval | Old quote and approval cannot be reused against policy |
+| Two concurrent requests consume the same quote | Only one conversion can be accepted |
+| Use a different idempotency key to re-consume quote | Does not create a second conversion |
+| Retry after expiry for an already-committed order | Returns old result per read permissions; no extra funds moved |
+| Retry after expiry for an unaccepted order | Rejected; does not use old request timestamp |
+| Same idempotency key, swapped quote | Reports conflict; does not silently alter the order |
+| Error writing ledger or credit inside transaction | Rolls back balance movement, quote consumption, and related limit data |
+| Provider outage, snapshot expired | Does not create or accept new orders under the strict flow |
+| Fallback has different rate direction or price type | Rejected before creating monetary obligation |
+| Provider timeout after possible execution | Does not auto-create a second order or assume no conversion happened |
+| Guaranteed quote with expired commitment or wrong amount | Rejected even if historical snapshot remains stored |
+| Freshness window tightened while quote is active | Follows published versioned policy; does not silently extend stored deadline |
 
-Kiểm thử đồng thời cần điều khiển thời điểm các request gặp nhau, chẳng hạn dùng barrier trong môi trường kiểm thử. Không dựa vào sleep ngẫu nhiên rồi suy ra race condition đã được xử lý.
+Concurrency tests must control when requests collide, such as using a barrier in the test environment. Never rely on random sleeps and conclude a race condition is fixed.
 
-Kiểm tra kết quả bền vững, không chỉ mã HTTP:
+Verify durable outcomes, not just HTTP status codes:
 
 ~~~text
-Số conversion được chấp nhận.
-Quote nào đã bị tiêu thụ và gắn với conversion nào.
-Số dư, khoản giữ và hạn mức đã dùng.
-Các bút toán ledger cùng loại tiền và chiều quy đổi.
-Bản ghi idempotency cùng fingerprint.
-acceptedAt so với expiresAt và rateDeadline.
-Trạng thái lệnh gửi ra ngoài và dấu vết đối soát.
+Number of accepted conversions.
+Which quote was consumed and which conversion it bound to.
+Balances, holds, and consumed limits.
+Ledger entries with currency and conversion direction.
+Idempotency record with fingerprint.
+acceptedAt compared to expiresAt and rateDeadline.
+Outbound command status and reconciliation trail.
 ~~~
 
-Với lệnh bị từ chối vì hết hạn, có thể lưu audit từ chối nhưng không được có tác động tiền tệ hoặc tiêu thụ hạn mức ngoài chính sách. Với lệnh đã commit rồi retry, phải chứng minh chỉ có một tác động tiền tệ.
+For orders rejected due to expiry, an audit rejection may be recorded, but there must be no monetary impact or out-of-policy limit consumption. For retries of committed orders, prove that only a single monetary effect occurred.
 
-Có thể kiểm tra các tính chất qua nhiều chuỗi thao tác:
+Properties to verify across multi-operation sequences:
 
 ~~~text
-Mọi conversion mới trong mô hình nghiêm ngặt đều có:
+Every new conversion in the strict model satisfies:
   acceptedAt < quote.expiresAt
   acceptedAt < snapshot.observedAt + effectiveMaxRateAge
 
-Không quote dùng một lần nào gắn với hai conversion thành công.
-Không retry nào sửa giá trị đã chấp nhận của conversion cũ.
-Không thao tác cache nào tự tăng thời điểm quan sát của dữ liệu nguồn.
-Mọi conversion đều truy được quote, snapshot, nguồn và chính sách giá.
+No single-use quote binds to two successful conversions.
+No retry alters the accepted values of a committed conversion.
+No cache operation increments the observation time of source data.
+Every conversion traces back to its quote, snapshot, source, and pricing policy.
 ~~~
 
-Khi chuyển sang mô hình giữ giá có bảo đảm, thay invariant tuổi dữ liệu tại lúc chấp nhận bằng các invariant cam kết tương ứng. Không giữ một kiểm thử luôn bỏ qua freshness chỉ vì hệ thống có một trường `guaranteed`.
+When switching to a guaranteed rate-hold model, replace the data-age invariant at acceptance with the corresponding commitment invariants. Never leave a test unconditionally bypassing freshness checks simply because a `guaranteed` field exists.
 
-## 12. Rà soát một đường xử lý tỷ giá
+## 12. Reviewing an exchange-rate processing path
 
-Có thể lần theo một giao dịch đổi tiền qua chuỗi sau:
+A currency conversion flow can be traced along this chain:
 
 ~~~text
-Nguồn dữ liệu và ý nghĩa timestamp
-    → snapshot đúng cặp tiền và chiều đổi
-    → tuổi dữ liệu theo chính sách
-    → quote bất biến và có quyền sử dụng
-    → thời hạn được tính từ căn cứ hợp lệ
-    → kiểm tra tại điểm chấp nhận thực tế
-    → tiêu thụ quote và cập nhật tiền nguyên tử
-    → retry, hệ thống ngoài và đối soát
+Data source and timestamp semantics
+    → snapshot with exact currency pair and direction
+    → data age per policy
+    → immutable quote with usage authority
+    → deadline computed from valid basis
+    → check at actual acceptance point
+    → atomic quote consumption and balance update
+    → retries, external systems, and reconciliation
 ~~~
 
-Với mỗi bước, xác định dữ liệu nào do server chứng minh, mốc thời gian nào đang được dùng và điều gì có thể thay đổi trước khi quyết định được lưu bền vững.
+At each step, identify which data is server-proven, which timestamp is being used, and what can change before the decision is durably persisted.
 
-Một luồng bảo vệ tốt độ mới tỷ giá phải giải thích được **đã dùng dữ liệu nào, dữ liệu đó phản ánh thời điểm nào, căn cứ nào cho phép dùng nó, và lệnh được chấp nhận vào lúc nào**. Chỉ có một con số tỷ giá và trạng thái cache hit chưa đủ để bảo vệ quy tắc nghiệp vụ.
+A sound rate-freshness defense can explain **which data was used, what point in time it reflects, what basis authorized using it, and when the order was accepted**. Having just a numeric rate and a cache hit is not enough to protect business logic.

@@ -1,58 +1,58 @@
-# Chọn thứ tự tính theo quan hệ phụ thuộc
+# Choosing Evaluation Order by Dependency Graph
 
-**Quy hoạch động** (*dynamic programming – DP*) không chỉ là việc viết một công thức truy hồi rồi đưa vào vòng lặp. Mỗi trạng thái thường cần kết quả của **những trạng thái khác**. Nếu tính trạng thái mới trước khi dữ liệu nó phụ thuộc đã sẵn sàng, chương trình có thể đọc giá trị mặc định, dùng nhầm phiên bản cũ/mới của mảng hoặc đưa ra kết quả sai dù công thức truy hồi hoàn toàn đúng.
+**Dynamic programming (DP)** is not just writing a recurrence and dropping it into a loop. Each state typically requires the results of **other states**. Computing a new state before the data it depends on is ready can make the program read default values, mix old and new array layers, or return wrong results even when the recurrence itself is completely correct.
 
-**Chọn thứ tự tính theo quan hệ phụ thuộc** nghĩa là tìm một thứ tự xử lý sao cho **mọi trạng thái cần thiết cho một trạng thái đều đã được tính trước trạng thái đó**. Có thể hình dung các trạng thái tạo thành một **đồ thị phụ thuộc có hướng**: mỗi cạnh đi từ trạng thái được dùng tới trạng thái sử dụng nó. Nếu đồ thị này không có chu trình, một **thứ tự tô-pô** (*topological order*) cho phép tính bottom-up chính xác.
+**Choosing evaluation order by dependency graph** means finding a processing order such that **every state needed by a state has already been computed before that state**. You can picture states forming a **directed dependency graph**: each edge points from a state being used to a state that uses it. If this graph is acyclic, a **topological order** enables accurate bottom-up evaluation.
 
-Bài học đi từ cách nhận diện cạnh phụ thuộc, xác định trạng thái cơ sở, chọn vòng lặp, đến các ví dụ quan trọng: DP một chiều, đường đi trên lưới, ba lô 0/1 với chiều duyệt dung lượng, DP trên DAG, DP theo độ dài đoạn và theo tập con. Điểm nhấn là **sắp thứ tự theo dữ liệu cần dùng, không theo cảm giác về cách đánh chỉ số**.
+This lesson progresses from identifying dependency edges, base states, and loop choices to key examples: 1D DP, grid paths, 0/1 knapsack with capacity scan direction, DP on a DAG, interval DP, and subset DP. The core takeaway is **ordering by data dependencies, not by gut feeling about index numbering**.
 
-## 1. Trạng thái, công thức truy hồi và quan hệ phụ thuộc
+## 1. States, Recurrences, and Dependency Relations
 
-Một mô hình DP thường gồm:
+A DP model typically consists of:
 
-1. **Trạng thái:** ký hiệu \(dp[s]\), chứa câu trả lời của một bài toán con được xác định bởi \(s\).
-2. **Trạng thái cơ sở:** những giá trị biết trực tiếp, không cần các bài toán con chưa giải.
-3. **Chuyển trạng thái:** công thức lấy các trạng thái nhỏ hơn hoặc đã có để tính trạng thái mới.
-4. **Thứ tự tính:** bảo đảm các giá trị ở vế phải đã đúng trước khi thực hiện phép tính ở vế trái.
-5. **Đầu ra:** một hoặc nhiều trạng thái cần đọc sau khi hoàn tất.
+1. **State:** denoted \(dp[s]\), holding the answer to a subproblem identified by \(s\).
+2. **Base states:** values known directly without depending on unsolved subproblems.
+3. **State transition:** formula combining smaller or already-solved states to compute a new state.
+4. **Evaluation order:** ensures every right-hand-side value is already accurate before computing the left-hand side.
+5. **Output:** one or more states read after completion.
 
-Viết tổng quát:
+In general form:
 
 \[
 dp[s]=G_s\bigl(dp[p_1],dp[p_2],\ldots,dp[p_t],input\bigr).
 \]
 
-Ta gọi \(p_1,\ldots,p_t\) là **tiền nhiệm** (*dependencies*) của \(s\). Nếu có cạnh \(p\to s\), thứ tự tính phải xếp \(p\) **trước** \(s\).
+We call \(p_1,\ldots,p_t\) the **dependencies** (predecessors) of \(s\). Whenever an edge \(p\to s\) exists, the evaluation order must place \(p\) **before** \(s\).
 
-Ví dụ Fibonacci:
+Fibonacci example:
 
 \[
 F(0)=0,\quad F(1)=1,\quad F(i)=F(i-1)+F(i-2)\quad (i\ge2).
 \]
 
-Để tính \(F(5)\), phải tính đúng \(F(3)\) và \(F(4)\); để tính \(F(4)\), cần \(F(2)\) và \(F(3)\). Thứ tự đơn giản là:
+To compute \(F(5)\), \(F(3)\) and \(F(4)\) must already be right; to compute \(F(4)\), \(F(2)\) and \(F(3)\) are needed. A simple order is:
 
 ~~~text
 F[0], F[1], F[2], F[3], F[4], F[5]
 ~~~
 
-Duyệt \(i\) tăng từ 2 tới n thỏa quan hệ phụ thuộc. Duyệt \(i\) **giảm từ n về 2** với mảng chưa tính không đúng: nhiều trạng thái ở vế phải còn chưa có giá trị.
+Iterating \(i\) upward from `2` to `n` respects the dependency relation. Iterating \(i\) **downward from `n` to `2`** on an uncomputed array is wrong: values on the right-hand side do not yet exist.
 
-**Quan hệ phụ thuộc quyết định thứ tự**, không phải tên biến hay việc một trạng thái có “chỉ số lớn hơn”. Với công thức \(dp[i]=dp[i+1]+cost[i]\), các phụ thuộc đi từ chỉ số lớn sang nhỏ, nên **duyệt i giảm** mới phù hợp.
+**Dependencies dictate order**, not variable names or which state has a "larger index." With \(dp[i]=dp[i+1]+cost[i]\), dependencies point from larger indices to smaller ones, so **decreasing `i`** is the right traversal.
 
-## 2. Đồ thị phụ thuộc và thứ tự tô-pô
+## 2. Dependency Graphs and Topological Order
 
-Tạo một đỉnh cho mỗi trạng thái DP; thêm cạnh:
+Create one vertex per DP state and add a directed edge:
 
 \[
 u\rightarrow v
 \]
 
-khi công thức tính \(dp[v]\) cần \(dp[u]\).
+whenever computing \(dp[v]\) requires \(dp[u]\).
 
-Nếu đồ thị phụ thuộc là **DAG** (*directed acyclic graph – đồ thị có hướng không chu trình*), luôn có ít nhất một thứ tự tô-pô: danh sách các đỉnh sao cho **mọi cạnh \(u\to v\) đều đặt u trước v**.
+If the dependency graph is a **DAG** (*directed acyclic graph*), there is always at least one topological order: a vertex ordering where **every edge \(u\to v\) places `u` before `v`**.
 
-Ví dụ đồ thị phụ thuộc cho các trạng thái Fibonacci từ F[0] tới F[4]:
+Example dependency graph for Fibonacci states `F[0]` through `F[4]`:
 
 ~~~text
 F[0] -> F[2]
@@ -61,84 +61,84 @@ F[2] -> F[3], F[4]
 F[3] -> F[4]
 ~~~
 
-Một thứ tự tô-pô hợp lệ là F[0], F[1], F[2], F[3], F[4]. Trong một đồ thị khác, có thể có nhiều thứ tự hợp lệ; các trạng thái **không phụ thuộc lẫn nhau** có thể đổi chỗ.
+One valid topological order is `F[0], F[1], F[2], F[3], F[4]`. In other graphs, multiple valid orders may exist; states with **no dependency between them** can be reordered.
 
-Một nguyên tắc kiểm tra rất thực dụng:
+A very practical rule of thumb:
 
-> Trước khi viết vòng lặp, hãy hỏi: **Để tính ô này, chính xác những ô nào phải đúng trước?** Sau đó chọn chiều duyệt khiến mọi ô đó có mặt.
+> Before writing a loop, ask: **To compute this cell, which exact cells must already be accurate?** Then choose a traversal direction that ensures all of them are ready.
 
-Thứ tự tô-pô không nhất thiết phải được tính bằng một thuật toán đồ thị. Đối với DP theo chỉ số, lưới hay khoảng, nó thường được **mã hóa trong thứ tự các vòng for**. Chỉ khi quan hệ phụ thuộc phức tạp hoặc được cung cấp bằng danh sách cạnh thì mới cần dùng thuật toán sắp xếp tô-pô tổng quát.
+Topological order need not be computed by an explicit graph algorithm. For index, grid, or interval DP, it is usually **encoded directly in the loop order**. Only when dependencies are irregular or supplied as an edge list is a general topological sort needed.
 
-### Bảng chọn nhanh thứ tự theo công thức
+### Quick Reference Table: Recurrence to Evaluation Order
 
-| Quan hệ truy hồi | Trạng thái phải tính trước | Thứ tự thường phù hợp |
+| Recurrence | States Needed Earlier | Usually Appropriate Order |
 |---|---|---|
-| \(dp[i]\leftarrow dp[i-1],dp[i-2]\) | Chỉ số nhỏ hơn | i **tăng** |
-| \(dp[i]\leftarrow dp[i+1]\) | Chỉ số lớn hơn | i **giảm** |
-| \(dp[i][j]\leftarrow dp[i-1][j],dp[i][j-1]\) | Ô phía trên và bên trái | Hàng tăng, cột tăng |
-| \(dp[l][r]\leftarrow dp[l][m],dp[m+1][r]\) | Đoạn con ngắn hơn | **Độ dài đoạn tăng** |
-| \(dp[mask]\leftarrow dp[mask\setminus\{b\}]\) | Tập con thực sự | Số bit hoặc số nguyên mask tăng, nếu cách đánh chỉ số phù hợp |
-| \(dp[v]\leftarrow dp[u]\) với cạnh \(u\to v\) trong DAG | Các đỉnh tiền nhiệm | **Thứ tự tô-pô** |
-| DP 0/1 ba lô nén bộ nhớ | Lớp trạng thái của **đồ vật trước** | Duyệt dung lượng **giảm** cho từng đồ vật |
+| \(dp[i]\leftarrow dp[i-1],dp[i-2]\) | Smaller indices | `i` **increasing** |
+| \(dp[i]\leftarrow dp[i+1]\) | Larger indices | `i` **decreasing** |
+| \(dp[i][j]\leftarrow dp[i-1][j],dp[i][j-1]\) | Cell above and cell to the left | Rows increasing, columns increasing |
+| \(dp[l][r]\leftarrow dp[l][m],dp[m+1][r]\) | Shorter sub-intervals | **Interval length increasing** |
+| \(dp[mask]\leftarrow dp[mask\setminus\{b\}]\) | Proper subsets | Popcount or integer `mask` increasing, under suitable indexing |
+| \(dp[v]\leftarrow dp[u]\) for DAG edges \(u\to v\) | Predecessor vertices | **Topological order** |
+| Space-compressed 0/1 knapsack | Layer of the **previous item** | Capacity **decreasing** per item |
 
-Bảng này là định hướng. Với mỗi bài cụ thể, phải **chứng minh bất biến của thứ tự vòng lặp**, đặc biệt khi cập nhật **tại chỗ** và dùng chung một mảng cho nhiều lớp DP.
+This table is a guide. For any specific problem, you must **prove the loop-order invariant**, especially when updating **in-place** across shared arrays.
 
-## 3. Chọn thứ tự bottom-up: bắt đầu từ cơ sở
+## 3. Choosing Bottom-Up Order: Starting from Base Cases
 
-Trong **bottom-up DP**, ta tính từ những trạng thái có thể biết trước đến trạng thái cần xuất ra.
+In **bottom-up DP**, we compute from directly known states toward the output state.
 
-Các bước thiết kế:
+Design steps:
 
-1. **Định nghĩa dp[s]:** giải thích rõ nó biểu diễn kết quả gì.
-2. **Liệt kê các trạng thái phụ thuộc:** đọc công thức và xác định mọi trạng thái ở vế phải.
-3. **Đặt cơ sở:** mọi trạng thái không thể suy ra từ trạng thái nhỏ hơn phải được khởi tạo rõ ràng.
-4. **Chọn một thứ tự bảo đảm phụ thuộc được tính trước:** có thể là i tăng/giảm, theo tổng chỉ số, theo độ dài, theo số bit hoặc tô-pô.
-5. **Chứng minh bằng bất biến vòng lặp:** trước bước tính s, tất cả các dp[p] cần thiết đã đúng.
-6. **Đọc kết quả:** sau khi các trạng thái cần thiết đã được xử lý.
+1. **Define `dp[s]`:** explain clearly what result it represents.
+2. **List dependent states:** read the recurrence and identify every state on the right-hand side.
+3. **Set base cases:** any state not derived from smaller states must be initialized explicitly.
+4. **Pick an order honoring dependencies:** increasing/decreasing `i`, index sum, interval length, bit count, or topological sort.
+5. **Prove via loop invariant:** before computing `s`, every required `dp[p]` is already right.
+6. **Read the result:** once all needed states are processed.
 
-Ví dụ tìm tổng lớn nhất theo một chiều:
+Example 1D maximum-sum subarray recurrence:
 
 \[
 dp[0]=a[0],\qquad dp[i]=\max(a[i],dp[i-1]+a[i]).
 \]
 
-Trạng thái dp[i] chỉ cần dp[i-1], vì thế vòng lặp \(i=1,\ldots,n-1\) hợp lệ. Nếu muốn tiết kiệm bộ nhớ, ta có thể thay dp[i-1] bằng một biến \`previous\` vì ngay sau khi đã chuyển sang i, trạng thái trước đó không cần giữ cho những trạng thái xa hơn ngoài i+1.
+State `dp[i]` needs only `dp[i-1]`, so iterating \(i=1,\ldots,n-1\) is valid. To save memory, `dp[i-1]` can be replaced by a `previous` variable because once `i` is processed, older states beyond `i+1` never read it.
 
-Tuy nhiên không phải mọi DP đều dễ nén: nếu công thức phụ thuộc nhiều trạng thái cũ không thể tái tạo, bỏ chúng đi sẽ làm hỏng phép tính tiếp theo.
+However, not every DP compresses easily: if a recurrence depends on many older states that cannot be reconstructed, discarding them breaks later computations.
 
-## 4. Ví dụ lưới: thứ tự hàng và cột
+## 4. Grid Example: Row and Column Order
 
-Cho lưới số nguyên \(cost[i][j]\). Từ ô trên-trái (0,0), chỉ được đi **xuống** hoặc **sang phải** để tới ô dưới-phải. Tính tổng chi phí nhỏ nhất, tính cả ô bắt đầu và kết thúc.
+Given an integer grid \(cost[i][j]\). Starting at top-left `(0,0)`, move only **down** or **right** to reach bottom-right. Compute the minimum total cost, including both start and end cells.
 
-Đặt:
+Define:
 
 \[
-dp[i][j]=\text{tổng chi phí nhỏ nhất để đến ô }(i,j).
+dp[i][j]=\text{minimum total cost to reach cell }(i,j).
 \]
 
-Trạng thái cơ sở:
+Base case:
 
 \[
 dp[0][0]=cost[0][0].
 \]
 
-Với các ô không nằm ở hàng/cột đầu tiên:
+For cells not in the first row or column:
 
 \[
 dp[i][j]=cost[i][j]+\min(dp[i-1][j],dp[i][j-1]).
 \]
 
-Ở hàng 0, chỉ có thể đi từ bên trái; ở cột 0, chỉ có thể đi từ phía trên.
+In row 0, we can arrive only from the left; in column 0, only from above.
 
-**Hai cạnh phụ thuộc đi từ trên và trái tới ô hiện tại.** Một thứ tự hợp lệ là:
+**Two dependency edges enter the current cell from above and left.** A valid order is:
 
 ~~~text
 for i = 0 .. rows-1:
     for j = 0 .. cols-1:
-        tính dp[i][j] từ ô trên và ô trái đã được xử lý
+        compute dp[i][j] from already-processed top and left cells
 ~~~
 
-Xét lưới:
+Consider the grid:
 
 ~~~text
 cost =  1  3  1
@@ -146,69 +146,69 @@ cost =  1  3  1
         4  2  1
 ~~~
 
-Bảng DP đúng sau khi tính là:
+The accurate DP table is:
 
-| Hàng \ Cột | 0 | 1 | 2 |
+| Row \ Col | 0 | 1 | 2 |
 |---|---:|---:|---:|
 | 0 | 1 | 4 | 5 |
 | 1 | 2 | 7 | 6 |
 | 2 | 6 | 8 | **7** |
 
-Một đường đi tối ưu là \((0,0)\to(0,1)\to(0,2)\to(1,2)\to(2,2)\), có tổng \(1+3+1+1+1=7\).
+An optimal path is \((0,0)\to(0,1)\to(0,2)\to(1,2)\to(2,2)\), with sum \(1+3+1+1+1=7\).
 
-Nếu dùng công thức trên nhưng bắt đầu tính ô (2,2) trước ô (1,2) và (2,1), ta sẽ đọc các giá trị chưa được tính đúng. **Trật tự duyệt không đúng dù mỗi phép \`min\` và phép cộng đều hợp lệ.**
+Using the same formula while starting at `(2,2)` before `(1,2)` and `(2,1)` reads uncomputed values. **The traversal order is wrong even though every `min` and addition is syntactically valid.**
 
-### Có thể duyệt cột trước hàng không?
+### Can Columns Be Iterated Before Rows?
 
-Có, miễn là **cả hàng và cột đều tăng**:
+Yes, provided **both row and column indices increase**:
 
 ~~~text
 for j = 0 .. cols-1:
     for i = 0 .. rows-1:
-        tính dp[i][j]
+        compute dp[i][j]
 ~~~
 
-Khi đó ô trên (i-1,j) đã được xử lý trong cùng cột; ô trái (i,j-1) đã được xử lý trong cột trước. Như vậy cả **hàng-ngoài/cột-trong** và **cột-ngoài/hàng-trong** đều hợp lệ, vì cả hai tạo ra một thứ tự tô-pô của lưới phụ thuộc.
+Then the top cell `(i-1,j)` was already processed in the same column, and the left cell `(i,j-1)` was already processed in the prior column. Thus both **row-outer/col-inner** and **col-outer/row-inner** are valid, since both are topological orders of the dependency grid.
 
-Đây là ví dụ cho thấy **không có một thứ tự duy nhất**. Tiêu chuẩn đúng sai là quan hệ phụ thuộc, không phải thói quen chọn vòng for ngoài.
+This shows **there is no single unique order**. Correctness depends on respecting dependencies, not on habit about outer loop variables.
 
-## 5. Nén bảng lưới: thứ tự còn quyết định phiên bản dữ liệu
+## 5. Compressing a Grid Table: Order Also Controls Data Version
 
-Bảng lưới có \(rows\times cols\) trạng thái, nhưng dp[i][j] chỉ dùng:
+The grid has \(rows\times cols\) states, yet `dp[i][j]` reads only:
 
-- dp[i-1][j]: **cùng cột ở hàng trước**;
-- dp[i][j-1]: **cột trước ở hàng hiện tại**.
+- `dp[i-1][j]`: **same column, previous row**;
+- `dp[i][j-1]`: **previous column, current row**.
 
-Có thể dùng **một mảng \`dp[j]\`** dài cols:
+We can use **a single array `dp[j]`** of length `cols`:
 
-- **Trước khi cập nhật j** ở hàng i, \`dp[j]\` vẫn là kết quả của **hàng trước** ở cột j.
-- **Sau khi cập nhật j-1**, \`dp[j-1]\` đã là kết quả của **hàng hiện tại** ở cột trước.
+- **Before updating `j`** in row `i`, `dp[j]` still holds the **previous row's** result at column `j`.
+- **After updating `j-1`**, `dp[j-1]` already holds the **current row's** result at the previous column.
 
-Vì vậy khi duyệt j **tăng**, ta có:
+Hence when iterating `j` **upward**, we have:
 
 \[
 dp[j]\leftarrow cost[i][j]+\min(
-\underbrace{dp[j]}_{\text{hàng trước}},
-\underbrace{dp[j-1]}_{\text{hàng hiện tại}}
+\underbrace{dp[j]}_{\text{previous row}},
+\underbrace{dp[j-1]}_{\text{current row}}
 ).
 \]
 
-Nếu đảo j sang giảm nhưng vẫn dùng đúng biểu thức trên, \`dp[j-1]\` còn chứa giá trị của **hàng trước**, không phải ô trái của hàng hiện tại. Chương trình sẽ dùng **sai phiên bản trạng thái**.
+Reversing `j` to iterate downward with the same expression leaves `dp[j-1]` holding the **previous row**, not the left cell of the current row. The program uses the **wrong state version**.
 
-Nén bộ nhớ không chỉ là thay mảng hai chiều bằng một chiều. Phải ghi rõ **mỗi ô trước và sau cập nhật biểu diễn lớp trạng thái nào**, rồi chọn thứ tự để tránh ghi đè phụ thuộc còn cần dùng.
+Memory compression is more than replacing a 2D array with 1D. You must state **which state layer each cell holds before and after updating**, then choose a loop order that avoids overwriting needed dependencies.
 
-## 6. Trường hợp dễ sai nhất: ba lô 0/1 và chiều duyệt dung lượng
+## 6. The Most Error-Prone Case: 0/1 Knapsack and Capacity Loop Direction
 
-Cho các đồ vật có trọng lượng \(w_i>0\), giá trị \(v_i\ge0\) và sức chứa C. Mỗi đồ vật có thể được chọn **tối đa một lần**.
+Given items with weights \(w_i>0\), values \(v_i\ge0\), and capacity `C`. Each item may be picked **at most once**.
 
-Định nghĩa:
+Define:
 
 \[
-F_i(c)=\text{giá trị tối đa với dung lượng }\le c
-\text{ khi chỉ xét }i\text{ đồ vật đầu}.
+F_i(c)=\text{maximum value with weight }\le c
+\text{ using only the first }i\text{ items}.
 \]
 
-Với đồ vật i có trọng lượng w, giá trị v:
+For item `i` with weight `w` and value `v`:
 
 \[
 F_i(c)=
@@ -218,86 +218,86 @@ F_{i-1}(c),&c<w,\\
 \end{cases}
 \]
 
-**Cả hai trạng thái ở vế phải đều thuộc lớp \(i-1\)**, tức chưa dùng đồ vật hiện tại.
+**Both right-hand-side states belong to layer \(i-1\)**, meaning the current item has not yet been used.
 
-### Nén từ hai chiều xuống một chiều
+### Compressing from 2D to 1D
 
-Ta dùng \`dp[c]\` để lưu lần lượt các lớp đồ vật, nhưng phải duyệt sức chứa **giảm từ C về w**:
+Use `dp[c]` to store item layers sequentially, scanning capacity **downward from `C` to `w`**:
 
 ~~~text
-for mỗi đồ vật (w, v):
+for each item (w, v):
     for c = C .. w:
         dp[c] = max(dp[c], dp[c-w] + v)
 ~~~
 
-Tại thời điểm xử lý dung lượng c:
+When processing capacity `c`:
 
-- \`dp[c]\` trước phép gán là **lớp cũ**, chưa dùng vật hiện tại;
-- vì c-w < c và ta đang duyệt **giảm**, \`dp[c-w]\` **chưa bị cập nhật** trong lượt của vật hiện tại;
-- do đó \`dp[c-w]+v\` lấy vật hiện tại **đúng một lần**.
+- `dp[c]` before assignment is the **old layer**, not yet using the current item;
+- because `c-w < c` and we scan **downward**, `dp[c-w]` **has not yet been updated** during the current item's pass;
+- therefore `dp[c-w]+v` uses the current item **exactly once**.
 
-Nếu duyệt dung lượng **tăng** từ w tới C, \`dp[c-w]\` có thể vừa được cập nhật bằng **chính đồ vật đang xét**. Khi cộng thêm v, một vật có thể bị chọn nhiều lần – sai với bài toán 0/1.
+Iterating capacity **upward** from `w` to `C` allows `dp[c-w]` to already include the **current item**. Adding `v` again can pick an item multiple times—wrong for 0/1.
 
-### Ví dụ phát hiện lỗi
+### Bug-Detection Example
 
-Đồ vật:
+Items:
 
-| Vật | Trọng lượng | Giá trị |
+| Item | Weight | Value |
 |---|---:|---:|
 | A | 2 | 4 |
 | B | 3 | 5 |
 | C | 4 | 7 |
 
-Dung lượng **C=6**.
+Capacity **C=6**.
 
-- **0/1 knapsack:** chọn A+C, tổng trọng lượng 6, giá trị **11**. Không thể chọn ba bản sao A.
-- **Unbounded knapsack:** cho phép dùng không giới hạn số bản sao mỗi loại; chọn A ba lần, trọng lượng 6, giá trị **12**.
+- **0/1 knapsack:** take `A+C`, total weight 6, value **11**. Cannot take three copies of A.
+- **Unbounded knapsack:** allows unlimited copies per item type; take A three times, weight 6, value **12**.
 
-Hai bài toán có **mô hình phụ thuộc khác nhau** dù biểu thức cập nhật \`max(dp[c],dp[c-w]+v)\` trông giống hệt nhau.
+These two problems have **different dependency models** even though `max(dp[c],dp[c-w]+v)` looks identical.
 
-Với **unbounded knapsack**, lớp hiện tại **được phép** dùng tiếp vật i, nên duyệt c **tăng** là đúng:
+For **unbounded knapsack**, the current layer **is allowed** to reuse item `i`, so scanning `c` **upward** is correct:
 
 ~~~text
-for mỗi loại đồ vật (w, v):
+for each item type (w, v):
     for c = w .. C:
         dp[c] = max(dp[c], dp[c-w] + v)
 ~~~
 
-Lần này \`dp[c-w]\` **có thể đã được cập nhật ở lớp hiện tại**, chính là điều cần thiết để cho phép chọn nhiều bản sao.
+Here `dp[c-w]` **may already reflect updates in the current layer**, which is exactly what enables multiple copies.
 
-**Quy tắc cần nhớ:** với cập nhật 1D từ \`c-w\` sang \`c\`, **0/1 → duyệt c giảm** để không dùng vật hai lần; **unbounded → duyệt c tăng** để cho phép dùng nhiều lần. Đây là hệ quả của **quan hệ phụ thuộc giữa các lớp trạng thái**, không phải mẹo cần học thuộc mà không hiểu.
+**Rule to remember:** for a 1D update from `c-w` to `c`, **0/1 → scan `c` downward** to forbid reusing an item; **unbounded → scan `c` upward** to permit reuse. This follows directly from **layer dependencies**, not a trick to memorize blindly.
 
-## 7. Top-down với memoization tự tìm thứ tự khi cần
+## 7. Top-Down Memoization Finds an Order Automatically When Needed
 
-Trong **top-down DP có ghi nhớ** (*memoization*), ta không chọn trước một vòng for tổng thể. Thay vào đó, khi cần giá trị \`solve(s)\`:
+In **top-down DP with memoization**, we do not pick a global `for`-loop order upfront. Instead, when `solve(s)` is requested:
 
-1. Nếu s là cơ sở, trả giá trị cơ sở.
-2. Nếu s đã có trong cache, trả ngay.
-3. Gọi đệ quy \`solve(p)\` cho mọi trạng thái tiền nhiệm p.
-4. Khi mọi lời gọi tiền nhiệm đã trả lời, tính \`dp[s]\`, lưu cache rồi trả về.
+1. If `s` is a base case, return the base value.
+2. If `s` is cached, return immediately.
+3. Recursively call `solve(p)` for every dependency `p`.
+4. Once all dependency calls return, compute `dp[s]`, cache it, and return.
 
-Điều này tạo thứ tự tính theo kiểu **duyệt sâu và tính khi quay lui** (*DFS postorder*). Nó vẫn tôn trọng cùng quan hệ phụ thuộc: mọi trạng thái p phải được tính **trước** khi hoàn tất s.
+This induces a **depth-first postorder** evaluation. It honors the same dependency relation: every state `p` finishes **before** `s` completes.
 
-Memoization hữu ích nếu:
+Memoization is useful when:
 
-- Chỉ một phần nhỏ của không gian trạng thái có thể đi đến từ đáp án cần tính.
-- Quan hệ phụ thuộc phức tạp, khó viết sẵn thứ tự vòng lặp.
-- Cài đặt đệ quy tự nhiên hơn so với dựng danh sách tất cả trạng thái.
+- Only a small fraction of the state space is reachable from the target answer.
+- Dependencies are irregular and awkward to enumerate in loops.
+- Recursive formulation is clearer than listing every state upfront.
 
-Nhưng cần lưu ý:
+Watch out for pitfalls:
 
-- Nếu bỏ cache, cùng một bài toán con có thể bị tính lặp nhiều lần.
-- Đệ quy sâu có thể gây **StackOverflowError** trong Java, kể cả khi số trạng thái chỉ tuyến tính.
-- Nếu có **chu trình thực sự** trong quan hệ phụ thuộc mà không có cơ chế đặc biệt, lời gọi đệ quy có thể quay vòng mãi. Có thể đánh dấu trạng thái **UNVISITED/VISITING/DONE** để phát hiện chu trình.
-- Memoization **không biến mọi công thức truy hồi có chu trình thành DP hợp lệ**; có thể cần đổi trạng thái, dùng bước thời gian hoặc giải phương trình/thuật toán đồ thị khác.
+- Omitting the cache recomputes the same subproblem repeatedly.
+- Deep recursion can cause **StackOverflowError** in Java, even with linearly many states.
+- If a **true cycle** exists without cycle-handling logic, recursion loops indefinitely. Track **UNVISITED / VISITING / DONE** to detect cycles.
+- Memoization **cannot turn an arbitrary cyclic recurrence into valid DP**; you may need to redefine states, add time steps, or use a different equation solver/graph algorithm.
 
-Bottom-up và top-down không phải hai lý thuyết độc lập. Chúng là hai cách **lập lịch tính toán các trạng thái với cùng những cạnh phụ thuộc**.
+Bottom-up and top-down are not separate theories. They are two ways of **scheduling state evaluation over the same dependency edges**.
 
-## 8. DP trên DAG: cần thứ tự tô-pô tổng quát
+## 8. DP on a DAG: Requiring General Topological Order
 
-Không phải quan hệ phụ thuộc nào cũng đi theo chỉ số 1D hoặc một lưới. Giả sử có đồ thị có hướng **không chu trình**, mỗi đỉnh là một trạng thái, mỗi cạnh \(u\to v\) cho phép chuyển kết quả từ u sang v.
+Not all dependencies follow a 1D index or grid. Suppose we have a **directed acyclic graph**, where each vertex is a state and each edge \(u\to v\) propagates results from `u` to `v`.
 
-Ví dụ **đếm số đường đi từ đỉnh nguồn 0 tới mỗi đỉnh** trên DAG:
+Example: **count paths from source vertex 0 to every vertex** in a DAG:
 
 \[
 ways[0]=1,\qquad
@@ -305,9 +305,9 @@ ways[v]=\sum_{u\to v} ways[u]
 \quad (v\ne0),
 \]
 
-với cách hiểu số đường đi độ dài 0 từ nguồn tới chính nó là 1. Công thức yêu cầu **mọi tiền nhiệm u được tính trước v**.
+where the number of length-0 paths from the source to itself is 1. The formula requires **all predecessors `u` to finish before `v`**.
 
-Đồ thị mẫu:
+Sample graph:
 
 ~~~text
 0 -> 1
@@ -318,7 +318,7 @@ với cách hiểu số đường đi độ dài 0 từ nguồn tới chính nó
 3 -> 4
 ~~~
 
-Có ba đường đi từ 0 tới 4:
+There are three paths from 0 to 4:
 
 ~~~text
 0 -> 1 -> 4
@@ -326,30 +326,30 @@ Có ba đường đi từ 0 tới 4:
 0 -> 2 -> 3 -> 4
 ~~~
 
-Một thứ tự tô-pô hợp lệ là **0,1,2,3,4**; một thứ tự khác có thể đổi chỗ 1 và 2 nếu không có cạnh phụ thuộc trực tiếp giữa chúng.
+One valid topological order is **0,1,2,3,4**; another swaps 1 and 2 because neither directly depends on the other.
 
-### Thuật toán Kahn tạo thứ tự
+### Kahn's Algorithm for Producing the Order
 
-1. Đếm **indegree[v]**: số cạnh đi vào v.
-2. Đưa tất cả đỉnh indegree=0 vào hàng đợi.
-3. Lấy một đỉnh u khỏi hàng đợi; vì mọi tiền nhiệm đã xử lý, **trạng thái ở u đã hoàn tất**.
-4. Chuyển thông tin từ u đến từng v kề (\`ways[v] += ways[u]\`), sau đó giảm indegree[v].
-5. Khi indegree[v] trở thành 0, mọi tiền nhiệm của v đã được xử lý, nên có thể đưa v vào hàng đợi.
-6. Nếu xử lý **ít hơn số đỉnh** thì còn chu trình, không có thứ tự tô-pô cho toàn bộ đồ thị.
+1. Count **`indegree[v]`**: number of incoming edges into `v`.
+2. Enqueue all vertices with `indegree=0`.
+3. Dequeue a vertex `u`; since all its predecessors are processed, **state `u` is complete**.
+4. Push `u`'s contribution to each neighbor `v` (`ways[v] += ways[u]`), then decrement `indegree[v]`.
+5. When `indegree[v]` hits 0, all predecessors of `v` are done, so enqueue `v`.
+6. If **fewer than all vertices** are processed, a cycle exists and no global topological order exists.
 
-Trong cách triển khai **đẩy kết quả xuôi theo cạnh**, \`ways[v]\` có thể được **cộng dần** từ nhiều tiền nhiệm, nhưng **chỉ được coi là hoàn tất khi mọi cạnh đi vào v đã được xử lý**. Không nên đưa v ra làm nguồn chuyển tiếp khi vẫn còn tiền nhiệm chưa đóng góp.
+In a **forward-push** implementation, `ways[v]` is **accumulated incrementally** across predecessors, yet **`v` is considered complete only after every incoming edge has been processed**. Never propagate from `v` while incoming predecessors remain unprocessed.
 
-Phần này khái quát các vòng for từ những ví dụ trước: thay vì dựa vào thứ tự số học của chỉ số, Kahn dựa trực tiếp vào **số lượng phụ thuộc chưa hoàn thành**.
+This generalizes earlier loops: instead of relying on arithmetic index order, Kahn relies directly on **the count of unfinished dependencies**.
 
-## 9. Java 17+: ba nhóm phụ thuộc trong một chương trình chạy được
+## 9. Java 17+: Three Dependency Classes in One Runnable Program
 
-Ví dụ dưới đây gồm ba dạng thứ tự:
+The program below demonstrates three orderings:
 
-- **Đường đi tối thiểu trên lưới:** duyệt ô trên/trái trước, đối chiếu bảng 2D với mảng 1D cập nhật trái sang phải.
-- **Ba lô 0/1 và unbounded:** cùng dữ liệu nhưng duyệt dung lượng giảm/tăng tương ứng.
-- **Đếm đường đi trên DAG:** dùng thứ tự tô-pô tạo bằng Kahn.
+- **Minimum grid path:** processes top/left first, comparing 2D table against 1D left-to-right rolling update.
+- **0/1 and unbounded knapsack:** same data, scanning capacity downward vs. upward respectively.
+- **DAG path counting:** uses topological order generated by Kahn's algorithm.
 
-Lưu dưới tên **DpDependencyOrderDemo.java**:
+Save as **DpDependencyOrderDemo.java**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -545,14 +545,14 @@ public class DpDependencyOrderDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or newer**:
 
 ~~~bash
 javac DpDependencyOrderDemo.java
 java DpDependencyOrderDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Grid 2D: 7
@@ -563,32 +563,32 @@ DAG paths 0 -> 4: 3
 Empty knapsack capacity: 0
 ~~~
 
-### Vì sao mã tuân theo các quan hệ phụ thuộc?
+### Why Does the Code Respect Dependencies?
 
-**Lưới 2D:** \`minPath2D\` duyệt i tăng và j tăng. Khi tính \`dp[i][j]\`, ô phía trên và bên trái đã hoàn tất. Hai biên i=0 hoặc j=0 được xử lý riêng để không truy cập chỉ số âm.
+**2D Grid:** `minPath2D` increases `i` and `j`. When computing `dp[i][j]`, the top and left cells are already done. The boundaries `i=0` and `j=0` are handled explicitly to avoid negative indices.
 
-**Lưới 1D:** \`minPathRolling\` duyệt j tăng. Trước cập nhật \`dp[j]\` là giá trị ô ngay trên, còn \`dp[j-1]\` đã là giá trị ô bên trái ở hàng hiện tại. Đảo chiều j mà không đổi phép chuyển sẽ làm mất điều kiện đúng.
+**1D Grid:** `minPathRolling` increases `j`. Before updating, `dp[j]` holds the cell directly above, while `dp[j-1]` already holds the left cell in the current row. Reversing `j` without changing the transition breaks correctness.
 
-**Ba lô 0/1:** \`knapsack01\` duyệt c giảm, để \`dp[c-w]\` là giá trị của **lớp đồ vật trước**; mỗi đồ vật chỉ được tính một lần.
+**0/1 Knapsack:** `knapsack01` decreases `c`, ensuring `dp[c-w]` belongs to the **previous item layer**; each item is counted at most once.
 
-**Ba lô vô hạn:** \`knapsackUnbounded\` duyệt c tăng, để \`dp[c-w]\` có thể phản ánh việc đã dùng vật hiện tại và tiếp tục dùng nó lần nữa.
+**Unbounded Knapsack:** `knapsackUnbounded` increases `c`, letting `dp[c-w]` reflect already using the current item so it can be chosen again.
 
-**DAG:** \`countDagPaths\` dùng hàng đợi các đỉnh có indegree bằng 0. Mỗi đỉnh chỉ phát đóng góp sang đỉnh sau khi tất cả cạnh dẫn vào nó đã được xử lý. Nếu xử lý được ít hơn V đỉnh, tồn tại chu trình; hàm từ chối dữ liệu vì không có thứ tự tô-pô cho toàn bộ đồ thị.
+**DAG:** `countDagPaths` queues zero-indegree vertices. A vertex propagates contributions forward only after all incoming edges have been processed. If fewer than `V` vertices are processed, a cycle exists; the method rejects the graph because no global topological order exists.
 
-**Chi phí số học:** mã dùng \`long\` cho tổng đường đi lưới, giá trị knapsack và số đường đi DAG nhằm tăng miền giá trị so với int. Với DAG có cực nhiều đường đi, **long vẫn có thể tràn**; khi đó cần \`BigInteger\` hoặc phép tính theo modulo nếu đặc tả cho phép. Với capacity = Integer.MAX_VALUE, phép \`capacity+1\` để cấp mảng cũng có thể vượt int hoặc vượt RAM; chương trình này dành cho dung lượng thực tế có thể cấp phát.
+**Arithmetic cost:** the code uses `long` for grid path sums, knapsack values, and DAG path counts to widen the range beyond `int`. On a DAG with vast path counts, **`long` can still overflow**; use `BigInteger` or modular arithmetic when specified. For `capacity = Integer.MAX_VALUE`, `capacity+1` can also overflow `int` or exceed RAM; this program assumes practical allocatable capacities.
 
-## 10. DP theo đoạn: duyệt độ dài tăng
+## 10. Interval DP: Iterating by Increasing Length
 
-Một dạng phụ thuộc không thể giải bằng cách luôn tăng một chỉ số riêng lẻ là **DP theo đoạn** (*interval DP*).
+A dependency pattern that cannot be solved by simply increasing a single index is **interval DP**.
 
-Giả sử \(dp[l][r]\) biểu thị chi phí tối ưu cho đoạn liên tiếp từ l tới r, và có chuyển trạng thái:
+Suppose \(dp[l][r]\) denotes optimal cost for the contiguous range from `l` to `r`, with transition:
 
 \[
 dp[l][r]=\min_{l\le m<r}
 \bigl(dp[l][m]+dp[m+1][r]+cost(l,r,m)\bigr).
 \]
 
-Các trạng thái \(dp[l][m]\) và \(dp[m+1][r]\) đều có **độ dài ngắn hơn** đoạn [l,r]. Do đó cần tính theo:
+States \(dp[l][m]\) and \(dp[m+1][r]\) both have **strictly shorter length** than `[l,r]`. Therefore compute as:
 
 ~~~text
 for length = 1 .. n:
@@ -596,35 +596,35 @@ for length = 1 .. n:
         r = l + length - 1
 
         if length == 1:
-            dp[l][r] = giá trị cơ sở
+            dp[l][r] = base value
         else:
-            tính dp[l][r] từ những đoạn con ngắn hơn
+            compute dp[l][r] from shorter sub-intervals
 ~~~
 
-Nếu chỉ duyệt l tăng rồi r tăng, các đoạn con như \([m+1,r]\) có l lớn hơn chưa chắc đã được tính; sai phụ thuộc có thể xuất hiện. **Độ dài đoạn** là thước đo giảm theo các cạnh truy hồi, nên tính độ dài tăng sẽ tạo thứ tự tô-pô.
+If you merely increase `l` then `r`, sub-intervals like \([m+1,r]\) with larger `l` might not yet be computed, causing dependency bugs. **Interval length** strictly decreases along recurrence edges, so increasing length induces a valid topological order.
 
-Những bài toán thường dùng mẫu này gồm: chi phí ghép đoạn, nhân chuỗi ma trận (*matrix-chain multiplication*), và một số bài toán phân tích chuỗi. Mỗi bài phải đặt cơ sở và công thức \`cost(l,r,m)\` theo đặc tả riêng; vòng lặp trên chỉ minh họa **thứ tự phụ thuộc**, chưa phải một chương trình hoàn chỉnh cho mọi bài toán DP đoạn.
+Common problems using this pattern include interval merging costs, matrix-chain multiplication, and certain string parsing problems. Each problem must specify its own base cases and `cost(l,r,m)` formula; the loop above illustrates **dependency ordering**, not a complete program for every interval DP.
 
-## 11. DP theo tập con: xét tập nhỏ trước tập lớn
+## 11. Subset DP: Solving Smaller Sets Before Larger Sets
 
-Nếu trạng thái được mã hóa bằng **bitmask** \`mask\`, và để tính một tập S ta cần các tập **bỏ đi một phần tử**, quan hệ phụ thuộc có dạng:
+When states are encoded as a **bitmask** `mask` and computing a set `S` requires sets **with one element removed**, dependencies take the form:
 
 \[
 dp[S]\leftarrow dp[S\setminus\{x\}].
 \]
 
-Vì tập con thực sự có **ít phần tử hơn**, có thể chọn thứ tự:
+Because proper subsets have **fewer elements**, valid orders include:
 
-- Số bit được bật (*popcount*) tăng dần; hoặc
-- \`mask\` tăng dần từ 0 đến \(2^n-1\) khi mọi phụ thuộc chỉ bỏ bit, vì xóa một bit đang bật làm giá trị số nguyên của mask nhỏ đi.
+- Increasing number of set bits (*popcount*); or
+- Increasing `mask` from `0` to \(2^n-1\) when every dependency only clears a bit, since clearing a set bit lowers the integer value of `mask`.
 
-Ví dụ đếm số cách sắp xếp một số phần tử với điều kiện phụ thuộc theo tập đã chọn, trạng thái mask có thể nhận đóng góp từ \`maskWithoutX\` trước đó. Phải kiểm tra rằng **mỗi cạnh thực sự bỏ bit**; nếu công thức còn phụ thuộc vào tập lớn hơn hoặc trạng thái cùng số bit, thứ tự này không tự động hợp lệ.
+For example, when counting permutations satisfying subset-based constraints, state `mask` receives contributions from earlier `maskWithoutX`. You must verify that **every edge truly removes a bit**; if the formula depends on larger sets or same-popcount states, this order is not automatically valid.
 
-Cách biểu diễn bitmask hữu ích khi n tương đối nhỏ, vì số trạng thái là \(2^n\) và có thể có thêm hệ số n cho số chuyển trạng thái. Đây là một ví dụ rằng “thứ tự tô-pô đúng” **không làm biến mất độ phức tạp lớn của chính số trạng thái**.
+Bitmask representation works when `n` is relatively small, because there are \(2^n\) states and up to `n` transitions per state. This shows that having a "valid topological order" **does not eliminate the exponential size of the state space itself**.
 
-## 12. Khi quan hệ phụ thuộc có chu trình
+## 12. When Dependencies Form a Cycle
 
-Một đồ thị phụ thuộc có các cạnh:
+A dependency graph with edges:
 
 ~~~text
 A -> B
@@ -632,114 +632,114 @@ B -> C
 C -> A
 ~~~
 
-không có thứ tự tô-pô: nếu A phải xong trước B, B trước C và C trước A, không thể thỏa đồng thời cả ba.
+has no topological order: `A` before `B`, `B` before `C`, and `C` before `A` cannot hold simultaneously.
 
-Với một công thức DP tự phụ thuộc trực tiếp hoặc qua chu trình, **không thể chỉ đảo vòng for để giải quyết**. Cần xem xét mô hình:
+When a DP formula depends on itself directly or through a cycle, **reversing loops cannot fix it**. Re-examine the model:
 
-1. **Định nghĩa trạng thái có sai không?** Có thể trạng thái đang phụ thuộc chính nó vì đã bỏ sót biến thời gian, số bước hoặc số phần tử đã xử lý.
-2. **Có thể tách lớp theo thời gian/bước không?** Ví dụ \`dp[t][v]\` phụ thuộc \`dp[t-1][u]\`: dù đồ thị trạng thái v có chu trình, đồ thị **các trạng thái kèm t** không có cạnh đi ngược thời gian nếu t tăng.
-3. **Có đang giải bài toán đồ thị tổng quát?** Bài toán đường đi ngắn nhất trên đồ thị có chu trình có thể cần Dijkstra, Bellman–Ford hoặc kỹ thuật phù hợp, tùy trọng số, chứ không phải luôn một lượt DP tô-pô.
-4. **Có cần tìm điểm cố định của hệ phương trình không?** Những bài toán này đòi hỏi điều kiện hội tụ hoặc phương pháp riêng.
+1. **Is the state definition wrong?** The state may self-depend because time, step count, or processed-item count was omitted.
+2. **Can layers be separated by time/step?** For instance, `dp[t][v]` depends on `dp[t-1][u]`: even if the vertex graph has cycles, the **state graph augmented with `t`** has no backward edges in time when `t` increases.
+3. **Is this a general graph problem?** Shortest paths on cyclic graphs may require Dijkstra, Bellman–Ford, or another suitable technique depending on edge weights, not always single-pass topological DP.
+4. **Does it require finding a fixed point of equations?** Such problems demand convergence conditions or specialized solvers.
 
-Một điều tinh tế: **đồ thị đầu vào có chu trình không đồng nghĩa mọi DP xây trên đó có chu trình**. Quan trọng là các cạnh giữa **trạng thái DP thực sự**. Nếu thêm biến bước t, cạnh phụ thuộc có thể luôn đi từ t-1 tới t, tạo DAG dù cạnh của đồ thị gốc tạo vòng.
+A subtle distinction: **cycles in the input graph do not automatically mean cycles in the DP**. What matters are edges among **actual DP states**. Adding step index `t` can keep all dependency edges flowing from `t-1` to `t`, creating a DAG despite cycles in the input graph.
 
-## 13. Độ phức tạp: thứ tự đúng không thay thế việc đếm trạng thái
+## 13. Complexity: Right Order Does Not Replace Counting States
 
-Với \(S\) trạng thái có thể tính và \(T\) lượt chuyển trạng thái cần xét, một DP bottom-up thông thường có chi phí gần:
+With \(S\) computable states and \(T\) examined state transitions, standard bottom-up DP costs roughly:
 
 \[
 O(S+T)
 \]
 
-nếu mỗi lượt chuyển dùng O(1) công việc và chi phí truy cập/khởi tạo được tính vào mô hình. Với quan hệ phụ thuộc lưu bằng DAG tường minh, sắp tô-pô bằng Kahn cũng mất **\(O(V+E)\)** thời gian và bộ nhớ \(O(V+E)\) cho danh sách kề/indegree nếu tự dựng từ dữ liệu cạnh.
+if each transition takes `O(1)` work and initialization/access fits the model. With explicit DAG dependencies, Kahn's topological sort takes **\(O(V+E)\)** time and \(O(V+E)\) space for adjacency lists and indegree arrays built from edges.
 
-| Bài toán | Thứ tự hợp lệ | Thời gian | Bộ nhớ DP |
+| Problem | Valid Order | Time | DP Space |
 |---|---|---:|---:|
-| Fibonacci đến n | i tăng | O(n) | O(n), hoặc O(1) nếu chỉ giữ hai trạng thái |
-| Tổng đường đi nhỏ nhất lưới r×c | i/j đều tăng | O(rc) | O(rc), hoặc O(c) với rolling row |
-| Ba lô 0/1 n đồ vật, dung lượng C | Đồ vật tăng; c giảm khi nén | O(nC) | O(C) với mảng 1D |
-| Ba lô vô hạn | Loại vật tăng; c tăng khi nén | O(nC) | O(C) |
-| Đếm đường đi trên DAG | Thứ tự tô-pô | O(V+E) | O(V+E) nếu tính cả danh sách kề |
-| DP đoạn với mọi điểm chia | Độ dài đoạn tăng | Thường O(n³) | O(n²) |
-| DP tập con với tối đa n lựa chọn chuyển | Theo số bit/mask phù hợp | Có thể O(n2^n) | O(2^n) |
+| Fibonacci up to `n` | `i` increasing | `O(n)` | `O(n)`, or `O(1)` keeping two states |
+| Min-sum path on `r×c` grid | `i`/`j` both increasing | `O(rc)` | `O(rc)`, or `O(c)` rolling row |
+| 0/1 knapsack `n` items, capacity `C` | Items increasing; `c` decreasing when compressed | `O(nC)` | `O(C)` with 1D array |
+| Unbounded knapsack | Item types increasing; `c` increasing when compressed | `O(nC)` | `O(C)` |
+| Counting paths on a DAG | Topological order | `O(V+E)` | `O(V+E)` including adjacency list |
+| Interval DP with all split points | Interval length increasing | Usually `O(n³)` | `O(n²)` |
+| Subset DP with up to `n` transitions | By popcount / `mask` as appropriate | Can be `O(n2^n)` | `O(2^n)` |
 
-**O(nC)** trong knapsack là **giả đa thức** (*pseudo-polynomial*) theo giá trị số C: nếu C được mã hóa trong số bit \(\log C\), thời gian không nhất thiết là đa thức theo độ dài biểu diễn đầu vào.
+**`O(nC)`** in knapsack is **pseudo-polynomial** in the numeric value `C`: `C` takes \(\log C\) bits to encode, so runtime is not necessarily polynomial in the input representation length.
 
-Nếu dùng memoization, thời gian phụ thuộc **số trạng thái thật sự được thăm** và tổng chuyển trạng thái của chúng, nhưng cần thêm bộ nhớ cache và độ sâu đệ quy. Nếu bottom-up phải tính nhiều trạng thái không cần cho câu trả lời, top-down đôi khi tiết kiệm công việc. Nếu top-down gặp đệ quy quá sâu, bottom-up tô-pô thường dễ kiểm soát stack hơn.
+With memoization, time depends on **actually visited states** and their transitions, at the cost of cache memory and recursion depth. When bottom-up would compute many unneeded states, top-down can save work. When top-down recurses too deeply, topological bottom-up manages stack usage better.
 
-Khi **nén bộ nhớ**, cận không gian nhỏ hơn không bảo đảm code đúng: phải chứng minh các dữ liệu bị ghi đè **không còn cần cho phần tiếp theo của cùng lớp DP**.
+When **compressing memory**, a smaller space bound does not guarantee correctness: you must prove that overwritten data **is no longer needed for the rest of the current DP pass**.
 
-## 14. Quy trình chọn thứ tự khi gặp bài toán mới
+## 14. Workflow for Choosing Order on a New Problem
 
-Một cách làm thực hành có thể dùng trước khi gõ code:
+A practical checklist before coding:
 
-1. **Viết rõ ý nghĩa dp[s].** Tránh đặt \`dp[i]\` rồi bỏ qua câu hỏi “kết quả này thuộc những phần tử/đồ vật/thời điểm nào?”.
-2. **Viết công thức chuyển và cơ sở.** Liệt kê mọi đối số \`dp[p]\` ở vế phải.
-3. **Vẽ vài cạnh phụ thuộc đại diện.** Ví dụ \((i-1,j)\to(i,j)\), \((i,j-1)\to(i,j)\).
-4. **Tìm một đại lượng luôn tăng dọc theo cạnh.** Có thể là chỉ số i, tổng i+j, độ dài đoạn, số bit, số đồ vật đã xét hoặc thời gian t.
-5. **Chọn vòng lặp hoặc sắp tô-pô.** Bảo đảm đại lượng/quan hệ đó được tôn trọng cho tất cả cạnh.
-6. **Nếu nén trạng thái, ghi rõ lớp cũ và lớp mới.** Kiểm tra một phép cập nhật có đọc giá trị đã bị thay trong cùng lượt hay chưa.
-7. **Chứng minh tiến triển và kết quả.** Sau mỗi bước, những trạng thái đã đánh dấu hoàn tất phải có giá trị đúng.
-8. **Thử một phản ví dụ nhỏ.** Với knapsack 0/1, một đồ vật (w=2,v=4), C=4: duyệt c tăng sai có thể cho giá trị 8; đáp án 0/1 đúng chỉ là 4.
-9. **Kiểm tra biên.** Mảng rỗng, một trạng thái, dung lượng 0, lưới 1×1, đỉnh không tới được, nhiều tiền nhiệm cùng một đỉnh và đồ thị có chu trình.
-10. **Đếm trạng thái, chuyển trạng thái và bộ nhớ.** Chọn cách tính phù hợp với giới hạn thời gian/RAM của đầu vào.
+1. **Write down the exact meaning of `dp[s]`.** Never write `dp[i]` without answering "which elements/items/steps does this result cover?"
+2. **Write the transition and base cases.** List every `dp[p]` argument on the right-hand side.
+3. **Draw a few representative dependency edges.** E.g., \((i-1,j)\to(i,j)\), \((i,j-1)\to(i,j)\).
+4. **Find a quantity that strictly increases along edges.** Such as index `i`, sum `i+j`, interval length, bit count, processed items, or time `t`.
+5. **Choose loops or topological sort.** Ensure that quantity/relation is respected along every edge.
+6. **When compressing states, distinguish old and new layers.** Check whether an update reads a value already modified in the same pass.
+7. **Prove progress and result.** After each step, all finished states must hold accurate values.
+8. **Test a small counterexample.** For 0/1 knapsack, one item `(w=2,v=4)`, `C=4`: scanning `c` upward wrongly gives 8; the right 0/1 answer is 4.
+9. **Check boundaries.** Empty arrays, single state, capacity 0, `1×1` grid, unreachable vertices, multiple predecessors into one vertex, and cyclic graphs.
+10. **Count states, transitions, and space.** Choose an evaluation method fitting the input's time/RAM limits.
 
-### Bất biến vòng lặp mẫu
+### Sample Loop Invariant
 
-Với thứ tự tô-pô \(s_1,\ldots,s_m\), có thể dùng phát biểu:
+For a topological order \(s_1,\ldots,s_m\), you can state:
 
-> Trước khi xử lý trạng thái \(s_k\), mọi trạng thái \(s_1,\ldots,s_{k-1}\) đã có giá trị đúng. Vì mọi phụ thuộc trực tiếp của \(s_k\) nằm trong tập trạng thái đã xử lý hoặc là dữ liệu cơ sở, công thức truy hồi tính được giá trị đúng cho \(s_k\).
+> Before processing state \(s_k\), all states \(s_1,\ldots,s_{k-1}\) already hold accurate values. Because every direct dependency of \(s_k\) lies among the already-processed states or base cases, the recurrence computes the accurate value for \(s_k\).
 
-Chứng minh theo quy nạp trên k cho ta tính đúng của toàn bộ DP. Với cập nhật in-place, bất biến phải bổ sung rõ **những giá trị chưa bị ghi đè thuộc lớp nào**; chỉ biết thứ tự các chỉ số là chưa đủ.
+Induction on `k` proves correctness of the entire DP. For in-place updates, the invariant must explicitly specify **which layer un-overwritten values belong to**; knowing index order alone is insufficient.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Có công thức đúng nhưng duyệt sai chiều**: ví dụ Fibonacci tính giảm và đọc trạng thái chưa có.
-2. **Lấy thứ tự vòng lặp từ thói quen** thay vì vẽ quan hệ phụ thuộc.
-3. **Không khởi tạo trạng thái cơ sở**, khiến giá trị 0 mặc định của Java bị hiểu nhầm là một đáp án hợp lệ.
-4. **Dùng 0 để đại diện cho không thể tới**, dù 0 cũng có thể là chi phí hoặc số cách hợp lệ; cần sentinel, boolean hoặc cấu trúc biểu diễn trạng thái rõ ràng.
-5. **Thay đổi chiều duyệt khi nén DP** mà không kiểm tra sự khác biệt giữa lớp cũ và lớp hiện tại.
-6. **Duyệt c tăng trong knapsack 0/1**, vô tình cho phép dùng một đồ vật nhiều lần.
-7. **Duyệt c giảm trong unbounded knapsack**, cấm dùng lại vật trong cùng lượt và làm sai bài toán.
-8. **Tính DP đoạn theo thứ tự chỉ số không tôn trọng độ dài**, làm đọc đoạn con chưa có.
-9. **Nhầm thứ tự tô-pô với thứ tự số hiệu đỉnh** trên DAG: số hiệu đỉnh không bảo đảm phản ánh hướng cạnh.
-10. **Trong Kahn, phát kết quả từ một đỉnh quá sớm** khi vẫn còn tiền nhiệm chưa đóng góp.
-11. **Giả định đồ thị luôn không có chu trình** và không kiểm tra số đỉnh xử lý.
-12. **Lặp đệ quy không có cache**, tính lại cùng trạng thái nhiều lần.
-13. **Dùng memoization không phát hiện chu trình** khi công thức tự phụ thuộc.
-14. **Sao chép mảng nén bộ nhớ mà không xác định phiên bản dữ liệu**, dễ dùng nhầm giá trị cùng lớp.
-15. **Không tách tính đúng khỏi tối ưu thời gian**: một thứ tự đúng vẫn có thể tính quá nhiều trạng thái không cần thiết hoặc thực hiện chuyển trạng thái đắt.
-16. **Quên lỗi tràn số/chi phí cấp phát**: số đường đi có thể vượt long, DP theo capacity C quá lớn không đủ bộ nhớ.
-17. **Kết luận một đồ thị đầu vào có chu trình thì mọi cách làm DP đều vô hiệu**: cần xem đúng đồ thị phụ thuộc của trạng thái, có thể kèm bước thời gian.
+1. **Having a right formula but iterating in the wrong direction**: e.g., computing Fibonacci downward and reading uncomputed states.
+2. **Picking loop order from habit** instead of drawing dependency edges.
+3. **Failing to initialize base states**, causing Java's default `0` to masquerade as a valid answer.
+4. **Using `0` to represent unreachable**, even though `0` can be a valid cost or count; use a sentinel, boolean, or explicit state representation.
+5. **Changing scan direction during DP compression** without checking old-layer vs. current-layer semantics.
+6. **Scanning `c` upward in 0/1 knapsack**, accidentally reusing an item multiple times.
+7. **Scanning `c` downward in unbounded knapsack**, forbidding item reuse within the same pass and breaking the problem.
+8. **Computing interval DP in an index order that ignores length**, reading uncomputed sub-intervals.
+9. **Confusing topological order with vertex ID order** on a DAG: vertex IDs do not guarantee edge orientation.
+10. **In Kahn's algorithm, pushing results out of a vertex too early** while incoming predecessors have not yet contributed.
+11. **Assuming the graph is always acyclic** without checking the processed vertex count.
+12. **Recursing without a cache**, recomputing the same states repeatedly.
+13. **Using memoization without cycle detection** when a formula self-depends.
+14. **Copying space-compressed arrays without tracking data versions**, mixing values from the same layer.
+15. **Failing to separate correctness from time optimization**: a valid order can still compute excessive unnecessary states or run costly transitions.
+16. **Forgetting overflow or allocation limits**: path counts can exceed `long`, and DP over huge capacity `C` can exhaust memory.
+17. **Concluding that a cyclic input graph invalidates all DP**: examine the actual state dependency graph, possibly augmented with a step count.
 
-## 16. Tự luyện tập
+## 16. Self-Practice Exercises
 
-**Bài 1 — Chọn chiều i.** Nếu \`dp[i] = dp[i+2] + a[i]\` và đã biết cơ sở \`dp[n]\`, \`dp[n+1]\`, nên duyệt i theo chiều nào?
+**Exercise 1 — Choosing `i` direction.** If `dp[i] = dp[i+2] + a[i]` with known base cases `dp[n]`, `dp[n+1]`, in which direction should `i` iterate?
 
-*Đáp án:* Duyệt **giảm** từ n-1 về 0. Hai trạng thái dp[i+2] và (nếu có chuyển khác) dp[i+1] đều có chỉ số lớn hơn nên phải được tính trước.
+*Answer:* **Downward** from `n-1` to `0`. Both `dp[i+2]` and (if another transition exists) `dp[i+1]` have larger indices and must be computed first.
 
-**Bài 2 — Lưới nén bộ nhớ.** Trong mã tính tổng đường đi nhỏ nhất bằng mảng một chiều, trước khi cập nhật \`dp[j]\` ở hàng i, \`dp[j]\` và \`dp[j-1]\` có ý nghĩa gì khi j tăng?
+**Exercise 2 — Space-compressed grid.** When computing minimum grid path sum with a 1D array, right before updating `dp[j]` in row `i` while `j` increases, what do `dp[j]` and `dp[j-1]` mean?
 
-*Đáp án:* \`dp[j]\` là chi phí từ **hàng trước** ở cột j; \`dp[j-1]\` đã được cập nhật thành chi phí ở **hàng hiện tại** tại cột j-1.
+*Answer:* `dp[j]` is the cost from the **previous row** at column `j`; `dp[j-1]` has already been updated to the cost in the **current row** at column `j-1`.
 
-**Bài 3 — Ba lô 0/1.** Có đúng một đồ vật nặng 2 và giá trị 4, C=4. Nếu duyệt c tăng cho công thức \`dp[c]=max(dp[c],dp[c-2]+4)\`, kết quả sai có thể là bao nhiêu?
+**Exercise 3 — 0/1 knapsack.** Given one item of weight 2 and value 4, `C=4`. If you iterate `c` upward for `dp[c]=max(dp[c],dp[c-2]+4)`, what wrong result can you get?
 
-*Đáp án:* **8** vì c=2 cập nhật dp[2]=4 trước khi c=4 sử dụng dp[2] và cộng thêm 4. Đúng theo quy tắc 0/1 phải là **4**; duyệt c giảm ngăn sử dụng vật hiện tại lần thứ hai.
+*Answer:* **8**, because `c=2` sets `dp[2]=4` before `c=4` reads `dp[2]` and adds 4 again. Under 0/1 rules the answer must be **4**; downward `c` prevents reusing the current item.
 
-**Bài 4 — DP theo đoạn.** Nếu trạng thái [l,r] cần các đoạn con [l,m] và [m+1,r] với l<=m<r, vì sao duyệt độ dài tăng hợp lệ?
+**Exercise 4 — Interval DP.** If state `[l,r]` needs sub-intervals `[l,m]` and `[m+1,r]` with `l<=m<r`, why is increasing length valid?
 
-*Đáp án:* Mọi đoạn con ở vế phải đều **ngắn hơn** [l,r], nên đã được tính khi xử lý các độ dài nhỏ hơn trước đó.
+*Answer:* Every sub-interval on the right-hand side is **strictly shorter** than `[l,r]`, so it was already computed when processing shorter lengths earlier.
 
-**Bài 5 — DAG.** Đồ thị có cạnh 0→2, 1→2, 2→3. Có thể tính dp[2] sau dp[0] nhưng trước dp[1] không, nếu công thức dp[2] cần cả hai?
+**Exercise 5 — DAG.** A graph has edges `0→2`, `1→2`, `2→3`. Can `dp[2]` be computed after `dp[0]` but before `dp[1]` if `dp[2]`'s formula needs both?
 
-*Đáp án:* **Không.** dp[2] chỉ hoàn tất sau **cả dp[0] và dp[1]**. Một thứ tự hợp lệ là 0,1,2,3 hoặc 1,0,2,3.
+*Answer:* **No.** `dp[2]` completes only after **both `dp[0]` and `dp[1]`**. Valid orders are `0,1,2,3` or `1,0,2,3`.
 
-**Bài 6 — Chu trình.** Nếu dp[A] cần dp[B] và dp[B] cần dp[A], chỉ đảo thứ tự A/B có giải quyết được không?
+**Exercise 6 — Cycles.** If `dp[A]` needs `dp[B]` and `dp[B]` needs `dp[A]`, can merely swapping the loop order of `A` and `B` fix it?
 
-*Đáp án:* **Không.** Quan hệ phụ thuộc có chu trình; cần thay đổi mô hình, thêm lớp/bước, hoặc dùng một thuật toán chuyên biệt khác.
+*Answer:* **No.** The dependency relation has a cycle; you must change the model, add layers/steps, or use a different specialized algorithm.
 
-**Bài 7 — Đếm đường đi.** Với DAG gồm 0→1, 0→2, 1→3, 2→3, 1→4, 3→4, có bao nhiêu đường đi từ 0 tới 4?
+**Exercise 7 — Counting paths.** In the DAG `0→1`, `0→2`, `1→3`, `2→3`, `1→4`, `3→4`, how many paths go from 0 to 4?
 
-*Đáp án:* **3**, ứng với 0-1-4, 0-1-3-4 và 0-2-3-4. Đỉnh 4 chỉ được hoàn tất sau khi nhận đóng góp từ cả đỉnh 1 lẫn đỉnh 3.
+*Answer:* **3**, namely `0-1-4`, `0-1-3-4`, and `0-2-3-4`. Vertex 4 finishes only after receiving contributions from both vertex 1 and vertex 3.
 
-**Tổng kết:** DP đúng cần cả **định nghĩa trạng thái**, **chuyển trạng thái** và **lịch tính hợp lệ theo phụ thuộc**. Hãy coi mỗi trạng thái là đỉnh, mỗi quan hệ “cần kết quả trước” là cạnh và chọn một thứ tự tô-pô. Với bảng nhiều chiều, thứ tự có thể hiện ra qua các vòng for; với mảng nén, phải theo dõi **phiên bản lớp cũ/lớp mới**; với DAG tổng quát, có thể dùng Kahn hoặc DFS postorder. **Chỉ tính một trạng thái sau khi toàn bộ dữ liệu nó cần đã đúng** là nguyên tắc xuyên suốt mọi dạng quy hoạch động.
+**Summary:** Accurate DP requires **state definitions**, **transitions**, and a **dependency-respecting evaluation schedule**. Treat every state as a vertex, every "needs prior result" relation as a directed edge, and choose a topological order. For multidimensional tables, order appears via loop nesting; for compressed arrays, track **old-layer vs. new-layer versions**; for general DAGs, use Kahn's algorithm or DFS postorder. **Computing a state only after all data it needs is accurate** is the guiding principle across every form of dynamic programming.

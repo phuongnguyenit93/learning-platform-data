@@ -1,50 +1,50 @@
-# Chuỗi advice bao quanh và thứ tự tháo lớp khi trả về
+# Around Advice Chains and Unwinding Order on Return
 
-## 1. Bài toán: nhiều aspect bao cùng một điểm thực thi
+## 1. Problem: multiple aspects wrapping the same execution point
 
-Trong **Aspect-Oriented Programming (AOP)**, một **pointcut** chọn các *join point* mà công nghệ AOP có thể can thiệp; **advice** là hành vi chạy ở các điểm được chọn. Một aspect có thể chứa một hay nhiều pointcut/advice. Khi **nhiều aspect hoặc nhiều around advice cùng áp dụng lên một lời gọi**, chúng thường kết hợp thành **chuỗi bao quanh (nested advice chain)**.
+In **Aspect-Oriented Programming (AOP)**, a **pointcut** selects *join points* where the AOP technology can intercept; **advice** is the behavior running at the selected points. An aspect may contain one or more pointcuts/advices. When **multiple aspects or multiple around advices apply to the same call**, they typically compose into a **nested advice chain**.
 
-Hãy hình dung một thao tác `placeOrder()` cần các concern:
+Imagine an operation `placeOrder()` needing these concerns:
 
-- **Tracing**: mở và đóng một phạm vi quan sát.
-- **Authorization**: kiểm tra quyền truy cập.
-- **Retry**: thử lại theo chính sách có giới hạn.
-- **Audit**: ghi sự kiện bắt đầu, thành công hoặc thất bại.
-- **Metrics**: đo latency.
+- **Tracing**: open and close an observation scope.
+- **Authorization**: check access permissions.
+- **Retry**: retry according to a bounded policy.
+- **Audit**: record start, success, or failure events.
+- **Metrics**: measure latency.
 
-Mỗi concern có thể được cài bằng một around advice, nhưng kết quả cuối không chỉ phụ thuộc **có những advice nào**. Nó còn phụ thuộc **thứ tự lồng nhau**: advice nào ở ngoài, advice nào ở trong, advice nào quyết định gọi `proceed()`, và advice nào xử lý **giá trị trả về hoặc ngoại lệ khi luồng rút ra**.
+Each concern can be implemented as an around advice, yet the final outcome does not depend solely on **which advices are present**. It also depends on **nesting order**: which advice sits outside, which sits inside, which decides whether to call `proceed()`, and which handles **the return value or exception as control unwinds**.
 
-Ý tưởng trọng tâm:
+Core idea:
 
-> Với chuỗi around advice lồng nhau, đi vào theo thứ tự **ngoài → trong → target**; khi các lời gọi chuyển tiếp hoàn tất bình thường, luồng rút ra theo thứ tự **target → trong → ngoài**. Mỗi advice có thể thực hiện hành vi sau `proceed()`, biến đổi kết quả, chốt `finally`, hoặc ném lại/biến đổi ngoại lệ theo hợp đồng riêng.
+> In a nested around-advice chain, entry proceeds **outer → inner → target**; once forwarded calls complete normally, execution unwinds **target → inner → outer**. Each advice can run behavior after `proceed()`, transform the result, finalize `finally`, or rethrow/transform exceptions according to its own contract.
 
-Điều này thường được gọi là **nested wrappers**, **interceptor chain** hoặc “mô hình củ hành”: các lớp vào theo chiều này và tháo ra theo chiều ngược lại.
+This is often called **nested wrappers**, an **interceptor chain**, or the “onion model”: layers are entered in one direction and unwound in the reverse direction.
 
-**Quan trọng:** không phải mọi engine AOP có cú pháp `proceed` giống nhau, cũng không có một quy tắc thứ tự các aspect phổ quát. Mô hình này đúng khi chuỗi đã được ghép thành các around wrappers lồng nhau. Precedence thực tế phải căn cứ vào **quy tắc và cấu hình của công cụ đang dùng**.
+**Important:** not all AOP engines share the same `proceed` syntax, nor is there a universal aspect ordering rule. This model holds once the chain has been composed into nested around wrappers. Actual precedence must be grounded in **the rules and configuration of the tool in use**.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to distinguish
 
-| Khái niệm | Ý nghĩa và vai trò |
+| Concept | Meaning and role |
 | --- | --- |
-| **Join point** | Một vị trí/sự kiện được mô hình AOP hỗ trợ, ví dụ method execution |
-| **Pointcut** | Quy tắc chọn tập join point |
-| **Advice** | Hành vi thực hiện tại join point được chọn |
-| **Around advice** | Advice có thể làm việc trước/sau, chuyển tiếp hoặc chủ động thay đổi luồng gọi |
-| **`proceed()`** | Thao tác chuyển tới lớp bên trong/target theo API của công cụ |
-| **Outer advice** | Advice bao bên ngoài những lớp còn lại |
-| **Inner advice** | Advice được gọi bởi một outer advice và đứng gần target hơn |
-| **Precedence** | Quy tắc quyết định thứ tự và quan hệ lồng các advice |
-| **Unwinding** | Quá trình rút ngăn xếp khi kết quả hoặc lỗi đi ngược lên |
-| **Normal completion** | Một lớp hoàn tất bằng cách trả một giá trị hợp lệ |
-| **Exceptional completion** | Một lớp kết thúc bằng ngoại lệ thoát ra |
-| **Short-circuit** | Advice chủ động trả kết quả hoặc ném lỗi mà không gọi lớp kế tiếp |
-| **Reentrant/retry** | Lớp điều khiển có thể đi vào chuỗi dưới nhiều lần hoặc gọi tiếp nhiều lần |
+| **Join point** | A location/event supported by the AOP model, e.g., method execution |
+| **Pointcut** | Rule selecting a set of join points |
+| **Advice** | Behavior executed at a selected join point |
+| **Around advice** | Advice that can run work before/after, forward, or actively alter control flow |
+| **`proceed()`** | Operation transferring control to the inner layer/target per the tool's API |
+| **Outer advice** | Advice wrapping outside the remaining layers |
+| **Inner advice** | Advice invoked by an outer advice and positioned closer to the target |
+| **Precedence** | Rules deciding advice ordering and nesting relationships |
+| **Unwinding** | Stack unwinding as a result or error propagates back up |
+| **Normal completion** | A layer completing by returning a valid value |
+| **Exceptional completion** | A layer ending with an escaping exception |
+| **Short-circuit** | Advice proactively returning a result or throwing without calling the next layer |
+| **Reentrant/retry** | Control layer entering the lower chain multiple times or calling next repeatedly |
 
-**Thứ tự khai báo trong source không nhất thiết là precedence.** Một engine có thể dùng chỉ thị order, type hierarchy, độ ưu tiên pointcut, thứ tự interceptor đăng ký hoặc những quy tắc khác. Chỉ khi **đã xác định outer/inner thật sự**, ta mới suy ra thứ tự vào và thứ tự rút ra.
+**Source declaration order is not necessarily precedence.** An engine may use order directives, type hierarchy, pointcut priority, interceptor registration order, or other rules. Only once **the true outer/inner relationship is established** can we deduce entry order and unwinding order.
 
-## 3. Mô hình củ hành với ba lớp
+## 3. The onion model with three layers
 
-Giả sử có ba around advice được lồng như sau:
+Suppose three around advices are nested as follows:
 
 ~~~text
 Caller
@@ -69,10 +69,10 @@ Caller
   +-- A.after / finally
   |
   v
-Caller nhận result hoặc exception
+Caller receives result or exception
 ~~~
 
-Với target trả bình thường và cả ba advice đều chuyển tiếp **đúng một lần**:
+When target returns normally and all three advices forward **exactly once**:
 
 ~~~text
 A before
@@ -85,41 +85,41 @@ A after
 CALLER
 ~~~
 
-Sự đối xứng này là hệ quả của **hàm bao hàm hàm**:
+This symmetry is a consequence of **function composition**:
 
 ~~~text
 A( B( C( TARGET ) ) )
 ~~~
 
-Ta **không** gọi `A.after` ngay sau `A.before`, bởi vì `A` đang chờ `B` hoàn tất trong `proceed()`. Tương tự, `B` đang chờ `C`, và `C` đang chờ target.
+We do **not** call `A.after` right after `A.before`, because `A` is waiting for `B` to complete inside `proceed()`. Likewise, `B` is waiting for `C`, and `C` is waiting for target.
 
-Nếu advice chứa `finally`, `finally` của lớp trong sẽ thực hiện khi scope của lớp trong rời đi, **trước** khi `proceed()` tương ứng trả hoặc ném lỗi lên lớp ngoài. Vì vậy thứ tự của riêng các `finally` cũng thường **trong → ngoài**.
+If advices contain `finally`, the inner layer's `finally` runs when the inner layer's scope exits, **before** the corresponding `proceed()` returns or throws up to the outer layer. Thus the order of `finally` blocks alone is also typically **inner → outer**.
 
-## 4. Nhìn qua call stack để không nhầm “tháo lớp”
+## 4. Looking through the call stack to avoid misunderstanding “unwinding”
 
-Ở thời điểm cả ba advice đã vào và target đang chạy, ngăn xếp thực thi có thể trông như sau:
+At the moment all three advices have entered and target is running, the execution stack may look like this:
 
 ~~~text
 TOP
   target.run()
-  C.around()  -- đang chờ target
-  B.around()  -- đang chờ C.proceed
-  A.around()  -- đang chờ B.proceed
+  C.around()  -- waiting for target
+  B.around()  -- waiting for C.proceed
+  A.around()  -- waiting for B.proceed
   caller()
 BOTTOM
 ~~~
 
-Khi `target.run()` trả một kết quả:
+When `target.run()` returns a result:
 
-1. Kết quả trở lại **C**, không đi thẳng tới caller.
-2. C có thể xử lý kết quả, trả result mới hoặc gốc; trước khi rời C thì `finally` của C chạy.
-3. Result trở lại **B**; B lại có quyền xử lý result, rồi rời scope B.
-4. Result trở lại **A**; A xử lý, rồi rời scope A.
-5. Caller cuối cùng mới nhận giá trị.
+1. Control returns to **C**, not directly to caller.
+2. C may process the result, returning a new or original result; before leaving C, C's `finally` executes.
+3. The result returns to **B**; B can process the result, then leave B's scope.
+4. The result returns to **A**; A processes it, then leaves A's scope.
+5. Finally, the caller receives the value.
 
-Đây là ý nghĩa thực dụng của “thứ tự tháo lớp khi trả về”. Cùng một result **có thể có ba phiên bản** tại ba ranh giới khác nhau.
+This is the practical meaning of “unwinding order on return”. One result **can have three distinct versions** at three different boundaries.
 
-Ví dụ:
+For example:
 
 ~~~text
 TARGET -> "ok"
@@ -128,11 +128,11 @@ OUTER  -> "[ok!]"
 CALLER -> "[ok!]"
 ~~~
 
-Nếu advice chỉ quan sát mà không biến đổi thì các ranh giới có thể thấy cùng giá trị, nhưng thứ tự callback vẫn đảo chiều.
+If advices only observe without transforming, boundaries see the same value, yet callback order still reverses.
 
-### 4.1. Vì sao `after` khác `finally`?
+### 4.1. Why does `after` differ from `finally`?
 
-Trong Java:
+In Java:
 
 ~~~java
 try {
@@ -144,21 +144,21 @@ try {
 }
 ~~~
 
-Đây là đoạn minh họa, chưa độc lập vì `next`, `observeReturn` và `releaseScope` là các thành phần do ứng dụng cung cấp.
+This is an illustrative snippet, not standalone because `next`, `observeReturn`, and `releaseScope` are application-provided components.
 
-Nếu `next.proceed()` trả bình thường, `observeReturn` chạy rồi `finally` mới giải phóng scope. Nếu `next.proceed()` ném exception, `observeReturn` **bị bỏ qua**, nhưng `releaseScope` trong `finally` vẫn chạy khi phạm vi rời đi.
+If `next.proceed()` returns normally, `observeReturn` runs and then `finally` releases the scope. If `next.proceed()` throws an exception, `observeReturn` **is skipped**, while `releaseScope` inside `finally` still runs upon exiting the scope.
 
-Vì thế:
+Therefore:
 
-- **After returning logic**: chạy trên đường bình thường của lớp mà nó quan sát.
-- **After throwing logic**: chạy trên đường exceptional exit được bắt hoặc được engine cung cấp.
-- **Finally-style logic**: chạy khi phạm vi kết thúc theo cả hai đường thông thường của Java.
+- **After returning logic**: runs on the normal completion path of the layer it observes.
+- **After throwing logic**: runs on the exceptional exit path caught or provided by the engine.
+- **Finally-style logic**: runs when the scope terminates on both standard Java exit paths.
 
-Không nên gọi mọi đoạn code “sau target” là after-returning, vì `finally` có ngữ nghĩa khác.
+Do not call every snippet “after target” an after-returning advice, because `finally` has different semantics.
 
-## 5. Đường trả về bình thường: outer thấy kết quả đã được inner xử lý
+## 5. Normal return path: outer sees the result processed by inner
 
-Giả sử:
+Suppose:
 
 ~~~text
 A around: add "[" + value + "]"
@@ -167,7 +167,7 @@ C around: add "!"
 TARGET:   return "hello"
 ~~~
 
-Với cách lồng `A(B(C(TARGET)))`:
+With nesting `A(B(C(TARGET)))`:
 
 ~~~text
 TARGET produces "hello"
@@ -177,31 +177,31 @@ A sees "HELLO!", returns "[HELLO!]"
 CALLER sees "[HELLO!]"
 ~~~
 
-Kết quả **không tương đương** với việc đổi thứ tự tự do. Nếu `uppercase` và thêm ngoặc có những quy tắc riêng, hai phép biến đổi có thể hoặc không thể giao hoán. Đặc biệt các phép biến đổi như mã hóa, nén, ký số hoặc chuẩn hóa dữ liệu thường **không giao hoán**.
+The result is **not equivalent** under arbitrary reordering. If `uppercase` and bracket-wrapping have their own rules, two transformations may or may not commute. In particular, transformations like encryption, compression, digital signing, or data normalization usually **do not commute**.
 
-Đây là lý do precedence phải là một **phần của hợp đồng**, không phải chi tiết do runtime tình cờ quyết định.
+This is why precedence must be **part of the contract**, not a detail left to runtime accident.
 
-### 5.1. Giá trị target, giá trị observed và giá trị caller
+### 5.1. Target value, observed value, and caller value
 
-Có thể đặt ba tên:
+We can name three values:
 
-- `rawResult`: giá trị target trả.
-- `innerResult`: giá trị sau một hoặc nhiều advice bên trong.
-- `callerResult`: giá trị sau advice ngoài cùng.
+- `rawResult`: the value returned by target.
+- `innerResult`: the value after one or more inner advices.
+- `callerResult`: the value after the outermost advice.
 
-Một advice ở lớp trong có thể ghi `rawResult=hello`; lớp ngoài log `innerResult=HELLO!`; caller thấy `[HELLO!]`.
+An inner-layer advice might log `rawResult=hello`; an outer layer logs `innerResult=HELLO!`; caller sees `[HELLO!]`.
 
-Nếu audit cần ghi **kết quả đã được công bố tới caller**, nên đặt audit ở ranh giới quan sát thích hợp; nếu audit cần ghi **result gốc của target**, phải đặt bên trong lớp biến đổi phù hợp. Không dùng tên `originalResult` cho kết quả vốn đã đi qua các transformer khác.
+If audit must record **the result published to the caller**, place audit at the appropriate outer boundary; if audit must record **the target's original result**, place it inside the appropriate transforming layers. Never use the name `originalResult` for a result that has already passed through other transformers.
 
-### 5.2. Tác dụng phụ trên object mutable
+### 5.2. Side effects on mutable objects
 
-Ngay cả khi advice “trả cùng object” nhưng thay đổi nội dung của `List` hoặc DTO mutable, giá trị caller quan sát có thể đã thay đổi. Đây là một **biến đổi trạng thái**, không còn là quan sát thuần túy.
+Even when an advice “returns the same object” yet mutates the contents of a `List` or mutable DTO, the value observed by the caller may have changed. That is a **state mutation**, no longer pure observation.
 
-Với advice chỉ đo/log, ưu tiên không sửa result và không gọi `toString()` có thể gây I/O, lộ dữ liệu hoặc ném exception; chỉ ghi metadata được phép.
+For advices that only measure/log, prefer not modifying the result and not calling `toString()` where it could cause I/O, leak data, or throw exceptions; log only permitted metadata.
 
-## 6. Đường ngoại lệ: tháo lớp cũng đi từ trong ra ngoài
+## 6. Exception path: unwinding also moves from inside out
 
-Giả sử target ném `IllegalArgumentException`. Nếu cả ba around advice đều chỉ ghi lỗi rồi **ném lại nguyên exception**:
+Suppose target throws `IllegalArgumentException`. If all three around advices merely log the error and **rethrow the original exception**:
 
 ~~~text
 A before
@@ -217,17 +217,17 @@ A finally
 CALLER catches IllegalArgumentException
 ~~~
 
-Điểm khác biệt so với normal return:
+Differences compared to normal return:
 
-- Những câu lệnh chỉ chạy khi `proceed()` trả bình thường bị **bỏ qua**.
-- Các `catch` thích hợp có thể quan sát hoặc biến đổi exception.
-- Các `finally` được thực thi khi rời scope (trừ những tình huống dừng tiến trình bất thường không bảo đảm cleanup).
-- Một lớp ngoài có thể nhận **ngoại lệ đã biến đổi** bởi lớp trong, không nhất thiết lỗi gốc từ target.
-- Nếu một lớp **bắt lỗi và trả fallback**, những lớp ngoài hơn có thể nhìn thấy **normal return** thay vì exceptional exit.
+- Statements that run only when `proceed()` returns normally are **skipped**.
+- Appropriate `catch` blocks can observe or transform the exception.
+- `finally` blocks execute when exiting scope (excluding abnormal process termination where cleanup is not guaranteed).
+- An outer layer can receive **an exception transformed** by an inner layer, not necessarily the original target error.
+- If a layer **catches the error and returns a fallback**, outer layers may see a **normal return** instead of an exceptional exit.
 
-Vì vậy lời khẳng định “target lỗi thì tất cả after-throwing advices chắc chắn chạy” là **quá mạnh**. Nếu một advice bên trong phục hồi bằng fallback, lớp ngoài không còn thấy exception ở ranh giới `proceed` tương ứng.
+Thus the claim “if target fails, all after-throwing advices are guaranteed to run” is **too strong**. If an inner advice recovers with a fallback, outer layers no longer see an exception at their corresponding `proceed` boundary.
 
-### 6.1. Ví dụ phục hồi thay đổi kịch bản
+### 6.1. Example of recovery altering the scenario
 
 ~~~text
 OUTER audit
@@ -240,30 +240,30 @@ OUTER after-returning runs
 CALLER receives "cached-value"
 ~~~
 
-Nếu audit bên ngoài ghi “target thành công” chỉ từ việc `proceed()` trả bình thường, nó có thể diễn giải sai **nghiệp vụ gốc đã thất bại nhưng được fallback khôi phục**. Cần phân biệt `normal completion of wrapper` với `business success of target`.
+If outer audit logs “target succeeded” solely because `proceed()` returned normally, it may misinterpret **a failed original operation recovered by a fallback**. Distinguish `normal completion of wrapper` from `business success of target`.
 
-### 6.2. Khi `finally` tự ném exception
+### 6.2. When `finally` itself throws an exception
 
-Nếu một advice đang tháo lớp vì lỗi nghiệp vụ mà `finally` tự ném lỗi metrics/cleanup, caller có thể nhận **lỗi mới thay vì lỗi gốc**. Dọn dẹp không tự an toàn chỉ vì đặt trong `finally`.
+If an advice is unwinding due to a business error and `finally` throws a metrics/cleanup error, the caller may receive **the new error instead of the original error**. Cleanup is not automatically safe merely because it sits in `finally`.
 
-Với tài nguyên Java `AutoCloseable` dùng qua `try-with-resources`, exception do `close()` có thể được gắn **suppressed** khi đã có exception chính. Nhưng nếu tự viết `finally` ném một exception khác, hợp đồng và kết quả có thể khác. Hãy lựa chọn chính sách rõ, thử cả đường success và failure.
+With Java `AutoCloseable` resources used via `try-with-resources`, exceptions thrown by `close()` can be attached as **suppressed** when a primary exception already exists. However, manually writing a `finally` that throws another exception can change the contract and result. Choose an explicit policy and test both success and failure paths.
 
-## 7. Thứ tự cố định của cấu trúc và thứ tự tùy thuộc precedence
+## 7. Fixed structural order vs precedence-dependent order
 
-Đối với một chuỗi wrapper **đã xây dựng xong**, Java call stack và `try/finally` tuân theo thứ tự vào/rút ra tương ứng. Nhưng câu hỏi **advice nào là outer** không có một câu trả lời toàn cục cho tất cả AOP engines.
+For an **already-constructed** wrapper chain, the Java call stack and `try/finally` obey the corresponding entry/unwinding order. However, the question **which advice is outer** has no single global answer across all AOP engines.
 
-Có thể tồn tại:
+There can be:
 
-- Explicit order/priority của advice hoặc aspect.
-- Thứ tự các interceptor khi đăng ký vào chain.
-- Quy tắc phân giải ưu tiên khi nhiều aspect cùng chọn một join point.
-- Thứ tự của những method được sinh hoặc woven vào call/execution.
-- Quy tắc riêng giữa các advice cùng aspect hoặc cùng precedence.
-- Trường hợp thứ tự không được bảo đảm, có thể thay đổi giữa versions/configs.
+- Explicit order/priority on advice or aspect.
+- Registration order of interceptors into a chain.
+- Priority resolution rules when multiple aspects select the same join point.
+- Order of generated or woven methods at call/execution sites.
+- Specific rules between advices within the same aspect or at equal precedence.
+- Cases where order is unspecified and can vary across versions/configs.
 
-**Không suy ra precedence từ tên class, tên file, thứ tự khai báo hoặc thứ tự dependency** trừ khi tài liệu công nghệ thực sự quy định. Đặc biệt không coi số priority nhỏ luôn là outer: một số hệ thống định nghĩa chiều ưu tiên khác.
+**Do not infer precedence from class name, file name, declaration order, or dependency order** unless the technology's documentation explicitly mandates it. Especially do not assume lower numeric priority is always outer: some systems define priority direction differently.
 
-Khi tài liệu dự án ghi `Trace → Auth → Business`, cần nói rõ đó là **thứ tự vào** hay **thứ tự lúc rút ra**. Một cách biểu diễn ít mơ hồ:
+When project documentation writes `Trace → Auth → Business`, specify whether that is **entry order** or **unwinding order**. A less ambiguous notation:
 
 ~~~text
 OUTER Trace {
@@ -275,11 +275,11 @@ OUTER Trace {
 }
 ~~~
 
-Khi đó ý nghĩa “before” và “after” đã rõ mà không cần biết API sắp xếp của công cụ nào.
+Then the meanings of “before” and “after” are clear without knowing any particular tool's ordering API.
 
-## 8. Viết code rõ ràng theo cấu trúc `try / catch / finally`
+## 8. Writing clear code following `try / catch / finally` structure
 
-Mẫu ý niệm cho một around advice:
+Conceptual template for an around advice:
 
 ~~~java
 Object around(Proceed next) throws Throwable {
@@ -297,40 +297,40 @@ Object around(Proceed next) throws Throwable {
 }
 ~~~
 
-**Đây là Java pseudocode minh họa**: `Proceed` và các hàm callback chưa được định nghĩa. Code chạy độc lập đầy đủ ở phần 10.
+**This is illustrative Java pseudocode**: `Proceed` and the callback helpers are not defined here. Complete runnable standalone code appears in Section 10.
 
-Ngữ nghĩa cần hiểu:
+Semantics to understand:
 
-1. `before()` chạy trước vùng `try`. Nếu chính `before()` ném lỗi, `finally` bên trong cấu trúc này **chưa được vào**, nên không chạy. Nếu cần cleanup sau khi trước-call khởi tạo tài nguyên một phần, hãy bố trí `try` bao quanh phần cần bảo đảm.
-2. `next.proceed()` là ranh giới gọi lớp trong. Nó có thể return hoặc throw.
-3. `afterReturning(value)` trong `try` chỉ chạy nếu `proceed` return.
-4. Nếu **chính `afterReturning` ném exception**, `catch (Throwable)` cũng sẽ bắt nó; không được nhầm với “target throw”. Trong design cần phân biệt nguồn lỗi hoặc chia các vùng `try/catch` cho rõ.
-5. `cleanup()` trong `finally` chạy khi scope rời đi theo cơ chế Java bình thường.
-6. Nếu `cleanup` lỗi, caller có thể mất result/exception ban đầu; cần policy cho cleanup.
+1. `before()` runs before the `try` block. If `before()` itself throws, the `finally` inside this structure **has not been entered**, so it does not run. If cleanup is needed after partial resource initialization before the call, wrap the guarded part in `try`.
+2. `next.proceed()` is the boundary calling the inner layer. It can return or throw.
+3. `afterReturning(value)` inside `try` only runs if `proceed` returns.
+4. If **`afterReturning` itself throws an exception**, `catch (Throwable)` will catch it as well; do not confuse that with “target threw”. In design, distinguish error sources or separate `try/catch` regions clearly.
+5. `cleanup()` in `finally` runs upon exiting scope under normal Java rules.
+6. If `cleanup` fails, the caller may lose the original result/exception; define a cleanup policy.
 
-### 8.1. Tránh catch mọi `Throwable` chỉ để ghi log
+### 8.1. Avoid catching all `Throwable` just to log
 
-Một ví dụ chạy thử có thể bắt `Throwable` để **ném lại nguyên lỗi** và quan sát thứ tự. Trong production, `Error` cũng là `Throwable`: không nên nuốt `Error` hoặc biến mọi lỗi thành success. Nếu advice chỉ đo duration, có thể chỉ cần `try/finally` thay vì catch rộng.
+A test example might catch `Throwable` to **rethrow the original error** and observe order. In production, `Error` is also a `Throwable`: do not swallow `Error` or convert all errors into success. If an advice only measures duration, `try/finally` alone may suffice instead of a broad catch.
 
-### 8.2. `return` trong `finally` là một bẫy
+### 8.2. `return` inside `finally` is a trap
 
 ~~~java
 try {
     return "business-result";
 } finally {
-    return "overridden"; // Không làm như thế.
+    return "overridden"; // Do not do this.
 }
 ~~~
 
-Đây là minh họa Java; nó cho thấy `return` trong `finally` có thể **thay thế kết quả trước đó**; nếu `try` đang ném exception, nó còn có thể **nuốt luôn exception**. Around advice cleanup nên thực hiện giải phóng/quan sát, không dùng `return` trong `finally`.
+This is a Java illustration; it shows that `return` inside `finally` can **replace the earlier result**; if `try` was throwing an exception, it can even **swallow the exception entirely**. Around advice cleanup should release/observe, never use `return` inside `finally`.
 
-## 9. Vai trò của lời gọi `proceed`
+## 9. Role of calling `proceed`
 
-Trong nhiều cách hiện thực AOP, `proceed` đại diện cho **thao tác chuyển tiếp vào thành phần bên trong chuỗi**. Nó không luôn trực tiếp gọi target ngay; trước target có thể còn nhiều lời gọi advice khác.
+In many AOP implementations, `proceed` represents **forwarding to the inner component in the chain**. It does not always call the target directly right away; before the target there may be several other advice calls.
 
-Ba trường hợp:
+Three cases:
 
-### 9.1. Gọi đúng một lần
+### 9.1. Calling once
 
 ~~~text
 OUTER before
@@ -338,9 +338,9 @@ OUTER before
 OUTER after
 ~~~
 
-Đây là dạng thường dùng cho logging, metrics và kiểm quyền khi đã cho phép truy cập.
+This is the common pattern for logging, metrics, and authorization once access is granted.
 
-### 9.2. Không gọi lần nào: short-circuit
+### 9.2. Calling zero times: short-circuit
 
 ~~~text
 CACHE checks key
@@ -348,11 +348,11 @@ CACHE checks key
   miss -> proceed()
 ~~~
 
-Nếu cache nằm giữa OUTER và INNER, một cache hit có thể khiến **INNER và target không chạy**. Nhưng những advice **ngoài** cache vẫn có thể được kích hoạt và thấy cache result.
+If cache sits between OUTER and INNER, a cache hit can cause **INNER and target not to run**. Yet advices **outside** cache can still trigger and see the cached result.
 
-Vì vậy số lần `afterReturning` của OUTER không phải số lần target đã thực thi, trừ khi chain đảm bảo mọi đường đều gọi target.
+Thus OUTER's `afterReturning` count is not the number of times target executed, unless the chain guarantees every path calls target.
 
-### 9.3. Gọi nhiều lần: retry hoặc fan-out
+### 9.3. Calling multiple times: retry or fan-out
 
 ~~~text
 RETRY around
@@ -361,27 +361,27 @@ RETRY around
   return value
 ~~~
 
-Một outer advice bao retry có thể được vào một lần, trong khi inner advice và target chạy **hai lần**. Số lượng log/metrics tùy vị trí của advice:
+An outer advice wrapping retry may be entered once, while inner advice and target run **twice**. Log/metric counts depend on advice placement:
 
-- Timer **ngoài retry** đo toàn bộ request bao gồm mọi attempt và backoff.
-- Timer **bên trong retry** có thể ghi một mẫu cho mỗi attempt.
-- Audit **ngoài retry** có thể ghi outcome cuối; audit **bên trong** có thể ghi mỗi attempt.
+- Timer **outside retry** measures the entire request including all attempts and backoff.
+- Timer **inside retry** can record one sample per attempt.
+- Audit **outside retry** can record the final outcome; audit **inside** can record each attempt.
 
-Không giả định mọi công cụ AOP cho phép gọi `proceed` nhiều lần hoặc thay đổi arguments giống nhau; đó là capability/hợp đồng của engine và tác vụ. Với method có side effects, retry sai có thể tạo giao dịch trùng.
+Do not assume every AOP tool permits calling `proceed` multiple times or changing arguments identically; that is an engine and task capability/contract. For methods with side effects, improper retry can create duplicate transactions.
 
-## 10. Ví dụ Java 17 hoàn chỉnh: outer, inner, ngoại lệ và short-circuit
+## 10. Complete Java 17 example: outer, inner, exceptions, and short-circuiting
 
-Để học chính xác **vòng vào và thứ tự tháo lớp**, chương trình sau dùng các hàm Java lồng nhau, **không phụ thuộc vào framework AOP**:
+To learn the exact **entry flow and unwinding order**, the following program uses nested Java functions, **independent of any AOP framework**:
 
-- `Proceed` biểu thị lời gọi sang lớp kế tiếp.
-- `Around` là hợp đồng của từng advice.
-- `Layer` ghi `enter`, `returning`, `throwing` và `finally`.
-- `execute()` lắp danh sách theo **thứ tự từ ngoài vào trong**, nhưng **duyệt ngược khi xây** để tạo được đúng chain.
-- Lớp INNER thêm dấu `!` vào result; lớp OUTER thêm ngoặc vuông `[ ]`.
-- Có một ca target ném `IllegalArgumentException` và một ca `CACHE` chủ động trả kết quả mà **không gọi `next.proceed()`**.
-- Bộ đếm `TARGET_CALLS` chứng minh lượt cache hit không gọi target.
+- `Proceed` represents calling the next layer.
+- `Around` is the contract of each advice.
+- `Layer` logs `enter`, `returning`, `throwing`, and `finally`.
+- `execute()` takes a list ordered **outer to inner**, yet **iterates backward when building** to construct the proper chain.
+- The INNER layer appends `!` to the result; the OUTER layer wraps it in square brackets `[ ]`.
+- Includes a case where target throws `IllegalArgumentException` and a `CACHE` case proactively returning a result **without calling `next.proceed()`**.
+- Counter `TARGET_CALLS` proves the cache-hit call never invokes target.
 
-Tạo file `AroundChainDemo.java`:
+Create the file `AroundChainDemo.java`:
 
 ~~~java
 import java.util.List;
@@ -461,14 +461,14 @@ public final class AroundChainDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17 trở lên:
+Compile/run with JDK 17 or higher:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 AroundChainDemo.java
 java AroundChainDemo
 ~~~
 
-Đầu ra **đã đối chiếu bằng biên dịch và chạy thực**:
+Output **verified by actual compilation and execution**:
 
 ~~~text
 OUTER enter
@@ -495,21 +495,21 @@ CALLER [stored:B]
 TARGET_CALLS 2
 ~~~
 
-### 10.1. Trường hợp thành công: giải thích từng dòng
+### 10.1. Success case: line-by-line explanation
 
-Lớp OUTER thực hiện `enter` trước rồi gọi `next.proceed()`; kết quả là lớp INNER bắt đầu. INNER gọi core và thấy `"core:A"`. INNER in `returning core:A`, tạo result mới `"core:A!"`, chạy `finally` của INNER rồi trả sang OUTER. OUTER nhận **result đã được INNER biến đổi**, in `returning core:A!`, tạo `"[core:A!]"`, chạy `finally` của OUTER rồi caller mới in `CALLER [core:A!]`.
+OUTER executes `enter` first and calls `next.proceed()`; as a result, INNER starts. INNER calls core and sees `"core:A"`. INNER prints `returning core:A`, produces new result `"core:A!"`, runs INNER's `finally`, and returns to OUTER. OUTER receives **the result already transformed by INNER**, prints `returning core:A!`, produces `"[core:A!]"`, runs OUTER's `finally`, and then caller prints `CALLER [core:A!]`.
 
-Điểm cần thuộc: **`finally` của INNER xuất hiện trước `returning` của OUTER.** Không có một “vòng after của tất cả advice” chạy tách khỏi call stack; đó là các hàm lồng nhau đang lần lượt trả điều khiển.
+Key point to internalize: **INNER's `finally` appears before OUTER's `returning`.** There is no separate “after round of all advices” detached from the call stack; these are nested functions returning control one by one.
 
-### 10.2. Trường hợp ngoại lệ
+### 10.2. Exception case
 
-Lần gọi `core.greet("bad")` tăng counter và ném `IllegalArgumentException`. INNER ghi `throwing`, thực thi `finally` rồi ném lại. OUTER nhận lỗi từ `proceed`, ghi `throwing` và `finally` rồi cũng ném lại. Caller bắt đúng `IllegalArgumentException` gốc.
+Calling `core.greet("bad")` increments the counter and throws `IllegalArgumentException`. INNER prints `throwing`, executes `finally`, and rethrows. OUTER receives the error from `proceed`, prints `throwing` and `finally`, and also rethrows. Caller catches the exact original `IllegalArgumentException`.
 
-**Không có dòng `returning`** ở cả INNER lẫn OUTER bởi chúng không nhận được normal result. Nếu một advice xử lý exception và trả fallback, kịch bản của lớp ngoài có thể thay đổi thành normal completion.
+**There is no `returning` line** in either INNER or OUTER because neither received a normal result. If an advice handles the exception and returns a fallback, the outer layer's scenario can turn into normal completion.
 
-### 10.3. Trường hợp short-circuit
+### 10.3. Short-circuit case
 
-Chuỗi thứ ba được xây `OUTER → CACHE → INNER → TARGET`. CACHE trả `"stored:B"` mà không gọi next:
+The third chain is built as `OUTER → CACHE → INNER → TARGET`. CACHE returns `"stored:B"` without calling `next`:
 
 ~~~text
 OUTER enter
@@ -519,19 +519,19 @@ OUTER finally
 CALLER [stored:B]
 ~~~
 
-Không có `INNER enter` và cũng không có `TARGET greet B`. Vì core chỉ từng chạy với `A` và `bad`, `TARGET_CALLS 2`.
+There is no `INNER enter` and no `TARGET greet B`. Because core only ran for `A` and `bad`, `TARGET_CALLS 2`.
 
-**Hệ quả:** một advice ngoài cache không nên lấy “số lần được gọi” làm “số lần target đã thực thi”. Các chính sách audit/metrics phải xác định event đang ghi là **invocation tới public boundary** hay **execution thực tế của target**.
+**Consequence:** an advice outside cache should not treat “number of times invoked” as “number of times target executed”. Audit/metrics policies must define whether the recorded event is **invocation at the public boundary** or **actual execution of target**.
 
-### 10.4. Đây có phải ví dụ bytecode weaving không?
+### 10.4. Is this an example of bytecode weaving?
 
-Không. `execute()` xây chain theo code Java, để quan sát trực tiếp quy tắc lồng và rút ra. Một công nghệ AOP có thể hiện thực cấu trúc tương đương bằng proxy hoặc woven bytecode, nhưng chương trình này **không sửa class file hoặc tự chọn join point theo pointcut language**.
+No. `execute()` builds the chain in Java code so we can directly observe nesting and unwinding rules. An AOP technology may realize an equivalent structure using proxies or woven bytecode, yet this program **does not modify class files or select join points via a pointcut language**.
 
-Điểm quan trọng được kiểm chứng là **ngữ nghĩa hàm bao quanh và Java call stack**, không phải cú pháp của một engine đặc biệt. Khi chuyển sang công nghệ thật, cần thêm integration test xác minh **precedence và join point coverage**.
+What is verified here is **wrapper function semantics and the Java call stack**, not the syntax of any particular engine. When moving to a real technology, add integration tests verifying **precedence and join point coverage**.
 
-## 11. Tại sao code lắp chain phải duyệt ngược?
+## 11. Why must the chain-building code iterate backward?
 
-Trong ví dụ:
+In the example:
 
 ~~~java
 Proceed chain = core;
@@ -542,50 +542,50 @@ for (int i = outerToInner.size() - 1; i >= 0; i--) {
 }
 ~~~
 
-Danh sách người đọc cung cấp là `[OUTER, INNER]` theo thứ tự **muốn nhìn thấy khi bắt đầu gọi**. Nhưng một wrapper cần nhận **lớp ở bên trong** làm next. Vì thế:
+The list supplied by the reader is `[OUTER, INNER]` in the order **desired to be seen at call entry**. Yet a wrapper must receive **its inner layer** as `next`. Therefore:
 
-1. Khởi đầu `chain = target`.
-2. Lấy INNER từ cuối danh sách và tạo `INNER(target)`.
-3. Lấy OUTER và tạo `OUTER(INNER(target))`.
-4. Gọi outermost closure.
+1. Start with `chain = target`.
+2. Take INNER from the end of the list and build `INNER(target)`.
+3. Take OUTER and build `OUTER(INNER(target))`.
+4. Invoke the outermost closure.
 
-Nếu duyệt xuôi mà mỗi bước bọc ngoài chain hiện có, bạn sẽ tạo `INNER(OUTER(target))` thay vì mong muốn. Trong các interceptor frameworks có thể có quy ước order khác; hãy xác minh cách chúng lắp chain thực sự, không áp công thức duyệt ngược máy móc lên mọi API.
+If you iterate forward and wrap outside the existing chain at each step, you create `INNER(OUTER(target))` instead of what you wanted. Interceptor frameworks may have different ordering conventions; verify how they actually assemble chains rather than mechanically applying backward iteration to every API.
 
-### 11.1. Closure cần chụp next ở mỗi vòng
+### 11.1. Closures must capture `next` on each iteration
 
-`Proceed next = chain` tạo biến cục bộ cố định cho lambda của vòng hiện tại. Nếu vô tình dùng một tham chiếu mutable chia sẻ đến `chain` sau khi thay nó, closure có thể gọi nhầm chính mình hoặc lớp không mong muốn, gây recursion vô hạn. Chú ý này là vấn đề **kỹ thuật ghép wrapper**, không phải một quy luật AOP mới.
+`Proceed next = chain` creates an effectively final local variable for the current iteration's lambda. If you accidentally capture a shared mutable reference to `chain` after reassigning it, the closure can call itself or the wrong layer, causing infinite recursion. This note is a **wrapper-composition technique** concern, not a new law of AOP.
 
-### 11.2. Chuỗi trên được xây lại mỗi lần hay tái sử dụng?
+### 11.2. Is the chain built per call or reused?
 
-Ví dụ dựng chain mỗi lần `execute` được gọi. Trong ứng dụng thực, engine có thể xây interceptor chain một lần rồi tái sử dụng cho nhiều invocations. Nếu handler giữ trạng thái mutable dùng chung, thread-safety và lifecycle phải được xem xét. **Thứ tự vào/rút ra theo nesting không thay đổi**, nhưng số object advice và cấu hình runtime có thể khác.
+The example builds the chain each time `execute` is called. In real applications, an engine can build the interceptor chain once and reuse it across multiple invocations. If handlers hold shared mutable state, thread-safety and lifecycle must be examined. **Nesting entry/unwinding order does not change**, though the number of advice objects and runtime configuration may differ.
 
-## 12. Nhiều loại advice: before, after-returning, after-throwing, finally
+## 12. Multiple advice types: before, after-returning, after-throwing, finally
 
-Một AOP engine có thể cung cấp cả những advice chuyên dụng ngoài `around`. Khi chúng được kết hợp tại một join point, ý nghĩa thông thường:
+An AOP engine may also provide specialized advices alongside `around`. When composed at one join point, typical meanings are:
 
-| Hành vi | Khi nào chạy về mặt ngữ nghĩa? |
+| Behavior | Semantically when does it run? |
 | --- | --- |
-| **Before** | Trước khi tiến vào công việc mà advice quan sát |
-| **After returning** | Khi ranh giới đang quan sát hoàn tất bình thường |
-| **After throwing** | Khi ranh giới đang quan sát hoàn tất ngoại lệ |
-| **After/finally** | Khi rời ranh giới theo cả normal/exceptional exit nếu engine hỗ trợ |
-| **Around** | Có thể kiểm soát chuyển tiếp và các hành vi ở cả hai phía |
+| **Before** | Before entering the work observed by the advice |
+| **After returning** | When the observed boundary completes normally |
+| **After throwing** | When the observed boundary completes exceptionally |
+| **After/finally** | Upon leaving the boundary on both normal/exceptional exits if supported by the engine |
+| **Around** | Can control forwarding and behaviors on both sides |
 
-Tuy nhiên, thứ tự chính xác giữa advice **của những aspect khác nhau** vẫn do precedence quyết định. Không nên suy ra: “mọi before chạy trước mọi around” hoặc “mọi after-returning chạy sau mọi finally” nếu không hiểu chúng được dệt/bọc thế nào.
+However, the exact order among advices **from different aspects** is still determined by precedence. Do not infer “every before runs before every around” or “every after-returning runs after every finally” without understanding how they are woven/wrapped.
 
-### 12.1. Advice ngoài và advice trong có thể thấy outcome khác nhau
+### 12.1. Outer and inner advices can see different outcomes
 
-Giả sử INNER around catch exception và trả fallback. Ở ranh giới INNER có exceptional target; ở ranh giới OUTER có normal return. Một after-throwing gắn vào target execution và một after-returning gắn vào outer call boundary **có thể đều hợp lệ** trong cùng một workflow.
+Suppose INNER around catches an exception and returns a fallback. At the INNER boundary there is an exceptional target; at the OUTER boundary there is a normal return. An after-throwing attached to target execution and an after-returning attached to the outer call boundary **can both be valid** within the same workflow.
 
-Vì vậy một dashboard gộp mọi `afterReturning` thành “target success count” có thể báo sai. Hãy gắn outcome với **loại join point và ranh giới cụ thể**.
+Therefore, a dashboard aggregating every `afterReturning` as “target success count” can misreport. Tie outcomes to **specific join point kinds and boundaries**.
 
-### 12.2. Một advice sau trả về có thể ném lỗi
+### 12.2. An after-returning advice can throw an error
 
-Nếu target return bình thường, nhưng after-returning callback tự ném exception, lớp ngoài có thể thấy exceptional completion. Nếu business response đã được tạo trước đó, caller vẫn có thể nhận lỗi callback thay vì result nếu callback chạy đồng bộ trong chain. Ngược lại, nếu callback chỉ được đưa vào một hàng đợi async, caller có thể nhận result trước khi callback lỗi. Không áp một kịch bản chung cho mọi tool.
+If target returns normally, yet the after-returning callback itself throws an exception, outer layers can see an exceptional completion. Even if the business response was already created earlier, the caller can still receive the callback error instead of the result when the callback runs synchronously in the chain. Conversely, if the callback is merely queued asynchronously, the caller may receive the result before the callback fails. Do not apply one universal scenario to every tool.
 
-## 13. Phạm vi quan sát khi có cache, authorization, retry và metrics
+## 13. Observation scope with cache, authorization, retry, and metrics
 
-Một ví dụ có nhiều concern:
+An example with multiple concerns:
 
 ~~~text
 TRACE (outer)
@@ -596,89 +596,89 @@ TRACE (outer)
           BUSINESS
 ~~~
 
-**Đây chỉ là một thứ tự minh họa**, không phải thiết kế nên áp dụng máy móc.
+**This is only an illustrative order**, not a design to be applied mechanically.
 
-### 13.1. Authorization ở ngoài cache hay trong cache?
+### 13.1. Authorization outside or inside cache?
 
-Nếu `AUTH` **ngoài** `CACHE`, mọi request phải đi qua kiểm quyền trước khi cache có thể trả. Nếu chuyển cache ra ngoài auth, cache hit có thể short-circuit trước khi kiểm quyền, làm mất bước enforcement. Với dữ liệu nhạy cảm, thứ tự này có thể tạo lỗ hổng, trừ khi cache key và ranh giới bảo mật đã được thiết kế đầy đủ.
+If `AUTH` sits **outside** `CACHE`, every request must pass authorization before cache can respond. If cache is moved outside auth, cache hits can short-circuit before authorization, bypassing enforcement. For sensitive data, that ordering can introduce a vulnerability unless cache keys and security boundaries are thoroughly designed.
 
-Không dùng `CACHE` short-circuit để bỏ qua một policy bắt buộc ngoài ý định.
+Do not let `CACHE` short-circuiting unintentionally bypass a mandatory policy.
 
-### 13.2. Metrics ngoài hay trong retry?
+### 13.2. Metrics outside or inside retry?
 
-- **Metrics ngoài retry:** báo elapsed end-to-end, kể cả backoff và nhiều lần thử.
-- **Metrics trong retry:** mỗi attempt có metric riêng.
-- **Metrics ngoài cache:** có thể đo cả cache hit và cache miss.
-- **Metrics trong cache:** bỏ qua các lượt hit nếu cache không gọi next.
+- **Metrics outside retry:** reports end-to-end elapsed time, including backoff and multiple attempts.
+- **Metrics inside retry:** each attempt gets its own metric sample.
+- **Metrics outside cache:** can measure both cache hits and cache misses.
+- **Metrics inside cache:** skips hits when cache does not call `next`.
 
-Nên dùng tên như `request_duration` và `attempt_duration` thay vì gọi cả hai là `method_duration` không phân biệt.
+Use distinct names like `request_duration` and `attempt_duration` rather than labeling both `method_duration` indiscriminately.
 
-### 13.3. Audit có được chạy khi cache hit không?
+### 13.3. Should audit run on a cache hit?
 
-Nếu audit cần ghi **mỗi yêu cầu API**, hãy đặt ở ngoài lớp có thể short-circuit. Nếu audit cần ghi **mỗi target execution**, đặt ở tầng nhìn thấy business thật và kiểm tra đường bypass. Hai mục tiêu là khác nhau; không có một vị trí luôn đúng.
+If audit needs to record **every API request**, place it outside layers that can short-circuit. If audit needs to record **every target execution**, place it where actual business runs and check bypass paths. The two goals differ; no single position is always right.
 
-### 13.4. Tracing và span nesting
+### 13.4. Tracing and span nesting
 
-Một trace span ở outer layer có thể bao các span con ở inner layers. Khi scope đóng theo thứ tự **inner trước, outer sau**, cây span có cấu trúc hợp lý. Nhưng với async operations, nếu method return Future trước task completion, một `finally` trên method có thể đóng span quá sớm; cần tách method invocation scope và task completion scope theo contract.
+A trace span at an outer layer can enclose child spans at inner layers. When scopes close in **inner first, outer last** order, the span tree forms a clean hierarchy. However, with async operations, if a method returns a Future before task completion, a `finally` on the method can close the span too early; separate method invocation scope from task completion scope per the contract.
 
-### 13.5. Transaction, retry và tính idempotent
+### 13.5. Transactions, retry, and idempotency
 
-Nếu target có side effects, retry có thể lặp lại việc ghi dữ liệu. Vị trí transaction boundary và retry quyết định mỗi attempt có transaction riêng hay toàn bộ workflow chung một scope. Điều này ảnh hưởng consistency và idempotency, không thể quyết định chỉ từ câu “outer hơn sẽ after sau hơn”. Cần hiểu khả năng rollback, external I/O và giới hạn retry.
+If target has side effects, retry can repeat data writes. The relative placement of the transaction boundary and retry determines whether each attempt gets its own transaction or the entire workflow shares one scope. This affects consistency and idempotency and cannot be decided merely from “outer runs after later”. Understand rollback capability, external I/O, and retry limits.
 
-## 14. Thứ tự advice không giao hoán: ví dụ phân tích
+## 14. Non-commutative advice order: analytical examples
 
-Hai transformer:
+Two transformers:
 
 ~~~text
 A: encrypt(result)
 B: compress(result)
 ~~~
 
-Các chuỗi thường không tương đương:
+The chains are usually not equivalent:
 
 ~~~text
 encrypt(compress(data))
 compress(encrypt(data))
 ~~~
 
-Nén sau khi mã hóa thường rất khác nén trước khi mã hóa. Tương tự:
+Compressing after encrypting usually behaves very differently from compressing before encrypting. Similarly:
 
-- Normalize trước hay sau validate có thể thay outcome.
-- Masking trước hay sau audit thay thông tin được ghi.
-- Authorization trước hay sau cache thay mức bảo vệ.
-- Retry ngoài hay trong transaction thay số lần/thời điểm commit.
-- Timeout ngoài hay trong retry thay deadline áp dụng.
+- Normalizing before vs after validation can alter the outcome.
+- Masking before vs after audit changes what gets recorded.
+- Authorization before vs after cache changes the level of protection.
+- Retry outside vs inside transaction changes commit counts and timing.
+- Timeout outside vs inside retry changes the applied deadline.
 
-Vì vậy, với nhiều aspect, phải viết **thứ tự cấu trúc có ý nghĩa nghiệp vụ** rồi kiểm thử. Nếu hai advice là phép toán giao hoán và stateless, thứ tự có thể ít quan trọng hơn; nhưng đừng suy từ hai ví dụ đơn giản rằng mọi advice có thể sắp xếp tùy ý.
+Thus, for many aspects, write **a structurally meaningful business order** and test it. If two advices are commutative and stateless operations, order may matter less; do not extrapolate from two simple examples that all advices can be ordered arbitrarily.
 
-## 15. Runtime exceptions, cancellation và resource cleanup
+## 15. Runtime exceptions, cancellation, and resource cleanup
 
-### 15.1. Kết quả `null` và phương thức `void`
+### 15.1. `null` results and `void` methods
 
-Một method `String load()` có thể **trả `null` bình thường**; `null` không có nghĩa target ném exception. Lớp after-returning nên xử lý `null` an toàn.
+A `String load()` method can **return `null` normally**; `null` does not mean target threw an exception. After-returning layers should handle `null` safely.
 
-Một method `void reset()` **không có return value**, nhưng vẫn có normal completion hoặc exceptional completion. Một adapter proxy dùng `Object` có thể biểu diễn `void` qua `null` theo hợp đồng Reflection; điều đó không biến `void` thành `String` result.
+A `void reset()` method **has no return value**, yet still has normal completion or exceptional completion. A proxy adapter using `Object` may represent `void` via `null` under Reflection contracts; that does not turn `void` into a `String` result.
 
-### 15.2. Primitive và result transformation
+### 15.2. Primitives and result transformation
 
-Nếu method khai báo `int` mà around wrapper trả `null` qua adapter, việc unboxing có thể lỗi. Advice có nhiệm vụ **biến đổi result** phải tôn trọng return type của join point. Với method generic/bridge, cần xác minh metadata thực tế ở ranh giới call/execution.
+If a method is declared returning `int` while an around wrapper returns `null` through an adapter, unboxing can fail. Advices tasked with **transforming results** must respect the join point's return type. With generic/bridge methods, verify actual metadata at the call/execution boundary.
 
-### 15.3. Cancellation và timeout
+### 15.3. Cancellation and timeout
 
-Hủy task có thể thể hiện bằng một exception, một trạng thái Future hoặc việc dừng chuyển tiếp. Một around advice đồng bộ không tự nhìn được mọi sự kiện cancellation của tác vụ bất đồng bộ. `finally` lúc method return chỉ đóng scope lời gọi đồng bộ; nó không chờ tất cả công việc con hoàn tất.
+Task cancellation can surface as an exception, a Future state, or halted forwarding. A synchronous around advice does not automatically see every cancellation event of an asynchronous task. `finally` at method return only closes the synchronous call scope; it does not wait for all child work to finish.
 
-### 15.4. Cleanup thất bại
+### 15.4. Failing cleanup
 
-Một `finally` ghi metric qua network có thể mất thời gian hoặc ném lỗi, làm caller nhận exception không phải từ target. Với advice quan sát, thường cần policy giảm ảnh hưởng lên nghiệp vụ, nhưng những concern bắt buộc như audit có thể chọn fail-closed. Chính sách phải minh bạch và có tests.
+A `finally` emitting metrics over the network can take time or throw an error, causing the caller to receive an exception that did not originate from target. For observation advices, a policy minimizing impact on business logic is usually needed, whereas mandatory concerns like audit may choose fail-closed. Policies must be explicit and covered by tests.
 
-## 16. Lời gọi lồng nhau không đồng nghĩa một lời gọi có nhiều aspect
+## 16. Nested calls do not equal one call having multiple aspects
 
-Có hai nguồn “lồng” khác nhau:
+There are two different sources of “nesting”:
 
-1. **Advice nesting:** nhiều wrappers cùng áp dụng lên **một** join point hoặc ranh giới call.
-2. **Business nesting:** target A gọi target B, mỗi target lại có chain advice riêng.
+1. **Advice nesting:** multiple wrappers applying together to **one** join point or call boundary.
+2. **Business nesting:** target A calls target B, each target having its own advice chain.
 
-Ví dụ:
+For example:
 
 ~~~text
 Caller -> Aouter -> Ainner -> methodA()
@@ -686,45 +686,45 @@ Caller -> Aouter -> Ainner -> methodA()
                                +-> Bouter -> Binner -> methodB()
 ~~~
 
-Đầu ra tổng thể có thể xen kẽ các events của hai chains. Việc `Bouter` chạy trong lúc `Ainner` chưa return không có nghĩa engine đảo precedence; đó là do **business method A gọi method B**.
+Overall output may interleave events from the two chains. `Bouter` running while `Ainner` has not yet returned does not mean the engine inverted precedence; it happens because **business method A calls method B**.
 
-Tương tự, recursion có thể tạo nhiều lần vào **cùng một chain**. Hãy gắn `invocationId`, `parentSpanId` hoặc call-depth với logs khi điều tra.
+Similarly, recursion can cause multiple entries into **the same chain**. Attach `invocationId`, `parentSpanId`, or call-depth to logs when investigating.
 
-### 16.1. Đếm advice entry và target execution riêng
+### 16.1. Count advice entries and target executions separately
 
-Một lớp outer được vào một lần có thể gọi inner hai lần do retry. Một cache có thể được vào một lần rồi không gọi inner lần nào. Do đó:
+An outer layer entered once can call inner twice due to retry. A cache can be entered once and never call inner. Therefore:
 
 ~~~text
 outer advice entries = 1
-inner advice entries = 0, 1 hoặc nhiều lần
-target executions    = 0, 1 hoặc nhiều lần
+inner advice entries = 0, 1, or multiple times
+target executions    = 0, 1, or multiple times
 ~~~
 
-Tương quan giữa ba số đếm phụ thuộc cấu trúc và logic, không thể mặc định đều bằng nhau.
+The relationship among the three counts depends on structure and logic; they cannot be assumed equal.
 
-### 16.2. Double weaving và hai pointcut cùng chọn
+### 16.2. Double weaving vs two matching pointcuts
 
-Nếu một class đã được instrument ở nhiều tầng, hai advice cùng loại có thể chạy **ngoài ý định**, tạo hai event giống nhau. Nhưng hai lời gọi after-returning khác nhau không tự chứng minh double weaving: có thể thuộc hai joins (call/execution), hai nghiệp vụ lồng nhau hoặc hai policies hợp lệ.
+If a class is instrumented at multiple layers, two advices of the same kind may run **unintentionally**, creating duplicate identical events. Yet two distinct after-returning calls do not automatically prove double weaving: they could belong to two join points (`call`/`execution`), nested business operations, or two valid policies.
 
-Chẩn đoán cần kết hợp aspect identity, join point kind, signature, invocation ID, target count và instrumentation layer.
+Diagnosis must combine aspect identity, join point kind, signature, invocation ID, target count, and instrumentation layer.
 
-## 17. Khi proxy hoặc weaving quyết định độ phủ chuỗi
+## 17. When proxies or weaving determine chain coverage
 
-Một chuỗi advice **chỉ tồn tại trên những đường mà hệ thống can thiệp được**.
+An advice chain **only exists on paths the system can intercept**.
 
-- **Interface proxy:** caller phải gọi qua proxy để handler nhận lời gọi tương ứng.
-- **Subclass proxy:** còn bị giới hạn bởi khả năng override và dispatch.
-- **Bytecode weaving:** method execution có thể được instrument ngay trong body nếu công cụ hỗ trợ và class nằm trong phạm vi.
-- **Load-time weaving:** cần transformer hoạt động trước khi class được định nghĩa hoặc cơ chế retransformation được hỗ trợ riêng.
-- **Self-invocation:** gọi `this.method()` có thể bỏ qua proxy ngoài; một execution join point đã woven có thể vẫn chạy.
+- **Interface proxy:** caller must invoke through the proxy for the handler to receive the call.
+- **Subclass proxy:** further constrained by overriding and dispatch capabilities.
+- **Bytecode weaving:** method execution can be instrumented directly inside the body if supported by the tool and the class is in scope.
+- **Load-time weaving:** requires a transformer active before the class is defined or a separately supported retransformation mechanism.
+- **Self-invocation:** calling `this.method()` can bypass an outer proxy; a woven execution join point may still run.
 
-Cần phân biệt **độ phủ** và **thứ tự**: pointcut khớp rồi được engine can thiệp là điều kiện đầu; precedence mới xác định chain trên đường ấy. Nếu một lớp bị bypass do gọi raw target, không có “after” nào của lớp ấy để tháo ra.
+Distinguish **coverage** from **ordering**: pointcut matching and engine interception come first; precedence determines the chain along that path. If a layer is bypassed by calling the raw target, there is no “after” of that layer to unwind.
 
-Không giả định mọi AOP engine đều hỗ trợ cùng các loại method `private`, `final`, `static`, constructor, field access hoặc exception handler.
+Do not assume every AOP engine supports the same `private`, `final`, `static` methods, constructors, field accesses, or exception handlers.
 
-## 18. Thread safety và state trong nhiều advice
+## 18. Thread safety and state across multiple advices
 
-Khi chain được tái sử dụng, các advice có thể phục vụ nhiều threads đồng thời. Lỗi phổ biến:
+When a chain is reused, advices can serve multiple threads concurrently. A common bug:
 
 ~~~java
 class UnsafeTimingAdvice {
@@ -740,45 +740,45 @@ class UnsafeTimingAdvice {
 }
 ~~~
 
-Đây là đoạn mã minh họa, không phải chương trình có `main`. Nếu thread A và B gọi `before()` xen kẽ trên cùng instance, `elapsed()` có thể dùng mốc của thread khác. **Thứ tự vào/rút ra trong một invocation không tự tạo thread safety giữa các invocations.**
+This is an illustrative snippet, not a program with `main`. If threads A and B invoke `before()` interleaved on the same instance, `elapsed()` can read the other thread's timestamp. **Entry/unwinding order within one invocation does not automatically create thread safety across invocations.**
 
-Một thiết kế tốt dùng **local variable per call**, hoặc per-invocation context. Cẩn trọng với:
+A good design uses **local variables per call**, or a per-invocation context. Watch out for:
 
-- Shared metric counters: dùng cấu trúc atomic/concurrent phù hợp.
-- Mutable transform state: không chia sẻ object không thread-safe nếu handler dùng chung.
-- `ThreadLocal`: phải restore/remove trong `finally` khi thread pool tái sử dụng thread.
-- Async propagation: `ThreadLocal` không tự truyền qua mọi executor/task.
-- Retry: nếu một advice được reentrant, state của lần thử trước không được làm bẩn lần sau.
-- Cleanup: dừng advice mới và chờ in-flight operations trước khi đóng tài nguyên chung.
+- Shared metric counters: use suitable atomic/concurrent structures.
+- Mutable transform state: do not share non-thread-safe objects when handlers are shared.
+- `ThreadLocal`: must restore/remove in `finally` when thread pools reuse threads.
+- Async propagation: `ThreadLocal` does not automatically propagate across every executor/task.
+- Retry: if an advice is reentrant, state from a prior attempt must not pollute the next attempt.
+- Cleanup: stop new advices and wait for in-flight operations before closing shared resources.
 
-Một chain có thể **lồng đúng** nhưng **sai kết quả** vì race hoặc state leakage. Kiểm thử concurrency phải bổ sung cho test order đơn luồng.
+A chain can **nest in the right order** yet **produce wrong results** due to races or state leakage. Concurrency tests must supplement single-threaded ordering tests.
 
-## 19. Kiểm thử thứ tự theo một hợp đồng rõ
+## 19. Testing order against an explicit contract
 
-### 19.1. Ma trận kịch bản
+### 19.1. Scenario matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Hai advice, target trả bình thường | `outer.enter → inner.enter → target → inner.return/finally → outer.return/finally` |
-| Target ném lỗi | `inner.throwing/finally` trước `outer.throwing/finally`, nếu cả hai chỉ rethrow |
-| INNER biến đổi result | OUTER nhận result đã biến đổi |
-| OUTER biến đổi result | Caller nhận result sau OUTER |
-| Cache hit nằm giữa OUTER và INNER | OUTER chạy; INNER và target không chạy |
-| Authorization ở ngoài cache, bị từ chối | Cache và target không chạy |
-| Retry bao ngoài INNER | INNER và target có thể chạy nhiều lần |
-| Metrics ngoài retry | Đo cả các attempts và khoảng chờ |
-| Metrics trong retry | Có metric cho từng attempt được phép |
-| INNER phục hồi exception | OUTER có thể thấy normal return |
-| `finally` tự ném lỗi | Xác minh chính sách bảo toàn/suppression ngoại lệ |
-| Target return `null` | Normal return, không nhầm exceptional |
-| Return `CompletableFuture` pending | Method wrapper rút ra trước task completion |
-| Caller bypass proxy | Không kỳ vọng proxy handler chạy |
-| Class đã woven | Xác minh đúng join points thực sự instrument |
-| Nhiều requests đồng thời | Per-invocation state không ghi đè nhau |
+| Two advices, target returns normally | `outer.enter → inner.enter → target → inner.return/finally → outer.return/finally` |
+| Target throws | `inner.throwing/finally` before `outer.throwing/finally`, if both just rethrow |
+| INNER transforms result | OUTER receives transformed result |
+| OUTER transforms result | Caller receives result after OUTER |
+| Cache hit between OUTER and INNER | OUTER runs; INNER and target do not run |
+| Authorization outside cache, denied | Cache and target do not run |
+| Retry wrapping INNER | INNER and target can run multiple times |
+| Metrics outside retry | Measures across attempts and backoff intervals |
+| Metrics inside retry | Produces metric for each permitted attempt |
+| INNER recovers exception | OUTER may see normal return |
+| `finally` itself throws | Verify exception preservation/suppression policy |
+| Target returns `null` | Normal return, not mistaken for exceptional |
+| Returns pending `CompletableFuture` | Method wrapper unwinds before task completion |
+| Caller bypasses proxy | Do not expect proxy handler to run |
+| Woven class | Verify exact join points actually instrumented |
+| Multiple concurrent requests | Per-invocation state does not overwrite across calls |
 
-### 19.2. Tránh assertion chỉ dựa vào dòng log
+### 19.2. Avoid assertions relying solely on log lines
 
-Một test mạnh hơn nên dùng **event list** được ghi theo thứ tự:
+A stronger test should use an **event list** recorded in order:
 
 ~~~text
 expectedNormal = [
@@ -792,96 +792,96 @@ expectedNormal = [
 ]
 ~~~
 
-Đây là **pseudocode assertion**. Trên Java, có thể dùng `List<String> events` và so sánh với danh sách kỳ vọng, hoặc giữ stdout được ghi nhận tất định như ví dụ đã chạy. Khi test trong môi trường đồng thời, không nên đòi event global có thứ tự tuyệt đối nếu nhiều invocation chạy xen kẽ; cần gom theo invocation ID.
+This is a **pseudocode assertion**. In Java, use a `List<String> events` and compare with the expected list, or assert deterministic stdout as in the run example. When testing in a concurrent environment, do not demand a strict global event order if multiple invocations interleave; group by invocation ID.
 
-### 19.3. Kiểm đúng thứ tự lẫn đúng phạm vi
+### 19.3. Test both right order and right scope
 
-Unit test `Layer.apply()` chỉ chứng minh code trong advice. Với AOP engine thật, phải có integration test xác minh **pointcut chọn đúng, precedence đúng, lời gọi qua đúng proxy/weaving boundary**, sau đó mới so chuỗi events. Nếu lớp không được instrument, nó sẽ không thể có `enter/return/finally` trong test dù function logic hoàn toàn chính xác.
+Unit testing `Layer.apply()` only verifies code inside the advice. With a real AOP engine, you need integration tests verifying **the right pointcuts match, precedence is right, and calls traverse the real proxy/weaving boundary**, before comparing event chains. If a layer is not instrumented, it cannot emit `enter/return/finally` in tests even if the function logic is completely correct.
 
-## 20. Checklist thiết kế nhiều aspect trước khi triển khai
+## 20. Pre-deployment multi-aspect design checklist
 
-1. **Vẽ chain có tên lớp ngoài/trong.** Không chỉ liệt kê danh sách aspect mà không nói thứ tự.
-2. **Định nghĩa event đang quan sát:** request, attempt, target execution hay task completion?
-3. **Chọn precedence theo mục tiêu nghiệp vụ:** authorization, cache, retry, transaction, tracing và audit có ranh giới khác nhau.
-4. **Xác định từng advice có gọi `proceed` không:** có thể short-circuit hoặc retry không?
-5. **Đặt chính sách biến đổi result rõ:** lớp nào được phép sửa return value/exception?
-6. **Kiểm cả normal lẫn exceptional path:** `afterReturning` khác `finally`.
-7. **Định nghĩa cleanup:** dọn theo thứ tự trong→ngoài; không để lỗi sink che lỗi target ngoài chủ đích.
-8. **Không dùng tên “after” mơ hồ:** phân biệt after-returning, after-throwing và finally-style.
-9. **Kiểm tra pointcut coverage:** proxy bypass, self-invocation, method modifiers và phạm vi weaving.
-10. **Kiểm soát state lifetime:** shared handler không chứa mutable per-call state.
-11. **Phân biệt sync và async:** khi Future return, scope nào thực sự đã hoàn tất?
-12. **Đo overhead:** mỗi wrapper, reflection, logging và I/O có chi phí.
-13. **Đếm target invocations:** đặc biệt với retry và cache.
-14. **Tránh double instrumentation:** nếu hai policies tương đương ở hai tầng, xác định ownership.
-15. **Integration test precedence thật:** thứ tự tùy engine không được suy từ thứ tự source.
-16. **Tài liệu hóa điều kiện lỗi:** fallback/timeout/denial và expected caller outcome.
+1. **Draw the chain with outer/inner layer names.** Do not merely list aspects without specifying order.
+2. **Define the observed event:** request, attempt, target execution, or task completion?
+3. **Choose precedence by business objective:** authorization, cache, retry, transaction, tracing, and audit have different boundaries.
+4. **Determine whether each advice calls `proceed`:** can it short-circuit or retry?
+5. **Set an explicit result transformation policy:** which layer may alter return values/exceptions?
+6. **Test both normal and exceptional paths:** `afterReturning` differs from `finally`.
+7. **Define cleanup:** clean up inner→outer; do not let sink errors mask target errors unintentionally.
+8. **Avoid vague “after” naming:** distinguish after-returning, after-throwing, and finally-style.
+9. **Check pointcut coverage:** proxy bypass, self-invocation, method modifiers, and weaving scope.
+10. **Control state lifetime:** shared handlers must not store mutable per-call state.
+11. **Distinguish sync and async:** when a Future returns, which scope has actually finished?
+12. **Measure overhead:** every wrapper, reflection call, logging, and I/O has cost.
+13. **Count target invocations:** especially with retry and cache.
+14. **Avoid double instrumentation:** if two equivalent policies exist at two layers, define ownership.
+15. **Integration-test real precedence:** tool-specific order must not be inferred from source order.
+16. **Document failure conditions:** fallbacks/timeouts/denials and expected caller outcomes.
 
-## 21. Những lỗi hiểu sai thường gặp
+## 21. Common misconceptions
 
-1. **“After của OUTER chạy trước after của INNER vì OUTER được gọi trước.”** Sai với nested wrappers bình thường; OUTER phải chờ INNER trả.
-2. **“Mỗi advice after đều chạy dù target throw.”** Sai với after-returning; `finally` mới là cơ chế cleanup cho cả hai đường thông thường.
-3. **“Một `afterReturning` luôn thấy raw target result.”** Sai nếu lớp trong đã biến đổi result.
-4. **“Một `afterThrowing` ngoài luôn thấy target exception.”** Sai nếu lớp trong đã catch và trả fallback.
-5. **“Cả ba `finally` chạy sau khi caller nhận result.”** Sai: `finally` xảy ra trước khi từng layer thực sự trả điều khiển cho caller.
-6. **“Một `proceed()` chắc chắn gọi ngay target.”** Sai: có thể còn nhiều advice bên trong.
-7. **“Mọi around advice đều bắt buộc gọi `proceed()` đúng một lần.”** Tùy engine/policy; cache có thể bỏ qua, retry có thể lặp.
-8. **“Outer advice entries bằng business calls.”** Không khi short-circuit, retry hoặc multiple call paths.
-9. **“Priority nhỏ hơn luôn ở ngoài.”** Phụ thuộc quy ước công cụ.
-10. **“Đổi thứ tự aspect chỉ đổi vị trí log.”** Có thể đổi permission, outcome, value và consistency.
-11. **“Cleanup trong `finally` không bao giờ hỏng.”** Chính cleanup có thể ném lỗi, block hoặc side effect.
-12. **“`return` trong `finally` là cách giữ kết quả.”** Nó có thể nuốt result/exception trước đó.
-13. **“Biến đổi object mutable là quan sát thuần túy.”** Nó có thể tác động caller.
-14. **“Method trả Future là toàn workflow đã complete.”** Không; task có thể còn chạy.
-15. **“Hai log giống nhau chứng minh double weaving.”** Có thể do các join points hợp lệ hoặc events delivery trùng.
-16. **“Thử advice trực tiếp chứng minh precedence runtime.”** Không; phải test chain/instrumentation thật.
-17. **“Một chain đúng thứ tự thì chắc thread-safe.”** Không; shared fields vẫn có thể race.
-18. **“Proxy AOP tự thấy mọi method nội bộ.”** Không đối với nhiều mô hình wrapper bên ngoài.
-19. **“Mọi engine hỗ trợ cùng một cú pháp và ngữ nghĩa around advice.”** Không; phải kiểm tra tài liệu công nghệ đang dùng.
-20. **“Bất kỳ cache hit nào cũng có thể bỏ qua authorization.”** Nguy hiểm nếu policy bắt buộc không được bảo đảm.
-21. **“Trả fallback trong INNER không ảnh hưởng outcome của OUTER.”** Thực tế OUTER thấy normal return nếu exception đã được phục hồi.
-22. **“Một phép đo latency ở OUTER và INNER có thể cộng mà không trùng.”** Outer thường bao gồm thời gian inner; cộng như duration độc lập có thể double-count.
+1. **“OUTER's after runs before INNER's after because OUTER was called first.”** False for normal nested wrappers; OUTER must wait for INNER to return.
+2. **“Every after advice runs even if target throws.”** False for after-returning; `finally` is the cleanup mechanism for both standard paths.
+3. **“An `afterReturning` always sees the raw target result.”** False if an inner layer already transformed the result.
+4. **“An outer `afterThrowing` always sees the target exception.”** False if an inner layer caught it and returned a fallback.
+5. **“All three `finally` blocks run after the caller receives the result.”** False: `finally` executes before each layer actually returns control to the caller.
+6. **“A `proceed()` call definitely invokes target immediately.”** False: there may still be multiple advices inside.
+7. **“Every around advice must call `proceed()` exactly once.”** Depends on engine/policy; cache may skip, retry may repeat.
+8. **“Outer advice entries equal business calls.”** Not when short-circuiting, retrying, or taking multiple call paths.
+9. **“Lower numeric priority always sits on the outside.”** Depends on tool convention.
+10. **“Changing aspect order only changes log position.”** It can change permissions, outcomes, values, and consistency.
+11. **“Cleanup in `finally` never fails.”** Cleanup itself can throw, block, or cause side effects.
+12. **“`return` in `finally` is a way to preserve results.”** It can overwrite earlier results or swallow exceptions.
+13. **“Mutating a mutable object is pure observation.”** It can affect the caller.
+14. **“Method returning Future means the whole workflow completed.”** No; the task may still be running.
+15. **“Two identical logs prove double weaving.”** Could be valid distinct join points or duplicate event delivery.
+16. **“Testing advice directly proves runtime precedence.”** No; you must test the actual chain/instrumentation.
+17. **“A properly ordered chain is automatically thread-safe.”** No; shared fields can still race.
+18. **“AOP proxies automatically see every internal method.”** Not in many external wrapper models.
+19. **“Every engine supports the same around-advice syntax and semantics.”** No; inspect the documentation of the technology in use.
+20. **“Any cache hit can bypass authorization.”** Dangerous if mandatory policy is not enforced.
+21. **“Returning a fallback in INNER does not affect OUTER's outcome.”** In reality, OUTER sees a normal return if the exception was recovered.
+22. **“Latencies measured at OUTER and INNER can be summed without overlap.”** Outer typically includes inner duration; adding them as independent durations double-counts.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-**Câu 1.** `A(B(C(target)))`, target trả bình thường. `after` của advice nào chạy trước?  
-**Đáp án:** C trước, tiếp đến B rồi A, nếu mỗi around wrapper chuyển tiếp một lần và after tương ứng được đặt sau lời `proceed`.
+**Question 1.** `A(B(C(target)))`, target returns normally. Which advice's `after` runs first?  
+**Answer:** C first, then B, then A, provided each around wrapper forwards once and the corresponding after logic is placed after `proceed`.
 
-**Câu 2.** INNER biến `"x"` thành `"x!"`; OUTER thêm ngoặc vuông. Caller thấy gì?  
-**Đáp án:** `"[x!]"` vì outer nhận kết quả đã đi qua inner.
+**Question 2.** INNER turns `"x"` into `"x!"`; OUTER adds square brackets. What does the caller see?  
+**Answer:** `"[x!]"` because outer receives the result already processed by inner.
 
-**Câu 3.** INNER short-circuit trả cached result. OUTER có thể chạy `afterReturning` không?  
-**Đáp án:** Có; OUTER nhận một normal return từ INNER, dù target không chạy.
+**Question 3.** INNER short-circuits returning a cached result. Can OUTER run `afterReturning`?  
+**Answer:** Yes; OUTER receives a normal return from INNER, even though target did not run.
 
-**Câu 4.** Target ném exception, INNER ghi lỗi rồi `finally`. OUTER chạy ở nhánh nào?  
-**Đáp án:** Nếu INNER ném lại thì OUTER thấy exceptional completion; nếu INNER chuyển lỗi thành fallback thì OUTER thấy normal return.
+**Question 4.** Target throws an exception, INNER logs the error and runs `finally`. Which branch does OUTER run?  
+**Answer:** If INNER rethrows, OUTER sees exceptional completion; if INNER converts the error into a fallback, OUTER sees normal return.
 
-**Câu 5.** Vì sao `finally` của INNER thường xuất hiện trước câu lệnh sau `proceed` ở OUTER?  
-**Đáp án:** OUTER đang chờ INNER hoàn tất; INNER phải rời scope và chạy `finally` trước khi trả điều khiển.
+**Question 5.** Why does INNER's `finally` normally appear before statements after `proceed` in OUTER?  
+**Answer:** OUTER is waiting for INNER to finish; INNER must leave its scope and run `finally` before returning control.
 
-**Câu 6.** Có thể suy ra ai outer từ tên class hoặc thứ tự khai báo trong source không?  
-**Đáp án:** Không có quy tắc chung. Phải xác định precedence theo công cụ và kiểm thử đường gọi thật.
+**Question 6.** Can you deduce who is outer from class names or declaration order in source?  
+**Answer:** There is no universal rule. Determine precedence per the tool and test the real call path.
 
-**Câu 7.** Outer retry gọi `proceed` hai lần; inner metrics đo mỗi attempt hay cả request?  
-**Đáp án:** Nếu metrics nằm bên trong retry, mỗi lần `proceed` chạy lại nó có thể tạo mẫu theo attempt; metrics ngoài retry đo toàn bộ request.
+**Question 7.** Outer retry calls `proceed` twice; does inner metrics measure each attempt or the whole request?  
+**Answer:** If metrics sits inside retry, each `proceed` re-execution can produce a per-attempt sample; metrics outside retry measures the whole request.
 
-**Câu 8.** `finally` tự `return` một giá trị khác có an toàn không?  
-**Đáp án:** Không. Nó có thể thay return hoặc nuốt exception trước đó.
+**Question 8.** Is it safe for `finally` to `return` a different value?  
+**Answer:** No. It can replace the return value or swallow an earlier exception.
 
-**Câu 9.** Trong demo Java, vì sao `TARGET_CALLS 2` dù có ba lần gọi `execute`?  
-**Đáp án:** Ca thứ ba cache short-circuit, không gọi tới Core; chỉ A và bad tới target.
+**Question 9.** In the Java demo, why is `TARGET_CALLS 2` despite three calls to `execute`?  
+**Answer:** The third case short-circuits at cache without calling Core; only `A` and `bad` reached target.
 
-**Câu 10.** Method trả `CompletableFuture` chưa hoàn tất. Around `finally` chạy khi nào?  
-**Đáp án:** Nếu scope đo method invocation thông thường, nó chạy khi method trả Future, không đợi completion của task.
+**Question 10.** A method returns an incomplete `CompletableFuture`. When does around `finally` run?  
+**Answer:** If its scope measures standard method invocation, it runs when the method returns the Future, without waiting for task completion.
 
-**Câu 11.** Đặt cache ngoài authorization có thể ảnh hưởng gì?  
-**Đáp án:** Cache hit có thể bỏ qua kiểm quyền nếu chính sách không được kiểm ở ranh giới khác. Thứ tự cần dựa trên hợp đồng bảo mật.
+**Question 11.** What can placing cache outside authorization affect?  
+**Answer:** Cache hits can bypass authorization if policy is not enforced at another boundary. Order must follow the security contract.
 
-**Câu 12.** Khi hai advice cho hai join point khác nhau cùng chạy, có chắc double weaving?  
-**Đáp án:** Không. Có thể là hai events hợp lệ; cần phân biệt identity của join point, aspect và logical operation.
+**Question 12.** When two advices for two different join points run together, is that definitely double weaving?  
+**Answer:** No. They can be two valid events; distinguish join point identity, aspect, and logical operation.
 
-## 23. Tổng kết
+## 23. Summary
 
-**Chuỗi around advice được hiểu bằng sự lồng nhau của các lời gọi.** Lớp ngoài chạy trước trên đường vào, lớp trong chạy trước trên đường trả kết quả hoặc tháo ngăn xếp ngoại lệ. Mỗi lớp có thể quan sát hoặc biến đổi result, ném lại/khôi phục lỗi và cleanup trong `finally`. Nếu một lớp **không gọi `proceed`**, những lớp phía trong có thể không chạy; nếu **gọi nhiều lần**, lớp trong và target có thể thực thi nhiều lần.
+**An around advice chain is understood through the nesting of calls.** Outer layers run earlier on entry, while inner layers run earlier on returning results or unwinding the exception stack. Each layer can observe or transform the result, rethrow/recover errors, and clean up in `finally`. If a layer **does not call `proceed`**, inner layers may not run; if it **calls it multiple times**, inner layers and target may execute multiple times.
 
-Điều thiết yếu khi phối hợp nhiều aspect không phải ghi nhớ thứ tự A/B/C máy móc, mà là **định nghĩa outer/inner theo precedence thật, xác định ranh giới quan sát và kiểm thử normal/exceptional/short-circuit/retry paths**. Với các concern nhạy cảm như kiểm quyền, audit, cache hay transaction, đổi thứ tự có thể thay đổi cả tính đúng đắn nghiệp vụ. Hãy bảo toàn kết quả và ngoại lệ của caller khi advice chỉ quan sát, quản lý `finally`/resource cleanup cẩn thận, tách method return khỏi asynchronous completion, và kiểm chứng thực tế qua đúng proxy/weaving join point.
+What matters when coordinating multiple aspects is not memorizing an arbitrary A/B/C order, but **defining outer/inner via real precedence, establishing observation boundaries, and testing normal/exceptional/short-circuit/retry paths**. For sensitive concerns like authorization, auditing, caching, or transactions, changing order can change business correctness itself. Preserve caller results and exceptions when an advice only observes, manage `finally`/resource cleanup carefully, separate method return from asynchronous completion, and verify in practice through real proxy/woven join points.

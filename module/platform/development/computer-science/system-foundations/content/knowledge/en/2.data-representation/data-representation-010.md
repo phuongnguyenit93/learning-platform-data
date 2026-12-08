@@ -1,40 +1,40 @@
-# Địa chỉ, con trỏ, căn chỉnh và phần đệm trong bố trí dữ liệu
+# Addresses, Pointers, Alignment, and Padding in Data Layout
 
-Khi chương trình đọc hoặc ghi một biến, CPU cần biết dữ liệu nằm ở đâu trong không gian địa chỉ và cách diễn giải những byte tại vị trí đó. Ngôn ngữ C biểu diễn khả năng tham chiếu tới đối tượng bằng con trỏ; trình biên dịch và ABI quy định cách các kiểu dữ liệu được bố trí, căn chỉnh và thêm phần đệm trong bộ nhớ. Những quy tắc này ảnh hưởng trực tiếp tới tính đúng đắn, hiệu năng, khả năng tương thích nhị phân và an toàn bộ nhớ.
+When a program reads or writes a variable, the CPU must know where the data resides in the address space and how to interpret the bytes at that location. The C language expresses references to objects via pointers; the compiler and ABI govern how data types are laid out, aligned, and padded in memory. These rules directly affect correctness, performance, binary compatibility, and memory safety.
 
-Địa chỉ, con trỏ, căn chỉnh và padding có liên quan nhưng không đồng nghĩa. Địa chỉ là vị trí trong một không gian địa chỉ; con trỏ là giá trị được dùng để tham chiếu một đối tượng hoặc hàm theo quy tắc của ngôn ngữ; căn chỉnh là yêu cầu về vị trí bắt đầu của đối tượng; padding là các byte đệm được đưa vào bố trí để đáp ứng căn chỉnh hoặc kích thước cần thiết. Hiểu rõ từng khái niệm giúp tránh lỗi truy cập sai vùng nhớ, đọc nhầm dữ liệu và giả định sai về kích thước cấu trúc.
+Addresses, pointers, alignment, and padding are related but not synonymous. An address is a location within an address space; a pointer is a value used to reference an object or function under language rules; alignment is the requirement on where an object may begin; padding consists of filler bytes inserted into a layout to satisfy alignment or size requirements. Understanding each concept prevents invalid memory accesses, misread data, and false assumptions about struct sizes.
 
-## 1. Địa chỉ bộ nhớ và không gian địa chỉ của tiến trình
+## 1. Memory Addresses and Process Address Space
 
-Một địa chỉ bộ nhớ xác định một vị trí trong một không gian địa chỉ. Trên hệ điều hành hiện đại, chương trình thông thường làm việc với **địa chỉ ảo (virtual address)**. CPU dùng đơn vị quản lý bộ nhớ (MMU) và các bảng trang do hệ điều hành thiết lập để dịch địa chỉ ảo thành địa chỉ vật lý hoặc một dạng địa chỉ trung gian do nền tảng quản lý.
+A memory address identifies a location within an address space. On modern operating systems, ordinary programs work with **virtual addresses**. The CPU uses a memory management unit (MMU) and page tables configured by the OS to translate virtual addresses into physical addresses or an intermediate platform-managed address form.
 
-Mỗi tiến trình thường có không gian địa chỉ ảo riêng. Vì vậy, hai tiến trình có thể cùng nhìn thấy một giá trị địa chỉ ảo, chẳng hạn `0x7ff...`, nhưng địa chỉ đó có thể được ánh xạ tới các trang RAM vật lý khác nhau. Cơ chế này giúp tiến trình được cô lập và cho phép hệ điều hành quản lý bộ nhớ linh hoạt.
+Each process normally has its own virtual address space. Consequently, two processes may observe the exact same numeric virtual address, such as `0x7ff...`, while that address maps to completely different physical RAM frames. This mechanism isolates processes and allows flexible memory management by the OS.
 
 ```text
-Tiến trình A                         Tiến trình B
-Địa chỉ ảo 0x400000                  Địa chỉ ảo 0x400000
+Process A                            Process B
+Virtual address 0x400000             Virtual address 0x400000
        |                                    |
        v                                    v
-Bảng trang của A                     Bảng trang của B
+Page table of A                      Page table of B
        |                                    |
        v                                    v
-Khung RAM vật lý X                   Khung RAM vật lý Y
+Physical RAM frame X                 Physical RAM frame Y
 ```
 
-Hệ điều hành có thể ánh xạ nhiều địa chỉ ảo tới cùng một vùng vật lý khi cần chia sẻ bộ nhớ, ví dụ thư viện dùng chung hoặc shared memory. Ngược lại, cùng một địa chỉ ảo trong hai tiến trình không có nghĩa là hai tiến trình đang truy cập cùng một dữ liệu.
+The OS can map multiple virtual addresses to the same physical region when memory needs to be shared, such as shared libraries or shared memory. Conversely, the same virtual address in two processes does not mean the two processes are accessing the same data.
 
-Một số thành phần liên quan tới dịch địa chỉ:
+Several components involved in address translation:
 
-- **Page table:** mô tả cách ánh xạ trang ảo sang khung trang vật lý và các quyền truy cập như đọc, ghi, thực thi.
-- **TLB (Translation Lookaside Buffer):** bộ đệm trong CPU lưu các kết quả dịch địa chỉ gần đây để giảm số lần phải tra bảng trang.
-- **Page fault:** xảy ra khi truy cập cần xử lý ánh xạ hoặc quyền trang; hệ điều hành có thể nạp trang từ bộ nhớ phụ, cấp trang mới hoặc báo lỗi nếu truy cập không hợp lệ.
-- **ASLR:** ngẫu nhiên hóa một số vị trí vùng nhớ để làm khó việc đoán địa chỉ trong các cuộc tấn công.
+- **Page table:** describes how virtual pages map to physical page frames along with access permissions such as read, write, and execute.
+- **TLB (Translation Lookaside Buffer):** an on-CPU cache storing recent address translations to reduce page-table lookups.
+- **Page fault:** occurs when an access requires handling a mapping or page permission; the OS may load a page from secondary storage, allocate a new frame, or signal an error if the access is invalid.
+- **ASLR:** randomizes certain memory region locations to make address prediction harder in attacks.
 
-Địa chỉ ảo mà chương trình nhìn thấy không phải địa chỉ RAM vật lý. Một con trỏ trong ứng dụng thông thường không thể được xem như số hiệu ô RAM để đưa trực tiếp cho thiết bị. Thiết bị DMA có thể dùng địa chỉ vật lý hoặc địa chỉ I/O ảo (IOVA) qua IOMMU; đây là cơ chế riêng do hệ điều hành và driver quản lý.
+The virtual addresses a program observes are not physical RAM addresses. A pointer in a normal application cannot be treated as a raw RAM cell index to pass directly to a hardware device. DMA devices may use physical addresses or I/O virtual addresses (IOVA) via an IOMMU; that is a separate mechanism managed by the OS and drivers.
 
-## 2. Con trỏ trong C
+## 2. Pointers in C
 
-Con trỏ là một đối tượng chứa giá trị tham chiếu tới một đối tượng khác hoặc hàm. Kiểu con trỏ cho biết kiểu dữ liệu được tham chiếu, từ đó trình biên dịch biết cách đọc, ghi và thực hiện phép toán con trỏ.
+A pointer is an object holding a value that references another object or a function. The pointer type tells the compiler the type of data being referenced, enabling it to read, write, and perform pointer arithmetic properly.
 
 ```c
 #include <stdio.h>
@@ -43,31 +43,31 @@ int main(void) {
     int temperature = 27;
     int *p = &temperature;
 
-    printf("Gia tri: %d\n", temperature);
-    printf("Qua con tro: %d\n", *p);
+    printf("Value: %d\n", temperature);
+    printf("Via pointer: %d\n", *p);
 
-    *p = 30;  // Ghi vào doi tuong temperature
-    printf("Sau khi ghi: %d\n", temperature);
+    *p = 30;  // Write to the temperature object
+    printf("After write: %d\n", temperature);
     return 0;
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `&temperature` lấy địa chỉ của biến `temperature`.
-- `p` lưu giá trị con trỏ có kiểu `int *`.
-- `*p` giải tham chiếu (dereference), tức truy cập đối tượng `int` mà `p` tham chiếu.
-- Phép gán `*p = 30` thay đổi chính biến `temperature`.
+- `&temperature` takes the address of variable `temperature`.
+- `p` stores a pointer value of type `int *`.
+- `*p` dereferences the pointer, accessing the `int` object referenced by `p`.
+- The assignment `*p = 30` modifies the `temperature` variable itself.
 
-### 2.1. Kiểu con trỏ và kích thước
+### 2.1. Pointer Types and Sizes
 
-Kiểu `int *` cho biết con trỏ tham chiếu tới `int`; `char *` tham chiếu tới `char`; `struct Node *` tham chiếu tới một đối tượng `struct Node`. Kích thước của bản thân con trỏ do ABI và nền tảng quyết định, không phải kích thước của đối tượng được trỏ tới.
+The type `int *` indicates a pointer referencing an `int`; `char *` references a `char`; `struct Node *` references a `struct Node` object. The size of the pointer itself is determined by the ABI and platform, not by the size of the pointed-to object.
 
-Trên nhiều hệ thống 64-bit phổ biến, con trỏ đối tượng có kích thước 8 byte; trên nhiều hệ thống 32-bit phổ biến, nó có kích thước 4 byte. Đây là ví dụ thường gặp, không phải bảo đảm của ngôn ngữ C. Các mô hình dữ liệu như LP64 và LLP64 còn khác nhau ở kích thước `long` và con trỏ.
+On many common 64-bit systems, object pointers are 8 bytes; on many common 32-bit systems, they are 4 bytes. These are common examples, not guarantees of the C language. Data models such as LP64 and LLP64 also differ in the sizes of `long` and pointers.
 
-`void *` là con trỏ đối tượng tổng quát trong C. Nó có thể lưu địa chỉ của nhiều kiểu đối tượng và có thể chuyển đổi qua lại với con trỏ đối tượng theo quy tắc của C. Không thể giải tham chiếu trực tiếp `void *` vì kiểu này không cho biết kích thước và cách diễn giải dữ liệu. C cũng không bảo đảm mọi loại con trỏ, chẳng hạn con trỏ hàm và con trỏ đối tượng, có cùng biểu diễn hoặc kích thước.
+`void *` is the generic object pointer type in C. It can hold the address of many object types and convert back and forth with object pointers under C rules. You cannot dereference `void *` directly because the type provides no size or data interpretation. C also does not guarantee that all pointer kinds, such as function pointers and object pointers, share the same representation or size.
 
-Con trỏ rỗng (null pointer) không tham chiếu tới đối tượng nào. Trong C11, dùng macro `NULL` để biểu diễn giá trị con trỏ rỗng; `nullptr` là từ khóa của C++ và không thuộc C11:
+A null pointer references no object. In C11, use the `NULL` macro to represent a null pointer value; `nullptr` is a C++ keyword and is not part of C11:
 
 ```c
 #include <stddef.h>
@@ -82,11 +82,11 @@ int main(void) {
 }
 ```
 
-Không được giải tham chiếu con trỏ null. Con trỏ chưa khởi tạo cũng không có giá trị hợp lệ để sử dụng. Con trỏ treo (dangling pointer) là con trỏ còn giữ địa chỉ của đối tượng đã hết thời gian sống hoặc vùng nhớ đã được giải phóng.
+Never dereference a null pointer. An uninitialized pointer also has no valid value for use. A dangling pointer is a pointer still holding the address of an object whose lifetime has ended or whose memory has been freed.
 
-### 2.2. Con trỏ và mảng
+### 2.2. Pointers and Arrays
 
-Tên mảng thường được chuyển thành con trỏ tới phần tử đầu tiên trong biểu thức, nhưng mảng và con trỏ vẫn là hai loại đối tượng khác nhau.
+An array name usually decays into a pointer to its first element in expressions, yet arrays and pointers remain two distinct kinds of objects.
 
 ```c
 #include <stdio.h>
@@ -103,11 +103,11 @@ int main(void) {
 }
 ```
 
-Trong phạm vi khai báo `values`, `sizeof(values)` trả kích thước toàn bộ mảng. `sizeof(p)` trả kích thước con trỏ. Khi mảng được truyền vào hàm dưới dạng tham số kiểu mảng, tham số được điều chỉnh thành kiểu con trỏ; hàm không tự biết số phần tử, nên thường cần truyền thêm độ dài.
+Within the scope where `values` is declared, `sizeof(values)` returns the size of the entire array. `sizeof(p)` returns the size of the pointer. When an array is passed to a function as an array-typed parameter, the parameter is adjusted to a pointer type; the function does not automatically know the element count, so passing the length separately is usually required.
 
-### 2.3. Phép toán con trỏ
+### 2.3. Pointer Arithmetic
 
-Với `T *p`, phép `p + 1` tạo con trỏ tới phần tử `T` kế tiếp, nghĩa là địa chỉ tăng theo `sizeof(T)` byte trong biểu diễn thông thường. Trình biên dịch thực hiện phép co giãn theo kiểu, vì vậy `p + 1` không có nghĩa là luôn cộng một byte.
+For `T *p`, `p + 1` produces a pointer to the next `T` element, meaning the address advances by `sizeof(T)` bytes in standard representations. The compiler scales by type size, so `p + 1` does not always mean adding one byte.
 
 ```c
 #include <stdio.h>
@@ -121,19 +121,19 @@ int main(void) {
 }
 ```
 
-Theo C, phép cộng hoặc trừ con trỏ chỉ được xác định trong cùng một mảng (hoặc vị trí ngay sau phần tử cuối). Con trỏ ngay sau cuối mảng có thể được tạo và so sánh, nhưng không được giải tham chiếu. Trừ hai con trỏ chỉ hợp lệ khi chúng trỏ vào cùng mảng hoặc vị trí ngay sau mảng; kết quả có kiểu `ptrdiff_t`.
+In C, pointer addition or subtraction is only defined within the same array (or one position past the last element). A one-past-the-end pointer may be formed and compared, but must never be dereferenced. Subtracting two pointers is valid only when both point into the same array or one past its end; the result has type `ptrdiff_t`.
 
-Không được dùng phép toán con trỏ để tùy ý đi tới vùng nhớ không thuộc cùng đối tượng mảng. Truy cập ngoài giới hạn có thể gây hành vi không xác định (undefined behavior), kể cả khi địa chỉ số học có vẻ nằm trong vùng RAM đang được ánh xạ.
+Never use pointer arithmetic to arbitrarily step into memory outside the same array object. Out-of-bounds access can invoke undefined behavior, even if the numeric address appears to lie within mapped RAM.
 
-Muốn thao tác theo byte trong một vùng đối tượng, C thường dùng `unsigned char *` để xem biểu diễn byte của đối tượng. Không nên thực hiện phép cộng trên `void *` trong C chuẩn vì `void` không có kích thước; một số compiler cho phép như phần mở rộng riêng.
+To inspect bytes within an object region, C conventionally uses `unsigned char *` to view the object's byte representation. Do not perform arithmetic on `void *` in standard C because `void` has no size; some compilers allow it only as a non-standard extension.
 
-## 3. Căn chỉnh dữ liệu (alignment)
+## 3. Data Alignment
 
-Căn chỉnh là yêu cầu về vị trí bắt đầu của một đối tượng trong bộ nhớ. Mỗi kiểu có yêu cầu căn chỉnh do implementation quy định. Ví dụ, một nền tảng có thể yêu cầu `int` bắt đầu tại địa chỉ chia hết cho 4 và `double` bắt đầu tại địa chỉ chia hết cho 8. Những con số này phổ biến nhưng không được áp dụng như quy tắc cố định cho mọi CPU hoặc ABI.
+Alignment is a requirement on the starting memory location of an object. Each type has an implementation-defined alignment requirement. For example, a platform may require `int` to start at an address divisible by 4 and `double` at an address divisible by 8. These values are common, yet must not be treated as universal constants for every CPU or ABI.
 
-Nếu kiểu `T` có alignment là 8, địa chỉ bắt đầu của đối tượng kiểu `T` thường phải là bội số của 8. Điều này giúp CPU và compiler truy cập dữ liệu theo các điều kiện mà kiến trúc hỗ trợ. Một số CPU xử lý truy cập không căn chỉnh chậm hơn; một số lệnh hoặc kiến trúc có thể phát sinh lỗi khi truy cập sai căn chỉnh.
+If type `T` has alignment 8, the starting address of an object of type `T` must generally be a multiple of 8. This allows the CPU and compiler to access data under conditions supported by the architecture. Some CPUs handle unaligned accesses more slowly; certain instructions or architectures may raise a fault on misaligned accesses.
 
-Trong C11, toán tử `_Alignof(T)` trả yêu cầu căn chỉnh của kiểu `T`. Header `<stdalign.h>` cung cấp macro `alignof` cho cách viết thuận tiện trong C11. Ví dụ:
+In C11, `_Alignof(T)` returns the alignment requirement of type `T`. The `<stdalign.h>` header provides the convenience `alignof` macro in C11. Example:
 
 ```c
 #include <stdalign.h>
@@ -147,22 +147,22 @@ int main(void) {
 }
 ```
 
-Kết quả phụ thuộc compiler, ABI và kiến trúc. `char` có alignment 1 trong C; alignment của các kiểu còn lại do implementation quy định.
+Results depend on compiler, ABI, and architecture. `char` has alignment 1 in C; alignments of other types are implementation-defined.
 
-### 3.1. Vì sao cần căn chỉnh?
+### 3.1. Why Is Alignment Needed?
 
-CPU và bộ điều khiển bộ nhớ thường truy cập dữ liệu theo đơn vị hoặc ranh giới nhất định. Căn chỉnh phù hợp có thể giúp:
+CPUs and memory controllers typically access memory in fixed units or along certain boundaries. Proper alignment can help:
 
-- Giảm số lần truy cập bộ nhớ khi dữ liệu nằm vắt qua ranh giới word hoặc cache line.
-- Cho phép compiler sinh lệnh tải/lưu phù hợp với yêu cầu kiến trúc.
-- Tránh lỗi khi một kiến trúc hoặc một loại lệnh không hỗ trợ truy cập không căn chỉnh.
-- Đáp ứng yêu cầu của ABI để các hàm truyền tham số, trả kết quả và bố trí biến nhất quán.
+- Reduce memory accesses when data would otherwise straddle word or cache-line boundaries.
+- Allow the compiler to emit load/store instructions matching architectural requirements.
+- Avoid faults when an architecture or instruction does not support unaligned access.
+- Satisfy ABI rules so functions pass arguments, return values, and lay out variables consistently.
 
-Không nên suy luận rằng mọi truy cập không căn chỉnh đều lỗi hoặc đều chậm như nhau. Hành vi cụ thể phụ thuộc CPU, loại lệnh, compiler và quy tắc ngôn ngữ. Dù phần cứng có thể hỗ trợ truy cập không căn chỉnh, chương trình C vẫn phải tuân thủ yêu cầu alignment của kiểu để tránh hành vi không xác định.
+Do not assume every unaligned access faults or incurs the same penalty. Exact behavior depends on CPU, instruction kind, compiler, and language rules. Even when hardware supports unaligned accesses, C programs must still respect type alignment requirements to avoid undefined behavior.
 
-### 3.2. Yêu cầu căn chỉnh và căn chỉnh tăng cường
+### 3.2. Alignment Requirements and Extended Alignment
 
-Một số kiểu hoặc đối tượng có thể yêu cầu alignment lớn hơn alignment cơ bản. C11 hỗ trợ `_Alignas` để yêu cầu căn chỉnh cho một khai báo, nếu implementation hỗ trợ mức căn chỉnh đó:
+Some types or objects may require alignments stricter than fundamental alignment. C11 provides `_Alignas` to specify alignment on a declaration if supported by the implementation:
 
 ```c
 #include <stdalign.h>
@@ -170,15 +170,15 @@ Một số kiểu hoặc đối tượng có thể yêu cầu alignment lớn h�
 _Alignas(64) unsigned char cache_line[64];
 ```
 
-Trong ví dụ, chương trình yêu cầu mảng bắt đầu tại địa chỉ được căn chỉnh 64 byte. Đây là cách có thể dùng để bố trí vùng dữ liệu theo cache line trên nền tảng hỗ trợ, nhưng không tự động bảo đảm hiệu năng tốt hơn. Kích thước cache line và alignment tối ưu phải được xác định theo nền tảng.
+Here, the program requests the array start at a 64-byte aligned address. This can be used to align data regions to cache lines on supporting platforms, though it does not automatically guarantee better performance. Cache-line size and optimal alignment must be verified for the target platform.
 
-`malloc()` cung cấp vùng nhớ được căn chỉnh phù hợp cho các kiểu có alignment cơ bản (fundamental alignment). Nếu cần căn chỉnh mở rộng (over-aligned), cần dùng API cấp phát phù hợp với nền tảng, ví dụ `aligned_alloc()` trong C11 hoặc `posix_memalign()` trên hệ POSIX, đồng thời tuân thủ điều kiện giải phóng tương ứng. Với `aligned_alloc(alignment, size)` theo C11, `size` phải là bội số của `alignment`.
+`malloc()` returns memory suitably aligned for types with fundamental alignment. If extended alignment (over-aligned allocation) is needed, use platform-appropriate allocation APIs such as C11's `aligned_alloc()` or POSIX `posix_memalign()`, following matching deallocation rules. For C11 `aligned_alloc(alignment, size)`, `size` must be a multiple of `alignment`.
 
-## 4. Padding: các byte đệm trong bộ nhớ
+## 4. Padding: Filler Bytes in Memory
 
-Padding là khoảng byte không thuộc dữ liệu thành viên nhưng được đặt giữa các thành viên hoặc ở cuối cấu trúc. Compiler thêm padding để thành viên tiếp theo đạt alignment và để kích thước toàn bộ cấu trúc phù hợp với alignment của nó.
+Padding consists of bytes not belonging to member data, placed between members or at the end of a struct. The compiler inserts padding so the next member satisfies its alignment and the total struct size matches its own alignment.
 
-Ví dụ:
+Example:
 
 ```c
 struct Record {
@@ -189,27 +189,27 @@ struct Record {
 };
 ```
 
-Giả sử ABI thông dụng căn chỉnh `char` theo 1 byte, `int` theo 4 byte và `double` theo 8 byte. Một bố trí thường gặp là:
+Assuming a common ABI aligning `char` to 1 byte, `int` to 4 bytes, and `double` to 8 bytes, a typical layout is:
 
 ```text
-Offset  Thành phần
+Offset  Component
 0       kind (1 byte)
-1-3     padding (3 byte)
-4-7     count (4 byte)
-8-15    value (8 byte)
+1-3     padding (3 bytes)
+4-7     count (4 bytes)
+8-15    value (8 bytes)
 16      active (1 byte)
-17-23   tail padding (7 byte)
+17-23   tail padding (7 bytes)
 
-sizeof(struct Record) thường là 24 byte trên ABI giả định
+sizeof(struct Record) is typically 24 bytes on the assumed ABI
 ```
 
-Sau `kind`, compiler chèn 3 byte để `count` bắt đầu tại offset chia hết cho 4. `value` bắt đầu tại offset 8, phù hợp alignment 8. Cuối cấu trúc có tail padding để kích thước `struct Record` là bội số của alignment lớn nhất của các thành viên, ở ví dụ này là 8. Điều đó giúp mọi phần tử trong mảng `struct Record` tiếp theo cũng được căn chỉnh đúng.
+After `kind`, the compiler inserts 3 bytes so `count` starts at an offset divisible by 4. `value` starts at offset 8, matching 8-byte alignment. At the end of the struct, tail padding makes `sizeof(struct Record)` a multiple of the largest member alignment, which is 8 here. This ensures every subsequent element in an array of `struct Record` is also properly aligned.
 
-Các offset và kích thước trên là kết quả thường gặp của một ABI cụ thể, không phải bảo đảm phổ quát. Muốn biết bố trí thật, hãy đo bằng `sizeof`, `_Alignof` và `offsetof` trên đúng compiler cùng tùy chọn build đang sử dụng.
+The offsets and sizes above are common results for a specific ABI, not universal guarantees. To inspect actual layout, measure with `sizeof`, `_Alignof`, and `offsetof` using your exact compiler and build options.
 
-## 5. Đo kích thước, alignment và offset bằng C
+## 5. Measuring Size, Alignment, and Offset in C
 
-Header `<stddef.h>` cung cấp macro `offsetof(type, member)` để lấy offset của một thành viên trong cấu trúc. Kết hợp với `sizeof` và `_Alignof`, ta có thể quan sát bố trí do compiler tạo ra.
+The `<stddef.h>` header provides `offsetof(type, member)` to obtain a member's byte offset within a struct. Combined with `sizeof` and `_Alignof`, you can inspect compiler-generated layouts.
 
 ```c
 #include <stddef.h>
@@ -250,23 +250,23 @@ int main(void) {
 }
 ```
 
-Trên ABI phổ biến với alignment của `int` là 4 và `double` là 8, `struct Record` thường có kích thước 24 byte, còn `struct RecordReordered` thường có kích thước 16 byte. Việc đặt thành viên có alignment lớn trước có thể giảm padding trong ví dụ này. Tuy nhiên, không nên tự ý đổi thứ tự thành viên nếu cấu trúc là giao diện nhị phân công khai, được dùng trong ABI, được ghi xuống đĩa hoặc được chia sẻ với phần mềm khác. Bố trí cần được giữ ổn định theo hợp đồng dữ liệu.
+On common ABIs where `int` has alignment 4 and `double` has alignment 8, `struct Record` is typically 24 bytes, while `struct RecordReordered` is typically 16 bytes. Placing members with larger alignments first can reduce padding in this example. However, do not arbitrarily reorder members if the struct is part of a public binary interface, ABI, on-disk format, or shared across software components. Layout must remain stable per the data contract.
 
-### 5.1. Padding trong mảng cấu trúc
+### 5.1. Padding in Struct Arrays
 
-Với `struct Record records[10]`, các phần tử nằm liên tiếp. Địa chỉ `&records[i + 1]` cách `&records[i]` một khoảng `sizeof(struct Record)` byte, bao gồm cả tail padding. Padding vì thế ảnh hưởng tới dung lượng bộ nhớ và khoảng cách giữa các phần tử trong cache.
+For `struct Record records[10]`, elements sit contiguously. The address `&records[i + 1]` is `sizeof(struct Record)` bytes after `&records[i]`, including tail padding. Padding therefore affects total memory footprint and element spacing in caches.
 
-Nếu cấu trúc được sử dụng hàng triệu lần, giảm kích thước từ 24 xuống 16 byte có thể tiết kiệm đáng kể bộ nhớ và tăng số phần tử nằm trong một cache line. Nhưng việc sắp xếp lại thành viên cũng có thể làm thay đổi ABI hoặc khả năng tương thích dữ liệu. Hãy đo hiệu năng bằng workload thực tế và xem xét yêu cầu tương thích trước khi tối ưu.
+If a struct is instantiated millions of times, shrinking its size from 24 to 16 bytes can save substantial memory and fit more elements per cache line. Yet reordering members can also change ABI or data compatibility. Measure performance under realistic workloads and evaluate compatibility requirements before optimizing.
 
-## 6. Bố trí struct, union và ABI
+## 6. Struct Layout, Unions, and ABI
 
-### Thành viên của struct
+### Struct Members
 
-Trong C, các thành viên không phải bit-field của một `struct` xuất hiện theo thứ tự khai báo trong bố trí, nhưng compiler có thể chèn padding giữa các thành viên và ở cuối. Offset cụ thể, alignment và lượng padding phụ thuộc implementation và ABI. Điều này có nghĩa hai compiler hoặc hai tùy chọn build khác nhau có thể tạo bố trí khác nhau nếu không dùng chung quy ước ABI.
+In C, non-bit-field members of a `struct` appear in declaration order in memory layout, though the compiler may insert padding between members and at the end. Exact offsets, alignment, and padding depend on the implementation and ABI. Two compilers or two build configurations can produce different layouts unless sharing a common ABI convention.
 
-### Union
+### Unions
 
-Các thành viên của `union` dùng chung vùng lưu trữ bắt đầu tại cùng một địa chỉ. Kích thước union đủ để chứa thành viên lớn nhất và alignment phải đáp ứng thành viên có yêu cầu alignment lớn nhất. Ví dụ:
+Members of a `union` share storage starting at the same address. The union's size is large enough to hold its largest member, and its alignment must satisfy the member with the strictest alignment requirement. Example:
 
 ```c
 union Value {
@@ -276,26 +276,26 @@ union Value {
 };
 ```
 
-`sizeof(union Value)` ít nhất đủ chứa thành viên lớn nhất, nhưng có thể lớn hơn để đáp ứng alignment. Tại một thời điểm, chương trình thường diễn giải giá trị theo thành viên đã ghi gần nhất; việc đọc thành viên khác cần tuân thủ các quy tắc của C và đặc tả implementation.
+`sizeof(union Value)` is at least large enough for the largest member, and may be larger to satisfy alignment. At any given time, a program typically interprets the value according to the most recently written member; reading another member must follow C rules and implementation specifications.
 
 ### ABI
 
-Application Binary Interface (ABI) là hợp đồng ở mức nhị phân giữa các thành phần đã biên dịch. ABI quy định nhiều chi tiết như:
+An Application Binary Interface (ABI) is the binary-level contract between compiled components. An ABI specifies details such as:
 
-- Kích thước và alignment của kiểu dữ liệu.
-- Bố trí thành viên trong `struct` và cách xử lý bit-field.
-- Cách truyền tham số và trả giá trị qua thanh ghi hoặc stack.
-- Quy ước gọi hàm, tên symbol, cách xử lý ngoại lệ và các chi tiết liên kết nhị phân.
+- Sizes and alignments of data types.
+- Struct member layout and bit-field handling.
+- How arguments and return values are passed via registers or stack.
+- Calling conventions, symbol naming, exception handling, and binary linkage details.
 
-Khi hai thư viện hoặc chương trình trao đổi con trỏ tới một `struct`, chúng phải thống nhất định nghĩa và ABI. Nếu một phía biên dịch với `#pragma pack` hoặc tùy chọn alignment khác, phía còn lại có thể đọc sai offset, truy cập nhầm trường hoặc ghi đè vùng nhớ.
+When two libraries or programs exchange pointers to a `struct`, they must agree on its definition and ABI. If one side compiles with `#pragma pack` or different alignment flags, the other side may read wrong offsets, access wrong fields, or corrupt memory.
 
-Bit-field trong C có thêm các chi tiết implementation-defined như thứ tự phân bổ bit trong đơn vị lưu trữ, kích thước đơn vị và việc một trường có thể băng qua ranh giới hay không. Không nên dùng bit-field như định dạng wire hoặc file portable nếu chưa có đặc tả nhị phân rõ ràng.
+C bit-fields introduce additional implementation-defined details such as bit allocation order within storage units, storage unit size, and whether a field can straddle unit boundaries. Never use bit-fields as a portable wire or file format without an explicit binary specification.
 
-## 7. Padding, so sánh bộ nhớ và tuần tự hóa dữ liệu
+## 7. Padding, Memory Comparisons, and Serialization
 
-Padding không phải thành viên dữ liệu của cấu trúc. Giá trị byte padding có thể không được khởi tạo theo cách mà chương trình mong đợi và có thể khác nhau giữa hai đối tượng dù các thành viên có giá trị bằng nhau.
+Padding bytes are not data members of a struct. Their contents may be uninitialized in ways a program does not expect and can differ between two objects even when all their members hold equal values.
 
-Vì vậy, không nên dùng `memcmp()` để kết luận hai struct có giá trị thành viên giống nhau:
+Therefore, never use `memcmp()` to test whether two structs have equal member values:
 
 ```c
 struct Pair {
@@ -306,29 +306,29 @@ struct Pair {
 struct Pair a = { 'A', 10 };
 struct Pair b = { 'A', 10 };
 
-// Không nên dựa vào kết quả này để so sánh giá trị logic:
+// Do not rely on this to compare logical values:
 // int same = memcmp(&a, &b, sizeof a) == 0;
 ```
 
-Hai struct có thể có các thành viên bằng nhau nhưng padding bytes khác nhau. Hãy so sánh từng thành viên hoặc viết hàm so sánh theo ý nghĩa dữ liệu.
+Two structs can have identical member values yet differing padding bytes. Compare members individually or write a semantic comparison function.
 
-Tương tự, không nên gửi nguyên vùng nhớ của struct qua mạng hoặc ghi thẳng xuống file như một định dạng dữ liệu portable. Bố trí có thể khác giữa ABI, endian, phiên bản compiler hoặc kiến trúc; padding còn có thể làm lộ byte chưa được khởi tạo. Hãy tuần tự hóa từng trường theo định dạng đã định nghĩa, ví dụ Protocol Buffers, CBOR hoặc một định dạng nhị phân có quy định rõ kích thước, thứ tự byte và phiên bản.
+Similarly, never send a raw struct's memory directly over a network or write it straight to a file as a portable data format. Layout can differ across ABIs, endianness, compiler versions, or architectures; padding can also expose uninitialized bytes. Serialize field by field using a defined format such as Protocol Buffers, CBOR, or a binary format with explicit sizes, byte order, and versioning.
 
-## 8. Căn chỉnh sai và truy cập dữ liệu không an toàn
+## 8. Misalignment and Unsafe Data Access
 
-Một lỗi thường gặp là ép con trỏ byte sang con trỏ kiểu có alignment cao hơn rồi giải tham chiếu ngay:
+A common bug is casting a byte pointer to a pointer of a stricter-aligned type and dereferencing it immediately:
 
 ```c
 unsigned char buffer[sizeof(int) + 1];
 unsigned char *raw = buffer + 1;
 
-// Không bảo đảm raw được căn chỉnh phù hợp cho int.
-// int value = *(int *)raw;  // Có thể gây hành vi không xác định.
+// No guarantee that raw is suitably aligned for int.
+// int value = *(int *)raw;  // Can cause undefined behavior.
 ```
 
-Ngay cả khi CPU cụ thể cho phép tải dữ liệu không căn chỉnh, phép giải tham chiếu con trỏ `int *` không đáp ứng alignment của `int` vẫn có thể vi phạm quy tắc của C. Ngoài alignment, việc diễn giải byte tùy ý như một đối tượng `int` còn liên quan tới hiệu lực kiểu (effective type), aliasing và byte order.
+Even if a particular CPU permits unaligned loads, dereferencing an `int *` pointer that violates `int` alignment still violates C rules. Beyond alignment, interpreting arbitrary bytes as an `int` object also involves effective type, strict aliasing, and byte order.
 
-Nếu cần lấy giá trị từ một vùng byte, cách an toàn và dễ đọc hơn là sao chép vào một đối tượng đã căn chỉnh:
+To extract a value from a byte buffer, the safer and clearer approach is copying into a properly aligned object:
 
 ```c
 #include <stdint.h>
@@ -342,57 +342,57 @@ int main(void) {
 }
 ```
 
-`memcpy()` tránh việc giải tham chiếu một con trỏ sai alignment hoặc aliasing không hợp lệ. Tuy nhiên, giá trị số nhận được vẫn phụ thuộc byte order của máy. Nếu dữ liệu có định dạng little-endian hoặc big-endian cụ thể, chương trình phải giải mã byte theo quy ước đó thay vì giả định thứ tự byte của host.
+`memcpy()` avoids dereferencing a misaligned pointer or violating aliasing rules. Still, the resulting numeric value depends on the machine's byte order. If the data has a specific little-endian or big-endian format, decode the bytes per that convention rather than assuming host byte order.
 
-Đối với giao thức mạng, nên đọc trường theo độ dài đã kiểm tra, xác định endian rõ ràng và xác thực giới hạn trước khi truy cập. Không ép một gói tin chưa kiểm tra thành `struct *` rồi sử dụng các thành viên như thể nó chắc chắn có cùng bố trí với chương trình.
+For network protocols, read fields according to validated lengths, specify endianness explicitly, and verify bounds before accessing. Never cast an unvalidated packet to `struct *` and read fields as though it is guaranteed to match the program's memory layout.
 
-## 9. Thời gian sống của đối tượng và tính hợp lệ của con trỏ
+## 9. Object Lifetime and Pointer Validity
 
-Con trỏ chỉ có thể được sử dụng an toàn khi đối tượng mà nó tham chiếu còn tồn tại, địa chỉ phù hợp với alignment và thao tác nằm trong phạm vi được phép.
+A pointer can be used safely only while the referenced object remains alive, its address satisfies alignment, and the operation stays within permitted bounds.
 
 ```c
 int *make_pointer(void) {
     int local = 42;
-    return &local;  // Sai: local hết thời gian sống khi hàm trả về.
+    return &local;  // Wrong: local's lifetime ends when the function returns.
 }
 ```
 
-Con trỏ trả về trong ví dụ trở thành con trỏ treo vì biến cục bộ có thời gian sống tự động kết thúc khi hàm trả về. Không được giải tham chiếu nó. Nếu cần trả dữ liệu, có thể trả giá trị trực tiếp, để caller truyền vùng nhớ vào hoặc cấp phát động và quy định rõ bên nào chịu trách nhiệm giải phóng.
+The returned pointer becomes a dangling pointer because the local variable has automatic storage duration ending when the function returns. Never dereference it. To return data, return by value, have the caller pass in a buffer, or dynamically allocate and document ownership/deallocation responsibilities clearly.
 
-Các lỗi thường gặp khác:
+Other common pointer errors:
 
-- **Null dereference:** giải tham chiếu con trỏ null.
-- **Use-after-free:** tiếp tục dùng con trỏ sau khi gọi `free()`.
-- **Out-of-bounds:** truy cập phần tử ngoài mảng hoặc vùng cấp phát.
-- **Double free:** giải phóng cùng một vùng nhớ nhiều lần.
-- **Misaligned access:** dùng con trỏ có alignment không đáp ứng kiểu đích.
-- **Uninitialized pointer:** dùng biến con trỏ chưa được gán giá trị hợp lệ.
+- **Null dereference:** dereferencing a null pointer.
+- **Use-after-free:** continuing to use a pointer after `free()`.
+- **Out-of-bounds:** accessing elements outside an array or allocated region.
+- **Double free:** freeing the same memory block multiple times.
+- **Misaligned access:** using a pointer whose alignment does not satisfy the target type.
+- **Uninitialized pointer:** using a pointer variable not yet assigned a valid value.
 
-Sau khi giải phóng vùng nhớ, có thể gán con trỏ sở hữu thành `NULL` để giảm nguy cơ vô tình dùng lại chính biến đó. Việc này không sửa được các bản sao con trỏ khác đang trỏ vào vùng nhớ đã giải phóng; cần quản lý quyền sở hữu và thời gian sống rõ ràng.
+After freeing memory, assigning the owning pointer to `NULL` reduces the risk of accidentally reusing that variable. This does not fix other copies of the pointer pointing to the freed block; manage ownership and lifetimes explicitly.
 
-## 10. Padding và tối ưu bố trí dữ liệu
+## 10. Padding and Data Layout Optimization
 
-Nếu cấu trúc lớn và có nhiều phần tử, padding có thể chiếm phần đáng kể dung lượng. Một cách tối ưu thường gặp là nhóm thành viên có alignment lớn trước, sau đó tới thành viên nhỏ hơn. Tuy nhiên, đây chỉ là heuristic; phải cân bằng giữa dung lượng, cách truy cập, cache locality và tương thích ABI.
+If a struct is large and instantiated many times, padding can consume significant memory. A common optimization heuristic is grouping members with larger alignments first, followed by smaller members. However, this is only a heuristic; balance space against access patterns, cache locality, and ABI compatibility.
 
-Ví dụ, với các thành viên `double`, `int` và hai `char`, bố trí theo thứ tự `double`, `int`, `char`, `char` thường ít padding hơn thứ tự `char`, `int`, `double`, `char` trên ABI phổ biến. Nếu chương trình thường xuyên truy cập một nhóm trường cùng nhau, tổ chức dữ liệu theo mảng cấu trúc (array of structures) hoặc cấu trúc của mảng (structure of arrays) cũng có thể ảnh hưởng cache và vectorization.
+For example, with `double`, `int`, and two `char` members, ordering as `double`, `int`, `char`, `char` typically produces less padding than `char`, `int`, `double`, `char` on common ABIs. If a program frequently accesses a subset of fields together, organizing data as an array of structures (AoS) or structure of arrays (SoA) can also impact cache behavior and vectorization.
 
-### Packed structure
+### Packed Structures
 
-Một số compiler hỗ trợ thuộc tính hoặc pragma để giảm/tắt padding, thường được gọi là packed structure. Đây không phải tính năng portable của C chuẩn. Khi dùng packed, thành viên có thể không còn nằm tại địa chỉ đáp ứng alignment tự nhiên. Compiler có thể sinh mã đặc biệt, nhưng việc lấy địa chỉ thành viên packed rồi truyền cho hàm mong đợi con trỏ căn chỉnh đúng có thể gây lỗi hoặc cảnh báo.
+Some compilers support attributes or pragmas to reduce or disable padding, commonly called packed structures. This is not a portable feature of standard C. When packing, members may no longer sit at addresses satisfying natural alignment. The compiler may emit special instructions, yet taking the address of a packed member and passing it to a function expecting a properly aligned pointer can cause crashes or warnings.
 
-Packed structure đôi khi hữu ích khi tương tác với một định dạng nhị phân đã được quy định chính xác, nhưng cần kiểm soát compiler, ABI, endian và cách truy cập. Với dữ liệu mạng hoặc file, giải mã từng trường thường an toàn và portable hơn.
+Packed structures are occasionally helpful when interfacing with a rigidly specified binary format, provided compiler, ABI, endianness, and access patterns are strictly controlled. For network or file data, field-by-field decoding is usually safer and more portable.
 
-## 11. Công cụ kiểm tra và chẩn đoán
+## 11. Diagnostic and Inspection Tools
 
-Khi nghi ngờ lỗi bố trí dữ liệu hoặc truy cập bộ nhớ, có thể dùng các công cụ sau:
+When suspecting layout or memory access bugs, use these tools:
 
-- `sizeof`, `_Alignof` và `offsetof` để đo kích thước, alignment và offset ngay trong chương trình.
-- Cảnh báo compiler như `-Wall -Wextra -Wcast-align` và các cảnh báo liên quan tới packed member để phát hiện một số phép ép kiểu nguy hiểm.
-- AddressSanitizer (`-fsanitize=address`) để phát hiện nhiều lỗi như out-of-bounds và use-after-free khi chạy chương trình.
-- UndefinedBehaviorSanitizer (`-fsanitize=undefined`) để phát hiện một số dạng hành vi không xác định, trong đó có lỗi alignment trên các nền tảng được hỗ trợ.
-- Debugger để xem địa chỉ, giá trị con trỏ, vùng nhớ và stack frame tại thời điểm lỗi.
+- `sizeof`, `_Alignof`, and `offsetof` to measure size, alignment, and offsets directly in code.
+- Compiler warnings such as `-Wall -Wextra -Wcast-align` and packed-member warnings to catch dangerous casts.
+- AddressSanitizer (`-fsanitize=address`) to detect out-of-bounds and use-after-free errors at runtime.
+- UndefinedBehaviorSanitizer (`-fsanitize=undefined`) to detect certain classes of undefined behavior, including alignment violations on supported platforms.
+- Debuggers to inspect addresses, pointer values, memory contents, and stack frames at the point of failure.
 
-Ví dụ biên dịch một chương trình C11 trên GCC hoặc Clang:
+Example compiling a C11 program with GCC or Clang:
 
 ```sh
 cc -std=c11 -Wall -Wextra -Wcast-align \
@@ -400,13 +400,13 @@ cc -std=c11 -Wall -Wextra -Wcast-align \
 ./layout
 ```
 
-Sanitizer có thể phát hiện nhiều lỗi trong các đường chạy đã được kiểm thử, nhưng không chứng minh chương trình không có lỗi. Cần kết hợp kiểm thử biên, dữ liệu đầu vào không hợp lệ và kiểm tra trên các ABI mục tiêu.
+Sanitizers can catch many bugs along exercised paths, though they cannot prove a program bug-free. Combine them with boundary tests, invalid inputs, and testing across target ABIs.
 
-## 12. Tình huống thực tế: đọc header nhị phân
+## 12. Practical Scenario: Reading a Binary Header
 
-Giả sử một chương trình nhận bốn byte từ file hoặc mạng và muốn diễn giải chúng thành số nguyên 32-bit theo thứ tự little-endian. Không nên ép trực tiếp `buffer` thành `uint32_t *`, vì buffer có thể không được căn chỉnh phù hợp và thứ tự byte của máy có thể khác định dạng dữ liệu.
+Suppose a program receives four bytes from a file or network and needs to interpret them as a 32-bit little-endian integer. Never cast `buffer` directly to `uint32_t *`, because the buffer may be unaligned and the machine's byte order may differ from the data format.
 
-Có thể giải mã tường minh:
+Decode explicitly instead:
 
 ```c
 #include <stdint.h>
@@ -419,17 +419,17 @@ uint32_t read_u32_le(const unsigned char bytes[4]) {
 }
 ```
 
-Hàm này mô tả rõ định dạng little-endian và không phụ thuộc alignment của địa chỉ đầu vào. Trước khi gọi, chương trình vẫn phải bảo đảm vùng dữ liệu có ít nhất bốn byte hợp lệ. Với header phức tạp, cần kiểm tra độ dài từng trường, giá trị hợp lệ và phiên bản định dạng.
+This function expresses little-endian decoding explicitly and does not depend on input address alignment. Before calling it, the program must still guarantee the buffer holds at least four valid bytes. For complex headers, validate field lengths, valid ranges, and format versions.
 
-## 13. Các nguyên tắc cần nhớ
+## 13. Principles to Remember
 
-- Địa chỉ con trỏ trong ứng dụng thường là địa chỉ ảo của tiến trình, không phải địa chỉ RAM vật lý.
-- Kiểu con trỏ xác định cách compiler thực hiện giải tham chiếu và phép toán con trỏ; kích thước con trỏ không bằng kích thước đối tượng được trỏ tới.
-- Chỉ thực hiện phép toán con trỏ trong phạm vi một đối tượng mảng theo quy tắc của C; vị trí ngay sau cuối mảng không được giải tham chiếu.
-- Mỗi kiểu có yêu cầu alignment; hãy dùng `_Alignof` và API cấp phát phù hợp thay vì giả định mọi địa chỉ đều dùng được cho mọi kiểu.
-- Padding là một phần của bố trí bộ nhớ do compiler/ABI quyết định. `sizeof(struct)` có thể lớn hơn tổng kích thước các thành viên.
-- Không so sánh struct bằng `memcmp()` nếu chưa xử lý padding, và không dùng raw struct làm định dạng file hoặc giao thức portable.
-- Không ép vùng byte tùy ý thành con trỏ kiểu có alignment cao hơn rồi giải tham chiếu; dùng `memcpy()` hoặc giải mã từng byte khi phù hợp.
-- Quản lý thời gian sống và quyền sở hữu con trỏ để tránh null dereference, use-after-free và truy cập ngoài giới hạn.
+- Application pointer addresses are typically process virtual addresses, not physical RAM addresses.
+- Pointer type determines how the compiler performs dereferencing and pointer arithmetic; pointer size does not equal the size of the pointed-to object.
+- Perform pointer arithmetic only within a single array object per C rules; one-past-the-end pointers must never be dereferenced.
+- Every type has an alignment requirement; use `_Alignof` and appropriate allocation APIs rather than assuming every address works for every type.
+- Padding is part of memory layout determined by compiler/ABI. `sizeof(struct)` can exceed the sum of member sizes.
+- Never compare structs with `memcmp()` without accounting for padding, and never use raw structs as a portable file or protocol format.
+- Never cast an arbitrary byte buffer to a stricter-aligned pointer and dereference it; use `memcpy()` or byte-by-byte decoding as appropriate.
+- Manage pointer lifetimes and ownership to prevent null dereferences, use-after-free, and out-of-bounds accesses.
 
-Địa chỉ cho biết vị trí trong không gian địa chỉ, con trỏ cho phép chương trình tham chiếu đối tượng, alignment quy định vị trí bắt đầu hợp lệ và padding giúp bố trí đáp ứng các yêu cầu đó. Khi hiểu mối quan hệ giữa bốn khái niệm, lập trình viên có thể đọc bố trí dữ liệu do compiler tạo ra, thiết kế cấu trúc hiệu quả và trao đổi dữ liệu nhị phân an toàn hơn.
+Addresses locate positions in an address space, pointers allow programs to reference objects, alignment defines valid starting locations, and padding ensures layouts satisfy those requirements. Understanding the interplay of these four concepts enables programmers to read compiler-generated layouts, design efficient structures, and exchange binary data more safely.

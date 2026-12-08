@@ -1,73 +1,73 @@
-# Tách trách nhiệm đọc–ghi mà chưa cần tách cơ sở dữ liệu
+# Separating Read and Write Responsibilities Without Splitting the Database
 
-Trong nhiều ứng dụng, cùng một mô hình đối tượng được dùng cho cả thao tác thay đổi dữ liệu và truy vấn dữ liệu. Cách làm này đơn giản khi nghiệp vụ còn nhỏ. Nhưng khi quy tắc ghi ngày càng phức tạp trong khi màn hình đọc cần dữ liệu tổng hợp, lọc, sắp xếp hoặc báo cáo theo nhiều cách, một mô hình duy nhất có thể trở nên khó tối ưu và khó hiểu.
+In many applications, the same object model is used for both data-changing operations and data-querying operations. This approach is simple when business logic is still small. However, when write rules become increasingly complex while read screens need aggregated, filtered, sorted, or variously reported data, a single model can become hard to optimize and hard to understand.
 
-**CQRS (Command Query Responsibility Segregation)** là cách tách trách nhiệm xử lý command và query. Command thể hiện ý định làm thay đổi trạng thái; query yêu cầu thông tin và không làm thay đổi trạng thái nghiệp vụ. Hai phía có thể dùng những mô hình, lớp và cách truy cập dữ liệu khác nhau để phục vụ đúng mục đích.
+**CQRS (Command Query Responsibility Segregation)** is an approach that separates the responsibilities of handling commands and queries. A command expresses an intent to change state; a query requests information and does not change business state. The two sides can use different models, classes, and data-access approaches to serve their respective purposes.
 
-CQRS không bắt buộc phải tách thành hai cơ sở dữ liệu. Nhóm có thể bắt đầu bằng hai đường xử lý riêng trong cùng ứng dụng, dùng chung một relational database và thậm chí cùng schema. Phần ghi tiếp tục bảo vệ invariant qua aggregate và transaction; phần đọc có thể dùng DTO projection, query service, SQL tối ưu hoặc read model riêng trong cùng database. Việc tách database, đồng bộ bất đồng bộ và Event Sourcing là các lựa chọn kiến trúc nâng cao, không phải điều kiện để áp dụng CQRS.
+CQRS does not require splitting into two databases. A team can start with two separate processing paths inside the same application, sharing a single relational database and even the same schema. The write side continues protecting invariants through aggregates and transactions; the read side can use DTO projections, query services, optimized SQL, or dedicated read models within the same database. Splitting databases, asynchronous synchronization, and Event Sourcing are advanced architectural options, not prerequisites for applying CQRS.
 
-## 1. Vì sao tách trách nhiệm đọc và ghi?
+## 1. Why Separate Read and Write Responsibilities?
 
-Một use case ghi thường cần bảo vệ quy tắc nghiệp vụ. Ví dụ, xác nhận đơn hàng phải kiểm tra trạng thái, dòng hàng, giá đã chốt và điều kiện xác nhận. Thao tác này nên đi qua aggregate root để bảo vệ invariant.
+A write use case usually needs to protect business rules. For example, confirming an order must check the status, order lines, finalized prices, and confirmation conditions. This operation should go through the aggregate root to protect invariants.
 
-Trong khi đó, một màn hình danh sách đơn hàng có thể cần:
+Meanwhile, an order list screen might need:
 
-- Mã đơn, tên khách hàng và trạng thái.
-- Tổng tiền và loại tiền.
-- Thời điểm đặt, xác nhận và giao hàng.
-- Tên nhân viên phụ trách.
-- Bộ lọc theo khoảng ngày, trạng thái, khu vực và phân khúc.
-- Sắp xếp theo tổng tiền hoặc thời gian cập nhật.
+- Order code, customer name, and status.
+- Total amount and currency.
+- Placed, confirmed, and delivered timestamps.
+- Assigned staff member's name.
+- Filters by date range, status, region, and segment.
+- Sorting by total amount or update time.
 
-Nếu mọi query đều tải đầy đủ aggregate `Order`, `Customer`, `Shipment` rồi ghép dữ liệu trong bộ nhớ, hệ thống có thể tạo nhiều truy vấn, tải quá nhiều object và khó tối ưu cho từng màn hình. Ngược lại, nếu dùng một mô hình đọc đơn giản để ghi, các quy tắc nghiệp vụ có thể bị bỏ qua.
+If every query loads full `Order`, `Customer`, and `Shipment` aggregates and then stitches data in memory, the system may generate many queries, load too many objects, and struggle to optimize for individual screens. Conversely, if a simple read model is used for writes, business rules may be bypassed.
 
-CQRS tách hai mục tiêu:
+CQRS separates two goals:
 
-- **Write side (phía ghi):** thực hiện hành vi nghiệp vụ, kiểm tra invariant và thay đổi trạng thái.
-- **Read side (phía đọc):** truy xuất và trình bày dữ liệu theo nhu cầu tiêu thụ.
+- **Write side:** executes business behavior, checks invariants, and changes state.
+- **Read side:** retrieves and presents data according to consumer needs.
 
-Hai phía vẫn làm việc trên cùng một miền nghiệp vụ và có thể dùng chung database. Sự tách biệt trước hết là về trách nhiệm và mô hình xử lý.
+Both sides still operate within the same business domain and can share a database. The separation is first and foremost about responsibilities and processing models.
 
-## 2. Command và Query khác nhau thế nào?
+## 2. How Do Commands and Queries Differ?
 
-**Command** là yêu cầu hệ thống thực hiện một hành động có thể làm thay đổi trạng thái. Tên command thường diễn đạt ý định, chẳng hạn `PlaceOrder`, `ConfirmOrder`, `CancelOrder` hoặc `ChangeDeliveryAddress`.
+A **Command** is a request for the system to perform an action that may change state. Command names usually express intent, such as `PlaceOrder`, `ConfirmOrder`, `CancelOrder`, or `ChangeDeliveryAddress`.
 
-**Query** là yêu cầu đọc thông tin, chẳng hạn `GetOrderDetails`, `SearchOrders` hoặc `GetCustomerOrderHistory`. Query không được thực hiện thay đổi trạng thái nghiệp vụ như một tác dụng phụ của việc đọc.
+A **Query** is a request to read information, such as `GetOrderDetails`, `SearchOrders`, or `GetCustomerOrderHistory`. A query must not perform business state changes as a side effect of reading.
 
-| Tiêu chí | Command | Query |
+| Criterion | Command | Query |
 | --- | --- | --- |
-| Mục đích | Yêu cầu một hành động | Lấy thông tin |
-| Tác động trạng thái | Có thể thay đổi trạng thái | Không thay đổi trạng thái nghiệp vụ |
-| Cách mô hình hóa | Theo ý định và quy tắc nghiệp vụ | Theo dữ liệu consumer cần xem |
-| Thành phần chính | Command handler, aggregate, domain service, repository | Query handler, query service, projection/read model |
-| Kết quả | Xác nhận, ID, kết quả nghiệp vụ hoặc lỗi | DTO/read model phù hợp với truy vấn |
-| Ví dụ | `ConfirmOrder(orderId)` | `GetOrderSummary(orderId)` |
+| Purpose | Request an action | Retrieve information |
+| State impact | May change state | Does not change business state |
+| Modeling approach | Based on intent and business rules | Based on data the consumer needs to see |
+| Main components | Command handler, aggregate, domain service, repository | Query handler, query service, projection/read model |
+| Result | Confirmation, ID, business outcome, or error | DTO/read model suited to the query |
+| Example | `ConfirmOrder(orderId)` | `GetOrderSummary(orderId)` |
 
-### 2.1. Command không phải CRUD tổng quát
+### 2.1. Commands Are Not Generic CRUD
 
-Một command nên diễn đạt hành động nghiệp vụ thay vì chỉ nói “cập nhật bản ghi”. Ví dụ, `ConfirmOrder` rõ ý định hơn `UpdateOrderStatus`. Command handler tải aggregate, gọi hành vi và lưu kết quả.
+A command should express a business action rather than merely saying "update record". For example, `ConfirmOrder` conveys intent better than `UpdateOrderStatus`. The command handler loads the aggregate, invokes behavior, and persists the result.
 
-Không phải mọi command đều thành công. Đơn có thể không ở trạng thái cho phép xác nhận; số lượng tồn có thể không đủ; người dùng có thể không có quyền. Kết quả phải phản ánh rõ việc command đã được chấp nhận hay bị từ chối.
+Not every command succeeds. The order might not be in a status that allows confirmation; inventory might be insufficient; the user might lack permission. The result must clearly reflect whether the command was accepted or rejected.
 
-### 2.2. Query không nên gây tác dụng phụ nghiệp vụ
+### 2.2. Queries Should Not Cause Business Side Effects
 
-Một query có thể ghi log kỹ thuật, cập nhật metrics hoặc sử dụng cache nội bộ, nhưng không nên thay đổi trạng thái miền như tự xác nhận đơn, đánh dấu đã thanh toán hoặc giảm tồn kho. Nếu một thao tác vừa đọc vừa thay đổi trạng thái, hãy mô hình hóa phần thay đổi thành command riêng.
+A query may write technical logs, update metrics, or use an internal cache, but it should not alter domain state such as automatically confirming an order, marking it as paid, or reducing inventory. If an operation both reads and changes state, model the state-changing part as a separate command.
 
-### 2.3. HTTP method không tự tạo ra CQRS
+### 2.3. HTTP Methods Do Not Automatically Create CQRS
 
-REST thường dùng `GET` cho query và `POST`, `PUT`, `PATCH`, `DELETE` cho các thao tác thay đổi. Đây là quy ước giao thức. CQRS là cách tổ chức trách nhiệm trong ứng dụng. Một API dùng `GET` và `POST` chưa chắc đã có hai mô hình đọc/ghi được tách rõ.
+REST commonly uses `GET` for queries and `POST`, `PUT`, `PATCH`, `DELETE` for mutating operations. This is a protocol convention. CQRS is a way of organizing responsibilities inside the application. An API using `GET` and `POST` does not automatically have two clearly separated read/write models.
 
-## 3. CQRS là tách mô hình, không phải bắt buộc tách database
+## 3. CQRS Is Model Separation, Not Mandatory Database Separation
 
-Điểm quan trọng nhất của bài học này là: CQRS có thể được triển khai trong một ứng dụng và một database.
+The most important takeaway of this lesson is: CQRS can be implemented inside a single application and a single database.
 
-Ví dụ, một ứng dụng Spring Boot có thể có:
+For example, a Spring Boot application can have:
 
-- `ConfirmOrderCommandHandler` xử lý xác nhận đơn.
-- `OrderRepository` tải và lưu aggregate.
-- `GetOrderDetailsQueryHandler` truy vấn thông tin đơn.
-- `OrderReadRepository` dùng projection hoặc SQL để lấy DTO.
-- Một database PostgreSQL duy nhất lưu các bảng ghi và cung cấp dữ liệu cho query.
+- `ConfirmOrderCommandHandler` to handle order confirmation.
+- `OrderRepository` to load and save the aggregate.
+- `GetOrderDetailsQueryHandler` to query order details.
+- `OrderReadRepository` using projections or SQL to fetch DTOs.
+- A single PostgreSQL database storing write tables and providing data for queries.
 
 ```text
                     Application
@@ -90,42 +90,42 @@ Ví dụ, một ứng dụng Spring Boot có thể có:
              (same database/schema)
 ```
 
-Sơ đồ cho thấy hai đường xử lý khác nhau nhưng vẫn có thể dùng cùng database. Write side không cần query side là một dịch vụ riêng; query side cũng không cần một database riêng.
+The diagram shows two different processing paths that can still use the same database. The write side does not need the query side to be a separate service; the query side does not need a separate database.
 
-### 3.1. Các mức độ tách biệt
+### 3.1. Levels of Separation
 
-Nhóm có thể áp dụng CQRS theo nhiều mức:
+A team can adopt CQRS at various levels:
 
-| Mức | Cách tổ chức | Database |
+| Level | Organization | Database |
 | --- | --- | --- |
-| 1. Tách trách nhiệm | Command handler và query handler riêng | Dùng chung |
-| 2. Tách mô hình ứng dụng | Write model và read DTO/projection riêng | Dùng chung |
-| 3. Tách schema hoặc cấu trúc đọc | Bảng read model, view hoặc materialized view riêng | Cùng một database server/instance |
-| 4. Tách kho dữ liệu | Write database và read database riêng, đồng bộ projection | Khác database hoặc storage |
+| 1. Responsibility separation | Separate command handlers and query handlers | Shared |
+| 2. Application model separation | Separate write models and read DTOs/projections | Shared |
+| 3. Schema or read structure separation | Separate read model tables, views, or materialized views | Same database server/instance |
+| 4. Data store separation | Separate write database and read database with projection sync | Different databases or storage |
 
-Có thể dừng ở mức 1 hoặc 2 nếu đã giải quyết được vấn đề. Không cần tiến lên mức cao hơn chỉ vì muốn “làm CQRS đầy đủ”.
+You can stop at level 1 or 2 if it already solves the problem. There is no need to move to higher levels just to "do full CQRS".
 
-### 3.2. Cùng database không có nghĩa phải dùng cùng mô hình
+### 3.2. Sharing a Database Does Not Mean Sharing a Model
 
-Hai phía có thể đọc/ghi các bảng khác nhau hoặc cùng một bảng theo quy tắc riêng. Ví dụ write side thao tác aggregate qua ORM, trong khi query side dùng SQL projection để lấy một DTO. Cùng một database không bắt buộc hai phía phải dùng cùng entity class hoặc repository abstraction.
+The two sides can read/write different tables or the same table according to separate rules. For example, the write side manipulates aggregates through an ORM, while the query side uses SQL projections to retrieve a DTO. Using the same database does not force both sides to share the same entity classes or repository abstractions.
 
-## 4. Write model: bảo vệ quy tắc nghiệp vụ
+## 4. Write Model: Protecting Business Rules
 
-Write model là mô hình phục vụ thay đổi trạng thái. Trong DDD, nó thường gồm aggregate, entity, value object, domain service và repository.
+The write model serves state changes. In DDD, it typically consists of aggregates, entities, value objects, domain services, and repositories.
 
-Một command handler điển hình:
+A typical command handler:
 
-1. Nhận command và kiểm tra dữ liệu cấu trúc.
-2. Xác thực actor và quyền thực hiện use case.
-3. Tải aggregate qua repository.
-4. Gọi hành vi trên aggregate hoặc domain service.
-5. Lưu aggregate trong transaction.
-6. Ghi nhận domain event hoặc outbox nếu cần.
-7. Trả kết quả command.
+1. Receives the command and validates structural data.
+2. Authenticates the actor and checks authorization for the use case.
+3. Loads the aggregate through the repository.
+4. Invokes behavior on the aggregate or domain service.
+5. Persists the aggregate within a transaction.
+6. Records domain events or outbox entries if needed.
+7. Returns the command result.
 
-Ví dụ, `ConfirmOrder` không nên cập nhật trực tiếp cột `status` bằng query tổng quát nếu việc xác nhận có nhiều invariant. Nó nên gọi `order.confirm()` để aggregate kiểm tra trạng thái và các điều kiện liên quan.
+For example, `ConfirmOrder` should not directly update the `status` column with a generic query if confirmation involves multiple invariants. It should call `order.confirm()` so the aggregate checks the state and related conditions.
 
-### 4.1. Command thể hiện ý định
+### 4.1. Commands Express Intent
 
 ```java
 public record ConfirmOrderCommand(
@@ -134,9 +134,9 @@ public record ConfirmOrderCommand(
 ) {}
 ```
 
-Command không cần chứa mọi trường của `Order`. Nó mang đủ dữ liệu để xác định hành động và chủ thể yêu cầu. Các dữ liệu khác được tải hoặc kiểm tra qua use case phù hợp.
+A command does not need to contain every field of `Order`. It carries enough data to identify the action and the requesting principal. Other data is loaded or checked through the appropriate use case.
 
-### 4.2. Command handler điều phối write model
+### 4.2. Command Handlers Orchestrate the Write Model
 
 ```java
 @Service
@@ -160,19 +160,19 @@ public class ConfirmOrderCommandHandler {
 }
 ```
 
-Đây là ví dụ minh họa. Trong một ứng dụng JPA, nếu aggregate đã được quản lý trong persistence context, việc gọi `save` có thể không cần thiết tùy repository implementation. Transaction cần bao trùm việc tải, thực hiện hành vi và lưu thay đổi.
+This is an illustrative example. In a JPA application, if the aggregate is already managed in the persistence context, calling `save` may be unnecessary depending on the repository implementation. The transaction must encompass loading, executing behavior, and persisting changes.
 
-### 4.3. Invariant vẫn nằm trong domain model
+### 4.3. Invariants Remain in the Domain Model
 
-CQRS không có nghĩa chuyển toàn bộ validation sang command handler. Command handler điều phối; aggregate hoặc domain service bảo vệ quy tắc miền. Một command có thể được gọi từ HTTP, message consumer, batch job hoặc CLI nhưng invariant vẫn phải được giữ.
+CQRS does not mean moving all validation into the command handler. The command handler orchestrates; the aggregate or domain service protects domain rules. A command may be invoked from HTTP, a message consumer, a batch job, or a CLI, yet invariants must still hold.
 
-## 5. Read model: phục vụ truy vấn và trình bày
+## 5. Read Model: Serving Queries and Presentation
 
-Read model là hình dạng dữ liệu tối ưu cho một hoặc nhiều query. Nó có thể là DTO projection, database view, materialized view, bảng tổng hợp hoặc document được tạo từ dữ liệu ghi.
+A read model is a data shape optimized for one or more queries. It can be a DTO projection, database view, materialized view, summary table, or document generated from write data.
 
-Read model không cần có cùng cấu trúc với aggregate. Một màn hình danh sách đơn hàng có thể cần một hàng dữ liệu đã kết hợp tên khách, tổng tiền, trạng thái thanh toán và trạng thái giao hàng. Query side có thể lấy dữ liệu bằng một câu SQL join hoặc projection mà không tải cả object graph.
+A read model does not need the same structure as the aggregate. An order list screen may need a row combining customer name, total amount, payment status, and shipping status. The query side can fetch the data with a single SQL join or projection without loading the entire object graph.
 
-Ví dụ DTO:
+DTO example:
 
 ```java
 public record OrderSummaryView(
@@ -185,9 +185,9 @@ public record OrderSummaryView(
 ) {}
 ```
 
-DTO này phục vụ màn hình danh sách. Nó không phải aggregate và không nên được dùng để thay đổi trạng thái đơn hàng.
+This DTO serves the list screen. It is not an aggregate and should not be used to change order state.
 
-### 5.1. Query handler có thể dùng SQL trực tiếp
+### 5.1. Query Handlers Can Use SQL Directly
 
 ```java
 @Repository
@@ -226,9 +226,9 @@ public class OrderReadRepository {
 }
 ```
 
-Đoạn SQL chỉ minh họa projection đọc. Tên bảng/cột và kiểu dữ liệu cần khớp schema thật. Query side có thể dùng JDBC, JPA projection, jOOQ hoặc công cụ truy vấn khác; CQRS không bắt buộc một thư viện cụ thể.
+This SQL snippet only illustrates a read projection. Table/column names and data types must match the actual schema. The query side can use JDBC, JPA projections, jOOQ, or another query tool; CQRS does not mandate a specific library.
 
-### 5.2. Query handler không cần tải aggregate
+### 5.2. Query Handlers Do Not Need to Load Aggregates
 
 ```java
 public record GetOrderSummaryQuery(UUID orderId) {}
@@ -250,11 +250,11 @@ public class GetOrderSummaryQueryHandler {
 }
 ```
 
-Query handler trả về dữ liệu phù hợp với yêu cầu đọc. Nó không gọi `order.confirm()` hoặc cập nhật aggregate. Annotation `readOnly = true` có thể giúp framework/database tối ưu hoặc ngăn một số thao tác ghi, nhưng bản thân annotation không thay thế nguyên tắc thiết kế query không làm thay đổi trạng thái nghiệp vụ.
+The query handler returns data shaped for the read request. It does not call `order.confirm()` or update the aggregate. The `readOnly = true` annotation can help the framework/database optimize or prevent certain write operations, but the annotation itself does not replace the design principle that queries do not mutate business state.
 
-## 6. Dùng chung database nhưng tách đường đọc/ghi
+## 6. Sharing a Database While Separating Read/Write Paths
 
-Một triển khai thực tế có thể giữ một schema quan hệ duy nhất:
+A practical implementation can keep a single relational schema:
 
 ```text
                   Application Layer
@@ -282,161 +282,161 @@ Một triển khai thực tế có thể giữ một schema quan hệ duy nhất
        +--------------------------------------+
 ```
 
-Trong ví dụ, write side dùng JPA để tải và lưu aggregate. Query side dùng JDBC để đọc dữ liệu đã join. Cả hai dùng cùng database và có thể đọc cùng các bảng nền. Nếu cần, query side có thể dùng thêm view hoặc bảng projection riêng.
+In this example, the write side uses JPA to load and save aggregates. The query side uses JDBC to read joined data. Both share the same database and can read the same underlying tables. If needed, the query side can also use views or separate projection tables.
 
-### 6.1. Lợi ích của cách bắt đầu này
+### 6.1. Benefits of Starting This Way
 
-- Không cần vận hành thêm database hoặc message broker.
-- Không phát sinh đồng bộ dữ liệu giữa hai storage độc lập.
-- Có thể dùng transaction database hiện tại.
-- Cho phép tối ưu query mà không làm write model phức tạp.
-- Có thể chuyển từng query nặng sang projection riêng khi cần.
-- Dễ thử nghiệm CQRS trên một use case cụ thể.
+- No need to operate an extra database or message broker.
+- No data synchronization overhead between two independent stores.
+- Can use existing database transactions.
+- Allows optimizing queries without complicating the write model.
+- Allows moving individual heavy queries to dedicated projections when needed.
+- Easy to experiment with CQRS on a specific use case.
 
-### 6.2. Giới hạn cần hiểu
+### 6.2. Limitations to Understand
 
-- Query nặng vẫn có thể tranh chấp tài nguyên với transaction ghi.
-- Cùng database có nghĩa là write và read dùng chung giới hạn CPU, I/O, connection và lock.
-- Nếu query side cần schema riêng hoặc workload rất khác, việc dùng chung database có thể không đủ.
-- Nếu read model được cập nhật bất đồng bộ, có thể xuất hiện độ trễ dù hai phía ở cùng ứng dụng.
+- Heavy queries can still contend for resources with write transactions.
+- Sharing a database means writes and reads share CPU, I/O, connection, and lock limits.
+- If the query side needs a separate schema or has a very different workload, sharing a database may not be enough.
+- If read models are updated asynchronously, lag can appear even when both sides are in the same application.
 
-CQRS giải quyết sự tách biệt trách nhiệm và mô hình; nó không tự động giải quyết mọi vấn đề về hiệu năng hoặc cách ly tải.
+CQRS solves separation of responsibilities and models; it does not automatically solve all performance or workload-isolation issues.
 
-## 7. Các cách triển khai read model trong cùng database
+## 7. Ways to Implement Read Models in the Same Database
 
-Không phải mọi ứng dụng CQRS đều cần một bảng projection riêng. Có nhiều mức lựa chọn.
+Not every CQRS application needs a separate projection table. There are multiple options.
 
-### 7.1. DTO projection từ bảng hiện có
+### 7.1. DTO Projections from Existing Tables
 
-Query dùng `SELECT` chỉ lấy những trường cần thiết, có thể join nhiều bảng và trả DTO. Đây là cách đơn giản, không cần đồng bộ projection riêng.
+A query uses `SELECT` to fetch only the required fields, optionally joining multiple tables and returning a DTO. This is simple and requires no separate projection synchronization.
 
-Phù hợp khi query có thể được tối ưu bằng index, join và projection thông thường.
+Suitable when queries can be optimized with indexes, joins, and standard projections.
 
-### 7.2. Database view
+### 7.2. Database Views
 
-View đóng gói một truy vấn thường dùng. Query side có thể đọc view thay vì lặp lại join ở nhiều repository.
+A view encapsulates a commonly used query. The query side can read the view instead of repeating joins across multiple repositories.
 
-View thông thường không nhất thiết lưu dữ liệu kết quả riêng; database thực hiện query khi view được truy cập. Cần kiểm tra hiệu năng và khả năng tối ưu của database.
+Regular views do not necessarily store result data separately; the database executes the query when the view is accessed. Performance and database optimization behavior should be verified.
 
-### 7.3. Materialized view
+### 7.3. Materialized Views
 
-Materialized view lưu kết quả truy vấn đã tính trước. Nó có thể tăng tốc đọc nhưng cần cơ chế refresh. Tùy database, refresh có thể tốn tài nguyên hoặc khiến dữ liệu cũ trong một khoảng thời gian.
+A materialized view stores precomputed query results. It can speed up reads but requires a refresh mechanism. Depending on the database, refreshing can be resource-intensive or leave data stale for a period.
 
-### 7.4. Bảng read projection
+### 7.4. Read Projection Tables
 
-Một bảng như `order_summary_projection` lưu dữ liệu đã tổng hợp theo nhu cầu đọc. Nó có thể được cập nhật đồng bộ trong cùng transaction hoặc bất đồng bộ qua event.
+A table such as `order_summary_projection` stores aggregated data tailored for reading. It can be updated synchronously in the same transaction or asynchronously via events.
 
-Nếu cập nhật đồng bộ trong cùng database transaction, read model có thể nhất quán ngay sau commit nhưng command phải làm thêm công việc ghi projection. Nếu cập nhật bất đồng bộ, write side nhẹ hơn nhưng query có thể đọc dữ liệu trễ.
+If updated synchronously in the same database transaction, the read model can be consistent immediately after commit, though commands must do extra work writing the projection. If updated asynchronously, the write side is lighter, but queries may read lagging data.
 
-### 7.5. Không tạo read table chỉ để đổi tên DTO
+### 7.5. Do Not Create Read Tables Just to Rename DTOs
 
-Nếu một projection có thể lấy dễ dàng từ các bảng hiện tại với hiệu năng tốt, một bảng riêng có thể chỉ làm tăng chi phí đồng bộ và migration. Hãy đo query thực tế trước khi thêm read model lưu trữ.
+If a projection can be fetched easily from existing tables with good performance, a separate table may only add synchronization and migration overhead. Measure actual queries before adding stored read models.
 
-## 8. Cập nhật read model khi vẫn dùng một database
+## 8. Updating Read Models While Still Using One Database
 
-Nếu read side dùng bảng projection riêng, cần chọn cách cập nhật projection. Có hai cách phổ biến.
+If the read side uses a separate projection table, you must choose how to update the projection. Two approaches are common.
 
-### 8.1. Cập nhật đồng bộ trong cùng transaction
+### 8.1. Synchronous Updates in the Same Transaction
 
-Sau khi aggregate thay đổi, application layer hoặc một thành phần nội bộ cập nhật projection trong cùng transaction database. Nếu transaction rollback, cả thay đổi write model và projection đều rollback.
+After the aggregate changes, the application layer or an internal component updates the projection within the same database transaction. If the transaction rolls back, both the write model change and the projection update roll back.
 
-Ưu điểm:
+Advantages:
 
-- Query có thể thấy dữ liệu mới ngay sau commit.
-- Không cần broker để đồng bộ projection.
-- Không có khoảng trễ do consumer xử lý event.
+- Queries can see new data immediately after commit.
+- No broker needed to synchronize projections.
+- No lag from event consumers processing messages.
 
-Giới hạn:
+Limitations:
 
-- Transaction ghi có thêm thao tác cập nhật projection.
-- Write path phụ thuộc vào cấu trúc read model.
-- Nếu một command phải cập nhật nhiều projection lớn, thời gian transaction tăng.
-- Cần tránh đưa logic query/reporting vào domain aggregate.
+- Write transactions carry extra projection-update operations.
+- The write path depends on the read model structure.
+- If a command must update multiple large projections, transaction duration increases.
+- Must avoid leaking query/reporting logic into domain aggregates.
 
-### 8.2. Cập nhật bất đồng bộ bằng event
+### 8.2. Asynchronous Updates via Events
 
-Write side ghi aggregate và domain event/outbox. Một handler đọc event và cập nhật bảng projection sau đó.
+The write side saves the aggregate and domain events/outbox records. A handler reads events and updates the projection table afterward.
 
-Ưu điểm:
+Advantages:
 
-- Write path ít phụ thuộc vào từng projection.
-- Có thể xây dựng nhiều read model độc lập.
-- Có thể xử lý lại event để tái tạo projection nếu thiết kế hỗ trợ.
+- The write path is less coupled to individual projections.
+- Multiple read models can be built independently.
+- Events can be reprocessed to rebuild projections if designed to support it.
 
-Giới hạn:
+Limitations:
 
-- Read model có độ trễ.
-- Cần xử lý duplicate, retry, thứ tự và lỗi projection.
-- Cần quan sát lag và có quy trình rebuild.
+- The read model has lag.
+- Must handle duplicates, retries, ordering, and projection failures.
+- Must monitor lag and have a rebuild procedure.
 
-Việc dùng event để cập nhật projection không bắt buộc phải dùng Event Sourcing. Event có thể được phát ra từ ứng dụng CRUD thông thường sau khi transaction commit hoặc qua Transactional Outbox.
+Using events to update projections does not require Event Sourcing. Events can be emitted from a regular CRUD application after transaction commit or via Transactional Outbox.
 
-## 9. Consistency khi đọc sau khi ghi
+## 9. Read-After-Write Consistency
 
-Nếu write side và read side cùng truy cập bảng nguồn trong một database, query có thể đọc trạng thái mới sau khi transaction ghi đã commit, tùy isolation và cách kết nối. Nhưng nếu query đọc một projection được cập nhật bất đồng bộ, có thể xảy ra **eventual consistency**.
+If the write side and read side access the same source tables in one database, queries can read new state after the write transaction commits, depending on isolation level and connection handling. However, if a query reads a projection updated asynchronously, **eventual consistency** can occur.
 
-Ví dụ, khách vừa xác nhận đơn thành công nhưng màn hình danh sách đọc từ projection chưa được cập nhật. Trong vài trăm mili giây hoặc vài giây, danh sách có thể vẫn hiển thị trạng thái cũ.
+For example, a customer successfully confirms an order, yet the list screen reading from a projection has not been updated. For a few hundred milliseconds or a few seconds, the list may still show the old status.
 
-Nhóm cần quyết định theo use case:
+The team must decide per use case:
 
-- Màn hình xác nhận kết quả command có cần trả trạng thái mới ngay không?
-- Query có thể chấp nhận dữ liệu trễ không?
-- Có thể đọc trực tiếp từ write database sau command để hiển thị kết quả tức thời không?
-- Có cần gửi `commandId`/`version` để client đợi projection đạt tới phiên bản mong muốn không?
-- Khi projection chậm, UI sẽ hiển thị trạng thái chờ hay tải lại?
+- Does the command confirmation screen need to return the new state immediately?
+- Can queries tolerate lagging data?
+- Can we read directly from the write database after a command to display immediate results?
+- Should we pass `commandId`/`version` so the client waits until the projection reaches the desired version?
+- When the projection is slow, will the UI show a pending state or reload?
 
-### 9.1. Read-your-writes
+### 9.1. Read-Your-Writes
 
-Read-your-writes là kỳ vọng người dùng có thể đọc lại thay đổi mình vừa thực hiện. Nếu read model bất đồng bộ, hệ thống có thể hỗ trợ bằng một số cách:
+Read-your-writes is the expectation that after a user performs a successful write, they can read back the result of that action. If the read model is asynchronous, the system can support this in several ways:
 
-- Trả kết quả cần thiết trực tiếp từ command response.
-- Sau command, query tạm thời từ write model hoặc nguồn nhất quán.
-- Trả version/sequence và cho client chờ projection đạt đến version đó.
-- Hiển thị trạng thái “đang cập nhật” cho đến khi projection sẵn sàng.
+- Return the necessary result directly from the command response.
+- After a command, temporarily query from the write model or an authoritative source.
+- Return a version/sequence and let the client wait until the projection reaches that version.
+- Display an "updating" state until the projection is ready.
 
-Không nên giả định projection đã cập nhật ngay chỉ vì command đã trả HTTP 200.
+Never assume a projection has updated immediately just because a command returned HTTP 200.
 
-### 9.2. Không dùng eventual consistency khi nghiệp vụ cần quyết định tức thời
+### 9.2. Do Not Use Eventual Consistency When Business Decisions Need Immediate Truth
 
-Một query phục vụ báo cáo có thể chấp nhận trễ. Nhưng kiểm tra hạn mức trước khi giải ngân hoặc xác nhận tồn kho cuối cùng có thể cần đọc dữ liệu nhất quán hơn. Query model không nên trở thành nguồn quyết định cho invariant quan trọng nếu dữ liệu của nó có thể trễ mà nghiệp vụ không chấp nhận.
+A reporting query can tolerate lag. However, checking credit limits before disbursement or confirming final inventory may require reading more consistent data. A query model should not become the decision source for critical invariants if its data can lag in ways the business cannot accept.
 
-## 10. CQRS không đồng nghĩa với Event Sourcing
+## 10. CQRS Does Not Mean Event Sourcing
 
-Hai khái niệm thường được nhắc cùng nhau nhưng giải quyết các vấn đề khác nhau.
+These two concepts are often mentioned together, yet they solve different problems.
 
-**CQRS** tách trách nhiệm mô hình đọc và ghi. Write side có thể lưu trạng thái hiện tại bằng cách cập nhật hàng trong database như ứng dụng thông thường.
+**CQRS** separates read and write model responsibilities. The write side can still store current state by updating rows in a database like a normal application.
 
-**Event Sourcing** lưu chuỗi event như nguồn dữ liệu chính để tái dựng trạng thái aggregate. Thay vì chỉ ghi trạng thái cuối, hệ thống lưu các fact như `OrderPlaced`, `OrderLineAdded`, `OrderConfirmed`.
+**Event Sourcing** stores a sequence of events as the primary data source to reconstruct aggregate state. Instead of storing only the final state, the system stores facts such as `OrderPlaced`, `OrderLineAdded`, and `OrderConfirmed`.
 
-| Tiêu chí | CQRS | Event Sourcing |
+| Criterion | CQRS | Event Sourcing |
 | --- | --- | --- |
-| Vấn đề giải quyết | Tách mô hình/luồng đọc và ghi | Lưu lịch sử thay đổi dưới dạng event làm nguồn dữ liệu |
-| Write storage | Có thể cập nhật bảng trạng thái hiện tại | Ghi event vào event store |
-| Read model | Có thể là DTO/query trực tiếp hoặc projection | Thường dựng từ event stream hoặc projection |
-| Có bắt buộc đi cùng nhau? | Không | Không |
-| Có thể dùng cùng database? | Có | Event store có thể nằm trong database hiện có hoặc storage riêng |
+| Problem solved | Separate read and write models/flows | Store change history as events as the data source |
+| Write storage | Can update current-state tables | Appends events to an event store |
+| Read model | Can be direct DTO/queries or projections | Usually built from event streams or projections |
+| Must be used together? | No | No |
+| Can share the same database? | Yes | Event store can live in an existing database or separate storage |
 
-Có thể áp dụng CQRS mà không Event Sourcing: command cập nhật bảng `orders`, query dùng SQL projection. Cũng có thể dùng Event Sourcing và CQRS cùng nhau: command tạo event, projection xây read model. Không nên triển khai Event Sourcing chỉ vì đã tách command và query.
+You can apply CQRS without Event Sourcing: commands update the `orders` table, and queries use SQL projections. You can also use Event Sourcing and CQRS together: commands produce events, and projections build read models. Do not adopt Event Sourcing just because you separated commands and queries.
 
-## 11. CQRS và kiến trúc nhiều bounded context
+## 11. CQRS in Multi-Bounded-Context Architectures
 
-CQRS có thể giúp một bounded context tổ chức riêng các use case đọc và ghi. Nó không tự động tạo ra bounded context mới và cũng không thay thế Context Map.
+CQRS can help a bounded context organize its read and write use cases separately. It does not automatically create new bounded contexts, nor does it replace a Context Map.
 
-Ví dụ, context Sales sở hữu aggregate `Order`. Query màn hình đơn hàng có thể lấy dữ liệu từ read model Sales. Context Shipping chỉ cần thông tin vận chuyển được công bố qua integration contract; nó không nên truy vấn trực tiếp các bảng nội bộ của Sales chỉ vì hai context đang dùng chung database server.
+For example, the Sales context owns the `Order` aggregate. An order screen query can read from a Sales read model. The Shipping context only needs shipping information published through an integration contract; it should not query Sales's internal tables directly simply because both contexts share a database server.
 
-Ranh giới sở hữu dữ liệu vẫn cần được tôn trọng. Việc dùng chung hạ tầng database không có nghĩa các context được quyền đọc/ghi tùy ý bảng của nhau.
+Data ownership boundaries must still be respected. Sharing database infrastructure does not mean contexts are free to read/write each other's tables at will.
 
-### 11.1. Read model liên context
+### 11.1. Cross-Context Read Models
 
-Một dashboard tổng hợp có thể cần dữ liệu từ Sales, Billing và Shipping. Có thể tạo projection dành cho báo cáo, được cập nhật từ các integration event hoặc query API của từng context. Projection đó phục vụ đọc và không trở thành nguồn sự thật cho các aggregate gốc.
+An aggregated dashboard might need data from Sales, Billing, and Shipping. You can build a reporting projection updated from integration events or each context's query APIs. That projection serves reads and does not become the source of truth for the original aggregates.
 
-### 11.2. ACL và mapping
+### 11.2. ACL and Mapping
 
-Khi một context tiêu thụ dữ liệu từ context khác, cần chuyển đổi hợp đồng ngoài thành mô hình phù hợp với context tiêu thụ. Không dùng chung domain entity hoặc repository nội bộ giữa các context chỉ để giảm mapping.
+When one context consumes data from another context, external contracts must be translated into a model suited to the consuming context. Do not share internal domain entities or repositories across contexts just to reduce mapping.
 
-## 12. CQRS trong API và application layer
+## 12. CQRS in the API and Application Layer
 
-Một API có thể tách route đọc và ghi theo use case:
+An API can separate read and write routes by use case:
 
 ```text
 GET    /orders/{id}          -> GetOrderDetailsQuery
@@ -446,7 +446,7 @@ POST   /orders/{id}/confirm  -> ConfirmOrderCommand
 POST   /orders/{id}/cancel   -> CancelOrderCommand
 ```
 
-Controller chỉ chuyển request thành command/query và chuyển kết quả thành response DTO. Quy tắc nghiệp vụ không nên nằm trong controller.
+The controller only translates requests into commands/queries and translates results into response DTOs. Business rules should not live in the controller.
 
 ```java
 @RestController
@@ -477,171 +477,171 @@ public class OrderController {
 }
 ```
 
-Đoạn mã chỉ minh họa phân chia luồng. Cơ chế lấy actor, xác thực, authorization, error mapping và response contract cần được triển khai theo ứng dụng thực tế.
+This snippet only illustrates flow separation. Actor extraction, authentication, authorization, error mapping, and response contracts must be implemented according to the real application.
 
-## 13. Tối ưu hiệu năng đọc mà không làm phức tạp write side
+## 13. Optimizing Read Performance Without Complicating the Write Side
 
-Một lợi ích thực tế của CQRS là query model có thể được thiết kế theo cách đọc thay vì cấu trúc aggregate.
+A practical benefit of CQRS is that the query model can be designed around how data is read rather than aggregate structure.
 
-Ví dụ, báo cáo doanh thu theo tháng có thể cần dữ liệu đã nhóm theo thời gian và khu vực. Thay vì tải hàng nghìn `Order` rồi tính trong Java, query có thể dùng SQL aggregation hoặc bảng summary.
+For example, a monthly revenue report may need data grouped by time and region. Instead of loading thousands of `Order` instances and calculating in Java, the query can use SQL aggregation or a summary table.
 
-Các kỹ thuật có thể dùng:
+Techniques that can be used:
 
-- Chọn đúng cột thay vì `SELECT *`.
-- Dùng projection DTO thay vì tải entity graph.
-- Tạo index theo bộ lọc và thứ tự truy vấn thường dùng.
-- Dùng database view cho query lặp lại.
-- Dùng materialized view hoặc summary table khi phép tính đắt.
-- Phân trang và giới hạn kết quả.
-- Cache kết quả đọc nếu semantics cho phép.
+- Select only needed columns instead of `SELECT *`.
+- Use projection DTOs instead of loading entity graphs.
+- Add indexes matching common filters and sort orders.
+- Use database views for repeated queries.
+- Use materialized views or summary tables when calculations are expensive.
+- Paginate and limit results.
+- Cache read results if semantics allow.
 
-CQRS không thay thế việc đo query plan và tối ưu database. Query side cần được tối ưu dựa trên workload thực tế.
+CQRS does not replace inspecting query plans and optimizing the database. The query side should be tuned based on real workloads.
 
-### 13.1. Read model có thể phi chuẩn hóa
+### 13.1. Read Models Can Be Denormalized
 
-Read model có thể lặp một số dữ liệu như tên khách hàng hoặc tổng tiền để giảm join. Điều đó có thể chấp nhận vì read model phục vụ truy vấn. Nhưng cần có cơ chế cập nhật khi dữ liệu nguồn thay đổi và phải xác định giá trị nào là snapshot lịch sử.
+Read models can duplicate some data such as customer name or total amount to reduce joins. This is acceptable because read models serve queries. However, there must be a mechanism to update them when source data changes, and you must define which values are historical snapshots.
 
-### 13.2. Không tối ưu sớm
+### 13.2. Do Not Over-Optimize Early
 
-Nếu query trực tiếp từ bảng hiện tại đã đủ nhanh, không cần tạo projection riêng. Bắt đầu với command/query handler tách biệt và DTO projection; chỉ thêm read store khi metrics cho thấy nhu cầu.
+If querying directly from existing tables is already fast enough, do not create separate projections. Start with separated command/query handlers and DTO projections; only add read stores when metrics show a need.
 
-## 14. Bảo mật và quyền trên hai phía
+## 14. Security and Authorization on Both Sides
 
-Tách read/write không làm mất yêu cầu authorization. Một actor có thể được phép xem thông tin nhưng không được phép sửa; hoặc được phép sửa một số trường nhưng không được xem dữ liệu nhạy cảm.
+Separating reads and writes does not remove authorization requirements. An actor might be allowed to view information without being allowed to modify it, or allowed to edit certain fields without viewing sensitive data.
 
-Nên kiểm tra quyền theo use case:
+Permissions should be checked by use case:
 
-- Command side kiểm tra quyền thực hiện hành động và điều kiện của đối tượng.
-- Query side kiểm tra quyền xem dữ liệu, phạm vi tenant và field-level access nếu cần.
-- Response projection chỉ trả trường được phép công bố.
-- Query không nên truy cập dữ liệu nhạy cảm chỉ vì join thuận tiện.
-- Audit log ghi nhận những hành động ghi quan trọng theo chính sách.
+- The command side checks permission to perform the action and object conditions.
+- The query side checks data viewing permissions, tenant scope, and field-level access if needed.
+- Response projections only return fields allowed to be exposed.
+- Queries should not access sensitive data simply because a join is convenient.
+- Audit logs record important write actions according to policy.
 
-Không nên giả định quyền đọc một đơn đồng nghĩa quyền xác nhận hoặc hủy đơn. Tương tự, command handler không nên trả toàn bộ aggregate chỉ vì actor được phép thực hiện một hành động.
+Do not assume permission to read an order implies permission to confirm or cancel it. Similarly, a command handler should not return the entire aggregate just because an actor is allowed to perform one action.
 
-## 15. Kiểm thử CQRS
+## 15. Testing CQRS
 
-Kiểm thử nên xác nhận hai phía thực hiện đúng trách nhiệm và dữ liệu được quan sát đúng theo consistency model.
+Tests should verify that both sides fulfill their responsibilities and that data is observed accurately under the consistency model.
 
-### 15.1. Kiểm thử command side
+### 15.1. Testing the Command Side
 
-- Command hợp lệ làm thay đổi aggregate đúng cách.
-- Command không hợp lệ bị từ chối.
-- Invariant vẫn được giữ.
-- Transaction rollback khi lỗi xảy ra.
-- Domain event/outbox được ghi đúng khi có thay đổi.
-- Concurrency conflict được xử lý phù hợp.
+- Valid commands modify the aggregate properly.
+- Invalid commands are rejected.
+- Invariants remain intact.
+- Transactions roll back when errors occur.
+- Domain events/outbox records are written accurately when changes happen.
+- Concurrency conflicts are handled appropriately.
 
-### 15.2. Kiểm thử query side
+### 15.2. Testing the Query Side
 
-- Query trả đúng DTO và chỉ các trường được công bố.
-- Bộ lọc, sắp xếp và phân trang hoạt động đúng.
-- Query không làm thay đổi trạng thái nghiệp vụ.
-- Query xử lý đúng dữ liệu vắng mặt và quyền truy cập.
-- Projection hoặc view được cập nhật theo cơ chế đã chọn.
+- Queries return the correct DTOs with only exposed fields.
+- Filtering, sorting, and pagination work correctly.
+- Queries do not mutate business state.
+- Queries handle missing data and access permissions properly.
+- Projections or views update according to the chosen mechanism.
 
-### 15.3. Kiểm thử consistency
+### 15.3. Testing Consistency
 
-Nếu read model được cập nhật đồng bộ trong cùng transaction, xác nhận cả write model và projection commit/rollback cùng nhau.
+If the read model is updated synchronously in the same transaction, verify both the write model and projection commit/roll back together.
 
-Nếu read model được cập nhật bất đồng bộ, kiểm thử:
+If the read model is updated asynchronously, test that:
 
-- Event được xử lý thành công.
-- Duplicate event không tạo projection sai.
-- Event đến sai thứ tự được xử lý theo chính sách.
-- Projection lag được đo và cảnh báo.
-- Có thể rebuild hoặc đối soát projection nếu cần.
+- Events are processed successfully.
+- Duplicate events do not corrupt projections.
+- Out-of-order events are handled according to policy.
+- Projection lag is measured and alerted on.
+- Projections can be rebuilt or reconciled if needed.
 
-### 15.4. Integration test trên database mục tiêu
+### 15.4. Integration Tests on the Target Database
 
-Query plan, transaction isolation, locking và projection có thể khác giữa các database. Với các hành vi quan trọng, nên kiểm thử trên database thực tế hoặc môi trường tương đương thay vì chỉ dựa vào mock repository.
+Query plans, transaction isolation, locking, and projections can differ across databases. For critical behaviors, test against a real database or equivalent environment rather than relying solely on mocked repositories.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Cho rằng CQRS bắt buộc có hai database | Tăng chi phí vận hành và đồng bộ không cần thiết | Bắt đầu bằng hai luồng trong cùng database |
-| Cho rằng CQRS đồng nghĩa Event Sourcing | Đưa event store và replay vào hệ thống khi chưa cần | Phân biệt tách model đọc/ghi với lưu lịch sử event làm nguồn dữ liệu |
-| Dùng aggregate cho mọi query | Tải object graph lớn và khó tối ưu | Dùng DTO projection/query service |
-| Dùng query để thay đổi trạng thái nghiệp vụ | Hành vi khó dự đoán và phá semantics query | Tách phần thay đổi thành command |
-| Để command handler chứa toàn bộ domain rule | Application layer phình to, invariant bị phân tán | Đặt hành vi trong aggregate/domain service phù hợp |
-| Tạo read model riêng cho mọi màn hình | Nhiều projection và chi phí đồng bộ | Dùng projection trực tiếp trước, đo rồi tối ưu |
-| Dùng chung database nên bỏ qua ownership giữa context | Các context phụ thuộc schema nội bộ của nhau | Tôn trọng bounded context và contract dữ liệu |
-| Cập nhật projection bất đồng bộ nhưng giả định dữ liệu tức thời | UI và quyết định nghiệp vụ có thể dùng dữ liệu cũ | Công bố consistency/lag và thiết kế read-your-writes |
-| Không xử lý duplicate khi cập nhật projection | Tổng hợp hoặc số liệu bị nhân đôi | Dùng event ID, inbox và handler idempotent |
-| Phi chuẩn hóa mà không có quy tắc đồng bộ | Read model bị stale hoặc sai | Xác định nguồn sự thật và cách cập nhật/rebuild |
-| Chỉ kiểm thử handler bằng mock | Không phát hiện lỗi SQL, transaction hoặc isolation | Bổ sung integration test trên database mục tiêu |
+| Assuming CQRS requires two databases | Unnecessary operational and sync costs | Start with two paths in the same database |
+| Assuming CQRS means Event Sourcing | Introduces event store and replay before needed | Distinguish read/write model separation from event-history storage |
+| Using aggregates for every query | Loads large object graphs and is hard to optimize | Use DTO projections/query services |
+| Using queries to change business state | Unpredictable behavior and breaks query semantics | Extract the mutation into a command |
+| Putting all domain rules in command handlers | Bloated application layer, scattered invariants | Place behaviors in aggregates/domain services as appropriate |
+| Creating a separate read model for every screen | Too many projections and sync costs | Use direct projections first, measure, then optimize |
+| Sharing a database and ignoring context ownership | Contexts depend on each other's internal schemas | Respect bounded contexts and data contracts |
+| Updating projections asynchronously while assuming immediate data | UI and business decisions may use stale data | Publish consistency/lag semantics and design read-your-writes |
+| Not handling duplicates when updating projections | Aggregations or counts get doubled | Use event IDs, inboxes, and idempotent handlers |
+| Denormalizing without sync rules | Read models become stale or wrong | Define the source of truth and update/rebuild rules |
+| Testing handlers only with mocks | Misses SQL, transaction, or isolation bugs | Add integration tests on the target database |
 
-## 17. Quy trình áp dụng CQRS từng bước
+## 17. Step-by-Step Process for Applying CQRS
 
-Nhóm có thể áp dụng CQRS một cách tăng dần thay vì tái cấu trúc toàn bộ ứng dụng.
+A team can adopt CQRS incrementally instead of refactoring the entire application at once.
 
-### Bước 1: Chọn một use case có nhu cầu rõ
+### Step 1: Pick a Use Case with a Clear Need
 
-Tìm một nơi write model có nhiều invariant trong khi query cần hình dạng dữ liệu khác hoặc đang tải quá nhiều entity. Không bắt đầu bằng việc chuyển mọi endpoint.
+Find a place where the write model has many invariants while queries need a different data shape or are loading too many entities. Do not start by converting every endpoint.
 
-### Bước 2: Xác định command và query
+### Step 2: Identify Commands and Queries
 
-Liệt kê hành động thay đổi trạng thái và nhu cầu đọc. Đặt tên theo ý định nghiệp vụ và dữ liệu consumer cần.
+List state-changing actions and read needs. Name them after business intent and the data consumers need.
 
-### Bước 3: Giữ write path qua domain model
+### Step 3: Keep the Write Path Through the Domain Model
 
-Command handler tải aggregate, gọi hành vi và lưu trong transaction. Đảm bảo invariant không bị chuyển ra controller hoặc SQL tùy tiện.
+Command handlers load aggregates, call behavior, and persist within transactions. Ensure invariants are not moved out to controllers or arbitrary SQL.
 
-### Bước 4: Tạo query handler và DTO projection
+### Step 4: Create Query Handlers and DTO Projections
 
-Tách query khỏi aggregate. Dùng projection/SQL để lấy đúng dữ liệu cần thiết. Ban đầu có thể truy vấn trực tiếp các bảng hiện có.
+Separate queries from aggregates. Use projections/SQL to fetch only the required data. Initially, you can query existing tables directly.
 
-### Bước 5: Dùng chung database
+### Step 5: Share the Database
 
-Giữ nguyên database và transaction hiện tại. Chưa cần tạo broker hoặc read database riêng nếu chưa có nhu cầu về tải, scale hoặc isolation.
+Keep the current database and transactions. There is no need to add a broker or separate read database until load, scale, or isolation requirements demand it.
 
-### Bước 6: Đo và đánh giá query
+### Step 6: Measure and Evaluate Queries
 
-Theo dõi thời gian phản hồi, số truy vấn, lock wait, CPU/I/O và connection pool. Xác định query nào thực sự cần view hoặc projection riêng.
+Monitor response times, query counts, lock waits, CPU/I/O, and connection pools. Identify which queries genuinely need dedicated views or projections.
 
-### Bước 7: Chọn cơ chế cập nhật read model
+### Step 7: Choose a Read Model Update Mechanism
 
-Nếu cần bảng projection, quyết định cập nhật đồng bộ trong transaction hay bất đồng bộ qua event/outbox. Công bố rõ consistency và xử lý duplicate/lag nếu có.
+If projection tables are needed, decide whether to update synchronously in the transaction or asynchronously via events/outbox. Clearly declare consistency semantics and handle duplicates/lag if applicable.
 
-### Bước 8: Kiểm thử command, query và consistency
+### Step 8: Test Commands, Queries, and Consistency
 
-Kiểm tra invariant, response DTO, quyền truy cập, transaction và hành vi sau khi ghi. Nếu có projection bất đồng bộ, kiểm thử retry và rebuild.
+Verify invariants, response DTOs, access permissions, transactions, and post-write behavior. If asynchronous projections exist, test retries and rebuilds.
 
-### Bước 9: Mở rộng có chọn lọc
+### Step 9: Expand Selectively
 
-Chỉ tách schema, database hoặc service khi workload và yêu cầu vận hành chứng minh lợi ích. Đừng tách chỉ để làm kiến trúc trông phức tạp hơn.
+Only separate schemas, databases, or services when workload and operational requirements prove the benefit. Do not split just to make the architecture look more sophisticated.
 
-## 18. Nguyên tắc thực hành
+## 18. Practical Principles
 
-Khi tách trách nhiệm đọc–ghi bằng CQRS mà chưa tách cơ sở dữ liệu, nhóm nên nhớ:
+When separating read–write responsibilities with CQRS without splitting the database yet, keep in mind:
 
-- **Command diễn đạt ý định thay đổi.** Gọi hành vi trên aggregate để bảo vệ invariant.
-- **Query chỉ đọc.** Trả dữ liệu theo nhu cầu consumer và không tạo tác dụng phụ nghiệp vụ.
-- **Tách trách nhiệm trước, tách hạ tầng sau.** Hai handler và hai mô hình có thể dùng chung một database.
-- **Write model giữ ngôn ngữ miền.** Không biến aggregate thành DTO hoặc bảng dữ liệu thuần.
-- **Read model tối ưu cho truy vấn.** Dùng projection, SQL, view hoặc summary khi có lý do.
-- **Không tải aggregate cho mọi query.** Query side có thể dùng JDBC hoặc projection riêng.
-- **Không cần Event Sourcing.** CQRS có thể hoạt động với persistence CRUD thông thường.
-- **Chọn consistency có chủ đích.** Projection đồng bộ và bất đồng bộ có trade-off khác nhau.
-- **Tôn trọng bounded context.** Cùng database không có nghĩa context được đọc/ghi bảng nội bộ của nhau tùy ý.
-- **Giữ authorization ở cả hai phía.** Quyền đọc và quyền ghi là hai quyết định riêng.
-- **Đo trước khi tách database.** CQRS không tự động cải thiện hiệu năng nếu query và write vẫn tranh chấp tài nguyên.
-- **Áp dụng từng bước.** Bắt đầu ở use case có vấn đề rõ và chỉ mở rộng khi có bằng chứng.
+- **Commands express intent to change.** Invoke behaviors on aggregates to protect invariants.
+- **Queries only read.** Return data shaped for consumers without creating business side effects.
+- **Separate responsibilities first, infrastructure later.** Both handlers and models can share one database.
+- **Write models preserve domain language.** Do not turn aggregates into DTOs or plain data tables.
+- **Read models optimize for querying.** Use projections, SQL, views, or summaries when justified.
+- **Do not load aggregates for every query.** The query side can use JDBC or dedicated projections.
+- **Event Sourcing is not required.** CQRS works with ordinary CRUD persistence.
+- **Choose consistency intentionally.** Synchronous and asynchronous projections have different trade-offs.
+- **Respect bounded contexts.** Sharing a database does not mean contexts may arbitrarily read/write each other's internal tables.
+- **Enforce authorization on both sides.** Read permissions and write permissions are two separate decisions.
+- **Measure before splitting databases.** CQRS does not automatically improve performance if queries and writes still contend for resources.
+- **Adopt incrementally.** Start with a use case that has a clear problem and expand only when backed by evidence.
 
-CQRS giúp mô hình ghi tập trung vào hành vi và invariant, còn mô hình đọc tập trung vào dữ liệu mà consumer cần. Việc tách này có thể bắt đầu hoàn toàn trong một ứng dụng và một database: command handler làm việc với aggregate, query handler trả DTO projection, và hai phía dùng chung transaction/storage khi phù hợp. Khi có nhu cầu thực sự về workload, scale hoặc cách ly, nhóm mới cân nhắc read store riêng và cơ chế đồng bộ. Cách tiếp cận tăng dần giữ được lợi ích của CQRS mà không buộc hệ thống gánh thêm hạ tầng và consistency phức tạp quá sớm.
+CQRS lets the write model focus on behavior and invariants, while the read model focuses on the data consumers need. This separation can begin entirely within a single application and a single database: command handlers work with aggregates, query handlers return DTO projections, and both sides share transactions/storage when appropriate. Only when real needs around workload, scaling, or isolation emerge should the team consider separate read stores and synchronization mechanisms. An incremental approach retains the benefits of CQRS without forcing the system to carry infrastructure and consistency complexity too early.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. CQRS tách những trách nhiệm nào và vì sao nó hữu ích khi write model và read model có nhu cầu khác nhau?
-2. Phân biệt command với query về ý định, tác động trạng thái và kết quả.
-3. Vì sao một command như `ConfirmOrder` tốt hơn một thao tác `UpdateOrderStatus` tổng quát trong domain model?
-4. Vì sao CQRS không bắt buộc phải có hai database hoặc hai service?
-5. Write model trong DDD thường gồm những thành phần nào và aggregate root bảo vệ điều gì?
-6. Read model có thể khác aggregate như thế nào? Hãy nêu một DTO projection cho màn hình danh sách đơn hàng.
-7. So sánh DTO projection, database view, materialized view và bảng read projection.
-8. Hai phía dùng chung database có những lợi ích và giới hạn nào?
-9. Phân biệt cập nhật read model đồng bộ trong transaction với cập nhật bất đồng bộ qua event.
-10. Read-your-writes là gì và có thể hỗ trợ nó như thế nào khi projection cập nhật trễ?
-11. CQRS khác Event Sourcing như thế nào? Có thể dùng CQRS với CRUD persistence thông thường không?
-12. Hãy chọn một use case trong hệ thống của bạn, xác định command, query, write model, read DTO và cách triển khai ban đầu trên cùng database.
+1. What responsibilities does CQRS separate, and why is it useful when write and read models have different needs?
+2. Distinguish commands from queries in terms of intent, state impact, and results.
+3. Why is a command like `ConfirmOrder` better than a generic `UpdateOrderStatus` operation in a domain model?
+4. Why does CQRS not require two databases or two services?
+5. What components does a write model in DDD typically include, and what does an aggregate root protect?
+6. How can a read model differ from an aggregate? Give an example of a DTO projection for an order list screen.
+7. Compare DTO projections, database views, materialized views, and read projection tables.
+8. What are the benefits and limitations of both sides sharing a database?
+9. Distinguish updating read models synchronously in a transaction from updating asynchronously via events.
+10. What is read-your-writes, and how can it be supported when projections update with lag?
+11. How does CQRS differ from Event Sourcing? Can CQRS be used with ordinary CRUD persistence?
+12. Pick a use case in your system and identify the commands, queries, write model, read DTOs, and an initial single-database implementation.

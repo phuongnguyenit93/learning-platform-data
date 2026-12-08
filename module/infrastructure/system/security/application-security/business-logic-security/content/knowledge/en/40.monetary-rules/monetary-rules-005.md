@@ -1,52 +1,52 @@
-# Bảo vệ tính toàn vẹn bút toán sổ cái — Ledger entry integrity
+# Protecting ledger entry integrity
 
-## 1. Bài toán bảo mật cần giải quyết
+## 1. The security problem to solve
 
-Trong chương **Monetary Rules**, tính toàn vẹn bút toán là khả năng bảo đảm rằng mọi thay đổi tiền được ghi nhận đầy đủ, đúng đối tượng, đúng số tiền, đúng sự kiện và đúng một lần về mặt hiệu ứng nghiệp vụ. Sau khi ghi sổ, lịch sử phải còn đủ bằng chứng để giải thích vì sao số dư thay đổi.
+In the **Monetary Rules** chapter, ledger entry integrity is the guarantee that every monetary change is recorded completely, against the right objects, for the right amount, for the right event, and exactly once in terms of business effect. After posting, the history must preserve sufficient evidence to explain why the balance changed.
 
-Một API có thể đã xác thực người gọi, kiểm tra JSON và dùng câu lệnh SQL có tham số nhưng vẫn cho phép gian lận nếu nó nhận tài khoản đích từ client, cho ghi sổ trước khi phê duyệt hoặc ghi lại cùng một giao dịch khi nhận yêu cầu trùng. Đây là nhóm lỗi **business logic security**: chương trình chạy đúng từng lệnh nhưng vi phạm quy tắc nghiệp vụ.
+An API can authenticate the caller, validate JSON, and use parameterized SQL statements yet still allow fraud if it accepts destination accounts from the client, posts entries before approval, or posts the same transaction again upon duplicate requests. This is the class of **business logic security** vulnerabilities: the program runs each command properly, yet violates business rules.
 
-Ví dụ, một lần thu tiền 100.000 VND được ghi theo mô hình minh họa sau:
+For example, a 100,000 VND collection is recorded under this illustrative model:
 
-| Tài khoản | Bên Nợ — Debit | Bên Có — Credit |
+| Account | Debit | Credit |
 | --- | ---: | ---: |
-| Tiền tại ngân hàng | 100.000 | 0 |
-| Doanh thu | 0 | 90.000 |
-| Thuế phải nộp | 0 | 10.000 |
-| **Tổng** | **100.000** | **100.000** |
+| Cash at bank | 100,000 | 0 |
+| Revenue | 0 | 90,000 |
+| Tax payable | 0 | 10,000 |
+| **Total** | **100,000** | **100,000** |
 
-Nếu chỉ dòng tiền tại ngân hàng được lưu thành công, sổ bị mất cân đối. Nếu cả ba dòng được lưu hai lần, sổ vẫn cân nhưng doanh thu và tiền đều sai. Nếu các dòng được ghi sang một tài khoản thuộc người khác, sổ cũng có thể cân hoàn toàn.
+If only the cash-at-bank line is saved successfully, the ledger is out of balance. If all three lines are saved twice, the ledger still balances, yet both revenue and cash are wrong. If the lines are posted to someone else's account, the ledger can still balance completely.
 
-Vì vậy, **cân bằng Nợ/Có là điều kiện cần, chưa đủ để chứng minh một bút toán hợp lệ**. Ta còn phải kiểm soát nguồn sự kiện, quyền theo đối tượng, trạng thái, giao dịch cơ sở dữ liệu và idempotency.
+Therefore, **Debit/Credit balance is a necessary condition, not sufficient to prove a ledger entry is valid**. You must also control the event source, object-level authorization, state, database transactions, and idempotency.
 
-Các tài khoản và thời điểm ghi nhận trong bài là ví dụ kỹ thuật. Hệ thống thực tế cần một chính sách hạch toán được phê duyệt cho từng loại nghiệp vụ; không suy chính sách đó chỉ từ việc tiền đã đi qua một API.
+The accounts and recognition timing in this lesson are technical examples. Production systems require an approved accounting policy for each business operation; never infer that policy merely from funds passing through an API.
 
-## 2. Phân biệt sự kiện, bút toán và số dư
+## 2. Distinguishing events, entries, and balances
 
-Trong bài, các thuật ngữ được dùng như sau:
+In this lesson, terms are used as follows:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Sự kiện kinh tế | Sự việc có ý nghĩa tiền tệ được hệ thống xác nhận | Một capture thanh toán thành công |
-| Journal | Một chứng từ ghi sổ gồm các dòng liên quan | Chứng từ ghi nhận capture đó |
-| Entry hoặc journal line | Một dòng Nợ hoặc Có của journal | Ghi Có doanh thu 90.000 VND |
-| Ledger account | Tài khoản sổ cái nhận các dòng ghi sổ | Tiền ngân hàng, doanh thu, công nợ |
-| Ledger book | Phạm vi sổ có cùng chính sách và ranh giới hạch toán | Sổ VND của một pháp nhân |
-| Balance projection | Số dư tổng hợp để đọc nhanh | Số dư ví được dựng từ các entry |
+| Economic event | A monetarily meaningful event confirmed by the system | A successful payment capture |
+| Journal | An accounting document comprising related lines | The document recording that capture |
+| Entry or journal line | One Debit or Credit line of a journal | Crediting revenue 90,000 VND |
+| Ledger account | A ledger account receiving posted lines | Cash at bank, revenue, liabilities |
+| Ledger book | A ledger scope sharing the same policy and accounting boundary | VND book of a legal entity |
+| Balance projection | Aggregated balance for fast reads | Wallet balance derived from entries |
 
-Một HTTP request không mặc nhiên là một sự kiện kinh tế. Hai webhook có ID giao nhận khác nhau vẫn có thể mô tả cùng một capture. Ngược lại, một đơn hàng có thể có nhiều capture hoặc nhiều lần hoàn tiền hợp lệ.
+An HTTP request is not automatically an economic event. Two webhooks with different delivery IDs can still describe the same capture. Conversely, one order can have multiple valid captures or multiple valid refunds.
 
-Do đó, không dùng riêng `request_id`, ID bản tin webhook hoặc `order_id` làm danh tính cho mọi bút toán. Phải xác định đúng đơn vị nghiệp vụ được ghi sổ, chẳng hạn bộ `(provider, merchant_account, capture_id)`, rồi chuẩn hóa nó thành `source_id` do server quản lý.
+Therefore, never use `request_id`, webhook delivery ID, or `order_id` alone as the identity for every journal. Identify the exact business unit being posted, such as `(provider, merchant_account, capture_id)`, and normalize it into a server-managed `source_id`.
 
-**Sổ cái và số dư tổng hợp có vai trò khác nhau.** Trong thiết kế của bài, entry đã ghi sổ là nguồn dữ liệu để dựng lại số dư. Một cache số dư không đủ làm bằng chứng cho khoản tiền; một audit log HTTP cũng không thay thế được journal có cấu trúc.
+**The ledger and aggregated balances serve different roles.** In this lesson's design, posted entries are the source used to reconstruct balances. A balance cache is insufficient evidence for funds; an HTTP audit log does not replace a structured journal either.
 
-## 3. Các bất biến phải được bảo vệ
+## 3. Invariants that must be protected
 
-Một invariant, hay bất biến nghiệp vụ, là điều kiện phải đúng ở mọi trạng thái đã commit. Trong lúc xây dựng journal bên trong transaction, các dòng có thể chưa đầy đủ; trạng thái dở dang đó không được trở thành kết quả đã commit hoặc được công bố ra bên ngoài.
+An invariant, or business invariant, is a condition that must hold across all committed states. While constructing a journal inside a transaction, lines may temporarily be incomplete; that partial state must never become a committed result or be published externally.
 
-### 3.1. Bất biến về cấu trúc và tiền
+### 3.1. Structural and monetary invariants
 
-Với một journal `J` trong một book và một loại tiền:
+For a journal `J` in one book and one currency:
 
 ```text
 count(lines(J)) >= 2
@@ -58,60 +58,60 @@ SUM(amount_minor WHERE side = D)
     = SUM(amount_minor WHERE side = C)
 ```
 
-Số tiền được lưu dương; bên Nợ/Có biểu diễn hướng hạch toán. Không vừa dùng số âm vừa đảo bên nếu chính sách không định nghĩa rõ, vì hai cách biểu diễn có thể làm kiểm tra hạn mức hoặc hoàn tiền bị đảo nghĩa.
+Amounts are stored positive; Debit/Credit expresses accounting direction. Do not combine negative amounts with flipping sides unless policy explicitly defines it, as mixing representations can invert limit or refund checks.
 
-Book trong ví dụ chỉ có một loại tiền. Một giao dịch đổi tiền cần các journal liên kết theo chính sách ngoại hối, với tỷ giá và tài khoản đối ứng được lưu rõ. Không cộng 100 USD với 100 VND để kết luận tổng chênh lệch bằng không.
+Each book in the example has a single currency. A currency-conversion transaction requires linked journals per FX policy, with exchange rates and clearing accounts recorded explicitly. Never add 100 USD and 100 VND and conclude the net difference is zero.
 
-### 3.2. Bất biến về ý nghĩa nghiệp vụ
+### 3.2. Business meaning invariants
 
-- Mỗi journal phải trỏ tới một sự kiện hợp lệ, đã được xác minh.
-- Số tiền, tiền tệ và tài khoản phải được server suy ra từ dữ liệu có thẩm quyền và phiên bản chính sách tương ứng.
-- Một sự kiện chỉ được ghi nhận một lần cho cùng loại nghiệp vụ trong cùng book.
-- Phải thỏa điều kiện trạng thái, quyền sở hữu và phê duyệt tại thời điểm ghi sổ.
-- Tổng hoàn tiền đã chấp nhận không vượt số tiền còn được phép hoàn theo chính sách.
-- Các hạn mức hoặc điều kiện số dư phải đúng ngay cả khi có nhiều request đồng thời.
+- Every journal must reference a valid, verified event.
+- Amounts, currencies, and accounts must be derived by the server from authoritative data and the corresponding policy version.
+- An event is posted at most once for the same operation type within the same book.
+- State, ownership, and approval conditions must hold at posting time.
+- Total accepted refunds must not exceed the remaining refundable amount per policy.
+- Limits or balance constraints must hold even under multiple concurrent requests.
 
-### 3.3. Bất biến về lịch sử
+### 3.3. Historical invariants
 
-- Journal và entry đã ghi sổ không được sửa hoặc xóa bằng luồng nghiệp vụ thông thường.
-- Sai sót được điều chỉnh bằng journal mới có liên kết, lý do và người thực hiện.
-- Bằng chứng nguồn, phê duyệt và phiên bản quy tắc phải đủ để giải thích kết quả sau này.
-- Cùng một thao tác được retry phải dẫn về kết quả đã có, không tạo thêm hiệu ứng tiền.
+- Posted journals and entries must not be modified or deleted by ordinary business flows.
+- Errors are corrected via a new linked journal with a reason and actor.
+- Source evidence, approvals, and rule versions must suffice to explain the outcome later.
+- Retrying the same operation must resolve to the existing outcome without creating extra monetary effects.
 
-Tổng Nợ bằng tổng Có không chứng minh tài khoản đúng, giá đúng, thuế đúng hay người gọi có quyền. Cần kiểm tra từng bất biến theo đúng phạm vi của nó.
+Total Debit equaling total Credit does not prove accounts are right, prices are right, taxes are right, or the caller is authorized. Each invariant must be enforced within its proper scope.
 
-## 4. Mô hình đe dọa: kẻ tấn công muốn làm sai điều gì?
+## 4. Threat model: what does an attacker want to corrupt?
 
-| Cách lạm dụng | Vì sao kiểm tra thông thường có thể bỏ sót? | Kiểm soát cần có |
+| Abuse vector | Why ordinary checks may miss it? | Required control |
 | --- | --- | --- |
-| Gửi `amount=1` cho đơn hàng 100.000 VND | Giá trị vẫn là số dương hợp lệ | Tính lại từ dữ liệu đã chốt; so khớp bằng chứng thanh toán |
-| Thay `creditAccountId` bằng tài khoản của mình | ID tài khoản có tồn tại | Server chọn tài khoản từ chính sách; kiểm tra book và chủ thể |
-| Ghi sổ khi hồ sơ chưa được duyệt | Người gọi có quyền gọi API | State machine và ràng buộc phê duyệt tại thời điểm posting |
-| Gửi lại callback thành công nhiều lần | Từng callback đều có chữ ký hợp lệ | Chống trùng theo sự kiện kinh tế |
-| Đổi idempotency key rồi gửi lại cùng capture | Khóa request khác nhau | Unique nghiệp vụ độc lập với khóa request |
-| Gọi hoàn tiền đồng thời | Mỗi request riêng lẻ nằm trong hạn mức | Khóa hoặc cập nhật có điều kiện trên tổng có thẩm quyền |
-| Sửa dòng đã ghi sổ để che gian lận | Vai trò ứng dụng có quyền `UPDATE` | Hạn chế quyền DB, bất biến lịch sử, điều chỉnh bằng journal mới |
-| Chuyển tiền giữa hai tenant | Các dòng vẫn cân bằng | Quyền theo đối tượng và ràng buộc phạm vi book/account |
+| Send `amount=1` for a 100,000 VND order | Value is still a valid positive number | Recalculate from finalized data; match payment evidence |
+| Replace `creditAccountId` with own account | Account ID exists | Server selects account from policy; verify book and principal |
+| Post when record is not yet approved | Caller is allowed to call the API | State machine and approval constraints at posting time |
+| Replay successful callbacks multiple times | Each callback carries a valid signature | Deduplicate by economic event |
+| Change idempotency key and resend same capture | Request keys differ | Business uniqueness independent of request key |
+| Call refunds concurrently | Each individual request fits remaining limit | Lock or conditional update on authoritative total |
+| Edit posted lines to hide fraud | Application role has `UPDATE` privilege | Restrict DB privileges, historical immutability, correct via new journal |
+| Transfer funds across two tenants | Lines still balance | Object-level authorization and book/account scope constraints |
 
-Chữ ký webhook chỉ hỗ trợ xác thực nguồn và tính nguyên vẹn thông điệp theo cơ chế của nhà cung cấp. Nó không tự chứng minh thông điệp chưa từng được xử lý, merchant đúng, số tiền khớp đơn hàng hoặc thời điểm ghi sổ phù hợp.
+Webhook signatures only help authenticate origin and message integrity under the provider's scheme. They do not prove the message has not been processed, the merchant matches, the amount matches the order, or the posting timing is valid.
 
-## 5. Thiết kế mô hình dữ liệu có ranh giới rõ
+## 5. Designing a data model with clear boundaries
 
-Một cách giảm bề mặt lỗi là chỉ lưu **journal đã ghi sổ** trong bảng ledger chính thức. Yêu cầu nhập nháp hoặc yêu cầu chờ duyệt nằm ở bảng nghiệp vụ riêng. Khi đủ điều kiện, hệ thống tạo journal và toàn bộ entry trong một transaction.
+One way to reduce the bug surface is storing only **posted journals** in the official ledger tables. Draft requests or pending-approval requests live in separate business tables. When eligible, the system inserts the journal and all lines within one transaction.
 
 ```text
-Yêu cầu nghiệp vụ
+Business request
     DRAFT → PENDING_APPROVAL → APPROVED → POSTED
       └──────────────→ CANCELLED
 
-Ledger chính thức
-    Chỉ nhận journal khi thao tác posting commit thành công
-    Không chuyển journal đã ghi sổ về DRAFT
+Official ledger
+    Receives a journal only when the posting operation commits successfully
+    Never transitions a posted journal back to DRAFT
 ```
 
-Sơ đồ là chính sách minh họa: hệ thống có thể cho hủy ở các trạng thái khác nếu định nghĩa rõ điều kiện. Điều cốt lõi là không có đường đi tắt từ dữ liệu chưa đủ điều kiện vào ledger.
+The diagram is an illustrative policy: a system may allow cancellation from other states if conditions are defined clearly. The core rule is that there is no shortcut from unqualified data into the ledger.
 
-Đoạn PostgreSQL sau minh họa khóa và ràng buộc cấu trúc. Nó **chưa phải bộ triển khai ledger hoàn chỉnh**: chưa có hàm posting, ràng buộc cân bằng nhiều dòng, bảng idempotency, kiểm soát quyền hoặc outbox.
+The PostgreSQL snippet below illustrates keys and structural constraints. It is **not a complete ledger implementation**: it omits posting functions, multi-line balance enforcement, idempotency tables, permission checks, and outbox tables.
 
 ```sql
 CREATE TABLE ledger_book (
@@ -174,43 +174,43 @@ CREATE TABLE ledger_line (
 );
 ```
 
-Các khóa ngoại ghép ngăn một dòng gắn vào journal của book này nhưng lại dùng account của book khác. `tenant_id` và `legal_entity_id` được xác định qua book; API vẫn phải tra book trong phạm vi chủ thể đã xác thực, không chỉ tìm theo một UUID bất kỳ.
+Composite foreign keys prevent a line from attaching to a journal in one book while referencing an account in another book. `tenant_id` and `legal_entity_id` are determined via the book; APIs must still look up the book within the authenticated principal's scope rather than accepting an arbitrary UUID.
 
-`source_fingerprint` biểu diễn các sự kiện nguồn đã chuẩn hóa, chẳng hạn danh tính capture, merchant, số tiền và loại tiền. Nó giúp phát hiện cùng danh tính nguồn nhưng dữ liệu mâu thuẫn; bản thân fingerprint không xác thực nguồn và không thay thế bằng chứng gốc.
+`source_fingerprint` represents canonicalized source event attributes, such as capture identity, merchant, amount, and currency. It detects conflicting payloads sharing the same source identity; the fingerprint itself does not authenticate the source or replace original evidence.
 
-Các cột xác định phạm vi và tiền tệ của book/account phải được kiểm soát như cấu hình có ảnh hưởng tài chính. Không cho phép sửa tùy ý `amount_scale` của book đã có dữ liệu: cùng một số nguyên có thể bị diễn giải thành số tiền khác.
+Columns defining book/account scope and currency must be governed like financially impactful configuration. Never allow arbitrarily editing `amount_scale` on a book that already has data: the same integer would be reinterpreted as a different monetary amount.
 
-### Vì sao không có `CHECK` tổng Nợ bằng tổng Có?
+### Why is there no `CHECK` that total Debit equals total Credit?
 
-Trong PostgreSQL, `CHECK` không phải cơ chế bảo đảm điều kiện phụ thuộc các dòng khác trong bảng. Vì thế, không bọc một truy vấn `SUM` vào hàm rồi cho rằng `CHECK` sẽ bảo vệ toàn bộ journal. Xem [tài liệu PostgreSQL về CHECK constraints](https://www.postgresql.org/docs/18/ddl-constraints.html#DDL-CONSTRAINTS-CHECK-CONSTRAINTS).
+In PostgreSQL, `CHECK` constraints are not a mechanism for guaranteeing conditions across multiple rows in a table. Therefore, do not wrap a `SUM` query in a function and assume `CHECK` will protect the whole journal. See [PostgreSQL documentation on CHECK constraints](https://www.postgresql.org/docs/18/ddl-constraints.html#DDL-CONSTRAINTS-CHECK-CONSTRAINTS).
 
-Có thể tổ chức việc bảo vệ như sau:
+Protection can be structured as follows:
 
-1. Vai trò ứng dụng chỉ được thực thi hàm posting có kiểm soát; không có quyền ghi trực tiếp các bảng ledger.
-2. Hàm đó tạo đủ journal/line, kiểm tra số dòng và tổng tiền, đồng thời ghi các thay đổi nghiệp vụ trong cùng transaction.
-3. Dùng deferred constraint trigger nếu cần một hàng rào kiểm tra cân bằng ở cuối transaction. Trigger phải bao phủ journal mới và mọi thay đổi line có thể ảnh hưởng tổng; kiểm tra cả journal không có line.
-4. Các tác vụ import, backfill và quản trị cũng phải đi qua quy tắc tương đương; không tạo một đường ghi bỏ qua invariant.
+1. The application role may only invoke controlled posting functions; it has no direct write privileges on ledger tables.
+2. That function inserts all journal/line records, validates line counts and totals, and records business state changes in the same transaction.
+3. Use a deferred constraint trigger if a balance enforcement barrier at transaction end is desired. The trigger must cover new journals and any line changes affecting totals, including journals with zero lines.
+4. Import, backfill, and admin tasks must pass through equivalent rules; never create a write path that bypasses invariants.
 
-Nếu dùng hàm `SECURITY DEFINER`, phải giới hạn quyền `EXECUTE`, cố định `search_path` an toàn và kiểm tra phạm vi đối tượng bên trong ranh giới tin cậy. Một hàm đặc quyền cho phép caller đưa tùy ý book, account và số tiền vẫn là lỗ hổng.
+If using `SECURITY DEFINER` functions, restrict `EXECUTE` privileges, pin a safe `search_path`, and enforce object scope inside the trust boundary. A privileged function letting callers pass arbitrary books, accounts, and amounts remains a vulnerability.
 
-## 6. Biểu diễn tiền chính xác trước khi kiểm tra cân bằng
+## 6. Representing money accurately before checking balance
 
-Không dùng `float` hoặc `double` cho số tiền cần chính xác. Trong mô hình trên, `amount_minor` là số nguyên theo đơn vị nhỏ nhất mà book sử dụng:
+Never use `float` or `double` for money requiring exact precision. In the model above, `amount_minor` is an integer in the smallest unit used by the book:
 
 ```text
 Book VND, amount_scale = 0:
-    100.000 VND → amount_minor = 100000
+    100,000 VND → amount_minor = 100000
 
 Book USD, amount_scale = 2:
-    12,34 USD → amount_minor = 1234
+    12.34 USD → amount_minor = 1234
 ```
 
-Đơn vị lưu trữ và quy tắc làm tròn phải được cấu hình theo loại tiền, sản phẩm và bộ kết nối thanh toán. Không mặc định mọi loại tiền đều có hai chữ số thập phân.
+Storage units and rounding rules must be configured per currency, product, and payment connector. Never assume every currency has two decimal places.
 
-Khi dùng Java, có thể chuyển số thập phân sang số nguyên một cách tường minh:
+In Java, decimal values can be converted explicitly to integers:
 
 ```java
-// Ví dụ chuyển đổi; currencyScale lấy từ cấu hình có thẩm quyền.
+// Conversion example; currencyScale comes from authoritative configuration.
 BigInteger toMinorUnits(String decimalAmount, int currencyScale) {
     BigDecimal exact = new BigDecimal(decimalAmount)
         .setScale(currencyScale, RoundingMode.UNNECESSARY);
@@ -218,15 +218,15 @@ BigInteger toMinorUnits(String decimalAmount, int currencyScale) {
 }
 ```
 
-`UNNECESSARY` từ chối đầu vào cần làm tròn ở bước chuyển đổi này. Nếu nghiệp vụ có làm tròn thuế hoặc tỷ giá, phải thực hiện trước theo chính sách rõ ràng và lưu kết quả cùng phiên bản quy tắc. Không âm thầm cắt phần lẻ để làm journal cân.
+`UNNECESSARY` rejects inputs requiring rounding at this conversion step. If the business operation involves tax or exchange-rate rounding, execute it earlier under an explicit policy and persist the result along with the rule version. Never silently truncate fractions to force a journal to balance.
 
-Lớp validation cần kiểm tra giới hạn độ dài đầu vào, giá trị dương và miền biểu diễn của DB trước khi ghi. Với cột có scale cố định, không dựa vào việc DB tự chuyển kiểu để phát hiện đầu vào có phần lẻ; dữ liệu có thể đã bị làm tròn khi ép kiểu. `BigInteger` tránh tràn số khi cộng trong Java, nhưng vẫn phải kiểm tra từng giá trị có nằm trong giới hạn lưu trữ và hạn mức nghiệp vụ.
+The validation layer must check input length limits, positivity, and DB representation bounds before writing. For fixed-scale columns, do not rely on DB implicit type coercion to catch fractional inputs; data may already have been rounded during coercion. `BigInteger` prevents overflow during Java addition, yet each value must still be checked against storage limits and business bounds.
 
-Chênh lệch làm tròn chỉ được ghi vào tài khoản và trong ngưỡng đã định nghĩa. Không tự tạo một dòng “bù cân” cho mọi sai lệch: cách đó có thể biến lỗi sửa giá hoặc sai tiền tệ thành journal có vẻ hợp lệ.
+Rounding differences may only be posted to designated accounts within defined tolerances. Never automatically insert a "plug/balancing" line for arbitrary discrepancies: doing so can turn price-tampering or currency-mismatch bugs into seemingly valid journals.
 
-## 7. Quy trình posting nguyên tử
+## 7. Atomic posting workflow
 
-API hướng nghiệp vụ nên nhận một lệnh hẹp, ví dụ:
+A business-oriented API should accept a narrow command, for example:
 
 ```http
 POST /orders/{orderId}/post-capture
@@ -239,111 +239,111 @@ Content-Type: application/json
 }
 ```
 
-Trong ví dụ này, client không gửi các dòng ledger, tài khoản đối ứng, trạng thái đã duyệt hoặc tổng doanh thu. Server truy xuất dữ liệu có thẩm quyền để xây dựng journal. API điều chỉnh kế toán, nếu có, cần quy trình phê duyệt và quyền riêng.
+In this example, the client does not send ledger lines, offsetting accounts, approval flags, or revenue totals. The server fetches authoritative data to construct the journal. Accounting adjustment APIs, if present, need dedicated approvals and permissions.
 
-Một luồng xử lý có thể được tổ chức như sau:
+A processing flow can be organized as:
 
 ```text
-Xác thực người gọi; xác định tenant và phạm vi thao tác
-Chuẩn hóa command; tạo fingerprint cho idempotency
+Authenticate caller; determine tenant and operation scope
+Canonicalize command; compute idempotency fingerprint
 
 BEGIN
-  1. Claim khóa idempotency bằng ràng buộc unique
-     - Đã hoàn tất, cùng fingerprint, caller còn quyền:
-       trả về kết quả đã lưu
-     - Cùng khóa, khác fingerprint: từ chối
-     - Request mới: tiếp tục
+  1. Claim idempotency key via unique constraint
+     - Completed, same fingerprint, caller still authorized:
+       return stored result
+     - Same key, different fingerprint: reject
+     - New request: proceed
 
-  2. Khóa bản ghi nghiệp vụ có thẩm quyền
-     - Đơn hàng / yêu cầu hoàn tiền / tài khoản hạn mức
-     - Lấy khóa nhiều đối tượng theo một thứ tự nhất quán
+  2. Lock authoritative business records
+     - Order / refund request / limit account
+     - Acquire multi-object locks in a consistent order
 
-  3. Kiểm tra sự kiện đã từng có journal chưa
-     - Có và cùng sự kiện hợp lệ: liên kết tới kết quả cũ
-     - Có nhưng dữ liệu nguồn mâu thuẫn: từ chối, phát cảnh báo
+  3. Check whether event already has a journal
+     - Present with matching valid event: link to existing result
+     - Present with conflicting source data: reject and alert
 
-  4. Với sự kiện chưa ghi sổ, kiểm tra trên dữ liệu hiện tại đã khóa
-     - Quyền theo đối tượng và book
-     - Trạng thái, phê duyệt, phiên bản và kỳ ghi sổ
-     - Bằng chứng capture đã xác minh, đúng merchant
-     - Số tiền và loại tiền khớp dữ liệu nghiệp vụ đã chốt
+  4. For unposted events, verify against currently locked data
+     - Object-level and book permissions
+     - State, approval, version, and posting period
+     - Verified capture evidence, matching merchant
+     - Amount and currency matching finalized business data
 
-  5. Server lập journal theo chính sách có phiên bản
-     - Kiểm tra tài khoản, số dòng, miền giá trị, cân bằng
-     - Ghi journal và tất cả line
+  5. Server constructs journal per versioned policy
+     - Verify accounts, line count, value bounds, balance
+     - Insert journal and all lines
 
-  6. Cập nhật trạng thái nguồn, hạn mức/số dư có thẩm quyền
-     Ghi outbox và kết quả idempotency
-     Kiểm tra các invariant cuối transaction
+  6. Update source state, authoritative limits/balances
+     Write outbox and idempotency result
+     Verify end-of-transaction invariants
 COMMIT
 
-Trả kết quả có journal_id
+Return result containing journal_id
 ```
 
-Kết quả cũ phải được nhận diện trước khi áp các điều kiện chỉ dành cho một lần posting mới. Nếu lần đầu đã chuyển đơn hàng sang `POSTED`, một retry hợp lệ cần nhận lại journal cũ thay vì bị hiểu là một yêu cầu ghi mới sai trạng thái. Việc replay vẫn phải kiểm tra quyền đọc kết quả; biết idempotency key không phải là quyền truy cập.
+Existing results must be recognized before applying preconditions meant only for a fresh posting. If the first attempt already transitioned the order to `POSTED`, a valid retry should retrieve the existing journal rather than failing as an invalid-state write. Replays must still check read permission on the result; knowing an idempotency key is not access authority.
 
-Điểm quyết định thành công là **commit**, không phải lúc `INSERT` dòng đầu tiên. Nếu chèn dòng thứ hai hoặc ghi kết quả idempotency thất bại, phải rollback toàn bộ. Nếu mất kết nối sau commit nhưng trước khi trả HTTP response, client dùng lại cùng khóa để lấy kết quả.
+The point determining success is **commit**, not inserting the first line. If inserting the second line or saving the idempotency result fails, everything must roll back. If connection drops after commit but before returning the HTTP response, the client reuses the same key to retrieve the result.
 
-Không gọi dịch vụ thanh toán bên ngoài khi đang giữ khóa DB trong luồng này. Việc xác minh hoặc thực hiện thanh toán bên ngoài cần giao thức riêng; ledger chỉ ghi nhận bằng chứng đã được kiểm tra và lưu. Không có transaction SQL cục bộ nào tự rollback được một khoản thanh toán đã thành công tại nhà cung cấp.
+Never call external payment services while holding DB locks in this flow. Verifying or executing external payments requires a separate protocol; the ledger records only evidence already verified and persisted. No local SQL transaction can roll back a payment that already succeeded at a provider.
 
-Nếu ledger là một dịch vụ có DB riêng, không thể coi cập nhật đơn hàng ở DB khác là cùng transaction. Khi đó cần giao thức message/outbox/inbox, trạng thái trung gian và đối soát; journal ở ledger vẫn phải được ghi nguyên tử tại chính ledger.
+If the ledger is a separate service with its own DB, updating an order in another DB is not part of the same transaction. That requires messaging/outbox/inbox protocols, intermediate states, and reconciliation; the journal inside the ledger itself must still be written atomically at the ledger.
 
-## 8. Idempotency có hai lớp độc lập
+## 8. Idempotency has two independent layers
 
-### 8.1. Chống trùng request
+### 8.1. Request deduplication
 
-Một bảng idempotency thường cần các thông tin:
+An idempotency table typically needs:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Phạm vi client/tenant và loại thao tác | Ngăn khóa của chủ thể khác va chạm hoặc bị dùng để truy cập chéo |
-| Idempotency key | Nhận diện một lần thực hiện command |
-| Request fingerprint | Phát hiện tái dùng khóa với command khác |
-| Journal ID và kết quả | Trả lại cùng hiệu ứng đã commit |
-| Thời điểm và chính sách lưu giữ | Quản lý vận hành và khả năng retry |
+| Client/tenant scope and operation type | Prevents keys of other principals from colliding or leaking across boundaries |
+| Idempotency key | Identifies one command execution attempt |
+| Request fingerprint | Detects key reuse with a different command |
+| Journal ID and result | Returns the same committed effect |
+| Timestamps and retention policy | Manages operations and retry capability |
 
-Fingerprint phải được tính từ các trường có ý nghĩa nghiệp vụ sau chuẩn hóa, như đối tượng, sự kiện, phiên bản kỳ vọng và loại thao tác. Không băm nguyên JSON thô rồi để thứ tự key quyết định command có giống nhau hay không.
+The fingerprint must be computed from normalized, business-meaningful fields such as target object, event, expected version, and operation type. Never hash raw JSON indiscriminately so key ordering dictates whether commands match.
 
-Hai request cùng khóa đến đồng thời phải được phân xử bằng unique constraint hoặc thao tác nguyên tử tương đương. `SELECT` không thấy khóa rồi mới `INSERT` là một khoảng đua. Trong mô hình cùng DB, có thể claim khóa, ghi journal và lưu kết quả trong cùng transaction; transaction thất bại thì claim cũng rollback.
+Two concurrent requests with the same key must be arbitrated by a unique constraint or equivalent atomic operation. Checking with `SELECT` and then `INSERT` creates a race window. In a single-DB model, claiming the key, writing the journal, and saving the result can share the same transaction; if the transaction fails, the claim rolls back too.
 
-Nếu chọn mô hình lưu `IN_PROGRESS` bằng transaction riêng, phải thiết kế thêm lease, quyền tiếp quản và khôi phục sau crash. Không suy ra rằng một dòng `IN_PROGRESS` đồng nghĩa với việc tiền đã được ghi sổ.
+If persisting `IN_PROGRESS` in a separate transaction, you must design leases, takeover rights, and crash recovery. Never infer that an `IN_PROGRESS` row means funds were already posted.
 
-### 8.2. Chống trùng sự kiện kinh tế
+### 8.2. Economic event deduplication
 
-Khóa unique trên journal trong ví dụ bảo vệ:
+The unique key on journals in the example protects:
 
 ```text
 (book_id, operation_type, source_type, source_id)
 ```
 
-Do đó, cùng một capture gửi với hai idempotency key khác nhau vẫn không tạo hai journal. Với nghiệp vụ cho phép nhiều lần hoàn tiền, mỗi lần hoàn có danh tính riêng; đồng thời phải kiểm tra tổng số tiền đã hoàn trên capture gốc.
+Thus, the same capture submitted with two different idempotency keys still does not create two journals. For operations permitting multiple partial refunds, each refund carries its own identity while total refunded amount on the original capture is enforced.
 
-Không dùng một ID do caller tùy ý thay đổi làm danh tính sự kiện kinh tế. ID phải gắn với nguồn tin cậy và phạm vi nhà cung cấp/merchant phù hợp. Chỉ làm unique theo `capture_id` cũng có thể sai nếu ID đó không duy nhất giữa các merchant.
+Never use a caller-modifiable ID as the economic event identity. The ID must derive from a trusted source and the appropriate provider/merchant scope. Making `capture_id` alone unique can also fail if IDs are not globally unique across merchants.
 
-Nếu gặp sự kiện đã ghi sổ, so khớp các dữ kiện bất biến với bản đã lưu. Không tự ghi thêm journal theo bảng giá hoặc cấu hình tài khoản mới chỉ vì chính sách hiện tại khác phiên bản dùng lần đầu.
+When encountering an already-posted event, match immutable facts against the stored record. Never create another journal under a newer price table or account configuration merely because current policy differs from when it first ran.
 
-Khi có xung đột unique, code phải xử lý đúng trạng thái transaction. Chẳng hạn, có thể dùng `INSERT ... ON CONFLICT` với luồng đọc kết quả rõ ràng, hoặc rollback rồi truy vấn/retry trong transaction mới; không bắt lỗi SQL rồi tiếp tục tùy ý trong transaction đã lỗi.
+On unique constraint violations, code must handle transaction state properly. For example, use `INSERT ... ON CONFLICT` with an explicit read flow, or roll back and query/retry in a fresh transaction; never catch SQL errors and continue arbitrarily inside an aborted transaction.
 
-Idempotency không làm mạng truyền đúng một lần. Nó giúp nhiều lần giao nhận hoặc retry cùng một thao tác tạo **một hiệu ứng nghiệp vụ** tại phạm vi được bảo vệ. Khi bản ghi idempotency hết hạn, ràng buộc chống trùng sự kiện ở ledger vẫn phải còn hiệu lực.
+Idempotency does not make the network deliver exactly once. It ensures multiple deliveries or retries of the same operation produce **one business effect** within the protected boundary. Even when idempotency records expire, event-level deduplication constraints in the ledger must remain active.
 
-## 9. Đồng thời: journal cân nhưng số dư vẫn có thể sai
+## 9. Concurrency: journals can balance while balances still go wrong
 
-Giả sử một ví có số dư khả dụng 100.000 VND. Hai request rút 80.000 VND cùng đọc số dư cũ:
+Suppose a wallet has 100,000 VND available balance. Two 80,000 VND withdrawal requests both read the stale balance:
 
 ```text
-Request A: đọc 100.000 → đủ tiền
-Request B: đọc 100.000 → đủ tiền
-Request A: ghi journal rút 80.000 → thành công
-Request B: ghi journal rút 80.000 → thành công
+Request A: reads 100,000 → sufficient funds
+Request B: reads 100,000 → sufficient funds
+Request A: posts 80,000 withdrawal journal → succeeds
+Request B: posts 80,000 withdrawal journal → succeeds
 
-Tổng rút = 160.000; cả hai journal vẫn cân Nợ/Có.
+Total withdrawn = 160,000; both journals still balance Debit/Credit.
 ```
 
-Đặt mỗi request trong một transaction chưa đủ. Phải bảo vệ điều kiện “còn đủ tiền” trước cạnh tranh trên cùng tài nguyên.
+Wrapping each request in a transaction is not enough. The "sufficient funds" condition must be protected against contention on the shared resource.
 
-Các cách thường dùng gồm khóa dòng tổng hợp có thẩm quyền bằng `SELECT ... FOR UPDATE`, cập nhật số dư bằng điều kiện nguyên tử hoặc dùng isolation serializable kèm retry toàn transaction. Chọn một thiết kế rõ ràng và buộc mọi luồng chi tiền tuân theo.
+Common approaches include locking the authoritative aggregate row with `SELECT ... FOR UPDATE`, updating balance atomically via conditional update, or using serializable isolation with full-transaction retry. Pick one clear design and enforce it across all spending paths.
 
-Ví dụ cập nhật có điều kiện, với số dư và số tiền cùng đơn vị:
+Example conditional update with matching units for balance and amount:
 
 ```sql
 UPDATE wallet_spending_state
@@ -355,96 +355,96 @@ WHERE wallet_id = :wallet_id
   AND available_minor >= :amount_minor;
 ```
 
-Lệnh chỉ hợp lệ sau khi server đã kiểm tra `amount_minor > 0`, quyền đối tượng và chính sách ví. Phải kiểm tra có đúng một dòng được cập nhật, rồi ghi journal trong **cùng transaction**. Nếu journal không ghi được, việc trừ số dư cũng phải rollback.
+This statement is valid only after the server verifies `amount_minor > 0`, object permissions, and wallet policy. Verify exactly one row was updated, then write the journal in the **same transaction**. If journal insertion fails, the balance deduction must roll back too.
 
-Nếu có giữ chỗ tiền, có thể định nghĩa:
+If funds can be reserved, you can define:
 
 ```text
 available = posted_wallet_balance - active_holds
 ```
 
-Định nghĩa này chỉ dùng khi posted balance chưa trừ các hold đó. Khi chuyển hold thành khoản chi đã ghi sổ, phải tiêu thụ hold và cập nhật phần đã ghi nhận nguyên tử, tránh trừ hai lần. Cache đọc chậm hoặc replica chưa cập nhật không được dùng để quyết định còn được chi bao nhiêu.
+This formula assumes holds have not already been subtracted from `posted_wallet_balance`. When converting a hold into a posted spend, consume the hold and update the posted portion atomically to avoid double-deducting. Slow read caches or lagging replicas must never decide how much may be spent.
 
-Tương tự, hai lệnh hoàn tiền phải khóa cùng capture hoặc cùng bản ghi hạn mức hoàn. Chỉ khóa hai journal mới tạo không ngăn chúng cùng vượt số tiền của capture gốc.
+Likewise, two refund commands must lock the same capture or the same refund-limit record. Locking only two newly inserted journals does not stop them from jointly exceeding the original capture amount.
 
-Nợ/Có không đồng nghĩa với tăng/giảm giống nhau cho mọi loại tài khoản. Không áp một quy tắc “mọi số dư ledger đều không âm” cho tài sản, công nợ và doanh thu. Điều kiện không âm phải gắn với đúng khái niệm nghiệp vụ như số dư khả dụng của ví.
+Debit/Credit does not mean increase/decrease uniformly across all account types. Never apply a blanket "all ledger balances are non-negative" rule across assets, liabilities, and revenue. Non-negativity constraints belong to specific business concepts like a wallet's available balance.
 
-Khi khóa nhiều tài nguyên, cần thống nhất thứ tự, chẳng hạn sắp theo ID trước khi khóa. PostgreSQL khuyến nghị lấy khóa theo thứ tự nhất quán để giảm deadlock; deadlock vẫn cần cơ chế retry có giới hạn. Xem [tài liệu PostgreSQL về explicit locking](https://www.postgresql.org/docs/18/explicit-locking.html).
+When locking multiple resources, use a consistent order, such as sorting by ID before locking. PostgreSQL recommends acquiring locks in a consistent order to reduce deadlocks; deadlocks still require bounded retry handling. See [PostgreSQL documentation on explicit locking](https://www.postgresql.org/docs/18/explicit-locking.html).
 
-## 10. Quyền theo đối tượng và phê duyệt
+## 10. Object-level authorization and approvals
 
-Quyền `LEDGER_POST` chỉ là điểm bắt đầu. Quyết định posting phải ràng buộc với đối tượng cụ thể:
+Permission `LEDGER_POST` is only a starting point. Posting decisions must bind to specific objects:
 
 ```text
-Actor có được thực hiện operation này không?
-Đối tượng nguồn thuộc tenant/pháp nhân nào?
-Book và account có nằm trong phạm vi được phép không?
-Khoản tiền và loại tiền có đúng với phê duyệt không?
-Nội dung đã duyệt có bị thay đổi sau khi duyệt không?
-Thời điểm hiện tại còn cho phép ghi sổ vào kỳ yêu cầu không?
+Is the actor allowed to execute this operation?
+Which tenant/legal entity do source objects belong to?
+Are the book and accounts within permitted scope?
+Do amount and currency match the approval?
+Were approved contents altered after approval?
+Does current time still permit posting into the requested period?
 ```
 
-Một phê duyệt chỉ gắn với `order_id` nhưng không gắn với phiên bản nội dung có thể bị lạm dụng: người dùng xin duyệt 100.000 VND rồi sửa thành 1.000.000 VND trước khi posting. Cần khóa hoặc so khớp phiên bản/fingerprint của dữ liệu đã duyệt, và vô hiệu hóa phê duyệt khi các trường quan trọng thay đổi.
+An approval bound only to `order_id` without content versioning can be abused: a user requests approval for 100,000 VND and edits it to 1,000,000 VND before posting. Lock or verify the version/fingerprint of approved data, and invalidate approval whenever critical fields change.
 
-Với điều chỉnh thủ công có rủi ro cao, chính sách có thể yêu cầu người tạo khác người duyệt, hạn mức theo vai trò và lý do kèm bằng chứng. Các điều kiện này phải được kiểm tra ở luồng server; ẩn nút “Approve” trên giao diện không bảo vệ API.
+For high-risk manual adjustments, policy may require distinct maker and checker, role-based limits, and a reason with evidence. These rules must be checked on the server path; hiding an "Approve" button in the UI does not protect the API.
 
-Job nền và webhook cũng cần danh tính dịch vụ với phạm vi hữu hạn. Không coi chúng là nguồn được miễn kiểm tra book, tài khoản hoặc trạng thái chỉ vì không có người dùng trực tiếp bấm nút.
+Background jobs and webhooks also need scoped service identities. Never treat them as exempt from book, account, or state checks simply because no human user clicked a button.
 
-## 11. Sửa sai bằng journal mới
+## 11. Correcting errors with new journals
 
-Với journal đã ghi sổ, không sửa dòng 90.000 thành 80.000 rồi lưu lại. Hành động đó làm mất cách giải thích số dư và có thể khiến báo cáo đã xuất không còn khớp lịch sử hiện tại.
+For a posted journal, never edit a 90,000 line to 80,000 and save over it. Doing so breaks balance explainability and can make previously exported reports mismatch current history.
 
-Một cách sửa sai là đảo đầy đủ journal gốc rồi ghi journal thay thế:
+One way to correct an error is fully reversing the original journal and posting a replacement journal:
 
-| Journal | Tiền ngân hàng | Doanh thu | Thuế phải nộp |
+| Journal | Cash at bank | Revenue | Tax payable |
 | --- | --- | --- | --- |
-| J1: ghi ban đầu | Nợ 100.000 | Có 90.000 | Có 10.000 |
-| J2: đảo J1 | Có 100.000 | Nợ 90.000 | Nợ 10.000 |
-| J3: ghi thay thế | Theo số liệu đã duyệt lại | Theo số liệu đã duyệt lại | Theo số liệu đã duyệt lại |
+| J1: initial entry | Debit 100,000 | Credit 90,000 | Credit 10,000 |
+| J2: reverse J1 | Credit 100,000 | Debit 90,000 | Debit 10,000 |
+| J3: replacement entry | Per re-approved figures | Per re-approved figures | Per re-approved figures |
 
-J2 phải liên kết tới J1 bằng `reversal_of`, giữ cùng book và loại tiền, đồng thời đảo đúng các dòng theo chính sách. Chỉ có khóa ngoại không đủ chứng minh đây là một phép đảo hợp lệ.
+J2 must link to J1 via `reversal_of`, keep the same book and currency, and reverse lines strictly per policy. A foreign key alone is insufficient to prove a reversal is valid.
 
-Nếu chính sách chỉ cho phép đảo đầy đủ một lần, có thể bổ sung unique index trên `reversal_of` khi khác `NULL`, và chỉ tạo journal đảo sau khi kiểm tra journal gốc. Nếu cho phép điều chỉnh một phần, phải theo dõi phần đã điều chỉnh và khóa dữ liệu gốc khi kiểm tra tổng; không dùng ràng buộc “một lần” cho mô hình đó.
+If policy permits full reversal only once, add a unique index on `reversal_of` where non-`NULL`, and insert the reversal journal only after checking the original journal. If partial adjustments are allowed, track adjusted portions and lock the original data when checking totals; do not use a "single-use" constraint for that model.
 
-**Đảo bút toán không đồng nghĩa với hoàn tiền thực tế.** Hoàn tiền là một nghiệp vụ riêng, có quyền, trạng thái và bằng chứng từ hệ thống thanh toán. Không để người dùng gọi “reverse ledger” để nhận tiền từ nhà cung cấp mà không qua hạn mức hoàn tiền.
+**Reversing an accounting entry does not equal an actual refund.** A refund is a separate business operation with its own permissions, states, and payment-system evidence. Never let users call `"reverse ledger"` to receive money from a provider without passing refund limits.
 
-Nếu kỳ cũ đã khóa, journal điều chỉnh phải tuân thủ chính sách kỳ hiện hành và quyền mở kỳ. Lưu riêng thời điểm sự kiện, thời điểm ghi sổ và ngày hiệu lực khi cần; không cho caller tùy ý sửa `posted_at` để giấu một thao tác ghi lùi ngày.
+If an older period is closed, adjusting journals must follow current-period policy and period-reopening permissions. Store event time, posting time, and effective date separately as needed; never let callers arbitrarily alter `posted_at` to conceal backdating.
 
-## 12. Bất biến lịch sử, audit và giới hạn của hash
+## 12. Historical immutability, auditing, and limits of hashes
 
-Một thiết kế append-only cần được bảo vệ ở nhiều ranh giới:
+An append-only design needs protection across multiple boundaries:
 
-- Vai trò runtime không có quyền `UPDATE`, `DELETE`, `TRUNCATE` hoặc sửa schema ledger.
-- Hàm posting chỉ cho thêm journal mới; không cho thêm line vào journal cũ.
-- Vai trò triển khai, bảo trì và khôi phục dữ liệu được tách và có audit phù hợp.
-- Bằng chứng gốc, bản sao lưu và quy trình phục hồi được kiểm tra để bảo toàn liên kết nghiệp vụ.
+- The runtime role lacks `UPDATE`, `DELETE`, `TRUNCATE`, or DDL privileges on ledger tables.
+- Posting functions only insert new journals; never append lines to existing journals.
+- Deployment, maintenance, and data-recovery roles are separated and properly audited.
+- Original evidence, backups, and recovery procedures are verified to preserve business links.
 
-Nếu chỉ cấm `UPDATE` và `DELETE` nhưng vẫn cho chèn thêm line vào journal đã commit, lịch sử vẫn bị thay đổi. Nếu tài khoản ứng dụng là chủ bảng hoặc có thể vô hiệu hóa trigger, một trigger chặn sửa cũng không tạo được ranh giới quyền cần thiết.
+If you forbid `UPDATE` and `DELETE` yet still allow inserting lines into an already-committed journal, history can still be altered. If the application account owns the table or can disable triggers, a trigger blocking edits does not establish the needed privilege boundary.
 
-Thông tin truy vết nên bao gồm journal ID, nguồn kinh tế, tenant/book, actor hoặc service principal, người duyệt, phiên bản dữ liệu, phiên bản chính sách, thời điểm và liên kết điều chỉnh. Audit không nên chứa token truy cập, khóa bí mật hay dữ liệu thanh toán nhạy cảm không cần thiết.
+Traceability data should include journal ID, economic source, tenant/book, actor or service principal, approver, data version, policy version, timestamps, and correction links. Audit logs should not contain access tokens, secret keys, or unnecessary sensitive payment data.
 
-Hash nội dung có thể giúp phát hiện thay đổi so với một giá trị tin cậy. Tuy nhiên, nếu kẻ tấn công sửa được cả dữ liệu lẫn hash nằm cùng DB, họ có thể tính lại hash. Hash chain cũng cần quy tắc tuần tự hóa, chuẩn hóa nội dung và một điểm neo tin cậy ngoài phạm vi sửa đó nếu mục tiêu là phát hiện can thiệp đặc quyền.
+Content hashes can help detect tampering relative to a trusted anchor. However, if an attacker can modify both data and hashes stored in the same DB, they can recompute the hashes. Hash chains also require canonical serialization rules and a trusted anchor outside that modification scope if the goal is detecting privileged tampering.
 
-Vì vậy, hash không thay thế kiểm soát quyền, transaction, idempotency hoặc đối soát. Nó cũng không chứng minh một khoản thu là hợp lệ về nghiệp vụ.
+Therefore, hashes do not replace authorization, transactions, idempotency, or reconciliation. Nor do they prove a collection is business-valid.
 
-## 13. Outbox, số dư tổng hợp và đối soát
+## 13. Outbox, aggregated balances, and reconciliation
 
-### 13.1. Công bố sự kiện sau ghi sổ
+### 13.1. Publishing events after posting
 
-Nếu code ghi journal rồi gửi trực tiếp message, có hai cửa sổ lỗi:
+If code writes a journal and then publishes directly to a message broker, two failure windows exist:
 
 ```text
-Gửi message trước commit → consumer thấy sự kiện nhưng DB rollback.
-Commit trước khi gửi → tiến trình chết, journal tồn tại nhưng thiếu message.
+Publish before commit → consumer sees event while DB rolls back.
+Commit before publish → process crashes; journal exists without message.
 ```
 
-Transactional outbox lưu journal và bản tin cần gửi trong cùng transaction. Worker phát bản tin từ outbox sau commit và có thể phát lại khi retry. Consumer cần inbox/dedup theo danh tính sự kiện; outbox không biến việc giao nhận thành đúng một lần.
+A transactional outbox stores the journal and messages to emit in the same transaction. A worker reads the outbox and publishes after commit, potentially redelivering on retries. Consumers need inbox/deduplication by event ID or effect key; an outbox does not make delivery once-only.
 
-Nếu consumer cập nhật balance projection trong DB riêng, việc ghi nhận “đã xử lý message” và thay đổi projection cần nguyên tử tại DB đó. Nếu projection chỉ phục vụ đọc, phải chấp nhận và hiển thị độ trễ phù hợp. Nếu nó quyết định chi tiền, phải có giao thức nhất quán đủ mạnh cho invariant số dư.
+If a consumer updates a balance projection in a separate DB, recording "message processed" and updating the projection must be atomic in that DB. If the projection is read-only, accept and display appropriate staleness. If it authorizes spending, it needs a consistency protocol strong enough for the balance invariant.
 
-### 13.2. Đối soát cấu trúc
+### 13.2. Structural reconciliation
 
-Truy vấn sau phát hiện journal thiếu dòng hoặc lệch Nợ/Có trong mô hình một loại tiền mỗi book:
+The following query detects journals missing lines or out of Debit/Credit balance in a single-currency-per-book model:
 
 ```sql
 SELECT
@@ -468,65 +468,65 @@ HAVING COUNT(l.line_no) < 2
     ), 0) <> 0;
 ```
 
-Đây là kiểm tra phát hiện trên dữ liệu đã lưu, không thay thế hàng rào ngăn commit sai. Một hệ thống chỉ phát hiện journal mất cân đối vào cuối ngày vẫn có thể cho người dùng chi số tiền sai trong cả ngày đó.
+This is a detective check on stored data, not a replacement for barriers preventing invalid commits. A system that only detects unbalanced journals at end of day could still let users spend incorrect balances all day.
 
-### 13.3. Đối soát ý nghĩa nghiệp vụ
+### 13.3. Business meaning reconciliation
 
-Ngoài kiểm tra cân bằng, cần tìm:
+Beyond balance checks, look for:
 
-- Sự kiện thanh toán thành công chưa có journal tương ứng.
-- Journal không có bằng chứng nguồn hợp lệ hoặc gắn nhầm merchant.
-- Số tiền/loại tiền giữa nguồn nghiệp vụ, ledger và nhà cung cấp không khớp.
-- Tổng hoàn tiền vượt capture hoặc số dư tổng hợp khác kết quả dựng lại từ ledger.
-- Journal điều chỉnh thiếu liên kết, lý do hoặc phê duyệt.
-- Outbox bị kẹt, consumer bỏ sót hoặc projection bị áp dụng trùng.
+- Successful payment events lacking a corresponding journal.
+- Journals lacking valid source evidence or linked to the wrong merchant.
+- Mismatches in amount/currency between business source, ledger, and provider.
+- Total refunds exceeding capture, or aggregated balance diverging from ledger reconstruction.
+- Adjustment journals missing links, reasons, or approvals.
+- Stuck outbox items, missed consumers, or projections applied twice.
 
-Phải đối chiếu tại cùng mốc cắt dữ liệu hoặc cùng watermark; so sánh hai tập dữ liệu ở hai thời điểm khác nhau có thể tạo cảnh báo giả do độ trễ. Phí, giao dịch đang xử lý và thời điểm settlement cần quy tắc đối chiếu riêng.
+Reconcile at a consistent cut-off or watermark; comparing two datasets from different timestamps creates false alerts due to lag. Fees, in-flight transactions, and settlement timing need dedicated reconciliation rules.
 
-Khi phát hiện sai lệch, giữ bằng chứng và cô lập luồng gây lỗi theo mức ảnh hưởng. Không tự xóa journal hoặc tạo khoản bù không có phê duyệt chỉ để bảng đối soát trở về số không.
+When discrepancies appear, preserve evidence and isolate the faulty flow according to impact. Never delete journals or create unapproved balancing entries simply to make the reconciliation report zero out.
 
-## 14. Kiểm thử các tình huống tấn công logic
+## 14. Testing logic attack scenarios
 
-Kiểm thử nên xác nhận trạng thái dữ liệu đã commit và hiệu ứng tiền, không chỉ mã HTTP. Những invariant liên quan DB, quyền và cạnh tranh cần được kiểm chứng trên môi trường có cơ chế transaction/constraint tương ứng.
+Tests should assert committed database state and monetary effects, not just HTTP status codes. Invariants involving DB, authorization, and contention must be verified in an environment with matching transaction/constraint mechanics.
 
-| Tình huống | Kết quả bắt buộc |
+| Scenario | Mandatory outcome |
 | --- | --- |
-| Sửa amount hoặc chèn trường account vào request | Không làm thay đổi số tiền/tài khoản do server xác định; trường ngoài hợp đồng bị xử lý rõ ràng |
-| Dùng order của tenant khác | Bị từ chối; không có journal và không lộ kết quả idempotency |
-| Dùng account của book khác nhưng cùng currency | Bị từ chối bởi chính sách và/hoặc khóa ngoại; không có dữ liệu dở dang |
-| Cố ghi sổ hồ sơ chưa duyệt hoặc đã đổi sau duyệt | Bị từ chối dựa trên trạng thái/phiên bản đã khóa |
-| Hai request đồng thời, cùng key và cùng command | Cùng một kết quả nghiệp vụ; tối đa một journal |
-| Cùng key nhưng command khác | Bị từ chối; không thay kết quả đã lưu |
-| Hai key khác nhau, cùng capture hợp lệ | Một journal cho capture đó |
-| Webhook ID khác nhau nhưng cùng sự kiện kinh tế | Không ghi sổ trùng |
-| Cùng danh tính nguồn nhưng amount/currency khác | Không coi là retry bình thường; từ chối và ghi nhận xung đột |
-| Tiến trình lỗi sau một dòng entry | Toàn bộ journal và thay đổi số dư rollback |
-| Commit thành công rồi mất HTTP response | Retry trả journal cũ; không ghi lần hai |
-| Hai lần rút 80.000 từ 100.000 đồng thời | Không thể cả hai được chấp nhận nếu chính sách cấm thấu chi |
-| Hai lần hoàn tiền cùng vượt phần còn lại | Không thể commit tổng hoàn vượt hạn mức |
-| Chèn số âm, số không, phần lẻ sai scale hoặc vượt miền | Bị từ chối trước khi tạo hiệu ứng tiền |
-| Sửa/xóa/thêm line vào journal cũ bằng vai trò runtime | Bị ngăn; lịch sử cũ không đổi |
-| Đảo cùng journal hai lần khi chỉ cho đảo một lần | Chỉ một lần đảo được chấp nhận |
-| Outbox phát lại cùng bản tin | Projection hoặc consumer không áp dụng hiệu ứng trùng |
-| Ghi sổ vào kỳ đã khóa | Bị từ chối hoặc đi qua đúng quy trình được cấp quyền |
+| Tamper amount or inject account fields into request | Does not alter server-determined amount/accounts; out-of-contract fields handled explicitly |
+| Use another tenant's order | Rejected; no journal created and no idempotency result leaked |
+| Use account from another book with same currency | Rejected by policy and/or foreign key; no partial data |
+| Try posting unapproved record or record edited after approval | Rejected based on locked state/version |
+| Two concurrent requests, same key and same command | Same business outcome; at most one journal |
+| Same key, different command | Rejected; stored result unchanged |
+| Two different keys, same valid capture | One journal for that capture |
+| Different webhook IDs, same economic event | No duplicate posting |
+| Same source identity, differing amount/currency | Not treated as normal retry; rejected and conflict logged |
+| Process fails after one entry line | Entire journal and balance changes roll back |
+| Commit succeeds then HTTP response lost | Retry returns old journal; no second posting |
+| Two concurrent 80,000 withdrawals from 100,000 | Both cannot succeed if policy forbids overdraft |
+| Two partial refunds exceeding remaining total | Committed refunds cannot exceed limit |
+| Insert negative, zero, wrong-scale fraction, or overflow | Rejected before monetary effects |
+| Edit/delete/append line on old journal using runtime role | Blocked by privilege model and designed invariants |
+| Reverse same journal twice when only one reversal allowed | Only one reversal accepted |
+| Outbox redelivers same message | Projection or consumer does not apply duplicate effect |
+| Post into a closed period | Rejected or routed through authorized procedure |
 
-Với kiểm thử đồng thời, dùng điểm đồng bộ để hai luồng cùng đi tới vị trí nhạy cảm, rồi kiểm tra kết quả trong DB sau khi cả hai kết thúc. Gửi hai request nối tiếp không chứng minh được rằng hệ thống chống được race condition.
+For concurrency tests, use synchronization points so two threads reach the critical section together, then check DB state after both finish. Sending two sequential requests does not prove race condition protection.
 
-Có thể bổ sung kiểm thử sinh dữ liệu cho kế hoạch hạch toán: mọi kế hoạch hợp lệ phải cân trong đúng book/currency; phép đảo đầy đủ phải triệt tiêu ảnh hưởng của journal gốc; replay không tăng số journal của cùng sự kiện. Các kiểm thử này hỗ trợ phát hiện lỗi quy tắc nhưng không thay thế kiểm thử quyền và transaction thực tế.
+You can add property-based tests for posting plans: every valid plan must balance in the right book/currency; a full reversal must cancel the original journal's effect; replays must not increase journal count for the same event. These help uncover rule bugs, though they do not replace real authorization and transaction tests.
 
-## 15. Những dấu hiệu thiết kế cần xem lại
+## 15. Design smells to review
 
-| Dấu hiệu | Vấn đề cần giải quyết |
+| Smell | Issue to resolve |
 | --- | --- |
-| API nhận trực tiếp danh sách account và amount từ mọi người dùng | Ranh giới tin cậy quá rộng; cần command nghiệp vụ và quyền chuyên biệt |
-| Chỉ kiểm tra tổng debit bằng tổng credit | Chưa bảo vệ nguồn, đối tượng, trạng thái và chống trùng |
-| Mỗi entry được `save()` trong transaction riêng | Có thể commit journal một phần |
-| Tìm journal trước rồi insert, không có unique nghiệp vụ | Hai request có thể cùng vượt qua kiểm tra |
-| Có unique idempotency key nhưng không có unique sự kiện | Đổi key vẫn tạo hiệu ứng trùng |
-| Dựa vào cache để kiểm tra đủ tiền | Dữ liệu chậm có thể cho phép chi vượt |
-| Dùng request time làm thời điểm ghi sổ | Caller có thể can thiệp kỳ hoặc dấu vết thời gian |
-| Sửa số tiền cũ để “khớp đối soát” | Mất lịch sử và che nguyên nhân sai lệch |
-| Tự thêm dòng bù cho mọi chênh lệch | Che lỗi tiền tệ, làm tròn hoặc gian lận |
-| Cho rằng webhook có chữ ký thì không cần kiểm tra lại | Thiếu chống phát lại và so khớp nghiệp vụ |
+| API accepts raw lists of accounts and amounts from any user | Trust boundary too wide; needs business commands and specialized permissions |
+| Only checking total debit equals total credit | Does not protect source, object, state, or deduplication |
+| Each entry `save()`d in its own transaction | Can commit a partial journal |
+| Querying for journal before inserting without business unique key | Two requests can both pass the check |
+| Unique idempotency key without unique event constraint | Changing keys still produces duplicate effects |
+| Checking sufficient balance from cache | Stale data can allow overspending |
+| Using request time as posting timestamp | Callers can manipulate accounting periods or timestamps |
+| Editing historical amounts to "match reconciliation" | Loses history and hides root causes of discrepancies |
+| Automatically adding plug lines for any mismatch | Masks currency, rounding, or fraud bugs |
+| Assuming signed webhooks need no further verification | Lacks replay protection and business matching |
 
-Một luồng posting đạt yêu cầu khi có thể giải thích được: **sự kiện nào tạo khoản tiền, ai có quyền thực hiện, chính sách nào tạo các dòng, vì sao thao tác chỉ có một hiệu ứng, và bằng cách nào mọi thay đổi liên quan cùng commit hoặc cùng rollback**. Những bằng chứng này phải tồn tại cả trong thiết kế lẫn dữ liệu đã ghi sổ.
+A posting flow is satisfactory when it can explain: **which event created the monetary movement, who was authorized to execute it, which policy generated the lines, why the operation had only one effect, and how all related changes committed or rolled back together**. That evidence must exist in both the design and the posted data.

@@ -1,235 +1,235 @@
-# Xác định nguồn tin cậy của công cụ, wrapper và artifact
+# Determining Trusted Sources for Tools, Wrappers, and Artifacts
 
-Một build Java không chỉ chạy mã nguồn của dự án. Nó còn tải và thực thi JDK, Gradle hoặc Maven, wrapper, plugin, annotation processor, thư viện và đôi khi cả script hay công cụ bên ngoài. Mỗi thành phần đó có thể ảnh hưởng trực tiếp đến kết quả build và có thể thực thi mã trên runner CI. Nếu một thành phần bị thay thế, tải từ nguồn không đáng tin hoặc bị giả mạo, kẻ tấn công có thể thay đổi artifact đầu ra, lấy secret của CI hoặc chèn mã độc vào phần mềm được phát hành.
+A Java build does not only run the project's source code. It also downloads and executes the JDK, Gradle or Maven, wrappers, plugins, annotation processors, libraries, and sometimes external scripts or tools. Each of those components can directly affect build outputs and can execute code on the CI runner. If a component is replaced, downloaded from an untrusted source, or forged, an attacker can alter output artifacts, steal CI secrets, or inject malicious code into released software.
 
-Vì vậy, câu hỏi quan trọng không chỉ là “file này có tải được không?” mà là **“file này đến từ đâu, ai chịu trách nhiệm phát hành, làm sao xác minh nó đúng là file đã được phát hành và build có thể chứng minh đã dùng file đó?”**
+Therefore, the critical question is not just "can this file be downloaded?" but **"where did this file come from, who is responsible for publishing it, how do we verify it is the exact file published, and can the build prove it used that file?"**
 
-Bài học này trình bày cách xác định nguồn tin cậy của JDK, Gradle/Maven, wrapper, plugin và dependency; cách dùng HTTPS, checksum và chữ ký; cách khóa và xác minh artifact; cùng các biện pháp bảo vệ chuỗi cung ứng build trong CI.
+This lesson explains how to determine trusted sources for the JDK, Gradle/Maven, wrappers, plugins, and dependencies; how to use HTTPS, checksums, and signatures; how to lock and verify artifacts; and measures to protect the build supply chain in CI.
 
-## 1. Trust source là gì?
+## 1. What Is a Trusted Source?
 
-Nguồn tin cậy (trusted source) là nơi hoặc danh tính mà tổ chức chấp nhận làm căn cứ để lấy một công cụ hay artifact. Nguồn đó cần có:
+A trusted source is a location or identity that an organization accepts as the authoritative basis for obtaining a tool or artifact. That source needs:
 
-- Danh tính nhà phát hành hoặc tổ chức sở hữu rõ ràng.
-- Kênh phân phối được kiểm soát.
-- Cơ chế xác thực kết nối và/hoặc xác minh nội dung.
-- Chính sách phát hành và xử lý sự cố.
-- Khả năng truy vết phiên bản, checksum, chữ ký hoặc provenance.
+- A clear publisher identity or owning organization.
+- A controlled distribution channel.
+- Mechanisms for connection authentication and/or content verification.
+- Release and incident-handling policies.
+- Traceability for versions, checksums, signatures, or provenance.
 
-Ví dụ nguồn có thể được tổ chức chấp nhận:
+Examples of sources an organization may accept:
 
-- Trang phát hành chính thức của nhà cung cấp JDK.
-- Gradle distribution service hoặc Maven distribution service chính thức.
-- Plugin Portal hoặc repository nội bộ được quản trị.
-- Maven Central hoặc registry package chính thức.
-- Artifact repository nội bộ proxy các nguồn upstream đã được phê duyệt.
-- Kho lưu trữ release bất biến do tổ chức vận hành.
+- The official release page of a JDK vendor.
+- The official Gradle distribution service or Maven distribution service.
+- The Plugin Portal or a governed internal repository.
+- Maven Central or official package registries.
+- An internal artifact repository proxying approved upstream sources.
+- An immutable release storage operated by the organization.
 
-Một website có HTTPS không tự động trở thành nguồn tin cậy. HTTPS giúp xác thực kết nối đến domain và bảo vệ dữ liệu trên đường truyền; nó không chứng minh domain đó là nhà phát hành đúng hoặc artifact trên đó không bị phát hành độc hại.
+A website with HTTPS does not automatically become a trusted source. HTTPS authenticates the connection to a domain and protects data in transit; it does not prove that the domain belongs to the rightful publisher or that an artifact hosted there was not maliciously published.
 
-## 2. Chuỗi tin cậy của một build
+## 2. The Trust Chain of a Build
 
-Một build có thể phụ thuộc vào nhiều lớp:
+A build can depend on multiple layers:
 
 ```text
-Máy/runner và hệ điều hành
+Machine/runner and operating system
           |
           v
 JDK / Java runtime
           |
           v
-Gradle hoặc Maven distribution
+Gradle or Maven distribution
           |
           v
-Wrapper scripts và wrapper JAR
+Wrapper scripts and wrapper JAR
           |
           v
-Build logic và plugin
+Build logic and plugins
           |
           v
-Dependency trực tiếp và bắc cầu
+Direct and transitive dependencies
           |
           v
 Compiler / test / packaging tools
           |
           v
-Artifact đầu ra
+Output artifact
           |
           v
-Repository phát hành / deploy
+Release / deployment repository
 ```
 
-Mỗi lớp có thể tải hoặc thực thi thành phần từ lớp khác. Ví dụ:
+Each layer can download or execute components from another layer. For example:
 
-- Wrapper JAR tải Gradle distribution.
-- Gradle tải plugin và dependency.
-- Maven tải plugin goal và thư viện.
-- Annotation processor chạy trong quá trình compile.
-- Test plugin khởi chạy test worker và external process.
-- Packaging plugin tạo JAR, WAR hoặc container image.
+- The wrapper JAR downloads the Gradle distribution.
+- Gradle downloads plugins and dependencies.
+- Maven downloads plugin goals and libraries.
+- Annotation processors run during compilation.
+- Test plugins launch test workers and external processes.
+- Packaging plugins build JARs, WARs, or container images.
 
-Nếu chỉ xác minh dependency ứng dụng nhưng không xác minh wrapper hoặc plugin, chuỗi tin cậy vẫn có lỗ hổng. Một plugin độc hại có thể đọc secret hoặc sửa artifact trước khi dependency ứng dụng được đóng gói.
+If you verify only application dependencies without verifying the wrapper or plugins, the trust chain still has gaps. A malicious plugin can read secrets or modify artifacts before application dependencies are even packaged.
 
-## 3. Xác định nguồn chính thức trước khi tải
+## 3. Identify the Official Source Before Downloading
 
-Khi chọn công cụ hoặc artifact, hãy xác định:
+When selecting a tool or artifact, identify:
 
-1. Tên chính xác của sản phẩm và nhà phát hành.
-2. Domain phát hành chính thức.
-3. Repository hoặc endpoint phân phối được nhà phát hành công bố.
-4. Phiên bản cụ thể cần dùng.
-5. Trang checksum hoặc chữ ký của đúng phiên bản.
-6. Fingerprint khóa ký nếu có chữ ký.
-7. Chính sách hỗ trợ, release và bảo mật của nhà phát hành.
+1. Exact product name and publisher.
+2. Official release domain.
+3. Distribution repository or endpoint published by the issuer.
+4. Specific version required.
+5. Checksum or signature page for that exact version.
+6. Signing key fingerprint, if signatures exist.
+7. Publisher's support, release, and security policies.
 
-Không nên tìm file thực thi bằng cách chọn kết quả đầu tiên của công cụ tìm kiếm hoặc tải từ trang mirror không rõ chủ sở hữu.
+Do not locate executables by picking the first search engine result or downloading from a mirror of unknown ownership.
 
-### Phân biệt nguồn gốc và bản sao
+### Distinguishing Original Sources and Copies
 
-Một artifact có thể xuất hiện ở nhiều nơi:
+An artifact can appear in multiple places:
 
-- Trang chính thức của nhà phát hành.
-- Repository công cộng.
-- Mirror do trường học hoặc tổ chức vận hành.
-- Cache/proxy repository nội bộ.
-- File được đính kèm trong issue hoặc chat.
+- The publisher's official site.
+- Public repositories.
+- Mirrors operated by universities or organizations.
+- Internal cache/proxy repositories.
+- Files attached in issues or chat messages.
 
-Các bản sao có thể hợp lệ, nhưng cần có đường xác minh ngược về nhà phát hành. Repository nội bộ nên ghi rõ nguồn upstream, cơ chế đồng bộ và cách xác minh artifact.
+Copies can be valid, but there must be a verification path back to the publisher. An internal repository should clearly document its upstream sources, synchronization mechanisms, and artifact verification methods.
 
-### Nguồn nội bộ cũng cần được quản trị
+### Internal Sources Also Require Governance
 
-Không nên mặc định mọi file trong artifact repository nội bộ đều đáng tin. Cần xác định:
+Do not assume every file in an internal artifact repository is trustworthy by default. Determine:
 
-- Ai có quyền publish?
-- Có tách quyền upload snapshot và release không?
-- Có cho ghi đè release artifact không?
-- Có audit log không?
-- Có scan hoặc verify artifact trước khi promote không?
-- Repository có proxy các upstream đã được allowlist không?
-- Có kiểm soát dependency namespace để tránh dependency confusion không?
+- Who has permission to publish?
+- Are snapshot and release upload permissions separated?
+- Is overwriting release artifacts permitted?
+- Are audit logs enabled?
+- Are artifacts scanned or verified before promotion?
+- Does the repository proxy only allowlisted upstreams?
+- Is the dependency namespace controlled to avoid dependency confusion?
 
-## 4. HTTPS bảo vệ điều gì?
+## 4. What Does HTTPS Protect?
 
-HTTPS/TLS giúp:
+HTTPS/TLS provides:
 
-- Xác thực certificate của server theo trust store của client.
-- Mã hóa dữ liệu truyền qua mạng.
-- Phát hiện thay đổi dữ liệu trong quá trình truyền.
-- Giảm nguy cơ bị nghe lén hoặc sửa dữ liệu trên đường truyền.
+- Verification of the server's certificate against the client's trust store.
+- Encryption of data transmitted over the network.
+- Detection of data tampering during transit.
+- Reduced risk of eavesdropping or in-transit modification.
 
-HTTPS không tự xác nhận:
+HTTPS does not by itself confirm:
 
-- Artifact do đúng dự án phát hành.
-- Người có quyền publish không bị xâm nhập.
-- Repository không bị compromise.
-- Artifact không chứa mã độc.
-- Version được chọn là version mà tổ chức đã review.
+- That the artifact was published by the right project.
+- That an account with publish permissions was not compromised.
+- That the repository itself was not compromised.
+- That the artifact contains no malware.
+- That the selected version is the one reviewed by the organization.
 
-Vì vậy, HTTPS là lớp bảo vệ cơ bản cần có, nhưng nên kết hợp checksum, chữ ký, dependency verification, repository policy và provenance khi mức độ rủi ro yêu cầu.
+Therefore, HTTPS is a necessary baseline layer, but should be combined with checksums, signatures, dependency verification, repository policies, and provenance as risk dictates.
 
-Không tắt TLS certificate validation để “sửa nhanh” lỗi certificate. Nếu runner dùng certificate nội bộ, hãy cài trust chain đúng vào hệ điều hành hoặc JDK theo hướng dẫn của quản trị viên.
+Do not disable TLS certificate validation as a "quick fix" for certificate errors. If a runner uses internal certificates, install the proper trust chain into the OS or JDK following administrator guidance.
 
-## 5. Checksum là gì?
+## 5. What Is a Checksum?
 
-Checksum là giá trị hash tính từ nội dung file. Khi tải một distribution hoặc artifact, có thể tính SHA-256 trên file và so sánh với giá trị được nhà phát hành công bố qua kênh tin cậy.
+A checksum is a hash value computed from file contents. When downloading a distribution or artifact, you can compute SHA-256 on the file and compare it against the value published by the issuer over a trusted channel.
 
-Ví dụ Linux:
+Linux example:
 
 ```bash
 sha256sum gradle-8.10.2-bin.zip
 ```
 
-Ví dụ macOS:
+macOS example:
 
 ```bash
 shasum -a 256 gradle-8.10.2-bin.zip
 ```
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ```powershell
 Get-FileHash .\gradle-8.10.2-bin.zip -Algorithm SHA256
 ```
 
-Nếu hash tính được khác hash chính thức, không sử dụng file đó. Hãy kiểm tra lại file tải, URL, proxy/cache và hướng dẫn phát hành.
+If the computed hash differs from the official hash, do not use the file. Re-check the downloaded file, URL, proxy/cache, and release instructions.
 
-### Checksum chứng minh điều gì?
+### What Does a Checksum Prove?
 
-Checksum giúp xác nhận nội dung file đang kiểm tra khớp với nội dung tương ứng của giá trị hash tham chiếu.
+A checksum confirms that the file being checked matches the content corresponding to the reference hash value.
 
-Nhưng checksum chỉ hữu ích khi giá trị tham chiếu đến từ nguồn đáng tin cậy. Nếu tải file ZIP và file SHA256 từ cùng một server đã bị xâm nhập, kẻ tấn công có thể thay cả hai. Khi đó, hai giá trị vẫn khớp nhưng artifact không đáng tin.
+However, a checksum is only useful when the reference value comes from a trusted source. If you download both the ZIP file and the SHA256 file from the same compromised server, an attacker can replace both. In that case, the two values still match, yet the artifact is untrusted.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish between:
 
-- Hash được tính cục bộ để so sánh.
-- Hash do nhà phát hành công bố.
-- Hash được truyền qua một kênh độc lập hoặc được ký.
-- Hash đã được tổ chức review và lưu trong repository.
+- A hash computed locally for comparison.
+- A hash published by the issuer.
+- A hash delivered over an independent channel or signed.
+- A hash reviewed by the organization and stored in the repository.
 
-## 6. Chữ ký số và xác minh nhà phát hành
+## 6. Digital Signatures and Publisher Verification
 
-Chữ ký số cho phép xác minh nội dung được ký bởi người nắm private key tương ứng. Người xác minh dùng public key để kiểm tra chữ ký và bảo đảm nội dung không thay đổi kể từ khi được ký.
+Digital signatures allow verifying that content was signed by the holder of the corresponding private key. Verifiers use the public key to check the signature and ensure the content has not changed since signing.
 
-Một chữ ký chỉ đáng tin khi public key được gắn với danh tính nhà phát hành qua một quy trình tin cậy.
+A signature is only trustworthy when the public key is bound to the publisher's identity through a trusted process.
 
-Quy trình thường gồm:
+The process typically includes:
 
-1. Lấy public key hoặc certificate từ kênh chính thức.
-2. Kiểm tra fingerprint qua kênh độc lập hoặc tài liệu tin cậy.
-3. Lưu public key vào trust store/keyring được quản lý.
-4. Tải artifact và signature.
-5. Xác minh signature.
-6. Kiểm tra key còn hợp lệ, chưa bị thu hồi và đúng mục đích.
-7. Ghi nhận phiên bản, fingerprint và kết quả xác minh.
+1. Obtaining the public key or certificate from an official channel.
+2. Checking the fingerprint via an independent channel or trusted documentation.
+3. Storing the public key in a managed trust store/keyring.
+4. Downloading the artifact and signature.
+5. Verifying the signature.
+6. Checking that the key is still valid, unrevoked, and used for its intended purpose.
+7. Recording the version, fingerprint, and verification result.
 
-### Fingerprint quan trọng hơn tên hiển thị
+### Fingerprint Matters More Than Display Name
 
-Tên người ký hoặc email trong metadata có thể được tự khai báo. Fingerprint là định danh của public key và cần được đối chiếu với nguồn đáng tin cậy.
+A signer's name or email in metadata can be self-declared. The fingerprint is the identifier of the public key and must be matched against a trusted source.
 
-Không nên chỉ import bất kỳ key nào đi kèm artifact rồi coi chữ ký là hợp lệ. Nếu attacker thay cả artifact và key, chữ ký vẫn có thể verify về mặt toán học nhưng danh tính người ký không được xác thực.
+Do not simply import whatever key accompanies an artifact and treat the signature as valid. If an attacker replaces both the artifact and the key, the signature may still verify mathematically, yet the signer's identity is unverified.
 
-### Checksum và chữ ký khác nhau
+### Checksums and Signatures Differ
 
-| Cơ chế | Xác nhận | Giới hạn |
+| Mechanism | Confirms | Limitation |
 |---|---|---|
-| SHA-256 checksum | Nội dung khớp giá trị hash tham chiếu | Không tự xác nhận ai tạo hash |
-| Digital signature | Nội dung được ký bởi private key tương ứng | Cần xác minh public key và danh tính |
-| HTTPS/TLS | Kết nối tới server có certificate hợp lệ | Không tự chứng minh artifact là release đúng |
-| Provenance attestation | Thông tin về cách, nơi và workflow tạo artifact | Cần xác minh issuer, subject và policy |
-| SBOM | Danh sách thành phần trong artifact | Không chứng minh artifact an toàn hoặc không bị sửa |
+| SHA-256 checksum | Content matches reference hash value | Does not by itself confirm who created the hash |
+| Digital signature | Content was signed by the corresponding private key | Requires verifying the public key and identity |
+| HTTPS/TLS | Connection to a server with a valid certificate | Does not prove the artifact is the legitimate release |
+| Provenance attestation | Information about how, where, and which workflow built the artifact | Requires verifying issuer, subject, and policy |
+| SBOM | List of components in the artifact | Does not prove the artifact is safe or untampered |
 
-Các cơ chế này bổ sung cho nhau.
+These mechanisms complement one another.
 
-## 7. Xác định nguồn tin cậy của JDK
+## 7. Determining a Trusted Source for the JDK
 
-JDK là nền tảng thực thi compiler, build tool, plugin và test. JDK không đáng tin có thể thay đổi bytecode, can thiệp process hoặc đọc dữ liệu trong CI.
+The JDK is the execution platform for the compiler, build tool, plugins, and tests. An untrusted JDK can alter bytecode, interfere with processes, or read data in CI.
 
-Khi chọn JDK:
+When choosing a JDK:
 
-- Xác định vendor và distribution được tổ chức chấp nhận.
-- Tải từ trang hoặc repository chính thức của vendor.
-- Pin phiên bản JDK và, nếu cần, patch release cụ thể.
-- Xác minh checksum/chữ ký theo hướng dẫn của vendor.
-- Dùng toolchain để build không phụ thuộc JDK ngẫu nhiên trên máy runner.
-- Ghi nhận vendor, version và build number trong build metadata.
-- Cập nhật JDK theo lịch và xử lý security update kịp thời.
+- Identify the vendor and distribution approved by the organization.
+- Download from the vendor's official site or repository.
+- Pin the JDK version and, if needed, the specific patch release.
+- Verify checksums/signatures per vendor instructions.
+- Use toolchains so builds do not depend on random JDKs installed on the runner.
+- Record vendor, version, and build number in build metadata.
+- Update the JDK on a schedule and apply security updates promptly.
 
-### Không chỉ kiểm tra java -version
+### Do Not Just Check `java -version`
 
-Lệnh:
+Commands:
 
 ```bash
 java -version
 javac -version
 ```
 
-cho biết version mà PATH hiện tại đang chọn, nhưng không chứng minh distribution đó đến từ đâu hoặc đã được xác minh thế nào.
+show the version currently selected on `PATH`, but do not prove where that distribution came from or how it was verified.
 
-Có thể có nhiều JDK trên runner. JAVA_HOME, PATH, Gradle toolchain và Maven toolchains có thể trỏ đến các bản khác nhau. Hãy xác định JDK thực sự dùng để chạy build và JDK dùng để compile/test.
+Multiple JDKs may exist on a runner. `JAVA_HOME`, `PATH`, Gradle toolchains, and Maven toolchains may point to different builds. Identify the JDK actually used to run the build and the JDK used for compiling/testing.
 
 ### Gradle Java Toolchains
 
-Ví dụ:
+Example:
 
 ```groovy
 java {
@@ -240,53 +240,53 @@ java {
 }
 ```
 
-Cấu hình này yêu cầu toolchain Java 21 từ vendor phù hợp. Nó giúp build không phụ thuộc JDK mặc định trong PATH, nhưng việc tải và chọn distribution vẫn cần chính sách nguồn tin cậy. Cấu hình toolchain không tự xác minh mọi JDK download source.
+This configuration requests a Java 21 toolchain from an appropriate vendor. It prevents the build from relying on the default JDK in `PATH`, though downloading and selecting distributions still require a trusted-source policy. Toolchain configuration does not automatically verify every JDK download source.
 
-Trong CI, có thể cài JDK từ image hoặc setup action đã được pin và xác minh. Nếu dùng container, pin image theo digest khi cần tính tái lập và xác minh nguồn image.
+In CI, you can install the JDK from a pinned and verified image or setup action. When using containers, pin images by digest when reproducibility is needed and verify the image source.
 
-## 8. Xác định nguồn tin cậy của Gradle distribution
+## 8. Determining a Trusted Source for the Gradle Distribution
 
-Gradle Wrapper giúp mọi người trong dự án dùng cùng phiên bản Gradle. File cấu hình quan trọng thường là:
+The Gradle Wrapper ensures everyone in the project uses the same Gradle version. The key configuration file is typically:
 
 ```text
 gradle/wrapper/gradle-wrapper.properties
 ```
 
-Ví dụ:
+Example:
 
 ```properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-8.10.2-bin.zip
-distributionSha256Sum=<sha256 đã xác minh>
+distributionSha256Sum=<verified-sha256>
 ```
 
-distributionUrl chỉ định distribution cần tải. distributionSha256Sum cho phép wrapper kiểm tra SHA-256 của distribution đã tải.
+`distributionUrl` specifies the distribution to download. `distributionSha256Sum` enables the wrapper to verify the SHA-256 of the downloaded distribution.
 
-Giá trị checksum trong ví dụ là placeholder. Trong dự án thật, hãy lấy checksum chính xác từ kênh phát hành chính thức của đúng version và xác minh trước khi commit.
+The checksum value in the example is a placeholder. In a real project, obtain the exact checksum from the official release channel for that specific version and verify it before committing.
 
-### Vì sao phải pin version?
+### Why Pin Versions?
 
-Nếu URL trỏ đến một version cố định, build có thể tải lại cùng phiên bản Gradle theo cấu hình. Không nên dùng URL động, nightly hoặc distribution không rõ nguồn cho release build.
+When the URL points to a fixed version, builds reliably download the configured Gradle version. Avoid dynamic URLs, nightlies, or distributions of unknown origin for release builds.
 
-Ví dụ pin:
+Pinning example:
 
 ```properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-8.10.2-bin.zip
 ```
 
-Nếu cần đổi version, thay đổi wrapper nên được review như một dependency/toolchain update: đọc release notes, kiểm tra compatibility, xác minh checksum và chạy build trên CI.
+When changing versions, wrapper updates should be reviewed like a dependency/toolchain update: read release notes, check compatibility, verify the checksum, and run builds on CI.
 
-### -bin và -all
+### `-bin` and `-all`
 
-Gradle cung cấp các distribution khác nhau, ví dụ:
+Gradle provides different distributions, for example:
 
-- -bin: runtime distribution gọn hơn, thường phù hợp cho CI và người dùng build.
-- -all: bao gồm thêm source/documentation, hữu ích cho IDE hoặc phát triển Gradle plugin.
+- `-bin`: a leaner runtime distribution, usually suitable for CI and building.
+- `-all`: includes additional source and documentation, useful for IDEs or Gradle plugin development.
 
-Dùng đúng loại cần thiết giúp giảm download. Dù chọn loại nào, vẫn cần pin version và xác minh checksum.
+Using the right type reduces download size. Whichever type you choose, still pin the version and verify the checksum.
 
-## 9. Gradle Wrapper gồm những thành phần nào?
+## 9. What Components Make Up the Gradle Wrapper?
 
-Trong repository thường có:
+In a repository there are typically:
 
 ```text
 gradlew
@@ -295,47 +295,47 @@ gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
 ```
 
-- gradlew: script khởi chạy trên Unix-like.
-- gradlew.bat: script khởi chạy trên Windows.
-- gradle-wrapper.jar: mã Java thực thi wrapper.
-- gradle-wrapper.properties: cấu hình distribution và checksum.
+- `gradlew`: launch script on Unix-like systems.
+- `gradlew.bat`: launch script on Windows.
+- `gradle-wrapper.jar`: Java code executing the wrapper.
+- `gradle-wrapper.properties`: distribution and checksum configuration.
 
-Wrapper script và wrapper JAR được commit vào source repository. Vì chúng được chạy trước Gradle distribution, cần xem chúng là code quan trọng trong chuỗi tin cậy.
+Wrapper scripts and the wrapper JAR are committed into the source repository. Because they run before the Gradle distribution, treat them as critical code in the trust chain.
 
-### Kiểm tra wrapper JAR
+### Checking the Wrapper JAR
 
-Gradle cung cấp checksum chính thức cho wrapper JAR theo version. Khi nâng wrapper, nên xác minh wrapper JAR đã commit khớp bản được Gradle phát hành. Có thể dùng quy trình hoặc action validation wrapper được tổ chức chấp thuận, nhưng phải pin action theo commit SHA và xác minh nguồn action.
+Gradle publishes official checksums for the wrapper JAR by version. When upgrading the wrapper, verify that the committed wrapper JAR matches the official Gradle release. An organization-approved wrapper validation process or action can be used, provided the action is pinned by commit SHA and its source is verified.
 
-Không chỉ xác minh distribution ZIP rồi bỏ qua wrapper JAR. Một wrapper JAR bị sửa có thể chạy mã tùy ý trước khi tải distribution.
+Do not verify only the distribution ZIP while ignoring the wrapper JAR. A modified wrapper JAR can run arbitrary code before downloading the distribution.
 
-### Kiểm tra wrapper scripts
+### Checking Wrapper Scripts
 
-Review thay đổi trong gradlew và gradlew.bat. Các script không nên có đoạn tải thêm binary từ URL không liên quan, gửi environment ra ngoài hoặc bỏ qua checksum.
+Review changes in `gradlew` and `gradlew.bat`. Scripts should not contain logic that downloads extra binaries from unrelated URLs, sends environment data externally, or bypasses checksums.
 
-Khi cập nhật wrapper, hãy kiểm tra cả bốn file liên quan và diff trước khi merge.
+When updating the wrapper, check all four related files and review the diff before merging.
 
-## 10. Cập nhật Gradle Wrapper an toàn
+## 10. Safely Updating the Gradle Wrapper
 
-Có thể dùng:
+You can run:
 
 ```bash
 ./gradlew wrapper --gradle-version 8.10.2
 ```
 
-Sau khi chạy, kiểm tra:
+After running it, verify:
 
-- gradle-wrapper.properties trỏ đúng distribution URL.
-- distributionSha256Sum được thiết lập với checksum chính thức.
-- gradle-wrapper.jar đúng bản phát hành.
-- gradlew và gradlew.bat không có thay đổi bất thường.
-- CI chạy được trên JDK được hỗ trợ.
-- Plugin và build logic tương thích version Gradle mới.
+- `gradle-wrapper.properties` points to the right distribution URL.
+- `distributionSha256Sum` is set with the official checksum.
+- `gradle-wrapper.jar` matches the official release.
+- `gradlew` and `gradlew.bat` have no unexpected modifications.
+- CI runs cleanly on the supported JDK.
+- Plugins and build logic are compatible with the new Gradle version.
 
-Có thể chạy wrapper task lần nữa theo hướng dẫn Gradle để cập nhật các wrapper files lên phiên bản implementation mới nhất phù hợp. Đừng giả định một lần chạy task đã cập nhật mọi thành phần theo cách mong muốn; hãy xem diff thực tế.
+You can run the wrapper task again per Gradle documentation to update wrapper files to the corresponding latest implementation version. Do not assume a single task run updated every component as desired; inspect the actual diff.
 
-## 11. Xác định nguồn tin cậy của Maven distribution và Maven Wrapper
+## 11. Determining Trusted Sources for Maven Distributions and Maven Wrapper
 
-Maven Wrapper cho phép dự án cố định Maven version. Các file thường gặp:
+Maven Wrapper allows a project to pin the Maven version. Common files:
 
 ```text
 mvnw
@@ -344,48 +344,48 @@ mvnw.cmd
 .mvn/wrapper/maven-wrapper.jar
 ```
 
-Tùy kiểu wrapper được tạo, file wrapper JAR hoặc script downloader có thể khác nhau. Hãy kiểm tra các file được commit và loại wrapper mà dự án sử dụng.
+Depending on how the wrapper was generated, the wrapper JAR or downloader script may vary. Inspect the committed files and the wrapper type used by the project.
 
-Trong maven-wrapper.properties, distributionUrl xác định Maven distribution. Có thể cấu hình checksum distribution nếu wrapper version hỗ trợ, ví dụ thuộc tính distributionSha256Sum. Hãy xác nhận cú pháp với version wrapper thực tế của dự án.
+In `maven-wrapper.properties`, `distributionUrl` specifies the Maven distribution. A distribution checksum can be configured if the wrapper version supports it, such as the `distributionSha256Sum` property. Confirm the exact syntax against the project's wrapper version.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```properties
 distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip
-distributionSha256Sum=<sha256 đã xác minh>
+distributionSha256Sum=<verified-sha256>
 ```
 
-Không dùng placeholder checksum trong dự án. Lấy checksum đúng từ nguồn Maven chính thức, xác minh và commit cùng thay đổi wrapper.
+Do not use a placeholder checksum in a real project. Obtain the exact checksum from the official Maven source, verify it, and commit it alongside the wrapper change.
 
-### Kiểm tra wrapper files
+### Checking Wrapper Files
 
-- Xác minh URL trỏ đúng Maven distribution và version đã chọn.
-- Xác minh checksum nếu wrapper hỗ trợ.
-- Review mvnw, mvnw.cmd và wrapper JAR/script.
-- Không cho wrapper tải script hoặc binary phụ từ nguồn không rõ.
-- Pin wrapper version và kiểm tra CI.
-- Không commit credential repository vào wrapper properties.
+- Verify the URL points to the right Maven distribution and chosen version.
+- Verify the checksum if supported by the wrapper.
+- Review `mvnw`, `mvnw.cmd`, and the wrapper JAR/scripts.
+- Ensure the wrapper does not download secondary scripts or binaries from unknown sources.
+- Pin the wrapper version and test in CI.
+- Never commit repository credentials into wrapper properties.
 
-## 12. Wrapper không thay thế xác minh build tool
+## 12. Wrappers Do Not Replace Build Tool Verification
 
-Wrapper đảm bảo người dùng khởi chạy phiên bản được cấu hình trong repository, nhưng chỉ khi wrapper files và distribution source đáng tin.
+A wrapper ensures users launch the version configured in the repository, but only if the wrapper files and distribution source are trustworthy.
 
-Nếu attacker sửa gradlew, mvnw hoặc wrapper JAR, họ có thể thực thi mã trước khi build tool chính thức khởi chạy. Nếu distribution URL bị thay đổi, wrapper có thể tải binary từ nguồn khác.
+If an attacker modifies `gradlew`, `mvnw`, or the wrapper JAR, they can execute code before the official build tool starts. If the distribution URL is altered, the wrapper can download a binary from another source.
 
-Vì vậy, review wrapper files là một phần của code review bảo mật. Branch protection và CODEOWNERS có thể yêu cầu người có trách nhiệm review thay đổi ở:
+Therefore, reviewing wrapper files is part of security code review. Branch protection and `CODEOWNERS` can require designated reviewers for changes to:
 
-- gradlew, gradlew.bat.
-- gradle/wrapper/**.
-- mvnw, mvnw.cmd.
-- .mvn/wrapper/**.
-- Root build files và settings.
-- Plugin management và repository definitions.
+- `gradlew`, `gradlew.bat`.
+- `gradle/wrapper/**`.
+- `mvnw`, `mvnw.cmd`.
+- `.mvn/wrapper/**`.
+- Root build files and settings.
+- Plugin management and repository definitions.
 
-## 13. Xác định nguồn tin cậy của Gradle plugin
+## 13. Determining Trusted Sources for Gradle Plugins
 
-Plugin Gradle là mã được thực thi trong build. Nó có thể đọc source, environment, file hệ thống và network tùy quyền của process.
+A Gradle plugin is code executed during the build. It can read source code, environment variables, the filesystem, and the network depending on process permissions.
 
-Ví dụ:
+Example:
 
 ```groovy
 plugins {
@@ -394,22 +394,22 @@ plugins {
 }
 ```
 
-Khi chọn plugin, hãy kiểm tra:
+When selecting a plugin, check:
 
-- Plugin ID chính xác.
-- Tổ chức/nhà phát hành.
-- Repository chính thức.
-- Version và release notes.
-- Mức độ duy trì và lịch sử bảo mật.
-- Dependencies mà plugin kéo theo.
-- Source code hoặc tài liệu nếu cần đánh giá sâu.
-- Plugin có tương thích Gradle/JDK của dự án không.
+- Exact plugin ID.
+- Publishing organization/author.
+- Official repository.
+- Version and release notes.
+- Maintenance level and security history.
+- Dependencies pulled in by the plugin.
+- Source code or documentation if deeper evaluation is needed.
+- Compatibility with the project's Gradle and JDK versions.
 
-Không cài plugin chỉ vì tên gần giống plugin phổ biến. Typosquatting có thể lợi dụng lỗi đánh máy trong plugin ID hoặc artifact coordinates.
+Do not install a plugin just because its name resembles a popular plugin. Typosquatting can exploit typos in plugin IDs or artifact coordinates.
 
-### Quản lý plugin repository
+### Managing Plugin Repositories
 
-Trong settings:
+In settings:
 
 ```groovy
 pluginManagement {
@@ -425,17 +425,17 @@ pluginManagement {
 }
 ```
 
-Chỉ thêm repository cần thiết và giới hạn namespace nếu phù hợp. Không nên thêm repository bất kỳ chỉ để giải quyết lỗi plugin not found mà chưa xác định nguồn phát hành.
+Add only necessary repositories and restrict namespaces where appropriate. Do not add arbitrary repositories just to fix a plugin-not-found error without verifying the publisher.
 
-### Pin plugin version
+### Pin Plugin Versions
 
-Tránh phụ thuộc vào version ngầm hoặc dynamic selector. Dùng version cụ thể và cập nhật có chủ đích. Với plugin áp dụng qua pluginManagement hoặc convention plugin, quản lý version tập trung để reviewer nhìn thấy thay đổi.
+Avoid relying on implicit versions or dynamic selectors. Use explicit versions and update intentionally. For plugins applied via `pluginManagement` or convention plugins, manage versions centrally so reviewers see changes.
 
-## 14. Xác định nguồn tin cậy của Maven plugin
+## 14. Determining Trusted Sources for Maven Plugins
 
-Maven plugin cũng là code thực thi trong build. Ví dụ compiler, Surefire, Failsafe, shade, signing và deploy plugin.
+Maven plugins are also executable build code, such as compiler, Surefire, Failsafe, shade, signing, and deploy plugins.
 
-Nên khai báo version rõ ràng:
+Declare versions explicitly:
 
 ```xml
 <build>
@@ -449,11 +449,11 @@ Nên khai báo version rõ ràng:
 </build>
 ```
 
-Không nên để plugin quan trọng tự dùng version không rõ hoặc phụ thuộc vào mặc định khác nhau giữa môi trường.
+Avoid letting important plugins use unknown versions or depend on defaults that differ across environments.
 
-### Plugin repositories
+### Plugin Repositories
 
-Maven có thể dùng pluginRepositories để tìm plugin:
+Maven can use `pluginRepositories` to locate plugins:
 
 ```xml
 <pluginRepositories>
@@ -464,124 +464,124 @@ Maven có thể dùng pluginRepositories để tìm plugin:
 </pluginRepositories>
 ```
 
-Repository plugin cần được quản trị giống repository dependency. Chỉ thêm nguồn đã được phê duyệt và giới hạn quyền publish.
+Plugin repositories should be governed like dependency repositories. Add only approved sources and restrict publish permissions.
 
-### Quản lý plugin qua parent POM
+### Managing Plugins via Parent POM
 
-Với multi-module Maven, có thể quản lý version plugin tập trung trong parent POM hoặc pluginManagement. Cần hiểu pluginManagement cung cấp cấu hình/version quản lý; module vẫn phải áp dụng plugin theo cấu trúc build tương ứng.
+In multi-module Maven builds, plugin versions can be managed centrally in a parent POM or `pluginManagement`. Understand that `pluginManagement` provides managed configuration/versions; modules must still apply plugins according to the build structure.
 
-## 15. Xác định nguồn tin cậy của dependency
+## 15. Determining Trusted Sources for Dependencies
 
-Dependency có thể đến trực tiếp hoặc bắc cầu. Một thư viện trực tiếp được chọn từ repository tin cậy vẫn có thể kéo theo nhiều module khác.
+Dependencies can be direct or transitive. A direct library chosen from a trusted repository can still pull in many other modules.
 
-Khi review dependency:
+When reviewing dependencies:
 
-- Kiểm tra group, artifact và version.
-- Xác định repository được dùng.
-- Kiểm tra dependency bắc cầu.
-- Kiểm tra version được chọn sau conflict resolution.
-- Xác minh artifact theo chính sách checksum/chữ ký.
-- Xem xét maintainer, release history và advisory bảo mật.
-- Tránh dependency không còn được duy trì nếu có lựa chọn phù hợp.
-- Kiểm tra tên package có nguy cơ typosquatting hoặc dependency confusion.
+- Check group, artifact, and version.
+- Identify which repository is used.
+- Inspect transitive dependencies.
+- Check the version selected after conflict resolution.
+- Verify artifacts per checksum/signature policies.
+- Review maintainers, release history, and security advisories.
+- Avoid unmaintained dependencies if suitable alternatives exist.
+- Check package names for typosquatting or dependency confusion risks.
 
-### Dependency confusion
+### Dependency Confusion
 
-Một tình huống rủi ro xảy ra khi project dùng package nội bộ với namespace không được kiểm soát, trong khi build cũng tìm package từ public repository. Attacker có thể publish package cùng tên hoặc version cao hơn ở public registry để build resolve nhầm.
+A risky situation arises when a project uses internal packages with an uncontrolled namespace while the build also searches public repositories. An attacker can publish a package with the same name or a higher version in a public registry so the build resolves the wrong one.
 
-Giảm rủi ro:
+Reduce risk:
 
-- Dùng namespace/group nội bộ riêng.
-- Dùng repository content filter hoặc exclusive content.
-- Quản lý repository order và repository policy.
-- Proxy upstream qua repository manager.
-- Chặn package nội bộ bị resolve từ public registry.
-- Review dependency graph khi thêm dependency mới.
+- Use a dedicated internal namespace/group.
+- Use repository content filters or `exclusiveContent`.
+- Manage repository order and repository policies.
+- Proxy upstreams through a repository manager.
+- Block internal packages from resolving from public registries.
+- Review the dependency graph when adding new dependencies.
 
-## 16. Gradle dependency verification
+## 16. Gradle Dependency Verification
 
-Gradle hỗ trợ dependency verification để xác minh checksum hoặc chữ ký của artifact được resolve.
+Gradle supports dependency verification to verify checksums or signatures of resolved artifacts.
 
-Metadata thường được lưu trong:
+Metadata is typically stored in:
 
 ```text
 gradle/verification-metadata.xml
 ```
 
-Có thể tạo checksum metadata ban đầu:
+Initial checksum metadata can be generated:
 
 ```bash
 ./gradlew --write-verification-metadata sha256 help
 ```
 
-Lệnh này resolve dependency cần cho task được gọi và ghi metadata checksum cho những artifact quan sát được. Trong thực tế, cần chạy các task/configuration phù hợp để bao phủ dependency của build rồi review file được tạo.
+This command resolves the dependencies required for the invoked task and writes checksum metadata for the observed artifacts. In practice, run appropriate tasks/configurations to cover the build's dependencies, then review the generated file.
 
-### Không chấp nhận checksum một cách mù quáng
+### Do Not Blindly Accept Checksums
 
-Nếu checksum được tạo từ artifact vừa tải qua repository chưa được xác minh, nó chỉ ghi lại nội dung đã nhận, không tự chứng minh nội dung đó tốt hoặc đúng nhà phát hành.
+If a checksum is generated from an artifact just downloaded from an unverified repository, it only records the content received—it does not prove that content is good or from the rightful publisher.
 
-Trước khi commit metadata:
+Before committing metadata:
 
-1. Xác định nguồn artifact.
-2. Đối chiếu checksum/chữ ký với nguồn tin cậy nếu có.
-3. Review thay đổi trong verification metadata.
-4. Xác nhận các artifact mới thực sự thuộc dependency update mong muốn.
-5. Commit metadata cùng thay đổi dependency đã được chấp nhận.
+1. Identify the artifact origin.
+2. Cross-check checksums/signatures against a trusted source if available.
+3. Review changes in the verification metadata.
+4. Confirm new artifacts actually belong to the intended dependency updates.
+5. Commit the metadata along with the approved dependency changes.
 
-### Chế độ xác minh
+### Verification Modes
 
-Gradle verification metadata có thể cấu hình checksum, trusted key và policy. Có thể dùng strict verification để build thất bại khi artifact không có thông tin xác minh phù hợp theo policy. Hãy đọc tài liệu Gradle của version đang dùng và tạo metadata đầy đủ trước khi bật strict mode cho toàn build.
+Gradle verification metadata can configure checksums, trusted keys, and policies. Strict verification can be used to fail the build when an artifact lacks verification details matching policy. Read the Gradle documentation for your version and generate complete metadata before enabling strict mode across the entire build.
 
-Một file verification metadata được quản lý trong Git giúp các developer và CI áp dụng cùng chính sách.
+A verification metadata file managed in Git ensures developers and CI enforce the same policy.
 
-## 17. Maven checksum và chữ ký artifact
+## 17. Maven Checksums and Artifact Signatures
 
-Maven repository thường cung cấp checksum cạnh artifact. Maven Resolver có thể kiểm tra checksum theo cấu hình checksum policy của repository.
+Maven repositories usually provide checksums alongside artifacts. Maven Resolver can check checksums according to the repository's checksum policy configuration.
 
-Tuy nhiên, checksum từ cùng repository không phải bằng chứng độc lập về danh tính nhà phát hành. Nó giúp phát hiện truyền tải hỏng hoặc nội dung không khớp metadata checksum, nhưng nếu repository bị compromise cả artifact và checksum đều có thể bị thay.
+However, a checksum from the same repository is not independent proof of publisher identity. It helps detect corrupted transfers or content mismatching checksum metadata, but if the repository is compromised both the artifact and checksum can be altered.
 
-Với artifact được ký, có thể xác minh chữ ký bằng public key/fingerprint của nhà phát hành qua quy trình đã được tin cậy. Maven ecosystem cũng có thể dùng GPG signing plugin trong quy trình publish.
+For signed artifacts, signatures can be verified using the publisher's public key/fingerprint through a trusted process. The Maven ecosystem can also use the GPG signing plugin in publishing workflows.
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- Kiểm tra chữ ký phải dùng public key đã xác minh.
-- Không import key chỉ vì nó đi kèm file tải.
-- Xác minh fingerprint qua nguồn độc lập.
-- Quản lý key rotation và key revocation.
-- Không để private signing key trong source repository.
-- Ưu tiên HSM/KMS hoặc signing service nếu tổ chức hỗ trợ.
+- Signature verification must use a verified public key.
+- Do not import a key simply because it accompanies the download.
+- Verify fingerprints through an independent source.
+- Manage key rotation and key revocation.
+- Never store private signing keys in the source repository.
+- Prefer HSM/KMS or a signing service if supported by the organization.
 
-## 18. Repository manager và proxy nội bộ
+## 18. Repository Managers and Internal Proxies
 
-Một tổ chức có thể dùng Nexus, Artifactory hoặc repository manager khác để proxy dependency từ upstream và quản lý artifact nội bộ.
+An organization can use Nexus, Artifactory, or another repository manager to proxy upstream dependencies and manage internal artifacts.
 
-Lợi ích:
+Benefits:
 
-- Một điểm truy cập được kiểm soát cho build.
-- Cache artifact để giảm phụ thuộc mạng.
-- Chính sách allowlist/denylist.
-- Phân tách hosted, proxy và group repository.
-- Audit log và quyền publish.
-- Quản lý retention và promotion.
-- Có thể scan/verify artifact trước khi cho phép dùng.
+- A single controlled access point for builds.
+- Artifact caching to reduce network reliance.
+- Allowlist/denylist policies.
+- Separation of hosted, proxy, and group repositories.
+- Audit logs and publish permissions.
+- Retention and promotion management.
+- Ability to scan/verify artifacts before allowing use.
 
-Nhưng repository manager chỉ đáng tin khi được cấu hình và quản trị tốt. Cần kiểm tra:
+However, a repository manager is only trustworthy when configured and governed properly. Check:
 
-- Upstream nào được proxy?
-- Có cho người dùng publish vào proxy repository không?
-- Release artifact có bị overwrite không?
-- Ai có quyền quản trị?
-- Credential có được bảo vệ?
-- Metadata có thể bị sửa bởi ai?
-- Có backup, audit và incident process không?
+- Which upstreams are proxied?
+- Are users allowed to publish into proxy repositories?
+- Can release artifacts be overwritten?
+- Who has administrator privileges?
+- Are credentials protected?
+- Who can modify metadata?
+- Are backups, audits, and incident processes in place?
 
-Không nên coi cache nội bộ là nguồn tin cậy tuyệt đối chỉ vì nó nằm trong mạng công ty.
+Do not treat an internal cache as an absolute source of trust simply because it sits inside the corporate network.
 
-## 19. Pin version và lock dependency graph
+## 19. Pinning Versions and Locking the Dependency Graph
 
-Pin version giúp build biết chính xác phiên bản trực tiếp cần dùng. Locking giúp ghi nhận phiên bản đã resolve, bao gồm dependency bắc cầu.
+Version pinning tells the build the exact direct version to use. Locking records resolved versions, including transitive dependencies.
 
-Với Gradle:
+With Gradle:
 
 ```groovy
 dependencyLocking {
@@ -589,161 +589,161 @@ dependencyLocking {
 }
 ```
 
-Tạo hoặc cập nhật lock state bằng task resolve phù hợp:
+Generate or update the lock state with the appropriate resolve task:
 
 ```bash
 ./gradlew build --write-locks
 ```
 
-Lockfile thường là gradle.lockfile hoặc định dạng lock tương ứng với Gradle version. Commit lockfile vào version control.
+The lockfile is typically `gradle.lockfile` or the lock format corresponding to the Gradle version. Commit the lockfile to version control.
 
-Với Maven, quản lý version qua exact version, BOM và dependencyManagement. Có thể bổ sung plugin/tool để ghi nhận dependency graph hoặc kiểm tra convergence nếu cần. Maven không có cơ chế lockfile tích hợp tương đương Gradle trong mọi dự án.
+With Maven, manage versions through exact versions, BOMs, and `dependencyManagement`. Plugins/tools can be added to record the dependency graph or enforce convergence if needed. Maven does not have a built-in lockfile mechanism equivalent to Gradle in all projects.
 
-Pin version và lockfile hỗ trợ tái lập nhưng không tự xác minh nội dung artifact. Kết hợp với checksum/signature verification và repository immutability khi yêu cầu.
+Version pinning and lockfiles aid reproducibility, but do not by themselves verify artifact contents. Combine them with checksum/signature verification and repository immutability when required.
 
-## 20. Kiểm soát source repository và build logic
+## 20. Controlling Source Repositories and Build Logic
 
-Nguồn tin cậy của công cụ còn phụ thuộc source repository chứa build logic.
+Tool trust also depends on the source repository holding the build logic.
 
-Những file nhạy cảm với supply chain:
+Files sensitive to the supply chain:
 
-- settings.gradle, settings.gradle.kts.
-- build.gradle, build.gradle.kts.
-- gradle/libs.versions.toml.
-- gradle/wrapper/**.
-- pom.xml.
-- Parent POM.
-- .mvn/wrapper/**.
-- mvnw, mvnw.cmd.
-- CI workflow YAML.
-- Dockerfile và build scripts.
-- Script tải/cài tool.
-- Convention plugin và buildSrc/included build.
+- `settings.gradle`, `settings.gradle.kts`.
+- `build.gradle`, `build.gradle.kts`.
+- `gradle/libs.versions.toml`.
+- `gradle/wrapper/**`.
+- `pom.xml`.
+- Parent POMs.
+- `.mvn/wrapper/**`.
+- `mvnw`, `mvnw.cmd`.
+- CI workflow YAML files.
+- Dockerfiles and build scripts.
+- Tool download/install scripts.
+- Convention plugins and `buildSrc`/included builds.
 
-Một thay đổi ở những file này có thể thêm repository, plugin, script hoặc credential access. Branch protection, required review và CODEOWNERS giúp đảm bảo thay đổi được người có trách nhiệm xem xét.
+Changes to these files can add repositories, plugins, scripts, or credential access. Branch protection, required reviews, and `CODEOWNERS` ensure changes are inspected by responsible reviewers.
 
-### Review thay đổi repository
+### Reviewing Repository Changes
 
-Khi pull request thêm repository mới, hãy hỏi:
+When a pull request adds a new repository, ask:
 
-- Vì sao cần nguồn này?
-- Ai sở hữu domain?
-- Artifact nào sẽ được resolve từ đó?
-- Có thể giới hạn content theo group không?
-- Có thể dùng proxy nội bộ đã được phê duyệt không?
-- Có nguy cơ dependency confusion không?
-- Có cần xác minh checksum/chữ ký bổ sung không?
+- Why is this source needed?
+- Who owns the domain?
+- Which artifacts will be resolved from it?
+- Can content be restricted by group?
+- Can an approved internal proxy be used instead?
+- Is there a dependency confusion risk?
+- Is additional checksum/signature verification needed?
 
-## 21. CI action, container image và runner cũng là công cụ
+## 21. CI Actions, Container Images, and Runners Are Also Tools
 
-Build supply chain không chỉ có Gradle/Maven. CI thường sử dụng action, reusable workflow, container image và runner image.
+The build supply chain is not limited to Gradle/Maven. CI often uses actions, reusable workflows, container images, and runner images.
 
-### Pin CI action
+### Pin CI Actions
 
-Không nên chỉ tham chiếu action bằng tag có thể di chuyển nếu policy yêu cầu nguồn cố định. Pin theo commit SHA đầy đủ giúp workflow tham chiếu một revision cụ thể. Review SHA và nguồn action trước khi chấp nhận.
+Avoid referencing actions solely by movable tags if policy requires fixed sources. Pinning by full commit SHA ensures the workflow references a specific revision. Review the SHA and the action's source before accepting it.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```yaml
 - uses: actions/checkout@<reviewed-full-commit-sha>
 ```
 
-Placeholder không phải giá trị dùng được. Hãy lấy SHA đã review từ repository chính thức của action và cập nhật có chủ đích.
+The placeholder is not a usable value. Obtain the reviewed SHA from the action's official repository and update deliberately.
 
-### Pin container image
+### Pin Container Images
 
-Tag như gradle:8.10.2-jdk21 vẫn có thể được registry cập nhật theo chính sách tag. Khi cần xác định chính xác image content, pin bằng digest:
+Tags like `gradle:8.10.2-jdk21` can still be updated by the registry according to tag policies. When exact image contents must be fixed, pin by digest:
 
 ```yaml
 container:
   image: gradle:8.10.2-jdk21@sha256:<verified-image-digest>
 ```
 
-Digest phải được lấy và xác minh từ registry tin cậy. Khi nâng image, review cả JDK, OS packages, Gradle và thành phần đi kèm.
+The digest must be obtained and verified from a trusted registry. When upgrading images, review the JDK, OS packages, Gradle, and bundled components.
 
-### Runner
+### Runners
 
-Runner cũng là một phần của trust boundary:
+The runner is also part of the trust boundary:
 
-- Ưu tiên runner được quản lý và cập nhật.
-- Dùng runner ephemeral cho job không tin cậy.
-- Không chia sẻ workspace giữa job có mức tin cậy khác nhau.
-- Giới hạn network egress và quyền truy cập nội bộ.
-- Không để credential tồn tại sau job.
-- Theo dõi image/OS patch level.
+- Prefer managed and up-to-date runners.
+- Use ephemeral runners for untrusted jobs.
+- Do not share workspaces between jobs with different trust levels.
+- Restrict network egress and internal access.
+- Do not leave credentials behind after jobs.
+- Monitor image/OS patch levels.
 
-## 22. Kiểm tra provenance của artifact
+## 22. Verifying Artifact Provenance
 
-Provenance là thông tin mô tả artifact được tạo từ source nào, bởi workflow nào, trên builder nào và với những tham số nào.
+Provenance is information describing from which source, by which workflow, on which builder, and with what parameters an artifact was created.
 
-Một provenance attestation hữu ích có thể bao gồm:
+A useful provenance attestation can include:
 
 - Artifact digest.
-- Source repository và commit.
+- Source repository and commit.
 - Build workflow identity.
 - Builder/toolchain identity.
-- Build invocation hoặc parameters.
-- Thời gian tạo.
-- Quan hệ giữa artifact và source.
+- Build invocation or parameters.
+- Creation timestamp.
+- Relationship between the artifact and source.
 
-Provenance giúp người nhận đánh giá artifact có được tạo bởi pipeline mong muốn hay không. Nhưng phải xác minh chữ ký attestation và trust policy của issuer. Một file provenance không ký hoặc do nguồn không tin cậy tạo ra không tự tăng độ tin cậy.
+Provenance helps recipients assess whether an artifact was produced by the intended pipeline. However, you must verify the attestation signature and the issuer's trust policy. An unsigned provenance file or one created by an untrusted source does not increase trust on its own.
 
-### Liên kết artifact với digest
+### Linking Artifacts with Digests
 
-Khi phát hành, ghi nhận SHA-256 của artifact:
+When releasing, record the artifact's SHA-256:
 
 ```bash
 sha256sum application.jar
 ```
 
-Lưu digest cùng version, commit và build ID. Khi artifact được tải về để deploy, tính lại digest và so sánh với digest đã được ghi nhận qua kênh tin cậy.
+Store the digest alongside the version, commit, and build ID. When the artifact is downloaded for deployment, recompute the digest and compare it against the digest recorded over a trusted channel.
 
-Không chỉ dựa vào tên file hoặc version string, vì tên file có thể bị thay nội dung.
+Do not rely solely on filename or version string, as a file's contents can be swapped under the same name.
 
-## 23. SBOM cho biết artifact chứa những thành phần nào
+## 23. SBOM Shows Which Components an Artifact Contains
 
-SBOM (Software Bill of Materials) là danh sách thành phần phần mềm trong artifact hoặc sản phẩm.
+An SBOM (Software Bill of Materials) is a list of software components inside an artifact or product.
 
-SBOM có thể ghi:
+An SBOM can record:
 
-- Tên package.
+- Package name.
 - Version.
-- Package URL hoặc coordinates.
-- Supplier/author khi có.
+- Package URL or coordinates.
+- Supplier/author when available.
 - License.
-- Dependency relationship.
-- Checksum hoặc external reference.
-- Thông tin định danh component.
+- Dependency relationships.
+- Checksums or external references.
+- Component identification metadata.
 
-SBOM hữu ích để:
+An SBOM is useful for:
 
-- Tra cứu dependency khi có CVE.
-- Xác định artifact nào chứa thư viện bị ảnh hưởng.
-- So sánh thành phần giữa các release.
-- Hỗ trợ audit và compliance.
-- Cung cấp dữ liệu cho vulnerability scanner.
+- Looking up dependencies when a CVE is disclosed.
+- Identifying which artifacts contain an affected library.
+- Comparing components across releases.
+- Supporting audits and compliance.
+- Providing data for vulnerability scanners.
 
-SBOM không phải chứng nhận artifact an toàn. Nó có thể thiếu thành phần hoặc chứa metadata sai nếu được tạo từ đầu vào không đầy đủ. Cần tạo từ build/release process tin cậy và liên kết với digest của artifact.
+An SBOM is not a certification that an artifact is safe. It can miss components or contain inaccurate metadata if generated from incomplete inputs. Generate it from a trusted build/release process and bind it to the artifact's digest.
 
-## 24. Vulnerability scanning và nguồn dữ liệu
+## 24. Vulnerability Scanning and Data Sources
 
-Sau khi biết dependency graph và SBOM, có thể quét lỗ hổng bằng công cụ phù hợp. Kết quả phụ thuộc database advisory và cách tool ánh xạ package/version.
+Once the dependency graph and SBOM are known, vulnerabilities can be scanned using appropriate tools. Results depend on advisory databases and how the tool maps packages/versions.
 
-Cần xem xét:
+Consider:
 
-- Nguồn advisory và thời điểm cập nhật.
-- Dependency trực tiếp hay bắc cầu.
-- Phiên bản thực tế được resolve.
-- Có bị ảnh hưởng ở code path đang dùng không.
-- Có bản vá hoặc workaround không.
-- False positive và phạm vi áp dụng.
-- Thời hạn xử lý theo mức độ nghiêm trọng.
+- Advisory source and last update timestamp.
+- Direct vs. transitive dependency.
+- Actual resolved version.
+- Whether the vulnerable code path is used.
+- Whether a patch or workaround exists.
+- False positives and applicability scope.
+- Remediation SLAs by severity.
 
-Không nên bỏ qua cảnh báo chỉ vì scanner không tìm thấy khai báo trực tiếp trong POM/build.gradle; dependency có thể đến bắc cầu. Ngược lại, không nên kết luận mọi package có CVE đều có thể khai thác trong mọi ứng dụng. Cần đánh giá phiên bản, cấu hình và cách sử dụng.
+Do not ignore alerts just because a scanner finds no direct declaration in `pom.xml`/`build.gradle`; a dependency can be transitive. Conversely, do not assume every package with a CVE is exploitable in every application. Evaluate version, configuration, and actual usage.
 
-## 25. Promotion artifact thay vì build lại ở từng môi trường
+## 25. Artifact Promotion Instead of Rebuilding per Environment
 
-Một quy trình phát hành đáng tin thường tạo artifact một lần từ commit đã được kiểm chứng, sau đó promote cùng artifact qua các môi trường.
+A trustworthy release process typically builds an artifact once from a verified commit, then promotes that exact artifact across environments.
 
 ```text
 Source commit
@@ -770,127 +770,127 @@ Promote same artifact to release repository
 Deploy verified digest
 ```
 
-Nếu build lại riêng cho staging và production, dependency resolution, thời gian, environment hoặc toolchain có thể khác, dẫn đến artifact không giống nhau.
+If you rebuild separately for staging and production, dependency resolution, timestamps, environments, or toolchains may differ, resulting in non-identical artifacts.
 
-Promotion giữ nguyên bytes của artifact đã được kiểm chứng. Nếu cần cấu hình theo môi trường, nên inject configuration ở runtime hoặc tạo artifact theo quy trình đã xác định, không thay nội dung tùy tiện sau khi ký.
+Promotion preserves the exact bytes of the verified artifact. If environment-specific configuration is needed, inject configuration at runtime or build according to deterministic procedures—never modify artifact contents arbitrarily after signing.
 
-## 26. Immutable release repository
+## 26. Immutable Release Repositories
 
-Release artifact nên bất biến sau khi publish. Nếu cùng tọa độ group:artifact:version có thể bị ghi đè, tên version không còn là định danh nội dung đáng tin.
+Release artifacts should be immutable once published. If the same `group:artifact:version` coordinates can be overwritten, version names cease to be reliable content identifiers.
 
-Chính sách nên gồm:
+Policies should include:
 
-- Cấm redeploy/overwrite release version.
-- Tách snapshot và release repository.
-- Chỉ release job được publish vào release repository.
-- Bật audit log.
-- Kiểm tra checksum/digest sau publish.
-- Lưu metadata về source commit và build.
-- Có quy trình thu hồi hoặc đánh dấu artifact bị compromise.
-- Không dùng quyền admin repository trong build job thông thường.
+- Prohibiting redeployment/overwriting of release versions.
+- Separating snapshot and release repositories.
+- Allowing only release jobs to publish to the release repository.
+- Enabling audit logs.
+- Checking checksums/digests after publishing.
+- Storing metadata about source commit and build.
+- Having a process to revoke or quarantine compromised artifacts.
+- Not using repository admin permissions in routine build jobs.
 
-Với snapshot, có thể có chính sách cập nhật khác, nhưng không nên dùng snapshot làm artifact production mà không ghi nhận timestamp/digest chính xác.
+Snapshots may follow different update policies, but snapshots should not be used as production artifacts without recording exact timestamps/digests.
 
-## 27. Typosquatting và dependency confusion
+## 27. Typosquatting and Dependency Confusion
 
-Attacker có thể tạo package có tên gần giống package phổ biến hoặc tên nội bộ. Ví dụ nhóm định dùng com.company:security-client nhưng gõ nhầm group hoặc artifact và resolve package public do attacker kiểm soát.
+Attackers can create packages with names very close to popular packages or internal names. For example, a team intends to use `com.company:security-client`, mistypes the group or artifact, and resolves an attacker-controlled public package.
 
-Biện pháp giảm rủi ro:
+Mitigations:
 
-- Review coordinates khi thêm dependency.
-- Dùng namespace riêng cho artifact nội bộ.
-- Dùng repository content filters/exclusive content.
-- Kiểm soát repository được phép.
-- Dùng proxy repository và allowlist.
-- Kiểm tra maintainer, release history và source.
-- Dùng dependency verification.
-- Scan dependency graph và SBOM.
-- Theo dõi package mới có tên gần giống dependency quan trọng.
+- Review coordinates when adding dependencies.
+- Use dedicated namespaces for internal artifacts.
+- Use repository content filters / `exclusiveContent`.
+- Control allowed repositories.
+- Use proxy repositories and allowlists.
+- Check maintainers, release history, and source code.
+- Use dependency verification.
+- Scan dependency graphs and SBOMs.
+- Watch for new packages with names similar to critical dependencies.
 
-Không nên thêm public repository tùy tiện vào build chỉ để “thử xem có tải được không”.
+Do not arbitrarily add public repositories to a build just to "see if it downloads."
 
-## 28. Artifact từ cache có đáng tin không?
+## 28. Are Artifacts from Cache Trustworthy?
 
-Cache tăng tốc nhưng không tự xác nhận nguồn gốc. Một cache có thể giữ:
+Caches accelerate builds, but do not independently prove provenance. A cache may hold:
 
-- Artifact dependency tải từ upstream.
-- Gradle/Maven plugin.
-- Build output.
+- Dependency artifacts downloaded from upstream.
+- Gradle/Maven plugins.
+- Build outputs.
 - Generated source.
-- Metadata resolution.
-- File từ job trước.
+- Resolution metadata.
+- Files from previous jobs.
 
-Cần xác định cache được tạo bởi job nào, ở trust domain nào và ai có thể ghi/đọc.
+Identify which job created the cache, in which trust domain, and who can read/write it.
 
-Một nguyên tắc quan trọng: không để job không tin cậy ghi vào cache được job release tin cậy khôi phục. Nếu pull request từ fork có thể đầu độc cache rồi main/release build dùng lại, attacker có thể tác động đến artifact đầu ra.
+A critical rule: never allow untrusted jobs to write to a cache restored by trusted release jobs. If a pull request from a fork can poison a cache reused by main/release builds, an attacker can affect the output artifacts.
 
-Biện pháp:
+Measures:
 
-- Tách cache key và namespace theo trust level.
-- Không chia sẻ writable cache giữa untrusted PR và release job.
-- Dùng remote build cache có quyền ghi/đọc riêng.
-- Xác minh dependency artifact bằng checksum/chữ ký.
-- Dùng runner ephemeral.
-- Kiểm soát cache restore path và file được lưu.
-- Không cache secret/config credential.
+- Separate cache keys and namespaces by trust level.
+- Do not share writable caches between untrusted PRs and release jobs.
+- Use remote build caches with separate read/write permissions.
+- Verify dependency artifacts with checksums/signatures.
+- Use ephemeral runners.
+- Control cache restore paths and stored files.
+- Never cache secrets or credential configs.
 
-## 29. Kiểm tra nguồn trước khi thêm dependency hoặc plugin mới
+## 29. Source Checks Before Adding a New Dependency or Plugin
 
-Một quy trình review có thể hỏi:
+A review process can ask:
 
-1. Package/plugin ID có đúng chính tả và namespace không?
-2. Nhà phát hành là ai?
-3. Repository chính thức nằm ở đâu?
-4. Version có được pin không?
-5. Release notes có giải thích thay đổi không?
-6. Dependency bắc cầu là gì?
-7. Có artifact signature hoặc checksum đáng tin cậy không?
-8. Có advisory bảo mật hoặc lịch sử compromise không?
-9. Plugin có quyền thực thi gì trong build?
-10. Có thể thay bằng dependency/plugin đã được tổ chức phê duyệt không?
-11. Có cần thêm verification metadata, allowlist hoặc policy exception không?
-12. Ai chịu trách nhiệm cập nhật và theo dõi dependency này?
+1. Are the package/plugin ID spelling and namespace exact?
+2. Who is the publisher?
+3. Where is the official repository?
+4. Is the version pinned?
+5. Do release notes explain the changes?
+6. What are the transitive dependencies?
+7. Are there reliable artifact signatures or checksums?
+8. Are there security advisories or compromise history?
+9. What execution privileges does the plugin have in the build?
+10. Can an organization-approved dependency/plugin be used instead?
+11. Does verification metadata, allowlist, or a policy exception need updating?
+12. Who is responsible for updating and monitoring this dependency?
 
-Đối với plugin build, mức kiểm tra nên nghiêm ngặt vì plugin chạy trong process build và có thể tiếp cận environment của CI.
+For build plugins, scrutiny should be strict because plugins run inside the build process and can access the CI environment.
 
-## 30. Xử lý checksum hoặc chữ ký không khớp
+## 30. Handling Checksum or Signature Mismatches
 
-Nếu checksum không khớp hoặc chữ ký không xác minh được:
+If a checksum does not match or a signature fails to verify:
 
-- Dừng sử dụng artifact đó.
-- Không tắt verification để tiếp tục release.
-- Kiểm tra URL và version.
-- Kiểm tra file có bị tải thiếu hoặc proxy cache hỏng không.
-- Lấy lại checksum/chữ ký từ nguồn chính thức.
-- Xác minh fingerprint và key status.
-- Kiểm tra repository manager và audit log.
-- Thông báo đội phụ trách nếu có dấu hiệu compromise.
-- Chỉ tiếp tục sau khi có kết luận và artifact được xác minh.
+- Stop using that artifact.
+- Do not disable verification to push a release through.
+- Check the URL and version.
+- Check whether the file downloaded partially or a proxy cache is corrupted.
+- Re-fetch checksums/signatures from the official source.
+- Verify fingerprints and key status.
+- Inspect the repository manager and audit logs.
+- Notify the responsible security/platform team if compromise is suspected.
+- Proceed only after reaching a conclusion and verifying the artifact.
 
-Không nên cập nhật checksum metadata chỉ để build pass khi chưa xác định vì sao hash thay đổi. Làm vậy có thể biến verification thành thủ tục chấp nhận nội dung không rõ nguồn.
+Do not update checksum metadata just to make a build pass before determining why the hash changed. Doing so turns verification into rubber-stamping unknown content.
 
-## 31. Khi phát hiện công cụ hoặc artifact bị compromise
+## 31. When a Tool or Artifact Compromise Is Detected
 
-Một quy trình phản ứng:
+A response workflow:
 
-1. Dừng promotion/deploy artifact bị ảnh hưởng.
-2. Xác định digest, version và build run đã dùng artifact.
-3. Xác định source commit, wrapper, plugin và dependency liên quan.
-4. Kiểm tra provenance, signature, repository audit log và CI logs.
-5. Thu hồi credential có thể đã bị process độc hại truy cập.
-6. Cô lập runner hoặc cache nghi bị đầu độc.
-7. Tìm các build và release khác dùng cùng component.
-8. Thay thế bằng version đã xác minh hoặc artifact sạch.
-9. Rebuild từ source và môi trường tin cậy.
-10. Lưu bằng chứng, cập nhật allowlist/verification policy và thông báo các bên liên quan.
+1. Halt promotion/deployment of affected artifacts.
+2. Identify the digest, version, and build runs that used the artifact.
+3. Identify the related source commit, wrapper, plugins, and dependencies.
+4. Inspect provenance, signatures, repository audit logs, and CI logs.
+5. Revoke credentials that may have been accessed by the malicious process.
+6. Isolate runners or caches suspected of poisoning.
+7. Find other builds and releases using the same component.
+8. Replace with a verified version or clean artifact.
+9. Rebuild from trusted source in a trusted environment.
+10. Preserve evidence, update allowlists/verification policies, and notify stakeholders.
 
-Nếu plugin độc hại đã chạy trong CI, cần xem xét khả năng secret, signing key hoặc deploy credential bị lộ. Chỉ xóa dependency khỏi build file có thể chưa đủ; token và key liên quan có thể phải rotate.
+If a malicious plugin ran in CI, evaluate whether secrets, signing keys, or deploy credentials were exposed. Simply deleting the dependency from the build file may not be enough; related tokens and keys may need rotation.
 
-## 32. Ví dụ Gradle: một bộ kiểm soát nguồn tin cậy
+## 32. Gradle Example: A Set of Trusted-Source Controls
 
-Một build có thể kết hợp repository được giới hạn, version rõ ràng, locking và verification metadata.
+A build can combine restricted repositories, explicit versions, locking, and verification metadata.
 
-Ví dụ repository:
+Repository example:
 
 ```groovy
 repositories {
@@ -906,7 +906,7 @@ repositories {
 }
 ```
 
-Bật dependency locking:
+Enable dependency locking:
 
 ```groovy
 dependencyLocking {
@@ -914,23 +914,23 @@ dependencyLocking {
 }
 ```
 
-Tạo lock state sau khi resolve configuration cần thiết:
+Generate the lock state after resolving the required configurations:
 
 ```bash
 ./gradlew build --write-locks
 ```
 
-Tạo verification metadata ban đầu:
+Generate initial verification metadata:
 
 ```bash
 ./gradlew --write-verification-metadata sha256 help
 ```
 
-Sau đó review gradle.lockfile và gradle/verification-metadata.xml, đối chiếu checksum với nguồn tin cậy và commit thay đổi. Cấu hình này minh họa các lớp khác nhau; dự án cần bảo đảm mọi subproject/configuration quan trọng đều được áp dụng policy.
+Then review `gradle.lockfile` and `gradle/verification-metadata.xml`, verify checksums against trusted sources, and commit the changes. This configuration illustrates different layers; the project must ensure policy applies to all critical subprojects and configurations.
 
-## 33. Ví dụ Maven: pin plugin, quản lý repository và xác minh
+## 33. Maven Example: Pinning Plugins, Managing Repositories, and Verification
 
-Parent POM có thể quản lý plugin version tập trung:
+A parent POM can manage plugin versions centrally:
 
 ```xml
 <build>
@@ -951,88 +951,88 @@ Parent POM có thể quản lý plugin version tập trung:
 </build>
 ```
 
-Repository và plugin repository cần được cấu hình theo nguồn đã được phê duyệt. Credential đặt trong user settings, không nằm trong parent POM.
+Repositories and plugin repositories should be configured to point to approved sources. Place credentials in user settings, not in the parent POM.
 
-Khi release, có thể yêu cầu signing plugin ký artifact và publish checksum/signature theo policy. Consumer hoặc pipeline downstream xác minh chữ ký bằng key đã được xác thực độc lập.
+At release time, signing plugins can be required to sign artifacts and publish checksums/signatures per policy. Downstream consumers or pipelines verify signatures using independently verified keys.
 
-Maven plugin/version pinning, BOM và dependency management hỗ trợ tái lập resolution. Chúng cần đi cùng repository policy, artifact immutability và xác minh nguồn phát hành.
+Maven plugin/version pinning, BOMs, and `dependencyManagement` support reproducible resolution. They must be paired with repository policies, artifact immutability, and publisher verification.
 
-## 34. Quy trình trust review cho một thay đổi build
+## 34. Trust Review Workflow for a Build Change
 
-Khi pull request thay đổi wrapper, JDK, plugin, repository hoặc dependency:
+When a pull request modifies the wrapper, JDK, plugins, repositories, or dependencies:
 
-1. Xác định chính xác thành phần nào thay đổi.
-2. Xác định nguồn chính thức và nhà phát hành.
-3. Kiểm tra version, release notes và support matrix.
-4. Xác minh checksum hoặc chữ ký theo policy.
-5. Kiểm tra repository URL và content scope.
-6. Review wrapper scripts/JAR hoặc build logic.
-7. Kiểm tra dependency graph và version bắc cầu.
-8. Cập nhật lockfile/verification metadata nếu cần.
-9. Chạy CI trên runner/toolchain được quản lý.
-10. Tạo SBOM/provenance nếu quy trình release yêu cầu.
-11. Ghi digest và build metadata.
-12. Chỉ promote artifact sau khi kiểm tra và approval hoàn tất.
+1. Identify exactly which components changed.
+2. Identify the official source and publisher.
+3. Check version, release notes, and support matrix.
+4. Verify checksums or signatures per policy.
+5. Check repository URLs and content scopes.
+6. Review wrapper scripts/JAR or build logic.
+7. Check the dependency graph and transitive versions.
+8. Update lockfiles/verification metadata if needed.
+9. Run CI on a managed runner/toolchain.
+10. Generate SBOM/provenance if required by the release process.
+11. Record digests and build metadata.
+12. Promote the artifact only after checks and approvals complete.
 
-## 35. Checklist xác định nguồn tin cậy
+## 35. Trusted-Source Identification Checklist
 
-Trước khi sử dụng công cụ hoặc artifact, hãy xác định:
+Before using a tool or artifact, determine:
 
-- Nhà phát hành và domain chính thức là ai?
-- Repository này được tổ chức phê duyệt chưa?
-- Version có được pin cụ thể không?
-- Có checksum/chữ ký từ kênh tin cậy không?
-- Fingerprint public key đã được xác minh độc lập chưa?
-- Wrapper scripts/JAR có thay đổi bất thường không?
-- Distribution URL có dùng HTTPS và đúng host không?
-- JDK, build tool và plugin có được quản lý version không?
-- Dependency bắc cầu có được kiểm soát không?
-- Có dependency verification hoặc repository checksum policy không?
-- Artifact release có bất biến không?
-- CI action/container image/runner có nguồn tin cậy không?
-- Cache có được tách theo trust level không?
-- Có provenance/SBOM và digest cho artifact phát hành không?
-- Có người review thay đổi build logic và repository không?
+- Who is the publisher and what is the official domain?
+- Has this repository been approved by the organization?
+- Is the version explicitly pinned?
+- Are checksums/signatures available from a trusted channel?
+- Has the public key fingerprint been independently verified?
+- Are there any unusual changes in wrapper scripts/JAR?
+- Does the distribution URL use HTTPS with the right host?
+- Are JDK, build tool, and plugin versions managed?
+- Are transitive dependencies controlled?
+- Is dependency verification or a repository checksum policy enabled?
+- Are release artifacts immutable?
+- Do CI actions, container images, and runners come from trusted sources?
+- Are caches separated by trust level?
+- Are provenance/SBOM and digests recorded for released artifacts?
+- Do reviewers inspect build logic and repository changes?
 
-## 36. Những nhầm lẫn thường gặp
+## 36. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| HTTPS nghĩa là artifact chắc chắn an toàn | HTTPS bảo vệ kết nối; không chứng minh artifact do nhà phát hành đúng tạo ra. |
-| Checksum khớp là đủ | Cần xác minh nguồn cung cấp checksum; hash từ cùng nguồn bị compromise không tạo trust độc lập. |
-| Chữ ký verify được nghĩa là người ký đáng tin | Phải xác minh public key/fingerprint và trạng thái key. |
-| Wrapper giúp build an toàn tự động | Wrapper cố định phiên bản; wrapper script/JAR và distribution URL vẫn phải được xác minh. |
-| Chỉ cần xác minh dependency ứng dụng | JDK, build tool, wrapper, plugin, action và container image cũng nằm trong chuỗi tin cậy. |
-| Repository nội bộ luôn đáng tin | Cần quản trị upstream, quyền publish, audit, immutability và verification. |
-| Lockfile xác minh nội dung JAR | Lockfile cố định version; checksum/signature verification kiểm tra nội dung artifact. |
-| SBOM chứng minh phần mềm an toàn | SBOM liệt kê thành phần; nó không phải chứng nhận an toàn. |
-| Cache là dữ liệu vô hại | Cache có thể bị đầu độc hoặc chứa file nhạy cảm; cần tách trust domain. |
-| Pin version ngăn mọi thay đổi artifact | Repository có thể overwrite release; cần artifact immutability và digest verification. |
-| Chỉ review source code là đủ | Build script, wrapper, plugin và CI workflow cũng là mã thực thi cần review. |
+| HTTPS means the artifact is definitely safe | HTTPS protects the connection; it does not prove the artifact was created by the right publisher. |
+| Matching checksums are sufficient | You must verify the source providing the checksum; a hash from the same compromised source does not establish independent trust. |
+| Valid signature means the signer is trustworthy | You must verify the public key/fingerprint and key status. |
+| Wrappers make builds safe automatically | Wrappers pin versions; wrapper scripts/JAR and distribution URLs still must be verified. |
+| Only application dependencies need verification | JDK, build tools, wrappers, plugins, actions, and container images are all in the trust chain. |
+| Internal repositories are always trustworthy | Upstreams, publish permissions, audits, immutability, and verification still require governance. |
+| Lockfiles verify JAR contents | Lockfiles fix versions; checksum/signature verification checks artifact contents. |
+| SBOM proves software is safe | SBOM lists components; it is not a security certification. |
+| Caches are harmless data | Caches can be poisoned or contain sensitive files; separate trust domains. |
+| Pinning versions prevents all artifact changes | Repositories can overwrite releases; artifact immutability and digest verification are needed. |
+| Reviewing only application source code is enough | Build scripts, wrappers, plugins, and CI workflows are also executable code needing review. |
 
-## 37. Checklist trước khi phát hành artifact
+## 37. Pre-Release Artifact Checklist
 
-- Source commit đã được review và bảo vệ.
-- CI workflow/action được pin và tin cậy.
-- Runner/image và JDK có nguồn xác định.
-- Gradle/Maven wrapper và distribution đã được xác minh.
-- Plugin và dependency version được quản lý.
-- Repository được allowlist và dùng HTTPS.
-- Checksum/chữ ký được xác minh theo policy.
-- Lockfile và verification metadata đã được review.
-- Build không dùng snapshot/dynamic version ngoài policy release.
-- Test, scan và policy checks đã hoàn tất.
-- SBOM/provenance được tạo nếu quy trình yêu cầu.
-- Digest của artifact được ghi nhận.
-- Artifact được publish vào repository bất biến.
-- Artifact được promote/deploy theo đúng digest đã kiểm chứng.
-- Signing/deploy credential chỉ được cấp cho job được bảo vệ.
-- Log, cache và artifact không chứa secret.
+- Source commit has been reviewed and protected.
+- CI workflows/actions are pinned and trusted.
+- Runner/image and JDK have verified origins.
+- Gradle/Maven wrapper and distribution have been verified.
+- Plugin and dependency versions are managed.
+- Repositories are allowlisted and use HTTPS.
+- Checksums/signatures are verified per policy.
+- Lockfiles and verification metadata have been reviewed.
+- Build does not use snapshots/dynamic versions outside release policy.
+- Tests, scans, and policy checks have completed.
+- SBOM/provenance are generated if required by the process.
+- Artifact digest is recorded.
+- Artifact is published to an immutable repository.
+- Artifact is promoted/deployed using the exact verified digest.
+- Signing/deploy credentials are granted only to protected jobs.
+- Logs, caches, and artifacts contain no secrets.
 
-## 38. Nguyên tắc áp dụng trong thực tế
+## 38. Applying These Principles in Practice
 
-Nguồn tin cậy của build không chỉ là repository chứa file JAR. Nó là toàn bộ chuỗi gồm runner, JDK, build tool, wrapper, plugin, dependency, repository và quy trình tạo/publish artifact.
+A build's trusted source is not merely the repository hosting JAR files. It is the entire chain consisting of the runner, JDK, build tool, wrapper, plugins, dependencies, repositories, and the artifact build/publish process.
 
-Hãy bắt đầu từ nguồn chính thức và version cố định. Xác minh checksum hoặc chữ ký qua kênh tin cậy; pin wrapper distribution và review wrapper scripts/JAR; quản lý plugin và dependency repository bằng allowlist; bật dependency verification phù hợp; giữ release artifact bất biến; ghi nhận digest, SBOM và provenance khi cần.
+Start with official sources and fixed versions. Verify checksums or signatures through trusted channels; pin wrapper distributions and review wrapper scripts/JARs; govern plugin and dependency repositories with allowlists; enable appropriate dependency verification; keep release artifacts immutable; and record digests, SBOMs, and provenance as needed.
 
-CI cần tách quyền đọc dependency khỏi quyền publish/deploy, bảo vệ cache theo trust level và yêu cầu review cho thay đổi build logic. Khi phát hiện checksum, signature hoặc provenance không hợp lệ, dừng sử dụng artifact và điều tra nguồn gốc thay vì bỏ qua kiểm tra. Cách làm này giúp build có thể tái lập, truy vết được và giảm nguy cơ một thành phần không đáng tin làm ảnh hưởng phần mềm phát hành.
+CI must separate dependency read permissions from publish/deploy permissions, partition caches by trust level, and require reviews for build logic changes. When an invalid checksum, signature, or provenance is detected, stop using the artifact and investigate its origin instead of bypassing the check. This approach keeps builds reproducible and traceable while reducing the risk that an untrusted component compromises released software.

@@ -1,33 +1,33 @@
-# STUN và TURN
+# STUN and TURN
 
-**STUN** và **TURN** là hai giao thức hỗ trợ WebRTC tìm đường truyền giữa các peer khi thiết bị nằm sau NAT, firewall hoặc mạng có chính sách hạn chế. STUN giúp một thiết bị biết địa chỉ IP và port mà máy chủ bên ngoài quan sát được. TURN cấp một địa chỉ relay và chuyển tiếp packet khi hai peer không thể kết nối trực tiếp.
+**STUN** and **TURN** are two protocols that help WebRTC find communication paths between peers when devices sit behind NAT, firewalls, or restrictive network policies. STUN enables a device to discover the IP address and port observed by an external server. TURN allocates a relay address and forwards packets when two peers cannot connect directly.
 
-Hai giao thức này thường được sử dụng trong quy trình **ICE (Interactive Connectivity Establishment)**. ICE thu thập các candidate từ giao diện mạng, STUN và TURN; trao đổi candidate qua signaling; sau đó kiểm tra các cặp candidate để chọn đường truyền hoạt động. STUN không phải máy chủ chuyển tiếp media. TURN mới chuyển tiếp traffic giữa các peer và vì vậy tiêu thụ băng thông, CPU và cổng mạng của hạ tầng.
+Both protocols are typically used within the **ICE (Interactive Connectivity Establishment)** process. ICE gathers candidates from network interfaces, STUN, and TURN; exchanges candidates via signaling; and then tests candidate pairs to choose a working path. STUN is not a media relay server. TURN relays traffic between peers and therefore consumes infrastructure bandwidth, CPU, and network ports.
 
-STUN/TURN cũng liên quan trực tiếp tới quyền riêng tư và bảo mật. Candidate có thể tiết lộ địa chỉ mạng; TURN credential bị lộ có thể bị lạm dụng để tạo relay traffic; một TURN server mở không yêu cầu xác thực có thể trở thành open relay gây tốn chi phí hoặc bị dùng làm hạ tầng trung gian cho lưu lượng không mong muốn.
+STUN/TURN are also directly tied to privacy and security. Candidates can leak network addresses; leaked TURN credentials can be abused to generate relay traffic; an unauthenticated open TURN server can become an open relay, driving up costs or serving as intermediary infrastructure for unwanted traffic.
 
-Bài học thuộc chương **WebRTC** trong module **Browser Security** (SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY). Nội dung phân tích ranh giới giữa browser, origin, cookie và ứng dụng web; tập trung vào ICE, STUN Binding, TURN allocation, candidate types, credential, privacy, abuse prevention và kiểm chứng hành vi trong browser.
+This lesson belongs to the **WebRTC** chapter of the **Browser Security** (SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY) module. It analyzes boundaries between the browser, origin, cookies, and web applications, focusing on ICE, STUN Binding, TURN allocation, candidate types, credentials, privacy, abuse prevention, and verifying behavior in the browser.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao WebRTC cần ICE, STUN và TURN khi hai peer nằm sau NAT hoặc firewall.
-2. Phân biệt STUN server, TURN server và signaling server.
-3. Mô tả cách STUN Binding giúp phát hiện server-reflexive address.
-4. Giải thích vì sao STUN không bảo đảm hai peer có thể kết nối trực tiếp.
-5. Phân biệt host, server-reflexive, peer-reflexive và relay candidate.
-6. Mô tả TURN allocation, permission, channel binding và luồng relay.
-7. Cấu hình RTCPeerConnection với RTCIceServer, username, credential và iceTransportPolicy.
-8. Dùng TURN credential ngắn hạn và hiểu vì sao không nhúng shared secret vào JavaScript.
-9. Đánh giá IP privacy, chi phí relay, open relay, quota và abuse controls.
-10. Thu thập và phân loại ICE candidate bằng DevTools và một trang lab chạy trên localhost.
+1. Explain why WebRTC needs ICE, STUN, and TURN when two peers are behind NAT or firewalls.
+2. Distinguish between a STUN server, a TURN server, and a signaling server.
+3. Describe how STUN Binding discovers a server-reflexive address.
+4. Explain why STUN does not guarantee two peers can connect directly.
+5. Distinguish host, server-reflexive, peer-reflexive, and relay candidates.
+6. Describe TURN allocation, permissions, channel binding, and the relay flow.
+7. Configure RTCPeerConnection with RTCIceServer, username, credential, and iceTransportPolicy.
+8. Use short-lived TURN credentials and understand why shared secrets must not be embedded in JavaScript.
+9. Evaluate IP privacy, relay costs, open relays, quotas, and abuse controls.
+10. Gather and classify ICE candidates using DevTools and a lab page running on localhost.
 
-## 2. Vì sao WebRTC cần STUN và TURN?
+## 2. Why does WebRTC need STUN and TURN?
 
-Một máy tính hoặc điện thoại thường nằm trong mạng nội bộ và đi ra Internet thông qua router NAT. Thiết bị có thể có địa chỉ như 192.168.x.x hoặc 10.x.x.x, nhưng peer ở Internet không thể dùng trực tiếp địa chỉ riêng đó để gửi packet tới thiết bị.
+A computer or phone typically sits inside a private network and reaches the Internet through a NAT router. The device may hold an address like 192.168.x.x or 10.x.x.x, which Internet peers cannot use directly to send packets to the device.
 
-NAT tạo mapping giữa địa chỉ/port nội bộ và địa chỉ/port bên ngoài. Mapping có thể phụ thuộc vào destination, thời gian tồn tại, loại traffic và chính sách firewall. Vì vậy, biết địa chỉ public của mình chưa đủ để kết luận peer có thể kết nối tới mình.
+NAT creates mappings between internal addresses/ports and external addresses/ports. Mappings can depend on destination, lifetime, traffic type, and firewall rules. Consequently, knowing your public address alone is not enough to conclude a peer can reach you.
 
 ~~~text
 Peer A                         Router/NAT A                  Internet
@@ -37,48 +37,48 @@ Peer B                         Router/NAT B
 10.0.0.8:51000      ------->   203.0.113.20:63000
 ~~~
 
-Khi Peer A gửi packet tới STUN server, server nhìn thấy địa chỉ nguồn sau NAT. STUN có thể trả địa chỉ đó cho A. A đưa địa chỉ này vào danh sách candidate để thử kết nối với B.
+When Peer A sends a packet to a STUN server, the server sees the source address after NAT. STUN returns that address to A. A includes this address in its candidate list to attempt connecting with B.
 
-Nếu NAT hoặc firewall không cho phép đường trực tiếp, hai peer có thể dùng TURN. Mỗi peer gửi traffic tới relay server; TURN chuyển tiếp packet giữa hai phía.
+If NAT or firewalls block direct paths, both peers can use TURN. Each peer sends traffic to the relay server; TURN forwards packets between both sides.
 
-### 2.1. Ba dịch vụ có vai trò khác nhau
+### 2.1. Three services with distinct roles
 
-| Thành phần | Vai trò | Có chuyển tiếp media? |
+| Component | Role | Relays media? |
 | --- | --- | --- |
-| Signaling server | Trao đổi SDP offer/answer, ICE candidate và thông tin phiên | Không nhất thiết; signaling là kênh điều phối |
-| STUN server | Trả lời Binding request để client biết mapped address; cũng được ICE dùng cho connectivity checks | Không |
-| TURN server | Cấp relay address và chuyển tiếp packet giữa client với peer | Có |
+| Signaling server | Exchanges SDP offers/answers, ICE candidates, and session metadata | Not necessarily; signaling is the coordination channel |
+| STUN server | Responds to Binding requests so clients learn their mapped address; also used by ICE for connectivity checks | No |
+| TURN server | Allocates relay addresses and forwards packets between clients and peers | Yes |
 
-Signaling server không phải STUN/TURN server. Hai peer có thể trao đổi signaling qua HTTPS hoặc WebSocket, trong khi ICE dùng STUN/TURN riêng để thiết lập đường media/data.
+A signaling server is not a STUN/TURN server. Two peers can exchange signaling over HTTPS or WebSocket, while ICE uses separate STUN/TURN servers to establish the media/data path.
 
-### 2.2. ICE kết nối các mảnh lại với nhau
+### 2.2. ICE connects the pieces together
 
-ICE là quy trình tìm đường truyền. Nó thu thập candidate, trao đổi chúng với peer, tạo candidate pair, gửi connectivity check và chọn pair có thể truyền dữ liệu.
+ICE is the path-discovery process. It gathers candidates, exchanges them with the peer, forms candidate pairs, sends connectivity checks, and selects a pair capable of carrying data.
 
 ~~~mermaid
 flowchart TD
-    A["Tạo RTCPeerConnection"] --> B["Gather ICE candidates"]
-    B --> C["Host candidates từ giao diện mạng"]
+    A["Create RTCPeerConnection"] --> B["Gather ICE candidates"]
+    B --> C["Host candidates from network interfaces"]
     B --> D["STUN Binding: server-reflexive candidates"]
     B --> E["TURN Allocate: relay candidates"]
-    C --> F["Trao đổi candidates qua signaling"]
+    C --> F["Exchange candidates via signaling"]
     D --> F
     E --> F
-    F --> G["Tạo candidate pairs"]
+    F --> G["Form candidate pairs"]
     G --> H["STUN connectivity checks"]
-    H --> I{"Có pair hợp lệ?"}
-    I -->|Có| J["Nominate selected candidate pair"]
-    I -->|Không| K["Thử pair khác hoặc ICE thất bại"]
-    J --> L["Truyền media/data"]
+    H --> I{"Valid pair?"}
+    I -->|Yes| J["Nominate selected candidate pair"]
+    I -->|No| K["Try another pair or ICE fails"]
+    J --> L["Transmit media/data"]
 ~~~
 
-ICE có thể chọn đường trực tiếp nếu có candidate pair hoạt động. Nếu chỉ có relay pair hoạt động, media/data đi qua TURN. Không phải mọi cuộc gọi đều cần TURN, nhưng ứng dụng production nên có phương án TURN vì nhiều mạng doanh nghiệp, mạng di động và firewall không cho phép kết nối trực tiếp.
+ICE can choose a direct path if a working candidate pair exists. If only a relay pair works, media/data flows through TURN. Not every call requires TURN, but production applications should have a TURN fallback because many corporate networks, cellular networks, and firewalls block direct connections.
 
-## 3. STUN hoạt động như thế nào?
+## 3. How does STUN work?
 
-**STUN (Session Traversal Utilities for NAT)** là giao thức cho phép client khám phá địa chỉ transport mà server quan sát được. Trong trường hợp phổ biến, client gửi STUN Binding request qua UDP tới STUN server. Server đọc source IP và port của packet sau khi NAT đã xử lý, rồi trả địa chỉ đó trong thuộc tính XOR-MAPPED-ADDRESS của Binding success response.
+**STUN (Session Traversal Utilities for NAT)** is a protocol that allows a client to discover the transport address observed by a server. In the common case, a client sends a STUN Binding request over UDP to a STUN server. The server reads the packet's source IP and port after NAT translation and returns that address in the XOR-MAPPED-ADDRESS attribute of the Binding success response.
 
-Ví dụ:
+Example:
 
 ~~~text
 Client local socket:     192.168.1.20:54000
@@ -89,36 +89,36 @@ Client  <-- Binding Success --  STUN server
                  XOR-MAPPED-ADDRESS = 198.51.100.25:62010
 ~~~
 
-Địa chỉ public mapping này được dùng để tạo **server-reflexive candidate**, thường viết tắt là srflx.
+This public mapped address is used to create a **server-reflexive candidate**, commonly abbreviated as srflx.
 
-### 3.1. STUN không mở port NAT theo cách bảo đảm
+### 3.1. STUN does not guarantee an open NAT port
 
-STUN không ra lệnh cho mọi router mở một cổng inbound cố định. Nó quan sát mapping được tạo khi client gửi request ra ngoài. Khả năng peer gửi packet ngược lại phụ thuộc hành vi NAT, firewall, mapping lifetime và việc connectivity check có tạo được đường đi phù hợp hay không.
+STUN does not instruct routers to open a permanent inbound port. It observes the mapping created when the client sends an outbound request. Whether a peer can send packets back depends on NAT behavior, firewall rules, mapping lifetimes, and whether connectivity checks establish a usable path.
 
-Ví dụ:
+For example:
 
-- Một số NAT tái sử dụng cùng mapping cho nhiều destination.
-- Một số NAT tạo mapping khác nhau tùy destination.
-- Firewall có thể chỉ nhận packet trả lời cho luồng outbound đã được cho phép.
-- Mapping có thể hết hạn nếu không có traffic duy trì.
+- Some NATs reuse the same mapping across multiple destinations.
+- Some NATs create different mappings depending on destination.
+- Firewalls may accept reply packets only for allowed outbound flows.
+- Mappings can expire without keepalive traffic.
 
-Vì vậy, biết XOR-MAPPED-ADDRESS chỉ là một phần của bài toán. ICE cần kiểm tra candidate pair thực tế bằng STUN connectivity checks.
+Thus, knowing XOR-MAPPED-ADDRESS is only part of the puzzle. ICE must test actual candidate pairs via STUN connectivity checks.
 
-### 3.2. STUN server không chuyển tiếp dữ liệu
+### 3.2. STUN servers do not forward data
 
-STUN server xử lý request và trả response. Sau khi client nhận server-reflexive address, media không đi qua STUN server. Nếu đường trực tiếp được thiết lập, peer trao đổi packet trực tiếp theo candidate pair đã chọn.
+A STUN server processes requests and returns responses. After the client receives its server-reflexive address, media does not pass through the STUN server. If a direct path is established, peers exchange packets directly over the selected candidate pair.
 
-Điều này giúp STUN nhẹ và ít tốn băng thông hơn TURN, nhưng STUN không thể giải quyết các mạng mà NAT/firewall không cho phép kết nối trực tiếp.
+This keeps STUN lightweight and low-bandwidth compared to TURN, but STUN cannot resolve networks where NAT/firewalls disallow direct connections.
 
-### 3.3. STUN không phải hệ thống xác thực người dùng
+### 3.3. STUN is not a user authentication system
 
-STUN Binding request thông thường không xác thực tài khoản ứng dụng. STUN có các cơ chế integrity/credential cho những usage nhất định, nhưng việc một client nhận được mapped address không chứng minh người dùng đã đăng nhập hoặc được phép tham gia phòng họp.
+Standard STUN Binding requests do not authenticate application accounts. STUN has integrity/credential mechanisms for certain usages, but receiving a mapped address does not prove a user is logged in or allowed into a meeting room.
 
-Authentication người dùng phải được thực hiện ở signaling/application server. TURN authentication là cơ chế riêng để kiểm soát việc sử dụng relay.
+User authentication must be enforced at the signaling/application server. TURN authentication is a separate mechanism to control relay usage.
 
-## 4. TURN hoạt động như thế nào?
+## 4. How does TURN work?
 
-**TURN (Traversal Using Relays around NAT)** cho phép client cấp phát một relay transport address trên TURN server. Peer gửi packet tới relay address đó; TURN server chuyển tiếp packet tới client đã tạo allocation và ngược lại.
+**TURN (Traversal Using Relays around NAT)** enables a client to allocate a relay transport address on a TURN server. Peers send packets to that relay address; the TURN server forwards packets to the client owning the allocation and vice versa.
 
 ~~~text
 Peer A                 TURN relay                  Peer B
@@ -132,64 +132,64 @@ Peer A                 TURN relay                  Peer B
    |<-- packet ------------|<--- packet --------------|
 ~~~
 
-TURN server có thể được đặt ở hạ tầng công cộng hoặc vùng mạng được thiết kế để nhận traffic từ các mạng bị hạn chế. Client có thể kết nối tới TURN bằng UDP, TCP hoặc TLS tùy server và browser hỗ trợ.
+TURN servers can be deployed on public infrastructure or network zones designed to receive traffic from restricted networks. Clients can connect to TURN over UDP, TCP, or TLS depending on server and browser support.
 
 ### 4.1. Allocation
 
-Allocation là trạng thái relay được tạo trên TURN server cho một client. Client gửi Allocate request; server xác thực credential, cấp relay address và giữ trạng thái allocation trong một khoảng thời gian có giới hạn.
+An allocation is relay state created on a TURN server for a client. The client sends an Allocate request; the server authenticates credentials, assigns a relay address, and maintains allocation state for a bounded lifetime.
 
-Response thành công chứa địa chỉ relay trong thuộc tính XOR-RELAYED-ADDRESS; nó cũng có thể chứa mapped address mà server nhìn thấy ở phía client. ICE dùng relay address để tạo **relay candidate**.
+A successful response includes the relay address in the XOR-RELAYED-ADDRESS attribute; it may also return the client's server-observed mapped address. ICE uses the relay address to create a **relay candidate**.
 
-TURN server phải quản lý:
+The TURN server must manage:
 
-- Allocation lifetime và refresh.
-- Credential và message integrity.
-- Permission cho peer address được phép gửi traffic tới allocation.
-- Channel binding nếu client dùng ChannelData để truyền hiệu quả hơn.
-- Quota số allocation, băng thông và relay port.
+- Allocation lifetimes and refreshes.
+- Credentials and message integrity.
+- Permissions for peer addresses allowed to send traffic to the allocation.
+- Channel bindings if the client uses ChannelData for lower overhead.
+- Quotas for allocation counts, bandwidth, and relay ports.
 
 ### 4.2. Permission
 
-Client cần tạo permission cho địa chỉ peer trước khi TURN server chuyển tiếp data từ peer tới allocation. Permission giới hạn IP peer nào được phép gửi packet vào relay allocation.
+The client must create a permission for a peer's address before the TURN server relays data from that peer to the allocation. Permissions restrict which peer IPs may send packets into the relay allocation.
 
-Permission có lifetime riêng và phải được refresh khi cần. Nó giúp hạn chế việc allocation trở thành một cổng nhận packet tùy ý từ mọi địa chỉ.
+Permissions have their own lifetimes and must be refreshed as needed. This helps prevent an allocation from becoming an open inbox accepting packets from arbitrary addresses.
 
 ### 4.3. Channel binding
 
-TURN có thể dùng ChannelBind để gắn một channel number với địa chỉ peer. Sau khi channel được thiết lập, data có thể được gửi dưới dạng ChannelData với overhead thấp hơn Data indication.
+TURN can use ChannelBind to associate a channel number with a peer address. Once a channel is bound, data can be sent as ChannelData with less overhead than Data indications.
 
-Channel number và permission là trạng thái của TURN allocation. Client phải refresh hoặc thiết lập lại khi trạng thái hết hạn.
+Channel numbers and permissions belong to the TURN allocation state. Clients must refresh or re-establish them when state expires.
 
-### 4.4. TURN chuyển tiếp packet, không đồng nghĩa giải mã media
+### 4.4. TURN forwards packets, not decrypted media
 
-Trong WebRTC thông thường, media được bảo vệ bằng DTLS-SRTP giữa hai endpoint. TURN relay chuyển tiếp packet mã hóa và không cần giải mã nội dung media để thực hiện relay. Tuy nhiên, TURN server vẫn quan sát được metadata mạng như địa chỉ client/peer, thời gian, kích thước và lưu lượng.
+In standard WebRTC, media is protected with DTLS-SRTP between the two endpoints. A TURN relay forwards encrypted packets and does not need to decrypt media content to relay it. However, the TURN server still observes network metadata such as client/peer addresses, timestamps, packet sizes, and traffic volume.
 
-TURN là một thành phần tin cậy về khả năng chuyển tiếp và tính sẵn sàng. Hãy chọn nhà cung cấp/hạ tầng, bảo vệ credential và giám sát relay traffic như một dịch vụ có chi phí và rủi ro vận hành.
+TURN is a trusted component for forwarding availability and reliability. Select providers/infrastructure carefully, protect credentials, and monitor relay traffic as a service with operational cost and risk.
 
-## 5. Bốn loại ICE candidate
+## 5. Four types of ICE candidates
 
-ICE dùng nhiều loại candidate để thử các đường truyền khác nhau:
+ICE uses several candidate types to probe different paths:
 
-| Candidate type | Ý nghĩa | Thường được tạo bởi |
+| Candidate type | Meaning | Typically created by |
 | --- | --- | --- |
-| host | Địa chỉ trên giao diện mạng của thiết bị, có thể là interface vật lý, VPN hoặc mạng nội bộ | ICE agent trên thiết bị |
-| srflx (server-reflexive) | Địa chỉ mapping mà STUN server quan sát được sau NAT | STUN Binding |
-| prflx (peer-reflexive) | Địa chỉ được phát hiện trong quá trình connectivity check với peer | ICE connectivity checks |
-| relay | Địa chỉ được cấp bởi relay server | TURN Allocate |
+| host | Address on a device's network interface, which may be physical, VPN, or internal network | ICE agent on the device |
+| srflx (server-reflexive) | Mapped address observed by a STUN server behind NAT | STUN Binding |
+| prflx (peer-reflexive) | Address discovered during connectivity checks with a peer | ICE connectivity checks |
+| relay | Address allocated by a relay server | TURN Allocate |
 
-Ví dụ candidate line trong SDP:
+Example candidate line in SDP:
 
 ~~~text
 a=candidate:4234997325 1 udp 2043278322 192.0.2.172 44323 typ host
 ~~~
 
-Các trường thể hiện foundation, component, transport, priority, address, port và type. Trong ví dụ, typ host chỉ ra candidate thuộc loại host.
+The fields represent foundation, component, transport, priority, address, port, and type. In the example, typ host denotes a host candidate.
 
-### 5.1. Candidate pair
+### 5.1. Candidate pairs
 
-Mỗi peer gửi danh sách candidate cho peer còn lại qua signaling. ICE ghép candidate local với candidate remote thành candidate pair và thử kết nối.
+Each peer sends its candidate list to the other peer via signaling. ICE pairs local candidates with remote candidates into candidate pairs and tests connectivity.
 
-Một pair có thể là:
+A pair may be:
 
 - host ↔ host.
 - srflx ↔ srflx.
@@ -197,29 +197,29 @@ Một pair có thể là:
 - relay ↔ host.
 - relay ↔ relay.
 
-ICE ưu tiên các pair theo priority và kiểm tra connectivity. Một candidate xuất hiện trong SDP chưa có nghĩa nó sẽ được chọn. Candidate pair chỉ có giá trị sau khi connectivity check thành công và được nomination theo quy trình ICE.
+ICE orders pairs by priority and tests connectivity. A candidate appearing in SDP does not mean it will be selected. A candidate pair is valid only after passing connectivity checks and nomination per the ICE process.
 
-### 5.1. Connectivity check dùng STUN nhưng không phải STUN Binding khám phá NAT
+### 5.1. Connectivity checks use STUN, not NAT-discovery STUN Binding
 
-ICE dùng STUN Binding request/response trên từng candidate pair để kiểm tra hai phía có thể trao đổi packet hay không. Những request này được xác thực bằng ICE credentials (ufrag/password) được thương lượng trong SDP và có các thuộc tính phục vụ kiểm tra integrity/role.
+ICE uses STUN Binding requests/responses over each candidate pair to verify whether both sides can exchange packets. These requests are authenticated using ICE credentials (ufrag/password) negotiated in SDP and carry attributes for integrity/role checks.
 
-ICE credentials ràng buộc connectivity check với ICE session. Chúng không phải mật khẩu đăng nhập ứng dụng và không thay thế xác thực participant trên signaling server.
+ICE credentials bind connectivity checks to the ICE session. They are not application login passwords and do not replace participant authentication on the signaling server.
 
-ICE còn dùng consent freshness để kiểm tra peer vẫn có thể nhận traffic và việc tiếp tục gửi packet còn được cho phép. Consent freshness giúp hạn chế gửi dữ liệu tới địa chỉ không còn phản hồi hoặc không còn consent; nó không chứng minh người dùng vẫn đăng nhập hay có quyền nghiệp vụ.
+ICE also uses consent freshness to verify the peer can still receive traffic and continuing to send packets remains permitted. Consent freshness helps stop sending data to unresponsive or unconsented addresses; it does not prove the user is still logged in or holds business authorization.
 
 ### 5.2. Trickle ICE
 
-Với Trickle ICE, candidate được gửi tới peer ngay khi thu thập được thay vì đợi gathering hoàn tất. Điều này giúp bắt đầu connectivity check sớm và giảm thời gian thiết lập cuộc gọi.
+With Trickle ICE, candidates are sent to the peer as soon as they are gathered instead of waiting for gathering to complete. This allows connectivity checks to begin early and reduces call setup time.
 
-Browser phát sự kiện icecandidate khi có candidate mới. Khi event.candidate là null, quá trình gathering đã hoàn tất theo API event model thông dụng.
+The browser fires an icecandidate event when a new candidate is available. When event.candidate is null, gathering has finished under the standard API event model.
 
-### 5.3. Candidate không phải danh tính
+### 5.3. Candidates are not identity
 
-IP address, port và candidate type chỉ mô tả đường truyền. Không dùng candidate để xác định người dùng, tổ chức hoặc quyền tham gia phiên. Signaling phải xác thực participant và ràng buộc candidate với đúng phiên đã được cấp quyền.
+IP addresses, ports, and candidate types describe only network paths. Never use candidates to identify users, organizations, or session authorization. Signaling must authenticate participants and bind candidates to the correct authorized session.
 
-## 6. Cấu hình STUN và TURN trong RTCPeerConnection
+## 6. Configuring STUN and TURN in RTCPeerConnection
 
-Browser nhận danh sách ICE server thông qua cấu hình RTCPeerConnection:
+The browser receives the list of ICE servers through the RTCPeerConnection configuration:
 
 ~~~js
 const pc = new RTCPeerConnection({
@@ -241,18 +241,18 @@ const pc = new RTCPeerConnection({
 });
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- urls chứa STUN/TURN URI mà ICE agent có thể dùng.
-- username và credential được dùng khi kết nối tới TURN server.
-- STUN Binding thông thường không cần username/credential như TURN Allocate.
-- iceTransportPolicy='all' cho phép ICE xem xét các candidate type phù hợp, gồm host, srflx và relay.
+- urls specifies STUN/TURN URIs the ICE agent may use.
+- username and credential are used when connecting to the TURN server.
+- Ordinary STUN Binding does not require username/credential like TURN Allocate.
+- iceTransportPolicy='all' allows ICE to consider appropriate candidate types, including host, srflx, and relay.
 
-Các địa chỉ và port trong ví dụ là giá trị minh họa. Production cần thay bằng STUN/TURN endpoint của tổ chức hoặc nhà cung cấp đã được cấu hình.
+The addresses and ports in the example are illustrative values. Production deployments must replace them with configured organizational or provider STUN/TURN endpoints.
 
-### 6.1. Chỉ sử dụng relay candidate
+### 6.1. Using only relay candidates
 
-Nếu ứng dụng cần tránh tiết lộ địa chỉ IP của thiết bị cho peer, có thể đặt:
+If the application needs to avoid exposing device IP addresses to peers, it can configure:
 
 ~~~js
 const pc = new RTCPeerConnection({
@@ -267,23 +267,23 @@ const pc = new RTCPeerConnection({
 });
 ~~~
 
-relay policy chỉ cho phép relay candidates được đưa vào pool candidate của ICE. Điều này buộc đường truyền sử dụng TURN nếu kết nối thành công, nhưng có thể tăng latency, băng thông relay và chi phí.
+The relay policy restricts ICE to putting only relay candidates into the candidate pool. This forces traffic over TURN when connected, though it can increase latency, relay bandwidth, and cost.
 
-Nếu TURN không truy cập được hoặc credential hết hạn, kết nối có thể thất bại vì host/srflx candidates đã bị loại khỏi lựa chọn.
+If TURN is unreachable or credentials expire, the connection can fail because host/srflx candidates have been excluded from selection.
 
-### 6.2. Cấu hình nhiều TURN transport
+### 6.2. Configuring multiple TURN transports
 
-Một số mạng chặn UDP nhưng cho phép TCP/TLS đi qua firewall. Có thể cung cấp nhiều TURN URL để browser thử các transport phù hợp:
+Some networks block UDP while permitting TCP/TLS through firewalls. Multiple TURN URLs can be supplied so the browser tries compatible transports:
 
-| URI | Ý nghĩa thường gặp |
+| URI | Common meaning |
 | --- | --- |
-| turn:turn.example.net:3478?transport=udp | TURN qua UDP |
-| turn:turn.example.net:3478?transport=tcp | TURN qua TCP |
-| turns:turn.example.net:5349?transport=tcp | TURN qua TLS/TCP |
+| turn:turn.example.net:3478?transport=udp | TURN over UDP |
+| turn:turn.example.net:3478?transport=tcp | TURN over TCP |
+| turns:turn.example.net:5349?transport=tcp | TURN over TLS/TCP |
 
-Không phải mọi browser hoặc hạ tầng đều hỗ trợ mọi tổ hợp giống nhau. Kiểm tra browser compatibility, firewall, TLS certificate và port range trong môi trường thực tế.
+Not every browser or infrastructure setup supports every combination identically. Test browser compatibility, firewalls, TLS certificates, and port ranges in the actual environment.
 
-### 6.3. Thu thập candidate bằng JavaScript
+### 6.3. Gathering candidates with JavaScript
 
 ~~~js
 const pc = new RTCPeerConnection({
@@ -314,38 +314,38 @@ const offer = await pc.createOffer();
 await pc.setLocalDescription(offer);
 ~~~
 
-Ví dụ trên chỉ thu thập candidate. Chưa có remote peer và chưa thực hiện connectivity check với peer, vì vậy không thể kết luận kết nối media/data thực tế sẽ thành công.
+The snippet above only gathers candidates. There is no remote peer and no peer connectivity checks run, so it cannot verify that real media/data connections will succeed.
 
-## 7. TURN credential và xác thực
+## 7. TURN credentials and authentication
 
-TURN relay tiêu thụ tài nguyên của server. Nếu cho phép anonymous allocation, người ngoài có thể dùng server làm relay và tạo chi phí băng thông hoặc abuse traffic. Production WebRTC nên bật cơ chế xác thực TURN và cấp credential theo người dùng/phiên.
+TURN relaying consumes server resources. Allowing anonymous allocations lets outsiders use the server as a relay and generate bandwidth costs or abusive traffic. Production WebRTC should enable TURN authentication and issue per-user/session credentials.
 
 ### 7.1. Long-term credentials
 
-TURN hỗ trợ cơ chế long-term credential với username, password, realm và nonce. Client dùng credential để xác thực request như Allocate và các thao tác liên quan.
+TURN supports long-term credentials using username, password, realm, and nonce. Clients use credentials to authenticate requests like Allocate and related operations.
 
-Không đặt username/password cố định có quyền sử dụng TURN trong JavaScript bundle hoặc HTML. Mọi người dùng có thể xem source, DevTools, network request hoặc cấu hình runtime để lấy credential.
+Do not place static usernames/passwords authorized to use TURN inside JavaScript bundles or HTML. Anyone can inspect source code, DevTools, network requests, or runtime configuration to extract credentials.
 
-### 7.2. Credential ngắn hạn qua backend
+### 7.2. Short-lived credentials via backend
 
-Một mô hình phổ biến:
+A common pattern:
 
-1. Người dùng đăng nhập ứng dụng qua HTTPS.
-2. Browser gọi endpoint backend để xin TURN credential.
-3. Backend kiểm tra session và quyền tham gia cuộc gọi.
-4. Backend tạo username/password có thời hạn ngắn theo cơ chế TURN provider hỗ trợ.
-5. Browser nhận credential và đưa vào RTCIceServer.
-6. TURN server xác thực credential và giới hạn allocation theo thời hạn/quota.
+1. The user logs into the application over HTTPS.
+2. The browser calls a backend endpoint to request TURN credentials.
+3. The backend verifies the session and call authorization.
+4. The backend generates a short-lived username/password using the mechanism supported by the TURN provider.
+5. The browser receives the credentials and passes them into RTCIceServer.
+6. The TURN server validates the credentials and enforces lifetime/quota limits on allocations.
 
-Backend giữ shared secret; browser chỉ nhận credential tạm thời được tạo cho phiên. Khi credential bị lộ, thời gian sử dụng và phạm vi thiệt hại bị giới hạn.
+The backend holds the shared secret; the browser receives only temporary credentials generated for the session. If credentials leak, the exposure window and impact remain bounded.
 
 ### 7.3. TURN REST-style temporary credentials
 
-coturn hỗ trợ mô hình xác thực dựa trên shared secret thường được gọi là TURN REST API/time-limited credentials. Một cách triển khai dùng username chứa timestamp hết hạn và user identifier; password được tính bằng HMAC với shared secret mà backend và TURN server cùng biết.
+coturn supports a shared-secret authentication model often called TURN REST API / time-limited credentials. One implementation embeds an expiration timestamp and user identifier into the username; the password is computed using an HMAC with a shared secret known to both the backend and TURN server.
 
-Đây là quy ước triển khai của hệ sinh thái coturn, không phải một HTTP REST API chung được TURN protocol bắt buộc. Hãy dùng cơ chế chính thức của TURN provider và thư viện phù hợp; không tự thiết kế định dạng credential khác với server.
+This is a coturn ecosystem implementation convention, not a universal HTTP REST API mandated by the TURN protocol. Use your TURN provider's official mechanism and standard libraries; do not invent custom credential formats incompatible with the server.
 
-Ví dụ cấu hình browser nhận credential từ backend:
+Example browser fetching credentials from backend:
 
 ~~~js
 async function getIceServers() {
@@ -355,7 +355,7 @@ async function getIceServers() {
   });
 
   if (!response.ok) {
-    throw new Error('Không lấy được TURN credentials');
+    throw new Error('Failed to fetch TURN credentials');
   }
 
   const data = await response.json();
@@ -374,81 +374,81 @@ const iceServers = await getIceServers();
 const pc = new RTCPeerConnection({ iceServers });
 ~~~
 
-Endpoint credential cần xác thực session, chống CSRF theo cơ chế HTTP của ứng dụng, rate limit và trả Cache-Control: no-store. Không ghi credential vào log hoặc analytics.
+The credential endpoint must authenticate sessions, defend against CSRF using the application's HTTP protections, rate-limit requests, and return Cache-Control: no-store. Do not write credentials into logs or analytics.
 
-### 7.4. Credential hết hạn không đồng nghĩa connection tự đóng
+### 7.4. Expired credentials do not immediately drop existing connections
 
-TURN credential được dùng để xác thực thao tác với TURN server. Khi credential hết hạn, allocation đang tồn tại có thể vẫn hoạt động cho tới khi lifetime/refresh hoặc policy của server yêu cầu xác thực lại. Không dựa vào việc credential hết hạn như cơ chế revoke tức thì.
+TURN credentials authenticate operations with the TURN server. When credentials expire, an active allocation may continue functioning until its lifetime/refresh or server policy triggers re-authentication. Do not rely on credential expiration as an instant revocation mechanism.
 
-Nếu cần thu hồi phiên, ứng dụng nên đóng RTCPeerConnection, ngừng sử dụng allocation, thu hồi session ở signaling/backend và áp dụng chính sách quota/credential của TURN server.
+To revoke a session, the application should close the RTCPeerConnection, tear down allocations, revoke the session on signaling/backend, and enforce TURN server quota/credential policies.
 
-## 8. Bảo vệ TURN server khỏi open relay và abuse
+## 8. Protecting TURN servers from open relay and abuse
 
-TURN server công khai là một dịch vụ có thể tiêu thụ nhiều băng thông. Cấu hình sai có thể cho phép bất kỳ ai dùng server làm relay.
+A public TURN server can consume substantial bandwidth. Misconfiguration may allow anyone to use the server as a relay.
 
-### 8.1. Không cho phép anonymous allocation trong production
+### 8.1. Disable anonymous allocations in production
 
-- Bật long-term credential hoặc cơ chế authentication secret phù hợp.
-- Tắt no-auth/anonymous access trên listener dành cho ứng dụng WebRTC.
-- Không dùng một credential tĩnh chung cho tất cả client.
-- Cấp credential ngắn hạn gắn với user/session.
-- Thu hồi shared secret nếu bị lộ và xoay vòng theo kế hoạch.
+- Enable long-term credentials or an appropriate authentication secret mechanism.
+- Disable no-auth/anonymous access on listeners serving WebRTC applications.
+- Never share a single static credential across all clients.
+- Issue short-lived credentials bound to users/sessions.
+- Revoke shared secrets if compromised and rotate them on schedule.
 
-### 8.2. Giới hạn allocation và lưu lượng
+### 8.2. Cap allocations and traffic
 
-Đặt giới hạn phù hợp cho:
+Set appropriate limits for:
 
-- Số allocation đồng thời trên mỗi user/account/IP.
-- Băng thông vào/ra và tổng lưu lượng theo phiên.
-- Thời gian allocation và refresh.
-- Dải relay port min/max trên firewall.
-- Kích thước packet và tần suất request.
-- Số kết nối đồng thời và tốc độ tạo phiên.
+- Concurrent allocations per user/account/IP.
+- Ingress/egress bandwidth and total volume per session.
+- Allocation lifetime and refresh intervals.
+- Relay port min/max range on the firewall.
+- Packet sizes and request rates.
+- Concurrent connections and session creation rate.
 
-Không đặt quota quá thấp khiến cuộc gọi hợp lệ bị ngắt; cần đo lưu lượng thực tế, peak concurrency và mức bitrate media.
+Do not set quotas so low that legitimate calls fail; measure real traffic, peak concurrency, and media bitrates.
 
-### 8.3. Bảo vệ listener và relay network
+### 8.3. Protect listeners and the relay network
 
-- Chỉ mở các listener UDP/TCP/TLS cần thiết.
-- Cấu hình firewall cho listener ports và relay port range.
-- Nếu server nằm sau NAT, cấu hình external/public IP mapping chính xác.
-- Dùng TLS certificate hợp lệ cho turns endpoint.
-- Giữ coturn và hệ điều hành được cập nhật.
-- Không công khai admin/metrics interface trên Internet nếu không cần.
-- Giới hạn relay traffic tới các dải địa chỉ phù hợp với chính sách mạng.
+- Open only required UDP/TCP/TLS listeners.
+- Configure firewalls for listener ports and the relay port range.
+- If the server sits behind NAT, configure external/public IP mappings accurately.
+- Use valid TLS certificates for turns endpoints.
+- Keep coturn and the operating system updated.
+- Do not expose admin/metrics interfaces to the Internet unnecessarily.
+- Restrict relay traffic to address ranges aligned with network policy.
 
-### 8.4. Tránh TURN server thành proxy cho địa chỉ nội bộ
+### 8.4. Prevent TURN from proxying to internal addresses
 
-TURN relay có thể gửi traffic tới peer address được client yêu cầu. Cần áp dụng chính sách chống truy cập tới các dải IP nội bộ, loopback, link-local hoặc địa chỉ hạ tầng nhạy cảm nếu mô hình triển khai yêu cầu. Kiểm tra khả năng peer address restriction và deny peer IP của TURN server.
+A TURN relay can send traffic to peer addresses requested by clients. Enforce policies blocking access to internal IP ranges, loopback, link-local, or sensitive infrastructure addresses when the deployment model requires it. Review peer address restrictions and deny-peer-ip capabilities of the TURN server.
 
-Đây là biện pháp quan trọng khi TURN server có thể được dùng bởi nhiều tenant hoặc client không hoàn toàn tin cậy. Không để TURN trở thành đường đi tới metadata endpoint hoặc dịch vụ quản trị trong mạng nội bộ.
+This is vital when a TURN server serves multiple tenants or partially trusted clients. Do not let TURN become a path to metadata endpoints or internal management services.
 
-### 8.5. Theo dõi dấu hiệu abuse
+### 8.5. Monitor signs of abuse
 
-Theo dõi:
+Monitor:
 
-- Số allocation theo user, IP, realm và thời gian.
-- Lưu lượng relay theo phiên và theo tenant.
-- Tỷ lệ authentication failure và stale credential.
-- Allocation tăng đột biến hoặc tồn tại bất thường.
-- Traffic tới destination/port không thuộc use case.
-- CPU, memory, network throughput và relay port exhaustion.
+- Allocations by user, IP, realm, and time.
+- Relay traffic per session and per tenant.
+- Authentication failure rates and stale credentials.
+- Sudden allocation spikes or abnormally long-lived allocations.
+- Traffic to destinations/ports outside expected use cases.
+- CPU, memory, network throughput, and relay port exhaustion.
 
-Khi phát hiện abuse, có thể revoke credential, chặn account/IP, giới hạn allocation, giảm quota hoặc cô lập relay node bị ảnh hưởng.
+Upon detecting abuse, revoke credentials, block accounts/IPs, throttle allocations, reduce quotas, or isolate affected relay nodes.
 
-## 9. IP privacy và lựa chọn đường truyền
+## 9. IP privacy and path selection
 
-ICE candidate có thể chứa địa chỉ IP của thiết bị hoặc địa chỉ NAT public. Khi candidate được gửi qua signaling tới peer, peer có thể biết thông tin mạng tương ứng.
+ICE candidates can contain device IP addresses or public NAT addresses. When candidates are sent over signaling to a peer, the peer may learn the corresponding network information.
 
-### 9.1. STUN có thể tiết lộ public mapped address
+### 9.1. STUN can reveal the public mapped address
 
-Server-reflexive candidate chứa địa chỉ public mà STUN server quan sát. Nó có thể cung cấp thông tin về mạng, nhà cung cấp Internet hoặc khu vực địa lý ở mức nhất định.
+Server-reflexive candidates hold the public address observed by the STUN server. It can reveal information about the network, ISP, or approximate geographic region.
 
-Host candidate cũng có thể tiết lộ địa chỉ interface nội bộ. Các browser hiện đại có thể dùng mDNS để che địa chỉ host trong một số tình huống, nhưng điều đó không thay thế việc đánh giá candidate và privacy policy.
+Host candidates can also reveal internal interface addresses. Modern browsers may use mDNS to mask host addresses in some cases, but that does not replace reviewing candidates and privacy policies.
 
-### 9.2. TURN-only giúp ẩn địa chỉ peer khỏi peer còn lại
+### 9.2. TURN-only hides peer addresses from the other peer
 
-Đặt iceTransportPolicy='relay' để ICE chỉ sử dụng relay candidate:
+Set iceTransportPolicy='relay' so ICE uses only relay candidates:
 
 ~~~js
 const pc = new RTCPeerConnection({
@@ -463,65 +463,65 @@ const pc = new RTCPeerConnection({
 });
 ~~~
 
-Peer nhận relay address của TURN server thay vì host/srflx candidate của thiết bị bên kia. Điều này giúp che địa chỉ IP thiết bị khỏi peer trong phạm vi kết nối WebRTC được cấu hình relay-only.
+The peer receives the TURN server's relay address instead of the other device's host/srflx candidates. This helps mask the device IP address from the peer within the scope of that relay-only WebRTC connection.
 
-Khi đánh giá privacy, hãy kiểm tra cả related address/related port trong candidate và SDP. Một relay candidate có thể có thông tin địa chỉ liên quan phục vụ chẩn đoán; không giả định chỉ đặt relay policy là mọi metadata địa chỉ đã được ẩn trong mọi browser. Dùng cơ chế privacy của browser, kiểm tra candidate thực tế và tránh chuyển tiếp hoặc ghi log trường địa chỉ không cần thiết.
+When evaluating privacy, also inspect related addresses/related ports inside candidates and SDP. A relay candidate may carry diagnostic related address metadata; do not assume setting relay policy hides all address metadata in every browser. Rely on browser privacy mechanisms, verify actual candidates, and avoid forwarding or logging unnecessary address fields.
 
-### 9.3. TURN-only không ẩn IP khỏi mọi bên
+### 9.3. TURN-only does not hide IPs from every party
 
-TURN-only không có nghĩa ẩn IP khỏi:
+TURN-only does not hide the IP from:
 
-- Website/signaling service mà người dùng truy cập qua HTTPS.
-- TURN server nhận kết nối relay.
-- Nhà mạng, VPN hoặc hạ tầng mạng trên đường tới TURN.
-- Dịch vụ khác mà browser gọi ngoài WebRTC.
+- The website/signaling service accessed over HTTPS.
+- The TURN server receiving the relay connection.
+- ISPs, VPNs, or network infrastructure along the path to TURN.
+- Other services called by the browser outside WebRTC.
 
-Nó chủ yếu giảm việc tiết lộ địa chỉ mạng của một peer cho peer còn lại. Nếu mục tiêu là ẩn địa chỉ khỏi website, cần cơ chế privacy ở client/network riêng; chỉ cấu hình TURN không giải quyết mục tiêu đó.
+It primarily reduces revealing one peer's network address to the other peer. If the goal is to hide the IP from the website itself, separate client/network privacy mechanisms are required; TURN configuration alone will not achieve that.
 
-### 9.4. Privacy và hiệu năng có đánh đổi
+### 9.4. Privacy vs. performance trade-offs
 
-| Lựa chọn | Quyền riêng tư với peer | Hiệu năng/chi phí |
+| Option | Peer privacy | Performance/cost |
 | --- | --- | --- |
-| ICE all, có direct candidate | Peer có thể thấy host hoặc srflx candidate tùy browser | Có cơ hội đi đường trực tiếp, thường giảm latency và relay cost |
-| ICE relay-only | Peer chỉ thấy relay candidate nếu cấu hình hoạt động đúng | Traffic qua TURN, tăng latency và băng thông server |
-| Chờ người dùng chấp nhận cuộc gọi rồi mới gửi candidate | Giảm việc tiết lộ IP/presence trước khi người dùng trả lời | Có thể tăng thời gian thiết lập sau khi accept |
+| ICE all, direct candidates allowed | Peer may see host or srflx candidates depending on browser | Opportunity for direct path, typically lower latency and relay cost |
+| ICE relay-only | Peer sees only relay candidates if configured properly | Traffic flows via TURN, increasing latency and server bandwidth |
+| Delay sending candidates until user accepts call | Reduces IP/presence exposure before answering | May slightly increase setup time after accept |
 
-Hãy giải thích trade-off cho sản phẩm. Một ứng dụng họp nội bộ có thể ưu tiên TURN để đáp ứng chính sách privacy; ứng dụng game thời gian thực có thể cần đường trực tiếp để giảm latency.
+Explain trade-offs to product stakeholders. An internal conferencing app might prioritize TURN to meet privacy policy; a real-time gaming app might require direct paths to minimize latency.
 
-## 10. Bảo mật signaling và ICE candidate
+## 10. Signaling and ICE candidate security
 
-STUN/TURN không thay thế signaling an toàn. Ứng dụng vẫn cần bảo vệ kênh trao đổi SDP và candidate.
+STUN/TURN do not replace secure signaling. Applications still need to protect the SDP and candidate exchange channel.
 
-- Dùng HTTPS/WSS cho signaling.
-- Xác thực người dùng và quyền tham gia room trước khi nhận offer/answer.
-- Chỉ chuyển candidate tới peer thuộc đúng session.
-- Ràng buộc candidate với call ID, participant và ICE generation.
-- Không cho client tự thêm peer vào room hoặc đổi recipient tùy ý.
-- Validate kích thước và cấu trúc SDP/candidate trước khi xử lý.
-- Không ghi toàn bộ SDP/candidate vào log công khai nếu chứa địa chỉ mạng hoặc identifier nhạy cảm.
-- Dùng cơ chế chống replay và kiểm soát trạng thái signaling phù hợp.
+- Use HTTPS/WSS for signaling.
+- Authenticate users and room permissions before accepting offers/answers.
+- Forward candidates only to peers in the matching session.
+- Bind candidates to call ID, participant, and ICE generation.
+- Do not let clients arbitrarily add peers to rooms or change recipients.
+- Validate SDP/candidate sizes and structures before processing.
+- Do not write full SDP/candidates into public logs if they contain network addresses or sensitive identifiers.
+- Apply replay protection and proper signaling state checks.
 
-Candidate exchange có thể được thực hiện qua WebSocket, nhưng WebSocket chỉ là transport của signaling. Nó không xác thực ICE candidate hoặc cấp relay allocation.
+Candidate exchange may run over WebSockets, yet WebSocket is only the signaling transport. It does not validate ICE candidates or grant relay allocations.
 
-## 11. Thực hành: quan sát STUN/TURN candidate trong browser
+## 11. Hands-on: observing STUN/TURN candidates in the browser
 
-Bài lab dùng browser hiện đại và Node.js 18 trở lên, không cần package ngoài. Node.js chỉ phục vụ trang lab trên localhost; STUN/TURN server phải là endpoint mà bạn được phép sử dụng.
+This lab uses a modern browser and Node.js 18 or later, with no external packages required. Node.js only serves the lab page on localhost; STUN/TURN servers must be endpoints you are authorized to use.
 
-Lab cho phép:
+The lab allows you to:
 
-- Nhập STUN URL.
-- Nhập TURN URL, temporary username và credential.
-- Chọn policy all hoặc relay.
-- Thu thập candidate và hiển thị type/protocol.
-- Không hiển thị raw candidate line hoặc IP address để tránh vô tình lộ thông tin mạng khi chụp màn hình.
+- Enter a STUN URL.
+- Enter a TURN URL, temporary username, and credential.
+- Choose all or relay policy.
+- Gather candidates and display type/protocol.
+- Omit raw candidate lines or IP addresses to avoid accidentally leaking network info in screenshots.
 
-Nếu chỉ có STUN server, bạn có thể quan sát host và srflx candidate. Muốn thấy relay candidate, cần TURN server đã cấp credential hợp lệ.
+With only a STUN server, you can observe host and srflx candidates. To observe relay candidates, a TURN server with valid issued credentials is required.
 
-### 11.1. Tạo file index.html
+### 11.1. Create index.html
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -555,7 +555,7 @@ Nếu chỉ có STUN server, bạn có thể quan sát host và srflx candidate.
 </head>
 <body>
   <h1>STUN and TURN candidate lab</h1>
-  <p>Nhập server được cấp cho lab. Không dùng credential production lâu dài.</p>
+  <p>Enter servers provisioned for the lab. Do not use long-lived production credentials.</p>
 
   <label>
     STUN URL
@@ -592,7 +592,7 @@ Nếu chỉ có STUN server, bạn có thể quan sát host và srflx candidate.
   <pre id="state">new</pre>
 
   <h2>Candidate summary</h2>
-  <pre id="candidates">Chưa thu thập candidate.</pre>
+  <pre id="candidates">No candidates gathered yet.</pre>
 
   <script>
     let pc = null;
@@ -611,7 +611,7 @@ Nếu chỉ có STUN server, bạn có thể quan sát host và srflx candidate.
     function showCandidates() {
       candidateOutput.textContent = candidates.size
         ? Array.from(candidates).sort().join('\n')
-        : 'Không có candidate nào được thu thập.';
+        : 'No candidates gathered.';
     }
 
     document.querySelector('#stop').addEventListener('click', () => {
@@ -640,7 +640,7 @@ Nếu chỉ có STUN server, bạn có thể quan sát host và srflx candidate.
         if (!username || !credential) {
           stateOutput.textContent = 'error';
           candidateOutput.textContent =
-            'TURN URL đã nhập nhưng thiếu username hoặc credential.';
+            'TURN URL entered but missing username or credential.';
           return;
         }
 
@@ -694,7 +694,7 @@ Nếu chỉ có STUN server, bạn có thể quan sát host và srflx candidate.
 </html>
 ~~~
 
-### 11.2. Tạo file server.mjs
+### 11.2. Create server.mjs
 
 ~~~js
 import { createServer } from 'node:http';
@@ -725,69 +725,69 @@ createServer(async (request, response) => {
     response.writeHead(500, {
       'Content-Type': 'text/plain; charset=utf-8',
     });
-    response.end('Không đọc được index.html');
+    response.end('Failed to read index.html');
   }
 }).listen(3000, () => {
   console.log('Open http://localhost:3000');
 });
 ~~~
 
-### 11.3. Chạy lab
+### 11.3. Run the lab
 
 ~~~bash
 node server.mjs
 ~~~
 
-Mở http://localhost:3000. Nhập STUN/TURN endpoint do tổ chức hoặc môi trường lab cấp. Nếu chưa có TURN credential, để trống TURN URL và chỉ thử STUN.
+Open http://localhost:3000. Enter the STUN/TURN endpoints provided by your organization or lab environment. If you do not have TURN credentials yet, leave TURN URL blank and test STUN only.
 
-### 11.4. Quan sát STUN candidate
+### 11.4. Observe STUN candidates
 
-1. Nhập STUN URL hợp lệ.
-2. Để TURN URL trống.
-3. Chọn policy all.
-4. Nhấn Gather candidates.
-5. Quan sát các candidate type được browser thu thập.
+1. Enter a valid STUN URL.
+2. Leave TURN URL blank.
+3. Select policy all.
+4. Click Gather candidates.
+5. Observe the candidate types gathered by the browser.
 
-Tùy mạng và browser, có thể thấy host và srflx candidate. Nếu STUN server không truy cập được, candidate srflx có thể không xuất hiện. Host candidate có thể được browser biểu diễn bằng mDNS hoặc ẩn theo privacy policy.
+Depending on network and browser, host and srflx candidates may appear. If the STUN server is unreachable, srflx candidates may not appear. Host candidates may be represented by mDNS or hidden per privacy policy.
 
-### 11.5. Quan sát relay candidate
+### 11.5. Observe relay candidates
 
-1. Nhập TURN URL.
-2. Nhập temporary username và credential hợp lệ.
-3. Chọn policy all.
-4. Nhấn Gather candidates.
-5. Tìm candidate có type=relay.
+1. Enter a TURN URL.
+2. Enter a valid temporary username and credential.
+3. Select policy all.
+4. Click Gather candidates.
+5. Look for a candidate with type=relay.
 
-Nếu relay candidate không xuất hiện, kiểm tra credential, TURN listener, DNS, firewall, relay port range và transport URL. Một TURN server có thể reachable trên listener nhưng relay port range lại bị firewall chặn.
+If no relay candidate appears, inspect credentials, the TURN listener, DNS, firewalls, relay port range, and transport URL. A TURN server can be reachable on its listener port while its relay port range is blocked by a firewall.
 
-### 11.6. Thử relay-only
+### 11.6. Test relay-only
 
-Chọn policy relay only rồi gather lại. Nếu TURN server và credential hợp lệ, các candidate được hiển thị phải thuộc loại relay. Nếu không có relay candidate, ICE không có đường candidate để sử dụng theo policy này.
+Select the relay only policy and gather again. If the TURN server and credentials are valid, displayed candidates must be of type relay. If no relay candidate is found, ICE has no usable paths under this policy.
 
-### 11.7. Giới hạn lab
+### 11.7. Lab limitations
 
-- Lab chỉ thu thập candidate; không tạo remote peer, không chạy connectivity check hai phía và không chọn selected candidate pair.
-- Candidate summary chỉ hiển thị type/protocol để tránh in địa chỉ IP ra màn hình.
-- STUN/TURN endpoint và credential phải được cấp riêng; giá trị example.net không phải server công khai có thể dùng.
-- Lab không kiểm tra chất lượng media, latency hoặc băng thông relay.
-- Browser có thể thay đổi cách hiển thị host candidate theo mDNS và chính sách privacy.
+- The lab only gathers candidates; it does not create a remote peer, run two-way connectivity checks, or pick a selected candidate pair.
+- The candidate summary prints only type/protocol to avoid printing IP addresses onscreen.
+- STUN/TURN endpoints and credentials must be provisioned separately; example.net values are not usable public servers.
+- The lab does not measure media quality, latency, or relay bandwidth.
+- Browsers may alter how host candidates appear based on mDNS and privacy policies.
 
-## 12. Chẩn đoán lỗi STUN/TURN
+## 12. Troubleshooting STUN/TURN
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | Check |
 | --- | --- | --- |
-| Không có srflx candidate | STUN DNS/port không truy cập được, UDP bị chặn hoặc Binding request thất bại | Kiểm tra DNS, firewall, STUN listener và ICE gathering log |
-| Không có relay candidate | TURN credential sai/hết hạn, Allocate bị từ chối hoặc relay port range bị chặn | Kiểm tra TURN auth, realm, expiry, listener và relay ports |
-| Có candidate nhưng ICE không connected | Candidate exchange lỗi, NAT/firewall chặn pair, peer không reachable | Kiểm tra signaling, connectivity checks và candidate pair state |
-| Chỉ hoạt động trên cùng Wi-Fi | Đường host candidate hoạt động nhưng NAT traversal qua Internet thất bại | Thêm STUN/TURN và thử mạng khác |
-| Hoạt động khi tắt VPN | VPN thay đổi route, UDP policy hoặc candidate/interface được sử dụng | Kiểm tra interface, DNS, UDP và TURN TCP/TLS fallback |
-| Relay-only thất bại | TURN không khả dụng hoặc credential không hợp lệ | Kiểm tra credential và relay port range trước khi đổi policy |
-| Cuộc gọi có độ trễ cao | Media đang đi qua TURN xa hoặc transport TCP/TLS qua mạng nghẽn | Kiểm tra selected candidate pair, region và relay transport |
-| TURN bill tăng đột biến | Open relay, credential bị lộ, allocation abuse hoặc bitrate/concurrency tăng | Kiểm tra quota, auth failures, allocation và traffic theo user/IP |
+| No srflx candidate | STUN DNS/port unreachable, UDP blocked, or Binding request failed | Check DNS, firewall, STUN listener, and ICE gathering logs |
+| No relay candidate | Wrong/expired TURN credential, Allocate rejected, or relay port range blocked | Check TURN auth, realm, expiry, listener, and relay ports |
+| Candidates exist but ICE never connects | Candidate exchange error, NAT/firewall blocks pair, peer unreachable | Check signaling, connectivity checks, and candidate pair states |
+| Works only on the same Wi-Fi | Host candidate path works, but NAT traversal across Internet fails | Add STUN/TURN and test across different networks |
+| Works when VPN is turned off | VPN alters routes, UDP policy, or used candidates/interfaces | Check interfaces, DNS, UDP, and TURN TCP/TLS fallback |
+| Relay-only fails | TURN unavailable or invalid credentials | Check credentials and relay port range before switching policy |
+| High call latency | Media routed via distant TURN or TCP/TLS transport over congested network | Check selected candidate pair, region, and relay transport |
+| TURN bill spikes unexpectedly | Open relay, leaked credentials, allocation abuse, or increased bitrate/concurrency | Audit quotas, auth failures, allocations, and traffic by user/IP |
 
-### 12.1. Dùng getStats để kiểm tra selected pair
+### 12.1. Using getStats to inspect the selected pair
 
-Khi đã kết nối với peer thật, getStats() có thể giúp xác định candidate pair đang được chọn:
+Once connected to a real peer, getStats() can help identify the currently selected candidate pair:
 
 ~~~js
 async function inspectSelectedCandidatePair(pc) {
@@ -836,96 +836,96 @@ async function inspectSelectedCandidatePair(pc) {
 }
 ~~~
 
-Candidate type local/remote cho biết đường truyền đang dùng host, srflx hay relay. Không log address/port nếu không cần cho chẩn đoán; đây là dữ liệu mạng có thể nhạy cảm.
+Local/remote candidate types indicate whether the path uses host, srflx, or relay. Do not log address/port unless required for diagnostics; these are potentially sensitive network data.
 
-## 13. Những lỗi cấu hình thường gặp
+## 13. Common configuration mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ STUN tự mở cổng NAT | Có srflx candidate nhưng peer vẫn không kết nối được | Dùng ICE connectivity checks và cung cấp TURN fallback |
-| Nghĩ STUN chuyển tiếp media | Kỳ vọng media đi qua STUN server | Dùng TURN khi cần relay |
-| Không cấu hình TURN vì STUN hoạt động trên Wi-Fi | Cuộc gọi lỗi ở mạng doanh nghiệp/di động | Cung cấp TURN UDP và TCP/TLS fallback |
-| Dùng TURN anonymous | Server có thể bị dùng làm open relay | Bật authentication, quota và credential ngắn hạn |
-| Nhúng shared secret trong JavaScript | Bất kỳ client nào cũng có thể tạo credential | Chỉ backend giữ secret và cấp temporary credential |
-| Dùng credential tĩnh cho mọi user | Credential bị lộ có phạm vi sử dụng rộng | Cấp username/password có expiry và gắn session/user |
-| Chỉ mở listener port mà quên relay range | Allocate thành công nhưng media không đi qua được | Mở relay port range trên firewall/NAT |
-| Nghĩ relay-only ẩn IP khỏi website | Website vẫn thấy IP qua HTTP/signaling; TURN cũng thấy IP client | Xác định rõ privacy cần bảo vệ khỏi peer hay khỏi service |
-| Log toàn bộ candidate | Lộ địa chỉ mạng và thông tin môi trường | Chỉ log type/protocol hoặc redact địa chỉ |
-| Không giới hạn allocation/bandwidth | Chi phí tăng và relay node có thể cạn tài nguyên | Quota theo user, rate limit và monitoring |
-| Dùng STUN/TURN credential làm user authentication | Credential relay không chứng minh quyền ứng dụng | Authentication ở signaling/backend; TURN credential chỉ cấp quyền dùng relay |
+| Assuming STUN opens NAT ports | Have srflx candidate yet peers still fail to connect | Use ICE connectivity checks and provide TURN fallback |
+| Thinking STUN relays media | Expect media to traverse the STUN server | Use TURN when relaying is needed |
+| Skipping TURN because STUN works on Wi-Fi | Calls fail on corporate/cellular networks | Provide TURN UDP and TCP/TLS fallback |
+| Allowing anonymous TURN | Server can be abused as an open relay | Enable authentication, quotas, and short-lived credentials |
+| Embedding shared secret in JavaScript | Any client can mint credentials | Keep secrets strictly on backend and issue temporary credentials |
+| Using static credentials for all users | Leaked credentials have broad blast radius | Issue expiring usernames/passwords tied to session/user |
+| Opening listener port but forgetting relay range | Allocate succeeds yet media fails to pass | Open relay port range on firewall/NAT |
+| Thinking relay-only hides IP from website | Website still sees IP via HTTP/signaling; TURN also sees client IP | Clarify whether privacy targets peers or services |
+| Logging all candidates | Leaks network addresses and environment info | Log only type/protocol or redact addresses |
+| Not capping allocations/bandwidth | Costs rise and relay nodes can exhaust resources | Enforce per-user quotas, rate limits, and monitoring |
+| Using STUN/TURN credentials as user authentication | Relay credentials do not prove application rights | Authenticate in signaling/backend; TURN credentials authorize relay use only |
 
-## 14. Checklist triển khai STUN/TURN
+## 14. STUN/TURN deployment checklist
 
-1. **Có ICE fallback đầy đủ:** thu thập host/srflx/relay candidate theo nhu cầu và kiểm tra connectivity pair.
-2. **Triển khai TURN production:** không dựa vào STUN đơn lẻ cho mọi loại mạng.
-3. **Hỗ trợ nhiều transport:** cân nhắc TURN UDP, TCP và TLS/TCP theo firewall/browser.
-4. **Bật TURN authentication:** không để listener production cho anonymous allocation.
-5. **Cấp credential ngắn hạn:** backend xác thực user/session rồi tạo credential theo provider.
-6. **Giữ shared secret ở server:** không gửi secret tới browser hoặc commit vào source control.
-7. **Giới hạn allocation:** quota theo user, IP, tenant và concurrency.
-8. **Giới hạn relay ports:** đồng bộ cấu hình server, NAT và firewall.
-9. **Chặn peer address nguy hiểm:** áp dụng restriction với loopback, private/link-local và hạ tầng nội bộ theo chính sách.
-10. **Bảo vệ signaling:** HTTPS/WSS, xác thực room và kiểm tra participant trước khi chuyển candidate.
-11. **Đánh giá IP privacy:** dùng relay-only khi cần che IP peer và chấp nhận trade-off.
-12. **Giảm dữ liệu log:** không ghi raw candidate hoặc TURN credential nếu không cần.
-13. **Theo dõi chi phí:** đo allocation, bytes relayed, bandwidth, latency và auth failures.
-14. **Kiểm thử nhiều mạng:** Wi-Fi gia đình, mạng di động, VPN và mạng doanh nghiệp có firewall.
-15. **Chuẩn bị sự cố:** biết cách rotate shared secret, revoke credential, block abuse và scale relay capacity.
+1. **Complete ICE fallback:** gather host/srflx/relay candidates as needed and verify pair connectivity.
+2. **Deploy production TURN:** do not rely on STUN alone across all network types.
+3. **Support multiple transports:** consider TURN UDP, TCP, and TLS/TCP per firewall/browser needs.
+4. **Enable TURN authentication:** never leave production listeners open to anonymous allocations.
+5. **Issue short-lived credentials:** backend authenticates user/session before minting provider credentials.
+6. **Keep shared secrets on server:** never send secrets to browsers or commit them to source control.
+7. **Cap allocations:** quotas per user, IP, tenant, and concurrency.
+8. **Bound relay ports:** align server configuration, NAT, and firewall rules.
+9. **Block dangerous peer addresses:** restrict loopback, private/link-local, and internal infrastructure per policy.
+10. **Protect signaling:** HTTPS/WSS, authenticate rooms, and verify participants before relaying candidates.
+11. **Evaluate IP privacy:** use relay-only when hiding peer IPs is required and accept the trade-offs.
+12. **Minimize log data:** avoid logging raw candidates or TURN credentials unnecessarily.
+13. **Track costs:** measure allocations, bytes relayed, bandwidth, latency, and auth failures.
+14. **Test diverse networks:** home Wi-Fi, cellular, VPN, and firewalled corporate networks.
+15. **Prepare for incidents:** know how to rotate shared secrets, revoke credentials, block abuse, and scale relay capacity.
 
-## 15. Những nhầm lẫn cần tránh
+## 15. Misconceptions to avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “STUN và TURN là cùng một dịch vụ.” | STUN khám phá mapped address và hỗ trợ checks; TURN cấp relay address và chuyển tiếp packet. |
-| “Có srflx candidate nghĩa là kết nối trực tiếp chắc chắn thành công.” | NAT/firewall có thể vẫn chặn candidate pair; ICE phải kiểm tra connectivity. |
-| “TURN chỉ là STUN có thêm IP.” | TURN duy trì allocation, permission/channel state và relay traffic. |
-| “Signaling server là STUN server.” | Signaling trao đổi SDP/candidate; STUN/TURN hỗ trợ tìm và chuyển tiếp đường media. |
-| “TURN giải mã media.” | Trong WebRTC thông thường, TURN chuyển tiếp packet DTLS-SRTP được mã hóa giữa các endpoint. |
-| “Credential TURN là credential đăng nhập ứng dụng.” | Nó chỉ xác thực việc sử dụng TURN relay; ứng dụng cần authentication riêng. |
-| “Credential hết hạn lập tức đóng mọi allocation.” | Allocation có lifetime/refresh riêng; cần cơ chế đóng phiên và revoke ở tầng ứng dụng. |
-| “Relay-only ẩn IP khỏi mọi bên.” | Nó giảm tiết lộ IP của peer cho peer còn lại; website và TURN server vẫn có thể biết IP client. |
-| “TURN càng nhiều server càng tốt.” | Cần chọn region, capacity, quota và fallback theo latency/chi phí thực tế. |
-| “Candidate line có thể log công khai.” | Candidate có thể chứa IP, port và thông tin mạng nhạy cảm. |
+| "STUN and TURN are the same service." | STUN discovers mapped addresses and supports checks; TURN allocates relay addresses and forwards packets. |
+| "Having an srflx candidate means direct connection is guaranteed." | NAT/firewalls can still block candidate pairs; ICE must verify connectivity. |
+| "TURN is just STUN with an extra IP." | TURN maintains allocations, permission/channel state, and relays traffic. |
+| "The signaling server is the STUN server." | Signaling exchanges SDP/candidates; STUN/TURN assist in finding and relaying media paths. |
+| "TURN decrypts media." | In standard WebRTC, TURN forwards DTLS-SRTP packets encrypted between endpoints. |
+| "TURN credentials are application login credentials." | They only authenticate TURN relay usage; the application needs separate authentication. |
+| "Expired credentials immediately close all allocations." | Allocations have separate lifetimes/refreshes; application-layer teardown and revocation are required. |
+| "Relay-only hides IP from everyone." | It reduces revealing one peer's IP to the other peer; the website and TURN server can still observe client IPs. |
+| "The more TURN servers, the better." | Choose regions, capacity, quotas, and fallbacks based on actual latency and cost. |
+| "Candidate lines can be logged publicly." | Candidates can reveal IPs, ports, and sensitive network details. |
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-assessment questions
 
-**Câu 1.** STUN Binding response cung cấp thông tin gì cho ICE?
+**Question 1.** What information does a STUN Binding response provide to ICE?
 
-**Gợi ý trả lời:** Nó cung cấp mapped/reflexive transport address mà STUN server quan sát, thường qua XOR-MAPPED-ADDRESS; ICE dùng nó để tạo server-reflexive candidate.
+**Suggested answer:** It provides the mapped/reflexive transport address observed by the STUN server, usually via XOR-MAPPED-ADDRESS; ICE uses it to create a server-reflexive candidate.
 
-**Câu 2.** Vì sao STUN không bảo đảm kết nối trực tiếp?
+**Question 2.** Why doesn't STUN guarantee a direct connection?
 
-**Gợi ý trả lời:** NAT mapping/filtering và firewall behavior có thể ngăn packet từ peer tới địa chỉ đã khám phá; ICE phải chạy connectivity checks.
+**Suggested answer:** NAT mapping/filtering and firewall behavior can block packets from a peer to the discovered address; ICE must run connectivity checks.
 
-**Câu 3.** TURN khác STUN ở điểm cốt lõi nào?
+**Question 3.** What is the core difference between TURN and STUN?
 
-**Gợi ý trả lời:** TURN cấp relay allocation và chuyển tiếp packet giữa client với peer; STUN Binding chỉ khám phá mapped address và không relay media.
+**Suggested answer:** TURN allocates a relay address and forwards packets between client and peer; STUN Binding only discovers mapped addresses and does not relay media.
 
-**Câu 4.** Bốn loại candidate trong ICE là gì?
+**Question 4.** What are the four candidate types in ICE?
 
-**Gợi ý trả lời:** host, server-reflexive, peer-reflexive và relay.
+**Suggested answer:** host, server-reflexive, peer-reflexive, and relay.
 
-**Câu 5.** Khi nào nên dùng iceTransportPolicy='relay'?
+**Question 5.** When should iceTransportPolicy='relay' be used?
 
-**Gợi ý trả lời:** Khi cần buộc traffic WebRTC đi qua TURN, ví dụ để hạn chế peer thấy địa chỉ IP của thiết bị; phải chấp nhận chi phí và latency cao hơn.
+**Suggested answer:** When WebRTC traffic must be forced through TURN, such as limiting peers from seeing device IP addresses, while accepting higher cost and latency.
 
-**Câu 6.** Vì sao không nhúng TURN shared secret trong JavaScript?
+**Question 6.** Why shouldn't TURN shared secrets be embedded in JavaScript?
 
-**Gợi ý trả lời:** Client có thể đọc source và runtime config; shared secret bị lộ sẽ cho phép tạo credential relay ngoài kiểm soát. Backend phải giữ secret và cấp credential ngắn hạn.
+**Suggested answer:** Clients can inspect source code and runtime configs; leaked shared secrets allow uncontrolled relay credential generation. The backend must hold the secret and issue short-lived credentials.
 
-**Câu 7.** TURN credential có thay thế application authentication không?
+**Question 7.** Do TURN credentials replace application authentication?
 
-**Gợi ý trả lời:** Không. Nó chỉ xác thực việc sử dụng relay; signaling/backend vẫn phải xác thực user và kiểm tra quyền tham gia phiên.
+**Suggested answer:** No. They only authenticate relay usage; signaling/backend must still authenticate users and check session permissions.
 
-**Câu 8.** Relay-only có ẩn IP khỏi website không?
+**Question 8.** Does relay-only hide the IP from the website?
 
-**Gợi ý trả lời:** Không. Nó chủ yếu che địa chỉ của peer khỏi peer còn lại; website và TURN server vẫn có thể quan sát IP của client.
+**Suggested answer:** No. It primarily masks a peer's address from the other peer; both the website and TURN server can still observe the client's IP.
 
-**Câu 9.** Vì sao cần giới hạn allocation và relay bandwidth?
+**Question 9.** Why must allocations and relay bandwidth be capped?
 
-**Gợi ý trả lời:** TURN chuyển tiếp traffic thực nên có thể bị lạm dụng để tạo chi phí, cạn relay port, băng thông hoặc tài nguyên server.
+**Suggested answer:** TURN forwards live traffic and can be abused to run up costs or exhaust relay ports, bandwidth, and server resources.
 
-## Tài liệu tham khảo
+## References
 
 - IETF — [RFC 8489: Session Traversal Utilities for NAT (STUN)](https://www.rfc-editor.org/rfc/rfc8489.html).
 - IETF — [RFC 8656: Traversal Using Relays around NAT (TURN)](https://www.rfc-editor.org/rfc/rfc8656.html).

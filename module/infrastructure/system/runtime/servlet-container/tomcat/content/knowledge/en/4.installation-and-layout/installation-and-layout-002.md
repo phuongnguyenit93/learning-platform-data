@@ -1,89 +1,89 @@
-# Phân biệt nhánh phiên bản, tính năng và bản vá
+# Distinguishing Version Branches, Features, and Patches
 
-Khi chọn Apache Tomcat cho một ứng dụng Java, cần xác định ba điều khác nhau: **nhánh phiên bản** mà hệ thống sẽ theo, **tập tính năng và chuẩn API** mà nhánh đó triển khai, và **bản phát hành cụ thể** đang cài đặt. Ba khái niệm này liên quan với nhau nhưng không thể thay thế cho nhau.
+When choosing Apache Tomcat for a Java application, three distinct aspects must be identified: the **version branch** the system will follow, the **feature set and API specifications** that branch implements, and the **specific release** being installed. These three concepts are related but not interchangeable.
 
-Ví dụ, `10.1.62` là một bản phát hành cụ thể thuộc nhánh `10.1.x`. Nhánh `10.1.x` triển khai Servlet 6.0 và yêu cầu Java 11 trở lên. Bản `10.1.62` chứa trạng thái mã nguồn, các sửa lỗi và thay đổi đã được đưa vào tới lần phát hành đó. Khi có `10.1.63`, ứng dụng vẫn ở nhánh `10.1.x`, nhưng đã chuyển sang một bản sửa đổi mới hơn.
+For example, `10.1.62` is a specific release belonging to the `10.1.x` branch. The `10.1.x` branch implements Servlet 6.0 and requires Java 11 or higher. Release `10.1.62` contains the source state, bug fixes, and changes integrated up to that release. When `10.1.63` arrives, the application remains on the `10.1.x` branch, but moves to a newer revision.
 
-Chọn đúng nhánh giúp ứng dụng tương thích với Java, Servlet API và thư viện đang sử dụng. Theo dõi đúng bản phát hành giúp hệ thống nhận được các sửa lỗi và cập nhật bảo mật. Nếu chỉ ghi nhận “đang dùng Tomcat 10” mà không ghi nhánh và số bản phát hành, thông tin đó chưa đủ để đánh giá tương thích hoặc rủi ro vận hành.
+Choosing the right branch ensures the application stays compatible with Java, the Servlet API, and libraries in use. Tracking the exact release ensures the system receives bug fixes and security updates. Simply recording "running Tomcat 10" without noting the branch and release number is insufficient for assessing compatibility or operational risk.
 
-## 1. Cách đọc số phiên bản Tomcat
+## 1. How to Read Tomcat Version Numbers
 
-### 1.1. Cấu trúc `X.Y.Z`
+### 1.1. The `X.Y.Z` Structure
 
-Tomcat dùng dạng số phiên bản `X.Y.Z`. Theo cách gọi trong tài liệu nâng cấp chính thức của dự án, `X.Y` là số phiên bản chính (major version number), còn `Z` là số sửa đổi (revision number) trong phiên bản đó.
+Tomcat uses the `X.Y.Z` version format. According to the terminology in the project's official upgrade documentation, `X.Y` is the major version number, while `Z` is the revision number within that version.
 
-Ví dụ:
+Example:
 
 ```text
 11.0.29
-│  │  └── Z: lần sửa đổi/phát hành trong nhánh 11.0
-│  └───── Y: thành phần của phiên bản chính
-└──────── X: thành phần của phiên bản chính
+│  │  └── Z: revision/release within the 11.0 branch
+│  └───── Y: component of the major version
+└──────── X: component of the major version
 
-Nhánh phát hành: 11.0.x
-Bản phát hành cụ thể: 11.0.29
+Release branch: 11.0.x
+Specific release: 11.0.29
 ```
 
-Các ví dụ sau giúp phân biệt loại nâng cấp:
+The following examples illustrate upgrade types:
 
-| Chuyển đổi | Cách phân loại theo tài liệu Tomcat | Ý nghĩa |
+| Transition | Classification per Tomcat Docs | Meaning |
 |---|---|---|
-| `9.0` → `10.1` | Major upgrade | Chuyển sang phiên bản chính khác; phải xem migration guide và kiểm tra tương thích ứng dụng/cấu hình |
-| `10.1.20` → `10.1.21` | Minor upgrade | Nâng cấp trong cùng phiên bản chính `10.1`, thường nhằm nhận sửa lỗi và cập nhật mới của nhánh |
-| `10.1.61` → `10.1.62` | Nâng bản phát hành trong cùng nhánh | Giữ nhánh `10.1.x`, chuyển sang revision mới hơn |
+| `9.0` → `10.1` | Major upgrade | Moving to a different major version; must read migration guides and verify app/config compatibility |
+| `10.1.20` → `10.1.21` | Minor upgrade | Upgrading within the same `10.1` major version, usually to get bug fixes and branch updates |
+| `10.1.61` → `10.1.62` | Release upgrade within the same branch | Staying on `10.1.x`, moving to a newer revision |
 
-Không nên áp dụng máy móc quy ước Semantic Versioning của một số thư viện JavaScript hoặc Maven để diễn giải số Tomcat. Tài liệu Tomcat gọi việc chuyển `10.1` sang `11.0` là major upgrade, còn chuyển `10.1.20` sang `10.1.21` là minor upgrade. Khi lập kế hoạch, hãy dùng thuật ngữ và migration guide của chính Tomcat.
+Do not mechanically apply Semantic Versioning conventions from JavaScript or Maven libraries to interpret Tomcat version numbers. Tomcat documentation calls moving from `10.1` to `11.0` a major upgrade, and moving from `10.1.20` to `10.1.21` a minor upgrade. When planning, use Tomcat's own terminology and migration guides.
 
-### 1.2. Nhánh phiên bản là gì?
+### 1.2. What is a Version Branch?
 
-Nhánh phiên bản (release branch hoặc release line) là dòng phát hành có cùng `X.Y`, ví dụ:
+A version branch (release branch or release line) is a series of releases sharing the same `X.Y`, for example:
 
-- `9.0.x`: các bản `9.0.120`, `9.0.123`, `9.0.124` thuộc cùng nhánh.
-- `10.1.x`: các bản `10.1.60`, `10.1.61`, `10.1.62` thuộc cùng nhánh.
-- `11.0.x`: các bản `11.0.27`, `11.0.28`, `11.0.29` thuộc cùng nhánh.
+- `9.0.x`: releases `9.0.120`, `9.0.123`, `9.0.124` belong to the same branch.
+- `10.1.x`: releases `10.1.60`, `10.1.61`, `10.1.62` belong to the same branch.
+- `11.0.x`: releases `11.0.27`, `11.0.28`, `11.0.29` belong to the same branch.
 
-Một nhánh có baseline API, mức Java tối thiểu, hành vi mặc định và chính sách hỗ trợ riêng. Các bản phát hành `Z` tiếp theo cập nhật nhánh đó theo changelog. Vì vậy, nhánh là lựa chọn kiến trúc và tương thích dài hạn; số `Z` là mức cập nhật cụ thể cần theo dõi thường xuyên.
+A branch has its own API baseline, minimum Java level, default behaviors, and support policy. Subsequent `Z` releases update that branch as documented in its changelog. Thus, the branch is an architectural and long-term compatibility choice; the `Z` number is the specific update level requiring regular tracking.
 
-### 1.3. Bản phát hành, bản vá và mã nguồn vá
+### 1.3. Releases, Patches, and Source Patches
 
-Trong trao đổi vận hành, từ “patch” thường được dùng theo hai nghĩa:
+In operational discussions, the word "patch" is commonly used in two senses:
 
-1. **Patch release / revision:** phần `Z` trong số phiên bản, chẳng hạn nâng từ `10.1.61` lên `10.1.62`.
-2. **Source patch:** một thay đổi mã nguồn cụ thể (diff hoặc commit) khắc phục lỗi hay lỗ hổng.
+1. **Patch release / revision:** the `Z` part of the version number, such as upgrading from `10.1.61` to `10.1.62`.
+2. **Source patch:** a specific source code change (diff or commit) fixing a bug or vulnerability.
 
-Hai khái niệm này khác nhau. Apache Tomcat thông thường không phát hành file binary patch riêng cho từng lỗ hổng. Để nhận bản sửa ở dạng binary, người vận hành phải nâng lên một bản Tomcat có chứa bản sửa đó. Dự án có thể công bố tham chiếu source patch/commit để tổ chức tự xây dựng bản Tomcat tùy chỉnh, nhưng việc tự áp dụng và kiểm thử bản vá nguồn là trách nhiệm của tổ chức.
+These two concepts are different. Apache Tomcat does not normally issue separate binary patch files for individual vulnerabilities. To receive fixes in binary form, operators must upgrade to a Tomcat release containing that fix. The project may publish source patch/commit references so organizations can build custom Tomcat binaries, but applying and testing source patches is the organization's responsibility.
 
-Không nên nhìn số `Z` rồi kết luận rằng bản phát hành chỉ chứa security fix. Changelog của một bản phát hành có thể liệt kê bug fix, security fix, cải tiến, tính năng, thay đổi mặc định và API bị deprecated. Cần đọc changelog của nhánh và các security advisory liên quan trước khi triển khai.
+Do not look at the `Z` number and assume a release only contains security fixes. A release changelog can list bug fixes, security fixes, enhancements, features, default changes, and deprecated APIs. Read the branch changelog and relevant security advisories before deploying.
 
-## 2. Nhánh phiên bản quyết định baseline tính năng và API
+## 2. Version Branches Determine Feature and API Baselines
 
-Tomcat là implementation của một tập con các công nghệ Jakarta EE/Java EE, tập trung vào Servlet, Pages (JSP), Expression Language, WebSocket, Annotations và Authentication. Tomcat không phải một Jakarta EE application server đầy đủ. Khi chọn phiên bản, hãy kiểm tra đúng các specification mà ứng dụng cần.
+Tomcat is an implementation of a subset of Jakarta EE/Java EE technologies, focusing on Servlet, Pages (JSP), Expression Language, WebSocket, Annotations, and Authentication. Tomcat is not a full Jakarta EE application server. When choosing a version, verify the exact specifications your application requires.
 
-### 2.1. Các nhánh đang được hỗ trợ
+### 2.1. Currently Supported Branches
 
-**Thông tin trong bảng** được đối chiếu với trang Apache Tomcat “Which Version Do I Want?” ngày 28/11/2026. Số bản phát hành mới nhất thay đổi theo thời gian; cần kiểm tra lại trước mỗi lần cài đặt hoặc nâng cấp.
+**Table information** was cross-checked against the Apache Tomcat "Which Version Do I Want?" page on 2026-11-28. Latest release numbers change over time; re-verify before every installation or upgrade.
 
-| Nhánh | Servlet | Pages (JSP) | EL | WebSocket | Authentication | Java tối thiểu được hỗ trợ | Bản phát hành mới nhất tại thời điểm đối chiếu |
+| Branch | Servlet | Pages (JSP) | EL | WebSocket | Authentication | Minimum Supported Java | Latest Release at Reference Date |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Tomcat `11.0.x` | 6.1 | 4.0 | 6.0 | 2.2 | 3.1 | Java 17 | `11.0.29` |
 | Tomcat `10.1.x` | 6.0 | 3.1 | 5.0 | 2.1 | 3.0 | Java 11 | `10.1.62` |
 | Tomcat `9.0.x` | 4.0 | 2.3 | 3.0 | 1.1 | JASPIC 1.1 | Java 8 | `9.0.124` |
 
-Ý nghĩa khi chọn nhánh:
+Implications when choosing a branch:
 
-- **Tomcat 11.0.x:** triển khai các specification thuộc Jakarta EE 11. Đây là nhánh phát triển hiện tại trong bảng hỗ trợ, yêu cầu Java 17 trở lên và phù hợp khi framework, thư viện cùng mã ứng dụng đã tương thích Jakarta Servlet 6.1.
-- **Tomcat 10.1.x:** triển khai các specification thuộc Jakarta EE 10, yêu cầu Java 11 trở lên. Đây là lựa chọn cho ứng dụng cần baseline Jakarta EE 10 hoặc cần thời gian chuẩn bị trước khi chuyển lên Tomcat 11.
-- **Tomcat 9.0.x:** triển khai các specification thuộc Java EE 8, yêu cầu Java 8 trở lên và vẫn dùng namespace `javax.*` cho các API Java EE tương ứng. Nhánh này hữu ích cho ứng dụng legacy chưa thể chuyển sang Jakarta, nhưng thời điểm kết thúc hỗ trợ 9.0.x đã được công bố là 31/03/2027.
+- **Tomcat 11.0.x:** implements Jakarta EE 11 specifications. This is the current development branch in the support matrix, requiring Java 17 or higher, and is suitable when frameworks, libraries, and application code are compatible with Jakarta Servlet 6.1.
+- **Tomcat 10.1.x:** implements Jakarta EE 10 specifications, requiring Java 11 or higher. This is the choice for applications needing a Jakarta EE 10 baseline or needing preparation time before moving to Tomcat 11.
+- **Tomcat 9.0.x:** implements Java EE 8 specifications, requiring Java 8 or higher and still using the `javax.*` namespace for corresponding Java EE APIs. This branch is useful for legacy applications unable to migrate to Jakarta yet, though the end-of-support date for 9.0.x has been announced as 2027-03-31.
 
-Các con số Java trong bảng là mức Java tối thiểu theo bảng hỗ trợ của dự án Tomcat, không phải khuyến nghị rằng mọi ứng dụng production nên dùng đúng phiên bản Java tối thiểu đó. Tổ chức còn phải xét chính sách hỗ trợ Java của nhà cung cấp, framework, driver, thư viện và hệ điều hành.
+The Java numbers in the table represent the minimum Java levels according to the Tomcat project's support matrix, not a recommendation that every production application run on that exact minimum Java version. Organizations must also factor in Java vendor support policies, frameworks, drivers, libraries, and operating systems.
 
-### 2.2. Tomcat 9 và Tomcat 10+ khác nhau ở namespace
+### 2.2. Tomcat 9 and Tomcat 10+ Differ in Namespace
 
-Ranh giới quan trọng giữa Tomcat 9 và Tomcat 10 là quá trình chuyển từ Java EE sang Jakarta EE. Các API được triển khai chuyển namespace chính từ `javax.*` sang `jakarta.*`.
+The critical boundary between Tomcat 9 and Tomcat 10 is the transition from Java EE to Jakarta EE. Implemented APIs shifted their primary namespace from `javax.*` to `jakarta.*`.
 
-Ví dụ:
+Examples:
 
-| API trên Tomcat 9 / Java EE | API trên Tomcat 10+ / Jakarta EE |
+| API on Tomcat 9 / Java EE | API on Tomcat 10+ / Jakarta EE |
 |---|---|
 | `javax.servlet.Servlet` | `jakarta.servlet.Servlet` |
 | `javax.servlet.http.HttpServlet` | `jakarta.servlet.http.HttpServlet` |
@@ -91,151 +91,151 @@ Ví dụ:
 | `javax.servlet.ServletContext` | `jakarta.servlet.ServletContext` |
 | `javax.websocket.Session` | `jakarta.websocket.Session` |
 
-Đây là thay đổi ở tên package và binary API. Một class đã biên dịch để triển khai `javax.servlet.Servlet` không tự động trở thành implementation của `jakarta.servlet.Servlet`. Do đó, một WAR chạy trên Tomcat 9 thường không thể được chép nguyên trạng sang Tomcat 10 hoặc 11 rồi kỳ vọng chạy bình thường.
+This is a change in package names and binary APIs. A class compiled to implement `javax.servlet.Servlet` does not automatically become an implementation of `jakarta.servlet.Servlet`. Consequently, a WAR running on Tomcat 9 generally cannot be copied as-is onto Tomcat 10 or 11 and expected to run normally.
 
-Không được thay thế hàng loạt mọi chuỗi `javax` thành `jakarta`. Nhiều package `javax.*` thuộc Java SE vẫn giữ nguyên, ví dụ `javax.sql.DataSource`, `javax.naming.InitialContext`, `javax.crypto` và `javax.net`. Chỉ chuyển các API thuộc Java EE/Jakarta EE đã đổi namespace, cùng dependency, descriptor và cấu hình liên quan.
+Do not blindly replace every `javax` string with `jakarta`. Many `javax.*` packages belong to Java SE and remain unchanged, such as `javax.sql.DataSource`, `javax.naming.InitialContext`, `javax.crypto`, and `javax.net`. Convert only Java EE/Jakarta EE APIs whose namespaces changed, along with related dependencies, descriptors, and configurations.
 
-Tomcat cung cấp Apache Tomcat Migration Tool for Jakarta EE để hỗ trợ chuyển ứng dụng. Với các phiên bản Tomcat 10 có hỗ trợ cơ chế chuyển đổi khi triển khai, ứng dụng Java EE có thể được đặt trong thư mục `$CATALINA_BASE/webapps-javaee` để Tomcat chuyển đổi rồi chép sang `webapps`. Cơ chế này giúp giảm thao tác thủ công, nhưng không thay thế việc kiểm thử framework, thư viện, reflection, cấu hình XML, serialized data và tích hợp bên ngoài.
+Tomcat provides the Apache Tomcat Migration Tool for Jakarta EE to help convert applications. On Tomcat 10 versions supporting deployment-time conversion, Java EE applications can be placed in `$CATALINA_BASE/webapps-javaee` for Tomcat to convert and copy into `webapps`. While this reduces manual effort, it does not replace testing frameworks, libraries, reflection, XML configurations, serialized data, and external integrations.
 
-### 2.3. Tomcat 10.0 và 10.1 không phải cùng trạng thái hỗ trợ
+### 2.3. Tomcat 10.0 and 10.1 Do Not Share the Same Support Status
 
-Tên “Tomcat 10” chưa đủ cụ thể. Nhánh `10.0.x` triển khai Jakarta EE 9 / Servlet 5.0, nhưng đã hết vòng đời hỗ trợ (EOL) ngày 31/10/2022. Nhánh `10.1.x` triển khai Jakarta EE 10 / Servlet 6.0 và là nhánh được hỗ trợ trong bảng hiện tại.
+Saying "Tomcat 10" is not specific enough. The `10.0.x` branch implements Jakarta EE 9 / Servlet 5.0, but reached end-of-life (EOL) on 2022-10-31. The `10.1.x` branch implements Jakarta EE 10 / Servlet 6.0 and is the supported branch in the current matrix.
 
-Khi hệ thống ghi “đã nâng lên Tomcat 10”, cần xác minh đầy đủ là `10.0.x` hay `10.1.x`. Không chọn nhánh `10.0.x` cho triển khai mới chỉ vì số major bắt đầu bằng 10.
+When a system states "upgraded to Tomcat 10," verify precisely whether it is `10.0.x` or `10.1.x`. Do not select `10.0.x` for new deployments just because the major number starts with 10.
 
-## 3. Vòng đời hỗ trợ và trạng thái phát hành
+## 3. Support Lifecycle and Release Status
 
-### 3.1. Supported, superseded, archived và EOL
+### 3.1. Supported, Superseded, Archived, and EOL
 
-Trang phiên bản của Apache phân loại các nhánh đang được hỗ trợ và các nhánh đã hết vòng đời. Trạng thái này ảnh hưởng trực tiếp đến khả năng nhận bản phát hành sửa lỗi và security fix.
+Apache's version page classifies supported branches and end-of-life branches. This status directly impacts the ability to receive bug-fix and security-fix releases.
 
-| Nhánh | Trạng thái theo thông tin đối chiếu 28/11/2026 | Mốc cần nhớ |
+| Branch | Status as of 2026-11-28 | Key Dates |
 |---|---|---|
-| `11.0.x` | Đang được hỗ trợ | Nhánh phát triển hiện tại; Java 17+ |
-| `10.1.x` | Đang được hỗ trợ | Jakarta EE 10; Java 11+ |
-| `9.0.x` | Đang được hỗ trợ, đã công bố ngày kết thúc | Hết hỗ trợ dự kiến/công bố ngày 31/03/2027 |
-| `10.0.x` | Superseded, EOL | 31/10/2022 |
-| `8.5.x` | Archived, EOL | 31/03/2024 |
-| `8.0.x` | Superseded, EOL | 30/06/2018 |
-| `7.0.x` | Archived, EOL | 31/03/2021 |
+| `11.0.x` | Supported | Current development branch; Java 17+ |
+| `10.1.x` | Supported | Jakarta EE 10; Java 11+ |
+| `9.0.x` | Supported, end date announced | Planned/announced end of support: 2027-03-31 |
+| `10.0.x` | Superseded, EOL | 2022-10-31 |
+| `8.5.x` | Archived, EOL | 2024-03-31 |
+| `8.0.x` | Superseded, EOL | 2018-06-30 |
+| `7.0.x` | Archived, EOL | 2021-03-31 |
 
-“Có thể tải xuống” không đồng nghĩa “đang được hỗ trợ”. Những bản cũ có thể vẫn nằm trong kho archive để phục vụ khôi phục hoặc nghiên cứu, nhưng không nên hiểu rằng dự án tiếp tục phát hành sửa lỗi cho chúng.
+"Available for download" does not mean "still supported." Older releases may remain in archive repositories for recovery or research, but you must not assume the project continues issuing fixes for them.
 
-Đối với Tomcat 9, dự án đã thông báo kết thúc hỗ trợ nhánh `9.0.x` vào 31/03/2027 và dự kiến cung cấp hỗ trợ mở rộng qua nhánh `9.1.x` sau khi `9.0.x` kết thúc. Tại thời điểm đối chiếu, không nên coi `9.1.x` là nhánh stable hiện hành nếu trang phiên bản chưa liệt kê nó trong danh sách đang được hỗ trợ. Hãy kiểm tra thông báo mới nhất trước khi lập kế hoạch dài hạn.
+For Tomcat 9, the project announced the end of support for `9.0.x` on 2027-03-31 and plans to offer extended support via a `9.1.x` branch after `9.0.x` ends. As of the reference date, do not treat `9.1.x` as an active stable branch if the versions page does not yet list it as supported. Check the latest announcements before long-term planning.
 
-### 3.2. Alpha, Beta và Stable
+### 3.2. Alpha, Beta, and Stable
 
-Khi một nhánh major mới bắt đầu, các bản phát hành có thể đi qua những mức trưởng thành khác nhau:
+When a new major branch begins, releases may pass through different maturity levels:
 
-- **Alpha:** đang phát triển, có thể còn thay đổi lớn và chưa phù hợp cho production.
-- **Beta:** đã trưởng thành hơn nhưng vẫn có thể còn chức năng chưa hoàn thiện hoặc lỗi cần xử lý; không nên mặc định ổn định cho production.
-- **Stable:** mức phát hành mà dự án định hướng sử dụng production. Stable vẫn có thể chứa lỗi nhỏ và tiếp tục được cập nhật bằng các bản phát hành tiếp theo.
+- **Alpha:** under active development, subject to major changes, and unsuitable for production.
+- **Beta:** more mature, but may still have incomplete features or bugs requiring fixes; should not be assumed production-stable by default.
+- **Stable:** the release level targeted by the project for production use. Stable releases may still contain minor bugs and continue receiving subsequent updates.
 
-Trạng thái stable không có nghĩa nhánh sẽ không còn thay đổi. Một nhánh stable vẫn có thể nhận bản phát hành mới để sửa lỗi, cập nhật bảo mật, bổ sung cải tiến hoặc đánh dấu API cũ là deprecated.
+Stable status does not mean the branch stops changing. A stable branch can still receive new releases for bug fixes, security updates, enhancements, or deprecating old APIs.
 
-### 3.3. EOL ảnh hưởng gì tới production?
+### 3.3. How Does EOL Affect Production?
 
-Khi một nhánh hết hỗ trợ:
+When a branch reaches end of support:
 
-1. Dự án có thể ngừng phát hành bản sửa chính thức cho nhánh đó.
-2. Lỗ hổng mới có thể được sửa ở nhánh còn hỗ trợ mà không có binary tương ứng cho nhánh EOL.
-3. Việc tuân thủ chính sách bảo mật hoặc kiểm toán có thể yêu cầu nâng cấp.
-4. Framework, thư viện và hệ sinh thái mới có thể ngừng kiểm thử với nhánh cũ.
-5. Đội vận hành phải tự chịu rủi ro duy trì hoặc sử dụng hỗ trợ từ nhà cung cấp bên ngoài.
+1. The project may stop publishing official fixes for that branch.
+2. New vulnerabilities may be fixed on supported branches without corresponding binaries for the EOL branch.
+3. Security policies or compliance audits may mandate an upgrade.
+4. New frameworks, libraries, and ecosystems may stop testing against the old branch.
+5. Operations teams must bear the risk of maintaining it themselves or rely on third-party vendor support.
 
-EOL không tự động làm máy chủ ngừng chạy. Ứng dụng có thể tiếp tục hoạt động về mặt kỹ thuật, nhưng rủi ro bảo mật và chi phí bảo trì tăng lên. Cần lập kế hoạch chuyển nhánh trước ngày EOL thay vì đợi đến khi xuất hiện lỗ hổng hoặc thư viện ngừng hỗ trợ.
+EOL does not automatically cause servers to stop running. Applications may continue working technically, but security risks and maintenance costs rise. Plan branch migrations before the EOL date instead of waiting until a vulnerability emerges or library support ends.
 
-## 4. Tính năng của nhánh và thay đổi trong từng bản phát hành
+## 4. Branch Features and Per-Release Changes
 
-### 4.1. Phân biệt ba tầng thay đổi
+### 4.1. Distinguishing Three Layers of Changes
 
-Khi đọc release note, hãy phân loại nội dung thành ba tầng:
+When reading release notes, categorize contents into three layers:
 
-| Tầng | Ví dụ | Ảnh hưởng thường gặp |
+| Layer | Examples | Typical Impact |
 |---|---|---|
-| Thay đổi của nhánh | Chuyển từ Servlet 4.0 sang 6.0; đổi `javax.servlet` sang `jakarta.servlet` | Có thể yêu cầu sửa mã nguồn, dependency, descriptor, framework và quy trình build |
-| Tính năng/cải tiến trong bản phát hành | Bổ sung hoặc cải tiến connector, TLS, HTTP/2, quản lý tài nguyên, logging hoặc clustering | Có thể cần cấu hình mới, kiểm thử tương thích và đánh giá hiệu năng |
-| Bug fix/security fix trong bản phát hành | Sửa lỗi xử lý request, JDBC pool, lỗi memory hoặc lỗ hổng bảo mật | Có thể cần nâng bản phát hành, regression test và kiểm tra hành vi liên quan |
+| Branch-level changes | Moving from Servlet 4.0 to 6.0; changing `javax.servlet` to `jakarta.servlet` | May require modifying source code, dependencies, descriptors, frameworks, and build pipelines |
+| Features/enhancements in a release | Adding or improving connectors, TLS, HTTP/2, resource management, logging, or clustering | May require new configuration, compatibility testing, and performance evaluation |
+| Bug fixes/security fixes in a release | Fixing request handling bugs, JDBC pool bugs, memory bugs, or security vulnerabilities | May require release upgrade, regression testing, and checking related behavior |
 
-Ranh giới này giúp đọc thông tin chính xác. Nhánh thường xác định baseline specification và mức API lớn. Tuy nhiên, không được giả định rằng mọi tính năng đều chỉ xuất hiện ở major branch mới: changelog của từng bản phát hành có thể ghi nhận feature, enhancement hoặc deprecation trong cùng một nhánh.
+This distinction helps interpret information accurately. The branch typically defines the specification baseline and major API level. However, do not assume every feature only arrives in a new major branch: individual release changelogs can introduce features, enhancements, or deprecations within the same branch.
 
-### 4.2. Tính năng có thể phụ thuộc môi trường
+### 4.2. Features Can Depend on the Environment
 
-Một tính năng được nhánh Tomcat hỗ trợ chưa chắc tự động hoạt động trong mọi cài đặt. Khả năng sử dụng có thể phụ thuộc:
+A feature supported by a Tomcat branch does not automatically work in every setup. Availability may depend on:
 
-- Phiên bản Java runtime và API mà JVM cung cấp.
-- Connector đang dùng, ví dụ NIO, NIO2 hoặc cấu hình protocol cụ thể.
-- Thư viện native như Tomcat Native/OpenSSL nếu tính năng hoặc cách triển khai yêu cầu.
-- Cấu hình trong `server.xml`, Context descriptor và cấu hình ứng dụng.
-- Proxy/load balancer, TLS termination và giao thức mà client thương lượng.
-- Phiên bản framework, driver JDBC và thư viện bên thứ ba.
+- The Java runtime version and APIs provided by the JVM.
+- The active Connector, such as NIO, NIO2, or specific protocol configurations.
+- Native libraries such as Tomcat Native/OpenSSL if required by the feature or deployment.
+- Configuration in `server.xml`, Context descriptors, and application settings.
+- Proxies/load balancers, TLS termination, and protocols negotiated by clients.
+- Framework versions, JDBC drivers, and third-party libraries.
 
-Ví dụ, Tomcat 9 hỗ trợ HTTP/2; từ Tomcat 9.0.0.M18, có thể dùng Java 9 trở lên hoặc cài Tomcat Native để đáp ứng yêu cầu triển khai HTTP/2. Tương tự, khả năng dùng OpenSSL, JSSE hoặc một giao thức TLS cụ thể phụ thuộc connector, native library và cấu hình. Vì vậy, khi đánh giá một feature, cần kiểm tra đồng thời release note, tài liệu cấu hình và môi trường runtime.
+For example, Tomcat 9 supports HTTP/2; starting from Tomcat 9.0.0.M18, Java 9+ or Tomcat Native can satisfy HTTP/2 deployment requirements. Similarly, using OpenSSL, JSSE, or a specific TLS protocol depends on the Connector, native libraries, and configuration. Therefore, when evaluating a feature, review the release notes, configuration documentation, and runtime environment together.
 
-### 4.3. Deprecation không đồng nghĩa bị xóa ngay
+### 4.3. Deprecation Does Not Mean Immediate Removal
 
-Một API hoặc cơ chế được đánh dấu deprecated có nghĩa dự án khuyến cáo chuyển sang cách khác và có thể loại bỏ nó trong phiên bản tương lai. Trong thời gian chuyển tiếp, tính năng đó có thể vẫn hoạt động, nhưng không nên xây dựng tính năng mới phụ thuộc vào nó nếu đã có phương án thay thế.
+Marking an API or mechanism as deprecated means the project recommends migrating to an alternative and may remove it in a future version. During the transition period, the feature may continue working, but you should not build new functionality depending on it when an alternative exists.
 
-Khi thấy một mục deprecated trong changelog:
+When encountering a deprecated entry in a changelog:
 
-1. Xác định chính xác thành phần bị deprecated: API, class, cấu hình, connector hay cơ chế bảo mật.
-2. Đọc ghi chú về phiên bản dự kiến loại bỏ nếu có.
-3. Tìm phương án thay thế được dự án khuyến nghị.
-4. Kiểm tra ứng dụng và cấu hình có sử dụng thành phần đó không.
-5. Lập kế hoạch thay thế trước khi nâng lên nhánh có thể xóa thành phần.
+1. Identify the exact deprecated component: API, class, configuration, connector, or security mechanism.
+2. Read any notes regarding the planned removal version.
+3. Find the project-recommended replacement.
+4. Check whether applications or configurations use that component.
+5. Plan a replacement before upgrading to a branch that may remove it.
 
-Ví dụ trong thông báo phát hành Tomcat tháng 11/2026, JAAS Realm được đánh dấu deprecated và thông báo sẽ bị loại bỏ trong Tomcat 12. Đây là thông tin cần đưa vào kế hoạch nâng cấp nếu hệ thống đang dùng Realm này.
+For example, in the November 2026 Tomcat release announcements, JAAS Realm was marked deprecated and slated for removal in Tomcat 12. This information must be factored into upgrade plans if a system uses that Realm.
 
-### 4.4. Ví dụ đọc release note của bản phát hành
+### 4.4. Example of Reading Release Notes
 
-Tại thời điểm đối chiếu 28/11/2026, các bản phát hành mới nhất trên ba nhánh được Apache công bố gồm:
+As of the reference date 2026-11-28, the latest releases announced by Apache on the three branches were:
 
-| Nhánh | Bản mới nhất được công bố | Ngày công bố trên trang dự án |
+| Branch | Latest Announced Release | Announcement Date on Project Page |
 |---|---|---|
-| `11.0.x` | `11.0.29` | 13/11/2026 |
-| `10.1.x` | `10.1.62` | 16/11/2026 |
-| `9.0.x` | `9.0.124` | 13/11/2026 |
+| `11.0.x` | `11.0.29` | 2026-11-13 |
+| `10.1.x` | `10.1.62` | 2026-11-16 |
+| `9.0.x` | `9.0.124` | 2026-11-13 |
 
-Các thông báo phát hành này nêu những nội dung như nhiều sửa lỗi cho `jdbc-pool`, deprecate JAAS Realm và deprecate EncryptInterceptor để chuyển sang TLS-PSK cho mã hóa lưu lượng cluster. Các bản phát hành cũng liên kết tới changelog riêng của từng nhánh để liệt kê đầy đủ thay đổi.
+These release announcements note items such as multiple fixes for `jdbc-pool`, deprecation of JAAS Realm, and deprecation of `EncryptInterceptor` in favor of TLS-PSK for cluster traffic encryption. The announcements also link to each branch's changelog for the full list of changes.
 
-Ví dụ, nếu một hệ thống đang chạy `10.1.61`, không nên chỉ đọc tiêu đề “10.1.62 released” rồi triển khai ngay. Hãy mở changelog từ `10.1.61` tới `10.1.62`, xác định sửa lỗi có liên quan tới JDBC pool, Realm, cluster encryption hoặc cấu hình đang dùng, rồi chạy kiểm thử phù hợp.
+For example, if a system runs `10.1.61`, do not just read the headline "10.1.62 released" and deploy immediately. Open the changelog from `10.1.61` to `10.1.62`, check for fixes affecting JDBC pools, Realms, cluster encryption, or active configurations, and run appropriate tests.
 
-## 5. Chọn nhánh Tomcat cho một ứng dụng Java
+## 5. Choosing a Tomcat Branch for a Java Application
 
-### 5.1. Thu thập điều kiện trước khi chọn
+### 5.1. Gather Prerequisites Before Choosing
 
-Trước khi quyết định nhánh, cần có các thông tin sau:
+Before deciding on a branch, obtain the following information:
 
-| Thông tin | Câu hỏi cần trả lời |
+| Aspect | Questions to Answer |
 |---|---|
-| Java runtime | Ứng dụng đang chạy Java nào? Có thể nâng JDK lên mức tối thiểu của nhánh mới không? |
-| Servlet namespace | Mã nguồn đang dùng `javax.servlet` hay `jakarta.servlet`? |
-| Servlet/JSP specification | Framework và ứng dụng cần mức specification nào? |
-| Framework | Spring, Struts, JSF hoặc framework khác có hỗ trợ nhánh Tomcat dự kiến không? |
-| Dependency | Driver, thư viện xác thực, logging, WebSocket và thư viện tích hợp có tương thích không? |
-| Cấu hình server | Có connector tùy chỉnh, Realm, Valve tùy biến, JNDI hoặc cấu hình cluster cần di chuyển không? |
-| Hỗ trợ | Nhánh dự kiến còn được Apache hỗ trợ trong thời gian vận hành mong muốn không? |
-| Môi trường | Có reverse proxy, native library, container image hoặc Tomcat embedded cần nâng cấp riêng không? |
+| Java runtime | Which Java does the app run? Can the JDK be upgraded to the new branch's minimum? |
+| Servlet namespace | Does the source code use `javax.servlet` or `jakarta.servlet`? |
+| Servlet/JSP specification | Which specification levels do the framework and app require? |
+| Framework | Do Spring, Struts, JSF, or other frameworks support the target Tomcat branch? |
+| Dependencies | Are drivers, auth libraries, logging, WebSocket, and integration libraries compatible? |
+| Server config | Are there custom Connectors, Realms, custom Valves, JNDI, or cluster configs to migrate? |
+| Support | Will the target branch remain Apache-supported over the desired operational lifespan? |
+| Environment | Are there reverse proxies, native libraries, container images, or embedded Tomcat instances needing separate upgrades? |
 
-Không chọn nhánh chỉ dựa trên số Java mới nhất hoặc số Tomcat lớn nhất. Tương thích ứng dụng và thời gian hỗ trợ phải được đánh giá cùng nhau.
+Do not pick a branch solely based on the newest Java number or highest Tomcat number. Application compatibility and support lifespan must be evaluated together.
 
-### 5.2. Ma trận quyết định minh họa
+### 5.2. Illustrative Decision Matrix
 
-| Tình huống | Nhánh nên đánh giá | Lý do và việc cần làm |
+| Scenario | Branch to Evaluate | Rationale and Action Items |
 |---|---|---|
-| Ứng dụng mới, framework đã hỗ trợ Jakarta Servlet 6.1 và Java 17+ | `11.0.x` | Chọn nhánh phát triển hiện tại; xác minh dependency và chạy kiểm thử tích hợp |
-| Ứng dụng cần Jakarta EE 10 / Servlet 6.0 hoặc framework chưa sẵn sàng cho 11 | `10.1.x` | Nhánh stable hỗ trợ Servlet 6.0, Java 11+; theo dõi lịch hỗ trợ và chuẩn bị bước nâng tiếp |
-| Ứng dụng legacy dùng `javax.servlet` và chưa thể chuyển đổi ngay | `9.0.x` trong thời gian chuyển tiếp | Còn hỗ trợ tại ngày đối chiếu nhưng đã có ngày EOL 31/03/2027; phải có kế hoạch chuyển Jakarta |
-| Hệ thống đang dùng `10.0.x` | Chuyển sang `10.1.x` hoặc nhánh mới hơn phù hợp | `10.0.x` đã EOL; kiểm tra migration guide và tương thích Jakarta EE 9 → 10 |
-| Hệ thống đang dùng `8.5.x` | Đánh giá đường nâng qua `9.0.x`, `10.1.x` hoặc `11.0.x` | `8.5.x` đã EOL; cần đọc migration guide của các nhánh đi qua và xử lý `javax` → `jakarta` nếu chuyển lên 10+ |
+| New app, framework supports Jakarta Servlet 6.1 and Java 17+ | `11.0.x` | Choose the current development branch; verify dependencies and run integration tests |
+| App needs Jakarta EE 10 / Servlet 6.0 or framework not ready for 11 | `10.1.x` | Stable branch supporting Servlet 6.0, Java 11+; monitor support schedule and prepare next step |
+| Legacy app using `javax.servlet` unable to convert immediately | `9.0.x` during transition | Still supported at reference date but EOL announced for 2027-03-31; must have a Jakarta migration plan |
+| System running `10.0.x` | Move to `10.1.x` or newer suitable branch | `10.0.x` is EOL; review migration guides and Jakarta EE 9 → 10 compatibility |
+| System running `8.5.x` | Evaluate upgrade path through `9.0.x`, `10.1.x`, or `11.0.x` | `8.5.x` is EOL; read migration guides of intermediate branches and handle `javax` → `jakarta` if moving to 10+ |
 
-Đối với ứng dụng đang ở Tomcat 9, lựa chọn tiếp tục chạy `9.0.x` chỉ nên là phương án chuyển tiếp có kiểm soát nếu chưa thể migrate ngay. Thời gian còn lại tới ngày kết thúc hỗ trợ phải được đưa vào kế hoạch release và ngân sách kỹ thuật.
+For applications on Tomcat 9, continuing on `9.0.x` should only be a controlled transition measure if immediate migration is not feasible. The remaining time until end of support must be budgeted into release schedules and engineering plans.
 
-### 5.3. Phân biệt Tomcat cài độc lập và Tomcat embedded
+### 5.3. Distinguishing Standalone Tomcat vs. Embedded Tomcat
 
-Tomcat cài độc lập (standalone) thường được nâng bằng cách thay distribution Tomcat và điều chỉnh cấu hình trong `CATALINA_BASE`. Tomcat embedded được đóng gói như dependency trong ứng dụng hoặc framework, nên phiên bản cần được quản lý qua build file, dependency management hoặc BOM.
+Standalone Tomcat is usually upgraded by replacing the Tomcat distribution and adjusting configurations in `CATALINA_BASE`. Embedded Tomcat is packaged as a dependency inside the application or framework, so its version must be managed via build files, dependency management, or a BOM.
 
-Ví dụ dependency embedded trong Maven:
+Example of an embedded dependency in Maven:
 
 ```xml
 <dependency>
@@ -245,252 +245,252 @@ Ví dụ dependency embedded trong Maven:
 </dependency>
 ```
 
-Đây là ví dụ minh họa cho một artifact và một phiên bản; ứng dụng thực tế có thể dùng Spring Boot BOM để quản lý đồng bộ nhiều module Tomcat. Không nên chỉ nâng `tomcat-embed-core` bằng tay nếu các module embed khác vẫn ở phiên bản không tương thích. Kiểm tra dependency tree để xác nhận các artifact Tomcat được căn chỉnh cùng một release line.
+This illustrates a single artifact and version; real-world applications may use the Spring Boot BOM to coordinate multiple Tomcat modules consistently. Do not manually bump only `tomcat-embed-core` while leaving other embedded modules on incompatible versions. Inspect the dependency tree to confirm Tomcat artifacts align on the same release line.
 
-Tài liệu nâng cấp Tomcat standalone không bao quát đầy đủ việc nâng Tomcat embedded. Với embedded, cần kiểm tra tài liệu framework, release notes của dependency và cấu hình build của ứng dụng.
+Standalone Tomcat upgrade documentation does not fully cover upgrading embedded Tomcat. For embedded setups, consult framework documentation, dependency release notes, and application build configurations.
 
-## 6. Cách đọc changelog và security advisory
+## 6. How to Read Changelogs and Security Advisories
 
-### 6.1. Đọc changelog đúng nhánh
+### 6.1. Read the Correct Branch Changelog
 
-Mỗi nhánh có changelog riêng. Khi đang chạy `10.1.61`, ưu tiên đọc changelog Tomcat 10.1 từ bản đang dùng tới bản dự kiến nâng. Khi đánh giá chuyển nhánh, đọc migration guide và changelog của từng phiên bản liên quan.
+Each branch has its own changelog. When running `10.1.61`, prioritize reading the Tomcat 10.1 changelog from your current version to the target version. When evaluating a branch transition, read the migration guides and changelogs for every involved version.
 
-Khi rà changelog, tìm các nhóm từ khóa:
+When scanning changelogs, look for keyword groups:
 
 - **Security:** CVE, vulnerability, denial of service, information disclosure, authentication, authorization, request smuggling.
 - **Connector/network:** HTTP, HTTP/2, TLS, OpenSSL, NIO, NIO2, AJP, WebSocket, proxy.
 - **Runtime:** memory leak, thread, classloader, lifecycle, shutdown, startup.
 - **Application APIs:** Servlet, JSP, EL, WebSocket, authentication, annotation, deprecation.
-- **Resources:** JNDI, JDBC pool, session, clustering, logging và quản lý tài nguyên.
+- **Resources:** JNDI, JDBC pool, session, clustering, logging, and resource management.
 
-Không chỉ đọc phần “Notable changes”. Phần này thường tóm tắt một số thay đổi nổi bật; changelog chi tiết mới liệt kê toàn bộ thay đổi của bản phát hành.
+Do not read only the "Notable changes" section. That section typically summarizes highlights; the detailed changelog lists every change in the release.
 
-### 6.2. Tra cứu security advisory
+### 6.2. Checking Security Advisories
 
-Trang bảo mật Apache Tomcat liệt kê lỗ hổng đã được xử lý theo các nhánh đang hỗ trợ và nhánh EOL. Với mỗi advisory, cần xác định:
+The Apache Tomcat security page lists vulnerabilities addressed across supported and EOL branches. For each advisory, determine:
 
-1. Phiên bản hoặc dải phiên bản bị ảnh hưởng.
-2. Điều kiện để khai thác, ví dụ connector, cấu hình, ứng dụng hoặc tính năng phải được bật.
-3. Mức độ tác động và khả năng ảnh hưởng tới môi trường thực tế.
-4. Phiên bản đầu tiên đã có bản sửa trên nhánh đang sử dụng.
-5. Biện pháp giảm thiểu tạm thời nếu chưa thể nâng cấp ngay.
+1. Affected versions or version ranges.
+2. Exploitation conditions, such as required connectors, configurations, applications, or enabled features.
+3. Severity and potential impact on your actual environment.
+4. First version containing the fix on your active branch.
+5. Temporary mitigations if immediate upgrade is not possible.
 
-Nếu một CVE được sửa ở bản phát hành cụ thể, hãy kiểm tra advisory để biết phiên bản đã sửa. Không giả định rằng cài đặt một bản mới ở nhánh khác sẽ tự động tương thích với ứng dụng hiện tại.
+If a CVE is fixed in a specific release, check the advisory to confirm the fixed version. Do not assume installing a new release on a different branch will automatically be compatible with your current application.
 
-### 6.3. Không nhầm bản vá upstream với bản vá của nhà cung cấp hệ điều hành
+### 6.3. Do Not Confuse Upstream Patches with OS Vendor Patches
 
-Một số hệ điều hành hoặc nhà cung cấp hỗ trợ có thể backport bản sửa vào package của họ mà không thay đổi số phiên bản upstream theo cách dễ nhận biết. Vì vậy, nếu Tomcat được cài bằng package manager, hãy kiểm tra:
+Some operating systems or support vendors backport fixes into their packages without changing the upstream version string in an obvious way. Therefore, if Tomcat is installed via a package manager, check:
 
-- Phiên bản upstream mà package dựa trên.
-- Release/revision riêng của package do nhà cung cấp phát hành.
-- Security advisory và changelog của nhà cung cấp.
-- Chính sách hỗ trợ và thời gian cung cấp bản sửa của package đó.
+- The upstream version the package is based on.
+- The vendor-specific package release/revision.
+- Vendor security advisories and package changelogs.
+- Support policies and fix delivery timelines for that package.
 
-Không so sánh riêng chuỗi `9.0.x` hoặc `10.1.x` rồi kết luận package của hệ điều hành có hay không có bản vá. Cần kiểm tra nguồn phát hành thực tế.
+Do not compare only strings like `9.0.x` or `10.1.x` and conclude whether an OS package has or lacks a patch. Verify against the actual distribution source.
 
-## 7. Quy trình nâng cấp trong cùng một nhánh
+## 7. Upgrading Within the Same Branch
 
-Nâng từ `10.1.61` lên `10.1.62` giữ nguyên nhánh `10.1.x`, nhưng vẫn cần kiểm tra release note và xác minh sau triển khai.
+Upgrading from `10.1.61` to `10.1.62` stays on the `10.1.x` branch, yet still requires reviewing release notes and verifying post-deployment.
 
-### 7.1. Trước khi nâng cấp
+### 7.1. Before Upgrading
 
-1. Ghi nhận phiên bản Tomcat, Java, hệ điều hành, connector, native library và cách cài đặt.
-2. Xác định Tomcat standalone hay embedded.
-3. Đọc changelog từ phiên bản hiện tại tới phiên bản đích và các security advisory mới.
-4. Xác định thay đổi ảnh hưởng cấu hình, dependency hoặc hành vi ứng dụng.
-5. Lưu artifact hiện tại, cấu hình đã chỉnh sửa, secret reference và phương án rollback.
-6. Kiểm thử trên môi trường staging có Java và cấu hình tương đương production.
+1. Document current Tomcat, Java, OS, connector, native library versions, and installation method.
+2. Determine whether Tomcat is standalone or embedded.
+3. Read changelogs from current to target version and recent security advisories.
+4. Identify changes affecting configuration, dependencies, or application behavior.
+5. Save the current artifact, customized configurations, secret references, and rollback plan.
+6. Test in a staging environment matching production Java and configuration.
 
-### 7.2. Nâng cấp Tomcat standalone
+### 7.2. Upgrading Standalone Tomcat
 
-Với cài đặt có phân tách `CATALINA_HOME` và `CATALINA_BASE`, có thể giữ dữ liệu cấu hình riêng trong `CATALINA_BASE` và cập nhật distribution ở `CATALINA_HOME` theo quy trình của tổ chức. Cách bố trí thực tế cần được kiểm tra trước khi thay thế file.
+In setups separating `CATALINA_HOME` and `CATALINA_BASE`, you can keep configuration data in `CATALINA_BASE` and update the distribution in `CATALINA_HOME` per organizational procedures. Verify the actual directory layout before replacing files.
 
-Ví dụ kiểm tra phiên bản trên Linux:
+Example version check on Linux:
 
 ```bash
 "$CATALINA_HOME/bin/version.sh"
 java -version
 ```
 
-Trên Windows:
+On Windows:
 
 ```bat
 "%CATALINA_HOME%\bin\version.bat"
 java -version
 ```
 
-Các lệnh này giúp xác minh phiên bản Tomcat và JVM mà script đang sử dụng. Nếu service được khởi chạy bằng một service wrapper, container image hoặc systemd unit riêng, cần kiểm tra đúng đường dẫn và biến môi trường của tiến trình thực tế.
+These commands verify the Tomcat and JVM versions used by the scripts. If the service is launched by a service wrapper, container image, or separate systemd unit, verify the exact paths and environment variables of the actual process.
 
-Sau khi triển khai bản mới:
+After deploying the new version:
 
-- Khởi động Tomcat và kiểm tra log startup.
-- Xác minh đúng Java runtime, Tomcat version và connector.
-- Kiểm tra ứng dụng đã được deploy và Context ở trạng thái hoạt động.
-- Chạy health check, smoke test và test các luồng quan trọng.
-- Kiểm tra access log, exception, thread, connection pool, memory và latency.
-- Giữ bản cũ và cấu hình rollback cho tới khi hệ thống ổn định theo thời gian quan sát đã định.
+- Start Tomcat and inspect startup logs.
+- Verify the correct Java runtime, Tomcat version, and Connectors.
+- Confirm applications deployed and Contexts are running.
+- Run health checks, smoke tests, and critical flow tests.
+- Monitor access logs, exceptions, threads, connection pools, memory, and latency.
+- Retain the old version and rollback config until the system stabilizes over the defined observation window.
 
-### 7.3. Cập nhật package hoặc container image
+### 7.3. Updating Packages or Container Images
 
-Nếu Tomcat được cài bằng package manager, cập nhật theo repository và chính sách của nhà cung cấp. Kiểm tra package changelog và security advisory để biết package có chứa bản sửa upstream nào.
+If Tomcat is installed via a package manager, update following repository and vendor policies. Check package changelogs and security advisories to see which upstream fixes are included.
 
-Nếu chạy bằng container image, cập nhật tag hoặc digest image theo quy trình build/deploy. Không dùng tag `latest` như một cơ chế kiểm soát phiên bản production. Nên khóa phiên bản hoặc digest, kiểm tra base image, JDK, Tomcat và cấu hình entrypoint trong cùng một artifact phát hành.
+If running via container image, update the image tag or digest per build/deploy workflows. Do not use the `latest` tag as a production version control mechanism. Pin versions or digests, and verify base image, JDK, Tomcat, and entrypoint configs within the same release artifact.
 
-### 7.4. Khi nào cần rollback?
+### 7.4. When to Roll Back?
 
-Rollback nếu bản mới gây lỗi nghiêm trọng về startup, request routing, TLS, authentication, session, database hoặc hiệu năng vượt ngưỡng vận hành. Khi rollback, khôi phục cả artifact và các thay đổi cấu hình/dependency tương ứng; chỉ thay binary mà giữ cấu hình đã đổi có thể không đưa hệ thống về trạng thái cũ.
+Roll back if the new release causes critical failures in startup, request routing, TLS, authentication, sessions, database access, or performance beyond operational thresholds. When rolling back, restore both the artifact and corresponding config/dependency changes; swapping only the binary while keeping modified configs may fail to restore the prior state.
 
-Không rollback một bản sửa bảo mật để quay lại trạng thái dễ bị khai thác mà không có quyết định rủi ro được phê duyệt. Nếu bản mới có vấn đề, tìm bản phát hành kế tiếp đã khắc phục hoặc phương án giảm thiểu phù hợp.
+Do not roll back a security fix to a vulnerable state without an approved risk decision. If the new release introduces an issue, look for a subsequent fixed release or suitable mitigation.
 
-## 8. Quy trình nâng cấp giữa các nhánh
+## 8. Upgrading Across Branches
 
-Nâng từ Tomcat 9 lên 10.1 hoặc 11 là thay đổi lớn vì vừa đổi nhánh, vừa thay đổi nền tảng API từ Java EE sang Jakarta EE. Nâng từ 10.1 lên 11 cũng là major upgrade theo cách gọi của Tomcat, dù cả hai đều dùng namespace `jakarta.*`.
+Upgrading from Tomcat 9 to 10.1 or 11 is a major change because it switches branches and shifts the API platform from Java EE to Jakarta EE. Moving from 10.1 to 11 is also a major upgrade in Tomcat terminology, even though both use the `jakarta.*` namespace.
 
-### 8.1. Không sao chép nguyên cấu hình cũ sang distribution mới
+### 8.1. Do Not Copy Old Configurations Verbatim to a New Distribution
 
-Tài liệu nâng cấp khuyến nghị bắt đầu từ một bản cài đặt Tomcat mới (stock installation), sau đó điều chỉnh các file cấu hình mới để đáp ứng môi trường. `server.xml` là file quan trọng cần rà soát vì cấu trúc và thuộc tính có thể thay đổi qua các phiên bản.
+Upgrade documentation recommends starting from a fresh Tomcat installation (stock installation) and adjusting the new configuration files to suit the environment. `server.xml` is critical to review because structure and attributes can change across versions.
 
-Các file thường cần so sánh và chuyển cấu hình có chọn lọc gồm:
+Files typically needing comparison and selective migration include:
 
 - `conf/server.xml`
 - `conf/web.xml`
 - `conf/context.xml`
 - `conf/tomcat-users.xml`
 - `conf/logging.properties`
-- `bin/setenv.sh` hoặc `bin/setenv.bat` nếu có
+- `bin/setenv.sh` or `bin/setenv.bat` if present
 - `conf/catalina.properties`
 - `conf/catalina.policy`
-- `conf/jaspic-providers.xml` nếu phiên bản và ứng dụng còn sử dụng
+- `conf/jaspic-providers.xml` if still used by the version and application
 
-Hãy phân biệt cấu hình mặc định của distribution mới với phần tùy chỉnh của tổ chức. Chỉ chuyển các thay đổi còn cần thiết và kiểm tra thuộc tính đã bị loại bỏ, deprecated hoặc đổi ý nghĩa.
+Distinguish default configurations of the new distribution from organizational customizations. Migrate only still-needed changes and check for removed, deprecated, or semantically altered attributes.
 
-### 8.2. Đọc tất cả migration guide đi qua
+### 8.2. Read All Intermediate Migration Guides
 
-Nếu nâng qua nhiều nhánh, hãy đọc migration guide của các phiên bản nằm giữa. Ví dụ, từ Tomcat 8.5 lên Tomcat 10.1 cần xem migration guide của Tomcat 9.0, Tomcat 10.0 và Tomcat 10.1. Nếu nâng tiếp lên 11.0, cần xem thêm migration guide 11.0.
+If jumping across multiple branches, read the migration guides for all intermediate versions. For instance, moving from Tomcat 8.5 to Tomcat 10.1 requires reading the migration guides for Tomcat 9.0, Tomcat 10.0, and Tomcat 10.1. Moving further to 11.0 requires reading the 11.0 migration guide as well.
 
-Lý do là thay đổi có thể được giới thiệu ở một nhánh trung gian, dù phiên bản đích không nhắc lại toàn bộ chi tiết. Đọc tuần tự giúp phát hiện API bị loại bỏ, cấu hình không còn được hỗ trợ, thay đổi mặc định và yêu cầu Java mới.
+This is because changes may be introduced in an intermediate branch without the target version repeating every detail. Sequential reading helps uncover removed APIs, unsupported configs, default shifts, and new Java requirements.
 
-### 8.3. Các lớp cần kiểm thử khi chuyển nhánh
+### 8.3. Layers to Test When Switching Branches
 
-| Khu vực | Kiểm tra |
+| Area | Checks |
 |---|---|
-| Java runtime | JDK có đạt mức tối thiểu và tương thích với framework/driver không? |
-| Servlet API | `javax.*` hay `jakarta.*`; dependency nào cần nâng? |
-| Build | Compiler, Maven/Gradle plugin, BOM và dependency tree có thống nhất không? |
-| WAR | Descriptor, annotation, web fragment, JSP và tag library có chạy không? |
-| Security | Realm, authentication, authorization, TLS và cookie/session có giữ hành vi đúng không? |
-| Connector | HTTP, HTTP/2, AJP, proxy, TLS và timeout có hoạt động không? |
-| Resource | JNDI, DataSource, JDBC driver, pool và transaction có hoạt động không? |
-| Logging/monitoring | Access log, JULI, JMX, metric và cảnh báo có còn hoạt động không? |
-| Clustering/session | Replication, route, serialization và failover có tương thích không? |
-| Vận hành | Startup/shutdown, deploy/redeploy, health check, backup và rollback có hoàn chỉnh không? |
+| Java runtime | Does the JDK meet the minimum and remain compatible with frameworks/drivers? |
+| Servlet API | `javax.*` vs. `jakarta.*`; which dependencies need upgrading? |
+| Build | Are compiler, Maven/Gradle plugins, BOM, and dependency tree consistent? |
+| WAR | Do descriptors, annotations, web fragments, JSPs, and tag libraries run? |
+| Security | Do Realms, authentication, authorization, TLS, and cookies/sessions behave correctly? |
+| Connector | Do HTTP, HTTP/2, AJP, proxies, TLS, and timeouts work? |
+| Resources | Do JNDI, DataSources, JDBC drivers, pools, and transactions work? |
+| Logging/monitoring | Do access logs, JULI, JMX, metrics, and alerts still function? |
+| Clustering/session | Are replication, routing, serialization, and failover compatible? |
+| Operations | Are startup/shutdown, deploy/redeploy, health checks, backups, and rollbacks intact? |
 
-### 8.4. Lộ trình chuyển `javax` sang `jakarta`
+### 8.4. Roadmap for Converting `javax` to `jakarta`
 
-Với ứng dụng đang ở Tomcat 9:
+For applications currently on Tomcat 9:
 
-1. Kiểm kê toàn bộ API `javax.servlet`, `javax.websocket` và API Java EE liên quan trong mã nguồn, dependency, JSP và descriptor.
-2. Xác minh framework phiên bản mới có hỗ trợ Jakarta EE tương ứng.
-3. Nâng dependency và plugin build sang phiên bản Jakarta-compatible.
-4. Chuyển package/import, annotation, XML descriptor và cấu hình tích hợp cần thiết.
-5. Chạy migration tool nếu phù hợp, sau đó rà soát kết quả bằng diff.
-6. Biên dịch lại và chạy test trên Tomcat 10.1 hoặc 11 theo nhánh mục tiêu.
-7. Kiểm thử chức năng, xác thực, session, upload/download, WebSocket, JNDI và các luồng production quan trọng.
+1. Inventory all `javax.servlet`, `javax.websocket`, and related Java EE APIs across source code, dependencies, JSPs, and descriptors.
+2. Verify that new framework versions support the corresponding Jakarta EE level.
+3. Upgrade dependencies and build plugins to Jakarta-compatible versions.
+4. Update packages/imports, annotations, XML descriptors, and integration configurations as needed.
+5. Run the migration tool if appropriate, then inspect results via diff.
+6. Recompile and run tests on Tomcat 10.1 or 11 depending on the target branch.
+7. Test functionality, authentication, sessions, uploads/downloads, WebSockets, JNDI, and critical production flows.
 
-Migration tool hỗ trợ chuyển đổi một số nội dung bytecode và cấu hình, nhưng không thể tự giải quyết mọi khác biệt về hành vi, dependency chưa tương thích hoặc logic nghiệp vụ. Luôn kiểm thử WAR đã chuyển đổi trên đúng phiên bản Tomcat đích.
+The migration tool assists with converting some bytecode and configs, but cannot automatically resolve all behavioral differences, incompatible dependencies, or business logic issues. Always test the converted WAR on the exact target Tomcat version.
 
-## 9. Theo dõi phiên bản sau khi triển khai
+## 9. Tracking Versions After Deployment
 
-### 9.1. Ghi nhận phiên bản chính xác
+### 9.1. Record Exact Versions
 
-Trong inventory hoặc CMDB, nên ghi tối thiểu:
+In an inventory or CMDB, record at minimum:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | Product | Apache Tomcat |
 | Release line | `10.1.x` |
 | Exact version | `10.1.62` |
 | Java runtime | `17.0.x` |
 | Install type | Standalone / OS package / Container / Embedded |
-| Connector | NIO HTTP/1.1, HTTP/2, AJP nếu có |
-| Native library | Không dùng / Tomcat Native phiên bản cụ thể |
-| Configuration baseline | Commit hoặc artifact cấu hình đã kiểm soát |
-| Deployment date | Ngày triển khai bản phát hành |
-| Support/EOL | Trạng thái và ngày kết thúc hỗ trợ theo nguồn Apache/vendor |
+| Connector | NIO HTTP/1.1, HTTP/2, AJP if applicable |
+| Native library | None / specific Tomcat Native version |
+| Configuration baseline | Controlled config commit or artifact |
+| Deployment date | Release deployment date |
+| Support/EOL | Status and end-of-support date per Apache/vendor source |
 
-Thông tin này giúp đối chiếu advisory, tái hiện lỗi và lập kế hoạch nâng cấp. Nếu dùng package của nhà cung cấp, cần lưu cả phiên bản upstream và revision package.
+This information helps cross-reference advisories, reproduce bugs, and plan upgrades. When using vendor packages, store both the upstream version and the package revision.
 
-### 9.2. Theo dõi nguồn thông tin chính thức
+### 9.2. Monitor Official Information Sources
 
-Nên theo dõi các nguồn sau:
+Follow these sources:
 
-- Trang **Which Version Do I Want?** để biết nhánh nào đang được hỗ trợ, Java tối thiểu và specification tương ứng.
-- Trang **Upgrading Apache Tomcat** để phân biệt major/minor upgrade và xem hướng dẫn chuyển cấu hình.
-- Changelog riêng của từng nhánh để rà soát feature, bug fix, deprecation và thay đổi mặc định.
-- Trang **Security** để theo dõi CVE, phiên bản bị ảnh hưởng và bản phát hành đã sửa.
-- Migration guide của từng nhánh khi chuyển major version.
+- **Which Version Do I Want?** page to know which branches are supported, minimum Java, and corresponding specifications.
+- **Upgrading Apache Tomcat** page to distinguish major/minor upgrades and view configuration migration guidance.
+- Branch-specific changelogs to review features, bug fixes, deprecations, and default changes.
+- **Security** page to track CVEs, affected versions, and fixed releases.
+- Branch migration guides when changing major versions.
 
-Không nên chỉ dựa vào bài viết cũ, blog hoặc số phiên bản trong một image tag. Trạng thái hỗ trợ và latest patch có thể thay đổi; trang dự án Apache là nguồn chuẩn cho trạng thái upstream.
+Do not rely solely on old articles, blogs, or version numbers in an image tag. Support status and latest patches can change; Apache's project pages are the canonical source for upstream status.
 
-### 9.3. Lịch nâng cấp định kỳ
+### 9.3. Periodic Upgrade Cadence
 
-Một quy trình vận hành có thể chia thành ba nhịp:
+An operational workflow can be divided into three rhythms:
 
-1. **Theo dõi:** định kỳ kiểm tra changelog và security advisory của nhánh đang chạy.
-2. **Đánh giá:** phân loại thay đổi theo mức độ ảnh hưởng, xác định bản sửa có áp dụng với cấu hình thực tế không và ưu tiên các security fix.
-3. **Triển khai:** kiểm thử staging, cập nhật production theo rollout có giám sát và lưu bằng chứng readback phiên bản sau deploy.
+1. **Monitor:** periodically check changelogs and security advisories for active branches.
+2. **Assess:** classify changes by impact, determine if fixes apply to actual configurations, and prioritize security fixes.
+3. **Deploy:** test in staging, roll out to production with monitoring, and save post-deploy version readback evidence.
 
-Không đợi đến kỳ bảo trì lớn mới kiểm tra lỗ hổng. Với security advisory nghiêm trọng, cần đánh giá mức độ phơi nhiễm và thời gian xử lý theo chính sách ứng phó sự cố của tổ chức.
+Do not wait until major maintenance windows to check vulnerabilities. For critical security advisories, assess exposure and remediation timelines according to organizational incident response policies.
 
-## 10. Thực hành: đánh giá nâng cấp từ `10.1.61` lên `10.1.62`
+## 10. Walkthrough: Evaluating an Upgrade from `10.1.61` to `10.1.62`
 
-Giả sử một ứng dụng đang chạy Tomcat standalone `10.1.61`, Java 17, dùng Jakarta Servlet 6.0, JDBC DataSource và TLS tại reverse proxy.
+Suppose an application runs standalone Tomcat `10.1.61`, Java 17, using Jakarta Servlet 6.0, a JDBC DataSource, and TLS at a reverse proxy.
 
-**Bước 1 — Ghi nhận baseline.** Xác minh phiên bản thực tế bằng `version.sh`/`version.bat`, Java runtime, cách cài đặt và cấu hình `CATALINA_BASE`.
+**Step 1 — Record Baseline.** Verify the actual version via `version.sh`/`version.bat`, Java runtime, installation method, and `CATALINA_BASE` configuration.
 
-**Bước 2 — Kiểm tra nhánh.** Cả `10.1.61` và `10.1.62` đều thuộc `10.1.x`; đây là nâng cấp trong cùng nhánh, không phải chuyển từ Java EE sang Jakarta EE.
+**Step 2 — Check Branch.** Both `10.1.61` and `10.1.62` belong to `10.1.x`; this is an intra-branch upgrade, not a Java EE to Jakarta EE migration.
 
-**Bước 3 — Đọc changelog và advisory.** Xem thay đổi từ `10.1.61` tới `10.1.62`, tập trung vào JDBC pool, Realm, cluster encryption và các lỗi bảo mật mới được công bố. Xác minh ứng dụng có sử dụng các thành phần liên quan hay không.
+**Step 3 — Read Changelogs and Advisories.** Review changes from `10.1.61` to `10.1.62`, focusing on JDBC pool, Realm, cluster encryption, and newly announced security fixes. Verify whether the application uses any affected components.
 
-**Bước 4 — Chuẩn bị bản thử nghiệm.** Dùng distribution `10.1.62` và cấu hình tương đương production. Giữ nguyên Java và dependency để cô lập tác động của thay đổi Tomcat trong lượt kiểm thử đầu tiên.
+**Step 4 — Prepare Test Build.** Use the `10.1.62` distribution with production-equivalent configuration. Keep Java and dependencies unchanged to isolate Tomcat's impact during the initial test pass.
 
-**Bước 5 — Kiểm thử.** Khởi động, triển khai WAR, gọi health endpoint, kiểm tra database, session, authentication, proxy header, TLS ở chặng liên quan, access log và graceful shutdown.
+**Step 5 — Test.** Start up, deploy the WAR, hit health endpoints, and verify database, session, authentication, proxy headers, TLS on relevant hops, access logs, and graceful shutdown.
 
-**Bước 6 — Triển khai có kiểm soát.** Cập nhật theo từng instance hoặc từng nhóm nhỏ, theo dõi lỗi startup, HTTP 5xx, latency, pool usage và log. Dừng rollout nếu vượt ngưỡng đã định.
+**Step 6 — Controlled Rollout.** Update instance by instance or in small batches while watching startup errors, HTTP 5xx rates, latency, pool usage, and logs. Halt rollout if thresholds are exceeded.
 
-**Bước 7 — Xác minh và lưu inventory.** Chạy lại lệnh kiểm tra version trên tiến trình thực tế, lưu phiên bản `10.1.62`, thời gian triển khai và kết quả smoke test. Giữ artifact cũ để rollback trong thời gian quan sát.
+**Step 7 — Verify and Update Inventory.** Re-run version checks on the actual running process, record `10.1.62`, deployment time, and smoke test results. Retain old artifacts for rollback during the observation period.
 
-Trường hợp này không cần chuyển `javax` sang `jakarta` vì ứng dụng đã chạy trên nhánh 10.1. Tuy nhiên, vẫn phải đọc changelog và kiểm thử vì bản phát hành mới có thể thay đổi hành vi hoặc sửa lỗi ở thành phần mà ứng dụng đang sử dụng.
+This case requires no `javax`-to-`jakarta` conversion because the app already runs on branch 10.1. Still, reading changelogs and testing remain mandatory because new releases can alter behavior or fix components the app relies on.
 
-## 11. Các nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| “Tomcat 10” là đủ để xác định phiên bản | Cần phân biệt `10.0.x` đã EOL với `10.1.x` đang được hỗ trợ tại ngày đối chiếu |
-| `10.1.62` là một nhánh mới | Đây là bản phát hành cụ thể trong nhánh `10.1.x` |
-| Patch release chỉ sửa CVE | Changelog có thể chứa bug fix, feature, enhancement, deprecation và security fix |
-| Nâng Tomcat 9 lên 10 chỉ cần thay file cài đặt | Cần xử lý namespace `javax` → `jakarta`, framework, dependency, descriptor và cấu hình |
-| Tomcat stable sẽ không còn thay đổi | Stable vẫn nhận các bản phát hành sửa lỗi và cập nhật |
-| Tải được bản cũ nghĩa là bản đó còn hỗ trợ | Archive chỉ cung cấp artifact cũ; cần kiểm tra trạng thái support/EOL |
-| Apache cung cấp binary patch riêng cho từng CVE | Thông thường cần nâng lên bản Tomcat có chứa bản sửa; source patch có thể được công bố riêng |
-| Mọi tính năng đều có sẵn ngay khi đổi nhánh | Feature còn phụ thuộc Java, connector, native library, cấu hình và client |
-| Có thể nâng embedded Tomcat như standalone | Embedded cần nâng dependency/BOM và kiểm thử theo framework |
-| Có thể thay mọi `javax` thành `jakarta` | Chỉ các API Java EE/Jakarta EE đã đổi namespace; nhiều package Java SE vẫn thuộc `javax` |
+| "Tomcat 10" is enough to identify the version | Must distinguish EOL `10.0.x` from supported `10.1.x` as of reference date |
+| `10.1.62` is a new branch | It is a specific release within the `10.1.x` branch |
+| Patch releases only fix CVEs | Changelogs can include bug fixes, features, enhancements, deprecations, and security fixes |
+| Upgrading Tomcat 9 to 10 only requires swapping installation files | Must address `javax` → `jakarta` namespace, frameworks, dependencies, descriptors, and configs |
+| Stable Tomcat will no longer change | Stable branches continue receiving bug-fix releases and updates |
+| Old versions being downloadable means they are supported | Archives preserve legacy artifacts; verify support/EOL status separately |
+| Apache provides individual binary patches per CVE | Normally requires upgrading to a Tomcat release containing the fix; source patches may be published separately |
+| All features are immediately available upon switching branches | Features also depend on Java, connectors, native libraries, configs, and clients |
+| Embedded Tomcat can be upgraded like standalone | Embedded requires upgrading dependencies/BOM and testing with the framework |
+| Every `javax` can be replaced with `jakarta` | Only Java EE/Jakarta EE APIs changed namespaces; many Java SE packages remain under `javax` |
 
-## 12. Những điểm cần nhớ
+## 12. Key Takeaways
 
-- Nhánh Tomcat có dạng `X.Y.x`; bản phát hành cụ thể có dạng `X.Y.Z`. Trong tài liệu Tomcat, `X.Y` là major version number và `Z` là revision.
-- Nhánh quyết định baseline specification, Java tối thiểu, API và vòng đời hỗ trợ; bản phát hành `Z` quyết định mức sửa lỗi/cải tiến đang cài.
-- Tomcat 11.0.x triển khai Servlet 6.1 và yêu cầu Java 17+; 10.1.x triển khai Servlet 6.0 và yêu cầu Java 11+; 9.0.x triển khai Servlet 4.0 và yêu cầu Java 8+.
-- Tomcat 9 và cũ hơn thuộc Java EE, dùng namespace `javax` cho các API tương ứng; Tomcat 10+ thuộc Jakarta EE, dùng namespace `jakarta`.
-- Tomcat 10.0.x và 8.5.x đã EOL; Tomcat 9.0.x có ngày kết thúc hỗ trợ được công bố là 31/03/2027.
-- Changelog và security advisory là nguồn để xác định bản phát hành nào chứa sửa lỗi; Apache thường yêu cầu nâng phiên bản đầy đủ thay vì cung cấp binary patch riêng.
-- Nâng trong cùng nhánh vẫn cần đọc changelog và kiểm thử; chuyển nhánh cần đọc migration guide và chuyển cấu hình có chọn lọc.
-- Sau triển khai, phải xác minh phiên bản của tiến trình thực tế và lưu inventory để lần nâng cấp tiếp theo có dữ liệu đáng tin cậy.
+- Tomcat branches follow `X.Y.x`; specific releases follow `X.Y.Z`. In Tomcat documentation, `X.Y` is the major version number and `Z` is the revision.
+- The branch determines specification baselines, minimum Java, APIs, and support lifecycle; the `Z` release determines the installed fix/enhancement level.
+- Tomcat `11.0.x` implements Servlet 6.1 and requires Java 17+; `10.1.x` implements Servlet 6.0 and requires Java 11+; `9.0.x` implements Servlet 4.0 and requires Java 8+.
+- Tomcat 9 and earlier belong to Java EE using `javax` namespaces for relevant APIs; Tomcat 10+ belongs to Jakarta EE using `jakarta`.
+- Tomcat `10.0.x` and `8.5.x` are EOL; Tomcat `9.0.x` has an announced end-of-support date of 2027-03-31.
+- Changelogs and security advisories identify which release contains fixes; Apache generally requires full version upgrades rather than issuing standalone binary patches.
+- Intra-branch upgrades still require reading changelogs and testing; cross-branch upgrades require reading migration guides and selectively migrating configs.
+- Post-deployment, verify the running process's version and update inventory so future upgrades have reliable baseline data.
 
-## Tài liệu tham chiếu chính thức
+## Official References
 
-Thông tin nhánh, specification, Java tối thiểu và latest release trong bài được đối chiếu ngày **28/11/2026**. Các số phiên bản và trạng thái hỗ trợ có thể thay đổi sau ngày này.
+Branch, specification, minimum Java, and latest release details in this article were cross-checked on **2026-11-28**. Version numbers and support statuses may change after this date.
 
 - [Apache Tomcat — Which Version Do I Want?](https://tomcat.apache.org/whichversion)
 - [Apache Tomcat — Upgrading](https://tomcat.apache.org/upgrading.html)

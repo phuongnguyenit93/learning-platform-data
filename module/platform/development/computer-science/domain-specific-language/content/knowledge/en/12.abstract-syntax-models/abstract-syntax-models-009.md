@@ -1,26 +1,26 @@
-# Tiến hóa schema trong mô hình trừu tượng
+# Schema Evolution in Abstract Models
 
-Một ngôn ngữ đặc tả miền (Domain-Specific Language, DSL) thường biểu diễn chương trình hoặc quy tắc bằng một mô hình có cấu trúc. Sau khi phân tích cú pháp, văn bản DSL có thể được chuyển thành cây cú pháp trừu tượng (AST), mô hình miền, biểu diễn trung gian (IR) hoặc tài liệu có thể lưu trữ và trao đổi giữa các thành phần. Schema mô tả cấu trúc của những mô hình đó: có những loại phần tử nào, mỗi phần tử có thuộc tính gì, kiểu dữ liệu ra sao, quan hệ giữa các phần tử được tổ chức như thế nào và những ràng buộc nào phải được thỏa mãn.
+A Domain-Specific Language (DSL) typically represents programs or rules using a structured model. After parsing, DSL text can be transformed into an Abstract Syntax Tree (AST), domain model, intermediate representation (IR), or a document that can be persisted and exchanged between components. A schema describes the structure of those models: what kinds of elements exist, what attributes each element has, what their data types are, how relationships among elements are organized, and what constraints must be satisfied.
 
-Theo thời gian, DSL và miền bài toán sẽ thay đổi. Một loại nút mới có thể được thêm vào AST; một thuộc tính có thể được đổi tên; một trường trước đây tùy chọn có thể trở thành bắt buộc; một kiểu dữ liệu có thể được thay thế bằng cấu trúc phong phú hơn. Những thay đổi đó được gọi chung là **tiến hóa schema** (*schema evolution*).
+Over time, the DSL and problem domain evolve. A new node kind may be added to the AST; an attribute may be renamed; a previously optional field may become required; a data type may be replaced by a richer structure. These changes are collectively known as **schema evolution**.
 
-Tiến hóa schema giúp mô hình trừu tượng đáp ứng yêu cầu mới mà vẫn quản lý được các chương trình, cấu hình và dữ liệu đã được tạo bằng phiên bản cũ. Công việc này cần xem xét cả cấu trúc, ngữ nghĩa, khả năng tương thích, chuyển đổi dữ liệu và quá trình triển khai. Một schema mới có thể hợp lệ về mặt cấu trúc nhưng vẫn làm thay đổi ý nghĩa của quy tắc cũ, vì vậy không thể chỉ kiểm tra xem tài liệu có parse được hay không.
+Schema evolution enables the abstract model to meet new requirements while still managing programs, configurations, and data created under earlier versions. This work must consider structure, semantics, compatibility, data conversion, and deployment rollout. A new schema can be structurally valid yet alter the meaning of old rules, so it is not enough to check only whether a document parses.
 
-## 1. Schema trong mô hình trừu tượng là gì?
+## 1. What Is a Schema in an Abstract Model?
 
-### 1.1. Schema mô tả cấu trúc của mô hình
+### 1.1. A Schema Describes Model Structure
 
-Schema là tập quy tắc mô tả hình dạng và những ràng buộc của dữ liệu có cấu trúc. Trong một DSL, schema có thể định nghĩa:
+A schema is a set of rules describing the shape and constraints of structured data. In a DSL, a schema can define:
 
-- Các loại node hoặc thực thể được phép xuất hiện.
-- Các trường và kiểu dữ liệu của từng loại.
-- Trường bắt buộc, trường tùy chọn và giá trị mặc định.
-- Quan hệ cha-con, tham chiếu và danh sách phần tử.
-- Các giá trị enum hoặc tập lựa chọn hợp lệ.
-- Ràng buộc miền và quy tắc nhất quán.
-- Phiên bản cấu trúc mà một tài liệu tuân theo.
+- Permitted node kinds or entity types.
+- Fields and data types for each kind.
+- Required fields, optional fields, and default values.
+- Parent-child relationships, references, and element lists.
+- Valid enum values or choice sets.
+- Domain constraints and consistency rules.
+- The structural version to which a document conforms.
 
-Ví dụ, một schema đơn giản cho quy tắc có thể mô tả một node Rule gồm tên, điều kiện và hành động:
+For example, a simple rule schema might describe a `Rule` node containing name, condition, and actions:
 
 ~~~text
 Rule
@@ -29,62 +29,62 @@ Rule
   actions: List<Action>
 ~~~
 
-Một tài liệu theo schema này có thể được lưu dưới dạng JSON, YAML, đối tượng Java hoặc AST trong bộ nhớ. Định dạng lưu trữ và schema có liên quan nhưng không phải một khái niệm: JSON là một định dạng biểu diễn dữ liệu, còn schema quy định dữ liệu JSON nào được chấp nhận và có ý nghĩa gì.
+A document conforming to this schema can be stored as JSON, YAML, Java objects, or an in-memory AST. Storage format and schema are related, but not the same concept: JSON is a data representation format, whereas the schema specifies which JSON data is accepted and what it means.
 
-### 1.2. Schema của AST và mô hình miền
+### 1.2. Schemas of the AST and Domain Model
 
-Trong kiến trúc DSL, có thể tồn tại nhiều schema ở các lớp khác nhau:
+In a DSL architecture, multiple schemas can exist across different layers:
 
-| Lớp mô hình | Schema mô tả | Ví dụ |
+| Model layer | What the schema describes | Example |
 |---|---|---|
-| Cú pháp trừu tượng (AST) | Các node và quan hệ phản ánh cấu trúc chương trình | BinaryExpression, FunctionCall, RuleDeclaration |
-| Mô hình miền | Các thực thể và khái niệm nghiệp vụ | Order, Customer, DiscountPolicy |
-| Biểu diễn trung gian (IR) | Cấu trúc đã chuẩn hóa để phân tích, tối ưu hoặc thực thi | Compare, And, InvokeFunction |
-| Tài liệu trao đổi hoặc lưu trữ | Cấu trúc dữ liệu được ghi ra file, database hoặc API | JSON document có schemaVersion |
+| Abstract syntax (AST) | Nodes and relationships reflecting program structure | `BinaryExpression`, `FunctionCall`, `RuleDeclaration` |
+| Domain model | Business entities and concepts | `Order`, `Customer`, `DiscountPolicy` |
+| Intermediate representation (IR) | Normalized structure for analysis, optimization, or execution | `Compare`, `And`, `InvokeFunction` |
+| Interchange or persistence document | Data layout written to files, databases, or APIs | JSON document with `schemaVersion` |
 
-Một thay đổi ở schema AST không nhất thiết phải làm thay đổi schema lưu trữ. Parser có thể chuyển nhiều dạng cú pháp về cùng một AST chuẩn. Tương tự, schema IR có thể thay đổi để hỗ trợ tối ưu mà không cần buộc người dùng viết lại DSL.
+A change in the AST schema does not necessarily force a change in the storage schema. A parser can normalize multiple syntactic forms into the same canonical AST. Likewise, an IR schema can evolve to support optimizations without forcing users to rewrite DSL code.
 
-Điều quan trọng là xác định rõ schema nào đang tiến hóa và những thành phần nào phụ thuộc vào nó.
+What matters is identifying clearly which schema is evolving and which components depend on it.
 
-### 1.3. Phân biệt schema, dữ liệu và ngữ nghĩa
+### 1.3. Distinguishing Schema, Data, and Semantics
 
-Ba lớp này cần được xem xét riêng:
+These three layers should be examined separately:
 
-- **Schema** xác định cấu trúc và ràng buộc: node Rule có trường condition kiểu Expression.
-- **Dữ liệu** là một thể hiện cụ thể: quy tắc WeekendDiscount với điều kiện khách hàng thuộc hạng GOLD.
-- **Ngữ nghĩa** xác định ý nghĩa và hành vi: điều kiện được đánh giá thế nào, hành động được áp dụng khi nào.
+- **Schema** defines structure and constraints: a `Rule` node has a `condition` field of type `Expression`.
+- **Data** is a concrete instance: the `WeekendDiscount` rule with a condition checking whether the customer belongs to tier `GOLD`.
+- **Semantics** defines meaning and behavior: how the condition is evaluated and when the action applies.
 
-Ví dụ, đổi trường discountRate từ số nguyên sang số thập phân là thay đổi cấu trúc. Đổi cách hiểu 10 từ “10 phần trăm” thành “hệ số 10” là thay đổi ngữ nghĩa. Hai việc có thể xảy ra cùng lúc nhưng cần được quản lý rõ ràng.
+For example, changing `discountRate` from integer to decimal is a structural change. Changing how `10` is interpreted from "10 percent" to "a factor of 10" is a semantic change. Both can occur together, but they must be managed explicitly.
 
-## 2. Vì sao schema cần tiến hóa?
+## 2. Why Must Schemas Evolve?
 
-### 2.1. Mô hình miền thay đổi
+### 2.1. The Domain Model Changes
 
-Khi hiểu biết về miền sâu hơn, mô hình ban đầu có thể thiếu khái niệm hoặc gộp nhiều khái niệm khác nhau. Ví dụ, một quy tắc ưu đãi ban đầu chỉ có một trường discount. Sau này, nghiệp vụ cần phân biệt giảm theo phần trăm, giảm số tiền cố định và miễn phí vận chuyển.
+As domain understanding deepens, the initial model may miss concepts or conflate distinct ones. For example, a promotion rule initially had a single `discount` field. Later, the business needs to distinguish percentage discounts, fixed-amount discounts, and free shipping.
 
-Schema cần được mở rộng để mô tả các loại ưu đãi riêng, có trường và quy tắc kiểm tra phù hợp.
+The schema must be extended to describe distinct benefit types with appropriate fields and validation rules.
 
-### 2.2. DSL có thêm khả năng
+### 2.2. The DSL Gains New Capabilities
 
-DSL có thể bổ sung cấu trúc mới như nhóm điều kiện, vòng lặp, tham chiếu kiểu miền hoặc metadata phục vụ kiểm toán. AST và IR cần có node tương ứng để biểu diễn những khả năng đó.
+A DSL may add new constructs such as condition groups, loops, domain-type references, or audit metadata. The AST and IR need corresponding nodes to represent those capabilities.
 
-### 2.3. Tích hợp với hệ thống khác
+### 2.3. Integration with Other Systems
 
-Một mô hình ban đầu có thể chỉ được dùng trong một ứng dụng. Khi cần trao đổi qua API, lưu trong kho dữ liệu hoặc được nhiều dịch vụ cùng đọc, schema cần xác định rõ kiểu dữ liệu, định danh, phiên bản và quy tắc tương thích.
+An initial model may only serve a single application. Once it must be exchanged over APIs, stored in repositories, or read by multiple services, the schema needs well-defined data types, identifiers, versions, and compatibility rules.
 
-### 2.4. Sửa mô hình chưa chính xác
+### 2.4. Fixing Model Flaws
 
-Một số trường có thể được đặt tên chưa rõ, có kiểu dữ liệu quá tổng quát hoặc không thể biểu diễn ràng buộc miền. Tiến hóa schema giúp sửa những hạn chế đó, nhưng việc sửa cần có lộ trình để dữ liệu cũ vẫn được xử lý đúng.
+Some fields may have unclear names, overly generic data types, or fail to express domain constraints. Schema evolution corrects those limitations, though it requires a migration path so legacy data continues to be processed accurately.
 
-### 2.5. Hỗ trợ vòng đời dài của tài liệu
+### 2.5. Supporting Long Document Lifecycles
 
-Quy tắc DSL có thể được lưu nhiều năm, trong khi parser, runtime và ứng dụng đã nâng cấp nhiều lần. Schema cần có cách nhận diện phiên bản và chuyển đổi tài liệu cũ sang mô hình hiện tại.
+DSL rules can remain stored for years while parsers, runtimes, and applications upgrade many times. The schema needs a way to identify versions and transform legacy documents into the current model.
 
-## 3. Những loại thay đổi schema thường gặp
+## 3. Common Types of Schema Changes
 
-### 3.1. Thêm trường tùy chọn
+### 3.1. Adding an Optional Field
 
-Giả sử schema cũ:
+Suppose the old schema is:
 
 ~~~json
 {
@@ -94,145 +94,145 @@ Giả sử schema cũ:
 }
 ~~~
 
-Phiên bản mới thêm trường description tùy chọn:
+The new version adds an optional `description` field:
 
 ~~~json
 {
   "type": "Rule",
   "name": "WeekendDiscount",
-  "description": "Ưu đãi cuối tuần",
+  "description": "Weekend promotion",
   "condition": { "type": "Equals", "left": "day", "right": "Saturday" }
 }
 ~~~
 
-Nếu bộ đọc cũ bỏ qua trường không biết, tài liệu mới có thể vẫn đọc được. Nếu bộ đọc cũ từ chối trường lạ, thay đổi này có thể phá vỡ tương thích ngược.
+If older readers ignore unknown fields, newer documents can still be read. If older readers reject unknown fields, this change can break backward compatibility.
 
-Thêm trường tùy chọn thường ít rủi ro hơn thêm trường bắt buộc, nhưng vẫn cần xác định cách bộ đọc cũ và mới xử lý nó.
+Adding an optional field is usually lower risk than adding a required field, yet you still must specify how old and new readers handle it.
 
-### 3.2. Thêm trường bắt buộc
+### 3.2. Adding a Required Field
 
-Nếu phiên bản mới yêu cầu priority, tài liệu cũ không có trường này sẽ không hợp lệ theo schema mới.
+If the new version requires `priority`, old documents lacking this field become invalid under the new schema.
 
-Cần chọn một cách chuyển đổi:
+Choose a transition approach:
 
-- Gán giá trị mặc định có ý nghĩa nghiệp vụ.
-- Suy ra giá trị từ dữ liệu hiện có.
-- Đưa tài liệu vào trạng thái cần người dùng bổ sung.
-- Giữ hỗ trợ schema cũ trong một giai đoạn.
+- Assign a business-meaningful default value.
+- Derive the value from existing data.
+- Place the document into a state requiring user completion.
+- Keep supporting the old schema during a transition period.
 
-Không nên tự chọn giá trị mặc định nếu giá trị đó ảnh hưởng đến thứ tự thực thi hoặc kết quả nghiệp vụ mà không có quyết định từ miền.
+Do not invent a default value arbitrarily if it affects execution order or business outcomes without domain approval.
 
-### 3.3. Đổi tên trường
+### 3.3. Renaming a Field
 
-Đổi discount thành discountPolicy có thể làm parser hoặc bộ đọc mới không nhận ra tài liệu cũ.
+Renaming `discount` to `discountPolicy` can cause new parsers or readers not to recognize old documents.
 
-Trong giai đoạn chuyển tiếp, có thể đọc cả tên cũ và tên mới nhưng chỉ ghi tên mới. Nếu cả hai cùng xuất hiện, schema cần quy định cách xử lý: từ chối vì mơ hồ, hoặc chấp nhận khi hai giá trị tương đương.
+During a transition phase, readers can accept both the old and new names while writers only emit the new name. If both appear simultaneously, the schema must specify how to handle it: reject as ambiguous, or accept if both values are equivalent.
 
-Sau khi di chuyển dữ liệu và các client đã nâng cấp, trường cũ mới có thể bị loại bỏ.
+Only after data has been migrated and clients upgraded can the old field be removed.
 
-### 3.4. Đổi kiểu dữ liệu
+### 3.4. Changing a Data Type
 
-Giả sử discountRate trước đây là số nguyên:
+Suppose `discountRate` was previously an integer:
 
 ~~~json
 { "discountRate": 10 }
 ~~~
 
-Phiên bản mới dùng số thập phân:
+The new version uses a decimal:
 
 ~~~json
 { "discountRate": 0.10 }
 ~~~
 
-Việc đổi kiểu có thể cần chuyển đổi giá trị. Tuy nhiên, cần hiểu rõ ý nghĩa cũ: 10 là 10%, 0.10 hay một đơn vị khác? Chỉ khi ngữ nghĩa cũ được xác định, migration mới có thể tính toán chính xác.
+Changing the type may require value conversion. However, you must be certain of the old meaning: did `10` mean `10%`, `0.10`, or another unit? Only when the old semantics are confirmed can migration compute the right value.
 
-### 3.5. Thay đổi cardinality
+### 3.5. Changing Cardinality
 
-Một trường đơn có thể trở thành danh sách:
+A single field can become a list:
 
 ~~~text
-// Schema cũ
+// Old schema
 Rule.action: Action
 
-// Schema mới
+// New schema
 Rule.actions: List<Action>
 ~~~
 
-Migration có thể bọc hành động cũ vào danh sách một phần tử. Nhưng nếu schema mới cho phép nhiều hành động, cần xác định thứ tự thực hiện, cách xử lý lỗi giữa các hành động và ý nghĩa khi danh sách rỗng.
+Migration can wrap the old action into a single-element list. However, if the new schema permits multiple actions, define execution order, error handling between actions, and the meaning of an empty list.
 
-### 3.6. Thay đổi tập giá trị enum
+### 3.6. Changing Enum Values
 
-Một trường status có thể bổ sung giá trị SUSPENDED. Bộ đọc cũ có thể không biết giá trị mới và không thể quyết định hành vi.
+A `status` field might add a `SUSPENDED` value. Older readers might not recognize the new value and be unable to decide behavior.
 
-Thêm giá trị enum thường dễ hơn xóa hoặc đổi nghĩa một giá trị cũ. Nếu hệ thống dùng enum trong nhiều ngôn ngữ, database hoặc API, cần kiểm tra khả năng xử lý giá trị chưa biết ở từng nơi.
+Adding an enum value is generally easier than removing or redefining an existing value. If the system uses enums across multiple languages, databases, or APIs, verify how each handles unknown values.
 
-### 3.7. Tách hoặc gộp cấu trúc
+### 3.7. Splitting or Merging Structures
 
-Một trường address có thể được tách thành shippingAddress và billingAddress. Ngược lại, nhiều trường có thể được gộp thành một cấu trúc Money hoặc DateRange.
+An `address` field might be split into `shippingAddress` and `billingAddress`. Conversely, multiple fields might be combined into a `Money` or `DateRange` structure.
 
-Những thay đổi này thường cần migration có logic, vì dữ liệu cũ có thể không chứa đủ thông tin để tạo ra cấu trúc mới một cách duy nhất.
+Such changes typically require logic-driven migration because legacy data may lack enough information to construct the new structure unambiguously.
 
-### 3.8. Thay đổi quan hệ và định danh
+### 3.8. Changing Relationships and Identifiers
 
-Mô hình có thể chuyển từ quan hệ nhúng sang tham chiếu bằng ID, hoặc ngược lại. Cần xác định tính duy nhất, phạm vi của ID, vòng đời đối tượng được tham chiếu và cách xử lý tham chiếu bị thiếu.
+A model might shift from embedded objects to ID references, or vice versa. Define identifier uniqueness, scope, referenced object lifecycle, and handling of missing references.
 
-Đổi cách định danh một node có thể ảnh hưởng đến tham chiếu từ tài liệu khác, lịch sử phiên bản, cache và công cụ so sánh.
+Changing how a node is identified can affect cross-document references, version history, caches, and diff tools.
 
-## 4. Tương thích schema
+## 4. Schema Compatibility
 
-### 4.1. Tương thích ngược (backward compatibility)
+### 4.1. Backward Compatibility
 
-Một phiên bản phần mềm mới có khả năng đọc hoặc xử lý dữ liệu được tạo theo schema cũ.
+A newer software version can read or process data created under an older schema.
 
-Ví dụ, parser phiên bản 3 có thể đọc tài liệu schema phiên bản 2 và chuyển nó thành mô hình nội bộ phiên bản 3.
+For example, a version 3 parser can read a schema version 2 document and transform it into the version 3 internal model.
 
-Tương thích ngược rất hữu ích khi nâng cấp ứng dụng nhưng dữ liệu đã lưu chưa được di chuyển đồng loạt.
+Backward compatibility is very useful when upgrading applications while persisted data has not yet been migrated all at once.
 
-### 4.2. Tương thích xuôi (forward compatibility)
+### 4.2. Forward Compatibility
 
-Một bộ đọc cũ có thể tiếp nhận dữ liệu được tạo theo schema mới ở mức độ nào đó, thường bằng cách bỏ qua trường hoặc cấu trúc chưa biết.
+An older reader can accept data created under a newer schema to some degree, typically by ignoring unknown fields or constructs.
 
-Khả năng này chỉ an toàn nếu dữ liệu mới không chứa thông tin bắt buộc để hiểu đúng hành vi cũ. Nếu trường mới làm thay đổi ngữ nghĩa thực thi, bộ đọc cũ không nên bỏ qua nó rồi tiếp tục chạy như thể không có thay đổi.
+This capability is safe only if the new data contains nothing essential to understanding old behavior correctly. If a new field alters execution semantics, an older reader must not ignore it and proceed as if nothing changed.
 
-### 4.3. Tương thích hai chiều và giới hạn thực tế
+### 4.3. Bidirectional Compatibility and Practical Limits
 
-Một schema không thể mặc nhiên bảo đảm cả reader cũ đọc writer mới và reader mới đọc writer cũ. Mỗi thay đổi cần được đánh giá theo hướng tương thích.
+A schema cannot automatically guarantee both old readers reading new writers and new readers reading old writers. Every change should be evaluated by compatibility direction.
 
-Ví dụ:
+Examples:
 
-| Thay đổi | Reader mới đọc dữ liệu cũ | Reader cũ đọc dữ liệu mới |
+| Change | New reader reads old data | Old reader reads new data |
 |---|---|---|
-| Thêm trường tùy chọn, có mặc định | Thường có thể | Có thể nếu bỏ qua trường lạ |
-| Thêm trường bắt buộc | Cần migration hoặc mặc định | Thường không liên quan đến reader cũ nếu writer mới luôn ghi trường |
-| Đổi tên trường | Cần hỗ trợ tên cũ hoặc migration | Có thể thất bại nếu reader cũ chỉ biết tên cũ |
-| Đổi kiểu dữ liệu | Cần chuyển đổi | Có thể thất bại khi gặp kiểu mới |
-| Thêm giá trị enum | Reader mới thường đọc được giá trị cũ | Reader cũ có thể không biết giá trị mới |
-| Xóa trường | Reader mới cần xử lý tài liệu cũ | Reader cũ có thể yêu cầu trường đã bị xóa |
+| Add optional field with default | Usually possible | Possible if unknown fields are ignored |
+| Add required field | Needs migration or default | Typically unaffected if new writers always emit the field |
+| Rename field | Needs old-name support or migration | Fails if old reader expects only old name |
+| Change data type | Needs conversion | May fail upon encountering new type |
+| Add enum value | New reader usually reads old values | Old reader may not recognize new value |
+| Remove field | New reader must handle old documents | Old reader may require the removed field |
 
-Đây là xu hướng phổ biến, không phải bảo đảm tuyệt đối. Kết quả thực tế phụ thuộc vào định dạng, parser, chính sách xử lý trường lạ và ngữ nghĩa của từng trường.
+These are general tendencies, not absolute guarantees. Actual outcomes depend on format, parser, unknown-field policy, and the semantics of each field.
 
-### 4.4. Tương thích cấu trúc và tương thích ngữ nghĩa
+### 4.4. Structural Compatibility vs. Semantic Compatibility
 
-Hai tài liệu có thể cùng vượt qua kiểm tra schema nhưng vẫn có hành vi khác nhau. Ví dụ, một giá trị số vẫn có kiểu Number, nhưng đơn vị hoặc cách làm tròn đã đổi.
+Two documents can both pass schema validation yet behave differently. For instance, a numeric value still has type `Number`, but its unit or rounding rule has changed.
 
-Do đó, cần phân biệt:
+Therefore, distinguish:
 
-- **Tương thích cấu trúc:** dữ liệu có đúng hình dạng và kiểu mà bộ đọc chấp nhận không?
-- **Tương thích ngữ nghĩa:** dữ liệu có giữ nguyên ý nghĩa và hành vi theo hợp đồng miền không?
+- **Structural compatibility:** does the data match the shape and types accepted by the reader?
+- **Semantic compatibility:** does the data preserve the meaning and behavior under the domain contract?
 
-Với DSL thực thi quy tắc, tương thích ngữ nghĩa thường quan trọng hơn việc chỉ parse thành công.
+For executable rule DSLs, semantic compatibility is often more critical than merely parsing successfully.
 
-## 5. Phiên bản schema
+## 5. Schema Versioning
 
-### 5.1. Vì sao cần phiên bản riêng?
+### 5.1. Why Separate Schema Versions?
 
-Phiên bản ứng dụng và phiên bản schema không nhất thiết giống nhau. Một bản phát hành ứng dụng có thể thay đổi giao diện mà không đổi schema; ngược lại, schema có thể tiến hóa độc lập với runtime.
+Application versions and schema versions do not have to be identical. An application release may update UI without touching the schema; conversely, the schema may evolve independently of the runtime.
 
-Nên quản lý phiên bản schema như một hợp đồng riêng, đặc biệt khi tài liệu được lưu trữ hoặc trao đổi giữa nhiều thành phần.
+Manage schema versions as a dedicated contract, especially when documents are persisted or exchanged among multiple components.
 
-### 5.2. Gắn phiên bản vào tài liệu
+### 5.2. Attaching Versions to Documents
 
-Một tài liệu có thể ghi rõ phiên bản:
+A document can explicitly record its version:
 
 ~~~json
 {
@@ -247,93 +247,93 @@ Một tài liệu có thể ghi rõ phiên bản:
 }
 ~~~
 
-schemaVersion cho bộ đọc biết nên áp dụng quy tắc nào. Có thể dùng một trường version ở cấp tài liệu, metadata bên ngoài hoặc version trong envelope của thông điệp.
+`schemaVersion` tells the reader which rules to apply. You can use a document-level version field, external metadata, or a version in a message envelope.
 
-Nếu schema có nhiều module độc lập, một phiên bản tổng thể có thể chưa đủ. Khi đó, cần xác định phiên bản cho từng namespace hoặc schema con.
+If a schema contains multiple independent modules, a single global version may be insufficient. In that case, version each namespace or sub-schema independently.
 
-### 5.3. Quy tắc đánh số phiên bản
+### 5.3. Version Numbering Rules
 
-Có thể dùng phiên bản số nguyên tăng dần, hoặc quy ước dạng major/minor:
+You can use monotonically increasing integers, or a major/minor convention:
 
-- **Major:** có thay đổi không tương thích cần migration hoặc reader mới.
-- **Minor:** bổ sung có thể tương thích theo hợp đồng đã định nghĩa.
-- **Patch:** sửa mô tả, ràng buộc hoặc lỗi triển khai mà không đổi cấu trúc/ngữ nghĩa công khai.
+- **Major:** incompatible changes requiring migration or a newer reader.
+- **Minor:** additions compatible under the defined contract.
+- **Patch:** description, constraint, or implementation fixes without changing public structure/semantics.
 
-Đây là một quy ước quản lý, không phải luật bắt buộc. Điều quan trọng là tổ chức phải định nghĩa rõ thay đổi nào làm tăng phiên bản nào và không dùng cùng một số version cho những schema có nội dung khác nhau.
+This is a management convention, not a mandatory law. What matters is clearly defining which changes bump which version component and never reusing the same version number for schemas with different contents.
 
-### 5.4. Phiên bản ngữ nghĩa
+### 5.4. Semantic Versioning for Execution
 
-Trong một số DSL, cú pháp và schema có thể giữ nguyên nhưng cách đánh giá biểu thức thay đổi. Ví dụ, quy tắc xử lý giá trị null hoặc độ ưu tiên toán tử được sửa.
+In some DSLs, syntax and schema may remain unchanged while expression evaluation changes—for example, changing null-handling rules or operator precedence.
 
-Khi đó, chỉ schemaVersion có thể chưa đủ. Có thể cần languageVersion hoặc semanticVersion để runtime biết phải diễn giải chương trình theo hợp đồng nào.
+In those cases, `schemaVersion` alone may not suffice. A `languageVersion` or `semanticVersion` may be needed so the runtime knows under which contract to interpret the program.
 
-Không nên gộp mọi phiên bản vào một trường nếu các vòng đời thay đổi độc lập và cần được quản lý riêng.
+Do not merge all versions into one field if their lifecycles evolve independently and require separate governance.
 
-## 6. Chiến lược tiến hóa schema
+## 6. Schema Evolution Strategies
 
-### 6.1. Ưu tiên thay đổi bổ sung có kiểm soát
+### 6.1. Prefer Controlled Additive Changes
 
-Khi có thể, thêm trường tùy chọn hoặc node mới thường ít phá vỡ dữ liệu cũ hơn việc đổi kiểu hoặc đổi nghĩa trường hiện có.
+When possible, adding an optional field or new node kind disrupts legacy data less than changing the type or meaning of an existing field.
 
-Một trường mới nên có:
+A new field should have:
 
-- Tên ổn định và ý nghĩa rõ ràng.
-- Kiểu dữ liệu cụ thể.
-- Quy tắc mặc định nếu được phép.
-- Hành vi khi bộ đọc cũ không biết trường đó.
-- Quy tắc validation và tài liệu.
+- A stable name and clear meaning.
+- A concrete data type.
+- Default rules if allowed.
+- Defined behavior when old readers do not recognize it.
+- Validation rules and documentation.
 
-### 6.2. Deprecation trước khi loại bỏ
+### 6.2. Deprecation Before Removal
 
-Nếu một trường hoặc node không còn được khuyến nghị, có thể đánh dấu deprecated trước khi xóa.
+If a field or node is no longer recommended, mark it deprecated before removing it.
 
-Quy trình thường gồm:
+A typical process includes:
 
-1. Công bố phần tử mới thay thế.
-2. Tiếp tục đọc phần tử cũ.
-3. Có thể ngừng ghi phần tử cũ trong writer mới.
-4. Cảnh báo khi gặp dữ liệu cũ.
-5. Cung cấp migration.
-6. Loại bỏ sau thời gian chuyển tiếp đã công bố.
+1. Announce the replacement element.
+2. Continue reading the old element.
+3. Optionally stop emitting the old element in new writers.
+4. Emit warnings when old data is encountered.
+5. Provide migrations.
+6. Remove after the announced transition period.
 
-Deprecation giúp người dùng có thời gian nâng cấp và giảm rủi ro làm hỏng dữ liệu đang vận hành.
+Deprecation gives users time to upgrade and lowers the risk of breaking live data.
 
-### 6.3. Expand–migrate–contract
+### 6.3. Expand–Migrate–Contract
 
-Với hệ thống đang hoạt động, một cách triển khai hữu ích là chia thay đổi thành ba giai đoạn:
+For live systems, a useful rollout pattern splits changes into three phases:
 
-1. **Expand:** mở rộng schema và reader để chấp nhận cả dạng cũ lẫn dạng mới.
-2. **Migrate:** chuyển dữ liệu cũ sang dạng mới theo lô hoặc theo nhu cầu đọc.
-3. **Contract:** sau khi xác nhận không còn dữ liệu hoặc client cũ, loại bỏ hỗ trợ dạng cũ.
+1. **Expand:** extend the schema and readers to accept both old and new forms.
+2. **Migrate:** convert legacy data to the new form in batches or on read.
+3. **Contract:** once confirmed no old data or clients remain, remove support for the old form.
 
-Ví dụ, khi đổi discount thành discountPolicy, reader giai đoạn đầu hiểu cả hai trường. Writer mới ghi discountPolicy. Một job migration chuyển các tài liệu cũ. Khi quá trình hoàn tất, phiên bản sau có thể ngừng đọc discount.
+For example, when renaming `discount` to `discountPolicy`, initial readers understand both fields. New writers emit `discountPolicy`. A migration job converts legacy documents. Once complete, a later release can stop reading `discount`.
 
-Không nên bỏ reader cũ trước khi writer và dữ liệu đã chuyển đổi, vì các phiên bản ứng dụng có thể cùng hoạt động trong một khoảng thời gian.
+Do not drop old readers before writers and data have transitioned, as multiple application versions may run concurrently for a period.
 
-### 6.4. Dual read và dual write
+### 6.4. Dual Read and Dual Write
 
-Trong giai đoạn chuyển tiếp, hệ thống có thể đọc cả hai dạng schema. Việc ghi đồng thời cả trường cũ và mới đôi khi được dùng để hỗ trợ client cũ, nhưng làm phát sinh nguy cơ hai giá trị không đồng bộ.
+During a transition period, a system may read both schema shapes. Writing both old and new fields simultaneously is sometimes used to support legacy clients, though it creates a risk of the two values drifting out of sync.
 
-Nếu dùng dual write, cần xác định một nguồn dữ liệu có thẩm quyền, kiểm tra hai giá trị nhất quán và có kế hoạch kết thúc rõ ràng. Không nên duy trì dual write lâu dài như một giải pháp mặc định.
+If using dual write, designate one authoritative source of truth, validate consistency between the two values, and set a clear sunset plan. Never keep dual write indefinitely as a default solution.
 
-### 6.5. Migration tại thời điểm đọc hoặc theo lô
+### 6.5. Migration on Read vs. Batch Migration
 
-Hai cách phổ biến:
+Two common approaches:
 
-- **Migration theo lô:** chuyển toàn bộ dữ liệu cũ trước hoặc trong một cửa sổ triển khai.
-- **Migration khi đọc:** khi một tài liệu cũ được mở, chuyển nó sang mô hình hiện tại và có thể lưu lại dạng mới.
+- **Batch migration:** transform all legacy data before or during a deployment window.
+- **Migration on read:** when an old document is opened, convert it to the current model and optionally save the new form back.
 
-Migration theo lô dễ thống kê tiến độ nhưng cần tài nguyên và thời gian. Migration khi đọc phân tán chi phí nhưng khiến nhiều phiên bản schema có thể tồn tại lâu hơn.
+Batch migration makes progress easy to measure, but requires resources and time. Migration on read spreads cost over time, yet allows multiple schema versions to linger longer.
 
-Có thể kết hợp hai cách: migration theo lô cho dữ liệu thường dùng và migration khi đọc như cơ chế dự phòng.
+Both can be combined: batch migration for active data and migration on read as a fallback.
 
-## 7. Thiết kế migration
+## 7. Designing Migrations
 
-### 7.1. Migration là phép chuyển đổi có quy tắc
+### 7.1. Migration Is a Rule-Governed Transformation
 
-Migration biến một tài liệu hoặc mô hình theo schema cũ thành mô hình theo schema mới.
+A migration transforms a document or model conforming to an old schema into a model conforming to a new schema.
 
-Ví dụ, schema cũ có một hành động:
+For example, the old schema has a single action:
 
 ~~~json
 {
@@ -346,7 +346,7 @@ Ví dụ, schema cũ có một hành động:
 }
 ~~~
 
-Schema mới hỗ trợ danh sách hành động:
+The new schema supports a list of actions:
 
 ~~~json
 {
@@ -361,72 +361,72 @@ Schema mới hỗ trợ danh sách hành động:
 }
 ~~~
 
-Migration có thể bọc action cũ vào danh sách actions mới. Đây là phép chuyển đổi có thể xác định nếu schema cũ chỉ cho phép một hành động.
+The migration can wrap the old `action` inside the new `actions` list. This transformation is deterministic when the old schema permitted only one action.
 
-### 7.2. Migration có thể mất thông tin
+### 7.2. Migrations Can Be Lossy
 
-Không phải mọi thay đổi đều có thể chuyển đổi hoàn toàn. Nếu schema cũ gộp shippingAddress và billingAddress thành một trường address, không thể khôi phục hai địa chỉ riêng biệt nếu dữ liệu cũ không lưu chúng.
+Not every change converts cleanly. If an old schema combined `shippingAddress` and `billingAddress` into a single `address` field, two separate addresses cannot be reconstructed if old data did not store them.
 
-Trong trường hợp đó, migration cần:
+In that situation, migration must:
 
-- Đặt một giá trị theo quy tắc nghiệp vụ đã được xác nhận.
-- Đánh dấu dữ liệu cần bổ sung.
-- Giữ lại dữ liệu gốc trong metadata hoặc lịch sử.
-- Từ chối chuyển đổi tự động khi không đủ thông tin.
+- Set a value following a domain-confirmed business rule.
+- Flag the data as needing completion.
+- Preserve the original data in metadata or history.
+- Refuse automatic conversion when information is insufficient.
 
-Không nên tạo dữ liệu giả để làm cho migration thành công về mặt kỹ thuật.
+Never fabricate fake data just to make a migration succeed technically.
 
-### 7.3. Migration nên xác định và có thể kiểm soát
+### 7.3. Migrations Should Be Deterministic and Controlled
 
-Với cùng một đầu vào và cùng một phiên bản migration, kết quả nên nhất quán. Nếu migration phụ thuộc thời gian hiện tại, dữ liệu bên ngoài hoặc cấu hình môi trường, các đầu vào đó cần được truyền rõ ràng và ghi nhận.
+Given the same input and migration version, output should be consistent. If a migration depends on current time, external data, or environment configuration, pass and record those inputs explicitly.
 
-Migration nên hạn chế tác động phụ. Nếu cần truy vấn dữ liệu ngoài, cần xác định cách xử lý lỗi, timeout và thử lại.
+Migrations should minimize side effects. If external queries are required, specify error handling, timeouts, and retries.
 
 ### 7.4. Idempotency
 
-Một migration idempotent có thể chạy lại mà không làm dữ liệu thay đổi thêm ngoài kết quả đã đạt được.
+An idempotent migration can be rerun without altering data further beyond the desired target state.
 
-Ví dụ, khi chuyển action thành actions, migration nên kiểm tra xem actions đã tồn tại chưa. Nếu tài liệu đã được chuyển đổi, chạy lại không được bọc danh sách thêm một lần nữa.
+For example, when converting `action` to `actions`, the migration should check whether `actions` already exists. If the document has already been converted, rerunning must not wrap the list a second time.
 
-Idempotency hữu ích khi job bị dừng giữa chừng, được chạy lại hoặc cần xử lý lại một nhóm dữ liệu sau sự cố.
+Idempotency is valuable when a job stops midway, is rerun, or must reprocess a batch after an incident.
 
-### 7.5. Ghi nhận lịch sử migration
+### 7.5. Recording Migration History
 
-Hệ thống có thể lưu:
+The system can record:
 
-- Phiên bản schema nguồn.
-- Phiên bản schema đích.
-- ID hoặc phiên bản migration đã chạy.
-- Thời điểm và tác nhân thực hiện.
-- Kết quả, lỗi và số lượng tài liệu được chuyển đổi.
-- Liên kết đến bản sao lưu hoặc lịch sử phiên bản nếu có.
+- Source schema version.
+- Target schema version.
+- ID or version of the executed migration.
+- Timestamp and actor.
+- Outcome, errors, and count of converted documents.
+- Link to backup or version history if available.
 
-Thông tin này hỗ trợ kiểm toán, điều tra lỗi và xác định tài liệu nào cần được xử lý lại.
+This information aids auditing, troubleshooting, and identifying which documents need reprocessing.
 
-## 8. Pipeline đọc và chuyển đổi schema
+## 8. Schema Reading and Transformation Pipeline
 
-Một kiến trúc có thể tách bước đọc dữ liệu, nhận diện phiên bản, migration, validation và tạo mô hình nội bộ:
+An architecture can separate reading data, detecting version, migration, validation, and constructing the internal model:
 
 ~~~mermaid
 flowchart TD
-    A["Tài liệu lưu trữ"] --> B["Đọc metadata phiên bản"]
-    B --> C{"Phiên bản schema"}
-    C -->|"Hiện tại"| E["Parse và tạo mô hình"]
-    C -->|"Cũ"| D["Chuỗi migration"]
-    C -->|"Mới hơn runtime"| X["Từ chối hoặc chế độ chỉ đọc"]
+    A["Stored document"] --> B["Read version metadata"]
+    B --> C{"Schema version"}
+    C -->|"Current"| E["Parse and build model"]
+    C -->|"Older"| D["Migration chain"]
+    C -->|"Newer than runtime"| X["Reject or read-only mode"]
     D --> E
-    E --> F["Validation cấu trúc"]
-    F --> G["Validation ngữ nghĩa"]
-    G --> H["Mô hình nội bộ hiện tại"]
+    E --> F["Structural validation"]
+    F --> G["Semantic validation"]
+    G --> H["Current internal model"]
 ~~~
 
-Pipeline này giúp các thành phần phía sau làm việc với một mô hình nội bộ thống nhất. Parser hoặc runtime không cần rải điều kiện xử lý mọi phiên bản schema trong toàn bộ mã nguồn.
+This pipeline allows downstream components to work with a single unified internal model. Parsers and runtimes avoid scattering conditionals for every schema version throughout the codebase.
 
-Nếu tài liệu có phiên bản mới hơn runtime đang chạy, không nên tự động hạ cấp bằng cách bỏ trường chưa biết. Hệ thống cần từ chối, mở chế độ chỉ đọc hoặc dùng một reader tương thích đã được thiết kế rõ.
+If a document carries a version newer than the running runtime, do not silently downgrade it by dropping unknown fields. The system should reject it, open in read-only mode, or use a purpose-built compatible reader.
 
-### 8.1. Migration chain
+### 8.1. Migration Chains
 
-Có thể định nghĩa các bước chuyển đổi nhỏ:
+Small incremental transformation steps can be defined:
 
 ~~~text
 Schema 1 -> Migration 1to2 -> Schema 2
@@ -434,65 +434,65 @@ Schema 2 -> Migration 2to3 -> Schema 3
 Schema 3 -> Migration 3to4 -> Schema 4
 ~~~
 
-Khi đọc tài liệu phiên bản 1, hệ thống chạy lần lượt các migration để đạt phiên bản 4. Cách này dễ kiểm tra từng bước, nhưng chuỗi quá dài có thể làm thời gian đọc tăng và tạo gánh nặng duy trì.
+When reading a version 1 document, the system runs migrations sequentially up to version 4. This is easy to test step by step, though very long chains can increase read latency and maintenance burden.
 
-### 8.2. Migration trực tiếp
+### 8.2. Direct Migrations
 
-Một hệ thống có thể cung cấp migration trực tiếp từ nhiều phiên bản cũ đến phiên bản hiện tại. Cách này giảm số bước khi có nhiều phiên bản, nhưng số đường chuyển đổi tăng và dễ tạo logic trùng lặp.
+A system can provide direct migrations from several older versions straight to the current version. This reduces steps when many versions exist, at the cost of more conversion paths and potential duplicate logic.
 
-Có thể kết hợp:
+A hybrid approach works well:
 
-- Giữ migration tuần tự làm đường chuẩn.
-- Cung cấp một số migration trực tiếp cho phiên bản cũ được sử dụng nhiều.
-- Kiểm thử kết quả trực tiếp tương đương với kết quả đi qua chuỗi chuẩn.
+- Keep sequential migrations as the canonical path.
+- Provide direct migrations for heavily used legacy versions.
+- Test that direct paths produce results equivalent to running the canonical chain.
 
-## 9. Schema registry và quản lý hợp đồng
+## 9. Schema Registries and Contract Governance
 
-### 9.1. Schema registry
+### 9.1. Schema Registry
 
-Trong hệ thống có nhiều dịch vụ hoặc nhiều loại tài liệu, schema registry là nơi lưu trữ và công bố các định nghĩa schema cùng phiên bản.
+In systems with many services or document kinds, a schema registry stores and publishes schema definitions along with versions.
 
-Registry có thể hỗ trợ:
+A registry can support:
 
-- Đăng ký schema mới.
-- Định danh schema và phiên bản.
-- Kiểm tra tương thích trước khi phát hành.
-- Tìm schema phù hợp khi đọc tài liệu.
-- Lưu metadata và trạng thái hỗ trợ.
+- Registering new schemas.
+- Identifying schemas and versions.
+- Checking compatibility before release.
+- Looking up the right schema when reading documents.
+- Storing metadata and support status.
 
-Không phải DSL nào cũng cần một dịch vụ registry riêng. Với dự án nhỏ, schema có thể được quản lý cùng mã nguồn và phát hành như một thư viện. Registry trở nên hữu ích khi nhiều producer và consumer cần phối hợp độc lập.
+Not every DSL needs a separate registry service. For small projects, schemas can live alongside source code and ship as a library. A registry becomes valuable when many producers and consumers coordinate independently.
 
-### 9.2. Kiểm tra tương thích trong quy trình phát triển
+### 9.2. Compatibility Checks in the Development Workflow
 
-Trước khi phát hành schema mới, có thể so sánh với phiên bản đang dùng và chạy kiểm tra tự động:
+Before releasing a new schema, compare it against active versions and run automated checks:
 
-- Consumer cũ có đọc được dữ liệu mới không?
-- Consumer mới có đọc được dữ liệu cũ không?
-- Có trường bắt buộc mới mà tài liệu cũ thiếu không?
-- Có giá trị enum mới chưa được xử lý không?
-- Ngữ nghĩa của biểu thức có thay đổi không?
+- Can older consumers still read new data?
+- Can new consumers read legacy data?
+- Are there new required fields missing from old documents?
+- Are there new enum values not yet handled?
+- Has expression semantics changed?
 
-Kiểm tra tự động giúp phát hiện thay đổi phá vỡ hợp đồng trước khi triển khai.
+Automated checks catch contract-breaking changes before deployment.
 
-### 9.3. Hợp đồng giữa producer và consumer
+### 9.3. Producer–Consumer Contracts
 
-Producer tạo tài liệu theo một schema; consumer đọc và xử lý tài liệu đó. Trong một hệ thống phân tán, hai bên có thể nâng cấp ở thời điểm khác nhau.
+Producers emit documents under a schema; consumers read and process those documents. In a distributed system, the two sides may upgrade at different times.
 
-Do đó, schema phải xác định rõ:
+Hence, the schema must specify:
 
-- Producer được phép phát phiên bản nào.
-- Consumer hỗ trợ những phiên bản nào.
-- Trường không biết được xử lý ra sao.
-- Consumer có thể từ chối tài liệu trong trường hợp nào.
-- Thời hạn hỗ trợ phiên bản cũ.
+- Which versions producers are allowed to emit.
+- Which versions consumers support.
+- How unknown fields are handled.
+- When consumers may reject a document.
+- Support timelines for older versions.
 
-Một thay đổi schema chỉ an toàn khi toàn bộ đường đi producer-consumer có kế hoạch tương thích.
+A schema change is safe only when the entire producer–consumer path has a compatibility plan.
 
-## 10. Tiến hóa schema cho AST và IR
+## 10. Schema Evolution for AST and IR
 
-### 10.1. Thêm loại node AST
+### 10.1. Adding an AST Node Kind
 
-Giả sử AST ban đầu chỉ có:
+Suppose the initial AST only had:
 
 ~~~text
 Expression
@@ -501,7 +501,7 @@ Expression
   BinaryExpression
 ~~~
 
-Sau này DSL cần lời gọi hàm:
+Later, the DSL needs function calls:
 
 ~~~text
 Expression
@@ -511,20 +511,20 @@ Expression
   FunctionCall
 ~~~
 
-Các thành phần xử lý AST cần được cập nhật:
+AST-processing components must be updated:
 
-- Parser tạo node FunctionCall.
-- Semantic analyzer kiểm tra tên hàm và kiểu tham số.
-- Visitor hoặc transformer biết cách duyệt node mới.
-- Formatter hoặc pretty printer hiển thị node.
-- Interpreter hoặc backend thực thi lời gọi.
-- Serializer có thể ghi node mới vào tài liệu.
+- Parser constructs `FunctionCall` nodes.
+- Semantic analyzer checks function name and argument types.
+- Visitors or transformers handle the new node.
+- Formatter or pretty printer renders the node.
+- Interpreter or backend executes the call.
+- Serializer writes the new node to documents.
 
-Nếu một visitor cũ không biết node mới, cần xác định có thể bỏ qua, từ chối hay xử lý qua một node tổng quát. Với node ảnh hưởng đến hành vi, bỏ qua thường không an toàn.
+If an existing visitor does not recognize the new node, decide whether it may skip, reject, or delegate to a generic handler. For nodes affecting behavior, skipping is usually unsafe.
 
-### 10.2. Thay đổi trường của node
+### 10.2. Changing a Node's Fields
 
-Một BinaryExpression có thể lưu toán tử bằng chuỗi:
+A `BinaryExpression` might store its operator as a string:
 
 ~~~text
 BinaryExpression
@@ -533,7 +533,7 @@ BinaryExpression
   right: Expression
 ~~~
 
-Sau này, schema có thể thay operator bằng enum hoặc kiểu node riêng:
+Later, the schema may replace `operator` with an enum or dedicated node kind:
 
 ~~~text
 BinaryExpression
@@ -542,208 +542,208 @@ BinaryExpression
   right: Expression
 ~~~
 
-Việc chuyển đổi cần xác định tập giá trị chuỗi cũ có tương ứng một-một với enum mới không. Nếu có giá trị cũ không được biết, migration phải báo lỗi hoặc đưa vào một dạng UnknownOperator có chính sách rõ.
+Conversion must verify whether old string values map one-to-one to the new enum. If unrecognized legacy values exist, migration must report an error or map them to an `UnknownOperator` form with an explicit policy.
 
-### 10.3. AST nội bộ và AST lưu trữ
+### 10.3. Internal AST vs. Persisted AST
 
-Không nhất thiết phải lưu AST nội bộ trực tiếp. Có thể định nghĩa một định dạng tài liệu ổn định hơn để trao đổi, rồi chuyển đổi sang AST hiện tại khi đọc.
+You do not have to persist the internal AST directly. You can define a more stable interchange format and convert it to the current AST upon reading.
 
-Tách schema lưu trữ khỏi schema nội bộ giúp nhóm refactor cấu trúc AST mà không buộc mọi tài liệu cũ phải thay đổi ngay. Đổi lại, cần duy trì adapter và migration giữa hai lớp.
+Separating the persistence schema from the internal schema lets the team refactor AST structures without immediately forcing every legacy document to change. In exchange, adapters and migrations between the two layers must be maintained.
 
-### 10.4. IR có thể tiến hóa độc lập
+### 10.4. IR Can Evolve Independently
 
-IR thường phục vụ tối ưu và thực thi. Nó có thể thay đổi thường xuyên hơn cú pháp DSL hoặc mô hình lưu trữ.
+IR typically serves optimization and execution. It may change more frequently than DSL syntax or persistence models.
 
-Nếu IR chỉ tồn tại trong bộ nhớ và được tạo lại từ DSL mỗi lần, không nhất thiết phải hỗ trợ đọc IR cũ. Nếu IR được cache hoặc lưu lâu dài, cần có version và quy tắc invalidation hoặc migration tương ứng.
+If the IR lives only in memory and is regenerated from DSL source each time, supporting old IR versions may be unnecessary. If the IR is cached or persisted long-term, versioning and invalidation or migration rules are required.
 
-## 11. Tiến hóa schema của mô hình miền
+## 11. Schema Evolution of Domain Models
 
-### 11.1. Tách khái niệm đang bị gộp
+### 11.1. Splitting Conflated Concepts
 
-Ví dụ, mô hình cũ dùng:
+For example, an older model used:
 
 ~~~text
 Customer.address: Address
 ~~~
 
-Sau này, miền cần phân biệt địa chỉ giao hàng và địa chỉ thanh toán:
+Later, the domain needs to separate shipping and billing addresses:
 
 ~~~text
 Customer.shippingAddress: Address
 Customer.billingAddress: Address
 ~~~
 
-Migration có thể sao chép địa chỉ cũ vào cả hai trường nếu quy tắc nghiệp vụ xác nhận rằng trước đây chúng luôn giống nhau. Nếu dữ liệu cũ không bảo đảm điều đó, cần yêu cầu bổ sung hoặc đánh dấu chưa xác định.
+Migration can copy the old address into both fields if business rules confirm they were previously identical. If legacy data does not guarantee that, prompt for completion or mark as unspecified.
 
-### 11.2. Gộp các trường thành value object
+### 11.2. Merging Fields into a Value Object
 
-Một mô hình cũ lưu:
+An older model stored:
 
 ~~~text
 amount: Decimal
 currencyCode: String
 ~~~
 
-Mô hình mới có thể dùng:
+The new model can use:
 
 ~~~text
 amount: Money
 ~~~
 
-Value object Money giúp gắn số tiền với đơn vị và các phép toán hợp lệ. Migration cần kiểm tra mã tiền tệ, độ chính xác và quy tắc làm tròn.
+A `Money` value object binds the amount to its unit and valid operations. Migration must verify currency codes, precision, and rounding rules.
 
-### 11.3. Thay đổi quan hệ tham chiếu
+### 11.3. Changing Reference Relationships
 
-Một mô hình có thể chuyển từ nhúng toàn bộ đối tượng sang lưu ID tham chiếu. Cần xem xét:
+A model may move from embedding whole objects to storing reference IDs. Consider:
 
-- ID có duy nhất trong phạm vi nào?
-- Đối tượng được tham chiếu có thể bị xóa không?
-- Khi tham chiếu không còn tồn tại, tài liệu được xử lý thế nào?
-- Có cần snapshot để giữ ngữ nghĩa lịch sử không?
+- Within what scope are IDs unique?
+- Can the referenced object be deleted?
+- How is a document handled when the referenced target no longer exists?
+- Is a snapshot needed to preserve historical meaning?
 
-Với quy tắc cần tái hiện hành vi trong quá khứ, chỉ lưu ID có thể chưa đủ nếu đối tượng được tham chiếu thay đổi theo thời gian.
+For rules needing to reproduce past behavior, storing only an ID may be insufficient if the referenced object mutates over time.
 
-## 12. Triển khai thay đổi schema trong hệ thống đang chạy
+## 12. Rolling Out Schema Changes in Running Systems
 
-### 12.1. Xác định thứ tự nâng cấp
+### 12.1. Determining Upgrade Order
 
-Khi nhiều dịch vụ cùng đọc và ghi mô hình, thứ tự nâng cấp ảnh hưởng đến khả năng tương thích. Cần biết producer nào được triển khai trước, consumer nào còn chạy phiên bản cũ và dữ liệu nào được tạo trong giai đoạn chuyển tiếp.
+When multiple services read and write models, deployment order affects compatibility. Know which producers deploy first, which consumers still run older versions, and what data is produced during the transition window.
 
-### 12.2. Dùng reader tương thích trước
+### 12.2. Deploying Compatible Readers First
 
-Một cách an toàn thường là triển khai reader có thể hiểu cả dạng cũ và mới trước khi writer bắt đầu ghi dạng mới. Sau đó mới chuyển writer và thực hiện migration.
+A safe practice is deploying readers capable of understanding both old and new formats before writers begin emitting the new format. Only afterward switch writers and run migrations.
 
-### 12.3. Theo dõi tiến độ dữ liệu
+### 12.3. Tracking Data Progress
 
-Trong khi migration chạy, cần thống kê:
+While migrations run, track metrics:
 
-- Tổng số tài liệu theo phiên bản.
-- Số tài liệu đã chuyển đổi.
-- Số tài liệu thất bại và nguyên nhân.
-- Tài liệu cần xử lý thủ công.
-- Tỷ lệ consumer còn sử dụng schema cũ.
+- Total documents by version.
+- Number of migrated documents.
+- Number of failed documents and causes.
+- Documents requiring manual intervention.
+- Percentage of consumers still on the old schema.
 
-Không nên xóa hỗ trợ cũ chỉ dựa trên việc migration job đã kết thúc. Cần xác nhận cả dữ liệu, cache, bản sao lưu và client còn hoạt động.
+Do not remove legacy support merely because a migration job finished. Verify remaining data, caches, backups, and active clients.
 
-### 12.4. Rollback và phục hồi
+### 12.4. Rollback and Recovery
 
-Trước khi migration lớn, cần xác định cách phục hồi:
+Before a major migration, establish recovery plans:
 
-- Có bản sao lưu hoặc snapshot không?
-- Có thể chạy migration ngược không?
-- Migration có làm mất thông tin không?
-- Có thể giữ dữ liệu gốc trong thời gian chuyển tiếp không?
-- Nếu job dừng giữa chừng, có thể chạy lại an toàn không?
+- Are backups or snapshots available?
+- Is reverse migration possible?
+- Does the migration lose information?
+- Can original data be retained during the transition period?
+- If the job stops partway, can it safely resume?
 
-Migration ngược không phải lúc nào cũng khả thi. Nếu schema mới thêm thông tin mà schema cũ không biểu diễn được, chuyển ngược có thể mất dữ liệu. Trong trường hợp đó, rollback ứng dụng và rollback dữ liệu phải được thiết kế riêng.
+Reverse migration is not always feasible. If the new schema adds information that the old schema cannot represent, downgrading may drop data. In such cases, application rollback and data rollback must be designed separately.
 
-## 13. Kiểm thử tiến hóa schema
+## 13. Testing Schema Evolution
 
-### 13.1. Fixture cho từng phiên bản
+### 13.1. Fixtures for Every Version
 
-Lưu một số tài liệu mẫu đại diện cho các phiên bản schema đã phát hành. Khi có phiên bản mới, dùng chúng để kiểm tra parser, reader và migration.
+Keep representative sample documents for each released schema version. When introducing a new version, run them against parsers, readers, and migrations.
 
-Fixture nên bao gồm:
+Fixtures should cover:
 
-- Tài liệu tối thiểu hợp lệ.
-- Tài liệu có đủ trường tùy chọn.
-- Tài liệu có cấu trúc lồng nhau.
-- Giá trị enum hoặc kiểu miền quan trọng.
-- Trường hợp biên và dữ liệu không hợp lệ.
+- Minimal valid documents.
+- Documents with all optional fields populated.
+- Nested structures.
+- Important enum values and domain types.
+- Boundary cases and invalid inputs.
 
-### 13.2. Kiểm thử migration
+### 13.2. Migration Testing
 
-Với mỗi migration, kiểm tra:
+For each migration, verify:
 
-- Đầu vào theo schema nguồn.
-- Đầu ra theo schema đích.
-- Giá trị và ngữ nghĩa được giữ lại.
-- Trường hợp thiếu hoặc dữ liệu không hợp lệ.
-- Chạy lại migration có an toàn không.
-- Lỗi có chỉ ra tài liệu và trường liên quan không.
+- Input conforming to source schema.
+- Output conforming to target schema.
+- Values and semantics preserved.
+- Missing or invalid data cases.
+- Idempotent re-execution safety.
+- Errors identify the relevant document and field.
 
-### 13.3. Kiểm thử tương thích reader-writer
+### 13.3. Reader–Writer Compatibility Testing
 
-Mô phỏng các tổ hợp phiên bản:
+Simulate version combinations:
 
-| Writer | Reader | Mục tiêu kiểm tra |
+| Writer | Reader | Test objective |
 |---|---|---|
-| Cũ | Mới | Reader mới xử lý dữ liệu cũ |
-| Mới | Mới | Đường đi chuẩn của phiên bản hiện tại |
-| Mới | Cũ | Xác định mức hỗ trợ hoặc cách từ chối an toàn |
-| Cũ đã migration | Mới | Xác nhận dữ liệu sau migration được đọc đúng |
+| Old | New | New reader handles legacy data |
+| New | New | Standard current-version path |
+| New | Old | Verify support level or safe rejection |
+| Migrated old | New | Verify migrated data reads properly |
 
-Không phải tổ hợp nào cũng cần được hỗ trợ, nhưng cần có quyết định rõ và kiểm thử cho các tổ hợp nằm trong phạm vi hỗ trợ.
+Not every combination has to be supported, yet clear decisions and tests are required for every supported combination.
 
-### 13.4. Kiểm thử ngữ nghĩa
+### 13.4. Semantic Testing
 
-Sau migration, chạy cùng một bộ ví dụ hoặc quy tắc nghiệp vụ trên mô hình cũ và mô hình mới khi hai phiên bản được kỳ vọng tương đương.
+After migration, execute the same suite of examples or business rules on the old and new models when the two versions are expected to be equivalent.
 
-So sánh kết quả thực thi, sự kiện phát ra hoặc quyết định của rule engine. Việc parse thành công chỉ chứng minh cấu trúc được chấp nhận, không chứng minh hành vi được bảo toàn.
+Compare execution results, emitted events, or rule-engine decisions. Successful parsing only proves structural acceptance, not behavioral preservation.
 
-### 13.5. Kiểm thử serializer và round-trip
+### 13.5. Serializer and Round-Trip Testing
 
-Nếu hệ thống có serializer, kiểm tra:
+If the system has a serializer, verify:
 
-1. Tạo mô hình nội bộ.
-2. Serialize theo schema hiện tại.
-3. Parse lại tài liệu.
-4. So sánh mô hình và ngữ nghĩa.
+1. Construct internal model.
+2. Serialize under current schema.
+3. Re-parse document.
+4. Compare model and semantics.
 
-Nếu serializer có hỗ trợ nhiều phiên bản, cần kiểm tra từng định dạng đầu ra và giới hạn mất thông tin khi ghi về schema cũ.
+If the serializer supports multiple versions, test each output format and document information loss limits when writing back to older schemas.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-### 14.1. Thay đổi schema mà không gắn phiên bản
+### 14.1. Changing the Schema Without Versioning
 
-Nếu tài liệu không cho biết nó được tạo theo schema nào, reader phải đoán dựa trên trường xuất hiện hoặc cấu trúc. Cách đoán này dễ sai khi các phiên bản có cấu trúc gần giống nhau.
+If a document does not declare which schema produced it, readers have to guess from present fields or structure. Guessing fails easily when versions share similar structures.
 
-### 14.2. Coi mọi thay đổi bổ sung là tương thích
+### 14.2. Assuming Every Additive Change Is Compatible
 
-Thêm một trường mới có thể làm reader cũ bỏ qua thông tin quan trọng. Nếu trường đó thay đổi kết quả thực thi, việc bỏ qua có thể gây lỗi nghiệp vụ dù parser vẫn chạy.
+Adding a new field can cause older readers to skip important information. If that field alters execution outcomes, ignoring it causes business errors even though the parser still runs.
 
-### 14.3. Đổi nghĩa trường nhưng giữ nguyên tên
+### 14.3. Changing Field Meaning While Keeping the Same Name
 
-Đây là một dạng thay đổi khó phát hiện. Tài liệu vẫn hợp lệ theo schema nhưng giá trị mang nghĩa khác. Nên tạo trường hoặc phiên bản mới và migration tường minh.
+This is a subtle, hard-to-detect change. Documents stay schema-valid yet values carry a different meaning. Introduce a new field or version with an explicit migration.
 
-### 14.4. Dùng giá trị mặc định tùy tiện
+### 14.4. Choosing Arbitrary Default Values
 
-Giá trị mặc định có thể làm tài liệu cũ trở nên hợp lệ nhưng cũng có thể thay đổi kết quả. Mặc định cần dựa trên quy tắc miền và được công bố.
+Default values can make old documents valid while silently changing behavior. Defaults must reflect domain rules and be documented.
 
-### 14.5. Migration không thể chạy lại
+### 14.5. Non-Idempotent Migrations
 
-Job bị dừng giữa chừng rồi chạy lại có thể bọc danh sách hai lần, nhân đôi dữ liệu hoặc ghi đè giá trị đã được cập nhật. Nên thiết kế idempotency và lưu trạng thái xử lý.
+A job interrupted partway and rerun may wrap lists twice, duplicate items, or overwrite updated values. Design for idempotency and track processing state.
 
-### 14.6. Loại bỏ reader cũ quá sớm
+### 14.6. Dropping Legacy Readers Too Early
 
-Dữ liệu cũ có thể còn trong bản sao lưu, cache, môi trường thử nghiệm hoặc client chưa nâng cấp. Cần có số liệu và mốc hỗ trợ rõ ràng trước khi loại bỏ.
+Old data may still reside in backups, caches, staging environments, or un-upgraded clients. Rely on telemetry and clear deprecation milestones before removal.
 
-### 14.7. Chỉ kiểm tra cấu trúc
+### 14.7. Validating Structure Only
 
-Schema validation không phát hiện mọi thay đổi ngữ nghĩa. Cần kiểm thử hành vi và những quy tắc nghiệp vụ quan trọng.
+Schema validation does not catch semantic changes. Test behavior and key business rules.
 
-### 14.8. Gộp phiên bản schema với phiên bản ứng dụng
+### 14.8. Tying Schema Version to Application Version
 
-Hai vòng đời này có thể thay đổi độc lập. Gắn chúng làm một khiến việc hỗ trợ nhiều producer và consumer trở nên khó khăn.
+These two lifecycles can evolve independently. Locking them together complicates supporting multiple producers and consumers.
 
-## 15. Quy trình quản lý một thay đổi schema
+## 15. Process for Managing a Schema Change
 
-Một thay đổi schema có thể được triển khai theo các bước:
+A schema change can be carried out through these steps:
 
-1. **Mô tả nhu cầu miền:** vấn đề nào yêu cầu thay đổi mô hình?
-2. **Xác định phạm vi schema:** AST, mô hình miền, IR hay định dạng lưu trữ?
-3. **Định nghĩa schema mới:** trường, kiểu, cardinality, quan hệ và ràng buộc.
-4. **Phân loại mức tương thích:** bổ sung, phá vỡ cấu trúc hay thay đổi ngữ nghĩa?
-5. **Thiết kế reader và writer:** những phiên bản nào được đọc và ghi?
-6. **Thiết kế migration:** quy tắc chuyển đổi, dữ liệu thiếu và trường hợp không thể tự động.
-7. **Cập nhật công cụ:** parser, serializer, validator, formatter, visitor và backend liên quan.
-8. **Kiểm thử fixture và hành vi:** dữ liệu cũ, dữ liệu mới và các đường đi quan trọng.
-9. **Triển khai theo giai đoạn:** reader tương thích, writer mới, migration và loại bỏ dạng cũ.
-10. **Theo dõi và tài liệu hóa:** ghi nhận phiên bản, tiến độ, lỗi và chính sách hỗ trợ.
+1. **Describe domain need:** what problem requires changing the model?
+2. **Identify schema scope:** AST, domain model, IR, or persistence format?
+3. **Define the new schema:** fields, types, cardinality, relationships, and constraints.
+4. **Classify compatibility:** additive, structurally breaking, or semantically changing?
+5. **Design readers and writers:** which versions are read and written?
+6. **Design migration:** conversion rules, missing data, and non-automatable cases.
+7. **Update tooling:** parsers, serializers, validators, formatters, visitors, and relevant backends.
+8. **Test fixtures and behavior:** legacy data, new data, and critical paths.
+9. **Roll out in phases:** compatible readers, new writers, migration, and legacy removal.
+10. **Monitor and document:** record versions, progress, errors, and support policies.
 
-## 16. Ví dụ tổng hợp: tiến hóa schema của quy tắc ưu đãi
+## 16. Comprehensive Example: Schema Evolution of a Promotion Rule
 
-Giả sử phiên bản đầu tiên có schema:
+Suppose the first version had the schema:
 
 ~~~json
 {
@@ -754,34 +754,9 @@ Giả sử phiên bản đầu tiên có schema:
 }
 ~~~
 
-Trong phiên bản 1, discount có nghĩa là phần trăm giảm giá. Sau này, miền cần hỗ trợ nhiều loại ưu đãi.
+In version 1, `discount` meant a percentage discount. Later, the domain needs to support multiple benefit kinds.
 
-Schema phiên bản 2:
-
-~~~json
-{
-  "schemaVersion": 2,
-  "type": "DiscountRule",
-  "name": "MemberOffer",
-  "benefit": {
-    "kind": "PercentageDiscount",
-    "value": 10
-  },
-  "conditions": []
-}
-~~~
-
-### 16.1. Phân tích thay đổi
-
-- discount được thay bằng đối tượng benefit.
-- benefit.kind xác định loại ưu đãi.
-- benefit.value chứa giá trị theo ngữ nghĩa của loại.
-- conditions cho phép bổ sung các điều kiện áp dụng.
-- schemaVersion xác định định dạng tài liệu.
-
-### 16.2. Migration từ phiên bản 1 sang 2
-
-Vì discount cũ luôn là phần trăm theo hợp đồng phiên bản 1, migration có thể tạo:
+Schema version 2:
 
 ~~~json
 {
@@ -796,38 +771,63 @@ Vì discount cũ luôn là phần trăm theo hợp đồng phiên bản 1, migra
 }
 ~~~
 
-Nếu dữ liệu cũ không ghi rõ đơn vị hoặc có nhiều cách hiểu, migration cần dừng hoặc yêu cầu xác nhận thay vì tự đoán.
+### 16.1. Analyzing the Change
 
-### 16.3. Reader tương thích
+- `discount` is replaced by a `benefit` object.
+- `benefit.kind` identifies the benefit type.
+- `benefit.value` holds the value according to the kind's semantics.
+- `conditions` allows adding applicability conditions.
+- `schemaVersion` identifies the document format.
 
-Trong giai đoạn chuyển tiếp, reader có thể:
+### 16.2. Migration from Version 1 to Version 2
 
-- Đọc schemaVersion: 1 và chuyển đổi vào mô hình nội bộ phiên bản 2.
-- Đọc schemaVersion: 2 trực tiếp.
-- Từ chối phiên bản cao hơn mà runtime chưa hỗ trợ.
-- Báo lỗi nếu tài liệu không có version và không thể xác định dạng một cách chắc chắn.
+Because legacy `discount` was always a percentage under version 1's contract, migration can produce:
 
-### 16.4. Hành vi phải được bảo toàn
+~~~json
+{
+  "schemaVersion": 2,
+  "type": "DiscountRule",
+  "name": "MemberOffer",
+  "benefit": {
+    "kind": "PercentageDiscount",
+    "value": 10
+  },
+  "conditions": []
+}
+~~~
 
-Với mọi tài liệu phiên bản 1 hợp lệ, sau migration, quy tắc giảm giá phần trăm phải cho cùng kết quả như trước. Cần kiểm thử giá trị ở biên, quy tắc làm tròn, tiền tệ và cách kết hợp với các ưu đãi khác.
+If legacy data omitted units or admitted multiple interpretations, migration should halt or request confirmation rather than guessing.
 
-Sau khi dữ liệu đã chuyển đổi và các client cũ không còn được hỗ trợ, hệ thống có thể ngừng ghi và cuối cùng ngừng đọc trường discount cũ.
+### 16.3. Compatible Reader
 
-## 17. Câu hỏi tự đánh giá
+During the transition phase, the reader can:
 
-1. Schema trong mô hình trừu tượng mô tả những thành phần nào?
-2. Phân biệt schema, dữ liệu và ngữ nghĩa.
-3. Vì sao thêm trường tùy chọn thường ít rủi ro hơn thêm trường bắt buộc?
-4. Tương thích ngược và tương thích xuôi khác nhau như thế nào?
-5. Vì sao tương thích cấu trúc chưa bảo đảm tương thích ngữ nghĩa?
-6. Khi nào cần phiên bản schema riêng với phiên bản ứng dụng?
-7. Chiến lược expand–migrate–contract hoạt động ra sao?
-8. Vì sao migration nên idempotent và có lịch sử thực thi?
-9. Thêm một node AST mới ảnh hưởng đến những thành phần nào?
-10. Vì sao cần kiểm thử hành vi sau migration thay vì chỉ kiểm tra schema?
+- Read `schemaVersion: 1` and convert to the internal version 2 model.
+- Read `schemaVersion: 2` directly.
+- Reject higher versions not yet supported by the runtime.
+- Report an error if a document lacks a version and its shape cannot be determined reliably.
 
-## Kết luận
+### 16.4. Behavior Must Be Preserved
 
-Tiến hóa schema là quá trình thay đổi cấu trúc mô hình để theo kịp DSL và miền bài toán. Thay đổi có thể liên quan đến trường, kiểu dữ liệu, cardinality, enum, quan hệ, node AST hoặc cấu trúc lưu trữ. Mỗi thay đổi cần được đánh giá về tương thích cấu trúc và tương thích ngữ nghĩa.
+For every valid version 1 document, after migration, percentage discount rules must yield the exact same results as before. Test boundary values, rounding rules, currencies, and interaction with other promotions.
 
-Một chiến lược bền vững xác định phiên bản schema, giữ reader tương thích trong giai đoạn chuyển tiếp, thiết kế migration có thể kiểm soát, kiểm thử dữ liệu cũ và mới, đồng thời triển khai theo từng bước. Với mô hình trừu tượng của DSL, cần xác định rõ schema nào đang tiến hóa để thay đổi AST, IR hoặc định dạng lưu trữ không vô tình buộc mọi thành phần và mọi tài liệu phải thay đổi cùng lúc.
+Once data is migrated and legacy clients are no longer supported, the system can stop writing and eventually stop reading the legacy `discount` field.
+
+## 17. Self-Assessment Questions
+
+1. What components does a schema in an abstract model describe?
+2. Distinguish schema, data, and semantics.
+3. Why is adding an optional field generally lower risk than adding a required field?
+4. How do backward compatibility and forward compatibility differ?
+5. Why does structural compatibility not guarantee semantic compatibility?
+6. When should schema versioning be separated from application versioning?
+7. How does the expand–migrate–contract strategy work?
+8. Why should migrations be idempotent and maintain execution history?
+9. Which components are affected when adding a new AST node?
+10. Why is behavioral testing needed after migration rather than schema validation alone?
+
+## Conclusion
+
+Schema evolution is the process of adapting model structures to keep pace with a DSL and its problem domain. Changes can involve fields, data types, cardinality, enums, relationships, AST nodes, or persistence layouts. Every change must be evaluated for both structural compatibility and semantic compatibility.
+
+A sustainable strategy explicitly versions schemas, maintains compatible readers during transitions, designs controlled migrations, tests legacy and new data, and rolls out changes in phases. For a DSL's abstract model, clarify which schema is evolving so changes to the AST, IR, or storage format do not unnecessarily force every component and document to change at once.

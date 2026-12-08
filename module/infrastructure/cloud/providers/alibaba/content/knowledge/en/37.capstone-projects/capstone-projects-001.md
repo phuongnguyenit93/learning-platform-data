@@ -1,65 +1,65 @@
-# Dựng landing zone tối thiểu với tài khoản, RAM và ngân sách
+# Building a Minimal Landing Zone with Accounts, RAM, and Budgets
 
-## 1. Mục tiêu capstone và sản phẩm cần bàn giao
+## 1. Capstone Objectives and Deliverables
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học đã tiếp cận cách xây dựng và vận hành ứng dụng trên Alibaba Cloud từ tài khoản, phân quyền, VPC, ECS, OSS, database cho đến container, serverless, tích hợp sự kiện, giám sát và tối ưu chi phí. **Landing zone** là nền tảng quản trị để những workload đó được triển khai có tổ chức: xác định **ai sở hữu tài nguyên, ai có quyền làm gì, tài nguyên nằm trong tài khoản nào, chi phí được tính cho ai và bằng chứng hoạt động được lưu ở đâu**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners have explored how to build and operate applications on Alibaba Cloud, covering accounts, permissions, VPC, ECS, OSS, databases, containers, serverless, event integration, monitoring, and cost optimization. A **landing zone** is the governance foundation that enables those workloads to be deployed in an organized manner: defining **who owns resources, who is authorized to do what, which account resources reside in, who costs are billed to, and where activity evidence is stored**.
 
-Bài thuộc chương **Dự án thực hành tổng hợp**. Đề tài trực tiếp: **“Dựng landing zone tối thiểu với tài khoản, RAM và ngân sách”**. Người học đóng vai nhóm platform của một doanh nghiệp chuẩn bị đưa ứng dụng Spring Boot lên Alibaba Cloud. Trước khi tạo ECS, RDS, OSS hay ACK production, nhóm cần một cấu trúc tài khoản và quyền truy cập đủ an toàn để phát triển, thử nghiệm, giám sát và kiểm soát chi phí.
+This lesson belongs to the **Capstone Projects** chapter. The specific topic is: **"Building a Minimal Landing Zone with Accounts, RAM, and Budgets"**. Learners take on the role of the platform team at an enterprise preparing to migrate a Spring Boot application to Alibaba Cloud. Before creating production ECS, RDS, OSS, or ACK resources, the team needs an account and access control structure that is secure enough for development, testing, monitoring, and cost control.
 
-**Sản phẩm cuối cùng** không phải một tài khoản đã bấm nút “Create” xong, mà là bộ thiết kế và bằng chứng cho thấy:
+**The final deliverable** is not an account where someone simply clicked the "Create" button, but rather a design package and evidence demonstrating that:
 
-- Tài khoản quản trị không được dùng làm tài khoản vận hành workload hằng ngày.
-- Nhóm kỹ sư, auditor và người quản lý tài chính có quyền đúng nhiệm vụ, không được cấp administrator mặc định.
-- Môi trường thử nghiệm có thể tạo **tài nguyên được phê duyệt** nhưng không tự chỉnh sửa quyền của cả tổ chức.
-- Có **cost budget theo tháng**, người nhận cảnh báo, ngưỡng theo dõi và quy trình phản hồi khi dự báo vượt ngân sách.
-- Resource tag, resource group và tài khoản giúp xác định chủ sở hữu chi phí.
-- Thao tác quản trị quan trọng có đường kiểm toán bằng ActionTrail; có người chịu trách nhiệm xem log.
-- Có kiểm tra **allow** và **deny**, hồ sơ phê duyệt, runbook khôi phục quyền và kế hoạch dọn resource.
+- The management account is not used as a day-to-day workload operations account.
+- Engineering teams, auditors, and finance managers have permissions matching their duties and are not granted administrator access by default.
+- The sandbox/test environment can create **approved resources** without modifying organization-wide permissions.
+- There is a **monthly cost budget**, alert recipients, monitoring thresholds, and a response procedure when forecasted spend exceeds the budget.
+- Resource tags, resource groups, and accounts help identify cost owners.
+- Critical administrative actions have an audit trail via ActionTrail, with designated personnel responsible for reviewing logs.
+- There are **allow** and **deny** tests, approval records, a permission recovery runbook, and a resource cleanup plan.
 
-Kết thúc bài, học viên phải trình bày được **sơ đồ tổ chức, bảng quyền, mẫu budget, biên bản kiểm tra, giới hạn còn tồn tại và quyết định mở rộng lên production**.
+At the end of this lesson, learners must present **an organization diagram, a permission matrix, a budget template, a test report, remaining limitations, and a decision on scaling up to production**.
 
-> **Ranh giới an toàn:** đây là capstone có khả năng tạo tài khoản, cấp quyền và phát sinh chi phí thật nếu thực hành trên Alibaba Cloud. Chỉ thực thi khi có tài khoản doanh nghiệp/lab được ủy quyền, hạn mức tiền đã được phê duyệt và quy trình hoàn nguyên. Các tên, ID và con số dưới đây là **ví dụ**, không phải lệnh triển khai lên một môi trường cụ thể.
+> **Safety boundary:** this is a capstone that can create accounts, grant permissions, and incur real costs if practiced on Alibaba Cloud. Only execute it when you have an authorized enterprise/lab account, an approved spending limit, and a rollback procedure. The names, IDs, and numbers below are **examples**, not commands to deploy into a specific environment.
 
-## 2. Landing zone là gì, và “tối thiểu” nghĩa là gì?
+## 2. What Is a Landing Zone, and What Does "Minimal" Mean?
 
-### 2.1. Những thành phần nền tảng
+### 2.1. Foundational Components
 
-Một landing zone đầy đủ có thể bao gồm account vending, mạng hub-and-spoke, VPC, DNS, KMS, guardrails, CloudSSO, Cloud Config, tập trung log, backup, IaC, FinOps và quy trình đáp ứng sự cố. Tuy nhiên, **landing zone tối thiểu** trong bài này ưu tiên **ba trụ cột bắt buộc**:
+A full-featured landing zone may include account vending, hub-and-spoke networking, VPC, DNS, KMS, guardrails, CloudSSO, Cloud Config, centralized logging, backup, IaC, FinOps, and incident response workflows. However, the **minimal landing zone** in this lesson prioritizes **three mandatory pillars**:
 
-1. **Accounts / organization:** cô lập tài nguyên và trách nhiệm ở ranh giới Alibaba Cloud account; quản trị bằng Resource Directory nếu đủ điều kiện.
-2. **Identity / authorization:** RAM user/role, MFA, trust policy, least privilege và, nếu dùng nhiều account, CloudSSO hoặc cơ chế assume-role phù hợp.
-3. **Budget / financial governance:** ngân sách theo phạm vi, cảnh báo chi phí, tag phân bổ, owner và quy trình rà soát.
+1. **Accounts / organization:** isolate resources and responsibilities at the Alibaba Cloud account boundary; govern using Resource Directory when eligible.
+2. **Identity / authorization:** RAM users/roles, MFA, trust policies, least privilege, and, when using multiple accounts, CloudSSO or an appropriate assume-role mechanism.
+3. **Budget / financial governance:** scoped budgets, cost alerts, cost allocation tags, owners, and a review process.
 
-Các thành phần **audit, tagging, network baseline và runbook** là những kiểm soát tối thiểu cần gắn vào cả ba trụ cột: nếu không có chúng, không thể chứng minh hệ thống đã được quản trị.
+Components such as **auditing, tagging, network baseline, and runbooks** are minimal controls that must be attached to all three pillars: without them, it is impossible to prove that the system is governed.
 
-### 2.2. Điều kiện hoàn thành và giới hạn
+### 2.2. Completion Criteria and Scope Boundaries
 
-| Có trong phạm vi capstone | Ngoài phạm vi triển khai bắt buộc | Vì sao? |
+| In Capstone Scope | Outside Mandatory Deployment Scope | Why? |
 | --- | --- | --- |
-| Sơ đồ tài khoản / resource directory | Hạ tầng production đầy đủ | Tập trung vào governance trước workload |
-| RAM role/user, permissions, MFA | Hệ IAM/IdP doanh nghiệp tùy biến đầy đủ | Có thể mở rộng sau khi baseline ổn định |
-| Cost budget và người nhận cảnh báo | Financial settlement, thanh toán đa quốc gia phức tạp | Hệ quan hệ tài chính là quy trình riêng |
-| Tag cost allocation, Resource Center | Chargeback tự động 100% mọi dịch vụ | Một số billing item không có tag |
-| ActionTrail trail hoặc kế hoạch có bằng chứng | SIEM và SOC production đầy đủ | Giữ log trước, tích hợp nâng cao sau |
-| VPC/SG “blueprint” nếu cần | NAT/EIP/ECS/RDS chạy 24/7 chỉ để demo | Tránh phát sinh chi phí không cần thiết |
-| Kiểm thử allow/deny và review | Pentest production | Thực hành trong môi trường được phép |
+| Account / Resource Directory diagram | Full production infrastructure | Focus on governance before workloads |
+| RAM roles/users, permissions, MFA | Fully customized enterprise IAM/IdP integration | Can be expanded once the baseline is stable |
+| Cost budget and alert recipients | Financial settlement, complex multi-country billing | Financial relationships are a separate process |
+| Cost allocation tags, Resource Center | 100% automated chargeback for every service | Some billing items do not support tags |
+| ActionTrail trail or evidence-backed plan | Full production SIEM and SOC | Retain logs first, integrate advanced tooling later |
+| VPC/SG "blueprint" if needed | NAT/EIP/ECS/RDS running 24/7 just for demo | Avoid unnecessary costs |
+| Allow/deny testing and review | Production penetration testing | Practice in an authorized environment |
 
-Nếu tổ chức chưa có quyền tạo Resource Directory, học viên có thể làm bài **mô phỏng có kiểm chứng giới hạn** trong một account lab bằng RAM/resource groups/budget. Tuy nhiên, **resource groups không tạo ranh giới cô lập tương đương nhiều Alibaba Cloud accounts**, và kết quả phải được đánh dấu **“simulation / chưa đạt account isolation”**, không trình bày như landing zone nhiều account đã hoàn thành.
+If the organization does not yet have permission to create a Resource Directory, learners can complete a **limit-verified simulation** inside a single lab account using RAM/resource groups/budgets. However, **resource groups do not provide an isolation boundary equivalent to multiple Alibaba Cloud accounts**, and the result must be marked **"simulation / account isolation not achieved"** rather than being presented as a completed multi-account landing zone.
 
-## 3. Kiến trúc tham chiếu: account và vai trò
+## 3. Reference Architecture: Accounts and Roles
 
-### 3.1. Phương án tối thiểu khuyến nghị cho doanh nghiệp
+### 3.1. Recommended Minimal Design for an Enterprise
 
 ~~~mermaid
 flowchart TB
-    ORG["Resource Directory<br/>Management Account<br/>không chạy business workload"]
+    ORG["Resource Directory<br/>Management Account<br/>runs no business workloads"]
     ROOT["Root folder"]
     PLATFORM["Folder: Platform / Governance"]
     APP["Folder: Workloads"]
     AUDIT["Member: audit-logs<br/>ActionTrail / log storage"]
-    DEV["Member: sandbox-dev<br/>học tập + dev/test"]
-    PROD["Member: prod<br/>mở rộng sau khi nghiệm thu"]
-    SSO["CloudSSO / RAM federated roles<br/>truy cập ngắn hạn"]
+    DEV["Member: sandbox-dev<br/>learning + dev/test"]
+    PROD["Member: prod<br/>expand after acceptance"]
+    SSO["CloudSSO / RAM federated roles<br/>short-lived access"]
     FIN["Expenses and Costs<br/>Budget + Tags + Cost Analysis"]
     TRAIL["Multi-account ActionTrail<br/>management events"]
     ORG --> ROOT
@@ -67,7 +67,7 @@ flowchart TB
     ROOT --> APP
     PLATFORM --> AUDIT
     APP --> DEV
-    APP -.->|"tùy chọn về sau"| PROD
+    APP -.->|"optional later"| PROD
     SSO -.-> DEV
     SSO -.-> AUDIT
     FIN -.->|"account/product budgets"| DEV
@@ -75,94 +75,94 @@ flowchart TB
     TRAIL -.->|"delivery logs"| AUDIT
 ~~~
 
-**Tối thiểu để bắt đầu** có thể là management account + một sandbox member. **Khuyến nghị trong capstone** có thêm một member chuyên audit/logging để tách đường truy cập và lifecycle log khỏi workload. **Prod member** là mục tiêu thiết kế tiếp theo, **không cần tạo production account trong bài thực hành** nếu doanh nghiệp chưa duyệt.
+**The bare minimum to start** can be a management account plus one sandbox member. **The recommended setup in the capstone** adds a dedicated audit/logging member to separate log access paths and log lifecycle from workloads. The **prod member** is a future design target; **there is no need to create a production account during the lab** if the enterprise has not approved it.
 
-Trong thực tế, **Resource Directory** giúp quản lý account theo cây thư mục. **RAM** quyết định các quyền trong từng account. **CloudSSO** (nếu tổ chức bật và cấp quyền) cho phép gán access configuration cho user/group trên từng member. **Budget Management** là cơ chế theo dõi chi tiêu; nó không tự cấu hình tài nguyên, cũng không tự khóa mọi API khi vượt tiền.
+In practice, **Resource Directory** manages accounts in a folder hierarchy. **RAM** determines permissions inside each account. **CloudSSO** (if enabled and authorized by the organization) lets you assign access configurations to users/groups per member account. **Budget Management** is a spend-tracking mechanism; it does not configure resources or automatically lock all APIs when a budget is exceeded.
 
-### 3.2. Phân biệt bốn khái niệm dễ nhầm
+### 3.2. Distinguishing Four Commonly Confused Concepts
 
-| Khái niệm | Đối tượng | Được dùng làm gì | Không thay thế |
+| Concept | Subject | What It Is Used For | What It Does Not Replace |
 | --- | --- | --- | --- |
-| **Management account** | Account quản lý Resource Directory | Cơ cấu folder/member, trusted services và governance | Không nên chứa ứng dụng production hằng ngày |
-| **Member account / Resource account** | Account cô lập workload hoặc chức năng | VPC/ECS/OSS, RAM role, audit, ngân sách theo phạm vi | Không phải RAM user |
-| **Resource group** | Nhóm logic tài nguyên **trong một account** | Quản lý, scope RAM theo hỗ trợ, inventory | Không tạo account isolation |
-| **RAM user / role** | Principal dùng để đăng nhập/gọi API | Authorization, session qua STS, audit actor | Không sở hữu resource như Alibaba Cloud account |
+| **Management account** | Account managing the Resource Directory | Structuring folders/members, trusted services, and governance | Should not run daily production applications |
+| **Member account / Resource account** | Account isolating workloads or functions | VPC/ECS/OSS, RAM roles, auditing, scoped budgets | Not a RAM user |
+| **Resource group** | Logical grouping of resources **within one account** | Management, RAM scoping where supported, inventory | Does not provide account isolation |
+| **RAM user / role** | Principal used to log in or call APIs | Authorization, sessions via STS, audit actor | Does not own resources like an Alibaba Cloud account |
 
-Tài liệu Alibaba Cloud phân biệt **resource account** được tạo trong Resource Directory với **cloud account** được mời gia nhập. Resource account do directory tạo có **root user login bị vô hiệu hóa**, giúp giảm rủi ro; cloud account hiện hữu có đặc tính và quy tắc sở hữu khác. Không tìm cách đăng nhập root của resource account như một tài khoản độc lập thông thường.
+Alibaba Cloud documentation distinguishes between a **resource account** created inside Resource Directory and an existing **cloud account** invited to join. A resource account created by the directory has **root user login disabled**, which reduces risk; an existing cloud account has different ownership characteristics and rules. Do not attempt to log in as root to a resource account like a typical standalone account.
 
-### 3.3. Chọn management account an toàn
+### 3.3. Choosing a Safe Management Account
 
-Theo tài liệu Resource Directory được cập nhật năm 2026:
+According to Resource Directory documentation updated in 2026:
 
-- Chỉ **Alibaba Cloud enterprise account** đáp ứng điều kiện mới bật được Resource Directory; personal account không hỗ trợ. Ngoài loại account còn cần security contact và trạng thái chưa là member của directory khác.
-- Nếu account hiện có **đang chạy workload**, nên xem phương án **tạo management account riêng** theo quy trình chính thức, thay vì dùng trực tiếp account đang sản xuất để làm quản trị tổ chức.
-- Chỉ có **một management account** cho mỗi Resource Directory. Nó có quyền quản lý cấp tổ chức nên cần MFA, chủ sở hữu rõ ràng và break-glass.
-- **Không** tự vô hiệu hóa Resource Directory để “dọn lab”; đây là thao tác có hệ quả nghiêm trọng, có điều kiện ràng buộc và không dễ đảo ngược.
+- Only an eligible **Alibaba Cloud enterprise account** can enable Resource Directory; personal accounts are not supported. Beyond account type, a security contact and a status of not belonging to another directory are required.
+- If an existing account is **already running workloads**, consider **creating a dedicated management account** following the official procedure instead of directly using a production account for organization governance.
+- There is only **one management account** per Resource Directory. Because it holds organization-level administrative authority, it requires MFA, clear ownership, and a break-glass plan.
+- **Do not** disable Resource Directory just to "clean up a lab"; this is a high-impact operation with strict preconditions and is not easily reversible.
 
-## 4. Thiết kế tổ chức và ranh giới quản trị
+## 4. Organization Design and Governance Boundaries
 
-### 4.1. Quy ước account/folder
+### 4.1. Account/Folder Naming Conventions
 
-| Cấp | Tên ví dụ | Owner | Ràng buộc |
+| Tier | Example Name | Owner | Constraints |
 | --- | --- | --- | --- |
-| Management | `org-management` | Cloud platform lead | Không chạy application workload |
-| Folder | `platform-governance` | Platform + security | Chứa audit/log member |
-| Member | `audit-logs` | Security / auditor | Quyền ghi log và quyền đọc log tách biệt |
-| Folder | `workloads` | Platform | Chứa sandbox/dev và prod về sau |
-| Member | `sandbox-dev` | Dev lead + FinOps | Quyền và budget phù hợp mục tiêu học |
-| Member tùy chọn | `prod-commerce` | App owner | Chỉ tạo khi có kiểm soát production |
+| Management | `org-management` | Cloud platform lead | Does not run application workloads |
+| Folder | `platform-governance` | Platform + security | Contains the audit/log member |
+| Member | `audit-logs` | Security / auditor | Log write permissions and log read permissions are separated |
+| Folder | `workloads` | Platform | Contains sandbox/dev and later prod |
+| Member | `sandbox-dev` | Dev lead + FinOps | Permissions and budget aligned with learning goals |
+| Optional member | `prod-commerce` | App owner | Created only when production controls are in place |
 
-Tên account chỉ là nhãn quản trị, không phải định danh bảo mật. **Account ID** lấy từ API/console mới là định danh phải ghi trong ticket, permission và budget. Chỉ dùng ID giả trong tài liệu mẫu.
+An account name is only an administrative label, not a security identifier. The **Account ID** retrieved from the API/console is the identifier that must be recorded in tickets, permissions, and budgets. Use placeholder IDs only in sample documentation.
 
-### 4.2. Cô lập theo account, không theo tag
+### 4.2. Isolate by Account, Not by Tag
 
-Trong `sandbox-dev`, một kỹ sư được quyền tạo tài nguyên thử nghiệm theo scope. Tài khoản `audit-logs` không có lý do nhận quyền quản trị ECS của sandbox. Nếu Dev phải xem log, cấp role **read-only theo hệ thống kiểm toán hoặc Logstore được duyệt**, không cấp quyền có thể xóa audit log.
+In `sandbox-dev`, an engineer may be authorized to create experimental resources within scope. The `audit-logs` account has no reason to receive ECS administration permissions for the sandbox. If developers need to view logs, grant a **read-only role scoped to an approved audit system or Logstore**, not permissions capable of deleting audit logs.
 
-**Tag** là dữ liệu phân loại chi phí/quản trị. Nếu chỉ gắn `environment=prod` nhưng ECS vẫn nằm trong sandbox với RAM policy rộng, tag không tự tạo ranh giới bảo vệ cấp account. **Resource group** có thể giúp thu hẹp permission theo hỗ trợ của dịch vụ, nhưng cũng không biến một account thành nhiều account độc lập.
+A **tag** is metadata for cost/governance classification. Simply attaching `environment=prod` while an ECS instance still sits in the sandbox with a broad RAM policy does not create an account-level protection boundary. A **resource group** can help narrow permissions where supported by a service, but it likewise does not turn one account into multiple independent accounts.
 
-### 4.3. Phân tách nhiệm vụ vận hành
+### 4.3. Separation of Operational Duties
 
-| Hoạt động | Người yêu cầu | Người phê duyệt | Người thực hiện |
+| Activity | Requester | Approver | Executor |
 | --- | --- | --- | --- |
-| Tạo member account | Platform | Cloud governance/finance | Org administrator |
-| Tạo role/policy đặc quyền | Team owner | Security/IAM owner | IAM administrator |
-| Thay resource production | Dev / SRE | Change approver | Workload deploy role |
-| Thay ngân sách/cảnh báo | Team + Finance | FinOps lead | Billing/Budget admin |
-| Đọc log điều tra | Incident lead | Security theo phân loại dữ liệu | Auditor/read-only |
-| Đổi retention/xóa log | Security/governance | Compliance + người có thẩm quyền | Operator riêng có audit |
+| Create member account | Platform | Cloud governance/finance | Org administrator |
+| Create privileged role/policy | Team owner | Security/IAM owner | IAM administrator |
+| Modify production resource | Dev / SRE | Change approver | Workload deploy role |
+| Modify budget/alerts | Team + Finance | FinOps lead | Billing/Budget admin |
+| Read investigative logs | Incident lead | Security per data classification | Auditor/read-only |
+| Change retention / delete logs | Security/governance | Compliance + authorized person | Separate audited operator |
 
-Trong nhóm nhỏ, một người có thể kiêm nhiệm, nhưng ticket vẫn phải ghi **vai trò nào được sử dụng** và ai phê duyệt. Không nên sử dụng management account hoặc Alibaba Cloud account owner cho mọi công việc chỉ để “đơn giản”.
+In a small team, one person may wear multiple hats, but tickets must still record **which role was used** and who approved the change. Do not use the management account or Alibaba Cloud account owner for every task simply for "convenience."
 
-## 5. RAM: thiết kế quyền trước khi tạo danh tính
+## 5. RAM: Designing Permissions Before Creating Identities
 
-### 5.1. RAM user, RAM group, RAM role
+### 5.1. RAM User, RAM Group, RAM Role
 
-**Resource Access Management (RAM)** quản lý danh tính và quyền trong Alibaba Cloud:
+**Resource Access Management (RAM)** manages identities and permissions in Alibaba Cloud:
 
-- **RAM user:** đại diện cho người hoặc use case cần danh tính dài hạn; không có quyền mặc định. Truy cập console cần MFA theo policy.
-- **RAM group:** gom RAM users có cùng vai trò để quản lý quyền; không phải tài khoản cloud mới.
-- **RAM role:** danh tính không có AccessKey/password dài hạn, được trusted principal assume để lấy **STS temporary credentials**. Có **trust policy** (ai được assume) và **permission policy** (sau khi assume được làm gì).
-- **Service-linked role:** role do dịch vụ Alibaba Cloud dùng theo integration cụ thể; không nên nhầm với role tự xây để người dùng tự nâng quyền.
+- **RAM user:** represents a person or use case needing a long-lived identity; has no permissions by default. Console access requires MFA per policy.
+- **RAM group:** groups RAM users with the same role to manage permissions; not a new cloud account.
+- **RAM role:** an identity without long-lived AccessKeys or passwords, assumed by a trusted principal to obtain **STS temporary credentials**. It has a **trust policy** (who can assume it) and a **permission policy** (what it can do after assuming).
+- **Service-linked role:** a role used by an Alibaba Cloud service for a specific integration; should not be confused with custom roles built for user privilege escalation.
 
-**Ưu tiên** CloudSSO/federation hoặc assume-role cho con người và workload, tránh gắn AccessKey dài hạn vào source code, CI logs, Git hoặc image. Với ECS nên dùng **instance RAM role**; với ACK xem RRSA/Workload Identity theo edition; đối với pipeline bên ngoài cloud cân nhắc STS/OIDC nếu hệ thống hỗ trợ. Không phát hành AccessKey chỉ để chạy một lệnh kiểm tra.
+**Prefer** CloudSSO/federation or assume-role for humans and workloads, avoiding embedding long-lived AccessKeys in source code, CI logs, Git, or container images. For ECS, use an **instance RAM role**; for ACK, evaluate RRSA/Workload Identity by edition; for external CI pipelines, consider STS/OIDC where supported. Do not issue an AccessKey just to run a single check command.
 
-### 5.2. Ma trận truy cập tối thiểu
+### 5.2. Least-Privilege Access Matrix
 
-| Principal / nhóm | Management account | Audit account | Sandbox account | Đặc quyền |
+| Principal / Group | Management Account | Audit Account | Sandbox Account | Privileges |
 | --- | --- | --- | --- | --- |
-| `Org-Admin` | Quản trị tổ chức có MFA/approval | Không đọc plaintext log theo mặc định | Không vận hành app hàng ngày | Tạo member/folder, config trust |
-| `IAM-Security` | Cấu hình baseline khi cần | Xem posture, policy và audit metadata | Review RAM/control policies | Không mặc định sửa tài nguyên kinh doanh |
-| `Audit-Reader` | Xem audit được phép | Đọc trail/log theo scope | Không ghi/xóa | Read-only |
-| `Sandbox-Developer` | **Denied** | **Denied** | Đọc + triển khai các tài nguyên lab được duyệt | Không đổi RAM/billing/organization |
-| `Sandbox-ReadOnly` | **Denied** | **Denied** | Chỉ `Describe/List/Get` theo scope | Không tạo/sửa/xóa |
-| `Budget-Owner` | Xem báo cáo liên quan | Xem phí audit được duyệt | Đặt/xem budget theo phân quyền | Không có quyền ECS/OSS chỉ vì sở hữu ngân sách |
-| `Break-Glass` | Chỉ dùng trong sự cố | Quyền khẩn có hạn | Quyền phục hồi khẩn | MFA, time-box, audit, review |
+| `Org-Admin` | Org administration with MFA/approval | No plaintext log read by default | Does not operate apps daily | Create members/folders, configure trust |
+| `IAM-Security` | Configure baseline when needed | View posture, policies, and audit metadata | Review RAM/control policies | Does not modify business resources by default |
+| `Audit-Reader` | View permitted audit records | Read trails/logs within scope | No write/delete | Read-only |
+| `Sandbox-Developer` | **Denied** | **Denied** | Read + deploy approved lab resources | Cannot modify RAM/billing/organization |
+| `Sandbox-ReadOnly` | **Denied** | **Denied** | `Describe/List/Get` within scope only | No create/modify/delete |
+| `Budget-Owner` | View relevant reports | View approved audit charges | Set/view budget per permissions | No ECS/OSS permissions solely from owning the budget |
+| `Break-Glass` | Incident use only | Time-bound emergency access | Emergency recovery permissions | MFA, time-boxed, audited, reviewed |
 
-**Điểm kiểm thử:** một principal Dev nhìn thấy resources trong sandbox không được suy ra rằng Dev được phép truy cập account quản trị hoặc đặt lại billing. Permission review cần thực hiện trên từng account và vùng.
+**Test point:** a Dev principal being able to view resources in the sandbox must not imply that Dev is allowed to access the management account or reset billing. Permission reviews must be performed per account and per region.
 
-### 5.3. Mẫu RAM custom policy chỉ đọc
+### 5.3. Sample Read-Only Custom RAM Policy
 
-Ví dụ JSON dưới đây cho phép **hai thao tác liệt kê**; không có quyền tạo ECS, đổi policy, xóa OSS hay chỉnh budget. Đây là **policy minh họa** cho sandbox, không phải bộ quyền read-only toàn bộ console:
+The JSON example below permits **two list operations**; it grants no permission to create ECS instances, modify policies, delete OSS objects, or adjust budgets. This is an **illustrative policy** for the sandbox, not a full console read-only permission set:
 
 ~~~json
 {
@@ -180,350 +180,350 @@ Ví dụ JSON dưới đây cho phép **hai thao tác liệt kê**; không có q
 }
 ~~~
 
-Các API `Describe/List` có thể chỉ hỗ trợ `Resource:"*"` hoặc yêu cầu chi tiết action/resource riêng; xác nhận trong **RAM authorization reference** trước khi mở rộng. Policy này **không** cho phép mặc nhiên truy cập thông tin của account khác, vì mỗi account có authorization và trust riêng.
+`Describe/List` APIs may only support `Resource:"*"` or require specific action/resource granularity; verify in the **RAM authorization reference** before expanding. This policy **does not** grant default access to information in other accounts, because each account maintains its own authorization and trust configuration.
 
-Khi cần cho phép triển khai, **không** thay policy trên thành `"*": "*"` hoặc gắn `AdministratorAccess` không giới hạn. Hãy liệt kê workflow và API thật, resource ARN, điều kiện tag/resource group nếu sản phẩm hỗ trợ, quota, và đòi phê duyệt cho `ram:*`/`bss:*`/xóa resource. Dùng kiểm thử positive/negative trước khi giao quyền.
+When deployment permissions are needed, **do not** replace the policy above with `"*": "*"` or attach unrestricted `AdministratorAccess`. Instead, list the actual workflows and APIs, resource ARNs, tag/resource group conditions where supported by the product, quotas, and require approval for `ram:*`/`bss:*`/resource deletion. Run positive and negative tests before handing over permissions.
 
-### 5.4. Deny-by-default và đường leo thang quyền
+### 5.4. Deny-by-Default and Privilege Escalation Paths
 
-RAM áp dụng **deny-by-default** và **explicit Deny overrides Allow**. Với một role vừa có quyền mô tả ECS và không có bất kỳ Allow tạo ECS nào, yêu cầu `ecs:RunInstances` phải bị từ chối. Nếu role có quyền **AttachPolicy**, **CreateRole** hoặc assume role cao hơn qua trust policy quá rộng, nó vẫn có thể leo thang quyền: vì vậy phải review **đường tạo/chỉnh permission và trust**, không chỉ hành động trực tiếp lên ECS.
+RAM enforces **deny-by-default** and **explicit Deny overrides Allow**. For a role that only has ECS describe permissions and no Allow to create ECS instances, an `ecs:RunInstances` request will be denied. However, if that role has **AttachPolicy**, **CreateRole**, or permission to assume a higher-privileged role via an overly broad trust policy, it can still escalate privileges; therefore, you must review **paths that create or modify permissions and trust**, not only direct ECS actions.
 
-Role có hai lớp tách biệt:
+A role has two distinct layers:
 
-1. **Trust policy** quyết định **ai được assume** (account/role/service/federation, có thể kèm conditions).
-2. **Permission policy** quyết định **được gọi API nào sau assume**.
+1. **Trust policy** determines **who is allowed to assume** the role (account/role/service/federation, optionally with conditions).
+2. **Permission policy** determines **which APIs can be called after assuming**.
 
-Không nên chỉ tạo permission policy “rất chặt” rồi để trust policy cho **bất kỳ principal** assume; và cũng không coi một trust policy tốt là thay thế permission policy.
+Never write a "very tight" permission policy while leaving the trust policy open for **any principal** to assume; conversely, do not treat a strong trust policy as a substitute for a tight permission policy.
 
-## 6. CloudSSO và cơ chế truy cập nhiều account
+## 6. CloudSSO and Multi-Account Access Mechanisms
 
-### 6.1. Khi nào dùng CloudSSO?
+### 6.1. When to Use CloudSSO?
 
-Nếu đã bật **Resource Directory**, **CloudSSO** cho phép tập trung danh tính và gán **Access Configuration** tới từng member. Một access configuration định nghĩa **session duration, policies và quyền khi vào account**. Khi provision, CloudSSO tạo/cấu hình những IAM resources phù hợp trong member để user/group truy cập bằng role.
+When **Resource Directory** is enabled, **CloudSSO** centralizes identities and assigns **Access Configurations** to each member account. An access configuration defines **session duration, policies, and permissions upon entering an account**. During provisioning, CloudSSO creates/configures the corresponding IAM resources inside the member account so users/groups access it via a role.
 
-Luồng:
+Flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant User as Người dùng
+    participant User as User
     participant SSO as CloudSSO
     participant RD as Resource Directory
-    participant RAM as RAM role trong member
+    participant RAM as RAM Role in Member
     participant ECS as ECS/VPC API
-    User->>SSO: Đăng nhập + MFA/IdP theo cấu hình
-    SSO->>RD: Kiểm tra account được cấp
-    RD-->>SSO: sandbox-dev trong scope
+    User->>SSO: Sign in + MFA/IdP per config
+    SSO->>RD: Check assigned accounts
+    RD-->>SSO: sandbox-dev in scope
     SSO->>RAM: Access assignment / role session
-    RAM-->>User: Phiên và credential tạm thời
-    User->>ECS: DescribeInstances theo role
-    ECS-->>User: Kết quả hoặc AccessDenied
+    RAM-->>User: Session and temporary credentials
+    User->>ECS: DescribeInstances via role
+    ECS-->>User: Result or AccessDenied
 ~~~
 
-Sơ đồ là **mô hình logic**; chi tiết provisioning, giao thức và cấu hình identity source phụ thuộc bản CloudSSO. Không phải user nào trong directory cũng tự có quyền vào mọi account; phải có **access assignment** và permission được provision tương ứng.
+This diagram is a **logical model**; exact provisioning details, protocols, and identity source settings depend on the CloudSSO version. Users in the directory do not automatically gain access to every account; explicit **access assignments** and provisioned permissions are required.
 
-### 6.2. Thực hành phân vai qua access assignment
+### 6.2. Hands-On Role Assignment via Access Assignment
 
-1. Xác nhận org dùng CloudSSO hay IAM federation đã có; tránh tạo bộ danh tính trùng.
-2. Tạo/sử dụng group `lab-developers` và `audit-reviewers` theo quy trình IdP.
-3. Tạo access configuration `SandboxReadOnly` và `SandboxDeployer` với policy đúng phạm vi.
-4. Gán `lab-developers → SandboxReadOnly/SandboxDeployer → sandbox-dev`.
-5. Gán `audit-reviewers → AuditReader → audit-logs`, **không** cấp cho sandbox deployer.
-6. Login bằng user portal, xem account và kiểm tra positive/negative.
-7. Thu hồi một assignment và kiểm tra quyền mới không còn; review session còn hiệu lực theo timeout được cấu hình.
+1. Confirm whether the organization uses CloudSSO or existing IAM federation; avoid creating duplicate identity stores.
+2. Create/use groups `lab-developers` and `audit-reviewers` per the IdP workflow.
+3. Create access configurations `SandboxReadOnly` and `SandboxDeployer` with properly scoped policies.
+4. Assign `lab-developers → SandboxReadOnly/SandboxDeployer → sandbox-dev`.
+5. Assign `audit-reviewers → AuditReader → audit-logs`; do **not** assign this to sandbox deployers.
+6. Log in through the user portal, inspect accounts, and run positive/negative checks.
+7. Revoke one assignment and verify new access is removed; review active sessions against the configured session timeout.
 
-Trong môi trường chưa dùng CloudSSO, có thể dùng **RAM roles cross-account + STS** với trust chặt, MFA cho danh tính người dùng và quyền tương đương. Không coi việc có RAM user trong management account là tự truy cập được resource trong mọi member.
+In environments not yet using CloudSSO, you can use **cross-account RAM roles + STS** with strict trust policies, MFA for human identities, and equivalent permissions. Do not assume that having a RAM user in the management account grants automatic access to resources across all member accounts.
 
-### 6.3. MFA và break-glass
+### 6.3. MFA and Break-Glass
 
-- Bật/bảo vệ MFA cho management account và những RAM users có console access. Quy định và phương thức MFA có thể khác giữa root, RAM users và CloudSSO/IdP.
-- Tài khoản **break-glass** phải có người sở hữu, cách truy cập khẩn, theo dõi sử dụng, mật khẩu/credential được quản lý an toàn và diễn tập phục hồi thiết bị MFA.
-- Hạn chế quyền tạo AccessKey dài hạn, tách người phê duyệt với người dùng quyền khẩn; xem RAM Security Report để phát hiện AccessKey của account owner hoặc key không sử dụng.
-- Không viết secret, recovery codes, STS token hoặc số tài khoản thật vào artifact để chia sẻ công khai.
+- Enable/enforce MFA for the management account and RAM users with console access. Rules and supported MFA methods may differ among root users, RAM users, and CloudSSO/IdP.
+- The **break-glass** account must have a designated owner, emergency access procedure, usage monitoring, securely stored passwords/credentials, and periodic MFA recovery drills.
+- Restrict permissions to create long-lived AccessKeys, separate approvers from emergency-role users, and review the RAM Security Report to detect account owner AccessKeys or unused keys.
+- Never write secrets, recovery codes, STS tokens, or real account numbers into artifacts meant for public sharing.
 
-## 7. Resource Directory Control Policy là guardrail, không phải quyền truy cập
+## 7. Resource Directory Control Policy Is a Guardrail, Not Access Permission
 
-### 7.1. Tác dụng của Control Policy
+### 7.1. Purpose of Control Policies
 
-**Control Policy** đặt **giới hạn trên** đối với các API mà RAM principals của **member accounts** được phép thực hiện. Nó **không tự cấp quyền**. Sau khi yêu cầu vượt qua policy của Resource Directory, nó vẫn cần được RAM **Allow** và không bị explicit Deny.
+A **Control Policy** sets an **upper boundary** on the APIs that RAM principals in **member accounts** are allowed to execute. It **does not grant permissions by itself**. After a request passes the Resource Directory policy, it still requires a RAM **Allow** and must not be blocked by an explicit Deny.
 
-Theo tài liệu Control Policy năm 2026:
+According to Control Policy documentation in 2026:
 
-- Khi bật tính năng, hệ thống tự gắn policy **`FullAliyunAccess`** ở folders và members; chính sách này **không tạo ra một deny guardrail bổ sung**.
-- Custom policies áp dụng theo cây folder/member và kế thừa; phải thử trên một sandbox/member giới hạn trước khi mở rộng.
-- Control Policy **không áp dụng cho owner của member account, principals của management account**, và có ngoại lệ cho service-linked roles. Vì vậy nó **không phải giải pháp duy nhất** để bảo vệ organization root.
-- Một custom Deny sai scope có thể chặn dịch vụ đang chạy, agent hoặc automation cần thao tác quản trị. Cần policy test, exception process và kế hoạch rollback.
+- When the feature is enabled, the system automatically attaches the **`FullAliyunAccess`** policy to folders and members; this policy **does not introduce any additional deny guardrail**.
+- Custom policies apply across the folder/member tree via inheritance; test on a limited sandbox/member before rolling out broadly.
+- Control Policies **do not apply to member account owners or management account principals**, and have exemptions for service-linked roles. Therefore, they are **not the sole control** for protecting the organization root.
+- A mis-scoped custom Deny can block running services, agents, or automation needing administrative calls. Policy testing, an exception process, and a rollback plan are required.
 
-### 7.2. Chọn một guardrail có thể kiểm chứng
+### 7.2. Choosing a Verifiable Guardrail
 
-Ví dụ governance muốn **ngăn developer xóa audit trail trong sandbox**. Thay vì viết ngay policy rộng ở Root:
+Suppose governance wants to **prevent developers from deleting audit trails in the sandbox**. Instead of immediately attaching a broad policy at Root:
 
-1. Xác định API ActionTrail cụ thể và đánh giá liệu tính năng Control Policy có hỗ trợ service đó.
-2. Đọc tài liệu policy element/action/conditions; xác định mọi service role cần exemption.
-3. Tạo candidate policy trong tài liệu review, không gắn lên production.
-4. Gắn policy thử ở **sandbox** (nếu đã được phê duyệt), thử tài khoản có và không có RAM Allow liên quan.
-5. Chứng minh thao tác được **từ chối** nhưng workflow thiết yếu vẫn hoạt động.
-6. Ghi request ID, phiên bản policy, thời điểm và quyết định rollout hoặc rollback.
+1. Identify the specific ActionTrail APIs and verify whether Control Policy supports that service.
+2. Read the policy element/action/condition documentation; identify any service roles requiring exemption.
+3. Draft a candidate policy in a review document; do not attach it to production.
+4. Attach the test policy in **sandbox** (if approved) and test with accounts that both have and lack the corresponding RAM Allow.
+5. Prove that the prohibited action is **denied** while essential workflows continue working.
+6. Record the request ID, policy version, timestamp, and rollout or rollback decision.
 
-**Capstone không bắt buộc thực thi một Deny guardrail thật** nếu không có môi trường thử hoàn toàn tách biệt. Viết candidate policy, ma trận tác động và **kế hoạch kiểm thử** vẫn là sản phẩm hợp lệ khi chỉ có account lab.
+**The capstone does not require enforcing a live Deny guardrail** if no completely isolated test environment exists. Writing the candidate policy, impact matrix, and **test plan** remains a valid deliverable when only a lab account is available.
 
-## 8. Ngân sách: cảnh báo chủ động nhưng không phải công tắc tắt phí
+## 8. Budgets: Proactive Alerts, Not a Billing Kill Switch
 
-### 8.1. Tách billing owner, budget scope và workload owner
+### 8.1. Separating Billing Owner, Budget Scope, and Workload Owner
 
-**Expenses and Costs → Budget Management** cho phép tạo **Cost Budget** theo khoảng thời gian (tháng/quý/năm) và phạm vi như account, sản phẩm hay dimension hỗ trợ. Người có quyền billing/budget có thể khác người vận hành tài nguyên.
+**Expenses and Costs → Budget Management** lets you create a **Cost Budget** over a period (monthly/quarterly/yearly) and scope such as account, product, or supported dimensions. The person with billing/budget permissions may differ from the person operating cloud resources.
 
-Trước khi tạo budget, phải làm rõ:
+Before creating a budget, clarify:
 
-- Account nào thực sự **phát sinh chi phí** và ai là **đơn vị thanh toán**?
-- Ai có quyền xem hóa đơn/chi phí của từng member và ai có quyền tạo budget? **Resource Directory membership không tự bảo đảm mọi account có chung payer/financial relationship**.
-- Dự báo có tính ECS, disks/snapshots, OSS, băng thông, NAT/EIP, SLS, ActionTrail delivery, KMS và dữ liệu liên vùng không?
-- Dùng **actual, amortized hay payable amount** khi so; bảng chi phí theo phạm vi có thể khác hóa đơn thanh toán.
-- Ai nhận cảnh báo qua Message Center/email và ai có quyền hành động giảm chi phí?
+- Which account actually **incurs charges** and who is the **paying entity**?
+- Who has permission to view bills/costs for each member and who can create budgets? **Resource Directory membership does not automatically guarantee that all accounts share the same payer or financial relationship**.
+- Does the forecast include ECS, disks/snapshots, OSS, bandwidth, NAT/EIP, SLS, ActionTrail delivery, KMS, and cross-region data transfer?
+- Should comparisons use **actual, amortized, or payable amount**; scoped cost tables may differ from the final invoice.
+- Who receives alerts via Message Center/email, and who has authority to act to reduce spend?
 
-Một **budget alert** chỉ gửi thông báo theo dữ liệu billing. Nó **không tự ngừng ECS/OSS** hay khóa thanh toán khi vượt ngưỡng. Không đặt tên ngưỡng 100% là “hard cap” nếu chưa có hệ điều phối được phê duyệt và guardrail kỹ thuật khác.
+A **budget alert** only sends notifications based on billing data. It **does not automatically stop ECS/OSS** or lock payments when thresholds are crossed. Never label a 100% threshold a "hard cap" without an approved orchestration mechanism and separate technical guardrails.
 
-### 8.2. Thiết kế budget tối thiểu
+### 8.2. Designing a Minimal Budget
 
-| Trường | Giá trị ví dụ | Quy tắc |
+| Field | Example Value | Rule |
 | --- | --- | --- |
-| Budget Name | `sandbox-monthly-cost` | Duy nhất, chỉ rõ account/env |
-| Budget Type | **Cost Budget** | Không chọn Savings Plan coverage budget cho mục tiêu USD |
-| Period | Monthly | Theo chu kỳ ngân sách được duyệt |
-| Currency | Theo billing account | Kiểm tra đơn vị hiển thị |
-| Scope | Account `sandbox-dev`, các sản phẩm thử nghiệm | Kiểm tra filters và quyền xem |
-| Monthly Amount | **USD 60 (giả định)** | Bao gồm buffer, không phải báo giá |
-| Alert 1 | 50% = USD 30 | Thông tin, chủ workload kiểm tra |
-| Alert 2 | 80% = USD 48 | Cảnh báo, rà forecast và tài nguyên bất thường |
-| Alert 3 | 100% = USD 60 | Escalate finance/platform, đóng việc không thiết yếu |
-| Forecast Alert | Dự báo đạt 100% nếu có | Cảnh báo sớm, không coi dự báo là hóa đơn đã chốt |
-| Recipients | Team owner + FinOps/on-call | Xác minh email, contact và phân công |
+| Budget Name | `sandbox-monthly-cost` | Unique, clearly indicates account/env |
+| Budget Type | **Cost Budget** | Do not pick Savings Plan coverage budget for a USD target |
+| Period | Monthly | Matches the approved budget cycle |
+| Currency | Per billing account | Verify display currency |
+| Scope | `sandbox-dev` account, lab products | Verify filters and view permissions |
+| Monthly Amount | **USD 60 (hypothetical)** | Includes buffer; not a price quote |
+| Alert 1 | 50% = USD 30 | Informational; workload owner checks usage |
+| Alert 2 | 80% = USD 48 | Warning; review forecast and anomalous resources |
+| Alert 3 | 100% = USD 60 | Escalate to finance/platform; stop non-essential work |
+| Forecast Alert | Forecast reaches 100% if available | Early warning; do not treat forecast as finalized invoice |
+| Recipients | Team owner + FinOps/on-call | Verify email, contact, and rotation |
 
-Các mức 50/80/100% chỉ là **giá trị minh họa**. Với sandbox rất nhỏ, số tiền tuyệt đối có thể quan trọng hơn tỷ lệ; với production, alert cần đủ sớm để owner còn thời gian hành động.
+The 50/80/100% thresholds are **illustrative values**. For a very small sandbox, absolute dollar amounts may matter more than percentages; for production, alerts must trigger early enough for the owner to take action.
 
-### 8.3. Độ trễ cảnh báo và dữ liệu tài chính
+### 8.3. Alert Latency and Financial Data Delay
 
-Theo tài liệu Budget Management cập nhật tháng 8/2026:
+According to Budget Management documentation updated in August 2026:
 
-- Có thể cần **kích hoạt Budget Management** và đợi hệ thống có dữ liệu tiêu thụ trước khi sử dụng; báo cáo thực tế/dự báo có độ trễ.
-- Chi phí thực/dự báo của Cost Budget có thể xuất hiện ở **T+2**.
-- Cảnh báo dựa trên actual budget có thể được gửi **T+1 sau khi vượt ngưỡng**, và một ngưỡng được gửi theo quy tắc notification của sản phẩm; không phải hệ thống giám sát chi phí từng giây.
-- Cấu hình alert mới có thời điểm hiệu lực theo múi giờ dịch vụ (ví dụ mốc UTC+8 trong tài liệu); cần kiểm tra ngày giờ khi lên lịch nghiệm thu.
+- You may need to **activate Budget Management** and wait for consumption data before using it; actual and forecasted reports have latency.
+- Actual/forecasted costs in Cost Budget may appear at **T+2**.
+- Alerts based on actual budget can be sent at **T+1 after crossing the threshold**, and each threshold notification follows the product's notification rules; it is not a second-by-second cost monitoring system.
+- Newly configured alerts take effect according to the service time zone (for example, the UTC+8 cutoff noted in documentation); check the date and time when scheduling acceptance testing.
 
-**Hệ quả:** cần kết hợp Budget Management với **ECS quota/Auto Scaling limits, job TTL, resource cleanup và cảnh báo kỹ thuật**. Nếu developer tạo 100 ECS trong vài phút, đợi email budget **không** đủ để hạn chế thiệt hại tài chính. Đây là lý do triển khai least privilege và quy trình phê duyệt trước ngân sách.
+**Implication:** Budget Management must be combined with **ECS quotas/Auto Scaling limits, job TTLs, resource cleanup, and technical alerts**. If a developer spins up 100 ECS instances in a few minutes, waiting for a budget email will **not** contain the financial damage. That is why least privilege and approval workflows come before budgets.
 
-### 8.4. Mẫu runbook khi vượt 80%
+### 8.4. Sample Runbook for Exceeding 80%
 
-1. Xác minh alert là **actual, forecast hay cumulative**; ghi budget ID, account scope, period và thời điểm.
-2. Mở **Cost Analysis/Bill Details**, phân tích theo account, service, region, tags và ngày phát sinh.
-3. So với danh sách deployment/experiments đã duyệt; xem **ECS instance-hours, EIP, NAT, disk, snapshots, OSS, log ingestion**.
-4. Trao đổi với owner để tắt/release **tài nguyên không thiết yếu** đúng quy trình; không xóa backup/audit và không ngừng production vì một dự báo chưa xác minh.
-5. Nếu spend là hợp lệ, làm **budget exception/change request**, ghi số tiền dự báo và người phê duyệt.
-6. Cập nhật forecast, owner, next check time và kết quả; không tăng budget âm thầm để làm biến mất cảnh báo.
+1. Verify whether the alert is **actual, forecast, or cumulative**; record the budget ID, account scope, period, and timestamp.
+2. Open **Cost Analysis/Bill Details** and break down spend by account, service, region, tags, and incurrence date.
+3. Compare against the list of approved deployments/experiments; inspect **ECS instance-hours, EIPs, NAT, disks, snapshots, OSS, and log ingestion**.
+4. Coordinate with the owner to stop/release **non-essential resources** via proper procedures; do not delete backups/audits or shut down production over an unverified forecast.
+5. If spend is legitimate, submit a **budget exception/change request** recording the forecasted amount and approver.
+6. Update the forecast, owner, next check time, and outcome; do not silently raise the budget just to make the alert disappear.
 
-## 9. Ví dụ ước tính ngân sách thực hành
+## 9. Hands-On Budget Estimation Example
 
-### 9.1. Tách chi phí giả định theo billing item
+### 9.1. Breaking Down Hypothetical Costs by Billing Item
 
-Giả sử capstone chỉ dùng một ECS nhỏ theo giờ (không phải 24/7), một data disk nhỏ, OSS lưu artifact thử nghiệm và logging mức thấp. Bảng sau dùng **đơn giá tự đặt để minh họa phép tính, không phải giá Alibaba Cloud**.
+Suppose the capstone runs only one small ECS instance billed hourly (not 24/7), one small data disk, OSS for lab artifacts, and low-volume logging. The table below uses **self-chosen unit rates to illustrate the calculation, not Alibaba Cloud pricing**.
 
-| Thành phần | Lượng dùng/tháng giả định | Đơn giá giả định | Ước tính |
+| Component | Hypothetical Monthly Usage | Hypothetical Unit Rate | Estimate |
 | --- | ---: | ---: | ---: |
-| ECS compute Pay-as-you-go | 1 ECS × 8 giờ/ngày × 22 ngày = **176 instance-giờ** | USD 0,12/giờ | **USD 21,12** |
-| Cloud disk | 40 GiB trong 1 tháng | USD 0,10/GiB-tháng | **USD 4,00** |
-| OSS storage | 10 GiB trong 1 tháng | USD 0,025/GiB-tháng | **USD 0,25** |
-| OSS requests và traffic thử nghiệm | Lượng nhỏ | Tổng ước tính | **USD 3,00** |
-| SLS/ActionTrail delivery | Log volume nhỏ | Tổng ước tính | **USD 5,00** |
-| Snapshot/chi phí không lường trước | Theo nhu cầu | Dự phòng | **USD 6,00** |
-| **Tổng baseline** | | | **USD 39,37** |
+| Pay-as-you-go ECS compute | 1 ECS × 8 hours/day × 22 days = **176 instance-hours** | USD 0.12/hour | **USD 21.12** |
+| Cloud disk | 40 GiB for 1 month | USD 0.10/GiB-month | **USD 4.00** |
+| OSS storage | 10 GiB for 1 month | USD 0.025/GiB-month | **USD 0.25** |
+| OSS requests and lab traffic | Small volume | Total estimate | **USD 3.00** |
+| SLS/ActionTrail delivery | Low log volume | Total estimate | **USD 5.00** |
+| Snapshots / unforeseen costs | As needed | Reserve | **USD 6.00** |
+| **Baseline total** | | | **USD 39.37** |
 
-Thêm **25% buffer** để đối phó usage khác dự kiến:
+Add a **25% buffer** for unexpected usage:
 
 ~~~text
 Estimated monthly baseline = 21.12 + 4 + 0.25 + 3 + 5 + 6
                            = 39.37 USD
 Buffer                     = 39.37 × 25% = 9.8425 USD
 Estimated with buffer      = 49.2125 USD ≈ 49.21 USD
-Proposed monthly budget    = 60 USD  (được Finance duyệt)
+Proposed monthly budget    = 60 USD  (approved by Finance)
 ~~~
 
-**Không nên coi USD 60 là số tiền chắc chắn được trả tối đa**; billing có thể tăng khi tạo tài nguyên khác, network egress, managed service, trial hết hạn hoặc hóa đơn có độ trễ. Bảng chỉ giúp người học lý giải **vì sao chọn budget và ngưỡng**, chứ không dùng để quyết định mua máy thật.
+**Do not treat USD 60 as a guaranteed maximum payable amount**; billing can rise due to other resources created, network egress, managed services, trial expiration, or invoice latency. This table helps learners explain **why a budget and thresholds were chosen**, not make real hardware procurement decisions.
 
-### 9.2. Hai kịch bản stress
+### 9.2. Two Stress Scenarios
 
-| Tình huống | Ước tính tăng | Dấu hiệu / hành động |
+| Scenario | Estimated Increase | Signal / Action |
 | --- | --- | --- |
-| Quên tắt ECS 24/7 trong 30 ngày | Từ 176 lên 720 giờ: thêm **544 × 0,12 = USD 65,28** | Kiểm tra lifetime/TTL, script tắt theo lịch có phê duyệt |
-| Bật NAT/EIP và traffic hoặc SLS log tăng | Chi phí theo giờ và dung lượng chưa có trong baseline | Đọc estimate/cost report, chặn thay đổi ngoài scope |
+| Forgetting to stop ECS 24/7 for 30 days | From 176 to 720 hours: extra **544 × 0.12 = USD 65.28** | Check lifetime/TTL; use an approved scheduled stop script |
+| Enabling NAT/EIP and traffic or SLS log growth | Hourly and volume charges absent from baseline | Review estimates/cost reports; block out-of-scope changes |
 
-Nếu ECS chạy cả tháng, riêng compute tăng từ USD 21,12 lên **USD 86,40**, đã vượt budget USD 60 trước khi cộng disk/log/traffic. **Budget không tự dừng ECS**; cần identity/quotas/automation và owner chịu trách nhiệm.
+If the ECS instance runs all month, compute alone increases from USD 21.12 to **USD 86.40**, exceeding the USD 60 budget before adding disk, logs, or traffic. **A budget does not stop ECS automatically**; you need identity controls, quotas, automation, and accountable owners.
 
-## 10. Tag, resource group và phân bổ chi phí
+## 10. Tags, Resource Groups, and Cost Allocation
 
-### 10.1. Bộ tag thống nhất
+### 10.1. Standardized Tag Set
 
-Đề xuất dùng các tag sau trên những dịch vụ có hỗ trợ:
+Use the following tags across supported services:
 
-| Key | Giá trị ví dụ | Mục đích |
+| Key | Example Value | Purpose |
 | --- | --- | --- |
-| `environment` | `sandbox` / `production` | Phân môi trường |
-| `service` | `java-shop` | Quy chi phí theo ứng dụng |
-| `owner` | `platform-training` | Xác định người cần liên lạc |
+| `environment` | `sandbox` / `production` | Distinguish environments |
+| `service` | `java-shop` | Attribute costs by application |
+| `owner` | `platform-training` | Identify point of contact |
 | `cost-center` | `engineering-learning` | Financial allocation |
-| `managed-by` | `terraform` / `manual-approved` | Biết nguồn khai báo cấu hình |
-| `expires-on` | `2026-12-15` | Nhắc dọn tài nguyên tạm |
-| `data-class` | `test-synthetic` | Phân loại dữ liệu |
+| `managed-by` | `terraform` / `manual-approved` | Identify configuration source |
+| `expires-on` | `2026-12-15` | Reminder to clean up temporary resources |
+| `data-class` | `test-synthetic` | Data classification |
 
-Không cho vào tag **password, email cá nhân nhạy cảm, token hoặc dữ liệu khách hàng**. Chỉ thêm tag `data-class` để phục vụ governance; bản thân tag **không tự mã hóa hay hạn chế truy cập**.
+Never put **passwords, sensitive personal emails, tokens, or customer data** into tags. Add the `data-class` tag solely for governance; tags themselves **do not encrypt data or restrict access**.
 
-### 10.2. Bật cost allocation tags
+### 10.2. Enabling Cost Allocation Tags
 
-Gắn tag lên ECS không đồng nghĩa nó tự xuất hiện trong Cost Analysis. Theo tài liệu Alibaba Cloud:
+Attaching tags to an ECS instance does not automatically make them appear in Cost Analysis. Per Alibaba Cloud documentation:
 
-1. Tạo/gắn tag ở dịch vụ và resource phù hợp.
-2. **Enable Cost Allocation Tags** trong Expenses and Costs theo account/billing quyền.
-3. Đợi dữ liệu cập nhật và xác minh tag hiển thị trong Cost Analysis/Bill Details.
-4. Đối chiếu **untagged spend** và phí dùng chung, thiết kế rule phân bổ nếu không có tag tại nguồn.
+1. Create/attach tags on supported services and resources.
+2. **Enable Cost Allocation Tags** in Expenses and Costs under an authorized account/billing role.
+3. Wait for data synchronization and verify that tags appear in Cost Analysis/Bill Details.
+4. Reconcile **untagged spend** and shared charges, and design allocation rules when tags are missing at the source.
 
-Dữ liệu tag/chi phí có thể **trễ tới khoảng 24 giờ** theo hướng dẫn; tag không hỗ trợ cho mọi loại resource/billing item. Trong capstone, học viên phải nêu tỷ lệ coverage và danh sách ngoại lệ thay vì viết “mọi chi phí đều được gắn tag” mà không kiểm chứng.
+Tag/cost data can **lag by up to about 24 hours** according to documentation, and tags are not supported for every resource or billing item. In the capstone, learners must state the coverage percentage and list of exceptions rather than claiming "all costs are tagged" without verification.
 
-### 10.3. Resource group và owner
+### 10.3. Resource Groups and Ownership
 
-Trong account `sandbox-dev`, tạo resource group như `rg-java-shop-lab` để quản lý tài nguyên thử nghiệm và làm scope authorization **nếu API hỗ trợ**. Ghi **resource group ID** vào inventory. Một số resource (hoặc dịch vụ) không hỗ trợ resource group hay không cho scope mọi API theo group; vì vậy yêu cầu **“chỉ được thao tác trên group này”** phải được kiểm tra bằng RAM policy và thử negative.
+In the `sandbox-dev` account, create a resource group such as `rg-java-shop-lab` to organize lab resources and act as an authorization scope **where supported by APIs**. Record the **resource group ID** in the inventory. Some resources (or services) do not support resource groups or cannot scope every API by group; therefore, the requirement **"only operate within this group"** must be verified through RAM policies and negative testing.
 
-## 11. Audit và quan sát tối thiểu
+## 11. Minimal Auditing and Observability
 
 ### 11.1. ActionTrail
 
-**ActionTrail** ghi các API management events được hỗ trợ qua console/SDK/OpenAPI. Theo tài liệu 2026, mặc định có thể tra cứu management events trong **90 ngày**; muốn giữ lâu hơn cần tạo **trail** đẩy về **OSS hoặc SLS** theo chế độ phù hợp.
+**ActionTrail** records supported API management events across the console, SDK, and OpenAPI. Per 2026 documentation, management events can be queried by default for **90 days**; retaining them longer requires creating a **trail** that delivers events to **OSS or SLS** using the appropriate mode.
 
-Khi dùng Resource Directory, có thể tạo **multi-account trail** ở management account hoặc delegated administrator được cấp quyền để giao **management events của members** về nơi lưu tập trung. Nếu không đủ điều kiện multi-account, mỗi account cần một **single-account trail** hoặc phương án audit tương ứng. **Data events** (ví dụ những thao tác trên object cụ thể) **không mặc định được thu thập đầy đủ**; phải bật/cấu hình theo dịch vụ và yêu cầu, cân nhắc chi phí log lớn.
+When using Resource Directory, you can create a **multi-account trail** from the management account or an authorized delegated administrator to deliver **member management events** to a centralized store. If multi-account trails are unavailable, each account needs a **single-account trail** or an equivalent auditing plan. **Data events** (for example, operations on specific objects) are **not collected completely by default**; they must be enabled/configured per service and requirement, weighing potentially large log costs.
 
-| Sự kiện cần kiểm toán | Chứng cứ mong đợi |
+| Event to Audit | Expected Evidence |
 | --- | --- |
-| Tạo/sửa RAM policy/role | Actor/ARN, request ID, thời gian, action, đối tượng |
-| Tạo ECS hoặc chỉnh Security Group | API event + resource ID, change ticket |
-| Thay budget/billing settings | History/notification theo tính năng hỗ trợ và phê duyệt |
-| Tạo/di chuyển member trong Resource Directory | Organization history/Audit event hỗ trợ |
-| Truy cập dữ liệu nhạy cảm | Object/data logs nếu đã bật và phù hợp; không tự có từ management trail |
-| Thay hoặc dừng trail | Event/sự kiện cảnh báo và quyền của auditor |
+| Create/modify RAM policy/role | Actor/ARN, request ID, timestamp, action, target |
+| Create ECS or modify Security Group | API event + resource ID, change ticket |
+| Modify budget/billing settings | History/notification per supported feature and approval |
+| Create/move member in Resource Directory | Supported Organization history / Audit event |
+| Access sensitive data | Object/data logs if enabled and appropriate; not automatically present in management trail |
+| Modify or stop trail | Alert event/notification and auditor permissions |
 
-**Phân tách quyền:** operator có thể tạo ECS không nên có khả năng xóa nơi lưu audit log. Đặt retention, access policy, KMS và cost alert phù hợp; đừng bật log dữ liệu chi tiết vô hạn chỉ vì “càng nhiều log càng tốt”.
+**Separation of privileges:** an operator who can create ECS instances must not be able to delete the audit log destination. Set appropriate retention, access policies, KMS encryption, and cost alerts; do not turn on unbounded verbose data logging simply on the assumption that "more logs are always better."
 
-### 11.2. Những kiểm soát nhỏ nhưng quan trọng
+### 11.2. Small Controls That Matter
 
-- **CloudMonitor:** cảnh báo CPU/ECS và tài nguyên nếu thực sự triển khai workload.
-- **Security Center/Cloud Config (tùy gói):** kiểm tra posture/vi phạm cấu hình, theo region và hỗ trợ.
-- **MFA + IAM review:** kiểm tra principal mới, role trust và AccessKey lâu không dùng.
-- **Contact/on-call:** email nhận cảnh báo ngân sách và security phải được xác minh, có người trực theo lịch.
-- **Cost/permission snapshot:** lưu decision record, policy version, budget ID và kết quả kiểm thử trong kho được bảo vệ.
+- **CloudMonitor:** CPU/ECS and resource alerts if a workload is actually deployed.
+- **Security Center / Cloud Config (depending on edition):** posture checks and configuration violations by region and support scope.
+- **MFA + IAM review:** inspect new principals, role trusts, and long-unused AccessKeys.
+- **Contacts / on-call:** budget and security alert emails must be verified, with someone on call per schedule.
+- **Cost / permission snapshot:** store decision records, policy versions, budget IDs, and test results in a protected repository.
 
-Đối với capstone chỉ cấu hình governance mà **không chạy ECS**, có thể kiểm thử audit bằng một thao tác đọc/quản trị ít tác động được cho phép, không cần cố tạo outage hay phát sinh chi phí lớn.
+For a capstone that configures governance **without running ECS**, auditing can be tested using a low-impact permitted read/administrative action rather than intentionally causing an outage or large bill.
 
-## 12. Network baseline tối thiểu: chỉ dựng phần thật sự cần
+## 12. Minimal Network Baseline: Build Only What Is Truly Needed
 
-Landing zone với accounts, RAM và budget **không bắt buộc phải chạy máy ảo hoặc NAT Gateway**. Nếu giảng viên yêu cầu một workload nhỏ để chứng minh permission:
+A landing zone with accounts, RAM, and budgets **does not require running virtual machines or a NAT Gateway**. If an instructor requires a small workload to demonstrate permissions:
 
-1. Chọn **một region** được phê duyệt; ghi lý do về vị trí dữ liệu, chi phí và hạn mức.
-2. Tạo một **VPC và vSwitch** trong `sandbox-dev` theo IP plan không xung đột; không xây network hub-and-spoke trong bài cơ bản.
-3. Tạo Security Group mẫu với inbound **deny-by-default**, chỉ mở cổng cần thiết tới **đúng CIDR nguồn**; không mở SSH/RDP `0.0.0.0/0` như cấu hình bình thường.
-4. Không tạo EIP, NAT Gateway, ALB, RDS hoặc ECS nếu chưa có ngân sách/thời gian dọn. Những sản phẩm này có thể tính phí **ngay cả khi không có traffic** tùy billing item.
-5. Dùng instance role khi chạy SDK thay vì gắn AccessKey vào máy; giữ log và tag như baseline.
-6. Cần triển khai resource thật thì có **TTL, owner, runbook release, snapshot/retention** và giám sát chi phí.
+1. Select **one approved region**; document the rationale regarding data residency, cost, and quotas.
+2. Create one **VPC and vSwitch** in `sandbox-dev` with a non-overlapping IP plan; do not build hub-and-spoke networking in the baseline exercise.
+3. Create a sample Security Group with **deny-by-default** inbound rules, opening only required ports to the **exact source CIDR**; never open SSH/RDP to `0.0.0.0/0` as a normal configuration.
+4. Do not create EIPs, NAT Gateways, ALBs, RDS, or ECS instances without budget and time to clean them up. Depending on the billing item, these products can incur charges **even with zero traffic**.
+5. Use an instance RAM role when running SDKs instead of embedding AccessKeys on the host; retain logs and tags per the baseline.
+6. If real resources must be deployed, establish **TTLs, owners, release runbooks, snapshot/retention policies**, and cost monitoring.
 
-Một thiết kế VPC đẹp không bù đắp được quyền `AdministratorAccess` hoặc budget alert gửi sai email. Ngược lại, IAM đúng nhưng Security Group mở rộng vẫn gây rủi ro. Capstone chỉ yêu cầu **minimum acceptable controls**, không đòi xây cả production network.
+A neat VPC diagram does not compensate for `AdministratorAccess` permissions or budget alerts sent to the wrong email. Conversely, strict IAM with an overly permissive Security Group still introduces risk. The capstone only requires **minimum acceptable controls**, not building a full production network.
 
-## 13. Runbook triển khai capstone theo từng cổng kiểm soát
+## 13. Gate-by-Gate Capstone Implementation Runbook
 
-### Gate 0 — Phê duyệt và kiểm tra điều kiện
+### Gate 0 — Approval and Prerequisite Check
 
-Trước khi thay đổi cloud:
+Before modifying cloud resources:
 
-- [ ] Có account/organization được phép dùng cho lab và người phê duyệt.
-- [ ] Xác định có đủ điều kiện Resource Directory (enterprise account, contact, không thuộc directory khác) không.
-- [ ] Có billing/finance owner và ngân sách tối đa **theo quy trình**, không nhầm budget alert với hard cap.
-- [ ] Liệt kê account, region, resource IDs và những tài nguyên có sẵn **không được đụng tới**.
-- [ ] Chọn kịch bản **multi-account** hoặc **single-account simulation**, ghi giới hạn nếu là simulation.
-- [ ] Có rollback, nguồn lực on-call và ngày kết thúc lab.
+- [ ] Authorized lab account/organization and designated approver are confirmed.
+- [ ] Resource Directory eligibility (enterprise account, contact, not in another directory) is verified.
+- [ ] Billing/finance owner and maximum budget exist **per process**, without confusing budget alerts with a hard cap.
+- [ ] Existing accounts, regions, resource IDs, and resources that **must not be touched** are listed.
+- [ ] **Multi-account** or **single-account simulation** mode is selected, with limitations documented if simulating.
+- [ ] Rollback plan, on-call coverage, and lab end date are defined.
 
-Nếu thiếu authorization tạo member hoặc quyền billing, **dừng phần thao tác thật** và hoàn thành bằng thiết kế, policy candidate, test plan. Không mượn root credential hoặc tự tạo account thanh toán mới để vượt giới hạn.
+If authorization to create members or billing permissions is missing, **halt live cloud execution** and complete the assignment with the design, candidate policies, and test plan. Never borrow root credentials or spin up a new billing account to bypass restrictions.
 
-### Gate 1 — Cấu trúc account và Resource Directory
+### Gate 1 — Account Structure and Resource Directory
 
-Với enterprise đã phê duyệt:
+For an approved enterprise setup:
 
-1. Kiểm tra account management hiện hữu có workload hay không; dùng phương án tạo management account riêng khi phù hợp.
-2. Bật/sử dụng Resource Directory theo hướng dẫn chính thức, không bật lại một directory khác.
-3. Tạo folders `platform-governance` và `workloads` khi cần.
-4. Tạo member `sandbox-dev`, và member `audit-logs` nếu scope được duyệt.
-5. Ghi AccountId, tên account, folder, owner, contact và mục đích vào inventory.
-6. Xác minh role/platform admin cần thiết được tạo theo cơ chế đúng; không truy cập bằng root của resource account.
+1. Check whether the existing management account runs workloads; use the dedicated management account approach when appropriate.
+2. Enable/use Resource Directory per official guidance; do not enable a second directory.
+3. Create `platform-governance` and `workloads` folders as needed.
+4. Create the `sandbox-dev` member, and `audit-logs` member if approved in scope.
+5. Record AccountId, account name, folder, owner, contact, and purpose in the inventory.
+6. Verify required platform admin roles are created through the proper mechanism; do not access resource accounts via root login.
 
-**Evidence:** sơ đồ cây, danh sách AccountIds được che bớt thông tin khi chia sẻ, ảnh/trích dẫn cấu hình folder và bảng owner.
+**Evidence:** tree diagram, sanitized AccountIds for sharing, screenshots/excerpts of folder configuration, and owner table.
 
-### Gate 2 — Baseline danh tính và RAM
+### Gate 2 — Identity and RAM Baseline
 
-1. Bảo vệ management account: MFA, owner, recovery/break-glass, không tạo root AccessKey.
-2. Thiết kế nhóm `PlatformAdmin`, `SandboxDeveloper`, `SandboxReadOnly`, `AuditReader` và `BudgetOwner`.
-3. Với CloudSSO, tạo/access config và gán group vào **đúng member**; nếu không có SSO, tạo RAM role/trust giới hạn và dùng STS.
-4. Áp policy tối thiểu; không gắn `AdministratorAccess` rộng cho developers.
-5. Chạy positive test (list ECS/VPC trong sandbox) và negative test (không thể tạo resource nếu read-only; không vào management/audit).
-6. Lưu JSON policy, ID role, session duration, permission review và request IDs; không lưu token.
+1. Secure the management account: MFA, owner, recovery/break-glass, no root AccessKeys.
+2. Design groups `PlatformAdmin`, `SandboxDeveloper`, `SandboxReadOnly`, `AuditReader`, and `BudgetOwner`.
+3. With CloudSSO, create access configs and assign groups to the **correct members**; without SSO, create tightly scoped RAM roles/trusts and use STS.
+4. Apply least-privilege policies; do not attach broad `AdministratorAccess` to developers.
+5. Run positive tests (list ECS/VPC in sandbox) and negative tests (cannot create resources if read-only; cannot access management/audit).
+6. Save policy JSONs, role IDs, session duration, permission reviews, and request IDs; do not save tokens.
 
-**Evidence:** bảng cho phép/từ chối theo principal và account, kết quả STS identity, policy JSON đã review.
+**Evidence:** allow/deny matrix by principal and account, STS caller identity output, and reviewed policy JSONs.
 
-### Gate 3 — Guardrails và tagging
+### Gate 3 — Guardrails and Tagging
 
-1. Tạo bộ tag chuẩn `environment/service/owner/cost-center/expires-on`.
-2. Tạo resource group lab và tag tài nguyên đã được phê duyệt.
-3. Nếu Resource Directory có Control Policy, review baseline và policy inheritance; không gắn Deny toàn tổ chức khi chưa thử.
-4. Cấu hình kiểm tra untagged resources, quyền tạo resource ngoài region/phạm vi theo khả năng thực tế.
-5. Ghi những kiểm soát **chưa thể tự động cưỡng chế** trong risk register.
+1. Create the standard tag set `environment/service/owner/cost-center/expires-on`.
+2. Create the lab resource group and tag approved resources.
+3. If Resource Directory has Control Policy enabled, review the baseline and inheritance; do not attach an org-wide Deny before testing.
+4. Configure checks for untagged resources and region/scope creation restrictions as supported.
+5. Record controls that **cannot yet be automatically enforced** in the risk register.
 
-**Evidence:** policy candidate/test, resource inventory/tags, danh sách ngoại lệ.
+**Evidence:** candidate/tested policies, resource inventory/tags, and exception list.
 
-### Gate 4 — Budget và cảnh báo
+### Gate 4 — Budgets and Alerts
 
-1. Mở Expenses and Costs bằng principal có **quyền hợp lệ**.
-2. Kích hoạt Budget Management nếu chưa dùng; kiểm tra tài khoản đã có dữ liệu và scope hỗ trợ.
-3. Chọn **Cost Budget, Monthly**, scope `sandbox-dev` đúng account và products.
-4. Nhập số tiền đã duyệt; đặt alert 50%/80%/100% hoặc theo cost forecast phù hợp.
-5. Xác minh Message Center/email của owner và finance, effective time của alert.
-6. Ghi budget ID, currency, time period, dimension và hành động cho từng ngưỡng.
-7. Cài bổ sung giới hạn kỹ thuật/operational như quota, TTL, Auto Scaling max size khi thật sự chạy workload.
+1. Open Expenses and Costs using a principal with **valid permissions**.
+2. Activate Budget Management if unused; confirm the account has data and supported scope.
+3. Select **Cost Budget, Monthly**, scoped to `sandbox-dev` with the appropriate account and products.
+4. Enter the approved amount; configure 50%/80%/100% alerts or an appropriate cost forecast alert.
+5. Verify Message Center/email contacts for the owner and finance, and check alert effective times.
+6. Record budget ID, currency, time period, dimensions, and actions for each threshold.
+7. Add technical/operational limits such as quotas, TTLs, and Auto Scaling max size when actually running workloads.
 
-**Evidence:** cấu hình budget và notification đã lưu, owner/recipient, báo cáo cost hoặc trạng thái chờ dữ liệu T+1/T+2 được ghi rõ.
+**Evidence:** saved budget and notification configuration, owners/recipients, and cost report or explicitly documented T+1/T+2 data latency status.
 
-### Gate 5 — Audit và nghiệm thu
+### Gate 5 — Audit and Acceptance
 
-1. Bật/cấu hình ActionTrail theo scope; nếu multi-account trail thì audit member và nơi lưu log được duyệt.
-2. Xác minh management event mới có thể được tìm thấy trong thời hạn ingestion.
-3. Kiểm tra auditor **đọc được** log nhưng sandbox developer **không xóa được** log.
-4. Thu thập kết quả positive/negative permissions và budget alert settings.
-5. Chạy một bài kiểm thử chi phí/permission **không phát sinh chi tiêu cố ý**; không “tiêu thử 80% budget” để xem có email không.
-6. Tổng hợp known gaps, chi phí, yêu cầu mở rộng, người ký nghiệm thu.
+1. Enable/configure ActionTrail per scope; if using a multi-account trail, verify the audit member and approved log destination.
+2. Confirm a recent management event is searchable within the ingestion window.
+3. Verify the auditor **can read** logs while the sandbox developer **cannot delete** logs.
+4. Collect positive/negative permission test results and budget alert settings.
+5. Perform a cost/permission check **without intentionally generating spend**; do not "spend 80% of the budget" just to see if an email arrives.
+6. Summarize known gaps, costs, expansion requirements, and sign-off approvers.
 
-**Evidence:** event ID/actor/resource/action/timestamp, checklist kiểm thử, budget ID và decision record.
+**Evidence:** event ID/actor/resource/action/timestamp, test checklist, budget ID, and decision record.
 
-## 14. CLI và policy mẫu để xác minh, không phải script provisioning
+## 14. Sample CLI and Policies for Verification, Not Provisioning Scripts
 
-### 14.1. Xác định đúng principal qua STS
+### 14.1. Verifying the Active Principal via STS
 
-Trên môi trường CLI v3 và credential profile do tổ chức quản lý:
+In an environment using CLI v3 and organization-managed credential profiles:
 
 ~~~bash
-# Chỉ đọc: kiểm tra phiên bản và credential profile có hiệu lực.
+# Read-only: verify CLI version and active credential profile.
 aliyun version
 aliyun sts get-caller-identity --profile sandbox-readonly
 
-# Một thao tác liệt kê tài nguyên, nếu RAM policy cho phép.
-# Xác nhận cú pháp plugin/endpoint bằng --help nếu CLI có thay đổi.
+# A resource list call, if allowed by the RAM policy.
+# Check plugin/endpoint syntax with --help if CLI changes.
 aliyun ecs DescribeInstances --RegionId ap-southeast-1 \
   --profile sandbox-readonly
 ~~~
 
-**Không nhập AccessKey ở câu lệnh hoặc xuất `aliyun configure` có secret vào bài nộp**. Nếu org dùng CloudSSO, theo tài liệu CLI 2026 có credential type CloudSSO phù hợp; nếu dùng RAM role, sử dụng credential type **RamRoleArn/EcsRamRole** để lấy và tự làm mới STS khi cần. Lệnh `sts get-caller-identity` giúp kiểm tra `AccountId`, `Arn`, `IdentityType` của phiên hiện tại, **không chứng minh** mọi API khác đều được phép.
+**Never enter AccessKeys in commands or export `aliyun configure` containing secrets into submissions**. If the organization uses CloudSSO, follow 2026 CLI documentation for the appropriate CloudSSO credential type; if using a RAM role, use **RamRoleArn/EcsRamRole** credential types to obtain and automatically refresh STS tokens as needed. Running `sts get-caller-identity` verifies the `AccountId`, `Arn`, and `IdentityType` of the current session; it **does not prove** that all other APIs are permitted.
 
-### 14.2. Kết quả kiểm tra dự kiến
+### 14.2. Expected Test Results
 
 ~~~json
 {
@@ -555,12 +555,12 @@ aliyun ecs DescribeInstances --RegionId ap-southeast-1 \
 }
 ~~~
 
-Đây là **schema ghi test kết quả do đội học tập tự đặt**, không phải output của Alibaba Cloud CLI. `audit:DeleteTrailOrLog` chỉ là nhãn kịch bản để kiểm tra policy, **không phải tên một API action thật**. Với **negative test**, ưu tiên **RAM permission policy analyzer/authorization check, API DryRun nếu thực sự có hỗ trợ** hoặc tài khoản sandbox không chứa dữ liệu quan trọng. **Không gọi API xóa log, xóa account hoặc tạo tài nguyên tốn tiền chỉ để chứng minh bị từ chối.**
+This is a **self-defined test result schema for the learning team**, not Alibaba Cloud CLI output. `audit:DeleteTrailOrLog` is only a scenario label for policy verification, **not a real API action name**. For **negative tests**, prefer the **RAM permission policy analyzer/authorization check, API DryRun where genuinely supported**, or a sandbox account without critical data. **Do not call APIs to delete logs, delete accounts, or create costly resources just to prove they are denied.**
 
-### 14.3. Budget configuration record
+### 14.3. Budget Configuration Record
 
 ~~~yaml
-# MẪU QUẢN TRỊ. Đây không phải YAML của API CreateBudget.
+# GOVERNANCE TEMPLATE. Not a CreateBudget API YAML payload.
 landingZone: java-shop-lab
 environment: sandbox
 accountScope:
@@ -599,196 +599,196 @@ evidence:
   negativeAccessTest: NOT_RUN
 ~~~
 
-Các giá trị `false` và `NOT_RUN` **chưa đạt nghiệm thu**, không được đổi thành true chỉ vì đã tạo bản mẫu. Trong báo cáo thực tế, mọi giá trị cần có evidence link, timestamp và người chịu trách nhiệm.
+Values marked `false` and `NOT_RUN` have **not passed acceptance** and must not be changed to `true` simply because a template was created. In an actual report, every field needs an evidence link, timestamp, and accountable owner.
 
-## 15. Kiểm thử nghiệm thu theo ngưỡng rõ ràng
+## 15. Acceptance Testing with Clear Thresholds
 
-### 15.1. Bộ test bắt buộc
+### 15.1. Mandatory Test Suite
 
-| ID | Hạng mục | Cách kiểm tra an toàn | Tiêu chí PASS |
+| ID | Item | Safe Verification Method | PASS Criterion |
 | --- | --- | --- | --- |
-| T01 | Account boundary | Xem Resource Directory tree, account IDs và owners | Management + sandbox member đúng; audit tùy scope |
-| T02 | Identity MFA | Review IAM/SSO policy và evidence đăng nhập | Admin và human privileged identities có MFA theo thiết kế |
-| T03 | Read-only allow | Assume sandbox-readonly, gọi `DescribeInstances` | Đúng sandbox, đọc được metadata được cho phép |
-| T04 | Read-only deny | Policy evaluation hoặc dry-run phù hợp cho create | Không thể tạo ECS hoặc sửa RAM/billing |
-| T05 | Cross-account deny | Kiểm tra CloudSSO assignment và trust permissions | Developer không vào management/audit |
-| T06 | Short-lived credentials | Kiểm tra assumed-role identity, session expiry | Không có long-lived AK cho workload lab |
-| T07 | Tags/resource group | Liệt kê nguồn resource và required tags | 100% **tài nguyên lab có hỗ trợ tag** được gắn đúng |
-| T08 | Cost budget | Review scope/amount/period/recipients | USD 60/tháng ví dụ, ngưỡng 50/80/100, đúng contact |
-| T09 | Budget behavior | Dựa trên tài liệu/actual alert history, **không tiêu thử** | Owner biết alert có độ trễ và không phải hard cap |
-| T10 | Audit trail | Tìm event quản trị hợp lệ có timestamp | Actor/action/resource/request ID xuất hiện đúng scope |
-| T11 | Guardrail | Review policy inheritance và candidate/approved test | Không có Deny ngoài dự kiến, không cấp quyền rộng |
-| T12 | Cleanup | Inventory và runbook teardown đã duyệt | Mọi tài nguyên có owner, expiry và cách release |
+| T01 | Account boundary | Inspect Resource Directory tree, account IDs, and owners | Management + sandbox member correct; audit per scope |
+| T02 | Identity MFA | Review IAM/SSO policies and login evidence | Admin and privileged human identities have MFA as designed |
+| T03 | Read-only allow | Assume sandbox-readonly, call `DescribeInstances` | Targets sandbox, reads permitted metadata |
+| T04 | Read-only deny | Policy evaluation or suitable dry-run for create | Cannot create ECS or modify RAM/billing |
+| T05 | Cross-account deny | Check CloudSSO assignments and trust permissions | Developer cannot access management/audit |
+| T06 | Short-lived credentials | Inspect assumed-role identity and session expiry | No long-lived AKs for lab workloads |
+| T07 | Tags / resource group | List resources and required tags | 100% of **tag-supporting lab resources** tagged properly |
+| T08 | Cost budget | Review scope/amount/period/recipients | Example USD 60/month, 50/80/100 thresholds, verified contacts |
+| T09 | Budget behavior | Based on docs/actual alert history, **do not spend to test** | Owner understands alert latency and that it is not a hard cap |
+| T10 | Audit trail | Locate valid management event with timestamp | Actor/action/resource/request ID appear in the right scope |
+| T11 | Guardrail | Review policy inheritance and candidate/approved tests | No unexpected Denies, no overly broad grants |
+| T12 | Cleanup | Approved inventory and teardown runbook | Every resource has an owner, expiry, and release method |
 
-**Không chấm PASS** cho một test nếu chỉ có ảnh màn hình nút Create mà không có kết quả kiểm tra trạng thái và quyền. Nếu hệ thống billing chưa có data, ghi **PENDING: DATA_LATENCY** kèm mốc kiểm tra dự kiến, không thay bằng “0 USD nên budget đã hoạt động”.
+**Do not mark a test PASS** based solely on a screenshot of a Create button without status and permission verification. If the billing system lacks data yet, record **PENDING: DATA_LATENCY** with the expected check date rather than substituting "0 USD proves the budget works."
 
-### 15.2. Đánh giá rủi ro còn lại
+### 15.2. Residual Risk Assessment
 
-| Rủi ro | Mức ưu tiên | Biện pháp / bằng chứng |
+| Risk | Priority | Mitigation / Evidence |
 | --- | --- | --- |
-| Root/management account có quyền tuyệt đối | Rất cao | MFA, credential custody, break-glass, no root AccessKey |
-| Developer tự cấp quyền cho mình | Rất cao | Hạn chế `ram:*`, trust policy, review paths to privilege escalation |
-| Budget alert đến chậm | Cao | Quota, TTL, max instances, cost review, owner trực |
-| Cross-account access sai trust | Cao | STS CallerIdentity, CloudSSO assignment tests |
-| Audit log bị xóa hoặc không được giao | Cao | Trail delivery, retention, access separation và kiểm tra event |
-| Resource tags thiếu | Trung bình | Tag policy/Cloud Config theo hỗ trợ, inventory diff |
-| Workload dùng dữ liệu cá nhân trong lab | Cao | Test data tổng hợp, phân loại và quyền tối thiểu |
-| Dọn lab ảnh hưởng shared resource | Cao | Scope bằng AccountId/resource IDs, không xóa RD hoặc log |
+| Root/management account has absolute authority | Very High | MFA, credential custody, break-glass, no root AccessKeys |
+| Developer grants themselves permissions | Very High | Restrict `ram:*`, trust policies, review privilege escalation paths |
+| Delayed budget alerts | High | Quotas, TTLs, max instances, cost reviews, on-call owner |
+| Cross-account access with overly broad trust | High | STS CallerIdentity and CloudSSO assignment tests |
+| Audit logs deleted or undelivered | High | Trail delivery, retention, access separation, and event checks |
+| Missing resource tags | Medium | Tag policy/Cloud Config where supported, inventory diff |
+| Workload uses real personal data in lab | High | Synthetic test data, classification, least privilege |
+| Lab cleanup affects shared resources | High | Scope by AccountId/resource IDs; never delete RD or logs |
 
-## 16. Phương án rollback và dọn lab an toàn
+## 16. Safe Rollback and Lab Cleanup Plan
 
-### 16.1. Rollback ở đây là gì?
+### 16.1. What Does Rollback Mean Here?
 
-Không phải mọi thao tác organization đều có thể “undo” đơn giản. Đặc biệt, **xóa resource accounts hoặc vô hiệu hóa Resource Directory** có điều kiện và tác động rộng, không được dùng như bước teardown mặc định. Trong capstone, rollback nên có phạm vi **cấu hình và resource lab**:
+Not every organization-level action can be easily "undone." In particular, **deleting resource accounts or disabling Resource Directory** carries strict conditions and broad impact, and must never be used as a default teardown step. In this capstone, rollback should target **lab configurations and resources**:
 
-- Thu hồi assignment/role được tạo riêng cho lab sau khi nghiệm thu, bảo đảm không cắt đường truy cập của admin.
-- Gỡ/bảo lưu candidate Control Policy chỉ sau khi review tác động, không thay đổi Root folder bừa.
-- Dừng/release ECS, EIP hoặc NAT được tạo **riêng cho lab**, sau khi xác minh owner, backup, snapshot và phí.
-- Giữ lại audit logs, budget decision records và evidence theo retention được duyệt; không xóa bằng chứng học tập/kiểm toán vì muốn đưa hóa đơn về 0.
-- Budget và resource groups có thể giữ lại làm baseline cho bài sau nếu được phê duyệt; tránh thao tác phá hủy mà không cần thiết.
+- Revoke assignments/roles created specifically for the lab after acceptance, ensuring admin access paths are not severed.
+- Remove/archive candidate Control Policies only after impact review; do not alter the Root folder haphazardly.
+- Stop/release ECS, EIPs, or NAT created **specifically for the lab** after verifying owner, backups, snapshots, and charges.
+- Retain audit logs, budget decision records, and evidence per approved retention; do not delete learning/audit evidence just to zero out the bill.
+- Budgets and resource groups may be kept as a baseline for subsequent labs if approved; avoid unnecessary destructive operations.
 
-### 16.2. Checklist teardown
+### 16.2. Teardown Checklist
 
 ~~~text
-1. Xuất inventory tài nguyên do bài lab tạo (AccountId, RegionId, ResourceId).
-2. Kiểm tra có production/shared resource trong scope không -> nếu có, dừng.
-3. Xác minh snapshot/backup/retention và dữ liệu còn cần sử dụng.
-4. Phê duyệt danh sách tài nguyên được release, người thực hiện và giờ.
-5. Release theo đúng dependency, không xóa audit/log/role shared.
-6. Kiểm tra tài nguyên còn billable: ECS disk, snapshot, EIP, NAT, logstore.
-7. Đọc Cost Analysis/Bill Details theo độ trễ dữ liệu để xác nhận.
-8. Thu hồi quyền lab không còn dùng, giữ break-glass và access admin hợp lệ.
-9. Lưu kết quả, trạng thái ngân sách và người ký nghiệm thu.
+1. Export inventory of resources created by the lab (AccountId, RegionId, ResourceId).
+2. Check if any production/shared resources are in scope -> if yes, stop.
+3. Verify snapshots/backups/retention and any data still needed.
+4. Approve the list of resources to release, executor, and execution time.
+5. Release in dependency order; do not delete shared audits/logs/roles.
+6. Check remaining billable resources: ECS disks, snapshots, EIPs, NAT, logstores.
+7. Review Cost Analysis/Bill Details accounting for data latency to confirm.
+8. Revoke unused lab permissions; preserve break-glass and valid admin access.
+9. Archive results, budget status, and acceptance sign-offs.
 ~~~
 
-**Không tự động xóa member account** trong runbook này. Nếu doanh nghiệp có chính sách xóa member, đó là một thay đổi quản trị riêng cần phê duyệt và kiểm tra sự tồn tại của mọi resource, billing obligations, backup và downstream services.
+**Do not automatically delete member accounts** in this runbook. If an enterprise has a policy for deleting a member account, that is a separate governance change requiring approval and checks for existing resources, billing obligations, backups, and downstream services.
 
-## 17. Kịch bản nhóm: từ thiết kế đến nghiệm thu
+## 17. Team Scenario: From Design to Acceptance
 
-### 17.1. Bối cảnh giả định
+### 17.1. Hypothetical Context
 
-Doanh nghiệp **My Shop Learning** có một nhóm 4 người muốn đưa ứng dụng Spring Boot “Java Shop” lên Alibaba Cloud. Ban đầu chưa có cấu trúc account rõ ràng, một người dùng chung tài khoản chủ, developer có quyền quá rộng, các ECS thử nghiệm thường bị quên tắt.
+The company **My Shop Learning** has a 4-person team preparing to migrate the Spring Boot application "Java Shop" to Alibaba Cloud. Initially, there is no clear account structure: everyone shares the owner account, developers have overly broad permissions, and test ECS instances are frequently left running.
 
-**Yêu cầu quản trị:**
+**Governance requirements:**
 
-- Có một account quản trị tổ chức được bảo vệ, sandbox cho dev và audit member nếu được cấp quyền tạo.
-- Developer không được tự sửa RAM, Control Policy, tài chính và audit trail.
-- Có budget **USD 60/tháng** cho sandbox, owner và ngưỡng cảnh báo.
-- Có bộ tag để biết ECS/OSS do team nào tạo, khi nào hết hạn.
-- Có bằng chứng audit ít nhất một thao tác hợp lệ.
-- Không triển khai production RDS/ACK trong capstone, nhằm giới hạn tiền và blast radius.
+- A protected organization management account, a dev sandbox, and an audit member if authorized to create one.
+- Developers cannot modify RAM, Control Policies, billing, or audit trails.
+- A sandbox budget of **USD 60/month**, with an owner and alert thresholds.
+- A tag set identifying which team created ECS/OSS resources and when they expire.
+- Audit evidence for at least one valid operation.
+- No production RDS/ACK deployment in the capstone, to limit spend and blast radius.
 
-### 17.2. Chia nhiệm vụ theo vai trò
+### 17.2. Role-Based Task Division
 
-| Người/nhóm | Phụ trách | Phải bàn giao |
+| Person / Team | Responsibility | Deliverables |
 | --- | --- | --- |
-| Platform Lead | Account hierarchy và runbook | Sơ đồ, AccountId, owner, kế hoạch cô lập |
-| IAM/Security | RAM roles/CloudSSO, MFA, guardrail candidate | Policy JSON, ma trận allow/deny, trust review |
-| FinOps | Cost estimate và Budget Management | Budget config, threshold recipients, cost assumptions |
-| SRE/Auditor | ActionTrail, test, evidence và cleanup | Event ID, test results, teardown checklist |
+| Platform Lead | Account hierarchy and runbook | Diagram, AccountIds, owners, isolation plan |
+| IAM/Security | RAM roles/CloudSSO, MFA, guardrail candidate | Policy JSONs, allow/deny matrix, trust review |
+| FinOps | Cost estimate and Budget Management | Budget config, threshold recipients, cost assumptions |
+| SRE/Auditor | ActionTrail, testing, evidence, and cleanup | Event IDs, test results, teardown checklist |
 
-Khi một người phải kiêm nhiệm, lập **vai trò/phiên sử dụng** và người kiểm duyệt độc lập cho các hành động nhạy cảm.
+When one person wears multiple hats, establish **distinct role/session usage** and an independent reviewer for sensitive actions.
 
-### 17.3. Timeline mẫu
+### 17.3. Sample Timeline
 
-| Giai đoạn | Công việc | Điều kiện chuyển giai đoạn |
+| Phase | Activities | Gate to Next Phase |
 | --- | --- | --- |
-| Buổi 1 | Xác minh điều kiện, thiết kế architecture, budget baseline | Owner và finance duyệt phạm vi |
-| Buổi 2 | Organization + IAM/CloudSSO | T01–T06 hoàn tất hoặc documented gaps |
-| Buổi 3 | Tags/budget/audit | T07–T11 có evidence; status billing latency nếu chưa có data |
-| Buổi 4 | Review kịch bản lỗi, cleanup, trình bày | T12 và acceptance report được ký |
+| Session 1 | Verify eligibility, design architecture, budget baseline | Owner and finance approve scope |
+| Session 2 | Organization + IAM/CloudSSO | T01–T06 complete or gaps documented |
+| Session 3 | Tags/budget/audit | T07–T11 have evidence; billing latency status noted if no data yet |
+| Session 4 | Failure scenario review, cleanup, presentation | T12 and acceptance report signed |
 
-Nếu chỉ có single-account simulation, bản trình bày phải **nêu rõ không đạt T01 nhiều account**; có thể hoàn thành các phần RAM/budget/tag/audit trong account lab và trình bày quy trình nâng cấp khi đủ điều kiện doanh nghiệp.
+If only a single-account simulation is possible, the presentation must **explicitly state that multi-account T01 was not met**; RAM/budget/tag/audit sections can be completed in the lab account alongside an upgrade plan for when enterprise eligibility is met.
 
-## 18. Rubric chấm điểm và đầu ra cuối
+## 18. Grading Rubric and Final Deliverables
 
-### 18.1. Các artifact cần nộp
+### 18.1. Required Submission Artifacts
 
-| Artifact minh họa | Nội dung tối thiểu |
+| Sample Artifact | Minimum Content |
 | --- | --- |
-| `landing-zone-architecture.md` | Sơ đồ management/member folders, boundaries, region và owner |
-| `account-inventory.yml` | AccountId giả/đã che, loại account, scope, owner, chi phí |
-| `iam-rbac-matrix.md` | Principal/group/role, trust/permission, allow/deny tests |
-| `ram-readonly-policy.json` | Custom policy có version và lý do chọn actions |
+| `landing-zone-architecture.md` | Management/member/folder diagram, boundaries, region, and owners |
+| `account-inventory.yml` | Masked/placeholder AccountIds, account types, scope, owner, cost |
+| `iam-rbac-matrix.md` | Principals/groups/roles, trust/permissions, allow/deny tests |
+| `ram-readonly-policy.json` | Versioned custom policy and rationale for chosen actions |
 | `budget-plan.yml` | Amount, period, scope, thresholds, recipients, data latency |
-| `tagging-and-cost-report.md` | Bộ tag, untagged exceptions, allocation |
-| `audit-evidence.md` | ActionTrail events và cách truy xuất, retention, owner |
-| `landing-zone-test-results.md` | T01–T12 với PASS/FAIL/PENDING và timestamp |
-| `cleanup-runbook.md` | Resource list, dependencies, approval và evidence sau teardown |
-| `risk-register.md` | Gaps, mức ảnh hưởng, owner và milestone sửa |
+| `tagging-and-cost-report.md` | Tag schema, untagged exceptions, allocation |
+| `audit-evidence.md` | ActionTrail events and query method, retention, owner |
+| `landing-zone-test-results.md` | T01–T12 with PASS/FAIL/PENDING and timestamps |
+| `cleanup-runbook.md` | Resource list, dependencies, approval, and post-teardown evidence |
+| `risk-register.md` | Gaps, impact level, owner, and remediation milestones |
 
-Tên file ở đây là **đầu ra bài thực hành của người học**, không phải lệnh tạo tệp mới khi biên soạn nội dung này.
+These filenames are **learner lab outputs**, not instructions to generate new files while authoring this lesson.
 
-### 18.2. Thang điểm 100
+### 18.2. 100-Point Scale
 
-| Hạng mục | Trọng số | Tiêu chí |
+| Category | Weight | Criteria |
 | --- | ---: | --- |
-| Thiết kế account/isolation | **20** | Account boundary đúng, eligibility rõ, không dùng root hằng ngày |
-| RAM/CloudSSO/least privilege | **25** | Trust + permission rõ, MFA, positive/negative test |
-| Budget & FinOps | **20** | Phép tính, scope, ngưỡng/recipients, nhận thức độ trễ |
-| Audit và tagging | **15** | Trace event, log retention, cost allocation coverage |
-| Runbook và an toàn thay đổi | **10** | Go/no-go, dữ liệu, rollback, cleanup đúng phạm vi |
-| Báo cáo, bằng chứng và trình bày | **10** | Tài liệu tự chứa, ID/timestamp, gaps và quyết định |
-| **Tổng** | **100** | |
+| Account/isolation design | **20** | Proper account boundaries, clear eligibility, no daily root usage |
+| RAM/CloudSSO/least privilege | **25** | Clear trust + permissions, MFA, positive/negative tests |
+| Budget & FinOps | **20** | Calculations, scope, thresholds/recipients, latency awareness |
+| Audit and tagging | **15** | Event tracing, log retention, cost allocation coverage |
+| Runbook and change safety | **10** | Go/no-go, data handling, rollback, scoped cleanup |
+| Report, evidence, and presentation | **10** | Self-contained docs, IDs/timestamps, gaps, and decisions |
+| **Total** | **100** | |
 
-**Điều kiện bắt buộc không phụ thuộc điểm số:** không để lộ credential thật, không triển khai không được phê duyệt, không thử xóa production/shared resources, không tuyên bố budget là hard cap và không che giấu việc mô phỏng thay vì tạo account thật. Nếu vi phạm các yêu cầu này, phải đánh giá lại mức độ an toàn trước khi nghiệm thu.
+**Mandatory conditions independent of score:** never leak real credentials, never deploy without approval, never test deleting production/shared resources, never claim a budget is a hard cap, and never disguise a simulation as multi-account creation. Violating these conditions requires re-evaluating safety readiness before acceptance.
 
-## 19. Câu hỏi tự kiểm tra và các lỗi phổ biến
+## 19. Self-Check Questions and Common Mistakes
 
-### 19.1. Câu hỏi
+### 19.1. Questions
 
-1. Vì sao một landing zone tối thiểu vẫn cần tách management account và workload account?
-2. Resource group có thay thế member account trong Resource Directory được không?
-3. Khác nhau giữa RAM user, RAM group, RAM role và CloudSSO access configuration là gì?
-4. Vì sao role có permission policy đúng nhưng trust policy quá rộng vẫn nguy hiểm?
-5. Control Policy có trực tiếp cấp quyền `ecs:RunInstances` cho RAM user không? Khi nào explicit deny chặn được?
-6. Vì sao `FullAliyunAccess` mặc định sau khi bật Control Policy chưa phải guardrail?
-7. Tại sao budget USD 60 với alert 100% **không** bảo đảm hóa đơn cuối tháng không vượt USD 60?
-8. Một resource đã có tag `cost-center`; tại sao bill vẫn có thể không hiển thị tag ngay?
-9. Audit trail mặc định lưu được bao lâu, và trường hợp nào cần multi-account trail?
-10. Tại sao không nên tạo ECS production với root credential để thử chính sách?
-11. Nếu chỉ có personal account, cần ghi trạng thái capstone thế nào để không gây hiểu nhầm?
-12. Khi muốn rollback một sandbox đã tạo tài nguyên thật, vì sao **không nên xóa Resource Directory**?
+1. Why does even a minimal landing zone need to separate the management account from workload accounts?
+2. Can a resource group replace a member account in Resource Directory?
+3. What are the differences among a RAM user, RAM group, RAM role, and CloudSSO access configuration?
+4. Why is a role with a tight permission policy still dangerous if its trust policy is overly broad?
+5. Does a Control Policy directly grant `ecs:RunInstances` to a RAM user? When does an explicit deny block an action?
+6. Why is the default `FullAliyunAccess` attached after enabling Control Policy not yet a guardrail?
+7. Why does a USD 60 budget with a 100% alert **not** guarantee the end-of-month bill stays under USD 60?
+8. A resource already has the `cost-center` tag; why might the bill still not show the tag immediately?
+9. How long are ActionTrail management events retained by default, and when is a multi-account trail needed?
+10. Why shouldn't you create a production ECS instance using root credentials just to test policies?
+11. If only a personal account is available, how should the capstone status be recorded to avoid misunderstanding?
+12. When rolling back a sandbox that has created real resources, why should you **not delete Resource Directory**?
 
-### 19.2. Lỗi thường gặp
+### 19.2. Common Mistakes
 
-| Lỗi | Hệ quả | Khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng management account chạy mọi ECS/RDS | Tăng blast radius và khó phân quyền | Member workload riêng |
-| Chia sẻ root AccessKey cho nhóm | Lộ quyền cao nhất, khó audit actor | Root protected + RAM/STS |
-| Gán `AdministratorAccess` cho tất cả Dev | Có thể tạo/xóa tài nguyên, leo quyền | Custom least privilege, role/time-bound |
-| Tạo role nhưng không review trust policy | Principal không mong muốn assume role | Kiểm tra cả trust và attached policies |
-| Gắn Deny Control Policy ở Root ngay | Có thể chặn nhiều thành viên/dịch vụ | Test ở sandbox, đánh giá inheritance |
-| Tưởng Control Policy là quyền Allow | Resource vẫn AccessDenied | RAM Allow riêng + boundary check |
-| Bật budget nhưng không xác minh người nhận | Cảnh báo không được xử lý | Recipients, escalation, test config |
-| Tin budget alert là hard stop | Chi tiêu phát sinh trước khi nhận email | Quota/TTL/operational runbook |
-| Không bật cost allocation tags | Không quy chi phí cho team | Enable, kiểm tra dữ liệu sau khi cập nhật |
-| Chỉ xem ActionTrail mặc định 90 ngày | Mất lịch sử dài hạn | Trail đến OSS/SLS, retention đúng |
-| Ghi PASS trước khi dữ liệu billing có mặt | Nghiệm thu thiếu bằng chứng | PENDING + mốc kiểm tra T+1/T+2 |
-| Dọn lab bằng cách xóa log/member | Mất chứng cứ, rủi ro compliance | Cleanup theo resource ID và phê duyệt |
+| Running all ECS/RDS in the management account | Larger blast radius and harder permission separation | Dedicated workload member account |
+| Sharing root AccessKeys across the team | Exposes highest privileges; hard to audit actor | Protected root + RAM/STS |
+| Granting `AdministratorAccess` to all developers | Ability to create/delete anything, privilege escalation | Custom least privilege, scoped/time-bound roles |
+| Creating a role without reviewing its trust policy | Unintended principals can assume the role | Review both trust and attached permission policies |
+| Attaching a Deny Control Policy at Root immediately | Can break multiple members/services | Test in sandbox, assess inheritance |
+| Assuming Control Policy acts as an Allow grant | Resources still return AccessDenied | Separate RAM Allow + boundary check |
+| Enabling a budget without verifying recipients | Alerts go unhandled | Verified recipients, escalation, test configuration |
+| Believing a budget alert is a hard stop | Spend accumulates before email arrives | Quotas/TTLs/operational runbooks |
+| Failing to enable cost allocation tags | Cannot attribute spend to teams | Enable and verify data after sync |
+| Viewing only the default 90-day ActionTrail history | Loss of long-term audit history | Trail to OSS/SLS with proper retention |
+| Marking PASS before billing data arrives | Acceptance lacks evidence | PENDING + T+1/T+2 check milestone |
+| Cleaning up the lab by deleting logs/members | Loss of evidence, compliance risk | Cleanup by resource ID with approval |
 
-## 20. Tài liệu Alibaba Cloud chính thức
+## 20. Official Alibaba Cloud Documentation
 
-Trước khi triển khai ngoài môi trường học tập, kiểm tra **điều kiện account, region, edition, UI, API và billing rule** tại thời điểm thực thi:
+Before deploying outside a learning environment, verify **account eligibility, region, edition, UI, APIs, and billing rules** at execution time:
 
-1. [Resource Directory — Enable a resource directory](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/enable-a-resource-directory) — enterprise eligibility, chọn management account.
-2. [Resource Directory — Create a member](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/create-a-member) — resource account và quota.
+1. [Resource Directory — Enable a resource directory](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/enable-a-resource-directory) — enterprise eligibility, choosing a management account.
+2. [Resource Directory — Create a member](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/create-a-member) — resource accounts and quotas.
 3. [Resource Directory — Account and user types](https://www.alibabacloud.com/help/en/resource-management/resource-directory/support/what-are-the-differences-between-a-management-account-a-member-a-resource-account-an-alibaba-cloud-account-a-root-user-and-a-ram-user) — management/member/RAM.
-4. [Resource Directory — Overview of Control Policy](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/control-policy-overview) — boundary, inheritance, exceptions.
-5. [Resource Directory — Enable Control Policy](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/enable-the-control-policy-feature) — `FullAliyunAccess` mặc định.
-6. [RAM — What is RAM?](https://www.alibabacloud.com/help/en/ram/product-overview/what-is-ram) — user, group, role, authorization.
+4. [Resource Directory — Overview of Control Policy](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/control-policy-overview) — boundaries, inheritance, exceptions.
+5. [Resource Directory — Enable Control Policy](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/enable-the-control-policy-feature) — default `FullAliyunAccess`.
+6. [RAM — What is RAM?](https://www.alibabacloud.com/help/en/ram/product-overview/what-is-ram) — users, groups, roles, authorization.
 7. [RAM — Best practices for identity and access management](https://www.alibabacloud.com/help/en/ram/product-overview/best-practices-for-identity-and-access-control) — MFA, least privilege, credentials.
-8. [RAM — RAM role overview](https://www.alibabacloud.com/help/en/ram/user-guide/ram-role-overview) — STS, trust policy và permission.
+8. [RAM — RAM role overview](https://www.alibabacloud.com/help/en/ram/user-guide/ram-role-overview) — STS, trust policies, and permissions.
 9. [RAM — Policy overview](https://www.alibabacloud.com/help/en/ram/policy-overview) — deny by default, explicit Deny.
 10. [RAM — MFA methods and recommendations](https://www.alibabacloud.com/help/en/ram/user-guide/what-is-multi-factor-authentication).
 11. [CloudSSO — Multi-account access assignments](https://www.alibabacloud.com/help/en/cloudsso/user-guide/overview-2).
 12. [CloudSSO — Assign access to member account](https://www.alibabacloud.com/help/en/cloudsso/user-guide/assign-access-permissions-on-the-accounts-in-a-resource-directory).
-13. [Expenses and Costs — Budget Management](https://www.alibabacloud.com/help/en/user-center/how-to-manage-a-budget) — cost budget, alert và data latency.
+13. [Expenses and Costs — Budget Management](https://www.alibabacloud.com/help/en/user-center/how-to-manage-a-budget) — cost budgets, alerts, and data latency.
 14. [Expenses and Costs — Cost allocation tags](https://www.alibabacloud.com/help/en/user-center/cost-label).
 15. [Resource Management — Allocate costs with tags](https://www.alibabacloud.com/help/en/resource-management/tag/use-cases/use-tags-to-allocate-costs).
-16. [ActionTrail — Overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail) — events, trail, 90 ngày và data events.
+16. [ActionTrail — Overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail) — events, trails, 90 days, and data events.
 17. [ActionTrail — Multi-account trails](https://www.alibabacloud.com/help/en/actiontrail/user-guide/overview-2).
-18. [Alibaba Cloud CLI — Configure identity credentials](https://www.alibabacloud.com/help/en/cli/configure-credentials/) — CallerIdentity và temporary credentials.
+18. [Alibaba Cloud CLI — Configure identity credentials](https://www.alibabacloud.com/help/en/cli/configure-credentials/) — CallerIdentity and temporary credentials.
 19. [Alibaba Cloud CLI — CloudSSO login](https://www.alibabacloud.com/help/en/cloudsso/user-guide/use-alibaba-cloud-cli-to-access-cloudsso-and-alibaba-cloud-resources).
 
-**Kết quả mong đợi:** học viên phải chứng minh được một landing zone có ranh giới rõ: **organization/account ownership → RAM/CloudSSO authorization → least-privilege positive/negative test → cost budget và người nhận alert → resource tagging/audit → runbook, cleanup và owner**. Dự án thành công khi có **bằng chứng kỹ thuật và quyền vận hành được kiểm chứng**, không phải vì đã tạo đủ tài khoản hoặc chụp đủ ảnh màn hình.
+**Expected outcome:** learners must demonstrate a landing zone with clear boundaries: **organization/account ownership → RAM/CloudSSO authorization → least-privilege positive/negative tests → cost budget and alert recipients → resource tagging/auditing → runbooks, cleanup, and owners**. The project succeeds when **technical evidence and operational controls are verified**, not simply because enough accounts were created or screenshots were taken.

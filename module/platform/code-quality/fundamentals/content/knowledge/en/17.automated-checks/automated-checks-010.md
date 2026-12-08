@@ -1,26 +1,26 @@
-# Mô hình API, annotation và ngữ cảnh ảnh hưởng kết quả
+# How API Models, Annotations, and Context Shape Check Results
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích tại sao **kết quả kiểm tra tự động** phụ thuộc không chỉ vào đoạn mã được kiểm tra, mà còn vào **hợp đồng API, annotation, cấu hình công cụ và ngữ cảnh thực thi**.
-2. Phân biệt kiểm tra được thực hiện bởi **trình biên dịch**, **công cụ phân tích tĩnh**, **annotation processor**, **framework lúc chạy** và **test tích hợp**.
-3. Xác định điều một annotation **khẳng định**, **hướng dẫn** hoặc **thực sự được thực thi**, tránh nhầm metadata với bảo đảm hành vi.
-4. Thiết kế mô hình dữ liệu API và miền nghiệp vụ để lỗi định dạng, giá trị, trạng thái và quyền được kiểm tra tại đúng ranh giới.
-5. Viết test Java/JUnit cho cả hợp đồng của mô hình và đường đi qua framework, đồng thời nhận diện **false positive**, **false negative** và chỗ thiếu ngữ cảnh.
+1. Explain why **automated check results** depend not only on the code snippet under inspection, but also on **API contracts, annotations, tool configurations, and execution context**.
+2. Distinguish checks performed by the **compiler**, **static analysis tools**, **annotation processors**, **runtime frameworks**, and **integration tests**.
+3. Identify what an annotation **asserts**, **hints**, or **actually enforces**, avoiding confusing metadata with behavioral guarantees.
+4. Design API and domain data models so format, value, state, and permission constraints are checked at the right boundaries.
+5. Write Java/JUnit tests covering both model contracts and framework execution paths, while spotting **false positives**, **false negatives**, and missing context.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, mục tiêu là hiểu các thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Ở chương **Kiểm tra tự động**, chúng ta quan tâm đến cách công cụ giúp phát hiện sai lệch sớm và nhất quán.
+In the **CODE_QUALITY_FUNDAMENTALS** module, the goal is understanding the properties that determine whether source code is **reliable, understandable, and easy to change**. In the **Automated Checks** chapter, we focus on how tools help detect deviations early and consistently.
 
-Một dòng Java có thể được trình biên dịch chấp nhận, công cụ phân tích tĩnh báo cảnh báo, unit test vượt qua nhưng API vẫn trả kết quả sai khi chạy với cấu hình thật. Điều này không nhất thiết có nghĩa công cụ “hỏng”. Có thể mỗi công cụ đang thấy **một mô hình khác nhau của chương trình** và chỉ kiểm tra những thuộc tính nằm trong phạm vi của nó.
+A Java line may be accepted by the compiler, flagged by a static analyzer, pass unit tests, yet still make the API return wrong results when run with real configuration. That does not automatically mean a tool is "broken." Each tool may simply observe **a different model of the program** and check only the properties within its scope.
 
-**Ý chính:** Annotation và tên phương thức không tự biến một lời hứa thành bảo đảm. Muốn tin kết quả kiểm tra, cần biết **ai đọc hợp đồng, đọc ở thời điểm nào, ở ranh giới nào và kiểm chứng điều gì**.
+**Key takeaway:** Annotations and method names do not turn a promise into a guarantee by themselves. To trust check results, know **who reads the contract, when they read it, at which boundary, and what they verify**.
 
-## 1. “Mô hình API” nghĩa là gì trong kiểm tra tự động?
+## 1. What does "API model" mean in automated checks?
 
-Một API không chỉ gồm tên phương thức và kiểu tham số. Nó còn có **ngữ nghĩa, tiền điều kiện, hậu điều kiện, lỗi và tác dụng phụ**.
+An API is more than method names and parameter types. It also carries **semantics, preconditions, postconditions, error contracts, and side effects**.
 
-Ví dụ về một lời gọi tìm sản phẩm:
+Example product lookup call:
 
 ~~~java
 interface ProductCatalog {
@@ -28,40 +28,40 @@ interface ProductCatalog {
 }
 ~~~
 
-Chữ ký cho biết:
-- Đầu vào là một **String**.
-- Đầu ra là một **Optional<Product>**.
-- Người gọi phải xử lý khả năng không có kết quả.
+The signature states:
+- Input is a **String**.
+- Output is an **Optional<Product>**.
+- Callers must handle the possibility of an absent result.
 
-Nhưng chữ ký chưa nói rõ:
-- **sku = null** có được phép không?
-- SKU có phân biệt hoa/thường không?
-- Giá trả về có đơn vị tiền gì?
-- Truy vấn có thể gọi HTTP/DB và timeout không?
-- Dữ liệu có thể cũ do cache không?
-- Có được gọi đồng thời không?
-- Khi dịch vụ phụ thuộc lỗi, API trả Optional.empty hay ném ngoại lệ?
+Yet the signature does not clarify:
+- Is **sku = null** allowed?
+- Are SKUs case-sensitive?
+- What currency unit does the returned price use?
+- Can the query call HTTP/DB and time out?
+- Can data be stale due to caching?
+- Is concurrent invocation allowed?
+- When a dependent service fails, does the API return Optional.empty or throw an exception?
 
-Nếu người viết code giả định **Optional.empty()** cũng biểu thị lỗi mạng, một lỗi hạ tầng có thể bị ngụy trang thành “sản phẩm không tồn tại”. Nếu công cụ phân tích chỉ biết kiểu Optional, nó không thể tự phát hiện mọi sai lệch ngữ nghĩa này.
+If code assumes **Optional.empty()** also represents a network outage, an infrastructure failure gets disguised as "product does not exist." An analyzer knowing only the Optional type cannot catch all these semantic mismatches on its own.
 
-### Các tầng của mô hình
+### Layers of the model
 
-| Tầng mô hình | Điều mô tả | Ví dụ | Ai có thể kiểm tra? |
+| Model layer | What it describes | Examples | Who can check it? |
 | --- | --- | --- | --- |
-| **Kiểu Java** | Kiểu tham số, kết quả, khả năng gọi phương thức | **String**, **Optional<Product>** | Trình biên dịch |
-| **Hợp đồng null/miền giá trị** | Giá trị được phép và bất biến | SKU không rỗng, quantity dương | Static analyzer có cấu hình, validator, unit test |
-| **Hợp đồng giao thức** | JSON field, HTTP status, header, schema | **product_code**, HTTP 404, phiên bản API | Serializer, API contract/integration test |
-| **Hợp đồng hành vi** | Kết quả và tác dụng phụ với từng tình huống | Không gửi lệnh thanh toán cho đơn lỗi | Unit/integration test và code review |
-| **Hợp đồng vận hành** | Timeout, retry, transaction, cache, đồng thời | Gọi DB trong transaction, deadline 2 giây | Framework/runtime, test tích hợp và quan sát |
-| **Hợp đồng bảo mật** | Chủ thể nào được phép làm gì trên tài nguyên nào | Chỉ chủ đơn được hủy đơn | Kiểm tra quyền và test API |
+| **Java types** | Parameter types, return types, callable methods | **String**, **Optional<Product>** | Compiler |
+| **Null / domain-value contract** | Allowed values and invariants | Non-blank SKU, positive quantity | Configured static analyzer, validator, unit tests |
+| **Protocol contract** | JSON fields, HTTP status, headers, schemas | **product_code**, HTTP 404, API version | Serializer, API contract/integration tests |
+| **Behavioral contract** | Outcomes and side effects per scenario | Do not send payment command for failed order | Unit/integration tests and code review |
+| **Operational contract** | Timeouts, retries, transactions, caching, concurrency | Run DB write inside transaction, 2-second deadline | Framework/runtime, integration tests, observability |
+| **Security contract** | Which principal may perform what on which resource | Only order owner may cancel order | Authorization checks and API tests |
 
-Cùng một đoạn mã có thể **đạt** tầng kiểm tra kiểu nhưng **không đạt** tầng hợp đồng nghiệp vụ. Bài học không khuyến khích một công cụ duy nhất đảm nhiệm tất cả, mà giúp thiết kế **nhiều lớp kiểm chứng có mục đích**.
+The same snippet can **pass** type checks while **failing** business contracts. This lesson does not push one tool to do everything; it helps design **multiple purposeful layers of verification**.
 
-## 2. Một annotation có thể mang nhiều loại ý nghĩa
+## 2. One annotation can carry different kinds of meaning
 
-**Annotation** trong Java gắn metadata lên lớp, phương thức, field, tham số, kiểu sử dụng hoặc phần tử khác theo khai báo của annotation. Tác dụng thực tế phụ thuộc vào **định nghĩa annotation** và **công cụ/framework có đọc nó hay không**.
+Java **annotations** attach metadata to classes, methods, fields, parameters, type uses, or other declared elements. Actual effect depends on the **annotation definition** and **whether a tool/framework reads it**.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Override
@@ -70,9 +70,9 @@ public String toString() {
 }
 ~~~
 
-**@Override** yêu cầu trình biên dịch kiểm tra phương thức thực sự ghi đè hoặc triển khai một phương thức thích hợp. Nhưng **@Override không quy định nội dung toString() có diễn đạt đúng đối tượng hay không**.
+**@Override** instructs the compiler to verify the method genuinely overrides or implements a matching supertype method. Yet **@Override says nothing about whether toString()'s return string describes the object accurately**.
 
-Một ví dụ khác:
+Another example:
 
 ~~~java
 @Deprecated
@@ -81,35 +81,35 @@ public void oldOperation() {
 }
 ~~~
 
-**@Deprecated** giúp công cụ và trình biên dịch cảnh báo khi phần tử bị dùng theo những điều kiện tương ứng. Nó không tự ngăn phương thức được gọi, xóa phương thức cũ hoặc bảo đảm mã thay thế tồn tại.
+**@Deprecated** enables tools and compilers to warn when the member is used under matching rules. It does not block calls, remove the method, or guarantee a replacement exists.
 
-### Phân loại theo bên thực thi
+### Categorizing by who enforces them
 
-| Nhóm annotation | Ví dụ | Bên xử lý thường gặp | Điều không được suy diễn |
+| Annotation group | Examples | Typical processor | What not to infer |
 | --- | --- | --- | --- |
-| **Được trình biên dịch hiểu** | **@Override**, **@SuppressWarnings** | Java compiler và một số công cụ liên quan | Không kiểm tra mọi yêu cầu nghiệp vụ |
-| **Metadata vòng đời/retention** | **@Retention**, **@Target** | Compiler và cơ chế annotation/reflection | Không tự gọi một validator |
-| **Kiểm tra ràng buộc dữ liệu** | **@NotNull**, **@NotBlank**, **@Min**, **@Valid** | Jakarta Bean Validation khi được kích hoạt | Không có nghĩa mọi đối tượng đều luôn được validate |
-| **Ánh xạ giao thức** | **@JsonProperty** của Jackson | Object mapper được cấu hình để đọc annotation | Không tự bảo đảm client dùng đúng schema |
-| **Giao dịch/khía cạnh** | **@Transactional** của Spring | Transaction infrastructure/proxy được cấu hình | Không bảo đảm mọi lời gọi tới phương thức đều đi qua proxy |
-| **Ánh xạ dữ liệu lưu trữ** | **@Column(nullable = false)** của JPA | ORM/schema tooling tùy cấu hình | Không chứng minh database hiện có ràng buộc tương ứng |
-| **Phân tích null/kiểu mở rộng** | Một số annotation nullness của thư viện | Static analyzer hỗ trợ cùng mô hình | Không mặc nhiên được Java compiler chuẩn thực thi |
-| **Sinh mã** | Annotation dùng bởi annotation processor | Processor trong quá trình build | Không bảo đảm mã sinh đã chạy đúng ở runtime |
-| **Kiểm thử** | **@Test** của JUnit Jupiter | JUnit engine/discovery và runner | Không bảo đảm test được phát hiện/chạy nếu cấu hình runner sai |
+| **Understood by compiler** | **@Override**, **@SuppressWarnings** | Java compiler and related tools | Does not check arbitrary business rules |
+| **Lifecycle / retention metadata** | **@Retention**, **@Target** | Compiler and annotation/reflection machinery | Does not invoke any validator automatically |
+| **Data constraint checks** | **@NotNull**, **@NotBlank**, **@Min**, **@Valid** | Jakarta Bean Validation when activated | Does not mean every object instance is always validated |
+| **Protocol mapping** | Jackson's **@JsonProperty** | Configured ObjectMapper reading annotations | Does not ensure clients follow the schema |
+| **Transactions / aspects** | Spring's **@Transactional** | Configured transaction proxy/infrastructure | Does not guarantee every call passes through the proxy |
+| **Storage mapping** | JPA's **@Column(nullable = false)** | ORM/schema tooling per config | Does not prove the live database enforces that constraint |
+| **Extended null/type analysis** | Library nullness annotations | Static analyzers supporting the same model | Not enforced by default by standard javac |
+| **Code generation** | Annotations read by annotation processors | Build-time processors | Does not guarantee generated code behaves right at runtime |
+| **Testing** | JUnit Jupiter's **@Test** | JUnit engine/discovery and runners | Does not ensure tests are discovered/run if runner config is broken |
 
-**Một tên annotation không phải hợp đồng độc lập với môi trường.** Ví dụ, **@NotNull** có thể đến từ các package khác nhau với trình xử lý và ngữ nghĩa khác nhau. Khi review phải biết **import nào**, **công cụ nào** và **phạm vi áp dụng nào**.
+**An annotation name is not an environment-independent contract.** For instance, **@NotNull** can come from multiple packages with different handlers and semantics. During review, check **which import**, **which tool**, and **which active scope**.
 
-## 3. Retention, target và đường đi của annotation
+## 3. Retention, target, and how annotations travel
 
-Java định nghĩa một số **retention policy** phổ biến:
+Java defines three standard **retention policies**:
 
-- **SOURCE:** metadata phục vụ mã nguồn/biên dịch, không được lưu lại trong class file để truy vấn lúc chạy.
-- **CLASS:** annotation có thể được ghi trong class file, nhưng không mặc định sẵn qua reflection ở runtime.
-- **RUNTIME:** annotation được giữ để cơ chế reflection tại runtime có thể nhìn thấy.
+- **SOURCE:** metadata for source/compile tooling; omitted from class files at runtime.
+- **CLASS:** may be recorded in class files, yet not exposed by default via runtime reflection.
+- **RUNTIME:** preserved so runtime reflection can inspect it.
 
-**@Target** xác định annotation có thể gắn ở đâu, chẳng hạn **TYPE**, **METHOD**, **FIELD**, **PARAMETER**, **RECORD_COMPONENT** hoặc **TYPE_USE**, tùy định nghĩa.
+**@Target** restricts where an annotation may appear—such as **TYPE**, **METHOD**, **FIELD**, **PARAMETER**, **RECORD_COMPONENT**, or **TYPE_USE**, per its declaration.
 
-Ví dụ tự tạo:
+Custom example:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -126,60 +126,60 @@ import java.lang.annotation.Target;
 final class AccountCommands {
     @RequiresAudit(action = "TRANSFER")
     void transfer() {
-        // Ví dụ phương thức; chưa có mã ghi audit.
+        // Method example; no audit logging code is wired here.
     }
 }
 ~~~
 
-Tại runtime, reflection có thể tìm **@RequiresAudit** trên phương thức. Nhưng **không có đoạn mã nào tự động ghi audit chỉ vì annotation xuất hiện**. Muốn ràng buộc này có tác dụng, cần có cơ chế intercept hoặc thành phần thực thi đọc metadata và kiểm tra/ghi nhận hành vi. Nếu không, annotation chỉ là lời mô tả.
+At runtime, reflection can discover **@RequiresAudit** on the method. Yet **no code automatically writes an audit record merely because the annotation exists**. For the rule to take effect, an interceptor or executor must read the metadata and enforce/log behavior. Otherwise, the annotation is pure description.
 
-### Annotation không đồng nghĩa code đã được kiểm tra
+### Annotation does not mean code was checked
 
-Một chuỗi suy luận sai thường gặp:
+A common flawed chain of reasoning:
 
-1. “Tôi đã thêm **@NotNull**.”
-2. “Vậy chương trình không thể có null.”
-3. “Nếu test xanh, mọi đường vào đều an toàn.”
+1. "I added **@NotNull**."
+2. "Therefore the program can never have null."
+3. "If tests pass, every entry path is safe."
 
-Ở bước 2 và 3, người viết đã bỏ qua **ai kiểm tra** và **khi nào kiểm tra**. Với Jakarta Bean Validation, đối tượng chỉ được kiểm tra khi một **validator** được gọi hoặc một framework tích hợp được cấu hình kích hoạt quá trình ấy.
+In steps 2 and 3, the author skipped **who checks** and **when it checks**. With Jakarta Bean Validation, objects are validated only when a **validator** is invoked or an integrated framework triggers it.
 
 ~~~mermaid
 flowchart LR
-    A[Annotation trên mã] --> B{Có bên xử lý?}
-    B -- Không --> C[Chỉ là metadata hoặc dấu hiệu]
-    B -- Có --> D{Xử lý ở giai đoạn nào?}
+    A[Annotation on code] --> B{Handler present?}
+    B -- No --> C[Metadata or marker only]
+    B -- Yes --> D{Handled at which stage?}
     D --> E[Compiler / static analysis]
     D --> F[Annotation processor]
     D --> G[Runtime framework / reflection]
-    E --> H[Kết quả kiểm tra trong phạm vi công cụ]
+    E --> H[Check result within tool scope]
     F --> H
     G --> H
 ~~~
 
-Mỗi nhánh có giới hạn riêng. Trình biên dịch không biết nội dung của một bảng giá lúc 14 giờ; validator không tự chứng minh một transaction đã commit; test đơn vị với stub không kiểm tra JSON serializer thật.
+Each branch has its own limits. The compiler does not know a price table at 2 p.m.; a validator does not prove a transaction committed; unit tests with stubs do not verify a real JSON serializer.
 
-## 4. API boundary: DTO và mô hình miền có nhiệm vụ khác nhau
+## 4. API boundary: DTOs and domain models have distinct jobs
 
-Trong một dịch vụ đặt hàng, dữ liệu đầu vào có thể đi qua:
+In an ordering service, incoming data may flow through:
 
 ~~~mermaid
 flowchart LR
     A[JSON request] --> B[Deserializer]
     B --> C[API DTO]
-    C --> D[Validation tại ranh giới]
+    C --> D[Boundary validation]
     D --> E[Application service]
-    E --> F[Mô hình miền / bất biến]
-    F --> G[Repository / API ngoài]
+    E --> F[Domain model / invariants]
+    F --> G[Repository / external API]
     G --> H[Database / Service]
 ~~~
 
-**API DTO** mô tả hình dạng dữ liệu ở ranh giới HTTP: tên trường, kiểu và ràng buộc cơ bản. **Mô hình miền** bảo vệ những điều kiện đúng đắn không được phép bị bỏ qua, bất kể đối tượng được tạo từ HTTP, message broker, job nền hay code nội bộ.
+An **API DTO** describes data shape at the HTTP boundary: field names, types, and basic constraints. The **domain model** protects correctness invariants that must never be bypassed—whether the object comes from HTTP, a message broker, a background job, or internal code.
 
-Nếu mọi bất biến chỉ tồn tại ở annotation của controller, một job nền tạo domain object trực tiếp có thể đi vòng qua validation. Ngược lại, chỉ kiểm tra trong domain constructor vẫn chưa giải quyết được lỗi JSON mapping, tên trường API, HTTP status hay giới hạn kích thước request.
+If invariants exist solely as controller annotations, a background job instantiating domain objects directly can bypass validation. Conversely, checking only inside domain constructors does not solve JSON mapping errors, API field names, HTTP status codes, or request size limits.
 
-### Ví dụ Jakarta Bean Validation cho DTO
+### Jakarta Bean Validation example for a DTO
 
-Giả sử API chấp nhận một mã SKU bắt buộc và số lượng từ 1 đến 100:
+Suppose an API requires a non-blank SKU and quantity from 1 to 100:
 
 ~~~java
 import jakarta.validation.constraints.Max;
@@ -193,26 +193,26 @@ record CreateOrderRequest(
 }
 ~~~
 
-Các ràng buộc có ý nghĩa khác nhau:
+Each constraint carries a distinct check:
 
-| Annotation | Kiểm tra chính | Điểm cần chú ý |
+| Annotation | Primary check | Watch out for |
 | --- | --- | --- |
-| **@NotNull** | Giá trị không được null | Không cấm chuỗi rỗng hoặc chỉ toàn khoảng trắng |
-| **@NotBlank** | Chuỗi ký tự có ít nhất một ký tự không phải whitespace theo validator | Dành cho chuỗi, không phải mọi kiểu dữ liệu |
-| **@NotEmpty** | Container/chuỗi phù hợp không null và không rỗng | Không mặc nhiên cấm chuỗi chỉ có khoảng trắng |
-| **@Min(1)** | Số không nhỏ hơn 1 | Trong Bean Validation, **null được xem là hợp lệ** cho constraint này; cần ghép **@NotNull** nếu bắt buộc |
-| **@Max(100)** | Số không lớn hơn 100 | Không tự quyết định số lượng tối đa theo tồn kho thực |
-| **@Size(...)** | Kích thước của kiểu được hỗ trợ trong phạm vi validator | Không đồng nhất với giới hạn byte hay số ký tự hiển thị |
-| **@Pattern(...)** | Chuỗi khớp một biểu thức chính quy | Không xác nhận SKU có trong catalog |
-| **@Valid** | Yêu cầu validate theo tầng đối tượng lồng nhau | Phải có quá trình validation được kích hoạt |
+| **@NotNull** | Value must not be null | Allows empty or whitespace-only strings |
+| **@NotBlank** | String contains at least one non-whitespace char per validator | For character sequences, not arbitrary types |
+| **@NotEmpty** | Supported container/string is non-null and non-empty | Does not automatically forbid whitespace-only strings |
+| **@Min(1)** | Number is not less than 1 | In Bean Validation, **null is valid** for this constraint; pair with **@NotNull** if required |
+| **@Max(100)** | Number does not exceed 100 | Does not check actual warehouse stock limits |
+| **@Size(...)** | Size of supported type within validator range | Not identical to byte limits or display-character width |
+| **@Pattern(...)** | String matches a regex | Does not confirm the SKU exists in the catalog |
+| **@Valid** | Cascades validation into nested objects | Validation itself must still be triggered |
 
-Với **Integer** thay vì **int**, thiếu trường **quantity** có thể được biểu diễn bằng null để **@NotNull** phát hiện sau khi mapping, tùy cách cấu hình deserializer. Nếu dùng **int** và dữ liệu bị bỏ trống, việc binding có thể cho ra giá trị mặc định hoặc lỗi mapping tùy cơ chế; không nên suy diễn một hành vi mà chưa thử trên cấu hình thật.
+Using **Integer** instead of **int** lets a missing **quantity** field map to null so **@NotNull** catches it after deserialization, depending on deserializer config. With primitive **int**, omitted fields may bind to default `0` or fail mapping depending on config; never assume behavior without testing on your actual setup.
 
-**Lưu ý:** Jakarta Bean Validation cung cấp đặc tả và API; cần một **provider** phù hợp trên classpath, chẳng hạn Hibernate Validator, và cần gọi validator hoặc dùng tích hợp framework. Đoạn code trên **không tự kiểm tra khi chỉ gọi constructor**.
+**Note:** Jakarta Bean Validation provides the specification and API; a matching **provider** such as Hibernate Validator must be on the classpath, and code or frameworks must invoke the validator. This snippet **does not validate when simply calling its constructor**.
 
-## 5. Thực thi validator: kết quả phụ thuộc điểm gọi
+## 5. Invoking the validator: results depend on the call site
 
-Unit test sau kiểm tra các ràng buộc bằng validator thật thay vì chỉ nhìn annotation:
+The following unit test runs constraints through a real validator instead of merely eyeing annotations:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -259,21 +259,21 @@ class CreateOrderRequestValidationTest {
 }
 ~~~
 
-Mã kiểm thử cần có **JUnit Jupiter**, **Jakarta Validation API** và **provider hỗ trợ** trong cấu hình build. Bài học này không chạy build và không giả định dự án đã cài các thư viện đó.
+This test requires **JUnit Jupiter**, **Jakarta Validation API**, and a **supporting provider** in build config. This lesson runs no build and does not assume those libraries are already installed.
 
-Test thứ nhất xác nhận hai ràng buộc DTO. Test thứ hai cố ý cho thấy **validation đúng định dạng chưa xác nhận SKU tồn tại**; việc tra catalog cần thực hiện ở tầng nghiệp vụ/tích hợp thích hợp.
+The first test verifies two DTO constraints. The second deliberately shows that **valid format validation does not verify SKU existence**; catalog checks belong in the appropriate business/integration layer.
 
-Một sai sót cần tránh là nghĩ rằng:
+A mistake to avoid is thinking:
 
 ~~~java
 new CreateOrderRequest("", 0);
 ~~~
 
-sẽ tự ném lỗi chỉ vì record component có annotation. Nếu constructor không chứa kiểm tra riêng, Java vẫn có thể tạo record; lỗi chỉ xuất hiện khi **validator thực sự được gọi** hoặc một framework thực thi validation tại ranh giới.
+throws automatically just because the record components carry annotations. Without explicit constructor checks, Java constructs the record cleanly; errors appear only when a **validator is actually invoked** or a framework triggers validation at the boundary.
 
-## 6. Domain invariants: bảo vệ giá trị ngay cả khi không đi qua HTTP
+## 6. Domain invariants: protecting values even outside HTTP
 
-Mô hình miền có thể đặt các bất biến thiết yếu trong constructor hoặc factory. Điều đó bổ sung cho API validation, chứ không bắt buộc sao chép toàn bộ quy tắc ở mọi nơi.
+Domain models can enforce essential invariants inside constructors or factories. That complements API validation without duplicating every rule everywhere.
 
 ~~~java
 import java.util.Objects;
@@ -294,8 +294,8 @@ record OrderCommand(String sku, int quantity) {
 final class CreateOrderMapper {
     static OrderCommand toCommand(CreateOrderRequest request) {
         Objects.requireNonNull(request, "request");
-        // Kiểm tra lại để không phụ thuộc hoàn toàn vào
-        // việc một framework đã gọi Bean Validation.
+        // Re-check so we do not rely solely on a framework
+        // having run Bean Validation beforehand.
         if (request.quantity() == null) {
             throw new IllegalArgumentException("quantity is required");
         }
@@ -304,20 +304,20 @@ final class CreateOrderMapper {
 }
 ~~~
 
-**OrderCommand** không thể được tạo với quantity = 0 thông qua constructor này. Đây là một bảo đảm ở mức Java, bất kể nguồn đến là REST API, message hoặc unit test. Trong khi đó, **CreateOrderRequest** vẫn phục vụ mapping và báo lỗi hợp lý ở ranh giới API.
+**OrderCommand** cannot be constructed with `quantity = 0` via this constructor. That guarantee holds at the Java level regardless of whether callers arrive via REST API, messages, or unit tests. Meanwhile, **CreateOrderRequest** continues serving deserialization and clear error reporting at the API edge.
 
-Đây không phải lời khuyên lặp lại mọi kiểm tra ở mọi lớp. Nên phân vai:
+This does not mean repeating every check in every class. Divide responsibilities:
 
-- **Deserializer và DTO validation:** kiểm tra cấu trúc, trường bắt buộc, giới hạn format để trả lỗi đầu vào rõ ràng.
-- **Domain model:** bảo vệ những bất biến **luôn phải đúng** với đối tượng.
-- **Application service:** xác nhận trạng thái hiện tại, quyền, tồn kho và điều kiện liên quan tới dữ liệu đang thay đổi.
-- **Adapter và database:** tham số hóa truy vấn, kiểm soát transaction và thực thi ràng buộc lưu trữ.
+- **Deserializer and DTO validation:** check structure, required fields, and format bounds to return clear input errors.
+- **Domain model:** protect invariants that **must always hold** for an object.
+- **Application service:** verify current state, permissions, inventory, and conditions tied to mutable system data.
+- **Adapters and database:** parameterize queries, control transactions, and enforce storage constraints.
 
-Một annotation **@Valid** không thể thay thế transaction hoặc điều kiện cập nhật tồn kho nguyên tử. Tất cả các lớp trên có thể cần phối hợp để đảm bảo kết quả đáng tin cậy.
+A **@Valid** annotation cannot replace transactions or atomic inventory updates. All these layers may need to coordinate to guarantee reliable outcomes.
 
-## 7. Khi framework nhận request: cùng DTO nhưng đường thực thi khác nhau
+## 7. When frameworks handle requests: same DTO, different execution path
 
-Ví dụ minh họa với **Spring MVC** và Jakarta Bean Validation:
+Illustrative example with **Spring MVC** and Jakarta Bean Validation:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -341,39 +341,39 @@ final class OrderController {
 }
 ~~~
 
-**OrderApplicationService** và **OrderResponse** là các thành phần ứng dụng giả định, được lược bỏ khỏi ví dụ. Mã cần được đặt trong dự án có Spring MVC cùng tích hợp Bean Validation phù hợp; không phải ví dụ chỉ dùng JDK.
+**OrderApplicationService** and **OrderResponse** are hypothetical application types omitted from the snippet. This code belongs in a project configured with Spring MVC and Bean Validation integration; it is not a JDK-only example.
 
-Ở đường đi HTTP thông thường đã được cấu hình đúng, framework có thể:
-1. Đọc request body theo converter tương ứng.
-2. Mapping JSON vào **CreateOrderRequest**.
-3. Kích hoạt Bean Validation do **@Valid**.
-4. Trả lỗi đầu vào theo cơ chế xử lý lỗi nếu có vi phạm.
-5. Chỉ gọi logic controller/application khi dữ liệu qua ranh giới hợp lệ.
+On a properly configured HTTP path, the framework can:
+1. Read the request body via an appropriate converter.
+2. Map JSON into **CreateOrderRequest**.
+3. Trigger Bean Validation via **@Valid**.
+4. Return a validation error response via error handlers if violations occur.
+5. Invoke controller/application logic only when input clears the boundary.
 
-Nhưng nếu một đoạn code nội bộ gọi trực tiếp:
+However, if internal code calls directly:
 
 ~~~java
 controller.create(new CreateOrderRequest(" ", 0));
 ~~~
 
-thì **không nên giả định** lời gọi Java trực tiếp đó sẽ tự đi qua toàn bộ pipeline MVC. Việc tạo DTO hay gọi method trực tiếp không đồng nghĩa framework đã kích hoạt validator.
+**never assume** a direct Java method call goes through the full MVC pipeline. Creating a DTO or invoking a method directly does not trigger framework validators.
 
-### Những yếu tố thay đổi kết quả
+### Factors that alter outcomes
 
-| Ngữ cảnh | Điều cần kiểm tra | Rủi ro khi bỏ qua |
+| Context | What to check | Risk if overlooked |
 | --- | --- | --- |
-| **HTTP qua Spring MVC** | Có converter, provider validation, **@Valid** và handler lỗi phù hợp không? | Dữ liệu đi qua API nhưng constraint không được kiểm tra |
-| **Gọi phương thức trực tiếp trong unit test** | Test có gọi validator hay domain constructor không? | Test xanh khi đường HTTP thực bị cấu hình sai hoặc ngược lại |
-| **Message consumer** | Có bước validation ở handler hay mapper không? | Nhánh bất đồng bộ bỏ qua kiểm tra ở controller |
-| **Scheduled job** | Dữ liệu từ DB/nguồn cũ có được kiểm chứng khi cần không? | Xử lý trạng thái sai hoặc schema cũ |
-| **Internal API giữa module** | Có cùng hợp đồng miền, lỗi và quyền không? | Module bỏ qua bất biến khi tự dựng object |
-| **Legacy data migration** | Có dữ liệu không còn hợp lệ với quy tắc hiện tại không? | Batch bị lỗi hoặc âm thầm sửa sai dữ liệu |
+| **HTTP via Spring MVC** | Are converter, validation provider, **@Valid**, and error handler wired? | Data enters the API without running constraints |
+| **Direct method call in unit test** | Does the test run a validator or domain constructor? | Test passes while live HTTP config is broken, or vice versa |
+| **Message consumer** | Is validation triggered in the handler or mapper? | Async path bypasses controller checks |
+| **Scheduled job** | Is legacy/DB data validated when needed? | Processes invalid states or old schemas |
+| **Internal inter-module API** | Do modules share domain, error, and permission contracts? | Modules bypass invariants when constructing objects directly |
+| **Legacy data migration** | Does old data violate current rules? | Batches fail or silently corrupt data |
 
-**Cùng một annotation trên DTO có thể được nhìn thấy ở mọi nơi nhưng chỉ có tác dụng ở những nơi được cấu hình thực thi nó.** Kết quả unit test, API test và job test có thể khác nhau nếu đường xử lý không tương đương.
+**The exact same annotation on a DTO is visible everywhere yet active only where configured to execute.** Unit tests, API tests, and job tests can yield different results if execution paths are not equivalent.
 
-## 8. Mô hình JSON và cấu hình serializer làm thay đổi hợp đồng API
+## 8. JSON models and serializer config alter API contracts
 
-Giả sử Java dùng **productCode**, nhưng API công khai dùng trường JSON **product_code**:
+Suppose Java uses **productCode**, while the public API uses JSON field **product_code**:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -384,15 +384,15 @@ record ProductResponse(
 }
 ~~~
 
-Trong một Jackson ObjectMapper có bật xử lý annotation phù hợp, metadata này giúp ánh xạ tên trường theo wire format.
+In a Jackson ObjectMapper configured to process annotations, this metadata maps field names to wire format.
 
-Nhưng một unit test chỉ gọi:
+Yet a unit test calling only:
 
 ~~~java
 new ProductResponse("SP-01", 120000L);
 ~~~
 
-không chứng minh JSON thực tế sẽ là:
+does not prove the actual JSON output is:
 
 ~~~json
 {
@@ -401,37 +401,37 @@ không chứng minh JSON thực tế sẽ là:
 }
 ~~~
 
-Muốn bảo vệ hợp đồng JSON, cần **serialization test** dùng cấu hình ObjectMapper tương ứng với ứng dụng, hoặc **API integration/contract test** ở ranh giới HTTP.
+To protect JSON contracts, write **serialization tests** using an ObjectMapper configured like the application, or **API integration/contract tests** at the HTTP boundary.
 
-### Những thay đổi cấu hình có thể ảnh hưởng
+### Configuration settings that shift behavior
 
-- **Naming strategy:** snake_case hay camelCase.
-- **Null inclusion:** trường null được bỏ qua hay xuất hiện.
-- **Unknown properties:** payload có trường lạ bị từ chối hay bỏ qua.
-- **Number coercion:** chuỗi số hoặc số thập phân được chấp nhận/ép kiểu như thế nào.
-- **Date/time:** định dạng, múi giờ và cách diễn giải thời điểm.
-- **Polymorphic typing:** cơ chế đọc/ghi subtype và phạm vi các kiểu được phép.
-- **Module/configuration:** hỗ trợ record, Java time, custom serializer/deserializer.
+- **Naming strategy:** snake_case vs. camelCase.
+- **Null inclusion:** omitted or serialized explicitly.
+- **Unknown properties:** rejected or ignored in incoming payloads.
+- **Number coercion:** how stringified numbers or decimals are accepted/converted.
+- **Date/time:** formats, timezones, and instant parsing.
+- **Polymorphic typing:** reading/writing subtypes and permitted type ranges.
+- **Modules/configuration:** support for records, Java time, custom serializers/deserializers.
 
-Không nên dựa vào cấu hình mặc định mà không kiểm chứng, nhất là với API công khai hoặc kết quả được hệ thống khác tiêu thụ.
+Never rely on unverified defaults, especially on public APIs or outputs consumed by other systems.
 
-### Test cần xem cả trường hợp ngược
+### Tests must check the reverse direction too
 
-Một serializer test chỉ kiểm tra xuất JSON chưa chắc chứng minh **đọc JSON vào Java** đúng, nhất là khi có constructor ràng buộc, trường null hoặc chính sách từ chối dữ liệu. Với API nhận dữ liệu, cần test cả **deserialize → validate → map vào miền** và phản hồi lỗi theo hợp đồng.
+A serialization test checking JSON output does not automatically prove **deserializing JSON into Java** works, especially with constrained constructors, null fields, or rejection policies. For input APIs, test the full **deserialize → validate → map to domain** chain and error responses per contract.
 
-Khi đổi tên trường công khai, code Java có thể vẫn biên dịch và unit test vẫn xanh nhưng client cũ bị phá. Đó là một lỗi **tương thích API**, không phải lỗi cú pháp Java.
+Renaming a public field can leave Java compiling and unit tests green while breaking existing clients. That is an **API compatibility bug**, not a Java syntax error.
 
-## 9. Annotation mô tả khác annotation bảo đảm
+## 9. Descriptive annotations differ from enforced annotations
 
-### 9.1. OpenAPI và tài liệu API
+### 9.1. OpenAPI and API documentation
 
-Những annotation dùng để tạo tài liệu API có thể mô tả trường bắt buộc, ví dụ và mô hình response. Nhưng **tài liệu được sinh ra không mặc nhiên khiến server từ chối request sai**. Muốn thực thi cần validator, logic ứng dụng hoặc cơ chế kiểm tra runtime tương ứng.
+Annotations used to generate API docs can describe required fields, examples, and response schemas. Yet **generated docs do not automatically make the server reject invalid requests**. Enforcement requires validators, application logic, or matching runtime checks.
 
-Nếu tài liệu ghi **quantity ≥ 1**, trong khi code chỉ kiểm tra **quantity != null**, hệ thống có hai mô hình không thống nhất. Cần test/đối chiếu tài liệu và hành vi thực.
+If docs state **quantity >= 1** while code checks only **quantity != null**, the system carries two conflicting models. Test and cross-check documentation against actual behavior.
 
-### 9.2. JPA mapping và ràng buộc database
+### 9.2. JPA mappings and database constraints
 
-Ví dụ:
+Example:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -446,32 +446,32 @@ class CustomerEntity {
     @Column(nullable = false, length = 100)
     private String displayName;
 
-    // Constructor/getter/setter lược bỏ.
+    // Constructors/getters/setters omitted.
 }
 ~~~
 
-**@Column(nullable = false, length = 100)** khai báo metadata ánh xạ. Nó có thể ảnh hưởng schema được tạo tùy cấu hình và provider, nhưng **không chứng minh** database production đã có ràng buộc tương ứng, nhất là khi schema được quản lý bởi migration riêng.
+**@Column(nullable = false, length = 100)** declares mapping metadata. It may shape generated DDL depending on config and provider, yet **does not prove** the production database carries matching constraints, especially when schemas are managed via separate migrations.
 
-Nếu database thật không có **NOT NULL** hoặc đã chứa dữ liệu cũ không hợp lệ, kết quả của một kiểm tra chỉ đọc entity có thể khác so với kiểm tra trực tiếp trên database. Ngược lại, database có thể có ràng buộc mạnh hơn annotation và từ chối dữ liệu mà unit test với fake repository đã chấp nhận.
+If the real database lacks **NOT NULL** or holds legacy invalid rows, checks inspecting only the entity diverge from live database behavior. Conversely, the database may enforce stricter constraints than annotations and reject data that fake-repository unit tests accepted.
 
-**Cần tách ba câu hỏi:** Entity khai báo gì? Schema thực tế có gì? Hành vi khi ghi/đọc thực sự như thế nào?
+**Separate three questions:** What does the entity declare? What does the actual schema enforce? How do reads/writes behave in reality?
 
 ### 9.3. Nullness annotations
 
-Một số thư viện cung cấp **@Nullable**, **@NonNull**, **@NullMarked** hoặc các annotation gần nghĩa. Chúng có thể được IDE, static analyzer hoặc framework hiểu theo những mô hình khác nhau.
+Libraries supply **@Nullable**, **@NonNull**, **@NullMarked**, or similar annotations. IDEs, static analyzers, and frameworks can interpret them under differing models.
 
-Không nên khẳng định mọi Java compiler đều từ chối lời gọi vi phạm annotation nullness. Java 17 kiểm tra hệ kiểu chuẩn nhưng **không có một cơ chế kiểm tra nullness phổ quát cho mọi bộ annotation bên ngoài**. Khi chọn công cụ nullness, phải xem:
-- Bộ annotation và phiên bản nào được hỗ trợ.
-- Phạm vi mặc định: package, class, method hay type use.
-- Cách suy luận giá trị trả về của API thư viện.
-- Cảnh báo nào được bật và có chặn build không.
-- Có test runtime hoặc bất biến constructor bổ sung không.
+Never assume every Java compiler rejects calls violating nullness annotations. Java 17 checks the standard type system and **has no universal built-in nullness enforcement across external annotation sets**. When adopting a nullness tool, check:
+- Which annotation sets and versions are supported.
+- Default scope: package, class, method, or type-use.
+- How return values of third-party APIs are inferred.
+- Which warnings are enabled and whether they block builds.
+- Whether complementary runtime checks or constructor invariants exist.
 
-Đôi khi static analyzer thấy một annotation nhưng không suy luận được hành vi của thư viện hoặc đường reflection. Đây là giới hạn của mô hình, không thể được giải quyết chỉ bằng cách thêm nhiều annotation.
+Sometimes an analyzer sees an annotation yet cannot trace library behavior or reflection. That is a model limit that adding more annotations will not cure.
 
-## 10. @Transactional và ngữ cảnh gọi phương thức
+## 10. @Transactional and method invocation context
 
-Một ví dụ điển hình về **annotation có hiệu lực phụ thuộc đường gọi** là **@Transactional** trong Spring.
+A classic example of **call-path-dependent annotation behavior** is Spring's **@Transactional**.
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -481,166 +481,166 @@ import org.springframework.transaction.annotation.Transactional;
 class PaymentWorkflow {
     @Transactional
     public void recordPayment() {
-        // Ghi trạng thái giao dịch.
+        // Persist transaction state.
     }
 
     public void process() {
-        recordPayment(); // Lời gọi nội bộ (self-invocation).
+        recordPayment(); // Internal self-invocation.
     }
 }
 ~~~
 
-Trong **Spring transaction management dùng proxy** thông thường, một lời gọi bên ngoài đi qua proxy có thể được advice giao dịch bao quanh. Nhưng lời gọi **this.recordPayment()** hoặc gọi trực tiếp **recordPayment()** từ một method khác trong cùng đối tượng thường **không đi qua proxy**, nên không thể mặc nhiên coi annotation trên recordPayment được áp dụng cho riêng lời gọi nội bộ đó.
+In standard **proxy-based Spring transaction management**, an external call passing through the proxy gets wrapped by transaction advice. However, calling **this.recordPayment()** or invoking **recordPayment()** directly from another method inside the same instance typically **bypasses the proxy**, so you cannot assume recordPayment's annotation opens its own transaction on that internal call.
 
-Không được suy ra rằng ví dụ luôn chạy ngoài mọi transaction: nếu **process()** đã được gọi bên trong một transaction hiện hữu thì recordPayment có thể tham gia transaction đó. Cần xác định chính xác **transaction bắt đầu tại đâu và có bao quanh đường thực thi nào**.
+Do not assume this example always runs without any transaction: if **process()** was already called inside an active transaction, recordPayment can participate in that outer transaction. Trace accurately **where transactions start and which execution paths they wrap**.
 
-Đây là ví dụ cho thấy:
-- Static inspection thấy **@Transactional** chưa đủ để kết luận transaction được mở ở mọi trường hợp.
-- Unit test gọi trực tiếp phương thức thường không kiểm tra cơ chế proxy.
-- Integration test với Spring context và transaction manager thích hợp có thể kiểm chứng ranh giới thực tế.
+This illustrates:
+- Static inspection seeing **@Transactional** is insufficient to conclude a transaction wraps every path.
+- Unit tests invoking methods directly bypass proxy behavior.
+- Integration tests with a Spring context and real transaction manager verify actual boundaries.
 
-Có thể thay đổi cấu trúc để gọi qua một service được Spring quản lý ở ranh giới phù hợp, hoặc chọn cơ chế transaction rõ ràng. Không nên sửa bằng cách thêm annotation tràn lan mà chưa hiểu đường gọi.
+You can restructure so calls go through a Spring-managed bean boundary, or manage transactions explicitly. Avoid scattering annotations blindly without tracing call paths.
 
-**Lưu ý:** Các framework hoặc chế độ weaving khác có thể có cơ chế xử lý khác. Hãy kiểm tra cấu hình đang sử dụng thay vì suy từ một quy tắc chung ngoài ngữ cảnh.
+**Note:** Other frameworks or weaving modes behave differently. Inspect your active setup rather than applying a general rule out of context.
 
-## 11. Annotation processor, code generation và mô hình phân tích
+## 11. Annotation processors, code generation, and analysis models
 
-Không phải annotation nào cũng được đọc khi ứng dụng chạy. Một số được xử lý **trong build** để sinh thêm Java source hoặc hỗ trợ biên dịch.
+Not all annotations are read at runtime. Some run **during the build** to generate Java source or assist compilation.
 
-Ví dụ phổ biến:
-- Processor tạo class triển khai mapper.
-- Công cụ sinh builder hoặc metadata.
-- Annotation phục vụ dependency injection có processor tạo mã.
-- Framework hoặc plugin có khả năng thay đổi mô hình AST/bytecode trong quá trình build.
+Common examples:
+- Processors generating mapper implementations.
+- Tools generating builders or metadata.
+- DI annotations with compile-time code-gen processors.
+- Frameworks or plugins altering AST/bytecode models during the build.
 
-Điều này tạo thêm các câu hỏi:
+This raises critical questions:
 
-1. **Processor đã được cấu hình và thực thi chưa?**
-2. **Mã sinh ra có cùng hợp đồng API như mã nguồn mong đợi không?**
-3. **Static analyzer đọc source ban đầu, source đã sinh hay bytecode?**
-4. **IDE và CI có dùng cùng phiên bản processor/plugin không?**
-5. **Build incremental hoặc cache có làm kết quả khác với build sạch không?**
+1. **Is the processor configured and actually executing?**
+2. **Does generated code uphold the expected API contract?**
+3. **Does the static analyzer read original sources, generated sources, or bytecode?**
+4. **Do IDEs and CI use the exact same processor/plugin versions?**
+5. **Do incremental builds or caches differ from clean builds?**
 
-Nếu một công cụ không hiểu cách mã được sinh hoặc biến đổi, nó có thể báo **false positive** (“không tìm thấy phương thức”, “field chưa khởi tạo”), hoặc **false negative** vì không nhìn thấy logic thực thi được thêm về sau.
+When a tool misunderstands generated or transformed code, it can emit **false positives** ("method not found," "uninitialized field"), or **false negatives** by missing runtime logic added later.
 
-Không nên sửa tay các file sinh tự động để làm cảnh báo biến mất: thay đổi có thể bị ghi đè khi tái tạo. Hãy kiểm tra cấu hình processor và đặt quy tắc kiểm tra ở **nguồn sinh hoặc artifact phù hợp**.
+Never hand-edit generated files to silence warnings: edits get overwritten on regeneration. Check processor configuration and enforce rules on the **source of generation or appropriate artifacts**.
 
-## 12. False positive và false negative: kết quả phải được diễn giải
+## 12. False positives and false negatives: results require interpretation
 
-Một cảnh báo kiểm tra tự động không phải phán quyết tuyệt đối; một lượt kiểm tra “PASS” cũng không có nghĩa hệ thống không còn lỗi.
+An automated warning is not an absolute verdict; a "PASS" run does not mean zero bugs remain.
 
-### False positive (dương tính giả)
+### False positives
 
-Công cụ báo có vấn đề nhưng theo **hợp đồng và đường thực thi thực**, vấn đề không tồn tại.
+The tool warns of an issue that, under **actual contracts and execution paths**, does not exist.
 
-Ví dụ:
-- Analyzer không biết một factory luôn trả đối tượng không null nên cảnh báo dereference.
-- Analyzer không hiểu một thư viện đảm bảo đầu vào đã được kiểm tra.
-- Cấu hình sai phiên bản Java/framework khiến công cụ mô hình hóa không đúng.
+Examples:
+- Analyzer doesn't realize a factory never returns null and flags a dereference.
+- Analyzer misses a library guarantee that inputs are already validated.
+- Mismatched Java/framework version config causes inaccurate modeling.
 
-Cách xử lý không nên là tắt toàn bộ quy tắc ngay lập tức. Hãy:
-1. Xác minh cảnh báo trong ngữ cảnh thật.
-2. Tìm cách viết rõ hợp đồng để công cụ hiểu hơn.
-3. Cấu hình model/library annotations đúng nếu công cụ hỗ trợ.
-4. Chỉ suppress **phạm vi nhỏ nhất** khi có giải thích và bằng chứng.
+Do not immediately disable the whole rule. Instead:
+1. Verify the warning in real context.
+2. Express the contract more clearly in code so tools understand it.
+3. Configure library/model annotations accurately if supported.
+4. Suppress only at **smallest scope** with rationale and evidence.
 
-### False negative (âm tính giả)
+### False negatives
 
-Công cụ không báo lỗi nhưng hệ thống có rủi ro thật.
+The tool stays silent while real system risk exists.
 
-Ví dụ:
-- DTO có **@NotNull**, nhưng một đường xử lý message không kích hoạt validator.
-- Static analyzer thấy **@Transactional** nhưng không xét self-invocation qua proxy.
-- Unit test chỉ khởi tạo DTO trực tiếp, không thử JSON mapping thật.
-- Repository fake chấp nhận dữ liệu mà database thật từ chối.
-- Analyzer không mô hình được reflection hoặc một plugin thay đổi bytecode.
+Examples:
+- DTO carries **@NotNull**, yet a message handler skips running validation.
+- Static analyzer sees **@Transactional** yet misses proxy self-invocation.
+- Unit tests instantiate DTOs directly without testing real JSON mapping.
+- Fake repositories accept data that the real database rejects.
+- Analyzer misses reflection or bytecode-weaving plugins.
 
-Để giảm âm tính giả, cần **test đúng ranh giới** và bổ sung các kỹ thuật kiểm tra ở tầng khác.
+To cut false negatives, **test real boundaries** and layer checks at other tiers.
 
-### Bảng phân biệt
+### Comparison table
 
-| Triệu chứng | Giả thuyết có thể có | Cần kiểm chứng |
+| Symptom | Likely hypothesis | What to verify |
 | --- | --- | --- |
-| Compiler PASS nhưng request lỗi | Sai ràng buộc runtime hoặc API contract | Test HTTP mapping, validation, nghiệp vụ |
-| Unit test PASS nhưng integration test FAIL | Fake/mock khác phụ thuộc thật | Adapter, schema, cấu hình, transaction |
-| Static analyzer báo null dù code chạy ổn | Thiếu nullness model hoặc đường đảm bảo | Contract, phạm vi annotation, cấu hình tool |
-| API test PASS với JSON mẫu nhưng client lỗi | Thay đổi field, version hoặc coercion | Consumer contract và payload thật |
-| Annotation hiện diện nhưng không có hiệu lực | Thiếu provider/hook/proxy hoặc đường gọi không qua framework | Kiểm tra wiring và test runtime |
-| CI FAIL nhưng IDE không báo | Khác version, ruleset, build profile hoặc classpath | Đồng bộ môi trường và cấu hình |
-| CI PASS nhưng job nền sai dữ liệu | Job đi đường không được test | Kiểm tra message/batch boundary và invariants |
+| Compiler PASSES yet requests fail | Violated runtime constraint or API contract | Test HTTP mapping, validation, business logic |
+| Unit tests PASS yet integration tests FAIL | Fakes/mocks diverge from real dependencies | Adapters, schema, config, transactions |
+| Static analyzer flags null though code works | Missing nullness model or guarantee path | Contract, annotation scope, tool config |
+| API test PASSES on sample JSON yet clients break | Changed fields, versions, or coercion | Consumer contracts and live payloads |
+| Annotation present yet inactive | Missing provider/hook/proxy or direct non-framework call | Check wiring and run runtime tests |
+| CI FAILS while IDE is clean | Differing versions, rulesets, build profiles, or classpath | Align environments and configurations |
+| CI PASSES yet background job corrupts data | Job follows an untested path | Check message/batch boundaries and invariants |
 
-## 13. Khi nào dùng @SuppressWarnings?
+## 13. When to use @SuppressWarnings?
 
-Java cung cấp **@SuppressWarnings** để yêu cầu công cụ được hỗ trợ bỏ qua một số loại cảnh báo. Tuy nhiên, **nó không làm cho mã nguy hiểm trở nên an toàn**. Một số analyzer riêng có cơ chế suppression độc lập với javac.
+Java provides **@SuppressWarnings** to instruct supported tools to ignore specific warning categories. However, **it never makes risky code safe**. Dedicated analyzers often use suppression syntax independent of javac.
 
-Ví dụ, khi buộc dùng API đã deprecated để giữ tương thích tạm thời:
+Example when temporarily using a deprecated API for backward compatibility:
 
 ~~~java
 final class LegacyAdapter {
 
     @SuppressWarnings("deprecation")
     String readLegacyValue(LegacyClient client) {
-        // Cầu nối tương thích trong thời gian chuyển đổi API.
+        // Compatibility bridge during API migration.
         return client.oldRead();
     }
 }
 ~~~
 
-**LegacyClient** là kiểu giả định, được dùng để minh họa ý nghĩa suppression. Khi triển khai thật, cần:
-- Ghi lý do vì sao chưa thể thay API cũ.
-- Xác định phạm vi suppression nhỏ, tránh áp cho cả package nếu không cần.
-- Có test bảo vệ hành vi tương thích.
-- Theo dõi điều kiện gỡ suppression khi chuyển đổi xong.
+**LegacyClient** is a hypothetical type illustrating suppression usage. In real codebases, always:
+- Document why the legacy API cannot be replaced yet.
+- Keep suppression scope narrow rather than package-wide.
+- Keep tests protecting compatibility behavior.
+- Track removal conditions once migration finishes.
 
-Không nên suppress các cảnh báo về **lộ dữ liệu, truy cập quyền, truy vấn không tham số hoặc null nguy hiểm** chỉ để CI xanh khi chưa xác định được rủi ro và cách bảo vệ.
+Never suppress warnings about **data leaks, authorization, unparameterized queries, or dangerous nulls** just to turn CI green without assessing risks and safeguards.
 
-Nếu một rule tạo nhiều cảnh báo không có giá trị, nên xem lại **mô hình và cấu hình rule** thay vì bỏ mọi cảnh báo ở từng chỗ.
+If a rule repeatedly produces valueless warnings, revisit **rule models and configuration** instead of suppressing everywhere.
 
-## 14. Thiết kế kiểm tra tự động theo tầng
+## 14. Designing layered automated checks
 
-Một cách hữu ích là ghép nhiều kiểm tra nhưng để mỗi kiểm tra trả lời **một câu hỏi cụ thể**.
+A productive approach combines multiple checks while letting each answer **one concrete question**.
 
 ~~~mermaid
 flowchart TB
     A[Java source + API contracts] --> B[Compile / annotation processing]
     B --> C[Static analysis / lint]
-    C --> D[Unit test / validator test]
-    D --> E[API contract / serialization test]
-    E --> F[Integration test với framework và DB]
-    F --> G[CI báo kết quả và bằng chứng]
+    C --> D[Unit tests / validator tests]
+    D --> E[API contract / serialization tests]
+    E --> F[Integration tests with framework and DB]
+    F --> G[CI reports results and evidence]
 ~~~
 
-Đây là sơ đồ minh họa các lớp kiểm chứng, không bắt buộc pipeline phải luôn chạy tuần tự như vậy. Nhiều bước có thể chạy song song; điều quan trọng là **biết mỗi bước bao phủ rủi ro gì**.
+This diagram illustrates verification layers, not a strict sequential mandate. Many steps can run in parallel; what matters is **knowing which risk each step covers**.
 
-| Lớp kiểm tra | Nên kiểm tra | Không đủ để chứng minh |
+| Check layer | What to check | Insufficient to prove |
 | --- | --- | --- |
-| **javac** | Kiểu dữ liệu, cú pháp, override, một số annotation chuẩn | Giá trị từ HTTP hợp lệ hoặc transaction đúng |
-| **Static analysis** | Luồng dữ liệu, pattern nguy hiểm, nullness khi được cấu hình | Toàn bộ hành vi khi dùng reflection/network |
-| **Annotation processor** | Mã sinh hoặc metadata tại build | Hợp đồng nghiệp vụ của dữ liệu thực |
-| **Bean Validation test** | Constraint hoạt động khi validator được gọi | Controller thực có kích hoạt validation hay không |
-| **Domain unit test** | Bất biến và phép tính thuần | JSON wire format, DB transaction |
-| **Serialization/API test** | Mapping request/response và mã lỗi ở ranh giới | Quyền/transaction trên dữ liệu thật nếu bị mock |
-| **Integration test** | Wiring framework, transaction, ORM, DB, client | Mọi tải và điều kiện hiếm trên production |
-| **Contract test với bên sử dụng/cung cấp** | Các bên thống nhất schema và một số ngữ nghĩa công bố | Không thay thế kiểm thử end-to-end và vận hành |
-| **Security/resilience test** | Một số lỗi ngữ cảnh, quyền, timeout, retry | Không bảo đảm không tồn tại lỗ hổng khác |
+| **javac** | Types, syntax, overrides, standard annotations | HTTP inputs are valid or transactions work |
+| **Static analysis** | Data flows, risky patterns, configured nullness | Full behavior across reflection or networks |
+| **Annotation processor** | Generated code or build metadata | Business contracts on live data |
+| **Bean Validation test** | Constraints fire when validator runs | Whether real controllers trigger validation |
+| **Domain unit test** | Pure invariants and calculations | JSON wire format, DB transactions |
+| **Serialization/API test** | Request/response mapping and boundary error codes | Permissions/transactions on real data if mocked |
+| **Integration test** | Framework wiring, transactions, ORM, DB, clients | All production loads and rare conditions |
+| **Consumer/provider contract test** | Parties agree on schemas and published semantics | Does not replace E2E and operational checks |
+| **Security/resilience test** | Context flaws, permissions, timeouts, retries | Does not guarantee zero other vulnerabilities |
 
-### Cấu hình là một phần của kết quả
+### Configuration is part of the result
 
-Để hiểu kết quả một check, cần biết:
-- Java/JDK phiên bản nào.
-- Compiler options, build profile và dependency version.
-- Annotation processor nào chạy và có thành công không.
-- Ruleset/static analyzer version, severity và suppression.
-- Test engine và bộ lọc test, test nào thực sự được phát hiện.
-- Bean Validation provider nào hiện diện.
-- Spring/application context và cấu hình transaction, serialization.
-- Database schema, migration và môi trường integration test.
+To interpret a check result, know:
+- Which Java/JDK version ran.
+- Compiler options, build profiles, and dependency versions.
+- Which annotation processors ran and whether they succeeded.
+- Ruleset/static analyzer version, severity, and suppressions.
+- Test engine, test filters, and which tests were actually discovered.
+- Which Bean Validation provider is present.
+- Spring/application context, transaction, and serialization config.
+- Database schema, migrations, and integration test environment.
 
-Một lần “PASS” mà không biết **đã chạy những kiểm tra nào** ít có giá trị hơn báo cáo nêu rõ công cụ, cấu hình, số test được thực thi và phạm vi kiểm chứng.
+A bare "PASS" without knowing **which checks actually executed** carries far less value than a report stating tools, configurations, executed test counts, and verified scope.
 
-## 15. Tình huống tổng hợp: API tạo đơn có annotation nhưng vẫn nhận sai dữ liệu
+## 15. Comprehensive scenario: order API has annotations yet still accepts bad data
 
-Một nhóm phát triển có API tạo đơn:
+A team maintains an order creation API:
 
 ~~~java
 record CreateOrderRequest(
@@ -649,44 +649,44 @@ record CreateOrderRequest(
 }
 ~~~
 
-Controller gọi service tạo đơn; job nền cũng có thể gọi service đó trực tiếp. Sau một đợt triển khai, hệ thống xuất hiện các đơn thiếu SKU hoặc quantity không hợp lệ.
+The controller calls the order service; a background job can also invoke that service directly. After a deployment, orders appear missing SKUs or having invalid quantities.
 
-Nhóm xác nhận:
-- Code đã biên dịch.
-- Controller có annotation mapping HTTP.
-- Unit test sử dụng DTO hợp lệ đều xanh.
-- Một phần request có thể không qua đường MVC.
-- Không có test cho DTO với chuỗi chỉ gồm khoảng trắng hoặc quantity null.
-- Một số bản ghi được tạo từ job nền.
+The team confirms:
+- Code compiled cleanly.
+- Controller has HTTP mapping annotations.
+- Unit tests passing valid DTOs are all green.
+- Some requests may bypass the MVC path.
+- No tests exercise whitespace-only SKUs or null quantities.
+- Some records originate from the background job.
 
-### Phân tích nguyên nhân khả dĩ
+### Analyzing likely causes
 
-**Vấn đề 1 — @NotNull chưa phải @NotBlank.** Chuỗi **" "** không null, nên nếu nghiệp vụ cấm SKU rỗng/trắng thì **@NotNull** chưa diễn đạt đúng hợp đồng.
+**Issue 1 — @NotNull is not @NotBlank.** The string **" "** is non-null, so if business rules forbid blank SKUs, **@NotNull** fails to express the contract.
 
-**Vấn đề 2 — @Min(1) cho phép null.** Nếu **quantity** là Integer, cần **@NotNull** nếu bắt buộc. Khi mapper/unboxing xử lý null ở bước khác, có thể xuất hiện lỗi hoặc hành vi không rõ.
+**Issue 2 — @Min(1) permits null.** When **quantity** is Integer, **@NotNull** is also needed if required. When mappers/unboxing hit null later, unclear errors or behavior occur.
 
-**Vấn đề 3 — Không chắc validation đã chạy.** DTO có annotation nhưng nếu đường job nền gọi service trực tiếp mà không validate, ràng buộc ở controller không bảo vệ đường đó.
+**Issue 3 — No proof validation ran.** DTO annotations mean nothing if the background job calls the service directly without running a validator; controller checks do not protect that path.
 
-**Vấn đề 4 — Thiếu bất biến miền.** Nếu service có thể tạo đơn mà không kiểm tra SKU, quantity hoặc trạng thái sản phẩm, dữ liệu sai có thể vượt qua ranh giới nghiệp vụ.
+**Issue 4 — Missing domain invariants.** If the service lets orders be created without enforcing SKU, quantity, or product state, invalid data crosses the business boundary.
 
-**Vấn đề 5 — Test chỉ bao phủ dữ liệu hợp lệ.** Unit test xanh cho đường thành công chưa chứng minh đường lỗi, pipeline validation hay database constraints.
+**Issue 5 — Tests cover only valid data.** Green happy-path unit tests prove nothing about error paths, validation pipelines, or database constraints.
 
-### Hướng xử lý có căn cứ
+### Evidence-based remediation
 
-1. Viết rõ hợp đồng: SKU bắt buộc, không blank; quantity 1–100 hoặc theo giới hạn nghiệp vụ đã xác nhận.
-2. Dùng constraint thích hợp ở DTO, nhưng **đảm bảo validator được kích hoạt** tại mọi đường tiếp nhận cần thiết.
-3. Dùng domain constructor/factory bảo vệ bất biến cốt lõi, không phụ thuộc duy nhất vào Spring MVC.
-4. Bổ sung unit test cho null, blank, zero, âm, vượt giới hạn.
-5. Bổ sung API test qua HTTP để kiểm tra mapping, validation và response lỗi.
-6. Bổ sung test cho job/consumer trực tiếp để bảo đảm chúng không đi vòng qua ranh giới hợp đồng.
-7. Kiểm tra ràng buộc database nếu dữ liệu phải luôn đáp ứng invariant ở tầng lưu trữ.
-8. Quan sát dữ liệu cũ và lập kế hoạch làm sạch nếu schema/logic trước đó từng nhận dữ liệu sai.
+1. State the contract clearly: SKU required and non-blank; quantity 1–100 or per confirmed business limits.
+2. Apply proper DTO constraints, and **ensure validators fire** on every ingestion path.
+3. Enforce core invariants in domain constructors/factories rather than relying solely on Spring MVC.
+4. Add unit tests for null, blank, zero, negative, and out-of-range inputs.
+5. Add HTTP API tests covering mapping, validation, and error responses.
+6. Add direct job/consumer tests ensuring they cannot bypass contract boundaries.
+7. Check database constraints if storage must uphold invariants unconditionally.
+8. Inspect existing corrupted records and plan cleanup if prior schemas/logic admitted bad rows.
 
-Một giải pháp chỉ là **thêm annotation rồi chạy lại một test hợp lệ** có thể khiến lỗi lặp lại. Chất lượng ở đây nằm ở chỗ các **đường thực thi khác nhau cùng được bảo vệ bởi hợp đồng rõ ràng**.
+Merely **adding an annotation and rerunning a happy-path test** invites recurrence. Quality here comes from **protecting all execution paths with explicit contracts**.
 
-## 16. Case study ngắn: annotation transaction gây cảm giác an toàn giả
+## 16. Short case study: transaction annotation creating false security
 
-Một người viết:
+A developer writes:
 
 ~~~java
 @Service
@@ -698,82 +698,82 @@ class InventoryService {
 
     @Transactional
     public void saveReservation() {
-        // Ghi DB.
+        // Write DB.
     }
 
     private void publishEvent() {
-        // Gửi sự kiện ngoài DB.
+        // Send event outside DB.
     }
 }
 ~~~
 
-Người review thấy **@Transactional** và kết luận hai bước **saveReservation** và **publishEvent** sẽ hoặc cùng thành công hoặc cùng rollback. Kết luận này chưa được chứng minh, bởi:
+A reviewer sees **@Transactional** and concludes **saveReservation** and **publishEvent** will either both succeed or both roll back. That conclusion is unproven because:
 
-- **confirm()** gọi **saveReservation()** từ bên trong cùng đối tượng; với proxy mode thông thường, lời gọi này không kích hoạt advice transaction riêng cho saveReservation.
-- Một sự kiện được gửi tới broker hoặc HTTP API bên ngoài thường **không tự tham gia transaction database**, ngay cả khi code nằm trong phương thức đang có transaction.
-- Nếu phát sự kiện thất bại sau khi DB đã ghi, có thể tồn tại trạng thái không nhất quán giữa DB và bên nhận.
-- Unit test mock repository/publisher có thể không biểu diễn những lỗi ở ranh giới đó.
+- **confirm()** calls **saveReservation()** from within the same instance; in standard proxy mode, that internal call does not trigger dedicated transaction advice on saveReservation.
+- Events sent to external brokers or HTTP APIs typically **do not join database transactions**, even inside transactional methods.
+- If publishing fails after the DB commits, DB state and downstream consumers diverge.
+- Unit tests mocking repository/publisher miss these boundary failures.
 
-Giải pháp cần xuất phát từ **hợp đồng đảm bảo phát sự kiện** và ranh giới thực tế: kiểm tra transaction có hiệu lực ở đâu, dùng integration test và cân nhắc **transactional outbox** hoặc cơ chế phù hợp khi cần đảm bảo phát hành. Thêm annotation mà không hiểu đường gọi không tự giải quyết bài toán nhất quán.
+Solutions must start from the **event-delivery guarantee contract** and real boundaries: verify where transactions take effect, write integration tests, and consider **transactional outbox** or suitable patterns when reliable publication is required. Scattering annotations without understanding call paths never solves consistency.
 
-## 17. Quy trình điều tra một kết quả kiểm tra tự động bất ngờ
+## 17. Workflow to investigate an unexpected automated check result
 
-Khi công cụ báo lỗi sai hoặc bỏ sót lỗi, thay vì sửa vội, hãy làm theo trình tự:
+When a tool reports falsely or misses a defect, resist quick hacks and follow these steps:
 
-### Bước 1 — Xác định tuyên bố của kiểm tra
+### Step 1 — Identify what the check claims
 
-Công cụ đang khẳng định điều gì? “Có thể null”, “sai tên property”, “constraint không được thỏa”, “transaction không kích hoạt” hay “test thất bại”?
+What is the tool asserting? "Possibly null," "wrong property name," "constraint violated," "transaction inactive," or "test failed"?
 
-Đừng gộp mọi loại cảnh báo thành “mã không tốt”.
+Never lump all alerts into "bad code."
 
-### Bước 2 — Đọc hợp đồng gốc
+### Step 2 — Read the underlying contract
 
-Kiểu Java là gì? Annotation thuộc package nào? Giá trị hợp lệ theo miền nghiệp vụ là gì? API có ràng buộc null, lỗi và tác dụng phụ ra sao?
+What are the Java types? Which package owns the annotation? What are valid domain values? What are the API's null, error, and side-effect rules?
 
-### Bước 3 — Tìm bên thực thi
+### Step 3 — Find who executes it
 
-Đó là javac, static analyzer, annotation processor, Bean Validation provider, Spring proxy, Jackson ObjectMapper hay JUnit engine? Bên này chạy ở **compile time**, **test time** hay **runtime**?
+Is it javac, a static analyzer, an annotation processor, a Bean Validation provider, a Spring proxy, a Jackson ObjectMapper, or the JUnit engine? Does it run at **compile time**, **test time**, or **runtime**?
 
-### Bước 4 — Truy lại đường gọi
+### Step 4 — Trace the call path
 
-Dữ liệu đến từ HTTP, message hay job? Phương thức được gọi qua proxy hay gọi trực tiếp? Mapping/validation có được kích hoạt trong đường đi thực không?
+Does data come from HTTP, messages, or batch jobs? Is the method invoked through a proxy or directly? Are mapping and validation active along the real path?
 
-### Bước 5 — Kiểm tra môi trường và cấu hình
+### Step 5 — Check environment and configuration
 
-Phiên bản dependency, Java, build options, provider, feature flag và schema DB có giống môi trường nơi lỗi xuất hiện không?
+Do dependency versions, Java version, build flags, providers, feature flags, and DB schemas match the environment where the bug surfaced?
 
-### Bước 6 — Tái hiện bằng test ở đúng tầng
+### Step 6 — Reproduce with a test at the right layer
 
-Nếu lỗi thuộc JSON mapping, test serializer/controller. Nếu liên quan transaction, test với context và DB thích hợp. Nếu là bất biến thuần, test constructor và domain method. Nếu là API tích hợp, dùng contract test phù hợp.
+If JSON mapping failed, test serializer/controller. If transactions failed, test with real context and DB. If pure invariants failed, test constructors and domain methods. If integration contracts broke, use contract tests.
 
-### Bước 7 — Sửa nguyên nhân, rồi đánh giá hiệu lực
+### Step 7 — Fix root cause, then verify effectiveness
 
-Cần thêm validation ở ranh giới, sửa mô hình nullness, làm rõ contract, thay cấu trúc gọi proxy, cập nhật schema hay chỉ chỉnh một suppression quá rộng? Sau khi sửa, xác minh cả đường thành công và đường lỗi.
+Add boundary validation, refine nullness models, clarify contracts, adjust proxy call boundaries, update schemas, or narrow overly broad suppressions. Afterward, verify both success and failure paths.
 
-## 18. Bảng kiểm dành cho code review và CI
+## 18. Checklist for code review and CI
 
-Khi thấy một PR thêm/sửa API hoặc annotation, hãy hỏi:
+When a PR adds or edits APIs or annotations, ask:
 
-1. **Annotation nào được thêm, thuộc thư viện và phiên bản nào?**
-2. **Ai là bên xử lý**, ở compile, test hay runtime? Có cấu hình bắt buộc nào không?
-3. **Nó thực sự kiểm tra điều gì**, và điều gì không kiểm tra? Ví dụ null khác blank, định dạng khác tồn tại.
-4. **Mọi đường vào** (REST, message, batch, nội bộ) có cùng yêu cầu bất biến không?
-5. **DTO và domain** phân vai ra sao; có lỗ hổng khi code tạo domain object trực tiếp không?
-6. **Tên trường JSON, kiểu số, ngày giờ và null** có tương thích với client hiện có không?
-7. **Đường gọi framework** có đúng ranh giới proxy, transaction và serialization không?
-8. **Có test âm tính** cho dữ liệu lỗi và đường không qua framework không?
-9. **Có test tích hợp** cho những bảo đảm mà mock/fake không thể đại diện không?
-10. **Cảnh báo bị suppress** có lý do và phạm vi nhỏ không?
-11. **CI có chạy cùng ruleset, processor, provider** như môi trường được dùng để đánh giá không?
-12. **Báo cáo PASS có bằng chứng** cho số kiểm tra đã thực thi và phạm vi bao phủ hay không?
+1. **Which annotations were added, from which libraries and versions?**
+2. **Who processes them**, at compile, test, or runtime? Is any wiring required?
+3. **What do they actually check**, and what do they skip? (e.g., null vs. blank, format vs. existence.)
+4. **Do all entry paths** (REST, messaging, batch, internal) enforce the same invariants?
+5. **How do DTOs and domain divide roles**; is there any gap when domain objects are built directly?
+6. **Are JSON field names, numeric types, dates, and nulls** backward-compatible with active clients?
+7. **Do framework call paths** respect proxy, transaction, and serialization boundaries?
+8. **Are there negative tests** for bad inputs and non-framework paths?
+9. **Are there integration tests** for guarantees mocks/fakes cannot represent?
+10. **Do suppressed warnings** carry rationale and narrow scope?
+11. **Does CI run the exact rulesets, processors, and providers** expected in evaluation?
+12. **Do PASS reports carry evidence** of executed check counts and covered scope?
 
-Nếu quá nhiều câu trả lời phụ thuộc vào “framework thường tự làm”, đó là dấu hiệu cần kiểm thử ranh giới thực tế, không chỉ bổ sung annotation trong mã nguồn.
+If too many answers depend on "the framework usually handles it," that is a sign to test real boundaries rather than piling more annotations into source code.
 
-## 19. Bài tập tự luyện
+## 19. Self-practice exercises
 
-### Bài tập 1 — Phân biệt annotation và hiệu lực
+### Exercise 1 — Distinguishing annotations from enforcement
 
-Một record nhận:
+A record declares:
 
 ~~~java
 record AccountInput(
@@ -782,110 +782,110 @@ record AccountInput(
 }
 ~~~
 
-Hãy trả lời:
-1. Chuỗi rỗng có bị **@NotNull** cấm không?
-2. **balance = null** có bị **@Min(0)** cấm không?
-3. Tạo record bằng **new AccountInput(...)** có tự kích hoạt Bean Validation không?
-4. Nếu nghiệp vụ yêu cầu tên không blank và số dư bắt buộc, bạn sẽ sửa annotation thế nào?
-5. Nếu số dư phải lấy từ database chứ không phải từ client, validation có đủ để bảo vệ tính đúng đắn không?
+Answer:
+1. Does **@NotNull** forbid an empty string?
+2. Does **@Min(0)** forbid **balance = null**?
+3. Does instantiating **new AccountInput(...)** trigger Bean Validation?
+4. If business rules require a non-blank name and mandatory balance, how would you fix the annotations?
+5. If balance must come from the database rather than the client, is validation enough to protect correctness?
 
-**Gợi ý:** Xem sự khác nhau giữa không-null, không-blank và giới hạn số. Chữ ký DTO và annotation chưa giải quyết quyền quyết định số dư.
+**Hint:** Note the differences between non-null, non-blank, and numeric bounds. DTO signatures and annotations do not settle authority over who supplies balance.
 
-### Bài tập 2 — API contract và serializer
+### Exercise 2 — API contracts and serializers
 
-Java có field **createdAt** kiểu **Instant**; API đối tác yêu cầu trường **created_at** ở định dạng thời điểm ISO 8601 với offset rõ ràng.
+Java has field **createdAt** of type **Instant**; partner APIs require JSON field **created_at** formatted as ISO 8601 with an explicit offset.
 
-Hãy xác định:
-- Kiểm tra nào bảo vệ tên trường JSON?
-- Kiểm tra nào bảo vệ định dạng giá trị thời gian?
-- Có thể suy từ việc unit test tạo record thành công rằng đối tác nhận đúng dữ liệu không?
-- Khi đổi ObjectMapper configuration, những test nào phải chạy lại?
+Identify:
+- Which check protects the JSON field name?
+- Which check protects timestamp formatting?
+- Can passing a unit test that constructs the record prove partners receive the right payload?
+- When ObjectMapper configuration changes, which tests must rerun?
 
-**Gợi ý:** Serializer/API integration test có cấu hình thật quan trọng; đừng chỉ kiểm tra getter hoặc constructor.
+**Hint:** Serializer/API integration tests using real configuration are essential; do not test only getters or constructors.
 
-### Bài tập 3 — Self-invocation và transaction
+### Exercise 3 — Self-invocation and transactions
 
-Một service có **@Transactional** trên phương thức **save()**, trong khi **execute()** cùng lớp gọi trực tiếp save(). Hãy mô tả vì sao không thể kết luận save được mở transaction trong proxy mode và cần test/cấu trúc nào để bảo vệ hợp đồng.
+A service has **@Transactional** on **save()**, while **execute()** in the same class calls save() directly. Explain why you cannot assume save() opens a transaction in proxy mode, and state which tests or structure protect the contract.
 
-**Gợi ý:** Xác định đường đi qua proxy và khả năng tồn tại transaction bên ngoài, không chỉ đọc annotation.
+**Hint:** Trace proxy routing and whether an outer transaction already exists, instead of merely reading the annotation.
 
-### Bài tập 4 — Đọc cảnh báo nullness
+### Exercise 4 — Reading nullness warnings
 
-Static analyzer báo “possibly null” ở đoạn:
+A static analyzer reports "possibly null" on:
 
 ~~~java
 Product product = catalog.findBySku(sku).orElse(null);
 return product.price();
 ~~~
 
-Hãy cho biết:
-- Vì sao cảnh báo có căn cứ?
-- Tại sao thêm **@NotNull** vào tham số **sku** chưa giải quyết được?
-- Có thể viết lại dùng **orElseThrow(...)** hoặc xử lý Optional ra sao?
-- Những trường hợp nào cần test?
+State:
+- Why the warning is justified.
+- Why adding **@NotNull** to parameter **sku** does not resolve it.
+- How to rewrite using **orElseThrow(...)** or handle Optional cleanly.
+- Which cases need tests?
 
-**Gợi ý:** Null có thể đến từ **kết quả tìm kiếm**, không chỉ từ tham số đầu vào.
+**Hint:** Null can originate from the **lookup result**, not only from input parameters.
 
-### Bài tập 5 — Không có lỗi compile nhưng có lỗi hợp đồng
+### Exercise 5 — Zero compile errors yet broken contract
 
-Một API đổi tên trường response **customerId** thành **customerCode**. Java vẫn biên dịch, unit test controller mock service đều xanh. Nhưng ứng dụng di động cũ không đọc được phản hồi.
+An API renames response field **customerId** to **customerCode**. Java compiles and mocked controller unit tests pass, yet an older mobile app fails to parse responses.
 
-Hãy đề xuất **consumer contract test**, kế hoạch tương thích và cách versioning/alias nếu cần. Giải thích vì sao đây không phải vấn đề có thể giải quyết chỉ bằng formatter hay static lint.
+Propose **consumer contract tests**, a compatibility plan, and versioning/aliasing if needed. Explain why formatters or static linters cannot catch this.
 
-### Bài tập 6 — Chọn nơi kiểm tra
+### Exercise 6 — Choosing check placement
 
-Một message consumer nhận đơn hàng với SKU không rỗng, số lượng dương và ID tài khoản. API HTTP đã dùng **@Valid** cho DTO, nhưng consumer gọi application service trực tiếp.
+A message consumer receives orders with non-blank SKU, positive quantity, and account ID. The HTTP API already uses **@Valid** on DTOs, yet the consumer calls the application service directly.
 
-Hãy thiết kế ranh giới kiểm tra:
-- Schema và validation ở consumer.
-- Bất biến miền ở constructor/factory.
-- Kiểm tra account/authorization/trạng thái ở application service.
-- Ràng buộc lưu trữ và test tích hợp.
+Design check boundaries:
+- Schema and validation in the consumer.
+- Domain invariants in constructors/factories.
+- Account/authorization/state checks in the application service.
+- Storage constraints and integration tests.
 
-**Gợi ý:** Đừng dựa hoàn toàn vào annotation chỉ được kích hoạt tại REST controller.
+**Hint:** Never rely solely on annotations active only at the REST controller.
 
-## 20. Tự kiểm tra kiến thức
+## 20. Self-check questions
 
-**Câu 1.** Một annotation có **RetentionPolicy.RUNTIME** thì nó tự thực hiện kiểm tra lúc chạy?
+**Question 1.** Does an annotation with **RetentionPolicy.RUNTIME** automatically enforce checks at runtime?
 
-*Trả lời:* Không. Nó chỉ có thể được nhìn thấy bởi cơ chế runtime thích hợp. Cần code/framework thực sự đọc và thực thi ngữ nghĩa mong muốn.
+*Answer:* No. It only makes metadata visible to runtime reflection. Code or a framework must actively read and enforce the intended semantics.
 
-**Câu 2.** **@Min(1)** trên **Integer quantity** có thay được **@NotNull**?
+**Question 2.** Can **@Min(1)** on **Integer quantity** replace **@NotNull**?
 
-*Trả lời:* Không. Theo Jakarta Bean Validation, **@Min** chấp nhận null; nếu quantity bắt buộc, cần một ràng buộc không-null cùng các ràng buộc khác.
+*Answer:* No. Under Jakarta Bean Validation, **@Min** allows null; if quantity is mandatory, include a non-null constraint alongside numeric bounds.
 
-**Câu 3.** Unit test gọi trực tiếp constructor của DTO có chứng minh validation trong Spring MVC hoạt động?
+**Question 3.** Does a unit test calling a DTO constructor directly prove Spring MVC validation works?
 
-*Trả lời:* Không. Cần validator test hoặc test đi qua Spring MVC với cấu hình provider, mapping và xử lý lỗi tương ứng.
+*Answer:* No. You need validator tests or Spring MVC integration tests with the right provider, mapping, and error handling wired.
 
-**Câu 4.** Static analysis không báo lỗi thì có thể coi annotation giao dịch được áp dụng ở mọi đường gọi?
+**Question 4.** If static analysis reports no errors, can we assume transaction annotations apply on every call path?
 
-*Trả lời:* Không. Ranh giới proxy, transaction context và cơ chế runtime có thể không được công cụ mô hình hóa đầy đủ.
+*Answer:* No. Proxy boundaries, transaction contexts, and runtime wiring may be invisible to the tool's model.
 
-**Câu 5.** Vì sao cùng một bộ annotation có thể cho kết quả khác giữa IDE và CI?
+**Question 5.** Why can the same set of annotations behave differently between an IDE and CI?
 
-*Trả lời:* Vì khác JDK, plugin, processor, analyzer version, ruleset, dependency, cấu hình classpath hoặc test runner.
+*Answer:* Because of differences in JDK, plugins, processors, analyzer versions, rulesets, dependencies, classpath setups, or test runners.
 
-**Câu 6.** **@JsonProperty** có làm database tự tạo một cột cùng tên?
+**Question 6.** Does **@JsonProperty** make the database create a column with the same name?
 
-*Trả lời:* Không. Nó thuộc cơ chế mapping JSON của thư viện tương ứng, không phải định nghĩa schema database.
+*Answer:* No. It belongs to JSON library mapping, not database schema definitions.
 
-**Câu 7.** Nếu JPA entity có **@Column(nullable = false)**, đã chắc database production từ chối null?
+**Question 7.** If a JPA entity has **@Column(nullable = false)**, is the production database guaranteed to reject nulls?
 
-*Trả lời:* Chưa. Cần kiểm tra schema/migration và ràng buộc thực tế của database, cũng như đường ghi dữ liệu.
+*Answer:* Not necessarily. Inspect actual schemas/migrations, database constraints, and write paths.
 
-**Câu 8.** Một unit test với mock repository xanh có thay integration test về transaction không?
+**Question 8.** Does a passing unit test using a mock repository replace transaction integration tests?
 
-*Trả lời:* Không. Mock không thực thi transaction, lock, constraint hoặc SQL mapping thật.
+*Answer:* No. Mocks do not execute real transactions, locks, constraints, or SQL mappings.
 
-**Câu 9.** Nên làm gì trước khi suppress một cảnh báo static analyzer?
+**Question 9.** What should you do before suppressing a static analyzer warning?
 
-*Trả lời:* Hiểu cảnh báo, xác minh hợp đồng và ngữ cảnh, xem có thể làm rõ code/cấu hình hay không, rồi chỉ suppress phạm vi nhỏ với lý do nếu thật sự cần.
+*Answer:* Understand the warning, verify contracts and context, see whether code/config can clarify intent, and suppress only narrowly with rationale if genuinely needed.
 
-**Câu 10.** Điều gì khiến kết quả kiểm tra tự động có ý nghĩa với chất lượng mã?
+**Question 10.** What makes an automated check result meaningful for code quality?
 
-*Trả lời:* Kết quả phải gắn với **một hợp đồng cụ thể**, một **công cụ/cơ chế thực thi xác định**, **ngữ cảnh đủ đại diện** và kiểm chứng rằng các rủi ro ngoài phạm vi đã được bao phủ ở tầng thích hợp.
+*Answer:* Results must tie to **a concrete contract**, **an identified enforcement mechanism**, **representative context**, and verification that out-of-scope risks are covered at appropriate layers.
 
-## Ghi nhớ
+## Key takeaways
 
-**Mô hình API, annotation và ngữ cảnh cùng quyết định kết quả kiểm tra tự động.** Kiểu Java giúp compiler kiểm tra cú pháp và tương thích kiểu; annotation có thể là metadata, chỉ dẫn cho analyzer, đầu vào của processor hoặc ràng buộc được framework thực thi; cấu hình serializer, validator, proxy và database quyết định điều gì thực sự xảy ra trên đường chạy. Để mã đáng tin cậy, dễ hiểu và dễ thay đổi, hãy **mô tả hợp đồng rõ ràng, bảo vệ bất biến ở đúng ranh giới, kiểm tra cả đường vào và đường lỗi, đồng thời kết hợp static analysis với unit, contract và integration test**. Một lần kiểm tra **PASS** chỉ có giá trị khi ta biết rõ **nó đã kiểm tra điều gì và chưa kiểm tra điều gì**.
+**API models, annotations, and execution context together determine automated check results.** Java types let the compiler verify syntax and type compatibility; annotations act as metadata, analyzer hints, processor inputs, or framework-enforced constraints; serializer, validator, proxy, and database configurations dictate what happens on live paths. To keep code reliable, understandable, and easy to change, **state contracts clearly, protect invariants at the right boundaries, test both inputs and failure paths, and combine static analysis with unit, contract, and integration tests**. A **PASS** run has value only when you know **what it verified and what it left unverified**.

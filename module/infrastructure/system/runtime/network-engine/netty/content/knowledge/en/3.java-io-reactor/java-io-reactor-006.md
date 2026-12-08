@@ -1,23 +1,23 @@
-# Một Reactor và nhiều Reactor
+# Single Reactor and Multi-Reactor
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goals and Context
 
-Trong chương **Java I/O và Reactor**, câu hỏi “một Reactor hay nhiều Reactor?” liên quan trực tiếp đến cách ứng dụng mạng nhận kết nối, phát hiện socket sẵn sàng đọc/ghi và phân phối công việc cho các luồng. Với module `RUNTIME_NETWORK_ENGINE_NETTY`, kiến thức này giúp giải thích tại sao Netty có `EventLoop`, `EventLoopGroup`, `Channel`, `ServerBootstrap` và `ChannelPipeline`; từ đó xây dựng client/server bất đồng bộ, quản lý `ByteBuf`, backpressure, TLS và tránh chặn event loop.
+In the **Java I/O and Reactor** chapter, the question “single Reactor or multiple Reactors?” relates directly to how a network application accepts connections, detects read/write readiness on sockets, and distributes work across threads. For the `RUNTIME_NETWORK_ENGINE_NETTY` module, this knowledge helps explain why Netty has `EventLoop`, `EventLoopGroup`, `Channel`, `ServerBootstrap`, and `ChannelPipeline`; from there, how to build asynchronous clients/servers, manage `ByteBuf`, backpressure, TLS, and avoid blocking the event loop.
 
-Hai mô hình được so sánh ở đây là:
+The two models compared here are:
 
-- **Một Reactor (single Reactor):** một vòng lặp sự kiện quản lý việc chấp nhận kết nối và các sự kiện I/O của các kết nối đó.
-- **Nhiều Reactor (multi Reactor):** có từ hai vòng lặp sự kiện trở lên, thường phân vai một nhóm **acceptor/boss** nhận kết nối và nhóm **worker** xử lý I/O trên các kết nối đã chấp nhận.
+- **Single Reactor:** one event loop manages accepting connections and the I/O events of those connections.
+- **Multi-Reactor:** two or more event loops exist, typically separating roles into an **acceptor/boss** group accepting connections and a **worker** group handling I/O on accepted connections.
 
-**Reactor** là một **mẫu kiến trúc xử lý sự kiện**, không nhất thiết là một class cụ thể. Trong Java NIO, Reactor thường xây dựng trên `Selector`, `SelectableChannel` và `SelectionKey`. Trong Netty NIO transport, `NioEventLoop` hiện thực vai trò vòng lặp sự kiện cho các kênh thuộc nó. Một `EventLoopGroup` quản lý nhiều `EventLoop`; vì vậy đừng đồng nhất một group với một Reactor duy nhất.
+**Reactor** is an **event-handling architectural pattern**, not necessarily a specific class. In Java NIO, a Reactor is typically built on `Selector`, `SelectableChannel`, and `SelectionKey`. In Netty's NIO transport, `NioEventLoop` implements the event-loop role for its assigned channels. An `EventLoopGroup` manages multiple `EventLoop`s; therefore, do not equate an entire group with a single Reactor.
 
-Sau bài này, bạn cần phân biệt được **connection**, **event**, **handler**, **luồng**; vẽ luồng tiếp nhận/kích hoạt handler trong cả hai mô hình; cấu hình thử single/multi Reactor bằng Netty; và chọn mô hình dựa trên đo đạc thay vì chỉ nhìn số kết nối.
+After this lesson, you should be able to distinguish **connection**, **event**, **handler**, and **thread**; draw the accept/handler-invocation flow in both models; configure and test single/multi-Reactor in Netty; and choose a model based on measurements rather than looking only at connection count.
 
-## 2. Reactor hoạt động như thế nào?
+## 2. How Does Reactor Work?
 
-### 2.1. Bài toán của thread-per-connection
+### 2.1. The Thread-per-Connection Problem
 
-Trong mô hình blocking I/O đơn giản, server có thể dùng một luồng cho mỗi kết nối:
+In a simple blocking I/O model, a server can use one thread per connection:
 
 ```text
 ServerSocket.accept()
@@ -26,42 +26,42 @@ ServerSocket.accept()
   └── Connection C → Thread C → blocking read()
 ```
 
-Khi phần lớn client giữ kết nối nhưng ít trao đổi, nhiều thread nằm chờ I/O. Số lượng thread lớn gây chi phí stack memory, scheduling và chuyển ngữ cảnh; không vì vậy mà throughput ứng dụng tự tăng. Mô hình này vẫn có thể hợp lý với quy mô nhỏ hoặc nền tảng thread khác, nhưng giới hạn truyền thống của một thread hệ điều hành cho mỗi kết nối là lý do Reactor trở nên hữu ích.
+When most clients keep connections open while exchanging little traffic, many threads sit waiting on I/O. A large thread count incurs stack memory, scheduling, and context-switching costs without automatically increasing application throughput. This model can still make sense at small scale or on a different threading substrate, but the traditional limits of one OS thread per connection are why Reactor became valuable.
 
-Trong mô hình **non-blocking I/O**, server đăng ký các socket với một bộ phân kênh (multiplexer) rồi xử lý socket nào có sự kiện sẵn sàng. Một số lượng nhỏ thread có thể phục vụ nhiều kết nối.
+In the **non-blocking I/O** model, the server registers sockets with a multiplexer and processes whichever sockets have ready events. A small number of threads can serve many connections.
 
-### 2.2. Bốn thành phần khái niệm
+### 2.2. Four Conceptual Components
 
-| Thành phần | Trách nhiệm | Java NIO / Netty |
+| Component | Responsibility | Java NIO / Netty |
 | --- | --- | --- |
-| **Event demultiplexer** | Theo dõi nhiều socket và phát hiện sự kiện readiness. | `Selector`; Netty NIO transport tích hợp vào `NioEventLoop`. |
-| **Reactor loop** | Đợi sự kiện, phân loại, gọi handler đã đăng ký. | Vòng `select()`/xử lý key; `EventLoop`. |
-| **Handler** | Phản ứng với accept, read, write, exception; điều khiển logic protocol. | `ChannelHandler` trong `ChannelPipeline`. |
-| **Channel / socket** | Đại diện kết nối hoặc endpoint dữ liệu. | `SocketChannel`, `ServerSocketChannel`; Netty `Channel`. |
+| **Event demultiplexer** | Monitors many sockets and detects readiness events. | `Selector`; Netty NIO transport integrates it into `NioEventLoop`. |
+| **Reactor loop** | Waits for events, classifies them, invokes registered handlers. | `select()`/key-processing loop; `EventLoop`. |
+| **Handler** | Reacts to accept, read, write, exception; drives protocol logic. | `ChannelHandler` in `ChannelPipeline`. |
+| **Channel / socket** | Represents a connection or data endpoint. | `SocketChannel`, `ServerSocketChannel`; Netty `Channel`. |
 
-Một vòng Reactor khái niệm:
+A conceptual Reactor cycle:
 
 ```mermaid
 flowchart LR
-    A["Nhiều TCP socket"] --> B["Bộ chọn sự kiện (Selector)"]
+    A["Multiple TCP sockets"] --> B["Event selector (Selector)"]
     B --> C["Reactor / EventLoop"]
-    C --> D{"Sự kiện?"}
-    D -->|ACCEPT| E["Đăng ký socket mới"]
-    D -->|READ| F["Đọc byte / decode"]
-    D -->|WRITE| G["Ghi byte còn chờ"]
+    C --> D{"Event?"}
+    D -->|ACCEPT| E["Register new socket"]
+    D -->|READ| F["Read bytes / decode"]
+    D -->|WRITE| G["Write pending bytes"]
     E --> B
-    F --> H["Handler nghiệp vụ"]
+    F --> H["Business handler"]
     G --> B
     H --> B
 ```
 
-Một event loop NIO thực tế còn xử lý **tác vụ được schedule**, thay đổi đăng ký interest và các công việc nội bộ. Sự kiện *readable* nghĩa là socket hiện có thể đọc mà không chờ theo cơ chế blocking thông thường; **không đảm bảo đọc được một thông điệp ứng dụng hoàn chỉnh**. Một sự kiện *writable* cũng không đảm bảo toàn bộ payload lớn có thể ghi hết trong một lần.
+A real NIO event loop also handles **scheduled tasks**, interest-registration updates, and internal housekeeping. A *readable* event means the socket can currently be read without traditional blocking; **it does not guarantee a complete application message can be read**. A *writable* event likewise does not guarantee an entire large payload can be written in one go.
 
-**Reactor khác với “mỗi sự kiện một thread”:** Reactor định tuyến sự kiện đến callback trên loop thread (hoặc executor theo cấu hình). Handler dài hoặc blocking có thể giữ loop bận và làm chậm các channel khác.
+**Reactor differs from “one thread per event”:** Reactor routes events to callbacks on the loop thread (or configured executor). Long or blocking handlers can keep the loop busy and slow down other channels.
 
-### 2.3. Pseudocode NIO để thấy bản chất
+### 2.3. NIO Pseudocode to See the Essence
 
-Đây là **mã giả**, không phải server Java đầy đủ (chưa có xử lý EOF, partial write, lỗi socket, close và quản lý buffer):
+This is **pseudocode**, not a complete Java server (lacking EOF handling, partial writes, socket errors, close, and buffer management):
 
 ```java
 // Selector selector = Selector.open();
@@ -70,84 +70,84 @@ Một event loop NIO thực tế còn xử lý **tác vụ được schedule**, 
 // listener.register(selector, SelectionKey.OP_ACCEPT);
 
 while (running) {
-    selector.select(); // Đợi ít nhất một sự kiện hoặc được wakeup.
+    selector.select(); // Wait for at least one event or wakeup.
 
     Iterator<SelectionKey> it = selector.selectedKeys().iterator();
     while (it.hasNext()) {
         SelectionKey key = it.next();
-        it.remove(); // Tránh xử lý lặp lại selected key cũ.
+        it.remove(); // Avoid reprocessing stale selected keys.
 
         if (!key.isValid()) continue;
 
         if (key.isAcceptable()) {
-            // accept() socket mới, configureBlocking(false),
-            // rồi register OP_READ với Selector.
+            // accept() new socket, configureBlocking(false),
+            // then register OP_READ with Selector.
         } else if (key.isReadable()) {
-            // Đọc đến khi tạm hết dữ liệu/đã đủ quota.
-            // Xử lý framing, không block loop.
+            // Read until data temporarily ends / quota reached.
+            // Handle framing, do not block loop.
         }
 
         if (key.isValid() && key.isWritable()) {
-            // Ghi nốt buffer đang pending; nếu đã hết,
-            // tắt OP_WRITE để tránh vòng lặp bận.
+            // Write remaining pending buffers; if empty,
+            // disable OP_WRITE to avoid busy loop.
         }
     }
 }
 ```
 
-Điểm cần nhớ: với Java NIO, **readiness không đồng nghĩa hoàn tất I/O**. Ứng dụng phải xử lý đọc 0 byte, `read() == -1` (EOF), write chưa hết, đăng ký `OP_WRITE` hợp lý và bảo vệ dữ liệu giữa các callback. Netty đóng gói phần lớn vòng đời event loop, channel và thao tác I/O nền tảng để ứng dụng tập trung vào pipeline/handler.
+Key takeaway: with Java NIO, **readiness does not equal I/O completion**. The application must handle reading 0 bytes, `read() == -1` (EOF), partial writes, proper `OP_WRITE` registration, and protecting data across callbacks. Netty encapsulates most of the event loop, channel lifecycle, and low-level I/O operations so the application can focus on pipelines/handlers.
 
-## 3. Mô hình một Reactor
+## 3. The Single Reactor Model
 
-### 3.1. Luồng hoạt động
+### 3.1. Execution Flow
 
-Một Reactor có **một vòng lặp sự kiện** nhận kết nối và xử lý sự kiện I/O cho tất cả channel đăng ký với nó:
+A single Reactor has **one event loop** accepting connections and handling I/O events for all channels registered with it:
 
 ```mermaid
 flowchart TB
     C1["Client A"] --> L["Listening socket"]
     C2["Client B"] --> L
     C3["Client C"] --> L
-    L --> R["Một Reactor / một EventLoop"]
-    R --> A["ACCEPT: tạo Channel"]
+    L --> R["One Reactor / one EventLoop"]
+    R --> A["ACCEPT: create Channel"]
     R --> D["READ: decode message"]
-    R --> W["WRITE: gửi dữ liệu"]
+    R --> W["WRITE: send data"]
     A --> R
-    D --> P["Handler trong cùng EventLoop"]
+    D --> P["Handler in same EventLoop"]
     P --> W
 ```
 
-Ví dụ trình tự:
+Example sequence:
 
-1. Reactor nhận thông báo listening socket sẵn sàng `ACCEPT`.
-2. Reactor gọi accept, cấu hình socket mới ở non-blocking mode, đăng ký socket với chính vòng lặp đó.
-3. Khi client gửi dữ liệu, Reactor nhận sự kiện `READ`, đọc byte, chuyển qua decoder và handler.
-4. Nếu có phản hồi, server xếp dữ liệu gửi, write/flush khi phù hợp.
-5. Reactor quay lại vòng lặp và phục vụ các socket khác.
+1. Reactor receives notification that the listening socket is ready for `ACCEPT`.
+2. Reactor calls accept, sets the new socket to non-blocking mode, and registers it with that same loop.
+3. When a client sends data, Reactor receives a `READ` event, reads bytes, and passes them through decoder and handler.
+4. If there is a response, the server queues write data and writes/flushes when appropriate.
+5. Reactor returns to the loop and serves other sockets.
 
-**Ưu điểm:** thiết kế dễ giải thích và debug; ít luồng, ít phối hợp đồng bộ; phù hợp demo, bài kiểm thử, hoặc dịch vụ nhỏ với callback I/O nhẹ.
+**Advantages:** easy-to-explain and debug design; few threads, minimal synchronization coordination; well suited for demos, tests, or small services with lightweight I/O callbacks.
 
-**Hạn chế:** một loop thread là nút cổ chai khi tổng lượng công việc vượt năng lực xử lý; nếu handler chặn hoặc xử lý quá lâu, toàn bộ socket được loop này quản lý đều chịu ảnh hưởng. Một Reactor không có nghĩa server chỉ chấp nhận một client: **một thread có thể quản lý nhiều kết nối**.
+**Limitations:** a single loop thread becomes a bottleneck once total work exceeds its processing capacity; if a handler blocks or takes too long, every socket managed by this loop is affected. One Reactor does not mean the server accepts only one client: **one thread can manage many connections**.
 
-### 3.2. Một Reactor vẫn có thể có worker nghiệp vụ riêng
+### 3.2. A Single Reactor Can Still Have Separate Business Workers
 
-“**Một Reactor**” mô tả số vòng lặp nhận/dispatch **I/O**, không khẳng định toàn tiến trình chỉ có một thread. Có thể tách công việc tốn CPU hoặc blocking sang một executor khác:
+“**Single Reactor**” describes the number of loops receiving/dispatching **I/O**, not claiming the whole process has only one thread. CPU-heavy or blocking work can be offloaded to another executor:
 
 ```text
-N client ──> 1 Reactor (accept, read, write)
+N clients ──> 1 Reactor (accept, read, write)
                      │
-                     └──> bounded worker executor (logic nặng)
+                     └──> bounded worker executor (heavy logic)
                                    │
-                                   └──> kết quả để write về Channel
+                                   └──> result to write back to Channel
 ```
 
-Đây vẫn là **một Reactor phụ trách I/O**, kết hợp các worker thread cho nghiệp vụ. Nếu mỗi tác vụ nặng đều được chuyển sang executor nhưng queue không giới hạn, hệ thống vẫn có thể quá tải và tăng tail latency. Phân biệt **Reactor thread** với **business executor thread** để chọn đúng nút cổ chai.
+This is still **one Reactor in charge of I/O**, combined with worker threads for business logic. If every heavy task is submitted to the executor with an unbounded queue, the system can still overload and suffer high tail latency. Distinguish the **Reactor thread** from **business executor threads** to diagnose the right bottleneck.
 
-## 4. Mô hình nhiều Reactor
+## 4. The Multi-Reactor Model
 
-### 4.1. Một boss Reactor và nhiều worker Reactor
+### 4.1. One Boss Reactor and Multiple Worker Reactors
 
-Mô hình phổ biến trong TCP server là **acceptor Reactor** và **worker Reactors**:
+A common TCP server model uses an **acceptor Reactor** and **worker Reactors**:
 
 ```mermaid
 flowchart TB
@@ -156,70 +156,70 @@ flowchart TB
     B --> R1["Worker Reactor 1"]
     B --> R2["Worker Reactor 2"]
     B --> R3["Worker Reactor 3"]
-    R1 --> P1["Pipeline trên Channel A, D..."]
-    R2 --> P2["Pipeline trên Channel B, E..."]
-    R3 --> P3["Pipeline trên Channel C, F..."]
+    R1 --> P1["Pipeline on Channel A, D..."]
+    R2 --> P2["Pipeline on Channel B, E..."]
+    R3 --> P3["Pipeline on Channel C, F..."]
 ```
 
-Trình tự:
+Sequence:
 
-1. **Boss** theo dõi listening socket, thực hiện accept và tạo child channel cho TCP connection.
-2. **Worker group** chọn một worker EventLoop để đăng ký child channel.
-3. Worker EventLoop được chọn xử lý **read/write readiness**, task và handler chạy trên loop đó (trừ handler được đưa sang executor riêng).
-4. Khi channel bị đóng, event loop xử lý dọn dẹp liên quan; tài nguyên dùng chung như session registry có thể cần cơ chế đồng bộ.
+1. **Boss** monitors the listening socket, performs accept, and creates a child channel for the TCP connection.
+2. **Worker group** selects a worker EventLoop to register the child channel.
+3. The selected worker EventLoop handles **read/write readiness**, tasks, and handlers running on that loop (unless a handler is assigned to a separate executor).
+4. When a channel closes, the event loop handles related cleanup; shared resources such as a session registry may require synchronization.
 
-Một connection **thường giữ cùng EventLoop trong vòng đời hoạt động**, giúp các callback của channel nối tiếp nhau và giảm nhu cầu khóa khi quản lý trạng thái riêng của channel. Tuy vậy, **nhiều channel khác nhau có thể chạy trên nhiều thread khác nhau**, nên shared map, global counter, cache... vẫn cần bảo vệ thread safety.
+A connection **normally keeps the same EventLoop throughout its active lifetime**, making channel callbacks sequential and reducing locking needs for per-channel state. Nevertheless, **different channels can run on different threads**, so shared maps, global counters, caches, etc., still need thread-safety protection.
 
-### 4.2. Nhiều Reactor chưa chắc có nhiều boss
+### 4.2. Multi-Reactor Does Not Always Mean Multiple Bosses
 
-Một server chỉ bind **một listening socket** thường chỉ có một `ServerChannel` đăng ký với một boss EventLoop. Tạo `bossGroup = new NioEventLoopGroup(8)` không có nghĩa cả 8 loop cùng accept từ **một** server channel. Nếu server bind nhiều listening channels hoặc dùng kiến trúc đặc biệt, có thể có các accept loop khác nhau, nhưng cần dựa trên thực tế cấu hình.
+A server binding **one listening socket** usually has only one `ServerChannel` registered with one boss EventLoop. Creating `bossGroup = new NioEventLoopGroup(8)` does not mean all 8 loops accept from **one** server channel in parallel. If a server binds multiple listening channels or uses a special architecture, different accept loops may be active, but this depends on actual configuration.
 
-Với nhiều Reactor, thường bắt đầu bằng **boss group một thread** và **worker group nhiều thread**; số worker phụ thuộc CPU, số kết nối, lưu lượng, codec, TLS và profile thực tế. Không có quy tắc cố định “càng nhiều worker càng nhanh”: quá nhiều event loop thread có thể làm tăng tranh chấp CPU và context switching.
+With multi-Reactor, a common starting point is a **single-thread boss group** and a **multi-thread worker group**; worker count depends on CPU, connection count, traffic, codecs, TLS, and actual profiles. There is no fixed rule that "more workers is always faster": too many event-loop threads can increase CPU contention and context switching.
 
-### 4.3. Biến thể nhiều Reactor
+### 4.3. Multi-Reactor Variants
 
-| Biến thể | Cách tổ chức | Lưu ý |
+| Variant | Organization | Notes |
 | --- | --- | --- |
-| **Một Reactor duy nhất** | Một selector/event loop lo accept và read/write. | Đơn giản, giới hạn bởi một loop cho I/O. |
-| **Một Reactor + business workers** | Một loop I/O, tác vụ nghiệp vụ nặng chạy riêng. | Có nhiều thread, nhưng vẫn chỉ một I/O Reactor. |
-| **Một nhóm nhiều Reactor, dùng chung accept/read/write** | Nhiều EventLoop cùng thuộc một group, mỗi channel chỉ đăng ký với một loop. | Phân tải theo channel; không nhất thiết tách nhóm boss/worker. |
-| **Boss + worker Reactors** | Nhóm boss nhận kết nối; nhóm worker quản lý I/O của accepted channels. | Cách tổ chức TCP server Netty điển hình. |
-| **Nhiều pipeline stage/executor** | Xử lý codec/I/O trên event loop, xử lý nghiệp vụ trên executor riêng. | Không phải tự động thêm Reactor; cần kiểm soát queue và thứ tự. |
+| **Single Reactor** | One selector/event loop handles accept and read/write. | Simple, bounded by one loop for I/O. |
+| **Single Reactor + business workers** | One I/O loop, heavy business tasks run separately. | Multiple threads exist, yet still only one I/O Reactor. |
+| **One group of multiple Reactors sharing accept/read/write** | Multiple EventLoops in one group, each channel registered to one loop. | Distributes load by channel; does not necessarily split boss/worker groups. |
+| **Boss + worker Reactors** | Boss group accepts connections; worker group manages I/O of accepted channels. | Typical Netty TCP server setup. |
+| **Multiple pipeline stages/executors** | Codec/I/O on event loop, business logic on a separate executor. | Does not automatically add Reactors; requires queue and ordering control. |
 
-“**Multi Reactor**” nói về số vòng lặp I/O và cách phân công chúng, không nói rằng mỗi message được chia xử lý trên nhiều worker EventLoop cùng lúc. Trong Netty, một `Channel` cụ thể thường do một EventLoop xử lý, nên việc tăng worker count không giúp một connection đơn lẻ “trải” read/write lên nhiều core theo cách tự động.
+“**Multi-Reactor**” refers to the number of I/O loops and how they are assigned, not that each message is split across multiple worker EventLoops concurrently. In Netty, a specific `Channel` is normally handled by one EventLoop, so raising the worker count does not automatically spread read/write of a single connection across multiple cores.
 
-## 5. So sánh một Reactor và nhiều Reactor
+## 5. Comparing Single Reactor and Multi-Reactor
 
-| Tiêu chí | Một Reactor | Nhiều Reactor |
+| Criterion | Single Reactor | Multi-Reactor |
 | --- | --- | --- |
-| Số vòng lặp I/O | Một. | Hai hoặc nhiều. |
-| Mô hình thread thường gặp | Một I/O thread; có thể thêm executor nghiệp vụ. | Nhiều I/O thread, thường boss + worker. |
-| Phân phối kết nối | Mọi channel vào cùng loop. | Các channel được phân cho các worker loop khác nhau. |
-| Khả năng tận dụng nhiều core cho I/O/codec | Bị giới hạn bởi một loop; có thể offload nghiệp vụ. | Có thể tận dụng nhiều core thông qua nhiều channel. |
-| Độ phức tạp | Dễ quan sát thứ tự callback. | Cần chú ý shared state, scheduling và phân phối tải. |
-| Ảnh hưởng của handler chặn | Có thể tác động lên tất cả channel. | Tác động lên các channel chung loop; vẫn có rủi ro lan qua shared dependency. |
-| Độ trễ khi tải thấp | Có thể thấp, ít chi phí điều phối. | Không nhất thiết nhanh hơn; phụ thuộc workload. |
-| Khi phù hợp | Demo, dịch vụ nhỏ, ít CPU cho I/O. | Server nhiều kết nối có traffic đáng kể, nhiều core. |
-| Điểm nghẽn còn tồn tại | CPU loop, queue, băng thông, DB, memory. | Cùng các giới hạn đó; thêm mất cân bằng tải/queue. |
+| Number of I/O loops | One. | Two or more. |
+| Typical thread model | One I/O thread; optional business executor. | Multiple I/O threads, usually boss + worker. |
+| Connection distribution | All channels in the same loop. | Channels distributed across different worker loops. |
+| Ability to use multiple cores for I/O/codec | Limited by one loop; business logic can be offloaded. | Can utilize multiple cores across multiple channels. |
+| Complexity | Easy to observe callback order. | Must account for shared state, scheduling, and load distribution. |
+| Impact of a blocking handler | Can affect all channels. | Affects channels sharing that loop; risks spreading via shared dependencies. |
+| Latency under low load | Can be low, minimal coordination overhead. | Not necessarily faster; depends on workload. |
+| When appropriate | Demos, small services, low I/O CPU usage. | Servers with many connections, substantial traffic, multiple cores. |
+| Remaining bottlenecks | Loop CPU, queues, bandwidth, DB, memory. | Same limits; plus load/queue imbalance. |
 
-**Không có số kết nối “ngưỡng chuyển mô hình” chung cho mọi ứng dụng.** Ví dụ 50.000 kết nối idle có thể tạo ít traffic hơn 2.000 kết nối gửi payload liên tục. Cần xem mức **read/write byte/s, message/s, callback duration, event loop lag, CPU, tail latency, memory và lỗi** để xác định cần bao nhiêu loop.
+**There is no universal connection-count threshold for switching models.** For example, 50,000 idle connections may generate less traffic than 2,000 connections continuously sending payloads. Examine **read/write bytes/s, messages/s, callback duration, event-loop lag, CPU, tail latency, memory, and errors** to determine how many loops are needed.
 
-## 6. Ánh xạ mẫu Reactor sang Netty
+## 6. Mapping the Reactor Pattern to Netty
 
-### 6.1. Những lớp Netty quan trọng
+### 6.1. Key Netty Classes
 
-| Khái niệm Reactor | Netty 4.1.x | Ý nghĩa |
+| Reactor concept | Netty 4.1.x | Meaning |
 | --- | --- | --- |
-| Listening socket | `NioServerSocketChannel` | TCP server channel chấp nhận kết nối. |
-| Client TCP socket | `NioSocketChannel` | Channel cho một TCP connection. |
-| Reactor loop | `NioEventLoop` | Quản lý selection và task; thuộc một thread khi hoạt động. |
-| Nhóm Reactor | `NioEventLoopGroup` | Tạo, chọn và điều phối các EventLoop. |
-| Gắn channel với Reactor | `EventLoopGroup.register(...)` (qua bootstrap) | Channel được đăng ký với một EventLoop. |
-| Callback / protocol processing | `ChannelPipeline` và `ChannelHandler` | Xử lý inbound/outbound events theo pipeline. |
-| Khởi tạo TCP server | `ServerBootstrap` | Cấu hình listener và pipeline cho accepted channel. |
-| Khởi tạo TCP client | `Bootstrap` | Kết nối client và cấu hình channel pipeline. |
+| Listening socket | `NioServerSocketChannel` | TCP server channel accepting connections. |
+| Client TCP socket | `NioSocketChannel` | Channel for one TCP connection. |
+| Reactor loop | `NioEventLoop` | Manages selection and tasks; bound to one thread while active. |
+| Reactor group | `NioEventLoopGroup` | Creates, selects, and coordinates EventLoops. |
+| Attaching channel to Reactor | `EventLoopGroup.register(...)` (via bootstrap) | Channel is registered with one EventLoop. |
+| Callback / protocol processing | `ChannelPipeline` and `ChannelHandler` | Processes inbound/outbound events along the pipeline. |
+| Initializing TCP server | `ServerBootstrap` | Configures listener and pipeline for accepted channels. |
+| Initializing TCP client | `Bootstrap` | Connects client and configures channel pipeline. |
 
-Về nguyên tắc, server sử dụng:
+In principle, a server uses:
 
 ```java
 new ServerBootstrap()
@@ -228,16 +228,16 @@ new ServerBootstrap()
     .childHandler(new ChannelInitializer<SocketChannel>() {
         @Override
         protected void initChannel(SocketChannel channel) {
-            // Pipeline riêng cho từng kết nối đã được chấp nhận.
+            // Dedicated pipeline for each accepted connection.
         }
     });
 ```
 
-`ServerBootstrap.group(bossGroup, workerGroup)` thiết lập nhóm cho **parent server channel** và **child accepted channels**. `handler(...)` gắn với server channel; `childHandler(...)` gắn với **các TCP channel của client**. Cần phân biệt rõ khi thêm codec hoặc logic phản hồi: thường chúng thuộc `childHandler(...)`.
+`ServerBootstrap.group(bossGroup, workerGroup)` configures groups for the **parent server channel** and **child accepted channels**. `handler(...)` attaches to the server channel; `childHandler(...)` attaches to **client TCP channels**. Distinguish these clearly when adding codecs or reply logic: they usually belong in `childHandler(...)`.
 
-### 6.2. Một ví dụ Java có thể đổi giữa single và multi Reactor
+### 6.2. A Java Example Switching Between Single and Multi-Reactor
 
-Đoạn chương trình dưới đây dùng Netty 4.1.x, triển khai TCP echo theo **frame kết thúc bằng ký tự newline**. Chạy với tham số `single` để dùng một `NioEventLoopGroup(1)` cho cả boss và worker; chạy với `multi` để dùng một boss EventLoop và bốn worker EventLoop.
+The program below uses Netty 4.1.x and implements TCP echo with **newline-terminated frames**. Run with argument `single` to use one `NioEventLoopGroup(1)` for both boss and worker; run with `multi` to use one boss EventLoop and four worker EventLoops.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -260,10 +260,10 @@ public final class ReactorEchoServer {
         boolean multi = args.length > 0
                 && "multi".equalsIgnoreCase(args[0]);
 
-        // 1 boss EventLoop nhận kết nối.
+        // 1 boss EventLoop accepts connections.
         NioEventLoopGroup bossGroup = new NioEventLoopGroup(1);
 
-        // Single: cả accept và I/O cùng một loop.
+        // Single: both accept and I/O share one loop.
         // Multi : 1 accept loop + 4 I/O worker loops.
         NioEventLoopGroup workerGroup = multi
                 ? new NioEventLoopGroup(4)
@@ -285,8 +285,8 @@ public final class ReactorEchoServer {
                                 protected void channelRead0(
                                         ChannelHandlerContext ctx,
                                         String request) {
-                                    // Chỉ minh họa: callback rất ngắn.
-                                    // Không gọi sleep(), JDBC, sync() ở đây.
+                                    // Demo only: very short callback.
+                                    // Never call sleep(), JDBC, sync() here.
                                     String threadName =
                                         Thread.currentThread().getName();
                                     ctx.writeAndFlush(
@@ -320,36 +320,36 @@ public final class ReactorEchoServer {
 }
 ```
 
-**Ghi chú triển khai:**
+**Implementation notes:**
 
-1. Chương trình cần dependency Netty 4.1.x phù hợp. Mã dùng các import đầy đủ và khai báo class riêng; lưu thành `ReactorEchoServer.java` trong project đã có cấu hình Netty.
-2. Trong cấu hình `single`, chỉ có **một I/O EventLoop**. Listening channel và mọi accepted channel cùng được đăng ký trên group đó, nên accept và read/write tranh nhau cùng một loop thread.
-3. Trong cấu hình `multi`, server dùng một boss EventLoop để accept, bốn worker EventLoop xử lý các TCP child channel. Mỗi child channel được gắn với một worker loop, không phải một worker thread mới.
-4. Codec `LineBasedFrameDecoder` xử lý TCP stream có thể chia/gộp dữ liệu. Payload tối đa **8.192 byte cho một line-based frame** theo chính sách decoder; `StringDecoder` chuyển frame sang `String`; `StringEncoder` mã hóa response.
-5. `SimpleChannelInboundHandler<String>` xử lý message đã decode. Ở đây dữ liệu là `String` nên không phải tự giải phóng `ByteBuf`; nếu giữ reference-counted message qua callback, phải nắm rõ quyền sở hữu.
-6. `bind(...).sync()` và `closeFuture().sync()` chạy trong **main thread**, không chạy bên trong event loop. Code production nên thêm idle timeout, connection limits, xác thực, TLS và kiểm soát lỗi.
-7. Chương trình chỉ chạy một phiên trên cổng 8080 mỗi lần; muốn so sánh, dừng server rồi chạy lại với chế độ khác (hoặc cấu hình cổng riêng).
+1. The program requires a matching Netty 4.1.x dependency. The code includes full imports and its own class declaration; save as `ReactorEchoServer.java` in a project configured with Netty.
+2. In `single` mode, there is only **one I/O EventLoop**. The listening channel and all accepted channels are registered on that group, so accept and read/write contend for the same loop thread.
+3. In `multi` mode, the server uses one boss EventLoop for accept and four worker EventLoops for TCP child channels. Each child channel is bound to a worker loop, not a brand-new worker thread.
+4. `LineBasedFrameDecoder` handles TCP streams that may split or coalesce data. Maximum payload is **8,192 bytes per line-based frame** per decoder configuration; `StringDecoder` converts frames to `String`; `StringEncoder` encodes responses.
+5. `SimpleChannelInboundHandler<String>` handles decoded messages. Here the data is `String`, so manual `ByteBuf` release is unnecessary; if holding reference-counted messages beyond a callback, understand ownership thoroughly.
+6. `bind(...).sync()` and `closeFuture().sync()` run on the **main thread**, not inside an event loop. Production code should add idle timeouts, connection limits, authentication, TLS, and error controls.
+7. The program runs one instance on port 8080 at a time; to compare modes, stop the server and restart in the other mode (or configure a different port).
 
-Ví dụ lệnh chạy sau khi đã build classpath chứa Netty và class demo:
+Example commands after compiling with a classpath containing Netty and the demo class:
 
 ```text
 java ReactorEchoServer single
 java ReactorEchoServer multi
 ```
 
-Mở terminal khác và dùng TCP client gửi các dòng kết thúc bằng `\n`. Có thể dùng `nc 127.0.0.1 8080` trên môi trường có netcat. Nhiều client có thể thấy tên worker thread khác nhau khi chạy chế độ `multi`; cùng một connection thường tiếp tục được xử lý trên cùng worker loop. Tên thread là chi tiết giúp quan sát demo, **không phải API để định tuyến hoặc bảo đảm tính đúng đắn**.
+Open another terminal and use a TCP client to send `\n`-terminated lines. You can use `nc 127.0.0.1 8080` in environments with netcat. Multiple clients may observe different worker thread names in `multi` mode; a single connection typically continues running on the same worker loop. Thread names are an observational detail in this demo, **not an API for routing or correctness guarantees**.
 
-### 6.3. Vì sao một worker loop không đồng nghĩa một socket?
+### 6.3. Why Does One Worker Loop Not Mean One Socket?
 
-Trong Netty, các channel đăng ký vào worker group được phân phối qua các EventLoop; mỗi EventLoop có thể quản lý nhiều channel. Ví dụ worker group có bốn loop và server đang mở 10.000 kết nối: việc phân công có thể làm mỗi loop quản lý khoảng vài nghìn connection, nhưng **không bảo đảm số byte, message hoặc CPU được phân đều**. Một số connection có thể gửi dữ liệu liên tục trong khi nhiều connection khác nhàn rỗi.
+In Netty, channels registered to a worker group are distributed across EventLoops; each EventLoop can manage many channels. For example, if a worker group has four loops and the server holds 10,000 open connections, assignment may put a few thousand connections on each loop, yet **this does not guarantee bytes, messages, or CPU are evenly balanced**. Some connections may stream data nonstop while many others sit idle.
 
-Số boss thread, số worker thread và số client connection vì vậy là **ba thông số khác nhau**. Cần profile các loop để phát hiện worker bị “nóng” do kênh có traffic lớn hoặc handler làm nhiều việc.
+Boss thread count, worker thread count, and client connection count are therefore **three distinct metrics**. Profile the loops to spot "hot" workers caused by high-traffic channels or heavy handlers.
 
-## 7. Mô hình Reactor với client, UDP và giao thức khác
+## 7. Reactor with Clients, UDP, and Other Protocols
 
-### 7.1. TCP client
+### 7.1. TCP Client
 
-TCP client Netty thường dùng `Bootstrap`, không dùng `ServerBootstrap`:
+A Netty TCP client typically uses `Bootstrap`, not `ServerBootstrap`:
 
 ```java
 NioEventLoopGroup clientGroup = new NioEventLoopGroup(1);
@@ -360,192 +360,192 @@ Bootstrap client = new Bootstrap()
     .handler(new ChannelInitializer<SocketChannel>() {
         @Override
         protected void initChannel(SocketChannel ch) {
-            // Decoder, encoder và handler của giao thức client.
+            // Decoder, encoder, and client protocol handlers.
         }
     });
 
-// connect() trả về ChannelFuture.
-// Không gọi sync() bên trong callback EventLoop.
+// connect() returns ChannelFuture.
+// Do not call sync() inside an EventLoop callback.
 ```
 
-Một client có thể giữ một hoặc nhiều connection. Với ứng dụng client mở nhiều connection, có thể cấp nhiều worker EventLoop để phân chia các channel; không có “boss” riêng vì không làm thao tác server-side accept. Không cần dùng group nhiều thread chỉ vì có nhiều request trên **một** connection.
+A client may maintain one or many connections. For a client application opening many connections, multiple worker EventLoops can distribute channels; there is no separate "boss" because no server-side accept happens. Do not use a multi-threaded group merely because there are many requests over **one** connection.
 
-### 7.2. UDP khác TCP ở bước accept
+### 7.2. How UDP Differs from TCP at the Accept Step
 
-Với UDP, Netty có `NioDatagramChannel` và xử lý `DatagramPacket` qua `Bootstrap.bind()`. Không có bước TCP accept tạo child channel cho mỗi peer. Một UDP channel có thể nhận datagram từ nhiều địa chỉ. Vì vậy mô hình boss/worker của TCP server **không chuyển nguyên xi** sang UDP.
+For UDP, Netty provides `NioDatagramChannel` and handles `DatagramPacket` via `Bootstrap.bind()`. There is no TCP accept step creating a child channel per peer. One UDP channel can receive datagrams from many addresses. Hence the TCP server boss/worker model **does not translate verbatim** to UDP.
 
-Nếu một UDP socket cần xử lý hàng trăm nghìn datagram/giây, lựa chọn chiến lược mở rộng phụ thuộc socket, OS, hệ thống queue, workload và cách xử lý packet; không thể kết luận tăng `NioEventLoopGroup` lên N thread sẽ tự khiến **một channel** được nhiều loop cùng đọc song song.
+If one UDP socket must handle hundreds of thousands of datagrams/sec, scaling strategies depend on sockets, OS, queue architecture, workload, and packet processing; do not conclude that setting `NioEventLoopGroup` to N threads automatically lets **one channel** be read in parallel by multiple loops.
 
-### 7.3. HTTP, WebSocket, HTTP/2 và TLS
+### 7.3. HTTP, WebSocket, HTTP/2, and TLS
 
-HTTP/1.1, WebSocket và HTTP/2 trên Netty đều tận dụng event loop để đọc/ghi byte, nhưng pipeline codec và trạng thái protocol khác nhau. Trong HTTP/2, một TCP connection có thể chứa nhiều logical stream; các stream **không mặc định biến một socket thành nhiều physical Reactor**. WebSocket giữ kết nối lâu dài và có thể có rất nhiều client idle.
+HTTP/1.1, WebSocket, and HTTP/2 on Netty all use event loops to read/write bytes, though pipeline codecs and protocol states differ. In HTTP/2, one TCP connection can carry many logical streams; streams **do not by default turn one socket into multiple physical Reactors**. WebSocket keeps long-lived connections and can have very many idle clients.
 
-`SslHandler` thêm mã hóa/giải mã TLS lên pipeline và tiêu tốn CPU/bộ nhớ; một event loop còn xử lý công việc liên quan đến TLS theo cơ chế của transport/provider. Đừng cho rằng tăng worker chỉ vì có TLS luôn tốt hơn. Client phải kiểm tra chứng chỉ và hostname đúng cách; dùng TLS ở server còn cần giới hạn handshake và tài nguyên.
+`SslHandler` adds TLS encryption/decryption to the pipeline and consumes CPU/memory; an event loop also runs TLS-related work per the transport/provider mechanism. Never assume increasing workers just because TLS is enabled is always better. Clients must validate certificates and hostnames properly; using TLS on servers also requires handshake timeouts and resource bounds.
 
-## 8. Rủi ro khi dùng nhiều Reactor: thread safety và thứ tự
+## 8. Risks of Multi-Reactor: Thread Safety and Ordering
 
-### 8.1. Trạng thái riêng của Channel và trạng thái dùng chung
+### 8.1. Channel-Private State vs. Shared State
 
-Trong Netty, phần lớn callback handler của một channel chạy theo luồng thực thi của EventLoop được gán (trừ khi được đăng ký với executor khác). Có thể giữ state riêng theo connection trong handler **không chia sẻ giữa các channel**, hoặc dùng `AttributeKey` để gắn dữ liệu vào channel khi phù hợp.
+In Netty, most handler callbacks for a channel run on its assigned EventLoop's thread (unless registered with a different executor). You can hold per-connection state inside a **non-shared** handler, or use `AttributeKey` to attach data to a channel when appropriate.
 
-Ngược lại, dữ liệu dùng chung cho mọi connection như registry người dùng, bộ đếm, cache hoặc map session có thể được truy cập từ **nhiều EventLoop thread**. Nếu tự dùng `HashMap` mà không đồng bộ cho shared mutable state, có thể gặp race condition. Cân nhắc `ConcurrentHashMap`, immutable state, atomic counters hoặc phân vùng sở hữu state; chọn theo semantics thực tế.
+Conversely, data shared across all connections—such as user registries, counters, caches, or session maps—can be accessed from **multiple EventLoop threads**. Using an unsynchronized `HashMap` for shared mutable state can trigger race conditions. Consider `ConcurrentHashMap`, immutable state, atomic counters, or partitioned state ownership; choose based on actual semantics.
 
-**Cảnh báo về `@Sharable`:** một handler đánh dấu `@ChannelHandler.Sharable` có thể được thêm vào nhiều pipeline, nhưng bạn phải bảo đảm logic và mutable fields bên trong an toàn khi chạy đồng thời. Không gắn `@Sharable` chỉ để tiết kiệm object nếu handler giữ buffer/session state riêng.
+**Warning about `@Sharable`:** a handler annotated with `@ChannelHandler.Sharable` can be added to multiple pipelines, but you must ensure its logic and mutable fields are safe under concurrent execution. Do not annotate `@Sharable` just to save object allocations if the handler stores per-session buffers or state.
 
-### 8.2. Ordering khi offload
+### 8.2. Ordering When Offloading
 
-Ngay cả khi một channel thuộc một event loop, xử lý nghiệp vụ đưa sang pool có thể hoàn tất **khác thứ tự nhận**:
+Even though a channel belongs to one event loop, business work offloaded to a pool can finish **out of arrival order**:
 
 ```text
-Channel nhận:  REQUEST A → REQUEST B
-Pool xử lý:    A (120 ms) | B (10 ms)
-Hoàn thành:              B → A
+Channel receives:  REQUEST A → REQUEST B
+Pool processes:    A (120 ms) | B (10 ms)
+Completion:                   B → A
 ```
 
-Nếu protocol yêu cầu trả response đúng thứ tự, thiết kế phải bảo đảm ordering (ví dụ serialize công việc theo channel, sequence ID hoặc reorder kết quả). Không suy luận thứ tự hoàn tất từ thứ tự Netty nhận request sau khi đã đưa công việc ra executor xử lý song song.
+If the protocol requires ordered responses, the design must enforce ordering (e.g., serialize per-channel work, sequence IDs, or reorder results). Never infer completion order from Netty's request arrival order once work has been dispatched for parallel execution on an external executor.
 
-### 8.3. ByteBuf và reference counting xuyên thread
+### 8.3. ByteBuf and Reference Counting Across Threads
 
-Dữ liệu inbound Netty có thể là `ByteBuf` dùng reference counting. `SimpleChannelInboundHandler<ByteBuf>` mặc định **tự release message inbound** sau khi `channelRead0()` kết thúc. Nếu đưa buffer vào task khác để xử lý sau, cần **retain/copy trước khi thoát callback**, và release đúng một lần khi consumer hoàn tất.
+Netty inbound data may be a reference-counted `ByteBuf`. `SimpleChannelInboundHandler<ByteBuf>` by default **auto-releases the inbound message** after `channelRead0()` finishes. If passing the buffer to another task for deferred processing, **retain/copy before exiting the callback**, and release exactly once when the consumer finishes.
 
-Ví dụ mang tính nguyên tắc:
+Conceptual example:
 
 ```java
 @Override
 protected void channelRead0(ChannelHandlerContext ctx, ByteBuf incoming) {
-    // Tách dữ liệu độc lập cho task ngoài EventLoop.
+    // Detach independent data for a task outside the EventLoop.
     ByteBuf copy = incoming.copy();
     try {
         workerExecutor.execute(() -> {
             try {
-                // Xử lý copy; phản hồi bất đồng bộ nếu còn cần.
-                // Không block EventLoop ở bước này.
+                // Process copy; respond asynchronously if still needed.
+                // Do not block the EventLoop in this step.
             } finally {
                 copy.release();
             }
         });
     } catch (RejectedExecutionException rejected) {
-        copy.release(); // Task chưa được executor nhận.
-        ctx.close();    // Ví dụ chính sách overload.
+        copy.release(); // Task was not accepted by the executor.
+        ctx.close();    // Example overload policy.
     }
 }
 ```
 
-Snippet giả định class handler mở rộng `SimpleChannelInboundHandler<ByteBuf>` và có `workerExecutor` (`Executor`) giới hạn queue; cần import `ByteBuf`, `ChannelHandlerContext`, `RejectedExecutionException`. Việc `copy()` phát sinh cấp phát/copy byte nên không phù hợp mọi workload. Có thể dùng `retain()`/`retainedDuplicate()` khi ownership rõ ràng, nhưng phải bảo đảm không có writer đồng thời sửa cùng vùng nhớ. Lưu reference mà không quản lý lifetime dễ gây leak hoặc lỗi sau giải phóng.
+This snippet assumes the handler extends `SimpleChannelInboundHandler<ByteBuf>` and has a queue-bounded `workerExecutor` (`Executor`); imports for `ByteBuf`, `ChannelHandlerContext`, and `RejectedExecutionException` are needed. `copy()` incurs allocation/byte-copying and may not suit every workload. `retain()`/`retainedDuplicate()` can be used when ownership is clear, provided no concurrent writer modifies the same backing memory. Keeping references without lifecycle management easily causes leaks or use-after-free bugs.
 
-## 9. Những giới hạn hiệu năng và backpressure
+## 9. Performance Limits and Backpressure
 
-### 9.1. Đo điều gì thay vì đếm thread?
+### 9.1. What to Measure Instead of Counting Threads?
 
-| Metric | Khi có vấn đề | Hướng điều tra |
+| Metric | When there is a problem | Investigation direction |
 | --- | --- | --- |
-| `p50/p95/p99` request latency | p99 tăng khi tải lên, có thể do queue hoặc loop lag. | Đo từng đoạn từ decode, business đến encode/write. |
-| EventLoop task delay/lag | Handler hoặc task chiếm loop quá lâu. | Profile handler, kiểm tra blocking call. |
-| Message/s, byte/s theo connection/loop | Một số channel rất “nóng”. | Theo dõi hot connection, frame size, phân phối tải. |
-| CPU per core, GC pauses | CPU hoặc memory là nút cổ chai. | Profile codec/TLS, giảm copy, quản lý buffer. |
-| Số connection và request in-flight | Kết nối idle nhiều hoặc queue request tăng. | Giới hạn concurrent work, timeout, admission control. |
-| Pending outbound bytes, `isWritable()` | Producer nhanh hơn peer hoặc mạng. | Áp dụng backpressure, bounded queue. |
-| Lỗi, timeout, disconnect | Quá tải hoặc protocol không ổn định. | Đối chiếu success RPS và latency. |
+| `p50/p95/p99` request latency | p99 rises with load, possibly due to queues or loop lag. | Measure each stage from decode, business, to encode/write. |
+| EventLoop task delay/lag | Handler or task occupies the loop too long. | Profile handlers, check for blocking calls. |
+| Messages/s, bytes/s per channel/loop | Some channels are very "hot." | Track hot connections, frame sizes, load distribution. |
+| CPU per core, GC pauses | CPU or memory is the bottleneck. | Profile codec/TLS, reduce copies, manage buffers. |
+| Connections and in-flight requests | Many idle connections or growing request queues. | Limit concurrent work, timeouts, admission control. |
+| Pending outbound bytes, `isWritable()` | Producer outpaces peer or network. | Apply backpressure, bounded queues. |
+| Errors, timeouts, disconnects | Overload or unstable protocol. | Compare success RPS against latency. |
 
-**Little’s Law** giúp liên hệ request in-flight trung bình với thông lượng và thời gian trong hệ thống khi hệ thống ở trạng thái ổn định:
+**Little's Law** relates average in-flight requests to throughput and time in the system under steady state:
 
 \[
 L = \lambda \cdot W
 \]
 
-Ví dụ server hoàn thành 4.000 request/s với thời gian lưu trong hệ thống **trung bình** 0,1 s thì có khoảng 400 request in-flight trung bình. `L` ở đây là **request**, không phải số TCP channel. Tăng worker Reactor có thể giảm queue ở I/O nếu đó là nút cổ chai, nhưng nếu DB vẫn xử lý tối đa 2.000 request/s thì không giúp đạt 4.000 request/s ổn định.
+For example, if a server completes 4,000 requests/s with an **average** time in system of 0.1 s, there are roughly 400 in-flight requests on average. Here `L` represents **requests**, not TCP channels. Adding Reactor workers may reduce I/O queuing if I/O is the bottleneck, but if the database handles at most 2,000 requests/s, it will not help sustain 4,000 requests/s.
 
-### 9.2. Không được block EventLoop
+### 9.2. Never Block the EventLoop
 
-Các thao tác dễ gây vấn đề:
+Operations likely to cause problems:
 
-- `Thread.sleep()`, `Future.get()`, `ChannelFuture.sync()` bên trong handler.
-- JDBC hoặc HTTP client đồng bộ, lời gọi mạng synchronous, I/O file lớn.
-- Loop xử lý CPU dài, nén/giải nén nặng, mã hóa nhiều dữ liệu trên một callback.
-- Logging synchronous quá nhiều hoặc khóa tranh chấp kéo dài.
+- `Thread.sleep()`, `Future.get()`, `ChannelFuture.sync()` inside handlers.
+- Synchronous JDBC or HTTP clients, synchronous network calls, large file I/O.
+- Long CPU loops, heavy compression/decompression, bulk encryption inside one callback.
+- Excessive synchronous logging or long lock contention.
 
-Cách giảm tác động là dùng API bất đồng bộ hoặc tách công việc blocking vào executor **có giới hạn số task đang chờ**. Netty có thể thêm handler vào `DefaultEventExecutorGroup`:
+Mitigate impact by using asynchronous APIs or offloading blocking work to an executor **with a bounded pending task count**. Netty allows attaching a handler to a `DefaultEventExecutorGroup`:
 
 ```java
 DefaultEventExecutorGroup businessGroup =
     new DefaultEventExecutorGroup(4);
 
-// Trong ChannelInitializer:
-// Framing/codec nhẹ vẫn ở I/O EventLoop.
+// Inside ChannelInitializer:
+// Lightweight framing/codec stays on the I/O EventLoop.
 ch.pipeline().addLast(new LengthFieldBasedFrameDecoder(
     1_048_576, 0, 4, 0, 4
 ));
 ch.pipeline().addLast(businessGroup, new BusinessHandler());
 ```
 
-Ví dụ cần import `DefaultEventExecutorGroup` và `LengthFieldBasedFrameDecoder`; `BusinessHandler` là handler ứng dụng phải tự triển khai. Quản lý vòng đời `businessGroup.shutdownGracefully()` khi tắt server. Bản thân việc thêm executor **không** tự giới hạn hàng đợi nghiệp vụ hoặc bảo đảm mọi callback chạy song song; phải có admission control, timeout và backpressure phù hợp.
+The example requires importing `DefaultEventExecutorGroup` and `LengthFieldBasedFrameDecoder`; `BusinessHandler` must be implemented by the application. Manage `businessGroup.shutdownGracefully()` when shutting down the server. Adding an executor alone does **not** automatically bound business queues or guarantee parallel callback execution; admission control, timeouts, and backpressure are still required.
 
-### 9.3. Backpressure đi qua inbound và outbound
+### 9.3. Backpressure Traverses Both Inbound and Outbound
 
-Netty cung cấp tín hiệu `Channel.isWritable()` và `channelWritabilityChanged()` dựa trên watermark của outbound buffer. Khi peer đọc chậm, lệnh `writeAndFlush()` liên tục có thể làm pending bytes tăng. Ứng dụng nên giảm sản xuất dữ liệu, giới hạn pending request, cân nhắc tạm ngừng `AUTO_READ` và bảo đảm sẽ bật lại đúng lúc.
+Netty provides `Channel.isWritable()` and `channelWritabilityChanged()` based on outbound buffer watermarks. When a peer reads slowly, continuous `writeAndFlush()` calls can cause pending bytes to grow. Applications should slow data generation, limit pending requests, consider pausing `AUTO_READ`, and ensure reading resumes at the right time.
 
-`WriteBufferWaterMark` là **ngưỡng tín hiệu**, không phải hard limit cho toàn bộ heap/direct memory. Phải giới hạn thêm queue trong ứng dụng và không được dùng `isWritable() == true` như giấy phép ghi vô hạn.
+`WriteBufferWaterMark` is a **signaling threshold**, not a hard cap on all heap/direct memory. Bound application-level queues separately and never treat `isWritable() == true` as license to write unboundedly.
 
-Từ góc nhìn single/multi Reactor, nếu một worker bị dồn backlog thì **các channel cùng worker** dễ chịu tail latency tăng. Tăng số worker đôi khi phân tán áp lực, nhưng cần sửa hành vi phát dữ liệu và giới hạn queue tại nguồn để hệ thống ổn định. Với UDP không có TCP flow control đáng tin cậy, cần chính sách rate limit/drop/retry ở mức protocol.
+From a single/multi-Reactor perspective, if one worker accumulates a backlog, **channels sharing that worker** suffer higher tail latency. Adding workers sometimes spreads pressure, yet fixing emission behavior and bounding queues at the source is needed for stability. For UDP without TCP-style reliable flow control, enforce protocol-level rate limits/drops/retries.
 
-## 10. Làm thí nghiệm để chọn single hay multi Reactor
+## 10. Running Experiments to Choose Single or Multi-Reactor
 
-Một thí nghiệm có thể dùng server ở mục 6.2, kết hợp client phát tải và thu thập metric:
+An experiment can use the server in Section 6.2 together with a load-generating client collecting metrics:
 
-1. **Chuẩn bị môi trường:** cố định máy, CPU quota, JVM/Netty version, cấu hình OS, kích thước payload và giới hạn kết nối.
-2. **Baseline một Reactor:** chạy `single` với 1.000 kết nối giữ mở, trong đó một phần client gửi message. Đo success message/s, p50/p95/p99, error rate, CPU và event loop lag.
-3. **Thay đổi số kết nối:** tăng từ 1.000 lên 5.000 rồi 20.000 với cùng message arrival rate. Điều này chủ yếu kiểm tra chi phí giữ kết nối, không đồng nghĩa tăng tải CPU theo cùng tỷ lệ.
-4. **Thay đổi tốc độ message:** giữ số connection, tăng message/s đến khi p99/timeout/queue tăng mạnh; ghi lại điểm bão hòa.
-5. **Chạy nhiều Reactor:** dùng cấu hình `multi` bốn worker, lặp lại workload tương đương, so kết quả; có thể thử thêm cấu hình worker 2/8 dựa trên máy.
-6. **Thử blocking handler:** tạo tác vụ đồng bộ có độ trễ có kiểm soát trong môi trường thử nghiệm, quan sát tác động đến các connection chung loop; sau đó thử offload với queue có giới hạn. Không đưa tác vụ cố ý block vào môi trường production.
-7. **Thêm TLS và payload lớn:** so riêng thời gian handshake, codec, CPU, throughput và direct memory để hiểu chi phí thật.
+1. **Prepare environment:** fix machine, CPU quota, JVM/Netty versions, OS tuning, payload sizes, and connection limits.
+2. **Single-Reactor baseline:** run `single` with 1,000 open connections where a subset sends messages. Measure successful messages/s, p50/p95/p99, error rate, CPU, and event-loop lag.
+3. **Vary connection count:** scale from 1,000 to 5,000 and 20,000 with the same message arrival rate. This mainly tests connection-maintenance cost rather than scaling CPU proportionally.
+4. **Vary message rate:** keep connections fixed, raise messages/s until p99/timeouts/queues surge; record the saturation point.
+5. **Run multi-Reactor:** use `multi` with four workers, repeat the equivalent workload, compare results; optionally test 2/8 workers depending on hardware.
+6. **Test blocking handler:** simulate a controlled-latency synchronous task in the test environment, observe its effect on connections sharing the loop; then test offloading with bounded queues. Never introduce intentional blocking in production.
+7. **Add TLS and large payloads:** compare handshake time, codecs, CPU, throughput, and direct memory separately to understand real costs.
 
-Bảng dưới đây chỉ là **kỳ vọng mang tính giả thuyết** để định hướng quan sát, không phải số benchmark Netty:
+The table below gives **hypothetical expectations** to guide observation, not Netty benchmark numbers:
 
-| Workload | Một Reactor có thể cho thấy | Nhiều Reactor có thể cho thấy |
+| Workload | Single Reactor may show | Multi-Reactor may show |
 | --- | --- | --- |
-| Ít connection, I/O và xử lý nhẹ | Hiệu năng tốt, dễ cấu hình. | Lợi ích nhỏ, có thêm thread quản lý. |
-| Nhiều connection idle | Vẫn có thể vận hành tốt nếu giới hạn tài nguyên cho phép. | Không đương nhiên lợi hơn. |
-| Nhiều connection hoạt động, codec/TLS dùng CPU | Một loop sớm chạm trần CPU. | Có cơ hội chia I/O/codec qua nhiều core. |
-| Nghiệp vụ blocking trong handler | Tất cả channel chờ khi loop bị chặn. | Chỉ giảm phạm vi ảnh hưởng; vẫn phải loại bỏ blocking. |
-| Database downstream bão hòa | Tăng queue và tail latency. | Tăng số loop không giải quyết giới hạn database. |
-| Outbound queue phình to | Có thể hết bộ nhớ. | Vẫn có thể hết bộ nhớ nếu thiếu backpressure. |
+| Few connections, light I/O and processing | Good performance, simple config. | Minor benefit, extra management threads. |
+| Many idle connections | Can still run well within resource limits. | Not automatically better. |
+| Many active connections, CPU-heavy codec/TLS | One loop hits CPU ceiling early. | Opportunity to spread I/O/codecs across cores. |
+| Blocking business logic in handler | All channels stall when the loop blocks. | Only narrows blast radius; blocking must still be removed. |
+| Saturated downstream database | Growing queues and tail latency. | More loops do not fix database limits. |
+| Swelling outbound queue | Can exhaust memory. | Can still exhaust memory without backpressure. |
 
-**Cẩn thận với benchmark closed-loop:** nếu client luôn đợi response mới gửi request tiếp, khi server chậm thì tốc độ yêu cầu tự giảm. Điều này có thể che mất tail latency trong lúc bão hòa (coordinated omission). Cần công bố arrival rate, số request lỗi/timeout và cách lấy mẫu latency. Phân tích trong khoảng đo ổn định, sau warm-up và nhiều lượt chạy.
+**Beware of closed-loop benchmarks:** if a client always waits for a response before sending the next request, when the server slows down the request rate drops automatically. This hides tail latency during saturation (coordinated omission). Report arrival rate, failed/timed-out requests, and latency sampling methodology. Analyze steady-state windows after warm-up across multiple runs.
 
-## 11. Lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-### Lỗi 1: Dùng một Reactor rồi xử lý toàn bộ nghiệp vụ ngay trong loop
+### Mistake 1: Using Single Reactor and Running All Business Logic Inside the Loop
 
-**Hậu quả:** một handler chậm làm mọi socket khác cùng loop chậm. **Cách sửa:** đo thời gian callback; tách blocking work và đặt giới hạn số task chờ.
+**Consequence:** one slow handler slows down every other socket on the loop. **Fix:** measure callback duration; offload blocking work and cap pending task counts.
 
-### Lỗi 2: Tăng boss thread để mong accept nhanh hơn trên một listener
+### Mistake 2: Increasing Boss Threads Hoping to Accept Faster on One Listener
 
-**Hậu quả:** một listening channel chỉ gắn với một EventLoop tại một thời điểm; các boss loop bổ sung không nhất thiết làm tăng accept throughput. **Cách sửa:** profile accept, worker, backlog và hệ điều hành trước khi đổi cấu hình.
+**Consequence:** one listening channel is bound to one EventLoop at a time; extra boss loops do not necessarily raise accept throughput. **Fix:** profile accept, workers, backlog, and OS before changing configuration.
 
-### Lỗi 3: Tăng worker thread vô hạn
+### Mistake 3: Increasing Worker Threads Unboundedly
 
-**Hậu quả:** context switch, CPU contention, bộ nhớ và queue có thể tăng; latency không chắc giảm. **Cách sửa:** đo với vài cấu hình thực tế, gắn SLO và profile bottleneck.
+**Consequence:** context switches, CPU contention, memory, and queuing can increase; latency is not guaranteed to fall. **Fix:** benchmark a few realistic configurations against SLOs and profile bottlenecks.
 
-### Lỗi 4: Chia sẻ handler có mutable state giữa mọi channel
+### Mistake 4: Sharing a Handler with Mutable State Across All Channels
 
-**Hậu quả:** race condition, dữ liệu session lẫn nhau. **Cách sửa:** per-channel state, immutable data, đồng bộ thích hợp và `@Sharable` chỉ khi an toàn.
+**Consequence:** race conditions, cross-session data corruption. **Fix:** per-channel state, immutable data, proper synchronization, and `@Sharable` only when thread-safe.
 
-### Lỗi 5: Hiểu “bất đồng bộ” là “viết không bao giờ đầy”
+### Mistake 5: Treating “Asynchronous” as “Writes Never Fill Up”
 
-**Hậu quả:** pending writes và hàng đợi tăng không giới hạn; OutOfMemory hoặc timeout. **Cách sửa:** backpressure, watermarks, bounded queues, giới hạn inflight, dừng đọc/giảm tốc khi cần.
+**Consequence:** pending writes and queues grow without bound; OutOfMemory or timeouts. **Fix:** backpressure, watermarks, bounded queues, in-flight limits, pause reading/throttle when needed.
 
-### Lỗi 6: Giữ ByteBuf sau khi handler auto-release
+### Mistake 6: Retaining a ByteBuf After a Handler Auto-Releases It
 
-**Hậu quả:** truy cập buffer đã giải phóng hoặc leak do retain/release không cân. **Cách sửa:** xác định ownership, copy/retain an toàn và release đúng vòng đời.
+**Consequence:** accessing freed memory or leaks from unbalanced retain/release. **Fix:** define ownership, safely copy/retain, and release along the proper lifecycle.
 
-### Lỗi 7: Gọi `sync()` trong event loop để chờ kết quả ghi
+### Mistake 7: Calling `sync()` Inside the Event Loop to Wait for a Write Result
 
-**Hậu quả:** chặn hoặc gây deadlock/exception. **Cách sửa:** dùng `ChannelFutureListener`; chỉ dùng blocking wait từ luồng khởi động hoặc thread độc lập khi thực sự cần.
+**Consequence:** blocks or causes deadlock/exceptions. **Fix:** use `ChannelFutureListener`; use blocking waits only on startup threads or independent threads when truly needed.
 
-## 12. Kiểm thử với EmbeddedChannel
+## 12. Testing with EmbeddedChannel
 
-`EmbeddedChannel` kiểm tra handler/codec **không cần socket**, rất phù hợp để xác thực framing, thứ tự xử lý và quản lý `ByteBuf` trước khi benchmark. Ví dụ hai đoạn TCP inbound tạo thành một frame:
+`EmbeddedChannel` tests handlers/codecs **without sockets**, making it well suited to verify framing, handler order, and `ByteBuf` management before benchmarking. Example of two inbound TCP fragments forming one frame:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -557,7 +557,7 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
-// Đặt trong một phương thức @Test của JUnit 5.
+// Place inside a JUnit 5 @Test method.
 EmbeddedChannel channel = new EmbeddedChannel(
     new LineBasedFrameDecoder(128)
 );
@@ -565,7 +565,7 @@ EmbeddedChannel channel = new EmbeddedChannel(
 channel.writeInbound(
     Unpooled.copiedBuffer("one ", StandardCharsets.UTF_8)
 );
-assertNull(channel.readInbound()); // Chưa có '\n'.
+assertNull(channel.readInbound()); // No '\n' yet.
 
 channel.writeInbound(
     Unpooled.copiedBuffer("message\n", StandardCharsets.UTF_8)
@@ -577,26 +577,26 @@ try {
         "one message", frame.toString(StandardCharsets.UTF_8)
     );
 } finally {
-    frame.release();              // Caller nhận quyền sở hữu.
+    frame.release();              // Caller receives ownership.
     channel.finishAndReleaseAll();
 }
 ```
 
-Kiểm thử nên mở rộng sang frame quá dài, decoder exception, partial write ở logic ứng dụng, handler nhận lỗi, luồng nhiệm vụ ngoài EventLoop và đóng channel. **EmbeddedChannel không dùng để đo khả năng multi-core, tốc độ mạng, TCP retransmission hay TLS handshake thực tế**, vì nó không chạy qua socket và selector thật; chọn số Reactor phải có benchmark client/server thực.
+Testing should extend to oversized frames, decoder exceptions, partial writes in application logic, error handlers, off-EventLoop tasks, and channel closure. **`EmbeddedChannel` cannot test multi-core scaling, network speed, TCP retransmission, or real TLS handshakes**, since it does not run over real sockets and selectors; choosing Reactor counts requires real client/server benchmarks.
 
-## 13. Câu hỏi ôn tập và bài thực hành
+## 13. Review Questions and Practice Exercise
 
-1. **Một Reactor có thể phục vụ 10.000 kết nối TCP không?** Có thể, nếu tài nguyên và lượng công việc mỗi callback cho phép; không bắt buộc mỗi kết nối một thread.
-2. **Một Reactor có thể có thêm business worker thread không?** Có. Số Reactor tính theo vòng lặp điều phối I/O, không phải tổng số thread của tiến trình.
-3. **Boss và worker group khác nhau như thế nào?** Boss nhận kết nối TCP, worker xử lý I/O của các accepted channel sau khi được đăng ký.
-4. **Một accepted Channel có đồng thời được nhiều worker EventLoop xử lý hay không?** Trong mô hình Netty thông thường, nó gắn với một EventLoop, giúp callback I/O theo kênh được tuần tự.
-5. **Thêm boss từ 1 lên 8 có luôn làm accept nhanh 8 lần không?** Không. Với một listening channel, chỉ một loop trực tiếp quản lý channel đó.
-6. **Vì sao nhiều Reactor vẫn có thể nghẽn?** Vì vẫn có giới hạn CPU, network, TLS, hàng đợi, DB và lỗi thiết kế handler blocking.
-7. **Khi thêm executor cho business logic, điều gì có thể mất?** Thứ tự hoàn thành mặc định nếu cho phép xử lý song song; phải quản lý ordering và ownership buffer.
-8. **ByteBuf cần xử lý thế nào khi task chạy ngoài EventLoop?** Copy hoặc retain trước khi callback kết thúc, release khi task xong và kiểm soát race.
-9. **Số channel và số request in-flight khác nhau thế nào?** Một channel có thể idle hoặc có nhiều request theo giao thức; không suy ra nhau trực tiếp.
-10. **Vì sao không dùng `EmbeddedChannel` để kết luận 4 Reactor nhanh hơn 1 Reactor?** Vì đó là công cụ test pipeline logic, không phải network benchmark thực.
+1. **Can a single Reactor serve 10,000 TCP connections?** Yes, if resources and per-callback work allow; one thread per connection is not mandatory.
+2. **Can a single Reactor also have separate business worker threads?** Yes. Reactor count measures I/O dispatch loops, not the total threads in the process.
+3. **How do boss and worker groups differ?** Boss accepts TCP connections; workers handle I/O for accepted channels once registered.
+4. **Is one accepted Channel processed concurrently by multiple worker EventLoops?** In the standard Netty model, it binds to one EventLoop, keeping per-channel I/O callbacks sequential.
+5. **Does increasing boss threads from 1 to 8 make accept 8× faster?** No. With a single listening channel, only one loop directly manages that channel.
+6. **Why can multi-Reactor still bottleneck?** Because CPU, network, TLS, queues, DB limits, and blocking-handler bugs still apply.
+7. **When adding an executor for business logic, what can be lost?** Default completion order if parallel execution is allowed; ordering and buffer ownership must be managed.
+8. **How must ByteBuf be handled when tasks run off the EventLoop?** Copy or retain before the callback exits, release when the task finishes, and guard against races.
+9. **How do channel count and in-flight request count differ?** A channel can be idle or carry multiple requests depending on protocol; one does not directly imply the other.
+10. **Why not use `EmbeddedChannel` to conclude 4 Reactors are faster than 1 Reactor?** Because it is a pipeline-logic test tool, not a real network benchmark.
 
-**Bài thực hành:** xây dựng cùng một giao thức TCP echo có length-prefixed frame và giới hạn 64 KiB; triển khai ba chế độ: (a) một Reactor, (b) một Reactor + executor nghiệp vụ bounded, (c) boss + nhiều worker Reactors. Dùng client duy trì 2.000 kết nối, tăng tải message/s trong từng cấu hình và ghi p50/p95/p99, RPS thành công, CPU theo core, lag của EventLoop, memory và queue depth. Sau đó thêm một tác vụ nghiệp vụ tốn 20 ms, quan sát tail latency của các connection dùng chung loop; cuối cùng bổ sung backpressure và mô tả điều kiện hệ thống bắt đầu từ chối request.
+**Hands-on exercise:** build the same length-prefixed TCP echo protocol with a 64 KiB cap; implement three modes: (a) single Reactor, (b) single Reactor + bounded business executor, (c) boss + multiple worker Reactors. Use a client maintaining 2,000 connections, increase message/s load in each configuration, and record p50/p95/p99, success RPS, per-core CPU, EventLoop lag, memory, and queue depth. Then add a 20 ms business task and observe tail latency on connections sharing a loop; finally add backpressure and describe the conditions under which the system starts rejecting requests.
 
-**Kết luận học thuật:** một Reactor và nhiều Reactor đều theo nguyên tắc xử lý I/O dựa trên sự kiện, khác nhau ở **số vòng lặp, cách nhận/phân công kết nối và khả năng song song xử lý I/O trên nhiều core**. Trong Netty, lựa chọn nằm ở cấu hình `EventLoopGroup`/`ServerBootstrap`, thiết kế pipeline và executor, rồi được xác nhận bằng số đo **latency, throughput, concurrency, lỗi và bộ nhớ**.
+**Academic conclusion:** both single Reactor and multi-Reactor follow event-driven I/O principles, differing in **loop count, how connections are accepted/assigned, and multi-core I/O parallelism**. In Netty, the choice lies in `EventLoopGroup`/`ServerBootstrap` configuration, pipeline and executor design, and is validated through measurements of **latency, throughput, concurrency, errors, and memory**.

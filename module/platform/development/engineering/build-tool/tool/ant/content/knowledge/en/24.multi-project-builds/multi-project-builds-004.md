@@ -1,25 +1,25 @@
-# Điều phối tập dự án con bằng `subant`
+# Orchestrating Multiple Subprojects with `subant`
 
-Khi một hệ thống Java được chia thành nhiều dự án con, mỗi dự án thường có `build.xml` riêng. Ví dụ, một ứng dụng có thể gồm module `core`, `service`, `web` và `cli`. Mỗi module có thể biên dịch hoặc đóng gói độc lập, nhưng nhóm vẫn cần một cách gọi các bước build trên toàn bộ hệ thống.
+When a Java system is split into multiple subprojects, each project usually has its own `build.xml`. For example, an application might consist of the `core`, `service`, `web`, and `cli` modules. Each module can be compiled or packaged independently, yet the team still needs a way to invoke build steps across the entire system.
 
-Apache Ant cung cấp task `<subant>` để điều phối nhiều build file con. Thay vì viết một task `<ant>` riêng cho từng module, build file cấp cao có thể xác định một tập dự án con, rồi yêu cầu Ant chạy cùng một target trên từng dự án trong tập đó.
+Apache Ant provides the `<subant>` task to orchestrate multiple child build files. Instead of writing a separate `<ant>` task for each module, a top-level build file can define a set of subprojects and instruct Ant to run the same target on each project in that set.
 
-`subant` đặc biệt hữu ích khi các dự án con tuân theo một quy ước chung, chẳng hạn đều có target `clean`, `compile`, `test` và `package`. Build file gốc có thể gọi các target đó trên nhiều module bằng một cấu hình ngắn gọn.
+`subant` is especially useful when subprojects follow a shared convention, such as all having `clean`, `compile`, `test`, and `package` targets. The root build file can invoke those targets across many modules with a concise configuration.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt `<subant>` với `<ant>` và `<antcall>`.
-- Chọn dự án con bằng `buildpath`, `fileset` hoặc `dirset`.
-- Gọi một target trên từng build file con.
-- Dùng `genericantfile` khi các dự án dùng chung tên build file khác `build.xml`.
-- Truyền property và reference từ build cha xuống build con.
-- Kiểm soát `inheritall`, `inheritrefs` và `failonerror`.
-- Tổ chức thứ tự build giữa các module có quan hệ phụ thuộc.
-- Xây dựng build file gốc để điều phối clean, compile, test và package cho nhiều dự án.
+- Distinguish `<subant>` from `<ant>` and `<antcall>`.
+- Select subprojects using `buildpath`, `fileset`, or `dirset`.
+- Invoke a target on each child build file.
+- Use `genericantfile` when projects share a build file name other than `build.xml`.
+- Pass properties and references from a parent build to child builds.
+- Control `inheritall`, `inheritrefs`, and `failonerror`.
+- Organize build order across modules with dependency relationships.
+- Build a root build file to orchestrate clean, compile, test, and package across multiple projects.
 
-## 1. Vì sao cần điều phối nhiều dự án con?
+## 1. Why Orchestrate Multiple Subprojects?
 
-Một dự án nhỏ có thể chỉ có một build file:
+A small project may only have a single build file:
 
 ```text
 hello-app/
@@ -27,11 +27,11 @@ hello-app/
 └── src/
 ```
 
-Khi ứng dụng lớn dần, nhóm có thể tách mã nguồn thành nhiều module độc lập:
+As the application grows, the team may split the source code into multiple independent modules:
 
 ```text
 platform/
-├── build.xml                 # build file điều phối
+├── build.xml                 # orchestrating build file
 └── modules/
     ├── core/
     │   └── build.xml
@@ -43,16 +43,16 @@ platform/
         └── build.xml
 ```
 
-Mỗi module có thể quản lý mã nguồn, dependency, thư mục đầu ra và target riêng. Ví dụ:
+Each module can manage its own source code, dependencies, output directories, and targets. For example:
 
-- `core` chứa mô hình dữ liệu và logic nền tảng.
-- `service` sử dụng `core` để cung cấp nghiệp vụ.
-- `web` sử dụng `service` để cung cấp giao diện HTTP.
-- `cli` sử dụng `core` hoặc `service` để cung cấp giao diện dòng lệnh.
+- `core` contains data models and foundational logic.
+- `service` uses `core` to provide business operations.
+- `web` uses `service` to provide an HTTP interface.
+- `cli` uses `core` or `service` to provide a command-line interface.
 
-Nếu không có task điều phối, build file gốc phải gọi từng build file con một cách thủ công. Khi số module tăng, danh sách lời gọi trở nên dài và khó cập nhật.
+Without an orchestration task, the root build file must invoke each child build file manually. As the number of modules increases, the list of invocations becomes long and hard to maintain.
 
-`subant` cho phép mô tả tập dự án con một lần và thực hiện target trên từng dự án:
+`subant` allows declaring the set of subprojects once and executing a target on each project:
 
 ```xml
 <subant target="compile">
@@ -62,22 +62,22 @@ Nếu không có task điều phối, build file gốc phải gọi từng build
 </subant>
 ```
 
-Ant tìm các build file khớp mẫu và gọi target `compile` trong từng build file đó.
+Ant finds the build files matching the pattern and invokes the `compile` target in each of those build files.
 
-## 2. `subant` là gì?
+## 2. What Is `subant`?
 
-`<subant>` là task lõi của Apache Ant, dùng để chạy một target trên một tập build project con. Task này được thiết kế cho các hệ thống có nhiều build file và có thể lặp qua những dự án được xác định bởi một build path.
+`<subant>` is a core task of Apache Ant used to run a target across a set of child build projects. This task is designed for systems with multiple build files and can iterate over projects defined by a build path.
 
-Về khái niệm, `subant` thực hiện các bước:
+Conceptually, `subant` performs the following steps:
 
-1. Đọc tập đường dẫn hoặc build file con được khai báo.
-2. Xác định build file của từng dự án con.
-3. Khởi tạo một Ant project con cho từng build file.
-4. Truyền các property/reference theo cấu hình kế thừa.
-5. Gọi target được chỉ định trong từng project con.
-6. Xử lý lỗi theo thuộc tính `failonerror`.
+1. Reads the declared set of paths or child build files.
+2. Determines the build file for each subproject.
+3. Initializes a child Ant project for each build file.
+4. Passes properties/references according to the inheritance configuration.
+5. Invokes the specified target in each child project.
+6. Handles errors according to the `failonerror` attribute.
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="compile-all">
@@ -89,21 +89,21 @@ Ví dụ:
 </target>
 ```
 
-Nếu thư mục `modules` có bốn build file tương ứng với `core`, `service`, `web` và `cli`, Ant sẽ gọi target `compile` trong từng project con được chọn.
+If the `modules` directory has four build files corresponding to `core`, `service`, `web`, and `cli`, Ant will invoke the `compile` target in each selected child project.
 
-`subant` không tự hiểu cấu trúc module hay phân tích dependency giữa các module. Nó điều phối các build file theo tập đường dẫn và thứ tự được cung cấp. Việc xác định module nào phải build trước vẫn cần được thiết kế trong build file gốc.
+`subant` does not automatically understand module structure or analyze dependencies between modules. It orchestrates build files according to the provided set of paths and order. Determining which module must be built first still needs to be designed in the root build file.
 
-## 3. Phân biệt `subant`, `ant` và `antcall`
+## 3. Distinguishing `subant`, `ant`, and `antcall`
 
-Ba task có mục đích khác nhau:
+The three tasks have different purposes:
 
-| Task | Phạm vi | Cách sử dụng |
+| Task | Scope | How it is used |
 |---|---|---|
-| `<antcall>` | Gọi target khác trong cùng build project. | Chuyển sang target khác trong build file hiện tại. |
-| `<ant>` | Gọi một build file/project con cụ thể. | Chạy một target của một project con. |
-| `<subant>` | Gọi target trên nhiều build project con. | Lặp qua build path và chạy cùng target ở từng project. |
+| `<antcall>` | Invoke another target within the same build project. | Switch to another target in the current build file. |
+| `<ant>` | Invoke a specific child build file/project. | Run a target of a single child project. |
+| `<subant>` | Invoke a target across multiple child build projects. | Iterate over a build path and run the same target in each project. |
 
-### 3.1. `antcall`: gọi target trong cùng project
+### 3.1. `antcall`: Invoking a Target in the Same Project
 
 ```xml
 <target name="prepare">
@@ -116,9 +116,9 @@ Ba task có mục đích khác nhau:
 </target>
 ```
 
-`antcall` tạo một lần thực thi target khác trong cùng build project. Nó không tìm các build file trong thư mục con.
+`antcall` creates another target execution within the same build project. It does not look for build files in subdirectories.
 
-### 3.2. `ant`: gọi một project con cụ thể
+### 3.2. `ant`: Invoking a Specific Child Project
 
 ```xml
 <target name="compile-core">
@@ -126,9 +126,9 @@ Ba task có mục đích khác nhau:
 </target>
 ```
 
-Task `ant` phù hợp khi build file gốc cần gọi một project con cụ thể hoặc cần truyền cấu hình riêng cho một lần gọi.
+The `ant` task is appropriate when the root build file needs to invoke a specific child project or pass dedicated configuration for one invocation.
 
-### 3.3. `subant`: gọi nhiều project con
+### 3.3. `subant`: Invoking Multiple Child Projects
 
 ```xml
 <target name="compile-modules">
@@ -140,15 +140,15 @@ Task `ant` phù hợp khi build file gốc cần gọi một project con cụ th
 </target>
 ```
 
-Task `subant` phù hợp khi nhiều project con có cùng quy ước target. Nó giúp tránh lặp nhiều task `<ant>` tương tự nhau.
+The `subant` task fits when multiple child projects follow the same target convention. It helps avoid repeating many similar `<ant>` tasks.
 
-## 4. Chọn dự án con bằng `buildpath`
+## 4. Selecting Subprojects with `buildpath`
 
-`buildpath` xác định những thư mục hoặc build file mà `subant` sẽ xử lý. Có thể khai báo bằng thuộc tính, reference hoặc phần tử lồng nhau.
+`buildpath` specifies the directories or build files that `subant` will process. It can be declared using an attribute, a reference, or nested elements.
 
-### 4.1. Dùng `fileset` để chọn build file
+### 4.1. Using `fileset` to Select Build Files
 
-Đây là cách phổ biến khi mỗi module có một file tên `build.xml`:
+This is the common approach when each module has a file named `build.xml`:
 
 ```xml
 <subant target="compile">
@@ -158,9 +158,9 @@ Task `subant` phù hợp khi nhiều project con có cùng quy ước target. N�
 </subant>
 ```
 
-`fileset` chọn các tệp `build.xml` nằm ngay trong thư mục con trực tiếp của `modules`.
+`fileset` selects `build.xml` files located directly inside immediate subdirectories of `modules`.
 
-Ví dụ, với cấu trúc:
+For example, with the structure:
 
 ```text
 modules/
@@ -170,9 +170,9 @@ modules/
 └── cli/build.xml
 ```
 
-mẫu `*/build.xml` chọn cả bốn build file.
+the pattern `*/build.xml` selects all four build files.
 
-Nếu chỉ muốn điều phối một nhóm module, có thể liệt kê mẫu cụ thể:
+If you only want to orchestrate a subset of modules, you can list specific patterns:
 
 ```xml
 <subant target="test">
@@ -183,7 +183,7 @@ Nếu chỉ muốn điều phối một nhóm module, có thể liệt kê mẫu
 </subant>
 ```
 
-Hoặc loại một module khỏi tập được chọn:
+Or exclude a module from the selected set:
 
 ```xml
 <subant target="package">
@@ -194,11 +194,11 @@ Hoặc loại một module khỏi tập được chọn:
 </subant>
 ```
 
-Mẫu được tính tương đối với thư mục `dir` của FileSet. Nếu cấu trúc module có nhiều cấp, điều chỉnh mẫu `include` cho phù hợp, ví dụ `**/build.xml`.
+Patterns are evaluated relative to the FileSet's `dir` directory. If the module structure has multiple levels, adjust the `include` pattern accordingly, such as `**/build.xml`.
 
-### 4.2. Dùng `dirset` để chọn thư mục dự án
+### 4.2. Using `dirset` to Select Project Directories
 
-Nếu các project con đều có build file tên mặc định `build.xml`, có thể chọn các thư mục bằng `dirset`:
+If all child projects have a build file with the default name `build.xml`, you can select the directories using `dirset`:
 
 ```xml
 <subant target="compile">
@@ -210,13 +210,13 @@ Nếu các project con đều có build file tên mặc định `build.xml`, có
 </subant>
 ```
 
-Mỗi thư mục được chọn được xem như một dự án con. Ant tìm build file theo tên được chỉ định bởi `genericantfile`, mặc định là `build.xml`.
+Each selected directory is treated as a subproject. Ant looks for the build file by the name specified in `genericantfile`, which defaults to `build.xml`.
 
-`dirset` phù hợp khi bạn muốn mô tả tập thư mục module. `fileset` phù hợp khi muốn chọn chính xác từng build file, nhất là khi build file có tên khác nhau hoặc nằm ở vị trí không đồng nhất.
+`dirset` is suited when you want to describe a set of module directories. `fileset` is suited when you want to select each build file directly, especially when build files have different names or sit at non-uniform locations.
 
-### 4.3. Dùng `buildpath` lồng nhau
+### 4.3. Using Nested `buildpath`
 
-Có thể khai báo rõ từng vị trí bằng path element:
+You can explicitly declare each location using path elements:
 
 ```xml
 <subant target="clean">
@@ -228,11 +228,11 @@ Có thể khai báo rõ từng vị trí bằng path element:
 </subant>
 ```
 
-Mỗi path element ở đây là thư mục chứa build file con. Cách khai báo tường minh hữu ích khi chỉ có một số module cố định và thứ tự cần được kiểm soát.
+Each path element here is a directory containing a child build file. Explicit declaration is useful when there is a fixed set of modules and order must be controlled.
 
-### 4.4. Dùng `buildpathref`
+### 4.4. Using `buildpathref`
 
-Nếu nhiều target dùng chung một tập module, có thể khai báo path một lần bằng `id` rồi tham chiếu:
+If multiple targets share the same set of modules, you can declare a path once with `id` and reference it:
 
 ```xml
 <path id="all.modules">
@@ -250,13 +250,13 @@ Nếu nhiều target dùng chung một tập module, có thể khai báo path m�
 </target>
 ```
 
-`buildpathref` trỏ đến một path đã khai báo. Cách này giúp tập dự án con nhất quán giữa các target và tránh lặp danh sách thư mục.
+`buildpathref` points to a previously declared path. This keeps the set of subprojects consistent across targets and avoids duplicating the directory list.
 
-## 5. `genericantfile` và tên build file của dự án con
+## 5. `genericantfile` and Subproject Build File Names
 
-Mặc định, khi build path chứa thư mục, `subant` tìm build file tên `build.xml` trong mỗi thư mục. Nếu các module dùng cùng một tên khác, có thể chỉ định bằng `genericantfile`.
+By default, when the build path contains directories, `subant` looks for a build file named `build.xml` in each directory. If modules share a different name, it can be specified with `genericantfile`.
 
-Ví dụ, mỗi module có tệp `module-build.xml`:
+For example, each module has a file `module-build.xml`:
 
 ```text
 modules/
@@ -265,7 +265,7 @@ modules/
 └── web/module-build.xml
 ```
 
-Build file gốc:
+Root build file:
 
 ```xml
 <subant target="compile" genericantfile="module-build.xml">
@@ -277,18 +277,18 @@ Build file gốc:
 </subant>
 ```
 
-`genericantfile` là tên build file được dùng chung tương đối với từng thư mục dự án con. Nếu mỗi module có một build file riêng và được chọn trực tiếp bằng FileSet, bạn có thể để `subant` xử lý các đường dẫn build file đã chọn.
+`genericantfile` is the shared build file name relative to each subproject directory. If each module has its own build file selected directly by a FileSet, you can let `subant` process the selected build file paths.
 
-Hãy phân biệt:
+Distinguish:
 
-- **Build path là thư mục:** Ant cần tên build file để tìm trong mỗi thư mục; mặc định là `build.xml`, có thể đổi bằng `genericantfile`.
-- **Build path là các build file:** FileSet có thể chọn trực tiếp từng file cần chạy.
+- **Build path consists of directories:** Ant needs a build file name to look up inside each directory; defaults to `build.xml`, changeable via `genericantfile`.
+- **Build path consists of build files:** A FileSet can directly select each file to run.
 
-Không nên khai báo `genericantfile` không khớp với cấu trúc thư mục. Nếu Ant không tìm thấy file, hãy kiểm tra build path và tên file trước khi điều tra target bên trong.
+Do not specify a `genericantfile` that does not match the directory layout. If Ant cannot find the file, check the build path and file name before investigating targets inside.
 
-## 6. Gọi target trong project con
+## 6. Invoking Targets in Child Projects
 
-Thuộc tính `target` xác định target sẽ được gọi ở từng project con:
+The `target` attribute specifies the target to be invoked in each child project:
 
 ```xml
 <subant target="test" failonerror="true">
@@ -298,7 +298,7 @@ Thuộc tính `target` xác định target sẽ được gọi ở từng projec
 </subant>
 ```
 
-Mỗi build file con cần có target tương ứng hoặc có target mặc định phù hợp nếu bạn không chỉ định `target`. Với một quy ước build nhiều module, nên chuẩn hóa các target cơ bản như:
+Each child build file needs a matching target or an appropriate default target if you omit `target`. For a multi-module build convention, standardize basic targets such as:
 
 ```text
 clean
@@ -308,7 +308,7 @@ test
 package
 ```
 
-Ví dụ build file con:
+Example child build file:
 
 ```xml
 <project name="core" default="package" basedir=".">
@@ -337,7 +337,7 @@ Ví dụ build file con:
 </project>
 ```
 
-Build file gốc có thể gọi target `package` trên tất cả module:
+The root build file can invoke the `package` target across all modules:
 
 ```xml
 <target name="package-all">
@@ -349,13 +349,13 @@ Build file gốc có thể gọi target `package` trên tất cả module:
 </target>
 ```
 
-Mỗi project con tự xử lý dependency nội bộ trong build file của nó. `subant` chỉ đảm nhiệm việc gọi target đã chọn trên các project trong tập.
+Each child project handles internal dependencies in its own build file. `subant` is only responsible for invoking the selected target across projects in the set.
 
-## 7. Truyền property từ build cha xuống build con
+## 7. Passing Properties from Parent Build to Child Builds
 
-Build file gốc thường có các giá trị chung như version phát hành, mức Java, môi trường build hoặc thư mục đầu ra. `subant` có thể truyền property xuống các project con.
+The root build file often holds shared values such as release version, Java level, build environment, or output directory. `subant` can pass properties down to child projects.
 
-Ví dụ build file gốc:
+Example root build file:
 
 ```xml
 <project name="platform-build" default="compile-all">
@@ -374,7 +374,7 @@ Ví dụ build file gốc:
 </project>
 ```
 
-Trong project con, có thể dùng các property được truyền:
+In the child project, the passed properties can be used:
 
 ```xml
 <project name="core" default="compile">
@@ -391,21 +391,21 @@ Trong project con, có thể dùng các property được truyền:
 </project>
 ```
 
-Property được truyền vào project con đã tồn tại trước khi các khai báo mặc định cùng tên trong project con được xử lý. Vì property Ant thông thường bất biến, giá trị truyền từ cha sẽ được giữ lại.
+Properties passed into the child project already exist before default declarations with the same name in the child project are processed. Because regular Ant properties are immutable, the value passed from the parent is retained.
 
-### 7.1. Truyền property qua dòng lệnh
+### 7.1. Passing Properties via Command Line
 
-Có thể truyền một giá trị cho build cha:
+You can pass a value to the parent build:
 
 ```bash
 ant -Drelease.version=2.3.0 -Djava.release=17 compile-all
 ```
 
-Build cha truyền các giá trị đó xuống các build con bằng nested `<property>`. Cách này hữu ích khi CI cần bảo đảm mọi module dùng cùng version và cùng mức Java.
+The parent build passes those values down to child builds using nested `<property>`. This is useful when CI needs to ensure all modules use the same version and Java level.
 
 ### 7.2. `inheritall`
 
-Thuộc tính `inheritall` quyết định việc truyền các property của project cha sang project con.
+The `inheritall` attribute controls passing properties from the parent project to the child project.
 
 ```xml
 <subant target="compile" inheritall="true">
@@ -415,9 +415,9 @@ Thuộc tính `inheritall` quyết định việc truyền các property của p
 </subant>
 ```
 
-`inheritall` mặc định là `true`. Khi bật, các property của project cha được truyền sang project con. Khi đặt `false`, việc kế thừa property thông thường bị giới hạn; các user property được truyền từ dòng lệnh vẫn có cơ chế kế thừa riêng. Nếu project con cần những giá trị cụ thể, có thể truyền rõ bằng nested `<property>`.
+`inheritall` defaults to `true`. When enabled, properties of the parent project are passed to the child project. When set to `false`, inheritance of regular properties is restricted; user properties passed from the command line still follow their own inheritance rules. If a child project needs specific values, they can be passed explicitly using nested `<property>`.
 
-Ví dụ chủ động giới hạn property:
+Example actively restricting properties:
 
 ```xml
 <subant target="compile" inheritall="false">
@@ -429,19 +429,19 @@ Ví dụ chủ động giới hạn property:
 </subant>
 ```
 
-Khi dùng `inheritall="false"`, build file con nhận các property được truyền rõ ràng và user property theo quy tắc của Ant. Cách này giúp giảm sự phụ thuộc ngầm vào toàn bộ cấu hình của build cha.
+When using `inheritall="false"`, the child build file receives explicitly passed properties and user properties according to Ant rules. This reduces implicit dependency on the entire parent build configuration.
 
-### 7.3. Property được khai báo lại trong project con
+### 7.3. Properties Redeclared in Child Projects
 
-Property Ant không thể bị ghi đè sau khi đã đặt. Vì vậy, nếu build cha truyền `release.version=2.3.0`, khai báo mặc định `release.version=dev` trong project con không thay thế giá trị đó.
+Ant properties cannot be overridden once set. Therefore, if the parent build passes `release.version=2.3.0`, a default declaration `release.version=dev` in the child project does not replace that value.
 
-Đây là cách hữu ích để project con có giá trị mặc định khi chạy độc lập, đồng thời nhận giá trị chung khi được build từ project cha.
+This is a useful way for a child project to have default values when run standalone while receiving shared values when built from the parent project.
 
-## 8. Truyền reference và `inheritrefs`
+## 8. Passing References and `inheritrefs`
 
-Ngoài property, Ant còn có reference như `path`, `fileset`, `mapper` hoặc datatype có `id`. Có thể điều khiển việc truyền reference từ project cha sang project con bằng `inheritrefs`.
+Besides properties, Ant has references such as `path`, `fileset`, `mapper`, or datatypes with an `id`. Passing references from the parent project to child projects can be controlled using `inheritrefs`.
 
-Mặc định, `inheritrefs` là `false`. Nếu muốn project con nhận các reference từ project cha, có thể bật:
+By default, `inheritrefs` is `false`. If you want child projects to receive references from the parent project, enable it:
 
 ```xml
 <path id="shared.tools.classpath">
@@ -455,7 +455,7 @@ Mặc định, `inheritrefs` là `false`. Nếu muốn project con nhận các r
 </subant>
 ```
 
-Trong project con, reference có thể được dùng theo ID nếu nó được truyền và datatype có thể chia sẻ/copy theo cơ chế reference của Ant:
+In the child project, the reference can be used by ID if it was passed and the datatype can be shared/copied by Ant's reference mechanism:
 
 ```xml
 <target name="compile">
@@ -465,15 +465,15 @@ Trong project con, reference có thể được dùng theo ID nếu nó được
 </target>
 ```
 
-Không nên bật `inheritrefs` một cách máy móc. Reference có thể mang trạng thái hoặc chứa đường dẫn phụ thuộc vào thư mục của project cha. Khi project con dùng chung ID với reference riêng, có thể phát sinh xung đột hoặc kết quả khó hiểu.
+Do not enable `inheritrefs` mechanically. References may carry state or contain paths dependent on the parent project's directory. When a child project shares an ID with its own reference, collisions or confusing results can occur.
 
-Với cấu hình classpath, thường dễ bảo trì hơn nếu mỗi project con tự tạo reference dựa trên thư viện và thư mục của chính nó. Chỉ truyền reference khi có một tài nguyên thực sự dùng chung và đường dẫn của nó có ý nghĩa đối với tất cả project con.
+For classpath configuration, it is usually easier to maintain if each child project constructs its own references from its own libraries and directories. Pass references only when a resource is truly shared and its paths make sense for all child projects.
 
-## 9. Kiểm soát lỗi bằng `failonerror`
+## 9. Controlling Errors with `failonerror`
 
-`failonerror` quyết định điều gì xảy ra khi một build con thất bại.
+`failonerror` determines what happens when a child build fails.
 
-Mặc định, `failonerror="true"`. Nếu một project con không chạy được target hoặc target trả lỗi, task `subant` báo lỗi và build cha thất bại.
+By default, `failonerror="true"`. If a child project cannot run the target or the target returns an error, the `subant` task reports an error and the parent build fails.
 
 ```xml
 <subant target="test" failonerror="true">
@@ -483,9 +483,9 @@ Mặc định, `failonerror="true"`. Nếu một project con không chạy đư�
 </subant>
 ```
 
-Đây thường là lựa chọn phù hợp cho build tích hợp: nếu một module bắt buộc không biên dịch hoặc test thất bại, toàn bộ build cần được đánh dấu thất bại.
+This is usually the right choice for integration builds: if a required module fails to compile or fails tests, the entire build must be marked as failed.
 
-Có thể đặt `failonerror="false"` để không dừng toàn bộ quá trình khi một project con lỗi:
+You can set `failonerror="false"` so the entire process does not stop when one child project errors:
 
 ```xml
 <subant target="test" failonerror="false">
@@ -495,15 +495,15 @@ Có thể đặt `failonerror="false"` để không dừng toàn bộ quá trìn
 </subant>
 ```
 
-Chế độ này có thể hữu ích khi muốn chạy tiếp các module khác để thu thập thêm kết quả. Tuy nhiên, cần có cách tổng hợp và hiển thị lỗi rõ ràng; nếu không, build cha có thể kết thúc mà người dùng không nhận ra một module đã thất bại.
+This mode can be useful when you want to continue running other modules to gather more results. However, there must be a clear way to aggregate and surface failures; otherwise, the parent build may finish without users noticing that a module failed.
 
-Với build phát hành, thông thường nên giữ `failonerror="true"` để không tạo artifact tổng hợp từ một tập module không đầy đủ.
+For release builds, it is normally best to keep `failonerror="true"` so you do not produce an aggregated artifact from an incomplete set of modules.
 
-## 10. Thư mục cơ sở của project con
+## 10. Base Directory of Child Projects
 
-Mỗi build file có thể có thuộc tính `basedir` trong phần tử `<project>`. Khi được gọi từ `subant`, thư mục cơ sở của project con ảnh hưởng đến cách phân giải đường dẫn tương đối trong build file đó.
+Each build file can have a `basedir` attribute on its `<project>` element. When invoked from `subant`, the child project's base directory affects how relative paths are resolved inside that build file.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="core" default="compile" basedir=".">
@@ -512,7 +512,7 @@ Ví dụ:
 </project>
 ```
 
-Mặc định, `subant` sử dụng thư mục chứa build file con làm cơ sở cho project đó. Thuộc tính `useNativeBasedir="true"` cho phép sử dụng `basedir` được khai báo trong build file con:
+By default, `subant` uses the directory containing the child build file as the base for that project. The `useNativeBasedir="true"` attribute allows using the `basedir` declared in the child build file itself:
 
 ```xml
 <subant target="compile" useNativeBasedir="true">
@@ -522,23 +522,23 @@ Mặc định, `subant` sử dụng thư mục chứa build file con làm cơ s�
 </subant>
 ```
 
-Thuộc tính này hữu ích khi build file con được đặt ở một thư mục nhưng cố ý dùng một thư mục cơ sở khác. Nếu không có nhu cầu đó, giữ cách phân giải mặc định giúp mỗi module hoạt động tương đối độc lập với vị trí gọi nó.
+This attribute is useful when a child build file sits in one directory but intentionally uses a different base directory. Without that need, keeping the default resolution helps each module operate relatively independently of where it is invoked from.
 
-Khi đường dẫn trong project con bị sai chỉ khi chạy từ build cha, hãy kiểm tra `basedir`, vị trí thực tế của build file và `useNativeBasedir`.
+When paths in a child project are wrong only when run from the parent build, check `basedir`, the actual location of the build file, and `useNativeBasedir`.
 
-## 11. Thứ tự chạy các project con
+## 11. Execution Order of Child Projects
 
-`subant` xử lý các mục trong build path theo thứ tự được cung cấp. Nó không tự phân tích quan hệ phụ thuộc module để sắp xếp theo đồ thị dependency.
+`subant` processes entries in the build path in the order provided. It does not automatically analyze module dependency relationships to sort by a dependency graph.
 
-Giả sử:
+Suppose:
 
 ```text
 web --> service --> core
 ```
 
-Nếu target `compile` của `service` cần JAR đã tạo từ `core`, thì `core` phải được xử lý trước `service`. Tương tự, `web` cần `service` trước.
+If `service`'s `compile` target needs the JAR produced by `core`, then `core` must be processed before `service`. Similarly, `web` needs `service` first.
 
-Có thể khai báo thứ tự build path rõ ràng:
+You can declare the build path order explicitly:
 
 ```xml
 <subant target="package">
@@ -550,16 +550,16 @@ Có thể khai báo thứ tự build path rõ ràng:
 </subant>
 ```
 
-Không nên dựa vào thứ tự duyệt file ngẫu nhiên hoặc thứ tự do hệ thống tệp trả về. Nếu thứ tự là quan trọng, hãy khai báo path tường minh.
+Do not rely on arbitrary file traversal order or the order returned by the filesystem. If order matters, declare the path explicitly.
 
-### 11.1. Dependency giữa module nên được biểu diễn rõ
+### 11.1. Dependencies Between Modules Should Be Expressed Explicitly
 
-Có hai cách tổ chức phổ biến:
+There are two common ways to organize this:
 
-1. Build cha gọi từng nhóm module theo thứ tự dependency.
-2. Mỗi module tự resolve artifact phụ thuộc từ repository hoặc từ một output location ổn định.
+1. The parent build invokes groups of modules in dependency order.
+2. Each module resolves dependency artifacts itself from a repository or from a stable output location.
 
-Ví dụ gọi tuần tự theo nhóm:
+Example of invoking sequentially by group:
 
 ```xml
 <target name="package-core">
@@ -587,19 +587,19 @@ Ví dụ gọi tuần tự theo nhóm:
 </target>
 ```
 
-Với hệ thống lớn, nên quản lý dependency module bằng một quy ước rõ ràng hoặc công cụ quản lý build/dependency phù hợp. `subant` là bộ điều phối target, không thay thế dependency manager.
+For large systems, manage module dependencies with a clear convention or an appropriate build/dependency management tool. `subant` is a target orchestrator, not a replacement for a dependency manager.
 
-### 11.2. Tránh chu trình phụ thuộc
+### 11.2. Avoiding Dependency Cycles
 
-Nếu `core` cần `service` trong khi `service` cũng cần `core`, cấu trúc dependency có chu trình. Việc đổi thứ tự `subant` không giải quyết được vấn đề kiến trúc này.
+If `core` requires `service` while `service` also requires `core`, the dependency structure has a cycle. Changing `subant` ordering will not solve this architectural issue.
 
-Hãy xác định module nền tảng và module phụ thuộc theo hướng một chiều. Khi phát hiện chu trình, xem xét tách interface hoặc module chung để các module không phụ thuộc lẫn nhau trực tiếp.
+Identify foundational modules and dependent modules in a unidirectional manner. When a cycle is detected, consider extracting an interface or shared module so modules do not directly depend on each other.
 
-## 12. Điều phối các target thường gặp
+## 12. Orchestrating Common Targets
 
-Build file gốc thường cung cấp các target tổng hợp như `clean-all`, `compile-all`, `test-all` và `package-all`.
+The root build file typically provides aggregate targets such as `clean-all`, `compile-all`, `test-all`, and `package-all`.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="platform" default="compile-all" basedir=".">
@@ -639,11 +639,11 @@ Ví dụ:
 </project>
 ```
 
-Trong ví dụ, mọi module được chọn phải cung cấp các target tương ứng. Nếu một module không có target `test`, việc gọi `test-all` có thể thất bại. Có thể dùng các FileSet khác nhau để chọn nhóm module phù hợp với từng thao tác.
+In this example, all selected modules must provide the corresponding targets. If a module lacks a `test` target, invoking `test-all` may fail. Different FileSets can be used to select the group of modules appropriate for each operation.
 
-## 13. Kết hợp `subant` với `buildpathref`
+## 13. Combining `subant` with `buildpathref`
 
-Để tránh lặp FileSet trong nhiều target, có thể khai báo một reference chứa danh sách dự án con:
+To avoid repeating FileSets across multiple targets, you can declare one reference containing the list of subprojects:
 
 ```xml
 <path id="module.buildpath">
@@ -665,15 +665,15 @@ Trong ví dụ, mọi module được chọn phải cung cấp các target tươ
 </target>
 ```
 
-Path được định nghĩa một lần, các target dùng lại bằng `buildpathref`. Thứ tự các `pathelement` cũng thể hiện thứ tự gọi module, nên có thể kiểm soát thứ tự bằng cách sắp xếp các phần tử.
+The path is defined once, and targets reuse it via `buildpathref`. The order of `pathelement` entries also determines module invocation order, so order can be controlled by arranging the elements.
 
-Nếu cần chọn module động theo mẫu, FileSet hoặc DirSet thường linh hoạt hơn một path liệt kê tĩnh.
+If you need to select modules dynamically by pattern, FileSet or DirSet is usually more flexible than a statically listed path.
 
-## 14. Dùng `genericantfile` với nhiều module có chung cấu trúc
+## 14. Using `genericantfile` with Modules Sharing a Common Structure
 
-Một số repository tổ chức build file con dưới tên như `ant/build.xml` hoặc `module-build.xml`. Nếu các module cùng tuân theo một quy ước, `genericantfile` giúp gọi chúng mà không cần liệt kê từng file riêng.
+Some repositories organize child build files under names like `ant/build.xml` or `module-build.xml`. If modules follow the same convention, `genericantfile` helps invoke them without listing each file individually.
 
-Ví dụ:
+Example:
 
 ```text
 modules/
@@ -685,7 +685,7 @@ modules/
     └── ant/module-build.xml
 ```
 
-Khi build path trỏ đến các thư mục module, có thể dùng:
+When the build path points to module directories, you can use:
 
 ```xml
 <subant target="compile" genericantfile="ant/module-build.xml">
@@ -697,30 +697,30 @@ Khi build path trỏ đến các thư mục module, có thể dùng:
 </subant>
 ```
 
-`genericantfile` được phân giải tương đối với mỗi thư mục dự án con. Cách này phù hợp khi cấu trúc module thống nhất.
+`genericantfile` is resolved relative to each subproject directory. This works well when the module structure is uniform.
 
-Nếu build file con có tên hoặc vị trí khác nhau, dùng FileSet để chọn trực tiếp các build file thay vì cố ép chúng theo một generic path.
+If child build files have different names or locations, use a FileSet to select the build files directly instead of forcing them into a generic path.
 
-## 15. Điều phối build nhiều dự án theo quy ước target
+## 15. Orchestrating Multi-Project Builds by Target Convention
 
-Để `subant` phát huy hiệu quả, các build file con nên có giao diện target nhất quán. Ví dụ:
+For `subant` to be effective, child build files should have a consistent target interface. For example:
 
-| Target chuẩn | Trách nhiệm của project con |
+| Standard target | Child project responsibility |
 |---|---|
-| `clean` | Xóa đầu ra có thể tạo lại của chính module. |
-| `init` | Tạo thư mục đầu ra và chuẩn bị cấu hình cục bộ. |
-| `compile` | Biên dịch mã nguồn module. |
-| `test` | Chạy kiểm thử của module. |
-| `package` | Tạo JAR/WAR hoặc artifact của module. |
-| `javadoc` | Tạo tài liệu API nếu module có API công khai. |
+| `clean` | Delete regenerable outputs owned by the module. |
+| `init` | Create output directories and prepare local configuration. |
+| `compile` | Compile module source code. |
+| `test` | Run module tests. |
+| `package` | Create JAR/WAR or module artifact. |
+| `javadoc` | Generate API documentation if the module has a public API. |
 
-Build file gốc không cần biết chi tiết từng lệnh `javac` hoặc `jar` trong module. Nó chỉ cần biết target chuẩn mà module cung cấp.
+The root build file does not need to know the details of each `javac` or `jar` command inside a module. It only needs to know the standard targets the module provides.
 
-Đây là một dạng hợp đồng giữa build cha và build con. Khi một module không tuân theo hợp đồng, cần quyết định rõ: loại module đó khỏi nhóm target, bổ sung target tương thích hoặc tách nhóm điều phối.
+This is a form of contract between parent and child builds. When a module does not follow the contract, decide explicitly: exclude that module from the target group, add a compatible target, or split orchestration groups.
 
-## 16. Ví dụ hoàn chỉnh: build nhiều module theo thứ tự
+## 16. Complete Example: Building Multiple Modules in Order
 
-Giả sử hệ thống có ba module:
+Suppose the system has three modules:
 
 ```text
 multi-project/
@@ -737,7 +737,7 @@ multi-project/
         └── src/main/java/
 ```
 
-Quan hệ phụ thuộc:
+Dependency relationship:
 
 ```text
 core
@@ -749,7 +749,7 @@ service
 web
 ```
 
-Build file gốc:
+Root build file:
 
 ```xml
 <project name="multi-project" default="package-all" basedir=".">
@@ -814,44 +814,44 @@ Build file gốc:
 </project>
 ```
 
-Trong ví dụ này, build cha chia việc compile thành ba target để thể hiện quan hệ phụ thuộc. `compile-core` chạy trước `compile-service`, rồi `compile-web`. Sau khi các module đã biên dịch, `package-all` gọi target `package` trên từng module.
+In this example, the parent build splits compilation into three targets to express dependency relationships. `compile-core` runs before `compile-service`, then `compile-web`. After all modules are compiled, `package-all` invokes the `package` target on each module.
 
-Nếu build file con dùng `basedir="."` và đặt trong thư mục module, các đường dẫn tương đối như `src/main/java` sẽ được phân giải từ thư mục module. Nếu build file con nằm ở vị trí khác hoặc dùng `basedir` riêng, xem xét `useNativeBasedir`.
+If a child build file uses `basedir="."` and sits in the module directory, relative paths like `src/main/java` resolve from the module directory. If the child build file sits elsewhere or uses its own `basedir`, consider `useNativeBasedir`.
 
-Ví dụ giả định build file của `service` và `web` có cách lấy artifact của module phụ thuộc phù hợp. Trong hệ thống thực tế, dependency giữa module có thể được giải quyết bằng repository cục bộ, Ivy, output path dùng chung hoặc cơ chế build được nhóm lựa chọn. `subant` chỉ đảm bảo target được gọi theo thứ tự mà build cha mô tả.
+The example assumes the `service` and `web` build files have an appropriate way to obtain artifacts of their dependent modules. In a real system, inter-module dependencies may be resolved via a local repository, Ivy, a shared output path, or a build mechanism chosen by the team. `subant` only ensures targets are invoked in the order described by the parent build.
 
-## 17. Lỗi thường gặp khi dùng `subant`
+## 17. Common Errors When Using `subant`
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Ant không tìm thấy build file con | `buildpath`, `fileset` hoặc `genericantfile` không khớp cấu trúc thư mục. | Kiểm tra đường dẫn và tên build file thực tế. |
-| Target không tồn tại trong một module | Các build file con không tuân theo cùng quy ước target. | Chuẩn hóa target hoặc chia module thành các nhóm điều phối riêng. |
-| Project con không nhận property mong muốn | `inheritall` bị tắt hoặc property chưa được truyền rõ. | Kiểm tra `inheritall` và thêm nested `<property>`. |
-| Reference không có trong project con | `inheritrefs` mặc định là false. | Bật `inheritrefs` có chủ đích hoặc tạo reference cục bộ trong project con. |
-| Đường dẫn tương đối bị sai | `basedir` của project con khác dự kiến. | Kiểm tra vị trí build file và `useNativeBasedir`. |
-| Một module lỗi làm dừng toàn bộ build | `failonerror` mặc định là true. | Giữ mặc định nếu module bắt buộc; dùng false chỉ khi có quy trình tổng hợp lỗi rõ ràng. |
-| Module phụ thuộc chưa được build | Thứ tự build path không thể hiện dependency. | Khai báo thứ tự tường minh hoặc chia target theo dependency graph. |
-| Kết quả build thay đổi theo máy | Dựa vào thứ tự duyệt thư mục, property môi trường hoặc đường dẫn tuyệt đối. | Khai báo build path và property rõ ràng, chuẩn hóa môi trường. |
-| Build lặp lại một module ngoài dự kiến | Cùng module được gọi qua nhiều target hoặc nhiều lần `subant`. | Xem lại dependency target và tập build path của từng bước. |
-| Module con không tìm được JAR của module khác | `subant` không tự quản lý dependency artifact. | Cấu hình classpath hoặc dependency manager như Ivy. |
+| Ant cannot find child build file | `buildpath`, `fileset`, or `genericantfile` does not match directory layout. | Check actual paths and build file names. |
+| Target does not exist in a module | Child build files do not follow the same target convention. | Standardize targets or split modules into separate orchestration groups. |
+| Child project does not receive desired property | `inheritall` is disabled or property is not passed explicitly. | Check `inheritall` and add nested `<property>`. |
+| Reference missing in child project | `inheritrefs` defaults to false. | Enable `inheritrefs` intentionally or create local references in the child project. |
+| Relative paths are wrong | Child project's `basedir` differs from expectations. | Check build file location and `useNativeBasedir`. |
+| One module failure stops the whole build | `failonerror` defaults to true. | Keep default if module is required; use false only when an explicit error-aggregation workflow exists. |
+| Dependent module not yet built | Build path order does not reflect dependencies. | Declare explicit order or split targets by dependency graph. |
+| Build results vary across machines | Relying on directory traversal order, environment properties, or absolute paths. | Declare build path and properties explicitly, standardize environment. |
+| Module unexpectedly built repeatedly | Same module invoked via multiple targets or multiple `subant` calls. | Review target dependencies and each step's build path set. |
+| Child module cannot find another module's JAR | `subant` does not manage artifact dependencies itself. | Configure classpath or a dependency manager such as Ivy. |
 
-## 18. Khi nào nên dùng `subant` và khi nào nên dùng task khác?
+## 18. When to Use `subant` and When to Use Other Tasks
 
-`subant` phù hợp khi nhiều build project có cấu trúc tương tự và cần chạy cùng một target trên tập dự án đó.
+`subant` fits when multiple build projects have a similar structure and need to run the same target across that set of projects.
 
-| Tình huống | Cách nên xem xét |
+| Situation | Approach to consider |
 |---|---|
-| Gọi target trong cùng build file | `<antcall>` hoặc dependency `depends` giữa các target. |
-| Gọi một build file con cụ thể | `<ant>`. |
-| Gọi cùng target trên nhiều build file | `<subant>`. |
-| Quản lý dependency thư viện giữa các module | Ivy hoặc dependency manager phù hợp. |
-| Điều phối một đồ thị module phức tạp với nhiều quan hệ | Thiết kế target gốc theo dependency graph hoặc cân nhắc hệ thống build có hỗ trợ multi-project chuyên biệt. |
+| Invoke a target in the same build file | `<antcall>` or `depends` dependencies between targets. |
+| Invoke a specific child build file | `<ant>`. |
+| Invoke the same target across many build files | `<subant>`. |
+| Manage library dependencies between modules | Ivy or an appropriate dependency manager. |
+| Orchestrate a complex module graph with many relationships | Design root targets following the dependency graph, or consider a build system with dedicated multi-project support. |
 
-Không nên dùng `subant` chỉ để thay thế một target `depends` trong cùng project. Nó tạo project con riêng và có các quy tắc truyền property/reference, basedir và kết quả thực thi riêng.
+Do not use `subant` just to replace a `depends` target within the same project. It creates separate child projects and introduces separate property/reference passing, basedir, and execution result rules.
 
-## 19. Bài thực hành
+## 19. Hands-On Exercise
 
-Tạo cấu trúc sau:
+Create the following structure:
 
 ```text
 subant-lab/
@@ -865,22 +865,22 @@ subant-lab/
         └── build.xml
 ```
 
-Trong mỗi project con, khai báo các target `clean`, `compile` và `package`. Mỗi module có thể dùng một thư mục `build` riêng.
+In each child project, declare `clean`, `compile`, and `package` targets. Each module can use its own `build` directory.
 
-Viết build file gốc để:
+Write the root build file to:
 
-1. Khai báo property `modules.dir`, `release.version` và `java.release`.
-2. Tạo target `clean-all` dùng `subant` gọi target `clean` trên cả ba module.
-3. Tạo target `compile-all` gọi `compile` trên các module theo thứ tự `core`, `service`, `web`.
-4. Truyền `release.version` và `java.release` xuống project con.
-5. Thử `inheritall="false"` và chỉ truyền các property cần thiết.
-6. Tạo target `package-all` gọi `package` trên từng module.
-7. Thử dùng `buildpathref` để tái sử dụng danh sách module.
-8. Thử dùng `fileset` chọn build file và `dirset` chọn thư mục dự án.
-9. Tạm thời đổi tên một build file để quan sát lỗi tìm build file.
-10. Tạo một target con cố ý thất bại để so sánh `failonerror="true"` và `false`.
+1. Declare properties `modules.dir`, `release.version`, and `java.release`.
+2. Create a `clean-all` target using `subant` to invoke `clean` across all three modules.
+3. Create a `compile-all` target invoking `compile` on the modules in the order `core`, `service`, `web`.
+4. Pass `release.version` and `java.release` down to child projects.
+5. Try `inheritall="false"` and pass only the required properties.
+6. Create a `package-all` target invoking `package` on each module.
+7. Try using `buildpathref` to reuse the module list.
+8. Try using `fileset` to select build files and `dirset` to select project directories.
+9. Temporarily rename one build file to observe the build-file lookup error.
+10. Create a child target that intentionally fails to compare `failonerror="true"` and `false`.
 
-Ví dụ target điều phối:
+Example orchestration target:
 
 ```xml
 <path id="module.buildpath">
@@ -900,7 +900,7 @@ Ví dụ target điều phối:
 </target>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant clean-all
@@ -908,34 +908,34 @@ ant -Drelease.version=2.0.0 -Djava.release=17 compile-all
 ant -Drelease.version=2.0.0 package-all
 ```
 
-Quan sát log để xác định thứ tự các project con được gọi. Sau đó đảo thứ tự path và so sánh kết quả. Nếu module phụ thuộc artifact của module khác, hãy bảo đảm artifact cần thiết đã được tạo hoặc được lấy từ dependency repository trước khi biên dịch module phụ thuộc.
+Observe the log to determine the order in which child projects are invoked. Then reverse the path order and compare the results. If a module depends on another module's artifact, ensure the required artifact has already been built or retrieved from a dependency repository before compiling the dependent module.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `<subant>` giải quyết vấn đề gì trong một hệ thống có nhiều build file?
-2. Khác biệt giữa `<ant>` và `<subant>` là gì?
-3. Khi nào nên dùng `fileset`, khi nào nên dùng `dirset`?
-4. `genericantfile` dùng để làm gì?
-5. `buildpathref` có lợi ích gì?
-6. `inheritall` mặc định là `true` hay `false`?
-7. `inheritrefs` mặc định là `true` hay `false`?
-8. `failonerror="false"` có thể gây rủi ro gì cho build tổng hợp?
-9. `subant` có tự sắp xếp module theo dependency không?
-10. `useNativeBasedir` ảnh hưởng đến cách xác định thư mục cơ sở như thế nào?
+1. What problem does `<subant>` solve in a system with multiple build files?
+2. What is the difference between `<ant>` and `<subant>`?
+3. When should you use `fileset`, and when should you use `dirset`?
+4. What is `genericantfile` used for?
+5. What benefit does `buildpathref` provide?
+6. Does `inheritall` default to `true` or `false`?
+7. Does `inheritrefs` default to `true` or `false`?
+8. What risk can `failonerror="false"` introduce to an aggregated build?
+9. Does `subant` automatically sort modules by dependencies?
+10. How does `useNativeBasedir` affect how the base directory is determined?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-- `subant` gọi cùng target trên một tập build project con được xác định bằng build path.
-- `ant` gọi một project con; `subant` lặp qua nhiều project con.
-- `fileset` chọn trực tiếp build file; `dirset` chọn thư mục module chứa build file theo tên mặc định hoặc `genericantfile`.
-- `genericantfile` chỉ định tên build file dùng chung trong các thư mục dự án con.
-- `buildpathref` cho phép nhiều target dùng lại một path đã khai báo.
-- `inheritall` mặc định là `true`.
-- `inheritrefs` mặc định là `false`.
-- Build cha có thể tiếp tục dù một module thất bại, khiến kết quả tổng hợp không đầy đủ nếu không thu thập lỗi rõ ràng.
-- Không. `subant` theo thứ tự build path; build cha phải xác định thứ tự cần thiết.
-- Khi bật `useNativeBasedir`, Ant dùng `basedir` được khai báo trong build file con thay vì mặc định lấy thư mục chứa build file.
+- `subant` invokes the same target across a set of child build projects defined by a build path.
+- `ant` invokes one child project; `subant` iterates over multiple child projects.
+- `fileset` selects build files directly; `dirset` selects module directories containing a build file with the default name or `genericantfile`.
+- `genericantfile` specifies a shared build file name inside subproject directories.
+- `buildpathref` allows multiple targets to reuse a single declared path.
+- `inheritall` defaults to `true`.
+- `inheritrefs` defaults to `false`.
+- The parent build may continue despite a module failing, making the aggregated result incomplete if errors are not explicitly collected.
+- No. `subant` follows build path order; the parent build must specify the required order.
+- When `useNativeBasedir` is enabled, Ant uses the `basedir` declared in the child build file instead of defaulting to the directory containing the build file.
 
-## Kết luận
+## Conclusion
 
-`<subant>` là task lõi của Ant để điều phối cùng một target trên nhiều build project con. Dùng `fileset` khi muốn chọn build file, `dirset` hoặc `buildpath` khi muốn chọn thư mục dự án, `genericantfile` khi các module dùng chung tên build file và `buildpathref` khi cần tái sử dụng danh sách module. Các thuộc tính `inheritall`, `inheritrefs`, `failonerror` và `useNativeBasedir` quyết định cách project con nhận cấu hình, xử lý lỗi và phân giải đường dẫn. Hãy khai báo thứ tự module theo dependency một cách tường minh, vì `subant` điều phối các lần gọi nhưng không tự suy luận đồ thị phụ thuộc giữa dự án con.
+`<subant>` is Ant's core task for orchestrating the same target across multiple child build projects. Use `fileset` when selecting build files, `dirset` or `buildpath` when selecting project directories, `genericantfile` when modules share a build file name, and `buildpathref` when reusing module lists. The `inheritall`, `inheritrefs`, `failonerror`, and `useNativeBasedir` attributes determine how child projects receive configuration, handle failures, and resolve paths. Declare module order according to dependencies explicitly, because `subant` orchestrates invocations but does not infer a dependency graph among child projects.

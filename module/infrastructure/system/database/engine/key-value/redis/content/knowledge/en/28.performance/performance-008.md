@@ -1,41 +1,41 @@
-# Tác động của lưu bền, fork, fsync và sao chép dữ liệu đến hiệu năng Redis
+# Impact of Persistence, Fork, Fsync, and Replication on Redis Performance
 
-> **Chương:** Hiệu năng  
-> **Dịch vụ:** `DATABASE_ENGINE_KEY_VALUE_REDIS`  
-> **Phạm vi:** Redis Open Source, các kiểu dữ liệu String/Hash/Set/Sorted Set/Streams, TTL, cache, replication, clustering, persistence và Java Jedis. Chủ đề nhấn mạnh nguồn tăng độ trễ do RDB/AOF, `fork()`, copy-on-write, `fsync`, full/partial replication và thao tác di chuyển dữ liệu. Các lệnh thay đổi trạng thái trong bài chỉ dành cho lab cô lập hoặc môi trường được vận hành phê duyệt.
+> **Chapter:** Performance  
+> **Service:** `DATABASE_ENGINE_KEY_VALUE_REDIS`  
+> **Scope:** Redis Open Source, String/Hash/Set/Sorted Set/Streams data types, TTL, caching, replication, clustering, persistence, and Java Jedis. This topic focuses on latency sources from RDB/AOF, `fork()`, copy-on-write, `fsync`, full/partial replication, and data migration. State-mutating commands shown here are strictly for isolated labs or approved operational maintenance.
 
-Redis xử lý dữ liệu chủ yếu trong RAM nên thường có độ trễ thấp, nhưng hiệu năng thực tế không chỉ phụ thuộc độ phức tạp lệnh. Cứ tới lịch tạo RDB, p99 latency của một dịch vụ Java có thể tăng dù `GET` vẫn là thao tác O(1). Khi AOF fsync bị chậm, đường ghi có thể gặp contention ở ổ đĩa. Khi replica mất liên kết đủ lâu, Redis phải chuyển cả dataset trong một **full synchronization**, tiêu thụ mạng, CPU và bộ nhớ. Nếu Redis Cluster đang reshard, từng key còn phải được chuyển giữa primary nodes.
+Redis processes data primarily in RAM, so latency is usually low, yet actual performance depends on more than command complexity. Whenever scheduled RDB runs, a Java service's p99 latency may jump even though `GET` remains O(1). When AOF fsync stalls, writes run into disk contention. When a replica disconnects long enough, Redis transfers the entire dataset in a **full synchronization**, consuming network, CPU, and memory. When Redis Cluster reshards, keys move across primary nodes.
 
-Những hoạt động đó đều có mục đích chính đáng: **durability, availability hoặc mở rộng quy mô**, nhưng mỗi hoạt động phải trả bằng tài nguyên thật. Một thiết kế tốt phải đồng thời bảo vệ **SLO hiệu năng**, **RPO về lượng dữ liệu có thể mất** và **RTO về thời gian khôi phục**, thay vì tắt cơ chế lưu bền để đạt kết quả benchmark đẹp.
+All these activities serve valid goals—**durability, availability, or horizontal scaling**—yet each pays a real resource cost. Sound engineering protects **performance SLOs**, **RPO (acceptable data loss)**, and **RTO (recovery time)** simultaneously, rather than turning off persistence to chase pretty benchmark charts.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt tác động latency của `SAVE`, `BGSAVE`, `BGREWRITEAOF` và AOF append.
-2. Giải thích fork pause và copy-on-write (COW) khi parent vẫn xử lý client.
-3. Hiểu `write(2)` khác `fsync/fdatasync`, và ý nghĩa `appendfsync always/everysec/no`.
-4. Đánh giá hiệu năng AOF rewrite và các tệp base/incremental của Redis 7+.
-5. Nhận diện xung đột I/O giữa persistence, backup và workload.
-6. Hiểu partial/full replication, `PSYNC`, backlog và diskless replication.
-7. Phân biệt sao chép key, di chuyển slot và replication.
-8. Dùng `INFO`, `LATENCY`, `SLOWLOG` và chỉ số hệ điều hành để chẩn đoán.
-9. Tách network RTT, Jedis pool wait, Java GC và server delay.
-10. Thiết kế benchmark so sánh công bằng với percentile latency và RPO.
-11. Dự toán memory headroom cho fork/COW, container và Redis Cluster.
-12. Xử lý write timeout với idempotency, không retry gây side effect trùng.
-13. Xây dựng runbook theo nguyên nhân thay vì đổi config mù quáng.
+1. Distinguish latency impacts of `SAVE`, `BGSAVE`, `BGREWRITEAOF`, and AOF appending.
+2. Explain fork pauses and copy-on-write (COW) while the parent keeps serving clients.
+3. Understand how `write(2)` differs from `fsync/fdatasync`, and the meaning of `appendfsync always/everysec/no`.
+4. Evaluate AOF rewrite performance and Redis 7+ base/incremental AOF files.
+5. Spot I/O contention among persistence, backups, and active workloads.
+6. Understand partial/full replication, `PSYNC`, backlogs, and diskless replication.
+7. Distinguish key copying, slot migration, and replication.
+8. Use `INFO`, `LATENCY`, `SLOWLOG`, and OS metrics to diagnose stalls.
+9. Isolate network RTT, Jedis pool wait, Java GC, and server delays.
+10. Design fair comparative benchmarks measuring percentile latency alongside RPO.
+11. Size memory headroom for fork/COW, containers, and Redis Cluster.
+12. Handle write timeouts with idempotency rather than retrying into duplicate side effects.
+13. Build cause-driven runbooks instead of tweaking configs blindly.
 
-## 2. Bản đồ những nguồn chi phí
+## 2. Map of Cost Sources
 
 ```mermaid
 flowchart TD
   A["Java client: SET/GET/XADD"] --> B["Redis main event loop"]
-  B --> C["Xử lý trong RAM"]
+  B --> C["In-RAM processing"]
   B --> D["AOF append/fsync"]
-  B --> E["Fork để BGSAVE/BGREWRITEAOF"]
+  B --> E["Fork for BGSAVE/BGREWRITEAOF"]
   B --> F["Replication stream"]
-  E --> G["Child ghi RDB/AOF base"]
+  E --> G["Child writes RDB/AOF base"]
   E --> H["Copy-on-write: RAM, CPU"]
   F --> I["Replica partial/full sync"]
   I --> J["Network, disk, buffers"]
@@ -46,22 +46,22 @@ flowchart TD
   J --> L
 ```
 
-| Hoạt động | Có chặn main process? | Chi phí cần đo |
+| Activity | Blocks main process? | Costs to measure |
 | --- | --- | --- |
-| `SAVE` | **Có**, trong thời gian ghi RDB | Toàn bộ command latency và downtime |
-| `BGSAVE` | Fork có thể gây pause; child ghi ở nền | `latest_fork_usec`, COW, disk I/O |
-| `BGREWRITEAOF` | Fork có thể gây pause; child rewrite ở nền | Fork/COW, file I/O, buffer |
-| AOF `appendfsync always` | Fsync theo write batch; có thể tăng write latency | Disk sync time, p99, QPS |
-| AOF `everysec` | Thường fsync nền, nhưng `write(2)` vẫn có thể block | `aof_delayed_fsync`, disk await |
-| Replication partial | Không tạo full dataset copy | Network, replica lag, backlog |
-| Replication full | Có thể fork/tạo/truyền RDB rồi load | RAM/COW, network, replica CPU/disk |
-| Redis Cluster reshard | Di chuyển keys/slots | `MOVED`/`ASK`, retries, bandwidth |
+| `SAVE` | **Yes**, for entire RDB write duration | All command latency and downtime |
+| `BGSAVE` | Fork can pause; child writes in background | `latest_fork_usec`, COW, disk I/O |
+| `BGREWRITEAOF` | Fork can pause; child rewrites in background | Fork/COW, file I/O, buffers |
+| AOF `appendfsync always` | Fsync per write batch; can raise write latency | Disk sync time, p99, QPS |
+| AOF `everysec` | Usually background fsync, yet `write(2)` can still block | `aof_delayed_fsync`, disk await |
+| Partial replication | Does not copy full dataset | Network, replica lag, backlog |
+| Full replication | Can fork/build/stream RDB then load | RAM/COW, network, replica CPU/disk |
+| Redis Cluster resharding | Moves keys/slots | `MOVED`/`ASK`, retries, bandwidth |
 
-Một p99 spike có thể đến từ **nhiều nguồn đồng thời**; đừng mặc định fork và fsync là cùng một hiện tượng.
+A single p99 spike can combine **multiple simultaneous sources**; never assume fork and fsync are the same phenomenon.
 
-## 3. Vì sao Redis trong RAM vẫn chịu disk latency?
+## 3. Why Does In-Memory Redis Still Suffer Disk Latency?
 
-Redis xử lý logic dữ liệu trong RAM, nhưng khi cần bền vững, hệ thống ghi xuống file RDB hoặc AOF. Ghi file dùng OS page cache, filesystem, device queue và storage. Nếu thiết bị lưu trữ bận, hệ điều hành có thể chặn các thao tác file, gây scheduling delays hoặc làm buffer backlog tăng.
+Redis manipulates data structures in RAM, yet durability writes to RDB or AOF files. File writes traverse the OS page cache, filesystem, device queues, and physical storage. If storage is busy, the kernel can stall file operations, causing scheduling delays or growing buffer backlogs.
 
 ```text
 SET -> Redis RAM -> AOF write(2) -> OS page cache
@@ -73,146 +73,146 @@ SET -> Redis RAM -> AOF write(2) -> OS page cache
                               Storage device
 ```
 
-`SET` trả thành công khi persistence được cấu hình `everysec` không có nghĩa bytes đó đã fsync trên disk. Nếu cần từng write bền trước response, lựa chọn khác có chi phí latency cao hơn. **Không có chiến lược fsync nào bảo vệ tuyệt đối khỏi xóa nhầm, lỗi storage, hỏng cả máy hay thao tác nghiệp vụ thiếu idempotency.**
+A `SET` returning OK under `everysec` persistence does not guarantee those bytes are fsynced on disk. If every write must be durable before replying, other options trade higher latency. **No fsync policy protects completely against accidental deletes, storage failures, full-host loss, or non-idempotent business operations.**
 
-## 4. SAVE và BGSAVE: hai cách tạo RDB
+## 4. SAVE and BGSAVE: Two Ways to Create RDB
 
-RDB là ảnh chụp **point-in-time** của dataset. Hai lệnh:
+RDB is a **point-in-time** snapshot of the dataset. Two commands:
 
 ```redis
 SAVE
 BGSAVE
 ```
 
-- `SAVE` ghi đồng bộ **trong tiến trình chính**: lệnh khác bị chặn trong lúc snapshot. Không dùng làm health check hoặc backup tự động trên production.
-- `BGSAVE` yêu cầu Redis **fork child**, child ghi snapshot, parent tiếp tục phục vụ requests, ngoại trừ fork pause và tác động contention.
+- `SAVE` writes synchronously **on the main process**: all other commands block while the snapshot writes. Never use it as a health check or automated backup in production.
+- `BGSAVE` tells Redis to **fork a child**; the child writes the snapshot while the parent continues serving requests, aside from the fork pause and resource contention.
 
 ```text
-t0: BGSAVE được yêu cầu
-t1: Fork child -> chốt trạng thái snapshot
-t2: Child ghi RDB; parent tiếp tục nhận writes
-t3: Child hoàn thành RDB, Redis thay thế file đích thành công
+t0: BGSAVE requested
+t1: Fork child -> freezes snapshot point-in-time state
+t2: Child writes RDB; parent keeps accepting writes
+t3: Child finishes RDB, Redis atomically replaces target file
 ```
 
-`BGSAVE` trả thông báo bắt đầu/lên lịch không đồng nghĩa file đã được ghi xong. Kiểm tra `INFO persistence`, `rdb_last_bgsave_status`, `rdb_bgsave_in_progress` và `LASTSAVE`.
+`BGSAVE` returning "Background saving started/scheduled" does not mean the file has finished writing. Verify `INFO persistence`, `rdb_last_bgsave_status`, `rdb_bgsave_in_progress`, and `LASTSAVE`.
 
-**Điểm hay nhầm:** một RDB hoàn tất lúc 10:05 có thể đại diện dữ liệu ở thời điểm fork lúc 10:03. Những write sau t1 **không** nằm trong snapshot đó.
+**Common mistake:** an RDB completing at 10:05 represents data from the fork point at 10:03. Writes after t1 are **not** included in that snapshot.
 
-## 5. Fork làm ngừng xử lý trong thời gian ngắn
+## 5. Fork Briefly Halts Processing
 
-Để tạo child, hệ điều hành thiết lập không gian địa chỉ và page tables. `fork()` không sao chép toàn bộ dataset ngay, nhưng thao tác này vẫn có phần dừng Redis parent.
+To create the child process, the OS sets up the address space and page tables. `fork()` does not copy the entire dataset immediately, yet it still briefly pauses the Redis parent process.
 
 ```redis
 INFO stats
 ```
 
-Trường:
+Field:
 
 ```text
 latest_fork_usec:24000
 ```
 
-nghĩa fork gần nhất khoảng **24 milliseconds**, vì đơn vị là microseconds. Đây không phải thời gian toàn bộ `BGSAVE`; child có thể ghi RDB hàng chục giây sau đó.
+means the most recent fork took ~**24 milliseconds**, since the unit is microseconds. This is not total `BGSAVE` duration; the child may spend tens of seconds writing RDB afterward.
 
-Tốc độ fork phụ thuộc RSS/address space, OS, page-table layout, CPU, hypervisor và memory pressure. Không dùng công thức “fork luôn N ms mỗi GiB” nếu chưa đo trên hạ tầng thật.
+Fork speed depends on RSS/address space, OS, page-table layout, CPU, hypervisor, and memory pressure. Never rely on a rule of thumb like "fork always takes N ms per GiB" without measuring on real infrastructure.
 
-### 5.1. Vì sao p99 chịu ảnh hưởng lớn?
+### 5.1. Why Is p99 Heavily Impacted?
 
-Nếu Redis đang nhận 25.000 requests/s, một pause 40 ms có thể xảy ra trong lúc xấp xỉ 1.000 request tới. Không phải cả 1.000 request đều timeout, nhưng queueing tăng nhanh và **tail latency** có thể xấu trong khi average vẫn chấp nhận được.
+If Redis serves 25,000 requests/s, a 40 ms pause hits while roughly 1,000 requests arrive. Not all 1,000 time out, yet queueing surges and **tail latency** degrades sharply while the overall average still looks fine.
 
-### 5.2. Fork failure
+### 5.2. Fork Failure
 
-Fork có thể thất bại vì giới hạn memory/OS hoặc môi trường container. Kiểm tra Redis logs, memory limits, OOM events, `rdb_last_bgsave_status` và cấu hình hệ điều hành theo runbook. Không chỉnh kernel/sysctl trên production chỉ để thử.
+Fork can fail due to memory/OS limits or container constraints. Inspect Redis logs, memory limits, OOM events, `rdb_last_bgsave_status`, and OS configs per runbook. Never tweak kernel/sysctl values in production just to experiment.
 
-## 6. Copy-on-write làm tăng RAM trong lúc child chạy
+## 6. Copy-on-Write Raises RAM While the Child Runs
 
-Ngay sau fork, parent và child thường chia sẻ memory pages. Khi parent sửa trang mà child đang giữ ảnh cũ, OS tạo một trang mới:
+Right after fork, parent and child share memory pages. Whenever the parent modifies a page belonging to the child's snapshot, the OS copies that page:
 
 ```text
-Trước update:
-Parent ----+---> Page A (chung)
+Before update:
+Parent ----+---> Page A (shared)
 Child  ----+
 
-Sau parent update:
-Parent --------> Page A' (mới)
-Child  --------> Page A  (cũ)
+After parent update:
+Parent --------> Page A' (new)
+Child  --------> Page A  (old)
 ```
 
-Vì COW hoạt động theo **trang bộ nhớ**, sửa một giá trị nhỏ vẫn có thể sao chép cả trang. Chi phí phụ thuộc số trang được sửa, memory layout, write intensity, thời gian child tồn tại và OS.
+Because COW operates on **memory pages**, updating one small value can copy an entire page. Overhead depends on modified page count, memory layout, write intensity, child lifetime, and OS.
 
-| Workload | COW thường chịu tác động |
+| Workload | Typical COW impact |
 | --- | --- |
-| Nhiều `GET`, rất ít write | Ít trang phải sửa |
-| `HSET`/`SET`/`XADD` liên tục | Nhiều trang bị copy |
-| Bulk expiration/eviction | Churn cấp phát/giải phóng lớn |
-| Active defrag trong giai đoạn có child | Có thể tăng thao tác memory, tùy Redis version/behavior |
+| Mostly `GET`, very few writes | Few pages dirtied |
+| Continuous `HSET`/`SET`/`XADD` | Many pages copied |
+| Bulk expiration/eviction | Heavy allocation/freeing churn |
+| Active defrag while child exists | Can increase memory churn depending on Redis version/behavior |
 
-Không cộng đơn giản **RSS parent + RSS child** thành tổng RAM vật lý: các trang chia sẻ bị đếm hai lần. Dùng host/cgroup metrics, COW bytes và memory peak.
+Never naively add **parent RSS + child RSS** to claim double physical RAM usage: shared pages get counted twice. Check host/cgroup metrics, COW bytes, and peak memory.
 
-## 7. Container memory limit khác maxmemory
+## 7. Container Memory Limit Differs from maxmemory
 
-`maxmemory` điều khiển memory accounting/eviction của Redis, **không phải hard cap cho RSS hoặc cgroup**.
+`maxmemory` governs Redis memory accounting/eviction, **not a hard cap on RSS or cgroup usage**.
 
-Ví dụ:
+Example:
 
-| Chỉ số giả định | Giá trị |
+| Hypothetical metric | Value |
 | --- | ---: |
-| `used_memory` | 7,0 GiB |
-| `used_memory_rss` | 8,4 GiB |
+| `used_memory` | 7.0 GiB |
+| `used_memory_rss` | 8.4 GiB |
 | Container memory limit | 9 GiB |
-| BGSAVE child/COW/buffers | Cần thêm headroom |
+| BGSAVE child/COW/buffers | Needs extra headroom |
 
-Ở đây Redis có thể chưa chạm `maxmemory` nhưng cgroup đã gần OOMKill. Cần xem `allocator_frag_bytes`, `used_memory_rss`, replication buffers, client buffers, COW và các giới hạn Kubernetes.
+Here Redis has not hit `maxmemory`, yet the cgroup is close to OOMKill. Monitor `allocator_frag_bytes`, `used_memory_rss`, replication buffers, client buffers, COW, and Kubernetes limits.
 
-**Đừng** coi swap là “RAM mở rộng miễn phí”: page faults khi Redis bị swap có thể khiến latency tăng đột biến.
+**Never** treat swap as "free extra RAM": page faults when Redis swaps cause severe latency spikes.
 
-## 8. AOF: append và fsync là hai giai đoạn khác nhau
+## 8. AOF: Append and Fsync Are Two Distinct Stages
 
-AOF ghi những lệnh làm thay đổi dữ liệu để có thể replay khi khởi động lại. Ghi AOF thường qua `write(2)` vào OS page cache; `fsync/fdatasync` yêu cầu đồng bộ ra storage theo semantics filesystem.
+AOF logs data-mutating commands for replay on restart. AOF appending typically writes via `write(2)` into the OS page cache; `fsync/fdatasync` asks the OS to flush down to storage per filesystem semantics.
 
-Ba policy:
+Three policies:
 
-| `appendfsync` | Cách hoạt động | Đánh đổi |
+| `appendfsync` | Behavior | Tradeoff |
 | --- | --- | --- |
-| `always` | Fsync thường xuyên theo batch write trước response theo contract Redis | Bền hơn trước crash; write latency có thể cao |
-| `everysec` | Fsync khoảng mỗi giây, thường dùng background thread | Cân bằng latency và durability; mất dữ liệu chưa fsync khi crash |
-| `no` | Redis không chủ động fsync AOF theo chu kỳ | Phụ thuộc OS flush; cửa sổ chưa lưu có thể dài |
+| `always` | Fsyncs frequently per write batch before replying per Redis contract | Safer against crashes; higher write latency |
+| `everysec` | Fsyncs roughly every second, typically on a background thread | Balances latency and durability; loses un-fsynced writes on crash |
+| `no` | Redis does not trigger periodic fsyncs | Relies on OS flush timing; loss window can be long |
 
-`appendfsync no` **không phải** `appendonly no`: chế độ đầu vẫn ghi AOF vào file descriptor, chỉ không gọi fsync định kỳ.
+`appendfsync no` **is not** `appendonly no`: the former still writes AOF to the file descriptor, merely skipping periodic fsync calls.
 
-### 8.1. everysec không là RPO cứng
+### 8.1. everysec Is Not a Hard RPO Guarantee
 
-Ở tình huống bình thường, `everysec` thường được mô tả có thể mất khoảng một giây writes. Nhưng storage stall, OS overload hoặc sự cố lưu trữ bất thường có thể kéo dài thời gian dữ liệu chưa được fsync. Không tuyên bố bảo đảm tuyệt đối “tối đa đúng 1 giây” cho mọi failure mode.
+Normally `everysec` is described as risking roughly one second of writes. Yet storage stalls, OS overload, or storage faults can stretch how long data sits un-fsynced. Never guarantee "at most strictly 1 second lost" across all failure modes.
 
-### 8.2. always không nhất thiết fsync riêng từng command
+### 8.2. always Does Not Necessarily Fsync Every Single Command Separately
 
-Redis có thể gom nhiều lệnh từ các client thành batch trước khi sync. Số lần fsync trên mỗi giây cần đo bằng thực nghiệm, không bằng số lượng command theo phép đếm ngây thơ.
+Redis can group commands from concurrent clients into a batch before syncing. Measure actual fsyncs/sec empirically rather than assuming it equals raw command count.
 
-## 9. Fsync nền vẫn có thể ảnh hưởng main event loop
+## 9. Background Fsync Can Still Stall the Main Event Loop
 
-Ngay cả với `appendfsync everysec`, background thread thực hiện fsync nhưng `write(2)` từ Redis main process vẫn có thể bị ảnh hưởng bởi:
-- Disk queue đầy, writeback hoặc IOPS throttling.
-- Fsync đang diễn ra trên cùng file khiến kernel làm write chậm.
-- Storage/network volume có latency thất thường.
-- Tiến trình backup, AOF rewrite hoặc các container khác tranh disk.
-- Filesystem đang xử lý lỗi, disk gần đầy.
+Even with `appendfsync everysec`, a background thread runs fsync, yet `write(2)` from the main Redis process can still stall due to:
+- Full disk queues, writeback storms, or IOPS throttling.
+- Ongoing fsync on the same file slowing kernel writes.
+- Storage/network volume jitter.
+- Backups, AOF rewrites, or sibling containers contending for disk.
+- Filesystem error recovery or nearly full disks.
 
 ```text
-Background fsync đang chờ disk
+Background fsync waiting on disk
           |
           v
-Redis tiếp tục nhận SET/HSET
+Redis keeps receiving SET/HSET
           |
           v
-AOF append/write chịu contention
+AOF append/write hits contention
           |
           v
-p99 tăng, một số client timeout
+p99 rises, some clients time out
 ```
 
-Do đó cần đo **AOF metrics + disk await/queue depth + p99 cùng mốc thời gian**, không chỉ nhìn mode `everysec` và suy ra disk I/O không thể gây latency.
+Always correlate **AOF metrics + disk await/queue depth + p99 on the same timeline** rather than assuming `everysec` makes disk I/O harmless.
 
-## 10. Các metric AOF cần giám sát
+## 10. AOF Metrics to Monitor
 
 ```redis
 INFO persistence
@@ -220,44 +220,44 @@ CONFIG GET appendonly
 CONFIG GET appendfsync
 ```
 
-| Metric | Dùng để |
+| Metric | Purpose |
 | --- | --- |
-| `aof_enabled` | AOF có bật không? |
-| `aof_delayed_fsync` | Phát hiện các lần trì hoãn fsync theo logic Redis |
-| `aof_pending_bio_fsync` | Số job fsync nền đang chờ, khi version có field |
-| `aof_last_write_status` | Tình trạng lần ghi AOF gần nhất |
-| `aof_rewrite_in_progress` | Child rewrite có đang chạy? |
-| `aof_rewrite_scheduled` | Rewrite đã được lên lịch? |
-| `aof_last_bgrewrite_status` | Kết quả rewrite trước đó |
-| `aof_last_cow_size` | Memory COW liên quan rewrite gần nhất |
-| `aof_current_size` | Kích thước AOF hiện hành theo Redis |
+| `aof_enabled` | Is AOF enabled? |
+| `aof_delayed_fsync` | Detects delayed fsync events per Redis logic |
+| `aof_pending_bio_fsync` | Pending background fsync jobs, where field exists |
+| `aof_last_write_status` | Status of last AOF write |
+| `aof_rewrite_in_progress` | Is a rewrite child active? |
+| `aof_rewrite_scheduled` | Is a rewrite queued? |
+| `aof_last_bgrewrite_status` | Outcome of previous rewrite |
+| `aof_last_cow_size` | COW memory from latest rewrite |
+| `aof_current_size` | Current AOF size per Redis |
 
-**Không** lấy `aof_delayed_fsync=125` làm “125 request vừa lỗi trong giây này”: đây có thể là counter tích lũy. Tính delta trên các cửa sổ 1–5 phút và đối chiếu timestamp của latency spike. Field availability còn tùy phiên bản.
+**Never** read `aof_delayed_fsync=125` as "125 requests just failed this second": it can be a cumulative counter. Compute deltas over 1–5 minute windows and align with latency spike timestamps. Field availability varies by version.
 
-## 11. BGREWRITEAOF và chi phí làm gọn log
+## 11. BGREWRITEAOF and Log Compaction Cost
 
-AOF có thể tăng nhanh khi một key bị thay đổi nhiều lần. `BGREWRITEAOF` tạo biểu diễn mới đủ phục hồi trạng thái hiện tại; quá trình thường dùng **fork child**.
+AOF grows quickly when keys are repeatedly overwritten. `BGREWRITEAOF` creates a compacted representation sufficient to rebuild current state, usually via a **forked child**.
 
 ```redis
 BGREWRITEAOF
 ```
 
-Đây là lệnh quản trị, **không chạy thử trên production** chỉ để “xem Redis có nhanh không”.
+This is an admin command—**never run it in production** just to "check if Redis is fast".
 
-Trong Redis 7+, AOF thường dùng **multi-part AOF** với base/incremental files và manifest; không áp mô hình một `appendonly.aof` duy nhất của các hướng dẫn cũ cho mọi version.
+In Redis 7+, AOF uses **multi-part AOF** with base/incremental files and a manifest; do not apply legacy single-`appendonly.aof` assumptions to every version.
 
-### 11.1. Những nguồn chi phí
+### 11.1. Cost Sources
 
-1. Fork pause khi tạo child.
-2. COW khi parent tiếp tục xử lý writes.
-3. Child ghi base AOF, cạnh tranh I/O.
-4. Parent tiếp tục ghi incremental AOF.
-5. Xử lý manifest/switch files khi rewrite hoàn tất.
-6. Disk space tạm thời và crash recovery.
+1. Fork pause spawning the child.
+2. COW as parent keeps serving writes.
+3. Child writing the base AOF, competing for I/O.
+4. Parent writing incremental AOF.
+5. Manifest/file switching upon rewrite completion.
+6. Temporary disk space and crash recovery handling.
 
-### 11.2. Tránh chồng job nền nặng
+### 11.2. Avoid Overlapping Heavy Background Jobs
 
-Redis có cơ chế điều phối `BGSAVE`/`BGREWRITEAOF` để tránh hai child persistence nặng chạy chồng theo một số trường hợp. Lệnh có thể **bị từ chối hoặc được lên lịch**, không đồng nghĩa cả hai job đã xong.
+Redis coordinates `BGSAVE` and `BGREWRITEAOF` to avoid running two heavy persistence children simultaneously in certain cases. A command may be **rejected or scheduled**, not immediately executed.
 
 ```redis
 INFO persistence
@@ -265,43 +265,43 @@ CONFIG GET auto-aof-rewrite-percentage
 CONFIG GET auto-aof-rewrite-min-size
 ```
 
-Xác minh có auto rewrite rơi vào giờ cao điểm hoặc trùng backup copy không.
+Check whether auto-rewrites fall during peak hours or collide with backup copies.
 
-## 12. no-appendfsync-on-rewrite: tối ưu có giá
+## 12. no-appendfsync-on-rewrite: An Optimization with a Price
 
 ```conf
 no-appendfsync-on-rewrite yes
 ```
 
-Ở những Redis version hỗ trợ, tùy chọn này có thể tạm tránh fsync AOF trên parent khi background save/rewrite đang diễn ra. Điều đó giảm một phần disk contention, **nhưng làm yếu durability** trong cửa sổ tác vụ nền vì phụ thuộc OS flush.
+On supporting Redis versions, this avoids AOF fsync on the parent while a background save/rewrite runs. It reduces disk contention, **yet weakens durability** during the background window by relying on OS flushes.
 
-Trước khi thay policy phải có:
-- RPO được nghiệp vụ chấp nhận.
-- Dữ liệu fsync/disk/p99 chứng minh bottleneck.
-- Kế hoạch thử staging, monitor, rollback và restore drill.
-- Phê duyệt thay đổi của owner hệ thống.
+Before changing this policy, verify:
+- Business-approved RPO.
+- Fsync/disk/p99 evidence proving the bottleneck.
+- Staging tests, monitoring, rollback, and restore drills.
+- Explicit sign-off from the system owner.
 
-**Không coi đây là cấu hình “miễn phí thêm 30% throughput”**.
+**Never treat this as a "free 30% throughput boost".**
 
-## 13. RDB và AOF có mục tiêu khác nhau
+## 13. RDB and AOF Serve Different Goals
 
-| Tiêu chí | RDB | AOF |
+| Criterion | RDB | AOF |
 | --- | --- | --- |
-| Biểu diễn | Trạng thái dataset tại mốc snapshot | Log writes, có rewrite |
-| Tác động đường ghi | Thường tập trung lúc fork/BGSAVE | Append liên tục, fsync theo policy |
-| Memory overhead | Fork/COW, child snapshot | Fork/COW khi rewrite, AOF buffers |
-| Recovery | Nạp snapshot | Replay log/base+incremental theo version |
-| Rủi ro mất write | Writes sau snapshot | Writes chưa fsync theo chính sách |
-| Bản backup | Thuận tiện copy bản RDB hoàn chỉnh | Cần xem tập AOF files/manifest |
-| Mục tiêu | Snapshot/khôi phục | Durability theo log, hỗ trợ recovery |
+| Representation | Dataset state at snapshot point | Write log with rewrites |
+| Write-path impact | Concentrated around fork/BGSAVE | Continuous append, fsync per policy |
+| Memory overhead | Fork/COW, child snapshot | Fork/COW on rewrite, AOF buffers |
+| Recovery | Load snapshot | Replay log / base+incremental per version |
+| Write-loss risk | Writes after snapshot | Un-fsynced writes per policy |
+| Backups | Easy to copy single RDB file | Must handle AOF file set/manifest |
+| Purpose | Snapshots / fast restore | Log-based durability, recovery |
 
-Khi bật **cả RDB và AOF**, Redis thường dùng AOF khi khởi động lại vì có thể phản ánh dữ liệu mới hơn. Không copy RDB mới vào thư mục đang bật AOF rồi cho rằng Redis sẽ tự nạp RDB đó.
+When **both RDB and AOF** are enabled, Redis normally loads AOF on startup because it reflects more recent data. Never drop a newer RDB into an AOF-enabled directory expecting Redis to load that RDB automatically.
 
-### 13.1. Bật/tắt AOF không phải thao tác hotfix tùy tiện
+### 13.1. Enabling/Disabling AOF Is Not a Casual Hotfix
 
-Một migration từ RDB sang AOF phải theo quy trình chính thức, không chỉ sửa `appendonly yes` trong file rồi restart. Có thể mất dữ liệu nếu không tạo AOF đúng trước khi thay.
+Migrating from RDB to AOF must follow a formal procedure—not merely editing `appendonly yes` and restarting. Data loss can occur if an AOF is not generated properly prior to switching.
 
-## 14. Latency monitor và SLOWLOG dùng để trả lời câu hỏi khác nhau
+## 14. Latency Monitor and SLOWLOG Answer Different Questions
 
 ```redis
 CONFIG GET latency-monitor-threshold
@@ -310,14 +310,14 @@ LATENCY DOCTOR
 SLOWLOG GET 10
 ```
 
-- **LATENCY:** lưu các loại sự kiện độ trễ vượt ngưỡng đã cấu hình, ví dụ fork hoặc AOF latency tùy version.
-- **SLOWLOG:** ghi thời gian Redis thực thi commands, không phải network RTT hay thời gian client chờ pool.
-- **INFO:** counter/trạng thái tại thời điểm lấy mẫu.
-- **Java metrics:** tổng thời gian borrow connection, send/receive, serialization, API overhead.
+- **LATENCY:** records latency event types exceeding a configured threshold, e.g., fork or AOF latency depending on version.
+- **SLOWLOG:** records Redis command execution duration, not network RTT or client pool wait.
+- **INFO:** point-in-time counters/status.
+- **Java metrics:** total connection borrow, send/receive, serialization, and API overhead.
 
-Nhiều Redis OSS có `latency-monitor-threshold=0` là **monitor tắt**. Khi đó `LATENCY LATEST` trống **không chứng minh** không có latency spike.
+Many Redis OSS instances default to `latency-monitor-threshold=0` (**monitoring off**). Then an empty `LATENCY LATEST` **does not prove** there were no latency spikes.
 
-### 14.1. Bật monitor trên lab có quyền
+### 14.1. Enable Monitoring in an Authorized Lab
 
 ```redis
 CONFIG SET latency-monitor-threshold 5
@@ -325,26 +325,26 @@ LATENCY LATEST
 LATENCY HISTORY fork
 ```
 
-Ngưỡng `5` tính bằng milliseconds. Đây là **thay đổi runtime**, không chạy trên production nếu chưa được phép. Event names có thể khác theo version; đọc `LATENCY LATEST` trước khi yêu cầu history một event.
+`5` is in milliseconds. This is a **runtime change**—do not run in production without authorization. Event names vary by version; check `LATENCY LATEST` before querying history for an event.
 
-## 15. Đo client RTT và intrinsic latency của host
+## 15. Measuring Client RTT and Host Intrinsic Latency
 
-Trên Redis lab, có thể dùng:
+In a Redis lab, you can run:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6379 --latency
 redis-cli -h 127.0.0.1 -p 6379 --latency-history
 ```
 
-Đây là **RTT quan sát tại nơi chạy CLI**: gồm network, server và scheduling. Không nhầm với p99 của toàn bộ request HTTP Java.
+This measures **RTT observed from where the CLI runs**: network, server, and scheduling. Do not confuse it with full Java HTTP request p99.
 
 ```bash
 redis-cli --intrinsic-latency 10
 ```
 
-Lệnh `--intrinsic-latency` đo jitter/scheduler delay của host khi chạy **trực tiếp trên host mục tiêu**, không cần kết nối Redis, có thể tiêu CPU. Tránh chạy stress measurement trên máy production đang quá tải.
+`--intrinsic-latency` measures host jitter/scheduler delays when run **directly on the target host**, without connecting to Redis, and can consume CPU. Avoid stress measurements on overloaded production hosts.
 
-### 15.1. Java p99 không phải Redis server p99
+### 15.1. Java p99 Is Not Redis Server p99
 
 ```text
 API latency = connection pool wait + network RTT
@@ -352,9 +352,9 @@ API latency = connection pool wait + network RTT
             + serialization + JVM GC/application overhead
 ```
 
-Nếu Redis LATENCY không có event mà Java pool wait tăng mạnh, cần xem queueing/pool saturation trước khi thay `appendfsync`.
+If Redis LATENCY shows no events while Java pool wait climbs, check queueing/pool saturation before changing `appendfsync`.
 
-## 16. INFO stats, memory và persistence: đọc cùng lúc
+## 16. INFO stats, memory, and persistence: Read Together
 
 ```redis
 INFO stats
@@ -363,26 +363,26 @@ INFO persistence
 INFO cpu
 ```
 
-| Field | Ý nghĩa vận hành |
+| Field | Operational meaning |
 | --- | --- |
-| `latest_fork_usec` | Microseconds của lần fork gần nhất |
+| `latest_fork_usec` | Microseconds of most recent fork |
 | `used_memory` | Redis allocator accounting |
-| `used_memory_rss` | Resident bytes process Redis theo OS |
-| `allocator_frag_bytes` | External fragmentation, khi có field |
-| `rdb_bgsave_in_progress` | Có BGSAVE child đang chạy |
-| `rdb_last_bgsave_time_sec` | Duration của lần BGSAVE hoàn tất |
-| `rdb_last_cow_size` | COW bytes liên quan BGSAVE gần nhất |
-| `rdb_last_bgsave_status` | Kết quả BGSAVE trước đó |
-| `aof_rewrite_in_progress` | Có AOF rewrite child đang chạy |
-| `aof_last_cow_size` | COW của AOF rewrite gần nhất |
-| `instantaneous_ops_per_sec` | Tốc độ command gần đây |
-| `used_cpu_user`/`used_cpu_sys` | CPU tích lũy; phải tính delta |
+| `used_memory_rss` | OS resident bytes of Redis process |
+| `allocator_frag_bytes` | External fragmentation, when exposed |
+| `rdb_bgsave_in_progress` | Whether BGSAVE child is running |
+| `rdb_last_bgsave_time_sec` | Duration of last completed BGSAVE |
+| `rdb_last_cow_size` | COW bytes from latest BGSAVE |
+| `rdb_last_bgsave_status` | Outcome of previous BGSAVE |
+| `aof_rewrite_in_progress` | Whether AOF rewrite child is running |
+| `aof_last_cow_size` | COW from latest AOF rewrite |
+| `instantaneous_ops_per_sec` | Recent command rate |
+| `used_cpu_user`/`used_cpu_sys` | Cumulative CPU; must compute deltas |
 
-**Phân biệt:** `latest_fork_usec` là phần pause tạo child, `rdb_last_bgsave_time_sec` là thời gian child làm việc. Một giá trị nhỏ không phủ định giá trị còn lại lớn.
+**Distinguish:** `latest_fork_usec` is the child-creation pause, while `rdb_last_bgsave_time_sec` is how long the child worked. One being small does not negate the other being large.
 
-## 17. Nhân bản bất đồng bộ: sao chép stream liên tục
+## 17. Asynchronous Replication: Continuous Stream Copying
 
-Redis primary thường ACK write trước khi replica chắc chắn nhận và áp dụng thay đổi. Sau đó primary truyền replication stream tới replica.
+A Redis primary typically ACKs writes before replicas are guaranteed to have received and applied them. Then the primary streams replication updates to replicas.
 
 ```mermaid
 sequenceDiagram
@@ -390,36 +390,36 @@ sequenceDiagram
     participant P as Primary
     participant R as Replica
     C->>P: SET k v2
-    P->>P: Cập nhật RAM
+    P->>P: Update RAM
     P-->>C: OK
     P-->>R: Replication stream
-    R->>R: Áp dụng v2
+    R->>R: Apply v2
     R-->>P: ACK replication offset
 ```
 
-Chi phí bình thường:
-- Primary encode/gửi replication traffic.
-- Network bandwidth và buffers.
-- Replica áp dụng writes, dùng CPU/RAM riêng.
-- Lag khi network hoặc replica đang quá tải.
+Normal costs:
+- Primary encoding/sending replication traffic.
+- Network bandwidth and buffers.
+- Replica applying writes using its own CPU/RAM.
+- Lag when network or replica overloads.
 
-Replica reads có thể **stale**. Một replica lag lớn không chỉ là vấn đề performance: khi failover tới replica cũ, acknowledged writes trên primary cũ có thể bị mất.
+Replica reads can be **stale**. Large replica lag is not merely a performance issue: promoting a lagging replica during failover can lose writes already ACKed on the old primary.
 
-## 18. PSYNC, backlog và tránh full copy không cần thiết
+## 18. PSYNC, Backlog, and Avoiding Unnecessary Full Copies
 
-Khi replica reconnect, Redis cố dùng `PSYNC` với replication ID/offset để nhận **chỉ phần dữ liệu còn thiếu** nếu primary còn đủ history trong replication backlog.
+When a replica reconnects, Redis attempts `PSYNC` with replication ID/offset to stream **only missing data** if the primary still holds enough history in the replication backlog.
 
 ```mermaid
 flowchart TD
- A["Replica reconnect"] --> B{"replid/history và backlog đủ?"}
- B -->|Có| C["Partial PSYNC: truyền phần thiếu"]
- B -->|Không| D["Full sync: tạo/truyền RDB"]
- D --> E["Replica load dataset và áp dụng writes buffer"]
- C --> F["Replica theo kịp"]
+ A["Replica reconnects"] --> B{"replid/history and backlog sufficient?"}
+ B -->|Yes| C["Partial PSYNC: stream missing delta"]
+ B -->|No| D["Full sync: build/stream RDB"]
+ D --> E["Replica loads dataset and applies buffered writes"]
+ C --> F["Replica catches up"]
  E --> F
 ```
 
-Ví dụ workload thay đổi stream 30 MiB/s, replica mất kết nối 10 giây: đã có khoảng **300 MiB** stream trong khoảng mất link, với giả định tốc độ đều. Nếu backlog chỉ 64 MiB, partial PSYNC có thể không còn phần đầu cần thiết.
+Example: write stream changes at 30 MiB/s and the replica disconnects for 10 seconds: ~**300 MiB** of stream accumulated during the outage, assuming steady rate. If the backlog is only 64 MiB, partial PSYNC lacks the needed history.
 
 ```redis
 CONFIG GET repl-backlog-size
@@ -427,49 +427,49 @@ INFO replication
 INFO stats
 ```
 
-Quan sát `repl_backlog_size`, `repl_backlog_histlen`, `sync_full`, `sync_partial_ok` và `sync_partial_err`. **Backlog dùng RAM**, không tăng vô hạn và không phải durable business event log.
+Monitor `repl_backlog_size`, `repl_backlog_histlen`, `sync_full`, `sync_partial_ok`, and `sync_partial_err`. **Backlog consumes RAM**, does not grow infinitely, and is not a durable business event log.
 
-## 19. Full synchronization tạo nhiều chi phí cùng lúc
+## 19. Full Synchronization Stacks Multiple Costs Simultaneously
 
-Một full sync có thể diễn ra khi:
-- Replica vừa khởi tạo và chưa có dataset.
-- Replica mất kết nối quá lâu, backlog thiếu dữ liệu.
-- Replication ID/history không còn phù hợp.
-- Network chập chờn hoặc replica restart liên tục.
+A full sync occurs when:
+- A newly provisioned replica lacks the dataset.
+- A replica disconnected too long and outran the backlog.
+- Replication ID/history no longer match.
+- Network flaps or replicas restart repeatedly.
 
-Trong cơ chế phổ biến, primary tạo/truyền ảnh RDB của dataset, buffer writes mới, replica nạp ảnh và áp dụng phần thay đổi tiếp theo.
+Commonly, the primary creates/streams an RDB snapshot, buffers new writes, and the replica loads the snapshot before applying buffered changes.
 
-| Thành phần | Chi phí |
+| Component | Cost |
 | --- | --- |
-| Primary | Fork/COW, CPU, network và replication buffers |
-| Child/RDB | Disk I/O hoặc stream dữ liệu tùy mode |
-| Replica | Nhận dataset lớn, nạp vào RAM, áp dụng buffered writes |
-| Mạng | Truyền cỡ dataset và phần thay đổi thêm |
-| Java client | Có thể gặp p99 tăng trên primary và stale/unavailable reads trên replica |
+| Primary | Fork/COW, CPU, network, and replication buffers |
+| Child/RDB | Disk I/O or streaming depending on mode |
+| Replica | Receive huge dataset, load into RAM, catch up on buffered writes |
+| Network | Transfer dataset size plus incoming delta |
+| Java client | May experience higher primary p99 and stale/unavailable replica reads |
 
-Một replica reconnect có thể tạo fork pause trên primary **đang phục vụ ứng dụng bình thường**. Không coi full sync là thao tác “chỉ ảnh hưởng replica”.
+A reconnecting replica can trigger a fork pause on a primary **actively serving normal app traffic**. Never treat full sync as something "affecting only the replica".
 
-## 20. Diskless replication: giảm disk, không xóa fork
+## 20. Diskless Replication: Saves Disk, Keeps Fork
 
-Khi bật `repl-diskless-sync` trên Redis OSS có hỗ trợ, child có thể stream RDB trực tiếp qua mạng tới replica thay vì ghi file RDB trung gian trên disk primary.
+With `repl-diskless-sync` enabled on supporting Redis OSS releases, the child streams RDB over the network straight to replicas rather than writing an intermediate RDB file to the primary's disk.
 
 ```redis
 CONFIG GET repl-diskless-sync
 CONFIG GET repl-diskless-sync-delay
 ```
 
-**Có thể có lợi khi disk chậm**, nhưng vẫn có:
-- `fork()` và COW.
-- Truyền dataset lớn qua network.
+**Useful when disks are slow**, yet still incurs:
+- `fork()` and COW.
+- Sending the full dataset over the network.
 - CPU/memory buffers.
-- Replica load và đuổi kịp writes.
-- Đợi gom các replica trong khoảng `repl-diskless-sync-delay` nếu có cấu hình.
+- Replica loading and catching up on writes.
+- Waiting for replicas during `repl-diskless-sync-delay` if configured.
 
-Đừng khẳng định “diskless sync luôn nhanh hơn”; phải đo disk latency, network throughput và thời gian khôi phục thực.
+Never claim "diskless sync is always faster"; measure disk latency, network throughput, and actual recovery time.
 
-## 21. Replication buffers và nguy cơ memory pressure
+## 21. Replication Buffers and Memory Pressure Risks
 
-Một replica chậm khiến primary phải giữ data đang chờ gửi trong output buffers. Redis có giới hạn cho client/replica buffers; quá nhiều pending bytes có thể buộc disconnect, lại dẫn tới full sync lặp.
+A slow replica forces the primary to hold unsent data in output buffers. Redis enforces client/replica buffer limits; excessive pending bytes force disconnects, triggering repeated full syncs.
 
 ```redis
 CONFIG GET client-output-buffer-limit
@@ -477,63 +477,63 @@ INFO clients
 INFO replication
 ```
 
-Tăng buffer limit có thể giảm disconnect nhưng **tăng RAM**. Giảm quá thấp có thể làm sync chập chờn. Tối ưu cần xét write throughput, network quality, backlog sizing, memory headroom và replication lag.
+Raising buffer limits reduces disconnects yet **consumes more RAM**. Setting them too low causes sync flapping. Size based on write throughput, network quality, backlog size, memory headroom, and replication lag.
 
-### 21.1. WAIT và WAITAOF tăng latency có chủ ý
+### 21.1. WAIT and WAITAOF Intentionally Trade Latency
 
-`WAIT numreplicas timeout` chờ replica ACK cho write trước đó **trên cùng connection**. `WAITAOF numlocal numreplicas timeout` (Redis 7.2+) chờ xác nhận fsync AOF theo contract. Cả hai có thể tăng latency, nhưng giúp đạt mức bảo vệ dữ liệu cao hơn trong một số failure modes; **không** cung cấp strong consistency hay zero-loss tuyệt đối sau mọi failover.
+`WAIT numreplicas timeout` waits for replica ACKs for prior writes **on the same connection**. `WAITAOF numlocal numreplicas timeout` (Redis 7.2+) waits for AOF fsync confirmation per contract. Both raise latency to achieve stronger protection in certain failure modes; **neither** guarantees strong consistency or absolute zero data loss across all failovers.
 
-Không đánh dấu `WAIT` thiếu ACK là “SET tự rollback”. Redis có thể đã ghi trên primary.
+Do not assume `WAIT` returning 0 "rolled back the SET". Redis may have already written to the primary.
 
-## 22. Redis Cluster resharding là một dạng copy dữ liệu khác
+## 22. Redis Cluster Resharding Is Another Form of Data Copying
 
-Redis Cluster có 16.384 hash slots. Trong resharding, operator chuyển key/slot từ primary nguồn sang primary đích. Điều này có thể tạo:
+Redis Cluster has 16,384 hash slots. During resharding, operators migrate keys/slots from a source primary to a target primary, incurring:
 
-- Serialization, transfer và deserialization cho key lớn.
-- CPU/memory allocations trên source/destination.
-- Network bandwidth và thay đổi replication của mỗi shard.
-- Các redirect `MOVED`, `ASK` và retry `TRYAGAIN`.
-- Client slot-map refresh và tăng RTT.
-
-```text
-Trước: slot 4200 -> Primary P1
-Đang di chuyển: P1 (migrating), P2 (importing), keys dần được chuyển
-Sau: slot 4200 -> Primary P2
-```
-
-**Không** tự chạy `MIGRATE`/`CLUSTER SETSLOT` trên production để kiểm tra performance. Resharding cần staging, rate limit, quan sát p99 và rollback plan.
-
-### 22.1. COPY khác replication/full sync
-
-`COPY source destination [REPLACE]` sao chép một key trong Redis instance theo semantics lệnh, khác với:
-- `MIGRATE`: chuyển dữ liệu giữa instances.
-- Primary→replica replication: truyền thay đổi liên tục.
-- Full sync: chuyển dataset.
-- RDB backup: lưu bản snapshot ra storage.
-
-Tên “copy” giống nhau nhưng tác động và correctness contract khác nhau.
-
-## 23. Pipeline và batching: giảm RTT nhưng không làm I/O biến mất
-
-Pipeline gom nhiều lệnh gửi trước khi nhận replies:
+- Serialization, transfer, and deserialization of large keys.
+- CPU/memory allocations on source and destination.
+- Network bandwidth and per-shard replication traffic.
+- `MOVED`, `ASK` redirects, and `TRYAGAIN` retries.
+- Client slot-map refreshes and extra RTT.
 
 ```text
-Không pipeline: SET -> RTT -> SET -> RTT -> SET -> RTT
-Pipeline:       SET, SET, SET -> gửi -> nhận một chuỗi replies
+Before: slot 4200 -> Primary P1
+Moving: P1 (migrating), P2 (importing), keys gradually transferred
+After:  slot 4200 -> Primary P2
 ```
 
-Pipeline có thể tăng throughput và giảm network RTT overhead. Nhưng:
-- BGSAVE vẫn phải fork.
-- AOF vẫn ghi các thay đổi.
-- Replication vẫn phải truyền stream.
-- Pipeline lớn tăng command queue/output buffers, có thể làm p99 lệnh khác xấu hơn.
-- Pipeline **không phải transaction** và không tự tạo idempotency.
+**Never** run `MIGRATE`/`CLUSTER SETSLOT` in production just to test performance. Resharding requires staging validation, rate limiting, p99 monitoring, and rollback plans.
 
-Khi benchmark, điều chỉnh batch size theo error budget, memory và percentile, không chỉ dùng QPS cao nhất.
+### 22.1. COPY Differs from Replication/Full Sync
 
-## 24. Java Jedis: đọc metric an toàn
+`COPY source destination [REPLACE]` duplicates a key within a Redis instance per command semantics, distinct from:
+- `MIGRATE`: moves data between instances.
+- Primary→replica replication: continuous change streaming.
+- Full sync: full dataset transfer.
+- RDB backup: snapshot saved to storage.
 
-Ví dụ Java với `JedisPool` chỉ **đọc INFO**, không thay persistence:
+Similar words, totally different impacts and correctness contracts.
+
+## 23. Pipelining and Batching: Cut RTT, Not Persistence I/O
+
+Pipelining batches multiple commands before reading replies:
+
+```text
+Unpipelined: SET -> RTT -> SET -> RTT -> SET -> RTT
+Pipelined:   SET, SET, SET -> send -> receive reply stream
+```
+
+Pipelining raises throughput and cuts network RTT overhead. Still:
+- BGSAVE still forks.
+- AOF still logs mutations.
+- Replication still streams updates.
+- Large pipelines grow command queues/output buffers, potentially hurting other clients' p99.
+- Pipelining **is not a transaction** and does not grant idempotency.
+
+When benchmarking, tune batch sizes against error budgets, memory, and percentiles—not peak QPS alone.
+
+## 24. Java Jedis: Reading Metrics Safely
+
+Java example with `JedisPool` strictly **reading INFO**, without altering persistence:
 
 ```java
 import java.util.HashMap;
@@ -592,70 +592,70 @@ public final class RedisPerfProbe {
 }
 ```
 
-`record` yêu cầu Java 16+; Java 8/11 có thể dùng class. API cụ thể tùy Jedis version. Đây là **probe**, không phải benchmark end-user p99: nó dùng nhiều INFO round trips và đo pool borrow tách khỏi thời gian đọc INFO.
+`record` requires Java 16+; Java 8/11 can use a class. Exact APIs vary by Jedis version. This is a **probe**, not an end-user p99 benchmark: it uses multiple INFO round trips and isolates pool borrow from INFO read time.
 
-### 24.1. Metrics Redis Cluster phải lấy từng node
+### 24.1. Redis Cluster Metrics Must Be Collected Per Node
 
-Một `INFO persistence` trên một seed node không đại diện toàn bộ Cluster. Thu thập theo từng primary/replica, node ID và slot ownership.
+One `INFO persistence` from a seed node does not represent the entire Cluster. Collect per primary/replica with node ID and slot ownership.
 
-## 25. Timeout sau write: cẩn thận double side effects
+## 25. Timeout After Write: Beware Duplicate Side Effects
 
-Giả sử Java gửi:
+Suppose Java sends:
 
 ```redis
 DECRBY stock:{sku17} 1
 ```
 
-Redis có thể đã xử lý lệnh nhưng client timeout do fork pause, network hoặc failover. Retry ngay có thể **trừ tồn kho hai lần**.
+Redis may execute the command while the client times out due to a fork pause, network blip, or failover. Retrying immediately can **decrement stock twice**.
 
-Quy trình nghiệp vụ:
-1. Mỗi write có `operationId` ổn định.
-2. Có dedup/idempotency trong database có thẩm quyền hoặc thiết kế atomic phù hợp.
-3. Khi timeout, ghi trạng thái **UNKNOWN** thay vì chắc chắn FAILED.
-4. Đối soát kết quả trước khi retry thao tác có side effect.
-5. Retry có deadline, exponential backoff và concurrency limits.
-6. Khi dùng `WAIT`, giữ cùng physical connection tới đúng primary cho write và WAIT.
+Safe workflow:
+1. Give every write a stable `operationId`.
+2. Enforce deduplication/idempotency in an authoritative database or suitable atomic design.
+3. On timeout, record state as **UNKNOWN** rather than assuming FAILED.
+4. Reconcile outcome before retrying side-effecting operations.
+5. Bound retries with deadlines, exponential backoff, and concurrency caps.
+6. When using `WAIT`, keep the write and `WAIT` on the exact same physical connection to the primary.
 
-Không biến sự cố persistence thành **retry storm** khiến Redis vốn đang chậm càng chậm hơn.
+Never turn a persistence stall into a **retry storm** that piles more load onto an already struggling Redis.
 
-## 26. Thiết kế benchmark công bằng
+## 26. Fair Benchmark Design
 
-| Phase trên lab/staging | Cấu hình/mục tiêu | Phải đo |
+| Phase in lab/staging | Config / goal | Must measure |
 | --- | --- | --- |
-| A | Baseline read/write, không thêm job | QPS, p50/p95/p99/p999 |
+| A | Read/write baseline, no background jobs | QPS, p50/p95/p99/p999 |
 | B | AOF `everysec` | p99, fsync/disk queue, RPO |
-| C | AOF `always` | Write latency và durability |
-| D | BGSAVE trên read-heavy load | fork µs, child time, COW |
-| E | BGSAVE trên write-heavy load | Peak COW/RSS, p99 |
-| F | Partial PSYNC reconnect | Gap/backlog, bytes network |
+| C | AOF `always` | Write latency and durability |
+| D | BGSAVE under read-heavy load | fork µs, child time, COW |
+| E | BGSAVE under write-heavy load | Peak COW/RSS, p99 |
+| F | Partial PSYNC reconnect | Gap/backlog, network bytes |
 | G | Full sync/diskless | Disk, network, memory, sync time |
 | H | Cluster resharding | MOVED/ASK, retries, p99 |
 
-**Giữ cố định** Redis version, dataset, key sizes, read/write ratio, pipeline, RTT, CPU/RAM/IOPS, JVM/GC, số connection và load-generator placement. Báo cả error/timeout, không chỉ successful QPS.
+**Hold constant** Redis version, dataset, key sizes, read/write ratio, pipelining, RTT, CPU/RAM/IOPS, JVM/GC, connection count, and load-generator placement. Report errors/timeouts, not just successful QPS.
 
-Không đánh giá “tắt AOF có QPS cao hơn” như một chiến thắng nếu yêu cầu RPO bắt buộc vẫn như cũ. Hai phase có durability khác nhau **không thể so chỉ bằng tốc độ**.
+Never declare "disabling AOF got higher QPS" a victory if the required RPO stays unchanged. Two configurations with different durability contracts **cannot be judged on speed alone**.
 
-### 26.1. Warmup và repeated runs
+### 26.1. Warmup and Repeated Runs
 
-Để cache/allocator/JVM ổn định, chạy nhiều lần với cùng workload, theo dõi background jobs. Không trộn các mẫu lúc RDB đang chạy với lúc không chạy rồi lấy một average che sự cố p99.
+Let caches/allocators/JVM stabilize, run multiple repetitions with identical workloads, and track background jobs. Never blend samples during RDB saves with idle samples into one average that hides p99 spikes.
 
-## 27. Case study A: fork pause và p99
+## 27. Case Study A: Fork Pause and p99
 
-**Số liệu hoàn toàn minh họa**:
+**Strictly illustrative numbers**:
 
-- 40.000 requests/giây.
-- BGSAVE fork mất 50 ms.
-- p99 bình thường 2 ms, nhưng trong giai đoạn fork có mẫu 60 ms.
+- 40,000 requests/second.
+- BGSAVE fork takes 50 ms.
+- Normal p99 is 2 ms, yet during fork samples hit 60 ms.
 
-Ước lượng request đến trong khoảng pause:
+Estimated requests arriving during the pause:
 
 \[
 40{,}000 \times 0.050 = 2{,}000\;\text{requests}
 \]
 
-Đó **không phải** đúng 2.000 request timeout; kết quả thực tế còn phụ thuộc queue, client deadlines và pool. Điều này cho thấy ngay cả pause ngắn cũng có thể khiến tail latency tăng rõ trong workload nhiều QPS.
+This does **not** mean strictly 2,000 requests time out; actual impact depends on queues, client deadlines, and pools. It shows how even a brief pause noticeably inflates tail latency under high QPS.
 
-### 27.1. Điều tra
+### 27.1. Investigation
 
 ```redis
 INFO stats
@@ -663,55 +663,55 @@ INFO persistence
 LATENCY LATEST
 ```
 
-So timestamp `latest_fork_usec` và event `fork` với p99; theo dõi COW/RSS và disk. Nếu fork pause là nguồn chính, đánh giá dataset size, CPU/VM, memory layout và scaling/sharding.
+Align `latest_fork_usec` and `fork` event timestamps with p99; monitor COW/RSS and disk. If fork pauses dominate, review dataset size, CPU/VM, memory layout, and sharding/scaling.
 
-## 28. Case study B: AOF fsync tăng khi có backup
+## 28. Case Study B: AOF Fsync Slows Down During Backups
 
-Một AOF `everysec` hoạt động ổn định tới lúc cron copy dữ liệu qua cùng volume. Khi copy bắt đầu, disk queue tăng, `aof_delayed_fsync` tăng, write p99 xấu.
+AOF `everysec` runs smoothly until a cron job copies files off the same storage volume. Once copying starts, disk queues grow, `aof_delayed_fsync` climbs, and write p99 degrades.
 
-Điều nên kiểm tra:
-1. Fsync latency/IOPS của volume; tác vụ khác dùng disk.
-2. Delta `aof_delayed_fsync`.
-3. `aof_rewrite_in_progress` và BGSAVE schedule.
-4. Container I/O throttling và disk free.
-5. Lịch backup có thể chuyển sang giờ ít tải, sao chép từ replica hoặc dùng storage tốt hơn không?
+Checks:
+1. Volume fsync latency/IOPS; competing disk tasks.
+2. Delta of `aof_delayed_fsync`.
+3. `aof_rewrite_in_progress` and BGSAVE schedule.
+4. Container I/O throttling and free disk space.
+5. Can backups move off-peak, copy from a replica, or use faster storage?
 
-**Không hạ `appendfsync` xuống `no` ngay**; đó là thay đổi durability, phải do owner RPO duyệt.
+**Do not drop `appendfsync` to `no` immediately**; that alters durability and requires RPO owner approval.
 
-## 29. Case study C: Replica full sync lặp
+## 29. Case Study C: Repeated Replica Full Syncs
 
-Một replica ngắt mạng nhiều lần. Backlog quá nhỏ so với lượng write stream nên mỗi lần reconnect đều full sync. Primary cứ fork/truyền RDB, memory peak và network bùng lên.
+A replica drops connections repeatedly. Because the backlog is too small for the write stream, every reconnect forces a full sync. The primary repeatedly forks/streams RDB, causing memory peaks and network surges.
 
-Các hướng xử lý:
-- Kiểm tra logs và `sync_full`/`sync_partial_err` delta.
-- Khắc phục network instability và replica restart trước.
-- Sizing `repl-backlog-size` theo peak update stream và thời gian disconnect dự kiến.
-- Kiểm tra output buffers và RAM.
-- Benchmark diskless sync nếu disk bottleneck rõ rệt.
-- Nếu cần thay cluster topology, thực hiện trong maintenance window.
+Mitigations:
+- Check logs and `sync_full`/`sync_partial_err` deltas.
+- Fix network instability and replica restarts first.
+- Size `repl-backlog-size` for peak update stream times expected outage duration.
+- Inspect output buffers and RAM.
+- Benchmark diskless sync if disk is clearly the bottleneck.
+- Any topology changes belong in maintenance windows.
 
-**Tăng backlog không chữa kết nối rớt do TLS/ACL hoặc replica OOM**; phải tìm đúng nguyên nhân.
+**Growing the backlog will not fix disconnects caused by TLS/ACL errors or replica OOM**; find the true cause.
 
-## 30. Runbook khi Redis timeout hàng loạt
+## 30. Runbook When Redis Times Out En Masse
 
-1. Xác định node/shard, time window, request loại nào và SLO bị vi phạm.
-2. So Java pool wait/RTT/GC với Redis p99 và host CPU.
-3. Đọc `INFO persistence`, `INFO stats`, `INFO memory`, `INFO replication`.
-4. Xem `LATENCY LATEST`, `SLOWLOG GET 10` và cấu hình monitor.
-5. Nếu trùng fork, phân biệt **pause fork** và **I/O/COW trong child**.
-6. Nếu AOF counters tăng, điều tra disk, filesystem, backup/rewrite contention.
-7. Nếu sync counters tăng, kiểm tra backlog, replica link và network.
-8. Nếu Cluster đang reshard, theo dõi `MOVED`/`ASK` và retry.
-9. Kiểm tra container OOM, disk full/inodes, network volume và OS errors.
-10. Không tự giảm fsync/tắt persistence/đổi role trên production khi chưa đánh giá RPO.
-11. Thay đổi một yếu tố có kiểm soát, có rollback và đo lại p99/error rate.
-12. Sau sự cố, đối soát write outcomes và diễn tập backup/restore nếu có rủi ro durability.
+1. Identify node/shard, time window, affected request types, and breached SLOs.
+2. Compare Java pool wait/RTT/GC against Redis p99 and host CPU.
+3. Inspect `INFO persistence`, `INFO stats`, `INFO memory`, `INFO replication`.
+4. Check `LATENCY LATEST`, `SLOWLOG GET 10`, and monitor settings.
+5. If aligned with fork, separate **fork pause** from **child I/O/COW**.
+6. If AOF counters climb, investigate disk, filesystem, and backup/rewrite contention.
+7. If sync counters climb, check backlog, replica link, and network.
+8. If Cluster is resharding, track `MOVED`/`ASK` and retries.
+9. Check container OOM, full disk/inodes, network volume, and OS errors.
+10. Never lower fsync, disable persistence, or swap roles in production without evaluating RPO.
+11. Make one controlled change with rollback ready and re-measure p99/error rate.
+12. Post-incident, reconcile write outcomes and run a backup/restore drill if durability was at risk.
 
-## 31. Lab an toàn chỉ đọc metrics
+## 31. Safe Read-Only Metrics Lab
 
-**Điều kiện:** Redis OSS lab riêng hoặc endpoint cho phép đọc metrics. Không stress Redis chung, không chạy `FLUSHALL`, không chủ động kill primary, không thay role hay tắt AOF.
+**Prerequisites:** an isolated Redis OSS lab or authorized read-only endpoint. Never stress shared Redis, run `FLUSHALL`, kill primaries, swap roles, or disable AOF.
 
-### 31.1. Thu thập baseline
+### 31.1. Collect Baseline
 
 ```redis
 PING
@@ -727,9 +727,9 @@ CONFIG GET repl-backlog-size
 CONFIG GET latency-monitor-threshold
 ```
 
-Ghi Redis version, policy, `latest_fork_usec`, COW, AOF counters, sync counters, memory và replica link. Nếu thiếu quyền `CONFIG GET`, dùng thông tin được cấp, không mở ACL tùy tiện.
+Record Redis version, policies, `latest_fork_usec`, COW, AOF counters, sync counters, memory, and replica links. If `CONFIG GET` is restricted, use authorized telemetry rather than opening ACLs carelessly.
 
-### 31.2. Đọc latency events
+### 31.2. Read Latency Events
 
 ```redis
 LATENCY LATEST
@@ -737,17 +737,17 @@ LATENCY DOCTOR
 SLOWLOG GET 10
 ```
 
-Không thấy event với threshold=0 nghĩa monitor chưa bật, không phải “Redis không chậm”. Trên lab được phép có thể dùng:
+No events when threshold=0 means monitoring is disabled, not "Redis never stalls". In an authorized lab you can run:
 
 ```redis
 CONFIG SET latency-monitor-threshold 5
 ```
 
-Đây là thay đổi runtime **tùy chọn**, không bắt buộc cho lab chỉ đọc.
+This is an **optional** runtime change, unnecessary for a strictly read-only lab.
 
-### 31.3. Dữ liệu minh họa rất nhỏ
+### 31.3. Tiny Illustrative Data
 
-Chỉ trên Redis lab:
+Lab-only:
 
 ```redis
 SET lab:perf:008:item demo
@@ -757,11 +757,11 @@ EXPIRE lab:perf:008:item 600
 GET lab:perf:008:item
 ```
 
-Lab nhỏ có thể **không tạo bất kỳ fork/latency event mới nào**, điều đó bình thường. Mục tiêu là biết cách quan sát, không tạo outage.
+A tiny lab may **generate zero new fork/latency events**, which is normal. The goal is practicing observation, not causing an outage.
 
-### 31.4. BGSAVE tùy chọn trên instance cô lập
+### 31.4. Optional BGSAVE on Isolated Instance
 
-Chỉ khi lab quản trị cho phép:
+Only when permitted in an admin lab:
 
 ```redis
 LASTSAVE
@@ -770,9 +770,9 @@ INFO persistence
 LASTSAVE
 ```
 
-Chờ `rdb_bgsave_in_progress` về 0, đọc `rdb_last_bgsave_status`, phân biệt thời gian child với `latest_fork_usec`. Không spam BGSAVE hoặc dùng `SAVE` trên Redis phục vụ user.
+Wait for `rdb_bgsave_in_progress` to return to 0, read `rdb_last_bgsave_status`, and separate child duration from `latest_fork_usec`. Never spam `BGSAVE` or run `SAVE` on user-facing Redis.
 
-### 31.5. Dọn đúng key lab
+### 31.5. Clean Up Exact Lab Keys
 
 ```redis
 UNLINK lab:perf:008:item
@@ -780,144 +780,144 @@ UNLINK lab:perf:008:stats
 UNLINK lab:perf:008:tags
 ```
 
-Không `FLUSHDB` hoặc xóa snapshot/AOF.
+Never run `FLUSHDB` or delete snapshot/AOF files.
 
-## 32. Những nhầm lẫn cần tránh
+## 32. Pitfalls to Avoid
 
-| Hiểu sai | Kết quả xấu | Cách đúng |
+| Misconception | Bad outcome | Right approach |
 | --- | --- | --- |
-| Redis RAM nên disk không ảnh hưởng GET | Bỏ qua contention | Đo fork/fsync/disk và p99 |
-| BGSAVE hoàn toàn không chặn client | Bỏ qua fork pause | `latest_fork_usec` và LATENCY |
-| BGSAVE started nghĩa backup hoàn tất | Copy RDB chưa hợp lệ | Trạng thái child + LASTSAVE |
-| `SAVE` nhanh vì không fork | Chặn toàn instance | Tránh SAVE production |
-| COW chỉ bằng bytes của key vừa sửa | Ước lượng RAM sai | COW theo memory pages |
-| RSS parent+child là RAM dùng gấp đôi | Sizing sai | Shared pages/PSS/cgroup |
-| maxmemory bằng cgroup limit vẫn an toàn | OOMKilled | Chừa RSS/COW headroom |
-| AOF everysec tuyệt đối mất tối đa 1 giây | RPO không được kiểm chứng | Xem failure modes |
-| appendfsync no nghĩa tắt AOF | Hiểu sai durability | AOF còn ghi, không fsync định kỳ |
-| Background fsync không làm Redis chậm | Bỏ disk write contention | Đo IO và AOF counters |
-| BGREWRITEAOF không fork | Thiếu RAM/disk budget | Theo dõi rewrite/COW |
-| Redis 7+ luôn chỉ một file AOF | Backup thiếu thành phần | Multi-part AOF + manifest |
-| RDB full sync là backup offsite | Thiếu disaster recovery | Backup/restore riêng |
-| Diskless replication không còn fork | Đánh giá sai CPU/COW | Fork/network vẫn có |
-| Backlog là durable audit log | Mất event | Buffer vòng, không thay log nghiệp vụ |
-| Chỉ cần thêm replicas là QPS luôn tăng | Bỏ network/sync buffers | Capacity test |
-| `COPY` bằng replication | Lẫn lộn semantics | COPY một key vs stream dataset |
-| SLOWLOG trống nghĩa không có fork spike | Bỏ sót events | LATENCY/host/app metrics |
-| Một INFO counter dương là sự cố hiện tại | False alert | Lấy delta/time window |
-| Timeout sau INCR là chưa ghi | Double effect khi retry | Idempotency/reconciliation |
-| Tắt AOF để tăng throughput là tối ưu miễn phí | Mất durability | Review RPO/SLO |
-| Stress/reshard production để học | Outage/data loss | Lab/staging cô lập |
+| Redis is in RAM so disk can't affect GET | Ignores contention | Measure fork/fsync/disk and p99 |
+| BGSAVE never blocks clients | Misses fork pause | Check `latest_fork_usec` and LATENCY |
+| "BGSAVE started" means backup finished | Copies corrupt/incomplete RDB | Check child status + LASTSAVE |
+| `SAVE` is fast because it skips fork | Freezes whole instance | Avoid `SAVE` in production |
+| COW equals only bytes of modified keys | Under-sizes RAM | COW works at memory-page granularity |
+| Parent RSS + child RSS means 2× RAM used | Bad sizing | Inspect shared pages/PSS/cgroup |
+| Setting maxmemory equal to cgroup limit is safe | OOMKilled | Leave RSS/COW headroom |
+| AOF everysec strictly loses at most 1s | Unverified RPO | Account for failure modes |
+| `appendfsync no` means AOF is disabled | Misunderstands durability | AOF still appends without periodic fsync |
+| Background fsync cannot slow Redis | Misses disk write contention | Measure I/O and AOF counters |
+| `BGREWRITEAOF` does not fork | Lacks RAM/disk budget | Monitor rewrite/COW |
+| Redis 7+ always uses one AOF file | Broken backups | Handle multi-part AOF + manifest |
+| RDB full sync is an offsite backup | Lacks disaster recovery | Separate backup/restore strategy |
+| Diskless replication eliminates fork | Underestimates CPU/COW | Fork/network still happen |
+| Backlog is a durable audit log | Lost events | Circular RAM buffer, not a business log |
+| Adding replicas always scales QPS | Ignores network/sync buffers | Capacity test |
+| `COPY` equals replication | Confuses semantics | Single-key COPY vs. dataset streaming |
+| Empty SLOWLOG means no fork spikes | Misses events | Check LATENCY/host/app metrics |
+| Any positive INFO counter means an active incident | False alerts | Use windowed deltas |
+| Timeout after INCR means nothing wrote | Double effect on retry | Idempotency/reconciliation |
+| Disabling AOF for throughput is a free win | Loses durability | Review RPO/SLO |
+| Stress/reshard production to learn | Outage/data loss | Use isolated lab/staging |
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-Check Questions
 
-**1.** Vì sao `GET` O(1) vẫn có thể gặp latency spike khi `BGSAVE`?
+**1.** Why can an O(1) `GET` still suffer latency spikes during `BGSAVE`?
 
-**2.** `SAVE` và `BGSAVE` khác nhau về blocking và thời điểm phản hồi thế nào?
+**2.** How do `SAVE` and `BGSAVE` differ in blocking and reply timing?
 
-**3.** `latest_fork_usec=15000` tương ứng bao nhiêu milliseconds?
+**3.** How many milliseconds is `latest_fork_usec=15000`?
 
-**4.** COW là gì, vì sao write-heavy workload thường có rủi ro COW cao hơn?
+**4.** What is COW, and why do write-heavy workloads face higher COW overhead?
 
-**5.** Vì sao `maxmemory=8GiB` không bảo đảm container 8GiB đủ chạy Redis?
+**5.** Why does `maxmemory=8GiB` not guarantee an 8 GiB container can safely run Redis?
 
-**6.** `write(2)` khác `fsync` về dữ liệu nằm ở page cache hay bền trên storage?
+**6.** How do `write(2)` and `fsync` differ regarding page cache vs. durable storage?
 
-**7.** So sánh AOF `always`, `everysec`, `no` theo performance/durability.
+**7.** Compare AOF `always`, `everysec`, and `no` across performance and durability.
 
-**8.** `appendfsync no` có phải tắt AOF không?
+**8.** Does `appendfsync no` turn off AOF?
 
-**9.** AOF everysec có cam kết mất tối đa đúng 1 giây trong mọi storage failure không?
+**9.** Does AOF everysec guarantee at most 1 second of data loss under all storage failures?
 
-**10.** `aof_delayed_fsync` tăng trùng p99, cần kiểm tra gì?
+**10.** When `aof_delayed_fsync` rises alongside p99, what should you inspect?
 
-**11.** BGREWRITEAOF làm tăng CPU/RAM/I/O theo cơ chế nào?
+**11.** Through which mechanisms does `BGREWRITEAOF` increase CPU/RAM/I/O?
 
-**12.** Redis 7+ multi-part AOF có thành phần nào khác với file AOF cũ?
+**12.** What components distinguish Redis 7+ multi-part AOF from legacy single-file AOF?
 
-**13.** `no-appendfsync-on-rewrite yes` đánh đổi điều gì?
+**13.** What does `no-appendfsync-on-rewrite yes` trade off?
 
-**14.** Vì sao `SLOWLOG` trống không chứng minh không có fork/disk latency?
+**14.** Why does an empty `SLOWLOG` not prove there is no fork/disk latency?
 
-**15.** Khi latency monitor tắt, `LATENCY LATEST` trống có ý nghĩa gì?
+**15.** When the latency monitor is disabled, what does an empty `LATENCY LATEST` mean?
 
-**16.** Partial PSYNC khác full resynchronization thế nào?
+**16.** How does partial `PSYNC` differ from full resynchronization?
 
-**17.** Replication backlog có thể dùng thay backup/audit log không?
+**17.** Can the replication backlog replace backups or audit logs?
 
-**18.** Diskless replication giảm chi phí gì và vẫn phải trả chi phí gì?
+**18.** Which cost does diskless replication reduce, and which costs remain?
 
-**19.** Một replica reconnect có thể khiến primary p99 xấu dù client chỉ ghi primary không?
+**19.** Can a reconnecting replica worsen primary p99 even when clients only write to the primary?
 
-**20.** `MOVED`, `ASK` và `TRYAGAIN` liên quan gì tới resharding?
+**20.** How do `MOVED`, `ASK`, and `TRYAGAIN` relate to resharding?
 
-**21.** Lệnh `COPY` có sao chép toàn cluster không?
+**21.** Does the `COPY` command replicate data across an entire cluster?
 
-**22.** Jedis timeout sau `DECRBY` có nên retry ngay không?
+**22.** If Jedis times out after `DECRBY`, should you retry immediately?
 
-**23.** `WAIT` trả 0 có nghĩa write trước đã rollback chưa?
+**23.** Does `WAIT` returning 0 mean the preceding write rolled back?
 
-**24.** Cần metric nào để phân biệt fork, fsync và replica full sync?
+**24.** Which metrics distinguish fork, fsync, and replica full sync?
 
-**25.** Vì sao benchmark giữa AOF off và always không nên chỉ so QPS?
+**25.** Why should benchmarks comparing AOF off vs. `always` not look only at QPS?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Fork pause, child disk/COW/CPU contention và queueing.
-2. SAVE ghi trên main process, BGSAVE fork child và trả trước khi hoàn tất.
+1. Fork pause, child disk/COW/CPU contention, and queueing.
+2. SAVE writes on the main process; BGSAVE forks a child and returns before finishing.
 3. 15 ms.
-4. Parent sửa trang shared thì OS tạo bản sao; nhiều writes thay nhiều trang.
-5. RSS/buffers/COW và memory khác Redis maxmemory có thể vượt cgroup.
-6. Write vào page cache có thể chưa bền, fsync yêu cầu đồng bộ storage.
-7. Always mạnh hơn nhưng chậm; everysec cân bằng; no phụ thuộc OS flush.
-8. Không, AOF vẫn append nhưng không gọi fsync định kỳ.
-9. Không, storage stalls và failure modes có thể kéo dài.
-10. Disk await, queue, AOF rewrite, OS filesystem và timestamps.
-11. Fork child, ghi base AOF, COW khi parent write, disk contention.
-12. Base/incremental files và manifest.
-13. Giảm disk contention nhưng tăng rủi ro dữ liệu chưa fsync.
-14. SLOWLOG chỉ đo thời gian chạy command, không tất cả events/network.
-15. Không có dữ liệu đo, không chứng minh latency bằng 0.
-16. Partial truyền thiếu bytes; full truyền snapshot/dataset.
-17. Không, backlog là buffer vòng trong RAM.
-18. Giảm disk trung gian, vẫn fork/COW/network và replica load.
-19. Có, full sync dùng tài nguyên primary.
-20. Redirect/retry khi slot/key đang di chuyển.
-21. Không, COPY là thao tác key trong instance.
-22. Không, outcome có thể đã thành công; cần operationId.
-23. Không, WAIT thiếu ACK không rollback.
+4. When parent mutates a shared page, OS creates a copy; heavy writes dirty more pages.
+5. RSS/buffers/COW and memory outside Redis `maxmemory` can exceed cgroup limits.
+6. `write` hits page cache without guaranteed durability; `fsync` requests storage flush.
+7. `always` is more durable yet slower; `everysec` balances both; `no` relies on OS flushes.
+8. No, AOF still appends without periodic fsync calls.
+9. No, storage stalls and failure modes can stretch the gap.
+10. Disk await, queues, AOF rewrite, OS filesystem, and aligned timestamps.
+11. Forking child, writing base AOF, COW on parent writes, disk contention.
+12. Base/incremental files and manifest.
+13. Cuts disk contention at the cost of higher un-fsynced data-loss risk.
+14. SLOWLOG measures command execution time only, not all events/network.
+15. No measured event data; does not prove zero latency.
+16. Partial sends missing bytes; full transfers snapshot/dataset.
+17. No, backlog is a circular RAM buffer.
+18. Avoids intermediate primary disk writes; still pays fork/COW/network and replica load.
+19. Yes, full sync consumes primary resources.
+20. Redirects/retries while slots/keys are migrating.
+21. No, COPY is an intra-instance key operation.
+22. No, the write may have succeeded; use `operationId`.
+23. No, lack of WAIT ACKs does not roll back writes.
 24. `latest_fork_usec`/LATENCY fork; `aof_delayed_fsync`/disk; `sync_full`/replication.
-25. Hai cấu hình khác RPO, phải báo cùng durability mục tiêu.
+25. They have different RPO contracts and must be reported alongside durability targets.
 
-## 34. Checklist vận hành
+## 34. Operational Checklist
 
-| Hạng mục | Cần xác nhận | Bằng chứng |
+| Item | Confirm | Evidence |
 | --- | --- | --- |
-| SLO | p95/p99/p999 và error budget | Metrics ứng dụng |
-| RPO/RTO | Mất tối đa bao lâu và restore bao nhanh | Business policy/drill |
-| Persistence | RDB/AOF và policy thực tế | `INFO`, `CONFIG GET` |
-| Fork | Pause và tần suất | `latest_fork_usec`, LATENCY |
-| COW | Peak memory khi child | `rdb_last_cow_size`, `aof_last_cow_size` |
+| SLO | p95/p99/p999 and error budget | App metrics |
+| RPO/RTO | Max acceptable loss and restore speed | Business policy/drills |
+| Persistence | Actual RDB/AOF and policies | `INFO`, `CONFIG GET` |
+| Fork | Pause duration and frequency | `latest_fork_usec`, LATENCY |
+| COW | Peak memory with child running | `rdb_last_cow_size`, `aof_last_cow_size` |
 | Disk | IOPS, await, throughput, free space | Host/volume metrics |
-| Fsync | Delayed fsync và write status | `INFO persistence` delta |
-| AOF rewrite | Lịch và duration | `aof_rewrite_in_progress` |
-| RDB save | Snapshot thành công? | LASTSAVE/status |
-| Replication | Sync full/partial và replica lag | `INFO replication/stats` |
-| Backlog | Đủ peak byte rate × loss duration | Stream throughput |
-| Diskless | Có benchmark trên staging | CPU/network/disk results |
-| Cluster | Routing/resharding thay đổi? | MOVED/ASK counts |
-| Memory | Cgroup headroom và OOM | RSS/OS metrics |
-| Java | Pool wait, RTT, GC và retry budget | JVM telemetry |
-| Idempotency | Timeout sau write được reconcile? | Operation-ID tests |
-| Backup | Bản sao độc lập đã restore test? | Backup report |
-| Cấu hình | Có change approval và rollback | Change record |
-| Validation | So cùng workload và durability contract | Benchmark report |
+| Fsync | Delayed fsync and write status | `INFO persistence` deltas |
+| AOF rewrite | Schedule and duration | `aof_rewrite_in_progress` |
+| RDB save | Snapshots succeeding? | LASTSAVE/status |
+| Replication | Full/partial syncs and replica lag | `INFO replication/stats` |
+| Backlog | Covers peak byte rate × outage duration | Stream throughput |
+| Diskless | Benchmarked in staging | CPU/network/disk results |
+| Cluster | Routing/resharding shifts? | MOVED/ASK counts |
+| Memory | Cgroup headroom and OOM | RSS/OS metrics |
+| Java | Pool wait, RTT, GC, and retry budget | JVM telemetry |
+| Idempotency | Post-write timeouts reconciled? | Operation-ID tests |
+| Backups | Independent copies restore-tested? | Backup reports |
+| Config | Change approval and rollback ready | Change records |
+| Validation | Compared equal workloads and durability contracts | Benchmark reports |
 
-## Tài liệu tham khảo
+## References
 
-- [Redis persistence — RDB, AOF, fsync, fork và COW](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
-- [Redis diagnosing latency — fork, AOF, THP, disk và intrinsic latency](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/)
-- [Redis replication — partial/full sync, PSYNC và diskless](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/)
+- [Redis persistence — RDB, AOF, fsync, fork, and COW](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
+- [Redis diagnosing latency — fork, AOF, THP, disk, and intrinsic latency](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/)
+- [Redis replication — partial/full sync, PSYNC, and diskless](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/)
 - [Redis INFO — stats, persistence, memory, replication](https://redis.io/docs/latest/commands/info/)
 - [Redis SAVE](https://redis.io/docs/latest/commands/save/)
 - [Redis BGSAVE](https://redis.io/docs/latest/commands/bgsave/)
@@ -936,4 +936,4 @@ Không `FLUSHDB` hoặc xóa snapshot/AOF.
 - [Redis Jedis client](https://redis.io/docs/latest/develop/clients/jedis/)
 - [Redis Cloud persistence options](https://redis.io/docs/latest/operate/rc/databases/configuration/data-persistence/)
 
-**Ghi nhớ:** Redis xử lý dữ liệu trong RAM, nhưng **lưu bền và sao chép dữ liệu vẫn tiêu CPU, RAM, disk I/O và network thật**. `SAVE` chặn main process; `BGSAVE` và `BGREWRITEAOF` dùng fork/child để giảm thời gian chặn nhưng vẫn tạo **fork pause, COW và disk contention**. AOF `fsync` đánh đổi **độ trễ với mức dữ liệu có thể mất**; không giảm durability chỉ để tăng QPS. PSYNC partial tránh copy dataset khi backlog đủ, còn full/diskless sync và Cluster resharding có chi phí lớn. Khi tối ưu hãy kết hợp **INFO, LATENCY, disk/network/cgroup, Java metrics, p99, RPO/RTO, backup, idempotency và rollback plan**; không phán đoán từ một counter hay average đơn lẻ.
+**Key takeaway:** Redis processes data in RAM, yet **persistence and replication still consume real CPU, RAM, disk I/O, and network**. `SAVE` blocks the main process; `BGSAVE` and `BGREWRITEAOF` fork children to cut blocking time yet still introduce **fork pauses, COW, and disk contention**. AOF `fsync` trades **latency against data-loss risk**; never weaken durability solely to chase QPS. Partial PSYNC avoids full dataset copies when the backlog suffices, while full/diskless sync and Cluster resharding carry heavy resource costs. When optimizing, combine **INFO, LATENCY, disk/network/cgroup, Java metrics, p99, RPO/RTO, backups, idempotency, and rollback plans**—never judge from a single counter or average.

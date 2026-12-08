@@ -1,79 +1,79 @@
-# Thứ tự sự kiện, external version và cập nhật đến muộn
+# Event Ordering, External Versioning, and Late Updates
 
-Trong hệ thống đồng bộ dữ liệu, thứ tự một sự kiện đến Elasticsearch không nhất thiết là thứ tự sự kiện được tạo hoặc commit ở hệ thống nguồn. Consumer có thể xử lý song song, mạng có thể retry, một batch cũ có thể được phát lại sau khi batch mới đã hoàn tất. Nếu chỉ dùng cách ghi document thông thường, một sự kiện cũ đến sau có thể ghi đè trạng thái mới hơn.
+In data synchronization systems, the order in which events reach Elasticsearch does not necessarily match the order in which they were created or committed in the source system. Consumers may process concurrently, networks may retry, or an older batch may be replayed after a newer batch has already completed. With ordinary document writes, a late-arriving old event can overwrite a newer state.
 
-Elasticsearch hỗ trợ external versioning để dùng phiên bản do hệ thống nguồn quản lý làm điều kiện ghi. Khi mỗi document có một số phiên bản tăng đơn điệu theo từng entity, Elasticsearch chỉ chấp nhận thao tác có phiên bản mới hơn. Cơ chế này phù hợp với đồng bộ các bản chụp trạng thái đầy đủ (full-state snapshot), kể cả khi sự kiện đến trễ hoặc không đúng thứ tự.
+Elasticsearch supports external versioning to use versions managed by the source system as a write condition. When each document carries a monotonically increasing version per entity, Elasticsearch accepts operations only if the incoming version is newer. This mechanism suits synchronizing full-state snapshots even when events arrive late or out of order.
 
-Tuy nhiên, external versioning không tự sắp xếp lại mọi loại event. Nếu message chỉ chứa một delta như “trừ tồn kho 2 đơn vị”, bỏ qua một event cũ có thể làm mất một phần thay đổi nghiệp vụ. Bài này giải thích cách chọn version, phân biệt event time với source version, xử lý duplicate/late event, quản lý delete tombstone và chọn cơ chế concurrency phù hợp.
+However, external versioning cannot automatically reorder every kind of event. If a message carries only a delta such as "decrement stock by 2," skipping an older event can drop part of a business change. This lesson explains how to choose versions, distinguish event time from source version, handle duplicate/late events, manage delete tombstones, and pick the right concurrency control mechanism.
 
-## 1. Vì sao sự kiện đến không đúng thứ tự?
+## 1. Why Do Events Arrive Out of Order?
 
-Một luồng đồng bộ thường đi qua nhiều thành phần:
+A synchronization stream typically passes through several components:
 
 ~~~mermaid
 flowchart LR
-    DB["Database nguồn"] --> CDC["CDC / Outbox"]
+    DB["Source database"] --> CDC["CDC / Outbox"]
     CDC --> Q["Message broker"]
     Q --> C1["Consumer A"]
     Q --> C2["Consumer B"]
     C1 --> ES["Elasticsearch"]
     C2 --> ES
-    C2 -. "retry / batch cũ" .-> ES
+    C2 -. "retry / old batch" .-> ES
 ~~~
 
-Ví dụ một sản phẩm có ba trạng thái liên tiếp:
+For example, a product goes through three consecutive states:
 
-| Phiên bản nguồn | Giá | Thời điểm phát sinh |
+| Source Version | Price | Event Time |
 |---:|---:|---|
 | 41 | 100 | 10:00:00 |
 | 42 | 120 | 10:00:02 |
 | 43 | 135 | 10:00:03 |
 
-Consumer có thể nhận phiên bản 41, 42, 43 theo đúng thứ tự. Nhưng khi retry hoặc xử lý song song, Elasticsearch có thể nhận:
+The consumer might receive versions 41, 42, and 43 in order. Yet under retries or parallel processing, Elasticsearch could receive:
 
 ~~~text
-version 41  ---------------------> đến sau
-version 42       -----------> đến trước
-version 43            -----> đến trước nhất
+version 41  ---------------------> arrives last
+version 42       -----------> arrives earlier
+version 43            -----> arrives first
 ~~~
 
-Nếu ghi không có điều kiện version, thao tác phiên bản 41 đến cuối cùng có thể thay giá 135 thành 100. Đây là lỗi stale write: một trạng thái cũ ghi đè trạng thái mới.
+If written without a version condition, the version 41 operation arriving last overwrites price 135 back to 100. This is a stale write bug: an older state overwrites a newer one.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Consumer chạy nhiều thread hoặc nhiều instance.
-- Message broker phân phối lại message sau timeout hoặc consumer restart.
-- Retry của một batch cũ chạy song song với batch mới.
-- Snapshot ban đầu và CDC chạy đồng thời.
-- Job backfill hoặc replay phát lại dữ liệu lịch sử.
-- Mạng hoặc node Elasticsearch chậm làm response đến client không theo thứ tự gửi.
+- Consumers running multiple threads or instances.
+- Message brokers redelivering messages after timeouts or consumer restarts.
+- Retries of an old batch executing concurrently with a new batch.
+- Initial snapshots and CDC running simultaneously.
+- Backfill or replay jobs re-emitting historical data.
+- Network delays or slow Elasticsearch nodes causing responses to arrive out of send order.
 
-**Thứ tự nhận message không phải nguồn chân lý về thứ tự nghiệp vụ.** Hệ thống phải mang theo một version đáng tin cậy từ nguồn hoặc duy trì thứ tự xử lý theo entity.
+**Message arrival order is not the source of truth for business order.** The system must carry a reliable source version or maintain per-entity sequential processing.
 
-## 2. Phân biệt event time, source version và ingestion time
+## 2. Distinguishing Event Time, Source Version, and Ingestion Time
 
-Ba loại thời gian/thứ tự thường xuất hiện trong event:
+Three notions of time/order commonly appear in events:
 
-| Thuộc tính | Ý nghĩa | Dùng để quyết định trạng thái mới nhất? |
+| Attribute | Meaning | Use to Determine Latest State? |
 |---|---|---|
-| `event_time` / `occurred_at` | Thời điểm sự kiện nghiệp vụ xảy ra | Chỉ khi miền nghiệp vụ bảo đảm timestamp có thứ tự và độ phân giải phù hợp |
-| `source_version` / `revision` | Phiên bản tăng theo từng thay đổi của entity ở hệ thống nguồn | **Nên dùng** để kiểm soát stale write |
-| `ingested_at` | Thời điểm consumer nhận hoặc ghi event vào Elasticsearch | Không; event cũ có thể được ingest sau event hiện tại |
+| `event_time` / `occurred_at` | Time when the business event occurred | Only if the domain guarantees ordered timestamps with adequate resolution |
+| `source_version` / `revision` | Version incremented on each entity change at the source | **Recommended** for preventing stale writes |
+| `ingested_at` | Time when the consumer received or wrote the event to Elasticsearch | No; older events can be ingested after current ones |
 
-Không nên dùng thời điểm consumer nhận message làm version. Một event cũ được retry lúc 10:10 sẽ có `ingested_at` mới hơn event hiện tại dù nội dung cũ hơn.
+Do not use consumer receipt time as a version. An old event retried at 10:10 will have a newer `ingested_at` than the current event despite carrying older data.
 
-Cũng không nên mặc định dùng timestamp nghiệp vụ làm version. Hai thay đổi có thể xảy ra trong cùng một millisecond, đồng hồ giữa các service có thể lệch, timestamp có thể bị nhập lại hoặc chỉnh sửa. Nếu dùng timestamp, cần bảo đảm nó thực sự tăng đơn điệu và duy nhất theo từng entity; điều này thường khó hơn dùng revision do database quản lý.
+Likewise, do not default to business timestamps as versions. Two updates can happen in the same millisecond, clocks across services can skew, and timestamps can be re-entered or edited. If using timestamps, you must guarantee strict monotonic uniqueness per entity—which is typically harder than using a database-managed revision.
 
-### Chọn một source version tăng đơn điệu
+### Choosing a Monotonically Increasing Source Version
 
-Các nguồn version phù hợp:
+Suitable version sources:
 
-- Cột `row_version` hoặc `revision` được tăng trong cùng transaction mỗi khi entity thay đổi.
-- Sequence/commit position của hệ thống CDC, nếu được chuyển thành một số có thứ tự rõ ràng cho từng entity.
-- Aggregate version do event store quản lý.
-- Sequence riêng theo khóa entity trong pipeline đồng bộ.
+- A `row_version` or `revision` column incremented in the same transaction whenever the entity changes.
+- A CDC sequence/commit position, if mapped to an unambiguous per-entity ordered number.
+- An aggregate version managed by an event store.
+- A dedicated per-entity-key sequence within the sync pipeline.
 
-Ví dụ bảng nguồn:
+Example source table:
 
 ~~~sql
 CREATE TABLE products (
@@ -85,7 +85,7 @@ CREATE TABLE products (
 );
 ~~~
 
-Khi cập nhật sản phẩm, transaction tăng `row_version` cùng lúc với dữ liệu:
+When updating a product, the transaction increments `row_version` alongside the data:
 
 ~~~sql
 UPDATE products
@@ -95,15 +95,15 @@ SET price = 135.00,
 WHERE id = 42;
 ~~~
 
-Event được tạo từ transaction đó phải mang cùng `row_version`. Consumer không tự tăng version khi nhận message; version phải được xác định ở nơi có thẩm quyền về trạng thái nguồn.
+The event produced by that transaction must carry that exact `row_version`. Consumers must never increment versions upon receiving messages; versions must be assigned at the authority owning source state.
 
-Nếu có nhiều database hoặc nhiều hệ thống cùng ghi một entity, cần một quy tắc phân xử duy nhất. Hai số revision độc lập từ hai nguồn không thể so sánh trực tiếp. Hãy chọn một writer có thẩm quyền, cấp version tập trung, hoặc thiết kế epoch và quy tắc merge rõ ràng. Không ghép tùy tiện timestamp và source ID rồi giả định đó là thứ tự toàn cục.
+If multiple databases or systems write to the same entity, a single arbitration rule is required. Two independent revision numbers from separate sources cannot be compared directly. Designate one authoritative writer, issue centralized versions, or define epochs and explicit merge rules. Do not arbitrarily concatenate timestamps and source IDs assuming global order.
 
-## 3. Internal versioning và external versioning
+## 3. Internal Versioning vs. External Versioning
 
-Elasticsearch mặc định dùng internal versioning. Document bắt đầu từ version 1 và version nội bộ tăng sau mỗi lần ghi thành công hoặc xóa. Đây là cơ chế quản lý phiên bản của Elasticsearch, không phải phiên bản nghiệp vụ từ database.
+Elasticsearch uses internal versioning by default. A document starts at version 1 and its internal version increments on each successful write or delete. This is Elasticsearch's internal document versioning, not a business version from your database.
 
-Với external versioning, client gửi một số version do hệ thống nguồn quản lý:
+With external versioning, the client supplies a version number managed by the source system:
 
 ~~~http
 PUT /products/_doc/42?version=43&version_type=external
@@ -116,47 +116,47 @@ PUT /products/_doc/42?version=43&version_type=external
 }
 ~~~
 
-Elasticsearch chỉ chấp nhận thao tác nếu version được gửi **lớn hơn** version hiện lưu cho document. Nếu version mới nhỏ hơn hoặc bằng version đang lưu, thao tác bị từ chối bằng HTTP `409` version conflict.
+Elasticsearch accepts the operation only if the supplied version is **strictly greater than** the document's currently stored version. If the incoming version is less than or equal to the stored version, the operation is rejected with an HTTP `409` version conflict.
 
-Ví dụ document hiện có version 43:
+Suppose the document currently holds version 43:
 
-| Event nhận được | Version đang lưu | Kết quả với `external` |
+| Incoming Event | Stored Version | Result with `external` |
 |---:|---:|---|
-| 44 | 43 | Chấp nhận |
-| 43 | 43 | Từ chối, trùng version |
-| 42 | 43 | Từ chối, sự kiện cũ |
-| 50 | 43 | Chấp nhận |
+| 44 | 43 | Accepted |
+| 43 | 43 | Rejected, duplicate version |
+| 42 | 43 | Rejected, stale event |
+| 50 | 43 | Accepted |
 
-Nhờ vậy, nếu event 44 được ghi trước rồi event 42 đến muộn, event 42 không thể ghi đè document.
+As a result, if event 44 is written first and event 42 arrives late, event 42 cannot overwrite the document.
 
-### Luôn gửi version trong mỗi thao tác liên quan
+### Always Send the Version in Every Relevant Operation
 
-Khi dùng external versioning, mọi request index/delete thuộc luồng đồng bộ phải gửi đúng `version` và `version_type`. Nếu một nhánh code quên tham số và ghi theo internal versioning, một event cũ vẫn có thể ghi đè trạng thái mới.
+When using external versioning, every index/delete request in the sync pipeline must pass the right `version` and `version_type`. If one code branch omits these parameters and writes using internal versioning, an old event can still overwrite newer state.
 
-`version` phải là số nguyên dạng signed 64-bit, không âm và nằm trong giới hạn Elasticsearch cho phép. Một cột `BIGINT` tăng đơn điệu từ nguồn thường phù hợp.
+`version` must be a non-negative signed 64-bit integer within Elasticsearch's supported range. A monotonically increasing `BIGINT` column from the source normally fits cleanly.
 
-### Internal versioning không bảo vệ thứ tự nguồn
+### Internal Versioning Does Not Protect Source Order
 
-Giả sử document đang có internal version 7. Event nguồn revision 43 đến trước và được ghi thành internal version 8. Sau đó event revision 42 đến muộn vẫn được Elasticsearch chấp nhận và trở thành internal version 9 nếu không có điều kiện khác. Internal version chỉ biết thao tác nào vừa được Elasticsearch nhận; nó không biết revision 42 cũ hơn revision 43.
+Suppose a document currently has internal version 7. Source revision 43 arrives first and gets written as internal version 8. Later, source revision 42 arrives late and is still accepted by Elasticsearch, becoming internal version 9 if no other guard exists. Internal versioning knows only which operation Elasticsearch received most recently; it has no awareness that revision 42 predates revision 43.
 
-Vì vậy, internal versioning phù hợp cho vòng đời document do Elasticsearch quản lý, còn external versioning phù hợp khi nguồn dữ liệu bên ngoài quyết định trạng thái mới nhất.
+Therefore, internal versioning suits document lifecycles managed inside Elasticsearch, while external versioning suits cases where an external data source determines the latest state.
 
-## 4. external và external_gte khác nhau thế nào?
+## 4. How Do `external` and `external_gte` Differ?
 
-Elasticsearch hỗ trợ hai chế độ external thường được nhắc đến:
+Elasticsearch supports two commonly referenced external modes:
 
-| Chế độ | Điều kiện chấp nhận | Hành vi khi version bằng nhau |
+| Mode | Acceptance Condition | Behavior on Equal Version |
 |---|---|---|
-| `external` | Incoming version phải lớn hơn version hiện tại | Từ chối bằng 409 |
-| `external_gte` | Incoming version lớn hơn hoặc bằng version hiện tại | Chấp nhận và ghi lại document |
+| `external` | Incoming version must be strictly greater than current version | Rejected with 409 |
+| `external_gte` | Incoming version greater than or equal to current version | Accepted and rewrites document |
 
-Mặc định nên chọn `external` vì nó làm rõ rằng một revision chỉ được áp dụng một lần. Message trùng version được xem là duplicate hoặc stale và không thể ghi lại nội dung khác.
+Prefer `external` by default because it makes clear that each revision should apply once. Messages with duplicate versions are treated as duplicates or stale and cannot rewrite different contents.
 
-`external_gte` có ích trong một số pipeline replay cần cho phép cùng revision được ghi lại. Tuy nhiên, nếu hai payload khác nhau dùng cùng version, payload đến sau có thể ghi đè payload trước. Điều này làm mất dữ liệu hoặc khiến kết quả phụ thuộc thứ tự giao hàng.
+`external_gte` is useful in replay pipelines where re-writing the same revision must be permitted. However, if two different payloads share the same version, the later payload overwrites the earlier one. This causes data loss or makes results depend on delivery order.
 
-Chỉ dùng `external_gte` khi hệ thống bảo đảm mọi payload có cùng version là tương đương hoặc được tạo ra theo cách deterministic. Không dùng nó để “chữa” lỗi 409 mà chưa hiểu vì sao version trùng.
+Use `external_gte` only when the system guarantees all payloads sharing a version are identical or deterministically generated. Never use it simply to "silence" 409 errors without understanding why versions collided.
 
-Ví dụ:
+Example:
 
 ~~~http
 PUT /products/_doc/42?version=43&version_type=external_gte
@@ -168,13 +168,13 @@ PUT /products/_doc/42?version=43&version_type=external_gte
 }
 ~~~
 
-Nếu một event khác cũng mang version 43 nhưng giá 120, `external_gte` có thể cho phép payload thứ hai ghi lại document. Với `external`, thao tác thứ hai bị từ chối vì version không lớn hơn.
+If another event also carries version 43 with price 120, `external_gte` lets the second payload overwrite the document. With `external`, the second write is rejected because the version is not greater.
 
-## 5. Cập nhật đến muộn bằng full-state snapshot
+## 5. Late Updates via Full-State Snapshots
 
-External versioning hoạt động tốt nhất khi mỗi event chứa trạng thái đầy đủ của entity tại revision tương ứng.
+External versioning works best when every event contains the full state of the entity at its respective revision.
 
-Ví dụ event version 43 chứa toàn bộ trạng thái sản phẩm:
+Example version 43 event containing full product state:
 
 ~~~json
 {
@@ -191,9 +191,9 @@ Ví dụ event version 43 chứa toàn bộ trạng thái sản phẩm:
 }
 ~~~
 
-Consumer gửi `data` tới Index API với `version=43&version_type=external`. Nếu event version 42 đến sau, Elasticsearch từ chối vì version 42 nhỏ hơn 43.
+The consumer sends `data` to the Index API with `version=43&version_type=external`. If event version 42 arrives afterward, Elasticsearch rejects it because 42 is lower than 43.
 
-### Minh họa thứ tự bất kỳ, trạng thái cuối vẫn đúng
+### Illustrating Arbitrary Order with Correct Final State
 
 ~~~mermaid
 sequenceDiagram
@@ -215,11 +215,11 @@ sequenceDiagram
     ES-->>C: 409 stale version
 ~~~
 
-Kết quả cuối cùng vẫn là version 43. Consumer không cần giữ tất cả message trong bộ nhớ để sắp xếp lại nếu event chứa full-state snapshot và version có thứ tự đáng tin cậy.
+The final outcome remains version 43. Consumers do not need to buffer all messages in memory to reorder them if events carry full-state snapshots and reliable ordered versions.
 
-### Ví dụ Bulk API
+### Bulk API Example
 
-Bulk request cho phép gửi version ngay trên action metadata:
+Bulk requests allow specifying versions directly in action metadata:
 
 ~~~http
 POST /_bulk
@@ -229,11 +229,11 @@ POST /_bulk
 { "id": 77, "name": "Road Helmet", "price": 65.00, "source_version": 12 }
 ~~~
 
-Bulk API có thể trả HTTP 200 trong khi một số item thất bại. Consumer phải kiểm tra `errors` và kết quả của từng item, đặc biệt là status 409. Không xem toàn bộ batch thành công chỉ vì HTTP status là 200.
+The Bulk API can return HTTP 200 even when individual items fail. Consumers must inspect `errors` and each item's outcome—especially status 409. Never mark an entire batch successful purely because the HTTP status is 200.
 
-## 6. Delta event không giống full-state snapshot
+## 6. Delta Events Are Not Full-State Snapshots
 
-Không phải event nào cũng chứa toàn bộ trạng thái. Một số event chỉ mô tả thay đổi:
+Not every event carries complete state. Some events only describe changes:
 
 ~~~json
 {
@@ -245,43 +245,43 @@ Không phải event nào cũng chứa toàn bộ trạng thái. Một số event
 }
 ~~~
 
-Giả sử version 102 đến trước version 101:
+Suppose version 102 arrives before version 101:
 
-- Version 102 trừ tồn kho 2 đơn vị.
-- Version 101 trừ tồn kho 5 đơn vị.
-- Nếu external version chấp nhận 102 và từ chối 101, tác động của version 101 bị mất.
+- Version 102 decrements stock by 2 units.
+- Version 101 decrements stock by 5 units.
+- If external versioning accepts 102 and rejects 101, version 101's effect is lost.
 
-External versioning chỉ biết 102 mới hơn 101; nó không thể tự cộng gộp hai delta. Cần chọn một trong các chiến lược:
+External versioning only knows 102 is newer than 101; it cannot merge two deltas automatically. Choose one of these strategies:
 
-1. **Materialize full state ở nguồn:** consumer đọc trạng thái hiện tại từ database và ghi một snapshot mang row version mới nhất.
-2. **Giữ thứ tự theo entity:** partition message theo entity ID và xử lý tuần tự trong từng partition/key.
-3. **Phát hiện sequence gap:** chỉ áp dụng delta khi nhận đủ sequence tiếp theo; giữ message sau trong buffer hoặc yêu cầu replay phần thiếu.
-4. **Dùng phép biến đổi giao hoán/idempotent:** thiết kế phép cập nhật sao cho thứ tự và duplicate không làm thay đổi kết quả ngoài ý muốn.
-5. **Dùng event-sourced projector:** áp dụng các event theo thứ tự vào state store, sau đó ghi snapshot mới vào Elasticsearch.
+1. **Materialize full state at the source:** The consumer reads current state from the database and writes a snapshot carrying the latest row version.
+2. **Preserve per-entity ordering:** Partition messages by entity ID and process sequentially within each partition/key.
+3. **Detect sequence gaps:** Apply deltas only when the exact next sequence arrives; buffer out-of-order messages or request replay of missing ones.
+4. **Use commutative/idempotent transformations:** Design updates so ordering and duplicates do not alter results unexpectedly.
+5. **Use an event-sourced projector:** Apply events in order to a state store, then write the resulting snapshot to Elasticsearch.
 
-Không được bỏ qua event cũ chỉ vì nó có version nhỏ hơn nếu event đó chứa một phần thay đổi chưa có trong snapshot mới hơn.
+Never drop an older event purely because its version is lower if that event carries a partial change not yet reflected in a newer snapshot.
 
-### Bảng quyết định
+### Decision Table
 
-| Loại event | Có thể bỏ qua event version cũ? | Chiến lược phù hợp |
+| Event Type | Safe to Drop Older Versions? | Suitable Strategy |
 |---|---|---|
-| Full-state snapshot | Có, nếu version phản ánh đúng thứ tự trạng thái | External versioning |
-| Delta cộng/trừ số lượng | Không nếu delta chưa được áp dụng | Ordered processing hoặc materialize state |
-| Event append vào lịch sử | Thường không; mỗi event là một bản ghi riêng | Event ID duy nhất và append-only |
-| Lệnh nghiệp vụ không idempotent | Không thể bỏ qua hoặc retry tùy tiện | Idempotency key và state machine |
-| Event xóa entity | Cần giữ thứ tự với các upsert trước/sau | External version và tombstone |
+| Full-state snapshot | Yes, if versions accurately reflect state order | External versioning |
+| Increment/decrement delta | No, unless delta is already applied | Ordered processing or state materialization |
+| Append-only history event | Generally no; each event is a distinct record | Unique event ID and append-only writes |
+| Non-idempotent business command | Cannot safely drop or arbitrarily retry | Idempotency keys and state machines |
+| Entity delete event | Must maintain order relative to prior/subsequent upserts | External versioning and tombstones |
 
-## 7. Phân biệt external versioning với optimistic concurrency control
+## 7. Distinguishing External Versioning from Optimistic Concurrency Control
 
-Elasticsearch có thêm optimistic concurrency control (OCC) bằng `_seq_no` và `_primary_term`. Đây là cơ chế bảo vệ cập nhật đồng thời dựa trên trạng thái hiện tại của document trong Elasticsearch.
+Elasticsearch also provides optimistic concurrency control (OCC) via `_seq_no` and `_primary_term`. This protects concurrent updates based on the document's current state inside Elasticsearch.
 
-Khi đọc document, response trả về `_seq_no` và `_primary_term`:
+When reading a document, the response returns `_seq_no` and `_primary_term`:
 
 ~~~http
 GET /products/_doc/42
 ~~~
 
-Ví dụ response:
+Sample response:
 
 ~~~json
 {
@@ -298,7 +298,7 @@ Ví dụ response:
 }
 ~~~
 
-Client có thể ghi lại chỉ khi document vẫn ở đúng sequence number và primary term đã đọc:
+A client can write back only if the document remains at the exact sequence number and primary term it read:
 
 ~~~http
 PUT /products/_doc/42?if_seq_no=362&if_primary_term=2
@@ -309,63 +309,63 @@ PUT /products/_doc/42?if_seq_no=362&if_primary_term=2
 }
 ~~~
 
-Nếu một writer khác đã cập nhật document, thao tác sẽ nhận 409 conflict. Ứng dụng cần đọc lại trạng thái, áp dụng thay đổi trên phiên bản mới và thử lại theo logic nghiệp vụ.
+If another writer modified the document in the meantime, the operation returns a 409 conflict. The application must re-read state, reapply its change on the new version, and retry per business logic.
 
-| Tiêu chí | External versioning | OCC (`if_seq_no`, `if_primary_term`) |
+| Criterion | External Versioning | OCC (`if_seq_no`, `if_primary_term`) |
 |---|---|---|
-| Nguồn thứ tự | Hệ thống nguồn hoặc event store | Primary shard của Elasticsearch |
-| Mục tiêu | Chặn event cũ ghi đè event mới | Chặn writer ghi dựa trên snapshot đã lỗi thời |
-| Giá trị gửi | `version`, `version_type` | `_seq_no`, `_primary_term` |
-| Phù hợp | CDC, đồng bộ database, replay event | Read-modify-write, cập nhật đồng thời từ nhiều client |
-| Conflict | Incoming source version không đủ mới | Document đã thay đổi kể từ lần đọc |
-| Có thay thế nhau không? | Không | Không |
+| Order authority | Source system or event store | Elasticsearch primary shard |
+| Goal | Prevent old events from overwriting newer events | Prevent writers from overwriting based on stale reads |
+| Parameters sent | `version`, `version_type` | `_seq_no`, `_primary_term` |
+| Best suited for | CDC, database sync, event replay | Read-modify-write, concurrent client edits |
+| Conflict meaning | Incoming source version is not new enough | Document changed since it was read |
+| Mutually replaceable? | No | No |
 
-`_seq_no` tăng theo thứ tự operation trên shard và `_primary_term` xác định term của primary. Đây không phải version nghiệp vụ toàn cục và không nên dùng làm source version cho CDC. Sequence number của các shard khác nhau không thể so sánh như một thứ tự chung.
+`_seq_no` increments per shard operation and `_primary_term` identifies the primary's term. These are not global business versions and must not serve as CDC source versions. Sequence numbers from different shards cannot be compared as a shared order.
 
-Nếu index được tạo với `index.disable_sequence_numbers`, OCC bằng `if_seq_no` và `if_primary_term` không khả dụng. Kiểm tra setting này trước khi thiết kế luồng dựa vào OCC.
+If an index is created with `index.disable_sequence_numbers`, OCC with `if_seq_no` and `if_primary_term` is unavailable. Verify this setting before designing workflows around OCC.
 
-## 8. Xử lý duplicate và HTTP 409
+## 8. Handling Duplicates and HTTP 409
 
-Trong hệ thống giao hàng at-least-once, một event có thể được gửi nhiều lần. Với `external`, lần đầu version 43 được ghi thành công; lần giao lại version 43 sẽ nhận 409 vì version không lớn hơn version đang lưu.
+In at-least-once delivery systems, an event may be delivered multiple times. With `external`, the first delivery of version 43 succeeds; a redelivery of version 43 receives 409 because the version is not greater than the stored version.
 
-Đây có thể là duplicate hợp lệ, nhưng không nên bỏ qua mọi lỗi 409. Hãy kiểm tra error type/reason và phân biệt:
+This may be a benign duplicate, yet not all 409 errors should be ignored blindly. Inspect the error type/reason and distinguish:
 
-- External version conflict: event cũ hoặc duplicate.
-- OCC conflict: document đã thay đổi sau lần đọc.
-- Create conflict: document ID đã tồn tại.
-- Conflict do script hoặc logic nghiệp vụ.
+- External version conflict: stale event or duplicate.
+- OCC conflict: document changed after read.
+- Create conflict: document ID already exists.
+- Script or business-logic conflict.
 
-Quy tắc xử lý cho consumer:
+Consumer handling rules:
 
-| Kết quả | Xử lý |
+| Outcome | Handling |
 |---|---|
-| 2xx | Đánh dấu event đã được áp dụng |
-| 409 do external version thấp/bằng | Đánh dấu stale/duplicate theo policy; ghi metric |
-| 409 do OCC | Đọc lại và xử lý lại theo logic nghiệp vụ |
-| 400 mapping/parse | Đưa vào dead-letter hoặc sửa schema; không retry vô hạn |
-| 401/403 | Sửa quyền hoặc credential |
-| 429/5xx/timeout | Retry có backoff và giới hạn |
-| Timeout không rõ kết quả | Kiểm tra trạng thái/version trước khi retry nếu thao tác không idempotent |
+| `2xx` | Mark event as applied |
+| `409` due to lower/equal external version | Mark stale/duplicate per policy; record metric |
+| `409` due to OCC | Re-read and reprocess per business logic |
+| `400` mapping/parse | Send to dead-letter queue or fix schema; do not retry endlessly |
+| `401/403` | Fix permissions or credentials |
+| `429/5xx/timeout` | Bounded retries with backoff |
+| Ambiguous timeout | Check state/version before retrying if operation is non-idempotent |
 
-Nên lưu `event_id` trong log hoặc audit metadata để truy vết. External version chống ghi đè trạng thái, nhưng không thay thế toàn bộ cơ chế deduplication của message broker hoặc nghiệp vụ.
+Log `event_id` in logs or audit metadata for traceability. External versioning prevents state overwrites, but does not replace all deduplication mechanisms at the message broker or business layer.
 
-## 9. Xử lý delete và tombstone
+## 9. Handling Deletes and Tombstones
 
-Delete là trường hợp đặc biệt. Sau khi document bị xóa, hệ thống vẫn cần nhớ một thời gian ngắn version của thao tác xóa để từ chối các update cũ đến muộn.
+Deletes are a special case. After a document is deleted, the system still needs to remember the deletion version briefly to reject late-arriving old updates.
 
-Có thể xóa bằng external version:
+Deletes can use external versioning:
 
 ~~~http
 DELETE /products/_doc/42?version=44&version_type=external
 ~~~
 
-Nếu một upsert version 43 đến trong khoảng Elasticsearch còn giữ version của delete, thao tác cũ sẽ bị từ chối. Tuy nhiên, version của document đã xóa chỉ được giữ trong khoảng thời gian cấu hình `index.gc_deletes`, mặc định là 60 giây.
+If an upsert at version 43 arrives while Elasticsearch still retains the delete version, the old write is rejected. However, deleted-document version metadata is kept only for the duration of `index.gc_deletes`, which defaults to 60 seconds.
 
-Điều này có nghĩa hard delete không phải tombstone vĩnh viễn. Nếu một event cũ được replay sau thời gian đó, Elasticsearch có thể không còn thông tin version của document đã xóa và một thao tác index cũ có thể tạo lại document.
+This means hard deletes are not permanent tombstones. If an older event is replayed past that window, Elasticsearch may no longer hold version metadata for the deleted document and an old index operation can recreate it.
 
-### Dùng tombstone document khi cần bảo vệ lâu dài
+### Using Tombstone Documents for Long-Term Protection
 
-Một cách phổ biến là giữ lại một document tombstone với source version và cờ xóa:
+A common pattern is retaining a tombstone document carrying the source version and a deletion flag:
 
 ~~~http
 PUT /products/_doc/42?version=44&version_type=external
@@ -377,184 +377,184 @@ PUT /products/_doc/42?version=44&version_type=external
 }
 ~~~
 
-Các truy vấn sản phẩm đang hoạt động phải lọc `is_deleted = false` hoặc loại bỏ document có cờ xóa. Khi một upsert hợp lệ version 45 đến, nó có thể ghi trạng thái mới và đặt `is_deleted = false`.
+Queries for active products must filter `is_deleted = false` or exclude flagged documents. When a valid version 45 upsert arrives, it writes the new state and sets `is_deleted = false`.
 
-Tombstone vẫn mang external version 44 nên event version 43 bị từ chối, kể cả khi replay sau nhiều giờ hoặc nhiều ngày. Chỉ xóa vật lý tombstone khi đã qua thời hạn replay tối đa, retention của CDC, khả năng khôi phục queue và các quy trình backfill liên quan.
+Because the tombstone carries external version 44, event version 43 is rejected even during replays hours or days later. Physically purge tombstones only once the maximum replay horizon, CDC retention, queue recovery windows, and related backfill processes have passed.
 
-### Chọn hard delete hay tombstone
+### Choosing Hard Delete vs. Tombstone
 
-| Điều kiện | Hướng xử lý |
+| Condition | Approach |
 |---|---|
-| Không có event cũ sau một cửa sổ ngắn đã được kiểm soát | Hard delete với external version có thể đủ |
-| Có retry/replay kéo dài hơn `index.gc_deletes` | Giữ tombstone lâu dài |
-| Cần audit lịch sử xóa | Giữ tombstone hoặc delete ledger riêng |
-| Có khả năng restore CDC từ backup cũ | Giữ version/tombstone đến khi replay horizon đã qua |
-| Entity có thể được tạo lại hợp lệ | Cho phép upsert version mới hơn tombstone |
+| No old events arrive past a short controlled window | Hard delete with external versioning may suffice |
+| Retries/replays span longer than `index.gc_deletes` | Retain durable tombstones |
+| Deletion audit history needed | Retain tombstones or a separate deletion ledger |
+| CDC can be restored from old backups | Retain versions/tombstones past the replay horizon |
+| Entities can validly be recreated | Allow upserts with versions newer than the tombstone |
 
-Không tăng `index.gc_deletes` vô hạn để thay cho thiết kế tombstone. Setting này kiểm soát thời gian giữ version của delete, không phải kho lưu lịch sử xóa bền vững.
+Never increase `index.gc_deletes` indefinitely as a substitute for tombstone design. That setting governs internal delete-version retention, not a durable deletion history store.
 
-## 10. Kết hợp snapshot ban đầu với CDC
+## 10. Combining Initial Snapshots with CDC
 
-Một quy trình đồng bộ database sang Elasticsearch thường cần tải snapshot ban đầu rồi tiếp tục theo CDC. Nếu không xác định watermark của snapshot, có thể bỏ sót hoặc áp dụng trùng các thay đổi xảy ra trong lúc export.
+Synchronizing a database to Elasticsearch typically requires loading an initial snapshot and then continuing with CDC. Without recording a snapshot watermark, changes occurring during export can be missed or misapplied.
 
-Một quy trình có thể kiểm chứng:
+A verifiable workflow:
 
-1. Mở consistent snapshot ở database và ghi lại CDC position/LSN tương ứng.
-2. Export các row từ snapshot, mỗi row kèm `row_version` tại thời điểm snapshot.
-3. Bulk index các row vào Elasticsearch bằng external version.
-4. Bắt đầu tiêu thụ CDC từ vị trí ngay sau watermark đã ghi.
-5. Ghi mỗi change bằng source version của entity.
-6. Nếu CDC cũ đến sau snapshot hoặc một event mới đã được ghi, external version loại bỏ thao tác stale.
-7. Theo dõi lag, conflict, số row đã đồng bộ và chạy reconciliation.
+1. Open a consistent snapshot in the database and record its corresponding CDC position/LSN.
+2. Export snapshot rows, each carrying its `row_version` at snapshot time.
+3. Bulk-index those rows into Elasticsearch with external versioning.
+4. Start consuming CDC immediately after the recorded watermark.
+5. Apply each change using the entity's source version.
+6. If older CDC arrives after the snapshot or a newer event was already written, external versioning drops the stale operation.
+7. Monitor lag, conflicts, and synced row counts, and run reconciliation.
 
 ~~~mermaid
 flowchart TD
-    A["Mở consistent DB snapshot"] --> B["Ghi CDC watermark"]
+    A["Open consistent DB snapshot"] --> B["Record CDC watermark"]
     B --> C["Export snapshot rows + row_version"]
-    C --> D["Bulk index bằng external version"]
-    B --> E["Consume CDC sau watermark"]
-    E --> F["Index/Delete với source version"]
+    C --> D["Bulk index with external version"]
+    B --> E["Consume CDC after watermark"]
+    E --> F["Index/Delete with source version"]
     D --> G["Elasticsearch index"]
     F --> G
-    G --> H["Reconciliation và kiểm tra lag"]
+    G --> H["Reconciliation and lag checks"]
 ~~~
 
-Watermark phải gắn với snapshot nhất quán. Nếu export snapshot tại thời điểm T nhưng bắt đầu CDC từ vị trí không liên quan, có thể mất update giữa hai giai đoạn. External version giúp xử lý thứ tự ghi, nhưng không tự sửa một khoảng CDC bị bỏ sót.
+The watermark must align with a consistent snapshot. Exporting a snapshot at time T while starting CDC from an unrelated position risks losing updates in between. External versioning enforces write order, but cannot heal a missed CDC gap.
 
-Nếu có thể, dùng transactional outbox: ghi thay đổi nghiệp vụ và outbox event trong cùng database transaction. Một publisher đọc outbox và gửi tới broker; consumer index vào Elasticsearch. Cách này tránh dual-write trực tiếp giữa database và message broker, nơi database commit thành công nhưng publish thất bại hoặc ngược lại.
+Where possible, use a transactional outbox: write business changes and outbox events in the same database transaction. A publisher reads the outbox and forwards to a broker; consumers index into Elasticsearch. This avoids direct dual writes between the database and message broker where one commits while the other fails.
 
-## 11. Data stream có phù hợp với cập nhật cùng ID không?
+## 11. Are Data Streams Suitable for Updates with the Same ID?
 
-Data stream được thiết kế chủ yếu cho dữ liệu append-only như log, metric và event. Các thao tác trực tiếp ghi vào data stream chỉ hỗ trợ tạo document mới (`create`); không thể dùng `PUT /<data-stream>/_doc/<id>` để ghi đè document đã tồn tại hoặc gửi delete trực tiếp vào stream.
+Data streams are designed primarily for append-only data such as logs, metrics, and events. Direct writes to a data stream only support creating new documents (`create`); you cannot use `PUT /<data-stream>/_doc/<id>` to overwrite existing documents or send deletes directly to the stream.
 
-Nếu thường xuyên gửi nhiều snapshot cùng `_id` và mong muốn last-write-wins bằng external version, hãy cân nhắc index thông thường hoặc index alias có write index. Data stream vẫn phù hợp khi mỗi event là một bản ghi độc lập, có event ID duy nhất và không cần sửa bản ghi cũ.
+If you frequently send multiple snapshots for the same `_id` expecting last-write-wins via external versioning, consider a regular index or an index alias with a write index. Data streams remain appropriate when every event is an independent record with its own event ID and old records need no modification.
 
-Có thể update/delete document của data stream thông qua backing index hoặc update-by-query/delete-by-query, nhưng đó là thao tác quản trị khác với mô hình ghi event append-only thông thường. Cần lưu ý rollover có thể làm backing index thay đổi; không tự suy ra backing index từ tên hoặc ngày của event.
+Documents in a data stream can be updated or deleted via its backing index or update-by-query/delete-by-query, but those are administrative operations distinct from normal append-only event ingestion. Note that rollover changes backing indexes; never infer a backing index name from event names or dates.
 
-## 12. Refresh và tính nhìn thấy của document
+## 12. Refresh and Document Visibility
 
-Version check của Elasticsearch là real-time và không phụ thuộc cơ chế near-real-time search. Một thao tác ghi có thể được kiểm tra version ngay lập tức, nhưng document mới chưa chắc đã xuất hiện ngay trong kết quả Search API vì search cần refresh.
+Elasticsearch's version checks are real-time and independent of near-real-time search visibility. A write operation is version-checked immediately, whereas the new document may not yet appear in Search API results until a refresh executes.
 
-Điều này dẫn đến hai khái niệm khác nhau:
+This leads to two distinct concepts:
 
-- **Write/version state:** thao tác được primary chấp nhận và version đã cập nhật.
-- **Search visibility:** document đã được refresh và có thể tìm thấy qua search.
+- **Write/version state:** The primary accepted the operation and updated the version.
+- **Search visibility:** The document has been refreshed and is discoverable via search.
 
-Không dùng việc search chưa thấy document ngay lập tức làm lý do gửi lại một event cũ. Điều đó có thể tạo retry không cần thiết. Nếu nghiệp vụ cần đọc ngay sau ghi, dùng GET theo ID hoặc lựa chọn refresh policy phù hợp; không bật `refresh=true` cho mọi event vì có thể làm giảm hiệu năng indexing.
+Never treat a document not appearing immediately in search as a reason to resend an old event. Doing so triggers unnecessary retries. If the business requires read-after-write, use GET by ID or an appropriate refresh policy; never enable `refresh=true` on every event, as it degrades indexing performance.
 
-## 13. Thiết kế consumer có khả năng chịu lỗi
+## 13. Designing Fault-Tolerant Consumers
 
-Một consumer tốt cần kiểm soát cả thứ tự, retry và trạng thái xử lý:
+A solid consumer controls ordering, retries, and processing states:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận event"] --> B{"Validate entity ID và source version"}
-    B -->|"Không hợp lệ"| DLQ["Dead-letter / cảnh báo"]
-    B -->|"Hợp lệ"| C{"Event là full snapshot?"}
-    C -->|"Có"| D["Index bằng external version"]
-    C -->|"Không, delta"| E["Ordered projector / materialize state"]
+    A["Receive event"] --> B{"Validate entity ID and source version"}
+    B -->|"Invalid"| DLQ["Dead-letter / alert"]
+    B -->|"Valid"| C{"Is full-state snapshot?"}
+    C -->|"Yes"| D["Index with external version"]
+    C -->|"No, delta"| E["Ordered projector / materialize state"]
     E --> D
-    D --> F{"Kết quả"}
+    D --> F{"Result"}
     F -->|"2xx"| ACK["Commit offset / ACK"]
-    F -->|"409 stale"| STALE["Ghi nhận duplicate hoặc stale"]
+    F -->|"409 stale"| STALE["Record duplicate or stale"]
     STALE --> ACK
-    F -->|"429 / 5xx / timeout"| RETRY["Backoff có giới hạn"]
+    F -->|"429 / 5xx / timeout"| RETRY["Bounded backoff"]
     RETRY --> A
-    F -->|"400 / lỗi vĩnh viễn"| DLQ
+    F -->|"400 / permanent error"| DLQ
 ~~~
 
-Các nguyên tắc triển khai:
+Implementation guidelines:
 
-- Validate version trước khi gọi Elasticsearch; từ chối version âm, thiếu hoặc sai định dạng.
-- Dùng khóa document ổn định theo entity ID.
-- Partition message theo entity ID nếu cần giữ thứ tự delta trong broker.
-- Giới hạn số request đồng thời và kích thước Bulk request.
-- Retry lỗi tạm thời với exponential backoff và jitter.
-- Không retry vô hạn lỗi mapping, authorization hoặc payload không hợp lệ.
-- Phân loại 409 để biết đó là stale event, duplicate hay OCC conflict.
-- Chỉ ACK/commit offset sau khi thao tác được xác nhận thành công hoặc được xử lý theo policy stale/duplicate.
-- Nếu consumer bị timeout nhưng request có thể đã được Elasticsearch áp dụng, dùng external version để gửi lại an toàn.
-- Lưu event ID, source version, entity ID và correlation ID trong log/trace.
+- Validate versions before calling Elasticsearch; reject negative, missing, or malformed versions.
+- Use stable document keys per entity ID.
+- Partition messages by entity ID if delta ordering is needed in the broker.
+- Limit concurrent requests and Bulk request sizes.
+- Retry transient errors with exponential backoff and jitter.
+- Never infinitely retry mapping, authorization, or invalid-payload errors.
+- Classify 409 responses to distinguish stale events, duplicates, and OCC conflicts.
+- ACK/commit offsets only after operations are confirmed or handled under stale/duplicate policies.
+- If a consumer times out when Elasticsearch may have applied the request, use external versioning to retry safely.
+- Include event ID, source version, entity ID, and correlation ID in logs/traces.
 
-Nếu consumer commit offset trước khi ghi Elasticsearch rồi crash, event có thể bị mất khỏi quá trình xử lý. Nếu ghi Elasticsearch trước rồi crash trước khi commit offset, event có thể được giao lại. External versioning giúp trường hợp giao lại trở nên an toàn với full-state snapshot vì version trùng sẽ bị từ chối.
+If a consumer commits its offset before writing to Elasticsearch and crashes, the event can be lost from processing. If it writes to Elasticsearch first and crashes before committing the offset, the event may be redelivered. External versioning makes redelivery safe for full-state snapshots because duplicate versions are rejected.
 
-## 14. Giám sát và reconciliation
+## 14. Monitoring and Reconciliation
 
-Không chỉ đo số message đã consume. Cần biết trạng thái trong Elasticsearch có khớp nguồn hay không.
+Do not measure only consumed message counts. You must verify whether Elasticsearch state matches the source.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| CDC/broker lag | Thời gian hoặc số offset chưa xử lý |
-| Applied events | Số event được ghi thành công |
-| External version conflicts | Số event stale/duplicate bị từ chối |
-| Conflict ratio | Phát hiện consumer xử lý trễ hoặc duplicate tăng bất thường |
-| Dead-letter count | Số event không thể tự xử lý |
-| Retry count và retry age | Theo dõi backlog và lỗi kéo dài |
-| Source-vs-ES version gap | Đo độ trễ trạng thái theo entity |
-| Tombstone count/age | Đảm bảo delete state còn được giữ đủ lâu |
-| Reconciliation mismatch | Số entity hoặc field khác nhau giữa nguồn và Elasticsearch |
+| CDC/broker lag | Time or offset count remaining unprocessed |
+| Applied events | Number of events written successfully |
+| External version conflicts | Number of stale/duplicate events rejected |
+| Conflict ratio | Detects lagging consumers or abnormal duplicate spikes |
+| Dead-letter count | Number of events requiring intervention |
+| Retry count and retry age | Tracks backlogs and prolonged errors |
+| Source-vs-ES version gap | Measures per-entity state lag |
+| Tombstone count/age | Ensures deletion state is retained long enough |
+| Reconciliation mismatch | Number of entities or fields differing between source and Elasticsearch |
 
-Có thể kiểm tra một document và version đang lưu:
+You can inspect a document and its stored version:
 
 ~~~http
 GET /products/_doc/42
 ~~~
 
-Nếu lưu thêm `source_version` trong `_source`, reconciliation job có thể so sánh với row version từ database. Version nội bộ Elasticsearch trong response và field `source_version` trong source có mục đích khác nhau; hãy dùng đúng field khi đối chiếu với hệ thống nguồn.
+If `source_version` is also stored in `_source`, reconciliation jobs can compare it against the database row version. Elasticsearch's internal `_version` in the response and the `source_version` field in `_source` serve different purposes; use the right field when reconciling against the source system.
 
-Reconciliation nên chạy theo batch hoặc theo phân vùng khóa, có giới hạn tải và ghi nhận mismatch. Nếu phát hiện Elasticsearch cũ hơn nguồn, phát lại snapshot mới nhất với external version. Nếu Elasticsearch có version cao hơn nguồn, kiểm tra nguồn version bị reset, event từ nguồn khác hoặc dữ liệu đã bị ghi nhầm; không tự động ghi đè xuống version thấp hơn.
+Reconciliation should run in batches or key partitions, apply load limits, and record mismatches. If Elasticsearch trails behind the source, replay the latest snapshot using external versioning. If Elasticsearch holds a higher version than the source, check for source version resets, events from another source, or misdirected writes; never automatically overwrite backward to a lower version.
 
-## 15. Các tình huống cần xử lý cẩn thận
+## 15. Edge Cases Requiring Careful Handling
 
-| Tình huống | Rủi ro | Hướng xử lý |
+| Scenario | Risk | Mitigation |
 |---|---|---|
-| Event cũ đến sau event mới | Stale write | External versioning |
-| Duplicate cùng version | 409 hoặc ghi lại nếu dùng external_gte | Ưu tiên external; phân loại conflict |
-| Hai payload khác nhau cùng version | Kết quả không xác định nếu cho phép bằng version | Đảm bảo version duy nhất theo entity |
-| Timestamp trùng hoặc lệch đồng hồ | Chọn nhầm trạng thái mới nhất | Dùng source revision/sequence |
-| Delta event đến sai thứ tự | Mất một phần thay đổi khi bỏ event cũ | Ordered processing hoặc projector |
-| Delete rồi event cũ replay muộn | Document bị tạo lại sau khi delete tombstone hết hạn | Tombstone bền vững hoặc delete ledger |
-| Source version bị reset | Event cũ bị từ chối mãi hoặc event mới bị hiểu là cũ | Thêm epoch/migration strategy |
-| Nhiều nguồn ghi cùng entity | Không có thứ tự chung | Chọn authority hoặc merge rule |
-| Snapshot và CDC chồng lấn | Ghi đè hoặc bỏ sót update | Consistent snapshot + CDC watermark |
-| Data stream nhận nhiều lần cùng ID | Không thể overwrite trực tiếp qua stream | Index alias cho mutable state hoặc event ID riêng |
+| Old event arrives after new event | Stale write | External versioning |
+| Duplicate with same version | 409 or rewrite if using `external_gte` | Prefer `external`; classify conflicts |
+| Different payloads share one version | Nondeterministic results if equal versions allowed | Enforce unique versions per entity |
+| Duplicate timestamps or clock skew | Selecting wrong latest state | Use source revisions/sequences |
+| Out-of-order delta events | Losing partial changes when dropping older events | Ordered processing or projector |
+| Delete followed by late old event replay | Document recreated after delete tombstone expires | Durable tombstones or delete ledger |
+| Source version resets | New events rejected forever or treated as stale | Introduce epochs or migration strategy |
+| Multiple sources write same entity | No shared order | Designate authority or merge rules |
+| Snapshot and CDC overlap | Overwriting or missing updates | Consistent snapshot + CDC watermark |
+| Data stream receives repeated IDs | Cannot overwrite directly through stream | Index alias for mutable state or distinct event IDs |
 
-### Version reset khi migrate nguồn
+### Version Resets During Source Migration
 
-Nếu chuyển database và cột revision bắt đầu lại từ 1, document Elasticsearch có thể đang có version 900. Mọi event mới từ database mới sẽ bị từ chối vì version thấp hơn.
+If migrating databases and the revision column resets to 1, Elasticsearch documents may already sit at version 900. All new events from the new database will be rejected as lower versions.
 
-Cần có kế hoạch chuyển đổi: tạo index mới, sử dụng version epoch/generation mới được ánh xạ thành một số tăng đơn điệu, hoặc xây dựng một version authority tập trung. Không xóa version trong Elasticsearch để “bắt đầu lại” nếu chưa có snapshot/replay plan, vì event cũ có thể lại được chấp nhận.
+Plan the transition: create a new index, map a new epoch/generation into a monotonically increasing number, or establish a centralized version authority. Do not wipe versions in Elasticsearch to "start over" without a snapshot/replay plan, as older events could become acceptable again.
 
-### Một entity có nhiều writer
+### Multiple Writers for One Entity
 
-Nếu hai hệ thống đều có thể sửa một sản phẩm, version 10 của hệ thống A không nhất thiết mới hơn version 9 của hệ thống B. Cần xác định quyền sở hữu field hoặc entity, ví dụ hệ thống A sở hữu giá, hệ thống B sở hữu mô tả. Có thể tách document/index theo nguồn hoặc dùng projector hợp nhất field theo quy tắc nghiệp vụ. Một con số version duy nhất chỉ có ý nghĩa khi mọi writer cùng tuân theo một thứ tự.
+If two systems can both modify a product, version 10 from system A is not necessarily newer than version 9 from system B. Define field or entity ownership—for example, system A owns price while system B owns description. Split documents/indexes by source or use a projector merging fields per business rules. A single version number is meaningful only when all writers follow a single shared order.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Xác định nguồn có thẩm quyền và khóa định danh entity.
-- [ ] Có `source_version` tăng đơn điệu mỗi khi entity thay đổi.
-- [ ] Không dùng ingestion timestamp làm version.
-- [ ] Đảm bảo version là số nguyên trong giới hạn signed 64-bit.
-- [ ] Dùng `version_type=external` cho full-state index operations.
-- [ ] Gửi version và version_type trong mọi nhánh index/delete của pipeline.
-- [ ] Dùng `external_gte` chỉ khi payload cùng version luôn deterministic.
-- [ ] Phân biệt full-state snapshot với delta event.
-- [ ] Giữ thứ tự theo entity hoặc materialize state nếu event là delta.
-- [ ] Dùng `_seq_no` và `_primary_term` cho OCC, không dùng chúng làm source revision.
-- [ ] Xử lý HTTP 409 theo nguyên nhân, không retry mù quáng.
-- [ ] Dùng Bulk API và kiểm tra kết quả từng item.
-- [ ] Có chính sách tombstone cho delete và replay horizon.
-- [ ] Không dựa vào `index.gc_deletes` mặc định 60 giây cho replay dài hạn.
-- [ ] Xác định data stream hay index alias phù hợp với mutable state.
-- [ ] Đồng bộ snapshot ban đầu với CDC bằng watermark nhất quán.
-- [ ] Dùng transactional outbox hoặc CDC đáng tin cậy để tránh dual-write gap.
-- [ ] Theo dõi CDC lag, stale conflicts, DLQ, retry và version gap.
-- [ ] Có reconciliation job để so sánh nguồn và Elasticsearch.
-- [ ] Kiểm thử duplicate, out-of-order, late delete, replay dài hạn và version reset.
+- [ ] Identify the authoritative source and entity identity keys.
+- [ ] Maintain a monotonically increasing `source_version` on every entity change.
+- [ ] Never use ingestion timestamps as versions.
+- [ ] Ensure versions are integers within signed 64-bit bounds.
+- [ ] Use `version_type=external` for full-state index operations.
+- [ ] Supply `version` and `version_type` in all index/delete code branches.
+- [ ] Use `external_gte` only when payloads for the same version are guaranteed deterministic.
+- [ ] Distinguish full-state snapshots from delta events.
+- [ ] Preserve per-entity order or materialize state when events are deltas.
+- [ ] Use `_seq_no` and `_primary_term` for OCC, not as source revisions.
+- [ ] Handle HTTP 409 by root cause rather than retrying blindly.
+- [ ] Use the Bulk API and inspect every item's result.
+- [ ] Define a tombstone policy covering deletions and the replay horizon.
+- [ ] Never rely on the default 60-second `index.gc_deletes` for long-term replay protection.
+- [ ] Decide between data streams and index aliases for mutable state.
+- [ ] Align initial snapshots with CDC via a consistent watermark.
+- [ ] Use transactional outbox or reliable CDC to eliminate dual-write gaps.
+- [ ] Monitor CDC lag, stale conflicts, DLQ, retries, and version gaps.
+- [ ] Run reconciliation jobs comparing the source and Elasticsearch.
+- [ ] Test duplicates, out-of-order delivery, late deletes, long-horizon replays, and version resets.
 
-## Tài liệu tham khảo
+## References
 
 - [Elastic: Create or update a document — external versioning](https://www.elastic.co/docs/api/elasticsearch/v8/operation/operation-index)
 - [Elastic: Optimistic concurrency control](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/optimistic-concurrency-control)
@@ -564,5 +564,4 @@ Nếu hai hệ thống đều có thể sửa một sản phẩm, version 10 c�
 - [Elastic: Data streams](https://www.elastic.co/docs/manage-data/data-store/data-streams)
 - [Elastic: Use a data stream](https://www.elastic.co/docs/manage-data/data-store/data-streams/use-data-stream)
 - [Elastic: Reindex documents](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-reindex)
-- [Elastic: Update a document](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-update)
-
+- [Elastic: Update a document](https://www.elastic.co/docs/api/elasticsearch/operation/operation-update)

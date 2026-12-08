@@ -1,402 +1,402 @@
-# Thiết kế điểm chặn chất lượng (quality gate) với kết quả rõ ràng và người chịu trách nhiệm
+# Designing Quality Gates with Clear Outcomes and Accountability
 
-## 1. Quality gate là gì và giải quyết vấn đề nào?
+## 1. What Is a Quality Gate and What Problem Does It Solve?
 
-**Điểm chặn chất lượng (quality gate)** là một điểm kiểm soát trong vòng đời phát triển hoặc phát hành, tại đó nhóm đánh giá bằng chứng theo các tiêu chí đã xác định để đưa ra kết quả có thể hành động. Gate có thể quyết định một thay đổi được tích hợp, một bản dựng được chuyển sang giai đoạn tiếp theo, một dịch vụ được triển khai hoặc một release được phát hành.
+A **quality gate** is a control point in the development or release lifecycle where the team evaluates evidence against defined criteria to produce an actionable outcome. A gate can decide whether a change is integrated, a build advances to the next stage, a service is deployed, or a release ships.
 
-Một gate tốt trả lời được bốn câu hỏi:
+A good gate answers four questions:
 
-1. **Đánh giá điều gì?** Phạm vi, phiên bản, rủi ro và loại bằng chứng cần có.
-2. **Điều kiện nào quyết định kết quả?** Tiêu chí đo được, ngưỡng, quy tắc và ngoại lệ.
-3. **Kết quả có ý nghĩa gì?** Pass, fail, warning, blocked hoặc trạng thái khác dẫn đến hành động cụ thể nào.
-4. **Ai chịu trách nhiệm?** Ai duy trì tiêu chí, ai cung cấp bằng chứng, ai xử lý lỗi và ai có thẩm quyền quyết định.
+1. **What is being evaluated?** Scope, version, risks, and required types of evidence.
+2. **Which conditions determine the outcome?** Measurable criteria, thresholds, rules, and exceptions.
+3. **What does the outcome mean?** Pass, fail, warning, blocked, or another status leading to what concrete action.
+4. **Who is accountable?** Who maintains criteria, provides evidence, fixes failures, and holds decision authority.
 
-Trong chiến lược **VALIDATION_TESTING_STRATEGY**, quality gate giúp biến mục tiêu chất lượng thành quyết định nhất quán. Gate có thể kiểm soát chất lượng mã, kiểm thử chức năng, hợp đồng API, bảo mật, hiệu năng, dữ liệu, khả năng vận hành và mức sẵn sàng phát hành. Gate không tự tạo ra chất lượng; nó đánh giá bằng chứng và bảo đảm các vấn đề quan trọng được xử lý bởi đúng người.
+In **VALIDATION_TESTING_STRATEGY**, quality gates turn quality goals into consistent decisions. Gates can govern code quality, functional testing, API contracts, security, performance, data, operability, and release readiness. A gate does not create quality by itself; it evaluates evidence and ensures critical issues are handled by the right people.
 
-Nếu tiêu chí mơ hồ như “test phải tốt”, kết quả phụ thuộc vào cảm nhận của từng người. Nếu gate chỉ hiển thị một dấu xanh mà không nêu phạm vi và bằng chứng, người xem có thể hiểu nhầm rằng toàn bộ hệ thống đã an toàn. Nếu không có owner, một gate thất bại có thể nằm chờ mà không ai chịu trách nhiệm. Vì vậy, thiết kế gate cần gắn tiêu chí, trạng thái, hành động và vai trò vào cùng một quy trình.
+If criteria are vague like "tests must be good", outcomes depend on personal perception. If a gate only shows a green checkmark without stating scope and evidence, viewers may mistakenly assume the entire system is safe. Without an owner, a failed gate can sit idle with no one taking responsibility. Therefore, gate design must tie criteria, statuses, actions, and roles into one workflow.
 
-## 2. Phân biệt quality gate với kiểm thử, checklist và phê duyệt
+## 2. Distinguishing Quality Gates from Tests, Checklists, and Approvals
 
-Các hoạt động này bổ trợ nhau nhưng có mục đích khác nhau:
+These activities complement each other yet serve different purposes:
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 |---|---|---|
-| Test/check | Thực hiện một phép xác nhận cụ thể và tạo kết quả | Chạy unit test hoặc quét dependency |
-| Checklist | Nhắc người thực hiện xem xét các mục cần thiết | Kiểm tra migration, rollback và tài liệu vận hành |
-| Quality gate | Đánh giá một tập tiêu chí và quyết định có được chuyển bước hay không | Chặn merge nếu test bắt buộc thất bại |
-| Approval | Một người có thẩm quyền xem xét và chấp thuận quyết định | Release authority phê duyệt phát hành |
-| Quality review | Đánh giá tổng hợp về chất lượng, rủi ro và bằng chứng | Cuộc họp readiness trước release |
-| Policy | Quy định tiêu chí hoặc giới hạn cần tuân thủ | Không phát hành khi còn lỗ hổng mức nghiêm trọng theo chính sách |
+| Test / check | Execute a specific verification and produce a result | Run unit tests or dependency scan |
+| Checklist | Remind executors to review necessary items | Check migration, rollback, and operational docs |
+| Quality gate | Evaluate a set of criteria and decide whether transition is permitted | Block merge if mandatory tests fail |
+| Approval | An authorized person reviews and consents to a decision | Release authority approves release |
+| Quality review | Holistic assessment of quality, risk, and evidence | Pre-release readiness meeting |
+| Policy | Mandate criteria or limits to comply with | Do not release with unresolved policy-critical vulnerabilities |
 
-Một gate có thể tổng hợp kết quả của nhiều test, checklist và approval. Nhưng việc một người nhấn nút approve không thay thế bằng chứng kiểm thử; tương tự, tất cả test tự động đạt không nhất thiết có nghĩa release đã đáp ứng mọi yêu cầu vận hành hoặc tuân thủ.
+A gate can aggregate results from multiple tests, checklists, and approvals. However, someone clicking an approve button does not replace test evidence; likewise, all automated tests passing does not automatically mean the release meets every operational or compliance requirement.
 
-Gate cũng khác dashboard. Dashboard giúp quan sát xu hướng và trạng thái; gate áp dụng quy tắc để tạo kết quả và hành động. Một dashboard có thể hiển thị coverage 85%, nhưng gate cần chỉ rõ 85% được tính trên phạm vi nào, phần 15% còn lại có rủi ro gì và điều kiện nào cho phép chuyển bước.
+Gates also differ from dashboards. Dashboards help observe trends and states; gates apply rules to produce outcomes and actions. A dashboard may show 85% coverage, whereas a gate must specify the scope of that 85%, what risks lie in the remaining 15%, and what conditions permit advancing.
 
-## 3. Nguyên tắc thiết kế một quality gate đáng tin cậy
+## 3. Principles for Designing a Reliable Quality Gate
 
-### 3.1. Gắn với rủi ro và mục tiêu chất lượng
+### 3.1. Tie to Risks and Quality Objectives
 
-Chỉ đưa vào gate những tiêu chí có liên quan đến rủi ro hoặc mục tiêu cần bảo vệ. Một gate cho pull request có thể ưu tiên tính đúng đắn, kiểm thử nhanh, lỗi bảo mật nghiêm trọng và chất lượng mã. Gate trước phát hành có thể bổ sung hồi quy, hiệu năng, migration, quan sát vận hành, rollback và ngoại lệ.
+Include in a gate only criteria tied to risks or objectives requiring protection. A pull request gate might prioritize correctness, fast tests, critical security bugs, and code quality. A pre-release gate might add regression, performance, migrations, operational observability, rollback, and exceptions.
 
-Không cần áp dụng cùng một bộ tiêu chí cho mọi thành phần. Một thư viện dùng chung, một dịch vụ thanh toán và một công cụ nội bộ có mức tác động khác nhau. Tiêu chí cần tương xứng với mức rủi ro, phạm vi sử dụng và nghĩa vụ của sản phẩm.
+The same criteria set does not need to apply to every component. A shared library, a payment service, and an internal tool carry different impact levels. Criteria must match the product's risk, usage scope, and obligations.
 
-### 3.2. Tiêu chí phải rõ và kiểm chứng được
+### 3.2. Criteria Must Be Clear and Verifiable
 
-Mỗi tiêu chí nên có:
+Each criterion should specify:
 
-- Đối tượng được đánh giá và phạm vi áp dụng.
-- Điều kiện đạt hoặc ngưỡng cụ thể.
-- Nguồn bằng chứng và cách thu thập.
-- Thời điểm đánh giá và phiên bản liên quan.
-- Cách xử lý khi thiếu dữ liệu hoặc công cụ không hoạt động.
-- Owner chịu trách nhiệm duy trì và giải thích tiêu chí.
+- Subject under evaluation and applicable scope.
+- Pass condition or concrete threshold.
+- Evidence source and collection method.
+- Evaluation timing and relevant version.
+- Handling when data is missing or tools fail.
+- Owner responsible for maintaining and explaining the criterion.
 
-Ví dụ, “hiệu năng tốt” không phải tiêu chí đủ rõ. Một tiêu chí cụ thể hơn có thể là “ở workload đã thống nhất, p95 của endpoint tạo đơn không vượt ngưỡng mục tiêu, tỷ lệ lỗi nằm trong giới hạn và không có giao dịch trùng”. Ngưỡng thật phải lấy từ yêu cầu dịch vụ và baseline đã được chấp thuận.
+For example, "good performance" is not clear enough. A more concrete criterion could be: "Under agreed workload, p95 of the create-order endpoint does not exceed the target threshold, error rate stays within limits, and zero duplicate transactions occur." Actual thresholds must come from service requirements and approved baselines.
 
-### 3.3. Kết quả phải dẫn đến hành động
+### 3.3. Outcomes Must Lead to Action
 
-Gate không nên chỉ đưa ra điểm số. Mỗi trạng thái cần chỉ rõ hành động tiếp theo: tiếp tục, sửa lỗi, bổ sung bằng chứng, chờ môi trường, yêu cầu review hoặc xin ngoại lệ. Khi gate fail, thông báo phải giúp người nhận biết tiêu chí nào thất bại và cần liên hệ ai.
+A gate should not output only a score. Each status must indicate the next action: proceed, fix defect, add evidence, wait for environment, request review, or request an exception. When a gate fails, notifications must help recipients identify which criterion failed and whom to contact.
 
-### 3.4. Phân biệt lỗi sản phẩm với lỗi quy trình hoặc môi trường
+### 3.4. Distinguish Product Defects from Process or Environment Errors
 
-Test fail có thể do lỗi sản phẩm, test không ổn định, dữ liệu sai, môi trường không sẵn sàng hoặc runner bị lỗi. Gate cần giữ trạng thái inconclusive/blocked khi chưa đủ bằng chứng để kết luận. Không tự động chuyển lỗi môi trường thành pass, cũng không quy mọi lỗi runner thành defect sản phẩm.
+Test failures can stem from product defects, unstable tests, wrong data, unavailable environments, or broken runners. Gates must preserve inconclusive/blocked statuses when evidence is insufficient to conclude. Neither automatically convert environment errors into passes, nor blame every runner failure on product defects.
 
-### 3.5. Có thể truy vết và kiểm toán
+### 3.5. Traceable and Auditable
 
-Lưu kết quả cùng build ID, commit, phiên bản cấu hình, môi trường, thời điểm, nguồn dữ liệu và artifact. Nếu gate được đánh giá lại, giữ lịch sử lần trước để giải thích vì sao kết quả thay đổi. Một quyết định phát hành cần truy ngược được về tiêu chí và bằng chứng đã dùng.
+Store results with build ID, commit, configuration version, environment, timestamp, data source, and artifacts. If a gate is re-evaluated, retain prior run history to explain why the outcome changed. A release decision must trace back to the criteria and evidence used.
 
-### 3.6. Có owner và thẩm quyền rõ ràng
+### 3.6. Clear Ownership and Authority
 
-Owner của tiêu chí không nhất thiết là người chạy test. Người cung cấp bằng chứng, người xử lý lỗi và người quyết định ngoại lệ có thể là các vai trò khác nhau. Gate cần thể hiện rõ trách nhiệm để không có tình trạng mọi người đều xem kết quả nhưng không ai chịu trách nhiệm.
+The criterion owner is not necessarily the person running tests. Evidence providers, defect fixers, and exception approvers may be distinct roles. Gates must make accountability explicit so everyone does not view results while no one owns resolution.
 
-### 3.7. Tự động hóa phần có thể tự động hóa
+### 3.7. Automate What Can Be Automated
 
-Các tiêu chí khách quan và lặp lại như unit test, schema validation, vulnerability scan hoặc ngưỡng coverage phù hợp có thể được tự động hóa. Những đánh giá cần phán đoán như mức chấp nhận rủi ro, tính phù hợp nghiệp vụ hoặc readiness vận hành có thể cần review của con người. Nên tự động hóa việc thu thập bằng chứng và nhắc owner ngay cả khi quyết định cuối cùng cần người phê duyệt.
+Objective, repeatable criteria such as unit tests, schema validation, vulnerability scans, or appropriate coverage thresholds can be automated. Assessments requiring judgment—such as risk acceptance, business fitness, or operational readiness—may require human review. Automate evidence collection and owner reminders even when final decisions require human approval.
 
-## 4. Các thành phần của một gate
+## 4. Components of a Gate
 
-Một gate có thể được mô hình hóa bằng những thành phần sau:
+A gate can be modeled using the following components:
 
-| Thành phần | Câu hỏi cần trả lời | Nội dung ví dụ |
+| Component | Question to Answer | Example Content |
 |---|---|---|
-| Gate ID/name | Gate nào đang được đánh giá? | PR Quality Gate, Release Readiness Gate |
-| Trigger | Khi nào gate chạy? | Pull request được tạo, build hoàn tất, trước rollout |
-| Scope | Đối tượng nào thuộc phạm vi? | Commit, service, artifact, release candidate |
-| Criteria | Điều kiện nào cần đáp ứng? | Test bắt buộc đạt, không có finding nghiêm trọng chưa xử lý |
-| Threshold | Ngưỡng định lượng là gì? | Coverage tối thiểu theo phạm vi được xác định |
-| Evidence | Bằng chứng lấy từ đâu? | CI report, scan report, dashboard, checklist |
-| Evaluation | Quy tắc kết hợp kết quả là gì? | Tất cả hard criteria đạt; advisory criteria được ghi nhận |
-| Outcome | Kết quả gate là gì? | Pass, fail, warning, blocked, inconclusive |
-| Action | Kết quả dẫn đến hành động nào? | Cho merge, chặn deploy, tạo việc khắc phục |
-| Owner | Ai duy trì và xử lý? | Service owner, test lead, security owner |
-| Approver | Ai có quyền chấp thuận ngoại lệ? | Release authority hoặc người được ủy quyền |
-| Expiry/review | Khi nào cần xem xét lại? | Mỗi quý hoặc khi thay đổi rủi ro |
+| Gate ID / name | Which gate is being evaluated? | PR Quality Gate, Release Readiness Gate |
+| Trigger | When does the gate run? | Pull request created, build complete, before rollout |
+| Scope | Which subjects are in scope? | Commit, service, artifact, release candidate |
+| Criteria | Which conditions must be satisfied? | Mandatory tests pass, no unresolved critical findings |
+| Threshold | What are the quantitative thresholds? | Minimum coverage per defined scope |
+| Evidence | Where does evidence come from? | CI report, scan report, dashboard, checklist |
+| Evaluation | What is the rule for combining results? | All hard criteria pass; advisory criteria recorded |
+| Outcome | What is the gate outcome? | Pass, fail, warning, blocked, inconclusive |
+| Action | What action does the outcome trigger? | Allow merge, block deploy, create remediation task |
+| Owner | Who maintains and resolves? | Service owner, test lead, security owner |
+| Approver | Who holds authority to grant exceptions? | Release authority or delegate |
+| Expiry / review | When must it be reviewed again? | Quarterly or when risk changes |
 
-Một gate có thể có nhiều tiêu chí con. Mỗi tiêu chí con cần có trạng thái và bằng chứng riêng để người xem biết chính xác phần nào đạt hoặc chưa đạt.
+A gate can contain multiple sub-criteria. Each sub-criterion needs its own status and evidence so viewers know precisely which part passed or failed.
 
-## 5. Thiết kế tiêu chí và ngưỡng đạt
+## 5. Designing Criteria and Pass Thresholds
 
-### 5.1. Bắt đầu từ yêu cầu và rủi ro
+### 5.1. Start from Requirements and Risks
 
-Với mỗi mục tiêu chất lượng, xác định rủi ro cần giảm thiểu. Ví dụ:
+For each quality objective, identify the risks to mitigate. For example:
 
-- Tính đúng đắn: thay đổi có thể làm sai quy tắc nghiệp vụ hoặc dữ liệu.
-- Tương thích: thay đổi có thể phá vỡ consumer hoặc API contract.
-- Bảo mật: thay đổi có thể tạo lỗ hổng, lộ secret hoặc vượt quyền.
-- Hiệu năng: thay đổi có thể làm tăng độ trễ, lỗi hoặc tiêu thụ tài nguyên.
-- Độ tin cậy: thay đổi có thể gây timeout, retry sai hoặc mất khả năng phục hồi.
-- Vận hành: dịch vụ có thể thiếu metric, cảnh báo, runbook hoặc phương án khôi phục.
+- Correctness: changes might break business rules or corrupt data.
+- Compatibility: changes might break consumers or API contracts.
+- Security: changes might introduce vulnerabilities, leak secrets, or escalate privileges.
+- Performance: changes might increase latency, errors, or resource consumption.
+- Reliability: changes might cause timeouts, bad retries, or loss of recoverability.
+- Operations: services might lack metrics, alerts, runbooks, or recovery plans.
 
-Sau đó chọn bằng chứng đủ sức kiểm tra rủi ro. Không dùng một chỉ số tiện đo nhưng không liên quan để đại diện cho mục tiêu. Ví dụ, code coverage cao không chứng minh phân quyền đúng; số lượng test nhiều không chứng minh các hành trình quan trọng đã được xác nhận.
+Then select evidence strong enough to verify the risk. Do not use an easily measured yet unrelated metric as a proxy for the goal. For instance, high code coverage does not prove authorization is right; high test count does not prove critical journeys are verified.
 
-### 5.2. Định nghĩa tiêu chí định lượng
+### 5.2. Define Quantitative Criteria
 
-Tiêu chí định lượng cần xác định:
+Quantitative criteria must specify:
 
-- Chỉ số và đơn vị đo.
-- Phạm vi tính toán và mẫu số.
-- Cửa sổ thời gian hoặc số lần chạy.
-- Ngưỡng đạt, ngưỡng cảnh báo và ngưỡng không đạt.
-- Nguồn dữ liệu và cách loại bỏ dữ liệu không hợp lệ.
-- Điều kiện môi trường và phiên bản.
+- Metric and measurement unit.
+- Calculation scope and denominator.
+- Time window or number of runs.
+- Pass, warning, and fail thresholds.
+- Data source and how invalid data is excluded.
+- Environment conditions and versions.
 
-Ví dụ với coverage, cần nêu coverage nào: line, branch, requirement hay risk coverage; đo trên phần mã thay đổi hay toàn bộ module; test nào được tính; công cụ nào tạo báo cáo. Không đặt một ngưỡng chung mà không xem xét loại mã và rủi ro.
+For example, with coverage, state which coverage: line, branch, requirement, or risk coverage; measured on changed code or the entire module; which tests count; which tool generates the report. Do not set a blanket threshold without considering code type and risk.
 
-Ví dụ với hiệu năng, cần nêu workload, thời lượng, số mẫu, percentile, tỷ lệ lỗi và cấu hình tài nguyên. Một p95 đạt trong vài request trên môi trường nhàn rỗi không đại diện cho tải mục tiêu.
+For performance, specify workload, duration, sample count, percentiles, error rate, and resource configuration. A passing p95 over a few requests in an idle environment does not represent target load.
 
-### 5.3. Định nghĩa tiêu chí định tính
+### 5.3. Define Qualitative Criteria
 
-Một số tiêu chí không thể biểu diễn bằng một con số. Có thể dùng câu hỏi có lựa chọn và bằng chứng bắt buộc:
+Some criteria cannot be expressed as a single number. Structured choice questions with mandatory evidence can be used:
 
-- Migration đã được review và có phương án phục hồi được thử nghiệm chưa?
-- Runbook có nêu dấu hiệu phát hiện, bước xử lý và người liên hệ không?
-- Các thay đổi có ảnh hưởng đến dữ liệu nhạy cảm đã được security/privacy review chưa?
-- Các ngoại lệ có owner, lý do và hạn hết hiệu lực chưa?
+- Has the migration been reviewed with a tested recovery plan?
+- Does the runbook state detection signs, handling steps, and contacts?
+- Have changes affecting sensitive data undergone security/privacy review?
+- Do exceptions have owners, rationale, and expiration dates?
 
-Tiêu chí định tính vẫn phải có điều kiện quan sát được. “Đã review” nên chỉ rõ reviewer, phạm vi, ngày và kết luận; không chỉ đánh dấu checkbox không có bằng chứng.
+Qualitative criteria still require observable conditions. "Reviewed" should specify reviewer, scope, date, and conclusion—not just ticking a checkbox without evidence.
 
-### 5.4. Dùng hard gate và advisory gate
+### 5.4. Use Hard Gates and Advisory Gates
 
-**Hard gate** là tiêu chí bắt buộc; không đạt thì không được chuyển bước trừ khi có quy trình ngoại lệ hợp lệ và người có thẩm quyền chấp thuận. Ví dụ, test bắt buộc thất bại hoặc phát hiện lỗ hổng vượt ngưỡng không được xử lý.
+**Hard gates** are mandatory criteria; failure blocks transition unless a valid exception process is followed and approved by an authorized person. Examples: mandatory test failures or unresolved findings exceeding thresholds.
 
-**Advisory gate** cung cấp cảnh báo hoặc khuyến nghị. Không đạt có thể không chặn ngay, nhưng phải hiển thị rõ tác động và owner. Ví dụ, tài liệu có một mục chưa hoàn thiện nhưng không ảnh hưởng đến vận hành hiện tại có thể là advisory tùy chính sách.
+**Advisory gates** provide warnings or recommendations. Failure may not block immediately, yet impact and owner must be clearly surfaced. For instance, incomplete documentation that does not affect current operations might be advisory depending on policy.
 
-Không nên biến mọi tiêu chí thành hard gate. Quá nhiều cổng cứng làm giảm tốc độ, khuyến khích tìm cách lách và khiến nhóm bỏ qua cảnh báo. Ngược lại, tiêu chí rủi ro nghiêm trọng không nên chỉ là advisory để giữ pipeline xanh.
+Do not turn every criterion into a hard gate. Too many hard gates slow velocity, incentivize workarounds, and desensitize teams to warnings. Conversely, high-risk criteria should not be made merely advisory just to keep pipelines green.
 
-### 5.5. Tránh tối ưu chỉ số sai lệch
+### 5.5. Avoid Gaming Skewed Metrics
 
-Khi một chỉ số trở thành mục tiêu, nhóm có thể tối ưu con số mà không cải thiện chất lượng. Ví dụ:
+When a metric becomes a target, teams may optimize the number without improving quality. Examples:
 
-- Tăng line coverage bằng assertion không kiểm tra hành vi.
-- Giảm số finding bằng cách hạ mức severity hoặc loại scan khỏi phạm vi.
-- Đạt thời gian pipeline bằng cách bỏ các test quan trọng.
-- Đạt tỷ lệ pass bằng cách retry liên tục hoặc quarantine test thất bại.
-- Đóng checklist mà không có artifact.
+- Inflating line coverage with assertions that do not verify behavior.
+- Reducing finding counts by downgrading severity or excluding scans from scope.
+- Meeting pipeline duration targets by dropping critical tests.
+- Achieving pass rates via endless retries or quarantining failing tests.
+- Closing checklists without artifacts.
 
-Để hạn chế, kết hợp nhiều bằng chứng, review định kỳ chất lượng chỉ số và theo dõi tác dụng phụ. Tiêu chí gate cần đo đúng mục tiêu mà nó đại diện.
+To counter this, combine multiple forms of evidence, periodically review metric quality, and watch for side effects. Gate criteria must measure the true objective they represent.
 
-## 6. Xác định trạng thái và quy tắc kết quả
+## 6. Defining Statuses and Outcome Rules
 
-Một gate nên có tập trạng thái thống nhất. Ví dụ:
+A gate should use a consistent set of statuses. For example:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| Status | Meaning | Action |
 |---|---|---|
-| PASS | Tất cả hard criteria đạt và bằng chứng hợp lệ | Cho phép chuyển bước theo phạm vi gate |
-| FAIL | Có hard criterion không đạt | Chặn chuyển bước; tạo hoặc liên kết công việc xử lý |
-| WARNING | Có advisory criterion chưa đạt hoặc có rủi ro cần chú ý | Cho phép tiếp tục nếu chính sách cho phép; ghi nhận owner và kế hoạch |
-| BLOCKED | Không thể đánh giá do môi trường, quyền, dữ liệu hoặc phụ thuộc | Chờ khắc phục điều kiện; không coi là pass |
-| INCONCLUSIVE | Có kết quả nhưng bằng chứng mâu thuẫn, thiếu hoặc không đáng tin | Bổ sung bằng chứng hoặc chạy lại |
-| WAIVED | Có ngoại lệ được người có thẩm quyền chấp thuận trong phạm vi và thời hạn xác định | Tiếp tục theo điều kiện ngoại lệ; vẫn giữ trạng thái tiêu chí gốc |
-| NOT APPLICABLE | Tiêu chí không áp dụng với căn cứ đã được review | Loại khỏi phạm vi đánh giá theo quy tắc |
+| PASS | All hard criteria pass with valid evidence | Permit transition within gate scope |
+| FAIL | One or more hard criteria fail | Block transition; create or link remediation work |
+| WARNING | Advisory criterion unmet or risk needing attention | Allow continuation if policy permits; record owner and plan |
+| BLOCKED | Unable to evaluate due to environment, permissions, data, or dependencies | Wait for condition fix; do not treat as pass |
+| INCONCLUSIVE | Results exist but evidence is conflicting, missing, or unreliable | Add evidence or re-run |
+| WAIVED | Authorized exception granted within defined scope and duration | Proceed under exception conditions; preserve original criterion status |
+| NOT APPLICABLE | Criterion does not apply with reviewed rationale | Exclude from evaluation scope per rules |
 
-Không nên dùng WAIVED để thay đổi lịch sử một tiêu chí fail thành pass. Báo cáo cần giữ trạng thái gốc, quyết định ngoại lệ, người chấp thuận và điều kiện áp dụng.
+Do not use WAIVED to overwrite a failed criterion's history into pass. Reports must preserve the original status, exception decision, approver, and applicability conditions.
 
-### 6.1. Quy tắc kết hợp
+### 6.1. Combination Rules
 
-Một quy tắc đơn giản có thể là:
+A simple rule set could be:
 
-- Nếu có hard criterion FAIL, gate là FAIL.
-- Nếu có điều kiện không thể đánh giá, gate là BLOCKED hoặc INCONCLUSIVE theo nguyên nhân.
-- Nếu tất cả hard criteria PASS nhưng còn advisory finding, gate là WARNING.
-- Nếu tất cả hard criteria PASS và không có cảnh báo chưa xử lý, gate là PASS.
-- Nếu có ngoại lệ được chấp thuận, kết quả phải hiển thị rõ trạng thái WAIVED/conditional theo chính sách.
+- If any hard criterion is FAIL, the gate is FAIL.
+- If any condition cannot be evaluated, the gate is BLOCKED or INCONCLUSIVE depending on cause.
+- If all hard criteria PASS but open advisory findings remain, the gate is WARNING.
+- If all hard criteria PASS and no unresolved warnings exist, the gate is PASS.
+- If an approved exception exists, the outcome must explicitly display WAIVED/conditional status per policy.
 
-Thứ tự ưu tiên giữa các trạng thái cần được quy định. Ví dụ, không nên hiển thị PASS nếu một tiêu chí bắt buộc chưa có bằng chứng chỉ vì các tiêu chí khác đều đạt.
+Precedence among statuses must be defined. For instance, do not display PASS if a mandatory criterion lacks evidence simply because all other criteria passed.
 
-### 6.2. Kết quả phải giới hạn theo phạm vi
+### 6.2. Outcomes Must Be Bounded by Scope
 
-Một gate chỉ xác nhận phạm vi được định nghĩa. PR gate đạt có nghĩa các tiêu chí của PR gate đạt cho commit đó; nó không chứng minh toàn bộ release đã sẵn sàng. Release gate đạt cũng không bảo đảm không còn lỗi, mà cho biết bằng chứng và tiêu chí đã thỏa mãn trong phạm vi đánh giá.
+A gate only confirms its defined scope. A passing PR gate means PR gate criteria passed for that commit; it does not prove the whole release is ready. A passing release gate does not guarantee zero defects either; it indicates evidence and criteria were satisfied within the evaluated scope.
 
-Mọi báo cáo cần hiển thị đối tượng, phiên bản, thời điểm và tiêu chí đã áp dụng. Nếu artifact thay đổi sau khi gate chạy, cần đánh giá lại hoặc chạy gate mới.
+Every report must display subject, version, timestamp, and applied criteria. If the artifact changes after the gate ran, re-evaluate or run a fresh gate.
 
-## 7. Đặt gate ở đâu trong vòng đời phát triển?
+## 7. Where to Place Gates in the Development Lifecycle
 
-### 7.1. Gate ở pull request
+### 7.1. Pull Request Gates
 
-Mục tiêu là phản hồi nhanh trước khi tích hợp thay đổi. Các tiêu chí thường gồm:
+Objective is fast feedback before integrating changes. Typical criteria include:
 
-- Build và kiểm tra định dạng/lint cần thiết.
-- Unit test hoặc component test nhanh.
-- Kiểm tra chất lượng mã theo phạm vi thay đổi.
-- Kiểm tra secret và lỗ hổng nghiêm trọng theo policy.
-- Review bắt buộc và quy tắc ownership.
-- Kiểm tra schema hoặc contract nếu thay đổi giao diện.
+- Build and required formatting/lint checks.
+- Fast unit or component tests.
+- Code quality checks scoped to changed code.
+- Secret checks and critical vulnerabilities per policy.
+- Mandatory code reviews and ownership rules.
+- Schema or contract checks if interfaces change.
 
-Gate PR nên ưu tiên tốc độ và độ ổn định. Các test dài có thể chạy ở pipeline sau tích hợp hoặc trước release, nhưng phải có quy tắc đảm bảo chúng được thực hiện trước thời điểm bắt buộc.
+PR gates should prioritize speed and stability. Longer tests can run in post-integration or pre-release pipelines, provided rules ensure they execute before mandatory milestones.
 
-### 7.2. Gate sau tích hợp
+### 7.2. Post-Integration Gates
 
-Sau khi thay đổi được tích hợp, kiểm tra tổ hợp mã và dependency:
+After changes are integrated, verify code combinations and dependencies:
 
-- Integration test và contract verification.
-- Regression suite theo rủi ro.
-- Kiểm tra migration hoặc tương thích schema.
-- Kiểm tra cấu hình và image.
-- Kiểm thử các luồng liên dịch vụ quan trọng.
+- Integration tests and contract verification.
+- Risk-based regression suites.
+- Migration or schema compatibility checks.
+- Configuration and image checks.
+- Testing of critical cross-service flows.
 
-Gate này cần xác định rõ phiên bản các dịch vụ và môi trường. Kết quả từ một service đơn lẻ không tự động chứng minh tổ hợp tích hợp đã đạt.
+This gate must clearly identify service versions and environments. Results from a single isolated service do not automatically prove integrated combinations pass.
 
-### 7.3. Gate trước phát hành
+### 7.3. Pre-Release Gates
 
-Gate trước release tổng hợp bằng chứng kỹ thuật, nghiệp vụ và vận hành:
+Pre-release gates aggregate technical, business, and operational evidence:
 
-- Kiểm thử bắt buộc và lỗi nghiêm trọng.
-- Các rủi ro còn lại và test chưa chạy.
-- Bảo mật, privacy, compliance theo phạm vi.
-- Hiệu năng, khả năng mở rộng và độ tin cậy.
-- Migration, backup, rollback hoặc forward-fix.
-- Monitoring, alert, dashboard và runbook.
-- Tài liệu phát hành, thông báo và owner trực vận hành.
-- Ngoại lệ đã được chấp thuận và thời hạn.
+- Mandatory tests and critical defects.
+- Residual risks and unrun tests.
+- Security, privacy, and compliance within scope.
+- Performance, scalability, and reliability.
+- Migration, backup, rollback, or forward-fix.
+- Monitoring, alerts, dashboards, and runbooks.
+- Release notes, announcements, and on-call operational owners.
+- Approved exceptions and expiration dates.
 
-Không nên để gate release phụ thuộc vào một tỷ lệ pass tổng thể duy nhất. Cần kiểm tra các điều kiện trọng yếu riêng biệt.
+Do not let release gates rely on a single overall pass rate. Check critical conditions individually.
 
-### 7.4. Gate sau triển khai
+### 7.4. Post-Deployment Gates
 
-Sau khi deploy, thực hiện smoke test, health check, kiểm tra metric và xác nhận các hành trình quan trọng. Nếu dùng canary, gate có thể đánh giá:
+Post-deploy, execute smoke tests, health checks, metric verification, and confirm critical journeys. When using canary rollouts, gates can evaluate:
 
-- Tỷ lệ lỗi và độ trễ.
-- Tỷ lệ giao dịch thành công hoặc chỉ số nghiệp vụ.
-- Tình trạng tài nguyên và phụ thuộc.
-- Sự cố, cảnh báo và lỗi mới.
-- Điều kiện tiếp tục rollout, tạm dừng hoặc rollback.
+- Error rate and latency.
+- Successful transaction rate or key business metrics.
+- Resource and dependency health.
+- Incidents, alerts, and new errors.
+- Conditions to continue rollout, pause, or roll back.
 
-Gate sau deploy cần có cửa sổ quan sát và ngưỡng dừng rõ. Một smoke test đạt ngay sau deploy không thay thế việc theo dõi hành vi dưới tải thực tế.
+Post-deploy gates need clear observation windows and stop thresholds. A smoke test passing immediately after deploy does not replace observing behavior under real load.
 
-## 8. Phân công trách nhiệm và quyền quyết định
+## 8. Assigning Responsibilities and Decision Authority
 
-### 8.1. Các vai trò thường gặp
+### 8.1. Common Roles
 
-| Vai trò | Trách nhiệm chính trong quality gate |
+| Role | Primary Responsibility in Quality Gates |
 |---|---|
-| Service owner | Chịu trách nhiệm chất lượng dịch vụ, rủi ro kỹ thuật và kế hoạch khắc phục |
-| Developer/change owner | Cung cấp thay đổi, test, giải thích lỗi và sửa vấn đề thuộc phạm vi |
-| Test lead/QA owner | Thiết kế phạm vi kiểm thử, tiêu chí test, chất lượng bằng chứng và báo cáo |
-| Platform/CI owner | Duy trì runner, pipeline, môi trường và cơ chế thực thi gate |
-| Security owner | Xác định và đánh giá tiêu chí bảo mật, xử lý finding và ngoại lệ thuộc thẩm quyền |
-| Product owner/business owner | Xác nhận yêu cầu nghiệp vụ, tác động người dùng và mức chấp nhận nghiệp vụ |
-| Operations/SRE owner | Đánh giá khả năng vận hành, monitoring, capacity, incident và rollback |
-| Release authority | Đưa ra quyết định phát hành trong phạm vi được ủy quyền |
-| Gate owner | Duy trì định nghĩa gate, phiên bản policy, ngưỡng và quy trình xử lý |
+| Service owner | Accountable for service quality, technical risks, and remediation plans |
+| Developer / change owner | Delivers changes, tests, explains failures, and fixes in-scope issues |
+| Test lead / QA owner | Designs test scope, test criteria, evidence quality, and reporting |
+| Platform / CI owner | Maintains runners, pipelines, environments, and gate enforcement |
+| Security owner | Defines and evaluates security criteria, handles findings and authorized exceptions |
+| Product / business owner | Confirms business requirements, user impact, and business acceptance |
+| Operations / SRE owner | Evaluates operability, monitoring, capacity, incident response, and rollback |
+| Release authority | Makes release decisions within delegated authority |
+| Gate owner | Maintains gate definitions, policy versions, thresholds, and handling workflows |
 
-Một người có thể đảm nhiệm nhiều vai trò ở nhóm nhỏ. Tuy nhiên, cần chỉ rõ vai trò nào đang được thực hiện và quyền quyết định nào được giao. Người chạy pipeline không mặc nhiên có quyền miễn trừ tiêu chí bảo mật hoặc chấp thuận rủi ro phát hành.
+One person may hold multiple roles on small teams, yet it must be clear which role is being exercised and what authority is delegated. Pipeline runners do not implicitly hold authority to waive security criteria or accept release risk.
 
-### 8.2. Phân biệt owner của tiêu chí và owner của hành động
+### 8.2. Distinguishing Criterion Owner from Action Owner
 
-Ví dụ, security owner có thể sở hữu chính sách severity và ngưỡng lỗ hổng; developer sở hữu việc sửa finding trong dịch vụ; service owner chịu trách nhiệm bảo đảm finding được xử lý; release authority quyết định ngoại lệ nếu chính sách cho phép.
+For example, the security owner may own severity policies and vulnerability thresholds; developers own fixing findings in the service; the service owner is accountable for ensuring findings are resolved; the release authority decides exceptions if policy permits.
 
-Với gate bị BLOCKED do môi trường, platform owner xử lý hạ tầng; test lead xác định test nào bị ảnh hưởng; service owner đánh giá rủi ro; release authority quyết định nếu vẫn cần phát hành. Việc phân vai như vậy tránh chuyển trách nhiệm vòng quanh.
+When a gate is BLOCKED by environment issues, the platform owner fixes infrastructure; the test lead identifies affected tests; the service owner assesses risk; the release authority decides if release is still needed. This separation prevents responsibility from bouncing around.
 
-### 8.3. Ma trận RACI minh họa
+### 8.3. Illustrative RACI Matrix
 
-RACI gồm Responsible (thực hiện), Accountable (chịu trách nhiệm cuối cùng), Consulted (được tham vấn) và Informed (được thông báo).
+RACI stands for Responsible (executes), Accountable (ultimately accountable), Consulted, and Informed.
 
-| Hoạt động | Service owner | Test lead | Platform/CI | Security | Product/Business | Release authority |
+| Activity | Service owner | Test lead | Platform/CI | Security | Product/Business | Release authority |
 |---|---|---|---|---|---|---|
-| Xác định phạm vi gate dịch vụ | A | R | C | C | C | I |
-| Duy trì test và bằng chứng | C | A/R | C | C | I | I |
-| Duy trì runner và thực thi pipeline | C | C | A/R | I | I | I |
-| Định nghĩa policy bảo mật | C | C | I | A/R | I | I |
-| Xử lý lỗi sản phẩm | A | C | C | C | I | I |
-| Đánh giá tác động nghiệp vụ | C | C | I | C | A/R | I |
-| Chấp thuận ngoại lệ release | C | C | I | C* | C* | A/R* |
-| Công bố kết quả gate | A | R | R | C | I | I |
+| Define service gate scope | A | R | C | C | C | I |
+| Maintain tests and evidence | C | A/R | C | C | I | I |
+| Maintain runners and pipeline execution | C | C | A/R | I | I | I |
+| Define security policy | C | C | I | A/R | I | I |
+| Fix product defects | A | C | C | C | I | I |
+| Assess business impact | C | C | I | C | A/R | I |
+| Approve release exceptions | C | C | I | C* | C* | A/R* |
+| Publish gate results | A | R | R | C | I | I |
 
-RACI cần được điều chỉnh theo cơ cấu thực tế và chính sách. Dấu * nhắc rằng ngoại lệ bảo mật, privacy, an toàn hoặc tuân thủ có thể cần phê duyệt riêng của người có thẩm quyền chuyên môn; release authority không tự động có quyền miễn trừ các nghĩa vụ đó.
+RACI must be adapted to real organizational structures and policies. The asterisk (*) reminds that security, privacy, safety, or compliance exceptions may require separate approval from specialist authorities; release authorities cannot unilaterally waive those obligations.
 
-## 9. Xử lý khi gate không đạt
+## 9. Handling Failed Gates
 
-### 9.1. Thông báo phải đủ thông tin
+### 9.1. Notifications Must Be Informative
 
-Một thông báo gate fail nên có:
+A gate failure notification should include:
 
-- Gate ID, build/commit và thời điểm.
-- Tiêu chí thất bại cùng ngưỡng hoặc expected result.
-- Giá trị thực tế và nguồn bằng chứng.
-- Phạm vi ảnh hưởng và rủi ro liên quan.
-- Owner xử lý và cách liên hệ.
-- Hành động tiếp theo và điều kiện chạy lại.
+- Gate ID, build/commit, and timestamp.
+- Failed criterion along with threshold or expected result.
+- Actual value and evidence source.
+- Impact scope and associated risk.
+- Remediation owner and contact info.
+- Next actions and rerun conditions.
 
-Thông báo “Quality gate failed” mà không có liên kết report hoặc owner không giúp nhóm khắc phục.
+A notification reading "Quality gate failed" without report links or owners does not help the team remediate.
 
-### 9.2. Phân loại nguyên nhân
+### 9.2. Triage Root Causes
 
-Xác định thất bại thuộc nhóm nào:
+Identify which category the failure belongs to:
 
-- Lỗi sản phẩm hoặc regression.
-- Test sai, flaky hoặc assertion không phù hợp.
-- Dữ liệu hoặc môi trường không hợp lệ.
-- Runner, pipeline hoặc công cụ bị lỗi.
-- Thiếu bằng chứng hoặc tiêu chí chưa rõ.
-- Vi phạm policy hoặc yêu cầu bắt buộc.
+- Product defect or regression.
+- Bad test, flaky test, or unsuitable assertion.
+- Invalid data or environment.
+- Runner, pipeline, or tool error.
+- Missing evidence or unclear criterion.
+- Policy or mandatory requirement violation.
 
-Nếu chưa xác định được nguyên nhân, dùng trạng thái INCONCLUSIVE hoặc BLOCKED theo quy ước. Không gán lỗi cho sản phẩm chỉ dựa trên một thông báo thất bại.
+If root cause is undetermined, use INCONCLUSIVE or BLOCKED per convention. Do not blame the product based solely on a single failure alert.
 
-### 9.3. Khắc phục và đánh giá lại
+### 9.3. Remediate and Re-evaluate
 
-Owner xử lý nguyên nhân, cập nhật bằng chứng và chạy lại gate trên artifact phù hợp. Nếu mã nguồn hoặc cấu hình thay đổi, kết quả cũ cần được đánh giá hiệu lực. Không chỉ rerun cho đến khi xanh mà không giải thích lần fail đầu tiên; retry có thể giúp xác định flaky test nhưng phải giữ lịch sử.
+Owners resolve root causes, update evidence, and rerun the gate on the appropriate artifact. If code or configuration changes, old results must be checked for validity. Do not simply rerun until green without explaining the initial failure; retries can identify flaky tests yet history must be retained.
 
-### 9.4. Không có quyền tự bỏ qua gate
+### 9.4. No Unauthorized Bypassing of Gates
 
-Chỉ vai trò được ủy quyền mới có thể chấp thuận ngoại lệ. Việc sửa cấu hình pipeline để bỏ qua check, đổi severity hoặc xóa test nhằm vượt gate phải được xem là thay đổi policy và có review. Mọi ngoại lệ cần lưu lý do, người chấp thuận, phạm vi, thời hạn và biện pháp giảm thiểu.
+Only authorized roles may approve exceptions. Editing pipeline configurations to skip checks, alter severities, or delete tests to pass a gate must be treated as a policy change requiring review. Every exception must save rationale, approver, scope, deadline, and mitigation measures.
 
-## 10. Ngoại lệ và waiver có kiểm soát
+## 10. Controlled Exceptions and Waivers
 
-Có trường hợp gate không thể đạt đúng thời điểm vì phụ thuộc ngoài, môi trường hoặc một rủi ro đã được đánh giá. Nếu policy cho phép ngoại lệ, cần tối thiểu:
+Cases arise where a gate cannot pass on time due to external dependencies, environments, or an assessed risk. If policy allows exceptions, require at minimum:
 
-1. Gate và tiêu chí cụ thể được miễn trừ.
-2. Release candidate hoặc thay đổi áp dụng.
-3. Lý do và bằng chứng tại sao không thể đáp ứng.
-4. Rủi ro còn lại, tác động và phạm vi phơi nhiễm.
-5. Biện pháp giảm thiểu và giới hạn rollout.
-6. Owner chịu trách nhiệm theo dõi.
-7. Người có thẩm quyền chấp thuận.
-8. Thời hạn hết hiệu lực và công việc hoàn tất sau đó.
-9. Điều kiện dừng, rollback hoặc kích hoạt incident.
+1. Specific gate and criterion waived.
+2. Applicable release candidate or change.
+3. Rationale and evidence for why it cannot be met.
+4. Residual risk, impact, and exposure scope.
+5. Mitigation measures and rollout limits.
+6. Owner responsible for tracking.
+7. Authorized approver.
+8. Expiration date and follow-up completion work.
+9. Stop, rollback, or incident-trigger conditions.
 
-Không được waiver các yêu cầu bị cấm miễn trừ bởi luật, hợp đồng hoặc chính sách bắt buộc. Không dùng waiver để biến trạng thái fail thành pass; báo cáo phải giữ cả kết quả gốc và quyết định ngoại lệ.
+Requirements prohibited from waiving by law, contract, or mandatory policy cannot be waived. Do not use waivers to turn failed status into pass; reports must keep both original results and exception decisions.
 
-Waiver cần hết hạn tự động hoặc yêu cầu review lại khi có build mới, thay đổi phạm vi, sự cố liên quan hoặc hết thời gian đã chấp thuận. Ngoại lệ lặp lại nhiều lần là tín hiệu tiêu chí, năng lực hoặc quy trình cần được cải thiện.
+Waivers should auto-expire or require re-review on new builds, scope changes, related incidents, or elapsed approval duration. Repeated exceptions signal that criteria, capabilities, or processes need improvement.
 
-## 11. Ví dụ thiết kế quality gate theo giai đoạn
+## 11. Examples of Quality Gate Design by Stage
 
-### 11.1. Gate cho pull request
+### 11.1. Pull Request Gate
 
-**Mục tiêu:** ngăn thay đổi có lỗi rõ ràng hoặc vi phạm policy cơ bản đi vào nhánh chính.
+**Objective:** prevent changes with obvious bugs or basic policy violations from entering the main branch.
 
-| Tiêu chí | Loại | Bằng chứng | Kết quả không đạt |
+| Criterion | Type | Evidence | Failure Outcome |
 |---|---|---|---|
-| Build và lint thành công | Hard | CI job report | Chặn merge |
-| Unit/component test bắt buộc đạt | Hard | Test report theo commit | Chặn merge, giao change owner |
-| Không có secret bị phát hiện | Hard | Secret scan report | Chặn merge, xử lý secret theo quy trình |
-| Contract test liên quan đạt | Hard khi API thay đổi | Contract verification | Chặn merge hoặc yêu cầu tương thích |
-| Review code theo ownership hoàn tất | Hard | Review record | Chờ reviewer được chỉ định |
-| Test dài chạy theo lịch | Advisory ở PR | Scheduled pipeline link | Ghi trạng thái và bảo đảm hoàn tất trước release |
+| Build and lint succeed | Hard | CI job report | Block merge |
+| Mandatory unit/component tests pass | Hard | Per-commit test report | Block merge, assign change owner |
+| No secrets detected | Hard | Secret scan report | Block merge, handle secret per workflow |
+| Relevant contract tests pass | Hard when API changes | Contract verification | Block merge or require compatibility |
+| Code review per ownership complete | Hard | Review record | Wait for designated reviewer |
+| Long tests run on schedule | Advisory on PR | Scheduled pipeline link | Record status and ensure completion before release |
 
-Gate này không khẳng định release đã sẵn sàng; nó chỉ xác nhận điều kiện tích hợp của thay đổi.
+This gate does not claim the release is ready; it only confirms integration conditions for the change.
 
-### 11.2. Gate cho build tích hợp
+### 11.2. Integration Build Gate
 
-**Mục tiêu:** xác nhận các thành phần hoạt động cùng nhau ở phiên bản đã chọn.
+**Objective:** confirm components work together at selected versions.
 
-- Integration test trọng yếu đạt.
-- Contract giữa provider và consumer tương thích.
-- Migration chạy trên dữ liệu đại diện.
-- Không có regression mức nghiêm trọng chưa xử lý.
-- Cấu hình và dependency đã được xác định.
-- Bằng chứng gắn với build và environment ID.
+- Critical integration tests pass.
+- Contracts between providers and consumers are compatible.
+- Migrations run on representative data.
+- No unresolved critical regressions exist.
+- Configuration and dependencies are defined.
+- Evidence links to build and environment ID.
 
-Nếu môi trường không sẵn sàng, kết quả phải là BLOCKED; gate không thể PASS chỉ vì không có test nào báo fail.
+If the environment is unavailable, the outcome must be BLOCKED; the gate cannot PASS merely because no tests reported failure.
 
-### 11.3. Gate trước phát hành
+### 11.3. Pre-Release Gate
 
-**Mục tiêu:** xác nhận release candidate đáp ứng các yêu cầu chất lượng, rủi ro và vận hành.
+**Objective:** confirm the release candidate meets quality, risk, and operational requirements.
 
-| Nhóm | Tiêu chí ví dụ | Owner chính |
+| Group | Example Criteria | Primary Owner |
 |---|---|---|
-| Chức năng | Test bắt buộc và hành trình trọng yếu đạt | Test lead/service owner |
-| Tương thích | Contract và migration đạt hoặc có phương án chuyển đổi được phê duyệt | Service owner |
-| Bảo mật | Finding vượt ngưỡng được xử lý hoặc theo quy trình ngoại lệ chuyên môn | Security owner |
-| Hiệu năng | Workload và SLO mục tiêu được xác nhận | Performance/SRE owner |
-| Vận hành | Dashboard, alert, runbook và on-call đã sẵn sàng | Operations/SRE owner |
-| Phục hồi | Rollback/forward-fix và backup phù hợp đã được xác minh | Service/Operations owner |
-| Rủi ro còn lại | Khoảng trống test và ngoại lệ có owner, hạn và người chấp thuận | Service owner/release authority |
+| Functional | Mandatory tests and critical journeys pass | Test lead / service owner |
+| Compatibility | Contracts and migrations pass or have approved transition plan | Service owner |
+| Security | Findings above threshold resolved or under specialist exception process | Security owner |
+| Performance | Target workload and SLOs confirmed | Performance / SRE owner |
+| Operations | Dashboards, alerts, runbooks, and on-call ready | Operations / SRE owner |
+| Recovery | Appropriate rollback/forward-fix and backups verified | Service / Operations owner |
+| Residual risk | Test gaps and exceptions have owners, deadlines, and approvers | Service owner / release authority |
 
-### 11.4. Gate sau triển khai
+### 11.4. Post-Deployment Gate
 
-**Mục tiêu:** quyết định có tiếp tục rollout hay dừng.
+**Objective:** decide whether to continue rollout or stop.
 
-- Health check và smoke test đạt.
-- Error rate, latency và saturation nằm trong ngưỡng.
-- Chỉ số nghiệp vụ quan trọng không suy giảm bất thường.
-- Không có incident hoặc alert vượt ngưỡng.
-- Canary window đã đủ dữ liệu theo kế hoạch.
+- Health checks and smoke tests pass.
+- Error rate, latency, and saturation are within thresholds.
+- Key business metrics show no abnormal drops.
+- No incidents or alerts exceed thresholds.
+- Canary window has sufficient data per plan.
 
-Nếu bất kỳ tiêu chí dừng nào bị kích hoạt, rollout cần tạm dừng hoặc rollback theo runbook. Người trực vận hành cần biết ai được quyền tiếp tục rollout sau khi xử lý.
+If any stop criterion triggers, pause rollout or roll back per runbook. On-call operators must know who holds authority to resume rollout after handling.
 
-## 12. Mẫu đặc tả quality gate
+## 12. Quality Gate Specification Template
 
-Ví dụ dưới đây minh họa cách lưu gate và trách nhiệm. Ngưỡng là giá trị mẫu; dự án phải thay bằng tiêu chí đã được thống nhất.
+The example below illustrates how gates and responsibilities are stored. Thresholds are sample values; projects must substitute agreed criteria.
 
 ~~~yaml
 quality_gate:
@@ -457,11 +457,11 @@ quality_gate:
     preserve_original_status: true
 ~~~
 
-Định dạng thực tế phụ thuộc hệ thống CI hoặc công cụ quản lý policy. Điều quan trọng là mọi tiêu chí đều có ID, loại, expected result, nguồn bằng chứng và owner; kết quả tổng hợp có quy tắc rõ.
+Actual formats depend on CI systems or policy management tools. Crucially, every criterion has an ID, type, expected result, evidence source, and owner; aggregated outcomes follow clear rules.
 
-## 13. Mẫu thông báo kết quả gate
+## 13. Gate Outcome Notification Template
 
-Một thông báo hữu ích có thể theo cấu trúc:
+A useful notification can follow this structure:
 
 ~~~text
 QUALITY GATE: RELEASE-READINESS-01
@@ -488,106 +488,106 @@ DECISION:
 - Deployment is blocked until the hard criterion is satisfied
 ~~~
 
-Thông báo cần trỏ đến artifact và công việc xử lý trong hệ thống chính thức. Không đưa secret, dữ liệu cá nhân hoặc chi tiết lỗ hổng nhạy cảm vào kênh thông báo rộng.
+Notifications should point to artifacts and remediation tasks in official systems. Do not include secrets, personal data, or sensitive vulnerability details in broad notification channels.
 
-## 14. Quản trị và cải tiến quality gate
+## 14. Governing and Improving Quality Gates
 
-### 14.1. Phiên bản hóa policy
+### 14.1. Versioning Policies
 
-Lưu định nghĩa gate trong repository hoặc hệ thống có lịch sử thay đổi. Mỗi thay đổi ngưỡng, phạm vi, trạng thái hoặc người phê duyệt cần có review và lý do. Báo cáo phải cho biết phiên bản policy được dùng để đánh giá.
+Store gate definitions in a repository or system with change history. Every change to thresholds, scope, statuses, or approvers requires review and rationale. Reports must indicate which policy version was used for evaluation.
 
-### 14.2. Rà soát định kỳ
+### 14.2. Periodic Reviews
 
-Rà soát khi:
+Review when:
 
-- Có incident hoặc lỗi lọt qua gate.
-- Sản phẩm thay đổi kiến trúc, dữ liệu hoặc mức độ rủi ro.
-- Tỷ lệ blocked, flaky hoặc waiver tăng.
-- Pipeline trở nên quá chậm hoặc có nhiều false positive.
-- Chính sách bảo mật, pháp lý hoặc chất lượng thay đổi.
-- Owner hoặc cấu trúc nhóm thay đổi.
+- Incidents occur or defects escape past a gate.
+- Product changes architecture, data, or risk levels.
+- Blocked, flaky, or waiver rates rise.
+- Pipelines become too slow or generate many false positives.
+- Security, legal, or quality policies change.
+- Owners or team structures change.
 
-### 14.3. Theo dõi hiệu quả
+### 14.3. Tracking Effectiveness
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Tỷ lệ gate pass/fail/blocked theo loại gate.
-- Thời gian từ khi gate fail đến khi có owner xử lý.
-- Thời gian chờ và tổng thời gian gate.
-- Tỷ lệ false positive và inconclusive.
-- Số lượng và tuổi của waiver.
-- Số lỗi lọt qua gate và mức độ nghiêm trọng.
-- Tỷ lệ finding lặp lại hoặc test flaky.
-- Tỷ lệ tiêu chí có bằng chứng và owner còn hiệu lực.
+- Gate pass/fail/blocked rates by gate type.
+- Time from gate failure to owner pickup.
+- Wait time and total gate duration.
+- False positive and inconclusive rates.
+- Count and age of waivers.
+- Escaped defects and their severity.
+- Rate of recurring findings or flaky tests.
+- Proportion of criteria with valid evidence and owners.
 
-Không dùng tỷ lệ pass cao làm mục tiêu duy nhất. Nếu gate luôn pass nhưng vẫn có incident nghiêm trọng, cần xem lại tiêu chí, phạm vi và chất lượng bằng chứng. Nếu gate fail thường xuyên do môi trường, cần cải thiện nền tảng thay vì hạ tiêu chí tùy tiện.
+Do not use high pass rate as the sole target. If gates always pass yet critical incidents still happen, review criteria, scope, and evidence quality. If gates fail frequently due to environments, improve infrastructure rather than arbitrarily lowering criteria.
 
-### 14.4. Loại bỏ tiêu chí không còn giá trị
+### 14.4. Retiring Outdated Criteria
 
-Một gate có thể tích tụ check cũ, trùng lặp hoặc không còn liên quan. Mỗi tiêu chí nên có owner và mục tiêu rõ. Khi loại bỏ, cần đánh giá rủi ro mà nó từng bảo vệ và xác nhận có kiểm soát thay thế hay không.
+A gate can accumulate old, duplicate, or irrelevant checks. Each criterion should have a clear owner and objective. Before removing one, assess the risk it protected against and confirm whether replacement controls exist.
 
-### 14.5. Kiểm tra chính gate
+### 14.5. Testing the Gate Itself
 
-Gate cũng là một thành phần cần được kiểm thử. Cần xác nhận:
+Gates are also components that need testing. Confirm:
 
-- Hard failure thực sự chặn hành động.
-- Warning hiển thị nhưng không chặn sai chính sách.
-- Thiếu evidence tạo BLOCKED/INCONCLUSIVE thay vì PASS.
-- Waiver chỉ hoạt động với người có thẩm quyền và đúng phạm vi.
-- Waiver hết hạn hoặc mất hiệu lực đúng điều kiện.
-- Kết quả gắn với đúng build, commit và policy version.
-- Artifact và lịch sử vẫn truy xuất được.
-- Thông báo gửi đúng owner và không lộ dữ liệu nhạy cảm.
+- Hard failures genuinely block actions.
+- Warnings display without wrongly blocking per policy.
+- Missing evidence yields BLOCKED/INCONCLUSIVE instead of PASS.
+- Waivers work only for authorized people within exact scope.
+- Waivers expire or invalidate under proper conditions.
+- Outcomes link to the exact build, commit, and policy version.
+- Artifacts and histories remain retrievable.
+- Notifications reach the right owners without exposing sensitive data.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-- **Tiêu chí mơ hồ:** mỗi người hiểu “đủ tốt” theo cách khác nhau.
-- **Không có nguồn bằng chứng:** gate dựa vào checkbox hoặc lời xác nhận không truy xuất được.
-- **Không có owner:** finding không được xử lý và tiêu chí không được duy trì.
-- **Một gate cho mọi giai đoạn:** PR bị chặn bởi kiểm thử dài không cần thiết hoặc release thiếu kiểm tra vận hành.
-- **Tất cả tiêu chí đều hard:** pipeline quá cứng, nhóm tìm cách bypass và cảnh báo mất ý nghĩa.
-- **Tất cả tiêu chí đều advisory:** rủi ro nghiêm trọng không được kiểm soát.
-- **Dùng một chỉ số làm đại diện chất lượng:** coverage hoặc pass rate không chứng minh mọi hành vi quan trọng.
-- **Thiếu trạng thái blocked/inconclusive:** môi trường lỗi bị hiểu nhầm là sản phẩm đạt hoặc không đạt.
-- **Retry đến khi pass:** che giấu flaky test và làm mất lịch sử thất bại.
-- **Waiver không thời hạn:** ngoại lệ trở thành trạng thái mặc định.
-- **Không kiểm tra quyền waiver:** người không có thẩm quyền có thể bỏ qua policy.
-- **Không phiên bản hóa gate:** không thể giải thích tiêu chí nào đã áp dụng cho release cũ.
-- **Không kiểm thử chính gate:** một lỗi cấu hình có thể cho phép deploy dù hard check thất bại.
-- **Không xem xét tác dụng phụ:** gate tăng thời gian chờ nhưng không cải thiện khả năng phát hiện rủi ro.
+- **Vague criteria:** everyone interprets "good enough" differently.
+- **No evidence source:** gates rely on untraceable checkboxes or verbal confirmations.
+- **No owner:** findings go unfixed and criteria go unmaintained.
+- **One gate for all phases:** PRs blocked by unneeded long tests, or releases lacking operational checks.
+- **All criteria are hard:** rigid pipelines push teams to bypass them and ignore warnings.
+- **All criteria are advisory:** serious risks go uncontrolled.
+- **Using one metric as a proxy for quality:** coverage or pass rate does not prove all critical behaviors.
+- **Lacking blocked/inconclusive statuses:** broken environments get mistaken for passing or failing products.
+- **Retrying until pass:** masks flaky tests and erases failure history.
+- **Indefinite waivers:** exceptions become the default state.
+- **Not enforcing waiver permissions:** unauthorized people can bypass policies.
+- **Not versioning gates:** unable to explain which criteria applied to older releases.
+- **Not testing the gate itself:** misconfiguration can allow deploys despite hard check failures.
+- **Ignoring side effects:** gates increase wait time without improving risk detection.
 
-## 16. Checklist thiết kế và vận hành quality gate
+## 16. Quality Gate Design and Operations Checklist
 
-### Khi thiết kế
+### During Design
 
-- [ ] Mục tiêu chất lượng và rủi ro được nêu rõ.
-- [ ] Trigger, scope và artifact được xác định.
-- [ ] Mỗi tiêu chí có điều kiện đạt, ngưỡng và nguồn bằng chứng.
-- [ ] Hard criteria và advisory criteria được phân biệt.
-- [ ] Trạng thái PASS, FAIL, WARNING, BLOCKED, INCONCLUSIVE, WAIVED và NOT APPLICABLE có ý nghĩa rõ.
-- [ ] Quy tắc kết hợp kết quả không cho phép thiếu evidence thành PASS.
-- [ ] Gate có owner và người có thẩm quyền cho ngoại lệ.
-- [ ] Tiêu chí phù hợp với giai đoạn và mức rủi ro.
+- [ ] Quality objectives and risks are clearly stated.
+- [ ] Trigger, scope, and artifacts are defined.
+- [ ] Each criterion has pass conditions, thresholds, and evidence sources.
+- [ ] Hard criteria and advisory criteria are separated.
+- [ ] PASS, FAIL, WARNING, BLOCKED, INCONCLUSIVE, WAIVED, and NOT APPLICABLE have clear meanings.
+- [ ] Outcome combination rules forbid missing evidence from becoming PASS.
+- [ ] Gate has an owner and an exception approval authority.
+- [ ] Criteria match the phase and risk level.
 
-### Khi triển khai
+### During Implementation
 
-- [ ] Gate gắn với đúng commit, build, môi trường và policy version.
-- [ ] Bằng chứng được lưu và có thể truy xuất.
-- [ ] Thông báo nêu tiêu chí thất bại, giá trị thực tế, owner và hành động.
-- [ ] Hard failure chặn đúng hành động cần kiểm soát.
-- [ ] Warning và blocked được xử lý theo chính sách.
-- [ ] Quyền waiver được giới hạn và có lịch sử.
-- [ ] Dữ liệu nhạy cảm được bảo vệ trong report và notification.
+- [ ] Gate ties to exact commit, build, environment, and policy version.
+- [ ] Evidence is saved and retrievable.
+- [ ] Notifications state failed criterion, actual value, owner, and action.
+- [ ] Hard failures block the intended controlled actions.
+- [ ] Warnings and blocked statuses are handled per policy.
+- [ ] Waiver permissions are restricted and audited.
+- [ ] Sensitive data is protected in reports and notifications.
 
-### Khi vận hành và cải tiến
+### During Operations and Improvement
 
-- [ ] Có người xử lý finding và thời hạn rõ.
-- [ ] Waiver có lý do, người chấp thuận và ngày hết hiệu lực.
-- [ ] Gate được rà soát khi rủi ro hoặc kiến trúc thay đổi.
-- [ ] Theo dõi false positive, flaky, blocked, thời gian và lỗi lọt qua.
-- [ ] Các tiêu chí cũ được review trước khi loại bỏ.
-- [ ] Gate được kiểm thử để xác nhận hành vi chặn và ngoại lệ.
+- [ ] Findings have owners and clear deadlines.
+- [ ] Waivers have rationale, approver, and expiration date.
+- [ ] Gates are reviewed when risks or architecture change.
+- [ ] False positives, flakiness, blocks, duration, and escaped defects are tracked.
+- [ ] Old criteria are reviewed before removal.
+- [ ] Gates are tested to confirm blocking and exception behaviors.
 
-## Kết luận
+## Conclusion
 
-Quality gate hiệu quả cần kết hợp tiêu chí đo được, bằng chứng có thể truy vết, trạng thái dẫn đến hành động và người chịu trách nhiệm rõ ràng. Thiết kế gate theo rủi ro và theo từng giai đoạn giúp nhóm phản hồi nhanh ở pull request, xác nhận tích hợp sau build, đánh giá readiness trước phát hành và kiểm soát rollout sau triển khai. Khi hard gate, advisory, blocked và waiver được phân biệt; owner và quyền quyết định được công bố; policy được phiên bản hóa và chính gate được kiểm thử, quyết định chất lượng sẽ nhất quán và có thể giải thích.
+Effective quality gates combine measurable criteria, traceable evidence, actionable statuses, and clear accountability. Designing gates by risk and lifecycle stage enables fast feedback at pull requests, verifies integration post-build, assesses readiness pre-release, and controls rollouts post-deployment. When hard gates, advisories, blocked statuses, and waivers are distinguished; owners and decision authorities are published; policies are versioned; and gates themselves are tested, quality decisions become consistent and explainable.

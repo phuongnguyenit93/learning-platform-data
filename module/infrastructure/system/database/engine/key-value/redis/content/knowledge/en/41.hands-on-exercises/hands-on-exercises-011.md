@@ -1,393 +1,393 @@
-# Đánh giá thiết kế theo độ trễ, độ bền, nhất quán và chi phí
+# Evaluating Designs by Latency, Durability, Consistency, and Cost
 
-Một thiết kế Redis có thể trả lời rất nhanh khi hệ thống ấm nhưng tạo tải nguồn lớn sau khi restart. Một thiết kế khác giữ thêm replica và persistence nhưng vẫn trả dữ liệu cũ vì đường đọc dùng replica hoặc invalidation chậm. Để lựa chọn, cần đánh giá cùng một hợp đồng nghiệp vụ qua nhiều chiều, thay vì so một con số latency hoặc dung lượng RAM đơn lẻ.
+A Redis design can respond very quickly while warm yet generate heavy source load after a restart. Another design keeps extra replicas and persistence yet still returns stale data because read paths use replicas or slow invalidation. To choose, you must evaluate the same business contract across multiple dimensions rather than comparing a single latency number or RAM size.
 
-Bài thực hành xây một quy trình đánh giá có thể lặp lại: chốt yêu cầu, dựng các phương án, đo baseline, gây lỗi có kiểm soát, đối soát dữ liệu và tính chi phí. Kết quả cuối là một quyết định thiết kế có bằng chứng, cùng những giới hạn chưa được kiểm chứng.
+This hands-on exercise builds a repeatable evaluation process: lock down requirements, construct alternatives, measure baselines, inject controlled faults, reconcile data, and calculate cost. The final output is an evidence-backed design decision along with its untested limitations.
 
-Các hành vi Redis được thảo luận theo mốc Redis 7.2. Bộ phiên bản server, client Java và framework phải được khóa và ghi trong báo cáo của từng lượt thử.
+Redis behaviors are discussed at the Redis 7.2 baseline. Server, Java client, and framework versions must be locked and recorded in each test run's report.
 
-## 1. Chọn một nghiệp vụ chung cho mọi phương án
+## 1. Choosing One Common Business Operation Across All Options
 
-Dùng dịch vụ đọc trạng thái đơn hàng:
+Use an order-status reading service:
 
 ```text
-GET trạng thái đơn hàng theo ID
-UPDATE trạng thái với operation ID ổn định
+GET order status by ID
+UPDATE status with a stable operation ID
 ```
 
-Mỗi trạng thái có:
+Each status has:
 
 ```text
 orderId
 status
-version tăng đơn điệu theo đơn hàng
+monotonically increasing version per order
 updatedAt
 ```
 
-Nguồn sự thật được giữ độc lập với Redis trong phạm vi lỗi Redis của bài. Các phương án có cache phải cùng trả đúng ý nghĩa API, cùng kiểm tra quyền và dùng cùng dữ liệu nguồn.
+The source of truth is kept independent of Redis within the exercise's Redis-fault scope. Cache-enabled options must return the same API semantics, enforce the same authorization checks, and use the same source data.
 
-Không so một phương án chỉ đọc cache với một phương án còn commit nghiệp vụ rồi kết luận cái đầu hiệu quả hơn. Nếu trách nhiệm khác nhau, các con số chưa thể dùng để lựa chọn trực tiếp.
+Do not compare an option that only reads cache against an option that also commits business writes and conclude the first is more efficient. If responsibilities differ, numbers cannot be used for direct selection.
 
-Một fake Map có thể giúp thử logic, nhưng không đủ chứng minh độ bền khi tiến trình chứa Map bị mất. Khi đánh giá durability, cần nguồn lưu phù hợp hoặc phạm vi lỗi được nêu rõ, cùng nhật ký đối soát ngoài Redis đang chịu lỗi.
+A fake Map can help test logic, yet cannot prove durability if the process holding the Map dies. When evaluating durability, you need an appropriate durable store or clearly stated fault scope, plus a reconciliation journal outside the failing Redis.
 
-## 2. Viết hợp đồng và tiêu chí bắt buộc
+## 2. Writing the Contract and Mandatory Criteria
 
-Một bộ yêu cầu minh họa:
+An illustrative set of requirements:
 
-| Chiều | Tiêu chí của bài |
+| Dimension | Exercise Criterion |
 |---|---|
-| Độ trễ | p95/p99 ở tải mục tiêu nằm trong ngân sách do nhóm chọn |
-| Tính đúng dữ liệu | Không trả trạng thái sai schema hoặc nhầm đơn hàng/tenant |
-| Read-your-write | Luồng cần xác nhận cập nhật không đọc version thấp hơn token vừa nhận |
-| Độ cũ thông thường | Có giới hạn được định nghĩa và kiểm chứng theo nghiệp vụ |
-| Độ bền nghiệp vụ | Lỗi riêng Redis không làm mất cập nhật đã commit vào nguồn sự thật |
-| Khôi phục | API trở lại ổn định trong RTO được chọn cho từng loại lỗi |
-| Chi phí | Nằm trong ngân sách tài nguyên và vận hành đã định |
+| Latency | p95/p99 at target load within the team's chosen budget |
+| Data correctness | Never return wrong-schema status or mix up orders/tenants |
+| Read-your-write | Flows requiring update confirmation must not read a version lower than the just-received token |
+| Normal staleness | Bounded, defined, and verified per business rules |
+| Business durability | Redis-only failures must not lose updates committed to the source of truth |
+| Recovery | API returns to stability within the chosen RTO for each fault type |
+| Cost | Fits within the defined resource and operational budget |
 
-Người học phải điền các ngưỡng trước khi chạy thử. Ví dụ p99 100 ms hoặc RTO 30 giây chỉ có nghĩa khi gắn với loại lỗi, tải và phạm vi môi trường; không phải chuẩn chung của Redis.
+Learners must fill in thresholds before running tests. For example, p99 of 100 ms or RTO of 30 seconds only has meaning when tied to fault type, load, and environment scope; they are not universal Redis defaults.
 
-RPO là mức mất dữ liệu được chấp nhận. RTO là thời gian khôi phục một chức năng xác định. Trong bài, cần tách RPO của entry cache khỏi RPO của dữ liệu đơn hàng ở nguồn.
+RPO is acceptable data loss. RTO is recovery time for a defined function. In this exercise, separate the RPO of cache entries from the RPO of order data in the source.
 
-Không dùng điểm tổng hợp để cho phép vi phạm một bất biến bắt buộc. Một phương án rẻ nhưng mất cập nhật ngoài cam kết phải bị đánh dấu không đạt trước khi so điểm tối ưu.
+Do not use a weighted total score to excuse violating a mandatory invariant. A cheap option that drops committed updates outside commitment must be marked failing before comparing optimization scores.
 
-## 3. Các phương án để so sánh
+## 3. Options to Compare
 
-Có thể chọn ít nhất ba trong các phương án sau:
+Choose at least three of the following options:
 
-| Phương án | Cấu trúc | Giả thuyết cần đo |
+| Option | Structure | Hypothesis to Measure |
 |---|---|---|
-| A | Đọc trực tiếp nguồn sự thật, không Redis cache | Ít lớp hơn nhưng tải nguồn và latency có thể cao |
-| B | Cache-aside trên Redis standalone, cache có thể dựng lại | Giảm đọc nguồn, cần chịu cold start và Redis outage |
-| C | Cache-aside với replica và Sentinel, có persistence theo cấu hình | Có thể giảm gián đoạn/cache warm-up, tăng tài nguyên và vận hành |
-| D | Cache-aside trên Cluster có replica | Có thể phân tán dataset/tải, tăng số node và yêu cầu topology |
+| A | Direct reads from source of truth, no Redis cache | Fewer layers, yet source load and latency may be high |
+| B | Cache-aside on standalone Redis, rebuildable cache | Reduces source reads; must tolerate cold starts and Redis outages |
+| C | Cache-aside with replica and Sentinel, configured persistence | May reduce disruption/warm-up; increases resources and operations |
+| D | Cache-aside on Cluster with replicas | Can distribute dataset/load; increases node count and topology requirements |
 
-Mọi phương án cùng commit cập nhật nghiệp vụ vào nguồn theo hợp đồng. Cache chỉ là tầng đọc của kịch bản này.
+Every option commits business updates to the source per contract. Cache is strictly a read layer in this scenario.
 
-Persistence của cache không tự làm dữ liệu đơn hàng bền hơn nếu nguồn sự thật đã giữ nó theo một cam kết khác. Lợi ích có thể nằm ở thời gian nạp lại và tải nguồn sau lỗi. Bài cần đo lợi ích đó, không tự cho điểm durability cao hơn chỉ vì bật AOF.
+Cache persistence does not automatically make order data more durable if the source of truth already holds it under another guarantee. Its benefit may lie in reload time and post-fault source load. The exercise must measure that benefit rather than awarding higher durability points merely for enabling AOF.
 
-Tương tự, Cluster không tự là lựa chọn tốt hơn cho một dataset nhỏ hoặc một hot key duy nhất. Phải đo đúng nút thắt.
+Similarly, Cluster is not automatically better for a small dataset or a single hot key. You must measure the actual bottleneck.
 
-## 4. Giữ cấu hình so sánh có thể giải thích
+## 4. Keeping Comparisons Explainable
 
-Ghi lại cho từng phương án:
+Record for each option:
 
-- Số node, vai trò, CPU, RAM, disk và giới hạn container.
-- Maxmemory, eviction policy, TTL dương/âm và serializer.
-- RDB/AOF, replication, Sentinel hoặc Cluster topology.
-- Đường đọc primary/replica và cách client khám phá endpoint.
-- Timeout, pool, retry, số lệnh đang bay và cơ chế chống stampede.
-- Kết nối tới nguồn sự thật, connection pool và giới hạn tải nguồn.
-- Payload, keyspace, hash tag và phiên bản ứng dụng.
+- Node count, roles, CPU, RAM, disk, and container limits.
+- Maxmemory, eviction policy, positive/negative TTLs, and serializer.
+- RDB/AOF, replication, Sentinel, or Cluster topology.
+- Primary/replica read paths and how clients discover endpoints.
+- Timeouts, pools, retries, in-flight command caps, and stampede protection.
+- Connections to the source of truth, connection pools, and source load limits.
+- Payload, keyspace, hash tags, and application versions.
 
-Có thể thay một yếu tố có chủ đích để thử giả thuyết, nhưng phải ghi nó vào so sánh. Nếu B và C khác cả TTL, source budget, cache loader và payload, không thể gán mọi cải thiện cho việc thêm replica.
+You may deliberately vary one factor to test a hypothesis, but you must record it in the comparison. If B and C differ in TTL, source budget, cache loader, and payload all at once, you cannot attribute all improvements to adding a replica.
 
-Tổng chi phí phải bao gồm tài nguyên nguồn. Một Redis cấu hình rẻ nhưng làm database cần gấp đôi năng lực không nhất thiết là phương án rẻ hơn.
+Total cost must include source resources. A cheaply configured Redis that forces the database to double its capacity is not necessarily the cheaper option.
 
-## 5. Xây workload chung
+## 5. Building a Shared Workload
 
-Một profile minh họa, có thể thu nhỏ theo môi trường thử:
+An illustrative profile, scalable down to fit the test environment:
 
 ```text
-100.000 đơn hàng trong dataset
-payload trung bình khoảng 2 KiB, có phân bố kích thước lớn hơn ở đuôi
-95% lời gọi đọc, 5% cập nhật
-một nhóm key nóng nhận tỷ lệ traffic đáng kể
-các mức tải tăng dần, chẳng hạn 100 -> 500 -> 1.000 request/giây
+100,000 orders in the dataset
+average payload around 2 KiB, with larger tail sizes
+95% read calls, 5% updates
+a hot-key group receiving a substantial share of traffic
+increasing load levels, such as 100 -> 500 -> 1,000 requests/second
 ```
 
-Các con số là input bài tập, không phải năng lực được khẳng định của hệ thống nào.
+These numbers are exercise inputs, not claimed capacity of any system.
 
-Cần có ít nhất:
+Include at least:
 
-| Profile | Mục đích |
+| Profile | Purpose |
 |---|---|
-| Cache ấm | Đo vận hành bình thường |
-| Cache lạnh | Đo tải nguồn và thời gian warm-up |
-| Hot key | Xem tải tập trung vào một key/shard |
-| Payload đuôi lớn | Đo truyền, giải mã, buffer và GC |
-| Nhiều ID không tồn tại | Đánh giá negative cache và validation |
-| Cập nhật đồng thời với đọc | Đánh giá version và độ cũ |
+| Warm cache | Measure normal operation |
+| Cold cache | Measure source load and warm-up duration |
+| Hot key | Observe concentrated load on one key/shard |
+| Large tail payload | Measure transfer, decoding, buffers, and GC |
+| Many non-existent IDs | Evaluate negative cache and validation |
+| Concurrent updates with reads | Evaluate versioning and staleness |
 
-Dùng cùng seed hoặc tập sự kiện để các lượt thử có đầu vào tương đương. Nếu đổi phân bố key giữa các phương án mà không ghi lại, hit rate và latency có thể khác chỉ vì workload khác.
+Use the same seed or event set so runs receive equivalent inputs. If key distributions change across options without documentation, hit rate and latency can differ simply because the workload differed.
 
-## 6. Đo độ trễ theo request nghiệp vụ
+## 6. Measuring Latency by Business Request
 
-Mốc đo nên bắt đầu từ lúc request nghiệp vụ được phát tới khi có kết quả cuối mà caller nhận, gồm cả retry theo chính sách.
+Measurement should start when the business request is issued until the final outcome is received by the caller, including policy retries.
 
-Cần ghi riêng:
+Record separately:
 
 - End-to-end latency.
-- Chờ executor/concurrency limit.
-- Chờ mượn connection khi có pool.
-- Latency command Redis phía client.
-- Thời gian tải nguồn.
-- Thời gian encode/decode và callback quan trọng.
+- Wait time on executor/concurrency limits.
+- Connection borrow wait time when pooled.
+- Client-side Redis command latency.
+- Source load time.
+- Encoding/decoding time and critical callbacks.
 
-Dùng đồng hồ đơn điệu cho khoảng thời gian trong một tiến trình. Khi dùng timestamp nhiều máy để so, phải xem sai lệch đồng hồ.
+Use a monotonic clock for durations within one process. When comparing timestamps across machines, account for clock skew.
 
-Không chỉ báo latency của request thành công rồi bỏ hết timeout khỏi bảng. Cần cả tỷ lệ lỗi, số timeout và deadline của chúng. Một phương án từ chối phần lớn request có thể có p99 của phần thành công rất thấp nhưng không đáp ứng nghiệp vụ.
+Do not report only latency of successful requests while dropping all timeouts from the table. You need error rates, timeout counts, and their deadlines as well. An option rejecting most requests might show very low p99 for successes yet fail business needs.
 
-Không lấy trung bình p99 của các pod để có p99 toàn dịch vụ. Cần tổng hợp phân bố hoặc histogram theo cơ chế phù hợp, cùng bucket và phạm vi đo.
+Do not average pod p99s to produce a service-wide p99. Aggregate distributions or histograms using a proper mechanism, with consistent buckets and measurement scopes.
 
-## 7. Cách phát tải tránh che thời gian chờ
+## 7. Load Generation That Avoids Hiding Wait Time
 
-Một client chỉ gửi request mới sau khi request trước hoàn tất tự giảm tải khi hệ thống chậm. Nó hữu ích cho một số test chức năng nhưng chưa thể hiện đầy đủ dòng request đến theo tốc độ đã định.
+A client that sends a new request only after the previous one completes automatically throttles down when the system slows. It is useful for some functional tests yet does not fully represent an arrival stream at a target rate.
 
-Bộ phát tải nên biết:
+The load generator should know:
 
 ```text
-tốc độ yêu cầu được phát
-tốc độ được chấp nhận
-số đang bay
-số bị từ chối hoặc không phát được theo lịch
-kết quả và latency từng request
+offered request rate
+accepted rate
+in-flight count
+rejected or unscheduled counts
+per-request outcome and latency
 ```
 
-Giới hạn số request đang bay để không làm bộ phát tải tự hết bộ nhớ. Khi chạm giới hạn, ghi nhận tình trạng quá tải thay vì âm thầm bỏ mẫu và vẫn báo đạt throughput.
+Bound in-flight requests so the load generator itself does not run out of memory. When hitting that limit, record overload rather than silently dropping samples and still claiming target throughput.
 
-Kiểm tra tài nguyên của chính máy phát tải. Một CPU client đã bão hòa hoặc connection pool sai có thể làm kết quả phản ánh bộ test hơn là thiết kế Redis.
+Check the load generator host's own resources. Saturated client CPU or a misconfigured connection pool can make results reflect the test harness rather than the Redis design.
 
-Mỗi profile cần warm-up và cửa sổ đo rõ. Không trộn startup class loading với steady state mà không phân loại.
+Each profile needs clear warm-up and measurement windows. Do not mix startup class loading with steady state without classifying them.
 
-## 8. Nhật ký operation để đo durability
+## 8. Operation Journal for Measuring Durability
 
-Mỗi cập nhật dùng operation ID ổn định, giữ nguyên khi retry. Nhật ký ngoài Redis ghi:
+Each update uses a stable operation ID, preserved across retries. The journal outside Redis records:
 
 ```text
 operationId
 orderId
-version/kết quả mong đợi
-thời điểm request và phản hồi
-thành công có phản hồi, thất bại rõ hoặc chưa rõ kết quả
+expected version/outcome
+request and response timestamps
+explicit success, explicit failure, or indeterminate outcome
 ```
 
-Sau lỗi, đối soát với nguồn sự thật và đường API cần đánh giá.
+After a fault, reconcile against the source of truth and the API path being evaluated.
 
-Phải phân biệt:
+Distinguish:
 
-| Quan sát | Ý nghĩa |
+| Observation | Meaning |
 |---|---|
-| Cache entry mất, nguồn còn đúng | Mất cache/warm state, chưa phải mất nghiệp vụ |
-| Nguồn đã commit nhưng cache trả version cũ | Lỗi/độ trễ nhất quán tầng đọc |
-| Operation có phản hồi thành công nhưng nguồn không còn | Vấn đề durability trong phạm vi cần điều tra |
-| Timeout nhưng nguồn đã áp dụng | Kết quả từng chưa rõ, cần chống tác dụng phụ lặp |
-| Cùng operation áp dụng hai lần | Lỗi idempotency dù không có mất dữ liệu |
+| Cache entry lost, source intact | Lost cache/warm state, not yet business loss |
+| Source committed yet cache returns stale version | Read-layer consistency bug/lag |
+| Operation got success response yet missing from source | Durability issue within scope needing investigation |
+| Timeout yet source applied it | Previously indeterminate outcome; must prevent duplicate side effects |
+| Same operation applied twice | Idempotency bug even without data loss |
 
-Không dùng số thứ tự lớn nhất được ACK để suy ra mọi số trước đều đã thành công khi workload có concurrency. Cần tập operation cụ thể và kết quả của từng attempt.
+Do not use the highest ACKed sequence number to infer all prior numbers succeeded in a concurrent workload. You need the concrete set of operations and the outcome of each attempt.
 
-Nếu nguồn sự thật cũng bị gây lỗi, phải mở rộng phạm vi durability test tương ứng. Bài cơ sở chỉ nêu cam kết cho lỗi riêng Redis, không tự bảo đảm mọi lỗi database hoặc storage.
+If the source of truth also undergoes faults, expand the durability test scope accordingly. The baseline exercise states commitments only for Redis-specific faults and does not guarantee arbitrary database or storage failures.
 
-## 9. Kiểm tra consistency bằng version, không chỉ bằng value tồn tại
+## 9. Checking Consistency by Version, Not Just Value Presence
 
-Một response có orderId đúng nhưng status cũ vẫn có thể vi phạm hợp đồng. Mỗi cập nhật cần tạo version đủ để so thứ tự theo đơn hàng.
+A response with the right `orderId` yet an old `status` can still violate the contract. Each update must produce a version sufficient to compare ordering per order.
 
-Hai ca cơ bản:
+Two basic cases:
 
 ### Read-your-write
 
 ```text
-UPDATE order -> nhận version V sau commit
-GET order trong luồng cần xác nhận cập nhật
-kết quả không được thấp hơn V theo hợp đồng API
+UPDATE order -> receive version V after commit
+GET order in flow needing update confirmation
+result must not be lower than V per API contract
 ```
 
-Nếu cache hoặc replica có version thấp, có thể cần bypass đọc nguồn phù hợp hoặc một cơ chế khác. Không tự coi replica read là có cùng ngữ nghĩa với primary/source read.
+If cache or replica has a lower version, you may need an appropriate source-read bypass or another mechanism. Do not treat replica reads as having the same semantics as primary/source reads.
 
-### Quan sát độ cũ sau cập nhật
+### Observing Post-Update Staleness
 
 ```text
-ghi version mới và biết mốc commit
-ngừng cập nhật thêm cho entity thử trong cửa sổ quan sát
-đọc từ các instance theo lịch có giới hạn
-đo tới khi tất cả đường đọc cần thiết thấy version phù hợp
+write new version and note commit timestamp
+stop further updates to the test entity during observation window
+read from instances on a bounded schedule
+measure until all required read paths see the matching version
 ```
 
-Cách cô lập này giúp đo cửa sổ cũ mà không nhầm một cập nhật đồng thời xảy ra sau lúc request bắt đầu.
+This isolation measures the staleness window without confusing a concurrent update that occurred after the read started.
 
-Trong workload cập nhật liên tục, cần liên hệ response với các version đã commit trước mốc phù hợp. Chỉ so với một GET nguồn chạy muộn hơn có thể gán sai một cập nhật mới cho request đọc đã bắt đầu trước đó.
+In continuous-update workloads, correlate responses with versions committed prior to the appropriate boundary. Comparing solely against a later source GET can wrongly attribute a newer update to a read that started earlier.
 
-## 10. Race cache-aside phải có trong đánh giá
+## 10. Cache-Aside Race Must Be in the Evaluation
 
-Một kịch bản cần chủ động điều phối:
+Actively orchestrate one scenario:
 
 ```text
-A cache miss, đọc version 1 từ nguồn
-B commit version 2 và invalidation cache
-A publish version 1 sau invalidation
+A misses cache, reads version 1 from source
+B commits version 2 and invalidates cache
+A publishes version 1 after invalidation
 ```
 
-TTL có thể giới hạn một phần thời gian entry cũ tồn tại, nhưng không tự tạo nhất quán tức thời. Một TTL năm giây tính từ lúc publish còn khác với cam kết “mọi cập nhật nguồn được thấy trong năm giây kể từ commit”.
+TTL can partially bound how long a stale entry persists, yet does not create immediate consistency. A five-second TTL measured from publish time differs from promising "every source update is visible within five seconds of commit".
 
-Kết quả đánh giá cần nêu:
+Evaluation output must state:
 
-- Phiên bản cơ sở có chấp nhận race này không?
-- Có đường read-your-write riêng không?
-- Có generation/version check hoặc invalidation có thứ tự không?
-- Nếu invalidation bị mất sau commit, ai retry và đối soát?
+- Does the baseline accept this race?
+- Is there a separate read-your-write path?
+- Is there a generation/version check or ordered invalidation?
+- If invalidation is lost after commit, who retries and reconciles?
 
-Outbox hoặc một cơ chế ghi ý định bền vững có thể bảo vệ việc phát invalidation, nhưng vẫn cần đánh giá thứ tự và thời gian hội tụ. Không gán điểm consistency chỉ từ việc code có annotation CacheEvict.
+An outbox or durable intent-recording mechanism can protect invalidation emission, yet ordering and convergence time still need evaluation. Do not award consistency points merely because code carries a `CacheEvict` annotation.
 
-## 11. Kế hoạch gây lỗi có phạm vi
+## 11. Scoped Fault-Injection Plan
 
-| Lỗi | Điều cần đo |
+| Fault | What to Measure |
 |---|---|
-| Dừng Redis cache standalone | API/fallback, source peak load, warm-up |
-| Primary failover trong Sentinel | Client chuyển đúng endpoint và thời gian ghi/đọc phục hồi |
-| Một shard Cluster failover | Slot bị ảnh hưởng, routing và phạm vi khả dụng |
-| Mất đường app tới Redis, nguồn vẫn hoạt động | Deadline, giới hạn fallback và retry |
-| Redis từ chối ghi vì bộ nhớ | Cache put/invalidation thất bại và kết quả nghiệp vụ |
-| Node cũ quay lại | Vai trò cuối, stale connection và đồng bộ lại |
+| Stop standalone Redis cache | API/fallback, source peak load, warm-up |
+| Primary failover in Sentinel | Client switches endpoint properly and read/write recovery time |
+| One Cluster shard failover | Affected slots, routing, and availability scope |
+| App-to-Redis path lost, source still up | Deadlines, fallback caps, and retries |
+| Redis rejects writes due to memory | Failed cache puts/invalidations and business outcomes |
+| Old node returns | Final role, stale connections, and resync |
 
-Mỗi ca cần baseline khỏe, thời điểm bắt đầu, thời gian tối đa và cleanup. Không gây nhiều lỗi chưa phân biệt cùng lúc rồi gán kết luận cho một nguyên nhân.
+Each case needs a healthy baseline, start timestamp, max duration, and cleanup. Do not inject multiple indistinguishable faults at once and blame a single cause.
 
-Một PING tới node còn sống không chứng minh chức năng API đã phục hồi. Ngược lại, API có thể phục vụ bằng fallback trước khi Redis phục hồi đầy đủ. Cần đo RTO của dịch vụ và thời gian Redis/cache warm-up riêng.
+A PING to a surviving node does not prove the API function recovered. Conversely, the API may serve via fallback before Redis fully recovers. Measure service RTO and Redis/cache warm-up time separately.
 
-## 12. Đánh giá durability của Redis theo vai trò dữ liệu
+## 12. Evaluating Redis Durability by Data Role
 
-Trong kịch bản này, Redis giữ cache có thể dựng lại. Do đó:
+In this scenario, Redis holds rebuildable cache. Therefore:
 
-- RDB/AOF có thể ảnh hưởng tốc độ khởi động lại và lượng dữ liệu ấm giữ được.
-- Replication/failover có thể giảm một số dạng gián đoạn.
-- Mất cache không tự là mất cập nhật đã commit ở nguồn.
-- Stale cache vẫn có thể vi phạm yêu cầu consistency.
+- RDB/AOF can affect restart speed and how much warm data is retained.
+- Replication/failover can reduce certain interruptions.
+- Losing cache is not losing updates committed at the source.
+- Stale cache can still violate consistency requirements.
 
-Nếu đổi kịch bản để Redis giữ công việc hoặc dữ liệu nguồn, phải viết lại tiêu chí. Replication Redis thông thường là bất đồng bộ; một primary trả lời không tự chứng minh mọi replica đã có ghi đó.
+If changing the scenario so Redis holds jobs or authoritative source data, criteria must be rewritten. Normal Redis replication is asynchronous; a primary replying does not prove every replica received that write.
 
-WAIT có thể hỗ trợ một chính sách xác nhận replication trong phạm vi của lệnh và connection, nhưng không tự biến Redis thành một hệ thống nhất quán mạnh hoặc loại mọi mất ghi. Persistence và failover phải được thử theo đúng cấu hình.
+WAIT can support a replication confirmation policy within the command and connection's scope, yet does not turn Redis into a strongly consistent system or prevent all write loss. Persistence and failover must be tested under the exact configuration.
 
-Không lấy một lần failover không mất dữ liệu để suy ra RPO bằng không cho mọi cửa sổ lỗi.
+Do not take one zero-loss failover to conclude RPO is zero across all fault windows.
 
-## 13. Tính chi phí theo toàn đường phục vụ
+## 13. Calculating Cost Across the Entire Serving Path
 
-Một khung chi phí:
+A cost framework:
 
 ```text
-chi phí tổng
-    = compute/RAM Redis
-      + storage và I/O persistence
+total cost
+    = Redis compute/RAM
+      + persistence storage and I/O
       + network/replication
-      + phần compute/database nguồn
-      + quan sát, backup và vận hành
+      + source compute/database share
+      + observability, backups, and operations
 ```
 
-Đơn giá có thể lấy từ dữ liệu nội bộ hoặc điền bằng đơn vị giả định đã ghi rõ. Không dùng một giá nhớ từ trước rồi trình bày như giá hiện tại của một nhà cung cấp.
+Unit prices can come from internal data or be filled with explicitly documented dummy units. Do not pull an old remembered price and present it as a provider's current pricing.
 
-Các thành phần cần đo:
+Components to measure:
 
-| Thành phần | Bằng chứng đầu vào |
+| Component | Input Evidence |
 |---|---|
-| Dataset và overhead | Used memory, MEMORY USAGE lấy mẫu, số key và payload |
-| Headroom | RSS đỉnh, buffer, fork/copy-on-write và tải đột biến |
-| Replica | Số bản sao thực của dataset và tài nguyên mỗi node |
-| Storage | RDB/AOF, rewrite và dung lượng dự phòng |
-| Network | Byte đọc/ghi, replication và resync |
-| Nguồn | QPS, latency, connection/concurrency và mức nâng capacity cần thiết |
-| Vận hành | Thời gian triển khai, điều tra, khôi phục và bảo trì dự kiến |
+| Dataset and overhead | Used memory, sampled MEMORY USAGE, key counts, and payloads |
+| Headroom | Peak RSS, buffers, fork/copy-on-write, and traffic spikes |
+| Replicas | Actual copy count of the dataset and per-node resources |
+| Storage | RDB/AOF, rewrites, and spare capacity |
+| Network | Read/write bytes, replication, and resyncs |
+| Source | QPS, latency, connections/concurrency, and needed capacity headroom |
+| Operations | Expected deployment, investigation, recovery, and maintenance effort |
 
-Một primary cùng hai replica giữ khoảng ba bản sao dataset theo topology đó. Một Cluster ba shard, mỗi shard có một replica, không có nghĩa sáu node đều giữ toàn bộ dataset: dữ liệu được chia theo shard rồi có các bản sao tương ứng. Tuy nhiên, overhead và headroom vẫn cần trên từng node.
+One primary with two replicas holds roughly three copies of the dataset under that topology. A three-shard Cluster with one replica per shard does not mean six nodes each hold the whole dataset: data is sharded and then replicated accordingly. However, overhead and headroom are still needed on every node.
 
-Sentinel cũng dùng tài nguyên quản lý nhưng không giữ một bản sao dataset giống data node. Không tính chi phí chỉ bằng cách nhân số tiến trình với toàn kích thước dữ liệu.
+Sentinel also uses management resources yet does not hold a copy of the dataset like data nodes. Do not calculate cost merely by multiplying process count by total dataset size.
 
-## 14. Cache hit rate phải được nối với tải nguồn
+## 14. Cache Hit Rate Must Connect to Source Load
 
-Hit rate cao có thể giúp nhưng chưa đủ để kết luận tiết kiệm:
+A high hit rate can help yet is insufficient to conclude savings:
 
-- Payload cache rất lớn có thể làm tốn network/CPU.
-- Một phần miss có thể cùng stampede lên nguồn.
-- Negative cache có thể giảm truy vấn không tồn tại nhưng tạo độ trễ thấy dữ liệu mới.
-- Retry có thể làm source attempt cao hơn số miss nghiệp vụ.
-- Redis outage có thể chuyển gần toàn bộ tải sang nguồn.
+- Very large cached payloads can burn network/CPU.
+- Even a small miss fraction can stampede onto the source.
+- Negative caching can cut non-existent queries yet delay visibility of new data.
+- Retries can push source attempts higher than business misses.
+- Redis outages can shift nearly all load onto the source.
 
-Cần báo source calls/giây, source concurrency và độ trễ nguồn trong steady state, cold start và fault, cùng với cache hit/miss.
+Report source calls/second, source concurrency, and source latency during steady state, cold start, and faults, alongside cache hits/misses.
 
-Dùng cùng hợp đồng negative caching cho các phương án khi nó không phải biến được chủ động nghiên cứu. Nếu không, một phương án có vẻ tốt hơn có thể chỉ đang bỏ qua nhiều lượt đọc nguồn bằng negative entry lâu hơn.
+Use the same negative-caching contract across options when it is not the variable actively being studied. Otherwise, an option may look better simply by skipping more source reads via a longer negative entry.
 
-## 15. Tổ chức bảng số đo
+## 15. Organizing the Measurement Table
 
-Một mẫu bảng cho mỗi profile:
+A template table for each profile:
 
-| Chỉ số | A | B | C | D |
+| Metric | A | B | C | D |
 |---|---|---|---|---|
-| Offered request/giây | Điền số đo | Điền số đo | Điền số đo | Điền số đo |
-| Success theo hợp đồng | | | | |
-| p50/p95/p99 đầu cuối | | | | |
+| Offered requests/second | Fill measured | Fill measured | Fill measured | Fill measured |
+| Success per contract | | | | |
+| End-to-end p50/p95/p99 | | | | |
 | Timeout/error rate | | | | |
-| Source attempts/giây | | | | |
-| Redis CPU/RSS/network | Không áp dụng nếu không dùng | | | |
-| Độ cũ/version vi phạm | | | | |
-| RTO dịch vụ | | | | |
-| RTO cache/topology | | | | |
-| Operation thiếu/lặp sau đối soát | | | | |
-| Chi phí theo đơn vị đã chọn | | | | |
+| Source attempts/second | | | | |
+| Redis CPU/RSS/network | N/A if unused | | | |
+| Staleness/version violations | | | | |
+| Service RTO | | | | |
+| Cache/topology RTO | | | | |
+| Missing/duplicate ops after reconciliation | | | | |
+| Cost in chosen units | | | | |
 
-Để trống hoặc ghi chưa đo khi chưa có bằng chứng. Không điền 0 cho “không có metric” hoặc “test không chạy”.
+Leave blank or mark unmeasured when evidence is missing. Do not enter 0 for "no metric" or "test not run".
 
-Ghi số lượng request, thời gian đo và số lượt lặp. Một vài mẫu ở p99 không đủ để kết luận ổn định về độ trễ đuôi. Các lượt chạy lại nên có điều kiện tương đương, không chỉ chọn lượt đẹp nhất.
+Record request count, measurement duration, and repetition count. A handful of samples at p99 cannot establish stable tail latency. Repeated runs should have equivalent conditions rather than picking only the best run.
 
-## 16. Loại phương án vi phạm trước, rồi tìm đánh đổi tốt
+## 16. Filter Out Violating Options First, Then Seek Good Trade-Offs
 
-Bước đầu là kiểm tra các tiêu chí bắt buộc. Chỉ những phương án đạt trong phạm vi cần thiết mới được so tối ưu.
+The first step is checking mandatory criteria. Only options passing within required bounds proceed to optimization comparison.
 
-Sau đó có thể dùng góc nhìn Pareto: nếu một phương án không tốt hơn ở bất kỳ chiều cần quan tâm nào nhưng tệ hơn ít nhất một chiều, nó không có lợi thế rõ ràng trong tập số đo đó.
+Then you can use a Pareto view: if one option is no better on any dimension of interest while worse on at least one dimension, it has no clear advantage within that measurement set.
 
-Nếu dùng điểm có trọng số, cần:
+If using weighted scoring, you must:
 
-- Chọn trọng số trước hoặc giải thích lý do thay đổi.
-- Chuẩn hóa thang đo để ms và đơn vị chi phí không bị cộng tùy tiện.
-- Không cho điểm che vi phạm dữ liệu bắt buộc.
-- Giữ bảng số đo gốc để reviewer đánh giá lại.
-- Thử xem quyết định có đổi khi trọng số hoặc sai số đo thay đổi một chút không.
+- Choose weights beforehand or explain reasons for changes.
+- Normalize scales so milliseconds and cost units are not added arbitrarily.
+- Never let high scores mask mandatory data violations.
+- Keep the raw measurement table so reviewers can re-evaluate.
+- Check whether the decision flips if weights or measurement error shift slightly.
 
-Một phương án nhanh hơn vài ms nhưng cần nhiều node và công sức vận hành hơn có thể phù hợp hoặc không tùy yêu cầu. Không có một đáp án “Cluster luôn tốt nhất” hoặc “cache không persistence luôn rẻ nhất” đúng cho mọi workload.
+An option faster by a few milliseconds yet needing more nodes and operational effort may or may not fit depending on requirements. There is no universal "Cluster is always best" or "cache without persistence is always cheapest" answer for every workload.
 
-## 17. Ghi quyết định thiết kế có thể review
+## 17. Writing a Reviewable Design Decision
 
-Bản quyết định cần nêu:
+The decision record must state:
 
-1. Nghiệp vụ và phạm vi lỗi đang cam kết.
-2. Các tiêu chí bắt buộc và ngân sách.
-3. Những phương án đã thử, cấu hình và workload.
-4. Số đo chính cùng kết quả consistency/durability.
-5. Phương án chọn và đánh đổi được chấp nhận.
-6. Điều kiện làm quyết định cần xem lại.
-7. Những phần chưa được kiểm chứng.
+1. Business operation and committed fault scope.
+2. Mandatory criteria and budgets.
+3. Options tested, configurations, and workloads.
+4. Key measurements alongside consistency/durability outcomes.
+5. Chosen option and accepted trade-offs.
+6. Conditions requiring the decision to be revisited.
+7. Untested areas.
 
-Ví dụ một kết luận hợp lệ có thể nói một cache standalone đáp ứng tải hiện tại khi nguồn có đủ fallback và dữ liệu cache dựng lại được, nhưng cần xem lại khi hot key hoặc cold-start source load vượt ngân sách. Kết luận đó phải dựa trên số đo của bài, không phải một lời khuyên áp dụng sẵn.
+For example, a valid conclusion might say standalone cache meets current load when the source has sufficient fallback and cache data is rebuildable, yet must be revisited if hot keys or cold-start source load exceed budgets. That conclusion must rest on the exercise's measurements, not a canned recommendation.
 
-Một quyết định khác có thể chọn Sentinel vì đo được RTO tốt hơn ở lỗi primary cần hỗ trợ. Lý do không nên chỉ là có nhiều node hơn.
+Another decision might choose Sentinel because better RTO was measured for a required primary failure. The reason should not simply be having more nodes.
 
-## 18. Các bẫy làm đánh giá sai
+## 18. Traps That Skew Evaluations
 
-| Bẫy | Vì sao sai |
+| Trap | Why It Is Wrong |
 |---|---|
-| Chỉ đo cache ấm | Bỏ qua warm-up, expiration và sự cố |
-| Chỉ đo PING | Không đại diện cho payload, serializer và đường nguồn |
-| Chỉ báo latency request thành công | Che timeout và request bị từ chối |
-| Cộng trung bình p99 các pod | Không tạo percentile toàn dịch vụ đúng |
-| Đồng nhất cache loss với business loss | Trộn vai trò dữ liệu và nguồn sự thật |
-| Tăng replica rồi cho điểm consistency tuyệt đối | Replication bất đồng bộ và đường đọc vẫn có thể stale |
-| Không tính database fallback | Bỏ một phần lớn chi phí và rủi ro tải |
-| Dùng mock để chứng minh failover | Không có topology, socket và replication thật |
-| So cấu hình khác trách nhiệm | Latency/chi phí không cùng mẫu số nghiệp vụ |
-| Chạy test không có nhật ký operation | Không đối soát được dữ liệu thiếu hoặc lặp |
+| Measuring only warm cache | Ignores warm-up, expiration, and incidents |
+| Measuring only PING | Does not represent payloads, serializers, and source path |
+| Reporting only successful request latency | Hides timeouts and rejected requests |
+| Averaging pod p99s | Does not yield accurate service-wide percentiles |
+| Equating cache loss with business loss | Conflates cache role with source of truth |
+| Adding replicas and scoring full consistency | Replication is asynchronous and read paths can still be stale |
+| Omitting database fallback | Misses a large part of cost and load risk |
+| Using mocks to prove failover | Lacks real topology, sockets, and replication |
+| Comparing configs with different responsibilities | Latency/cost lack a common business denominator |
+| Running tests without an operation journal | Cannot reconcile missing or duplicate data |
 
-Những bẫy này không được sửa chỉ bằng chạy benchmark lâu hơn. Phải sửa câu hỏi, ranh giới đo và cách thu bằng chứng.
+These traps are not fixed merely by running benchmarks longer. You must fix the question, measurement boundaries, and evidence collection.
 
-## 19. Bài nộp và bảng nghiệm thu
+## 19. Deliverables and Acceptance Checklist
 
-Bài nộp gồm cấu hình các phương án, workload có thể lặp lại, nhật ký operation, bảng kết quả và quyết định thiết kế.
+Deliverables include option configurations, repeatable workloads, operation journals, result tables, and the design decision.
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 |---|---|
-| Cùng hợp đồng | API, nguồn và trách nhiệm dữ liệu được chốt |
-| Độ trễ có phạm vi | Histogram/percentile, lỗi và offered load đầy đủ |
-| Durability được đối soát | Operation có phản hồi/chưa rõ được kiểm tra ở nguồn và tầng đọc |
-| Consistency có tình huống | Read-your-write, stale window và race load/update |
-| Lỗi có điều phối | Baseline, fault, deadline, restore và trạng thái cuối |
-| Chi phí toàn hệ | Redis, nguồn, storage, network và vận hành |
-| Quyết định có điều kiện | Loại vi phạm trước, giữ số đo gốc và nêu giới hạn |
-| Khả năng tái hiện | Phiên bản, seed, dataset và cấu hình được ghi |
+| Shared contract | API, source, and data responsibilities locked down |
+| Scoped latency | Histograms/percentiles, errors, and full offered load |
+| Reconciled durability | Acked/indeterminate operations checked at source and read layer |
+| Consistency scenarios | Read-your-write, stale window, and load/update race |
+| Orchestrated faults | Baseline, fault, deadline, restore, and final state |
+| Full-system cost | Redis, source, storage, network, and operations |
+| Conditional decision | Filter violations first, keep raw metrics, and state limits |
+| Reproducibility | Versions, seeds, datasets, and configs recorded |
 
-Bài mở rộng có thể thay đổi một giả định: dataset tăng mười lần, nguồn chậm hơn, một key trở nên rất nóng hoặc yêu cầu độ cũ chặt hơn. Hãy dự đoán phương án nào sẽ đổi vị trí trước khi chạy lại, rồi kiểm tra dự đoán bằng số đo.
+An extension exercise can change one assumption: tenfold larger dataset, slower source, one very hot key, or tighter staleness requirements. Predict which option will swap places before rerunning, then verify the prediction with measurements.
 
-Đánh giá thiết kế Redis có giá trị khi nối được tốc độ với trách nhiệm dữ liệu và chi phí thật của đường phục vụ. Một lựa chọn tốt không cần đứng đầu mọi chỉ số; nó cần đáp ứng đúng những cam kết bắt buộc, có bằng chứng cho đánh đổi được chọn và biết rõ khi nào phải xem lại.
+A Redis design evaluation is valuable when it connects speed to data responsibilities and the real cost of the serving path. A good choice does not need to top every metric; it must satisfy all mandatory commitments, have evidence for its chosen trade-offs, and know clearly when it must be revisited.

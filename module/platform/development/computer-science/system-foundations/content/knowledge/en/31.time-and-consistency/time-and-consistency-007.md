@@ -1,193 +1,193 @@
-# CAP: phân vùng mạng và đánh đổi giữa khả dụng với nhất quán tuyến tính
+# CAP: Network Partitions and the Trade-off Between Availability and Linearizability
 
-Một dịch vụ phân tán thường sao chép dữ liệu trên nhiều máy để chịu lỗi, mở rộng tải và phục vụ người dùng ở nhiều vị trí. Khi các máy không thể liên lạc vì mạng bị phân vùng, mỗi nhóm replica có thể chỉ nhìn thấy một phần trạng thái. Nếu một phía tiếp tục nhận ghi trong khi phía còn lại không nhận được cập nhật, hệ thống phải quyết định có tiếp tục trả lời mọi yêu cầu hay chờ đủ thông tin để bảo đảm dữ liệu nhất quán.
+A distributed service often replicates data across multiple machines for fault tolerance, load scaling, and serving users across locations. When machines cannot communicate due to a network partition, each replica group may observe only part of the state. If one side keeps accepting writes while the other receives no updates, the system must decide whether to continue answering all requests or wait for sufficient information to keep data consistent.
 
-Định lý **CAP** mô tả giới hạn này. Trong một hệ thống phân tán có thể xảy ra network partition, khi partition thực sự xuất hiện, hệ thống không thể đồng thời bảo đảm **consistency tuyến tính (linearizability)** và **availability theo định nghĩa CAP** cho mọi yêu cầu. Một thiết kế có thể ưu tiên tính nhất quán bằng cách từ chối hoặc trì hoãn một số yêu cầu ở phía không có quorum; hoặc ưu tiên khả dụng bằng cách tiếp tục phục vụ và chấp nhận dữ liệu tạm thời khác nhau giữa các replica.
+The **CAP** theorem describes this boundary. In a distributed system where network partitions can occur, when a partition actually happens, the system cannot simultaneously guarantee **linearizable consistency (linearizability)** and **availability as defined by CAP** for all requests. A design can prioritize consistency by rejecting or delaying certain requests on the side lacking a quorum, or prioritize availability by continuing to serve requests and accepting temporary divergence across replicas.
 
-CAP không phải quy tắc rằng mọi hệ thống luôn phải chọn đúng hai trong ba thuộc tính ở mọi thời điểm. Điểm đánh đổi xuất hiện khi các node bị chia cắt và không thể trao đổi thông tin cần thiết.
+CAP is not a rule that every system must always pick two of three properties at every moment. The trade-off arises when nodes become separated and cannot exchange the information needed to coordinate.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Định nghĩa consistency, availability và partition tolerance trong ngữ cảnh CAP.
-- Giải thích vì sao consistency trong CAP thường được hiểu là atomic consistency/linearizability.
-- Phân biệt availability theo định nghĩa CAP với uptime hoặc SLA thông thường.
-- Mô tả bằng ví dụ hai replica vì sao partition tạo ra xung đột giữa consistency và availability.
-- Phân biệt cách hành xử CP và AP trong thời gian partition.
-- Giải thích vai trò của quorum, leader và consensus trong hệ thống ưu tiên consistency.
-- Hiểu điều kiện giao nhau của read quorum và write quorum cùng giới hạn của công thức quorum đơn giản.
-- Phân tích ví dụ ngân hàng, tồn kho, bảng tin và bộ đếm phân tán.
-- Nhận diện các cách hiểu sai phổ biến về CAP.
-- Thiết kế thử nghiệm partition và chọn consistency model theo invariant nghiệp vụ.
+- Define consistency, availability, and partition tolerance in the context of CAP.
+- Explain why consistency in CAP is typically understood as atomic consistency / linearizability.
+- Distinguish CAP availability from ordinary uptime or SLAs.
+- Use a two-replica example to show why a partition creates a conflict between consistency and availability.
+- Distinguish CP and AP behavior during a partition.
+- Explain the roles of quorums, leaders, and consensus in consistency-first systems.
+- Understand the intersection condition for read and write quorums along with the limits of simple quorum arithmetic.
+- Analyze examples involving banking, inventory, social feeds, and distributed counters.
+- Identify common misconceptions about CAP.
+- Design partition experiments and choose consistency models based on business invariants.
 
-## 1. Vì sao CAP quan trọng?
+## 1. Why Does CAP Matter?
 
-Một hệ thống lưu dữ liệu trên ba replica A, B và C. Khi mạng hoạt động bình thường, các replica trao đổi cập nhật và có thể phối hợp để trả lời đọc/ghi. Nếu liên kết giữa A và nhóm B/C bị đứt, hệ thống có hai vùng mạng không thể trao đổi dữ liệu trong thời gian partition.
+A system stores data across three replicas A, B, and C. Under normal network conditions, replicas exchange updates and coordinate to answer reads and writes. If the link between A and the B/C group breaks, the system splits into two network regions unable to exchange data during the partition.
 
 ```mermaid
 flowchart LR
-    subgraph L[Partition trái]
+    subgraph L[Left partition]
         A[Replica A]
         C1[Client X]
         C1 --> A
     end
-    subgraph R[Partition phải]
+    subgraph R[Right partition]
         B[Replica B]
         C[Replica C]
         C2[Client Y]
         C2 --> B
         B <--> C
     end
-    A <-.->|Liên kết bị đứt| B
+    A <-.->|Broken link| B
 ```
 
-Trong lúc này, mỗi phía có thể vẫn chạy bình thường về CPU và bộ nhớ. Vấn đề là các phía không thể trao đổi thông điệp cần thiết để biết trạng thái của nhau. Một yêu cầu ghi ở phía trái có thể chưa đến phía phải; phía phải không thể tự biết chắc liệu một ghi mới đã hoàn tất ở phía trái hay chưa.
+Meanwhile, each side may continue running normally in terms of CPU and memory. The problem is that the sides cannot exchange the messages required to know each other's state. A write on the left side may not have reached the right side; the right side cannot know for certain whether a new write completed on the left.
 
-CAP giúp đặt câu hỏi thiết kế: khi mất liên lạc giữa các replica, dịch vụ nên chờ để giữ thứ tự nhất quán hay tiếp tục trả lời bằng dữ liệu cục bộ?
+CAP frames the design question: when communication between replicas breaks down, should the service wait to preserve a consistent order or keep responding using local data?
 
-## 2. Ba thành phần của CAP
+## 2. The Three Components of CAP
 
-### 2.1. Consistency — tính nhất quán tuyến tính
+### 2.1. Consistency — Linearizability
 
-Trong cách phát biểu hình thức phổ biến của CAP, **C** là *atomic consistency*, thường được diễn giải bằng **linearizability**.
+In the standard formal statement of CAP, **C** stands for *atomic consistency*, usually interpreted as **linearizability**.
 
-Một lịch sử thao tác là linearizable nếu mỗi thao tác có thể được xem như xảy ra tức thời tại một thời điểm nằm giữa lúc client gọi và lúc nhận kết quả, đồng thời thứ tự đó tôn trọng thời gian thực: nếu thao tác A hoàn tất trước khi thao tác B bắt đầu, A phải đứng trước B trong thứ tự tuyến tính.
+An operation history is linearizable if each operation can be viewed as taking effect instantaneously at a point between when the client invokes it and when it receives a response, and that order respects real time: if operation A completes before operation B begins, A must precede B in the linear order.
 
-Ví dụ, một client ghi `balance = 80` và nhận thành công. Sau khi lần ghi đó hoàn tất, một client khác bắt đầu đọc số dư. Nếu đọc thành công, nó phải quan sát giá trị mới nhất theo thứ tự tuyến tính, không thể trả về số dư cũ `100` như thể lần ghi chưa xảy ra.
+For example, a client writes `balance = 80` and receives success. After that write completes, another client begins reading the balance. If the read succeeds, it must observe the latest value in linear order rather than returning the stale balance `100` as if the write had not happened.
 
-**C trong CAP không đồng nghĩa với mọi khái niệm consistency trong hệ phân tán.** Nó không chỉ có nghĩa “các replica cuối cùng giống nhau”, và cũng không phải consistency theo nghĩa ràng buộc dữ liệu trong ACID. Eventual consistency yếu hơn linearizability.
+**C in CAP is not synonymous with every notion of consistency in distributed systems.** It does not merely mean "replicas eventually match," nor is it consistency in the sense of ACID data constraints. Eventual consistency is weaker than linearizability.
 
-### 2.2. Availability — khả dụng theo định nghĩa CAP
+### 2.2. Availability — Availability Under CAP
 
-Availability trong CAP có nghĩa: mọi yêu cầu được gửi đến một node không bị lỗi đều nhận được phản hồi trong thời gian hữu hạn; node không được treo vô hạn vì đang chờ một node khác. Khi đánh giá một API, phản hồi từ chối thao tác vì thiếu quorum (chẳng hạn “unavailable, hãy thử lại”) được xem là thao tác đó không được phục vụ, nên hệ thống đã hy sinh availability cho request ấy.
+Availability in CAP means: every request sent to a non-failing node receives a response in finite time; the node must not block indefinitely waiting on another node. When evaluating an API, rejecting an operation due to lack of quorum (e.g., "unavailable, try again") counts as failing to serve that request, meaning the system sacrificed availability for that request.
 
-Định nghĩa này chặt hơn cách nói thông thường “website vẫn mở” hoặc “server có uptime cao”. Một API trả HTTP 503 cho các yêu cầu ghi ở phía mất quorum có thể vẫn có máy chủ đang chạy, nhưng các yêu cầu đó không thỏa availability theo định nghĩa CAP.
+This definition is stricter than everyday statements like "the website is up" or "the server has high uptime." An API returning HTTP 503 for writes on the minority side without quorum may still have running servers, yet those requests do not satisfy CAP availability.
 
-Ngược lại, một replica có thể trả về dữ liệu cũ và vẫn đang phản hồi; hệ thống có thể thỏa availability nhưng không thỏa linearizability.
+Conversely, a replica returning stale data is still responding; the system may satisfy availability while violating linearizability.
 
-### 2.3. Partition tolerance — khả năng chịu phân vùng mạng
+### 2.3. Partition Tolerance — Surviving Network Partitions
 
-Network partition xảy ra khi một số node không thể trao đổi thông điệp với các node khác trong thời gian đủ dài để hệ thống phải xử lý như hai vùng mạng riêng biệt. Nguyên nhân có thể là:
+A network partition occurs when some nodes cannot exchange messages with other nodes long enough that the system must handle them as separate network regions. Causes include:
 
-- Đứt cáp, lỗi switch/router hoặc cấu hình mạng sai.
-- Packet bị drop, lọc hoặc trì hoãn kéo dài.
-- Firewall hoặc network policy chặn một chiều lưu lượng.
-- Lỗi liên kết giữa các availability zone hoặc trung tâm dữ liệu.
-- Node vẫn chạy nhưng không thể liên lạc với phần còn lại của cluster.
+- Cut cables, switch/router failures, or network misconfiguration.
+- Dropped, filtered, or severely delayed packets.
+- Firewalls or network policies blocking one-way traffic.
+- Link failures between availability zones or data centers.
+- Nodes remaining alive while unreachable by the rest of the cluster.
 
-Partition khác với crash của một node. Một node crash không phản hồi vì bản thân node ngừng hoạt động; trong partition, node có thể vẫn nhận request từ client cục bộ nhưng không liên lạc được với replica khác.
+A partition differs from a node crash. A crashed node does not respond because the node itself stopped; in a partition, a node may still accept requests from local clients while unable to reach other replicas.
 
-Trong phát biểu CAP, partition tolerance có nghĩa hệ thống vẫn phải xử lý được tình huống thông điệp giữa các nhóm node bị mất hoặc không thể truyền qua partition. Trong hệ thống phân tán thực tế, không thể giả định mạng sẽ luôn kết nối hoàn hảo, nên P thường là điều kiện phải tính đến trong thiết kế. Câu hỏi quan trọng là hệ thống phản ứng ra sao khi partition xảy ra.
+In CAP's formulation, partition tolerance means the system must still handle situations where messages between groups of nodes are lost or cannot cross the partition. In real distributed systems, networks cannot be assumed permanently reliable, so P is practically an environmental requirement to design for. The key question is how the system reacts when a partition occurs.
 
-## 3. Trực giác của định lý: hai replica và một lần ghi
+## 3. Intuition Behind the Theorem: Two Replicas and One Write
 
-Xét một khóa dữ liệu `x` được sao chép trên hai node A và B. Ban đầu cả hai đều lưu `x = 0`.
+Consider a key `x` replicated across two nodes A and B. Initially both hold `x = 0`.
 
-1. Mạng giữa A và B bị partition.
-2. Client W gửi `write(x = 1)` đến A.
-3. A trả lời thành công cho W.
-4. Sau khi W đã nhận thành công, client R gửi `read(x)` đến B.
+1. The network between A and B partitions.
+2. Client W sends `write(x = 1)` to A.
+3. A replies success to W.
+4. After W receives success, client R sends `read(x)` to B.
 
-Theo linearizability, lần ghi đã hoàn tất trước khi lần đọc bắt đầu, nên lần đọc phải trả `1` hoặc giá trị mới hơn theo thứ tự hợp lệ. Nhưng B không nhận được thông điệp ghi từ A và chỉ biết giá trị cũ `0`.
+Under linearizability, the write completed before the read began, so the read must return `1` or a newer value in a valid order. Yet B has not received the write message from A and only knows the old value `0`.
 
 ```mermaid
 sequenceDiagram
-    participant W as Client ghi
+    participant W as Write client
     participant A as Replica A
     participant B as Replica B
-    participant R as Client đọc
+    participant R as Read client
     Note over A,B: Network partition
     W->>A: write(x = 1)
     A-->>W: success
     R->>B: read(x)
-    alt B trả lời ngay với dữ liệu cục bộ
-        B-->>R: x = 0 (vi phạm linearizability)
-    else B chờ thông tin từ A hoặc từ chối
-        B--xR: Không có phản hồi hợp lệ trong thời hạn
+    alt B responds immediately with local data
+        B-->>R: x = 0 (violates linearizability)
+    else B waits for info from A or rejects
+        B--xR: No valid response within timeout
     end
 ```
 
-B có hai lựa chọn cơ bản:
+B has two basic choices:
 
-- Trả về `0` ngay để tiếp tục phục vụ: request được đáp ứng nhưng thứ tự nhất quán tuyến tính bị vi phạm.
-- Chờ A, chờ quorum hoặc từ chối request vì không thể xác minh giá trị mới nhất: giữ được tính nhất quán, nhưng không bảo đảm availability cho request ở phía B.
+- Return `0` immediately to keep serving: the request gets answered, but linearizable consistency is violated.
+- Wait for A, wait for quorum, or reject the request because it cannot verify the newest value: consistency is preserved, but availability is lost for the request on B's side.
 
-B không thể biết chắc có lần ghi nào vừa hoàn tất ở A nếu thông tin không thể truyền qua partition. Nếu B luôn đoán `1`, sẽ có những lịch sử khác trong đó A chưa ghi và kết quả đoán sai. Đây là trực giác cốt lõi của CAP.
+B cannot tell with certainty whether a write just completed on A when messages cannot cross the partition. If B always guesses `1`, there exist other histories where A never wrote and guessing `1` would be wrong. This is the core intuition of CAP.
 
-## 4. CP và AP trong thời gian partition
+## 4. CP and AP During a Partition
 
-Các nhãn CP và AP mô tả ưu tiên thiết kế khi partition xảy ra.
+The labels CP and AP summarize design priorities when a partition occurs.
 
-### CP — ưu tiên consistency và partition tolerance
+### CP — Prioritizing Consistency and Partition Tolerance
 
-Hệ thống CP giữ linearizability bằng cách chỉ cho phép thao tác cần phối hợp được commit khi có đủ điều kiện, thường là quorum hoặc leader hợp lệ. Phía không thể liên lạc với quorum sẽ chờ, timeout hoặc trả lỗi.
+A CP system preserves linearizability by allowing coordination-dependent operations to commit only when required conditions hold, typically a quorum or valid leader. The side unable to reach a quorum waits, times out, or returns an error.
 
-Ví dụ cluster có ba replica và yêu cầu majority gồm hai replica:
+For example, in a three-replica cluster requiring a majority of two replicas:
 
-- Nếu mạng chia thành nhóm 2 node và nhóm 1 node, nhóm 2 có thể tiếp tục commit; node lẻ không có quorum nên không được tự ý commit ghi mới.
-- Nếu client chỉ tiếp cận được node lẻ, request có thể không được phục vụ dù node đó vẫn chạy.
-- Khi kết nối phục hồi, node lẻ đồng bộ lại lịch sử đã commit.
+- If the network splits into a 2-node group and a 1-node group, the 2-node group can continue committing; the isolated node lacks a quorum and cannot commit new writes on its own.
+- If a client can reach only the isolated node, requests may fail to be served even though that node is running.
+- Once connectivity recovers, the isolated node synchronizes the committed history.
 
-CP không có nghĩa “toàn hệ thống luôn ngừng hoạt động khi partition”. Phía có quorum vẫn có thể phục vụ. Phía không có đủ thông tin để bảo đảm thứ tự sẽ hy sinh availability.
+CP does not mean "the entire system always stops working during a partition." The side with a quorum can keep serving. The side lacking enough information to guarantee ordering sacrifices availability.
 
-### AP — ưu tiên availability và partition tolerance
+### AP — Prioritizing Availability and Partition Tolerance
 
-Hệ thống AP tiếp tục phản hồi request ở các phía còn hoạt động, kể cả khi không thể phối hợp với mọi replica. Điều này có thể khiến hai phía chấp nhận các cập nhật khác nhau và tạm thời có trạng thái không đồng nhất.
+An AP system continues responding to requests on surviving sides even when unable to coordinate with all replicas. This allows both sides to accept differing updates and temporarily hold divergent states.
 
-Ví dụ:
+Example:
 
-- Replica A nhận `displayName = "An"`.
-- Replica B đồng thời nhận `displayName = "Bình"`.
-- Khi mạng phục hồi, hệ thống cần quy tắc hợp nhất: chọn một giá trị theo chính sách, giữ lịch sử phiên bản hoặc yêu cầu nghiệp vụ giải quyết.
+- Replica A accepts `displayName = "An"`.
+- Replica B concurrently accepts `displayName = "Bình"`.
+- When the network heals, the system needs a merge rule: pick one value per policy, preserve version history, or require business-level resolution.
 
-AP thường đi cùng eventual consistency hoặc một mô hình nhất quán yếu hơn linearizability. Tuy nhiên, chỉ gắn nhãn AP không tự bảo đảm hội tụ; hệ thống vẫn cần replication, versioning và conflict resolution đúng.
+AP often pairs with eventual consistency or a consistency model weaker than linearizability. However, simply labeling a system AP does not guarantee convergence; the system still needs proper replication, versioning, and conflict resolution.
 
-### So sánh CP và AP
+### Comparing CP and AP
 
-| Khía cạnh trong lúc partition | CP | AP |
+| Aspect during partition | CP | AP |
 |---|---|---|
-| Ưu tiên | Linearizability/consistency mạnh | Phản hồi request ở các replica còn hoạt động |
-| Phía không có quorum | Có thể chờ, timeout hoặc từ chối thao tác | Có thể tiếp tục đọc/ghi cục bộ |
-| Trạng thái giữa replica | Không cho commit các lịch sử xung đột không thể phối hợp | Có thể tạm thời khác nhau |
-| Sau khi mạng phục hồi | Đồng bộ trạng thái đã commit | Cần merge/conflict resolution và hội tụ |
-| Rủi ro chính | Request bị gián đoạn ở phía không có quorum | Đọc cũ, ghi xung đột hoặc cần xử lý hợp nhất |
+| Priority | Linearizability / strong consistency | Responding to requests on surviving replicas |
+| Side without quorum | May wait, time out, or reject operations | May continue reading/writing locally |
+| Replica state | Prevents committing uncoordinated conflicting histories | Can temporarily diverge |
+| After network recovery | Synchronizes committed state | Requires merge/conflict resolution and convergence |
+| Primary risk | Requests disrupted on the non-quorum side | Stale reads, write conflicts, or merge overhead |
 
-CP và AP là cách tóm tắt đánh đổi, không phải nhãn cố định áp dụng cho mọi thao tác của một sản phẩm. Một hệ thống có thể dùng linearizable write cho số dư, nhưng cho phép đọc cache cũ ở một số màn hình ít quan trọng.
+CP and AP summarize trade-offs, not permanent labels applied uniformly to every operation of a product. One system can use linearizable writes for balances while allowing stale cached reads on less critical screens.
 
-## 5. Vì sao không nên hiểu CAP là “chọn hai trong ba” một cách máy móc?
+## 5. Why CAP Should Not Be Read Mechanically as "Pick Two of Three"
 
-Cách ghi nhớ “Consistency, Availability, Partition tolerance — chỉ chọn được hai” dễ gây hiểu nhầm. Cách diễn giải chính xác hơn:
+The slogan "Consistency, Availability, Partition tolerance — pick two" is easily misunderstood. A more accurate interpretation is:
 
-- Khi mạng không bị partition, hệ thống có thể cung cấp consistency mạnh và availability đồng thời.
-- Khi partition xảy ra, không thể bảo đảm cả linearizability lẫn availability cho mọi request trên các node không lỗi.
-- Partition tolerance mô tả cách hệ thống xử lý việc thông điệp không thể truyền giữa các vùng mạng; nó không phải một nút cấu hình có thể tùy ý tắt trong hệ thống phân tán thực tế.
+- When the network is not partitioned, a system can provide strong consistency and availability simultaneously.
+- When a partition occurs, it cannot guarantee both linearizability and availability for all requests on non-failing nodes.
+- Partition tolerance describes how a system handles unreachable message links between network regions; it is not an optional feature flag you can switch off in a real distributed system.
 
-Một hệ thống đơn node không có replica qua mạng có thể tránh một số tình huống partition giữa replica, nhưng đó không phải lựa chọn phù hợp để nói một hệ thống phân tán “chọn CA” trong môi trường mạng có thể bị chia cắt.
+A single-node system with no networked replicas avoids inter-replica partitions, yet that is hardly a useful basis for saying a distributed system "chooses CA" in an environment where networks can split.
 
-### Availability không có nghĩa là mọi tính năng vẫn hoạt động
+### Availability Does Not Mean Every Feature Stays Up
 
-Một dịch vụ có thể vẫn trả lời health check, phục vụ static content hoặc cho phép đọc dữ liệu cache trong khi từ chối thao tác ghi cần quorum. Do đó, cần xác định availability đang nói đến thao tác nào và đối tượng nào.
+A service may continue answering health checks, serving static content, or allowing cached reads while rejecting quorum-dependent writes. Thus, you must specify which operation and which data object availability refers to.
 
-Ví dụ, `GET /profile` có thể đọc từ cache cục bộ còn `POST /transfer` cần linearizable commit. Một API tổng thể không thể được gắn nhãn CP/AP mà không mô tả semantics từng thao tác.
+For instance, `GET /profile` might read from a local cache while `POST /transfer` requires a linearizable commit. An entire API cannot be labeled CP or AP without specifying per-operation semantics.
 
-## 6. Quorum: phối hợp bằng một tập replica
+## 6. Quorums: Coordinating with a Subset of Replicas
 
-Nhiều hệ thống sao chép dùng **quorum**: một thao tác chỉ được xem là hoàn tất sau khi nhận xác nhận từ đủ số replica theo giao thức.
+Many replicated systems use a **quorum**: an operation is considered complete only after receiving acknowledgments from enough replicas per the protocol.
 
-Giả sử có N replica. Một read quorum có kích thước R và một write quorum có kích thước W. Nếu:
+Suppose there are N replicas, a read quorum of size R, and a write quorum of size W. If:
 
 \[
 R + W > N
 \]
 
-thì mọi read quorum và write quorum có ít nhất một replica giao nhau, với giả định membership cố định và các quorum được chọn trong cùng tập N replica.
+then every read quorum and write quorum overlap in at least one replica, assuming fixed membership and quorums chosen from the same N replicas.
 
-Ví dụ N = 3, R = 2, W = 2:
+Example with N = 3, R = 2, W = 2:
 
-- Ghi cần xác nhận từ ít nhất hai replica.
-- Đọc cần truy vấn ít nhất hai replica.
-- Hai tập bất kỳ có kích thước 2 trong tập 3 phải giao nhau ở ít nhất một replica.
+- Writes require acknowledgments from at least two replicas.
+- Reads query at least two replicas.
+- Any two subsets of size 2 from a set of 3 must overlap in at least one replica.
 
 ```mermaid
 flowchart LR
@@ -199,270 +199,270 @@ flowchart LR
         B2[Replica B]
         C[Replica C]
     end
-    B -.->|Replica giao nhau| B2
+    B -.->|Overlapping replica| B2
 ```
 
-Sự giao nhau giúp một lần đọc có cơ hội nhìn thấy dấu vết của lần ghi đã được xác nhận. Nhưng công thức `R + W > N` **không tự nó chứng minh linearizability**. Hệ thống còn cần quy tắc version/order, xử lý ghi đồng thời, lựa chọn giá trị mới nhất và bảo đảm giao thức commit. Một số hệ thống dùng leader hoặc consensus để tạo thứ tự commit duy nhất.
+Overlap gives a read a chance to encounter evidence of an acknowledged write. Yet the formula `R + W > N` **does not by itself prove linearizability**. The system still needs version/ordering rules, concurrent write handling, selection of the newest value, and commit protocol guarantees. Some systems use a leader or consensus to establish a single commit order.
 
-### Write quorum và giao nhau giữa các lần ghi
+### Write Quorums and Overlap Between Writes
 
-Để hai write quorum bất kỳ luôn giao nhau trong tập N replica, điều kiện đơn giản là:
+For any two write quorums to always overlap within N replicas, the simple condition is:
 
 \[
 2W > N
 \]
 
-Đây là quorum đa số (*majority quorum*). Nếu N = 3 thì W = 2; nếu N = 5 thì W = 3.
+This is a *majority quorum*. If N = 3 then W = 2; if N = 5 then W = 3.
 
-Sự giao nhau là một thành phần hữu ích để ngăn hai lịch sử ghi độc lập cùng được xem là hợp lệ, nhưng vẫn cần giao thức xác định thứ tự và xử lý replica cũ. Không nên dùng phép tính quorum thay cho đặc tả consistency của hệ thống. Một số hệ thống dùng *sloppy quorum* có thể ghi tạm lên node thay thế khi replica đích không reachable; khi đó không thể áp dụng máy móc phép tính trên tập N replica danh nghĩa mà phải hiểu cách hệ thống định nghĩa quorum và hinted handoff.
+Overlap is a helpful building block for preventing two independent write histories from both being treated as valid, yet a protocol is still required to determine order and handle stale replicas. Do not substitute quorum arithmetic for a full system consistency specification. Some systems use *sloppy quorums* that temporarily write to fallback nodes when target replicas are unreachable; in those cases, arithmetic over the nominal N replicas cannot be applied mechanically without understanding how the system defines quorums and hinted handoff.
 
-## 7. Quorum trong một partition cụ thể
+## 7. Quorums in a Specific Partition
 
-Giả sử cluster có ba replica A, B, C và write quorum là hai.
+Suppose a cluster has three replicas A, B, C and write quorum is 2.
 
-### Partition 2 + 1
+### 2 + 1 Partition
 
 ```mermaid
 flowchart LR
-    subgraph Majority[Nhóm có quorum]
+    subgraph Majority[Quorum group]
         A[Replica A]
         B[Replica B]
         A <--> B
     end
-    subgraph Minority[Nhóm không có quorum]
+    subgraph Minority[Non-quorum group]
         C[Replica C]
     end
     A <-.->|Partition| C
     B <-.->|Partition| C
 ```
 
-Nhóm A/B có thể đạt quorum và tiếp tục commit. C không thể tự commit ghi cần quorum vì không thể xác nhận với replica còn lại. Nếu C vẫn tự nhận ghi thành công, nó có thể tạo một lịch sử xung đột với nhóm majority.
+Group A/B can reach a quorum and continue committing. C cannot commit quorum-dependent writes because it cannot confirm with another replica. If C unilaterally accepted writes as committed, it could create a conflicting history with the majority group.
 
-### Partition 1 + 1 + 1
+### 1 + 1 + 1 Partition
 
-Không nhóm nào có đủ hai replica. Hệ thống dựa trên majority quorum có thể phải dừng các thao tác cần commit ở cả ba phía cho đến khi liên lạc được khôi phục hoặc membership được thay đổi an toàn.
+No group has two replicas. A majority-quorum system may have to halt commit-requiring operations on all three sides until connectivity recovers or membership is safely reconfigured.
 
-### Partition 2 + 2 trong cluster bốn node
+### 2 + 2 Partition in a Four-Node Cluster
 
-Nếu quorum cần ba trên bốn, cả hai phía đều chỉ có hai node nên không phía nào commit được. Đây là hành vi CP: giữ an toàn của lịch sử bằng cách không cho một phía tự tạo commit khi thiếu quorum.
+If a quorum requires three out of four nodes, both sides have only two nodes and neither can commit. This is CP behavior: preserving history safety by disallowing commits on any side lacking quorum.
 
-## 8. Consensus và vai trò của leader
+## 8. Consensus and the Role of the Leader
 
-Các thuật toán consensus như **Raft** hoặc **Paxos** giúp nhiều node đồng thuận về một lịch sử thao tác hoặc thứ tự commit, kể cả khi một số node lỗi hoặc mạng bị phân vùng trong giới hạn mô hình.
+Consensus algorithms such as **Raft** or **Paxos** help multiple nodes agree on an operation history or commit order, even when some nodes crash or the network partitions within model assumptions.
 
-Trong mô hình leader-based phổ biến:
+In a typical leader-based model:
 
-1. Một node giữ vai trò leader trong một term/epoch.
-2. Client gửi ghi đến leader.
-3. Leader ghi entry vào log và gửi replication đến follower.
-4. Khi đủ quorum xác nhận theo giao thức, entry được commit.
-5. Các node áp dụng entry đã commit theo thứ tự log.
+1. One node acts as leader within a term/epoch.
+2. Clients send writes to the leader.
+3. The leader appends entries to its log and replicates them to followers.
+4. Once a quorum acknowledges per the protocol, the entry is committed.
+5. Nodes apply committed entries in log order.
 
-Nếu partition chia cluster, chỉ phía có thể duy trì quorum và vai trò leader hợp lệ mới có thể tiếp tục commit. Node ở minority có thể vẫn nhận packet mạng nhưng không được tự coi một ghi là đã commit.
+If a partition splits the cluster, only the side capable of maintaining a quorum and a valid leader can keep committing. Minority nodes may still receive network packets, yet must not treat writes as committed on their own.
 
-### Leader failover có thể làm giảm availability tạm thời
+### Leader Failover Can Temporarily Reduce Availability
 
-Khi leader mất liên lạc, các node cần phát hiện lỗi và bầu leader mới. Trong khoảng thời gian bầu cử, một số request có thể timeout hoặc retry. Sau khi leader mới được chọn, hệ thống tiếp tục theo lịch sử đã commit.
+When a leader loses connectivity, nodes must detect the fault and elect a new leader. During election, some requests may time out or retry. Once a new leader is elected, the system resumes from the committed history.
 
-Timeout không chứng minh node kia đã chết; nó chỉ cho biết không nhận được phản hồi trong thời hạn. Trong mạng bất đồng bộ, một node chậm và một node lỗi có thể trông giống nhau. Consensus protocol phải dùng term, log matching, quorum và cơ chế fencing để ngăn leader cũ tiếp tục ghi như thể nó vẫn có quyền.
+A timeout does not prove the other node is dead; it only indicates no response arrived within the deadline. In asynchronous networks, a slow node and a crashed node can look identical. Consensus protocols use terms, log matching, quorums, and fencing to stop an old leader from continuing to write as if it still held authority.
 
-### Linearizable read cũng cần được xác minh
+### Linearizable Reads Also Need Verification
 
-Không phải cứ đọc từ leader là tự động linearizable trong mọi thời điểm. Leader có thể cần xác minh vẫn còn quyền lãnh đạo và đã biết commit index mới nhất, ví dụ qua read-index hoặc quorum check; lease-based read cần giả định thời gian an toàn. Đọc trực tiếp từ follower chưa bắt kịp thường có thể trả dữ liệu cũ.
+Merely reading from a leader does not automatically ensure linearizability at all times. A leader may need to verify it still holds leadership and knows the latest commit index, such as via read-index or a quorum check; lease-based reads require safe timing assumptions. Reading directly from a lagging follower can often return stale data.
 
-## 9. Ví dụ nghiệp vụ: chọn consistency hay availability
+## 9. Business Examples: Choosing Consistency or Availability
 
-### Số dư ngân hàng và chuyển tiền
+### Bank Balances and Transfers
 
-Giả sử tài khoản có 100 đơn vị. Client A chuyển 80 sang tài khoản khác; cùng lúc client B cố chuyển 50 từ cùng tài khoản.
+Suppose an account holds 100 units. Client A transfers 80 to another account; simultaneously client B tries to transfer 50 from the same account.
 
-Nếu cả hai phía partition đều nhận ghi dựa trên số dư cũ 100, hệ thống có thể chấp nhận tổng 130 và tạo số dư âm khi hợp nhất. Nếu invariant “không chi tiêu vượt số dư” là bắt buộc, thao tác cần một thứ tự commit mạnh và kiểm tra số dư nguyên tử.
+If both sides of a partition accept writes based on the old balance of 100, the system could accept 130 total and produce a negative balance when merged. If the invariant "never spend beyond balance" is mandatory, the operation needs strong commit ordering and atomic balance checks.
 
-Thiết kế CP thường yêu cầu quorum/leader cho giao dịch. Phía không có quorum từ chối hoặc chờ, dù điều đó làm một số người dùng không giao dịch được trong thời gian partition.
+A CP design typically requires a quorum/leader for transactions. The non-quorum side rejects or waits, even though some users cannot transact during the partition.
 
-### Tồn kho thương mại điện tử
+### E-Commerce Inventory
 
-Một sản phẩm chỉ còn một đơn vị. Hai kho hoặc hai vùng mạng cùng nhận đơn đặt hàng cuối cùng. Nếu cả hai đều chấp nhận để giữ availability, hệ thống có thể bán vượt tồn kho.
+Only one unit of a product remains. Two warehouses or network regions simultaneously receive orders for the last unit. If both accept to preserve availability, the system can oversell inventory.
 
-Nếu không được phép oversell, reservation cần phối hợp mạnh hoặc phân chia quyền sở hữu tồn kho trước (ví dụ escrow/stock allocation có giới hạn). Nếu nghiệp vụ cho phép đặt hàng chờ xác nhận, hệ thống có thể nhận yêu cầu tạm thời và xử lý xung đột sau, nhưng phải thể hiện rõ trạng thái “đang chờ” thay vì khẳng định đơn hàng đã được xác nhận.
+If overselling is forbidden, reservations need strong coordination or pre-allocated stock ownership (e.g., bounded escrow/stock allocation). If the business permits pending orders awaiting confirmation, the system can accept tentative requests and resolve conflicts later, provided the UI/API clearly reflects "pending" rather than claiming the order is confirmed.
 
-### Bảng tin và lượt thích
+### Social Feeds and Likes
 
-Một bảng tin có thể chấp nhận người dùng đọc bản cập nhật hơi cũ hoặc lượt thích hiển thị chậm vài giây. Hệ thống có thể ưu tiên availability và hợp nhất cập nhật sau partition. Cần giữ các quan hệ nhân quả quan trọng, chẳng hạn bình luận không xuất hiện trước bài viết mà nó trả lời.
+A social feed can tolerate users reading slightly stale updates or likes appearing a few seconds late. The system can prioritize availability and merge updates after a partition. Important causal relationships—such as a comment not appearing before the post it replies to—should still be preserved.
 
-### Bộ đếm phân tán
+### Distributed Counters
 
-Lượt xem hoặc số lần nhấn thích có thể được tăng cục bộ trên nhiều replica và hợp nhất bằng kiểu dữ liệu phù hợp như CRDT counter. Đây là lựa chọn AP/eventual cho dữ liệu có thể cộng dồn. Không thể áp dụng phép cộng đơn giản cho mọi nghiệp vụ: số dư tài khoản, tồn kho giới hạn và số ghế còn lại cần invariant khác.
+View counts or likes can be incremented locally on multiple replicas and merged using a suitable data type such as a CRDT counter. This is an AP/eventual choice for additive data. Simple addition does not work for every business domain: account balances, limited stock, and remaining seats require different invariants.
 
-| Tính năng | Invariant chính | Hướng thiết kế thường gặp |
+| Feature | Key invariant | Common design direction |
 |---|---|---|
-| Chuyển tiền | Không tạo lịch sử ghi mâu thuẫn hoặc chi tiêu vượt số dư | Consensus/quorum, transaction tuyến tính |
-| Đặt đơn vị hàng cuối | Không xác nhận vượt tồn kho | Reservation có phối hợp hoặc escrow; nếu nhận tạm phải nêu rõ trạng thái |
-| Bảng tin | Giữ thứ tự nhân quả quan trọng, chấp nhận cập nhật trễ | Replication, causal/eventual consistency |
-| Bộ đếm lượt xem | Hợp nhất các increment không mất dữ liệu | CRDT hoặc merge có tính kết hợp/phân phối phù hợp |
+| Money transfer | No conflicting write history or overspending | Consensus/quorum, linearizable transactions |
+| Booking the last item | No confirmed overselling | Coordinated reservation or escrow; if tentative, expose pending status clearly |
+| Social feed | Preserve key causal order, tolerate delayed updates | Replication, causal/eventual consistency |
+| View counter | Merge increments without losing counts | CRDT or properly associative/commutative merge |
 
-## 10. AP cần conflict resolution và hội tụ
+## 10. AP Requires Conflict Resolution and Convergence
 
-Nếu các replica tiếp tục nhận ghi trong partition, khi mạng phục hồi chúng có thể chứa các giá trị khác nhau. Hệ thống cần xác định cách hợp nhất.
+If replicas continue accepting writes during a partition, they may hold different values when the network heals. The system must define how to merge them.
 
-Các cách thường gặp:
+Common approaches:
 
-- **Last-write-wins (LWW):** chọn phiên bản theo timestamp hoặc thứ tự ưu tiên. Dễ triển khai nhưng có thể làm mất cập nhật; đồng hồ lệch khiến kết quả bất ngờ.
-- **Version vector/vector clock:** nhận biết quan hệ trước-sau và cập nhật concurrent; ứng dụng hoặc tầng lưu trữ quyết định merge khi không so sánh được.
-- **CRDT:** dùng cấu trúc dữ liệu và phép merge được thiết kế để hội tụ khi nhận đủ cập nhật.
-- **Application-level conflict resolution:** áp quy tắc nghiệp vụ, giữ cả hai phiên bản hoặc yêu cầu người dùng chọn.
+- **Last-write-wins (LWW):** pick a version using timestamps or priority rules. Easy to implement, though updates can be lost and clock skew causes surprising outcomes.
+- **Version vectors / vector clocks:** detect before–after vs. concurrent updates; the application or storage layer decides how to merge incomparable versions.
+- **CRDTs:** use data structures and merge functions designed to converge once all updates arrive.
+- **Application-level conflict resolution:** apply business rules, retain both versions, or ask the user to choose.
 
-Eventual convergence chỉ có thể đạt nếu cập nhật được truyền lại đầy đủ và quy tắc merge nhất quán. Nếu hệ thống bỏ quên một replica hoặc hai bên áp dụng quy tắc không giao hoán, dữ liệu có thể không hội tụ.
+Eventual convergence is achievable only if updates are reliably retransmitted and merge rules are consistent. If a system drops updates to a replica or two sides apply non-commutative rules, data may never converge.
 
-AP không có nghĩa dữ liệu sai vĩnh viễn. Nó cho phép trạng thái tạm thời khác nhau để tiếp tục phục vụ; hệ thống cần cơ chế đồng bộ và giải quyết xung đột sau đó.
+AP does not mean data stays permanently wrong. It permits temporary divergence to keep serving; the system needs synchronization and conflict resolution afterward.
 
-## 11. CAP không quyết định mọi consistency model
+## 11. CAP Does Not Define Every Consistency Model
 
-CAP tập trung vào xung đột giữa linearizability và availability trong lúc partition. Nó không mô tả hết các mô hình yếu hơn hoặc các guarantee ứng dụng cần.
+CAP focuses on the clash between linearizability and availability during a partition. It does not capture all weaker models or application-level guarantees.
 
-### Eventual consistency
+### Eventual Consistency
 
-Replica có thể trả các giá trị khác nhau trong thời gian replication lag nhưng cuối cùng hội tụ nếu cập nhật dừng và merge hoàn tất. Điều này không thỏa C của CAP nếu một read sau một write đã hoàn tất lại trả về giá trị cũ trong lịch sử cần linearizable.
+Replicas may return differing values during replication lag, yet eventually converge once updates stop and merging finishes. This does not satisfy CAP's C if a read following a completed write returns an old value in a history requiring linearizability.
 
-### Causal consistency
+### Causal Consistency
 
-Các thao tác có quan hệ nhân quả phải được quan sát theo thứ tự. Các cập nhật concurrent có thể được quan sát theo thứ tự khác nhau. Causal consistency có thể phù hợp cho bảng tin, bình luận hoặc cộng tác, nhưng không tự cung cấp linearizability cho mọi thao tác.
+Causally related operations must be observed in order. Concurrent updates may be observed in different orders. Causal consistency fits feeds, comments, or collaboration, yet does not provide linearizability for all operations by itself.
 
-### Session guarantees
+### Session Guarantees
 
-Read-your-writes và monotonic reads giúp một client không đọc lùi phiên bản trong session. Chúng cải thiện trải nghiệm nhưng không tự tạo thứ tự toàn cục giữa mọi client.
+Read-your-writes and monotonic reads prevent a single client from reading backward in version history within a session. They improve user experience without imposing a global order across all clients.
 
-### Sequential consistency
+### Sequential Consistency
 
-Sequential consistency yêu cầu mọi tiến trình thấy cùng một thứ tự tuần tự giữ thứ tự chương trình của từng tiến trình, nhưng không nhất thiết tôn trọng thứ tự thời gian thực. C trong CAP thường là linearizability mạnh hơn.
+Sequential consistency requires all processes to see a common sequential order preserving each process's program order, without necessarily respecting real-time order. C in CAP is usually stronger linearizability.
 
-## 12. CAP và PACELC
+## 12. CAP and PACELC
 
-CAP tập trung vào thời điểm network partition. Trong điều kiện mạng bình thường, hệ thống vẫn phải chọn cách cân bằng consistency với latency và throughput.
+CAP focuses on network partition events. Under normal network conditions, systems still balance consistency against latency and throughput.
 
-Một cách mở rộng thường được nhắc đến là **PACELC**:
+A commonly cited extension is **PACELC**:
 
-- Nếu có **P**artition, hệ thống phải cân nhắc **A**vailability hay **C**onsistency.
-- **E**lse (khi không có partition), hệ thống cân nhắc **L**atency hay **C**onsistency.
+- If there is a **P**artition, the system trades off **A**vailability vs. **C**onsistency.
+- **E**lse (when there is no partition), the system trades off **L**atency vs. **C**onsistency.
 
-PACELC giúp nhắc rằng phối hợp đồng bộ qua mạng thường làm tăng latency ngay cả khi không có partition. Đây là mô hình thảo luận bổ sung, không thay thế định lý CAP và cũng không phải phép phân loại duy nhất cho mọi kiến trúc.
+PACELC highlights that synchronous coordination over a network increases latency even without partitions. It is a supplementary discussion framework, not a replacement for the CAP theorem or the sole classification for every architecture.
 
-Ví dụ, đọc từ follower gần người dùng có latency thấp nhưng có thể stale; đọc từ leader/quorum có thể mới hơn nhưng phải trao đổi thêm thông điệp. Một hệ thống có thể chọn chính sách khác nhau theo loại dữ liệu hoặc API.
+For example, reading from a nearby follower offers low latency at the risk of staleness; reading from a leader/quorum is fresher at the cost of extra network round trips. A system can choose different policies per data type or API.
 
-## 13. Các ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-**“CAP nói hệ thống chỉ được chọn hai thuộc tính ở mọi thời điểm.”** Đánh đổi quan trọng xảy ra khi partition xuất hiện. Khi mạng khỏe, hệ thống có thể đồng thời cung cấp consistency mạnh và availability.
+**"CAP says a system can only pick two properties at all times."** The sharp trade-off occurs when a partition arises. When the network is healthy, systems can provide both strong consistency and availability.
 
-**“C trong CAP là mọi replica luôn có byte giống nhau.”** C là consistency tuyến tính của lịch sử thao tác, không yêu cầu mọi bản sao vật lý cập nhật cùng một nanosecond.
+**"C in CAP means every replica always holds identical bytes."** C is linearizable consistency of operation histories, not requiring physical copies to update within the same nanosecond.
 
-**“Availability nghĩa là server đang ping được.”** Availability CAP nói về phản hồi hợp lệ cho từng request đến node không lỗi; health check thành công không chứng minh mọi API đều khả dụng.
+**"Availability means the server responds to ping."** CAP availability concerns valid responses for each request to non-failing nodes; passing health checks does not prove every API is available.
 
-**“CP nghĩa là toàn bộ hệ thống tắt khi partition.”** Phía có quorum có thể tiếp tục; phía không có quorum phải từ chối hoặc chờ các thao tác cần phối hợp.
+**"CP means the entire system shuts down on a partition."** The quorum side can keep operating; the non-quorum side must reject or wait on coordination-dependent operations.
 
-**“AP nghĩa là không có consistency.”** AP có thể có causal consistency, session guarantees hoặc eventual convergence; nó chỉ không bảo đảm linearizability cho mọi request trong partition.
+**"AP means zero consistency."** AP can still provide causal consistency, session guarantees, or eventual convergence; it simply cannot guarantee linearizability for all requests during partitions.
 
-**“Quorum R + W > N tự động bảo đảm linearizability.”** Giao nhau là điều kiện cấu trúc hữu ích, nhưng cần version ordering, commit protocol và quy tắc xử lý ghi đồng thời.
+**"Quorum R + W > N automatically guarantees linearizability."** Overlap is a useful structural condition, yet you also need version ordering, commit protocols, and concurrent write handling.
 
-**“Một database luôn là CP hoặc AP.”** Một sản phẩm có thể cung cấp nhiều chế độ đọc/ghi khác nhau; phải đánh giá theo API, transaction, cấu hình và tình trạng partition.
+**"A database is always strictly CP or AP."** A product can offer multiple read/write modes; evaluate per API, transaction mode, configuration, and partition scenario.
 
-**“Partition chỉ là server bị tắt.”** Partition là mất liên lạc giữa các node; các node có thể vẫn chạy và nhận request cục bộ.
+**"A partition just means a server crashed."** A partition is a communication break between nodes; nodes can still be running and serving local requests.
 
-**“Timeout chứng minh node đã chết.”** Timeout chỉ cho biết phản hồi không đến trong thời hạn; node có thể chậm hoặc bị cô lập.
+**"A timeout proves a node is dead."** A timeout only indicates no reply arrived in time; the node might be slow or isolated.
 
-## 14. Quy trình chọn thiết kế cho một tính năng
+## 14. Design Selection Process for a Feature
 
-1. **Xác định invariant nghiệp vụ:** ví dụ số dư không âm, không bán vượt tồn kho, bình luận phải có bài gốc.
-2. **Xác định thao tác cần tuyến tính:** ghi nào phải có thứ tự toàn cục? Đọc nào phải thấy ghi mới nhất?
-3. **Xác định phạm vi partition:** node, zone hay datacenter nào có thể mất liên lạc? Client có thể tiếp cận những replica nào?
-4. **Chọn hành vi khi thiếu quorum:** chờ, timeout, trả lỗi hay cho phép ghi cục bộ?
-5. **Chọn replication protocol:** leader/consensus, quorum, multi-leader hoặc CRDT phù hợp.
-6. **Thiết kế conflict resolution:** version, merge, LWW, CRDT hay quy trình nghiệp vụ.
-7. **Định nghĩa API semantics:** phân biệt “đã nhận request”, “đã ghi cục bộ”, “đã commit quorum” và “đã hội tụ”.
-8. **Thiết kế retry/idempotency:** client timeout có thể không biết write đã commit hay chưa; dùng request ID/idempotency key để tránh thực hiện lặp.
-9. **Đặt timeout và observability:** đo quorum loss, replication lag, conflict rate, leader election và stale read.
-10. **Kiểm thử partition:** xác nhận đúng phía tiếp tục phục vụ và đúng phía từ chối/chờ theo thiết kế.
+1. **Identify business invariants:** e.g., non-negative balance, no overselling, comments require a parent post.
+2. **Identify operations needing linearizability:** which writes need global ordering? Which reads must see the latest write?
+3. **Define partition scope:** which nodes, zones, or data centers can lose connectivity? Which replicas can clients reach?
+4. **Choose behavior when lacking quorum:** wait, time out, return error, or accept local writes?
+5. **Select replication protocol:** leader/consensus, quorum, multi-leader, or CRDTs as appropriate.
+6. **Design conflict resolution:** versioning, merging, LWW, CRDTs, or business workflows.
+7. **Define API semantics:** distinguish "request received," "written locally," "quorum committed," and "converged."
+8. **Design retries/idempotency:** a timed-out client cannot know if a write committed; use request IDs/idempotency keys to avoid duplicate execution.
+9. **Set timeouts and observability:** measure quorum loss, replication lag, conflict rate, leader elections, and stale reads.
+10. **Test partitions:** verify the intended side keeps serving and the intended side rejects/waits per design.
 
-## 15. Thực hành tư duy: kiểm thử partition 3 node
+## 15. Thought Exercise: Testing a 3-Node Partition
 
-Giả sử có ba replica A, B, C, mỗi node lưu một khóa `inventory = 1`. Cluster dùng quorum 2 để commit.
+Suppose three replicas A, B, C each store key `inventory = 1`. The cluster uses quorum 2 for commits.
 
-### Kịch bản 1: mạng bình thường
+### Scenario 1: Normal Network
 
-1. Client gửi request đặt đơn vị cuối cùng.
-2. Leader ghi reservation và nhận xác nhận từ ít nhất hai node.
-3. API chỉ trả “đã xác nhận” sau khi transaction commit theo giao thức.
-4. Đọc tuyến tính sau đó phải thấy reservation đã commit.
+1. A client sends a request to reserve the last unit.
+2. The leader records the reservation and gets acknowledgments from at least two nodes.
+3. The API returns "confirmed" only after the transaction commits per protocol.
+4. Subsequent linearizable reads must observe the committed reservation.
 
-### Kịch bản 2: partition 2 + 1
+### Scenario 2: 2 + 1 Partition
 
-1. A/B vẫn liên lạc được; C bị cô lập.
-2. Client gọi phía A/B: cluster có thể commit qua quorum.
-3. Client gọi trực tiếp C: C không được tự xác nhận reservation mới.
-4. Sau khi mạng phục hồi, C đồng bộ log/trạng thái đã commit.
+1. A/B can communicate; C is isolated.
+2. A client calls the A/B side: the cluster can commit via quorum.
+3. A client calls C directly: C must not unilaterally confirm a new reservation.
+4. After recovery, C syncs the committed log/state.
 
-### Kịch bản 3: hệ thống ưu tiên AP
+### Scenario 3: AP-Prioritized System
 
-1. A và C bị partition nhưng cả hai vẫn nhận request.
-2. A nhận reservation X, C nhận reservation Y cho cùng đơn vị cuối.
-3. Cả hai phía trả phản hồi theo semantics đã công bố.
-4. Khi mạng phục hồi, hệ thống phát hiện conflict và áp quy tắc merge/nghiệp vụ.
-5. Nếu không thể giữ cả hai reservation, một đơn có thể phải chuyển sang chờ hoặc bị hủy; API cần thể hiện điều đó.
+1. A and C are partitioned yet both still accept requests.
+2. A accepts reservation X, C accepts reservation Y for the same last unit.
+3. Both sides reply per their published semantics.
+4. When the network heals, the system detects the conflict and applies merge/business rules.
+5. If both reservations cannot be honored, one order may transition to pending or be canceled; the API must communicate that clearly.
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Kịch bản nào giữ được invariant “chỉ một reservation được xác nhận” trong thời gian partition?
-- Kịch bản nào tiếp tục nhận request ở cả hai phía?
-- Nếu client timeout sau khi gửi write, làm sao phân biệt request chưa đến server với write đã commit nhưng response bị mất?
-- Khi mạng phục hồi, hệ thống cần kiểm tra và hợp nhất những trạng thái nào?
+- Which scenario preserves the invariant "only one reservation is confirmed" during a partition?
+- Which scenario keeps accepting requests on both sides?
+- If a client times out after sending a write, how do we distinguish a request that never reached the server from a write that committed with a lost response?
+- When the network heals, what states must the system inspect and reconcile?
 
-## 16. Kiểm thử và quan sát hệ thống thực tế
+## 16. Testing and Observing Real Systems
 
-Một thử nghiệm CAP có thể dùng cluster thử nghiệm và fault injection để chia mạng thành các nhóm node. Không nên thử partition bằng cách chặn traffic tùy tiện trên hệ thống production.
+CAP experiments can use staging clusters and fault injection to split the network into node groups. Never test partitions by arbitrarily blocking traffic in production.
 
-### Những gì cần đo
+### What to Measure
 
-- Tỷ lệ request thành công, timeout và lỗi theo từng phía mạng.
-- Số lần ghi được xác nhận và quorum size thực tế.
-- Leader election time và thời gian khôi phục commit.
-- Replication lag và số phiên bản chưa hội tụ.
-- Tỷ lệ stale read, conflict và merge.
-- Thời gian phục hồi sau khi mạng kết nối lại.
-- Số request retry và tỷ lệ duplicate được xử lý idempotent.
+- Request success, timeout, and error rates per network partition side.
+- Number of confirmed writes and actual quorum size.
+- Leader election duration and commit recovery time.
+- Replication lag and count of unconverged versions.
+- Stale read, conflict, and merge rates.
+- Recovery duration after network reconnection.
+- Retry rate and percentage of duplicates handled idempotently.
 
-### Những assertion nên có
+### Assertions to Include
 
-- Với API linearizable, không có read nào quan sát trạng thái cũ hơn một write đã hoàn tất trước khi read bắt đầu.
-- Khi thiếu quorum, node CP không trả “commit thành công” cho một write chưa được commit.
-- Với API AP, các response trong partition phù hợp với semantics đã công bố; conflict được phát hiện và cuối cùng hội tụ theo quy tắc.
-- Sau phục hồi, không mất các write đã được hệ thống xác nhận theo cam kết durability.
-- Retry cùng idempotency key không tạo hai thao tác nghiệp vụ độc lập.
+- For linearizable APIs, no read observes state older than a write that completed before the read started.
+- Without quorum, CP nodes never return "commit succeeded" for an uncommitted write.
+- For AP APIs, responses during a partition match published semantics; conflicts are detected and eventually converge per rules.
+- After recovery, no writes acknowledged under the durability contract are lost.
+- Retrying with the same idempotency key does not execute two separate business operations.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. C, A và P trong CAP được định nghĩa như thế nào?
-2. Vì sao C trong CAP thường được hiểu là linearizability thay vì eventual consistency?
-3. Availability theo CAP khác uptime của server ở điểm nào?
-4. Trong ví dụ hai replica, vì sao node B không thể vừa trả lời ngay vừa bảo đảm linearizability sau khi A đã xác nhận write?
-5. CP và AP khác nhau thế nào khi partition xảy ra?
-6. Với N = 3, quorum 2, partition 2 + 1 thì phía nào có thể tiếp tục commit?
-7. Điều kiện `R + W > N` bảo đảm điều gì và không tự bảo đảm điều gì?
-8. Vì sao leader-based consensus có thể làm request tạm thời unavailable khi leader mất?
-9. Vì sao một hệ thống AP cần conflict resolution?
-10. PACELC bổ sung góc nhìn nào ngoài CAP?
+1. How are C, A, and P defined in CAP?
+2. Why is C in CAP typically understood as linearizability rather than eventual consistency?
+3. How does CAP availability differ from server uptime?
+4. In the two-replica example, why cannot node B both reply immediately and guarantee linearizability after A acknowledged a write?
+5. How do CP and AP differ when a partition occurs?
+6. With N = 3, quorum 2, and a 2 + 1 partition, which side can continue committing?
+7. What does `R + W > N` guarantee, and what does it fail to guarantee on its own?
+8. Why can leader-based consensus make requests temporarily unavailable when the leader is lost?
+9. Why does an AP system require conflict resolution?
+10. What perspective does PACELC add beyond CAP?
 
-### Gợi ý trả lời
+### Answer Hints
 
-- C là consistency tuyến tính/atomic; A là mọi request đến node không lỗi nhận phản hồi hợp lệ; P là khả năng xử lý network partition.
-- Eventual consistency chỉ yêu cầu hội tụ sau này; linearizability giữ thứ tự thời gian thực của thao tác đã hoàn tất.
-- Uptime đo trạng thái dịch vụ/máy chủ; CAP availability xét phản hồi của từng request trong điều kiện lỗi mạng.
-- B không biết write ở A đã xảy ra; trả dữ liệu cũ vi phạm consistency, còn chờ/từ chối làm mất availability cho request đó.
-- CP từ chối/chờ ở phía thiếu quorum để giữ consistency; AP tiếp tục phản hồi và có thể tạo trạng thái khác nhau.
-- Nhóm hai node có quorum; node lẻ không thể commit theo quorum 2.
-- `R + W > N` tạo giao nhau giữa read và write quorum trong membership cố định; nó không tự tạo thứ tự commit tuyến tính.
-- Các node cần bầu leader mới và xác minh log/quorum trước khi tiếp tục commit an toàn.
-- Các phía có thể nhận cập nhật concurrent nên cần merge để hội tụ.
-- PACELC xét thêm đánh đổi latency và consistency khi không có partition.
+- C is linearizable/atomic consistency; A is every request to a non-failing node receiving a valid response; P is tolerance of network partitions.
+- Eventual consistency only requires later convergence; linearizability preserves real-time order of completed operations.
+- Uptime measures service/host status; CAP availability examines per-request responses under network faults.
+- B does not know the write on A occurred; returning stale data violates consistency, while waiting/rejecting sacrifices availability for that request.
+- CP rejects/waits on the non-quorum side to preserve consistency; AP keeps responding and can diverge.
+- The two-node group has a quorum; the isolated node cannot commit with quorum 2.
+- `R + W > N` ensures overlap between read and write quorums under fixed membership; it does not create a linear commit order by itself.
+- Nodes must elect a new leader and verify logs/quorums before resuming safe commits.
+- Sides may accept concurrent updates and thus require merging to converge.
+- PACELC adds the latency vs. consistency trade-off when no partition exists.
 
-## Ghi nhớ
+## Key Takeaways
 
-CAP nói rằng khi network partition thực sự xảy ra, hệ thống phân tán không thể đồng thời bảo đảm linearizability và phản hồi cho mọi request đến node không lỗi. CP ưu tiên consistency bằng cách yêu cầu quorum/leader và từ chối hoặc chờ ở phía thiếu quorum; AP ưu tiên availability bằng cách tiếp tục phục vụ, chấp nhận trạng thái tạm thời khác nhau và giải quyết xung đột sau. Quorum tạo giao nhau giữa các tập replica nhưng chỉ có ý nghĩa khi đi cùng protocol commit, version ordering và xử lý concurrent write đúng. Hãy xác định invariant nghiệp vụ trước khi chọn mô hình: số dư và tồn kho có thể cần phối hợp mạnh, trong khi bảng tin hoặc bộ đếm có thể chấp nhận hội tụ sau. CAP là công cụ phân tích hành vi trong partition, không phải nhãn đơn giản gắn cho toàn bộ một sản phẩm cơ sở dữ liệu.
+CAP states that when a network partition actually occurs, a distributed system cannot simultaneously guarantee linearizability and responses for every request to non-failing nodes. CP prioritizes consistency by requiring quorums/leaders and rejecting or waiting on sides without quorum; AP prioritizes availability by continuing to serve, tolerating temporary divergence, and resolving conflicts later. Quorums ensure overlap among replica subsets, yet only work alongside commit protocols, version ordering, and proper concurrent-write handling. Identify business invariants before selecting a model: balances and inventory may require strong coordination, while feeds or counters can tolerate later convergence. CAP is a tool for analyzing behavior during partitions, not a simplistic label for an entire database product.

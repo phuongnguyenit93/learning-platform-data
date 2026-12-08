@@ -1,30 +1,30 @@
-# Đóng kết nối khi triển khai lại hoặc dừng instance
+# Closing Connections During Redeploy or Instance Shutdown
 
-## 1. Vấn đề: WebSocket không kết thúc sau một request
+## 1. Problem: WebSockets do not end after a single request
 
-Trong Apache Tomcat, ứng dụng Java web có thể sử dụng WebSocket để truyền thông tin hai chiều theo thời gian thực: chat, dashboard, thông báo, bảng điều khiển thiết bị hoặc tiến trình xử lý dài. Khác một request HTTP thông thường, kết nối WebSocket sau khi được thiết lập có thể tồn tại **nhiều phút hoặc nhiều giờ**.
+In Apache Tomcat, Java web applications can use WebSocket for real-time bidirectional communication: chat, dashboards, notifications, device control panels, or long-running job progress. Unlike a regular HTTP request, once a WebSocket connection is established it can persist for **minutes or hours**.
 
-Điều này tạo ra câu hỏi vận hành: khi một WAR được triển khai lại, Context bị reload, một Tomcat instance cần restart hoặc một Pod bị thay thế, chuyện gì xảy ra với các kết nối còn mở?
+This raises an operational question: when a WAR is redeployed, a Context is reloaded, a Tomcat instance must restart, or a Pod is replaced, what happens to the still-open connections?
 
 ~~~text
-Browser A ---- WebSocket lâu dài ----> Tomcat node A
-Browser B ---- WebSocket lâu dài ----> Tomcat node A
-Browser C ---- WebSocket lâu dài ----> Tomcat node B
+Browser A ---- Long-lived WebSocket ----> Tomcat node A
+Browser B ---- Long-lived WebSocket ----> Tomcat node A
+Browser C ---- Long-lived WebSocket ----> Tomcat node B
 
                           Rolling deployment:
-                          Node A cần ngừng phục vụ
-                          nhưng A vẫn có client đang kết nối.
+                          Node A needs to stop serving
+                          yet A still has connected clients.
 ~~~
 
-Nếu dừng node ngay, socket có thể bị cắt đột ngột. Client sẽ nhận sự kiện lỗi hoặc đóng bất thường, mất các bản tin đang truyền. Nếu giữ node mãi để chờ mọi WebSocket tự ngắt, quá trình triển khai có thể kéo dài vô hạn.
+If the node stops immediately, sockets can be severed abruptly. Clients receive error or abnormal-closure events and lose in-flight messages. If the node is kept up forever waiting for every WebSocket to drop on its own, deployments can drag on indefinitely.
 
-Vì vậy, phải thiết kế một **quy trình đóng kết nối có kiểm soát**: ngừng nhận kết nối mới, thông báo client khi có thể, thực hiện WebSocket close handshake, chờ trong một khoảng hữu hạn, rồi mới ngừng Context hoặc JVM. Client phải biết kết nối lại và đồng bộ trạng thái sau sự cố.
+Therefore, design a **controlled connection-closing procedure**: stop accepting new connections, notify clients when possible, perform the WebSocket close handshake, wait for a bounded duration, and only then stop the Context or JVM. Clients must know how to reconnect and resynchronize state after disruptions.
 
-Bài học thuộc chương **WebSocket** của module Apache Tomcat, tập trung vào tương tác giữa vòng đời Servlet container, ứng dụng, reverse proxy/load balancer và client trong môi trường production.
+This lesson belongs to the **WebSocket** chapter of the Apache Tomcat module, focusing on interactions among the Servlet container lifecycle, the application, reverse proxies/load balancers, and clients in production environments.
 
-## 2. WebSocket khác HTTP request thông thường như thế nào?
+## 2. How does WebSocket differ from regular HTTP requests?
 
-Một kết nối WebSocket phổ biến bắt đầu từ HTTP/1.1 Upgrade:
+A common WebSocket connection starts from an HTTP/1.1 Upgrade:
 
 ~~~http
 GET /shop/ws/updates HTTP/1.1
@@ -35,7 +35,7 @@ Sec-WebSocket-Version: 13
 Sec-WebSocket-Key: example-only-key
 ~~~
 
-Nếu bắt tay hợp lệ, server có thể phản hồi:
+If the handshake is valid, the server can respond:
 
 ~~~http
 HTTP/1.1 101 Switching Protocols
@@ -44,38 +44,38 @@ Connection: Upgrade
 Sec-WebSocket-Accept: example-only-value
 ~~~
 
-Đây là **mẫu minh họa cấu trúc header**, không phải một cặp `Sec-WebSocket-Key`/`Sec-WebSocket-Accept` hợp lệ về giá trị để dùng thử thực tế.
+This is a **structural header illustration**, not a mathematically valid `Sec-WebSocket-Key`/`Sec-WebSocket-Accept` pair for live testing.
 
-Sau khi nâng cấp, HTTP connection trở thành luồng truyền các **WebSocket frame**. Một Servlet Filter hoặc HTTP readiness check chỉ chạy ở các HTTP request sẽ không tự động quản lý toàn bộ vòng đời các frame của kết nối đã nâng cấp.
+After upgrading, the HTTP connection becomes a stream carrying **WebSocket frames**. A Servlet Filter or HTTP readiness check running only on HTTP requests will not automatically manage the entire frame lifecycle of the upgraded connection.
 
-| Tiêu chí | HTTP request/response | WebSocket |
+| Criterion | HTTP request/response | WebSocket |
 |---|---|---|
-| Vòng đời | Thường có một cặp request–response | Kết nối hai chiều sống lâu |
-| Routing | Proxy có thể chọn backend theo từng request | Kết nối đã nâng cấp thường gắn vào backend đã chọn |
-| Khi node ngừng | Request đang chạy cần drain | Phải đóng kết nối, ứng dụng client cần reconnect |
-| Trạng thái | Có thể dựa vào HttpSession/database | Có thể có WebSocket Session và state theo connection |
-| Health check | GET một endpoint ngắn | Phải kết hợp HTTP readiness với trạng thái WebSocket |
+| Lifecycle | Typically a single request–response pair | Long-lived bidirectional connection |
+| Routing | Proxy can choose a backend per request | Upgraded connection stays pinned to chosen backend |
+| When node stops | In-flight requests need draining | Must close connections; clients must reconnect |
+| State | May rely on HttpSession/database | May hold WebSocket Session and per-connection state |
+| Health check | GET a short endpoint | Must combine HTTP readiness with WebSocket status |
 
-Lưu ý: WebSocket cũng có thể được thiết lập qua các cơ chế khác tùy HTTP version và proxy, ví dụ hỗ trợ extended CONNECT của HTTP/2. Không giả định mọi gateway và mọi phiên bản Tomcat đều có hành vi giống hệt HTTP/1.1 Upgrade; kiểm tra stack thực tế.
+Note: WebSocket can also be established via other mechanisms depending on HTTP version and proxy, such as HTTP/2 extended CONNECT support. Do not assume every gateway and Tomcat version behaves identically to HTTP/1.1 Upgrade; inspect your real stack.
 
-## 3. Các tình huống khiến kết nối phải đóng
+## 3. Scenarios requiring connections to close
 
-| Tình huống | Điều thường xảy ra | Có thể đóng sạch không? |
+| Scenario | What normally happens | Can it close cleanly? |
 |---|---|---|
-| Người dùng đóng tab hoặc gọi `WebSocket.close()` | Client bắt đầu thủ tục đóng | Thường có cơ hội trao đổi close frame |
-| Server chủ động đóng một session | Server gửi WebSocket close frame | Có cơ hội nếu mạng và socket còn hoạt động |
-| Context bị reload hoặc WAR được redeploy | Vòng đời endpoint/classloader kết thúc | Phụ thuộc thời điểm và cách Tomcat dừng Context |
-| Tomcat shutdown bình thường | Container dừng Connector/Context | Có thể chuẩn bị drain trước, nhưng không bảo đảm mọi frame đến được client |
-| Process bị `kill -9`, JVM crash/OOM kill | Tiến trình không còn chạy | Không thể trông chờ callback hoặc close frame |
-| Pod/container bị thay thế | Kubelet/runtime gửi tín hiệu rồi có thể kill cưỡng bức | Phụ thuộc preStop/grace period, proxy và logic app |
-| Proxy idle timeout hoặc mạng đứt | Kết nối bị cắt bởi trung gian | Có thể không có close handshake đầy đủ |
-| Load balancer đánh dấu node unhealthy | Ngừng cấp traffic mới theo policy | Kết nối đang mở có thể vẫn tồn tại hoặc bị cắt tùy sản phẩm |
+| User closes tab or calls `WebSocket.close()` | Client initiates close procedure | Usually has opportunity to exchange close frames |
+| Server proactively closes a session | Server sends WebSocket close frame | Possible if network and socket are still healthy |
+| Context reloaded or WAR redeployed | Endpoint/classloader lifecycle ends | Depends on timing and how Tomcat stops Context |
+| Normal Tomcat shutdown | Container stops Connector/Context | Can prepare drain beforehand, though delivery of every frame is not guaranteed |
+| Process `kill -9`, JVM crash/OOM kill | Process ceases running | Cannot expect callbacks or close frames |
+| Pod/container replaced | Kubelet/runtime signals then may force-kill | Depends on preStop/grace period, proxy, and app logic |
+| Proxy idle timeout or network drop | Connection severed by intermediary | May lack full close handshake |
+| Load balancer marks node unhealthy | Stops sending new traffic per policy | Existing connections may stay open or be cut depending on product |
 
-**Không nên mặc định Tomcat sẽ gửi close code theo ý ứng dụng khi redeploy.** Nếu muốn client biết lý do “node bảo trì”, ứng dụng cần chủ động drain **trước** khi classloader, endpoint và Connector bị dừng. Các trường hợp chết đột ngột phải được xử lý bởi cơ chế reconnect và khôi phục trạng thái ở client.
+**Do not assume Tomcat will automatically send your application's preferred close code during redeploy.** If clients should know the reason is “node maintenance,” the application must proactively drain **before** classloaders, endpoints, and Connectors stop. Abrupt crashes must be handled by client reconnect and state recovery.
 
 ## 4. WebSocket close handshake
 
-Theo giao thức WebSocket, một phía có thể gửi **Close control frame**. Frame có thể chứa status code và reason ngắn. Bên còn lại thường phản hồi close frame nếu chưa gửi, rồi kết nối TCP được đóng theo quy tắc triển khai.
+Per the WebSocket protocol, one party can send a **Close control frame**. The frame can include a status code and short reason. The other side normally replies with a close frame if it has not already sent one, and the TCP connection then closes per implementation rules.
 
 ~~~text
 Client                                      Tomcat
@@ -87,38 +87,38 @@ Client                                      Tomcat
   |---------- TCP connection closes ---------|
   |                                           |
   v                                           v
-Client onclose / application cleanup       @OnClose (nếu được gọi)
+Client onclose / application cleanup       @OnClose (if invoked)
 ~~~
 
-Đóng sạch giúp hai phía biết kết nối kết thúc có chủ đích, nhưng **lệnh gọi close ở phía server không cam kết client đã nhận được frame**. Socket có thể bị cắt giữa chừng, proxy có thể áp timeout, hoặc process bị kill trước khi frame được gửi hết.
+A clean close informs both sides that the connection ended intentionally, yet **calling close on the server does not guarantee the client received the frame**. The socket may be cut mid-way, a proxy may time out, or the process may be killed before the frame finishes flushing.
 
-WebSocket close frame là control frame có kích thước payload tối đa 125 byte; nếu chứa status code hai byte, chuỗi reason chỉ có tối đa **123 byte UTF-8**. Dùng lý do ngắn, không chứa stack trace, credential, thông tin cá nhân hay nội dung nhạy cảm.
+A WebSocket close frame is a control frame with a maximum payload of 125 bytes; when containing a two-byte status code, the reason string has at most **123 UTF-8 bytes**. Keep reasons short and free of stack traces, credentials, personal data, or sensitive contents.
 
-Không sử dụng close frame như kênh bảo đảm gửi thông điệp nghiệp vụ cuối cùng. Những thông tin phải được nhận chắc chắn cần có acknowledgment, transaction hoặc cơ chế replay ở tầng ứng dụng.
+Do not use close frames as a guaranteed delivery channel for a final business message. Information that must be reliably received requires acknowledgements, transactions, or replay at the application layer.
 
-## 5. Chọn close code đúng mục đích
+## 5. Choosing the right close code
 
-| Mã | Tên/ý nghĩa | Khi nào cân nhắc |
+| Code | Name/meaning | When to consider |
 |---|---|---|
-| `1000` | Normal Closure | Kết thúc theo yêu cầu/luồng bình thường |
-| `1001` | Going Away | Server dừng, node rời dịch vụ hoặc client rời trang |
-| `1002` | Protocol Error | Lỗi giao thức WebSocket |
-| `1003` | Unsupported Data | Không chấp nhận loại dữ liệu được gửi |
-| `1008` | Policy Violation | Vi phạm chính sách ở tầng ứng dụng |
-| `1009` | Message Too Big | Message lớn hơn giới hạn |
-| `1011` | Internal Error | Server không thể tiếp tục do lỗi ngoài ý muốn |
-| `1012` | Service Restart | Có đăng ký mã service restart; cần kiểm tra thư viện/client hỗ trợ |
-| `1013` | Try Again Later | Server tạm thời không thể phục vụ; cần kiểm tra thư viện/client |
-| `1006` | Abnormal Closure | Mã quan sát ở phía nhận khi mất kết nối bất thường; **không được gửi trên wire** |
-| `1005`, `1015` | Giá trị dành riêng cho trạng thái không có code / lỗi TLS | **Không được gửi trong Close frame** |
+| `1000` | Normal Closure | Ended per normal request/flow |
+| `1001` | Going Away | Server stopping, node leaving service, or client leaving page |
+| `1002` | Protocol Error | WebSocket protocol error |
+| `1003` | Unsupported Data | Sent data type not accepted |
+| `1008` | Policy Violation | Application-layer policy violation |
+| `1009` | Message Too Big | Message exceeded limit |
+| `1011` | Internal Error | Server cannot continue due to unexpected error |
+| `1012` | Service Restart | Registered service-restart code; verify client/library support |
+| `1013` | Try Again Later | Server temporarily unable to serve; verify client/library support |
+| `1006` | Abnormal Closure | Observed locally on receiving end on abnormal loss; **must not be sent on wire** |
+| `1005`, `1015` | Reserved values for no-code / TLS failure status | **Must not be sent inside Close frames** |
 
-Với thủ tục shutdown và redeploy, `1001 Going Away` là lựa chọn dễ hiểu và có khả năng tương thích tốt. Một hệ thống cũng có thể dùng `1012 Service Restart` nếu đã kiểm tra chính sách và client thực tế; đừng cho rằng mọi client sẽ tự động reconnect chỉ vì thấy 1012.
+For shutdown and redeploy procedures, `1001 Going Away` is an understandable choice with wide compatibility. A system may also use `1012 Service Restart` after verifying policies and actual clients; never assume every client automatically reconnects just because it sees 1012.
 
-Các mã đóng không tạo cơ chế retry tự động tại browser. Ứng dụng client phải triển khai xử lý sự kiện `close` và quyết định thời điểm kết nối lại. Không dùng `1006` với `Session.close()`: đây là mã **dành riêng để mô tả đóng bất thường**, không phải code hợp lệ để truyền.
+Close codes do not trigger automatic retries in browsers. Client applications must implement `close` event handling and decide when to reconnect. Never pass `1006` to `Session.close()`: this code is **reserved to describe abnormal closure**, not a valid code to transmit.
 
-## 6. Vòng đời WebSocket API trên Tomcat
+## 6. WebSocket API lifecycle on Tomcat
 
-Khi triển khai endpoint bằng Jakarta WebSocket API:
+When implementing endpoints with the Jakarta WebSocket API:
 
 ~~~java
 import jakarta.websocket.OnClose;
@@ -133,102 +133,102 @@ public class UpdatesEndpoint {
 
     @OnOpen
     public void onOpen(Session session) {
-        // Một WebSocket connection được thiết lập.
+        // A WebSocket connection is established.
     }
 
     @OnMessage
     public void onMessage(String message, Session session) {
-        // Xử lý message theo hợp đồng ứng dụng.
+        // Process message per application contract.
     }
 
     @OnClose
     public void onClose(Session session, jakarta.websocket.CloseReason reason) {
-        // Dọn dẹp trạng thái connection.
+        // Clean up connection state.
     }
 
     @OnError
     public void onError(Session session, Throwable error) {
-        // Ghi nhận lỗi theo chính sách, không lộ dữ liệu nhạy cảm.
+        // Record error per policy without exposing sensitive data.
     }
 }
 ~~~
 
-Các callback có ý nghĩa khác nhau:
+The callbacks have distinct meanings:
 
-- `@OnOpen`: khi kết nối được mở, có thể đăng ký connection với bộ theo dõi của ứng dụng.
-- `@OnMessage`: khi nhận message; phải kiểm tra authorization và chính sách chấp nhận traffic.
-- `@OnClose`: khi container báo kết nối đã đóng, dọn dẹp tài nguyên.
-- `@OnError`: xử lý lỗi; **không mặc định mọi lỗi đều đồng nghĩa session đã đóng**.
+- `@OnOpen`: when the connection opens, register the connection with the application's tracker.
+- `@OnMessage`: on message arrival; enforce authorization and traffic acceptance policies.
+- `@OnClose`: when the container reports connection closure, clean up resources.
+- `@OnError`: error handling; **never assume every error means the session has closed**.
 
-WebSocket `Session` là đối tượng đại diện một kết nối WebSocket; **không phải** cùng đối tượng với `HttpSession` của Servlet. Không nên lưu toàn bộ live socket trong HttpSession rồi mong Tomcat serialize và khôi phục nó sau restart.
+WebSocket `Session` represents a WebSocket connection; it is **not** the same object as Servlet `HttpSession`. Do not try storing live sockets in HttpSession expecting Tomcat to serialize and restore them after restarts.
 
-Các ví dụ `jakarta.websocket.*` phù hợp với nhánh Tomcat Jakarta (Tomcat 10+); nếu đang dùng Tomcat 9 và WebSocket API thế hệ Java EE, package tương ứng là `javax.websocket.*`. Phải chọn API đúng nhánh và không đóng gói implementation WebSocket xung đột với container.
+The `jakarta.websocket.*` examples apply to Tomcat's Jakarta line (Tomcat 10+); if using Tomcat 9 and Java EE-generation WebSocket API, the package is `javax.websocket.*`. Choose the matching API branch and avoid bundling WebSocket implementations that conflict with the container.
 
-## 7. @OnClose có luôn chạy khi redeploy không?
+## 7. Does `@OnClose` always run during redeploy?
 
-Không có một cam kết đáng tin cậy cho **mọi dạng kết thúc tiến trình**.
+There is no reliable guarantee for **every form of process termination**.
 
-Trong một lần đóng bình thường, container có thể phát sinh callback `@OnClose` để ứng dụng dọn dẹp. Nhưng khi process bị kill cưỡng bức, crash hoặc mạng đứt bất thường, phía còn sống có thể chỉ phát hiện bằng timeout hoặc IO error. Không thể chạy một callback Java trong JVM đã ngừng hoạt động.
+During a normal close, the container can fire `@OnClose` so the application cleans up. However, when a process is force-killed, crashes, or the network drops abnormally, the surviving peer may detect it only via timeout or I/O error. Java callbacks cannot run inside a dead JVM.
 
-Ngay cả trong shutdown bình thường:
+Even during normal shutdown:
 
-1. Framework/Context có thể bắt đầu stop trước khi mã nghiệp vụ nhận thông báo drain.
-2. Một số kết nối có thể đang xử lý callback hoặc đang gửi message.
-3. Reverse proxy có thể ngắt kết nối do timeout hoặc lỗi mạng.
-4. Thời gian shutdown của service manager có thể hết trước khi tất cả connection đóng sạch.
-5. Thứ tự lifecycle giữa WebSocket container, listener và các tài nguyên ứng dụng có thể ảnh hưởng khả năng gửi close frame.
+1. The framework/Context may start stopping before business code receives a drain notice.
+2. Some connections may currently be running callbacks or sending messages.
+3. Reverse proxies may sever connections due to timeouts or network errors.
+4. Service manager shutdown budgets may expire before all connections close cleanly.
+5. Lifecycle ordering among the WebSocket container, listeners, and application resources can affect the ability to send close frames.
 
-Vì vậy, `@OnClose` nên được xem như **điểm dọn dẹp best-effort**, không phải hook có thể thay thế xử lý durable state. Với nghiệp vụ quan trọng, ghi thay đổi vào kho bền vững trước khi coi message đã xử lý xong, không chờ đến `@OnClose` để “commit” tất cả dữ liệu.
+Therefore, treat `@OnClose` as a **best-effort cleanup point**, not a hook replacing durable state handling. For critical business operations, persist changes to durable storage before considering a message processed, never waiting until `@OnClose` to “commit” everything.
 
-## 8. Trình tự shutdown có kiểm soát
+## 8. Controlled shutdown sequence
 
-Quy trình lý tưởng khi muốn ngừng một node đang phục vụ WebSocket:
+Ideal flow when taking down a node serving WebSockets:
 
 ~~~text
 RUNNING
    |
-   | 1. Bắt đầu drain có chủ đích
+   | 1. Begin intentional drain
    v
 DRAINING
    | 2. Readiness = NOT_READY
-   | 3. Ngừng cấp kết nối mới từ proxy/load balancer
-   | 4. Từ chối hoặc đóng ngay upgrade còn lọt vào
-   | 5. Gửi Close(1001, "Server maintenance") đến connection đang mở
+   | 3. Stop receiving new connections from proxy/load balancer
+   | 4. Reject or immediately close straggler upgrades
+   | 5. Send Close(1001, "Server maintenance") to open connections
    |
-   | 6. Chờ một khoảng hữu hạn cho close handshake / in-flight work
+   | 6. Wait a bounded window for close handshakes / in-flight work
    v
 STOPPING
-   | 7. Tomcat dừng Context / Connector / JVM
+   | 7. Tomcat stops Context / Connector / JVM
    v
 STOPPED
 ~~~
 
-**Thứ tự quan trọng:** Nếu đợi đến lúc Container đã gỡ endpoint rồi mới gửi Close frame, ứng dụng có thể không còn cơ hội đóng chủ động. Nên có tín hiệu drain sớm hơn lệnh shutdown thực sự.
+**Ordering matters:** if you wait until the Container has already torn down endpoints before sending Close frames, the application may no longer have a chance to close gracefully. Signal draining earlier than the actual shutdown command.
 
-“Đợi tất cả WebSocket kết thúc tự nhiên” thường không khả thi; một kết nối có thể hoạt động nhiều giờ. Luôn đặt **grace period hữu hạn** và định nghĩa rõ sau thời hạn đó sẽ đóng cưỡng bức còn sót, đồng thời client phải xử lý sự cố.
+“Wait for all WebSockets to end naturally” is rarely feasible; a connection can stay active for hours. Always enforce a **finite grace period** and define clearly that lingering connections are force-closed afterward, while clients handle recovery.
 
-Trong hệ thống có nhiều node, cập nhật từng node và xác minh những node còn lại có đủ năng lực nhận client reconnect. Đưa toàn bộ cluster về NOT_READY cùng lúc có thể tạo outage hoàn toàn.
+In multi-node systems, update nodes sequentially and verify remaining nodes have capacity for client reconnect bursts. Marking the entire cluster NOT_READY simultaneously creates a full outage.
 
-## 9. Không nhận kết nối mới khi đang drain
+## 9. Rejecting new connections while draining
 
-Readiness ở trạng thái false giúp load balancer ngừng gửi request mới, nhưng việc thay đổi này **không có hiệu lực tức thì** trên mọi proxy. Có thể vẫn có request WebSocket Upgrade đến node đang drain vì:
+Readiness returning false instructs the load balancer to stop sending new requests, yet this change **does not take effect instantaneously** across every proxy. WebSocket Upgrade requests can still reach a draining node because:
 
-- Health check chạy theo chu kỳ và có ngưỡng fail liên tiếp.
-- Proxy/service discovery chưa cập nhật backend pool.
-- Một client đang kết nối trực tiếp qua IP node.
-- Một request đã vào TCP accept queue trước khi bắt đầu drain.
+- Health checks run periodically and require consecutive failures.
+- Proxies/service discovery have not yet updated backend pools.
+- A client connects directly via node IP.
+- A request already entered the TCP accept queue before draining began.
 
-Do đó, ứng dụng cần một cơ chế **admission gate** cho WebSocket mới. Trước khi upgrade, một HTTP gateway hoặc lớp lọc phù hợp có thể trả `503 Service Unavailable` (nếu stack và thứ tự xử lý cho phép). Sau khi WebSocket handshake đã hoàn tất, callback `@OnOpen` có thể thấy trạng thái draining và chủ động gửi close frame.
+Hence the application needs an **admission gate** for new WebSockets. Prior to upgrade, an HTTP gateway or suitable filter layer can return `503 Service Unavailable` (if the stack and execution order allow). Once the WebSocket handshake completes, `@OnOpen` can observe the draining state and proactively send a close frame.
 
-Đừng khẳng định `@OnOpen` có thể đổi response đã được upgrade thành HTTP 503: khi callback được gọi, giao thức đã chuyển sang WebSocket. Trong trường hợp này, gửi close code phù hợp là giải pháp ở tầng WebSocket.
+Do not claim `@OnOpen` can turn an already-upgraded response into HTTP 503: by the time that callback executes, the protocol has already switched to WebSocket. In that case, sending an appropriate close code is the WebSocket-layer solution.
 
-Hãy kiểm thử riêng hai kịch bản: upgrade **trước** thời điểm drain và upgrade đến **sau** khi drain bắt đầu.
+Test both scenarios separately: an upgrade **before** draining starts and an upgrade arriving **after** draining begins.
 
-## 10. Theo dõi các connection đang mở theo cách thread-safe
+## 10. Tracking open connections in a thread-safe way
 
-Muốn đóng chủ động mọi connection, ứng dụng cần biết những `jakarta.websocket.Session` nào còn đang hoạt động. Một registry scoped theo web application có thể dùng `ConcurrentHashMap.newKeySet()` và flag atomic.
+To close all connections proactively, the application must know which `jakarta.websocket.Session` instances remain active. A web-application-scoped registry can use `ConcurrentHashMap.newKeySet()` and an atomic flag.
 
-Ví dụ lớp `WebSocketConnections` trong `WEB-INF/classes`:
+Example `WebSocketConnections` class in `WEB-INF/classes`:
 
 ~~~java
 package com.example.ws;
@@ -261,7 +261,7 @@ public final class WebSocketConnections {
 
         ACTIVE.add(session);
 
-        // Kiểm tra lần hai để tránh race giữa register và beginDrain.
+        // Double-check to prevent race between register and beginDrain.
         if (!ACCEPTING.get()) {
             ACTIVE.remove(session);
             return false;
@@ -290,8 +290,8 @@ public final class WebSocketConnections {
             try {
                 session.close(reason);
             } catch (IOException ignored) {
-                // Trong hệ thống thật: ghi metric/log lỗi đã kiểm soát.
-                // Không in session ID hoặc dữ liệu nhạy cảm.
+                // In real systems: record controlled error metrics/logs.
+                // Never print session IDs or sensitive data.
             }
         }
     }
@@ -304,26 +304,26 @@ public final class WebSocketConnections {
             session.close(new CloseReason(
                 CloseReason.CloseCodes.GOING_AWAY, "Server maintenance"));
         } catch (IOException ignored) {
-            // Đường đóng best-effort.
+            // Best-effort close path.
         }
     }
 }
 ~~~
 
-Những lưu ý:
+Notes:
 
-- `ConcurrentHashMap.newKeySet()` phù hợp để thêm/xóa session từ nhiều callback đồng thời.
-- `ACCEPTING` là quyết định cho phép kết nối mới; **không tự chứng minh dependency ứng dụng đã sẵn sàng**.
-- Kiểm tra lại cờ sau khi thêm vào registry để xử lý một race thông dụng.
-- `Session.close()` có thể thất bại; thao tác này không cam kết peer đã nhận close frame.
-- Registry ở đây sống trong **classloader của web application**, không chia sẻ giữa các Tomcat node và không bền qua restart.
-- Trong production, nên có log/metric về close failure, thời gian drain, số kết nối còn lại, đồng thời tránh giữ tham chiếu socket trong static class của Tomcat common library.
+- `ConcurrentHashMap.newKeySet()` safely supports concurrent adds/removes from multiple callbacks.
+- `ACCEPTING` expresses permission for new connections; **it does not by itself prove application dependencies are ready**.
+- Rechecking the flag after adding to the registry resolves a common race condition.
+- `Session.close()` can fail; calling it does not guarantee the peer received the close frame.
+- This registry lives in **the web application's classloader**, is not shared across Tomcat nodes, and does not survive restarts.
+- In production, add metrics/logs for close failures, drain duration, remaining connections, and avoid storing socket references inside static classes of Tomcat's common library.
 
-Đây là mẫu minh họa cơ chế drain cho bài học. Một triển khai quy mô lớn còn cần ngân sách thời gian, cách xử lý callback đang chạy và kiểm soát số thao tác close đồng thời để tránh ngưng trệ.
+This is an educational sample illustrating draining mechanics. A large-scale implementation also needs time budgets, handling of in-flight callbacks, and concurrency bounds on simultaneous closes to prevent stalls.
 
-## 11. Đăng ký và gỡ connection trong @ServerEndpoint
+## 11. Registering and unregistering connections in `@ServerEndpoint`
 
-Endpoint có thể phối hợp với registry như sau:
+Endpoints can integrate with the registry as follows:
 
 ~~~java
 package com.example.ws;
@@ -353,8 +353,8 @@ public class UpdatesEndpoint {
             return;
         }
 
-        // Xử lý message theo hợp đồng nghiệp vụ.
-        // Dữ liệu cần durable phải được ghi và ACK riêng.
+        // Process message per business contract.
+        // Durable data must be persisted and ACKed separately.
     }
 
     @OnClose
@@ -364,8 +364,8 @@ public class UpdatesEndpoint {
 
     @OnError
     public void onError(Session session, Throwable cause) {
-        // Không chắc @OnError đồng nghĩa @OnClose.
-        // Theo dõi lỗi; cleanup khi connection thực sự đóng.
+        // Do not assume @OnError guarantees @OnClose.
+        // Track error; clean up when connection is actually closed.
         if (session != null && !session.isOpen()) {
             WebSocketConnections.unregister(session);
         }
@@ -373,13 +373,13 @@ public class UpdatesEndpoint {
 }
 ~~~
 
-Khi drain bắt đầu, `@OnMessage` không nhận thêm công việc nghiệp vụ mới. Nhưng các request/callback **đã bắt đầu trước đó** vẫn có thể đang chạy. Chúng cần cơ chế hoàn tất hoặc hủy theo ngân sách thời gian, không chỉ đọc một `AtomicBoolean`.
+Once draining starts, `@OnMessage` accepts no new business work. However, requests/callbacks **already started earlier** may still be executing. They require completion or cancellation within a time budget, not just reading an `AtomicBoolean`.
 
-Ví dụ cũng chưa có authentication/authorization, validation payload, giới hạn message size hoặc logic subscription: đó là các lớp phải bổ sung trước khi dùng cho hệ thống thật. Đừng echo, broadcast hoặc ghi dữ liệu không tin cậy mà không kiểm tra quyền truy cập.
+The example also lacks authentication/authorization, payload validation, message size limits, or subscription logic: those layers must be added before production use. Never echo, broadcast, or persist untrusted data without checking access rights.
 
-## 12. Kết hợp với ServletContextListener
+## 12. Integrating with `ServletContextListener`
 
-Một `ServletContextListener` có thể khởi tạo flag và thực hiện dọn dẹp best-effort khi Context dừng:
+A `ServletContextListener` can initialize the flag and perform best-effort cleanup when Context stops:
 
 ~~~java
 package com.example.ws;
@@ -403,43 +403,43 @@ public class WebSocketLifecycle implements ServletContextListener {
 }
 ~~~
 
-Ưu điểm là registry gắn với vòng đời ứng dụng và có một phương án dọn dẹp khi Context stop. Nhưng **chỉ dùng `contextDestroyed()` là chưa đủ cho graceful drain**: lúc callback chạy, container có thể đã tiến hành đóng một số WebSocket connection, proxy có thể đã cắt kết nối, và không còn ngân sách thời gian để chờ close handshake.
+The benefit is tying the registry to the application lifecycle and having a fallback cleanup when Context stops. However, **relying solely on `contextDestroyed()` is insufficient for graceful draining**: by the time it runs, the container may have already started closing some WebSockets, proxies may have dropped connections, and no time budget remains to wait for close handshakes.
 
-Với deployment có kiểm soát, nên có một tín hiệu trước shutdown gọi `beginDrain()` **sớm hơn** thông qua cơ chế nội bộ được bảo vệ (orchestrator, lifecycle controller hoặc admin API hạn chế nghiêm ngặt). Listener chỉ là lớp dự phòng.
+For controlled deployments, trigger `beginDrain()` **earlier** via a protected internal mechanism (orchestrator, lifecycle controller, or strictly restricted admin API). The listener serves purely as a backstop.
 
-Nếu tạo một API kiểu `POST /internal/drain`, phải giới hạn bằng mạng nội bộ, authentication/authorization phù hợp, CSRF policy theo mô hình gọi và audit. Không để client Internet có thể kích hoạt drain toàn bộ node.
+If exposing an API like `POST /internal/drain`, restrict it to internal networks, enforce authentication/authorization, apply CSRF policies matching the caller model, and audit calls. Never allow Internet clients to trigger node-wide draining.
 
-## 13. Race condition: drain và mở connection cùng lúc
+## 13. Race condition: draining and opening a connection simultaneously
 
-Xem hai luồng:
+Consider two threads:
 
 ~~~text
 Thread A: @OnOpen                     Thread B: beginDrain()
-  kiểm tra ACCEPTING == true            |
+  checks ACCEPTING == true              |
   |                                     |
   |                                     ACCEPTING = false
   ACTIVE.add(session)                   |
-  kiểm tra ACCEPTING lần hai            |
-  -> false, reject & close              duyệt ACTIVE và đóng
+  checks ACCEPTING a second time        |
+  -> false, reject & close              iterates ACTIVE and closes
 ~~~
 
-Nếu chỉ kiểm tra flag **một lần trước khi add**, có thể có session được thêm sau khi thread drain đã duyệt xong, rồi còn mở khi toàn bộ Context chuẩn bị dừng. Kiểm tra sau khi add giúp giảm race phổ biến đó.
+If you check the flag **only once before adding**, a session can be added right after the drain thread finishes iterating, remaining open as the whole Context prepares to stop. Rechecking after adding closes that common race.
 
-Tuy nhiên, bài toán kết thúc hoàn toàn còn gồm:
+Still, complete termination also involves:
 
-- Các callback `@OnMessage` đang chạy.
-- Các phép gửi bất đồng bộ vẫn nằm trong queue.
-- Những session đã nhận close nhưng chưa hoàn tất handshake.
-- Tài nguyên theo user/channel đang được dọn dẹp.
-- Tín hiệu dừng có thể bị gọi nhiều lần từ orchestrator và Context listener.
+- Running `@OnMessage` callbacks.
+- Asynchronous sends sitting in queues.
+- Sessions that received close yet haven't finished the handshake.
+- Per-user/channel resources being cleaned up.
+- Stop signals arriving multiple times from orchestrator and Context listener.
 
-`beginDrain()` nên **idempotent**: gọi hai lần không tạo tác dụng nguy hiểm. Cờ ACCEPTING=false và việc close lặp lại với kiểm tra isOpen là nền tảng, nhưng một hệ thống có tải lớn vẫn cần logic phù hợp cho các thao tác gửi, queue và resource cleanup.
+`beginDrain()` should be **idempotent**: calling it twice causes no harmful side effects. Setting `ACCEPTING=false` and repeating closes with `isOpen` checks forms the foundation, while high-load systems also need clean handling for in-flight sends, queues, and resource cleanup.
 
-Không nên chờ vô hạn bằng một vòng lặp `while(activeCount() != 0)` trong callback lifecycle. Hãy đặt deadline và để service manager có thể hoàn thành quá trình dừng.
+Never wait indefinitely in a `while(activeCount() != 0)` loop inside a lifecycle callback. Enforce a deadline so the service manager can finish stopping.
 
-## 14. Readiness và drain phải đồng bộ
+## 14. Readiness and drain must stay synchronized
 
-Một health endpoint có thể phản ánh admission state, ví dụ:
+A health endpoint can reflect admission state, for example:
 
 ~~~java
 package com.example.ws;
@@ -469,37 +469,37 @@ public class ReadinessServlet extends HttpServlet {
 }
 ~~~
 
-Ở ví dụ này, READY chỉ phản ánh **ứng dụng cho phép tiếp nhận WebSocket mới**. Trong production, cần kết hợp với trạng thái bootstrap và dependency thiết yếu. Không để listener đánh dấu ACCEPTING=true quá sớm rồi trả READY khi database hoặc message broker cần thiết chưa khởi tạo.
+In this example, READY only reflects whether **the app permits new WebSocket connections**. In production, combine it with bootstrap status and critical dependencies. Never let the listener set `ACCEPTING=true` too early and return READY before required databases or message brokers have initialized.
 
-Một trình tự deployment phù hợp:
+A sound deployment sequence:
 
-1. Node mới startup, readiness ban đầu NOT_READY.
-2. Khởi tạo ứng dụng hoàn tất, bật tiếp nhận và readiness READY.
-3. Node cũ bắt đầu drain, readiness chuyển NOT_READY **trước** stop.
-4. Proxy ngừng chuyển kết nối mới tới node cũ sau thời gian propagation.
-5. Node cũ chủ động close WebSocket, chờ hữu hạn, rồi stop.
+1. New node starts up, initial readiness NOT_READY.
+2. Application initialization finishes, enables admission, and flips readiness to READY.
+3. Old node begins draining, flipping readiness to NOT_READY **before** stopping.
+4. Proxy stops sending new connections to the old node after propagation delay.
+5. Old node proactively closes WebSockets, waits boundedly, then stops.
 
-Đừng nhầm liveness với readiness. Khi node đang drain, JVM vẫn khỏe và liveness nên có thể thành công; không nên làm orchestrator restart node chỉ vì readiness chuyển false theo chủ đích.
+Do not confuse liveness with readiness. While draining, the JVM remains healthy so liveness should succeed; never let the orchestrator restart a node merely because readiness intentionally flipped false.
 
-## 15. WebSocket close frame có phải thông báo “server sẽ quay lại” không?
+## 15. Is a WebSocket close frame a “server will return” notice?
 
-Một close code `1001` hoặc `1012` cho client biết kết nối kết thúc, nhưng không cam kết:
+A close code `1001` or `1012` tells the client the connection ended, yet makes no guarantees about:
 
-- Khi nào instance hoặc cluster sẽ phục vụ lại.
-- Client reconnect đến đúng node cũ.
-- Session server-side hoặc subscription state còn tồn tại.
-- Message đang gửi được xử lý thành công.
-- Client tự động dùng exponential backoff.
+- When the instance or cluster will serve again.
+- Whether the client will reconnect to the same old node.
+- Whether server-side sessions or subscription state survive.
+- Whether in-flight messages were processed successfully.
+- Whether the client automatically applies exponential backoff.
 
-Nếu muốn hỗ trợ trải nghiệm tốt hơn, ứng dụng có thể gửi **một message ở tầng nghiệp vụ** như `{"type":"server_draining"}` trước khi close. Nhưng message đó cũng không được bảo đảm đến client nếu không có acknowledgment, và có nguy cơ bị trễ sau queue.
+To improve user experience, the application can send a **business-layer message** such as `{"type":"server_draining"}` before closing. Still, that message has no delivery guarantee without acknowledgement and risks sitting behind a send queue.
 
-Đối với dữ liệu cần độ tin cậy, hãy dùng protocol ứng dụng có message ID, sequence và ACK; message báo drain chỉ là tín hiệu giúp client quyết định reconnect sớm, không thay thế lưu trạng thái bền vững.
+For reliable data, use an application protocol with message IDs, sequences, and ACKs; drain notices merely hint clients to reconnect early rather than replacing durable persistence.
 
-Không đưa server IP nội bộ, node secret, access token hoặc chi tiết triển khai vào close reason. Dữ liệu gửi cho browser phải được coi là có thể quan sát công khai bởi người dùng.
+Never put internal server IPs, node secrets, access tokens, or implementation details inside close reasons. Data sent to browsers must be treated as publicly visible to users.
 
-## 16. Gửi message và backpressure trong lúc shutdown
+## 16. Message sending and backpressure during shutdown
 
-Một WebSocket server có thể vẫn đang phát stream dữ liệu khi nhận tín hiệu drain:
+A WebSocket server may still be streaming data when it receives a drain signal:
 
 ~~~text
 Producer -> outbound queue -> WebSocket Session -> Proxy -> Client
@@ -508,32 +508,32 @@ Producer -> outbound queue -> WebSocket Session -> Proxy -> Client
                 beginDrain()
 ~~~
 
-Nếu chỉ gọi `Session.close()` mà không xử lý queue, một số message có thể bị mất, bị gửi sau khi close bắt đầu hoặc gây exception. Chính sách phù hợp tùy ý nghĩa dữ liệu:
+Merely calling `Session.close()` without handling queues can drop messages, trigger sends after close started, or throw exceptions. Appropriate policy depends on data semantics:
 
-- **Notification không quan trọng:** có thể drop khi drain, client tải snapshot mới sau reconnect.
-- **Event cần xử lý ít nhất một lần:** ghi vào durable queue/log trước, có ID/ACK và replay.
-- **Lệnh giao dịch:** cần transaction/idempotency; không lấy WebSocket send-complete làm bằng chứng nghiệp vụ đã commit.
-- **Stream tốc độ cao:** dừng producer, giới hạn queue, đóng stream trong deadline và đo số message bị drop.
+- **Non-critical notifications:** can be dropped during drain; clients pull a fresh snapshot after reconnect.
+- **At-least-once events:** persist to a durable queue/log first, with IDs/ACKs and replay.
+- **Transactional commands:** require transactions/idempotency; never treat WebSocket send-complete as business commit proof.
+- **High-rate streams:** stop producers, bound queues, close streams within deadline, and count dropped messages.
 
-WebSocket BasicRemote/AsyncRemote có mô hình gửi khác nhau; send bất đồng bộ có callback/timeout riêng. Đừng giả định việc enqueue send đã nghĩa là peer nhận message. Việc đóng connection đồng thời với gửi cũng cần serialization/concurrency theo API đang dùng.
+WebSocket BasicRemote/AsyncRemote have different send models; asynchronous sends have their own callbacks/timeouts. Never assume enqueuing a send means the peer received the message. Closing connections concurrently with active sends also requires serialization/concurrency management per your chosen API.
 
-Khi hệ thống bị overload, không đợi queue vô hạn hoặc nhân số thread gửi đóng hàng chục nghìn socket mà không có giới hạn. Có thể đóng theo batch và đo thời gian nếu cần, nhưng deadline shutdown phải rõ ràng.
+Under overload, do not wait on queues indefinitely or spawn unbounded threads to close tens of thousands of sockets. Close in batches and measure elapsed time if needed, keeping the shutdown deadline firm.
 
-## 17. Timeout, ping/pong và kết nối “mồ côi”
+## 17. Timeouts, ping/pong, and “orphaned” connections
 
-Mạng có thể đứt mà một đầu chưa biết; đặc biệt qua NAT, firewall hoặc proxy. Nếu không có cơ chế phát hiện, registry có thể giữ connection được cho là mở quá lâu.
+Networks can drop without one side knowing, especially across NAT, firewalls, or proxies. Without detection, registries can retain stale connections considered open far too long.
 
-Các lớp timeout liên quan:
+Relevant timeout layers:
 
-| Cơ chế | Mục đích | Lưu ý |
+| Mechanism | Purpose | Notes |
 |---|---|---|
-| WebSocket idle timeout | Đóng connection không có hoạt động theo policy container | Cần kiểm tra semantics và giá trị cấu hình |
-| WebSocket Ping/Pong | Phát hiện peer còn phản hồi và giữ connection qua proxy phù hợp | Có timeout/heartbeat ở tầng ứng dụng |
-| Proxy read/idle timeout | Giới hạn thời gian không có dữ liệu giữa proxy và backend | Có thể đóng WebSocket trước server |
-| TCP keepalive | Kiểm tra sức khỏe kết nối TCP ở cấp hệ điều hành | Thường không đủ nhanh/chi tiết cho SLO ứng dụng |
-| Application heartbeat | Ghi nhận client/subscription còn có ý nghĩa | Không được triển khai bằng truy vấn nặng |
+| WebSocket idle timeout | Closes inactive connections per container policy | Verify semantics and configured values |
+| WebSocket Ping/Pong | Detects peer responsiveness and keeps connections alive through suitable proxies | Pair with application-layer timeouts/heartbeats |
+| Proxy read/idle timeout | Bounds quiet intervals between proxy and backend | Can close WebSockets before the server does |
+| TCP keepalive | Checks TCP connection health at the OS level | Usually too slow/coarse for app SLOs |
+| Application heartbeat | Confirms client/subscription remains meaningful | Must not run heavy queries |
 
-Jakarta WebSocket API có `Session.setMaxIdleTimeout(long)` với đơn vị mili giây:
+Jakarta WebSocket API has `Session.setMaxIdleTimeout(long)` in milliseconds:
 
 ~~~java
 @OnOpen
@@ -542,15 +542,15 @@ public void onOpen(Session session) {
 }
 ~~~
 
-Đoạn riêng lẻ này chỉ minh họa API; trong endpoint thực phải **kết hợp** với đăng ký registry và kiểm tra drain đã trình bày ở trên, không thay thế callback `@OnOpen` nguyên mẫu bằng một callback thứ hai.
+This standalone snippet illustrates the API only; in a real endpoint it must be **combined** with registry registration and drain checks shown above, rather than replacing the full `@OnOpen` callback with a second callback.
 
-Timeout 15 phút là giá trị minh họa. Nếu ứng dụng có khoảng im lặng dài theo thiết kế, điều chỉnh chính sách heartbeat và timeout. Không tắt timeout vô hạn chỉ để giấu việc client không được reconnect đúng cách.
+The 15-minute timeout is illustrative. If the application has intentional long quiet periods, tune heartbeats and timeouts. Never disable timeouts to infinity just to hide broken client reconnect logic.
 
-Khi shutdown, không trông chờ đợi idle timeout kết thúc mọi connection; hãy chủ động đóng theo deadline.
+At shutdown, never wait for idle timeouts to expire every connection; proactively close within a deadline.
 
-## 18. Client phải tự reconnect có kiểm soát
+## 18. Clients must reconnect in a controlled manner
 
-Browser WebSocket API phát sự kiện `close`, nhưng **không tự động reconnect**. Ứng dụng frontend cần xây dựng trạng thái kết nối:
+The browser WebSocket API emits a `close` event, yet **does not automatically reconnect**. Frontend applications must maintain a connection state machine:
 
 ~~~text
 DISCONNECTED
@@ -568,21 +568,21 @@ WAIT_BACKOFF <----------- DISCONNECTED
 CONNECTING
 ~~~
 
-Yêu cầu:
+Requirements:
 
-1. Có timeout/điều kiện cho mỗi lần connect, không loop liên tục.
-2. Dùng exponential backoff với jitter để hàng nghìn client không reconnect cùng lúc.
-3. Giới hạn backoff tối đa; có thể đặt giới hạn số lần thử tùy ứng dụng.
-4. Dừng reconnect khi user logout, chuyển trang hoặc ứng dụng không còn cần connection.
-5. Làm mới token/cookie xác thực theo policy, không dùng lại token hết hạn vô hạn.
-6. Sau reconnect, tái đăng ký subscription và đồng bộ trạng thái cần thiết.
-7. Nếu client có nhiều tab, cân nhắc số WebSocket connection trên mỗi user.
+1. Enforce timeouts/guards on every connect attempt; never loop continuously.
+2. Use exponential backoff with jitter so thousands of clients do not reconnect in lockstep.
+3. Cap maximum backoff; optionally cap total retry attempts per app needs.
+4. Stop reconnecting when the user logs out, navigates away, or the app no longer needs the connection.
+5. Refresh authentication tokens/cookies per policy; never reuse expired tokens indefinitely.
+6. After reconnecting, resubscribe and resynchronize required state.
+7. If a user opens multiple tabs, consider total WebSocket connections per user.
 
-Trong production có hàng chục nghìn client, một lần restart node có thể khiến nhiều kết nối đồng thời bị đóng. Nếu tất cả client reconnect ngay lập tức, **reconnect storm** có thể làm node mới quá tải dù CPU đang nhàn trước đó.
+In production with tens of thousands of clients, a single node restart can drop many connections simultaneously. If every client reconnects instantly, a **reconnect storm** can overwhelm fresh nodes even when CPU was previously idle.
 
-## 19. Ví dụ JavaScript reconnect với backoff và jitter
+## 19. JavaScript reconnect example with backoff and jitter
 
-Mẫu đơn giản cho frontend; để dễ hiểu, ví dụ chưa bao gồm token refresh, subscription hoặc thông báo UI:
+Simple frontend pattern; for readability, this example omits token refresh, subscriptions, or UI notices:
 
 ~~~javascript
 const url = "wss://shop.example.com/shop/ws/updates";
@@ -599,18 +599,18 @@ function connect() {
     socket.onopen = () => {
         retry = 0;
         console.info("WebSocket connected");
-        // Gửi yêu cầu subscribe/khôi phục cursor nếu cần.
+        // Send subscribe/cursor recovery request if needed.
     };
 
     socket.onmessage = (event) => {
-        // Kiểm tra schema, sequence và phân loại message.
+        // Validate schema, sequence, and classify message.
         console.info("WebSocket event received");
     };
 
     socket.onclose = (event) => {
         if (stopped) return;
 
-        // Không tự động retry mọi trường hợp vi phạm chính sách.
+        // Do not automatically retry all policy-violation closures.
         if (event.code === 1008) {
             console.warn("Policy violation; user action required");
             return;
@@ -622,8 +622,8 @@ function connect() {
     };
 
     socket.onerror = () => {
-        // Browser thường không cung cấp chi tiết mạng đầy đủ.
-        // onclose sẽ điều phối retry để tránh lập lịch hai lần.
+        // Browsers normally omit full network failure details.
+        // onclose coordinates retries to avoid scheduling twice.
     };
 }
 
@@ -634,7 +634,7 @@ function stop() {
     if (socket &&
         (socket.readyState === WebSocket.OPEN ||
          socket.readyState === WebSocket.CONNECTING)) {
-        // close() trong CONNECTING có thể có hành vi riêng theo browser.
+        // close() during CONNECTING may behave differently across browsers.
         socket.close(1000, "Client leaving");
     }
 }
@@ -642,22 +642,22 @@ function stop() {
 connect();
 ~~~
 
-Trong một frontend thật:
+In a real frontend:
 
-- Không in `event.data` hoặc cookie/token nhạy cảm vào log.
-- Đảm bảo chỉ có một reconnect timer; tránh tạo hai WebSocket khi event đua nhau.
-- Có trạng thái UI offline/reconnecting và cơ chế hủy khi component bị unmount.
-- Với close `1001` hoặc `1012` có thể reconnect theo policy, nhưng không retry vô hạn khi nhận lỗi authentication/authorization.
-- Nếu tab bị ẩn hoặc thiết bị offline, có thể tạm trì hoãn retries.
-- Kiểm tra khả năng gửi message trước khi gọi `socket.send()`, không giả định readyState luôn OPEN.
+- Never print `event.data` or sensitive cookies/tokens into logs.
+- Guarantee only one reconnect timer exists; prevent racing events from spawning two WebSockets.
+- Maintain offline/reconnecting UI state and cancel on component unmount.
+- Codes `1001` or `1012` can reconnect per policy, yet never retry infinitely on authentication/authorization failures.
+- If a tab is hidden or the device is offline, defer retries.
+- Verify sending readiness before calling `socket.send()`, never assuming `readyState` stays `OPEN`.
 
-Ví dụ có backoff ngẫu nhiên đơn giản để giảm đồng bộ. Với hệ thống có nhiều client, có thể cần thêm giới hạn tổng thời gian retry, jitter loại khác, thông tin backoff từ server và cơ chế circuit breaker.
+The example uses simple random backoff to desynchronize clients. High-scale systems may add total retry duration caps, different jitter strategies, server-provided backoff hints, and circuit breakers.
 
-## 20. Kết nối lại không đồng nghĩa khôi phục message
+## 20. Reconnecting does not mean message recovery
 
-WebSocket transport không tự lưu lại những message đã bị mất lúc socket ngắt. Nếu server gửi event `#104` trong lúc client rớt mạng và client chỉ nhận đến `#103`, việc reconnect thành công **không làm event #104 tự xuất hiện trở lại**.
+WebSocket transport does not store messages lost while the socket was down. If the server sends event `#104` while the client dropped offline after `#103`, reconnecting successfully **does not magically make event #104 reappear**.
 
-Một protocol nghiệp vụ nên có thể hỗ trợ:
+A business protocol should support:
 
 ~~~json
 {
@@ -672,7 +672,7 @@ Một protocol nghiệp vụ nên có thể hỗ trợ:
 }
 ~~~
 
-Client ghi nhận sequence/event ID đã xử lý và gửi yêu cầu resume:
+The client tracks the last processed sequence/event ID and requests resume:
 
 ~~~json
 {
@@ -682,39 +682,39 @@ Client ghi nhận sequence/event ID đã xử lý và gửi yêu cầu resume:
 }
 ~~~
 
-Server đọc durable event log hoặc snapshot từ nguồn có thẩm quyền rồi gửi lại các event còn thiếu. Nếu retention đã hết, server có thể yêu cầu client tải snapshot mới và tiếp tục từ cursor mới.
+The server reads a durable event log or snapshot from an authoritative store and replays missing events. If retention has expired, the server can instruct the client to fetch a new snapshot and continue from the new cursor.
 
-Một số nguyên tắc:
+Principles:
 
-- Sequence phải có phạm vi xác định (theo stream, partition, user hay aggregate).
-- Dedupe các event được gửi lại để tránh xử lý trùng.
-- Chỉ trả dữ liệu sau khi xác thực/kiểm tra quyền subscription.
-- Dùng idempotency cho thao tác có side effect.
-- Không coi số message được `sendText` là số message đã được client xử lý.
+- Sequences must have a well-defined scope (per stream, partition, user, or aggregate).
+- Deduplicate replayed events to prevent double processing.
+- Return data only after authenticating/checking subscription permissions.
+- Use idempotency for operations with side effects.
+- Never treat the number of `sendText` calls as the number of client-processed messages.
 
-Đặc biệt, gửi close frame 1001 không bảo đảm các message outbound ngay trước đó đã được client nhận. Độ bền phải nằm ở giao thức ứng dụng/kho dữ liệu, không nằm ở thủ tục đóng transport.
+Specifically, sending close frame 1001 does not guarantee immediately preceding outbound messages reached the client. Durability belongs in the application protocol/data store, not the transport close procedure.
 
-## 21. HttpSession và WebSocket Session sau redeploy
+## 21. `HttpSession` and WebSocket Session after redeploy
 
-Hai trạng thái cần phân biệt:
+Distinguish these two states:
 
-| Loại trạng thái | Thuộc thành phần nào | Qua redeploy/restart |
+| State type | Belongs to | Across redeploy/restart |
 |---|---|---|
-| `jakarta.websocket.Session` | Kết nối WebSocket đang mở | Kết nối không thể “chuyển” nguyên trạng sang JVM khác |
-| `jakarta.servlet.http.HttpSession` | Session quản lý bởi Servlet container | Có thể được lưu/khôi phục trong điều kiện Manager hỗ trợ |
-| Subscription list trong heap | Application/endpoint/service | Mất khi classloader/process bị gỡ nếu không có store |
-| Cursor/sequence trong durable store | Database/message broker/event store | Có thể đọc lại sau restart nếu store còn và schema tương thích |
-| Cookie `JSESSIONID` | Client | Có thể vẫn tồn tại, nhưng không tạo lại WebSocket cũ |
+| `jakarta.websocket.Session` | Open WebSocket connection | Connection cannot be “moved” intact to another JVM |
+| `jakarta.servlet.http.HttpSession` | Session managed by Servlet container | May be persisted/restored when Manager supports it |
+| Subscription list in heap | Application/endpoint/service | Lost when classloader/process unloads without a store |
+| Cursor/sequence in durable store | Database/message broker/event store | Readable after restart if store persists and schema is compatible |
+| `JSESSIONID` cookie | Client | May still exist, yet does not recreate the old WebSocket |
 
-Với WebSocket, browser phải **thiết lập một kết nối mới** sau restart. Ngay cả khi HttpSession được Tomcat phục hồi, socket cũ không thể tiếp tục từ TCP sequence trước đó.
+With WebSocket, the browser must **establish a new connection** after a restart. Even if Tomcat restores `HttpSession`, the old socket cannot resume from its prior TCP sequence.
 
-Nếu cần duy trì danh sách room hoặc subscription, client phải subscribe lại hoặc server tải quyền/subscription từ store sau handshake mới. Kiểm tra authorization lại; không coi route/cookie cũ là bằng chứng vô điều kiện cho mọi subscription.
+To preserve room lists or subscriptions, clients must resubscribe or the server must reload permissions/subscriptions from a store after the new handshake. Re-check authorization; never treat old routes/cookies as unconditional proof for every subscription.
 
-Trong Tomcat 9 dùng API `javax.websocket`/`javax.servlet`, còn Tomcat Jakarta dùng namespace `jakarta.*`. Tương thích class/serialization khi nâng WAR cũng là vấn đề khác với reconnect.
+Tomcat 9 uses `javax.websocket`/`javax.servlet` APIs, while Tomcat Jakarta uses the `jakarta.*` namespace. Class/serialization compatibility when upgrading a WAR is also separate from reconnects.
 
-## 22. Load balancer và kết nối đã nâng cấp
+## 22. Load balancers and upgraded connections
 
-Sau WebSocket handshake, một kết nối thường được proxy giữ tới **một backend** đến khi đóng. Không thể chuyển một WebSocket connection đang mở sang một backend khác chỉ bằng thay đổi thuật toán load balancing.
+After the WebSocket handshake, a connection is typically held by the proxy to **one backend** until closed. You cannot move an open WebSocket connection to another backend simply by changing load-balancing algorithms.
 
 ~~~text
 Browser ---- WebSocket #1 ----> Proxy ----> Tomcat A
@@ -726,52 +726,52 @@ Browser ---- WebSocket #1 ----> Proxy ----> Tomcat A
                         depending on infrastructure.
 ~~~
 
-Health check có thể ngừng cấp kết nối mới cho A, nhưng **không nhất thiết** cắt ngay các WebSocket connection cũ. Một số load balancer có thời gian connection draining/termination timeout; một số proxy có cách xử lý riêng khi upstream bị stop.
+Health checks can stop routing new connections to A, yet **do not necessarily** sever existing WebSocket connections immediately. Some load balancers have connection-draining/termination timeouts; some proxies handle stopped upstreams in product-specific ways.
 
-Vì vậy cần hai phần:
+Thus two parts are required:
 
-1. **Routing drain:** ngừng cấp kết nối mới.
-2. **Connection drain:** ứng dụng hoặc proxy chủ động kết thúc kết nối đã nâng cấp trong ngân sách hữu hạn.
+1. **Routing drain:** stop sending new connections.
+2. **Connection drain:** application or proxy proactively ends upgraded connections within a finite budget.
 
-Nếu chỉ làm bước 1, rolling deployment có thể chờ mãi các connection cũ. Nếu chỉ làm bước 2, client reconnect có thể bị gửi lại đúng node đang dừng. Hai bước phải phối hợp.
+Doing only step 1 lets rolling deployments wait forever on old connections. Doing only step 2 risks sending reconnecting clients straight back to the shutting-down node. Both steps must work together.
 
-## 23. Sticky session không chuyển được WebSocket đang mở
+## 23. Sticky sessions cannot migrate an open WebSocket
 
-`jvmRoute` và sticky session giúp định tuyến các HTTP/WebSocket **handshake mới** hoặc request sau đó đến backend mong muốn. Chúng không “di chuyển” một TCP connection đã nâng cấp.
+`jvmRoute` and sticky sessions route **new** HTTP/WebSocket handshakes or subsequent HTTP requests to a preferred backend. They do not “migrate” an already-upgraded TCP connection.
 
-Ví dụ:
+Example:
 
-- Kết nối `WS#1` đang mở trên Tomcat A.
-- Tomcat A bắt đầu drain và gửi close 1001.
-- Browser reconnect tạo `WS#2`.
-- Proxy quyết định backend mới (có thể B); nếu cookie/route vẫn trỏ A, cần failover policy.
-- Tomcat B cần khôi phục identity, subscription và event cursor từ nguồn phù hợp.
+- Connection `WS#1` is open on Tomcat A.
+- Tomcat A starts draining and sends close 1001.
+- Browser reconnects, creating `WS#2`.
+- Proxy picks a new backend (maybe B); if affinity cookies/routes still point to A, failover policies must override.
+- Tomcat B must restore identity, subscriptions, and event cursors from appropriate sources.
 
-Nếu state chỉ nằm trong heap A, B không thể biết đầy đủ các subscription cũ. Một hệ thống muốn reconnect không mất thông tin cần thiết kế state sharing hoặc yêu cầu client gửi lại subscription/sequence.
+If state lived only in A's heap, B cannot know all old subscriptions. Systems expecting lossless reconnects must design state sharing or require clients to resend subscriptions/sequences.
 
-Trong autoscaling, route ID không nên phụ thuộc duy nhất vào một Pod đã biến mất. Không để retry của client bị khóa cứng vào node không còn READY vì cookie affinity cũ.
+In autoscaling, route IDs must not depend permanently on a vanished Pod. Never let client retries stay pinned to a non-READY node because of stale affinity cookies.
 
-## 24. Tomcat WAR redeploy và classloader
+## 24. Tomcat WAR redeploy and classloaders
 
-Khi một WAR được redeploy, Tomcat dừng Context cũ và tạo vòng đời cho phiên bản mới. Những endpoint WebSocket, listener và static registry thuộc classloader ứng dụng cũ sẽ không còn là nền tảng để tiếp tục kết nối.
+When a WAR is redeployed, Tomcat stops the old Context and creates a new lifecycle for the updated version. WebSocket endpoints, listeners, and static registries belonging to the old application classloader can no longer continue serving connections.
 
-Điều cần lưu ý:
+Key precautions:
 
-- Không mong WebSocket connection sống qua lần thay classloader của Context.
-- Không giữ tham chiếu `jakarta.websocket.Session` trong singleton/JAR đặt tại `$CATALINA_BASE/lib` tồn tại lâu hơn webapp; có thể gây **classloader leak**.
-- Không để custom thread, scheduled executor hoặc timer của ứng dụng tiếp tục chạy khi Context đã stop.
-- Đóng publisher/subscriber, listener với message broker và các tài nguyên liên quan khi drain.
-- Kiểm tra Tomcat logs về thread leak, classloader retention, endpoint close errors và các worker chưa dừng.
+- Never expect WebSocket connections to survive a Context classloader reload.
+- Never store `jakarta.websocket.Session` references in singletons/JARs in `$CATALINA_BASE/lib` that outlive the webapp; this causes **classloader leaks**.
+- Never let custom threads, scheduled executors, or application timers keep running once Context stops.
+- Close publishers/subscribers, message broker listeners, and related resources during drain.
+- Inspect Tomcat logs for thread leaks, classloader retention, endpoint close errors, and unstopped workers.
 
-Cấu hình `autoDeploy=true` có thể khiến thay WAR trên đĩa kích hoạt redeploy khi Tomcat đang chạy. Nếu chưa drain WebSocket trước đó, kết nối có thể bị cắt bất ngờ. Đối với ứng dụng có nhiều connection dài hạn, nên dùng quy trình rollout có kiểm soát thay vì copy WAR trực tiếp vào appBase trong lúc đang phục vụ.
+Enabling `autoDeploy=true` can cause replacing a WAR on disk to trigger a redeploy while Tomcat is running. Without prior WebSocket draining, connections are severed abruptly. For apps with many long-lived connections, use controlled rollout pipelines instead of copying WARs directly into `appBase` under live traffic.
 
-Nếu chỉ sửa một JSP hoặc resource rồi làm reload Context, cần xem đây cũng là một sự kiện có thể ảnh hưởng WebSocket; không giả định reload sẽ giữ được các kết nối WebSocket cũ.
+Even editing a JSP or resource and triggering a Context reload affects WebSockets; never assume reloads preserve old WebSocket connections.
 
-## 25. Đóng kết nối trong Kubernetes
+## 25. Closing connections in Kubernetes
 
-Với Tomcat chạy trong Pod, dừng thường liên quan đến endpoint removal, `preStop`, SIGTERM và `terminationGracePeriodSeconds`. Các sự kiện không bảo đảm mọi hệ thống edge/load balancer cùng cập nhật ngay lập tức.
+For Tomcat running in Pods, shutdown typically involves endpoint removal, `preStop`, SIGTERM, and `terminationGracePeriodSeconds`. Events do not guarantee all edge/load-balancer systems update instantaneously.
 
-Một trình tự mong muốn:
+Desired sequence:
 
 ~~~text
 Deployment controller requests Pod termination
@@ -794,9 +794,9 @@ SIGTERM and Tomcat graceful stop
 Grace period expires -> forced termination if not finished
 ~~~
 
-Kubernetes có quy tắc cụ thể về thứ tự/timing của lifecycle hook và tín hiệu TERM: ngân sách grace bắt đầu liên quan đến lúc Pod bắt đầu termination, **bao gồm cả thời gian chạy preStop**. Vì vậy, không cộng thời gian preStop và grace period như hai ngân sách độc lập.
+Kubernetes enforces specific rules on lifecycle hook timing and TERM signals: the grace budget begins around when Pod termination starts, **including `preStop` execution time**. Therefore, do not add `preStop` duration and grace period as two independent budgets.
 
-Ví dụ fragment cấu hình (script được giả định do dự án cung cấp và bảo vệ):
+Example config fragment (script assumed provided and secured by the project):
 
 ~~~yaml
 spec:
@@ -813,33 +813,33 @@ spec:
               - /opt/app/bin/start-drain-and-wait.sh
 ~~~
 
-Script `start-drain-and-wait.sh` là **placeholder**, chưa được cung cấp trong bài; để chạy thật, nó phải tồn tại trong image, có quyền thực thi và gọi cơ chế drain nội bộ được xác thực, sau đó chờ theo deadline. Không tự tạo một HTTP endpoint drain public để script có thể gọi dễ dàng.
+The `start-drain-and-wait.sh` script is a **placeholder**, not supplied in this lesson; to run in practice, it must exist in the image, be executable, invoke an authenticated internal drain mechanism, and wait up to a deadline. Never expose a public HTTP drain endpoint just so the script can call it easily.
 
-Thời gian 45 giây là ví dụ; cần đo thực tế proxy propagation, số connection, chi phí close và thời gian JVM stop để chọn ngân sách. WebSocket kéo dài hàng giờ không thể được giữ nguyên chỉ bằng tăng terminationGracePeriodSeconds lên rất lớn.
+45 seconds is illustrative; measure real proxy propagation, connection count, close overhead, and JVM stop duration to pick your budget. Multi-hour WebSockets cannot be preserved indefinitely simply by setting a huge `terminationGracePeriodSeconds`.
 
-## 26. Docker, systemd và service manager
+## 26. Docker, systemd, and service managers
 
-Trên VM/service manager, một đợt bảo trì có thể dùng quy trình:
+On VMs/service managers, maintenance can follow this flow:
 
-1. Đặt node thành DRAINING qua orchestrator hoặc kênh vận hành nội bộ được bảo vệ.
-2. Chờ proxy/LB không cấp kết nối mới.
-3. Chủ động close WebSocket trong thời gian hữu hạn.
-4. Gửi lệnh stop bình thường tới Tomcat.
-5. Chờ log xác nhận Context và process ngừng.
-6. Nếu quá deadline, service manager có thể kill cưỡng bức theo policy.
+1. Mark the node DRAINING via orchestrator or a protected internal operations channel.
+2. Wait for proxy/LB to stop routing new connections.
+3. Proactively close WebSockets within a bounded window.
+4. Send normal stop command to Tomcat.
+5. Wait for logs confirming Context and process shutdown.
+6. If past deadline, the service manager may force-kill per policy.
 
-Với systemd, `TimeoutStopSec` có thể ảnh hưởng thời gian service có để dừng. Với Docker, `docker stop` hoặc runtime tương ứng có timeout riêng trước khi gửi SIGKILL. Những tham số này phải được xem cùng thời gian drain; **tăng timeout của service manager không tự bổ sung logic close WebSocket**.
+With systemd, `TimeoutStopSec` governs how long the service gets to stop. With Docker, `docker stop` or the container runtime has a timeout before sending SIGKILL. Align these settings with drain duration; **raising a service manager timeout does not automatically add WebSocket close logic**.
 
-Trong Windows service, container runtime hoặc cloud orchestrator, tên tín hiệu/đường quản lý stop có thể khác; nguyên tắc vẫn là **drain trước, dừng tiến trình sau**.
+In Windows services, container runtimes, or cloud orchestrators, signal names/stop hooks may differ; the principle remains **drain first, stop process second**.
 
-Nếu quy trình rollout không thể gửi thông điệp drain trước shutdown, client reconnect an toàn là yêu cầu bắt buộc vì kết nối có thể kết thúc bất thường.
+If a rollout mechanism cannot send drain notices before shutdown, safe client reconnection is mandatory since connections can end abnormally.
 
-## 27. Reverse proxy cần cấu hình hỗ trợ WebSocket
+## 27. Reverse proxies must be configured for WebSocket
 
-Một reverse proxy HTTP/1.1 cần chuyển tiếp đúng các header Upgrade/Connection và giữ upstream connection đủ lâu. Ví dụ Nginx **minh họa cấu trúc**:
+An HTTP/1.1 reverse proxy must forward Upgrade/Connection headers properly and keep upstream connections alive long enough. Nginx example **illustrating structure**:
 
 ~~~nginx
-# Đặt trong http context.
+# Placed in http context.
 map $http_upgrade $connection_upgrade {
     default upgrade;
     ''      close;
@@ -854,7 +854,7 @@ server {
     listen 443 ssl;
     server_name shop.example.com;
 
-    # Cấu hình certificate và policy TLS được quản lý riêng.
+    # TLS certificates and policies are managed separately.
 
     location /shop/ws/ {
         proxy_pass http://tomcat_ws;
@@ -867,15 +867,15 @@ server {
 }
 ~~~
 
-Đây chưa phải cấu hình production đầy đủ. Cần bổ sung TLS, mạng backend, forwarded headers tin cậy, authentication, limits, timeout, logging và chiến lược draining. Giá trị `proxy_read_timeout 3600s` chỉ minh họa; phải phù hợp heartbeat và yêu cầu ứng dụng.
+This is not yet a complete production configuration. Add TLS, backend network isolation, trusted forwarded headers, authentication, limits, timeouts, logging, and draining strategy. `proxy_read_timeout 3600s` is illustrative; align it with heartbeats and application requirements.
 
-Nếu reverse proxy có idle timeout ngắn hơn khoảng im lặng của WebSocket, kết nối có thể bị cắt như lỗi ngẫu nhiên. Khi đó, xem xét ping/pong hoặc application heartbeat với giới hạn hợp lý thay vì tăng timeout vô hạn.
+If the reverse proxy's idle timeout is shorter than WebSocket quiet periods, connections drop like random errors. Use ping/pong or application heartbeats within sensible bounds instead of setting infinite timeouts.
 
-Khi áp dụng rolling restart của proxy, cũng phải xem xét **client–proxy connection**. Tomcat có thể đang chạy khỏe nhưng WebSocket vẫn đứt nếu proxy được nâng cấp, instance load balancer thay đổi hoặc TLS connection bị ngắt.
+During rolling restarts of the proxy itself, also account for **client–proxy connections**. Tomcat may be healthy while WebSockets still drop if proxy instances upgrade, load balancers rotate, or TLS connections reset.
 
-## 28. Quy trình rollout nhiều node
+## 28. Multi-node rollout workflow
 
-Ví dụ cluster có ba node Tomcat A/B/C:
+Example three-node Tomcat cluster A/B/C:
 
 ~~~text
 START:   A READY, B READY, C READY
@@ -895,161 +895,161 @@ Continue:
          Drain C -> deploy C -> verify
 ~~~
 
-Trước khi rollout:
+Before rolling out:
 
-- Đảm bảo node còn lại đủ sức chịu **reconnect burst**.
-- Kiểm tra client mới và cũ tương thích với message schema và authentication.
-- Nếu bản cũ và mới chạy song song, không thay đổi protocol format đột ngột.
-- Thử canary bằng một nhóm connection nhỏ trước.
-- Đặt timeout/threshold để tránh đánh dấu tất cả node NOT_READY cùng lúc.
-- Có phương án rollback artifact và tương thích event schema khi cần.
+- Ensure remaining nodes have headroom for the **reconnect burst**.
+- Verify old and new clients are compatible with message schemas and authentication.
+- While old and new versions coexist, never introduce breaking protocol format changes abruptly.
+- Canary with a small group of connections first.
+- Set thresholds/guards preventing all nodes from flipping NOT_READY at once.
+- Maintain artifact rollback and event-schema compatibility plans.
 
-Khi blue/green deployment, không chỉ chuyển HTTP request routing; hãy định nghĩa cách kết nối WebSocket đang mở ở môi trường cũ được drain, cách client chuyển sang môi trường mới và cách đồng bộ event cursor.
+In blue/green deployments, do not switch only HTTP request routing; define how open WebSocket connections in the old environment are drained, how clients transition to the new environment, and how event cursors stay synchronized.
 
-Với một số ứng dụng không thể chịu dù chỉ vài giây reconnect, WebSocket trực tiếp trên từng app node có thể không phải mô hình phù hợp; xem xét một lớp real-time gateway/streaming service có vòng đời riêng và state được chia sẻ.
+For applications unable to tolerate even a few seconds of reconnect, direct WebSockets on each app node may not fit; consider a dedicated real-time gateway/streaming tier with an independent lifecycle and shared state.
 
-## 29. Quan sát đóng kết nối: metric và log
+## 29. Observing connection closure: metrics and logs
 
-Các chỉ số hữu ích:
+Useful indicators:
 
-| Tín hiệu | Câu hỏi vận hành |
+| Signal | Operational question |
 |---|---|
-| Active WebSocket connections theo node | Node còn bao nhiêu kết nối khi bắt đầu stop? |
-| WebSocket opens/closes theo thời gian | Có burst disconnect/reconnect sau deploy? |
-| Close codes quan sát được | Bao nhiêu lần 1000/1001/1011/1006? |
-| Clean close vs abnormal close | Client có nhận handshake đóng hợp lệ? |
-| New upgrade attempts during drain | LB/proxy còn chuyển connection vào node cũ? |
-| Drain duration và remaining sessions | Deadline có đủ không, connection nào còn kẹt? |
-| Outbound queue depth, send timeout | Backpressure có làm shutdown chậm? |
-| Reconnect attempts và latency | Client có tạo reconnect storm? |
-| Replay gap/missed event count | Trạng thái sau reconnect có đồng bộ được không? |
-| Proxy 502/503, upstream resets | Lỗi xảy ra ở proxy hay Tomcat? |
+| Active WebSocket connections per node | How many connections remain when stopping begins? |
+| WebSocket opens/closes over time | Is there a disconnect/reconnect burst after deploy? |
+| Observed close codes | How many 1000/1001/1011/1006 events occurred? |
+| Clean close vs abnormal close | Did clients receive valid close handshakes? |
+| New upgrade attempts during drain | Is LB/proxy still sending connections to the old node? |
+| Drain duration and remaining sessions | Was the deadline sufficient, or which connections got stuck? |
+| Outbound queue depth, send timeouts | Did backpressure slow shutdown? |
+| Reconnect attempts and latency | Are clients causing a reconnect storm? |
+| Replay gap/missed event count | Did state sync properly after reconnect? |
+| Proxy 502/503, upstream resets | Did the failure happen at proxy or Tomcat? |
 
-Mã `1006` nếu được client báo thường thể hiện đóng bất thường; nó không phải close frame do Tomcat gửi. Vì vậy, metric “server sent 1006” là dấu hiệu đo lường sai.
+Code `1006` reported by clients indicates abnormal closure; it is not a close frame sent by Tomcat. Thus a metric labeled “server sent 1006” reflects a measurement misunderstanding.
 
-Log nên có timestamp, node ID, deployment version, connection correlation ID độc lập và loại close, **không cần raw JSESSIONID hay token**. Giới hạn cardinality của metric label; không dùng per-user/per-socket ID làm label Prometheus.
+Logs should include timestamp, node ID, deployment version, independent connection correlation ID, and close category, **never raw JSESSIONIDs or tokens**. Bound metric label cardinality; never use per-user/per-socket IDs as Prometheus labels.
 
-Ngoài ứng dụng, xem cả proxy logs, Catalina logs, JVM/GC, CPU và sự kiện từ orchestrator. Nếu client rớt kết nối vì load balancer idle timeout, chỉ đọc Tomcat endpoint log có thể không đủ để phát hiện nguyên nhân.
+Beyond app logs, inspect proxy logs, Catalina logs, JVM/GC, CPU, and orchestrator events. If clients drop due to load balancer idle timeouts, reading Tomcat endpoint logs alone may miss the root cause.
 
-## 30. Bài thực hành: kiểm thử drain WebSocket
+## 30. Lab exercise: testing WebSocket draining
 
-**Mục tiêu:** xác nhận một Tomcat node ngừng nhận kết nối mới và đóng các connection hiện hữu bằng close code phù hợp trước khi redeploy, trong một môi trường staging thuộc quyền quản trị.
+**Objective:** verify a Tomcat node stops accepting new connections and closes existing ones with the right close code before redeploying, inside an authorized staging environment.
 
-### Chuẩn bị
+### Preparation
 
-1. Tạo một WAR với `@ServerEndpoint("/ws/updates")`, registry và listener ở các ví dụ trên.
-2. Có cơ chế **chủ động** gọi `WebSocketConnections.beginDrain()` từ orchestrator nội bộ, không công khai Internet.
-3. Có readiness endpoint trả 503 khi đang drain.
-4. Triển khai cùng một WAR trên ít nhất hai Tomcat node phía sau proxy, nếu muốn thử failover.
-5. Chuẩn bị một client WebSocket có thể hiển thị close code, `wasClean` và thời gian reconnect.
-6. Nếu thử session, chỉ dùng tài khoản và dữ liệu giả.
+1. Build a WAR with `@ServerEndpoint("/ws/updates")`, the registry, and listener from the examples above.
+2. Provide an internal orchestrator trigger calling `WebSocketConnections.beginDrain()`, never exposed to the public Internet.
+3. Expose a readiness endpoint returning 503 while draining.
+4. Deploy the same WAR onto at least two Tomcat nodes behind a proxy if testing failover.
+5. Prepare a WebSocket client displaying close code, `wasClean`, and reconnect timing.
+6. If testing sessions, use only synthetic accounts and test data.
 
-### Kiểm tra bình thường
+### Normal checks
 
-- Kết nối WebSocket, xác nhận `@OnOpen` tăng active count.
-- Gửi một message hợp lệ, xác nhận phía server xử lý theo contract.
-- Client chủ động close 1000; kiểm tra `@OnClose`, active count trở về mức ban đầu.
-- Kiểm tra readiness trả 200 khi ứng dụng đã bootstrap và nhận connection mới.
+- Connect WebSocket; confirm `@OnOpen` increments active count.
+- Send a valid message; confirm server handles it per contract.
+- Client initiates close 1000; verify `@OnClose` and active count returning to baseline.
+- Verify readiness returns 200 after bootstrap while accepting new connections.
 
-### Kiểm tra drain
+### Drain checks
 
-1. Mở vài WebSocket connection và giữ chúng hoạt động.
-2. Gọi tín hiệu beginDrain nội bộ.
-3. Xác nhận readiness chuyển 503, không còn tiếp nhận connection mới có ý nghĩa.
-4. Kiểm tra close code phía client; kỳ vọng 1001 nếu close frame thực sự tới client.
-5. Theo dõi active count giảm; nếu có connection lỗi mạng có thể quan sát 1006 phía client.
-6. Cho client reconnect tới node khác, xác nhận auth/subscription/cursor được thiết lập lại.
-7. Sau grace period, dừng/redeploy Context và xác nhận không có thread/classloader leak.
-8. Khởi động phiên bản mới, bật readiness READY rồi kiểm tra WebSocket handshake.
-9. Thử lại khi proxy ngắt sớm để xem đường xử lý abnormal close.
+1. Open several WebSocket connections and keep them active.
+2. Trigger the internal `beginDrain` signal.
+3. Confirm readiness switches to 503 and no new meaningful connections are admitted.
+4. Check client-side close codes; expect 1001 when close frames reach clients.
+5. Watch active count fall; network-faulted connections may observe 1006 client-side.
+6. Let clients reconnect to the other node; verify auth/subscriptions/cursors restore.
+7. After the grace period, stop/redeploy Context and confirm zero thread/classloader leaks.
+8. Start the new version, enable readiness READY, and test WebSocket handshakes.
+9. Repeat with the proxy cutting early to inspect abnormal-close handling.
 
-### Kiểm tra trường hợp bất thường
+### Abnormal scenario checks
 
-- Cưỡng bức kill một node trong lab: client phải tự phát hiện mất kết nối và retry; **không kỳ vọng @OnClose hay close 1001 được gửi**.
-- Tắt proxy đang giữ upgraded connection: xác nhận client reconnect theo backoff.
-- Để một client nhận message rất chậm: kiểm tra outbound buffer và timeout shutdown.
-- Mở connection đúng thời điểm chuyển ACCEPTING=true sang false: kiểm tra race.
-- Cho hai node cùng drain để thấy nguy cơ hết backend và reconnect storm.
-- Thay phiên bản WAR có message schema khác: kiểm tra migration/compatibility.
+- Force-kill one node in the lab: clients must detect disconnect and retry; **never expect `@OnClose` or close 1001 to be sent**.
+- Shut down the proxy holding upgraded connections: verify clients reconnect with backoff.
+- Simulate a very slow-reading client: check outbound buffers and shutdown timeouts.
+- Open a connection right as `ACCEPTING` flips from true to false: test the race.
+- Drain two nodes simultaneously to observe backend starvation and reconnect storms.
+- Deploy a WAR with a different message schema: test migration/compatibility.
 
-Không dùng production user hoặc traffic thật để gây node failure. Các phép thử kill/crash phải chỉ thực hiện trên staging có kiểm soát.
+Never use production users or real traffic to induce node failures. Kill/crash tests belong strictly in controlled staging.
 
-## 31. Bảng xử lý sự cố
+## 31. Troubleshooting table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | How to investigate |
 |---|---|---|
-| Client thấy close 1006 sau deploy | Process bị kill, proxy reset, network đứt, không kịp close handshake | Kiểm tra thời điểm stop, grace period, proxy logs |
-| `@OnClose` không chạy khi JVM crash | Callback không có cơ hội thực thi | Không phụ thuộc callback để giữ dữ liệu durable |
-| WebSocket vẫn nối vào node DRAINING | Readiness propagation chậm hoặc client bypass proxy | Kiểm tra LB health, routing, admission gate |
-| Client reconnect về node vừa dừng | Sticky route/cookie vẫn trỏ node cũ | Kiểm tra affinity failover policy |
-| Session HTTP còn nhưng WebSocket mất | Hai loại session khác nhau; TCP connection cũ không thể hồi sinh | Kết nối mới và khôi phục subscription |
-| Sau reconnect mất message | Không có cursor/replay hoặc event chưa được lưu bền | Thiết kế ACK, sequence và durable log |
-| Sau restart client kết nối ồ ạt làm CPU tăng | Retry không backoff hoặc không có jitter | Bổ sung backoff, capacity và giới hạn retry |
-| Pod bị kill trước khi đóng kết nối | preStop/grace deadline không đủ hoặc hook không chạy như dự kiến | Quan sát lifecycle event và thời gian drain |
-| Nginx trả 502/504 hoặc WebSocket tự đứt | Upstream timeout, proxy config lỗi hoặc backend stop | Kiểm tra Upgrade headers, idle/read timeout, proxy errors |
-| Close() báo IOException | Connection đã hỏng, race hoặc peer mất | Log lỗi có kiểm soát, cleanup, không chờ vô hạn |
-| Active registry không về 0 | Không unregister, callback kẹt, session chưa đóng | Theo dõi @OnClose, timeout, memory retention |
-| Thread leak sau WAR redeploy | Scheduler/producer còn giữ endpoint/classloader cũ | Hủy executor, subscription, static refs và xem Catalina warnings |
-| Readiness 200 nhưng upgrade bị close ngay | Bootstrap/dependency chưa đồng bộ với gate | Kiểm tra state machine và race giữa probe/endpoint |
-| WebSocket 101 thành công rồi lập tức đóng | @OnOpen từ chối do DRAINING, auth hoặc policy | Kiểm tra application close code và reason |
-| Một số client cũ không reconnect | Chưa có logic retry hoặc token/session hết hạn | Kiểm thử đúng phiên bản client và refresh credentials |
-| Metrics ghi “server sent 1006” | Hiểu sai reserved close code | Sửa cách phân biệt sent code và observed abnormal close |
+| Client sees close 1006 after deploy | Process killed, proxy reset, network drop, missed close handshake | Check stop timestamps, grace periods, proxy logs |
+| `@OnClose` did not run on JVM crash | Callback had no chance to execute | Never depend on callbacks for durable data |
+| WebSockets still connect to DRAINING node | Slow readiness propagation or client bypassing proxy | Check LB health, routing, admission gate |
+| Client reconnects back to stopping node | Sticky route/cookie still points to old node | Check affinity failover policy |
+| HTTP session survived yet WebSocket dropped | Different session types; old TCP connection cannot revive | Open new connection and restore subscriptions |
+| Messages lost after reconnect | Missing cursor/replay or events not durably persisted | Implement ACKs, sequences, and durable logs |
+| Post-restart client flood spikes CPU | Retries lack backoff or jitter | Add backoff, capacity, and retry limits |
+| Pod killed before closing connections | Insufficient preStop/grace deadline or hook failed to run | Inspect lifecycle events and drain timings |
+| Nginx returns 502/504 or WebSocket drops | Upstream timeout, bad proxy config, or stopped backend | Check Upgrade headers, idle/read timeouts, proxy errors |
+| `Close()` throws `IOException` | Broken connection, race, or lost peer | Log errors cleanly, clean up, never wait forever |
+| Active registry never returns to 0 | Missing unregister, stuck callbacks, unclosed sessions | Audit `@OnClose`, timeouts, memory retention |
+| Thread leak after WAR redeploy | Scheduler/producer holding old endpoint/classloader | Cancel executors, subscriptions, static refs; check Catalina warnings |
+| Readiness 200 yet upgrades close immediately | Bootstrap/dependencies unsynchronized with gate | Check state machine and probe/endpoint race |
+| WebSocket 101 succeeds then closes immediately | `@OnOpen` rejected due to DRAINING, auth, or policy | Inspect application close code and reason |
+| Some older clients fail to reconnect | Missing retry logic or expired tokens/sessions | Test exact client versions and credential refresh |
+| Metrics record “server sent 1006” | Misunderstood reserved close code | Fix distinction between sent codes and observed abnormal closes |
 
-**Trình tự điều tra:** deployment timeline → Pod/service stop → proxy/upstream connection → HTTP upgrade → Tomcat endpoint → registry/drain flag → close reason → client reconnect → event replay. Không quy mọi lỗi 1006 cho Tomcat; nó là triệu chứng mất kết nối mà thiếu close handshake hợp lệ.
+**Investigation order:** deployment timeline → Pod/service stop → proxy/upstream connection → HTTP upgrade → Tomcat endpoint → registry/drain flag → close reason → client reconnect → event replay. Never blame Tomcat for every 1006; it simply indicates connection loss without a valid close handshake.
 
-## 32. Chính sách bảo mật trong lúc reconnect và shutdown
+## 32. Security policy during reconnect and shutdown
 
-WebSocket connection mang danh tính và quyền truy cập theo cơ chế authentication của hệ thống. Sau một lần đóng/reconnect, không được bỏ qua bước kiểm tra danh tính chỉ vì client vừa kết nối trước khi deploy.
+A WebSocket connection carries identity and access rights per system authentication. After a close/reconnect, never skip identity verification simply because the client was connected prior to deployment.
 
-Các yêu cầu:
+Requirements:
 
-- Bắt tay mới phải xác thực request theo policy và kiểm tra quyền mở kênh.
-- Re-subscribe phải kiểm tra quyền trên channel/room cụ thể.
-- Không log URL có token nhạy cảm hoặc cookie `JSESSIONID`.
-- Dùng `wss://` cho kết nối qua Internet, cấu hình TLS và kiểm tra certificate tại client.
-- Kiểm soát `Origin` với browser WebSocket và chính sách CORS tương ứng ở HTTP endpoint; **CORS HTTP không tự bảo vệ WebSocket handshake**.
-- Giới hạn kích thước message, tốc độ gửi, số connection/user và tài nguyên bộ nhớ.
-- Không mở công khai endpoint bắt đầu drain/restart, ngay cả khi chỉ cần GET để kích hoạt.
-- Với credential bị thu hồi, phải ngắt session liên quan theo chính sách IAM, không giữ kết nối cũ vô thời hạn.
+- New handshakes must authenticate requests per policy and check channel permissions.
+- Re-subscribes must re-verify permissions on specific channels/rooms.
+- Never log URLs containing sensitive tokens or `JSESSIONID` cookies.
+- Use `wss://` over the Internet, configure TLS, and verify certificates client-side.
+- Enforce `Origin` checks for browser WebSockets and matching CORS policies on HTTP endpoints; **HTTP CORS does not automatically protect WebSocket handshakes**.
+- Bound message sizes, send rates, connections/user, and memory resources.
+- Never expose drain/restart endpoints publicly, even if triggered by GET.
+- For revoked credentials, disconnect affected sessions per IAM policy rather than keeping old connections alive indefinitely.
 
-Nếu kết nối mất khi deploy, client không nên retry vô hạn với token đã expired và spam auth backend. Cần đưa người dùng về luồng login/token refresh được phép khi gặp lỗi authentication.
+If connections drop during deployment, clients must not infinitely hammer auth backends with expired tokens. Route users back into authorized login/token-refresh flows on authentication failures.
 
-Cần phân biệt đóng vì bảo trì với đóng vì vi phạm policy; không tự động reconnect vào một endpoint đã từ chối cố ý vì authorization.
+Distinguish maintenance disconnects from policy-violation disconnects; never automatically reconnect to an endpoint that deliberately rejected access for authorization reasons.
 
-## 33. Checklist trước, trong và sau rollout
+## 33. Pre-, mid-, and post-rollout checklist
 
-**Trước rollout**
+**Before rollout**
 
-- Kiểm kê số WebSocket connection theo node và thời gian sống phổ biến.
-- Xác định Session Manager, subscription state và nơi dữ liệu cần replay được lưu.
-- Thiết kế close code và hành vi reconnect của client.
-- Kiểm tra proxy Upgrade config, idle timeout, sticky routing, health và drain semantics.
-- Có endpoint readiness phản ánh khả năng nhận kết nối mới.
-- Có tín hiệu beginDrain nội bộ được xác thực, không public.
-- Chọn grace period dựa trên đo đạc và có rollback/capacity dự phòng.
+- Inventory WebSocket connection counts per node and typical lifespans.
+- Identify Session Manager, subscription state, and where replay data is stored.
+- Design close codes and client reconnect behavior.
+- Verify proxy Upgrade config, idle timeouts, sticky routing, health, and drain semantics.
+- Provide a readiness endpoint reflecting admission capability for new connections.
+- Provide an authenticated, non-public internal `beginDrain` trigger.
+- Select grace period from measurements and prepare rollback/headroom capacity.
 
-**Khi drain và deploy**
+**During drain and deploy**
 
-- Chuyển node thành NOT_READY trước khi bắt đầu stop.
-- Ngừng nhận kết nối mới cả tại proxy và admission gate ứng dụng.
-- Gửi close 1001 cho WebSocket hiện hữu khi mạng còn hoạt động.
-- Chờ hữu hạn các kết nối đang đóng và công việc trong flight.
-- Dừng producer/subscription/scheduler, không để classloader leak.
-- Dừng/redeploy Tomcat Context theo quy trình, không chỉ copy WAR khi chưa có drain.
-- Chuyển clients reconnect qua node READY còn lại theo backoff/jitter.
+- Flip node to NOT_READY before starting stop.
+- Stop accepting new connections at both proxy and application admission gate.
+- Send close 1001 to existing WebSockets while the network is alive.
+- Wait boundedly for closing connections and in-flight work.
+- Stop producers/subscriptions/schedulers; prevent classloader leaks.
+- Stop/redeploy Tomcat Context via pipeline rather than copying WARs without drain.
+- Shift clients reconnecting across remaining READY nodes using backoff/jitter.
 
-**Sau rollout**
+**After rollout**
 
-- Kiểm tra node mới READY và WebSocket handshake thành công.
-- Xác nhận client tái subscribe và đồng bộ event cursor.
-- Theo dõi abnormal close, reconnect rate, proxy errors và missed events.
-- Kiểm tra active session count, thread/memory leak và tài nguyên còn tồn.
-- Đối chiếu deployment version, node ID và close metrics.
-- Đánh giá lại timeout/grace period nếu nhiều client rớt bất thường.
-- Tài liệu hóa trường hợp không thể bảo đảm close sạch và cách phục hồi.
+- Confirm new node is READY and WebSocket handshakes succeed.
+- Confirm clients resubscribe and synchronize event cursors.
+- Monitor abnormal closes, reconnect rates, proxy errors, and missed events.
+- Check active session counts, thread/memory leaks, and leftover resources.
+- Correlate deployment version, node ID, and close metrics.
+- Re-evaluate timeouts/grace periods if many clients dropped abnormally.
+- Document scenarios where clean close cannot be guaranteed and recovery steps.
 
-## 34. Kết luận
+## 34. Conclusion
 
-Một WebSocket connection đang mở **không thể tồn tại nguyên trạng qua việc gỡ Context, redeploy WAR hoặc dừng JVM Tomcat**. Đóng sạch là mục tiêu có điều kiện: server cần gửi close frame trước khi endpoint bị dỡ, proxy cần ngừng cấp kết nối mới, và client cần phản hồi trong ngân sách thời gian. Sự cố mạng, crash hoặc kill cưỡng bức có thể làm thủ tục đóng không hoàn tất.
+An open WebSocket connection **cannot survive intact across Context unloading, WAR redeploy, or Tomcat JVM shutdown**. Clean closure is conditional: the server must send close frames before endpoints unload, proxies must stop routing new connections, and clients must react within the time budget. Network faults, crashes, or force-kills can prevent close handshakes from completing.
 
-Giải pháp production là một cơ chế phối hợp **readiness → admission drain → close 1001 → chờ hữu hạn → stop/redeploy**, kết hợp client reconnect có exponential backoff/jitter và cơ chế replay/khôi phục trạng thái ở tầng nghiệp vụ. `@OnClose`, Tomcat Manager hay chỉ tăng shutdown timeout đều không thay thế được kiến trúc này. Vận hành tốt có nghĩa là **biết node đang giữ bao nhiêu kết nối, đóng chúng an toàn trong giới hạn thực tế, và giữ trải nghiệm/dữ liệu đúng khi client buộc phải thiết lập kết nối mới**.
+The production solution is a coordinated pipeline: **readiness → admission drain → close 1001 → bounded wait → stop/redeploy**, paired with client reconnects using exponential backoff/jitter and business-layer replay/state recovery. Neither `@OnClose`, Tomcat Manager, nor merely raising shutdown timeouts replaces this architecture. Good operations mean **knowing how many connections each node holds, closing them safely within real bounds, and keeping user experience and data intact when clients must establish new connections**.

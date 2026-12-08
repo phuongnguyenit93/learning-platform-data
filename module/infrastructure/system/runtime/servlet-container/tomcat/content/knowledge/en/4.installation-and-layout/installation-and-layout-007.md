@@ -1,32 +1,32 @@
-# JAVA_HOME, JRE_HOME và đường dẫn Java thực sự được dùng
+# JAVA_HOME, JRE_HOME, and the Java Path Actually Used
 
-Apache Tomcat chạy bên trong một tiến trình Java Virtual Machine (JVM). Vì vậy, khi cài đặt hoặc xử lý sự cố Tomcat, cần biết chính xác JVM được khởi động từ bản Java nào. Hai biến môi trường thường quyết định lựa chọn này là `JAVA_HOME` và `JRE_HOME`, nhưng giá trị đang thấy trong terminal chưa chắc là giá trị mà tiến trình Tomcat production đã sử dụng.
+Apache Tomcat runs inside a Java Virtual Machine (JVM) process. Therefore, when installing or troubleshooting Tomcat, you must know precisely which Java installation launches the JVM. Two environment variables commonly govern this choice—`JAVA_HOME` and `JRE_HOME`—yet the value visible in a terminal may not match what a production Tomcat process actually uses.
 
-`JAVA_HOME` thường trỏ đến thư mục cài JDK; `JRE_HOME` trỏ đến môi trường runtime Java nếu dùng một runtime tách riêng. Với script khởi động Tomcat chuẩn, `JAVA_HOME` được ưu tiên; nếu không có `JAVA_HOME`, script có thể dùng `JRE_HOME`. Nếu cả hai được đặt, `JRE_HOME` bị bỏ qua. Để xác định Java thực sự đang chạy, cần kiểm tra cấu hình khởi động và chính tiến trình JVM.
+`JAVA_HOME` typically points to the JDK installation directory; `JRE_HOME` points to the Java runtime environment if a separate runtime is used. With standard Tomcat startup scripts, `JAVA_HOME` takes precedence; if `JAVA_HOME` is unset, scripts may use `JRE_HOME`. If both are set, `JRE_HOME` is ignored. To determine which Java is truly running, inspect the startup configuration and the JVM process itself.
 
-## 1. Phân biệt JDK, Java runtime và các thư mục Tomcat
+## 1. Distinguishing JDK, Java Runtime, and Tomcat Directories
 
-### 1.1. JDK và JRE
+### 1.1. JDK and JRE
 
-**JDK (Java Development Kit)** là bộ công cụ phát triển Java. Nó bao gồm chương trình chạy Java cùng các công cụ như compiler `javac`, `javadoc`, `jcmd`, `jstack` và những công cụ khác tùy bản phân phối.
+The **JDK (Java Development Kit)** is the Java development toolkit. It includes the Java launcher along with tools like the `javac` compiler, `javadoc`, `jcmd`, `jstack`, and others depending on the distribution.
 
-**JRE (Java Runtime Environment)** là môi trường cần để chạy ứng dụng Java: JVM, thư viện runtime và các thành phần hỗ trợ. Trong các bản Java cũ, JRE thường được phân phối thành một gói riêng. Từ Java 9 trở đi, cách đóng gói runtime đã thay đổi; các bản JDK hiện đại thường không còn đi kèm một thư mục JRE con theo cách cũ. Có thể dùng JDK để chạy Tomcat mà không cần cài một JRE riêng.
+The **JRE (Java Runtime Environment)** is the environment needed to run Java applications: JVM, runtime libraries, and supporting components. In older Java versions, the JRE was commonly distributed as a separate package. From Java 9 onward, runtime packaging changed; modern JDK distributions generally no longer include a separate nested JRE subdirectory in the old style. You can run Tomcat using a JDK directly without installing a separate JRE.
 
-Tomcat cần một Java runtime tương thích với phiên bản Tomcat đang dùng. Dùng JDK làm runtime thường thuận tiện hơn cho vận hành vì có sẵn các công cụ chẩn đoán như `jcmd` và `jstack`. Hãy kiểm tra yêu cầu Java của đúng nhánh Tomcat và ứng dụng trước khi nâng cấp JDK; không suy ra tính tương thích chỉ từ việc lệnh `java` chạy được.
+Tomcat requires a Java runtime compatible with the Tomcat version in use. Using a JDK as the runtime is often more convenient for operations because diagnostic tools like `jcmd` and `jstack` are readily available. Check the Java requirements of your exact Tomcat branch and application before upgrading the JDK; do not infer compatibility merely because the `java` command launches.
 
-### 1.2. Các biến và thư mục thường gặp
+### 1.2. Common Variables and Directories
 
-| Tên | Vai trò | Ví dụ giá trị |
+| Name | Role | Example Value |
 |---|---|---|
-| `JAVA_HOME` | Gốc thư mục cài JDK; script Tomcat dùng Java từ đây khi biến được đặt | `/usr/lib/jvm/temurin-21-jdk` |
-| `JRE_HOME` | Gốc thư mục Java runtime khi không dùng `JAVA_HOME` | `/opt/java/jre` |
-| `CATALINA_HOME` | Thư mục cài đặt Tomcat chứa binary và thư viện dùng chung | `/opt/apache-tomcat` |
-| `CATALINA_BASE` | Thư mục cấu hình và dữ liệu của một Tomcat instance | `/srv/tomcat/orders` |
-| `PATH` | Danh sách thư mục shell tìm chương trình khi gọi lệnh theo tên | `/usr/local/bin:/usr/bin` |
+| `JAVA_HOME` | Root of the JDK installation directory; Tomcat scripts use Java from here when set | `/usr/lib/jvm/temurin-21-jdk` |
+| `JRE_HOME` | Root of the Java runtime directory when `JAVA_HOME` is not used | `/opt/java/jre` |
+| `CATALINA_HOME` | Tomcat installation directory holding binaries and shared libraries | `/opt/apache-tomcat` |
+| `CATALINA_BASE` | Configuration and data directory for a specific Tomcat instance | `/srv/tomcat/orders` |
+| `PATH` | List of directories the shell searches when invoking commands by name | `/usr/local/bin:/usr/bin` |
 
-Các biến này có mục đích khác nhau. `JAVA_HOME` và `JRE_HOME` chỉ vị trí Java; `CATALINA_HOME` và `CATALINA_BASE` chỉ vị trí Tomcat. `PATH` quyết định shell tìm lệnh `java` nào khi người dùng gõ `java`, nhưng script Tomcat chuẩn thường gọi executable từ `JAVA_HOME` hoặc `JRE_HOME` đã xác định.
+These variables serve different purposes. `JAVA_HOME` and `JRE_HOME` locate Java; `CATALINA_HOME` and `CATALINA_BASE` locate Tomcat. `PATH` determines which `java` command the shell finds when you type `java`, whereas standard Tomcat scripts invoke the executable from the resolved `JAVA_HOME` or `JRE_HOME`.
 
-Ví dụ một máy có thể có bố cục:
+For example, a machine might have this layout:
 
 ```text
 /usr/lib/jvm/temurin-21-jdk/       # JAVA_HOME
@@ -49,42 +49,42 @@ Ví dụ một máy có thể có bố cục:
 └── work/
 ```
 
-`JAVA_HOME` phải trỏ đến thư mục gốc của JDK, không phải `bin`, không phải file `java` và cũng không phải thư mục Tomcat. Ví dụ đúng là `/usr/lib/jvm/temurin-21-jdk`; ví dụ sai là `/usr/lib/jvm/temurin-21-jdk/bin/java`.
+`JAVA_HOME` must point to the root directory of the JDK, not `bin`, not the `java` binary itself, and not the Tomcat directory. A valid example is `/usr/lib/jvm/temurin-21-jdk`; an invalid example is `/usr/lib/jvm/temurin-21-jdk/bin/java`.
 
-## 2. Tomcat chọn Java như thế nào?
+## 2. How Does Tomcat Select Java?
 
-Khi chạy `startup.sh` hoặc `startup.bat`, script chuyển tiếp sang `catalina.sh` hoặc `catalina.bat`, sau đó thiết lập classpath và executable Java trước khi khởi chạy Bootstrap của Tomcat. Với script khởi động chuẩn, quy tắc lựa chọn có thể hiểu như sau:
+When running `startup.sh` or `startup.bat`, the script delegates to `catalina.sh` or `catalina.bat`, which sets up the classpath and Java executable before launching Tomcat's Bootstrap class. With standard startup scripts, the selection logic works as follows:
 
 ```mermaid
 flowchart TD
-    A[Chạy startup.sh / startup.bat] --> B[Đọc môi trường và setenv]
-    B --> C{JAVA_HOME đã đặt?}
-    C -->|Có| D[Chọn JAVA_HOME/bin/java]
-    C -->|Không| E{JRE_HOME đã đặt?}
-    E -->|Có| F[Chọn JRE_HOME/bin/java]
-    E -->|Không| G[Không xác định được Java]
-    D --> H[Khởi chạy JVM và Tomcat Bootstrap]
+    A[Run startup.sh / startup.bat] --> B[Read environment and setenv]
+    B --> C{Is JAVA_HOME set?}
+    C -->|Yes| D[Select JAVA_HOME/bin/java]
+    C -->|No| E{Is JRE_HOME set?}
+    E -->|Yes| F[Select JRE_HOME/bin/java]
+    E -->|No| G[Cannot determine Java]
+    D --> H[Launch JVM and Tomcat Bootstrap]
     F --> H
 ```
 
-- Nếu `JAVA_HOME` được đặt hợp lệ, script dùng Java trong `JAVA_HOME`. Khi đó `JRE_HOME` không quyết định executable được chọn.
-- Nếu không đặt `JAVA_HOME` nhưng có `JRE_HOME`, script dùng Java trong `JRE_HOME`.
-- Nếu không có biến nào phù hợp, script khởi động chuẩn không có cơ sở xác định runtime và sẽ báo lỗi.
-- Đường dẫn phải chứa executable có thể chạy: `bin/java` trên Linux/macOS hoặc `bin\java.exe` trên Windows.
+- If `JAVA_HOME` is validly set, the script uses Java from `JAVA_HOME`. In that case, `JRE_HOME` does not affect the selected executable.
+- If `JAVA_HOME` is unset but `JRE_HOME` is set, the script uses Java from `JRE_HOME`.
+- If neither variable is valid, standard startup scripts have no basis to resolve the runtime and will fail with an error.
+- The path must contain an executable binary: `bin/java` on Linux/macOS or `bin\java.exe` on Windows.
 
-Do đó, khi cả hai biến đang có giá trị, không nên kết luận Tomcat chọn JRE chỉ vì `JRE_HOME` trỏ đến một thư mục khác. Với script chuẩn, `JAVA_HOME` có độ ưu tiên cao hơn. Để tránh người vận hành hiểu nhầm, nên chỉ cấu hình biến cần thiết hoặc ghi rõ biến nào là nguồn chính.
+Therefore, when both variables hold values, do not conclude Tomcat picks JRE simply because `JRE_HOME` points to another directory. With standard scripts, `JAVA_HOME` takes higher priority. To avoid operator confusion, configure only the needed variable or clearly document which variable is authoritative.
 
-### 2.1. Biến môi trường được kế thừa khi khởi động
+### 2.1. Environment Variables Are Inherited at Startup
 
-Một tiến trình chỉ nhận được môi trường tại thời điểm nó được tạo. Nếu mở terminal, đặt `JAVA_HOME`, rồi chạy `startup.sh`, tiến trình con sẽ nhận giá trị đó. Nếu sau đó đổi `JAVA_HOME` trong terminal, JVM đang chạy không tự chuyển sang Java mới; cần khởi động lại Tomcat bằng cấu hình mới.
+A process receives its environment only at creation time. If you open a terminal, set `JAVA_HOME`, and run `startup.sh`, the child process inherits that value. Changing `JAVA_HOME` in the terminal afterward does not switch a running JVM to the new Java; Tomcat must be restarted with the new configuration.
 
-Điều này cũng giải thích vì sao hai terminal có thể khởi động hai Tomcat bằng hai JDK khác nhau. Một shell có thể dùng Java 17, shell khác dùng Java 21; mỗi tiến trình giữ runtime đã nạp lúc khởi động.
+This also explains why two terminals can launch two Tomcat instances with two different JDKs. One shell might use Java 17 and another Java 21; each process keeps the runtime loaded at launch.
 
-### 2.2. `setenv.sh` và `setenv.bat`
+### 2.2. `setenv.sh` and `setenv.bat`
 
-Tomcat cho phép đặt các biến khởi động trong script tùy chỉnh `setenv.sh` trên Linux/macOS hoặc `setenv.bat` trên Windows. File này thường được đặt trong `CATALINA_BASE/bin` cho một instance; cũng có thể đặt trong `CATALINA_HOME/bin` để dùng chung cho installation. Khi cả hai vị trí cùng có file, cấu hình theo instance trong `CATALINA_BASE` được ưu tiên theo quy tắc của script Tomcat.
+Tomcat supports setting startup variables in a custom script named `setenv.sh` on Linux/macOS or `setenv.bat` on Windows. This file is normally placed in `CATALINA_BASE/bin` for an individual instance, or in `CATALINA_HOME/bin` for shared installation defaults. When present in both locations, the instance-level configuration in `CATALINA_BASE` takes precedence according to Tomcat script rules.
 
-Ví dụ Linux trong `CATALINA_BASE/bin/setenv.sh`:
+Linux example in `CATALINA_BASE/bin/setenv.sh`:
 
 ```bash
 #!/bin/sh
@@ -95,7 +95,7 @@ unset JRE_HOME
 export CATALINA_OPTS="-Xms1g -Xmx2g -XX:+UseG1GC"
 ```
 
-Ví dụ Windows trong `CATALINA_BASE\bin\setenv.bat`:
+Windows example in `CATALINA_BASE\bin\setenv.bat`:
 
 ```bat
 @echo off
@@ -104,21 +104,21 @@ set "JRE_HOME="
 set "CATALINA_OPTS=-Xms1024m -Xmx2048m"
 ```
 
-Đường dẫn trên chỉ là ví dụ; thay bằng thư mục Java đã cài trên máy. Với shell script, dùng `export NAME=value`; với batch file, dùng `set "NAME=value"`. Không chép cú pháp `export` của Linux sang file `.bat`.
+The paths above are examples; replace them with the Java directory installed on your host. In shell scripts, use `export NAME=value`; in batch files, use `set "NAME=value"`. Do not copy Linux `export` syntax into `.bat` files.
 
-`JAVA_OPTS` và `CATALINA_OPTS` là biến chứa tùy chọn JVM, không phải đường dẫn Java. `JAVA_OPTS` được dùng cho các lệnh Java do script gọi, kể cả một số thao tác không phải khởi động server; `CATALINA_OPTS` dành cho tiến trình Tomcat khi chạy hoặc debug. Không đặt `JAVA_HOME` vào `CATALINA_OPTS` và không nhầm các biến này với biến chọn executable.
+`JAVA_OPTS` and `CATALINA_OPTS` hold JVM options, not Java installation paths. `JAVA_OPTS` applies to Java invocations made by scripts, including some non-server commands; `CATALINA_OPTS` is reserved for the Tomcat process when running or debugging. Do not put `JAVA_HOME` inside `CATALINA_OPTS` and do not confuse these option variables with executable-selection variables.
 
-## 3. Vì sao `java -version` chưa chứng minh Tomcat dùng Java đó?
+## 3. Why `java -version` Does Not Prove Tomcat Uses That Java
 
-Lệnh:
+The command:
 
 ```bash
 java -version
 ```
 
-chỉ hiển thị phiên bản của lệnh `java` mà shell tìm thấy qua `PATH` tại thời điểm chạy. Trong khi đó, Tomcat có thể lấy Java từ `JAVA_HOME`, `JRE_HOME`, file `setenv`, cấu hình systemd hoặc cấu hình Windows Service. Vì thế, kết quả có thể khác nhau.
+only shows the version of the `java` executable found by the shell via `PATH` at that moment. Meanwhile, Tomcat may obtain Java from `JAVA_HOME`, `JRE_HOME`, `setenv`, a systemd configuration, or a Windows Service configuration. Consequently, the results can differ.
 
-Ví dụ:
+Example:
 
 ```text
 $ which java
@@ -131,13 +131,13 @@ $ echo "$JAVA_HOME"
 /usr/lib/jvm/temurin-21-jdk
 ```
 
-Trong trường hợp này, shell gọi Java 17 qua `PATH`, nhưng script Tomcat chuẩn có `JAVA_HOME` nên sẽ chọn Java 21. Lệnh `java -version` không cho biết lựa chọn cuối cùng của Tomcat.
+In this case, the shell invokes Java 17 via `PATH`, whereas the standard Tomcat script sees `JAVA_HOME` and selects Java 21. Running `java -version` does not reveal Tomcat's final choice.
 
-Ngoài ra, IDE, Maven, Gradle, cron, systemd và Windows Service có thể có môi trường riêng. Java mà IDE dùng để chạy ứng dụng hoặc Java mà Gradle dùng để build không tự động là Java của Tomcat production.
+Furthermore, IDEs, Maven, Gradle, cron, systemd, and Windows Services can each have isolated environments. The Java an IDE uses to run an app or Gradle uses to build it is not automatically the Java used by production Tomcat.
 
-## 4. Xác minh Java trên Linux
+## 4. Verifying Java on Linux
 
-### 4.1. Kiểm tra môi trường của shell hiện tại
+### 4.1. Check the Current Shell Environment
 
 ```bash
 printf 'JAVA_HOME=%s\n' "$JAVA_HOME"
@@ -151,34 +151,34 @@ readlink -f "$(command -v java)"
 "$JAVA_HOME/bin/java" -version
 ```
 
-Các lệnh trên kiểm tra môi trường của shell và Java được chỉ định trực tiếp bởi `JAVA_HOME`. Nếu `JAVA_HOME` rỗng, không chạy dòng cuối theo nguyên dạng; hãy kiểm tra `JRE_HOME` và dùng `"$JRE_HOME/bin/java" -version` khi đó là runtime dự kiến.
+These commands inspect the shell environment and the Java specified directly by `JAVA_HOME`. If `JAVA_HOME` is empty, do not run the last line verbatim; check `JRE_HOME` and use `"$JRE_HOME/bin/java" -version` if that is the intended runtime.
 
-Có thể xem thêm các thuộc tính runtime:
+You can also view runtime properties:
 
 ```bash
 "$JAVA_HOME/bin/java" -XshowSettings:properties -version 2>&1 \
   | grep -E 'java.home|java.version|java.vendor|java.vm.name|os.arch'
 ```
 
-Các thuộc tính `java.version`, `java.vendor`, `java.vm.name` và `os.arch` giúp xác nhận phiên bản, nhà cung cấp, loại VM và kiến trúc. `java.home` cho biết thư mục runtime mà JVM báo cáo; nó không phải lúc nào cũng là đường dẫn của file executable được mở ban đầu.
+The `java.version`, `java.vendor`, `java.vm.name`, and `os.arch` properties confirm version, vendor, VM type, and architecture. `java.home` shows the runtime directory reported by the JVM; it is not always identical to the path of the initial executable file.
 
-### 4.2. Xác minh tiến trình Tomcat đang chạy
+### 4.2. Verify the Running Tomcat Process
 
-Trước hết tìm PID của tiến trình Tomcat. Có thể dùng `ps` để tìm Bootstrap:
+First find the PID of the Tomcat process. You can use `ps` to locate Bootstrap:
 
 ```bash
 ps -eo pid,user,args | grep '[o]rg.apache.catalina.startup.Bootstrap'
 ```
 
-Giả sử PID là `24680`, xem executable mà kernel gắn với tiến trình:
+Assuming the PID is `24680`, inspect the executable linked by the kernel:
 
 ```bash
 readlink -f /proc/24680/exe
 ```
 
-Đây là bằng chứng trực tiếp hữu ích nhất về executable của tiến trình trên Linux. Nếu Java đã được nâng cấp hoặc thay thế trên đĩa trong lúc JVM cũ còn chạy, kết quả có thể hiển thị hậu tố `(deleted)` hoặc trỏ đến inode cũ; tiến trình vẫn đang dùng executable đã được nạp lúc khởi động.
+This is the most direct evidence of the running process's executable on Linux. If Java was upgraded or replaced on disk while the old JVM was still running, output may show a `(deleted)` suffix or point to the old inode; the process continues executing the binary loaded at startup.
 
-Xem command line và các thuộc tính JVM:
+Inspect the command line and JVM properties:
 
 ```bash
 tr '\0' ' ' < /proc/24680/cmdline
@@ -189,11 +189,11 @@ jcmd 24680 VM.command_line
 jcmd 24680 VM.system_properties
 ```
 
-`jcmd` nên được chạy bằng cùng tài khoản hệ điều hành với Tomcat hoặc tài khoản có quyền attach phù hợp. Dùng công cụ từ một JDK tương thích; nếu attach thất bại, kiểm tra user, quyền hệ thống, container boundary và chính sách JVM. `VM.version` xác nhận runtime version/vendor; `VM.command_line` cho biết tham số khởi chạy; `VM.system_properties` cho biết các thuộc tính hệ thống của JVM đang chạy.
+`jcmd` should be run under the same OS account as Tomcat or an account with attach permissions. Use the tool from a compatible JDK; if attach fails, check user, system permissions, container boundaries, and JVM policies. `VM.version` confirms runtime version/vendor; `VM.command_line` shows startup flags; `VM.system_properties` shows system properties of the running JVM.
 
-### 4.3. Nếu Tomcat chạy bằng systemd
+### 4.3. When Tomcat Runs Under systemd
 
-Một service systemd thường không đọc các file profile của người dùng tương tác như `.bashrc`. Java có thể được đặt trong unit file, drop-in, `EnvironmentFile` hoặc script `ExecStart`.
+A systemd service normally does not read interactive user profile files like `.bashrc`. Java may be configured in the unit file, a drop-in, an `EnvironmentFile`, or the `ExecStart` script.
 
 ```bash
 systemctl cat tomcat.service
@@ -201,20 +201,20 @@ systemctl show tomcat.service \
   -p User -p Environment -p EnvironmentFiles -p ExecStart
 ```
 
-Kiểm tra các vị trí sau:
+Inspect the following places:
 
-- `Environment=JAVA_HOME=...` trong unit hoặc drop-in.
-- File được khai báo bởi `EnvironmentFile=`.
-- Script `ExecStart` có đặt hoặc ghi đè `JAVA_HOME`, `JRE_HOME` hay `CATALINA_BASE` không.
-- `setenv.sh` của `CATALINA_BASE` có thay đổi biến Java sau khi service bắt đầu chạy script không.
+- `Environment=JAVA_HOME=...` in the unit or drop-in.
+- Files declared via `EnvironmentFile=`.
+- Whether the `ExecStart` script sets or overrides `JAVA_HOME`, `JRE_HOME`, or `CATALINA_BASE`.
+- Whether `CATALINA_BASE`'s `setenv.sh` alters Java variables after the service starts the script.
 
-Sau đó đối chiếu PID do systemd quản lý với `/proc/<PID>/exe` và `jcmd`. Môi trường service mô tả cách tiến trình được cấu hình; `/proc/<PID>/exe` và thông tin JVM mô tả tiến trình đang chạy thực tế.
+Then cross-check the systemd-managed PID against `/proc/<PID>/exe` and `jcmd`. Service configuration describes how the process is configured; `/proc/<PID>/exe` and JVM diagnostics reveal what is actually running.
 
-## 5. Xác minh Java trên Windows
+## 5. Verifying Java on Windows
 
-### 5.1. Kiểm tra shell và biến môi trường
+### 5.1. Check Shell and Environment Variables
 
-Trong Command Prompt:
+In Command Prompt:
 
 ```bat
 echo %JAVA_HOME%
@@ -223,7 +223,7 @@ where java
 "%JAVA_HOME%\bin\java.exe" -version
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 $env:JAVA_HOME
@@ -233,18 +233,18 @@ where.exe java
 & "$env:JAVA_HOME\bin\java.exe" -version
 ```
 
-`where.exe java` và `Get-Command java -All` cho biết các lệnh `java` có thể được tìm thấy trong shell. Chúng không chứng minh executable nào đang được một Windows Service dùng.
+`where.exe java` and `Get-Command java -All` show `java` binaries discoverable in the shell. They do not prove which executable a Windows Service uses.
 
-### 5.2. Xem executable của tiến trình
+### 5.2. Inspect the Process Executable
 
-Có thể lấy PID của tiến trình Java và xem đường dẫn executable bằng PowerShell chạy với quyền phù hợp:
+You can retrieve the Java process PID and inspect its executable path using PowerShell with appropriate privileges:
 
 ```powershell
 Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" |
     Select-Object ProcessId, ExecutablePath, CommandLine
 ```
 
-Nếu có nhiều ứng dụng Java, hãy lọc tiếp theo PID hoặc command line chứa `org.apache.catalina.startup.Bootstrap` để nhận diện đúng tiến trình Tomcat. Ví dụ:
+If multiple Java applications run on the host, filter further by PID or command line containing `org.apache.catalina.startup.Bootstrap` to isolate the Tomcat process. For example:
 
 ```powershell
 $tomcat = Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" |
@@ -253,20 +253,20 @@ $tomcat = Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" |
 $tomcat | Select-Object ProcessId, ExecutablePath, CommandLine
 ```
 
-`ExecutablePath` cho biết file thực thi được tiến trình sử dụng; `CommandLine` giúp phân biệt nhiều JVM. Truy vấn này phù hợp với Tomcat chạy như tiến trình `java.exe` ở console mode. Với Windows Service chạy qua Procrun JVM mode, process có thể là `tomcat10.exe` và JVM được nạp trong process dưới dạng `jvm.dll`; khi đó cần kiểm tra PID của service và module đã nạp ở mục tiếp theo. Nếu trường đường dẫn rỗng, thử chạy PowerShell nâng quyền hoặc dùng Process Explorer để xem Image Path và command line.
+`ExecutablePath` reveals the executable used by the process; `CommandLine` distinguishes multiple JVMs. This query applies to Tomcat running as a `java.exe` process in console mode. For a Windows Service running via Procrun JVM mode, the process may be `tomcat10.exe` with the JVM loaded inside the process as `jvm.dll`; in that case, inspect the service PID and loaded modules as shown in the next section. If path fields appear empty, try an elevated PowerShell prompt or Process Explorer to inspect Image Path and command line.
 
-### 5.3. Nếu Tomcat chạy dưới dạng Windows Service
+### 5.3. When Tomcat Runs as a Windows Service
 
-Tomcat cài bằng Windows Service thường sử dụng Apache Commons Daemon Procrun. Service có cấu hình Java riêng trong phần quản lý service, nên biến môi trường của terminal hiện tại không nhất thiết quyết định JVM đang chạy.
+Tomcat installed as a Windows Service normally uses Apache Commons Daemon Procrun. The service maintains its own Java configuration in service management settings, so terminal environment variables do not necessarily determine the running JVM.
 
-Các bước kiểm tra:
+Verification steps:
 
-1. Xác định đúng tên service trong Services hoặc bằng `Get-CimInstance Win32_Service`.
-2. Mở công cụ cấu hình service tương ứng, thường là `tomcatXXw.exe` trong thư mục `bin` của Tomcat; tên file thực tế phụ thuộc phiên bản và tên service.
-3. Trong tab Java, kiểm tra `Java Virtual Machine` (đường dẫn `jvm.dll` nếu service chạy qua JVM mode), `Java Home` và các tùy chọn Java.
-4. Đối chiếu với `ExecutablePath` của tiến trình và log khởi động Tomcat.
+1. Identify the exact service name in Services or via `Get-CimInstance Win32_Service`.
+2. Open the corresponding service configuration tool, typically `tomcatXXw.exe` in Tomcat's `bin` directory; the exact filename depends on version and service name.
+3. Under the Java tab, inspect `Java Virtual Machine` (the path to `jvm.dll` when running in JVM mode), `Java Home`, and Java options.
+4. Cross-check with the process `ExecutablePath` and Tomcat startup logs.
 
-Procrun có thể chạy JVM theo chế độ phù hợp với cấu hình service. Vì vậy, đừng mặc định rằng service luôn khởi động bằng đúng file `java.exe` mà `where java` tìm thấy. Trong JVM mode, tiến trình service thường là executable Procrun như `tomcat10.exe`, còn JVM được nạp dưới dạng `jvm.dll`. Có thể tìm PID service và executable của tiến trình bằng PowerShell:
+Procrun can host the JVM according to the service's configured mode. Therefore, never assume a service always launches the same `java.exe` returned by `where java`. In JVM mode, the service process is usually a Procrun executable such as `tomcat10.exe`, while the JVM loads as `jvm.dll`. You can inspect the service PID and process executable using PowerShell:
 
 ```powershell
 $serviceName = 'Tomcat10'
@@ -283,11 +283,11 @@ if ($service.ProcessId -ne 0) {
 }
 ```
 
-Thay `Tomcat10` bằng đúng tên service trên máy. Việc liệt kê module có thể cần PowerShell nâng quyền và cùng kiến trúc 32/64-bit với tiến trình. Đường dẫn `jvm.dll` cho biết JVM library đang được nạp; tab Java của Procrun cung cấp thêm `Java Home` và cấu hình liên quan. Nếu thay Java, cập nhật cấu hình service rồi restart service để tiến trình mới nạp runtime.
+Replace `Tomcat10` with the actual service name on the machine. Enumerating modules may require an elevated PowerShell session matching the process's 32/64-bit architecture. The `jvm.dll` path identifies the loaded JVM library; Procrun's Java tab provides `Java Home` and related settings. If changing Java, update the service configuration and restart the service so the new process loads the updated runtime.
 
-## 6. Log Tomcat xác nhận được điều gì?
+## 6. What Do Tomcat Logs Confirm?
 
-Khi khởi động, Tomcat thường ghi các thông tin như:
+At startup, Tomcat typically logs details such as:
 
 ```text
 Server version name: Apache Tomcat/...
@@ -298,69 +298,69 @@ OS Version: ...
 Architecture: ...
 ```
 
-Các dòng này hữu ích để xác nhận phiên bản, vendor và kiến trúc của JVM đã khởi động Tomcat. Chúng không nhất thiết hiển thị đường dẫn tuyệt đối đến executable Java. Vì vậy, nếu cần biết file Java thực sự của một tiến trình đang chạy, hãy đối chiếu PID với `/proc/<PID>/exe` trên Linux hoặc `ExecutablePath` trên Windows.
+These lines are useful for confirming the version, vendor, and architecture of the JVM that launched Tomcat. They do not necessarily print the absolute path to the Java executable. Therefore, when you need the exact Java file of a running process, cross-check the PID against `/proc/<PID>/exe` on Linux or `ExecutablePath` on Windows.
 
-Log cũng giúp nhận ra một service đã khởi động lại bằng runtime khác. Nên lưu lại thời điểm restart, phiên bản JVM, vendor, Tomcat version và node name trong thông tin vận hành để so sánh giữa các máy.
+Logs also help spot when a service restarted under a different runtime. Record restart timestamps, JVM version, vendor, Tomcat version, and node name in operational records to compare across hosts.
 
-## 7. Các nguồn cấu hình Java có thể gây nhầm lẫn
+## 7. Java Configuration Sources That Can Cause Confusion
 
-| Nguồn cấu hình | Ảnh hưởng | Cách kiểm tra |
+| Configuration Source | Effect | How to Check |
 |---|---|---|
-| `JAVA_HOME` | Chọn JDK cho script Tomcat chuẩn | In biến trong đúng môi trường khởi động; đọc `setenv` |
-| `JRE_HOME` | Chọn runtime nếu không có `JAVA_HOME` | In biến và kiểm tra executable trong `bin` |
-| `PATH` | Chọn lệnh `java` khi gọi theo tên trong shell | `command -v java`, `where.exe java` |
-| `setenv.sh` / `.bat` | Có thể ghi đè biến trước khi Tomcat chạy | Đọc file trong `CATALINA_BASE/bin` và `CATALINA_HOME/bin` |
-| systemd unit/drop-in | Cung cấp môi trường cho Linux service | `systemctl cat`, `systemctl show` |
-| Windows Service / Procrun | Lưu cấu hình Java độc lập cho service | Tab Java trong service monitor và tiến trình thực tế |
-| Container entrypoint | Chọn Java từ image hoặc script khởi động container | Kiểm tra image, entrypoint và môi trường container |
-| `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS` | Có thể bổ sung tùy chọn cho JVM/launcher | Kiểm tra môi trường của tiến trình và command line |
+| `JAVA_HOME` | Selects JDK for standard Tomcat scripts | Print variable in the exact startup environment; read `setenv` |
+| `JRE_HOME` | Selects runtime when `JAVA_HOME` is unset | Print variable and verify executable in `bin` |
+| `PATH` | Selects `java` when invoked by name in shell | `command -v java`, `where.exe java` |
+| `setenv.sh` / `.bat` | Can override variables before Tomcat starts | Inspect files in `CATALINA_BASE/bin` and `CATALINA_HOME/bin` |
+| systemd unit/drop-in | Supplies environment to Linux service | `systemctl cat`, `systemctl show` |
+| Windows Service / Procrun | Stores standalone Java config for service | Java tab in service monitor and active process |
+| Container entrypoint | Picks Java from image or container startup script | Inspect image, entrypoint, and container environment |
+| `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS` | Can inject options into JVM/launcher | Inspect process environment and command line |
 
-Các biến như `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` hoặc `_JAVA_OPTIONS` có thể làm thay đổi tùy chọn JVM được nạp, ví dụ agent hoặc system property. Chúng không thay thế vai trò chọn executable của `JAVA_HOME`/`JRE_HOME`, nhưng có thể khiến hai JVM cùng phiên bản hoạt động với tham số khác nhau. Khi so sánh môi trường, hãy kiểm tra cả đường dẫn Java lẫn JVM flags.
+Variables such as `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, or `_JAVA_OPTIONS` can alter loaded JVM flags, such as agents or system properties. They do not replace `JAVA_HOME`/`JRE_HOME` executable selection, but they can cause two JVMs of the same version to behave differently. When comparing environments, check both the Java path and all JVM flags.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `JAVA_HOME` không hợp lệ hoặc không tìm thấy Java | Trỏ nhầm đến `bin/java`, thư mục không tồn tại hoặc thiếu executable | Đặt về thư mục gốc JDK; xác minh `bin/java` hoặc `bin\java.exe` |
-| `java -version` đúng nhưng Tomcat dùng bản khác | `JAVA_HOME`, `JRE_HOME`, `setenv` hoặc service config khác `PATH` | Kiểm tra tiến trình thực tế và môi trường của service |
-| Tomcat chạy từ terminal nhưng service không chạy | Service thiếu quyền đọc/thực thi JDK hoặc không nhận môi trường tương tác | Kiểm tra user service, unit/service config và quyền thư mục |
-| `UnsupportedClassVersionError` | Bytecode ứng dụng mới hơn Java runtime đang chạy | Xác định JVM thực tế, sau đó nâng runtime hoặc build target tương thích |
-| `NoClassDefFoundError` hoặc lỗi module sau đổi JDK | Runtime khác, dependency hoặc module access khác | Xác minh phiên bản/vendor, classpath/module path và JVM options |
-| Không tìm thấy `javac` hoặc `jcmd` | `JAVA_HOME` trỏ đến runtime tối giản hoặc JRE cũ | Cài JDK phù hợp và dùng JDK tools để chẩn đoán |
-| `Permission denied` khi chạy Java | User service không có quyền traverse/execute thư mục | Kiểm tra quyền trên toàn bộ đường dẫn JDK và file executable |
-| JVM khởi động nhưng lỗi native library | Sai kiến trúc, thư viện native hoặc biến môi trường native | Kiểm tra `os.arch`, kiến trúc JDK và thư viện native |
-| Đổi `JAVA_HOME` nhưng Tomcat vẫn chạy bản cũ | JVM cũ chưa được restart hoặc service dùng cấu hình riêng | Xác minh PID và restart đúng service sau khi cập nhật cấu hình |
+| Invalid `JAVA_HOME` or Java not found | Mispointed to `bin/java`, nonexistent path, or missing executable | Point to JDK root directory; verify `bin/java` or `bin\java.exe` |
+| `java -version` looks right but Tomcat uses another version | `JAVA_HOME`, `JRE_HOME`, `setenv`, or service config differs from `PATH` | Inspect actual running process and service environment |
+| Tomcat runs from terminal but service fails | Service lacks read/execute rights to JDK or lacks interactive environment | Check service user, unit/service config, and directory permissions |
+| `UnsupportedClassVersionError` | App bytecode is newer than running Java runtime | Identify actual process JVM, then upgrade runtime or compatible build target |
+| `NoClassDefFoundError` or module error after changing JDK | Different runtime, dependencies, or module access flags | Verify version/vendor, classpath/module path, and JVM options |
+| `javac` or `jcmd` not found | `JAVA_HOME` points to a minimal runtime or old JRE | Install full JDK and use JDK tools for diagnostics |
+| `Permission denied` when running Java | Service user lacks traverse/execute rights on JDK | Check permissions across entire JDK path and executable |
+| JVM starts but native library fails | Wrong architecture, native library, or native environment variables | Check `os.arch`, JDK architecture, and native libraries |
+| Changed `JAVA_HOME` but Tomcat still runs old version | Old JVM not restarted or service uses separate config | Check PID and restart the right service after updating config |
 
-`UnsupportedClassVersionError` là dấu hiệu quan trọng: runtime đang chạy không hỗ trợ phiên bản bytecode mà class yêu cầu. Hãy xác định Java của tiến trình Tomcat trước, sau đó so sánh với Java compiler hoặc build tool đã tạo artifact. Đừng chỉ nâng `JAVA_HOME` trong terminal rồi cho rằng service production đã nhận thay đổi.
+`UnsupportedClassVersionError` is a key signal: the active runtime does not support the bytecode version required by the class. First determine the Tomcat process's actual Java, then compare it with the Java compiler or build tool that produced the artifact. Do not just update `JAVA_HOME` in a terminal and assume the production service picked up the change.
 
-## 9. Quy trình chuẩn hóa Java cho một Tomcat instance
+## 9. Procedure to Standardize Java for a Tomcat Instance
 
-Một quy trình triển khai có thể thực hiện theo các bước:
+A deployment workflow can follow these steps:
 
-1. Chọn phiên bản JDK tương thích với nhánh Tomcat, framework và ứng dụng.
-2. Cài JDK vào đường dẫn ổn định, dễ quản lý quyền và bản vá.
-3. Đặt `JAVA_HOME` trỏ đến thư mục gốc JDK; bỏ `JRE_HOME` nếu không có nhu cầu dùng runtime tách riêng.
-4. Đặt biến trong `setenv.sh`/`.bat` hoặc service manager phù hợp với cách vận hành thực tế.
-5. Xác minh executable có tồn tại và chạy được dưới tài khoản sẽ chạy Tomcat.
-6. Khởi động hoặc restart đúng instance/service.
-7. Kiểm tra log khởi động để xác nhận JVM version/vendor.
-8. Xác minh PID đang chạy bằng `/proc/<PID>/exe`, `jcmd` hoặc `ExecutablePath` trên Windows.
-9. Ghi nhận phiên bản Java, vendor, đường dẫn cài đặt, Tomcat version và thời điểm triển khai để phục vụ audit và rollback.
+1. Choose a JDK version compatible with the Tomcat branch, frameworks, and application.
+2. Install the JDK at a stable path that is straightforward to permission and patch.
+3. Point `JAVA_HOME` to the JDK root directory; omit `JRE_HOME` if no separate runtime is needed.
+4. Configure variables in `setenv.sh`/`.bat` or the service manager matching real operational practice.
+5. Verify the executable exists and runs under the account that will run Tomcat.
+6. Start or restart the exact instance/service.
+7. Check startup logs to confirm JVM version/vendor.
+8. Verify the running PID via `/proc/<PID>/exe`, `jcmd`, or `ExecutablePath` on Windows.
+9. Record Java version, vendor, install path, Tomcat version, and deployment timestamp for audit and rollback.
 
-Với nhiều Tomcat instance trên cùng máy, có thể đặt `JAVA_HOME` riêng trong `CATALINA_BASE/bin/setenv.sh` hoặc `.bat` của từng instance. Cách này cho phép chuyển đổi runtime theo từng instance, nhưng phải quản lý tương thích và bản vá nhất quán. Nếu các instance chạy bằng JDK khác nhau, ghi rõ điều đó trong tài liệu vận hành và giám sát từng tiến trình.
+With multiple Tomcat instances on one host, you can set `JAVA_HOME` individually in each instance's `CATALINA_BASE/bin/setenv.sh` or `.bat`. This enables per-instance runtime transitions, though compatibility and patching must be managed consistently. If instances run different JDKs, document this clearly in operational docs and monitor each process.
 
-## 10. Checklist xác định Java Tomcat thực sự đang dùng
+## 10. Checklist to Verify Which Java Tomcat Actually Uses
 
-- [ ] Xác định đúng PID hoặc Windows Service của Tomcat cần kiểm tra.
-- [ ] Xác định cách khởi động: script tương tác, systemd, Windows Service, container hay service wrapper khác.
-- [ ] Kiểm tra `JAVA_HOME` và `JRE_HOME` trong đúng môi trường của service.
-- [ ] Đọc `setenv.sh`/`.bat` và unit/service configuration để tìm giá trị bị ghi đè.
-- [ ] Xác minh executable Java có trong `bin` và tài khoản service có quyền chạy.
-- [ ] Kiểm tra phiên bản/vendor trong log hoặc bằng `jcmd`.
-- [ ] Xác minh đường dẫn executable từ tiến trình: `/proc/<PID>/exe` trên Linux hoặc `ExecutablePath` trên Windows.
-- [ ] Đối chiếu JVM version với yêu cầu của Tomcat và bytecode của ứng dụng.
-- [ ] Sau khi thay đổi cấu hình, restart đúng service và kiểm tra lại PID mới.
+- [ ] Identified the exact PID or Windows Service of the Tomcat instance under inspection.
+- [ ] Identified launch method: interactive script, systemd, Windows Service, container, or other wrapper.
+- [ ] Checked `JAVA_HOME` and `JRE_HOME` in the service's actual environment.
+- [ ] Inspected `setenv.sh`/`.bat` and unit/service configs for overrides.
+- [ ] Verified Java executable exists in `bin` and service account has execute rights.
+- [ ] Checked version/vendor in logs or via `jcmd`.
+- [ ] Verified executable path from the running process: `/proc/<PID>/exe` on Linux or `ExecutablePath` on Windows.
+- [ ] Cross-checked JVM version against Tomcat requirements and application bytecode.
+- [ ] After config changes, restarted the exact service and re-verified the new PID.
 
-## Kết luận
+## Conclusion
 
-`JAVA_HOME` và `JRE_HOME` là đầu vào để script Tomcat chuẩn chọn Java runtime; `JAVA_HOME` được ưu tiên khi cả hai cùng tồn tại. `PATH` chỉ cho biết shell sẽ chạy lệnh `java` nào khi gọi theo tên, còn systemd và Windows Service có thể dùng môi trường hoặc cấu hình riêng. Muốn biết Tomcat thực sự đang chạy bằng Java nào, hãy kết hợp cấu hình khởi động, log JVM và thông tin executable của chính tiến trình. Đây là cách xác nhận đáng tin cậy trước khi xử lý lỗi tương thích, nâng cấp Java hoặc chuẩn hóa nhiều Tomcat instance.
+`JAVA_HOME` and `JRE_HOME` serve as inputs for standard Tomcat scripts to pick a Java runtime; `JAVA_HOME` takes precedence when both exist. `PATH` only reveals which `java` binary a shell invokes by name, whereas systemd and Windows Services may use independent environments or configurations. To know which Java Tomcat actually runs, combine startup configurations, JVM logs, and executable evidence from the running process itself. This provides reliable verification before troubleshooting compatibility errors, upgrading Java, or standardizing multiple Tomcat instances.

@@ -1,169 +1,169 @@
-# Ranh giới tin cậy giữa bộ phận hỗ trợ và khách hàng
+# Support to customer boundary
 
-## 1. Ranh giới này bảo vệ điều gì?
+## 1. What does this boundary protect?
 
-**Support to customer boundary** là ranh giới giữa quyền của nhân viên hoặc công cụ hỗ trợ với dữ liệu, tài sản và quyết định thuộc phạm vi khách hàng. Ranh giới này quy định nhân viên nào được làm việc gì, trên đối tượng nào, dựa trên căn cứ nào và trong thời gian nào.
+The **support to customer boundary** is the boundary between the permissions of support staff or support tools and the data, assets, and decisions within a customer's scope. This boundary defines which staff member may do what, on which object, based on what grounds, and for how long.
 
-Nhân viên hỗ trợ có thể cần xem tình trạng đơn, tạo yêu cầu hoàn tiền hoặc hướng dẫn khôi phục tài khoản. Những nhu cầu đó không tự tạo ra quyền đọc mọi dữ liệu, thay đổi mọi thông tin hoặc hành động như chính khách hàng.
+Support staff may need to view order status, submit refund requests, or guide account recovery. Those needs do not automatically create permission to read all data, alter arbitrary information, or act as the customer themselves.
 
-Các tình huống vi phạm điển hình gồm:
+Typical violation scenarios include:
 
-- Nhân viên được xem đơn nhưng gọi trực tiếp API để sửa giá hoặc hoàn tiền.
-- Một phiếu hỗ trợ của khách A bị dùng để mở dữ liệu của khách B.
-- Công cụ “xem như khách hàng” cấp luôn quyền đổi email, tắt MFA hoặc rút tiền.
-- Tài khoản hỗ trợ bị chiếm đoạt và được dùng để vượt kiểm tra nghiệp vụ.
-- Hệ thống ghi thao tác của nhân viên như thể chính khách đã yêu cầu hoặc thực hiện.
-- Hai lần nhấn hoặc hai job cùng thực hiện một quyết định hoàn tiền.
+- A staff member permitted to view orders calls the API directly to edit prices or issue refunds.
+- A support ticket from customer A is used to open customer B's data.
+- A "view as customer" tool also grants rights to change email, disable MFA, or withdraw funds.
+- A compromised support account is used to bypass business checks.
+- The system records staff operations as if the customer themselves requested or performed them.
+- Two clicks or two jobs concurrently execute the same refund decision.
 
-Một hệ thống an toàn cần cho phép hỗ trợ khách hàng hiệu quả, đồng thời duy trì quyền theo đối tượng, quy trình phê duyệt, bất biến tài chính và khả năng truy trách nhiệm.
+A secure system must enable effective customer support while preserving object-level authorization, approval workflows, financial invariants, and accountability.
 
-Bài học thuộc chương **Trust Boundaries** của module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. Sau bài học, bạn có thể:
+This lesson belongs to the **Trust Boundaries** chapter of the **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY** module. After this lesson, you will be able to:
 
-- Xác định căn cứ và phạm vi quyền khi nhân viên làm việc trên tài nguyên khách.
-- Phân biệt thao tác hỗ trợ, ủy quyền và việc làm mất danh tính người thực hiện.
-- Thiết kế grant có giới hạn theo khách, tổ chức, đối tượng, hành động và thời gian.
-- Giữ bất biến qua hoàn tiền, đổi thông tin và khôi phục truy cập.
-- Kiểm thử vượt quyền, bỏ bước, thao tác trùng và xử lý thu hồi quyền.
+- Identify the authorization basis and permission scope when staff work on customer resources.
+- Distinguish support actions, delegation, and erasing the actual actor's identity.
+- Design grants bounded by customer, organization, object, action, and time.
+- Preserve invariants across refunds, profile changes, and access recovery.
+- Test privilege escalation, step skipping, duplicate actions, and permission revocation handling.
 
-## 2. Những chủ thể và căn cứ phải phân biệt
+## 2. Subjects and grounds that must be distinguished
 
-### 2.1. Có nhiều chủ thể trong một yêu cầu
+### 2.1. Multiple subjects in a single request
 
-| Chủ thể hoặc vai trò | Ví dụ | Ý nghĩa |
+| Subject or role | Example | Meaning |
 |---|---|---|
-| Người liên hệ | Người gửi email hoặc mở ticket | Có thể chưa được xác minh là chủ tài khoản |
-| Khách bị tác động | Tài khoản sở hữu đơn | Là chủ thể liên quan đến tài sản hoặc dữ liệu |
-| Nhân viên thực hiện | Support agent đã đăng nhập | Người thực sự bấm nút hoặc gửi lệnh |
-| Người phê duyệt | Nhân sự có thẩm quyền khác | Chấp thuận nội dung khi chính sách yêu cầu |
-| Dịch vụ thực thi | Refund worker | Thành phần thực hiện tác dụng phụ |
-| Bên cấp quyền | Dịch vụ policy hoặc quy trình được chấp nhận | Xác định phạm vi hỗ trợ hợp lệ |
+| Contact person | Person emailing or opening a ticket | May not yet be verified as the account owner |
+| Affected customer | Account owning the order | Subject linked to the asset or data |
+| Acting staff member | Logged-in support agent | Person actually clicking the button or sending the command |
+| Approver | Separate authorized personnel | Approves content when policy requires |
+| Executing service | Refund worker | Component performing side effects |
+| Granting authority | Policy service or accepted workflow | Defines valid support scope |
 
-Một người có thể đảm nhiệm một số vai trò, nhưng không được xóa bỏ sự khác nhau giữa chúng trong mô hình dữ liệu hoặc audit.
+One person may fill multiple roles, yet distinctions between them must not be erased in data models or audits.
 
-“Tài khoản khách bị tác động” không nhất thiết là danh tính dùng để xác thực request. Nhân viên vẫn phải được nhận diện bằng danh tính nhân viên.
+The "affected customer account" is not necessarily the identity used to authenticate the request. Staff must still be identified by their staff identity.
 
-### 2.2. Ba căn cứ thường gặp
+### 2.2. Three common grounds for authority
 
-**Quyền phục vụ theo chính sách tổ chức:** nhân viên được xem một phần thông tin hoặc thực hiện một số tác vụ trong phạm vi được phân công. Không nhất thiết mỗi lần xem trạng thái đơn đều phải có một xác nhận mới từ khách, nếu chính sách đã cho phép.
+**Service rights per organizational policy:** staff may view portions of information or perform certain tasks within their assigned scope. Not every order-status view requires fresh confirmation from the customer if policy already allows it.
 
-**Ủy quyền cho một yêu cầu cụ thể:** khách hoặc bên có thẩm quyền chấp thuận một nội dung xác định, chẳng hạn sửa địa chỉ cho một đơn chưa xuất. Bằng chứng phải gắn với nội dung và quy trình được hệ thống chấp nhận.
+**Delegation for a specific request:** the customer or an authorized party approves specific content, such as editing the address on an unshipped order. Evidence must bind to content and a workflow accepted by the system.
 
-**Quyền ngoại lệ:** một quy trình riêng cấp quyền giới hạn cho tình huống đặc biệt. Quyền này cần căn cứ, hạn dùng và kiểm tra riêng.
+**Exception authority:** a separate workflow granting bounded authority for special situations. This authority requires its own grounds, expiration, and checks.
 
-Không được lấy căn cứ của loại này để suy ra quyền của loại khác. Ví dụ, quyền xem thông tin nhằm xử lý ticket không tự cho phép thay đổi yếu tố xác thực.
+Do not use grounds of one type to infer rights of another. For instance, viewing info to handle a ticket does not permit altering authentication factors.
 
-### 2.3. Những thứ không tự chứng minh thẩm quyền
+### 2.3. Things that do not by themselves prove authority
 
-- Có tài khoản nhân viên hoặc đang dùng mạng nội bộ.
-- Biết customer ID, order ID, số điện thoại hoặc địa chỉ.
-- Có một ticket đang mở nhưng chưa kiểm tra quan hệ với khách và nhân viên.
-- Nội dung chat nói “khách đã đồng ý”.
-- Có role tên chung như `SUPPORT`.
-- Người gọi gửi `customerConfirmed=true` hoặc `skipApproval=true`.
-- Giao diện đã ẩn nút không phù hợp.
-- Một dịch vụ nội bộ đã xác thực kết nối.
+- Having a staff account or being on the internal network.
+- Knowing a customer ID, order ID, phone number, or address.
+- Having an open ticket without verifying its link to the customer and staff member.
+- Chat messages saying "the customer agreed."
+- Holding a generic role named `SUPPORT`.
+- Caller sending `customerConfirmed=true` or `skipApproval=true`.
+- The UI hiding inappropriate buttons.
+- An internal service having an authenticated connection.
 
-Đăng nhập xác nhận danh tính theo cơ chế của hệ thống. Phân quyền vẫn phải xét hành động và tài nguyên cụ thể. Nguyên tắc này được trình bày trong [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+Login authenticates identity per the system's mechanism. Authorization must still evaluate the specific action and resource. This principle is presented in the [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-## 3. Hai ranh giới cùng xuất hiện trong quy trình hỗ trợ
+## 3. Two boundaries appearing together in support workflows
 
 ```mermaid
 flowchart LR
-    C["Người liên hệ"] --> T["Ticket và thông tin yêu cầu"]
-    A["Nhân viên đã xác thực"] --> UI["Công cụ hỗ trợ"]
+    C["Contact person"] --> T["Ticket and request details"]
+    A["Authenticated staff"] --> UI["Support tool"]
     T --> UI
-    UI --> API["API hỗ trợ"]
-    API --> P["Policy, grant và bằng chứng"]
-    P --> U["Use case nghiệp vụ"]
-    U --> D[("Dữ liệu và tài sản khách")]
-    U --> E["Dịch vụ thanh toán hoặc dịch vụ ngoài"]
+    UI --> API["Support API"]
+    API --> P["Policy, grant, and evidence"]
+    P --> U["Business use case"]
+    U --> D[("Customer data and assets")]
+    U --> E["Payment or external service"]
 ```
 
-Ranh giới thứ nhất nằm giữa người liên hệ và quy trình xác minh yêu cầu. Người tự nhận là khách có thể cung cấp thông tin đúng nhưng chưa đủ để chứng minh quyền thay đổi tài khoản.
+The first boundary lies between the contact person and the request verification process. Someone claiming to be the customer may supply accurate information yet still fail to prove authority to alter the account.
 
-Ranh giới thứ hai nằm giữa quyền của nhân viên và quyền tác động lên tài nguyên khách. Kể cả khi người liên hệ đã được xác minh, nhân viên vẫn chỉ được làm trong phạm vi được cấp.
+The second boundary lies between staff permissions and authority to act on customer resources. Even when the contact person is verified, staff may act only within their granted scope.
 
-Công cụ hỗ trợ là một client có thể gửi dữ liệu sai hoặc bị can thiệp. Backend phải kiểm tra độc lập với các nút, ô chọn và trạng thái hiển thị.
+Support tools are clients capable of sending wrong or tampered data. The backend must validate independently of UI buttons, checkboxes, and display state.
 
-Một mẫu sai là:
+An anti-pattern is:
 
 ```text
-Người gọi có role SUPPORT
-→ cho phép nạp bất kỳ customerId
-→ chạy các API khách hàng với customerId đó.
+Caller has role SUPPORT
+→ allow loading any customerId
+→ run customer APIs using that customerId.
 ```
 
-Mẫu này có thể biến dịch vụ nhiều quyền thành bên thực hiện hộ một yêu cầu không được phép. Cần kiểm tra quan hệ giữa nhân viên, grant, khách, tổ chức và đối tượng trước khi dùng quyền của dịch vụ.
+This pattern can turn a high-privilege service into a proxy performing unauthorized requests. Check relationships among staff, grant, customer, organization, and object before exercising service privileges.
 
-## 4. Biểu diễn quyền hỗ trợ có phạm vi
+## 4. Representing scoped support permissions
 
-### 4.1. Support grant là gì?
+### 4.1. What is a support grant?
 
-Trong bài, **support grant** là một bản ghi hoặc bằng chứng được hệ thống chấp nhận, mô tả một phạm vi hỗ trợ. Nó có thể xuất phát từ chính sách tổ chức, phân công xử lý hoặc một quy trình chấp thuận cụ thể.
+In this lesson, a **support grant** is a system-accepted record or evidence describing a support scope. It may stem from organizational policy, task assignment, or a specific approval workflow.
 
-Grant không nhất thiết là JWT, cũng không mặc nhiên đồng nghĩa khách đã ký một giấy ủy quyền. Ý nghĩa của nó phụ thuộc bên cấp và căn cứ cấp.
+A grant does not have to be a JWT, nor does it automatically mean the customer signed a delegation document. Its meaning depends on the issuer and granting basis.
 
-Một grant thường cần:
+A grant typically needs:
 
-| Nhóm | Dữ liệu minh họa |
+| Group | Illustrative data |
 |---|---|
-| Định danh | Grant ID, bên cấp, phiên bản |
-| Người được dùng | Nhân viên hoặc nhóm được xác định rõ |
-| Phạm vi khách | Customer ID và tenant của tài nguyên |
-| Phạm vi đối tượng | Đơn, ticket, hồ sơ hoặc tập đối tượng được cho phép |
-| Hành động | Xem trạng thái, tạo yêu cầu hoàn, sửa địa chỉ cụ thể |
-| Giới hạn nội dung | Hạn mức tiền, tiền tệ, trường được sửa hoặc đích được chấp nhận |
-| Căn cứ | Chính sách phục vụ, phân công, tham chiếu xác minh/chấp thuận |
-| Vòng đời | Thời điểm bắt đầu, hết hạn, trạng thái thu hồi |
-| Truy vết | Người cấp, lý do và thông tin liên hệ nghiệp vụ |
+| Identity | Grant ID, issuer, version |
+| Permitted bearer | Clearly identified staff member or group |
+| Customer scope | Customer ID and resource tenant |
+| Object scope | Order, ticket, record, or permitted object set |
+| Actions | View status, create refund request, edit specific address |
+| Content limits | Monetary limit, currency, editable fields, or accepted destinations |
+| Basis | Service policy, assignment, verification/approval reference |
+| Lifecycle | Start time, expiration, revocation status |
+| Traceability | Grantor, reason, and business contact info |
 
-Grant ID trong request chỉ có thể là đầu mối tra cứu. Backend còn phải kiểm tra người gọi thực sự được dùng grant đó.
+A grant ID in a request is only a lookup hint. The backend must verify that the caller is actually permitted to use that grant.
 
-### 4.2. Tổ chức của nhân viên khác phạm vi khách được hỗ trợ
+### 4.2. Staff organization differs from supported customer scope
 
-Nhân viên có thể thuộc tổ chức vận hành nền tảng, còn dữ liệu nằm trong tenant của khách hàng. Không thể chỉ so sánh “tenant của nhân viên bằng tenant của khách” rồi dùng kết quả đó làm mô hình quyền đầy đủ.
+Staff may belong to the platform operator organization, while data sits in the customer's tenant. One cannot simply compare "staff's tenant equals customer's tenant" and use that as a full permission model.
 
-Cần xác định **tenant đích mà grant cho phép tác động**, sau đó kiểm tra tài nguyên thực sự thuộc tenant đó. Nhân viên có thể được hỗ trợ nhiều tenant theo phân công, nhưng không được tự chọn mọi tenant bằng header.
+Identify the **target tenant the grant allows acting upon**, then verify the resource truly belongs to that tenant. Staff may be assigned to support multiple tenants, yet must not freely pick any tenant via a header.
 
-Phạm vi này cần đi theo truy vấn, cache, file export và công việc bất đồng bộ. Xem [OWASP Multi-Tenant Application Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
+This scope must carry through queries, caches, file exports, and asynchronous jobs. See the [OWASP Multi-Tenant Application Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
 
-### 4.3. Ticket là quan hệ nghiệp vụ cần xác minh
+### 4.3. Tickets are business relationships requiring verification
 
-Một ticket hữu ích khi hệ thống kiểm tra được:
+A ticket is useful when the system can verify:
 
-- Nó thực sự liên quan đến khách và tài nguyên nào.
-- Nhân viên có được giao xử lý hoặc có quyền trong nhóm tương ứng không.
-- Loại yêu cầu đã qua bước xác minh/chấp thuận nào.
-- Trạng thái ticket có cho phép bắt đầu hành động mới không.
-- Quyền cấp theo ticket có bị thu hồi hoặc thay đổi không.
+- Which customer and resources it truly relates to.
+- Whether the staff member is assigned or holds permissions in the corresponding group.
+- Which verification/approval steps the request type has passed.
+- Whether ticket state allows starting a new action.
+- Whether ticket-granted permissions were revoked or modified.
 
-Chuỗi văn bản do người liên hệ nhập trong ticket không tự cấp quyền. Nhân viên cũng không nên tự thay customer ID của ticket rồi dùng chính thay đổi đó làm bằng chứng mở quyền.
+Free-form text entered by a contact person in a ticket does not grant authority. Staff must also not edit a ticket's customer ID themselves and then use that very change as proof unlocking access.
 
-Nếu cho phép chuyển người xử lý hoặc chuyển ticket sang khách khác, phải xác định ảnh hưởng đến grant cũ. Không mặc định quyền đã cấp sẽ tự thay đổi chính xác chỉ vì giao diện hiển thị thông tin mới.
+If reassigning tickets or moving a ticket to another customer is permitted, define the impact on existing grants. Do not assume previously issued permissions automatically adjust accurately just because the UI displays updated info.
 
-## 5. Phân biệt các mức thao tác hỗ trợ
+## 5. Distinguishing support operation levels
 
-| Mức thao tác | Ví dụ | Hàng rào phù hợp |
+| Operation level | Example | Appropriate guardrail |
 |---|---|---|
-| Đọc thông tin hạn chế | Trạng thái giao hàng | Scope theo khách/đơn và projection được phép |
-| Hiện thêm thông tin nhạy cảm | Mở một trường đã che | Quyền riêng, lý do và ghi nhận truy cập |
-| Tạo đề nghị thay đổi | Tạo yêu cầu hoàn | Grant theo đối tượng và giới hạn nội dung |
-| Phê duyệt | Duyệt khoản hoàn | Thẩm quyền riêng và tách trách nhiệm khi yêu cầu |
-| Thực thi | Gửi lệnh hoàn tiền | Nội dung đã duyệt, trạng thái và chống lặp |
-| Khôi phục truy cập | Đổi yếu tố xác thực | Quy trình xác minh riêng theo mức rủi ro |
-| Ngoại lệ | Can thiệp khẩn cấp có kiểm soát | Quyền ngoại lệ được cấp, giới hạn và hậu kiểm |
+| Restricted read | Delivery status | Customer/order scope and permitted projection |
+| Unmask sensitive data | Reveal a masked field | Dedicated permission, reason, and access logging |
+| Propose change | Create refund request | Object-scoped grant and content limits |
+| Approve | Approve refund amount | Separate authority and separation of duties when required |
+| Execute | Send refund command | Approved content, state, and duplicate prevention |
+| Access recovery | Change authentication factor | Dedicated verification workflow per risk level |
+| Exception | Controlled emergency intervention | Granted exception authority, limits, and post-audit |
 
-Quyền của support không nhất thiết là bản sao quyền tự phục vụ của khách. Chẳng hạn, một nghiệp vụ nội bộ có thể cho nhân viên tạo đề nghị hoàn nhưng không cho cả nhân viên lẫn khách tự phê duyệt khoản đó.
+Support permissions are not necessarily a copy of customer self-service permissions. For example, internal business rules might allow staff to propose a refund while forbidding both staff and the customer from self-approving that amount.
 
-Vì vậy, quyết định phải dựa trên chính sách cho hành động hỗ trợ, căn cứ cấp quyền và quy tắc miền nghiệp vụ, thay vì chỉ “mượn toàn bộ quyền khách”.
+Therefore, decisions must rest on policy for support actions, granting grounds, and domain rules rather than merely "borrowing all customer permissions."
 
-## 6. Thao tác thay và danh tính người thực hiện
+## 6. Acting on behalf of customers and actor identity
 
-### 6.1. Giữ được cả người tác động và khách bị tác động
+### 6.1. Preserve both the acting person and the affected customer
 
-Nếu hệ thống chỉ đổi principal sang customer ID, tầng dưới có thể không còn biết người thực hiện là nhân viên. Điều này làm yếu kiểm soát chức năng, dấu vết và khả năng phân biệt thao tác tự phục vụ với thao tác hỗ trợ.
+If the system merely swaps the principal to the customer ID, lower layers may lose sight that a staff member performed the action. This weakens functional controls, audit trails, and the ability to distinguish self-service from support actions.
 
-Một ngữ cảnh rõ ràng có thể giữ:
+An explicit context can retain:
 
 ```text
 actualActor       = support-agent-42
@@ -174,49 +174,49 @@ action            = REQUEST_REFUND
 executor          = support-api
 ```
 
-Các giá trị có thẩm quyền phải do server xác định hoặc kiểm chứng. Không nhận toàn bộ ngữ cảnh này trực tiếp từ body rồi sử dụng như dữ liệu đã xác thực.
+Authoritative values must be determined or verified by the server. Do not accept this entire context directly from the request body and treat it as authenticated data.
 
-### 6.2. Delegation và impersonation
+### 6.2. Delegation and impersonation
 
-Trong mô hình ủy quyền, bên thực hiện vẫn giữ danh tính riêng khi hành động thay. Trong mô hình mạo danh theo ngữ cảnh quyền, bên nhận có thể chỉ thấy chủ thể được mạo danh.
+In delegation semantics, the acting party retains its own identity while acting on behalf of another. In impersonation within a permission context, the receiver may see only the impersonated subject.
 
-Sự phân biệt này được mô tả trong [RFC 8693, mục 1.1: Delegation vs. Impersonation Semantics](https://datatracker.ietf.org/doc/html/rfc8693#section-1.1). Nếu dùng token có ngữ nghĩa delegation, claim `act` có thể mô tả bên đang thực hiện; việc cấp và chấp nhận token vẫn phụ thuộc chính sách tin cậy.
+This distinction is described in [RFC 8693, Section 1.1: Delegation vs. Impersonation Semantics](https://datatracker.ietf.org/doc/html/rfc8693#section-1.1). When using tokens with delegation semantics, the `act` claim can describe the acting party; issuing and accepting tokens still depends on trust policy.
 
-Chỉ thêm một trường `act` vào JSON không tạo ra ủy quyền. Bên nhận phải kiểm tra issuer, đối tượng nhận token, hiệu lực và quyền tương ứng; không dùng lịch sử actor như một cách tự cộng thêm quyền.
+Merely adding an `act` field to JSON does not establish delegation. The receiver must verify issuer, token audience, validity, and corresponding permissions; do not use actor history as a way to accumulate privileges.
 
-### 6.3. Công cụ “xem như khách hàng”
+### 6.3. "View as customer" tools
 
-Nếu sản phẩm có chức năng này, cần xác định rõ:
+If the product includes this feature, clearly define:
 
-- Chỉ xem hay có thể sửa, và dữ liệu nào được xem.
-- Nhân viên nào được mở phiên cho khách nào.
-- Phiên có thời hạn và được thu hồi ra sao.
-- Cách nhận diện ngữ cảnh hỗ trợ tại API và audit.
-- Hành động nào luôn yêu cầu quy trình riêng.
+- View-only or editable, and which data is visible.
+- Which staff may open sessions for which customers.
+- Session expiration and revocation mechanics.
+- How support context is identified in APIs and audits.
+- Which actions always require separate workflows.
 
-Nhãn “chỉ xem” trên UI không ngăn nhân viên gọi trực tiếp API ghi. Backend phải thực thi giới hạn đó.
+A "view only" label in the UI does not stop staff from calling write APIs directly. The backend must enforce that restriction.
 
-Không lấy mật khẩu, cookie hoặc access token thật của khách để tiện xử lý. Ngữ cảnh hỗ trợ phải dùng cơ chế quyền của hệ thống và giữ được nguồn gốc nhân viên.
+Never grab the customer's real password, cookies, or access tokens for convenience. Support context must use the system's authorization mechanisms and preserve staff provenance.
 
-## 7. Ví dụ xuyên suốt: tạo yêu cầu hoàn tiền thay khách
+## 7. Running example: creating a refund request on a customer's behalf
 
-### 7.1. Giả định nghiệp vụ
+### 7.1. Business assumptions
 
-Hệ thống minh họa có các chính sách:
+The illustrative system has these policies:
 
-- Nhân viên hỗ trợ được **tạo đề nghị hoàn**, không tự phê duyệt và thu hồi tiền.
-- Grant chỉ áp dụng cho một khách, một tenant và một đơn.
-- Đơn dùng VND; mỗi grant có hạn mức cho từng đề nghị.
-- Khoản hoàn trở về giao dịch thanh toán gốc theo tham chiếu server quản lý.
-- Một người có thẩm quyền khác phải phê duyệt nội dung trước khi thực thi.
-- Ngân sách hoàn được giữ khi đề nghị được chấp nhận, và được giải phóng theo trạng thái kết thúc phù hợp.
-- Tổng tiền hoàn thành công và ngân sách đang giữ không vượt phần tiền được phép hoàn.
+- Support staff may **create refund requests**, not self-approve and disburse funds.
+- A grant applies to only one customer, one tenant, and one order.
+- Orders use VND; each grant has a per-request limit.
+- Refunds return to the original payment transaction via a server-managed reference.
+- Another authorized person must approve the content before execution.
+- Refund budget is reserved when the request is accepted, and released per appropriate terminal states.
+- Total completed refunds plus reserved budget must not exceed the refundable amount.
 
-Ví dụ này không bao gồm quy đổi tiền tệ hoặc mọi ngoại lệ của hệ thống thanh toán. Các điều kiện về đổi trả, tranh chấp hoặc thời gian được hoàn cần được bổ sung theo nghiệp vụ thực tế.
+This example excludes currency conversion and all payment-system exceptions. Rules on returns, disputes, or refund windows must be added per actual business needs.
 
-### 7.2. Hợp đồng đầu vào chỉ nêu ý định
+### 7.2. Input contract states intent only
 
-Một API hỗ trợ có thể nhận:
+A support API may accept:
 
 ```http
 POST /support/grants/grant-91/orders/order-73/refund-requests
@@ -229,9 +229,9 @@ Idempotency-Key: support-refund-operation-27
 }
 ```
 
-Backend lấy nhân viên từ ngữ cảnh xác thực, nạp grant và đơn, sau đó kiểm tra phạm vi. Tên route `/support` không tạo ra quyền; mọi client vẫn phải qua chính sách.
+The backend obtains the staff member from authenticated context, loads the grant and order, and checks scope. A `/support` route prefix does not create privileges; every client must still pass policy.
 
-Không nhận các trường sau làm căn cứ có thẩm quyền:
+Do not accept the following fields as authoritative basis:
 
 ```json
 {
@@ -243,34 +243,34 @@ Không nhận các trường sau làm căn cứ có thẩm quyền:
 }
 ```
 
-Lý do và ticket ID cũng không thay thế kiểm tra điều kiện. Chúng là dữ liệu được đối chiếu và lưu dấu vết.
+Reason codes and ticket IDs also do not replace precondition checks. They are data for reconciliation and audit trails.
 
-### 7.3. Trạng thái đề nghị hoàn
+### 7.3. Refund request states
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING_APPROVAL: Support tạo đề nghị hợp lệ
-    PENDING_APPROVAL --> APPROVED: Người có thẩm quyền khác duyệt
-    PENDING_APPROVAL --> REJECTED: Từ chối và giải phóng ngân sách
-    APPROVED --> EXECUTION_PENDING: Giành quyền thực thi một lần
-    EXECUTION_PENDING --> SUCCEEDED: Xác minh hoàn thành
-    EXECUTION_PENDING --> FAILED: Thất bại đã được xác định
-    EXECUTION_PENDING --> UNKNOWN: Chưa xác định kết quả
-    UNKNOWN --> SUCCEEDED: Đối soát xác nhận
-    UNKNOWN --> FAILED: Đối soát xác nhận
+    [*] --> PENDING_APPROVAL: Support creates valid request
+    PENDING_APPROVAL --> APPROVED: Another authorized person approves
+    PENDING_APPROVAL --> REJECTED: Reject and release budget
+    APPROVED --> EXECUTION_PENDING: Claim single execution right
+    EXECUTION_PENDING --> SUCCEEDED: Verified completion
+    EXECUTION_PENDING --> FAILED: Confirmed failure
+    EXECUTION_PENDING --> UNKNOWN: Uncertain outcome
+    UNKNOWN --> SUCCEEDED: Reconciliation confirms
+    UNKNOWN --> FAILED: Reconciliation confirms
 ```
 
-Đây là luồng minh họa, chưa liệt kê mọi nhánh hủy hoặc hết hiệu lực. Mỗi chuyển tiếp cần quyền, điều kiện trạng thái và cập nhật nhất quán.
+This is an illustrative flow and does not list every cancellation or expiration branch. Each transition requires permissions, state preconditions, and consistent updates.
 
-Grant tạo đề nghị không được dùng để gọi trực tiếp chuyển tiếp `APPROVED` hoặc `SUCCEEDED`. Thao tác phê duyệt phải gắn với số tiền, tiền tệ, đơn, giao dịch gốc và phiên bản nội dung.
+A request-creation grant must not be used to directly invoke transitions to `APPROVED` or `SUCCEEDED`. Approval operations must bind to amount, currency, order, original transaction, and content version.
 
-Nếu sửa nội dung quan trọng, phê duyệt cũ phải mất hiệu lực theo chính sách. Nguyên tắc kiểm soát trình tự và bảo vệ dữ liệu đã được chấp thuận được trình bày trong [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+If material content is edited, prior approvals must be invalidated per policy. Principles of sequencing control and protecting approved transaction data are presented in the [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-## 8. Minh họa Java: kiểm tra grant và đối tượng đích
+## 8. Java illustration: checking grant and target object
 
-Đoạn mã Java sau minh họa một phần policy. `Agent` được tạo từ danh tính nhân viên đã kiểm chứng; grant được nạp từ nguồn có thẩm quyền, không lấy trạng thái hiệu lực trực tiếp từ body. Snapshot đơn có nguồn tương tự.
+The following Java code illustrates part of the policy. `Agent` is constructed from verified staff identity; the grant is loaded from an authoritative source without taking active status directly from the body. The order snapshot comes from a similar source.
 
-Ví dụ giả định các trường bắt buộc không null và dùng `Clock` phía server. Nó kiểm tra phạm vi và hạn mức trên snapshot; các điều kiện đổi trả, trạng thái đơn và transaction được xử lý ở use case.
+The example assumes required fields are non-null and uses a server-side `Clock`. It checks scope and limits on a snapshot; return eligibility, order state, and transactions are handled in the use case.
 
 ```java
 import java.time.Clock;
@@ -367,150 +367,150 @@ public final class SupportRefundPolicy {
 }
 ```
 
-`maxRequestVnd` là hạn mức **mỗi đề nghị** trong ví dụ. Nếu chính sách còn giới hạn tổng tiền qua nhiều đề nghị, cần bộ đếm hoặc cơ chế ngân sách riêng; nhiều request dưới hạn mức từng lần vẫn có thể vượt tổng.
+`maxRequestVnd` is a **per-request** limit in this example. If policy also caps the cumulative total across multiple requests, a dedicated counter or budget mechanism is required; multiple requests each under the per-request cap can still exceed the total.
 
-`availableForRefundVnd` phải phản ánh cả khoản đã hoàn và ngân sách còn bị giữ. Client không tự gửi giá trị đó làm căn cứ.
+`availableForRefundVnd` must reflect both completed refunds and still-reserved budget. Clients must not submit that value as basis.
 
-Tập quyền nhân viên và tập hành động grant đều phải cho phép thao tác. Grant có scope đúng không bù cho việc nhân viên đã bị rút quyền chức năng.
+Both the agent's permission set and the grant's action set must allow the operation. A properly scoped grant does not compensate for the staff member having had their functional permission revoked.
 
-Hàm không thực hiện tiền hoàn, không tạo phê duyệt và không chứng minh khách đã chấp thuận. Những căn cứ đó được quy trình cấp grant và use case kiểm tra riêng.
+This function does not disburse money, create an approval, or prove customer consent. Those grounds are verified separately by the grant-issuance process and the use case.
 
-### Khoảng cách từ kiểm tra đến ghi dữ liệu
+### The gap between checking and writing data
 
-Nếu hai request cùng đọc còn 1.000.000 VND được hoàn, cả hai có thể vượt hàm trên. Phần giữ ngân sách phải có cập nhật nguyên tử hoặc cơ chế đồng thời tương ứng.
+If two requests concurrently read 1,000,000 VND remaining for refund, both can pass the function above. Budget reservation must use an atomic update or corresponding concurrency mechanism.
 
-Tương tự, grant có thể bị thu hồi sau khi policy đọc. Nếu yêu cầu thu hồi phải có hiệu lực ngay đối với quyết định mới, việc thu hồi và việc chấp nhận lệnh phải được điều phối tại một điểm nhất quán, bằng khóa, phiên bản hoặc cơ chế phù hợp.
+Similarly, a grant may be revoked after the policy reads it. If revocation must take effect immediately for new decisions, revocation and command acceptance must coordinate at one consistency point via locking, versioning, or an appropriate mechanism.
 
-Phiên bản đơn không tự bảo vệ phiên bản grant hay thay đổi phân công ticket. Cần bảo vệ đúng dữ liệu mà quyết định phụ thuộc.
+The order version does not automatically protect the grant version or ticket reassignment. Protect the exact data on which the decision depends.
 
-## 9. Transaction, idempotency và công việc bất đồng bộ
+## 9. Transactions, idempotency, and asynchronous work
 
-### 9.1. Chấp nhận một đề nghị một cách nhất quán
+### 9.1. Accepting a request consistently
 
-Một transaction cục bộ có thể bao gồm:
+A local transaction may include:
 
-1. Xác định nhân viên và quyền chức năng đang được chấp nhận.
-2. Nạp grant, quan hệ ticket và đối tượng trong phạm vi phù hợp.
-3. Giành quyền xử lý idempotency cho thao tác.
-4. Kiểm tra trạng thái đơn, nội dung, hạn mức và điều kiện grant tại điểm quyết định.
-5. Giữ ngân sách hoàn bằng cơ chế cạnh tranh phù hợp.
-6. Tạo đề nghị `PENDING_APPROVAL` với actual actor và phiên bản nội dung.
-7. Lưu audit bắt buộc, kết quả idempotency và outbox nếu có.
-8. Commit hoặc rollback toàn bộ phần dữ liệu cục bộ.
+1. Identify the staff member and accepted functional permissions.
+2. Load grant, ticket relationship, and object within the appropriate scope.
+3. Claim idempotency processing rights for the operation.
+4. Check order state, content, limits, and grant conditions at the decision point.
+5. Reserve refund budget using an appropriate concurrency mechanism.
+6. Create the `PENDING_APPROVAL` request with actual actor and content version.
+7. Save mandatory audit, idempotency result, and outbox if applicable.
+8. Commit or roll back all local data together.
 
-Không commit phần giữ ngân sách rồi bỏ qua lỗi tạo đề nghị. Nếu đề nghị bị từ chối về sau, việc giải phóng cũng cần chuyển trạng thái một lần để tránh cộng khả dụng nhiều lần.
+Do not commit the budget reservation and ignore a request-creation failure. If the request is later rejected, releasing must also transition state once to avoid crediting available balance multiple times.
 
-Nếu chính sách yêu cầu bản ghi audit bền vững cho quyết định, lỗi ghi audit đó phải được xử lý cùng tính hợp lệ của quyết định. Không đánh đồng nó với một log chẩn đoán tùy chọn.
+If policy requires a durable audit record for the decision, an audit-write failure must be handled alongside decision validity. Do not equate it with an optional diagnostic log.
 
-### 9.2. Phạm vi khóa phải ngăn lẫn khách và lẫn hành động
+### 9.2. Key scope must prevent cross-customer and cross-action confusion
 
-Khóa idempotency cần gắn với phạm vi như nhân viên, hành động, grant và đối tượng/ngữ cảnh tương ứng. Nội dung được chuẩn hóa phải được so sánh để phát hiện dùng cùng khóa nhưng đổi khách, đơn hoặc số tiền.
+Idempotency keys should bind to a scope such as staff member, action, grant, and corresponding object/context. Normalized content must be compared to detect reusing the same key while changing customer, order, or amount.
 
-Đọc lại kết quả cũ vẫn phải kiểm tra quyền truy xuất; biết khóa không phải quyền xem hồ sơ khách.
+Reading back an old result still requires checking read permissions; knowing a key is not permission to view a customer's record.
 
-Khóa mới hoặc grant mới không cho phép chạy lại cùng một quyết định đã duyệt. Mỗi quyết định thực thi cần có định danh nghiệp vụ ổn định và ràng buộc chống lặp riêng.
+A new key or new grant must not allow re-running the same approved decision. Each execution decision needs a stable business identifier and dedicated duplicate-prevention constraints.
 
-Không nên đặt quy tắc “mỗi đơn chỉ có một khoản hoàn” nếu doanh nghiệp cho phép hoàn từng phần. Cần phân biệt cùng một lần thực thi bị lặp với nhiều đề nghị được phép, đồng thời giữ giới hạn tổng tiền.
+Do not impose a "one refund per order" rule if the business permits partial refunds. Distinguish repeating the same execution from multiple permitted requests while preserving total amount caps.
 
-### 9.3. Quyền tạo đề nghị khác quyền thực thi về sau
+### 9.3. Permission to propose differs from permission to execute later
 
-Trong ví dụ, grant hỗ trợ được dùng để chấp nhận đề nghị tại thời điểm tạo. Khi được duyệt, dịch vụ thực thi dựa trên quyết định phê duyệt còn hiệu lực và các điều kiện thực thi.
+In the example, the support grant is used to accept the request at creation time. Once approved, the execution service acts on a valid approval decision and execution preconditions.
 
-Grant hết hạn không tự động có nghĩa mọi đề nghị đã nhận đều bị xóa hoặc đảo ngược. Nếu chính sách yêu cầu thu hồi grant phải hủy cả đề nghị đang chờ, cần định nghĩa chuyển trạng thái và giải phóng ngân sách tương ứng.
+Grant expiration does not automatically mean every already-accepted request is deleted or reversed. If policy requires grant revocation to also cancel pending requests, define the corresponding state transitions and budget releases.
 
-Ngược lại, một worker không được coi `grantValid=true` trong message cũ là quyền vô hạn. Nó phải biết căn cứ hiện tại của tác vụ: grant còn hiệu lực, một quyết định được duyệt, hay một lệnh đã được chấp nhận theo chính sách nào.
+Conversely, a worker must not treat `grantValid=true` in an old message as eternal authority. It must know the current basis of the task: an active grant, an approved decision, or an accepted command under a specific policy.
 
-Cần ghi rõ điều kiện nào kiểm tra lúc tạo, lúc duyệt và ngay trước tác dụng phụ. Nếu các điều kiện thay đổi, phải có cách dừng hoặc xử lý ngoại lệ phù hợp.
+Document which conditions are checked at creation, at approval, and immediately before side effects. If conditions change, provide a way to halt or handle exceptions appropriately.
 
-### 9.4. Giữ nguồn gốc qua hàng đợi
+### 9.4. Preserve provenance across queues
 
-Worker phải được xác thực bằng danh tính dịch vụ, đồng thời giữ tham chiếu actual actor, khách bị tác động, tenant, grant, đề nghị và quyết định phê duyệt.
+Workers must authenticate with service identity while retaining references to actual actor, affected customer, tenant, grant, request, and approval decision.
 
-Dịch vụ có quyền gọi cổng thanh toán không được dùng quyền đó để thực thi mọi nội dung nhận qua hàng đợi. Cần kiểm tra nguồn message, hồ sơ nghiệp vụ, số tiền, đích và trạng thái.
+A service permitted to call the payment gateway must not use that permission to execute arbitrary queue payloads. Verify message source, business record, amount, destination, and state.
 
-Thông điệp có thể lặp hoặc đến sai thứ tự. Consumer phải thực thi theo định danh và trạng thái chứ không chỉ tên sự kiện.
+Messages may duplicate or arrive out of order. Consumers must execute based on identifiers and state rather than event names alone.
 
-### 9.5. Timeout không tạo ra quyền hoàn thêm
+### 9.5. Timeouts do not grant permission to refund again
 
-Nếu nhà cung cấp đã thực hiện nhưng response bị mất, không được tạo khoản hoàn mới với định danh khác để thử lại. Giữ trạng thái chưa rõ, tra cứu hoặc retry theo cơ chế chống trùng được chấp nhận, rồi đối soát.
+If the provider executed the refund yet the response was lost, do not create a new refund with a different identifier to retry. Keep the uncertain status, query or retry via an accepted deduplication mechanism, and reconcile.
 
-Transaction database không tự rollback khoản tiền ở hệ thống ngoài. Khi đã có tác dụng phụ, phục hồi phải dựa trên bằng chứng và trạng thái thực tế.
+Database transactions cannot roll back money in an external system. Once side effects may have occurred, recovery must rely on evidence and actual state.
 
-## 10. Các thao tác dễ làm thủng ranh giới
+## 10. Operations that easily puncture the boundary
 
-### 10.1. Đổi email hoặc số điện thoại
+### 10.1. Changing email or phone number
 
-Nếu support được vừa đổi kênh khôi phục vừa dùng kênh mới để xác minh ngay, một người liên hệ giả mạo có thể tạo ra chuỗi “xác minh” do chính mình kiểm soát.
+If support can both change recovery channels and immediately use the new channel for verification, an impersonating caller can construct a "verification" chain under their own control.
 
-Cần kiểm tra căn cứ thay đổi bằng quy trình độc lập phù hợp, xem xét rủi ro, quyền của nhân viên và tác động đến các phương thức khôi phục. Khi có thông báo, phải dùng kênh mà chính sách còn coi là đáng tin cho mục đích đó.
+Verify grounds for changes via an appropriate independent process, considering risk, staff permissions, and impact on recovery methods. When notifying, use channels policy still considers trustworthy for that purpose.
 
-Không dùng thông tin support vừa đọc được từ hồ sơ làm bằng chứng duy nhất rằng người liên hệ là chủ tài khoản.
+Do not use info support just read from the profile as sole proof that the caller is the account owner.
 
-### 10.2. Reset MFA và khôi phục truy cập
+### 10.2. Resetting MFA and access recovery
 
-Quy trình hỗ trợ phải giúp khách hợp lệ lấy lại quyền truy cập mà không trở thành đường vòng bỏ MFA cho người tấn công.
+Support processes must help legitimate customers regain access without becoming a bypass around MFA for attackers.
 
-Không nên có một nút chung “khách yêu cầu” để tắt MFA mà thiếu kiểm tra riêng. Bằng chứng xác minh, quyền thực hiện, bước phê duyệt khi cần và tác động thu hồi phiên phải được quy định.
+There should not be a generic "customer requested" button disabling MFA without dedicated checks. Verification evidence, execution authority, approval steps when required, and session-revocation effects must be defined.
 
-Nhân viên không cần biết mật khẩu, seed MFA hoặc OTP để thực hiện chức năng hỗ trợ được thiết kế đúng. Nếu quy trình dùng challenge, khách thực hiện nó qua giao diện và kênh được chấp nhận; kết quả được server kiểm tra theo phạm vi.
+In a well-designed support function, staff never need to know customer passwords, MFA seeds, or OTPs. If the workflow uses a challenge, the customer completes it via accepted UI and channels; the server verifies the outcome within scope.
 
-OWASP nhấn mạnh rằng cơ chế reset MFA phải được đánh giá theo bối cảnh và không được trở thành cách chiếm tài khoản. Xem [OWASP Multifactor Authentication Cheat Sheet, phần Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
+OWASP emphasizes that MFA reset mechanisms must be evaluated in context and must not become an account-takeover path. See the [OWASP Multifactor Authentication Cheat Sheet, section Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
 
-### 10.3. Đổi địa chỉ giao hàng, giá và đích tiền
+### 10.3. Changing shipping address, price, and payout destination
 
-Sửa địa chỉ có thể không còn hợp lệ sau khi đơn đã xuất. Sửa giá có thể cần cấp duyệt riêng. Đổi đích hoàn tiền có thể làm thay đổi bản chất giao dịch đã được chấp nhận.
+Editing an address may be invalid once an order has shipped. Editing a price may require a separate approval tier. Changing a refund destination can alter the nature of an accepted transaction.
 
-Một quyền chung `EDIT_CUSTOMER` không nên bao trùm tất cả các hành động này. Tách theo nghiệp vụ và trường dữ liệu quan trọng giúp kiểm tra được điều kiện tương ứng.
+A generic `EDIT_CUSTOMER` permission should not cover all of these actions. Splitting by business operation and sensitive field enables enforcing the corresponding preconditions.
 
-Trong ví dụ hoàn tiền của bài, đích được lấy từ tham chiếu thanh toán gốc. Nếu hệ thống cho phép đích khác, đó phải là một chính sách và workflow riêng, không phải một trường tự do trong API hỗ trợ.
+In this lesson's refund example, the destination comes from the original payment reference. If the system allows an alternative destination, that must be a dedicated policy and workflow, not a free-form field in a support API.
 
-## 11. Vòng đời quyền, dữ liệu hiển thị và ngoại lệ
+## 11. Permission lifecycle, displayed data, and exceptions
 
-### 11.1. Quyền phải kết thúc theo điều kiện đã định
+### 11.1. Permissions must terminate under defined conditions
 
-Các sự kiện có thể ảnh hưởng quyền gồm nhân viên chuyển nhóm, bị khóa tài khoản, ticket đổi người xử lý, khách rút chấp thuận hoặc grant hết hạn.
+Events affecting permissions include staff changing teams, account suspension, ticket reassignment, customer withdrawing consent, or grant expiration.
 
-Cần quy định sự kiện nào:
+Define which events:
 
-- Chặn hành động mới.
-- Thu hồi phiên hỗ trợ đang mở.
-- Hủy đề nghị chưa được duyệt.
-- Yêu cầu xét lại quyết định đã duyệt.
-- Chỉ tạo dấu vết mà không hồi tố tác vụ đã hoàn tất.
+- Block new actions.
+- Revoke active support sessions.
+- Cancel unapproved requests.
+- Require re-evaluating approved decisions.
+- Only leave an audit trail without retroactively undoing completed tasks.
 
-Token còn chữ ký hợp lệ có thể chứa trạng thái quyền cũ. Nếu hệ thống cần thu hồi sớm hơn thời gian hết hạn token, phải có cơ chế tra cứu, phiên bản hoặc sự kiện thu hồi phù hợp, với cam kết nhất quán rõ ràng.
+A token with a valid signature may hold stale permission state. If the system needs revocation sooner than token expiration, a lookup, versioning, or revocation event mechanism with explicit consistency guarantees is required.
 
-Một cờ `revoked=false` trong payload cũ không chứng minh grant hiện chưa bị thu hồi. Cache quyền cũng phải có phạm vi và chính sách làm mới phù hợp.
+A `revoked=false` flag in an old payload does not prove the grant is currently unrevoked. Permission caches also need appropriate scoping and refresh policies.
 
-### 11.2. Quyền đọc có thể khác nhau theo trường và hành động
+### 11.2. Read permissions can vary by field and action
 
-Một nhân viên xem tình trạng đơn chưa chắc được đọc đầy đủ địa chỉ, tải hóa đơn hoặc export lịch sử giao dịch.
+A staff member viewing order status is not necessarily allowed to read full addresses, download invoices, or export transaction histories.
 
-Nếu chỉ được xem dữ liệu đã che, backend phải trả projection tương ứng. Gửi đầy đủ số điện thoại rồi dùng CSS ẩn một phần vẫn làm lộ dữ liệu cho người có thể đọc response.
+If only masked data is allowed, the backend must return the corresponding projection. Sending the full phone number and using CSS to hide part of it still leaks data to anyone reading the response.
 
-Quyền mở thông tin đầy đủ, tải tệp và tạo export cần được kiểm tra riêng theo phạm vi. File tạo bởi job nền không được trở thành một URL công khai có thể dùng cho khách khác.
+Permission to unmask full info, download files, and create exports must be checked separately by scope. Files produced by background jobs must not become public URLs usable for other customers.
 
-Việc xem dữ liệu cần thiết để hỗ trợ cũng không tự cho phép sửa hoặc tiết lộ dữ liệu đó ra một kênh khác.
+Viewing data necessary to provide support also does not grant permission to alter or disclose that data over another channel.
 
-### 11.3. Quyền ngoại lệ cần một workflow riêng
+### 11.3. Exception authority requires a dedicated workflow
 
-Một cơ chế *break-glass* có thể phục vụ tình huống khẩn cấp, nhưng không nên là tham số tự do như:
+A *break-glass* mechanism may serve emergencies, yet must not be an arbitrary parameter like:
 
 ```http
 X-Skip-Authorization: true
 ```
 
-Thiết kế cần xác định người được kích hoạt, căn cứ, phạm vi khách và hành động, thời hạn, cơ chế phê duyệt hoặc kích hoạt khẩn cấp theo chính sách, thông báo và hậu kiểm.
+Designs must specify who may activate it, grounds, customer and action scope, duration, pre-approval or emergency activation mechanics per policy, notifications, and post-audit.
 
-Không dùng một role ngoại lệ để tắt vô điều kiện kiểm tra đối tượng, nguồn gốc và số tiền. Nếu cho phép một ngoại lệ nghiệp vụ, chính ngoại lệ đó phải có điều kiện và bằng chứng rõ.
+Do not use an exception role to unconditionally disable object, provenance, and amount checks. When permitting a business exception, the exception itself must have explicit conditions and evidence.
 
-Quyền tạm thời phải kết thúc thật ở backend. Ẩn nút sau khi hết hạn không thu hồi một token hoặc job còn quyền thực thi.
+Temporary permissions must actually expire at the backend. Hiding a button after expiration does not revoke a token or a job still holding execution rights.
 
-## 12. Audit phải giữ được trách nhiệm và nội dung
+## 12. Audits must preserve accountability and content
 
-### 12.1. Ghi người thực hiện đúng với thực tế
+### 12.1. Record the actual actor faithfully
 
-Một sự kiện có thể có cấu trúc:
+An event may have the structure:
 
 ```json
 {
@@ -538,120 +538,120 @@ Một sự kiện có thể có cấu trúc:
 }
 ```
 
-Đây là ví dụ định dạng, không phải token quyền. Sự kiện chỉ nói một đề nghị được chấp nhận và đang chờ duyệt; nó không nói tiền đã hoàn hoặc khách đã tự thực hiện.
+This is a formatting example, not an authorization token. The event only states a request was accepted and is awaiting approval; it does not say money was refunded or that the customer acted themselves.
 
-Nếu căn cứ là chấp thuận của khách, lưu tham chiếu bằng chứng phù hợp và nội dung được chấp thuận. Không gán `actualActor = customer` chỉ để log trông giống luồng tự phục vụ.
+If the basis is customer consent, store an appropriate evidence reference and the approved content. Never assign `actualActor = customer` merely to make logs look like a self-service flow.
 
-Nếu tác vụ chạy qua worker, lưu cả nguồn đề nghị và executor thực tế. Mỗi sự kiện phải phản ánh đúng giai đoạn yêu cầu, phê duyệt, gửi lệnh hoặc kết quả.
+If tasks run via workers, store both the proposal source and the actual executor. Each event must accurately reflect the stage: request, approval, command dispatch, or outcome.
 
-### 12.2. Bảo vệ audit và giới hạn dữ liệu
+### 12.2. Protect audits and limit logged data
 
-Nên ghi thay đổi quan trọng, quyết định cho phép/từ chối và hành vi mở thông tin nhạy cảm theo chính sách. Dữ liệu audit cần được bảo vệ khỏi sửa/xóa ngoài thẩm quyền, có quyền đọc và thời hạn lưu phù hợp.
+Log significant changes, allow/deny decisions, and unmasking of sensitive info per policy. Audit data must be protected from unauthorized modification/deletion, with appropriate read access and retention limits.
 
-Không ghi mật khẩu, raw access token, OTP, cookie phiên hoặc nội dung xác minh nhạy cảm không cần thiết. Nội dung ticket tự do cần được xử lý như dữ liệu không tin cậy khi đưa vào log hoặc bản xuất.
+Do not log passwords, raw access tokens, OTPs, session cookies, or unnecessary sensitive verification details. Free-form ticket content must be treated as untrusted data when placed into logs or exports.
 
-Các nguyên tắc thiết kế và bảo vệ nhật ký được trình bày trong [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+Log design and protection principles are covered in the [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Một chữ ký của dịch vụ audit, nếu có, chứng thực hồ sơ theo bên ký; nó không tự biến thao tác của support thành chữ ký hay ý chí của khách.
+A signature from an audit service, if present, attests the record per the signer; it does not turn a support action into the customer's signature or intent.
 
-### 12.3. Các dấu hiệu cần quan sát
+### 12.3. Signals worth observing
 
-- Nhân viên truy cập nhiều khách không liên quan đến phân công.
-- Nhiều lần thử đổi tenant, customer hoặc order ID ngoài grant.
-- Cố gọi API ghi trong một phiên chỉ xem.
-- Chuỗi đổi email, reset MFA rồi thực hiện giao dịch nhạy cảm.
-- Nhiều đề nghị sát hạn mức hoặc chia nhỏ để né ngưỡng tổng.
-- Tăng đột biến mở thông tin đã che hoặc xuất dữ liệu.
-- Lệnh bị từ chối nhưng vẫn có thay đổi tài chính hoặc tài khoản.
-- Sử dụng grant hoặc phiên sau khi sự kiện thu hồi đã có hiệu lực.
-- Đề nghị chờ, ngân sách bị giữ hoặc kết quả thanh toán chưa được đối soát.
+- Staff accessing many customers unrelated to assignments.
+- Repeated attempts to swap tenant, customer, or order IDs outside the grant.
+- Attempts to call write APIs inside a view-only session.
+- Sequences of changing email, resetting MFA, then performing sensitive transactions.
+- Multiple requests near the per-request limit or split to evade aggregate thresholds.
+- Spikes in unmasking hidden data or exporting datasets.
+- Rejected commands followed nonetheless by financial or account changes.
+- Using a grant or session after a revocation event took effect.
+- Pending requests, held budgets, or payment outcomes remaining unreconciled.
 
-Cảnh báo hỗ trợ phát hiện và điều tra. Nó không thay thế hàng rào ngăn thao tác sai trước tác dụng phụ.
+Alerts aid detection and investigation. They do not replace barriers preventing erroneous operations before side effects occur.
 
-## 13. Ma trận kiểm thử ranh giới support–khách hàng
+## 13. Support–customer boundary test matrix
 
-| Kịch bản | Kỳ vọng nghiệp vụ |
+| Scenario | Business expectation |
 |---|---|
-| Nhân viên đúng quyền, grant, khách, tenant và đơn | Chỉ thực hiện hành động trong phạm vi được cấp |
-| Có role hỗ trợ nhưng không có căn cứ cho đối tượng | Không được truy cập hoặc tác động ngoài chính sách |
-| Grant của nhân viên A được nhân viên B sử dụng | Bị từ chối nếu grant không cho phép quan hệ đó |
-| Grant chỉ xem được dùng để tạo đề nghị hoàn | Không có đề nghị hoặc ngân sách bị giữ |
-| Đổi customer ID trong cùng tenant | Không mở rộng phạm vi |
-| Đổi order ID của cùng một khách | Bị chặn với grant chỉ cho một đơn |
-| Đổi tenant bằng header hoặc tham số | Không vượt phạm vi grant và tài nguyên |
-| Request tại đúng `expiresAt` hoặc trước `validFrom` | Không được chấp nhận theo khoảng hiệu lực của ví dụ |
-| Grant hoặc quyền nhân viên bị thu hồi | Đúng cam kết thu hồi tại điểm quyết định; không chỉ tin payload cũ |
-| Ticket chuyển người xử lý hoặc đóng | Quyền mới và tác vụ đang chờ được xử lý đúng chính sách vòng đời |
-| Support cố chuyển thẳng sang APPROVED/SUCCEEDED | Không bỏ bước phê duyệt hoặc xác minh kết quả |
-| Người tạo tự phê duyệt khi chính sách cấm | Bị chặn dù có nhiều role |
-| Số tiền âm, 0 hoặc vượt hạn mức | Không tạo đề nghị và không thay đổi ngân sách |
-| Hai đề nghị đồng thời vượt phần tiền còn được hoàn | Chỉ chấp nhận phần phù hợp, không giữ vượt ngân sách |
-| Hai request cùng khóa idempotency | Không tạo hai đề nghị hoặc hai phần giữ |
-| Cùng khóa nhưng đổi khách, đơn hoặc số tiền | Phát hiện xung đột, không trả dữ liệu riêng sai phạm vi |
-| Đổi grant để thực thi lại quyết định cũ | Ràng buộc theo quyết định/execution vẫn chặn thực thi lặp |
-| Sửa nội dung sau phê duyệt | Không dùng phê duyệt cũ cho nội dung mới |
-| Worker nhận message trùng hoặc sai thứ tự | Không lặp khoản hoàn hoặc giải phóng ngân sách hai lần |
-| Provider xử lý xong nhưng response mất | Giữ kết quả chưa rõ và đối soát, không tự hoàn thêm |
-| UI chỉ xem nhưng gửi API ghi trực tiếp | Backend vẫn chặn |
-| Quyền chỉ xem dữ liệu che | Response không chứa phần dữ liệu bị cấm |
-| Dùng cờ hoặc header “bỏ kiểm tra” | Không tạo quyền ngoại lệ |
-| Kiểm tra hồ sơ sau một thao tác hỗ trợ | Còn actual actor, khách bị tác động, căn cứ và nội dung đúng |
+| Staff with valid permissions, grant, customer, tenant, and order | Performs only actions within the granted scope |
+| Holds support role but lacks grounds for the object | Cannot access or act outside policy |
+| Staff A's grant used by staff B | Rejected unless the grant permits that relationship |
+| View-only grant used to create refund request | No request created or budget reserved |
+| Swap customer ID within the same tenant | Does not expand scope |
+| Swap order ID of the same customer | Blocked when grant covers only a single order |
+| Swap tenant via header or parameter | Does not exceed grant and resource scope |
+| Request at exact `expiresAt` or before `validFrom` | Rejected per the example's validity interval |
+| Grant or staff permission revoked | Matches revocation promise at decision point; does not trust stale payload alone |
+| Ticket reassigned or closed | New permissions and pending tasks follow lifecycle policy |
+| Support attempts direct transition to APPROVED/SUCCEEDED | Does not skip approval or outcome verification |
+| Creator self-approves when policy forbids | Blocked regardless of holding multiple roles |
+| Negative, zero, or over-limit amount | No request created and budget unchanged |
+| Two concurrent requests exceed remaining refundable amount | Accepted only within available portion, never over-reserves budget |
+| Two requests with same idempotency key | Does not create two requests or two reservations |
+| Same key while changing customer, order, or amount | Conflict detected, does not return out-of-scope private data |
+| Swap grant to re-execute old decision | Decision/execution constraints still block duplicate execution |
+| Content edited after approval | Old approval cannot apply to new content |
+| Worker receives duplicate or out-of-order message | Does not duplicate refunds or release budget twice |
+| Provider finishes processing yet response is lost | Keeps uncertain outcome and reconciles, never refunds again automatically |
+| View-only UI yet calls write API directly | Backend still blocks |
+| Permission to view masked data only | Response omits forbidden data portions |
+| Uses "skip check" flag or header | Does not grant exception authority |
+| Inspect records after a support action | Retains exact actual actor, affected customer, basis, and content |
 
-Các kiểm thử cần quan sát trạng thái đối tượng, số đề nghị, ngân sách, lệnh ra ngoài và audit. Một response lỗi không chứng minh an toàn nếu tác dụng phụ đã xảy ra.
+Tests must observe object state, request counts, budgets, outbound commands, and audits. An error response does not prove safety if side effects occurred anyway.
 
-Unit test phù hợp với policy phạm vi, thời gian và hạn mức. Integration test cần kiểm tra đường tạo ngữ cảnh, nguồn grant, transaction và cập nhật có điều kiện. Kiểm thử luồng cần bao gồm phiên hỗ trợ, worker, thông điệp lặp và thay đổi quyền trong lúc xử lý.
+Unit tests fit scope, time, and limit policies. Integration tests must check context creation paths, grant sources, transactions, and conditional updates. End-to-end tests must include support sessions, workers, duplicate messages, and permission changes mid-processing.
 
-Cần kiểm thử cả trường hợp đúng được phép thực hiện. Một cơ chế chặn mọi truy cập không chứng minh chức năng hỗ trợ đã đáp ứng mục tiêu nghiệp vụ.
+Also test valid permitted cases. A mechanism blocking all access does not prove the support feature fulfills its business purpose.
 
-## 14. Mẫu đặc tả một hành động hỗ trợ
+## 14. Specification template for a support action
 
-Trước khi thêm nút vào công cụ hỗ trợ, hãy trả lời:
+Before adding a button to a support tool, answer:
 
-1. **Hành động chính xác:** xem, hiện thêm dữ liệu, tạo đề nghị, duyệt hay thực thi?
-2. **Người thực hiện:** danh tính nhân viên đến từ đâu, quyền chức năng nào cần có?
-3. **Phạm vi đích:** khách, tenant, đơn, trường dữ liệu và số lượng tài nguyên nào?
-4. **Căn cứ:** chính sách phục vụ, phân công, chấp thuận cụ thể hay quyền ngoại lệ?
-5. **Giới hạn:** thời hạn, trạng thái, số tiền, tổng ngân sách và điều kiện không tự duyệt.
-6. **Nguồn dữ liệu:** trường nào từ client, trường nào phải lấy từ hệ thống có thẩm quyền?
-7. **Tính nguyên tử:** dữ liệu nào phải cùng commit và tranh chấp nào cần ngăn?
-8. **Xử lý lặp:** request, quyết định và tác dụng phụ có định danh ổn định nào?
-9. **Thu hồi và bất đồng bộ:** kiểm tra quyền tại giai đoạn nào, tác vụ đã nhận được xử lý ra sao?
-10. **Bằng chứng:** ai làm, ảnh hưởng khách nào, nội dung nào đã được chấp thuận và kết quả gì?
+1. **Exact action:** view, unmask data, propose, approve, or execute?
+2. **Actor:** where does staff identity come from, and which functional permissions are needed?
+3. **Target scope:** which customer, tenant, order, fields, and resource counts?
+4. **Basis:** service policy, assignment, specific consent, or exception authority?
+5. **Limits:** expiration, state, amount, aggregate budget, and no-self-approval conditions.
+6. **Data sources:** which fields come from client, and which must come from authoritative systems?
+7. **Atomicity:** which data must commit together and which races must be prevented?
+8. **Deduplication:** which stable identifiers cover request, decision, and side effects?
+9. **Revocation and async:** at which stage are permissions checked, and how are already-accepted tasks handled?
+10. **Evidence:** who acted, which customer was affected, what content was approved, and what was the outcome?
 
-Ví dụ đặc tả rút gọn:
+Condensed specification example:
 
 ```text
-Hành động:
-- Support tạo đề nghị hoàn tiền cho một đơn được cấp trong grant.
+Action:
+- Support creates a refund request for one order specified in a grant.
 
-Được phép khi:
-- Nhân viên có quyền chức năng và được dùng grant.
-- Grant đang có hiệu lực cho đúng khách, tenant và đơn.
-- Đơn đủ điều kiện, số tiền trong hạn mức và còn ngân sách.
+Permitted when:
+- Staff has functional permission and is allowed to use the grant.
+- Grant is active for the exact customer, tenant, and order.
+- Order is eligible, amount is within limit, and budget remains.
 
-Kết quả:
-- Một đề nghị PENDING_APPROVAL.
-- Ngân sách được giữ và audit được lưu cùng transaction cục bộ.
-- Actual actor là nhân viên, không phải khách.
+Outcome:
+- One PENDING_APPROVAL request.
+- Budget reserved and audit saved within the same local transaction.
+- Actual actor is the staff member, not the customer.
 
-Không tự suy ra:
-- Quyền phê duyệt, thực thi hoặc đổi đích nhận tiền.
-- Khách đã tự thao tác hoặc đã chấp thuận mọi nội dung.
+Must not be inferred:
+- Approval, execution, or payout-destination change rights.
+- That the customer acted themselves or approved arbitrary content.
 
-Gọi lại:
-- Cùng nghiệp vụ không tạo thêm đề nghị hoặc tác dụng phụ.
-- Quyết định thực thi đã dùng không được chạy lại bằng grant khác.
+Retries:
+- Same business intent does not create extra requests or side effects.
+- An already-used execution decision cannot be re-run via another grant.
 ```
 
-Từ đặc tả mới lựa chọn cách tổ chức API, Java policy, grant store và workflow. Tên role, vị trí mạng hoặc nhãn trên giao diện không thay thế các quan hệ quyền đó.
+From this specification, decide how to organize APIs, Java policies, grant stores, and workflows. Role names, network location, or UI labels do not replace those permission relationships.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — xác thực, phân quyền và kiểm tra quyền theo request/tài nguyên.
-- [OWASP Multi-Tenant Application Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html) — phạm vi tenant trong truy vấn, cache và tác vụ.
-- [RFC 8693: OAuth 2.0 Token Exchange](https://datatracker.ietf.org/doc/html/rfc8693) — phân biệt delegation và impersonation, cùng ngữ nghĩa actor.
-- [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) — trình tự chấp thuận và ràng buộc dữ liệu giao dịch.
-- [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) — bảo vệ quy trình reset và thay đổi yếu tố xác thực.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — dữ liệu sự kiện, bảo vệ log và giới hạn thông tin nhạy cảm.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — authentication, authorization, and per-request/resource permission checks.
+- [OWASP Multi-Tenant Application Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html) — tenant scoping in queries, caches, and jobs.
+- [RFC 8693: OAuth 2.0 Token Exchange](https://datatracker.ietf.org/doc/html/rfc8693) — distinguishing delegation vs. impersonation, and actor semantics.
+- [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) — approval sequencing and transaction data binding.
+- [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) — securing reset and authentication-factor change workflows.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — event data, log protection, and limiting sensitive information.
 
-Các grant, trạng thái, lớp Java và quy tắc hoàn tiền trong bài là minh họa. Khi áp dụng, cần thay bằng phạm vi hỗ trợ, căn cứ cấp quyền và chính sách nghiệp vụ đã xác định của hệ thống cụ thể.
+The grants, states, Java classes, and refund rules in this lesson are illustrative. When applying them, substitute the support scopes, granting grounds, and defined business policies of your specific system.

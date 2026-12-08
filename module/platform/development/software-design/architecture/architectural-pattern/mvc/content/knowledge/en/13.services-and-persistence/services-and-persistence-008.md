@@ -1,16 +1,16 @@
-# Tải dữ liệu trì hoãn và rủi ro truy cập từ View
+# Lazy Loading and the Risks of View-Layer Access
 
-Trong ứng dụng web theo mô hình **Model–View–Controller (MVC)**, Controller thường lấy dữ liệu qua dịch vụ hoặc repository rồi đưa dữ liệu cần thiết sang View. Với ORM như JPA/Hibernate, một số quan hệ giữa entity có thể được tải trì hoãn (lazy loading): dữ liệu liên quan chỉ được truy vấn khi chương trình thực sự truy cập đến nó.
+In a web application following the **Model–View–Controller (MVC)** pattern, the Controller typically retrieves data through a service or repository and passes the required data to the View. With ORMs such as JPA/Hibernate, certain associations between entities can be lazy-loaded: related data is queried only when the program actually accesses it.
 
-Lazy loading giúp tránh tải những quan hệ không cần thiết trong mọi trường hợp. Tuy nhiên, nó cũng tạo ra một rủi ro dễ bị bỏ qua: View có thể vô tình truy cập thuộc tính của entity và kích hoạt truy vấn cơ sở dữ liệu trong lúc render. Khi đó, template không còn chỉ trình bày dữ liệu; nó gián tiếp điều khiển việc đọc dữ liệu, tạo truy vấn lặp, phụ thuộc vào persistence context và có thể gây lỗi khi session ORM đã đóng.
+Lazy loading avoids loading unneeded relationships in every case. However, it also introduces an easily overlooked risk: the View may inadvertently access entity properties and trigger database queries during rendering. When that happens, the template is no longer merely presenting data; it indirectly drives data reading, generates repeated queries, depends on the persistence context, and can fail if the ORM session has already closed.
 
-Bài học này giải thích cách hoạt động của lazy loading, các lỗi thường gặp khi View truy cập entity, và cách chuẩn bị dữ liệu ở tầng ứng dụng trước khi render. Mục tiêu là để View nhận một hợp đồng dữ liệu rõ ràng, không phụ thuộc vào việc ORM còn mở hay không.
+This lesson explains how lazy loading works, common pitfalls when Views access entities, and how to prepare data in the application layer before rendering. The goal is for the View to receive an explicit data contract, independent of whether the ORM session remains open.
 
-## 1. Lazy loading là gì?
+## 1. What Is Lazy Loading?
 
-Lazy loading là chiến lược trì hoãn việc tải một đối tượng hoặc một quan hệ cho đến khi ứng dụng cần truy cập dữ liệu đó. Thay vì tải toàn bộ đồ thị entity ngay khi truy vấn đối tượng gốc, ORM có thể tạo proxy hoặc collection đặc biệt để đại diện cho dữ liệu chưa được tải.
+Lazy loading is a strategy that defers loading an object or relationship until the application needs to access that data. Instead of loading the entire entity graph immediately when querying the root object, the ORM can create a proxy or specialized collection representing the unloaded data.
 
-Ví dụ, một đơn hàng có quan hệ với khách hàng và nhiều dòng hàng:
+For example, an order associated with a customer and multiple order items:
 
 ~~~java
 @Entity
@@ -26,48 +26,48 @@ public class Order {
 }
 ~~~
 
-Khi truy vấn một `Order`, ORM có thể chỉ tải các cột của đơn hàng. Quan hệ `customer` và collection `items` được đại diện bằng proxy hoặc wrapper chưa tải đầy đủ. Khi code gọi `order.getCustomer().getName()` hoặc duyệt `order.getItems()`, ORM mới có thể phát sinh truy vấn bổ sung nếu persistence context vẫn còn hoạt động.
+When querying an `Order`, the ORM may load only the order's own columns. The `customer` association and `items` collection are represented by unloaded proxies or wrappers. When code calls `order.getCustomer().getName()` or iterates over `order.getItems()`, the ORM may issue additional queries if the persistence context is still active.
 
-Lazy loading là một cách kiểm soát thời điểm tải dữ liệu, không phải cam kết rằng quan hệ sẽ luôn được tải bằng đúng một truy vấn riêng. ORM có thể kết hợp cache, batch fetching, join hoặc chiến lược khác tùy mapping và fetch plan.
+Lazy loading is a way to control when data is fetched, not a guarantee that an association will always be fetched in exactly one separate query. The ORM may combine caching, batch fetching, joins, or other strategies depending on mappings and fetch plans.
 
-### 1.1. Lazy và eager
+### 1.1. Lazy vs. Eager
 
-| Chiến lược | Ý nghĩa | Hệ quả cần cân nhắc |
+| Strategy | Meaning | Consequences to Consider |
 |---|---|---|
-| LAZY | Quan hệ được tải khi được truy cập | Tránh tải dữ liệu không dùng, nhưng cần quản lý thời điểm truy cập |
-| EAGER | Quan hệ phải có sẵn khi entity được tải theo yêu cầu của mapping | Có thể tải dữ liệu thừa hoặc tạo truy vấn bổ sung tùy ORM và truy vấn |
+| `LAZY` | Association is loaded when accessed | Avoids loading unused data, but requires managing access timing |
+| `EAGER` | Association must be available when the entity is loaded per mapping | May load unnecessary data or issue extra queries depending on ORM and query |
 
-Với JPA, mặc định phổ biến là:
+In JPA, the common defaults are:
 
-- `@ManyToOne` và `@OneToOne`: EAGER.
-- `@OneToMany` và `@ManyToMany`: LAZY.
+- `@ManyToOne` and `@OneToOne`: `EAGER`.
+- `@OneToMany` and `@ManyToMany`: `LAZY`.
 
-Có thể khai báo rõ chiến lược trong mapping. Tuy nhiên, không nên giải quyết mọi lỗi lazy loading bằng cách đổi tất cả quan hệ sang EAGER. Việc đó có thể làm đồ thị dữ liệu lớn lên, tải các quan hệ không cần thiết và gây ra truy vấn khó dự đoán. Fetch plan nên được quyết định theo từng use case.
+You can declare the strategy explicitly in mappings. However, do not resolve every lazy-loading error by switching all relationships to `EAGER`. Doing so inflates the data graph, loads unneeded relationships, and causes unpredictable queries. Fetch plans should be decided per use case.
 
-## 2. Persistence context và proxy
+## 2. Persistence Context and Proxies
 
-JPA quản lý entity thông qua persistence context. Đây là phạm vi theo dõi các entity đã được tải hoặc quản lý trong một đơn vị làm việc. Trong ứng dụng Spring, persistence context thường gắn với EntityManager và được điều phối bởi transaction hoặc cơ chế mở rộng phạm vi của framework.
+JPA manages entities via a persistence context. This is the scope tracking entities loaded or managed within a unit of work. In Spring applications, the persistence context is usually bound to an `EntityManager` and coordinated by transactions or framework scope-extension mechanisms.
 
-Khi một quan hệ lazy chưa được tải, entity có thể giữ proxy thay cho đối tượng thực hoặc một collection wrapper. Proxy biết cách yêu cầu ORM tải dữ liệu khi có thao tác truy cập.
+When a lazy relationship has not been loaded yet, the entity may hold a proxy in place of the real object or a collection wrapper. The proxy knows how to ask the ORM to load data when accessed.
 
-Ví dụ:
+For example:
 
 ~~~java
 Order order = entityManager.find(Order.class, orderId);
 
-// Quan hệ customer có thể chưa được tải tại thời điểm này.
+// The customer relationship may not be loaded at this moment.
 String customerName = order.getCustomer().getName();
 ~~~
 
-Nếu persistence context còn mở, thao tác đọc tên khách hàng có thể kích hoạt truy vấn. Nếu persistence context đã đóng trước khi truy cập, ORM không còn môi trường để tải quan hệ.
+If the persistence context is still open, reading the customer name can trigger a query. If the persistence context closed prior to access, the ORM no longer has an active environment to load the relationship.
 
-Điều này dẫn đến một nguyên tắc quan trọng: **khả năng truy cập thuộc tính Java không đồng nghĩa dữ liệu đã có sẵn trong bộ nhớ**. Một lời gọi getter trong View có thể là một thao tác I/O tới cơ sở dữ liệu.
+This leads to an important principle: **being able to call a Java property getter does not mean the data is already in memory**. A getter call inside a View can be a database I/O operation.
 
-## 3. Vì sao View truy cập entity lại nguy hiểm?
+## 3. Why Is View Access to Entities Dangerous?
 
-View thường được xem là lớp trình bày. Tuy nhiên, nếu Controller đưa entity ORM trực tiếp vào model, template có thể truy cập các quan hệ lazy mà không nhận ra đang kích hoạt truy vấn.
+The View is normally considered the presentation layer. Yet if the Controller passes ORM entities directly into the model, templates can access lazy associations without realizing they are triggering queries.
 
-Ví dụ Controller:
+Example Controller:
 
 ~~~java
 @GetMapping("/orders/{id}")
@@ -78,41 +78,41 @@ public String detail(@PathVariable Long id, Model model) {
 }
 ~~~
 
-Template Thymeleaf:
+Thymeleaf template:
 
 ~~~html
-<h1 th:text="${order.customer.name}">Tên khách hàng</h1>
+<h1 th:text="${order.customer.name}">Customer Name</h1>
 
 <ul>
     <li th:each="item : ${order.items}"
         th:text="${item.product.name}">
-        Sản phẩm
+        Product
     </li>
 </ul>
 ~~~
 
-Controller chỉ thực hiện một lần truy vấn lấy đơn hàng. Nhưng khi render:
+The Controller executed only a single query to fetch the order. Yet during rendering:
 
-- `order.customer.name` có thể tải khách hàng.
-- `order.items` có thể tải collection dòng hàng.
-- `item.product.name` có thể tải sản phẩm cho từng dòng hàng.
+- `order.customer.name` may load the customer.
+- `order.items` may load the order items collection.
+- `item.product.name` may load the product for each item.
 
-Template nhìn như đang đọc dữ liệu đơn giản, nhưng thực tế có thể kích hoạt nhiều truy vấn. Số lượng truy vấn phụ thuộc vào mapping, cache, số dòng hàng và cách ORM tải quan hệ.
+The template looks like simple data reading, but can actually trigger many queries. The query count depends on mappings, caching, item counts, and how the ORM loads associations.
 
-Việc truy cập entity từ View còn tạo ra các rủi ro:
+Accessing entities from the View also introduces these risks:
 
-- View phụ thuộc vào cấu trúc entity và quan hệ ORM.
-- Template có thể tải dữ liệu ngoài dự kiến.
-- Hiệu năng phụ thuộc vào số phần tử và cách người dùng xem trang.
-- Lỗi chỉ xuất hiện khi render, dù Controller đã chạy xong.
-- View có thể vô tình hiển thị trường nội bộ hoặc dữ liệu không dành cho người dùng.
-- Kiểm thử View cần cơ sở dữ liệu hoặc persistence context nếu dữ liệu chưa được tải trước.
+- The View depends on entity structure and ORM mappings.
+- Templates can trigger unexpected data loading.
+- Performance depends on element counts and how users inspect pages.
+- Errors surface only during rendering, after the Controller has already finished.
+- Views may accidentally expose internal fields or unauthorized data.
+- Testing Views requires a database or persistence context if data was not preloaded.
 
-## 4. LazyInitializationException
+## 4. `LazyInitializationException`
 
-Một lỗi phổ biến với Hibernate là `LazyInitializationException`. Lỗi này xảy ra khi code truy cập một proxy hoặc collection chưa được khởi tạo trong khi persistence context cần thiết đã đóng.
+A common Hibernate error is `LazyInitializationException`. It occurs when code accesses an uninitialized proxy or collection after the required persistence context has closed.
 
-Ví dụ:
+For example:
 
 ~~~java
 public Order findOrder(Long id) {
@@ -120,79 +120,79 @@ public Order findOrder(Long id) {
 }
 ~~~
 
-Controller gọi dịch vụ lấy entity, sau đó template truy cập:
+The Controller calls the service to get the entity, and then the template accesses:
 
 ~~~html
 <span th:text="${order.customer.name}"></span>
 ~~~
 
-Nếu transaction và persistence context đã kết thúc trước khi template đọc `customer`, Hibernate không thể tải quan hệ lazy và có thể ném `LazyInitializationException`.
+If the transaction and persistence context ended before the template read `customer`, Hibernate cannot load the lazy association and can throw `LazyInitializationException`.
 
-Lỗi này không có nghĩa mapping lazy luôn sai. Nó cho thấy ứng dụng đang cố truy cập dữ liệu chưa được tải sau khi phạm vi quản lý entity đã kết thúc. Cần xác định dữ liệu nào View thực sự cần và tải dữ liệu đó trong phạm vi phù hợp.
+This error does not mean lazy mapping is always wrong. It indicates the application is trying to access unloaded data after the entity management scope has ended. You need to determine what data the View actually needs and load it within the appropriate scope.
 
-## 5. N+1 query problem khi View duyệt collection
+## 5. The N+1 Query Problem When Views Iterate Collections
 
-Một vấn đề hiệu năng khác là N+1 query. Giả sử trang danh sách hiển thị 30 đơn hàng và tên khách hàng của mỗi đơn.
+Another performance problem is N+1 queries. Suppose a list page displays 30 orders and each order's customer name.
 
-Truy vấn đầu tiên lấy danh sách 30 đơn hàng. Sau đó, khi View truy cập `order.customer.name` cho từng đơn, ORM có thể phát thêm một truy vấn cho mỗi khách hàng chưa có trong cache.
+The first query fetches the 30 orders. Then, when the View accesses `order.customer.name` for each order, the ORM may fire an extra query for every uncached customer.
 
-Khi đó tổng số truy vấn có thể gần:
+The total query count approaches:
 
 \[
 1 + N
 \]
 
-Với 30 đơn, ứng dụng có thể thực hiện 1 truy vấn lấy đơn hàng và 30 truy vấn lấy khách hàng. Nếu template tiếp tục truy cập sản phẩm hoặc các quan hệ khác, số truy vấn có thể tăng thêm.
+With 30 orders, the application can execute 1 query for orders and 30 queries for customers. If the template also accesses products or other associations, the query count grows further.
 
 ~~~mermaid
 flowchart TD
-    V[Render danh sách đơn hàng] --> Q1[Query 1: lấy N đơn hàng]
-    Q1 --> L[View duyệt từng đơn]
-    L --> Q2[Query 2: tải customer của đơn 1]
-    L --> Q3[Query 3: tải customer của đơn 2]
-    L --> Q4[Query N+1: tải customer của đơn N]
+    V[Render order list] --> Q1[Query 1: fetch N orders]
+    Q1 --> L[View iterates each order]
+    L --> Q2[Query 2: load customer for order 1]
+    L --> Q3[Query 3: load customer for order 2]
+    L --> Q4[Query N+1: load customer for order N]
 ~~~
 
-Vấn đề có thể không xuất hiện khi dữ liệu thử nghiệm chỉ có một hoặc hai bản ghi. Khi dữ liệu thật tăng lên, thời gian render và tải cơ sở dữ liệu tăng theo số phần tử.
+The issue might not show up when test data has only one or two records. Once real data grows, render time and database load scale with element count.
 
-Không nên chỉ dựa vào cảm nhận rằng trang đang nhanh. Hãy đo số truy vấn, thời gian SQL và kích thước kết quả trên dữ liệu đại diện.
+Do not rely on a gut feeling that a page looks fast. Measure query counts, SQL timing, and result sizes on representative data.
 
-## 6. Open Session in View che giấu điều gì?
+## 6. What Does Open Session in View Hide?
 
-Một số ứng dụng web dùng cơ chế **Open Session in View (OSIV)**: persistence context được giữ mở trong phần lớn hoặc toàn bộ vòng đời request, bao gồm cả lúc render View. Với Spring, cấu hình Open EntityManager in View có thể cho phép truy cập lazy relation sau khi service transaction đã kết thúc.
+Some web applications use **Open Session in View (OSIV)**: the persistence context is kept open across most or all of the request lifecycle, including View rendering. In Spring, Open EntityManager in View allows accessing lazy relations after the service transaction has finished.
 
-OSIV có thể khiến ví dụ ở trên không ném `LazyInitializationException`, vì View vẫn truy cập được persistence context. Nhưng điều đó không tự giải quyết vấn đề kiến trúc:
+OSIV may stop the example above from throwing `LazyInitializationException` because the View can still reach the persistence context. Yet it does not fix the underlying architectural issue:
 
-- Template vẫn có thể phát sinh truy vấn cơ sở dữ liệu.
-- N+1 query vẫn có thể xảy ra.
-- Truy vấn được kích hoạt bởi cách template truy cập thuộc tính, khiến hiệu năng khó dự đoán.
-- Việc render có thể phụ thuộc vào database dù use case đã hoàn thành.
-- Lỗi SQL có thể xuất hiện muộn trong quá trình render response.
+- Templates can still trigger database queries.
+- N+1 queries can still happen.
+- Queries are driven by how templates access properties, making performance unpredictable.
+- Rendering depends on the database even after the use case has finished.
+- SQL errors can surface late while rendering the response.
 
-OSIV không phải lúc nào cũng sai. Nó có thể là lựa chọn có chủ đích trong một số ứng dụng hoặc giai đoạn phát triển. Tuy nhiên, nếu mục tiêu là giữ View chỉ trình bày dữ liệu, nên cân nhắc đóng persistence context ở ranh giới service và chuẩn bị dữ liệu cần thiết trước khi trả kết quả.
+OSIV is not always wrong. It can be an intentional choice in certain apps or development stages. However, if the goal is keeping the View purely presentational, consider closing the persistence context at the service boundary and preparing required data before returning.
 
-Với Spring Boot, cấu hình thường gặp để tắt Open EntityManager in View là:
+In Spring Boot, the common property to disable Open EntityManager in View is:
 
 ~~~properties
 spring.jpa.open-in-view=false
 ~~~
 
-Tên và hành vi cấu hình cần được xác minh theo phiên bản và cấu hình ứng dụng. Sau khi tắt OSIV, các trường hợp View đang dựa vào lazy loading sẽ lộ ra dưới dạng lỗi; cần chuyển chúng sang fetch plan hoặc DTO phù hợp thay vì chỉ bật lại OSIV để che lỗi.
+Verify exact property names and behavior against your framework version and application configuration. After disabling OSIV, places where Views relied on lazy loading will surface as errors; convert them to appropriate fetch plans or DTOs rather than turning OSIV back on to mask errors.
 
-## 7. Xác định dữ liệu View thực sự cần
+## 7. Identify the Data the View Actually Needs
 
-Trước khi thay đổi fetch strategy, hãy bắt đầu từ màn hình và use case cụ thể.
+Before changing fetch strategies, start from the specific screen and use case.
 
-Ví dụ trang chi tiết đơn hàng chỉ cần:
+For example, an order detail page only needs:
 
-- Mã đơn và thời điểm tạo.
-- Tên khách hàng.
-- Danh sách tên sản phẩm, số lượng và đơn giá.
-- Tổng tiền và trạng thái đơn.
+- Order number and creation timestamp.
+- Customer name.
+- List of product names, quantities, and unit prices.
+- Total amount and order status.
 
-View không cần toàn bộ entity Customer, Product hoặc OrderItem. Nó cũng không cần địa chỉ nội bộ, thông tin thanh toán hoặc các quan hệ khác không được hiển thị.
+The View does not need full `Customer`, `Product`, or `OrderItem` entities. Nor does it need internal addresses, payment credentials, or other undisplayed relationships.
 
-Một hợp đồng dữ liệu dành cho View có thể là:
+A data contract tailored for the View might be:
 
 ~~~java
 public record OrderItemView(
@@ -211,11 +211,11 @@ public record OrderDetailView(
 ) {}
 ~~~
 
-View nhận `OrderDetailView` và không cần biết các quan hệ ORM. Đây là một dạng View Model hoặc DTO trình bày. Nó chỉ chứa dữ liệu cần thiết cho màn hình.
+The View receives `OrderDetailView` and needs no knowledge of ORM relationships. This is a View Model or presentation DTO containing only the data needed for the screen.
 
-## 8. Cách 1: Tải quan hệ cần thiết bằng fetch join
+## 8. Approach 1: Load Needed Relationships with Fetch Join
 
-Với JPQL, có thể dùng `JOIN FETCH` để tải một quan hệ trong cùng truy vấn:
+With JPQL, `JOIN FETCH` can load an association within the same query:
 
 ~~~java
 public interface OrderRepository extends JpaRepository<Order, Long> {
@@ -230,7 +230,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 }
 ~~~
 
-Sau khi gọi phương thức này trong transaction, `customer` đã được tải. Nếu View cũng cần `items` và `product`, có thể mở rộng fetch plan:
+After calling this method in a transaction, `customer` is already loaded. If the View also needs `items` and `product`, the fetch plan can be extended:
 
 ~~~java
 @Query("""
@@ -244,13 +244,13 @@ Sau khi gọi phương thức này trong transaction, `customer` đã được t
 Optional<Order> findCompleteDetailById(@Param("id") Long id);
 ~~~
 
-`distinct` giúp loại trùng entity gốc trong kết quả JPQL khi join collection. Tuy nhiên, fetch nhiều collection cùng lúc có thể tạo tích Descartes lớn, làm số hàng SQL tăng mạnh hoặc gặp giới hạn của Hibernate với nhiều bag collection. Không nên thêm mọi quan hệ vào một fetch join chỉ để tránh lazy exception.
+`distinct` deduplicates the root entity in JPQL results when joining collections. However, fetch-joining multiple collections simultaneously can create large Cartesian products, inflating SQL row counts or hitting Hibernate limits with multiple bag collections. Do not pile every relationship into one fetch join just to avoid lazy exceptions.
 
-Fetch join phù hợp khi màn hình có một fetch plan rõ ràng và số lượng dữ liệu được giới hạn hợp lý. Với collection lớn hoặc danh sách có phân trang, cần chọn chiến lược khác.
+Fetch joins fit screens with a clear fetch plan and reasonably bounded data volumes. For large collections or paginated lists, pick another strategy.
 
-## 9. Cách 2: Dùng EntityGraph để khai báo fetch plan
+## 9. Approach 2: Use EntityGraph to Declare a Fetch Plan
 
-JPA EntityGraph cho phép chỉ định các thuộc tính cần tải cho một truy vấn mà không phải viết toàn bộ JPQL fetch join.
+JPA `EntityGraph` lets you specify attributes to load for a query without writing full JPQL fetch joins.
 
 ~~~java
 public interface OrderRepository extends JpaRepository<Order, Long> {
@@ -264,15 +264,15 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 }
 ~~~
 
-EntityGraph mô tả các thuộc tính cần được tải cho use case này. Cách ORM thực hiện có thể khác nhau theo provider và truy vấn; hãy kiểm tra SQL thực tế để xác nhận số truy vấn và dữ liệu được tải.
+`EntityGraph` describes the attributes to load for this use case. How the ORM executes it varies by provider and query; inspect actual SQL to confirm query counts and fetched data.
 
-EntityGraph giúp tránh thay đổi fetch type mặc định toàn cục chỉ vì một màn hình cần thêm dữ liệu. Mỗi phương thức repository có thể khai báo fetch plan phù hợp với use case.
+`EntityGraph` avoids changing global default fetch types just because one screen needs extra data. Each repository method can declare a fetch plan tailored to its use case.
 
-## 10. Cách 3: Dùng DTO projection để chỉ lấy dữ liệu cần thiết
+## 10. Approach 3: Use DTO Projections to Fetch Only Required Data
 
-Nếu View chỉ cần một số trường, DTO projection thường là cách rõ ràng và tiết kiệm hơn việc tải cả entity graph.
+When the View needs only a subset of fields, a DTO projection is often cleaner and lighter than loading an entire entity graph.
 
-Ví dụ dùng constructor projection trong JPQL:
+Example using a JPQL constructor projection:
 
 ~~~java
 public record OrderListRow(
@@ -301,20 +301,20 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 }
 ~~~
 
-Truy vấn chỉ chọn các cột cần cho danh sách. Kết quả không phải entity được quản lý, nên View không thể kích hoạt lazy loading từ các quan hệ ORM của đối tượng này.
+The query selects only columns required for the list. Results are not managed entities, so the View cannot trigger lazy loading across ORM associations on these objects.
 
-DTO projection đặc biệt hữu ích cho:
+DTO projections are particularly useful for:
 
-- Trang danh sách có nhiều bản ghi.
-- Dashboard chỉ cần một số chỉ số.
-- API response có hợp đồng rõ.
-- Màn hình không cần cập nhật trực tiếp entity.
+- List pages with many records.
+- Dashboards needing only summary metrics.
+- API responses with strict contracts.
+- Screens that do not directly mutate entities.
 
-Nếu cần phân trang, có thể dùng projection cùng `Pageable` và kiểm tra truy vấn count được tạo ra có phù hợp không.
+If pagination is needed, projections can be paired with `Pageable` while verifying that the generated count query is appropriate.
 
-## 11. Chuyển entity thành View Model trong transaction
+## 11. Convert Entities to View Models Inside the Transaction
 
-Một cách tổ chức thường dùng là application/query service tải dữ liệu và ánh xạ thành DTO trước khi transaction kết thúc.
+A common organization is having the application/query service load data and map it into a DTO before the transaction ends.
 
 ~~~java
 @Service
@@ -350,9 +350,9 @@ public class OrderQueryService {
 }
 ~~~
 
-Các quan hệ cần thiết đã được tải bởi repository method. Service đọc chúng trong transaction rồi trả một đối tượng độc lập với persistence context.
+Required relationships have already been loaded by the repository method. The service reads them inside the transaction and returns an object independent of the persistence context.
 
-Controller chỉ chuyển DTO sang View:
+The Controller simply passes the DTO to the View:
 
 ~~~java
 @GetMapping("/orders/{id}")
@@ -363,38 +363,38 @@ public String detail(@PathVariable Long id, Model model) {
 }
 ~~~
 
-Template lúc này chỉ đọc dữ liệu thuần:
+The template then reads plain data only:
 
 ~~~html
-<h1 th:text="${order.orderNumber}">Mã đơn</h1>
-<p th:text="${order.customerName}">Khách hàng</p>
+<h1 th:text="${order.orderNumber}">Order Number</h1>
+<p th:text="${order.customerName}">Customer</p>
 
 <ul>
     <li th:each="item : ${order.items}">
-        <span th:text="${item.productName}">Sản phẩm</span>
+        <span th:text="${item.productName}">Product</span>
         <span th:text="${item.quantity}">1</span>
         <span th:text="${item.unitPrice}">0</span>
     </li>
 </ul>
 ~~~
 
-View không cần biết `Order` có quan hệ lazy nào hoặc persistence context đang mở hay đóng. Dữ liệu được chuẩn bị trước theo nhu cầu của màn hình.
+The View does not need to know which lazy relationships `Order` has or whether the persistence context is open or closed. Data is prepared upfront for the screen's needs.
 
-## 12. Vì sao không nên chỉ đổi mọi quan hệ sang EAGER?
+## 12. Why Shouldn't You Simply Switch Every Relationship to EAGER?
 
-Khi gặp `LazyInitializationException`, cách sửa nhanh có thể là đổi quan hệ sang EAGER. Nhưng điều này có thể tạo ra vấn đề mới:
+When hitting `LazyInitializationException`, a quick fix might seem to be changing relationships to `EAGER`. Yet this creates new problems:
 
-- Mỗi truy vấn entity luôn yêu cầu quan hệ EAGER, kể cả khi màn hình không dùng.
-- Một danh sách đơn hàng có thể kéo theo nhiều khách hàng, địa chỉ hoặc collection không cần thiết.
-- ORM có thể tải quan hệ bằng nhiều truy vấn bổ sung tùy cách thực hiện.
-- Entity graph lớn khiến bộ nhớ và thời gian xử lý tăng.
-- Những màn hình khác nhau có nhu cầu dữ liệu khác nhau nhưng bị buộc dùng chung một chiến lược.
+- Every query for the entity always requests `EAGER` relationships, even when screens do not use them.
+- An order list may drag in many unnecessary customers, addresses, or collections.
+- The ORM might load relationships using multiple extra queries depending on execution strategy.
+- Large entity graphs increase memory usage and processing time.
+- Different screens with different data needs are forced to share one strategy.
 
-Thay vì đặt fetch type toàn cục theo một màn hình, hãy định nghĩa fetch plan theo use case bằng fetch join, EntityGraph hoặc projection. EAGER vẫn có thể phù hợp với quan hệ nhỏ, luôn cần thiết và có vòng đời rõ, nhưng không nên dùng như cách chữa chung cho lỗi truy cập từ View.
+Instead of setting a global fetch type based on one screen, define per-use-case fetch plans with fetch joins, `EntityGraph`, or projections. `EAGER` can still fit small, always-needed relationships with clear lifecycles, but should not be used as a blanket fix for View-access errors.
 
-## 13. Phân trang và collection fetch join
+## 13. Pagination and Collection Fetch Joins
 
-Một lỗi thiết kế thường gặp là dùng fetch join cho collection đồng thời phân trang danh sách entity:
+A common design mistake is fetch-joining a collection while paginating an entity list:
 
 ~~~java
 @Query("""
@@ -406,16 +406,16 @@ Một lỗi thiết kế thường gặp là dùng fetch join cho collection đ�
 Page<Order> findAllWithItems(Pageable pageable);
 ~~~
 
-Join một đơn hàng với nhiều dòng hàng làm một đơn hàng xuất hiện trên nhiều hàng kết quả SQL. Điều này khiến việc áp dụng limit/offset ở cấp database trở nên phức tạp. Một số ORM có thể cảnh báo hoặc phải phân trang trong bộ nhớ, gây tải dữ liệu quá lớn.
+Joining one order with multiple order items causes one order to appear across multiple SQL result rows. Applying `LIMIT`/`OFFSET` at the database level becomes problematic. Some ORMs log a warning and paginate in memory, loading excessive data.
 
-Các hướng xử lý thường dùng:
+Common solutions:
 
-1. Phân trang danh sách bằng DTO projection chỉ chứa trường cần hiển thị.
-2. Nếu cần entity, phân trang ID trước rồi tải chi tiết cho tập ID đó bằng truy vấn riêng.
-3. Dùng batch fetching để giảm số truy vấn khi truy cập các quan hệ lazy.
-4. Chọn một trang có kích thước giới hạn và fetch plan được đo đạc.
+1. Paginate lists using a DTO projection containing only display fields.
+2. If entities are needed, paginate IDs first and load details for that ID set in a separate query.
+3. Use batch fetching to reduce query counts when accessing lazy relationships.
+4. Choose bounded page sizes and measured fetch plans.
 
-Ví dụ truy vấn hai bước:
+Two-step query example:
 
 ~~~java
 @Query(
@@ -428,11 +428,11 @@ Page<Long> findOrderIds(Pageable pageable);
 List<Order> findByIdIn(Collection<Long> ids);
 ~~~
 
-Service lấy ID theo trang, tải các đơn hàng cần thiết rồi sắp xếp lại theo thứ tự ID của trang nếu truy vấn thứ hai không bảo đảm thứ tự. Với danh sách lớn, DTO projection thường đơn giản và hiệu quả hơn.
+The service fetches a page of IDs, loads the required orders, and reorders them to match the page's ID order if the second query does not preserve order. For large lists, DTO projections are usually simpler and more efficient.
 
-## 14. Batch fetching và các chiến lược giảm N+1
+## 14. Batch Fetching and Strategies to Reduce N+1
 
-Nếu cần entity và quan hệ lazy, batch fetching có thể gom nhiều lần tải quan hệ thành ít truy vấn hơn. Hibernate hỗ trợ cấu hình batch size ở một số cấp, ví dụ:
+When entities and lazy relationships are needed, batch fetching can group multiple relationship loads into fewer queries. Hibernate supports batch size configuration at several levels, for example:
 
 ~~~java
 @BatchSize(size = 50)
@@ -440,23 +440,23 @@ Nếu cần entity và quan hệ lazy, batch fetching có thể gom nhiều lầ
 private List<OrderItem> items = new ArrayList<>();
 ~~~
 
-Khi nhiều collection cùng loại được truy cập, Hibernate có thể tải theo nhóm thay vì một truy vấn cho mỗi collection. Cấu hình cụ thể phụ thuộc phiên bản và loại association; cần xem SQL thực tế.
+When multiple collections of the same type are accessed, Hibernate can load them in groups rather than one query per collection. Exact behavior depends on Hibernate version and association type; inspect actual SQL.
 
-Các lựa chọn phổ biến:
+Common options:
 
-| Chiến lược | Phù hợp khi | Cần chú ý |
+| Strategy | Suitable When | What to Watch Out For |
 |---|---|---|
-| Fetch join | Màn hình cần một số quan hệ xác định | Tránh join quá nhiều collection |
-| EntityGraph | Muốn khai báo fetch plan theo truy vấn | Kiểm tra cách provider thực hiện |
-| DTO projection | Chỉ cần một số trường để hiển thị | Cần duy trì hợp đồng DTO |
-| Batch fetching | Nhiều entity cần cùng loại quan hệ lazy | Vẫn có truy vấn bổ sung; đo batch size |
-| Subselect fetching | Một nhóm collection cùng nguồn được tải theo truy vấn nhóm | Phụ thuộc Hibernate và mẫu truy cập |
+| Fetch join | Screen needs a specific set of relationships | Avoid joining too many collections |
+| EntityGraph | Want to declare fetch plans per query | Verify how the provider executes it |
+| DTO projection | Only a subset of display fields is needed | Must maintain DTO contract |
+| Batch fetching | Many entities need the same lazy association | Still fires extra queries; tune batch size |
+| Subselect fetching | A group of collections from the same parent query are loaded together | Depends on Hibernate and access patterns |
 
-Không có một chiến lược tối ưu cho mọi màn hình. Hãy đo số truy vấn, dữ liệu trả về và thời gian thực thi với dữ liệu đại diện.
+No single strategy is optimal for every screen. Measure query counts, returned data, and execution times on representative datasets.
 
-## 15. Tránh serialize entity trực tiếp thành JSON
+## 15. Avoid Serializing Entities Directly to JSON
 
-Rủi ro tương tự xuất hiện khi Controller trả entity trực tiếp từ REST endpoint:
+The same risk arises when a Controller returns entities directly from a REST endpoint:
 
 ~~~java
 @GetMapping("/api/orders/{id}")
@@ -465,15 +465,15 @@ public Order detail(@PathVariable Long id) {
 }
 ~~~
 
-JSON serializer có thể gọi getter để duyệt quan hệ. Điều này có thể:
+JSON serializers call getters to traverse relationships. This can:
 
-- Kích hoạt lazy loading và N+1.
-- Gặp lỗi khi persistence context đã đóng.
-- Tạo vòng tham chiếu giữa Order và OrderItem.
-- Vô tình lộ trường nội bộ không thuộc hợp đồng API.
-- Làm API thay đổi khi entity hoặc mapping ORM thay đổi.
+- Trigger lazy loading and N+1.
+- Fail when the persistence context has closed.
+- Cause circular references between `Order` and `OrderItem`.
+- Accidentally expose internal fields outside the API contract.
+- Break the API whenever entity or ORM mappings change.
 
-Hãy trả DTO response:
+Return a response DTO instead:
 
 ~~~java
 public record OrderResponse(
@@ -484,67 +484,67 @@ public record OrderResponse(
 ) {}
 ~~~
 
-DTO giúp API có hợp đồng ổn định, giới hạn dữ liệu công khai và không phụ thuộc proxy ORM.
+DTOs give the API a stable contract, restrict public data, and avoid depending on ORM proxies.
 
-## 16. Kiểm thử để phát hiện truy vấn phát sinh từ View
+## 16. Testing to Catch Queries Triggered from the View
 
-Kiểm thử không nên chỉ xác minh trang có hiển thị đúng. Cần kiểm tra dữ liệu đã được chuẩn bị ở tầng phù hợp và số truy vấn không tăng bất thường.
+Tests should not only verify a page renders properly. They should verify data was prepared at the right layer and query counts do not grow unexpectedly.
 
-### 16.1. Kiểm thử query service
+### 16.1. Testing the Query Service
 
-- Dữ liệu DTO chứa đủ trường View cần.
-- Mapping entity sang DTO diễn ra trong transaction.
-- Không truy cập quan hệ không thuộc fetch plan.
-- Khi entity không tồn tại, lỗi được biểu diễn đúng.
+- The DTO contains all fields needed by the View.
+- Entity-to-DTO mapping occurs within the transaction.
+- Associations outside the fetch plan are not accessed.
+- When an entity does not exist, errors are represented properly.
 
-### 16.2. Kiểm thử View độc lập
+### 16.2. Testing the View Independently
 
-Render View với DTO hoặc dữ liệu mẫu thuần, không cần persistence context. Nếu template chỉ nhận DTO, test có thể chạy mà không mở database session.
+Render the View with DTOs or plain sample data without a persistence context. If templates only accept DTOs, tests can run without opening a database session.
 
-### 16.3. Kiểm thử số lượng truy vấn
+### 16.3. Testing Query Counts
 
-Có thể bật thống kê Hibernate hoặc dùng datasource proxy để đếm SQL. Với một trang danh sách, số truy vấn nên ổn định hoặc tăng theo batch có kiểm soát, không tăng tuyến tính bất ngờ theo từng dòng.
+Enable Hibernate statistics or use a datasource proxy to count SQL statements. For a list page, query counts should stay constant or scale in controlled batches rather than growing linearly per row.
 
-Không nên gắn một con số truy vấn cố định nếu dữ liệu hoặc cache làm thay đổi kế hoạch hợp lệ. Hãy đặt ngưỡng theo use case và kiểm tra cả loại truy vấn được thực thi.
+Avoid pinning tests to a brittle fixed query count if data or caching legitimately alters plans. Set per-use-case thresholds and inspect the types of queries executed.
 
-### 16.4. Kiểm thử khi persistence context đã đóng
+### 16.4. Testing After Persistence Context Closure
 
-Một cách kiểm tra ranh giới là lấy DTO từ service, kết thúc transaction rồi render View. Nếu View vẫn hoạt động, nó không phụ thuộc lazy proxy của entity.
+A boundary test can obtain the DTO from the service, close the transaction, and then render the View. If the View still renders cleanly, it does not depend on lazy entity proxies.
 
-Đây là một kiểm thử hữu ích khi ứng dụng tắt OSIV hoặc muốn bảo đảm template không truy cập database.
+This is particularly useful when OSIV is disabled or when ensuring templates never touch the database.
 
-## 17. Quy trình chẩn đoán khi trang tải chậm hoặc phát sinh LazyInitializationException
+## 17. Diagnostic Workflow When Pages Load Slowly or Throw `LazyInitializationException`
 
-Khi gặp lỗi hoặc hiệu năng bất thường:
+When encountering errors or abnormal performance:
 
-1. **Xác định nơi truy cập dữ liệu:** tìm biểu thức trong template hoặc serializer đang gọi getter của entity.
-2. **Kiểm tra mapping:** xác định quan hệ LAZY/EAGER và cách ORM tạo proxy.
-3. **Xác định phạm vi persistence context:** transaction kết thúc ở đâu, OSIV có bật không.
-4. **Đo truy vấn thực tế:** bật SQL logging hoặc thống kê để tìm N+1 và truy vấn thừa.
-5. **Liệt kê dữ liệu View cần:** xác định các trường và quan hệ thực sự được hiển thị.
-6. **Chọn fetch plan:** fetch join, EntityGraph, DTO projection hoặc batch fetching.
-7. **Ánh xạ thành DTO trong service/query layer:** kết thúc việc truy cập entity trước khi View render.
-8. **Kiểm thử lại:** render View sau transaction và đo số truy vấn trên dữ liệu đại diện.
-9. **Đánh giá OSIV:** nếu tắt, kiểm tra mọi màn hình đã chuẩn bị đủ dữ liệu; nếu giữ, ghi rõ lý do và giám sát truy vấn khi render.
+1. **Locate the data access:** find expressions in templates or serializers invoking entity getters.
+2. **Inspect mappings:** identify `LAZY`/`EAGER` relationships and how the ORM creates proxies.
+3. **Determine persistence context scope:** check where transactions end and whether OSIV is enabled.
+4. **Measure actual queries:** enable SQL logging or statistics to spot N+1 and redundant queries.
+5. **List data needed by the View:** identify fields and relationships actually displayed.
+6. **Choose a fetch plan:** fetch join, `EntityGraph`, DTO projection, or batch fetching.
+7. **Map to DTO in the service/query layer:** finish entity access before View rendering.
+8. **Retest:** render the View post-transaction and measure query counts on representative data.
+9. **Re-evaluate OSIV:** if disabled, verify all screens prepare sufficient data; if kept, document why and monitor render-time queries.
 
-Không nên sửa bằng cách thêm truy vấn tùy tiện trong template hoặc đổi mọi quan hệ sang EAGER mà chưa hiểu nguyên nhân.
+Do not patch issues by scattering ad-hoc queries inside templates or switching every relationship to `EAGER` without understanding root causes.
 
-## 18. Checklist review tầng View và persistence
+## 18. View and Persistence Review Checklist
 
-- [ ] Controller không đưa entity graph lớn trực tiếp vào View khi không cần thiết.
-- [ ] View nhận DTO/View Model với các trường cần hiển thị.
-- [ ] Template không gọi repository hoặc dịch vụ truy cập dữ liệu.
-- [ ] Getter trong View không kích hoạt lazy loading ngoài dự kiến.
-- [ ] Fetch plan được chọn theo use case cụ thể.
-- [ ] Không đổi toàn bộ quan hệ sang EAGER chỉ để che LazyInitializationException.
-- [ ] Các truy vấn danh sách được kiểm tra nguy cơ N+1.
-- [ ] Collection fetch join được cân nhắc cẩn thận khi phân trang.
-- [ ] OSIV có quyết định cấu hình rõ và được hiểu về trade-off.
-- [ ] DTO được tạo trong phạm vi transaction cần thiết.
-- [ ] REST API không serialize entity ORM trực tiếp nếu điều đó làm lộ cấu trúc hoặc kích hoạt lazy loading.
-- [ ] View có thể được kiểm thử bằng dữ liệu thuần sau khi transaction kết thúc.
-- [ ] Có đo truy vấn và thời gian render trên dữ liệu đại diện.
+- [ ] Controller does not pass large entity graphs directly to Views unnecessarily.
+- [ ] View receives a DTO/View Model containing required display fields.
+- [ ] Templates do not invoke repositories or data access services.
+- [ ] Getters in the View do not trigger unexpected lazy loading.
+- [ ] Fetch plans are chosen per specific use case.
+- [ ] Not all relationships are switched to `EAGER` merely to hide `LazyInitializationException`.
+- [ ] List queries are checked for N+1 risks.
+- [ ] Collection fetch joins are carefully evaluated with pagination.
+- [ ] OSIV configuration is an explicit decision with understood trade-offs.
+- [ ] DTOs are constructed within the required transaction scope.
+- [ ] REST APIs do not serialize ORM entities directly if doing so exposes structure or triggers lazy loading.
+- [ ] Views can be tested with plain data after the transaction ends.
+- [ ] Query counts and render times are measured on representative datasets.
 
-## Kết luận
+## Conclusion
 
-Lazy loading giúp trì hoãn việc tải quan hệ ORM cho đến khi cần, nhưng nếu View truy cập entity trực tiếp, một biểu thức trong template có thể kích hoạt truy vấn, tạo N+1 hoặc gây LazyInitializationException khi persistence context đã đóng. Open Session in View có thể che lỗi vòng đời nhưng không loại bỏ truy vấn ngoài dự kiến. Hãy xác định dữ liệu màn hình cần, chọn fetch plan theo use case và ánh xạ entity thành DTO/View Model trong tầng dịch vụ trước khi render. Khi View chỉ đọc dữ liệu thuần, ranh giới MVC rõ hơn, hiệu năng dễ đo và kiểm thử không phụ thuộc vào persistence context.
+Lazy loading defers loading ORM relationships until needed, yet if a View accesses entities directly, a template expression can trigger queries, create N+1 problems, or throw `LazyInitializationException` once the persistence context closes. Open Session in View can mask lifecycle errors without eliminating unexpected queries. Identify what data screens need, pick fetch plans per use case, and map entities to DTOs/View Models in the service layer before rendering. When the View reads plain data only, MVC boundaries stay clear, performance becomes measurable, and tests no longer depend on the persistence context.

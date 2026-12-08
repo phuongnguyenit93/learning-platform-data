@@ -1,18 +1,18 @@
-# Giám sát session, ứng dụng và kết quả triển khai
+# Monitoring Sessions, Applications, and Deployment Outcomes
 
-Apache Tomcat có thể tiếp tục chạy dù ứng dụng không phục vụ được request nghiệp vụ, vẫn trả HTTP 200 ở trang chào mặc định dù WAR cần thiết không được deploy, hoặc duy trì Connector khỏe mạnh trong khi hàng loạt người dùng vừa mất phiên đăng nhập. Vì vậy, một hệ thống giám sát Tomcat tốt phải quan sát đồng thời **session của web application**, **chất lượng phục vụ của ứng dụng** và **kết quả thực tế sau mỗi lần triển khai**.
+Apache Tomcat can keep running even when the application fails to serve business requests, return HTTP 200 on the default welcome page while the required WAR is not deployed, or maintain a healthy Connector while batches of users have just lost their login sessions. Therefore, a solid Tomcat monitoring system must observe **web application sessions**, **application serving quality**, and **actual outcomes after each deployment** simultaneously.
 
-Bài học thuộc chương **Giám sát** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, tập trung vào kiến trúc và vận hành Apache Tomcat cho ứng dụng Java: Connector, Servlet, WAR, session, JNDI, logging và xử lý sự cố production.
+This lesson belongs to the **Monitoring** chapter of the **RUNTIME_SERVLET_CONTAINER_TOMCAT** module, focusing on Apache Tomcat architecture and operations for Java applications: Connectors, Servlets, WARs, sessions, JNDI, logging, and production troubleshooting.
 
-Sau bài học, bạn có thể đọc chỉ số từ Session Manager/JMX; phân biệt phiên HTTP với người dùng; thiết kế session metrics theo Context/node; đo lỗi, latency và saturation; xác minh deployment WAR bằng readiness, smoke test và release metadata; và xây dashboard/alert có runbook rõ ràng.
+After this lesson, you will be able to read metrics from the Session Manager/JMX; distinguish HTTP sessions from users; design per-Context/per-node session metrics; measure errors, latency, and saturation; verify WAR deployments via readiness, smoke tests, and release metadata; and build dashboards/alerts backed by clear runbooks.
 
-## 1. Ba tầng cần giám sát
+## 1. Three layers to monitor
 
-| Tầng | Câu hỏi | Dữ liệu chính |
+| Layer | Question | Primary data |
 |---|---|---|
-| Session | Trạng thái đăng nhập/làm việc có được duy trì không? | Active sessions, created/expired, rejected, cookie, affinity |
-| Application | Người dùng có hoàn thành thao tác đúng và nhanh không? | RPS, 4xx/5xx, latency, business transactions, dependency failures |
-| Deployment | WAR mới có thực sự chạy đúng không? | Artifact/version, Context state, readiness, smoke tests, canary regressions |
+| Session | Is login/working state preserved? | Active sessions, created/expired, rejected, cookies, affinity |
+| Application | Do users complete actions accurately and quickly? | RPS, 4xx/5xx, latency, business transactions, dependency failures |
+| Deployment | Is the new WAR actually running properly? | Artifact/version, Context state, readiness, smoke tests, canary regressions |
 
 ~~~mermaid
 flowchart TD
@@ -40,13 +40,13 @@ flowchart TD
     Collector --> Dashboard
 ~~~
 
-**Tomcat process alive** không đồng nghĩa **Context started**; Context started không đồng nghĩa **application ready**; readiness pass cũng chưa chứng minh **session continuity và nghiệp vụ** hoạt động sau deploy.
+**Tomcat process alive** does not equal **Context started**; Context started does not equal **application ready**; and passing readiness still does not prove **session continuity and business logic** work after deployment.
 
-### 1.1. Mỗi số đo có phạm vi
+### 1.1. Every measurement has a scope
 
-Chỉ số JVM/CPU thường thuộc toàn bộ tiến trình Tomcat; session thường thuộc một Context; business metric thuộc ứng dụng; load balancer metrics thuộc một backend pool.
+JVM/CPU metrics usually cover the entire Tomcat process; sessions usually belong to a Context; business metrics belong to an application; load balancer metrics belong to a backend pool.
 
-Nên gắn nhãn ít nhất:
+Tag at minimum with:
 
 ~~~text
 environment=production
@@ -57,65 +57,65 @@ context=/orders
 release=orders-2026.11.28.1
 ~~~
 
-Đây là các nhãn khái niệm, không mặc định là tên có sẵn trong một exporter. Không dùng user ID, raw session ID hoặc request ID làm time-series label có cardinality không giới hạn.
+These are conceptual labels, not guaranteed built-in names in any exporter. Never use user IDs, raw session IDs, or request IDs as unbounded-cardinality time-series labels.
 
-## 2. Phân biệt HttpSession, user và connection
+## 2. Distinguishing HttpSession, user, and connection
 
-Một **HttpSession** là trạng thái phiên HTTP do Servlet container quản lý. Code có thể tạo hoặc lấy phiên:
+An **HttpSession** is HTTP session state managed by the Servlet container. Code can create or retrieve a session:
 
 ~~~java
 HttpSession createdOrExisting = request.getSession();
 HttpSession existingOnly = request.getSession(false);
 ~~~
 
-Lời gọi getSession() có thể tạo session ngay cả khi người dùng **chưa đăng nhập**. Do đó, không được dùng activeSessions làm số người đăng nhập hoặc số người đang online.
+Calling `getSession()` can create a session even when the user **has not logged in**. Hence, never treat `activeSessions` as logged-in users or currently online users.
 
-| Khái niệm | Mô tả | Tính chất |
+| Concept | Description | Characteristics |
 |---|---|---|
-| HttpSession | Phiên HTTP phía server | Có timeout, có thể bị invalidate |
-| JSESSIONID | Định danh phiên thường nằm trong cookie | Cần giữ bí mật như credential |
-| Principal | Danh tính đã được authentication xác lập | Không phải số session |
-| User account | Một người/tài khoản nghiệp vụ | Có thể mở nhiều browser/thiết bị |
-| WebSocket Session | Một kết nối WebSocket | Khác HttpSession |
-| TCP connection | Kết nối vận chuyển | Có thể phục vụ nhiều HTTP requests |
+| `HttpSession` | Server-side HTTP session | Has timeout, can be invalidated |
+| `JSESSIONID` | Session identifier typically in a cookie | Must be guarded like a credential |
+| `Principal` | Identity established by authentication | Not session count |
+| User account | A business user/account | Can open multiple browsers/devices |
+| WebSocket Session | A WebSocket connection | Distinct from `HttpSession` |
+| TCP connection | Transport connection | Can serve multiple HTTP requests |
 
-Một user mở nhiều trình duyệt có thể tạo nhiều HttpSession; nhiều tab cùng browser có thể chia sẻ một session tùy cookie và origin. Một WebSocket đang mở không mặc nhiên duy trì HttpSession luôn hợp lệ.
+One user opening multiple browsers can create multiple `HttpSession`s; multiple tabs in the same browser can share one session depending on cookies and origin. An open WebSocket does not automatically keep an `HttpSession` valid forever.
 
-### 2.1. Session không đồng nghĩa người đang online
+### 2.1. Sessions do not equal online users
 
-Nếu cần đo user online, phải định nghĩa nghiệp vụ: vừa tương tác trong N phút, có kết nối WebSocket đang mở, hay đã xác thực trong khoảng thời gian nhất định? Mỗi định nghĩa cho kết quả khác nhau.
+If you need to measure online users, define it in business terms: interacted within N minutes, holds an open WebSocket connection, or authenticated within a time window? Each definition yields different numbers.
 
-Không đổi nhãn biểu đồ từ "active sessions" thành "online users" mà không bổ sung mô hình đếm và khử trùng người dùng phù hợp.
+Never rename a chart from "active sessions" to "online users" without adding appropriate user-counting and deduplication logic.
 
-## 3. Vòng đời session và những sự kiện được đếm
+## 3. Session lifecycle and counted events
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Created: getSession() / authentication flow
-    Created --> Active: Request sử dụng session
-    Active --> Active: Hoạt động tiếp theo
-    Active --> Expired: Idle timeout được phát hiện
+    Created --> Active: Request uses session
+    Active --> Active: Subsequent activity
+    Active --> Expired: Idle timeout detected
     Active --> Invalidated: logout / invalidate()
-    Active --> Persisted: Dừng ứng dụng có persistence hỗ trợ
-    Persisted --> Active: Khôi phục hợp lệ
+    Active --> Persisted: App stop with supported persistence
+    Persisted --> Active: Valid restoration
     Expired --> [*]
     Invalidated --> [*]
 ~~~
 
-Sơ đồ mang tính khái niệm; persistence/replication, thời điểm cleanup và event listener thực tế phụ thuộc Manager, Context và phiên bản Tomcat.
+This diagram is conceptual; persistence/replication, cleanup timing, and actual event listeners depend on the Manager, Context, and Tomcat version.
 
-| Sự kiện | Ý nghĩa |
+| Event | Meaning |
 |---|---|
-| Created | Session mới được tạo |
-| Active | Session đang nằm trong trạng thái được Manager quản lý |
-| Accessed | Request sử dụng session hợp lệ |
-| Expired | Session hết hạn theo chính sách/thời gian chờ |
-| Invalidated | Ứng dụng hoặc auth flow chủ động kết thúc session |
-| Rejected | Session mới bị từ chối vì giới hạn nếu Manager hỗ trợ |
+| Created | New session created |
+| Active | Session currently managed by the Manager |
+| Accessed | Request used a valid session |
+| Expired | Session expired per timeout policy |
+| Invalidated | Application or auth flow explicitly terminated session |
+| Rejected | New session rejected due to limit if Manager supports it |
 
-Không mặc định active = created - expired trong mọi thời điểm: còn invalidation, restart, replication, persistence và các bộ đếm có vòng đời riêng.
+Never assume `active = created - expired` at all times: invalidation, restarts, replication, persistence, and counters have their own lifecycles.
 
-### 3.1. Session timeout được tính theo phút trong web.xml
+### 3.1. Session timeout is specified in minutes in web.xml
 
 ~~~xml
 <session-config>
@@ -123,92 +123,92 @@ Không mặc định active = created - expired trong mọi thời điểm: còn
 </session-config>
 ~~~
 
-Giá trị là **30 phút**. Việc hết hạn có thể được nhận biết trong lần truy cập hoặc chu kỳ dọn của Manager; expiredSessions không nhất thiết tăng đúng vào một giây cố định sau khi idle quá ngưỡng.
+The value is **30 minutes**. Expiration may be detected on access or during Manager cleanup sweeps; `expiredSessions` does not necessarily increment at the exact second idle time crosses the threshold.
 
-### 3.2. Session bị mất sau deploy
+### 3.2. Sessions lost after deployment
 
-Nếu sử dụng session local in-memory mà Context redeploy hoặc JVM restart, session có thể mất trừ khi Manager hỗ trợ persistence/replication phù hợp. Đây là rủi ro cần test trước rolling deployment.
+When using local in-memory sessions, Context redeploys or JVM restarts can wipe sessions unless the Manager supports appropriate persistence/replication. Test this risk before rolling deployments.
 
-Nếu dùng session store chung, cần kiểm tra tính tương thích schema/serialization của object lưu trong session qua các phiên bản WAR.
+When using a shared session store, verify serialization/schema compatibility of session-stored objects across WAR versions.
 
-## 4. Các chỉ số quan trọng từ Session Manager/JMX
+## 4. Key metrics from Session Manager/JMX
 
-Tomcat có thể xuất các thuộc tính Manager MBean cho từng web application Context, tùy loại Session Manager và phiên bản.
+Tomcat can expose Manager MBean attributes for each web application Context, depending on Session Manager type and version.
 
-| Thuộc tính thường gặp | Ý nghĩa phân tích |
+| Common attribute | Analytical meaning |
 |---|---|
-| activeSessions | Số session hiện Manager quản lý |
-| sessionCounter | Bộ đếm session được tạo theo lifecycle Manager |
-| expiredSessions | Session hết hạn được ghi nhận |
-| rejectedSessions | Số lần từ chối tạo session khi có giới hạn |
-| maxActive | Mức active tối đa quan sát được trong kỳ của bộ đếm |
-| maxActiveSessions | Giới hạn số session được phép nếu Manager có thuộc tính này |
-| sessionAverageAliveTime | Thống kê thời gian sống trung bình của session đã kết thúc nếu hỗ trợ |
-| sessionMaxAliveTime | Thời gian sống lớn nhất đã ghi nhận nếu hỗ trợ |
+| `activeSessions` | Sessions currently managed by the Manager |
+| `sessionCounter` | Counter of sessions created over the Manager's lifecycle |
+| `expiredSessions` | Recorded expired sessions |
+| `rejectedSessions` | Session creation rejections when capped |
+| `maxActive` | Maximum active sessions observed over the counter's lifetime |
+| `maxActiveSessions` | Allowed session limit if supported by Manager |
+| `sessionAverageAliveTime` | Average lifetime of terminated sessions if supported |
+| `sessionMaxAliveTime` | Longest session lifetime recorded if supported |
 
-**Tên MBean, attribute và tính khả dụng khác nhau theo Manager/version/exporter.** Không tuyên bố mọi Tomcat đều có đủ những thuộc tính trên. Hãy duyệt MBeans thực tế.
+**MBean names, attributes, and availability vary by Manager/version/exporter.** Never claim every Tomcat exposes all attributes above. Inspect live MBeans directly.
 
-### 4.1. activeSessions là gauge
+### 4.1. activeSessions is a gauge
 
-Ví dụ:
+Example:
 
 ~~~text
 Tomcat A /orders: activeSessions=225
 Tomcat B /orders: activeSessions=240
 ~~~
 
-Đây là 465 **session entries quan sát tại hai Manager**, không nhất thiết là 465 user duy nhất. Nếu session replication lưu bản sao ở nhiều node, cộng các chỉ số local có thể **đếm trùng logical session**.
+This represents 465 **session entries observed across two Managers**, not necessarily 465 unique users. With session replication keeping copies on multiple nodes, summing local gauges can **double-count logical sessions**.
 
-### 4.2. Counters và reset
+### 4.2. Counters and resets
 
-sessionCounter hoặc expiredSessions có thể tăng dần trong đời Manager rồi reset khi Context/JVM restart. Khi biểu diễn trên time-series, cần xử lý reset và xem biến động theo khoảng thời gian; không diễn giải counter giảm là một số session âm.
+`sessionCounter` or `expiredSessions` climb over the Manager's lifetime and reset when the Context/JVM restarts. When plotting time series, handle resets and compute windowed rates; never interpret a dropping counter as negative sessions.
 
-### 4.3. rejectedSessions là tín hiệu đáng báo động
+### 4.3. rejectedSessions is an alarming signal
 
-Nếu ứng dụng giới hạn số session và rejectedSessions tăng, cần xem active count, session creation rate, maxActiveSessions và memory. Không chỉ tăng giới hạn để che một lỗi tạo quá nhiều session.
+If the application caps sessions and `rejectedSessions` rises, inspect active count, session creation rate, `maxActiveSessions`, and memory. Never just raise the cap to mask a bug creating excessive sessions.
 
-### 4.4. Tỷ lệ session được tạo bất thường
+### 4.4. Abnormal session creation rate
 
-Nếu HTTP traffic giữ nguyên nhưng sessionCounter tăng nhanh, có thể do:
+If HTTP traffic stays steady while `sessionCounter` spikes, possible causes include:
 
-- Cookie bị mất sau thay đổi Domain/Path/Secure/SameSite.
-- Request đến node khác thiếu session local.
-- Ứng dụng vô tình tạo session mới ở mọi request.
-- Session store gặp sự cố hoặc bản WAR mới không khôi phục phiên.
-- Nhu cầu thực tế có nhiều người truy cập mới.
+- Cookies lost after changing Domain/Path/Secure/SameSite.
+- Requests landing on another node lacking local sessions.
+- The application accidentally creating a new session on every request.
+- Session store failure or a new WAR failing to restore sessions.
+- Genuine surge of new visitors.
 
-So sánh với login events, HTTP request rate và dấu mốc deployment trước khi kết luận.
+Compare against login events, HTTP request rates, and deployment markers before concluding.
 
-## 5. Tìm và xác minh JMX Manager MBean
+## 5. Finding and verifying the JMX Manager MBean
 
-Một ObjectName có thể có cấu trúc tương tự:
+An ObjectName may look similar to:
 
 ~~~text
 Catalina:type=Manager,host=localhost,context=/orders
 ~~~
 
-Đây là **ví dụ**, không phải địa chỉ MBean được bảo đảm trên mọi bản Tomcat. Domain, host, context và thuộc tính có thể khác.
+This is an **example**, not a guaranteed MBean address across every Tomcat build. Domain, host, context, and attributes can differ.
 
-Cách thực hiện:
+How to verify:
 
-1. Xác định đúng JVM, Tomcat instance, Host và Context.
-2. Truy cập JMX trong mạng quản trị được phép, qua collector/JConsole phù hợp.
-3. Duyệt MBeans hiện có, tìm Manager thuộc đúng Context.
-4. Xem các attributes activeSessions/sessionCounter/expiredSessions nếu được hỗ trợ.
-5. Tạo session thử nghiệm và đối chiếu trước/sau.
-6. Hủy session test; kiểm tra thời điểm metric cập nhật.
-7. Restart một instance staging, quan sát counter reset.
-8. Ghi lại tên metric exporter thực tế trong tài liệu dashboard.
+1. Identify the exact JVM, Tomcat instance, Host, and Context.
+2. Access JMX on an authorized management network via an appropriate collector/JConsole.
+3. Browse existing MBeans and locate the Manager for the right Context.
+4. Inspect `activeSessions`/`sessionCounter`/`expiredSessions` if supported.
+5. Create a test session and compare before/after.
+6. Invalidate the test session; observe when metrics update.
+7. Restart a staging instance and observe counter resets.
+8. Document the actual exported metric names in dashboard documentation.
 
-**Không mở JMX/RMI ra Internet** chỉ để giám sát. JMX có thể cho phép truy cập thông tin quản trị nhạy cảm; dùng TLS/authentication/network restrictions hoặc agent/exporter với quyền tối thiểu.
+**Never expose JMX/RMI to the Internet** just for monitoring. JMX can expose sensitive administrative controls; use TLS/authentication/network restrictions or least-privilege agents/exporters.
 
-### 5.1. Exporter không tự tạo ra dữ liệu không có
+### 5.1. Exporters cannot invent missing data
 
-JMX exporter ánh xạ MBean attributes thành metrics. Nếu session Manager không xuất attribute nào đó, chỉ thêm rule exporter không tự sinh chỉ số. Có thể cần instrumentation bổ sung hoặc chọn Manager/plugin được hỗ trợ.
+A JMX exporter maps MBean attributes to metrics. If the Session Manager does not expose a given attribute, adding exporter rules alone will not generate it. Additional instrumentation or a supported Manager/plugin may be required.
 
-## 6. Instrument sự kiện session bằng HttpSessionListener
+## 6. Instrumenting session events with HttpSessionListener
 
-Servlet API hỗ trợ **HttpSessionListener**. Ví dụ Tomcat 10.1+:
+The Servlet API supports **HttpSessionListener**. Tomcat 10.1+ example:
 
 ~~~java
 package com.example.orders.monitoring;
@@ -248,62 +248,62 @@ public class SessionEventCounter implements HttpSessionListener {
 }
 ~~~
 
-Ví dụ này đếm event trong **một JVM**, chưa có exporter và không phải cơ chế đo activeSessions tuyệt đối.
+This example counts events inside **one JVM**, lacks an exporter, and is not an authoritative measurement of `activeSessions`.
 
-### 6.1. Những giới hạn bắt buộc ghi nhận
+### 6.1. Mandatory caveats to document
 
-- Counter reset khi JVM/redeploy.
-- Listener phải được container nhận diện/đăng ký.
-- Session restore/replication có thể có lifecycle event khác theo Manager.
-- Một session chưa login vẫn có thể kích hoạt sessionCreated.
-- Không dùng created - destroyed làm số active tuyệt đối nếu chưa kiểm chứng.
-- Không ghi raw JSESSIONID, email hoặc user ID vào log/metric label.
+- Counters reset on JVM restart/redeployment.
+- The listener must be discovered/registered by the container.
+- Session restore/replication may emit different lifecycle events depending on Manager.
+- Unauthenticated sessions still trigger `sessionCreated`.
+- Never treat `created - destroyed` as exact active count without verification.
+- Never put raw `JSESSIONID`, email, or user ID into logs or metric labels.
 
-Nếu muốn đo login success/failure, tạo **business auth metrics riêng** thay vì suy từ sessionCreated.
+To measure login successes/failures, build **dedicated business auth metrics** rather than inferring from `sessionCreated`.
 
-## 7. Session và bộ nhớ JVM
+## 7. Sessions and JVM memory
 
-HttpSession có thể chứa object graph lớn; nhiều session làm tăng heap.
+An `HttpSession` can hold large object graphs; many sessions raise heap usage.
 
-Ví dụ ước lượng:
+Rough estimate example:
 
 ~~~text
-Số active sessions: 5.000
-Dữ liệu ứng dụng mỗi session: 80 KiB
-Chỉ riêng phần dữ liệu xấp xỉ: 400.000 KiB
+Active sessions: 5,000
+Application data per session: 80 KiB
+Data portion alone approx.: 400,000 KiB
 ~~~
 
-Đây là minh họa, không phải phép đo heap thực tế: còn object overhead, reference sharing, session metadata và cách serializing.
+This is illustrative, not an actual heap measurement: object overhead, shared references, session metadata, and serialization also apply.
 
-Những object không nên lưu trong HttpSession:
+Objects that should not be stored in `HttpSession`:
 
-- JDBC Connection, Statement hoặc ResultSet.
-- Thread, ExecutorService, socket, lock.
-- ORM Session/EntityManager còn mở.
-- File hoặc blob lớn không cần giữ trong RAM.
-- Secret dài hạn có thể bị lộ khi heap dump.
-- Object giữ classloader hoặc resource lifecycle dài.
+- JDBC `Connection`, `Statement`, or `ResultSet`.
+- `Thread`, `ExecutorService`, sockets, locks.
+- Open ORM `Session`/`EntityManager`.
+- Large files or blobs unnecessary to keep in RAM.
+- Long-lived secrets that could leak in heap dumps.
+- Objects retaining classloaders or long-lived resources.
 
-### 7.1. Phân biệt session leak và heap behavior bình thường
+### 7.1. Distinguishing session leaks from normal heap behavior
 
-Heap có thể tăng giữa những lần GC rồi giảm. Nếu **heap sau GC** tiếp tục tăng khi tải và activeSessions ổn định, có thể có reference giữ object dù session đã hết hạn.
+Heap can grow between GC cycles and drop afterward. If **post-GC heap** keeps rising while load and `activeSessions` stay flat, references may be retaining objects even after sessions expire.
 
-Dùng heap dump/profiler trong quy trình được phép vì dump có thể chứa cookie, dữ liệu người dùng và credential. Không chuyển dữ liệu này ra ngoài môi trường bảo mật đã được duyệt.
+Use heap dumps/profilers only under authorized procedures because dumps can contain cookies, user data, and credentials. Never move such data outside approved security boundaries.
 
-## 8. Session cookie và reverse proxy
+## 8. Session cookies and reverse proxies
 
-Một HttpSession còn trong Manager nhưng browser không gửi cookie tương ứng sẽ trông như "mất đăng nhập".
+An `HttpSession` still present in the Manager while the browser omits the corresponding cookie looks like a "dropped login".
 
-Các thuộc tính cookie cần kiểm tra:
+Cookie attributes to check:
 
-- Secure: browser chỉ gửi qua HTTPS.
-- HttpOnly: hạn chế JavaScript đọc cookie.
-- SameSite: kiểm soát trường hợp cross-site theo browser policy.
-- Path: thường liên quan Context path.
-- Domain: phạm vi tên miền.
-- Expires/Max-Age khi được dùng.
+- `Secure`: browser sends only over HTTPS.
+- `HttpOnly`: restricts JavaScript cookie access.
+- `SameSite`: governs cross-site sending per browser policy.
+- `Path`: typically tied to Context path.
+- `Domain`: domain scope.
+- `Expires`/`Max-Age` when used.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <session-config>
@@ -315,37 +315,37 @@ Ví dụ:
 </session-config>
 ~~~
 
-Tomcat phía sau TLS terminator có thể nhận HTTP nội bộ, nên cần cấu hình **RemoteIpValve hoặc các thuộc tính Connector/proxy phù hợp** để application hiểu scheme/secure state của request public. Tuy nhiên, chỉ tin forwarded headers từ proxy đáng tin và chặn truy cập backend trực tiếp từ client Internet.
+Tomcat behind a TLS terminator may receive plain HTTP internally, so configure **`RemoteIpValve` or appropriate Connector/proxy attributes** so the app recognizes the public request's scheme/secure state. However, trust forwarded headers only from trusted proxies and block direct Internet access to the backend.
 
-### 8.1. Checklist debug cookie
+### 8.1. Cookie debugging checklist
 
-1. Xem Set-Cookie khi login qua URL public.
-2. Xác minh Secure/HttpOnly/SameSite/Path/Domain.
-3. Xem cookie có được gửi lại trên request tiếp theo không.
-4. Kiểm tra redirect có chuyển host/scheme/path ngoài dự kiến không.
-5. Xem request tiếp theo đi tới Tomcat node nào.
-6. Xem session Manager của node đó có session tương ứng không.
-7. Không đưa giá trị JSESSIONID thật vào ticket hoặc dashboard.
+1. Inspect `Set-Cookie` on login via the public URL.
+2. Verify `Secure`/`HttpOnly`/`SameSite`/`Path`/`Domain`.
+3. Check whether the browser sends the cookie back on subsequent requests.
+4. Check whether redirects change host/scheme/path unexpectedly.
+5. Verify which Tomcat node receives the subsequent request.
+6. Check whether that node's Session Manager holds the session.
+7. Never paste real `JSESSIONID` values into tickets or dashboards.
 
-## 9. Session và load balancing
+## 9. Sessions and load balancing
 
-Ví dụ:
+Example:
 
 ~~~text
 Browser --request A--> LB --> Tomcat A: session S
-Browser --request B--> LB --> Tomcat B: không thấy S nếu chỉ lưu local
+Browser --request B--> LB --> Tomcat B: cannot find S if stored locally only
 ~~~
 
-Các chiến lược:
+Strategies:
 
-| Phương án | Đặc điểm | Hạn chế |
+| Approach | Characteristics | Trade-offs |
 |---|---|---|
-| Sticky session | Giữ request cùng phiên ở một node | Node hỏng có thể làm mất local state |
-| Replication | State có thể tồn tại trên nhiều node | Chi phí mạng, serialization, đồng bộ |
-| Shared session store | Chia sẻ state giữa nodes theo thiết kế | Phụ thuộc store/consistency/latency |
-| Giảm state phía server | Ít phụ thuộc session local | Vẫn cần xử lý login/revoke và nghiệp vụ |
+| Sticky session | Keeps same session's requests on one node | Node failure can lose local state |
+| Replication | State exists across multiple nodes | Network, serialization, sync cost |
+| Shared session store | Shares state across nodes by design | Depends on store/consistency/latency |
+| Minimize server-side state | Less reliance on local sessions | Still requires handling login/revocation and business logic |
 
-Tomcat có thể dùng Engine **jvmRoute** để hỗ trợ một số LB hiểu suffix route của JSESSIONID:
+Tomcat supports Engine **`jvmRoute`** to help compatible load balancers read the `JSESSIONID` route suffix:
 
 ~~~xml
 <Engine name="Catalina"
@@ -355,70 +355,70 @@ Tomcat có thể dùng Engine **jvmRoute** để hỗ trợ một số LB hiểu
 </Engine>
 ~~~
 
-Chỉ thêm jvmRoute **không khiến một load balancer tùy ý tự sticky**. Cần cấu hình LB tương thích.
+Adding `jvmRoute` alone **does not make an arbitrary load balancer sticky**. Configure a compatible LB rule.
 
-### 9.1. Dashboard cluster phải tránh đếm trùng
+### 9.1. Cluster dashboards must avoid double counting
 
-Nếu có session replication, mỗi Manager có thể quản lý bản sao; tổng local activeSessions không chắc là logical unique sessions. Nên đặt tên biểu đồ rõ là **local active sessions by node**, và chỉ tính cluster unique sessions nếu có cơ chế deduplicate được kiểm chứng.
+With session replication, each Manager holds replicas; summing local `activeSessions` may not equal logical unique sessions. Label charts explicitly as **local active sessions by node**, and compute cluster unique sessions only with verified deduplication.
 
-### 9.2. Drain, restart và session continuity
+### 9.2. Draining, restarts, and session continuity
 
-Khi node bị drain, số local sessions có thể giảm, hoặc mất khỏi dashboard nếu JVM dừng. Đây chưa đủ để nói user đã logout; cần kiểm tra:
+When a node drains, local session counts may drop or vanish from dashboards when the JVM stops. That alone does not prove users were logged out; verify:
 
 - Shared/replicated session store.
 - Cookie routing.
 - User reauthentication rate.
-- Login continuity synthetic test.
-- Thời điểm và chiến lược rollout.
+- Synthetic login continuity tests.
+- Rollout timing and strategy.
 
-## 10. Những signal session nên đưa vào dashboard
+## 10. Session signals to include on dashboards
 
-| Biểu đồ | Nguồn dữ liệu | Giá trị sử dụng |
+| Chart | Data source | Operational value |
 |---|---|---|
-| Active session gauge | Manager MBean | Phát hiện số session tăng/giảm bất thường |
-| Session creation rate | Manager counter/listener | Phát hiện tạo phiên liên tục |
-| Session expiration/invalidation | Manager/application | Hiểu lý do kết thúc |
-| Rejected sessions | Manager khi hỗ trợ | Cảnh báo giới hạn |
-| Auth login success/failure | Application/auth layer | Quan sát lỗi login |
-| Unexpected reauthentication | Application metric | Phát hiện session continuity regression |
-| JVM heap/GC | JVM metrics | Đánh giá tác động bộ nhớ |
-| Release/Context restart markers | Deployment events | Liên kết session biến động với deploy |
+| Active session gauge | Manager MBean | Spot sudden spikes/drops in session count |
+| Session creation rate | Manager counter/listener | Detect continuous session creation |
+| Session expiration/invalidation | Manager/application | Understand termination reasons |
+| Rejected sessions | Manager when supported | Alert on hitting limits |
+| Auth login success/failure | Application/auth layer | Observe login failures |
+| Unexpected reauthentication | Application metric | Detect session continuity regressions |
+| JVM heap/GC | JVM metrics | Assess memory impact |
+| Release/Context restart markers | Deployment events | Correlate session swings with deploys |
 
-**Session đang tồn tại**, **người dùng đang online** và **đăng nhập thành công** phải có metric/định nghĩa riêng nếu sản phẩm cần cả ba.
+**Existing sessions**, **online users**, and **successful logins** each require separate metrics/definitions if the product needs all three.
 
-## 11. Các chỉ số ứng dụng: traffic, errors, latency và saturation
+## 11. Application metrics: traffic, errors, latency, and saturation
 
-Một dịch vụ có session ổn định vẫn có thể lỗi nghiệp vụ hoặc quá chậm. Bốn nhóm tín hiệu quan trọng:
+A service with stable sessions can still fail business logic or run too slowly. Four core signal groups:
 
-| Nhóm | Chỉ số | Câu hỏi vận hành |
+| Group | Metrics | Operational question |
 |---|---|---|
-| Traffic | Requests per second, throughput theo route | Hệ thống đang nhận bao nhiêu tải? |
-| Errors | HTTP 5xx, 401/403/404 bất thường, business errors | Người dùng thất bại ở bước nào? |
-| Latency | Request duration p50/p95/p99 | Đuôi phân phối request có chậm không? |
-| Saturation | Busy threads, JDBC waiters, heap/GC, queues | Tài nguyên nào đang cạn? |
+| Traffic | Requests per second, throughput by route | How much load is the system receiving? |
+| Errors | HTTP 5xx, unusual 401/403/404, business errors | Which step are users failing at? |
+| Latency | Request duration p50/p95/p99 | Is the tail of the request distribution slow? |
+| Saturation | Busy threads, JDBC waiters, heap/GC, queues | Which resource is exhausting? |
 
-### 11.1. 4xx cần được giải thích theo nghiệp vụ
+### 11.1. 4xx needs business interpretation
 
-Không phải mọi 4xx đều là service outage. 400 có thể là input lỗi; 404 có thể là resource không tồn tại.
+Not every 4xx is a service outage. 400 may be bad input; 404 may be a missing resource.
 
-Nhưng sau một release:
+After a release, however:
 
-- 401 tăng có thể do session cookie hoặc auth mapping sai.
-- 403 tăng có thể do role/permission regression.
-- 404 tăng có thể do Context path, Servlet mapping hoặc proxy rewrite.
-- 429 tăng có thể do rate limiting ảnh hưởng client hợp lệ.
+- Rising 401 may signal broken session cookies or auth mapping.
+- Rising 403 may signal a role/permission regression.
+- Rising 404 may signal broken Context path, Servlet mapping, or proxy rewrites.
+- Rising 429 may signal rate limiting impacting valid clients.
 
-Vì vậy, dashboard nên tách 4xx theo route và loại lỗi; không chỉ theo dõi tổng 5xx.
+Therefore, split 4xx by route and error class on dashboards rather than watching only total 5xx.
 
-### 11.2. Vì sao p95/p99 cần thiết?
+### 11.2. Why are p95/p99 necessary?
 
-Average latency có thể vẫn ổn khi một số request bị chậm vài giây vì DB lock hoặc borrow JDBC connection. p95/p99 giúp phát hiện nhóm bị ảnh hưởng.
+Average latency can look fine while a subset of requests stall for seconds on DB locks or JDBC pool borrows. p95/p99 expose the affected tail.
 
-So sánh cùng route, cùng traffic profile và đủ số lượng mẫu. Sau deploy, thay đổi tỷ trọng traffic giữa các route có thể làm percentile tổng thể biến động dù từng route không thay đổi.
+Compare the same route, same traffic profile, and sufficient sample counts. After a deploy, shifting traffic weights across routes can move overall percentiles even if individual routes did not regress.
 
-### 11.3. HTTP 200 không chứng minh business success
+### 11.3. HTTP 200 does not prove business success
 
-Một API có thể trả 200 nhưng nghiệp vụ từ chối thao tác hoặc event chưa xử lý xong. Cần các business outcome metrics, ví dụ:
+An API may return 200 while rejecting an operation or leaving an event unfinished. Track business-outcome metrics, for example:
 
 ~~~text
 orders.created.success
@@ -429,96 +429,96 @@ payments.authorized.success
 payments.authorized.failure
 ~~~
 
-Đây là **tên logic minh họa**, không phải metric được Tomcat xuất tự động.
+These are **illustrative logical names**, not metrics automatically emitted by Tomcat.
 
-## 12. Giám sát Tomcat HTTP Connector
+## 12. Monitoring the Tomcat HTTP Connector
 
-Các MBeans thường liên quan **ThreadPool** và **GlobalRequestProcessor** của Connector.
+Key MBeans typically relate to Connector **ThreadPool** and **GlobalRequestProcessor**.
 
-| Nhóm | Attribute thường gặp | Ý nghĩa |
+| Group | Common attributes | Meaning |
 |---|---|---|
-| Thread pool | currentThreadCount, currentThreadsBusy, maxThreads | Số threads và mức sử dụng |
-| Requests | requestCount, errorCount, processingTime, maxTime | Khối lượng và thời gian xử lý |
-| Network | bytesReceived, bytesSent | Dung lượng request/response |
-| Connections | connectionCount hoặc số đo tương ứng | Số kết nối theo protocol/implementation |
+| Thread pool | `currentThreadCount`, `currentThreadsBusy`, `maxThreads` | Thread counts and utilization |
+| Requests | `requestCount`, `errorCount`, `processingTime`, `maxTime` | Volume and processing duration |
+| Network | `bytesReceived`, `bytesSent` | Request/response volume |
+| Connections | `connectionCount` or equivalent measure | Connection count per protocol/implementation |
 
-Tính khả dụng của attribute phụ thuộc phiên bản Connector, NIO/NIO2 và việc dùng shared Executor. Cần kiểm tra MBeans thật trước khi thiết kế alert.
+Attribute availability depends on Connector version, NIO/NIO2, and shared Executor usage. Verify live MBeans before designing alerts.
 
-### 12.1. Busy threads cao nhưng CPU thấp
+### 12.1. High busy threads yet low CPU
 
-Nếu nhiều request threads bị chiếm nhưng CPU không cao, có thể request đang chờ:
+If many request threads are occupied while CPU remains low, requests may be waiting on:
 
-- JDBC pool getConnection().
-- Query/DB lock.
-- Downstream HTTP call.
-- I/O hoặc synchronized lock.
+- JDBC pool `getConnection()`.
+- Queries/DB locks.
+- Downstream HTTP calls.
+- I/O or `synchronized` locks.
 
-Thread dump, tracing và dependency metrics giúp phân biệt. Tăng maxThreads một cách tùy tiện có thể làm DB overload nặng hơn.
+Thread dumps, tracing, and dependency metrics distinguish these. Raising `maxThreads` arbitrarily can worsen DB overload.
 
-### 12.2. Proxy và Tomcat quan sát các khoảng thời gian khác nhau
+### 12.2. Proxy and Tomcat observe different intervals
 
-Proxy đo thời gian từ góc nhìn frontend; Tomcat đo khi request đã đến container. Những khoảng chờ TLS, upload, buffering, upstream connection, network hay client response có thể tạo chênh lệch. Không so sánh trực tiếp nếu định nghĩa đo khác nhau.
+Proxies measure from the frontend perspective; Tomcat measures once requests reach the container. TLS handshakes, uploads, buffering, upstream connect waits, network hops, and client response reads can create differences. Never compare numbers directly if measurement definitions differ.
 
 ## 13. JVM metrics
 
-Những metrics tối thiểu:
+Minimum metrics:
 
 - Heap used/committed/max.
-- Heap usage sau GC.
-- GC pause duration và GC count.
+- Post-GC heap usage.
+- GC pause duration and GC count.
 - Thread count, blocked/waiting threads.
-- Process CPU và container/host CPU.
-- Resident memory và container memory limit.
-- Open file descriptors nếu hệ điều hành hỗ trợ.
-- Classloader count và tình trạng unload sau redeploy.
+- Process CPU and container/host CPU.
+- Resident memory and container memory limit.
+- Open file descriptors if supported by OS.
+- Classloader count and unloading status after redeployments.
 
-### 13.1. Heap cao không phải luôn là memory leak
+### 13.1. High heap is not always a memory leak
 
-JVM có thể sử dụng nhiều heap rồi giải phóng ở GC tiếp theo. Để nghi leak, hãy xem **đường cơ sở heap sau GC** tăng dai dẳng qua nhiều chu kỳ tải.
+The JVM can fill heap and reclaim it on the next GC. To suspect a leak, look for a **post-GC heap baseline** climbing steadily across multiple load cycles.
 
-Nếu activeSessions tăng cùng heap, điều tra session attributes lớn; nếu session giảm nhưng heap vẫn tăng, điều tra static cache, ThreadLocal và old classloaders. Heap dump production cần xử lý theo chính sách dữ liệu nhạy cảm.
+If `activeSessions` climbs alongside heap, inspect large session attributes; if sessions drop while heap keeps rising, inspect static caches, `ThreadLocal`, and old classloaders. Production heap dumps must follow sensitive-data policies.
 
-## 14. JNDI DataSource và database metrics
+## 14. JNDI DataSource and database metrics
 
-Một Tomcat có thể chạy bình thường nhưng mọi request cần DB đều timeout do JNDI connection pool cạn.
+Tomcat can be running normally while every DB-backed request times out because the JNDI connection pool is exhausted.
 
-Theo dõi:
+Track:
 
 - Active/borrowed connections.
 - Idle connections.
 - Pool maximum.
-- Waiting borrowers và borrow latency.
-- Borrow timeout.
+- Waiting borrowers and borrow latency.
+- Borrow timeouts.
 - SQL/transaction latency.
-- DB locks và max connections.
+- DB locks and `max_connections`.
 
-Tương quan điển hình:
+Typical correlation:
 
 ~~~text
-HTTP p95 tăng
-+ JDBC active sát maximum
-+ JDBC waiters tăng
-+ database lock wait tăng
-=> nghi bottleneck tại DB/query/transaction
+HTTP p95 rises
++ JDBC active near maximum
++ JDBC waiters rise
++ database lock wait rises
+=> suspect bottleneck at DB/query/transaction
 ~~~
 
-Không mặc định active cao là connection leak. Long transaction, slow query và traffic spike đều có thể làm pool active cao dù code đóng connection đúng.
+Never assume high active connections automatically means a connection leak. Long transactions, slow queries, and traffic spikes can all saturate active slots even when code closes connections properly.
 
-### 14.1. Khác nhau theo pool factory
+### 14.1. Differences across pool factories
 
-Tomcat DBCP 2 và Tomcat JDBC Pool có những thuộc tính như **maxTotal/maxActive** và ObjectName MBean khác nhau. Chỉ copy metric mapping khi đã xác định đúng factory và version.
+Tomcat DBCP 2 and Tomcat JDBC Pool have attributes like **`maxTotal`/`maxActive`** and distinct MBean ObjectNames. Copy metric mappings only after verifying the exact pool factory and version.
 
-## 15. Types và labels trong hệ thống metrics
+## 15. Types and labels in metric systems
 
-| Kiểu | Ý nghĩa | Ví dụ |
+| Type | Meaning | Examples |
 |---|---|---|
-| Counter | Tổng số sự kiện tích lũy | HTTP requests, sessions created |
-| Gauge | Giá trị tức thời | Active sessions, busy threads |
-| Histogram | Phân phối số đo | Request duration, DB borrow latency |
+| Counter | Cumulative event total | HTTP requests, sessions created |
+| Gauge | Instantaneous value | Active sessions, busy threads |
+| Histogram | Value distribution | Request duration, DB borrow latency |
 
-Counters có thể reset khi JVM restart. Gauges tăng/giảm tự nhiên. Không cộng một gauge qua thời gian như thể đó là số lượng event.
+Counters reset on JVM restarts. Gauges go up and down naturally. Never sum a gauge over time as though it were an event count.
 
-Nhãn hữu ích:
+Useful labels:
 
 ~~~text
 service=orders
@@ -530,13 +530,13 @@ status_class=5xx
 release=2026.11.28
 ~~~
 
-Không dùng raw JSESSIONID, user email, token, requestId hoặc URL chứa ID tùy ý làm metric labels. Chúng vừa nhạy cảm vừa gây cardinality không kiểm soát.
+Never put raw `JSESSIONID`, user emails, tokens, `requestId`, or arbitrary-ID URLs into metric labels. They are sensitive and cause unbounded cardinality.
 
-### 15.1. Tên metric phụ thuộc công cụ
+### 15.1. Metric names depend on tooling
 
-Prometheus, JMX exporter hoặc Micrometer có thể đặt tên khác nhau cho cùng một khái niệm. Trước khi viết PromQL/alert, kiểm tra metric thật, đơn vị, counter/gauge type và reset behavior.
+Prometheus, JMX exporter, or Micrometer may name the same concept differently. Before writing PromQL or alerts, verify real metric names, units, counter/gauge types, and reset behavior.
 
-## 16. Kiến trúc thu thập metrics, logs và traces
+## 16. Architecture for collecting metrics, logs, and traces
 
 ~~~mermaid
 flowchart LR
@@ -556,33 +556,33 @@ flowchart LR
     Store --> Dash
 ~~~
 
-Các lựa chọn tùy stack:
+Options depending on stack:
 
-- JMX exporter/Java agent đã được tổ chức chấp thuận.
-- Framework instrumentation như Micrometer nếu application sử dụng.
-- AccessLogValve và JULI logs.
-- OpenTelemetry instrumentation/tracing nếu được triển khai.
-- Database exporter và proxy metrics.
+- Organization-approved JMX exporter/Java agent.
+- Framework instrumentation like Micrometer if used by the app.
+- `AccessLogValve` and JULI logs.
+- OpenTelemetry instrumentation/tracing if deployed.
+- Database exporters and proxy metrics.
 
-**Tomcat thuần không mặc nhiên có /actuator/prometheus hoặc /metrics.** Chúng cần framework hoặc exporter phù hợp.
+**Plain Tomcat does not expose `/actuator/prometheus` or `/metrics` by default.** Those require an appropriate framework or exporter.
 
-### 16.1. Không công khai endpoints giám sát
+### 16.1. Never expose monitoring endpoints publicly
 
-Chỉ hệ thống observability đã được phép nên đọc JMX, metrics, traces và các diagnostic endpoints. Giới hạn mạng, authentication/TLS, quyền read-only, retention và masking phù hợp.
+Only authorized observability systems should read JMX, metrics, traces, and diagnostic endpoints. Enforce network restrictions, authentication/TLS, read-only permissions, retention, and masking.
 
-## 17. Access logs và application logs
+## 17. Access logs and application logs
 
-Tomcat có nhiều loại log:
+Tomcat produces multiple log streams:
 
-| Nguồn | Mục đích |
+| Source | Purpose |
 |---|---|
-| AccessLogValve | Request path/status/time |
+| `AccessLogValve` | Request path/status/time |
 | JULI/container logs | Startup, Context/Connector/deployment errors |
-| Application logs | Nghiệp vụ, exception, auth events |
-| Reverse proxy logs | Public request, upstream status/time |
-| DB logs | Slow query, locks, connection failures |
+| Application logs | Business logic, exceptions, auth events |
+| Reverse proxy logs | Public requests, upstream status/time |
+| DB logs | Slow queries, locks, connection failures |
 
-Ví dụ AccessLogValve:
+Example `AccessLogValve`:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -592,57 +592,57 @@ Ví dụ AccessLogValve:
        pattern="%h %l %u %t &quot;%r&quot; %s %b %D" />
 ~~~
 
-Với nhiều bản Tomcat, **%D** biểu diễn elapsed time theo mili-giây. Luôn kiểm tra tài liệu pattern/version cụ thể.
+Across various Tomcat versions, **`%D`** represents elapsed time in milliseconds or microseconds depending on the branch (e.g., microseconds in Tomcat 10+/11). Always check the pattern documentation for your specific version.
 
-Một log có thể là:
+A sample log line:
 
 ~~~text
 198.51.100.20 - - [28/Nov/2026:09:10:00 +0700] "GET /orders/api/items HTTP/1.1" 200 1400 18
 ~~~
 
-Địa chỉ chỉ để minh họa. Nếu Tomcat ở sau proxy, remote IP có thể là IP proxy khi chưa có RemoteIpValve/AccessLogValve configuration phù hợp.
+The address is illustrative only. Behind a proxy, remote IP may show the proxy's IP without proper `RemoteIpValve`/`AccessLogValve` configuration.
 
-### 17.1. Correlation ID
+### 17.1. Correlation IDs
 
-Gắn request/trace ID cho từng hop giúp liên kết:
+Attaching a request/trace ID across hops helps link:
 
 ~~~text
 Proxy -> Tomcat Connector -> Servlet -> JNDI/DataSource -> Database
 ~~~
 
-ID do client đưa vào phải được validate/giới hạn độ dài; không được coi là danh tính bảo mật.
+Client-supplied IDs must be validated and length-bounded; never treat them as security identities.
 
-### 17.2. Những gì không được log
+### 17.2. What must never be logged
 
-Không log cookie JSESSIONID, Authorization bearer token, password, complete HTTP body nhạy cảm hoặc raw SQL có PII. Dùng route template, masked metadata và correlation IDs.
+Never log `JSESSIONID` cookies, `Authorization` bearer tokens, passwords, sensitive full HTTP bodies, or raw SQL containing PII. Use route templates, masked metadata, and correlation IDs.
 
-### 17.3. Ghi deployment markers
+### 17.3. Record deployment markers
 
-Bên cạnh request logs, cần có event timestamps:
+Alongside request logs, record event timestamps:
 
 - JVM started/restarted.
 - Context start/stop/redeploy.
-- WAR release ID và checksum.
+- WAR release ID and checksum.
 - Load balancer drain/restore.
-- Database migration và thay đổi configuration.
+- Database migrations and configuration changes.
 
-Một session count drop sau restart có ý nghĩa khác session count drop bất thường khi infrastructure không đổi.
+A session count drop right after a restart means something very different from a sudden session count drop with unchanged infrastructure.
 
-## 18. Khi nào deployment được coi là hoàn tất?
+## 18. When is a deployment considered complete?
 
-Một bản WAR không nên được đánh dấu thành công chỉ vì copy vào webapps.
+A WAR deployment must never be marked successful merely because it was copied into `webapps`.
 
-Quy trình xác minh:
+Verification workflow:
 
-1. **Artifact accepted**: WAR đúng checksum/version đã được đưa đến nơi deploy.
-2. **Context started**: Tomcat load WAR, Servlet/Filter/Listener init hợp lệ.
-3. **Readiness pass**: dependency cần thiết và app sẵn sàng.
-4. **Routing correct**: public hostname/Context path/proxy đúng.
-5. **Functional smoke pass**: workflow đại diện hoạt động.
-6. **Session continuity acceptable**: không mất phiên ngoài chính sách.
-7. **Error/latency acceptable**: không vượt ngưỡng regression.
-8. **All nodes consistent**: version từng node phù hợp giai đoạn rollout.
-9. **Post-rollout stable**: tiếp tục ổn trong cửa sổ theo dõi.
+1. **Artifact accepted**: WAR with verified checksum/version delivered to target.
+2. **Context started**: Tomcat loads the WAR; Servlets/Filters/Listeners initialize cleanly.
+3. **Readiness pass**: essential dependencies and app are ready.
+4. **Routing correct**: public hostname/Context path/proxy route properly.
+5. **Functional smoke pass**: representative workflows succeed.
+6. **Session continuity acceptable**: no unexpected session loss beyond policy.
+7. **Error/latency acceptable**: no regression beyond thresholds.
+8. **All nodes consistent**: each node runs the expected rollout version.
+9. **Post-rollout stable**: stays healthy throughout the observation window.
 
 ~~~mermaid
 flowchart LR
@@ -662,11 +662,11 @@ flowchart LR
     Session --> Stable
 ~~~
 
-Một Context có thể started nhưng application vẫn lỗi vì JNDI credentials sai, DB schema chưa migration, lazy Servlet exception hoặc authentication mapping hỏng.
+A Context can be started while the application still fails due to bad JNDI credentials, unmigrated DB schemas, lazy Servlet exceptions, or broken authentication mappings.
 
-## 19. Quan sát deployment bằng Tomcat Manager và JMX
+## 19. Observing deployments with Tomcat Manager and JMX
 
-Nếu ứng dụng Manager của Tomcat được cài và có quyền, text API có thể liệt kê Context running/stopped. Ví dụ trong mạng quản trị:
+If Tomcat Manager is installed and authorized, the text API lists running/stopped Contexts. Example on a management network:
 
 ~~~bash
 curl --fail-with-body \
@@ -674,52 +674,52 @@ curl --fail-with-body \
   https://tomcat-admin.example.com/manager/text/list
 ~~~
 
-Tệp netrc phải được bảo vệ và không commit vào repository; URL chỉ là ví dụ. Text Manager thường yêu cầu role tương ứng như **manager-script**. Manager có thể hiển thị Context status và một số session info, nhưng **không thay functional test**.
+Protect the netrc file and never commit it to a repository; the URL is an example. Text Manager typically requires a role such as **`manager-script`**. Manager shows Context status and basic session counts, yet **does not replace functional tests**.
 
-### 19.1. Bảo vệ Manager
+### 19.1. Securing Manager
 
-Nếu không cần Manager, không deploy nó. Nếu cần, giới hạn mạng, quyền, HTTPS và audit. Không dùng tài khoản deploy có quyền cao làm credential cho dashboard công khai.
+If Manager is not needed, do not deploy it. If needed, restrict network access, permissions, HTTPS, and auditing. Never reuse high-privilege deploy credentials for public dashboards.
 
 ### 19.2. Context JMX
 
-Tomcat có các MBeans cho Host/Context/WebModule. ObjectName và attributes phụ thuộc version/runtime; phải duyệt thực tế và xác nhận đúng Context.
+Tomcat exposes MBeans for Host/Context/WebModule. ObjectNames and attributes depend on version/runtime; inspect live MBeans and verify the exact Context.
 
-### 19.3. Theo dõi release từng node
+### 19.3. Tracking releases per node
 
-Mỗi release nên có ít nhất:
+Each release record should track at least:
 
 ~~~text
 service=orders
 node=tomcat-a
 context=/orders
 artifact=orders.war
-sha256=<checksum do pipeline ghi>
+sha256=<pipeline-recorded checksum>
 build=<release id>
 deployedAt=<timestamp>
 readiness=PASS
 ~~~
 
-Các field là ví dụ inventory, không phải thông tin được Tomcat tự cung cấp đủ. Cùng tên orders.war có thể chứa các build khác nhau.
+These fields are an inventory example, not data Tomcat provides automatically on its own. The same `orders.war` filename can hold different builds.
 
-## 20. Health checks: liveness, readiness, startup và synthetic
+## 20. Health checks: liveness, readiness, startup, and synthetic
 
-| Check | Câu hỏi | Cảnh báo |
+| Check | Question | Caveat |
 |---|---|---|
-| Liveness | Process/app cơ bản còn hoạt động không? | Không gắn mọi lỗi DB tạm với JVM restart |
-| Readiness | Node sẵn sàng nhận request nghiệp vụ mới không? | Không dùng probe quá nặng |
-| Startup | Application hoàn tất khởi tạo ban đầu chưa? | Không kéo dài mãi một startup lỗi |
-| Synthetic | Workflow đại diện có thực sự thành công không? | Không tạo transaction thật ngoài ý muốn |
+| Liveness | Is the basic process/app still alive? | Do not tie temporary DB failures to JVM restarts |
+| Readiness | Is the node ready to accept new business requests? | Do not use overly heavy probes |
+| Startup | Has initial application startup finished? | Do not stretch a broken startup indefinitely |
+| Synthetic | Does a representative workflow actually succeed? | Do not trigger unintended real transactions |
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /orders/internal/health/live
 GET /orders/internal/health/ready
 ~~~
 
-Readiness có thể kiểm tra init hoàn tất, pool có thể phục vụ và cờ draining. Liveness không nên truy vấn mọi dependency mỗi lần để tránh restart cascade khi DB lỗi.
+Readiness can verify init completion, usable pools, and draining state. Liveness should not query every dependency on every check, to avoid cascading restarts during DB outages.
 
-### 20.1. Nhiều WAR trên một Tomcat
+### 20.1. Multiple WARs on one Tomcat
 
 ~~~text
 Context /orders
@@ -727,278 +727,278 @@ Context /billing
 Context /reports
 ~~~
 
-Process vẫn alive khi /orders failed. Readiness nên theo đúng Context, không dùng trang default tại / đại diện cho tất cả WAR.
+The process stays alive even when `/orders` fails. Readiness must target the exact Context rather than letting the default page at `/` represent every WAR.
 
-### 20.2. Synthetic workflow
+### 20.2. Synthetic workflows
 
-Test đăng nhập tài khoản thử, gọi API đọc không gây side effect, kiểm tra kết quả nghiệp vụ và logout/cleanup. Không dùng tài khoản khách hàng thật hay log cookies/credentials.
+Test logging in with a test account, calling a side-effect-free read API, checking the business result, and logging out/cleaning up. Never use real customer accounts or log cookies/credentials.
 
-## 21. Theo dõi phiên bản WAR khi rolling deployment
+## 21. Tracking WAR versions during rolling deployments
 
-Khi có hai Tomcat nodes, trạng thái rollout có thể thay đổi từng bước:
+With two Tomcat nodes, rollout state evolves step by step:
 
 ~~~text
 T0: A(v1), B(v1) -> baseline stable
-T1: Drain A khỏi load balancer
-T2: Deploy A(v2), xác minh Context started
-T3: Readiness và smoke test trên A(v2)
-T4: Canary traffic tới A(v2)
-T5: So sánh HTTP errors, latency, session continuity
-T6: Nếu đạt, đưa A vào pool và triển khai B
-T7: Xác minh A(v2), B(v2), giữ theo dõi
+T1: Drain A from load balancer
+T2: Deploy A(v2), verify Context started
+T3: Readiness and smoke tests on A(v2)
+T4: Canary traffic to A(v2)
+T5: Compare HTTP errors, latency, session continuity
+T6: If healthy, return A to pool and deploy B
+T7: Verify A(v2), B(v2), keep monitoring
 ~~~
 
-Cần có **release version theo từng node**, không chỉ label cluster version. Nếu một node v1 vẫn nằm trong pool, lỗi có thể xuất hiện ngẫu nhiên tùy nơi request được route.
+Maintain **per-node release versions**, not only a cluster-level version label. If one v1 node remains in the pool, failures can appear intermittently depending on routing.
 
-### 21.1. Release inventory cần gì?
+### 21.1. What should release inventory track?
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
 | Environment | production |
 | Context | /orders |
 | Node | tomcat-a |
 | Release ID | orders-2026.11.28.1 |
-| WAR checksum | SHA-256 được pipeline ghi nhận |
-| Deploy start/end | Timestamp có timezone |
-| Context state | Started/failed/stopped theo dữ liệu thực |
+| WAR checksum | SHA-256 recorded by pipeline |
+| Deploy start/end | Timestamp with timezone |
+| Context state | Started/failed/stopped from real status |
 | Readiness | PASS/FAIL |
 | Smoke | PASS/FAIL |
-| Session continuity | PASS/FAIL theo policy |
+| Session continuity | PASS/FAIL per policy |
 | Canary outcome | Continue/halt/rollback |
-| Rollback target | Release trước |
+| Rollback target | Previous release |
 
-Đừng báo "rollout complete" khi chỉ một nửa node đang chạy bản mới, trừ khi đó là trạng thái canary được dự kiến và hiển thị rõ.
+Never declare "rollout complete" when only half the nodes run the new build, unless that is an intentional, clearly labeled canary state.
 
-### 21.2. Drain không bảo đảm session continuity
+### 21.2. Draining does not guarantee session continuity
 
-Sticky session có thể giữ user ở một node cũ. Khi node đó bị drain/shutdown, session local có thể bị mất; cần chiến lược replication/shared store hoặc một chính sách chấp nhận đăng nhập lại được truyền thông rõ.
+Sticky sessions can pin users to an old node. When that node drains/shuts down, local sessions are lost; you need a replication/shared-store strategy or a clearly communicated re-login policy.
 
-WebSocket và long-running requests còn cần một cơ chế drain/close/reconnect riêng.
+WebSockets and long-running requests also need dedicated drain/close/reconnect handling.
 
-## 22. Đánh giá phiên bản mới bằng chỉ số trước và sau
+## 22. Evaluating new releases with before/after metrics
 
-Khi đánh giá canary v2 so với v1, nên so:
+When comparing canary v2 against v1, compare:
 
-- HTTP 5xx rate cùng route.
-- Latency p95/p99 cùng loại workload.
-- Auth 401/403 ngoài dự kiến.
+- HTTP 5xx rate on the same routes.
+- Latency p95/p99 under similar workloads.
+- Unexpected 401/403 auth responses.
 - Session creation/expiration anomalies.
 - Unexpected reauthentication.
-- JDBC pool wait/errors.
+- JDBC pool waits/errors.
 - JVM GC pauses/heap.
 - Business success/failure.
-- Synthetic health/workflow.
-- Số request hoặc users thực sự được canary phục vụ.
+- Synthetic health/workflows.
+- Actual request or user counts served by the canary.
 
-### 22.1. Tại sao không chỉ dùng tỷ lệ lỗi tổng?
+### 22.1. Why global error rate alone is insufficient
 
-Giả sử v2 mới nhận 1% traffic và có 20% lỗi, trong khi 99% còn lại trên v1 hoạt động tốt. Tỷ lệ lỗi toàn cluster có thể chưa vượt ngưỡng alert thông thường.
+Suppose v2 receives 1% of traffic with a 20% error rate, while the remaining 99% on v1 works fine. Cluster-wide error rate may stay below standard alert thresholds.
 
-Cần tách metrics theo **version/node/route** để so canary và baseline, đồng thời lưu ý số mẫu nhỏ có thể dao động nhiều.
+Split metrics by **version/node/route** to compare canary vs. baseline, while remembering small sample sizes fluctuate widely.
 
-### 22.2. Ngưỡng dựa trên SLO và baseline
+### 22.2. Thresholds grounded in SLOs and baselines
 
-Không có một ngưỡng 5xx hay p95 phù hợp cho mọi ứng dụng. Ví dụ một dịch vụ cần 99,95% successful reads sẽ có error budget khác một dashboard nội bộ.
+No single 5xx or p95 threshold fits every application. A service targeting 99.95% successful reads has a very different error budget from an internal dashboard.
 
-Quy tắc rollout nên ghi rõ:
+Rollout rules should be explicit:
 
 ~~~text
 IF readiness FAIL:
-    không tăng traffic
+    do not increase traffic
 
-IF canary 5xx hoặc p95 regression vượt ngưỡng đã phê duyệt:
-    halt + điều tra + rollback nếu cần
+IF canary 5xx or p95 regression exceeds approved threshold:
+    halt + investigate + rollback if needed
 
 IF synthetic session continuity FAIL:
-    halt ngay cả khi HTTP 200 rate vẫn tốt
+    halt even if HTTP 200 rate looks good
 
-IF all gates PASS và đủ thời gian/số mẫu:
-    tiếp tục rollout theo từng node
+IF all gates PASS and sufficient time/samples elapsed:
+    proceed rolling node by node
 ~~~
 
-Đây là **pseudo-policy**, không phải script triển khai hoàn chỉnh.
+This is a **pseudo-policy**, not a complete deployment script.
 
-### 22.3. Quan sát sau rollout
+### 22.3. Post-rollout observation
 
-Có thể có bug chỉ xuất hiện sau một chu kỳ traffic, session expiry, batch job hoặc cache refresh. Vì vậy sau khi tất cả node lên v2, vẫn cần thời gian quan sát theo chính sách trước khi đóng release.
+Some bugs surface only after a traffic cycle, session expiration wave, batch job, or cache refresh. Keep observing for the policy-defined soak window after all nodes reach v2 before closing the release.
 
-## 23. Session continuity test qua deploy
+## 23. Testing session continuity across deployments
 
-Một bài test thực tế nên kiểm tra:
+A practical test checks:
 
-1. Login bằng tài khoản thử nghiệm trên v1.
-2. Xem cookie được set an toàn, không lưu raw value vào log.
-3. Thực hiện thao tác đọc và một state nhỏ nếu cần.
-4. Tiến hành rollout v2 theo topology thực.
-5. Gửi request tiếp bằng cùng browser/session cookie qua public hostname.
-6. Xác minh identity, role và state theo chính sách mong đợi.
-7. Kiểm tra cả node cũ và mới khi có canary/mixed version.
-8. Test logout và hết hạn session.
-9. Xem metrics created/expired/401 trong cửa sổ rollout.
-10. Dọn tài khoản/sessions test.
+1. Log in with a test account on v1.
+2. Verify cookies are set securely without logging raw values.
+3. Perform a read and a small state mutation if appropriate.
+4. Execute v2 rollout following the real topology.
+5. Send subsequent requests with the same browser/session cookie via the public hostname.
+6. Verify identity, roles, and expected state per policy.
+7. Test across both old and new nodes when canary/mixed versions coexist.
+8. Test logout and session expiration.
+9. Inspect created/expired/401 metrics across the rollout window.
+10. Clean up test accounts/sessions.
 
-### 23.1. Cookie tiếp tục tồn tại không có nghĩa server còn session
+### 23.1. A surviving cookie does not mean the server still holds the session
 
-Browser có thể giữ cookie cũ nhưng server không tìm thấy object HttpSession. Kết quả có thể là session mới, redirect login hoặc 401 tùy authentication framework.
+The browser can retain an old cookie while the server finds no matching `HttpSession` object. Depending on the authentication framework, the result may be a new session, login redirect, or 401.
 
-Đừng chỉ kiểm tra cookie có còn xuất hiện; phải kiểm tra **hành vi nghiệp vụ và danh tính** của request sau deploy.
+Never check only whether the cookie is still present; verify the **business behavior and identity** of post-deploy requests.
 
-### 23.2. Session serialization và phiên bản class
+### 23.2. Session serialization and class versions
 
-Nếu HttpSession được persist hoặc replicate và application lưu object Java trong session, v2 có thể thay đổi class/serialVersionUID/schema khiến restore fail.
+If `HttpSession` is persisted or replicated and the application stores Java objects in the session, v2 may alter classes/`serialVersionUID`/schemas and break restoration.
 
-Cần test với session tạo bởi v1, không chỉ tạo session mới sau deploy rồi tuyên bố thành công.
+Test using sessions created on v1, rather than only creating fresh sessions post-deploy and declaring success.
 
-### 23.3. Authentication keys và external identity provider
+### 23.3. Authentication keys and external identity providers
 
-Nếu JWT/session signing key, IdP callback URI hoặc secret thay đổi trong release, lỗi 401/redirect login có thể xảy ra dù Tomcat Manager đang giữ session bình thường. Phân tách lỗi session storage, cookie và authentication policy.
+If JWT/session signing keys, IdP callback URIs, or secrets change in a release, 401s/login redirects can occur even while Tomcat Manager holds sessions fine. Separate session storage, cookie, and authentication policy failures.
 
-## 24. Dashboard đề xuất cho Tomcat production
+## 24. Recommended production dashboard for Tomcat
 
-Một dashboard hữu ích có thể chia thành bốn khu vực.
+A useful dashboard can be divided into four areas.
 
-### 24.1. Khu vực A — Trải nghiệm ứng dụng
+### 24.1. Area A — Application experience
 
 - Synthetic availability.
-- RPS theo route.
-- HTTP 5xx theo node/version.
-- Auth 401/403/404 khi bất thường.
+- RPS by route.
+- HTTP 5xx by node/version.
+- Unusual auth 401/403/404.
 - Latency p50/p95/p99.
 - Business success/failure.
 
-### 24.2. Khu vực B — Session
+### 24.2. Area B — Sessions
 
-- ActiveSessions từng Context/node.
+- `activeSessions` per Context/node.
 - Created/expired/rejected trends.
 - Login success/failure, unexpected reauth.
-- Cookie/session continuity synthetic result.
-- Session metrics tại các dấu mốc deploy/restart.
+- Synthetic cookie/session continuity result.
+- Session metrics aligned with deploy/restart markers.
 
-### 24.3. Khu vực C — Container/dependencies
+### 24.3. Area C — Container/dependencies
 
-- Connector threads busy/max.
+- Connector busy/max threads.
 - JVM heap/GC.
 - JDBC active/idle/waiters.
 - DB query locks.
-- Proxy upstream 502/503/504 và latency.
+- Proxy upstream 502/503/504 and latency.
 
-### 24.4. Khu vực D — Deployment
+### 24.4. Area D — Deployment
 
-- WAR version/checksum trên từng node.
-- Context state và readiness.
-- Canary comparison với baseline.
+- WAR version/checksum per node.
+- Context state and readiness.
+- Canary comparison vs. baseline.
 - Smoke test status.
 - Session continuity status.
-- Rollout progress, halt/rollback marker.
+- Rollout progress, halt/rollback markers.
 
-Nên đặt **deployment event annotations** trực tiếp lên đồ thị, nhất là session created, 401, 5xx, p95, heap và GC.
+Place **deployment event annotations** directly onto charts—especially session created, 401, 5xx, p95, heap, and GC.
 
-## 25. Thiết kế alerts có thể hành động
+## 25. Designing actionable alerts
 
-| Alert | Tín hiệu | Bước kiểm tra đầu tiên |
+| Alert | Signal | First check |
 |---|---|---|
-| Readiness loss | Một Context/node không ready | Context logs, dependency, LB status |
-| High 5xx | 5xx rate cao kéo dài | Route/version và exception |
-| High latency | p95/p99 tăng | Connector busy, DB wait, GC, downstream |
-| Session creation spike | Session created tăng khác thường | Cookie, traffic, deployment |
-| Session active collapse | Active giảm đột ngột | Node restart, replication, cookie |
-| Rejected sessions | Rejected tăng | Session limit, heap, creation rate |
-| JDBC exhaustion | Active sát max + waiters | SQL, transaction, pool factory |
-| Canary regression | v2 tệ hơn baseline | Halt, logs, rollback |
-| Deployment mismatch | Node sai version sau rollout | Release inventory |
-| Auth failures | Login/401 tăng | Session continuity, IdP, roles |
+| Readiness loss | A Context/node becomes unready | Context logs, dependencies, LB status |
+| High 5xx | Sustained elevated 5xx rate | Route/version and exceptions |
+| High latency | p95/p99 spikes | Connector busy, DB waits, GC, downstream |
+| Session creation spike | Abnormal jump in sessions created | Cookies, traffic, deployment |
+| Session active collapse | Sudden drop in active sessions | Node restarts, replication, cookies |
+| Rejected sessions | Rejections climb | Session limit, heap, creation rate |
+| JDBC exhaustion | Active near max + waiters | SQL, transactions, pool factory |
+| Canary regression | v2 worse than baseline | Halt, logs, rollback |
+| Deployment mismatch | Node runs wrong version post-rollout | Release inventory |
+| Auth failures | Logins/401s spike | Session continuity, IdP, roles |
 
-### 25.1. Kết hợp thời gian và nhiều tín hiệu
+### 25.1. Combining time windows and multiple signals
 
-ActiveSessions có thể giảm tự nhiên vào ban đêm. Cảnh báo tốt nên xét cùng request rate, time-of-day baseline, restart events và login failures.
+`activeSessions` naturally drops overnight. Good alerts evaluate alongside request rate, time-of-day baselines, restart events, and login failures.
 
-Một mẫu pseudo-alert:
+Example pseudo-alert:
 
 ~~~text
 IF:
-    activeSessions giảm đột ngột
+    activeSessions drops sharply
 AND:
-    auth.login.failure hoặc unexpectedReauth tăng
+    auth.login.failure or unexpectedReauth rises
 AND:
-    có deploy/restart trong cửa sổ gần đó
+    a deploy/restart occurred in the recent window
 THEN:
-    điều tra session continuity của release
+    investigate release session continuity
 ~~~
 
-Không chép biểu thức này thành PromQL mà chưa biết tên metrics thật của exporter và cách tính counter/gauge.
+Do not copy this expression directly into PromQL without knowing your exporter's real metric names and counter/gauge calculations.
 
-### 25.2. Không tăng cardinality bằng release labels quá mức
+### 25.2. Avoid excessive cardinality from release labels
 
-Version/build ID cần cho canary nhưng cũng có thể tạo nhiều time series qua thời gian. Hãy có chính sách retention, labels và cách lưu release metadata để không giữ vô hạn chuỗi metric không còn hữu ích.
+Version/build IDs are useful for canaries, yet accumulate time series over time. Enforce retention, label, and release-metadata storage policies so obsolete series are not retained indefinitely.
 
-## 26. Runbook: sự cố session sau triển khai
+## 26. Runbook: post-deployment session incident
 
-Triệu chứng:
+Symptoms:
 
 ~~~text
 Context started
 Readiness PASS
-HTTP 200 vẫn nhiều
-Nhưng người dùng bị yêu cầu đăng nhập lại
-Session created và 401 tăng sau deploy
+HTTP 200 still high
+Yet users are forced to log in again
+Sessions created and 401s spike after deploy
 ~~~
 
-Quy trình:
+Procedure:
 
-1. Xác định các node/version bắt đầu gây lỗi.
-2. Kiểm tra deployment event và LB routing.
-3. Kiểm tra session Manager active/created/expired.
-4. Xác minh chiến lược sticky/replication/shared store.
-5. Kiểm tra cookie Path/Domain/Secure/SameSite sau redirect.
-6. Đối chiếu authentication/IdP logs và role mapping.
-7. Dùng session continuity synthetic test.
-8. Nếu regression do v2, halt hoặc rollback theo runbook.
-9. Nếu session format không tương thích, không giả định rollback sẽ phục hồi phiên đã mất.
-10. Bổ sung test cho session khởi tạo trước deploy.
+1. Identify which nodes/versions started causing the issue.
+2. Check deployment events and LB routing.
+3. Check Session Manager active/created/expired counts.
+4. Verify sticky/replication/shared-store strategy.
+5. Inspect cookie Path/Domain/Secure/SameSite after redirects.
+6. Correlate authentication/IdP logs and role mappings.
+7. Run the synthetic session continuity test.
+8. If caused by a v2 regression, halt or rollback per runbook.
+9. If session formats are incompatible, do not assume a rollback restores already-lost sessions.
+10. Add pre-deploy session tests to the release suite.
 
-Lưu ý: **activeSessions giảm trên một node bị drain không nhất thiết là mất session toàn hệ thống**. Cần hiểu topology và client effect.
+Note: **`activeSessions` dropping on a draining node does not necessarily mean cluster-wide session loss**. Understand topology and client-visible impact.
 
-## 27. Runbook: Context running nhưng HTTP 404 hoặc 500
+## 27. Runbook: Context running yet HTTP 404 or 500
 
-### 27.1. 404 sau deploy
+### 27.1. 404 after deployment
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- WAR được deploy ở Context path khác.
-- Reverse proxy cắt nhầm prefix /orders.
-- HTTP Host dẫn tới virtual Host sai.
-- Servlet mapping thay đổi.
-- Một node không có WAR nhưng vẫn trong upstream pool.
+- WAR deployed under a different Context path.
+- Reverse proxy accidentally strips `/orders` prefix.
+- HTTP `Host` routes to the wrong virtual Host.
+- Servlet mapping changed.
+- A node missing the WAR remains in the upstream pool.
 
-Bước kiểm tra:
+Checks:
 
-1. Gọi URL public bằng hostname đúng.
-2. Gọi readiness theo Context thật.
-3. Xem Context state trên từng node.
-4. Kiểm tra WAR checksum/version.
-5. Kiểm tra proxy_pass URI/Host header và routing.
-6. So log request giữa proxy và Tomcat.
+1. Call the public URL with the right hostname.
+2. Call readiness on the exact Context.
+3. Check Context state on every individual node.
+4. Verify WAR checksum/version.
+5. Check `proxy_pass` URI/`Host` header and routing.
+6. Compare request logs between proxy and Tomcat.
 
-Không tăng maxThreads để xử lý một 404 do path mismatch.
+Never increase `maxThreads` to fix a 404 caused by a path mismatch.
 
-### 27.2. 500 tăng nhưng Context vẫn Started
+### 27.2. 500 rises while Context stays Started
 
-Kiểm tra:
+Check:
 
-- Deployment/startup logs và lazy Servlet init.
+- Deployment/startup logs and lazy Servlet initialization.
 - JNDI credentials/pool metrics.
 - DB migration compatibility.
-- Exception theo route.
-- Config/secret và release flags.
-- Sự khác nhau giữa v1/v2 hoặc node A/B.
+- Per-route exceptions.
+- Config/secrets and release flags.
+- Differences between v1/v2 or node A/B.
 
-### 27.3. 504 hoặc latency tăng
+### 27.3. 504 or latency rises
 
-Nếu proxy trả 504 nhưng Tomcat vẫn khỏe theo liveness, xem proxy read timeout, Connector threads busy, JDBC borrow wait, downstream service và async processing. Không tăng tất cả timeout cùng lúc mà chưa tìm lớp gây chờ.
+If the proxy returns 504 while Tomcat passes liveness, check proxy read timeouts, Connector busy threads, JDBC borrow waits, downstream services, and async processing. Never raise all timeouts simultaneously before finding which layer is waiting.
 
-## 28. Thực hành A — xây dashboard session
+## 28. Lab A — building a session dashboard
 
-Bối cảnh:
+Context:
 
 ~~~text
 Tomcat A: 10.0.1.21:8080
@@ -1008,112 +1008,109 @@ Context: /orders
 Public URL: https://shop.example.com/orders
 ~~~
 
-Các bước:
+Steps:
 
-1. Xác định Manager MBean của /orders trên từng Tomcat.
-2. Thu thập activeSessions và counters tạo/hết hạn nếu có.
-3. Gắn labels node, Context, environment.
-4. Tạo session test trên môi trường được phép.
-5. Quan sát session được ghi nhận.
-6. Hủy session test; xem sự thay đổi theo lifecycle.
-7. Kiểm tra session timeout không nhất thiết được thu hồi tức thì.
-8. Restart một node staging và xem counters reset.
-9. Nếu có replication, kiểm tra tổng local metrics có bị đếm trùng không.
-10. Đặt deployment marker lên biểu đồ.
+1. Locate the Manager MBean for `/orders` on each Tomcat instance.
+2. Collect `activeSessions` and creation/expiration counters if available.
+3. Attach node, Context, and environment labels.
+4. Create a test session in an authorized environment.
+5. Observe the session being recorded.
+6. Invalidate the test session; observe lifecycle updates.
+7. Verify that expired sessions are not necessarily reaped at the exact timeout second.
+8. Restart one staging node and observe counters resetting.
+9. If replication is enabled, check whether summing local metrics double-counts sessions.
+10. Add deployment markers onto the charts.
 
-### 28.1. Những câu hỏi cần trả lời
+### 28.1. Questions to answer
 
-- ActiveSessions có bằng số người đăng nhập không? Vì sao?
-- SessionCounter có thể reset không?
-- Vì sao session trên node B có thể không tồn tại nếu request đầu đi tới A?
-- SessionListener đo được sự kiện nào, không đo được điều gì?
-- Vì sao cần kết hợp 401/login metrics với session created/expired?
+- Does `activeSessions` equal logged-in users? Why or why not?
+- Can `sessionCounter` reset?
+- Why might a session not exist on node B if the first request hit node A?
+- Which events can a `SessionListener` measure, and what can it not measure?
+- Why should 401/login metrics be paired with session created/expired metrics?
 
-## 29. Thực hành B — theo dõi một rollout v1 → v2
+## 29. Lab B — tracking a v1 → v2 rollout
 
-Yêu cầu có ít nhất hai node và tài khoản test trong staging.
+Requires at least two nodes and a test account in staging.
 
-1. Ghi WAR v1 checksum/version trên A và B.
-2. Chạy baseline 5xx/p95, readiness và session count.
-3. Tạo session test trước deploy.
-4. Drain A theo chiến lược LB/session đã thiết kế.
-5. Deploy WAR v2 vào A.
-6. Xác nhận Context started rồi gọi readiness.
-7. Chạy functional smoke tests qua đúng Context.
-8. Gửi canary traffic tới A, so metrics với B(v1).
-9. Dùng session test để kiểm tra continuity.
-10. Nếu đạt, tiếp tục B; nếu lỗi, giữ v1 và rollback A.
-11. Xác minh mọi node chạy v2 và cả cụm ổn.
-12. Theo dõi thêm một khoảng sau rollout và ghi release outcome.
+1. Record v1 WAR checksum/version on A and B.
+2. Record baseline 5xx/p95, readiness, and session counts.
+3. Create a test session before deployment.
+4. Drain A following your designed LB/session strategy.
+5. Deploy WAR v2 onto A.
+6. Confirm Context started, then call readiness.
+7. Run functional smoke tests against the exact Context.
+8. Send canary traffic to A and compare metrics against B(v1).
+9. Use the test session to verify continuity.
+10. If passing, proceed to B; if failing, keep v1 and roll back A.
+11. Verify all nodes run v2 and the cluster is stable.
+12. Observe for a post-rollout soak window and record the release outcome.
 
-### 29.1. Bảng kết quả mẫu
+### 29.1. Sample results table
 
-| Check | A(v2) | B(v1/v2) | Điều kiện tiếp tục |
+| Check | A(v2) | B(v1/v2) | Gate condition |
 |---|---|---|---|
-| WAR checksum | Đúng | Theo phase | Inventory nhất quán |
-| Context | Started | Started | Chưa đủ, kiểm readiness |
-| Readiness | PASS | PASS | Cho phép traffic mới |
-| Functional smoke | PASS | PASS | Nghiệp vụ cơ bản đúng |
-| 5xx | Không regression | Baseline | Tiếp tục canary |
-| p95 | Trong ngân sách | So cùng traffic | Không regression |
-| Session continuity | PASS theo policy | PASS | Không mất trạng thái ngoài ý muốn |
-| Release state | Canary/Stable | Old/New | Kết thúc khi tất cả theo kế hoạch |
+| WAR checksum | Valid | Per phase | Consistent inventory |
+| Context | Started | Started | Insufficient alone; check readiness |
+| Readiness | PASS | PASS | Allow new traffic |
+| Functional smoke | PASS | PASS | Core workflows work |
+| 5xx | No regression | Baseline | Continue canary |
+| p95 | Within budget | Same traffic profile | No regression |
+| Session continuity | PASS per policy | PASS | No unintended state loss |
+| Release state | Canary/Stable | Old/New | Complete when all match plan |
 
-### 29.2. Test fail có nghĩa gì?
+### 29.2. What does a failed test mean?
 
-Nếu A(v2) lỗi nhưng B(v1) khỏe, dừng rollout, thu thập log/metrics rồi rollback A nếu cần. Nếu cả v1 và v2 cùng lỗi vì database, không kết luận v2 là nguyên nhân chỉ dựa vào thời điểm deploy.
+If A(v2) fails while B(v1) stays healthy, halt rollout, gather logs/metrics, and roll back A if necessary. If both v1 and v2 fail due to the database, do not blame v2 solely based on deploy timing.
 
-## 30. Checklist giám sát production
+## 30. Production monitoring checklist
 
-- [ ] Biết rõ số liệu thuộc JVM, Connector, Host, Context hay application.
-- [ ] Có dashboard theo Tomcat node, Context, release và environment.
-- [ ] Phân biệt HttpSession, logged-in user và WebSocket connection.
-- [ ] Thu thập activeSessions, created/expired/rejected khi Manager hỗ trợ.
-- [ ] Xử lý counter reset khi JVM/Context restart.
-- [ ] Không cộng session replicas thành unique users nếu chưa có dedup.
-- [ ] Giám sát session timeout, cookie behavior và unexpected re-login.
-- [ ] Không log JSESSIONID/password/token hoặc gắn user ID vào metric labels.
-- [ ] Giám sát heap/GC và object retention khi nhiều sessions.
-- [ ] Có HTTP RPS, 4xx bất thường, 5xx, p95/p99 và business outcomes.
-- [ ] Có Connector busy threads, JVM và JNDI pool metrics.
-- [ ] Có dashboard/cảnh báo theo node để phát hiện lỗi cục bộ.
-- [ ] Có proxy, application và Tomcat logs với timestamp thống nhất.
-- [ ] Có correlation ID/trace để điều tra đúng request.
-- [ ] Endpoint JMX/Manager/metrics chỉ truy cập qua mạng quản trị có kiểm soát.
-- [ ] Phân biệt liveness, startup, readiness và synthetic workflow.
-- [ ] Readiness/functional tests nhắm đúng Context path.
-- [ ] Release inventory lưu checksum WAR, version, deploy time theo node.
-- [ ] Không đánh dấu triển khai xong khi chỉ copy WAR hoặc Context Started.
-- [ ] Có canary/rolling decision gates dựa trên error/latency và user impact.
-- [ ] Có test session continuity với phiên tạo từ bản cũ.
-- [ ] Có deployment marker cho các đồ thị session, auth, latency và errors.
-- [ ] Có runbook xử lý session loss, 404 routing, 5xx/JNDI và timeout.
-- [ ] Có thời gian quan sát sau deploy và phương án rollback thực tế.
-- [ ] Không chạy test gây side effect production ngoài quy trình cho phép.
+- [ ] Clear scope on whether each metric comes from JVM, Connector, Host, Context, or application.
+- [ ] Dashboards sliced by Tomcat node, Context, release, and environment.
+- [ ] Distinguished `HttpSession`, logged-in users, and WebSocket connections.
+- [ ] Collected `activeSessions`, created/expired/rejected where supported by Manager.
+- [ ] Handled counter resets on JVM/Context restarts.
+- [ ] Avoided summing replicated sessions into unique users without deduplication.
+- [ ] Monitored session timeouts, cookie behavior, and unexpected re-logins.
+- [ ] Never logged `JSESSIONID`/passwords/tokens or used user IDs as metric labels.
+- [ ] Monitored heap/GC and object retention when sessions are numerous.
+- [ ] Tracked HTTP RPS, unusual 4xx, 5xx, p95/p99, and business outcomes.
+- [ ] Tracked Connector busy threads, JVM, and JNDI pool metrics.
+- [ ] Per-node dashboards/alerts exist to catch single-node failures.
+- [ ] Proxy, application, and Tomcat logs share aligned timestamps.
+- [ ] Correlation IDs/traces exist for investigating individual requests.
+- [ ] JMX/Manager/metrics endpoints are restricted to controlled admin networks.
+- [ ] Separated liveness, startup, readiness, and synthetic workflows.
+- [ ] Readiness/functional tests target exact Context paths.
+- [ ] Release inventory records WAR checksum, version, and deploy time per node.
+- [ ] Never mark deployments complete merely upon WAR copy or Context Started.
+- [ ] Canary/rolling decision gates exist based on errors/latency and user impact.
+- [ ] Session continuity tested using sessions created on the prior version.
+- [ ] Deployment markers appear on session, auth, latency, and error charts.
+- [ ] Runbooks exist for session loss, 404 routing, 5xx/JNDI, and timeouts.
+- [ ] Post-deploy soak window and practical rollback plan exist.
+- [ ] No unauthorized tests causing production side effects.
 
-## 31. Tổng kết
+## 31. Summary
 
-**Giám sát session, ứng dụng và kết quả triển khai** cần tạo thành một chuỗi kiểm chứng:
+**Monitoring sessions, applications, and deployment outcomes** must form one connected verification chain:
 
 ~~~text
-Tomcat/JVM và Context có thể chạy
-    -> Session Manager duy trì trạng thái đúng
-    -> HTTP/API hoàn thành thao tác theo yêu cầu
-    -> WAR mới được triển khai tới đúng nodes
-    -> Readiness và synthetic test pass
-    -> Errors/latency/session continuity chứng minh release ổn định
+Tomcat/JVM and Context can run
+    -> Session Manager preserves state properly
+    -> HTTP/APIs complete required operations
+    -> New WAR deployed to the right nodes
+    -> Readiness and synthetic tests pass
+    -> Errors/latency/session continuity prove the release is stable
 ~~~
 
-Sáu nguyên tắc quan trọng:
+Six key principles:
 
-1. **HttpSession metrics không đồng nghĩa user metrics.** active/created/expired/rejected phải được hiểu trong phạm vi Manager, Context, node và cluster topology.
-2. **Context running không đồng nghĩa ứng dụng ready.** Liveness, readiness và functional smoke giải quyết các mục tiêu khác nhau.
-3. **Kết hợp container metrics với business outcomes.** Connector, JVM, JNDI và session cho nguyên nhân kỹ thuật; sản phẩm cần đo kết quả nghiệp vụ.
-4. **Đo thay đổi trên đúng phiên bản và đúng node.** Canary phải được so với baseline cùng route/traffic và có khả năng halt/rollback.
-5. **Cảnh báo cần dẫn đến runbook.** Một metric cao đơn lẻ ít hữu ích hơn nhiều tín hiệu có bối cảnh deployment, session và dependency.
-6. **Không đánh đổi bảo mật để giám sát.** Bảo vệ JMX/Manager, logs, traces và session credentials.
+1. **`HttpSession` metrics do not equal user metrics.** `active`/`created`/`expired`/`rejected` must be read within Manager, Context, node, and cluster topology scope.
+2. **Context running does not equal application ready.** Liveness, readiness, and functional smoke checks solve different problems.
+3. **Pair container metrics with business outcomes.** Connector, JVM, JNDI, and sessions pinpoint technical causes; products need business-outcome tracking.
+4. **Measure changes on the right version and right node.** Compare canaries against baselines on the same routes/traffic with halt/rollback capability.
+5. **Alerts should point to runbooks.** A single high metric is far less useful than correlated signals with deployment, session, and dependency context.
+6. **Never trade security for monitoring.** Protect JMX/Manager, logs, traces, and session credentials.
 
-Một hệ thống Tomcat được giám sát tốt không chỉ cho biết **máy chủ đang chạy**, mà còn chứng minh **người dùng giữ được session theo kỳ vọng, thao tác nghiệp vụ đạt yêu cầu và mỗi lần triển khai thực sự duy trì chất lượng dịch vụ production**.
-
-
-
+A well-monitored Tomcat system does more than report **the server is running**—it proves **users keep their expected sessions, business operations meet requirements, and every deployment sustains production service quality**.

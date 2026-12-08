@@ -1,129 +1,129 @@
-# Ranh giới tin cậy và nguồn dữ liệu đầu vào
+# Trust Boundaries and Input Data Sources
 
-Một API nhận mã tài liệu từ người dùng rồi đọc đúng bản ghi trong cơ sở dữ liệu. Truy vấn có thể chạy nhanh, câu lệnh SQL có thể được tham số hóa đúng và mã Java có thể dễ đọc. Tuy nhiên, nếu API không kiểm tra **người đang yêu cầu có quyền xem tài liệu đó hay không**, nó vẫn có thể để lộ tài liệu của khách hàng khác.
+An API receives a document ID from a user and reads the corresponding record from the database. The query may run fast, the SQL statement may be properly parameterized, and the Java code may be readable. However, if the API does not check **whether the requester has permission to view that document**, it can still expose another customer's document.
 
-Trong chương **Bảo mật** của `CODE_QUALITY_FUNDAMENTALS`, chúng ta tìm hiểu **ranh giới tin cậy (trust boundary)** và cách nhận diện **nguồn dữ liệu đầu vào**. Đây là một phần quan trọng khi đánh giá chất lượng mã: mã nguồn đáng tin cậy, dễ hiểu và dễ thay đổi cần thể hiện rõ **dữ liệu đến từ đâu, ai có quyền quyết định điều gì, khi nào phải kiểm tra và dữ liệu được phép đi tiếp đến đâu**.
+In the **Security** chapter of `CODE_QUALITY_FUNDAMENTALS`, we explore **trust boundaries** and how to identify **input data sources**. This is a critical part of evaluating code quality: reliable, understandable, and maintainable source code must clearly express **where data comes from, who has the authority to decide what, when validation must occur, and where data is allowed to flow next**.
 
-Sau bài này, bạn có thể lập sơ đồ dữ liệu qua ranh giới tin cậy; phân biệt xác thực danh tính, kiểm tra quyền, kiểm tra đầu vào và mã hóa đầu ra; viết một ví dụ Java bảo vệ truy cập tài nguyên; và chọn các phép kiểm thử để phát hiện lỗi ở những điểm giao tiếp nhạy cảm.
+After this lesson, you will be able to diagram data across trust boundaries; distinguish authentication, authorization, input validation, and output encoding; write a Java example protecting resource access; and choose tests to catch bugs at sensitive interfaces.
 
-## 1. Ranh giới tin cậy là gì?
+## 1. What Is a Trust Boundary?
 
-**Ranh giới tin cậy** là điểm mà dữ liệu hoặc một yêu cầu chuyển từ một vùng có mức bảo đảm hoặc quyền kiểm soát nhất định sang một vùng khác. Bên nhận không nên mặc định dữ liệu bên gửi là đúng, an toàn hoặc có thẩm quyền chỉ vì lời gọi đã đến được bên trong hệ thống.
+A **trust boundary** is a point where data or a request transitions from a zone with one level of assurance or control to another zone. The receiver should not assume the sender's data is valid, safe, or authorized merely because the call has reached the inside of the system.
 
-Ví dụ một luồng xem tài liệu:
+For example, a document-viewing flow:
 
 ```mermaid
 flowchart LR
-    B["Trình duyệt / client"] -->|"HTTP request"| G["API / lớp xác thực"]
-    G -->|"Principal đã xác minh"| A["DocumentAccessService"]
-    G -->|"documentId từ request"| A
-    A -->|"Truy vấn theo id + chủ sở hữu"| R["Repository"]
-    R --> D[("Cơ sở dữ liệu")]
-    A -->|"Kết quả đã được phép trả"| B
+    B["Browser / client"] -->|"HTTP request"| G["API / authentication layer"]
+    G -->|"Verified principal"| A["DocumentAccessService"]
+    G -->|"documentId from request"| A
+    A -->|"Query by id + owner"| R["Repository"]
+    R --> D[("Database")]
+    A -->|"Authorized result"| B
 ```
 
-Trong luồng này, `documentId` do client gửi là dữ liệu **do bên ngoài kiểm soát**. Thông tin danh tính `authenticatedUserId` chỉ được coi là đã xác minh nếu được tạo từ **quá trình xác thực đáng tin cậy của server**. Khi chuyển từ dữ liệu yêu cầu sang thao tác đọc tài liệu, hệ thống phải áp dụng những điều kiện phù hợp.
+In this flow, `documentId` sent by the client is **externally controlled** data. The identity `authenticatedUserId` is only considered verified if it is produced by a **trusted server-side authentication process**. When transitioning from request data to reading a document, the system must enforce appropriate conditions.
 
-Cần phân biệt hai ý:
+Two ideas must be distinguished:
 
-- **Tin tưởng nguồn gốc:** Server có cơ sở nào để khẳng định người dùng đã xác thực là ai? Ví dụ, hệ thống xác thực đã xác minh phiên hoặc token theo chính sách thích hợp.
-- **Tin tưởng giá trị và quyền sử dụng:** Dù danh tính có thật, người dùng đó có quyền truy cập bản ghi cụ thể không? Mã tài liệu có hợp lệ không? Dữ liệu có thể được dùng trong truy vấn hoặc phản hồi theo cách nào?
+- **Trusting the origin:** What basis does the server have to assert who the authenticated user is? For instance, the authentication system verified the session or token according to an appropriate policy.
+- **Trusting the value and usage rights:** Even when the identity is genuine, does that user have permission to access the specific record? Is the document ID valid? How may the data be used in queries or responses?
 
-Một người dùng đăng nhập thành công **không tự động có quyền** đọc mọi tài liệu trong cơ sở dữ liệu. Một bản ghi lấy từ database **không tự động an toàn** để chèn vào HTML, câu lệnh shell hoặc URL gọi đến dịch vụ nội bộ.
+A successfully logged-in user **does not automatically have permission** to read every document in the database. A record fetched from the database is **not automatically safe** to insert into HTML, a shell command, or a URL calling an internal service.
 
-### 1.1. Trust boundary khác gì với ranh giới module?
+### 1.1. How Does a Trust Boundary Differ from a Module Boundary?
 
-Ranh giới module xác định trách nhiệm và API giữa các phần mã. Ranh giới tin cậy xác định **sự khác nhau về mức thẩm quyền, khả năng kiểm soát và bảo đảm an ninh**. Chúng có thể trùng nhau nhưng không phải lúc nào cũng vậy.
+A module boundary defines responsibilities and APIs between parts of the codebase. A trust boundary defines **differences in authority, control capability, and security assurance**. They may overlap, but not always.
 
-Hai lớp cùng trong một package có thể vẫn xử lý dữ liệu với mức tin cậy khác nhau: controller nhận chuỗi do client nhập; service nhận danh tính do hệ thống xác thực cung cấp. Ngược lại, hai service ở hai tiến trình có thể dùng một cơ chế xác thực chung nhưng vẫn cần kiểm tra thông điệp và quyền với tài nguyên mà mỗi service sở hữu.
+Two classes in the same package can still handle data with different levels of trust: a controller receives a client-supplied string; a service receives an identity provided by the authentication system. Conversely, two services in separate processes might share a common authentication mechanism yet still need to validate messages and permissions for the resources each service owns.
 
-**Nguyên tắc:** Quyết định bảo mật phải được kiểm tra tại nơi có đủ ngữ cảnh và có thẩm quyền, thay vì dựa vào giả định rằng “dữ liệu đã đi qua lớp trước nên chắc chắn an toàn”.
+**Principle:** Security decisions must be checked where sufficient context and authority exist, rather than relying on the assumption that "data has already passed through the previous layer, so it must be safe."
 
-## 2. Nguồn dữ liệu đầu vào không chỉ là ô nhập trên giao diện
+## 2. Input Data Sources Are Not Just UI Form Fields
 
-Dữ liệu có thể được bên ngoài kiểm soát bằng nhiều đường. Khi review, đừng chỉ tìm `request.getParameter()` rồi kết luận các nguồn còn lại an toàn.
+Data can be externally controlled through many paths. When reviewing code, do not only look for `request.getParameter()` and conclude the remaining sources are safe.
 
-| Nguồn | Ví dụ | Điều cần xem xét |
+| Source | Example | What to Consider |
 | --- | --- | --- |
-| **HTTP body, query, path** | `documentId`, số lượng, từ khóa | Kiểu, độ dài, phạm vi giá trị, quyền thao tác, giới hạn tải |
-| **HTTP header, cookie** | `X-User-Id`, `Authorization`, `Host` | Nguồn nào được phép quyết định danh tính, chống giả mạo, xử lý giá trị bất thường |
-| **Tệp tải lên** | CSV, hình ảnh, PDF | Kích thước, loại nội dung, parser, quyền truy cập, nơi lưu |
-| **Cơ sở dữ liệu** | Tên hiển thị do người dùng nhập trước đó | Dữ liệu lưu trữ vẫn có thể là đầu vào không đáng tin đối với bước render hoặc gọi dịch vụ khác |
-| **Message queue / event** | `order-created` từ hệ thống đối tác | Xác thực nguồn gửi, schema, version, chống phát lại nếu yêu cầu |
-| **API bên ngoài** | Kết quả tra cứu địa chỉ, thông tin giá | Tính hợp lệ, độ mới, lỗi, giá trị bất ngờ, giới hạn kích thước |
-| **Cấu hình hoặc biến môi trường** | URL dịch vụ, tên bucket, thư mục | Nguồn cấu hình, thẩm quyền thay đổi, validation ở lúc khởi động |
-| **Cache hoặc dữ liệu nội bộ** | JSON đã cache từ request cũ | Dữ liệu có thể vẫn mang nguồn gốc không đáng tin; cache không biến nó thành dữ liệu đã được ủy quyền |
+| **HTTP body, query, path** | `documentId`, quantity, keywords | Type, length, value range, operation permissions, payload limits |
+| **HTTP headers, cookies** | `X-User-Id`, `Authorization`, `Host` | Which source is authorized to determine identity, anti-spoofing, handling abnormal values |
+| **Uploaded files** | CSV, images, PDF | Size, content type, parser, access permissions, storage location |
+| **Database** | Display name previously entered by a user | Stored data can still be untrusted input for a rendering step or another service call |
+| **Message queue / event** | `order-created` from a partner system | Sender authentication, schema, version, replay protection if required |
+| **External API** | Address lookup result, pricing information | Validity, freshness, errors, unexpected values, size limits |
+| **Configuration or environment variables** | Service URL, bucket name, directory | Configuration source, authority to modify, startup validation |
+| **Cache or internal data** | JSON cached from a previous request | Data may still carry an untrusted origin; caching does not make it authorized data |
 
-**Độ tin cậy phụ thuộc vào ngữ cảnh sử dụng.** Chuỗi tên sản phẩm có thể hợp lệ để lưu trong database nhưng cần mã hóa khi xuất ra HTML. Một URL có thể là chuỗi hợp lệ nhưng không được phép dùng làm đích truy cập mạng từ server.
+**Trust depends on usage context.** A product name string may be valid to store in a database but needs encoding when output to HTML. A URL may be a syntactically valid string yet must not be used as a network target accessed by the server.
 
-### 2.1. Dữ liệu từ một tầng “nội bộ” vẫn có thể bị ảnh hưởng bởi client
+### 2.1. Data from an "Internal" Layer Can Still Be Influenced by the Client
 
-Ví dụ, controller nhận `userId` trong JSON rồi truyền cho service. Service nhìn thấy tham số có tên `userId` và tưởng nó đã được xác thực vì được một lớp khác gọi. Đó là lỗi phổ biến về **mất dấu nguồn gốc dữ liệu**.
+For example, a controller receives `userId` in JSON and passes it to a service. The service sees a parameter named `userId` and assumes it has been authenticated because another layer called it. That is a common **loss of data provenance** bug.
 
-Một cách phân tách tốt là không dùng cùng một biến cho cả:
+A good separation is to never use the same variable for both:
 
-- `requestedUserId`: mã người dùng được client yêu cầu tra cứu, **chưa có thẩm quyền**.
-- `authenticatedUserId`: danh tính server đã xác minh, **dùng làm cơ sở kiểm tra quyền**.
+- `requestedUserId`: the user ID requested by the client for lookup, **without authority**.
+- `authenticatedUserId`: the server-verified identity, **used as the basis for permission checks**.
 
-Ngay cả với `authenticatedUserId`, server vẫn cần quyết định người dùng đó có quyền thực hiện thao tác cụ thể, trên tài nguyên cụ thể, tại thời điểm cụ thể hay không.
+Even with `authenticatedUserId`, the server still needs to decide whether that user has permission to perform the specific action, on the specific resource, at that specific time.
 
-## 3. Bốn phép kiểm tra cần phân biệt
+## 3. Four Checks That Must Be Distinguished
 
-Khi dữ liệu đi qua một ranh giới tin cậy, có ít nhất bốn câu hỏi khác nhau:
+When data crosses a trust boundary, there are at least four distinct questions:
 
-| Cơ chế | Câu hỏi | Ví dụ |
+| Mechanism | Question | Example |
 | --- | --- | --- |
-| **Xác thực danh tính (authentication)** | Người gọi được xác minh là ai? | Kiểm tra phiên hoặc token do hệ thống xác thực tin cậy |
-| **Kiểm tra quyền (authorization)** | Người này được phép làm gì với tài nguyên nào? | Người A không được đọc tài liệu riêng của người B |
-| **Kiểm tra dữ liệu (input validation)** | Giá trị có thuộc miền hợp lệ theo hợp đồng không? | `documentId` chỉ gồm ký tự cho phép và không quá 64 ký tự |
-| **Biểu diễn an toàn tại đích (safe use/output encoding)** | Dữ liệu được sử dụng thế nào để không bị hiểu thành lệnh hoặc cú pháp điều khiển? | Bind tham số SQL, encode text khi đặt vào HTML |
+| **Authentication** | Who is the caller verified to be? | Checking a session or token issued by a trusted authentication system |
+| **Authorization** | What is this person allowed to do with which resource? | User A must not read user B's private document |
+| **Input validation** | Does the value belong to the valid domain according to the contract? | `documentId` contains only allowed characters and is at most 64 characters |
+| **Safe representation at destination (safe use/output encoding)** | How is the data used so it is not interpreted as commands or control syntax? | Binding SQL parameters, encoding text when placing it into HTML |
 
-Các cơ chế **bổ sung nhau**, không thay thế nhau.
+These mechanisms **complement** each other; they do not replace one another.
 
-Ví dụ: mã tài liệu `DOC-123` hợp lệ về cú pháp không có nghĩa người dùng có quyền đọc nó. Dù đã kiểm tra quyền, nếu chương trình nối giá trị động vào SQL, dữ liệu có thể bị diễn giải như cú pháp truy vấn. Dù được lưu an toàn, nội dung tài liệu vẫn cần xử lý đúng ngữ cảnh khi hiển thị trên trình duyệt.
+For example, a syntactically valid document ID `DOC-123` does not mean the user has permission to read it. Even after checking permissions, if the program concatenates dynamic values into SQL, the data can be interpreted as query syntax. Even when safely stored, document content still needs context-appropriate handling when displayed in a browser.
 
-### 3.1. Validation kiểm tra điều kiện nào?
+### 3.1. What Conditions Does Validation Check?
 
-Một dữ liệu hợp lệ nên được xác định theo **hợp đồng thật**, không chỉ dựa vào mẫu regex chung:
+Valid data should be defined according to the **actual contract**, not just a generic regex pattern:
 
-1. **Cấu trúc:** Có đúng kiểu, trường bắt buộc, schema, tên trường và phiên bản không?
-2. **Phạm vi:** Độ dài, kích thước, giá trị min/max và số phần tử có hợp lý không?
-3. **Ngữ nghĩa:** Số lượng phải dương; ngày kết thúc không trước ngày bắt đầu.
-4. **Quan hệ với trạng thái:** Mã sản phẩm có tồn tại, đơn còn được sửa, phiên bản dữ liệu còn hợp lệ không?
-5. **Quyền:** Người gọi có quyền sử dụng hoặc thay đổi tài nguyên đó không?
+1. **Structure:** Are the types, required fields, schema, field names, and version correct?
+2. **Range:** Are the length, size, min/max values, and element count reasonable?
+3. **Semantics:** Quantity must be positive; end date must not precede start date.
+4. **Relationship to state:** Does the product code exist, can the order still be modified, is the data version still valid?
+5. **Permissions:** Does the caller have the right to use or modify that resource?
 
-Không phải mọi bước cần thực hiện ở controller. **Controller/adapter** có thể kiểm tra định dạng và kích thước trước khi sử dụng tài nguyên; **service nghiệp vụ** kiểm tra quy tắc và quyền; **database** bảo vệ thêm bằng các ràng buộc dữ liệu. Quan trọng là mỗi điều kiện có nơi chịu trách nhiệm rõ ràng và không thể bị bỏ qua bởi một đường gọi khác.
+Not every step needs to happen in the controller. **Controllers/adapters** can check format and size before consuming resources; **business services** check rules and permissions; **the database** adds protection via data constraints. What matters is that each condition has a clear place of responsibility and cannot be bypassed by another call path.
 
-### 3.2. Validate đầu vào không phải xóa mọi ký tự “đáng ngờ”
+### 3.2. Validating Input Is Not Stripping Every "Suspicious" Character
 
-Cấm tất cả dấu nháy đơn, dấu ngoặc hay ký tự Unicode có thể phá dữ liệu hợp lệ mà chưa chắc ngăn được mọi cuộc tấn công. Tên người và nội dung văn bản có thể chứa những ký tự này hoàn toàn bình thường.
+Banning all single quotes, brackets, or Unicode characters can break valid data without reliably preventing every attack. Person names and text content can legitimately contain these characters.
 
-Đối với dữ liệu là **nội dung văn bản tự do**, hãy kiểm tra độ dài, quy tắc nghiệp vụ và dùng **API an toàn tại đích**. Ví dụ, không cần cấm dấu nháy đơn trong tên khách hàng để chống SQL injection; cần bind tham số truy vấn.
+For **free-form text** data, check length, business rules, and use **safe APIs at the destination**. For example, there is no need to ban single quotes in customer names to prevent SQL injection; query parameters must be bound instead.
 
-Đối với dữ liệu là **định danh có định dạng được công bố**, allowlist ký tự có thể hợp lý. Nhưng regex chỉ phù hợp khi hợp đồng thật sự yêu cầu kiểu định danh như vậy.
+For **identifiers with a published format**, a character allowlist can make sense. However, regex is only appropriate when the contract truly requires such an identifier format.
 
-## 4. Ví dụ Java: dữ liệu client khác với danh tính đã xác thực
+## 4. Java Example: Client Data Differs from Authenticated Identity
 
-Giả sử ứng dụng có tài liệu riêng cho từng tài khoản. API nhận mã tài liệu từ URL:
+Suppose an application has per-account private documents. The API accepts a document ID from the URL:
 
 ```http
 GET /documents/DOC-123
 ```
 
-Một lời gọi nguy hiểm có thể đưa ID do client cung cấp trực tiếp vào repository mà **không ràng buộc người sở hữu**:
+A dangerous call might pass the client-supplied ID directly into the repository **without constraining the owner**:
 
 ```java
-// Ví dụ thiếu kiểm tra quyền; không dùng như triển khai production.
+// Example lacking permission check; do not use in production.
 DocumentInfo findDocument(String requestedId) {
     return repository.findById(requestedId).orElseThrow();
 }
 ```
 
-Ngay cả khi mã được kiểm tra là hợp lệ và câu SQL được tham số hóa, cách triển khai trên vẫn có thể trả tài liệu của người khác.
+Even if the ID is validated and the SQL query is parameterized, the implementation above can still return someone else's document.
 
-### 4.1. Tạo hợp đồng rõ ở ranh giới nghiệp vụ
+### 4.1. Creating a Clear Contract at the Business Boundary
 
-Ví dụ Java 17 sau phân biệt rõ mã tài liệu do người dùng yêu cầu và danh tính do hệ thống xác thực cung cấp:
+The following Java 17 example clearly separates the document ID requested by the user from the identity provided by the authentication system:
 
 ```java
 import java.util.Objects;
@@ -168,8 +168,8 @@ final class DocumentViewService {
             throw new IllegalArgumentException("Invalid document ID");
         }
 
-        // ID do client yêu cầu không cấp quyền truy cập. Repository chỉ
-        // được trả tài liệu thuộc danh tính đã xác thực.
+        // The client-requested ID does not grant access. The repository must
+        // only return documents belonging to the authenticated identity.
         return documents.findOwnedDocument(
                         requestedDocumentId, authenticatedUser.userId())
                 .orElseThrow(DocumentNotFoundException::new);
@@ -177,22 +177,22 @@ final class DocumentViewService {
 }
 ```
 
-Trong ví dụ này, `DocumentViewService` thực hiện hai kiểm tra tách biệt:
+In this example, `DocumentViewService` performs two separate checks:
 
-- `requestedDocumentId` phải thuộc định dạng ID công bố: tối đa 64 ký tự trong tập ký tự cho phép.
-- Truy vấn phải giới hạn tài liệu theo **ID và chủ sở hữu đã xác thực**.
+- `requestedDocumentId` must match the published ID format: at most 64 characters from the allowed character set.
+- The query must restrict the document by **ID and authenticated owner**.
 
-Một điều kiện bắt buộc ở tầng giao tiếp: `AuthenticatedUser` **phải được tạo từ identity đã được server xác thực và kiểm tra**, chẳng hạn từ security context do middleware đáng tin cậy cung cấp. `record AuthenticatedUser` tự nó không chống giả mạo; nếu controller tạo nó từ trường `userId` trong JSON do client gửi thì bảo đảm bảo mật **không còn đúng**.
+A mandatory requirement at the interface layer: `AuthenticatedUser` **must be constructed from an identity authenticated and verified by the server**, such as from a security context provided by trusted middleware. `record AuthenticatedUser` does not prevent spoofing on its own; if a controller builds it from a `userId` field in client-sent JSON, the security guarantee **no longer holds**.
 
-### 4.2. Không tiết lộ tài nguyên không được phép xem
+### 4.2. Not Disclosing Unauthorized Resources
 
-Trong ví dụ, `DocumentReader.findOwnedDocument` không tìm thấy tài liệu theo cả hai điều kiện thì trả `Optional.empty()`. API có thể ánh xạ trường hợp ấy thành HTTP `404` cho cả tài liệu không tồn tại và tài liệu không thuộc người dùng, nhằm không cung cấp thông tin tồn tại của tài liệu riêng.
+In the example, if `DocumentReader.findOwnedDocument` does not find a document matching both conditions, it returns `Optional.empty()`. The API can map that case to HTTP `404` for both nonexistent documents and documents not belonging to the user, so as not to disclose the existence of private documents.
 
-Đây là **một chính sách minh họa**, không phải quy tắc bắt buộc cho mọi API. Có hệ thống dùng `403 Forbidden` khi người gọi đã được xác thực nhưng thiếu quyền. Việc chọn `403` hay `404` cần phù hợp với mục tiêu bảo vệ thông tin, quy ước API và tài liệu công khai.
+This is **an illustrative policy**, not a mandatory rule for every API. Some systems use `403 Forbidden` when the caller is authenticated but lacks permission. Choosing `403` or `404` should align with information protection goals, API conventions, and public documentation.
 
-Không được giải quyết việc giấu tồn tại tài nguyên bằng cách bỏ kiểm tra quyền. **Phản hồi công khai và quyết định ủy quyền là hai trách nhiệm khác nhau**.
+Do not solve hiding resource existence by skipping permission checks. **Public response and authorization decision are two distinct responsibilities**.
 
-### 4.3. Kiểm thử điều kiện truy cập bằng JUnit 5
+### 4.3. Testing Access Conditions with JUnit 5
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -238,11 +238,11 @@ class DocumentViewServiceTest {
 }
 ```
 
-Test xác nhận hợp đồng của `DocumentViewService` khi repository **tuân thủ điều kiện chủ sở hữu**. Tuy nhiên, fake chỉ là một thay thế trong bộ nhớ. Để chứng minh hệ thống thật không bỏ qua `ownerUserId`, cần **integration test đối với repository thực** và kiểm tra controller tạo `AuthenticatedUser` từ security context đáng tin cậy. Một test xanh với fake không tự chứng minh toàn bộ ranh giới bảo mật đã được thực thi đúng.
+The test verifies `DocumentViewService`'s contract when the repository **enforces the owner condition**. However, a fake is only an in-memory substitute. To prove the real system does not omit `ownerUserId`, **integration tests against the real repository** are needed, along with verifying that the controller constructs `AuthenticatedUser` from a trusted security context. A passing test with a fake does not by itself prove the entire security boundary is correctly enforced.
 
-### 4.4. Bind cả tài nguyên và chủ sở hữu vào SQL
+### 4.4. Binding Both Resource and Owner in SQL
 
-Với JDBC, repository thực có thể dùng **truy vấn được tham số hóa**:
+With JDBC, the real repository can use a **parameterized query**:
 
 ```java
 import java.sql.Connection;
@@ -283,28 +283,28 @@ final class JdbcDocumentQueries {
 }
 ```
 
-Dùng `PreparedStatement` cùng `?` và `setString` giúp **giá trị dữ liệu không bị ghép thành cú pháp SQL**. Điều kiện `owner_id = ?` đưa giới hạn người sở hữu vào chính thao tác truy vấn.
+Using `PreparedStatement` with `?` and `setString` ensures **data values are not concatenated into SQL syntax**. The `owner_id = ?` condition places the owner restriction directly into the query operation.
 
-Ví dụ này giả định bảng `documents` có cột phù hợp và tầng gọi sở hữu vòng đời `Connection`. Trong hệ thống thật, nên kiểm tra thêm quyền truy cập của tài khoản database, transaction và khả năng các đường truy cập khác bỏ qua chính sách. Một số hệ quản trị còn hỗ trợ **row-level security (RLS)** để đặt thêm lớp kiểm soát tại database khi được cấu hình đúng.
+This example assumes the `documents` table has the corresponding columns and the caller manages the `Connection` lifecycle. In a real system, you should also check database account permissions, transactions, and whether other access paths could bypass the policy. Some database engines also support **row-level security (RLS)** to add an extra layer of control at the database when properly configured.
 
-**Phân biệt hai lớp bảo vệ:** Bind tham số chống nguy cơ diễn giải giá trị thành SQL. Ràng buộc `owner_id` thực thi chính sách đọc theo chủ sở hữu. **Một lớp không thay thế lớp kia**.
+**Distinguish two layers of protection:** Parameter binding guards against interpreting values as SQL. The `owner_id` constraint enforces the owner-based read policy. **One layer does not replace the other**.
 
-## 5. Những nơi dễ “nâng cấp” dữ liệu thành lệnh hoặc quyền
+## 5. Places Where Data Easily Gets "Promoted" to Commands or Permissions
 
-Một ranh giới tin cậy bị vượt qua khi dữ liệu ban đầu chỉ nên là **giá trị** lại được hệ thống diễn giải như **mệnh lệnh, đường dẫn có đặc quyền, mã hoặc danh tính có quyền**.
+A trust boundary is crossed when data intended solely as a **value** is interpreted by the system as a **command, privileged path, code, or authorized identity**.
 
-### 5.1. SQL: giá trị phải là dữ liệu
+### 5.1. SQL: Values Must Remain Data
 
-Không nên ghép trực tiếp chuỗi đầu vào vào SQL:
+Do not concatenate input strings directly into SQL:
 
 ```java
-// Sai: input có thể bị diễn giải như một phần câu SQL.
+// Wrong: input may be interpreted as part of the SQL statement.
 String sql = "SELECT * FROM documents WHERE id = '" + requestedId + "'";
 ```
 
-Thay vào đó, dùng `PreparedStatement` hoặc cơ chế bind tham số đáng tin cậy của thư viện truy cập dữ liệu. Không cần tự viết hàm escape toàn bộ ký tự để thay thế việc bind.
+Instead, use `PreparedStatement` or a trusted parameter-binding mechanism from your data access library. You should not write your own full-character escaping function to replace parameter binding.
 
-**Ngoại lệ cần hiểu:** Placeholder `?` dùng cho **giá trị**, không dùng để thay thế tên bảng, tên cột hoặc hướng sắp xếp. Nếu API cho phép sắp xếp theo trường được chọn, hãy ánh xạ lựa chọn hữu hạn sang các tên cột cố định do server định nghĩa:
+**An exception to understand:** The `?` placeholder is for **values**, not for replacing table names, column names, or sort directions. If an API allows sorting by a chosen field, map a finite set of choices to fixed server-defined column names:
 
 ```java
 String orderBy = switch (sortField) {
@@ -313,78 +313,78 @@ String orderBy = switch (sortField) {
     default -> throw new IllegalArgumentException("Unsupported sort field");
 };
 
-// orderBy chỉ nhận giá trị từ tập hằng do server định nghĩa.
+// orderBy only receives values from a server-defined constant set.
 String sql = "SELECT id, title FROM documents ORDER BY " + orderBy;
 ```
 
-Đoạn mã minh họa sử dụng `switch` expression của Java 17. Nếu yêu cầu còn cho chọn tăng/giảm, cần kiểm soát riêng hướng sắp xếp bằng allowlist, không nối giá trị bất kỳ do client đưa vào.
+The snippet illustrates Java 17's `switch` expression. If requirements also allow choosing ascending/descending, the sort direction must be separately controlled via an allowlist rather than concatenating arbitrary client-supplied values.
 
-### 5.2. HTML: dữ liệu lưu trữ không tự an toàn để hiển thị
+### 5.2. HTML: Stored Data Is Not Automatically Safe to Display
 
-Một nội dung do người dùng nhập rồi lưu vào database vẫn có thể chứa các ký tự được trình duyệt hiểu như cú pháp HTML. Khi đưa vào trang web, cần **mã hóa đầu ra theo đúng ngữ cảnh (contextual output encoding)** hoặc dùng cơ chế render text an toàn của framework.
+User-entered content stored in the database can still contain characters that browsers interpret as HTML syntax. When rendering into a web page, apply **contextual output encoding** or use the framework's safe text-rendering mechanism.
 
-Ví dụ, trong giao diện web, chèn tên tài liệu bằng API đặt **text content** giúp trình duyệt hiển thị nó như văn bản. Dùng một API cho phép diễn giải chuỗi thành HTML cần cơ chế làm sạch/mã hóa thích hợp, tùy ngữ cảnh cụ thể.
+For example, in a web UI, inserting a document title via an API that sets **text content** tells the browser to display it as plain text. Using an API that parses strings as HTML requires an appropriate sanitization/encoding mechanism depending on the exact context.
 
-Không có **một hàm escape dùng chung cho HTML, JavaScript, URL, CSS và SQL**. Cách xử lý phải phù hợp với nơi dữ liệu sẽ được diễn giải. **Content Security Policy (CSP)** có thể giảm tác động một số tình huống XSS, nhưng không thay thế việc render dữ liệu đúng cách.
+There is **no single escape function for HTML, JavaScript, URLs, CSS, and SQL**. Handling must match where the data will be interpreted. A **Content Security Policy (CSP)** can mitigate the impact of some XSS scenarios, but it does not replace rendering data properly.
 
-### 5.3. Đường dẫn tệp: tránh dùng chuỗi tùy ý như đường dẫn có quyền
+### 5.3. File Paths: Avoid Using Arbitrary Strings as Privileged Paths
 
-Một dịch vụ lưu ảnh không nên cho client gửi bất kỳ đường dẫn nào rồi gọi `Files.readString(base.resolve(input))` mà không có chính sách. Các chuỗi đường dẫn có thể chứa `..`, dạng tuyệt đối, mã hóa khác nhau hoặc liên quan đến symbolic link, khiến thao tác truy cập ra ngoài thư mục được phép.
+An image storage service should not let clients send any path and then call `Files.readString(base.resolve(input))` without a policy. Path strings can contain `..`, absolute forms, alternate encodings, or involve symbolic links, causing operations to reach outside the permitted directory.
 
-Thiết kế an toàn hơn là:
+A safer design is:
 
-1. Dùng **định danh tệp do server quản lý** thay cho đường dẫn do client tùy ý quyết định.
-2. Ánh xạ ID tới đường dẫn thuộc vùng lưu trữ được quản lý.
-3. Kiểm tra quyền truy cập tài nguyên và giới hạn loại thao tác.
-4. Nếu phải nhận đường dẫn tương đối, xác định quy tắc chuẩn hóa, kiểm tra containment và xử lý symbolic link cùng các trường hợp thay đổi filesystem giữa lúc kiểm tra và lúc sử dụng.
+1. Use **server-managed file identifiers** instead of client-controlled paths.
+2. Map the ID to a path inside a managed storage area.
+3. Check resource access permissions and restrict operation types.
+4. If relative paths must be accepted, define normalization rules, containment checks, and handle symbolic links as well as filesystem changes between check time and use time.
 
-**Chỉ gọi `Path.normalize()` không tự bảo vệ đủ mọi trường hợp**, nhất là khi symlink và điều kiện cạnh tranh trong filesystem có mặt. Chiến lược cụ thể cần dựa trên API filesystem và mô hình triển khai thực tế.
+**Simply calling `Path.normalize()` does not protect against every case**, especially when symlinks and filesystem race conditions are present. Specific strategies must rely on the filesystem API and actual deployment model.
 
-### 5.4. URL: server được yêu cầu gọi đến đâu?
+### 5.4. URLs: Where Is the Server Being Asked to Connect?
 
-Nếu một API nhận URL rồi server tải nội dung, client có thể cố khiến server truy cập đích mạng ngoài phạm vi được phép, bao gồm dịch vụ nội bộ. Đây là nhóm rủi ro thường được gọi là **Server-Side Request Forgery (SSRF)**.
+If an API accepts a URL and the server fetches its content, a client may try to make the server reach network destinations outside the allowed scope, including internal services. This risk category is commonly called **Server-Side Request Forgery (SSRF)**.
 
-Không nên dựa vào việc “URL parse thành công” để quyết định nó được phép gọi. Hãy cân nhắc:
+Do not rely on "the URL parsed successfully" to decide whether fetching it is allowed. Consider:
 
-- Có thật sự cần nhận URL bất kỳ hay chỉ cần **chọn một nguồn đã định nghĩa**?
-- Cho phép scheme, host và cổng nào theo chính sách?
-- Sau DNS resolution, địa chỉ mạng có còn nằm trong phạm vi cho phép không?
-- Redirect có thể dẫn sang đích không được phép không?
-- Quy tắc mạng, timeout, kích thước phản hồi và quyền của tiến trình có hạn chế thiệt hại không?
+- Is accepting an arbitrary URL truly necessary, or should the client only **select a predefined source**?
+- Which schemes, hosts, and ports are allowed by policy?
+- After DNS resolution, does the network address remain within the allowed scope?
+- Could redirects lead to a disallowed destination?
+- Do network rules, timeouts, response size limits, and process permissions limit damage?
 
-Lọc bằng chuỗi kiểu `url.contains("trusted.com")` không phải cách xác thực host đáng tin cậy. Trong hệ thống có rủi ro cao, cần kết hợp kiểm soát đích, xác minh DNS/redirect phù hợp và **giới hạn kết nối outbound ở tầng mạng**.
+String filtering like `url.contains("trusted.com")` is not a reliable way to validate a host. In high-risk systems, combine destination controls, appropriate DNS/redirect verification, and **outbound connection restrictions at the network layer**.
 
-### 5.5. Lệnh hệ điều hành: không biến dữ liệu thành cú pháp shell
+### 5.5. OS Commands: Do Not Turn Data into Shell Syntax
 
-Nếu cần chạy chương trình hệ điều hành, tránh ghép input vào chuỗi lệnh shell. Ưu tiên API nhận **tên chương trình và danh sách tham số tách biệt** như `ProcessBuilder` khi thật sự cần thiết, kết hợp giới hạn tập lệnh được phép gọi và quyền của tiến trình.
+If running an OS program is required, avoid concatenating input into a shell command string. Prefer APIs taking a **program name and separate argument list** like `ProcessBuilder` when truly necessary, combined with restricting allowed commands and process privileges.
 
-Việc tách tham số không tự cho phép gọi **bất kỳ chương trình hoặc đường dẫn nào**. Người dùng không được quyền chọn một binary tùy ý chỉ vì ta đã tránh ghép chuỗi shell.
+Separating arguments does not by itself allow invoking **any arbitrary program or path**. Users do not gain the right to pick an arbitrary binary just because shell string concatenation was avoided.
 
-## 6. Nhận diện và duy trì nguồn gốc dữ liệu khi qua nhiều tầng
+## 6. Identifying and Preserving Data Provenance Across Layers
 
-Trong một ứng dụng lớn, cùng một giá trị có thể đi qua controller, mapper, service, queue, cache và database. Tại mỗi bước, cần biết **điều gì đã được xác minh** và **điều gì vẫn chưa**.
+In a large application, the same value may travel through controllers, mappers, services, queues, caches, and databases. At each step, you need to know **what has been verified** and **what has not**.
 
 ```mermaid
 flowchart TD
-    A["Client gửi documentId"] --> B["Kiểm tra cú pháp ID"]
-    B --> C["Lấy authenticated user từ security context"]
-    C --> D["Kiểm tra quyền tại nơi sở hữu tài nguyên"]
-    D --> E["Repository truy vấn id + owner"]
-    E --> F["Dữ liệu trả về"]
-    F --> G["Render theo ngữ cảnh an toàn"]
-    B -. "Hợp lệ về cú pháp chưa có quyền" .-> D
+    A["Client sends documentId"] --> B["Validate ID syntax"]
+    B --> C["Get authenticated user from security context"]
+    C --> D["Check permission where resource is owned"]
+    D --> E["Repository queries id + owner"]
+    E --> F["Returned data"]
+    F --> G["Render in safe context"]
+    B -. "Syntactically valid does not grant permission" .-> D
 ```
 
-Một giá trị đi qua bước validation không trở thành “tin cậy cho mọi mục đích”:
+A value passing validation does not become "trusted for every purpose":
 
-- `documentId` đã hợp lệ về cú pháp vẫn cần kiểm tra quyền.
-- `title` được trả từ database vẫn cần encoding đúng khi hiển thị trong HTML.
-- `userId` từ một token chỉ có giá trị xác thực khi **quy trình xác minh token** đáng tin cậy và có áp dụng đúng các điều kiện liên quan.
-- Một JSON đã qua schema validation vẫn có thể chứa hành vi nghiệp vụ không hợp lệ hoặc giá trị dùng sai ở một hệ thống đích khác.
+- A syntactically valid `documentId` still requires permission checks.
+- A `title` returned from the database still requires proper encoding when displayed in HTML.
+- A `userId` from a token is only valid authentication evidence when the **token verification process** is trustworthy and enforces all relevant conditions.
+- JSON that passes schema validation can still express invalid business behavior or be misused in another target system.
 
-### 6.1. Tách kiểu dữ liệu hoặc API theo mức bảo đảm
+### 6.1. Separating Data Types or APIs by Assurance Level
 
-Một ứng dụng có thể dùng những kiểu có tên rõ hơn để biểu thị giai đoạn xử lý:
+An application can use more descriptive type names to represent processing stages:
 
 ```java
 record CreateDocumentRequest(String title) {}
@@ -394,26 +394,26 @@ record AuthenticatedUserId(String value) {}
 record ValidatedDocumentTitle(String value) {}
 ```
 
-Tuy nhiên, **đặt tên kiểu là `Validated...` chưa đủ để bảo đảm đã validate**. Việc tạo đối tượng cần đi qua nơi thực thi quy tắc và không cho đường khác tạo giá trị giả định đã kiểm tra. Với Java, có thể cân nhắc constructor hoặc factory hạn chế phạm vi truy cập, kiểu bất biến và quy ước module.
+However, **naming a type `Validated...` is not enough to guarantee it was validated**. Object creation must go through the place that enforces the rules, preventing other paths from instantiating values assumed to be checked. In Java, consider restricting constructor or factory visibility, immutable types, and module conventions.
 
-Mục tiêu không phải tạo lớp bao bọc cho mọi chuỗi, mà là làm rõ những phân biệt **quan trọng về quyền và bất biến**. Ví dụ, tách kiểu `AuthenticatedUserId` khỏi tham số `requestedUserId` có thể giúp giảm nguy cơ vô tình dùng nguồn không đúng trong một thao tác có quyền.
+The goal is not wrapping every string, but clarifying distinctions **that matter for permissions and invariants**. For example, separating the `AuthenticatedUserId` type from a `requestedUserId` parameter helps reduce the risk of accidentally using the wrong source in a privileged operation.
 
-### 6.2. Không để dữ liệu client quyết định quyền nội bộ
+### 6.2. Do Not Let Client Data Decide Internal Permissions
 
-Các ví dụ cần cảnh giác:
+Examples to watch out for:
 
-- Header `X-Admin: true` không được tự biến người gọi thành quản trị viên.
-- Trường JSON `ownerId` không được mặc nhiên quyết định chủ sở hữu khi tạo tài nguyên mà chính sách yêu cầu lấy từ người đã đăng nhập.
-- `tenantId` từ đường dẫn không được tự mở quyền truy cập tenant đó; cần đối chiếu với quyền của principal.
-- `isPaid` trong request không được tự cho phép giao hàng khi trạng thái thanh toán phải do hệ thống có thẩm quyền xác nhận.
+- An `X-Admin: true` header must not automatically turn the caller into an administrator.
+- A JSON `ownerId` field must not implicitly decide ownership when creating a resource if policy requires taking it from the logged-in user.
+- A `tenantId` in the URL path must not automatically grant access to that tenant; it must be checked against the principal's permissions.
+- `isPaid` in a request must not authorize shipping when payment status must be confirmed by an authoritative system.
 
-Các giá trị này **có thể được nhận như một yêu cầu hoặc lựa chọn**, nhưng quyết định cuối cùng phải được đưa ra tại nơi có đủ thông tin và thẩm quyền.
+These values **may be accepted as a request or selection**, but the final decision must be made where sufficient information and authority exist.
 
-## 7. Xác thực danh tính đúng nguồn, kiểm tra quyền đúng tài nguyên
+## 7. Authenticating Identity from the Right Source, Checking Permissions on the Right Resource
 
-### 7.1. Danh tính không nằm ở tên trường trong request
+### 7.1. Identity Does Not Reside in a Request Field Name
 
-Giả sử client gửi:
+Suppose the client sends:
 
 ```json
 {
@@ -422,161 +422,161 @@ Giả sử client gửi:
 }
 ```
 
-Nếu server dùng `userId` này làm chủ sở hữu khi truy vấn tài liệu, bất kỳ client nào có thể **tự khai mình là người khác**. Đó không phải xác thực danh tính.
+If the server uses this `userId` as the owner when querying documents, any client can **claim to be someone else**. That is not authentication.
 
-Trong ứng dụng dùng session hoặc bearer token, lớp xác thực cần xác minh bằng cơ chế đáng tin cậy rồi tạo **principal**. Với token có chữ ký, việc kiểm tra phù hợp có thể bao gồm chữ ký, thuật toán được phép, issuer, audience, thời hạn và các điều kiện bảo mật của hệ thống. Không được chỉ giải mã payload rồi tin ngay vào trường `sub`.
+In applications using sessions or bearer tokens, the authentication layer must verify via a trusted mechanism and then construct a **principal**. For signed tokens, appropriate checks may include signature, allowed algorithm, issuer, audience, expiration, and system security conditions. Never simply decode the payload and immediately trust the `sub` field.
 
-Dữ liệu trong token đã xác minh vẫn là **thông tin danh tính/claims**, không tự động là quyền đối với mọi tài nguyên. Việc phân quyền còn phụ thuộc chính sách cụ thể.
+Data inside a verified token is still **identity/claims information**, not automatic permission for every resource. Authorization still depends on specific policy.
 
-### 7.2. Kiểm tra quyền phía server ở đúng điểm thao tác
+### 7.2. Checking Permissions Server-Side at the Action Point
 
-Một ứng dụng có thể ẩn nút “Xóa” trên giao diện với người thiếu quyền. Điều này tốt cho trải nghiệm nhưng không bảo vệ API nếu người gọi vẫn gửi request trực tiếp.
+An application might hide a "Delete" button in the UI for users lacking permission. This helps UX but does not protect the API if a caller sends the request directly.
 
-**Kiểm tra quyền phải được thực hiện ở phía có thẩm quyền**, trước khi thao tác nhạy cảm được chấp nhận. Với hệ thống có nhiều controller, job hoặc consumer queue cùng gọi nghiệp vụ, kiểm tra ở một màn hình duy nhất sẽ để lại đường truy cập khác.
+**Permission checks must be performed on the authoritative side**, before the sensitive operation is accepted. In systems where multiple controllers, jobs, or queue consumers call business logic, checking in only one UI screen leaves other access paths exposed.
 
-Nếu quyền phụ thuộc trạng thái có thể thay đổi đồng thời, cần cân nhắc **độ nguyên tử** giữa kiểm tra quyền, kiểm tra trạng thái và cập nhật. Ví dụ, kiểm tra đơn “chưa hủy” rồi cập nhật nhiều giây sau có thể sai khi một tiến trình khác đã hủy đơn trong khoảng đó. Khi cần, dùng transaction, cập nhật có điều kiện hoặc cơ chế cạnh tranh tại nơi sở hữu dữ liệu.
+If permissions depend on state that can change concurrently, consider **atomicity** between permission checks, state checks, and updates. For example, checking that an order is "not cancelled" and updating it seconds later can fail if another process cancelled the order in between. When needed, use transactions, conditional updates, or concurrency mechanisms where data is owned.
 
-### 7.3. Nguyên tắc quyền tối thiểu
+### 7.3. Principle of Least Privilege
 
-Một thành phần chỉ nên có các quyền nó cần để hoàn thành trách nhiệm. Ví dụ, tài khoản database chỉ đọc tài liệu không nên có quyền sửa cấu trúc mọi bảng; dịch vụ chỉ cần đọc một bucket không nên có quyền xóa mọi đối tượng.
+A component should only have the permissions it needs to fulfill its responsibility. For instance, a database account that only reads documents should not have permission to alter schemas of every table; a service that only needs to read a bucket should not have permission to delete every object.
 
-**Least privilege** giúp giảm thiệt hại khi một lỗi validation hoặc authorization vẫn lọt qua. Kiểm tra quyền trong mã ứng dụng và giới hạn quyền ở cơ sở dữ liệu, storage hoặc tầng mạng có thể tạo **nhiều lớp bảo vệ bổ sung**.
+**Least privilege** limits damage when a validation or authorization bug still slips through. Checking permissions in application code and restricting privileges at the database, storage, or network layer provides **complementary layers of defense**.
 
-## 8. Khi nào dữ liệu đầu vào cần giới hạn tài nguyên?
+## 8. When Does Input Data Need Resource Limits?
 
-Một đầu vào có thể hợp lệ về cú pháp nhưng **quá lớn hoặc quá tốn chi phí**. Ví dụ một API chấp nhận `pageSize = 1_000_000` hoặc cho phép người dùng gửi một JSON lồng sâu không giới hạn. Ngay cả khi không có ký tự nguy hiểm, việc xử lý vẫn có thể gây nghẽn CPU, bộ nhớ hoặc database.
+An input can be syntactically valid yet **too large or too expensive**. For example, an API accepting `pageSize = 1_000_000` or allowing users to submit arbitrarily deeply nested JSON. Even without dangerous characters, processing it can exhaust CPU, memory, or database capacity.
 
-Các ranh giới thực tế nên xem xét:
+Practical boundaries to consider:
 
-| Nguồn/khả năng | Giới hạn hữu ích | Vì sao |
+| Resource/Capability | Useful Limit | Why |
 | --- | --- | --- |
-| Danh sách trong request | Số phần tử tối đa | Tránh cấp phát và lặp quá lớn |
-| Trường văn bản | Độ dài và encoding hợp lệ | Tránh chi phí lưu trữ/xử lý không mong đợi |
-| JSON/XML | Tổng kích thước, độ sâu, cấu trúc | Hạn chế đầu vào gây tiêu tốn tài nguyên bất thường |
-| Truy vấn phân trang | `pageSize` tối đa, thứ tự sắp xếp rõ | Tránh quét/trả khối dữ liệu quá lớn |
-| Tải tệp | Kích thước, loại nội dung được phép, giới hạn giải nén | Giảm rủi ro xử lý tệp độc hại hoặc quá lớn |
-| Gọi API ngoài | Timeout, số lần thử, số redirect, kích thước phản hồi | Ngăn phụ thuộc bên ngoài giữ tài nguyên quá lâu |
+| Lists in requests | Maximum element count | Avoid excessive allocation and iteration |
+| Text fields | Valid length and encoding | Avoid unexpected storage/processing costs |
+| JSON/XML | Total size, depth, structure | Limit inputs causing abnormal resource consumption |
+| Paginated queries | Max `pageSize`, clear sort order | Avoid scanning/returning oversized datasets |
+| File uploads | Size, allowed content types, decompression limits | Reduce risk of processing malicious or oversized files |
+| External API calls | Timeout, retry count, redirects, response size | Prevent external dependencies from holding resources too long |
 
-Giới hạn phải dựa trên **nhu cầu sản phẩm và khả năng hệ thống**, không có một giá trị cố định áp dụng cho mọi API. Đặt giới hạn ở tầng nhận request có ích để từ chối sớm; tầng nghiệp vụ và hạ tầng vẫn cần bảo vệ các bất biến quan trọng.
+Limits should be based on **product needs and system capacity**; there is no single fixed value for every API. Setting limits at the request-intake layer helps reject early; business and infrastructure layers still need to protect key invariants.
 
-## 9. Ghi log và phản hồi lỗi khi gặp dữ liệu không tin cậy
+## 9. Logging and Error Responses for Untrusted Data
 
-Khi đầu vào bị từ chối, phản hồi phải đủ rõ để client sửa yêu cầu nhưng không tiết lộ chi tiết nội bộ hoặc dữ liệu của người khác.
+When input is rejected, the response should be clear enough for the client to fix the request without revealing internal details or other people's data.
 
-Ví dụ:
+Example:
 
 ```json
 {
   "code": "INVALID_DOCUMENT_ID",
-  "message": "Mã tài liệu không hợp lệ.",
+  "message": "Invalid document ID.",
   "correlationId": "req-921"
 }
 ```
 
-Với tài liệu người dùng không có quyền đọc, API có thể trả lỗi `DOCUMENT_NOT_FOUND` theo chính sách đã chọn, thay vì xác nhận tài liệu của người khác tồn tại.
+For documents the user has no permission to read, the API can return a `DOCUMENT_NOT_FOUND` error under the chosen policy, instead of confirming someone else's document exists.
 
-Trong log nội bộ:
+In internal logs:
 
-- Ghi loại lỗi, thao tác, thành phần và mã truy vết hữu ích cho chẩn đoán.
-- Tránh ghi token, mật khẩu, secret, dữ liệu cá nhân hoặc toàn bộ payload nếu không cần.
-- Nếu ghi giá trị do client gửi, phải kiểm soát định dạng, độ dài và ký tự điều khiển để giảm rủi ro **log injection** hoặc nhiễu bản ghi.
-- Không trả stack trace hoặc chuỗi SQL nội bộ trực tiếp cho người dùng.
+- Log error type, operation, component, and a trace ID useful for diagnosis.
+- Avoid logging tokens, passwords, secrets, personal data, or full payloads unless necessary.
+- If logging client-sent values, control format, length, and control characters to reduce **log injection** risk or log noise.
+- Never return stack traces or internal SQL strings directly to users.
 
-Một `correlationId` cũng cần được tạo hoặc kiểm tra bởi tầng tin cậy, thay vì tin và ghi nguyên văn bất kỳ header nào do client cung cấp.
+A `correlationId` should also be generated or validated by a trusted layer, rather than trusting and logging verbatim any header supplied by the client.
 
-**Lỗi đầu vào không tự động là một cuộc tấn công.** Người dùng có thể nhập sai hoàn toàn bình thường. Hệ thống nên từ chối nhất quán, ghi nhận có chọn lọc, không gây lộ dữ liệu và tránh tạo hàng loạt cảnh báo vô ích.
+**Input errors are not automatically attacks.** Users make typos completely normally. The system should reject consistently, log selectively, avoid data leaks, and avoid generating floods of useless alerts.
 
-## 10. Kiểm thử ranh giới tin cậy ở nhiều mức
+## 10. Testing Trust Boundaries at Multiple Levels
 
-Một vài unit test kiểm tra regex không thể chứng minh API đã an toàn. Hãy chọn kiểm thử theo **quyết định bảo mật cần chứng minh**.
+A few unit tests checking regexes cannot prove an API is safe. Choose tests based on the **security decisions that need proof**.
 
-| Quyết định cần kiểm chứng | Bằng chứng phù hợp |
+| Decision to Verify | Appropriate Evidence |
 | --- | --- |
-| Mã tài liệu phải đúng định dạng | Unit test validation với giá trị hợp lệ, rỗng, quá dài, ký tự không cho phép |
-| Không đọc tài liệu của chủ sở hữu khác | Unit test service với fake, thêm integration test repository thực |
-| Danh tính phải lấy từ security context | API/security integration test với principal đã xác thực và request giả mạo trường userId |
-| Truy vấn phải ràng buộc theo owner | Integration test ở database với dữ liệu nhiều chủ sở hữu |
-| Nội dung tài liệu hiển thị thành văn bản, không thành HTML thực thi | Test ở tầng render/web với dữ liệu đầu vào đại diện |
-| Gọi URL/tệp chỉ tới vùng được phép | Test chính sách đích và integration test với môi trường cô lập phù hợp |
-| Quyền không bị vượt khi hai thao tác chạy đồng thời | Test concurrency/transaction theo rủi ro và hạ tầng thực |
-| Dữ liệu lỗi không lộ bí mật | Test phản hồi công khai, review cấu hình log và quy tắc lọc dữ liệu |
+| Document ID must match format | Validation unit tests with valid, empty, oversized, and disallowed characters |
+| Must not read documents of other owners | Service unit tests with a fake, plus integration tests with the real repository |
+| Identity must come from security context | API/security integration tests with an authenticated principal and spoofed `userId` field in request |
+| Query must constrain by owner | Database integration tests with multi-owner data |
+| Document content displays as text, not executable HTML | Render/web-layer tests with representative input data |
+| URL/file access stays within permitted targets | Target policy tests and integration tests in a suitable isolated environment |
+| Permissions cannot be bypassed by concurrent operations | Concurrency/transaction tests matching real risks and infrastructure |
+| Error data does not leak secrets | Public response tests, log configuration review, and data filtering rules |
 
-### 10.1. Một tình huống integration test đáng làm
+### 10.1. A Worthwhile Integration Test Scenario
 
-Tạo hai tài liệu trong database test:
+Create two documents in the test database:
 
-- `DOC-1` thuộc `alice`.
-- `DOC-2` thuộc `bob`.
+- `DOC-1` owned by `alice`.
+- `DOC-2` owned by `bob`.
 
-Sau đó xác nhận truy vấn repository với `requestedDocumentId = "DOC-2"` và `authenticatedUserId = "alice"` **không trả tài liệu**, trong khi truy vấn cùng ID với `bob` trả đúng bản ghi. Test này giúp phát hiện lỗi nếu triển khai repository vô tình bỏ điều kiện `owner_id`, điều mà fake trong unit test có thể che giấu.
+Then verify that querying the repository with `requestedDocumentId = "DOC-2"` and `authenticatedUserId = "alice"` **returns no document**, while querying the same ID with `bob` returns the right record. This test catches bugs if the real repository implementation accidentally omits the `owner_id` condition, which an in-memory fake in unit tests can hide.
 
-Cần chuẩn bị dữ liệu và xóa/cô lập state test nhất quán. Nếu quyền truy cập dựa vào tenant hoặc role phức tạp hơn, hãy đưa những điều kiện đó vào trường hợp kiểm chứng tương ứng.
+Prepare test data and clean up/isolate test state consistently. If access permissions depend on tenants or more complex roles, include those conditions in the corresponding test cases.
 
-### 10.2. Tự hỏi “nếu attacker kiểm soát được trường này thì sao?”
+### 10.2. Ask Yourself "What If an Attacker Controls This Field?"
 
-Đây là cách đơn giản để bắt đầu tư duy **threat modeling** mà không cần mô hình phức tạp:
+This is a simple way to start **threat modeling** without heavy formal diagrams:
 
-1. Đánh dấu điểm vào của dữ liệu: request, tệp, queue, API, database.
-2. Xác định hành vi có quyền: đọc tài liệu, ghi tiền, gọi mạng nội bộ, thực thi truy vấn.
-3. Xác định giá trị nào do client hoặc nguồn kém tin cậy điều khiển.
-4. Tìm điểm dữ liệu được **chuyển thành quyền hoặc cú pháp điều khiển**.
-5. Kiểm tra xem có cơ chế bảo vệ phù hợp ngay tại ranh giới đó không.
-6. Viết test hoặc cách kiểm chứng cho điều kiện quan trọng.
-7. Ghi rõ giả thiết và phạm vi bảo đảm để người bảo trì biết khi nào phải xem lại.
+1. Mark data entry points: requests, files, queues, APIs, databases.
+2. Identify privileged actions: reading documents, transferring funds, calling internal networks, executing queries.
+3. Identify which values are controlled by clients or less-trusted sources.
+4. Find where data is **promoted into permissions or control syntax**.
+5. Check whether appropriate protections exist right at that boundary.
+6. Write tests or verification checks for critical conditions.
+7. Document assumptions and assurance scope so maintainers know when to revisit them.
 
-Ví dụ, một endpoint trả dữ liệu của user hiện tại không nên có đường đi mã cho phép client đổi `userId` thành người khác rồi được đọc thêm dữ liệu. Câu hỏi đặt ra không chỉ là “đã có validation chưa?”, mà là **“ai được phép quyết định giá trị dùng để phân quyền?”**.
+For instance, an endpoint returning the current user's data should have no code path allowing the client to change `userId` to someone else and read additional data. The question is not just "is there validation?", but **"who is allowed to decide the value used for authorization?"**.
 
-## 11. Những ngộ nhận phổ biến
+## 11. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng hơn |
+| Misconception | More Accurate Understanding |
 | --- | --- |
-| “Đã đăng nhập nên mọi dữ liệu request đều đáng tin.” | Xác thực danh tính không xác thực mọi giá trị và không cấp quyền với mọi tài nguyên. |
-| “Đã validate regex nên không thể SQL injection.” | SQL cần bind tham số; regex không thay thế cơ chế sử dụng dữ liệu an toàn tại đích. |
-| “Truy vấn dùng `PreparedStatement` thì không cần phân quyền.” | Tham số hóa SQL và kiểm tra quyền giải quyết hai rủi ro khác nhau. |
-| “Dữ liệu lấy từ database là an toàn.” | Dữ liệu lưu có thể do người dùng nhập; phải xử lý đúng ngữ cảnh khi đưa đến đích mới. |
-| “Ẩn nút trên UI là đã chặn quyền.” | Cần phân quyền phía server tại nơi chấp nhận thao tác. |
-| “Tất cả lỗi xác thực đều nên trả thông tin chi tiết.” | Chi tiết không cần thiết có thể làm lộ sự tồn tại tài khoản/tài nguyên hoặc thông tin nội bộ. |
-| “`Path.normalize()` đủ ngăn mọi truy cập ngoài thư mục.” | Symlink, đường dẫn, và điều kiện cạnh tranh cần được xử lý theo chính sách và API filesystem phù hợp. |
-| “Chặn URL có chữ `localhost` là đủ chống SSRF.” | Quy tắc đích phải xét host, IP, DNS, redirect, mạng và quyền outbound. |
-| “Nội bộ gọi nhau nên không cần hợp đồng.” | Mỗi dịch vụ vẫn cần xác định quyền, ngữ nghĩa dữ liệu và tin cậy theo mô hình triển khai. |
-| “Một unit test service xanh chứng minh bảo mật hoàn chỉnh.” | Cần kiểm tra cả integration, đường đi xác thực/ủy quyền và điểm sử dụng dữ liệu thật. |
+| "Already logged in, so all request data is trusted." | Authentication does not validate every value and does not grant permission to every resource. |
+| "Regex-validated, so SQL injection is impossible." | SQL needs parameter binding; regex does not replace safe usage mechanisms at the sink. |
+| "Query uses `PreparedStatement`, so authorization isn't needed." | SQL parameterization and permission checks address two different risks. |
+| "Data fetched from the database is safe." | Stored data may originate from users; it must be handled appropriately for each new destination context. |
+| "Hiding a button in the UI blocks access." | Server-side authorization is required where the action is accepted. |
+| "All authentication errors should return detailed info." | Unnecessary details can reveal account/resource existence or internal information. |
+| "`Path.normalize()` stops all out-of-directory access." | Symlinks, paths, and race conditions must be handled using appropriate policies and filesystem APIs. |
+| "Blocking URLs containing `localhost` suffices against SSRF." | Target rules must account for host, IP, DNS, redirects, network, and outbound privileges. |
+| "Internal calls don't need contracts." | Each service still needs defined permissions, data semantics, and trust per the deployment model. |
+| "A green service unit test proves complete security." | Integration, authn/authz paths, and real data sinks must also be checked. |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** API nhận `userId` từ JSON và `documentId` từ URL. Cả hai đều đúng định dạng. Có đủ điều kiện cho phép đọc tài liệu chưa?
+**Question 1.** An API receives `userId` from JSON and `documentId` from the URL. Both have valid formats. Is that enough to allow reading the document?
 
-*Gợi ý:* Chưa. Phải lấy danh tính đã xác thực từ nguồn tin cậy của server và kiểm tra quyền với tài liệu. Giá trị `userId` trong JSON không chứng minh ai đang gọi.
+*Hint:* No. Authenticated identity must come from a trusted server source and permissions on the document must be checked. A `userId` value in JSON does not prove who is calling.
 
-**Câu 2.** Repository dùng `PreparedStatement` để tìm tài liệu theo ID, nhưng không ràng buộc người sở hữu. Nguy cơ còn tồn tại là gì?
+**Question 2.** A repository uses `PreparedStatement` to find a document by ID, without constraining the owner. What risk remains?
 
-*Gợi ý:* Truy vấn có thể được bảo vệ khỏi việc diễn giải giá trị thành cú pháp SQL, nhưng vẫn có nguy cơ **truy cập trái phép tài nguyên** nếu bất kỳ người dùng nào cũng đọc được tài liệu theo ID.
+*Hint:* The query may be protected against interpreting values as SQL syntax, but there is still a risk of **unauthorized resource access** if any user can read any document by ID.
 
-**Câu 3.** Vì sao tên sản phẩm lấy từ database vẫn phải xử lý an toàn khi hiển thị trong HTML?
+**Question 3.** Why must a product name fetched from the database still be handled safely when displayed in HTML?
 
-*Gợi ý:* Nội dung có thể có nguồn gốc từ người dùng. Lưu được vào database không biến nó thành chuỗi an toàn ở mọi ngữ cảnh. Cần render như text hoặc encoding đúng ngữ cảnh hiển thị.
+*Hint:* Content may originate from a user. Being stored in the database does not make a string safe in every context. It must be rendered as text or encoded appropriately for the display context.
 
-**Câu 4.** Một API nhận URL để server tải tệp. URL hợp lệ về cú pháp nhưng trỏ đến địa chỉ nội bộ. Cần kiểm tra gì thêm?
+**Question 4.** An API accepts a URL for the server to download a file. The URL is syntactically valid but points to an internal address. What else must be checked?
 
-*Gợi ý:* Chính sách đích được phép, scheme/host/IP, DNS/redirect, mạng outbound, timeout, giới hạn tài nguyên và quyền của tiến trình. Parse URL thành công không đồng nghĩa được quyền kết nối.
+*Hint:* Allowed destination policy, scheme/host/IP, DNS/redirects, outbound network rules, timeouts, resource limits, and process privileges. Successfully parsing a URL does not mean permission to connect.
 
-**Câu 5.** Nếu client gửi `X-Admin: true`, server có thể coi đó là quyền quản trị không?
+**Question 5.** If a client sends `X-Admin: true`, can the server treat that as admin permission?
 
-*Gợi ý:* Không. Phải lấy quyền từ cơ chế xác thực/ủy quyền đáng tin cậy của hệ thống. Header không đáng tin chỉ có thể được xem như dữ liệu đầu vào, trừ một kiến trúc có gateway tin cậy và cơ chế xác minh rõ ràng.
+*Hint:* No. Permissions must come from the system's trusted authentication/authorization mechanism. Untrusted headers can only be treated as input data, absent an architecture with a trusted gateway and explicit verification mechanism.
 
-**Câu 6.** Tại sao dùng fake repository với điều kiện owner đúng chưa đủ chứng minh an toàn?
+**Question 6.** Why is using a fake repository with a correct owner condition insufficient to prove security?
 
-*Gợi ý:* Triển khai JDBC thật có thể vô tình bỏ điều kiện `owner_id`. Cần integration test với nhiều người sở hữu và kiểm tra tầng API lấy principal từ security context.
+*Hint:* The real JDBC implementation could accidentally omit the `owner_id` condition. Multi-owner integration tests and verifying that the API layer extracts the principal from the security context are needed.
 
-**Câu 7.** Một endpoint chỉ trả `pageSize` dòng dữ liệu nhưng cho phép client yêu cầu `pageSize = 10_000_000`. Đây có phải vấn đề bảo mật dù giá trị là số nguyên hợp lệ?
+**Question 7.** An endpoint only returns `pageSize` rows of data, but lets clients request `pageSize = 10_000_000`. Is this a security issue even though the value is a valid integer?
 
-*Gợi ý:* Có thể có rủi ro tiêu tốn tài nguyên/khả năng phục vụ. Cần giới hạn theo yêu cầu và năng lực hệ thống, cùng cơ chế phân trang và điều tiết phù hợp.
+*Hint:* There can be resource-exhaustion/availability risks. Limits should match requirements and system capacity, along with proper pagination and throttling.
 
-**Câu 8.** Một lớp có kiểu `ValidatedDocumentId` nhưng constructor công khai nhận chuỗi bất kỳ. Có thể tin rằng mọi instance của kiểu này đã được validate không?
+**Question 8.** A class has type `ValidatedDocumentId`, yet its public constructor accepts any string. Can we trust every instance of this type is validated?
 
-*Gợi ý:* Không. Tên kiểu không tự bảo đảm bất biến. Cần cơ chế tạo đối tượng thực thi kiểm tra, hạn chế đường tạo không hợp lệ và có test phù hợp.
+*Hint:* No. A type name does not enforce invariants on its own. An object creation mechanism that runs checks, restricts invalid construction paths, and has appropriate tests is needed.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Ranh giới tin cậy là nơi phải xác định lại những gì dữ liệu và bên gửi thực sự được phép quyết định.** Một request hợp lệ về cú pháp không tự được ủy quyền; một người dùng đã xác thực không tự có quyền với mọi tài nguyên; một chuỗi đã lưu hoặc truyền qua module nội bộ không tự an toàn tại mọi đích.
+**A trust boundary is where you must re-establish what the data and sender are truly authorized to decide.** A syntactically valid request is not automatically authorized; an authenticated user is not automatically permitted on every resource; a string stored or passed through internal modules is not automatically safe at every destination.
 
-Trong Java, hãy làm rõ nguồn gốc input, kiểm tra định dạng và giới hạn theo hợp đồng, lấy danh tính từ lớp xác thực đáng tin cậy, thực thi phân quyền ở nơi sở hữu tài nguyên và dùng các API an toàn khi đưa dữ liệu vào SQL, HTML, đường dẫn, lệnh hệ điều hành hoặc kết nối mạng. Kết hợp test đơn vị với kiểm thử tích hợp tại các ranh giới quan trọng. Khi các quyết định tin cậy được thể hiện rõ trong mã và kiểm chứng, hệ thống **đáng tin cậy, dễ hiểu và dễ thay đổi an toàn hơn**.
+In Java, make input provenance explicit, validate formats and limits against the contract, obtain identity from a trusted authentication layer, enforce authorization where resources are owned, and use safe APIs when passing data to SQL, HTML, file paths, OS commands, or network calls. Combine unit tests with integration tests at critical boundaries. When trust decisions are made explicit in code and verified, systems become **more reliable, easier to understand, and safer to change**.

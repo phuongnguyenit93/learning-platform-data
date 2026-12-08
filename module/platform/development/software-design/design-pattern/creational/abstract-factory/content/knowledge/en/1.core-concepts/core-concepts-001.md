@@ -1,79 +1,79 @@
-# Khái niệm Abstract Factory và mục tiêu tạo các họ đối tượng liên quan
+# Abstract Factory Concept and the Goal of Creating Families of Related Objects
 
-## 1. Bài toán dẫn đến Abstract Factory
+## 1. The Problem That Leads to Abstract Factory
 
-Giả sử một ứng dụng đặt phòng có hai bộ giao diện: **Sáng (Light)** và **Tối (Dark)**. Mỗi bộ gồm nhiều thành phần như nút bấm, hộp thoại, thanh thông báo. Khi người dùng chọn giao diện Tối, các thành phần xuất hiện cùng nhau phải có phong cách Tối; một nút Tối nằm cạnh hộp thoại Sáng là một tổ hợp thiếu nhất quán.
+Suppose a booking application has two UI themes: **Light** and **Dark**. Each theme consists of multiple components such as buttons, dialogs, and notification bars. When a user selects the Dark theme, the components that appear together must have the Dark style; a Dark button next to a Light dialog is an inconsistent combination.
 
-Nếu mã của từng màn hình tự chọn lớp cụ thể, logic tạo đối tượng có thể bị rải rác:
+If the code of each screen chooses concrete classes on its own, object creation logic can become scattered:
 
 ~~~java
 Button button = darkMode ? new DarkButton() : new LightButton();
 Dialog dialog = darkMode ? new DarkDialog() : new LightDialog();
 ~~~
 
-Hai dòng trên vẫn hoạt động trong ví dụ nhỏ. Nhưng khi ứng dụng có nhiều màn hình, nhiều loại thành phần và thêm chế độ tương phản cao, mỗi nơi lại phải biết về các lớp cụ thể và lặp lại quy tắc chọn biến thể. Một màn hình có thể vô tình tạo `DarkButton` cùng `LightDialog`.
+Those two lines still work in a small example. However, when the application has many screens, many component types, and adds a high-contrast mode, each place has to know about the concrete classes and repeat the variant selection rule. One screen might accidentally create a `DarkButton` together with a `LightDialog`.
 
-**Abstract Factory** giải quyết bài toán này bằng cách đưa việc tạo **một họ các đối tượng liên quan** vào cùng một hợp đồng tạo đối tượng. Mã sử dụng chỉ chọn hoặc nhận **một factory** phù hợp, rồi yêu cầu factory đó tạo các thành phần cần thiết.
+**Abstract Factory** solves this problem by placing the creation of **a family of related objects** into a single creation contract. The consuming code only selects or receives **one appropriate factory**, and then asks that factory to create the needed components.
 
-## 2. Abstract Factory là gì?
+## 2. What Is Abstract Factory?
 
-**Abstract Factory (Nhà máy trừu tượng)** là một mẫu thiết kế thuộc nhóm **Creational Design Patterns** (mẫu thiết kế khởi tạo). Mẫu này cung cấp **giao diện để tạo ra các họ đối tượng liên quan hoặc phụ thuộc lẫn nhau mà mã sử dụng không phải chỉ định trực tiếp những lớp cụ thể của chúng**.
+**Abstract Factory** is a design pattern belonging to the **Creational Design Patterns** group. This pattern provides **an interface for creating families of related or dependent objects without requiring consuming code to specify their concrete classes directly**.
 
-Có ba ý chính trong định nghĩa:
+There are three main ideas in the definition:
 
-1. **Tạo đối tượng qua một hợp đồng:** phía sử dụng gọi các phương thức như `createButton()` và `createDialog()` trên interface `UIFactory`, thay vì tự gọi `new LightButton()` tại mọi nơi.
-2. **Tạo theo họ:** một factory cụ thể sản xuất các loại sản phẩm thuộc cùng biến thể, ví dụ `LightUIFactory` tạo `LightButton` và `LightDialog`.
-3. **Ẩn lớp triển khai khỏi mã sử dụng:** màn hình làm việc với `Button`, `Dialog` và `UIFactory`; lớp cụ thể được quyết định ở phần cấu hình hoặc khởi tạo ứng dụng.
+1. **Create objects through a contract:** the consuming side calls methods such as `createButton()` and `createDialog()` on the `UIFactory` interface, instead of calling `new LightButton()` everywhere itself.
+2. **Create by family:** a concrete factory produces product types belonging to the same variant, for example `LightUIFactory` creates `LightButton` and `LightDialog`.
+3. **Hide implementation classes from consuming code:** the screen works with `Button`, `Dialog`, and `UIFactory`; the concrete classes are decided in the configuration or application startup part.
 
-Tên gọi *abstract* đề cập đến **hợp đồng tạo sản phẩm**: lớp sử dụng biết factory **có thể tạo những loại sản phẩm nào**, nhưng không cần biết **chính xác lớp nào sẽ được khởi tạo**. Factory cụ thể vẫn chứa logic khởi tạo thật.
+The word *abstract* refers to **the product creation contract**: the consuming class knows **which product types** the factory can create, without needing to know **the exact class that will be instantiated**. The concrete factory still contains the real instantiation logic.
 
-### 2.1. Phân biệt «loại sản phẩm» và «họ sản phẩm»
+### 2.1. Distinguishing "Product Type" and "Product Family"
 
-Hai khái niệm này rất dễ nhầm:
+These two concepts are easy to confuse:
 
-- **Loại sản phẩm (product type):** vai trò hoặc hợp đồng của một đối tượng, chẳng hạn `Button` hay `Dialog`.
-- **Biến thể (variant):** cách triển khai một loại sản phẩm, chẳng hạn `LightButton` hoặc `DarkButton`.
-- **Họ sản phẩm (product family):** tập hợp các biến thể của **nhiều loại sản phẩm** được thiết kế để sử dụng cùng nhau, chẳng hạn `LightButton` + `LightDialog`.
+- **Product type:** the role or contract of an object, such as `Button` or `Dialog`.
+- **Variant:** a way of implementing a product type, such as `LightButton` or `DarkButton`.
+- **Product family:** a set of variants of **multiple product types** designed to be used together, such as `LightButton` + `LightDialog`.
 
-| Loại sản phẩm | Họ Light | Họ Dark |
+| Product type | Light family | Dark family |
 | --- | --- | --- |
 | `Button` | `LightButton` | `DarkButton` |
 | `Dialog` | `LightDialog` | `DarkDialog` |
-| Factory tạo cả họ | `LightUIFactory` | `DarkUIFactory` |
+| Factory creating the whole family | `LightUIFactory` | `DarkUIFactory` |
 
-**Mục tiêu quan trọng nhất:** khi một màn hình lấy cả `Button` và `Dialog` từ cùng một factory đã chọn, chúng thuộc cùng một họ. Mẫu này giúp **tổ chức và duy trì tính tương thích/nhất quán giữa các đối tượng liên quan**, chứ không đơn thuần là thay `new` bằng một hàm khác.
+**The most important goal:** when a screen obtains both `Button` and `Dialog` from the same chosen factory, they belong to the same family. This pattern helps **organize and maintain compatibility/consistency among related objects**, rather than simply replacing `new` with another function.
 
-«Liên quan» có thể nghĩa là cùng giao diện, cùng hệ điều hành, cùng nhà cung cấp hoặc cùng bộ giao thức. «Phụ thuộc lẫn nhau» có thể nghĩa là các sản phẩm phải tương thích về định dạng, cấu hình hoặc cách phối hợp. Các sản phẩm **không bắt buộc** phải tham chiếu trực tiếp đến nhau trong mã nguồn.
+"Related" can mean the same UI theme, the same operating system, the same provider, or the same protocol suite. "Dependent" can mean the products must be compatible in format, configuration, or how they coordinate. Products **do not have to** reference each other directly in source code.
 
-## 3. Các vai trò trong cấu trúc Abstract Factory
+## 3. Roles in the Abstract Factory Structure
 
-| Vai trò | Nhiệm vụ | Ví dụ |
+| Role | Responsibility | Example |
 | --- | --- | --- |
-| **Abstract Factory** | Khai báo phương thức tạo từng *loại* sản phẩm trong họ | `UIFactory` với `createButton()`, `createDialog()` |
-| **Concrete Factory** | Quyết định biến thể cụ thể cho **mọi** loại sản phẩm mà factory hỗ trợ | `LightUIFactory`, `DarkUIFactory` |
-| **Abstract Product** | Giao diện mà mã sử dụng nhìn thấy | `Button`, `Dialog` |
-| **Concrete Product** | Cài đặt hành vi của từng biến thể | `LightButton`, `DarkDialog`, ... |
-| **Client** | Nhận factory và sử dụng sản phẩm qua các giao diện | `Screen` |
-| **Composition root** | Chọn factory cụ thể một lần dựa trên cấu hình/ngữ cảnh | Hàm `main`, nơi cấu hình dependency injection |
+| **Abstract Factory** | Declares creation methods for each product *type* in the family | `UIFactory` with `createButton()`, `createDialog()` |
+| **Concrete Factory** | Decides the concrete variant for **every** product type the factory supports | `LightUIFactory`, `DarkUIFactory` |
+| **Abstract Product** | The interface seen by consuming code | `Button`, `Dialog` |
+| **Concrete Product** | Implements the behavior of each variant | `LightButton`, `DarkDialog`, ... |
+| **Client** | Receives the factory and uses products through their interfaces | `Screen` |
+| **Composition root** | Selects the concrete factory once based on configuration/context | `main` method, where dependency injection is configured |
 
-Sơ đồ mô tả quan hệ chính:
+Diagram illustrating the main relationships:
 
 ~~~mermaid
 flowchart TB
     Client["Screen (client)"] --> AbstractFactory["UIFactory"]
-    AbstractFactory -. "hiện thực bởi" .-> LightFactory["LightUIFactory"]
-    AbstractFactory -. "hiện thực bởi" .-> DarkFactory["DarkUIFactory"]
+    AbstractFactory -. "implemented by" .-> LightFactory["LightUIFactory"]
+    AbstractFactory -. "implemented by" .-> DarkFactory["DarkUIFactory"]
     LightFactory --> LightButton["LightButton : Button"]
     LightFactory --> LightDialog["LightDialog : Dialog"]
     DarkFactory --> DarkButton["DarkButton : Button"]
     DarkFactory --> DarkDialog["DarkDialog : Dialog"]
 ~~~
 
-Sơ đồ cho thấy mỗi concrete factory biết phải tạo những sản phẩm nào. Mã `Screen` chỉ phụ thuộc vào hợp đồng `UIFactory`; nó không cần phân nhánh theo Light/Dark.
+The diagram shows that each concrete factory knows which products it must create. The `Screen` code only depends on the `UIFactory` contract; it does not need to branch by Light/Dark.
 
-## 4. Ví dụ Java hoàn chỉnh: tạo giao diện đồng bộ theo chủ đề
+## 4. Complete Java Example: Creating a Theme-Consistent UI
 
-Ví dụ sau dùng một tệp duy nhất `AbstractFactoryDemo.java`, có thể biên dịch với Java thông thường. Để tập trung vào mẫu thiết kế, phương thức `render()` chỉ in văn bản mô phỏng thay vì hiển thị GUI thật.
+The following example uses a single file `AbstractFactoryDemo.java`, compilable with standard Java. To focus on the design pattern, the `render()` method simply prints simulated text instead of displaying a real GUI.
 
 ~~~java
 // Abstract Product 1
@@ -86,43 +86,43 @@ interface Dialog {
     void render();
 }
 
-// Abstract Factory: khai báo các loại sản phẩm trong một họ
+// Abstract Factory: declares the product types in a family
 interface UIFactory {
     Button createButton();
     Dialog createDialog();
 }
 
-// Các sản phẩm thuộc họ Light
+// Products belonging to the Light family
 class LightButton implements Button {
     @Override
     public void render() {
-        System.out.println("Nút: giao diện SÁNG");
+        System.out.println("Button: LIGHT theme");
     }
 }
 
 class LightDialog implements Dialog {
     @Override
     public void render() {
-        System.out.println("Hộp thoại: giao diện SÁNG");
+        System.out.println("Dialog: LIGHT theme");
     }
 }
 
-// Các sản phẩm thuộc họ Dark
+// Products belonging to the Dark family
 class DarkButton implements Button {
     @Override
     public void render() {
-        System.out.println("Nút: giao diện TỐI");
+        System.out.println("Button: DARK theme");
     }
 }
 
 class DarkDialog implements Dialog {
     @Override
     public void render() {
-        System.out.println("Hộp thoại: giao diện TỐI");
+        System.out.println("Dialog: DARK theme");
     }
 }
 
-// Concrete Factory 1: luôn tạo các sản phẩm họ Light
+// Concrete Factory 1: always creates Light family products
 class LightUIFactory implements UIFactory {
     @Override
     public Button createButton() {
@@ -135,7 +135,7 @@ class LightUIFactory implements UIFactory {
     }
 }
 
-// Concrete Factory 2: luôn tạo các sản phẩm họ Dark
+// Concrete Factory 2: always creates Dark family products
 class DarkUIFactory implements UIFactory {
     @Override
     public Button createButton() {
@@ -148,7 +148,7 @@ class DarkUIFactory implements UIFactory {
     }
 }
 
-// Client: không tham chiếu đến LightButton, DarkButton, ...
+// Client: does not reference LightButton, DarkButton, ...
 class Screen {
     private final Button button;
     private final Dialog dialog;
@@ -166,7 +166,7 @@ class Screen {
 
 public class AbstractFactoryDemo {
     public static void main(String[] args) {
-        // Composition root: chọn một họ sản phẩm cho màn hình.
+        // Composition root: choose a product family for the screen.
         boolean darkMode =
                 args.length > 0 && "dark".equalsIgnoreCase(args[0]);
 
@@ -180,7 +180,7 @@ public class AbstractFactoryDemo {
 }
 ~~~
 
-Biên dịch và chạy trong thư mục chứa tệp:
+Compile and run in the directory containing the file:
 
 ~~~bash
 javac -encoding UTF-8 AbstractFactoryDemo.java
@@ -188,119 +188,119 @@ java AbstractFactoryDemo
 java AbstractFactoryDemo dark
 ~~~
 
-Hai lần chạy lần lượt in:
+The two runs print, respectively:
 
 ~~~text
-Nút: giao diện SÁNG
-Hộp thoại: giao diện SÁNG
+Button: LIGHT theme
+Dialog: LIGHT theme
 
-Nút: giao diện TỐI
-Hộp thoại: giao diện TỐI
+Button: DARK theme
+Dialog: DARK theme
 ~~~
 
-### 4.1. Luồng hoạt động từng bước
+### 4.1. Step-by-Step Execution Flow
 
-1. `main` đọc tham số và tạo một trong hai factory cụ thể. **Đây là nơi biết đến Light/Dark.**
-2. `Screen` chỉ nhận `UIFactory`; nó không biết factory đó là `LightUIFactory` hay `DarkUIFactory`.
-3. `Screen` gọi `factory.createButton()` và `factory.createDialog()`.
-4. Factory cụ thể trả về hai đối tượng cùng họ, nhưng kiểu mà `Screen` sử dụng vẫn chỉ là `Button` và `Dialog`.
-5. `Screen` gọi `render()` thông qua các interface sản phẩm. Cách hoạt động thực tế do từng concrete product định nghĩa.
+1. `main` reads the argument and creates one of the two concrete factories. **This is the place that knows about Light/Dark.**
+2. `Screen` only receives `UIFactory`; it does not know whether that factory is `LightUIFactory` or `DarkUIFactory`.
+3. `Screen` calls `factory.createButton()` and `factory.createDialog()`.
+4. The concrete factory returns two objects of the same family, yet the types that `Screen` uses remain only `Button` and `Dialog`.
+5. `Screen` calls `render()` through the product interfaces. The actual behavior is defined by each concrete product.
 
-**Quan sát điểm tách biệt:** quyền **lựa chọn họ** thuộc về phần lắp ghép ứng dụng; quyền **lựa chọn lớp trong họ** thuộc về concrete factory; quyền **sử dụng sản phẩm** thuộc về client. Sự phân chia này làm giảm việc mã nghiệp vụ bị gắn chặt vào các lớp khởi tạo cụ thể.
+**Observation on separation:** the authority to **select the family** belongs to the application assembly layer; the authority to **select classes within the family** belongs to the concrete factory; the authority to **use the products** belongs to the client. This division reduces the coupling of business code to concrete instantiation classes.
 
-### 4.2. Vì sao không để `Screen` tự gọi `new`?
+### 4.2. Why Not Let `Screen` Call `new` Directly?
 
-Khi màn hình tự tạo `LightButton` hay `DarkDialog`, nó phải biết cả *quy tắc chọn họ* và *các lớp triển khai*. Nếu có hàng chục màn hình, quy tắc đó bị lặp lại và dễ không đồng bộ. Với Abstract Factory, chỉ cần truyền đúng factory vào mỗi màn hình; việc thêm hoặc thay thế một họ không đòi hỏi sửa logic sử dụng trong `Screen`.
+When a screen creates `LightButton` or `DarkDialog` itself, it must know both *the family selection rule* and *the implementation classes*. If there are dozens of screens, that rule is duplicated and easily becomes out of sync. With Abstract Factory, you only need to pass the right factory into each screen; adding or replacing a family does not require modifying usage logic inside `Screen`.
 
-Về mặt thiết kế, `Screen` phụ thuộc vào **trừu tượng** (`UIFactory`, `Button`, `Dialog`), phù hợp với nguyên tắc Dependency Inversion. Việc truyền factory qua constructor cũng giúp kiểm thử dễ hơn, vì có thể cung cấp factory giả để quan sát cách client tương tác với sản phẩm.
+From a design standpoint, `Screen` depends on **abstractions** (`UIFactory`, `Button`, `Dialog`), which aligns with the Dependency Inversion Principle. Passing the factory via the constructor also makes testing easier, since a fake factory can be provided to observe how the client interacts with the products.
 
-## 5. Những mục tiêu thiết kế mà Abstract Factory hướng tới
+## 5. Design Goals Targeted by Abstract Factory
 
-### 5.1. Đảm bảo sự nhất quán khi tạo nhiều sản phẩm liên quan
+### 5.1. Ensuring Consistency When Creating Multiple Related Products
 
-Một hệ thống thường có quy tắc kiểu: **các thành phần cùng xuất hiện phải thuộc cùng một nền tảng hoặc bộ cấu hình**. Gom phương thức tạo các thành phần đó vào một factory giúp biểu đạt quy tắc này rõ ràng trong API.
+A system often has rules such as: **components appearing together must belong to the same platform or configuration set**. Grouping the creation methods for those components into a single factory expresses this rule clearly in the API.
 
-Tuy nhiên, Abstract Factory **không tự động ngăn tuyệt đối** việc tạo sai họ: mã ở nơi khác vẫn có thể gọi trực tiếp constructor nếu quyền truy cập cho phép, và một concrete factory viết sai vẫn có thể trả về sản phẩm khác họ. Tính nhất quán có được từ việc **client dùng chung một factory** và từ cách triển khai factory đúng hợp đồng.
+However, Abstract Factory **does not automatically and absolutely prevent** creating the wrong family: code elsewhere can still call constructors directly if access permissions allow, and a poorly written concrete factory can still return a product from another family. Consistency comes from **the client sharing a single factory** and from implementing the factory faithfully to its contract.
 
-### 5.2. Giảm phụ thuộc vào lớp cụ thể
+### 5.2. Reducing Coupling to Concrete Classes
 
-Client sử dụng các giao diện sản phẩm, nên không cần sửa mỗi khi thay `LightButton` bằng một triển khai khác vẫn tuân thủ `Button`. Việc lựa chọn lớp cụ thể được dồn về nơi khởi tạo hoặc cấu hình.
+The client uses product interfaces, so it does not need to change whenever `LightButton` is replaced by another implementation that still adheres to `Button`. Concrete class selection is concentrated at the initialization or configuration point.
 
-### 5.3. Thay trọn bộ hành vi bằng cách đổi factory
+### 5.3. Swapping an Entire Suite of Behavior by Switching the Factory
 
-Để thay từ Light sang Dark, ở ví dụ trên chỉ cần thay đối tượng `UIFactory` được cấp cho **màn hình mới tạo**. `Screen` vẫn dùng đúng hai phương thức và các kiểu dữ liệu cũ.
+To switch from Light to Dark, the example above only needs to change the `UIFactory` object supplied to **newly created screens**. `Screen` still uses the exact same two methods and data types.
 
-Lưu ý: khi đã tạo `Screen` và lưu sản phẩm vào các trường, đổi biến `factory` ở nơi khác **không làm các đối tượng cũ tự biến đổi**. Muốn đổi chủ đề cho giao diện đang hiển thị, ứng dụng cần tái tạo sản phẩm/màn hình hoặc thiết kế thêm cơ chế cập nhật trạng thái. Abstract Factory chỉ kiểm soát **việc khởi tạo**, không tự quản lý vòng đời hay cập nhật giao diện.
+Note: once `Screen` has been created and its products stored in fields, changing the `factory` variable elsewhere **does not automatically transform existing objects**. To change the theme of an already displayed UI, the application needs to recreate the products/screen or design an additional state-update mechanism. Abstract Factory only controls **instantiation**; it does not automatically manage lifecycle or UI updates.
 
-### 5.4. Gom quy tắc khởi tạo vào một vị trí
+### 5.4. Consolidating Initialization Rules in One Place
 
-Ngoài gọi constructor, factory cụ thể có thể đảm nhiệm cấu hình mặc định hoặc truyền dependency cần thiết để các sản phẩm tương thích. Nhờ vậy việc cập nhật quy tắc cho cả một họ diễn ra tập trung, miễn là factory không bị biến thành lớp ôm quá nhiều trách nhiệm khác.
+Beyond calling constructors, a concrete factory can handle default configurations or pass dependencies required for the products to be compatible. Thus, updating rules for an entire family happens centrally, provided the factory is not turned into a class overloaded with too many unrelated responsibilities.
 
-## 6. Khi nào nên dùng và khi nào không?
+## 6. When to Use It and When Not To?
 
-**Nên cân nhắc Abstract Factory khi:**
+**Consider Abstract Factory when:**
 
-- Có **ít nhất hai loại sản phẩm liên quan** thường được tạo và dùng cùng nhau, ví dụ `Button` và `Dialog`.
-- Có **nhiều họ/biến thể** của những loại sản phẩm đó, ví dụ Light/Dark, Windows/macOS, hoặc bộ thành phần theo từng nhà cung cấp.
-- Cần đổi toàn bộ họ theo cấu hình, môi trường chạy, khách hàng hoặc nền tảng.
-- Muốn mã sử dụng ổn định dù thay đổi các lớp triển khai cụ thể.
+- There are **at least two related product types** commonly created and used together, such as `Button` and `Dialog`.
+- There are **multiple families/variants** of those product types, such as Light/Dark, Windows/macOS, or component sets by provider.
+- You need to switch an entire family based on configuration, runtime environment, customer, or platform.
+- You want consuming code to remain stable even as concrete implementation classes change.
 
-**Chưa cần Abstract Factory khi:**
+**Abstract Factory is not yet needed when:**
 
-- Chỉ có một loại đối tượng đơn giản, hoặc chưa có khái niệm «họ» thực sự.
-- Số lượng biến thể rất ít và việc khởi tạo được quản lý rõ ràng tại một vị trí nhỏ.
-- Việc tạo nhiều interface và factory khiến cấu trúc phức tạp hơn lợi ích nhận được.
+- There is only one simple object type, or no true concept of a "family".
+- The number of variants is very small and instantiation is cleanly managed in one small place.
+- Creating multiple interfaces and factories makes the structure more complex than the benefit gained.
 
-Không nên áp dụng chỉ vì hệ thống có nhiều lớp. Dấu hiệu cốt lõi là **một quyết định cấu hình cần chi phối việc tạo ra một bộ sản phẩm có liên quan**.
+Do not apply it simply because a system has many classes. The core signal is that **a single configuration decision must govern the creation of a set of related products**.
 
-## 7. Hai hướng mở rộng và đánh đổi quan trọng
+## 7. Two Extension Axes and Important Trade-offs
 
-### 7.1. Thêm một họ mới thường thuận lợi
+### 7.1. Adding a New Family Is Usually Straightforward
 
-Nếu bổ sung chủ đề **High Contrast**, ta có thể thêm `HighContrastButton`, `HighContrastDialog` và `HighContrastUIFactory`, rồi cập nhật nơi chọn factory. Các class client như `Screen` không cần thay đổi nếu chúng tiếp tục chỉ sử dụng `Button` và `Dialog`.
+If adding a **High Contrast** theme, you can add `HighContrastButton`, `HighContrastDialog`, and `HighContrastUIFactory`, then update where the factory is chosen. Client classes like `Screen` do not need to change if they continue using only `Button` and `Dialog`.
 
-Đây là lợi ích nổi bật: **dễ mở rộng theo chiều thêm biến thể/họ sản phẩm**.
+This is a prominent benefit: **easy to extend along the axis of adding product variants/families**.
 
-### 7.2. Thêm một *loại sản phẩm* mới thường tốn công
+### 7.2. Adding a New *Product Type* Is Usually Costly
 
-Giả sử mọi họ cần thêm `Checkbox`. Ta phải:
+Suppose every family needs to add `Checkbox`. You must:
 
-1. Định nghĩa interface `Checkbox`.
-2. Thêm `createCheckbox()` vào `UIFactory`.
-3. Viết `LightCheckbox`, `DarkCheckbox` và cài đặt phương thức mới trong **từng** concrete factory đang có.
+1. Define the `Checkbox` interface.
+2. Add `createCheckbox()` to `UIFactory`.
+3. Write `LightCheckbox`, `DarkCheckbox`, and implement the new method in **every** existing concrete factory.
 
-Như vậy, Abstract Factory **khó mở rộng theo chiều thêm loại sản phẩm** vì hợp đồng của abstract factory và mọi factory cụ thể phải thay đổi. Đây là đánh đổi tự nhiên của cách gom nhiều phương thức tạo đối tượng vào một interface chung.
+Thus, Abstract Factory is **hard to extend along the axis of adding product types** because the abstract factory contract and every concrete factory must change. This is a natural trade-off of grouping multiple object creation methods into one shared interface.
 
-Nếu tập loại sản phẩm thay đổi liên tục, cần cân nhắc thiết kế khác hoặc chia thành các factory nhỏ theo nhóm trách nhiệm rõ ràng.
+If the set of product types changes continuously, consider an alternative design or split into smaller factories along clear responsibility boundaries.
 
-## 8. Phân biệt với những cách khởi tạo gần giống
+## 8. Distinguishing from Similar Creation Approaches
 
-| Cách tiếp cận | Trọng tâm | Khác biệt đáng nhớ |
+| Approach | Focus | Key Distinction |
 | --- | --- | --- |
-| **Constructor trực tiếp** | Tạo một instance cụ thể | Client thường biết tên lớp cụ thể và có thể tự phối hợp sai các biến thể |
-| **Simple Factory** (cách tổ chức phổ biến, không thuộc danh sách GoF chính thức) | Chọn lớp triển khai dựa trên tham số | Thường trả về một loại sản phẩm; có thể phải chứa nhiều nhánh chọn loại và biến thể |
-| **Factory Method** | Định nghĩa một phương thức tạo sản phẩm và cho lớp con quyết định cách tạo | Thường xoay quanh **một phương thức tạo**, trong khi Abstract Factory đóng gói **nhiều phương thức tạo cho một họ sản phẩm** |
-| **Abstract Factory** | Tạo trọn bộ các loại sản phẩm tương thích qua một hợp đồng chung | Client chọn/nhận factory cụ thể rồi dùng tất cả sản phẩm qua trừu tượng |
-| **Builder** | Lắp ráp một đối tượng phức tạp theo bước/cấu hình | Chủ yếu xử lý **quy trình xây dựng một đối tượng**, không nhất thiết tạo ra nhiều loại sản phẩm cùng họ |
+| **Direct constructor** | Creates a concrete instance | The client usually knows concrete class names and may combine variants inconsistently |
+| **Simple Factory** (a common organizational idiom, not on the official GoF list) | Chooses implementation class based on a parameter | Usually returns one product type; may end up containing many branches for both types and variants |
+| **Factory Method** | Defines a product creation method and lets subclasses decide how to create it | Usually centers on **one creation method**, whereas Abstract Factory encapsulates **multiple creation methods for a product family** |
+| **Abstract Factory** | Creates an entire set of compatible product types via a shared contract | The client selects/receives a concrete factory and uses all products via abstractions |
+| **Builder** | Assembles a complex object step by step / by configuration | Mainly handles **the construction process of a single object**, not necessarily creating multiple product types in the same family |
 
-Factory Method và Abstract Factory **có thể kết hợp**: các phương thức `createButton()`, `createDialog()` trong một concrete factory có thể được triển khai qua những factory method. Chúng không phải hai lựa chọn loại trừ nhau.
+Factory Method and Abstract Factory **can be combined**: the `createButton()` and `createDialog()` methods in a concrete factory can be implemented via factory methods. They are not mutually exclusive choices.
 
-## 9. Những hiểu nhầm thường gặp
+## 9. Common Misconceptions
 
-**«Abstract Factory phải tạo mọi đối tượng ngay lập tức.»** Không. Factory chỉ định nghĩa những phương thức có thể tạo; client gọi phương thức nào khi cần. Trong ví dụ, `Screen` chủ động tạo cả hai sản phẩm trong constructor, nhưng đó là lựa chọn của `Screen`, không phải quy tắc bắt buộc của pattern.
+**"Abstract Factory must create every object immediately."** No. The factory only defines which methods can create products; the client calls whichever method it needs when needed. In the example, `Screen` proactively creates both products in its constructor, but that is `Screen`'s choice, not a mandatory rule of the pattern.
 
-**«Sản phẩm trong cùng họ phải có cùng interface.»** Không. `Button` và `Dialog` là **hai loại sản phẩm khác nhau**. Các *biến thể của cùng một loại* mới tuân theo cùng interface: `LightButton` và `DarkButton` đều là `Button`.
+**"Products in the same family must share the same interface."** No. `Button` and `Dialog` are **two different product types**. Only *variants of the same type* adhere to the same interface: `LightButton` and `DarkButton` are both `Button`.
 
-**«Chỉ cần có một factory là đã dùng Abstract Factory.»** Chưa chắc. Nếu factory chỉ tạo một loại sản phẩm, thường chưa có lợi ích thiết kế theo họ. Giá trị của pattern xuất hiện rõ khi một factory phải điều phối **nhiều loại sản phẩm tương thích**.
+**"Just having a factory means you are using Abstract Factory."** Not necessarily. If the factory only creates one product type, there is usually no family-level design benefit yet. The pattern's value emerges clearly when a factory must coordinate **multiple compatible product types**.
 
-**«Abstract Factory loại bỏ tất cả điều kiện Light/Dark.»** Không. Điều kiện chọn họ vẫn tồn tại tại **ranh giới lắp ghép**, ví dụ `main`, cấu hình môi trường hoặc dependency injection container. Điểm cải thiện là điều kiện đó không bị lặp trong từng client.
+**"Abstract Factory eliminates all Light/Dark conditionals."** No. The family selection condition still exists at the **assembly boundary**, such as `main`, environment configuration, or a dependency injection container. The improvement is that the condition is not duplicated inside each client.
 
-**«Factory tự bảo đảm hai sản phẩm hợp nhau.»** Pattern thể hiện quy tắc ấy ở cấu trúc thiết kế; lập trình viên vẫn cần cài đặt các concrete factory nhất quán và có thể bổ sung kiểm thử cho quy tắc phối hợp.
+**"The factory automatically guarantees two products match."** The pattern expresses that rule in the design structure; developers still need to implement concrete factories consistently and may add tests for coordination rules.
 
-## 10. Tổng kết kiến thức cốt lõi
+## 10. Core Takeaways
 
-Abstract Factory trả lời câu hỏi: **«Làm thế nào để tạo ra nhiều loại đối tượng thuộc cùng một họ, trong khi mã sử dụng không cần biết các lớp triển khai cụ thể?»**
+Abstract Factory answers the question: **"How can we create multiple types of objects belonging to the same family while keeping consuming code unaware of the concrete implementation classes?"**
 
-Trong ví dụ, `UIFactory` là hợp đồng tạo `Button` và `Dialog`; `LightUIFactory` và `DarkUIFactory` là hai cách tạo **cùng tập loại sản phẩm**, nhưng với những biến thể tương ứng. Khi truyền một factory vào `Screen`, ứng dụng chọn được cả họ mà không làm `Screen` phụ thuộc vào Light hay Dark.
+In the example, `UIFactory` is the contract for creating `Button` and `Dialog`; `LightUIFactory` and `DarkUIFactory` are two ways of creating **the same set of product types**, but with their corresponding variants. When passing a factory into `Screen`, the application selects the whole family without making `Screen` depend on Light or Dark.
 
-Hãy nhớ hai điểm quyết định: **thay cả họ dễ dàng bằng cách đổi factory**, còn **thêm một loại sản phẩm mới cần cập nhật mọi factory**. Khi yêu cầu nghiệp vụ thật sự đặt nặng tính tương thích giữa nhiều sản phẩm, đánh đổi này thường mang lại cấu trúc dễ hiểu và dễ bảo trì hơn.
+Remember the two decision points: **swapping a whole family is easy by changing the factory**, while **adding a new product type requires updating every factory**. When business requirements truly prioritize compatibility among multiple products, this trade-off usually yields a structure that is easier to understand and maintain.

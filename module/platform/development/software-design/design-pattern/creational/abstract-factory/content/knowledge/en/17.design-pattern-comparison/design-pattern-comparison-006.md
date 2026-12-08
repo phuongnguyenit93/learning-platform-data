@@ -1,33 +1,33 @@
-# Abstract Factory và Bridge khi tách các chiều biến thiên của abstraction và implementation
+# Abstract Factory vs. Bridge: Separating Axes of Variation Between Abstraction and Implementation
 
-## 1. Vì sao hai mẫu này dễ bị nhầm?
+## 1. Why Are These Two Patterns Often Confused?
 
-**Abstract Factory** và **Bridge** đều giúp mã khách không phụ thuộc chặt vào các lớp triển khai cụ thể. Cả hai thường xuất hiện khi một hệ thống có nhiều biến thể, dùng interface và chuyển việc lựa chọn thành phần ra khỏi phần nghiệp vụ. Tuy nhiên, **đối tượng được thay đổi và mục tiêu tách biệt của chúng khác nhau**:
+**Abstract Factory** and **Bridge** both keep client code from being tightly coupled to concrete implementation classes. Both commonly appear when a system has multiple variants, uses interfaces, and moves component selection out of business logic. However, **what varies and the goal of separation differ**:
 
-- **Abstract Factory** là mẫu **khởi tạo (creational)**. Nó cung cấp một interface để **tạo cả họ sản phẩm liên quan hoặc phụ thuộc nhau**, mà client không phải chỉ rõ lớp cụ thể. Câu hỏi trung tâm: *“Làm sao tạo đúng bộ đối tượng tương thích của biến thể đã chọn?”*
-- **Bridge** là mẫu **cấu trúc (structural)**. Nó **tách abstraction khỏi implementation** để hai phía có thể thay đổi tương đối độc lập thông qua quan hệ kết hợp đối tượng (*composition*). Câu hỏi trung tâm: *“Làm sao để nhiều kiểu abstraction cùng sử dụng được nhiều implementation mà không phải tạo một lớp cho từng tổ hợp?”*
+- **Abstract Factory** is a **creational** pattern. It provides an interface for **creating an entire family of related or dependent objects** without requiring the client to specify concrete classes. Central question: *"How do we create the right suite of compatible objects for the chosen variant?"*
+- **Bridge** is a **structural** pattern. It **decouples an abstraction from its implementation** so the two can vary relatively independently through object composition. Central question: *"How can multiple types of abstractions use multiple implementations without creating a class for every combination?"*
 
-Ở đây, từ **abstraction** của Bridge có nghĩa là **vai trò cấp cao và hệ phân cấp chức năng của nó** (ví dụ `Report`, `SalesReport`, `InventoryReport`). **Implementation** là **interface cung cấp cách thực hiện các thao tác mà abstraction cần** (ví dụ `ReportRenderer`, `HtmlRenderer`, `MarkdownRenderer`). Implementation trong Bridge không nhất thiết là thư viện cấp thấp hoặc một class duy nhất; nó có thể là một hệ phân cấp riêng.
+Here, the word **abstraction** in Bridge means **the high-level role and its functional hierarchy** (e.g., `Report`, `SalesReport`, `InventoryReport`). **Implementation** is **the interface providing how the operations needed by the abstraction are carried out** (e.g., `ReportRenderer`, `HtmlRenderer`, `MarkdownRenderer`). An implementation in Bridge does not have to be a low-level library or a single class; it can be its own separate hierarchy.
 
-Điểm cần ghi nhớ ngay: **Abstract Factory tách việc tạo sản phẩm khỏi nơi sử dụng; Bridge tách hai chiều mở rộng trong cấu trúc đối tượng**. Chúng không loại trừ nhau và có thể cùng được dùng trong một hệ thống.
+Key point to remember right away: **Abstract Factory separates product creation from where products are used; Bridge separates two axes of extension in object structure**. They are not mutually exclusive and can be used together in the same system.
 
-## 2. Bối cảnh chung: báo cáo có nhiều loại và nhiều định dạng
+## 2. Shared Context: Reports with Multiple Types and Multiple Formats
 
-Xét một ứng dụng xuất báo cáo quản trị với hai chiều biến thiên:
+Consider a management reporting application with two axes of variation:
 
-1. **Loại báo cáo (abstraction):** báo cáo bán hàng `SalesReport`, báo cáo tồn kho `InventoryReport`.
-2. **Cách trình bày (implementation):** xuất thành HTML hoặc Markdown.
+1. **Report type (abstraction):** `SalesReport` (sales report), `InventoryReport` (inventory report).
+2. **Presentation format (implementation):** export as HTML or Markdown.
 
-Ngoài ra, mỗi định dạng tài liệu cần một **họ thành phần render** tương thích: tiêu đề, bảng và có thể có biểu đồ.
+In addition, each document format needs a compatible **family of rendering components**: heading, table, and possibly charts.
 
-| Câu hỏi thiết kế | Ví dụ | Ý nghĩa |
+| Design question | Example | Meaning |
 | --- | --- | --- |
-| Có những nghiệp vụ báo cáo nào? | Bán hàng, tồn kho | Các abstraction cấp cao khác nhau |
-| Báo cáo có thể được trình bày bằng cách nào? | HTML, Markdown | Các implementation khác nhau của thao tác render |
-| Một định dạng cần những sản phẩm nào? | `HeadingRenderer`, `TableRenderer`, `ChartRenderer` | Các loại sản phẩm thuộc cùng một họ |
-| Làm sao một bộ sản phẩm luôn cùng định dạng? | HTML heading + HTML table + HTML chart | Bất biến mà một concrete factory cần đáp ứng |
+| What report domains exist? | Sales, inventory | Different high-level abstractions |
+| How can a report be presented? | HTML, Markdown | Different implementations of rendering operations |
+| What products does one format need? | `HeadingRenderer`, `TableRenderer`, `ChartRenderer` | Product types belonging to the same family |
+| How does a suite stay in the same format? | HTML heading + HTML table + HTML chart | Invariant a concrete factory must uphold |
 
-Nếu không phân biệt các câu hỏi, thiết kế có thể bị ghép cứng:
+Without distinguishing these questions, the design can become rigidly combined:
 
 ```text
 SalesHtmlReport
@@ -36,20 +36,20 @@ InventoryHtmlReport
 InventoryMarkdownReport
 ```
 
-Khi bổ sung loại báo cáo `AuditReport` và định dạng PDF, số tổ hợp lớp có nguy cơ tăng theo tích của hai chiều. Với `N` loại báo cáo và `M` định dạng, một thiết kế tạo class riêng cho mọi cặp có thể cần tới **N × M** class dạng kết hợp. Đây là minh họa về độ phức tạp tiềm tàng, không phải công thức bắt buộc cho mọi ứng dụng.
+When adding an `AuditReport` type and PDF format, the number of class combinations risks growing as the product of the two axes. With `N` report types and `M` formats, a design creating a separate class for every pair can require up to **N × M** combination classes. This illustrates potential complexity, not a mandatory formula for every application.
 
-Vấn đề có hai lớp:
+The problem has two layers:
 
-- **Bridge** xử lý sự kết hợp giữa **loại báo cáo** và **cách render**.
-- **Abstract Factory** xử lý việc khởi tạo **bộ renderer văn bản, bảng, biểu đồ** thuộc cùng một định dạng.
+- **Bridge** handles the combination between **report type** and **rendering approach**.
+- **Abstract Factory** handles instantiating **the suite of heading, table, and chart renderers** belonging to the same format.
 
-## 3. Bridge: hai hệ phân cấp thay đổi độc lập
+## 3. Bridge: Two Hierarchies Varying Independently
 
-Trong thiết kế Bridge:
+In a Bridge design:
 
-- Phía **abstraction** là `Report` cùng các lớp mở rộng như `SalesReport` và `InventoryReport`.
-- Phía **implementation** là `ReportRenderer` cùng các cách triển khai `HtmlRenderer` và `MarkdownRenderer`.
-- `Report` **giữ tham chiếu** đến `ReportRenderer` và ủy quyền các thao tác trình bày cho nó.
+- The **abstraction** side is `Report` along with extensions such as `SalesReport` and `InventoryReport`.
+- The **implementation** side is `ReportRenderer` along with implementations `HtmlRenderer` and `MarkdownRenderer`.
+- `Report` **holds a reference** to `ReportRenderer` and delegates presentation operations to it.
 
 ```mermaid
 classDiagram
@@ -71,26 +71,26 @@ classDiagram
 
     Report <|-- SalesReport
     Report <|-- InventoryReport
-    Report o--> ReportRenderer : giữ tham chiếu
+    Report o--> ReportRenderer : holds reference
     ReportRenderer <|.. HtmlRenderer
     ReportRenderer <|.. MarkdownRenderer
 ```
 
-Với cách này, ta có thể kết hợp `SalesReport` với `HtmlRenderer`, hoặc chính `SalesReport` đó với `MarkdownRenderer`. Khi thêm `AuditReport`, nó sử dụng interface `ReportRenderer` có sẵn. Khi thêm `PdfRenderer` đáp ứng đầy đủ hợp đồng, các loại báo cáo hiện có có thể dùng nó mà không cần tạo `SalesPdfReport`, `InventoryPdfReport`.
+This way, we can pair `SalesReport` with `HtmlRenderer`, or the very same `SalesReport` with `MarkdownRenderer`. When adding `AuditReport`, it uses the existing `ReportRenderer` interface. When adding a `PdfRenderer` that fulfills the contract completely, existing report types can use it without creating `SalesPdfReport` or `InventoryPdfReport`.
 
-**Giới hạn của Bridge:** nếu ta thêm phương thức mới vào interface `ReportRenderer`, ví dụ `renderMap(...)`, mọi implementation liên quan có thể phải được cập nhật. Bridge giúp tách **hai hệ phân cấp**, không có nghĩa là mọi thay đổi đều không ảnh hưởng các lớp cũ.
+**Limitation of Bridge:** if we add a new method to the `ReportRenderer` interface, such as `renderMap(...)`, all relevant implementations may have to be updated. Bridge decouples **two hierarchies**; it does not mean no change will ever affect existing classes.
 
-### Dấu hiệu ưu tiên Bridge
+### Signs That Favor Bridge
 
-Một dấu hiệu mạnh là mã có những tổ hợp biểu diễn cùng một chức năng ở nhiều cách triển khai: `LightDesktopDialog`, `DarkDesktopDialog`, `LightMobileDialog`, `DarkMobileDialog` hoặc `SalesHtmlReport`, `SalesPdfReport`, `InventoryHtmlReport`, `InventoryPdfReport`. Khi đó hãy hỏi: **có hai chiều biến thiên tương đối độc lập mà ta đang ghép thành lớp con theo từng cặp không?**
+A strong sign is code containing combinations representing the same feature across multiple implementations: `LightDesktopDialog`, `DarkDesktopDialog`, `LightMobileDialog`, `DarkMobileDialog`, or `SalesHtmlReport`, `SalesPdfReport`, `InventoryHtmlReport`, `InventoryPdfReport`. When you see this, ask: **are there two relatively independent axes of variation that we are combining into subclasses pair by pair?**
 
-Nếu có, Bridge cho phép mỗi chiều mở rộng trong cấu trúc riêng, kết nối chúng bằng composition.
+If yes, Bridge lets each axis grow in its own structure, connecting them via composition.
 
-## 4. Ví dụ Bridge bằng Java 17: loại báo cáo × định dạng
+## 4. Java 17 Bridge Example: Report Type × Format
 
-Ví dụ dưới đây có thể chạy độc lập. Hai báo cáo dùng chung hai implementation renderer. Đầu vào gồm nhãn và số lượng; đầu ra là chuỗi HTML hoặc Markdown để dễ quan sát.
+The example below can run standalone. Two reports share two renderer implementations. Input consists of labels and counts; output is an HTML or Markdown string for easy inspection.
 
-Lưu thành `ReportBridgeDemo.java`:
+Save as `ReportBridgeDemo.java`:
 
 ```java
 import java.util.List;
@@ -101,23 +101,23 @@ public final class ReportBridgeDemo {
 
     private ReportBridgeDemo() {}
 
-    // Dữ liệu không phụ thuộc HTML/Markdown.
+    // Data independent of HTML/Markdown.
     record Metric(String label, int value) {
         Metric {
             if (label == null || label.isBlank()) {
                 throw new IllegalArgumentException(
-                    "Metric label không được rỗng"
+                    "Metric label must not be blank"
                 );
             }
             if (value < 0) {
                 throw new IllegalArgumentException(
-                    "Metric value không được âm"
+                    "Metric value must not be negative"
                 );
             }
         }
     }
 
-    // Implementation side của Bridge.
+    // Implementation side of Bridge.
     interface ReportRenderer {
         String heading(String title);
         String table(List<Metric> metrics);
@@ -141,8 +141,8 @@ public final class ReportBridgeDemo {
         @Override
         public String table(List<Metric> metrics) {
             StringBuilder out = new StringBuilder(
-                "<table><thead><tr><th>Nhãn</th>"
-                    + "<th>Giá trị</th></tr></thead><tbody>"
+                "<table><thead><tr><th>Label</th>"
+                    + "<th>Value</th></tr></thead><tbody>"
             );
             for (Metric metric : metrics) {
                 out.append("<tr><td>")
@@ -157,9 +157,9 @@ public final class ReportBridgeDemo {
         @Override
         public String document(String... parts) {
             return "<!doctype html>\n"
-                + "<html lang=\"vi\"><head>"
+                + "<html lang=\"en\"><head>"
                 + "<meta charset=\"UTF-8\">"
-                + "<title>Báo cáo</title></head><body>\n"
+                + "<title>Report</title></head><body>\n"
                 + String.join("\n", parts)
                 + "\n</body></html>";
         }
@@ -167,7 +167,7 @@ public final class ReportBridgeDemo {
 
     static final class MarkdownRenderer implements ReportRenderer {
 
-        // Ví dụ tối giản: escape Markdown thường gặp.
+        // Minimal example: escapes common Markdown characters.
         private static String escape(String value) {
             return value.replace("\\", "\\\\")
                 .replace("*", "\\*")
@@ -194,7 +194,7 @@ public final class ReportBridgeDemo {
         @Override
         public String table(List<Metric> metrics) {
             StringBuilder out = new StringBuilder(
-                "| Nhãn | Giá trị |\n"
+                "| Label | Value |\n"
                     + "| --- | ---: |\n"
             );
             for (Metric metric : metrics) {
@@ -213,7 +213,7 @@ public final class ReportBridgeDemo {
         }
     }
 
-    // Abstraction side của Bridge.
+    // Abstraction side of Bridge.
     static abstract class Report {
         protected final ReportRenderer renderer;
 
@@ -235,11 +235,11 @@ public final class ReportBridgeDemo {
         @Override
         String generate() {
             List<Metric> sales = List.of(
-                new Metric("Tháng 1", 42),
-                new Metric("Tháng 2", 55)
+                new Metric("January", 42),
+                new Metric("February", 55)
             );
             return renderer.document(
-                renderer.heading("Báo cáo bán hàng"),
+                renderer.heading("Sales Report"),
                 renderer.table(sales)
             );
         }
@@ -254,28 +254,28 @@ public final class ReportBridgeDemo {
         @Override
         String generate() {
             List<Metric> inventory = List.of(
-                new Metric("Sản phẩm A", 12),
-                new Metric("Sản phẩm B", 7)
+                new Metric("Product A", 12),
+                new Metric("Product B", 7)
             );
             return renderer.document(
-                renderer.heading("Báo cáo tồn kho"),
+                renderer.heading("Inventory Report"),
                 renderer.table(inventory)
             );
         }
     }
 
-    // Composition root quyết định implementation renderer.
+    // Composition root chooses the renderer implementation.
     static ReportRenderer selectRenderer(String rawFormat) {
         if (rawFormat == null || rawFormat.isBlank()) {
             throw new IllegalArgumentException(
-                "format phải là html hoặc markdown"
+                "format must be html or markdown"
             );
         }
         return switch (rawFormat.strip().toLowerCase(Locale.ROOT)) {
             case "html" -> new HtmlRenderer();
             case "markdown" -> new MarkdownRenderer();
             default -> throw new IllegalArgumentException(
-                "Định dạng không hỗ trợ: " + rawFormat
+                "Unsupported format: " + rawFormat
             );
         };
     }
@@ -283,7 +283,7 @@ public final class ReportBridgeDemo {
     public static void main(String[] args) {
         if (args.length > 1) {
             throw new IllegalArgumentException(
-                "Cú pháp: java ReportBridgeDemo [html|markdown]"
+                "Usage: java ReportBridgeDemo [html|markdown]"
             );
         }
         ReportRenderer renderer = selectRenderer(
@@ -299,59 +299,59 @@ public final class ReportBridgeDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 ReportBridgeDemo.java
 java ReportBridgeDemo markdown
 ```
 
-Đầu ra dự kiến, rút gọn:
+Expected output, abbreviated:
 
 ```markdown
-# Báo cáo bán hàng
+# Sales Report
 
-| Nhãn | Giá trị |
+| Label | Value |
 | --- | ---: |
-| Tháng 1 | 42 |
-| Tháng 2 | 55 |
+| January | 42 |
+| February | 55 |
 
-# Báo cáo tồn kho
+# Inventory Report
 
-| Nhãn | Giá trị |
+| Label | Value |
 | --- | ---: |
-| Sản phẩm A | 12 |
-| Sản phẩm B | 7 |
+| Product A | 12 |
+| Product B | 7 |
 ```
 
-Chạy `java ReportBridgeDemo html` sẽ tạo hai tài liệu HTML dưới dạng chuỗi. Trong ví dụ, chúng được in liên tiếp ra terminal để tiện quan sát; sản phẩm thực có thể ghi mỗi báo cáo vào một tệp hoặc trả về hai chuỗi độc lập qua API.
+Running `java ReportBridgeDemo html` produces two HTML documents as strings. In the example, they are printed consecutively to the terminal for convenience; a real product could write each report to a file or return two independent strings via an API.
 
-### Điều gì thật sự thay đổi khi thêm một chiều?
+### What Actually Changes When Adding Along One Axis?
 
-| Yêu cầu mới | Nơi sửa/thêm | Những phần thường giữ nguyên |
+| New requirement | Where to edit/add | Parts that usually remain unchanged |
 | --- | --- | --- |
-| Thêm `AuditReport` | Tạo lớp mới kế thừa `Report` | `HtmlRenderer`, `MarkdownRenderer` |
-| Thêm định dạng PDF | Tạo implementation `PdfRenderer` đáp ứng `ReportRenderer`; cập nhật nơi chọn | `SalesReport`, `InventoryReport` |
-| Đổi quy tắc số liệu bán hàng | `SalesReport` và nguồn dữ liệu liên quan | Các renderer |
-| Đổi cú pháp bảng Markdown | `MarkdownRenderer` | Các loại báo cáo |
+| Add `AuditReport` | Create a new subclass of `Report` | `HtmlRenderer`, `MarkdownRenderer` |
+| Add PDF format | Create `PdfRenderer` implementing `ReportRenderer`; update selector | `SalesReport`, `InventoryReport` |
+| Change sales metrics rules | `SalesReport` and related data sources | Renderers |
+| Change Markdown table syntax | `MarkdownRenderer` | Report types |
 
-Bảng trên giả định interface `ReportRenderer` vẫn đủ khả năng diễn tả mọi báo cáo. Nếu một định dạng không hỗ trợ chức năng bắt buộc, cần thiết kế lại hợp đồng hoặc quy tắc chuyển đổi rõ ràng, không nên tự trả kết quả sai định dạng.
+The table above assumes the `ReportRenderer` interface remains expressive enough for all reports. If a format cannot support a mandatory feature, redesign the contract or explicit conversion rules rather than silently returning malformed output.
 
-### Tại sao đây là Bridge?
+### Why Is This Bridge?
 
-Vì `SalesReport` và `InventoryReport` là **các abstraction nghiệp vụ**, còn `HtmlRenderer` và `MarkdownRenderer` là **các implementation thực thi thao tác trình bày**. Mỗi đối tượng `Report` giữ tham chiếu đến `ReportRenderer` được truyền vào constructor. Cả hai hệ phân cấp mở rộng độc lập mà không sinh lớp con cho từng cặp.
+Because `SalesReport` and `InventoryReport` are **domain abstractions**, while `HtmlRenderer` and `MarkdownRenderer` are **implementations executing presentation operations**. Each `Report` object holds a reference to a `ReportRenderer` passed into its constructor. Both hierarchies expand independently without spawning subclasses per pair.
 
-Đoạn `selectRenderer` chỉ là **cách chọn implementation tại composition root**, không biến mã này thành Abstract Factory. Nó trả về một loại đối tượng là `ReportRenderer`; chưa hề có một họ sản phẩm gồm nhiều loại renderer được tạo ra đồng thời.
+The `selectRenderer` method is merely **a way to choose the implementation at the composition root**, not something that turns this code into Abstract Factory. It returns a single object type, `ReportRenderer`; there is no product family comprising multiple renderer types created together.
 
-## 5. Abstract Factory: tạo một họ sản phẩm cho cùng định dạng
+## 5. Abstract Factory: Creating a Product Family for the Same Format
 
-Giờ xem lại một **bài toán khác nằm trong cùng hệ thống**: bộ xuất HTML cần ba thành phần tương thích:
+Now revisit a **different problem within the same system**: the HTML exporter needs three compatible components:
 
-- `HeadingRenderer` để xuất tiêu đề HTML.
-- `TableRenderer` để xuất bảng HTML.
-- `ChartRenderer` để xuất biểu đồ HTML.
+- `HeadingRenderer` to output HTML headings.
+- `TableRenderer` to output HTML tables.
+- `ChartRenderer` to output HTML charts.
 
-Định dạng Markdown cũng cần ba loại renderer tương ứng. Những thành phần này là **các loại sản phẩm khác nhau** và phải thống nhất định dạng.
+The Markdown format also needs three corresponding renderer types. These components are **different product types** and must align on the same format.
 
 ```mermaid
 classDiagram
@@ -383,10 +383,10 @@ classDiagram
     DocumentFactory ..> ChartRenderer : creates
 ```
 
-Một hợp đồng tối thiểu có dạng:
+A minimal contract looks like this:
 
 ```java
-// Phác thảo Abstract Factory; đặt trong ứng dụng có kiểu Metric.
+// Abstract Factory sketch; place in an application with the Metric type.
 interface HeadingRenderer {
     String render(String title);
 }
@@ -406,10 +406,10 @@ interface DocumentFactory {
 }
 ```
 
-Một concrete factory có thể triển khai:
+A concrete factory can implement it as:
 
 ```java
-// Đoạn minh họa cấu trúc, không phải chương trình độc lập.
+// Structural illustration snippet, not a standalone program.
 final class HtmlDocumentFactory implements DocumentFactory {
     @Override
     public HeadingRenderer createHeading() {
@@ -428,49 +428,49 @@ final class HtmlDocumentFactory implements DocumentFactory {
 }
 ```
 
-Ở đây, `HtmlHeadingRenderer`, `HtmlTableRenderer` và `HtmlChartRenderer` là **ba concrete product cùng họ**. `MarkdownDocumentFactory` sẽ tạo ba concrete product Markdown tương ứng. Client dùng `DocumentFactory` để lấy trọn bộ.
+Here, `HtmlHeadingRenderer`, `HtmlTableRenderer`, and `HtmlChartRenderer` are **three concrete products in the same family**. `MarkdownDocumentFactory` will create three corresponding Markdown concrete products. Clients use `DocumentFactory` to obtain the complete suite.
 
-**Mục tiêu chính của Abstract Factory:** giữ mã sử dụng không cần gọi trực tiếp `new HtmlHeadingRenderer()` và không phải tự quyết định định dạng cho từng sản phẩm. Một factory được chọn đúng sẽ gom quyết định tạo **cả bộ tương thích** về một nơi.
+**Primary goal of Abstract Factory:** keep calling code from directly calling `new HtmlHeadingRenderer()` and deciding the format per product. One properly chosen factory consolidates the decision to create the **entire compatible suite** into one place.
 
-Cần lưu ý rằng **Abstract Factory không tự tạo ra hai hệ phân cấp độc lập kiểu Bridge**. Nó chủ yếu tổ chức cách tạo các sản phẩm. Việc tạo factory cụ thể từ cấu hình bằng một `switch` là một bước khác; interface factory không tự xác định cách triển khai sẽ được chọn.
+Note that **Abstract Factory does not by itself create two independent hierarchies like Bridge**. It primarily organizes how products are created. Instantiating a concrete factory from configuration via a `switch` is a separate step; the factory interface itself does not dictate how implementations are selected.
 
-### Câu hỏi giúp nhận diện Abstract Factory
+### Questions to Help Identify Abstract Factory
 
-- Có **nhiều loại sản phẩm khác nhau** cần được tạo cùng nhau không?
-- Các sản phẩm có cần tuân theo cùng một biến thể, nền tảng, nhà cung cấp hoặc chủ đề không?
-- Client có lặp các câu `new Html...`, `new Markdown...` và dễ trộn hai họ không?
-- Khi thêm một **họ mới**, có thể thêm một concrete factory thay vì sửa mọi client không?
+- Are there **multiple distinct product types** that must be created together?
+- Must the products conform to the same variant, platform, provider, or theme?
+- Does the client repeat calls like `new Html...` and `new Markdown...`, risking mixing two families?
+- When adding a **new family**, can you add a concrete factory instead of modifying every client?
 
-Nếu câu trả lời phần lớn là có, Abstract Factory là ứng viên đáng cân nhắc.
+If most answers are yes, Abstract Factory is a strong candidate.
 
-## 6. So sánh trực tiếp theo mục tiêu và trục biến thiên
+## 6. Direct Comparison by Goal and Axis of Variation
 
-| Tiêu chí | Abstract Factory | Bridge |
+| Criterion | Abstract Factory | Bridge |
 | --- | --- | --- |
-| Nhóm mẫu | **Creational** — khởi tạo | **Structural** — cấu trúc |
-| Vấn đề chính | Chọn và tạo **các sản phẩm liên quan** thuộc một họ | Tránh ghép cứng **abstraction** với một **implementation** |
-| Đơn vị thay đổi trọng tâm | **Họ sản phẩm**: HTML/Markdown với heading, table, chart | **Hai hệ phân cấp**: loại báo cáo và cách render |
-| Interface trung tâm | `DocumentFactory` với nhiều phương thức `createX()` | `ReportRenderer` được `Report` giữ tham chiếu |
-| Client làm gì? | Yêu cầu factory tạo sản phẩm và dùng chúng qua interface | Giữ hoặc nhận implementation rồi ủy quyền thao tác |
-| Mở rộng thuận lợi | Thêm **họ sản phẩm** mới khi các loại sản phẩm ổn định | Thêm abstraction mới hoặc implementation mới khi hợp đồng ổn định |
-| Thay đổi tốn công | Thêm loại sản phẩm mới có thể phải sửa **mọi concrete factory** | Thêm phương thức vào implementation interface có thể phải sửa **mọi implementation** |
-| Có bắt buộc nhiều lớp con abstraction không? | Không | Không bắt buộc nhiều lớp con, nhưng tách hai chiều là mục đích thiết kế |
-| Có bắt buộc tạo nhiều sản phẩm khác loại không? | Đó là ý nghĩa đặc trưng của mẫu | Không; implementation có thể là một đối tượng duy nhất |
-| Thay đổi runtime | Có thể đổi factory hoặc tạo họ mới tại điểm cấu hình; cần chú ý vòng đời sản phẩm đã tạo | Có thể truyền hoặc thay implementation tùy thiết kế vòng đời của abstraction |
-| Rủi ro thường gặp | Factory tạo nhầm sản phẩm khác họ, interface quá rộng | Phân vai abstraction/implementation không rõ, interface implementation phình to |
+| Pattern category | **Creational** | **Structural** |
+| Primary problem | Select and create **related products** belonging to one family | Avoid tightly coupling an **abstraction** to a specific **implementation** |
+| Central unit of change | **Product family**: HTML/Markdown with heading, table, chart | **Two hierarchies**: report types and rendering approaches |
+| Central interface | `DocumentFactory` with multiple `createX()` methods | `ReportRenderer` referenced by `Report` |
+| What does the client do? | Asks the factory to create products and uses them via interfaces | Holds or receives an implementation and delegates operations |
+| Easy extension | Adding a new **product family** when product types are stable | Adding a new abstraction or new implementation when the contract is stable |
+| Costly change | Adding a new product type may require editing **every concrete factory** | Adding a method to the implementation interface may require editing **every implementation** |
+| Requires multiple abstraction subclasses? | No | Not strictly required, though separating two axes is the design goal |
+| Requires creating multiple distinct product types? | That is the defining intent of the pattern | No; the implementation can be a single object |
+| Runtime swapping | Can swap factory or build a new family at configuration time; watch lifecycle of already created products | Can pass or swap the implementation depending on the abstraction's lifecycle design |
+| Common risks | Factory creates wrong-family product, overly broad interface | Unclear split between abstraction and implementation, bloated implementation interface |
 
-**Hai mẫu không được phân biệt chỉ bằng việc có interface hay dependency injection.** Cả hai đều có thể dùng interface và constructor injection. Hãy nhìn vào **lý do tồn tại của interface**: nó dùng để *tạo một họ sản phẩm* hay dùng để *ủy quyền một nhánh triển khai từ abstraction*?
+**The two patterns are not distinguished merely by having interfaces or dependency injection.** Both can use interfaces and constructor injection. Look at **why the interface exists**: is it to *create a product family*, or to *delegate an implementation branch from an abstraction*?
 
-## 7. Khi hai mẫu phối hợp trong cùng một hệ thống
+## 7. When Both Patterns Collaborate in the Same System
 
-Một hệ thống báo cáo có thể dùng cả hai vì hai mẫu giải quyết **hai cấp độ lựa chọn khác nhau**:
+A reporting system can use both because the two patterns address **two different levels of choice**:
 
-1. **Bridge**: `SalesReport` và `InventoryReport` sử dụng một `ReportRenderer` được cấp từ bên ngoài.
-2. **Abstract Factory**: implementation `ReportRenderer` sử dụng `DocumentFactory` để tạo `HeadingRenderer`, `TableRenderer` và `ChartRenderer` cùng định dạng.
+1. **Bridge**: `SalesReport` and `InventoryReport` use an externally supplied `ReportRenderer`.
+2. **Abstract Factory**: the `ReportRenderer` implementation uses `DocumentFactory` to create `HeadingRenderer`, `TableRenderer`, and `ChartRenderer` of the same format.
 
 ```mermaid
 flowchart TD
-    CONFIG["Cấu hình: html hoặc markdown"] --> SELECT["Chọn DocumentFactory"]
+    CONFIG["Config: html or markdown"] --> SELECT["Select DocumentFactory"]
     SELECT --> HTML["HtmlDocumentFactory"]
     SELECT --> MD["MarkdownDocumentFactory"]
     HTML --> ADAPTER["FactoryBackedReportRenderer"]
@@ -482,11 +482,11 @@ flowchart TD
     ADAPTER --> CHART["ChartRenderer"]
 ```
 
-Một adapter nối hai mẫu có thể có giao diện khái niệm như sau:
+An adapter bridging the two patterns can have a conceptual interface like:
 
 ```java
-// Phác thảo phối hợp, dựa trên các interface đã giới thiệu.
-// Chỉ có thể biên dịch sau khi đặt các kiểu vào đúng package/phạm vi.
+// Coordination sketch, based on the interfaces introduced earlier.
+// Compiles only after placing the types in the proper package/scope.
 final class FactoryBackedReportRenderer implements ReportRenderer {
     private final DocumentFactory family;
 
@@ -506,58 +506,58 @@ final class FactoryBackedReportRenderer implements ReportRenderer {
 
     @Override
     public String document(String... parts) {
-        // Cần chính sách ghép tài liệu theo định dạng thực tế.
+        // Needs a document-assembly policy matching the actual format.
         return String.join("\n", parts);
     }
 }
 ```
 
-Đây là **phác thảo thiết kế**, không phải một triển khai xuất tài liệu hoàn chỉnh. Với HTML, cần cấu trúc tài liệu có thể chứa `<html>`/`<body>` và escape đúng ngữ cảnh; với PDF, định dạng nhị phân cần context và cơ chế ghi khác chuỗi. Thực tế có thể bổ sung **DocumentAssembler** làm một abstract product của họ, hoặc tổ chức cả quá trình xuất tài liệu trong implementation renderer. Không nên ghép chuỗi giống nhau cho mọi định dạng khi hợp đồng định dạng khác nhau.
+This is a **design sketch**, not a complete document-exporting implementation. For HTML, document structure may need `<html>`/`<body>` tags and context-aware escaping; for PDF, a binary format needs a context and writing mechanism different from plain strings. In practice, you can add a **DocumentAssembler** as an abstract product in the family, or organize the entire document-export process inside the renderer implementation. Avoid joining strings identically across all formats when format contracts differ.
 
-Việc `FactoryBackedReportRenderer` là **adapter hỗ trợ Bridge** không khiến nó trở thành một Abstract Factory: adapter này ủy quyền thao tác cho các renderer. Abstract Factory vẫn là `DocumentFactory`, vì nhiệm vụ của nó là **tạo các thành phần thuộc cùng một họ**.
+That `FactoryBackedReportRenderer` is a **Bridge-supporting adapter** does not make it an Abstract Factory: this adapter delegates operations to renderers. The Abstract Factory remains `DocumentFactory`, because its job is **creating components belonging to the same family**.
 
-Nếu implementation quá đơn giản và chỉ cần một renderer có các phương thức `heading`, `table`, `document` như mục 4, thì không nhất thiết phải thêm `DocumentFactory`. Hai mẫu chỉ nên phối hợp khi tính phức tạp của các **loại sản phẩm liên quan** thực sự biện minh cho số lớp bổ sung.
+If the implementation is simple and only needs a single renderer with `heading`, `table`, and `document` methods as in section 4, there is no need to add `DocumentFactory`. Combine the two patterns only when the complexity of **related product types** genuinely justifies the extra classes.
 
-## 8. Phân biệt với thiết kế chỉ có một chiều thay đổi
+## 8. Distinguishing from Single-Axis Designs
 
-Không phải ứng dụng nào có hai giá trị cấu hình cũng cần Bridge hoặc Abstract Factory:
+Not every application with two configuration values needs Bridge or Abstract Factory:
 
-| Tình huống | Lựa chọn hợp lý để cân nhắc |
+| Scenario | Reasonable option to consider |
 | --- | --- |
-| Chỉ đổi màu, font, khoảng cách của một màn hình | Đối tượng `ThemeConfig` hoặc cấu hình dữ liệu có thể đủ |
-| Chỉ có một loại đối tượng cần tạo theo tham số | Một factory đơn giản hoặc Factory Method có thể đủ |
-| Một thuật toán có thể thay thế, không có hai hệ phân cấp abstraction/implementation | Strategy có thể diễn đạt mục tiêu rõ hơn |
-| Nhiều loại abstraction cần dùng nhiều implementation độc lập | Bridge là ứng viên mạnh |
-| Mỗi biến thể cần một bộ nhiều sản phẩm có liên quan | Abstract Factory là ứng viên mạnh |
-| Có cả hai nhu cầu ở hai cấp cấu trúc khác nhau | Kết hợp Bridge và Abstract Factory khi đáng giá |
+| Only changing colors, fonts, and spacing of one screen | A `ThemeConfig` object or data configuration may suffice |
+| Only one object type to create based on a parameter | A simple factory or Factory Method may suffice |
+| One interchangeable algorithm, no two abstraction/implementation hierarchies | Strategy may express the intent more clearly |
+| Multiple abstraction types needing multiple independent implementations | Bridge is a strong candidate |
+| Each variant needs a suite of multiple related products | Abstract Factory is a strong candidate |
+| Both needs exist at two different structural levels | Combine Bridge and Abstract Factory when worthwhile |
 
-Bridge và Strategy có thể cùng **truyền một interface triển khai vào một đối tượng**. Khác biệt nằm ở mục đích thiết kế: Bridge nhấn mạnh **tách hai hệ phân cấp abstraction/implementation để mở rộng độc lập**; Strategy nhấn mạnh **thay đổi thuật toán/hành vi có thể hoán đổi**. Trong một mã nguồn nhỏ, cấu trúc có thể giống nhau đến mức việc gọi tên mẫu tùy vào vấn đề cần giải quyết. Không cần áp đặt một nhãn nếu một interface đơn giản đã đủ rõ.
+Bridge and Strategy can both **pass an implementation interface into an object**. The difference lies in design intent: Bridge emphasizes **decoupling two hierarchies (abstraction/implementation) so they can extend independently**; Strategy emphasizes **swapping an algorithm/behavior**. In a small codebase, the structure can look identical enough that naming the pattern depends on the problem being solved. There is no need to force a label when a simple interface is already clear.
 
-### Cẩn trọng với “thay đổi độc lập”
+### Be Careful About "Independent Change"
 
-Trong Bridge, “độc lập” có nghĩa **thêm biến thể trên một phía thường không buộc sửa phía còn lại khi hợp đồng còn phù hợp**. Nó không bảo đảm mọi cặp tổ hợp đều có ý nghĩa hoặc mọi implementation đều cung cấp năng lực giống nhau. Ví dụ, `AuditReport` cần chữ ký số nhưng `MarkdownRenderer` không hỗ trợ; khi đó cần:
+In Bridge, "independent" means **adding a variant on one side generally does not force editing the other side while the contract still fits**. It does not guarantee every pair combination makes sense or that every implementation provides identical capabilities. For example, `AuditReport` requires a digital signature, yet `MarkdownRenderer` does not support it; in that case you should:
 
-- Xác định chữ ký có phải yêu cầu bắt buộc đối với mọi báo cáo không.
-- Mở rộng hợp đồng implementation một cách có chủ đích hoặc tách interface theo khả năng.
-- Kiểm tra khả năng trước khi tạo báo cáo và xử lý tổ hợp không hợp lệ rõ ràng.
-- Tránh trả `null` hoặc âm thầm bỏ qua nội dung bắt buộc.
+- Determine whether signatures are a mandatory requirement for all reports.
+- Intentionally extend the implementation contract or split interfaces by capability.
+- Check capabilities before generating a report and handle invalid combinations explicitly.
+- Avoid returning `null` or silently dropping mandatory content.
 
-Abstract Factory cũng có ràng buộc tương tự: một concrete factory không nên tự trả sản phẩm khác họ để “chữa cháy” khi thiếu một loại sản phẩm.
+Abstract Factory carries a similar constraint: a concrete factory should not secretly return a product from another family as a "workaround" when one product type is missing.
 
-## 9. Kiểm thử giúp chứng minh hai trách nhiệm khác nhau
+## 9. Tests That Prove the Two Different Responsibilities
 
-Một bộ kiểm thử nên bảo vệ đúng đặc tính mà từng mẫu mang lại:
+A test suite should protect the exact properties each pattern provides:
 
-### Với Bridge
+### For Bridge
 
-Chạy cùng logic của từng `Report` với nhiều `ReportRenderer`:
+Run the same logic of each `Report` with multiple `ReportRenderer` implementations:
 
-- `SalesReport` xuất được cả HTML và Markdown.
-- `InventoryReport` xuất được cả HTML và Markdown.
-- Giá trị dữ liệu không thay đổi khi đổi renderer.
-- Đổi `HtmlRenderer` sang `MarkdownRenderer` không cần sửa mã nghiệp vụ của hai lớp báo cáo.
+- `SalesReport` exports both HTML and Markdown.
+- `InventoryReport` exports both HTML and Markdown.
+- Data values do not change when switching renderers.
+- Switching from `HtmlRenderer` to `MarkdownRenderer` requires no edits to the business logic of either report class.
 
-Một ví dụ JUnit Jupiter 5 cho chương trình `ReportBridgeDemo`:
+A JUnit Jupiter 5 example for `ReportBridgeDemo`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -590,55 +590,55 @@ class ReportBridgeDemoTest {
 }
 ```
 
-Đây là test minh họa: trong ứng dụng thực cần kiểm tra thêm cú pháp và dữ liệu định dạng bằng parser hoặc phép so sánh có cấu trúc, thay vì chỉ tìm chuỗi số. Với nhiều dữ liệu phức tạp, nên kiểm tra cả nhãn, số lượng hàng và hành vi lỗi.
+This is an illustrative test: in a real application, you should also verify syntax and formatted data using a parser or structured comparison rather than just searching for number strings. With richer data, check labels, row counts, and error behavior as well.
 
-### Với Abstract Factory
+### For Abstract Factory
 
-Tạo hợp đồng kiểm thử chạy trên mọi concrete factory:
+Create contract tests that run against every concrete factory:
 
-- `createHeading()`, `createTable()`, `createChart()` trả sản phẩm khác `null` và có khả năng render theo hợp đồng.
-- Các sản phẩm do cùng một factory tạo ra có **cùng định dạng**, không trộn HTML với Markdown.
-- Thêm một factory PDF khiến toàn bộ contract test chạy lại trên họ PDF.
-- Nếu một định dạng không hỗ trợ sản phẩm bắt buộc, lỗi được công bố và kiểm thử rõ ràng; không tạo sản phẩm giả hoặc trả `null` ngoài hợp đồng.
+- `createHeading()`, `createTable()`, and `createChart()` return non-`null` products capable of rendering per the contract.
+- Products created by the same factory share **the same format**, without mixing HTML and Markdown.
+- Adding a PDF factory runs the entire contract test suite against the PDF family.
+- If a format does not support a mandatory product, the failure is declared and tested explicitly rather than creating a fake product or returning `null` outside the contract.
 
-Khi một `DocumentFactory` có sản phẩm mang trạng thái, test nên tạo mới factory và các sản phẩm ở mỗi lượt để không chia sẻ trạng thái ngoài ý muốn.
+When a `DocumentFactory` produces stateful products, tests should create a fresh factory and fresh products on each run so state is not shared inadvertently.
 
-## 10. Quy trình chọn mẫu khi thiết kế một tính năng mới
+## 10. Pattern Selection Workflow When Designing a New Feature
 
-Có thể dùng quy trình sau khi phân tích yêu cầu:
+You can use this workflow when analyzing requirements:
 
-1. **Liệt kê những gì có thể thay đổi.** Trong hệ thống báo cáo: loại báo cáo, định dạng tài liệu, các loại thành phần render.
-2. **Nhóm các thay đổi liên quan.** Loại báo cáo là một chiều nghiệp vụ; định dạng là một chiều trình bày. Heading/table/chart là các loại sản phẩm cần nhất quán trong một định dạng.
-3. **Kiểm tra số lượng hệ phân cấp.** Nếu mỗi loại báo cáo phải có một class riêng cho mỗi định dạng, cân nhắc Bridge để kết hợp hai hệ phân cấp thay vì tạo class tổ hợp.
-4. **Kiểm tra nhu cầu tạo họ sản phẩm.** Nếu HTML và Markdown đều yêu cầu nhiều renderer riêng và client phải tạo đúng bộ, cân nhắc Abstract Factory.
-5. **Xác định hợp đồng ổn định.** Bridge cần interface implementation đủ cho các abstraction; Abstract Factory cần interface tạo đủ các loại sản phẩm yêu cầu.
-6. **Đặt quyết định cấu hình ở ranh giới khởi tạo.** Chọn renderer hoặc concrete factory một lần cho một phiên sử dụng phù hợp; inject dependency vào client.
-7. **Thử hai thay đổi giả định.** Thêm loại báo cáo mới, rồi thêm định dạng mới. Ghi lại lớp nào phải sửa. Nếu thay đổi lan qua nhiều client, xem lại ranh giới abstraction.
-8. **Thử một trường hợp không tương thích.** Ví dụ Markdown không hỗ trợ biểu đồ bắt buộc. Thiết kế phải nêu cách báo lỗi hoặc cách biểu diễn thay thế được chấp nhận.
-9. **Viết kiểm thử hành vi và cấu trúc quan sát được.** Chạy các báo cáo với nhiều renderer; kiểm tra các factory tạo bộ sản phẩm nhất quán.
+1. **List what can vary.** In the reporting system: report types, document formats, rendering component types.
+2. **Group related changes.** Report types are a business axis; formats are a presentation axis. Heading/table/chart are product types that must stay consistent within a format.
+3. **Check the number of hierarchies.** If every report type would need its own class for every format, consider Bridge to combine two hierarchies instead of creating combination classes.
+4. **Check the need for creating product families.** If HTML and Markdown each require multiple distinct renderers and clients must construct matching suites, consider Abstract Factory.
+5. **Define stable contracts.** Bridge needs an implementation interface sufficient for the abstractions; Abstract Factory needs a creation interface covering all required product types.
+6. **Place configuration decisions at the initialization boundary.** Select the renderer or concrete factory once for an appropriate scope; inject the dependency into the client.
+7. **Dry-run two hypothetical changes.** Add a new report type, then add a new format. Record which classes must change. If changes ripple across many clients, revisit abstraction boundaries.
+8. **Dry-run an incompatibility case.** For instance, Markdown does not support a mandatory chart. The design must specify how errors are reported or what alternative representation is acceptable.
+9. **Write tests for observable behavior and structure.** Run reports with multiple renderers; test that factories produce consistent product suites.
 
-## 11. Bài tập phân tích thiết kế
+## 11. Design Analysis Exercise
 
-Một ứng dụng quản trị cần hiển thị:
+An admin application needs to display:
 
-- Hai loại màn hình: `Dashboard` và `Settings`.
-- Hai nền tảng: `Desktop` và `Mobile`.
-- Trên mỗi nền tảng có một bộ widget liên quan: `Button`, `Checkbox` và `Dialog`.
+- Two screen types: `Dashboard` and `Settings`.
+- Two platforms: `Desktop` and `Mobile`.
+- On each platform, a suite of related widgets: `Button`, `Checkbox`, and `Dialog`.
 
-Hiện tại dự án có các lớp `DesktopDashboard`, `MobileDashboard`, `DesktopSettings`, `MobileSettings`; trong mỗi lớp lại dùng các câu `new DesktopButton()` hoặc `new MobileCheckbox()`.
+Currently the project has classes `DesktopDashboard`, `MobileDashboard`, `DesktopSettings`, `MobileSettings`; inside each class are statements like `new DesktopButton()` or `new MobileCheckbox()`.
 
-Hãy trả lời:
+Answer the following:
 
-1. Có mấy **chiều biến thiên**? Chiều nào tương ứng với **abstraction/implementation** theo Bridge?
-2. Vẽ sơ đồ Bridge gồm `Screen`, `Dashboard`, `Settings`, `PlatformRenderer`, `DesktopRenderer` và `MobileRenderer`.
-3. Đề xuất một Abstract Factory tạo trọn bộ `Button`, `Checkbox`, `Dialog` cho mỗi nền tảng.
-4. Tại điểm khởi tạo ứng dụng, nên quyết định nền tảng ở đâu để tránh mỗi màn hình tự đọc cấu hình?
-5. Nếu thêm `TabletRenderer` nhưng không thay đổi các loại màn hình, thành phần nào phải thêm/sửa? Nếu thêm `SearchScreen` nhưng giữ nguyên nền tảng, điều gì thay đổi?
-6. Nếu `MobileWidgetFactory` thiếu `Dialog` bắt buộc, nên giải quyết hợp đồng như thế nào để không trộn một `DesktopDialog` vào họ Mobile?
-7. Giải thích khi nào **chỉ cần Bridge**, khi nào **chỉ cần Abstract Factory**, và khi nào kết hợp cả hai để giải quyết đúng yêu cầu.
+1. How many **axes of variation** exist? Which axis corresponds to **abstraction/implementation** in Bridge?
+2. Sketch a Bridge diagram containing `Screen`, `Dashboard`, `Settings`, `PlatformRenderer`, `DesktopRenderer`, and `MobileRenderer`.
+3. Propose an Abstract Factory creating the full suite of `Button`, `Checkbox`, and `Dialog` for each platform.
+4. At application startup, where should the platform be decided so each screen does not read configuration itself?
+5. If `TabletRenderer` is added without changing screen types, which components must be added/modified? If `SearchScreen` is added while keeping platforms unchanged, what changes?
+6. If `MobileWidgetFactory` lacks a required `Dialog`, how should the contract handle it without mixing a `DesktopDialog` into the Mobile family?
+7. Explain when **only Bridge** is needed, when **only Abstract Factory** is needed, and when combining both solves the requirement properly.
 
-**Gợi ý:** hãy tách *màn hình muốn làm gì* khỏi *nền tảng sẽ thực hiện thao tác đó như thế nào* để nhận diện Bridge; sau đó tách *các widget thuộc cùng nền tảng được tạo ra như thế nào* để nhận diện Abstract Factory. Hai câu hỏi này giải quyết các trách nhiệm khác nhau.
+**Hint:** Separate *what the screen wants to do* from *how the platform carries out that operation* to identify Bridge; then separate *how widgets belonging to the same platform are created* to identify Abstract Factory. These two questions address different responsibilities.
 
 ---
 
-**Ghi nhớ:** **Bridge** tách các chiều **abstraction và implementation** để mỗi phía phát triển độc lập qua composition. **Abstract Factory** tập trung việc **tạo các họ sản phẩm tương thích** mà client không biết lớp cụ thể. Chọn mẫu theo trục thay đổi thực tế; khi một hệ thống có cả hai nhu cầu, hai mẫu có thể phối hợp mà vẫn giữ trách nhiệm riêng.
+**Key Takeaway:** **Bridge** separates **abstraction and implementation** axes so each side evolves independently via composition. **Abstract Factory** centralizes **creating compatible product families** without clients knowing concrete classes. Choose patterns based on actual axes of change; when a system has both needs, the two patterns can collaborate while keeping their responsibilities distinct.

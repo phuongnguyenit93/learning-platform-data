@@ -1,445 +1,445 @@
-# Lập mục tiêu và phạm vi phiên kiểm thử khám phá
+# Defining Goals and Scope for Exploratory Testing Sessions
 
-Trong chiến lược kiểm thử `VALIDATION_TESTING_STRATEGY`, kiểm thử khám phá (exploratory testing) giúp nhóm tìm hiểu sản phẩm, thiết kế thử nghiệm và thực hiện kiểm tra đồng thời dựa trên những gì vừa quan sát được. Hoạt động này đặc biệt hữu ích khi yêu cầu chưa bao quát mọi tình huống, sản phẩm có nhiều trạng thái, hành vi phụ thuộc vào dữ liệu hoặc nhóm cần tìm những vấn đề khó dự đoán bằng kịch bản viết sẵn.
+In the `VALIDATION_TESTING_STRATEGY` testing strategy, exploratory testing helps the team learn about the product, design experiments, and execute checks simultaneously based on what has just been observed. This activity is especially useful when requirements do not cover every situation, the product has many states, behavior depends on data, or the team needs to find issues that are hard to predict with pre-written scripts.
 
-Một phiên khám phá có hiệu quả cần có **mục tiêu rõ ràng và phạm vi đủ cụ thể**. Nếu chỉ mở ứng dụng rồi thao tác tùy ý, nhóm có thể bỏ sót rủi ro quan trọng, lặp lại việc đã làm hoặc không giải thích được kết quả. Nếu kịch bản quy định sẵn từng bước và kết quả đến mức người kiểm thử chỉ làm theo, hoạt động lại mất đi khả năng học hỏi và điều chỉnh của kiểm thử khám phá. Cần xác định hướng tìm hiểu, ranh giới, thời lượng và bằng chứng cần ghi nhận, đồng thời để người kiểm thử tự lựa chọn đường đi dựa trên quan sát.
+An effective exploratory session needs a **clear goal and sufficiently specific scope**. Simply opening the application and interacting randomly risks missing critical risks, repeating already-done work, or failing to explain the results. Conversely, if a script dictates every step and outcome to the point where the tester only follows instructions, the activity loses the learning and adaptation capabilities of exploratory testing. You need to define the direction of investigation, boundaries, duration, and evidence to record, while leaving the tester free to choose paths based on observations.
 
-## 1. Phiên kiểm thử khám phá là gì?
+## 1. What is an exploratory testing session?
 
-Kiểm thử khám phá là cách tiếp cận trong đó người kiểm thử liên tục kết hợp ba hoạt động:
+Exploratory testing is an approach in which the tester continuously combines three activities:
 
-- **Học hỏi:** tìm hiểu sản phẩm, quy tắc, trạng thái, dữ liệu và bối cảnh sử dụng.
-- **Thiết kế thử nghiệm:** hình thành câu hỏi, giả thuyết, dữ liệu và bước tiếp theo dựa trên hiểu biết hiện tại.
-- **Thực thi và quan sát:** tương tác với sản phẩm, so sánh kết quả, ghi nhận bất thường rồi điều chỉnh hướng khám phá.
+- **Learning:** understanding the product, rules, states, data, and usage context.
+- **Test design:** forming questions, hypotheses, data, and next steps based on current understanding.
+- **Execution and observation:** interacting with the product, comparing outcomes, recording anomalies, and adjusting the direction of exploration.
 
-Ba hoạt động diễn ra đan xen. Ví dụ, khi kiểm tra giỏ hàng, người kiểm thử nhận thấy số lượng sản phẩm thay đổi sau khi áp dụng mã giảm giá. Quan sát này gợi ra câu hỏi mới: mã giảm giá được tính lại thế nào khi số lượng giảm xuống dưới ngưỡng? Người kiểm thử có thể thay đổi dữ liệu, thử lại, kiểm tra trạng thái đơn và ghi nhận kết quả ngay trong phiên.
+These three activities intertwine. For example, while testing a shopping cart, a tester notices that item quantities change after applying a discount code. This observation raises a new question: how is the discount recalculated when the quantity drops below a threshold? The tester can alter the data, retry, inspect the order state, and record the outcome right within the session.
 
-Kiểm thử khám phá không có nghĩa là làm việc không có kế hoạch. Nhóm vẫn cần xác định mục tiêu, rủi ro, điều kiện và thời lượng. Điểm khác biệt là các trường hợp kiểm tra cụ thể được phát triển linh hoạt trong quá trình khám phá, thay vì toàn bộ đường đi đã được định trước.
+Exploratory testing does not mean working without a plan. The team still needs to define goals, risks, conditions, and duration. The difference is that concrete test cases evolve dynamically during exploration rather than having the entire path predetermined.
 
-## 2. Vì sao cần xác định mục tiêu và phạm vi?
+## 2. Why define goals and scope?
 
-Một phiên kiểm thử thường bị giới hạn bởi thời gian, môi trường và người thực hiện. Mục tiêu và phạm vi giúp nhóm dùng thời gian có chủ đích, tạo ra bằng chứng có thể chia sẻ và biết phần nào chưa được kiểm tra.
+A testing session is usually constrained by time, environment, and participants. Clear goals and scope help the team use time purposefully, produce shareable evidence, and know what remains untested.
 
-Mục tiêu rõ giúp trả lời:
+A clear goal helps answer:
 
-- Vấn đề, rủi ro hoặc giả định nào cần tìm hiểu?
-- Sau phiên này, nhóm cần biết thêm điều gì hoặc có thể đưa ra quyết định nào?
-- Những hành vi hay tình huống nào có khả năng bộc lộ lỗi quan trọng?
-- Bằng chứng nào cần ghi lại để người khác hiểu và tái hiện phát hiện?
+- What issue, risk, or assumption needs to be investigated?
+- After this session, what new knowledge should the team gain or what decision can it make?
+- Which behaviors or scenarios are likely to expose significant defects?
+- What evidence needs to be recorded so others can understand and reproduce findings?
 
-Phạm vi rõ giúp xác định:
+A clear scope helps define:
 
-- Thành phần, chức năng, luồng nghiệp vụ hoặc thuộc tính chất lượng được khám phá.
-- Vai trò người dùng, trạng thái, dữ liệu, thiết bị và môi trường liên quan.
-- Điều kiện bắt đầu, điều kiện dừng và thời lượng dự kiến.
-- Phần nào được loại trừ và lý do loại trừ.
-- Những phụ thuộc hoặc giới hạn có thể ảnh hưởng đến kết luận.
+- Which components, features, business flows, or quality attributes are explored.
+- Relevant user roles, states, data, devices, and environments.
+- Start conditions, stop conditions, and expected duration.
+- What is excluded and why.
+- Dependencies or limitations that may affect conclusions.
 
-Không có mục tiêu cụ thể, phiên kiểm thử dễ biến thành thao tác ngẫu nhiên. Không có phạm vi, người kiểm thử có thể đi quá xa khỏi vấn đề đang cần đánh giá hoặc dành hết thời gian cho một nhánh ít rủi ro.
+Without a concrete goal, a testing session easily turns into aimless clicking. Without scope, the tester may drift too far from the issue under evaluation or spend all their time on a low-risk branch.
 
-## 3. Session charter — bản định hướng phiên khám phá
+## 3. Session charter — the exploratory guide
 
-Nhóm có thể dùng một *session charter* (bản định hướng phiên) để thống nhất mục tiêu và ranh giới trước khi bắt đầu. Charter không phải danh sách bước bắt buộc phải làm theo. Nó mô tả nhiệm vụ khám phá, câu hỏi cần tìm hiểu và giới hạn để người kiểm thử tự thiết kế các thử nghiệm phù hợp.
+The team can use a *session charter* to align on goals and boundaries before starting. A charter is not a list of mandatory steps to follow. It describes the exploration mission, questions to investigate, and boundaries so the tester can design suitable experiments independently.
 
-Một charter thường gồm:
+A charter typically includes:
 
-1. **Tên phiên:** ngắn gọn, nhận diện được khu vực hoặc rủi ro.
-2. **Nhiệm vụ (mission):** điều cần khám phá, diễn đạt bằng động từ và mục đích.
-3. **Mục tiêu học hỏi:** câu hỏi hoặc giả thuyết cần được làm rõ.
-4. **Phạm vi trong:** chức năng, luồng, vai trò, trạng thái hoặc thuộc tính được tập trung.
-5. **Phạm vi ngoài:** phần không kiểm tra trong phiên và lý do.
-6. **Rủi ro ưu tiên:** hậu quả hoặc tình huống có giá trị phát hiện cao.
-7. **Điều kiện và dữ liệu:** build, môi trường, tài khoản, dữ liệu đầu vào, thiết bị và phụ thuộc.
-8. **Thời lượng:** timebox và mốc dừng hoặc debrief.
-9. **Bằng chứng:** thông tin cần ghi nhận, ảnh chụp, log, ID giao dịch hoặc bước tái hiện.
-10. **Tiêu chí kết thúc:** điều kiện hoàn thành, chuyển hướng hoặc dừng sớm.
+1. **Session name:** concise, identifying the area or risk.
+2. **Mission:** what to explore, expressed with an action verb and purpose.
+3. **Learning goals:** questions or hypotheses to clarify.
+4. **In scope:** features, flows, roles, states, or attributes to focus on.
+5. **Out of scope:** areas not tested in the session and why.
+6. **Priority risks:** consequences or scenarios with high discovery value.
+7. **Conditions and data:** build, environment, accounts, input data, devices, and dependencies.
+8. **Duration:** timebox and stop or debrief milestone.
+9. **Evidence:** information to record, screenshots, logs, transaction IDs, or reproduction steps.
+10. **Exit criteria:** completion conditions, pivot conditions, or early stop criteria.
 
-Không nhất thiết charter phải dài. Với một phiên ngắn, vài dòng có thể đủ nếu nêu được nhiệm vụ, phạm vi, điều kiện và thời lượng. Với khu vực rủi ro cao, cần mô tả rõ hơn các trạng thái, vai trò, dữ liệu và giới hạn an toàn.
+A charter does not need to be long. For a short session, a few lines may suffice if they state the mission, scope, conditions, and duration. For high-risk areas, states, roles, data, and safety boundaries need clearer description.
 
-## 4. Viết mục tiêu khám phá cụ thể
+## 4. Writing specific exploration goals
 
-Mục tiêu nên tập trung vào điều cần học hoặc rủi ro cần kiểm tra, thay vì chỉ ghi tên chức năng.
+Goals should focus on what needs to be learned or which risks need testing, rather than just naming a feature.
 
-Ví dụ mục tiêu còn mơ hồ:
+Examples of vague goals:
 
-- Test giỏ hàng.
-- Kiểm tra thanh toán.
-- Khám phá màn hình quản trị.
-- Tìm lỗi ở API đơn hàng.
+- Test the shopping cart.
+- Check checkout.
+- Explore the admin screen.
+- Find bugs in the orders API.
 
-Các mục tiêu này chưa nói rõ cần quan sát điều gì hoặc khi nào phiên được xem là hữu ích.
+These goals do not specify what to observe or when the session will be considered useful.
 
-Ví dụ mục tiêu rõ hơn:
+Examples of clearer goals:
 
-- Khám phá cách giỏ hàng tính lại tổng tiền khi người dùng thay đổi số lượng, áp dụng hoặc gỡ mã giảm giá và thay đổi địa chỉ giao hàng.
-- Tìm các trạng thái không nhất quán khi thanh toán timeout, người dùng tải lại trang hoặc cổng thanh toán gửi kết quả chậm.
-- Đánh giá liệu nhân viên kho có thể xác nhận phiếu đúng quyền và không làm tăng tồn kho hai lần khi gửi lại thao tác.
-- Tìm hiểu cách API đơn hàng phản ứng với dữ liệu thiếu, giá trị biên và yêu cầu lặp trong điều kiện xác thực hợp lệ.
+- Explore how the shopping cart recalculates totals when users change quantities, apply or remove discount codes, and change shipping addresses.
+- Find inconsistent states when checkout times out, the user refreshes the page, or the payment gateway sends delayed results.
+- Evaluate whether warehouse staff can confirm slips with proper permissions without incrementing inventory twice on resubmission.
+- Investigate how the orders API responds to missing data, boundary values, and duplicate requests under valid authentication.
 
-### Công thức hỗ trợ viết mục tiêu
+### A template to help write goals
 
-Có thể dùng cấu trúc:
+You can use the structure:
 
-> Khám phá [khu vực/hành vi] trong điều kiện [bối cảnh/đầu vào] để tìm hiểu [câu hỏi/rủi ro/kết quả cần quan sát].
+> Explore [area/behavior] under [context/inputs] to investigate [question/risk/outcome to observe].
 
-Ví dụ:
+Example:
 
-> Khám phá luồng đặt lại mật khẩu trên thiết bị di động với tài khoản có nhiều trạng thái để tìm hiểu cách hệ thống xử lý liên kết hết hạn, yêu cầu lặp và thông báo lỗi.
+> Explore the password reset flow on mobile devices with accounts in various states to investigate how the system handles expired links, duplicate requests, and error messages.
 
-Mục tiêu không cần dự đoán trước mọi lỗi. Nó cần đủ rõ để hướng sự chú ý, nhưng vẫn để người kiểm thử theo đuổi những phát hiện mới có liên quan.
+A goal does not need to predict every defect in advance. It should be clear enough to focus attention while still allowing the tester to pursue relevant new findings.
 
-### Phân biệt mục tiêu, giả thuyết và kết quả mong đợi
+### Distinguishing goals, hypotheses, and expected outcomes
 
-- **Mục tiêu** nói điều phiên cần khám phá, ví dụ đánh giá xử lý retry của thao tác thanh toán.
-- **Giả thuyết** là dự đoán có thể kiểm tra, ví dụ gửi lại cùng yêu cầu sau timeout sẽ không tạo thêm giao dịch.
-- **Kết quả mong đợi** là hành vi được xác định từ yêu cầu, hợp đồng hoặc quy tắc nghiệp vụ.
-- **Quan sát thực tế** là điều hệ thống thực sự thể hiện trong phiên.
+- **Goal:** states what the session needs to explore, e.g., evaluating retry handling in checkout.
+- **Hypothesis:** a testable prediction, e.g., resending the same request after a timeout will not create an extra transaction.
+- **Expected outcome:** behavior defined by requirements, contracts, or business rules.
+- **Actual observation:** what the system actually exhibits during the session.
 
-Không nên biến giả thuyết của người kiểm thử thành yêu cầu chính thức nếu chưa được xác nhận. Khi đặc tả không rõ, ghi lại câu hỏi và trao đổi với chủ sở hữu nghiệp vụ thay vì tự suy diễn kết quả đúng.
+Do not turn a tester's hypothesis into an official requirement if it has not been confirmed. When specifications are unclear, record the question and discuss it with the business owner instead of inferring the right outcome on your own.
 
-## 5. Xác định phạm vi trong và ngoài
+## 5. Defining in-scope and out-of-scope boundaries
 
-Phạm vi cần đủ hẹp để có thể khám phá sâu trong timebox, nhưng đủ rộng để theo đuổi các nhánh liên quan khi phát hiện mới xuất hiện.
+Scope needs to be narrow enough to explore deeply within the timebox, yet broad enough to follow related branches when new findings emerge.
 
-### Phạm vi trong
+### In scope
 
-Nêu rõ các phần cần tập trung:
+Clearly state the areas of focus:
 
-- Chức năng hoặc thành phần cụ thể.
-- Các luồng chính và trạng thái quan trọng.
-- Vai trò, quyền và loại người dùng.
-- Dữ liệu bình thường, biên, bất thường hoặc lịch sử.
-- Tích hợp và phụ thuộc có liên quan.
-- Thuộc tính chất lượng cần quan sát, chẳng hạn tính đúng đắn, khả năng sử dụng, bảo mật hoặc độ tin cậy.
+- Specific features or components.
+- Main flows and key states.
+- User roles, permissions, and user types.
+- Normal, boundary, abnormal, or historical data.
+- Relevant integrations and dependencies.
+- Quality attributes to observe, such as correctness, usability, security, or reliability.
 
-### Phạm vi ngoài
+### Out of scope
 
-Ghi rõ phần không thuộc phiên, ví dụ:
+Explicitly note what does not belong in the session, for example:
 
-- Kiểm thử tải lớn vì phiên này tập trung vào quy tắc nghiệp vụ.
-- Kiểm thử bảo mật chuyên sâu vì cần một phiên riêng và môi trường được phê duyệt.
-- Các trình duyệt ngoài danh sách hỗ trợ.
-- Luồng hoàn tiền vì không nằm trong thay đổi đang được đánh giá.
-- Dữ liệu production thật vì không phù hợp với điều kiện an toàn của phiên.
+- High-load testing because this session focuses on business rules.
+- Specialized security testing because it requires a separate session and approved environment.
+- Browsers outside the supported list.
+- Refund flows because they are not part of the change under review.
+- Real production data because it does not fit the session's safety conditions.
 
-Phạm vi ngoài không có nghĩa khu vực đó không cần kiểm thử. Nó chỉ xác định phần chưa được khám phá trong phiên hiện tại. Nếu rủi ro của phần ngoài vẫn đáng kể, cần ghi nhận để lập phiên hoặc hoạt động khác.
+Out of scope does not mean the area does not need testing. It only defines what is not explored in the current session. If the risk of an excluded area remains significant, record it to schedule another session or activity.
 
-### Xác định ranh giới có thể mở rộng
+### Defining expandable boundaries
 
-Trong quá trình khám phá, một phát hiện có thể dẫn sang khu vực khác. Ví dụ, lỗi tổng tiền trong giỏ hàng có thể liên quan đến dịch vụ tính giá hoặc mã giảm giá. Người kiểm thử nên theo đuổi nhánh mới khi nó giúp làm rõ mục tiêu hoặc phát hiện rủi ro quan trọng, đồng thời ghi nhận lý do thay đổi phạm vi.
+During exploration, a finding may lead into another area. For instance, a cart total calculation error might involve the pricing service or discount code logic. The tester should pursue the new branch when it clarifies the goal or uncovers an important risk, while recording the reason for the scope change.
 
-Nếu nhánh mới cần nhiều thời gian hoặc phụ thuộc khác, hãy ghi thành câu hỏi tiếp nối cho phiên sau thay vì để phiên hiện tại mất kiểm soát. Có thể dùng nguyên tắc: tiếp tục khi phát hiện liên quan trực tiếp và có giá trị cao; tách phiên khi mục tiêu, môi trường hoặc kỹ năng cần thiết đã khác đáng kể.
+If the new branch requires considerable time or different dependencies, record it as a follow-up question for a subsequent session rather than letting the current session lose focus. A useful guideline is: continue when the finding is directly relevant and high value; split into a separate session when the goal, environment, or required skills differ significantly.
 
-## 6. Chọn phạm vi theo rủi ro
+## 6. Selecting scope based on risk
 
-Không nên phân bổ thời gian khám phá đồng đều cho mọi màn hình hoặc chức năng. Hãy ưu tiên khu vực có khả năng phát sinh lỗi và hậu quả lớn.
+Exploration time should not be distributed evenly across every screen or feature. Prioritize areas with a high likelihood of defects and major consequences.
 
-Các tín hiệu rủi ro có thể gồm:
+Risk signals may include:
 
-- Chức năng mới, vừa thay đổi hoặc có nhiều lỗi lịch sử.
-- Logic có nhiều điều kiện, trạng thái và tổ hợp dữ liệu.
-- Tích hợp với dịch vụ bên ngoài hoặc phụ thuộc mạng.
-- Xử lý tiền, quyền, dữ liệu cá nhân hoặc dữ liệu không thể khôi phục.
-- Quy trình có nhiều bước và có thể bị gián đoạn giữa chừng.
-- Hành vi phụ thuộc vào thời gian, múi giờ, đồng thời hoặc sự kiện bất đồng bộ.
-- Yêu cầu chưa rõ, thiếu tiêu chí hoặc có nhiều cách diễn giải.
+- New features, recent changes, or areas with high defect history.
+- Logic with many conditions, states, and data combinations.
+- Integrations with external services or network dependencies.
+- Handling money, permissions, personal data, or unrecoverable data.
+- Multi-step processes that can be interrupted partway through.
+- Behavior dependent on time, time zones, concurrency, or asynchronous events.
+- Unclear requirements, missing criteria, or multiple interpretations.
 
-Có thể xếp hạng rủi ro theo mức tác động và khả năng xảy ra, sau đó chọn nhiệm vụ khám phá. Điểm số chỉ hỗ trợ ưu tiên; các yêu cầu an toàn, bảo mật và tuân thủ bắt buộc vẫn cần được xử lý theo chính sách riêng.
+Risks can be ranked by impact and likelihood, then used to select exploration missions. Scores only assist prioritization; mandatory safety, security, and compliance requirements must still be handled according to their specific policies.
 
-### Ví dụ ma trận ưu tiên
+### Example prioritization matrix
 
-| Khu vực | Rủi ro chính | Ưu tiên phiên khám phá | Hướng tìm hiểu |
+| Area | Key risk | Session priority | Investigation direction |
 |---|---|---|---|
-| Thanh toán | Ghi nhận trùng hoặc sai trạng thái | Rất cao | Timeout, retry, tải lại trang, webhook trễ/lặp |
-| Quyền quản trị | Truy cập hoặc thay đổi dữ liệu trái phép | Rất cao | Vai trò khác nhau, URL trực tiếp, phiên hết hạn |
-| Giỏ hàng | Tính tổng tiền sai ở điều kiện biên | Cao | Số lượng, giảm giá, phí giao hàng, làm tròn |
-| Tìm kiếm | Kết quả khó hiểu hoặc không đầy đủ | Trung bình | Từ khóa, ký tự đặc biệt, bộ lọc, dữ liệu rỗng |
-| Nội dung trợ giúp | Lỗi hiển thị ít ảnh hưởng | Thấp | Điều hướng, liên kết và nội dung đại diện |
+| Checkout | Duplicate recording or wrong state | Very high | Timeouts, retries, page refresh, delayed/duplicate webhooks |
+| Admin permissions | Unauthorized data access or modification | Very high | Different roles, direct URLs, expired sessions |
+| Shopping cart | Wrong total calculation at boundaries | High | Quantities, discounts, shipping fees, rounding |
+| Search | Confusing or incomplete results | Medium | Keywords, special characters, filters, empty data |
+| Help content | Low-impact display issues | Low | Navigation, links, and representative content |
 
-Ưu tiên trong bảng chỉ là ví dụ. Cần điều chỉnh theo phạm vi thay đổi, lịch sử lỗi, dữ liệu và mức độ ảnh hưởng của sản phẩm cụ thể.
+Priorities in this table are examples only. Adjust based on change scope, defect history, data, and impact for the specific product.
 
-## 7. Thiết lập điều kiện trước phiên
+## 7. Setting up preconditions before the session
 
-Một phiên khám phá khó tạo kết quả đáng tin cậy nếu build, môi trường hoặc dữ liệu không rõ ràng.
+An exploratory session can hardly produce reliable results if the build, environment, or data is unclear.
 
-### Build và môi trường
+### Build and environment
 
-Ghi nhận phiên bản ứng dụng, commit hoặc build identifier, môi trường, cấu hình, trình duyệt/thiết bị và các feature flag liên quan. Nếu môi trường không ổn định hoặc khác đáng kể so với môi trường mục tiêu, cần ghi rõ giới hạn.
+Record the application version, commit or build identifier, environment, configuration, browser/device, and relevant feature flags. If the environment is unstable or differs significantly from the target environment, explicitly note the limitations.
 
-### Tài khoản và vai trò
+### Accounts and roles
 
-Chuẩn bị tài khoản có quyền phù hợp với mục tiêu. Nếu kiểm tra phân quyền, cần có các vai trò đối chiếu như người được phép, người không được phép và người có quyền hạn khác. Tránh dùng tài khoản cá nhân hoặc tài khoản production không được phê duyệt.
+Prepare accounts with permissions matching the goal. When testing authorization, include comparative roles such as authorized users, unauthorized users, and users with different privileges. Avoid using personal accounts or unapproved production accounts.
 
-### Dữ liệu kiểm thử
+### Test data
 
-Chuẩn bị dữ liệu đại diện và các trường hợp biên cần thiết. Ghi cách tạo, trạng thái ban đầu và cách dọn dẹp. Với dữ liệu nhạy cảm, dùng dữ liệu tổng hợp hoặc đã được xử lý theo chính sách. Tránh thay đổi dữ liệu dùng chung của người khác trong phiên.
+Prepare representative data and necessary boundary cases. Record how it is created, its initial state, and how it is cleaned up. For sensitive data, use synthetic data or data sanitized per policy. Avoid modifying shared data used by others during the session.
 
-### Công cụ và quan sát
+### Tools and observability
 
-Chuẩn bị công cụ ghi chú, chụp ảnh, xem log, kiểm tra request/response hoặc theo dõi trạng thái khi được phép. Đảm bảo người kiểm thử biết cách lấy mã giao dịch, timestamp và thông tin cần thiết để tái hiện lỗi.
+Prepare note-taking tools, screen capture, log viewers, request/response inspectors, or state monitors where permitted. Ensure the tester knows how to retrieve transaction IDs, timestamps, and information needed to reproduce defects.
 
-### Điều kiện an toàn
+### Safety conditions
 
-Không thực hiện thao tác có thể gây thanh toán thật, gửi thông báo thật, xóa dữ liệu hoặc làm gián đoạn dịch vụ ngoài phạm vi được phép. Nếu cần thử tình huống rủi ro, sử dụng sandbox, dữ liệu thử hoặc quy trình đã được phê duyệt. Dừng khi phát hiện tác động ngoài dự kiến.
+Do not perform actions that trigger real payments, send real notifications, delete data, or disrupt services outside the authorized scope. If risky scenarios must be tested, use a sandbox, test data, or an approved procedure. Stop if unexpected impact occurs.
 
-## 8. Timebox và cấu trúc phiên
+## 8. Timeboxing and session structure
 
-Timebox là khoảng thời gian được dành cho một phiên. Thời lượng phụ thuộc độ phức tạp, mục tiêu và mức độ chuẩn bị. Một phiên ngắn có thể kéo dài 30–45 phút; phiên chuyên sâu có thể dài hơn nếu nhiệm vụ cần nhiều trạng thái hoặc phụ thuộc. Không có một thời lượng bắt buộc cho mọi dự án.
+A timebox is the period allocated to a session. Duration depends on complexity, goals, and readiness. A short session may last 30–45 minutes; an in-depth session may run longer if the mission involves many states or dependencies. There is no single mandatory duration for every project.
 
-Một cấu trúc tham khảo cho phiên 60 phút:
+A reference structure for a 60-minute session:
 
-| Khoảng thời gian | Hoạt động |
+| Time interval | Activity |
 |---|---|
-| 0–5 phút | Xác nhận charter, build, môi trường, dữ liệu và giới hạn |
-| 5–10 phút | Khám phá ban đầu, xác nhận luồng và các trạng thái có sẵn |
-| 10–45 phút | Thiết kế và thực hiện thử nghiệm, theo đuổi nhánh có giá trị |
-| 45–55 phút | Tái hiện phát hiện, thu thập log/ảnh và kiểm tra tác động |
-| 55–60 phút | Tóm tắt kết quả, câu hỏi còn mở và phiên tiếp theo |
+| 0–5 minutes | Confirm charter, build, environment, data, and boundaries |
+| 5–10 minutes | Initial exploration, confirming available flows and states |
+| 10–45 minutes | Design and run experiments, pursue valuable branches |
+| 45–55 minutes | Reproduce findings, collect logs/screenshots, and check impact |
+| 55–60 minutes | Summarize results, open questions, and next sessions |
 
-Đây chỉ là gợi ý. Nếu phát hiện lỗi nghiêm trọng, có thể dừng khám phá để xác minh và báo cáo. Nếu môi trường gặp sự cố, thời gian xử lý môi trường không nên bị nhầm là thời gian khám phá sản phẩm.
+This is only a suggestion. If a severe defect is found, exploration may pause to verify and report it. If the environment fails, time spent troubleshooting the environment should not be mistaken for product exploration time.
 
-### Điều kiện kết thúc phiên
+### Session exit conditions
 
-Phiên có thể kết thúc khi:
+A session may conclude when:
 
-- Timebox đã hết và kết quả đã được tóm tắt.
-- Mục tiêu đã được khám phá đủ để trả lời câu hỏi chính.
-- Phát hiện quan trọng cần chuyển sang quy trình xác minh hoặc điều tra riêng.
-- Môi trường hoặc phụ thuộc không còn cho phép kiểm tra đáng tin cậy.
-- Có rủi ro an toàn hoặc tác động ngoài dự kiến cần dừng ngay.
-- Cần kỹ năng, quyền hoặc người tham gia khác để tiếp tục.
+- The timebox expires and results have been summarized.
+- The goal has been explored enough to answer the main questions.
+- A significant finding needs to move to a dedicated verification or investigation process.
+- The environment or dependencies no longer allow reliable testing.
+- Safety risks or unintended impacts require an immediate stop.
+- Different skills, permissions, or participants are needed to continue.
 
-Kết thúc phiên không có nghĩa toàn bộ chức năng đã được kiểm thử. Báo cáo cần nêu phần đã khám phá, phần chưa khám phá và lý do dừng.
+Ending a session does not mean the entire feature has been tested. Reports must state what was explored, what was not explored, and the reason for stopping.
 
-## 9. Chọn kỹ thuật và heuristic cho phiên khám phá
+## 9. Choosing techniques and heuristics for an exploratory session
 
-Charter đặt hướng đi; heuristic giúp người kiểm thử tạo ra ý tưởng thử nghiệm. Heuristic là gợi ý tìm hiểu, không phải quy tắc chứng minh sản phẩm đúng.
+The charter sets direction; heuristics help the tester generate test ideas. Heuristics are investigation prompts, not rules that prove a product is correct.
 
-### Phân vùng tương đương và giá trị biên
+### Equivalence partitioning and boundary values
 
-Chọn dữ liệu đại diện cho các nhóm hành vi khác nhau, sau đó thử giá trị ở biên. Ví dụ, với số lượng sản phẩm, thử giá trị nhỏ nhất, bằng không, số âm, giá trị lớn, số thập phân nếu không hợp lệ và giới hạn tối đa.
+Select data representing different behavior groups, then test values at the boundaries. For example, with product quantity, try the minimum value, zero, negative numbers, large values, decimals if invalid, and maximum limits.
 
-### Thay đổi trạng thái và thứ tự thao tác
+### State changes and action ordering
 
-Thử các chuỗi hành động khác nhau: tạo rồi hủy, lưu rồi sửa, tải lại giữa chừng, quay lại bước trước, mở nhiều tab hoặc gửi yêu cầu đồng thời. Mục tiêu là tìm trạng thái không nhất quán hoặc chuyển trạng thái không hợp lệ.
+Try different sequences of actions: create then cancel, save then edit, reload mid-flow, go back to a previous step, open multiple tabs, or submit concurrent requests. The aim is to uncover inconsistent states or invalid state transitions.
 
-### Dữ liệu bất thường và lỗi phụ thuộc
+### Abnormal data and dependency failures
 
-Thử dữ liệu thiếu, ký tự đặc biệt, dữ liệu dài, định dạng sai, thời gian khác múi giờ, mạng chập chờn, timeout hoặc phản hồi không theo dự kiến. Chỉ thực hiện mô phỏng lỗi trong môi trường được phép.
+Try missing data, special characters, long strings, invalid formats, different time zones, unstable networks, timeouts, or unexpected responses. Perform fault simulation only in authorized environments.
 
-### Heuristic CRUD và quyền
+### CRUD and permission heuristics
 
-Với đối tượng dữ liệu, khám phá các thao tác tạo, đọc, cập nhật và xóa theo từng vai trò. Kiểm tra cả đường giao diện và API khi phạm vi cho phép, đặc biệt các thao tác trực tiếp hoặc thay đổi định danh.
+For data objects, explore create, read, update, and delete operations across each role. Check both UI and API paths where in scope, especially direct operations or identifier manipulation.
 
-### Khám phá theo trải nghiệm người dùng
+### User experience exploration
 
-Quan sát liệu người dùng có hiểu nhãn, trạng thái, thông báo và bước tiếp theo hay không. Ghi nhận nơi họ do dự, thao tác sai, quay lại hoặc cần trợ giúp. Không hướng dẫn quá nhiều vì điều đó có thể che giấu vấn đề về khả năng sử dụng.
+Observe whether users understand labels, states, messages, and next steps. Note where they hesitate, make interaction errors, go back, or need help. Do not over-guide, as that can mask usability issues.
 
-### Khám phá dựa trên lỗi lịch sử
+### Defect-history-based exploration
 
-Xem xét các lỗi trước đây, thay đổi gần đây và thành phần có nhiều phụ thuộc. Thử các tình huống từng gây lỗi và biến thể gần đó. Lỗi cũ có thể chỉ ra một nhóm rủi ro rộng hơn, nhưng cần tránh lặp lại máy móc mà không có câu hỏi mới.
+Review past defects, recent changes, and components with many dependencies. Try scenarios that previously caused failures and nearby variants. Old defects can point to a broader risk category, but avoid mechanical repetition without new questions.
 
-## 10. Ghi nhận hoạt động và kết quả trong phiên
+## 10. Recording activities and results during the session
 
-Ghi chú cần đủ để người khác hiểu mục tiêu, đường đi, điều kiện và phát hiện mà không biến phiên thành việc ghi chép từng thao tác không cần thiết.
+Notes should be sufficient for others to understand the goal, paths taken, conditions, and findings without turning the session into unnecessary logging of every click.
 
-Thông tin hữu ích gồm:
+Useful information includes:
 
-- Mã phiên, người thực hiện, thời điểm và thời lượng.
-- Charter, build, môi trường, thiết bị và tài khoản/role đã dùng.
-- Khu vực, dữ liệu và trạng thái được khám phá.
-- Ý tưởng thử nghiệm hoặc heuristic đã sử dụng.
-- Quan sát đáng chú ý, kết quả khác kỳ vọng và câu hỏi mới.
-- Lỗi nghi ngờ, mức độ tác động, bước tái hiện và bằng chứng.
-- Giới hạn, phụ thuộc hoặc điều kiện khiến kết quả chưa chắc chắn.
-- Phần chưa kiểm tra và đề xuất phiên tiếp theo.
+- Session ID, tester, timestamp, and duration.
+- Charter, build, environment, device, and accounts/roles used.
+- Areas, data, and states explored.
+- Test ideas or heuristics applied.
+- Notable observations, unexpected results, and new questions.
+- Suspected defects, impact level, reproduction steps, and evidence.
+- Limitations, dependencies, or conditions making results uncertain.
+- Untested areas and suggestions for subsequent sessions.
 
-### Phân biệt phát hiện lỗi với câu hỏi chưa được giải đáp
+### Distinguishing defect findings from unanswered questions
 
-Không phải mọi điều bất thường đều là lỗi. Có thể phân loại:
+Not every anomaly is a defect. You can classify them as:
 
-- **Defect candidate:** hành vi có bằng chứng khác yêu cầu, hợp đồng hoặc kết quả mong đợi đã được xác nhận.
-- **Question:** chưa rõ hành vi đúng là gì hoặc yêu cầu còn mơ hồ.
-- **Observation:** điều đáng chú ý nhưng chưa chứng minh là lỗi, ví dụ thao tác khó hiểu hoặc phản hồi chậm hơn cảm nhận.
-- **Risk:** tình huống có thể gây hậu quả nhưng chưa tái hiện được.
-- **Follow-up:** cần thêm quyền, dữ liệu, môi trường hoặc chuyên gia để kiểm tra tiếp.
+- **Defect candidate:** behavior with evidence differing from requirements, contracts, or confirmed expected outcomes.
+- **Question:** unclear what the right behavior is, or requirements are ambiguous.
+- **Observation:** something noteworthy not yet proven to be a defect, e.g., a confusing interaction or perceived slow response.
+- **Risk:** a scenario that could cause consequences but has not yet been reproduced.
+- **Follow-up:** requires additional permissions, data, environment, or expertise to test further.
 
-Phân loại trung thực giúp tránh tạo lỗi sai và cũng tránh bỏ qua vấn đề chỉ vì chưa có đặc tả đầy đủ.
+Honest classification prevents filing false bugs and avoids overlooking issues simply because specifications are incomplete.
 
-### Ghi lại để có thể tái hiện
+### Recording for reproducibility
 
-Với một phát hiện, lưu tối thiểu:
+For a finding, capture at a minimum:
 
-1. Build và môi trường.
-2. Trạng thái ban đầu và dữ liệu liên quan.
-3. Các bước quan trọng để tái hiện.
-4. Kết quả thực tế và kết quả mong đợi hoặc câu hỏi còn mở.
-5. Tần suất tái hiện và điều kiện ảnh hưởng.
-6. Ảnh, video, request/response, log hoặc ID giao dịch khi phù hợp.
-7. Tác động đối với người dùng hoặc nghiệp vụ.
+1. Build and environment.
+2. Initial state and relevant data.
+3. Key steps to reproduce.
+4. Actual result and expected result or open question.
+5. Reproduction frequency and influencing conditions.
+6. Screenshots, videos, request/response payloads, logs, or transaction IDs where appropriate.
+7. Impact on users or the business.
 
-Không đưa mật khẩu, token, dữ liệu cá nhân hoặc bí mật vào báo cáo. Dùng dữ liệu đã che hoặc mã tham chiếu an toàn theo quy định.
+Do not include passwords, tokens, personal data, or secrets in reports. Use masked data or safe reference IDs per policy.
 
-## 11. Debrief — tổng kết sau phiên
+## 11. Debrief — post-session wrap-up
 
-Debrief là cuộc trao đổi ngắn sau phiên giữa người kiểm thử và những người liên quan. Mục tiêu là chia sẻ điều đã học, xem lại phát hiện và quyết định bước tiếp theo.
+A debrief is a brief post-session discussion between the tester and stakeholders. The goal is to share what was learned, review findings, and decide next steps.
 
-Một buổi debrief có thể trả lời:
+A debrief can answer:
 
-- Mục tiêu của phiên đã được khám phá đến đâu?
-- Những hành vi hoặc trạng thái nào đã được kiểm tra?
-- Có lỗi, câu hỏi, quan sát hoặc rủi ro nào đáng chú ý?
-- Phát hiện nào cần xác minh, báo lỗi hoặc chuyển cấp?
-- Có phần nào chưa kiểm tra do thời gian, môi trường hoặc dữ liệu?
-- Cần phiên tiếp theo, test hồi quy, làm rõ yêu cầu hay thay đổi thiết kế nào?
+- How far was the session goal explored?
+- Which behaviors or states were checked?
+- Are there notable defects, questions, observations, or risks?
+- Which findings need verification, bug reporting, or escalation?
+- Were any parts untested due to time, environment, or data?
+- Are follow-up sessions, regression tests, requirement clarifications, or design changes needed?
 
-Không nên chỉ báo số lượng lỗi. Một phiên không phát hiện defect vẫn có thể có giá trị nếu làm rõ được hành vi, giảm bất định hoặc xác nhận một giả định quan trọng. Ngược lại, phát hiện nhiều lỗi nhỏ không nhất thiết có giá trị hơn một phát hiện rủi ro nghiêm trọng.
+Do not report only bug counts. A session that finds zero defects can still be valuable if it clarifies behavior, reduces uncertainty, or confirms a critical assumption. Conversely, finding many minor bugs is not necessarily more valuable than uncovering one severe risk.
 
-### Kết quả phiên và mức độ bao phủ
+### Session outcomes and coverage level
 
-Có thể dùng các trạng thái tóm tắt:
+Summary statuses can be used:
 
-- Hoàn thành mục tiêu trong phạm vi và thời lượng đã định.
-- Hoàn thành một phần, còn câu hỏi hoặc nhánh rủi ro chưa được khám phá.
-- Bị chặn do môi trường, quyền, dữ liệu hoặc phụ thuộc.
-- Dừng sớm do phát hiện nghiêm trọng hoặc rủi ro an toàn.
+- Completed goal within defined scope and duration.
+- Partially completed, with open questions or risk branches remaining unexplored.
+- Blocked by environment, permissions, data, or dependencies.
+- Stopped early due to severe finding or safety risk.
 
-Ghi rõ kết quả này không phải tỷ lệ bao phủ toàn bộ chức năng. Nó mô tả phạm vi thực tế của một phiên khám phá cụ thể.
+Explicitly note that this outcome is not the overall feature coverage percentage. It describes the actual scope of one specific exploratory session.
 
-## 12. Ví dụ xuyên suốt: khám phá luồng thanh toán
+## 12. End-to-end example: exploring a checkout flow
 
-Giả sử nhóm vừa thay đổi quy trình thanh toán của cửa hàng trực tuyến. Rủi ro là người mua có thể gửi lại yêu cầu sau timeout, không biết giao dịch đã thành công hay chưa hoặc bị tạo đơn trùng.
+Suppose the team recently changed the checkout process of an online store. The risk is that buyers might resubmit requests after a timeout, not know whether the transaction succeeded, or create duplicate orders.
 
-### Charter minh họa
+### Illustrative charter
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Tên phiên | Khám phá trạng thái thanh toán khi gián đoạn |
-| Mission | Khám phá cách checkout phản ứng khi phản hồi thanh toán chậm, mất kết nối hoặc được gửi lại |
-| Mục tiêu học hỏi | Xác định trạng thái đơn và giao dịch có nhất quán không; người mua có hiểu bước tiếp theo không |
-| Phạm vi trong | Tạo yêu cầu thanh toán, timeout, tải lại trang, retry, webhook đến trễ/lặp và hiển thị trạng thái |
-| Phạm vi ngoài | Kiểm thử tải lớn, đánh giá bảo mật chuyên sâu và các phương thức thanh toán chưa thay đổi |
-| Rủi ro ưu tiên | Ghi nhận tiền hoặc tạo đơn trùng; đơn ở trạng thái không rõ; thông báo gây hiểu nhầm |
-| Điều kiện | Staging, sandbox thanh toán, tài khoản thử nghiệm, dữ liệu đơn có thể dọn dẹp |
-| Timebox | 60 phút, gồm 10 phút tổng kết |
-| Bằng chứng | Order ID, payment reference, timestamp, log/trace, ảnh trạng thái và bước tái hiện |
-| Điều kiện dừng | Phát sinh giao dịch thật, dữ liệu dùng chung bị ảnh hưởng hoặc sandbox không còn đáng tin cậy |
+| Session name | Explore payment state under interruption |
+| Mission | Explore how checkout reacts when payment responses are slow, connections drop, or requests are resubmitted |
+| Learning goal | Determine whether order and transaction states stay consistent; whether buyers understand the next step |
+| In scope | Payment request creation, timeouts, page refreshes, retries, late/duplicate webhooks, and status display |
+| Out of scope | High-load testing, specialized security assessment, and unchanged payment methods |
+| Priority risks | Duplicate charges or duplicate orders; orders stuck in unclear state; misleading messages |
+| Conditions | Staging, payment sandbox, test accounts, cleanable order data |
+| Timebox | 60 minutes, including 10 minutes for debrief |
+| Evidence | Order ID, payment reference, timestamps, logs/traces, status screenshots, and reproduction steps |
+| Stop conditions | Real transactions triggered, shared data affected, or sandbox no longer reliable |
 
-### Hướng khám phá có thể phát triển trong phiên
+### Exploration directions that may evolve during the session
 
-1. Tạo đơn và bắt đầu thanh toán, quan sát trạng thái trước và sau khi gửi yêu cầu.
-2. Mô phỏng phản hồi chậm, kiểm tra nội dung thông báo và hành động người mua có thể thực hiện.
-3. Tải lại trang hoặc mở lại đơn trong tab khác, xem trạng thái có nhất quán không.
-4. Gửi lại yêu cầu trong điều kiện được phép, xác minh có tạo giao dịch hoặc đơn trùng không.
-5. Cho webhook đến trễ hoặc lặp trong sandbox, kiểm tra trạng thái cuối và thông báo.
-6. Nếu phát hiện trạng thái không nhất quán, theo dõi mã giao dịch và trace để xác định bước cần kiểm tra sâu hơn.
+1. Create an order and initiate payment; observe states before and after sending the request.
+2. Simulate slow responses; inspect message copy and actions available to the buyer.
+3. Refresh the page or reopen the order in another tab to see if status stays consistent.
+4. Resubmit the request under permitted conditions; verify whether duplicate transactions or orders are created.
+5. Trigger delayed or duplicate webhooks in sandbox; check final state and notifications.
+6. If inconsistent states appear, trace transaction IDs and traces to determine what needs deeper checking.
 
-Các bước trên là gợi ý, không phải trình tự bắt buộc. Nếu ở bước đầu người kiểm thử phát hiện đơn được đánh dấu đã thanh toán dù sandbox trả thất bại, họ có thể tập trung khám phá trạng thái và luồng cập nhật trước khi đi tiếp các nhánh khác.
+These steps are suggestions, not a mandatory sequence. If at the first step the tester notices an order is marked paid even though the sandbox returned failure, they can focus on exploring state updates before proceeding to other branches.
 
-### Debrief minh họa
+### Illustrative debrief
 
-Giả sử phiên phát hiện trang checkout hiển thị “thử lại” sau timeout nhưng yêu cầu trước đó có thể đã được xử lý. Người mua có thể gửi lại và tạo một yêu cầu thanh toán thứ hai. Nhóm cần xác minh liệu đây là lỗi giao dịch, thiếu idempotency hay thông báo chưa rõ. Báo cáo ghi lại hai payment reference, cùng order ID, timestamp và trace. Hành động tiếp theo có thể là test tích hợp gửi lặp, làm rõ quy tắc trạng thái và bổ sung kiểm tra hồi quy.
+Suppose the session reveals that checkout shows “retry” after a timeout even though the previous request may already have been processed. A buyer can resubmit and create a second payment request. The team needs to verify whether this is a transaction bug, missing idempotency, or unclear messaging. The report records both payment references along with order ID, timestamps, and traces. Next actions may include duplicate-submission integration tests, clarifying state rules, and adding regression checks.
 
-## 13. Mẫu session charter có thể tái sử dụng
+## 13. Reusable session charter template
 
-Có thể sao chép mẫu sau cho từng phiên:
+The following template can be copied for each session:
 
 ```text
 SESSION ID:
-TÊN PHIÊN:
-NGƯỜI THỰC HIỆN:
-THỜI ĐIỂM / TIMEBOX:
+SESSION NAME:
+TESTER:
+DATE / TIMEBOX:
 
 MISSION:
-MỤC TIÊU HỌC HỎI / CÂU HỎI:
-RỦI RO ƯU TIÊN:
+LEARNING GOALS / QUESTIONS:
+PRIORITY RISKS:
 
-PHẠM VI TRONG:
+IN SCOPE:
 -
 
-PHẠM VI NGOÀI:
+OUT OF SCOPE:
 -
 
-BUILD / MÔI TRƯỜNG / THIẾT BỊ:
-TÀI KHOẢN / VAI TRÒ:
-DỮ LIỆU / TRẠNG THÁI BAN ĐẦU:
-PHỤ THUỘC / CÔNG CỤ:
+BUILD / ENVIRONMENT / DEVICE:
+ACCOUNTS / ROLES:
+DATA / INITIAL STATE:
+DEPENDENCIES / TOOLS:
 
-BẰNG CHỨNG CẦN GHI:
-ĐIỀU KIỆN DỪNG:
+EVIDENCE TO RECORD:
+STOP CONDITIONS:
 
-KẾT QUẢ:
-PHÁT HIỆN / CÂU HỎI / RỦI RO:
-PHẦN CHƯA KHÁM PHÁ:
-HÀNH ĐỘNG TIẾP THEO / NGƯỜI PHỤ TRÁCH:
+RESULTS:
+FINDINGS / QUESTIONS / RISKS:
+UNEXPLORED AREAS:
+NEXT ACTIONS / OWNER:
 ```
 
-Mẫu có thể rút gọn hoặc mở rộng theo rủi ro. Không cần điền mọi trường nếu không liên quan, nhưng build, môi trường, nhiệm vụ, phạm vi và kết quả cần đủ rõ để hiểu giá trị của phiên.
+The template can be shortened or expanded based on risk. Not every field must be filled in if irrelevant, but build, environment, mission, scope, and results must be clear enough to understand the session's value.
 
-## 14. Những sai lầm thường gặp
+## 14. Common mistakes
 
-**Chỉ ghi tên chức năng làm mục tiêu.** “Test đăng nhập” không chỉ ra điều cần học. Hãy nêu hành vi, rủi ro hoặc câu hỏi, chẳng hạn xử lý tài khoản bị khóa, liên kết hết hạn và phiên đăng nhập đồng thời.
+**Using just a feature name as the goal.** “Test login” does not show what needs to be learned. Specify behaviors, risks, or questions, such as handling locked accounts, expired links, and concurrent login sessions.
 
-**Phạm vi quá rộng.** Một phiên cố khám phá toàn bộ ứng dụng thường chỉ chạm qua nhiều màn hình mà không đi sâu. Chia thành các nhiệm vụ nhỏ theo rủi ro và luồng nghiệp vụ.
+**Scope too broad.** A session trying to explore an entire application usually skims many screens without depth. Split into smaller missions by risk and business flow.
 
-**Phạm vi quá cứng.** Nếu charter yêu cầu chính xác từng bước, người kiểm thử có thể bỏ qua phát hiện mới. Hãy mô tả mission và ranh giới, để đường đi được điều chỉnh theo quan sát.
+**Scope too rigid.** If a charter mandates exact step-by-step instructions, the tester may miss new findings. Describe the mission and boundaries so the path adapts to observations.
 
-**Không ghi phần ngoài phạm vi.** Người đọc có thể hiểu nhầm khu vực chưa kiểm tra đã được bao phủ. Nêu rõ phần loại trừ và tạo follow-up nếu rủi ro còn đáng kể.
+**Omitting out-of-scope notes.** Readers may mistakenly assume untested areas were covered. State exclusions clearly and create follow-ups if significant risk remains.
 
-**Không chuẩn bị môi trường và dữ liệu.** Thời gian phiên bị tiêu tốn cho việc tìm tài khoản, sửa dữ liệu hoặc chờ hệ thống. Chuẩn bị trước và ghi lại điều kiện để kết quả có thể tái lập.
+**Not preparing environment and data.** Session time gets wasted looking for accounts, fixing data, or waiting on systems. Prepare ahead and record conditions so results are reproducible.
 
-**Không dùng timebox.** Một nhánh có thể chiếm toàn bộ thời gian. Dùng mốc xem xét để quyết định tiếp tục, ghi follow-up hoặc chuyển sang rủi ro khác.
+**Not using a timebox.** One branch can consume the entire time. Use review checkpoints to decide whether to continue, log a follow-up, or shift to another risk.
 
-**Ghi chú quá ít hoặc quá nhiều.** Ghi quá ít khiến không tái hiện được; ghi từng thao tác không có ý nghĩa làm giảm thời gian khám phá. Ghi mục tiêu, dữ liệu, trạng thái, quan sát, phát hiện và bằng chứng quan trọng.
+**Taking too few or too many notes.** Too few makes reproduction impossible; logging every trivial click cuts into exploration time. Record goals, data, states, observations, findings, and key evidence.
 
-**Coi mọi điều bất thường là defect.** Yêu cầu có thể chưa rõ hoặc hành vi có thể được thiết kế có chủ đích. Phân loại câu hỏi, quan sát và lỗi nghi ngờ; xác nhận oracle trước khi kết luận.
+**Treating every anomaly as a defect.** Requirements may be unclear or behavior intentional. Separate questions, observations, and suspected defects; confirm the oracle before concluding.
 
-**Kết thúc mà không debrief.** Phát hiện và kiến thức có thể không được chuyển cho nhóm. Dành thời gian tổng kết, gắn người phụ trách và xác định phiên tiếp theo.
+**Ending without a debrief.** Findings and knowledge may not reach the team. Dedicate time to summarize, assign owners, and plan follow-up sessions.
 
-**Báo cáo không phát hiện lỗi như bằng chứng đầy đủ.** Một phiên không tìm thấy lỗi chỉ phản ánh phạm vi, dữ liệu, thời lượng và kỹ thuật đã dùng. Nêu rõ giới hạn và mức độ bất định.
+**Reporting zero bugs found as complete proof.** A session finding no defects only reflects the scope, data, duration, and techniques used. State limitations and uncertainty levels clearly.
 
-## 15. Checklist lập và thực hiện phiên khám phá
+## 15. Checklist for planning and executing an exploratory session
 
-Trước phiên:
+Before the session:
 
-- [ ] Mission nêu rõ khu vực, hành vi và câu hỏi cần khám phá.
-- [ ] Mục tiêu gắn với rủi ro hoặc điều cần học, không chỉ là tên chức năng.
-- [ ] Phạm vi trong và ngoài được xác định.
-- [ ] Build, môi trường, thiết bị, tài khoản và dữ liệu đã sẵn sàng.
-- [ ] Timebox, điều kiện dừng và bằng chứng cần lưu đã rõ.
-- [ ] Các giới hạn an toàn và quyền thực hiện đã được xác nhận.
+- [ ] Mission clearly states the area, behavior, and questions to explore.
+- [ ] Goals tie to risks or learning needs, not just feature names.
+- [ ] In-scope and out-of-scope boundaries are defined.
+- [ ] Build, environment, devices, accounts, and data are ready.
+- [ ] Timebox, stop conditions, and required evidence are clear.
+- [ ] Safety boundaries and execution permissions are confirmed.
 
-Trong phiên:
+During the session:
 
-- [ ] Người kiểm thử vừa học, vừa thiết kế và thực hiện thử nghiệm dựa trên quan sát.
-- [ ] Các nhánh mới được theo đuổi khi liên quan và có giá trị; nhánh ngoài mục tiêu được ghi follow-up.
-- [ ] Dữ liệu, trạng thái, build và môi trường được ghi nhận khi cần.
-- [ ] Phát hiện được phân biệt với câu hỏi hoặc quan sát chưa xác minh.
-- [ ] Bằng chứng đủ để tái hiện và đánh giá tác động.
-- [ ] Phiên dừng khi hết timebox, môi trường không đáng tin cậy hoặc có rủi ro ngoài dự kiến.
+- [ ] Tester simultaneously learns, designs, and executes experiments based on observations.
+- [ ] New branches are pursued when relevant and valuable; off-goal branches are logged as follow-ups.
+- [ ] Data, states, build, and environment are recorded as needed.
+- [ ] Findings are distinguished from unverified questions or observations.
+- [ ] Evidence is sufficient for reproduction and impact assessment.
+- [ ] Session stops when the timebox expires, the environment becomes unreliable, or unexpected risks arise.
 
-Sau phiên:
+After the session:
 
-- [ ] Kết quả được debrief và so sánh với mission.
-- [ ] Phần đã khám phá, chưa khám phá và giới hạn được báo cáo.
-- [ ] Phát hiện quan trọng được xác minh hoặc chuyển đúng quy trình.
-- [ ] Câu hỏi mở có người phụ trách và hành động tiếp theo.
-- [ ] Charter hoặc heuristic được cập nhật nếu có hiểu biết mới hữu ích.
+- [ ] Results are debriefed and compared against the mission.
+- [ ] Explored areas, unexplored areas, and limitations are reported.
+- [ ] Important findings are verified or routed through the proper workflow.
+- [ ] Open questions have owners and next actions.
+- [ ] Charters or heuristics are updated if useful new insights emerge.
 
-## 16. Tự kiểm tra mức độ hiểu
+## 16. Self-check scenarios
 
-**Tình huống 1:** Charter chỉ ghi “kiểm tra trang đăng nhập trong 60 phút”. Mục tiêu còn mơ hồ. Có thể viết lại thành “khám phá cách đăng nhập xử lý tài khoản bị khóa, mật khẩu hết hạn và nhiều phiên đồng thời để tìm trạng thái không nhất quán hoặc thông báo gây hiểu nhầm”.
+**Scenario 1:** The charter only says “test the login page for 60 minutes”. The goal is too vague. It can be rewritten as “explore how login handles locked accounts, expired passwords, and multiple concurrent sessions to find inconsistent states or misleading messages”.
 
-**Tình huống 2:** Trong khi khám phá giỏ hàng, người kiểm thử phát hiện lỗi tính thuế và muốn chuyển sang kiểm thử tải toàn bộ hệ thống. Đây có thể là mục tiêu khác. Nên ghi phát hiện, xác định liệu nó liên quan trực tiếp đến rủi ro hiện tại hay không, rồi tạo phiên riêng nếu cần môi trường và kỹ thuật khác.
+**Scenario 2:** While exploring the shopping cart, the tester finds a tax calculation bug and wants to switch to full-system load testing. That is a different goal. Log the finding, determine whether it directly relates to the current risk, and create a separate session if a different environment and techniques are required.
 
-**Tình huống 3:** Phiên không phát hiện defect nhưng làm rõ rằng yêu cầu chưa xác định cách xử lý mã giảm giá khi đơn bị hủy. Kết quả vẫn có giá trị: một câu hỏi quan trọng đã được nhận diện và cần chuyển đến chủ sở hữu nghiệp vụ để làm rõ.
+**Scenario 3:** The session uncovers no defects but reveals that requirements do not specify how discount codes are handled when an order is canceled. The outcome is still valuable: an important question has been identified and must be routed to the business owner for clarification.
 
-**Tình huống 4:** Người kiểm thử không thể tiếp tục vì môi trường staging mất kết nối với sandbox. Phiên nên được ghi nhận là bị chặn hoặc hoàn thành một phần, kèm điều kiện, thời gian mất và phần chưa kiểm tra. Không nên báo cáo toàn bộ mission đã đạt.
+**Scenario 4:** The tester cannot proceed because staging lost connectivity to the sandbox. The session should be recorded as blocked or partially completed, noting conditions, time lost, and untested areas. Do not report the entire mission as passed.
 
-**Tình huống 5:** Một thao tác có thể gửi thông báo thật cho khách hàng. Nếu charter không cho phép tác động đó, người kiểm thử phải dùng dữ liệu hoặc dịch vụ mô phỏng, hoặc dừng nhánh đó và xin điều kiện thử nghiệm phù hợp.
+**Scenario 5:** An action could send real notifications to customers. If the charter does not allow that impact, the tester must use test data or a mock service, or stop that branch and request suitable testing conditions.
 
-Khi chuẩn bị phiên khám phá, hãy tự hỏi: **cần học điều gì, rủi ro nào đáng ưu tiên, ranh giới nào được phép khám phá và bằng chứng nào giúp người khác hiểu kết quả?** Một charter tốt trả lời được các câu hỏi này mà vẫn để người kiểm thử linh hoạt theo đuổi những phát hiện có giá trị.
+When preparing an exploratory session, ask yourself: **what needs to be learned, which risks deserve priority, what boundaries are permitted, and what evidence helps others understand the results?** A good charter answers these questions while leaving the tester flexible to pursue valuable findings.
 
-## Kết luận
+## Conclusion
 
-Mục tiêu và phạm vi là nền tảng để phiên kiểm thử khám phá có định hướng và tạo ra bằng chứng hữu ích. Session charter nên nêu mission, câu hỏi cần học, rủi ro, phạm vi trong/ngoài, điều kiện, timebox, bằng chứng và điều kiện dừng. Trong phiên, người kiểm thử liên tục học hỏi, thiết kế và thực hiện thử nghiệm dựa trên quan sát; sau phiên, debrief chuyển phát hiện và câu hỏi mở thành hành động tiếp theo. Cách tổ chức này giữ được tính linh hoạt của kiểm thử khám phá đồng thời giúp nhóm kiểm soát phạm vi và giải thích rõ điều đã, chưa được kiểm tra.
+Goals and scope form the foundation for exploratory testing sessions to stay focused and produce useful evidence. A session charter should state the mission, learning questions, risks, in/out scope, conditions, timebox, evidence, and stop conditions. During the session, the tester continuously learns, designs, and executes experiments based on observations; afterward, a debrief turns findings and open questions into next actions. This structure preserves the flexibility of exploratory testing while helping the team control scope and clearly explain what was and was not tested.

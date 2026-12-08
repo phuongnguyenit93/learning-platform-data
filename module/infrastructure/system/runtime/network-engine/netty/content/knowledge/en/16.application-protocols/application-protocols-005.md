@@ -1,41 +1,41 @@
-# Handshake và thương lượng khả năng giao thức
+# Handshake and Protocol Capability Negotiation
 
-## 1. Kết nối TCP thành công chưa có nghĩa hai bên hiểu cùng một giao thức
+## 1. A successful TCP connection does not mean both peers understand the same protocol
 
-Một client mở TCP connection tới server Netty. TCP handshake hoàn tất, `connectFuture` báo thành công. Nhưng client gửi byte `01 00 00 04 ...` trong khi server diễn giải byte đầu là phiên bản, byte tiếp theo là loại message. Hai bên đã kết nối ở tầng transport nhưng **chưa thống nhất cách hiểu dữ liệu ở tầng ứng dụng**.
+A client opens a TCP connection to a Netty server. The TCP handshake finishes, and `connectFuture` reports success. Yet the client sends the bytes `01 00 00 04 ...` while the server interprets the first byte as the version and the next as the message type. Both peers are connected at the transport layer, but **have not agreed on how to interpret data at the application layer**.
 
-Trước khi trao đổi request nghiệp vụ, hai bên cần thực hiện **handshake ứng dụng** để xác định:
+Before exchanging business requests, both sides need an **application handshake** to establish:
 
-- Phiên bản protocol nào cả hai cùng hỗ trợ?
-- Những tính năng tùy chọn nào có thể bật, ví dụ compression, heartbeat hoặc multiplexing?
-- Giới hạn payload/frame chung là bao nhiêu?
-- Bên nào đóng vai trò client/server trong thương lượng?
-- Khi không có phiên bản hoặc tính năng bắt buộc tương thích, kết nối sẽ bị từ chối ra sao?
+- Which protocol version do both support?
+- Which optional features can be enabled, such as compression, heartbeats, or multiplexing?
+- What is the shared payload/frame size limit?
+- Which peer acts as client or server during negotiation?
+- When no compatible version or required feature exists, how is the connection rejected?
 
-Quá trình này gọi là **handshake và capability negotiation**. Nó tạo ra một bộ thông số dùng chung cho toàn bộ phiên làm việc trên Channel. Các handler nghiệp vụ chỉ nên nhận application message sau khi trạng thái kết nối đã chuyển sang **ESTABLISHED**.
+This process is called **handshake and capability negotiation**. It produces a shared set of session parameters used for the entire lifetime of the Channel. Business handlers should receive application messages only after the connection state transitions to **ESTABLISHED**.
 
-Bài học thuộc chương **Giao thức ứng dụng** của module **RUNTIME_NETWORK_ENGINE_NETTY**. Module hướng tới xây dựng client/server mạng bất đồng bộ với **EventLoop, Channel, ChannelPipeline, handler, codec, TCP/UDP**, đồng thời quản lý **ByteBuf, reference counting, backpressure, TLS**, kiểm thử **EmbeddedChannel** và tránh chặn EventLoop.
+This lesson belongs to the **Application Protocols** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** module. The module focuses on building asynchronous network clients and servers with **EventLoop, Channel, ChannelPipeline, handlers, codecs, TCP/UDP**, while managing **ByteBuf, reference counting, backpressure, TLS**, **EmbeddedChannel** testing, and avoiding EventLoop blocking.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt TCP connect, TLS handshake và application handshake.
-2. Thiết kế state machine riêng cho từng Channel: `NEW → WAITING → ESTABLISHED/FAILED`.
-3. Thương lượng phiên bản theo khoảng hỗ trợ, chọn minor version tương thích và từ chối major version không tương thích.
-4. Tính giao của capability flags, giới hạn payload chung và các điều kiện bắt buộc.
-5. Xây dựng control frame, handshake codec, timeout và quy tắc không cho application data đi qua trước khi thương lượng xong.
-6. Kiểm soát downgrade, unknown capability, lỗi framing, replay/session binding và xác thực.
-7. Kiểm thử codec, negotiation logic và state transition bằng JUnit 5, EmbeddedChannel.
+1. Distinguish TCP connect, TLS handshake, and application handshake.
+2. Design a per-Channel state machine: `NEW → WAITING → ESTABLISHED/FAILED`.
+3. Negotiate versions over supported ranges, select compatible minor versions, and reject incompatible major versions.
+4. Compute intersections of capability flags, shared payload limits, and required conditions.
+5. Build control frames, handshake codecs, timeouts, and guards blocking application data before negotiation finishes.
+6. Control downgrades, unknown capabilities, framing errors, replay/session binding, and authentication.
+7. Test codecs, negotiation logic, and state transitions using JUnit 5 and `EmbeddedChannel`.
 
-## 2. Ba bước sẵn sàng khác nhau
+## 2. Three distinct readiness stages
 
-Một kết nối bảo mật có thể trải qua ba bước:
+A secure connection can pass through three stages:
 
 ~~~mermaid
 flowchart TD
     A["TCP connect / accept"] --> B["Transport channel established"]
-    B --> C["TLS handshake nếu dùng TLS"]
+    B --> C["TLS handshake if TLS is used"]
     C --> D["Encrypted channel ready"]
     D --> E["Application HELLO / WELCOME / READY"]
     E --> F["Version + capabilities negotiated"]
@@ -43,23 +43,23 @@ flowchart TD
     G --> H["Request / Response"]
 ~~~
 
-| Giai đoạn | Thành phần xác nhận | Ý nghĩa | Chưa bảo đảm |
+| Stage | Confirmed by | Meaning | Not yet guaranteed |
 | --- | --- | --- | --- |
-| **TCP connect** | Netty transport / socket | Kết nối TCP được thiết lập | TLS, protocol, authentication, nghiệp vụ |
-| **TLS handshake** | `SslHandler.handshakeFuture()` | TLS session đã thương lượng cipher/protocol và hoàn tất xác thực theo cấu hình | Application protocol hoặc capability nghiệp vụ |
-| **Application handshake** | HELLO/WELCOME/READY của protocol | Hai bên xác nhận version, feature và giới hạn tương thích | Request nghiệp vụ đã được xử lý |
+| **TCP connect** | Netty transport / socket | TCP connection established | TLS, protocol, authentication, business logic |
+| **TLS handshake** | `SslHandler.handshakeFuture()` | TLS session negotiated cipher/protocol and completed configured authentication | Application protocol or business capabilities |
+| **Application handshake** | Protocol HELLO/WELCOME/READY | Both sides confirmed compatible version, features, and limits | Business requests have been processed |
 
-**Không gộp ba kết quả này thành một biến `connected`.** Một client có thể TCP connect thành công nhưng TLS thất bại; TLS thành công nhưng không có version ứng dụng chung; application handshake thành công nhưng request đầu tiên vẫn có thể lỗi.
+**Never collapse these three outcomes into a single `connected` boolean.** A client can succeed at TCP connect while TLS fails; TLS can succeed while no common application version exists; the application handshake can succeed while the first request still fails.
 
-### Khi nào dùng TLS ALPN?
+### When should you use TLS ALPN?
 
-**ALPN (Application-Layer Protocol Negotiation)** là cơ chế thương lượng protocol identifier ngay trong TLS handshake, ví dụ chọn `h2` hoặc `http/1.1`. Nếu mục tiêu chỉ là chọn một protocol đã được ALPN định danh, hãy cân nhắc dùng ALPN thay cho một vòng thương lượng trùng lặp.
+**ALPN (Application-Layer Protocol Negotiation)** negotiates a protocol identifier directly inside the TLS handshake, such as choosing `h2` or `http/1.1`. If the sole goal is selecting a protocol already identified by ALPN, consider using ALPN rather than a redundant negotiation round trip.
 
-Application handshake vẫn hữu ích khi một protocol có nhiều **minor version, capability, frame limit, compression mode, heartbeat interval hoặc extension**. Khi đó ALPN chọn họ protocol, còn HELLO/WELCOME/READY xác nhận cấu hình phiên làm việc cụ thể.
+An application handshake remains valuable when a protocol supports multiple **minor versions, capabilities, frame limits, compression modes, heartbeat intervals, or extensions**. In that setup, ALPN selects the protocol family while HELLO/WELCOME/READY confirms the exact session configuration.
 
-## 3. Handshake là một state machine theo từng Channel
+## 3. Handshake is a per-Channel state machine
 
-Handshake không phải một lần `if` đơn lẻ. Nó có trạng thái, timeout, dữ liệu đến sai thứ tự, peer đóng kết nối và các nhánh lỗi.
+A handshake is not a single `if` check. It involves states, timeouts, out-of-order data, peer disconnects, and error branches.
 
 ### Client state machine
 
@@ -90,42 +90,42 @@ stateDiagram-v2
     FAILED --> [*]
 ~~~
 
-Trạng thái phải thuộc **mỗi Channel**. Hai client có thể cùng kết nối nhưng hỗ trợ version và feature khác nhau; không lưu negotiated version trong một static field dùng chung toàn server.
+State must be **per Channel**. Two clients can connect concurrently while supporting different versions and features; never store the negotiated version in a server-wide static field.
 
-### Những nguyên tắc vận hành
+### Operational rules
 
-- Server chỉ chấp nhận **HELLO** đầu tiên trong state `WAIT_HELLO`.
-- Client chỉ chấp nhận **WELCOME hoặc REJECT** trong state `WAIT_WELCOME`, rồi gửi READY để xác nhận cấu hình đã chọn.
-- Server chỉ chuyển sang `ESTABLISHED` sau khi nhận READY khớp với WELCOME đã gửi.
-- Chưa `ESTABLISHED` thì không xử lý application request.
-- Timeout phải có giới hạn; peer không được giữ một Channel ở trạng thái handshake mãi mãi.
-- Một Channel có thể đóng ở bất kỳ trạng thái nào; mọi timer, pending promise và tài nguyên riêng phải được dọn.
-- Handler có state không được đánh dấu `@ChannelHandler.Sharable`.
-- Không dùng `sync()`, `await()`, sleep hoặc vòng lặp chờ trên EventLoop.
+- The server accepts only an initial **HELLO** in state `WAIT_HELLO`.
+- The client accepts only **WELCOME or REJECT** in state `WAIT_WELCOME`, then sends READY to confirm the chosen configuration.
+- The server transitions to `ESTABLISHED` only after receiving a READY matching the WELCOME it sent.
+- Before `ESTABLISHED`, never process application requests.
+- Timeouts must be bounded; a peer must not hold a Channel in handshake state indefinitely.
+- A Channel may close in any state; all timers, pending promises, and per-channel resources must be cleaned up.
+- Stateful handlers must not be annotated `@ChannelHandler.Sharable`.
+- Never use `sync()`, `await()`, sleep, or wait loops on the EventLoop.
 
-## 4. Thiết kế HELLO/WELCOME/READY trước khi viết handler
+## 4. Designing HELLO/WELCOME/READY before writing handlers
 
-Ta dùng một protocol minh họa tên **NTY1**. Mục tiêu là đủ nhỏ để kiểm thử, nhưng có các thành phần thường gặp trong hệ thống thật.
+We use an illustrative protocol named **NTY1**. The goal is to stay compact enough for testing while including components common in real-world systems.
 
-### 4.1. Control frame trên TCP
+### 4.1. Control frame over TCP
 
-Mỗi control message có:
+Each control message has:
 
 ~~~text
 +----------------------+-------------------------------+
-| 4 byte frame length  | 16 byte handshake payload    |
+| 4-byte frame length  | 16-byte handshake payload     |
 +----------------------+-------------------------------+
-                       | magic 4 byte                 |
-                       | message type 1 byte          |
-                       | version fields 3 byte        |
-                       | capabilities 4 byte          |
-                       | maxPayload 4 byte            |
+                       | magic 4 bytes                 |
+                       | message type 1 byte           |
+                       | version fields 3 bytes        |
+                       | capabilities 4 bytes          |
+                       | maxPayload 4 bytes            |
                        +-------------------------------+
 ~~~
 
-Handshake payload có đúng **16 byte**:
+The handshake payload is strictly **16 bytes**:
 
-| Offset trong payload | Kích thước | Trường |
+| Offset in payload | Size | Field |
 | ---: | ---: | --- |
 | 0 | 4 | Magic `0x4E545931` (`NTY1`) |
 | 4 | 1 | Message type: HELLO=1, WELCOME=2, REJECT=3, READY=4 |
@@ -133,13 +133,13 @@ Handshake payload có đúng **16 byte**:
 | 6 | 1 | HELLO: minMinor; WELCOME/READY: selectedMinor |
 | 7 | 1 | HELLO: maxMinor; WELCOME/READY/REJECT: reserved=0 |
 | 8 | 4 | HELLO: supported capability mask; WELCOME/READY: selected mask; REJECT: 0 |
-| 12 | 4 | HELLO: maxPayload đề xuất; WELCOME/READY: maxPayload được chọn; REJECT: 0 |
+| 12 | 4 | HELLO: proposed maxPayload; WELCOME/READY: selected maxPayload; REJECT: 0 |
 
-Frame trên wire gồm **4 byte length prefix** bằng 16 và 16 byte payload. Prefix này do `LengthFieldPrepender(4)` tạo; `LengthFieldBasedFrameDecoder` bỏ prefix trước khi handshake decoder nhận payload.
+On the wire, the frame has a **4-byte length prefix** equal to 16 followed by the 16-byte payload. `LengthFieldPrepender(4)` adds this prefix; `LengthFieldBasedFrameDecoder` strips it before the handshake decoder reads the payload.
 
-### 4.2. HELLO: client đưa ra đề nghị
+### 4.2. HELLO: client proposes capabilities
 
-Client gửi:
+Client sends:
 
 ~~~text
 HELLO {
@@ -151,16 +151,16 @@ HELLO {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Client chỉ chấp nhận major version 1.
-- Client hỗ trợ minor version từ 0 đến 3.
-- Client có thể sử dụng ba capability nếu server cũng hỗ trợ.
-- Client không muốn nhận payload lớn hơn 65.536 byte.
+- The client accepts only major version 1.
+- The client supports minor versions 0 through 3.
+- The client can use all three capabilities if the server also supports them.
+- The client will not accept payloads larger than 65,536 bytes.
 
-### 4.3. WELCOME và READY: hai phía xác nhận cùng một cấu hình
+### 4.3. WELCOME and READY: both peers confirm the exact configuration
 
-Giả sử server hỗ trợ:
+Suppose the server supports:
 
 ~~~text
 server {
@@ -172,7 +172,7 @@ server {
 }
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 WELCOME {
@@ -183,18 +183,18 @@ WELCOME {
 }
 ~~~
 
-Server chọn minor cao nhất nằm trong khoảng giao nhau, lấy giao capability flags và chọn giới hạn payload nhỏ hơn. Server gửi WELCOME; client kiểm tra rồi gửi **READY** xác nhận đã chấp nhận đúng cấu hình. Server chỉ chuyển sang ESTABLISHED sau khi nhận READY hợp lệ. Từ thời điểm đó, **cả hai phía phải sử dụng chính các giá trị đã chọn**, không tiếp tục dùng toàn bộ khả năng ban đầu.
+The server selects the highest minor within the overlapping range, intersects capability flags, and picks the smaller payload limit. The server sends WELCOME; the client validates it and sends **READY** confirming acceptance of that exact configuration. The server transitions to ESTABLISHED only upon receiving a valid READY. From that point on, **both peers must use only the selected values**, not their full initial capabilities.
 
-READY dùng cùng cấu trúc 16 byte như WELCOME, nhưng `message type=4`. Major, selectedMinor, capability mask và maxPayload phải khớp chính xác với WELCOME.
+READY uses the same 16-byte layout as WELCOME, with `message type=4`. Major, selectedMinor, capability mask, and maxPayload must match WELCOME exactly.
 
-Trình tự control message:
+Control message sequence:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: HELLO(version range, capabilities, maxPayload)
-    S->>S: Chọn cấu hình giao nhau
+    S->>S: Select intersecting configuration
     S-->>C: WELCOME(selected version, capabilities, maxPayload)
     C->>C: Validate WELCOME
     C->>S: READY(same selected values)
@@ -204,37 +204,37 @@ sequenceDiagram
     S-->>C: Application response
 ~~~
 
-### 4.4. REJECT: không thể thống nhất
+### 4.4. REJECT: unable to agree
 
-Server gửi REJECT nếu:
+The server sends REJECT when:
 
-- Major version không được hỗ trợ.
-- Không có minor version chung.
-- HELLO sai định dạng hoặc có trường bắt buộc không hợp lệ.
-- Một capability bắt buộc của client không được server hỗ trợ.
-- Chính sách server không cho phép kết nối.
+- The major version is unsupported.
+- There is no overlapping minor version.
+- HELLO is malformed or has invalid required fields.
+- A client-required capability is unsupported by the server.
+- Server policy disallows the connection.
 
-REJECT trong ví dụ là control frame cố định 16 byte. `rejectCode` giúp client phân loại lỗi; không đưa chi tiết nhạy cảm hoặc nội dung nội bộ vào response cho peer không đáng tin cậy.
+In this example, REJECT is a fixed 16-byte control frame. `rejectCode` helps the client classify failures; never include sensitive details or internal data in responses to untrusted peers.
 
-## 5. Thương lượng phiên bản
+## 5. Version negotiation
 
-### Major và minor version có ý nghĩa khác nhau
+### Major and minor versions carry different semantics
 
-Một quy ước thường dùng:
+A common convention:
 
-- **Major version** thay đổi khi có breaking change về framing, semantics hoặc behavior.
-- **Minor version** bổ sung tính năng tương thích ngược trong cùng major, theo quy tắc mà protocol công bố.
+- **Major version** changes on breaking changes to framing, semantics, or behavior.
+- **Minor version** adds backward-compatible features within the same major version, following rules published by the protocol.
 
-Đây là convention thiết kế, không phải quy luật bắt buộc của mọi protocol. Quan trọng nhất là server và client phải định nghĩa rõ những thay đổi nào tương thích.
+This is a design convention, not a universal law across all protocols. What matters most is that server and client explicitly define which changes are compatible.
 
-### Chọn minor version cao nhất trong phần giao
+### Selecting the highest minor version in the intersection
 
-Gọi:
+Let:
 
-- Client hỗ trợ `[clientMin, clientMax]`.
-- Server hỗ trợ `[serverMin, serverMax]`.
+- Client support `[clientMin, clientMax]`.
+- Server support `[serverMin, serverMax]`.
 
-Khoảng giao:
+Overlap:
 
 \[
 \text{commonMin} = \max(clientMin, serverMin)
@@ -244,28 +244,28 @@ Khoảng giao:
 \text{commonMax} = \min(clientMax, serverMax)
 \]
 
-Nếu `commonMin > commonMax`, không có version chung. Ngược lại, có thể chọn:
+If `commonMin > commonMax`, there is no common version. Otherwise, choose:
 
 \[
 \text{selectedMinor} = \text{commonMax}.
 \]
 
-Ví dụ:
+Examples:
 
-| Client | Server | Kết quả |
+| Client | Server | Outcome |
 | --- | --- | --- |
-| 0–3 | 1–2 | Chọn 2 |
-| 1–1 | 1–3 | Chọn 1 |
-| 3–4 | 0–2 | Không có version chung |
-| Major 1 | Major 2 | Reject nếu major không tương thích |
+| 0–3 | 1–2 | Choose 2 |
+| 1–1 | 1–3 | Choose 1 |
+| 3–4 | 0–2 | No common version |
+| Major 1 | Major 2 | Reject if major versions are incompatible |
 
-Không tự động fallback sang major cũ hơn khi handshake thất bại nếu protocol không định nghĩa rõ. Fallback ngầm có thể che lỗi triển khai và tạo cơ hội **downgrade attack**.
+Do not automatically fall back to an older major version on handshake failure unless explicitly specified by the protocol. Silent fallback can mask implementation bugs and create **downgrade attack** vectors.
 
-## 6. Thương lượng capability và giới hạn
+## 6. Negotiating capabilities and limits
 
 ### 6.1. Capability mask
 
-Capabilities có thể được biểu diễn bằng bit flags:
+Capabilities can be represented as bit flags:
 
 ~~~java
 static final int CAP_COMPRESSION = 1 << 0;
@@ -275,70 +275,70 @@ static final int KNOWN_CAPS =
     CAP_COMPRESSION | CAP_HEARTBEAT | CAP_MULTIPLEX;
 ~~~
 
-Nếu tất cả capability đều tùy chọn, tập được chọn là:
+If all capabilities are optional, the selected set is:
 
 \[
 \text{selectedCaps} =
 \text{clientCaps} \mathbin{\&} \text{serverCaps}.
 \]
 
-Ví dụ client gửi `111` (nhị phân), server hỗ trợ `110`, kết quả là `110`. Hai bên chỉ bật HEARTBEAT và MULTIPLEX; COMPRESSION không được bật.
+For example, if the client sends `111` (binary) and the server supports `110`, the result is `110`. Both sides enable HEARTBEAT and MULTIPLEX; COMPRESSION remains disabled.
 
-### 6.2. Capability bắt buộc và tùy chọn
+### 6.2. Required vs. optional capabilities
 
-Không phải feature nào cũng tùy chọn. Nếu client yêu cầu mã hóa payload hoặc một semantics bắt buộc, việc server không hỗ trợ feature đó có thể khiến kết nối không an toàn hoặc không đúng nghiệp vụ.
+Not every feature is optional. If a client requires payload encryption or mandatory semantics, proceeding when the server lacks that feature can make the connection insecure or break business logic.
 
-Protocol production nên phân biệt:
+Production protocols should distinguish:
 
-- `supportedCapabilities`: tất cả feature bên gửi có thể sử dụng.
-- `requiredCapabilities`: feature bắt buộc phải được chọn.
-- `selectedCapabilities`: tập con được server chọn và client chấp nhận.
+- `supportedCapabilities`: all features the sender can use.
+- `requiredCapabilities`: features that must be selected.
+- `selectedCapabilities`: subset chosen by the server and accepted by the client.
 
-Server phải bảo đảm:
+The server must ensure:
 
 \[
 \text{clientRequired} \subseteq \text{serverSupported}
 \]
 
-và:
+and:
 
 \[
 \text{selected} \subseteq
 \text{clientSupported} \cap \text{serverSupported}.
 \]
 
-Ví dụ NTY1 trong bài chỉ mang một capability mask và coi tất cả feature là tùy chọn để giữ control payload nhỏ. Nếu triển khai feature bắt buộc, cần mở rộng schema HELLO bằng `requiredCapabilities` và kiểm thử riêng nhánh reject.
+In this lesson's NTY1 example, only a single capability mask is sent and all features are treated as optional to keep the control payload small. When implementing mandatory features, extend the HELLO schema with `requiredCapabilities` and add dedicated reject tests.
 
 ### 6.3. Unknown capability bits
 
-Khi một client mới gửi bit mà server cũ chưa biết:
+When a newer client sends bits an older server does not recognize:
 
-- Bit tùy chọn không hiểu có thể được bỏ qua bằng phép giao với mask server hỗ trợ.
-- Bit bắt buộc không hiểu phải dẫn đến reject.
-- Không được diễn giải một bit chưa biết thành feature khác.
-- Không thay đổi ý nghĩa của bit cũ giữa các version tương thích.
+- Unknown optional bits can be ignored by intersecting with the server's supported mask.
+- Unknown required bits must trigger rejection.
+- Never interpret an unknown bit as a different feature.
+- Never change the meaning of existing bits across compatible versions.
 
-### 6.4. Thương lượng maxPayload
+### 6.4. Negotiating maxPayload
 
-Client đề xuất `clientMaxPayload`, server cho phép `serverMaxPayload`. Giá trị chung:
+The client proposes `clientMaxPayload`; the server permits `serverMaxPayload`. Shared limit:
 
 \[
 \text{negotiatedMaxPayload}
 = \min(clientMaxPayload, serverMaxPayload).
 \]
 
-Giá trị phải lớn hơn 0 và không vượt hard limit của server. Đây là giới hạn **payload application**, không nhất thiết bằng tổng frame bytes. Nếu frame có header 4 byte:
+The value must be greater than 0 and must not exceed the server's hard limit. This caps the **application payload**, which is not necessarily equal to total frame bytes. If frames carry a 4-byte header:
 
 \[
 \text{maxFrameLength} =
 4 + \text{negotiatedMaxPayload}.
 \]
 
-Ngoài payload, production thường cần thương lượng hoặc cấu hình giới hạn khác như số request đồng thời, compression ratio, datagram size, heartbeat interval và flow-control window.
+Beyond payload size, production systems often negotiate or configure concurrent request limits, compression ratios, datagram sizes, heartbeat intervals, and flow-control windows.
 
-## 7. Một hàm negotiation thuần để kiểm thử
+## 7. A pure negotiation function for testability
 
-Tách logic chọn version/capability khỏi Channel handler giúp kiểm thử dễ và tránh trộn protocol decision với I/O.
+Separating version/capability selection logic from Channel handlers makes testing easy and avoids mixing protocol decisions with I/O.
 
 **HandshakeConfig.java**
 
@@ -367,7 +367,7 @@ final class HandshakeConfig {
 }
 ~~~
 
-**Hello và Welcome** là POJO bất biến trong code thực tế; chúng không giữ ByteBuf:
+**Hello and Welcome** are immutable POJOs in real code; they do not hold ByteBufs:
 
 ~~~java
 final class Hello implements HandshakeMessage {
@@ -419,13 +419,13 @@ final class Reject implements HandshakeMessage {
 }
 ~~~
 
-Interface marker:
+Marker interface:
 
 ~~~java
 interface HandshakeMessage { }
 ~~~
 
-Hàm server chọn cấu hình:
+Server configuration selection function:
 
 ~~~java
 static Welcome negotiate(Hello hello, HandshakeConfig server) {
@@ -455,7 +455,7 @@ static Welcome negotiate(Hello hello, HandshakeConfig server) {
 }
 ~~~
 
-Client phải kiểm tra WELCOME, không tin mọi giá trị server gửi:
+The client must validate WELCOME rather than trusting every value sent by the server:
 
 ~~~java
 static void validateWelcome(Welcome welcome, HandshakeConfig client) {
@@ -470,11 +470,11 @@ static void validateWelcome(Welcome welcome, HandshakeConfig client) {
 }
 ~~~
 
-Hàm này đảm bảo server không chọn capability mà client không đề xuất và không nâng giới hạn payload vượt quá mức client chấp nhận. Nếu có `requiredCapabilities`, client còn phải kiểm tra tất cả bit bắt buộc đều có trong WELCOME.
+This function ensures the server neither selects a capability the client did not offer nor raises the payload limit above what the client accepts. If `requiredCapabilities` is present, the client must also verify all required bits appear in WELCOME.
 
-## 8. Handshake codec: framing và message decoding
+## 8. Handshake codec: framing and message decoding
 
-Handshake message là control payload cố định 16 byte. Ta dùng một frame length prefix 4 byte bên ngoài:
+Handshake messages are fixed 16-byte control payloads. We wrap them with an outer 4-byte length prefix:
 
 ~~~java
 static final int MAGIC = 0x4E545931; // NTY1
@@ -491,7 +491,7 @@ static final int MAX_FRAME =
 
 ### 8.1. MessageToMessageEncoder
 
-Encoder chuyển POJO thành đúng 16 byte. `LengthFieldPrepender` ở phía trước handler handshake sẽ thêm outer length prefix.
+The encoder turns POJOs into exact 16-byte buffers. `LengthFieldPrepender` positioned ahead of the handshake handler adds the outer length prefix.
 
 ~~~java
 final class HandshakeMessageEncoder
@@ -555,11 +555,11 @@ final class HandshakeMessageEncoder
 }
 ~~~
 
-`HandshakeMessageEncoder` chỉ xử lý các POJO thuộc marker interface. Application `String` không khớp type sẽ đi tiếp đến handler outbound thích hợp. Output ByteBuf được chuyển ownership cho outbound pipeline sau khi thêm vào `out`.
+`HandshakeMessageEncoder` handles only POJOs implementing the marker interface. Application `String` messages do not match the type and pass onward to the appropriate outbound handler. Output ByteBuf ownership transfers to the outbound pipeline once added to `out`.
 
 ### 8.2. MessageToMessageDecoder
 
-Decoder chỉ được giữ trong pipeline trước khi handshake hoàn tất. Nó yêu cầu đúng 16 byte, kiểm tra magic/type/reserved fields và tạo POJO:
+This decoder remains in the pipeline only until the handshake completes. It requires exactly 16 bytes, validates magic/type/reserved fields, and emits POJOs:
 
 ~~~java
 final class HandshakeMessageDecoder
@@ -615,12 +615,12 @@ final class HandshakeMessageDecoder
                 throw new CorruptedFrameException(
                     "Unknown handshake message type: " + type);
         }
-        // MessageToMessageDecoder tự release ByteBuf input.
+        // MessageToMessageDecoder auto-releases the input ByteBuf.
     }
 }
 ~~~
 
-`Reject` là POJO nhỏ có trường `code`. Decoder không trả lại ByteBuf nguồn nên không retain. Nếu payload không hợp lệ, `CorruptedFrameException` được đưa vào error path của pipeline; ứng dụng phải đóng Channel theo policy.
+`Reject` is a small POJO holding a `code` field. The decoder never forwards the source ByteBuf, so it does not retain it. When payload validation fails, `CorruptedFrameException` enters the pipeline error path; the application must close the Channel per policy.
 
 ### 8.3. Outer frame codec
 
@@ -634,13 +634,13 @@ pipeline.addLast("handshakeDecoder", new HandshakeMessageDecoder());
 pipeline.addLast("handshakeEncoder", new HandshakeMessageEncoder());
 ~~~
 
-`MAX_FRAME` là hard limit của ví dụ cho toàn bộ kết nối. Trong handshake, control payload hợp lệ phải đúng 16 byte. Sau khi thương lượng, `NegotiatedPayloadGuard` còn áp dụng giới hạn riêng của phiên. Một hệ thống có yêu cầu handshake rất chặt có thể dùng frame decoder nhỏ cho control phase rồi thay bằng decoder application sau khi hoàn tất.
+`MAX_FRAME` is the example's hard cap for the entire connection. During handshake, valid control payloads must be exactly 16 bytes. After negotiation, `NegotiatedPayloadGuard` enforces the session-specific limit. Systems with very strict handshake limits can install a smaller frame decoder for the control phase and swap in the application decoder upon completion.
 
-## 9. State handler và timeout không chặn EventLoop
+## 9. State handlers and non-blocking EventLoop timeouts
 
-Mỗi accepted Channel có một `ServerHandshakeHandler` riêng; mỗi client Channel có một `ClientHandshakeHandler` riêng. Các handler giữ state nên **không dùng chung instance giữa các Channel**.
+Each accepted Channel gets its own `ServerHandshakeHandler`; each client Channel gets its own `ClientHandshakeHandler`. These handlers maintain state, so **never share instances across Channels**.
 
-### 9.1. Timeout theo EventLoop
+### 9.1. EventLoop timeout
 
 ~~~java
 private ScheduledFuture<?> timeoutTask;
@@ -664,9 +664,9 @@ private void cancelTimeout() {
 }
 ~~~
 
-Task được schedule trên executor của Channel, thông thường là EventLoop. Nó không tạo thread chờ riêng và không chặn EventLoop. Timeout là deadline của **application handshake**, không phải TCP connect timeout hay TLS handshake timeout.
+The task is scheduled on the Channel's executor, normally its EventLoop. It spawns no separate waiter thread and does not block the EventLoop. This timeout bounds the **application handshake**, separate from TCP connect timeout or TLS handshake timeout.
 
-### 9.2. Client: gửi HELLO, xác nhận WELCOME bằng READY
+### 9.2. Client: send HELLO, confirm WELCOME with READY
 
 ~~~java
 final class ClientHandshakeHandler extends ChannelInboundHandlerAdapter {
@@ -775,9 +775,9 @@ final class ClientHandshakeHandler extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-Đoạn trên minh họa các nhánh chính; khi hoàn thiện ứng dụng cần thống nhất logging, reject reason, close handling và `exceptionCaught`. `finishHandshakePipeline(...)` sẽ phát `ProtocolReady` rồi gỡ handshake-only codecs/handler như phần tiếp theo.
+This snippet covers the core paths; production applications should standardize logging, reject reasons, close handling, and `exceptionCaught`. `finishHandshakePipeline(...)` fires `ProtocolReady` and removes handshake-only codecs/handlers as shown next.
 
-### 9.3. Server: nhận HELLO, gửi WELCOME và chờ READY
+### 9.3. Server: receive HELLO, send WELCOME, and await READY
 
 ~~~java
 final class ServerHandshakeHandler extends ChannelInboundHandlerAdapter {
@@ -826,7 +826,7 @@ final class ServerHandshakeHandler extends ChannelInboundHandlerAdapter {
                     ctx.close();
                     return;
                 }
-                // Server vẫn chờ client xác nhận WELCOME bằng READY.
+                // Server still waits for client to confirm WELCOME with READY.
                 state = State.WAIT_READY;
             });
             return;
@@ -878,13 +878,13 @@ final class ServerHandshakeHandler extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-Server không chuyển sang `ESTABLISHED` ngay khi WELCOME write thành công. Nó chuyển sang `WAIT_READY`, sau đó chỉ mở application path khi nhận READY có version, capability và maxPayload khớp chính xác với WELCOME đã gửi. Client chỉ gửi READY sau khi validate WELCOME; chỉ sau khi READY write hoàn tất cục bộ, client mới phát ProtocolReady và gửi application data. TCP bảo toàn thứ tự byte nên server nhận READY trước các application frame theo sau trên cùng Channel.
+The server does not transition to `ESTABLISHED` immediately when the WELCOME write succeeds. It transitions to `WAIT_READY`, opening the application path only upon receiving a READY whose version, capabilities, and maxPayload match the sent WELCOME. The client sends READY only after validating WELCOME, and emits `ProtocolReady` and application data only after the READY write completes locally. TCP preserves byte order, so the server receives READY before any subsequent application frames on the same Channel.
 
-READY là xác nhận client đã nhận và chấp nhận lựa chọn của server. Nó không phải ACK cho từng request nghiệp vụ; nếu cần xác nhận business operation, protocol vẫn cần response/request ID riêng.
+READY confirms that the client received and accepted the server's selection. It is not an ACK for individual business requests; business operation confirmation still requires dedicated responses and request IDs.
 
-### 9.4. Gỡ handshake-only handlers sau khi hoàn tất
+### 9.4. Removing handshake-only handlers after completion
 
-Handshake codec chỉ hiểu control message 16 byte. Nếu giữ `HandshakeMessageDecoder` trong pipeline, application payload có thể bị hiểu nhầm là handshake và bị reject. Vì vậy sau khi thương lượng xong, gỡ ba handler chỉ dùng trong handshake:
+The handshake codec only understands 16-byte control messages. Keeping `HandshakeMessageDecoder` in the pipeline would misinterpret application payloads as handshake messages and reject them. Therefore, once negotiation finishes, remove the three handshake-only handlers:
 
 ~~~java
 final class ProtocolReady {
@@ -903,7 +903,7 @@ final class ProtocolReady {
 
 static void finishHandshakePipeline(
         ChannelHandlerContext ctx, Welcome welcome) {
-    // Phát event tới handler ứng dụng/guard phía sau handshake handler.
+    // Fire event to downstream application/guard handlers.
     ctx.fireUserEventTriggered(new ProtocolReady(welcome));
 
     ChannelPipeline p = ctx.pipeline();
@@ -913,15 +913,15 @@ static void finishHandshakePipeline(
 }
 ~~~
 
-`ProtocolReady` mang thông số đã thương lượng. Application handler không nên tự đọc lại HELLO hoặc tự tính intersection lần nữa.
+`ProtocolReady` carries the negotiated parameters. Application handlers should not re-read HELLO or recompute the intersection.
 
-### 9.5. Guard chặn application payload trước và sau handshake
+### 9.5. Guard blocking application payloads before and after handshake
 
-Outer frame decoder áp dụng hard cap. Guard phía sau handshake handler áp dụng **negotiatedMaxPayload** cho từng Channel và chặn application data nếu handshake chưa xong:
+The outer frame decoder enforces the hard cap. A guard positioned behind the handshake handler enforces **negotiatedMaxPayload** per Channel and blocks application data if the handshake has not finished:
 
 ~~~java
 final class NegotiatedPayloadGuard extends ChannelDuplexHandler {
-    private int maxPayload = -1; // -1: chưa ESTABLISHED.
+    private int maxPayload = -1; // -1: not yet ESTABLISHED.
 
     @Override
     public void userEventTriggered(ChannelHandlerContext ctx, Object evt) {
@@ -963,11 +963,11 @@ final class NegotiatedPayloadGuard extends ChannelDuplexHandler {
 }
 ~~~
 
-Guard được đặt **sau handshake handler và trước application decoder/encoder** trong thứ tự pipeline. Inbound ByteBuf đi qua guard trước khi StringDecoder đọc. Outbound ByteBuf đã qua StringEncoder sẽ đi ngược qua guard trước khi tới LengthFieldPrepender. Handshake message được gửi từ chính handshake handler bắt đầu outbound ở context đó nên không đi qua guard; do đó control frame không bị nhầm là application payload.
+The guard sits **after the handshake handler and before the application decoder/encoder** in pipeline order. Inbound ByteBufs pass through the guard before `StringDecoder` reads them. Outbound ByteBufs produced by `StringEncoder` flow backward through the guard before reaching `LengthFieldPrepender`. Handshake messages written from the handshake handler start outbound at that context and bypass the guard, so control frames are never mistaken for application payloads.
 
-## 10. Pipeline hoàn chỉnh và thứ tự handler
+## 10. Complete pipeline and handler ordering
 
-Một child pipeline có thể được lắp theo thứ tự:
+A child pipeline can be assembled in this order:
 
 ~~~java
 static void installPipeline(ChannelPipeline p,
@@ -1000,7 +1000,7 @@ static void installPipeline(ChannelPipeline p,
 }
 ~~~
 
-### Inbound trước khi handshake hoàn tất
+### Inbound before handshake completes
 
 ~~~text
 HEAD
@@ -1013,9 +1013,9 @@ HEAD
   -> TAIL
 ~~~
 
-HELLO, WELCOME và READY được chuyển thành POJO và dừng tại handshake handler. Guard chưa nhận `ProtocolReady`, nên application ByteBuf đến trước khi READY được chấp nhận sẽ bị từ chối.
+HELLO, WELCOME, and READY are decoded into POJOs and terminate at the handshake handler. The guard has not received `ProtocolReady` yet, so any application ByteBuf arriving before READY is accepted gets rejected.
 
-### Outbound khi gửi HELLO/WELCOME/READY
+### Outbound when sending HELLO/WELCOME/READY
 
 ~~~text
 handshakeHandler
@@ -1024,7 +1024,7 @@ handshakeHandler
   -> HEAD
 ~~~
 
-### Outbound sau khi handshake thành công
+### Outbound after handshake succeeds
 
 ~~~text
 application
@@ -1034,17 +1034,17 @@ application
   -> HEAD
 ~~~
 
-Outbound đi ngược từ Tail về Head. Vì vậy `framePrepender` được thêm trước `stringEncoder` trong danh sách, để `StringEncoder` chạy trước khi prepender nhận ByteBuf.
+Outbound travels backward from Tail to Head. Therefore `framePrepender` is added before `stringEncoder` in pipeline order so `StringEncoder` runs before the prepender receives the ByteBuf.
 
-### Vì sao phải remove handshake decoder?
+### Why must the handshake decoder be removed?
 
-Sau khi READY được chấp nhận, các frame tiếp theo là application payload. Nếu handshake decoder vẫn đứng trước payload guard, nó sẽ cố đọc magic/type của control message từ application data và có thể đóng Channel. Gỡ handshake-only codecs là một cách chuyển phase rõ ràng.
+Once READY is accepted, subsequent frames carry application payloads. If the handshake decoder remained ahead of the payload guard, it would attempt to read control magic/types from application data and close the Channel. Removing handshake-only codecs provides a clean phase transition.
 
-Một thiết kế khác giữ một **stateful protocol decoder** xử lý cả control và application message theo state; cách đó có thể hợp lý với protocol phức tạp, nhưng phải đảm bảo không trộn control state với business state và kiểm thử mọi chuyển tiếp.
+An alternative design uses a single **stateful protocol decoder** handling both control and application messages by state; that works for complex protocols, provided control state is kept separate from business state and all transitions are tested.
 
-## 11. Client và server application handler chỉ chạy sau ProtocolReady
+## 11. Client and server application handlers run only after ProtocolReady
 
-Client có thể gửi request đầu tiên khi nhận `ProtocolReady`:
+The client can send its first request upon receiving `ProtocolReady`:
 
 ~~~java
 final class ClientApplicationHandler extends SimpleChannelInboundHandler<String> {
@@ -1072,7 +1072,7 @@ final class ClientApplicationHandler extends SimpleChannelInboundHandler<String>
 }
 ~~~
 
-Server application handler xử lý message sau khi guard đã kiểm tra negotiated payload limit:
+The server application handler processes messages after the guard enforces the negotiated payload limit:
 
 ~~~java
 final class ServerApplicationHandler
@@ -1100,25 +1100,25 @@ final class ServerApplicationHandler
 }
 ~~~
 
-Đây là ví dụ text application protocol để tập trung vào handshake. Hệ thống thực tế nên dùng message object có **request ID, type, version và validation** thay vì dựa vào String command.
+This is a text application protocol example to keep the focus on the handshake. Real systems should use structured message objects with **request ID, type, version, and validation** instead of raw String commands.
 
-## 12. Capability negotiation có thể thay đổi behavior ra sao?
+## 12. How can capability negotiation alter behavior?
 
-Chỉ bật một feature sau khi server và client cùng chọn nó. Một số ví dụ:
+Enable a feature only after both server and client select it. Examples:
 
-| Capability | Khi được chọn | Khi không được chọn |
+| Capability | When selected | When not selected |
 | --- | --- | --- |
-| **COMPRESSION** | Hai bên thống nhất thuật toán, dictionary và giới hạn decompressed size | Gửi payload không nén |
-| **HEARTBEAT** | Hai bên dùng ping/pong và timeout đã định nghĩa | Không gửi heartbeat của protocol |
-| **MULTIPLEX** | Nhiều request có thể đồng thời trên một Channel, cần stream/request ID | Tuần tự hóa request theo quy tắc mặc định |
-| **CHECKSUM** | Bật checksum theo thuật toán và phạm vi byte đã định nghĩa | Dùng integrity mechanism mặc định, ví dụ TLS |
-| **BATCHING** | Gộp nhiều message theo batch format | Gửi từng message riêng |
+| **COMPRESSION** | Both sides agree on algorithm, dictionary, and decompressed size limit | Send uncompressed payloads |
+| **HEARTBEAT** | Both sides use defined ping/pong and timeout rules | Do not send protocol heartbeats |
+| **MULTIPLEX** | Multiple concurrent requests on one Channel, requiring stream/request IDs | Serialize requests under default rules |
+| **CHECKSUM** | Enable checksum per defined algorithm and byte coverage | Rely on default integrity mechanism, e.g., TLS |
+| **BATCHING** | Pack multiple messages using batch format | Send each message individually |
 
-### Feature có dependency
+### Dependent features
 
-Một số capability chỉ hợp lệ khi feature khác được chọn. Ví dụ MULTIPLEX cần REQUEST_ID. Server không nên chỉ lấy giao bit flags nếu tập bit đó tạo ra một cấu hình không hợp lệ.
+Some capabilities are valid only when another feature is enabled—for example, MULTIPLEX requires REQUEST_ID. The server must not merely bitwise-AND flags if the resulting combination is invalid.
 
-Có thể xác định dependency:
+You can validate dependencies:
 
 ~~~java
 static boolean validSelection(int caps) {
@@ -1128,94 +1128,94 @@ static boolean validSelection(int caps) {
 }
 ~~~
 
-Sau khi tính intersection, server phải kiểm tra `validSelection(selectedCapabilities)`. Nếu không hợp lệ, bỏ feature tùy chọn theo một policy xác định hoặc reject nếu đó là yêu cầu bắt buộc.
+After computing the intersection, the server must verify `validSelection(selectedCapabilities)`. If invalid, drop the optional dependent feature per a deterministic policy or reject if it was mandatory.
 
-### Không thương lượng capability bằng suy đoán
+### Never infer capabilities by guessing
 
-Đừng tự bật compression chỉ vì client gửi payload có vẻ nén được. Không suy ra heartbeat từ việc Channel lâu không có traffic. **Capability là hợp đồng được hai bên thống nhất**, còn quyết định sử dụng trong từng request có thể cần thêm message-level metadata.
+Never turn on compression just because a client sends compressible-looking payloads. Never infer heartbeats from Channel inactivity. **Capabilities are an explicitly agreed contract**, and per-request usage may still require message-level metadata.
 
-## 13. Security: downgrade, spoofing và giới hạn handshake
+## 13. Security: downgrades, spoofing, and handshake bounds
 
-Handshake chạy trên mạng nên mọi field đều phải được xem là input không đáng tin.
+Handshakes travel across the network, so every field must be treated as untrusted input.
 
-### 13.1. Downgrade attack
+### 13.1. Downgrade attacks
 
-Kẻ trung gian có thể cố sửa HELLO/WELCOME để hai bên chọn version cũ hoặc tắt một capability bảo mật.
+An intermediary may try to tamper with HELLO/WELCOME to force both sides onto an older version or disable a security capability.
 
-Biện pháp:
+Countermeasures:
 
-- Thực hiện thương lượng trong **TLS session đã xác thực** khi có thể.
-- Client kiểm tra WELCOME nằm trong version range đã gửi và capability là subset đã đề xuất.
-- Server chỉ chọn từ intersection, không tự bật feature không được client hỗ trợ.
-- Không tự fallback im lặng sang major version yếu hơn.
-- Nếu protocol dùng chữ ký/MAC cho handshake, ràng buộc toàn bộ transcript và nonce/session identity.
+- Perform negotiation inside an **authenticated TLS session** whenever possible.
+- Client verifies WELCOME falls inside its offered version range and capabilities are a subset of its proposal.
+- Server selects only from the intersection and never forces features the client did not offer.
+- Never silently fall back to a weaker major version.
+- If the protocol signs or MACs the handshake, bind the entire transcript plus nonce/session identity.
 
-**Capability negotiation không phải authentication.** HELLO nói client hỗ trợ feature gì, không chứng minh client là ai.
+**Capability negotiation is not authentication.** HELLO states which features a client supports, not who the client is.
 
-### 13.2. TLS và ALPN
+### 13.2. TLS and ALPN
 
-Nếu dùng TLS:
+When using TLS:
 
 1. TCP connect/accept.
-2. TLS handshake và xác thực certificate.
-3. Application HELLO/WELCOME/READY bên trong kênh đã mã hóa, nếu cần negotiation riêng.
-4. Chỉ sau đó mới cho application request đi qua.
+2. TLS handshake and certificate verification.
+3. Application HELLO/WELCOME/READY inside the encrypted channel, if separate negotiation is needed.
+4. Only then permit application requests.
 
-Nếu ALPN đã chọn protocol identifier, application handshake không nên thương lượng lại một tên protocol mâu thuẫn. Có thể dùng handshake cho **version/capability bên trong protocol đã chọn**.
+If ALPN already selected the protocol identifier, the application handshake must not renegotiate a conflicting protocol name. It can still negotiate **versions and capabilities within that selected protocol**.
 
-### 13.3. Không cho application data đi trước
+### 13.3. Block early application data
 
-Trước ESTABLISHED, chỉ chấp nhận control message hợp lệ đúng state. Nếu nhận application frame trước khi hoàn tất READY:
+Before ESTABLISHED, accept only valid control messages matching the current state. If an application frame arrives before READY completes:
 
-- Không đưa vào business handler.
-- Không giữ trong queue không giới hạn để chờ handshake.
-- Release buffer nếu handler drop nó.
-- Đóng Channel hoặc gửi REJECT theo policy.
+- Do not pass it to business handlers.
+- Do not buffer it in an unbounded queue waiting for the handshake.
+- Release the buffer if a handler drops it.
+- Close the Channel or send REJECT per policy.
 
-Guard trong bài dùng `maxPayload=-1` trước ProtocolReady để từ chối data sớm.
+The guard in this lesson initializes `maxPayload=-1` before `ProtocolReady` to reject early data.
 
-### 13.4. Giới hạn tài nguyên
+### 13.4. Resource limits
 
-- Đặt hard cap cho control frame và application frame.
-- Handshake timeout ngắn, có thể khác timeout TLS.
-- Giới hạn số kết nối chưa hoàn tất handshake.
-- Giới hạn số byte và số message giữ trong cumulation/queue.
-- Không cho client gửi HELLO lặp lại để reset timeout hoặc đổi state.
-- Log reject code và Channel ID, không log bí mật/payload nhạy cảm.
-- Rate limit kết nối mới và lỗi protocol theo IP/identity khi phù hợp.
+- Set hard caps on control frames and application frames.
+- Keep handshake timeouts short, separate from TLS timeouts.
+- Cap the number of connections with incomplete handshakes.
+- Cap bytes and messages held in cumulation/queues.
+- Reject repeated HELLO messages so clients cannot reset timeouts or mutate state.
+- Log reject codes and Channel IDs; never log secrets or sensitive payloads.
+- Rate-limit new connections and protocol errors per IP/identity where appropriate.
 
-### 13.5. Replay và session binding
+### 13.5. Replay and session binding
 
-Nếu handshake chỉ chọn version/capabilities và không tạo trạng thái xác thực, replay có thể không gây tác động nghiệp vụ lớn nhưng vẫn có thể làm lặp connection setup. Nếu handshake gắn với authentication, key exchange, session token hoặc nonce, cần chống replay và ràng buộc transcript với TLS session/peer identity.
+If a handshake only selects versions and capabilities without establishing authentication state, replay may have limited business impact but can still cause repeated connection setup. When a handshake includes authentication, key exchange, session tokens, or nonces, enforce replay protection and bind the transcript to TLS session/peer identity.
 
-Không dùng một nonce do client tự gửi như bằng chứng chống replay nếu server không kiểm tra uniqueness, freshness hoặc chữ ký/MAC phù hợp.
+Never rely on a client-supplied nonce as replay protection unless the server checks uniqueness, freshness, or valid signatures/MACs.
 
-## 14. Error handling và lifecycle
+## 14. Error handling and lifecycle
 
-Một state machine tốt phải định nghĩa kết quả cho mọi tình huống:
+A solid state machine defines outcomes for every scenario:
 
-| Sự kiện | State hiện tại | Xử lý đề xuất |
+| Event | Current state | Recommended handling |
 | --- | --- | --- |
-| HELLO hợp lệ | Server WAIT_HELLO | Tính WELCOME, gửi và chuyển sang WAIT_READY sau local write completion |
-| HELLO major không hỗ trợ | Server WAIT_HELLO | REJECT rồi đóng |
-| Không có minor chung | Server WAIT_HELLO | REJECT rồi đóng |
-| Message không phải HELLO | Server WAIT_HELLO | Release nếu cần, đóng |
-| Message không phải READY | Server WAIT_READY | Release nếu cần, đóng |
-| WELCOME hợp lệ | Client WAIT_WELCOME | Validate selection, gửi READY và chờ local write completion |
-| READY hợp lệ | Server WAIT_READY | So sánh chính xác selection, chuyển ESTABLISHED |
-| READY write thành công | Client WAIT_READY_WRITE | Chuyển ESTABLISHED và phát ProtocolReady |
-| WELCOME chọn version ngoài range | Client WAIT_WELCOME | Reject peer, đóng |
-| REJECT | Client WAIT_WELCOME | Ghi mã lỗi, đóng |
-| Application data trước handshake | Chưa ESTABLISHED | Không chuyển vào business; đóng |
-| Handshake timeout | WAIT_HELLO/NEGOTIATING/WAIT_READY/WAIT_WELCOME/WAIT_READY_WRITE | FAILED và đóng |
-| WELCOME write failure | Server NEGOTIATING | FAILED, đóng |
-| READY write failure | Client WAIT_READY_WRITE | FAILED, đóng |
-| Channel inactive | Bất kỳ state | Cancel timer, dọn pending resource |
-| Lỗi decoder/magic/size | Bất kỳ pre-handshake state | Exception path, đóng |
+| Valid HELLO | Server WAIT_HELLO | Compute WELCOME, write, and move to WAIT_READY after local write completion |
+| Unsupported major in HELLO | Server WAIT_HELLO | REJECT then close |
+| No common minor version | Server WAIT_HELLO | REJECT then close |
+| Non-HELLO message | Server WAIT_HELLO | Release if needed, close |
+| Non-READY message | Server WAIT_READY | Release if needed, close |
+| Valid WELCOME | Client WAIT_WELCOME | Validate selection, send READY, await local write completion |
+| Valid READY | Server WAIT_READY | Verify exact match, move to ESTABLISHED |
+| READY write succeeded | Client WAIT_READY_WRITE | Move to ESTABLISHED and fire ProtocolReady |
+| WELCOME picks out-of-range version | Client WAIT_WELCOME | Reject peer, close |
+| REJECT | Client WAIT_WELCOME | Record error code, close |
+| Application data pre-handshake | Not ESTABLISHED | Do not forward to business; close |
+| Handshake timeout | WAIT_HELLO/NEGOTIATING/WAIT_READY/WAIT_WELCOME/WAIT_READY_WRITE | FAILED and close |
+| WELCOME write failure | Server NEGOTIATING | FAILED, close |
+| READY write failure | Client WAIT_READY_WRITE | FAILED, close |
+| Channel inactive | Any state | Cancel timer, clean up pending resources |
+| Decoder/magic/size error | Any pre-handshake state | Exception path, close |
 
-### Đóng Channel khi handshake chưa hoàn tất
+### Closing the Channel mid-handshake
 
-Override `channelInactive` để hủy timer và thông báo các thành phần đang chờ:
+Override `channelInactive` to cancel timers and notify waiting components:
 
 ~~~java
 @Override
@@ -1228,30 +1228,30 @@ public void channelInactive(ChannelHandlerContext ctx) {
 }
 ~~~
 
-Không giữ một `ChannelPromise` hoặc `CompletableFuture` chờ handshake vô thời hạn. Nếu API ứng dụng trả một future đại diện cho `connect + handshake`, phải hoàn tất future đó ở cả nhánh success, reject, timeout và channel close.
+Never leave a `ChannelPromise` or `CompletableFuture` representing `connect + handshake` hanging indefinitely. If an application API returns a future for the full handshake, complete it on success, rejection, timeout, and channel close.
 
-### WriteFuture không phải ACK của peer
+### WriteFuture is not a peer ACK
 
-Server gửi WELCOME, `writeFuture` thành công chỉ đưa server sang `WAIT_READY`; nó chưa chứng minh client đã nhận hoặc chấp nhận lựa chọn. Client phải **nhận, decode, validate WELCOME và gửi READY**. Server chỉ phát ProtocolReady sau khi READY hợp lệ đến; client phát ProtocolReady sau khi READY write hoàn tất cục bộ. Tương tự, client gửi HELLO thành công không có nghĩa server chấp nhận.
+When the server writes WELCOME and `writeFuture` succeeds, the server only transitions to `WAIT_READY`; that does not prove the client received or accepted the selection. The client must **receive, decode, validate WELCOME, and send READY**. The server fires `ProtocolReady` only after a valid READY arrives; the client fires `ProtocolReady` after the READY write completes locally. Likewise, a successful HELLO write does not mean the server accepted it.
 
-Nếu ứng dụng cần biết server đã xử lý một request sau handshake, cần response/ACK nghiệp vụ với request ID; không dùng writeFuture thay thế.
+To confirm the server processed a post-handshake request, you need a business response/ACK with a request ID; never substitute `writeFuture`.
 
-## 15. UDP và handshake
+## 15. UDP and handshakes
 
-UDP không có TCP connection state, nên handshake phải được thiết kế theo **datagram và session identity**:
+UDP lacks TCP connection state, so handshakes must be designed around **datagrams and session identity**:
 
-- Mỗi HELLO/CHALLENGE/ACCEPT là một DatagramPacket.
-- Có thể cần nonce, cookie hoặc token để tránh giữ state cho địa chỉ giả mạo.
-- Datagram có thể mất, trùng, đảo thứ tự; handshake phải có sequence/idempotency và retry.
-- Giới hạn kích thước control datagram để tránh IP fragmentation.
-- Không phản hồi một gói lớn cho một HELLO nhỏ nếu có nguy cơ amplification.
-- Địa chỉ sender không tự chứng minh danh tính peer.
+- Each HELLO/CHALLENGE/ACCEPT is a `DatagramPacket`.
+- Nonces, cookies, or tokens may be needed to avoid allocating state for spoofed source addresses.
+- Datagrams can be lost, duplicated, or reordered; handshakes need sequencing/idempotency and retries.
+- Cap control datagram sizes to prevent IP fragmentation.
+- Never send a large reply in response to a small HELLO if amplification is possible.
+- Sender address alone does not prove peer identity.
 
-Một UDP handshake state machine cần TTL và cleanup session map; không tạo state vô hạn cho mỗi địa chỉ gửi HELLO. Với protocol có yêu cầu reliability và congestion control, cân nhắc dùng QUIC hoặc transport phù hợp thay vì tự xây toàn bộ cơ chế trên UDP.
+A UDP handshake state machine needs TTLs and session-map cleanup; never allocate unbounded state for every address sending HELLO. For protocols needing reliability and congestion control, consider QUIC or an established transport instead of reimplementing everything over raw UDP.
 
-## 16. Kiểm thử negotiation logic bằng JUnit 5
+## 16. Testing negotiation logic with JUnit 5
 
-Hàm `negotiate(...)` thuần không cần socket:
+The pure `negotiate(...)` function needs no sockets:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1308,13 +1308,13 @@ class HandshakeNegotiationTest {
 }
 ~~~
 
-Các test xác minh version intersection, capability intersection, max payload và kiểm tra selection ở client. Nếu protocol bổ sung `requiredCapabilities`, thêm test reject khi thiếu một bit bắt buộc.
+These tests verify version intersection, capability intersection, max payload, and client-side selection validation. If the protocol adds `requiredCapabilities`, add tests for missing required bits.
 
-## 17. Kiểm thử codec và state transition bằng EmbeddedChannel
+## 17. Testing codecs and state transitions with EmbeddedChannel
 
-### 17.1. Kiểm tra encode các control message
+### 17.1. Testing control message encoding
 
-Outbound pipeline phải thêm handshake payload rồi outer length prefix:
+The outbound pipeline must append the handshake payload and then the outer length prefix:
 
 ~~~java
 EmbeddedChannel encoder = new EmbeddedChannel(
@@ -1322,16 +1322,16 @@ EmbeddedChannel encoder = new EmbeddedChannel(
     new HandshakeMessageEncoder());
 ~~~
 
-Gọi `writeOutbound(hello)`, `writeOutbound(welcome)`, `writeOutbound(ready)` và `writeOutbound(reject)` sẽ đi ngược từ Tail: **HandshakeMessageEncoder** chạy trước, sau đó **LengthFieldPrepender**. Mỗi control message phải có payload đúng 16 byte; EmbeddedChannel có thể đưa ra hai ByteBuf riêng: header và payload.
+Calling `writeOutbound(hello)`, `writeOutbound(welcome)`, `writeOutbound(ready)`, and `writeOutbound(reject)` traverses backward from Tail: **HandshakeMessageEncoder** runs first, then **LengthFieldPrepender**. Each control message must produce a 16-byte payload; `EmbeddedChannel` may emit two separate ByteBufs: header and payload.
 
-Test cần:
+Tests should:
 
-1. Đọc header, xác minh length = 16.
-2. Đọc payload, xác minh magic/type/version/capabilities và đúng message type tương ứng.
-3. Ghép hai buffer vào một wire buffer bằng overload copy có index rõ ràng nếu muốn feed decoder.
-4. Release header, payload và wire buffer theo đúng ownership.
+1. Read the header and verify length = 16.
+2. Read the payload and verify magic, type, version, capabilities, and the corresponding message type.
+3. Combine the two buffers into a single wire buffer using explicit indexed copy overloads if feeding into a decoder.
+4. Release header, payload, and wire buffers per ownership rules.
 
-### 17.2. Decode và round trip
+### 17.2. Decoding and round trip
 
 ~~~java
 EmbeddedChannel decoder = new EmbeddedChannel(
@@ -1339,142 +1339,141 @@ EmbeddedChannel decoder = new EmbeddedChannel(
     new HandshakeMessageDecoder());
 ~~~
 
-Gửi wire buffer chứa length=16 và payload của HELLO, WELCOME, READY hoặc REJECT. Kết quả `readInbound()` phải là đúng POJO và giữ nguyên các field. `MessageToMessageDecoder` tự release ByteBuf frame input; các control message là POJO nên không cần release.
+Feed a wire buffer with length=16 and a HELLO, WELCOME, READY, or REJECT payload. `readInbound()` must return the matching POJO with identical fields. `MessageToMessageDecoder` auto-releases the input frame ByteBuf; control message POJOs need no release.
 
-### 17.3. Test state machine
+### 17.3. Testing the state machine
 
-Với EmbeddedChannel đã cài đầy đủ pipeline, nên kiểm tra:
+With the full pipeline installed in `EmbeddedChannel`, test:
 
-- Server nhận HELLO hợp lệ → gửi WELCOME → WAIT_READY; nhận READY khớp cấu hình → phát ProtocolReady.
-- Client nhận WELCOME hợp lệ → gửi READY; READY write thành công → phát ProtocolReady.
-- Server nhận major/version không tương thích → REJECT và đóng.
-- Client nhận WELCOME có capability không được đề xuất → đóng.
-- Application frame đến trước READY → không được chuyển tới business handler.
-- Timeout → Channel đóng và future kết nối ứng dụng hoàn tất lỗi.
-- Channel đóng giữa lúc NEGOTIATING/WAIT_READY/WAIT_READY_WRITE → timer bị hủy và không phát ProtocolReady.
+- Server receives valid HELLO → sends WELCOME → `WAIT_READY`; receives matching READY → fires `ProtocolReady`.
+- Client receives valid WELCOME → sends READY; READY write succeeds → fires `ProtocolReady`.
+- Server receives incompatible major/version → sends REJECT and closes.
+- Client receives WELCOME with unoffered capability → closes.
+- Application frame arriving before READY → never reaches business handler.
+- Timeout → Channel closes and application connect future fails.
+- Channel closes during `NEGOTIATING`/`WAIT_READY`/`WAIT_READY_WRITE` → timer canceled and `ProtocolReady` never fires.
 
-**Không dùng sleep trong test để chờ timeout.** Có thể inject timeout rất ngắn hoặc tách scheduler/clock để kiểm soát; kiểm tra state bằng `runScheduledPendingTasks()` trong phạm vi hỗ trợ của EmbeddedChannel và test framework đang dùng.
+**Never use sleep in tests to wait for timeouts.** Inject very short timeouts or abstract the scheduler/clock for deterministic control; inspect state using `runScheduledPendingTasks()` within the capabilities of `EmbeddedChannel` and your test framework.
 
-### 17.4. Giới hạn EmbeddedChannel
+### 17.4. Limitations of EmbeddedChannel
 
-EmbeddedChannel kiểm tra pipeline và state logic trong bộ nhớ. Nó không chứng minh:
+`EmbeddedChannel` verifies pipeline and state logic in memory. It does not prove:
 
-- TCP connect/accept thực tế.
-- TLS certificate, cipher suite hoặc ALPN handshake thực.
-- Packet loss, UDP replay, NAT hoặc amplification.
-- EventLoop latency dưới tải.
-- Timeout chính xác theo scheduler/OS ở production.
+- Real TCP connect/accept behavior.
+- Real TLS certificates, cipher suites, or ALPN handshakes.
+- Packet loss, UDP replay, NAT, or amplification.
+- EventLoop latency under load.
+- Exact OS/scheduler timeout precision in production.
 
-Những phần đó cần integration test với socket thật, TLS test certificate và load/soak test.
+Those aspects require integration tests over real sockets, test TLS certificates, and load/soak tests.
 
-## 18. Checklist thiết kế một application handshake
+## 18. Application handshake design checklist
 
-Trước khi đưa protocol vào production, kiểm tra:
+Before shipping a protocol to production, verify:
 
-| Nhóm | Câu hỏi |
+| Area | Questions |
 | --- | --- |
-| **Framing** | HELLO/WELCOME/READY có format rõ, length bounded, magic và type không? |
-| **Version** | Major/minor range có quy tắc tương thích và fallback rõ không? |
-| **Capabilities** | Optional/required/unknown bits có semantics xác định không? |
-| **Limits** | maxPayload, maxFrame, concurrent requests và timeout có giới hạn không? |
-| **State** | State per Channel, message đúng thứ tự, duplicate HELLO có bị từ chối không? |
-| **Pipeline** | Handshake decoder có được remove/switch sau khi hoàn tất không? |
-| **Ownership** | Buffer bị reject/drop có release; buffer forward có tránh double release không? |
-| **Security** | TLS/authentication, downgrade protection, nonce/session binding có phù hợp không? |
-| **Lifecycle** | Timeout, close, write failure, executor rejection có cleanup không? |
-| **Observability** | Có log version, capability selection, reject code, duration và Channel ID không? |
-| **Testing** | Có test mismatch, malformed, partial/coalesced frame, early application data và timeout không? |
+| **Framing** | Do HELLO/WELCOME/READY have explicit formats, bounded lengths, magic, and type? |
+| **Version** | Do major/minor ranges have clear compatibility and fallback rules? |
+| **Capabilities** | Are optional, required, and unknown bits strictly defined? |
+| **Limits** | Are maxPayload, maxFrame, concurrent requests, and timeouts bounded? |
+| **State** | Is state per Channel, ordered, and rejecting duplicate HELLO messages? |
+| **Pipeline** | Are handshake decoders removed or switched after completion? |
+| **Ownership** | Are rejected/dropped buffers released and forwarded buffers free of double-release? |
+| **Security** | Are TLS/authentication, downgrade protection, and nonce/session binding appropriate? |
+| **Lifecycle** | Do timeouts, closes, write failures, and executor rejections clean up properly? |
+| **Observability** | Are version, selected capabilities, reject codes, duration, and Channel ID logged? |
+| **Testing** | Are mismatches, malformed frames, partial/coalesced frames, early data, and timeouts tested? |
 
-## 19. Lỗi thường gặp
+## 19. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi TCP connect success là application ready | Gửi request trước khi server hiểu protocol | Chỉ phát readiness sau READY hợp lệ |
-| Không có handshake timeout | Peer giữ Channel và state vô hạn | Timer per Channel, close khi quá hạn |
-| Chọn version cao nhất của server mà không xét client | Hai bên dùng semantics khác nhau | Chọn trong khoảng giao |
-| Không validate WELCOME ở client | Server có thể chọn feature/version ngoài offer | Kiểm tra selection là subset và trong range |
-| Bật mọi capability client gửi | Dùng feature server không thực sự hỗ trợ | Intersection với supported mask |
-| Không phân biệt required/optional | Kết nối thành công nhưng thiếu tính năng bắt buộc | Thêm required mask hoặc reject rõ |
-| Giữ handshake decoder sau ESTABLISHED | Application payload bị parse thành control message | Remove hoặc chuyển state decoder |
-| Chia sẻ một mutable handshake handler | State của các Channel ghi đè lẫn nhau | Tạo handler instance riêng cho mỗi Channel |
-| Cho application data đi trước READY | Bypass negotiation, parser sai state | Guard trước business |
-| Fallback im lặng về version cũ | Downgrade hoặc lỗi khó truy vết | Chính sách fallback tường minh, có bảo vệ |
-| Chỉ log exception không có Channel ID/version | Khó điều tra mismatch | Log state, selected version, reject code |
-| Block EventLoop chờ handshake | Những Channel khác cùng EventLoop bị trễ | Listener và scheduled timeout |
-| Coi WELCOME writeFuture là client ACK | Server đánh dấu peer đã nhận khi chưa có bằng chứng | Chờ READY xác nhận selection |
-| Thương lượng compression nhưng không giới hạn output | Decompression bomb / memory exhaustion | Giới hạn compressed và decompressed size |
-| UDP giữ session map vô hạn | State exhaustion | TTL, cookie/challenge và rate limit |
+| Treating TCP connect success as application ready | Sends requests before server understands protocol | Signal readiness only after valid READY |
+| Missing handshake timeout | Peers hold Channels and state indefinitely | Per-Channel timer, close on expiry |
+| Picking server's highest version without checking client | Both peers use different semantics | Select within intersection range |
+| Client failing to validate WELCOME | Server could pick unoffered features/versions | Verify selection is a subset within range |
+| Enabling every capability client sends | Uses features server does not actually support | Intersect with supported mask |
+| Not separating required vs. optional capabilities | Connection succeeds missing critical features | Add required mask or reject explicitly |
+| Leaving handshake decoder active after ESTABLISHED | Application payloads fail control parsing | Remove or switch stateful decoder |
+| Sharing one mutable handshake handler | Channel states overwrite each other | Instantiate separate handler per Channel |
+| Allowing application data before READY | Bypasses negotiation, corrupts parser state | Guard before business logic |
+| Silent fallback to older version | Downgrades or hard-to-trace bugs | Explicit, guarded fallback policy |
+| Logging exceptions without Channel ID/version | Hard to diagnose mismatches | Log state, selected version, reject code |
+| Blocking EventLoop waiting for handshake | Delays other Channels on same EventLoop | Async listeners and scheduled timeouts |
+| Treating WELCOME writeFuture as client ACK | Server assumes peer accepted without proof | Wait for READY confirming selection |
+| Negotiating compression without output cap | Decompression bomb / memory exhaustion | Cap both compressed and decompressed sizes |
+| Unbounded UDP session map | State exhaustion | TTLs, cookies/challenges, and rate limits |
 
-## 20. Bài tập thực hành
+## 20. Practice exercises
 
-### Bài tập A — Thiết kế version range
+### Exercise A — Design a version range
 
-Client hỗ trợ major 1, minor 1–4. Server hỗ trợ major 1, minor 2–3. Tính version được chọn. Sau đó đổi server sang major 2 và giải thích vì sao không được tự chọn minor version thấp của major 1.
+The client supports major 1, minor 1–4. The server supports major 1, minor 2–3. Determine the selected version. Then change the server to major 2 and explain why it must not automatically drop to a lower minor of major 1.
 
-### Bài tập B — Capability intersection
+### Exercise B — Capability intersection
 
-Client hỗ trợ `COMPRESSION | HEARTBEAT | MULTIPLEX`; server hỗ trợ `HEARTBEAT | MULTIPLEX`. Hãy tính mask được chọn. Sau đó đánh dấu COMPRESSION là required và thiết kế reject path.
+The client supports `COMPRESSION | HEARTBEAT | MULTIPLEX`; the server supports `HEARTBEAT | MULTIPLEX`. Compute the selected mask. Then mark COMPRESSION as required and design the reject path.
 
-### Bài tập C — Giới hạn payload
+### Exercise C — Payload limits
 
-Client đề xuất 64 KiB, server cho phép 16 KiB. Tính negotiatedMaxPayload và maxFrameLength khi header length là 4 byte. Viết guard inbound/outbound để enforce giá trị đã chọn.
+The client proposes 64 KiB; the server permits 16 KiB. Calculate `negotiatedMaxPayload` and `maxFrameLength` with a 4-byte header. Write an inbound/outbound guard enforcing the selected limit.
 
-### Bài tập D — Sửa state machine
+### Exercise D — Fix the state machine
 
-Một ServerHandshakeHandler nhận HELLO, gửi WELCOME rồi lập tức chuyển ESTABLISHED mà không chờ READY. Tìm lỗi và sửa để server chỉ mở application path sau khi nhận READY khớp selection; client chỉ gửi READY sau khi validate WELCOME.
+A `ServerHandshakeHandler` receives HELLO, sends WELCOME, and immediately moves to ESTABLISHED without waiting for READY. Identify the bug and fix it so the server opens the application path only after receiving a matching READY, and the client sends READY only after validating WELCOME.
 
-### Bài tập E — Chặn application data trước handshake
+### Exercise E — Block pre-handshake application data
 
-Dùng EmbeddedChannel gửi một application frame trước HELLO và trước READY. Xác minh business handler không nhận message. Sau đó gửi HELLO/WELCOME/READY hợp lệ và kiểm tra request chỉ được nhận sau ProtocolReady.
+Use `EmbeddedChannel` to send an application frame before HELLO and before READY. Verify the business handler receives no message. Then send valid HELLO/WELCOME/READY and verify requests arrive only after `ProtocolReady`.
 
-### Bài tập F — Timeout và close
+### Exercise F — Timeouts and close
 
-Thiết kế test cho client không nhận WELCOME trong 5 giây, client gửi READY nhưng write thất bại, server chờ READY quá hạn, và Channel đóng khi timer còn pending. Xác minh timer bị cancel, future được hoàn tất và không còn message bị giữ.
+Design tests for: client missing WELCOME for 5 seconds, client READY write failure, server timing out waiting for READY, and Channel closing while a timer is pending. Verify timers are canceled, futures complete, and no messages leak.
 
-### Bài tập G — TLS và ALPN
+### Exercise G — TLS and ALPN
 
-Một service hỗ trợ `h2` và `my-protocol/1`. Chỉ ra phần nào nên thương lượng bằng ALPN và phần nào nên để application HELLO/WELCOME xử lý. Phân tích nguy cơ nếu application handshake chạy trước khi TLS authentication hoàn tất.
+A service supports `h2` and `my-protocol/1`. Identify what should be negotiated via ALPN and what belongs in application HELLO/WELCOME. Analyze the risks if the application handshake runs before TLS authentication finishes.
 
-### Bài tập H — UDP handshake
+### Exercise H — UDP handshake
 
-Thiết kế HELLO/CHALLENGE/RESPONSE/ACCEPT có nonce hoặc cookie, TTL và retry. Giải thích cách hạn chế state exhaustion, replay và amplification.
+Design a HELLO/CHALLENGE/RESPONSE/ACCEPT flow with nonces or cookies, TTLs, and retries. Explain how to mitigate state exhaustion, replay, and amplification.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. TCP connect success khác TLS handshake success thế nào?
-2. Application handshake tạo ra thông tin nào?
-3. READY xác nhận điều gì mà WELCOME writeFuture không xác nhận?
-4. Vì sao state phải được lưu theo từng Channel?
-5. Major và minor version nên có semantics gì?
-6. Cách tính khoảng version giao?
-7. Vì sao client phải validate WELCOME?
-8. Capability intersection là phép toán nào?
-9. Required capability khác optional capability ra sao?
-10. Unknown capability bit nên được xử lý thế nào?
-11. maxPayload khác maxFrameLength thế nào?
-12. Khi nào nên dùng TLS ALPN thay cho application handshake?
-13. Vì sao handshake timeout phải không blocking EventLoop?
-14. Tại sao phải gỡ handshake decoder sau khi ESTABLISHED?
-15. Application data đến trước READY cần được xử lý thế nào?
-16. WriteFuture success của WELCOME có chứng minh client đã nhận không?
-17. Downgrade attack có thể tác động version/capability ra sao?
-18. Vì sao compression cần giới hạn kích thước sau giải nén?
-19. UDP handshake cần xử lý khác TCP handshake ở điểm nào?
-20. EmbeddedChannel chứng minh được gì và không chứng minh được gì?
-21. Những nhánh lifecycle nào phải hoàn tất pending handshake future?
+1. How does TCP connect success differ from TLS handshake success?
+2. What information does the application handshake establish?
+3. What does READY confirm that WELCOME's writeFuture does not?
+4. Why must state be stored per Channel?
+5. What semantics should major and minor versions carry?
+6. How is the intersecting version range computed?
+7. Why must the client validate WELCOME?
+8. Which operation computes capability intersection?
+9. How do required capabilities differ from optional capabilities?
+10. How should unknown capability bits be handled?
+11. How does `maxPayload` differ from `maxFrameLength`?
+12. When should TLS ALPN be used instead of an application handshake?
+13. Why must handshake timeouts never block the EventLoop?
+14. Why remove handshake decoders after reaching ESTABLISHED?
+15. How should application data arriving before READY be handled?
+16. Does WELCOME's `writeFuture` success prove the client received it?
+17. How can downgrade attacks manipulate versions or capabilities?
+18. Why does compression require a post-decompression size limit?
+19. How does a UDP handshake differ from a TCP handshake?
+20. What does `EmbeddedChannel` prove and what does it not prove?
 
-**Tiêu chí hoàn thành:** Người học thiết kế được state machine handshake theo Channel, thương lượng version/capability/limits theo quy tắc xác định, chỉ mở application path sau khi cả hai phía chấp nhận cấu hình, bảo vệ timeout và downgrade, đồng thời kiểm thử codec/state transitions bằng EmbeddedChannel.
+**Completion criteria:** Learners can design a per-Channel handshake state machine, negotiate versions/capabilities/limits deterministically, open the application path only after both peers accept the configuration, defend against timeouts and downgrades, and test codecs/state transitions with `EmbeddedChannel`.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- **Netty 4.1 — ChannelPipeline:** https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html — thứ tự inbound/outbound handler.
-- **Netty 4.1 — ChannelFuture:** https://netty.io/4.1/api/io/netty/channel/ChannelFuture.html — completion của connect/write/close.
-- **Netty 4.1 — ChannelHandlerContext:** https://netty.io/4.1/api/io/netty/channel/ChannelHandlerContext.html — schedule task trên executor và chuyển event.
+- **Netty 4.1 — ChannelPipeline:** https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html — inbound/outbound handler ordering.
+- **Netty 4.1 — ChannelFuture:** https://netty.io/4.1/api/io/netty/channel/ChannelFuture.html — completion of connect/write/close.
+- **Netty 4.1 — ChannelHandlerContext:** https://netty.io/4.1/api/io/netty/channel/ChannelHandlerContext.html — scheduling tasks on executors and propagating events.
 - **Netty 4.1 — LengthFieldBasedFrameDecoder:** https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html — bounded length-prefixed framing.
-- **Netty 4.1 — LengthFieldPrepender:** https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldPrepender.html — outbound frame prefix.
-- **Netty 4.1 — MessageToMessageDecoder:** https://netty.io/4.1/api/io/netty/handler/codec/MessageToMessageDecoder.html — control payload decoding và input ownership.
+- **Netty 4.1 — LengthFieldPrepender:** https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldPrepender.html — outbound frame length prefixing.
+- **Netty 4.1 — MessageToMessageDecoder:** https://netty.io/4.1/api/io/netty/handler/codec/MessageToMessageDecoder.html — control payload decoding and input ownership.
 - **Netty 4.1 — MessageToMessageEncoder:** https://netty.io/4.1/api/io/netty/handler/codec/MessageToMessageEncoder.html — handshake message encoding.
-- **Netty 4.1 — SslHandler:** https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html — TLS handshakeFuture và TLS pipeline.
-- **Netty 4.1 — EmbeddedChannel:** https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html — kiểm thử pipeline và state trong bộ nhớ.
-- **RFC 7301 — TLS Application-Layer Protocol Negotiation (ALPN):** https://www.rfc-editor.org/rfc/rfc7301 — thương lượng protocol identifier trong TLS.
-- **Netty Reference-counted objects:** https://netty.io/wiki/reference-counted-objects.html — ownership, retain và release.
+- **Netty 4.1 — SslHandler:** https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html — TLS `handshakeFuture` and TLS pipeline.
+- **Netty 4.1 — EmbeddedChannel:** https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html — in-memory testing of pipelines and state.
+- **RFC 7301 — TLS Application-Layer Protocol Negotiation (ALPN):** https://www.rfc-editor.org/rfc/rfc7301 — negotiating protocol identifiers inside TLS.
+- **Netty Reference-counted objects:** https://netty.io/wiki/reference-counted-objects.html — ownership, retain, and release.

@@ -1,240 +1,240 @@
-# Dừng khi mục tiêu cải thiện đã được chứng minh
+# Stopping Once the Improvement Goal Is Proven
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **tái cấu trúc (refactoring)** cần có **mục tiêu và điểm dừng** thay vì tiếp tục đến khi mã “đẹp” theo cảm giác.
-2. Phân biệt **bằng chứng giữ nguyên hành vi** với **bằng chứng đạt mục tiêu chất lượng**, chẳng hạn giảm phụ thuộc, dễ kiểm thử hơn hoặc giảm chi phí sửa một quy tắc.
-3. Đặt **tiêu chí hoàn tất (exit criteria)** có thể kiểm tra được trước khi refactor: phạm vi, chỉ số, trường hợp biên, điều kiện không được xấu đi và mức rủi ro chấp nhận.
-4. Chọn cách thu thập bằng chứng phù hợp: test hành vi, characterization test, contract/integration test, review phụ thuộc, đo thời gian thay đổi và benchmark trên workload đại diện.
-5. Nhận biết dấu hiệu **over-refactoring**, **gold-plating**, abstraction quá sớm và việc tiếp tục sửa mã khi lợi ích bổ sung không còn xứng đáng với chi phí/rủi ro.
-6. Ghi nhận quyết định **dừng, tiếp tục, thu hẹp phạm vi hoặc quay lui** theo bằng chứng, đồng thời nêu rõ giới hạn còn lại để người bảo trì không nhầm lẫn.
+1. Explain why **refactoring** needs **clear goals and stopping points** rather than continuing until code feels subjectively "pretty".
+2. Distinguish **behavior-preservation evidence** from **quality-goal evidence**, such as reduced coupling, easier testability, or lower cost to change a rule.
+3. Define verifiable **exit criteria** before refactoring: scope, metrics, edge cases, non-degradation guardrails, and acceptable risk.
+4. Select suitable evidence collection methods: behavioral tests, characterization tests, contract/integration tests, dependency reviews, change-time trials, and benchmarks on representative workloads.
+5. Recognize signs of **over-refactoring**, **gold-plating**, premature abstraction, and continuing edits when marginal benefit no longer justifies cost/risk.
+6. Document decisions to **stop, continue, narrow scope, or roll back** based on evidence, stating remaining limits clearly so maintainers are never misled.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta học những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Tái cấu trúc là một kỹ thuật cải thiện cấu trúc bên trong mà vẫn bảo vệ hành vi có thể quan sát từ bên ngoài. Tuy nhiên, một vòng refactor không có điểm dừng có thể gây thêm rủi ro, tạo abstraction không cần thiết và trì hoãn việc giao giá trị cho người dùng.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we study the properties that determine whether source code is **reliable, understandable, and easy to change**. Refactoring is a technique for improving internal structure while protecting externally observable behavior. However, an open-ended refactoring cycle without a stopping point can introduce new risk, spawn unnecessary abstractions, and delay delivering value to users.
 
-**Ý chính:** Dừng không phải vì “đã mệt” hay “không còn ý tưởng sửa”, mà vì **mục tiêu cải thiện được xác định trước đã có bằng chứng đáp ứng, các điều kiện bảo vệ vẫn đạt và phần thay đổi thêm chưa có lợi ích rõ ràng**. Nếu gặp rủi ro mới nghiêm trọng, có thể cần dừng để đánh giá hoặc quay lui dù chưa đạt mục tiêu.
+**Core idea:** Stopping happens not because you "got tired" or "ran out of cleanup ideas", but because **the pre-defined improvement goal has evidence of being met, guardrails still hold, and further edits carry no clear benefit**. If serious new risk arises, you may also need to stop to evaluate or roll back even before reaching the goal.
 
-## 1. Vì sao cần đặt điểm dừng cho refactoring?
+## 1. Why Must You Set a Stopping Point for Refactoring?
 
-Giả sử một nhóm nhận nhiệm vụ giảm rủi ro khi đổi chính sách tính chiết khấu. Trước khi sửa, công thức chiết khấu được lặp trong ba luồng: tính trước khi đặt hàng, xác nhận đơn và nhập đơn từ đối tác.
+Suppose a team is tasked with reducing risk when updating discount policies. Before editing, the discount formula is duplicated across three flows: pre-order preview, order confirmation, and partner order import.
 
-Nhóm dự định:
-- Đưa quyết định chiết khấu về một thành phần có tên rõ.
-- Để ba luồng gọi cùng một hợp đồng.
-- Kiểm tra kết quả ở dưới, bằng và trên ngưỡng.
-- Giữ phản hồi API và số tiền đã chốt trên đơn cũ không đổi.
+The team plans to:
+- Consolidate the discount decision into one clearly named component.
+- Have all three flows call the same contract.
+- Test outputs below, at, and above the threshold.
+- Keep API responses and locked amounts on existing orders unchanged.
 
-Sau khi hoàn thành các việc này, một thành viên đề xuất đổi tiếp tất cả DTO sang interface, tạo một rule engine tổng quát và chuyển cả hệ thống sang một mô hình sự kiện mới vì “đang tiện sửa”.
+After completing these, a team member proposes converting all DTOs to interfaces, building a generic rule engine, and migrating the entire system to a new event model "while we're already touching it".
 
-Những đề xuất mới **có thể** có giá trị trong bối cảnh khác, nhưng **không tự động thuộc phạm vi refactor hiện tại**. Nếu không chứng minh chúng giải quyết rủi ro còn tồn tại, nhóm có nguy cơ biến một thay đổi nhỏ, dễ review thành thay đổi kiến trúc lớn, khó kiểm chứng.
+Those extra proposals **might** hold value in another context, yet **they do not automatically belong in the current refactoring scope**. Without proof they address remaining risk, the team risks turning a small, reviewable edit into a sprawling architectural rewrite that is hard to verify.
 
-### Điều gì có thể xảy ra nếu không biết dừng?
+### What Happens If You Don't Know When to Stop?
 
-| Hậu quả | Biểu hiện | Vì sao ảnh hưởng chất lượng |
+| Consequence | Symptom | Why Quality Suffers |
 | --- | --- | --- |
-| **Phạm vi tăng liên tục** | Đang trích policy lại đổi cả mô hình dữ liệu và framework | Khó kiểm tra nguyên nhân nếu có lỗi |
-| **Abstraction quá sớm** | Tạo interface/factory/registry dù chỉ có một chính sách | Tăng nơi phải đọc và cấu hình |
-| **Rủi ro hồi quy tăng** | Sửa thêm các đường ít liên quan | Có thể phá hành vi vốn ổn định |
-| **Review khó hơn** | PR vừa sửa logic, vừa đổi tên, vừa format hàng nghìn dòng | Người review khó phân biệt thay đổi cấu trúc với thay đổi hành vi |
-| **Chậm giao việc khác** | Tiếp tục “làm sạch” dù mục tiêu đã đạt | Tăng chi phí cơ hội |
-| **Đánh mất bằng chứng ban đầu** | Đo nhiều chỉ số khác nhau và chọn con số đẹp nhất | Không biết mục tiêu thật đã cải thiện hay chưa |
-| **Đổi rủi ro này lấy rủi ro khác** | Giảm trùng code nhưng tạo phụ thuộc chung quá lớn | Khả năng thay đổi có thể tệ hơn |
+| **Unbounded scope creep** | Starting to extract a policy, ending up changing data models and frameworks | Hard to isolate causes if errors arise |
+| **Premature abstraction** | Creating interfaces/factories/registries when only one policy exists | Adds places to read and configure |
+| **Rising regression risk** | Editing lightly related paths | Can break previously stable behavior |
+| **Harder reviews** | PR mixes logic edits, renames, and thousands of reformatted lines | Reviewers struggle to separate structure from behavior edits |
+| **Delayed delivery** | Continuing "cleanup" past goal completion | Increases opportunity cost |
+| **Losing baseline focus** | Measuring many metrics and cherry-picking the prettiest number | Unclear whether the real goal improved |
+| **Trading one risk for another** | Cutting code duplication yet creating huge shared coupling | Modifiability may actually worsen |
 
-**Refactoring có chủ đích là hoạt động có giới hạn.** Điều này không có nghĩa phải bỏ qua một lỗ hổng bảo mật hoặc lỗi dữ liệu vừa phát hiện. Những vấn đề cấp thiết cần được phân loại và xử lý phù hợp, không dùng “đã đạt điểm dừng” để che đi rủi ro không thể chấp nhận.
+**Purposeful refactoring is a bounded activity.** That does not mean ignoring a newly discovered security hole or data bug. Urgent issues must be classified and handled properly, never using "we reached our stopping point" to sweep unacceptable risks under the rug.
 
-## 2. “Mục tiêu cải thiện” phải là gì?
+## 2. What Must an "Improvement Goal" Look Like?
 
-Một mục tiêu tốt nói rõ **điều cần tốt hơn**, **vì sao quan trọng** và **bằng chứng nào chứng minh**.
+A good goal clearly states **what must improve**, **why it matters**, and **what evidence proves it**.
 
-Ví dụ:
+Example:
 
-> “Giảm nguy cơ preview và checkout dùng hai công thức chiết khấu khác nhau. Sau refactor, cả hai dùng một chính sách có hợp đồng rõ; test ở dưới, bằng và trên ngưỡng đạt; contract API không đổi.”
+> "Reduce the risk of preview and checkout using two diverging discount formulas. After refactoring, both use one policy with a clear contract; tests below, at, and above threshold pass; API contracts remain unchanged."
 
-Đây là mục tiêu đủ cụ thể để đánh giá. Trái lại, những tuyên bố như “code phải sạch hơn”, “thiết kế phải hiện đại”, “cần áp dụng SOLID triệt để” quá rộng và khó xác định khi nào nên dừng.
+This goal is concrete enough to evaluate. By contrast, claims like "code must be cleaner", "design must be modern", or "apply SOLID everywhere" are too vague to tell you when to stop.
 
-### Bốn thành phần của mục tiêu
+### Four Components of a Goal
 
-1. **Vấn đề ban đầu:** hiện tồn tại rủi ro hoặc chi phí nào? Có bằng chứng gì?
-2. **Trạng thái mong muốn:** thay đổi cấu trúc cụ thể nào giải quyết vấn đề?
-3. **Điều kiện giữ nguyên:** hợp đồng nghiệp vụ, API, dữ liệu, quyền, transaction, hiệu năng hoặc vận hành nào không được suy giảm?
-4. **Cách kiểm chứng:** test, đo, review hoặc quan sát nào là bằng chứng đủ?
+1. **Initial problem:** what friction or risk currently exists? What evidence shows it?
+2. **Desired state:** which concrete structural change solves the problem?
+3. **Invariants to preserve:** which business contracts, APIs, data, permissions, transactions, performance, or operational traits must not degrade?
+4. **Verification method:** which tests, measurements, reviews, or observations constitute sufficient evidence?
 
-Một mục tiêu tốt thường gắn với một **lý do thay đổi**:
-- Một quy tắc nghiệp vụ hiện bị sửa ở nhiều nơi.
-- Một phép tính khó test vì bị trộn với I/O.
-- Một module phụ thuộc vào chi tiết kỹ thuật của nhiều adapter.
-- Một phương thức khó hiểu vì phải giữ quá nhiều trạng thái và nhánh trong đầu.
-- Một khu vực có hồi quy lặp lại sau những thay đổi tương tự.
+Good goals usually tie to a **reason to change**:
+- A business rule currently requires edits in multiple spots.
+- A calculation is hard to test because it mixes with I/O.
+- A module depends on technical details of multiple adapters.
+- A method is hard to follow because readers juggle too many states and branches.
+- An area suffers repeated regressions after similar edits.
 
-Không cần lúc nào cũng có số đo tuyệt đối. Với mục tiêu cấu trúc, một **sơ đồ phụ thuộc trước/sau** hoặc chứng minh rằng **thay đổi ngưỡng chỉ cần sửa một policy** có thể đáng tin hơn một chỉ số “clean-code score”.
+Absolute numbers are not always necessary. For structural goals, a **before/after dependency diagram** or proving **changing the threshold touches only one policy** can be far more credible than a "clean-code score".
 
-## 3. Phân biệt hai câu hỏi chứng minh
+## 3. Distinguishing Two Verification Questions
 
-Refactoring đòi hỏi ít nhất hai loại bằng chứng riêng:
+Refactoring requires at least two distinct forms of evidence:
 
-**Câu hỏi A — Có giữ nguyên hành vi được yêu cầu không?**
+**Question A — Was required behavior preserved?**
 
-- Cùng đầu vào hợp lệ cho cùng kết quả nghiệp vụ theo hợp đồng?
-- Trường hợp biên, lỗi, tác dụng phụ và thứ tự quan trọng còn đúng?
-- API công khai, JSON, sự kiện, database và quyền truy cập có còn tương thích?
-- Có thay đổi ngoài ý muốn về thời gian, tính đồng thời hoặc tài nguyên không?
+- Do identical valid inputs yield the same business outcomes per contract?
+- Do boundary cases, errors, side effects, and critical ordering stay right?
+- Do public APIs, JSON, events, databases, and permissions stay compatible?
+- Were there unintended shifts in timing, concurrency, or resources?
 
-**Câu hỏi B — Có đạt cải thiện được đặt ra không?**
+**Question B — Was the stated improvement achieved?**
 
-- Quy tắc lặp đã được quy về một nơi sở hữu?
-- Đường tính toán có thể test độc lập khỏi I/O?
-- Số điểm phải sửa cho một thay đổi dự kiến đã giảm?
-- Phụ thuộc không cần thiết đã được loại bỏ?
-- Độ trễ hoặc tài nguyên đã cải thiện trên workload cần phục vụ?
-- Người review có thể theo dõi luồng xử lý rõ hơn?
+- Were duplicated rules brought under one clear owner?
+- Can calculation paths run tests independently of I/O?
+- Did the number of edit spots for an expected change drop?
+- Were unnecessary dependencies removed?
+- Did latency or resource usage improve on the target workload?
+- Can reviewers follow the processing flow more clearly?
 
-**Test xanh chỉ trả lời một phần của câu A**. Nó không tự chứng minh mục tiêu B đã đạt. Ngược lại, việc giảm số dòng hoặc số dependency không chứng minh hành vi còn đúng.
+**Green tests answer only part of Question A.** They never prove Goal B succeeded. Conversely, fewer lines or fewer dependencies never prove behavior stayed right.
 
-### Ma trận quyết định đơn giản
+### Simple Decision Matrix
 
-| Hành vi và điều kiện bảo vệ | Mục tiêu cải thiện | Quyết định phù hợp |
+| Behavior & Guardrails | Improvement Goal | Appropriate Decision |
 | --- | --- | --- |
-| **Đạt** | **Đạt** | Có cơ sở **dừng refactor trong phạm vi hiện tại** |
-| **Đạt** | **Chưa đạt** | Điều tra nguyên nhân, tiếp tục trong phạm vi hợp lý hoặc thay đổi kế hoạch |
-| **Không đạt** | **Đạt** | Không thể coi là hoàn tất; sửa hoặc quay lui thay đổi gây hồi quy |
-| **Không đạt** | **Chưa đạt** | Dừng mở rộng phạm vi, chẩn đoán và xem xét quay lui |
-| **Chưa đủ bằng chứng** | Bất kỳ | Bổ sung kiểm chứng hoặc ghi rõ rủi ro chưa xác nhận; không tuyên bố thành công |
+| **Pass** | **Met** | Grounds to **stop refactoring within current scope** |
+| **Pass** | **Not yet met** | Investigate why, continue within sensible scope, or adjust plan |
+| **Fail** | **Met** | Cannot be marked done; fix or revert edits causing regression |
+| **Fail** | **Not yet met** | Halt scope expansion, diagnose, and consider rollback |
+| **Insufficient evidence** | Any | Gather missing checks or note unverified risks; do not claim success |
 
-Đây không phải bảng cho phép bỏ qua sự cố: một lỗi nghiêm trọng phát hiện trong lúc refactor cần được xử lý theo mức độ ảnh hưởng, kể cả khi nó đã tồn tại từ trước.
+This matrix is not permission to ignore incidents: a severe bug uncovered mid-refactoring must be handled per impact severity, even if pre-existing.
 
-## 4. Viết exit criteria trước khi thay đổi mã
+## 4. Write Exit Criteria Before Editing Code
 
-**Exit criteria** là điều kiện để có thể kết luận “đủ cho mục tiêu lần này”. Một bộ tiêu chí tốt vừa **đủ cụ thể** vừa **không ép sửa những phần không liên quan**.
+**Exit criteria** specify conditions to conclude "enough for this round". Good criteria are **specific enough** while **not forcing unrelated edits**.
 
-Ví dụ cho công việc tách chính sách tính phí:
+Example for extracting a fee policy:
 
-| Nhóm tiêu chí | Điều kiện minh họa |
+| Criterion Group | Illustrative Condition |
 | --- | --- |
-| **Phạm vi** | Chỉ sửa policy và những caller đang tự tính cùng chính sách |
-| **Hợp đồng** | API response, mã tiền, làm tròn và dữ liệu lịch sử giữ đúng yêu cầu |
-| **Đúng đắn** | Test dưới, bằng, trên ngưỡng; đơn không đủ điều kiện; đầu vào lỗi |
-| **Cấu trúc** | Một thành phần sở hữu công thức; không còn bản sao logic độc lập ở các caller liên quan |
-| **Kiểm thử** | Policy test chạy độc lập, đường API/job quan trọng được kiểm chứng |
-| **Vận hành** | Không phát sinh thay đổi bất ngờ về transaction, I/O, timeout hoặc logging |
-| **Review** | PR có thể đọc theo từng bước; phần format không liên quan được tách ra |
-| **Điểm dừng** | Khi các mục trên được xác nhận, không thêm generic rule engine nếu chưa có nhu cầu riêng |
+| **Scope** | Touch only the policy and callers previously computing the same policy themselves |
+| **Contract** | API responses, currency codes, rounding, and historical data match requirements |
+| **Correctness** | Tests below, at, above threshold; ineligible orders; invalid inputs |
+| **Structure** | One component owns the formula; no independent logic copies remain in related callers |
+| **Testing** | Policy tests run standalone; critical API/job flows verified |
+| **Operations** | No unexpected changes to transactions, I/O, timeouts, or logging |
+| **Review** | PR reads step by step; unrelated formatting kept separate |
+| **Stopping point** | Once items above pass, do not add a generic rule engine without separate demand |
 
-Một tiêu chí như **“tất cả test phải xanh”** là cần thiết trong nhiều dự án, nhưng chưa đủ: nếu test hiện không kiểm tra trường hợp bằng ngưỡng, một sai lệch **>** so với **>=** vẫn có thể bị bỏ sót. Cần chỉ rõ **những test mới bảo vệ rủi ro của công việc**.
+A criterion like **"all tests must pass"** is necessary in many projects, yet insufficient: if current tests omit the exact-threshold case, a **>** vs. **>=** mistake still slips through. Name **the new tests protecting this work's specific risks**.
 
-### Đừng biến exit criteria thành mục tiêu giả
+### Do Not Turn Exit Criteria Into Proxy Goals
 
-Ví dụ “giảm 30% số dòng” hoặc “mọi phương thức dưới 20 dòng” có vẻ đo được, nhưng có thể khuyến khích:
-- Tách một hàm rõ thành nhiều helper một dòng khó điều hướng.
-- Gộp nhiều ý nghĩa vào một biểu thức ngắn khó đọc.
-- Xóa kiểm tra phòng vệ để đạt số dòng.
-- Tạo abstraction chung chỉ để giảm trùng chữ.
+Criteria like "cut line count by 30%" or "every method under 20 lines" sound measurable, yet encourage:
+- Splitting a clear function into hard-to-trace one-line helpers.
+- Packing dense expressions into unreadable shorthand.
+- Deleting defensive checks to hit line targets.
+- Creating generic abstractions solely to cut textual duplication.
 
-Hãy ưu tiên **chỉ số có quan hệ rõ với vấn đề**. Số dòng, cyclomatic complexity hoặc duplication có thể là tín hiệu hỗ trợ, nhưng không tự thay thế đánh giá ngữ nghĩa và khả năng thay đổi.
+Favor **metrics clearly tied to the problem**. Line counts, cyclomatic complexity, or duplication metrics are supporting signals, never substitutes for semantic and modifiability judgment.
 
-## 5. Baseline: biết điểm xuất phát trước khi khẳng định tốt hơn
+## 5. Baseline: Know the Starting Point Before Claiming Better
 
-Không thể chứng minh một cải thiện nếu không biết tình trạng ban đầu.
+You cannot prove an improvement without knowing initial conditions.
 
-**Baseline** không nhất thiết là bộ benchmark lớn. Tùy mục tiêu, nó có thể là:
-- Danh sách những nơi đang giữ bản sao một công thức.
-- Sơ đồ các dependency khiến lớp nghiệp vụ khó test.
-- Một bộ characterization tests ghi lại hành vi hiện tại.
-- Bảng các nhánh điều kiện hoặc trường hợp biên cần bảo vệ.
-- Số bước cần thực hiện để thêm một loại chính sách mới.
-- Các metric p95/p99, số query, allocation hoặc tài nguyên trên workload đại diện.
-- Một tình huống sửa đổi thực tế và các file bắt buộc phải chỉnh.
+A **baseline** does not have to be a massive benchmark suite. Depending on the goal, it can be:
+- A list of places holding copies of a formula.
+- A diagram of dependencies blocking isolated domain tests.
+- Characterization tests recording current behavior.
+- A table of conditional branches or edge cases to protect.
+- Steps needed to add one new policy variant.
+- Metrics like p95/p99, query count, allocations, or resources on a representative workload.
+- A concrete change exercise and the files it currently forces editing.
 
-### Ví dụ baseline cho lặp quy tắc
+### Example Baseline for Rule Duplication
 
-**Trước khi sửa:**
-- Preview có một biểu thức tính giảm giá.
-- Checkout có biểu thức khác.
-- Job nhập đơn có một phiên bản viết bằng số nguyên.
-- Khi ngưỡng đổi, ít nhất ba đoạn logic phải sửa đồng bộ.
-- Một ca bằng ngưỡng cho hai kết quả khác nhau.
+**Before editing:**
+- Preview has one discount expression.
+- Checkout has a different expression.
+- Order import job has an integer-arithmetic copy.
+- When thresholds shift, at least three logic spots require synchronized edits.
+- Exact-threshold cases yield two different outputs.
 
-**Sau khi sửa mong muốn:**
-- Một policy quyết định giảm giá.
-- Các caller chỉ truyền dữ liệu và sử dụng kết quả.
-- Test chính sách ở ba vùng ngưỡng xác định kết quả.
-- Test luồng xác nhận kiểm tra output và tác dụng phụ còn đúng.
-- Mỗi lần đổi chính sách, không cần sửa lại công thức ở từng caller.
+**Desired after editing:**
+- One policy decides discounts.
+- Callers pass data and consume outputs.
+- Policy tests verify outcomes across three threshold zones.
+- Confirmation flow tests verify outputs and side effects remain intact.
+- Policy updates no longer require editing formulas inside individual callers.
 
-Đây là bằng chứng cụ thể hơn nhiều so với câu “mã nhìn sạch hơn”.
+This is far stronger evidence than "code looks cleaner".
 
-## 6. Bảo toàn hành vi không chỉ là cùng giá trị trả về
+## 6. Behavior Preservation Goes Beyond Identical Return Values
 
-Hai phiên bản có thể trả cùng kết quả cho một test đơn giản nhưng khác nhau ở **hành vi bên ngoài**.
+Two versions can return identical values on one simple test while diverging in **external behavior**.
 
-Ví dụ:
-- Phiên bản mới lưu đơn hàng **sau** khi gửi sự kiện, thay vì trước.
-- Thêm cache làm thay đổi độ mới của dữ liệu.
-- Đổi kiểu tiền từ **BigDecimal** sang **double** gây sai số làm tròn.
-- Đổi thời điểm dùng **Instant.now()** khiến một giao dịch qua ranh giới ngày.
-- Chuyển từ vòng lặp sang stream song song làm thay đổi thứ tự tác dụng phụ.
-- Đổi exception thành giá trị mặc định khiến lỗi thật biến thành dữ liệu có vẻ hợp lệ.
-- Đổi tên thuộc tính JSON hoặc mã lỗi khiến client cũ không còn tương thích.
-- Một helper được tách riêng nhưng bỏ sót kiểm tra quyền trước khi ghi.
+Examples:
+- New version saves orders **after** emitting events instead of before.
+- Adding a cache alters data freshness.
+- Switching money from **BigDecimal** to **double** introduces rounding drift.
+- Moving **Instant.now()** shifts a transaction across day boundaries.
+- Switching loops to parallel streams alters side-effect ordering.
+- Replacing exceptions with default values turns real errors into seemingly valid outputs.
+- Renaming JSON properties or error codes breaks legacy clients.
+- An extracted helper omits permission checks before writing.
 
-### Hợp đồng được quan sát từ đâu?
+### Where Are Contracts Observed?
 
-| Đường quan sát | Điều có thể cần giữ | Cách kiểm tra |
+| Observation Channel | What Might Need Preserving | How to Verify |
 | --- | --- | --- |
-| Kết quả thuần | Giá tiền, trạng thái, trường hợp biên | Unit test, bảng quyết định |
-| Lưu trữ | Bản ghi, transaction, constraint, thời điểm ghi | Integration test với database |
-| Giao tiếp | JSON, HTTP status, schema message, header | API/contract test |
-| Tác dụng phụ | Lệnh gửi email, phát sự kiện, thanh toán | Test hợp đồng ở port và integration test |
-| Bảo mật | Quyền theo người gọi và tài nguyên | Test đường được phép/bị từ chối |
-| Tài nguyên | Timeout, bộ nhớ, số query, connection | Đo trên workload đại diện |
-| Đồng thời | Thứ tự, idempotency, update có điều kiện | Test concurrency/transaction thích hợp |
-| Dữ liệu lịch sử | Giá trị đã chốt, phiên bản quy tắc | Test đọc/migration/đối soát |
+| Pure outcomes | Money amounts, states, edge cases | Unit tests, decision tables |
+| Persistence | Records, transactions, constraints, write timing | Database integration tests |
+| Communication | JSON, HTTP status, message schemas, headers | API/contract tests |
+| Side effects | Emails, events, payments | Port contract tests and integration tests |
+| Security | Permissions by caller and resource | Allowed/denied path tests |
+| Resources | Timeouts, memory, query counts, connections | Measure on representative workloads |
+| Concurrency | Ordering, idempotency, conditional updates | Appropriate concurrency/transaction tests |
+| Historical data | Locked values, rule versions | Read/migration/reconciliation tests |
 
-**Không thể chứng minh tuyệt đối mọi hành vi chỉ bằng một số hữu hạn test.** Trong thực tế, ta xây dựng **bằng chứng đủ mạnh cho mức rủi ro**, đồng thời ghi rõ phần chưa kiểm chứng và không khẳng định chắc chắn quá mức.
+**Finite tests cannot mathematically prove all possible behaviors.** In practice, build **evidence commensurate with risk**, clearly document unverified areas, and avoid overclaiming certainty.
 
-## 7. Chu trình refactoring có điểm dừng
+## 7. Refactoring Cycle With a Stopping Point
 
-Một chu trình thực dụng:
+A pragmatic cycle:
 
 ~~~mermaid
 flowchart TD
-    A[Nhận diện vấn đề cụ thể] --> B[Đặt mục tiêu và exit criteria]
-    B --> C[Thu baseline và test bảo vệ]
-    C --> D[Thay đổi nhỏ, có thể review]
-    D --> E[Chạy test và thu bằng chứng]
-    E --> F{Hành vi và guardrails còn đúng?}
-    F -- Không --> G[Sửa hồi quy hoặc quay lui]
+    A[Identify concrete problem] --> B[Set goal and exit criteria]
+    B --> C[Capture baseline and protective tests]
+    C --> D[Small, reviewable change]
+    D --> E[Run checks and collect evidence]
+    E --> F{Behavior and guardrails still hold?}
+    F -- No --> G[Fix regression or roll back]
     G --> D
-    F -- Có --> H{Mục tiêu đã chứng minh?}
-    H -- Chưa --> I{Lợi ích tiếp tục còn rõ?}
-    I -- Có --> D
-    I -- Không hoặc rủi ro tăng --> J[Thu hẹp phạm vi, ghi phần còn lại]
-    H -- Rồi --> K[Dừng refactor trong phạm vi]
-    K --> L[Review, ghi bằng chứng và kết thúc]
+    F -- Yes --> H{Goal proven?}
+    H -- Not yet --> I{Clear benefit in continuing?}
+    I -- Yes --> D
+    I -- No or risk rising --> J[Narrow scope, log remainder]
+    H -- Yes --> K[Stop refactoring within scope]
+    K --> L[Review, record evidence, and conclude]
 ~~~
 
-Chu trình giúp chống lại hai khuynh hướng đối lập:
+This cycle counters two opposite tendencies:
 
-- **Dừng quá sớm:** chỉ đổi tên biến nhưng vẫn để các luồng tính chính sách khác nhau, mục tiêu cốt lõi chưa đạt.
-- **Dừng quá muộn:** đã tách thành phần độc lập và test đầy đủ nhưng tiếp tục đổi cả mô hình hệ thống để đạt “độ sạch hoàn hảo”.
+- **Stopping too early:** only renaming variables while leaving diverging policy calculations across flows; core goal unmet.
+- **Stopping too late:** components are already decoupled and well-tested, yet edits continue redesigning the entire system chasing "perfect cleanliness".
 
-Bước nhỏ không có nghĩa một thay đổi lớn không bao giờ cần thiết. Với một migration hay chuyển kiến trúc bắt buộc, cần **phân kỳ và điều kiện hoàn tất cho từng giai đoạn**, không gộp tất cả vào một vòng refactor không có ranh giới.
+Small steps do not mean big changes are never needed. For mandatory migrations or architectural shifts, define **phased milestones and completion criteria per phase**, rather than running an unbounded refactoring loop.
 
-## 8. Ví dụ Java 17: tách quy tắc tính toán, rồi dừng đúng chỗ
+## 8. Java 17 Example: Separating Calculation Rules, Then Stopping at the Right Spot
 
-Một dịch vụ checkout hiện vừa tra giá, vừa tính tổng, áp dụng giảm giá và lưu kết quả. Chính sách giảm giá giả định:
+A checkout service currently looks up prices, computes totals, applies discounts, and persists results. Hypothetical discount policy:
 
-1. Giá đơn vị được lấy từ **catalog tin cậy** chứ không lấy từ client.
-2. Mỗi dòng hàng có SKU không rỗng và số lượng dương.
-3. **subtotalVnd** là tổng đơn giá nhân số lượng.
-4. Khách **preferred** với subtotalVnd từ **1.000.000 VND trở lên** được giảm **5%**.
-5. Tiền giảm được làm tròn đến **VND nguyên**, theo **RoundingMode.HALF_UP**.
+1. Unit prices come from a **trusted catalog**, not from clients.
+2. Each line item has a non-blank SKU and positive quantity.
+3. **subtotalVnd** is sum of unit price times quantity.
+4. **preferred** customers with subtotalVnd of **1,000,000 VND or more** receive **5%** off.
+5. Discount rounds to **whole VND** using **RoundingMode.HALF_UP**.
 6. **payableVnd = subtotalVnd − discountVnd**.
-7. Kết quả được gửi tới kho lưu trữ bằng một lệnh **save(...)**.
+7. Results are sent to storage via one **save(...)** call.
 
-Đây chỉ là **hợp đồng ví dụ**. Trong sản phẩm thật, cần xác định giá trị tiền hợp lệ, thời điểm bảng giá, các loại tiền, thuế, khuyến mại chồng nhau, phí và cách ghi dữ liệu theo giao dịch.
+This is only an **example contract**. Real products must specify valid monetary values, price-list timestamps, currencies, taxes, stacking promotions, fees, and transactional persistence.
 
-### 8.1. Kiểu miền và port nhỏ, rõ nghĩa
+### 8.1. Small, Clear Domain Types and Ports
 
 ~~~java
 import java.math.BigDecimal;
@@ -278,9 +278,9 @@ interface CheckoutResultStore {
 }
 ~~~
 
-**OrderItem** là dữ liệu yêu cầu đã được kiểm tra về SKU và số lượng; **UnitPriceCatalog** biểu diễn ranh giới lấy giá. Ví dụ không bao gồm xác minh quyền, tồn kho và phí. **CheckoutTotal** dùng bất biến để đảm bảo các thành phần kết quả nhất quán.
+**OrderItem** holds validated SKU and quantity; **UnitPriceCatalog** defines the price lookup boundary. This example omits authorization, inventory, and fees. **CheckoutTotal** enforces invariants ensuring consistent components.
 
-### 8.2. Phiên bản trước: mọi việc ở cùng phương thức
+### 8.2. Before Version: Everything in One Method
 
 ~~~java
 import java.math.BigDecimal;
@@ -331,11 +331,11 @@ final class CheckoutServiceBefore {
 }
 ~~~
 
-Phiên bản này không nhất thiết có bug. Vấn đề cụ thể được nhóm chọn xử lý là **chính sách giảm giá chưa được tách khỏi điều phối tra giá và lưu**, khiến khó kiểm thử quy tắc độc lập và khó thay chính sách mà không đụng tới service.
+This version does not necessarily contain bugs. The specific issue the team chose to fix is that **discount policy is mixed with price-lookup and persistence orchestration**, hindering standalone rule testing and forcing service edits for policy tweaks.
 
-**Mục tiêu refactor có giới hạn:** Tách chính sách giảm giá thành phép tính thuần có hợp đồng rõ, giữ **vòng lặp lấy giá và thao tác save** như cũ; không tự đổi transaction, API, cơ chế catalog hay cách phát sự kiện.
+**Bounded refactoring goal:** Extract discount policy into a pure calculation with a clear contract, preserving the **lookup loop and save step** as before; do not alter transactions, APIs, catalog mechanics, or event emission.
 
-### 8.3. Sau bước refactor: policy nhỏ và service điều phối
+### 8.3. After Refactoring Step: Small Policy and Coordinating Service
 
 ~~~java
 import java.math.BigDecimal;
@@ -372,7 +372,7 @@ final class DiscountPolicyV1 {
 }
 ~~~
 
-Và service sau refactor:
+And the post-refactoring service:
 
 ~~~java
 import java.math.BigDecimal;
@@ -419,30 +419,30 @@ final class CheckoutServiceAfter {
 }
 ~~~
 
-Những phần cố ý giữ lại:
-- Thứ tự tra giá từng dòng.
-- Cách xử lý catalog trả null hoặc giá âm.
-- Điều kiện đơn rỗng.
-- Một lời gọi **store.save(...)** với tổng tính được.
-- Kết quả và quy tắc làm tròn.
+Intentionally preserved parts:
+- Per-line price lookup order.
+- Handling null or negative catalog prices.
+- Empty order validation.
+- Single **store.save(...)** call with computed total.
+- Outputs and rounding rules.
 
-Nhóm chỉ thay **nơi sở hữu logic giảm giá**. Không có bằng chứng buộc phải thay **UnitPriceCatalog** thành HTTP client bất đồng bộ hoặc tạo một hệ thống plugin cho nhiều chính sách chưa tồn tại.
+The team changed only **where discount logic is owned**. There is no evidence requiring swapping **UnitPriceCatalog** into an async HTTP client or inventing a plugin system for non-existent policies.
 
-### 8.4. Bằng chứng cần có trước khi dừng
+### 8.4. Evidence Needed Before Stopping
 
-**Bằng chứng cấu trúc:** Điều kiện ngưỡng và tỷ lệ giảm giá được quyết định ở **DiscountPolicyV1**; service không còn bản sao chính sách. Policy không phụ thuộc kho lưu trữ hoặc network.
+**Structural evidence:** Threshold and discount rate are decided inside **DiscountPolicyV1**; the service no longer holds a policy copy. The policy has no storage or network dependencies.
 
-**Bằng chứng hành vi:** Các trường hợp không phải preferred, dưới ngưỡng, đúng ngưỡng, trên ngưỡng, làm tròn và giá catalog bất thường có kết quả đúng theo hợp đồng.
+**Behavioral evidence:** Non-preferred, below-threshold, exact-threshold, above-threshold, rounding, and anomalous catalog price cases match the contract.
 
-**Bằng chứng ranh giới:** Service vẫn tra giá, lưu một kết quả đúng; dữ liệu request sai bị từ chối và không lưu.
+**Boundary evidence:** The service still looks up prices and saves one accurate result; invalid requests fail without saving.
 
-**Bằng chứng giới hạn:** Chưa kiểm chứng SQL transaction hay hoạt động hạ tầng thật; đó là trách nhiệm của integration test ở tầng adapter. Nếu phạm vi refactor không đổi adapter, test hiện có của adapter vẫn cần chạy ở quy trình CI phù hợp.
+**Evidence boundaries:** Real SQL transactions and live infrastructure were not tested here; that belongs to adapter-level integration tests. If refactoring left adapters untouched, existing adapter tests must still run in CI.
 
-Một lưu ý quan trọng: việc tạo policy chưa chứng minh mọi code path ngoài ví dụ đang dùng policy ấy. Trong một ứng dụng thật, cần rà soát **những caller thuộc phạm vi** và test đường đi cần được bảo vệ.
+Important note: creating a policy does not prove every external code path uses it. In real apps, audit **all callers in scope** and test protected paths.
 
-## 9. Unit test chứng minh kết quả và trường hợp biên
+## 9. Unit Tests Proving Results and Edge Cases
 
-Ví dụ dưới đây dùng **JUnit Jupiter (JUnit 5)**. Nó bảo vệ quy tắc mới **độc lập với database**.
+Below uses **JUnit Jupiter (JUnit 5)** to guard the new rule **independently of databases**.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -483,8 +483,8 @@ class DiscountPolicyV1Test {
     void discountRoundsToWholeVndUsingHalfUp() {
         var result = policy.calculate(new BigDecimal("1000010"), true);
 
-        // 5% của 1.000.010 = 50.000,5 VND;
-        // HALF_UP tới VND nguyên thành 50.001.
+        // 5% of 1,000,010 = 50,000.5 VND;
+        // HALF_UP to integer VND becomes 50,001.
         assertEquals(new BigDecimal("50001"), result.discountVnd());
         assertEquals(
                 new BigDecimal("950009"), result.payableVnd());
@@ -498,13 +498,13 @@ class DiscountPolicyV1Test {
 }
 ~~~
 
-Test ở **đúng ngưỡng** đặc biệt quan trọng vì dễ nhầm **>** và **>=**. Test làm tròn bảo vệ một chi tiết nghiệp vụ mà refactor biểu thức có thể vô tình thay đổi.
+The **exact-threshold** test matters especially because **>** and **>=** are easily confused. The rounding test protects a business detail that expression refactoring can accidentally alter.
 
-**Nhưng:** Các assertion trên chứng minh **DiscountPolicyV1 đáp ứng các ví dụ đã chọn**, chưa chứng minh mọi giá trị đều đúng. Với khu vực tính tiền quan trọng, nên cân nhắc thêm **property-based tests**, dữ liệu mẫu từ nghiệp vụ, contract test và các trường hợp cực trị theo yêu cầu thực.
+**However:** These assertions prove **DiscountPolicyV1 satisfies chosen examples**, not all possible values. For critical monetary code, consider adding **property-based tests**, domain sample datasets, contract tests, and extreme boundary cases per real requirements.
 
-## 10. Kiểm thử service vẫn điều phối và lưu đúng
+## 10. Testing the Service Still Coordinates and Persists Accurately
 
-Một đơn vị refactor an toàn cũng cần kiểm tra tác dụng phụ đã cam kết. Test sau dùng một catalog stub và store ghi nhận, không cần database thật.
+A safe refactoring unit must also test committed side effects. The test below uses a stub catalog and recording store without a live database.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -556,574 +556,572 @@ class CheckoutServiceAfterTest {
 }
 ~~~
 
-Test có giá trị vì nó xác minh:
-- Kết quả cuối cùng phù hợp hợp đồng.
-- Service sử dụng bảng giá được truyền qua port.
-- Kết quả được **lưu đúng một lần** trong tình huống thành công.
-- Giá catalog sai dẫn đến lỗi trước tác dụng phụ lưu.
+This test has value because it verifies:
+- Final outputs conform to the contract.
+- The service uses the price list supplied through the port.
+- Results are **persisted exactly once** on success.
+- Invalid catalog prices fail prior to save side effects.
 
-Không nhất thiết phải mock và verify mọi phép cộng, mọi lời gọi helper hoặc thứ tự của các câu lệnh nội bộ. Nếu chúng không phải hợp đồng, việc kiểm tra quá chi tiết có thể khiến test bị phá khi refactor hợp lệ.
+You do not need to mock and verify every addition, helper call, or internal statement order. Unless contractual, overly granular checks make tests brittle during valid refactorings.
 
-### So sánh trước/sau có thật sự tương đương?
+### Are Before and After Truly Equivalent?
 
-Ví dụ đã dùng hai class riêng để đặt cạnh nhau. Trong công việc thực, nhóm có thể chạy cùng bộ test hành vi trên cả hai triển khai để phát hiện khác biệt không mong muốn, nhưng vẫn phải xác định **hành vi cũ có đúng hợp đồng không**.
+The example placed two classes side by side. In real work, teams can run the same behavioral test suite on both implementations to spot unintended differences, while still verifying **whether old behavior matched the contract**.
 
-Nếu phiên bản cũ có bug (ví dụ dùng **>** thay vì **>=**), test so sánh hai phiên bản có thể muốn giữ cả bug. Khi đó nên:
-1. Xác nhận hợp đồng nghiệp vụ đúng.
-2. Tách quyết định **sửa bug** khỏi mục tiêu **refactor không đổi hành vi**.
-3. Ghi thay đổi hành vi một cách minh bạch và bổ sung test hồi quy.
+If the old version had a bug (e.g., **>** instead of **>=**), cross-version comparisons might want to keep the bug. In that case:
+1. Confirm the right business contract.
+2. Separate the **bug fix** from **behavior-preserving refactoring**.
+3. Document the behavioral shift transparently and add regression tests.
 
-Không nên tuyên bố “chỉ refactor” khi thực tế đã thay giá trị nghiệp vụ.
+Never declare "refactor only" when business values actually changed.
 
-## 11. Khi nào có thể dừng ví dụ trên?
+## 11. When Can the Example Above Stop?
 
-Hãy quay lại mục tiêu đã đặt: **tách quy tắc giảm giá khỏi điều phối tra giá/lưu** để có thể kiểm thử độc lập.
+Revisit the stated goal: **extract discount rules from lookup/save orchestration** for independent testability.
 
-Một quyết định dừng có thể dựa trên bảng:
+A stopping decision can use this table:
 
-| Tiêu chí | Bằng chứng | Kết luận |
+| Criterion | Evidence | Conclusion |
 | --- | --- | --- |
-| Quy tắc giảm giá chỉ có một nơi sở hữu | **DiscountPolicyV1** chứa ngưỡng, tỷ lệ và làm tròn | Đạt trong phạm vi minh họa |
-| Policy có thể test độc lập | Test trực tiếp **calculate(...)** không cần catalog/store | Đạt |
-| Nhánh nghiệp vụ quan trọng được kiểm tra | Test dưới, bằng ngưỡng, không preferred và làm tròn | Đạt với các trường hợp đã xác định |
-| Ranh giới service còn đúng | Test catalog và store, đường lỗi không lưu | Đạt ở mức unit test |
-| Thay đổi không cần thiết được tránh | Không đổi giao thức, database, async hoặc transaction | Đạt theo phạm vi |
-| Test/tích hợp dự án thật | Phải xác nhận trong build và môi trường đại diện | Chưa có bằng chứng chỉ từ snippet |
+| Discount rule has single owner | **DiscountPolicyV1** holds threshold, rate, and rounding | Met within example scope |
+| Policy testable standalone | **calculate(...)** runs directly without catalog/store | Met |
+| Key business branches tested | Tests below, at threshold, non-preferred, and rounding | Met for defined cases |
+| Service boundaries remain right | Catalog and store tested; error path does not save | Met at unit level |
+| Unnecessary edits avoided | Protocol, DB, async, and transactions unchanged | Met within scope |
+| Real project tests/integration | Must be confirmed in build and representative environment | Unproven from snippets alone |
 
-Vì bài học này chỉ trình bày code minh họa, **không thể khẳng định đã chạy test hay pipeline thật**. Trong dự án, người thực hiện cần chạy kiểm tra được yêu cầu và thu bằng chứng trước khi kết luận hoàn tất.
+Since this lesson presents illustrative code only, **there is no claim real tests or pipelines ran**. In real projects, run required checks and collect evidence before declaring done.
 
-Nếu mọi tiêu chí áp dụng đều đạt, **đây là điểm dừng hợp lý**. Không cần:
-- Tạo **IDiscountPolicyFactoryRegistry** cho một policy.
-- Chuyển mọi kiểu dữ liệu sang inheritance.
-- Thay toàn bộ API bằng event sourcing.
-- Viết lại cơ chế lưu đơn chưa liên quan.
-- Tái cấu trúc mọi service khác chỉ vì có cơ hội.
+If all applicable criteria pass, **this is a sensible stopping point**. Do not:
+- Create **IDiscountPolicyFactoryRegistry** for one policy.
+- Convert every data type into inheritance hierarchies.
+- Replace the whole API with event sourcing.
+- Rewrite unrelated order persistence.
+- Refactor every other service just because the chance arose.
 
-Những công việc ấy có thể được đề xuất riêng với **vấn đề, bằng chứng và mục tiêu độc lập**.
+Those can be proposed separately with **independent problems, evidence, and goals**.
 
-## 12. Đo độ dễ thay đổi: đừng chỉ đếm số dòng
+## 12. Measuring Modifiability: Do Not Just Count Lines
 
-Khi mục tiêu là **maintainability**, có thể cần một bằng chứng khác hiệu năng.
+When the goal is **maintainability**, different evidence from performance is needed.
 
-### 12.1. Một tình huống thay đổi giả định
+### 12.1. A Hypothetical Change Scenario
 
-Giả sử chính sách giảm từ 5% sang 7%, giữ nguyên ngưỡng. Trước refactor, công thức có thể ở nhiều service; sau refactor, thay đổi có thể chỉ cần ở policy và test hợp đồng.
+Suppose the discount rises from 5% to 7% at the same threshold. Before refactoring, the formula might live across services; afterward, changes might sit solely in the policy and contract tests.
 
-Hãy hỏi:
-- **Có bao nhiêu nơi chứa quyết định nghiệp vụ cần sửa?**
-- **Có bao nhiêu module cần triển khai/kiểm chứng?**
-- **Người sửa có phải hiểu chi tiết I/O hoặc transaction để thay một công thức thuần không?**
-- **Có test báo chính xác lỗi thuộc chính sách không?**
-- **Tác động sang caller có được kiểm soát qua hợp đồng không?**
+Ask:
+- **How many business-decision spots need editing?**
+- **How many modules need deploying/verifying?**
+- **Must the author understand I/O or transaction details just to tweak a pure formula?**
+- **Do tests pinpoint policy errors accurately?**
+- **Are caller impacts controlled via contracts?**
 
-Có thể ghi **change scenario**: “Đổi tỷ lệ, giữ nguyên quy tắc chọn khách”. Thử xác định các phần phải sửa trên mã trước và sau. Đây là bằng chứng trực tiếp về chi phí thay đổi dự kiến.
+Document a **change scenario**: "Change rate while keeping customer selection rule". Identify touched areas before vs. after. This provides direct evidence of expected change cost.
 
-### 12.2. Đếm dependency ở đúng phạm vi
+### 12.2. Count Dependencies at the Right Boundary
 
-Trước refactor, để test phép tính giảm giá có thể phải cấu hình catalog và store. Sau refactor, policy không cần các phụ thuộc đó.
+Before refactoring, testing discount math might require configuring catalog and store. Afterward, the policy needs neither dependency.
 
-Bằng chứng:
-- Kiểu **DiscountPolicyV1** không giữ tham chiếu tới **UnitPriceCatalog** hoặc **CheckoutResultStore**.
-- Unit test của policy tạo được đối tượng và assert kết quả bằng một dòng gọi hàm thuần.
-- Logic điều phối vẫn được giữ ở service.
+Evidence:
+- **DiscountPolicyV1** holds no reference to **UnitPriceCatalog** or **CheckoutResultStore**.
+- Policy unit tests instantiate it directly and assert pure outputs in one call.
+- Coordination logic stays inside the service.
 
-Nhưng không nên biến “số dependency bằng 0” thành mục tiêu tuyệt đối. Một thành phần cần kiểm tra chính sách động ở database có thể hợp lý khi phụ thuộc vào một port phù hợp. Đúng hay sai phụ thuộc hợp đồng và lý do thay đổi.
+Still, do not turn "zero dependencies" into an absolute goal. A component checking dynamic database policies might rightly depend on a fitting port. Right or wrong depends on contracts and reasons to change.
 
-### 12.3. Complexity metrics là công cụ hỗ trợ
+### 12.3. Complexity Metrics Are Supporting Tools
 
-Các metric như số nhánh, cyclomatic complexity, độ dài phương thức hoặc số lớp phụ thuộc có thể giúp nhận ra vùng khó hiểu. Tuy nhiên:
-- Giảm số nhánh trong một lớp bằng cách chuyển toàn bộ nhánh sang lớp khác **không nhất thiết giảm độ phức tạp toàn hệ thống**.
-- Tạo nhiều phương thức nhỏ có tên mơ hồ có thể tăng chi phí điều hướng.
-- Một thuật toán nhiều nhánh nhưng có bảng quyết định rõ có thể dễ kiểm tra hơn chuỗi callback khó đọc.
-- Một điểm số tĩnh không biết các ràng buộc nghiệp vụ mà con người phải giữ.
+Metrics like branch count, cyclomatic complexity, method length, or dependency count help surface hard-to-read spots. However:
+- Reducing branches in one class by pushing them into another class **does not necessarily lower system complexity**.
+- Creating many tiny methods with vague names raises navigation overhead.
+- One multi-branch algorithm with a clear decision table can be easier to test than a tangled callback chain.
+- Static scores know nothing of business invariants humans must maintain.
 
-Hãy dùng metric như **bằng chứng bổ trợ**, không phải mục tiêu thay thế cho khả năng thay đổi thực tế.
+Use metrics as **supporting evidence**, never a substitute for real modifiability.
 
-## 13. Khi mục tiêu là hiệu năng: cách chứng minh để biết dừng
+## 13. When the Goal Is Performance: Proving Enough to Stop
 
-Có những refactor nhằm giảm số truy vấn, memory allocation hoặc độ trễ. Với mục tiêu này, **đánh giá trên workload đại diện** rất quan trọng.
+Some refactorings aim to cut queries, allocations, or latency. Here, **evaluating on representative workloads** is critical.
 
-Ví dụ đặt mục tiêu:
+Example goal phrasing:
 
-> “Ở kịch bản 300 request/giây với phân bố tenant như production, giảm p95 endpoint tìm đơn xuống dưới SLO 250 ms mà không tăng tỷ lệ lỗi, p99, bộ nhớ hoặc chi phí database vượt giới hạn đã thống nhất.”
+> "At 300 req/s with production-like tenant distribution, lower the order-search endpoint p95 below our 250 ms SLO without worsening error rate, p99, memory, or DB cost past agreed guardrails."
 
-Đây là ví dụ về cách phát biểu mục tiêu, **không phải SLO mặc định cho mọi dự án**.
+This illustrates goal phrasing, **not a default SLO for every project**.
 
-### Đo trước và sau như thế nào?
+### How to Measure Before and After?
 
-1. **Giữ cùng loại workload**: tỷ lệ endpoint, kích thước payload, số key nóng, phân bố tenant và dữ liệu.
-2. **Ghi cấu hình**: JDK, heap, GC, số instance, connection pool, database, giới hạn tài nguyên.
-3. **Có warm-up hợp lý**: JIT, class loading và cache có thể ảnh hưởng số liệu.
-4. **Quan sát cả kết quả và lỗi**: throughput thành công, p50/p95/p99, timeout, số request từ chối.
-5. **Đo tài nguyên**: CPU, allocation, heap, GC, số query, DB wait, connection wait.
-6. **Chạy lặp đủ để biết biến thiên**: không kết luận từ một lần đo có nhiễu hoặc môi trường khác nhau.
-7. **Xác định phần thay đổi thực sự gây cải thiện**: tránh cùng lúc nâng DB, đổi cache và refactor code rồi gán mọi lợi ích cho một yếu tố.
+1. **Keep the same workload:** endpoint mix, payload sizes, hot keys, tenant and data skew.
+2. **Record environment config:** JDK, heap, GC, instance counts, connection pools, DB, resource caps.
+3. **Allow proper warm-up:** JIT, class loading, and caches affect numbers.
+4. **Observe both success and errors:** good throughput, p50/p95/p99, timeouts, rejections.
+5. **Measure resources:** CPU, allocation, heap, GC, query count, DB wait, connection wait.
+6. **Repeat runs to gauge variance:** never conclude from one noisy run or mismatched environments.
+7. **Isolate what actually helped:** avoid upgrading DB, changing caches, and refactoring code together while crediting everything to one factor.
 
-Nếu p95 đã đạt mục tiêu nhưng p99 tệ đi đáng kể, **guardrail chưa đạt**. Không nên tuyên bố hoàn tất chỉ vì chọn một chỉ số đẹp nhất.
+If p95 meets target yet p99 degrades sharply, **guardrails failed**. Never declare done by cherry-picking one flattering metric.
 
-### Microbenchmark không thay thế load test
+### Microbenchmarks Do Not Replace Load Tests
 
-**JMH** hữu ích khi cần đo một đoạn Java nhỏ dưới JVM. Nhưng microbenchmark một hàm map hoặc stream nhanh hơn 20% chưa chứng minh API nhanh hơn nếu phần lớn thời gian nằm ở database hoặc network.
+**JMH** helps measure tiny Java snippets on the JVM. Yet a microbenchmark showing a map or stream loop runs 20% faster does not prove the API got faster if most time sits in DB or network I/O.
 
-Điểm dừng phải gắn với **cấp độ vấn đề ban đầu**:
-- Tối ưu thuật toán thuần → có thể dùng benchmark thuật toán kèm test đúng đắn.
-- Giảm p99 API → phải đo ở mức luồng API và phụ thuộc liên quan.
-- Giảm database load → cần số query, execution plan và số liệu DB đại diện.
-- Giảm GC pressure → cần allocation/GC trong tải thực tế.
+Stopping points must match **the level of the original problem**:
+- Optimizing pure algorithms → algorithm benchmarks plus correctness tests.
+- Lowering API p99 → measure at API flow level with real dependencies.
+- Lowering DB load → query counts, execution plans, and representative DB metrics.
+- Lowering GC pressure → allocation/GC under realistic load.
 
-### Khi kết quả không rõ ràng
+### When Results Are Inconclusive
 
-Nếu p95 thay đổi từ 248 ms sang 246 ms trong khi biến thiên giữa các lần chạy lớn hơn khoảng chênh, không đủ bằng chứng để kết luận cải thiện đáng kể. Có thể:
-- Đo thêm với phương pháp ổn định hơn.
-- Đổi giả thuyết về điểm nghẽn.
-- Giữ phiên bản đơn giản nếu refactor không đem lại lợi ích được chứng minh.
-- Tách công việc nghiên cứu hiệu năng khỏi một PR refactor đang mở quá lâu.
+If p95 shifts from 248 ms to 246 ms while run-to-run variance exceeds the gap, evidence is insufficient to claim a meaningful gain. Options:
+- Measure further with steadier methodology.
+- Revise the bottleneck hypothesis.
+- Keep the simpler version if refactoring lacks proven benefit.
+- Spin performance investigation out of a long-open refactoring PR.
 
-**Không nên tự tạo phần trăm cải thiện không được đo.** Nếu chưa có đủ dữ liệu, ghi “chưa chứng minh”, không tô màu xanh cho tiêu chí.
+**Never fabricate unmeasured percentage gains.** Without enough data, mark "unproven" rather than coloring the criterion green.
 
-## 14. Tránh đo sai mục tiêu
+## 14. Avoid Optimizing the Wrong Metric
 
-Một nguyên tắc đo lường quan trọng: **khi chỉ số trở thành mục tiêu độc lập, người ta có thể tối ưu chỉ số mà không cải thiện chất lượng thật**.
+An important measurement principle: **when a metric becomes an independent target, people optimize the metric without improving real quality**.
 
-Ví dụ:
-
-| Chỉ số bị theo đuổi riêng lẻ | Hành vi tối ưu sai | Điều thực sự nên kiểm chứng |
+| Metric Chased Alone | Misguided Optimization | What Actually Needs Verification |
 | --- | --- | --- |
-| Ít dòng code | Dùng biểu thức nén, bỏ validation | Ý định rõ, hợp đồng và trường hợp biên đúng |
-| Ít class | Dồn mọi trách nhiệm vào một service | Coupling hợp lý, ranh giới dễ thay đổi |
-| Ít dependency | Tạo global state hoặc tự dựng I/O bên trong | Phụ thuộc rõ, tiêm được, dễ kiểm thử |
-| 100% line coverage | Test chạy qua dòng nhưng không assert hợp đồng | Test có khả năng phát hiện lỗi quan trọng |
-| Cyclomatic complexity thấp | Đẩy nhánh sang framework cấu hình động khó hiểu | Độ phức tạp thực của quyết định được kiểm soát |
-| p50 giảm | Bỏ qua p99 và timeout | Trải nghiệm và SLO của các nhóm request quan trọng |
-| Số query giảm | Gộp thành một query nặng làm DB tốn RAM | Tổng chi phí/độ trễ/đúng đắn của workload |
-| Không còn duplicate lines | Gộp hai chính sách độc lập vào một helper | Cùng tri thức có đúng một nơi sở hữu |
+| Fewer lines of code | Compressed expressions, dropped validation | Clear intent, right contracts and edge cases |
+| Fewer classes | Stuffing all duties into one service | Sensible coupling, modifiable boundaries |
+| Fewer dependencies | Global state or hidden internal I/O | Explicit, injectable, testable dependencies |
+| 100% line coverage | Tests executing lines without asserting contracts | Tests capable of catching important bugs |
+| Low cyclomatic complexity | Pushing branches into opaque dynamic config frameworks | Real decision complexity kept under control |
+| Lower p50 | Ignoring p99 and timeouts | Experience and SLOs across critical request groups |
+| Fewer queries | Merging into one heavy query starving DB RAM | Total workload cost, latency, and correctness |
+| Zero duplicate lines | Merging two independent policies into one helper | Shared knowledge has one clear owner |
 
-Thay vì tiêu chí “giảm số dòng”, hãy dùng tiêu chí “một thay đổi ngưỡng khuyến mại không cần chạm vào tầng I/O và không tạo kết quả khác nhau giữa các luồng”.
+Instead of "reduce line count", use "a promo-threshold change touches no I/O layer and never diverges across flows".
 
-## 15. Khi dừng quá sớm cũng là vấn đề
+## 15. Stopping Too Early Is Also a Problem
 
-Sự thận trọng không nên trở thành lý do bỏ dở vấn đề đã được chấp nhận xử lý.
+Caution must not become an excuse to abandon accepted work halfway.
 
-### Ví dụ 1 — Chỉ đổi tên mà bỏ nguyên nhân
+### Example 1 — Renaming Only While Skipping the Root Cause
 
-Một lớp **OrderManager** vừa kiểm tra quyền, tính giá, gọi cổng thanh toán và gửi sự kiện. Mục tiêu là **có thể test riêng phép tính giá**. Nhóm đổi tên thành **CheckoutCoordinator**, thêm comment và formatter, nhưng vẫn không thể test phép tính mà không khởi tạo bốn phụ thuộc.
+An **OrderManager** class checks permissions, calculates prices, calls payment gateways, and emits events. The goal is **testing price calculation standalone**. The team renames it **CheckoutCoordinator**, adds comments and formatting, yet still cannot test pricing without instantiating four dependencies.
 
-**Kết luận:** Định dạng/tên tốt hơn, nhưng **mục tiêu chưa đạt**. Dừng với tuyên bố hoàn tất sẽ gây hiểu nhầm.
+**Conclusion:** Nicer formatting/naming, yet **goal unmet**. Stopping with a done claim misleads everyone.
 
-### Ví dụ 2 — Thêm test nhưng vẫn có hai nguồn quy tắc
+### Example 2 — Adding Tests While Leaving Two Rule Sources
 
-Hai service cùng tự tính ngưỡng miễn phí vận chuyển. Nhóm thêm test giống nhau cho cả hai, nhưng mỗi nơi vẫn giữ literal riêng.
+Two services compute free-shipping thresholds separately. The team adds identical tests to both, yet each keeps its own literal.
 
-**Kết luận:** Test có thể phát hiện một số sai lệch, nhưng khi chính sách đổi vẫn phải sửa hai nơi. Nếu mục tiêu là giảm chi phí cập nhật đồng bộ, cần xem **nguồn sở hữu** hoặc cơ chế đồng bộ hợp đồng, không chỉ tăng test.
+**Conclusion:** Tests catch some drift, yet policy edits still touch two places. If the goal was cutting sync update cost, address **rule ownership** or contract sync, not just test count.
 
-### Ví dụ 3 — Tách method nhưng không giảm phụ thuộc
+### Example 3 — Splitting Methods Without Reducing State Coupling
 
-Một phương thức dài được chia thành mười phương thức private, tất cả cùng đọc/ghi một tập field mutable. Người đọc vẫn phải theo dõi trạng thái chung và thứ tự gọi để hiểu một thao tác.
+A long method splits into ten private methods all reading/writing the same set of mutable fields. Readers must still track shared state and call order to follow one action.
 
-**Kết luận:** Có thể làm mã ngắn hơn, nhưng chưa chứng minh **có thể suy luận và thay đổi độc lập**. Cần xem lại ranh giới dữ liệu, bất biến và trách nhiệm.
+**Conclusion:** Code may be shorter per method, yet **independent reasoning and modifiability remain unproven**. Revisit data boundaries, invariants, and responsibilities.
 
-### Ví dụ 4 — Chỉ đo phần code mới, không đo hệ thống
+### Example 4 — Measuring Only New Code, Not the System
 
-Một phép tính được cải thiện bằng cấu trúc dữ liệu mới trong microbenchmark, nhưng API vẫn bị nghẽn connection pool. Mục tiêu ban đầu là giảm p99 API.
+A calculation improves with a new data structure in a microbenchmark, yet the API remains bottlenecked on connection pools. The original goal was lowering API p99.
 
-**Kết luận:** Có cải thiện cục bộ, nhưng chưa chứng minh cải thiện **đúng cấp độ đã cam kết**.
+**Conclusion:** Local improvement achieved, yet improvement **at the committed level** remains unproven.
 
-## 16. Khi dừng quá muộn gây chi phí mới
+## 16. When Stopping Too Late Creates New Costs
 
-### 16.1. “Đang tiện sửa” biến thành thiết kế lại cả hệ thống
+### 16.1. "While We're Here" Turns Into System Redesign
 
-Một refactor nhằm loại bỏ điều kiện lặp ở hai nơi lại kết thúc bằng:
-- Đổi tên tất cả DTO.
-- Viết một framework rule registry.
-- Thêm nhiều lớp adapter chưa có người dùng.
-- Chuyển dữ liệu hiện tại sang cấu trúc mới.
-- Thay đổi schema message.
-- Đổi cơ chế transaction.
+A refactoring meant to remove duplicated conditions in two places ends up:
+- Renaming all DTOs.
+- Writing a rule registry framework.
+- Adding unused adapter layers.
+- Migrating existing data into new structures.
+- Changing message schemas.
+- Changing transaction mechanics.
 
-Mỗi quyết định mới có thể cần thảo luận độc lập. Gộp tất cả làm tăng bề mặt hồi quy, khó review và khó rollback.
+Each new decision warrants independent discussion. Bundling all expands regression surface, slows review, and blocks rollback.
 
-### 16.2. Trừu tượng hóa cho biến thể chưa tồn tại
+### 16.2. Abstracting for Non-Existent Variants
 
-Nếu hệ thống chỉ có một chính sách cố định, tạo **PolicyFactory**, **PolicyProvider**, **PolicyRegistry** và DSL để “chuẩn bị cho tương lai” có thể khiến người mới phải đi qua nhiều lớp trước khi thấy công thức thật.
+When only one fixed policy exists, adding **PolicyFactory**, **PolicyProvider**, **PolicyRegistry**, and a DSL to "future-proof" forces newcomers through multiple layers before seeing the real formula.
 
-Khi chưa có bằng chứng về những biến thể sắp tới, một lớp policy có tên rõ và test đầy đủ có thể là **điểm dừng tốt hơn**.
+Without evidence of imminent variants, one clearly named policy class with solid tests is a **better stopping point**.
 
-### 16.3. Thay mọi cấu trúc quen thuộc bằng một phong cách mới
+### 16.3. Rewriting Familiar Constructs Into a New Style
 
-Không có lý do kỹ thuật để chuyển toàn bộ vòng lặp sang Stream, mọi class sang record hoặc mọi if sang pattern matching chỉ vì các khả năng Java mới xuất hiện.
+There is no technical reason to convert every loop to Streams, every class to records, or every `if` to pattern matching solely because new Java features exist.
 
-Nếu cách cũ rõ, đúng, được test và không nằm trong mục tiêu cải thiện, thay đổi phong cách có thể tạo diff mà không giảm rủi ro. **Quy ước nhất quán** vẫn quan trọng, nhưng nên xử lý trong phạm vi và kế hoạch riêng.
+If existing code is clear, right, tested, and outside the improvement goal, style rewrites generate diff noise without cutting risk. **Consistent conventions** matter, yet handle them under separate scope and plans.
 
-### 16.4. Kéo dài refactor làm mất cơ hội xác nhận thực tế
+### 16.4. Dragging Out Refactoring Loses Real Validation Opportunities
 
-Một PR duy trì hàng tuần có thể liên tục xung đột với thay đổi của các nhóm khác, tăng rủi ro merge và khiến mục tiêu ban đầu không còn phù hợp. Chia thành các PR nhỏ, mỗi PR có tiêu chí riêng, giúp thu bằng chứng từng bước và dừng khi đủ.
+A PR open for weeks constantly conflicts with teammates' edits, increases merge risk, and ages out of alignment with original goals. Smaller PRs with individual criteria gather step-by-step evidence and let you stop when enough is achieved.
 
-## 17. Quy tắc quyết định dừng, tiếp tục hoặc quay lui
+## 17. Rules for Deciding Stop, Continue, or Roll Back
 
-Một cuộc review ngắn có thể dùng bốn câu hỏi:
+A brief review can ask four questions:
 
-1. **Vấn đề gốc còn xảy ra ở phạm vi đã định không?**
-2. **Bằng chứng hành vi và guardrail còn đạt không?**
-3. **Thay đổi tiếp theo giải quyết rủi ro cụ thể nào?**
-4. **Lợi ích bổ sung có tương xứng chi phí, phạm vi và rủi ro không?**
+1. **Does the original problem still occur within defined scope?**
+2. **Do behavioral evidence and guardrails still pass?**
+3. **Which concrete risk does the next edit address?**
+4. **Do extra benefits outweigh cost, scope, and risk?**
 
-Từ đó có bốn lựa chọn:
+From there come four choices:
 
-| Tình huống | Quyết định | Điều cần ghi lại |
+| Situation | Decision | What to Document |
 | --- | --- | --- |
-| Mục tiêu đạt, hợp đồng còn đúng | **Dừng** | Bằng chứng, phạm vi và giới hạn |
-| Mục tiêu chưa đạt nhưng còn hướng xử lý nhỏ, rõ | **Tiếp tục có kiểm soát** | Bước kế tiếp, tiêu chí mới, rủi ro |
-| Mục tiêu chưa đạt, nguyên nhân cần nghiên cứu thêm | **Thu hẹp/tạm dừng để đo hoặc spike** | Câu hỏi chưa biết, cách thu dữ liệu |
-| Phát sinh hồi quy, sai dữ liệu hoặc rủi ro vượt ngưỡng | **Sửa hoặc quay lui** | Ảnh hưởng, đường khôi phục và kiểm chứng |
+| Goal met, contract intact | **Stop** | Evidence, scope, and limits |
+| Goal unmet, yet small clear path remains | **Continue with control** | Next step, new criteria, risks |
+| Goal unmet, cause needs deeper study | **Narrow/pause to measure or spike** | Unknown questions, data collection plan |
+| Regression, bad data, or risk exceeds limit | **Fix or roll back** | Impact, recovery path, verification |
 
-Dừng hoặc quay lui **không tự động là thất bại**. Nếu giả thuyết refactor không được bằng chứng ủng hộ, việc dừng trước khi làm hệ thống phức tạp hơn là một quyết định kỹ thuật có trách nhiệm.
+Stopping or rolling back **is not automatically failure**. If evidence fails to support a refactoring hypothesis, halting before overcomplicating the system is a responsible engineering decision.
 
-### Phân biệt dừng phạm vi và bỏ qua khoản nợ
+### Distinguish Stopping Scope From Ignoring Technical Debt
 
-Có thể refactor hoàn tất đúng mục tiêu **“tách policy để test”**, trong khi hệ thống vẫn còn **nợ về database transaction hoặc API versioning**. Những vấn đề khác cần được ghi nhận và ưu tiên riêng, không nhất thiết kéo tất cả vào cùng một PR.
+You can complete a refactoring meeting **"extract policy for testing"**, while the system still carries **debt in DB transactions or API versioning**. Log those separately and prioritize on their own merits rather than dragging everything into one PR.
 
-Không dùng “đã dừng refactor” làm lý do quên một rủi ro đang gây sự cố hoặc vi phạm bảo mật. Trường hợp đó phải được xử lý theo quy trình phù hợp với mức độ ảnh hưởng.
+Never use "we stopped refactoring" to ignore an active outage or security breach. Those require dedicated remediation per severity.
 
-## 18. Điểm dừng trong refactor lớn hoặc migration nhiều giai đoạn
+## 18. Stopping Points in Large Refactorings or Multi-Phase Migrations
 
-Một dự án chuyển từ repository trực tiếp sang tầng adapter có thể cần nhiều tuần, nhiều module và nhiều lần triển khai. Nếu đặt duy nhất tiêu chí “mọi module đã chuyển” cho cả giai đoạn, khó biết khi nào một phần đã an toàn để merge.
+Migrating from direct repositories to an adapter layer may span weeks, modules, and deployments. If the sole exit criterion is "all modules migrated", it is hard to tell when any piece is safe to merge.
 
-Hãy đặt **milestone có bằng chứng riêng**:
+Set **milestones with individual evidence**:
 
-| Giai đoạn | Mục tiêu | Điểm dừng giai đoạn |
+| Phase | Goal | Phase Stopping Point |
 | --- | --- | --- |
-| **1. Bảo vệ hành vi** | Có characterization/contract test cho đường hiện tại | Test bao phủ các đường quan trọng và lỗi đã biết |
-| **2. Tạo hợp đồng port** | Mô hình miền không phụ thuộc API của driver cụ thể | Build/test của miền không cần driver, contract của port rõ |
-| **3. Chuyển một caller** | Một luồng hoạt động qua adapter mới | Unit/integration test và observability của luồng đạt |
-| **4. Chuyển các caller còn lại** | Không còn dùng driver trực tiếp trong phạm vi | Kiểm tra usage, test hồi quy, rollout có kiểm soát |
-| **5. Loại bỏ đường cũ** | Tránh hai implementation không cần thiết | Không còn consumer cũ, rollback/migration đạt yêu cầu |
+| **1. Protect behavior** | Characterization/contract tests for current paths | Tests cover critical paths and known bugs |
+| **2. Define port contract** | Domain model free of specific driver APIs | Domain builds/tests without drivers; port contract clear |
+| **3. Migrate one caller** | One flow runs through new adapter | Flow unit/integration tests and observability pass |
+| **4. Migrate remaining callers** | Zero direct driver usage in scope | Usage audit, regression tests, controlled rollout |
+| **5. Remove old path** | Avoid keeping two redundant implementations | Zero old consumers remain; rollback/migration meets requirements |
 
-Mỗi giai đoạn có thể dừng độc lập để review, đo và hạn chế rủi ro. Nếu phát sinh dữ liệu cho thấy cách tiếp cận không phù hợp, nhóm có thể thay phương án sớm thay vì cố hoàn tất kiến trúc đã chọn trước khi biết vấn đề thật.
+Each phase can stop independently for review, measurement, and risk containment. If data shows the approach falters, the team can pivot early instead of forcing an ill-suited architecture to completion.
 
-### Feature flag và rollout
+### Feature Flags and Rollout
 
-Với thay đổi có rủi ro vận hành, **feature flag**, canary hoặc shadow comparison có thể giúp quan sát trước khi chuyển toàn bộ traffic. Nhưng những cơ chế này cũng có chi phí:
-- Hai đường code cùng tồn tại cần kiểm soát thời hạn.
-- Phải bảo đảm không thực thi tác dụng phụ trùng trong shadow mode.
-- Metric so sánh phải có nguồn và quy tắc đồng nhất.
-- Cần kế hoạch gỡ flag và code cũ sau khi ổn định.
+For operationally risky edits, **feature flags**, canaries, or shadow comparisons help observe behavior before shifting 100% traffic. Yet they carry costs:
+- Two coexisting paths require retirement tracking.
+- Ensure shadow mode never triggers side effects twice.
+- Comparison metrics need consistent sources and rules.
+- Plan flag and old-code removal once stabilized.
 
-Vì vậy, điểm dừng có thể bao gồm **“đường mới đạt SLO và hợp đồng; đường cũ đã được loại bỏ sau rollout”**, thay vì chỉ “đã thêm feature flag”.
+Thus, exit criteria can include **"new path meets SLO and contract; old path removed post-rollout"**, rather than just "added feature flag".
 
-## 19. Khi nào cần so sánh hành vi trước/sau bằng dữ liệu thật?
+## 19. When Should Before/After Behavior Be Compared With Real Data?
 
-Test thủ công hoặc unit test thường không thấy hết các ràng buộc hệ thống cũ, đặc biệt với dữ liệu lịch sử. Trong một số trường hợp, có thể so sánh kết quả **phiên bản trước và sau** trên một tập dữ liệu có kiểm soát.
+Manual or unit tests often miss legacy constraints, especially on historical data. Sometimes you can compare **before and after outputs** across a controlled dataset.
 
-Ví dụ:
-- Tính tổng hóa đơn cho các đơn có giảm giá, thuế và hoàn tiền khác nhau.
-- So sánh kết quả parser cũ/mới trên dữ liệu có định dạng lỗi.
-- So sánh danh sách bản ghi của truy vấn SQL được tối ưu.
-- So sánh API serialization của hai phiên bản.
+Examples:
+- Calculating invoice totals across orders with varied discounts, taxes, and refunds.
+- Comparing old/new parsers on malformed inputs.
+- Comparing result sets of optimized SQL queries.
+- Comparing API serialization across versions.
 
-### Quy trình so sánh đáng tin
+### Reliable Comparison Process
 
-1. **Xác định phạm vi dữ liệu:** đủ đại diện cho trường hợp thường, biên, dữ liệu cũ và dữ liệu bất thường.
-2. **Bảo vệ thông tin:** chỉ dùng dữ liệu được phép, đã kiểm soát truy cập và xử lý theo chính sách.
-3. **Định nghĩa quy tắc so sánh:** giá trị nào phải bằng tuyệt đối, giá trị nào có thể khác vì nguyên tắc đã phê duyệt.
-4. **Phân biệt thời gian và dữ liệu động:** bảng giá, thời gian hiện tại, ID ngẫu nhiên hoặc trạng thái bên ngoài cần được kiểm soát.
-5. **Không thực thi tác dụng phụ hai lần:** đặc biệt với thanh toán, email, kho hàng và cập nhật DB.
-6. **Ghi lại chênh lệch:** phân loại khác biệt do bug cũ, thay đổi có chủ đích hay hồi quy.
-7. **Chỉ kết luận khi khác biệt được giải thích đủ cho mức rủi ro**.
+1. **Define data scope:** representative of normal, boundary, old, and anomalous records.
+2. **Protect sensitive info:** use authorized data only, access-controlled and policy-compliant.
+3. **Define comparison rules:** which values must match exactly vs. which may differ per approved rules.
+4. **Control time and dynamic inputs:** price lists, current timestamps, random IDs, or external state must be pinned.
+5. **Never execute side effects twice:** especially payments, emails, inventory, and DB writes.
+6. **Log differences:** classify diffs into legacy bugs, intentional changes, or regressions.
+7. **Conclude only when diffs are explained sufficiently for the risk level.**
 
-**Cẩn trọng:** Nếu phiên bản cũ chứa bug, kết quả cũ không phải tiêu chuẩn đúng. Việc so sánh giúp phát hiện **thay đổi**, còn hợp đồng nghiệp vụ quyết định thay đổi nào đúng.
+**Caution:** If the old version had bugs, old outputs are not the right standard. Comparison reveals **changes**; the business contract decides which changes are right.
 
-## 20. Chỉ số định lượng và bằng chứng định tính bổ trợ nhau
+## 20. Quantitative Metrics and Qualitative Evidence Complement Each Other
 
-Một số cải thiện có thể đo bằng số:
-- Số nơi phải sửa khi thay một chính sách.
-- Số phụ thuộc trực tiếp của miền vào thư viện hạ tầng.
-- Số query hoặc network call trên một request.
-- Độ trễ p95/p99 và memory allocation ở workload cố định.
-- Thời gian build/test một module sau khi tách ranh giới.
+Some improvements can be counted:
+- Spots edited when changing a policy.
+- Direct domain dependencies on infrastructure libraries.
+- Queries or network calls per request.
+- p95/p99 latency and allocations at fixed workload.
+- Module build/test time after splitting boundaries.
 
-Một số cải thiện cần đánh giá bằng tình huống và review:
-- Tên lớp có diễn đạt trách nhiệm không?
-- Một người chưa biết code có thể tìm nơi sở hữu quy tắc không?
-- Test có diễn đạt trường hợp biên và lỗi rõ ràng không?
-- Một thay đổi dự kiến có thể làm mà không hiểu phần không liên quan không?
-- Abstraction có giảm giả định hay chỉ thêm tầng gián tiếp?
+Some improvements require scenario and review evaluation:
+- Do class names express responsibilities?
+- Can someone unfamiliar with the code find where a rule lives?
+- Do tests express boundary cases and errors clearly?
+- Can an expected edit be made without understanding unrelated parts?
+- Did abstractions reduce assumptions or just add indirection?
 
-**Đừng biến đánh giá định tính thành tuyên bố không có bằng chứng.** Có thể dùng **task-based review**: giao một tình huống thay đổi cụ thể cho reviewer và xem họ tìm được điểm sửa, test và phụ thuộc không. Nếu nhóm có điều kiện, thử với hai người phát triển không trực tiếp thực hiện refactor.
+**Do not turn qualitative evaluation into unsupported assertions.** Use **task-based review**: hand a concrete change scenario to reviewers and see if they find the edit spot, tests, and dependencies. When feasible, test with two developers not involved in writing the refactoring.
 
-Điều này không cần một nghiên cứu lớn cho mọi PR. Một câu hỏi đúng trong review thường đã đủ hữu ích: **“Nếu ngày mai thay ngưỡng, người mới sửa ở đâu và biết mình đúng bằng cách nào?”**
+This does not require a formal study per PR. One sharp review question often suffices: **"If thresholds change tomorrow, where does a newcomer edit and how do they know they got it right?"**
 
-## 21. Ghi nhận điểm dừng trong pull request
+## 21. Documenting the Stopping Point in a Pull Request
 
-Một mô tả PR có thể dùng cấu trúc sau:
+A PR description can follow this structure:
 
 ~~~text
-MỤC TIÊU
-Tách chính sách giảm giá khỏi CheckoutService để kiểm thử độc lập
-và tránh sửa logic trực tiếp trong tầng I/O.
+GOAL
+Extract discount policy from CheckoutService for standalone testing
+and avoid editing logic directly inside the I/O layer.
 
-TRƯỚC KHI SỬA
-- Logic discount nằm trong phương thức checkout, cùng tra giá và lưu.
-- Test discount đòi cấu hình catalog/store.
-- Trường hợp tại ngưỡng và làm tròn chưa được kiểm tra riêng.
+BEFORE
+- Discount logic lived inside checkout method alongside price lookup and save.
+- Discount tests required configuring catalog/store.
+- Exact-threshold and rounding cases lacked dedicated tests.
 
-SAU KHI SỬA
-- DiscountPolicyV1 sở hữu ngưỡng/tỷ lệ/làm tròn.
-- CheckoutService chỉ tính subtotal, gọi policy và lưu kết quả.
-- Không thay đổi public API, cơ chế tra giá hoặc lưu đơn.
+AFTER
+- DiscountPolicyV1 owns threshold/rate/rounding.
+- CheckoutService sums subtotal, invokes policy, and saves result.
+- Public API, price lookup, and order persistence unchanged.
 
-BẰNG CHỨNG
-- Unit test: dưới/bằng ngưỡng, không preferred, làm tròn, input lỗi.
-- Service test: tổng đúng, save một lần, giá catalog sai không lưu.
-- Build/integration checks: [ghi lệnh và kết quả thực đã chạy].
-- Diff review: không có thay đổi hợp đồng ngoài phạm vi.
+EVIDENCE
+- Unit tests: below/at threshold, non-preferred, rounding, invalid input.
+- Service tests: accurate total, saved once, bad catalog price does not save.
+- Build/integration checks: [record actual executed commands and outputs].
+- Diff review: no out-of-scope contract changes.
 
-ĐIỂM DỪNG
-Mục tiêu tách policy và kiểm chứng hành vi đã đạt.
-Không thêm factory/registry khi chưa có policy thứ hai.
+STOPPING POINT
+Goal of separating policy and verifying behavior is met.
+Not adding factory/registry until a second policy exists.
 
-GIỚI HẠN CÒN LẠI
-- Adapter/database transaction do test tích hợp riêng bảo vệ.
-- Các chính sách thuế và vận chuyển không thuộc PR này.
+REMAINING LIMITS
+- Adapter/DB transactions protected by separate integration tests.
+- Tax and shipping policies remain outside this PR.
 ~~~
 
-Mẫu này buộc người viết phân biệt **kết quả thực đã đo** với **những việc chưa kiểm chứng**. Không nên điền “PASS” cho build, integration hoặc benchmark chưa chạy; nếu môi trường không cho phép, ghi rõ thiếu bằng chứng và chuyển trách nhiệm kiểm tra đến bước thích hợp.
+This template forces authors to separate **measured results** from **unverified items**. Never write "PASS" for unexecuted builds, integrations, or benchmarks; if environment limits prevented running them, note missing evidence and hand off verification to the right step.
 
-### Ghi việc còn lại như thế nào?
+### How to Log Remaining Work?
 
-Nếu trong lúc refactor phát hiện một vấn đề khác nhưng không có lý do đưa vào PR, có thể ghi backlog:
-- Vấn đề cụ thể và tác động.
-- Phạm vi liên quan.
-- Lý do không thuộc mục tiêu hiện tại.
-- Bằng chứng/rủi ro ban đầu.
-- Điều kiện xử lý hoặc người chịu trách nhiệm.
+If you spot another issue during refactoring that does not belong in the PR, log a backlog ticket:
+- Concrete problem and impact.
+- Related scope.
+- Why it sits outside the current goal.
+- Initial evidence/risk.
+- Trigger conditions or owner.
 
-Không nên ghi hàng chục TODO mơ hồ như “clean more”. Những việc khác chỉ nên được mở nếu có **vấn đề và lợi ích rõ**.
+Avoid scattering dozens of vague `TODO`s like "clean more". Open follow-up items only for **clear problems and clear benefits**.
 
-## 22. Case study: API báo cáo đơn hàng
+## 22. Case Study: Order History API
 
-Một API xuất lịch sử đơn hàng chậm khi dữ liệu của một khách doanh nghiệp tăng nhanh. Nhóm xác định một query **N+1**: với mỗi dòng đơn hàng, code lại truy vấn thông tin khách. Mục tiêu refactor là **giảm số truy vấn theo số dòng**, không đổi response và không tạo thêm rủi ro về bộ nhớ.
+An order-history export API slows down as an enterprise customer's data grows. The team spots an **N+1** query: for each order line, code queries customer info again. The refactoring goal is **eliminating per-line queries**, without altering responses or creating new memory risks.
 
-### Trước refactor
+### Before Refactoring
 
-Với 100 đơn, hệ thống thực hiện một query lấy danh sách và khoảng 100 query phụ. Trường hợp này chỉ để minh họa: số query thực tế phụ thuộc ORM, cache và code cụ thể.
+For 100 orders, the system executes one list query plus roughly 100 sub-queries. Illustrative only: exact query counts depend on ORM, caches, and code.
 
-Nhóm dự định gom dữ liệu cần thiết thành một truy vấn hợp lý hoặc tải dữ liệu theo batch.
+The team plans to fetch needed data in one sensible query or load in batches.
 
-### Sau thay đổi đầu tiên
+### After First Change
 
-Nhóm đạt:
-- Không còn truy vấn phụ theo từng dòng cho cùng nhu cầu.
-- Contract response và thứ tự kết quả giữ nguyên trong các test đã xác định.
-- Số query ở kịch bản đại diện giảm từ mức tăng theo số dòng sang số lượng giới hạn theo batch.
-- p95 API cải thiện theo bài load test có cùng dữ liệu và cấu hình.
-- p99 và bộ nhớ không xấu đi ngoài giới hạn đã thống nhất.
+The team achieves:
+- No more per-line sub-queries for the same need.
+- Response contract and item ordering hold in defined tests.
+- Representative scenario query count drops from scaling with line count to batch-bounded counts.
+- API p95 improves in load tests with matching data and config.
+- p99 and memory stay within agreed guardrails.
 
-Có người đề xuất đổi luôn từ ORM sang raw JDBC, chuyển API sang GraphQL và xây cache phân tán.
+Someone suggests also switching from ORM to raw JDBC, migrating the API to GraphQL, and building a distributed cache.
 
-### Có nên tiếp tục?
+### Should You Continue?
 
-Nếu mục tiêu gốc là **loại bỏ N+1** và các guardrail đã đạt, nhóm có lý do tốt để **dừng**. Các đề xuất mới cần yêu cầu và bằng chứng riêng.
+If the original goal was **eliminating N+1** and guardrails hold, the team has solid grounds to **stop**. New proposals need their own requirements and evidence.
 
-Nhưng nếu bài đo cho thấy giải pháp mới tạo một **join quá lớn** khiến p99 tệ đi cho khách có dữ liệu lệch phân bố, thì **chưa đủ điều kiện dừng** dù số query giảm. Cần điều tra fan-out, kích thước kết quả, khả năng phân trang hoặc phương án batch thích hợp.
+However, if measurements show the new solution creates an **oversized join** degrading p99 for customers with skewed data, **stopping criteria are not yet met** despite lower query counts. Investigate fan-out, payload sizes, pagination, or better batching.
 
-### Bài học từ case study
+### Lessons From the Case Study
 
-- “Ít query hơn” không phải mục tiêu cuối nếu trải nghiệm và tài nguyên xấu đi.
-- “Đã hết N+1” có thể là bằng chứng cấu trúc, nhưng vẫn cần kiểm tra trên workload đúng.
-- Một refactor thành công không phải lý do đổi thêm kiến trúc không liên quan.
-- Điểm dừng dựa trên **điều kiện đã thỏa**, không dựa trên mức độ hài lòng chủ quan về độ mới của code.
+- "Fewer queries" is not the final goal if user experience and resources worsen.
+- "N+1 gone" can be structural evidence, yet still needs testing on realistic workloads.
+- Successful refactoring is no excuse to alter unrelated architecture.
+- Stopping points rest on **satisfied conditions**, not subjective satisfaction with code freshness.
 
-## 23. Case study: lớp nghiệp vụ quá lớn
+## 23. Case Study: Overgrown Business Service
 
-Một lớp **CustomerAccountService** có 1.200 dòng, gồm:
-- Kiểm tra dữ liệu tài khoản.
-- Tra quyền.
-- Tính hạn mức.
-- Gọi cổng thanh toán.
-- Ghi audit.
-- Trả kết quả API.
+A **CustomerAccountService** class has 1,200 lines covering:
+- Validating account data.
+- Checking permissions.
+- Computing credit limits.
+- Calling payment gateways.
+- Writing audits.
+- Formatting API responses.
 
-Nhóm đặt mục tiêu: **có thể thay quy tắc hạn mức mà không cần thay hoặc chạy các phụ thuộc thanh toán, audit và HTTP**.
+The team sets a goal: **change credit-limit rules without modifying or executing payment, audit, and HTTP dependencies**.
 
-### Một bước refactor phù hợp
+### An Appropriate Refactoring Step
 
-Tách **CreditLimitPolicy** nhận dữ liệu đã được xác minh, trả quyết định có tên rõ. Service còn nhiệm vụ điều phối và kiểm tra quyền ở ranh giới thích hợp.
+Extract **CreditLimitPolicy** accepting validated data and returning a clearly named decision. The service retains orchestration and permission checks at appropriate boundaries.
 
-Bằng chứng để dừng:
-- Unit test của policy không khởi tạo payment client hay audit repository.
-- Thay đổi một mức hạn chỉ chạm policy và test phù hợp.
-- Test service xác nhận lệnh thanh toán/audit không xảy ra khi từ chối.
-- API/contract test xác nhận kết quả và lỗi giữ nguyên.
-- Không phát sinh thay đổi giao thức hoặc transaction ngoài mục tiêu.
+Evidence to stop:
+- Policy unit tests never instantiate payment clients or audit repositories.
+- Changing one limit touches only the policy and its tests.
+- Service tests confirm payment/audit commands never fire upon rejection.
+- API/contract tests confirm responses and errors remain unchanged.
+- No out-of-scope protocol or transaction changes occurred.
 
-### Một bước tiếp tục có thể không cần
+### An Unnecessary Next Step
 
-Tách ngay 1.200 dòng thành 50 class chỉ để mỗi class dưới 30 dòng chưa chắc giúp ích. Việc cần hỏi là **phần còn lại có chứa cùng vấn đề đang cản trở yêu cầu sắp tới không**. Nếu chưa, đó là đề xuất khác.
+Immediately splitting the remaining 1,200 lines into 50 classes just to keep every class under 30 lines rarely helps. Ask whether **the remaining code contains the same friction blocking upcoming requirements**. If not, that is a separate proposal.
 
-### Nếu phát hiện bảo mật sai thì sao?
+### What If a Security Flaw Is Found?
 
-Nếu trong lúc tách policy nhóm phát hiện có đường thanh toán không kiểm tra quyền, đây là **rủi ro an toàn cần phân loại và xử lý riêng theo mức ảnh hưởng**. Không được xem nó như một thay đổi phong cách tùy chọn, hoặc tuyên bố kết thúc an toàn chỉ vì refactor ban đầu đã đạt.
+If while extracting the policy the team discovers a payment path skipping authorization checks, that is a **safety risk requiring separate classification and remediation per severity**. Never treat it as an optional style tweak or declare safe completion merely because the initial refactoring goal succeeded.
 
-## 24. Checklist trước khi kết thúc một refactor
+## 24. Checklist Before Concluding a Refactoring
 
-Hãy kiểm tra theo nhóm, không chỉ nhìn kết quả formatter.
+Review as a team, not just formatter results.
 
-### Mục tiêu và phạm vi
-- [ ] Vấn đề ban đầu và lý do thay đổi đã được ghi rõ.
-- [ ] Có tiêu chí hoàn tất đủ cụ thể để người khác đánh giá.
-- [ ] Phần code được sửa nằm trong phạm vi hoặc được giải thích vì sao cần mở rộng.
-- [ ] Không còn sửa thêm chỉ vì “đang tiện” mà thiếu lợi ích xác định.
+### Goal and Scope
+- [ ] Initial problem and reason to change are clearly documented.
+- [ ] Exit criteria are concrete enough for others to evaluate.
+- [ ] Edited code stayed within scope, or expansions were justified.
+- [ ] No edits added merely "while we're here" without proven benefit.
 
-### Hành vi và an toàn
-- [ ] Những trường hợp biên và lỗi nghiệp vụ quan trọng được kiểm tra.
-- [ ] API, schema, dữ liệu lịch sử và tác dụng phụ không bị đổi ngoài chủ đích.
-- [ ] Kiểm tra quyền, transaction, xử lý đồng thời hoặc idempotency được bảo vệ ở đúng tầng khi liên quan.
-- [ ] Rủi ro hồi quy hoặc sai lệch được phát hiện đã sửa, giải thích hoặc quay lui.
-- [ ] Không gán “PASS” cho kiểm tra chưa được thực thi.
+### Behavior and Safety
+- [ ] Key boundary cases and business error paths tested.
+- [ ] APIs, schemas, historical data, and side effects unchanged unintentionally.
+- [ ] Permissions, transactions, concurrency, or idempotency guarded at right layers where relevant.
+- [ ] Discovered regressions or deviations fixed, explained, or rolled back.
+- [ ] Zero "PASS" labels assigned to unexecuted checks.
 
-### Bằng chứng cải thiện
-- [ ] Có so sánh với baseline phù hợp.
-- [ ] Bằng chứng gắn với mục tiêu thật: dễ thay đổi, coupling, đúng đắn hoặc hiệu năng.
-- [ ] Chỉ số phụ không bị dùng thay thế hợp đồng.
-- [ ] Các guardrail như p99, lỗi và tài nguyên không xấu đi ngoài giới hạn.
-- [ ] Người review có thể xác định nơi sở hữu quy tắc và cách sửa lần sau.
+### Improvement Evidence
+- [ ] Compared against a fitting baseline.
+- [ ] Evidence ties to the real goal: modifiability, coupling, correctness, or performance.
+- [ ] Proxy metrics are not substituting for contracts.
+- [ ] Guardrails like p99, error rates, and resources did not breach limits.
+- [ ] Reviewers can identify rule ownership and how to make the next edit.
 
-### Kết thúc và bàn giao
-- [ ] Giới hạn còn lại đã được ghi nhận nếu có.
-- [ ] Công việc mới được tách ticket khi có lý do và người sở hữu.
-- [ ] Rollback/migration được xem xét nếu có thay đổi vận hành.
-- [ ] PR và test có thể kiểm tra ở phạm vi đủ nhỏ.
-- [ ] Quyết định dừng được giải thích bằng bằng chứng, không bằng cảm giác.
+### Handoff and Closure
+- [ ] Remaining limits recorded if any.
+- [ ] Follow-up work spun into tickets with rationale and owners.
+- [ ] Rollback/migration evaluated if operational changes exist.
+- [ ] PR and tests stay small enough to inspect cleanly.
+- [ ] Stopping decision explained with evidence, not gut feel.
 
-Checklist là công cụ hỗ trợ **đánh giá theo rủi ro**. Một refactor đổi tên biến cục bộ không cần quy trình migration hay benchmark; một thay đổi transaction quan trọng cần kiểm tra kỹ hơn nhiều.
+Checklists support **risk-based judgment**. Renaming a local variable needs no migration plan or benchmark; altering critical transactions demands much deeper scrutiny.
 
-## 25. Những lỗi tư duy phổ biến về điểm dừng
+## 25. Common Thinking Traps About Stopping Points
 
-| Nhận định | Vấn đề | Cách nghĩ chính xác hơn |
+| Claim | Problem | More Accurate Mindset |
 | --- | --- | --- |
-| “Hết code smell thì mới được dừng.” | Không có codebase hoàn toàn không còn điểm có thể cải thiện | Dừng khi mục tiêu được chứng minh và rủi ro còn lại được quản lý |
-| “Mọi test xanh nghĩa là xong.” | Test có thể thiếu hợp đồng hoặc đường tích hợp | Cần cả bằng chứng đạt mục tiêu và kiểm tra guardrail |
-| “Giảm số dòng 40% là thành công.” | Có thể tăng độ phức tạp ngầm | Đánh giá khả năng hiểu, thay đổi và hành vi |
-| “Đã sửa một lớp thì sửa hết những lớp tương tự.” | Mở rộng phạm vi không cần thiết | Phân biệt cùng tri thức và chỉ giống cú pháp |
-| “Có interface là dễ mở rộng.” | Interface chưa có biến thể có thể là tầng gián tiếp dư | Tạo abstraction khi có nhu cầu thay thế thật |
-| “Benchmark nhanh hơn nên API chắc nhanh hơn.” | Có thể tối ưu sai điểm nghẽn | Đo ở cấp độ đã cam kết |
-| “Không được dừng cho đến khi kiến trúc hoàn hảo.” | Kiến trúc luôn có đánh đổi và bối cảnh thay đổi | Dùng exit criteria theo vấn đề cụ thể |
-| “Một bước refactor thất bại thì phải cố hoàn tất.” | Có thể làm tăng chi phí và rủi ro | Đánh giá lại giả thuyết, thu hẹp hoặc rollback |
-| “Đã dừng thì không cần ghi nợ còn lại.” | Người kế tiếp có thể hiểu nhầm mức hoàn tất | Ghi phạm vi chưa xử lý và trigger thích hợp |
-| “Dừng refactor đồng nghĩa bỏ qua bug vừa thấy.” | Rủi ro nghiêm trọng cần đường xử lý riêng | Phân loại và xử lý theo mức ảnh hưởng |
+| "Stop only when zero code smells remain." | No codebase lacks potential improvements | Stop once goal is proven and remaining risk is managed |
+| "All tests green means done." | Tests may miss contracts or integration paths | Require both goal evidence and guardrail checks |
+| "40% fewer lines is success." | Can hide increased implicit complexity | Judge comprehension, modifiability, and behavior |
+| "Fixed one class, now fix all similar ones." | Unnecessary scope expansion | Distinguish shared knowledge from syntactic similarity |
+| "Interfaces make everything extensible." | Interfaces without variants add pointless indirection | Add abstractions when real substitution needs exist |
+| "Faster benchmark means faster API." | May have optimized a non-bottleneck | Measure at the committed system level |
+| "Never stop until architecture is perfect." | Architectures always trade off and contexts evolve | Use problem-specific exit criteria |
+| "A failing refactoring step must be pushed through." | Escalates cost and risk | Re-evaluate hypothesis, narrow scope, or roll back |
+| "Stopping means no need to note leftover debt." | Next person misreads completeness | Record unaddressed scope and clear triggers |
+| "Stopping refactoring means ignoring spotted bugs." | Severe risks need dedicated remediation | Classify and resolve per impact severity |
 
-## 26. Bài tập tự luyện
+## 26. Practice Exercises
 
-### Bài tập 1 — Viết exit criteria
+### Exercise 1 — Writing Exit Criteria
 
-Một lớp **InvoiceService** vừa tính thuế vừa ghi database. Nhóm muốn tách công thức thuế thành thành phần có thể kiểm thử độc lập.
+An **InvoiceService** computes tax and persists to DB. The team wants to extract tax math into a component testable standalone.
 
-Hãy viết ít nhất năm tiêu chí, gồm:
-- Mục tiêu cấu trúc.
-- Trường hợp biên tính thuế và làm tròn.
-- Ranh giới không được thay đổi.
-- Cách chứng minh công thức không còn phụ thuộc I/O.
-- Điều kiện để dừng, không thêm abstraction không cần thiết.
+Write at least five criteria covering:
+- Structural goal.
+- Tax calculation and rounding boundary cases.
+- Boundaries that must not change.
+- How to prove tax math has zero I/O dependencies.
+- Stopping conditions avoiding needless abstractions.
 
-*Gợi ý:* Một policy thuần có test, service vẫn giữ hợp đồng lưu và API; không nhất thiết thay toàn bộ repository.
+*Hint:* One pure policy with tests, service preserving persistence and API contracts; no need to rewrite the whole repository.
 
-### Bài tập 2 — Test xanh nhưng mục tiêu chưa đạt
+### Exercise 2 — Tests Green Yet Goal Unmet
 
-Hai service cùng tự viết điều kiện miễn phí vận chuyển. Nhóm sửa sai dấu so sánh và thêm unit test cho mỗi service. Cả hai đều xanh.
+Two services implement free-shipping conditions separately. The team fixes a comparison operator bug and adds unit tests to each service. Both suites are green.
 
-**Có thể dừng chưa**, nếu mục tiêu là “giảm nguy cơ hai service lệch công thức khi ngưỡng thay đổi”? Hãy giải thích bằng hai loại bằng chứng: **đúng đắn hiện tại** và **khả năng thay đổi sau này**.
+**Can you stop**, if the goal was "reduce risk of the two services diverging when thresholds change"? Explain using both evidence types: **current correctness** and **future modifiability**.
 
-*Gợi ý:* Test xanh bảo vệ một số ca hiện tại; việc có hai nơi sở hữu công thức vẫn là rủi ro nếu phải cập nhật đồng bộ.
+*Hint:* Green tests guard some current cases; keeping two formula owners still poses a risk during synchronized updates.
 
-### Bài tập 3 — Refactor quá mức
+### Exercise 3 — Over-Refactoring
 
-Sau khi tách một chính sách giảm giá có test tốt, đồng nghiệp đề xuất:
-- Tạo năm interface.
-- Thêm factory và plugin registry.
-- Đổi mọi DTO sang inheritance.
-- Chuyển database sang một công nghệ khác.
+After extracting a well-tested discount policy, a teammate proposes:
+- Creating five interfaces.
+- Adding factories and a plugin registry.
+- Converting all DTOs to inheritance.
+- Switching to a different database technology.
 
-Hãy nêu câu hỏi cần yêu cầu trước khi mở rộng phạm vi. Chọn một đề xuất có thể có giá trị trong tương lai và mô tả **bằng chứng nào khiến nó thành một công việc riêng có mục tiêu rõ**.
+List questions to demand before expanding scope. Pick one proposal that might hold future value and describe **what evidence would justify it as a separate task with clear goals**.
 
-### Bài tập 4 — Đo cải thiện hiệu năng
+### Exercise 4 — Measuring Performance Gains
 
-Một endpoint có p95 = 270 ms, p99 = 1.500 ms ở 300 req/s. Sau refactor, p95 = 230 ms nhưng p99 = 2.100 ms. Mục tiêu đề ra là p95 dưới 250 ms **và p99 không xấu đi đáng kể**.
+An endpoint has p95 = 270 ms, p99 = 1,500 ms at 300 req/s. After refactoring, p95 = 230 ms yet p99 = 2,100 ms. The stated goal is p95 under 250 ms **without significantly worsening p99**.
 
-Hãy xác định điều kiện nào đạt, điều kiện nào chưa đạt, cần phân tích thêm gì và vì sao không thể tuyên bố hoàn tất chỉ dựa trên p95.
+Determine which conditions pass, which fail, what needs further analysis, and why completion cannot be declared on p95 alone.
 
-*Gợi ý:* Tail latency và phân bố dữ liệu có thể đang thay đổi; cần kiểm tra cấu hình, tỷ lệ lỗi, dữ liệu nóng và độ biến thiên đo lường.
+*Hint:* Tail latency and data skew may be shifting; inspect config, error rates, hot keys, and measurement variance.
 
-### Bài tập 5 — Giữ hành vi của hệ thống cũ
+### Exercise 5 — Preserving Legacy Behavior
 
-Khi refactor một module tính phí, test so sánh trước/sau phát hiện khác biệt ở đúng ngưỡng. Code cũ dùng **>**, code mới dùng **>=**.
+While refactoring a fee module, before/after comparison reveals a discrepancy right at the threshold. Old code uses **>**, new code uses **>=**.
 
-Hãy nêu:
-- Phải tìm hiểu hợp đồng nghiệp vụ thế nào?
-- Khi nào đây là bug fix thay vì refactor thuần?
-- Cần test gì?
-- Nên ghi thay đổi vào PR và thông báo tới caller thế nào?
+State:
+- How must the business contract be verified?
+- When is this a bug fix rather than pure refactoring?
+- Which tests are needed?
+- How should the edit be noted in the PR and communicated to callers?
 
-*Gợi ý:* Không xem output cũ là chân lý chỉ vì nó đã tồn tại lâu.
+*Hint:* Never treat legacy output as truth solely because it lasted a long time.
 
-### Bài tập 6 — Dừng sau một thay đổi nhỏ
+### Exercise 6 — Stopping After a Small Change
 
-Một service có 900 dòng. Mục tiêu lần này là ngăn việc thay chính sách cấp quyền gây sửa code thanh toán. Nhóm đã tách **AuthorizationPolicy** và có unit/integration tests bảo vệ luồng thanh toán.
+A 900-line service mixes authorization and payments. This round's goal is preventing authorization policy edits from touching payment code. The team extracted **AuthorizationPolicy** with unit/integration tests guarding payment flows.
 
-Một thành viên đề xuất tiếp tục chia toàn bộ service thành các class dưới 50 dòng. Hãy viết một nhận xét code review nêu:
-- Bằng chứng mục tiêu đã đạt.
-- Vì sao chưa có cơ sở cho thay đổi mở rộng.
-- Điều kiện nào sẽ khiến nhóm xem xét thêm một refactor mới.
+A member proposes splitting the entire service into classes under 50 lines. Write a code review comment stating:
+- Evidence the goal is met.
+- Why wider edits lack justification.
+- What condition would warrant revisiting a new refactoring.
 
-### Bài tập 7 — Lập milestone
+### Exercise 7 — Defining Milestones
 
-Một migration từ API v1 sang v2 phải giữ client cũ hoạt động trong ba tháng. Hãy chia thành các milestone nhỏ, mỗi milestone có **mục tiêu, bằng chứng, rollback** và **điểm dừng**. Giải thích khi nào có thể xóa API v1 mà không dựa vào giả định “không còn ai gọi”.
+An API v1 to v2 migration must keep legacy clients working for three months. Split into small milestones, each with **goal, evidence, rollback**, and **stopping point**. Explain when v1 can be deleted without guessing "nobody calls it anymore".
 
-### Bài tập 8 — Viết mô tả PR
+### Exercise 8 — Writing a PR Description
 
-Chọn một mùi mã có thật trong dự án học tập của bạn và viết mô tả PR theo mẫu: **vấn đề – baseline – mục tiêu – điều kiện bảo vệ – bằng chứng – điểm dừng – giới hạn còn lại**. Không cần sửa thật nếu không có môi trường; tập trung vào khả năng xác minh quyết định.
+Pick a real code smell in your learning project and write a PR description following: **problem – baseline – goal – guardrails – evidence – stopping point – remaining limits**. No live repo edits needed; focus on decision verifiability.
 
-## 27. Tự kiểm tra kiến thức
+## 27. Knowledge Self-Check
 
-**Câu 1.** Mã sau refactor ngắn hơn 30% có chứng minh chất lượng tốt hơn không?
+**Question 1.** Does 30% shorter code after refactoring prove higher quality?
 
-*Trả lời:* Không. Số dòng không mô tả đầy đủ hợp đồng, coupling, khả năng hiểu hoặc rủi ro hồi quy. Cần bằng chứng gắn với vấn đề ban đầu.
+*Answer:* No. Line counts do not describe contracts, coupling, understandability, or regression risk. Evidence must tie to the initial problem.
 
-**Câu 2.** Tại sao unit test xanh chưa đủ để kết luận refactor thành công?
+**Question 2.** Why are green unit tests insufficient to declare a refactoring successful?
 
-*Trả lời:* Unit test chỉ bao phủ những trường hợp được viết và có thể không kiểm tra tích hợp, tác dụng phụ hoặc mục tiêu cấu trúc. Cần cả bảo vệ hành vi lẫn chứng minh cải thiện.
+*Answer:* Unit tests cover only written cases and may miss integration, side effects, or structural goals. You need both behavior preservation and improvement evidence.
 
-**Câu 3.** Khi nào nên dừng refactor một chính sách đã được tách ra?
+**Question 3.** When should you stop refactoring an extracted policy?
 
-*Trả lời:* Khi hợp đồng và trường hợp biên đã được kiểm chứng ở mức phù hợp, nơi sở hữu chính sách rõ, caller dùng đúng policy và không còn lợi ích được xác định cho thay đổi mở rộng trong phạm vi hiện tại.
+*Answer:* When contracts and edge cases are verified at suitable levels, policy ownership is clear, callers invoke the right policy, and no justified benefit remains for wider edits within current scope.
 
-**Câu 4.** Nếu refactor làm p95 tốt hơn nhưng p99 vi phạm guardrail, có nên coi là hoàn tất?
+**Question 4.** If refactoring improves p95 yet p99 breaches guardrails, can it be called complete?
 
-*Trả lời:* Không. Cần điều tra độ trễ đuôi, xác nhận phép đo và xử lý hoặc quay lui phần gây suy giảm trước khi tuyên bố đạt.
+*Answer:* No. Investigate tail latency, validate measurements, and fix or roll back the regressing change before declaring pass.
 
-**Câu 5.** Một điểm dừng tốt có bắt buộc cần chỉ số định lượng không?
+**Question 5.** Must a good stopping point always rely on quantitative metrics?
 
-*Trả lời:* Không. Với chất lượng thiết kế, bằng chứng về ranh giới phụ thuộc, số nơi sở hữu quy tắc và khả năng test độc lập có thể phù hợp. Nhưng bằng chứng vẫn phải kiểm chứng được, không chỉ là sở thích.
+*Answer:* No. For design quality, evidence of dependency boundaries, rule ownership counts, and standalone testability can fit. Yet evidence must remain verifiable, not mere preference.
 
-**Câu 6.** Nếu phát hiện lỗi bảo mật nghiêm trọng sau khi đạt mục tiêu refactor, có thể bỏ qua vì “đã dừng” không?
+**Question 6.** If a severe security flaw is spotted after meeting the refactoring goal, can it be ignored because "we stopped"?
 
-*Trả lời:* Không. Rủi ro ấy phải được phân loại và xử lý theo quy trình bảo mật/khắc phục tương ứng. Điểm dừng của refactor không phải quyền bỏ qua vấn đề an toàn.
+*Answer:* No. That risk must be classified and resolved via security/remediation processes. Stopping points do not excuse unsafe behavior.
 
-**Câu 7.** Vì sao nên phân biệt baseline với target?
+**Question 7.** Why distinguish baseline from target?
 
-*Trả lời:* Baseline cho biết trạng thái trước sửa; target mô tả trạng thái muốn đạt. Không có baseline, khó nói cải thiện có thực; không có target, khó biết khi nào đủ để dừng.
+*Answer:* Baseline captures pre-edit state; target describes desired state. Without a baseline, claiming real improvement is hard; without a target, knowing when to stop is hard.
 
-**Câu 8.** Tạo nhiều interface và factory có luôn làm hệ thống dễ thay đổi hơn không?
+**Question 8.** Do more interfaces and factories always make systems easier to change?
 
-*Trả lời:* Không. Nếu không có biến thể hoặc lý do thay đổi độc lập, các tầng gián tiếp có thể tăng chi phí đọc hiểu và coupling. Cần chứng minh nhu cầu và lợi ích.
+*Answer:* No. Without real variation or independent reasons to change, extra indirection adds reading overhead and coupling. Demand proof of need and benefit.
 
-**Câu 9.** Tại sao cần lưu giới hạn còn lại sau khi refactor hoàn tất?
+**Question 9.** Why document remaining limits after finishing a refactoring?
 
-*Trả lời:* Để người tiếp theo biết điều gì đã được chứng minh, điều gì chưa kiểm chứng và vấn đề nào cần đánh giá riêng; tránh hiểu nhầm “hoàn tất mục tiêu” thành “mọi nợ kỹ thuật đã được xóa”.
+*Answer:* So the next maintainer knows what was proven, what went untested, and which issues need separate review; prevents mistaking "goal complete" for "all technical debt eliminated".
 
-**Câu 10.** Khi nào dừng trước khi đạt mục tiêu là quyết định đúng?
+**Question 10.** When is stopping prior to reaching the goal the right decision?
 
-*Trả lời:* Khi giả thuyết cải thiện không còn phù hợp, chi phí/rủi ro tăng vượt lợi ích, hoặc xuất hiện hồi quy cần chẩn đoán/rollback. Quyết định phải được ghi rõ cùng bằng chứng và bước tiếp theo.
+*Answer:* When the improvement hypothesis no longer holds, cost/risk outstrips benefit, or regressions require diagnosis/rollback. Document the decision alongside evidence and next steps.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Dừng khi mục tiêu cải thiện đã được chứng minh** là một phần của kỹ năng tái cấu trúc có trách nhiệm. Trước khi sửa, hãy nêu vấn đề gốc, baseline, kết quả mong muốn và những hợp đồng không được phá. Trong quá trình sửa, tiến từng bước nhỏ, kiểm tra **đúng đắn và guardrail**, đồng thời đo hoặc đánh giá **lợi ích thật** ở cấp độ phù hợp. Khi mục tiêu đã đạt và không còn thay đổi mở rộng có lợi ích được chứng minh, **dừng đúng chỗ** giúp hạn chế phạm vi hồi quy, giữ PR dễ review và dành năng lực cho những vấn đề quan trọng hơn. Nếu bằng chứng chưa đủ hoặc rủi ro mới xuất hiện, hãy **đo lại, thu hẹp, xử lý hoặc quay lui** thay vì tiếp tục theo quán tính. Một refactor tốt không cần làm cho mọi dòng code trở nên “hoàn hảo”; nó cần làm hệ thống **đáng tin cậy, dễ hiểu và dễ thay đổi hơn theo mục tiêu đã được xác nhận**.
+**Stopping once the improvement goal is proven** is core to responsible refactoring. Before editing, state the root problem, baseline, desired outcome, and contracts that must not break. During edits, move in small steps, check **correctness and guardrails**, and measure or evaluate **real benefits** at the right level. Once the goal is met and further expansion lacks proven benefit, **stopping at the right spot** limits regression radius, keeps PRs reviewable, and frees capacity for higher-priority work. If evidence falls short or new risk surfaces, **re-measure, narrow scope, fix, or roll back** instead of pushing forward by inertia. Good refactoring need not make every line "perfect"; it makes the system **more reliable, understandable, and easy to change per a confirmed goal**.

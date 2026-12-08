@@ -1,337 +1,337 @@
-# Kết hợp lập trình cặp, rà soát mã và chia sẻ kiến thức
+# Combining Pair Programming, Code Review, and Knowledge Sharing
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích mục đích và điểm khác nhau giữa **lập trình cặp (pair programming)**, **rà soát mã (code review)** và **chia sẻ kiến thức (knowledge sharing)** trong phát triển phần mềm Agile.
-2. Thực hành vai trò **driver – navigator**, chuyển vai, đặt câu hỏi, kết hợp kiểm thử và thiết kế trong một phiên pairing trực tiếp hoặc từ xa.
-3. Thiết kế quy trình **pull request/code review** giúp phát hiện rủi ro và cải thiện code mà không tạo hàng chờ hoặc trở thành công cụ phê bình cá nhân.
-4. Chọn đúng hình thức hợp tác cho từng tình huống: ghép cặp, review bất đồng bộ, walkthrough, mentoring, ensemble programming hoặc tài liệu quyết định ngắn.
-5. Chuyển kiến thức quan trọng từ hiểu biết riêng của một người thành **năng lực chung của đội**, tránh điểm nghẽn phụ thuộc cá nhân.
-6. Đánh giá hiệu quả bằng dữ liệu chất lượng, khả năng giao hàng và mức phân tán hiểu biết, thay vì đếm số comment hoặc số giờ ngồi cùng nhau.
+1. Explain the purpose and differences among **pair programming**, **code review**, and **knowledge sharing** in Agile software development.
+2. Practice the **driver – navigator** roles, swap roles, ask questions, and blend testing and design in an in-person or remote pairing session.
+3. Design a **pull request / code review** workflow that uncovers risks and improves code without creating queues or turning into personal criticism.
+4. Choose the right collaboration format for each situation: pairing, asynchronous review, walkthrough, mentoring, ensemble programming, or short decision records.
+5. Turn critical knowledge from one individual's private expertise into **shared team capability**, avoiding single-person dependency bottlenecks.
+6. Evaluate effectiveness using quality, delivery capability, and knowledge-distribution data rather than counting comments or hours spent sitting together.
 
-## 1. Vì sao phải kết hợp ba thực hành?
+## 1. Why Combine All Three Practices?
 
-Trong một đội Agile, tốc độ viết code của từng cá nhân không bảo đảm đội giao được phần mềm **dùng được, an toàn và dễ thay đổi**. Code có thể chạy trên máy tác giả nhưng chưa đáp ứng quy tắc nghiệp vụ; người khác không hiểu cách sửa; hoặc pull request nằm chờ nhiều ngày làm tăng thời gian giao giá trị.
+In an Agile team, individual coding speed does not guarantee the team delivers software that is **usable, safe, and easy to change**. Code may run on its author's machine yet miss business rules; others may not know how to modify it; or pull requests may sit waiting for days, inflating time to value.
 
-Ba thực hành hỗ trợ những điểm khác nhau:
+The three practices strengthen different points:
 
-| Thực hành | Câu hỏi trọng tâm | Giá trị thường mang lại |
+| Practice | Core Question | Typical Value Delivered |
 | --- | --- | --- |
-| **Pair programming** | Trong lúc tạo giải pháp, làm sao hai người suy nghĩ và kiểm chứng cùng nhau? | Phản hồi ngay, làm rõ giả định, học trực tiếp và giảm lỗi được phát hiện quá muộn. |
-| **Code review** | Trước khi tích hợp/phát hành theo chính sách, thay đổi đã đúng, rõ và an toàn chưa? | Cái nhìn độc lập, phát hiện rủi ro, bảo vệ chuẩn kỹ thuật, truyền kiến thức qua thay đổi cụ thể. |
-| **Knowledge sharing** | Sau công việc này, đội có cùng hiểu biết để tiếp tục và hỗ trợ hệ thống không? | Giảm phụ thuộc cá nhân, nâng khả năng phối hợp, onboarding và duy trì sản phẩm. |
+| **Pair programming** | While creating a solution, how do two people think and verify together? | Immediate feedback, surfaced assumptions, hands-on learning, and fewer defects caught too late. |
+| **Code review** | Before integrating/releasing per policy, is the change accurate, clear, and safe? | Independent eyes, risk detection, protecting technical standards, passing knowledge through concrete changes. |
+| **Knowledge sharing** | After this work, does the team share enough understanding to extend and support the system? | Reduced individual dependency, stronger coordination, onboarding, and product maintainability. |
 
-**Không phải ba bước máy móc bắt buộc cho mọi dòng code**. Có công việc nên pair trước khi viết vì nghiệp vụ khó; có thay đổi nhỏ chỉ cần review ngắn; có quyết định kiến trúc cần thảo luận, ghi lại và truyền đạt rộng hơn một PR.
+**These are not three mechanical steps mandated for every line of code**. Some work merits pairing upfront due to tricky business logic; small edits need only a brief review; architectural decisions require discussion, documentation, and sharing broader than one PR.
 
-### Ví dụ mở đầu
+### Opening Example
 
-Đội nền tảng học trực tuyến triển khai tính năng **“Tiếp tục học”**:
+An online learning platform team implements **"Continue Learning"**:
 
-- Developer A biết API tiến độ nhưng chưa hiểu đầy đủ quy tắc quyền truy cập.
-- Developer B hiểu luồng xác thực và các lỗi liên quan nhiều tài khoản.
-- Tester C đã thấy lỗi gửi lại request làm tiến độ bị ghi trùng.
-- Các thành viên còn lại thường chỉ biết kết quả cuối cùng qua một pull request dài.
+- Developer A knows the progress API yet lacks full grasp of access-permission rules.
+- Developer B understands authentication flows and multi-account bugs.
+- Tester C previously saw duplicate-request bugs corrupt progress records.
+- Remaining teammates usually learn outcomes only through a massive pull request.
 
-Nếu A viết hết code một mình và B chỉ duyệt vội sau ba ngày, lỗi phân quyền có thể được phát hiện quá muộn. Nếu A và B **pair ở phần nhiều bất định**, C cung cấp **ví dụ kiểm chứng**, sau đó một reviewer khác đánh giá **thay đổi và tác động tích hợp**, đội có nhiều cơ hội bắt lỗi sớm và học quy tắc. Một buổi walkthrough ngắn sau đó giúp người trực vận hành cũng hiểu điểm rủi ro.
+If A writes all code alone and B rubber-stamps it three days later, permission flaws may surface far too late. If A and B **pair on high-uncertainty parts**, C supplies **verification examples**, and another reviewer inspects **changes and integration impact**, the team gets strong odds of catching bugs early and learning rules together. A brief walkthrough afterward ensures on-call responders also understand risk hotspots.
 
-> Mục tiêu không phải tăng số người chạm vào mỗi dòng code, mà là **đưa đúng kiến thức, phản hồi và trách nhiệm chất lượng đến đúng thời điểm**.
+> The goal is not increasing how many people touch every line of code, but **bringing the right knowledge, feedback, and quality ownership to the right moment**.
 
-## 2. Cơ chế bổ sung: phản hồi trong lúc làm, sau khi làm và qua thời gian
+## 2. Complementary Mechanism: Feedback During Work, After Work, and Over Time
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu + ví dụ + rủi ro"] --> B["Cùng làm rõ: sản phẩm, developer, tester"]
-    B --> C["Pair có chọn lọc: thiết kế + code + test"]
-    C --> D["CI: build và kiểm thử tự động"]
-    D --> E["Code review theo chính sách"]
-    E --> F{"Đạt chất lượng và tích hợp?"}
-    F -- "Chưa" --> C
-    F -- "Đạt" --> G["Increment sử dụng được theo DoD"]
-    G --> H["Walkthrough, tài liệu quyết định, phản hồi thực tế"]
-    H --> I["Đội cập nhật cách làm và kiến thức chung"]
+    A["Need + examples + risks"] --> B["Jointly clarify: product, developer, tester"]
+    B --> C["Selective pairing: design + code + tests"]
+    C --> D["CI: automated build and tests"]
+    D --> E["Code review per policy"]
+    E --> F{"Meets quality and integration?"}
+    F -- "Not yet" --> C
+    F -- "Met" --> G["Usable Increment per DoD"]
+    G --> H["Walkthroughs, decision notes, real feedback"]
+    H --> I["Team updates practices and shared knowledge"]
     I --> B
 ~~~
 
-Sơ đồ là một **vòng phản hồi minh họa**, không bắt buộc tất cả item đều phải qua buổi pair, buổi walkthrough hoặc cuộc họp riêng. Có những kiểm tra CI có thể chạy trước, trong và sau review; có thể có review trong lúc pair; và việc chia sẻ kiến thức diễn ra xuyên suốt chứ không chỉ sau khi Done.
+The diagram is an **illustrative feedback loop**, not forcing every item through a pairing session, walkthrough, or separate meeting. CI checks can run before, during, and after review; review can happen while pairing; and knowledge sharing occurs continuously, not solely after Done.
 
-### Ba chiều của phản hồi
+### Three Dimensions of Feedback
 
-1. **Phản hồi tức thì** khi pair: người cùng làm nhìn thấy sai giả định, tên gọi mơ hồ hoặc thiếu test ngay lúc quyết định hình thành.
-2. **Phản hồi độc lập** khi review: một người không bị cuốn vào từng quyết định nhỏ có thể hỏi về hành vi, tính tương thích, bảo mật và rủi ro hệ thống.
-3. **Phản hồi dài hạn** qua chia sẻ kiến thức: đội hiểu vì sao giải pháp được chọn, biết vận hành và thay đổi tiếp mà không phải hỏi đúng một chuyên gia.
+1. **Immediate feedback** while pairing: a collaborator spots wrong assumptions, vague naming, or missing tests right as decisions form.
+2. **Independent feedback** during review: someone not absorbed in every tiny step asks about behavior, compatibility, security, and system risks.
+3. **Long-term feedback** via knowledge sharing: the team understands why a solution was chosen and can operate and extend it without hunting down one sole expert.
 
-Không có cơ chế nào thay thế hoàn toàn hai cơ chế còn lại trong mọi bối cảnh. Pairing không tự chứng minh chất lượng; review không tự biến kiến thức thành kỹ năng; tài liệu không thay được việc kiểm chứng trên sản phẩm thật.
+No single mechanism completely replaces the other two in every context. Pairing does not automatically prove quality; review does not automatically turn knowledge into skill; docs do not replace testing on the real product.
 
-## 3. Lập trình cặp là gì?
+## 3. What Is Pair Programming?
 
-**Pair programming** là cách hai người cộng tác chặt chẽ trên **một vấn đề và một dòng công việc**, cùng chịu trách nhiệm tìm hiểu, thiết kế, thực hiện và kiểm chứng kết quả. Hai người có thể ở cùng một máy hoặc kết nối từ xa qua chia sẻ màn hình và công cụ phù hợp.
+**Pair programming** is two people collaborating closely on **one problem and one stream of work**, sharing responsibility for exploring, designing, implementing, and verifying the outcome. They may sit at one workstation or connect remotely via screen-sharing and suitable tooling.
 
-Một cách tổ chức phổ biến:
+A common division:
 
-- **Driver:** thao tác bàn phím, viết test/code hoặc thực hiện thay đổi đang được bàn bạc.
-- **Navigator:** quan sát ở mức ý định, kiểm tra giả định, trường hợp biên và hướng thiết kế; đặt câu hỏi, xem điều gì cần làm tiếp.
-- **Đổi vai:** để cả hai cùng tham gia điều khiển và suy nghĩ, tránh một người gõ suốt còn người kia chỉ nhìn.
+- **Driver:** handles the keyboard, writing tests/code or executing agreed edits.
+- **Navigator:** watches at the level of intent, checks assumptions, boundary cases, and design direction; asks questions and looks ahead.
+- **Role swapping:** ensures both control and think actively, preventing one person from typing endlessly while the other merely watches.
 
-Driver và navigator **không phải chức danh cố định**. Trong một phiên hiệu quả, hai người liên tục trao đổi, thử giả thuyết, phản biện tôn trọng và điều chỉnh cách làm.
+Driver and navigator **are not rigid titles**. In an effective session, both constantly exchange ideas, test hypotheses, respectfully challenge each other, and adjust course.
 
-### Pair programming khác gì?
+### What Pair Programming Is and Is Not
 
-| Tình huống | Có phải pairing hiệu quả không? | Lý do |
+| Situation | Effective Pairing? | Reason |
 | --- | --- | --- |
-| Hai người cùng suy nghĩ về một test, một người gõ, người kia kiểm tra rủi ro, rồi đổi vai | Có | Cùng chịu trách nhiệm và phản hồi liên tục. |
-| Một người code, người kia mở cửa sổ khác và xử lý ticket riêng | Không đúng nghĩa | Không có chú ý chung hoặc phản hồi đủ kịp thời. |
-| Chuyên gia đọc hướng dẫn dài, người mới ngồi nhìn và không được thử | Chủ yếu là trình diễn | Có thể hữu ích cho onboarding nhưng cần tăng tương tác nếu gọi là pairing. |
-| Hai người cùng gỡ lỗi sản xuất với quyền thực hiện rõ và kiểm chứng giả thuyết | Có thể | Nếu cùng tập trung một vấn đề, trao đổi quyết định và xử lý an toàn. |
-| Một người xem PR của người kia vào ngày hôm sau | Thường là code review | Phản hồi bất đồng bộ sau khi phần lớn code đã viết. |
-| Ba đến năm người cùng thiết kế và viết một lát cắt quan trọng | Có thể là ensemble/mob programming | Là hình thức cộng tác rộng hơn, chi phí phối hợp cao hơn. |
+| Two people reason through a test together—one types, the other checks risks—then swap roles | Yes | Shared accountability and continuous feedback. |
+| One person codes while the other opens another window to work on a separate ticket | Not genuinely | Lacks shared attention and timely feedback. |
+| Senior dictates step by step while newcomer watches without touching keyboard | Mostly demonstration | Can aid onboarding, yet needs active interaction to count as pairing. |
+| Two people debug production together with clear permissions and hypothesis checks | Possibly | When focused on one problem, discussing decisions, and acting safely. |
+| One person reviews the other's PR the next day | Usually code review | Asynchronous feedback after most code is already written. |
+| Three to five people jointly design and code a critical slice | Ensemble/mob programming | Broader collaboration form with higher coordination cost. |
 
-Pairing **không bắt buộc hai người có cùng trình độ**, nhưng cả hai cần có cơ hội đóng góp. Người có nhiều kinh nghiệm không nên dùng phiên pair như một cách kiểm soát cá nhân.
+Pairing **does not require equal skill levels**, though both must have room to contribute. More experienced members should not use pairing as a way to micromanage.
 
-## 4. Khi nào pairing đáng đầu tư?
+## 4. When Is Pairing Worth Investing In?
 
-Pairing dùng thêm sự chú ý đồng thời của hai người, vì vậy nên chọn theo **giá trị phản hồi và chi phí rủi ro**, thay vì áp đặt 100% thời gian cho mọi đội.
+Pairing invests two people's simultaneous attention, so choose it by **feedback value and risk cost**, rather than mandating 100% pairing for every team.
 
-| Hoàn cảnh | Vì sao pairing có thể hữu ích | Điều nên kiểm tra |
+| Situation | Why Pairing Helps | What to Check |
 | --- | --- | --- |
-| Logic nghiệp vụ nhiều ngoại lệ | Hai góc nhìn giúp phát hiện trường hợp thiếu trước khi code nhiều. | Ví dụ và tiêu chí chấp nhận đã đủ rõ chưa? |
-| Thay đổi liên quan bảo mật, dữ liệu, giao dịch | Dễ phát hiện giả định sai với hậu quả lớn. | Có cần review độc lập hoặc phê duyệt chính thức bổ sung không? |
-| Một người là chuyên gia duy nhất của module | Truyền hiểu biết qua công việc thực, giảm bus factor. | Người thứ hai có trực tiếp thực hành và giải thích được không? |
-| Onboarding developer mới | Học cách chạy test, CI, kiến trúc, conventions nhanh hơn qua tương tác. | Có phân chia vai phù hợp và lộ trình tăng tự chủ không? |
-| Bug khó tái hiện hoặc hệ thống lạ | Tách vai quan sát giả thuyết và thao tác thử. | Có dữ liệu, môi trường và quyền truy cập an toàn không? |
-| Thiết kế API tích hợp nhiều thành phần | Hai bên kiểm tra hợp đồng và ranh giới. | Có cần thêm product/tester hoặc người sở hữu API đối tác không? |
-| Refactoring có nhiều ràng buộc | Dễ giữ hành vi hiện có và tránh tạo abstraction dư. | Test có bảo vệ thay đổi không? |
+| Business logic with many exceptions | Two perspectives spot missing cases before writing lots of code. | Are examples and acceptance criteria clear enough? |
+| Changes touching security, data, transactions | Catches flawed assumptions with heavy consequences early. | Is independent review or formal approval still needed? |
+| One person is the sole expert on a module | Transfers understanding through real work, lowering bus factor. | Does the second person practice hands-on and explain it? |
+| Onboarding a new developer | Learns tests, CI, architecture, and conventions faster interactively. | Is there balanced role sharing and a path to autonomy? |
+| Hard-to-reproduce bugs or unfamiliar systems | Separates hypothesis observation from trial execution. | Are test data, environments, and permissions safe? |
+| Designing an API spanning multiple components | Both sides validate contracts and boundaries. | Should product/tester or partner API owners also join? |
+| Refactoring under tight constraints | Helps preserve existing behavior and avoid needless abstractions. | Do tests protect the changes? |
 
-### Khi chưa chắc pairing phù hợp
+### When Pairing May Not Fit Best
 
-- Một chỉnh sửa tài liệu rất nhỏ, ít rủi ro và đã có tiêu chuẩn rõ.
-- Hai người không có cùng múi giờ hoặc không thể có phiên chú ý chung; review bất đồng bộ có thể hiệu quả hơn.
-- Công việc cần thời gian nghiên cứu độc lập trước; có thể **nghiên cứu riêng – đồng bộ ngắn – thực hiện cùng**.
-- Phiên pair liên tục khiến một thành viên mệt mỏi hoặc không có không gian suy nghĩ; nên điều chỉnh thời lượng và nhịp.
+- A tiny, low-risk documentation fix with clear standards.
+- Two people in incompatible time zones unable to hold shared focus; async review can work better.
+- Tasks needing quiet independent research first; try **research solo – sync briefly – execute together**.
+- Continuous pairing exhausting a member or leaving no reflection space; adjust duration and rhythm.
 
-Một đội có thể **pair theo rủi ro**: ví dụ phần phân quyền hoặc migration được pair; chỉnh nhãn đơn giản được review ngắn. Đây là **chính sách ví dụ**, không phải quy tắc XP bắt buộc.
+A team can **pair by risk**: for instance, pairing on authorization or migrations while using short reviews for label tweaks. This is an **illustrative policy**, not a mandatory XP rule.
 
-## 5. Cách tổ chức một phiên pair có mục tiêu
+## 5. How to Run a Purposeful Pairing Session
 
-Một phiên pairing nên có **mục đích, giới hạn và bằng chứng kết quả**, thay vì “hai người cùng ngồi cho đến khi hết giờ”.
+A pairing session should have a **goal, boundaries, and observable output**, rather than "sitting together until the clock runs out."
 
-### Trước phiên
+### Before the Session
 
-1. **Chốt câu hỏi:** Cần làm hành vi gì hoặc giảm bất định nào?
-2. **Đọc ngữ cảnh:** User story, tiêu chí chấp nhận, DoD/chính sách chất lượng và ràng buộc dữ liệu.
-3. **Chọn người bổ sung góc nhìn:** Không nhất thiết “senior + junior”; có thể là developer biết API với developer hiểu phân quyền.
-4. **Kiểm tra môi trường:** Test chạy được, quyền truy cập phù hợp, không chia sẻ bí mật qua công cụ không được phép.
-5. **Chốt khung thời gian ban đầu:** Ví dụ 45–60 phút rồi nghỉ/đánh giá; đây chỉ là cách tổ chức tham khảo.
+1. **Lock the question:** Which behavior are we building or which uncertainty are we reducing?
+2. **Read context:** User story, acceptance criteria, DoD/quality policies, and data constraints.
+3. **Pair complementary perspectives:** Not necessarily "senior + junior"; could pair an API developer with an authorization expert.
+4. **Check environment:** Tests run, permissions match, no secrets exposed over unauthorized screen-sharing tools.
+5. **Set an initial timebox:** E.g., 45–60 minutes followed by a break/check-in; this is purely a reference habit.
 
-### Trong phiên
+### During the Session
 
-1. Nêu **hành vi kỳ vọng** bằng một ví dụ cụ thể.
-2. Driver viết một bước nhỏ, navigator quan sát cả điều đang làm và rủi ro còn thiếu.
-3. Hai người **nói rõ ý định**, đặt câu hỏi thay vì tự sửa code người khác.
-4. Đổi vai theo mốc tự nhiên: sau một test, sau một thay đổi nhỏ hoặc khi người kia cần kiểm tra giả thuyết.
-5. Chạy test sớm và thường xuyên, không đợi viết hết luồng.
-6. Khi có quyết định vượt phạm vi, ghi lại câu hỏi cần xác nhận với Product Owner/Tester hoặc người chịu trách nhiệm.
+1. State **expected behavior** with a concrete example.
+2. Driver takes one small step; navigator watches both current edits and missed risks.
+3. Both **state intent aloud**, asking questions instead of grabbing control to overwrite code.
+4. Swap roles at natural points: after a test, after a small edit, or when testing an idea.
+5. Run tests early and often; never wait until finishing the whole flow.
+6. When out-of-scope decisions surface, log questions for the Product Owner/Tester or accountable owner.
 
-### Kết thúc phiên
+### Closing the Session
 
-- Code/test nào đã hoàn thành, trạng thái CI và DoD đến đâu?
-- Còn rủi ro, giả định hoặc câu hỏi gì?
-- Có quyết định kiến trúc/nghiệp vụ nào cần truyền cho đội?
-- Người còn lại có thể tiếp tục một phần việc **mà không cần chuyên gia luôn kèm** không?
-- Bước tiếp theo nên là review độc lập, chạy test tích hợp, thêm ví dụ hay tạo tài liệu ngắn?
+- Which code/tests finished, and where do CI and DoD stand?
+- What risks, assumptions, or questions remain?
+- Are there architectural/business decisions to share with the team?
+- Can the other person continue part of the work **without constant expert supervision**?
+- Should the next step be independent review, integration tests, extra examples, or short notes?
 
-Không cần lập biên bản dài. Một PR rõ ngữ cảnh, test và vài câu ghi quyết định thường đủ cho thay đổi nhỏ.
+Long meeting minutes are unnecessary. A clear PR with context, tests, and a few decision notes usually suffices for small edits.
 
-## 6. Driver – navigator: kỹ thuật giao tiếp cụ thể
+## 6. Driver – Navigator: Concrete Communication Techniques
 
-### Ví dụ trao đổi tốt
+### Good Dialogue Example
 
-> **Driver:** “Tôi sẽ lọc những bản ghi tiến độ có tài khoản trùng với người đang đăng nhập.”
+> **Driver:** "I'll filter progress records matching the currently logged-in account."
 >
-> **Navigator:** “Nếu khóa học vừa bị thu hồi quyền thì bản ghi đó vẫn được chọn à? Chúng ta cần test trường hợp nào?”
+> **Navigator:** "If access to a course was just revoked, would that record still get selected? Which test case do we need?"
 >
-> **Driver:** “Đúng, tôi đang thiếu điều kiện quyền học. Mình viết test trước rồi bổ sung.”
+> **Driver:** "Good catch—I'm missing the active-permission check. Let's write that test first, then add it."
 >
-> **Navigator:** “Sau test này mình đổi vai nhé. Tôi sẽ thử cách đặt tên để người đọc thấy rõ chính sách.”
+> **Navigator:** "After this test, let's swap roles. I'll try naming it so readers see the policy clearly."
 
-### Ví dụ cần điều chỉnh
+### Dialogue Needing Adjustment
 
-> **Người nhiều kinh nghiệm:** “Sai rồi, đưa chuột đây. Làm như tôi bảo.”
+> **More experienced member:** "Wrong—give me the mouse. Do it how I tell you."
 >
-> **Người còn lại:** “Vâng.”
+> **Other member:** "Okay."
 
-Vấn đề không phải chỉ là thái độ khó chịu: cách này **giảm cơ hội bộc lộ suy luận**, khiến người ít kinh nghiệm không dám nêu rủi ro, và làm mục tiêu chia sẻ kiến thức thất bại.
+The problem is not merely unpleasant tone: this **shuts down shared reasoning**, discourages less experienced members from raising risks, and defeats knowledge sharing.
 
-### Một số kỹ năng hữu ích
+### Helpful Habits
 
-- **Nói về code, không định danh con người:** “Trường hợp lỗi này chưa được kiểm tra”, không nói “Bạn luôn bất cẩn”.
-- **Hỏi mở:** “Điều gì xảy ra khi request gửi lại?” tốt hơn “Bạn biết thế này là sai không?”.
-- **Tranh luận bằng ví dụ và test:** Nếu hai người hiểu quy tắc khác nhau, tạo ví dụ rồi xác minh với người có thẩm quyền.
-- **Đổi vai chủ động:** Người mới nên có cơ hội driver, người nhiều kinh nghiệm có thể làm navigator.
-- **Cho không gian suy nghĩ:** Không cần nói liên tục; những khoảng im lặng ngắn để đọc test hoặc suy luận là bình thường.
-- **Tôn trọng khả năng tập trung và tiếp cận:** Hỗ trợ phóng to màn hình, bàn phím, công cụ chia sẻ và nhịp nghỉ phù hợp.
+- **Talk about code, not personal traits:** "This error path isn't tested yet," never "You're always careless."
+- **Ask open questions:** "What happens when the request retries?" beats "Don't you know that's wrong?"
+- **Resolve disagreements with examples and tests:** If two people interpret rules differently, draft examples and verify with authorized owners.
+- **Swap proactively:** Newcomers deserve driver turns; seniors can navigate.
+- **Allow thinking space:** Continuous chatter is unnecessary; brief silences to read tests or reason are normal.
+- **Respect focus and accessibility:** Support screen zoom, keyboard ergonomics, accessible sharing tools, and breaks.
 
-**Pairing là cộng tác chuyên môn, không phải giám sát trực tiếp năng suất của một người.**
+**Pairing is professional collaboration, not live productivity surveillance.**
 
-## 7. Kết hợp pairing với TDD và thiết kế đơn giản
+## 7. Combining Pairing with TDD and Simple Design
 
-**Test-Driven Development (TDD)** thường dùng vòng **Red – Green – Refactor**: viết test cho hành vi, viết phần code đủ để test đạt, rồi cải thiện cấu trúc mà giữ nguyên hành vi.
+**Test-Driven Development (TDD)** typically follows **Red – Green – Refactor**: write a test for a behavior, write code sufficient to pass it, then improve structure while preserving behavior.
 
-Pairing có thể chia vai tự nhiên:
+Pairing splits roles naturally:
 
-| Pha | Driver thường làm | Navigator thường tập trung |
+| Phase | Driver Typically Does | Navigator Typically Focuses On |
 | --- | --- | --- |
-| **Red** | Viết test cho một trường hợp quan trọng. | Câu hỏi về ý nghĩa nghiệp vụ, dữ liệu biên, lỗi an toàn. |
-| **Green** | Viết thay đổi nhỏ để test đạt. | Tránh phức tạp không cần, nhận diện phụ thuộc, kiểm tra ranh giới. |
-| **Refactor** | Đổi tên, tách hàm hoặc loại trùng lặp có kiểm soát. | Xác nhận hành vi giữ nguyên, code bộc lộ ý định, test hồi quy. |
-| **Tích hợp** | Chạy build, test, chuẩn bị PR theo chính sách. | Kiểm tra tác động liên module, DoD, thông tin cần truyền cho reviewer. |
+| **Red** | Writes a test for an important scenario. | Business meaning, boundary data, safety failure cases. |
+| **Green** | Makes a small edit to pass the test. | Avoiding needless complexity, spotting dependencies, checking boundaries. |
+| **Refactor** | Renames, extracts methods, or removes duplication safely. | Verifying unchanged behavior, expressive code, regression tests. |
+| **Integration** | Runs builds/tests, prepares PR per policy. | Cross-module impact, DoD, context needed for reviewers. |
 
-### Ví dụ cùng chọn một test
+### Example Picking a Test Together
 
-Story: “Học viên chỉ mở được bài gần nhất mà tài khoản còn quyền truy cập.”
+Story: "Learners only open the most recent lesson for which their account still holds access."
 
-Driver đề xuất test **“chọn bản ghi mới nhất”**. Navigator lưu ý: “Bản ghi mới nhất có thể thuộc khóa đã hết quyền”. Cả hai thống nhất viết test:
+The driver proposes testing **"pick latest record."** The navigator notes: "The newest record might belong to an expired course." Both agree to write:
 
-> **Given** học viên có bài 3 của khóa X lúc 9 giờ, còn quyền, và bài 8 của khóa Y lúc 10 giờ, đã hết quyền; **when** chọn bài tiếp tục; **then** trả bài 3 của X.
+> **Given** learner has lesson 3 of course X at 09:00 (accessible) and lesson 8 of course Y at 10:00 (expired); **when** choosing lesson to resume; **then** return lesson 3 of X.
 
-Sau khi test bảo vệ hành vi, đội mới viết logic lọc quyền và chọn thời điểm. **Không cần kiến trúc plugin cho mọi loại nội dung tương lai** nếu phạm vi hiện tại chưa yêu cầu; nhưng phân quyền là ràng buộc đã biết, không thể áp dụng YAGNI để bỏ qua.
+Once the test guards that behavior, they implement permission filtering and timestamp selection. **No plugin architecture for future content types is needed** when current scope does not require it; yet authorization is a known constraint and cannot be skipped in the name of YAGNI.
 
-TDD và pairing **không tự thay thế** kiểm thử bảo mật phía dịch vụ, test tích hợp hoặc đánh giá quyền riêng tư. Chúng giúp phản hồi sớm hơn và nâng chất lượng thiết kế trong phạm vi có kiểm tra.
+TDD and pairing **do not automatically replace** server-side security testing, integration tests, or privacy reviews. They provide earlier feedback and improve design quality within tested scopes.
 
-## 8. Code review là gì và để phục vụ điều gì?
+## 8. What Is Code Review and What Does It Serve?
 
-**Code review** là quá trình người khác xem thay đổi code và ngữ cảnh liên quan để nhận diện vấn đề, kiểm chứng ý định và cải thiện tính dễ hiểu, an toàn, bảo trì hoặc tương thích.
+**Code review** is the process where others inspect code changes and surrounding context to spot issues, verify intent, and improve clarity, safety, maintainability, or compatibility.
 
-Review có thể diễn ra:
+Reviews can occur:
 
-- **Trực tiếp** trong pairing hoặc walkthrough.
-- **Bất đồng bộ** qua pull request, diff và comment.
-- **Có định hướng rủi ro** với chuyên gia liên quan như bảo mật, dữ liệu, vận hành.
+- **Synchronously** during pairing or walkthroughs.
+- **Asynchronously** via pull requests, diffs, and comments.
+- **Risk-directed** with relevant specialists in security, data, or operations.
 
-Trong nhiều tổ chức, review trước merge là **chính sách chất lượng**; một số thay đổi còn đòi phê duyệt độc lập do quy định hoặc trách nhiệm quản trị. **Đã pair không tự động miễn review** nếu chính sách yêu cầu người phê duyệt độc lập.
+In many organizations, pre-merge review is a **quality policy**; some changes further demand independent approval for regulatory or governance reasons. **Having paired does not automatically waive review** when policy requires an independent approver.
 
-### Review có mục tiêu gì?
+### What Goals Does Review Serve?
 
-| Mục tiêu | Câu hỏi ví dụ |
+| Goal | Example Questions |
 | --- | --- |
-| **Tính đúng đắn** | Thay đổi có đáp ứng tiêu chí chấp nhận và trường hợp lỗi? |
-| **An toàn và dữ liệu** | Có thể truy cập sai tài khoản, ghi trùng, lộ dữ liệu hoặc bỏ kiểm tra quyền? |
-| **Tính tương thích** | API, schema, cấu hình và phần cũ có còn hoạt động? |
-| **Khả năng bảo trì** | Tên, cấu trúc và trách nhiệm có rõ; có abstraction dư hoặc trùng quy tắc? |
-| **Kiểm thử** | Test có kiểm chứng hành vi quan trọng và đủ tin cậy? |
-| **Vận hành** | Có log, metric, rollout, rollback hoặc migration khi cần? |
-| **Học hỏi** | Có quyết định nào mà đội nên biết để hỗ trợ hoặc phát triển tiếp? |
+| **Correctness** | Does the change meet acceptance criteria and error cases? |
+| **Safety and data** | Could it access wrong accounts, write duplicates, leak data, or skip permissions? |
+| **Compatibility** | Do APIs, schemas, configs, and older consumers keep working? |
+| **Maintainability** | Are names, structure, and responsibilities clear; are there extra abstractions or duplicated rules? |
+| **Testing** | Do tests verify key behaviors reliably? |
+| **Operations** | Are logs, metrics, rollouts, rollbacks, or migrations handled as needed? |
+| **Learning** | Are there decisions the team should know to support or build further? |
 
-Review **không phải chỉ kiểm tra style**: những lỗi định dạng nên giao cho formatter/linter khi khả thi, dành sự chú ý của con người cho điều cần suy luận.
+Reviews **are not merely style checks**: formatting rules belong to formatters/linters whenever possible, reserving human attention for reasoning.
 
-## 9. Chuẩn bị pull request dễ review
+## 9. Preparing Pull Requests Easy to Review
 
-Một PR quá lớn, thiếu ngữ cảnh hoặc thiếu kiểm thử dễ làm thời gian chờ tăng, thậm chí reviewer bỏ sót rủi ro quan trọng.
+A massive PR lacking context or tests lengthens wait times and makes reviewers miss critical risks.
 
-### PR có thể tự giải thích
+### Self-Explanatory PRs
 
-Một mô tả PR gọn có thể gồm:
+A concise PR description might contain:
 
 ~~~text
-TIÊU ĐỀ: Chỉ hiển thị bài gần nhất mà học viên còn quyền truy cập
+TITLE: Only display the latest lesson the learner still has access to
 
-VÌ SAO:
-  Học viên có thể nhìn thấy nút mở bài thuộc khóa đã hết quyền.
+WHY:
+  Learners could see a resume button for courses whose access had expired.
 
-THAY ĐỔI:
-  - Lọc tiến độ theo tài khoản xác thực hiện tại.
-  - Loại khóa học hết quyền trước khi chọn bản ghi mới nhất.
-  - Thêm trạng thái không có bài học hợp lệ.
+CHANGES:
+  - Filter progress by the current authenticated account.
+  - Exclude expired courses before selecting the latest record.
+  - Add an empty-state when no eligible lesson exists.
 
-KHÔNG BAO GỒM:
-  - Đồng bộ vị trí video giữa thiết bị.
-  - Tải nội dung offline.
+OUT OF SCOPE:
+  - Cross-device video timestamp syncing.
+  - Offline content downloads.
 
-KIỂM CHỨNG:
-  - Test chọn bài hợp lệ và bản ghi hết quyền.
-  - Test không lộ tiến độ của tài khoản khác.
-  - CI/build và integration test liên quan đạt.
+VERIFICATION:
+  - Tests for eligible lessons and expired-course records.
+  - Test ensuring another account's progress is never exposed.
+  - Related CI/build and integration tests pass.
 
-RỦI RO / CẦN REVIEW KỸ:
-  - Cách tính quyền học khi khóa vừa bị thu hồi.
-  - Tương thích với client cũ khi không có dữ liệu.
+RISKS / REVIEW FOCUS:
+  - Access calculation when a course was just revoked.
+  - Compatibility with older clients when data is absent.
 
-TRIỂN KHAI:
-  - Không có migration; cần quan sát lỗi đọc tiến độ sau release.
+DEPLOYMENT:
+  - No migration; monitor progress-read errors post-release.
 ~~~
 
-Đây chỉ là **mẫu tham khảo**, không phải biểu mẫu phải điền đầy đủ cho một lỗi chính tả. Mức độ chi tiết nên tương ứng mức rủi ro.
+This is only a **reference template**, not a form to fill out completely for a typo fix. Detail should match risk level.
 
-### Giữ PR tập trung
+### Keep PRs Focused
 
-- Một PR nên có **mục đích rõ**, tránh trộn refactor lớn không liên quan vào sửa lỗi khẩn.
-- Đổi format hàng trăm dòng cùng logic nghiệp vụ thường làm diff khó đọc; cân nhắc tách khi an toàn.
-- Bổ sung test cho rủi ro quan trọng và mô tả cách kiểm chứng.
-- Chỉ nhờ đúng reviewer có kiến thức và quyền cần thiết, không ping cả tổ chức.
-- Nếu PR phải lớn vì migration hoặc thay đổi giao diện diện rộng, **nêu rõ cách xem** và các phần rủi ro; không chia hình thức đến mức không kiểm chứng được tính tương thích.
+- Each PR should have a **clear purpose**, avoiding mixing unrelated large refactors into urgent bugfixes.
+- Reformatting hundreds of lines alongside business logic makes diffs hard to read; consider separating when safe.
+- Include tests for key risks and state how it was verified.
+- Request only reviewers with needed knowledge and authority, rather than pinging the whole org.
+- If a PR must be large due to migrations or wide UI changes, **provide a review guide** highlighting risky spots; never split artificially to the point compatibility cannot be checked.
 
-**PR nhỏ hơn thường dễ review hơn**, nhưng đây là xu hướng cần thử và đo trong từng bối cảnh, không phải giới hạn số dòng bắt buộc.
+**Smaller PRs are usually easier to review**, yet this is a trend to test and measure in context, not a rigid line-count cap.
 
-## 10. Một quy trình code review có phản hồi nhanh
+## 10. A Fast-Feedback Code Review Workflow
 
-### Bước 1 — Tác giả tự kiểm tra
+### Step 1 — Author Self-Review
 
-Trước khi mời review, tác giả đọc diff như người khác, chạy những kiểm thử liên quan và làm rõ thay đổi. Tránh đẩy trách nhiệm cơ bản sang reviewer.
+Before requesting review, the author reads the diff as an outsider, runs relevant checks, and clarifies edits. Avoid offloading basic cleanup onto reviewers.
 
-### Bước 2 — Reviewer hiểu mục đích
+### Step 2 — Reviewer Understands Intent
 
-Đọc user story, bug report, tiêu chí chấp nhận, mô tả PR và ràng buộc liên quan. Khi chưa hiểu *vì sao* thay đổi tồn tại, cần hỏi trước khi kết luận về kiến trúc.
+Read the user story, bug report, acceptance criteria, PR description, and related constraints. When unsure *why* a change exists, ask before critiquing architecture.
 
-### Bước 3 — Tập trung vào rủi ro trọng yếu
+### Step 3 — Focus on Primary Risks
 
-Xem dữ liệu, bảo mật, quyền, lỗi, trường hợp cạnh tranh, tích hợp và khả năng rollback trước; sau đó xem thiết kế, tên gọi và khả năng duy trì. Không để tranh luận dấu cách che một lỗi lộ dữ liệu.
+Inspect data, security, permissions, errors, concurrency, integration, and rollback safety first; then check design, naming, and maintainability. Do not let spacing debates obscure a data-leak bug.
 
-### Bước 4 — Phản hồi cụ thể, tôn trọng
+### Step 4 — Specific, Respectful Feedback
 
-Đưa ra **vị trí, tình huống, hậu quả, đề xuất hoặc câu hỏi**; phân biệt vấn đề bắt buộc sửa với gợi ý có thể cân nhắc.
+State **location, scenario, consequence, suggestion, or question**; separate mandatory fixes from optional ideas.
 
-### Bước 5 — Tác giả phản hồi và sửa
+### Step 5 — Author Responds and Updates
 
-Tác giả có thể đồng ý hoặc giải thích phương án khác bằng test và yêu cầu. Review không đòi mọi ý kiến chủ quan của reviewer phải được áp dụng.
+The author may agree or explain an alternative backed by tests and requirements. Reviews do not require adopting every subjective reviewer preference.
 
-### Bước 6 — Xác minh và kết luận theo chính sách
+### Step 6 — Verify and Conclude per Policy
 
-Kiểm tra thay đổi sau sửa, trạng thái CI, DoD và yêu cầu phê duyệt. Nếu còn bất đồng quan trọng, hỏi thêm người có thẩm quyền về nghiệp vụ/kỹ thuật thay vì để PR nằm vô thời hạn.
+Verify post-fix edits, CI status, DoD, and approval rules. If significant disagreement persists, consult someone with business/technical authority instead of letting the PR sit indefinitely.
 
-### Bước 7 — Truyền kiến thức quan trọng
+### Step 7 — Propagate Important Knowledge
 
-Nếu PR phát hiện một quy tắc chưa biết hoặc quyết định có ảnh hưởng nhiều module, cập nhật test, tài liệu ngắn, ADR hoặc chia sẻ trong diễn đàn phù hợp.
+If a PR uncovers an unknown rule or impacts multiple modules, update tests, short docs, ADRs, or share in an appropriate forum.
 
-**Approve không có nghĩa reviewer “bảo đảm toàn bộ hệ thống không lỗi”**. Nó xác nhận một mức kiểm tra trong phạm vi và trách nhiệm đã biết; chất lượng cần nhiều lớp bằng chứng.
+**Approving does not mean the reviewer "guarantees the entire system is bug-free."** It confirms a level of review within known scope and accountability; quality requires multiple layers of evidence.
 
-## 11. Cách viết comment review hiệu quả
+## 11. Writing Effective Review Comments
 
-Một comment có ích nói **điều gì đáng quan tâm và vì sao**, đồng thời tôn trọng quyền lựa chọn giải pháp của người thực hiện.
+Helpful comments explain **what matters and why**, while respecting the implementer's choice of solution.
 
-| Comment kém hiệu quả | Comment tốt hơn | Lý do |
+| Ineffective Comment | Better Comment | Reason |
 | --- | --- | --- |
-| “Sai rồi.” | “Nếu khóa Y vừa hết quyền, hàm này có thể vẫn trả bài Y. Mình bổ sung test ca hết quyền trước khi merge được không?” | Có trường hợp cụ thể và hậu quả. |
-| “Code dở quá.” | “Hàm hiện vừa xác thực, vừa chọn tiến độ, vừa tạo response. Tách phần chọn theo quy tắc có giúp test và đọc dễ hơn không?” | Thảo luận cấu trúc, không đánh giá con người. |
-| “Phải dùng interface.” | “Đã có hai implementation cần thay thế ở đây chưa? Nếu mới một nguồn dữ liệu, liệu interface có tạo thêm tầng chưa cần?” | Nêu giả định để cùng đánh giá. |
-| “Tôi không thích tên này.” | “Tên \`latestProgress\` chưa thể hiện điều kiện còn quyền; \`latestAccessibleProgress\` có rõ hơn không?” | Gắn góp ý với ý định. |
-| “Tất cả phải sửa theo tôi.” | “Phần quyền truy cập này mình xem là bắt buộc; phần đặt tên chỉ là đề xuất, bạn cân nhắc theo convention nhé.” | Phân biệt mức độ rủi ro. |
-| “LGTM” không đọc diff | “Đã xem luồng đọc tiến độ và test phân quyền, chưa kiểm tra migration vì PR không thay schema. CI hiện xanh theo pipeline.” | Minh bạch phạm vi review. |
+| "Wrong." | "If course Y just expired, this could still return lesson Y. Can we add a test for the expired-access case before merging?" | Names concrete scenario and consequence. |
+| "Terrible code." | "This function authenticates, picks progress, and builds the response. Would extracting the selection rule help testing and readability?" | Discusses structure, not the person. |
+| "Must use an interface." | "Do we have two implementations to swap here yet? With one data source, might an interface add an unnecessary layer?" | Surfaces assumptions to evaluate jointly. |
+| "I hate this name." | "Name `latestProgress` doesn't show the active-permission filter; would `latestAccessibleProgress` be clearer?" | Ties suggestion to intent. |
+| "Change everything my way." | "I see the access-permission check as mandatory; the naming note is just a suggestion, feel free to follow local conventions." | Distinguishes risk severity. |
+| "LGTM" without reading diff | "Reviewed progress-read flow and auth tests; skipped migration review since PR has no schema edits. CI passes." | Keeps review scope transparent. |
 
-### Nhãn mức độ góp ý (tùy chọn)
+### Feedback Severity Labels (Optional)
 
-Một đội có thể dùng quy ước:
+A team might use conventions:
 
-- **Blocker / Must fix:** Vấn đề đúng đắn, bảo mật, dữ liệu, tương thích hoặc chất lượng bắt buộc.
-- **Question:** Chưa hiểu hoặc cần xác nhận giả định.
-- **Suggestion:** Một cải tiến thiết kế có lợi nhưng có thể có phương án khác.
-- **Nit:** Gợi ý nhỏ về tên hoặc style, không cản merge nếu chính sách không yêu cầu.
+- **Blocker / Must fix:** Mandatory correctness, security, data, compatibility, or quality issue.
+- **Question:** Need clarification or assumption confirmation.
+- **Suggestion:** Beneficial design improvement where alternatives exist.
+- **Nit:** Minor naming or style note, non-blocking unless policy says otherwise.
 
-Không có hệ thống nhãn chuẩn bắt buộc. Điều quan trọng là **độ ưu tiên được truyền đạt rõ**. Những chuẩn tự động như formatter/linter nên được thiết lập để giảm comment nit lặp lại.
+No universal labeling scheme is required. What matters is **communicating priority clearly**. Automated standards like formatters/linters should handle repetitive nits.
 
-## 12. Review một thay đổi Java: từ ví dụ đến rủi ro
+## 12. Reviewing a Java Change: From Example to Risks
 
-Giả sử API chọn bài học gần nhất đã được gọi sau khi người dùng đăng nhập. Đoạn code minh họa ban đầu:
+Suppose an API picking the latest lesson is called after login. Initial illustrative snippet:
 
 ~~~java
 import java.time.Instant;
@@ -350,18 +350,18 @@ class ResumeService {
 }
 ~~~
 
-### Reviewer không nên chỉ nhận xét tên hàm
+### Reviewers Should Not Stop at Method Names
 
-Các câu hỏi quan trọng hơn:
+More critical questions:
 
-1. **Tài khoản nào?** Hàm chọn bản ghi trên *mọi* tài khoản, có nguy cơ trả dữ liệu của người khác.
-2. **Quyền học còn hiệu lực không?** Bản ghi mới nhất có thể thuộc khóa người dùng không còn quyền.
-3. **savedAt có đáng tin không?** Nếu null hoặc hai bản ghi cùng thời điểm, chính sách xử lý thế nào?
-4. **Dữ liệu lấy từ đâu?** Nếu toàn bộ tiến độ của hệ thống rất lớn, tải hết vào bộ nhớ có hợp lý không?
-5. **Kiểm thử ở đâu?** Test cho tài khoản khác, hết quyền, không có dữ liệu và lỗi API đã có chưa?
-6. **Bảo vệ phía server?** Không được tin accountId hoặc danh sách quyền do client tự khai báo.
+1. **Which account?** The method selects across *all* accounts, risking leaking another user's data.
+2. **Is course access still valid?** The newest record may belong to a course whose access expired.
+3. **Is savedAt trustworthy?** If null or two records share a timestamp, what rule resolves ties?
+4. **Where does data come from?** If system-wide progress is huge, loading everything into memory is questionable.
+5. **Where are tests?** Are there tests for other accounts, expired access, empty data, and API errors?
+6. **Server-side protection?** Never trust accountId or permission lists supplied by the client.
 
-### Một phiên bản đơn giản hơn theo yêu cầu đã xác nhận
+### A Simpler Version Aligned with Confirmed Requirements
 
 ~~~java
 import java.util.Comparator;
@@ -383,9 +383,9 @@ final class ResumeSelector {
 }
 ~~~
 
-**Lưu ý:** Đoạn code chỉ minh họa logic chọn trên dữ liệu **đã được xác minh nguồn gốc và quyền truy cập**; không phải giải pháp bảo mật hoàn chỉnh. Dịch vụ phải lấy danh tính từ ngữ cảnh xác thực phía server và thực thi phân quyền ở ranh giới thích hợp. Nếu dữ liệu rất lớn, cần thiết kế truy vấn phù hợp. Nếu có bản ghi trùng thời điểm hoặc dữ liệu không hợp lệ, phải làm rõ quy tắc trước khi tuyên bố tính năng hoàn thành.
+**Note:** This snippet only illustrates selection logic over data **whose provenance and access rights are already verified**; it is not a full security solution. The service must derive identity from server-side authentication context and enforce authorization at proper boundaries. For large datasets, design appropriate queries. For duplicate timestamps or invalid records, clarify rules before calling the feature complete.
 
-### Review thông qua test
+### Reviewing Through Tests
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -422,397 +422,397 @@ class ResumeSelectorTest {
 }
 ~~~
 
-Các test này kiểm chứng **một phần** hành vi của selector. Chúng **chưa** chứng minh API không lộ dữ liệu khi truy vấn trực tiếp, quyền được thu hồi giữa hai request hoặc xử lý lỗi hệ thống. Cần test tích hợp, bảo mật và chất lượng theo DoD.
+These tests verify **one part** of selector behavior. They **do not yet** prove the API prevents leaks on direct queries, handles permission revocation between requests, or handles system failures. Integration, security, and DoD-level checks are still needed.
 
-### Pairing và review đóng vai trò khác nhau ra sao?
+### How Do Pairing and Review Play Different Roles?
 
-- **Pairing:** Hai người cùng đặt câu hỏi về tài khoản và quyền, viết test và lựa chọn thiết kế đơn giản.
-- **Review độc lập:** Người khác nhìn tổng thể thay đổi, kiểm tra các ca chưa nghĩ tới, hợp đồng API, hiệu năng và chính sách chất lượng.
-- **Chia sẻ kiến thức:** Đưa quy tắc **“chỉ chọn tiến độ của tài khoản hiện tại và khóa còn quyền”** vào tiêu chí chấp nhận, test và tài liệu chính sách phù hợp để người sau không phải đoán.
+- **Pairing:** Two people jointly raise account and permission questions, write tests, and choose a simple design.
+- **Independent review:** Another person views the overall diff, checks missed scenarios, API contracts, performance, and quality policies.
+- **Knowledge sharing:** Captures the rule **"select only progress of the current account and still-accessible courses"** in acceptance criteria, tests, and policy docs so future maintainers never have to guess.
 
-## 13. Tránh code review thành điểm nghẽn của dòng công việc
+## 13. Preventing Code Review from Becoming a Workflow Bottleneck
 
-Review bảo vệ chất lượng nhưng cũng có thể kéo dài **cycle time** nếu PR bị dồn hoặc phụ thuộc một người duy nhất. Không nên “giải quyết” bằng cách bỏ review vô điều kiện; hãy cải tiến cách tạo và xử lý thay đổi.
+Reviews protect quality yet can stretch **cycle time** if PRs pile up or rely on a single person. Do not "solve" this by blindly skipping reviews; improve how changes are created and handled.
 
-### Dấu hiệu điểm nghẽn
+### Bottleneck Signs
 
-- Nhiều PR chờ reviewer trong vài ngày.
-- Người có quyền approve chỉ có một người, thường bận.
-- PR lớn đến mức reviewer ngại bắt đầu.
-- Comment được phản hồi chậm vì hai bên không thống nhất kỳ vọng.
-- Tác giả mở thêm PR mới khi PR cũ còn đang chờ, làm WIP tăng.
-- CI liên tục đỏ hoặc chậm, reviewer không biết nên xem phiên bản nào.
+- Many PRs wait days for reviewers.
+- Only one person holds approval rights and is perpetually busy.
+- PRs grow so huge reviewers dread starting.
+- Comments drag back and forth slowly because expectations differ.
+- Authors open new PRs while old ones wait, inflating WIP.
+- CI stays red or slow, leaving reviewers unsure which revision to inspect.
 
-### Cách thử cải tiến
+### Experiments to Try
 
-| Vấn đề | Thử nghiệm có thể áp dụng | Điều cần đo và bảo vệ |
+| Issue | Possible Experiment | What to Measure and Protect |
 | --- | --- | --- |
-| PR quá lớn | Chia thay đổi thành lát cắt nhỏ, tập trung, dễ test | Thời gian chờ/review và tỷ lệ lỗi, không cắt vụn thành phần chưa dùng được |
-| Reviewer bị quá tải | Dành năng lực review thường xuyên; pair hoặc swarm tại cột review | Work item age ở review, throughput, quá tải nhân sự |
-| Một chuyên gia duyệt mọi thứ | Bổ sung người hiểu domain qua pairing/rotation có giám sát | Khả năng review độc lập và chất lượng phê duyệt |
-| Quá nhiều comment style | Formatter/linter và chuẩn tên rõ ràng | Số vòng tranh luận về style, lỗi do automation |
-| Hợp đồng API mơ hồ | Contract test và ví dụ liên chức năng trước khi viết quá nhiều | Lỗi tích hợp, thời gian chờ và làm lại |
-| Reviewer không hiểu PR | Mô tả “why/what/how tested”, walkthrough ngắn cho phần rủi ro | Thời gian hiểu, vòng sửa, rủi ro bỏ sót |
+| PRs too large | Split changes into small, focused, testable slices | Wait/review time and defect rate; avoid chopping into unusable bits |
+| Reviewers overloaded | Reserve regular review capacity; pair or swarm on the review column | Review work item age, throughput, staff overload |
+| One expert approves everything | Grow domain reviewers via pairing/supervised rotation | Independent review ability and approval quality |
+| Too many style comments | Formatter/linter and clear naming conventions | Rounds of style debate, automation errors |
+| Ambiguous API contracts | Contract tests and cross-functional examples before heavy coding | Integration bugs, wait times, rework |
+| Reviewers don't understand PR | Include "why/what/how tested" summary, brief walkthrough for risky areas | Comprehension time, fix cycles, missed-risk chance |
 
-### Ví dụ về WIP review
+### Example of Review WIP
 
-Đội đang có 3 PR ở “Chờ review”, 2 PR ở “Cần sửa”, cùng lúc một developer muốn mở tính năng mới. Nếu WIP đang là điểm nghẽn, hướng có thể thử là **hỗ trợ hoàn tất PR cũ**, pair để giải quyết comment hoặc chia PR tồn quá lớn. Điều này có thể cải thiện thời gian từ bắt đầu đến Done hơn là tăng số việc được khởi động.
+A team has 3 PRs in "Awaiting Review" and 2 in "Needs Fixes," while a developer wants to start a new feature. If WIP is the bottleneck, try **helping finish existing PRs**, pairing to resolve comments, or splitting oversized lingering PRs. This can shrink time from start to Done far better than starting more work.
 
-**Không có giới hạn PR hoặc giờ phản hồi phổ quát.** Chính sách nên dựa trên độ khẩn, rủi ro, năng lực và dữ liệu thực tế.
+**There is no universal PR limit or response-time SLA.** Policies should reflect urgency, risk, capacity, and real data.
 
-## 14. Chia sẻ kiến thức là tạo năng lực, không chỉ tổ chức buổi trình bày
+## 14. Knowledge Sharing Builds Capability, Not Just Slide Decks
 
-Một buổi chia sẻ có slide đẹp chưa chắc giúp người khác **tự sửa lỗi, review hoặc triển khai**. Chia sẻ kiến thức có giá trị khi hiểu biết quan trọng trở nên **truy cập được, thực hành được và kiểm chứng được**.
+A polished slide talk rarely equips others to **fix bugs, review, or deploy independently**. Knowledge sharing works when critical know-how becomes **accessible, practiced, and verifiable**.
 
-### Các mức kiến thức
+### Knowledge Levels
 
-| Mức | Ví dụ | Khả năng cần đạt |
+| Level | Example | Capability to Achieve |
 | --- | --- | --- |
-| **Nhận biết** | Biết có dịch vụ lưu tiến độ và người liên hệ | Tìm được điểm bắt đầu khi cần |
-| **Hiểu** | Giải thích được quy tắc quyền và cách chọn bản ghi gần nhất | Review/đặt câu hỏi đúng |
-| **Thực hành** | Chạy test, tái hiện lỗi, thay đổi một lát cắt nhỏ | Tự thực hiện có hỗ trợ phù hợp |
-| **Làm chủ có trách nhiệm** | Chẩn đoán lỗi, sửa, kiểm thử, triển khai và hỗ trợ rollback | Không lệ thuộc chuyên gia duy nhất cho việc thông thường |
-| **Dạy lại** | Hướng dẫn thành viên khác và cập nhật tài liệu/test khi thay đổi | Kiến thức tiếp tục lan tỏa |
+| **Awareness** | Knows the progress service exists and who to contact | Finds the starting point when needed |
+| **Comprehension** | Explains permission rules and latest-record selection logic | Reviews and asks right questions |
+| **Practice** | Runs tests, reproduces bugs, implements a small slice | Executes independently with suitable support |
+| **Responsible ownership** | Diagnoses bugs, fixes, tests, deploys, and supports rollbacks | Routine tasks no longer depend on one sole expert |
+| **Teaching** | Guides teammates and updates docs/tests upon changes | Knowledge keeps spreading |
 
-Mục tiêu không phải mọi người đều thành chuyên gia về mọi lĩnh vực. Đội cần **đủ khả năng thay thế và cộng tác** trên những phần sản phẩm quan trọng, với trách nhiệm bảo mật và quyền truy cập phù hợp.
+The aim is not making everyone an expert in everything. The team needs **sufficient backup and collaboration capability** on critical product areas, maintaining proper security and access permissions.
 
-### Những vật mang kiến thức
+### Knowledge Carriers
 
-- **Test rõ nghĩa:** Ví dụ hành vi, lỗi biên và ràng buộc được lưu dưới dạng thực thi.
-- **Code dễ hiểu:** Tên miền nghiệp vụ, phân tách trách nhiệm, tránh abstraction chưa cần.
-- **Pull request/issue:** Lý do thay đổi, rủi ro, cách kiểm chứng và quyết định quan trọng.
-- **ADR (Architecture Decision Record):** Quyết định kiến trúc có ảnh hưởng, ngữ cảnh, lựa chọn, hệ quả, mốc xem lại.
-- **Runbook:** Cách nhận biết, chẩn đoán và ứng phó với sự cố vận hành.
-- **Ví dụ nghiệp vụ:** User story, acceptance criteria, Example Mapping, Gherkin hoặc tình huống minh họa.
-- **Buổi thực hành:** Pairing, walkthrough, dojo hoặc diễn tập sự cố theo mức an toàn phù hợp.
+- **Expressive tests:** Behavioral examples, boundary failures, and constraints stored in executable form.
+- **Readable code:** Domain naming, clear responsibility splits, avoiding unneeded abstractions.
+- **Pull requests / issues:** Change rationale, risks, verification notes, and key decisions.
+- **ADRs (Architecture Decision Records):** Impactful architectural choices, context, options, trade-offs, and review dates.
+- **Runbooks:** How to recognize, diagnose, and respond to operational incidents.
+- **Business examples:** User stories, acceptance criteria, Example Mapping, Gherkin, or illustrative cases.
+- **Hands-on sessions:** Pairing, walkthroughs, dojos, or incident drills at appropriate safety levels.
 
-Tài liệu và test cần **được cập nhật cùng thay đổi thật**. Một kho tài liệu không ai biết tìm ở đâu hoặc đã lỗi thời không giải quyết phụ thuộc cá nhân.
+Docs and tests must **stay updated with real code changes**. A wiki nobody can find or full of stale notes never solves single-person dependencies.
 
-## 15. Kế hoạch chia sẻ kiến thức giảm phụ thuộc vào một người
+## 15. Knowledge-Sharing Plans Reduce Single-Person Dependency
 
-**Knowledge silo** xảy ra khi chỉ một người hiểu một module, hợp đồng API hoặc quy trình release. Nếu người đó nghỉ, chuyển dự án hoặc bận xử lý việc khác, cả đội có thể bị chặn.
+**Knowledge silos** form when only one person understands a module, API contract, or release process. If that person takes leave, switches projects, or gets pulled away, the entire team can stall.
 
-Một cách đánh giá đơn giản là hỏi:
+A simple diagnostic question:
 
-> “Nếu ngày mai người đang phụ trách không có mặt, ai còn có thể **chẩn đoán, review, sửa và xác minh** thay đổi ở phần này một cách an toàn?”
+> "If the primary owner is away tomorrow, who else can safely **diagnose, review, fix, and verify** a change in this area?"
 
-### Ma trận kiến thức ví dụ
+### Example Knowledge Matrix
 
-| Vùng sản phẩm | A | B | C | D | Rủi ro |
+| Product Area | A | B | C | D | Risk |
 | --- | --- | --- | --- | --- | --- |
-| Luồng “Tiếp tục học” | Tự chủ | Có thể sửa với hỗ trợ | Chỉ biết tổng quan | Chưa biết | Cần ít nhất một người nữa có thể review/sửa |
-| Phân quyền khóa học | Tự chủ | Tự chủ | Có thể sửa với hỗ trợ | Chưa biết | Rủi ro vừa |
-| CI và triển khai | Tự chủ | Chỉ biết tổng quan | Tự chủ | Có thể sửa với hỗ trợ | Có thể luân phiên |
-| API đối tác tiến độ | Tự chủ | Chưa biết | Chỉ biết tổng quan | Chưa biết | Điểm phụ thuộc cao |
+| "Continue Learning" flow | Autonomous | Can edit with help | High-level overview only | Unfamiliar | Needs at least one more person able to review/fix |
+| Course authorization | Autonomous | Autonomous | Can edit with help | Unfamiliar | Moderate risk |
+| CI and deployment | Autonomous | High-level overview only | Autonomous | Can edit with help | Can rotate |
+| Partner progress API | Autonomous | Unfamiliar | High-level overview only | Unfamiliar | High dependency risk |
 
-Đây là **ma trận năng lực để tự cải tiến**, không phải bảng chấm điểm cá nhân. Cần cho thành viên tham gia xác nhận cấp độ thay vì gán nhãn một chiều.
+This is a **capability matrix for self-improvement**, not an individual grading sheet. Let members participate in assessing their own levels rather than assigning labels top-down.
 
-### Lộ trình giảm điểm nghẽn
+### Roadmap to Clear Silos
 
-1. Chọn một **khu vực rủi ro cao**: ít người hiểu, thay đổi thường xuyên hoặc tác động dữ liệu lớn.
-2. Chọn một công việc nhỏ, thật, có tiêu chí Done rõ.
-3. Pair người đang hiểu hệ thống với người muốn học, **người học driver** một phần.
-4. Cho người học **review một PR liên quan** với hỗ trợ.
-5. Ghi thêm một test, quy tắc hoặc runbook giúp tự chẩn đoán sau này.
-6. Đổi người xử lý một việc tương tự ở lần sau, có review phù hợp.
-7. Xem khả năng độc lập đã tăng chưa, không chỉ đếm số giờ mentoring.
+1. Pick one **high-risk area**: few people know it, changes often, or carries heavy data impact.
+2. Pick a small, real task with clear Done criteria.
+3. Pair someone who knows the system with a learner, letting the **learner drive** part of it.
+4. Have the learner **review a related PR** with guidance.
+5. Add a test, rule note, or runbook aiding future self-diagnosis.
+6. Rotate who handles a similar task next time, backed by appropriate review.
+7. Check whether independence actually grew, not just mentoring hours logged.
 
-### Bus factor không phải con số để tự hào
+### Bus Factor Is Not a Trophy Number
 
-“Bus factor” thường dùng như hình ảnh về số người mà sự vắng mặt có thể khiến công việc nghiêm trọng bị dừng. Không cần tính một con số chính xác cho mọi module; điều quan trọng là **nhận diện tri thức và quyền vận hành đang tập trung nguy hiểm**, rồi có kế hoạch giảm rủi ro.
+"Bus factor" is a metaphor for how many people's absence would halt critical work. No exact number needs computing per module; what matters is **identifying dangerously concentrated knowledge and operational permissions**, then planning risk reduction.
 
-Không nên chia sẻ **mật khẩu, token hoặc quyền truy cập vượt vai trò** để làm cho “ai cũng vận hành được”. Kiến thức cần lan tỏa; quyền nhạy cảm vẫn phải theo kiểm soát truy cập và kiểm toán của tổ chức.
+Never share **passwords, tokens, or excessive privileges** just so "anyone can operate." Knowledge should spread; sensitive privileges must still obey organizational access controls and auditing.
 
-## 16. Chọn hình thức truyền kiến thức phù hợp
+## 16. Choosing the Right Knowledge-Transfer Format
 
-| Hình thức | Khi phù hợp | Rủi ro hoặc giới hạn |
+| Format | When Suitable | Risk or Limitation |
 | --- | --- | --- |
-| **Pairing trên story thật** | Cần truyền kỹ năng thao tác, suy luận và hiểu code | Mất hiệu quả nếu người học chỉ quan sát |
-| **PR review với giải thích** | Muốn lan tỏa lý do thay đổi trong chính ngữ cảnh code | Không thay được thực hành triển khai hoặc xử lý sự cố |
-| **Walkthrough kỹ thuật ngắn** | Có quyết định/cấu trúc mới ảnh hưởng nhiều người | Buổi trình bày đơn lẻ có thể nhanh bị quên |
-| **ADR ngắn** | Chọn kiến trúc khó đảo ngược, có đánh đổi đáng ghi | Trở nên lỗi thời nếu không gắn với thay đổi thực |
-| **Runbook + diễn tập** | Hệ thống cần xử lý sự cố và khôi phục | Tài liệu chưa được thử có thể sai ở thời điểm khẩn |
-| **Brown-bag / tech talk** | Giới thiệu khái niệm chung hoặc bài học từ sự cố | Dễ lan man nếu không có ví dụ/tác vụ áp dụng |
-| **Ensemble/mob programming** | Quyết định rủi ro cao hoặc vấn đề cần nhiều kỹ năng | Tốn sự chú ý đồng thời; cần điều phối và giới hạn phạm vi |
-| **Luân phiên người sở hữu công việc** | Giảm một người luôn làm/duyệt cùng module | Cần review, test và onboarding để luân phiên an toàn |
-| **Ghi chép ví dụ nghiệp vụ** | Quy tắc thay đổi, nhiều nhóm có cách hiểu khác | Không thay xác nhận từ người có thẩm quyền nghiệp vụ |
+| **Pairing on real stories** | Transferring hands-on skills, reasoning, and code familiarity | Ineffective if learner only watches |
+| **PR reviews with explanations** | Spreading change rationale directly in code context | Cannot replace deployment or incident-response practice |
+| **Brief technical walkthrough** | New design/decision affecting many people | One-off talks are easily forgotten |
+| **Short ADR** | Hard-to-reverse architectural choices with notable trade-offs | Goes stale if detached from real changes |
+| **Runbook + drill** | Incident handling and recovery readiness | Untested docs may fail during real emergencies |
+| **Brown-bag / tech talk** | Introducing general concepts or postmortem lessons | Easily drifts abstract without concrete tasks |
+| **Ensemble/mob programming** | High-risk decisions or problems needing diverse skills | Consumes simultaneous attention; needs facilitation and bounded scope |
+| **Rotating work ownership** | Breaking single-person module/review monopolies | Needs reviews, tests, and onboarding for safe rotation |
+| **Recording business examples** | Evolving rules with varied interpretations across teams | Does not replace confirmation from business authority |
 
-### Chọn theo loại kiến thức
+### Choosing by Knowledge Type
 
-- **Kiến thức tường minh:** hợp đồng API, cấu hình, sơ đồ, mốc release — có thể ghi tài liệu và kiểm thử.
-- **Kiến thức ngầm:** kinh nghiệm gỡ lỗi, cách đọc log, suy luận về dữ liệu — thường cần pairing, shadowing, diễn tập rồi để người học tự thực hiện.
-- **Kiến thức ra quyết định:** vì sao chọn schema, rủi ro nào được chấp nhận — phù hợp với ADR, review và trao đổi giữa người có trách nhiệm.
+- **Explicit knowledge:** API contracts, configs, diagrams, release steps—can be documented and tested.
+- **Tacit knowledge:** debugging instincts, reading logs, reasoning about data—often needs pairing, shadowing, drills, then solo practice.
+- **Decision knowledge:** why a schema was picked, which risks were accepted—fits ADRs, reviews, and discussions among accountable owners.
 
-Không nên tạo mọi loại tài liệu cho mọi story. Hãy ưu tiên **tri thức có giá trị tái sử dụng, khó suy ra từ code và có rủi ro nếu bị mất**.
+Avoid generating every doc type for every story. Prioritize **reusable knowledge hard to infer from code and risky if lost**.
 
-## 17. Pairing từ xa và review bất đồng bộ
+## 17. Remote Pairing and Asynchronous Review
 
-Các đội phân tán địa điểm hoặc múi giờ cần kết hợp **thời gian đồng bộ hạn chế** với truyền đạt ngữ cảnh rõ.
+Geographically or time-zone distributed teams must combine **limited synchronous overlap** with clear context sharing.
 
-### Pairing từ xa
+### Remote Pairing
 
-- Đảm bảo cả hai thấy cùng phiên bản code, test và kết quả chạy.
-- Chọn công cụ chia sẻ màn hình/điều khiển được tổ chức cho phép, tránh vô tình hiển thị bí mật.
-- Người navigator đọc trước tiêu chí chấp nhận và chuẩn bị câu hỏi; đừng dùng phần lớn thời gian xem tác giả cài môi trường.
-- Đổi vai bằng cơ chế điều khiển có thể kiểm tra và phù hợp khả năng tiếp cận.
-- Ghi lại quyết định ngắn để người khác ở múi giờ khác có thể tiếp tục.
+- Ensure both see the exact same code version, tests, and run outputs.
+- Use organization-approved screen-sharing/control tools, avoiding accidental secret exposure.
+- Navigator reads acceptance criteria and prepares questions beforehand; don't spend most of the slot watching the author configure their environment.
+- Swap roles with verifiable, accessible control handoffs.
+- Record brief decisions so teammates in other time zones can pick up seamlessly.
 
-### Review bất đồng bộ
+### Asynchronous Review
 
-- Tạo PR có **mục đích, phạm vi, bằng chứng kiểm thử**.
-- Chia diff thành commit/lát cắt dễ kiểm tra nếu không làm mất ý nghĩa thay đổi.
-- Xác định **thời gian đáp ứng kỳ vọng** theo rủi ro và năng lực, không coi reviewer phải luôn có mặt.
-- Khi comment qua lại nhiều vòng mà vẫn bất đồng, đề nghị **cuộc trao đổi ngắn** rồi ghi kết luận vào PR.
-- Có cách bàn giao review giữa múi giờ khi việc thực sự cần hoàn tất liên tục.
+- Write PRs with clear **purpose, scope, and verification evidence**.
+- Split diffs into inspectable commits/slices without breaking change coherence.
+- Agree on **expected turnaround windows** per risk and capacity, never expecting reviewers to be constantly on call.
+- When comment threads bounce across rounds without alignment, suggest a **brief live call** and record conclusions back in the PR.
+- Establish cross-timezone review handoffs when work truly needs continuous progress.
 
-### Không để lệch múi giờ trở thành lệch thông tin
+### Do Not Let Time-Zone Gaps Become Information Gaps
 
-Ví dụ một reviewer ở múi giờ khác đặt câu hỏi “Nếu quyền truy cập bị thu hồi thì sao?”. Tác giả nên trả lời kèm test/đặc tả, thay vì chỉ nhắn “đã xử lý” trong một cuộc gọi mà những người sau không nhìn thấy.
+For instance, a reviewer in another timezone asks "What if access is revoked?". The author should reply alongside tests/specs rather than merely saying "handled" on a call others cannot see later.
 
-## 18. Tình huống xuyên suốt: cả đội sửa lỗi tiến độ học
+## 18. End-to-End Scenario: Whole Team Fixes a Study-Progress Bug
 
-### 18.1. Bối cảnh
+### 18.1. Context
 
-Product Goal là giúp học viên **tiếp tục học đáng tin cậy**. Một lỗi được phát hiện:
+The Product Goal is helping learners **resume studying reliably**. A bug is reported:
 
-> Khi học viên đăng nhập trên máy đã dùng bởi tài khoản khác, giao diện có lúc hiển thị bài học gần nhất của người dùng trước.
+> When a learner logs in on a machine previously used by another account, the UI occasionally displays the previous user's latest lesson.
 
-Lỗi liên quan **quyền riêng tư và phân quyền**, vì vậy phải xử lý theo mức nghiêm trọng và chính sách sự cố áp dụng.
+This involves **privacy and authorization**, so it must follow appropriate severity and incident policies.
 
-### 18.2. Trước khi code
+### 18.2. Before Coding
 
-Product Owner/người có thẩm quyền nghiệp vụ xác nhận:
+The Product Owner / authorized business owner confirms:
 
-- Tài khoản B không được thấy tiến độ riêng của A.
-- Khi không có tiến độ hợp lệ, ứng dụng hiển thị trạng thái phù hợp.
-- Nếu chưa thể xác minh danh tính/quyền, không hiển thị dữ liệu từ bộ nhớ đệm của tài khoản trước.
+- Account B must never see A's private progress.
+- When no valid progress exists, the app shows an appropriate state.
+- Until identity/permissions are verified, never show cached data from a previous account.
 
-Developer A biết luồng tiến độ, Developer B hiểu bộ nhớ đệm và phiên đăng nhập, Tester C chuẩn bị các trường hợp kiểm chứng.
+Developer A knows the progress flow, Developer B understands caching and login sessions, and Tester C prepares verification cases.
 
-### 18.3. Pair để phát hiện giả định
+### 18.3. Pairing to Expose Assumptions
 
-Trong phiên pair:
+In a pairing session:
 
-1. Driver viết test cho tình huống đổi tài khoản trên cùng thiết bị.
-2. Navigator nhận ra cache đang dùng khóa chỉ theo **deviceId**, không theo danh tính có thẩm quyền.
-3. Hai người kiểm tra cách phân quyền ở phía server và chính sách vô hiệu hóa cache khi đổi tài khoản.
-4. Họ điều chỉnh phạm vi sửa, chạy unit/integration test và ghi giả định còn mở về thời điểm hết phiên.
+1. Driver writes a test for switching accounts on the same device.
+2. Navigator notices the cache keys solely by **deviceId**, not authenticated identity.
+3. Both check server-side permission enforcement and cache-invalidation policy upon account switch.
+4. They refine fix scope, run unit/integration tests, and note open assumptions about session expiry.
 
-### 18.4. Review theo rủi ro
+### 18.4. Risk-Based Review
 
-PR được gửi với:
+The PR includes:
 
-- Mô tả cách tái hiện lỗi.
-- Test A → đăng xuất → B → không thấy dữ liệu A.
-- Thay đổi cache/luồng xác thực.
-- Phân tích ảnh hưởng đến ứng dụng cũ và cách rollback.
-- Tình trạng CI và kiểm thử tích hợp.
+- Steps to reproduce the bug.
+- Test for A → sign out → B → A's data never visible.
+- Cache/auth-flow updates.
+- Compatibility analysis for older clients and rollback plan.
+- CI and integration test status.
 
-Reviewer độc lập hỏi thêm:
+An independent reviewer further asks:
 
-> “Nếu request đọc tiến độ của A đang chạy khi B vừa đăng nhập, response đến muộn có thể lại ghi vào cache của B không? Chúng ta đã test race condition này chưa?”
+> "If A's progress-read request is in flight right as B logs in, could a late response write into B's cache? Have we tested that race condition?"
 
-Đội phát hiện một trường hợp cạnh tranh chưa được tính đến và bổ sung cách kiểm soát phiên/phiên bản theo thiết kế phù hợp.
+The team catches an unconsidered race condition and adds session/version checks per suitable design.
 
-### 18.5. Chia sẻ kiến thức sau khắc phục
+### 18.5. Knowledge Sharing After Remediation
 
-Đội cập nhật:
+The team updates:
 
-- Test hồi quy về **đổi tài khoản và response đến muộn**.
-- Quy tắc cache được phân vùng theo danh tính/phiên và nguyên nhân của quyết định.
-- Runbook nếu lỗi lặp lại, cách quan sát log mà không lộ dữ liệu.
-- Một walkthrough ngắn về điểm tích hợp của cache với cơ chế xác thực.
+- Regression tests for **account switching and late responses**.
+- Cache-partitioning rule by identity/session and rationale behind it.
+- Runbook if symptoms recur and how to inspect logs safely without exposing data.
+- A brief walkthrough on how caching integrates with authentication.
 
-Ở lần thay đổi sau, Developer D có thể tự tái hiện và sửa một lỗi liên quan, được review bởi B. Đó là tín hiệu **kiến thức đã được chuyển thành năng lực thực hành**, không chỉ thành tài liệu.
+On a subsequent change, Developer D independently reproduces and fixes a related bug, reviewed by B. That signals **knowledge turned into practical capability**, not just static documents.
 
-### 18.6. Điều gì có thể đánh giá?
+### 18.6. What Can Be Evaluated?
 
-Không cần gán công lao “hai người ngồi cùng nên giảm 40% lỗi” khi không có dữ liệu đủ tin cậy. Đội có thể quan sát:
+Do not claim "two people sitting together cut bugs by 40%" without reliable evidence. Instead, observe:
 
-- Lỗi hồi quy cùng loại có còn xuất hiện?
-- Thời gian từ lúc bắt đầu sửa đến khi đạt DoD có thay đổi?
-- Người ngoài A/B có thể hiểu và review module không?
-- Review có phát hiện vấn đề mới sớm hay chỉ lặp lại điều đã thảo luận?
-- Có phải đợi duy nhất một chuyên gia để xử lý sự cố hoặc phát hành không?
+- Do regressions of the same class still recur?
+- Did elapsed time from starting fixes to DoD shift?
+- Can people besides A/B understand and review the module?
+- Do reviews catch fresh issues early or merely repeat already-discussed points?
+- Must the team wait on a single expert to handle incidents or releases?
 
-## 19. Kết hợp trong Sprint, Kanban và luồng kỹ thuật XP
+## 19. Integrating Within Sprints, Kanban, and XP Flows
 
-### Trong Scrum
+### In Scrum
 
-Scrum Team có Product Owner, Scrum Master và Developers; Developers chịu trách nhiệm tạo **Increment đáp ứng Definition of Done**. Pairing, review và chia sẻ kiến thức **không phải sự kiện Scrum bắt buộc riêng**, nhưng có thể hỗ trợ các trách nhiệm:
+A Scrum Team comprises a Product Owner, Scrum Master, and Developers; Developers are accountable for creating an **Increment meeting the Definition of Done**. Pairing, reviews, and knowledge sharing **are not separate mandatory Scrum events**, yet support accountabilities:
 
-- **Sprint Planning:** Nhìn thấy năng lực và rủi ro tri thức tập trung; chọn lát cắt có thể hoàn thành.
-- **Daily Scrum:** Developers phối hợp khi một item khó hoặc bị chặn; pair để xử lý việc đe dọa Sprint Goal.
-- **Trong Sprint:** Code review và CI giúp giữ Increment tích hợp; không hạ DoD để kịp danh sách item.
-- **Sprint Review:** Cho thấy sản phẩm thực sự đã đáp ứng DoD và học hỏi phản hồi khách hàng.
-- **Sprint Retrospective:** Xem tình trạng review chờ lâu, lỗi lặp lại hoặc module chỉ một người hiểu; chọn một thử nghiệm cải tiến.
+- **Sprint Planning:** Spot capacity and concentrated-knowledge risks; pick completable slices.
+- **Daily Scrum:** Developers coordinate on tricky or blocked items; pair to resolve Sprint Goal threats.
+- **During the Sprint:** Code reviews and CI keep Increments integrated; never lower DoD to meet item counts.
+- **Sprint Review:** Present a product genuinely meeting DoD and learn from customer feedback.
+- **Sprint Retrospective:** Inspect long review waits, recurring bugs, or single-expert modules; pick an improvement experiment.
 
-### Trong Kanban
+### In Kanban
 
-Pairing và review là **hoạt động bên trong workflow**. Nếu cột Review bị nghẽn, đội có thể điều chỉnh WIP, dành năng lực review, pair để giải quyết nhanh thay vì mở thêm việc.
+Pairing and reviews are **activities inside the workflow**. If the Review column clogs, adjust WIP, dedicate review capacity, or pair to clear items instead of pulling new work.
 
-Quan sát:
+Watch:
 
-- **WIP:** bao nhiêu item đã bắt đầu chưa Done?
-- **Throughput:** bao nhiêu item hoàn tất trong một kỳ?
-- **Cycle time:** item hoàn tất mất bao lâu từ mốc bắt đầu?
-- **Work item age:** item đang mở đã chờ bao lâu?
+- **WIP:** how many items started yet not Done?
+- **Throughput:** how many items completed per period?
+- **Cycle time:** how long completed items take from start?
+- **Work item age:** how long open items have waited?
 
-Thử nghiệm pairing/review cần nhìn **kết quả hệ thống**, không chỉ thời gian từng người ngồi trước màn hình.
+Experiments with pairing/review must look at **system outcomes**, not just hours people spend at screens.
 
-### Với XP
+### With XP
 
-Pair programming thường được xem như một thực hành nổi bật của XP, hỗ trợ **collective code ownership, TDD, refactoring và tích hợp liên tục**. Kết hợp tốt giúp code dễ thay đổi và giảm rủi ro phụ thuộc một người; cần kiểm chứng tác động với sản phẩm cụ thể.
+Pair programming is a hallmark XP practice supporting **collective code ownership, TDD, refactoring, and continuous integration**. Combined well, they keep code changeable and cut single-person bottlenecks; verify impact on the concrete product.
 
-## 20. Đo hiệu quả mà không tối ưu sai chỉ số
+## 20. Measuring Effectiveness Without Optimizing the Wrong Metric
 
-### Các nhóm tín hiệu nên cân bằng
+### Balanced Signal Groups
 
-| Nhóm | Chỉ số/tín hiệu ví dụ | Giới hạn khi diễn giải |
+| Group | Example Metrics / Signals | Interpretation Limits |
 | --- | --- | --- |
-| **Dòng công việc** | Thời gian chờ review, cycle time, work item age, throughput | Có thể thay đổi do loại item, môi trường, phụ thuộc, cách chia story |
-| **Chất lượng** | Lỗi production, lỗi hồi quy, mức độ nghiêm trọng, thời gian khôi phục | Số lỗi ít trong mẫu nhỏ không chứng minh an toàn tuyệt đối |
-| **Kiến thức** | Số người có thể tự sửa/review module, khả năng trực vận hành, chất lượng runbook/test | Không nên ép mọi người đạt cùng mức hoặc biến thành xếp hạng |
-| **Hợp tác** | Mức chủ động hỏi, chất lượng comment, thời gian giải quyết bất đồng | Khó đo bằng một con số; khảo sát cần tránh gây áp lực |
-| **Giá trị sản phẩm** | Hành vi người dùng, thời gian tìm lại bài, tỷ lệ lỗi tiến độ | Outcome bị chi phối bởi nhiều yếu tố ngoài code |
-| **Bền vững** | Khối lượng overtime, mức gián đoạn, khả năng tập trung và phản hồi đội | Tăng throughput do làm thêm giờ không phải cải tiến bền vững |
+| **Workflow** | Review wait time, cycle time, work item age, throughput | Can shift due to item mix, environment, dependencies, story slicing |
+| **Quality** | Production defects, regressions, severity, recovery time | Few bugs in a small sample do not prove total safety |
+| **Knowledge** | People able to fix/review modules, on-call readiness, test/runbook quality | Never force everyone to identical levels or turn into rankings |
+| **Collaboration** | Proactiveness asking questions, comment quality, disagreement resolution time | Hard to capture in one number; surveys must avoid pressure |
+| **Product value** | User behavior, time to resume lessons, progress-error rates | Outcomes depend on many factors outside code |
+| **Sustainability** | Overtime volume, interruptions, focus and team responsiveness | Boosting throughput via overtime is not sustainable improvement |
 
-### Không dùng các thước đo dễ tạo động cơ sai
+### Avoid Metrics That Create Perverse Incentives
 
-- **Số giờ pair** không chứng minh kiến thức đã lan tỏa.
-- **Số comment review** không chứng minh phát hiện được rủi ro quan trọng.
-- **Số PR được approve** không đo chất lượng độc lập.
-- **Số dòng code** không đo đóng góp của driver hay navigator.
-- **Số reviewer** nhiều hơn không tự động đồng nghĩa an toàn hơn; có thể làm trách nhiệm mờ đi.
+- **Pairing hours** do not prove knowledge spread.
+- **Review comment counts** do not prove major risks were caught.
+- **Approved PR counts** do not measure independent review quality.
+- **Lines of code** do not measure driver or navigator contributions.
+- **More reviewers** do not automatically improve safety; they can dilute accountability.
 
-Một cải tiến có giá trị khi có **phản hồi sớm hơn, chất lượng không giảm, ít việc bị chặn vì tri thức tập trung, và đội giao được Increment hữu ích**.
+An improvement adds value when **feedback arrives earlier, quality holds steady, fewer items stall on knowledge silos, and the team delivers useful Increments**.
 
-## 21. Thiết kế thử nghiệm kết hợp ba thực hành
+## 21. Designing an Experiment Combining All Three Practices
 
-### Giả thuyết
+### Hypothesis
 
-> “Nếu các story có rủi ro nghiệp vụ cao được pairing sớm, PR được chia nhỏ và review theo rủi ro, sau đó quyết định quan trọng được ghi lại trong test/ADR ngắn, thì thời gian chờ review và lỗi làm lại có thể giảm, đồng thời tăng số người tự hỗ trợ module.”
+> "If high-business-risk stories get early pairing, PRs stay small and reviewed by risk, and key decisions are recorded in tests/short ADRs, then review wait times and rework bugs can drop while more members independently support the module."
 
-### Bối cảnh dữ liệu trước thử (giả định)
+### Hypothetical Pre-Trial Data Context
 
-Trong bốn tuần:
+Over four weeks:
 
-- 18 PBI/bug hoàn thành.
-- Một số PR chờ review lâu hơn thời gian code thực tế.
-- Hai thay đổi bị mở lại do thiếu quy tắc phân quyền.
-- Chỉ một người có thể tự sửa lỗi ở module tiến độ.
+- 18 PBIs/bugs completed.
+- Several PRs waited in review longer than actual coding time.
+- Two changes reopened due to missing authorization rules.
+- Only one person could safely fix bugs in the progress module.
 
-Không nên chỉ dựa vào các số này để kết luận pairing là giải pháp duy nhất; có thể còn vấn đề môi trường CI, cách xếp backlog hoặc phụ thuộc đội khác.
+Do not conclude from these numbers alone that pairing is the sole fix; CI environments, backlog ordering, or cross-team dependencies could also play roles.
 
-### Thử trong bốn tuần tiếp theo
+### Four-Week Trial Protocol
 
-| Thành phần | Quy ước thử |
+| Element | Trial Agreement |
 | --- | --- |
-| **Đối tượng** | Story thay đổi quyền truy cập, dữ liệu tiến độ hoặc hợp đồng API; các việc khác theo chính sách thông thường |
-| **Pairing** | Ghép hai góc nhìn khác nhau trong đoạn có rủi ro cao, đổi vai, chốt test/giả định |
-| **Code review** | PR có lý do, phạm vi, test và vùng rủi ro; reviewer theo chuyên môn và yêu cầu độc lập của tổ chức |
-| **Chia sẻ kiến thức** | Cập nhật ít nhất một test/decision note/runbook khi xuất hiện quy tắc hoặc quyết định tái sử dụng |
-| **Flow** | Quan sát thời gian chờ review, cycle time và tuổi item bị chặn |
-| **Quality guardrail** | Không tăng lỗi dữ liệu nghiêm trọng, không hạ DoD hoặc giảm kiểm thử bắt buộc |
-| **Knowledge signal** | Kiểm tra xem người thứ hai có tự chạy test, tái hiện lỗi và review thay đổi liên quan được không |
-| **Điểm xem lại** | Sau bốn tuần hoặc sau đủ số item liên quan để có nhận định sơ bộ |
+| **Target scope** | Stories altering access permissions, progress data, or API contracts; other work follows routine policy |
+| **Pairing** | Pair two distinct perspectives on high-risk sections, swap roles, lock tests/assumptions |
+| **Code review** | PRs include rationale, scope, tests, and risk spots; reviewers fit expertise and org independence rules |
+| **Knowledge sharing** | Update at least one test/decision note/runbook whenever reusable rules or decisions emerge |
+| **Flow** | Track review wait times, cycle time, and age of blocked items |
+| **Quality guardrail** | Zero rise in severe data bugs, never lower DoD or drop mandatory tests |
+| **Knowledge signal** | Check whether a second member can run tests, reproduce bugs, and review related edits solo |
+| **Review milestone** | After four weeks or enough relevant items for preliminary insight |
 
-### Khi đánh giá
+### When Evaluating
 
-Hỏi:
+Ask:
 
-1. Review có phản hồi nhanh hơn không? Có đổi cách đếm item/PR hay loại công việc không?
-2. Những lỗi quan trọng có được phát hiện **trước khi merge** hơn không?
-3. Pairing có giúp người ít biết module tự thực hiện bước tiếp theo không?
-4. Có tăng quá nhiều thời gian phối hợp hoặc làm thành viên kiệt sức không?
-5. Các tác động tích cực có thể do CI được cải thiện hoặc phụ thuộc được gỡ cùng kỳ không?
-6. Nên giữ, giảm phạm vi, thay đổi cặp người hoặc chuyển một số nội dung sang review bất đồng bộ?
+1. Did review feedback speed up? Did item/PR counting rules or work mix shift?
+2. Were more critical defects caught **before merge**?
+3. Did pairing help members less familiar with the module take the next step solo?
+4. Did coordination overhead spike or exhaust team members?
+5. Could positive gains stem from simultaneous CI upgrades or cleared dependencies?
+6. Should we keep, narrow scope, rotate pairs, or move some content to async review?
 
-**Thử nghiệm trước/sau trên một đội không tự chứng minh quan hệ nhân quả.** Nó tạo bằng chứng thực tế để tiếp tục học, miễn bối cảnh và giới hạn được ghi rõ.
+**Before/after trials on one team do not prove causality.** They yield practical evidence to keep learning, provided context and limits are stated clearly.
 
-## 22. Những sai lầm thường gặp
+## 22. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 | --- | --- | --- |
-| **Pairing là senior gõ, junior nhìn.** | Tri thức không được thực hành, phụ thuộc cá nhân còn nguyên | Cho người học driver, đổi vai và hỏi ý định |
-| **Bắt buộc pair mọi task bất kể độ rủi ro** | Tốn chú ý, giảm tính linh hoạt | Chọn pairing theo loại việc, rủi ro và mục tiêu học |
-| **Pairing thay mọi kiểm tra độc lập** | Bỏ sót nghĩa vụ review hoặc rủi ro góc nhìn chung | Giữ chính sách review/approval cần thiết |
-| **Reviewer chỉ sửa style và sở thích cá nhân** | Chậm merge, bỏ qua tính đúng đắn | Dùng formatter, ưu tiên bảo mật, dữ liệu, behavior |
-| **Comment công kích tác giả** | Giảm an toàn khi phát biểu, dễ che lỗi | Viết comment theo tình huống–hậu quả–đề xuất |
-| **Approve ngay vì đã tin người viết** | Thiếu kiểm tra vùng rủi ro | Nêu phạm vi review, dựa trên test và thay đổi thực |
-| **PR quá lớn rồi giao cho một reviewer** | Hàng chờ tăng, khó phát hiện lỗi | Chia lát cắt và có hướng dẫn review phần quan trọng |
-| **Mọi PR phải chờ một chuyên gia duy nhất** | Điểm nghẽn và bus factor thấp | Rotation, pairing, đào tạo reviewer dự phòng |
-| **Chia sẻ kiến thức bằng buổi nói chuyện không có thực hành** | Người nghe vẫn không tự sửa được | Cho người học chạy test, xử lý item thật có hỗ trợ |
-| **Ghi tài liệu nhưng không cập nhật khi đổi code** | Kiến thức lỗi thời gây rủi ro | Gắn tài liệu/test/runbook với thay đổi liên quan |
-| **Truyền quyền truy cập nhạy cảm để ai cũng làm được** | Rủi ro bảo mật và kiểm toán | Chia sẻ cách làm, giữ phân quyền theo vai trò |
-| **Đo bằng số comment hoặc giờ pair** | Khuyến khích hoạt động hình thức | Đo năng lực, chất lượng, flow và outcome |
-| **Bỏ test để PR được duyệt nhanh** | Tăng lỗi, làm lại và nguy cơ dữ liệu | Giữ DoD, CI và kiểm thử theo rủi ro |
-| **Quá nhiều reviewer không rõ người chịu quyết định** | Review kéo dài, trách nhiệm mơ hồ | Chọn reviewer có vai trò phù hợp, chính sách approve rõ |
-| **Không thảo luận lại khi review tranh cãi kéo dài** | Vòng comment vô tận | Trao đổi đồng bộ ngắn rồi ghi quyết định |
-| **Tài liệu hóa mọi chi tiết nhỏ** | Nợ tài liệu, khó tìm nội dung quan trọng | Ưu tiên tri thức tái sử dụng, hợp đồng và quyết định khó suy từ code |
+| **Pairing means senior types, junior watches.** | Knowledge is not practiced; individual dependency stays | Let learners drive, swap roles, ask intent |
+| **Forcing pairing on every task regardless of risk** | Drains focus, reduces flexibility | Select pairing by work type, risk, and learning goal |
+| **Pairing replaces all independent checks** | Misses review duties or shared-blindspot risks | Keep required review/approval policies |
+| **Reviewers focus solely on style and personal taste** | Slows merges, misses correctness | Automate formatting; prioritize security, data, behavior |
+| **Comments attack the author** | Erodes psychological safety, hides bugs | Write comments via scenario–consequence–suggestion |
+| **Rubber-stamp approving out of trust** | Skips checking risky areas | State review scope; verify against tests and real diffs |
+| **Huge PRs assigned to one reviewer** | Queues grow, bugs slip past | Slice smaller and highlight high-risk spots |
+| **Every PR waits on one sole expert** | Bottleneck and low bus factor | Rotate, pair, train backup reviewers |
+| **Knowledge sharing via talks with zero hands-on work** | Listeners still cannot fix bugs solo | Have learners run tests and handle real items with support |
+| **Writing docs without updating on code changes** | Stale knowledge creates risk | Tie docs/tests/runbooks to code changes |
+| **Sharing sensitive credentials so anyone can run things** | Security and audit risks | Share how-to knowledge; keep role-based permissions |
+| **Measuring comment counts or pairing hours** | Encourages ceremonial activity | Measure capability, quality, flow, and outcomes |
+| **Dropping tests so PRs approve faster** | More bugs, rework, and data hazards | Uphold DoD, CI, and risk-based testing |
+| **Too many reviewers with unclear decision authority** | Drawn-out reviews, fuzzy ownership | Pick qualified reviewers and explicit approval rules |
+| **Failing to talk live during prolonged review debates** | Endless comment ping-pong | Hold a brief sync call and log decisions |
+| **Documenting every trivial detail** | Doc debt, hard to find key info | Prioritize reusable knowledge, contracts, and non-obvious decisions |
 
-## 23. Bộ thực hành gợi ý cho một đội
+## 23. Recommended Starter Practice Set for a Team
 
-Một đội muốn bắt đầu không cần ban hành hàng chục quy định. Có thể thử bộ tối thiểu:
+A team starting out does not need dozens of policies. Try a minimal set:
 
-### Trước khi bắt đầu story rủi ro
+### Before Starting a Risky Story
 
-- Có ví dụ nghiệp vụ, tiêu chí chấp nhận, nguồn dữ liệu đáng tin và DoD.
-- Chỉ rõ phần nào sẽ **pair**, phần nào cần reviewer chuyên môn hoặc phê duyệt độc lập.
-- Nhìn rủi ro dependency, migration và lỗi khó đảo ngược.
+- Have business examples, acceptance criteria, trusted data sources, and DoD.
+- Identify which parts need **pairing**, and which need specialist reviewers or independent approval.
+- Check dependency, migration, and hard-to-reverse error risks.
 
-### Trong khi thực hiện
+### During Implementation
 
-- Pair ở đoạn không chắc chắn hoặc ảnh hưởng dữ liệu; đổi vai để hai người đều hiểu.
-- Viết/chạy test nhỏ, tích hợp thường xuyên, không chờ cuối Sprint mới merge.
-- Khi gặp quy tắc mới, xác nhận với người có thẩm quyền thay vì đoán.
-- Tránh mở quá nhiều PR dang dở; ưu tiên hoàn tất lát cắt đang tiến tới Done.
+- Pair on uncertain or data-critical sections; swap roles so both understand.
+- Write/run small tests and integrate often; never wait until Sprint end to merge.
+- When new rules emerge, verify with authorized owners instead of guessing.
+- Avoid piling up open PRs; prioritize finishing active slices toward Done.
 
-### Trước khi merge
+### Before Merging
 
-- Tác giả đọc lại diff, mô tả why/what/test/risk phù hợp.
-- Reviewer đánh giá hành vi, rủi ro, test, tương thích và chất lượng.
-- Các comment bắt buộc đã được xử lý hoặc có quyết định được ghi lại.
-- CI và yêu cầu approve/DoD liên quan đạt; không có lỗ hổng bị che dưới nhãn “đã pair”.
+- Author self-reviews diff and states why/what/tests/risks clearly.
+- Reviewer evaluates behavior, risks, tests, compatibility, and quality.
+- Mandatory comments are resolved or have recorded decisions.
+- CI and required approvals/DoD pass; never mask gaps under "we paired."
 
-### Sau khi có Increment
+### After Producing an Increment
 
-- Chia sẻ quyết định đáng nhớ dưới dạng **test, ADR hoặc runbook** ngắn.
-- Người mới có cơ hội tự xử lý một thay đổi liên quan với review phù hợp.
-- Tại Retrospective/flow review, xem thời gian chờ, lỗi làm lại và tri thức tập trung.
+- Capture memorable decisions in short **tests, ADRs, or runbooks**.
+- Give newcomers chances to handle related edits solo with proper review.
+- At Retrospective/flow reviews, inspect wait times, rework bugs, and knowledge silos.
 
-**Ưu tiên đơn giản và có mục đích**: mỗi thực hành phải giải quyết một loại rủi ro hoặc điểm nghẽn cụ thể.
+**Favor simplicity and purpose**: each practice should address a concrete risk or bottleneck.
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-### Bài tập 1 — Chọn hình thức cộng tác
+### Exercise 1 — Choosing Collaboration Formats
 
-Đội có bốn hạng mục:
+A team has four items:
 
-1. Sửa một lỗi chính tả trong hướng dẫn người dùng đã có tiêu chuẩn rõ.
-2. Thay logic phân quyền khi học viên đổi tài khoản trên cùng thiết bị.
-3. Di chuyển dữ liệu tiến độ sang schema mới có ảnh hưởng client cũ.
-4. Onboard developer mới vào module chỉ một chuyên gia hiểu.
+1. Fix a typo in user docs where standards are already clear.
+2. Update authorization logic when learners switch accounts on the same device.
+3. Migrate progress data to a new schema affecting legacy clients.
+4. Onboard a new developer onto a module understood by only one expert.
 
-**Yêu cầu:** Với từng hạng mục, chọn pairing, review bất đồng bộ, walkthrough, mentoring hoặc kết hợp; giải thích theo **mức rủi ro và mục tiêu học hỏi**.
+**Task:** For each item, choose pairing, async review, walkthrough, mentoring, or a blend; justify by **risk level and learning goal**.
 
-**Gợi ý:** (2) và (3) thường đáng có trao đổi trực tiếp và kiểm tra độc lập; (4) cần người mới thực hành; (1) có thể đủ review rất nhẹ/automation theo chính sách.
+**Hint:** (2) and (3) usually warrant live collaboration and independent verification; (4) needs hands-on learner practice; (1) may need only very light review/automation per policy.
 
-### Bài tập 2 — Thực hành driver–navigator
+### Exercise 2 — Practicing Driver–Navigator
 
-Chọn một hàm đang xử lý tiến độ học. Trong một phiên ngắn:
+Pick a function currently handling study progress. In a short session:
 
-1. Driver viết test cho tài khoản không được truy cập tiến độ của người khác.
-2. Navigator đặt câu hỏi về dữ liệu, trường hợp biên và quyền phía server.
-3. Đổi vai sau một vòng test.
-4. Refactor tên hoặc cấu trúc nhỏ, chạy test lại.
-5. Ghi một câu trả lời: **người thứ hai đã học được điều gì có thể tự làm lần sau?**
+1. Driver writes a test ensuring accounts cannot access someone else's progress.
+2. Navigator asks questions about data, boundary cases, and server-side permissions.
+3. Swap roles after one test cycle.
+4. Refactor naming or small structure and rerun tests.
+5. Write one sentence answering: **what did the second person learn to do solo next time?**
 
-**Tiêu chí:** Cả hai thực sự tham gia, test phản ánh rủi ro và không sử dụng phiên pair để kiểm soát hoặc chấm điểm cá nhân.
+**Criteria:** Both genuinely engage, tests reflect real risks, and the session is never used to control or grade individuals.
 
-### Bài tập 3 — Viết comment PR
+### Exercise 3 — Writing PR Comments
 
-PR có đoạn code:
+A PR contains:
 
 ~~~java
 Optional<Progress> latest(List<Progress> progress) {
@@ -821,91 +821,91 @@ Optional<Progress> latest(List<Progress> progress) {
 }
 ~~~
 
-**Yêu cầu:** Viết ba comment review:
+**Task:** Write three review comments:
 
-- Một **blocker** về quyền truy cập.
-- Một **question** về trường hợp hai bản ghi có cùng thời điểm.
-- Một **suggestion** về tên hàm hoặc cách test.
+- One **blocker** regarding access permissions.
+- One **question** regarding two records sharing the exact same timestamp.
+- One **suggestion** on method naming or testing.
 
-**Gợi ý:** Nêu tình huống và hậu quả, đừng chỉ nói “sai” hoặc “viết lại”. Không tự quyết quy tắc nghiệp vụ chưa được xác nhận.
+**Hint:** State scenario and consequence; never say just "wrong" or "rewrite." Never invent unconfirmed business rules.
 
-### Bài tập 4 — Chuẩn bị một PR dễ review
+### Exercise 4 — Preparing a Review-Friendly PR
 
-Story: “Chỉ hiển thị bài gần nhất còn quyền truy cập.” Hãy viết mô tả PR tối đa 250 từ gồm mục đích, phạm vi, phần không gồm, thay đổi chính, cách kiểm thử và vùng rủi ro muốn reviewer tập trung.
+Story: "Only show the latest lesson still accessible." Write a PR description of at most 250 words covering purpose, scope, exclusions, key changes, verification, and risk spots for reviewers to focus on.
 
-**Gợi ý:** Reviewer cần biết vì sao thay đổi được làm và điều gì có thể gây hại, không cần đọc mọi dòng để đoán Product Goal.
+**Hint:** Reviewers need to know why the change exists and what could break, without reading every line to guess the Product Goal.
 
-### Bài tập 5 — Giảm hàng chờ review
+### Exercise 5 — Shrinking Review Queues
 
-Trong hai tuần, đội có 11 PR mở, 7 PR chờ review quá hai ngày làm việc, hai reviewer có nhiều việc vận hành và PR trung bình khá lớn. Đội vẫn tiếp tục bắt đầu story mới.
+Over two weeks, a team has 11 open PRs, 7 waiting in review over two working days, two overloaded reviewers with operational duties, and relatively large average PRs. The team still keeps starting new stories.
 
-**Yêu cầu:** Viết giả thuyết về điểm nghẽn và một thử nghiệm kéo dài hai tuần. Chỉ rõ WIP, cách hỗ trợ review, chỉ số flow và guardrail chất lượng.
+**Task:** State a bottleneck hypothesis and design a two-week experiment. Specify WIP limits, review support, flow metrics, and quality guardrails.
 
-**Gợi ý:** Đo tuổi PR, cycle time item và lỗi; đừng đặt mục tiêu chỉ “approve nhiều hơn” nếu rủi ro bị bỏ qua.
+**Hint:** Measure PR age, item cycle time, and bugs; never target "approve faster" if risks get skipped.
 
-### Bài tập 6 — Ma trận kiến thức và bus factor
+### Exercise 6 — Knowledge Matrix and Bus Factor
 
-Một đội có một developer duy nhất biết cách sửa API tiến độ và một người duy nhất biết pipeline release.
+A team has one developer who knows the progress API and one person who knows the release pipeline.
 
-**Yêu cầu:** Lập kế hoạch bốn tuần để có người dự phòng thực hành được cả hai khu vực. Bao gồm pairing, review chéo, một thay đổi thật có test, runbook và một lần diễn tập an toàn.
+**Task:** Draft a four-week plan to establish practiced backups for both areas. Include pairing, cross-reviews, one real tested change, runbooks, and a safe drill.
 
-**Gợi ý:** Chỉ xem thành công khi người học có thể giải thích, thực hiện và được review phù hợp; không trao thêm quyền truy cập nhạy cảm ngoài chính sách.
+**Hint:** Count success only when learners can explain, execute, and pass reviews—never grant sensitive privileges outside policy.
 
-### Bài tập 7 — Khi pairing và review phát hiện hai vấn đề khác nhau
+### Exercise 7 — When Pairing and Review Catch Two Different Issues
 
-Trong phiên pair, đội phát hiện thiếu xử lý request gửi lại. Trong code review, người thứ ba phát hiện API đối tác có thể trả response muộn sau khi đổi tài khoản.
+During pairing, the pair catches missing handling for resent requests. During code review, a third person spots that a partner API can return late responses after an account switch.
 
-**Yêu cầu:** Phân biệt hai cơ chế phản hồi, đề xuất test và nơi lưu tri thức để tránh lỗi lặp lại. Giải thích vì sao không thể nói “đã pair nên reviewer không cần xem”.
+**Task:** Contrast the two feedback mechanisms, propose tests and where to store knowledge to prevent recurrence. Explain why you cannot say "we paired so no reviewer needs to look."
 
-### Bài tập 8 — Đánh giá thử nghiệm trước/sau
+### Exercise 8 — Evaluating a Before/After Trial
 
-Trước thử: nhiều PR chờ review và chỉ một người hiểu module dữ liệu. Sau bốn tuần áp dụng pairing chọn lọc và PR nhỏ hơn, tuổi PR giảm, nhưng cùng kỳ đội cũng nâng cấp CI và có ít yêu cầu mới hơn.
+Before trial: many PRs waited for review and only one person knew the data module. After four weeks of selective pairing and smaller PRs, PR age dropped, yet simultaneously the team upgraded CI and received fewer new requests.
 
-**Yêu cầu:** Viết kết luận khoảng 150–200 từ, tách **quan sát thực tế**, **nguyên nhân chưa thể khẳng định**, **tín hiệu chất lượng** và **bước thử tiếp theo**.
+**Task:** Write a 150–200 word conclusion separating **observed facts**, **unproven causes**, **quality signals**, and **next trial steps**.
 
-**Gợi ý:** Không gán toàn bộ hiệu quả cho pairing; nhìn loại công việc, pipeline, reviewer và mức độ độc lập của thành viên.
+**Hint:** Do not attribute all gains solely to pairing; factor in work types, pipeline speed, reviewers, and member independence.
 
-### Bài tập 9 — Mô phỏng review phân quyền
+### Exercise 9 — Simulating an Authorization Review
 
-Nhóm ba người đóng vai tác giả PR, reviewer và người phụ trách sản phẩm/test. Cho tình huống “Tài khoản B mở trang chủ trên thiết bị trước đó được A dùng”.
+Three people role-play PR author, reviewer, and product/testing lead. Scenario: "Account B opens the home page on a device previously used by A."
 
-**Yêu cầu:** Tạo ba acceptance scenarios, hai câu hỏi review rủi ro cao, một kế hoạch kiểm thử tích hợp và một đoạn tài liệu ngắn giải thích quyết định cache/phiên đăng nhập.
+**Task:** Produce three acceptance scenarios, two high-risk review questions, an integration test plan, and a short doc note explaining the cache/session decision.
 
-**Tiêu chí:** Cần chứng minh được dữ liệu A không lộ cho B, xử lý response đến muộn, và chỉ gọi Increment Done khi đáp ứng chất lượng.
+**Criteria:** Must prove A's data never leaks to B, handle late responses, and mark the Increment Done only when quality standards are met.
 
-## 25. Checklist kết hợp pairing, review và chia sẻ kiến thức
+## 25. Checklist for Combining Pairing, Review, and Knowledge Sharing
 
-- [ ] Mỗi thay đổi có **kết quả người dùng hoặc rủi ro sản phẩm** rõ?
-- [ ] Đã xác định phần nào cần pairing và **vì sao**, thay vì áp dụng máy móc?
-- [ ] Driver và navigator đều tham gia và có cơ hội đổi vai?
-- [ ] Những giả định hoặc quy tắc nghiệp vụ mới được xác nhận đúng người có thẩm quyền?
-- [ ] Có test kiểm chứng hành vi quan trọng và lỗi biên?
-- [ ] Pairing không được dùng để kiểm soát, chấm điểm hoặc gây áp lực cá nhân?
-- [ ] PR có mục đích, phạm vi, test và vùng rủi ro đủ rõ để review?
-- [ ] Reviewer tập trung vào **tính đúng, dữ liệu, bảo mật, tương thích và DoD** trước style?
-- [ ] Comment nêu tình huống, hậu quả và mức độ bắt buộc, không công kích tác giả?
-- [ ] Những comment có thể tự động hóa đã được chuyển sang linter/formatter khi thích hợp?
-- [ ] Khi review bất đồng kéo dài, có cách trao đổi trực tiếp và ghi lại quyết định?
-- [ ] Các yêu cầu **review độc lập, code owner, kiểm toán hoặc phê duyệt** vẫn được tôn trọng?
-- [ ] Đã xét tác động tới CI, test tích hợp, vận hành, rollout/rollback nếu liên quan?
-- [ ] Những quyết định có giá trị được lưu trong test, tài liệu ngắn, ADR hoặc runbook đúng chỗ?
-- [ ] Người thứ hai có thể **tự thực hành**, không chỉ nghe giới thiệu?
-- [ ] Có kế hoạch giảm điểm phụ thuộc chuyên gia duy nhất ở khu vực quan trọng?
-- [ ] Việc chia sẻ kiến thức không làm lộ bí mật hoặc cấp quyền vượt trách nhiệm?
-- [ ] Đội xem cả WIP, thời gian chờ review, chất lượng và outcome, không chỉ đếm comment/giờ pair?
-- [ ] Phản hồi người dùng và học hỏi được dùng để điều chỉnh cách phối hợp?
-- [ ] Các thực hành có tạo **năng lực giao Increment an toàn, bền vững** hay chỉ thêm nghi thức?
+- [ ] Does every change have a clear **user outcome or product risk**?
+- [ ] Have we identified which parts need pairing and **why**, rather than applying it mechanically?
+- [ ] Do driver and navigator both participate and get chances to swap roles?
+- [ ] Are new assumptions or business rules confirmed with authorized owners?
+- [ ] Are there tests checking key behaviors and boundary errors?
+- [ ] Is pairing free from control, individual grading, or personal pressure?
+- [ ] Do PRs state purpose, scope, tests, and risk spots clearly enough to review?
+- [ ] Do reviewers prioritize **correctness, data, security, compatibility, and DoD** ahead of style?
+- [ ] Do comments state scenario, consequence, and requirement level without attacking authors?
+- [ ] Have automatable comments been shifted to linters/formatters where appropriate?
+- [ ] When review disagreements drag on, is there a direct conversation with recorded decisions?
+- [ ] Are **independent review, code-owner, audit, and approval** rules respected?
+- [ ] Have impacts on CI, integration tests, operations, and rollout/rollback been checked?
+- [ ] Are valuable decisions saved in tests, short notes, ADRs, or runbooks in the right place?
+- [ ] Can a second person **practice hands-on**, not merely listen to a presentation?
+- [ ] Is there a plan to reduce single-expert bottlenecks in critical areas?
+- [ ] Does knowledge sharing avoid leaking secrets or granting privileges beyond accountability?
+- [ ] Does the team monitor WIP, review waits, quality, and outcomes instead of just comments/pair hours?
+- [ ] Are user feedback and lessons used to adjust collaboration habits?
+- [ ] Do practices build **the capability to deliver Increments safely and sustainably** rather than adding ceremony?
 
-Checklist phục vụ **trao đổi và cải tiến**. Một thay đổi nhỏ có thể không cần tất cả hình thức; thay đổi nhiều rủi ro cần những lớp kiểm tra bổ sung. Không biến checklist thành thủ tục để hoàn tất hình thức.
+This checklist supports **conversation and improvement**. Small changes may not need every format; high-risk edits warrant extra verification layers. Never turn the checklist into a bureaucratic hurdle.
 
-## 26. Tổng kết
+## 26. Summary
 
-- **Pair programming** tạo phản hồi và chia sẻ suy luận **ngay khi giải quyết vấn đề**; hiệu quả đến từ cùng chú ý, đổi vai, test và quyết định minh bạch, không từ hai người ngồi cạnh nhau.
-- **Code review** bổ sung góc nhìn và trách nhiệm chất lượng; PR rõ mục đích, nhỏ hợp lý, phản hồi tôn trọng và kiểm tra vùng rủi ro giúp tránh review trở thành hàng chờ.
-- **Knowledge sharing** có giá trị khi người khác **có thể áp dụng**: chạy test, chẩn đoán lỗi, review hoặc thực hiện thay đổi an toàn. Tài liệu, ADR, test và runbook hỗ trợ nhưng không thay trải nghiệm thực hành.
-- **Ba thực hành bổ sung nhau nhưng không thay thế mọi cơ chế khác**: CI, kiểm thử tích hợp, yêu cầu phê duyệt độc lập và Definition of Done vẫn áp dụng theo bối cảnh.
-- **Chọn hình thức theo nhu cầu:** Pair ở đoạn khó hoặc rủi ro; review cho góc nhìn độc lập; walkthrough/rotation để lan tỏa tri thức; dùng tự động hóa cho kiểm tra lặp lại.
-- **Đánh giá bằng chất lượng, dòng công việc, kiến thức lan tỏa và giá trị**, không phải số giờ pair, số reviewer hay số comment.
-- **Mục tiêu Agile là giao giá trị tăng dần một cách thích ứng và bền vững**. Cộng tác kỹ thuật tốt làm giảm chi phí phát hiện lỗi muộn và giảm nguy cơ chỉ một người có thể giữ hệ thống hoạt động.
+- **Pair programming** generates immediate feedback and shared reasoning **while solving problems**; effectiveness comes from shared focus, role swapping, tests, and clear decisions—not two people merely sitting side by side.
+- **Code review** adds independent eyes and quality accountability; purposeful, reasonably small PRs, respectful feedback, and risk-focused inspection keep reviews from turning into queues.
+- **Knowledge sharing** creates value when others **can act**: run tests, diagnose bugs, review, or make safe changes. Docs, ADRs, tests, and runbooks help yet never replace hands-on practice.
+- **The three practices complement each other without replacing other controls**: CI, integration testing, independent approvals, and Definition of Done still apply per context.
+- **Choose formats by need:** Pair on tricky or risky work; review for independent scrutiny; use walkthroughs/rotation to spread capability; automate repetitive checks.
+- **Evaluate via quality, workflow, distributed knowledge, and value**, not pairing hours, reviewer counts, or comment tallies.
+- **Agile aims to deliver incremental value adaptively and sustainably**. Good technical collaboration cuts late bug-discovery costs and reduces the risk of only one person keeping the system running.
 
-Khi thấy một PR lớn đang chờ chuyên gia duy nhất duyệt trong khi nhóm liên tục mở việc mới, hãy hỏi: **“Ai cần cùng nhìn vào vấn đề này ngay bây giờ, cần phản hồi độc lập ở đâu, và làm thế nào để lần sau đội không còn phụ thuộc vào một người?”**
+Whenever a huge PR sits waiting for one sole expert while the team keeps opening new work, ask: **"Who needs to look at this problem together right now, where do we need independent feedback, and how do we ensure next time the team no longer relies on just one person?"**

@@ -1,34 +1,34 @@
-# Kiểm thử hợp đồng để xác minh khả năng thay thế triển khai
+# Contract Testing to Verify Implementation Substitutability
 
-## 1. Vấn đề: cùng interface chưa chắc thay thế được cho nhau
+## 1. The Problem: Sharing an Interface Doesn't Guarantee Substitutability
 
-Một lợi ích quan trọng của **Dependency Injection (DI)** là lớp nghiệp vụ nhận một cộng tác viên qua **hợp đồng** thay vì tự tạo implementation cụ thể:
+A key benefit of **Dependency Injection (DI)** is that a business class accepts a collaborator via a **contract** rather than instantiating a concrete implementation directly:
 
 ```java
 BookingStore store = new InMemoryBookingStore();
 BookingService service = new BookingService(store);
 ```
 
-Sau đó, tại **composition root**, ta có thể thay `InMemoryBookingStore` bằng `JdbcBookingStore`, `FileBookingStore` hoặc một implementation giả để kiểm thử. Nhưng việc cả hai class cùng `implements BookingStore` mới chỉ chứng minh rằng chúng có **chữ ký phương thức tương thích với trình biên dịch**. Nó **không** chứng minh kết quả, trạng thái hay cách báo lỗi của hai implementation giống nhau theo những điều consumer cần.
+Later, at the **composition root**, we can swap `InMemoryBookingStore` for `JdbcBookingStore`, `FileBookingStore`, or a test stand-in. Yet having two classes both implement `BookingStore` only proves they have **compiler-compatible method signatures**. It does **not** prove their return values, state transitions, or error reporting behave the way the consumer expects.
 
-Ví dụ, cùng có phương thức `confirm(String bookingId)` nhưng:
+For instance, given the same `confirm(String bookingId)` method:
 
-- Adapter A trả `false` khi đặt chỗ đã xác nhận từ trước;
-- Adapter B luôn trả `true` dù không có thay đổi;
-- Adapter C âm thầm tạo đặt chỗ nếu ID không tồn tại;
-- Adapter D ném exception nếu gọi xác nhận lặp lại.
+- Adapter A returns `false` when the booking was already confirmed;
+- Adapter B always returns `true` even when nothing changed;
+- Adapter C silently creates a booking if the ID does not exist;
+- Adapter D throws an exception on repeated confirmation calls.
 
-Nếu `BookingService` dựa vào kết quả `true` để gửi thông báo **chỉ khi trạng thái thực sự đổi**, chỉ một vài cách cài đặt bên trên phù hợp. Gắn cùng interface chưa đủ để gọi chúng là **có thể thay thế**.
+If `BookingService` relies on `true` to send a notification **only when state actually changed**, only some of those implementations fit. Sharing an interface is not enough to make them **substitutable**.
 
-**Kiểm thử hợp đồng** (*contract testing*) giải quyết vấn đề này bằng cách chạy **cùng một bộ kiểm tra hành vi** trên các implementation khác nhau của một port/interface. Bài này thuộc chương **Kiểm thử** trong module **DEPENDENCY_INJECTION**, nối tiếp mục tiêu học **Dependency Injection** và **Inversion of Control (IoC)**: tách việc sử dụng phụ thuộc khỏi tạo/lắp ghép đối tượng, thực hành constructor injection, composition root, quản lý scope/vòng đời và kiểm thử bằng Java thuần trước khi mở rộng sang DI container.
+**Contract testing** solves this by running **the same behavioral verification suite** against multiple implementations of a port/interface. This lesson belongs to the **Testing** chapter in the **DEPENDENCY_INJECTION** module, continuing the **Dependency Injection** and **Inversion of Control (IoC)** sequence: separating dependency usage from object construction/wiring, practicing constructor injection, composition roots, scope/lifecycle management, and plain Java testing before moving to a DI container.
 
-> **Ý tưởng chính:** Một implementation có thể thay thế implementation khác tại vị trí consumer chỉ khi nó giữ được **những bảo đảm có thể quan sát được mà hợp đồng đã hứa**, chứ không đơn thuần nhờ cùng kiểu Java.
+> **Core idea:** One implementation can substitute for another at a consumer only if it upholds **the observable guarantees promised by the contract**, not merely because it shares a Java type.
 
-## 2. “Hợp đồng” bao gồm những điều gì?
+## 2. What Does a “Contract” Include?
 
-Một interface diễn đạt **cấu trúc**, nhưng hợp đồng dùng để thay thế còn cần **ngữ nghĩa**.
+An interface expresses **structure**, whereas a contract for substitutability also requires **semantics**.
 
-Giả sử ứng dụng có:
+Suppose the application defines:
 
 ```java
 interface BookingStore {
@@ -38,126 +38,126 @@ interface BookingStore {
 }
 ```
 
-Chữ ký chỉ cho biết tên method, tham số và kiểu trả về. Để dùng đúng, consumer còn cần biết:
+The signatures tell us only method names, parameters, and return types. To use it reliably, consumers also need to know:
 
-| Phần của hợp đồng | Ví dụ cần quy định rõ |
+| Contract Aspect | Example Requiring Clear Specification |
 | --- | --- |
-| **Điều kiện đầu vào** (*preconditions*) | `bookingId` không được `null` hoặc chuỗi trắng. |
-| **Điều kiện sau thực thi** (*postconditions*) | Sau `saveNew("B-1")` thành công, `find("B-1")` trả trạng thái `NEW`. |
-| **Ngữ nghĩa kết quả** | `confirm(id)` trả `true` **chỉ** nếu trạng thái chuyển từ `NEW` sang `CONFIRMED`; gọi lặp trả `false`. |
-| **Ngữ nghĩa lỗi** | Thêm trùng ID ném `IllegalStateException`; xác nhận ID không tồn tại ném `NoSuchElementException`. |
-| **Bất biến** | Không có bản ghi trùng khóa; các lần đọc không tự thay đổi trạng thái. |
-| **Nhất quán và hiển thị** | Trong ví dụ đơn luồng, sau khi thao tác trả về thành công, các lượt đọc tiếp theo từ cùng store thấy trạng thái mới. |
-| **Phạm vi dữ liệu** | Hai test độc lập cần dữ liệu tách biệt; không mặc định hai instance của adapter thực tế sẽ truy cập hai database khác nhau. |
-| **Yêu cầu phi chức năng nếu có** | Thread safety, transaction, timeout hoặc bảo đảm bền vững cần được mô tả riêng nếu thực sự thuộc hợp đồng. |
+| **Preconditions** | `bookingId` must not be `null` or blank. |
+| **Postconditions** | After `saveNew("B-1")` succeeds, `find("B-1")` returns status `NEW`. |
+| **Return semantics** | `confirm(id)` returns `true` **only** when status transitions from `NEW` to `CONFIRMED`; repeated calls return `false`. |
+| **Error semantics** | Saving a duplicate ID throws `IllegalStateException`; confirming a nonexistent ID throws `NoSuchElementException`. |
+| **Invariants** | No duplicate records per key; reads never mutate state. |
+| **Consistency and visibility** | In this single-threaded model, after a write returns successfully, subsequent reads from the same store see the new state. |
+| **Data isolation** | Two independent tests need isolated data; never assume two real adapter instances automatically access separate databases. |
+| **Non-functional requirements (if any)** | Thread safety, transactions, timeouts, or durability guarantees must be stated explicitly if truly part of the contract. |
 
-Các hợp đồng tốt **đủ cụ thể** để consumer dựa vào và **đủ trung lập về công nghệ** để các adapter dùng những cơ chế khác nhau. Không nên đưa `ResultSet`, `SQLException`, tên bảng SQL, endpoint HTTP hay cơ chế retry của một nhà cung cấp vào port nếu consumer chỉ cần thao tác đặt chỗ.
+Good contracts are **specific enough** for consumers to rely on and **technology-neutral enough** for adapters to use different mechanisms. Do not leak `ResultSet`, `SQLException`, SQL table names, HTTP endpoints, or vendor retry mechanics into a port when the consumer only cares about booking operations.
 
-### Liên hệ với Liskov Substitution Principle (LSP)
+### Connection to the Liskov Substitution Principle (LSP)
 
-Nguyên lý thay thế Liskov có thể hiểu ở mức thực hành: khi thay một đối tượng bằng một đối tượng khác tuân theo cùng abstraction, tính đúng đắn của code đang sử dụng abstraction không bị phá vỡ.
+In practical terms, the Liskov Substitution Principle means: when replacing an object with another conforming to the same abstraction, the correctness of code using that abstraction is preserved.
 
-Một implementation không nên:
+An implementation should not:
 
-- **Siết điều kiện đầu vào** vượt hợp đồng mà không có cơ chế đã được quy định: ví dụ interface cho phép mọi ID không rỗng nhưng adapter chỉ nhận ID bắt đầu bằng `VIP-`.
-- **Làm yếu kết quả bảo đảm**: ví dụ nói đã xác nhận nhưng `find` vẫn trả `NEW` trong điều kiện mà hợp đồng đòi hỏi đọc được ngay.
-- **Thay ngữ nghĩa lỗi** theo cách consumer không thể dự đoán: ví dụ xác nhận ID không tồn tại thì tự thêm thay vì báo lỗi đã được quy định.
-- **Phá bất biến** mà mọi consumer dựa vào: ví dụ gọi xác nhận lặp làm phát sinh hai thông báo vì `confirm` trả `true` hai lần.
+- **Strengthen preconditions** beyond the contract without a specified mechanism: e.g., the interface allows any non-blank ID, yet an adapter accepts only IDs starting with `VIP-`.
+- **Weaken postconditions**: e.g., claiming confirmation succeeded while `find` still returns `NEW` when immediate read visibility is required.
+- **Alter error semantics** in ways the consumer cannot anticipate: e.g., confirming a missing ID auto-creates a record instead of raising the specified error.
+- **Break invariants** relied upon by consumers: e.g., repeated confirmation triggers two notifications because `confirm` returns `true` twice.
 
-Kiểm thử hợp đồng **không thể chứng minh đầy đủ LSP trong mọi trường hợp có thể xảy ra**, nhưng nó cụ thể hóa những quy tắc quan trọng thành các ví dụ có thể chạy lặp lại, giúp phát hiện sai lệch giữa adapter.
+Contract testing **cannot prove LSP across every conceivable case**, yet it turns essential rules into repeatable executable checks that expose adapter drift.
 
-## 3. Kiểm thử hợp đồng khác những kiểu kiểm thử nào?
+## 3. How Do Contract Tests Differ from Other Test Types?
 
-Từ *contract test* đôi khi còn dùng cho **consumer-driven contract test** giữa các dịch vụ HTTP. Bài này tập trung vào **hợp đồng của một port Java và các implementation được inject**. Ý tưởng cùng hướng đến thỏa thuận có thể kiểm chứng, nhưng công cụ, phạm vi và trường hợp lỗi không hoàn toàn giống nhau.
+The term *contract test* is also used for **consumer-driven contract tests** across HTTP services. This lesson focuses on the **contract of a Java port and its injected implementations**. Both share the aim of verifiable agreements, though tools, scopes, and failure modes differ slightly.
 
-| Loại kiểm thử | Đơn vị được kiểm tra | Câu hỏi chính |
+| Test Type | Subject Verified | Primary Question |
 | --- | --- | --- |
-| **Unit test của consumer** | `BookingService` + fake/stub | Service có điều phối đúng khi dependency trả các kết quả cụ thể? |
-| **Contract test của port** | **Mỗi implementation** của `BookingStore` | Tất cả adapter có tuân theo cùng ngữ nghĩa đầu vào, trạng thái, kết quả, lỗi? |
-| **Integration test của adapter** | Adapter + database/file/API thật | Chuyển đổi SQL, mapping, kết nối, giao dịch và dữ liệu thực có hoạt động? |
-| **Wiring/configuration test** | Composition root hoặc DI container | Môi trường đang inject đúng implementation, scope và cấu hình? |
-| **End-to-end test** | Nhiều tầng chạy cùng nhau | Một luồng nghiệp vụ hoàn chỉnh có hoạt động trong hệ thống đã lắp ghép? |
-| **HTTP consumer-driven contract test** | Consumer và provider của API phân tán | Provider có đáp ứng các tương tác/API mà consumer đã thỏa thuận? |
+| **Consumer unit test** | `BookingService` + fake/stub | Does the service orchestrate properly given specific dependency outputs? |
+| **Port contract test** | **Every implementation** of `BookingStore` | Do all adapters share the same input, state, output, and error semantics? |
+| **Adapter integration test** | Adapter + real DB/file/API | Do SQL statements, mappings, connections, transactions, and real data work? |
+| **Wiring/configuration test** | Composition root or DI container | Does the environment inject the intended implementation, scope, and config? |
+| **End-to-end test** | Multiple layers together | Does a full business flow work in the assembled system? |
+| **HTTP consumer-driven contract test** | Distributed API consumer and provider | Does the provider honor the interactions/API agreed upon with the consumer? |
 
-Nếu chỉ dùng mock trong unit test, ta có thể đã **lập trình mock theo hành vi mình mong**, chứ không phải hành vi adapter thật cung cấp. Bộ contract test được dùng lại trên adapter thật là cầu nối giúp giảm khoảng cách này.
+If unit tests rely solely on mocks, we may have **programmed mocks with the behavior we wish for** rather than what the real adapter provides. A reusable contract suite run against the real adapter bridges that gap.
 
-Ngược lại, contract test chạy qua `HashMap` không thể chứng minh `JdbcBookingStore` hoạt động với một cơ sở dữ liệu thật. Để có bằng chứng cho JDBC adapter, phải chạy chính **cùng hợp đồng** trên một fixture có database phù hợp, đồng thời có thể thêm integration test cho những đặc điểm riêng của JDBC.
+Conversely, a contract test running over a `HashMap` cannot prove `JdbcBookingStore` works against a real database. To gather evidence for the JDBC adapter, run that **same contract** on a suitable database fixture, supplemented by integration tests for JDBC-specific concerns.
 
-## 4. Quy trình thiết kế một bộ kiểm thử có thể tái sử dụng
+## 4. Workflow for Designing a Reusable Contract Suite
 
-Thay vì viết mỗi implementation một bộ test riêng có những kỳ vọng khác nhau, hãy:
+Instead of writing separate test suites with diverging expectations for each implementation:
 
-1. **Định nghĩa một port duy nhất** mà use case phụ thuộc.
-2. **Viết rõ hành vi quan sát được** cho đầu vào hợp lệ, đầu vào sai, trạng thái sau thao tác và lỗi.
-3. **Viết một bộ scenario dùng kiểu interface**, không cast về class triển khai.
-4. **Truyền factory/fixture cho từng implementation**, để mỗi scenario có dữ liệu độc lập.
-5. **Chạy toàn bộ scenario với mọi implementation** đang cam kết port đó.
-6. **Kiểm tra consumer riêng bằng fake**, không nhân đôi mọi test của adapter ở tầng consumer.
-7. **Bổ sung integration test đặc thù** cho các yếu tố không thuộc port hoặc cần tài nguyên thật.
-8. **Khi thêm implementation mới**, đăng ký thêm nó vào bộ contract test trước khi cho phép composition root cấp nó cho production.
+1. **Define a single port** that the use case depends on.
+2. **Specify observable behavior** for valid inputs, invalid inputs, post-operation state, and errors.
+3. **Write one scenario suite against the interface type**, never casting to concrete classes.
+4. **Pass a factory/fixture per implementation** so each scenario gets isolated data.
+5. **Run all scenarios against every implementation** pledged to that port.
+6. **Test the consumer separately using a fake**, without duplicating every adapter check at the consumer layer.
+7. **Add targeted integration tests** for concerns outside the port or requiring real resources.
+8. **When adding a new implementation**, register it in the contract suite before letting the composition root wire it for production.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    CONTRACT["BookingStore: hợp đồng + ngữ nghĩa"]
-    TESTS["BookingStoreContract: cùng bộ assertions"]
+    CONTRACT["BookingStore: contract + semantics"]
+    TESTS["BookingStoreContract: shared assertions"]
     MAP["MapBookingStore"]
     LIST["ListBookingStore"]
-    JDBC["JdbcBookingStore (sau này)"]
+    JDBC["JdbcBookingStore (later)"]
     CONSUMER["BookingService"]
 
     CONSUMER -->|"constructor injection"| CONTRACT
     MAP -. "implements" .-> CONTRACT
     LIST -. "implements" .-> CONTRACT
     JDBC -. "implements" .-> CONTRACT
-    TESTS -->|"chạy bằng factory Map"| MAP
-    TESTS -->|"chạy bằng factory List"| LIST
-    TESTS -. "chạy với fixture DB thật" .-> JDBC
+    TESTS -->|"runs via Map factory"| MAP
+    TESTS -->|"runs via List factory"| LIST
+    TESTS -. "runs with real DB fixture" .-> JDBC
 ```
 
-**Chính bộ test phải độc lập với implementation**, không phải mọi implementation buộc dùng cùng thư viện, bộ nhớ hay cách cấu trúc dữ liệu.
+**The test suite itself must be implementation-independent**, rather than forcing every implementation to use the same library, memory model, or internal data structure.
 
-## 5. Đặt hợp đồng đủ rõ để viết assertions
+## 5. Make the Contract Precise Enough to Write Assertions
 
-Ví dụ trong bài dùng một ca sử dụng nhỏ: **đăng ký đặt chỗ mới, xác nhận, và tra cứu trạng thái**.
+This lesson's example covers a compact workflow: **registering a new booking, confirming it, and looking up its status**.
 
-Hợp đồng dự kiến:
+Expected contract:
 
-| Lời gọi | Trạng thái trước | Kết quả/lỗi | Trạng thái sau |
+| Call | Prior State | Outcome / Error | Resulting State |
 | --- | --- | --- | --- |
-| `find("B-1")` | Chưa có ID | `Optional.empty()` | Không đổi |
-| `saveNew("B-1")` | Chưa có ID | Trả về bình thường | `B-1` tồn tại ở `NEW` |
-| `saveNew("B-1")` | Đã có ID | `IllegalStateException` | Giữ nguyên bản ghi cũ |
+| `find("B-1")` | ID absent | `Optional.empty()` | Unchanged |
+| `saveNew("B-1")` | ID absent | Returns normally | `B-1` exists in `NEW` |
+| `saveNew("B-1")` | ID already present | `IllegalStateException` | Existing record preserved |
 | `confirm("B-1")` | `NEW` | `true` | `CONFIRMED` |
-| `confirm("B-1")` | `CONFIRMED` | `false` | Vẫn `CONFIRMED` |
-| `confirm("B-404")` | Không tồn tại | `NoSuchElementException` | Không tự tạo bản ghi |
-| Bất kỳ method nào với ID `null`/trắng | Bất kỳ | `IllegalArgumentException` | Không thay đổi dữ liệu |
+| `confirm("B-1")` | `CONFIRMED` | `false` | Remains `CONFIRMED` |
+| `confirm("B-404")` | Does not exist | `NoSuchElementException` | Must not auto-create record |
+| Any method with `null`/blank ID | Any | `IllegalArgumentException` | No data changes |
 
-Bảng là **quyết định cho ví dụ học tập**; trong ứng dụng thật, nhóm thiết kế có thể chọn kiểu lỗi/kết quả khác, nhưng mọi implementation trong cùng hợp đồng phải giữ những quyết định đó.
+This table reflects **design choices for this learning example**; in real applications, teams may pick different error or return types, provided every implementation of the contract obeys those choices consistently.
 
-### Hợp đồng không nên quá cụ thể
+### Do Not Over-Specify the Contract
 
-Bộ contract test **không nên** yêu cầu:
+The contract suite **must not** require:
 
-- `MapBookingStore` dùng `HashMap`, hoặc `ListBookingStore` dùng `ArrayList`;
-- Thông báo exception phải đúng từng ký tự, trừ khi câu chữ là một phần API đã cam kết;
-- SQL có số câu truy vấn cố định, thứ tự nội bộ cố định, hoặc class phải có tên cố định;
-- Hai instance repository khác nhau nhất thiết phải lưu dữ liệu tách biệt; với database, hai instance có thể trỏ cùng backend;
-- Mọi adapter đều có cùng độ trễ hoặc thông số mạng, nếu những yêu cầu đó không thuộc contract.
+- `MapBookingStore` to use `HashMap`, or `ListBookingStore` to use `ArrayList`;
+- Exception messages to match character-for-character unless wording is part of the published API;
+- Fixed SQL query counts, fixed internal ordering, or fixed implementation class names;
+- Two repository instances to maintain separate storage automatically; in databases, two instances may point to the same backend;
+- All adapters to exhibit identical latencies or network metrics unless those belong to the contract.
 
-Thay vào đó, kiểm tra **hành vi nhìn thấy qua interface**. Các chi tiết công nghệ cần được kiểm tra ở tầng integration/adapter nếu quan trọng.
+Instead, verify **behavior observable through the interface**. Technology-specific details belong in adapter integration tests when important.
 
-## 6. Ví dụ đầy đủ bằng Java thuần: chạy cùng bộ contract test cho hai implementation
+## 6. Complete Plain Java Example: Running One Contract Suite on Two Implementations
 
-Ví dụ này có hai adapter dùng cơ chế lưu khác nhau:
+This example includes two adapters with different storage internals:
 
-- `MapBookingStore` lưu trạng thái trong `HashMap`.
-- `ListBookingStore` lưu các mục trong `ArrayList` rồi tìm theo ID.
+- `MapBookingStore` stores state in a `HashMap`.
+- `ListBookingStore` stores entries in an `ArrayList` and searches by ID.
 
-Hai adapter **không chứa logic nghiệp vụ ở consumer**; chúng chỉ đáp ứng hợp đồng lưu trữ. `BookingService` được constructor injection cấp `BookingStore` và `BookingNotifier`. Khi xác nhận thành công lần đầu, service gửi thông báo; khi xác nhận lặp, không gửi lại.
+Neither adapter **contains consumer business logic**; both strictly fulfill the storage contract. `BookingService` receives `BookingStore` and `BookingNotifier` via constructor injection. On the first successful confirmation, the service notifies; on repeated confirmation, it does not notify again.
 
-Để có thể tự chạy, lưu toàn bộ mã sau thành **`Main.java`**. Yêu cầu **JDK 11 trở lên**, không cần JUnit, Mockito hay DI container.
+To run standalone, save the entire listing in **`Main.java`**. Requires **JDK 11 or later**, with no JUnit, Mockito, or DI container needed.
 
 ```java
 import java.util.ArrayList;
@@ -175,7 +175,7 @@ public class Main {
         NEW, CONFIRMED
     }
 
-    // PORT: ngữ nghĩa được diễn giải trong bài và kiểm thử chung bên dưới.
+    // PORT: semantics specified in the lesson and checked below.
     interface BookingStore {
         void saveNew(String bookingId);
         boolean confirm(String bookingId);
@@ -186,15 +186,15 @@ public class Main {
         void confirmed(String bookingId);
     }
 
-    // Ví dụ chỉ chấp nhận ID khác null và không chỉ gồm khoảng trắng.
+    // Example accepts only non-null and non-blank IDs.
     private static String validId(String id) {
         if (id == null || id.isBlank()) {
-            throw new IllegalArgumentException("bookingId không hợp lệ");
+            throw new IllegalArgumentException("Invalid bookingId");
         }
         return id;
     }
 
-    // ADAPTER A: lưu dữ liệu trong Map.
+    // ADAPTER A: stores data in a Map.
     static final class MapBookingStore implements BookingStore {
         private final Map<String, BookingStatus> data = new HashMap<>();
 
@@ -202,7 +202,7 @@ public class Main {
         public void saveNew(String bookingId) {
             String id = validId(bookingId);
             if (data.putIfAbsent(id, BookingStatus.NEW) != null) {
-                throw new IllegalStateException("Đã tồn tại: " + id);
+                throw new IllegalStateException("Already exists: " + id);
             }
         }
 
@@ -212,7 +212,7 @@ public class Main {
             BookingStatus current = data.get(id);
 
             if (current == null) {
-                throw new NoSuchElementException("Không tìm thấy: " + id);
+                throw new NoSuchElementException("Not found: " + id);
             }
             if (current == BookingStatus.CONFIRMED) {
                 return false;
@@ -228,7 +228,7 @@ public class Main {
         }
     }
 
-    // ADAPTER B: cố ý dùng List để thay đổi chi tiết lưu trữ.
+    // ADAPTER B: deliberately uses a List to vary storage internals.
     static final class ListBookingStore implements BookingStore {
         private static final class Entry {
             final String id;
@@ -255,7 +255,7 @@ public class Main {
         public void saveNew(String bookingId) {
             String id = validId(bookingId);
             if (locate(id) != null) {
-                throw new IllegalStateException("Đã tồn tại: " + id);
+                throw new IllegalStateException("Already exists: " + id);
             }
             entries.add(new Entry(id));
         }
@@ -266,7 +266,7 @@ public class Main {
             Entry found = locate(id);
 
             if (found == null) {
-                throw new NoSuchElementException("Không tìm thấy: " + id);
+                throw new NoSuchElementException("Not found: " + id);
             }
             if (found.status == BookingStatus.CONFIRMED) {
                 return false;
@@ -285,7 +285,7 @@ public class Main {
         }
     }
 
-    // CONSUMER: không cần biết dữ liệu nằm trong Map hay List.
+    // CONSUMER: does not care whether data lives in a Map or a List.
     static final class BookingService {
         private final BookingStore store;
         private final BookingNotifier notifier;
@@ -299,7 +299,7 @@ public class Main {
             store.saveNew(bookingId);
         }
 
-        // Ngữ nghĩa confirm() của port quyết định gửi thông báo đúng một lần.
+        // Port confirm() semantics ensure notification is sent only once.
         boolean confirmAndNotify(String bookingId) {
             boolean changed = store.confirm(bookingId);
             if (changed) {
@@ -318,7 +318,7 @@ public class Main {
         }
     }
 
-    // Một suite, nhận FACTORY của implementation thay vì class cụ thể.
+    // Single suite taking an implementation FACTORY rather than concrete classes.
     static final class BookingStoreContract {
         static void check(boolean condition, String message) {
             if (!condition) {
@@ -336,19 +336,20 @@ public class Main {
                     return;
                 }
                 throw new AssertionError(
-                        "Sai loại exception; cần " + expected.getSimpleName(),
+                        "Wrong exception type; expected "
+                                + expected.getSimpleName(),
                         actual);
             }
             throw new AssertionError(
-                    "Đáng lẽ phải ném " + expected.getSimpleName());
+                    "Expected to throw " + expected.getSimpleName());
         }
 
-        // Factory phải cấp dữ liệu sạch cho MỖI scenario.
+        // Factory must provide clean data for EACH scenario.
         static void scenario(
                 Supplier<? extends BookingStore> factory,
                 Consumer<BookingStore> assertions) {
             BookingStore store = Objects.requireNonNull(
-                    factory.get(), "factory trả về null");
+                    factory.get(), "factory returned null");
             assertions.accept(store);
         }
 
@@ -356,17 +357,17 @@ public class Main {
                         Supplier<? extends BookingStore> factory) {
             scenario(factory, store -> {
                 check(store.find("B-404").isEmpty(),
-                        "find không tồn tại phải trả empty");
+                        "find on missing ID must return empty");
             });
 
             scenario(factory, store -> {
                 store.saveNew("B-101");
                 check(store.find("B-101").orElseThrow()
                                 == BookingStatus.NEW,
-                        "saveNew phải tạo trạng thái NEW");
+                        "saveNew must create NEW status");
                 check(store.find("B-101").orElseThrow()
                                 == BookingStatus.NEW,
-                        "find không được tự sửa trạng thái");
+                        "find must not alter status");
             });
 
             scenario(factory, store -> {
@@ -375,25 +376,25 @@ public class Main {
                         () -> store.saveNew("B-102"));
                 check(store.find("B-102").orElseThrow()
                                 == BookingStatus.NEW,
-                        "saveNew trùng phải giữ dữ liệu cũ");
+                        "duplicate saveNew must preserve existing data");
             });
 
             scenario(factory, store -> {
                 store.saveNew("B-103");
                 check(store.confirm("B-103"),
-                        "Lần xác nhận đầu phải trả true");
+                        "First confirm must return true");
                 check(!store.confirm("B-103"),
-                        "Xác nhận lặp phải trả false");
+                        "Repeated confirm must return false");
                 check(store.find("B-103").orElseThrow()
                                 == BookingStatus.CONFIRMED,
-                        "Trạng thái cuối phải là CONFIRMED");
+                        "Final status must be CONFIRMED");
             });
 
             scenario(factory, store -> {
                 expectThrows(NoSuchElementException.class,
                         () -> store.confirm("B-404"));
                 check(store.find("B-404").isEmpty(),
-                        "confirm ID thiếu không được tự tạo bản ghi");
+                        "confirm on missing ID must not create a record");
             });
 
             scenario(factory, store -> {
@@ -406,14 +407,14 @@ public class Main {
                 expectThrows(IllegalArgumentException.class,
                         () -> store.find("\t"));
                 check(store.find("B-404").isEmpty(),
-                        "Đầu vào sai không được ghi dữ liệu");
+                        "Invalid input must not persist data");
             });
 
             System.out.println("PASS contract: " + implementation);
         }
     }
 
-    // Kiểm tra service vẫn hoạt động khi composition root đổi adapter.
+    // Verify service behavior remains intact when root swaps adapters.
     static void verifyConsumer(
             String implementation, Supplier<? extends BookingStore> factory) {
         BookingStore store = factory.get();
@@ -422,22 +423,22 @@ public class Main {
 
         service.register("B-201");
         BookingStoreContract.check(service.confirmAndNotify("B-201"),
-                "Xác nhận đầu phải tạo thay đổi");
+                "First confirm must report a change");
         BookingStoreContract.check(!service.confirmAndNotify("B-201"),
-                "Xác nhận lặp không được tạo thay đổi");
+                "Repeated confirm must not report a change");
 
         BookingStoreContract.check(notifier.sentIds.equals(List.of("B-201")),
-                "Consumer phải gửi thông báo đúng một lần");
+                "Consumer must send notification exactly once");
         BookingStoreContract.check(
                 store.find("B-201").orElseThrow()
                         == BookingStatus.CONFIRMED,
-                "Repository phải giữ trạng thái CONFIRMED");
+                "Repository must hold CONFIRMED status");
 
         System.out.println("PASS consumer: " + implementation);
     }
 
     public static void main(String[] args) {
-        // COMPOSITION ROOT: thay triển khai nhưng không sửa BookingService.
+        // COMPOSITION ROOT: swap implementations without editing BookingService.
         BookingStoreContract.run("MapBookingStore", MapBookingStore::new);
         BookingStoreContract.run("ListBookingStore", ListBookingStore::new);
 
@@ -447,14 +448,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS contract: MapBookingStore
@@ -463,77 +464,77 @@ PASS consumer: MapBookingStore
 PASS consumer: ListBookingStore
 ```
 
-Đây là **kết quả kỳ vọng** từ code minh họa, không phải kết quả thực thi đã được xác nhận trong tài liệu này.
+These are **expected outputs** from the illustrative code, not execution results verified within this document.
 
-### Vì sao dùng `Supplier<? extends BookingStore>`?
+### Why Pass `Supplier<? extends BookingStore>`?
 
-`BookingStoreContract.run(...)` không gọi `new MapBookingStore()` bên trong test. Thay vào đó, nó nhận một **factory**:
+`BookingStoreContract.run(...)` never calls `new MapBookingStore()` inside the test suite. Instead, it accepts a **factory**:
 
 ```java
 BookingStoreContract.run("MapBookingStore", MapBookingStore::new);
 BookingStoreContract.run("ListBookingStore", ListBookingStore::new);
 ```
 
-Mỗi scenario gọi `factory.get()` để có một **store khởi đầu sạch**. Đối với hai class in-memory trong ví dụ, mỗi lần `new` tạo bộ nhớ độc lập. Với adapter database thật, việc tạo instance mới **không nhất thiết tạo database sạch**: fixture phải tự cấp schema, transaction, namespace hoặc cơ chế reset dữ liệu đúng hợp đồng.
+Each scenario invokes `factory.get()` to obtain a **clean starting store**. For the two in-memory classes here, each `new` yields independent storage. For a real database adapter, constructing a new Java instance **does not necessarily yield a clean database**: the fixture must allocate a clean schema, transaction, namespace, or data-reset mechanism per contract.
 
-Điểm quan trọng là **test tập trung vào hành vi của `BookingStore`** và không dùng `instanceof MapBookingStore`, cast về `ListBookingStore` hay đọc field nội bộ. Nhờ đó, cùng bộ test có thể áp dụng cho nhiều cách lưu trữ.
+Crucially, **tests focus on `BookingStore` behavior** and never use `instanceof MapBookingStore`, cast to `ListBookingStore`, or read internal fields. That allows the same test suite to apply across diverse storage implementations.
 
-### Vì sao test cả consumer với hai store?
+### Why Test the Consumer with Both Stores Too?
 
-Suite hợp đồng chứng minh mỗi adapter đáp ứng ngữ nghĩa đã thỏa thuận trong các scenario. `verifyConsumer(...)` kiểm tra rằng `BookingService` dùng kết quả đó theo ý định: chỉ gửi thông báo khi `confirm` trả `true`.
+The contract suite proves each adapter satisfies the agreed semantics across scenarios. `verifyConsumer(...)` confirms that `BookingService` uses that contract as intended: sending a notification only when `confirm` returns `true`.
 
-Đó là **hai kiểu chứng cứ bổ sung cho nhau**. Nếu chỉ chạy service test với một fake tự viết, test có thể bỏ sót việc adapter thật trả `true` sai khi xác nhận lặp. Nếu chỉ test adapter, ta chưa kiểm tra service có thực sự dùng cờ `changed` để tránh thông báo trùng hay không.
+These provide **complementary evidence**. Testing the service solely with a hand-written fake might miss a real adapter wrongly returning `true` on repeated confirmations. Testing only the adapter leaves unverified whether the service actually inspects the `changed` flag to prevent duplicate notices.
 
-## 7. Bộ contract test phát hiện sai lệch như thế nào?
+## 7. How the Contract Suite Catches Drift
 
-Giả sử một implementation mới có lỗi:
+Suppose a new implementation has a bug:
 
 ```java
-// Chỉ là phản ví dụ, không ghép vào Main.java ở mục 6.
+// Counter-example only; do not merge into Main.java in Section 6.
 @Override
 public boolean confirm(String bookingId) {
     updateConfirmationInDatabase(bookingId);
-    return true;  // Sai nếu ID đã ở trạng thái CONFIRMED.
+    return true;  // Wrong if ID is already CONFIRMED.
 }
 ```
 
-Nếu adapter luôn trả `true` khi gọi lặp, scenario:
+If the adapter always returns `true` on repeated calls, the scenario:
 
 ```java
 check(!store.confirm("B-103"),
-        "Xác nhận lặp phải trả false");
+        "Repeated confirm must return false");
 ```
 
-sẽ thất bại. Nếu đưa adapter sai này vào `BookingService`, notifier có thể gửi **hai lần** — một lỗi nghiệp vụ mà chỉ nhìn chữ ký `boolean confirm(String)` không phát hiện được.
+fails. Passing this faulty adapter into `BookingService` would cause the notifier to fire **twice**—a business defect invisible from the `boolean confirm(String)` signature alone.
 
-Các sai lệch khác có thể bị bắt:
+Other drift caught by the suite:
 
-| Sai lệch của adapter | Scenario phát hiện |
+| Adapter Drift | Catching Scenario |
 | --- | --- |
-| `find` trả `NEW` cho ID không tồn tại | `find("B-404").isEmpty()` |
-| `saveNew` cho phép ghi trùng | Kiểm tra exception khi gọi `saveNew` lần hai |
-| Xác nhận không cập nhật trạng thái | Kiểm tra `find(...).orElseThrow() == CONFIRMED` |
-| Xác nhận lặp vẫn báo có thay đổi | Kiểm tra `!store.confirm(...)` ở lần hai |
-| Xác nhận ID chưa tồn tại tự thêm bản ghi | Kiểm tra `NoSuchElementException` và `find` sau lỗi |
-| Chấp nhận ID `null`/trắng khác hợp đồng | Các scenario đầu vào sai |
-| Lệnh đọc vô tình thay đổi trạng thái | Hai lần `find` liên tiếp sau khi tạo |
+| `find` returns `NEW` for nonexistent ID | `find("B-404").isEmpty()` |
+| `saveNew` allows duplicate writes | Checking exception on second `saveNew` |
+| Confirmation fails to update status | Checking `find(...).orElseThrow() == CONFIRMED` |
+| Repeated confirm still reports a change | Checking `!store.confirm(...)` on the second call |
+| Confirming a missing ID auto-creates a record | Checking `NoSuchElementException` and `find` afterward |
+| Accepting `null`/blank IDs differently from contract | Invalid-input scenarios |
+| Read calls accidentally mutate state | Two consecutive `find` calls after creation |
 
-Không cần **so sánh trực tiếp dữ liệu nội bộ** giữa hai adapter. Mỗi adapter độc lập đối chiếu với **một bộ kỳ vọng chung**. Cách này tránh biến Map thành “chuẩn” để List phải bắt chước cả những lỗi tình cờ của Map.
+There is no need to **compare internal data directly** between two adapters. Each adapter is evaluated independently against **one shared set of expectations**. This prevents treating the Map implementation as the “reference” and forcing the List implementation to mimic accidental bugs in the Map version.
 
-## 8. Thiết kế fixture và dọn dẹp cho adapter thật
+## 8. Designing Fixtures and Cleanup for Real Adapters
 
-Trong ví dụ in-memory, factory tạo store mới không mở socket, file hay kết nối ngoài. Adapter thật có thể cần:
+In the in-memory example, the factory creates new stores without opening sockets, files, or external connections. Real adapters may need to:
 
-- Tạo database/schema riêng cho mỗi scenario;
-- Mở một connection hoặc client có vòng đời xác định;
-- Chạy migration/seed dữ liệu đầu vào;
-- Dọn bảng, transaction, file hoặc tài nguyên sau khi assertion hoàn tất;
-- Đảm bảo các test chạy đồng thời không đụng cùng một namespace dữ liệu.
+- Provision an isolated database/schema per scenario;
+- Open a connection or client with an explicit lifecycle;
+- Run migrations/seed initial test data;
+- Clean up tables, transactions, files, or resources after assertions complete;
+- Ensure concurrent tests do not collide on the same data namespace.
 
-Khi đó có thể mô hình hóa **fixture sở hữu tài nguyên**:
+In such cases, you can model a **resource-owning fixture**:
 
 ```java
-// Mã minh họa thiết kế test fixture, KHÔNG thuộc Main.java ở mục 6.
+// Illustrates test-fixture design, NOT part of Main.java in Section 6.
 interface StoreFixture extends AutoCloseable {
     BookingStore store();
 
@@ -548,52 +549,52 @@ interface StoreFixtureFactory {
 void executeScenario(StoreFixtureFactory factory) throws Exception {
     try (StoreFixture fixture = factory.open()) {
         BookingStore store = fixture.store();
-        // Chạy cùng các assertion hợp đồng trên store.
+        // Run the same contract assertions against store.
     }
-    // Fixture tự giải phóng tài nguyên và dữ liệu riêng của scenario.
+    // Fixture releases resources and scenario-specific data automatically.
 }
 ```
 
-Các kiểu ở đoạn này được viết theo cách minh họa **trong cùng một module/package có quyền tham chiếu `BookingStore`**. Khi áp dụng vào dự án thật, cần đặt chúng trong class hoặc các file Java hợp lệ, không dán trực tiếp vào tệp `Main.java` của mục 6.
+The types above are shown as if placed in a module/package with access to `BookingStore`. In a real project, place them in valid Java classes or files rather than pasting directly into Section 6's `Main.java`.
 
-**Quy tắc ownership:** fixture nhận quyền sở hữu tài nguyên nó tạo và phải dọn chúng khi test kết thúc, kể cả khi assertion ném `AssertionError` hoặc adapter ném exception. `try-with-resources` bảo đảm gọi `close()` khi thoát phạm vi. Nếu factory thất bại **sau khi đã mở một phần tài nguyên nhưng chưa trả fixture**, factory cần tự dọn phần chưa bàn giao.
+**Ownership rule:** the fixture takes ownership of the resources it creates and must clean them up when the test finishes, even if an assertion throws `AssertionError` or the adapter throws an exception. `try-with-resources` guarantees `close()` runs upon scope exit. If the factory fails **after opening partial resources before returning a fixture**, the factory itself must clean up what was not handed over.
 
-### Một factory không đồng nghĩa với một kho dữ liệu độc lập
+### A New Factory Instance Does Not Guarantee an Isolated Data Store
 
-Hai instance `JdbcBookingStore` có thể truy cập cùng một database. Test này:
+Two `JdbcBookingStore` instances can point to the exact same database. This snippet:
 
 ```java
 BookingStore first = new JdbcBookingStore(sharedDataSource);
 BookingStore second = new JdbcBookingStore(sharedDataSource);
 ```
 
-không nói rằng `first` và `second` cô lập dữ liệu. Nếu cùng bảng và schema, trạng thái có thể chia sẻ. Tạo object mới giải quyết **instance identity**, không tự giải quyết **data isolation**.
+does not isolate data between `first` and `second`. Sharing the same tables and schema means state is shared. Creating a new Java object solves **instance identity**, not **data isolation**.
 
-Với cơ sở dữ liệu, nên dùng fixture có rollback khi phù hợp, schema riêng, database tạm hoặc dọn dữ liệu bằng khóa test độc nhất. Nếu adapter có behavior bất đồng bộ hoặc eventual consistency, phải xem lại **hợp đồng nhất quán** trước khi tái sử dụng nguyên xi scenario đọc ngay sau ghi; không nên cố thêm `Thread.sleep(...)` một cách tùy tiện để che sai lệch thiết kế.
+For databases, use rollback-based fixtures where appropriate, isolated schemas, ephemeral databases, or unique test keys with cleanup. If an adapter exhibits asynchronous or eventual consistency behavior, re-examine the **consistency contract** before reusing read-after-write scenarios verbatim; avoid inserting arbitrary `Thread.sleep(...)` calls to mask design discrepancies.
 
-## 9. Test double: fake phải thực hiện đúng phần hợp đồng được dựa vào
+## 9. Test Doubles: Fakes Must Uphold the Contract Parts Relied Upon
 
-Có nhiều kiểu test double:
+Several kinds of test doubles exist:
 
-| Loại | Vai trò | Ví dụ |
+| Kind | Role | Example |
 | --- | --- | --- |
-| **Stub** | Trả kết quả được định trước để kiểm tra một nhánh ở consumer. | `confirm(id)` trả `false` để xác nhận service không gửi thông báo. |
-| **Spy** | Ghi nhận các lời gọi/tham số để kiểm tra tương tác. | `RecordingNotifier` lưu ID đã nhận. |
-| **Fake** | Cài đặt đơn giản nhưng có hành vi thật trong bộ nhớ. | `MapBookingStore` trong ví dụ. |
-| **Mock** | Được cấu hình expectation về lời gọi, thường qua framework mocking. | Mock xác nhận `notifier.confirmed("B-1")` được gọi đúng một lần. |
-| **Real adapter** | Cài đặt thực tế cần hạ tầng ngoài. | `JdbcBookingStore` dùng database có quản lý giao dịch. |
+| **Stub** | Returns preset outputs to test one consumer branch. | `confirm(id)` returns `false` to check the service skips notifying. |
+| **Spy** | Records calls/arguments for interaction checks. | `RecordingNotifier` records received IDs. |
+| **Fake** | Simple working in-memory implementation. | `MapBookingStore` in this lesson. |
+| **Mock** | Configured with call expectations, often via a mocking framework. | Mock verifies `notifier.confirmed("B-1")` is called once. |
+| **Real adapter** | Production implementation requiring external infrastructure. | `JdbcBookingStore` backed by a transactional database. |
 
-Một fake không nên được xem là “chuẩn” chỉ vì nó dễ viết. Nếu fake được sử dụng như **thay thế đầy đủ cho port** trong nhiều test, hãy cân nhắc cho fake chạy **cùng bộ contract test**. Nếu fake chỉ hỗ trợ một tình huống hẹp, tài liệu test phải nói rõ giới hạn; đừng để những phương thức chưa hỗ trợ âm thầm trả giá trị mặc định khiến consumer test đánh lừa người đọc.
+A fake should not be treated as the “spec” simply because it was easy to write. Whenever a fake serves as a **full stand-in for a port** across many tests, consider running **the same contract suite** on that fake. If a fake supports only one narrow scenario, test documentation should state its limits explicitly; never let unsupported methods silently return defaults that mislead test readers.
 
-Ví dụ:
+For example:
 
 ```java
-// Minh họa một stub có chủ đích cho riêng nhánh confirm lặp.
+// Illustrates an intentional stub solely for the repeated-confirm branch.
 BookingStore stub = new BookingStore() {
     @Override
     public void saveNew(String id) {
         throw new UnsupportedOperationException(
-                "Stub này chỉ dùng test nhánh confirm");
+                "This stub only tests the confirm branch");
     }
 
     @Override
@@ -604,60 +605,60 @@ BookingStore stub = new BookingStore() {
     @Override
     public Optional<BookingStatus> find(String id) {
         throw new UnsupportedOperationException(
-                "Stub này không dùng cho find");
+                "This stub is not used for find");
     }
 };
 ```
 
-Stub như vậy **không phải implementation hợp lệ của toàn bộ `BookingStore`** để đăng ký production hoặc đem chạy suite hợp đồng. Nó chỉ kiểm tra một nhánh hẹp của consumer và phải được dùng có chủ đích. Với mã minh họa trên, khi đặt ngoài `Main` cần tham chiếu các kiểu lồng như `Main.BookingStore`, `Main.BookingStatus`; đây là đoạn diễn giải ý tưởng, không thuộc tệp chạy hoàn chỉnh.
+Such a stub is **not a valid full `BookingStore` implementation** to register for production or run through the contract suite. It tests a single narrow consumer branch and must be used intentionally. Placed outside `Main`, this illustrative snippet would reference nested types such as `Main.BookingStore` and `Main.BookingStatus`; it is conceptual, not part of the complete runnable file.
 
-Cách tốt để tránh kết luận sai là luôn phân biệt **test xác nhận tương tác giữa service và stub** với **test xác nhận một adapter thực thi đầy đủ port**.
+The best safeguard against false conclusions is always distinguishing **tests verifying service-to-stub interactions** from **tests verifying an adapter fully implements a port**.
 
-## 10. Kiểm thử lỗi, trạng thái và tính nhất quán
+## 10. Testing Errors, State, and Consistency
 
-Contract test mạnh hơn kiểm tra đường đi thành công. Những chỗ thường khác nhau giữa adapter là **lỗi** và **ranh giới nhất quán**.
+Contract tests shine brightest beyond the happy path. Where adapters diverge most often is in **failures** and **consistency boundaries**.
 
-### 10.1. Kiểm tra lỗi theo loại và hậu điều kiện
+### 10.1. Checking Error Types and Postconditions
 
-Ví dụ khi `saveNew` trùng:
+For duplicate `saveNew`:
 
 ```java
 expectThrows(IllegalStateException.class,
         () -> store.saveNew("B-102"));
 
 check(store.find("B-102").orElseThrow() == BookingStatus.NEW,
-        "Ghi trùng phải giữ nguyên trạng thái");
+        "Duplicate write must preserve existing state");
 ```
 
-Không chỉ kiểm tra có exception; còn xác nhận **dữ liệu không bị biến đổi sai**. Khi có nhiều tác dụng phụ (database + event), việc kiểm tra hậu điều kiện càng quan trọng.
+Do not check only that an exception was thrown; confirm **data was not corrupted**. When multiple side effects occur (database + event), postcondition verification becomes even more vital.
 
-### 10.2. Idempotency phải được xác định rõ
+### 10.2. Idempotency Must Be Specified Explicitly
 
-Trong ví dụ, `confirm` được thiết kế **idempotent về trạng thái**: gọi lần hai không tạo thay đổi, trả `false`. Nếu adapter có gửi event bên trong, việc gửi event lặp vẫn có thể là side effect không mong muốn. Một contract test tốt phải chỉ ra **tác dụng phụ nào được phép và tác dụng phụ nào không**.
+In the example, `confirm` is **state-idempotent**: calling it a second time produces no state change and returns `false`. If an adapter emitted an internal event anyway, duplicate events could still cause unwanted side effects. A solid contract test spells out **which side effects are permitted and which are forbidden**.
 
-**Không suy rằng idempotency của một API tự kéo theo email/HTTP request hoặc hệ thống bên ngoài chỉ xử lý đúng một lần.** Khi vượt qua ranh giới mạng, có thể cần idempotency key, outbox hoặc cơ chế khử trùng lặp theo yêu cầu nghiệp vụ.
+**Never assume API-level idempotency automatically ensures downstream email/HTTP calls run only once.** Crossing network boundaries often requires idempotency keys, an outbox, or deduplication per business rules.
 
-### 10.3. Thời gian và eventual consistency
+### 10.3. Timing and Eventual Consistency
 
-Nếu `find` ngay sau `confirm` có thể trả dữ liệu cũ do hệ thống eventual consistent, đó là **hợp đồng khác** với ví dụ yêu cầu đọc thấy ngay trong cùng store. Có hai hướng minh bạch:
+If `find` immediately after `confirm` can return stale data due to eventual consistency, that is a **different contract** from this lesson's immediate read-after-write rule. There are two transparent paths:
 
-1. **Giữ hợp đồng mạnh:** adapter phải cung cấp cách đọc/ghi đáp ứng tính nhất quán mà consumer cần.
-2. **Đổi hợp đồng có chủ đích:** xác định trạng thái đang chờ, cơ chế polling/event, timeout và độ trễ tối đa có thể chấp nhận; viết contract test mới theo semantics ấy.
+1. **Preserve the strong contract:** the adapter must provide reads/writes meeting the consistency the consumer requires.
+2. **Adopt a revised contract intentionally:** specify pending states, polling/event mechanisms, timeouts, and maximum acceptable lag; write a new contract suite reflecting those semantics.
 
-Không sửa test bằng cách “ngủ 3 giây” chỉ để nó tình cờ qua trên một máy. Điều đó biến test thành không ổn định và che đi việc hợp đồng chưa được định nghĩa.
+Never patch a test by adding “sleep 3 seconds” so it passes by luck on one machine. That creates flaky tests and hides an undefined contract.
 
-### 10.4. Concurrency không tự được chứng minh
+### 10.4. Concurrency Is Not Proved Automatically
 
-`MapBookingStore` và `ListBookingStore` trong ví dụ dùng collection có thể thay đổi và **không đảm bảo thread safety**. Bộ test được chạy tuần tự; vì vậy kết quả PASS **không** chứng minh phù hợp khi cùng instance bị truy cập đồng thời.
+`MapBookingStore` and `ListBookingStore` in the example use mutable collections that are **not thread-safe**. The suite executes sequentially, so a PASS result **does not** prove suitability under concurrent access to a single instance.
 
-Nếu hợp đồng của production yêu cầu atomic confirm, linearizability hoặc khả năng chạy nhiều luồng, cần thêm test đồng thời và bảo đảm ở tầng adapter/storage. Đừng chỉ chạy cùng unit suite tuần tự rồi gọi đó là đủ.
+If production contracts demand atomic confirmation, linearizability, or multi-threaded access, add concurrency tests and storage/adapter-level guarantees. Never run a sequential unit suite alone and declare concurrency safe.
 
-## 11. Thử thay implementation tại composition root
+## 11. Swapping Implementations at the Composition Root
 
-Mục tiêu của DI không phải cấm dùng `new`. **Composition root** là nơi hợp lý để tạo và chọn implementation:
+DI does not forbid `new`. The **composition root** is the right place to construct and choose implementations:
 
 ```java
-// Hai cách lắp ghép tương đương về hợp đồng.
+// Two contract-equivalent wirings.
 BookingService withMap = new BookingService(
         new MapBookingStore(), new RecordingNotifier());
 
@@ -665,102 +666,102 @@ BookingService withList = new BookingService(
         new ListBookingStore(), new RecordingNotifier());
 ```
 
-Ở đây **constructor của `BookingService` không thay đổi** và logic gửi thông báo cũng không thay đổi. Nếu adapter JDBC được bổ sung về sau, composition root có thể truyền `JdbcBookingStore`; test contract phải chạy với adapter JDBC dưới fixture tương ứng.
+Here, **`BookingService`'s constructor does not change**, nor does notification logic. When a JDBC adapter is added later, the composition root can supply `JdbcBookingStore`, and the contract suite must run against the JDBC adapter under an appropriate fixture.
 
-### Việc thay implementation có thể làm lộ lỗi không thuộc contract
+### Swapping Implementations Can Expose Non-Contract Differences
 
-Một adapter ghi file có thể chậm hơn; một adapter database có thể ném lỗi mạng; một adapter in-memory không bền vững sau khi restart. **Khả năng thay thế trong một hợp đồng không có nghĩa mọi thuộc tính vận hành của các adapter giống hệt nhau**.
+A file adapter may be slower; a database adapter may throw network errors; an in-memory adapter loses data on restart. **Substitutability within a contract does not mean every operational characteristic of the adapters is identical.**
 
-Nếu consumer cần bảo đảm về bền vững, transaction, SLA, ordering hoặc khả năng chịu lỗi, phải nâng những điều quan trọng đó thành **phần của hợp đồng** hoặc thành **điều kiện kiến trúc rõ ràng**, rồi kiểm thử chúng ở mức phù hợp. Nếu không, câu “có thể thay thế” chỉ đúng trong phạm vi các hành vi đã cam kết.
+If the consumer needs guarantees around durability, transactions, SLAs, ordering, or fault tolerance, elevate those essential needs into **explicit contract clauses** or **explicit architectural requirements**, and test them at the appropriate layer. Otherwise, “substitutable” holds only within the promised behaviors.
 
-## 12. Khi DI container xuất hiện: suite hợp đồng vẫn còn giá trị
+## 12. When a DI Container Appears: Contract Suites Keep Their Value
 
-Trong DI thủ công:
+In manual DI:
 
 ```java
 BookingStore store = new MapBookingStore();
 BookingService service = new BookingService(store, notifier);
 ```
 
-Trong DI container, container có thể giải quyết `BookingStore` từ bean registration, profile hoặc qualifier và inject vào `BookingService`. Sự khác nhau nằm ở **cơ chế tạo/chọn instance**, không nằm ở điều kiện hợp đồng mà consumer mong đợi.
+With a DI container, the container resolves `BookingStore` from bean registrations, profiles, or qualifiers and injects it into `BookingService`. What changes is the **instance creation/selection mechanism**, not the contractual guarantees expected by the consumer.
 
-Có thể tổ chức kiểm thử thành ba lớp:
+Testing can be organized into three layers:
 
 ```mermaid
 flowchart TD
-    PURE["Unit test BookingService<br/>fake/stub, Java thuần"]
-    CONTRACT["BookingStore contract suite<br/>mọi implementation"]
-    WIRING["Container/configuration integration<br/>chọn bean, scope, lifecycle"]
-    PURE -->|"consumer dùng hợp đồng"| CONTRACT
-    CONTRACT -->|"adapter đã tuân contract"| WIRING
+    PURE["BookingService unit tests<br/>fakes/stubs, plain Java"]
+    CONTRACT["BookingStore contract suite<br/>every implementation"]
+    WIRING["Container/configuration integration<br/>bean selection, scope, lifecycle"]
+    PURE -->|"consumer relies on contract"| CONTRACT
+    CONTRACT -->|"adapter obeys contract"| WIRING
 ```
 
-Contract test **không chứng minh** container thực sự chọn đúng bean trong production; cần wiring/configuration test. Ngược lại, container khởi động thành công **không chứng minh** adapter được chọn có đúng ngữ nghĩa `confirm` khi gọi lặp.
+Contract tests **do not prove** the container selects the right bean in production; you need wiring/configuration tests for that. Conversely, a container starting cleanly **does not prove** the selected adapter implements repeated `confirm` semantics accurately.
 
-Một số container có thể inject **proxy** (lazy, request-scoped, AOP) thay vì target trực tiếp. Nếu consumer cần hành vi do proxy cung cấp như transaction hoặc authorization, hãy test đường đi qua proxy thật ở tầng integration; suite Java thuần chỉ kiểm tra phần hợp đồng mà nó có thể quan sát.
+Some containers inject **proxies** (lazy, request-scoped, AOP) instead of raw targets. When consumers rely on proxy-provided behavior such as transactions or authorization, test through the real proxy at the integration layer; plain Java suites only verify what is observable through direct invocations.
 
-**Scope và vòng đời cũng có tác động tới fixture:** adapter có kết nối, resource hoặc đối tượng theo request phải được mở/đóng đúng cấp. Không để contract suite chia sẻ trạng thái giữa test một cách tình cờ rồi kết luận adapter sai, và cũng không để test kết thúc mà không đóng tài nguyên đã mở.
+**Scope and lifecycle also affect fixtures:** adapters holding connections, resources, or per-request objects must be opened and closed at the proper level. Never let a contract suite accidentally share state across tests and blame the adapter, nor finish a test without closing opened resources.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm? | Hướng khắc phục |
+| Mistake | Why Is It Dangerous? | How to Fix |
 | --- | --- | --- |
-| “Cùng interface là đủ thay thế.” | Trình biên dịch chỉ kiểm tra kiểu, không kiểm tra ngữ nghĩa. | Diễn đạt contract bằng quy tắc và test chung. |
-| Viết hai bộ test khác nhau cho hai adapter. | Có thể vô tình cho phép chúng có hành vi khác. | Tái sử dụng cùng assertions qua factory/fixture. |
-| Chỉ kiểm tra lưu thành công. | Bỏ sót lỗi trùng, ID thiếu, xác nhận lặp, hậu điều kiện. | Bao phủ cả lỗi và chuyển trạng thái. |
-| Lấy adapter đầu tiên làm chuẩn bằng cách sao chép chi tiết của nó. | Một lỗi của adapter đầu tiên có thể trở thành kỳ vọng chung. | Xác định contract từ nhu cầu consumer và domain. |
-| Dựa vào thông báo exception chính xác từng ký tự. | Dễ hỏng khi thay wording nhưng không đổi ngữ nghĩa. | Kiểm tra loại lỗi/mã lỗi theo hợp đồng. |
-| Tạo object repository mới rồi giả định dữ liệu DB sạch. | Hai instance có thể chia sẻ cùng database/schema. | Fixture quản lý namespace, rollback hoặc cleanup riêng. |
-| Chỉ dùng mock để khẳng định adapter production đúng. | Mock trả giá trị do test thiết lập. | Chạy contract suite với adapter thực dưới fixture kiểm soát. |
-| Fake chỉ cài đặt một method nhưng được xem là thay thế hoàn toàn. | Test có thể bỏ qua method chưa hỗ trợ hoặc trả sai ngữ nghĩa. | Chỉ rõ giới hạn stub; contract-test fake dùng như adapter đầy đủ. |
-| Bỏ qua side effect sau exception. | Dữ liệu có thể đã thay đổi dù báo lỗi. | Kiểm tra hậu điều kiện và chính sách transaction. |
-| Dùng `Thread.sleep` để qua eventual consistency một cách may rủi. | Test không ổn định; hợp đồng thời gian mơ hồ. | Định nghĩa semantics và chờ theo điều kiện có giới hạn nếu phù hợp. |
-| Coi PASS tuần tự là an toàn đa luồng. | Map/List trong ví dụ không thread-safe. | Thêm contract/concurrency test khi yêu cầu thật sự có. |
-| Chỉ test contract mà không test wiring. | Container vẫn có thể inject nhầm adapter. | Thêm configuration/integration test. |
-| Không đóng resource sau test lỗi. | Rò rỉ connection, file, thread. | Fixture sở hữu tài nguyên, dùng `try-with-resources`. |
+| “Sharing an interface guarantees substitutability.” | The compiler checks types, not semantics. | Specify contracts via rules and a shared test suite. |
+| Writing two different test suites for two adapters. | Can silently allow diverging behavior. | Reuse the same assertions via a factory/fixture. |
+| Testing only successful saves. | Misses duplicate keys, missing IDs, repeated confirms, and postconditions. | Cover error cases and state transitions too. |
+| Treating the first adapter as the spec by copying its quirks. | Bugs in the first adapter become shared expectations. | Derive the contract from consumer and domain needs. |
+| Asserting exact character-by-character exception messages. | Breaks when wording changes without semantic change. | Assert exception types or error codes per contract. |
+| Instantiating a new repository and assuming clean DB data. | Two instances may share the same database/schema. | Fixtures manage namespaces, rollbacks, or isolated cleanup. |
+| Using mocks alone to assert the production adapter works. | Mocks only echo test-configured answers. | Run the contract suite against the real adapter under controlled fixtures. |
+| Treating a single-method fake as a full replacement. | Tests may skip unsupported methods or misread semantics. | Document stub limits; contract-test fakes used as full adapters. |
+| Ignoring side effects after exceptions. | Data may be mutated despite an error. | Check postconditions and transaction policies. |
+| Using `Thread.sleep` to hope past eventual consistency. | Flaky tests and vague timing contracts. | Define semantics and poll with bounded conditions if appropriate. |
+| Treating sequential PASS as thread safety. | The example Map/List are not thread-safe. | Add contract/concurrency tests when concurrency is required. |
+| Testing contracts without testing wiring. | Container can still inject the wrong adapter. | Add configuration/integration tests. |
+| Failing to close resources after test failures. | Leaks connections, files, and threads. | Fixtures own resources and use `try-with-resources`. |
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercises
 
-### Bài 1 — Tạo một implementation sai và xem test bắt lỗi
+### Exercise 1 — Build a Broken Implementation and Watch the Suite Catch It
 
-Viết `BrokenBookingStore` sao cho `confirm(id)` luôn trả `true` nếu ID tồn tại, kể cả đã xác nhận. Cho `BookingStoreContract.run("Broken", BrokenBookingStore::new)` chạy với implementation này.
+Write `BrokenBookingStore` such that `confirm(id)` always returns `true` if the ID exists, even when already confirmed. Run `BookingStoreContract.run("Broken", BrokenBookingStore::new)` against it.
 
-Hãy chỉ ra scenario nào thất bại và giải thích hậu quả khi `BookingService.confirmAndNotify(...)` được dùng với adapter đó.
+Identify which scenario fails and explain the consequence when `BookingService.confirmAndNotify(...)` runs with that adapter.
 
-### Bài 2 — Chuyển hợp đồng về lỗi có kiểu riêng
+### Exercise 2 — Switch the Contract to a Domain-Specific Error Type
 
-Thay `NoSuchElementException` bằng exception `BookingNotFoundException` do application/domain định nghĩa. Cần thay đổi những gì trong port documentation, hai adapter và contract suite? Có nên buộc application import `SQLException` thay thế không?
+Replace `NoSuchElementException` with an application/domain-defined `BookingNotFoundException`. What must change in port documentation, both adapters, and the contract suite? Should the application be forced to import `SQLException` instead?
 
-### Bài 3 — Bổ sung thao tác hủy đặt chỗ
+### Exercise 3 — Add Booking Cancellation
 
-Giả sử hợp đồng cần `cancel(id)`, chỉ cho phép chuyển `NEW -> CANCELLED` và cấm xác nhận một bản ghi đã hủy. Hãy đề xuất một bảng chuyển trạng thái đầy đủ trước khi viết code, rồi thêm những scenario nào vào suite để mọi adapter có ngữ nghĩa giống nhau?
+Suppose the contract requires `cancel(id)`, permitting only `NEW -> CANCELLED` and forbidding confirming a canceled record. Propose a complete state-transition table before coding, and list the scenarios to add to the suite so all adapters share identical semantics.
 
-### Bài 4 — Thiết kế fixture cho JDBC
+### Exercise 4 — Design a JDBC Fixture
 
-Một `JdbcBookingStore` dùng `DataSource` đã cấu hình và bảng `bookings`. Hãy phác thảo `StoreFixtureFactory` có khả năng tạo dữ liệu sạch cho mỗi scenario, đảm bảo rollback/dọn dữ liệu và đóng connection. Tại sao chỉ dùng `new JdbcBookingStore(sharedDataSource)` nhiều lần là chưa đủ cô lập?
+A `JdbcBookingStore` uses a configured `DataSource` and a `bookings` table. Sketch a `StoreFixtureFactory` capable of supplying clean data per scenario, guaranteeing rollback/cleanup, and closing connections. Why is calling `new JdbcBookingStore(sharedDataSource)` repeatedly not enough for isolation?
 
-### Bài 5 — Phân biệt unit, contract, integration và wiring test
+### Exercise 5 — Classify Unit, Contract, Integration, and Wiring Tests
 
-Phân loại các câu hỏi:
+Categorize each question:
 
-- Service chỉ gửi thông báo nếu `confirm` trả `true`?
-- `ListBookingStore` trả `false` khi xác nhận lặp?
-- Repository JDBC thật có ánh xạ đúng exception duplicate key?
-- Container production có chọn `JdbcBookingStore` chứ không chọn fake?
-- Hai request đồng thời xác nhận cùng ID có tạo hai thay đổi hay không?
-- Đóng connection pool khi application context shutdown có đúng thời điểm không?
+- Does the service notify only if `confirm` returns `true`?
+- Does `ListBookingStore` return `false` on repeated confirmation?
+- Does the real JDBC repository map duplicate-key errors properly?
+- Does the production container select `JdbcBookingStore` rather than a fake?
+- Do two concurrent requests confirming the same ID produce two transitions or one?
+- Does the connection pool close at the right time when the application context shuts down?
 
-### Bài 6 — Giới hạn thay thế
+### Exercise 6 — Limits of Substitutability
 
-Adapter file và adapter database cùng đạt các scenario tuần tự, nhưng adapter file không có transaction nhiều thao tác và chỉ ghi được một tiến trình. Có thể kết luận chúng **hoàn toàn** thay thế nhau trong server production không? Cần bổ sung những điều kiện hoặc test nào?
+A file adapter and a database adapter both pass sequential scenarios, yet the file adapter lacks multi-operation transactions and supports only one process writing. Can you conclude they are **completely** interchangeable in a production server? What additional conditions or tests are needed?
 
-### Gợi ý tự đối chiếu
+### Self-Check Hints
 
-- **Bài 1:** case xác nhận lặp trong `BookingStoreContract` thất bại; service nhận `true` sai nên có thể gửi thông báo hai lần.
-- **Bài 2:** hợp đồng có thể dùng một exception nghiệp vụ cụ thể; adapter chuyển đổi lỗi kỹ thuật sang semantics đó. `SQLException` không nên lộ qua port chỉ vì một adapter dùng JDBC.
-- **Bài 3:** trước hết định nghĩa trạng thái `NEW`, `CONFIRMED`, `CANCELLED`; test chuyển trạng thái hợp lệ, trạng thái bị cấm, lời gọi lặp và hậu điều kiện khi lỗi.
-- **Bài 4:** fixture sở hữu namespace/transaction và có cleanup, không chỉ sở hữu instance repository. Backend chung vẫn có dữ liệu chung nếu không cách ly.
-- **Bài 5:** hai câu đầu tương ứng unit consumer và contract; câu JDBC là integration/contract trên adapter thật; câu chọn bean là wiring; đồng thời là concurrency test theo contract vận hành; đóng pool là lifecycle integration test.
-- **Bài 6:** chưa thể kết luận hoàn toàn. Phải nêu rõ yêu cầu về transaction, đồng thời, bền vững, lỗi và vận hành; thiết kế test cho các cam kết đó.
+- **Exercise 1:** the repeated-confirm case in `BookingStoreContract` fails; the service receives a wrong `true` and can send duplicate notifications.
+- **Exercise 2:** the contract can specify a domain exception; adapters translate technical exceptions into those semantics. `SQLException` should not leak through the port merely because one adapter uses JDBC.
+- **Exercise 3:** first define states `NEW`, `CONFIRMED`, and `CANCELLED`; test valid transitions, forbidden transitions, repeated calls, and failure postconditions.
+- **Exercise 4:** the fixture owns the namespace/transaction and cleanup, not merely the repository instance. A shared backend still shares data unless isolated.
+- **Exercise 5:** the first two correspond to consumer unit and contract tests; the JDBC question is integration/contract on the real adapter; bean selection is wiring; concurrency is a concurrency test per operational contract; closing the pool is a lifecycle integration test.
+- **Exercise 6:** not completely interchangeable yet. Explicitly specify transaction, concurrency, durability, failure, and operational requirements, then design tests for those guarantees.
 
-**Ghi nhớ:** DI giúp thay implementation trong **composition root**, nhưng **kiểm thử hợp đồng** mới cung cấp bằng chứng thực nghiệm rằng các implementation giữ đúng những hành vi mà consumer dựa vào. Hãy định nghĩa semantics của port, chạy **một suite chung trên mọi adapter**, kiểm thử service với fake và bổ sung integration/wiring/lifecycle test ở đúng ranh giới. Cách này giữ lời hứa của constructor injection và Dependency Inversion Principle có ý nghĩa cả khi dùng Java thuần lẫn khi chuyển sang DI container.
+**Key takeaway:** DI enables swapping implementations in the **composition root**, yet **contract testing** provides empirical proof that implementations uphold the behaviors consumers depend on. Define port semantics clearly, run **one shared suite across every adapter**, unit-test services with fakes, and add integration/wiring/lifecycle tests at the right boundaries. That keeps constructor injection and the Dependency Inversion Principle meaningful in both plain Java and DI containers.

@@ -1,29 +1,29 @@
-# Phân biệt build tăng dần của từng Maven plugin với cache đầu ra
+# Distinguishing Per-Plugin Incremental Builds from Build Output Caching in Maven
 
-## 1. Vấn đề thực tế: hai lần build nhanh giống nhau nhưng cơ chế khác nhau
+## 1. Practical Problem: Two Fast Builds Look Similar Yet Work Differently
 
-Bạn chạy một Maven project:
+You run a Maven project:
 
 ~~~bash
 mvn -B -ntp clean verify
 mvn -B -ntp verify
 ~~~
 
-Lần thứ hai có thể nhanh hơn lần đầu. Nhưng **không thể kết luận “Maven đã lấy JAR từ build cache”** chỉ vì thấy dòng `Nothing to compile`, số giây giảm hoặc `target/classes` vẫn tồn tại.
+The second run may finish faster than the first. Yet **you cannot conclude "Maven pulled the JAR from a build cache"** merely from seeing `Nothing to compile`, a lower elapsed time, or `target/classes` still existing.
 
-Có ít nhất ba cơ chế độc lập:
+There are at least three independent mechanisms:
 
-1. **Incremental work trong một plugin:** chính plugin quyết định công việc nào đã cập nhật trong workspace hiện tại; ví dụ Maven Compiler Plugin bỏ qua compile khi không thấy nguồn/dependency thay đổi, Maven Resources Plugin tránh ghi lại file output khi content không đổi, Maven JAR Plugin có thể không tạo lại archive nếu không cần.
-2. **Reuse artifacts đã được tải:** Maven Resolver lưu **dependencies/plugins** trong local repository `~/.m2/repository`. Nó giúp tránh download, **không đồng nghĩa reuse output của project hiện tại**.
-3. **Build-output cache:** một cơ chế cache như **Apache Maven Build Cache Extension** tính khóa từ inputs/model/config, lưu các build outputs và khôi phục kết quả từng module cho lần build có đầu vào tương đương, kể cả khi thư mục `target/` đã bị xóa trong những trường hợp được hỗ trợ.
+1. **Incremental work inside a plugin:** an individual plugin decides what work is already up to date in the current workspace; for instance, Maven Compiler Plugin skips compilation when no source or dependency changes are detected, Maven Resources Plugin avoids overwriting output files when content is unchanged, and Maven JAR Plugin may skip recreating the archive if unnecessary.
+2. **Reusing downloaded artifacts:** Maven Resolver stores **dependencies and plugins** in the local repository `~/.m2/repository`. That avoids re-downloading, **not rebuilding outputs of the current project**.
+3. **Build-output cache:** a caching layer such as **Apache Maven Build Cache Extension** computes a key from inputs, model, and configuration, stores build outputs, and restores module results for builds with equivalent inputs—even after `target/` has been deleted in supported scenarios.
 
-Đề bài này tập trung phân biệt **(1) khả năng build tăng dần riêng của từng plugin** với **(3) cache đầu ra**, đồng thời nhận diện (2) để tránh đo sai hiệu năng.
+This lesson focuses on distinguishing **(1) per-plugin incrementality** from **(3) build output caching**, while recognizing (2) so performance is never mismeasured.
 
-**Mục tiêu:** giải thích cơ chế, biết quan sát log, thiết kế kiểm chứng theo từng tình huống thay đổi và xây một thử nghiệm Java 17/JUnit 5 có thể chạy bằng Maven, sau đó chủ động bật cache extension để so sánh. Không hứa mọi plugin luôn incremental và không hứa cache hit trong mọi môi trường.
+**Objectives:** explain the mechanisms, inspect logs properly, design verification tests per change scenario, and build a runnable Java 17 / JUnit 5 Maven experiment before explicitly enabling the cache extension to compare. No promise is made that every plugin is always incremental or that every environment yields a cache hit.
 
-## 2. Định nghĩa: “incremental” không phải một nút bật chung của Maven core
+## 2. Definition: "Incremental" Is Not a Single Core Switch in Maven
 
-Một Maven lifecycle thực hiện các goals gắn ở các phases:
+A Maven lifecycle runs goals bound to phases:
 
 ~~~text
 validate
@@ -36,36 +36,36 @@ validate
   -> verify
 ~~~
 
-Trong mô hình thông thường, **Maven core điều phối** các plugin goals. Nó không có một hợp đồng input/output đầy đủ cho mọi goal để tự biết “goal này chắc chắn không cần chạy”. Chính **từng plugin** quyết định có tính toán lại, ghi lại output, bỏ qua hay làm mới tác vụ của mình.
+In the standard model, **Maven Core orchestrates** plugin goals. It does not maintain a universal input/output contract for every goal to know automatically "this goal definitely needs no execution." Each **individual plugin** decides whether to recompute, overwrite outputs, skip, or refresh its work.
 
-Ví dụ:
-- Compiler Plugin có trạng thái incremental riêng và so source/dependency changes.
-- Resources Plugin có chiến lược xác định file resource output cần ghi lại.
-- JAR Plugin có khả năng bỏ qua tạo archive khi inputs/output có vẻ không đổi.
-- Surefire Plugin bình thường vẫn thực thi JUnit tests theo goal nếu được gọi và không skip; một lần compiler no-op **không đồng nghĩa tests không cần chạy**.
-- Các plugins tự viết hoặc code generators có thể không hỗ trợ incremental chính xác.
+For example:
+- Compiler Plugin maintains its own incremental state and checks source/dependency changes.
+- Resources Plugin uses its own strategy to decide whether resource outputs need rewriting.
+- JAR Plugin can skip recreating archives when inputs and outputs look unchanged.
+- Surefire Plugin normally still executes JUnit tests whenever invoked without skip flags; a compiler no-op **does not mean tests are skipped**.
+- Custom plugins or code generators may not support incrementality accurately.
 
-**Quan trọng:** “incremental build” có thể được dùng để nói **giảm công việc trong một plugin**, hoặc **chỉ rebuild modules bị ảnh hưởng**, hoặc **reuse toàn bộ output từ cache**. Khi trao đổi hiệu năng phải nói rõ đang dùng nghĩa nào.
+**Important:** "incremental build" is used variously to mean **doing less work inside a plugin**, **rebuilding only affected modules**, or **reusing full outputs from a cache**. Always state which meaning you intend in performance discussions.
 
-## 3. Bảng so sánh ba cơ chế
+## 3. Comparison of the Three Mechanisms
 
-| Tiêu chí | Incremental của plugin | Build-output cache | Dependency cache |
+| Criterion | Per-Plugin Incrementality | Build-Output Cache | Dependency Cache |
 | --- | --- | --- | --- |
-| Phạm vi | Một plugin goal/lần chạy trong module | Kết quả build theo inputs, thường module-level | Dependencies và build plugins từ repositories |
-| Dữ liệu đánh giá | Plugin-specific: timestamp, source/dependency changes, output state… | Key/fingerprint từ POM, sources, dependencies, plugin params và cấu hình nhận biết | GAV, repository resolution, metadata, files tải |
-| Output tái sử dụng | `target/classes`, resources, archive đã ở workspace | Artifacts/reports/attached outputs do extension lưu và restore theo policy | JAR/POM của third-party hoặc artifacts đã `install` |
-| Sau khi `mvn clean` | Thường mất local `target` output để so | Có thể vẫn **restore** từ cache bên ngoài `target` | Vẫn còn dependencies trong `.m2` |
-| Hỗ trợ CI agent mới | Không nếu workspace output không tồn tại | Có thể, nếu có remote/shared cache được cấu hình và trust | Có nếu dependency cache/repository có sẵn |
-| Điểm lỗi | Stale output, rebuild chưa đủ hoặc quá nhiều | Cache key thiếu input, restore thiếu output, side effect bị bỏ qua | Artifact cũ/mismatch hoặc resolution sai |
-| Quan sát | Plugin log: no sources to compile, content unchanged… | Cache hit/miss/save/restore, buildinfo/cache reports | Maven download/resolver logs |
-| Thử nghiệm an toàn | So `verify` liên tiếp không `clean` | Bật/tắt extension và so trên `clean verify` | So máy/repo tải dependency khi warm/cold |
-| Khả năng chia sẻ output build | Không trực tiếp | Có, khi remote cache được phê duyệt | Không có ý nghĩa như output cache |
+| Scope | One plugin goal/run within a module | Build results by inputs, typically module-level | Dependencies and build plugins from repositories |
+| Evaluated data | Plugin-specific: timestamps, source/dependency diffs, output state... | Key/fingerprint from POM, sources, dependencies, plugin params, and tracked config | GAV, repository resolution, metadata, downloaded files |
+| Reused output | `target/classes`, resources, archives already in workspace | Artifacts, reports, attached outputs stored/restored per extension policy | Third-party JARs/POMs or locally `install`ed artifacts |
+| After `mvn clean` | Usually loses local `target` output for comparison | Can still **restore** from cache outside `target` | Dependencies remain in `.m2` |
+| Helps fresh CI agents? | No, if workspace output does not exist | Yes, if a configured and trusted remote/shared cache exists | Yes, if dependency cache/repo is available |
+| Failure modes | Stale outputs, under-rebuilding or over-rebuilding | Missing input in key, incomplete output restore, bypassed side effects | Stale/mismatched artifact or bad resolution |
+| Observable cues | Plugin log: `Nothing to compile`, `content unchanged`... | Cache hit/miss/save/restore, `buildinfo`/cache reports | Maven download/resolver logs |
+| Safe experiment | Compare consecutive `verify` runs without `clean` | Toggle extension on/off across `clean verify` | Compare warm vs. cold local repo |
+| Shareable across builds? | Not directly | Yes, when an approved remote cache exists | Not an output cache |
 
-Không xếp tất cả dưới một nhãn “Maven cache”. Một build nhanh nhờ JDK file-system cache, warmed JVM, repository local, plugin no-op hoặc cache-output hit là các hiện tượng khác nhau.
+Never lump everything under a single "Maven cache" label. Fast builds due to JDK filesystem cache, a warmed JVM, local repo, plugin no-op, or output-cache hit are distinct phenomena.
 
-## 4. Compiler Plugin 3.x: cách hiểu incremental chính xác
+## 4. Compiler Plugin 3.x: Understanding Incrementality Accurately
 
-Trong **Maven Compiler Plugin 3.15.0**, option:
+In **Maven Compiler Plugin 3.15.0**, the option:
 
 ~~~xml
 <configuration>
@@ -73,18 +73,18 @@ Trong **Maven Compiler Plugin 3.15.0**, option:
 </configuration>
 ~~~
 
-có **default `true`** cho cấu hình javac thông thường. Tài liệu plugin diễn giải rằng nó kiểm source files được thêm/sửa/xóa và những dependency JAR thay đổi trong lần build; khi phát hiện thay đổi cần compile, **plugin có thể biên dịch lại toàn bộ source files của module**, không chỉ đúng một file.
+defaults to **`true`** for standard `javac` builds. Plugin documentation explains that it checks added, modified, or removed source files as well as changed dependency JARs during the build; when recompilation is needed, **the plugin may recompile all source files in the module**, not just the single edited file.
 
-Điều này khiến hai quan sát đều đúng:
+Thus both observations are true:
 
-- **Không có thay đổi:** plugin có thể bỏ qua compile; log thường nói không cần compile.
-- **Một source thay đổi:** plugin có thể biên dịch lại **tất cả sources của module**, vì cách conservative này tránh bỏ sót class dùng API đã đổi.
+- **No changes:** the plugin can skip compilation; logs typically indicate nothing needs compiling.
+- **One source file edited:** the plugin may recompile **all module sources**, because that conservative approach avoids leaving stale classes referencing a changed API.
 
-“Incremental” ở đây **không phải** một hệ thống fine-grained dependency graph cấp method hay class như nhiều người tưởng.
+"Incremental" here is **not** a fine-grained method- or class-level dependency graph as many assume.
 
-### 4.1. Tại sao `useIncrementalCompilation=false` dễ gây lỗi?
+### 4.1. Why Does `useIncrementalCompilation=false` Cause Bugs Easily?
 
-Tài liệu Compiler Plugin mô tả chế độ `false` (không được khuyến nghị với javac):
+Compiler Plugin documentation notes that `false` (discouraged with `javac`):
 
 ~~~xml
 <configuration>
@@ -92,50 +92,50 @@ Tài liệu Compiler Plugin mô tả chế độ `false` (không được khuy�
 </configuration>
 ~~~
 
-Nó có xu hướng chỉ compile các source mới hơn class tương ứng. Nếu đổi API của class `LibraryA` nhưng không biên dịch lại class `LibraryB` đang gọi API cũ, class `LibraryB.class` có thể mang bytecode cũ và gây lỗi khi chạy.
+tends to compile only sources newer than their `.class` files. If `LibraryA`'s API changes while `LibraryB` (calling the old API) is not recompiled, `LibraryB.class` keeps old bytecode and fails at runtime.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Phiên bản cũ trong LibraryA:
+// Previous version in LibraryA:
 public static int price() {
     return 200;
 }
 
-// Sau khi sửa:
+// After editing:
 public static long price() {
     return 200L;
 }
 ~~~
 
-Nếu class consumer đã biên dịch gọi `int price()` mà không được compile lại, bạn có thể gặp `NoSuchMethodError` khi runtime resolve method signature mới. `javac` và JVM không tự bảo đảm mọi class phụ thuộc đã được biên dịch lại chỉ vì bạn chọn tốc độ.
+If a compiled consumer calling `int price()` is not recompiled, runtime linkage throws `NoSuchMethodError` against the new signature. Neither `javac` nor the JVM automatically ensures dependent classes recompile when you trade safety for speed.
 
-**Không bật `false` như một mẹo tối ưu mặc định**. Đầu tiên đo ở cấu hình an toàn, giảm module size và cải thiện hot path; chỉ tùy chỉnh incremental mode khi hiểu rõ dependency graph/compiler behavior và có clean-build verification.
+**Never enable `false` as a default optimization trick.** Measure under safe settings first, keep modules reasonably sized, and optimize hot paths; only alter incremental mode when you thoroughly understand the dependency graph/compiler behavior and have clean-build verification.
 
-### 4.2. Plugin version khác có thuật toán khác
+### 4.2. Different Plugin Versions Use Different Algorithms
 
-Compiler Plugin **4.x** có parameter `incrementalCompilation` mới với các chế độ như `dependencies`, `sources`, `classes`, `rebuild-on-change`, `rebuild-on-add`, `modules`, `none` và tổ hợp tùy version. Đừng sao chép cú pháp/semantics của **4.x** vào POM đang dùng **3.15.0** rồi khẳng định chúng tương đương.
+Compiler Plugin **4.x** introduces a new `incrementalCompilation` parameter with modes like `dependencies`, `sources`, `classes`, `rebuild-on-change`, `rebuild-on-add`, `modules`, `none`, and combinations depending on version. Never copy **4.x** syntax or semantics into a POM running **3.15.0** assuming they match.
 
-Trong một dự án thực tế:
-1. Pin version Compiler Plugin.
-2. Đọc **goal documentation đúng version**.
-3. Kiểm trạng thái build theo tình huống thay đổi source/API/dependency.
-4. So output với một lần `clean verify` có cache bị tắt.
-5. Không đổi chính sách compile chỉ theo benchmark thời gian.
+In a real project:
+1. Pin the Compiler Plugin version.
+2. Read the **goal documentation for that exact version**.
+3. Test build behavior across source, API, and dependency edits.
+4. Compare outputs against a `clean verify` run with caching disabled.
+5. Never alter compilation policies based solely on timing benchmarks.
 
-## 5. Maven Resources Plugin: “không copy lại” là một cơ chế khác
+## 5. Maven Resources Plugin: "Skipping Copy" Is a Separate Mechanism
 
-Maven Resources Plugin dùng để copy/optionally filter resources trong `src/main/resources` sang `target/classes`.
+Maven Resources Plugin copies and optionally filters resources from `src/main/resources` to `target/classes`.
 
-Với **Maven Resources Plugin 3.5.0**, parameter `changeDetection` có những chiến lược như:
+In **Maven Resources Plugin 3.5.0**, the `changeDetection` parameter offers strategies including:
 
-- `content`: chỉ ghi đè output khi nội dung khác; **default** từ plugin 3.4.0.
-- `timestamp`: dựa vào thời gian chỉnh sửa so với output.
-- `timestamp+content`: kết hợp điều kiện thời gian và nội dung.
-- `always`: luôn ghi đè output.
-- `never`: không ghi đè target đã tồn tại.
+- `content`: overwrite output only when content differs; **default** since plugin 3.4.0.
+- `timestamp`: based on modification timestamp vs. output.
+- `timestamp+content`: combines timestamp and content checks.
+- `always`: always overwrite outputs.
+- `never`: never overwrite existing target files.
 
-Ví dụ cấu hình explicit:
+Explicit configuration example:
 
 ~~~xml
 <plugin>
@@ -148,19 +148,19 @@ Ví dụ cấu hình explicit:
 </plugin>
 ~~~
 
-`content` không phải **cache build toàn project**. Plugin vẫn có thể được gọi trong phase `process-resources`, vẫn đọc/kiểm nguồn, nhưng tránh ghi đè file target nếu kết quả không đổi.
+`content` is not a **project-wide build cache**. The plugin is still invoked during `process-resources` and reads/checks inputs, simply avoiding overwriting target files when results match.
 
-Nếu resource filtering phụ thuộc vào biến môi trường, external file hoặc profile, cần đảm bảo những inputs ấy được tính trong mọi **build-output cache key**. Chỉ cấu hình Resources Plugin kiểm content output không tự giúp cache extension biết secret/env hay các input ẩn.
+If resource filtering depends on environment variables, external files, or profiles, ensure those inputs are captured in any **build-output cache key**. Letting Resources Plugin compare output content does not automatically inform a cache extension about hidden environment inputs.
 
-### 5.1. Resources không đồng nghĩa compile Java
+### 5.1. Resources Do Not Imply Recompiling Java
 
-Nếu chỉ sửa `src/main/resources/status.txt` trong demo, Maven Resources Plugin xử lý resource và application behavior có thể đổi; không vì thế mà Compiler Plugin nhất thiết phải compile lại `.java`. Ngược lại, sửa `.java` có thể yêu cầu compiler chạy nhưng Resources Plugin không cần ghi đè một resource không đổi.
+If you edit only `src/main/resources/status.txt` in the demo, Resources Plugin processes the updated resource and application behavior changes, without Compiler Plugin necessarily recompiling `.java` files. Conversely, editing `.java` triggers compilation while Resources Plugin leaves unchanged resources alone.
 
-Hai plugin hoạt động ở **các phase khác nhau với quyết định riêng**. Cache toàn module lại có thể coi đổi resource là input miss và chạy lại lifecycle cần thiết.
+Both plugins run in **different phases making independent decisions**. A module-level build cache, however, treats the modified resource as a key miss and re-runs the required lifecycle.
 
-## 6. Maven JAR Plugin: có thể không tạo lại archive
+## 6. Maven JAR Plugin: Skipping Archive Recreation
 
-Maven JAR Plugin `jar:jar` có option:
+Maven JAR Plugin's `jar:jar` has the option:
 
 ~~~xml
 <configuration>
@@ -168,21 +168,21 @@ Maven JAR Plugin `jar:jar` có option:
 </configuration>
 ~~~
 
-Ở phiên bản 3.4.2, **default là false**. Plugin kiểm có output JAR và inputs không thay đổi hay không; khi đủ điều kiện, nó có thể **bỏ qua tạo lại JAR**.
+In version 3.4.2, **the default is `false`**. The plugin checks whether the output JAR exists and inputs appear unchanged; when satisfied, it can **skip recreating the JAR**.
 
-Lệnh:
+Running:
 
 ~~~bash
 mvn -B -ntp package
 ~~~
 
-không đảm bảo mỗi lần đều tạo file JAR với timestamp/bytes mới. Nếu các entries giống trước và plugin nhận ra archive còn phù hợp, nó có thể tái sử dụng local file.
+does not guarantee a new JAR file with fresh timestamps or bytes every time. If entries match and the archive looks valid, it may reuse the existing local file.
 
-### 6.1. Khi nào cần `forceCreation=true`?
+### 6.1. When Is `forceCreation=true` Needed?
 
-Nếu một plugin khác **post-process** JAR tại chỗ (ví dụ một bước nào đó chỉnh sửa/đóng gói lại archive), JAR Plugin có thể hiểu file đã tồn tại và không biết rằng nó từng bị xử lý. Một lần package khác có thể dùng nhầm archive đã post-process.
+If another plugin **post-processes** the JAR in place (modifying or repackaging the archive), JAR Plugin may see the existing file without realizing it was post-processed, and subsequent `package` runs may reuse the already-transformed archive.
 
-Khi đó cấu hình explicit:
+In that case, explicitly setting:
 
 ~~~xml
 <plugin>
@@ -195,13 +195,13 @@ Khi đó cấu hình explicit:
 </plugin>
 ~~~
 
-có thể được sử dụng **sau khi đã xác minh quy trình plugin**. Theo tài liệu JAR Plugin, tùy phiên bản, đây là hướng khắc phục khi downstream plugin post-process JAR. Đổi `forceCreation` làm **đổi hành vi của một plugin**, không xóa hay tắt Apache Maven Build Cache Extension.
+can be used **after verifying the plugin pipeline**. Per JAR Plugin docs (version-dependent), this resolves downstream in-place JAR post-processing issues. Toggling `forceCreation` alters **one plugin's behavior**—it neither disables nor clears the Apache Maven Build Cache Extension.
 
-Nếu cấu hình `forceCreation=true` không hợp lý, nó có thể làm chậm build bình thường. Không chọn đồng loạt cho mọi project chỉ để “chắc chắn”.
+Enabling `forceCreation=true` unnecessarily slows down normal builds. Do not apply it uniformly across every project "just to be sure."
 
-### 6.2. `project.build.outputTimestamp` giải quyết chuyện khác
+### 6.2. `project.build.outputTimestamp` Solves a Different Problem
 
-POM có thể đặt:
+A POM may set:
 
 ~~~xml
 <properties>
@@ -209,26 +209,26 @@ POM có thể đặt:
 </properties>
 ~~~
 
-Đây là một cơ chế hỗ trợ **reproducible archive timestamps**, không tự bật incremental compile hoặc output cache. Hai JAR có timestamp bên trong giống nhau chưa chắc giống bytes: compiler, dependencies, entry ordering, generated resources và plugin versions cũng ảnh hưởng.
+This supports **reproducible archive timestamps**, and does not enable incremental compilation or output caching. Two JARs with identical internal timestamps are not guaranteed to be byte-identical: compiler behavior, dependencies, entry ordering, generated resources, and plugin versions also matter.
 
-## 7. Surefire Plugin: tests khác compiler và cache
+## 7. Surefire Plugin: Tests Differ from Compiler and Caching
 
-Maven Surefire Plugin chạy unit tests ở phase `test`. Trong một build bình thường **không có build-output cache extension**:
+Maven Surefire Plugin runs unit tests in the `test` phase. In a normal build **without a build-output cache extension**:
 
-- Nếu Compiler Plugin không cần compile, Surefire vẫn có thể được gọi và **chạy lại tests**.
-- Nếu JAR Plugin thấy archive chưa đổi, việc đó không chứng minh tests đã chạy.
-- `-DskipTests` hoặc `-Dmaven.test.skip=true` rút ngắn build bằng cách **bỏ kiểm chứng**, không phải incremental optimization hợp lệ cho protected CI gate.
-- Một build cache extension có thể **restore kết quả build** cho input key phù hợp thay vì chạy từng goal; khi đó phải phân biệt restored result với test execution mới.
+- Even when Compiler Plugin skips compilation, Surefire can still be invoked and **re-run tests**.
+- Even when JAR Plugin leaves the archive unchanged, that does not prove tests ran.
+- `-DskipTests` or `-Dmaven.test.skip=true` shortens builds by **omitting verification**, which is not valid incremental optimization for protected CI gates.
+- A build cache extension can **restore build results** for a matching input key instead of running each goal; clearly distinguish restored results from freshly executed tests.
 
-Nếu project có integration tests, security scans, secret scans, integration environments hoặc report side effects, đừng cho phép cache tự bỏ qua kiểm chứng bắt buộc mà chưa thiết kế `executionControl`/always-run rules theo đúng plugin và chính sách.
+When projects have integration tests, security scans, secret scans, integration environments, or side-effecting reports, never allow the cache to bypass mandatory checks without configuring `executionControl` / always-run rules aligned with policy.
 
-**Một `BUILD SUCCESS` từ cache hit không đồng nghĩa mọi JUnit test vừa được thực thi trên JVM hiện tại.** Nó có thể là việc tái sử dụng một kết quả kiểm chứng trong ngữ cảnh được cho là tương đương; điều này chỉ có giá trị khi input key và policy bao quát đầy đủ những yếu tố liên quan.
+**A `BUILD SUCCESS` from a cache hit does not prove every JUnit test just ran on the current JVM.** It reuses a verification outcome recorded for inputs deemed equivalent, which is only valid when the input key and policy cover every relevant factor.
 
-## 8. Maven dependency cache (`~/.m2/repository`) không phải build-output cache
+## 8. Maven Dependency Cache (`~/.m2/repository`) Is Not a Build-Output Cache
 
-`~/.m2/repository` lưu artifacts đã resolve từ remote repositories và output đã `mvn install`. Nó giúp Maven không phải tải lại JUnit, Maven plugins hoặc third-party libraries ở mỗi invocation.
+`~/.m2/repository` caches artifacts resolved from remote repositories and outputs installed via `mvn install`. It prevents Maven from re-downloading JUnit, Maven plugins, or third-party libraries on every invocation.
 
-Nhưng một dependency cache warm không đảm bảo:
+Yet a warm dependency cache does not ensure:
 
 ~~~text
 target/classes/
@@ -237,80 +237,80 @@ target/my-app-1.0.0.jar
 target/surefire-reports/
 ~~~
 
-sẽ được khôi phục sau `mvn clean`.
+will be restored after `mvn clean`.
 
-Cần phân biệt:
+Distinguish them:
 
-| Câu hỏi | `~/.m2/repository` | Maven Build Cache Extension |
+| Question | `~/.m2/repository` | Maven Build Cache Extension |
 | --- | --- | --- |
-| Đã tải `junit-jupiter` chưa? | Có thể có | Không phải mục tiêu chính |
-| JAR của chính module đã được build với inputs này chưa? | `mvn install` có thể lưu bản artifact | Có thể lưu cache record/build outputs |
-| Biết inputs/POM đổi cần invalidate output không? | Không cung cấp hợp đồng build-output key tổng quát | Cơ chế cốt lõi là input key/fingerprint |
-| Khôi phục output sau clean? | Không tự động khôi phục `target` cho lifecycle | Có thể, theo config và artifact output type |
-| Chia sẻ giữa CI workers? | Cache filesystem hoặc remote dependency repo | Remote build cache được cấu hình riêng |
+| Already downloaded `junit-jupiter`? | Potentially yes | Not its primary purpose |
+| Was this module's JAR built for these inputs? | `mvn install` stores an artifact copy | Stores cache records and build outputs |
+| Knows when inputs/POM changed to invalidate output? | Provides no general build-output key contract | Core mechanism is input key/fingerprint |
+| Restores outputs after `clean`? | Does not restore `target` for lifecycle | Yes, per config and artifact output types |
+| Shared across CI workers? | Filesystem cache or remote dependency repo | Separately configured remote build cache |
 
-Các CI caches như GitHub Actions `cache: maven` của `actions/setup-java` thường nhằm cache Maven dependencies, **không đồng nghĩa đã bật Apache Maven Build Cache Extension**. Nếu CI job vẫn chạy `mvn verify`, plugin goals bình thường vẫn hoạt động theo cơ chế của chúng.
+CI caches such as `actions/setup-java`'s `cache: maven` in GitHub Actions normally cache Maven dependencies, **not enable Apache Maven Build Cache Extension**. When CI runs `mvn verify`, standard plugin goals still execute normally.
 
-## 9. Build-output cache của Apache Maven: khái niệm và kiến trúc
+## 9. Apache Maven Build-Output Cache: Concepts and Architecture
 
-**Apache Maven Build Cache Extension** là một **Maven extension**, không phải tham số của Compiler Plugin.
+**Apache Maven Build Cache Extension** is a **Maven extension**, not a parameter on the Compiler Plugin.
 
-Phiên bản **1.3.0** đã được Apache phát hành tháng 8/2026. Theo tài liệu chính thức, extension yêu cầu **Maven 3.9+** (hỗ trợ Maven 4). Nó có thể được khai báo ở `.mvn/extensions.xml`.
+Version **1.3.0** was released by Apache in August 2026. According to official documentation, the extension requires **Maven 3.9+** (supporting Maven 4) and can be declared in `.mvn/extensions.xml`.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ~~~text
-Maven build của module
+Maven build of module
          |
          v
-Xác định inputs:
+Determine inputs:
   source files, POM/effective model,
-  dependencies, plugin config và các inputs được khai báo
+  dependencies, plugin config, declared inputs
          |
          v
-Tính fingerprint / cache key
+Compute fingerprint / cache key
          |
-         +-- có entry hợp lệ? ---- yes ---> khôi phục outputs
-         |                                  (không nhất thiết chạy từng goal)
+         +-- valid entry exists? ---- yes ---> restore outputs
+         |                                    (may skip running individual goals)
          |
-         +-- no ---> Maven lifecycle + plugins chạy bình thường
+         +-- no ---> Run normal Maven lifecycle + plugins
                       |
                       v
-                 lưu build outputs/metadata
-                 theo cấu hình cache
+                 save build outputs/metadata
+                 per cache configuration
 ~~~
 
-Theo phần *Concepts* của Apache Maven Build Cache Extension, cache phân tích model/plugins/config và dùng source content fingerprints; khi module key thay đổi, nó **chuyển cho Maven core build bình thường**, không sửa thuật toán incremental nội bộ của mỗi plugin.
+Per the *Concepts* documentation of Apache Maven Build Cache Extension, the cache analyzes the model, plugins, config, and source content fingerprints; when a module's key changes, it **delegates to normal Maven Core execution** rather than altering each plugin's internal incremental logic.
 
-**Đây là khác biệt cốt lõi:** cache extension quyết định ở mức **module build state có thể reuse**, còn Compiler/Resources/JAR Plugin quyết định **mình cần làm gì trong một lần execution cụ thể**.
+**This is the core distinction:** the cache extension decides at the **module build state level what can be reused**, whereas Compiler/Resources/JAR Plugins decide **what work they must perform during an actual goal execution**.
 
-### 9.1. Hit/miss có thể xảy ra sau clean
+### 9.1. Hits and Misses Can Occur Even After `clean`
 
-Nếu output đã được lưu trong extension cache và inputs khớp, chạy `mvn clean verify` lần tiếp theo có thể **restore build outputs** và tránh chạy lại nhiều bước. Trong Maven không bật extension, `clean` xóa `target`, khiến plugin incremental vốn cần output local khó có dữ liệu để bỏ qua công việc.
+If outputs were saved in the extension cache and inputs match, running `mvn clean verify` next can **restore build outputs** and skip re-running multiple steps. Without the extension enabled, `clean` wipes `target`, leaving per-plugin incrementality with no local outputs to skip work.
 
-Bởi vậy, thử “`clean verify` chạy nhanh lần hai” là một phép thử hữu ích **khi biết chắc extension đã được bật** và đã kiểm log restore. Không suy ngược chỉ từ thời gian.
+Therefore, testing whether "`clean verify` runs fast on the second attempt" is informative **only once you confirm the extension is active** and inspect restore logs—never infer it from timing alone.
 
-### 9.2. Cache local và remote khác nhau
+### 9.2. Local vs. Remote Caches Differ
 
-- **Local build cache:** lưu cache entries bên ngoài workspace output, trong vị trí do extension quản lý.
-- **Remote build cache:** chia sẻ cache entries qua storage/endpoint được cấu hình (cần setup riêng).
-- **Không mặc định remote:** chỉ thêm `.mvn/extensions.xml` không tự làm các CI agents khác chia sẻ cache với nhau.
+- **Local build cache:** stores cache entries outside workspace outputs in an extension-managed location.
+- **Remote build cache:** shares cache entries through a configured storage/endpoint (requires dedicated setup).
+- **Not remote by default:** merely adding `.mvn/extensions.xml` does not make CI agents share a cache.
 
-Tính chính xác của remote cache phụ thuộc input key, provenance/ACL, network, artifact validity và version compatibility. Cache nội bộ không đồng nghĩa một nơi công khai để bất kỳ PR nào cũng có quyền write.
+Remote cache accuracy depends on input keys, provenance/ACLs, network, artifact validity, and version compatibility. An internal cache is not an open dropbox where every unvetted PR has write permission.
 
-## 10. Lab Java 17/JUnit 5: project tối giản nhưng có đủ ba plugin behaviors
+## 10. Java 17 / JUnit 5 Lab: Minimal Project Demonstrating All Three Plugin Behaviors
 
-Ta tạo project Java 17 có hai classes production, một resource và bốn unit tests. Nó phù hợp để thử:
+Let's build a Java 17 project with two production classes, one resource, and four unit tests. It exercises:
 
-- Compile `.java` qua Compiler Plugin.
-- Copy resource qua Resources Plugin.
-- Test qua Surefire.
-- Package qua JAR Plugin.
-- Tùy chọn cache toàn module qua Maven Build Cache Extension.
+- Compiling `.java` via Compiler Plugin.
+- Copying resources via Resources Plugin.
+- Testing via Surefire.
+- Packaging via JAR Plugin.
+- Optional module-level caching via Maven Build Cache Extension.
 
-**Lab có hai chế độ:** không có extension (baseline) và có extension (cache experiment). Không bật đồng thời nhiều cơ chế khác nhau trong lần đo mà không ghi nhận trạng thái.
+**The lab has two modes:** without the extension (baseline) and with the extension (cache experiment). Never toggle multiple mechanisms simultaneously without recording state.
 
-### 10.1. Cấu trúc project
+### 10.1. Project Structure
 
 ~~~text
 maven-incremental-vs-cache/
@@ -325,13 +325,13 @@ maven-incremental-vs-cache/
 │   └── test/
 │       └── java/com/example/build/
 │           └── AppTest.java
-└── .mvn/                (chỉ tạo ở phần thử cache)
-    └── extensions.xml   (chỉ tạo ở phần thử cache)
+└── .mvn/                (created only for the cache experiment)
+    └── extensions.xml   (created only for the cache experiment)
 ~~~
 
-Trong phần baseline, **đừng tạo `.mvn/extensions.xml`**. File này chỉ được thêm ở bước 13.
+During the baseline steps, **do not create `.mvn/extensions.xml`**. Add that file only at step 13.
 
-### 10.2. `pom.xml` đầy đủ
+### 10.2. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -395,13 +395,13 @@ Trong phần baseline, **đừng tạo `.mvn/extensions.xml`**. File này chỉ 
 </project>
 ~~~
 
-Các option `useIncrementalCompilation=true`, `changeDetection=content`, `forceCreation=false` làm hành vi default của **các plugin đã pin** trở nên rõ ràng cho người học; **chúng không tạo build cache**. Cần chú ý semantics đúng versions đang sử dụng.
+Setting `useIncrementalCompilation=true`, `changeDetection=content`, and `forceCreation=false` makes the default behavior of **the pinned plugins** explicit for learners; **they do not create a build cache**. Pay attention to exact semantics for the versions in use.
 
-POM cũng không chứa `systemPath`, custom code generators hay settings từ môi trường ngoài, giúp thí nghiệm tách các nguyên nhân hiệu năng.
+The POM also avoids `systemPath`, custom code generators, or external environment dependencies so experiments cleanly isolate performance causes.
 
 ### 10.3. `BuildMessage.java`
 
-Tạo `src/main/java/com/example/build/BuildMessage.java`:
+Create `src/main/java/com/example/build/BuildMessage.java`:
 
 ~~~java
 package com.example.build;
@@ -425,11 +425,11 @@ public final class BuildMessage {
 }
 ~~~
 
-Class Java17-compatible và không dùng bên ngoài JDK.
+Java 17 compatible and uses only the JDK.
 
 ### 10.4. `App.java`
 
-Tạo `src/main/java/com/example/build/App.java`:
+Create `src/main/java/com/example/build/App.java`:
 
 ~~~java
 package com.example.build;
@@ -471,21 +471,21 @@ public final class App {
 }
 ~~~
 
-`App.status()` đọc resource từ runtime classpath. Nếu Resources Plugin chưa copy `status.txt` vào `target/classes`, ứng dụng báo rõ `status.txt missing` thay vì âm thầm in output sai.
+`App.status()` loads the resource from the runtime classpath. If Resources Plugin fails to copy `status.txt` into `target/classes`, the app clearly throws `status.txt missing` instead of silently printing stale output.
 
 ### 10.5. `status.txt`
 
-Tạo `src/main/resources/status.txt` đúng một dòng:
+Create `src/main/resources/status.txt` with one line:
 
 ~~~text
 resource-ok
 ~~~
 
-File có hoặc không có newline cuối đều cho cùng giá trị do `strip()`. Để so file content/cache inputs, đừng tự động chèn timestamp, username hoặc biến môi trường không kiểm soát vào resource.
+Whether the file ends with a newline or not gives the same result due to `strip()`. To keep file-content and cache-input comparisons clean, never automatically inject timestamps, usernames, or uncontrolled environment variables into resources.
 
 ### 10.6. `AppTest.java`
 
-Tạo `src/test/java/com/example/build/AppTest.java`:
+Create `src/test/java/com/example/build/AppTest.java`:
 
 ~~~java
 package com.example.build;
@@ -522,11 +522,11 @@ class AppTest {
 }
 ~~~
 
-Có **bốn JUnit 5 test methods**, đủ kiểm logic, nhánh invalid input, resource copy và output kết hợp. Khi sửa resource trong một thí nghiệm, phải cập nhật assertions thích hợp hoặc chủ động mong đợi test fail; không được coi test fail là “cache bị hỏng” nếu expected value không còn đúng.
+There are **four JUnit 5 test methods** covering logic, invalid-input handling, resource copying, and combined rendering. When modifying the resource in an experiment, update assertions accordingly or intentionally expect test failure—never blame "broken caching" if expected test values are outdated.
 
-### 10.7. Build và stdout thực tế
+### 10.7. Build and Exact Stdout
 
-Cần Maven 3.9+, JDK 17+ và repository resolve được plugins/JUnit. Trong thư mục chứa `pom.xml`:
+Requires Maven 3.9+, JDK 17+, and repository access for plugins and JUnit. Inside the directory containing `pom.xml`:
 
 ~~~bash
 mvn -version
@@ -535,15 +535,15 @@ mvn -B -ntp clean verify
 java -cp target/classes com.example.build.App
 ~~~
 
-**Stdout chính xác từ chương trình Java**:
+**Exact stdout from the Java program:**
 
 ~~~text
 MAVEN=42 | resource-ok
 ~~~
 
-Surefire chạy **4 tests** khi build thường thành công. `target/maven-incremental-vs-cache-1.0.0.jar` được tạo; đây là JAR thường, **không có `Main-Class`** manifest được cấu hình để chạy bằng `java -jar`. Dùng `java -cp` như trên.
+Surefire runs **4 tests** on a normal passing build. `target/maven-incremental-vs-cache-1.0.0.jar` is produced; it is a plain JAR with **no `Main-Class`** manifest entry for `java -jar`. Use `java -cp` as shown above.
 
-Các output điển hình:
+Typical outputs:
 
 ~~~text
 target/classes/com/example/build/App.class
@@ -554,97 +554,97 @@ target/surefire-reports/TEST-com.example.build.AppTest.xml
 target/maven-incremental-vs-cache-1.0.0.jar
 ~~~
 
-Thực tế mỗi plugin/JDK có thể tạo thêm metadata files; đừng coi danh sách này là toàn bộ nội dung `target/`.
+In practice each plugin/JDK may emit additional metadata files; do not treat this list as exhaustive for `target/`.
 
-## 11. Thí nghiệm A: build tăng dần khi chưa bật cache extension
+## 11. Experiment A: Incremental Build Without the Cache Extension
 
-**Điều kiện:** chưa tồn tại `.mvn/extensions.xml` trong project và không có extension tương đương được tự động bật từ môi trường.
+**Precondition:** `.mvn/extensions.xml` does not exist in the project, and no equivalent extension is injected globally by the environment.
 
-Lần đầu:
+First run:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Kỳ vọng: Compiler Plugin compile sources; Resources Plugin copy `status.txt`; Surefire chạy 4 tests; JAR Plugin tạo artifact.
+Expected: Compiler Plugin compiles sources; Resources Plugin copies `status.txt`; Surefire runs 4 tests; JAR Plugin builds the artifact.
 
-Lần thứ hai **không clean**, không sửa gì:
+Second run **without `clean`**, no edits:
 
 ~~~bash
 mvn -B -ntp verify
 ~~~
 
-Quan sát các plugin logs:
-- Compiler Plugin thường báo không có gì để compile nếu trạng thái output/source ổn.
-- Resources Plugin có thể kiểm content mà không cần ghi đè resource file.
-- Surefire vẫn có thể chạy lại 4 JUnit tests.
-- JAR Plugin có thể bỏ qua repackaging nếu output/input không thay đổi.
-- Không có log “cache hit restored by Maven Build Cache Extension”, vì extension chưa bật.
+Inspect plugin logs:
+- Compiler Plugin typically reports nothing to compile when outputs and sources are unchanged.
+- Resources Plugin checks content without needing to overwrite the resource file.
+- Surefire can still re-run the 4 JUnit tests.
+- JAR Plugin may skip repackaging if inputs and output are unchanged.
+- No "cache hit restored by Maven Build Cache Extension" log appears because the extension is not enabled.
 
-**Kết luận đúng:** các goals vẫn được điều phối nhưng một số plugin giảm công việc. **Kết luận sai:** toàn bộ build đã được khôi phục từ cache đầu ra.
+**Right conclusion:** Maven still orchestrated all goals, while individual plugins reduced their work. **Wrong conclusion:** the entire build was restored from an output cache.
 
-### 11.1. Đo source compile công bằng
+### 11.1. Measuring Source Compilation Fairly
 
-Mỗi run nên ghi lại:
-- POM/plugin versions.
-- Maven/JDK version và OS.
-- Lệnh có `clean` hay không.
-- Thay đổi source/resource/test nào xảy ra.
-- Số tests chạy/fail/skip.
-- Log thật của Compiler/Resources/JAR/Surefire.
-- Tổng duration và compile/test/package durations khi có profiler.
+For every run, record:
+- POM and plugin versions.
+- Maven/JDK versions and OS.
+- Whether `clean` was invoked.
+- Which source, resource, or test edits occurred.
+- Counts of tests run, failed, and skipped.
+- Actual logs from Compiler, Resources, JAR, and Surefire.
+- Total duration and compile/test/package durations if profiled.
 
-Không so thời gian `mvn clean verify` lần đầu (download nhiều dependencies) với `mvn verify` lần hai (repo đã warm) rồi kết luận incremental mang lại 90% speedup. Đầu vào benchmark đã khác quá nhiều.
+Never compare an initial `mvn clean verify` (downloading dependencies) against a subsequent `mvn verify` (warm repo) and claim incrementality gave a 90% speedup. Too many benchmark variables changed.
 
-## 12. Thí nghiệm B: thay đổi từng loại input và quan sát plugin
+## 12. Experiment B: Varying Each Input Type and Observing Plugins
 
-| Thao tác | Compiler Plugin | Resources Plugin | Surefire | JAR Plugin |
+| Action | Compiler Plugin | Resources Plugin | Surefire | JAR Plugin |
 | --- | --- | --- | --- | --- |
-| Không sửa gì, `verify` | Có thể no-op | Có thể không ghi đè | Bình thường chạy tests | Có thể skip archive |
-| Sửa comment trong `BuildMessage.java` | Nhận source changed, có thể compile lại toàn module | Resource content không đổi | Chạy tests | Có thể phải xét lại archive |
-| Sửa `status.txt` | Java source không đổi nên có thể no-op | Copy content mới | Tests phụ thuộc resource có thể fail | Cần đóng gói resource mới |
-| Sửa `AppTest.java` | Production sources không đổi | Resource không đổi | Test compile lại rồi chạy tests | Production JAR có thể không đổi |
-| Đổi dependency trong POM | Dependency classpath thay đổi có thể trigger compile | Chưa chắc resource đổi | Có thể cần rerun | Xét lại packaged outputs |
-| Xóa source file | Incremental state có thể yêu cầu rebuild | Không liên quan trực tiếp | Tests có thể fail | Dùng `clean` để loại stale class chắc chắn |
-| Đổi compiler/plugin configuration | Cần đánh giá compile options | Tùy settings | Tùy test runner | Tùy JAR inputs |
-| Đổi JDK/toolchain | Cần kiểm bytecode/compiler state | Có thể không đổi | Test JVM có thể khác | Packaging details có thể khác |
+| No edits, `verify` | Can no-op | Can skip overwriting | Normally runs tests | Can skip archive |
+| Edit a comment in `BuildMessage.java` | Sees source changed; may recompile whole module | Resource content unchanged | Runs tests | May reconsider archive |
+| Edit `status.txt` | Java sources unchanged; can no-op | Copies updated content | Resource-dependent tests can fail | Must repackage new resource |
+| Edit `AppTest.java` | Production sources unchanged | Resources unchanged | Recompiles test and runs tests | Production JAR can stay unchanged |
+| Change POM dependency | Changed compile classpath can trigger compile | Resource likely unchanged | May need re-run | Re-evaluates packaged outputs |
+| Delete a source file | Incremental state may trigger rebuild | Not directly affected | Tests can fail | Use `clean` to reliably remove stale classes |
+| Change compiler/plugin config | Re-evaluates compiler options | Depends on settings | Depends on test runner | Depends on JAR inputs |
+| Switch JDK/toolchain | Needs bytecode/compiler state check | Likely unchanged | Test JVM differs | Packaging details may differ |
 
-**Không khẳng định bảng là log cố định trên mọi môi trường.** Nó dự báo trách nhiệm/điểm cần quan sát; implementation, plugin version và source timestamps ảnh hưởng outcome.
+**Do not treat this table as literal log output across every environment.** It predicts plugin responsibilities and checkpoints; exact implementation, plugin version, and timestamps affect outcomes.
 
-### 12.1. Kịch bản: sửa comment không đổi hành vi
+### 12.1. Scenario: Comment-Only Edit Changing No Behavior
 
-Chỉ thêm comment trong `BuildMessage.java`:
+Add only a comment inside `BuildMessage.java`:
 
 ~~~java
 // Keep the public API stable across the experiment.
 ~~~
 
-Đây là **mảnh code**, đặt ở vị trí hợp lệ trong class/source, không phải file độc lập. Khi thêm comment, source file timestamp/content đổi; Compiler Plugin `useIncrementalCompilation=true` có thể quyết định compile lại module, dù Java bytecode behavior của chương trình không thay.
+This is a **code snippet** placed legally inside the class, not a standalone file. Adding the comment changes the source file's timestamp and content; Compiler Plugin with `useIncrementalCompilation=true` may recompile the module even though bytecode behavior is unchanged.
 
-Sau đó chạy:
+Then run:
 
 ~~~bash
 mvn -B -ntp verify
 java -cp target/classes com.example.build.App
 ~~~
 
-Stdout vẫn:
+Stdout remains:
 
 ~~~text
 MAVEN=42 | resource-ok
 ~~~
 
-Một rebuild do source thay đổi không phải dấu hiệu cache không hoạt động; bạn đang ở chế độ chưa bật extension trong thí nghiệm A/B.
+Rebuilding after a source edit is not a sign of a broken cache; the extension is not even enabled in Experiments A/B.
 
-### 12.2. Kịch bản: resource thay đổi nhưng code không đổi
+### 12.2. Scenario: Resource Changes While Code Does Not
 
-Đổi `src/main/resources/status.txt` từ `resource-ok` thành:
+Change `src/main/resources/status.txt` from `resource-ok` to:
 
 ~~~text
 resource-updated
 ~~~
 
-Nếu giữ các test cũ, `includesResource()` và `rendersExpectedOutput()` **phải fail** vì expected values cũ. Để kiểm lại một thay đổi hợp lệ, sửa tests mong đợi tương ứng:
+Keeping the old assertions causes `includesResource()` and `rendersExpectedOutput()` **to fail** against the old expected strings. To validate an intentional change, update the assertions correspondingly:
 
 ~~~java
 assertEquals("resource-updated", App.status());
@@ -653,21 +653,21 @@ assertEquals("MAVEN=42 | resource-updated",
         App.render());
 ~~~
 
-Hai dòng trên là **fragment cần thay trong hai test methods hiện có**, không tạo một file mới. Khi `verify` pass sau thay đổi, stdout của `App` là:
+These two statements are **replacements inside the two existing test methods**, not a new file. Once `verify` passes after the update, `App`'s stdout is:
 
 ~~~text
 MAVEN=42 | resource-updated
 ~~~
 
-**Đừng tự xóa assertions để build xanh**. Thí nghiệm chủ đích chứng minh Resources Plugin đưa content mới vào `target/classes` và archive, cùng test suites phát hiện việc thay resource.
+**Never delete assertions to force a green build.** This experiment demonstrates Resources Plugin propagating updated content into `target/classes` and the archive, while test suites catch resource drift.
 
-Trước khi qua bài cache extension, hoàn nguyên source/resource/tests về **baseline** ở mục 10 để có input key ổn định.
+Before moving to the cache extension experiment, revert sources, resources, and tests back to the **baseline** from section 10 so the input key starts cleanly.
 
-## 13. Thí nghiệm C: bật Maven Build Cache Extension 1.3.0
+## 13. Experiment C: Enabling Maven Build Cache Extension 1.3.0
 
-Phần này là **một cấu hình bổ sung**, không có trong `pom.xml` của baseline.
+This is an **additional configuration**, absent from the baseline `pom.xml`.
 
-Tạo `.mvn/extensions.xml`:
+Create `.mvn/extensions.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -680,104 +680,104 @@ Tạo `.mvn/extensions.xml`:
 </extensions>
 ~~~
 
-Maven 3.9+ tải/khởi động extension ở đầu invocation. Việc khai báo `.mvn/extensions.xml` là **Maven core extension mechanism**, không phải `<plugin>` trong `<build><plugins>`.
+Maven 3.9+ loads/initializes the extension at the start of the invocation. Declaring `.mvn/extensions.xml` uses the **Maven core extension mechanism**, not a `<plugin>` under `<build><plugins>`.
 
-**Không tự thêm extension này vào project production chỉ vì có vẻ nhanh**. Cần test chính xác build inputs/outputs/side effects và có rollback switch.
+**Do not blindly drop this extension into a production project merely because it looks fast.** Thoroughly test build inputs, outputs, and side effects, and keep a rollback toggle.
 
-### 13.1. Chạy lần đầu để tạo cache entry
+### 13.1. First Run to Populate a Cache Entry
 
-Tại project demo baseline đã hoàn nguyên:
-
-~~~bash
-mvn -B -ntp clean verify
-~~~
-
-Xem log liên quan `maven-build-cache-extension`, cache key, cache lookup, build execution và save/store. Lần đầu thường là miss (nếu chưa có entry tương ứng), Maven chạy các plugin bình thường rồi cache có thể lưu output metadata.
-
-**Không suy rằng luôn miss**: một cache local/remote đã có entry hợp lệ từ thử nghiệm trước có thể làm invocation đầu tiên sau khi bật extension đã hit.
-
-### 13.2. Chạy lại cùng inputs
+In the reverted baseline demo project:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Trong môi trường đủ điều kiện, extension có thể nhận input key giống nhau và **restore results** từ entry đã lưu. Đó là **cache hit theo module**; các goals có thể được skip/không chạy thực sự tùy policy, thay vì từng plugin tự xác định timestamp như baseline.
+Inspect logs mentioning `maven-build-cache-extension`, cache key, cache lookup, build execution, and save/store. The first run is typically a miss (unless a matching entry exists), so Maven runs plugins normally and the cache stores output metadata.
 
-Quan sát:
-- Log cache hit, lookup result, restored artifact và build metadata.
-- POM/dependency/source fingerprints trong build metadata.
-- JAR và compiled output có sẵn sau invocation theo cấu hình.
-- App run + tests/provenance được kiểm trong một clean/no-cache validation riêng.
-- Nếu `target/classes` không được restore trong config, đừng kỳ vọng `java -cp target/classes` luôn chạy sau cache hit; artifact JAR có thể được phục hồi còn directory classes không.
+**Never assume the first run is always a miss:** an existing local or remote cache entry from an earlier test could cause a hit right away.
 
-**Điểm quan trọng:** tài liệu extension ghi rõ **khôi phục state là một phần (partial restoration)**. Để cần dùng `target/classes` cho IDE/tool khác, phải xem outputs/cache config cụ thể. Không đánh đồng “đã restore JAR” với “mọi tệp trung gian dưới target/ được khôi phục”.
+### 13.2. Re-Running with Identical Inputs
 
-### 13.3. Tắt cache mà không xóa cấu hình
+~~~bash
+mvn -B -ntp clean verify
+~~~
 
-Dùng:
+In a properly configured environment, the extension computes the identical input key and **restores results** from the stored entry. That is a **module-level cache hit**; goals may be skipped rather than actually executed per policy, instead of each plugin checking timestamps like the baseline.
+
+Observe:
+- Cache hit, lookup result, restored artifact, and build metadata logs.
+- POM/dependency/source fingerprints in build metadata.
+- Availability of the JAR and compiled outputs per configuration.
+- Verification of app execution and tests/provenance in a separate clean uncached validation.
+- If `target/classes` is not restored by your configuration, do not expect `java -cp target/classes` to always work after a cache hit; the JAR artifact may be restored without restoring the classes directory.
+
+**Key point:** extension documentation explicitly notes **partial restoration**. If IDEs or downstream tools need `target/classes`, inspect output/cache configuration carefully. Never equate "restored JAR" with "every intermediate file under `target/` was restored."
+
+### 13.3. Disabling the Cache Without Deleting Configuration
+
+Use:
 
 ~~~bash
 mvn -B -ntp -Dmaven.build.cache.enabled=false clean verify
 ~~~
 
-Option trên **tắt Maven Build Cache Extension** cho invocation (khi extension đã load). Nó **không tắt** `useIncrementalCompilation` của Compiler Plugin, không xóa Maven dependency cache và không vô hiệu Surefire tests.
+This option **disables Maven Build Cache Extension** for the invocation (even when the extension is loaded). It **does not disable** Compiler Plugin's `useIncrementalCompilation`, does not clear Maven's dependency cache, and does not skip Surefire tests.
 
-Đây là baseline quan trọng khi cần phân biệt “plugin incremental” với “extension output reuse”.
+This is a critical baseline when separating "plugin incrementality" from "extension output reuse."
 
-### 13.4. `skipCache` khác `skipSave`
+### 13.4. `skipCache` vs. `skipSave`
 
-Extension có các property:
+The extension provides properties:
 
 ~~~bash
 mvn -B -ntp -Dmaven.build.cache.skipCache=true clean verify
 ~~~
 
-Dùng để **bỏ qua đọc cache entries** nhưng không nhất thiết cấm ghi kết quả sau build.
+Used to **skip reading/restoring cached entries**, while still allowing saving results after the build.
 
 ~~~bash
 mvn -B -ntp -Dmaven.build.cache.skipSave=true clean verify
 ~~~
 
-Dùng để **không ghi cache result mới**, nhưng vẫn có thể đọc một entry hợp lệ.
+Used to **avoid saving a new cache entry**, while still allowing reading an existing valid entry.
 
-`enabled=false` là tắt cache mechanism; `skipCache=true` là không lấy kết quả đã lưu; `skipSave=true` là không lưu kết quả. Ba cờ này **không đồng nghĩa nhau**.
+`enabled=false` turns off the cache mechanism; `skipCache=true` disables cache reads; `skipSave=true` disables cache writes. These three flags **are not interchangeable**.
 
-Cẩn trọng: Không dùng cache properties như cách bỏ qua test failures. Khi buộc chạy tests trên JDK khác, cần disable cache read hoặc bảo đảm cache key có JDK/toolchain/environment cần thiết và verify test execution theo CI policy.
+Caution: Never use cache properties to bypass test failures. When forcing tests on a different JDK, disable cache reads or ensure the cache key models JDK/toolchain/environment differences and verify test execution per CI policy.
 
-## 14. `maven.build.cache.cacheCompile` không phải Compiler Plugin incremental
+## 14. `maven.build.cache.cacheCompile` Is Not Compiler Plugin Incrementality
 
-Maven Build Cache Extension 1.3.0 còn có:
+Maven Build Cache Extension 1.3.0 also provides:
 
 ~~~bash
 mvn -B -ntp -Dmaven.build.cache.cacheCompile=false compile
 ~~~
 
-Theo tài liệu extension, `cacheCompile` default **true**: nó có thể lưu/restore output cho compile-only builds (`compile`, `test-compile`) ngoài package/later phases. Khi đặt `cacheCompile=false`, giới hạn caching sang các builds đạt package phase trở đi.
+Per extension docs, `cacheCompile` defaults to **`true`**: it can save/restore outputs for compile-only builds (`compile`, `test-compile`) in addition to `package` and later phases. Setting `cacheCompile=false` restricts caching to builds reaching `package` or beyond.
 
-**Đây là extension caching phase policy**, không phải:
+**This is an extension phase-caching policy**, not:
 
 ~~~xml
 <useIncrementalCompilation>false</useIncrementalCompilation>
 ~~~
 
-của Maven Compiler Plugin.
+on the Maven Compiler Plugin.
 
-| Cấu hình | Công cụ sở hữu | Tác động |
+| Setting | Owning Tool | Effect |
 | --- | --- | --- |
-| `maven.compiler.useIncrementalCompilation` | Compiler Plugin 3.x | Quyết định recompilation khi goal được thực thi |
-| `maven.build.cache.cacheCompile` | Build Cache Extension | Cho phép lưu/cache hits với compile-only builds |
-| `maven.build.cache.enabled` | Build Cache Extension | Bật/tắt cache extension |
-| `maven.build.cache.skipCache` | Build Cache Extension | Chặn đọc cache trên invocation |
-| `maven.build.cache.skipSave` | Build Cache Extension | Chặn lưu cache trên invocation |
-| `maven.jar.forceCreation` | JAR Plugin | Có tạo lại archive khi input/output dường như không đổi |
-| `changeDetection` | Resources Plugin | Cách xác định khi nào ghi đè output resource |
+| `maven.compiler.useIncrementalCompilation` | Compiler Plugin 3.x | Controls recompilation when the goal actually runs |
+| `maven.build.cache.cacheCompile` | Build Cache Extension | Enables saving/hitting cache for compile-only builds |
+| `maven.build.cache.enabled` | Build Cache Extension | Turns the cache extension on/off |
+| `maven.build.cache.skipCache` | Build Cache Extension | Blocks reading cache on this invocation |
+| `maven.build.cache.skipSave` | Build Cache Extension | Blocks saving cache on this invocation |
+| `maven.jar.forceCreation` | JAR Plugin | Whether to rebuild archive when inputs/output appear unchanged |
+| `changeDetection` | Resources Plugin | Strategy deciding when to overwrite output resources |
 
-Dù tên các property đều có chữ “cache”, “incremental”, “skip”, ý nghĩa rất khác nhau. Đọc đúng plugin documentation trước khi thay.
+Even though these property names all use words like "cache," "incremental," or "skip," their meanings differ sharply. Read the exact owning plugin's docs before changing them.
 
-## 15. Cache key: tại sao phải bao quát tất cả đầu vào ảnh hưởng output?
+## 15. Cache Keys: Why Must They Cover Every Output-Affecting Input?
 
-Một build output đúng về mặt cache cần **hàm của những inputs được ghi nhận**. Ví dụ:
+A cache-correct build output must be a **function of all tracked inputs**:
 
 ~~~text
 BuildResult = f(
@@ -794,49 +794,49 @@ BuildResult = f(
 )
 ~~~
 
-Nếu cache key bỏ sót một input thực sự làm output thay đổi, nó có thể hit **sai**, trả artifact cũ và khiến CI xanh giả.
+If the cache key omits an input that genuinely changes the output, it can **falsely hit**, serving a stale artifact and producing a false green CI run.
 
-Ví dụ:
-- Code generator đọc một file `schema.yaml` ngoài source tree được extension theo dõi.
-- Resource filtering đọc `API_BASE_URL` từ environment nhưng key không ghi giá trị/biến phù hợp.
-- Plugin đọc một config dưới `../shared/` không được khai báo làm input.
-- Build script gọi Git metadata/timestamp ngoài tập inputs.
-- JDK17 và JDK21 dùng compiler/tooling có behavior khác nhưng cache key không phân biệt theo policy.
-- Code generation phụ thuộc network hoặc service không deterministic.
-- Profiles active trong CI khác local dù POM source không đổi.
+Examples:
+- A code generator reads a `schema.yaml` outside the source tree tracked by the extension.
+- Resource filtering reads `API_BASE_URL` from the environment, yet the key does not capture that variable.
+- A plugin reads a config under `../shared/` not declared as an input.
+- A build script embeds Git metadata or timestamps outside tracked inputs.
+- JDK 17 and JDK 21 produce differing compiler/tooling behavior while the cache key does not distinguish them per policy.
+- Code generation calls a non-deterministic network endpoint or service.
+- Active CI profiles differ from local builds even with identical POM files.
 
-Tài liệu extension khuyến nghị rà soát **source selectors, plugin parameters, generated files, project model và exclusions**, sau đó validate build output. Không nên bật cache remote cho cả tổ chức mà chưa kiểm hit/miss correctness bằng thay đổi có kiểm soát.
+Extension documentation recommends auditing **source selectors, plugin parameters, generated files, project model, and exclusions**, then validating build outputs. Never roll out a shared remote cache organization-wide without controlled hit/miss correctness tests.
 
-### 15.1. Nguồn dữ liệu bí mật không nên nằm trong output cache
+### 15.1. Sensitive Data Must Never Enter the Output Cache
 
-Nếu một plugin resource filter vô tình ghi token vào generated configuration/JAR, việc cache đầu ra có thể **kéo dài và phân phối sự lộ secret**. Build cache có thể là nơi lưu artifact sao chép được; không được đưa:
+If a resource-filtering plugin accidentally bakes a token into generated configs or JARs, caching that output can **prolong and distribute the secret leak**. Build caches store copyable artifacts; never embed:
 - private signing keys,
 - deploy tokens,
 - environment dumps,
-- secrets từ `settings.xml`,
-- credentials được nhúng vào generated resources.
+- secrets from `settings.xml`,
+- credentials inside generated resources.
 
-Tách signing/deploy side-effect khỏi cacheable pure build hoặc cấu hình execution controls và protected CI jobs phù hợp. Không chia sẻ remote build cache write permissions với untrusted PR jobs nếu cache đó được dùng trong protected release builds.
+Separate signing/deployment side effects from cacheable pure builds, or configure execution controls and protected CI jobs accordingly. Never grant remote cache write permissions to untrusted PR jobs if protected release builds read from that cache.
 
-## 16. Các đầu ra được cache và được restore không mặc định là “mọi thứ trong target”
+## 16. Cached and Restored Outputs Are Not "Everything in `target`" by Default
 
-Maven Build Cache Extension có cơ chế **standard build artifacts**, attached outputs và các danh mục output cấu hình.
+Maven Build Cache Extension handles **standard build artifacts**, attached outputs, and configured output categories.
 
-Ví dụ các dữ liệu cần cân nhắc:
+Items to consider:
 - Project JAR/WAR.
 - Generated sources.
-- Compiled classes/test-classes.
+- Compiled `classes`/`test-classes`.
 - Code-generated descriptors.
-- Reports và intermediate files.
-- Metadata giúp Maven hiểu build state.
+- Reports and intermediate files.
+- Metadata describing build state.
 
-Extension 1.3.0 có `attachedOutputs` để thêm output directories cần cache, và property `restoreOnDiskArtifacts` điều khiển khôi phục artifacts vào `target`. **Không có bảo đảm mọi file phát sinh từ mọi plugin sẽ được lưu và phục hồi**.
+Extension 1.3.0 provides `attachedOutputs` to specify additional output directories to cache, and `restoreOnDiskArtifacts` to govern restoring artifacts into `target`. **There is no guarantee every file emitted by every plugin gets saved and restored.**
 
-Một project IDE dùng Maven `target/classes` làm classpath trực tiếp có thể gặp hạn chế: tài liệu extension khuyến nghị IDE tránh phụ thuộc output folders được Maven build cache restore không đầy đủ, hoặc cấu hình cần thiết theo mô hình IDE.
+Projects relying on IDEs reading `target/classes` directly may encounter gaps: extension documentation warns IDEs against relying on partially restored Maven build-cache folders unless configured appropriately.
 
-### 16.1. Thêm output directories: chỉ khi đã hiểu dữ liệu
+### 16.1. Adding Output Directories: Only Once You Understand the Data
 
-Một mảnh `maven-build-cache-config.xml` có thể có dạng:
+A `maven-build-cache-config.xml` snippet can look like:
 
 ~~~xml
 <configuration>
@@ -849,20 +849,20 @@ Một mảnh `maven-build-cache-config.xml` có thể có dạng:
 </configuration>
 ~~~
 
-Đây là **fragment nằm trong `<cache>` configuration**, không phải file XML hoàn chỉnh có thể copy và chạy độc lập. Tài liệu extension dùng `attachedOutputs` để chỉ rõ output dirs cần restore trong những tình huống như forked lifecycle.
+This is a **fragment inside `<cache>` configuration**, not a standalone runnable XML file. Extension docs use `attachedOutputs` to specify output directories requiring restoration in scenarios like forked lifecycles.
 
-Nếu output directory chứa file nhạy cảm hoặc non-deterministic data, phải kiểm định trước khi cache. Không thêm `target/` nguyên cây tùy tiện, vì có thể thu cả secrets, logs, incomplete intermediates và state không phù hợp để chia sẻ.
+If an output directory holds sensitive or non-deterministic files, audit it before caching. Never blindly add the entire `target/` tree, as it can capture secrets, logs, partial intermediates, and unshareable state.
 
-## 17. Single-goal và forked lifecycle: không giả định mọi command được cache
+## 17. Single-Goal and Forked Lifecycles: Do Not Assume Every Command Is Cached
 
-Theo tài liệu extension 1.3.0:
+Per extension 1.3.0 documentation:
 
-- Các goals được invoke trực tiếp và có **default lifecycle phase thực** ở sau clean, như `mvn compiler:compile`, có thể được cache tương đương phase phù hợp.
-- Goals không có default lifecycle phase, ví dụ `exec:java` hoặc `jetty:run`, có thể **không được cache như một normal build**.
-- Mixed invocations như `mvn package dependency:tree` thường được để chạy thông thường theo policy.
-- Forked lifecycle khi một goal cần compile trước có thể restore phần prerequisite lifecycle trong những builder modes hỗ trợ.
+- Directly invoked goals belonging to a **real default lifecycle phase** after `clean`, such as `mvn compiler:compile`, can be cached at their corresponding phase.
+- Goals without a default lifecycle phase, such as `exec:java` or `jetty:run`, may **not be cached like a normal build**.
+- Mixed invocations like `mvn package dependency:tree` are typically run normally per policy.
+- Forked lifecycles where a goal triggers prerequisite compilation can restore prerequisite phases in supported builder modes.
 
-Vì vậy benchmark:
+Thus, benchmarks of:
 
 ~~~bash
 mvn compiler:compile
@@ -870,21 +870,21 @@ mvn exec:java
 mvn package dependency:tree
 ~~~
 
-không nhất thiết có cùng semantics cache hit/miss. Muốn so sánh khách quan, giữ **cùng Maven command**, phase và config khi bật/tắt extension.
+do not necessarily share the same cache hit/miss semantics. For objective comparisons, hold **the exact Maven command**, phase, and configuration constant when toggling the extension.
 
-Không lấy một số đo từ `mvn compiler:compile` rồi khẳng định đó là tốc độ của `mvn clean verify` với full tests và package.
+Never take a timing from `mvn compiler:compile` and claim it represents `mvn clean verify` with full tests and packaging.
 
-## 18. CI: cache build output và cache Maven dependencies là hai bước cấu hình riêng
+## 18. CI: Build-Output Caching and Maven Dependency Caching Are Two Separate Steps
 
-Một CI workflow có thể thực hiện:
+A CI workflow may look like:
 
 ~~~text
 Checkout source
     |
     v
-Setup JDK17 / Maven 3.9+
+Setup JDK 17 / Maven 3.9+
     |
-    +-- dependency cache warm (~/.m2/repository)
+    +-- warm dependency cache (~/.m2/repository)
     |
     v
 mvn -B -ntp clean verify
@@ -898,27 +898,27 @@ mvn -B -ntp clean verify
 Collect JUnit reports and artifact metadata
 ~~~
 
-Nếu **không có** `.mvn/extensions.xml` hay cách bật extension tương đương, cache Maven dependencies trong CI **không tạo ra build output cache**.
+**Without** `.mvn/extensions.xml` or an equivalent extension activation, caching Maven dependencies in CI **does not create a build-output cache**.
 
-Nếu chỉ có local extension cache trên **ephemeral CI runner**, mỗi job có thể không giữ cache cho lần chạy sau; muốn chia sẻ cần triển khai remote cache/storage có auth và cache policy.
+With only a local extension cache on an **ephemeral CI runner**, each job loses the cache after teardown; sharing across runs requires a remote cache/storage backend with proper authentication and policies.
 
-### 18.1. Các dạng cache dễ nhầm
+### 18.1. Easily Confused Cache Types
 
-| Cơ chế | Ví dụ | Đối tượng |
+| Mechanism | Example | What It Targets |
 | --- | --- | --- |
 | CI dependency cache | `actions/setup-java` `cache: maven` | Maven local repository dependencies |
-| CI filesystem cache `target/` | Manual archive/restore target dirs | Không an toàn mặc định; phải kiểm build state |
+| CI filesystem cache of `target/` | Manual archive/restore of `target` dirs | Unsafe by default; requires state validation |
 | Maven Build Cache Extension | `.mvn/extensions.xml` 1.3.0 | Input-keyed build outputs |
-| Compiler Plugin incremental | `useIncrementalCompilation=true` | Compile work với local state |
-| IDE native compilation cache | IntelliJ/Eclipse incremental builder | IDE output/cache, không mặc định Maven lifecycle |
-| Docker layer cache | Dockerfile `RUN mvn ...` | Image layers theo Docker build inputs |
-| Remote binary repository | Maven Central/Nexus/Artifactory | Artifact distribution/dependency resolution |
+| Compiler Plugin incrementality | `useIncrementalCompilation=true` | Compile work using local state |
+| IDE native compilation cache | IntelliJ/Eclipse incremental builder | IDE outputs/caches, not standard Maven lifecycle |
+| Docker layer cache | Dockerfile `RUN mvn ...` | Image layers keyed by Docker build inputs |
+| Remote binary repository | Maven Central/Nexus/Artifactory | Artifact distribution / dependency resolution |
 
-Không xem “cache hit của GitHub Actions” là bằng chứng một `mvn verify` đã được short-circuit bởi Maven Build Cache Extension. GitHub Actions có thể chỉ restore dependencies; các plugins vẫn chạy.
+Do not cite a "GitHub Actions cache hit" as proof that `mvn verify` was short-circuited by Maven Build Cache Extension. GitHub Actions may merely have restored `.m2` dependencies while every plugin still executed.
 
-## 19. Multi-module: cache và Reactor cho hai loại tối ưu khác nhau
+## 19. Multi-Module Builds: Caching and Reactor Selection Optimize Differently
 
-Giả sử Reactor:
+Suppose a Reactor:
 
 ~~~text
 root/pom.xml
@@ -929,70 +929,70 @@ root/pom.xml
 └── integration-tests/
 ~~~
 
-Dùng Maven Reactor selection:
+Using Maven Reactor selection:
 
 ~~~bash
 mvn -B -ntp -pl :service -am verify
 ~~~
 
-- `-pl :service`: chọn module `service`.
-- `-am`: **also make** những modules trong Reactor mà `service` phụ thuộc.
-- Goal `verify`: chạy lifecycle cho project set đã chọn.
+- `-pl :service`: selects the `service` module.
+- `-am`: **also makes** upstream Reactor modules that `service` depends on.
+- `verify`: runs the lifecycle for the selected project set.
 
-Điều này **giảm phạm vi modules cần build**, không tự phát sinh output cache.
+This **reduces the scope of modules built**, and does not generate an output cache.
 
-Maven Build Cache Extension có thể dùng input fingerprints để reuse kết quả của những modules **không thay đổi** khi toàn Reactor được build. Nhưng correctness cần biết:
+Maven Build Cache Extension can use input fingerprints to reuse outputs for **unchanged modules** when building the full Reactor. Correctness still depends on:
 - Module dependency graph.
-- Parent/BOM/plugin management.
-- Profiles tạo module set khác nhau.
-- Resource/codegen inputs ngoài module.
+- Parent, BOM, and `pluginManagement`.
+- Profiles altering the module set.
+- Resource/codegen inputs outside a module.
 - Plugin side effects.
-- Trường hợp downstream module không cần rebuild dù upstream internals thay đổi.
+- Whether downstream modules can avoid rebuilding when upstream internals change.
 
-**Một source file thay đổi ở `core` có thể ảnh hưởng `service` và `web`**, nhưng không nhất thiết ảnh hưởng `api`; cache extension phải tính dependency inputs/keys đúng. Từng Compiler Plugin vẫn quyết định recompilation khi goal được execute.
+**Editing one source file in `core` can affect `service` and `web`**, without necessarily affecting `api`; the cache extension must model dependency inputs and keys accurately. Individual Compiler Plugins still govern recompilation whenever a goal executes.
 
-### 19.1. `-T` không phải incremental
+### 19.1. `-T` Is Not Incremental
 
 ~~~bash
 mvn -T 1C -B -ntp verify
 ~~~
 
-`-T 1C` thử parallel Reactor builds theo số core (tùy cách Maven hiểu) để tận dụng concurrency. Nó **không chứng minh** một goal/module bị bỏ qua hay cache hit. Chỉ dùng parallel build nếu plugins thread-safe và test/integration environments đủ isolation.
+`-T 1C` attempts parallel Reactor builds scaled by detected cores to leverage concurrency. It **does not imply** any goal or module was skipped or cache-hit. Use parallel builds only when plugins are thread-safe and test/integration environments are isolated.
 
-Không gộp cải thiện do `-T` với lợi ích do compiler incremental hoặc output cache trong một bảng benchmark không tách biến.
+Never combine speedups from `-T` with compiler incrementality or output caching in a single unseparated benchmark table.
 
-## 20. Một thiết kế benchmark công bằng
+## 20. Designing a Fair Benchmark
 
-Khi kiểm hiệu năng, định nghĩa các kịch bản:
+When testing performance, define clean scenarios:
 
-| Case | Extension | Command | Workspace | Mục tiêu |
+| Case | Extension | Command | Workspace | Objective |
 | --- | --- | --- | --- | --- |
-| A1 | Tắt | `clean verify` | Clean | Baseline đầy đủ |
-| A2 | Tắt | `verify` | Warm target | Per-plugin incremental/no-op |
-| B1 | Tắt | `verify` sau edit source | Warm target | Compiler detects changes |
-| B2 | Tắt | `verify` sau edit resource | Warm target | Resources + tests/package |
-| C1 | Bật | `clean verify` | Cache chưa được lưu | Populate cache |
-| C2 | Bật | `clean verify` cùng inputs | Cache đã có | Kiểm restore/hit |
-| C3 | Bật, `skipCache` | `clean verify` | Cache read bypass | So kết quả rebuild |
-| C4 | Bật, `skipSave` | `clean verify` | Read tùy entry | Phân biệt cache write |
-| D1 | Bật | `clean verify` sau đổi input | Cache có entry cũ | Phải miss/invalidate khi cần |
-| E1 | Tắt | `clean verify` sau đổi input | Clean | Golden correctness comparison |
+| A1 | Off | `clean verify` | Clean | Full baseline |
+| A2 | Off | `verify` | Warm `target` | Per-plugin incremental / no-op |
+| B1 | Off | `verify` after source edit | Warm `target` | Compiler change detection |
+| B2 | Off | `verify` after resource edit | Warm `target` | Resources + tests/packaging |
+| C1 | On | `clean verify` | Unpopulated cache | Populate cache |
+| C2 | On | `clean verify` same inputs | Populated cache | Verify restore / hit |
+| C3 | On, `skipCache` | `clean verify` | Read bypassed | Compare rebuild outputs |
+| C4 | On, `skipSave` | `clean verify` | Read if cached | Isolate cache writes |
+| D1 | On | `clean verify` after input edit | Stale entry in cache | Must miss/invalidate properly |
+| E1 | Off | `clean verify` after input edit | Clean | Golden correctness reference |
 
-Để so sánh công bằng:
-1. Dùng cùng JDK vendor/patch, Maven/plugin versions.
-2. Cố định source revision và dependency resolution.
-3. Không chạy build khác song song khi benchmark.
-4. Warm dependency cache trước, đo riêng download time.
-5. Chạy mỗi case nhiều lần, lấy median/thời gian phân bố thay vì một con số.
-6. Lưu compiler/JAR/Resources/Cache Extension logs.
-7. Kiểm JUnit tests/exceptions, không chỉ exit code.
-8. So artifact checksum/behavior khi ý nghĩa và reproducibility config cho phép.
-9. Không đổi output timestamp, profile, JDK hay env mà không ghi log.
-10. Phân biệt cache local và remote latency.
+For fair comparison:
+1. Keep JDK vendor/patch and Maven/plugin versions fixed.
+2. Hold source revision and dependency resolution constant.
+3. Avoid concurrent builds during measurements.
+4. Warm the dependency cache beforehand and measure download time separately.
+5. Repeat each case multiple times and report median/distribution instead of a single number.
+6. Archive logs from Compiler, JAR, Resources, and Cache Extension.
+7. Verify JUnit test counts and exceptions, not just exit code.
+8. Compare artifact checksums/behavior where meaningful and reproducibility configs allow.
+9. Never change output timestamps, profiles, JDK, or env without logging it.
+10. Distinguish local cache latency from remote cache latency.
 
-Thời gian build phụ thuộc CPU, disk, OS, JVM warmup, network, antivirus và test workloads. **Không tự đưa con số “nhanh hơn 10 lần”** nếu chưa đo trên project/CI cụ thể.
+Build times vary by CPU, disk, OS, JVM warmup, network, antivirus, and test workloads. **Never invent claims like "10x faster"** without measuring on the target project/CI.
 
-### 20.1. Cách đo thời gian đơn giản
+### 20.1. Simple Timing Commands
 
 POSIX shell:
 
@@ -1006,311 +1006,311 @@ PowerShell:
 Measure-Command { mvn -B -ntp clean verify }
 ~~~
 
-`Measure-Command` trả duration, nhưng trong PowerShell bạn vẫn cần kiểm exit code Maven trong cùng workflow để không ghi nhận một build fail như benchmark thành công. Benchmark production nên thu logs, timestamps và JUnit reports per run.
+`Measure-Command` reports duration, yet in PowerShell you must still inspect Maven's exit code in the same workflow so a failed build is never recorded as a passing benchmark. Production benchmarks should archive logs, timestamps, and JUnit reports per run.
 
-## 21. Nhận diện cache hit/miss thật bằng logs và metadata
+## 21. Identifying Real Cache Hits and Misses via Logs and Metadata
 
-Các dấu hiệu nên kiểm theo thứ tự:
+Inspect signals in order:
 
-1. `.mvn/extensions.xml` có phiên bản cache extension được cấu hình.
-2. Maven log có dấu vết extension initialized/đọc cache config.
-3. Build có cache key cho module và trạng thái lookup.
-4. Entry phù hợp được restore hay Maven core thực thi goals.
-5. Module nào hit/miss và vì sao.
-6. Có save cache entry khi miss thành công không.
-7. Artifacts/classes/reports cần thiết có được khôi phục không.
-8. Outputs có khớp với một clean no-cache build không.
-9. JUnit test evidence có hợp lệ theo policy không.
-10. Cache có sử dụng remote storage hoặc chỉ local.
+1. `.mvn/extensions.xml` specifies the configured cache extension version.
+2. Maven logs show extension initialization and reading cache config.
+3. The build logs module cache keys and lookup results.
+4. Matching entries are restored or Maven Core executes goals.
+5. Which modules hit/missed and why.
+6. Whether a new cache entry was saved after a successful miss.
+7. Whether required artifacts, classes, and reports were restored.
+8. Whether outputs match a clean uncached build.
+9. Whether JUnit test evidence satisfies policy.
+10. Whether caching used remote storage or local only.
 
-Tài liệu extension cho biết có thể xem `buildinfo.xml` trong cache repo (thường là thư mục `build-cache` bên cạnh local `repository`), cũng như `cache-report.xml` và `diff-*.xml` cho chẩn đoán.
+Extension documentation notes you can inspect `buildinfo.xml` inside the cache repository (typically `build-cache` beside local `repository`), along with `cache-report.xml` and `diff-*.xml` for diagnostics.
 
-Nếu **không có cache-related logs**, đừng ghi “cache hit”. Có thể extension chưa load, không tìm thấy entry, config không hiệu lực hoặc command không thuộc diện được cache.
+If **no cache-related logs appear**, never claim a "cache hit." The extension may not have loaded, no entry existed, config failed to apply, or the command fell outside cacheable scope.
 
-Nếu Compiler Plugin nói “Nothing to compile” nhưng không có extension, đó là **plugin no-op** chứ không phải “cached build”.
+If Compiler Plugin prints `Nothing to compile` without the extension loaded, that is a **plugin no-op**, not a "cached build."
 
-## 22. Cache invalidation: những thay đổi phải được kiểm chứng
+## 22. Cache Invalidation: Changes That Must Be Verified
 
-Hãy thử một cách có kiểm soát:
+Run controlled checks on:
 
-- Đổi source Java và giữ tests đúng.
-- Đổi resource content.
-- Đổi JUnit test source.
-- Đổi dependency version trong POM.
-- Đổi compiler options/`maven.compiler.release`.
-- Đổi active profile.
-- Đổi input file cho annotation processor/code generator.
-- Đổi file config ngoài module (nếu codegen dùng).
-- Đổi Java toolchain/JDK (nếu có ảnh hưởng output hoặc runtime tests).
-- Đổi environment variable mà build output thực sự phụ thuộc vào.
+- Editing Java source while keeping tests valid.
+- Editing resource content.
+- Editing JUnit test source.
+- Changing a dependency version in the POM.
+- Changing compiler options or `maven.compiler.release`.
+- Switching active profiles.
+- Changing an input file for an annotation processor or code generator.
+- Changing an external config file outside the module (if consumed by codegen).
+- Switching Java toolchain/JDK (if affecting outputs or runtime tests).
+- Changing an environment variable that build outputs genuinely depend on.
 
-Trong từng case:
-1. Kỳ vọng **cache miss** hoặc recomputation nếu changed input ảnh hưởng output.
-2. Chạy cache-enabled build.
-3. Chạy clean no-cache build để lấy reference.
-4. Kiểm artifact content/behavior và test output.
-5. Nếu hit sai, bổ sung input selection/plugin parameter reconciliation hoặc disable cache cho module/plugin cho đến khi sửa.
-6. Không “sửa” bằng cách hardcode một cache key luôn đổi trên mọi build; làm vậy chỉ phá hit rate và che vấn đề modeling.
+For each case:
+1. Expect a **cache miss** or recomputation whenever the changed input affects outputs.
+2. Run the cache-enabled build.
+3. Run a clean uncached build as reference.
+4. Verify artifact contents/behavior and test outputs.
+5. On a false hit, fix input selectors or plugin parameter reconciliation, or disable caching for that module/plugin until resolved.
+6. Never "fix" false hits by hardcoding a cache key that changes on every run; that ruins hit rate while hiding broken modeling.
 
-Cache có giá trị khi **hit đúng**, không phải khi hit nhiều bằng mọi giá.
+Caching is valuable when it **hits accurately**, not when it hits indiscriminately at all costs.
 
-## 23. Những plugin có side effects không nên được bỏ qua máy móc
+## 23. Plugins with Side Effects Must Not Be Blindly Skipped
 
-Một số goals có **hành động ngoài build output thuần**:
+Some goals perform **actions beyond pure build outputs**:
 
-- `maven-deploy-plugin`: gửi artifact ra remote repository.
-- `maven-install-plugin:install`: đặt artifacts vào local Maven repository.
-- Signing/credential/attestation goals.
+- `maven-deploy-plugin`: publishes artifacts to a remote repository.
+- `maven-install-plugin:install`: installs artifacts into the local Maven repository.
+- Signing, credential, and attestation goals.
 - Database schema migrations.
-- Notification/report publishing.
-- Contract tests phụ thuộc external server state.
-- Compliance scans cần chính sách “run per commit/day”.
-- Code-generation goals ghi file ra đường dẫn ngoài `target/`.
+- Notification and report publishing.
+- Contract tests depending on external server state.
+- Compliance scans governed by "run per commit/day" policies.
+- Code-generation goals writing paths outside `target/`.
 
-Nếu build cache bypass một goal có side effect mà policy yêu cầu chạy mỗi lần, có thể xuất hiện build xanh nhưng release chưa được publish, local repo chưa có artifact hoặc security checks không được cập nhật.
+If the build cache skips a side-effecting goal required to execute every time, a build can pass green while the release went unpublished, the local repo stayed stale, or security checks went unupdated.
 
-Maven Build Cache Extension hỗ trợ **execution-control rules/always-run plugin lists** (chẳng hạn `maven.build.cache.alwaysRunPlugins`) và các cấu hình output restore. Sử dụng những cơ chế này dựa trên plugin/version và đánh giá an toàn, không tự giả định `deploy` sẽ luôn được chạy sau một cache hit.
+Maven Build Cache Extension supports **execution-control rules and always-run plugin lists** (such as `maven.build.cache.alwaysRunPlugins`) alongside output restore settings. Configure them per plugin/version with thorough security review rather than assuming `deploy` automatically runs after a cache hit.
 
-**Nguyên tắc release:** tách verification cacheable khỏi bước signing/publishing cần quyền và side effects, hoặc cấu hình always-run rõ ràng cho goal bắt buộc. Dù chọn cách nào cũng kiểm end-to-end trong staging trước khi dùng production cache.
+**Release principle:** separate cacheable verification from privileged signing/publishing steps, or explicitly configure always-run rules for mandatory goals. Either way, test end-to-end in staging before trusting production caches.
 
-## 24. CI reproducibility: cùng input phải cho output tương đương
+## 24. CI Reproducibility: Identical Inputs Must Yield Equivalent Outputs
 
-Build cache dùng input fingerprints. Nhưng nếu một build không deterministic:
-- Archive timestamps thay đổi.
-- Generated sources chứa current time.
-- Compiler flags/JDK khác.
-- Resource file đọc machine-specific path.
-- Test phụ thuộc timezone/locale.
-- Dependency snapshot thay đổi qua remote.
-- Test chạy vào external database có state thay đổi.
+Build caching relies on input fingerprints. If a build is non-deterministic:
+- Archive timestamps vary.
+- Generated sources embed current timestamps.
+- Compiler flags or JDKs differ.
+- Resource files embed machine-specific paths.
+- Tests depend on timezone or locale.
+- Remote SNAPSHOT dependencies mutate.
+- Tests hit an external database with mutable state.
 
-thì việc restore output cũ có thể không phản ánh hiện trạng.
+then restoring old outputs may no longer match reality.
 
-Một pipeline đáng tin cần:
-- Pin JDK/Maven/plugin versions.
-- Tránh dynamic dependency versions, quản lý SNAPSHOT update policy.
-- Dùng `project.build.outputTimestamp` khi cần reproducible JAR.
-- Không đọc environment ẩn khi tạo outputs trừ khi được modeled.
-- Phân biệt test side effects và pure build results.
-- Quản lý secrets và cache artifact access.
-- Có clean no-cache verification lane đủ thường xuyên.
-- Quản lý cache schema/version khi toolchain thay đổi.
-- Có quy trình invalidate/quarantine cache entries khi phát hiện lỗi.
+A trustworthy pipeline should:
+- Pin JDK, Maven, and plugin versions.
+- Avoid dynamic dependency versions and govern SNAPSHOT update policies.
+- Use `project.build.outputTimestamp` when reproducible JARs are needed.
+- Avoid reading hidden environment state during output generation unless modeled.
+- Separate test side effects from pure build outputs.
+- Protect secrets and cache artifact access.
+- Maintain a sufficiently frequent clean uncached verification lane.
+- Version cache schemas/keys whenever toolchains upgrade.
+- Maintain an invalidation/quarantine procedure when bad cache entries are discovered.
 
-Reproducibility là điều kiện làm **cache sharing đáng tin hơn**, không phải việc tự động xuất hiện chỉ vì dùng extension.
+Reproducibility is what makes **cache sharing reliable**—it does not appear automatically simply by adding the extension.
 
-## 25. Cache remote trong CI: quyền và tính toàn vẹn
+## 25. Remote Caching in CI: Access Control and Integrity
 
-Khi share remote cache qua HTTP/storage:
-1. Dùng endpoint và TLS được phê duyệt.
-2. Tách read/write credentials; không cho untrusted PRs poison trusted release cache.
-3. Ràng buộc cache namespace theo project/branch/trust level khi cần.
-4. Bảo vệ metadata và artifacts chống sửa trái phép.
-5. Không chứa secrets trong outputs hoặc logs được cache.
-6. Không dùng cache hit từ untrusted source làm thay thế protected signing/security checks.
-7. Kiểm compatibility của cache giữa JDK/vendor/OS/config.
-8. Có retention và size quotas.
-9. Theo dõi hit rate, miss reason, network overhead.
-10. Có khả năng tắt cache lập tức khi incident.
+When sharing a remote cache over HTTP/storage:
+1. Use approved endpoints and TLS.
+2. Separate read vs. write credentials; never allow untrusted PRs to poison trusted release caches.
+3. Scope cache namespaces by project, branch, or trust boundary as needed.
+4. Protect metadata and artifacts against tampering.
+5. Keep secrets out of cached outputs and logs.
+6. Never let a cache hit from an untrusted source replace protected signing or security gates.
+7. Verify cache compatibility across JDK, vendor, OS, and config variations.
+8. Enforce retention and size quotas.
+9. Monitor hit rates, miss reasons, and network overhead.
+10. Keep an immediate kill switch to disable caching during incidents.
 
-**Remote cache không phải Maven artifact release repository.** Cache phục vụ tăng tốc build có thể thay đổi/evict, còn hosted release repository cần GAV/version/immutability/ACL/audit riêng. Không dùng raw cache directory làm nơi phân phối library cho consumers.
+**A remote cache is not a Maven artifact release repository.** Build caches can evict or mutate entries, whereas release repositories require strict GAV, immutability, ACLs, and auditing. Never distribute libraries to consumers directly out of a raw build-cache directory.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Compiler in `Nothing to compile` là cache hit” | Đó thường là Compiler Plugin tự bỏ qua compile vì local state đã cập nhật |
-| “`-DskipTests` là incremental tests” | Đó là skip kiểm thử, không chứng minh correctness |
-| “Đã cache `.m2` trong GitHub Actions tức có build-output cache” | Thông thường chỉ là cached dependencies/plugins |
-| “`mvn clean` xóa mọi cache” | Clean xóa build output theo Clean Plugin; extension cache/dependency cache có thể còn |
-| “Cache hit nghĩa mọi file trong target đã restore” | Extension có giới hạn output restore/attachedOutputs |
-| “Resources Plugin content check là toàn build cache” | Chỉ so output resources trong plugin |
-| “JAR Plugin không repackage nghĩa compiler không chạy” | Hai goals có hành vi riêng |
-| “`useIncrementalCompilation=true` chỉ compile đúng một file sửa” | Với Compiler Plugin 3.x javac, khi source đổi có thể recompile toàn module |
-| “`useIncrementalCompilation=false` luôn nhanh và an toàn” | Timestamp-only mode có thể để lại class phụ thuộc cũ |
-| “Không thay source thì output không thể đổi” | POM, dependencies, environment, codegen, toolchain có thể ảnh hưởng |
-| “Cache chỉ hoạt động ở package” | Extension 1.3.0 có thể cache compile-only, tùy `cacheCompile` |
-| “Mọi Maven goal đều được cache” | Cache policy có giới hạn phase, goal, mixed/forked invocations |
-| “Có remote cache nghĩa có thể bỏ security tests” | Không. Policy phải bảo đảm kiểm chứng đúng trust boundary |
-| “Cache hit luôn tiết kiệm thời gian” | Hashing, network, restore overhead có thể lớn hơn công việc nhỏ |
-| “Parallel `-T` là incremental” | Đó là concurrency optimization |
-| “Maven Reactor `-pl -am` là build cache” | Đó là chọn phạm vi module, không lưu/restore output |
-| “Output giống nhau thì key chắc chắn đúng” | Cần thử các changed inputs, nhất là hidden env/generated inputs |
-| “Build xanh từ cache chứng minh tests vừa chạy” | Có thể tests là cached result; cần evidence và chính sách |
-| “Build cache chứa artifacts nên có thể publish trực tiếp” | Cache artifact lifecycle khác release repository |
-| “Xóa cache là cách chữa mọi bug” | Xóa có thể giúp diagnosis, nhưng phải tìm missing inputs/toolchain mismatch |
+| "Compiler printing `Nothing to compile` is a cache hit" | Usually Compiler Plugin skipping compilation from local state |
+| "`-DskipTests` is incremental testing" | It skips verification without proving correctness |
+| "Caching `.m2` in GitHub Actions gives build-output caching" | Normally caches only dependencies and plugins |
+| "`mvn clean` wipes all caches" | Clean deletes build outputs per Clean Plugin; extension and dependency caches remain |
+| "Cache hit means every file in `target` was restored" | Extension restores bounded outputs / configured `attachedOutputs` |
+| "Resources Plugin content checks are a full build cache" | Only compares resource files inside that plugin |
+| "JAR Plugin skipping repackaging means Compiler didn't run" | Each goal acts independently |
+| "`useIncrementalCompilation=true` compiles only the single edited file" | In Compiler 3.x with `javac`, source/dep edits can recompile the whole module |
+| "`useIncrementalCompilation=false` is always faster and safe" | Timestamp-only mode can leave dependent classes stale |
+| "No source edits means output cannot change" | POMs, dependencies, env, codegen, and toolchains can alter output |
+| "Cache works only at `package`" | Extension 1.3.0 can cache compile-only builds per `cacheCompile` |
+| "Every Maven goal is cached" | Cache policies bound phases, goals, mixed, and forked invocations |
+| "Having a remote cache lets us skip security tests" | No; policy must enforce checks at trust boundaries |
+| "A cache hit always saves time" | Hashing, network, and restore overhead can outweigh small builds |
+| "Parallel `-T` is incremental" | It is a concurrency optimization |
+| "Maven Reactor `-pl -am` is a build cache" | It narrows module scope without storing/restoring outputs |
+| "Identical output means the key is definitely right" | Must test changed inputs, especially hidden env and codegen inputs |
+| "Green cached build proves tests just ran" | Test outcomes might be restored; policy and evidence still apply |
+| "Build cache holds artifacts so we can publish directly from it" | Cache lifecycle differs from a release repository |
+| "Clearing the cache fixes every bug" | Clearing aids diagnosis, yet you must fix missing inputs or toolchain drift |
 
-## 27. Troubleshooting theo triệu chứng
+## 27. Troubleshooting by Symptom
 
-### 27.1. `mvn verify` biên dịch lại mọi file khi chỉ sửa một Java source
+### 27.1. `mvn verify` Recompiles Every File When Only One Java Source Changed
 
-Đầu tiên kiểm Compiler Plugin 3.x `useIncrementalCompilation=true` và kiểu dependency/source change detection. **Đây có thể là hành vi đúng**. Nếu module rất lớn, cân nhắc tách module có ranh giới hợp lý, code generation và architecture; không lập tức bật timestamp-only mode.
+First check Compiler Plugin 3.x `useIncrementalCompilation=true` and dependency/source change detection. **This can be expected behavior.** For very large modules, consider cleaner module boundaries, codegen separation, and architecture rather than blindly flipping to timestamp-only mode.
 
-### 27.2. `mvn verify` không biên dịch lại và runtime vẫn gọi method đã xóa
+### 27.2. `mvn verify` Skips Recompiling and Runtime Calls a Deleted Method
 
-Nghi stale class. Kiểm `useIncrementalCompilation=false`, IDE compiler vs Maven output, classpath từ module khác hoặc JAR cũ trong local repo. Chạy `clean verify` với cache read disabled và xem `NoSuchMethodError`/class loading, kiểm dependency tree.
+Suspect stale `.class` files. Check `useIncrementalCompilation=false`, IDE compiler vs. Maven output, classpaths from other modules, or stale JARs in the local repo. Run `clean verify` with cache reads disabled, inspect `NoSuchMethodError` / classloading, and check `dependency:tree`.
 
-### 27.3. `mvn clean verify` vẫn rất nhanh sau khi bật extension
+### 27.3. `mvn clean verify` Is Still Very Fast After Enabling the Extension
 
-Xem cache logs. Nếu extension báo hit/restore, đó là output cache. Nếu không, có thể project quá nhỏ, repository warm, CPU/IO khác hoặc lệnh không chạy đầy đủ tests. Kiểm JUnit reports và output freshness, không chỉ time.
+Check cache logs. If the extension reports hit/restore, that is output caching. Otherwise, the project may simply be small, repositories warm, CPU/I/O different, or tests did not run fully. Inspect JUnit reports and output freshness, not just elapsed seconds.
 
-### 27.4. `mvn clean verify` lần hai vẫn build mọi thứ dù extension active
+### 27.4. Second `mvn clean verify` Still Rebuilds Everything Despite Active Extension
 
-Có thể cache key thay đổi, cache entry không được save, build inputs có timestamp/random values, input selectors quá rộng, config không loaded, output side-effect/goal khiến module uncacheable, JDK/env drift hoặc remote cache unreachable.
+The cache key may be changing, entries may fail to save, inputs may embed timestamps/random data, selectors may include noisy paths, config may not be loading, side-effecting goals may mark the module uncacheable, JDK/env may drift, or the remote cache may be unreachable.
 
-Xem `buildinfo.xml`, `cache-report.xml`, `diff-*.xml`, module logs và các plugin parameters ảnh hưởng cache.
+Inspect `buildinfo.xml`, `cache-report.xml`, `diff-*.xml`, module logs, and cache-affecting plugin parameters.
 
-### 27.5. Một resource đã sửa nhưng cache trả JAR cũ
+### 27.5. Edited a Resource Yet the Cache Returned the Old JAR
 
-Đây là correctness incident. Tạm disable cache read cho module/job, chạy clean no-cache, xác định resource có thuộc input key không, resource filtering có lấy hidden env không, và kiểm generated output classes/archive. Không tiếp tục publish artifact từ cache đáng ngờ.
+This is a correctness incident. Temporarily disable cache reads for the module/job, run clean uncached, verify whether the resource participates in the input key, check whether resource filtering reads hidden env vars, and inspect packaged outputs. Never publish artifacts from a suspect cache.
 
-### 27.6. CI unit tests không chạy sau cache hit
+### 27.6. CI Unit Tests Did Not Run After a Cache Hit
 
-Đọc cache execution-control policy: có phải test report được reuse không, có cần run tests mỗi job hay không? Nếu release gate yêu cầu thực thi mới, cấu hình always-run hoặc tách no-cache test lane, và xác minh report thật. Không ghi số “tests run” lấy từ log cũ mà không gắn provenance.
+Check cache execution-control policy: are test results allowed to be reused, or must tests run on every job? If release gates require fresh execution, configure always-run or a dedicated uncached test lane and verify real reports. Never report cached "tests run" counts without clear provenance.
 
-### 27.7. IDE không thấy classes dù Maven báo cache hit
+### 27.7. IDE Cannot Find Classes Even Though Maven Reported a Cache Hit
 
-Extension có partial restoration; IDE có thể cần native compiler output hoặc cấu hình attached outputs để khôi phục classes. Kiểm `target/classes` và IntelliJ/Eclipse build dirs. Không giả định artifact JAR ở cache đồng nghĩa IDE output tree đầy đủ.
+The extension uses partial restoration; the IDE may need native compilation or `attachedOutputs` configured to restore class directories. Check `target/classes` and IntelliJ/Eclipse build directories rather than assuming a cached JAR populates the entire IDE output tree.
 
-### 27.8. `-Dmaven.build.cache.enabled=false` vẫn thấy compiler no-op
+### 27.8. `-Dmaven.build.cache.enabled=false` Still Shows Compiler No-Op
 
-Điều này **bình thường** vì cache extension và Compiler Plugin incremental là hai cơ chế độc lập. Nếu không `clean` và source/output không đổi, compiler có thể skip.
+That is **normal** because the cache extension and Compiler Plugin incrementality are independent mechanisms. Without `clean`, unchanged sources/outputs still allow the compiler to skip work.
 
-### 27.9. Test fail khi đổi resource trong lab
+### 27.9. Test Fails When Editing the Resource in the Lab
 
-Nếu `status.txt` đã đổi nhưng assertions vẫn mong `resource-ok`, tests fail là **đúng**. Cập nhật expected values theo contract mới rồi chạy lại. Không skip tests để “lấy benchmark”.
+If `status.txt` changed while assertions still expect `resource-ok`, failing is **correct**. Update expected values to match the new contract and re-run—never skip tests just to "capture a benchmark."
 
-### 27.10. Đổi JDK version nhưng build cache vẫn hit
+### 27.10. Switched JDK Version Yet Build Cache Still Hits
 
-Nếu build output/JUnit runtime thực sự cần khác theo JDK, cache policy cần coi toolchain/JDK là input quan trọng hoặc tách cache namespace. Verify bằng clean no-cache builds trên từng JDK. Đừng coi cross-JDK hit tự nó là bằng chứng artifact portable.
+If build outputs or JUnit runtime genuinely depend on the JDK version, cache policy must model the toolchain/JDK as a critical input or isolate cache namespaces. Validate with clean uncached builds on each JDK rather than assuming cross-JDK hits guarantee portable artifacts.
 
-## 28. Checklist trước khi bật cache trong project lớn
+## 28. Checklist Before Enabling Caching in a Large Project
 
-1. Phân biệt dependency cache, per-plugin incrementality và output cache.
-2. Pin Maven/JDK/Compiler/Resources/JAR/Surefire versions.
-3. Chạy clean verify đúng và pass trước khi tối ưu.
-4. Đọc docs parameter incremental của **đúng plugin version**.
-5. Giữ Compiler 3.x mode an toàn trước khi benchmark.
-6. Không dùng `-DskipTests` thay caching.
-7. Cân nhắc `forceCreation=true` khi có JAR post-process thực sự.
-8. Chọn `changeDetection` của Resources Plugin theo content/filtering semantics.
-9. Tách warm-target benchmark khỏi cold-target benchmark.
-10. Ghi log plugin skip/no-op và cache hit/miss riêng.
-11. Không dựa duy nhất vào tổng thời gian build.
-12. Cố định JDK/compiler options và Maven profiles.
-13. Kiểm dependencies/plugin artifacts trước khi đo để giảm network noise.
-14. Nếu bật extension, dùng version được tổ chức cho phép.
-15. Xác minh `.mvn/extensions.xml` được load thực tế.
-16. Dùng `maven.build.cache.enabled=false` để so clean baseline.
-17. Thử `skipCache`/`skipSave` đúng mục đích.
-18. Kiểm inputs của code generation, annotation processors và shared configs.
-19. Kiểm JDK/toolchain khác nhau có làm cache key mất đúngness không.
-20. Không cache resource/JAR chứa secrets.
-21. Rà soát attachedOutputs để không bỏ output quan trọng.
-22. Không tự cache cả thư mục target không kiểm duyệt.
-23. Cẩn trọng với plugin goals có side effects.
-24. Tách signed/publish step khỏi pure cacheable build nếu phù hợp.
-25. Không cho untrusted CI jobs ghi trusted release remote cache.
-26. Giám sát cache hit rate và miss reasons.
-27. Chạy no-cache validation sau thay đổi source/resource/POM/env.
-28. Với Reactor, kiểm downstream dependencies khi upstream thay.
-29. Kiểm JUnit reports theo từng job/JDK, không dùng stale files.
-30. Có khả năng tắt cache và quarantine entry không đúng.
-31. Xác minh output artifact bằng runtime smoke test.
-32. Không kết luận một cache hit nếu chỉ thấy plugin log “Nothing to compile”.
-33. Không nhầm `-pl -am` hoặc `-T` với build output cache.
-34. Ghi CI policy và phạm vi cache reuse được chấp nhận.
-35. Ưu tiên correctness và auditability trước tốc độ.
+1. Distinguish dependency caching, per-plugin incrementality, and build output caching.
+2. Pin Maven, JDK, Compiler, Resources, JAR, and Surefire versions.
+3. Verify `clean verify` passes cleanly before optimizing.
+4. Read incremental parameter docs for the **exact plugin version**.
+5. Keep Compiler 3.x in safe mode before benchmarking.
+6. Never use `-DskipTests` in place of caching.
+7. Consider `forceCreation=true` only when real JAR post-processing exists.
+8. Choose Resources Plugin `changeDetection` aligned with content and filtering semantics.
+9. Separate warm-target benchmarks from cold-target benchmarks.
+10. Log plugin skips/no-ops separately from extension cache hits/misses.
+11. Never rely solely on total build duration.
+12. Fix JDK/compiler options and Maven profiles.
+13. Pre-verify dependencies and plugin artifacts to reduce network noise before measuring.
+14. Use only organization-approved versions of the extension.
+15. Confirm `.mvn/extensions.xml` actually loads.
+16. Use `maven.build.cache.enabled=false` for clean uncached baselines.
+17. Test `skipCache` and `skipSave` deliberately for their exact semantics.
+18. Audit inputs for code generation, annotation processors, and shared configs.
+19. Verify whether JDK/toolchain differences invalidate cache keys correctly.
+20. Never cache resources or JARs containing secrets.
+21. Audit `attachedOutputs` so critical directories are not omitted.
+22. Never blindly cache the entire unvetted `target` directory.
+23. Guard plugin goals with external side effects.
+24. Split signing/publishing from pure cacheable builds where appropriate.
+25. Never let untrusted CI jobs write to trusted release remote caches.
+26. Monitor cache hit rates and miss reasons.
+27. Run uncached validation after edits to sources, resources, POMs, or env.
+28. In Reactors, check downstream dependencies whenever upstream modules change.
+29. Verify JUnit reports per job/JDK without reusing stale XML files.
+30. Keep a fast way to disable caching and quarantine bad entries.
+31. Confirm output artifacts with a runtime smoke test.
+32. Never assume a cache hit solely from `Nothing to compile`.
+33. Never confuse `-pl -am` or `-T` with build output caching.
+34. Document CI policy and acceptable cache reuse boundaries.
+35. Prioritize correctness and auditability over raw speed.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-**Câu 1.** Compiler Plugin báo không cần compile, đã có cache hit chưa?
+**Q1.** If Compiler Plugin reports nothing to compile, was that a build cache hit?
 
-**Đáp:** Chưa chắc. Có thể plugin dùng incremental state trong `target` và không gọi `javac`.
+**Answer:** Not necessarily. The plugin may have checked incremental state in `target` and skipped invoking `javac`.
 
-**Câu 2.** Maven 3.x Compiler Plugin `useIncrementalCompilation=true` có compile đúng một source file thay đổi không?
+**Q2.** Does Maven 3.x Compiler Plugin `useIncrementalCompilation=true` compile strictly the one edited source file?
 
-**Đáp:** Không nhất thiết. Với javac, source/dependency thay đổi có thể khiến plugin compile lại toàn bộ sources của module để bảo đảm dependencies nội bộ không bị cũ.
+**Answer:** Not necessarily. With `javac`, source or dependency changes can cause the plugin to recompile all module sources to keep internal dependencies consistent.
 
-**Câu 3.** Vì sao `useIncrementalCompilation=false` có nguy cơ?
+**Q3.** Why is `useIncrementalCompilation=false` risky?
 
-**Đáp:** Nó thường chỉ compile file mới hơn class tương ứng, bỏ sót những classes dùng API đã thay đổi của một class khác.
+**Answer:** It typically compiles only files newer than their `.class` files, missing dependent classes whose callers now link against changed APIs.
 
-**Câu 4.** Resources Plugin 3.5.0 `changeDetection=content` có chức năng gì?
+**Q4.** What does Resources Plugin 3.5.0 `changeDetection=content` do?
 
-**Đáp:** Tránh ghi đè target resource khi content đầu ra không khác; không phải một build-output cache cho cả project.
+**Answer:** Avoids overwriting target resource files when content is identical; it is not a project-wide build-output cache.
 
-**Câu 5.** JAR Plugin `forceCreation=false` có ý nghĩa gì?
+**Q5.** What does JAR Plugin `forceCreation=false` mean?
 
-**Đáp:** Plugin có thể không tạo lại JAR nếu inputs/output không thay đổi; cần lưu ý plugins post-process JAR.
+**Answer:** The plugin may skip recreating the JAR if inputs/outputs appear unchanged; watch out for plugins that post-process the JAR.
 
-**Câu 6.** Surefire có tự bỏ qua JUnit tests chỉ vì Compiler Plugin no-op không?
+**Q6.** Does Surefire skip JUnit tests automatically just because Compiler Plugin did a no-op?
 
-**Đáp:** Không theo cơ chế mặc định; goal test vẫn có thể thực thi tests trong lifecycle.
+**Answer:** Not by default; the `test` goal still runs tests during the lifecycle.
 
-**Câu 7.** Maven dependency cache có khôi phục `target/classes` sau clean không?
+**Q7.** Does the Maven dependency cache restore `target/classes` after `clean`?
 
-**Đáp:** Không tự động. Nó chủ yếu lưu artifacts/dependencies theo GAV.
+**Answer:** Not automatically. It primarily stores dependencies and artifacts by GAV.
 
-**Câu 8.** Apache Maven Build Cache Extension làm gì khác plugin incremental?
+**Q8.** How does Apache Maven Build Cache Extension differ from per-plugin incrementality?
 
-**Đáp:** Tính fingerprint/cache key từ build inputs và restore output cho trạng thái module phù hợp, thay vì dựa vào từng plugin tự xử lý local incremental work.
+**Answer:** It computes fingerprints/cache keys from build inputs and restores module outputs, rather than relying on each plugin's local workspace state.
 
-**Câu 9.** `mvn clean verify` có thể hit output cache không?
+**Q9.** Can `mvn clean verify` hit an output cache?
 
-**Đáp:** Có, khi extension có entry phù hợp và cache policy hỗ trợ; `clean` không nhất thiết xóa extension cache nằm ngoài target.
+**Answer:** Yes, when the extension finds a matching entry and policy permits; `clean` does not delete the extension cache stored outside `target`.
 
-**Câu 10.** `maven.build.cache.cacheCompile=false` có tắt compiler incrementality không?
+**Q10.** Does `maven.build.cache.cacheCompile=false` turn off compiler incrementality?
 
-**Đáp:** Không. Nó điều chỉnh cache phase policy của extension.
+**Answer:** No. It adjusts the extension's compile-phase caching policy.
 
-**Câu 11.** `skipCache` và `skipSave` khác nhau thế nào?
+**Q11.** How do `skipCache` and `skipSave` differ?
 
-**Đáp:** `skipCache` bỏ đọc entry; `skipSave` bỏ ghi entry.
+**Answer:** `skipCache` skips reading cached entries; `skipSave` skips writing new entries.
 
-**Câu 12.** Chỉ thêm `.mvn/extensions.xml` thì CI agent khác có chung cache không?
+**Q12.** Does merely adding `.mvn/extensions.xml` share caches across CI agents?
 
-**Đáp:** Không. Remote/shared cache phải được cấu hình và cấp quyền riêng.
+**Answer:** No. Remote/shared caching must be explicitly configured and authorized.
 
-**Câu 13.** Cache hit có bắt buộc chạy Surefire tests lần này không?
+**Q13.** Does a cache hit force Surefire tests to execute on the current run?
 
-**Đáp:** Không. Tùy execution-control policy, test result có thể được reuse. Release gate cần phân biệt kết quả cũ với thực thi mới.
+**Answer:** No. Depending on execution-control policy, test outcomes may be reused. Release gates must distinguish reused outcomes from fresh execution.
 
-**Câu 14.** Vì sao cần clean no-cache baseline?
+**Q14.** Why is a clean uncached baseline needed?
 
-**Đáp:** Để so artifact/behavior và phát hiện cache key thiếu input hoặc plugin incremental để lại stale outputs.
+**Answer:** To compare artifacts/behavior and expose missing inputs in cache keys or stale outputs from incremental plugins.
 
-**Câu 15.** Sửa resource có thể yêu cầu Java source compile lại không?
+**Q15.** Does editing a resource require recompiling Java sources?
 
-**Đáp:** Không nhất thiết; Resources Plugin xử lý file resource, còn Compiler Plugin kiểm source/dependency riêng.
+**Answer:** Not necessarily; Resources Plugin handles resource files while Compiler Plugin checks sources and dependencies separately.
 
-**Câu 16.** `-T` và `-pl -am` có phải build-output cache không?
+**Q16.** Are `-T` and `-pl -am` build-output caches?
 
-**Đáp:** Không. Chúng là parallel execution và Reactor module selection.
+**Answer:** No. They are parallel execution and Reactor module selection.
 
-**Câu 17.** Nếu cache chứa token trong generated resource thì có an toàn không?
+**Q17.** If a cache stores a token embedded in a generated resource, is that safe?
 
-**Đáp:** Không. Cache có thể lưu/lan truyền secret; phải ngăn secret entering artifacts và kiểm quyền cache.
+**Answer:** No. Caches store and propagate secrets; prevent secrets from entering artifacts and restrict cache access.
 
-**Câu 18.** Đổi JDK từ 17 sang 21 rồi cache hit có luôn đúng không?
+**Q18.** If you switch from JDK 17 to JDK 21 and get a cache hit, is that always valid?
 
-**Đáp:** Không thể khẳng định nếu JDK/toolchain ảnh hưởng outputs hoặc runtime tests. Phải model inputs và verify.
+**Answer:** You cannot assume so if the JDK/toolchain affects outputs or runtime tests. Model inputs properly and verify.
 
-**Câu 19.** Vì sao một module trong Reactor hit nhưng module khác miss?
+**Q19.** Why might one module in a Reactor hit while another misses?
 
-**Đáp:** Input fingerprints và dependency graph khác nhau; mỗi module có trạng thái/build inputs riêng.
+**Answer:** Input fingerprints and dependency graphs differ; each module maintains its own build inputs and state.
 
-**Câu 20.** Điều gì nên ưu tiên khi tăng tốc Maven build?
+**Q20.** What should take priority when speeding up a Maven build?
 
-**Đáp:** Correctness và khả năng tái tạo trước; sau đó đo hot paths, dùng incremental plugin đúng và chỉ bật output cache khi input/output model đã được kiểm chứng.
+**Answer:** Correctness and reproducibility first; then profile hot paths, leverage plugin incrementality safely, and enable output caching only once the input/output model is verified.
 
-## 30. Tài liệu chính thức
+## 30. Official Documentation
 
 - [Apache Maven Compiler Plugin 3.15.0 — compiler:compile](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html)
 - [Apache Maven Compiler Plugin — `useIncrementalCompilation`](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html#useIncrementalCompilation)
 - [Apache Maven Compiler Plugin 4.x — `incrementalCompilation`](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/compile-mojo.html)
-- [Apache Maven Resources Plugin 3.5.0 — `resources:resources` và `changeDetection`](https://maven.apache.org/plugins/maven-resources-plugin/resources-mojo.html)
-- [Apache Maven JAR Plugin 3.4.2 — `jar:jar` và `forceCreation`](https://maven.apache.org/plugins/maven-jar-plugin/jar-mojo.html)
+- [Apache Maven Resources Plugin 3.5.0 — `resources:resources` and `changeDetection`](https://maven.apache.org/plugins/maven-resources-plugin/resources-mojo.html)
+- [Apache Maven JAR Plugin 3.4.2 — `jar:jar` and `forceCreation`](https://maven.apache.org/plugins/maven-jar-plugin/jar-mojo.html)
 - [Apache Maven Surefire Plugin — `surefire:test`](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html)
 - [Apache Maven Build Cache Extension 1.3.0 — Getting Started](https://maven.apache.org/extensions/maven-build-cache-extension/)
 - [Apache Maven Build Cache Extension — Concepts](https://maven.apache.org/extensions/maven-build-cache-extension/concepts.html)
@@ -1321,4 +1321,3 @@ Nếu build output/JUnit runtime thực sự cần khác theo JDK, cache policy 
 - [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven — Local Repository](https://maven.apache.org/repositories/local.html)
 - [JUnit 5 — User Guide](https://docs.junit.org/5.11.4/user-guide/)
-

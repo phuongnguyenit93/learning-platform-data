@@ -1,80 +1,80 @@
-# Tính xác suất, độ bất định và giới hạn của đầu ra do mô hình tạo
+# Probability, Uncertainty, and Limits of Model-Generated Outputs
 
-Một hệ thống trí tuệ nhân tạo có thể trả lời cùng một câu hỏi theo nhiều cách, đưa ra nhãn dự đoán với điểm số rất cao nhưng vẫn sai, hoặc tạo một lời giải thích trôi chảy mà thiếu căn cứ. Muốn sử dụng AI đúng cách, cần phân biệt **mô hình gán xác suất cho kết quả**, **mức độ bất định về điều chưa biết** và **độ tin cậy thực tế của thông tin được tạo ra**.
+An artificial intelligence system can answer the same question in multiple ways, output a predicted label with a very high score yet still be wrong, or produce a fluent explanation that lacks factual support. To use AI properly, we must distinguish **a model assigning probabilities to outcomes**, **uncertainty about what is unknown**, and **real-world reliability of generated information**.
 
-Trong nền tảng khoa học máy tính, đây là sự kết hợp giữa biểu diễn thông tin, xác suất, logic, thuật toán và kiểm thử phần mềm. Ta cần hiểu một số được tính như thế nào, nó có ý nghĩa gì, giới hạn đo lường nằm ở đâu và một chương trình nên xử lý ra sao khi mô hình không chắc chắn.
+In computer science fundamentals, this combines information representation, probability, logic, algorithms, and software testing. We need to understand how a number is computed, what it signifies, where measurement limits lie, and how a program should respond when a model is uncertain.
 
-**Mục tiêu sau bài học:** giải thích xác suất dự đoán và xác suất có điều kiện; nhận biết các nguồn bất định; phân biệt xác suất token với xác suất câu trả lời đúng; hiểu hiệu chuẩn xác suất; phân tích ảnh hưởng của temperature, top-k và top-p; thiết kế cách đánh giá, kiểm chứng và xử lý đầu ra AI an toàn hơn.
+**Lesson goals:** explain predicted and conditional probability; recognize sources of uncertainty; distinguish token probability from probability of a correct answer; understand probability calibration; analyze effects of temperature, top-k, and top-p; and design safer evaluation, verification, and handling of AI outputs.
 
-## 1. Ba câu hỏi phải tách biệt
+## 1. Three Questions That Must Be Separated
 
-Giả sử một mô hình nhìn vào nhật ký của máy chủ và xuất thông báo:
+Suppose a model inspects server logs and emits a message:
 
-> “Khả năng dịch vụ gặp sự cố trong 10 phút tới: 0,87.”
+> "Likelihood of service incident in the next 10 minutes: 0.87."
 
-Số `0{,}87` chỉ hữu ích khi biết rõ nó biểu thị điều gì và được kiểm chứng thế nào:
+The number `0.87` is useful only when we know clearly what it represents and how it was verified:
 
-1. **Xác suất của sự kiện nào?** “Sự cố” được định nghĩa là tỷ lệ lỗi vượt ngưỡng, dịch vụ ngừng đáp ứng hay một điều kiện khác?
-2. **Mô hình ước lượng dựa trên thông tin nào?** Dữ liệu đầu vào có hợp lệ, đủ mới và tương tự dữ liệu dùng để huấn luyện không?
-3. **Xác suất có đáng tin không?** Trên nhiều tình huống mà mô hình dự đoán khoảng 0,87, sự cố có thực sự xảy ra với tần suất gần 87% hay không?
+1. **Probability of which event?** Is "incident" defined as error rate exceeding a threshold, service unresponsiveness, or another condition?
+2. **Based on what information did the model estimate it?** Are inputs valid, fresh enough, and similar to training data?
+3. **Is the probability trustworthy?** Across many situations where the model predicts around 0.87, does an incident actually occur close to 87% of the time?
 
-Với mô hình tạo văn bản, sự khác biệt còn lớn hơn:
+With text-generating models, the gap is even wider:
 
-| Câu hỏi | Ví dụ | Không nên suy luận |
+| Question | Example | Do Not Infer |
 |---|---|---|
-**Mô hình có ưu tiên đầu ra này không?** | Mô hình gán xác suất cao cho từ tiếp theo “Hà” trong một ngữ cảnh | Từ đó nhất định đúng về mặt sự thật |
-**Mô hình có chắc về phân loại không?** | Xác suất lớp “lỗi” là 0,95 | Trong 100 lần dự đoán 0,95 thì chắc chắn đúng đúng 95 lần |
-**Câu trả lời có cơ sở không?** | Trợ lý nêu tên một API và một tham số | API và tham số đó tồn tại trong phiên bản phần mềm hiện tại |
-**Quyết định có đáng thực hiện không?** | Mô hình đề xuất khởi động lại máy chủ | Đề xuất an toàn và phù hợp với ngữ cảnh hệ thống |
+| **Does the model favor this output?** | The model assigns high probability to next token "Ha" in context | That it is necessarily factually true |
+| **Is the model confident in classification?** | Probability of class "error" is 0.95 | Out of 100 predictions at 0.95, exactly 95 are guaranteed right |
+| **Is the answer grounded?** | Assistant names an API and a parameter | That the API and parameter exist in the current software version |
+| **Is the decision safe to execute?** | Model recommends restarting the server | That the action is safe and appropriate in the system context |
 
-Điểm mấu chốt: **xác suất là thuộc tính của mô hình cùng giả định và dữ liệu của nó; độ đúng của khẳng định thực tế cần được kiểm chứng bằng bằng chứng phù hợp**.
+Key takeaway: **probability is a property of a model along with its assumptions and data; the truth of real-world claims requires verification with proper evidence**.
 
-## 2. Nền tảng xác suất: Biểu diễn điều chưa chắc chắn
+## 2. Probability Foundations: Representing Uncertainty
 
-### 2.1. Biến cố, xác suất và phân phối
+### 2.1. Events, Probabilities, and Distributions
 
-**Biến cố** (*event*) là điều có thể xảy ra hoặc không xảy ra, chẳng hạn “một yêu cầu API trả về mã lỗi 500”. Xác suất `P(A)` của biến cố `A` nằm trong khoảng từ 0 đến 1:
+An **event** is something that may or may not happen, such as "an API request returns HTTP 500." The probability `P(A)` of event `A` lies between 0 and 1:
 
 \[
 0 \leq P(A) \leq 1.
 \]
 
-`P(A)=0` diễn tả điều được mô hình xác suất coi là không xảy ra; `P(A)=1` là điều chắc chắn trong mô hình đó. Một xác suất như `P(A)=0{,}8` không nói rằng một sự kiện đơn lẻ sẽ xảy ra “80%”; nó mô tả mức độ xảy ra trong các trường hợp tương ứng với giả định đang dùng.
+`P(A)=0` denotes what the probabilistic model treats as impossible; `P(A)=1` denotes certainty under that model. A probability like `P(A)=0.8` does not say a single event will happen "80%"; it describes the rate of occurrence under matching assumptions.
 
-Một **phân phối xác suất** gán xác suất cho nhiều kết quả có thể có. Với các lớp loại trừ lẫn nhau và bao phủ tất cả khả năng:
+A **probability distribution** assigns probabilities across multiple possible outcomes. For mutually exclusive classes covering all possibilities:
 
 \[
 P(y_1\mid x)+P(y_2\mid x)+\cdots+P(y_k\mid x)=1.
 \]
 
-Ví dụ, với một yêu cầu hỗ trợ kỹ thuật, bộ phân loại ước lượng:
+For instance, for a technical support ticket, a classifier estimates:
 
-| Nhãn | Xác suất dự đoán |
+| Label | Predicted Probability |
 |---|---:|
-| Lỗi kết nối | 0,55 |
-| Lỗi xác thực | 0,30 |
-| Lỗi cấu hình | 0,15 |
+| Connection error | 0.55 |
+| Authentication error | 0.30 |
+| Configuration error | 0.15 |
 
-Các số cộng lại bằng 1, nhưng đây **chỉ là phân phối mô hình dự đoán cho ba lớp đã định nghĩa**. Nếu dữ liệu thực tế chứa lỗi mà tập nhãn bỏ sót, phép chuẩn hóa vẫn có thể ép mô hình chọn một trong ba lớp; nó không tự phát hiện rằng “không có lớp nào phù hợp”.
+The numbers sum to 1, yet this is **only the distribution predicted across three defined classes**. If real data contains an error omitted from the label set, normalization still forces the model to pick among those three classes; it does not automatically detect "none of these classes fit."
 
-### 2.2. Xác suất có điều kiện
+### 2.2. Conditional Probability
 
-AI hiếm khi dự đoán khi không có ngữ cảnh. Ký hiệu `P(A\mid B)` nghĩa là xác suất của `A` khi đã biết điều kiện `B`:
+AI rarely predicts without context. The notation `P(A\mid B)` means the probability of `A` given known condition `B`:
 
 \[
 P(A\mid B)=\frac{P(A\cap B)}{P(B)}
-\qquad \text{khi }P(B)>0.
+\qquad \text{when }P(B)>0.
 \]
 
-Ví dụ, `P(\text{sự cố}\mid\text{CPU cao, lỗi tăng})` có thể khác đáng kể `P(\text{sự cố})` trên toàn hệ thống. Dữ liệu bổ sung làm thay đổi điều kiện, vì vậy hai dự đoán tạo ra từ hai ngữ cảnh khác nhau không nhất thiết so sánh trực tiếp được.
+For example, `P(\text{incident}\mid\text{high CPU, rising errors})` can differ markedly from `P(\text{incident})` system-wide. Additional evidence shifts the conditioning event, so predictions produced under two different contexts are not directly comparable.
 
-**Định lý Bayes** giúp đảo điều kiện:
+**Bayes' theorem** inverts conditioning:
 
 \[
 P(A\mid B)=\frac{P(B\mid A)P(A)}{P(B)}.
 \]
 
-Khi `B` có thể xảy ra cả nếu `A` xảy ra và không xảy ra:
+When `B` can occur both when `A` occurs and when `A` does not:
 
 \[
 P(A\mid B)=
@@ -82,47 +82,47 @@ P(A\mid B)=
 {P(B\mid A)P(A)+P(B\mid \neg A)P(\neg A)}.
 \]
 
-#### Ví dụ: Cảnh báo có độ nhạy cao vẫn có thể sai nhiều
+#### Example: High-Sensitivity Alerts Can Still Mislead Often
 
-Giả sử trong các khoảng giám sát độc lập:
+Suppose across independent monitoring intervals:
 
-- Sự cố thật sự xảy ra ở 1% khoảng: `P(A)=0{,}01`.
-- Khi có sự cố, bộ cảnh báo phát hiện 90%: `P(B\mid A)=0{,}90`.
-- Khi không có sự cố, bộ cảnh báo vẫn báo nhầm 5%: `P(B\mid\neg A)=0{,}05`.
+- Actual incidents occur in 1% of intervals: `P(A)=0.01`.
+- Given an incident, the alert detector fires 90% of the time: `P(B\mid A)=0.90`.
+- Given no incident, the detector still falsely alerts 5% of the time: `P(B\mid\neg A)=0.05`.
 
-Khi cảnh báo xuất hiện:
+When an alert fires:
 
 \[
 \begin{aligned}
 P(A\mid B)
-&=\frac{0{,}90\times0{,}01}
-{0{,}90\times0{,}01+0{,}05\times0{,}99}\\
-&=\frac{0{,}009}{0{,}0585}
-\approx0{,}154.
+&=\frac{0.90\times0.01}
+{0.90\times0.01+0.05\times0.99}\\
+&=\frac{0.009}{0.0585}
+\approx0.154.
 \end{aligned}
 \]
 
-Vậy xác suất thật sự có sự cố **khi có cảnh báo** chỉ khoảng **15,4%** trong ví dụ này. Đây là tác động của **tỷ lệ nền** (*base rate*): khi biến cố hiếm, ngay cả bộ phát hiện khá nhạy cũng có thể tạo ra nhiều cảnh báo sai. Các số trên được đặt để minh họa, không đại diện cho hệ thống thật.
+Thus the true probability of an incident **given an alert** is only about **15.4%** in this example. This demonstrates the **base rate** effect: when an event is rare, even a fairly sensitive detector can generate many false alarms. These figures are illustrative, not measurements of a real system.
 
-## 3. Mô hình tạo ra xác suất bằng cách nào?
+## 3. How Do Models Produce Probabilities?
 
-### 3.1. Điểm số, logit và softmax
+### 3.1. Scores, Logits, and Softmax
 
-Nhiều bộ phân loại không sinh trực tiếp xác suất; chúng tính các **điểm số chưa chuẩn hóa** (*logits*) `z_1,\ldots,z_k`. Hàm **softmax** chuyển điểm số thành phân phối:
+Many classifiers do not generate probabilities directly; they compute unnormalized scores (**logits**) `z_1,\ldots,z_k`. The **softmax** function turns scores into a distribution:
 
 \[
 p_i=\frac{e^{z_i}}{\sum_{j=1}^{k}e^{z_j}}.
 \]
 
-Ví dụ với ba logit `[2,1,0]`, kết quả gần đúng là `[0{,}665;\ 0{,}245;\ 0{,}090]`. Xác suất cao nhất là 0,665 vì điểm số thứ nhất lớn nhất **tương đối so với các điểm số còn lại**.
+For three logits `[2,1,0]`, the result is approximately `[0.665, 0.245, 0.090]`. The highest probability is 0.665 because the first score is highest **relative to the others**.
 
-Một chương trình Python đơn giản:
+A simple Python implementation:
 
 ```python
 import math
 
 def softmax(logits):
-    # Trừ giá trị lớn nhất để tránh tràn số khi lấy exp.
+    # Subtract max logit to avoid numerical overflow in exp.
     offset = max(logits)
     weights = [math.exp(value - offset) for value in logits]
     total = sum(weights)
@@ -133,66 +133,66 @@ print([round(p, 3) for p in probs])  # [0.665, 0.245, 0.09]
 print(round(sum(probs), 8))           # 1.0
 ```
 
-Với bài toán nhị phân, một số mô hình dùng hàm **sigmoid**:
+For binary problems, some models use the **sigmoid** function:
 
 \[
 \sigma(z)=\frac{1}{1+e^{-z}},
 \]
 
-để chuyển một logit thành xác suất dự đoán cho lớp dương. Tuy nhiên, **đầu ra nằm trong khoảng 0–1 không tự động có nghĩa là xác suất đã được hiệu chuẩn tốt**. Quá trình học, dữ liệu và cách kiểm tra quyết định số đó đáng tin đến mức nào.
+to convert one logit into a predicted positive-class probability. Still, **outputs in 0–1 do not automatically mean well-calibrated probabilities**. Training, data, and verification determine how trustworthy those numbers are.
 
-### 3.2. Các số xác suất do mô hình dự đoán không phải chân lý
+### 3.2. Model-Predicted Probabilities Are Not Ground Truth
 
-Giả sử một mô hình dự đoán xác suất gửi sai yêu cầu là 0,99. Nó vẫn có thể sai nếu:
+Suppose a model assigns 0.99 probability to an invalid request. It can still be wrong if:
 
-- Mô hình học từ log có lỗi nhãn, hoặc những ví dụ không đại diện cho trường hợp đang xét.
-- Dữ liệu khi chạy khác dữ liệu khi huấn luyện.
-- Đặc trưng quan trọng bị thiếu hoặc quá cũ.
-- Tập nhãn không có đáp án đúng.
-- Mô hình quá khớp với dữ liệu hoặc bị lệch do cách chọn mẫu.
+- The model learned from mislabeled logs or unrepresentative examples.
+- Runtime data differs from training data.
+- Key features are missing or stale.
+- The label set lacks the true answer.
+- The model overfit or suffered sampling bias.
 
-Khi thiết kế hệ thống, cần lưu riêng **nhãn dự đoán**, **điểm tin cậy**, **thời điểm dự đoán**, **phiên bản mô hình** và dữ liệu/đặc trưng đã dùng nếu phù hợp. Nhờ đó, ta có thể điều tra khi dự đoán không đúng.
+When designing systems, log **predicted label**, **confidence score**, **prediction timestamp**, **model version**, and used inputs/features where appropriate. That enables investigation whenever predictions err.
 
-## 4. Độ bất định đến từ đâu?
+## 4. Where Does Uncertainty Come From?
 
-Trong học máy, **độ bất định** (*uncertainty*) mô tả phần thông tin chưa được xác định chắc chắn. Có hai khái niệm phổ biến:
+In machine learning, **uncertainty** describes information not yet known with certainty. Two common categories are:
 
-| Loại | Bản chất | Ví dụ | Có thể giảm bằng cách nào? |
+| Type | Nature | Example | How Can It Be Reduced? |
 |---|---|---|---|
-| **Aleatoric uncertainty** — bất định vốn có của quan sát | Kết quả chứa yếu tố ngẫu nhiên, nhiễu hoặc nhập nhằng ngay cả khi đã biết các đặc trưng hiện có | Hai yêu cầu gần giống nhau nhưng thời gian phản hồi khác do tải mạng | Đo/thu thập thêm biến liên quan nếu có; phần ngẫu nhiên thực sự có thể không loại bỏ hết |
-| **Epistemic uncertainty** — bất định do thiếu hiểu biết | Mô hình chưa có đủ bằng chứng hoặc học chưa đủ để xác định quy luật | Chưa từng thấy loại thông báo lỗi mới từ phiên bản hệ điều hành vừa cập nhật | Bổ sung dữ liệu đại diện, cải thiện mô hình và kiểm chứng |
+| **Aleatoric uncertainty** — inherent observational randomness | Outcomes retain randomness, noise, or ambiguity even given current features | Two near-identical requests show varying latency due to network load | Measure/collect additional relevant variables if available; genuine randomness may not disappear |
+| **Epistemic uncertainty** — lack of knowledge | Model lacks sufficient evidence or training to pin down the pattern | Never seen a new error message from a freshly updated OS version | Add representative data, improve the model, and validate |
 
-Sự phân biệt này có ích nhưng **không phải mọi chỉ số đầu ra đều tách được hai loại bất định**. Ví dụ, softmax đơn lẻ thường không cho biết chính xác phần nào là nhiễu dữ liệu và phần nào là do mô hình thiếu kinh nghiệm.
+This distinction is helpful, yet **not every output score separates the two types**. A standalone softmax score typically cannot tell how much comes from data noise versus model ignorance.
 
-Ngoài ra, cần đặc biệt chú ý **thay đổi phân phối** (*distribution shift*) và **đầu vào ngoài phân phối huấn luyện** (*out-of-distribution — OOD*). Nếu mô hình được học từ yêu cầu API phiên bản cũ, một lỗi của phiên bản hoàn toàn mới có thể khiến xác suất dự đoán trở nên kém tin cậy. Một số mạng nơ-ron vẫn cho xác suất softmax rất cao trên đầu vào lạ; do đó **xác suất cao không chứng minh đầu vào quen thuộc**.
+Additionally, watch closely for **distribution shift** and **out-of-distribution (OOD)** inputs. If a model trained on old API requests encounters a completely new version's error, predicted probabilities become unreliable. Neural networks can still produce very high softmax scores on unfamiliar inputs; therefore **high probability does not prove an input is familiar**.
 
-### 4.1. Độ bất định của dữ liệu khác với sự ngẫu nhiên khi sinh
+### 4.1. Data Uncertainty Differs from Generation Randomness
 
-Một mô hình ngôn ngữ có thể tạo hai câu trả lời khác nhau từ cùng một câu hỏi khi dùng chiến lược lấy mẫu ngẫu nhiên. Đó là **biến thiên của cơ chế sinh đầu ra**. Nó không trực tiếp nói rằng vấn đề thực tế có hai đáp án đúng hoặc dữ liệu tự nhiên có hai khả năng. Ngược lại, mô hình có thể luôn tạo cùng một câu sai khi dùng cơ chế sinh tất định.
+A language model can produce two different answers to the same prompt under random sampling. That is **variability in the generation mechanism**. It does not directly mean the real world has two correct answers or natural data is bimodal. Conversely, deterministic decoding can make a model repeat the exact same wrong sentence every time.
 
-Vì vậy, cần phân biệt:
+Distinguish three sources:
 
-1. **Bất định về thế giới thực:** sự kiện hoặc nhãn chưa xác định đầy đủ.
-2. **Bất định của mô hình:** mô hình chưa đủ bằng chứng để suy ra kết quả.
-3. **Ngẫu nhiên khi giải mã:** chương trình chọn ngẫu nhiên giữa các token/phương án đã được mô hình gán điểm.
+1. **Real-world uncertainty:** events or labels are not fully determined.
+2. **Model uncertainty:** the model lacks enough evidence to infer the answer.
+3. **Decoding randomness:** the program randomly picks among tokens/options scored by the model.
 
-## 5. Đo mức độ bất định và giới hạn của phép đo
+## 5. Measuring Uncertainty and Its Measurement Limits
 
-### 5.1. Entropy của một phân phối
+### 5.1. Entropy of a Distribution
 
-Với phân phối rời rạc `p_1,\ldots,p_k`, **entropy Shannon** là:
+For a discrete distribution `p_1,\ldots,p_k`, **Shannon entropy** is:
 
 \[
 H(p)=-\sum_{i=1}^{k}p_i\log_2 p_i,
 \]
 
-trong đó quy ước `0\log_2 0=0`. Đơn vị là **bit** khi dùng logarit cơ số 2.
+with the convention `0\log_2 0=0`. Using base-2 logarithms gives units in **bits**.
 
-- Với hai lớp `[0{,}5;\ 0{,}5]`, entropy bằng **1 bit**: mô hình phân vân giữa hai kết quả theo phân phối cân bằng.
-- Với hai lớp `[1;\ 0]`, entropy bằng **0 bit**: phân phối tập trung toàn bộ vào một lớp.
-- Với hai lớp `[0{,}9;\ 0{,}1]`, entropy khoảng **0,469 bit**.
+- For `[0.5, 0.5]`, entropy is **1 bit**: the model is evenly split between two outcomes.
+- For `[1, 0]`, entropy is **0 bits**: probability concentrates entirely on one class.
+- For `[0.9, 0.1]`, entropy is roughly **0.469 bits**.
 
-Entropy giúp mô tả **mức phân tán của phân phối mô hình**, không phải thước đo trực tiếp xem nhãn hoặc lời giải có đúng hay không. Một mô hình sai nhưng quá tự tin vẫn có entropy thấp.
+Entropy describes **how spread out a model's distribution is**, not whether the label or answer is correct. A wrong yet overconfident model still has low entropy.
 
 ```python
 import math
@@ -208,45 +208,45 @@ print(round(entropy_bits([0.5, 0.5]), 3))  # 1.0
 print(round(entropy_bits([0.9, 0.1]), 3))  # 0.469
 ```
 
-Các chỉ số đơn giản khác gồm **xác suất lớn nhất** `\max_i p_i` và **khoảng cách giữa hai xác suất đứng đầu**. Khoảng cách nhỏ gợi ý mô hình khó phân biệt hai lớp trong phạm vi các lớp đã cho. Khi dùng những chỉ số này để phát hiện lỗi, cần đánh giá độ chính xác của chính phép phát hiện.
+Other simple indicators include **maximum probability** `\max_i p_i` and the **margin between top two probabilities**. A small margin suggests difficulty separating two classes within the defined label set. When using such indicators to catch errors, measure the detector's own accuracy.
 
-### 5.2. Nhiều mô hình hoặc nhiều lượt dự đoán
+### 5.2. Multiple Models or Multiple Prediction Draws
 
-Một số phương pháp đánh giá bất định dùng:
+Some uncertainty methods use:
 
-- **Ensemble:** huấn luyện nhiều mô hình với dữ liệu/khởi tạo khác nhau rồi xem mức bất đồng dự đoán.
-- **Lấy mẫu nhiều lượt:** xem các câu trả lời có thay đổi không dưới cơ chế lấy mẫu xác định.
-- **Ước lượng khoảng dự đoán:** với hồi quy, báo một khoảng cho giá trị cần dự đoán, đi kèm giả định và mức bao phủ đã kiểm chứng.
-- **Conformal prediction:** từ điểm không phù hợp trên tập hiệu chuẩn thích hợp, tạo tập nhãn/khoảng dự đoán với bảo đảm mức bao phủ trong các giả định như khả năng hoán đổi mẫu (*exchangeability*). Bảo đảm này không mặc nhiên áp dụng khi phân phối thay đổi hoặc cho từng trường hợp riêng lẻ.
+- **Ensembles:** train multiple models with different data/initializations and inspect disagreement.
+- **Repeated sampling:** check whether answers vary under defined sampling settings.
+- **Prediction intervals:** in regression, report a range for the target along with assumptions and verified coverage.
+- **Conformal prediction:** using nonconformity scores on a suitable calibration set, form prediction sets/intervals with coverage guarantees under assumptions like exchangeability. Such guarantees do not apply automatically under distribution shift or to any single isolated case.
 
-Không nên coi **tỷ lệ các lần mô hình lặp lại một câu trả lời** là xác suất câu trả lời đó đúng. Nhiều lượt sinh có thể cùng lặp lại một lỗi do chúng dùng cùng tri thức, cùng giả định hoặc cùng dữ liệu sai.
+Never treat **how often a model repeats an answer** as the probability that the answer is true. Multiple draws can repeat the exact same error because they draw from the same weights, assumptions, or flawed training data.
 
-## 6. Hiệu chuẩn xác suất: 0,8 có thực sự tương ứng 80%?
+## 6. Probability Calibration: Does 0.8 Really Mean 80%?
 
-Một mô hình phân loại được gọi là **hiệu chuẩn tốt** (*well-calibrated*) khi trong nhiều trường hợp có xác suất dự đoán gần một mức nhất định, tần suất thực tế tương ứng cũng gần mức đó. Nếu mô hình gán xác suất 0,8 cho lớp dương trên nhiều ví dụ tương tự, thì khoảng 80% trong các ví dụ đó nên có nhãn dương.
+A classifier is **well-calibrated** when, across many cases predicted near a given probability level, the actual empirical frequency matches closely. If a model predicts 0.8 for the positive class across many similar examples, roughly 80% of them should truly be positive.
 
-Đây là đặc tính **thống kê trên tập ví dụ**, không bảo đảm cho một dự đoán riêng lẻ. Hiệu chuẩn tốt cũng không đồng nghĩa với độ chính xác phân loại tối đa: một mô hình có thể dự đoán thận trọng nhưng đúng tần suất, trong khi mô hình khác phân biệt lớp tốt hơn nhưng gán xác suất quá tự tin.
+This is a **statistical property over sets of examples**, not a guarantee for a single prediction. Good calibration does not imply top classification accuracy either: a cautious model can match frequencies accurately, while another model separates classes better yet outputs overconfident scores.
 
-### 6.1. Biểu đồ độ tin cậy (*reliability diagram*)
+### 6.1. Reliability Diagrams
 
-Có thể nhóm các dự đoán trên tập validation/test độc lập thành nhiều khoảng xác suất, ví dụ 0,0–0,1; 0,1–0,2; ...; 0,9–1,0. Với mỗi nhóm, so sánh:
+Predictions on an independent validation/test set can be binned into probability intervals such as 0.0–0.1, 0.1–0.2, ..., 0.9–1.0. For each bin, compare:
 
-- Trung bình xác suất mô hình đưa ra cho lớp dương.
-- Tỷ lệ mẫu thực sự có nhãn dương.
+- Average predicted probability for the positive class.
+- Observed fraction of actual positive samples.
 
-Nếu nhóm dự đoán trung bình 0,8 nhưng tỷ lệ dương thực tế chỉ 0,6, mô hình có dấu hiệu **quá tự tin** ở nhóm ấy. Nếu tỷ lệ thực tế là 0,9, mô hình có thể **quá thận trọng**.
+If a bin averages 0.8 predicted probability while only 0.6 are truly positive, the model shows **overconfidence** there. If the actual fraction is 0.9, the model may be **underconfident**.
 
-Các khoảng ít ví dụ sẽ có tần suất dao động lớn, nên khi đọc biểu đồ cần xem cả số lượng mẫu và sự không chắc chắn do lấy mẫu.
+Bins with few examples have noisy empirical frequencies, so read diagrams alongside sample counts and sampling uncertainty.
 
-### 6.2. Brier score và log loss
+### 6.2. Brier Score and Log Loss
 
-Với bài toán nhị phân, nhãn thực `y_i\in\{0,1\}` và xác suất dự đoán lớp dương `p_i`, **Brier score** là:
+For binary classification with true labels `y_i\in\{0,1\}` and predicted positive probabilities `p_i`, the **Brier score** is:
 
 \[
 \operatorname{Brier}=\frac{1}{n}\sum_{i=1}^{n}(p_i-y_i)^2.
 \]
 
-Giá trị thấp hơn là tốt hơn. Nó phạt cả việc dự đoán sai và gán xác suất không phù hợp. **Log loss** cho nhị phân là:
+Lower is better. It penalizes both wrong predictions and poor probability assignments. Binary **log loss** is:
 
 \[
 \operatorname{LogLoss}
@@ -254,9 +254,9 @@ Giá trị thấp hơn là tốt hơn. Nó phạt cả việc dự đoán sai v�
 \left[y_i\ln p_i+(1-y_i)\ln(1-p_i)\right].
 \]
 
-Khi tính log loss, cần xử lý số học để tránh `\ln 0`. Mô hình quá tự tin nhưng sai có thể bị phạt rất nặng.
+Handle numerical edge cases to avoid `\ln 0`. Confident wrong predictions incur severe penalties.
 
-Ví dụ tính Brier score trong Python:
+Python example computing Brier score:
 
 ```python
 probabilities = [0.9, 0.8, 0.7, 0.1, 0.3, 0.6]
@@ -270,254 +270,254 @@ brier = sum(
 print(round(brier, 4))  # 0.1333
 ```
 
-Có thể cải thiện hiệu chuẩn bằng các kỹ thuật như **Platt scaling**, **isotonic regression** hoặc **temperature scaling**, tùy loại mô hình và lượng dữ liệu. Những phép này cần được học trên **tập hiệu chuẩn phù hợp**, tách khỏi dữ liệu đánh giá cuối cùng. Nếu liên tục điều chỉnh theo điểm test, test không còn độc lập.
+Calibration can be improved using **Platt scaling**, **isotonic regression**, or **temperature scaling**, depending on model family and data size. Fit these on a **suitable calibration set** separate from final test data. Tuning repeatedly against test compromises test independence.
 
-Một mô hình hiệu chuẩn tốt trong mùa vận hành trước vẫn có thể mất hiệu chuẩn khi lượng truy cập, cấu trúc hệ thống hoặc hành vi người dùng thay đổi.
+A model well-calibrated in a prior operating season can still lose calibration when traffic, system behavior, or user patterns shift.
 
-## 7. Mô hình sinh văn bản dự đoán token, không trực tiếp đo sự thật
+## 7. Text-Generation Models Predict Tokens, Not Truth Directly
 
-### 7.1. Xác suất token tiếp theo
+### 7.1. Next-Token Probability
 
-Nhiều mô hình ngôn ngữ tự hồi quy (*autoregressive language models*) tạo văn bản theo từng **token**. Token là đơn vị biểu diễn do bộ tách token (*tokenizer*) xác định: có thể là từ, mảnh từ, dấu câu hoặc chuỗi ký tự.
+Many autoregressive language models generate text one **token** at a time. A token is a representational unit defined by the **tokenizer**: a word, subword piece, punctuation mark, or character sequence.
 
-Nếu chuỗi đã có là `t_1,\ldots,t_{i-1}` và ngữ cảnh đầu vào là `c`, mô hình dự đoán phân phối:
+Given prior tokens `t_1,\ldots,t_{i-1}` and input context `c`, the model predicts:
 
 \[
 P(t_i\mid c,t_1,\ldots,t_{i-1}).
 \]
 
-Xác suất mô hình gán cho toàn bộ chuỗi token là tích các xác suất có điều kiện:
+The probability assigned to the full token sequence is the product of conditional probabilities:
 
 \[
 P(t_1,\ldots,t_m\mid c)
 =\prod_{i=1}^{m}P(t_i\mid c,t_1,\ldots,t_{i-1}).
 \]
 
-Đây là **quy tắc chuỗi** trong xác suất. Khi nhân nhiều số nhỏ hơn 1, kết quả thường rất nhỏ đối với chuỗi dài, kể cả chuỗi tự nhiên. Vì vậy **không thể lấy xác suất thô của cả chuỗi để diễn giải thành “phần trăm nội dung đúng”**. Độ dài câu và cách tách token ảnh hưởng mạnh đến điểm số.
+This is the **chain rule** of probability. Multiplying many numbers below 1 produces very tiny numbers for long sequences, even natural ones. Thus **raw sequence probability cannot be interpreted as "percent truthful content."** Sentence length and tokenization strongly affect scores.
 
-Ví dụ, trước ngữ cảnh “Để sắp xếp dữ liệu, ta có thể dùng thuật toán ...”, mô hình có thể ưu tiên token tạo thành “quicksort” so với một thuật toán hiếm gặp. Việc token ấy có xác suất cao có thể phản ánh tính phổ biến trong dữ liệu học, chứ không chứng minh thuật toán là lựa chọn tốt nhất cho kích thước dữ liệu, giới hạn bộ nhớ hay độ ổn định của chương trình.
+For example, given "To sort data, we can use the algorithm ...", a model may prefer tokens spelling "quicksort" over a rarer algorithm. High probability reflects frequency in training contexts, not proof that the algorithm is best for your data size, memory budget, or stability requirements.
 
-### 7.2. Xác suất đầu ra khác với xác suất khẳng định đúng
+### 7.2. Output Probability Differs from Factual Correctness Probability
 
-| Đại lượng | Mô tả | Giới hạn |
+| Quantity | Description | Limitation |
 |---|---|---|
-`P(\text{token tiếp theo}\mid\text{ngữ cảnh})` | Phân phối token được mô hình học | Không xác nhận sự kiện bên ngoài |
-`P(\text{chuỗi token}\mid\text{ngữ cảnh})` | Mức mô hình ưu tiên chuỗi từ các bước sinh | Phụ thuộc độ dài, cách viết và tokenizer |
-`P(\text{câu trả lời đúng}\mid\text{bằng chứng})` | Xác suất về tính đúng theo một định nghĩa và bằng chứng xác định | Không tự động có được từ xác suất token |
-**Độ tin cậy đối với người dùng** | Kết hợp độ chính xác, nguồn kiểm chứng, phạm vi sử dụng và mức rủi ro | Cần đo và kiểm tra ngoài mô hình |
+`P(\text{next token}\mid\text{context})` | Token distribution learned by model | Does not verify external facts |
+`P(\text{token sequence}\mid\text{context})` | Model preference over a generated sequence | Depends on length, phrasing, and tokenizer |
+`P(\text{correct answer}\mid\text{evidence})` | Probability of correctness under defined criteria and evidence | Does not follow automatically from token probabilities |
+**User-facing trustworthiness** | Combines accuracy, verifiable sources, scope of use, and risk | Requires external measurement and checking |
 
-Một sự thật có thể được diễn đạt bằng hàng nghìn câu đồng nghĩa. Ngược lại, một câu sai có thể có xác suất token cao vì nó quen thuộc, hợp ngữ pháp hoặc thường xuất hiện trong ngữ cảnh tương tự. Không có phép biến đổi phổ quát nào từ “token có xác suất 0,95” thành “khẳng định thực tế đúng với xác suất 95%”.
+A single fact can be phrased in thousands of synonymous sentences. Conversely, a falsehood can score high token probability because it sounds familiar, grammatical, or common in similar contexts. No universal conversion turns "token probability 0.95" into "factually true with 95% probability."
 
-### 7.3. Những giới hạn thường gặp của đầu ra do mô hình tạo
+### 7.3. Common Limitations of Model-Generated Outputs
 
-- **Thông tin sai nhưng nghe hợp lý:** mô hình tạo tên hàm, tham số, mã lỗi, trích dẫn hoặc số liệu không tồn tại; hiện tượng này thường được gọi là *hallucination*.
-- **Kiến thức không cập nhật:** dữ liệu huấn luyện hoặc nguồn được truy xuất có thể cũ so với phiên bản thư viện, hệ điều hành hoặc quy định hiện hành.
-- **Bỏ sót ngữ cảnh:** câu trả lời có thể đúng trong một trường hợp nhưng sai khi dữ kiện đầu vào thiếu ràng buộc quan trọng.
-- **Sai suy luận, số học và thao tác nhiều bước:** ngôn ngữ mạch lạc không chứng minh toàn bộ lập luận hoặc mã nguồn đã được kiểm thử.
-- **Phụ thuộc cách hỏi:** diễn đạt lại yêu cầu hoặc thay đổi thứ tự dữ kiện có thể dẫn đến kết quả khác.
-- **Thiên lệch từ dữ liệu:** câu trả lời có thể kế thừa mẫu không đại diện hoặc thiên lệch trong dữ liệu học.
-- **Tự mô tả quá tự tin:** câu “tôi chắc chắn 100%” do mô hình tạo ra chỉ là một chuỗi văn bản, không mặc nhiên là phép đo xác suất được hiệu chuẩn.
+- **Plausible falsehoods:** fabricating non-existent function names, parameters, error codes, citations, or numbers; often called *hallucination*.
+- **Outdated knowledge:** training data or retrieved sources may lag behind current library versions, OS behavior, or regulations.
+- **Missing context:** an answer may hold in one scenario yet fail when inputs omit crucial constraints.
+- **Errors in reasoning, arithmetic, and multi-step execution:** fluent prose does not prove logic or code was tested.
+- **Prompt sensitivity:** rephrasing a query or reordering facts can change outputs.
+- **Data-inherited bias:** answers may reflect unrepresentative samples or biases in training data.
+- **Overconfident self-descriptions:** text saying "I am 100% sure" is merely generated tokens, not a calibrated probability measurement.
 
-Một mô hình có thể hữu ích cho việc tóm tắt tài liệu hay gợi ý mã nguồn mà vẫn cần đối chiếu khi nêu tên API cụ thể, thông số thời gian thực hoặc đề xuất hành động có hậu quả lớn.
+A model can be helpful for summarizing docs or drafting code while still requiring verification for specific API names, real-time figures, or high-impact actions.
 
-## 8. Temperature, top-k và top-p thay đổi đầu ra thế nào?
+## 8. How Temperature, Top-k, and Top-p Alter Outputs
 
-Sau khi mô hình tính logit cho các token, **thuật toán giải mã** (*decoding*) quyết định chọn token tiếp theo. Nhiều hệ thống dùng lấy mẫu xác suất thay vì luôn lấy token cao nhất.
+Once a model computes token logits, a **decoding algorithm** selects the next token. Many systems sample probabilistically instead of always taking the highest-scoring token.
 
-### 8.1. Greedy decoding
+### 8.1. Greedy Decoding
 
-Chọn token có xác suất lớn nhất ở mỗi bước. Cách này thường ít ngẫu nhiên hơn lấy mẫu, nhưng lựa chọn tối ưu tại từng bước không đảm bảo toàn bộ chuỗi là tối ưu, đúng hoặc đầy đủ. Các phương pháp giải mã khác như *beam search* duy trì nhiều chuỗi ứng viên; chúng cũng không tự giải quyết vấn đề đúng sai thực tế.
+Pick the highest-probability token at each step. This eliminates sampling randomness, yet locally greedy choices do not guarantee the full sequence is optimal, factual, or complete. Other decoding methods like *beam search* track multiple candidate sequences; they likewise do not guarantee factual accuracy.
 
 ### 8.2. Temperature
 
-Với logit `z_i` và nhiệt độ `T>0`, phân phối trước khi lấy mẫu thường tính:
+Given logits `z_i` and temperature `T>0`, the pre-sampling distribution is typically:
 
 \[
 P_T(i)=\frac{e^{z_i/T}}{\sum_j e^{z_j/T}}.
 \]
 
-- `T<1` làm phân phối thường tập trung hơn vào token có điểm cao.
-- `T=1` giữ nguyên tỷ lệ softmax ban đầu.
-- `T>1` thường trải đều xác suất hơn và tạo nhiều lựa chọn đa dạng.
-- Khi `T` tiến rất gần 0, hành vi gần với chọn token có logit lớn nhất; các thư viện có thể có cách xử lý riêng cho `T=0`.
+- `T<1` concentrates probability further onto high-scoring tokens.
+- `T=1` keeps the original softmax distribution.
+- `T>1` flattens probabilities, increasing output diversity.
+- As `T` approaches 0, behavior approaches picking the highest-logit token; libraries may define special handling for `T=0`.
 
-**Giảm temperature không đồng nghĩa với tăng độ chính xác thực tế.** Nếu token ưu tiên nhất dẫn đến khẳng định sai, cách sinh ít ngẫu nhiên chỉ có thể khiến mô hình lặp lại lỗi ấy ổn định hơn.
+**Lowering temperature does not mean raising factual accuracy.** If the highest-ranked token leads to a falsehood, less randomness simply repeats that error more consistently.
 
-### 8.3. Top-k và nucleus sampling (top-p)
+### 8.3. Top-k and Nucleus Sampling (Top-p)
 
-**Top-k:** giữ lại tối đa `k` token có xác suất cao nhất, đặt xác suất các token còn lại về 0 rồi chuẩn hóa lại trước khi lấy mẫu.
+**Top-k:** keep at most the `k` highest-probability tokens, zero out the rest, and renormalize before sampling.
 
-**Top-p:** sắp token theo xác suất giảm dần, giữ tập nhỏ nhất mà **tổng xác suất đạt hoặc vượt** ngưỡng `p`, sau đó chuẩn hóa lại trong tập giữ lại.
+**Top-p:** sort tokens by descending probability, keep the smallest set whose **cumulative probability reaches or exceeds** threshold `p`, then renormalize within that set.
 
-Ví dụ phân phối token trước khi cắt:
+Example token distribution before truncation:
 
 | Token | A | B | C | D |
 |---|---:|---:|---:|---:|
-| Xác suất | 0,55 | 0,30 | 0,10 | 0,05 |
+| Probability | 0.55 | 0.30 | 0.10 | 0.05 |
 
-Với `k=2`, chỉ giữ A và B. Với `p=0{,}80`, cũng giữ A và B vì `0{,}55+0{,}30=0{,}85\geq0{,}80`; sau chuẩn hóa, xác suất lấy mẫu A khoảng 0,647 và B khoảng 0,353. Tùy công cụ, top-k và top-p có thể phối hợp với temperature và các quy tắc dừng khác.
+With `k=2`, only A and B remain. With `p=0.80`, A and B also remain since `0.55+0.30=0.85\geq0.80`; after renormalization, sampling probabilities are roughly 0.647 for A and 0.353 for B. Depending on the tool, top-k and top-p can combine with temperature and other stopping rules.
 
 ```mermaid
 flowchart TD
-    A["Ngữ cảnh đầu vào + token đã tạo"] --> B["Mô hình tính logit token tiếp theo"]
-    B --> C["Điều chỉnh temperature"]
-    C --> D["Lọc ứng viên bằng top-k / top-p nếu cấu hình"]
-    D --> E["Chọn token: tham lam hoặc lấy mẫu"]
-    E --> F["Nối token vào chuỗi"]
-    F --> G{"Đã kết thúc?"}
-    G -->|"Chưa"| A
-    G -->|"Rồi"| H["Câu trả lời cuối cùng"]
+    A["Input context + generated tokens"] --> B["Model computes next-token logits"]
+    B --> C["Apply temperature"]
+    C --> D["Filter candidates via top-k / top-p if configured"]
+    D --> E["Select token: greedy or sampled"]
+    E --> F["Append token to sequence"]
+    F --> G{"Finished?"}
+    G -->|"No"| A
+    G -->|"Yes"| H["Final response"]
 ```
 
-Một quy trình sinh đã giảm ngẫu nhiên thường dễ so sánh khi thử nghiệm, nhưng tính lặp lại còn phụ thuộc phiên bản mô hình, cấu hình máy chủ, tokenizer và cách thực thi số học. Với ứng dụng quan trọng, không nên dùng “cùng câu hỏi sinh cùng câu trả lời” làm tiêu chí duy nhất về chất lượng.
+Low-randomness generation makes A/B comparisons easier during testing, though exact reproducibility still depends on model version, server setup, tokenizer, and floating-point execution. For critical applications, never use "identical prompt gives identical answer" as the sole quality criterion.
 
-## 9. Đánh giá đầu ra mô hình: Xác suất chỉ là một phần
+## 9. Evaluating Model Outputs: Probability Is Only Part of the Picture
 
-Muốn đánh giá độ tin cậy, phải xác định **đúng loại đầu ra và mục đích dùng**:
+To assess reliability, match evaluation to **output type and intended use**:
 
-| Hệ thống | Chất lượng cần đánh giá | Phép kiểm tra phù hợp |
+| System | Quality to Evaluate | Appropriate Verification |
 |---|---|---|
-Phân loại lỗi hệ thống | Dự đoán đúng lớp và xác suất có phù hợp với tần suất thật | Accuracy/precision/recall/F1, Brier/log loss, reliability diagram |
-| Dự báo số lượng yêu cầu API | Sai số, khoảng dự đoán và khả năng bao phủ tương lai | MAE/RMSE, độ bao phủ khoảng dự đoán |
-| Trích xuất trường từ hóa đơn | Giá trị có đúng trong nguồn không | So sánh với dữ liệu gán nhãn, kiểm tra định dạng và vị trí nguồn |
-| Trợ lý trả lời từ tài liệu | Khẳng định có được nguồn hỗ trợ không, có bỏ sót thông tin quan trọng không | Đối chiếu từng khẳng định với tài liệu, đánh giá trên bộ câu hỏi chuẩn |
-| Trợ lý tạo mã nguồn | Mã có chạy và thỏa yêu cầu không | Kiểm thử, phân tích tĩnh, đánh giá hiệu năng, rà soát bảo mật khi cần |
-| Trợ lý ra quyết định | Đề xuất có an toàn, đáp ứng điều kiện và giúp ích không | Kiểm tra ràng buộc, thử nghiệm theo tình huống, giám sát hậu quả |
+System error classifier | Class correctness and probability alignment with actual rates | Accuracy/precision/recall/F1, Brier/log loss, reliability diagram |
+| API traffic forecaster | Error magnitude, prediction intervals, future coverage | MAE/RMSE, interval coverage rate |
+| Invoice field extractor | Whether extracted values match source | Compare against labeled ground truth, validate format and source spans |
+| Document Q&A assistant | Whether claims are source-supported without omitting key facts | Check each claim against documents, evaluate on benchmark Q&A sets |
+| Code generation assistant | Whether code runs and meets requirements | Automated tests, static analysis, performance checks, security review as needed |
+| Decision-support assistant | Whether suggestions are safe, valid, and helpful | Constraint checks, scenario testing, outcome monitoring |
 
-### 9.1. Với văn bản, kiểm tra theo khẳng định
+### 9.1. For Text, Verify Claim by Claim
 
-Thay vì chỉ hỏi “câu trả lời có vẻ tự tin không?”, tách thành các **khẳng định có thể kiểm chứng**, ví dụ:
+Rather than asking "does the answer sound confident?", decompose it into **verifiable claims**, e.g.:
 
-> “Thư viện X phiên bản Y cung cấp hàm `async_retry` với tham số `max_delay`.”
+> "Library X version Y provides function `async_retry` with parameter `max_delay`."
 
-Cần kiểm tra ít nhất hai điều: hàm `async_retry` có tồn tại trong phiên bản Y không, và tham số `max_delay` có đúng chữ ký hàm không. Nếu nguồn chỉ chứng minh điều thứ nhất, chưa đủ căn cứ kết luận điều thứ hai.
+Check at least two things: does `async_retry` exist in version Y, and does its signature include `max_delay`? If a source confirms only the first point, that is insufficient evidence for the second.
 
-Một quy trình kiểm tra thực tế:
+Practical verification workflow:
 
-1. Xác định loại nhiệm vụ và mức độ thiệt hại nếu câu trả lời sai.
-2. Tách những khẳng định quan trọng thành các mục có thể tra cứu hoặc kiểm thử.
-3. Đối chiếu với tài liệu, cơ sở dữ liệu hay môi trường thực thi đáng tin cậy.
-4. Đánh dấu rõ **đã xác minh**, **chưa xác minh** hoặc **mâu thuẫn với nguồn**.
-5. Khi thiếu dữ liệu, trả lời có điều kiện, đề nghị kiểm tra thêm hoặc chuyển cho người phụ trách.
+1. Identify task type and harm if the answer is wrong.
+2. Break key claims into items that can be looked up or tested.
+3. Cross-check against trusted docs, databases, or execution environments.
+4. Clearly label **verified**, **unverified**, or **contradicts source**.
+5. When data is missing, give a conditional answer, suggest further checks, or escalate to an owner.
 
-Nguồn được trích dẫn cũng cần kiểm tra: một đường dẫn có vẻ hợp lệ chưa chứng minh đoạn nội dung đi kèm hỗ trợ đúng cho khẳng định.
+Cited sources must be checked too: a valid-looking URL does not prove the referenced passage actually supports the claim.
 
-### 9.2. Đánh giá khả năng từ chối hoặc chuyển tiếp
+### 9.2. Evaluating Abstention and Escalation
 
-Trong hệ thống có rủi ro, có thể đặt **ngưỡng từ chối dự đoán** (*abstention*) hoặc chuyển sang bước kiểm tra. Ví dụ một bộ phân loại chỉ tự động xử lý nếu xác suất lớp cao nhất vượt ngưỡng đã chọn bằng validation, còn các trường hợp khác gửi người kiểm tra.
+In risky systems, configure an **abstention threshold** or escalation path. For example, a classifier acts automatically only when top-class probability exceeds a threshold chosen on validation, routing all other cases to human review.
 
-Khi đo kết quả, cần theo dõi đồng thời:
+Track simultaneously:
 
-- **Coverage:** tỷ lệ trường hợp được hệ thống tự xử lý.
-- **Risk/error:** tỷ lệ sai trong phần được tự xử lý.
-- **Chi phí chuyển tiếp:** thời gian và tài nguyên cho việc kiểm tra thủ công.
+- **Coverage:** fraction of cases handled automatically.
+- **Risk/error:** error rate among automatically handled cases.
+- **Escalation cost:** time and resources spent on manual review.
 
-Tăng ngưỡng có thể giảm số ca tự xử lý; mức sai trong phần còn lại **không được bảo đảm tự giảm** nếu điểm tin cậy không phản ánh đúng nguy cơ. Do đó phải kiểm tra thực nghiệm đường quan hệ giữa coverage và risk.
+Raising a threshold shrinks automated coverage; error rates on the remaining cases **are not guaranteed to fall** if confidence scores poorly reflect actual risk. Empirically plot the coverage–risk curve.
 
-## 10. Giảm giới hạn của mô hình bằng thiết kế hệ thống
+## 10. Mitigating Model Limits Through System Design
 
-Không thể loại bỏ mọi sai sót bằng cách viết prompt dài hơn hoặc hạ temperature. Cần đặt mô hình vào một luồng dữ liệu và kiểm tra mà phần mềm có thể quan sát, kiểm chứng và kiểm soát.
+Prompt tweaks or lower temperature cannot eliminate all errors. Place the model inside a data and verification pipeline that software can observe, verify, and govern.
 
-### 10.1. Truy xuất nguồn và kiểm tra cấu trúc
+### 10.1. Source Retrieval and Structural Validation
 
-**Retrieval-augmented generation (RAG)** cung cấp đoạn tài liệu được truy xuất cho mô hình trước khi tạo câu trả lời. Cách này có thể giúp câu trả lời bám sát thông tin tổ chức hoặc phiên bản tài liệu được cung cấp, nhưng vẫn có rủi ro nếu truy xuất sai tài liệu, văn bản nguồn lỗi thời hoặc mô hình suy diễn vượt quá bằng chứng.
+**Retrieval-augmented generation (RAG)** supplies retrieved passages to the model before generating a response. This helps ground answers in organizational records or specific doc versions, though risks remain if wrong documents are retrieved, sources are outdated, or the model extrapolates beyond evidence.
 
-Một kiến trúc minh họa:
+Illustrative architecture:
 
 ```mermaid
 flowchart LR
-    A["Yêu cầu người dùng"] --> B["Xác định nhiệm vụ và dữ liệu được phép dùng"]
-    B --> C["Truy xuất thông tin có phiên bản"]
-    C --> D["Mô hình tạo đề xuất"]
-    D --> E["Kiểm tra cấu trúc, nguồn và quy tắc"]
-    E --> F{"Đủ căn cứ và an toàn?"}
-    F -->|"Có"| G["Trả kết quả có nguồn / hành động đã cho phép"]
-    F -->|"Không"| H["Nêu giới hạn hoặc chuyển người kiểm tra"]
-    G --> I["Ghi nhận và giám sát kết quả"]
+    A["User request"] --> B["Determine task and permitted data"]
+    B --> C["Retrieve versioned information"]
+    C --> D["Model generates proposal"]
+    D --> E["Validate structure, sources, and rules"]
+    E --> F{"Sufficiently grounded and safe?"}
+    F -->|"Yes"| G["Return sourced output / permitted action"]
+    F -->|"No"| H["State limitations or route to human review"]
+    G --> I["Log and monitor outcome"]
     H --> I
 ```
 
-Khi mô hình tạo JSON hoặc tham số gọi API, nên dùng bộ phân tích cú pháp, **schema validation**, các ràng buộc kiểu và quy tắc nghiệp vụ để phát hiện kết quả không hợp lệ. Với phép tính số học, có thể dùng chương trình tính độc lập thay cho việc coi chuỗi chữ số do mô hình sinh là kết quả chắc chắn đúng.
+When a model outputs JSON or API parameters, enforce parsers, **schema validation**, type constraints, and business rules to catch invalid outputs. For arithmetic, invoke an independent calculator rather than trusting model-generated digit strings.
 
-### 10.2. Kết nối với nền tảng khoa học máy tính
+### 10.2. Connection to Computer Science Foundations
 
-| Kiến thức nền tảng | Liên hệ với đánh giá đầu ra AI |
+| Fundamental Concept | Connection to Evaluating AI Outputs |
 |---|---|
-| **Biểu diễn thông tin** | Logit, vector xác suất, token, nhãn, chứng cứ và trạng thái kiểm chứng là các kiểu dữ liệu khác nhau; không dùng lẫn ý nghĩa |
-| **Logic** | Phân biệt giả định, điều kiện, suy luận có chứng cứ và khẳng định chưa được chứng minh |
-| **Thuật toán** | Softmax, lấy mẫu, tìm kiếm, tính entropy, hiệu chuẩn và kiểm chứng có từng bước rõ ràng |
-| **Cấu trúc dữ liệu** | Mảng xác suất, bảng nhãn, tập tài liệu truy xuất và bộ nhớ đệm lưu trạng thái dự đoán |
-| **Độ phức tạp** | Lấy mẫu nhiều lần, chạy ensemble, truy xuất và kiểm tra bổ sung đều tiêu tốn thêm tài nguyên |
-| **Hệ điều hành và mạng** | Độ trễ API, giới hạn bộ nhớ, phiên bản mô hình, lỗi kết nối và tải hệ thống có thể làm thay đổi cách vận hành |
-| **Cơ sở dữ liệu** | Cần nguồn dữ liệu đáng tin cậy, mốc thời gian, quyền truy cập và cơ chế lưu vết các kết quả đã kiểm chứng |
+| **Information representation** | Logits, probability vectors, tokens, labels, evidence, and verification statuses are distinct types; never conflate their meanings |
+| **Logic** | Distinguish assumptions, preconditions, evidenced inferences, and unproven claims |
+| **Algorithms** | Softmax, sampling, search, entropy, calibration, and verification follow explicit step-by-step procedures |
+| **Data structures** | Probability arrays, label tables, retrieved document sets, and prediction-state caches |
+| **Complexity** | Repeated sampling, ensembles, retrieval, and extra checks all add compute cost |
+| **Operating systems and networks** | API latency, memory limits, model versions, connection errors, and system load alter runtime behavior |
+| **Databases** | Require reliable sources, timestamps, access controls, and audit trails of verified outcomes |
 
-Ví dụ, kiểm tra xác suất trên `k` lớp tốn khoảng `O(k)` phép toán để tính tổng softmax; lấy mẫu nhiều lượt và đối chiếu với tài liệu làm tăng độ trễ tổng thể. Không thể chỉ tối ưu thời gian sinh token: còn phải cân đối độ tin cậy, chi phí và thời gian đáp ứng.
+For example, normalizing probabilities across `k` classes takes roughly `O(k)` operations for softmax; multi-draw sampling and source cross-checking increase end-to-end latency. Never optimize token generation speed alone—balance reliability, cost, and responsiveness.
 
-### 10.3. Đánh giá và giám sát sau triển khai
+### 10.3. Post-Deployment Evaluation and Monitoring
 
-Một quy trình vận hành đáng tin nên:
+A trustworthy operational workflow should:
 
-1. **Định nghĩa đầu ra:** nhãn, giá trị, văn bản hoặc hành động; quy định kết quả nào cần xác minh.
-2. **Tách tập thử độc lập:** không dùng điểm kiểm thử cuối cùng để lặp lại việc chọn cấu hình.
-3. **Đo chất lượng phù hợp:** ngoài điểm đúng/sai, kiểm tra hiệu chuẩn, trường hợp hiếm, mức bất định và chi phí lỗi.
-4. **Quản lý nguồn và phiên bản:** gắn mô hình, prompt, tokenizer, bộ dữ liệu truy xuất và tiêu chuẩn kiểm tra với phiên bản.
-5. **Thiết kế xử lý khi thiếu chắc chắn:** từ chối suy đoán, yêu cầu bằng chứng hoặc chuyển kiểm tra khi cần.
-6. **Giám sát thay đổi:** kiểm tra chất lượng khi có nhãn thực tế, phân phối dữ liệu mới, nguồn dữ liệu cũ hoặc lỗi từ công cụ bên ngoài.
+1. **Define outputs:** labels, numbers, text, or actions; specify which results need verification.
+2. **Keep test sets independent:** never reuse final test scores to iterate on configuration.
+3. **Measure relevant qualities:** beyond pass/fail, check calibration, rare cases, uncertainty, and error costs.
+4. **Track provenance and versions:** bind models, prompts, tokenizers, retrieval corpora, and evaluation criteria to versions.
+5. **Handle low certainty cleanly:** refuse to guess, ask for evidence, or escalate when necessary.
+6. **Monitor changes:** inspect accuracy as real labels arrive, input shifts, stale sources, or external tool failures.
 
-Đặc biệt với hệ thống có thể gây tác động đáng kể tới người dùng hoặc hạ tầng, một kết quả trôi chảy cần được xem là **đề xuất có thể kiểm chứng**, không phải bằng chứng đủ để tự động thực hiện hành động.
+Especially when systems significantly affect users or infrastructure, fluent output must be treated as a **verifiable proposal**, never sufficient proof for autonomous execution.
 
-## 11. Tình huống thực hành
+## 11. Practice Scenarios
 
-### Tình huống A: Mô hình phân loại có điểm 0,97
+### Scenario A: Classifier Outputs 0.97
 
-Bộ phân loại nhật ký máy chủ gán 0,97 cho nhãn “lỗi ổ cứng”. Một kỹ sư phát hiện nhật ký được lấy từ đời thiết bị mới, chưa xuất hiện trong dữ liệu huấn luyện.
+A server-log classifier assigns 0.97 to "disk failure." An engineer notices the log comes from a brand-new hardware generation absent from training data.
 
-**Phân tích:** 0,97 là số mô hình gán trong phạm vi các lớp có sẵn. Đầu vào ngoài phân phối có thể khiến xác suất kém tin cậy. Cần đối chiếu bằng chẩn đoán thiết bị, theo dõi hiệu năng trên đời thiết bị mới và cân nhắc tuyến xử lý ngoài phạm vi dữ liệu đã biết.
+**Analysis:** 0.97 is a score assigned across known classes. Out-of-distribution inputs can make predicted probabilities unreliable. Cross-check with hardware diagnostics, track performance on the new generation, and consider an OOD fallback path.
 
-### Tình huống B: Mô hình ngôn ngữ trả lời giống hệt mỗi lần
+### Scenario B: Language Model Gives Identical Answers Every Time
 
-Một trợ lý luôn nêu cùng tên hàm khi giảm temperature gần 0, nhưng hàm đó không tồn tại trong phiên bản thư viện đang dùng.
+An assistant always outputs the exact same function name when temperature is lowered near 0, yet that function does not exist in the installed library version.
 
-**Phân tích:** việc lặp lại cho thấy kết quả sinh ít biến thiên, không chứng minh nội dung chính xác. Phải kiểm tra tài liệu API của đúng phiên bản hoặc thử thực thi trong môi trường phù hợp.
+**Analysis:** low variation shows deterministic decoding, not factual accuracy. Check API documentation for the exact version or test execution in an isolated environment.
 
-### Tình huống C: 100 dự đoán có xác suất gần 0,8
+### Scenario C: 100 Predictions Near 0.8
 
-Trong 100 trường hợp được mô hình gán xác suất lớp dương gần 0,8, có 58 trường hợp thực sự dương.
+Among 100 cases assigned a positive probability near 0.8, only 58 are truly positive.
 
-**Phân tích:** tập mẫu này cho thấy dấu hiệu mô hình quá tự tin ở vùng dự đoán 0,8. Cần xem cỡ mẫu, phân bố và kết quả trên thêm dữ liệu trước khi kết luận ổn định; tiếp đó kiểm tra hiệu chuẩn và sự thay đổi phân phối.
+**Analysis:** this sample indicates overconfidence around 0.8. Check sample size, distribution, and additional data before drawing firm conclusions; then evaluate calibration and distribution shift.
 
-### Tình huống D: Trợ lý trích dẫn một tài liệu nhưng suy luận quá mức
+### Scenario D: Assistant Cites a Doc Yet Over-Extrapolates
 
-Tài liệu nói “hệ thống hỗ trợ HTTP/2”. Trợ lý trả lời “hệ thống bắt buộc sử dụng HTTP/2 và không hỗ trợ HTTP/1.1”.
+A document states "the system supports HTTP/2." The assistant replies "the system requires HTTP/2 and does not support HTTP/1.1."
 
-**Phân tích:** trích dẫn chỉ hỗ trợ mệnh đề “có hỗ trợ HTTP/2”; nó không chứng minh mệnh đề loại trừ HTTP/1.1. Cần tách các khẳng định để kiểm tra từng phần thay vì coi một trích dẫn là bằng chứng chung cho mọi kết luận.
+**Analysis:** the citation supports "HTTP/2 is supported"; it does not prove exclusion of HTTP/1.1. Break claims apart and verify each individually instead of treating one citation as blanket proof.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1. Phân phối `[0{,}5;0{,}5]` hay `[0{,}95;0{,}05]` có entropy cao hơn?**
+**1. Which distribution has higher entropy: `[0.5, 0.5]` or `[0.95, 0.05]`?**
 
-Phân phối thứ nhất. Nó chia đều xác suất giữa hai lớp, thể hiện bất định của **phân phối dự đoán** cao hơn; điều đó không tự nói mô hình thứ hai đúng hơn.
+The first. It splits probability evenly between classes, expressing higher uncertainty in the **predicted distribution**; that alone does not mean the second model is more accurate.
 
-**2. Mô hình tạo ra “Tôi chắc 99%” có nghĩa là xác suất câu trả lời đúng bằng 0,99?**
+**2. If a model writes "I am 99% sure," does that mean the answer's correctness probability is 0.99?**
 
-Không. Đây có thể chỉ là văn bản được sinh. Muốn diễn giải như một độ tin cậy định lượng, cần định nghĩa mục tiêu, cơ chế ước lượng xác suất và kiểm chứng hiệu chuẩn.
+No. That may simply be generated text. Interpreting a number as quantitative confidence requires defined targets, probability estimation, and verified calibration.
 
-**3. Tại sao một hệ thống cảnh báo phát hiện được 90% sự cố vẫn có thể có tỷ lệ báo sai cao?**
+**3. Why can an alert system catching 90% of incidents still produce a high false-alarm rate?**
 
-Vì sự cố có thể hiếm trong tổng số trường hợp. Cần xét đồng thời xác suất sự cố trước cảnh báo và tỷ lệ cảnh báo nhầm trên các trường hợp không có sự cố.
+Because incidents may be rare overall. Both prior incident prevalence and the false-alarm rate on normal intervals must be considered together.
 
-**4. Chọn temperature thấp có khắc phục việc mô hình bịa tên API không?**
+**4. Does lowering temperature fix hallucinated API names?**
 
-Không. Nó chủ yếu điều chỉnh phân phối token được chọn. Muốn kiểm chứng tên API, cần tài liệu hoặc phép kiểm tra ngoài mô hình.
+No. It mainly reshapes token sampling probabilities. Verifying API names requires documentation or checks external to the model.
 
-**5. Nếu mô hình đang phục vụ loại yêu cầu hoàn toàn mới, có nên tin softmax cao nhất như thường lệ không?**
+**5. When serving an entirely new type of request, should we trust the top softmax probability as usual?**
 
-Không nên dựa vào riêng con số đó. Cần xem đầu vào có ngoài phân phối huấn luyện, đánh giá lại trên dữ liệu mới và áp dụng quy trình kiểm chứng phù hợp.
+Do not rely on that number alone. Check whether the input is out-of-distribution, re-evaluate on new data, and apply appropriate verification.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**Xác suất** mô tả các khả năng trong một mô hình và ngữ cảnh xác định. **Bất định** cho thấy thông tin, dữ liệu hoặc tri thức còn thiếu; nó có thể đến từ nhiễu, giới hạn mô hình và thay đổi môi trường. **Hiệu chuẩn** kiểm tra xem xác suất dự đoán có tương ứng với tần suất kết quả trên nhiều ví dụ hay không.
+**Probability** describes likelihoods within a specific model and context. **Uncertainty** reflects missing information, data, or knowledge; it stems from noise, model limits, and environmental change. **Calibration** checks whether predicted probabilities match empirical frequencies across many examples.
 
-Với mô hình sinh, **xác suất token hoặc xác suất chuỗi không phải xác suất câu trả lời đúng**. Temperature, top-k và top-p điều khiển cách chọn token; chúng không thay thế việc kiểm tra sự thật, mã nguồn hoặc nguồn dữ liệu. Những hệ thống AI đáng tin kết hợp đánh giá trên dữ liệu độc lập, đối chiếu bằng chứng, kiểm tra bằng chương trình và cơ chế xử lý khi mô hình chưa đủ căn cứ.
+For generative models, **token or sequence probability is not correctness probability**. Temperature, top-k, and top-p govern token sampling; they do not replace checking facts, source code, or authoritative data. Reliable AI systems combine independent evaluation, evidence verification, programmatic checks, and clear handling when evidence falls short.
 
-Trước khi dựa vào một đầu ra AI, hãy hỏi: **“Xác suất này nói về điều gì? Bất định còn nằm ở đâu? Bằng chứng nào giúp kiểm chứng kết luận?”** Ba câu hỏi đó chuyển sự tự tin bề ngoài thành một quyết định có cơ sở kỹ thuật.
+Before trusting an AI output, ask: **"What does this probability refer to? Where does uncertainty remain? What evidence verifies the conclusion?"** Those three questions turn surface confidence into an engineering decision grounded in evidence.

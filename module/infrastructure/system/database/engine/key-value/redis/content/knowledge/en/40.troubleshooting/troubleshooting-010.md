@@ -1,178 +1,178 @@
-# Dữ liệu biến mất do TTL, eviction, ghi đè hoặc khôi phục
+# Missing Data Due to TTL, Eviction, Overwrites, or Recovery
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Xử lý sự cố**, “dữ liệu biến mất” là một triệu chứng cần được kiểm chứng. Key có thể đã hết hạn, bị loại do áp lực bộ nhớ, bị xóa hoặc thay nội dung, không có trong bản phục hồi; cũng có thể ứng dụng đang đọc một key byte hoặc một node khác.
+In the **Troubleshooting** chapter, "missing data" is a symptom requiring verification. A key may have expired, been evicted under memory pressure, been deleted or overwritten, or been absent from a restored copy; or the application may simply be reading different key bytes or another node.
 
-Bài này hướng dẫn điều tra theo bằng chứng thay vì đoán từ một kết quả null. Sau bài học, bạn có thể:
+This lesson guides evidence-based investigation instead of guessing from a null result. After this lesson, you can:
 
-- Phân biệt key không tồn tại với giá trị cũ bị thay, field/member mất và lỗi đọc bị che.
-- Đọc TTL cùng cấu hình eviction và lịch sử writer.
-- Giải thích tác động của restart, failover và restore tới trạng thái dữ liệu.
-- Chọn cách rebuild/khôi phục có bảo vệ dữ liệu mới và deadline.
-- Thiết kế truy cập Java giảm lỗi đơn vị thời gian, key collision và race.
+- Distinguish a non-existent key from an overwritten value, missing fields/members, and masked read errors.
+- Inspect TTLs alongside eviction settings and writer history.
+- Explain how restarts, failovers, and restores affect data state.
+- Choose rebuild/recovery methods that protect newer data and deadlines.
+- Design Java access patterns that reduce time-unit bugs, key collisions, and races.
 
-Ví dụ dùng Redis Open Source 7.2 làm mốc chung; PEXPIRETIME yêu cầu Redis 7 trở lên. Ví dụ Java dùng Spring Data Redis 3.5 và Java 17. Mọi lệnh tạo/sửa dữ liệu mẫu dành cho namespace thử nghiệm riêng. Với dịch vụ managed hoặc phiên bản khác, cần đối chiếu API, policy và quyền quản trị thực tế.
+Examples use Redis Open Source 7.2 as the general baseline; `PEXPIRETIME` requires Redis 7 or later. Java examples use Spring Data Redis 3.5 and Java 17. All commands creating/modifying sample data target an isolated test namespace. For managed services or other versions, cross-check actual APIs, policies, and administrative permissions.
 
-## 1. Xác định chính xác điều gì đã mất
+## 1. Pinpoint Exactly What Was Lost
 
-Một báo cáo “GET trả null” chưa nói nguyên nhân. Trước hết, phân loại trạng thái:
+A report saying "GET returns null" does not state the cause. First, classify the state:
 
-| Quan sát | Câu hỏi cần trả lời |
+| Observation | Question to answer |
 |---|---|
-| GET trả nil/null | Key byte đó có tồn tại ở endpoint/database đang đọc không? |
-| TYPE trả none | Key hiện không tồn tại tại thời điểm quan sát; lịch sử ở đâu? |
-| Key còn nhưng value cũ không còn | Có writer, restore hoặc cập nhật cạnh tranh nào thay nó? |
-| Hash thiếu field | Field bị xóa, tên field/serializer khác hay đọc nhầm schema? |
-| Stream thiếu entry cũ | Có trim, XDEL hoặc thay cả key không? |
-| CLI đọc được nhưng Java báo miss | Có khác key bytes, routing, codec hoặc xử lý exception không? |
-| Key vừa thấy rồi mất | Các quan sát có cùng phiên bản dữ liệu và cùng thời điểm không? |
+| GET returns nil/null | Do those exact key bytes exist at the endpoint/database being read? |
+| TYPE returns none | Key currently absent at observation time; where is its history? |
+| Key exists yet old value is gone | Did a writer, restore, or concurrent update replace it? |
+| Hash missing a field | Was the field deleted, key/field serializer mismatched, or wrong schema read? |
+| Stream missing old entries | Was there trimming, XDEL, or whole-key replacement? |
+| CLI reads it while Java reports miss | Do key bytes, routing, codecs, or exception handling differ? |
+| Key seen briefly then gone | Do observations come from the same data version and time? |
 
-Giá trị String rỗng khác key không tồn tại. Một object JSON null cũng khác nil Redis. Không gộp parse error, timeout hay lỗi quyền thành “cache miss”, vì khi đó triệu chứng mất dữ liệu bị tạo ra ngay trong ứng dụng.
+An empty String value differs from a non-existent key. A JSON `null` object also differs from Redis nil. Never fold parse errors, timeouts, or permission errors into "cache miss", because doing so manufactures missing-data symptoms inside the application itself.
 
-### 1.1. Bốn nhánh chính và một bước xác minh
+### 1.1. Four Primary Branches and a Verification Step
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng báo mất dữ liệu] --> B[Xác minh endpoint, role, database và key bytes]
-    B --> C[Quan sát TYPE, PTTL và nội dung giới hạn]
-    C --> D{Bằng chứng theo thời gian}
-    D --> E[TTL hoặc deadline]
-    D --> F[Eviction do maxmemory]
-    D --> G[Writer xóa, ghi đè hoặc đổi key]
+    A[Application reports missing data] --> B[Verify endpoint, role, database, and key bytes]
+    B --> C[Inspect TYPE, PTTL, and bounded content]
+    C --> D{Evidence over time}
+    D --> E[TTL or deadline]
+    D --> F[Eviction due to maxmemory]
+    D --> G[Writer deleted, overwrote, or renamed key]
     D --> H[Restart, failover, restore]
-    E --> I[Đối soát nguồn chuẩn và sửa nguyên nhân]
+    E --> I[Reconcile authoritative source and fix root cause]
     F --> I
     G --> I
     H --> I
 ```
 
-Một key có thể đi qua nhiều nhánh: writer ghi nhầm TTL, key hết hạn, sau đó restore snapshot cũ làm key xuất hiện lại. Báo cáo nguyên nhân cần có timeline, không chỉ một nhãn.
+A key can traverse multiple branches: a writer sets the wrong TTL, the key expires, then restoring an old snapshot brings the key back. Root-cause reports need a timeline, not a single label.
 
-### 1.2. Key không tồn tại không có “biên bản xóa” mặc định
+### 1.2. Missing Keys Leave No Default "Deletion Receipt"
 
-PTTL trả -2 hoặc TYPE trả none chỉ mô tả trạng thái hiện tại. Nó không trả lý do xóa, writer cuối hay TTL trước khi key biến mất.
+PTTL returning `-2` or TYPE returning `none` only describes current state. It does not reveal the deletion reason, last writer, or prior TTL before the key vanished.
 
-Nếu chưa có log/telemetry cần thiết, đôi khi chỉ kết luận được các giả thuyết phù hợp và mức độ chắc chắn. Không nên viết “chắc chắn eviction” chỉ vì node dùng policy LRU.
+Without proper logs/telemetry, you may only narrow down plausible hypotheses and confidence levels. Never write "definitely evicted" merely because the node uses an LRU policy.
 
-## 2. Loại trừ việc nhìn nhầm dữ liệu
+## 2. Rule Out Looking in the Wrong Place
 
-### 2.1. Endpoint, node, role và logical database
+### 2.1. Endpoint, Node, Role, and Logical Database
 
-Ghi lại:
+Record:
 
 ```text
-môi trường và cluster/service thực
-endpoint cấu hình và node thực nhận command
-primary/replica hoặc shard liên quan
-logical database nếu topology hỗ trợ
-phiên bản ứng dụng, connection factory và codec
-thời điểm có múi giờ
+environment and actual cluster/service
+configured endpoint and node actually receiving commands
+relevant primary/replica or shard
+logical database if topology supports it
+application, connection factory, and codec versions
+timestamp with timezone
 ```
 
-Hai Redis có cùng prefix key không phải cùng dataset. Một local Redis khởi động mới có thể đáp ứng rất nhanh nhưng không chứa dữ liệu production. Trong Redis Cluster, không dùng giả định chuyển database như một Redis standalone; cần hiểu routing và phạm vi node của công cụ.
+Two Redis instances sharing a key prefix are not the same dataset. A freshly started local Redis can respond ultra-fast yet lack production data. In Redis Cluster, do not assume database switching like standalone Redis; understand routing and tool node scopes.
 
-Nếu client đọc replica, đọc ngay sau ghi có thể chưa thấy dữ liệu vì replication chưa bắt kịp. Đối chiếu trên primary đang có thẩm quyền trước khi gọi đó là mất bền vững. Không sửa ứng dụng bằng cách ghi lại vào replica.
+If clients read from replicas, reading immediately after writing can miss data due to replication lag. Cross-check the authoritative primary before calling it durability loss. Never fix the application by writing back to a replica.
 
-### 2.2. Cùng String Java chưa chắc cùng key byte
+### 2.2. Identical Java Strings Do Not Guarantee Identical Key Bytes
 
-Ví dụ hai đường truy cập có thể dùng:
+For example, two access paths might use:
 
 ```text
 app:profile:v1:tenant-a:42
 app:profile:v2:tenant-a:42
 ```
 
-Khác prefix/schema version tạo key khác. Ngay cả cùng text `profile:42`, String serializer và object serializer có thể tạo hai dãy byte khác nhau.
+Different prefixes/schema versions create different keys. Even with identical text `profile:42`, a String serializer and an object serializer can emit two distinct byte sequences.
 
-Kiểm tra key builder, tenant, phân biệt hoa thường, khoảng trắng, charset, serializer key và connection factory thực. Không chỉ xem generic `RedisTemplate<String, Profile>` rồi suy ra key chắc là UTF-8 text.
+Inspect key builders, tenants, case sensitivity, whitespace, charsets, key serializers, and the actual connection factory. Do not look only at the generic `RedisTemplate<String, Profile>` and assume keys are definitely UTF-8 text.
 
-Nếu Java bỏ qua exception deserialize và trả Optional.empty, dữ liệu có thể vẫn còn trong Redis. Đó là lỗi hợp đồng đọc, cần giữ nguyên nhân thay vì tạo thêm một key thay thế.
+If Java swallows deserialization exceptions and returns `Optional.empty`, the data may still sit in Redis. That is a read-contract bug; preserve the cause rather than creating a replacement key.
 
-### 2.3. Một trang SCAN không chứng minh key đã mất
+### 2.3. One SCAN Page Does Not Prove a Key Is Gone
 
-Khi biết key chính xác, ưu tiên TYPE, EXISTS và PTTL trực tiếp. Nếu phải tìm theo phạm vi, dùng SCAN với cursor và pattern có mục tiêu:
+When you know the exact key, prefer direct TYPE, EXISTS, and PTTL. When searching by pattern, use SCAN with cursors and targeted patterns:
 
 ```text
 SCAN 0 MATCH app:profile:v2:tenant-a:* COUNT 100
 ```
 
-COUNT là gợi ý, không phải kích thước trang đảm bảo. Một trang rỗng có thể vẫn trả cursor khác 0; phải tiếp tục tới khi vòng lặp hoàn tất. SCAN không tạo snapshot nhất quán khi keyspace đang đổi và có thể trả trùng. Trong Cluster còn phải xử lý phạm vi các node. Xem [SCAN](https://redis.io/docs/latest/commands/scan/).
+COUNT is a hint, not a guaranteed page size. An empty page can still return a non-zero cursor; keep iterating until the loop finishes. SCAN does not provide a consistent snapshot under concurrent mutations and may return duplicates. In Cluster, you must also cover all relevant nodes. See [SCAN](https://redis.io/docs/latest/commands/scan/).
 
-Không dùng KEYS toàn database như bước mặc định để tìm một đối tượng đã biết ID. Dù một lần liệt kê thấy key, writer hoặc TTL vẫn có thể thay trạng thái trước lệnh tiếp theo.
+Do not use database-wide KEYS as a default step to locate an object with a known ID. Even if a listing sees the key, writers or TTLs can alter state before the next command.
 
-## 3. Nhánh TTL: thời hạn đã được đặt như thế nào?
+## 3. TTL Branch: How Was the Expiration Set?
 
-### 3.1. Đọc TTL đúng nghĩa
+### 3.1. Read TTL Accurately
 
 ```text
 TYPE demo:missing:ttl
 PTTL demo:missing:ttl
 ```
 
-| Kết quả PTTL | Ý nghĩa tại thời điểm lệnh |
+| PTTL result | Meaning at command time |
 |---|---|
-| Số dương hoặc 0 | Còn thời hạn theo độ phân giải command |
-| -1 | Key tồn tại, không có expiration cấp key |
-| -2 | Key không tồn tại |
+| Positive or 0 | Remaining lifetime in command resolution |
+| -1 | Key exists, no key-level expiration |
+| -2 | Key does not exist |
 
-TTL dùng giây, PTTL dùng milliseconds. Không coi mọi kết quả âm là “không hết hạn”. Xem [TTL](https://redis.io/docs/latest/commands/ttl/) và [PTTL](https://redis.io/docs/latest/commands/pttl/).
+TTL uses seconds; PTTL uses milliseconds. Never treat every negative result as "never expires". See [TTL](https://redis.io/docs/latest/commands/ttl/) and [PTTL](https://redis.io/docs/latest/commands/pttl/).
 
-Các lệnh chẩn đoán riêng lẻ không phải một snapshot nguyên tử. TYPE có thể thấy key còn, rồi PTTL thấy -2 vì key vừa hết hạn/xóa. Hãy ghi thời điểm và không coi hai kết quả như mâu thuẫn bắt buộc.
+Individual diagnostic commands do not form an atomic snapshot. TYPE may observe the key present, then PTTL sees `-2` because the key just expired/got deleted. Record timestamps and do not treat two sequential observations as an impossible contradiction.
 
-### 3.2. Tái hiện mất do expiration
+### 3.2. Reproduce Expiration Loss
 
-Trên namespace thử nghiệm chưa dùng:
+On an unused test namespace:
 
 ```text
 SET demo:missing:ttl "payload-v1" PX 5000
 PTTL demo:missing:ttl
 ```
 
-Sau khi thời gian vượt deadline, đọc lại có thể nhận nil và PTTL -2. Con số PTTL ban đầu sẽ nhỏ hơn hoặc xấp xỉ 5000, không cần đúng tuyệt đối vì thời gian đã trôi.
+Once elapsed time passes the deadline, reading again returns nil and PTTL `-2`. Initial PTTL will be slightly under or near 5000, not necessarily exact since time passes.
 
-Khi điều tra thật, cần tìm command đã đặt TTL và policy mong muốn, không chỉ nhìn TTL còn lại. TTL 5000 milliseconds hợp lệ về cú pháp nhưng sai nếu nghiệp vụ muốn 5000 giây.
+In real investigations, locate the command that set the TTL and the intended policy, not solely remaining TTL. A 5000-millisecond TTL is syntactically valid yet wrong if business logic expected 5000 seconds.
 
-### 3.3. Đơn vị và loại thời gian
+### 3.3. Time Units and Timestamp Types
 
-| Nhóm | Ý nghĩa |
+| Group | Meaning |
 |---|---|
-| EXPIRE hoặc SET EX | Khoảng thời gian tính bằng giây |
-| PEXPIRE hoặc SET PX | Khoảng thời gian tính bằng milliseconds |
-| EXPIREAT hoặc SET EXAT | Unix timestamp bằng giây |
-| PEXPIREAT hoặc SET PXAT | Unix timestamp bằng milliseconds |
+| EXPIRE or SET EX | Duration in seconds |
+| PEXPIRE or SET PX | Duration in milliseconds |
+| EXPIREAT or SET EXAT | Unix timestamp in seconds |
+| PEXPIREAT or SET PXAT | Unix timestamp in milliseconds |
 
-Không đưa `Duration.toMillis()` vào API yêu cầu giây. Không đưa số 300 với ý nghĩa “còn 300 giây” vào API đòi Unix timestamp.
+Do not pass `Duration.toMillis()` into an API expecting seconds. Do not pass 300 meaning "300 seconds left" into an API expecting a Unix timestamp.
 
-Một timestamp tương đối nhỏ bị hiểu thành thời điểm trong quá khứ có thể khiến key hết hạn ngay. Tham chiếu [EXPIREAT](https://redis.io/docs/latest/commands/expireat/) và [PEXPIRE](https://redis.io/docs/latest/commands/pexpire/).
+A small relative value interpreted as a timestamp in the past causes immediate expiration. Refer to [EXPIREAT](https://redis.io/docs/latest/commands/expireat/) and [PEXPIRE](https://redis.io/docs/latest/commands/pexpire/).
 
-Giá trị zero cũng phải đọc theo từng command: EXPIRE với timeout không dương xóa key; SET EX/PX yêu cầu giá trị expiration hợp lệ; RESTORE với TTL bằng 0 lại có nghĩa không đặt hạn. Không dùng một quy tắc “0 luôn là vĩnh viễn” cho mọi API.
+Zero values must also be checked per command: EXPIRE with a non-positive timeout deletes the key; SET EX/PX requires valid positive expiration values; RESTORE with TTL 0 means no expiration. Never apply a universal "0 always means forever" rule across APIs.
 
-### 3.4. Deadline vẫn trôi khi Redis dừng
+### 3.4. Deadlines Keep Ticking While Redis Is Stopped
 
-Redis lưu expiration theo mốc thời gian tuyệt đối; dừng tiến trình không làm đồng hồ TTL tạm dừng. Một key còn 30 giây trước khi dừng 5 phút có thể không còn khi server phục hồi.
+Redis stores expirations as absolute timestamps; stopping the process does not pause the TTL clock. A key with 30 seconds left before a 5-minute outage will be gone when the server returns.
 
-Chuyển file sang máy có đồng hồ lệch hoặc thay đổi lớn wall clock có thể ảnh hưởng việc đánh giá deadline. Cần kiểm tra đồng bộ thời gian và múi giờ hiển thị log; Unix timestamp không tự mang múi giờ. Xem [Keys and values](https://redis.io/docs/latest/develop/using-commands/keyspace/).
+Moving files to a machine with clock skew or large wall-clock shifts affects deadline evaluation. Check time synchronization and log display timezones; Unix timestamps carry no timezone implicitly. See [Keys and values](https://redis.io/docs/latest/develop/using-commands/keyspace/).
 
-Không “sửa” bằng cách gia hạn mọi key sau restart. Một token hoặc session đã hết hạn theo hợp đồng không nên được hồi sinh chỉ để số lượng key giống trước sự cố.
+Do not "fix" by extending every key after a restart. A token or session expired under contract must not be resurrected just to match pre-incident key counts.
 
-### 3.5. Deadline tuyệt đối hỗ trợ điều tra
+### 3.5. Absolute Deadlines Aid Investigation
 
-Với Redis 7+, PEXPIRETIME trả mốc hết hạn bằng Unix milliseconds:
+With Redis 7+, `PEXPIRETIME` returns the expiration deadline in Unix milliseconds:
 
 ```text
 PEXPIRETIME demo:missing:ttl
 ```
 
-Nó giúp đối chiếu deadline với log writer và thời điểm restart. Vẫn cần xử lý -1/-2 và race. Xem [PEXPIRETIME](https://redis.io/docs/latest/commands/pexpiretime/).
+It helps cross-check deadlines against writer logs and restart times. Still handle `-1`/`-2` and races. See [PEXPIRETIME](https://redis.io/docs/latest/commands/pexpiretime/).
 
-Không suy ra thời điểm key được tạo chỉ từ deadline nếu chưa biết TTL ban đầu và lịch sử refresh.
+Do not deduce key creation time solely from the deadline without knowing initial TTL and refresh history.
 
-## 4. Writer có thể đổi TTL mà không đổi tên key
+## 4. Writers Can Alter TTL Without Renaming the Key
 
-### 4.1. SET thông thường bỏ TTL cũ
+### 4.1. Plain SET Drops the Old TTL
 
-Trong lab:
+In the lab:
 
 ```text
 SET demo:missing:overwrite "old" EX 120
@@ -180,15 +180,15 @@ SET demo:missing:overwrite "new"
 PTTL demo:missing:overwrite
 ```
 
-Kết quả cuối thường là -1 nếu không có writer khác: SET thành công đã thay value và không giữ hạn cũ.
+The final result is typically `-1` without other writers: a successful SET replaces the value and discards the prior expiration.
 
-Ngược lại, SET với EX/PX đặt deadline mới. Một writer tưởng chỉ cập nhật value có thể vô tình xóa hạn hoặc đặt hạn ngắn hơn. Xem [SET](https://redis.io/docs/latest/commands/set/).
+Conversely, SET with EX/PX sets a new deadline. A writer intending only to update a value can accidentally wipe expiration or set a shorter lifetime. See [SET](https://redis.io/docs/latest/commands/set/).
 
-KEEPTTL giữ expiration hiện có khi SET thành công; nó không tự tạo TTL cho key mới và không có nghĩa “đặt lại đủ thời gian sống ban đầu”. Chọn giữa giữ deadline, refresh timeout hay đặt deadline tuyệt đối theo yêu cầu nghiệp vụ.
+`KEEPTTL` retains an existing expiration when SET succeeds; it does not create a TTL for new keys and does not mean "reset to full original lifetime". Choose intentionally among keeping the deadline, refreshing timeout, or setting an absolute deadline per business rules.
 
-### 4.2. HSET và cập nhật tại chỗ không tự gia hạn cấp key
+### 4.2. HSET and In-Place Updates Do Not Auto-Extend Key TTL
 
-Ví dụ:
+Example:
 
 ```text
 HSET demo:missing:hash name An
@@ -197,38 +197,38 @@ HSET demo:missing:hash locale vi
 PTTL demo:missing:hash
 ```
 
-Ở mốc Redis 7.2, HSET field không tự reset TTL của cả Hash. Một field vừa cập nhật vẫn biến mất cùng key khi deadline cũ tới.
+As of Redis 7.2, setting a Hash field via HSET does not reset the Hash key's TTL. A newly updated field still vanishes with the key when the old deadline arrives.
 
-Các thao tác thay toàn key và thao tác sửa nội dung tại chỗ có semantics expiration khác nhau. Không suy “vừa ghi thì còn đủ 60 giây”. Xem [EXPIRE](https://redis.io/docs/latest/commands/expire/). Các phiên bản có TTL cấp field cần được xem thêm theo đúng tính năng được sử dụng.
+Whole-key replacement and in-place mutation have distinct expiration semantics. Do not assume "just wrote it so it has 60 seconds left". See [EXPIRE](https://redis.io/docs/latest/commands/expire/). Versions supporting field-level TTLs must be inspected specifically around those features if used.
 
-### 4.3. RENAME chuyển cả vòng đời của source
+### 4.3. RENAME Transfers the Source's Lifecycle
 
-RENAME có thể ghi đè destination. Khi đổi tên, cần xét expiration gắn với source và việc dữ liệu cũ ở destination bị thay.
+RENAME can overwrite the destination. When renaming, account for the expiration attached to the source and the replacement of old destination data.
 
-Ví dụ một job rename key staging có TTL ngắn lên key live có thể làm key live biến mất sớm hơn người đọc mong đợi. Điều tra cả source/destination, không chỉ tìm DEL của tên live. Xem [RENAME](https://redis.io/docs/latest/commands/rename/).
+For example, a job renaming a short-TTL staging key onto a live key can make the live key vanish sooner than readers expect. Investigate both source and destination rather than searching only for DEL on the live name. See [RENAME](https://redis.io/docs/latest/commands/rename/).
 
-Trong Cluster còn cần đáp ứng ràng buộc slot của command; đừng áp dụng một kịch bản rename standalone cho mọi topology.
+In Cluster, command slot constraints also apply; never assume standalone rename patterns work across every topology.
 
-### 4.4. Đọc cũng có thể thay expiration qua API được chọn
+### 4.4. Reads Can Also Modify Expiration via Selected APIs
 
-GET thông thường không tự refresh TTL. GETEX có thể đọc và đặt/thay expiration; tùy option còn có thể bỏ expiration.
+Normal GET never refreshes TTL. `GETEX` can read and set/alter expiration; depending on options, it can even remove expiration.
 
-Nếu cơ chế sliding expiration phụ thuộc GETEX nhưng một code path chỉ GET, session/cache có thể hết hạn dù vẫn đang được truy cập qua đường đó. Ngược lại, refresh mỗi lần đọc có thể kéo dài dữ liệu quá policy absolute lifetime. Xem [GETEX](https://redis.io/docs/latest/commands/getex/).
+If sliding expiration relies on GETEX yet one code path calls plain GET, sessions/caches can expire despite active reads via that path. Conversely, refreshing on every read can extend data past absolute-lifetime policies. See [GETEX](https://redis.io/docs/latest/commands/getex/).
 
-Khi điều tra Java, kiểm tra method thực được gọi và cache manager/session framework, không chỉ tên “read” của method service.
+When investigating Java, check the actual method invoked and cache manager/session frameworks, not merely the word "read" in a service method name.
 
-## 5. Race giữa ghi và đặt TTL
+## 5. Races Between Writing and Setting TTL
 
-### 5.1. Hai command có khoảng trống
+### 5.1. Two Commands Leave a Gap
 
-Mẫu dễ lỗi:
+Error-prone pattern:
 
 ```text
 SET key value
 EXPIRE key timeout
 ```
 
-Nếu ứng dụng chết giữa hai command, key có thể tồn tại không hạn. Đây thường là rò dữ liệu hơn là mất sớm, nhưng còn có race nguy hiểm hơn:
+If the app crashes between the two commands, the key can live forever. That is more often a memory leak than premature loss, yet an even worse race exists:
 
 ```text
 A: SET key generation-A
@@ -236,62 +236,62 @@ B: SET key generation-B PX 600000
 A: EXPIRE key 5
 ```
 
-TTL của A áp vào generation-B. Sau 5 giây, dữ liệu mới của B biến mất, dù B đã yêu cầu 10 phút.
+A's TTL applies to `generation-B`. After 5 seconds, B's new data disappears even though B requested 10 minutes.
 
-Trong mô hình không có kiểm tra generation, EXPIRE chỉ biết key hiện tại, không biết “phiên bản do A vừa ghi”.
+Without generation checks, EXPIRE only knows the current key, not "the version A just wrote".
 
-### 5.2. Ghi value và TTL trong một command
+### 5.2. Write Value and TTL in One Command
 
-Nếu hợp đồng là thay value cùng một timeout mới, SET EX/PX hoặc API Java tương ứng loại bỏ khoảng trống giữa SET và EXPIRE cho lần ghi đó.
+When the contract replaces value with a new timeout, `SET EX/PX` or corresponding Java APIs eliminate the gap between SET and EXPIRE for that write.
 
-Điều này không giải quyết mọi cạnh tranh: một writer tới sau vẫn có thể ghi đè, policy eviction vẫn có thể loại key và persistence vẫn có cửa sổ mất dữ liệu.
+This does not eliminate all concurrency hazards: a later writer can still overwrite, eviction policies can still drop the key, and persistence still carries a loss window.
 
-Nếu hợp đồng là “chỉ gia hạn khi token/version còn đúng”, cần CAS, transaction có điều kiện hoặc script/function phù hợp. Chỉ gộp EXPIRE với một thao tác bất kỳ không tự bảo vệ ownership.
+If the contract is "extend only while token/version still matches", use CAS, conditional transactions, or appropriate scripts/functions. Merging EXPIRE into an unguarded operation does not protect ownership.
 
-### 5.3. Conditional write phải kiểm tra kết quả
+### 5.3. Conditional Writes Must Check Outcomes
 
-SET NX/XX có thể không ghi vì điều kiện không thỏa. Nếu code bỏ qua phản hồi rồi log “stored”, lần đọc sau báo mất sẽ bị hiểu sai.
+`SET NX/XX` can skip writing when conditions are unmet. If code ignores the return value and logs "stored", subsequent reads reporting misses will be misdiagnosed.
 
-Trong async/reactive, phải quan sát completion/subscription. Gửi một future rồi không kiểm tra lỗi không phải bằng chứng ghi thành công.
+In async/reactive flows, inspect completion/subscription outcomes. Firing a future without checking errors is not proof of a successful write.
 
-Với pipeline/transaction, một giá trị trả về trực tiếp từ wrapper có thể chưa là kết quả server cuối. Cần đọc đúng API result, không gộp pending, null và miss.
+With pipelines/transactions, a direct return value from a wrapper may not represent the final server outcome. Read proper result APIs rather than conflating pending, null, and miss.
 
-## 6. Nhánh eviction: key chưa hết TTL vẫn có thể bị loại
+## 6. Eviction Branch: Keys Without Expired TTLs Can Still Be Dropped
 
-### 6.1. TTL không bảo vệ key trước áp lực bộ nhớ
+### 6.1. TTL Does Not Shield Keys from Memory Pressure
 
-Eviction là loại key theo policy khi Redis cần kiểm soát bộ nhớ. Nó khác expiration theo deadline. Một key còn TTL dài vẫn có thể bị eviction.
+Eviction drops keys per policy when Redis must control memory. It differs from deadline-based expiration. A key with a long remaining TTL can still be evicted.
 
-Ở nhóm allkeys, key không TTL cũng có thể là ứng viên. Vì vậy, PTTL -1 trước sự cố không chứng minh key không thể biến mất.
+Under `allkeys` policies, keys without TTL are also candidates. Hence, `PTTL -1` prior to an incident does not prove a key could not disappear.
 
-Bảng khái quát cho các policy phổ biến ở mốc Redis 7.2:
+Overview of common policies in Redis 7.2:
 
-| Nhóm policy | Phạm vi ứng viên |
+| Policy group | Candidate scope |
 |---|---|
-| allkeys-lru / allkeys-lfu / allkeys-random | Key trong dataset theo cơ chế tương ứng |
-| volatile-lru / volatile-lfu / volatile-random | Key có expiration |
-| volatile-ttl | Key có expiration, ưu tiên hạn còn ngắn |
-| noeviction | Không loại key để giải quyết maxmemory; ghi cần thêm bộ nhớ có thể bị từ chối |
+| `allkeys-lru` / `allkeys-lfu` / `allkeys-random` | Keys in the dataset per corresponding mechanism |
+| `volatile-lru` / `volatile-lfu` / `volatile-random` | Keys with an expiration |
+| `volatile-ttl` | Keys with an expiration, prioritizing shorter remaining time |
+| `noeviction` | Does not drop keys to satisfy maxmemory; writes needing memory may be rejected |
 
-LRU/LFU của Redis dùng cơ chế xấp xỉ; không hứa một thứ tự loại key chính xác trong lab. Xem [Key eviction](https://redis.io/docs/latest/develop/reference/eviction/).
+Redis LRU/LFU use approximations; do not promise exact eviction ordering in labs. See [Key eviction](https://redis.io/docs/latest/develop/reference/eviction/).
 
-### 6.2. Tác dụng phụ của việc trộn trách nhiệm
+### 6.2. Side Effects of Mixing Responsibilities
 
-Nếu session quan trọng và cache tái tạo được dùng chung một instance với allkeys policy, cache tăng tải có thể làm session bị loại.
+If critical sessions and regenerable caches share one instance under an `allkeys` policy, cache growth can evict sessions.
 
-Dùng prefix khác không tạo vùng bộ nhớ độc lập. Có thể cần tách instance/policy và ngân sách tài nguyên theo mức độ mất dữ liệu chấp nhận được.
+Using distinct prefixes does not create isolated memory pools. You may need separate instances/policies and resource budgets matched to acceptable loss levels.
 
-Với volatile policy, gắn TTL không chỉ đặt deadline; còn có thể đưa key vào tập ứng viên eviction. Không bỏ TTL để lách eviction mà chưa xét rò bộ nhớ và yêu cầu sống của dữ liệu.
+Under `volatile` policies, attaching a TTL does not merely set a deadline; it also places the key into the eviction candidate pool. Do not strip TTLs to dodge eviction without evaluating memory leaks and data-lifetime requirements.
 
-### 6.3. noeviction không bảo đảm dữ liệu không mất
+### 6.3. noeviction Does Not Guarantee Data Cannot Disappear
 
-noeviction không chặn DEL, TTL, overwrite, restart từ bản cũ hoặc lỗi ứng dụng. Nó cũng không biến maxmemory thành giới hạn RSS tuyệt đối của host.
+`noeviction` does not stop DEL, TTLs, overwrites, restarts from old backups, or application bugs. Nor does it make maxmemory a hard host RSS limit.
 
-Khi không còn bộ nhớ cho ghi, ứng dụng phải xử lý lỗi thay vì giả định Redis đã lưu. Nếu host/container OOM và tiến trình bị kill, cần chuyển điều tra sang persistence/recovery; đó không phải cùng cơ chế với tăng evicted_keys. Xem [Redis OOM error](https://redis.io/docs/latest/develop/reference/errors/common/oom/).
+When out of memory for writes, applications must handle errors instead of assuming Redis saved data. If the host/container hits OOM and kills the process, shift investigation to persistence/recovery; that is a different mechanism from rising `evicted_keys`. See [Redis OOM error](https://redis.io/docs/latest/develop/reference/errors/common/oom/).
 
-### 6.4. Đọc số liệu theo khoảng thời gian
+### 6.4. Read Metrics Over Time Intervals
 
-Thu có mục tiêu:
+Targeted collection:
 
 ```text
 INFO memory
@@ -300,7 +300,7 @@ CONFIG GET maxmemory
 CONFIG GET maxmemory-policy
 ```
 
-Các metric thường dùng:
+Common metrics:
 
 ```text
 used_memory
@@ -313,64 +313,64 @@ keyspace_hits
 keyspace_misses
 ```
 
-Định nghĩa trường tại [INFO](https://redis.io/docs/latest/commands/info/). Counter expired và evicted là tổng trên phạm vi node, không phải lịch sử riêng của key đang điều tra.
+Field definitions are in [INFO](https://redis.io/docs/latest/commands/info/). `expired_keys` and `evicted_keys` are node-wide totals, not per-key histories for the investigated key.
 
-Ví dụ hai mẫu cùng node/tiến trình:
+Example of two samples from the same node/process:
 
 ```text
 10:00 expired_keys=10000  evicted_keys=200
 10:05 expired_keys=10020  evicted_keys=6200
 ```
 
-Delta eviction lớn củng cố giả thuyết áp lực bộ nhớ trong khoảng đó. Nó chưa chứng minh một key cụ thể đã bị loại.
+A large eviction delta strengthens the memory-pressure hypothesis during that window. It does not prove one specific key was evicted.
 
-Nếu node restart, failover sang node khác hoặc counter bị reset, phép trừ có thể vô nghĩa. Luôn gắn sample với identity node/tiến trình, uptime và sự kiện cấu hình. Không reset metric giữa điều tra chỉ để biểu đồ dễ nhìn.
+If the node restarted, failed over to another node, or counters reset, subtraction becomes meaningless. Always tie samples to node/process identity, uptime, and config events. Never reset metrics mid-investigation just to tidy graphs.
 
-## 7. Nhánh ghi đè, xóa và mất một phần dữ liệu
+## 7. Overwrite, Deletion, and Partial Data Loss Branches
 
-### 7.1. Key còn nhưng trạng thái cũ đã mất
+### 7.1. Key Exists Yet Newer State Is Lost
 
-Một writer cũ có thể hoàn thành muộn:
+A stale writer can finish late:
 
 ```text
-A đọc nguồn ở version 7
-B đọc nguồn ở version 8
+A reads source at version 7
+B reads source at version 8
 B SET cache version 8
 A SET cache version 7
 ```
 
-Redis không tự biết version 8 mới hơn nếu code chỉ SET một payload. Người dùng thấy dữ liệu “quay lại” hoặc mất cập nhật, dù key luôn tồn tại.
+Redis does not automatically know version 8 is newer if code simply SETs a payload. Users see data "revert" or lose updates even while the key never left.
 
-Giải pháp thuộc hợp đồng cache/write: version, generation, kiểm tra điều kiện hoặc quy trình invalidation phù hợp. Tăng TTL không sửa thứ tự ghi sai.
+Solutions live in the cache/write contract: versions, generations, conditional checks, or proper invalidation workflows. Raising TTL does not fix out-of-order writes.
 
-### 7.2. Xóa có thể nằm sau một API tưởng chỉ đọc
+### 7.2. Deletions Can Hide Behind Read-Like APIs
 
-Tìm các đường:
+Search paths including:
 
-- DEL/UNLINK hoặc cache eviction từ ứng dụng.
-- GETDEL hay API get-and-delete.
-- Job cleanup, logout, revoke token, xử lý công việc hoàn tất.
-- Script/function/transaction có thao tác xóa.
-- Test/admin tool chạy nhầm môi trường.
-- FLUSHDB/FLUSHALL hoặc restore/import thay dataset.
+- Application-side DEL/UNLINK or cache eviction.
+- GETDEL or get-and-delete APIs.
+- Cleanup jobs, logouts, token revocations, completed-job handlers.
+- Scripts/functions/transactions performing deletions.
+- Test/admin tools pointed at the wrong environment.
+- FLUSHDB/FLUSHALL or restores/imports replacing the dataset.
 
-GETDEL đọc rồi xóa String trong một command, khác GET. Xem [GETDEL](https://redis.io/docs/latest/commands/getdel/).
+GETDEL reads and deletes a String in one command, unlike GET. See [GETDEL](https://redis.io/docs/latest/commands/getdel/).
 
-Không chỉ tìm một lệnh DEL đúng key trong source hiện tại; phiên bản ứng dụng cũ, background worker và công cụ vận hành cũng có thể là writer.
+Do not search only for literal DEL on that key in current source code; older app versions, background workers, and ops tools can also act as writers.
 
-### 7.3. Field/member mất khác key mất
+### 7.3. Missing Fields/Members Differ from Missing Keys
 
-HDEL field cuối làm Hash key bị loại. Với một số collection, lấy/xóa phần tử cuối cũng khiến key không còn. Xem [HDEL](https://redis.io/docs/latest/commands/hdel/).
+`HDEL` on the last field removes the Hash key itself. Across several collections, popping/removing the final element causes the key to disappear. See [HDEL](https://redis.io/docs/latest/commands/hdel/).
 
-Stream có thể mất entry do trim mà key vẫn tồn tại. XTRIM thực thi retention trên entry, không phải expiration của toàn key. Xem [XTRIM](https://redis.io/docs/latest/commands/xtrim/).
+Streams can lose entries via trimming while the key still exists. `XTRIM` enforces entry retention rather than whole-key expiration. See [XTRIM](https://redis.io/docs/latest/commands/xtrim/).
 
-Vì vậy, TYPE còn đúng và PTTL -1 không chứng minh entry/member nghiệp vụ còn đầy đủ. Cần đọc cardinality và các ID/field liên quan bằng lệnh có giới hạn.
+Therefore, intact TYPE and `PTTL -1` do not prove all business entries/members remain. Inspect cardinality and relevant IDs/fields with bounded commands.
 
-### 7.4. Collision namespace và tên key thiếu ngữ cảnh
+### 7.4. Namespace Collisions and Context-Missing Key Names
 
-Một key `user:42` có thể bị hai tenant/service cùng sử dụng nếu key builder thiếu tenant hoặc domain. Prefix có ý nghĩa cần được quy định giữa tất cả writer.
+A key `user:42` can be shared by two tenants/services if key builders omit tenant or domain. Meaningful prefixes must be agreed among all writers.
 
-Chốt ownership gồm:
+Lock down ownership details:
 
 ```text
 service/domain
@@ -379,152 +379,152 @@ tenant
 data purpose
 schema/namespace version
 entity ID
-type Redis và format
-policy TTL/eviction
+Redis type and format
+TTL/eviction policy
 ```
 
-Không nhất thiết nhét mọi trường vào từng key, nhưng phải có cách phân biệt rõ trách nhiệm để tránh hai hợp đồng dùng cùng byte key.
+You need not cram every field into every key string, yet responsibilities must remain cleanly separated so two contracts never collide on the same key bytes.
 
-## 8. Restart và restore có thể đưa dataset về trạng thái khác
+## 8. Restarts and Restores Can Shift the Dataset to Another State
 
-### 8.1. RDB là trạng thái tại một thời điểm
+### 8.1. RDB Is a Point-in-Time Snapshot
 
-Ví dụ:
+Example:
 
 ```text
-12:00 snapshot thành công
-12:02 tạo key A
-12:03 xóa key B
-12:05 sự cố; phục hồi snapshot 12:00
+12:00 snapshot succeeds
+12:02 create key A
+12:03 delete key B
+12:05 incident; restore 12:00 snapshot
 ```
 
-A có thể không xuất hiện vì chưa có trong snapshot. B có thể xuất hiện lại nếu còn hợp lệ theo deadline, vì snapshot được tạo trước thao tác xóa.
+A may vanish because it was not in the snapshot. B may reappear if still valid by deadline, because the snapshot predated the deletion.
 
-Đây không phải Redis ngẫu nhiên chọn key để mất. Nó là kết quả phục hồi một trạng thái quá khứ. Khi đánh giá, phải xét cả dữ liệu mất mới và dữ liệu cũ bị hồi sinh.
+This is not Redis randomly picking keys to drop. It is the result of restoring a past state. Evaluate both newly lost data and resurrected old data.
 
-### 8.2. AOF và cấu hình load phải được xác minh
+### 8.2. AOF and Load Configuration Must Be Verified
 
-AOF thường giảm cửa sổ mất dữ liệu so với snapshot thưa, nhưng mức bảo vệ phụ thuộc policy sync và lỗi thực tế. Không suy mọi ACK đều còn sau crash.
+AOF generally narrows the data-loss window compared to infrequent snapshots, yet protection depends on sync policy and actual errors. Never assume all ACKs survive a crash.
 
-Nếu cả RDB và AOF bật, cần biết nguồn được Redis dùng khi khởi động. Với Redis 7+, AOF có thể gồm manifest, base và incremental file, không chỉ một file đơn.
+If both RDB and AOF are enabled, know which source Redis loads at startup. With Redis 7+, AOF can comprise a manifest, base, and incremental files rather than a single file.
 
-Kiểm tra log startup, cấu hình hiệu lực, đường mount, bộ file và bản backup cụ thể. Tham chiếu [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
+Check startup logs, effective configuration, mount paths, file sets, and specific backups. Refer to [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
 
-### 8.3. Đường dữ liệu sai có thể tạo instance rỗng
+### 8.3. Wrong Data Paths Can Produce an Empty Instance
 
-Sau redeploy, Redis có thể đang dùng thư mục khác hoặc volume mới/rỗng. Tiến trình chạy khỏe không chứng minh đã mount đúng dữ liệu cũ.
+After redeploy, Redis may point to another directory or a fresh/empty volume. A healthy running process does not prove the old data volume was mounted.
 
-Đối chiếu identity volume, path cấu hình, log load, số lượng key theo phạm vi và thời điểm thay đổi triển khai. Không copy file vào vị trí đoán từ tên container rồi restart để thử.
+Verify volume identity, path settings, load logs, scoped key counts, and deployment change timestamps. Never copy files into a guessed path based on container names and restart to test.
 
-Nếu persistence trước đó lỗi kéo dài, file còn lại có thể rất cũ. Một lần restart lúc này làm khoảng khác biệt RAM/disk trở thành tác động thực tế.
+If persistence had been failing silently for a long time, remaining files may be very stale. A restart at that point turns the RAM-to-disk divergence into real impact.
 
-### 8.4. Restore toàn bộ là thay đổi trạng thái lớn
+### 8.4. Full Restore Is a Major State Transition
 
-Restore một backup không đơn thuần “thêm key còn thiếu”. Nó có thể mang value cũ, TTL cũ, dữ liệu đã bị xóa và trạng thái consumer/counter cũ trở lại.
+Restoring a backup does not simply "add missing keys". It can reintroduce stale values, old TTLs, deleted items, and old consumer/counter states.
 
-Với cache có nguồn chuẩn, rebuild có thể phù hợp hơn restore snapshot cũ. Với session, queue, lock hoặc ledger, phải xét deadline, idempotency, side effects và đối soát nghiệp vụ trước khi đưa dữ liệu trở lại.
+For caches backed by a source of truth, rebuilding may beat restoring an old snapshot. For sessions, queues, locks, or ledgers, evaluate deadlines, idempotency, side effects, and business reconciliation before bringing data back.
 
-## 9. Failover và đọc replica
+## 9. Failover and Replica Reads
 
-Replication Redis thông thường bất đồng bộ. Một primary có thể đã trả ACK nhưng replica được promote chưa nhận thay đổi đó. Sau failover, key mới nhất có thể không có trên primary mới.
+Typical Redis replication is asynchronous. A primary may have ACKed a write before the promoted replica received it. After failover, the newest keys may be absent on the new primary.
 
-Ngược lại, nếu chỉ reader dùng replica trễ, key có thể vẫn tồn tại trên primary hiện hành; đây là vấn đề read consistency trong khoảng thời gian đó.
+Conversely, if only readers hit lagging replicas, keys may still exist on the current primary; that is a read-consistency issue during that window.
 
-Thu timeline:
+Collect a timeline:
 
 ```text
-ghi được ACK ở node nào, lúc nào
-replication link/lag và offset quan sát được
-sự kiện disconnect/failover/promotion
-client cập nhật topology khi nào
-đọc miss ở node/role nào
+which node ACKed the write, and when
+observed replication link/lag and offsets
+disconnect/failover/promotion events
+when clients refreshed topology
+which node/role served the miss
 ```
 
-Offset/lag là bằng chứng hỗ trợ, không phải bản ghi per-key. Xem [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
+Offsets/lag are supporting evidence, not per-key audit trails. See [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
 
-Không tự ghi lại mọi miss vào primary mới từ một bản local cũ. Một bản cũ có thể ghi đè dữ liệu hợp lệ hoặc hồi sinh trạng thái đã hết hạn. Phương án phải dựa trên nguồn chuẩn và version.
+Never blindly write misses back into the new primary from an old local copy. An old copy can overwrite valid newer data or resurrect expired state. Plans must rely on authoritative sources and versions.
 
-## 10. Xây timeline và chọn bằng chứng đúng mức
+## 10. Build a Timeline and Collect Proportionate Evidence
 
-### 10.1. Quy trình điều tra một key đã biết
+### 10.1. Investigation Workflow for a Known Key
 
-1. Giữ lỗi/giá trị trả về gốc; xác nhận không bị ứng dụng che.
-2. Xác định endpoint, node/role, database và key bytes.
-3. Đọc TYPE, PTTL; chỉ đọc value/field cần thiết và được phép.
-4. Đối chiếu mốc ghi thành công cuối, writer, TTL yêu cầu và kết quả conditional write.
-5. Xem delta expired/evicted, policy memory và thời điểm restart/failover.
-6. Kiểm tra log triển khai, cleanup, persistence và restore.
-7. Phân loại nguyên nhân có bằng chứng, giả thuyết còn thiếu dữ liệu và phạm vi tác động.
-8. Sửa nguyên nhân rồi mới rebuild/restore theo kế hoạch.
+1. Preserve the raw error/return value; confirm the application did not mask it.
+2. Identify endpoint, node/role, database, and key bytes.
+3. Read TYPE, PTTL; read only necessary, authorized values/fields.
+4. Cross-check last successful write timestamp, writer, requested TTL, and conditional write result.
+5. Check expired/evicted deltas, memory policy, and restart/failover timestamps.
+6. Check deployment, cleanup, persistence, and restore logs.
+7. Classify evidence-backed causes, data-gap hypotheses, and impact scope.
+8. Fix the root cause before executing planned rebuilds/restores.
 
-Không thêm PERSIST, EXPIRE hay SET vào giữa điều tra chỉ để giữ key lại mà không ghi nhận việc đó. Chính công cụ chẩn đoán có thể làm thay đổi triệu chứng và vòng đời dữ liệu.
+Do not inject PERSIST, EXPIRE, or SET mid-investigation just to keep a key alive without recording it. Diagnostic actions themselves can alter symptoms and data lifecycles.
 
-### 10.2. Keyspace notification hữu ích nhưng không là audit log
+### 10.2. Keyspace Notifications Help Yet Are Not Audit Logs
 
-Có thể quan sát expired/evicted và các sự kiện cần thiết qua keyspace notifications. Ví dụ cấu hình lab cho keyevent expiration/eviction:
+You can watch expiration/eviction and target events via keyspace notifications. Lab example for keyevent expiration/eviction:
 
 ```text
 CONFIG SET notify-keyspace-events Exe
 PSUBSCRIBE __keyevent@0__:expired __keyevent@0__:evicted
 ```
 
-Chỉ bật cấu hình quan sát theo phạm vi đã thiết kế; thu tên key cũng có thể liên quan dữ liệu nhạy cảm.
+Enable observation settings only within designed scope; capturing key names can also expose sensitive data.
 
-Thông báo dùng Pub/Sub nên subscriber mất kết nối có thể mất sự kiện. Expired event xuất hiện khi Redis thực sự phát hiện/xóa key hết hạn, không được đảm bảo đúng thời khắc TTL về zero. Trong Cluster, cần quan sát các node liên quan, không giả định một subscription bao trùm toàn bộ. Xem [Redis keyspace notifications](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/).
+Notifications run over Pub/Sub, so disconnected subscribers lose events. Expired events emit when Redis actually detects/deletes expired keys, not guaranteed at the exact instant TTL hits zero. In Cluster, observe all relevant nodes rather than assuming one subscription covers the entire cluster. See [Redis keyspace notifications](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/).
 
-Không có event không chứng minh key chưa expired/evicted. Event cũng không tự cung cấp đầy đủ writer, payload cũ hoặc lịch sử generation.
+Absent events do not prove a key did not expire or get evicted. Nor do events supply writer identity, old payloads, or generation history.
 
-### 10.3. MONITOR không phải máy quay quá khứ
+### 10.3. MONITOR Is Not a Time Machine
 
-MONITOR quan sát command khi công cụ đang chạy, có overhead và có thể lộ thông tin truy cập. Không bật lâu trên production như phương án mặc định, cũng không mong nó cho biết lệnh xảy ra hôm qua. Xem [MONITOR](https://redis.io/docs/latest/commands/monitor/).
+MONITOR streams live commands while running, carries overhead, and exposes access data. Do not leave it enabled in production by default, nor expect it to reveal commands from yesterday. See [MONITOR](https://redis.io/docs/latest/commands/monitor/).
 
-Để truy nguyên writer, telemetry có chủ đích ở ứng dụng thường hữu ích hơn: namespace/purpose, writer version, operation, requested TTL, result và correlation ID. Không log toàn payload hoặc dùng từng key làm label metric cardinality cao.
+To trace writers, purposeful application telemetry is usually more useful: namespace/purpose, writer version, operation, requested TTL, outcome, and correlation ID. Never log full payloads or put individual keys into high-cardinality metric labels.
 
-Commandstats/counter tổng hỗ trợ tìm pattern nhưng không thay audit per-key. Một lần DEL tăng không chỉ ra service nào xóa key cần điều tra.
+Commandstats and global counters aid pattern finding without replacing per-key auditing. Rising DEL counts do not tell you which service deleted the key under investigation.
 
-## 11. Khôi phục có kiểm soát và bảo toàn deadline
+## 11. Controlled Recovery Preserving Deadlines
 
-### 11.1. Xác định dữ liệu được phép tái tạo
+### 11.1. Identify Regenerable Data
 
-Trước khi sửa, hỏi:
+Before fixing, ask:
 
 ```text
-Nguồn chuẩn là gì?
-Dữ liệu mất có thể rebuild hay là trạng thái không tái tạo được?
-Có writer đang hoạt động không?
-Có dữ liệu mới hơn tại đích không?
-Deadline cũ còn hợp lệ không?
-Khôi phục có phát lại một công việc/side effect không?
-Nếu sai, rollback và đối soát thế nào?
+What is the source of truth?
+Can lost data be rebuilt or is it non-regenerable state?
+Are writers currently active?
+Does newer data exist at the destination?
+Are old deadlines still valid?
+Will restoring replay a job or side effect?
+If wrong, how do we roll back and reconcile?
 ```
 
-Cache profile có thể rebuild từ database theo version hiện tại. Token hết hạn, lock cũ hoặc task đã xử lý không thể được hồi sinh như một bản cache thông thường.
+Profile caches can be rebuilt from the database at current versions. Expired tokens, stale locks, or completed tasks cannot simply be revived like ordinary cache entries.
 
-### 11.2. Restore trước vào môi trường tách biệt
+### 11.2. Restore First Into an Isolated Environment
 
-Kiểm tra backup trên instance phục hồi riêng: phiên bản/module, type, schema, keyspace và TTL. Từ đó lựa chọn dữ liệu cần đối soát, thay vì nạp toàn bộ backup lên môi trường đang có ghi mới.
+Inspect backups on a separate recovery instance: version/modules, types, schemas, keyspace, and TTLs. Select data needing reconciliation rather than loading an entire backup over live writes.
 
-Nếu phải nhập dữ liệu về hệ thống phục vụ, cần kiểm soát writer, version/CAS, conflict policy và phạm vi. REPLACE không có nghĩa “chỉ thay nếu bản đích cũ hơn”; nó có thể đè dữ liệu mới.
+When importing back to serving systems, control writers, versions/CAS, conflict policies, and scope. `REPLACE` does not mean "replace only if target is older"; it can overwrite newer data.
 
-### 11.3. DUMP không mang expiration
+### 11.3. DUMP Does Not Carry Expiration
 
-DUMP tạo biểu diễn binary của value, không kèm thời hạn hết hạn. Đọc DUMP rồi RESTORE với TTL 0 có thể biến dữ liệu vốn có deadline thành key không hạn. Xem [DUMP](https://redis.io/docs/latest/commands/dump/).
+DUMP creates a binary representation of the value without expiration metadata. Reading DUMP and calling RESTORE with TTL 0 turns deadline-bound data into eternal keys. See [DUMP](https://redis.io/docs/latest/commands/dump/).
 
-Nếu quy trình cần giữ TTL/deadline, phải thu và xử lý metadata riêng, đồng thời giải quyết race giữa đọc value và đọc thời hạn. Hai command tách rời có thể quan sát hai generation khác nhau.
+If workflows must preserve TTL/deadlines, gather and handle metadata separately while addressing races between reading value and reading expiration. Two separate commands can observe two different generations.
 
-### 11.4. RESTORE và thời gian tương đối/tuyệt đối
+### 11.4. RESTORE and Relative vs. Absolute Time
 
-RESTORE nhận TTL bằng milliseconds; 0 là không đặt expiration. ABSTTL diễn giải tham số thời gian thành Unix milliseconds tuyệt đối ở phiên bản hỗ trợ. REPLACE quyết định xử lý key đích đã tồn tại. Xem [RESTORE](https://redis.io/docs/latest/commands/restore/).
+RESTORE accepts TTL in milliseconds; 0 sets no expiration. `ABSTTL` interprets the time parameter as an absolute Unix millisecond timestamp on supported versions. `REPLACE` governs handling existing target keys. See [RESTORE](https://redis.io/docs/latest/commands/restore/).
 
-Ví dụ một key còn 10 phút khi chụp nhưng đã chờ 8 phút mới nhập. Đặt lại TTL 10 phút sẽ kéo dài deadline khoảng 8 phút nếu không có điều chỉnh.
+For example, a key had 10 minutes left when captured yet waited 8 minutes before import. Reapplying a 10-minute TTL extends its deadline by roughly 8 minutes unless adjusted.
 
-Giữ deadline tuyệt đối có thể tránh gia hạn ngoài ý muốn, nhưng vẫn phải xử lý clock, key đã hết hạn và cập nhật cạnh tranh. Nếu deadline đã qua, không tự chuyển TTL thành 0 để làm import thành công.
+Preserving absolute deadlines prevents unintended extensions, yet still requires handling clocks, already-expired keys, and concurrent updates. If the deadline has already passed, never change TTL to 0 just to make the import succeed.
 
-Không sửa trực tiếp binary payload bằng công cụ text hoặc copy một chuỗi hiển thị escaped rồi giả định đó là byte gốc.
+Never edit binary payloads directly in text tools or copy escaped display strings assuming they equal raw bytes.
 
-## 12. Ví dụ Java giảm lỗi key và TTL
+## 12. Java Example Reducing Key and TTL Mistakes
 
-Ví dụ sau dành riêng cho cache String UTF-8 thông qua StringRedisTemplate, có nguồn chuẩn bên ngoài. Key builder và khoảng TTL là policy minh họa, không phải quy định chung cho session/lock/queue.
+The following example targets UTF-8 String caching via `StringRedisTemplate` backed by an external source of truth. The key builder and TTL bounds illustrate a policy and are not universal rules for sessions/locks/queues.
 
 ```java
 import java.time.Duration;
@@ -571,79 +571,79 @@ public final class ProfileCache {
 }
 ```
 
-Ở đây value và TTL được yêu cầu trong cùng thao tác set có timeout; không có bước set rồi expire riêng. Duration giúp bộc lộ đơn vị ở tầng Java; giới hạn TTL loại bớt zero/âm và giá trị lệch lớn so với policy.
+Here value and TTL are set together in a single timeout-enabled operation; there is no separate set-then-expire gap. `Duration` makes units explicit in Java; TTL bounds reject zero/negative and extreme out-of-policy values.
 
-API tương ứng được mô tả tại [ValueOperations 3.5](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/core/ValueOperations.html). Ví dụ dùng luồng đồng bộ bình thường, không dựa trên giá trị placeholder trong pipeline/transaction.
+The API is documented in [ValueOperations 3.5](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/core/ValueOperations.html). This example assumes normal synchronous calls, not placeholder returns inside pipelines/transactions.
 
-Những điều vẫn cần thiết:
+Additional requirements still apply:
 
-- Khai báo rõ bean/factory và môi trường kết nối.
-- Quy định format value và schema bên trong String.
-- Xử lý lỗi ghi/đọc; không đổi mọi exception thành Optional.empty.
-- Ngăn writer cũ ghi đè version mới nếu ứng dụng có yêu cầu đó.
-- Chấp nhận và kiểm soát miss do eviction nếu đây là cache.
-- Có nguồn rebuild, giới hạn tải và policy freshness.
+- Explicitly define beans/factories and connection environments.
+- Specify value format and inner String schema.
+- Handle read/write errors; never convert arbitrary exceptions into `Optional.empty`.
+- Prevent stale writers from overwriting newer versions if the application requires it.
+- Accept and control eviction misses if this is a cache.
+- Maintain rebuild sources, load limits, and freshness policies.
 
-Hàm get chỉ đọc, không sliding TTL. Nếu nghiệp vụ cần sliding expiration, chọn API tương ứng và kiểm soát cả giới hạn sống tuyệt đối; không lén thêm refresh vào mọi đường đọc rồi thay hợp đồng.
+`get` only reads without sliding TTL. If business logic requires sliding expiration, pick the matching API and enforce absolute lifetime caps too; never sneak refreshes into every read path silently changing contracts.
 
-## 13. Kiểm chứng và phòng tái diễn
+## 13. Verification and Recurrence Prevention
 
-### 13.1. Kiểm tra hợp đồng thay vì chỉ happy path
+### 13.1. Test Contracts Instead of Just Happy Paths
 
-Các ca kiểm tra có giá trị:
+Valuable test cases:
 
-| Ca | Điều cần chứng minh |
+| Case | What must be proven |
 |---|---|
-| Ghi cùng TTL | Deadline/đơn vị đúng trong khoảng dung sai |
-| SET cập nhật | Giữ, bỏ hay refresh TTL theo policy đã chọn |
-| HSET trên key có TTL | Field mới không được hiểu nhầm là key mới sống lâu hơn |
-| Hai writer cạnh tranh | Generation mới không bị TTL/cleanup cũ tác động sai |
-| Conditional write không ghi | Ứng dụng không báo thành công giả |
-| Cache bị eviction | Miss được rebuild có giới hạn, không mất nguồn chuẩn |
-| Restart/restore | Dữ liệu và deadline phù hợp RPO, không hồi sinh trạng thái cấm |
-| Đọc replica | Có policy consistency phù hợp, không gộp lag với mất dữ liệu |
-| Lỗi codec/timeout | Không bị che thành miss |
-| Version keyspace mới/cũ | Rollout không đọc nhầm hoặc bỏ quên dữ liệu cần chuyển |
+| Write with TTL | Deadline/unit accurate within tolerance |
+| Update SET | Preserves, clears, or refreshes TTL per chosen policy |
+| HSET on key with TTL | Updated field is not mistaken for extending whole-key lifetime |
+| Two competing writers | Newer generation is not broken by stale TTL/cleanup |
+| Conditional write skipped | Application does not report false success |
+| Evicted cache entry | Miss triggers bounded rebuild without losing authoritative source |
+| Restart/restore | Data and deadlines fit RPO without reviving forbidden states |
+| Replica reads | Consistency policy enforced rather than conflating lag with data loss |
+| Codec/timeout errors | Not masked as misses |
+| Old/new keyspace versions | Rollout avoids misreading or stranding data needing migration |
 
-Không assert TTL phải đúng một con số milliseconds tuyệt đối sau network I/O. Dùng khoảng hợp lý, deadline hoặc poll có timeout; vẫn phải đủ chặt để phát hiện nhầm đơn vị.
+Never assert exact millisecond equality for TTL after network I/O. Use sensible bounds, deadlines, or bounded polling; keep bounds tight enough to catch unit bugs.
 
-Không thử eviction bằng cách hạ maxmemory trên instance dùng chung. Dựng môi trường riêng và tải giới hạn; đừng phụ thuộc thứ tự chính xác của thuật toán xấp xỉ.
+Never test eviction by lowering `maxmemory` on a shared instance. Use an isolated environment with bounded load; avoid relying on exact eviction order from approximate algorithms.
 
-### 13.2. Theo dõi triệu chứng gắn với mục đích dữ liệu
+### 13.2. Monitor Symptoms Tied to Data Purpose
 
-Theo dõi miss rate, expiration/eviction delta, lỗi ghi, tuổi dữ liệu/version, policy memory, identity node và sự kiện restore/failover.
+Track miss rates, expiration/eviction deltas, write errors, data age/versions, memory policies, node identity, and restore/failover events.
 
-Miss tăng có thể do TTL quá ngắn, working set lớn, cache cold sau deploy hoặc đọc nhầm namespace. Cần nối metric với timeline, không tự tăng maxmemory hoặc TTL cho mọi trường hợp.
+Rising misses can indicate overly short TTLs, a growing working set, cold caches post-deploy, or reading the wrong namespace. Tie metrics to timelines instead of blindly raising maxmemory or TTLs everywhere.
 
-Với dữ liệu không được phép mất do eviction, thiết kế tách trách nhiệm và quản lý bộ nhớ ngay từ đầu. Backup, replication, TTL và eviction giải quyết các vấn đề khác nhau; có một cơ chế không tự bù cho cấu hình sai của cơ chế khác.
+For data prohibited from eviction loss, design isolation and memory management up front. Backups, replication, TTLs, and eviction solve different problems; having one mechanism never compensates for misconfiguring another.
 
-### 13.3. Bài thực hành điều tra
+### 13.3. Investigation Practice
 
-Trên instance và namespace thử nghiệm riêng:
+On an isolated test instance and namespace:
 
-1. Tạo String có PX ngắn, ghi PTTL trước/sau hạn và giải thích -1/-2.
-2. SET lại key có TTL, so sánh không option với giữ TTL hoặc đặt timeout mới.
-3. Cập nhật field Hash khi TTL cấp key gần hết, giải thích field vừa ghi vẫn mất.
-4. Tái hiện timeline hai writer với EXPIRE tách rời, rồi đổi sang ghi value/TTL cùng command.
-5. Quan sát eviction trên instance riêng, phân biệt delta eviction với expiration.
-6. Tạo ghi đè version cũ và sửa bằng policy cạnh tranh phù hợp.
-7. Phục hồi một backup vào instance riêng, đối chiếu dữ liệu mới thiếu và dữ liệu cũ xuất hiện lại.
-8. Thiết kế import giữ deadline và tránh đè bản mới, gồm trường hợp deadline đã qua.
-9. Viết hồ sơ kết luận với bằng chứng, giới hạn chắc chắn và phương án phòng tái diễn.
+1. Create a String with short PX, record PTTL before/after expiry, and explain `-1`/`-2`.
+2. Overwrite a TTL-bearing key with SET, comparing no options against KEEPTTL or new timeouts.
+3. Update a Hash field just before key-level TTL expires; explain why the newly written field still vanishes.
+4. Reproduce the two-writer race with separate EXPIRE, then switch to single-command value/TTL writes.
+5. Observe eviction on an isolated instance, separating eviction deltas from expiration deltas.
+6. Produce an old-version overwrite and fix it with an appropriate concurrency policy.
+7. Restore a backup into an isolated instance; compare newly missing items and resurrected old items.
+8. Design an import preserving deadlines and avoiding overwriting newer entries, including already-expired deadlines.
+9. Write an investigation report stating evidence, certainty bounds, and recurrence prevention.
 
-Mẫu hồ sơ:
+Report template:
 
 ```text
-Dữ liệu/key/field/entry nào được báo mất:
+Which data/key/field/entry was reported lost:
 Endpoint, node, role, database, key bytes:
-Lần ghi thành công cuối và generation:
-TTL/deadline yêu cầu và quan sát:
-Eviction policy, counter delta, node identity:
-Writer/cleanup/overwrite liên quan:
+Last successful write and generation:
+Requested and observed TTL/deadline:
+Eviction policy, counter deltas, node identity:
+Related writers/cleanups/overwrites:
 Restart/failover/backup/restore timeline:
-Nguyên nhân có bằng chứng và điểm còn chưa rõ:
-Nguồn phục hồi, conflict policy và deadline:
-Bằng chứng sau sửa và kiểm tra phòng tái diễn:
+Evidence-backed causes and remaining unknowns:
+Recovery source, conflict policy, and deadline:
+Post-fix evidence and recurrence-prevention tests:
 ```
 
-Mục tiêu là giải thích được một thay đổi trạng thái cụ thể: hết deadline, bị loại do bộ nhớ, bị writer thay/xóa hay được thay bằng trạng thái phục hồi. Một kết quả miss hiện tại chỉ là điểm bắt đầu của điều tra.
+The goal is explaining a concrete state transition: expired deadline, memory eviction, writer mutation/deletion, or recovery replacement. A current miss result is merely the starting point of the investigation.

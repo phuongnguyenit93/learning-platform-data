@@ -1,47 +1,47 @@
-# Cấu hình compiler args, encoding và tham số trình biên dịch trong Gradle
+# Configuring compiler args, encoding, and compiler parameters in Gradle
 
-## 1. Tổng quan và mục tiêu học tập
+## 1. Overview and learning objectives
 
-Trong dự án Java, việc sử dụng cùng bộ mã nguồn không bảo đảm mọi máy sẽ sinh ra cùng bytecode: lập trình viên có thể dùng một JDK khác CI; file `.java` chứa tiếng Việt có thể bị đọc nhầm charset; Java reflection có thể chỉ thấy tên tham số `arg0` thay cho tên gốc; và `javac` có thể in cảnh báo ở một môi trường nhưng không ở môi trường khác.
+In a Java project, using the same source code does not guarantee every machine generates identical bytecode: developers may use a different JDK than CI; `.java` files containing Vietnamese characters may be decoded with the wrong charset; Java reflection may see only synthetic parameter names like `arg0` instead of original names; and `javac` may print warnings in one environment but not another.
 
-Gradle xử lý các vấn đề này thông qua task **`JavaCompile`** và cấu hình **`CompileOptions`**. Khi áp dụng plugin `java`, `java-library` hoặc `application`, Gradle tạo những task như `compileJava` và `compileTestJava`. Chúng quản lý source files, compile classpath, output directory, Java compiler/toolchain, encoding, target release và các tham số bổ sung được gửi tới `javac`.
+Gradle addresses these via the **`JavaCompile`** task and **`CompileOptions`** configuration. When applying `java`, `java-library`, or `application`, Gradle creates tasks such as `compileJava` and `compileTestJava`. They manage source files, compile classpaths, output directories, the Java compiler/toolchain, encoding, target release, and extra flags passed to `javac`.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `JavaCompile`, `compileJava`, `compileTestJava`, compiler toolchain và `javac` command line.
-2. Khai báo `options.encoding = "UTF-8"` và hiểu ranh giới với console encoding, resource filtering và JVM charset.
-3. Sử dụng `options.compilerArgs` với `-parameters`, `-Xlint`, `-Werror` và các flags hữu ích.
-4. Dùng `options.release.set(17)` và Java toolchain để kiểm soát ngôn ngữ, JDK APIs và class-file version.
-5. Biên dịch và chạy ví dụ Java 17 có tiếng Việt và reflection, với stdout có thể kiểm chứng.
-6. Chọn phạm vi cấu hình: mọi `JavaCompile` task hay chỉ main/test source set.
-7. Phân biệt compiler flags với `org.gradle.jvmargs`, `Test.jvmArgs` và `JavaExec.jvmArgs`.
-8. Biết khi nào dùng `options.compilerArgumentProviders` để truyền đối số động có khai báo task inputs.
-9. Cấu hình annotation processor path, generated sources và hiểu `-A`, `-processor`, `-proc:none`.
-10. Xử lý warnings-as-errors, preview language features, fork options, incremental compilation, build cache và các lỗi thường gặp.
+1. Distinguish `JavaCompile`, `compileJava`, `compileTestJava`, compiler toolchain, and the `javac` command line.
+2. Declare `options.encoding = "UTF-8"` and understand its boundary relative to console encoding, resource filtering, and JVM charset.
+3. Use `options.compilerArgs` with `-parameters`, `-Xlint`, `-Werror`, and other useful flags.
+4. Use `options.release.set(17)` and Java toolchains to control language features, JDK APIs, and class-file version.
+5. Compile and run a Java 17 example with Vietnamese text and reflection, producing verifiable stdout.
+6. Choose the right configuration scope: all `JavaCompile` tasks vs. only main/test source sets.
+7. Distinguish compiler flags from `org.gradle.jvmargs`, `Test.jvmArgs`, and `JavaExec.jvmArgs`.
+8. Know when to use `options.compilerArgumentProviders` for dynamic arguments with declared task inputs.
+9. Configure annotation processor paths, generated sources, and understand `-A`, `-processor`, and `-proc:none`.
+10. Handle warnings-as-errors, preview language features, fork options, incremental compilation, build cache, and common errors.
 
-Bài thuộc nhóm **Dự án Java** của **Build Tool Gradle**, tập trung Kotlin DSL (`build.gradle.kts`) với ví dụ tương đương Groovy DSL (`build.gradle`). Nội dung ưu tiên Java 17; những options có thể khác ở các phiên bản JDK/Gradle khác cần được đối chiếu với Gradle Wrapper của dự án.
+This lesson belongs to **Java Projects** of **Gradle Build Tool**, focusing on Kotlin DSL (`build.gradle.kts`) with equivalent Groovy DSL (`build.gradle`) examples. Content prioritizes Java 17; options that differ across JDK/Gradle versions should be verified against the project's Gradle Wrapper.
 
-## 2. Gradle JavaCompile làm gì?
+## 2. What does Gradle `JavaCompile` do?
 
-Khi dùng plugin Java, Gradle tạo mô hình source sets:
+When using a Java plugin, Gradle models source sets as follows:
 
 ~~~text
-src/main/java/               Mã production
+src/main/java/               Production code
        |
        v
 :compileJava                 JavaCompile task
        |
-       +-- source            Các .java files
-       +-- classpath         Dependencies để compile
-       +-- javaCompiler      JDK compiler được lựa chọn
-       +-- options.encoding  Charset đọc mã nguồn
+       +-- source            .java files
+       +-- classpath         Dependencies for compilation
+       +-- javaCompiler      Selected JDK compiler
+       +-- options.encoding  Charset for reading source code
        +-- options.release   Java API/language/bytecode target
-       +-- options.compilerArgs  Javac arguments bổ sung
+       +-- options.compilerArgs  Additional javac arguments
        |
        v
-build/classes/java/main/     Các file .class
+build/classes/java/main/     .class files
 
-src/test/java/               Mã test
+src/test/java/               Test code
        |
        v
 :compileTestJava             JavaCompile task
@@ -50,34 +50,34 @@ src/test/java/               Mã test
 build/classes/java/test/     Test classes
 ~~~
 
-`compileJava` và `compileTestJava` là task **cùng một kiểu `JavaCompile`**, nhưng dùng những source directories/classpaths khác nhau. Nếu có custom source set `integrationTest`, Gradle có thể tạo thêm task JavaCompile khác. Bởi vậy, cấu hình theo **type** đôi khi phù hợp hơn cấu hình theo một **tên task**.
+`compileJava` and `compileTestJava` are tasks **of the same `JavaCompile` type**, using different source directories and classpaths. If a custom `integrationTest` source set exists, Gradle creates another `JavaCompile` task. Thus, configuring by **task type** is often better than configuring only a single **task name**.
 
-Phần lớn công việc gọi `javac` là do Gradle thực hiện qua Java Compiler API hoặc compiler process theo thiết lập. Người viết build script thường không phải tự tạo shell command `javac -cp ... -d ...` vì Gradle đã quản lý source, classpath, task inputs và outputs.
+Most of the work of invoking `javac` is handled by Gradle via the Java Compiler API or a compiler process according to configuration. Build script authors rarely construct shell commands like `javac -cp ... -d ...` because Gradle already manages sources, classpaths, task inputs, and outputs.
 
-### 2.1. Bảng ánh xạ Gradle ↔ javac
+### 2.1. Gradle ↔ javac mapping table
 
-| Nhu cầu | Gradle | Javac tương ứng |
+| Need | Gradle | Equivalent javac |
 | --- | --- | --- |
-| File source | Source set / `JavaCompile.source` | Danh sách file `.java` |
+| Source files | Source set / `JavaCompile.source` | List of `.java` files |
 | Compile classpath | Dependencies, `JavaCompile.classpath` | `-classpath <paths>` |
-| Nơi ghi `.class` | Task output directory | `-d <directory>` |
+| Where `.class` is written | Task output directory | `-d <directory>` |
 | Source charset | `options.encoding = "UTF-8"` | `-encoding UTF-8` |
 | Java release | `options.release.set(17)` | `--release 17` |
-| Java compiler version | `java.toolchain` / `javaCompiler` | Chọn JDK `javac` |
-| Tên tham số method | `options.compilerArgs.add("-parameters")` | `-parameters` |
+| Java compiler version | `java.toolchain` / `javaCompiler` | Selects JDK `javac` |
+| Method parameter names | `options.compilerArgs.add("-parameters")` | `-parameters` |
 | Deprecation warning | `options.compilerArgs.add("-Xlint:deprecation")` | `-Xlint:deprecation` |
-| Warnings thành lỗi | `options.compilerArgs.add("-Werror")` | `-Werror` |
-| Annotation processors | Configuration `annotationProcessor` | Processor path và discovery |
+| Warnings as errors | `options.compilerArgs.add("-Werror")` | `-Werror` |
+| Annotation processors | `annotationProcessor` configuration | Processor path and discovery |
 
-**Ưu tiên API chuyên biệt cho encoding, release, classpath và output.** `compilerArgs` là nơi khai báo flags không được Gradle DSL cung cấp trực tiếp. Không lặp `-encoding`, `-d`, `-source`, `-target`, `--release` hoặc `-classpath` qua `compilerArgs` khi đã cấu hình các phần đó bằng typed properties.
+**Prefer dedicated typed APIs for encoding, release, classpath, and output.** `compilerArgs` is where you put flags not directly exposed by the Gradle DSL. Do not duplicate `-encoding`, `-d`, `-source`, `-target`, `--release`, or `-classpath` in `compilerArgs` when already configured via typed properties.
 
-### 2.2. JavaCompile không tự điều khiển Kotlin/Groovy/Scala
+### 2.2. `JavaCompile` does not control Kotlin/Groovy/Scala
 
-`tasks.withType<JavaCompile>()` chỉ áp dụng cho **các task biên dịch Java**. Nếu dự án dùng Kotlin plugin, các file `.kt` được xử lý bởi Kotlin compiler tasks với cấu hình riêng. Cũng không nên nghĩ rằng tùy chọn của JavaCompile tự đổi encoding cho `ProcessResources`, `Javadoc`, JavaExec, unit test runtime hoặc output console.
+`tasks.withType<JavaCompile>()` applies strictly to **Java compilation tasks**. If a project uses the Kotlin plugin, `.kt` files are handled by Kotlin compiler tasks with their own settings. Likewise, do not assume `JavaCompile` options automatically change encoding for `ProcessResources`, `Javadoc`, `JavaExec`, unit test runtimes, or console output.
 
-## 3. Những thuộc tính CompileOptions quan trọng
+## 3. Important `CompileOptions` properties
 
-Trong Gradle Kotlin DSL, các thuộc tính chính có thể dùng như sau:
+In Gradle Kotlin DSL, core properties can be configured like this:
 
 ~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -95,29 +95,29 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Đoạn này là một mẫu build.gradle.kts đơn giản, áp dụng cả main và test JavaCompile tasks.
+This snippet is a simple `build.gradle.kts` template applying to both main and test `JavaCompile` tasks.
 
-| Tùy chọn | Tác dụng | Ghi nhớ |
+| Option | Effect | Note |
 | --- | --- | --- |
-| `encoding` | Charset đọc source `.java` | Đặt UTF-8 rõ ràng |
-| `compilerArgs` | Danh sách flags của javac | Một argument là một phần tử |
-| `compilerArgumentProviders` | Tạo flags dựa trên inputs khai báo | Tốt cho custom plugins/flags động |
-| `release` | Java language/API/class-file target | Thường ưu tiên `--release` |
-| `annotationProcessorPath` | Nguồn tìm annotation processors | Do `annotationProcessor` configuration cung cấp |
-| `generatedSourceOutputDirectory` | Thư mục source do processors sinh | Không tự chồng output của task khác |
-| `fork` / `forkOptions` | Cấu hình compiler process và memory | Không phải runtime app |
-| `debug` / `debugOptions` | Debug metadata trong `.class` | Khác `-parameters` |
-| `warnings` / `deprecation` | Điều khiển warning reporting | Không thay toàn bộ `-Xlint` |
-| `incremental` | Incremental Java compilation | Thường bật mặc định ở Gradle hiện đại |
-| `failOnError` | Fail task khi compiler báo lỗi | Mặc định true |
+| `encoding` | Charset for reading `.java` sources | Set `"UTF-8"` explicitly |
+| `compilerArgs` | List of `javac` flags | One argument per list element |
+| `compilerArgumentProviders` | Generates flags from declared inputs | Good for custom plugins/dynamic flags |
+| `release` | Java language/API/class-file target | Usually preferred over source/target |
+| `annotationProcessorPath` | Location to load annotation processors | Populated by `annotationProcessor` config |
+| `generatedSourceOutputDirectory` | Output dir for processor-generated sources | Must not overlap another task's output |
+| `fork` / `forkOptions` | Configures compiler process and memory | Not application runtime |
+| `debug` / `debugOptions` | Debug metadata inside `.class` | Different from `-parameters` |
+| `warnings` / `deprecation` | Controls warning reporting | Does not replace full `-Xlint` |
+| `incremental` | Incremental Java compilation | Usually enabled by default in modern Gradle |
+| `failOnError` | Fails task on compiler errors | Defaults to `true` |
 
-Khi muốn thay flags một cách có kiểm soát, `options.compilerArgs.add(...)`/`addAll(...)` rõ hơn việc vô tình thay nguyên danh sách do plugin khác cấu hình.
+When modifying flags cleanly, `options.compilerArgs.add(...)`/`addAll(...)` is safer than accidentally overwriting a list configured by another plugin.
 
-## 4. Ví dụ hoàn chỉnh Java 17: encoding UTF-8 và -parameters
+## 4. Complete Java 17 example: UTF-8 encoding and `-parameters`
 
-Bài thực hành này không phụ thuộc thư viện ngoài JDK; nó giúp kiểm tra **chuỗi tiếng Việt** và **tên tham số method** được ghi trong bytecode.
+This lab has no dependencies outside the JDK; it verifies **Vietnamese string literals** and **method parameter names** preserved in bytecode.
 
-### 4.1. Cấu trúc dự án
+### 4.1. Project structure
 
 ~~~text
 compiler-demo/
@@ -136,7 +136,7 @@ compiler-demo/
     └── gradle-wrapper.properties
 ~~~
 
-Các file nguồn `.java` phải được lưu **thực tế dưới UTF-8**, không chỉ hiển thị như UTF-8 trong IDE. Nếu chưa có Gradle Wrapper, cần khởi tạo Wrapper theo quy trình của dự án trước khi dùng `./gradlew`.
+The `.java` source files must **actually be saved as UTF-8**, not merely displayed as UTF-8 in the IDE. If a Gradle Wrapper is not present yet, initialize it per project procedure before running `./gradlew`.
 
 **settings.gradle.kts**
 
@@ -144,7 +144,7 @@ Các file nguồn `.java` phải được lưu **thực tế dưới UTF-8**, kh
 rootProject.name = "compiler-demo"
 ~~~
 
-### 4.2. build.gradle.kts hoàn chỉnh
+### 4.2. Complete `build.gradle.kts`
 
 ~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -164,13 +164,13 @@ application {
 }
 
 tasks.withType<JavaCompile>().configureEach {
-    // Charset đọc source .java.
+    // Charset for reading .java sources.
     options.encoding = "UTF-8"
 
-    // Chỉ dùng ngôn ngữ, API và bytecode Java 17.
+    // Restrict language, API, and bytecode to Java 17.
     options.release.set(17)
 
-    // Các flags còn lại của javac.
+    // Additional javac flags.
     options.compilerArgs.addAll(
         listOf(
             "-parameters",
@@ -181,17 +181,17 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `application` tạo workflow chạy Java app và áp dụng Java plugin.
-- Toolchain chọn compiler JDK 17 cho Java tasks có tích hợp toolchain. Môi trường cần cài JDK 17 hoặc được cấu hình toolchain provisioning phù hợp.
-- `options.release.set(17)` giới hạn Java language level, JDK APIs và target bytecode, tương ứng `javac --release 17`.
-- `options.encoding` nêu rõ charset của `.java` để tránh phụ thuộc vào locale/JDK default.
-- `-parameters` lưu formal parameter names trong bytecode, dùng được qua Java reflection.
-- `-Xlint:deprecation` và `-Xlint:unchecked` làm javac hiển thị chi tiết một số warning khi thật sự có code gây warning.
-- Không cần `repositories` và dependency bên ngoài vì mã chỉ dùng Java Standard Library.
+- `application` sets up the workflow to run a Java app and applies the Java plugin.
+- The toolchain selects a JDK 17 compiler for toolchain-aware Java tasks. The environment must have JDK 17 installed or toolchain provisioning configured.
+- `options.release.set(17)` constrains Java language level, JDK APIs, and target bytecode, corresponding to `javac --release 17`.
+- `options.encoding` declares the `.java` charset explicitly instead of relying on locale/JDK defaults.
+- `-parameters` stores formal parameter names in bytecode, accessible via Java reflection.
+- `-Xlint:deprecation` and `-Xlint:unchecked` make `javac` print details when code triggers those warnings.
+- No `repositories` or external dependencies are needed since the code uses only the Java Standard Library.
 
-### 4.3. src/main/java/demo/Greeter.java
+### 4.3. `src/main/java/demo/Greeter.java`
 
 ~~~java
 package demo;
@@ -206,7 +206,7 @@ public final class Greeter {
 }
 ~~~
 
-### 4.4. src/main/java/demo/Main.java
+### 4.4. `src/main/java/demo/Main.java`
 
 ~~~java
 package demo;
@@ -237,9 +237,9 @@ public final class Main {
 }
 ~~~
 
-`Method.getParameters()` trả các tham số của phương thức. Khi `javac` biên dịch với `-parameters`, tên gốc `name` được lưu trong attribute `MethodParameters`, và `isNamePresent()` cho biết reflection có tên thật hay không.
+`Method.getParameters()` returns the method's parameters. When `javac` compiles with `-parameters`, the original name `name` is recorded in the `MethodParameters` attribute, and `isNamePresent()` reports whether reflection sees the real name.
 
-### 4.5. Chạy chương trình
+### 4.5. Running the program
 
 macOS/Linux:
 
@@ -253,7 +253,7 @@ Windows PowerShell:
 .\gradlew.bat --quiet clean run
 ~~~
 
-**Ba dòng stdout của ứng dụng**:
+**Three lines of application stdout**:
 
 ~~~text
 Xin chào, Lan!
@@ -261,34 +261,34 @@ parameterName=name
 namePresent=true
 ~~~
 
-`--quiet` giảm log Gradle, nhưng đôi khi JVM/toolchain có thể ghi thông tin ngoài stdout của chương trình. Một terminal không hỗ trợ Unicode có thể **hiển thị** tiếng Việt sai; điều đó khác với việc file Java bị compile sai encoding.
+`--quiet` suppresses Gradle logs, though JVM/toolchain messages may still appear outside program stdout. A terminal lacking Unicode support may **display** Vietnamese characters improperly; that is separate from compiling the Java file with the wrong encoding.
 
-Sau khi chạy, Gradle tạo các file đại diện:
+After running, Gradle produces representative files:
 
 ~~~text
 build/classes/java/main/demo/Greeter.class
 build/classes/java/main/demo/Main.class
 ~~~
 
-### 4.6. Kiểm tra bytecode
+### 4.6. Inspecting bytecode
 
-Với JDK tool:
+With the JDK tool:
 
 ~~~bash
 javap -v build/classes/java/main/demo/Greeter.class
 ~~~
 
-Tìm `MethodParameters` và tên `name` trong báo cáo, thay vì so khớp toàn bộ constant-pool output. Nếu `--release 17` có hiệu lực, Java class-file **major version là 61**.
+Look for `MethodParameters` and the name `name` in the output rather than matching the entire constant-pool dump. When `--release 17` is in effect, the Java class-file **major version is 61**.
 
-### 4.7. Bỏ -parameters và so sánh
+### 4.7. Removing `-parameters` and comparing
 
-Tạm xóa `"-parameters"` khỏi danh sách rồi biên dịch lại từ sạch:
+Temporarily remove `"-parameters"` from the list and rebuild cleanly:
 
 ~~~bash
 ./gradlew --quiet clean run
 ~~~
 
-Với javac chuẩn, kết quả phản ánh việc thiếu metadata tên tham số:
+With standard `javac`, the result reflects the missing parameter-name metadata:
 
 ~~~text
 Xin chào, Lan!
@@ -296,11 +296,11 @@ parameterName=arg0
 namePresent=false
 ~~~
 
-`arg0` là tên tổng hợp do Java reflection cung cấp khi bytecode không lưu tên gốc, không có nghĩa mã nguồn tự đổi `name` thành `arg0`. Sau thử nghiệm, thêm lại flag và `clean` để project trở về cấu hình ban đầu.
+`arg0` is a synthetic name synthesized by Java reflection when bytecode lacks original names; it does not mean the source code changed `name` to `arg0`. After the experiment, restore the flag and run `clean` to return the project to its original configuration.
 
-## 5. Cùng ví dụ đó với javac thuần
+## 5. The same example with raw `javac`
 
-Để hiểu Gradle thực sự truyền gì tới compiler, ta có thể biên dịch hai Java files trên bằng JDK 17 trực tiếp.
+To see what Gradle actually passes to the compiler, we can compile the two Java files directly with JDK 17.
 
 ### 5.1. Linux/macOS
 
@@ -333,7 +333,7 @@ javac -encoding UTF-8 --release 17 -parameters `
 java -cp out demo.Main
 ~~~
 
-Output Java:
+Java output:
 
 ~~~text
 Xin chào, Lan!
@@ -341,9 +341,9 @@ parameterName=name
 namePresent=true
 ~~~
 
-Điều kiện: `javac` trên `PATH` thực sự là JDK 17 hoặc một JDK mới hơn hỗ trợ `--release 17`. Kiểm tra `javac -version` khi cần. **Javac của terminal có thể khác compiler Gradle chọn bằng toolchain**.
+Condition: `javac` on `PATH` must actually be JDK 17 or a newer JDK supporting `--release 17`. Check `javac -version` if needed. **The terminal's `javac` may differ from the compiler Gradle selects via toolchain**.
 
-Ánh xạ trực tiếp:
+Direct mapping:
 
 ~~~text
 Gradle: options.encoding = "UTF-8"
@@ -358,24 +358,24 @@ Javac:  -parameters
 Gradle: options.compilerArgs.add("-Xlint:deprecation")
 Javac:  -Xlint:deprecation
 
-Gradle: output directory của JavaCompile task
+Gradle: JavaCompile task output directory
 Javac:  -d out
 ~~~
 
-Gradle có thêm task graph, input/output tracking, compile classpath resolution, build cache và incremental compilation, thay vì chỉ là một shell wrapper quanh javac.
+Gradle adds task graphs, input/output tracking, compile classpath resolution, build caching, and incremental compilation rather than being merely a shell wrapper around `javac`.
 
-## 6. Encoding là gì và vì sao nên đặt UTF-8?
+## 6. What is encoding and why set UTF-8?
 
-Một file source chỉ chứa bytes trên disk. Khi mở file `.java`, IDE giải mã bytes thành ký tự; khi compiler chạy, javac cũng cần giải mã bytes theo một charset.
+A source file on disk is just bytes. When opening a `.java` file, the IDE decodes bytes into characters; when the compiler runs, `javac` likewise decodes bytes using a charset.
 
-Nếu file chứa bytes UTF-8 nhưng compiler đọc theo charset khác, có thể:
+If a file contains UTF-8 bytes while the compiler reads it with another charset, it can:
 
-- Báo `unmappable character for encoding ...`.
-- Tạo literal String sai nếu bytes tình cờ tạo ký tự hợp lệ trong charset đó.
-- Compile thành công nhưng in sai tiếng Việt ở runtime.
-- Chỉ lỗi trên máy khác OS, locale hoặc JDK.
+- Fail with `unmappable character for encoding ...`.
+- Produce corrupted String literals if bytes happen to form valid characters in that other charset.
+- Compile successfully yet print garbled Vietnamese at runtime.
+- Fail only on machines with a different OS, locale, or JDK.
 
-Trong Gradle:
+In Gradle:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -383,24 +383,24 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Thực hiện đúng nếu source files **đã được lưu UTF-8**.
+This works properly provided the source files **were actually saved as UTF-8**.
 
-### 6.1. Phân biệt nhiều tầng encoding
+### 6.1. Distinguishing multiple encoding layers
 
-| Tầng dữ liệu | Điều khiển | Ý nghĩa |
+| Data layer | Controlled by | Meaning |
 | --- | --- | --- |
-| Source `.java` | `JavaCompile.options.encoding` | Compiler đọc source bytes |
-| Resource `.txt`, `.properties`, JSON | Resource filtering/Java API đọc file | Không tự đổi theo source encoding |
-| Console stdout | Terminal/code page, JVM output stream | Hiển thị chuỗi ký tự khi chạy |
-| Gradle Daemon | JVM settings và locale | Không thay thế option javac |
-| Javadoc | Javadoc task options | Tài liệu có pipeline riêng |
-| Editor/VCS | UTF-8 save settings, EditorConfig | Cách source được ghi xuống disk |
+| `.java` source | `JavaCompile.options.encoding` | Compiler decoding source bytes |
+| Resources `.txt`, `.properties`, JSON | Resource filtering/Java file-reading APIs | Does not automatically inherit source encoding |
+| Console stdout | Terminal/code page, JVM output stream | Rendering characters when running |
+| Gradle Daemon | JVM settings and locale | Does not replace `javac` options |
+| Javadoc | Javadoc task options | Documentation has its own pipeline |
+| Editor/VCS | UTF-8 save settings, EditorConfig | How sources are written to disk |
 
-Với Java 18+, JEP 400 đưa UTF-8 thành charset mặc định trong nhiều API tiêu chuẩn. Nhưng vì dự án có thể dùng JDK 17 hoặc môi trường đặc biệt, đặt encoding trực tiếp cho JavaCompile vẫn hữu ích và rõ mục đích.
+Starting with Java 18+, JEP 400 makes UTF-8 the default charset across many standard APIs. However, since projects may use JDK 17 or special environments, setting encoding explicitly on `JavaCompile` remains useful and clear.
 
-### 6.2. EditorConfig giúp thống nhất bytes file
+### 6.2. EditorConfig helps unify file bytes
 
-File `.editorconfig`:
+`.editorconfig` file:
 
 ~~~ini
 root = true
@@ -411,27 +411,27 @@ end_of_line = lf
 insert_final_newline = true
 ~~~
 
-Đây là file cấu hình **editor**, không phải một Gradle plugin bắt buộc. Các editor hỗ trợ nó có thể lưu `.java` theo UTF-8 và line endings nhất quán.
+This is an **editor** configuration file, not a required Gradle plugin. Supporting editors save `.java` files in UTF-8 with consistent line endings.
 
-Nếu một file hiện có đang sử dụng legacy charset, cần chuyển đổi **bytes thực** với công cụ phù hợp và review thay đổi; chỉ chỉnh `options.encoding` không tự chuyển encoding.
+If an existing file uses a legacy charset, convert its **actual bytes** using an appropriate tool and review the diff; changing `options.encoding` alone does not re-encode existing files.
 
-### 6.3. Đừng nhầm -Dfile.encoding
+### 6.3. Do not confuse `-Dfile.encoding`
 
-Đặt trong `gradle.properties`:
+Setting in `gradle.properties`:
 
 ~~~properties
 org.gradle.jvmargs=-Dfile.encoding=UTF-8
 ~~~
 
-có thể ảnh hưởng Java process chạy Gradle, nhưng **không phải cách thay thế cùng ngữ nghĩa cho `options.encoding`**. Nếu mục tiêu là kiểm soát javac đọc `.java`, hãy dùng `options.encoding` rõ ràng.
+can affect the Java process running Gradle, yet **is not a semantically equivalent replacement for `options.encoding`**. If your goal is controlling how `javac` reads `.java` files, set `options.encoding` explicitly.
 
-Tương tự, `Test.jvmArgs("-Dfile.encoding=UTF-8")` (khi hợp lệ/thiết lập được) chỉ hướng đến JVM test, không tự làm source Java được compiler đọc đúng. Thiết lập JVM default charset còn phụ thuộc JDK version và môi trường.
+Similarly, `Test.jvmArgs("-Dfile.encoding=UTF-8")` (where valid/applicable) targets only the test JVM and does not make the compiler decode Java sources properly. Configuring the JVM default charset also depends on JDK version and environment.
 
-## 7. Toolchain, release và source/target compatibility
+## 7. Toolchain, release, and source/target compatibility
 
-Đây là ba khái niệm rất dễ nhầm.
+These three concepts are easily confused.
 
-### 7.1. Java toolchain chọn JDK compiler
+### 7.1. Java toolchain selects the JDK compiler
 
 ~~~kotlin
 java {
@@ -441,11 +441,11 @@ java {
 }
 ~~~
 
-Giúp Gradle chọn JDK 17 cho những tasks được Java plugin tích hợp. Việc Gradle Daemon chạy trên JDK khác **không nhất thiết** làm compiler bị đổi nếu toolchain đã được định nghĩa.
+This lets Gradle choose JDK 17 for Java plugin-integrated tasks. Having the Gradle Daemon run on a different JDK **does not necessarily** change the compiler once a toolchain is defined.
 
-Tuy nhiên máy/CI vẫn phải có toolchain hoặc một resolver/provisioning được cấu hình phù hợp. Không nên mặc định Gradle tự download đúng JDK trong mọi môi trường.
+However, the machine/CI must still have the toolchain available or a properly configured resolver/provisioning setup. Do not assume Gradle will automatically download the right JDK in every environment.
 
-### 7.2. --release chọn mức API, language và bytecode
+### 7.2. `--release` sets API, language, and bytecode level
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -453,11 +453,11 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Tương đương javac `--release 17`. Nó ngăn source sử dụng cú pháp hoặc JDK API không có ở Java 17, đồng thời tạo classfile target phù hợp.
+Equivalent to `javac --release 17`. It prevents sources from using syntax or JDK APIs unavailable in Java 17, while emitting the matching target classfile version.
 
-Ví dụ, nếu compiler thực tế là JDK 21 nhưng `release=17`, code dùng một JDK API chỉ có từ 21 sẽ bị từ chối ngay tại compile time, dù JDK 21 đang được dùng để biên dịch.
+For instance, if the actual compiler is JDK 21 while `release=17`, code calling a JDK API introduced in 21 is rejected at compile time, even though JDK 21 is running compilation.
 
-### 7.3. sourceCompatibility / targetCompatibility là cơ chế cũ
+### 7.3. `sourceCompatibility` / `targetCompatibility` are older mechanisms
 
 ~~~kotlin
 java {
@@ -466,11 +466,11 @@ java {
 }
 ~~~
 
-Hai property này gần với `-source` và `-target`. Chúng **không tự đảm bảo** code không tham chiếu JDK APIs ra đời sau target version. Khi mục tiêu là runtime compatibility ở một Java release xác định, ưu tiên `options.release`.
+These two properties correspond closely to `-source` and `-target`. They **do not guarantee** code avoids referencing JDK APIs added after the target version. When runtime compatibility with a specific Java release is the goal, prefer `options.release`.
 
-### 7.4. Toolchain mới hơn, release cũ hơn
+### 7.4. Newer toolchain, older release
 
-Ví dụ dùng compiler JDK 21 nhưng tạo bytecode cho Java 17:
+Example using JDK 21 compiler while producing Java 17 bytecode:
 
 ~~~kotlin
 java {
@@ -484,11 +484,11 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Đây là một **mẫu tùy chọn**, không thay đoạn toolchain JDK 17 trong bài thực hành chính. Project phải có/provision JDK 21. `--release` bảo đảm giới hạn APIs/language target mà compiler hỗ trợ; không tự đổi version của compiler.
+This is an **optional pattern**, not replacing the JDK 17 toolchain in the main lab. The project must have/provision JDK 21. `--release` enforces the API/language target limits supported by the compiler; it does not change the compiler's own version.
 
-### 7.5. Đừng truyền source/target mâu thuẫn trong compilerArgs
+### 7.5. Do not pass conflicting source/target flags in `compilerArgs`
 
-Cấu hình sau có ý định không nhất quán:
+The following configuration has conflicting intent:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -499,26 +499,26 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-`--release` có ưu tiên đối với source/target compatibility của Gradle DSL; thêm flags javac thủ công có thể bị từ chối hoặc khiến khó xác định mục tiêu. Hãy chọn **một nguồn sự thật** cho target API/bytecode.
+`--release` takes precedence over source/target compatibility in the Gradle DSL; adding manual `javac` flags can be rejected or make the effective target ambiguous. Pick **one single source of truth** for the target API/bytecode.
 
-## 8. CompilerArgs: những flags hay dùng
+## 8. `compilerArgs`: commonly used flags
 
-| Flag | Tác dụng | Lúc nào hữu ích |
+| Flag | Effect | When useful |
 | --- | --- | --- |
-| `-parameters` | Ghi parameter names cho reflection | Framework binding, DI, metadata |
-| `-Xlint:deprecation` | Chi tiết cảnh báo khi dùng API deprecated | Dọn API cũ |
-| `-Xlint:unchecked` | Cảnh báo generic casts không kiểm chứng | Kiểm tra type safety |
-| `-Xlint:rawtypes` | Cảnh báo raw generic types | Hiện đại hóa source |
-| `-Xlint:all` | Bật các cảnh báo javac hỗ trợ | Audit warnings |
-| `-Werror` | Fail compilation nếu có warnings | CI nghiêm ngặt |
-| `-Xmaxerrs` + số | Giới hạn số lỗi hiện ra | Khi chẩn đoán compile |
-| `-Xmaxwarns` + số | Giới hạn số warnings hiện ra | Khi audit warnings |
-| `-Akey=value` | Cấu hình annotation processor | Theo tài liệu processor |
-| `-proc:none` | Tắt annotation processing | Chỉ khi có lý do |
-| `-processor` + class | Chọn processor cụ thể | Advanced processors |
-| `--enable-preview` | Bật preview features của JDK tương ứng | Experimental code |
+| `-parameters` | Emits parameter names for reflection | Framework binding, DI, metadata |
+| `-Xlint:deprecation` | Detailed warnings on deprecated API usage | Cleaning up old APIs |
+| `-Xlint:unchecked` | Warnings on unchecked generic casts | Checking type safety |
+| `-Xlint:rawtypes` | Warnings on raw generic types | Modernizing source code |
+| `-Xlint:all` | Enables supported `javac` lint warnings | Auditing warnings |
+| `-Werror` | Fails compilation if warnings occur | Strict CI gates |
+| `-Xmaxerrs` + count | Limits number of displayed errors | Diagnosing compiles |
+| `-Xmaxwarns` + count | Limits number of displayed warnings | Auditing warnings |
+| `-Akey=value` | Configures annotation processor | Per processor documentation |
+| `-proc:none` | Disables annotation processing | Only with a clear reason |
+| `-processor` + class | Selects specific processor | Advanced processors |
+| `--enable-preview` | Enables preview features of that JDK | Experimental code |
 
-Có thể chỉ định lint categories theo hai cách:
+Lint categories can be specified in two ways:
 
 ~~~kotlin
 options.compilerArgs.addAll(
@@ -526,17 +526,17 @@ options.compilerArgs.addAll(
 )
 ~~~
 
-hoặc:
+or:
 
 ~~~kotlin
 options.compilerArgs.add("-Xlint:deprecation,unchecked")
 ~~~
 
-Với flags không hỗ trợ trên JDK toolchain đã chọn, javac sẽ báo lỗi `invalid flag` hoặc tương đương. Dùng `javac --help`, `javac -X` và tài liệu javac đúng JDK để xác minh.
+For flags unsupported by the selected JDK toolchain, `javac` reports `invalid flag` or an equivalent error. Use `javac --help`, `javac -X`, and the documentation for your exact JDK to verify.
 
-### 8.1. Mỗi compiler argument là một phần tử
+### 8.1. Each compiler argument is one list element
 
-Đúng:
+Correct:
 
 ~~~kotlin
 options.compilerArgs.addAll(
@@ -544,14 +544,14 @@ options.compilerArgs.addAll(
 )
 ~~~
 
-Sai ý tưởng:
+Wrong idea:
 
 ~~~kotlin
-// Gộp hai đối số thành một String; javac có thể xem là flag lạ.
+// Combines two arguments into one String; javac may treat it as an unknown flag.
 options.compilerArgs.add("-parameters -Xlint:all")
 ~~~
 
-Một option đi cùng value thành **hai tokens** khi javac yêu cầu như vậy:
+An option taking a separate value becomes **two tokens** when `javac` expects it that way:
 
 ~~~kotlin
 options.compilerArgs.addAll(
@@ -559,21 +559,21 @@ options.compilerArgs.addAll(
 )
 ~~~
 
-Trong khi `-Akey=value` là **một token**, ví dụ `-AcustomMode=strict`.
+Whereas `-Akey=value` is **one token**, e.g., `-AcustomMode=strict`.
 
-### 8.2. -parameters khác debug metadata
+### 8.2. `-parameters` differs from debug metadata
 
-`-parameters` ghi formal method/constructor parameter names để `java.lang.reflect.Parameter` đọc được. Debug metadata (`-g` hoặc `CompileOptions.debugOptions`) dùng cho line numbers, source file và local variables khi gỡ lỗi.
+`-parameters` records formal method/constructor parameter names so `java.lang.reflect.Parameter` can read them. Debug metadata (`-g` or `CompileOptions.debugOptions`) provides line numbers, source filename, and local variables for debugging.
 
-Bật debug info **không tự thay thế** việc bật `-parameters` cho reflection. Ngược lại, `-parameters` không đảm bảo local variable debug symbols được ghi đầy đủ.
+Enabling debug info **does not substitute** for `-parameters` in reflection. Conversely, `-parameters` does not guarantee full local-variable debug symbols are emitted.
 
-### 8.3. -Werror không tự tạo warning
+### 8.3. `-Werror` does not generate warnings itself
 
-`-Werror` **nâng những warnings thực sự phát sinh** thành compilation failure. Nếu source không có warning nào, `-Werror` không nhất thiết tạo output riêng. Lệnh này hữu ích cho CI sau khi đội ngũ có chính sách warning và đã làm sạch phần lớn cảnh báo.
+`-Werror` **promotes warnings that actually occur** into compilation failures. If sources produce zero warnings, `-Werror` produces no extra output. It is useful in CI once a team has a warning policy and has cleaned up existing warnings.
 
-## 9. Cấu hình toàn bộ tasks hay chỉ một task?
+## 9. Configuring all tasks vs. a single task
 
-### 9.1. Áp cho mọi JavaCompile task
+### 9.1. Applying to all `JavaCompile` tasks
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -583,9 +583,9 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-`configureEach` hỗ trợ **configuration avoidance**. Nó áp cho `compileJava`, `compileTestJava` và những task JavaCompile được đăng ký thêm trong cùng project.
+`configureEach` supports **configuration avoidance**. It applies to `compileJava`, `compileTestJava`, and any additional `JavaCompile` tasks registered in the same project.
 
-### 9.2. Chỉ production compile
+### 9.2. Production compile only
 
 ~~~kotlin
 tasks.named<JavaCompile>("compileJava") {
@@ -593,9 +593,9 @@ tasks.named<JavaCompile>("compileJava") {
 }
 ~~~
 
-Chỉ task `compileJava` nhận flag. Đây là lựa chọn khi test Java compilation có policy khác.
+Only `compileJava` receives the flag. Choose this when test compilation has a different policy.
 
-### 9.3. Chỉ compile tests
+### 9.3. Test compile only
 
 ~~~kotlin
 tasks.named<JavaCompile>("compileTestJava") {
@@ -603,13 +603,13 @@ tasks.named<JavaCompile>("compileTestJava") {
 }
 ~~~
 
-Không ảnh hưởng compiler args của `compileJava`.
+Does not affect compiler args of `compileJava`.
 
-### 9.4. Cần chú ý custom source sets
+### 9.4. Watch out for custom source sets
 
-Nếu một plugin tạo `compileIntegrationTestJava` hoặc task tương tự, chỉ chỉnh `compileJava` không đủ. Có thể dùng `withType<JavaCompile>().configureEach` để áp chính sách chung, sau đó cấu hình ngoại lệ bằng task name khi có lý do rõ.
+If a plugin creates `compileIntegrationTestJava` or similar tasks, configuring only `compileJava` is not enough. You can use `withType<JavaCompile>().configureEach` for shared policy, then configure exceptions by task name where justified.
 
-### 9.5. Không sửa compilerArgs trong doFirst
+### 9.5. Do not mutate `compilerArgs` inside `doFirst`
 
 Anti-pattern:
 
@@ -621,11 +621,11 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-`doFirst` được gọi trong execution phase. Việc mutate input của compiler sát lúc task chạy có thể xung đột với cách Gradle snapshot inputs/build cache. **Cấu hình flags trước execution phase** hoặc dùng `compilerArgumentProviders` nếu flags động.
+`doFirst` runs during the execution phase. Mutating compiler inputs right as the task executes conflicts with how Gradle snapshots inputs and manages the build cache. **Configure flags before execution phase**, or use `compilerArgumentProviders` for dynamic flags.
 
-## 10. Bài thử riêng: warnings và -Werror
+## 10. Separate experiment: warnings and `-Werror`
 
-Bài thực hành chính không có deprecated API/unchecked cast nên có thể không in warning mặc dù `-Xlint` đã bật. Ta bổ sung một warning có chủ đích.
+The main lab has no deprecated APIs or unchecked casts, so it may print no warnings even with `-Xlint` enabled. Let's add an intentional warning.
 
 **src/main/java/demo/Legacy.java**
 
@@ -658,15 +658,15 @@ public final class WarningDemo {
 }
 ~~~
 
-`WarningDemo` gọi một method `@Deprecated`. Với `-Xlint:deprecation`, javac có thể báo vị trí gọi `Legacy.oldMessage()`.
+`WarningDemo` calls a `@Deprecated` method. With `-Xlint:deprecation`, `javac` can report the call site of `Legacy.oldMessage()`.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew clean compileJava --console=plain
 ~~~
 
-Nếu muốn chứng minh `-Werror`, thêm tạm:
+To demonstrate `-Werror`, temporarily add:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -674,19 +674,19 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Rồi chạy lại:
+Then re-run:
 
 ~~~bash
 ./gradlew clean compileJava --console=plain
 ~~~
 
-Compiler có warning deprecation và `-Werror` có thể kết thúc compilation bằng failure. **Văn bản diagnostic, line number và formatting phụ thuộc JDK**, không có stdout chung cố định cần sao chép.
+The compiler with a deprecation warning and `-Werror` terminates compilation with failure. **Diagnostic text, line numbers, and formatting depend on the JDK**, so there is no fixed cross-JDK stdout to copy verbatim.
 
-Sau thử nghiệm, bỏ `-Werror` và hai source files gây warning nếu muốn project demo ban đầu lại chạy sạch.
+After the experiment, remove `-Werror` and the two warning-triggering source files to return the initial demo project to a clean build.
 
-### 10.1. Chỉ bật warnings-as-errors qua property
+### 10.1. Enabling warnings-as-errors only via a property
 
-Một tùy chọn bổ sung vào build.gradle.kts:
+An optional addition to `build.gradle.kts`:
 
 ~~~kotlin
 val strictWarnings = providers.gradleProperty("strictWarnings")
@@ -700,45 +700,45 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew -PstrictWarnings=true clean compileJava
 ~~~
 
-`strictWarnings` là **property không nhạy cảm** điều khiển build policy. Không dùng `-P` để đưa mật khẩu/token vào command line. Trong tổ chức lớn, có thể dùng convention plugin để CI/local đồng bộ chính sách.
+`strictWarnings` is a **non-sensitive property** controlling build policy. Never pass passwords/tokens via `-P` on the command line. In larger organizations, a convention plugin can keep policies consistent across CI and local builds.
 
-## 11. Compiler flags khác JVM flags
+## 11. Compiler flags vs. JVM flags
 
-Một project Gradle Java có ít nhất ba JVM context:
+A Gradle Java project involves at least three JVM contexts:
 
-1. **Gradle Daemon JVM** đang chạy build engine.
-2. **Compiler JVM/JDK** đang cung cấp javac (có thể dùng Compiler API/fork).
-3. **Application/Test JVM** đang thực thi code sau compile.
+1. **Gradle Daemon JVM** running the build engine.
+2. **Compiler JVM/JDK** providing `javac` (via Compiler API or forked process).
+3. **Application/Test JVM** executing compiled code.
 
-| Muốn cấu hình | Chỗ phù hợp |
+| What to configure | Right place |
 | --- | --- |
-| JDK chạy Gradle | Gradle daemon criteria / JAVA_HOME tùy setup |
+| JDK running Gradle | Gradle daemon criteria / `JAVA_HOME` depending on setup |
 | JDK compiler | Java toolchain / `JavaCompile.javaCompiler` |
-| Charset source | `JavaCompile.options.encoding` |
-| Javac flags | `JavaCompile.options.compilerArgs` |
+| Source charset | `JavaCompile.options.encoding` |
+| `javac` flags | `JavaCompile.options.compilerArgs` |
 | Bytecode/API target | `JavaCompile.options.release` |
-| RAM của Daemon | `org.gradle.jvmargs` |
-| RAM của compiler fork | `JavaCompile.options.forkOptions` |
-| Java system property của test | `Test.jvmArgs` |
-| Java system property của app run | `JavaExec.jvmArgs` |
+| Daemon RAM | `org.gradle.jvmargs` |
+| Compiler fork RAM | `JavaCompile.options.forkOptions` |
+| Test Java system properties | `Test.jvmArgs` |
+| App run Java system properties | `JavaExec.jvmArgs` |
 
-Ví dụ RAM Gradle Daemon trong `gradle.properties`:
+Example Gradle Daemon RAM in `gradle.properties`:
 
 ~~~properties
 org.gradle.jvmargs=-Xmx2g
 ~~~
 
-Không phải một cách tăng RAM trực tiếp cho compiler process độc lập hoặc chương trình Java khi chạy.
+This is not a way to directly increase memory for a standalone compiler process or the running Java application.
 
-### 11.1. Fork compiler
+### 11.1. Forking the compiler
 
-Trong một project có JavaCompile tasks:
+In a project with `JavaCompile` tasks:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -747,9 +747,9 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Đây là **mẫu tùy chọn**, không cần cho project demo chính. `isFork=true` yêu cầu compiler chạy bằng cơ chế fork theo Gradle, nhưng **không nhất thiết tạo một process mới cho mỗi task**.
+This is an **optional pattern**, not required for the main demo. `isFork=true` tells Gradle to run the compiler in a forked mechanism, though **not necessarily spawning a brand-new process per task**.
 
-Cấu hình fork có thể tăng isolation hoặc giúp xử lý memory/performance đặc biệt, nhưng cũng tăng overhead. Chỉ thay khi đã đo lường vấn đề.
+Forking can increase isolation or help handle special memory/performance needs, at the cost of extra overhead. Change it only after measuring an actual problem.
 
 ### 11.2. Test JVM args
 
@@ -759,9 +759,9 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-Lệnh này truyền system property cho **test JVM**, không làm javac bật `-parameters`.
+This passes a system property to the **test JVM**; it does not enable `-parameters` on `javac`.
 
-### 11.3. JavaExec runtime args
+### 11.3. `JavaExec` runtime args
 
 ~~~kotlin
 tasks.withType<JavaExec>().configureEach {
@@ -769,19 +769,19 @@ tasks.withType<JavaExec>().configureEach {
 }
 ~~~
 
-Mảnh này ảnh hưởng JavaExec tasks như `run` của application plugin, không thay compiler flags hoặc source encoding.
+This affects `JavaExec` tasks such as the `application` plugin's `run`, without changing compiler flags or source encoding.
 
-Không đưa `-Xmx1g` vào `options.compilerArgs` rồi mong nó là JVM memory argument; dùng đúng context.
+Do not put `-Xmx1g` inside `options.compilerArgs` expecting it to act as a JVM memory argument; use the right context.
 
-## 12. compilerArgumentProviders cho flags động
+## 12. `compilerArgumentProviders` for dynamic flags
 
-`options.compilerArgs` phù hợp cho đối số **cố định**. Nếu một custom plugin cần sinh flags từ Gradle properties/file inputs một cách lazy, có thể dùng `CommandLineArgumentProvider`.
+`options.compilerArgs` works well for **static** arguments. If a custom plugin needs to generate flags lazily from Gradle properties or file inputs, use `CommandLineArgumentProvider`.
 
-Gradle dùng các annotations như `@Input`, `@InputFile`, `@Classpath` và `@PathSensitive` để hiểu đâu là đầu vào quyết định command-line arguments. Điều này có thể quan trọng cho incremental compile, build cache và reproducibility.
+Gradle uses annotations like `@Input`, `@InputFile`, `@Classpath`, and `@PathSensitive` to understand which inputs determine the command-line arguments. This matters for incremental compilation, build caching, and reproducibility.
 
-### 12.1. Một ví dụ Kotlin DSL với Boolean input
+### 12.1. A Kotlin DSL example with a Boolean input
 
-Đây là **mẫu build.gradle.kts riêng**, minh họa sử dụng `compilerArgumentProviders`. Nó không thay file `application` của project demo chính.
+This is a **separate `build.gradle.kts` example** illustrating `compilerArgumentProviders`. It does not replace the `application` script of the main demo project.
 
 ~~~kotlin
 import org.gradle.api.provider.Property
@@ -822,39 +822,39 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 ./gradlew -PjavacLint=true compileJava
 ~~~
 
-provider trả danh sách gồm `-Xlint:deprecation`. Với:
+the provider returns a list containing `-Xlint:deprecation`. With:
 
 ~~~bash
 ./gradlew -PjavacLint=false compileJava
 ~~~
 
-provider trả danh sách rỗng. Bản thân hai lệnh có thể không in gì nếu không có warning và task không cần chạy.
+the provider returns an empty list. Both commands may print nothing if there are no warnings and the task does not need to run.
 
-### 12.2. Vì sao cần @Input?
+### 12.2. Why is `@Input` needed?
 
-`enabled` là quyết định xem một flag có được truyền cho javac hay không. Đánh dấu `@Input` giúp Gradle xem thay đổi này là một task input có liên quan.
+`enabled` determines whether a flag is passed to `javac`. Annotating it with `@Input` tells Gradle to treat changes to this value as a relevant task input.
 
-Nếu provider đọc **nội dung một file**, chỉ đánh dấu một string đường dẫn là `@Input` có thể không đủ: nội dung file đổi nhưng path vẫn như cũ. Hãy dùng `@InputFile` và `@PathSensitive`, hoặc `@Classpath` cho JAR classpath, theo đúng nghĩa của input.
+If a provider reads **a file's contents**, annotating just a path string with `@Input` is insufficient: the file content could change while the path stays the same. Use `@InputFile` and `@PathSensitive`, or `@Classpath` for JAR classpaths, matching the semantics of the input.
 
-Đừng sử dụng `asArguments()` để download tài nguyên, sinh file, in secrets hoặc tự đọc environment không được khai báo. Hàm này nên trả đối số từ những inputs đã định nghĩa.
+Do not use `asArguments()` to download resources, write files, print secrets, or read undeclared environment variables. It should purely compute arguments from declared inputs.
 
-### 12.3. Khi không cần provider
+### 12.3. When a provider is unnecessary
 
-Với `-parameters`, `-Xlint:unchecked` và `-Werror` tĩnh, dùng `options.compilerArgs.add(...)` là đủ và đơn giản hơn. `CommandLineArgumentProvider` không phải nghĩa vụ cho mọi project, mà là công cụ nâng cao khi build logic có flags động hoặc cần chia sẻ trong plugin.
+For static `-parameters`, `-Xlint:unchecked`, and `-Werror`, `options.compilerArgs.add(...)` is sufficient and simpler. `CommandLineArgumentProvider` is not mandatory for every project, but rather an advanced tool when build logic requires dynamic flags or plugin reuse.
 
-## 13. Annotation processing và compiler arguments
+## 13. Annotation processing and compiler arguments
 
-Java annotation processors chạy trong quá trình compile để phân tích annotations/sinh code. Ví dụ quen thuộc: Lombok, MapStruct, AutoValue hoặc Dagger.
+Java annotation processors run during compilation to analyze annotations and generate code. Familiar examples: Lombok, MapStruct, AutoValue, or Dagger.
 
-### 13.1. Khai báo processor trên đúng classpath
+### 13.1. Declaring processors on the proper classpath
 
-Ví dụ mảnh cấu hình khi dự án thực sự dùng Lombok:
+Example snippet when a project actually uses Lombok:
 
 ~~~kotlin
 repositories {
@@ -870,16 +870,16 @@ dependencies {
 }
 ~~~
 
-Đây là **mẫu bổ sung**, không cần cho Greeter/Main; version chỉ minh họa, cần chọn bản tương thích với JDK và các plugins của dự án thực tế.
+This is an **optional snippet**, not needed for `Greeter`/`Main`; versions are illustrative and must match your project's JDK and plugins.
 
-- `compileOnly`: cung cấp annotation types ở compile classpath, không tự đưa library vào runtime.
-- `annotationProcessor`: đưa processor lên **processor path** để javac tìm/chạy.
-- `testAnnotationProcessor`: tương tự cho test source.
-- `options.annotationProcessorPath` là JavaCompile property liên quan; Java plugin thiết lập dựa trên configurations tương ứng.
+- `compileOnly`: provides annotation types on the compile classpath without leaking the library into runtime.
+- `annotationProcessor`: places the processor on the **processor path** for `javac` to discover and run.
+- `testAnnotationProcessor`: equivalent for test sources.
+- `options.annotationProcessorPath` is the corresponding `JavaCompile` property, wired by the Java plugin from these configurations.
 
-### 13.2. Flag -Akey=value
+### 13.2. `-Akey=value` flag
 
-Một processor có thể nhận options riêng, ví dụ:
+A processor can accept custom options, for example:
 
 ~~~kotlin
 tasks.named<JavaCompile>("compileJava") {
@@ -887,9 +887,9 @@ tasks.named<JavaCompile>("compileJava") {
 }
 ~~~
 
-`customMode` chỉ là **tên minh họa**; muốn hoạt động, processor thực tế phải hỗ trợ key đó. Nếu processor không xử lý option, javac có thể báo warning hoặc bỏ qua theo behavior tương ứng. Đọc tài liệu annotation processor trước khi cấu hình.
+`customMode` is an **illustrative key**; to have effect, an actual processor must support it. If no processor handles the option, `javac` may emit a warning or ignore it depending on behavior. Consult the annotation processor's docs before configuring.
 
-### 13.3. -proc:none
+### 13.3. `-proc:none`
 
 ~~~kotlin
 tasks.named<JavaCompile>("compileJava") {
@@ -897,19 +897,19 @@ tasks.named<JavaCompile>("compileJava") {
 }
 ~~~
 
-Đây là lệnh **tắt annotation processing**, không phải optimization luôn an toàn. Nếu code cần generated classes, build sẽ thất bại vì output không được tạo. Chỉ dùng cho chẩn đoán hoặc khi chủ động không sử dụng processors.
+This **disables annotation processing**; it is not an always-safe optimization. If the codebase depends on generated classes, the build will fail because outputs are never created. Use only for diagnostics or when intentionally running without processors.
 
-### 13.4. Không tự tạo output bằng -s
+### 13.4. Do not override output manually with `-s`
 
-`JavaCompile.options.generatedSourceOutputDirectory` cho Gradle biết thư mục output của generated Java sources. Truyền `-s` thủ công qua compilerArgs có thể làm output nằm ngoài nơi Gradle theo dõi, dẫn đến lỗi incremental/build cache hoặc đụng file do task khác quản lý.
+`JavaCompile.options.generatedSourceOutputDirectory` tells Gradle where generated Java sources are written. Passing `-s` manually via `compilerArgs` can send outputs outside Gradle's tracked location, breaking incremental compilation/build caching or colliding with files managed by another task.
 
-Khi cần tùy biến, dùng typed property tương ứng và một thư mục build dành riêng cho task.
+When customization is needed, use the typed property and a dedicated build directory for the task.
 
-## 14. Preview features yêu cầu compile và runtime flags
+## 14. Preview features require both compile and runtime flags
 
-Java preview features chỉ dành cho **release hiện hành của compiler được dùng**. Để thử preview feature trên JDK 17, dự án phải dùng toolchain JDK 17 và cấu hình cả compiler lẫn JVM runtime.
+Java preview features apply only to **the exact compiler release being used**. To try preview features on JDK 17, the project must use a JDK 17 toolchain and configure both the compiler and JVM runtime.
 
-Mảnh bổ sung cho project có Java plugin:
+Addition for a project with the Java plugin:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -926,20 +926,20 @@ tasks.withType<JavaExec>().configureEach {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- Compile cần javac `--enable-preview`.
-- Test JVM cần runtime `--enable-preview` nếu chạy preview bytecode.
-- App chạy bằng JavaExec cũng cần flag.
-- `java -cp ...` hoặc `java -jar ...` bên ngoài Gradle phải nhận flag tương ứng khi cần.
+- Compilation needs `javac --enable-preview`.
+- The test JVM needs `--enable-preview` at runtime if running preview bytecode.
+- Apps launched via `JavaExec` also need the flag.
+- `java -cp ...` or `java -jar ...` outside Gradle must pass the flag when needed.
 
-**Project demo ở mục 4 không dùng preview**, vì vậy không thêm đoạn trên khi chỉ muốn kiểm tra encoding hoặc reflection.
+**The demo project in section 4 does not use preview features**, so do not add this block when testing encoding or reflection.
 
-Nếu toolchain là JDK 21 nhưng bạn đặt `options.release.set(17)`, không được bật preview theo cách nghĩ “dùng preview của Java 17”; javac chỉ hỗ trợ preview của release compiler phù hợp. Preview không phải cơ chế giữ ứng dụng tương thích JVM cũ.
+If your toolchain is JDK 21 while setting `options.release.set(17)`, you cannot enable preview thinking "use Java 17 preview"; `javac` supports preview features only for the matching compiler release. Preview features are not a mechanism for keeping apps compatible with older JVMs.
 
-## 15. Groovy DSL tương đương
+## 15. Groovy DSL equivalent
 
-Nếu project dùng `build.gradle` Groovy DSL, cấu hình tương đương bài thực hành chính:
+If the project uses Groovy DSL `build.gradle`, the equivalent to the main lab is:
 
 ~~~groovy
 import org.gradle.api.tasks.compile.JavaCompile
@@ -969,47 +969,47 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Với cùng `demo.Greeter` và `demo.Main`, lệnh:
+With the same `demo.Greeter` and `demo.Main`, the command:
 
 ~~~bash
 ./gradlew --quiet clean run
 ~~~
 
-in ba dòng stdout ở mục 4.
+prints the three stdout lines from section 4.
 
-Đừng đặt cả hai file `build.gradle` và `build.gradle.kts` với cấu hình cùng mục đích rồi mong Gradle tự kết hợp chúng; một project nên theo DSL và convention đã được chọn.
+Do not place both `build.gradle` and `build.gradle.kts` with duplicate purpose expecting Gradle to merge them; a project should follow one chosen DSL and convention.
 
-## 16. Incremental compilation, task inputs và build cache
+## 16. Incremental compilation, task inputs, and build cache
 
-Trong Gradle hiện đại, JavaCompile thường hỗ trợ incremental compilation:
+In modern Gradle, `JavaCompile` supports incremental compilation:
 
-- Không đổi source/classpath/compiler flags → task có thể `UP-TO-DATE`.
-- Cùng input và cache key phù hợp → có thể `FROM-CACHE` nếu build cache dùng được.
-- Không có Java source → task có thể `NO-SOURCE`.
-- Source file hoặc ABI/classpath thay đổi → Gradle đánh giá lại các compilation units cần chạy.
-- Flags như `-parameters` hoặc `options.encoding` đổi → compilation output có thể khác, nên cần được tính vào task inputs.
+- Unchanged sources/classpath/compiler flags → task can be `UP-TO-DATE`.
+- Matching inputs and cache key → can be `FROM-CACHE` if build cache is active.
+- No Java sources → task can be `NO-SOURCE`.
+- Changed source files or ABI/classpath → Gradle re-evaluates which compilation units must run.
+- Changed flags such as `-parameters` or `options.encoding` → compilation output can differ, so they must be tracked as task inputs.
 
-Ví dụ bật/bỏ `-parameters` làm `.class` của method `greet` khác ở metadata. Nếu Gradle không biết flag đổi thì cache có nguy cơ phục hồi output sai. Đây là lý do nên dùng DSL properties và providers có annotated inputs thay vì đọc file/env tùy tiện trong task action.
+For instance, toggling `-parameters` alters `.class` metadata for `greet`. If Gradle did not know the flag changed, the cache could restore wrong outputs. That is why you should use DSL properties and providers with annotated inputs rather than reading arbitrary files/env vars inside a task action.
 
-### 16.1. Annotation processors có thể ảnh hưởng hiệu suất
+### 16.1. Annotation processors can impact performance
 
-Một processor không hỗ trợ incremental annotation processing hoặc được cấu hình sai path có thể khiến Gradle compile rộng hơn cần thiết. Khai báo processor đúng `annotationProcessor`, dùng phiên bản tương thích và để Gradle quản lý generated output.
+A processor that does not support incremental annotation processing or is configured on the wrong path can force Gradle to recompile more broadly than needed. Declare processors properly in `annotationProcessor`, use compatible versions, and let Gradle manage generated outputs.
 
-Không mặc định tắt incremental compilation để tránh một lỗi không xác định. Trước tiên kiểm tra source set, processor log, compiler options và task execution reasons.
+Do not turn off incremental compilation by default to work around an unidentified bug. Inspect source sets, processor logs, compiler options, and task execution reasons first.
 
-### 16.2. Không đồng nhất UP-TO-DATE với compiler chưa nhận flags
+### 16.2. Do not confuse `UP-TO-DATE` with ignored flags
 
-Nếu Gradle báo `:compileJava UP-TO-DATE`, javac action không chạy trong lần đó, nên bạn không thấy warnings. Khi muốn chứng minh warnings cho một fixture, có thể chạy:
+If Gradle reports `:compileJava UP-TO-DATE`, the `javac` action did not execute in that run, so you will not see warnings printed. To verify warnings on a fixture, run:
 
 ~~~bash
 ./gradlew clean compileJava --console=plain
 ~~~
 
-Đối với build thường ngày, không cần `clean` mọi lần; Gradle đã có input tracking. Dùng `clean` phục vụ chẩn đoán để loại bỏ output cũ.
+For daily builds, you do not need `clean` every time; Gradle tracks inputs. Use `clean` for diagnostics to discard previous outputs.
 
-## 17. Gỡ lỗi và kiểm tra compiler thực tế
+## 17. Debugging and inspecting actual compiler behavior
 
-### 17.1. Các lệnh cơ bản
+### 17.1. Core commands
 
 ~~~bash
 ./gradlew --version
@@ -1029,71 +1029,71 @@ Windows PowerShell:
 .\gradlew.bat test --console=plain
 ~~~
 
-`./gradlew --version` báo JVM/Gradle đang chạy, **không nhất thiết là JDK mà JavaCompile chọn bằng toolchain**. `javaToolchains` giúp liệt kê JDK installations Gradle nhìn thấy. `--info` cho thêm diagnostics về task/compilation, nhưng không có bảo đảm mọi phiên bản Gradle đều in nguyên một command line `javac` dễ copy.
+`./gradlew --version` prints the JVM/Gradle running the build, **not necessarily the JDK selected by `JavaCompile` via toolchain**. `javaToolchains` lists JDK installations discovered by Gradle. `--info` provides extra task/compilation diagnostics, though there is no guarantee every Gradle version prints a ready-to-copy `javac` command line verbatim.
 
-### 17.2. Kiểm tra classfile
+### 17.2. Inspecting classfiles
 
 ~~~bash
 javap -v build/classes/java/main/demo/Greeter.class
 ~~~
 
-Tìm:
+Look for:
 
-- `major version: 61` nếu class targeting Java 17.
-- `MethodParameters` có tên `name` nếu `-parameters` đã được áp.
-- Constant pool/bytecode phù hợp, nhưng không cần snapshot toàn bộ output.
+- `major version: 61` if targeting Java 17.
+- `MethodParameters` containing `name` if `-parameters` was applied.
+- Matching constant pool/bytecode, without snapshotting the entire output.
 
-### 17.3. Kiểm tra Java source bytes
+### 17.3. Inspecting Java source bytes
 
-Nếu code có tiếng Việt và một máy compile lỗi:
+If code contains Vietnamese text and compilation fails on one machine:
 
-1. Kiểm tra editor đang lưu file `.java` bằng charset nào.
-2. Kiểm tra JavaCompile `options.encoding`.
-3. Xác định compiler toolchain và Gradle version.
-4. Nếu compile thành công nhưng console sai dấu, xem encoding terminal/output stream riêng.
-5. Không sửa source literal thành ASCII escape một cách vội vàng khi vấn đề nằm ở console.
+1. Check which charset the editor is saving `.java` files with.
+2. Check `JavaCompile` `options.encoding`.
+3. Identify the compiler toolchain and Gradle version.
+4. If compilation passes yet console output scrambles accents, inspect terminal/output stream encoding separately.
+5. Do not hastily rewrite source literals into ASCII escapes when the issue lies in the console.
 
-### 17.4. Tách runtime và compile problems
+### 17.4. Separating runtime from compile issues
 
-`NoClassDefFoundError` hoặc `NoSuchMethodError` sau khi compile thành công thường liên quan runtime classpath/API compatibility, không nhất thiết do compilerArgs. Trước khi đổi flags, dùng:
+`NoClassDefFoundError` or `NoSuchMethodError` after a successful compile usually points to runtime classpath/API compatibility issues rather than `compilerArgs`. Before tweaking flags, run:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency your-module --configuration runtimeClasspath
 ~~~
 
-Mảnh lệnh này chỉ có ý nghĩa nếu project có Java runtimeClasspath configuration và một module thực để thay `your-module`.
+This command snippet applies only if the project has a Java `runtimeClasspath` configuration and a real module replacing `your-module`.
 
-## 18. Bảng lỗi thường gặp
+## 18. Common errors table
 
-| Triệu chứng | Nguyên nhân | Hướng sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `unmappable character` | File không có encoding mà compiler dùng | Chuyển file sang UTF-8, đặt `options.encoding` |
-| Tiếng Việt in thành ký tự lạ | Console charset hoặc source encoding sai | Phân biệt bytes source và console output |
-| Reflection cho `arg0` | Không có `-parameters` khi compile | Cấu hình đúng task và clean compile |
-| `namePresent=false` | Bytecode thiếu `MethodParameters` | Dùng javap và xác minh flags |
-| `invalid flag` | Gộp flags hoặc unsupported JDK option | Mỗi token riêng, xem `javac -X` |
-| Compiler không hỗ trợ release | Toolchain quá cũ | Dùng JDK compiler hỗ trợ target |
-| Dùng API JDK mới nhưng muốn chạy JVM cũ | Chỉ đặt targetCompatibility | Dùng `options.release` phù hợp |
-| Warning không hiện | Không có code gây warning hoặc task UP-TO-DATE | Dùng warning fixture/clean để thử |
-| CI fail do `-Werror` | Warning thực tế bị nâng thành error | Sửa warning hoặc policy hợp lý |
-| Compile test khác main | Chỉ cấu hình `compileJava` | Dùng `withType` nếu muốn đồng bộ |
-| Flags trùng lặp | Plugin khác cũng thêm flags | Rà soát convention plugins/tasks |
-| JVM memory flag ở compilerArgs | Nhầm compiler flags và JVM flags | Dùng forkOptions/Daemon JVM context |
-| Annotation processor không chạy | Sai dependency scope hoặc `-proc:none` | Dùng `annotationProcessor`, bỏ flag khi cần |
-| Generated source bị thiếu | Processor không được chạy/path sai | Kiểm tra processor path/output |
-| Preview code compile nhưng runtime fail | Thiếu `--enable-preview` lúc chạy | Set Test/JavaExec.jvmArgs |
-| Test JVM flags không thay javac behavior | Sai process context | Chỉnh JavaCompile.options |
-| Kotlin source không bị ảnh hưởng | KotlinCompile là task khác | Cấu hình Kotlin compilerOptions |
-| Compiler flags đổi nhưng output vẫn cũ | Đọc nhầm output/cached state | Kiểm tra task graph và class path |
-| Gradle Daemon JDK khác compiler JDK | Toolchain độc lập | Kiểm tra `javaToolchains` |
-| Build chậm sau bật fork | Process overhead | Đo lường và cân nhắc bỏ fork |
-| Output từ annotation processing phá cache | Inputs/outputs không được khai báo | Dùng providers/typed output và processor đúng |
-| `--debug` in nhiều thông tin nhạy cảm | Log chứa path/classpath/options | Hạn chế log, không đưa secrets vào flags |
+| `unmappable character` | File encoding mismatches compiler encoding | Convert file to UTF-8, set `options.encoding` |
+| Vietnamese prints as garbled characters | Wrong console charset or source encoding | Distinguish source bytes from console output |
+| Reflection returns `arg0` | Compiled without `-parameters` | Configure the right task and clean compile |
+| `namePresent=false` | Bytecode lacks `MethodParameters` | Inspect with `javap` and verify flags |
+| `invalid flag` | Merged flags in one string or unsupported JDK option | Separate tokens; check `javac -X` |
+| Compiler does not support release | Toolchain too old | Use a JDK compiler supporting the target |
+| Newer JDK API used yet targeting older JVM | Set only `targetCompatibility` | Use `options.release` appropriately |
+| Warnings do not appear | No warning-producing code or task is `UP-TO-DATE` | Use a warning fixture / `clean` to test |
+| CI fails due to `-Werror` | Actual warning promoted to error | Fix the warning or adjust policy |
+| Test compilation differs from main | Configured only `compileJava` | Use `withType` to align |
+| Duplicate flags | Another plugin also adds flags | Audit convention plugins/tasks |
+| JVM memory flag in `compilerArgs` | Confused compiler flags with JVM flags | Use `forkOptions`/Daemon JVM context |
+| Annotation processor does not run | Wrong dependency scope or `-proc:none` | Use `annotationProcessor`, remove flag if needed |
+| Generated sources missing | Processor skipped or wrong path | Check processor path/output |
+| Preview code compiles yet fails at runtime | Missing `--enable-preview` at runtime | Set `Test`/`JavaExec.jvmArgs` |
+| Test JVM flags do not alter `javac` behavior | Wrong process context | Configure `JavaCompile.options` |
+| Kotlin sources unaffected | `KotlinCompile` is a separate task | Configure Kotlin `compilerOptions` |
+| Compiler flags changed yet output looks stale | Reading wrong output or cached state | Check task graph and class paths |
+| Gradle Daemon JDK differs from compiler JDK | Independent toolchain | Check `javaToolchains` |
+| Build slowed down after enabling fork | Process overhead | Measure and consider disabling fork |
+| Annotation processing output breaks cache | Undeclared inputs/outputs | Use providers/typed outputs and proper processors |
+| `--debug` prints sensitive info | Logs contain paths/classpaths/options | Restrict logs; never put secrets in flags |
 
-## 19. Bài tập tự kiểm tra có đáp án
+## 19. Self-check exercises with answers
 
-**Câu 1.** Đặt UTF-8 cho tất cả JavaCompile tasks bằng Kotlin DSL.
+**Question 1.** Set UTF-8 for all `JavaCompile` tasks in Kotlin DSL.
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -1101,17 +1101,17 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-**Câu 2.** Framework cần method parameter name qua reflection; cần flag nào?
+**Question 2.** A framework needs method parameter names via reflection; which flag is needed?
 
-**Đáp án:** `-parameters` trong JavaCompile `options.compilerArgs`. Kiểm tra `Parameter.isNamePresent()` thay vì chỉ nhìn tên tham số ở source.
+**Answer:** `-parameters` in `JavaCompile` `options.compilerArgs`. Verify `Parameter.isNamePresent()` instead of looking only at source parameter names.
 
-**Câu 3.** Đã đặt `-parameters` nhưng vẫn thấy `arg0`, vì sao?
+**Question 3.** `-parameters` is set, yet `arg0` still appears—why?
 
-**Đáp án:** Có thể task tạo `.class` không nhận flag, compile chưa chạy lại hoặc bạn đang đọc một artifact cũ. Clean compile và dùng `javap -v` tìm `MethodParameters`.
+**Answer:** The task producing the `.class` file might not have received the flag, compilation didn't re-run, or you are inspecting a stale artifact. Clean compile and inspect `MethodParameters` with `javap -v`.
 
-**Câu 4.** Muốn compile bằng JDK 21 nhưng tạo bytecode chỉ dùng APIs Java 17?
+**Question 4.** Want to compile with JDK 21 while emitting bytecode restricted to Java 17 APIs?
 
-**Đáp án:**
+**Answer:**
 
 ~~~kotlin
 java {
@@ -1124,94 +1124,94 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-**Câu 5.** Vì sao targetCompatibility không thay thế hoàn toàn --release?
+**Question 5.** Why doesn't `targetCompatibility` fully replace `--release`?
 
-**Đáp án:** Target compatibility chọn classfile target nhưng không ràng buộc JDK API được phép tham chiếu bằng độ mạnh của `--release`.
+**Answer:** Target compatibility sets the classfile target version without constraining allowed JDK APIs as strictly as `--release`.
 
-**Câu 6.** `options.compilerArgs.add("-parameters -Xlint:all")` đúng chưa?
+**Question 6.** Is `options.compilerArgs.add("-parameters -Xlint:all")` correct?
 
-**Đáp án:** Không. Đây là một string duy nhất. Dùng `addAll(listOf("-parameters", "-Xlint:all"))`.
+**Answer:** No. That is a single string. Use `addAll(listOf("-parameters", "-Xlint:all"))`.
 
-**Câu 7.** `-Werror` có tự sửa deprecation không?
+**Question 7.** Does `-Werror` automatically fix deprecations?
 
-**Đáp án:** Không. Nó khiến compile fail khi warnings tồn tại; code hoặc chính sách warnings phải được xử lý riêng.
+**Answer:** No. It fails compilation when warnings exist; the code or warning policy must be addressed separately.
 
-**Câu 8.** `org.gradle.jvmargs=-Xmx2g` có đặt RAM của app chạy bằng JavaExec không?
+**Question 8.** Does `org.gradle.jvmargs=-Xmx2g` set the RAM for an app started with `JavaExec`?
 
-**Đáp án:** Không. Nó điều chỉnh Gradle JVM process; app JVM/JavaExec có cấu hình riêng.
+**Answer:** No. It configures the Gradle JVM process; app/`JavaExec` JVMs have separate settings.
 
-**Câu 9.** `options.encoding` có buộc IDE save source thành UTF-8 không?
+**Question 9.** Does `options.encoding` force IDEs to save sources as UTF-8?
 
-**Đáp án:** Không. Nó chỉ bảo javac cách giải mã file. Để editor lưu bytes đúng, dùng setting IDE/EditorConfig và chuyển mã file nếu cần.
+**Answer:** No. It only tells `javac` how to decode files. Use IDE/EditorConfig settings and re-encode files if needed.
 
-**Câu 10.** Một annotation processor có được thêm chỉ bằng `implementation(...)` không?
+**Question 10.** Can an annotation processor be added solely with `implementation(...)`?
 
-**Đáp án:** Với Gradle Java hiện đại, khai báo processor rõ bằng `annotationProcessor(...)`; annotation types có thể cần compileOnly/implementation tùy library.
+**Answer:** In modern Gradle Java, declare processors explicitly via `annotationProcessor(...)`; annotation types may need `compileOnly`/`implementation` depending on the library.
 
-**Câu 11.** Dùng `-proc:none` có thể gây lỗi gì?
+**Question 11.** What error can `-proc:none` cause?
 
-**Đáp án:** Generated classes không được sinh nếu project phụ thuộc vào annotation processing, khiến compile fail.
+**Answer:** Generated classes are not produced if the project relies on annotation processing, causing compilation to fail.
 
-**Câu 12.** Khi nào sử dụng `compilerArgumentProviders`?
+**Question 12.** When should `compilerArgumentProviders` be used?
 
-**Đáp án:** Khi compiler args được tạo từ inputs động và cần Gradle theo dõi chính xác; khai báo các properties ảnh hưởng flags bằng `@Input`, `@InputFile` hoặc loại annotation thích hợp.
+**Answer:** When compiler args are generated from dynamic inputs and Gradle needs to track them accurately; annotate properties affecting flags with `@Input`, `@InputFile`, or the appropriate input annotation.
 
-**Câu 13.** Preview features chỉ cần `options.compilerArgs.add("--enable-preview")` là đủ?
+**Question 13.** For preview features, is `options.compilerArgs.add("--enable-preview")` alone enough?
 
-**Đáp án:** Chưa. JVM chạy application/test cũng cần `--enable-preview` tương ứng và JDK/release phù hợp.
+**Answer:** Not yet. The JVM running the application/tests also needs `--enable-preview` and matching JDK/release settings.
 
-**Câu 14.** Vì sao JavaCompile warning không xuất hiện ở lần build thứ hai?
+**Question 14.** Why don't `JavaCompile` warnings appear on the second build?
 
-**Đáp án:** Task có thể UP-TO-DATE hoặc FROM-CACHE, nên javac action không chạy. Muốn kiểm tra fixture warnings, clean compile.
+**Answer:** The task may be `UP-TO-DATE` or `FROM-CACHE`, so the `javac` action did not run. To inspect fixture warnings, run a clean compile.
 
-**Câu 15.** Nếu build có cả Java và Kotlin source, `withType<JavaCompile>` có điều chỉnh Kotlin compiler không?
+**Question 15.** If a build has both Java and Kotlin sources, does `withType<JavaCompile>` configure the Kotlin compiler?
 
-**Đáp án:** Không, Kotlin compiler tasks có DSL riêng; chỉ Java source được JavaCompile xử lý.
+**Answer:** No, Kotlin compiler tasks have their own DSL; only Java sources are handled by `JavaCompile`.
 
-## 20. Checklist áp dụng trong dự án thật
+## 20. Checklist for real-world projects
 
-1. Dùng Gradle Wrapper của repository và xác định JDK toolchain cần thiết.
-2. Đặt source files `.java` dưới UTF-8 bằng IDE/EditorConfig.
-3. Đặt `options.encoding = "UTF-8"` cho những JavaCompile tasks tương ứng.
-4. Khai báo `options.release` khi cần Java APIs/bytecode target chắc chắn.
-5. Đặt compiler flags qua `options.compilerArgs`, đúng token syntax.
-6. Bật `-parameters` khi cần metadata reflection.
-7. Bật `-Xlint` có mục tiêu và xác định chính sách dùng `-Werror`.
-8. Phân biệt JavaCompile arguments, compiler JVM memory, Gradle Daemon args, Test/JavaExec JVM args.
-9. Khai báo `annotationProcessor` và `testAnnotationProcessor` đúng configuration.
-10. Không tự thay `-d`, `-classpath`, `-s`, `-encoding` hoặc `--release` khi đã có typed Gradle properties.
-11. Với flags động, dùng `compilerArgumentProviders` và input annotations.
-12. Tránh `doFirst` mutation và secrets trong javac command line.
-13. Chạy compile/test trên CI và kiểm tra generated classes hoặc reflection output.
-14. Kiểm tra source encoding và console encoding như hai vấn đề riêng.
-15. Đối chiếu Gradle và `javac` docs đúng phiên bản trước khi dùng flags nâng cao.
+1. Use the repository's Gradle Wrapper and define the required JDK toolchain.
+2. Save `.java` source files in UTF-8 via IDE/EditorConfig.
+3. Set `options.encoding = "UTF-8"` on relevant `JavaCompile` tasks.
+4. Declare `options.release` when strict Java API/bytecode targets are needed.
+5. Pass compiler flags via `options.compilerArgs` with proper token splitting.
+6. Enable `-parameters` when reflection metadata is needed.
+7. Enable targeted `-Xlint` checks and establish a `-Werror` policy.
+8. Keep `JavaCompile` arguments, compiler JVM memory, Gradle Daemon args, and `Test`/`JavaExec` JVM args separate.
+9. Declare `annotationProcessor` and `testAnnotationProcessor` in their proper configurations.
+10. Do not manually override `-d`, `-classpath`, `-s`, `-encoding`, or `--release` when typed Gradle properties exist.
+11. For dynamic flags, use `compilerArgumentProviders` with input annotations.
+12. Avoid `doFirst` mutations and secrets on the `javac` command line.
+13. Run compile/tests in CI and verify generated classes or reflection output.
+14. Treat source encoding and console encoding as two separate concerns.
+15. Consult Gradle and `javac` docs matching your versions before using advanced flags.
 
-**Ghi nhớ:**
+**Key takeaways:**
 
 ~~~text
 options.encoding = "UTF-8"
-    -> Javac đọc file nguồn .java bằng UTF-8
+    -> Javac reads .java source files as UTF-8
 
 options.release.set(17)
-    -> Cú pháp, JDK APIs và classfile target Java 17
+    -> Java 17 syntax, JDK APIs, and classfile target
 
 java.toolchain
-    -> Chọn JDK compiler, không phải danh sách flags
+    -> Selects JDK compiler, not a list of flags
 
 options.compilerArgs.add("-parameters")
-    -> Lưu parameter names cho reflection
+    -> Emits parameter names for reflection
 
 options.compilerArgs.add("-Xlint:deprecation")
-    -> Bật diagnostics cho API deprecated
+    -> Enables diagnostics for deprecated APIs
 
 options.compilerArgumentProviders
-    -> Tạo flags động từ các Gradle inputs đã khai báo
+    -> Generates dynamic flags from declared Gradle inputs
 
-KHÔNG NHẦM:
+DO NOT CONFUSE:
     compilerArgs != Test.jvmArgs != JavaExec.jvmArgs != org.gradle.jvmargs
 ~~~
 
-## 21. Nguồn tài liệu chính thức
+## 21. Official resources
 
 1. Gradle — Building Java & JVM Projects: https://docs.gradle.org/current/userguide/building_java_projects.html
 2. Gradle — Java Toolchains: https://docs.gradle.org/current/userguide/toolchains.html
@@ -1224,4 +1224,4 @@ KHÔNG NHẦM:
 9. Oracle — Java 17 javac command: https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html
 10. OpenJDK — JEP 400 (UTF-8 by Default): https://openjdk.org/jeps/400
 
-Đường dẫn `current` mô tả API Gradle hiện hành; dự án cụ thể có thể dùng một Gradle Wrapper khác. Nên kiểm tra tài liệu đúng bản Wrapper/JDK đang chạy, đặc biệt khi tùy chọn javac, compilerArgumentProviders hoặc hành vi annotation processing thay đổi giữa các bản phát hành.
+`current` URLs describe the current Gradle API; a specific project may use another Gradle Wrapper version. Verify documentation matching your running Wrapper/JDK, especially when `javac` options, `compilerArgumentProviders`, or annotation processing behaviors change across releases.

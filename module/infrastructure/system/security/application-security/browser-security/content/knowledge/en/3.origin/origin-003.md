@@ -1,22 +1,22 @@
-# Same origin: khi nào hai tài nguyên web thuộc cùng một nguồn gốc?
+# Same Origin: When Do Two Web Resources Belong to the Same Origin?
 
-Một ứng dụng web thường gồm trang HTML, JavaScript, API, cookie và tài nguyên được tải từ nhiều địa chỉ. Trình duyệt phải trả lời câu hỏi quan trọng: **mã chạy ở trang A có được đọc dữ liệu hoặc thao tác giao diện của trang B không?** Khái niệm **origin** (nguồn gốc) cung cấp ranh giới để đưa ra phần lớn quyết định đó.
+A web application typically consists of HTML pages, JavaScript, APIs, cookies, and resources loaded from multiple addresses. The browser must answer a critical question: **is code running on page A allowed to read data or manipulate the UI of page B?** The concept of **origin** provides the boundary used to make most of these decisions.
 
-Trong bảo mật ứng dụng web, hiểu chính xác **same origin** (cùng origin) là nền tảng để phân tích Same-Origin Policy (SOP), CORS, hành vi cookie, cách ly iframe và những lớp phòng vệ XSS, CSRF, clickjacking. Bài học dùng ví dụ và thao tác kiểm chứng trong trình duyệt để phân biệt quyền truy cập thực tế với những giả định dễ gây lỗ hổng.
+In web application security, understanding **same origin** accurately is the foundation for analyzing the Same-Origin Policy (SOP), CORS, cookie behavior, iframe isolation, and defensive layers against XSS, CSRF, and clickjacking. This lesson uses examples and browser verification exercises to distinguish actual access rights from assumptions that easily lead to vulnerabilities.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định origin của một URL và kết luận hai URL có **same origin** hay **cross origin**.
-2. Giải thích SOP hạn chế những thao tác nào, những thao tác nào vẫn có thể xảy ra qua ranh giới origin.
-3. Phân biệt `origin`, `site`, `host`, phạm vi cookie và phạm vi lưu trữ của trình duyệt.
-4. Mô tả vai trò của CORS, `postMessage`, CSP, Trusted Types và security headers khi ứng dụng cần tương tác giữa các origin.
-5. Kiểm chứng kết quả bằng DevTools và các thí nghiệm trên môi trường do mình kiểm soát.
+1. Determine the origin of a URL and conclude whether two URLs are **same origin** or **cross origin**.
+2. Explain which operations SOP restricts and which operations can still occur across origin boundaries.
+3. Distinguish between `origin`, `site`, `host`, cookie scope, and browser storage scope.
+4. Describe the roles of CORS, `postMessage`, CSP, Trusted Types, and security headers when an application needs cross-origin interactions.
+5. Verify outcomes using DevTools and experiments in a controlled environment.
 
-## 2. Định nghĩa: origin = scheme + hostname + port
+## 2. Definition: Origin = Scheme + Hostname + Port
 
-Với các URL HTTP(S) thông thường, origin được xác định bởi **bộ ba**:
+For standard HTTP(S) URLs, the origin is defined by a **tuple**:
 
 ```text
 origin = (scheme, hostname, effective port)
@@ -29,28 +29,28 @@ Path: /orders
 Query: ?id=42
 ```
 
-- **Scheme** cho biết giao thức như `http` hoặc `https`; chỉ đổi scheme cũng có thể đổi origin.
-- **Hostname** là tên máy chủ như `app.example.com`; `app.example.com` khác `api.example.com` dù cùng tổ chức hoặc cùng miền cha.
-- **Effective port** là cổng thực sự được dùng. Nếu URL bỏ cổng, trình duyệt dùng cổng mặc định theo scheme: `80` cho HTTP và `443` cho HTTPS.
+- **Scheme** indicates the protocol such as `http` or `https`; changing just the scheme can change the origin.
+- **Hostname** is the server name such as `app.example.com`; `app.example.com` differs from `api.example.com` even within the same organization or parent domain.
+- **Effective port** is the port actually used. If the URL omits a port, the browser uses the default port for the scheme: `80` for HTTP and `443` for HTTPS.
 
-Hai URL được coi là **same origin** khi cả ba thành phần tương ứng bằng nhau. **Đường dẫn, query và fragment không tham gia so sánh origin**. Tên host được chuẩn hóa để so sánh; ví dụ, khác biệt chữ hoa/chữ thường trong hostname không tạo origin mới.
+Two URLs are considered **same origin** when all three corresponding components are equal. **Paths, queries, and fragments do not participate in origin comparison**. Hostnames are normalized for comparison; for example, case differences in a hostname do not create a new origin.
 
-### Bảng so sánh thực tế
+### Practical Comparison Table
 
-Lấy `https://app.example.com/dashboard` làm URL gốc:
+Taking `https://app.example.com/dashboard` as the base URL:
 
-| URL còn lại | Same origin? | Lý do |
+| Other URL | Same origin? | Reason |
 | --- | --- | --- |
-| `https://app.example.com/profile` | Có | Cùng scheme, hostname và cổng mặc định `443`. |
-| `https://app.example.com:443/api` | Có | Cổng `443` ghi tường minh bằng cổng HTTPS mặc định. |
-| `https://APP.example.com/settings?tab=security#top` | Có | Hostname không phân biệt hoa/thường; path, query và fragment không đổi origin. |
-| `http://app.example.com/dashboard` | Không | `http` khác `https`. |
-| `https://api.example.com/dashboard` | Không | Khác hostname dù có chung `example.com`. |
-| `https://app.example.com:8443/dashboard` | Không | Khác cổng. |
-| `https://example.com/dashboard` | Không | Hostname gốc khác `app.example.com`. |
-| `https://other.example.net/dashboard` | Không | Khác hostname. |
+| `https://app.example.com/profile` | Yes | Same scheme, hostname, and default port `443`. |
+| `https://app.example.com:443/api` | Yes | Explicit port `443` equals the default HTTPS port. |
+| `https://APP.example.com/settings?tab=security#top` | Yes | Hostname is case-insensitive; path, query, and fragment do not change the origin. |
+| `http://app.example.com/dashboard` | No | `http` differs from `https`. |
+| `https://api.example.com/dashboard` | No | Different hostname even though both share `example.com`. |
+| `https://app.example.com:8443/dashboard` | No | Different port. |
+| `https://example.com/dashboard` | No | Base hostname differs from `app.example.com`. |
+| `https://other.example.net/dashboard` | No | Different hostname. |
 
-Có thể tự xác minh trên Console bằng API `URL`:
+You can verify this yourself in the Console using the `URL` API:
 
 ```js
 const base = new URL('https://app.example.com/dashboard');
@@ -68,75 +68,75 @@ console.log(new URL('https://app.example.com:8443/orders').origin === base.origi
 // false
 ```
 
-**Lưu ý:** chuỗi `URL.origin` là một cách quan sát hữu ích đối với HTTP(S) thông thường; không nên tự dựng lại thuật toán so sánh origin bằng cách cắt chuỗi URL, vì dễ bỏ sót cổng mặc định, chuẩn hóa hostname và các URL đặc biệt.
+**Note:** the `URL.origin` string is a useful way to inspect standard HTTP(S) URLs; you should not rebuild origin-comparison algorithms yourself by slicing URL strings, as it is easy to miss default ports, hostname normalization, and special URLs.
 
-## 3. Vì sao trình duyệt cần ranh giới same origin?
+## 3. Why Does the Browser Need a Same-Origin Boundary?
 
-Giả sử người dùng đăng nhập `https://bank.example` trong một tab và mở `https://news.example` trong tab khác. Nếu script của trang tin được tự do đọc DOM, phản hồi API hoặc vùng lưu trữ của ngân hàng, chỉ một quảng cáo độc hại cũng có thể đánh cắp dữ liệu nhạy cảm. SOP ngăn nhiều cách đọc và thao tác đó bằng cách ràng buộc quyền truy cập với origin của **môi trường JavaScript đang chạy**.
+Suppose a user logs into `https://bank.example` in one tab and opens `https://news.example` in another tab. If scripts on the news site were free to read the bank's DOM, API responses, or storage, a single malicious ad could steal sensitive data. SOP prevents many of those reads and manipulations by binding access privileges to the origin of the **executing JavaScript environment**.
 
 ```mermaid
 flowchart LR
-    A[Trang app.example.com] -->|Cùng origin: đọc DOM hoặc fetch response theo quyền thông thường| B[API / giao diện app.example.com]
-    A -.->|Khác origin: truy cập bị giới hạn| C[api.example.com]
-    A -.->|Khác origin: đọc DOM bị giới hạn| D[iframe other.example.net]
-    C -->|CORS cho phép một số response| A
-    D -->|postMessage với kiểm tra origin| A
+    A[Page app.example.com] -->|Same origin: read DOM or fetch response per normal permissions| B[API / UI app.example.com]
+    A -.->|Cross origin: access restricted| C[api.example.com]
+    A -.->|Cross origin: DOM reading restricted| D[iframe other.example.net]
+    C -->|CORS permits certain responses| A
+    D -->|postMessage with origin check| A
 ```
 
-Trong sơ đồ, SOP là **ranh giới mặc định giữa các môi trường trình duyệt**. Máy chủ vẫn phải xác thực và phân quyền cho từng yêu cầu: việc một script nằm cùng origin với API không có nghĩa người dùng được xem mọi dữ liệu trên API đó.
+In the diagram, SOP is the **default boundary between browser environments**. The server must still authenticate and authorize every request: a script being same-origin with an API does not mean the user is allowed to view all data on that API.
 
-### Những thao tác thường chịu kiểm soát origin
+### Operations Typically Governed by Origin
 
-| Khả năng của JavaScript | Cùng origin | Khác origin |
+| JavaScript Capability | Same origin | Cross origin |
 | --- | --- | --- |
-| Đọc/sửa DOM của một iframe hoặc cửa sổ khác | Thông thường được phép, nếu không có chính sách cách ly bổ sung | Bị SOP giới hạn nghiêm ngặt; chỉ có một số thao tác cửa sổ hạn chế được phép. |
-| Đọc nội dung phản hồi qua `fetch` hoặc `XMLHttpRequest` | Thông thường được phép; máy chủ vẫn có thể từ chối | Cần thỏa chính sách CORS của máy chủ đích và điều kiện liên quan. |
-| Dùng `localStorage` hoặc IndexedDB | Cùng môi trường origin có thể truy cập vùng lưu trữ tương ứng, tùy bối cảnh và chính sách trình duyệt | Không đọc trực tiếp vùng lưu trữ của origin khác. |
-| Gửi thông điệp giữa các cửa sổ/iframe | Có thể dùng `postMessage` | Cũng có thể dùng `postMessage`, nhưng cần xác minh nguồn và nội dung. |
-| Tải ảnh, stylesheet, điều hướng hoặc gửi form | Có thể | Nhiều kiểu tải/điều hướng/gửi yêu cầu vẫn được cho phép với các hạn chế riêng; SOP không chặn mọi kết nối. |
+| Read/modify the DOM of another iframe or window | Normally allowed if no additional isolation policy applies | Strictly limited by SOP; only a few restricted window operations are allowed. |
+| Read response contents via `fetch` or `XMLHttpRequest` | Normally allowed; server can still reject | Must satisfy the target server's CORS policy and related conditions. |
+| Use `localStorage` or IndexedDB | The same origin environment can access the corresponding storage area, subject to context and browser policies | Cannot directly read another origin's storage. |
+| Send messages between windows/iframes | Can use `postMessage` | Can also use `postMessage`, but must verify the sender and payload. |
+| Load images, stylesheets, navigate, or submit forms | Allowed | Many types of loading/navigation/request submission remain allowed with specific restrictions; SOP does not block all connections. |
 
-Không được suy ra rằng **cross origin = không gửi được HTTP request**. SOP chủ yếu bảo vệ khả năng **đọc hoặc can thiệp vào tài nguyên và môi trường của origin khác**. Một số yêu cầu xuyên origin vẫn đến máy chủ; đây là lý do CSRF cần được xử lý riêng.
+Never infer that **cross origin = unable to send HTTP requests**. SOP primarily protects against **reading or interfering with another origin's resources and environment**. Some cross-origin requests still reach the server; this is why CSRF must be handled separately.
 
-## 4. Cùng origin không đồng nghĩa cùng site, cùng host hay cùng cookie
+## 4. Same Origin Does Not Mean Same Site, Same Host, or Same Cookies
 
-Nhiều lỗi thiết kế xuất phát từ việc gộp bốn khái niệm khác nhau:
+Many design bugs come from conflating four different concepts:
 
-- **Hostname:** tên máy chủ trong URL, ví dụ `app.example.com`; chỉ trùng hostname chưa đủ để cùng origin nếu khác scheme hoặc port.
-- **Origin:** bộ ba scheme, hostname, port; được SOP và nhiều API trình duyệt sử dụng.
-- **Site:** trong ngữ cảnh cookie `SameSite` hiện đại, thường dựa trên scheme và miền có thể đăng ký (*registrable domain*, theo danh sách public suffix). Các subdomain như `app.example.com` và `api.example.com` thường **cùng site nhưng khác origin** nếu cùng scheme.
-- **Phạm vi cookie:** phụ thuộc hostname/domain, path, các thuộc tính cookie và chính sách trình duyệt; **port không phải ranh giới cô lập cookie**. Cookie host-only trên `app.example.com` có thể được gửi cho các cổng khác của cùng host nếu những điều kiện khác phù hợp.
+- **Hostname:** the server name in a URL, such as `app.example.com`; matching hostnames alone is not enough for same origin if the scheme or port differs.
+- **Origin:** the tuple of scheme, hostname, and port; used by SOP and many browser APIs.
+- **Site:** in modern `SameSite` cookie contexts, typically based on scheme and *registrable domain* (according to the public suffix list). Subdomains like `app.example.com` and `api.example.com` are usually **same site but cross origin** when sharing a scheme.
+- **Cookie scope:** depends on hostname/domain, path, cookie attributes, and browser policy; **port is not a cookie isolation boundary**. A host-only cookie on `app.example.com` may be sent to other ports on the same host if other conditions match.
 
-| Cặp địa chỉ | Same origin | Same site (schemeful) | Điều cần nhớ |
+| Address Pair | Same origin | Same site (schemeful) | Key Point to Remember |
 | --- | --- | --- | --- |
-| `https://app.example.com` và `https://app.example.com:8443` | Không | Có | Khác cổng là khác origin, nhưng cookie không được phân chia theo cổng. |
-| `https://app.example.com` và `https://api.example.com` | Không | Có | CORS có thể cần để frontend đọc API; `SameSite` không phân biệt hai origin này. |
-| `https://app.example.com` và `http://app.example.com` | Không | Không | Khác scheme nên khác cả origin và site trong mô hình schemeful SameSite. |
-| `https://app.example.com/a` và `https://app.example.com/b` | Có | Có | Path khác không tạo origin mới; path cũng không nên được xem là ranh giới bảo mật giữa các ứng dụng chung origin. |
+| `https://app.example.com` and `https://app.example.com:8443` | No | Yes | Different ports mean different origins, but cookies are not split by port. |
+| `https://app.example.com` and `https://api.example.com` | No | Yes | CORS may be needed for the frontend to read the API; `SameSite` does not separate these two origins. |
+| `https://app.example.com` and `http://app.example.com` | No | No | Different schemes mean both cross-origin and cross-site in the schemeful SameSite model. |
+| `https://app.example.com/a` and `https://app.example.com/b` | Yes | Yes | Different paths do not create a new origin; paths should also not be treated as security boundaries between apps sharing an origin. |
 
-Ví dụ quan trọng: nếu đặt hai ứng dụng có độ tin cậy khác nhau tại `https://example.com/app-a` và `https://example.com/app-b`, chúng **cùng origin**. Script bị chiếm quyền ở ứng dụng A có thể tác động tới những tài nguyên cùng origin mà trình duyệt cho phép. Muốn có ranh giới origin thực sự, cần cân nhắc tách sang hostname riêng, đồng thời thiết kế cookie, session và API tương ứng.
+Important example: if you place two applications with different trust levels at `https://example.com/app-a` and `https://example.com/app-b`, they are **same origin**. A compromised script in App A can affect same-origin resources as permitted by the browser. For a real origin boundary, consider separating them onto distinct hostnames while designing cookies, sessions, and APIs accordingly.
 
-### Trường hợp origin đặc biệt
+### Special Origin Cases
 
-Một số tài liệu không có origin HTTP(S) thông thường:
+Some documents do not have a standard HTTP(S) origin:
 
-- URL `data:` thường được gán **opaque origin** riêng, không mặc nhiên có cùng origin với trang chứa nó. Khi hiển thị dạng chuỗi, opaque origin thường xuất hiện thành `"null"`; **không được đưa `Origin: null` vào danh sách tin cậy chỉ vì nó trông giống một origin cụ thể**.
-- Iframe dùng `sandbox` mà **không** bật `allow-same-origin` có thể nhận opaque origin ngay cả khi URL tải lên có cùng host với trang cha.
-- Trang `about:blank` được tạo bởi một trang khác thường kế thừa origin của trang tạo trong những điều kiện thích hợp; bản thân chuỗi `about:blank` không đủ để kết luận.
-- Blob URL thường mang origin của môi trường tạo nó; hành vi với nguồn có opaque origin có các quy tắc riêng.
-- Cách xử lý origin của `file:` phụ thuộc trình duyệt và môi trường; không dựa vào giả định mọi file cùng thư mục đều cùng origin.
+- `data:` URLs are usually assigned their own **opaque origin**, not automatically sharing the origin of the containing page. When represented as a string, an opaque origin typically appears as `"null"`; **do not put `Origin: null` on a trusted list just because it looks like a specific origin**.
+- An iframe using `sandbox` **without** `allow-same-origin` can receive an opaque origin even if the loaded URL shares the parent's host.
+- An `about:blank` page created by another page typically inherits the creating page's origin under appropriate conditions; the string `about:blank` alone is not enough to conclude.
+- Blob URLs typically carry the origin of the environment that created them; behavior with opaque-origin sources has specific rules.
+- `file:` origin handling depends on the browser and environment; do not rely on the assumption that all files in the same directory are same-origin.
 
-Vì các ngoại lệ đó, hãy thử nghiệm trong trình duyệt đích trước khi dựa vào hành vi origin của tài liệu không phải HTTP(S).
+Because of these exceptions, test in the target browser before relying on the origin behavior of non-HTTP(S) documents.
 
-## 5. Đọc và gửi yêu cầu HTTP: SOP khác CORS như thế nào?
+## 5. Reading and Sending HTTP Requests: How Does SOP Differ from CORS?
 
-Xét ứng dụng ở `https://app.example.com` gọi API ở `https://api.example.com`:
+Consider an app at `https://app.example.com` calling an API at `https://api.example.com`:
 
 ```js
 const response = await fetch('https://api.example.com/orders');
 const orders = await response.json();
 ```
 
-Đây là **cross-origin fetch**. Trình duyệt có thể gửi yêu cầu mạng nhưng chỉ cho script đọc response nếu phản hồi đáp ứng quy tắc CORS. Ví dụ khi máy chủ API cho phép đúng origin giao diện:
+This is a **cross-origin fetch**. The browser can send the network request, but only lets the script read the response if the response satisfies CORS rules. For instance, when the API server permits the exact frontend origin:
 
 ```http
 HTTP/1.1 200 OK
@@ -145,13 +145,13 @@ Access-Control-Allow-Origin: https://app.example.com
 Vary: Origin
 ```
 
-`Access-Control-Allow-Origin` là sự cho phép **đọc response từ trình duyệt** đối với origin cụ thể; nó không xác nhận người dùng nào đang truy cập. API vẫn phải kiểm tra session/token, quyền xem đơn hàng và dữ liệu thuộc người dùng tương ứng.
+`Access-Control-Allow-Origin` grants permission for **reading the response from the browser** to a specific origin; it does not verify which user is accessing it. The API must still check the session/token, permission to view orders, and data belonging to the corresponding user.
 
-Nếu yêu cầu cần cookie/credentials xuyên origin, frontend có thể cần `credentials: 'include'`, còn máy chủ trả `Access-Control-Allow-Credentials: true` cùng một origin cụ thể được cấp phép. `Access-Control-Allow-Origin: *` không hợp lệ cho trường hợp chia sẻ response có credentials. Việc cookie có thực sự được gửi còn phụ thuộc `SameSite`, `Secure`, phạm vi cookie và chính sách cookie của trình duyệt.
+If the request needs cross-origin cookies/credentials, the frontend may need `credentials: 'include'`, while the server returns `Access-Control-Allow-Credentials: true` along with a specific allowed origin. `Access-Control-Allow-Origin: *` is invalid when sharing a credentialed response. Whether cookies are actually sent also depends on `SameSite`, `Secure`, cookie scope, and the browser's cookie policy.
 
-### Preflight và hiểu đúng lỗi CORS
+### Preflight and Properly Understanding CORS Errors
 
-Một số yêu cầu, chẳng hạn `POST` với `Content-Type: application/json` hoặc custom header, cần trình duyệt gửi **preflight** `OPTIONS` trước khi gửi yêu cầu chính:
+Certain requests, such as a `POST` with `Content-Type: application/json` or custom headers, require the browser to send an `OPTIONS` **preflight** before sending the main request:
 
 ```http
 OPTIONS /orders HTTP/1.1
@@ -160,19 +160,19 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-Máy chủ phải phản hồi cho phép origin, phương thức và header nếu chúng hợp lệ. Khi preflight thất bại, trình duyệt không gửi yêu cầu chính theo luồng CORS đó. Tuy nhiên, **nhiều yêu cầu đơn giản không cần preflight** và có thể đã được gửi dù JavaScript bị chặn đọc kết quả.
+The server must respond allowing the origin, method, and headers if they are valid. When preflight fails, the browser does not send the main request in that CORS flow. However, **many simple requests do not need a preflight** and may already have been sent even if JavaScript is blocked from reading the result.
 
-Đặc biệt, `fetch(url, { mode: 'no-cors' })` **không phải cách vượt SOP/CORS**: script thường chỉ nhận một *opaque response*, không đọc được body, status hoặc header theo cách thông thường. Hãy cấu hình CORS đúng nhu cầu, không tắt các kiểm soát một cách tùy tiện.
+In particular, `fetch(url, { mode: 'no-cors' })` **is not a way to bypass SOP/CORS**: the script typically receives only an *opaque response* and cannot read the body, status, or headers normally. Configure CORS according to actual requirements rather than disabling controls arbitrarily.
 
-## 6. Same origin và quyền DOM giữa các iframe/cửa sổ
+## 6. Same Origin and DOM Access Between Iframes/Windows
 
-Giả sử trang chính ở `https://app.example.com` tạo iframe:
+Suppose the main page at `https://app.example.com` creates an iframe:
 
 ```html
 <iframe id="details" src="https://app.example.com/order-details"></iframe>
 ```
 
-Hai trang cùng origin, nên JavaScript phía cha thường có thể truy cập DOM của iframe:
+The two pages are same-origin, so the parent's JavaScript can normally access the iframe's DOM:
 
 ```js
 const iframe = document.querySelector('#details');
@@ -183,14 +183,14 @@ iframe.addEventListener('load', () => {
 });
 ```
 
-Nếu đổi `src` thành `https://other.example.net/page`, việc truy cập `contentDocument` hoặc đọc DOM thường bị SOP chặn. Trình duyệt vẫn có thể cho phép một số thao tác hạn chế với cửa sổ khác origin, như điều hướng trong các điều kiện cụ thể; không xem đó là quyền đọc toàn bộ DOM.
+If you change `src` to `https://other.example.net/page`, accessing `contentDocument` or reading the DOM is normally blocked by SOP. The browser may still allow certain restricted operations on a cross-origin window, such as navigation under specific conditions; do not treat that as full DOM read access.
 
-### Giao tiếp hợp lệ giữa hai origin bằng `postMessage`
+### Valid Cross-Origin Communication with `postMessage`
 
-Khi hai trang cần trao đổi dữ liệu, dùng thông điệp có kiểm soát thay vì tìm cách truy cập DOM khác origin:
+When two pages need to exchange data, use controlled messaging instead of trying to access a cross-origin DOM:
 
 ```js
-// Trang cha: https://app.example.com
+// Parent page: https://app.example.com
 const child = document.querySelector('#partner-frame').contentWindow;
 child.postMessage({ type: 'PING' }, 'https://partner.example.net');
 
@@ -200,88 +200,88 @@ window.addEventListener('message', (event) => {
   if (typeof event.data !== 'object' || event.data === null) return;
   if (event.data.type !== 'PONG') return;
 
-  console.log('Đã nhận phản hồi từ đối tác được cấp phép');
+  console.log('Received reply from authorized partner');
 });
 ```
 
-Đầu nhận phải kiểm tra **`event.origin`, `event.source` và cấu trúc nội dung** trước khi xử lý dữ liệu hoặc thực hiện hành động nhạy cảm. Đầu gửi nên dùng **`targetOrigin` chính xác**, tránh dùng `'*'` khi biết trước origin đích. `postMessage` cho phép giao tiếp khác origin; chính ứng dụng phải quyết định thông điệp nào đáng tin.
+The receiver must validate **`event.origin`, `event.source`, and payload structure** before processing data or performing sensitive actions. The sender should use an **exact `targetOrigin`**, avoiding `'*'` when the destination origin is known in advance. `postMessage` enables cross-origin communication; the application itself must decide which messages to trust.
 
-### Iframe sandbox là lớp cách ly bổ sung
+### Iframe Sandbox as an Additional Isolation Layer
 
 ```html
 <iframe
   src="https://widgets.example.net/preview"
   sandbox="allow-scripts"
-  title="Xem trước nội dung bên ngoài"></iframe>
+  title="External content preview"></iframe>
 ```
 
-Khi thiếu `allow-same-origin`, nội dung trong iframe bị gán opaque origin và bị hạn chế mạnh hơn, kể cả khi URL tình cờ trùng origin với trang cha. Cần đánh giá kỹ các quyền sandbox. Đặc biệt, kết hợp `allow-scripts` và `allow-same-origin` cho nội dung **thật sự cùng origin** có thể làm suy yếu đáng kể mục tiêu cách ly, vì script có khả năng can thiệp vào trạng thái sandbox trong một số tình huống.
+Without `allow-same-origin`, content inside the iframe is assigned an opaque origin and restricted more tightly, even if the URL happens to match the parent page's origin. Evaluate sandbox permissions carefully. In particular, combining `allow-scripts` and `allow-same-origin` for content that is **truly same-origin** can severely weaken isolation, as the script can interfere with the sandbox state in some situations.
 
-## 7. Same origin liên quan gì đến XSS, CSRF và clickjacking?
+## 7. How Does Same Origin Relate to XSS, CSRF, and Clickjacking?
 
-SOP là một lớp bảo vệ nền tảng, nhưng **không tự ngăn toàn bộ tấn công ứng dụng web**.
+SOP is a foundational protection layer, but it **does not automatically stop all web application attacks**.
 
-### XSS: mã độc chạy ngay trong origin đáng tin
+### XSS: Malicious Code Running Right Inside the Trusted Origin
 
-Khi ứng dụng đưa dữ liệu không tin cậy vào `innerHTML` hoặc điểm nhận script/HTML nguy hiểm, một đoạn mã độc có thể chạy **trong chính origin của ứng dụng**. SOP không thể phân biệt script độc hại đó với script hợp pháp chỉ dựa trên origin, nên attacker có thể đọc dữ liệu DOM được phép và thực hiện các yêu cầu cùng origin theo quyền hiện có.
+When an application passes untrusted data into `innerHTML` or a dangerous script/HTML sink, malicious code can execute **within the application's own origin**. SOP cannot distinguish that malicious script from legitimate script based on origin alone, so an attacker can read accessible DOM data and make same-origin requests under current privileges.
 
 ```js
 const userComment = new URLSearchParams(location.search).get('comment') ?? '';
 
-// An toàn khi cần hiển thị văn bản thuần:
+// Safe when displaying plain text:
 document.querySelector('#comment').textContent = userComment;
 
-// Nguy hiểm nếu userComment chưa được xử lý như HTML an toàn:
+// Dangerous if userComment has not been processed as safe HTML:
 // document.querySelector('#comment').innerHTML = userComment;
 ```
 
-Giảm rủi ro bằng escaping theo ngữ cảnh, DOM API an toàn, sanitization khi thật sự cần HTML, CSP có cấu hình phù hợp và **Trusted Types** ở các trình duyệt hỗ trợ. Script bên thứ ba được nhúng trực tiếp vào trang cũng có thể chạy với quyền của tài liệu nhúng nó; việc file script được tải từ CDN khác origin **không tự biến nó thành sandbox**.
+Reduce risk through context-aware escaping, safe DOM APIs, sanitization when HTML is genuinely needed, properly configured CSP, and **Trusted Types** in supporting browsers. Third-party scripts embedded directly into a page can also run with the privileges of the embedding document; loading a script file from a different-origin CDN **does not automatically sandbox it**.
 
-### CSRF: gửi yêu cầu không đồng nghĩa đọc response
+### CSRF: Sending a Request Does Not Mean Reading the Response
 
-Trang độc hại có thể khiến trình duyệt gửi một số yêu cầu đến ứng dụng mà người dùng đã đăng nhập, kèm cookie trong những điều kiện trình duyệt cho phép. SOP có thể chặn trang độc hại đọc response nhưng **không đủ chứng minh yêu cầu thay đổi trạng thái đã bị ngăn**.
+A malicious page can cause the browser to send certain requests to an application where the user is logged in, accompanied by cookies under browser-permitted conditions. SOP may stop the malicious page from reading the response, which **does not prove that state-changing requests were prevented**.
 
-Vì vậy, endpoint thay đổi dữ liệu cần kiểm tra phiên, quyền trên từng tài nguyên, CSRF token phù hợp và có thể đối chiếu `Origin`/Fetch Metadata. Cookie `SameSite` là lớp giảm thiểu bổ sung, nhất là khi phân biệt **cross site** với **cross origin**.
+Therefore, state-changing endpoints must check the session, per-resource authorization, an appropriate CSRF token, and potentially validate `Origin`/Fetch Metadata. `SameSite` cookies provide an additional mitigation layer, especially when distinguishing **cross site** from **cross origin**.
 
-### Clickjacking: SOP không ngăn mọi cách nhúng giao diện
+### Clickjacking: SOP Does Not Prevent All UI Embedding
 
-SOP hạn chế script ngoài origin đọc DOM của iframe, nhưng một trang độc hại có thể nhúng giao diện hợp pháp trong iframe và tạo lớp phủ đánh lừa cú nhấp của người dùng. Trang nhạy cảm không cần được nhúng nên áp dụng chính sách chống nhúng:
+SOP restricts scripts from other origins from reading an iframe's DOM, but a malicious page can embed a legitimate UI inside an iframe and overlay elements to trick user clicks. Sensitive pages that do not need to be embedded should apply anti-framing policies:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 X-Frame-Options: DENY
 ```
 
-Nếu ứng dụng cần nhúng trong portal đối tác, dùng danh sách origin cụ thể cho `frame-ancestors` và kiểm thử từng luồng được phép. `frame-src` điều khiển **iframe mà trang hiện tại được tải**, khác với `frame-ancestors` điều khiển **ai được nhúng trang hiện tại**.
+If the application needs to be embedded inside a partner portal, use an explicit origin list for `frame-ancestors` and test each allowed flow. `frame-src` controls **which iframes the current page may load**, unlike `frame-ancestors` which controls **who may embed the current page**.
 
-## 8. Không nhầm same-origin với cross-origin isolation
+## 8. Do Not Confuse Same-Origin with Cross-Origin Isolation
 
-Ngoài SOP còn có các cơ chế giải quyết mục tiêu khác:
+Beyond SOP, there are mechanisms addressing other goals:
 
-| Cơ chế | Câu hỏi nó xử lý | Lưu ý |
+| Mechanism | Question It Addresses | Notes |
 | --- | --- | --- |
-| **SOP** | Script ở origin này được đọc/thao tác môi trường của origin khác không? | Ranh giới mặc định; không thay phân quyền phía máy chủ. |
-| **CORS** | Máy chủ có cho script của origin khác đọc HTTP response không? | Không phải xác thực, phân quyền hay cơ chế chống CSRF hoàn chỉnh. |
-| **CSP** | Trang được nạp/thực thi những tài nguyên hoặc hành vi nào? | Giảm bề mặt XSS, điều khiển nhúng; cần cấu hình chính sách thực tế. |
-| **Trusted Types** | DOM sink nguy hiểm có nhận dữ liệu thuộc kiểu tin cậy phù hợp không? | Lớp bổ sung cho xử lý đầu ra; phụ thuộc mức hỗ trợ trình duyệt. |
-| **COOP / COEP / CORP** | Cửa sổ và tài nguyên có được cách ly/chia sẻ an toàn giữa các ngữ cảnh không? | Dùng cho các yêu cầu cách ly cụ thể; có thể ảnh hưởng popup, đăng nhập và tài nguyên bên thứ ba. |
+| **SOP** | May a script in this origin read/manipulate another origin's environment? | Default boundary; does not replace server-side authorization. |
+| **CORS** | Does the server let another origin's script read the HTTP response? | Not authentication, authorization, or a complete anti-CSRF mechanism. |
+| **CSP** | Which resources or behaviors may the page load/execute? | Reduces XSS surface, controls framing; requires realistic policy configuration. |
+| **Trusted Types** | Are dangerous DOM sinks receiving data of an appropriate trusted type? | Supplemental layer for output handling; depends on browser support. |
+| **COOP / COEP / CORP** | Are windows and resources safely isolated/shared across contexts? | Used for specific isolation requirements; can affect popups, logins, and third-party resources. |
 
-`document.domain` từng là cách giảm bớt một số hạn chế truy cập DOM giữa các subdomain, nhưng cơ chế này đã bị **deprecated** và không phải giải pháp thiết kế bảo mật mới. Với ứng dụng hiện đại, hãy dùng ranh giới origin rõ ràng cùng CORS hoặc `postMessage` khi thật sự cần chia sẻ.
+`document.domain` was once used to relax certain DOM access restrictions between subdomains, but this mechanism is **deprecated** and is not a modern security design solution. For modern applications, use explicit origin boundaries along with CORS or `postMessage` when sharing is genuinely needed.
 
-## 9. Thực hành: kiểm chứng same origin bằng hai cổng cục bộ
+## 9. Practice: Verifying Same Origin Using Two Local Ports
 
-Có thể dựng hai máy chủ thử nghiệm độc lập trên máy cá nhân, phục vụ hai trang tối giản tại:
+You can spin up two independent test servers on your local machine serving two minimal pages at:
 
 ```text
-Trang A: http://localhost:3000
-Trang B: http://localhost:3001
+Page A: http://localhost:3000
+Page B: http://localhost:3001
 ```
 
-Hai URL có cùng scheme và hostname nhưng **khác port**, nên khác origin. Các phép thử sau cần thực hiện trên môi trường do mình kiểm soát và có thể thay thế cổng bằng bất kỳ cặp cổng thử nghiệm nào đang hoạt động.
+Both URLs share the same scheme and hostname but have **different ports**, so they are cross-origin. The following tests should be run in an environment you control, and you may substitute any working pair of test ports.
 
-### Bước 1: so sánh origin
+### Step 1: Compare Origins
 
-Mở DevTools Console tại trang A và chạy:
+Open the DevTools Console on Page A and run:
 
 ```js
 console.log(location.origin);
@@ -294,17 +294,17 @@ console.log(new URL('/another-path', location.href).origin === location.origin);
 // true
 ```
 
-**Kỳ vọng:** đổi đường dẫn không đổi origin, còn đổi cổng tạo origin mới.
+**Expected:** changing the path does not change the origin, whereas changing the port creates a new origin.
 
-### Bước 2: quan sát giới hạn DOM
+### Step 2: Observe DOM Restrictions
 
-Tạo iframe trỏ đến trang B trong trang A:
+Create an iframe pointing to Page B inside Page A:
 
 ```html
-<iframe id="other" src="http://localhost:3001" title="Trang thử nghiệm B"></iframe>
+<iframe id="other" src="http://localhost:3001" title="Test Page B"></iframe>
 ```
 
-Sau khi iframe tải xong, thử đọc DOM:
+After the iframe finishes loading, attempt to read its DOM:
 
 ```js
 const frame = document.querySelector('#other');
@@ -316,26 +316,26 @@ try {
 }
 ```
 
-**Kỳ vọng:** trình duyệt từ chối truy cập DOM khác origin (thường là `SecurityError`). Nếu đổi iframe thành URL cùng origin tại cổng `3000`, việc đọc DOM thường được phép, trừ khi có thêm sandbox hoặc chính sách hạn chế khác.
+**Expected:** the browser denies cross-origin DOM access (typically `SecurityError`). If you change the iframe to a same-origin URL on port `3000`, reading the DOM is normally allowed unless additional sandboxing or restrictive policies apply.
 
-### Bước 3: quan sát CORS và network
+### Step 3: Observe CORS and Network
 
-Từ Console trang A, thử:
+From Page A's Console, try:
 
 ```js
 fetch('http://localhost:3001/data')
   .then((response) => response.text())
   .then(console.log)
-  .catch((error) => console.error('Không đọc được response:', error));
+  .catch((error) => console.error('Failed to read response:', error));
 ```
 
-Nếu server B có endpoint `/data` nhưng **không** trả CORS cho origin A, JavaScript sẽ không đọc được response. Mở **Network** để xem yêu cầu có được gửi hay không, và **Console** để xem lỗi CORS. Sau đó cấu hình server B cho phép đúng origin A qua `Access-Control-Allow-Origin: http://localhost:3000`, rồi thử lại. Lúc này response có thể được đọc nếu yêu cầu thỏa toàn bộ điều kiện CORS.
+If Server B has a `/data` endpoint that does **not** return CORS for Origin A, JavaScript will not be able to read the response. Open **Network** to see whether the request was sent, and **Console** to see the CORS error. Then configure Server B to allow Origin A specifically via `Access-Control-Allow-Origin: http://localhost:3000`, and retry. Now the response can be read if the request meets all CORS conditions.
 
-**Không nhầm kết quả:** lỗi JavaScript không đọc được response không có nghĩa server B không hề nhận request. Và việc bật CORS không chứng minh API đã xác thực/phân quyền đúng.
+**Do not misinterpret the result:** JavaScript failing to read the response does not mean Server B never received the request. And enabling CORS does not prove the API properly authenticates/authorizes requests.
 
-### Bước 4: quan sát phạm vi lưu trữ
+### Step 4: Observe Storage Scope
 
-Trên trang A chạy:
+On Page A, run:
 
 ```js
 localStorage.setItem('origin-demo', 'value-from-3000');
@@ -343,29 +343,29 @@ console.log(localStorage.getItem('origin-demo'));
 // value-from-3000
 ```
 
-Mở trang B và đọc cùng key. Trong môi trường thử nghiệm thông thường, trang B **không** đọc được giá trị được lưu tại origin `3000`, bởi `localStorage` có ranh giới origin. Cookie hoạt động khác: **port không phải thành phần cô lập cookie**, nên cần kiểm tra cụ thể các thuộc tính cookie và tránh suy diễn từ kết quả localStorage.
+Open Page B and read the same key. In a normal test environment, Page B **cannot** read the value stored at origin `3000`, because `localStorage` has an origin boundary. Cookies behave differently: **port is not a cookie isolation component**, so check cookie attributes specifically and avoid extrapolating from `localStorage` results.
 
-### Bước 5: lưu bằng chứng
+### Step 5: Record Evidence
 
-Ghi lại URL và cổng thực tế, kết quả Console, header CORS trên response, yêu cầu trong Network và trạng thái dữ liệu phía máy chủ (nếu có thao tác thay đổi). Tối thiểu nên chứng minh được ba điều: **khác cổng là khác origin; SOP ngăn đọc DOM/response khi không được phép; CORS cho phép đọc có điều kiện nhưng không cấp quyền nghiệp vụ**.
+Record the actual URLs and ports, Console output, CORS headers on the response, requests in Network, and server-side data state (if a mutating operation occurred). At minimum, you should be able to prove three things: **different port means different origin; SOP blocks unauthorized DOM/response reads; CORS allows conditional reading but does not grant business authorization**.
 
-## 10. Checklist khi thiết kế ứng dụng nhiều origin
+## 10. Checklist When Designing Multi-Origin Applications
 
-1. **Liệt kê origin** của frontend, API, nơi đăng nhập, iframe và tài nguyên bên thứ ba; xác định thành phần nào có quyền đọc dữ liệu nào.
-2. **Tách thành phần có mức độ tin cậy khác nhau** sang origin riêng khi phù hợp; đừng kỳ vọng path hoặc port cô lập cookie như cô lập origin.
-3. **Giới hạn CORS** vào các origin, phương thức và header thật sự cần; trả `Vary: Origin` khi response phụ thuộc `Origin`; không phản chiếu origin tùy ý.
-4. **Kiểm tra xác thực và phân quyền ở máy chủ** đối với mọi endpoint; bổ sung cơ chế chống CSRF cho hành động thay đổi trạng thái.
-5. **Bảo vệ JavaScript chạy trong origin đáng tin:** dùng API DOM an toàn, quản lý script bên thứ ba, CSP và Trusted Types phù hợp.
-6. **Kiểm soát thông điệp và nhúng:** kiểm tra `postMessage` và dùng `frame-ancestors`/sandbox đúng mục đích.
-7. **Kiểm chứng bằng hành vi thực tế:** xem cả Network, Console, chính sách cookie, khả năng đọc dữ liệu và thay đổi trạng thái trên server.
+1. **Inventory origins** for frontend, API, login provider, iframes, and third-party resources; determine which component may read which data.
+2. **Separate components with different trust levels** onto distinct origins when appropriate; do not expect paths or ports to isolate cookies like origin isolation does.
+3. **Restrict CORS** to only the origins, methods, and headers genuinely needed; return `Vary: Origin` when responses depend on `Origin`; do not reflect origins arbitrarily.
+4. **Verify authentication and authorization on the server** for every endpoint; add anti-CSRF mechanisms for state-changing actions.
+5. **Protect JavaScript running in trusted origins:** use safe DOM APIs, manage third-party scripts, and apply appropriate CSP and Trusted Types.
+6. **Control messaging and embedding:** validate `postMessage` and use `frame-ancestors`/sandbox purposefully.
+7. **Verify with actual behavior:** inspect Network, Console, cookie policies, data read ability, and server-side state changes.
 
-## 11. Tự kiểm tra kiến thức
+## 11. Knowledge Self-Check
 
-1. Vì sao `https://shop.example.com:443/cart` cùng origin với `https://shop.example.com/checkout`, nhưng `https://shop.example.com:8443` lại khác origin?
-2. `https://app.example.com` và `https://api.example.com` có thể cùng site nhưng khác origin như thế nào? Điều đó ảnh hưởng gì đến CORS và `SameSite`?
-3. Nếu một cross-origin `fetch` báo lỗi CORS, ta có thể kết luận máy chủ chưa nhận request không? Vì sao?
-4. Vì sao một đoạn script độc hại chạy từ lỗi XSS trong `app.example.com` vẫn nguy hiểm dù SOP đang được bật?
-5. Khi cần truyền dữ liệu giữa iframe đối tác và trang chính, nên dùng API nào, và phải xác minh những thuộc tính nào?
-6. Một iframe trỏ tới URL cùng origin với trang cha nhưng có `sandbox` không kèm `allow-same-origin` có còn được xem là cùng origin theo quyền DOM thông thường không?
+1. Why is `https://shop.example.com:443/cart` same-origin with `https://shop.example.com/checkout`, whereas `https://shop.example.com:8443` is cross-origin?
+2. How can `https://app.example.com` and `https://api.example.com` be same-site yet cross-origin? How does that affect CORS and `SameSite`?
+3. If a cross-origin `fetch` reports a CORS error, can we conclude the server has not received the request? Why?
+4. Why is a malicious script running via an XSS bug inside `app.example.com` still dangerous even with SOP enabled?
+5. When passing data between a partner iframe and the main page, which API should be used, and which properties must be verified?
+6. Is an iframe pointing to a same-origin URL as its parent, but with `sandbox` and no `allow-same-origin`, still considered same-origin for normal DOM privileges?
 
-**Tiêu chí hoàn thành:** người học tự phân loại được cặp URL là same origin/cross origin; giải thích đúng ranh giới DOM, storage và `fetch`; phân biệt origin với site và cookie; đồng thời xác nhận kết quả qua trình duyệt thay vì suy đoán từ tên miền hoặc trạng thái HTTP đơn lẻ.
+**Completion criteria:** the learner can classify pairs of URLs as same origin/cross origin; accurately explain DOM, storage, and `fetch` boundaries; distinguish origin from site and cookies; and confirm outcomes in the browser rather than guessing from domain names or HTTP status alone.

@@ -1,130 +1,130 @@
-# Cross-origin resource — tải tài nguyên từ origin khác một cách an toàn
+# Cross-origin resource — loading resources from another origin safely
 
-> **Chương:** Resource integrity  
-> **Mục tiêu:** Hiểu cách browser tải script, stylesheet, ảnh, font, media và dữ liệu từ origin khác; phân biệt request mode no-CORS/CORS, credentials và opaque response; cấu hình thuộc tính `crossorigin`; kết hợp CORS, Subresource Integrity (SRI), CORP, COEP và CSP; kiểm tra tài nguyên thực tế bằng DevTools.
+> **Chapter:** Resource integrity  
+> **Objective:** Understand how browsers load scripts, stylesheets, images, fonts, media, and data from other origins; distinguish no-CORS/CORS request modes, credentials, and opaque responses; configure the `crossorigin` attribute; combine CORS, Subresource Integrity (SRI), CORP, COEP, and CSP; and inspect actual resources with DevTools.
 
-## 1. Cross-origin resource là gì?
+## 1. What is a cross-origin resource?
 
-Một trang web hiếm khi chỉ tải tài nguyên từ chính origin của nó. Giao diện có thể lấy JavaScript từ CDN, font từ nhà cung cấp, ảnh từ image service, dữ liệu từ API hoặc nhúng video từ một nền tảng khác.
+A web page rarely loads resources solely from its own origin. The UI might fetch JavaScript from a CDN, fonts from a provider, images from an image service, data from an API, or embed video from another platform.
 
-Một tài nguyên được xem là **cross-origin** khi origin của URL tài nguyên khác origin của document hoặc context khởi tạo request. Với URL HTTP(S), origin gồm scheme, host và port.
+A resource is considered **cross-origin** when the origin of the resource URL differs from the origin of the document or context initiating the request. For HTTP(S) URLs, an origin consists of scheme, host, and port.
 
-Ví dụ:
+Examples:
 
-| Document | Resource | Quan hệ |
+| Document | Resource | Relationship |
 | --- | --- | --- |
 | `https://app.example.com` | `https://app.example.com/assets/app.js` | Same-origin |
 | `https://app.example.com` | `https://cdn.example.com/app.js` | Cross-origin |
-| `https://app.example.com` | `http://app.example.com/logo.png` | Cross-origin và mixed content |
-| `https://app.example.com` | `https://app.example.com:8443/api` | Cross-origin do khác port |
+| `https://app.example.com` | `http://app.example.com/logo.png` | Cross-origin and mixed content |
+| `https://app.example.com` | `https://app.example.com:8443/api` | Cross-origin due to different port |
 | `https://app.example.com` | `https://api.example.net/data` | Cross-origin |
 
-Cross-origin không đồng nghĩa cross-site. Hai subdomain HTTPS có thể khác origin nhưng cùng schemeful site. Browser dùng origin, site, request mode, credentials mode và loại tài nguyên để quyết định cách xử lý.
+Cross-origin does not mean cross-site. Two HTTPS subdomains can have different origins while sharing the same schemeful site. The browser uses origin, site, request mode, credentials mode, and resource type to decide how to handle requests.
 
-## 2. Vì sao browser không xử lý mọi cross-origin resource giống nhau?
+## 2. Why don't browsers treat all cross-origin resources the same?
 
-Các loại tài nguyên có mục đích khác nhau:
+Different resource types serve different purposes:
 
-- Script được tải để thực thi trong document.
-- Stylesheet được áp dụng để định dạng giao diện.
-- Ảnh, audio và video được hiển thị hoặc phát.
-- Font được dùng để vẽ văn bản.
-- Fetch/XHR lấy dữ liệu mà JavaScript muốn đọc.
-- Worker chạy code trong execution context riêng.
+- Scripts are loaded to execute in the document.
+- Stylesheets are applied to format the UI.
+- Images, audio, and video are displayed or played.
+- Fonts are used to render text.
+- Fetch/XHR retrieves data that JavaScript wants to read.
+- Workers run code in a separate execution context.
 
-Nếu browser cấm mọi tải cross-origin, CDN, font, API và tích hợp web sẽ khó hoạt động. Nếu cho phép mọi script đọc mọi response, dữ liệu giữa các origin sẽ mất ranh giới bảo mật.
+If browsers forbade all cross-origin loads, CDNs, fonts, APIs, and web integrations would struggle to work. If browsers allowed every script to read every response, data across origins would lose its security boundaries.
 
-Vì vậy, browser có nhiều cơ chế:
+Therefore, browsers have multiple mechanisms:
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 | --- | --- |
-| Same-Origin Policy (SOP) | Giới hạn cách document/script đọc dữ liệu cross-origin |
-| CORS | Cho phép server opt-in để JavaScript đọc response cross-origin |
-| CORP | Cho server tài nguyên giới hạn việc dùng response trong request no-CORS |
-| COEP | Yêu cầu tài nguyên cross-origin opt-in khi document chọn chính sách embedder nghiêm ngặt |
-| CSP | Giới hạn những nguồn tài nguyên document được phép tải |
-| SRI | Kiểm tra nội dung script/stylesheet bên ngoài có khớp hash đã khai báo |
+| Same-Origin Policy (SOP) | Restricts how documents/scripts read cross-origin data |
+| CORS | Allows servers to opt in so JavaScript can read cross-origin responses |
+| CORP | Allows resource servers to restrict response usage in no-CORS requests |
+| COEP | Requires cross-origin resources to opt in when a document chooses a strict embedder policy |
+| CSP | Restricts which resource sources a document is permitted to load |
+| SRI | Verifies external script/stylesheet content matches a declared hash |
 
-Các cơ chế này bổ sung cho nhau. Không cơ chế nào thay thế authentication và authorization phía server.
+These mechanisms complement one another. None of them replaces server-side authentication and authorization.
 
-## 3. Request mode: no-CORS và CORS
+## 3. Request modes: no-CORS and CORS
 
-Browser không chỉ kiểm tra URL; nó còn gắn **mode** cho request.
+The browser does not only check the URL; it also attaches a **mode** to the request.
 
 ### no-CORS mode
 
-Một số HTML element mặc định tải tài nguyên cross-origin theo no-CORS. Browser có thể cho tài nguyên được dùng theo mục đích của element nhưng giới hạn việc JavaScript đọc response.
+Some HTML elements default to loading cross-origin resources using no-CORS. The browser may allow the resource to be used for the element's purpose while restricting JavaScript from reading the response.
 
-Ví dụ ảnh:
+Image example:
 
 ```html
-<img src="https://images.example.net/photo.jpg" alt="Ảnh">
+<img src="https://images.example.net/photo.jpg" alt="Photo">
 ```
 
-Ảnh có thể hiển thị dù server không trả CORS header. Tuy nhiên, nếu vẽ ảnh cross-origin này lên canvas mà không có CORS phù hợp, canvas bị taint và JavaScript không thể đọc pixel bằng các API đọc dữ liệu canvas.
+The image can be displayed even if the server does not return CORS headers. However, if you draw this cross-origin image onto a canvas without proper CORS, the canvas becomes tainted and JavaScript cannot read pixels using canvas data-reading APIs.
 
 ### CORS mode
 
-Request CORS yêu cầu server tài nguyên trả các header cho phép origin gọi request. Ví dụ:
+A CORS request requires the resource server to return headers permitting the requesting origin. Example:
 
 ```js
 const response = await fetch("https://api.example.net/products");
 const products = await response.json();
 ```
 
-Fetch mặc định dùng mode CORS. JavaScript chỉ đọc được response nếu CORS check thành công.
+Fetch defaults to CORS mode. JavaScript can only read the response if the CORS check succeeds.
 
-### no-cors không phải cách bỏ qua CORS
+### no-cors is not a way to bypass CORS
 
 ```js
 const response = await fetch("https://api.example.net/private", {
   mode: "no-cors",
 });
 
-console.log(response.type); // "opaque" nếu request hoàn tất theo no-CORS
+console.log(response.type); // "opaque" if the request completes under no-CORS
 ```
 
-Opaque response không cho JavaScript đọc status, headers hoặc body như response thông thường. Chọn no-CORS không biến một API riêng tư thành API có thể đọc được.
+An opaque response does not allow JavaScript to read the status, headers, or body as in a normal response. Choosing no-CORS does not turn a private API into a readable one.
 
-## 4. Opaque response và giới hạn đọc dữ liệu
+## 4. Opaque responses and data-reading restrictions
 
-Khi Fetch nhận response no-CORS cross-origin, browser có thể trả về một **opaque response**. JavaScript nhìn thấy một đối tượng Response bị giới hạn:
+When Fetch receives a cross-origin no-CORS response, the browser may return an **opaque response**. JavaScript sees a restricted Response object:
 
-- `response.type` là `"opaque"`.
-- Status được biểu diễn là 0.
-- Headers không thể đọc theo cách thông thường.
-- Body không thể đọc bằng `text()`, `json()` hoặc `blob()`.
+- `response.type` is `"opaque"`.
+- Status is represented as 0.
+- Headers cannot be read normally.
+- Body cannot be read via `text()`, `json()`, or `blob()`.
 
-Opaque response có ích cho một số trường hợp tải tài nguyên mà code không cần đọc nội dung, nhưng không phù hợp với API dữ liệu.
+Opaque responses are useful for certain resource loads where code does not need to read the content, but they are unsuitable for data APIs.
 
-Nếu ứng dụng cần đọc response, hãy:
+If the application needs to read the response:
 
-1. Dùng request mode CORS (thường là mặc định của Fetch).
-2. Cấu hình server tài nguyên trả `Access-Control-Allow-Origin` phù hợp.
-3. Nếu gửi credentials, cấu hình allow-origin cụ thể và `Access-Control-Allow-Credentials: true`.
-4. Chỉ cho phép method/header cần thiết.
+1. Use CORS request mode (usually the default for Fetch).
+2. Configure the resource server to return an appropriate `Access-Control-Allow-Origin`.
+3. If sending credentials, configure a specific allow-origin and `Access-Control-Allow-Credentials: true`.
+4. Only allow necessary methods/headers.
 
-Không dùng service worker hoặc proxy client-side để giả vờ biến opaque response thành response có thể đọc. Nếu cần proxy, hãy thiết kế server-side proxy có authentication, authorization, kiểm tra đích URL và chống SSRF.
+Do not use a service worker or client-side proxy to pretend to turn an opaque response into a readable one. If a proxy is needed, design a server-side proxy with authentication, authorization, destination URL validation, and SSRF protection.
 
-## 5. Cách các HTML element tải cross-origin resource
+## 5. How HTML elements load cross-origin resources
 
-Mỗi loại element có request mode và yêu cầu khác nhau:
+Each element type has a different request mode and set of requirements:
 
-| Element/API | Hành vi cross-origin thường gặp | Điều cần nhớ |
+| Element/API | Common cross-origin behavior | Key notes |
 | --- | --- | --- |
-| Classic `<script src>` | Có thể tải no-CORS nếu không có `crossorigin` | Script có thể thực thi; lỗi chi tiết cross-origin bị giới hạn |
-| Module `<script type="module">` | Dùng CORS | Server phải cho phép origin tải module |
-| `<link rel="stylesheet">` | Stylesheet có thể được áp dụng cross-origin | Đọc CSSOM bị giới hạn nếu không có CORS phù hợp |
-| `<img>` | Thường no-CORS mặc định | Có thể hiển thị; canvas bị taint nếu không có CORS |
-| `<audio>`, `<video>` | Có thể tải media cross-origin | CORS cần thiết cho một số thao tác đọc/đưa frame vào canvas |
-| `<link rel="preload">` | Mode phụ thuộc loại tài nguyên và thuộc tính `crossorigin` | Mode preload cần khớp với request sử dụng sau |
-| Font qua `@font-face` | Thường yêu cầu CORS cross-origin | Font server phải trả CORS header |
-| Fetch/XHR | CORS mode theo mặc định | Cần server opt-in để JavaScript đọc response |
-| Worker | Script worker phải thỏa quy tắc same-origin/CORS theo loại worker và cách tạo | Không giả định worker cross-origin giống ảnh hoặc classic script |
+| Classic `<script src>` | Can load no-CORS if `crossorigin` is absent | Script can execute; detailed cross-origin errors are restricted |
+| Module `<script type="module">` | Uses CORS | Server must allow the origin to load the module |
+| `<link rel="stylesheet">` | Stylesheet can be applied cross-origin | Reading CSSOM is restricted without proper CORS |
+| `<img>` | Typically no-CORS by default | Can display; canvas is tainted without CORS |
+| `<audio>`, `<video>` | Can load cross-origin media | CORS required for certain operations reading/drawing frames onto canvas |
+| `<link rel="preload">` | Mode depends on resource type and `crossorigin` attribute | Preload mode must match the subsequent consuming request |
+| Fonts via `@font-face` | Typically requires cross-origin CORS | Font server must return CORS headers |
+| Fetch/XHR | CORS mode by default | Requires server opt-in for JavaScript to read response |
+| Worker | Worker script must satisfy same-origin/CORS rules per worker type and creation method | Do not assume cross-origin workers behave like images or classic scripts |
 
-Không suy luận request mode chỉ từ hostname. Kiểm tra element, thuộc tính, initiator và request trong Network.
+Do not infer request mode solely from the hostname. Inspect the element, attributes, initiator, and request in Network.
 
-## 6. Classic script và module script
+## 6. Classic scripts and module scripts
 
 Classic script:
 
@@ -132,9 +132,9 @@ Classic script:
 <script src="https://cdn.example.net/library.js"></script>
 ```
 
-Classic script cross-origin có thể được tải và thực thi mà không cần CORS header khi không bật CORS mode. Tuy nhiên, browser thường hạn chế thông tin lỗi chi tiết được đưa tới trang gọi; nhiều lỗi chỉ hiện dạng tổng quát như `Script error.`.
+A cross-origin classic script can be loaded and executed without CORS headers when CORS mode is not enabled. However, browsers usually restrict detailed error reporting passed to the calling page; many errors only appear generically as `Script error.`.
 
-Có thể bật CORS mode bằng thuộc tính:
+CORS mode can be enabled via the attribute:
 
 ```html
 <script
@@ -143,19 +143,19 @@ Có thể bật CORS mode bằng thuộc tính:
 ></script>
 ```
 
-Khi đó CDN phải trả CORS header phù hợp. Lợi ích gồm nhận thông tin lỗi chi tiết hơn và đáp ứng yêu cầu CORS của một số cơ chế như SRI cross-origin.
+Then the CDN must return appropriate CORS headers. Benefits include receiving detailed error information and meeting CORS requirements for mechanisms such as cross-origin SRI.
 
-Module script luôn dùng CORS:
+Module scripts always use CORS:
 
 ```html
 <script type="module" src="https://cdn.example.net/app.mjs"></script>
 ```
 
-Nếu CDN không trả `Access-Control-Allow-Origin` cho module, browser chặn module dù URL có thể truy cập trực tiếp trong tab. Các import tiếp theo của module graph cũng phải thỏa quy tắc tải module.
+If the CDN does not return `Access-Control-Allow-Origin` for the module, the browser blocks the module even if the URL can be accessed directly in a browser tab. Subsequent imports in the module graph must also satisfy module loading rules.
 
-## 7. Stylesheet, font và CSSOM
+## 7. Stylesheets, fonts, and CSSOM
 
-Stylesheet cross-origin có thể được tải và áp dụng cho trang mà không cần JavaScript đọc nội dung CSS. Tuy nhiên, truy cập quy tắc CSS qua CSSOM có thể bị giới hạn:
+Cross-origin stylesheets can be loaded and applied to a page without JavaScript reading the CSS content. However, accessing CSS rules via CSSOM may be restricted:
 
 ```js
 const sheet = document.querySelector("link[rel=stylesheet]").sheet;
@@ -163,13 +163,13 @@ const sheet = document.querySelector("link[rel=stylesheet]").sheet;
 try {
   console.log(sheet.cssRules);
 } catch (error) {
-  console.error("Không được đọc CSSOM cross-origin", error);
+  console.error("Cannot read cross-origin CSSOM", error);
 }
 ```
 
-Nếu cần đọc CSSOM cross-origin, stylesheet phải được tải theo CORS mode và server trả CORS header phù hợp.
+If reading cross-origin CSSOM is needed, the stylesheet must be loaded in CORS mode and the server must return appropriate CORS headers.
 
-Font cross-origin thường cần CORS. Ví dụ:
+Cross-origin fonts typically require CORS. Example:
 
 ```css
 @font-face {
@@ -179,55 +179,55 @@ Font cross-origin thường cần CORS. Ví dụ:
 }
 ```
 
-Font host cần cấu hình ACAO phù hợp cho origin của trang. Nếu font không tải được, browser có thể dùng font fallback và ghi lỗi trong Console.
+The font host must configure an appropriate ACAO for the page's origin. If the font fails to load, the browser may use a fallback font and log an error in the Console.
 
-## 8. Ảnh, canvas và thuộc tính crossorigin
+## 8. Images, canvas, and the crossorigin attribute
 
-Ảnh cross-origin có thể hiển thị mà không cần CORS:
+Cross-origin images can display without CORS:
 
 ```html
-<img id="photo" src="https://images.example.net/photo.jpg" alt="Ảnh">
+<img id="photo" src="https://images.example.net/photo.jpg" alt="Photo">
 ```
 
-Nhưng khi vẽ lên canvas, canvas bị taint nếu ảnh không được tải theo CORS thành công. Các thao tác đọc pixel như `getImageData()` hoặc xuất dữ liệu canvas có thể bị chặn.
+However, when drawn onto a canvas, the canvas becomes tainted if the image was not loaded successfully with CORS. Pixel-reading operations such as `getImageData()` or exporting canvas data may be blocked.
 
-Để dùng ảnh trong canvas có thể đọc:
+To use an image in a readable canvas:
 
 ```html
 <img
   id="photo"
   src="https://images.example.net/photo.jpg"
   crossorigin="anonymous"
-  alt="Ảnh"
+  alt="Photo"
 >
 ```
 
-Server ảnh phải trả CORS header, ví dụ:
+The image server must return CORS headers, for example:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
 Vary: Origin
 ```
 
-Hoặc dùng wildcard nếu tài nguyên thực sự công khai và không cần credentials:
+Or use a wildcard if the resource is genuinely public and does not need credentials:
 
 ```http
 Access-Control-Allow-Origin: *
 ```
 
-Không đặt `crossorigin="anonymous"` rồi giả định browser tự cấp quyền. Thuộc tính này yêu cầu CORS; server vẫn phải opt-in.
+Do not add `crossorigin="anonymous"` and assume the browser grants permission automatically. This attribute requests CORS; the server must still opt in.
 
-## 9. Thuộc tính crossorigin có những giá trị nào?
+## 9. What values does the crossorigin attribute have?
 
-Thuộc tính `crossorigin` điều khiển CORS settings attribute của một số HTML element.
+The `crossorigin` attribute controls the CORS settings attribute on certain HTML elements.
 
-| Giá trị | Request mode | Credentials mode |
+| Value | Request mode | Credentials mode |
 | --- | --- | --- |
-| Không có thuộc tính | Phụ thuộc loại element; nhiều resource dùng no-CORS | Phụ thuộc loại element |
-| `anonymous` hoặc giá trị rỗng | CORS | `same-origin` |
+| Absent | Depends on element type; many resources use no-CORS | Depends on element type |
+| `anonymous` or empty value | CORS | `same-origin` |
 | `use-credentials` | CORS | `include` |
 
-Ví dụ:
+Example:
 
 ```html
 <script
@@ -242,34 +242,34 @@ Ví dụ:
 >
 ```
 
-Với `anonymous`, cross-origin request không gửi credentials theo chế độ include; same-origin request vẫn có thể dùng credentials theo quy tắc same-origin. Với `use-credentials`, request CORS có thể gửi credentials cross-origin và server phải trả origin cụ thể cùng `Access-Control-Allow-Credentials: true`.
+With `anonymous`, cross-origin requests do not send credentials under include mode; same-origin requests can still use credentials per same-origin rules. With `use-credentials`, the CORS request can send cross-origin credentials and the server must return a specific origin along with `Access-Control-Allow-Credentials: true`.
 
-Chỉ dùng `use-credentials` khi thật sự cần cookie hoặc HTTP authentication cross-origin. Credentials làm tăng yêu cầu bảo vệ CSRF và quyền riêng tư.
+Only use `use-credentials` when cross-origin cookies or HTTP authentication are genuinely required. Credentials increase CSRF protection and privacy requirements.
 
 ## 10. CORS response headers
 
-Server tài nguyên dùng các response header CORS để opt-in:
+The resource server uses CORS response headers to opt in:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
 Vary: Origin
 ```
 
-Các header thường gặp:
+Common headers:
 
-| Header | Ý nghĩa |
+| Header | Meaning |
 | --- | --- |
-| `Access-Control-Allow-Origin` | Origin được phép đọc response |
-| `Access-Control-Allow-Credentials` | Cho phép response được chia sẻ với credentialed request khi giá trị là `true` |
-| `Access-Control-Allow-Methods` | Method được phép trong preflight |
-| `Access-Control-Allow-Headers` | Request header được phép trong preflight |
-| `Access-Control-Expose-Headers` | Response header bổ sung mà JavaScript được phép đọc |
-| `Access-Control-Max-Age` | Thời gian browser có thể cache kết quả preflight |
-| `Vary: Origin` | Báo cache rằng response có thể khác theo request Origin |
+| `Access-Control-Allow-Origin` | Origin permitted to read the response |
+| `Access-Control-Allow-Credentials` | Allows the response to be shared with credentialed requests when set to `true` |
+| `Access-Control-Allow-Methods` | Allowed methods during preflight |
+| `Access-Control-Allow-Headers` | Allowed request headers during preflight |
+| `Access-Control-Expose-Headers` | Additional response headers that JavaScript is allowed to read |
+| `Access-Control-Max-Age` | Duration the browser can cache preflight results |
+| `Vary: Origin` | Tells caches that the response can differ by request Origin |
 
-ACAO thường chứa một origin cụ thể hoặc wildcard `*`; nó không phải danh sách origin phân tách bằng dấu phẩy. Nếu server hỗ trợ nhiều origin, server phải xác minh Origin request với allowlist rồi trả lại đúng một origin được phép.
+ACAO usually contains a single specific origin or the wildcard `*`; it is not a comma-separated list of origins. If the server supports multiple origins, it must validate the request Origin against an allowlist and return the single matching permitted origin.
 
-Ví dụ:
+Example:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -277,13 +277,13 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Khi request có credentials, browser không chấp nhận `Access-Control-Allow-Origin: *`. Server phải trả origin cụ thể và `Access-Control-Allow-Credentials: true`.
+When a request carries credentials, the browser rejects `Access-Control-Allow-Origin: *`. The server must return a specific origin and `Access-Control-Allow-Credentials: true`.
 
-## 11. Simple request và preflight
+## 11. Simple requests and preflight
 
-Một số CORS request có thể được gửi trực tiếp nếu đáp ứng điều kiện simple request. Các request có method, header hoặc Content-Type ngoài tập safelisted thường cần preflight.
+Certain CORS requests can be sent directly if they meet simple request conditions. Requests with methods, headers, or Content-Types outside the safelisted set typically require a preflight.
 
-Ví dụ request JSON với custom header:
+Example JSON request with a custom header:
 
 ```js
 fetch("https://api.example.net/orders", {
@@ -296,7 +296,7 @@ fetch("https://api.example.net/orders", {
 });
 ```
 
-Browser có thể gửi preflight:
+The browser may send a preflight:
 
 ```http
 OPTIONS /orders HTTP/1.1
@@ -305,7 +305,7 @@ Access-Control-Request-Method: PUT
 Access-Control-Request-Headers: content-type,x-request-id
 ```
 
-Server trả:
+The server responds:
 
 ```http
 HTTP/1.1 204 No Content
@@ -316,27 +316,27 @@ Access-Control-Max-Age: 600
 Vary: Origin
 ```
 
-Sau khi preflight thành công, browser mới gửi actual request. Nếu preflight thất bại, actual request không được gửi theo flow CORS đó.
+Only after the preflight succeeds does the browser send the actual request. If the preflight fails, the actual request is not sent in that CORS flow.
 
-Đừng nhầm preflight với authentication. Endpoint OPTIONS cần trả policy CORS phù hợp; actual request vẫn phải xác thực và phân quyền độc lập.
+Do not confuse preflight with authentication. The OPTIONS endpoint must return the appropriate CORS policy; the actual request must still be authenticated and authorized independently.
 
-## 12. CORS không phải cơ chế ngăn server nhận request
+## 12. CORS is not a mechanism to stop servers from receiving requests
 
-Với một số simple request, browser có thể gửi actual request trước khi biết response có được phép chia sẻ cho JavaScript hay không. Nếu CORS check thất bại, JavaScript không đọc được response, nhưng request có thể đã tới server và hành động có thể đã xảy ra.
+For certain simple requests, the browser may send the actual request before knowing whether the response is allowed to be shared with JavaScript. If the CORS check fails, JavaScript cannot read the response, but the request may already have reached the server and the action may have occurred.
 
-Vì vậy:
+Therefore:
 
-- CORS không thay CSRF token.
-- CORS không thay SameSite cookie.
-- CORS không thay authorization.
-- CORS không phải firewall chống request từ command-line client hoặc server khác.
-- CORS không ngăn người dùng truy cập URL trực tiếp.
+- CORS does not replace CSRF tokens.
+- CORS does not replace SameSite cookies.
+- CORS does not replace authorization.
+- CORS is not a firewall against requests from command-line clients or other servers.
+- CORS does not prevent users from accessing a URL directly.
 
-Nếu endpoint thay đổi trạng thái, hãy dùng method phù hợp, CSRF protection cho cookie-based session, xác minh Origin/Fetch Metadata khi thích hợp và kiểm tra authorization ở server.
+If an endpoint modifies state, use appropriate HTTP methods, CSRF protection for cookie-based sessions, Origin/Fetch Metadata verification when appropriate, and server-side authorization checks.
 
-## 13. Credentials và CORS
+## 13. Credentials and CORS
 
-Fetch có thể gửi credentials theo cấu hình:
+Fetch can send credentials depending on configuration:
 
 ```js
 const response = await fetch("https://api.example.net/profile", {
@@ -344,7 +344,7 @@ const response = await fetch("https://api.example.net/profile", {
 });
 ```
 
-Khi credentials được gửi cross-origin, server cần:
+When credentials are sent cross-origin, the server needs:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -352,13 +352,13 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Không thể kết hợp credentialed CORS response với wildcard ACAO. Ngoài ra, cookie vẫn chịu các thuộc tính Secure, HttpOnly, SameSite, Domain, Path và chính sách third-party cookie của browser.
+A credentialed CORS response cannot be combined with wildcard ACAO. Additionally, cookies remain subject to Secure, HttpOnly, SameSite, Domain, Path attributes, and browser third-party cookie policies.
 
-Credentials mode `include` không đảm bảo cookie chắc chắn được gửi; cookie policy và browser privacy controls vẫn có hiệu lực. Không dùng CORS để thay thế thiết kế session an toàn.
+Credentials mode `include` does not guarantee cookies will definitely be sent; cookie policies and browser privacy controls still apply. Never use CORS as a substitute for secure session design.
 
-## 14. Subresource Integrity (SRI) cho tài nguyên cross-origin
+## 14. Subresource Integrity (SRI) for cross-origin resources
 
-SRI cho phép browser kiểm tra nội dung của script hoặc stylesheet có khớp hash được khai báo trong HTML hay không. Điều này hữu ích khi tải thư viện tĩnh từ CDN:
+SRI allows the browser to verify that the content of a script or stylesheet matches a hash declared in the HTML. This is useful when loading static libraries from a CDN:
 
 ```html
 <script
@@ -368,56 +368,56 @@ SRI cho phép browser kiểm tra nội dung của script hoặc stylesheet có k
 ></script>
 ```
 
-`BASE64_DIGEST` là placeholder; phải thay bằng digest thực được tạo từ đúng file phát hành.
+`BASE64_DIGEST` is a placeholder; it must be replaced with the real digest generated from the exact released file.
 
-Với tài nguyên cross-origin, SRI yêu cầu request CORS-enabled và server phải trả CORS header cho phép. Thuộc tính `crossorigin="anonymous"` thường được dùng để bật CORS request không gửi credentials cross-origin.
+For cross-origin resources, SRI requires a CORS-enabled request and the server must return permitting CORS headers. The `crossorigin="anonymous"` attribute is commonly used to enable a CORS request without sending cross-origin credentials.
 
-Nếu CDN không trả ACAO phù hợp, browser không thể hoàn tất kiểm tra SRI cross-origin và script/stylesheet bị chặn. Chỉ thêm thuộc tính `integrity` mà không cấu hình CORS ở CDN là chưa đủ.
+If the CDN does not return an appropriate ACAO, the browser cannot complete cross-origin SRI validation and the script/stylesheet is blocked. Simply adding the `integrity` attribute without configuring CORS on the CDN is insufficient.
 
-SRI hỗ trợ thuật toán SHA-256, SHA-384 và SHA-512. Dùng hash được tạo từ artifact đã kiểm chứng; không tự gõ digest và không lấy hash từ một nguồn chưa xác minh.
+SRI supports SHA-256, SHA-384, and SHA-512 algorithms. Use hashes generated from verified artifacts; never type digests manually and never take hashes from unverified sources.
 
-## 15. Tạo và duy trì SRI hash
+## 15. Generating and maintaining SRI hashes
 
-Hash phải tương ứng chính xác với nội dung tài nguyên được phát hành. Ví dụ tạo hash SHA-384 bằng OpenSSL:
+The hash must correspond exactly to the released resource content. Example generating a SHA-384 hash with OpenSSL:
 
 ```bash
 openssl dgst -sha384 -binary library.min.js | openssl base64 -A
 ```
 
-Sau đó thêm tiền tố thuật toán:
+Then prepend the algorithm prefix:
 
 ```text
 sha384-<base64-digest>
 ```
 
-Quy trình build/deploy nên:
+The build/deploy process should:
 
-1. Lấy package từ nguồn tin cậy và khóa phiên bản dependency.
-2. Kiểm tra artifact hoặc package theo quy trình supply-chain của dự án.
-3. Tạo hash từ đúng file sẽ được CDN phục vụ.
-4. Ghi hash vào HTML/template/manifest cùng phiên bản.
-5. Kiểm thử browser tải tài nguyên và xác minh SRI thành công.
-6. Khi nâng cấp thư viện, cập nhật URL và hash trong cùng một thay đổi đã review.
+1. Obtain the package from a trusted source and lock dependency versions.
+2. Verify the artifact or package per the project's supply-chain process.
+3. Generate the hash from the exact file to be served by the CDN.
+4. Write the hash into the HTML/template/manifest alongside the version.
+5. Test browser resource loading and verify SRI succeeds.
+6. When upgrading libraries, update the URL and hash in a single reviewed change.
 
-Nếu nội dung file thay đổi dù chỉ một byte, hash có thể không khớp và browser chặn tài nguyên. Đây là hành vi mong muốn khi CDN hoặc đường phân phối trả nội dung khác artifact đã được duyệt.
+If file content changes by even a single byte, the hash may no longer match and the browser blocks the resource. This is the desired behavior when a CDN or delivery path returns content differing from the approved artifact.
 
-## 16. SRI không thay thế CORS hoặc CSP
+## 16. SRI does not replace CORS or CSP
 
-Ba cơ chế trả lời ba câu hỏi khác nhau:
+The three mechanisms answer three different questions:
 
-| Cơ chế | Câu hỏi |
+| Mechanism | Question |
 | --- | --- |
-| CSP | Document được phép tải script từ nguồn nào? |
-| CORS | Server có cho origin này đọc response không? |
-| SRI | Nội dung script/stylesheet tải về có khớp hash mong đợi không? |
+| CSP | From which sources is the document permitted to load scripts? |
+| CORS | Does the server permit this origin to read the response? |
+| SRI | Does the downloaded script/stylesheet content match the expected hash? |
 
-Ví dụ policy:
+Example policy:
 
 ```http
 Content-Security-Policy: script-src 'self' https://cdn.example.net
 ```
 
-Policy cho phép nguồn CDN, nhưng không xác minh nội dung CDN. SRI bổ sung kiểm tra nội dung:
+The policy permits the CDN source, but does not verify CDN content. SRI adds content verification:
 
 ```html
 <script
@@ -427,71 +427,71 @@ Policy cho phép nguồn CDN, nhưng không xác minh nội dung CDN. SRI bổ s
 ></script>
 ```
 
-CORS cho phép browser thực hiện việc tải cross-origin theo mode cần thiết cho SRI. Nếu thiếu một trong các điều kiện, script có thể bị chặn.
+CORS allows the browser to perform the cross-origin load in the mode required for SRI. If any one of these conditions is missing, the script may be blocked.
 
-SRI cũng không bảo vệ khỏi trường hợp attacker kiểm soát cả HTML và integrity metadata, ví dụ compromise server phát hành ứng dụng. Vì vậy, bảo vệ build pipeline, deploy credentials và origin HTML vẫn rất quan trọng.
+SRI also does not protect against scenarios where an attacker controls both the HTML and the integrity metadata, such as compromising the application publishing server. Therefore, protecting the build pipeline, deployment credentials, and HTML origin remains critical.
 
-## 17. CORP và COEP trong resource loading
+## 17. CORP and COEP in resource loading
 
-CORP là response header của tài nguyên:
+CORP is a resource response header:
 
 ```http
 Cross-Origin-Resource-Policy: same-origin
 ```
 
-Các giá trị chính:
+Main values:
 
-- `same-origin`: chỉ cho phép cùng origin dùng tài nguyên trong ngữ cảnh CORP áp dụng.
-- `same-site`: cho phép cùng site.
-- `cross-origin`: cho phép cross-origin.
+- `same-origin`: only allows the same origin to use the resource in contexts where CORP applies.
+- `same-site`: allows the same site.
+- `cross-origin`: allows cross-origin.
 
-CORP chủ yếu được kiểm tra với request no-CORS. Nó không cho JavaScript đọc response; việc đó vẫn cần CORS.
+CORP is primarily checked for no-CORS requests. It does not let JavaScript read the response; that still requires CORS.
 
-COEP trên document:
+COEP on a document:
 
 ```http
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-yêu cầu tài nguyên cross-origin opt-in phù hợp:
+requires cross-origin resources to opt in appropriately:
 
-- Resource tải theo CORS mode cần vượt qua CORS check.
-- Resource tải theo no-CORS cần CORP cho phép trong ngữ cảnh đó.
+- Resources loaded in CORS mode must pass the CORS check.
+- Resources loaded in no-CORS mode require CORP permitting that context.
 
-Khi bật COEP, hãy kiểm kê ảnh, script, font, media, worker và tài nguyên bên thứ ba. Một resource trước đây hiển thị được có thể bị chặn nếu server của nó chưa opt-in.
+When enabling COEP, inventory images, scripts, fonts, media, workers, and third-party resources. A resource that previously rendered may be blocked if its server has not opted in.
 
-COEP `credentialless` có hành vi khác với `require-corp` đối với một số request no-CORS cross-origin và credentials; chỉ chọn sau khi kiểm tra browser support và tác động tới cookie/authentication.
+COEP `credentialless` behaves differently from `require-corp` for certain cross-origin no-CORS requests and credentials; only choose it after verifying browser support and impact on cookies/authentication.
 
-## 18. CSP source policy và resource origin
+## 18. CSP source policies and resource origins
 
-CSP giới hạn nguồn mà document được phép tải:
+CSP limits the sources a document is permitted to load:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.example.net; img-src 'self' https://images.example.net; font-src 'self' https://fonts.example.net; connect-src 'self' https://api.example.net
 ```
 
-Các directive thường dùng:
+Common directives:
 
 | Directive | Resource |
 | --- | --- |
-| `script-src` | Script |
-| `style-src` | Stylesheet |
-| `img-src` | Ảnh |
-| `font-src` | Font |
+| `script-src` | Scripts |
+| `style-src` | Stylesheets |
+| `img-src` | Images |
+| `font-src` | Fonts |
 | `media-src` | Audio/video |
-| `connect-src` | Fetch, XHR, WebSocket và kết nối liên quan |
-| `worker-src` | Worker/service worker theo phạm vi CSP |
-| `frame-src` | Frame mà document tải |
+| `connect-src` | Fetch, XHR, WebSocket, and related connections |
+| `worker-src` | Workers/service workers per CSP scope |
+| `frame-src` | Frames loaded by the document |
 
-CSP allowlist không thay CORS. Cho phép một origin trong `connect-src` không làm server tự trả ACAO; JavaScript vẫn cần CORS để đọc response. Tương tự, `img-src` cho phép browser tải ảnh nhưng không tự làm canvas sạch taint.
+A CSP allowlist does not replace CORS. Allowing an origin in `connect-src` does not make the server return ACAO; JavaScript still needs CORS to read the response. Similarly, `img-src` allows the browser to load images but does not keep a canvas untainted.
 
-Không thêm mọi CDN vào `default-src` chỉ để sửa lỗi. Hãy dùng directive hẹp cho từng loại tài nguyên.
+Do not add every CDN to `default-src` just to fix errors. Use narrow directives for each resource type.
 
-## 19. Preload và crossorigin consistency
+## 19. Preload and crossorigin consistency
 
-Resource hint có thể tải tài nguyên trước khi parser tới element sử dụng. Nếu preload và request thật dùng mode/credentials khác nhau, browser có thể không tái sử dụng response đã tải hoặc phát sinh request thừa.
+Resource hints can load resources before the parser reaches the consuming element. If preload and the actual request use different modes/credentials, the browser may fail to reuse the preloaded response or trigger duplicate requests.
 
-Ví dụ preload module/script:
+Example module/script preload:
 
 ```html
 <link
@@ -507,7 +507,7 @@ Ví dụ preload module/script:
 ></script>
 ```
 
-Hãy giữ thuộc tính `crossorigin` và credentials mode nhất quán giữa preload và element sử dụng. Với font cross-origin:
+Keep `crossorigin` and credentials mode consistent between preload and the consuming element. For cross-origin fonts:
 
 ```html
 <link
@@ -519,11 +519,11 @@ Hãy giữ thuộc tính `crossorigin` và credentials mode nhất quán giữa 
 >
 ```
 
-Font preload thường cần thuộc tính crossorigin để request mode phù hợp với cách font được tải.
+Font preloads typically require the crossorigin attribute so the request mode matches how fonts are loaded.
 
-## 20. Cache, CDN và Vary: Origin
+## 20. Caching, CDNs, and Vary: Origin
 
-Nếu server phản hồi CORS dựa trên request Origin, response có thể khác theo origin. Cache trung gian cần biết điều đó:
+If a server responds to CORS based on the request Origin, the response can differ by origin. Intermediate caches need to know this:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -531,37 +531,37 @@ Vary: Origin
 Cache-Control: public, max-age=3600
 ```
 
-Nếu CDN bỏ qua `Vary: Origin` hoặc cache key không tính Origin trong cấu hình riêng, response chứa ACAO của một origin có thể bị phát cho origin khác. Điều này gây lỗi CORS hoặc mở rộng chia sẻ ngoài dự kiến.
+If a CDN ignores `Vary: Origin` or the cache key excludes Origin in custom configurations, a response containing one origin's ACAO can be served to another origin. This causes CORS failures or unintended sharing expansion.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- CDN có giữ nguyên ACAO, ACAC và Vary không?
-- Response 200 và 304 có header nhất quán không?
-- Có nhiều origin trong allowlist và server phản chiếu đúng một origin không?
-- Cache key có được cấu hình tương ứng với Origin không?
-- Preflight response có cache lifetime phù hợp không?
-- Khi thay đổi allowlist, cache cũ đã được purge hoặc hết TTL chưa?
+- Does the CDN preserve ACAO, ACAC, and Vary?
+- Do 200 and 304 responses have consistent headers?
+- If multiple origins are in the allowlist, does the server reflect strictly one matching origin?
+- Is the cache key configured appropriately for Origin?
+- Do preflight responses have an appropriate cache lifetime?
+- When updating the allowlist, have old caches been purged or reached TTL expiry?
 
-Không dùng `Vary: Origin` như thay thế cấu hình cache key nếu CDN có quy tắc cache riêng.
+Do not use `Vary: Origin` as a substitute for cache key configuration if the CDN uses custom caching rules.
 
-## 21. Chọn chiến lược theo loại tài nguyên
+## 21. Choosing a strategy by resource type
 
-| Tình huống | Cách tải phù hợp | Kiểm soát cần có |
+| Scenario | Suitable loading approach | Required controls |
 | --- | --- | --- |
-| Thư viện JS public từ CDN | Classic script hoặc module theo yêu cầu ứng dụng | CSP; SRI; CORS nếu dùng module/SRI cross-origin |
-| Font từ font CDN | CSS `@font-face` | CORS trên font response; CSP `font-src` |
-| Ảnh public | `img` no-CORS nếu chỉ hiển thị | CSP `img-src`; CORP nếu cần giới hạn no-CORS embedding |
-| Ảnh cần đọc pixel canvas | `img crossorigin="anonymous"` | CORS ACAO từ image host |
-| API dữ liệu | Fetch CORS | ACAO allowlist; credentials policy; authorization; CSRF nếu cookie session |
-| Stylesheet cần đọc CSSOM | Stylesheet CORS-enabled | `crossorigin` và ACAO |
-| Video dùng trong canvas | Media CORS-enabled khi cần đọc frame | `crossorigin` và CORS ở media host |
-| Resource trong COEP require-corp | CORS mode hoặc no-CORS có CORP opt-in | CORS hoặc CORP đúng theo request mode |
+| Public JS library from CDN | Classic script or module per app needs | CSP; SRI; CORS if using modules/cross-origin SRI |
+| Font from font CDN | CSS `@font-face` | CORS on font response; CSP `font-src` |
+| Public image | `img` no-CORS if display-only | CSP `img-src`; CORP if restricting no-CORS embedding |
+| Image needing canvas pixel read | `img crossorigin="anonymous"` | CORS ACAO from image host |
+| Data API | Fetch CORS | ACAO allowlist; credentials policy; authorization; CSRF if cookie session |
+| Stylesheet needing CSSOM read | CORS-enabled stylesheet | `crossorigin` and ACAO |
+| Video used in canvas | CORS-enabled media when reading frames | `crossorigin` and CORS at media host |
+| Resource under COEP require-corp | CORS mode or no-CORS with CORP opt-in | CORS or CORP matching request mode |
 
-Không bật credentials cho resource công khai nếu không cần. Không dùng `cross-origin` CORP cho response riêng tư chỉ để làm tích hợp hoạt động.
+Do not enable credentials for public resources when unnecessary. Do not set `cross-origin` CORP on private responses just to make an integration work.
 
-## 22. Ví dụ triển khai: CDN cho script và font
+## 22. Implementation example: CDN for scripts and fonts
 
-Giả sử ứng dụng tại `https://app.example.com` dùng thư viện và font từ CDN.
+Suppose the application at `https://app.example.com` uses a library and font from CDNs.
 
 HTML:
 
@@ -579,7 +579,7 @@ HTML:
 >
 ```
 
-Response script/style từ CDN có thể trả:
+Script/style responses from the CDN can return:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -587,127 +587,127 @@ Vary: Origin
 Cross-Origin-Resource-Policy: cross-origin
 ```
 
-CORP có ý nghĩa cho request no-CORS; trong ví dụ CORS-enabled, CORS check là cơ chế cho phép tải/đọc theo mode tương ứng. Nếu CDN phục vụ công khai cho mọi website và không dùng credentials, có thể cân nhắc ACAO wildcard.
+CORP is meaningful for no-CORS requests; in this CORS-enabled example, the CORS check is the mechanism permitting loading/reading per the corresponding mode. If the CDN serves publicly to any website without credentials, wildcard ACAO can be considered.
 
-CSP document:
+Document CSP:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.example.net; style-src 'self' https://cdn.example.net; font-src 'self' https://fonts.example.net; object-src 'none'; base-uri 'self'
 ```
 
-Đảm bảo:
+Ensure:
 
-- Digest SRI khớp chính xác artifact script.
-- CDN trả CORS header cho các request CORS-enabled.
-- Font host trả ACAO phù hợp.
-- CSP chỉ cho phép host cần thiết.
-- Phiên bản file và hash được cập nhật đồng bộ trong deploy.
+- The SRI digest matches the exact script artifact.
+- The CDN returns CORS headers for CORS-enabled requests.
+- The font host returns an appropriate ACAO.
+- CSP allows only necessary hosts.
+- File versions and hashes are updated in sync during deployment.
 
-## 23. Kiểm thử cross-origin resource bằng DevTools
+## 23. Testing cross-origin resources with DevTools
 
-Thực hiện trong môi trường lab/staging với hai origin do bạn kiểm soát, ví dụ `https://app.example.test` và `https://cdn.example.test`. Không dùng token hoặc dữ liệu riêng tư.
+Perform in a lab/staging environment with two origins you control, for example `https://app.example.test` and `https://cdn.example.test`. Do not use real tokens or private data.
 
-### Bước 1 — Tạo resource cross-origin
+### Step 1 — Create cross-origin resources
 
-Phục vụ một ảnh, một script và một JSON response từ origin CDN thử nghiệm. Ghi nhận Content-Type và response header.
+Serve an image, a script, and a JSON response from the test CDN origin. Record Content-Type and response headers.
 
-### Bước 2 — Thử no-CORS
+### Step 2 — Test no-CORS
 
-Tải ảnh bằng `<img>` không có thuộc tính crossorigin. Xác minh ảnh có thể hiển thị nhưng canvas bị taint nếu vẽ ảnh vào canvas và đọc pixel.
+Load the image with `<img>` without the crossorigin attribute. Verify the image displays, yet the canvas is tainted if you draw the image onto a canvas and read pixels.
 
-### Bước 3 — Thử CORS mode
+### Step 3 — Test CORS mode
 
-Thêm `crossorigin="anonymous"` cho ảnh và ACAO phù hợp ở server. Vẽ lại lên canvas và thử `getImageData()`. Sau đó bỏ ACAO để quan sát browser chặn CORS-enabled request.
+Add `crossorigin="anonymous"` to the image and configure appropriate ACAO on the server. Draw onto the canvas again and test `getImageData()`. Then remove ACAO to observe the browser blocking the CORS-enabled request.
 
-### Bước 4 — Thử Fetch
+### Step 4 — Test Fetch
 
-Dùng Fetch mặc định để đọc JSON. Kiểm tra preflight nếu request dùng method/header không safelisted. Thử sai origin và xác minh JavaScript không đọc được response.
+Use default Fetch to read JSON. Check for preflight if the request uses non-safelisted methods/headers. Test a wrong origin and verify JavaScript cannot read the response.
 
-### Bước 5 — Thử SRI
+### Step 5 — Test SRI
 
-Thêm `integrity` và `crossorigin="anonymous"` vào script CDN. Dùng digest đúng để xác nhận script tải thành công; sau đó dùng digest sai trong lab để quan sát browser chặn thực thi.
+Add `integrity` and `crossorigin="anonymous"` to the CDN script. Use the right digest to confirm the script loads successfully; then use a wrong digest in the lab to observe the browser blocking execution.
 
-### Bước 6 — Thử CORP/COEP
+### Step 6 — Test CORP/COEP
 
-Thêm CORP `same-origin` cho resource rồi thử tải no-CORS từ app origin khác. Bật COEP `require-corp` trên document lab và kiểm tra resource nào bị chặn do thiếu CORS/CORP opt-in.
+Add CORP `same-origin` to a resource and try loading it via no-CORS from another app origin. Enable COEP `require-corp` on the lab document and check which resources are blocked due to missing CORS/CORP opt-in.
 
-### Bước 7 — Kiểm tra Network
+### Step 7 — Inspect Network
 
-Với từng request, xem:
+For each request, inspect:
 
-- Initiator và element/API khởi tạo.
-- Request mode/credentials nếu DevTools hiển thị.
-- Request Origin và preflight OPTIONS.
+- Initiator and initiating element/API.
+- Request mode/credentials if displayed by DevTools.
+- Request Origin and OPTIONS preflight.
 - Response ACAO, ACAC, Vary, CORP.
-- CSP/COEP của document.
-- Console message và trạng thái SRI.
+- Document CSP/COEP.
+- Console messages and SRI status.
 
-Đừng chỉ kiểm tra URL mở trực tiếp trong tab; hãy kiểm tra request được khởi tạo từ document thật vì mode và policy có thể khác.
+Do not only test by opening the URL directly in a tab; inspect the request initiated from a real document because modes and policies can differ.
 
-## 24. Chẩn đoán lỗi thường gặp
+## 24. Common troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Module script cross-origin bị chặn | Thiếu ACAO hoặc origin không được cho phép | Cấu hình CORS trên module host |
-| Classic script chạy nhưng lỗi chỉ hiện `Script error.` | Script được tải no-CORS | Dùng crossorigin và CORS header nếu cần error detail |
-| Ảnh hiển thị nhưng canvas không đọc được | Ảnh tải no-CORS làm canvas taint | Dùng crossorigin anonymous và ACAO |
-| Font không tải | Font cross-origin thiếu CORS | Thêm ACAO đúng ở font server |
-| Fetch trả lỗi CORS | ACAO thiếu/sai, credentials wildcard hoặc preflight thất bại | Kiểm tra request/response và OPTIONS |
-| Fetch no-CORS trả status 0 | Opaque response | Dùng CORS mode và server opt-in nếu cần đọc |
-| SRI script CDN bị chặn | Hash sai hoặc cross-origin request thiếu CORS | Kiểm tra artifact/hash và crossorigin/ACAO |
-| Preload tải hai lần | Mode/credentials của preload khác request thật | Đồng bộ crossorigin và thuộc tính resource |
-| Resource bị chặn sau khi bật COEP | Thiếu CORS hoặc CORP opt-in | Kiểm tra request mode và response policy |
-| CDN trả ACAO của origin khác | Cache không vary theo Origin | Cấu hình Vary/cache key và purge cache |
-| CSP chặn dù CORS đúng | Origin chưa nằm trong directive CSP phù hợp | Sửa CSP theo loại resource; CORS vẫn giữ riêng |
+| Cross-origin module script blocked | Missing ACAO or origin not permitted | Configure CORS on the module host |
+| Classic script runs but errors only show `Script error.` | Script loaded via no-CORS | Use crossorigin and CORS headers if error details are needed |
+| Image displays but canvas cannot be read | Image loaded via no-CORS tainting canvas | Use crossorigin anonymous and ACAO |
+| Font fails to load | Cross-origin font lacks CORS | Add proper ACAO on font server |
+| Fetch returns CORS error | Missing/wrong ACAO, wildcard credentials, or failed preflight | Inspect request/response and OPTIONS |
+| Fetch no-CORS returns status 0 | Opaque response | Use CORS mode and server opt-in if reading is needed |
+| CDN SRI script blocked | Wrong hash or cross-origin request lacks CORS | Verify artifact/hash and crossorigin/ACAO |
+| Preload downloads twice | Preload mode/credentials differ from actual request | Sync crossorigin and resource attributes |
+| Resource blocked after enabling COEP | Missing CORS or CORP opt-in | Inspect request mode and response policy |
+| CDN returns ACAO of another origin | Cache does not vary by Origin | Configure Vary/cache key and purge cache |
+| CSP blocks despite valid CORS | Origin not in matching CSP directive | Update CSP per resource type; keep CORS separate |
 
-## 25. Những ngộ nhận thường gặp
+## 25. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Cross-origin resource luôn bị chặn.” | Nhiều loại resource có thể được tải; quyền đọc response phụ thuộc mode và policy. |
-| “no-CORS giúp đọc API không có CORS.” | Fetch no-CORS trả opaque response, không cho đọc body/status/headers. |
-| “CORS là cơ chế authorization.” | CORS kiểm soát browser chia sẻ response với JavaScript; server vẫn phải xác thực và phân quyền. |
-| “Ảnh hiển thị được thì canvas đọc được.” | Ảnh no-CORS có thể hiển thị nhưng làm canvas taint. |
-| “Classic script và module script tải giống nhau.” | Module dùng CORS; classic script có thể tải no-CORS nếu không bật crossorigin. |
-| “SRI tự cho phép tải CDN.” | SRI kiểm tra nội dung; cross-origin SRI còn cần CORS-enabled request và ACAO phù hợp. |
-| “CORP cho JavaScript đọc response.” | CORS mới cho phép JavaScript đọc response cross-origin. |
-| “CSP allowlist thay CORS.” | CSP giới hạn nguồn document được tải; CORS quyết định response có được chia sẻ cho script. |
-| “crossorigin anonymous gửi cookie cross-origin.” | Anonymous dùng credentials mode same-origin; use-credentials mới yêu cầu include. |
-| “URL CDN mở trực tiếp được thì script chắc chắn tải được.” | Request mode, CSP, CORS, SRI, COEP và MIME có thể làm kết quả khác. |
+| "Cross-origin resources are always blocked." | Many resource types can be loaded; response reading permissions depend on mode and policy. |
+| "no-CORS lets you read APIs without CORS." | Fetch no-CORS returns an opaque response, forbidding reading body/status/headers. |
+| "CORS is an authorization mechanism." | CORS controls browser sharing of responses with JavaScript; the server must still authenticate and authorize. |
+| "If an image displays, the canvas can read it." | No-CORS images can display while tainting the canvas. |
+| "Classic scripts and module scripts load identically." | Modules use CORS; classic scripts can load no-CORS if crossorigin is not enabled. |
+| "SRI automatically allows loading from a CDN." | SRI checks content; cross-origin SRI also requires a CORS-enabled request and valid ACAO. |
+| "CORP allows JavaScript to read responses." | CORS is what allows JavaScript to read cross-origin responses. |
+| "CSP allowlist replaces CORS." | CSP restricts sources a document can load; CORS decides whether responses can be shared with scripts. |
+| "crossorigin anonymous sends cross-origin cookies." | Anonymous uses same-origin credentials mode; use-credentials requests include. |
+| "If a CDN URL opens directly in a tab, the script will definitely load." | Request mode, CSP, CORS, SRI, COEP, and MIME type can alter the outcome. |
 
-## 26. Checklist triển khai cross-origin resource
+## 26. Cross-origin resource implementation checklist
 
-- Lập danh sách origin cung cấp script, style, font, image, media, API và worker.
-- Phân biệt same-origin, same-site và cross-origin; không dùng site làm thay thế origin allowlist.
-- Xác định request mode của từng element/API; không dùng no-CORS để né CORS.
-- Dùng CORS allowlist chính xác cho API và resource mà JavaScript cần đọc.
-- Không kết hợp credentialed CORS với ACAO wildcard; dùng ACAC và origin cụ thể.
-- Thêm `Vary: Origin` và cấu hình cache/CDN tương ứng khi response phụ thuộc Origin.
-- Dùng `crossorigin` đúng với nhu cầu; tránh use-credentials nếu không cần.
-- Dùng SRI cho script/stylesheet tĩnh từ CDN; xác minh hash từ artifact đã kiểm chứng.
-- Với SRI cross-origin, bật CORS request và cấu hình ACAO trên CDN.
-- Dùng CORP cho resource no-CORS cần giới hạn; chọn same-origin/same-site/cross-origin theo trust boundary.
-- Khi bật COEP, kiểm kê và opt-in mọi resource cross-origin bằng CORS hoặc CORP phù hợp.
-- Dùng CSP directive riêng như script-src, style-src, img-src, font-src và connect-src.
-- Kiểm tra MIME type, redirect, cache, preload mode và browser support.
-- Bảo vệ API bằng authentication, authorization và CSRF controls độc lập.
-- Kiểm thử bằng Network/Console trên browser mục tiêu và response thực tế sau CDN.
+- List origins supplying scripts, styles, fonts, images, media, APIs, and workers.
+- Distinguish same-origin, same-site, and cross-origin; do not use site as a substitute for origin allowlists.
+- Identify the request mode for each element/API; do not use no-CORS to bypass CORS.
+- Use strict CORS allowlists for APIs and resources JavaScript needs to read.
+- Never combine credentialed CORS with wildcard ACAO; use ACAC and a specific origin.
+- Add `Vary: Origin` and configure CDN/caches accordingly when responses depend on Origin.
+- Use `crossorigin` matching actual needs; avoid use-credentials unless required.
+- Use SRI for static scripts/stylesheets from CDNs; verify hashes from verified artifacts.
+- For cross-origin SRI, enable CORS requests and configure ACAO on the CDN.
+- Use CORP for no-CORS resources requiring restrictions; choose same-origin/same-site/cross-origin based on trust boundaries.
+- When enabling COEP, inventory and opt in all cross-origin resources via CORS or CORP appropriately.
+- Use specific CSP directives such as script-src, style-src, img-src, font-src, and connect-src.
+- Check MIME types, redirects, caching, preload modes, and browser support.
+- Protect APIs independently with authentication, authorization, and CSRF controls.
+- Test using Network/Console on target browsers against real responses behind the CDN.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-check questions
 
-1. Cross-origin được xác định bằng những thành phần nào của URL?
-2. Vì sao cross-origin không đồng nghĩa cross-site?
-3. no-CORS mode cho phép điều gì và giới hạn điều gì?
-4. Opaque response có thể đọc status, headers và body không?
-5. Classic script và module script khác nhau thế nào về CORS?
-6. Vì sao ảnh có thể hiển thị nhưng canvas vẫn bị taint?
-7. crossorigin anonymous và use-credentials khác nhau về credentials mode ra sao?
-8. Khi nào browser gửi preflight OPTIONS?
-9. Vì sao CORS không thay CSRF hoặc authorization?
-10. Vì sao SRI cho script cross-origin cần CORS-enabled request?
-11. CORP và COEP phối hợp như thế nào?
-12. Vì sao preload và request thật cần thống nhất crossorigin?
-13. Vai trò của Vary: Origin trong cache là gì?
-14. CSP, CORS, CORP và SRI giải quyết những câu hỏi bảo mật khác nhau nào?
+1. Which URL components determine whether a request is cross-origin?
+2. Why is cross-origin not synonymous with cross-site?
+3. What does no-CORS mode allow, and what does it restrict?
+4. Can an opaque response's status, headers, and body be read?
+5. How do classic scripts and module scripts differ regarding CORS?
+6. Why can an image display while still tainting a canvas?
+7. How do crossorigin anonymous and use-credentials differ in credentials mode?
+8. When does a browser send an OPTIONS preflight?
+9. Why does CORS not replace CSRF protection or authorization?
+10. Why does SRI for cross-origin scripts require a CORS-enabled request?
+11. How do CORP and COEP work together?
+12. Why must preload and the actual request align on crossorigin?
+13. What is the role of Vary: Origin in caching?
+14. Which different security questions do CSP, CORS, CORP, and SRI answer?
 
-**Ghi nhớ:** Cross-origin resource loading phụ thuộc loại tài nguyên, request mode, credentials và policy của browser. Dùng CORS khi JavaScript cần đọc response; dùng CORP/COEP để kiểm soát việc nhúng resource no-CORS; dùng SRI để xác minh nội dung script/stylesheet; và dùng CSP để giới hạn nguồn tải. Thuộc tính crossorigin phải phù hợp với mode và server response. CORS, CORP và SRI đều bổ sung cho authentication, authorization và CSRF protection ở server.
+**Key takeaway:** Cross-origin resource loading depends on resource type, request mode, credentials, and browser policies. Use CORS when JavaScript needs to read responses; use CORP/COEP to control embedding of no-CORS resources; use SRI to verify script/stylesheet content; and use CSP to restrict loading sources. The crossorigin attribute must match the mode and server response. CORS, CORP, and SRI all supplement server-side authentication, authorization, and CSRF protection.

@@ -1,85 +1,85 @@
-# DOM isolation trong Same-Origin Policy
+# DOM Isolation in the Same-Origin Policy
 
-> **Chương:** Same-origin policy  
-> **Chủ đề:** DOM isolation (cách ly Document Object Model)  
-> **Module:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web; hiểu SOP, CORS, các cơ chế cách ly; phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Same-origin policy  
+> **Topic:** DOM isolation (Document Object Model isolation)  
+> **Module:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — analyzing security boundaries between browsers, origins, cookies, and web applications; understanding SOP, CORS, and isolation mechanisms; defending against XSS, CSRF, and clickjacking with CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **DOM isolation** là một ranh giới trung tâm của Same-Origin Policy (SOP).
-2. Tính origin từ scheme, hostname và port; phân biệt **same-origin**, **same-site** và **cross-origin** khi làm việc với iframe.
-3. Dự đoán những thao tác JavaScript được phép hoặc bị chặn trên `window`, `document`, iframe và cửa sổ khác origin.
-4. Dùng `window.postMessage` để trao đổi thông điệp giữa các origin theo cách xác minh nguồn gửi và dữ liệu.
-5. Phân biệt DOM isolation với CORS, cookie `SameSite`, iframe `sandbox`, CSP `frame-ancestors` và cross-origin isolation (COOP/COEP).
-6. Quan sát hành vi thực tế qua bài lab gồm hai origin trên các cổng localhost khác nhau.
+1. Explain why **DOM isolation** is a central boundary of the Same-Origin Policy (SOP).
+2. Compute an origin from scheme, hostname, and port; distinguish **same-origin**, **same-site**, and **cross-origin** when working with iframes.
+3. Predict which JavaScript operations are permitted or blocked on `window`, `document`, iframes, and cross-origin windows.
+4. Use `window.postMessage` to exchange messages across origins while verifying the sender and payload.
+5. Distinguish DOM isolation from CORS, `SameSite` cookies, iframe `sandbox`, CSP `frame-ancestors`, and cross-origin isolation (COOP/COEP).
+6. Observe real behavior through a lab consisting of two origins on different localhost ports.
 
-## 1. DOM isolation là gì?
+## 1. What is DOM isolation?
 
-**DOM (Document Object Model)** là mô hình đối tượng mà JavaScript dùng để xem và thay đổi nội dung, cấu trúc, thuộc tính và sự kiện của trang HTML. Ví dụ:
+The **DOM (Document Object Model)** is the object model that JavaScript uses to inspect and modify the content, structure, attributes, and events of an HTML page. For example:
 
 ```js
 const heading = document.querySelector('h1');
-heading.textContent = 'Chào mừng';
+heading.textContent = 'Welcome';
 ```
 
-Mã này đọc hoặc sửa DOM của **tài liệu đang chứa mã đó**. Vấn đề xuất hiện khi một trang nhúng tài liệu khác bằng `<iframe>` hoặc mở một cửa sổ/tab bằng `window.open()`: script của trang A có được tự ý đọc nội dung, ô nhập hoặc cookie của trang B không?
+This code reads or modifies the DOM of the **document containing that code**. The issue arises when a page embeds another document using `<iframe>` or opens a window/tab using `window.open()`: should page A's script be allowed to arbitrarily read page B's content, input fields, or cookies?
 
-Theo **Same-Origin Policy**, script thuộc một origin nhìn chung **không được tự do đọc hoặc thao tác DOM của tài liệu thuộc origin khác**. Trình duyệt thực thi ranh giới này thông qua các API như `Window`, `Document` và `WindowProxy`. Đây là một phần quan trọng của mô hình bảo mật web, vì các website khác nhau có thể chạy trong cùng một user agent (trình duyệt) nhưng không được mặc nhiên chia sẻ dữ liệu.
+Under the **Same-Origin Policy**, a script belonging to one origin generally **cannot freely read or manipulate the DOM of a document belonging to another origin**. Browsers enforce this boundary through APIs such as `Window`, `Document`, and `WindowProxy`. This is a crucial part of the web security model, because different websites can run inside the same user agent (browser) without sharing data by default.
 
-Ví dụ:
+For example:
 
-- Trang `https://news.example.test` nhúng `https://bank.example.test`. Script của trang tin không được đọc số dư, trường nhập liệu hoặc cấu trúc DOM của trang ngân hàng.
-- Trang `https://app.example.test` nhúng `https://app.example.test/help`. Nếu không có hạn chế bổ sung, hai tài liệu **cùng origin** có thể truy cập DOM của nhau qua tham chiếu cửa sổ/iframe.
-- Trang `https://app.example.test` nhúng `https://chat.example.test`. Dù thuộc cùng domain đăng ký, hai tài liệu khác **hostname** nên khác origin; trực tiếp đọc DOM bị hạn chế.
+- Page `https://news.example.test` embeds `https://bank.example.test`. The news page's script cannot read account balances, input fields, or the DOM structure of the bank page.
+- Page `https://app.example.test` embeds `https://app.example.test/help`. Without additional restrictions, the two **same-origin** documents can access each other's DOM through window/iframe references.
+- Page `https://app.example.test` embeds `https://chat.example.test`. Even though they belong to the same registrable domain, the two documents have different **hostnames** and are therefore cross-origin; direct DOM reading is restricted.
 
-> **Ý chính:** DOM isolation bảo vệ **khả năng truy cập trực tiếp vào đối tượng của tài liệu khác**. Nó không có nghĩa browser chặn mọi request mạng, mọi nội dung nhúng hoặc mọi cách giao tiếp giữa hai trang.
+> **Key takeaway:** DOM isolation protects **direct access to another document's objects**. It does not mean the browser blocks every network request, every embedded resource, or every form of communication between two pages.
 
-## 2. Phải xác định origin trước khi dự đoán quyền DOM
+## 2. You must determine origins before predicting DOM permissions
 
-Đối với URL HTTP(S) thông thường, **origin** được xác định bởi bộ ba:
+For standard HTTP(S) URLs, an **origin** is defined by the tuple:
 
 `origin = (scheme, host, port)`
 
-Origin của `https://shop.example.test/account` là `(https, shop.example.test, 443)`. Đường dẫn, query string và fragment không làm thay đổi origin.
+The origin of `https://shop.example.test/account` is `(https, shop.example.test, 443)`. The path, query string, and fragment do not change the origin.
 
-| URL so với `https://shop.example.test` | Cùng origin? | Giải thích |
+| URL compared to `https://shop.example.test` | Same origin? | Explanation |
 |---|---:|---|
-| `https://shop.example.test/cart` | Có | Cùng scheme, hostname và port |
-| `https://shop.example.test:443/orders` | Có | `443` là cổng mặc định của HTTPS |
-| `http://shop.example.test` | Không | Khác scheme |
-| `https://api.example.test` | Không | Khác hostname |
-| `https://shop.example.test:8443` | Không | Khác port |
-| `https://shop.example.test.evil.test` | Không | Host hoàn toàn khác; giống chuỗi ký tự không tạo sự tin cậy |
+| `https://shop.example.test/cart` | Yes | Same scheme, hostname, and port |
+| `https://shop.example.test:443/orders` | Yes | `443` is the default port for HTTPS |
+| `http://shop.example.test` | No | Different scheme |
+| `https://api.example.test` | No | Different hostname |
+| `https://shop.example.test:8443` | No | Different port |
+| `https://shop.example.test.evil.test` | No | Completely different host; string similarity does not establish trust |
 
-**Same-site không phải same-origin.** Với HTTP(S), một *schemeful site* thường dựa trên scheme và registrable domain (eTLD+1); cổng không tạo site mới. Vì vậy, `https://shop.example.test` và `https://chat.example.test` có thể **cùng site** nhưng **khác origin**. Cookie `SameSite` chủ yếu dùng ranh giới site; quyền truy cập DOM chủ yếu dùng ranh giới origin.
+**Same-site is not same-origin.** With HTTP(S), a *schemeful site* is typically based on the scheme and registrable domain (eTLD+1); ports do not create a new site. Therefore, `https://shop.example.test` and `https://chat.example.test` can be **same-site** yet **cross-origin**. `SameSite` cookies primarily use the site boundary; DOM access primarily uses the origin boundary.
 
-Một số ngữ cảnh dùng **opaque origin**, không thể biểu diễn như bộ ba thông thường. Ví dụ, `data:` document và iframe có `sandbox` mà thiếu `allow-same-origin` thường không được coi là cùng origin với trang cha, kể cả khi nội dung trông giống nhau. `about:blank`/`srcdoc` trong một số ngữ cảnh lại kế thừa origin của tài liệu tạo/nhúng nếu không có sandbox làm thay đổi điều đó. Vì vậy, **không thể kết luận iframe an toàn chỉ từ cách tạo hoặc tên URL**.
+Some contexts use an **opaque origin**, which cannot be represented as a normal tuple. For example, `data:` documents and iframes with `sandbox` lacking `allow-same-origin` are usually not considered same-origin with the parent page, even if their content looks identical. `about:blank`/`srcdoc` in certain contexts inherit the origin of the creating/embedding document unless a sandbox changes that. Therefore, **you cannot conclude an iframe is safe solely from how it was created or its URL name**.
 
-## 3. Cơ chế cách ly DOM của các browsing context
+## 3. DOM isolation mechanism across browsing contexts
 
-**Browsing context** là môi trường hiển thị một document, chẳng hạn tab, cửa sổ hoặc iframe. Mỗi document có origin; script truy cập tài liệu khác thông qua tham chiếu như `iframe.contentWindow`, `window.parent`, `window.top` hoặc cửa sổ trả về từ `window.open`.
+A **browsing context** is an environment that displays a document, such as a tab, window, or iframe. Each document has an origin; scripts access another document through references such as `iframe.contentWindow`, `window.parent`, `window.top`, or the window returned by `window.open`.
 
 ```mermaid
 flowchart TD
-    A["Script trong trang A"] --> B{"Origin của A và tài liệu B có giống nhau?"}
-    B -->|Có| C["Thông thường có thể đọc/sửa DOM qua tham chiếu B"]
-    B -->|Không| D["Đọc/sửa DOM trực tiếp bị SOP hạn chế"]
-    D --> E["Có thể trao đổi thông điệp bằng postMessage"]
-    D --> F["Có thể thực hiện một số thao tác Window giới hạn"]
-    C --> G["Vẫn chịu CSP, sandbox, quyền API và kiểm tra của ứng dụng"]
+    A["Script in page A"] --> B{"Do A and document B have the same origin?"}
+    B -->|Yes| C["Usually can read/modify DOM via reference to B"]
+    B -->|No| D["Direct DOM reading/modification is restricted by SOP"]
+    D --> E["Can exchange messages via postMessage"]
+    D --> F["Can perform certain limited Window operations"]
+    C --> G["Still subject to CSP, sandbox, API permissions, and application checks"]
 ```
 
-### 3.1. Cùng origin: có thể truy cập DOM qua tham chiếu
+### 3.1. Same-origin: DOM can be accessed via reference
 
-Ví dụ trang cha và iframe cùng được phục vụ từ `https://app.example.test`:
+For example, the parent page and iframe are both served from `https://app.example.test`:
 
 ```html
-<iframe id="details" src="/details.html" title="Chi tiết"></iframe>
+<iframe id="details" src="/details.html" title="Details"></iframe>
 ```
 
-Khi iframe đã tải, script của trang cha thường có thể:
+Once the iframe has loaded, the parent page's script can usually do:
 
 ```js
 const frame = document.querySelector('#details');
@@ -88,92 +88,92 @@ const title = innerDocument.querySelector('h1')?.textContent;
 console.log(title);
 ```
 
-Không phải mọi iframe cùng host đều truy cập được. **Origin bao gồm cả scheme và port**; ngoài ra iframe `sandbox` có thể tạo origin riêng. Và dù cùng origin, JavaScript còn phải tôn trọng các giới hạn khác như CSP, chính sách quyền API và sandbox.
+Not every iframe on the same host is accessible. **Origin includes both scheme and port**; additionally, an iframe `sandbox` can create a separate origin. And even when same-origin, JavaScript must still respect other restrictions such as CSP, API permission policies, and sandbox.
 
-### 3.2. Khác origin: tham chiếu Window không đồng nghĩa quyền đọc DOM
+### 3.2. Cross-origin: a Window reference does not equal DOM read permission
 
-Khi iframe ở `https://partner.example.test`:
+When an iframe is at `https://partner.example.test`:
 
 ```html
-<iframe id="partner" src="https://partner.example.test/" title="Đối tác"></iframe>
+<iframe id="partner" src="https://partner.example.test/" title="Partner"></iframe>
 ```
 
-Trang cha có thể lấy **tham chiếu** `contentWindow`, nhưng không vì vậy mà có quyền truy cập toàn bộ nội dung:
+The parent page can obtain a `contentWindow` **reference**, but that does not grant access to all of its content:
 
 ```js
 const frame = document.querySelector('#partner');
-const otherWindow = frame.contentWindow; // Tham chiếu có thể lấy được
+const otherWindow = frame.contentWindow; // Reference can be obtained
 
 try {
   console.log(otherWindow.document.body.innerText);
 } catch (error) {
-  console.error(error.name); // Thường là "SecurityError"
+  console.error(error.name); // Usually "SecurityError"
 }
 ```
 
-Trên nhiều browser, `iframe.contentDocument` trả `null` nếu tài liệu khác origin; truy cập `iframe.contentWindow.document` thường ném ngoại lệ `SecurityError`. Chi tiết biểu hiện có thể khác nhau, nhưng **không có quyền đọc DOM cross-origin** là điều cần nhớ.
+In many browsers, `iframe.contentDocument` returns `null` if the document is cross-origin; accessing `iframe.contentWindow.document` typically throws a `SecurityError`. Exact symptoms may vary, but **there is no cross-origin DOM read access**—that is the key rule to remember.
 
-| Thao tác từ trang A đối với iframe B | Cùng origin | Khác origin |
+| Operation from page A on iframe B | Same origin | Cross-origin |
 |---|---|---|
-| Lấy tham chiếu `iframe.contentWindow` | Có | Có |
-| Đọc `contentWindow.document` và tìm phần tử | Thường cho phép | Bị SOP chặn |
-| Đọc/chỉnh giá trị `input` của tài liệu B | Thường cho phép | Bị SOP chặn |
-| Gắn event listener vào phần tử thuộc document B | Thường cho phép | Bị SOP chặn |
-| Gọi `contentWindow.postMessage(...)` | Có | Có |
-| Đọc tùy ý `contentWindow.location.href` | Có | Bị hạn chế |
-| Điều hướng một cửa sổ/iframe có tham chiếu | Thường có thể | Có thể trong những điều kiện nhất định; chịu hạn chế chống lạm dụng |
-| Đọc/sửa `localStorage` của origin B qua document A | Không phải quyền chung | Không |
+| Get `iframe.contentWindow` reference | Yes | Yes |
+| Read `contentWindow.document` and query elements | Usually allowed | Blocked by SOP |
+| Read/modify `input` values in document B | Usually allowed | Blocked by SOP |
+| Attach event listeners to elements in document B | Usually allowed | Blocked by SOP |
+| Call `contentWindow.postMessage(...)` | Yes | Yes |
+| Arbitrarily read `contentWindow.location.href` | Yes | Restricted |
+| Navigate a window/iframe with a reference | Usually possible | Possible under certain conditions; subject to anti-abuse restrictions |
+| Read/modify `localStorage` of origin B via document A | Not a general permission | No |
 
-Đối với cửa sổ khác origin, browser chỉ công bố **một tập nhỏ** phương thức/thuộc tính an toàn hoặc được định nghĩa đặc biệt (ví dụ `postMessage`). Đừng suy luận “lấy được `Window` nghĩa là đọc được `document`”, cũng đừng thiết kế bảo mật dựa trên khả năng điều hướng cửa sổ khác origin.
+For a cross-origin window, the browser exposes only **a small set** of safe or specially defined methods/properties (for instance `postMessage`). Do not infer that "obtaining `Window` means reading `document`", and do not design security around the ability to navigate a cross-origin window.
 
-### 3.3. Cách ly hai chiều
+### 3.3. Two-way isolation
 
-SOP áp dụng cho cả hai hướng: iframe cross-origin không được tự ý đọc DOM trang cha, và trang cha cũng không được tự ý đọc DOM iframe.
+SOP applies in both directions: a cross-origin iframe cannot arbitrarily read the parent page's DOM, and the parent page cannot arbitrarily read the iframe's DOM.
 
-Trong script của iframe:
+Inside the iframe's script:
 
 ```js
 try {
   console.log(window.parent.document.title);
 } catch (error) {
-  console.log('Không thể đọc DOM của parent khác origin:', error.name);
+  console.log('Cannot read cross-origin parent DOM:', error.name);
 }
 ```
 
-Browser có thể cho phép iframe biết một số thông tin giới hạn về các cửa sổ liên quan và gửi thông điệp cho chúng. Việc **được nhúng** không đồng nghĩa iframe được tin cậy; việc **được nhúng thành công** cũng không cấp quyền đọc DOM của trang cha.
+The browser may allow the iframe to know limited information about related windows and send messages to them. **Being embedded** does not mean the iframe is trusted; **succeeding in embedding** also does not grant permission to read the parent page's DOM.
 
-## 4. CORS không mở khóa DOM của iframe
+## 4. CORS does not unlock an iframe's DOM
 
-SOP và CORS có liên quan nhưng giải quyết những hành vi khác nhau:
+SOP and CORS are related, but they govern different behaviors:
 
-| Cơ chế | Câu hỏi chính |
+| Mechanism | Primary question |
 |---|---|
-| **DOM isolation trong SOP** | Script thuộc origin A có được trực tiếp đọc hoặc sửa `document` thuộc origin B không? |
-| **CORS** | JavaScript của origin A có được đọc **HTTP response** từ origin B qua `fetch`/`XMLHttpRequest` không? |
-| **Cookie `SameSite`** | Browser có gửi cookie trong ngữ cảnh same-site/cross-site không? |
-| **CSP `frame-ancestors`** | Trang B có cho phép trang A **nhúng B vào iframe** không? |
-| **Iframe `sandbox`** | Iframe được cấp thêm hoặc bị giảm những quyền nào? |
+| **DOM isolation in SOP** | Is a script from origin A allowed to directly read or modify a `document` from origin B? |
+| **CORS** | Is JavaScript from origin A allowed to read an **HTTP response** from origin B via `fetch`/`XMLHttpRequest`? |
+| **`SameSite` cookie** | Does the browser send cookies in a same-site/cross-site context? |
+| **CSP `frame-ancestors`** | Does page B allow page A to **embed B in an iframe**? |
+| **Iframe `sandbox`** | Which permissions are granted or stripped from the iframe? |
 
-Một API ở origin B có thể trả:
+An API at origin B may return:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
 ```
 
-Điều này có thể cho phép script từ `https://app.example.test` đọc **response của một request CORS hợp lệ**. Nó **không** làm cho đoạn sau trở nên hợp lệ khi iframe thuộc origin B:
+This can allow a script from `https://app.example.test` to read **the response of a valid CORS request**. It does **not** make the following valid when the iframe belongs to origin B:
 
 ```js
-// Vẫn bị SOP chặn nếu iframe đang chứa document khác origin:
+// Still blocked by SOP if the iframe contains a cross-origin document:
 document.querySelector('iframe').contentWindow.document.body;
 ```
 
-Cũng cần phân biệt **request được gửi** với **response được đọc**: một số request cross-origin có thể tới server dù JavaScript sau đó bị CORS ngăn đọc response. Nếu endpoint thay đổi trạng thái, server vẫn cần xác thực, phân quyền và phòng vệ CSRF. CORS không thay thế các kiểm tra này.
+You must also distinguish **a request being sent** from **a response being read**: some cross-origin requests can reach the server even when JavaScript is later blocked by CORS from reading the response. If an endpoint changes state, the server still needs authentication, authorization, and CSRF protection. CORS does not replace these checks.
 
-## 5. postMessage: kênh giao tiếp có chủ đích giữa các origin
+## 5. postMessage: an intentional communication channel across origins
 
-DOM isolation không yêu cầu các frame phải im lặng với nhau. Browser hỗ trợ `window.postMessage` để các cửa sổ có tham chiếu truyền **bản sao dữ liệu có cấu trúc** qua ranh giới origin, nhưng không cấp quyền truy cập DOM.
+DOM isolation does not require frames to remain silent toward each other. Browsers support `window.postMessage` so windows holding a reference can pass **structured copies of data** across origin boundaries without granting DOM access.
 
-Một trang cha ở `https://app.example.test` gửi yêu cầu tới iframe `https://pay.example.test`:
+A parent page at `https://app.example.test` sends a request to an iframe at `https://pay.example.test`:
 
 ```js
 const iframe = document.querySelector('#payment-frame');
@@ -185,7 +185,7 @@ iframe.contentWindow.postMessage(
 );
 ```
 
-Iframe nhận và phản hồi sau khi kiểm tra nguồn gửi:
+The iframe receives and responds after verifying the sender:
 
 ```js
 const appOrigin = 'https://app.example.test';
@@ -205,7 +205,7 @@ window.addEventListener('message', (event) => {
 });
 ```
 
-Trang cha xử lý response:
+The parent page handles the response:
 
 ```js
 window.addEventListener('message', (event) => {
@@ -214,120 +214,120 @@ window.addEventListener('message', (event) => {
   if (!event.data || event.data.type !== 'STATUS_RESULT') return;
   if (typeof event.data.requestId !== 'string') return;
 
-  // Đối chiếu requestId đã phát sinh; không coi thông điệp là
-  // bằng chứng cuối cùng của thanh toán khi chưa xác minh tại server.
+  // Match the generated requestId; do not treat the message as
+  // final proof of payment without server-side verification.
   console.log(event.data);
 });
 ```
 
-**Quy tắc an toàn:**
+**Security rules:**
 
-1. Dùng `targetOrigin` cụ thể thay vì `'*'` khi biết origin đích. Giá trị này khiến browser chỉ chuyển thông điệp tới cửa sổ có origin phù hợp tại thời điểm nhận.
-2. Ở phía nhận, kiểm tra **`event.origin`** (origin của bên gửi khi gửi thông điệp) và **`event.source`** (tham chiếu cửa sổ gửi). Chỉ một trường `type` không đủ.
-3. Xác thực hình dạng, kiểu và giới hạn giá trị của `event.data`. Không đưa trực tiếp dữ liệu từ message vào `innerHTML`, URL điều hướng hoặc thao tác nghiệp vụ.
-4. Nếu thông điệp có `requestId`/nonce, đối chiếu với request đang chờ để tránh nhầm lẫn kết quả cũ, kết quả của cửa sổ khác hoặc sự kiện ngoài dự kiến.
-5. Không xem `postMessage` là xác nhận danh tính của người dùng hay thành công của giao dịch; backend phải kiểm tra quyền và trạng thái thật.
+1. Use a specific `targetOrigin` instead of `'*'` whenever the destination origin is known. This ensures the browser only delivers the message to a window matching that origin at delivery time.
+2. On the receiving side, check **`event.origin`** (the sender's origin when the message was sent) and **`event.source`** (the sending window reference). Checking only a `type` field is insufficient.
+3. Validate the shape, types, and value bounds of `event.data`. Do not pass data from a message directly into `innerHTML`, navigation URLs, or business operations.
+4. If the message has a `requestId`/nonce, match it against pending requests to avoid confusion with stale results, results from other windows, or unexpected events.
+5. Do not treat `postMessage` as verification of user identity or transaction success; the backend must verify true permissions and state.
 
-**Lưu ý:** `event.origin` xác định origin lúc thông điệp được gửi; một cửa sổ có thể điều hướng sang origin khác sau đó. Với iframe chưa xác định được origin (ví dụ sandbox tạo opaque origin), việc chấp nhận mọi thông điệp từ origin `"null"` là nguy hiểm vì nhiều ngữ cảnh không liên quan có thể có cùng chuỗi này. Nên thiết kế giao thức giới hạn quyền và xác minh nguồn bằng cơ chế khác phù hợp.
+**Note:** `event.origin` identifies the origin at the time the message was sent; a window could navigate to another origin afterward. For iframes whose origin is not established (e.g., a sandbox creating an opaque origin), blindly accepting all messages from origin `"null"` is dangerous because many unrelated contexts share this same string. Design a protocol that restricts privileges and verifies the source with another appropriate mechanism.
 
-## 6. Iframe sandbox: cách ly mạnh hơn ngay cả khi cùng URL
+## 6. Iframe sandbox: stronger isolation even with the same URL
 
-Thuộc tính `sandbox` đặt thêm giới hạn lên iframe, có thể gồm cấm chạy script, cấm gửi form, hạn chế điều hướng và làm cho tài liệu bị xem như một **opaque origin**:
+The `sandbox` attribute places additional restrictions on an iframe, potentially blocking script execution, blocking form submissions, restricting navigation, and causing the document to be treated as having an **opaque origin**:
 
 ```html
-<!-- Không khai báo quyền: sandbox áp dụng các hạn chế mặc định -->
-<iframe src="/untrusted.html" sandbox title="Nội dung hạn chế"></iframe>
+<!-- No permissions declared: sandbox applies default restrictions -->
+<iframe src="/untrusted.html" sandbox title="Restricted content"></iframe>
 
-<!-- Cho phép chạy script, nhưng vẫn không cấp allow-same-origin -->
+<!-- Allow scripts to run, while still withholding allow-same-origin -->
 <iframe
   src="/widget.html"
   sandbox="allow-scripts"
-  title="Widget không tin cậy">
+  title="Untrusted widget">
 </iframe>
 ```
 
-Trong ví dụ thứ hai, URL có thể nằm trên **cùng host** với trang cha nhưng origin của tài liệu sandbox bị cô lập. Script trong iframe có thể chạy nhưng không tự nhiên được đọc DOM trang cha, và trang cha cũng không tự nhiên được đọc DOM iframe.
+In the second example, the URL may be on the **same host** as the parent page, yet the sandboxed document's origin is isolated. Scripts in the iframe can run, but cannot naturally read the parent page's DOM, and the parent page cannot naturally read the iframe's DOM.
 
-**Cẩn trọng với cặp `allow-scripts` + `allow-same-origin`:** nếu nhúng tài liệu có cùng origin với trang cha, tổ hợp này có thể khiến nội dung của iframe có khả năng gỡ thuộc tính sandbox rồi tải lại, làm suy yếu đáng kể cơ chế cách ly. Đối với HTML không tin cậy cần thực thi script, nên cân nhắc **host trên origin tách biệt** và cấp quyền theo nhu cầu.
+**Caution with the `allow-scripts` + `allow-same-origin` pair:** if embedding a document that shares the same origin as the parent page, this combination can allow the iframe's content to remove the sandbox attribute and reload itself, significantly weakening isolation. For untrusted HTML that needs to execute scripts, consider **hosting it on a separate origin** and granting permissions as needed.
 
-Các trường hợp khác cần nhớ:
+Other cases to remember:
 
-| Cách nhúng/tạo tài liệu | Ranh giới origin cần xét |
+| Embedding/creation method | Origin boundary to consider |
 |---|---|
-| `<iframe src="/page.html">` | Thường cùng origin với trang cha nếu cùng scheme/host/port và không có sandbox đặc biệt |
-| `<iframe src="https://other.example.test">` | Khác origin |
-| `<iframe srcdoc="...">` | Thường kế thừa origin của trang nhúng, trừ khi sandbox hoặc cơ chế khác thay đổi |
-| `<iframe src="/page.html" sandbox="allow-scripts">` | Được chạy script nhưng thường có opaque origin do thiếu `allow-same-origin` |
-| `data:text/html,...` | Thường có opaque origin, không được coi là cùng origin với trang tạo |
+| `<iframe src="/page.html">` | Usually same-origin with the parent page if scheme/host/port match and no special sandbox applies |
+| `<iframe src="https://other.example.test">` | Cross-origin |
+| `<iframe srcdoc="...">` | Usually inherits the embedding page's origin, unless sandbox or another mechanism changes it |
+| `<iframe src="/page.html" sandbox="allow-scripts">` | Allowed to run scripts, but usually has an opaque origin due to lacking `allow-same-origin` |
+| `data:text/html,...` | Usually has an opaque origin, not treated as same-origin with the creating page |
 
-`document.domain` là cơ chế legacy từng cho một số trang liên quan nới lỏng giới hạn origin trong những điều kiện nhất định. Nó đã **bị deprecated**, không hoạt động đồng nhất trên các API và không nên dùng để xây dựng kiến trúc mới. Thay vào đó, tổ chức dữ liệu qua API có kiểm soát hoặc giao tiếp `postMessage`.
+`document.domain` is a legacy mechanism that once allowed certain related pages to relax origin restrictions under specific conditions. It is **deprecated**, does not behave consistently across APIs, and should not be used to build new architectures. Instead, organize data through controlled APIs or `postMessage` communication.
 
-## 7. DOM isolation liên quan thế nào tới các phòng vệ web khác?
+## 7. How does DOM isolation relate to other web defenses?
 
-### 7.1. XSS có thể hoạt động bên trong ranh giới được phép
+### 7.1. XSS can operate inside the allowed boundary
 
-SOP bảo vệ một origin khỏi script xuất phát từ **origin khác**; nhưng nếu ứng dụng A mắc XSS, script độc hại có thể chạy **trong chính origin A** và có quyền tương ứng với trang A. Khi đó script có thể đọc DOM, lấy dữ liệu trong giao diện hoặc gửi request bằng phiên hiện có.
+SOP protects an origin from scripts originating from **other origins**; however, if application A has an XSS vulnerability, malicious script can run **inside origin A itself** and hold the privileges of page A. The script can then read the DOM, extract data from the UI, or send requests using the active session.
 
-Ví dụ, khi chỉ cần hiển thị chuỗi:
+For example, when you only need to display a string:
 
 ```js
-titleElement.textContent = externalTitle; // Hiển thị dạng text
-// titleElement.innerHTML = externalTitle; // Rủi ro XSS nếu chưa sanitize
+titleElement.textContent = externalTitle; // Display as text
+// titleElement.innerHTML = externalTitle; // XSS risk if unsanitized
 ```
 
-Phòng vệ phải đặt tại ứng dụng: output encoding đúng ngữ cảnh, sanitizer cho HTML thực sự cần thiết, tránh DOM sink nguy hiểm, kiểm tra dữ liệu phía server và giới hạn script bằng CSP. Nếu browser hỗ trợ, **Trusted Types** còn giúp kiểm soát chuỗi truyền tới một số DOM sink tạo XSS:
+Defenses must reside in the application: context-appropriate output encoding, a sanitizer when HTML is genuinely needed, avoiding dangerous DOM sinks, server-side data validation, and restricting scripts with CSP. Where browsers support it, **Trusted Types** also helps control strings passed to certain XSS-prone DOM sinks:
 
 ```http
 Content-Security-Policy: require-trusted-types-for 'script'
 ```
 
-Trusted Types không được hỗ trợ giống nhau trên mọi browser và không thay thế thiết kế xử lý dữ liệu an toàn. `HttpOnly` ngăn JavaScript đọc trực tiếp cookie nhưng không vô hiệu hóa khả năng XSS gửi request trong phiên người dùng.
+Trusted Types is not supported identically across all browsers and does not replace secure data handling design. `HttpOnly` prevents JavaScript from directly reading cookies, but does not neutralize XSS's ability to send requests in the user's session.
 
-### 7.2. Clickjacking là vấn đề quyền nhúng và tương tác người dùng
+### 7.2. Clickjacking is an issue of embedding rights and user interaction
 
-Cross-origin DOM isolation không mặc nhiên cấm trang tấn công **nhúng** một trang khác trong iframe. Kẻ tấn công có thể đặt iframe trong giao diện đánh lừa nhấp chuột, dù script của họ không đọc được DOM bên trong. Trang cần tự giới hạn ai được phép nhúng mình:
+Cross-origin DOM isolation does not by default forbid an attacker's page from **embedding** another page inside an iframe. An attacker can place the iframe inside an interface that tricks the user into clicking, even though their script cannot read the DOM inside. A page must restrict who is allowed to embed it:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 X-Frame-Options: DENY
 ```
 
-Nếu có đối tác nhúng hợp lệ, cấu hình `frame-ancestors` với origin cho phép cụ thể thay vì `'none'`. Chỉ thị `frame-ancestors` phải được gửi qua **HTTP response header**; không hoạt động khi chỉ khai báo bằng thẻ `<meta http-equiv>`. `X-Frame-Options` là lớp tương thích hạn chế hơn. Browser kiểm tra những chính sách này **trước hoặc trong quá trình nhúng**; SOP vẫn là cơ chế riêng về truy cập DOM sau khi nhúng.
+If there are legitimate embedding partners, configure `frame-ancestors` with specific allowed origins instead of `'none'`. The `frame-ancestors` directive must be sent via an **HTTP response header**; it does not work when declared only via a `<meta http-equiv>` tag. `X-Frame-Options` is a more limited compatibility layer. Browsers check these policies **before or during the embedding process**; SOP remains a separate mechanism governing DOM access after embedding.
 
-### 7.3. CSRF vẫn tồn tại dù không đọc được DOM
+### 7.3. CSRF still exists even when the DOM cannot be read
 
-Một trang độc hại có thể gửi một số yêu cầu tới origin khác bằng form hoặc cách khác, dù không đọc được DOM/response. Nếu trình duyệt đính kèm cookie hợp lệ và endpoint có tác dụng thay đổi trạng thái, server cần chống CSRF bằng token, kiểm tra `Origin`/Fetch Metadata phù hợp, `SameSite` và xác thực/phân quyền. CORS và DOM isolation không thay thế kiểm tra này.
+A malicious page can send certain requests to another origin using a form or other means, even without reading the DOM/response. If the browser attaches valid cookies and the endpoint has state-changing side effects, the server needs CSRF defenses using tokens, appropriate `Origin`/Fetch Metadata checks, `SameSite`, and authentication/authorization. CORS and DOM isolation do not replace these checks.
 
-### 7.4. Cross-origin isolation không có nghĩa “mở DOM”
+### 7.4. Cross-origin isolation does not mean "opening the DOM"
 
-Các chính sách sau thường cùng xuất hiện trong bảo mật trình duyệt nhưng có mục tiêu khác:
+The following policies often appear together in browser security but have different goals:
 
-| Cơ chế | Mục tiêu chính |
+| Mechanism | Primary goal |
 |---|---|
-| **SOP / DOM isolation** | Hạn chế việc script từ origin A trực tiếp truy cập DOM của origin B |
-| **CORS** | Cấp quyền đọc HTTP response cross-origin cho các API request tuân thủ điều kiện |
-| **CSP `frame-ancestors` / `X-Frame-Options`** | Hạn chế website nào được nhúng trang |
-| **Iframe `sandbox`** | Hạn chế quyền của nội dung nhúng và có thể tạo opaque origin |
-| **COOP** (`Cross-Origin-Opener-Policy`) | Điều chỉnh quan hệ giữa các cửa sổ và nhóm browsing context, giảm một số tương tác xuyên origin |
-| **COEP** (`Cross-Origin-Embedder-Policy`) | Đặt điều kiện nhúng/tải tài nguyên cross-origin, hỗ trợ cross-origin isolated contexts |
-| **Site isolation** | Cơ chế trình duyệt có thể tách tiến trình để giảm ảnh hưởng của lỗi triển khai |
+| **SOP / DOM isolation** | Restrict scripts from origin A from directly accessing the DOM of origin B |
+| **CORS** | Grant cross-origin HTTP response read access for compliant API requests |
+| **CSP `frame-ancestors` / `X-Frame-Options`** | Restrict which websites may embed a page |
+| **Iframe `sandbox`** | Restrict privileges of embedded content and potentially assign an opaque origin |
+| **COOP** (`Cross-Origin-Opener-Policy`) | Control relationships between windows and browsing context groups, reducing certain cross-origin interactions |
+| **COEP** (`Cross-Origin-Embedder-Policy`) | Enforce conditions on embedding/loading cross-origin resources, supporting cross-origin isolated contexts |
+| **Site isolation** | Browser mechanism that can separate processes to reduce the impact of implementation bugs |
 
-Một tài liệu có `crossOriginIsolated === true` sau khi đáp ứng những điều kiện liên quan đến COOP/COEP **vẫn không thể tự đọc DOM của tài liệu khác origin**. Cross-origin isolation hỗ trợ một số tính năng và bảo vệ bổ sung; nó không bỏ SOP.
+A document with `crossOriginIsolated === true` after meeting COOP/COEP requirements **still cannot automatically read the DOM of a cross-origin document**. Cross-origin isolation enables certain features and provides additional protection; it does not remove SOP.
 
-## 8. Thực hành: quan sát DOM isolation bằng hai iframe origin
+## 8. Hands-on: observing DOM isolation with two iframe origins
 
-**Mục tiêu:** Dùng cùng một nội dung iframe nhưng tải từ hai cổng khác nhau, quan sát khi nào có thể đọc `contentWindow.document` và khi nào phải trao đổi thông điệp qua `postMessage`. Cần Node.js, không cần thư viện ngoài.
+**Goal:** Use the same iframe content loaded from two different ports, observing when `contentWindow.document` can be read and when messages must be exchanged via `postMessage`. Requires Node.js, with no external libraries.
 
-### Bước 1 — Tạo `demo.cjs`
+### Step 1 — Create `demo.cjs`
 
 ```js
 const http = require('node:http');
 
 const childHtml = `<!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="utf-8"><title>Child frame</title></head>
 <body>
-  <h2 id="secret">Dữ liệu demo trong DOM của iframe</h2>
+  <h2 id="secret">Demo data inside iframe DOM</h2>
   <script>
     window.addEventListener('message', (event) => {
       if (event.origin !== 'http://localhost:3000') return;
@@ -347,19 +347,19 @@ const childHtml = `<!doctype html>
 </html>`;
 
 const parentHtml = `<!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="utf-8"><title>DOM isolation demo</title></head>
 <body>
   <h1>Same-Origin Policy: DOM isolation</h1>
-  <button id="same">Iframe cùng origin (:3000)</button>
-  <button id="cross">Iframe khác origin (:4000)</button>
-  <button id="read" disabled>Đọc trực tiếp DOM</button>
-  <button id="send" disabled>Hỏi qua postMessage</button>
-  <p>Chờ iframe hoàn tất tải trước khi thử.</p>
+  <button id="same">Same-origin iframe (:3000)</button>
+  <button id="cross">Cross-origin iframe (:4000)</button>
+  <button id="read" disabled>Read DOM directly</button>
+  <button id="send" disabled>Ask via postMessage</button>
+  <p>Wait for the iframe to finish loading before trying.</p>
   <iframe
     id="child"
     src="http://localhost:4000/child"
-    title="Iframe thử nghiệm"
+    title="Test iframe"
     width="500"
     height="120"></iframe>
   <pre id="result" aria-live="polite"></pre>
@@ -374,13 +374,13 @@ const parentHtml = `<!doctype html>
       readBtn.disabled = true;
       sendBtn.disabled = true;
       frame.src = url;
-      show('Đang tải ' + url);
+      show('Loading ' + url);
     }
 
     frame.addEventListener('load', () => {
       readBtn.disabled = false;
       sendBtn.disabled = false;
-      show('Iframe đã tải từ ' + new URL(frame.src).origin);
+      show('Iframe loaded from ' + new URL(frame.src).origin);
     });
 
     document.getElementById('same').addEventListener('click', () => {
@@ -394,16 +394,16 @@ const parentHtml = `<!doctype html>
       try {
         const childDocument = frame.contentWindow.document;
         const value = childDocument.getElementById('secret').textContent;
-        show('Đọc trực tiếp thành công: ' + value);
+        show('Direct read succeeded: ' + value);
       } catch (error) {
-        show('DOM isolation đã chặn: ' + error.name);
+        show('DOM isolation blocked: ' + error.name);
       }
     });
 
     sendBtn.addEventListener('click', () => {
       const targetOrigin = new URL(frame.src).origin;
       frame.contentWindow.postMessage({ type: 'ASK_SUMMARY' }, targetOrigin);
-      show('Đã gửi ASK_SUMMARY; đang đợi phản hồi.');
+      show('Sent ASK_SUMMARY; waiting for response.');
     });
 
     window.addEventListener('message', (event) => {
@@ -412,7 +412,7 @@ const parentHtml = `<!doctype html>
       if (event.origin !== expectedOrigin) return;
       if (!event.data || event.data.type !== 'SUMMARY') return;
       if (typeof event.data.text !== 'string') return;
-      show('Nhận qua postMessage: ' + event.data.text);
+      show('Received via postMessage: ' + event.data.text);
     });
   </script>
 </body>
@@ -440,82 +440,82 @@ http.createServer((req, res) => {
 }).listen(4000, () => console.log('Child: http://localhost:4000/child'));
 ```
 
-Chạy:
+Run it:
 
 ```sh
 node demo.cjs
 ```
 
-Mở `http://localhost:3000` và bật **Developer Tools → Console**. Trên các nút, có thể thấy iframe hiện cùng nội dung dù truy cập từ port `3000` hoặc `4000`.
+Open `http://localhost:3000` and enable **Developer Tools → Console**. Using the buttons, you can see that the iframe renders the same content whether accessed from port `3000` or `4000`.
 
-### Bước 2 — So sánh DOM access
+### Step 2 — Compare DOM access
 
-1. Chọn **Iframe cùng origin (:3000)**, đợi tải xong rồi chọn **Đọc trực tiếp DOM**. Parent đọc được nội dung `h2` trong iframe.
-2. Chọn **Iframe khác origin (:4000)**, đợi tải xong rồi chọn **Đọc trực tiếp DOM**. Parent bị browser từ chối; thông báo thường có `SecurityError`. Cả hai trang vẫn hiển thị bình thường.
-3. Ở chế độ **khác origin (:4000)**, chọn **Hỏi qua postMessage**. Iframe kiểm tra nguồn gửi và chủ động trả về nội dung cho parent; parent kiểm tra `event.origin` và `event.source` trước khi dùng.
-4. Quay về chế độ **cùng origin (:3000)**: cả đọc trực tiếp và `postMessage` đều hoạt động. `postMessage` không chỉ dành cho trường hợp cross-origin.
+1. Select **Same-origin iframe (:3000)**, wait for it to finish loading, then select **Read DOM directly**. The parent reads the `h2` content inside the iframe.
+2. Select **Cross-origin iframe (:4000)**, wait for it to finish loading, then select **Read DOM directly**. The parent is denied by the browser; the message usually includes `SecurityError`. Both pages still display normally.
+3. In **Cross-origin (:4000)** mode, select **Ask via postMessage**. The iframe checks the sender and actively returns the content to the parent; the parent verifies `event.origin` and `event.source` before using it.
+4. Switch back to **Same-origin (:3000)** mode: both direct reading and `postMessage` work. `postMessage` is not limited to cross-origin cases.
 
-| Trường hợp | Parent đọc DOM trực tiếp? | `postMessage` có thể trao đổi? |
+| Case | Can parent read DOM directly? | Can `postMessage` exchange data? |
 |---|---|---|
-| Parent `http://localhost:3000`, iframe `http://localhost:3000/child` | Có | Có |
-| Parent `http://localhost:3000`, iframe `http://localhost:4000/child` | Không | Có, khi hai phía xử lý thông điệp |
+| Parent `http://localhost:3000`, iframe `http://localhost:3000/child` | Yes | Yes |
+| Parent `http://localhost:3000`, iframe `http://localhost:4000/child` | No | Yes, when both sides handle the message |
 
-**Vì sao?** Hai origin khác nhau ở **port**, đủ để SOP cách ly DOM. Browser vẫn cho phép gửi thông điệp qua API có chủ đích; trong lab, iframe chọn chia sẻ một chuỗi mô phỏng bằng `postMessage`.
+**Why?** The two origins differ in **port**, which is enough for SOP to isolate the DOM. The browser still allows sending messages through an intentional API; in the lab, the iframe chooses to share a mock string via `postMessage`.
 
-### Bước 3 — Thử sandbox và dự đoán kết quả
+### Step 3 — Try sandbox and predict the result
 
-Thêm thuộc tính `sandbox="allow-scripts"` vào thẻ iframe trong `parentHtml`, lưu và chạy lại demo. Ngay cả khi chọn `http://localhost:3000/child`, việc đọc DOM trực tiếp dự kiến bị chặn vì iframe bị gán opaque origin. Hãy quan sát trên Console/Network và giải thích vì sao **URL cùng origin không luôn bảo đảm document cùng origin**.
+Add the `sandbox="allow-scripts"` attribute to the iframe tag in `parentHtml`, save, and re-run the demo. Even when selecting `http://localhost:3000/child`, direct DOM reading is expected to be blocked because the iframe is assigned an opaque origin. Observe the Console/Network and explain why **a same-origin URL does not always guarantee a same-origin document**.
 
-Trong biến thể sandbox này, origin của thông điệp gửi **từ** iframe có thể là `"null"`; vì mã parent của lab yêu cầu origin khớp port 3000 hoặc 4000 nên nó sẽ bỏ qua response. Đây là chủ ý của cơ chế kiểm tra nguồn. **Không sửa lab bằng cách chấp nhận bừa mọi `event.origin === "null"`**; để giao tiếp với sandbox có opaque origin, cần thiết kế giao thức phù hợp và xác minh nguồn/ngữ cảnh chặt chẽ hơn.
+In this sandboxed variant, the origin of messages sent **from** the iframe may be `"null"`; because the lab's parent code requires the origin to match port 3000 or 4000, it will ignore the response. This is intentional behavior of the origin verification mechanism. **Do not modify the lab to blindly accept any `event.origin === "null"`**; to communicate with a sandbox that has an opaque origin, you must design an appropriate protocol and verify the source/context more strictly.
 
-### Bước 4 — Phân biệt Console với quyền script của trang
+### Step 4 — Distinguish Console from page script privileges
 
-Trong DevTools, người dùng có thể chọn **JavaScript execution context** của iframe để chạy lệnh `document.querySelector('#secret')` ngay trong iframe. Việc công cụ gỡ lỗi cho chủ thiết bị xem nội dung từng frame **không có nghĩa** script của trang cha có thể vượt SOP để đọc DOM frame khác origin. Khi chẩn đoán, ghi rõ câu lệnh đang chạy trong context nào.
+In DevTools, a user can switch the **JavaScript execution context** to the iframe to run `document.querySelector('#secret')` directly inside the iframe. The fact that a debugging tool lets the device owner inspect each frame's content **does not mean** the parent page's script can bypass SOP to read a cross-origin frame's DOM. When diagnosing, record which context a statement is running in.
 
-## 9. Chẩn đoán sự cố DOM isolation
+## 9. Troubleshooting DOM isolation issues
 
-Khi gặp thông báo như “Blocked a frame with origin ... from accessing a cross-origin frame”, thực hiện các bước:
+When encountering messages like “Blocked a frame with origin ... from accessing a cross-origin frame”, follow these steps:
 
-1. **Ghi hai origin chính xác**: scheme, hostname, port của script đang chạy và document mục tiêu. Đừng suy từ registrable domain hoặc đường dẫn.
-2. **Kiểm tra ngữ cảnh chạy script**: parent, iframe, popup hay tab; xác định frame được chọn trong DevTools.
-3. **Kiểm tra sandbox và URL đặc biệt**: `srcdoc`, `about:blank`, `data:` và `sandbox` có thể làm kết quả khác trực giác.
-4. **Xác định đúng nhu cầu**: đọc DOM thật sự, đọc dữ liệu từ API hay nhận một thông báo từ iframe? Chọn API/server hoặc `postMessage` khi khác origin.
-5. **Đừng tìm cách sửa bằng CORS** nếu thứ bị chặn là `contentWindow.document`. CORS cho response từ `fetch`, không cấp quyền DOM xuyên origin.
-6. **Kiểm tra chính sách nhúng riêng biệt**: nếu iframe không tải, xem CSP `frame-ancestors` và `X-Frame-Options`; đây có thể là lỗi nhúng trước khi tới bước DOM.
-7. **Đảm bảo đầu nhận message an toàn**: xác minh `event.origin`, `event.source` và dữ liệu; ở server vẫn cần authentication, authorization và CSRF protection.
+1. **Record both origins accurately**: scheme, hostname, and port of the running script and the target document. Do not infer from registrable domain or path.
+2. **Check the script's execution context**: parent, iframe, popup, or tab; identify which frame is selected in DevTools.
+3. **Check sandbox and special URLs**: `srcdoc`, `about:blank`, `data:`, and `sandbox` can produce counterintuitive results.
+4. **Clarify the actual requirement**: reading the DOM itself, reading data from an API, or receiving a notification from an iframe? Choose an API/server or `postMessage` when cross-origin.
+5. **Do not try to fix it with CORS** if what is blocked is `contentWindow.document`. CORS is for `fetch` responses and does not grant cross-origin DOM permissions.
+6. **Check embedding policies separately**: if the iframe does not load, inspect CSP `frame-ancestors` and `X-Frame-Options`; it may be an embedding failure before even reaching the DOM step.
+7. **Secure the message receiver**: verify `event.origin`, `event.source`, and payload; on the server, still enforce authentication, authorization, and CSRF protection.
 
-### Tình huống sai thường gặp
+### Common misconceptions
 
-| Nhận định | Điều cần sửa |
+| Claim | Correction |
 |---|---|
-| “Hai subdomain cùng công ty nên đọc DOM của nhau được.” | Cùng tổ chức hoặc cùng site không đồng nghĩa cùng origin |
-| “Thêm `Access-Control-Allow-Origin: *` sẽ đọc được iframe DOM.” | CORS không mở quyền đọc `contentWindow.document` |
-| “`iframe.contentWindow` tồn tại nghĩa là có thể đọc mọi thuộc tính.” | Cross-origin `Window` chỉ có tập thao tác giới hạn |
-| “Iframe cùng đường dẫn tương đối luôn đọc được.” | Sandbox có thể tạo opaque origin, tách khỏi parent |
-| “Không đọc được DOM thì không bị clickjacking.” | Nội dung vẫn có thể bị nhúng và người dùng vẫn có thể bị đánh lừa thao tác |
-| “Nếu `event.data.type` đúng thì thông điệp an toàn.” | Cần xác minh origin, source, cấu trúc và ý nghĩa nghiệp vụ |
-| “Bật COOP/COEP là có quyền DOM cross-origin.” | Cross-origin isolation không bỏ SOP |
+| “Two subdomains belong to the same company, so they can read each other's DOM.” | Same organization or same site does not mean same origin |
+| “Adding `Access-Control-Allow-Origin: *` will let me read the iframe DOM.” | CORS does not unlock reading `contentWindow.document` |
+| “`iframe.contentWindow` exists, meaning all properties can be read.” | A cross-origin `Window` only exposes a restricted set of operations |
+| “An iframe with a relative path can always be read.” | Sandbox can create an opaque origin, separating it from the parent |
+| “If the DOM cannot be read, clickjacking is impossible.” | Content can still be embedded and users can still be tricked into interacting |
+| “If `event.data.type` matches, the message is safe.” | You must verify origin, source, structure, and business meaning |
+| “Enabling COOP/COEP grants cross-origin DOM access.” | Cross-origin isolation does not remove SOP |
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-**1.** Parent ở `https://app.example.test` nhúng iframe `https://support.example.test`. Hai trang cùng site nhưng khác origin. Parent có thể đọc `iframe.contentWindow.document` không?  
-**Đáp án:** Không. Hostname khác nhau nên SOP cách ly DOM.
+**1.** A parent at `https://app.example.test` embeds iframe `https://support.example.test`. The two pages are same-site but cross-origin. Can the parent read `iframe.contentWindow.document`?  
+**Answer:** No. Their hostnames differ, so SOP isolates the DOM.
 
-**2.** Parent ở `http://localhost:3000` và child ở `http://localhost:4000` có đọc DOM trực tiếp của nhau được không?  
-**Đáp án:** Không, vì port là thành phần của origin. Hai trang có thể trao đổi thông điệp bằng `postMessage`.
+**2.** Can a parent at `http://localhost:3000` and a child at `http://localhost:4000` directly read each other's DOM?  
+**Answer:** No, because port is part of the origin. The two pages can exchange messages using `postMessage`.
 
-**3.** Vì sao iframe có `src="/child"` vẫn có thể không được đọc DOM nếu bật `sandbox="allow-scripts"`?  
-**Đáp án:** Sandbox không có `allow-same-origin` khiến document được xem như opaque origin, khác origin của parent dù cùng URL host/port.
+**3.** Why might an iframe with `src="/child"` still disallow DOM reading if `sandbox="allow-scripts"` is enabled?  
+**Answer:** A sandbox without `allow-same-origin` causes the document to be treated as an opaque origin, different from the parent's origin despite sharing the URL host/port.
 
-**4.** Header CORS cho phép origin A có làm iframe ở origin B thành same-origin với A không?  
-**Đáp án:** Không. CORS cấp phép đọc HTTP response cho các API request phù hợp, không thay đổi origin hoặc quyền truy cập DOM của iframe.
+**4.** Does a CORS header allowing origin A make an iframe at origin B same-origin with A?  
+**Answer:** No. CORS grants permission to read HTTP responses for matching API requests; it does not change the origin or DOM access permissions of the iframe.
 
-**5.** Vì sao phải kiểm tra cả `event.origin` và `event.source` khi nhận `postMessage`?  
-**Đáp án:** Để giới hạn cả origin được tin cậy và cửa sổ đang mong đợi; ngoài ra phải xác thực dữ liệu và không xem message là bằng chứng xác thực nghiệp vụ.
+**5.** Why must you check both `event.origin` and `event.source` when receiving `postMessage`?  
+**Answer:** To restrict both the trusted origin and the expected window; additionally, data must be validated and messages must not be treated as proof of business authentication.
 
-**6.** SOP chặn đọc DOM cross-origin có đủ chống XSS, CSRF và clickjacking không?  
-**Đáp án:** Không. XSS có thể chạy trong origin bị ảnh hưởng; CSRF có thể lợi dụng request kèm cookie; clickjacking lợi dụng việc nhúng trang. Cần CSP/Trusted Types, CSRF protection, `frame-ancestors`/`X-Frame-Options` và kiểm soát server tương ứng.
+**6.** Is SOP blocking cross-origin DOM reading sufficient to prevent XSS, CSRF, and clickjacking?  
+**Answer:** No. XSS can run inside the affected origin; CSRF can abuse requests carrying cookies; clickjacking exploits page embedding. You need CSP/Trusted Types, CSRF protection, `frame-ancestors`/`X-Frame-Options`, and corresponding server-side controls.
 
-## Tổng kết
+## Summary
 
-**DOM isolation** là ranh giới của Same-Origin Policy: JavaScript được quyền thao tác DOM tài liệu cùng origin trong các điều kiện phù hợp, còn DOM tài liệu khác origin bị browser hạn chế truy cập trực tiếp. Để hai bên phối hợp, dùng API có CORS khi cần dữ liệu HTTP hoặc `postMessage` với kiểm tra nguồn khi cần giao tiếp giữa frame. Origin, sandbox, chính sách nhúng và các security headers phải được đánh giá riêng; cùng với đó, ứng dụng vẫn cần ngăn XSS, CSRF, clickjacking và thực thi xác thực, phân quyền tại server.
+**DOM isolation** is a boundary of the Same-Origin Policy: JavaScript is permitted to manipulate the DOM of same-origin documents under appropriate conditions, while direct access to the DOM of cross-origin documents is restricted by the browser. For both sides to cooperate, use CORS-enabled APIs when HTTP data is needed or `postMessage` with source verification when communication between frames is needed. Origins, sandboxes, embedding policies, and security headers must be evaluated separately; alongside this, the application must still prevent XSS, CSRF, clickjacking, and enforce authentication and authorization on the server.

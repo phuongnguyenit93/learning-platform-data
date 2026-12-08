@@ -1,14 +1,14 @@
-# Lựa chọn kiểm thử dựa trên thuộc tính cho các bất biến phù hợp
+# Choosing Property-Based Testing for Suitable Invariants
 
-Trong Domain-Driven Design (DDD), Aggregate và Value Object bảo vệ các quy tắc nghiệp vụ bằng những invariant: số lượng không âm, tổng tiền được tính nhất quán, khoảng hiệu lực có thứ tự hợp lệ, reservation không vượt quá lượng hàng khả dụng hoặc một trạng thái chỉ được chuyển theo những bước được cho phép. Kiểm thử theo ví dụ (example-based testing) xác minh một số tình huống cụ thể. Nhưng với nhiều quy tắc, số lượng tổ hợp đầu vào có thể rất lớn và một vài ví dụ không đủ để phát hiện các trường hợp biên.
+In Domain-Driven Design (DDD), Aggregates and Value Objects enforce business rules through invariants: quantities cannot be negative, total amounts calculate consistently, validity intervals maintain valid ordering, reservations cannot exceed available stock, or states transition only along allowed steps. Example-based testing verifies specific scenarios. Yet for many rules, the input combination space is vast and a handful of examples may fail to uncover subtle edge cases.
 
-**Property-based testing (PBT)** bổ sung một cách tiếp cận khác: thay vì chỉ viết từng input và expected output, người viết mô tả một thuộc tính tổng quát mà hệ thống phải luôn thỏa mãn, sau đó framework sinh nhiều input để kiểm tra thuộc tính đó. Khi tìm thấy phản ví dụ, framework có thể thu nhỏ input để tạo ra trường hợp đơn giản hơn, giúp xác định nguyên nhân.
+**Property-based testing (PBT)** offers a complementary approach: rather than specifying individual inputs and expected outputs, the author describes a general property the system must always satisfy, and the framework generates numerous inputs to test it. When a counterexample is found, the framework can shrink the input to a simpler failing case, aiding root-cause analysis.
 
-PBT đặc biệt phù hợp với các quy tắc có tính tổng quát hoặc đại số, như bất biến của Value Object, giới hạn số lượng, phép toán trên tiền, khoảng thời gian, tính idempotent và các chuyển trạng thái. Nó không thay thế kiểm thử theo ví dụ hay kiểm thử tích hợp. Bài học này trình bày cách nhận diện invariant phù hợp, thiết kế generator, dùng jqwik trong Java, kiểm thử Aggregate và các giới hạn cần lưu ý.
+PBT fits rules with general or algebraic structure especially well—such as Value Object invariants, quantity bounds, monetary arithmetic, time intervals, idempotency, and state transitions. It does not replace example-based or integration tests. This lesson explains how to identify suitable invariants, design generators, use jqwik in Java, test Aggregates, and account for important limitations.
 
-## 1. Property-based testing là gì?
+## 1. What Is Property-Based Testing?
 
-Trong kiểm thử theo ví dụ, test mô tả một input cụ thể và kết quả mong đợi:
+In example-based testing, a test specifies a concrete input and expected outcome:
 
 ```java
 @Test
@@ -21,7 +21,7 @@ void addingTwoAmountsProducesTheExpectedAmount() {
 }
 ```
 
-Test này hữu ích nhưng chỉ kiểm tra một cặp giá trị. Property-based test mô tả quy tắc tổng quát hơn, ví dụ: “cộng hai khoản tiền cùng currency có tính giao hoán”. Framework sẽ sinh nhiều cặp tiền hợp lệ để kiểm tra:
+This test is useful yet checks only one pair of values. A property-based test states a more general rule, such as: "adding two monetary amounts in the same currency is commutative." The framework generates many valid money pairs to verify it:
 
 ```java
 @Property
@@ -31,153 +31,153 @@ void additionIsCommutative(@ForAll("sameCurrencyMoneyPairs") MoneyPair pair) {
 }
 ```
 
-Framework chạy property nhiều lần với dữ liệu được sinh. Nếu có input làm thuộc tính sai, test thất bại và báo dữ liệu gây lỗi; một số framework còn shrink input để tìm phản ví dụ nhỏ hơn.
+The framework executes the property repeatedly with generated data. If any input breaks the property, the test fails and reports the offending input; some frameworks also shrink the input to find a smaller counterexample.
 
-### 1.1. Property không phải là một input ngẫu nhiên bất kỳ
+### 1.1. A Property Is Not Arbitrary Random Input
 
-Một property phải là phát biểu có ý nghĩa về hành vi hoặc invariant của domain. “Chạy hàm với nhiều số ngẫu nhiên” chưa phải một kiểm thử tốt nếu không xác định kết quả nào phải luôn đúng.
+A property must be a meaningful statement about domain behavior or invariants. "Running a function with lots of random numbers" is not a good test without specifying what must always hold true.
 
-Ví dụ property có ý nghĩa:
+Examples of meaningful properties:
 
-- Sau mọi thao tác giữ hàng hợp lệ, số lượng khả dụng không âm.
-- Một khoảng `[start, end)` luôn chứa `start` và không chứa `end`.
-- Cộng một Money zero cùng currency không làm thay đổi giá trị.
-- Gọi lặp một command idempotent không tạo thêm tác động.
-- Serialize rồi deserialize một Value Object giữ nguyên giá trị miền.
+- After any valid stock reservation, available quantity remains non-negative.
+- An interval `[start, end)` always contains `start` and excludes `end`.
+- Adding a zero `Money` in the same currency leaves the value unchanged.
+- Invoking an idempotent command repeatedly produces no additional side effects.
+- Serializing and deserializing a Value Object preserves domain value equality.
 
-## 2. Khi nào nên chọn PBT?
+## 2. When Should You Choose PBT?
 
-PBT hữu ích khi có thể phát biểu một quy tắc đúng cho một tập input rộng, và framework có thể sinh các input đại diện cho tập đó.
+PBT works best when a rule can be stated for a broad set of inputs and the framework can generate representative samples from that set.
 
-Các tình huống phù hợp:
+Suitable scenarios:
 
-- **Invariant số học:** tiền, tỷ lệ, số lượng, phân bổ và giới hạn.
-- **Value Object:** equality, normalization, validation, comparison và các phép toán.
-- **Khoảng thời gian:** containment, overlap, adjacency, duration và boundary semantics.
-- **Aggregate:** invariant phải giữ sau mọi command hợp lệ.
-- **Idempotency:** thực hiện lặp cùng một ý định không làm tăng số tác động.
-- **Round-trip:** chuyển đổi sang DTO/database/event rồi đọc lại phải giữ ngữ nghĩa cần thiết.
-- **Metamorphic properties:** thay đổi đầu vào theo một phép biến đổi đã biết thì kết quả phải thay đổi theo quy luật tương ứng.
+- **Arithmetic invariants:** money, rates, quantities, allocations, and limits.
+- **Value Objects:** equality, normalization, validation, comparison, and operations.
+- **Time intervals:** containment, overlap, adjacency, duration, and boundary semantics.
+- **Aggregates:** invariants must hold after any valid command.
+- **Idempotency:** repeating the same intent does not multiply effects.
+- **Round-trips:** converting to DTO/database/event and reading back preserves required semantics.
+- **Metamorphic properties:** transforming inputs in a known way produces corresponding predictable changes in outputs.
 
-PBT đặc biệt có giá trị khi có nhiều trường hợp biên, miền đầu vào rộng hoặc các phép toán có luật tổng quát.
+PBT is particularly valuable when edge cases are numerous, input domains are wide, or operations follow general laws.
 
-## 3. Khi nào không nên dùng PBT làm cách kiểm thử chính?
+## 3. When Should PBT Not Be the Primary Testing Approach?
 
-Không phải mọi yêu cầu đều có property tổng quát dễ xác định.
+Not every requirement yields an easily defined general property.
 
-Ví dụ ít phù hợp:
+Less suitable examples:
 
-- Một thông báo phải có câu chữ chính xác theo hợp đồng pháp lý.
-- Một use case có một luồng nghiệp vụ đặc thù với vài nhánh cụ thể.
-- Quyết định phụ thuộc vào dịch vụ ngoài không thể mô phỏng hoặc kiểm soát.
-- Một quy tắc chưa được chuyên gia nghiệp vụ định nghĩa đủ rõ.
-- Một tập dữ liệu nhỏ có thể liệt kê và kiểm tra hết bằng example-based tests.
-- Một bài toán concurrency mà test tuần tự không thể chứng minh an toàn khi nhiều transaction chạy đồng thời.
+- Messages requiring exact legal contract wording.
+- Use cases following a specialized business workflow with a few concrete branches.
+- Decisions depending on external services that cannot be cleanly modeled or controlled.
+- Rules not yet clearly defined by domain experts.
+- Small input domains easily enumerated and verified with example-based tests.
+- Concurrency problems where sequential tests cannot prove safety across concurrent transactions.
 
-Trong các trường hợp này, dùng example-based, contract, integration, concurrency hoặc acceptance tests phù hợp. PBT có thể bổ sung để kiểm tra phần logic thuần hoặc mô hình trạng thái bên trong.
+In these cases, use example-based, contract, integration, concurrency, or acceptance tests as appropriate. PBT can complement them by testing pure logic or internal state models.
 
-## 4. Phân biệt Example-based, Property-based và Fuzz Testing
+## 4. Comparing Example-Based, Property-Based, and Fuzz Testing
 
-| Cách kiểm thử | Cách tiếp cận | Điểm mạnh | Giới hạn chính |
+| Testing Approach | Technique | Strengths | Key Limitations |
 |---|---|---|---|
-| Example-based | Người viết chọn input và expected result | Diễn đạt rõ tình huống nghiệp vụ cụ thể | Dễ bỏ sót tổ hợp và biên |
-| Property-based | Người viết mô tả property, framework sinh nhiều input | Bao phủ rộng trong miền generator và tìm phản ví dụ | Cần generator tốt và property đúng |
-| Fuzz testing | Đưa dữ liệu bất thường/ngẫu nhiên để tìm crash, lỗi parser hoặc lỗ hổng | Tìm lỗi robustness và input không dự kiến | Không tự biết kết quả nghiệp vụ đúng là gì |
+| Example-based | Author picks concrete inputs and expected results | Expresses concrete business scenarios clearly | Easily misses combinations and boundaries |
+| Property-based | Author states properties; framework generates inputs | Broad coverage within generator domain; finds counterexamples | Requires good generators and accurate properties |
+| Fuzz testing | Feeds malformed/random inputs to find crashes, parser bugs, or vulnerabilities | Finds robustness flaws and unexpected inputs | Does not know what right business outputs are |
 
-Ba cách có thể bổ sung cho nhau. Một parser có thể được fuzz để tìm crash; một Value Object có thể được property-test để bảo đảm invariant; một use case quan trọng vẫn cần các example-based tests thể hiện các quyết định nghiệp vụ dễ đọc.
+All three complement each other. A parser can be fuzzed for crashes; a Value Object can be property-tested for invariants; critical use cases still need readable example-based tests demonstrating business decisions.
 
-## 5. Bắt đầu từ invariant của DDD
+## 5. Starting from DDD Invariants
 
-Trước khi viết generator, hãy đọc mô hình miền và xác định điều kiện phải luôn đúng.
+Before writing generators, inspect the domain model and identify conditions that must always hold.
 
-Ví dụ với Inventory Aggregate:
+Examples for an Inventory Aggregate:
 
 - `availableQuantity >= 0`.
 - `reservedQuantity >= 0`.
-- `availableQuantity + reservedQuantity` không vượt quá lượng được phép quản lý theo mô hình.
-- Reservation chỉ được tạo khi yêu cầu hợp lệ.
-- Không thể giải phóng reservation đã được tiêu thụ theo cùng hành vi release thông thường.
+- `availableQuantity + reservedQuantity` never exceeds the model's permitted managed stock.
+- Reservations are created only for valid requests.
+- Consumed reservations cannot be released via the standard release behavior.
 
-Ví dụ với Money Value Object:
+Examples for a Money Value Object:
 
-- Currency không được null.
-- Hai khoản tiền chỉ được cộng nếu currency tương thích.
-- Cộng zero giữ nguyên giá trị.
-- Kết quả cộng không phụ thuộc thứ tự toán hạng nếu quy tắc scale/rounding đã được xác định phù hợp.
+- Currency cannot be null.
+- Two amounts can be added only if currencies are compatible.
+- Adding zero preserves the value.
+- Addition result is independent of operand order when scale/rounding rules are properly defined.
 
-Ví dụ với TimeRange `[start, end)`:
+Examples for `TimeRange [start, end)`:
 
-- `end` không trước `start`.
-- `start` thuộc khoảng nếu khoảng không rỗng.
-- `end` không thuộc khoảng.
-- Hai khoảng chỉ chạm nhau ở biên không overlap.
-- Quan hệ overlap có tính đối xứng.
+- `end` is not before `start`.
+- `start` is inside the range when non-empty.
+- `end` is outside the range.
+- Two ranges touching only at an endpoint do not overlap.
+- Overlap relation is symmetric.
 
-### 5.1. Invariant phải được viết bằng ngôn ngữ miền
+### 5.1. Invariants Must Be Written in Domain Language
 
-Không nên bắt đầu bằng câu “field `reservedQty` không âm” nếu điều quan trọng trong nghiệp vụ là “không thể cam kết nhiều hàng hơn lượng tồn có thể phân bổ”. Hãy diễn đạt điều kiện nghiệp vụ trước, sau đó xác định các field và phép tính thực hiện điều kiện đó.
+Do not start with "field `reservedQty` is non-negative" when the real business concern is "cannot commit more stock than is allocatable". Express the business condition first, then identify the fields and calculations enforcing it.
 
-Một property tốt phải giúp đội phát triển và chuyên gia nghiệp vụ hiểu điều gì đang được bảo vệ.
+A good property helps developers and domain experts understand what is being protected.
 
-## 6. Phân loại các property thường gặp
+## 6. Common Categories of Properties
 
-Một số nhóm property hữu ích:
+Useful property patterns include:
 
-### 6.1. Invariant property
+### 6.1. Invariant Property
 
-Khẳng định một điều kiện luôn đúng sau khi tạo hoặc thực hiện hành vi:
+Asserts a condition always holds after creation or executing a behavior:
 
 \[
 availableQuantity \geq 0
 \]
 
-### 6.2. Algebraic property
+### 6.2. Algebraic Property
 
-Mô tả luật của phép toán:
+Describes operational laws:
 
 \[
 a + b = b + a
 \]
 
-hoặc identity:
+or identity:
 
 \[
 a + 0 = a
 \]
 
-Chỉ áp dụng luật khi các điều kiện domain tương ứng được thỏa, ví dụ hai Money có cùng currency.
+Apply laws only when corresponding domain preconditions hold, such as both `Money` values having the same currency.
 
-### 6.3. Metamorphic property
+### 6.3. Metamorphic Property
 
-Mô tả cách kết quả phải thay đổi khi input được biến đổi theo một quy tắc đã biết. Ví dụ, nếu tăng available stock nhưng giữ nguyên request quantity, một yêu cầu trước đó được chấp nhận không nên chuyển thành bị từ chối chỉ vì lượng hàng khả dụng tăng, với giả định các điều kiện khác không đổi.
+Describes how outcomes must change when inputs undergo a known transformation. For example, increasing available stock while keeping requested quantity constant must not turn a previously accepted request into a rejected one solely because stock increased, assuming all other conditions remain equal.
 
-### 6.4. Round-trip property
+### 6.4. Round-Trip Property
 
-Chuyển đổi một giá trị qua serialization/persistence rồi đọc lại phải giữ ngữ nghĩa:
+Converting a value through serialization/persistence and reading it back preserves semantics:
 
 \[
 decode(encode(x)) = x
 \]
 
-Đẳng thức có thể là equality miền hoặc tương đương theo contract, không nhất thiết byte-for-byte giống nhau.
+Equality may mean domain equality or contractual equivalence rather than byte-for-byte identity.
 
-### 6.5. Idempotency property
+### 6.5. Idempotency Property
 
-Thực hiện cùng một thao tác có định danh lặp lại phải không tạo thêm tác động:
+Repeating an identified operation creates no additional effects:
 
 \[
 effect(command, key) = effect(retry(command, key))
 \]
 
-Property cần xác định rõ tác động nào được so sánh: trạng thái Aggregate, số bản ghi, event, payment attempt hay kết quả trả về.
+The property must specify which effects are compared: Aggregate state, record counts, events, payment attempts, or returned results.
 
-## 7. Công cụ Java: jqwik
+## 7. Java Tooling: jqwik
 
-`jqwik` là một framework property-based testing cho Java và tích hợp với JUnit Platform. Test được viết bằng annotation như `@Property`, `@ForAll` và `@Provide`.
+`jqwik` is a property-based testing framework for Java integrating with the JUnit Platform. Tests use annotations like `@Property`, `@ForAll`, and `@Provide`.
 
-Các đoạn code bên dưới là ví dụ theo jqwik; import của JUnit assertion và một số domain type được lược bỏ để tập trung vào property. Những kiểu như `Money`, `TimeRange`, `Stock` và `Reservation` là API miền minh họa, cần thay bằng kiểu thực tế của dự án.
+The code snippets below follow jqwik style; JUnit assertion imports and some domain types are omitted to focus on properties. Types like `Money`, `TimeRange`, `Stock`, and `Reservation` represent illustrative domain APIs to replace with your project's actual types.
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```java
 import net.jqwik.api.ForAll;
@@ -191,11 +191,11 @@ class IntegerPropertiesTest {
 }
 ```
 
-Framework sinh nhiều giá trị `int` thay vì chỉ chạy một giá trị cố định. Số lần thử, seed và chi tiết thực thi có thể cấu hình theo phiên bản jqwik và cấu hình test của dự án.
+The framework generates numerous `int` values instead of running just one fixed value. Trial counts, seeds, and execution details can be configured per jqwik version and project test settings.
 
-### 7.1. Dependency và chạy test
+### 7.1. Dependency and Running Tests
 
-Thêm jqwik vào test scope của Maven hoặc Gradle và bảo đảm JUnit Platform được cấu hình theo hướng dẫn của phiên bản đang sử dụng. Ví dụ Maven dependency có dạng:
+Add jqwik to test scope in Maven or Gradle and ensure JUnit Platform is configured for the version used. Example Maven dependency:
 
 ```xml
 <dependency>
@@ -205,14 +205,14 @@ Thêm jqwik vào test scope của Maven hoặc Gradle và bảo đảm JUnit Pla
 </dependency>
 ```
 
-Phiên bản nên được quản lý thống nhất qua dependency management hoặc version catalog của dự án. Không nên sao chép một version cũ mà không kiểm tra tương thích với JDK, JUnit Platform và build plugin hiện tại.
-Nếu dự án không quản lý version qua BOM hoặc dependency management, cần khai báo version jqwik cụ thể trong dependency.
+Manage versions uniformly via the project's dependency management or version catalog. Do not copy an outdated version without verifying compatibility with your JDK, JUnit Platform, and build plugins.
+If your project does not manage versions through a BOM or dependency management, declare an explicit jqwik version in the dependency.
 
-## 8. Generator: sinh dữ liệu hợp lệ có chủ đích
+## 8. Generators: Purposefully Generating Valid Data
 
-Generator quyết định PBT khám phá được những phần nào của miền đầu vào. Generator quá rộng có thể tạo dữ liệu không hợp lệ và khiến test chủ yếu kiểm tra validation. Generator quá hẹp có thể bỏ qua chính những trường hợp dễ gây lỗi.
+Generators govern which regions of the input domain PBT explores. Overly broad generators produce invalid data and end up testing mostly validation. Overly narrow generators miss the very edge cases likely to hide bugs.
 
-Với jqwik, `@Provide` khai báo một `Arbitrary`:
+In jqwik, `@Provide` declares an `Arbitrary`:
 
 ```java
 import java.math.BigDecimal;
@@ -227,7 +227,7 @@ Arbitrary<Integer> positiveQuantities() {
 }
 ```
 
-Sau đó dùng tên provider trong `@ForAll`:
+Then reference the provider name in `@ForAll`:
 
 ```java
 @Property
@@ -236,16 +236,16 @@ void quantityIsAlwaysPositive(@ForAll("positiveQuantities") int quantity) {
 }
 ```
 
-Property này chủ yếu xác minh generator sinh đúng miền đã định. Giá trị của nó nằm ở việc xây dựng generator dùng chung cho các property nghiệp vụ tiếp theo; tự nó chưa kiểm tra sâu hành vi domain.
+This property primarily confirms the generator produces values inside the defined domain. Its value lies in establishing reusable generators for subsequent business properties; on its own it does not deeply test domain behavior.
 
-### 8.1. Sinh dữ liệu hợp lệ và không hợp lệ
+### 8.1. Generating Valid and Invalid Data
 
-Nên có generator riêng cho hai mục tiêu:
+Separate generators should serve two distinct goals:
 
-- Generator hợp lệ để kiểm tra hành vi và invariant sau command.
-- Generator gần biên hoặc không hợp lệ để kiểm tra constructor/factory từ chối input sai.
+- Valid generators for testing behaviors and post-command invariants.
+- Near-boundary or invalid generators for verifying constructors/factories reject bad inputs.
 
-Ví dụ:
+Example:
 
 ```java
 @Provide
@@ -259,51 +259,51 @@ Arbitrary<Integer> invalidQuantities() {
 }
 ```
 
-Không nên dùng `filter()` quá nhiều để loại dữ liệu. Filter dày có thể làm generator khó tìm đủ mẫu, giảm hiệu quả hoặc che giấu miền hợp lệ. Hãy sinh trực tiếp từ miền mong muốn khi có thể.
+Avoid overusing `filter()` to discard unwanted values. Heavy filtering makes generators struggle to produce enough samples, slows execution, or masks the valid domain. Generate directly from the desired domain whenever possible.
 
-### 8.2. Bao phủ giá trị biên
+### 8.2. Covering Boundary Values
 
-Generator nên thường xuyên tạo:
+Generators should regularly produce:
 
-- Giá trị nhỏ nhất và lớn nhất.
-- Zero và một đơn vị nhỏ nhất.
-- Giá trị ngay trước/sau ngưỡng.
-- Chuỗi rỗng, độ dài tối đa và ký tự đặc biệt.
-- Khoảng rỗng, khoảng có độ dài tối thiểu và hai khoảng liền kề.
-- Trạng thái chuyển tiếp ít phổ biến.
+- Minimum and maximum values.
+- Zero and one smallest unit.
+- Values immediately before/after thresholds.
+- Empty strings, maximum lengths, and special characters.
+- Empty ranges, minimum-length ranges, and adjacent ranges.
+- Rare state transitions.
 
-Một generator ngẫu nhiên đều có thể hiếm khi sinh ra đúng biên. Có thể dùng `Arbitraries.oneOf`, `frequencyOf`, `edgeCases` hoặc cấu trúc tương đương của framework để tăng tần suất trường hợp quan trọng. Cú pháp cụ thể cần theo jqwik version của dự án.
+A purely uniform random generator may rarely hit exact boundaries. Use `Arbitraries.oneOf`, `frequencyOf`, `edgeCases`, or equivalent framework constructs to boost frequency of critical cases. Exact syntax depends on the project's jqwik version.
 
-## 9. Shrinking: tìm phản ví dụ nhỏ hơn
+## 9. Shrinking: Finding Smaller Counterexamples
 
-Khi một property thất bại, framework có thể cố gắng rút gọn input để tìm trường hợp nhỏ nhất vẫn làm test sai. Quá trình này gọi là shrinking.
+When a property fails, the framework attempts to simplify the input to find the smallest case that still triggers the failure. This process is called shrinking.
 
-Ví dụ một property thất bại khi số lượng lớn hơn một ngưỡng bất thường. Thay vì phải đọc một input rất lớn, framework có thể tìm một số nhỏ hơn nhưng vẫn tái hiện lỗi.
+Suppose a property fails when a quantity exceeds an unusual threshold. Rather than inspecting a huge arbitrary number, the framework finds a smaller value still reproducing the bug.
 
-Shrinking giúp:
+Shrinking helps:
 
-- Loại bỏ phần dữ liệu không liên quan.
-- Tạo phản ví dụ dễ đọc và dễ chuyển thành regression test.
-- Rút ngắn thời gian hiểu lỗi.
+- Strip away irrelevant data.
+- Produce readable counterexamples easy to turn into regression tests.
+- Shorten time spent diagnosing faults.
 
-Tuy nhiên, shrinker chỉ hoạt động tốt nếu generator và cấu trúc dữ liệu cho phép thu nhỏ có ý nghĩa. Với một object phức tạp, nên tạo arbitrary từ các thành phần nhỏ để framework hiểu cách giảm từng phần.
+However, shrinking works well only when generators and data structures shrink meaningfully. For complex objects, compose arbitraries from smaller parts so the framework understands how to shrink each component.
 
-### 9.1. Không bỏ qua seed và phản ví dụ
+### 9.1. Do Not Discard Seeds and Counterexamples
 
-Khi property thất bại, lưu lại seed, input đã thu nhỏ và thông tin môi trường theo output của framework. Dùng chúng để tái hiện lỗi. Sau khi sửa, cân nhắc thêm example-based regression test cho phản ví dụ cụ thể nếu đó là một trường hợp nghiệp vụ quan trọng.
+When a property fails, save the seed, shrunk input, and environment details from the framework output. Use them to reproduce the defect. After fixing it, consider adding an example-based regression test for that specific counterexample if it represents a significant business case.
 
-## 10. Ví dụ: property cho Money Value Object
+## 10. Example: Properties for the Money Value Object
 
-Giả sử `Money` là Value Object có currency và amount. Domain quy định chỉ cộng được hai khoản cùng currency, amount được chuẩn hóa theo chính sách tiền tệ.
+Suppose `Money` is a Value Object with currency and amount. The domain states only amounts of the same currency can be added, and amounts are normalized per currency policy.
 
-Một số property có thể là:
+Properties might include:
 
-- Cộng zero cùng currency giữ nguyên giá trị.
-- Cộng hai khoản cùng currency có tính giao hoán nếu phép cộng không áp dụng rounding phụ thuộc thứ tự.
-- Currency mismatch bị từ chối.
-- Serialization round-trip giữ nguyên currency và amount theo precision contract.
+- Adding zero in the same currency leaves the value unchanged.
+- Adding two amounts in the same currency is commutative if addition does not apply order-dependent rounding.
+- Currency mismatches are rejected.
+- Serialization round-trips preserve currency and amount per precision contract.
 
-Ví dụ dưới đây giả định `Money.of`, `plus`, `currency` và `amount` là API của Value Object trong domain:
+The example below assumes `Money.of`, `plus`, `currency`, and `amount` are the domain Value Object's API:
 
 ```java
 import java.math.BigDecimal;
@@ -334,9 +334,9 @@ class MoneyPropertiesTest {
 }
 ```
 
-Generator giới hạn amount không âm và có hai chữ số thập phân để khớp với contract minh họa. Domain có thể hỗ trợ precision khác hoặc currency không có hai chữ số lẻ; khi đó generator cần phản ánh chính sách thực tế.
+The generator constrains amounts to non-negative values with two decimal places matching the illustrative contract. A real domain might support different precision or currencies without two minor digits; adjust generators to reflect actual policy.
 
-### 10.1. Property giao hoán
+### 10.1. Commutativity Property
 
 ```java
 import java.math.BigDecimal;
@@ -372,11 +372,11 @@ void additionIsCommutative(@ForAll("sameCurrencyMoneyPairs") MoneyPair pair) {
 }
 ```
 
-Property này chỉ đúng nếu quy tắc làm tròn và chuẩn hóa của `Money.plus` bảo toàn tính giao hoán. Nếu nghiệp vụ có rounding ở từng bước, cần xác định luật chính xác trước khi khẳng định property.
+This property holds only if rounding and normalization in `Money.plus` preserve commutativity. If the business applies per-step rounding, establish the exact law before asserting the property.
 
-## 11. Ví dụ: property cho khoảng thời gian nửa mở
+## 11. Example: Properties for Half-Open Time Intervals
 
-Giả sử `TimeRange` biểu diễn `[startInclusive, endExclusive)` và không cho phép khoảng rỗng. Có thể sinh các cặp Instant theo epoch milli trong một miền hữu hạn:
+Suppose `TimeRange` represents `[startInclusive, endExclusive)` and disallows empty intervals. Pairs of `Instant`s can be generated by epoch milliseconds within a bounded range:
 
 ```java
 import java.time.Instant;
@@ -423,13 +423,13 @@ class TimeRangePropertiesTest {
 }
 ```
 
-Những property này kiểm tra quy ước biên và tính đối xứng của overlap trên nhiều khoảng khác nhau. Cần thêm example-based test cho hai khoảng chạm nhau đúng tại biên, vì đây là trường hợp có ý nghĩa nghiệp vụ quan trọng.
+These properties verify boundary conventions and overlap symmetry across many intervals. Add example-based tests for two intervals touching exactly at a boundary, as that is an important business case.
 
-## 12. Ví dụ: bảo vệ invariant của Aggregate
+## 12. Example: Protecting Aggregate Invariants
 
-Property của Aggregate thường có dạng: sinh trạng thái ban đầu và command hợp lệ, thực hiện hành vi, sau đó xác minh invariant vẫn đúng.
+Aggregate properties typically take the form: generate a valid initial state and command, execute the behavior, and verify invariants remain satisfied.
 
-Giả sử Stock Aggregate có số lượng khả dụng và thao tác reserve:
+Suppose the `Stock` Aggregate tracks available quantity and supports `reserve`:
 
 ```java
 import net.jqwik.api.Arbitraries;
@@ -474,74 +474,74 @@ Arbitrary<Integer> requestedQuantities() {
 }
 ```
 
-Ví dụ giả định `reserve` trả về `ReserveResult` có method `accepted()` và từ chối mà không thay đổi trạng thái khi không đủ hàng. Nếu domain dùng exception cho business rejection, hãy viết property theo contract đó và xác minh trạng thái không đổi sau exception. Test kiểm tra cả kết quả và trạng thái trước/sau để bảo đảm Aggregate không chỉ giữ số lượng không âm bằng cách âm thầm bỏ qua mọi request.
+This example assumes `reserve` returns a `ReserveResult` with an `accepted()` method and rejects without altering state when stock is insufficient. If your domain uses exceptions for business rejections, write the property per that contract and verify state remains unchanged after the exception. The test verifies both the outcome and pre/post state to guarantee the Aggregate does not keep quantities non-negative simply by silently ignoring every request.
 
-### 12.1. Kiểm tra quan hệ giữa kết quả và trạng thái
+### 12.1. Verify Relationships Between Outcomes and State
 
-Property có thể khẳng định:
+Properties can assert:
 
-- Nếu reservation được chấp nhận, available giảm đúng quantity và reserved tăng tương ứng.
-- Nếu reservation bị từ chối vì thiếu hàng, trạng thái tồn không thay đổi.
-- Tổng lượng đã phân bổ không vượt lượng được phép.
-- Một reservation được release hợp lệ không làm lượng khả dụng vượt giới hạn.
+- When a reservation is accepted, available decreases by quantity and reserved increases accordingly.
+- When a reservation is rejected for insufficient stock, inventory state remains unchanged.
+- Total allocated quantity never exceeds permitted bounds.
+- A valid reservation release never raises available stock beyond limits.
 
-Các property cần tính đến những yếu tố khác như hàng đang hỏng, hàng đã xuất hoặc điều chỉnh tồn kho. Không nên áp dụng một công thức đơn giản nếu mô hình miền có nhiều loại số lượng.
+Properties must account for other factors like damaged goods, shipped stock, or inventory adjustments. Do not apply an oversimplified formula if the domain model distinguishes multiple stock buckets.
 
-## 13. Property cho chuỗi command và state machine
+## 13. Properties for Command Sequences and State Machines
 
-Invariant của Aggregate không chỉ cần đúng sau một command. Một chuỗi thao tác có thể tạo ra trạng thái lỗi dù từng thao tác riêng lẻ có vẻ hợp lệ.
+Aggregate invariants must hold not just after a single command. A sequence of operations can produce an invalid state even when each operation individually looks valid.
 
-Ví dụ reservation:
+Reservation example:
 
 ```text
 Create -> Reserve -> Extend -> Release -> Release again
 ```
 
-Hoặc Order:
+Or Order:
 
 ```text
 Draft -> Submit -> Confirm -> Cancel
 ```
 
-Có thể sinh chuỗi command và kiểm tra sau mỗi bước:
+Sequences of commands can be generated and verified after each step:
 
-- Aggregate không rơi vào trạng thái bất hợp lệ.
-- Command không được phép ở trạng thái hiện tại bị từ chối.
-- Chuyển trạng thái thành công luôn tuân theo transition được định nghĩa.
-- Event phát ra tương ứng với hành động thực sự được chấp nhận.
+- The Aggregate never enters an invalid state.
+- Commands disallowed in the current state are rejected.
+- Successful state transitions always obey defined transitions.
+- Emitted events correspond to behaviors actually accepted.
 
-Với jqwik, có thể xây arbitrary cho danh sách command hợp lệ hoặc mô hình command/state-machine tùy phiên bản và cấu trúc test. Cách đơn giản là sinh một danh sách input rồi áp dụng tuần tự trong test. Cần tránh tạo danh sách chỉ gồm các command hợp lệ nếu mục tiêu là kiểm tra khả năng từ chối command sai trạng thái.
+With jqwik, you can build arbitraries for command lists or stateful command/state-machine models depending on library version and test layout. A simple approach generates an input list and applies commands sequentially in the test. Avoid generating lists containing only valid commands if your goal is verifying rejection of out-of-state commands.
 
-### 13.1. Model-based testing
+### 13.1. Model-Based Testing
 
-Với quy trình phức tạp, có thể tạo một model trạng thái đơn giản độc lập để dự đoán kết quả, rồi so sánh với Aggregate thực. Model phải đơn giản và diễn đạt quy tắc theo cách khác với implementation; nếu copy cùng thuật toán, hai bên có thể cùng mắc một lỗi.
+For complex workflows, build a simple independent state model to predict outcomes, then compare against the real Aggregate. The model must be simple and express rules differently from the production implementation; copying the exact same algorithm allows both sides to share the same bug.
 
-## 14. Metamorphic testing cho quy tắc nghiệp vụ
+## 14. Metamorphic Testing for Business Rules
 
-Metamorphic property hữu ích khi khó viết expected result cho mọi input nhưng biết một phép biến đổi phải có ảnh hưởng nhất định.
+Metamorphic properties are useful when predicting exact expected results for arbitrary inputs is hard, yet applying a known transformation must have a predictable effect.
 
-Ví dụ Inventory:
+Inventory examples:
 
-- Nếu một yêu cầu được chấp nhận với available = 10 và requested = 4, tăng available lên 12 trong khi giữ nguyên các điều kiện khác không nên khiến yêu cầu đó bị từ chối.
-- Nếu giảm requested quantity trong một policy chỉ giới hạn theo lượng hàng, một request được chấp nhận không nên trở thành không đủ hàng.
+- If a request is accepted with `available = 10` and `requested = 4`, raising `available` to `12` while holding other conditions fixed must not cause that request to be rejected.
+- Decreasing `requested` quantity under a stock-only limit policy must not turn an accepted request into an out-of-stock rejection.
 
-Ví dụ khoảng thời gian:
+Time interval examples:
 
-- Dịch cả hai đầu mút của hai khoảng cùng một Duration không làm thay đổi quan hệ overlap.
-- Nếu tăng end của một khoảng mà giữ start cố định, các thời điểm đã thuộc khoảng trước đó vẫn thuộc khoảng mới.
+- Shifting both endpoints of two intervals by the same `Duration` does not change their overlap relation.
+- Extending an interval's `end` while keeping `start` fixed keeps all previously contained instants inside the new interval.
 
-Ví dụ tìm kiếm:
+Search examples:
 
-- Thêm một bộ lọc AND không nên làm tập kết quả rộng hơn.
-- Bỏ một bộ lọc AND không nên làm tập kết quả hẹp hơn.
+- Adding an `AND` filter must not widen the result set.
+- Removing an `AND` filter must not narrow the result set.
 
-Metamorphic property cần nêu giả định. Nếu policy thay đổi theo thời gian, tier khách hàng hoặc ngưỡng khác, phép biến đổi có thể không còn giữ quy luật.
+Metamorphic properties must state their assumptions. If policies vary by time, customer tier, or thresholds, transformations may not preserve the rule.
 
-## 15. Round-trip property cho serialization và persistence
+## 15. Round-Trip Properties for Serialization and Persistence
 
-DDD thường có nhiều adapter chuyển đổi giữa domain model, API DTO, event schema và persistence record. Round-trip test kiểm tra ngữ nghĩa không bị mất qua quá trình chuyển đổi.
+DDD systems often use multiple adapters converting between domain models, API DTOs, event schemas, and persistence records. Round-trip tests verify semantics are not lost across conversions.
 
-Ví dụ:
+Example:
 
 ```java
 @Property
@@ -554,20 +554,20 @@ void moneyJsonRoundTripPreservesValue(@ForAll("validMoney") Money money) {
 }
 ```
 
-Đây là ví dụ khái niệm; mapper và exception handling cần được điều chỉnh theo codebase. Property có thể áp dụng cho:
+This is a conceptual example; mappers and exception handling must fit the codebase. Properties can apply to:
 
 - Domain Value Object ↔ API DTO.
 - Aggregate state ↔ persistence representation.
 - Domain Event ↔ event schema.
-- Money/Quantity/DateRange ↔ JSON hoặc database type.
+- Money/Quantity/DateRange ↔ JSON or database types.
 
-Không nhất thiết yêu cầu serialized JSON giống từng ký tự. Thứ tự field, whitespace hoặc format tương đương có thể khác; điều quan trọng là domain meaning được giữ đúng theo contract.
+Serialized JSON does not need to match character-for-character. Field order, whitespace, or equivalent formats may differ; what matters is preserving domain meaning per contract.
 
-## 16. Property cho idempotency và message handling
+## 16. Properties for Idempotency and Message Handling
 
-Với một use case idempotent, cùng command và cùng key được gửi lặp không nên tạo thêm tác động. Có thể kiểm tra ở application/integration level:
+For an idempotent use case, repeating the same command with the same key should produce no extra side effects. This can be tested at the application/integration level:
 
-Ví dụ giả định test fixture đã cung cấp `handler`, `orderRepository` và provider `createOrderRequests()` sinh request hợp lệ; phần generator request phụ thuộc vào schema command cụ thể của dự án.
+This example assumes test fixtures supply `handler`, `orderRepository`, and a `createOrderRequests()` provider generating valid requests; request generation depends on the project's command schema.
 
 ```java
 import net.jqwik.api.Arbitraries;
@@ -597,23 +597,23 @@ Arbitrary<String> idempotencyKeys() {
 }
 ```
 
-Test này minh họa property ở mức use case và cần test fixture/database được cô lập cho mỗi lần chạy. Nếu handler có random ID hoặc external provider, test phải kiểm soát các dependency đó.
+This test illustrates a use-case-level property and requires isolated test fixtures/databases per trial. If the handler uses random IDs or external providers, tests must control those dependencies.
 
-Với consumer message, property tương tự có thể xác minh xử lý cùng message ID nhiều lần chỉ cập nhật Aggregate một lần. Nhưng PBT tuần tự không thay thế test hai transaction đồng thời tranh chấp cùng key; concurrency cần integration test riêng trên storage thực tế.
+For message consumers, a similar property verifies processing the same message ID multiple times updates the Aggregate only once. However, sequential PBT does not replace testing two concurrent transactions racing on the same key; concurrency requires separate integration tests on real storage.
 
-## 17. Generator cho Aggregate phức tạp
+## 17. Generators for Complex Aggregates
 
-Khi Aggregate có nhiều field và invariant liên kết, không nên tạo object bằng cách sinh từng field tùy ý rồi gọi constructor nếu phần lớn object không hợp lệ.
+When an Aggregate has many fields and coupled invariants, do not construct objects by generating random fields and calling raw constructors if most objects end up invalid.
 
-Một số chiến lược:
+Strategies include:
 
-- Sinh dữ liệu nền hợp lệ rồi gọi factory miền.
-- Tạo arbitrary từ các Value Object đã có generator riêng.
-- Dùng builder/test fixture có kiểm tra để tạo Aggregate hợp lệ.
-- Tạo generator riêng cho trạng thái cụ thể như `DraftOrder`, `SubmittedOrder` hoặc `ActiveReservation`.
-- Tạo generator cho command hợp lệ và generator cho command vi phạm từng quy tắc.
+- Generate valid underlying data and invoke domain factories.
+- Compose arbitraries from Value Objects that already have dedicated generators.
+- Use validated builders/test fixtures to construct valid Aggregates.
+- Create dedicated generators for specific states such as `DraftOrder`, `SubmittedOrder`, or `ActiveReservation`.
+- Create generators for valid commands alongside generators for commands violating specific rules.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ```java
 @Provide
@@ -623,98 +623,98 @@ Arbitrary<Order> draftOrders() {
 }
 ```
 
-`Order.draft` cần là factory miền bảo đảm Aggregate hợp lệ. Generator không nên truy cập private field hoặc bỏ qua constructor để tạo trạng thái mà production code không thể tạo.
+`Order.draft` should be a domain factory guaranteeing a valid Aggregate. Generators must not access private fields or bypass constructors to build states unreachable in production code.
 
-### 17.1. Sinh trạng thái và sinh hành động là hai việc khác nhau
+### 17.1. Generating State and Generating Actions Are Separate Concerns
 
-Với stateful property, generator có thể tạo một Aggregate ban đầu hợp lệ rồi sinh một chuỗi command. Nên kiểm tra sau mỗi command và lưu lại sequence gây lỗi. Khi shrink, framework cần giảm được cả số command lẫn dữ liệu trong command để phản ví dụ dễ hiểu.
+For stateful properties, a generator can produce a valid initial Aggregate and then a sequence of commands. Verify invariants after every command and record failing sequences. When shrinking, the framework should shrink both command count and command data so counterexamples stay readable.
 
-## 18. Coverage và chất lượng generator
+## 18. Coverage and Generator Quality
 
-PBT không bảo đảm mọi giá trị trong miền đều được kiểm tra. Nó kiểm tra các mẫu do generator sinh ra trong số lần thử đã cấu hình.
+PBT does not guarantee every value in the domain is checked. It tests samples produced by generators across the configured trial count.
 
-Hãy đánh giá generator theo các câu hỏi:
+Evaluate generators with these questions:
 
-- Có bao phủ các giá trị biên không?
-- Có sinh trạng thái hiếm nhưng hợp lệ không?
-- Có sinh input không hợp lệ khi cần kiểm tra validation không?
-- Có tránh phần lớn input vô nghĩa không?
-- Có bao phủ các nhánh domain quan trọng không?
-- Có làm cho shrinker rút gọn được dữ liệu không?
+- Do they cover boundary values?
+- Do they generate rare yet valid states?
+- Do they generate invalid inputs when testing validation?
+- Do they avoid producing mostly meaningless inputs?
+- Do they exercise important domain branches?
+- Do they allow the shrinker to simplify data cleanly?
 
-Có thể dùng statistics/label của framework để quan sát phân bố input, chẳng hạn tỷ lệ amount bằng zero, range liền kề hoặc trạng thái cancelled. Nếu 1.000 lần chạy không sinh được một trường hợp quan trọng, cần cải thiện generator thay vì chỉ tăng số lần thử.
+Framework statistics/labels can inspect input distributions—such as the proportion of zero amounts, adjacent ranges, or cancelled states. If 1,000 trials fail to generate an important case, improve the generator instead of merely increasing trial counts.
 
-### 18.1. Đừng để generator chỉ sinh trường hợp dễ
+### 18.1. Do Not Let Generators Produce Only Easy Cases
 
-Nếu generator chỉ tạo quantity từ 1 đến 10 và stock từ 100 đến 1.000, property “không vượt tồn” sẽ luôn đi qua mà không kiểm tra tình huống hết hàng. Cần sinh cả quan hệ requested > available, requested = available và requested < available.
+If a generator only produces quantities from 1 to 10 and stock from 100 to 1,000, the "never exceed stock" property will always pass without ever testing out-of-stock situations. Ensure generators produce `requested > available`, `requested = available`, and `requested < available`.
 
-Một generator tốt được thiết kế từ cấu trúc miền và các nhánh quyết định, không chỉ từ kiểu dữ liệu của field.
+A good generator is designed from domain structure and decision branches, not merely from field data types.
 
-## 19. Determinism và tái hiện lỗi
+## 19. Determinism and Reproducing Failures
 
-Property test thường dùng random seed để sinh dữ liệu, nhưng một lần chạy phải có thể được tái hiện khi thất bại.
+Property tests typically use random seeds to generate data, yet failures must be reproducible.
 
-Thực hành tốt:
+Good practices:
 
-- Giữ output test có seed và sample gây lỗi.
-- Không phụ thuộc thời gian hệ thống; dùng Clock cố định.
-- Không gọi API ngoài thật trong property test.
-- Không chia sẻ mutable fixture giữa các lần thử.
-- Không dùng global counter hoặc random source ngoài framework nếu không kiểm soát.
-- Mỗi lần thử nên có trạng thái database riêng hoặc transaction/cleanup rõ.
-- Nếu test có concurrency, kiểm soát thread, barrier và timeout để tránh flakiness.
+- Preserve test output containing seeds and failing samples.
+- Do not rely on system wall-clock time; inject a fixed `Clock`.
+- Never call live external APIs in property tests.
+- Never share mutable fixtures across trials.
+- Do not use global counters or uncontrolled external random sources.
+- Each trial needs isolated database state or explicit transactions/cleanup.
+- If tests involve concurrency, control threads, barriers, and timeouts to prevent flakiness.
 
-Một test có seed cố định giúp tái hiện lỗi nhưng không nên khiến framework chỉ kiểm tra cùng một tập mẫu vĩnh viễn. CI có thể dùng seed được ghi nhận khi debug và vẫn cho phép khám phá thêm mẫu theo cấu hình phù hợp.
+A fixed seed aids debugging failures, yet should not lock the framework to testing the exact same sample set forever. CI can replay a recorded seed during debugging while exploring fresh samples under normal runs.
 
-## 20. PBT không chứng minh tính đúng tuyệt đối
+## 20. PBT Does Not Prove Absolute Correctness
 
-Nếu property chạy 1.000 lần mà không thất bại, điều đó không chứng minh quy tắc đúng với mọi input. Kết quả chỉ cung cấp bằng chứng trên các mẫu do generator chọn và trong giới hạn test.
+Passing 1,000 property trials without failure does not prove a rule holds for every possible input. It provides evidence across the samples chosen by generators within test constraints.
 
-Các giới hạn cần nhớ:
+Limitations to keep in mind:
 
-- Generator có thể bỏ sót miền quan trọng.
-- Property có thể được viết sai hoặc quá yếu.
-- Oracle và implementation có thể cùng dùng một giả định sai.
-- Framework chỉ thử hữu hạn lần.
-- Test trong bộ nhớ không chứng minh database concurrency.
-- Test adapter với fake không chứng minh provider ngoài thực hiện đúng contract.
+- Generators can miss critical subdomains.
+- Properties can be written inaccurately or too weakly.
+- Test oracles and implementations can share the same wrong assumption.
+- Frameworks run only a finite number of trials.
+- In-memory tests do not prove database concurrency.
+- Testing adapters with fakes does not prove external providers honor contracts.
 
-Đối với invariant quan trọng, kết hợp PBT với example-based tests, database constraints, transaction/concurrency tests và review nghiệp vụ.
+For critical invariants, combine PBT with example-based tests, database constraints, transaction/concurrency tests, and business reviews.
 
-## 21. Kết hợp PBT với các tầng kiểm thử DDD
+## 21. Combining PBT with DDD Testing Layers
 
-| Tầng | Mục tiêu | Ví dụ property phù hợp |
+| Layer | Goal | Suitable Property Examples |
 |---|---|---|
-| Value Object | Luật giá trị và phép toán | Money cộng zero, TimeRange overlap đối xứng |
-| Entity/Aggregate | Invariant sau hành vi | Stock không âm sau reserve/release |
-| Domain Service/Policy | Quy tắc tổng hợp | Tăng stock không làm request hợp lệ trở thành thiếu hàng |
-| Application Service | Điều phối và idempotency | Retry cùng key không tạo Order mới |
-| Repository/Mapper | Bảo toàn dữ liệu | Round-trip Aggregate giữ state cần thiết |
-| API/ACL/Event adapter | Contract và mapping | Encode/decode không mất ngữ nghĩa |
-| Consumer/Outbox | Xử lý message lặp | Cùng message ID không áp dụng event hai lần |
+| Value Object | Value laws and operations | Money plus zero, symmetric TimeRange overlap |
+| Entity/Aggregate | Post-behavior invariants | Non-negative Stock after reserve/release |
+| Domain Service/Policy | Aggregate rules | Increasing stock does not make valid request fail for stock |
+| Application Service | Orchestration and idempotency | Retrying same key creates no new Order |
+| Repository/Mapper | Data preservation | Aggregate round-trip preserves required state |
+| API/ACL/Event adapter | Contracts and mappings | Encode/decode loses no semantics |
+| Consumer/Outbox | Duplicate message handling | Same message ID does not apply event twice |
 
-PBT thường hiệu quả nhất ở domain logic thuần vì generator có thể chạy nhanh và lặp nhiều lần. Với tầng infrastructure, cần kiểm soát chi phí và trạng thái test; đôi khi một bộ integration tests có mục tiêu rõ sẽ phù hợp hơn.
+PBT is typically most effective in pure domain logic because generators execute rapidly across many trials. At the infrastructure layer, control execution cost and test state; targeted integration tests are often more appropriate.
 
-## 22. Ví dụ: kiểm tra quy tắc Reservation
+## 22. Example: Testing Reservation Rules
 
-Giả sử Reservation có các thuộc tính:
+Suppose `Reservation` has these rules:
 
-- `quantity` phải dương.
-- `createdAt` không null.
-- `expiresAt` phải sau `createdAt`.
-- Reservation hết hạn tại `now >= expiresAt`.
-- Chỉ reservation `ACTIVE` mới có thể được release.
+- `quantity` must be positive.
+- `createdAt` is non-null.
+- `expiresAt` must be after `createdAt`.
+- Reservation expires at `now >= expiresAt`.
+- Only `ACTIVE` reservations can be released.
 
-Các property có thể được chia nhỏ:
+Properties can be broken down as:
 
-1. Factory không tạo reservation với quantity không hợp lệ.
-2. Factory luôn tạo `expiresAt > createdAt` khi TTL dương.
-3. Trước `expiresAt`, reservation chưa hết hạn.
-4. Tại `expiresAt`, reservation đã hết hạn.
-5. Release một reservation active chuyển trạng thái đúng một lần.
-6. Release lặp không làm thay đổi thêm lượng hàng hoặc phát thêm tác động.
+1. Factory never creates a reservation with invalid quantity.
+2. Factory always produces `expiresAt > createdAt` for positive TTLs.
+3. Before `expiresAt`, reservation is not expired.
+4. At `expiresAt`, reservation is expired.
+5. Releasing an active reservation transitions state once.
+6. Repeated releases cause no extra stock changes or side effects.
 
-Ví dụ property về thời hạn:
+Expiration duration property example:
 
 ```java
 @Property
@@ -738,7 +738,7 @@ Arbitrary<Duration> positiveTtls() {
 }
 ```
 
-Property về biên hết hạn:
+Expiration boundary property:
 
 ```java
 @Property
@@ -753,59 +753,59 @@ void reservationExpiresAtItsExclusiveDeadline(
 }
 ```
 
-Các đoạn code giả định domain API tương ứng. Test class cần khai báo provider `instants()` như mục 11 và tạo ID/line bằng fixture hoặc generator riêng để mỗi lần thử có dữ liệu hợp lệ và độc lập.
+These snippets assume the corresponding domain API. The test class must declare the `instants()` provider as in section 11 and supply IDs/lines via dedicated fixtures or generators so every trial uses valid, independent data.
 
-## 23. Quy trình đưa PBT vào codebase
+## 23. Process for Adopting PBT in a Codebase
 
-1. **Chọn một invariant rõ:** bắt đầu từ Value Object hoặc Aggregate có quy tắc tổng quát.
-2. **Viết property bằng ngôn ngữ miền:** nêu điều gì phải luôn đúng và các giả định.
-3. **Xác định miền input:** giá trị hợp lệ, không hợp lệ và trường hợp biên.
-4. **Tạo generator nhỏ:** tái sử dụng generator cho Value Object và trạng thái hợp lệ.
-5. **Viết property test:** dùng jqwik hoặc framework phù hợp với stack.
-6. **Kiểm tra phân bố:** xác minh generator thực sự sinh các trường hợp quan trọng.
-7. **Chạy và xem shrink:** bảo đảm phản ví dụ có thể hiểu và tái hiện.
-8. **Bổ sung regression example:** chuyển lỗi quan trọng thành test cụ thể dễ đọc.
-9. **Mở rộng sang command sequence:** khi invariant phụ thuộc lịch sử trạng thái.
-10. **Bổ sung integration/concurrency tests:** cho database, message và phụ thuộc ngoài.
-11. **Đưa vào CI:** cấu hình số lần thử và thời gian chạy phù hợp.
-12. **Bảo trì generator:** cập nhật khi domain rule hoặc kiểu dữ liệu thay đổi.
+1. **Pick a clear invariant:** start with a Value Object or Aggregate with general rules.
+2. **State properties in domain language:** specify what must always hold and any assumptions.
+3. **Identify input domains:** valid values, invalid values, and boundary cases.
+4. **Build small generators:** reuse generators for Value Objects and valid states.
+5. **Write property tests:** use jqwik or a framework suited to your stack.
+6. **Inspect distributions:** confirm generators actually produce critical cases.
+7. **Run and check shrinking:** ensure counterexamples are understandable and reproducible.
+8. **Add regression examples:** convert significant bugs into readable concrete tests.
+9. **Expand to command sequences:** when invariants depend on state history.
+10. **Add integration/concurrency tests:** for databases, messaging, and external dependencies.
+11. **Integrate into CI:** tune trial counts and runtime appropriately.
+12. **Maintain generators:** update when domain rules or data types change.
 
-## 24. Các lỗi thường gặp khi viết Property-based Tests
+## 24. Common Mistakes When Writing Property-Based Tests
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Property chỉ lặp lại một ví dụ | Không tăng khả năng khám phá input | Viết phát biểu tổng quát về invariant hoặc quan hệ |
-| Generator quá hẹp | Bỏ qua giá trị biên và nhánh lỗi | Thiết kế từ domain partition và boundary |
-| Generator tạo object không hợp lệ | Test chủ yếu thất bại ở bước setup | Dùng factory miền và arbitrary hợp lệ riêng |
-| Dùng filter quá nhiều | Generator khó tạo đủ mẫu | Sinh trực tiếp từ miền hợp lệ |
-| Property sai hoặc quá yếu | Test xanh dù implementation sai | Review property với chuyên gia và thêm counterexample |
-| Bỏ qua shrinking | Khó hiểu input thất bại phức tạp | Dùng cấu trúc dữ liệu có thể shrink và lưu seed |
-| Dùng thời gian thật | Test chập chờn ở biên | Tiêm Clock cố định |
-| Gọi provider thật trong mỗi lần thử | Test chậm, không ổn định và có side effect | Dùng fake/contract test riêng |
-| Dùng PBT để thay mọi example test | Khó đọc các quyết định nghiệp vụ quan trọng | Kết hợp hai cách kiểm thử |
-| Nghĩ test tuần tự chứng minh concurrency | Bỏ sót race condition | Test đồng thời trên database/storage thực |
-| Không lưu seed hoặc phản ví dụ | Khó tái hiện lỗi CI | Lưu thông tin chạy và thêm regression test |
-| Tăng số lần thử mà không xem coverage | Tốn thời gian nhưng vẫn bỏ sót nhánh | Đo phân bố generator và bổ sung edge cases |
+| Property merely repeats one example | Adds no input exploration | Write general statements about invariants or relations |
+| Overly narrow generators | Misses boundaries and error branches | Design from domain partitions and boundaries |
+| Generators produce invalid objects | Tests mostly fail during setup | Use domain factories and separate valid arbitraries |
+| Overusing `filter` | Generators struggle to sample enough cases | Generate directly from the valid domain |
+| Wrong or overly weak properties | Tests stay green despite buggy implementations | Review properties with experts and add counterexamples |
+| Ignoring shrinking | Hard to understand complex failing inputs | Use shrinkable structures and save seeds |
+| Using real wall-clock time | Tests flake at boundaries | Inject fixed `Clock` |
+| Calling live providers in every trial | Slow, unstable tests with side effects | Use fakes/separate contract tests |
+| Replacing all example tests with PBT | Obscures important business decisions | Combine both testing styles |
+| Thinking sequential tests prove concurrency | Misses race conditions | Run concurrent tests on real database/storage |
+| Failing to save seeds or counterexamples | Hard to reproduce CI failures | Log run details and add regression tests |
+| Raising trial counts without checking coverage | Wastes time while still missing branches | Measure generator distribution and add edge cases |
 
-## 25. Checklist chọn và triển khai PBT
+## 25. Checklist for Choosing and Implementing PBT
 
-- [ ] Có invariant hoặc property tổng quát được diễn đạt rõ.
-- [ ] Property có ý nghĩa nghiệp vụ và không chỉ lặp lại implementation.
-- [ ] Các giả định và điều kiện áp dụng được nêu rõ.
-- [ ] Generator đại diện cho miền input cần kiểm tra.
-- [ ] Có generator riêng cho dữ liệu hợp lệ và không hợp lệ khi cần.
-- [ ] Giá trị biên và nhánh ít phổ biến được bao phủ có chủ đích.
-- [ ] Generator không phụ thuộc external service hoặc đồng hồ thật.
-- [ ] Shrinking tạo được phản ví dụ dễ đọc.
-- [ ] Seed và input lỗi có thể được tái hiện.
-- [ ] Property kiểm tra cả kết quả lẫn invariant sau hành vi khi phù hợp.
-- [ ] Có example-based tests cho các quyết định nghiệp vụ trọng yếu.
-- [ ] Có integration/concurrency tests cho persistence và message boundary.
-- [ ] Số lần thử và thời gian CI được cân bằng với độ phức tạp test.
-- [ ] Generator được cập nhật khi domain contract thay đổi.
+- [ ] Clear invariants or general properties are expressed.
+- [ ] Properties carry business meaning and do not merely mirror implementation.
+- [ ] Assumptions and preconditions are explicitly stated.
+- [ ] Generators represent the target input domain.
+- [ ] Separate generators exist for valid and invalid data when needed.
+- [ ] Boundary values and rare branches are intentionally covered.
+- [ ] Generators do not depend on external services or real system clocks.
+- [ ] Shrinking produces readable counterexamples.
+- [ ] Failing seeds and inputs are reproducible.
+- [ ] Properties verify both outcomes and post-behavior invariants where suitable.
+- [ ] Example-based tests exist for critical business decisions.
+- [ ] Integration/concurrency tests exist for persistence and messaging boundaries.
+- [ ] Trial counts and CI execution time are balanced against test complexity.
+- [ ] Generators are updated whenever domain contracts change.
 
-## 26. Kết nối với các khái niệm DDD khác
+## 26. Connecting with Other DDD Concepts
 
-Property-based testing hỗ trợ xác minh các invariant mà Aggregate Root và Value Object bảo vệ. Value Object thường có các luật đại số và round-trip dễ kiểm tra. Aggregate có thể được kiểm tra sau nhiều chuỗi command để xác minh trạng thái luôn hợp lệ. Domain Service và Policy có thể được kiểm tra bằng metamorphic properties. Repository, serializer và ACL có thể dùng round-trip properties để phát hiện mất ngữ nghĩa khi chuyển đổi.
+Property-based testing reinforces the invariants protected by Aggregate Roots and Value Objects. Value Objects often have algebraic and round-trip laws easy to verify. Aggregates can be tested over command sequences to verify state stays valid. Domain Services and Policies can be tested via metamorphic properties. Repositories, serializers, and ACLs can use round-trip properties to catch semantic loss during conversions.
 
-PBT không thay thế việc mô hình hóa đúng. Nếu invariant chưa được xác định, generator và framework không thể tự suy ra nghiệp vụ mong muốn. Bắt đầu từ ngôn ngữ chung với chuyên gia, diễn đạt quy tắc thành property có thể kiểm tra, rồi dùng generator để khám phá nhiều trường hợp. Khi kết hợp PBT với example-based, integration và concurrency tests, đội phát triển có thêm bằng chứng rằng mô hình miền giữ được invariant trên nhiều đầu vào và chuỗi hành vi khác nhau.
+PBT does not replace proper modeling. If invariants are undefined, generators and frameworks cannot infer intended business behavior on their own. Start from the ubiquitous language with experts, express rules as testable properties, and use generators to explore broad input spaces. Combining PBT with example-based, integration, and concurrency tests gives teams stronger evidence that the domain model preserves invariants across diverse inputs and behavior sequences.

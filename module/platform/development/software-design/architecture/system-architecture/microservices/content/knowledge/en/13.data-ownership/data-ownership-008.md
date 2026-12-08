@@ -1,37 +1,37 @@
-# Thay đổi lược đồ mà không buộc dịch vụ khác cùng phát hành
+# Evolving Schemas Without Forcing Other Services to Deploy Together
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Một lợi ích quan trọng của Microservices là các nhóm có thể phát triển, triển khai và vận hành những năng lực nghiệp vụ với nhịp độ khác nhau. Nhưng tính độc lập này dễ mất đi nếu nhiều dịch vụ đọc chung bảng database, phụ thuộc trực tiếp vào cấu trúc JSON nội bộ hoặc buộc phải đổi đồng thời khi một trường dữ liệu được thêm, đổi tên hay loại bỏ.
+A major benefit of Microservices is enabling teams to develop, deploy, and operate business capabilities at independent cadences. Yet this independence vanishes quickly when multiple services read shared database tables, couple directly to internal JSON layouts, or must deploy simultaneously whenever a field is added, renamed, or dropped.
 
-Ví dụ: Customer Service đổi cột customer_name thành full_name trong cơ sở dữ liệu. Nếu Ordering, Billing và Notification đều đọc trực tiếp bảng customers hoặc deserialize một cấu trúc không có hợp đồng ổn định, việc thay đổi nhỏ ở Customer trở thành một đợt phát hành chung. Khi một trong các dịch vụ chưa sẵn sàng, toàn hệ thống có thể ngừng triển khai hoặc xảy ra lỗi runtime.
+For example, Customer Service renames column `customer_name` to `full_name` in its database. If Ordering, Billing, and Notification all query the `customers` table directly or deserialize an uncontracted structure, a tiny Customer change becomes a coordinated multi-team release. If one service isn't ready, the entire release stalls or breaks at runtime.
 
-Mục tiêu của thiết kế đúng là: **dịch vụ sở hữu dữ liệu có thể tiến hóa lược đồ mà không buộc tất cả consumer phải triển khai cùng thời điểm**, trong một giới hạn tương thích đã được công bố và kiểm thử.
+The goal of sound design is: **the service owning the data can evolve its schema without forcing all consumers to deploy simultaneously**, within a published and tested compatibility window.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt database schema nội bộ với API contract, event schema và read model.
-2. Giải thích vì sao ownership và quyền truy cập dữ liệu quyết định khả năng phát hành độc lập.
-3. Áp dụng chiến lược **expand → migrate → contract** cho những thay đổi có nguy cơ phá tương thích.
-4. Tổ chức zero-downtime migration khi nhiều phiên bản ứng dụng cùng chạy.
-5. Quản lý schema version, consumer contract, event evolution và quá trình chuyển đổi dữ liệu.
-6. Xử lý rollback, backfill, dữ liệu cũ và thay đổi không tương thích một cách có kiểm soát.
-7. Minh họa bằng SQL, Java/Spring Boot, Flyway và kế hoạch rollout liên dịch vụ.
+1. Distinguish internal database schemas from API contracts, event schemas, and read models.
+2. Explain why data ownership and access control determine independent deployability.
+3. Apply the **expand → migrate → contract** strategy to potentially breaking changes.
+4. Organize zero-downtime migrations while multiple application versions run concurrently.
+5. Manage schema versions, consumer contracts, event evolution, and data transitions.
+6. Handle rollbacks, backfills, legacy data, and incompatible changes in a controlled manner.
+7. Illustrate with SQL, Java/Spring Boot, Flyway, and cross-service rollout plans.
 
-## 1. Phân biệt bốn lớp lược đồ
+## 1. Distinguishing four schema layers
 
-Từ schema có thể chỉ nhiều thứ khác nhau:
+The word "schema" can refer to different layers:
 
-| Lớp | Ví dụ | Ai nên sở hữu |
+| Layer | Example | Who should own it |
 | --- | --- | --- |
-| Database schema nội bộ | Bảng customers, cột full_name, index, constraint | Customer Service |
-| API contract | GET /customers/{id} trả customerDisplayName | Service công bố API |
-| Event/integration schema | CustomerProfileUpdated v1 có customerId, displayName | Service phát sự kiện, quản trị cùng consumer |
-| Read model/projection | Bảng customer_snapshot trong Ordering | Ordering sở hữu bản sao phục vụ use case của mình |
+| Internal database schema | `customers` table, `full_name` column, indexes, constraints | Customer Service |
+| API contract | `GET /customers/{id}` returning `customerDisplayName` | Service publishing the API |
+| Event/integration schema | `CustomerProfileUpdated` v1 with `customerId`, `displayName` | Event publisher, governed with consumers |
+| Read model/projection | `customer_snapshot` table in Ordering | Ordering owns its use-case copy |
 
-Một dịch vụ có thể thay đổi database schema **mà không đổi public API**. Ngược lại, thay đổi API hoặc event schema vẫn có thể phá consumer dù không hề đổi bảng database.
+A service can change its database schema **without changing its public API**. Conversely, altering an API or event schema can still break consumers even without touching database tables.
 
-Ví dụ:
+Example:
 
 ~~~text
 Customer database:
@@ -44,11 +44,11 @@ Ordering projection:
   order_customer_snapshot(order_id, display_name_at_purchase)
 ~~~
 
-Customer có thể tách first_name/last_name thành cấu trúc khác nhưng tiếp tục trả displayName qua API. Ordering không cần biết sự thay đổi của các cột nội bộ.
+Customer can split `first_name`/`last_name` into another layout while continuing to return `displayName` via its API. Ordering remains unaware of internal column changes.
 
-### 1.1. Vì sao database shared làm mất tự chủ?
+### 1.1. Why does a shared database destroy autonomy?
 
-Giả sử nhiều service cùng query một bảng:
+Suppose multiple services query one shared table:
 
 ~~~text
 Customer Service -----------+
@@ -57,31 +57,31 @@ Billing Service ------------+
 Notification Service -------+
 ~~~
 
-Các service bị kết dính với:
-- Tên bảng và tên cột.
-- Kiểu dữ liệu, nullability và constraint.
-- Join, index và transaction assumptions.
-- Semantics: cột status có nghĩa gì ở từng thời điểm.
-- Lịch bảo trì, migration và quyền truy cập của cùng database.
+Services become coupled to:
+- Table and column names.
+- Data types, nullability, and constraints.
+- Joins, indexes, and transaction assumptions.
+- Semantics: what the `status` column means at any instant.
+- Maintenance windows, migrations, and permissions on the same database.
 
-Một thay đổi có thể chạy tốt trong Customer nhưng làm hỏng một SQL query chưa được biết trong Billing. Đó là **coupling ngầm qua storage**, không thể giải quyết chỉ bằng CI/CD riêng.
+A change working cleanly in Customer can silently break an unknown SQL query inside Billing. That is **hidden coupling through storage**, which separate CI/CD pipelines alone cannot cure.
 
-### 1.2. Quyền sở hữu dữ liệu không đòi một server database vật lý riêng
+### 1.2. Data ownership does not demand a separate physical DB server
 
-Database-per-service là nguyên tắc ownership và isolation, không bắt buộc mỗi service có một máy chủ database riêng.
+Database-per-service is an ownership and isolation principle, not a rule forcing a dedicated database server per service.
 
-Có thể dùng:
-- Database instance riêng.
-- Database/schema riêng trên cùng cluster được kiểm soát quyền.
-- Tập bảng riêng nhưng có ranh giới quyền truy cập chặt, như bước chuyển tiếp.
+Options include:
+- A dedicated database instance.
+- Separate databases/schemas on a permission-controlled shared cluster.
+- Separate tables with strict access boundaries as a transitional step.
 
-Điều quyết định là **service khác không tự đọc/ghi bảng nội bộ của service sở hữu**. Shared physical cluster có thể hợp lý về vận hành, nhưng phải giảm coupling ở logical schema, quyền database, migration và transaction.
+What decides independence is that **other services do not directly read/write the owner's internal tables**. Sharing a physical cluster may be operationally pragmatic, provided logical schema, DB permissions, migration, and transaction coupling are eliminated.
 
-Một quy tắc hữu ích: chỉ service sở hữu dữ liệu được phép thay đổi schema và định nghĩa bất biến của dữ liệu đó. Service khác lấy thông tin qua API, event hoặc read model được công bố.
+A practical rule: only the data-owning service may alter its schema and define its invariants. Other services retrieve information via published APIs, events, or read models.
 
-## 2. Mục tiêu là tương thích theo thời gian, không phải bất biến mãi mãi
+## 2. The goal is compatibility over time, not permanent immutability
 
-Trong Microservices, các phiên bản thường cùng tồn tại:
+In Microservices, multiple versions routinely coexist:
 
 ~~~text
 Time ─────────────────────────────────────────────>
@@ -92,81 +92,81 @@ Billing v1 ───────────────────────
 Events   E1 ─────────── E1 + E2 ───── E2 ───────
 ~~~
 
-Trong rolling deployment, ngay cả cùng một service cũng có thể có instance code v1 và v2 chạy đồng thời. Vì vậy việc migration database không chỉ phải phù hợp code mới; nó phải hoạt động trong **khoảng thời gian chồng lấn giữa các phiên bản**.
+During rolling deployments, even within a single service, v1 and v2 application instances run concurrently. Hence database migrations must work not only with new code, but throughout **the overlap window across versions**.
 
-Một thay đổi chỉ an toàn khi các trạng thái triển khai thực sự có thể xuất hiện đều tương thích:
-- Code cũ trên schema đã expand.
-- Code mới trên schema đã expand nhưng chưa backfill xong.
-- Code cũ và mới cùng ghi dữ liệu.
-- Consumer cũ đọc event từ producer mới.
-- Consumer mới đọc event lịch sử hoặc message được replay.
-- Rollback ứng dụng khi database đã được migrate.
+A change is safe only when every deployment state that can actually occur remains compatible:
+- Old code running against expanded schema.
+- New code running against expanded schema before backfill finishes.
+- Old and new code writing concurrently.
+- Old consumers reading events emitted by new producers.
+- New consumers reading historical events or replayed messages.
+- Application rollback while the database stays migrated.
 
-Không cần giữ mọi phiên bản vô hạn. Cần **định nghĩa cửa sổ tương thích và chính sách ngừng hỗ trợ** rõ, sau đó kiểm tra bằng dữ liệu triển khai.
+You do not need to keep every version forever. Define a **clear compatibility window and retirement policy**, then verify against deployment states.
 
-## 3. Tương thích ngược, tương thích xuôi và tương thích khi rollout
+## 3. Backward, forward, and rollout compatibility
 
-**Backward compatibility** trong API/event thường nghĩa là consumer mới vẫn hiểu dữ liệu/hợp đồng cũ, hoặc producer mới không phá consumer cũ, tùy bối cảnh. Để tránh hiểu nhầm thuật ngữ, hãy nêu cặp vai trò cụ thể:
+**Backward compatibility** in APIs/events typically means new consumers understand old contracts, or new producers don't break old consumers, depending on context. To prevent terminology confusion, name the exact interacting pair:
 
-- **Old consumer + new producer:** consumer đang chạy có xử lý được response/event do phiên bản mới phát không?
-- **New consumer + old producer:** consumer mới có xử lý được response/event từ phiên bản cũ không?
-- **Old application + expanded database:** code cũ có tiếp tục đọc/ghi bình thường không?
-- **New application + partially migrated data:** code mới có xử lý được dòng chưa backfill không?
+- **Old consumer + new producer:** can running consumers process responses/events from the new producer?
+- **New consumer + old producer:** can the new consumer process responses/events from the old producer?
+- **Old application + expanded database:** can old code keep reading and writing normally?
+- **New application + partially migrated data:** can new code handle rows not yet backfilled?
 
-Có thể xem rollout thành một ma trận:
+View rollouts as a matrix:
 
-| Nhà cung cấp / người tiêu thụ | Consumer cũ | Consumer mới |
+| Producer / Consumer | Old consumer | New consumer |
 | --- | --- | --- |
-| Producer cũ | Phải hoạt động trước migration | Nên hỗ trợ trong giai đoạn chuyển tiếp |
-| Producer mới | Phải hoạt động trong giai đoạn coexistence | Là trạng thái đích |
+| Old producer | Must work pre-migration | Should work during transition |
+| New producer | Must work during coexistence | Target state |
 
-Nếu chỉ test ô góc dưới bên phải (producer mới với consumer mới), bạn chưa chứng minh hệ thống cho phép triển khai độc lập.
+Testing only the bottom-right cell (new producer with new consumer) never proves independent deployability.
 
-### 3.1. Thay đổi tương thích thường gặp
+### 3.1. Commonly compatible changes
 
-- Thêm một trường tùy chọn trong response nếu consumer không phụ thuộc vào schema đóng.
-- Thêm cột nullable trong database khi code cũ vẫn INSERT bình thường.
-- Thêm index không làm thay đổi semantics dữ liệu.
-- Phát thêm một event type mới song song với event cũ.
-- Thêm endpoint API mới, giữ endpoint cũ.
-- Chấp nhận cả format cũ lẫn mới trong khoảng chuyển tiếp.
+- Adding an optional response field when consumers do not enforce closed schemas.
+- Adding a nullable database column while old code continues normal `INSERT`s.
+- Adding an index without altering data semantics.
+- Publishing a new event type alongside the legacy event.
+- Adding a new API endpoint while keeping the legacy endpoint active.
+- Accepting both legacy and new formats during a transition period.
 
-### 3.2. Thay đổi dễ phá tương thích
+### 3.2. Commonly breaking changes
 
-- Đổi tên hoặc xóa một cột đang được code cũ sử dụng.
-- Thêm cột NOT NULL không có default khi code cũ không ghi cột đó.
-- Đổi ý nghĩa business của một trường mà không đổi tên.
-- Đổi kiểu string sang integer khi consumer cũ chỉ hiểu string.
-- Bỏ field bắt buộc trong API/event.
-- Thay enum bằng giá trị mới khi consumer cũ dùng switch exhaustive.
-- Đổi tên event/topic rồi dừng phát loại cũ ngay.
-- Đổi timezone hoặc đơn vị tiền tệ mà không đổi contract.
+- Renaming or dropping a column still queried by old code.
+- Adding a `NOT NULL` column without a default while old code inserts without it.
+- Changing the business meaning of a field without renaming it.
+- Changing string types to integers when old consumers expect strings.
+- Dropping required fields from APIs/events.
+- Adding enum values when old consumers run exhaustive switches.
+- Renaming events/topics and immediately halting legacy emission.
+- Changing timezones or currency units without updating contracts.
 
-Câu hỏi không chỉ là “JSON còn parse được không?”, mà là **semantics cũ có còn đúng không**. Một field amount tiếp tục tồn tại nhưng đổi từ đồng sang cent mà không thông báo vẫn là breaking change.
+The test is not merely "does JSON still parse?", but **do legacy semantics still hold**. An `amount` field that stays numeric while silently switching from dollars to cents is still a breaking change.
 
-## 4. Chiến lược expand → migrate → contract
+## 4. The expand → migrate → contract strategy
 
-Đây là khuôn mẫu phổ biến để thay đổi schema mà không buộc tất cả ứng dụng/consumer triển khai đồng thời.
+This is the standard pattern for evolving schemas without forcing simultaneous application/consumer deployments.
 
 ~~~text
 Phase 1: EXPAND
-  Thêm cấu trúc mới, giữ cấu trúc cũ.
-  Code cũ vẫn chạy.
+  Add new structures while keeping old ones intact.
+  Old code continues working.
 
 Phase 2: MIGRATE
-  Chuyển dần dữ liệu, code đọc/ghi và consumer.
-  Có thể tồn tại cả cũ và mới.
+  Incrementally shift data, read/write code, and consumers.
+  Old and new paths may coexist.
 
 Phase 3: CONTRACT
-  Sau khi chứng minh không còn người dùng cấu trúc cũ,
-  mới xóa field/bảng/endpoint hoặc ngừng event cũ.
+  Only after proving zero remaining reliance on legacy structures,
+  drop legacy fields/tables/endpoints or retire old events.
 ~~~
 
-Điểm mấu chốt: **bước xóa/sửa phá tương thích xảy ra sau, không phải cùng lúc thêm cấu trúc mới**.
+Key insight: **destructive removals happen afterward, never at the same time new structures are added**.
 
-### 4.1. Ví dụ đổi tên cột
+### 4.1. Column rename example
 
-Ban đầu:
+Initial state:
 
 ~~~sql
 CREATE TABLE customers (
@@ -175,7 +175,7 @@ CREATE TABLE customers (
 );
 ~~~
 
-Mục tiêu cuối:
+Target state:
 
 ~~~sql
 CREATE TABLE customers (
@@ -184,32 +184,32 @@ CREATE TABLE customers (
 );
 ~~~
 
-Lệnh trực tiếp:
+A direct statement:
 
 ~~~sql
 ALTER TABLE customers RENAME COLUMN customer_name TO full_name;
 ~~~
 
-có thể làm code cũ lỗi ngay nếu nó còn query customer_name. Cách phù hợp cho zero-downtime rollout có thể chia thành nhiều bước.
+immediately breaks running old code querying `customer_name`. A zero-downtime rollout splits this into steps.
 
-**Expand:** thêm cột mới tạm cho phép NULL.
+**Expand:** add the new column initially allowing `NULL`.
 
 ~~~sql
 ALTER TABLE customers
 ADD COLUMN full_name VARCHAR(255);
 ~~~
 
-**Migrate:** code phiên bản chuyển tiếp tiếp tục phục vụ contract cũ, đồng thời bảo đảm full_name được ghi đúng cho dữ liệu mới; backfill dữ liệu lịch sử thành các batch có kiểm soát.
+**Migrate:** transitional code continues serving existing contracts while populating `full_name` on new writes; historical rows backfill in controlled batches.
 
-**Contract:** sau khi code và job cũ không còn dùng customer_name, kiểm tra dữ liệu, thêm constraint phù hợp và xóa cột cũ trong migration riêng.
+**Contract:** once old code and jobs stop referencing `customer_name`, validate data, add appropriate constraints, and drop the legacy column in a separate migration.
 
-Đối với database có table lớn, câu ALTER có thể tạo lock hoặc rewrite dữ liệu. Kỹ thuật thực hiện online DDL, batch migration và index online phụ thuộc engine/version, phải đánh giá thực tế trước khi chạy production.
+On large tables, `ALTER` statements can take locks or rewrite data. Online DDL, batched migrations, and concurrent index creation depend on engine and version—validate before running in production.
 
-## 5. Ví dụ đầy đủ: đổi trường tên khách hàng qua nhiều bản phát hành
+## 5. End-to-end example: changing customer name fields across releases
 
-Giả sử Customer Service sở hữu bảng customers, còn API công khai vẫn trả displayName. Trước đây DB có cột customer_name; đội phát triển muốn tách tên thành first_name và last_name để phục vụ quy tắc hiển thị đa quốc gia.
+Suppose Customer Service owns the `customers` table, while its public API exposes `displayName`. Previously the DB stored `customer_name`; the team wants to split names into `first_name` and `last_name` for international display rules.
 
-### 5.1. Trạng thái ban đầu
+### 5.1. Initial state
 
 ~~~text
 DB:
@@ -219,14 +219,14 @@ API:
   GET /customers/42
   { "id":42, "displayName":"Nguyen Van An" }
 
-Consumer:
-  Ordering lưu displayName tại thời điểm tạo đơn.
-  Notification dùng displayName trong nội dung tin.
+Consumers:
+  Ordering stores displayName at order placement.
+  Notification uses displayName in message templates.
 ~~~
 
-**Điều quan trọng:** Consumer chỉ biết displayName, không biết cột customer_name. Đây là ranh giới bảo vệ sự độc lập.
+**Key boundary:** Consumers know only `displayName`, never `customer_name`. This boundary protects deploy independence.
 
-### 5.2. Bước A — Expand database
+### 5.2. Step A — Expand the database
 
 ~~~sql
 ALTER TABLE customers
@@ -236,25 +236,25 @@ ALTER TABLE customers
 ADD COLUMN last_name VARCHAR(120);
 ~~~
 
-Giữ customer_name để Customer v1 tiếp tục đọc/ghi. Không đặt NOT NULL quá sớm nếu code cũ vẫn có thể insert row mà không biết cột mới.
+Keep `customer_name` intact so Customer v1 keeps reading and writing. Never apply `NOT NULL` prematurely while old code inserts rows unaware of the new columns.
 
-### 5.3. Bước B — Triển khai phiên bản chuyển tiếp
+### 5.3. Step B — Deploy transitional version
 
-Customer v2 có thể:
-- Khi ghi profile mới, ghi customer_name và các trường mới theo một transaction cục bộ.
-- Khi đọc, ưu tiên first_name/last_name nếu có dữ liệu hợp lệ, nếu không dùng customer_name.
-- Tiếp tục trả displayName trong API như trước.
-- Phát event CustomerProfileUpdated với contract ổn định.
+Customer v2 can:
+- On profile writes, populate `customer_name` and the new fields in one local transaction.
+- On reads, prefer `first_name`/`last_name` when valid, otherwise fall back to `customer_name`.
+- Keep returning `displayName` in the API as before.
+- Emit `CustomerProfileUpdated` under the stable contract.
 
-**Dual-write không tự an toàn** nếu hai nguồn có thể bị ghi lệch bởi code cũ và code mới. Cần xác định nguồn có thẩm quyền, cách đồng bộ, kiểm tra consistency và xử lý trường hợp rollout có đồng thời v1/v2.
+**Dual-writes are not automatically safe** if old and new writers can write divergent values concurrently. Designate the authoritative source, synchronization logic, consistency checks, and concurrent v1/v2 rollout handling.
 
-Nếu còn v1 có thể ghi customer_name mà không cập nhật first_name/last_name, v2 phải có fallback khi đọc và một backfill/reconcile liên tục hoặc cơ chế đồng bộ thích hợp. Không được tuyên bố “đã backfill xong” khi vẫn còn writer cũ làm tạo dữ liệu chỉ có format cũ.
+If v1 instances can still write `customer_name` without updating `first_name`/`last_name`, v2 must read with fallback and run continuous backfill/reconciliation or synchronization. Never declare "backfill complete" while legacy writers still produce legacy-only rows.
 
-### 5.4. Bước C — Backfill dữ liệu lịch sử
+### 5.4. Step C — Backfill historical data
 
-Tách tên người theo dấu cách là bài toán nghiệp vụ phức tạp, không nên tự động coi token đầu là first_name và token cuối là last_name cho mọi quốc gia. Có thể dùng quy tắc dữ liệu đã xác minh, yêu cầu người dùng cập nhật hoặc lưu fullDisplayName riêng nếu không đủ thông tin.
+Splitting names by whitespace is complex domain logic—do not blindly assume first token = `first_name` and last token = `last_name` across cultures. Use verified rules, ask users to update profiles, or retain a separate `fullDisplayName` when ambiguous.
 
-Một backfill có thể chạy theo khóa chính:
+A primary-key-ordered backfill:
 
 ~~~text
 for each batch of customers ordered by id:
@@ -265,112 +265,112 @@ for each batch of customers ordered by id:
     continue until complete
 ~~~
 
-Backfill nên có:
-- Batch size và tốc độ giới hạn.
-- Cursor/checkpoint có thể resume.
-- Query dùng index phù hợp.
-- Idempotency: chạy lại không làm sai dữ liệu.
-- Optimistic locking hoặc điều kiện UPDATE tránh ghi đè chỉnh sửa mới.
-- Tỷ lệ lỗi và dead-letter/manual review cho dữ liệu không chuyển đổi được.
-- Metrics số dòng còn thiếu và thời gian dự kiến hoàn tất.
+Backfills require:
+- Bounded batch sizes and rate limiting.
+- Resumable cursors/checkpoints.
+- Indexed queries.
+- Idempotency: reruns do not corrupt data.
+- Optimistic locking or conditional `UPDATE`s avoiding overwriting newer edits.
+- Error thresholds and dead-letter/manual review for unconvertible rows.
+- Progress metrics for remaining rows and ETA.
 
-Không giữ một transaction khổng lồ hoặc lock cả bảng nếu không thật sự cần.
+Never hold one massive transaction or full-table lock unless genuinely unavoidable.
 
-### 5.5. Bước D — Chuyển toàn bộ code đọc sang format mới
+### 5.5. Step D — Shift all reads to the new format
 
-Triển khai Customer v3:
-- Đọc các trường mới làm nguồn chính khi đã có dữ liệu đầy đủ.
-- Tiếp tục trả displayName cho API.
-- Theo dõi request/feature/job cũ còn truy cập customer_name hay không.
-- Dừng ghi customer_name **chỉ sau khi** không còn writer cũ và cơ chế rollback được đánh giá.
+Deploy Customer v3:
+- Read new fields as primary source once data is populated.
+- Continue returning `displayName` on the API.
+- Monitor whether any legacy features, queries, or jobs still touch `customer_name`.
+- Stop writing `customer_name` **only after** zero legacy writers remain and rollback needs are evaluated.
 
-### 5.6. Bước E — Contract database
+### 5.6. Step E — Contract the database
 
-Sau khi:
-- Dữ liệu mới đã đầy đủ.
-- Không còn code cũ đọc/ghi customer_name.
-- Consumer không có truy cập trực tiếp tới bảng.
-- Các job, report và pipeline dữ liệu đã được kiểm kê.
-- Khả năng rollback không còn phụ thuộc customer_name.
+Only after:
+- New fields are completely populated.
+- No running code reads/writes `customer_name`.
+- Consumers have no direct table access.
+- All batch jobs, reports, and data pipelines have been audited.
+- Rollback no longer relies on `customer_name`.
 
-mới thực hiện migration riêng để thêm constraint/index cần thiết và loại bỏ cột cũ:
+execute a separate migration adding final constraints/indexes and dropping the legacy column:
 
 ~~~sql
--- Chỉ minh họa, áp dụng khi dữ liệu đã hợp lệ và engine cho phép.
+-- Illustrative only; run once data is valid and supported by engine.
 ALTER TABLE customers
 DROP COLUMN customer_name;
 ~~~
 
-Tại mỗi giai đoạn, các service khác vẫn gọi API Customer hoặc xử lý event contract cũ; chúng không cần cùng phát hành chỉ để Customer đổi schema nội bộ.
+Throughout every phase, other services keep calling Customer's API or handling the existing event contract; none have to deploy merely because Customer reshaped its internal schema.
 
-## 6. Một bảng quyết định trước khi sửa database
+## 6. Decision table before changing a database
 
-| Thay đổi | Rủi ro chính | Chiến lược thường dùng |
+| Change | Primary risk | Typical strategy |
 | --- | --- | --- |
-| Thêm cột nullable | Code cũ có tiếp tục insert? | Expand trước, code đọc sau |
-| Thêm NOT NULL | Dữ liệu cũ thiếu giá trị, writer cũ không biết trường | Add nullable → backfill → validate → enforce |
-| Đổi tên cột | Code cũ còn dùng tên cũ | Add new → bridge reads/writes → backfill → drop old |
-| Đổi kiểu dữ liệu | Mất dữ liệu, conversion không tương thích | Cột mới, chuyển dần, kiểm tra domain |
-| Tách một bảng thành hai | Read/write path cũ không còn đúng | Shadow schema, sync, cutover có kiểm soát |
-| Gộp hai trường | Semantics và dữ liệu lịch sử có thể mất | Chuyển dữ liệu có kiểm chứng, giữ bridge |
-| Thêm index | Lock/rewrite, disk/IO tăng | Online/concurrent index nếu engine hỗ trợ |
-| Xóa index | Query cũ còn phụ thuộc | Quan sát query plan và usage trước khi xóa |
-| Đổi primary/business key | FK, cache, event và API cùng ảnh hưởng | Mapping và transition kéo dài, có unique constraint |
-| Xóa bảng/field | Dependency ẩn và rollback thất bại | Chỉ contract sau evidence không còn consumer |
+| Add nullable column | Can old code still `INSERT`? | Expand first, read later in code |
+| Add `NOT NULL` | Historical rows lack values; old writers unaware | Add nullable → backfill → validate → enforce |
+| Rename column | Old code still queries old name | Add new → bridge reads/writes → backfill → drop old |
+| Change data type | Data loss, incompatible conversion | New column, gradual migration, domain validation |
+| Split one table into two | Old read/write paths break | Shadow schema, sync, controlled cutover |
+| Merge two fields | Semantics and history may be lost | Verified data migration, maintain bridge |
+| Add index | Locking/rewrites, disk/I/O spikes | Online/concurrent index build if engine supports |
+| Drop index | Old queries still depend on it | Inspect query plans and usage before dropping |
+| Change primary/business key | Breaks FKs, caches, events, APIs | Long mapping transition with unique constraints |
+| Drop table/field | Hidden dependencies and broken rollbacks | Contract only after evidence of zero consumers |
 
-Một phép ALTER “chạy được trong staging” không tự bảo đảm chạy không khóa lớn trong production. Dataset, query plan và hoạt động ghi thực có thể khác nhau.
+An `ALTER` statement that "worked in staging" does not guarantee non-blocking execution in production. Dataset size, query plans, and write concurrency differ markedly.
 
-## 7. Database migration và application deployment là hai lịch khác nhau
+## 7. Database migrations and application deployments follow separate schedules
 
-Trong quá trình phát hành:
-- Schema có thể được migrate trước khi code mới chạy.
-- Replica ứng dụng cũ và mới có thể tồn tại đồng thời.
-- Migration tool có thể hoàn thành trong vài giây nhưng backfill cần hàng giờ.
-- Rollback code không có nghĩa rollback dữ liệu sẽ an toàn.
-- Một feature flag có thể bật trên một nhóm người dùng trước khi toàn bộ rollout hoàn tất.
+During releases:
+- Schemas may migrate before new code boots.
+- Old and new application replicas may coexist concurrently.
+- Migration tools may finish DDL in seconds while backfills run for hours.
+- Rolling back application code does not mean rolling back data is safe.
+- Feature flags may enable behavior for a subset of users before full rollout.
 
-Nên thiết kế **mỗi bước có thể chạy độc lập** và có preconditions đo được.
+Design **each step to run independently** with measurable preconditions.
 
-Ví dụ:
+Example:
 
 ~~~text
 Release 1:
   DB expand: add new nullable column
-  Deploy code đọc cũ, có thể ghi song song theo policy
-  Không đổi contract công khai
+  Deploy code reading old, optionally writing both per policy
+  Public contract unchanged
 
 Release 2:
-  Deploy bridge code hỗ trợ cả old/new
-  Backfill dữ liệu lịch sử theo batch
-  Theo dõi consistency
+  Deploy bridge code supporting both old/new
+  Backfill historical data in batches
+  Monitor consistency
 
 Release 3:
-  Khi writers/readers cũ đã rời hệ thống
-  Chuyển đọc chính sang cột mới
-  Giữ đường fallback ngắn hạn
+  Once old writers/readers exit the system
+  Switch primary reads to new column
+  Keep short-term fallback path
 
 Release 4:
-  Sau compatibility window và bằng chứng không còn dependency
-  Contract: xóa cột cũ, thêm ràng buộc cuối cùng
+  After compatibility window and proof of zero dependencies
+  Contract: drop old column, enforce final constraints
 ~~~
 
-Không nhất thiết phải đúng bốn release; số bước phụ thuộc độ rủi ro và môi trường. Mục tiêu là mỗi bước có đường đi an toàn trong khoảng chồng lấn phiên bản.
+You do not strictly need four releases; step count depends on risk and environment. The aim is keeping every step safe throughout version overlap windows.
 
-### 7.1. Migration tool làm gì?
+### 7.1. What do migration tools actually do?
 
-Flyway/Liquibase giúp version hóa migration và chạy chúng theo thứ tự, nhưng công cụ không quyết định một thay đổi có backward-compatible hay không. Một migration DROP COLUMN vẫn phá code cũ dù được Flyway chạy thành công.
+Flyway and Liquibase version migrations and execute them in order, yet tools cannot determine whether a change is backward-compatible. A `DROP COLUMN` migration still breaks old code even when Flyway executes it cleanly.
 
-Đảm bảo:
-- Migrations được quản lý trong repository của service sở hữu schema.
-- Một owner chịu trách nhiệm phê duyệt thay đổi phá tương thích.
-- Migration ordering rõ ràng.
-- Có kế hoạch chạy trên database production đang có lưu lượng.
-- Có metrics thời gian chạy, lock wait và trạng thái hoàn tất.
-- Không để nhiều service cùng quản lý cùng một schema lịch sử.
+Ensure:
+- Migrations live inside the schema-owning service's repository.
+- A designated owner approves compatibility-breaking changes.
+- Migration ordering is explicit.
+- Production execution plans account for live traffic.
+- Metrics capture duration, lock waits, and completion status.
+- Multiple services never manage migrations for the same schema history.
 
-## 8. Ví dụ Flyway trong Spring Boot
+## 8. Flyway example in Spring Boot
 
-Cấu trúc ví dụ:
+Example layout:
 
 ~~~text
 customer-service/
@@ -386,7 +386,7 @@ customer-service/
       adapter/
 ~~~
 
-Migration expand:
+Expand migration:
 
 ~~~sql
 -- V2__add_name_components.sql
@@ -397,7 +397,7 @@ ALTER TABLE customers
 ADD COLUMN last_name VARCHAR(120);
 ~~~
 
-Cấu hình minh họa:
+Illustrative config:
 
 ~~~yaml
 spring:
@@ -408,25 +408,25 @@ spring:
       ddl-auto: validate
 ~~~
 
-Không để Hibernate tự ý thay đổi schema production bằng chế độ update khi muốn kiểm soát migration lịch sử. Cần lưu ý môi trường, engine và Flyway configuration; không phải mọi hệ thống đều nên tự chạy migration khi mọi pod khởi động đồng thời.
+Never let Hibernate alter production schemas automatically via `update` mode when controlled migration history is required. Account for environment, engine, and Flyway configuration; not every system should run migrations automatically on every pod startup concurrently.
 
-### 8.1. Ai chạy migration?
+### 8.1. Who executes migrations?
 
-Lựa chọn triển khai:
-- Một CI/CD migration job có quyền hạn tối thiểu phù hợp.
-- Một init/migration container có cơ chế đảm bảo chỉ một owner thực hiện.
-- Một migration service chuyên trách thuộc cùng domain.
-- App startup migration chỉ khi cơ chế lock và quy trình rollout đã được chứng minh an toàn.
+Deployment options:
+- A CI/CD migration job with scoped privileges.
+- An init/migration container ensuring single-owner execution.
+- A dedicated migration service within the same domain.
+- Application startup migration only when locking and rollout mechanics are proven safe.
 
-Dù chọn cách nào, schema expand phải sẵn sàng **trước khi** code cần cấu trúc mới nhận traffic. Không phải mọi migration đều nên chạy tự động cùng lúc với mỗi pod mới.
+Whichever you choose, expand schemas must be ready **before** code needing the new structures receives traffic. Do not run all migrations concurrently with every new pod boot by default.
 
-### 8.2. Không dùng migration SQL cho backfill cực lớn một cách tùy tiện
+### 8.2. Do not abuse SQL migrations for massive backfills
 
-Một câu UPDATE toàn bảng có thể tạo transaction lớn, lock lâu, tăng WAL/binlog và replication lag. Backfill phức tạp thường cần worker riêng, phân batch, giới hạn tốc độ và checkpoint. Migration DDL và migration dữ liệu có thể là các pha tách biệt.
+A full-table `UPDATE` creates huge transactions, long locks, WAL/binlog bloat, and replication lag. Heavy backfills usually need dedicated workers with batching, throttling, and checkpoints. DDL migrations and data migrations can be separate phases.
 
-## 9. Quyền sở hữu data đi cùng quyền database
+## 9. Data ownership pairs with database permissions
 
-Mô hình:
+Model:
 
 ~~~text
 Customer Service
@@ -440,30 +440,30 @@ Ordering Service
     +---- writes/reads ----> Ordering database/schema
 ~~~
 
-Ở mức quyền truy cập:
-- Customer app credential được đọc/ghi bảng sở hữu cần thiết.
-- Ordering app credential không có quyền SELECT trực tiếp trên bảng Customer.
-- Migration credential có quyền DDL riêng, không nhất thiết dùng trong runtime.
-- Analytics và reporting nên qua data pipeline, read replica có chính sách hoặc event/read models được thiết kế, tránh đường truy cập lén thành dependency vận hành.
+At the access layer:
+- Customer app credentials read/write owned tables as required.
+- Ordering app credentials hold zero direct `SELECT` rights on Customer tables.
+- Migration credentials hold scoped DDL rights, separate from runtime traffic.
+- Analytics and reporting use governed data pipelines, policy-controlled read replicas, or designed events/read models—avoiding hidden direct paths hardening into operational dependencies.
 
-Nếu service A vẫn có quyền đọc trực tiếp DB của B, một thay đổi lược đồ “nội bộ” có thể phá A mà chủ sở hữu B không hay biết.
+If service A still holds direct read privileges on B's DB, an "internal" schema refactor in B breaks A without B realizing.
 
-### 9.1. Không tạo foreign key xuyên ranh giới service
+### 9.1. Do not create foreign keys across service boundaries
 
-Một database có thể cho phép FK giữa các bảng, nhưng trong Microservices mỗi service sở hữu dữ liệu và transaction riêng. FK xuyên database hoặc một join trực tiếp qua owner boundaries là hình thức coupling.
+Databases permit FKs across tables, yet in Microservices each service owns its data and transactions. Cross-database FKs or direct cross-owner joins create coupling.
 
-Thay vì Ordering có FK trực tiếp đến Customer database:
-- Ordering lưu customerId như một reference nghiệp vụ.
-- Customer Service là nguồn có thẩm quyền về hồ sơ khách.
-- Ordering có thể gọi Customer API khi cần xác minh điều kiện nghiệp vụ.
-- Ordering lưu snapshot các thuộc tính cần thiết tại thời điểm đặt hàng.
-- Những phản ứng thay đổi profile có thể được chuyển qua event/projection.
+Instead of Ordering holding a direct FK to the Customer database:
+- Ordering stores `customerId` as a business reference.
+- Customer Service remains the authoritative source for profiles.
+- Ordering calls Customer API when validating business rules.
+- Ordering saves snapshots of attributes needed at order placement.
+- Reactions to profile changes flow through events/projections.
 
-Tính nhất quán giữa service phải được định nghĩa ở cấp nghiệp vụ, không giả định một transaction SQL bao phủ toàn bộ.
+Cross-service consistency must be modeled at the business level, never assuming one SQL transaction spans everything.
 
-## 10. API contract là bức tường bảo vệ schema nội bộ
+## 10. API contracts form the protective wall around internal schemas
 
-Một DB migration tốt vẫn có thể gây release coupling nếu API trả trực tiếp JPA entity:
+A clean DB migration still causes release coupling if APIs serialize JPA entities directly:
 
 ~~~java
 @GetMapping("/customers/{id}")
@@ -472,7 +472,7 @@ public CustomerEntity getCustomer(@PathVariable long id) {
 }
 ~~~
 
-Khi CustomerEntity đổi cột, đổi quan hệ hoặc thêm field nhạy cảm, serialization có thể đổi ngoài ý muốn. API nên trả DTO được version và duy trì có chủ đích:
+When `CustomerEntity` renames columns, alters relationships, or gains sensitive fields, serialization shifts unexpectedly. APIs should return intentionally versioned and maintained DTOs:
 
 ~~~java
 public record CustomerProfileResponse(
@@ -492,52 +492,52 @@ public CustomerProfileResponse getCustomer(@PathVariable String id) {
 }
 ~~~
 
-DTO không phải entity. DB có thể chuyển từ một cột name sang nhiều cột mà DTO vẫn giữ displayName. Consumer không phải redeploy.
+DTOs are not entities. The DB can switch from one `name` column to multiple columns while the DTO preserves `displayName`. Consumers need zero redeploys.
 
-### 10.1. Thêm trường không phải lúc nào cũng an toàn
+### 10.1. Adding fields is not always automatically safe
 
-Thêm optional JSON field thường dễ tương thích hơn xóa field, nhưng một consumer cấu hình JSON parser strict để reject unknown fields có thể lỗi. Cần biết tính chất consumer thực tế và có contract tests cho các client quan trọng.
+Adding optional JSON fields is generally safer than removing fields, yet consumers configuring strict JSON parsers to reject unknown properties will fail. Know actual consumer behaviors and maintain contract tests for key clients.
 
-Không nên đưa field mới có ý nghĩa nhạy cảm hoặc yêu cầu consumer bắt buộc xử lý vào response cũ chỉ vì schema parser có thể bỏ qua nó. Khi semantics của nghiệp vụ thay đổi, cần plan migration có communication.
+Never sneak sensitive fields or fields requiring mandatory consumer processing into legacy responses just because parsers ignore unknown fields. When business semantics change, plan migrations with explicit communication.
 
-### 10.2. Đổi tên field public
+### 10.2. Renaming a public field
 
-Thay vì ngay lập tức:
-- Bỏ name.
-- Thêm displayName.
-- Yêu cầu mọi consumer deploy cùng ngày.
+Instead of immediately:
+- Removing `name`.
+- Adding `displayName`.
+- Requiring every consumer to deploy the same day.
 
-Có thể:
-1. Response tạm chứa cả name và displayName.
-2. Thông báo deprecation và đo consumers còn dùng name.
-3. Consumer chuyển dần sang displayName.
-4. Sau compatibility window, công bố phiên bản API mới hoặc bỏ field cũ ở thời điểm phù hợp.
+Do this:
+1. Temporarily include both `name` and `displayName` in responses.
+2. Announce deprecation and measure consumers still reading `name`.
+3. Consumers gradually migrate to `displayName`.
+4. After the compatibility window, publish a new API version or drop the legacy field cleanly.
 
-Khi field cũ và mới cùng tồn tại, phải xác định semantic tương đương và nguồn dữ liệu, không để chúng hiển thị giá trị khác nhau.
+While both old and new fields coexist, enforce semantic equivalence from the same source—never serve conflicting values.
 
-## 11. API versioning không phải câu trả lời duy nhất
+## 11. API versioning is not the only answer
 
-Có thể version bằng:
-- URL, ví dụ /v1/customers và /v2/customers.
-- Header hoặc content negotiation.
-- GraphQL schema với deprecation/field evolution.
-- Consumer-specific BFF hoặc adapter.
-- Contract theo feature capability.
+Versioning mechanisms include:
+- URLs, e.g., `/v1/customers` and `/v2/customers`.
+- Headers or content negotiation.
+- GraphQL schemas with field deprecation/evolution.
+- Consumer-specific BFFs or adapters.
+- Capability-based contracts.
 
-Không nên tạo v2 cho mọi lần thêm một trường tùy chọn. Mục tiêu là tương thích thực tế và quản lý vòng đời hợp đồng. Version chỉ hữu ích khi:
-- Có document hóa hành vi cũ/mới.
-- Có ownership và kế hoạch ngừng hỗ trợ.
-- Có metrics về usage.
-- Có test cho phiên bản song song.
-- Không dùng một code path chung vô tình làm thay đổi semantics của cả v1 và v2.
+Do not spin up `/v2` every time an optional field is added. The goal is practical compatibility and contract lifecycle governance. Versions only pay off when:
+- Old/new behaviors are clearly documented.
+- Ownership and retirement plans exist.
+- Usage metrics are tracked.
+- Parallel versions are tested.
+- Shared code paths do not accidentally alter both v1 and v2 semantics silently.
 
-Một dịch vụ có thể giữ API v1 ổn định dù database schema đã trải qua nhiều migration.
+A service can keep API v1 stable across many internal database schema migrations.
 
-## 12. Tính tương thích của event schema
+## 12. Event schema compatibility
 
-Trong kiến trúc event-driven, producer phát các integration events; consumer xử lý sau, có thể đang chạy phiên bản cũ hoặc replay dữ liệu lịch sử. Event schema vì vậy có lifecycle khác với database schema.
+In event-driven architectures, producers emit integration events while consumers process them later, potentially running older versions or replaying historical data. Event schemas therefore have a lifecycle distinct from database schemas.
 
-Ví dụ event cũ:
+Old event example:
 
 ~~~json
 {
@@ -549,7 +549,7 @@ Ví dụ event cũ:
 }
 ~~~
 
-Producer mới muốn chuyển sang:
+Producer wants to transition to:
 
 ~~~json
 {
@@ -562,94 +562,94 @@ Producer mới muốn chuyển sang:
 }
 ~~~
 
-Nếu xóa name ngay, consumer v1 có thể lỗi hoặc mất thông tin. Một kế hoạch chuyển tiếp:
-- Thêm displayName trong event schema mới theo chính sách tương thích.
-- Trong thời gian migrate, có thể phát payload chứa cả hai fields hoặc hai event versions trên các channel được quy định.
-- Consumer mới chấp nhận event cũ trong khoảng replay cần thiết.
-- Đo tỷ lệ consumer v1 còn hoạt động.
-- Chỉ ngừng field/event cũ sau khi contract của tất cả consumer cần thiết đã chuyển hoặc hết thời hạn đã công bố.
+Dropping `name` immediately breaks v1 consumers or drops data. A transition plan:
+- Add `displayName` in the new event schema per compatibility policy.
+- During migration, emit payloads containing both fields or publish both event versions on designated channels.
+- New consumers tolerate legacy events across required replay windows.
+- Track active v1 consumer share.
+- Retire old fields/events only after required consumer contracts migrate or announced deadlines expire.
 
-### 12.1. Đừng nhầm internal domain event với public integration event
+### 12.1. Do not confuse internal domain events with public integration events
 
-Một domain event nội bộ có thể chứa object/domain types tiện dùng trong cùng một service. Integration event phải là hợp đồng ổn định hơn, không serialize trực tiếp ORM entity hoặc cấu trúc database.
+An internal domain event can use domain types convenient inside one service. Integration events must be more stable contracts, never raw serializations of ORM entities or database layouts.
 
-Ví dụ:
-- Nội bộ Customer: NamePartsChanged(firstName, lastName).
-- Công khai: CustomerProfileUpdated(customerId, displayName, occurredAt).
+Example:
+- Internal Customer: `NamePartsChanged(firstName, lastName)`.
+- Public: `CustomerProfileUpdated(customerId, displayName, occurredAt)`.
 
-Khi cách lưu tên đổi, consumer không cần biết các thành phần nội bộ.
+When internal name storage shifts, consumers stay insulated from internal parts.
 
-### 12.2. Compatibility theo serialization format
+### 12.2. Compatibility by serialization format
 
-JSON, Avro, Protobuf và các format khác có quy tắc tương thích khác nhau.
+JSON, Avro, Protobuf, and other formats impose distinct compatibility rules.
 
-Ví dụ:
-- Với JSON, không nên tự giả định consumer có thể bỏ qua unknown fields nếu parser strict.
-- Với Protobuf, tránh tái sử dụng field number đã xóa cho ý nghĩa mới; quản lý reserved fields/numbers.
-- Với Avro, thay đổi schema cần xem reader/writer compatibility và default values theo rules cụ thể.
-- Với schema registry, thiết lập compatibility policy phải phù hợp producer/consumer rollout và replay horizon.
+Examples:
+- In JSON, never assume consumers ignore unknown fields if parsers run strict.
+- In Protobuf, never reuse retired field numbers for new meanings; manage `reserved` fields/numbers.
+- In Avro, schema changes must follow reader/writer compatibility and default-value rules.
+- With schema registries, configure compatibility modes matching producer/consumer rollout order and replay horizons.
 
-Đừng coi “registry báo compatible” là bằng chứng semantics nghiệp vụ tương thích. Schema registry thường kiểm tra cấu trúc; một trường đổi ý nghĩa kinh doanh có thể vẫn vượt qua kiểm tra kỹ thuật.
+Never equate "registry says compatible" with business semantic compatibility. Registries verify structural rules; changing business meaning can still pass technical checks and break consumers.
 
-## 13. Thêm enum value cũng có thể phá consumer
+## 13. Adding enum values can also break consumers
 
-Giả sử PaymentStatus ban đầu có:
-- PENDING
-- SUCCEEDED
-- FAILED
+Suppose `PaymentStatus` starts with:
+- `PENDING`
+- `SUCCEEDED`
+- `FAILED`
 
-Producer thêm REVIEW_REQUIRED, consumer cũ có switch chỉ xử lý ba giá trị và throw khi gặp giá trị khác.
+The producer adds `REVIEW_REQUIRED`, while an old consumer runs a `switch` over the original three and throws on anything else.
 
-Đây là breaking behavior dù field status vẫn là string. Các chiến lược:
-- Contract công bố rằng enum có thể mở rộng và consumer phải xử lý UNKNOWN/fallback.
-- Có default branch cho giá trị chưa biết khi nghiệp vụ cho phép.
-- Không tự mapping trạng thái mới thành SUCCEEDED hoặc FAILED nếu gây hậu quả.
-- Thêm schema version hoặc capability negotiation nếu consumer bắt buộc hiểu semantics mới.
-- Rollout consumer trước khi producer bắt đầu phát enum mới.
+This is breaking behavior even though `status` remains a string. Strategies:
+- Document in contracts that enums are extensible and consumers must handle `UNKNOWN`/fallbacks.
+- Implement default branches for unknown values where business rules allow.
+- Never map unknown states blindly into `SUCCEEDED` or `FAILED` when consequences differ.
+- Introduce new schema versions or capability negotiation if consumers must understand new semantics.
+- Roll out consumer support before producers emit the new enum value.
 
-Không phải mọi enum đều có thể coi là extensible. Với thanh toán hoặc quyền truy cập, giá trị chưa biết có thể cần fail-safe thay vì fallback tùy tiện.
+Not every enum can safely be treated as extensible. For payments or authorization, unknown values often require failing closed rather than falling back loosely.
 
 ## 14. Consumer-driven contract tests
 
-Để phát hành độc lập, mỗi producer cần biết **consumer đang thực sự dựa vào phần nào của hợp đồng**. Không nên dựa vào cảm giác “chỉ thêm một field thôi”.
+To deploy independently, producers must know **which parts of contracts consumers genuinely rely on**—rather than guessing "it's just one extra field."
 
-Consumer-driven contract testing cho phép:
-1. Consumer mô tả request/response/event tối thiểu mà nó cần.
-2. Provider verify các contract ấy ở pipeline của mình.
-3. Hệ thống biết provider version mới có tương thích với consumer version đã triển khai hay không.
-4. Phát hiện sớm thay đổi phá field, type hoặc status handling.
+Consumer-driven contract testing lets:
+1. Consumers declare minimal expected requests/responses/events.
+2. Providers verify those contracts inside provider CI pipelines.
+3. Teams know whether a new provider version stays compatible with deployed consumers.
+4. Breaking changes to fields, types, or statuses fail early.
 
-Ví dụ:
-- Ordering cần customerId và displayName ở GET /customers/{id}.
-- Billing cần customerId và billingAddress.
-- Notification cần locale và preferredChannel.
+Example:
+- Ordering relies on `customerId` and `displayName` from `GET /customers/{id}`.
+- Billing relies on `customerId` and `billingAddress`.
+- Notification relies on `locale` and `preferredChannel`.
 
-Customer có thể đổi schema nội bộ không ảnh hưởng các contract; khi đổi public response, CI phải chạy các provider contract tests tương ứng.
+Customer can refactor internal schemas freely without touching those contracts; whenever public responses change, CI verifies every registered consumer contract.
 
-### 14.1. Contract tests không thay integration tests
+### 14.1. Contract tests do not replace integration tests
 
-Contract tests kiểm tra shape và một phần semantics đã mô tả. Vẫn cần:
-- Integration tests với database migration thật.
-- Test các trạng thái v1/v2 coexist.
-- Tests cho backfill và dữ liệu chưa chuyển đổi.
-- Event compatibility/replay tests.
-- End-to-end smoke tests cho flow trọng yếu.
-- Performance/lock tests trên dữ liệu đủ đại diện.
+Contract tests verify shapes and documented examples. You still need:
+- Integration tests against real database migrations.
+- Tests covering v1/v2 coexistence.
+- Tests for backfills and unmigrated rows.
+- Event compatibility and replay tests.
+- End-to-end smoke tests on critical flows.
+- Performance/lock tests on representative data volumes.
 
-Một API trả đúng field vẫn có thể gây bug nếu giá trị sai về nghiệp vụ hoặc latency tăng sau migration.
+An API returning exact field shapes can still fail business logic if values are wrong or latency spikes post-migration.
 
-## 15. Transactional outbox giữ event và DB nhất quán cục bộ
+## 15. Transactional outbox keeps events and DB locally consistent
 
-Khi Customer Service cập nhật profile và cần thông báo cho Ordering qua event, có lỗi kinh điển:
+When Customer Service updates profiles and notifies Ordering via events, a classic bug arises:
 
 ~~~text
-1. UPDATE customers ... thành công
+1. UPDATE customers ... succeeds
 2. COMMIT DB
-3. Process crash trước khi publish CustomerUpdated
-4. Consumer không bao giờ biết có thay đổi
+3. Process crashes before publishing CustomerUpdated
+4. Consumers never learn of the change
 ~~~
 
-Nếu publish trước DB commit, consumer có thể thấy một thay đổi chưa thực sự được lưu. Transactional outbox giải quyết khoảng trống bằng cách ghi thay đổi domain và record outbox trong cùng local DB transaction:
+Publishing before DB commit risks consumers seeing changes that never persisted. Transactional outbox closes this gap by writing domain changes and outbox records in the same local DB transaction:
 
 ~~~sql
 BEGIN;
@@ -668,21 +668,21 @@ INSERT INTO outbox_events (
 COMMIT;
 ~~~
 
-Một relay/CDC đọc outbox và publish. Relay có thể phát lặp khi restart, nên consumers cần idempotent processing.
+A relay/CDC reads the outbox and publishes. Relays can redeliver on restart, requiring idempotent consumers.
 
-### 15.1. Outbox không thay versioning
+### 15.1. Outbox does not replace versioning
 
-Outbox đảm bảo intent phát event được lưu cùng local transaction; nó không chứng minh event schema mới tương thích. Khi Customer thay cấu trúc DB, adapter mapping sang integration event phải được giữ ổn định có chủ đích.
+Outbox ensures publishing intent commits atomically with local state; it does not make new event schemas compatible. When Customer changes DB layouts, its mapping adapter to integration events must intentionally preserve contract stability.
 
-### 15.2. CDC trực tiếp trên bảng có thể rò rỉ schema nội bộ
+### 15.2. Direct table CDC can leak internal schemas
 
-Nếu Ordering tự subscribe vào raw CDC của bảng customers, việc đổi tên cột lại phá consumer. CDC nên được xem là cơ chế kỹ thuật thu thập thay đổi, không tự trở thành hợp đồng nghiệp vụ ổn định. Một layer mapping/contract hoặc outbox event rõ ràng giúp bảo vệ consumer khỏi biến động nội bộ.
+If Ordering subscribes directly to raw CDC on the `customers` table, renaming columns breaks Ordering immediately. Treat CDC as a technical change-capture mechanism rather than a stable business contract. An explicit mapping/contract layer or outbox event insulates consumers from internal churn.
 
-## 16. Read model và dữ liệu sao chép không phải shared schema
+## 16. Read models and replicated data are not shared schemas
 
-Ordering có thể cần tên khách tại thời điểm đặt hàng. Gọi Customer cho mọi lần đọc đơn sẽ tạo coupling runtime và có thể làm lịch sử đơn thay đổi khi khách sửa tên.
+Ordering may need customer names at order placement. Calling Customer on every order read couples runtime availability and risks mutating order history when customers rename profiles.
 
-Một thiết kế:
+Design:
 
 ~~~text
 Customer owns:
@@ -692,58 +692,58 @@ Ordering owns:
   Order(orderId, customerId, displayNameAtPurchase)
 ~~~
 
-Ordering tạo snapshot khi tạo đơn. Customer vẫn sở hữu hồ sơ hiện tại, còn Ordering sở hữu cách hiển thị lịch sử đơn theo thời điểm mua.
+Ordering captures a snapshot at order placement. Customer still owns current profiles, while Ordering owns purchase-time display history.
 
-Nếu cần projection của dữ liệu Customer để tìm kiếm:
-- Ordering/Reporting có thể subscribe integration event được version.
-- Từng consumer sở hữu bảng projection riêng.
-- Event handler có idempotency và xử lý out-of-order theo contract.
-- Projection có thể eventual consistent và có cơ chế rebuild/replay.
+When projections are needed for search:
+- Ordering/Reporting subscribe to versioned integration events.
+- Each consumer owns its own projection tables.
+- Event handlers enforce idempotency and out-of-order rules per contract.
+- Projections can be eventually consistent and support rebuild/replay.
 
-Một read model được tạo từ event **không có nghĩa consumer được quyền can thiệp schema nội bộ của producer**. Consumer có thể đổi schema projection của mình độc lập với producer.
+Building an event-driven read model **never grants consumers rights to touch the producer's internal schema**. Consumers evolve their own projection schemas independently of producers.
 
-## 17. Những thay đổi khó: split và merge bảng
+## 17. Hard changes: splitting and merging tables
 
-Giả sử Order Service ban đầu có:
+Suppose Order Service initially stores:
 
 ~~~text
 orders(id, customer_id, address, payment_status, ...)
 ~~~
 
-Đội phát triển muốn chuyển thông tin thanh toán nội bộ sang bảng order_payments hoặc một Payment Service riêng. Đây không chỉ là rename column; có thể đổi cả ownership, transaction boundary và logic truy vấn.
+The team wants to extract internal payment fields into an `order_payments` table or a dedicated Payment Service. This goes beyond renaming a column—it alters ownership, transaction boundaries, and query paths.
 
-Một quá trình chuyển đổi:
-1. Thiết kế owner mới và contract giữa các service.
-2. Expand: thêm bảng/read model/adapter mới.
-3. Bắt đầu ghi dữ liệu mới theo một đường có thứ tự và audit.
-4. Backfill dữ liệu lịch sử theo batch/checkpoint.
-5. Đối soát counts và business invariants.
-6. Chuyển read path theo feature flag hoặc canary.
-7. Quan sát tính đúng và latency.
-8. Chuyển write ownership một cách có kiểm soát.
-9. Loại bỏ đường cũ sau compatibility window.
+Migration sequence:
+1. Design new owners and inter-service contracts.
+2. Expand: add new tables/read models/adapters.
+3. Begin writing new data along an ordered, audited path.
+4. Backfill historical records with batches/checkpoints.
+5. Reconcile counts and business invariants.
+6. Shift read paths via feature flags or canaries.
+7. Monitor correctness and latency.
+8. Shift write ownership in a controlled step.
+9. Remove legacy paths after the compatibility window.
 
-Không nên mặc định **dual-write xuyên hai database** là atomic. Nếu cần giữ hai nơi đồng bộ, phải chọn mô hình nhất quán/eventual consistency, outbox, retry, idempotency và reconciliation rõ ràng.
+Never assume **dual-writing across two databases** is atomic. Where parallel sync is needed, define explicit consistency/eventual consistency models, outbox, retries, idempotency, and reconciliation.
 
 ### 17.1. Strangler pattern
 
-Một endpoint cũ có thể tiếp tục hoạt động trong khi logic được chuyển dần sang service mới qua adapter/anti-corruption layer. Client cũ vẫn dùng contract quen thuộc; gateway/BFF/service adapter điều hướng sang triển khai mới theo quy tắc có kiểm soát.
+Legacy endpoints can stay online while logic shifts incrementally to new services through adapters/anti-corruption layers. Old clients keep using familiar contracts while gateways/BFFs/service adapters route to new implementations under controlled rules.
 
-Strangler giúp tách nhịp phát hành nhưng tăng thời gian vận hành hai đường. Cần migration completion criteria và kế hoạch dọn contract cũ.
+Strangler decouples release timing, at the cost of operating two paths longer. Set clear completion criteria and cleanup plans for legacy contracts.
 
-## 18. Backfill an toàn: tránh ghi đè dữ liệu mới
+## 18. Safe backfill: avoiding overwriting newer data
 
-Ví dụ có một triệu rows cần điền giá trị mới. Nếu worker đọc lúc 10:00, đến 10:05 mới UPDATE mà người dùng vừa sửa lúc 10:04, backfill có thể ghi đè dữ liệu mới.
+Suppose one million rows need new fields populated. If a worker reads a row at 10:00 and writes at 10:05 while a user edited it at 10:04, backfill can overwrite newer state.
 
-Có thể bảo vệ bằng:
-- Optimistic locking version.
-- UPDATE ... WHERE version = :observed_version.
-- UPDATE chỉ khi trường mới vẫn NULL và row thỏa điều kiện nguồn.
-- Batch nhỏ có checkpoint và rate limit.
-- Quản lý các row cần manual review.
-- Đảm bảo transformation là idempotent.
+Safeguards:
+- Optimistic locking versions.
+- `UPDATE ... WHERE version = :observed_version`.
+- `UPDATE` only when the target field is still `NULL` and source conditions hold.
+- Small batches with checkpoints and rate limits.
+- Handling rows needing manual review.
+- Idempotent transformations.
 
-Ví dụ:
+Example:
 
 ~~~sql
 UPDATE customers
@@ -754,92 +754,92 @@ WHERE id = :id
   AND new_normalized_name IS NULL;
 ~~~
 
-SQL minh họa cần điều chỉnh theo engine/schema thật. Nếu updatedRows=0, worker không nên cứ ghi đè; nó có thể nạp lại state và quyết định có cần chạy lại.
+Adjust illustrative SQL to real engine/schema details. When `updatedRows=0`, workers must never force-overwrite; reload state and decide whether to retry.
 
-### 18.1. Dữ liệu chưa migrate phải được xử lý tường minh
+### 18.1. Unmigrated data must be handled explicitly
 
-Trong giai đoạn chuyển tiếp, ứng dụng mới cần chịu được:
-- Rows chưa có cột mới.
-- Rows chứa giá trị không parse được.
-- Values được tạo từ writer cũ.
-- Dữ liệu có định dạng cũ trong cache hoặc message queue.
-- Sự kiện lịch sử sẽ được replay sau này.
+During transitions, new application code must tolerate:
+- Rows missing new columns.
+- Rows holding unparseable legacy values.
+- Values written by old writers.
+- Legacy-formatted data in caches or message queues.
+- Historical events replayed later.
 
-Đừng đổi NOT NULL trước khi chắc chắn **writer mới, writer cũ và backfill** đều đáp ứng constraint trong mọi thời điểm có thể xảy ra.
+Never enforce `NOT NULL` until **new writers, old writers, and backfills** all satisfy the constraint in every possible scenario.
 
-## 19. Rollout order: ai triển khai trước?
+## 19. Rollout order: who deploys first?
 
-Với một thay đổi có nguy cơ phá consumer, nguyên tắc an toàn thường là **mở rộng khả năng chấp nhận trước, thay đổi hành vi phát sau**.
+For potentially breaking changes, the safe rule is **widen acceptance first, change emission behavior afterward**.
 
-Ví dụ event schema:
-1. Deploy consumer hỗ trợ cả format cũ lẫn mới.
-2. Producer bắt đầu phát format mới khi đủ consumer đã sẵn sàng.
-3. Quan sát lỗi, backlog và event replay.
-4. Sau compatibility window, ngừng hỗ trợ format cũ theo kế hoạch.
+Event schema example:
+1. Deploy consumers supporting both old and new formats.
+2. Producer begins emitting the new format once sufficient consumers are ready.
+3. Monitor errors, backlogs, and event replays.
+4. Retire old format after the compatibility window per plan.
 
-Với database schema:
+Database schema example:
 1. Expand database.
-2. Deploy code có thể đọc/ghi cả schema cũ và mới.
+2. Deploy code able to read/write both old and new schemas.
 3. Backfill.
-4. Xác nhận không còn code cũ.
+4. Verify zero old code remains.
 5. Contract.
 
-Nhưng cần phân tích dựa vào từng contract: nếu producer mới chỉ thêm một field optional và consumer cũ thực sự bỏ qua unknown fields, có thể không cần release consumer trước. Không nên biến mọi thay đổi thành một đợt phối hợp lớn khi tính tương thích đã được chứng minh.
+Analyze each contract individually: if a producer merely adds an optional field and consumers genuinely ignore unknown fields, pre-deploying consumers may be unnecessary. Never turn every change into heavy coordination once compatibility is proven.
 
-### 19.1. Không tạo chuỗi phụ thuộc phát hành dài
+### 19.1. Do not create long release dependency chains
 
 Anti-pattern:
-- Team Customer mở pull request yêu cầu Billing, Ordering, Notification đổi parser.
-- Phải merge/deploy toàn bộ vào một “release train”.
-- Một team chậm làm tất cả team còn lại chờ.
-- Khi sự cố, không biết rollback nhóm phiên bản nào.
+- Customer team opens PRs asking Billing, Ordering, and Notification to change parsers.
+- Everything must merge and deploy in one synchronized "release train."
+- One delayed team blocks everyone else.
+- During incidents, no one knows which group of versions to roll back.
 
-Thiết kế tốt sử dụng compatibility window và contracts để các team có thể chuyển dần, không cần lockstep deployment.
+Good design uses compatibility windows and contracts so teams migrate independently without lockstep deployments.
 
-## 20. Rollback khi schema đã thay đổi
+## 20. Rolling back after a schema change
 
-Đây là lý do quan trọng nhất để chọn expand–migrate–contract. Rollback ứng dụng không đồng nghĩa rollback database an toàn.
+This is the top reason to use expand–migrate–contract. Rolling back application code does not make rolling back the database safe.
 
-Ví dụ:
-- DB đã thêm cột: code cũ thường có thể tiếp tục chạy nếu cột optional.
-- DB đã xóa cột: code cũ có thể lỗi ngay khi rollback.
-- Đã chuyển type mất thông tin: rollback data có thể không phục hồi được giá trị ban đầu.
-- New writer đã tạo dữ liệu mà old reader không hiểu: rollback ứng dụng có thể gây lỗi dù schema còn.
+Examples:
+- DB added an optional column: old code typically keeps running cleanly.
+- DB dropped a column: old code breaks immediately on rollback.
+- Lossy type conversion occurred: data rollback cannot restore original precision.
+- New writers inserted data unreadable by old readers: app rollback fails even though schema remains.
 
-**Phương án ưu tiên:** forward-compatible schema và **roll forward** hoặc rollback ứng dụng trong khi schema expanded vẫn được giữ. Contract/drop nên làm ở đợt sau, khi rollback window của phiên bản cũ đã kết thúc.
+**Preferred approach:** forward-compatible schemas and **roll forward**, or roll back app code while keeping the expanded schema intact. Run contract/drops in a later release after old-version rollback windows close.
 
-Một rollback plan cần:
-- Những app versions nào vẫn chạy được với schema hiện tại.
-- Event/API versions nào producer đã phát.
-- Dữ liệu mới có thể được code cũ đọc không.
-- Có cần tắt feature flag trước khi rollback không.
-- Nếu migration DDL thất bại giữa chừng, trạng thái DB là gì.
-- Ai quyết định giữ expanded schema và tiếp tục khắc phục.
+A rollback plan must clarify:
+- Which app versions remain runnable on the current schema.
+- Which event/API versions the producer already emitted.
+- Whether old code can read newly created data.
+- Whether feature flags must toggle off before rolling back.
+- What DB state results if a DDL migration fails mid-way.
+- Who decides to retain expanded schemas and remediate forward.
 
-Không chạy down migration xóa dữ liệu production một cách tự động chỉ để “quay lại version cũ”. Một down migration có thể phá dữ liệu mới hoặc gây lock kéo dài.
+Never run automatic destructive down-migrations deleting production data just to "revert to the old version." Down-migrations can destroy newly written data or cause severe locking.
 
-## 21. Feature flags và traffic shifting
+## 21. Feature flags and traffic shifting
 
-Feature flag có thể tách **triển khai code** khỏi **bật hành vi dùng schema mới**.
+Feature flags decouple **deploying code** from **activating new-schema behaviors**.
 
-Ví dụ:
-- Release v2 đã hỗ trợ đọc cả old và new.
-- Flag newNameRead bật cho 1% user.
-- Theo dõi số lỗi, độ trễ, tỷ lệ missing fields.
-- Tăng 10%, 50%, 100% theo tiêu chí.
-- Sau khi tất cả writer dùng format mới, mới contract.
+Example:
+- Release v2 supports reading both old and new.
+- Flag `newNameRead` enables for 1% of users.
+- Monitor error rates, latency, and missing-field ratios.
+- Ramp to 10%, 50%, 100% against criteria.
+- Contract only after all writers switch to the new format.
 
-Tuy nhiên feature flag **không thay thế DB migration**. Nếu schema chưa có cột mới, bật flag sẽ lỗi. Phải thiết kế ordering và guardrails. Flag quá lâu không dọn sẽ tạo code path phức tạp và phụ thuộc khó biết; cần owner và thời điểm cleanup.
+However, feature flags **do not replace DB migrations**. Enabling flags before new columns exist causes failures. Design ordering and guardrails. Stale flags left behind complicate code paths and dependencies; assign owners and cleanup dates.
 
-### 21.1. Canary deployment
+### 21.1. Canary deployments
 
-Một canary producer mới nên được kiểm thử với consumer versions đang chạy, đặc biệt với event phát rộng. Nếu canary phát event schema mới lên topic chung, một lượng nhỏ canary vẫn có thể khiến mọi consumer cũ nhìn thấy payload không tương thích.
+Canary producers must still be tested against active consumer versions, especially for broadcast events. If a canary emits a new event schema onto a shared topic, even 1% canary traffic exposes incompatible payloads to every legacy consumer.
 
-Vì vậy traffic shifting ở producer không đủ bảo đảm an toàn cho event schema. Cần compatibility proof hoặc versioned event routing/feature gate rõ.
+Traffic shifting on producers alone does not safeguard event schemas. Prove compatibility or enforce explicit versioned event routing/feature gates.
 
-## 22. Chống coupling qua shared library
+## 22. Preventing coupling via shared libraries
 
-Một số tổ chức đưa JPA entities và DTO vào một thư viện Java chung:
+Some organizations pack JPA entities and DTOs into one shared Java library:
 
 ~~~text
 shared-model.jar
@@ -848,39 +848,39 @@ shared-model.jar
   CustomerUpdatedEvent.java
 ~~~
 
-Sau đó mọi service phụ thuộc cùng version. Điều này có thể tạo **distributed monolith ở tầng thư viện**: thay đổi entity hoặc field dẫn tới cần nâng version và deploy nhiều service.
+Then every service pins the same version, creating a **library-level distributed monolith**: changing an entity or field forces version bumps and multi-service deploys.
 
-Các lựa chọn tốt hơn:
-- Service sở hữu domain model và entity nội bộ của mình.
-- Công bố OpenAPI/AsyncAPI/Protobuf/Avro contract ổn định.
-- Consumer sinh client/DTO theo contract nếu phù hợp.
-- Chia sẻ những type rất ổn định, đơn giản khi có lý do rõ, nhưng không chia sẻ database entity.
-- Dùng adapter/anti-corruption layer để bảo vệ bounded context.
+Better alternatives:
+- Services own their internal domain models and persistence entities.
+- Publish stable OpenAPI/AsyncAPI/Protobuf/Avro contracts.
+- Generate client/DTO types from contracts where useful.
+- Share only very stable, simple common types when clearly justified—never database entities.
+- Use adapters/anti-corruption layers to guard bounded contexts.
 
-Không nhất thiết cấm mọi shared library. Logging, tracing, authentication utilities có thể chia sẻ hợp lý. Vấn đề nằm ở shared model tạo dependency phát hành và chảy domain rules xuyên các service.
+You do not need to ban all shared libraries. Logging, tracing, and auth utilities share nicely. The problem is shared models coupling release trains and leaking domain rules across services.
 
-## 23. Schema registry và governance
+## 23. Schema registries and governance
 
-Với event-driven systems, schema registry có thể giúp:
-- Lưu và version schemas.
-- Kiểm tra compatibility theo policy.
-- Đảm bảo producer/consumer dùng schema đã đăng ký.
-- Ngăn vô tình đổi field type hoặc required fields ngoài quy định.
+In event-driven systems, schema registries help:
+- Store and version schemas.
+- Enforce policy-driven compatibility checks.
+- Ensure producers/consumers adhere to registered schemas.
+- Block accidental field-type changes or dropped required fields.
 
-Nhưng cần thêm governance:
-- Ai là owner của event?
-- Ai được quyền phát event?
-- Có semantic version hoặc schema version nào?
-- Cửa sổ consumer support và replay horizon là bao lâu?
-- Khi xóa field, có phải xác nhận consumer usage không?
-- Sự kiện nào chứa dữ liệu nhạy cảm hoặc bị giới hạn retention?
-- Thay đổi ý nghĩa business được thông báo ra sao?
+Governance is still required:
+- Who owns each event?
+- Who is authorized to emit it?
+- What semantic/schema versioning applies?
+- How long are consumer support windows and replay horizons?
+- Must consumer usage be verified before removing fields?
+- Which events contain sensitive data or retention caps?
+- How are business-meaning changes communicated?
 
-Một schema registry kỹ thuật không phát hiện tất cả semantic break. Ví dụ customerTier vẫn là string nhưng đổi từ “bronze/silver/gold” sang nhãn mới với quy tắc giảm giá khác có thể phá consumer dù type không đổi.
+Technical schema registries cannot catch all semantic breaks. For instance, keeping `customerTier` as a string while redefining `"bronze/silver/gold"` into new labels with different discount rules breaks consumers without failing type checks.
 
-## 24. CI/CD kiểm soát contract và migration
+## 24. CI/CD controls for contracts and migrations
 
-Một pipeline của service sở hữu dữ liệu có thể chạy:
+A data-owning service pipeline can run:
 
 ~~~text
 Developer changes Customer Service
@@ -914,263 +914,263 @@ Developer changes Customer Service
       Observe and promote
 ~~~
 
-Cần dữ liệu test đại diện:
-- Database production cũ có NULL/legacy values.
-- Dữ liệu khi nhiều version writer cùng chạy.
-- Consumers đã triển khai và phiên bản còn được hỗ trợ.
-- Messages/event lịch sử từ broker hoặc archive.
-- Schema với row count lớn để đánh giá lock và duration.
+Test with representative data:
+- Legacy production-like data with `NULL`s and old values.
+- Data written while multiple writer versions run concurrently.
+- Currently deployed and supported consumer versions.
+- Historical messages/events from brokers or archives.
+- Large row-count schemas to evaluate locks and migration times.
 
-### 24.1. Kiểm thử migration tiến và tương thích
+### 24.1. Forward-migration and compatibility tests
 
-Các test có giá trị:
-1. Migrate database version N lên N+1 thành công.
-2. Old app vẫn chạy trên DB expanded.
-3. New app đọc được dữ liệu trước backfill.
-4. Old writer và new reader cùng tồn tại.
-5. Backfill chạy lại không thay đổi kết quả sai.
-6. Một row bị update giữa backfill không bị ghi đè.
-7. Migration chạy trên bảng lớn không vượt lock budget.
-8. Rollback app được khi schema còn expanded.
-9. Contract cũ vẫn được producer mới đáp ứng.
-10. Event cũ replay qua consumer mới hợp lệ.
+Valuable tests:
+1. Database migrates cleanly from version N to N+1.
+2. Old app still runs on the expanded DB.
+3. New app reads data accurately prior to backfill.
+4. Old writers and new readers coexist safely.
+5. Re-running backfills produces no corruption.
+6. Rows updated mid-backfill are not overwritten.
+7. Migrations on large tables stay within lock budgets.
+8. App rolls back cleanly while the expanded schema stays active.
+9. Legacy contracts remain satisfied by the new producer.
+10. Historical events replay cleanly through new consumers.
 
-Không xem migration thành công trên database trống là bằng chứng production migration an toàn.
+Never treat a passing migration on an empty database as proof of production migration safety.
 
-## 25. Quan sát khi chuyển schema
+## 25. Observability during schema transitions
 
-Những chỉ số nên có:
+Key metrics to track:
 
-| Nhóm | Ví dụ |
+| Group | Examples |
 | --- | --- |
-| Data readiness | Số rows thiếu field mới, số rows chuyển đổi lỗi |
-| Read path | Tỷ lệ fallback đọc field cũ, lỗi parse dữ liệu |
-| Write path | Số writes còn sử dụng cột cũ, dual-write mismatch |
-| Backfill | Rows/s, checkpoint, retries, lock wait |
+| Data readiness | Rows missing new fields, rows failing conversion |
+| Read path | Fallback read rate to old fields, parsing error counts |
+| Write path | Writes still targeting old columns, dual-write mismatches |
+| Backfill | Rows/sec, checkpoints, retries, lock waits |
 | DB performance | p95 query latency, slow queries, replication lag |
-| API compatibility | 4xx/5xx, contract failures, usage v1/v2 |
-| Event compatibility | Deserialize errors, DLQ, schema versions in use |
-| Rollout | Active app versions, traffic share, config/feature flags |
-| Migration safety | DDL duration, locks, affected row count |
-| Business correctness | Số lượng khách có tên hiển thị sai, đơn thiếu snapshot |
+| API compatibility | 4xx/5xx rates, contract failures, v1/v2 usage split |
+| Event compatibility | Deserialization errors, DLQ counts, active schema versions |
+| Rollout | Active app versions, traffic shares, config/feature flags |
+| Migration safety | DDL duration, locks held, affected row counts |
+| Business correctness | Customers with malformed display names, orders missing snapshots |
 
-Không dùng metric label chứa ID riêng từng khách hoặc từng order vì cardinality cao và có thể gây lộ dữ liệu. Audit chi tiết nên nằm ở hệ thống phù hợp quyền truy cập và retention.
+Never embed individual customer or order IDs in metric labels due to high cardinality and data exposure risks. Keep detailed audit logs inside properly permissioned, retention-governed stores.
 
-### 25.1. Dùng bằng chứng để quyết định contract
+### 25.1. Base contraction decisions on evidence
 
-Một thời điểm loại bỏ cột cũ nên dựa trên:
-- Không còn instance code cũ.
-- Không còn cron job/query dùng tên cột cũ.
-- Backfill hoàn tất theo điều kiện nghiệp vụ.
-- Lỗi compatibility của consumer không xuất hiện trong cửa sổ quan sát phù hợp.
-- Khả năng rollback đã được thay thế bằng release mới hơn.
-- Đã xác nhận dependency ngoài như BI/reporting/CDC.
+Retiring legacy columns should depend on:
+- Zero old app instances running.
+- Zero cron jobs/queries referencing the old column name.
+- Backfill verified complete under business rules.
+- Zero consumer compatibility errors across an observation window.
+- Rollback window superseded by newer verified releases.
+- External dependencies like BI/reporting/CDC verified.
 
-Không nên drop field chỉ vì “đã qua hai tuần” nếu vẫn có consumer và job cũ chưa được nhận diện.
+Never drop fields merely because "two weeks passed" while hidden consumers or batch jobs remain active.
 
-## 26. Quy trình phối hợp giữa các đội mà vẫn giữ triển khai độc lập
+## 26. Cross-team coordination while keeping independent deploys
 
-Triển khai độc lập không có nghĩa không cần giao tiếp giữa các nhóm.
+Independent deployment does not mean zero communication between teams.
 
-Producer/team sở hữu contract nên:
-- Công bố đề xuất thay đổi và phạm vi tương thích.
-- Giữ contract cũ trong compatibility window.
-- Cung cấp tài liệu migration và ví dụ payload.
-- Công bố deprecation timeline khi có breaking change.
-- Có contract tests với consumer quan trọng.
-- Quan sát usage trước khi contract.
-- Có phương án xử lý consumer không thể nâng cấp đúng hạn.
+Producers/contract owners should:
+- Publish proposed changes and compatibility scope.
+- Maintain legacy contracts throughout compatibility windows.
+- Supply migration guides and sample payloads.
+- Announce deprecation timelines for breaking changes.
+- Run contract tests with critical consumers.
+- Track usage before contracting.
+- Plan support for consumers unable to upgrade on time.
 
-Consumer/team sử dụng contract nên:
-- Không đọc trực tiếp database của producer.
-- Không phụ thuộc vào field ngoài contract.
-- Xử lý unknown optional fields và enum evolution theo policy.
-- Cập nhật contract tests khi thực sự cần semantics mới.
-- Xây projection/adapter của mình nếu cần view riêng.
-- Đánh giá replay và retention khi dùng event.
+Consumers should:
+- Never read producer databases directly.
+- Never depend on undocumented fields outside contracts.
+- Handle unknown optional fields and enum evolution per policy.
+- Update contract tests when adopting new semantics.
+- Maintain their own projections/adapters for custom views.
+- Account for replay and retention when consuming events.
 
-Sự phối hợp này là **phối hợp giao kèo**, không phải “mọi team phải deploy cùng ngày”.
+This is **contract-based coordination**, not "every team must deploy on the same day."
 
-## 27. Các sai lầm phổ biến
+## 27. Common mistakes
 
-### “Mỗi service có database riêng nên luôn deploy độc lập”
+### "Every service has its own DB, so deploys are always independent"
 
-Không hẳn. Nếu public API, event schema hoặc shared model vẫn thay đổi phá tương thích, consumer vẫn buộc deploy cùng thời điểm.
+Not necessarily. If public APIs, event schemas, or shared models change incompatibly, consumers still face forced lockstep deploys.
 
-### “Cứ dùng Flyway là migration zero downtime”
+### "Using Flyway gives zero-downtime migrations"
 
-Flyway version hóa migration; một lệnh DROP COLUMN có thể vẫn phá code cũ. Độ an toàn phụ thuộc trình tự triển khai, loại DDL, traffic và compatibility.
+Flyway versions migrations; a `DROP COLUMN` still breaks running old code. Safety depends on rollout sequencing, DDL behavior, traffic, and compatibility.
 
-### “Rename column là thay đổi nội bộ nhỏ”
+### "Renaming a column is a tiny internal change"
 
-Chỉ đúng nếu không còn code cũ và không có consumer truy cập trực tiếp schema. Trong rolling rollout, rename trực tiếp thường là breaking.
+True only when zero old code runs and zero consumers access the schema directly. During rolling rollouts, direct renames are usually breaking.
 
-### “Thêm NOT NULL một bước là vô hại”
+### "Adding `NOT NULL` in one step is harmless"
 
-Code cũ có thể không ghi trường mới và bị lỗi INSERT. Cần expand nullable/default theo contract, backfill và enforce sau.
+Old code unaware of the column fails `INSERT`s. Expand nullable/default per contract, backfill, and enforce afterward.
 
-### “Event schema compatible nghĩa là business semantics compatible”
+### "Schema-compatible events mean business-semantic compatibility"
 
-Không đúng. Đổi đơn vị tiền, nghĩa trạng thái hoặc chính sách nghiệp vụ có thể phá consumer dù serializer chấp nhận format.
+False. Changing currency units, status meanings, or business policies breaks consumers even when serializers accept the payload.
 
-### “Consumer nào cần dữ liệu cứ query database chung”
+### "Consumers needing data should just query the shared DB"
 
-Điều đó tạo coupling rất mạnh với schema và transaction. Nên dùng API, event hoặc projection có ownership rõ.
+Creates intense schema and transaction coupling. Use APIs, events, or projections with clear ownership.
 
-### “Dual-write hai database là một transaction”
+### "Dual-writing two databases is one transaction"
 
-Không đúng nếu không có distributed transaction thích hợp. Thực tế thường cần outbox, idempotency, reconciliation hoặc quy trình chuyển ownership rõ.
+False without proper distributed transactions. Typically you need outbox, idempotency, reconciliation, or clear ownership transfer workflows.
 
-### “Đã backfill thì có thể drop cột cũ”
+### "Once backfilled, we can drop the old column"
 
-Chưa chắc vì writer cũ có thể vẫn tạo dữ liệu theo format cũ hoặc job batch còn dùng field cũ. Cần xác nhận consumer/writer usage.
+Not necessarily, as old writers may still produce legacy values or batch jobs may still read the old column. Verify consumer and writer usage first.
 
-### “Rollback code chỉ cần chạy down migration”
+### "Code rollback just means running down-migrations"
 
-Có thể mất dữ liệu mới, phá constraint hoặc lock lớn. Expand schema thường được giữ khi rollback ứng dụng; contract nên là bước sau.
+Risks losing newly written data, breaking constraints, or taking heavy locks. Keep expanded schemas intact on app rollbacks; contract in a later step.
 
-### “Thêm optional field chắc chắn an toàn”
+### "Adding optional fields is guaranteed safe"
 
-Consumer strict parser hoặc semantics đặc thù có thể lỗi. Cần biết các consumer thực tế và kiểm thử.
+Strict consumer parsers or specialized semantics can still break. Know actual consumers and verify with tests.
 
-### “Schema registry thay thế contract tests”
+### "Schema registries replace contract tests"
 
-Registry chủ yếu kiểm tra cấu trúc và chính sách serializer; contract tests và integration tests vẫn cần để bảo vệ hành vi nghiệp vụ.
+Registries primarily check serialization shapes and policies; contract tests and integration tests remain essential to guard business behavior.
 
-### “Một thư viện entities dùng chung giúp giảm coupling”
+### "A shared entities library reduces coupling"
 
-Nó có thể khiến mọi service phải nâng version đồng bộ. Chỉ chia sẻ contract phù hợp, không chia sẻ domain persistence model nội bộ.
+It often forces synchronized version bumps across every service. Share explicit contracts where helpful, never internal domain persistence models.
 
-## 28. Architecture Decision Record mẫu
+## 28. Sample Architecture Decision Record
 
 ~~~text
 Title:
-  Customer Service đổi dữ liệu tên từ một cột sang cấu trúc mới.
+  Customer Service migrates name storage from one column to new structure.
 
 Context:
-  Customer Service sở hữu profile, Ordering và Notification
-  chỉ dùng API/event công khai.
-  Có nhiều instance ứng dụng v1/v2 coexist khi rollout.
+  Customer Service owns profiles; Ordering and Notification
+  consume only public APIs/events.
+  Multiple v1/v2 app instances coexist during rollout.
 
 Decision:
-  - Dùng expand-migrate-contract.
-  - Expand schema bằng các trường mới nullable.
-  - Bridge code hỗ trợ old/new trong compatibility window.
-  - Backfill theo batch với checkpoint và optimistic locking.
-  - Giữ API displayName và integration event contract ổn định.
-  - Verify consumer contracts và event replay.
-  - Chỉ drop cột cũ khi không còn old writers/readers.
+  - Use expand-migrate-contract.
+  - Expand schema with new nullable fields.
+  - Bridge code supports old/new during compatibility window.
+  - Batch backfill with checkpoints and optimistic locking.
+  - Keep displayName API and integration event contracts stable.
+  - Verify consumer contracts and event replay.
+  - Drop legacy column only after zero old writers/readers remain.
 
 Trade-offs:
-  - Duy trì tạm thời hai dạng dữ liệu và logic chuyển tiếp.
-  - Tăng công sức monitor/backfill.
-  - Giảm rủi ro deploy lockstep và rollback failure.
+  - Temporarily maintain two data forms and transition logic.
+  - Extra monitoring/backfill effort.
+  - Eliminates lockstep deploys and rollback failures.
 
 Exit criteria:
-  - New columns có dữ liệu hợp lệ theo policy.
-  - No old app/job dependencies.
+  - New columns hold valid data per policy.
+  - Zero legacy app/job dependencies.
   - Consumer compatibility tests passing.
-  - Rollback window đã được giải quyết.
-  - Có kế hoạch contract migration và backup.
+  - Rollback window cleared.
+  - Contract migration and backup plan ready.
 
 Owner:
   Customer Service team.
 ~~~
 
-ADR không thay kế hoạch vận hành chi tiết; nó lưu bối cảnh, quyết định và tiêu chí kết thúc.
+An ADR does not replace detailed operational plans; it captures context, decisions, and exit criteria.
 
-## 29. Checklist triển khai thay đổi schema độc lập
+## 29. Checklist for independent schema evolution
 
-Trước khi sửa schema:
-- [ ] Đã xác định service sở hữu bảng/dữ liệu?
-- [ ] Các service khác có đang query bảng này trực tiếp không?
-- [ ] Có đường API/event/read model bảo vệ consumer không?
-- [ ] Đã phân loại thay đổi additive hay breaking?
-- [ ] Có danh sách app versions, batch jobs và integrations phụ thuộc?
-- [ ] Đã mô tả old/new coexistence và compatibility window?
-- [ ] Có cách expand schema mà code cũ vẫn chạy?
-- [ ] Có test old app trên expanded database?
-- [ ] Có kế hoạch backfill dữ liệu lớn theo batch/checkpoint?
-- [ ] Có cách bảo vệ concurrent writes và tránh dual-write mismatch?
-- [ ] Có test API/event contract với consumers đang chạy?
-- [ ] Event schema có version/replay compatibility đúng policy?
-- [ ] Có kiểm tra DDL lock, disk và replication lag?
-- [ ] Có feature flag, canary hoặc rollback path an toàn?
-- [ ] Có metrics về old field usage và dữ liệu chưa migrate?
-- [ ] Đã xác định điều kiện nào mới cho phép drop field cũ?
-- [ ] Có owner cho migration, monitoring và sự cố?
-- [ ] Kế hoạch có cho phép teams triển khai khác thời điểm?
+Before modifying schemas:
+- [ ] Identified the service owning the table/data?
+- [ ] Checked whether any other service queries the table directly?
+- [ ] Protected consumers with API/event/read-model contracts?
+- [ ] Classified change as additive or breaking?
+- [ ] Inventoried dependent app versions, batch jobs, and integrations?
+- [ ] Defined old/new coexistence and compatibility windows?
+- [ ] Planned schema expansion so old code keeps running?
+- [ ] Tested old app versions against the expanded database?
+- [ ] Planned batched/checkpointed backfills for large datasets?
+- [ ] Protected concurrent writes and prevented dual-write drift?
+- [ ] Tested API/event contracts against running consumers?
+- [ ] Ensured event schema versions/replays meet policy?
+- [ ] Checked DDL locking, disk usage, and replication lag?
+- [ ] Prepared feature flags, canaries, or safe rollback paths?
+- [ ] Added metrics tracking old-field usage and unmigrated rows?
+- [ ] Defined clear exit criteria before dropping legacy fields?
+- [ ] Assigned owners for migration, monitoring, and incidents?
+- [ ] Confirmed teams can deploy on independent schedules?
 
-## 30. Bài tập tình huống
+## 30. Case-study exercises
 
-### Bài 1 — Đổi cột tên khách hàng
+### Exercise 1 — Renaming a customer name column
 
-Customer Service đổi customer_name thành full_name. Ordering vẫn gọi API GET /customers/{id} để nhận displayName, không có quyền truy cập DB.
+Customer Service renames `customer_name` to `full_name`. Ordering calls `GET /customers/{id}` for `displayName` with zero DB access.
 
-**Câu hỏi:** Ordering có cần phát hành khi Customer đổi cột không?
+**Question:** Must Ordering deploy when Customer renames the column?
 
-**Gợi ý:** Không, nếu API contract và semantics displayName vẫn được bảo đảm. Customer cần expand-migrate-contract trong DB của mình vì code cũ/mới có thể coexist.
+**Hint:** No, provided the `displayName` API contract and semantics stay intact. Customer still needs expand-migrate-contract inside its DB since old and new Customer instances may coexist.
 
-### Bài 2 — Consumer đọc bảng trực tiếp
+### Exercise 2 — Consumer reading tables directly
 
-Billing chạy SQL JOIN vào bảng customers của Customer. Customer muốn tách bảng thành customer_profiles và customer_addresses.
+Billing runs SQL `JOIN`s against Customer's `customers` table. Customer wants to split the table into `customer_profiles` and `customer_addresses`.
 
-**Câu hỏi:** Tại sao khó phát hành độc lập?
+**Question:** Why is independent deployment blocked?
 
-**Gợi ý:** Billing bị kết dính vào schema nội bộ. Thiết kế API/event/projection ổn định, đưa Billing khỏi quyền đọc trực tiếp rồi mới làm breaking schema migration.
+**Hint:** Billing couples directly to internal schemas. Design stable APIs/events/projections, remove Billing's direct read access first, and only then run the breaking schema migration.
 
-### Bài 3 — Thêm NOT NULL không có default
+### Exercise 3 — Adding `NOT NULL` without a default
 
-Customer thêm cột preferred_language NOT NULL; v1 INSERT không ghi cột đó.
+Customer adds a `NOT NULL` `preferred_language` column; v1 inserts omit it.
 
-**Câu hỏi:** Điều gì xảy ra và trình tự nên thay ra sao?
+**Question:** What happens and how should the sequence change?
 
-**Gợi ý:** INSERT của v1 có thể lỗi. Expand nullable hoặc default có semantics phù hợp; deploy writer mới, backfill, verify, enforce constraint ở bước sau.
+**Hint:** v1 `INSERT`s fail. Expand nullable or with semantically valid defaults; deploy new writers, backfill, verify, and enforce the constraint afterward.
 
-### Bài 4 — Event thêm enum status
+### Exercise 4 — Adding an enum status to events
 
-Payments phát PaymentStatus mới REVIEW_REQUIRED. Consumer v1 chỉ có switch trên PENDING, SUCCEEDED, FAILED và throw khi gặp giá trị lạ.
+Payments emits a new `PaymentStatus` value `REVIEW_REQUIRED`. Consumer v1 switches over `PENDING`, `SUCCEEDED`, `FAILED` and throws on unknown values.
 
-**Câu hỏi:** Thêm enum value có phải luôn tương thích?
+**Question:** Is adding an enum value always compatible?
 
-**Gợi ý:** Không. Cần contract về enum extensibility hoặc rollout consumer hỗ trợ trước khi producer phát value mới.
+**Hint:** No. Contracts must declare enum extensibility or consumers must roll out support before producers emit the new value.
 
-### Bài 5 — Backfill đè lên dữ liệu mới
+### Exercise 5 — Backfill overwriting new edits
 
-Một worker đọc profile vào 10:00, user sửa lúc 10:01, worker UPDATE lúc 10:02.
+A worker reads a profile at 10:00, the user edits it at 10:01, and the worker runs `UPDATE` at 10:02.
 
-**Câu hỏi:** Ngăn mất dữ liệu bằng cách nào?
+**Question:** How do you prevent losing the edit?
 
-**Gợi ý:** Optimistic locking/version, conditional UPDATE, checkpoint và retry có kiểm soát.
+**Hint:** Optimistic locking/versions, conditional `UPDATE`s, checkpoints, and controlled retries.
 
-### Bài 6 — Cần rollback code
+### Exercise 6 — Code rollback needed
 
-Customer v2 gặp lỗi nên phải rollback về v1, nhưng migration đã DROP customer_name.
+Customer v2 hits a bug and must roll back to v1, yet the migration already ran `DROP COLUMN customer_name`.
 
-**Câu hỏi:** Vì sao rollback khó và thiết kế nào nên dùng?
+**Question:** Why is rollback hard and what design prevents this?
 
-**Gợi ý:** V1 không còn cột cần đọc. Giữ schema expanded trong rollback window; contract/drop cột ở release muộn hơn.
+**Hint:** v1 lacks the column it reads. Retain the expanded schema throughout the rollback window; drop legacy columns in a later release.
 
-### Bài 7 — Thêm field vào API
+### Exercise 7 — Adding an API field
 
-Producer thêm field locale. Một consumer Java dùng Jackson strict unknown-property mode và bắt đầu throw.
+A producer adds a `locale` field. A Java consumer using Jackson strict unknown-property mode begins throwing errors.
 
-**Câu hỏi:** Vì sao “additive” vẫn có thể phá consumer?
+**Question:** Why can an "additive" change still break consumers?
 
-**Gợi ý:** Parser và behavior thực tế quyết định. Cần provider contract tests hoặc policy ignore unknown fields được thống nhất.
+**Hint:** Real consumer parsers and behaviors dictate compatibility. Maintain provider contract tests or agreed policies to ignore unknown fields.
 
-### Bài 8 — CDC làm lộ database
+### Exercise 8 — CDC exposing the database
 
-Analytics subscribe raw CDC của bảng customers và dựa vào tên cột customer_name. Customer muốn rename column.
+Analytics subscribes to raw CDC on `customers` and relies on `customer_name`. Customer wants to rename the column.
 
-**Câu hỏi:** Dùng CDC có giúp tách coupling chưa?
+**Question:** Did using CDC eliminate coupling?
 
-**Gợi ý:** Chưa, vì raw table CDC làm lộ schema nội bộ. Cần mapping sang integration event hoặc data product có contract và version.
+**Hint:** No, because raw table CDC exposes internal schemas. Map changes into contracted, versioned integration events or data products.
 
-## 31. Kết luận
+## 31. Conclusion
 
-**Quyền sở hữu dữ liệu** là nền tảng cho khả năng tiến hóa schema độc lập trong Microservices. Nếu một service thực sự sở hữu database/schema nội bộ và các service khác chỉ tiêu thụ **API hoặc event contract ổn định**, thay đổi bảng/cột không buộc mọi service phải phát hành cùng thời điểm.
+**Data ownership** is the foundation of independent schema evolution in Microservices. When a service truly owns its internal database/schema and other services consume only **stable API or event contracts**, table and column changes never force teams to deploy together.
 
-Đối với những thay đổi phá tương thích, chiến lược **expand → migrate → contract** cho phép code cũ và code mới cùng hoạt động trong một cửa sổ chuyển tiếp: thêm cấu trúc mới trước, chuyển read/write và backfill có kiểm soát, cuối cùng mới xóa cấu trúc cũ. Cần kết hợp với **contract tests, event schema governance, idempotent backfill, monitoring và rollback plan**.
+For potentially breaking changes, **expand → migrate → contract** lets old and new code operate side by side across a transition window: add new structures first, migrate reads/writes and backfill in controlled batches, and drop legacy structures last. Combine this with **contract tests, event schema governance, idempotent backfills, monitoring, and rollback plans**.
 
-Nguyên tắc thực hành: **dịch vụ sở hữu dữ liệu được quyền thay đổi cách lưu trữ, miễn nó giữ lời hứa với các consumer trong khoảng tương thích đã công bố; hãy thay đổi hợp đồng theo từng bước có thể triển khai độc lập, không dùng một đợt phát hành đồng loạt để che giấu coupling.**
+Practical rule: **a data-owning service may reshape its storage freely as long as it keeps its contract promises within the published compatibility window; evolve contracts in independently deployable steps rather than hiding coupling behind synchronized releases.**

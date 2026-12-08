@@ -1,52 +1,52 @@
-# Kiểm thử lời gọi nội bộ, đường gọi trực tiếp và mã không được dệt trong AOP
+# Testing Self-Invocation, Direct Calls, and Unwoven Code in AOP
 
-## 1. Mục tiêu: kiểm chứng advice thật sự có mặt trên đường chạy
+## 1. Goal: verifying advice is genuinely present on the execution path
 
-Trong **Aspect-Oriented Programming (AOP)**, *pointcut* chọn tập *join point* còn *advice* thực hiện hành vi cắt ngang như logging, tracing, đo lường, kiểm soát truy cập hoặc transaction. Tuy nhiên, **pointcut được khai báo không có nghĩa advice chắc chắn chạy**: đường gọi thực tế có thể không đi qua proxy, bytecode chứa join point chưa được dệt, hoặc điều kiện pointcut không khớp.
+In **Aspect-Oriented Programming (AOP)**, a *pointcut* selects a set of *join points* while *advice* implements cross-cutting behavior such as logging, tracing, metrics, access control, or transactions. However, **a declared pointcut does not guarantee advice runs**: actual call paths may bypass proxies, bytecode containing join points may not be woven, or pointcut conditions may fail to match.
 
-Bài học tập trung vào ba đường dễ bị bỏ sót:
+This lesson focuses on three easily overlooked paths:
 
-1. **Lời gọi nội bộ (`self-invocation`):** một method của target gọi method khác của chính nó, ví dụ `this.inner()`.
-2. **Đường gọi trực tiếp (`direct call`):** caller giữ tham chiếu target gốc và gọi không qua proxy/wrapper mong muốn.
-3. **Mã không được dệt (`non-woven code`):** classfile hoặc vị trí gọi chưa được biến đổi bằng compile-time, post-compile hay load-time weaving.
+1. **Self-invocation:** one method on a target calls another method on itself, e.g., `this.inner()`.
+2. **Direct calls:** a caller holds a reference to the raw target and calls it without going through the expected proxy/wrapper.
+3. **Unwoven code:** classfiles or call sites were never transformed via compile-time, post-compile, or load-time weaving.
 
-Cần trả lời **ba câu hỏi độc lập** trước khi kết luận kiểm thử pass:
+**Three independent questions** must be answered before declaring tests green:
 
-- **Pointcut có chọn đúng join point không?** Kiểm tra `call` so với `execution`, chữ ký, overload, annotation, phạm vi package, điều kiện động.
-- **Cơ chế gắn advice có áp dụng tại đó không?** Với proxy, object thực tế có đi qua proxy không? Với bytecode weaving, phần thân method hoặc call site cần thiết đã được weave chưa?
-- **Hành vi runtime có đúng không?** Advice chạy 0, 1 hay nhiều lần; original method được gọi bao nhiêu lần; return, exception, side effect và ngữ cảnh có được bảo toàn?
+- **Does the pointcut select the right join points?** Check `call` vs `execution`, signatures, overloads, annotations, package scope, and dynamic conditions.
+- **Does the advice-attachment mechanism apply there?** With proxies, do actual calls pass through the proxy? With bytecode weaving, are the required method bodies or call sites woven?
+- **Is runtime behavior right?** Does advice run 0, 1, or multiple times; how many times is the original method called; are returns, exceptions, side effects, and contexts preserved?
 
-Đây là nội dung AOP cơ bản/nâng cao nói chung. Ví dụ bên dưới dùng **JDK dynamic proxy** và **AspectJ code-style** để phân biệt hai cơ chế, không coi quy tắc một cơ chế là quy tắc phổ quát cho tất cả AOP.
+This covers general foundational and advanced AOP. Examples below use **JDK dynamic proxy** and **code-style AspectJ** to contrast two mechanisms, without treating one mechanism's rules as universal across all AOP.
 
-## 2. Ba khái niệm: pointcut match, interception và hợp đồng runtime
+## 2. Three concepts: pointcut match, interception, and runtime contract
 
-Một lời gọi có thể được mô hình hóa:
+A call can be modeled as:
 
 ~~~text
 caller
-  -> đường gọi / call site
-  -> (proxy hoặc bytecode đã weave nếu có)
-  -> advice được chọn
-  -> thao tác nghiệp vụ
+  -> call path / call site
+  -> (proxy or woven bytecode if present)
+  -> selected advice
+  -> business operation
 ~~~
 
-**Pointcut match** nói một join point thỏa điều kiện chọn. **Interception** nói cơ chế AOP thật sự nằm trên đường thực thi. **Advice contract** nói advice được phép quan sát, short-circuit, retry, biến đổi lỗi hoặc quản lý tài nguyên thế nào.
+**Pointcut match** states whether a join point satisfies selection criteria. **Interception** states whether the AOP mechanism actually sits on the execution path. **Advice contract** states how advice may observe, short-circuit, retry, transform errors, or manage resources.
 
-Ví dụ một pointcut chọn mọi method tên `charge`, nhưng một job nền gọi trực tiếp implementation thay vì đi qua proxy. Logic charge vẫn có thể chạy, nhưng advice audit/authorization được áp tại proxy **không chạy**. Ngược lại, một class đã được weave nhưng không thuộc pointcut thì advice cũng không chạy. Tương tự, advice có thể chạy nhưng return sớm trước khi gọi nghiệp vụ; chỉ kiểm tra log “advice entered” vẫn chưa đủ.
+Suppose a pointcut selects all methods named `charge`, yet a background job calls the implementation directly instead of via proxy. Charge logic still runs, yet audit/authorization advice attached to the proxy **never runs**. Conversely, a class may be woven yet outside the pointcut, so advice still does not run. Likewise, advice may run yet return early before invoking business logic; checking only a log saying "advice entered" is insufficient.
 
-Đối với chính sách bắt buộc như quyền truy cập hoặc audit, **thiếu advice có thể là lỗi an toàn** chứ không chỉ mất telemetry. Bài kiểm thử phải chứng minh mọi entrypoint tới tài nguyên nhạy cảm đều có cơ chế cưỡng chế phù hợp, có thể gồm kiểm soát bổ sung tại data/resource boundary.
+For mandatory policies like access control or audit, **missing advice can be a security vulnerability**, not merely lost telemetry. Tests must prove every entry point to sensitive resources has proper enforcement, potentially including checks at data/resource boundaries.
 
-## 3. Proxy và lời gọi nội bộ
+## 3. Proxies and self-invocation
 
-### 3.1 Proxy chặn lời gọi nào?
+### 3.1 Which calls does a proxy intercept?
 
-Một proxy là đối tượng trung gian:
+A proxy acts as an intermediary object:
 
 ~~~text
 Client -> ServiceProxy -> advice -> ServiceTarget.outer()
 ~~~
 
-Giả sử `ServiceTarget.outer()` gọi:
+Suppose `ServiceTarget.outer()` calls:
 
 ~~~java
 String outer(String value) {
@@ -54,36 +54,36 @@ String outer(String value) {
 }
 ~~~
 
-Nếu đây là cơ chế **JDK dynamic proxy** chuyển tiếp method interface sang target, `inner(value)` được gọi trên `this` chính là target, **không tự quay lại invocation handler của proxy**.
+With a **JDK dynamic proxy** delegating interface methods to a target, `inner(value)` called on `this` invokes the target itself, **without looping back through the proxy's invocation handler**.
 
 ~~~text
 Client
   -> Proxy.outer()       [advice: outer]
        -> Target.outer()
-            -> this.inner()  [gọi trực tiếp Target.inner]
+            -> this.inner()  [calls Target.inner directly]
 ~~~
 
-Lời gọi `Proxy.inner()` từ caller bên ngoài có thể bị advice chặn, nhưng `Target.outer() -> this.inner()` không tạo thêm một interception của proxy. Đây là đặc điểm đường tham chiếu, không phải do tên `inner`.
+Calling `Proxy.inner()` from an external caller is intercepted by advice, whereas `Target.outer() -> this.inner()` does not trigger another proxy interception. This is a property of reference indirection, not the method name `inner`.
 
-### 3.2 Khi direct call bỏ qua proxy
+### 3.2 When direct calls bypass the proxy
 
-Nếu caller giữ cả hai object:
+If a caller holds both references:
 
 ~~~java
 Service proxy = createProxy(target);
-proxy.operation();    // có thể đi qua advice
-target.operation();   // không qua proxy
+proxy.operation();    // may pass through advice
+target.operation();   // bypasses proxy
 ~~~
 
-Đây là mã minh họa, không độc lập. Tương tự, `new ServiceImpl()` tạo đối tượng chưa được bọc; lời gọi trên nó không chịu advice của proxy. Việc một class *có thể* được proxy không có nghĩa mọi instance và mọi đường gọi đã được proxy.
+This is illustrative, non-standalone code. Likewise, `new ServiceImpl()` creates an unwrapped instance; calls on it skip proxy advice. That a class *can* be proxied does not mean every instance and every call path is proxied.
 
-**Lưu ý giới hạn:** Các kỹ thuật proxy hoặc weaving khác có thể hỗ trợ bề mặt interception khác nhau. Không phát biểu “mọi self-invocation đều bỏ qua AOP”; điều đúng ở đây là **lời gọi nội bộ trên target bỏ qua handler của JDK dynamic proxy**.
+**Boundary note:** Other proxy or weaving techniques support different interception surfaces. Never state "all self-invocation bypasses AOP"; the accurate statement here is **internal calls on the target bypass JDK dynamic proxy handlers**.
 
-## 4. Ví dụ Java 17+ chạy độc lập: ba đường gọi
+## 4. Standalone Java 17+ example: three call paths
 
-Ví dụ sau tự dựng JDK dynamic proxy, lưu các method **thật sự đi qua handler** và so sánh với việc gọi trực tiếp. Không cần dependency ngoài JDK.
+The following example builds a JDK dynamic proxy, logs methods **that actually pass through the handler**, and compares against direct calls. No dependencies beyond the JDK are needed.
 
-**Tệp `ProxyPathTest.java`:**
+**File `ProxyPathTest.java`:**
 
 ~~~java
 import java.lang.reflect.InvocationHandler;
@@ -173,14 +173,14 @@ public class ProxyPathTest {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac ProxyPathTest.java
 java ProxyPathTest
 ~~~
 
-**Stdout xác định:**
+**Deterministic stdout:**
 
 ~~~text
 through-proxy=outer(inner(A))
@@ -193,48 +193,48 @@ unwrapped=outer(inner(D))
 observed=[outer, inner]
 ~~~
 
-**Giải thích từng lần:**
+**Line-by-line explanation:**
 
-- `proxy.outer("A")` đi qua handler nên ghi `outer`. `ServiceImpl.outer()` gọi `this.inner()` trực tiếp trên target, vì thế handler **không** ghi một lần `inner` cho lời gọi nội bộ.
-- `proxy.inner("B")` được caller gọi trực tiếp **trên proxy**, nên ghi thêm `inner`.
-- `target.inner("C")` gọi đối tượng gốc, không làm thay đổi danh sách lần interception.
-- `unwrapped.outer("D")` không qua proxy từ đầu; bản thân `outer` và `inner` đều không được handler trên ghi nhận.
-- Kiểm tra `List.of("outer", "inner")` chứng minh **số lần và thứ tự advice** mong đợi, không chỉ kết quả nghiệp vụ.
+- `proxy.outer("A")` passes through the handler and records `outer`. `ServiceImpl.outer()` calls `this.inner()` directly on the target, so the handler **does not** record `inner` for the internal call.
+- `proxy.inner("B")` is invoked by the caller directly **on the proxy**, so it adds `inner`.
+- `target.inner("C")` calls the raw object without changing the recorded interception list.
+- `unwrapped.outer("D")` never passes through a proxy; neither `outer` nor `inner` is recorded by the handler above.
+- Checking `List.of("outer", "inner")` proves **expected advice count and order**, not just business return values.
 
-Mã dùng một `ArrayList` trong thử nghiệm tuần tự. Nếu nhiều thread cùng gọi proxy, recorder cần cơ chế đồng bộ an toàn và phải đợi tất cả lần chạy hoàn tất trước khi đọc kết quả.
+The code uses an `ArrayList` in a sequential test. If multiple threads call the proxy concurrently, the recorder needs thread-safe synchronization and must wait for all runs to finish before reading results.
 
-## 5. Bytecode weaving khác proxy: phân biệt `call` và `execution`
+## 5. Bytecode weaving differs from proxies: `call` vs `execution`
 
-Ở AspectJ, weaving biến đổi bytecode tại join point phù hợp. Hai loại quan trọng:
+In AspectJ, weaving transforms bytecode at matching join points. Two key kinds:
 
-- **`execution(void Worker.inner())`:** chọn lúc vào *thân phương thức* `Worker.inner()`. Muốn advice tại execution chạy, classfile chứa method `Worker.inner` phải được weave đúng.
-- **`call(void Worker.inner())`:** chọn tại *vị trí gọi* `worker.inner()`. Muốn advice tại call chạy, bytecode chứa **call site** phải được weave.
+- **`execution(void Worker.inner())`:** selects entry into the *method body* of `Worker.inner()`. For execution advice to run, the classfile containing `Worker.inner` must be properly woven.
+- **`call(void Worker.inner())`:** selects the *call site* `worker.inner()`. For call advice to run, bytecode containing the **call site** must be woven.
 
-Đây là khác biệt quyết định khi kiểm thử mã không được dệt.
+This distinction is decisive when testing unwoven code.
 
-| Tình huống | `execution` advice của target | `call` advice tại caller |
+| Scenario | Target's `execution` advice | Caller's `call` advice |
 | --- | --- | --- |
-| Caller woven, target woven, pointcut match | Có thể chạy | Có thể chạy |
-| Caller **không** woven, target woven | Vẫn có thể chạy | Không chạy tại call site chưa woven |
-| Caller woven, target **không** woven | Không chạy ở method execution chưa woven | Vẫn có thể chạy tại call site woven |
-| Caller và target đều chưa woven | Không có advice do weaving ở hai vị trí | Không có advice tại call site |
-| Pointcut không match | Không chạy dù target woven | Không chạy dù caller woven |
+| Caller woven, target woven, pointcut matches | May run | May run |
+| Caller **unwoven**, target woven | Can still run | Does not run at unwoven call site |
+| Caller woven, target **unwoven** | Does not run on unwoven method execution | Can still run at woven call site |
+| Both caller and target unwoven | No advice from weaving at either location | No advice at call site |
+| Pointcut does not match | Does not run even if target woven | Does not run even if caller woven |
 
-“Có thể” còn phụ thuộc điều kiện pointcut/runtime và phạm vi weaving. **Target chưa weave không đồng nghĩa mọi `call` advice đều mất**, và **caller chưa weave không đồng nghĩa `execution` advice của target woven bị bỏ qua**.
+"May" depends on dynamic pointcut/runtime conditions and weaving scope. **An unwoven target does not mean all `call` advice disappears**, and **an unwoven caller does not mean `execution` advice on a woven target is skipped**.
 
-### Self-invocation với execution đã weave
+### Self-invocation with woven execution
 
-Nếu `outer()` gọi `this.inner()`, nhưng thân `inner()` đã được weave bằng một `execution` advice, thì khi JVM thực thi `inner()`, advice **vẫn có thể chạy** dù đây là lời gọi nội bộ. Vì vậy không lấy kết luận của proxy thuần áp thẳng sang AspectJ weaving.
+If `outer()` calls `this.inner()`, and `inner()`'s body is woven with an `execution` advice, then when the JVM executes `inner()`, the advice **can still run** despite being an internal call. Never transfer pure proxy conclusions blindly to AspectJ weaving.
 
-### Self-invocation với call đã weave
+### Self-invocation with woven call
 
-Một lời gọi `this.inner()` bên trong `outer()` cũng có một call site. Nếu bytecode chứa call site ấy được weave và pointcut match, `call` advice có thể chạy; nếu call site không weave thì không. Điều kiện quan trọng là **vị trí lệnh gọi**, không chỉ vị trí implementation.
+A `this.inner()` statement inside `outer()` also has a call site. If bytecode containing that call site is woven and the pointcut matches, `call` advice can run; if the call site is unwoven, it will not. What matters is the **location of the call instruction**, not just the implementation's location.
 
-## 6. Ví dụ AspectJ: lời gọi nội bộ vẫn kích hoạt execution advice
+## 6. AspectJ example: self-invocation still triggers execution advice
 
-Ví dụ này gồm một tệp Java và một tệp AspectJ code-style. Tác vụ `outer` gọi `inner` trong cùng một object; aspect chọn **method execution** của `inner`.
+This example consists of one Java file and one code-style AspectJ file. `outer` calls `inner` on the same object; the aspect selects **method execution** of `inner`.
 
-**Tệp `WovenSelfCallDemo.java`:**
+**File `WovenSelfCallDemo.java`:**
 
 ~~~java
 public class WovenSelfCallDemo {
@@ -255,7 +255,7 @@ class Worker {
 }
 ~~~
 
-**Tệp `WovenSelfCallAspect.aj`:**
+**File `WovenSelfCallAspect.aj`:**
 
 ~~~java
 public aspect WovenSelfCallAspect {
@@ -265,7 +265,7 @@ public aspect WovenSelfCallAspect {
 }
 ~~~
 
-Sử dụng JDK 17 và AspectJ compiler `ajc` tương thích Java 17, cùng `aspectjrt.jar`. Hai tệp nằm trong cùng một thư mục:
+Use JDK 17 and a Java 17-compatible AspectJ `ajc` compiler with `aspectjrt.jar`. Place both files in the same directory:
 
 ~~~bash
 mkdir -p out
@@ -273,20 +273,20 @@ ajc -17 -d out WovenSelfCallDemo.java WovenSelfCallAspect.aj
 java -cp "out:aspectjrt.jar" WovenSelfCallDemo
 ~~~
 
-Nếu môi trường chưa đưa runtime vào classpath khi compile, thêm `-classpath aspectjrt.jar` vào lệnh `ajc` theo toolchain đang dùng. Trên Windows, dấu phân tách classpath dùng `;` thay `:`.
+If your environment does not include runtime on the compile classpath automatically, add `-classpath aspectjrt.jar` to `ajc` per your toolchain. On Windows, use `;` instead of `:` as the classpath separator.
 
-**Stdout khi weave thành công:**
+**Stdout when weaving succeeds:**
 
 ~~~text
 advice inner
 body inner
 ~~~
 
-Lệnh gọi `worker.outer()` đi vào `inner()` qua lời gọi nội bộ, nhưng vì **body `Worker.inner` đã weave** nên advice xuất hiện trước thông điệp nghiệp vụ.
+`worker.outer()` enters `inner()` via self-invocation, yet because **`Worker.inner`'s body was woven**, the advice prints before the business message.
 
-### Đối chứng với bản classfile không được weave
+### Control experiment with unwoven classfiles
 
-Biên dịch **chỉ tệp Java thường** vào thư mục khác:
+Compile **only the plain Java file** into a separate directory:
 
 ~~~bash
 mkdir -p plain
@@ -294,232 +294,232 @@ javac -d plain WovenSelfCallDemo.java
 java -cp plain WovenSelfCallDemo
 ~~~
 
-**Stdout của bản plain:**
+**Plain build stdout:**
 
 ~~~text
 body inner
 ~~~
 
-Kết quả nghiệp vụ giống nhau nhưng advice không hiện diện. Hai bản build riêng giúp tránh nhầm classfile stale: không nên compile `javac` đè lên cùng output đã weave rồi khẳng định đó là kiểm thử đối chứng hợp lệ.
+Business output is identical while advice is absent. Separate build directories prevent stale classfile confusion: never compile with `javac` into the same woven output folder and treat it as a valid control check.
 
-**Phân biệt công cụ:** `.aj` với cú pháp `aspect` không biên dịch bằng `javac` thuần. Ví dụ Java 17 ở phần 4 chạy bằng JDK đơn thuần, còn ví dụ này cần **trình biên dịch và runtime AspectJ**. Nếu build có lỗi hoặc classpath không đúng, không được giả định chương trình đã weave.
+**Tooling distinction:** `.aj` files using `aspect` syntax do not compile with plain `javac`. The Java 17 example in section 4 runs with the JDK alone, whereas this example requires **the AspectJ compiler and runtime**. If builds fail or classpaths are wrong, never assume the program is woven.
 
-## 7. Lập kế hoạch test theo ba tầng
+## 7. Planning tests in three layers
 
-### Tầng 1: pointcut coverage
+### Layer 1: pointcut coverage
 
-Ghi danh mục các operation:
+Inventory operations:
 
-| Operation / entrypoint | Advice bắt buộc? | Join point muốn kiểm tra | Điều cần loại trừ |
+| Operation / entrypoint | Mandatory advice? | Join point to verify | What to exclude |
 | --- | --- | --- | --- |
-| Lệnh ghi dữ liệu | Authorization và audit | Method execution tại boundary được bảo vệ | Helper thuần túy |
-| Lệnh đọc dữ liệu nhạy cảm | Authorization | Boundary/resource access | Endpoint công khai đã khai báo |
-| Call tới resource bên ngoài | Metrics/circuit breaker theo thiết kế | Call site hoặc execution cụ thể | Client nội bộ ngoài phạm vi |
-| Job nền thay đổi dữ liệu | Policy bắt buộc | Entry job và đường dữ liệu | Không bỏ sót vì không qua API |
-| Metrics/exporter code | Thường loại trừ | Không để tự instrument đệ quy | Tránh recursion |
+| Data write command | Authorization and audit | Method execution at protected boundary | Pure helpers |
+| Sensitive data read | Authorization | Boundary/resource access | Declared public endpoints |
+| External resource call | Metrics/circuit breaker by design | Specific call site or execution | Out-of-scope internal clients |
+| Data-mutating background job | Mandatory policy | Job entry and data paths | Must not slip through by skipping API |
+| Metrics/exporter code | Usually excluded | Prevent recursive self-instrumentation | Avoid recursion |
 
-Từ danh mục này tính:
-- **False negative:** điểm *phải* có advice nhưng không match/chưa được intercept.
-- **False positive:** điểm *không nên* có advice nhưng bị áp dụng, gây overhead hoặc thay đổi semantics.
+From this inventory compute:
+- **False negative:** point *requiring* advice that fails to match/intercept.
+- **False positive:** point *forbidding* advice that gets intercepted, adding overhead or altering semantics.
 
-Đừng dùng tiền tố tên method làm bằng chứng quyền. Quy tắc truy cập phải dựa vào principal đã xác thực, action, resource và context thật; pointcut chỉ là phương tiện gắn policy.
+Never use method name prefixes as proof of permission. Access rules must rely on authenticated principals, actions, resources, and real context; pointcuts are merely the attachment vehicle.
 
-### Tầng 2: wiring và weaving
+### Layer 2: wiring and weaving
 
-Với proxy cần xác minh:
+For proxies, verify:
 
-- Entry point nhận **proxy hay target**? Có object nào tạo thẳng bằng `new`?
-- Handler chặn đúng method interface/chữ ký không?
-- Có đường self-invocation, callback hoặc job dùng target gốc không?
-- Có nhiều proxy lồng nhau gây chạy advice nhiều lần không?
+- Do entry points receive **proxy or target**? Is anything instantiated directly with `new`?
+- Does the handler intercept the right interface methods/signatures?
+- Do self-invocations, callbacks, or jobs hold raw target references?
+- Do nested proxies cause advice to run multiple times?
 
-Với bytecode weaving cần xác minh:
+For bytecode weaving, verify:
 
-- Classfile nào thực sự được weave; class chứa call site hay method execution?
-- Build dùng compile-time, binary/post-compile hay load-time weaving?
-- Include/exclude package/module/jar và điều kiện runtime có đúng không?
-- Bytecode chạy thật có đến từ build output đã weave, hay build cache/Classpath chứa bản plain?
-- Load-time transformer có hoạt động **trước** khi class đích được định nghĩa không?
-- Classloader, module access, compiler và runtime có tương thích không?
+- Which classfiles are actually woven; classes with call sites or method executions?
+- Does the build use compile-time, binary/post-compile, or load-time weaving?
+- Are package/module/jar includes/excludes and runtime conditions right?
+- Does runtime bytecode come from the woven build output, or do build caches/classpaths serve plain classes?
+- Does the load-time transformer activate **before** target classes are defined?
+- Are classloaders, module access, compiler, and runtime compatible?
 
-### Tầng 3: runtime behavior
+### Layer 3: runtime behavior
 
-Ở mỗi test cần xác nhận:
+In each test, verify:
 
-- Advice thực thi **đúng số lần** (0/1/n theo hợp đồng).
-- Original method được gọi đúng số lần; không tự thêm side effect.
-- Return value và exception gốc được giữ nguyên nếu advice thuần quan sát.
-- Advice được phép chặn truy cập thì business method không chạy khi bị deny.
-- Khi lỗi, timeout, cancellation, resource được giải phóng đúng theo vòng đời.
-- Thứ tự nhiều advice phù hợp hợp đồng: authorization, transaction, retry, audit, metrics có thể cho hành vi khác khi đổi order.
+- Advice runs **the exact expected number of times** (0/1/n per contract).
+- Original method runs the exact number of times without duplicated side effects.
+- Original return values and exceptions are preserved if advice is observation-only.
+- When access-control advice denies, business methods execute zero times.
+- On errors, timeouts, and cancellations, resources are released properly per lifecycle.
+- Multi-aspect ordering matches contract: authorization, transaction, retry, audit, and metrics behave differently if reordered.
 
-Có metadata đúng hoặc class proxy đúng kiểu **chưa đủ** nếu test không quan sát được hành vi.
+Having right metadata or the right proxy class type is **not enough** if tests do not observe actual runtime behavior.
 
-## 8. Ma trận test cho đường gọi nội bộ và direct call
+## 8. Test matrix for self-invocation and direct calls
 
-| Trường hợp | Cách gọi | Kỳ vọng trong JDK proxy minh họa |
+| Case | How it is called | Expectation in illustrative JDK proxy |
 | --- | --- | --- |
-| Qua proxy | `proxy.inner("X")` | Handler ghi `inner` |
-| Proxy tới outer | `proxy.outer("X")` | Handler ghi `outer` |
-| Self-invocation | `outer -> this.inner` trong target | Không có interception **thêm** của `inner` trong handler |
-| Direct target | `target.inner("X")` | Không có interception |
-| Object chưa bọc | `new ServiceImpl().inner("X")` | Không có interception |
-| Method ngoài interface | Caller trực tiếp gọi method chỉ có ở target | JDK proxy không tự cung cấp method đó |
-| Reflection trên proxy | `Method.invoke(proxy, ...)` với interface method phù hợp | Có thể đi qua handler |
-| Reflection trên target | `Method.invoke(target, ...)` | Bỏ qua handler proxy |
-| Target ném exception | Proxy gọi target | Handler chuyển tiếp đúng lỗi gốc |
-| Nhiều thread | Nhiều caller cùng proxy | Count đúng và state thread-safe nếu cần |
-| Callback dùng target | Task giữ target gốc | Không bị handler proxy chặn |
-| Callback dùng proxy | Task giữ proxy | Có thể bị handler chặn khi gọi method interface |
+| Through proxy | `proxy.inner("X")` | Handler records `inner` |
+| Proxy to outer | `proxy.outer("X")` | Handler records `outer` |
+| Self-invocation | `outer -> this.inner` on target | No **extra** `inner` interception in handler |
+| Direct target | `target.inner("X")` | No interception |
+| Unwrapped object | `new ServiceImpl().inner("X")` | No interception |
+| Non-interface method | Caller calls method present only on target | JDK proxy does not expose that method |
+| Reflection on proxy | `Method.invoke(proxy, ...)` for matching interface method | Can pass through handler |
+| Reflection on target | `Method.invoke(target, ...)` | Bypasses proxy handler |
+| Target throws exception | Proxy calls target | Handler forwards exact original error |
+| Multiple threads | Multiple callers sharing proxy | Accurate counts and thread-safe state if needed |
+| Callback holding target | Task holds raw target | Not intercepted by proxy handler |
+| Callback holding proxy | Task holds proxy | Can be intercepted when calling interface methods |
 
-**Reflection không tự động có nghĩa bypass.** Điều quyết định là receiver thực của lời gọi và join point/cơ chế sử dụng. Với execution advice đã weave, reflection gọi vào target woven vẫn có thể kích hoạt advice ở execution.
+**Reflection does not automatically mean bypass.** What decides is the actual receiver of the call and the join point/mechanism used. With woven execution advice, reflection calling a woven target can still trigger execution advice.
 
-Khi một test kiểm tra “direct call không có advice”, đó là mô tả bề mặt proxy. **Không được dùng test ấy làm bằng chứng mọi direct call đều an toàn** nếu policy yêu cầu mọi thao tác ghi nhạy cảm phải được kiểm soát; kiến trúc phải đóng đường bypass hoặc có kiểm soát bổ sung.
+When a test verifies "direct calls have no advice", that describes the proxy boundary. **Never use that test as proof that direct calls are safe** if policy requires every sensitive write to be guarded; the architecture must close bypass paths or enforce checks deeper.
 
-## 9. Kiểm thử mã không được dệt và chẩn đoán build
+## 9. Testing unwoven code and diagnosing builds
 
-### 9.1 Compile-time, binary và load-time weaving
+### 9.1 Compile-time, binary, and load-time weaving
 
-- **Compile-time weaving:** compiler xử lý source/aspect và tạo bytecode đã chứa advice.
-- **Binary/post-compile weaving:** mã đã biên dịch được weave tiếp ở một bước build.
-- **Load-time weaving:** bytecode được biến đổi khi class được nạp theo cấu hình loader/agent.
+- **Compile-time weaving:** compiler processes source/aspects and emits bytecode already containing advice.
+- **Binary/post-compile weaving:** already-compiled code is woven in a subsequent build step.
+- **Load-time weaving:** bytecode is transformed at class-load time per loader/agent configuration.
 
-Một class được viết trong cùng project với aspect **không chứng minh đã weave**. Điều cần kiểm tra là bytecode mà JVM thật sự nạp.
+A class written in the same project as an aspect **is not proof of weaving**. Verify the actual bytecode loaded by the JVM.
 
-### 9.2 Nguyên nhân phổ biến gây thiếu weaving
+### 9.2 Common causes of missing weaving
 
-1. Một module được build bằng `javac` rồi đưa vào runtime mà không qua weaver.
-2. Dependency JAR nằm ngoài phạm vi include, `inpath` hoặc loader phù hợp.
-3. Refactor đổi tên package, method hoặc annotation khiến pointcut không còn match.
-4. Load-time weaver khởi động **sau** thời điểm class đích đã được nạp.
-5. Classloader khác không tham gia cùng cấu hình biến đổi.
-6. Build cache chứa classfile cũ; classpath ưu tiên bản plain trước bản woven.
-7. Bytecode version/JDK/compiler/runtime không tương thích.
-8. Aspect không được đưa vào build hoặc không được đăng ký với runtime đúng cách.
+1. A module compiled with `javac` enters runtime without passing through the weaver.
+2. Dependency JAR falls outside includes, `inpath`, or target classloaders.
+3. Refactoring renames packages, methods, or annotations so pointcuts stop matching.
+4. Load-time weaver initializes **after** target classes were already loaded.
+5. Another classloader does not participate in the same transformation setup.
+6. Build cache serves stale classfiles; classpath prioritizes plain classes ahead of woven classes.
+7. Incompatible bytecode version/JDK/compiler/runtime.
+8. Aspect omitted from the build or improperly registered at runtime.
 
-### 9.3 Các bằng chứng nên thu thập
+### 9.3 Evidence to collect
 
-- Danh sách điểm weave/match do compiler/weaver cung cấp khi có hỗ trợ.
-- Thông tin đường classpath, version JDK/compiler/weaver và checksum artifact được chạy.
-- Một probe advice tại join point bắt buộc, xác nhận nó chạy trong **tích hợp thật**.
-- Một negative test ở điểm excluded, xác nhận advice không chạy.
-- Diff số join point trước/sau refactor.
-- Phép đối chứng hai output directory woven/plain như trong ví dụ.
+- Lists of woven/matched join points from the compiler/weaver when supported.
+- Classpath entries, JDK/compiler/weaver versions, and checksums of executed artifacts.
+- An advice probe at mandatory join points proving execution in **real integration**.
+- A negative test at excluded points proving advice stays off.
+- Diffs of join point counts before/after refactoring.
+- Control comparisons between separate woven and plain output directories as shown earlier.
 
-Đừng trộn hai bản build trong một thư mục, và đừng chỉ nhìn sự hiện diện của `.aj` hoặc annotation trong source để kết luận bytecode có advice.
+Never mix two builds in one directory, and never look solely at `.aj` files or source annotations to conclude bytecode contains advice.
 
-## 10. Async, callback, thread và nguồn sự kiện
+## 10. Async, callbacks, threads, and event sources
 
-Một phương thức có thể trả `CompletionStage` hoặc `Future` rất nhanh rồi thực thi ở executor. Around advice bao quanh **lời gọi tạo stage** có thể kết thúc trước công việc thật. Bài test cần phân biệt:
+A method may return `CompletionStage` or `Future` quickly and run work on an executor. Around advice wrapping the **stage-creating call** can finish before actual work runs. Tests must distinguish:
 
-- Advice có chạy ở method return stage không?
-- Task nền gọi method trên proxy hay target?
-- Context như danh tính xác thực, trace ID, deadline có được truyền sang thread khác đúng cách không?
-- Nếu mục tiêu đo **completion**, callback được gắn vào terminal outcome đúng một lần chưa?
-- Cancellation của future có đồng nghĩa công việc nền đã dừng hay chưa? Không tự giả định.
+- Does advice run when the method returns the stage?
+- Does the background task call methods on proxy or raw target?
+- Are contexts like authenticated identity, trace ID, and deadline propagated safely across threads?
+- When measuring **completion**, is the callback attached once to the terminal outcome?
+- Does cancelling the future mean background work stopped? Never assume so.
 
-Với một publisher sự kiện, lời gọi tạo publisher chưa chắc tạo subscription hoặc phát phần tử. Một publisher có thể có nhiều subscriber, nhiều `onNext` và tín hiệu `onError`, `onComplete` hoặc `cancel`. Cần xác định đang kiểm thử lời gọi tạo publisher, từng subscription, hay vòng đời stream. Advice đo/ghi log không được tự subscribe thêm, thay đổi `request(n)` hoặc tạo queue vô hạn làm hỏng backpressure.
+For event publishers, creating a publisher rarely creates subscriptions or emits items yet. A publisher can have multiple subscribers, multiple `onNext` calls, and `onError`, `onComplete`, or `cancel` signals. Clarify whether tests check publisher creation, each subscription, or stream lifecycle. Observing/logging advice must never add extra subscriptions, alter `request(n)`, or buffer unboundedly and break backpressure.
 
-Nếu một callback chạy sau khi outer method trả về, cấu trúc call stack và control-flow pointcut của lời gọi ban đầu có thể không còn. Không coi `ThreadLocal` tự động lan qua executor.
+When a callback runs after the outer method returned, the original call stack and control-flow pointcut context may no longer exist. Never rely on `ThreadLocal` propagating automatically across executors.
 
-## 11. Kiểm tra advice chạy nhưng sai thứ tự hoặc chạy lặp
+## 11. Checking advice that runs in wrong order or duplicates
 
-Một test chỉ kiểm tra có log `before` vẫn chưa chứng minh advice đúng. Ví dụ:
+A test checking only for a `before` log line still does not prove advice is correct. Example:
 
 ~~~text
 Metrics(Retry(Transaction(Operation)))
 ~~~
 
-Khi metrics nằm ngoài retry, một request logic có thể được đo một lần bao gồm mọi attempt. Nếu metrics nằm trong retry:
+With metrics outside retry, one logical request is measured once across all attempts. With metrics inside retry:
 
 ~~~text
 Retry(Metrics(Transaction(Operation)))
 ~~~
 
-nó có thể đếm từng attempt riêng. Điều tương tự xảy ra khi audit nằm trong hoặc ngoài cache/authorization: một nhánh short-circuit có thể ngăn các advice bên trong chạy.
+it counts each attempt separately. Similarly when audit sits inside or outside cache/authorization: a short-circuit branch can prevent inner advice from executing.
 
-Bài test cần mô tả **outer → inner**, số lần gọi gốc, số lần advice và hành vi success/deny/error. Cũng cần loại trừ code infrastructure khỏi pointcut để tránh advice gọi logger rồi logger lại bị advice, tạo đệ quy hoặc nhân đôi telemetry.
+Tests must verify **outer → inner**, original call counts, advice counts, and success/deny/error behavior. Exclude infrastructure code from pointcuts so advice calling a logger doesn't intercept the logger itself, causing recursion or double telemetry.
 
-Nếu một request qua API → service → repository, ba join point có thể đều được instrument; đó là ba interceptions, **không phải** ba request người dùng. Metrics phải đặt tên theo đơn vị thực.
+If a request travels API → service → repository, all three join points may be instrumented; that is three interceptions, **not** three user requests. Name metrics according to the true measurement unit.
 
-## 12. Mẫu kiểm thử âm tính và bất biến quan trọng
+## 12. Negative testing patterns and key invariants
 
-**Positive test:** một thao tác bắt buộc đi qua entrypoint production, advice được ghi nhận đúng lần, side effect phù hợp.
+**Positive test:** a mandatory operation enters through the production entry point; advice is recorded the expected number of times with proper side effects.
 
-**Negative test:** một thao tác không thuộc scope đi qua cùng entrypoint, advice không được ghi nhận.
+**Negative test:** an out-of-scope operation enters through the same entry point; zero advice is recorded.
 
-**Bypass test:** thử gọi trực tiếp target/đường nội bộ; nếu cơ chế cho phép bỏ qua policy bắt buộc, test phải phát hiện lỗ hổng kiến trúc thay vì coi bypass là ngoại lệ an toàn.
+**Bypass test:** attempt direct target/internal calls; if the mechanism allows bypassing mandatory policy, the test must flag an architectural gap rather than treating bypass as a safe exclusion.
 
-**Unwoven test:** chạy artifact plain đối chứng với woven; quan sát sự khác biệt đã dự kiến.
+**Unwoven test:** run plain artifact against woven control; observe the expected difference.
 
-Các bất biến tốt:
+Solid invariants:
 
-1. Khi bị authorization deny, số lần business method chạy là **0**, không chỉ “có exception”.
-2. Khi được allow và advice quan sát thuần túy, original method chạy **đúng một lần** và caller nhận giá trị/lỗi gốc.
-3. Mỗi join point được chọn nhận số lần advice theo hợp đồng, không thiếu/nhân đôi ngoài chủ ý.
-4. Khi thay đổi tên/package/overload, danh mục điểm bắt buộc vẫn được kiểm tra.
-5. Khi có exception, advice vẫn ghi nhận đúng outcome và không che lỗi nghiệp vụ.
-6. Khi async hoàn tất, resource/context được giải phóng và event được ghi một lần.
-7. Khi không weave hoặc không đi qua proxy, bài test chẩn đoán trạng thái đó và không báo thành công giả.
+1. On authorization deny, business method execution count is **0**, not just "an exception occurred".
+2. On allow with pure observation advice, the original method executes **exactly once** and callers receive exact original values/errors.
+3. Each selected join point triggers the contracted advice count without missing or unintended duplication.
+4. When renaming/moving packages/overloading, mandatory operation lists remain verified.
+5. On exceptions, advice still records accurate outcomes without masking business errors.
+6. On async completion, resources/contexts clean up and events record once.
+7. When unwoven or bypassing proxies, tests diagnose that condition instead of reporting false passes.
 
-## 13. Cách điều tra khi advice không xuất hiện
+## 13. How to investigate when advice does not appear
 
-Một trình tự ngắn giúp tìm đúng nguồn lỗi:
+A short sequence isolates the root cause:
 
-1. **Kiểm tra join point:** method thực tế là call hay execution? Tên, chữ ký, annotation, modifier và điều kiện động khớp không?
-2. **Kiểm tra receiver và đường gọi:** proxy hay target? Self-invocation? Callback giữ object nào?
-3. **Kiểm tra wiring:** đã khởi tạo proxy đúng nơi? Đường job/message consumer có đi qua nó không?
-4. **Kiểm tra weaving:** class chứa call site hoặc execution body có nằm trong build/loader đã weave không?
-5. **Kiểm tra artifact:** JVM chạy classfile nào, đúng output directory/classpath/classloader/version không?
-6. **Kiểm tra advice semantics:** advice bị pointcut condition loại ra, bị một advice ngoài short-circuit hoặc ném lỗi trước khi recorder chạy không?
-7. **Kiểm tra công cụ đo test:** recorder có bị reset, sampling, async flush hay race làm mất event không?
+1. **Check the join point:** is the real event call or execution? Do names, signatures, annotations, modifiers, and dynamic predicates match?
+2. **Check receiver and call path:** proxy or target? Self-invocation? Which object does the callback hold?
+3. **Check wiring:** was the proxy constructed at the right place? Do jobs/message consumers pass through it?
+4. **Check weaving:** is the class containing the call site or execution body inside the woven build/loader?
+5. **Check the artifact:** which classfiles is the JVM running—right output directory, classpath, classloader, version?
+6. **Check advice semantics:** was advice filtered out by a dynamic condition, short-circuited by outer advice, or throwing before the recorder ran?
+7. **Check test instrumentation:** was the recorder reset, sampled, buffered async, or losing events to a race?
 
-Nếu pointcut metadata trông đúng nhưng runtime không chạy, nghiêng về **interception/wiring/weaving**. Nếu advice có chạy mà business method không chạy như kỳ vọng, nghiêng về **contract/order**. Nếu business chạy mà chính sách bắt buộc không chạy, cần xử lý như một **đường bypass**.
+If pointcut metadata looks right yet nothing runs at runtime, suspect **interception/wiring/weaving**. If advice runs yet the business method behaves unexpectedly, suspect **contract/order**. If business runs while mandatory policy stays silent, treat it as a **bypass path**.
 
-## 14. Lưu ý về loại phương thức và annotation
+## 14. Notes on method kinds and annotations
 
-JDK dynamic proxy hoạt động qua **interface method** được khai báo. Nó không trực tiếp chặn constructor, private method, static method hoặc method riêng của implementation chỉ vì chúng tồn tại trên target.
+JDK dynamic proxies operate on declared **interface methods**. They do not directly intercept constructors, private methods, static methods, or implementation-only methods merely because they exist on the target.
 
-Bytecode weaving có thể hỗ trợ thêm các loại join point, nhưng cần xác minh kỹ thuật và include/exclude của công cụ cụ thể. `final`, generic bridge method, overload và default method còn có thể ảnh hưởng cách matcher tra chữ ký hoặc metadata.
+Bytecode weaving can support additional join point kinds, though you must verify capabilities and includes/excludes of your specific tool. `final`, generic bridge methods, overloads, and default methods also affect how matchers resolve signatures or metadata.
 
-Annotation trên interface method không nhất thiết xuất hiện trong reflection của implementation method theo cùng cách, và ngược lại. Bài test phải kiểm tra **Method thực tế mà handler/weaver nhìn thấy**, thay vì khẳng định một annotation được “kế thừa” theo suy đoán.
+Annotations on interface methods do not necessarily appear via reflection on implementation methods identically, and vice versa. Tests must check **the actual Method seen by the handler/weaver**, rather than assuming annotations are "inherited" by guesswork.
 
-Một phương thức `toString()` bị interceptor hoặc logger gọi có thể mang dữ liệu nhạy cảm; không vô tình instrument toàn bộ object method mà không có chính sách rõ.
+A `toString()` method invoked by an interceptor or logger may expose sensitive data; never accidentally instrument all Object methods without an explicit policy.
 
-## 15. Chiến lược test không làm mất tính ổn định
+## 15. Testing strategies that preserve reliability
 
-Để test nhanh và tin cậy:
+For fast, trustworthy tests:
 
-- Dùng **fake advice recorder** hoặc counter thay cho log mạng thật. Tái khởi tạo recorder giữa các test.
-- Với nhiều thread, dùng `CountDownLatch`, `Future` hoặc barrier để điều phối; không chỉ dựa vào `Thread.sleep()`.
-- Chỉ đọc counter sau khi các tác vụ liên quan kết thúc, hoặc dùng snapshot đồng bộ khi cần.
-- Tách riêng test business unit khỏi **integration test đi qua cơ chế AOP thật**.
-- Tách classfile output cho bản woven và plain, giữ thông tin compiler/weaver/runtime.
-- Viết test trường hợp **không match** cũng như **có match**.
-- Với aspect bắt buộc về bảo mật/audit, dùng coverage assertion trên danh mục operation thay vì chỉ smoke test một method.
-- Chạy regression sau thay đổi pointcut, tên package, chữ ký, cách tạo object, thứ tự advice hoặc đường async.
-- Đo overhead của probe/instrumentation trên hot path khi cần; recorder rất nặng có thể làm thay đổi p95/p99 và điều kiện race.
+- Use **fake advice recorders** or counters instead of real network logs. Reinitialize recorders between tests.
+- Under concurrency, coordinate with `CountDownLatch`, `Future`, or barriers; never rely purely on `Thread.sleep()`.
+- Read counters only after relevant tasks finish, or take synchronized snapshots when needed.
+- Keep business unit tests separate from **integration tests traversing the real AOP mechanism**.
+- Keep separate classfile output directories for woven and plain builds, tracking compiler/weaver/runtime versions.
+- Write tests for both **non-matching** and **matching** cases.
+- For mandatory security/audit aspects, assert coverage over an operation inventory rather than smoke-testing one method.
+- Run regressions after changing pointcuts, package names, signatures, instantiation paths, advice ordering, or async hops.
+- Measure probe/instrumentation overhead on hot paths when necessary; heavy recorders can skew p95/p99 latencies and race conditions.
 
-Không dùng số lần log từ hệ thống quan sát vốn có sampling để khẳng định số advice invocation chính xác. Khi cần test logic, một recorder có thể kiểm soát/đếm deterministic đáng tin hơn.
+Never use log counts from sampled observability pipelines to assert exact advice invocation counts. For logic testing, deterministic controllable recorders are far more reliable.
 
-## 16. Checklist trước khi hoàn tất bài kiểm thử AOP
+## 16. Checklist before finalizing an AOP test suite
 
-- [ ] Xác định cơ chế: proxy hay weaving, compile-time/post-compile/load-time.
-- [ ] Xác định join point: call site hay execution body.
-- [ ] Có test lời gọi qua proxy, self-invocation và direct target.
-- [ ] Có test object không được bao bọc hoặc đường mới tạo bằng `new`.
-- [ ] Có test woven vs plain artifact và không trộn output directory.
-- [ ] Ghi danh sách operation **bắt buộc** advice, phát hiện thiếu coverage.
-- [ ] Kiểm tra cả join point không được áp dụng advice.
-- [ ] Đếm số lần advice và số lần original method thật sự chạy.
-- [ ] Kiểm tra return, exception, side effects, thứ tự advice và nhánh short-circuit.
-- [ ] Kiểm tra callback, thread pool, async completion/cancellation nếu có.
-- [ ] Kiểm tra reflection đúng receiver proxy hay target.
-- [ ] Xem xét classloader, build cache, include/exclude, overload và metadata.
-- [ ] Phân biệt thiếu telemetry tùy chọn với thiếu kiểm soát bắt buộc.
-- [ ] Regression khi refactor và thay đổi toolchain/wiring.
-- [ ] Đã tài liệu hóa đường bypass được hỗ trợ và biện pháp bảo vệ bổ sung.
+- [ ] Mechanism identified: proxy or weaving, compile-time/post-compile/load-time.
+- [ ] Join point kind identified: call site or execution body.
+- [ ] Tests cover calls through proxy, self-invocation, and direct target.
+- [ ] Tests cover unwrapped objects or instances newly constructed with `new`.
+- [ ] Tests compare woven vs plain artifacts without mixing output directories.
+- [ ] Mandatory advice operations inventoried to detect missing coverage.
+- [ ] Non-intercepted join points also tested.
+- [ ] Both advice invocation counts and real original method execution counts asserted.
+- [ ] Return values, exceptions, side effects, advice ordering, and short-circuiting checked.
+- [ ] Callbacks, thread pools, and async completion/cancellation tested where applicable.
+- [ ] Reflection checked with accurate proxy vs target receivers.
+- [ ] Classloaders, build caches, includes/excludes, overloads, and metadata verified.
+- [ ] Optional telemetry loss distinguished from missing mandatory enforcement.
+- [ ] Regressions run across refactors and toolchain/wiring updates.
+- [ ] Supported bypass paths and compensating safeguards documented.
 
-## 17. Kết luận
+## 17. Conclusion
 
-**Đường gọi quyết định advice có chạy hay không.** Với JDK dynamic proxy, lời gọi nội bộ trên target, gọi thẳng target và object không được bọc bỏ qua invocation handler. Với bytecode weaving, lời gọi nội bộ vẫn có thể nhận `execution` advice nếu thân method đã weave; `call` advice lại phụ thuộc call site đã weave. Bởi vậy kiểm thử cần phân biệt **pointcut match**, **cơ chế gắn advice** và **hành vi runtime**, có đối chứng woven/plain và proxy/direct, cùng kiểm tra số lần gọi và side effect thực tế. Với audit, authorization hoặc transaction bắt buộc, **không có advice phải được phát hiện như một lỗi bao phủ**, không được coi là tình huống vô hại chỉ vì business method vẫn trả kết quả đúng.
+**The call path determines whether advice runs.** With JDK dynamic proxies, internal target calls, direct target calls, and unwrapped instances bypass the invocation handler. With bytecode weaving, internal calls can still trigger `execution` advice if the method body is woven; `call` advice depends on woven call sites. Therefore, testing must separate **pointcut match**, **advice-attachment mechanism**, and **runtime behavior**, comparing woven/plain and proxy/direct builds while verifying real invocation counts and side effects. For mandatory audit, authorization, or transactions, **missing advice must be flagged as a coverage failure**, never dismissed as harmless simply because the business method returned the expected value.

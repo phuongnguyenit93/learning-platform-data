@@ -1,230 +1,230 @@
-# Phân biệt nhận định lỗi chủ quan và khách quan trong Redis Sentinel
+# Distinguishing Subjective and Objective Down Judgments in Redis Sentinel
 
-> **Chương:** Sentinel  
-> **Dịch vụ:** `DATABASE_ENGINE_KEY_VALUE_REDIS`  
-> **Trọng tâm:** Nhận định lỗi chủ quan (*Subjectively Down — SDOWN*), lỗi khách quan (*Objectively Down — ODOWN*), cấu hình `down-after-milliseconds`, `quorum`, đa số bầu leader, điều kiện failover, sự cố mạng, kiểm tra CLI và tích hợp Java Jedis.
+> **Chapter:** Sentinel  
+> **Service:** `DATABASE_ENGINE_KEY_VALUE_REDIS`  
+> **Focus:** Subjective failure judgment (*Subjectively Down — SDOWN*), objective failure judgment (*Objectively Down — ODOWN*), `down-after-milliseconds` configuration, `quorum`, leader election majority, failover conditions, network incidents, CLI inspection, and Java Jedis integration.
 
-Một hệ thống Redis có một primary lưu String, Hash, Set, Sorted Set, Streams, dữ liệu TTL cùng các replica được nhân bản bất đồng bộ. Nếu Sentinel S1 không liên hệ được primary trong 30 giây nhưng Sentinel S2 và S3 vẫn liên hệ bình thường, **primary có thật sự chết không**? Một lỗi đường mạng riêng của S1 có thể tạo ra nhận định sai. Nếu S1 lập tức promote replica mà không hỏi ai khác, hệ thống có nguy cơ xuất hiện hai primary trong hai phía mạng, dữ liệu ghi phân kỳ hoặc mất acknowledged writes.
+A Redis system has a primary storing Strings, Hashes, Sets, Sorted Sets, Streams, and TTL data alongside asynchronously replicated replicas. If Sentinel S1 cannot reach the primary for 30 seconds while Sentinels S2 and S3 still reach it normally, **is the primary really dead?** A network fault specific to S1 can produce a false judgment. If S1 immediately promotes a replica without asking anyone else, the system risks having two primaries on two sides of the network, diverging writes, or losing acknowledged writes.
 
-Redis Sentinel cố ý tách ba câu hỏi:
+Redis Sentinel intentionally separates three questions:
 
-1. **SDOWN:** Sentinel **riêng lẻ** có cho rằng instance đang down hay không?
-2. **ODOWN:** Đã có **đủ Sentinel**, theo ngưỡng `quorum`, cùng đánh giá **primary** down hay chưa?
-3. **Failover authorization:** Đã có một Sentinel được **đa số** bầu làm leader, đủ điều kiện chọn replica và thực hiện đổi vai trò hay chưa?
+1. **SDOWN:** Does an **individual** Sentinel judge the instance down?
+2. **ODOWN:** Have **enough Sentinels**, per the `quorum` threshold, agreed the **primary** is down?
+3. **Failover authorization:** Has a Sentinel been elected leader by a **majority**, with conditions met to select a replica and perform the role switch?
 
 ```text
-Một Sentinel mất phản hồi PING hợp lệ đủ lâu
+One Sentinel loses valid PING responses long enough
         |
         v
-     SDOWN — nhận định riêng của Sentinel ấy
+     SDOWN — that Sentinel's own judgment
         |
-        | Các Sentinel khác cùng báo master SDOWN?
-        | Đủ quorum đã cấu hình?
+        | Do other Sentinels also report master SDOWN?
+        | Configured quorum met?
         v
-     ODOWN — đánh giá primary không khả dụng
+     ODOWN — primary assessed unavailable
         |
-        | Có majority ủy quyền bầu leader?
-        | Có replica phù hợp?
+        | Majority authorizing leader election?
+        | Suitable replica available?
         v
-     Failover — cố gắng đưa replica thành primary
+     Failover — attempt to promote replica to primary
         |
         v
-     +switch-master — địa chỉ primary logic thay đổi
+     +switch-master — logical primary address changes
 ```
 
-**Không đồng nhất các trạng thái:** một `+sdown` không có nghĩa đã ODOWN, một `+odown` không có nghĩa failover đã hoàn tất, và một `+switch-master` không bảo đảm rằng các write đã ACK trước đó còn nguyên vẹn sau promotion do Redis replication mặc định là bất đồng bộ.
+**Do not equate these states:** a `+sdown` does not mean ODOWN is reached, a `+odown` does not mean failover completed, and a `+switch-master` does not guarantee previously ACKed writes survived promotion because default Redis replication is asynchronous.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt chính xác SDOWN, ODOWN và giai đoạn bầu leader.
-- Giải thích Sentinel theo dõi primary, replica và các Sentinel khác thế nào.
-- Mô tả `PING` và `down-after-milliseconds` khi hình thành SDOWN.
-- Nêu những phản hồi PING được Sentinel chấp nhận.
-- Phân tích quorum và majority bằng các tình huống 3/5 Sentinel.
-- Biết ODOWN **chỉ áp dụng cho primary**, còn replica và Sentinel khác có thể SDOWN.
-- Đọc event `+sdown`, `-sdown`, `+odown`, `-odown`, `+try-failover`, `+elected-leader` và `+switch-master`.
-- Sử dụng lệnh `SENTINEL MASTER`, `SENTINEL SENTINELS`, `SENTINEL REPLICAS` và `SENTINEL CKQUORUM` để chẩn đoán.
-- Phân tích lỗi process, quá tải, TLS/ACL, network partition và mất liên lạc giữa Sentinel.
-- Phân biệt Sentinel quorum với ACK replication hoặc consensus commit dữ liệu.
-- Tổ chức Java Jedis kết nối qua Sentinel và xử lý timeout quanh failover.
-- Thiết kế metric, runbook và lab an toàn không chủ động phá cụm dùng chung.
+- Accurately distinguish SDOWN, ODOWN, and the leader election phase.
+- Explain how Sentinel monitors primaries, replicas, and peer Sentinels.
+- Describe `PING` and `down-after-milliseconds` in forming SDOWN.
+- State which PING responses Sentinel accepts as valid.
+- Analyze quorum and majority using 3/5 Sentinel scenarios.
+- Understand that ODOWN **applies only to the primary**, while replicas and other Sentinels can enter SDOWN.
+- Read `+sdown`, `-sdown`, `+odown`, `-odown`, `+try-failover`, `+elected-leader`, and `+switch-master` events.
+- Use `SENTINEL MASTER`, `SENTINEL SENTINELS`, `SENTINEL REPLICAS`, and `SENTINEL CKQUORUM` for diagnostics.
+- Analyze process failures, overload, TLS/ACL, network partitions, and inter-Sentinel communication loss.
+- Distinguish Sentinel quorum from replication ACKs or consensus data commits.
+- Structure Java Jedis connections via Sentinel and handle timeouts around failover.
+- Design metrics, runbooks, and safe labs without intentionally breaking shared clusters.
 
-## 2. Redis Sentinel là control plane, không phải nơi lưu dữ liệu ứng dụng
+## 2. Redis Sentinel Is the Control Plane, Not Application Data Storage
 
-Redis Sentinel giám sát một hay nhiều **master set**: mỗi nhóm gồm primary và những replica của primary ấy. Sentinel cung cấp ba vai trò chính: theo dõi sức khỏe, tự động điều phối failover, và công bố địa chỉ primary hiện tại cho client.
+Redis Sentinel monitors one or more **master sets**: each group consists of a primary and its replicas. Sentinel serves three main roles: health monitoring, automatic failover coordination, and publishing the current primary address to clients.
 
 ```mermaid
 flowchart TB
-  J["Java Jedis Sentinel-aware"] -->|Hỏi primary hiện tại| S1["Sentinel S1"]
+  J["Java Jedis Sentinel-aware"] -->|Query current primary| S1["Sentinel S1"]
   J -->|SET/HSET/XADD| P[("Redis primary")]
   P -->|Async replication| R1[("Replica R1")]
   P -->|Async replication| R2[("Replica R2")]
   S1 -.PING/INFO.-> P
   S2["Sentinel S2"] -.PING/INFO.-> P
   S3["Sentinel S3"] -.PING/INFO.-> P
-  S1 <-. Trao đổi .-> S2
-  S2 <-. Trao đổi .-> S3
-  S1 <-. Trao đổi .-> S3
+  S1 <-. Exchange .-> S2
+  S2 <-. Exchange .-> S3
+  S1 <-. Exchange .-> S3
 ```
 
-Sentinel **không** thay primary để xử lý `GET`/`SET`/`XADD` và không lưu một bản copy transactional của dữ liệu thay cho replica. **Replicas**, chứ không phải Sentinel, tham gia lưu bản sao dữ liệu Redis.
+Sentinel **does not** replace the primary for handling `GET`/`SET`/`XADD` and does not store a transactional copy of data in place of replicas. **Replicas**, not Sentinel, hold copies of Redis data.
 
-Với Redis Cluster có hash slots, bộ phát hiện lỗi/failover nằm trong **Redis Cluster** và có các quy tắc riêng. Bài này nói về **Sentinel + Redis replication không sharding**, không dùng SDOWN/ODOWN của Sentinel để giải thích trực tiếp thuật toán failover Cluster.
+With Redis Cluster using hash slots, failure detection and failover reside inside **Redis Cluster** with its own rules. This lesson covers **Sentinel + unsharded Redis replication**; do not directly apply Sentinel SDOWN/ODOWN to explain Cluster failover algorithms.
 
-### 2.1. Một master set có tên logic
+### 2.1. A master set has a logical name
 
-Ví dụ cấu hình trong file Sentinel:
+Example configuration in a Sentinel file:
 
 ```conf
 sentinel monitor mymaster 10.10.0.10 6379 2
 ```
 
-- `mymaster` là tên logic của nhóm Redis.
-- `10.10.0.10:6379` là địa chỉ primary ban đầu mà Sentinel giám sát.
-- `2` là **quorum để xác nhận ODOWN**, không phải số replica hay số lần thử PING.
+- `mymaster` is the logical name of the Redis group.
+- `10.10.0.10:6379` is the initial primary address monitored by Sentinel.
+- `2` is the **quorum to confirm ODOWN**, not the replica count or PING retry count.
 
-Sau failover, địa chỉ primary theo tên logic `mymaster` có thể đổi. Ứng dụng nên truy vấn Sentinel hoặc dùng client library Sentinel-aware thay vì hardcode IP primary từ lúc triển khai.
+After failover, the primary address behind logical name `mymaster` can change. Applications should query Sentinel or use a Sentinel-aware client library instead of hardcoding the deployment-time primary IP.
 
-## 3. Bảng so sánh SDOWN và ODOWN
+## 3. Comparison Table: SDOWN vs. ODOWN
 
-| Khía cạnh | SDOWN — Subjectively Down | ODOWN — Objectively Down |
+| Aspect | SDOWN — Subjectively Down | ODOWN — Objectively Down |
 | --- | --- | --- |
-| Bản chất | Nhận định lỗi **cục bộ** của một Sentinel | Kết luận một Sentinel tổng hợp từ **đủ nhận định** theo quorum |
-| Căn cứ | Không nhận `PING` hợp lệ suốt ngưỡng thời gian | Chính Sentinel thấy primary SDOWN và hỏi được đủ Sentinel khác cùng thấy down |
-| Đối tượng | Primary, replica, Sentinel khác | **Chỉ primary** |
-| Ngưỡng | `down-after-milliseconds` | `quorum` theo master set |
-| Event vào trạng thái | `+sdown` | `+odown` |
-| Event rời trạng thái | `-sdown` | `-odown` |
-| Có thể xảy ra chỉ tại S1? | Có | Với quorum=2 cần thêm nhận định khác |
-| Đủ để promote replica? | Không | Chưa đủ; phải có leader được ủy quyền và replica hợp lệ |
-| Khi network bị chia cắt? | Có thể là góc nhìn sai của một observer | Có thể là góc nhìn chung của một nhóm observer, không chứng minh máy chủ đã chết |
-| Liên quan data safety? | Chỉ giúp phát hiện và phân loại tình trạng | Chỉ là điều kiện để xét failover, không chứng minh độ bền write |
+| Nature | **Local** failure judgment by one Sentinel | Conclusion one Sentinel aggregates from **enough judgments** per quorum |
+| Basis | No valid `PING` response across the threshold duration | Sentinel itself sees primary SDOWN and queries enough peers agreeing it is down |
+| Target | Primary, replica, peer Sentinel | **Primary only** |
+| Threshold | `down-after-milliseconds` | `quorum` per master set |
+| Entry event | `+sdown` | `+odown` |
+| Exit event | `-sdown` | `-odown` |
+| Can occur at S1 alone? | Yes | With quorum=2, another Sentinel's judgment is required |
+| Enough to promote replica? | No | Not enough; requires authorized leader and valid replica |
+| When network is partitioned? | Can be one observer's wrong perspective | Can be a shared view of a group of observers, not proof the server is dead |
+| Relation to data safety? | Only helps detect and classify state | Only a condition to consider failover, does not prove write durability |
 
-Nhớ một câu: **SDOWN = một Sentinel nghĩ không kết nối được; ODOWN = đã đủ Sentinel cùng nghĩ primary không kết nối được.**
+Remember one sentence: **SDOWN = one Sentinel thinks it is unreachable; ODOWN = enough Sentinels agree the primary is unreachable.**
 
-## 4. SDOWN hình thành từ PING và down-after-milliseconds
+## 4. SDOWN Forms from PING and down-after-milliseconds
 
-Redis Sentinel kiểm tra những instance nó theo dõi bằng các thao tác định kỳ. Một instance đạt SDOWN theo góc nhìn một Sentinel khi Sentinel ấy **không nhận được phản hồi PING hợp lệ trong toàn bộ khoảng `down-after-milliseconds`**.
+Redis Sentinel checks monitored instances with periodic probes. An instance reaches SDOWN from one Sentinel's perspective when that Sentinel **receives no valid PING response across the entire `down-after-milliseconds` interval**.
 
-Ví dụ:
+Example:
 
 ```conf
 sentinel down-after-milliseconds mymaster 30000
 ```
 
-Giá trị `30000` tính bằng **milliseconds = 30 giây**. Một lần network packet bị mất không nhất thiết đủ để SDOWN.
+`30000` is in **milliseconds = 30 seconds**. A single dropped network packet is not necessarily enough for SDOWN.
 
-### 4.1. Phản hồi PING nào hợp lệ?
+### 4.1. Which PING responses are valid?
 
-Theo hướng dẫn Redis Sentinel, các phản hồi PING được chấp nhận gồm:
+According to Redis Sentinel documentation, accepted PING responses include:
 
-- `+PONG`: Redis phản hồi bình thường.
-- `-LOADING`: Redis đang nạp dữ liệu; có phản hồi được Sentinel coi là hợp lệ cho liveness.
-- `-MASTERDOWN`: một phản hồi lỗi đặc biệt cũng được tính là hợp lệ theo phép kiểm tra PING này.
+- `+PONG`: Redis responds normally.
+- `-LOADING`: Redis is loading data; this response is considered valid by Sentinel for liveness.
+- `-MASTERDOWN`: a special error response also counted as valid for this PING check.
 
-Các phản hồi khác hoặc **không có phản hồi** được coi là không hợp lệ cho mục đích đánh giá. Ngoài ra, một **logical primary** lại tự báo mình là replica qua `INFO` có thể bị xem là down trong ngữ cảnh master set.
+Other responses or **no response** are considered invalid for evaluation. Additionally, a **logical primary** reporting itself as a replica via `INFO` can be treated as down in the master-set context.
 
-**Lưu ý:** `-LOADING` được coi hợp lệ cho phép kiểm tra PING **không có nghĩa** Redis sẵn sàng xử lý mọi request nghiệp vụ. Phân biệt liveness của process với readiness của data service.
+**Note:** `-LOADING` being valid for the PING check **does not mean** Redis is ready to serve every business request. Distinguish process liveness from data-service readiness.
 
-### 4.2. Khoảng không phản hồi phải liên tục
+### 4.2. The unresponsive period must be continuous
 
-Giả sử ngưỡng 30 giây:
+Suppose a 30-second threshold:
 
 ```text
 t=0s   PONG
-t=12s  PING không nhận response
+t=12s  PING gets no response
 t=29s  PONG
-t=40s  Một request timeout
+t=40s  One request times out
 t=55s  PONG
 
-Không có khoảng 30 giây liên tục không có phản hồi hợp lệ.
-=> Chưa đủ bằng chứng cho SDOWN trong kịch bản này.
+No continuous 30-second window without a valid response.
+=> Insufficient evidence for SDOWN in this scenario.
 ```
 
-Nếu Redis chỉ trả phản hồi hợp lệ mỗi 29 giây, việc nhận định SDOWN sẽ khác với trường hợp nó im lặng hoàn toàn hơn 30 giây. Ngưỡng không phải “sau khi có một lệnh GET chậm 30 giây thì chắc chắn primary đã chết”.
+If Redis returns a valid response every 29 seconds, SDOWN evaluation differs from complete silence exceeding 30 seconds. The threshold does not mean "after one slow 30-second GET, the primary is definitely dead."
 
-### 4.3. Vì sao SDOWN vẫn xảy ra khi primary còn sống?
+### 4.3. Why can SDOWN happen while the primary is alive?
 
-- Một Sentinel bị mất mạng tới Redis.
-- Firewall, routing hoặc NAT chặn đường PING.
-- Redis đang quá tải CPU, có Lua script dài hoặc bị nghẽn event loop.
-- Sentinel thiếu quyền ACL, lỗi TLS hoặc password nên không kiểm tra được.
-- Host chạy Sentinel bị pause hoặc không có network ổn định.
-- Primary bị restart/load dữ liệu hoặc trả phản hồi không hợp lệ.
-- Một logical master bất ngờ báo role là replica.
+- One Sentinel loses network connectivity to Redis.
+- Firewall, routing, or NAT blocks the PING path.
+- Redis is CPU-overloaded, running a long Lua script, or has a blocked event loop.
+- Sentinel lacks ACL permissions, hits TLS errors, or has a wrong password so checks fail.
+- The host running Sentinel is paused or has unstable networking.
+- The primary restarted/is loading data or returns invalid replies.
+- A logical master unexpectedly reports its role as replica.
 
-Vì vậy SDOWN là **cảm nhận tại một điểm quan sát**, không phải chứng nhận vật lý rằng tiến trình Redis đã dừng.
+Therefore SDOWN is an **observation at one vantage point**, not physical proof that the Redis process stopped.
 
-## 5. Chỉ một Sentinel thấy SDOWN thì chuyện gì xảy ra?
+## 5. What Happens When Only One Sentinel Sees SDOWN?
 
-Giả sử S1, S2, S3 giám sát primary P với quorum=2:
+Suppose S1, S2, S3 monitor primary P with quorum=2:
 
 ```text
-S1 --X--> P  : không nhận phản hồi đủ 30s -> S1 SDOWN
-S2 -----> P  : nhận PONG                  -> S2 không SDOWN
-S3 -----> P  : nhận PONG                  -> S3 không SDOWN
+S1 --X--> P  : no response for 30s -> S1 SDOWN
+S2 -----> P  : receives PONG       -> S2 not SDOWN
+S3 -----> P  : receives PONG       -> S3 not SDOWN
 
-Số Sentinel thấy P down: 1
-Quorum yêu cầu: 2
-=> Chưa ODOWN.
-=> Không thực hiện failover chỉ dựa vào S1.
+Sentinels seeing P down: 1
+Required quorum: 2
+=> Not ODOWN.
+=> No failover triggered based solely on S1.
 ```
 
-Đây là cơ chế quan trọng để **giảm false positive** do lỗi đường mạng của một Sentinel. Khi S1 lại nhận phản hồi hợp lệ, nó có thể phát `-sdown`, nghĩa là **S1 không còn coi P ở SDOWN**.
+This is an important mechanism to **reduce false positives** caused by a single Sentinel's network fault. When S1 receives valid responses again, it can emit `-sdown`, meaning **S1 no longer considers P in SDOWN**.
 
-`-sdown` không đồng nghĩa các dịch vụ Java đã phục hồi, mọi replica đang bắt kịp hoặc không có write mất. Nó chỉ là việc **gỡ một nhận định của một observer**.
+`-sdown` does not mean Java services have recovered, every replica is caught up, or no writes were lost. It only means **clearing one observer's assessment**.
 
-## 6. ODOWN cần quorum — nhưng “khách quan” có giới hạn
+## 6. ODOWN Requires Quorum — Yet "Objective" Has Limits
 
-ODOWN được hình thành khi một Sentinel đánh giá **primary** là SDOWN và nhận đủ báo cáo từ các Sentinel giám sát cùng primary, đạt ít nhất `quorum`.
+ODOWN is formed when a Sentinel judges the **primary** as SDOWN and collects enough reports from Sentinels monitoring the same primary to meet at least `quorum`.
 
 ```text
 S1: P down   \
-S2: P down    +--> quorum 2 đạt -> S1/S2 có thể ODOWN P
-S3: P khỏe   /
+S2: P down    +--> quorum 2 reached -> S1/S2 can mark P ODOWN
+S3: P healthy/
 ```
 
-Các Sentinel trao đổi qua giao thức nội bộ, trong đó có lệnh `SENTINEL is-master-down-by-addr` dùng để hỏi Sentinel peer có cho rằng primary down hay không.
+Sentinels communicate over an internal protocol including the `SENTINEL is-master-down-by-addr` command to ask peer Sentinels whether they consider the primary down.
 
 ```text
 SENTINEL is-master-down-by-addr <ip> <port> <epoch> <runid>
 ```
 
-Đây không phải health check bình thường cho ứng dụng; lệnh nội bộ còn liên quan tới bầu chọn theo epoch. Để quan sát, dùng `SENTINEL MASTER` và `SENTINEL CKQUORUM` thay vì tự gửi RPC này tùy tiện.
+This is not an ordinary application health check; the internal command also participates in epoch-based voting. For observation, use `SENTINEL MASTER` and `SENTINEL CKQUORUM` instead of sending this RPC arbitrarily.
 
-### 6.1. ODOWN không phải chứng minh máy chủ đã tắt
+### 6.1. ODOWN is not proof the server is powered off
 
-Nếu S1/S2 ở cùng phía một network partition không thấy P nhưng nhóm client phía P vẫn ghi được, S1/S2 có thể đạt quorum ODOWN **dù P vẫn đang chạy**. Tên “Objectively Down” nghĩa là dựa trên **nhiều nhận định theo quy tắc**, không phải có người kiểm tra nguồn điện máy chủ.
+If S1/S2 sit on the side of a network partition that cannot see P while clients on P's side continue writing, S1/S2 can reach ODOWN quorum **even though P is still running**. The name "Objectively Down" means based on **multiple observations following a rule**, not someone checking the server's power plug.
 
-### 6.2. ODOWN không áp dụng cho replica/Sentinel
+### 6.2. ODOWN does not apply to replicas/Sentinels
 
-Sentinel giám sát replica và peer Sentinel nhưng chỉ **primary** mới được đánh dấu ODOWN. Replica bị SDOWN có thể bị loại khỏi danh sách ứng viên promote; không có trạng thái “ODOWN của replica” theo cơ chế Sentinel.
+Sentinel monitors replicas and peer Sentinels, but only the **primary** can be marked ODOWN. An SDOWN replica may be excluded from promotion candidates; there is no "replica ODOWN" state in Sentinel's mechanism.
 
-### 6.3. ODOWN có thể được xóa
+### 6.3. ODOWN can be cleared
 
-Khi nhận định từ các peer không còn đủ hoặc trạng thái P phục hồi, Sentinel có thể phát `-odown`. Event chỉ phản ánh quá trình **đánh giá** tại thời điểm đó, không phủ nhận từng có sự cố hay từng có failover.
+When peer assessments no longer suffice or P's state recovers, Sentinel can emit `-odown`. The event reflects the **evaluation state** at that moment and does not negate that an incident or a failover occurred.
 
-## 7. Quorum phát hiện lỗi khác majority ủy quyền failover
+## 7. Failure-Detection Quorum Differs from Failover-Authorization Majority
 
-**Quorum** là số Sentinel cần cùng cho rằng primary down để đạt ODOWN. **Majority** là số Sentinel cần ủy quyền một Sentinel làm leader tiến hành failover.
+**Quorum** is the number of Sentinels that must agree the primary is down to reach ODOWN. **Majority** is the number of Sentinels needed to authorize one Sentinel as leader to execute failover.
 
 ```mermaid
 flowchart TD
- A["Sentinel S1 không nhận PING hợp lệ"] --> B["SDOWN trên S1"]
- B --> C{"Đủ nhận định theo quorum?"}
- C -->|Không| D["Chỉ ghi nhận SDOWN và điều tra"]
- C -->|Có| E["ODOWN của primary"]
- E --> F{"Đủ majority ủy quyền leader?"}
- F -->|Không| G["Chưa được phép failover"]
- F -->|Có| H{"Có replica đủ điều kiện?"}
- H -->|Không| I["Chưa thể hoàn tất failover"]
- H -->|Có| J["Promote replica, cập nhật cấu hình"]
+ A["Sentinel S1 gets no valid PING"] --> B["SDOWN on S1"]
+ B --> C{"Sufficient judgments for quorum?"}
+ C -->|No| D["Record SDOWN only and investigate"]
+ C -->|Yes| E["Primary ODOWN"]
+ E --> F{"Majority authorizes a leader?"}
+ F -->|No| G["Not yet allowed to fail over"]
+ F -->|Yes| H{"Eligible replica exists?"}
+ H -->|No| I["Cannot complete failover yet"]
+ H -->|Yes| J["Promote replica, update config"]
  J --> K["+switch-master"]
 ```
 
-Với `N` Sentinel đã biết:
+With `N` known Sentinels:
 
 ```text
 majority = floor(N / 2) + 1
@@ -234,70 +234,70 @@ N = 5 -> majority = 3
 N = 7 -> majority = 4
 ```
 
-Khi bầu leader, số ủy quyền cần đáp ứng **đa số** và **không thấp hơn quorum**. Có thể tóm tắt điều kiện về số lượng:
+During leader election, authorizations must satisfy **majority** and **be at least quorum**. The headcount condition can be summarized as:
 
 ```text
 minimum authorizations = max(quorum, majority)
 ```
 
-Đây là cách nhớ **ngưỡng phiếu**, không thay toàn bộ logic epoch/timeouts và state machine Sentinel.
+This is a rule of thumb for **vote thresholds**, not a replacement for all epoch/timeout logic and Sentinel state machines.
 
-### 7.1. Vì sao không đủ ODOWN là tự failover?
+### 7.1. Why does ODOWN alone not automatically fail over?
 
-ODOWN chỉ là kết luận về primary. Redis còn cần:
-1. Sentinel leader được bầu để tránh nhiều node tự promote khác nhau.
-2. Cấu hình version/epoch hợp lệ.
-3. Replica khỏe và đủ điều kiện được chọn.
-4. Thao tác đổi role và truyền cấu hình mới thành công.
+ODOWN is only a conclusion about the primary. Redis also requires:
+1. A Sentinel leader elected to avoid multiple nodes promoting different replicas.
+2. Valid configuration version/epoch.
+3. A healthy, eligible replica selected.
+4. Successful role-switch commands and propagation of the new configuration.
 
-Một trạng thái `+odown` có thể tồn tại mà **không xuất hiện `+switch-master`** do thiếu majority, không có replica phù hợp hoặc failover đang thất bại.
+An `+odown` state can exist **without `+switch-master` appearing** due to lacking majority, no suitable replica, or failover failures.
 
-## 8. Bài toán số học với 3 và 5 Sentinel
+## 8. Arithmetic Exercises with 3 and 5 Sentinels
 
-| N Sentinel | Quorum | Số nhận định cần để ODOWN | Số ủy quyền leader tối thiểu | Điểm cần nhớ |
+| N Sentinels | Quorum | Judgments needed for ODOWN | Minimum leader authorizations | Key takeaway |
 | ---: | ---: | ---: | ---: | --- |
-| 3 | 1 | 1 | 2 | Một người có thể ODOWN nhưng **không tự failover** |
-| 3 | 2 | 2 | 2 | Cấu hình phổ biến |
-| 3 | 3 | 3 | 3 | Một người không reachable có thể chặn failover |
-| 5 | 2 | 2 | 3 | Đủ ODOWN chưa chắc đủ majority |
-| 5 | 3 | 3 | 3 | Quorum trùng majority |
-| 5 | 4 | 4 | 4 | Khó failover hơn khi mất nhiều Sentinel |
-| 5 | 5 | 5 | 5 | Cần tất cả cùng đủ điều kiện |
+| 3 | 1 | 1 | 2 | One can mark ODOWN, **cannot fail over alone** |
+| 3 | 2 | 2 | 2 | Common configuration |
+| 3 | 3 | 3 | 3 | One unreachable member can block failover |
+| 5 | 2 | 2 | 3 | Enough for ODOWN does not mean enough for majority |
+| 5 | 3 | 3 | 3 | Quorum matches majority |
+| 5 | 4 | 4 | 4 | Harder to fail over when multiple Sentinels are lost |
+| 5 | 5 | 5 | 5 | Requires all members eligible |
 
-Bảng là bài tập **cơ chế quyết định**, không phải mọi lựa chọn đều là cấu hình production tốt.
+This table is an exercise in **decision mechanics**; not every combination is a good production configuration.
 
-### 8.1. Năm Sentinel, quorum=2: nhóm S1/S2 bị cô lập
+### 8.1. Five Sentinels, quorum=2: S1/S2 isolated
 
 ```text
-S1 thấy P down.
-S2 thấy P down.
-S1 và S2 trao đổi được với nhau.
-S3/S4/S5 không reachable từ S1/S2.
+S1 sees P down.
+S2 sees P down.
+S1 and S2 can reach each other.
+S3/S4/S5 are unreachable from S1/S2.
 
-=> Quorum 2 có thể đạt ODOWN ở S1/S2.
-=> Majority của 5 là 3, nhưng chỉ có 2 Sentinel.
-=> Nhóm này KHÔNG đủ ủy quyền leader.
-=> Không được failover từ phía thiểu số.
+=> Quorum 2 can establish ODOWN at S1/S2.
+=> Majority of 5 is 3, but only 2 Sentinels are present.
+=> This group LACKS leader authorization.
+=> Cannot fail over from the minority side.
 ```
 
-### 8.2. Năm Sentinel, quorum=4: ba người thấy down
+### 8.2. Five Sentinels, quorum=4: three see down
 
 ```text
-S1/S2/S3 cùng báo SDOWN.
-S4/S5 báo P còn khỏe hoặc không có phản hồi.
+S1/S2/S3 all report SDOWN.
+S4/S5 report P healthy or do not respond.
 Quorum = 4, majority = 3.
 
-=> Dù ba người là majority, chưa đạt quorum 4.
-=> Không ODOWN và không failover theo cơ chế này.
+=> Although three is a majority, quorum 4 is not reached.
+=> Neither ODOWN nor failover occurs under this mechanism.
 ```
 
-### 8.3. Ba Sentinel, quorum=1: một người đủ để ODOWN
+### 8.3. Three Sentinels, quorum=1: one is enough for ODOWN
 
-`quorum=1` khiến detection nhạy với góc nhìn đơn lẻ, nhưng nếu **ba Sentinel đã biết nhau**, bầu leader vẫn cần majority=2. Vì vậy chỉnh quorum về 1 **không phải mẹo bỏ qua majority** khi mất hai Sentinel.
+`quorum=1` makes detection sensitive to a single observer's view, yet if **three Sentinels know each other**, leader election still requires majority=2. Thus setting quorum to 1 **is not a trick to bypass majority** when two Sentinels are lost.
 
-## 9. Cấu hình ảnh hưởng nhận định lỗi
+## 9. Configuration Affecting Failure Judgment
 
-Ví dụ cho một Sentinel trong **lab riêng**:
+Example for a Sentinel in an **isolated lab**:
 
 ```conf
 port 26379
@@ -307,155 +307,155 @@ sentinel failover-timeout mymaster 180000
 sentinel parallel-syncs mymaster 1
 ```
 
-Mỗi Sentinel production cần cấu hình/port/host và đường mạng riêng, file cấu hình có thể ghi lại trạng thái (Sentinel thường cập nhật cấu hình khi topology/epoch thay đổi). Các IP trên chỉ là ví dụ, không chỉ dẫn kết nối tới một instance thật.
+Each production Sentinel needs its own config/port/host and network path, and the config file must be writable (Sentinel updates the config when topology/epoch changes). The IPs above are illustrative only, not instructions to connect to a real instance.
 
-| Tham số | Định nghĩa | Nhầm lẫn phổ biến |
+| Parameter | Definition | Common misconception |
 | --- | --- | --- |
-| `sentinel monitor ... 2` | Quorum cho đánh giá master ODOWN | **Không** phải 2 replica ACK |
-| `down-after-milliseconds 30000` | Khoảng không có PING hợp lệ trước SDOWN | Không bảo đảm promote trong 30 giây |
-| `failover-timeout 180000` | Điều phối/giới hạn các hoạt động failover | Không phải thời gian bắt đầu SDOWN |
-| `parallel-syncs 1` | Số replica tái cấu hình/đồng bộ song song sau promotion | Không tạo quorum |
-| `replica-priority` trên replica | Giới hạn/thứ tự lựa chọn replica promote | Không trực tiếp xác định ODOWN |
+| `sentinel monitor ... 2` | Quorum for master ODOWN evaluation | **Not** 2 replica ACKs |
+| `down-after-milliseconds 30000` | Duration without valid PING before SDOWN | Does not guarantee promotion within 30 seconds |
+| `failover-timeout 180000` | Coordinates/limits failover operations | Not the time to start SDOWN |
+| `parallel-syncs 1` | Replicas reconfigured/synced in parallel after promotion | Does not create quorum |
+| `replica-priority` on replica | Controls/orders candidate selection for promotion | Does not directly determine ODOWN |
 
-Không chỉnh các ngưỡng ngay trên production khi chưa đo network jitter, p99, lỗi false positive và mục tiêu RTO/RPO. **Giảm quá thấp** `down-after-milliseconds` có thể gây nhận định down do gián đoạn ngắn; **tăng quá cao** làm phát hiện lỗi chậm.
+Do not adjust thresholds immediately in production without measuring network jitter, p99, false-positive errors, and RTO/RPO targets. **Lowering `down-after-milliseconds` too much** can trigger down judgments during brief blips; **raising it too high** slows failure detection.
 
-## 10. Ví dụ timeline từ +sdown tới +switch-master
+## 10. Example Timeline from +sdown to +switch-master
 
-Cho 3 Sentinel, quorum=2, `down-after-milliseconds=10000`, primary thật sự không phản hồi:
+Given 3 Sentinels, quorum=2, `down-after-milliseconds=10000`, and a primary truly unresponsive:
 
 ```text
-T0          Primary ngừng đáp ứng PING hợp lệ.
-T0 + ~10s   S1 phát +sdown master mymaster ...
-T0 + ~11s   S2 phát +sdown master mymaster ...
-T0 + ...    S1/S2 trao đổi, ít nhất hai nhận định -> +odown.
-Sau đó      Một Sentinel thử bầu leader -> +try-failover.
-Tiếp theo   Đủ majority 2/3 -> +elected-leader.
-Tiếp theo   Chọn replica, yêu cầu REPLICAOF NO ONE.
-Cuối cùng   Sentinel quan sát role mới và phát +switch-master.
+T0          Primary stops returning valid PINGs.
+T0 + ~10s   S1 emits +sdown master mymaster ...
+T0 + ~11s   S2 emits +sdown master mymaster ...
+T0 + ...    S1/S2 exchange, at least two judgments -> +odown.
+Next        A Sentinel attempts leader election -> +try-failover.
+Next        2/3 majority reached -> +elected-leader.
+Next        Selects replica, sends REPLICAOF NO ONE.
+Finally     Sentinel observes new role and emits +switch-master.
 ```
 
-Các mốc `~10s` và `~11s` **chỉ minh họa**, không phải SLA chính xác. Thực tế còn phụ thuộc tần suất PING, network, peer RPC, election, config epoch và thời gian promote/resync.
+The `~10s` and `~11s` markers are **illustrative only**, not an exact SLA. Reality also depends on PING frequency, network, peer RPCs, election, config epoch, and promotion/resync duration.
 
-### 10.1. Ba event có ý nghĩa khác nhau
+### 10.1. Three events have distinct meanings
 
-- `+sdown`: **một observer** đánh dấu lỗi.
-- `+odown`: observer ấy đã đạt **quorum** đánh giá primary lỗi.
-- `+switch-master`: Sentinel đã biết **địa chỉ primary logic mới** sau thay đổi cấu hình.
+- `+sdown`: **one observer** marked a failure.
+- `+odown`: that observer reached **quorum** judging the primary failed.
+- `+switch-master`: Sentinel learned the **new logical primary address** after configuration changed.
 
-Không tự động công bố “failover thành công” khi log mới có `+odown`.
+Do not automatically announce "failover succeeded" as soon as `+odown` appears in logs.
 
-### 10.2. Event có thể không đồng bộ giữa Sentinels
+### 10.2. Events may not be synchronized across Sentinels
 
-S1 đã ODOWN trong khi S3 vẫn thấy primary bình thường có thể là trạng thái nhất thời đúng theo mô hình phân tán. Log của một Sentinel không đại diện cho mọi Sentinel ngay lập tức.
+S1 having ODOWN while S3 still sees the primary normally can be a valid transient state in a distributed model. One Sentinel's log does not immediately represent all Sentinels.
 
-## 11. Network partition và nguy cơ nhận định sai
+## 11. Network Partitions and the Risk of Misjudgment
 
-Sơ đồ:
+Diagram:
 
 ```text
 Zone A                                 Zone B
 ------                                 ------
-Primary P còn sống                     Sentinel S1 không thấy P
-Client A vẫn ghi P                      Sentinel S2 không thấy P
-                                       Replica R vẫn có thể được S1/S2 thấy
-Sentinel S3 có thể liên hệ P            Liên kết giữa các bên bị phân vùng
+Primary P still alive                  Sentinel S1 cannot see P
+Client A still writes to P             Sentinel S2 cannot see P
+                                       Replica R may still be visible to S1/S2
+Sentinel S3 can reach P                Links between sides are partitioned
 ```
 
-Nếu S1/S2 đạt quorum và có majority, chúng có thể bầu leader promote R dù P còn sống ở phía bên kia. Sentinel ra quyết định theo **khả năng liên lạc**, không bằng phép đo trạng thái điện/ổ cứng của P.
+If S1/S2 reach quorum and hold majority, they can elect a leader to promote R even though P is alive on the other side. Sentinel decides based on **reachability**, not by measuring P's power supply or disk.
 
-### 11.1. Hệ quả với acknowledged writes
+### 11.1. Consequences for acknowledged writes
 
-Redis replication mặc định là **bất đồng bộ**. Nếu primary cũ tiếp tục ACK write nhưng replica mới chưa nhận write ấy, khi hai phía mạng nối lại primary cũ có thể bị đưa về replica và đồng bộ theo primary mới. **Các write chỉ nằm trên primary cũ có thể biến mất.**
+Default Redis replication is **asynchronous**. If the old primary keeps ACKing writes that the new replica has not received, when both sides reconnect the old primary may be demoted to a replica and synced from the new primary. **Writes residing only on the old primary can vanish.**
 
-Sentinel tăng khả dụng nhưng không bảo đảm **zero acknowledged write loss**. Cần xem RPO, AOF/RDB, replica ACK, ứng dụng idempotent và dữ liệu nguồn có thẩm quyền.
+Sentinel improves availability but does not guarantee **zero acknowledged write loss**. Evaluate RPO, AOF/RDB, replica ACKs, idempotent apps, and an authoritative data source.
 
-### 11.2. Placement quan trọng hơn việc chỉ đếm ba process
+### 11.2. Placement matters more than merely counting three processes
 
-Ba Sentinel đặt chung một máy ảo/availability zone có thể cùng chịu một network fault. Đặt Sentinel phân tán theo fault domains, network paths đại diện cho client và Redis nodes giúp quyết định lỗi đáng tin hơn.
+Three Sentinels placed in the same VM/availability zone can suffer the same network fault together. Placing Sentinels across fault domains and network paths representative of clients and Redis nodes makes failure judgments more reliable.
 
-## 12. Một replica SDOWN khác một primary ODOWN
+## 12. A Replica SDOWN Differs from a Primary ODOWN
 
-Sentinel có thể đánh dấu:
-- Primary SDOWN và sau đó primary ODOWN.
+Sentinel can mark:
+- Primary SDOWN and then primary ODOWN.
 - Replica SDOWN.
 - Peer Sentinel SDOWN.
 
-Nhưng **không có ODOWN cho replica/Sentinel**. Lý do: chuyển primary chỉ cần khi primary gặp lỗi; mất một replica là vấn đề **capacity/HA redundancy** và ảnh hưởng chọn ứng viên.
+Yet **there is no ODOWN for replicas/Sentinels**. Reason: switching primaries is needed only when the primary fails; losing a replica is a **capacity/HA redundancy** issue that affects candidate selection.
 
-Nếu replica R1 đang SDOWN, leader thường **không chọn R1 để promote**. Những replica còn lại còn phải đạt điều kiện phù hợp như network, thời gian mất liên kết, `replica-priority` và replication offset.
+If replica R1 is SDOWN, the leader normally **will not select R1 to promote**. Remaining replicas must also satisfy eligibility criteria such as network reachability, disconnect duration, `replica-priority`, and replication offset.
 
-### 12.1. Có ODOWN nhưng không có replica tốt
+### 12.1. ODOWN exists, yet no good replica is available
 
 ```text
 Primary P: ODOWN.
-Leader S2: được majority bầu.
+Leader S2: elected by majority.
 Replica R1: SDOWN.
-Replica R2: quá cũ hoặc không được phép promote.
-=> Không có ứng viên promotion đủ điều kiện.
-=> Chưa thể hoàn tất failover dù đã đạt ODOWN/election.
+Replica R2: too stale or disallowed from promotion.
+=> No eligible promotion candidate.
+=> Failover cannot complete despite reaching ODOWN/election.
 ```
 
-Đừng ép manual promote một replica không đủ điều kiện chỉ vì status ODOWN gây lo lắng.
+Do not force-promote an ineligible replica manually just because an ODOWN status causes panic.
 
-## 13. Epoch và bầu leader
+## 13. Epoch and Leader Election
 
-Sentinel sử dụng **configuration epoch** để version hóa cấu hình master set sau failover và tránh nhiều Sentinel tạo cấu hình cạnh tranh cùng phiên bản.
+Sentinel uses a **configuration epoch** to version master-set configurations after failover and prevent multiple Sentinels from creating competing configurations at the same version.
 
-- Khi ODOWN, Sentinel có thể đề nghị thực hiện failover.
-- Các Sentinel tham gia **bầu chọn** một leader theo quy tắc và epoch.
-- Leader phải được **đa số** ủy quyền, ít nhất đáp ứng ngưỡng quorum tương ứng.
-- Leader chọn replica, điều phối role changes, phát tán cấu hình mới.
-- Sentinel khác nhận cấu hình với epoch mới để biết primary hiện hành.
+- Upon ODOWN, a Sentinel can propose executing a failover.
+- Sentinels **vote** for a leader according to rules and epoch.
+- The leader must be authorized by a **majority**, satisfying at least the corresponding quorum threshold.
+- The leader selects a replica, coordinates role changes, and broadcasts the new configuration.
+- Other Sentinels accept the configuration with the new epoch to learn the active primary.
 
-### 13.1. Majority của control plane không đồng nghĩa quorum commit dữ liệu
+### 13.1. Control-plane majority does not equal data-commit quorum
 
-Bầu leader là phiếu **ai được điều hành chuyển primary**, không phải phiếu **mỗi replica đã fsync write X**. Một write có thể bị mất sau failover dù epoch/leader election được thực hiện đúng.
+Leader election votes on **who gets to orchestrate switching the primary**, not **whether every replica fsynced write X**. A write can still be lost after failover even when epoch/leader election executed properly.
 
-### 13.2. Vì sao không có nhiều leader cùng hợp lệ?
+### 13.2. Why are there not multiple simultaneously valid leaders?
 
-Cơ chế voting/epoch và majority được thiết kế để không hai Sentinel cùng có quyền thay đổi cấu hình bằng một epoch như nhau. Tuy nhiên việc truyền cấu hình mới tới mọi node/client vẫn có thể có độ trễ, và trạng thái hai phía partition vẫn cần được hội tụ.
+Voting/epoch and majority rules are designed so no two Sentinels hold authority to change configuration under the same epoch. However, propagating the new config to all nodes/clients can still lag, and state on both sides of a partition still has to converge.
 
-## 14. Event logs và Pub/Sub
+## 14. Event Logs and Pub/Sub
 
-Sentinel phát nhiều event log/notification. Một số tên rất có ích:
+Sentinel emits many event logs/notifications. Useful names include:
 
-| Event | Đọc là | Không chứng minh |
+| Event | Read as | Does not prove |
 | --- | --- | --- |
-| `+sdown` | Instance bị Sentinel này coi là down | ODOWN hay failover |
-| `-sdown` | Sentinel không còn đánh giá SDOWN | Mọi khách hàng đã phục hồi |
-| `+odown` | Quorum đủ để đánh giá primary down | Leader được bầu |
-| `-odown` | Quorum down không còn theo góc nhìn hiện tại | Chưa từng có sự cố |
-| `+try-failover` | Sentinel bắt đầu một nỗ lực failover | Failover chắc chắn thành công |
-| `+elected-leader` | Leader được bầu theo epoch | Replica đã promote |
-| `+selected-slave` | Một replica được chọn | Đã xong đổi vai trò |
-| `+failover-end` | Quá trình failover đạt trạng thái kết thúc | Mọi client đã reconnect |
-| `+switch-master` | Địa chỉ primary logic đã đổi | Không mất dữ liệu |
-| `+sentinel` | Phát hiện một Sentinel khác | Peer đó luôn reachable |
-| `+tilt`/`-tilt` | Sentinel vào/ra TILT | Primary chết |
+| `+sdown` | Instance considered down by this Sentinel | ODOWN or failover |
+| `-sdown` | Sentinel no longer evaluates SDOWN | All clients have recovered |
+| `+odown` | Quorum met to judge primary down | Leader elected |
+| `-odown` | Down quorum no longer holds from current view | No incident happened |
+| `+try-failover` | Sentinel starts a failover attempt | Failover will succeed |
+| `+elected-leader` | Leader elected for epoch | Replica promoted |
+| `+selected-slave` | A replica selected | Role switch finished |
+| `+failover-end` | Failover process reached end state | All clients reconnected |
+| `+switch-master` | Logical primary address changed | Zero data loss |
+| `+sentinel` | Discovered another Sentinel | That peer is always reachable |
+| `+tilt`/`-tilt` | Sentinel entered/exited TILT | Primary is dead |
 
-Tên event có thể giữ cách gọi legacy `slave` trong output dù tài liệu dùng từ replica.
+Event names may retain legacy `slave` terminology in output even though docs use replica.
 
-### 14.1. Theo dõi event trong lab
+### 14.1. Observing events in the lab
 
-Trên Sentinel endpoint (không phải Redis data node):
+On a Sentinel endpoint (not a Redis data node):
 
 ```bash
 redis-cli -h 127.0.0.1 -p 26379 PSUBSCRIBE '+sdown' '-sdown' '+odown' '-odown' '+switch-master'
 ```
 
-Đây là thao tác **quan sát**. Không cần chủ động gây lỗi; nếu không có sự kiện trong một cụm khỏe mạnh, đó là bình thường.
+This is an **observation** step. No need to intentionally inject faults; seeing no events in a healthy cluster is normal.
 
-Sentinel cung cấp Pub/Sub event nhưng **không phải durable event stream**. Một client mất kết nối có thể bỏ lỡ thông báo, nên cần đọc lại trạng thái qua `SENTINEL MASTER`/`GET-MASTER-ADDR-BY-NAME`.
+Sentinel provides Pub/Sub events, **not a durable event stream**. A disconnected client can miss notifications, so re-read state via `SENTINEL MASTER`/`GET-MASTER-ADDR-BY-NAME`.
 
-## 15. SENTINEL MASTER: trạng thái từ một góc nhìn
+## 15. SENTINEL MASTER: State from One Perspective
 
-Chạy trên Sentinel đang giám sát nhóm:
+Run on a Sentinel monitoring the group:
 
 ```redis
 SENTINEL MASTER mymaster
 ```
 
-Một phản hồi dạng key-value minh họa:
+An illustrative key-value response:
 
 ```text
 name                     mymaster
@@ -470,18 +470,18 @@ num-other-sentinels      2
 config-epoch             17
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `flags`: trạng thái **Sentinel đang được hỏi** đánh giá, có thể có `s_down` hoặc `o_down`.
-- `last-ok-ping-reply`: thời gian từ phản hồi PING hợp lệ cuối, thường **milliseconds**.
-- `down-after-milliseconds`: ngưỡng SDOWN, **milliseconds**.
-- `quorum`: số nhận định down cần cho ODOWN.
-- `num-other-sentinels`: số Sentinel peer đã **biết tới**, không nhất thiết đều khỏe.
-- `config-epoch`: thông tin version của cấu hình failover.
+- `flags`: status evaluated by the **queried Sentinel**, which may include `s_down` or `o_down`.
+- `last-ok-ping-reply`: time since last valid PING reply, typically **milliseconds**.
+- `down-after-milliseconds`: SDOWN threshold, **milliseconds**.
+- `quorum`: down judgments required for ODOWN.
+- `num-other-sentinels`: peer Sentinels **discovered**, not necessarily all healthy.
+- `config-epoch`: version info of the failover configuration.
 
-Không giả định mọi phiên bản RESP trả các field theo cùng thứ tự; nên parse theo tên field và xác minh phiên bản.
+Do not assume every RESP version returns fields in the same order; parse by field name and verify version.
 
-### 15.1. Hỏi cả S1, S2 và S3
+### 15.1. Query all of S1, S2, and S3
 
 ```bash
 redis-cli -p 26379 SENTINEL MASTER mymaster
@@ -489,46 +489,46 @@ redis-cli -p 26380 SENTINEL MASTER mymaster
 redis-cli -p 26381 SENTINEL MASTER mymaster
 ```
 
-Khác nhau về `flags` hoặc thời gian PING có thể là dấu hiệu network partition hoặc thời điểm quan sát khác nhau. Không phủ nhận quan sát từ S1 chỉ vì S2 chưa thấy lỗi.
+Differences in `flags` or PING timings can indicate a network partition or different observation timestamps. Do not dismiss S1's observation just because S2 has not seen the fault yet.
 
-## 16. SENTINEL CKQUORUM: khả năng đạt quorum và majority
+## 16. SENTINEL CKQUORUM: Ability to Reach Quorum and Majority
 
-Cú pháp:
+Syntax:
 
 ```redis
 SENTINEL CKQUORUM mymaster
 ```
 
-Trên nhóm đủ Sentinel reachable, kết quả có thể dạng:
+On a group with enough reachable Sentinels, output may resemble:
 
 ```text
 OK 3 usable Sentinels. Quorum and failover authorization can be reached
 ```
 
-Nếu không đủ:
+If insufficient:
 
 ```text
 NOQUORUM <count> usable Sentinels. Not enough available Sentinels ...
 ```
 
-Lệnh này kiểm tra **control plane có thể đạt quorum và đa số để ủy quyền failover hay không**.
+This command checks whether the **control plane can reach quorum and majority to authorize a failover**.
 
-**CKQUORUM không xác nhận:**
-- Primary đang down/ODOWN hay không.
-- Replica có đủ dữ liệu mới nhất hay không.
-- Failover đã diễn ra hoặc sắp thành công.
-- Redis có AOF/backup an toàn hay không.
-- Các client đang kết nối đúng primary hay không.
+**CKQUORUM does not confirm:**
+- Whether the primary is down/ODOWN.
+- Whether replicas hold the latest data.
+- Whether a failover happened or will succeed.
+- Whether Redis has safe AOF/backups.
+- Whether clients are connected to the right primary.
 
-Nó là **một health check quan trọng của Sentinel**, nhưng không thay health check toàn bộ data plane.
+It is **an important Sentinel health check**, not a replacement for full data-plane health checks.
 
-### 16.1. NOQUORUM không phải lý do tự giảm quorum
+### 16.1. NOQUORUM is not a reason to arbitrarily lower quorum
 
-Khi thấy `NOQUORUM`, kiểm tra peer discovery, mạng giữa Sentinel, số process sống và cấu hình master set. Nếu giảm quorum chỉ để chỉ một Sentinel có thể ra quyết định, có thể làm tăng nguy cơ false failover và vẫn chưa đủ majority. Mọi thay đổi cần review HA/RPO.
+When seeing `NOQUORUM`, check peer discovery, inter-Sentinel networking, live process count, and master-set configuration. Lowering quorum so a single Sentinel can decide increases false-failover risk and still lacks majority. Any change requires HA/RPO review.
 
-## 17. Các lệnh quan sát Sentinel cần biết
+## 17. Essential Sentinel Inspection Commands
 
-Chạy trên Sentinel endpoint:
+Run on the Sentinel endpoint:
 
 ```redis
 PING
@@ -540,20 +540,20 @@ SENTINEL CKQUORUM mymaster
 SENTINEL GET-MASTER-ADDR-BY-NAME mymaster
 ```
 
-| Lệnh | Tác dụng | Cạm bẫy |
+| Command | Effect | Pitfall |
 | --- | --- | --- |
-| `SENTINEL MASTER` | Trạng thái master set theo Sentinel hiện tại | Không đại diện mọi observer |
-| `SENTINEL MASTERS` | Các master set được Sentinel biết | Không có nghĩa đều khỏe |
-| `SENTINEL SENTINELS` | Peer Sentinel mà local Sentinel đã phát hiện | Đã biết không đồng nghĩa reachable |
-| `SENTINEL REPLICAS` | Danh sách replica và flags | Có replica không đồng nghĩa có replica promote được |
-| `SENTINEL CKQUORUM` | Kiểm tra khả năng đạt quorum/majority | Không tự xét lỗi primary |
-| `SENTINEL GET-MASTER-ADDR-BY-NAME` | Địa chỉ primary logic hiện hành | Có thể thay đổi theo failover |
+| `SENTINEL MASTER` | Master-set status per current Sentinel | Does not represent all observers |
+| `SENTINEL MASTERS` | Master sets known by Sentinel | Does not mean all are healthy |
+| `SENTINEL SENTINELS` | Peer Sentinels discovered by local Sentinel | Known does not equal reachable |
+| `SENTINEL REPLICAS` | Replica list and flags | Having replicas does not mean a promotable replica exists |
+| `SENTINEL CKQUORUM` | Checks ability to reach quorum/majority | Does not evaluate primary failure itself |
+| `SENTINEL GET-MASTER-ADDR-BY-NAME` | Current logical primary address | Can change upon failover |
 
-`SENTINEL FAILOVER` và `SENTINEL RESET` **không** phải lệnh chẩn đoán read-only; chúng có thể tác động role/topology/metadata. Không dùng để kiểm tra bài học trên production.
+`SENTINEL FAILOVER` and `SENTINEL RESET` are **not** read-only diagnostic commands; they can affect roles/topology/metadata. Do not run them for lesson checks in production.
 
-### 17.1. Đừng quên so với Redis data node
+### 17.1. Remember to compare against Redis data nodes
 
-Một primary/replica còn có:
+A primary/replica also supports:
 
 ```redis
 ROLE
@@ -561,89 +561,89 @@ INFO replication
 PING
 ```
 
-Các lệnh này chạy trên **Redis data node**, không phải Sentinel. Kết hợp kết quả từ hai tầng để phân biệt “Sentinel không thấy P” với “P vẫn phục vụ ở một phía mạng”.
+These commands run on the **Redis data node**, not Sentinel. Combine results from both layers to distinguish "Sentinel cannot see P" from "P is still serving on one side of the network."
 
-## 18. Peer discovery và giao tiếp giữa Sentinel
+## 18. Peer Discovery and Inter-Sentinel Communication
 
-Sentinels có cơ chế tự khám phá nhau khi giám sát cùng master set, thông qua message trên channel nội bộ `__sentinel__:hello` của Redis data nodes và trao đổi trực tiếp giữa Sentinel.
+Sentinels automatically discover one another when monitoring the same master set, via messages on the internal `__sentinel__:hello` channel of Redis data nodes and direct Sentinel-to-Sentinel exchanges.
 
-Do đó, muốn có quorum thực sự, cần:
-- Sentinel→primary/replica kết nối đúng.
-- Sentinel↔Sentinel kết nối đúng.
-- IP/port công bố có thể truy cập giữa các zone/network.
-- Đồng nhất tên master set và thông tin chủ đạo.
-- ACL/TLS và quyền cần thiết cho monitoring/discovery.
-- Sentinel config được lưu và có khả năng viết lại khi cấu hình đổi.
+Therefore, for true quorum you need:
+- Sentinel→primary/replica connectivity working properly.
+- Sentinel↔Sentinel connectivity working properly.
+- Advertised IP/ports reachable across zones/networks.
+- Consistent master-set names and primary info.
+- ACL/TLS and required permissions for monitoring/discovery.
+- Sentinel config persisted and writable when topology changes.
 
-Một cấu hình lỗi NAT, địa chỉ `announce-ip`/`announce-port` sai hoặc firewall chặn peer-to-peer có thể khiến S1 SDOWN primary nhưng không hỏi được S2/S3 để đạt ODOWN.
+A NAT misconfiguration, wrong `announce-ip`/`announce-port`, or firewall blocking peer-to-peer traffic can cause S1 to mark the primary SDOWN without being able to ask S2/S3 to reach ODOWN.
 
-### 18.1. Tại sao không cứ chạy cả ba Sentinel trên một VM?
+### 18.1. Why not just run all three Sentinels on one VM?
 
-Số lượng process ba không tương đương chịu ba lỗi độc lập khi VM, ổ đĩa, switch hoặc power domain là một. Đặt Sentinel ở các fault domains khác nhau và kiểm thử network partitions theo thiết kế mới có ý nghĩa cho HA.
+A process count of three does not equal tolerating three independent faults when VM, disk, switch, or power domain are shared. Only distributing Sentinels across distinct fault domains and testing network partitions per design makes HA meaningful.
 
-## 19. False positives do CPU, Lua, disk, host pause và clock
+## 19. False Positives from CPU, Lua, Disk, Host Pause, and Clock
 
-Một Redis process còn chạy nhưng có long-running Lua script, command nặng, overload CPU hoặc host pause có thể chậm phản hồi. Nếu nhiều Sentinel cùng thấy P không đáp ứng `down-after-milliseconds`, họ có thể đạt ODOWN và failover mặc dù quá trình chưa crash.
+A running Redis process with a long-running Lua script, heavy command, CPU overload, or host pause can respond slowly. If multiple Sentinels simultaneously see P fail to meet `down-after-milliseconds`, they can reach ODOWN and fail over even though the process did not crash.
 
-Ngoài network/CPU, Redis Sentinel có **TILT mode** khi phát hiện thời gian hệ thống trôi bất thường hay tiến trình bị pause đủ nghiêm trọng. Sự kiện `+tilt`/`-tilt` chỉ báo Sentinel cần thận trọng với phép đo thời gian; nó không đồng nghĩa primary đã chết.
+Beyond network/CPU, Redis Sentinel has **TILT mode** when detecting abnormal system clock drift or severe process pauses. `+tilt`/`-tilt` events signal Sentinel must be cautious with time measurements; they do not mean the primary died.
 
-### 19.1. Điều tra nguyên nhân nào?
+### 19.1. What causes should be investigated?
 
-- Redis `SLOWLOG` và latency metrics.
-- CPU, RAM, disk I/O, fork/COW, AOF rewrite/RDB save và network.
-- TLS, ACL, authentication và certificate rotation.
-- Thời gian host, NTP, VM suspensions.
-- Sentinel logs, Redis logs, packet loss từ **từng Sentinel**.
-- Các lệnh/script nặng hoặc data scans làm event loop bị chặn.
+- Redis `SLOWLOG` and latency metrics.
+- CPU, RAM, disk I/O, fork/COW, AOF rewrite/RDB save, and network.
+- TLS, ACL, authentication, and certificate rotation.
+- Host time, NTP, VM suspensions.
+- Sentinel logs, Redis logs, packet loss from **each Sentinel**.
+- Heavy commands/scripts or data scans blocking the event loop.
 
-**Không** sử dụng `DEBUG SLEEP` trên Redis đang phục vụ người dùng để “thử xem Sentinel có SDOWN không”. Nó có thể gây outage thật và kích hoạt failover.
+**Never** run `DEBUG SLEEP` on a user-facing Redis instance to "test whether Sentinel triggers SDOWN." It can cause a real outage and trigger failover.
 
-## 20. Nhìn lỗi theo thời gian thay vì kết luận từ một flag
+## 20. View Failures Over Time Instead of Concluding from One Flag
 
-Một timeline sự cố mẫu:
+A sample incident timeline:
 
 ```text
-10:00:00  Redis P còn sống; firewall chặn đường S1->P.
+10:00:00  Redis P is alive; firewall blocks path S1->P.
 10:00:30  S1 +sdown P.
-10:00:32  S2 và S3 vẫn nhận PONG từ P.
-10:00:35  S1 hỏi peer; không đủ quorum.
-10:00:50  Firewall phục hồi; S1 -sdown.
-10:01:00  Mọi Sentinel nhận PONG; không có +odown.
+10:00:32  S2 and S3 still get PONG from P.
+10:00:35  S1 queries peers; quorum not met.
+10:00:50  Firewall recovers; S1 -sdown.
+10:01:00  All Sentinels get PONG; no +odown.
 ```
 
-Nếu operator chỉ đọc S1 lúc 10:00:33 sẽ thấy primary `s_down`, nhưng không nên chủ động promote replica. Nếu operator chỉ đọc lúc 10:01:00 lại có thể bỏ lỡ gián đoạn trước đó; phải lưu event logs để dựng lại.
+If an operator inspects only S1 at 10:00:33, the primary looks `s_down`, yet a replica must not be manually promoted. If an operator inspects only at 10:01:00, the earlier interruption may be missed; event logs must be saved to reconstruct events.
 
-### 20.1. Giữ timestamp UTC trong incident
+### 20.1. Keep UTC timestamps during incidents
 
-Mỗi log từ Sentinel, Redis data node, Java API và load balancer nên có timestamp quy đổi thống nhất. Nếu đồng hồ lệch nhau vài chục giây, việc suy ra thứ tự SDOWN→ODOWN→switch-master dễ sai.
+Logs from Sentinels, Redis data nodes, Java APIs, and load balancers should use synchronized, consistent timestamps. If clocks drift by tens of seconds, inferring the order SDOWN→ODOWN→switch-master easily goes wrong.
 
-## 21. Sentinel failover không loại bỏ mất dữ liệu do replication bất đồng bộ
+## 21. Sentinel Failover Does Not Eliminate Data Loss from Async Replication
 
-Redis primary có thể ACK trước khi replica được chọn đã nhận write.
+A Redis primary can ACK before the chosen replica receives the write.
 
 ```text
 t0 Primary P: stock=10; replica R: stock=10
-t1 Java DECRBY stock 1 gửi P
-t2 P trả 9 cho Java; R vẫn stock=10
+t1 Java sends DECRBY stock 1 to P
+t2 P returns 9 to Java; R still has stock=10
 t3 S1/S2: P ODOWN
-t4 R được promote thành primary
-t5 Java đọc stock=10 từ primary mới
+t4 R is promoted to primary
+t5 Java reads stock=10 from new primary
 ```
 
-Đây là **acknowledged write loss** có thể xảy ra dù Sentinel làm đúng quá trình quorum/election/promotion.
+This is **acknowledged write loss**, possible even when Sentinel performs quorum/election/promotion properly.
 
-Giảm rủi ro:
-- `WAIT` sau write **trên cùng connection** để đợi replica ACK offset.
-- `WAITAOF` ở Redis/version có AOF phù hợp để đợi fsync.
-- `min-replicas-to-write`/`min-replicas-max-lag` để từ chối writes khi không đủ replica khỏe.
-- AOF/RDB, backup và restore drill.
-- Business operation ID, idempotency và nguồn dữ liệu giao dịch có thẩm quyền.
+Reducing risk:
+- `WAIT` after writes **on the same connection** to wait for replica offset ACKs.
+- `WAITAOF` on Redis/versions with suitable AOF to wait for fsync.
+- `min-replicas-to-write`/`min-replicas-max-lag` to reject writes when too few healthy replicas exist.
+- AOF/RDB, backups, and restore drills.
+- Business operation IDs, idempotency, and an authoritative transactional data source.
 
-Nhưng **WAIT/WAITAOF không biến Redis thành strongly consistent database hoặc bảo đảm zero-loss tuyệt đối**; replica đã ACK có thể không phải replica được promote, còn network partition và lỗi thiết bị vẫn có thể gây rủi ro.
+Yet **WAIT/WAITAOF do not turn Redis into a strongly consistent database or guarantee absolute zero loss**; the ACKing replica may not be the one promoted, and network partitions or hardware failures can still pose risks.
 
-## 22. Java Jedis: dùng Sentinel-aware connection thay vì IP cố định
+## 22. Java Jedis: Use Sentinel-Aware Connections Instead of Fixed IPs
 
-Ví dụ dùng `JedisSentinelPool` trên **lab**:
+Example using `JedisSentinelPool` in a **lab**:
 
 ```java
 import java.util.HashSet;
@@ -669,82 +669,82 @@ public final class SentinelClientDemo {
 }
 ```
 
-Cấu hình `mymaster` phải trùng tên trong Sentinel. Cách tạo client, TLS/ACL, auth, pooling, reconnect và class names có thể khác theo Jedis version; đoạn code dùng API truyền thống để minh họa và cần kiểm tra dependency thực tế trước khi chạy.
+The `mymaster` setting must match the name in Sentinel. Client creation, TLS/ACL, auth, pooling, reconnection, and class names may differ across Jedis versions; the snippet uses the traditional API for illustration and should be verified against your actual dependency before running.
 
-### 22.1. Khi primary đổi địa chỉ
+### 22.1. When the primary changes address
 
-Client bám cố định `10.10.0.10:6379` có thể nhận `READONLY` hoặc timeout khi node cũ thành replica. Sentinel-aware pool/client có thể theo dõi primary mới, nhưng:
-- In-flight request có thể thất bại.
-- Một write đã chạy có thể bị mất phản hồi.
-- Không retry side effect `INCR`/`DECRBY`/`XADD` vô điều kiện.
-- Dùng `operationId` để tra cứu trạng thái và thực hiện idempotent retry.
-- Kiểm tra contract consistency/read-after-write và Redis persistence.
+A client pinned to `10.10.0.10:6379` may receive `READONLY` or time out when the old node becomes a replica. A Sentinel-aware pool/client can follow the new primary, but:
+- In-flight requests can fail.
+- An executed write can lose its response.
+- Do not blindly retry side-effecting `INCR`/`DECRBY`/`XADD`.
+- Use `operationId` to look up status and perform idempotent retries.
+- Check consistency/read-after-write contracts and Redis persistence.
 
-### 22.2. Không để ứng dụng tự promote vì một +sdown
+### 22.2. Do not let the application promote on a single +sdown
 
-Chuyển primary chỉ vì nghe một event `+sdown` bỏ qua quorum/majority và có thể dẫn tới split brain. Hãy dùng cơ chế topology chính thức của Sentinel và thư viện client thay vì tự viết “nếu S1 thấy down thì gửi REPLICAOF NO ONE tới R1”.
+Switching primaries just upon hearing `+sdown` bypasses quorum/majority and can cause split-brain. Use Sentinel's official topology mechanism and client libraries rather than writing "if S1 sees down, send REPLICAOF NO ONE to R1."
 
-## 23. Monitoring: đo điều kiện HA, không chỉ đếm Sentinels
+## 23. Monitoring: Measure HA Conditions, Not Just Sentinel Count
 
-| Metric/event | Nguồn | Câu hỏi trả lời |
+| Metric/event | Source | Question answered |
 | --- | --- | --- |
-| `+sdown`/`-sdown` theo observer | Log/Event của từng Sentinel | Ai không thấy instance và khi nào? |
-| `+odown`/`-odown` | Log/Event | Đã đạt quorum hay chưa? |
-| `+try-failover`/`+elected-leader` | Event | Leader election diễn ra thế nào? |
-| `+switch-master` | Event | Đã đổi primary logic tới đâu? |
-| `flags`, `quorum`, `down-after-milliseconds` | `SENTINEL MASTER` | Trạng thái và policy local |
-| `num-other-sentinels` | `SENTINEL MASTER` | Có phát hiện đủ peer? |
-| `SENTINEL CKQUORUM` | Sentinel | Có thể đạt quorum và majority? |
-| `last-ok-ping-reply` | `SENTINEL MASTER` | PING hợp lệ gần đây nhất bao lâu? |
-| Replica link/offset | `INFO replication` | Replica đã theo kịp primary chưa? |
-| Role | `ROLE` | Node đang là primary hay replica? |
-| Java `READONLY`/timeouts/reconnect | Application | Failover đang ảnh hưởng request? |
-| Network/CPU/TILT | Host/Sentinel logs | Có nguyên nhân SDOWN giả không? |
-| AOF/RDB backup status | Persistence metrics | Data safety có phù hợp RPO? |
+| `+sdown`/`-sdown` per observer | Logs/events of each Sentinel | Who lost sight of the instance and when? |
+| `+odown`/`-odown` | Logs/events | Has quorum been reached? |
+| `+try-failover`/`+elected-leader` | Events | How is leader election proceeding? |
+| `+switch-master` | Events | How far has the logical primary switch progressed? |
+| `flags`, `quorum`, `down-after-milliseconds` | `SENTINEL MASTER` | Local state and policy |
+| `num-other-sentinels` | `SENTINEL MASTER` | Were enough peers discovered? |
+| `SENTINEL CKQUORUM` | Sentinel | Can quorum and majority be reached? |
+| `last-ok-ping-reply` | `SENTINEL MASTER` | How long since the last valid PING reply? |
+| Replica link/offset | `INFO replication` | Are replicas keeping up with the primary? |
+| Role | `ROLE` | Is the node primary or replica? |
+| Java `READONLY`/timeouts/reconnects | Application | Is failover impacting requests? |
+| Network/CPU/TILT | Host/Sentinel logs | Are there false SDOWN triggers? |
+| AOF/RDB backup status | Persistence metrics | Does data safety meet RPO? |
 
-**Không đánh giá bằng duy nhất `num-other-sentinels=2`**: có hai peer đã biết không có nghĩa hai peer luôn reachable hoặc đang cùng đánh giá primary.
+**Do not evaluate solely via `num-other-sentinels=2`**: knowing two peers does not mean both peers are always reachable or share the same primary judgment.
 
-### 23.1. Alert khác nhau theo mức độ
+### 23.1. Vary alerts by severity
 
-- Một Sentinel liên tục `+sdown`/`-sdown`: kiểm tra flapping network/CPU.
-- Có `+odown`: khẩn cấp hơn, theo dõi election/replica.
-- `CKQUORUM=NOQUORUM`: mất khả năng đủ phiếu để failover khi cần.
-- Có `+switch-master`: cần xác minh ứng dụng reconnect, read/write routing, data loss và replica resync.
-- Primary ODOWN nhưng không failover: kiểm tra majority, leader và ứng viên replica.
+- One Sentinel repeatedly emitting `+sdown`/`-sdown`: check network/CPU flapping.
+- `+odown` occurs: higher urgency, monitor election/replicas.
+- `CKQUORUM=NOQUORUM`: lost ability to gather enough votes to fail over when needed.
+- `+switch-master` occurs: verify app reconnects, read/write routing, data loss, and replica resync.
+- Primary ODOWN without failover: check majority, leader, and replica candidates.
 
-## 24. Runbook chẩn đoán an toàn
+## 24. Safe Diagnostic Runbook
 
-Khi nhận `+sdown` hoặc `+odown`:
+When receiving `+sdown` or `+odown`:
 
-1. Ghi **Sentinel nào** phát event, tên master set, IP/port và thời điểm.
-2. Từ Sentinel ấy, chạy `SENTINEL MASTER mymaster` để xem `flags`, `last-ok-ping-reply`, quorum.
-3. Từ các Sentinel khác, hỏi **cùng master set** để đối chiếu góc nhìn.
-4. Chạy `SENTINEL CKQUORUM mymaster` từ nhiều Sentinel khi có thể.
-5. Kiểm tra `SENTINEL SENTINELS mymaster` và kết nối peer-to-peer.
-6. Kiểm tra primary/replicas bằng `PING`, `ROLE`, `INFO replication` từ các đường mạng phù hợp.
-7. Xem CPU, I/O, TLS/ACL, firewall, route/NAT và log.
-8. Nếu ODOWN, theo dõi `+try-failover`/`+elected-leader` và replica selection.
-9. Nếu đã `+switch-master`, kiểm tra Java reconnect, lệch replica, business invariants và các write có kết quả chưa rõ.
-10. Chỉ tiến hành hành động đổi role/force failover nếu **được phê duyệt bởi runbook vận hành**.
+1. Record **which Sentinel** emitted the event, master-set name, IP/port, and timestamp.
+2. From that Sentinel, run `SENTINEL MASTER mymaster` to view `flags`, `last-ok-ping-reply`, and quorum.
+3. From other Sentinels, query the **same master set** to compare perspectives.
+4. Run `SENTINEL CKQUORUM mymaster` from multiple Sentinels when possible.
+5. Check `SENTINEL SENTINELS mymaster` and peer-to-peer connectivity.
+6. Check primary/replicas with `PING`, `ROLE`, `INFO replication` over appropriate network paths.
+7. Inspect CPU, I/O, TLS/ACL, firewall, routing/NAT, and logs.
+8. If ODOWN, monitor `+try-failover`/`+elected-leader` and replica selection.
+9. If `+switch-master` occurred, verify Java reconnects, replica skew, business invariants, and unknown-outcome writes.
+10. Only execute role changes or forced failover if **approved by the operational runbook**.
 
-Không dùng `SENTINEL FAILOVER`, `SENTINEL RESET`, `REPLICAOF`, `DEBUG SLEEP`, kill process hoặc chặn mạng trên production làm “thí nghiệm chẩn đoán”.
+Never run `SENTINEL FAILOVER`, `SENTINEL RESET`, `REPLICAOF`, `DEBUG SLEEP`, kill processes, or block networking in production as "diagnostic experiments."
 
-### 24.1. Khi thấy +odown nhưng chưa +switch-master
+### 24.1. When +odown appears without +switch-master
 
-Có thể:
-- Đủ quorum nhưng **thiếu majority** để bầu leader.
-- Replica đều SDOWN hoặc bị loại theo priority/lag.
-- Leader election thất bại/timeout.
-- Không gửi được lệnh promote hoặc role mới chưa được xác nhận.
-- Network partition khiến các Sentinels không có góc nhìn đồng nhất.
+Possible causes:
+- Quorum met, yet **majority lacking** to elect a leader.
+- All replicas SDOWN or disqualified by priority/lag.
+- Leader election failed/timed out.
+- Unable to send promotion command or new role not confirmed.
+- Network partition preventing Sentinels from reaching a unified view.
 
-Không cố tăng số lượt retry bằng việc chủ động force failover liên tục.
+Do not increase retry attempts by repeatedly forcing manual failovers.
 
-## 25. Bài thực hành quan sát trên môi trường test
+## 25. Observation Lab in a Test Environment
 
-**Điều kiện:** Redis Open Source có ba Sentinel lab riêng giám sát primary/replica test. Mọi lệnh đều hướng tới **quan sát**, không gây failover thật. Giả định Sentinel ở cổng `26379`, `26380`, `26381` và master set `mymaster`; thay bằng địa chỉ lab thực tế nếu khác.
+**Prerequisites:** Redis Open Source with three lab Sentinels monitoring a test primary/replica. All commands are aimed at **observation**, not causing real failover. Assume Sentinels on ports `26379`, `26380`, `26381` and master set `mymaster`; substitute your actual lab addresses if different.
 
-### 25.1. Kiểm tra Sentinel endpoints
+### 25.1. Check Sentinel endpoints
 
 ```bash
 redis-cli -h 127.0.0.1 -p 26379 PING
@@ -752,9 +752,9 @@ redis-cli -h 127.0.0.1 -p 26380 PING
 redis-cli -h 127.0.0.1 -p 26381 PING
 ```
 
-Nếu cả ba trả `PONG`, chỉ có thể kết luận ba Sentinel endpoints đang đáp ứng; **không chứng minh primary healthy hoặc quorum peer connectivity**.
+If all three return `PONG`, you can only conclude the three Sentinel endpoints are answering; **it does not prove the primary is healthy or quorum peer connectivity works**.
 
-### 25.2. Đọc master state ở ba observer
+### 25.2. Read master state across three observers
 
 ```bash
 redis-cli -p 26379 SENTINEL MASTER mymaster
@@ -762,9 +762,9 @@ redis-cli -p 26380 SENTINEL MASTER mymaster
 redis-cli -p 26381 SENTINEL MASTER mymaster
 ```
 
-Tạo bảng so sánh: `flags`, `last-ok-ping-reply`, `down-after-milliseconds`, `quorum`, `num-other-sentinels` và `config-epoch`. Dùng timestamp khi đọc.
+Build a comparison table: `flags`, `last-ok-ping-reply`, `down-after-milliseconds`, `quorum`, `num-other-sentinels`, and `config-epoch`. Include timestamps when reading.
 
-### 25.3. Kiểm tra quorum và majority có thể đạt
+### 25.3. Check reachable quorum and majority
 
 ```bash
 redis-cli -p 26379 SENTINEL CKQUORUM mymaster
@@ -772,9 +772,9 @@ redis-cli -p 26380 SENTINEL CKQUORUM mymaster
 redis-cli -p 26381 SENTINEL CKQUORUM mymaster
 ```
 
-Kỳ vọng ở lab khỏe: lệnh cho biết có đủ Sentinel usable để đạt quorum và majority. Nếu `NOQUORUM`, ghi nhận lỗi và kiểm tra peer connectivity; **không** tự tắt service/giảm quorum để “thử nghiệm”.
+Expected in a healthy lab: the command reports enough usable Sentinels to reach quorum and majority. If `NOQUORUM`, record the error and inspect peer connectivity; **do not** shut down services or lower quorum just to "experiment."
 
-### 25.4. Xem peer, replica và primary logic
+### 25.4. Inspect peers, replicas, and logical primary
 
 ```bash
 redis-cli -p 26379 SENTINEL SENTINELS mymaster
@@ -782,167 +782,167 @@ redis-cli -p 26379 SENTINEL REPLICAS mymaster
 redis-cli -p 26379 SENTINEL GET-MASTER-ADDR-BY-NAME mymaster
 ```
 
-Đối chiếu địa chỉ primary Sentinel trả với `ROLE`/`INFO replication` trên data node, không tự giả định Redis primary lúc nào cũng ở `127.0.0.1:6379`.
+Cross-check the primary address returned by Sentinel against `ROLE`/`INFO replication` on the data node; never assume the Redis primary is always at `127.0.0.1:6379`.
 
-### 25.5. Nghe event mà không gây lỗi
+### 25.5. Listen for events without inducing faults
 
 ```bash
 redis-cli -p 26379 PSUBSCRIBE '+sdown' '-sdown' '+odown' '-odown' '+switch-master'
 ```
 
-Nếu không có event mới trong lab khỏe thì đó là bình thường. Để nhận một failure event thật, cần một bài diễn tập riêng được phê duyệt trên hạ tầng cô lập; bài này không yêu cầu chạy `DEBUG SLEEP` hay giết primary.
+Seeing no new events in a healthy lab is normal. Observing a real failure event requires a separate approved drill on isolated infrastructure; this lesson does not ask you to run `DEBUG SLEEP` or kill the primary.
 
-### 25.6. Dọn dữ liệu
+### 25.6. Clean up data
 
-Các lệnh chỉ đọc không tạo key nên **không cần xóa**. Nếu đã chạy ví dụ Jedis và ghi key lab, chỉ trên đúng primary test:
+Read-only commands create no keys, so **no deletion is needed**. If you ran the Jedis example and wrote a lab key, only on the test primary:
 
 ```redis
 UNLINK lab:sentinel:004:demo
 ```
 
-Không dùng `FLUSHDB`/`FLUSHALL`, không xóa cấu hình Sentinel hay đổi role để dọn bài.
+Do not run `FLUSHDB`/`FLUSHALL`, delete Sentinel configs, or change roles for cleanup.
 
-## 26. Các bài tập tình huống
+## 26. Case Exercises
 
-**Tình huống A — Một Sentinel không thấy primary:** Ba Sentinel, quorum=2; S1 SDOWN, S2/S3 thấy P hoạt động. Kết luận: **chưa ODOWN** và không failover chỉ từ S1.
+**Scenario A — One Sentinel cannot see the primary:** Three Sentinels, quorum=2; S1 SDOWN, S2/S3 see P up. Conclusion: **not ODOWN** and no failover from S1 alone.
 
-**Tình huống B — Hai Sentinel cùng thấy down:** Ba Sentinel, quorum=2; S1/S2 SDOWN và trao đổi được với nhau. Có thể **ODOWN**. Nếu đủ majority 2/3 và có replica tốt, failover **có thể** được triển khai; P không nhất thiết đã chết vật lý.
+**Scenario B — Two Sentinels see down together:** Three Sentinels, quorum=2; S1/S2 SDOWN and can communicate with each other. Can reach **ODOWN**. If majority 2/3 and a good replica exist, failover **can** proceed; P is not necessarily physically dead.
 
-**Tình huống C — Năm Sentinel bị chia mạng:** Quorum=2; S1/S2 SDOWN và chỉ liên hệ được nhau. Có thể đạt ODOWN nhưng **không đủ majority 3/5**, không ủy quyền leader hợp lệ.
+**Scenario C — Five Sentinels split on network:** Quorum=2; S1/S2 SDOWN and can only reach each other. Can reach ODOWN, **lacks 3/5 majority**, no valid leader authorization.
 
-**Tình huống D — Quorum cao:** Năm Sentinel, quorum=4; ba người thấy P down. **Chưa ODOWN** vì thiếu bốn nhận định, dù ba là majority.
+**Scenario D — High quorum:** Five Sentinels, quorum=4; three see P down. **Not ODOWN** because four judgments are needed, even though three is a majority.
 
-**Tình huống E — Có ODOWN nhưng mọi replica đều lỗi:** Leader election được phép nhưng không có replica phù hợp; **failover không thể hoàn tất** cho tới khi có ứng viên đáp ứng yêu cầu.
+**Scenario E — ODOWN exists but all replicas are down:** Leader election allowed, yet no suitable replica; **failover cannot complete** until an eligible candidate exists.
 
-**Tình huống F — SDOWN được gỡ:** S1 `+sdown` rồi `-sdown`, không có `+odown`. Đó có thể là một mất kết nối tạm thời, không phải bằng chứng đã promote.
+**Scenario F — SDOWN cleared:** S1 `+sdown` then `-sdown`, no `+odown`. That could be a temporary disconnect, not proof of promotion.
 
-**Tình huống G — CKQUORUM OK, không có replicas:** Control plane đủ quorum và majority, nhưng **data plane không có ứng viên promote**, không thể kết luận HA hoàn chỉnh.
+**Scenario G — CKQUORUM OK, no replicas:** Control plane has quorum and majority, yet **data plane has no promotion candidate**, so HA cannot be declared complete.
 
-**Tình huống H — Failover thành công, write biến mất:** Replica mới thiếu write đã ACK trên primary cũ do replication async. Sentinel có thể đã vận hành đúng; cần policy RPO, backup và idempotency.
+**Scenario H — Failover succeeded, writes vanished:** New replica lacked ACKed writes from old primary due to async replication. Sentinel may have operated properly; RPO policy, backups, and idempotency are needed.
 
-## 27. Những sai lầm cần tránh
+## 27. Mistakes to Avoid
 
-| Sai lầm | Hậu quả | Sửa đúng |
+| Mistake | Consequence | Correction |
 | --- | --- | --- |
-| Coi một `+sdown` là primary đã chết | Can thiệp failover sai | SDOWN chỉ local observation |
-| Coi `+odown` là đã promote xong | Báo phục hồi quá sớm | Theo dõi majority, replica và switch-master |
-| Coi quorum Sentinel là ACK hai replicas | Nhầm HA với durability | Quorum đếm Sentinel nhận định down |
-| Đặt quorum 1 để vượt qua thiếu majority | Thiểu số vẫn không có quyền failover | Khôi phục peer/majority đúng cách |
-| Nghĩ replica có ODOWN | Sai state machine | Chỉ primary có ODOWN |
-| Đọc một Sentinel và suy cho tất cả | Bỏ qua network partition | So sánh observer và timestamps |
-| Nghĩ `CKQUORUM OK` đồng nghĩa primary khỏe | Health check sai | Kiểm tra data nodes và roles |
-| Nghĩ `num-other-sentinels` là peer healthy | Bỏ qua peer không reachable | Kết hợp CKQUORUM và network |
-| Down-after là thời gian đổi primary chính xác | Sai RTO estimate | Tính cả quorum/election/promotion |
-| Cho rằng `-LOADING` luôn là PING không hợp lệ | Phân loại SDOWN sai | Sentinel chấp nhận LOADING cho PING |
-| Dồn 3 Sentinel chung một VM | Một lỗi ảnh hưởng tất cả | Tách fault domains |
-| Dùng manual failover như lệnh test thường ngày | Outage/dữ liệu phân kỳ | Chỉ thực hiện theo runbook đã duyệt |
-| Java bám IP primary cũ | READONLY/timeout sau failover | Sentinel-aware client |
-| Retry `INCR` sau timeout bất kỳ | Có thể double count | Idempotency/reconciliation |
-| Nghĩ Sentinel bảo đảm không mất write | Nguy cơ mất ACKed write | Hiểu replication async và RPO |
-| Dùng Sentinel làm HA của Redis Cluster | Sai mô hình | Redis Cluster có failover riêng |
+| Treating `+sdown` as primary dead | Wrong failover intervention | SDOWN is only a local observation |
+| Treating `+odown` as promotion complete | Reporting recovery prematurely | Track majority, replica, and switch-master |
+| Treating Sentinel quorum as two replica ACKs | Confusing HA with durability | Quorum counts Sentinels judging down |
+| Setting quorum 1 to bypass missing majority | Minority still lacks failover authority | Restore peers/majority properly |
+| Thinking replicas have ODOWN | Wrong state machine | Only the primary has ODOWN |
+| Reading one Sentinel and generalizing to all | Missing network partitions | Compare observers and timestamps |
+| Thinking `CKQUORUM OK` means primary healthy | Flawed health check | Inspect data nodes and roles |
+| Thinking `num-other-sentinels` means healthy peers | Missing unreachable peers | Combine CKQUORUM and networking |
+| Thinking down-after is exact primary-switch time | Wrong RTO estimate | Include quorum/election/promotion |
+| Assuming `-LOADING` is always an invalid PING | Misclassifying SDOWN | Sentinel accepts LOADING for PING |
+| Packing 3 Sentinels on one VM | Single fault hits all | Separate fault domains |
+| Using manual failover as routine test command | Outage/data divergence | Execute only per approved runbook |
+| Java pinned to old primary IP | READONLY/timeouts after failover | Sentinel-aware client |
+| Retrying `INCR` after any timeout | Potential double count | Idempotency/reconciliation |
+| Thinking Sentinel guarantees zero write loss | Risk of losing ACKed writes | Understand async replication and RPO |
+| Using Sentinel for Redis Cluster HA | Wrong model | Redis Cluster has its own failover |
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**Câu 1.** SDOWN là nhận định của một hay nhiều Sentinel? Có cần quorum để xuất hiện SDOWN không?
+**Q1.** Is SDOWN the judgment of one or multiple Sentinels? Is quorum required for SDOWN to appear?
 
-**Câu 2.** Vì sao ODOWN gọi là khách quan nhưng không chứng minh primary đã tắt vật lý?
+**Q2.** Why is ODOWN called objective yet does not prove the primary is physically powered off?
 
-**Câu 3.** ODOWN áp dụng cho primary, replica và peer Sentinel hay chỉ một loại?
+**Q3.** Does ODOWN apply to primaries, replicas, and peer Sentinels, or only one type?
 
-**Câu 4.** `down-after-milliseconds=30000` đo điều gì? PING hợp lệ mỗi 29 giây có SDOWN không?
+**Q4.** What does `down-after-milliseconds=30000` measure? Does a valid PING every 29 seconds trigger SDOWN?
 
-**Câu 5.** Kể hai phản hồi PING khác `PONG` mà Sentinel vẫn coi hợp lệ.
+**Q5.** Name two PING responses other than `PONG` that Sentinel still considers valid.
 
-**Câu 6.** Ba Sentinel quorum=2, một Sentinel SDOWN P. Có thể failover ngay không?
+**Q6.** Three Sentinels, quorum=2, one Sentinel marks P SDOWN. Can failover start immediately?
 
-**Câu 7.** Năm Sentinel quorum=2, S1/S2 đạt ODOWN nhưng chỉ nói chuyện được nhau. Thiếu điều kiện gì?
+**Q7.** Five Sentinels, quorum=2, S1/S2 reach ODOWN but can only talk to each other. What condition is missing?
 
-**Câu 8.** Năm Sentinel quorum=4, ba Sentinel SDOWN P. Có ODOWN chưa?
+**Q8.** Five Sentinels, quorum=4, three Sentinels mark P SDOWN. Is ODOWN reached?
 
-**Câu 9.** Quorum và majority khác nhau ở giai đoạn nào?
+**Q9.** At which phase do quorum and majority differ?
 
-**Câu 10.** Điều gì có thể ngăn failover sau khi đã ODOWN?
+**Q10.** What can prevent failover after ODOWN has been reached?
 
-**Câu 11.** `SENTINEL CKQUORUM` kiểm tra điều kiện nào? Nó có chứng minh primary đang lỗi không?
+**Q11.** What condition does `SENTINEL CKQUORUM` check? Does it prove the primary is failing?
 
-**Câu 12.** `SENTINEL MASTER` và `SENTINEL SENTINELS` khác nhau ở thông tin gì?
+**Q12.** How do `SENTINEL MASTER` and `SENTINEL SENTINELS` differ in what they show?
 
-**Câu 13.** Vì sao số `num-other-sentinels=2` không phải bằng chứng có hai Sentinel đang khỏe?
+**Q13.** Why is `num-other-sentinels=2` not proof that two peer Sentinels are healthy?
 
-**Câu 14.** Có `+sdown` rồi `-sdown` nhưng không có `+odown`, nên hiểu thế nào?
+**Q14.** If `+sdown` is followed by `-sdown` without `+odown`, how should you interpret it?
 
-**Câu 15.** Một replica SDOWN có nên được leader chọn để promote không?
+**Q15.** Should an SDOWN replica be chosen by the leader for promotion?
 
-**Câu 16.** Redis Sentinel giúp tăng availability nhưng có bảo đảm không mất writes đã được primary ACK không?
+**Q16.** Redis Sentinel improves availability, but does it guarantee zero loss of primary-ACKed writes?
 
-**Câu 17.** Vì sao `WAIT` không thay thế business idempotency/backup?
+**Q17.** Why does `WAIT` not replace business idempotency or backups?
 
-**Câu 18.** Client Jedis nên làm gì khi một primary được Sentinel thay đổi?
+**Q18.** What should a Jedis client do when a primary is changed by Sentinel?
 
-**Câu 19.** Có nên gọi `SENTINEL FAILOVER` để xem trạng thái hiện tại không?
+**Q19.** Should you call `SENTINEL FAILOVER` just to inspect current state?
 
-**Câu 20.** Khi Sentinel vào TILT, nên kiểm tra loại lỗi nào?
+**Q20.** When Sentinel enters TILT, what kind of fault should you check?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Một Sentinel riêng lẻ, không cần quorum.
-2. Chỉ dựa trên quan sát của đủ Sentinel, network partition có thể che primary còn sống.
-3. ODOWN **chỉ primary**.
-4. Khoảng không nhận PING hợp lệ; nhận đủ sớm thì không SDOWN.
+1. A single Sentinel individually; no quorum required.
+2. Based solely on observations from enough Sentinels; a network partition can hide a live primary.
+3. ODOWN is **primary only**.
+4. Continuous interval without valid PINGs; receiving one early enough avoids SDOWN.
 5. `-LOADING`, `-MASTERDOWN`.
-6. Không, chưa quorum.
-7. Thiếu majority 3/5 để ủy quyền leader.
-8. Chưa, cần quorum 4.
-9. Quorum để ODOWN; majority/epoch để bầu leader failover.
-10. Thiếu majority, không có replica tốt, lỗi promotion/timeout.
-11. Khả năng đạt quorum/majority, không phải primary status.
-12. Trạng thái primary logic so với danh sách Sentinel peer.
-13. Là peer đã biết, có thể mất kết nối.
-14. Một observer mất rồi phục hồi kết nối, không chứng minh đã failover.
-15. Không, SDOWN replica không phù hợp để promote.
-16. Không, replication bất đồng bộ.
-17. Replica ACK có thể không được promote; vẫn có failover/timeout/rollback ngoài Redis.
-18. Dùng Sentinel-aware connection, refresh topology và xử lý outcome unknown.
-19. Không, đó là lệnh can thiệp đổi role.
-20. Clock/host pause/time discontinuity và Redis/Sentinel logs.
+6. No, quorum not met.
+7. Lacks 3/5 majority to authorize a leader.
+8. Not yet, quorum 4 is required.
+9. Quorum is for ODOWN; majority/epoch is for electing a failover leader.
+10. Lacking majority, no good replica, promotion error/timeout.
+11. Ability to achieve quorum/majority, not primary status.
+12. Logical primary state versus list of peer Sentinels.
+13. Those are known peers, which may be disconnected.
+14. One observer lost and regained connectivity; does not prove failover occurred.
+15. No, an SDOWN replica is unsuitable for promotion.
+16. No, replication is asynchronous.
+17. The ACKing replica may not be promoted; failover/timeout/rollbacks outside Redis still exist.
+18. Use a Sentinel-aware connection, refresh topology, and handle unknown outcomes.
+19. No, that is an intrusive role-changing command.
+20. Clock/host pause/time discontinuity and Redis/Sentinel logs.
 
-## 29. Checklist trước khi đưa Sentinel vào production
+## 29. Pre-Production Checklist for Sentinel
 
-| Hạng mục | Điều kiện cần kiểm chứng | Bằng chứng |
+| Item | Condition to verify | Evidence |
 | --- | --- | --- |
-| Số lượng Sentinel | Có majority chịu được lỗi trong failure model | Sơ đồ topology |
-| Địa điểm | Phân tán fault domains, không chung VM/network | Review placement |
-| Quorum | Phù hợp số Sentinel và độ nhạy mong muốn | `SENTINEL MASTER` |
-| Down detection | Ngưỡng cân bằng false positive và RTO | Staging failover test |
-| Peer discovery | Biết đúng các Sentinel khác | `SENTINEL SENTINELS` |
-| Quorum health | Có thể đạt quorum và majority | `SENTINEL CKQUORUM` |
-| Replica candidates | Có replica không SDOWN và có thể promote | `SENTINEL REPLICAS` |
-| TLS/ACL | Sentinel↔Redis và Sentinel↔Sentinel đủ quyền | Security/network test |
-| Event monitoring | Thu log +sdown/+odown/+switch-master từ mọi observer | Centralized logs |
-| Client | Java reconnect theo primary logic | Jedis Sentinel integration test |
-| Durability | Chấp nhận nguy cơ write loss do replication async | RPO, AOF/RDB, recovery |
-| Idempotency | Không lặp effect khi timeout/failover | OperationId tests |
-| Backup | Có bản sao độc lập, restore được | Restore drill |
-| TILT/clock | Host time ổn định và có alert | NTP/time sync metrics |
-| Runbook | Can thiệp thủ công có trách nhiệm rõ ràng | SRE approval |
-| Validation | Đã diễn tập staging partition, lag và failover | Test records |
+| Sentinel count | Majority survives faults in failure model | Topology diagram |
+| Placement | Distributed across fault domains, no shared VM/network | Placement review |
+| Quorum | Fits Sentinel count and desired sensitivity | `SENTINEL MASTER` |
+| Down detection | Threshold balances false positives and RTO | Staging failover test |
+| Peer discovery | Correctly knows peer Sentinels | `SENTINEL SENTINELS` |
+| Quorum health | Can achieve quorum and majority | `SENTINEL CKQUORUM` |
+| Replica candidates | Non-SDOWN, promotable replica exists | `SENTINEL REPLICAS` |
+| TLS/ACL | Sentinel↔Redis and Sentinel↔Sentinel have proper rights | Security/network test |
+| Event monitoring | Collect +sdown/+odown/+switch-master from all observers | Centralized logs |
+| Client | Java reconnects per logical primary | Jedis Sentinel integration test |
+| Durability | Write-loss risk of async replication accepted | RPO, AOF/RDB, recovery |
+| Idempotency | No duplicate effects on timeout/failover | OperationId tests |
+| Backups | Independent copies, restorable | Restore drill |
+| TILT/clock | Host time stable and alerted | NTP/time sync metrics |
+| Runbook | Manual intervention has clear ownership | SRE approval |
+| Validation | Rehearsed staging partition, lag, and failover | Test records |
 
-## Tài liệu tham khảo
+## References
 
-- [Redis Sentinel — HA, SDOWN/ODOWN, quorum, election và events](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/)
-- [Redis Sentinel commands và vận hành](https://redis.io/docs/latest/management/sentinel/)
-- [Redis SENTINEL CKQUORUM — kiểm tra quorum và majority](https://redis.io/docs/latest/commands/sentinel-ckquorum/)
+- [Redis Sentinel — HA, SDOWN/ODOWN, quorum, election, and events](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/)
+- [Redis Sentinel commands and operations](https://redis.io/docs/latest/management/sentinel/)
+- [Redis SENTINEL CKQUORUM — check quorum and majority](https://redis.io/docs/latest/commands/sentinel-ckquorum/)
 - [Redis SENTINEL MASTER](https://redis.io/docs/latest/commands/sentinel-master/)
 - [Redis SENTINEL SENTINELS](https://redis.io/docs/latest/commands/sentinel-sentinels/)
 - [Redis SENTINEL REPLICAS](https://redis.io/docs/latest/commands/sentinel-replicas/)
 - [Redis SENTINEL GET-MASTER-ADDR-BY-NAME](https://redis.io/docs/latest/commands/sentinel-get-master-addr-by-name/)
 - [Redis SENTINEL IS-MASTER-DOWN-BY-ADDR](https://redis.io/docs/latest/commands/sentinel-is-master-down-by-addr/)
-- [Redis replication — async replication và nguy cơ mất dữ liệu](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/)
-- [Redis WAIT — replica ACK nhưng không tạo strong consistency](https://redis.io/docs/latest/commands/wait/)
-- [Redis WAITAOF — xác nhận fsync](https://redis.io/docs/latest/commands/waitaof/)
-- [Redis Cluster specification — failover riêng](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
-- [Redis Jedis — Java connection và clients](https://redis.io/docs/latest/develop/clients/jedis/)
-- [Redis Pub/Sub — notification không có replay](https://redis.io/docs/latest/develop/pubsub/)
-- [Redis server errors — NOQUORUM và các lỗi](https://redis.io/docs/latest/develop/reference/errors/all/redis/)
+- [Redis replication — async replication and data-loss risks](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/)
+- [Redis WAIT — replica ACK without strong consistency](https://redis.io/docs/latest/commands/wait/)
+- [Redis WAITAOF — fsync confirmation](https://redis.io/docs/latest/commands/waitaof/)
+- [Redis Cluster specification — separate failover](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
+- [Redis Jedis — Java connections and clients](https://redis.io/docs/latest/develop/clients/jedis/)
+- [Redis Pub/Sub — notifications without replay](https://redis.io/docs/latest/develop/pubsub/)
+- [Redis server errors — NOQUORUM and other errors](https://redis.io/docs/latest/develop/reference/errors/all/redis/)
 
-**Ghi nhớ:** **SDOWN** là kết luận **cục bộ** của từng Sentinel khi không nhận được PING hợp lệ trong khoảng `down-after-milliseconds`. **ODOWN** là đánh giá **primary** đã down theo đủ số Sentinel cấu hình trong `quorum`. **Failover** cần thêm **đa số ủy quyền một leader**, chọn được replica phù hợp và hoàn thành đổi role. “Khách quan” nghĩa là có đủ quan sát cùng nhận định, **không bảo đảm primary vật lý đã tắt**. Sentinel cải thiện độ sẵn sàng nhưng **không xóa bỏ nguy cơ mất acknowledged writes** của replication bất đồng bộ; ứng dụng vẫn cần RPO, persistence, backup, retry idempotent và quan sát nhiều góc nhìn.
+**Key takeaway:** **SDOWN** is each Sentinel's **local** judgment when it receives no valid PING within `down-after-milliseconds`. **ODOWN** is the judgment that the **primary** is down according to enough Sentinels configured in `quorum`. **Failover** additionally requires **a majority authorizing a leader**, selecting a suitable replica, and completing the role change. "Objective" means enough observers share the assessment—**not a guarantee the physical primary is powered off**. Sentinel improves availability but **does not eliminate the risk of losing acknowledged writes** under asynchronous replication; applications still need RPO planning, persistence, backups, idempotent retries, and multi-perspective observability.

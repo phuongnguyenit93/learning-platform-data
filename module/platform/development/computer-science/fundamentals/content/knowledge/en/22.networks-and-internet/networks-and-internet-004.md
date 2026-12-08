@@ -1,99 +1,99 @@
-# Mạng cục bộ, định tuyến và hành trình qua nhiều mạng
+# Local Area Networks, Routing, and Multi-Network Paths
 
-Khi mở một trang web, thiết bị của bạn có thể gửi dữ liệu qua Wi-Fi đến bộ định tuyến trong nhà, đi qua mạng của nhà cung cấp dịch vụ Internet, vượt qua nhiều bộ định tuyến thuộc các mạng khác nhau rồi tới máy chủ ở một quốc gia khác. Các gói dữ liệu không phải lúc nào cũng đi cùng một đường; những thiết bị trung gian cũng không cần biết nội dung trang web. Vậy bằng cách nào chúng biết **chuyển gói tin đi tiếp về đâu**?
+When you open a web page, your device might send data over Wi-Fi to a home router, pass through an Internet Service Provider's network, traverse multiple routers belonging to different networks, and finally reach a server in another country. Data packets do not always follow the same path, and intermediate devices do not need to know the contents of the web page. How, then, do they know **where to forward a packet next**?
 
-Câu trả lời bắt đầu từ ba khái niệm: **mạng cục bộ** (LAN) nối các thiết bị trong một phạm vi liên kết; **địa chỉ IP và định tuyến** xác định cách chuyển gói giữa những mạng; **hành trình qua nhiều chặng** kết hợp các quyết định cục bộ của từng bộ định tuyến thành đường đi đầu–cuối.
+The answer starts with three concepts: a **local area network (LAN)** connects devices within a link scope; **IP addresses and routing** determine how packets move between networks; and a **multi-hop path** combines the local decisions of each router into an end-to-end journey.
 
-Hãy xem một mô hình khởi đầu:
+Consider an initial model:
 
 ~~~text
-Laptop trong LAN          Router tại nhà            Nhà cung cấp Internet        Máy chủ
-192.168.10.20           LAN: 192.168.10.1         Các router trung gian        203.0.113.80
+Laptop on LAN             Home router               Internet Service Provider     Server
+192.168.10.20             LAN: 192.168.10.1         Intermediate routers          203.0.113.80
      │                         │                           │                          │
-     └── Wi-Fi / Ethernet ────>│── WAN ──> ISP Router ────>│── nhiều mạng ───────────>│
-              Chặng L2             Định tuyến IP liên tiếp              Chặng cuối
+     └── Wi-Fi / Ethernet ────>│── WAN ──> ISP Router ────>│── multiple networks ────>│
+               L2 hop              Successive IP routing                  Final hop
 ~~~
 
-Các địa chỉ `203.0.113.0/24`, `198.51.100.0/24` và `192.0.2.0/24` dùng trong bài là **dải dành cho tài liệu minh họa**, không phải máy chủ Internet thực để truy cập. Dải `192.168.10.0/24` là mạng IPv4 riêng. Ta sẽ cố ý đơn giản hóa những thiết bị/đường truyền trong sơ đồ, sau đó bổ sung Wi-Fi, switch, gateway, subnet, ARP/NDP, NAT, firewall, DNS, TCP, IPv6, BGP và việc chẩn đoán đường đi.
+The addresses `203.0.113.0/24`, `198.51.100.0/24`, and `192.0.2.0/24` used in this lesson are **ranges reserved for documentation**, not real Internet servers to connect to. The `192.168.10.0/24` range is a private IPv4 network. We intentionally simplify the devices and links in this initial diagram, then add Wi-Fi, switches, gateways, subnets, ARP/NDP, NAT, firewalls, DNS, TCP, IPv6, BGP, and path troubleshooting.
 
-Bài học **“Mạng cục bộ, định tuyến và hành trình qua nhiều mạng”** thuộc chương **Mạng và Internet** của học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Nội dung nối tư duy tính toán và biểu diễn thông tin với cách hệ điều hành tạo gói tin, thiết bị mạng chuyển dữ liệu, thuật toán tra bảng định tuyến và ứng dụng thật kết nối qua Internet.
+The lesson **"Local Area Networks, Routing, and Multi-Network Paths"** belongs to the **Networks and the Internet** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** course. It connects computational thinking and data representation with how operating systems construct packets, how network devices forward data, how routing-table lookup algorithms work, and how real applications communicate over the Internet.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **LAN, WAN, Internet** với **liên kết vật lý, miền quảng bá và subnet IP**; tránh đồng nhất những khái niệm này.
-2. Mô tả vai trò của **card mạng, Ethernet/Wi-Fi, switch, access point, router, gateway, modem/ONT và firewall**.
-3. Phân biệt địa chỉ **MAC, IPv4/IPv6, tên miền, port TCP/UDP** và phạm vi mà mỗi loại được dùng.
-4. Đọc địa chỉ IPv4 dạng CIDR như `192.168.10.20/24`, tính network/prefix và xác định đích **on-link** hay cần router theo bảng định tuyến.
-5. Giải thích **ARP** cho IPv4 và **Neighbor Discovery (NDP)** cho IPv6, cùng khái niệm *next-hop*.
-6. Mô tả bảng định tuyến, quy tắc **longest-prefix match**, route trực tiếp, route qua gateway và default route.
-7. Theo dõi **địa chỉ MAC và địa chỉ IP của một packet** qua nhiều router, kể cả lúc TTL/hop limit giảm và lúc NAT thay đổi địa chỉ/port.
-8. Giải thích tại sao **switch không thay router**, **DNS không thay routing** và **NAT không phải điều kiện bắt buộc để định tuyến**.
-9. Hiểu vai trò của subnet, VLAN, default gateway, DHCP, DNS, private IPv4 và địa chỉ IPv6.
-10. Phân biệt **định tuyến nội bộ, định tuyến liên miền quản trị** và giới thiệu OSPF/BGP ở mức nền tảng.
-11. Đọc kết quả cơ bản từ `ping`, `traceroute`/`tracert`, `ip route`, `arp`/`ip neigh` và phân biệt khả năng của từng công cụ.
-12. Giải thích các lỗi thường gặp: sai prefix, gateway không tới được, thiếu route quay về, DNS lỗi, firewall chặn, MTU/PMTUD lỗi, NAT timeout và đường đi bất đối xứng.
-13. Lập luận về **latency, throughput, packet loss, queue và TTL**, thay vì chỉ dựa vào số lần nhảy.
-14. Tự vẽ hành trình từ một máy trong mạng cục bộ tới dịch vụ ngoài Internet và chỉ ra trách nhiệm của từng lớp.
+1. Distinguish **LAN, WAN, and the Internet** from **physical links, broadcast domains, and IP subnets**, avoiding conflating these terms.
+2. Describe the roles of **NICs, Ethernet/Wi-Fi, switches, access points, routers, gateways, modems/ONTs, and firewalls**.
+3. Distinguish **MAC addresses, IPv4/IPv6 addresses, domain names, and TCP/UDP ports**, along with the scope where each is used.
+4. Read CIDR IPv4 notation such as `192.168.10.20/24`, compute network/prefix values, and determine whether a destination is **on-link** or requires a router via the routing table.
+5. Explain **ARP** for IPv4 and **Neighbor Discovery (NDP)** for IPv6, along with the concept of *next-hop*.
+6. Describe routing tables, the **longest-prefix match** rule, connected routes, gateway routes, and default routes.
+7. Trace a packet's **MAC addresses and IP addresses** across multiple routers, including TTL/hop limit decrements and NAT address/port rewriting.
+8. Explain why **switches do not replace routers**, **DNS does not replace routing**, and **NAT is not a prerequisite for routing**.
+9. Understand the roles of subnets, VLANs, default gateways, DHCP, DNS, private IPv4, and IPv6 addressing.
+10. Distinguish **interior routing and inter-domain administrative routing**, with foundational introductions to OSPF and BGP.
+11. Interpret basic output from `ping`, `traceroute`/`tracert`, `ip route`, and `arp`/`ip neigh`, and recognize the limits of each tool.
+12. Explain common failure modes: wrong prefix, unreachable gateway, missing return route, DNS failure, firewall blocking, MTU/PMTUD failure, NAT timeout, and asymmetric paths.
+13. Reason about **latency, throughput, packet loss, queues, and TTL**, rather than relying solely on hop count.
+14. Sketch the journey from a host in a local network to an Internet service and assign responsibilities to each layer.
 
-## 2. Mô hình lớp: một yêu cầu có nhiều loại địa chỉ
+## 2. Layered Model: One Request Carries Multiple Address Types
 
-Khi truy cập một trang HTTPS, nhiều lớp thông tin cùng tồn tại:
+When accessing an HTTPS page, multiple layers of information coexist:
 
 ~~~text
-Ứng dụng      HTTPS: URL, hostname, HTTP request/response
-Giao vận      TCP/UDP: port nguồn và port đích, dữ liệu của ứng dụng
-Liên mạng     IPv4/IPv6: địa chỉ IP nguồn, IP đích, TTL/hop limit
-Liên kết      Ethernet/Wi-Fi: frame, MAC nguồn/đích hoặc địa chỉ liên kết thích hợp
-Vật lý        Tín hiệu điện, ánh sáng hoặc sóng vô tuyến
+Application   HTTPS: URL, hostname, HTTP request/response
+Transport     TCP/UDP: source port and destination port, application payload
+Internet      IPv4/IPv6: source IP, destination IP, TTL/hop limit
+Link          Ethernet/Wi-Fi: frame, source/destination MAC or applicable link address
+Physical      Electrical signals, light pulses, or radio waves
 ~~~
 
-Đây là mô hình trực quan để học; không phải mọi giao thức/triển khai xếp gọn vào đúng một “ô”. Chẳng hạn QUIC sử dụng UDP và có TLS tích hợp trong giao thức; Wi-Fi có nhiều trường địa chỉ MAC tùy chế độ truyền. Mấu chốt là **những tầng khác nhau giải quyết những phạm vi khác nhau**.
+This is an intuitive teaching model; not every protocol or implementation fits neatly into a single box. For instance, QUIC runs on UDP with TLS integrated into the protocol, and Wi-Fi frames carry varying MAC address fields depending on transmission mode. The key principle is that **different layers address different scopes**.
 
-### 2.1. Địa chỉ MAC: giao nhận trên liên kết
+### 2.1. MAC Address: Link-Level Delivery
 
-Một địa chỉ MAC thường có dạng `02:00:00:00:10:20`. Trong Ethernet thông dụng, MAC được dùng để chuyển **frame** trong miền liên kết (chẳng hạn qua switch). Nó không phải “địa chỉ toàn Internet” mà mọi router sẽ dùng xuyên suốt.
+A MAC address often looks like `02:00:00:00:10:20`. In standard Ethernet, MAC addresses deliver **frames** within a link domain (for example, across switches). They are not "Internet-wide addresses" kept unchanged by every router end to end.
 
-Khi router gửi packet sang liên kết kế tiếp, nó tạo một **frame mới** với địa chỉ liên kết phù hợp cho chặng đó. Vì vậy MAC nguồn/đích mà laptop thấy trên Wi-Fi/Ethernet không phải là cặp MAC ở chặng sát máy chủ.
+When a router forwards a packet onto the next link, it constructs a **new frame** with the appropriate link addresses for that hop. Consequently, the source/destination MAC pair your laptop sees over Wi-Fi/Ethernet is not the MAC pair on the final hop to the remote server.
 
-### 2.2. Địa chỉ IP: định danh giao diện/điểm kết thúc trên mạng định tuyến
+### 2.2. IP Address: Interface/Endpoint Identifier on Routed Networks
 
-IPv4 có 32 bit, ví dụ `192.168.10.20`; IPv6 có 128 bit, ví dụ `2001:db8:10::20` (prefix `2001:db8::/32` dùng trong tài liệu). Địa chỉ IP được dùng bởi host/router để quyết định **packet có thể được gửi theo đường mạng nào**.
+IPv4 has 32 bits, e.g., `192.168.10.20`; IPv6 has 128 bits, e.g., `2001:db8:10::20` (the `2001:db8::/32` prefix is reserved for documentation). IP addresses are used by hosts and routers to decide **which network path a packet should follow**.
 
-Một interface có thể có nhiều địa chỉ IP; một host có thể có nhiều interface. Địa chỉ IP cũng có thể thay đổi theo mạng hiện tại. Đừng coi một địa chỉ IP là mã định danh vĩnh viễn của một thiết bị vật lý.
+One interface can hold multiple IP addresses, and one host can have multiple interfaces. IP addresses can also change whenever a device switches networks. Never treat an IP address as the permanent serial number of a physical device.
 
-### 2.3. Port: đầu mối giao tiếp của dịch vụ trong host
+### 2.3. Port: Service Endpoint Inside a Host
 
-TCP và UDP dùng **port nguồn/đích** để phân biệt những điểm giao tiếp trong một host. Ví dụ một kết nối TCP có thể có:
+TCP and UDP use **source/destination ports** to distinguish communication endpoints on a host. For instance, a TCP connection might look like:
 
 ~~~text
-IP nguồn:   192.168.10.20, port 53000
-IP đích:    203.0.113.80, port 443
-Giao thức:  TCP
+Source IP:      192.168.10.20, port 53000
+Destination IP: 203.0.113.80, port 443
+Protocol:       TCP
 ~~~
 
-Port `443` thường được dùng cho HTTPS; port nguồn `53000` trong ví dụ là một giá trị giả định được chọn trong quá trình tạo socket. **Router dựa trên IP để định tuyến**; thiết bị NAT/firewall có thể còn cần port và giao thức để xử lý phiên.
+Port `443` is commonly used for HTTPS; source port `53000` here is an example value chosen when creating the socket. **Routers forward primarily based on IP**, whereas NAT devices and firewalls may also inspect ports and protocols to handle sessions.
 
-### 2.4. Tên miền: định danh cấp ứng dụng
+### 2.4. Domain Name: Application-Level Identifier
 
-Tên như `www.example.com` là một **tên miền**, không phải MAC hay IP. DNS có thể trả về một hoặc nhiều địa chỉ IP của dịch vụ, tùy record/caching/chính sách. Kết quả DNS không tự mở đường mạng; sau khi có IP, host vẫn cần **route** và kết nối phù hợp.
+A name like `www.example.com` is a **domain name**, not a MAC or an IP. DNS can return one or multiple IP addresses for a service depending on records, caching, and policy. A DNS result does not open a network route by itself; after learning an IP, the host still needs **routing** and valid connectivity.
 
-### 2.5. Những địa chỉ này có thể thay đổi độc lập
+### 2.5. These Identifiers Can Change Independently
 
-- Đổi Wi-Fi sang mạng di động: MAC của interface và IP cấp cho thiết bị có thể khác.
-- Server thay IP nhưng giữ hostname: client vẫn có thể truy cập qua DNS mới theo điều kiện cập nhật.
-- Một server lắng nghe nhiều port trên cùng IP: từng dịch vụ/endpoint có thể khác.
-- Một địa chỉ IP công khai có thể đại diện cho nhiều host sau NAT/load balancer hoặc một dịch vụ có nhiều IP.
+- Switching from Wi-Fi to cellular: the interface MAC and assigned IP can both differ.
+- Server changes IP while keeping its hostname: clients can still connect via updated DNS subject to cache refresh.
+- One server listening on many ports on the same IP: different services/endpoints remain separate.
+- One public IP can represent multiple hosts behind NAT/load balancers, or one service can span multiple IPs.
 
-Vì vậy phải nói rõ **địa chỉ đang xét thuộc tầng nào và chặng nào**.
+Always state **which layer and which hop** an identifier belongs to.
 
-## 3. LAN là gì? Phạm vi địa lý không phải tiêu chí duy nhất
+## 3. What Is a LAN? Physical Proximity Is Not the Only Criterion
 
-**LAN (*Local Area Network*)** thường là mạng kết nối các thiết bị trong phạm vi nhà, văn phòng, trường học hoặc một địa điểm quản trị. Ethernet và Wi-Fi là những công nghệ liên kết phổ biến trong LAN.
+A **LAN (*Local Area Network*)** typically connects devices within a home, office, campus, or administrative site. Ethernet and Wi-Fi are the most common LAN link technologies.
 
 ~~~text
-               Mạng gia đình / văn phòng
+                Home / Office Network
                  ┌────────────────────┐
  Laptop ─ Wi-Fi ─┤ Access Point       │
                  └────────┬───────────┘
@@ -104,97 +104,97 @@ Vì vậy phải nói rõ **địa chỉ đang xét thuộc tầng nào và ch�
                     Router / Gateway ── WAN/Internet
 ~~~
 
-Sơ đồ có thể được triển khai bằng **một thiết bị tích hợp** vừa có Wi-Fi access point, switch nhiều cổng, router, NAT, firewall và đôi khi có modem. Những thành phần trên vẫn có **vai trò logic khác nhau**, ngay cả khi được đặt trong cùng một vỏ nhựa.
+This topology can be implemented by **one integrated appliance** combining a Wi-Fi access point, multi-port switch, router, NAT, firewall, and sometimes a modem. Those components still have **distinct logical roles** even when housed inside a single plastic enclosure.
 
-### 3.1. LAN và miền quảng bá (*broadcast domain*)
+### 3.1. LANs and Broadcast Domains
 
-Trong Ethernet IPv4, một frame quảng bá (*broadcast*) ở miền liên kết có thể được chuyển đến nhiều thiết bị thuộc cùng miền quảng bá tùy cấu hình switch/VLAN. Router thông thường **không chuyển tiếp Ethernet broadcast** sang mạng IP khác.
+In IPv4 Ethernet, a link-layer broadcast frame can reach all devices in the same broadcast domain depending on switch/VLAN settings. Ordinary routers **do not forward Ethernet broadcasts** into another IP network.
 
-Một **VLAN** thường tạo một miền liên kết logic riêng trên cơ sở hạ tầng switch; các VLAN khác nhau thường cần routing hoặc cơ chế L3 thích hợp để trao đổi IP. Tuy vậy, không nên suy “mọi LAN chỉ có một subnet” hoặc “mọi subnet luôn tương ứng chính xác một mạng vật lý”: overlay, proxy ARP, thiết kế IP nhiều subnet trên cùng L2 và những cấu hình khác có thể tạo quan hệ phức tạp hơn.
+A **VLAN** typically defines a separate logical link domain over shared switching hardware; different VLANs usually require routing or an L3 mechanism to exchange IP packets. Still, do not assume "every LAN has only one subnet" or "every subnet maps 1-to-1 to one physical LAN": overlays, proxy ARP, multi-subnet L2 designs, and other topologies create richer relationships.
 
-### 3.2. Wi-Fi là đường truy cập, không phải “một loại Internet”
+### 3.2. Wi-Fi Is an Access Link, Not "Another Internet"
 
-Thiết bị dùng Wi-Fi trước hết kết nối tới một access point để truyền frame qua liên kết vô tuyến; AP có thể **bridge** lưu lượng vào Ethernet/LAN. Chính sách VLAN, client isolation và SSID có thể quyết định các máy Wi-Fi nhìn thấy nhau hay không.
+A Wi-Fi device first associates with an access point to exchange frames over radio waves; the AP can **bridge** traffic onto wired Ethernet/LAN. VLAN policies, client isolation, and SSID configurations determine whether wireless clients can talk directly to one another.
 
-Việc điện thoại hiển thị biểu tượng Wi-Fi **không chứng minh Internet đang hoạt động**: AP có thể liên lạc nội bộ nhưng router không có WAN; DNS có thể lỗi; hoặc firewall chặn truy cập.
+Seeing a Wi-Fi signal icon on a phone **does not prove the Internet is working**: the AP may operate locally while the router lacks WAN connectivity, DNS is broken, or a firewall blocks access.
 
-### 3.3. Switch làm gì?
+### 3.3. What Does a Switch Do?
 
-**Switch Ethernet** điển hình học các địa chỉ MAC nguồn trên từng cổng và dùng bảng MAC để chuyển frame tới cổng phù hợp:
+A typical **Ethernet switch** learns source MAC addresses seen on each port and uses its MAC table to forward frames out the appropriate port:
 
 ~~~text
-MAC table tại switch (ví dụ)
+Switch MAC table (example)
 02:00:00:00:10:20  → port 1 (laptop)
 02:00:00:00:10:30  → port 2 (desktop)
 02:00:00:00:10:40  → port 3 (printer)
 ~~~
 
-Nếu đích thuộc miền VLAN tương ứng và đã biết cổng, switch thường chỉ chuyển ra cổng phù hợp. Với frame broadcast hoặc unknown unicast, switch có thể flood theo quy tắc của miền VLAN và policy. Bảng MAC được học và có thể hết hạn.
+If the destination belongs to the same VLAN and its port is known, the switch sends the frame solely out that port. For broadcast or unknown-unicast frames, the switch floods them within the VLAN domain per policy. Learned MAC entries age out over time.
 
-Switch L2 **không cần tra IP destination để chuyển Ethernet frame thông thường**; một thiết bị switch L3 có thể tích hợp chức năng routing, nhưng đó là vai trò bổ sung khác.
+A Layer 2 switch **does not inspect destination IP addresses to forward standard Ethernet frames**; an L3 switch may also integrate routing, which is an additional layer-3 role.
 
-### 3.4. Router làm gì?
+### 3.4. What Does a Router Do?
 
-**Router** kết nối những mạng IP/miền định tuyến và quyết định gửi **packet IP** sang interface/next-hop nào theo bảng định tuyến và policy. Một router có thể có:
-
-~~~text
-Interface LAN: 192.168.10.1/24
-Interface WAN: 198.51.100.25/24   (địa chỉ minh họa)
-Default route: qua 198.51.100.1  (ISP next-hop minh họa)
-~~~
-
-Router không “chuyển nguyên frame Ethernet laptop sang Internet”; nó xử lý packet IP, tra route, cập nhật các trường cần thiết (như TTL), sau đó đóng gói sang liên kết đầu ra. Nếu cấu hình NAT/firewall, nó còn thực hiện những phép biến đổi/kiểm tra khác.
-
-### 3.5. Modem/ONT, router và access point không phải một khái niệm
-
-- **Modem/ONT**: kết nối phía khách hàng với công nghệ đường truyền của ISP (cáp, quang, v.v.) ở các lớp thích hợp.
-- **Router**: định tuyến packet IP giữa những mạng.
-- **Access point**: cung cấp liên kết Wi-Fi, thường bridge vào mạng có dây.
-- **Switch**: chuyển frame trong miền liên kết.
-- **Firewall**: áp chính sách cho phép/chặn theo thông tin mạng hoặc kết nối.
-- **Gateway**: thuật ngữ theo ngữ cảnh; trong cấu hình host, thường nói tới **default gateway** để gửi IP ra ngoài những mạng đi trực tiếp.
-
-Một “bộ phát Wi-Fi” bán lẻ có thể đồng thời thực hiện nhiều chức năng trong danh sách; cần phân biệt **chức năng** thay vì suy thiết bị vật lý chỉ có một vai trò.
-
-## 4. IPv4, subnet mask và CIDR: máy biết đích ở gần hay xa bằng gì?
-
-Địa chỉ IPv4 32 bit thường được viết thành bốn số thập phân 0–255. **Prefix length** cho biết bao nhiêu bit đầu là phần prefix mạng trong bảng định tuyến.
-
-Ví dụ:
+A **router** connects IP networks/routing domains and decides which outgoing interface and next hop to send **IP packets** to according to its routing table and policies. A router might have:
 
 ~~~text
-IP host:       192.168.10.20
-CIDR:          192.168.10.20/24
-Subnet mask:   255.255.255.0
-Network:       192.168.10.0/24
-Broadcast IPv4:192.168.10.255   (với subnet IPv4 /24 thông dụng)
+LAN interface: 192.168.10.1/24
+WAN interface: 198.51.100.25/24   (documentation address)
+Default route: via 198.51.100.1   (illustrative ISP next-hop)
 ~~~
 
-Với `/24`, 24 bit đầu là phần network; 8 bit sau là phần khác nhau trong prefix. IPv4 prefix `192.168.10.0/24` chứa 256 địa chỉ từ `192.168.10.0` đến `192.168.10.255`. Trong subnet /24 thông dụng, địa chỉ network và directed broadcast thường không cấp cho host unicast, còn `192.168.10.1` tới `192.168.10.254` là địa chỉ khả dụng theo chính sách; điều này **không phải luật cho mọi prefix** (đặc biệt /31 điểm-điểm, /32 host route).
+A router does not "forward the laptop's original Ethernet frame across the Internet"; it processes the IP packet, looks up a route, updates fields such as TTL, and encapsulates it for the outgoing link. If NAT or firewalling is configured, it also performs those transformations/checks.
 
-### 4.1. Vì sao phải có subnet mask?
+### 3.5. Modem/ONT, Router, and Access Point Are Not the Same Concept
 
-Một IP đơn lẻ không cho biết host coi những địa chỉ nào là **on-link**. Máy có `192.168.10.20/24` thường coi `192.168.10.50` thuộc connected prefix; còn `192.168.11.50` nằm ngoài prefix này.
+- **Modem/ONT**: interfaces the customer premises with the ISP's physical/access transmission medium (coax, fiber, DSL, etc.) at the appropriate layers.
+- **Router**: forwards IP packets between networks.
+- **Access point**: provides wireless Wi-Fi access, usually bridged into a wired network.
+- **Switch**: forwards frames within a link domain.
+- **Firewall**: enforces allow/deny policies based on network headers or connection context.
+- **Gateway**: context-dependent term; in host configuration, usually refers to the **default gateway** for traffic leaving directly connected networks.
 
-Trong mô hình đơn giản:
+A retail "Wi-Fi router" often combines several of these roles; always distinguish the **function** rather than assuming one physical box has only one role.
+
+## 4. IPv4, Subnet Masks, and CIDR: How Hosts Tell Near from Far
+
+A 32-bit IPv4 address is commonly written as four decimal numbers from 0 to 255. The **prefix length** states how many leading bits form the network prefix in routing.
+
+Example:
+
+~~~text
+Host IP:        192.168.10.20
+CIDR:           192.168.10.20/24
+Subnet mask:    255.255.255.0
+Network:        192.168.10.0/24
+IPv4 broadcast: 192.168.10.255   (for a conventional /24 IPv4 subnet)
+~~~
+
+With `/24`, the first 24 bits are the network portion, leaving 8 host bits. The prefix `192.168.10.0/24` spans 256 addresses from `192.168.10.0` to `192.168.10.255`. In a conventional `/24` subnet, the network address and directed broadcast are normally reserved rather than assigned to unicast hosts, leaving `192.168.10.1` through `192.168.10.254` usable per policy; this **is not a universal rule for every prefix** (notably `/31` point-to-point links and `/32` host routes).
+
+### 4.1. Why Are Subnet Masks Needed?
+
+A standalone IP does not tell a host which addresses are **on-link**. A host configured with `192.168.10.20/24` treats `192.168.10.50` as part of its connected prefix, whereas `192.168.11.50` lies outside it.
+
+In a simple model:
 
 ~~~text
 Host: 192.168.10.20/24
-Đích A: 192.168.10.50 → cùng prefix connected → gửi trực tiếp tới neighbor
-Đích B: 192.168.11.50 → khác prefix → tra route khác / default gateway
+Target A: 192.168.10.50 → same connected prefix → send directly to neighbor
+Target B: 192.168.11.50 → different prefix → consult other routes / default gateway
 ~~~
 
-Nhưng host **không quyết định bằng mỗi phép “so prefix” giản đơn trong mọi trường hợp**: bảng định tuyến có thể có host route, route đặc biệt, nhiều interface, policy routing, virtual network hoặc mạng point-to-point. Quy tắc chính xác là **tra route**, thường có connected route được tạo từ cấu hình interface.
+However, hosts **do not rely solely on a naive prefix comparison in every situation**: routing tables can contain host routes, special routes, multiple interfaces, policy routing, virtual networks, or point-to-point links. The exact mechanism is a **routing table lookup**, which usually includes connected routes derived from interface configuration.
 
-### 4.2. Phép AND bit để xác định network
+### 4.2. Bitwise AND to Find the Network Address
 
-Với IPv4:
+In IPv4:
 
 \[
 \text{network address}=\text{IPv4 address}\;\mathrm{AND}\;\text{subnet mask}.
 \]
 
-Ví dụ byte cuối:
+Last-byte example:
 
 ~~~text
 IPv4:       192.168.10.20   = ... 00010100
@@ -202,11 +202,11 @@ Mask /24:   255.255.255.0   = ... 00000000
 AND:        192.168.10.0    = ... 00000000
 ~~~
 
-Với `/26`, mask là `255.255.255.192`, nên mỗi block trong octet cuối có 64 địa chỉ: `.0–.63`, `.64–.127`, `.128–.191`, `.192–.255`.
+With `/26`, the mask is `255.255.255.192`, dividing the final octet into blocks of 64 addresses: `.0–.63`, `.64–.127`, `.128–.191`, `.192–.255`.
 
-Ví dụ `192.168.10.70/26` thuộc `192.168.10.64/26`, không thuộc `192.168.10.0/26`.
+Thus `192.168.10.70/26` belongs to `192.168.10.64/26`, not `192.168.10.0/26`.
 
-### 4.3. Dùng Python để kiểm tra mạng IPv4
+### 4.3. Checking IPv4 Networks with Python
 
 ~~~python
 from ipaddress import ip_address, ip_network
@@ -224,93 +224,93 @@ assert ip_address("192.168.10.100") in smaller
 assert ip_address("192.168.10.30") not in smaller
 ~~~
 
-Đoạn mã minh họa **quan hệ tập hợp địa chỉ**, không điều khiển card mạng, gửi packet, kiểm tra route thực hoặc xác thực địa chỉ đích đang online.
+This snippet demonstrates **address set membership**, without configuring any NIC, sending packets, inspecting kernel routes, or checking whether a host is online.
 
-### 4.4. Prefix dài hơn nghĩa là mạng nhỏ hơn
+### 4.4. Longer Prefix Means Smaller Block
 
-Trong IPv4, prefix `/25` có ít địa chỉ hơn `/24`; `/26` ít hơn `/25`. Đó là **kích thước dải địa chỉ**, không phải độ nhanh của đường truyền hay số thiết bị vật lý chắc chắn tồn tại.
+In IPv4, `/25` contains fewer addresses than `/24`, and `/26` fewer than `/25`. This describes **address block size**, not link speed or guaranteed device count.
 
-| Prefix IPv4 | Số địa chỉ trong khối | Ví dụ mạng |
+| IPv4 Prefix | Addresses in Block | Example Network |
 |---|---:|---|
 | /24 | 256 | `192.168.10.0/24` |
 | /25 | 128 | `192.168.10.0/25` |
 | /26 | 64 | `192.168.10.64/26` |
 | /30 | 4 | `192.168.10.0/30` |
-| /31 | 2 | `192.168.10.0/31`, dùng cho liên kết điểm–điểm theo quy tắc phù hợp |
-| /32 | 1 | `192.168.10.20/32`, một địa chỉ host |
+| /31 | 2 | `192.168.10.0/31`, used for point-to-point links under applicable rules |
+| /32 | 1 | `192.168.10.20/32`, single host address |
 
-Số địa chỉ trong block với prefix IPv4 `/p` là \(2^{32-p}\). Không lấy công thức “trừ 2 host” áp vô điều kiện cho /31 hoặc /32; số địa chỉ được sử dụng còn phụ thuộc loại liên kết và cấu hình.
+The block size for IPv4 prefix `/p` is \(2^{32-p}\). Never apply "subtract 2 hosts" blindly to `/31` or `/32`; usable addresses depend on link type and policy.
 
-## 5. Địa chỉ riêng, địa chỉ toàn cục và default gateway
+## 5. Private Addresses, Global Addresses, and the Default Gateway
 
-### 5.1. Dải địa chỉ IPv4 riêng
+### 5.1. Private IPv4 Ranges
 
-Ba nhóm địa chỉ riêng phổ biến theo RFC 1918:
+Three classic RFC 1918 private ranges:
 
-| Dải | Quy mô prefix |
+| Range | Address Span |
 |---|---|
-| `10.0.0.0/8` | 10.0.0.0 tới 10.255.255.255 |
-| `172.16.0.0/12` | 172.16.0.0 tới 172.31.255.255 |
-| `192.168.0.0/16` | 192.168.0.0 tới 192.168.255.255 |
+| `10.0.0.0/8` | 10.0.0.0 to 10.255.255.255 |
+| `172.16.0.0/12` | 172.16.0.0 to 172.31.255.255 |
+| `192.168.0.0/16` | 192.168.0.0 to 192.168.255.255 |
 
-Những địa chỉ này được dùng trong mạng nội bộ; các mạng Internet công cộng thông thường không định tuyến trực tiếp các dải riêng như địa chỉ đích có thể tới từ Internet. Nhiều mạng riêng khác nhau **có thể cùng dùng địa chỉ 192.168.1.10**, vì phạm vi định tuyến của chúng được tách biệt; khi kết nối hai mạng dùng dải chồng lấn, phải thiết kế lại địa chỉ hoặc có cơ chế chuyển đổi phù hợp.
+These addresses serve internal networks; ordinary public Internet carriers do not globally route private prefixes as publicly reachable destinations. Separate private networks **can reuse `192.168.1.10`**, because their routing scopes are isolated; if two overlapping private networks must connect, renumbering or translation is required.
 
-Địa chỉ riêng **không tự được mã hóa/bảo vệ**. “Private” ở đây nói tới phạm vi định tuyến/địa chỉ, không có nghĩa các packet không thể bị nghe lén trong mạng mà kẻ tấn công truy cập được.
+Private addresses **are not automatically encrypted or safe**. "Private" refers to routing/allocation scope, not confidentiality against attackers on the same network.
 
-### 5.2. Default gateway là gì?
+### 5.2. What Is a Default Gateway?
 
-Host có thể có các route cụ thể tới mạng nội bộ và một **default route** cho những đích không khớp route cụ thể hơn. Trên IPv4, prefix mặc định là `0.0.0.0/0`.
+A host may have specific routes to internal networks plus a **default route** for destinations matching no more specific route. In IPv4, the default prefix is `0.0.0.0/0`.
 
 ~~~text
 Host 192.168.10.20/24
-- 192.168.10.0/24  → on-link qua Wi-Fi
-- 0.0.0.0/0        → next-hop 192.168.10.1 qua Wi-Fi
+- 192.168.10.0/24  → on-link via Wi-Fi
+- 0.0.0.0/0        → next-hop 192.168.10.1 via Wi-Fi
 ~~~
 
-Khi gửi tới `203.0.113.80`, host chọn default route rồi dùng cơ chế liên kết để giao packet cho **router 192.168.10.1**. IP đích cuối **vẫn là 203.0.113.80**; MAC đích trên chặng LAN là MAC của gateway (hoặc địa chỉ liên kết thích hợp).
+When sending to `203.0.113.80`, the host picks the default route and uses the link layer to hand the packet to **router `192.168.10.1`**. The final destination IP **remains `203.0.113.80`**; the LAN destination MAC is the gateway's MAC (or appropriate link address).
 
-### 5.3. Gateway phải tới được ở chặng kế tiếp
+### 5.3. The Gateway Must Be Reachable on the Next Hop
 
-Nếu cấu hình default gateway là `192.168.99.1` nhưng host chỉ có `192.168.10.20/24` mà không có route on-link phù hợp tới `192.168.99.1`, host thông thường không thể sử dụng gateway như một next-hop LAN hợp lệ. Hệ điều hành có thể từ chối route hoặc cần cấu hình đặc biệt.
+If a host with `192.168.10.20/24` has its default gateway set to `192.168.99.1` without an on-link route to `192.168.99.1`, it cannot normally use that address as a valid LAN next hop. The OS may reject the route or require special interface routing.
 
-Điều kiện cần để truyền đi là **next-hop có thể được phân giải/gửi trên link thích hợp**, không chỉ điền một địa chỉ bất kỳ vào ô “Gateway”.
+Transmission requires a **resolvable/reachable next hop on the appropriate link**, not merely typing any number into a "Gateway" box.
 
-### 5.4. Không có default gateway vẫn liên lạc nội bộ được
+### 5.4. Local Communication Works Without a Default Gateway
 
-Nếu hai máy trong cùng subnet/L2 có route trực tiếp và được chính sách cho phép, chúng có thể trao đổi IP **không cần router cho từng packet**. Thiếu default gateway chủ yếu gây vấn đề khi phải gửi ra mạng ngoài các route đang có. Ngoại lệ: LAN có client isolation, VLAN khác, firewall hoặc thiết kế L3 đặc thù làm việc gửi trực tiếp không khả thi.
+If two machines in the same subnet/L2 segment have direct routes and policy permits, they can exchange IP traffic **without a router handling each packet**. Missing a default gateway primarily breaks communication beyond local routes. Exceptions include LAN client isolation, separate VLANs, host firewalls, or special L3 topologies.
 
-### 5.5. NAT không đồng nghĩa default gateway
+### 5.5. Default Gateway Does Not Mean NAT
 
-Default gateway quyết định **next hop** của packet; NAT thay đổi một số trường địa chỉ/port theo chính sách. Một router có thể định tuyến **không NAT**, và một thiết bị NAT thường cũng tham gia định tuyến hoặc nằm trong đường xử lý của packet, nhưng đây là **hai chức năng khác nhau**.
+A default gateway determines a packet's **next hop**; NAT rewrites address/port fields per policy. A router can route **without NAT**, and a NAT device typically routes packets too, yet they are **two separate functions**.
 
-Trong mạng IPv4 gia đình, router thường thực hiện cả hai; điều đó dễ tạo nhầm lẫn rằng “mỗi lần qua router đều đổi IP nguồn” — nhận định này sai.
+Because home IPv4 routers perform both, learners sometimes mistakenly assume "every router rewrites source IP"—which is false.
 
-## 6. Gửi đến hàng xóm trên liên kết: ARP và Neighbor Discovery
+## 6. Delivering to Link Neighbors: ARP and Neighbor Discovery
 
-Sau khi tra route, host thường biết **interface đầu ra** và **địa chỉ IP của next-hop**. Với mạng Ethernet/IPv4, nó còn cần **MAC đích của frame** để truyền packet lên liên kết. Đây là vai trò của ARP.
+After a route lookup, the host knows the **outgoing interface** and **next-hop IP address**. On IPv4 Ethernet, it also needs the **destination MAC address** to build a link frame. That is ARP's job.
 
-### 6.1. ARP giải quyết câu hỏi nào?
+### 6.1. Which Question Does ARP Answer?
 
-Giả sử:
+Suppose:
 
 ~~~text
 Laptop H:
   IPv4: 192.168.10.20/24
   MAC:  02:00:00:00:10:20
 
-Gateway R1 trên cùng LAN:
+Gateway R1 on the same LAN:
   IPv4: 192.168.10.1/24
   MAC:  02:00:00:00:10:01
 ~~~
 
-Laptop muốn gửi packet IP đến `203.0.113.80`. Sau khi tra default route, H phải gửi qua `192.168.10.1`. Nó cần biết **MAC của 192.168.10.1**, không phải MAC của máy chủ Internet xa xôi.
+Laptop H wants to send an IP packet to `203.0.113.80`. Using its default route, H forwards via `192.168.10.1`. It needs the **MAC of `192.168.10.1`**, not the MAC of the distant Internet server.
 
-ARP (*Address Resolution Protocol*) có thể hoạt động đơn giản như sau:
+**ARP (*Address Resolution Protocol*)** works conceptually as follows:
 
-1. H kiểm tra bảng hàng xóm/ARP cache có ánh xạ `192.168.10.1 → MAC` còn hợp lệ hay không.
-2. Nếu chưa biết, H gửi **ARP Request** dạng broadcast trên liên kết: “Ai có IPv4 192.168.10.1? Hãy báo cho 192.168.10.20.”
-3. Router R1 sở hữu địa chỉ ấy trên liên kết, thường trả **ARP Reply** với MAC của interface phù hợp.
-4. H lưu ánh xạ tạm theo cơ chế cache, rồi gửi Ethernet frame có **MAC đích là MAC R1** nhưng **IP đích của packet vẫn là 203.0.113.80**.
+1. H checks its neighbor/ARP cache for a valid `192.168.10.1 -> MAC` mapping.
+2. If absent, H broadcasts an **ARP Request** on the link: "Who has IPv4 `192.168.10.1`? Tell `192.168.10.20`."
+3. Router R1 owns that IP on the link and returns an **ARP Reply** with its interface MAC.
+4. H caches the mapping temporarily and sends the Ethernet frame with **destination MAC = R1's MAC** while **packet destination IP remains `203.0.113.80`**.
 
 ~~~text
 ARP Request:
@@ -322,74 +322,74 @@ ARP Reply:
  Sender IPv4  = 192.168.10.1
  Sender MAC   = 02:00:00:00:10:01
 
-Packet đã phân giải next-hop:
+Resolved first-hop packet:
  Ethernet src = 02:00:00:00:10:20
  Ethernet dst = 02:00:00:00:10:01
  IPv4 src     = 192.168.10.20
  IPv4 dst     = 203.0.113.80
 ~~~
 
-Trong ví dụ, H **không broadcast một câu ARP để hỏi MAC của 203.0.113.80**, vì đích nằm ngoài connected prefix và next-hop của route là gateway. Router kế tiếp sẽ phân giải MAC cho *next-hop riêng của nó*.
+Here, H **never broadcasts an ARP request asking for the MAC of `203.0.113.80`**, because that destination lies outside its connected prefix and the route points to the gateway. Each downstream router resolves the MAC for its *own next hop*.
 
-### 6.2. ARP là giao thức cùng miền liên kết
+### 6.2. ARP Operates Within a Single Link Domain
 
-ARP Request dạng Ethernet broadcast không được router thông thường chuyển tiếp qua Internet. Nếu thiết bị đích không ở cùng miền liên kết phù hợp, H không thể giải quyết bằng cách “ARP xuyên nhiều router”. Chính bảng định tuyến phải chỉ đường tới một next-hop có thể gửi đến qua liên kết.
+Ethernet broadcast ARP requests are not forwarded across the Internet by normal routers. If a target device is not on the local link domain, H cannot "ARP across multiple routers." Routing must pick a reachable next hop on the link.
 
-Không phải mọi đường truyền IP đều là Ethernet; trên liên kết point-to-point hoặc đường hầm, cách xác định next-hop ở lớp liên kết có thể không dùng ARP theo mẫu trên.
+Not every IP link is Ethernet; on point-to-point links or tunnels, link addressing may not use Ethernet ARP at all.
 
-### 6.3. ARP cache và thay đổi MAC
+### 6.3. ARP Cache and MAC Changes
 
-Ánh xạ IP–MAC thường được cache để tránh phải hỏi cho mỗi packet. Nó có thời hạn, trạng thái neighbor và cơ chế cập nhật. Nếu thay gateway, chuyển một máy sang port khác hoặc MAC đích đổi, bảng có thể cần cập nhật theo chính sách hệ điều hành.
+IP-to-MAC mappings are cached to avoid resolving on every packet. Entries have lifetimes, neighbor states, and refresh mechanisms. If a gateway is swapped, a machine moves switch ports, or a MAC changes, caches update according to OS policy.
 
-Không nên coi “ARP cache đã có địa chỉ” là bằng chứng host đích luôn đang hoạt động. Cache có thể cũ, và lệnh kiểm tra cũng có giới hạn.
+Never treat "an entry exists in the ARP cache" as proof the target host is currently healthy or online. Entries can be stale, and CLI output has scope limits.
 
-### 6.4. ARP spoofing và bảo vệ LAN
+### 6.4. ARP Spoofing and LAN Security
 
-Trong một số mạng không được bảo vệ, thiết bị độc hại có thể gửi thông tin ARP giả để hướng frame sang chính nó (*ARP spoofing/poisoning*). Điều này cho thấy **cùng LAN không tự có tính xác thực** của mọi ánh xạ IP–MAC. Mạng quản trị có thể dùng cơ chế kiểm tra nguồn, kiểm soát switch, segmentation và các lớp bảo mật cấp cao như TLS để giảm rủi ro.
+On unprotected LANs, a malicious node can emit forged ARP replies to hijack frames toward itself (*ARP spoofing/poisoning*). This illustrates that **sharing a LAN does not guarantee authenticity** of IP-MAC bindings. Managed networks employ source validation, switch protections, segmentation, and upper-layer protocols like TLS to mitigate risk.
 
-TLS có thể bảo vệ nội dung và xác thực dịch vụ theo hợp đồng, nhưng không thay hoàn toàn chính sách bảo vệ LAN hay ngăn mọi hình thức từ chối dịch vụ.
+TLS protects application confidentiality and server identity per contract, yet it cannot replace LAN access policies or prevent all denial-of-service attacks.
 
-### 6.5. IPv6 không dùng ARP
+### 6.5. IPv6 Does Not Use ARP
 
-Trong IPv6, quá trình xác định hàng xóm và một số chức năng tìm router dùng **Neighbor Discovery Protocol (NDP)**, dựa trên **ICMPv6**.
+In IPv6, neighbor resolution and router discovery use the **Neighbor Discovery Protocol (NDP)** built over **ICMPv6**.
 
-Các thông điệp quan trọng gồm:
+Key messages include:
 
-- **Neighbor Solicitation (NS)**: tìm địa chỉ liên kết của neighbor hoặc kiểm tra địa chỉ.
-- **Neighbor Advertisement (NA)**: cung cấp/phản hồi thông tin neighbor.
-- **Router Solicitation (RS)** và **Router Advertisement (RA)**: giúp host tìm router, nhận một số thông tin prefix/cấu hình.
-- **Duplicate Address Detection (DAD)**: giúp kiểm tra khả năng trùng địa chỉ trên liên kết trước khi dùng theo cơ chế NDP.
+- **Neighbor Solicitation (NS)**: resolves a neighbor's link-layer address or probes reachability.
+- **Neighbor Advertisement (NA)**: replies with or announces neighbor information.
+- **Router Solicitation (RS)** and **Router Advertisement (RA)**: help hosts discover routers and prefix/configuration parameters.
+- **Duplicate Address Detection (DAD)**: checks for address collisions on a link before using an address per NDP rules.
 
-NDP thường dùng **IPv6 multicast** thay cho ARP broadcast IPv4. Nó chịu rủi ro giả mạo/rogue RA nếu mạng thiếu bảo vệ; cấu hình switch và policy phù hợp có thể cần thiết.
+NDP typically uses **IPv6 multicast** rather than IPv4 ARP broadcast. It still carries spoofing/rogue-RA risks on unguarded LANs, requiring switch protections and appropriate policies.
 
-### 6.6. Hàng xóm ở lớp IP không nhất thiết ở sát nhau về địa lý
+### 6.6. IP-Layer Neighbors Need Not Be Physically Adjacent
 
-“Neighbor” trong ngữ cảnh ARP/NDP nghĩa là **có thể trao đổi qua liên kết/miền on-link theo cấu hình**, không phải hai thiết bị đứng cách nhau vài mét. Một Ethernet LAN có thể qua nhiều switch và cáp; một VLAN có thể được nối trên hạ tầng phức tạp. Điều quan trọng là **ranh giới L2 và route**, không chỉ khoảng cách vật lý.
+"Neighbor" in ARP/NDP means **reachable across the configured on-link/L2 domain**, not sitting two meters apart. An Ethernet LAN can span multiple switches and fiber links; a VLAN can span complex infrastructure. What matters is the **L2 boundary and routing table**, not physical distance alone.
 
-## 7. Router chuyển tiếp packet như thế nào?
+## 7. How Do Routers Forward Packets?
 
-Router thường làm việc ở **IP layer** và quyết định chuyển packet dựa trên địa chỉ đích, bảng forwarding và chính sách áp dụng. Quy trình dưới đây mô tả **IPv4 unicast forwarding thông thường**, bỏ qua một số trường hợp như multicast, tunnel, policy routing, MPLS và hardware offload.
+Routers typically operate at the **IP layer**, forwarding packets based on destination IP, forwarding tables, and configured policies. The walk-through below describes **typical IPv4 unicast forwarding**, omitting multicast, tunneling, policy routing, MPLS, and hardware offloads.
 
-### 7.1. Một lượt chuyển tiếp cơ bản
+### 7.1. A Basic Forwarding Step
 
-Khi R1 nhận Ethernet frame từ H:
+When R1 receives an Ethernet frame from H:
 
-1. **Nhận frame và kiểm tra liên kết:** frame có hướng tới interface của router theo cơ chế phù hợp không, checksum/frame có hợp lệ không?
-2. **Lấy packet IP:** đọc địa chỉ IP đích, TTL và các trường cần thiết.
-3. **Kiểm tra policy/forwarding:** router có được phép chuyển packet không, có bị ACL/firewall chặn không?
-4. **Tra bảng forwarding:** tìm route phù hợp nhất tới IP đích; xác định interface đầu ra và next-hop.
-5. **Cập nhật xử lý IP:** khi forward IPv4, router giảm TTL; nếu TTL hết hạn thì loại bỏ và có thể gửi ICMP Time Exceeded.
-6. **Xử lý các bước khác theo cấu hình:** NAT, QoS, fragmentation/path MTU, tunnel, policy.
-7. **Phân giải hàng xóm đầu ra:** có MAC/lớp liên kết để gửi tới next-hop chưa?
-8. **Đóng gói một frame mới:** MAC nguồn của interface đầu ra, MAC đích của neighbor kế tiếp; chuyển packet lên đường truyền.
+1. **Receive frame and check link validity:** is the frame addressed to the router interface per link rules, and is its checksum valid?
+2. **Extract IP packet:** inspect destination IP, TTL, and required header fields.
+3. **Policy/forwarding checks:** is forwarding permitted, or blocked by ACL/firewall rules?
+4. **Forwarding-table lookup:** find the best matching route to the destination IP; identify outgoing interface and next hop.
+5. **IP forwarding updates:** decrement IPv4 TTL; if expired, drop and optionally send ICMP Time Exceeded.
+6. **Configured processing:** apply NAT, QoS, fragmentation/path MTU checks, tunneling, or policy rules.
+7. **Resolve outbound neighbor:** determine the link address/MAC of the next hop on the outgoing interface.
+8. **Encapsulate in a new frame:** source MAC = router's outgoing interface, destination MAC = next hop's MAC; transmit onto the wire.
 
-Thứ tự chi tiết của các chính sách/NAT/forwarding có thể khác giữa các nền tảng. Quy trình này là **mô hình khái niệm**, không phải cam kết thứ tự hook trong mọi OS/router.
+Exact ordering of NAT, firewalls, and forwarding hooks varies by OS/router platform. This sequence is a **conceptual model**, not a guarantee of hook order across all implementations.
 
-### 7.2. MAC được thay theo từng chặng, IP thường hướng tới đầu–cuối
+### 7.2. MAC Changes per Hop, IP Usually Travels End to End
 
-Không có NAT/tunnel hoặc phép biến đổi đặc biệt, packet IP unicast qua router giữ **IP nguồn và IP đích**; trường TTL/hop limit bị giảm ở mỗi router forward, các trường checksum có thể được cập nhật ở IPv4.
+Without NAT, tunneling, or special rewriting, unicast IP packets traversing routers preserve **source IP and destination IP**; TTL/hop limit decrements at each forwarding router, and IPv4 header checksums update accordingly.
 
-Ở chặng Ethernet kế tiếp, **MAC nguồn và MAC đích của frame sẽ là hai interface trên chặng đó**. Router không giữ nguyên MAC của laptop qua mọi mạng.
+On the next Ethernet hop, **source and destination MAC belong to the two interfaces on that link**. Routers never carry the laptop's MAC unchanged across every network.
 
 ~~~text
 Link H → R1:
@@ -398,76 +398,76 @@ Link H → R1:
 
 Link R1 → R2:
  Frame MAC: R1-WAN → R2
- Packet IP: H-IP → Server-IP     (nếu không NAT)
+ Packet IP: H-IP → Server-IP     (if no NAT)
 
 Link R2 → R3:
  Frame MAC: R2 → R3
- Packet IP: H-IP → Server-IP     (nếu không NAT)
+ Packet IP: H-IP → Server-IP     (if no NAT)
 ~~~
 
-Khi có NAT tại R1, IP nguồn/port có thể đổi ở R1, nhưng **những router trung gian không tự đổi IP nguồn ở mỗi lần forward**.
+If NAT runs on R1, source IP/port may change at R1, but **subsequent intermediate routers do not automatically rewrite source IP on every hop**.
 
-### 7.3. TTL/hop limit ngăn packet chạy mãi trong vòng lặp
+### 7.3. TTL/Hop Limit Prevents Infinite Forwarding Loops
 
-IPv4 có **Time To Live (TTL)**, IPv6 có **Hop Limit**. Trong forwarding thông thường, router giảm giá trị này mỗi lần chuyển qua một chặng L3; khi không đủ để forward tiếp, packet bị loại bỏ và router có thể gửi thông báo ICMP phù hợp.
+IPv4 uses **Time To Live (TTL)**; IPv6 uses **Hop Limit**. During normal forwarding, each L3 router decrements this counter; if it reaches zero before forwarding, the packet is dropped and an ICMP notice may be sent back.
 
-Ví dụ bắt đầu TTL = 64:
+Example starting with TTL = 64:
 
 ~~~text
-Host H gửi        TTL 64
-R1 forward        TTL 63
-R2 forward        TTL 62
-R3 forward        TTL 61
-Server nhận       TTL 61   (nếu chính xác 3 router đã chuyển tiếp)
+Host H sends      TTL 64
+R1 forwards       TTL 63
+R2 forwards       TTL 62
+R3 forwards       TTL 61
+Server receives   TTL 61   (assuming exactly 3 routers forwarded it)
 ~~~
 
-Một **switch lớp 2** chuyển Ethernet frame thông thường **không giảm IPv4 TTL** vì nó không forward packet qua ranh giới IP routing. Tuy nhiên một thiết bị switch có chức năng L3 thực hiện routing thì có xử lý TTL như router ở vai trò đó.
+A pure **Layer 2 switch** forwarding ordinary Ethernet frames **does not decrement IPv4 TTL** because it does not cross IP routing boundaries. An L3 switch acting as a router does decrement TTL when routing.
 
-TTL/hop limit không đo khoảng cách địa lý hoặc thời gian đã trôi qua theo đơn vị giây trong ngữ nghĩa forwarding hiện nay.
+In modern forwarding semantics, TTL/Hop Limit counts router hops, not geographic distance or elapsed wall-clock seconds.
 
-### 7.4. Router không tự bảo đảm packet tới đích
+### 7.4. Routers Do Not Guarantee Delivery
 
-Route có thể sai, interface lỗi, hàng đợi đầy, firewall chặn, TTL cạn, MTU không phù hợp hoặc next-hop không phản hồi. IP best-effort forwarding **không cam kết giao mọi packet thành công, theo thứ tự hoặc chỉ một lần**.
+Routes can break, interfaces can drop, queues can overflow, firewalls can block, TTL can expire, MTUs can mismatch, or next hops can fail. IP best-effort forwarding **never promises guaranteed, ordered, or single-copy delivery**.
 
-Những giao thức giao vận như TCP bổ sung cơ chế truyền tin tin cậy theo hợp đồng của chúng, nhưng không biến toàn bộ mạng thành một đường truyền không mất gói.
+Transport protocols like TCP layer reliability atop IP under their own contracts without magically turning the underlying network into a lossless wire.
 
-### 7.5. Gửi tới router không đồng nghĩa router là IP đích
+### 7.5. Sending to a Router Does Not Make the Router the Destination IP
 
-Trong gói gửi tới máy chủ xa:
+In a packet bound for a distant server:
 
 ~~~text
-Ethernet destination: MAC của gateway R1
-IP destination:       IP của máy chủ xa
+Ethernet destination: gateway R1's MAC
+IP destination:       remote server's IP
 ~~~
 
-Router R1 chỉ là **next-hop trên link hiện tại**. Nó không phải điểm kết thúc ứng dụng HTTPS. Đây là nhầm lẫn phổ biến khi học mạng lần đầu.
+Router R1 is only the **next hop on the current link**, not the HTTPS application endpoint. Confusing the two is a classic beginner pitfall.
 
-### 7.6. Khi không biết đường đi
+### 7.6. When No Route Exists
 
-Nếu không có route hợp lệ, router/host thường không thể forward packet. Nó có thể loại bỏ packet và phát sinh ICMP Destination Unreachable trong những điều kiện được phép; firewall hoặc chính sách có thể chặn thông báo.
+If no valid route matches, a host or router cannot forward the packet. It drops the packet and may emit ICMP Destination Unreachable if permitted; firewalls or rate-limiting policies may suppress those replies.
 
-“Không nhận được ICMP” **không chứng minh đường đi tốt**. Các bộ lọc có thể làm ICMP bị mất hoặc không phát sinh trong một số trường hợp.
+"No ICMP error received" **never proves the path works**. Filters can silence ICMP notices.
 
-## 8. Bảng định tuyến và quy tắc khớp prefix dài nhất
+## 8. Routing Tables and Longest-Prefix Match
 
-### 8.1. Một bảng routing minh họa
+### 8.1. An Illustrative Routing Table
 
-Trên router R2, giả sử các route:
+On router R2, suppose we have:
 
-| Destination prefix | Next-hop | Ý nghĩa |
+| Destination Prefix | Next-Hop | Meaning |
 |---|---|---|
-| `192.0.2.0/30` | On-link interface 2 | Mạng transit trực tiếp |
-| `198.51.100.0/24` | On-link interface 1 | Mạng WAN nối R1 |
-| `203.0.113.0/24` | `192.0.2.2` | Mạng máy chủ qua R3 |
-| `0.0.0.0/0` | Router upstream khác | Route mặc định cho những đích khác |
+| `192.0.2.0/30` | On-link interface 2 | Direct transit link |
+| `198.51.100.0/24` | On-link interface 1 | WAN link connecting R1 |
+| `203.0.113.0/24` | `192.0.2.2` | Server subnet via R3 |
+| `0.0.0.0/0` | Another upstream router | Default route for remaining destinations |
 
-Giá trị trên chỉ là **bảng mẫu với các prefix dành cho tài liệu**. Router sẽ kiểm tra IP đích của từng packet, tìm route phù hợp và chọn next-hop/interface tương ứng.
+These are **sample documentation prefixes**. For each packet, the router inspects destination IP, matches routes, and picks the corresponding next hop/interface.
 
-### 8.2. Longest-prefix match
+### 8.2. Longest-Prefix Match
 
-Nếu nhiều route cùng chứa IP đích, bảng forwarding IP thông dụng chọn **prefix có số bit khớp dài nhất** (route cụ thể hơn), trước các cơ chế tie-break/policy khác.
+If multiple routes contain the destination IP, standard IP forwarding picks the **longest matching prefix** (most specific route) before other tie-breakers or policies.
 
-Ví dụ:
+Example:
 
 ~~~text
 10.0.0.0/8      → gateway A
@@ -475,15 +475,15 @@ Ví dụ:
 10.42.7.0/24    → gateway C
 0.0.0.0/0       → gateway D
 
-Đích 10.42.7.99  → /24 (gateway C)
-Đích 10.42.9.10  → /16 (gateway B)
-Đích 10.1.2.3    → /8  (gateway A)
-Đích 8.8.8.8     → /0  (gateway D)
+Dest 10.42.7.99 → /24 (gateway C)
+Dest 10.42.9.10 → /16 (gateway B)
+Dest 10.1.2.3   → /8  (gateway A)
+Dest 8.8.8.8    → /0  (gateway D)
 ~~~
 
-Điều đó **không phải “chọn route có metric nhỏ nhất trong mọi route khớp”**. Prefix length được xét trước trong forwarding thông thường; metric/administrative preference/policy tham gia khi chọn route hoặc trong những trường hợp phù hợp, ví dụ nhiều route cho cùng prefix.
+Notice this is **not "pick lowest metric across all matching routes."** Prefix specificity comes first in normal forwarding; route preference, metrics, and policies resolve route installation or equal-prefix ties.
 
-### 8.3. Code Python mô phỏng chọn prefix
+### 8.3. Python Simulation of Longest-Prefix Match
 
 ~~~python
 from ipaddress import ip_address, ip_network
@@ -513,67 +513,67 @@ assert lookup("10.1.2.3") == "gateway A"
 assert lookup("8.8.8.8") == "gateway D"
 ~~~
 
-Code cố ý chỉ minh họa **IPv4 longest-prefix match trong một bảng không có tie**. Nó chưa xử lý route preference, equal-cost multipath (ECMP), policy routing, trạng thái interface, recursive next-hop resolution hay IPv6. Trong router thực, bảng điều khiển route và bảng forwarding có những cấu trúc tối ưu riêng, không duyệt toàn bộ danh sách Python mỗi packet.
+This snippet intentionally illustrates **tie-free IPv4 longest-prefix match**. It does not model route preferences, equal-cost multipath (ECMP), policy routing, interface link state, recursive next-hop resolution, or IPv6. Real routers use specialized trie/FIB data structures rather than scanning a Python list per packet.
 
-### 8.4. Connected, static và dynamic routes
+### 8.4. Connected, Static, and Dynamic Routes
 
-- **Connected route:** xuất hiện từ mạng được cấu hình on-link trên interface đang hoạt động theo chính sách hệ điều hành.
-- **Static route:** quản trị viên nhập destination, next-hop/interface và các thuộc tính.
-- **Dynamic route:** router học/trao đổi thông tin qua giao thức định tuyến, rồi xây dựng bảng định tuyến thích hợp.
-- **Default route:** route với prefix dài 0, chỉ được dùng khi không có route cụ thể hơn phù hợp.
+- **Connected route:** derived automatically from an active interface's configured on-link prefix per OS behavior.
+- **Static route:** manually configured destination, next-hop/interface, and attributes.
+- **Dynamic route:** learned via routing protocols exchanged between routers to populate routing tables.
+- **Default route:** a `/0` route used only when no more specific route matches.
 
-Một host thông thường có connected routes và default route do DHCP/router advertisement hoặc cấu hình thủ công. Những router của ISP có thể sử dụng bảng định tuyến với rất nhiều prefix và policy.
+Typical end hosts hold connected routes and a default route learned from DHCP/Router Advertisement or static config. ISP routers carry vast numbers of prefixes and complex policies.
 
-### 8.5. Route tới đích và route quay về
+### 8.5. Forward Route and Return Route
 
-Một đường truyền đầu–cuối hữu ích thường cần **hai hướng**:
+Useful end-to-end communication generally requires **both directions**:
 
 ~~~text
 H → R1 → R2 → Server       (request)
 H ← R1 ← R2 ← Server       (response)
 ~~~
 
-Hai hướng không nhất thiết đi qua cùng router vật lý; Internet có thể định tuyến **bất đối xứng (*asymmetric routing*)**. Nhưng nếu server hoặc router trung gian **không có đường hợp lệ quay lại địa chỉ nguồn** (hoặc NAT state không khớp), client có thể không nhận được phản hồi dù request đã tới.
+Forward and return paths do not have to cross the exact same physical routers; the Internet frequently routes **asymmetrically (*asymmetric routing*)**. Yet if the server or intermediate routers **lack a valid route back to the source IP** (or NAT state mismatches), clients receive no reply even though requests arrived.
 
-Đặc biệt, một route tĩnh chỉ được cài ở một phía **không tự tạo route ngược**. Khi chẩn đoán kết nối, phải xét cả hướng về và policy.
+Specifically, adding a static route on one side **never creates the reverse route automatically**. Always check return paths and policies when debugging.
 
-### 8.6. Metric và định tuyến theo chính sách
+### 8.6. Metrics and Policy-Based Routing
 
-Trong router thực, lựa chọn đường đi còn chịu ảnh hưởng:
+Real routers also consider:
 
-- Mức ưu tiên nguồn route và metric của giao thức.
-- Interface up/down, neighbor state.
-- ECMP hoặc hashing chọn một trong nhiều next-hop cùng chi phí.
-- Policy routing theo nguồn, giao thức, bảng riêng hoặc VRF.
-- ACL/firewall, tunnel/VPN và các thao tác mạng khác.
+- Administrative distance / route preference and protocol metrics.
+- Interface up/down and neighbor reachability state.
+- ECMP or flow hashing across multiple equal-cost next hops.
+- Policy routing by source address, protocol, separate tables, or VRF.
+- ACLs, firewalls, tunnels/VPNs, and traffic engineering.
 
-Vì vậy “đường ngắn nhất về số router” **không luôn là đường được chọn**. Một đường có thêm chặng nhưng đáp ứng policy hoặc chi phí mạng có thể được ưu tiên.
+Hence, "fewest router hops" **is not guaranteed to be the chosen path**. A longer path satisfying policy or cost constraints may be preferred.
 
-## 9. Theo dấu một packet hoàn chỉnh qua nhiều mạng
+## 9. Tracing a Complete Packet Across Multiple Networks
 
-Ta dùng một sơ đồ **hoàn toàn giả định**, với các prefix dành cho tài liệu thay vì Internet thật:
+Consider a **purely hypothetical diagram** using documentation prefixes rather than live Internet hosts:
 
 ~~~text
-                      Mạng gia đình: 192.168.10.0/24
+                      Home Network: 192.168.10.0/24
  H (Laptop)
  IP 192.168.10.20
  MAC H: 02:00:00:00:10:20
       │
-      │ Ethernet/Wi-Fi qua AP/switch (L2)
+      │ Ethernet/Wi-Fi via AP/switch (L2)
       v
  R1 (Home router, NAT)
  LAN: 192.168.10.1   MAC R1-L: 02:00:00:00:10:01
  WAN: 198.51.100.25  MAC R1-W: 02:00:00:00:20:25
       │
-      │ 198.51.100.0/24 (liên kết WAN trong ví dụ)
+      │ 198.51.100.0/24 (illustrative WAN link)
       v
  R2 (ISP)
  A: 198.51.100.1     MAC R2-A: 02:00:00:00:20:01
  B: 192.0.2.1        MAC R2-B: 02:00:00:00:30:01
       │
-      │ 192.0.2.0/30 (transit point-to-point)
+      │ 192.0.2.0/30 (point-to-point transit)
       v
- R3 (Router tới mạng đích)
+ R3 (Router to destination network)
  A: 192.0.2.2        MAC R3-A: 02:00:00:00:30:02
  B: 203.0.113.1      MAC R3-B: 02:00:00:00:40:01
       │
@@ -584,66 +584,66 @@ Ta dùng một sơ đồ **hoàn toàn giả định**, với các prefix dành 
  TCP port 443
 ~~~
 
-**Cấu hình giả định:** H dùng gateway R1; R1 có default route qua R2; R2 có route `203.0.113.0/24` qua R3; R3 có connected route tới subnet server. R1 thực hiện **source NAT/PAT** cho luồng đi ra và giữ state để chuyển phản hồi vào H. R2 và R3 không NAT luồng này. Firewall và server đều cho phép kết nối.
+**Assumed configuration:** H uses gateway R1; R1 has a default route via R2; R2 has a route for `203.0.113.0/24` via R3; R3 has a connected route to the server subnet. R1 performs **source NAT/PAT** on outbound traffic and tracks state for return packets to H. R2 and R3 do not NAT this flow. Firewalls and the server allow the connection.
 
-### 9.1. Bước 1 — Ứng dụng đã biết IP đích
+### 9.1. Step 1 — Application Knows Destination IP
 
-Giả sử sau DNS hoặc cấu hình, ứng dụng cần kết nối `203.0.113.80:443`. Socket của H chọn IP nguồn `192.168.10.20` và port nguồn giả định `53000`.
+Suppose via DNS or config, the application connects to `203.0.113.80:443`. H's socket picks source IP `192.168.10.20` and hypothetical ephemeral source port `53000`.
 
 ~~~text
 L4: TCP 192.168.10.20:53000 → 203.0.113.80:443
 L3: IPv4 src 192.168.10.20, dst 203.0.113.80, TTL 64
 ~~~
 
-Chưa có Ethernet frame cho đường truyền trước khi host quyết định next-hop và địa chỉ liên kết.
+No Ethernet frame exists on the wire yet before resolving the next hop and link address.
 
-### 9.2. Bước 2 — H tra route và dùng ARP tới R1
+### 9.2. Step 2 — H Looks Up Route and ARPs for R1
 
-H thấy đích không thuộc connected `192.168.10.0/24` nên chọn default gateway `192.168.10.1`. Nếu chưa có neighbor entry, H hỏi ARP và nhận MAC `02:00:00:00:10:01`.
+Seeing the target is outside connected `192.168.10.0/24`, H chooses default gateway `192.168.10.1`. If not cached, H ARPs for R1 and learns MAC `02:00:00:00:10:01`.
 
 ~~~text
-Chặng H → R1:
+Hop H → R1:
  Ethernet src = 02:00:00:00:10:20
  Ethernet dst = 02:00:00:00:10:01
  IPv4 src     = 192.168.10.20
  IPv4 dst     = 203.0.113.80
  TCP          = 53000 → 443
- TTL          = 64 trước khi R1 forward
+ TTL          = 64 before R1 forwards
 ~~~
 
-AP/switch có thể chuyển frame qua các cổng nhưng **không chọn route Internet** và không giảm TTL như router.
+The AP/switch forwards the frame across L2 ports without choosing Internet routes or decrementing TTL.
 
-### 9.3. Bước 3 — R1 forward và thực hiện NAT
+### 9.3. Step 3 — R1 Forwards and Performs NAT
 
-R1 nhận packet, áp policy, chọn default route qua R2. Trong ví dụ, nó tạo ánh xạ PAT:
+R1 receives the packet, applies policy, selects its default route via R2, and creates a PAT mapping:
 
 ~~~text
-Inside (trước NAT): 192.168.10.20:53000
-Outside (sau NAT):  198.51.100.25:40001
-Destination:        203.0.113.80:443
-Protocol:           TCP
+Inside (before NAT): 192.168.10.20:53000
+Outside (after NAT): 198.51.100.25:40001
+Destination:         203.0.113.80:443
+Protocol:            TCP
 ~~~
 
-R1 còn giảm TTL khi forward và đóng gói frame mới trên WAN:
+R1 decrements TTL while forwarding and builds a new WAN frame:
 
 ~~~text
-Chặng R1 → R2:
+Hop R1 → R2:
  Ethernet src = 02:00:00:00:20:25
  Ethernet dst = 02:00:00:00:20:01
- IPv4 src     = 198.51.100.25    (đã SNAT)
+ IPv4 src     = 198.51.100.25    (SNAT applied)
  IPv4 dst     = 203.0.113.80
  TCP          = 40001 → 443
  TTL          = 63
 ~~~
 
-**Quan trọng:** R1 thay IP nguồn/port vì **có cấu hình NAT**, không phải vì định tuyến mặc định luôn thay IP ở mọi router.
+**Key point:** R1 rewrote source IP/port because **NAT is configured there**, not because routing changes source IPs at every router.
 
-### 9.4. Bước 4 — R2 chọn route tới mạng máy chủ
+### 9.4. Step 4 — R2 Routes Toward the Server Network
 
-R2 nhận packet IP đích `203.0.113.80`, tìm route `203.0.113.0/24` qua `192.0.2.2` trên interface transit, giảm TTL rồi tạo frame mới:
+R2 receives the packet for `203.0.113.80`, matches route `203.0.113.0/24` via `192.0.2.2` on its transit link, decrements TTL, and builds a new frame:
 
 ~~~text
-Chặng R2 → R3:
+Hop R2 → R3:
  Ethernet src = 02:00:00:00:30:01
  Ethernet dst = 02:00:00:00:30:02
  IPv4 src     = 198.51.100.25
@@ -652,14 +652,14 @@ Chặng R2 → R3:
  TTL          = 62
 ~~~
 
-R2 **không biết gì về MAC laptop H** trên mạng gia đình. Nó chỉ cần next-hop của chính chặng R2→R3.
+R2 **knows nothing about laptop H's MAC** back in the home LAN. It only needs the next-hop MAC on link R2->R3.
 
-### 9.5. Bước 5 — R3 giao packet vào subnet server
+### 9.5. Step 5 — R3 Delivers Into the Server Subnet
 
-R3 có connected route `203.0.113.0/24`; nó phân giải MAC server S và gửi frame:
+R3 has connected route `203.0.113.0/24`, resolves server S's MAC, and sends the final frame:
 
 ~~~text
-Chặng R3 → S:
+Hop R3 → S:
  Ethernet src = 02:00:00:00:40:01
  Ethernet dst = 02:00:00:00:40:80
  IPv4 src     = 198.51.100.25
@@ -668,11 +668,11 @@ Chặng R3 → S:
  TTL          = 61
 ~~~
 
-S nhận packet IP có đích là chính nó, và TCP stack xử lý theo trạng thái kết nối tại port 443. S nhìn thấy IP nguồn **198.51.100.25**, không phải `192.168.10.20` của H, vì source NAT ở R1.
+S receives the packet addressed to its own IP, and its TCP stack delivers it to the port 443 listener/connection. S observes source IP **`198.51.100.25`**, not H's `192.168.10.20`, because R1 performed source NAT.
 
-### 9.6. Bước 6 — Phản hồi quay về
+### 9.6. Step 6 — Return Traffic
 
-S gửi packet trả lời tới:
+S replies to:
 
 ~~~text
 IPv4 src = 203.0.113.80
@@ -680,129 +680,129 @@ IPv4 dst = 198.51.100.25
 TCP      = 443 → 40001
 ~~~
 
-Phản hồi được định tuyến qua R3, R2 về R1 theo các route/policy ở chiều về. R1 tra **NAT connection state**, nhận ra port 40001 thuộc luồng của H và chuyển đích packet trở lại `192.168.10.20:53000`, rồi gửi trên LAN.
+The reply routes through R3 and R2 back to R1 along return routes/policies. R1 looks up its **NAT connection state**, recognizes external port 40001 belongs to H's flow, translates the destination back to `192.168.10.20:53000`, and forwards it onto the LAN.
 
-**Không có NAT state hợp lệ** hoặc có firewall chặn return traffic, client có thể timeout. Ngược lại, NAT state còn không đồng nghĩa ứng dụng sẽ nhận phản hồi nếu packet bị mất trên đường.
+**Without valid NAT state** or if a firewall blocks return traffic, the client times out. Conversely, having valid NAT state does not prevent drops elsewhere on the path.
 
-### 9.7. Bảng thay đổi theo chặng
+### 9.7. Per-Hop Changes Summary Table
 
-| Chặng | MAC nguồn → MAC đích | IP nguồn → IP đích | TCP nguồn → đích | TTL ví dụ |
+| Hop | Source MAC → Dest MAC | Source IP → Dest IP | Source TCP → Dest TCP | Example TTL |
 |---|---|---|---|---:|
 | H → R1 | H → R1-L | 192.168.10.20 → 203.0.113.80 | 53000 → 443 | 64 |
 | R1 → R2 | R1-W → R2-A | **198.51.100.25** → 203.0.113.80 | **40001** → 443 | 63 |
 | R2 → R3 | R2-B → R3-A | 198.51.100.25 → 203.0.113.80 | 40001 → 443 | 62 |
 | R3 → S | R3-B → S | 198.51.100.25 → 203.0.113.80 | 40001 → 443 | 61 |
 
-Bảng chứng minh ba điều: **MAC phụ thuộc chặng**, **IP đích xuyên suốt trong ví dụ không bị NAT đích**, và **IP nguồn/port chỉ đổi tại điểm NAT được cấu hình**. TTL giảm ở ba router forward, không giảm ở switch/AP lớp 2.
+This table proves three facts: **MAC addresses change per hop**, **destination IP stays intact here without destination NAT**, and **source IP/port change only at the configured NAT gateway**. TTL decrements across the three L3 routers, never at L2 switches/APs.
 
-### 9.8. Đổi giả định để kiểm tra hiểu biết
+### 9.8. Changing Assumptions to Test Understanding
 
-Nếu R1 **không dùng NAT** và mạng của H có một dải IP được định tuyến hợp lệ trong hệ đang xét, bảng IP nguồn có thể giữ nguyên qua mọi router. Nếu R1 dùng tunnel VPN, header outer và inner có thể khác. Nếu server nằm sau một load balancer thực hiện destination NAT/proxy, IP đích phía ứng dụng có thể được xử lý/chuyển đổi theo cơ chế đó. Khi học, hãy ghi rõ **giả định** trước khi khẳng định các trường không thay đổi.
+If R1 **did not perform NAT** and H's network had a globally routable prefix within the environment, the source IP could remain unchanged across every router. If R1 used a VPN tunnel, outer and inner headers would differ. If the server sat behind a load balancer performing destination NAT or proxying, the destination IP seen by the backend app could differ. Always state your **assumptions** before claiming which fields stay invariant.
 
-## 10. NAT và PAT: vì sao nhiều máy dùng chung IPv4 công khai?
+## 10. NAT and PAT: Why Many Machines Share One Public IPv4
 
-Với IPv4 gia đình, nhiều host có địa chỉ riêng như `192.168.10.20` và `192.168.10.30` nhưng thường truy cập Internet qua **một hoặc vài địa chỉ phía WAN**. Cơ chế phổ biến là **NAT (*Network Address Translation*)**, đặc biệt **PAT/NAPT** (dịch địa chỉ *kèm port*).
+In residential IPv4 networks, many hosts hold private addresses like `192.168.10.20` and `192.168.10.30` while reaching the Internet through **one or a few WAN addresses**. The standard mechanism is **NAT (*Network Address Translation*)**, specifically **PAT/NAPT** (translating addresses *and ports*).
 
-### 10.1. Source NAT và ánh xạ port
+### 10.1. Source NAT and Port Mapping
 
 ~~~text
 Host H1: 192.168.10.20:53000 ─┐
-                               ├─ R1 WAN 198.51.100.25 ──> Server:443
+                              ├─ R1 WAN 198.51.100.25 ──> Server:443
 Host H2: 192.168.10.30:53000 ─┘
 
-NAT state tại R1:
+NAT state at R1:
 TCP 192.168.10.20:53000 ↔ 198.51.100.25:40001
 TCP 192.168.10.30:53000 ↔ 198.51.100.25:40002
 ~~~
 
-Dù hai host dùng cùng port nguồn 53000, router có thể chọn hai port ngoài khác nhau để phân biệt luồng. Ánh xạ thực tế phụ thuộc thêm đích, giao thức, kiểu NAT, thời gian và policy. Khi phản hồi tới `198.51.100.25:40001`, R1 chuyển về H1; port 40002 chuyển về H2 theo connection state tương ứng.
+Even when both hosts use source port 53000, the router picks distinct external ports to disambiguate flows. Exact mapping rules also depend on destination, protocol, NAT variant, timers, and policy. When replies return to `198.51.100.25:40001`, R1 delivers to H1; `40002` delivers to H2 via connection state.
 
-### 10.2. NAT khác firewall
+### 10.2. NAT Is Not a Firewall
 
-NAT **thay đổi địa chỉ/port**; firewall **quyết định packet/flow có được phép đi qua**. Chúng có thể nằm trong cùng router nhưng không đồng nghĩa:
+NAT **rewrites addresses/ports**; a firewall **decides whether packets/flows are permitted**. They often live in the same router, yet they are not the same thing:
 
-- NAT không mã hóa nội dung và không xác thực nguồn.
-- Firewall có thể lọc những kết nối **không dùng NAT**.
-- Một NAT rule quá rộng vẫn có thể để lộ dịch vụ.
-- Địa chỉ IP riêng không tự tạo chính sách phân quyền trong LAN.
-- Nhiều router gia đình dùng stateful firewall để cho phản hồi của kết nối đi ra quay về theo state.
+- NAT neither encrypts payloads nor authenticates sources.
+- Firewalls can filter traffic that **does not use NAT**.
+- Overly permissive NAT rules can still expose services unintentionally.
+- Private IP addresses create zero access control between devices on the same LAN.
+- Many home routers rely on a stateful firewall alongside NAT to allow replies matching outbound sessions.
 
-### 10.3. Port forwarding và CGNAT
+### 10.3. Port Forwarding and CGNAT
 
-Để người ngoài truy cập dịch vụ nội bộ, một rule giả định:
+To allow external clients to reach an internal service, a hypothetical forwarding rule:
 
 ~~~text
 WAN 198.51.100.25:8443 ──DNAT──> 192.168.10.40:443
 ~~~
 
-Còn cần firewall, route quay về, server đang listen và cấu hình an toàn. Nếu ISP dùng **carrier-grade NAT (CGNAT)**, router gia đình có thể không nhận IPv4 công khai từ ngoài; port forwarding trên router nhà **không đủ** để cho kết nối Internet từ bất kỳ bên ngoài nào đi vào. Cần xem địa chỉ WAN/policy thật hoặc giải pháp kết nối phù hợp.
+Also requires firewall rules, valid return routing, a listening server, and proper security configuration. If the ISP operates **carrier-grade NAT (CGNAT)**, the home router receives a non-public WAN address shared behind upstream ISP NAT; configuring port forwarding on the home router alone **will not allow arbitrary external Internet inbound connections**. Check actual WAN addressing/ISP policies or use authorized connectivity alternatives.
 
-### 10.4. NAT state và thời gian sống
+### 10.4. NAT State and Timeouts
 
-NAT/PAT có thể giữ state theo thời gian. Khi timeout, router reboot, WAN IP đổi hoặc đường truyền thay đổi, một flow có thể không còn mapping cũ. Ứng dụng cần timeout/reconnect và retry phù hợp; response đến sai port/protocol hoặc state không còn có thể bị loại bỏ.
+NAT/PAT maintains state entries with finite lifetimes. Timeouts, router reboots, WAN IP changes, or path shifts can invalidate existing mappings. Applications need proper timeouts, reconnects, and retries; packets arriving for expired ports/states are dropped.
 
-### 10.5. Không có NAT vẫn định tuyến được
+### 10.5. Routing Works Without NAT
 
-Internet và routing IP **không đòi mỗi router phải NAT**. Mạng có địa chỉ được định tuyến phù hợp có thể gửi packet qua nhiều router mà không đổi IP nguồn/đích. NAT phổ biến trong IPv4 do nhu cầu dùng chung địa chỉ và vận hành, không phải định luật bắt buộc của IP.
+IP routing **does not require every router to run NAT**. Networks with properly routed addresses forward packets across routers without altering source or destination IPs. NAT became ubiquitous in IPv4 out of address scarcity and operational patterns, not as an intrinsic law of IP.
 
-IPv6 có không gian địa chỉ lớn hơn và thường cho phép cấp địa chỉ định tuyến cho nhiều host mà không cần NAT kiểu chia sẻ một IPv4. **Không có NAT không đồng nghĩa không cần firewall**.
+IPv6 provides a vastly larger address space enabling globally routable addresses across many hosts without shared-IPv4-style NAT. **No NAT does not mean no firewall needed.**
 
-## 11. Từ tên miền đến kết nối: DNS, TCP, TLS và HTTP
+## 11. From Domain Name to Connection: DNS, TCP, TLS, and HTTP
 
-Định tuyến trả lời “packet tới IP này đi tiếp đâu?”, nhưng ứng dụng thường bắt đầu bằng **URL/hostname**.
+Routing answers "where does a packet to this IP go next?", whereas applications usually begin with a **URL/hostname**.
 
-### 11.1. Một yêu cầu HTTPS thường trải qua nhiều giai đoạn
+### 11.1. Typical Stages of an HTTPS Request
 
 ~~~text
-Nhập https://www.example.com/
+Enter https://www.example.com/
        ↓
-Resolver/cache/DNS → A và/hoặc AAAA
+Resolver/cache/DNS → A and/or AAAA
        ↓
-Host chọn IP, tra route tới IP ấy
+Host picks IP, looks up route to that IP
        ↓
-ARP/NDP xác định next-hop trên liên kết hiện tại
+ARP/NDP resolves next hop on current link
        ↓
-Kết nối giao vận (ví dụ TCP port 443)
+Transport connection (e.g., TCP port 443)
        ↓
-TLS handshake, xác minh certificate/hostname
+TLS handshake, certificate/hostname verification
        ↓
 HTTP request → HTTP response
 ~~~
 
-Đây là đường phổ biến cho HTTPS trên **TCP** (HTTP/1.1, HTTP/2). **HTTP/3 sử dụng QUIC trên UDP**, có cơ chế kết nối/bảo mật riêng. DNS có thể được cache; không phải mọi lần mở trang đều phải gửi DNS query mới.
+This outlines HTTPS over **TCP** (HTTP/1.1, HTTP/2). **HTTP/3 uses QUIC over UDP** with its own connection/security handshake. DNS answers may be cached, so not every page load issues a fresh DNS query.
 
-### 11.2. DNS không định tuyến packet IP
+### 11.2. DNS Does Not Route IP Packets
 
-DNS chủ yếu **phân giải tên** theo record và resolver policy. Router trung gian forwarding IP unicast **không cần biết hostname của website** để chọn route cho địa chỉ đích. Host có thể ping IP nhưng truy cập tên lỗi vì DNS; ngược lại DNS trả IP đúng vẫn có thể không kết nối được vì route/firewall/service.
+DNS primarily **resolves names** per records and resolver policy. Intermediate unicast IP routers **do not inspect website hostnames** to pick routes for destination IPs. A host may ping an IP fine while hostname access fails due to DNS; conversely, DNS returning the right IP can still fail due to routes, firewalls, or server outages.
 
-Một hostname có thể nhận nhiều record A/AAAA; CDN và load balancing có thể trả các điểm cuối khác nhau theo chính sách. Không suy hostname luôn ứng với một máy vật lý cố định.
+One hostname can yield multiple A/AAAA records; CDNs and load balancers may return different endpoints dynamically. Never assume a hostname always maps to one fixed physical server.
 
-### 11.3. TCP và port
+### 11.3. TCP and Ports
 
-TCP sử dụng các endpoint (địa chỉ IP/port và giao thức) để quản lý kết nối. Nó có thiết lập kết nối, xác nhận, số thứ tự, retransmission, flow control và congestion control. Các cơ chế ấy chạy **trên mạng IP có thể mất, trễ và đảo thứ tự packet**.
+TCP tracks connections by endpoint tuples (IP addresses, ports, protocol). It handles connection setup, acknowledgments, sequence numbers, retransmissions, flow control, and congestion control—all operating **over an IP network that can drop, delay, and reorder packets**.
 
-UDP cung cấp datagram theo port nhưng không tự có tin cậy/thứ tự như TCP. Giao thức chạy trên UDP như QUIC có thể bổ sung cơ chế độ tin cậy và kiểm soát tắc nghẽn riêng. Dù dùng TCP hay UDP, IP packet vẫn cần **định tuyến tới đích**.
+UDP sends port-addressed datagrams without built-in TCP reliability or ordering. Protocols layered atop UDP such as QUIC implement their own reliability and congestion control. Whether TCP or UDP is used, IP packets still require **routing to reach the destination**.
 
-### 11.4. TLS bảo vệ nội dung nhưng không thay routing
+### 11.4. TLS Protects Content Without Replacing Routing
 
-TLS thường bảo vệ tính bí mật/toàn vẹn dữ liệu ứng dụng và xác thực server theo chứng chỉ/hostname phù hợp. Nó không làm biến mất metadata IP cần thiết cho routing. Nếu một proxy/CDN hoặc load balancer kết thúc TLS rồi chuyển tới origin, **điểm kết thúc TLS** khác với vị trí server xử lý nghiệp vụ cuối cùng; không được suy từ tên miền rằng client kết nối trực tiếp origin.
+TLS provides confidentiality, integrity, and certificate/hostname server authentication under configured trust policies. It does not erase the IP metadata routers need to forward packets. When a proxy, CDN, or load balancer terminates TLS and opens a backend link to the origin, the **TLS termination endpoint** differs from the final origin server—never assume a domain name guarantees a direct TCP/TLS session to the origin process.
 
-### 11.5. Quy trình phân tích khi trình duyệt lỗi
+### 11.5. Diagnostic Sequence When a Browser Fails
 
-1. Tên miền đã resolve được chưa, cache/DNS có đúng không?
-2. Địa chỉ được chọn thuộc IPv4 hay IPv6?
-3. Host có route và neighbor reachability phù hợp không?
-4. TCP/QUIC có thiết lập được, cổng đích có listen không?
-5. TLS handshake, certificate, SNI/hostname có phù hợp không?
-6. HTTP trả response/mã trạng thái gì?
+1. Did the domain resolve properly, and are caches/records accurate?
+2. Was IPv4 or IPv6 selected?
+3. Does the host have valid routes and neighbor reachability?
+4. Did TCP/QUIC connect, and is the target port listening?
+5. Did the TLS handshake, certificate chain, and SNI/hostname check succeed?
+6. What HTTP response or status code came back?
 
-“Ping được” **không chứng minh HTTPS hoạt động**, vì ICMP, TCP/UDP và application có quyền/chính sách khác nhau.
+**"Ping works" never proves HTTPS works**, because ICMP, TCP/UDP, and applications follow separate policies and processes.
 
-## 12. DHCP, VLAN và việc chia mạng LAN
+## 12. DHCP, VLANs, and LAN Segmentation
 
-### 12.1. DHCP cấp cấu hình cho host
+### 12.1. DHCP Provisions Host Network Configuration
 
-Trong IPv4, **DHCP** có thể cấp IP, subnet mask/prefix, default gateway, DNS resolver và các tùy chọn. Một quá trình DHCPv4 phổ biến được học qua DORA:
+In IPv4, **DHCP** commonly supplies an IP address, subnet mask/prefix, default gateway, DNS resolvers, and additional options. The classic DHCPv4 exchange follows DORA:
 
 ~~~text
 Client                            DHCP server
@@ -814,154 +814,154 @@ Client                            DHCP server
   │<──────────────────────────────────┤ ACK
 ~~~
 
-DHCPv4 broadcast ban đầu thường cần **DHCP relay** nếu server nằm ngoài subnet; renew/rebind có những hành vi khác. DHCP **không phải router hay DNS**, dù nó có thể cung cấp địa chỉ của default gateway và DNS.
+Initial DHCPv4 broadcasts typically require a **DHCP relay** if the server sits on another subnet; renewals follow unicast paths. DHCP **is not a router or DNS server**, even though it tells hosts which gateway and DNS addresses to use.
 
-### 12.2. Cấu hình prefix mâu thuẫn
+### 12.2. Conflicting Prefix Configurations
 
 ~~~text
 H1: 192.168.10.20/24
 H2: 192.168.11.30/24
 ~~~
 
-Dù cắm trên cùng switch/VLAN, hai host thuộc hai subnet IP khác nhau trong cấu hình trên; chúng thường cần **L3 route** để liên lạc phù hợp, không chỉ dây nối L2. Nếu một host cấu hình nhầm /16, nó có thể tưởng host kia là on-link rồi ARP trực tiếp, trong khi phía còn lại coi IP trả lời thuộc mạng khác. Sự khác biệt route hai chiều có thể gây kết nối một chiều hoặc thất bại khó hiểu.
+Even when plugged into the same switch/VLAN, these two hosts sit in different IP subnets as configured; they normally need **L3 routing** rather than L2 switching alone to communicate. If one host is misconfigured with `/16`, it may treat the other as on-link and ARP directly while the peer considers the return IP off-subnet. Asymmetric prefix masks cause confusing one-way or broken connectivity.
 
-### 12.3. VLAN là phân đoạn L2
+### 12.3. VLANs Are L2 Segmentation
 
-**VLAN** trên switch có thể tạo những broadcast domain logic riêng:
+**VLANs** on switches create isolated logical broadcast domains:
 
 ~~~text
-VLAN 10: nhân viên      192.168.10.0/24
-VLAN 20: khách          192.168.20.0/24
-VLAN 30: máy in         192.168.30.0/24
+VLAN 10: Staff          192.168.10.0/24
+VLAN 20: Guest          192.168.20.0/24
+VLAN 30: Printers       192.168.30.0/24
 ~~~
 
-Đây chỉ là quy ước thiết kế; VLAN ID không bắt buộc trùng số trong địa chỉ IP. VLAN thuộc L2, subnet IP thuộc L3. Có thể có nhiều subnet trên một VLAN hoặc overlay với quan hệ phức tạp hơn.
+Matching VLAN IDs to the third IP octet is merely an administrative convention, not a requirement. VLANs operate at L2; IP subnets operate at L3. Multiple subnets can share a VLAN, or overlays can create more complex mappings.
 
-Để client ở VLAN 10 gửi IP tới máy in ở VLAN 30 trong cấu hình thông dụng, phải có **inter-VLAN routing** qua router hoặc switch L3, kèm firewall/ACL theo policy.
+For a client in VLAN 10 to reach a printer in VLAN 30 in a typical setup, **inter-VLAN routing** via a router or L3 switch—along with appropriate firewalls/ACLs—is required.
 
-### 12.4. Access port, trunk và gateway giữa VLAN
+### 12.4. Access Ports, Trunks, and Inter-VLAN Gateways
 
-- **Access port** thường gắn thiết bị đầu cuối vào một VLAN.
-- **Trunk port** thường mang nhiều VLAN qua một liên kết với cơ chế tag 802.1Q và chính sách VLAN tương ứng.
-- **Router-on-a-stick** dùng subinterface trên trunk để định tuyến nhiều VLAN.
-- **Switch L3** có thể dùng các giao diện VLAN (SVI) làm gateway của từng subnet.
+- **Access port** typically attaches an endpoint device to a single VLAN.
+- **Trunk port** carries multiple VLANs over one link using 802.1Q tagging and VLAN policies.
+- **Router-on-a-stick** routes across multiple VLANs using subinterfaces on a trunk.
+- **L3 switch** uses Switched Virtual Interfaces (SVIs) as gateways for each VLAN subnet.
 
-Một mạng có thể dùng `192.168.10.1` làm gateway VLAN 10 và `192.168.20.1` làm gateway VLAN 20, dù hai gateway logic nằm trên **cùng thiết bị vật lý**.
+A network can have `192.168.10.1` as VLAN 10's gateway and `192.168.20.1` as VLAN 20's gateway, even when both logical gateways live on the **same physical box**.
 
-### 12.5. Phân đoạn không tự tạo firewall
+### 12.5. Segmentation Does Not Automatically Create a Firewall
 
-VLAN tách broadcast domain; những luồng **được route giữa VLAN** phải được kiểm soát bằng chính sách phù hợp nếu cần hạn chế. Mạng guest Wi-Fi và mạng quản trị có thể dùng cùng hệ thống AP/switch nhưng cần VLAN/subnet và ACL đúng. Không coi VLAN một mình là bằng chứng mọi dữ liệu giữa khách và hệ thống nội bộ đều được bảo vệ.
+VLANs separate broadcast domains; traffic **routed between VLANs** must still be restricted by ACLs or firewall rules if isolation is desired. Guest Wi-Fi and corporate networks can share APs and switches while relying on VLAN/subnet isolation plus ACLs. Never assume VLAN separation alone blocks traffic if an inter-VLAN router permits forwarding between them.
 
-## 13. IPv6: địa chỉ lớn hơn, neighbor discovery khác, vẫn là routing
+## 13. IPv6: Larger Addresses, Different Neighbor Discovery, Still Routing
 
-### 13.1. Địa chỉ IPv6
+### 13.1. IPv6 Addressing
 
-IPv6 sử dụng **128 bit** cho địa chỉ. Ví dụ:
+IPv6 uses **128-bit** addresses. Example:
 
 ~~~text
 2001:db8:10:1::20/64
 ~~~
 
-Dải `2001:db8::/32` dành cho tài liệu. IPv6 được viết bằng nhóm hệ thập lục phân và có thể nén dãy số 0 với `::` theo quy tắc.
+The `2001:db8::/32` block is reserved for documentation. IPv6 is written in hexadecimal groups and supports zero compression with `::` per standard rules.
 
-| Loại | Prefix/ví dụ | Phạm vi khái quát |
+| Type | Prefix / Example | General Scope |
 |---|---|---|
-| Global unicast | Nhiều prefix trong `2000::/3` | Cấp phát cho định tuyến toàn cục theo policy |
-| Link-local | `fe80::/10` | Giao tiếp trong phạm vi liên kết, NDP/router |
-| Unique local | `fc00::/7`, thường gặp `fdxx:...` | Sử dụng nội bộ theo thiết kế |
-| Loopback | `::1/128` | Host tự gửi cho chính nó |
-| Unspecified | `::/128` | Biểu diễn địa chỉ chưa được chỉ định |
+| Global unicast | Various prefixes within `2000::/3` | Allocated for global Internet routing per policy |
+| Link-local | `fe80::/10` | Single-link communication, NDP, router next hops |
+| Unique local | `fc00::/7`, commonly `fdxx:...` | Internal/local addressing by design |
+| Loopback | `::1/128` | Host self-address |
+| Unspecified | `::/128` | Represents an unassigned/unspecified address |
 
-Không phải **mọi địa chỉ trong dải lớn `2000::/3` đều được định tuyến Internet công cộng**; việc cấp phát, dải tài liệu và chính sách lọc quyết định.
+Not **every address inside `2000::/3` is globally routed on the public Internet**; actual allocations, documentation ranges, and filtering determine reachability.
 
-### 13.2. IPv6 không dùng ARP hoặc broadcast IPv6
+### 13.2. IPv6 Does Not Use ARP or IPv6 Broadcast
 
-IPv6 dùng **ICMPv6 Neighbor Discovery** cho tìm neighbor, thông tin router và nhiều chức năng liên kết. NDP dùng multicast phù hợp thay cho ARP broadcast IPv4. NDP/Router Advertisement có các rủi ro giả mạo riêng nếu không có chính sách bảo vệ LAN.
+IPv6 uses **ICMPv6 Neighbor Discovery** for neighbor address resolution, router discovery, and link-local coordination. NDP uses targeted multicast rather than IPv4 broadcast ARP. Rogue RA/NDP spoofing risks still exist if LAN protections are missing.
 
-### 13.3. SLAAC và DHCPv6
+### 13.3. SLAAC and DHCPv6
 
-Với **SLAAC**, host có thể tạo địa chỉ theo Router Advertisement/prefix và cơ chế interface ID thích hợp. DHCPv6 có thể cung cấp các thông tin khác theo cấu hình; không nhất thiết hai cơ chế loại trừ nhau. Default router IPv6 thường được xác định từ RA, **không phải một tùy chọn default gateway giống DHCPv4** trong mô hình DHCPv6 thông dụng.
+With **SLAAC**, a host derives addresses from Router Advertisement prefixes and interface IDs. DHCPv6 can provide additional configuration or stateful addresses; the two can coexist. Notably, an IPv6 default router is normally learned from RAs, **not via a DHCPv6 default-gateway option** as in DHCPv4.
 
-### 13.4. Gateway IPv6 có thể là link-local
+### 13.4. IPv6 Gateways Can Be Link-Local
 
 ~~~text
 Host:             2001:db8:10:1::20/64
-Next-hop router:  fe80::1%eth0     (địa chỉ link-local kèm interface/zone)
+Next-hop router:  fe80::1%eth0     (link-local address with interface/zone)
 Default prefix:   ::/0
 ~~~
 
-Một host có IPv6 global có thể sử dụng địa chỉ **link-local của router** làm next-hop; router không bắt buộc có địa chỉ global riêng trên mỗi LAN chỉ để host chọn làm gateway. Host vẫn cần NDP tìm địa chỉ lớp liên kết của next-hop.
+A host with a global IPv6 address commonly uses the router's **link-local address** as its default next hop; the router does not strictly require a global IP on the LAN just for hosts to route through it. The host still uses NDP to resolve the next hop's link-layer MAC.
 
-### 13.5. Các router IPv6 vẫn dùng longest-prefix match
+### 13.5. IPv6 Routers Still Use Longest-Prefix Match
 
-Router IPv6 tra route theo prefix/policy, giảm **Hop Limit**, gửi packet tới next-hop và dùng NDP nếu cần neighbor resolution trên Ethernet. Router không tự đổi IPv6 src/dst chỉ vì chuyển tiếp. IPv6 thường **không cần NAT** để cho nhiều host dùng địa chỉ toàn cục, nhưng vẫn cần routing, firewall, đường phản hồi và quản lý quyền.
+IPv6 routers match routes by prefix/policy, decrement **Hop Limit**, forward toward the next hop, and run NDP on Ethernet links. Routers do not rewrite IPv6 source/destination addresses simply by forwarding. IPv6 normally **does not need NAT** to put many hosts on global addresses, yet routing, firewalls, return paths, and access controls remain necessary.
 
-### 13.6. Dual-stack và lỗi một họ giao thức
+### 13.6. Dual-Stack and Single-Family Failures
 
-Một thiết bị có thể dùng IPv4 và IPv6 song song (**dual-stack**). DNS có thể trả A và AAAA; client chọn/thử điểm cuối theo chính sách. Nếu website qua IPv4 hoạt động nhưng IPv6 không, cần chẩn đoán **route, neighbor, firewall, DNS và PMTU** riêng cho IPv6, không mặc định lỗi cùng nguyên nhân.
+A host can run IPv4 and IPv6 side by side (**dual-stack**). DNS can return both A and AAAA records; the client picks and attempts endpoints per policy. If a site works over IPv4 but fails over IPv6, debug **IPv6 routes, neighbor discovery, IPv6 firewalls, AAAA records, and IPv6 PMTUD** separately rather than assuming both address families fail identically.
 
-### 13.7. Không áp công thức host IPv4 cho IPv6
+### 13.7. Do Not Apply IPv4 Host Math to IPv6
 
-IPv6 LAN thường dùng prefix /64 trong mô hình SLAAC thông dụng, nhưng không phải mọi prefix IPv6 phải /64. IPv6 không có network/broadcast host reservation kiểu IPv4 /24; đừng dùng công thức “số địa chỉ trừ 2” từ IPv4 một cách máy móc.
+IPv6 LANs commonly use `/64` prefixes for SLAAC, though not every IPv6 prefix must be `/64`. IPv6 has no traditional IPv4 `/24` network/broadcast host reservation rule; never apply "block size minus 2" blindly to IPv6.
 
-## 14. WAN và Internet: các mạng của nhiều tổ chức
+## 14. WAN and the Internet: Many Organizations' Networks Together
 
-Internet là một **mạng của những mạng**. Host và router gia đình chỉ cần biết một số route gần chúng; việc tìm đường qua nhà cung cấp dịch vụ và các tổ chức khác dựa vào bảng định tuyến/policy của từng router và giao thức trao đổi route.
+The Internet is a **network of networks**. Hosts and home routers only know nearby routes; traversing ISPs and external organizations relies on each router's routing table/policy and route-exchange protocols.
 
-### 14.1. WAN và ISP
+### 14.1. WAN and ISPs
 
-**WAN (*Wide Area Network*)** kết nối những mạng/địa điểm xa nhau. Một luồng từ LAN tới dịch vụ có thể đi qua:
+A **WAN (*Wide Area Network*)** connects distant sites or networks. Traffic from a LAN to an external service might traverse:
 
 ~~~text
-LAN → Router nhà → ISP access → ISP backbone
-    → peering/transit → nhà mạng đích → data center → server
+LAN → Home router → ISP access → ISP backbone
+    → peering/transit → target network → data center → server
 ~~~
 
-Đây là **đường minh họa**, không phải chuỗi bắt buộc. CDN có thể đặt server gần người dùng; VPN có thể đóng gói luồng qua tunnel; ISP có thể peering trực tiếp mà không cần AS trung gian.
+This is an **illustrative path**, not a mandatory chain. CDNs serve content near users; VPNs encapsulate traffic through tunnels; ISPs peer directly without intermediate transit ASes.
 
-### 14.2. Autonomous System
+### 14.2. Autonomous Systems
 
-Một **Autonomous System (AS)** là tập hợp những prefix/mạng chịu chính sách định tuyến chung theo một miền quản trị, được nhận diện bằng AS number trong các giao thức liên miền. ISP, cloud provider hoặc tổ chức lớn có thể có AS riêng.
+An **Autonomous System (AS)** is a collection of IP prefixes/networks under a unified routing policy and administration, identified by an AS number in inter-domain routing. ISPs, cloud providers, and large enterprises operate their own ASes.
 
-Một AS không nhất thiết sở hữu toàn bộ cáp vật lý mà packet đi qua. AS chủ yếu diễn đạt **quyền điều khiển/chính sách định tuyến**.
+An AS does not necessarily own every physical fiber cable packets cross; an AS primarily expresses **routing policy and administrative control**.
 
-### 14.3. IGP và BGP
+### 14.3. IGPs and BGP
 
-Trong miền quản trị, các giao thức định tuyến nội bộ như **OSPF** hoặc IS-IS có thể giúp router học topology/đường theo metric, bên cạnh static routes.
+Within one administrative domain, Interior Gateway Protocols (IGPs) such as **OSPF** or IS-IS share topology and metric-based routes alongside static routes.
 
-Giữa AS trên Internet, **BGP** trao đổi reachability/prefix và những thuộc tính dùng chọn đường:
+Between ASes across the Internet, **BGP** exchanges prefix reachability and path attributes:
 
-- Thông tin AS path và chính sách có thể ảnh hưởng đường.
-- Việc chọn route không chỉ đếm số router hop.
-- Peering/transit, local preference, filtering và traffic engineering quan trọng.
-- Các router chỉ forward dựa trên bảng hiện có, **không hỏi một máy chủ Internet trung tâm cho từng packet**.
-- Đường đi và đường về có thể qua các AS/route khác nhau.
+- AS path and administrative policies shape route selection.
+- Route choice is not simply counting router hops.
+- Peering/transit relationships, local preference, filtering, and traffic engineering matter heavily.
+- Routers forward based on local tables, **without querying a central Internet server per packet**.
+- Forward and return paths can traverse different ASes and routes.
 
-Không đánh đồng BGP với thuật toán “tìm đường ngắn nhất” đơn giản; quy tắc lựa chọn đường thực tế phụ thuộc policy, nguồn route và nhiều thuộc tính.
+Do not equate BGP with a simple "shortest path" algorithm; actual selection depends on policy, origin, and multiple BGP attributes.
 
-### 14.4. Đường đi có thể thay đổi
+### 14.4. Paths Can Change Over Time
 
-Link/neighbor lỗi, router học route mới, ISP thay peering, CDN đổi endpoint, ECMP phân phối flow, VPN hoặc traffic engineering đều có thể khiến đường khác trước. **Một lần traceroute không phải bản đồ cố định của tất cả packet về sau**.
+Link/neighbor failures, dynamic route updates, ISP peering changes, CDN steering, ECMP load sharing, VPNs, and traffic engineering all shift packet paths. **One traceroute output is never a permanent map for all future packets.**
 
-### 14.5. Default route và router lõi khác nhau
+### 14.5. Default Routes vs. Core Routers
 
-Máy khách thường có connected routes và default route. ISP core có thể giữ rất nhiều prefix và chính sách hơn, không chỉ một default route. Forwarding là **chuỗi quyết định cục bộ của mỗi chặng**, không phải một danh sách đường vật lý ghi sẵn trong IPv4/IPv6 header thông thường.
+End hosts usually have connected routes plus a default route. Core ISP routers hold huge prefix tables and policies rather than relying on a single default route. Forwarding is a **chain of hop-by-hop local decisions**, not a fixed list of physical hops stamped inside ordinary IP headers.
 
-## 15. MTU, packet loss, độ trễ và thông lượng nhiều chặng
+## 15. MTU, Packet Loss, Latency, and Multi-Hop Throughput
 
-Có route đúng không có nghĩa packet kích thước bất kỳ luôn đi qua. Mỗi liên kết có giới hạn truyền, đường đi có hàng đợi và thiết bị có thể mất gói.
+Having a valid route does not mean any arbitrary packet size gets through. Every link imposes size limits, paths build queues, and devices drop packets.
 
 ### 15.1. MTU
 
-**MTU (*Maximum Transmission Unit*)** là giới hạn kích thước đơn vị dữ liệu ở tầng thích hợp có thể truyền trên một liên kết/interface theo công nghệ. Ethernet thông thường dùng IP MTU 1500 byte; PPPoE, VPN/tunnel và các mạng khác có thể làm MTU hiệu dụng thấp hơn.
+**MTU (*Maximum Transmission Unit*)** is the largest protocol data unit size a link/interface can transmit at the applicable layer. Standard Ethernet uses an IP MTU of 1500 bytes; PPPoE, VPNs/tunnels, and overlay networks reduce the effective MTU.
 
-Ví dụ đơn giản: IPv4 header tối thiểu 20 byte, TCP header tối thiểu 20 byte, IP MTU 1500:
+Simple example: minimum 20-byte IPv4 header + minimum 20-byte TCP header on a 1500-byte IP MTU:
 
 \[
-\text{MSS theo header tối thiểu}=1500-20-20=1460\ \text{byte}.
+\text{minimum-header MSS}=1500-20-20=1460\ \text{bytes.}
 \]
 
-**1460 không phải hằng số cho mọi TCP**: IP/TCP options, IPv6, tunnel và PMTU khác sẽ ảnh hưởng.
+**1460 is not a universal constant for all TCP**: IP/TCP options, IPv6 headers, tunnels, and smaller path MTUs alter effective MSS.
 
 ### 15.2. Path MTU
 
@@ -969,57 +969,57 @@ Ví dụ đơn giản: IPv4 header tối thiểu 20 byte, TCP header tối thi�
 H ── MTU 1500 ── R1 ── MTU 1400 ── R2 ── MTU 1500 ── S
 ~~~
 
-Trong mô hình đơn giản, path MTU bị giới hạn bởi chặng có MTU nhỏ nhất. Nếu packet không vừa đường ra, cần cơ chế điều chỉnh kích thước hoặc fragmentation theo giao thức.
+In a simple path, Path MTU is constrained by the smallest link MTU along the route. If a packet exceeds an outgoing link's MTU, size adjustment or fragmentation must occur per protocol rules.
 
-### 15.3. IPv4 fragmentation và DF
+### 15.3. IPv4 Fragmentation and the DF Flag
 
-Router IPv4 **có thể** phân mảnh packet theo quy tắc phù hợp. Nếu packet có cờ **Don't Fragment (DF)** và không vừa chặng tiếp, router không được phân mảnh, thường loại bỏ và có thể trả ICMP thông báo cần fragmentation/MTU. Fragmentation có overhead và dễ tương tác xấu với loss, nên nhiều stack cố gắng tránh bằng PMTUD/MSS thích hợp.
+IPv4 routers **may** fragment packets when permitted. If the **Don't Fragment (DF)** flag is set and the packet exceeds the next hop's MTU, the router must not fragment it; it drops the packet and may return an ICMP Fragmentation Needed message. Fragmentation adds overhead and amplifies loss impact, so modern stacks avoid it via PMTUD and MSS clamping.
 
 ### 15.4. IPv6 Packet Too Big
 
-Router IPv6 **không phân mảnh packet đang forward**; nếu không vừa MTU, nó loại bỏ và gửi **ICMPv6 Packet Too Big** theo điều kiện phù hợp. Host nguồn có thể thay kích thước gửi, và fragmentation IPv6 nếu dùng được thực hiện từ phía nguồn.
+IPv6 routers **never fragment packets in transit**; if a packet exceeds the outgoing MTU, the router drops it and sends **ICMPv6 Packet Too Big** when allowed. The source host lowers its packet size, and any IPv6 fragmentation happens strictly at the source.
 
-Chặn bừa tất cả ICMPv6 có thể phá NDP/PMTUD. Phải áp chính sách theo thông điệp thay vì cho rằng ICMP luôn không cần.
+Blindly dropping all ICMPv6 traffic breaks both NDP and IPv6 PMTUD. Filter selectively by message type rather than assuming all ICMP is unwanted.
 
-### 15.5. PMTUD black hole
+### 15.5. PMTUD Black Holes
 
-Một đường có MTU nhỏ nhưng thông báo ICMP cần thiết bị lọc có thể gây hiện tượng handshake/tệp nhỏ chạy, dữ liệu lớn treo hoặc timeout (**PMTUD black hole**). Kiểm tra cấu hình tunnel, MTU, ICMP, TCP MSS và middlebox; không kết luận ngay lỗi DNS.
+When a path has a smaller MTU somewhere downstream and intermediate firewalls drop the ICMP MTU errors, small handshakes or tiny payloads succeed while large transfers stall or time out (**PMTUD black hole**). Check tunnel overhead, link MTUs, ICMP filters, TCP MSS settings, and middleboxes rather than blaming DNS immediately.
 
-### 15.6. Các thành phần độ trễ
+### 15.6. Components of Latency
 
-Trong mô hình liên kết đơn giản:
+In a simple link model:
 
 \[
 d=d_{\mathrm{processing}}+d_{\mathrm{queue}}+
 d_{\mathrm{transmission}}+d_{\mathrm{propagation}}.
 \]
 
-- Processing: thiết bị xử lý packet/header/policy.
-- Queueing: packet đợi vì link bận.
-- Transmission: đưa \(L\) bit lên link tốc độ \(R\), xấp xỉ \(L/R\).
-- Propagation: tín hiệu truyền khoảng cách \(D\) với tốc độ \(v\), xấp xỉ \(D/v\).
+- Processing: router/host inspection of headers and policies.
+- Queueing: packets waiting while an outbound link is busy.
+- Transmission: clocking \(L\) bits onto a link of rate \(R\), roughly \(L/R\).
+- Propagation: signal travel over distance \(D\) at speed \(v\), roughly \(D/v\).
 
-Không suy thời gian từ **hop count một mình**: đường 4 hop ít nghẽn có thể nhanh hơn đường 2 hop có queue lớn. Bandwidth cao không tự giảm propagation delay xuyên đại dương.
+Never estimate latency from **hop count alone**: a lightly loaded 4-hop path can be much faster than a congested 2-hop path with large queues. Increasing bandwidth never reduces cross-ocean propagation delay.
 
-### 15.7. Bottleneck throughput
+### 15.7. Bottleneck Throughput
 
 ~~~text
 H ─ 1 Gbit/s ─ R1 ─ 100 Mbit/s ─ R2 ─ 1 Gbit/s ─ S
 ~~~
 
-Chặng 100 Mbit/s có thể giới hạn throughput đầu–cuối trong mô hình lý tưởng không cạnh tranh. Application throughput thực còn phụ thuộc header, congestion control, RTT, loss, server và số flow.
+Under ideal single-flow conditions, the 100 Mbit/s link caps end-to-end throughput. Actual application throughput depends further on protocol overhead, congestion control, RTT, packet loss, server speed, and competing flows.
 
-### 15.8. Congestion và bufferbloat
+### 15.8. Congestion and Bufferbloat
 
-Nếu router nhận packet lâu dài nhanh hơn link đầu ra, queue tăng, latency tăng rồi packet có thể bị drop. Quá nhiều buffer đôi khi làm **bufferbloat**: độ trễ cao dù throughput không tăng. TCP phản ứng theo congestion control; giao thức khác có chính sách riêng. **Thêm buffer hoặc tăng số kết nối không đồng nghĩa tăng dung lượng link**.
+When packets arrive faster than an outgoing link can drain them over sustained intervals, queues fill, latency spikes, and eventually tail drops occur. Excessive queue buffers cause **bufferbloat**: severe latency spikes without throughput gains. TCP responds via congestion control; other transports apply their own policies. **Adding buffer memory or opening more parallel connections does not increase physical link capacity.**
 
-## 16. Chẩn đoán route và kết nối theo từng lớp
+## 16. Diagnosing Routes and Connectivity Layer by Layer
 
-Dùng công cụ trong môi trường được phép và nhớ **mỗi phép đo chỉ kiểm tra một phần giả thuyết**.
+Use diagnostic tools only in authorized environments, remembering that **each measurement tests only part of a hypothesis**.
 
-### 16.1. Xem cấu hình mạng
+### 16.1. Checking Local Network Configuration
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 ip address
@@ -1028,32 +1028,32 @@ ip route
 ip -6 route
 ~~~
 
-Trên Windows có thể dùng `ipconfig` và `route print`; trên macOS có `ifconfig` và các công cụ routing phù hợp. Cần xem IP/prefix, interface, default gateway và route cụ thể hơn.
+On Windows use `ipconfig` and `route print`; on macOS use `ifconfig` and system routing utilities. Inspect IP/prefix, interface state, default gateway, and more specific routes.
 
-### 16.2. Route host tới một IP
+### 16.2. Host Route Lookup to an IP
 
-Ví dụ output minh họa:
+Illustrative output:
 
 ~~~text
 192.168.10.0/24 dev wlan0 scope link
 default via 192.168.10.1 dev wlan0
 ~~~
 
-Lệnh Linux tra quyết định route tới một đích tài liệu:
+Linux command checking the route decision toward a documentation destination:
 
 ~~~bash
 ip route get 203.0.113.80
 ~~~
 
-Nếu hệ dùng routing policy, VPN, nhiều source/interface hay namespace, phải chạy trong **đúng ngữ cảnh của ứng dụng**, không chỉ một lệnh ở host khác.
+With policy routing, VPNs, multiple interfaces, or network namespaces, run checks in the **exact context used by the application**, not from another machine or namespace.
 
-### 16.3. Neighbor cache
+### 16.3. Neighbor Cache
 
 ~~~bash
 ip neigh show
 ~~~
 
-Hiển thị thông tin neighbor ARP/NDP theo cơ chế kernel. Không có entry chưa chứng minh lỗi, vì cache có thể chưa tạo hoặc đã hết hạn. MAC ở cache chỉ thuộc neighbor trên **link hiện tại**, không phải MAC của server Internet xa.
+Displays kernel ARP/NDP neighbor entries. An empty cache is not proof of failure, since entries may not have been triggered yet or may have expired. Cached MACs represent neighbors on **current local links**, never distant Internet servers.
 
 ### 16.4. Ping
 
@@ -1061,77 +1061,77 @@ Hiển thị thông tin neighbor ARP/NDP theo cơ chế kernel. Không có entry
 ping 192.168.10.1
 ~~~
 
-ICMP Echo Reply chứng minh mức độ giao tiếp ICMP tới gateway tại lúc thử, **chưa chứng minh** DNS/HTTPS/DB/WAN đều đúng. Ping timeout có thể do firewall/rate-limit/host không phản hồi, không phải lúc nào cũng nghĩa “không có route”.
+ICMP Echo Replies verify basic ICMP reachability to that gateway at that moment—they **do not prove** DNS, HTTPS, databases, or WAN routing work. Ping timeouts can result from firewalls, rate-limiting, or silent hosts rather than missing routes.
 
-### 16.5. Traceroute và TTL
+### 16.5. Traceroute and TTL
 
-Traceroute/tracert thường gửi probe có TTL/hop limit tăng:
+`traceroute`/`tracert` sends probes with incrementing TTL/Hop Limit:
 
 ~~~text
-TTL=1 → router đầu tiên có thể trả ICMP Time Exceeded
-TTL=2 → router thứ hai ...
-TTL=3 → router thứ ba ...
+TTL=1 → first router may return ICMP Time Exceeded
+TTL=2 → second router ...
+TTL=3 → third router ...
 ...
-Đích trả thông báo/đáp ứng tùy UDP, ICMP hoặc TCP probe
+Destination replies depending on UDP, ICMP, or TCP probe type
 ~~~
 
-Dấu `* * *` không chứng minh traffic ứng dụng bị chặn tại hop đó: router có thể không đáp ICMP do policy/rate limit. ECMP, tunnel, routing bất đối xứng và thay đổi theo thời gian làm đường traceroute **không nhất thiết giống mọi packet của ứng dụng**.
+`* * *` at an intermediate hop does not prove application traffic is dropped there: routers often skip or rate-limit ICMP error generation. ECMP load balancing, tunnels, asymmetric routing, and route churn also mean traceroute paths **may not match every application packet**.
 
-### 16.6. DNS và tầng ứng dụng riêng
+### 16.6. Checking DNS and Application Layers Separately
 
 ~~~bash
 nslookup www.example.com
 ~~~
 
-DNS có record không nghĩa cổng TCP/UDP, TLS hoặc HTTP hoạt động. Sau khi phân giải tên, kiểm tra tiếp route, connection, TLS certificate, ứng dụng. Một TCP connection thành công cũng chưa chứng minh backend đúng.
+Having DNS records does not mean TCP/UDP ports, TLS, or HTTP work. After resolving a name, verify routing, transport connect, TLS certificates, and application logic. Even TCP connect success does not prove the backend is healthy.
 
-### 16.7. Bảng giả thuyết
+### 16.7. Hypothesis Troubleshooting Table
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | What to Inspect |
 |---|---|
-| Không có IP hợp lệ | DHCP/RA, interface, Wi-Fi, cấu hình tĩnh |
-| Không tới gateway LAN | Prefix, VLAN, ARP/NDP, AP isolation, firewall |
-| Tới gateway nhưng không ra Internet | ISP/WAN, route, NAT, firewall, remote endpoint |
-| IP chạy nhưng hostname lỗi | DNS resolver/cache/record, lựa chọn IPv4/IPv6 |
-| HTTPS lỗi nhưng ping được | TCP port, TLS, proxy, ứng dụng |
-| Tệp nhỏ được, tệp lớn treo | MTU/PMTUD, network loss, app buffer |
-| Đi ra được, kết nối từ Internet vào không | CGNAT, DNAT/port forwarding, firewall, listener |
-| Traffic có chiều đi nhưng không quay về | Return route, NAT state, security policy |
-| Traceroute có dấu * nhưng web vẫn chạy | Router không phản hồi probe |
+| No valid IP | DHCP/RA, NIC state, Wi-Fi association, static config |
+| Cannot reach LAN gateway | Prefix/subnet mask, VLAN, ARP/NDP, AP isolation, firewall |
+| Reaches gateway, no Internet | ISP/WAN link, routing, NAT, firewall, remote endpoint |
+| IP works, hostname fails | DNS resolver/cache/records, IPv4 vs. IPv6 preference |
+| Ping works, HTTPS fails | TCP port, TLS handshake/cert, proxy, web application |
+| Small payloads work, large stall | MTU/PMTUD, packet loss, app buffering |
+| Outbound works, inbound fails | CGNAT, DNAT/port forwarding, firewall, listener bind |
+| Traffic arrives, no reply returns | Return routing, NAT state, asymmetric stateful firewall |
+| Traceroute shows `*`, web works | Intermediate router ignores/rate-limits ICMP probes |
 
-### 16.8. Không suy toàn mạng từ góc nhìn máy khách
+### 16.8. Never Infer the Whole Network from Client Captures Alone
 
-Packet capture trên máy H chỉ quan sát liên kết tại H, không cho thấy MAC của các router xa sau L3 hop. Máy khách không nhìn được toàn bộ BGP policy, return path và firewall ISP. Cần kết hợp **thông tin từ các phía được cấp quyền** trước khi kết luận một hop là nguyên nhân.
+A packet capture on host H observes only H's local link—it cannot reveal MACs across downstream L3 hops, ISP BGP policies, return paths, or upstream firewalls. Gather **evidence from authorized vantage points on both sides** before blaming a specific hop.
 
-## 17. Mạng ảo, VPN và cloud: ranh giới IP vẫn tồn tại
+## 17. Virtual Networks, VPNs, and Cloud: IP Boundaries Still Apply
 
-Khi workload chạy trong container, VM hoặc cloud, “cùng mạng” có thể là mạng **logic**, không phải hai máy cắm cùng switch vật lý. Cần phân biệt **overlay** (kết nối nhìn thấy bởi workload) và **underlay** (mạng vật lý/ảo làm nền để chuyển gói).
+For workloads inside containers, VMs, or cloud environments, "on the same network" often means a **logical network**, not two machines plugged into the same physical switch. Always distinguish the **overlay** (virtual connectivity seen by workloads) from the **underlay** (underlying physical/virtual transport network).
 
-### 17.1. VPN và đường hầm
+### 17.1. VPNs and Tunnels
 
-Một VPN/tunnel có thể đóng gói một packet bên trong packet khác:
+A VPN or tunnel encapsulates one packet inside another:
 
 ~~~text
-Inner IP packet:  10.8.0.2 → 10.9.0.5        (mạng logic)
-Outer IP packet:  198.51.100.25 → 203.0.113.50 (tunnel endpoints)
+Inner IP packet:  10.8.0.2 → 10.9.0.5            (logical overlay)
+Outer IP packet:  198.51.100.25 → 203.0.113.50   (tunnel endpoints)
 ~~~
 
-Router Internet trung gian thường dựa vào **outer destination** để forward tới tunnel endpoint. Tại endpoint, phần bao ngoài được tháo rồi inner packet được chuyển theo route/policy thích hợp. Các địa chỉ ngoài là dải tài liệu.
+Intermediate Internet routers forward using the **outer destination IP** toward the tunnel endpoint. At the endpoint, the outer header is stripped and the inner packet routes per policy. The external addresses above are documentation values.
 
-Một VPN có thể mã hóa traffic theo giao thức/cấu hình, nhưng từ “tunnel” **không tự bảo đảm mã hóa**. Thêm header cũng có thể giảm MTU khả dụng, nên PMTUD và xử lý kích thước packet cần được xét.
+A VPN may encrypt traffic depending on configuration, yet the word "tunnel" **does not automatically guarantee encryption**. Encapsulation headers also shrink available MTU, making PMTUD and MSS adjustment critical.
 
-### 17.2. Hai loại route cần thiết
+### 17.2. Two Necessary Route Sets
 
-- **Underlay route:** làm sao đi tới địa chỉ endpoint của tunnel?
-- **Overlay route:** những prefix nào phải được đưa qua tunnel?
+- **Underlay route:** how do outer packets reach the tunnel endpoint IP?
+- **Overlay route:** which internal prefixes should enter the tunnel?
 
-Nếu route tới endpoint tunnel lại được cấu hình đi **vào chính tunnel**, kết nối có thể tạo vòng hoặc mất reachability. Các VPN full-tunnel thường cần chính sách route thích hợp để giữ đường tới tunnel peer.
+If the route to the tunnel endpoint itself gets pointed **back into the tunnel**, traffic loops or breaks immediately. Full-tunnel VPNs require specific route exceptions/policies to keep the tunnel peer reachable over the underlay.
 
-### 17.3. Cloud VPC/VNet không nhất thiết là Ethernet LAN truyền thống
+### 17.3. Cloud VPCs/VNets Are Not Traditional Physical Ethernet LANs
 
-Cloud provider có thể cấp subnet IP, bảng định tuyến, network interface ảo, security group, NAT gateway và kết nối giữa mạng. Một subnet cloud có thể được hiện thực qua SDN trên nhiều host; không nhất thiết hỗ trợ **Ethernet broadcast hoặc ARP tùy ý** như một switch vật lý. Phải đọc hợp đồng nền tảng thay vì suy “/24 nghĩa là 256 thiết bị broadcast trực tiếp được”.
+Cloud providers supply IP subnets, route tables, virtual NICs, security groups, NAT gateways, and peering. A cloud subnet is commonly implemented via SDN across physical hosts and may not support **arbitrary L2 Ethernet broadcasts or standard ARP flooding** like a physical switch. Check the provider's networking specification rather than assuming "`/24` means 256 hosts can broadcast directly."
 
-### 17.4. Overlay trên underlay
+### 17.4. Overlay Over Underlay
 
 ~~~text
 Workload A ─── logical overlay/tunnel ─── Workload B
@@ -1139,34 +1139,34 @@ Workload A ─── logical overlay/tunnel ─── Workload B
   Host 1 ───── underlay IP routers ─────── Host 2
 ~~~
 
-Khi underlay có packet loss, route lỗi hoặc MTU quá thấp, overlay cũng có thể gián đoạn. Hai workload nhìn thấy một prefix logic không chứng minh packet giữa chúng không đi qua nhiều router vật lý.
+If the underlay suffers packet loss, bad routes, or low MTU, the overlay breaks too. Two workloads sharing one logical prefix does not mean packets avoid traversing multiple physical routers underneath.
 
-### 17.5. Nhiều lớp firewall/NAT/proxy
+### 17.5. Stacked Firewall, NAT, and Proxy Layers
 
-Một request từ container ở VM cloud có thể chịu chính sách của container namespace, cluster CNI, firewall guest, security group cloud, NAT gateway, proxy, firewall đối tác và cuối cùng server. **Cho phép ở một tầng chưa chứng minh tất cả tầng khác cho phép**.
+A request from a container inside a cloud VM may traverse container namespaces, CNI plugins, guest OS firewalls, cloud security groups, NAT gateways, proxies, partner firewalls, and finally the target server. **Allowing traffic at one layer never proves all other layers allow it.**
 
-Khi debug, ghi lại **IP/port trước–sau NAT**, route và interface tương ứng. HTTP proxy/load balancer có thể tạo **kết nối mới** thay vì chỉ forwarding packet IP như router.
+When debugging, track **pre- and post-NAT IPs/ports**, routes, and interfaces across each boundary. HTTP proxies and application load balancers terminate and open **new TCP/TLS connections**, unlike pure IP routers.
 
-## 18. Thiết kế LAN nhiều subnet: ví dụ trường học
+## 18. Multi-Subnet LAN Design: A School Campus Example
 
-Giả sử trường học cần mạng nhân viên, khách và server; hạ tầng có switch VLAN và router/switch L3.
+Suppose a school segments staff, guests, and servers across VLANs using managed switches and an L3 switch/router:
 
-| Phạm vi | VLAN | Prefix IPv4 | Gateway |
+| Scope | VLAN | IPv4 Prefix | Gateway |
 |---|---:|---|---|
-| Nhân viên | 10 | `10.10.10.0/24` | `10.10.10.1` |
-| Khách | 20 | `10.10.20.0/24` | `10.10.20.1` |
-| Server | 30 | `10.10.30.0/24` | `10.10.30.1` |
+| Staff | 10 | `10.10.10.0/24` | `10.10.10.1` |
+| Guests | 20 | `10.10.20.0/24` | `10.10.20.1` |
+| Servers | 30 | `10.10.30.0/24` | `10.10.30.1` |
 
-### 18.1. Hành trình từ nhân viên tới server
+### 18.1. Path from Staff Laptop to Server
 
 ~~~text
-Laptop nhân viên 10.10.10.20/24
+Staff laptop 10.10.10.20/24
        │ VLAN 10
        v
 Managed switch
        │ trunk VLAN 10/20/30
        v
-Router / switch L3
+Router / L3 switch
   VLAN10: 10.10.10.1
   VLAN20: 10.10.20.1
   VLAN30: 10.10.30.1
@@ -1175,106 +1175,106 @@ Router / switch L3
 Server 10.10.30.50/24
 ~~~
 
-Laptop thấy `10.10.30.50` nằm ngoài connected `10.10.10.0/24`. Nó gửi packet tới **MAC của gateway VLAN 10**, không ARP trực tiếp MAC server. Thiết bị L3 tra route, áp ACL rồi tạo frame đầu ra tới server trong VLAN 30.
+The laptop sees `10.10.30.50` is outside connected `10.10.10.0/24`. It sends the frame to the **MAC of VLAN 10's gateway**, never ARPing directly for the server's MAC. The L3 device routes across SVIs/subinterfaces, applies ACLs, and builds a new frame onto VLAN 30 toward the server.
 
-### 18.2. Phân đoạn khách cần policy L3
+### 18.2. Guest Segmentation Requires L3 Policies
 
-Nếu yêu cầu guest chỉ được Internet, router/firewall phải **chặn traffic từ VLAN 20 tới server/nhân viên** trừ những dịch vụ cho phép. VLAN riêng phân đoạn L2, nhưng một gateway cấu hình quá rộng vẫn có thể route giữa VLAN.
+If guests should access only the Internet, routers/firewalls must **block traffic from VLAN 20 to server and staff subnets** except explicitly allowed services. VLANs separate L2 broadcast domains, yet an unrestricted inter-VLAN gateway will happily route packets between them.
 
-Mạng khách vẫn cần DHCP/DNS và đường ra WAN phù hợp. Quyền truy cập ứng dụng còn cần xác thực/phân quyền, không chỉ ACL theo prefix.
+Guest networks still need DHCP, DNS, and WAN egress. Application security also still requires user authentication and authorization beyond subnet ACLs.
 
-### 18.3. Thay prefix có thể thay quyết định next-hop
+### 18.3. Changing Prefixes Changes Next-Hop Decisions
 
-Host `10.10.10.20/25` coi `10.10.10.150` nằm ngoài connected /25, dù hai máy có thể cắm cùng switch. Cần thống nhất prefix, gateway, route và policy. Khi đổi subnet, phải cập nhật DHCP, DNS, firewall, static routes và các dịch vụ dùng địa chỉ cố định.
+A host configured as `10.10.10.20/25` treats `10.10.10.150` as outside its `/25` subnet even when plugged into the same switch. Prefixes, gateways, routes, and ACLs must align consistently. Changing a subnet requires updating DHCP scopes, DNS, firewall rules, static routes, and fixed-IP services.
 
-### 18.4. Đường đi và đường về
+### 18.4. Forward Path and Return Path
 
-Server phải có route quay về IP nguồn mà nó nhìn thấy. Nếu default gateway của server sai hoặc firewall ở chiều về chặn, packet request có thể tới server nhưng ứng dụng vẫn timeout. **Hai chiều cần reachability và chính sách phù hợp**, không nhất thiết đi qua cùng router vật lý.
+The server must hold a route back to the source IP it actually sees. If the server's default gateway is misconfigured or a return firewall blocks responses, inbound requests arrive while clients time out. **Both directions require valid routing and policy**, even if they do not traverse identical physical links.
 
-## 19. Bảo mật và khả năng vận hành qua nhiều mạng
+## 19. Security and Operations Across Multiple Networks
 
-### 19.1. LAN không mặc định an toàn
+### 19.1. LANs Are Not Secure by Default
 
-ARP spoofing, rogue DHCPv4 server và rogue IPv6 Router Advertisement có thể làm thiết bị chọn sai next-hop/cấu hình nếu miền liên kết thiếu bảo vệ. Cần thiết kế segmentation, chính sách switch, identity, giám sát, DHCP/RA protection và các giao thức mã hóa/xác thực phù hợp.
+ARP spoofing, rogue DHCPv4 servers, and rogue IPv6 Router Advertisements can hijack next-hop selection or host network settings on unguarded links. Defenses combine segmentation, switch security features, access authentication, monitoring, DHCP/RA guard, and upper-layer encryption/authentication.
 
-### 19.2. Routing không phải authorization
+### 19.2. Routing Is Not Authorization
 
-Có route tới một IP **không đồng nghĩa có quyền đọc dữ liệu** ở IP đó. Firewall/ACL lọc luồng, còn ứng dụng phải xác thực/phân quyền người dùng, tenant và resource. Tương tự, IP riêng không tự bảo vệ nội dung; TLS hoặc cơ chế tương ứng vẫn cần cho dữ liệu nhạy cảm.
+Having an IP route to a host **never grants permission to read its data**. Firewalls/ACLs filter network flows, while applications authenticate and authorize users, tenants, and resources. Likewise, private IPs do not encrypt payloads—TLS or equivalent transport security remains essential for sensitive traffic.
 
-### 19.3. Nhiều nhà mạng cùng chuyển packet
+### 19.3. Multiple Providers Handle Transit Packets
 
-Packet có thể qua nhiều tổ chức. TLS có thể bảo vệ nội dung và xác thực server khi cấu hình đúng, nhưng router vẫn thấy header/metadata cần thiết để forward. Không suy HTTPS che toàn bộ thông tin về đường đi và timing.
+Packets cross infrastructure operated by multiple organizations. Properly configured TLS protects application payloads and authenticates servers, yet routers still observe IP headers and timing metadata required for forwarding. Never assume HTTPS hides all routing or timing information.
 
-### 19.4. Stateful firewall và đường bất đối xứng
+### 19.4. Stateful Firewalls and Asymmetric Paths
 
-Một firewall stateful có thể cho phép response của connection đã được chấp nhận. Nếu request đi qua firewall A nhưng return traffic qua firewall B **không có state tương ứng**, response có thể bị chặn. Phải xét route và phiên kết nối cả hai chiều; đây là một ví dụ routing liên quan đến security policy.
+A stateful firewall permits return packets matching established outbound connection state. If outbound requests traverse firewall A while replies return through firewall B **which lacks that session state**, replies get dropped despite valid IP routes. Always account for symmetric state or state sharing alongside routing design.
 
-### 19.5. Bảo vệ control plane
+### 19.5. Protecting the Control Plane
 
-Router/switch cần vá firmware, giới hạn quyền quản trị, backup cấu hình và giám sát. Ở mức Internet, route leak/hijack có thể làm prefix được quảng bá sai. Các cơ chế bảo vệ như **RPKI/route origin validation** được dùng ở nơi phù hợp nhưng không thay thế mọi biện pháp kiểm soát BGP.
+Routers and switches require firmware updates, strict administrative access controls, configuration backups, and monitoring. At the Internet scale, route leaks or BGP hijacks can misdirect prefixes; protections such as **RPKI / Route Origin Validation** help where deployed, though they complement rather than replace full BGP operational hygiene.
 
-### 19.6. Không bỏ bảo mật để chữa timeout thiếu bằng chứng
+### 19.6. Never Disable Security Blindly to Fix Timeouts
 
-Một lỗi timeout có thể do DNS, routing, TLS, DB, MTU, app crash hoặc firewall. Tắt firewall/vô hiệu kiểm tra TLS khi chưa xác định lỗi không phải cách chẩn đoán có trách nhiệm. Hãy kiểm từng tầng bằng bằng chứng được cấp quyền.
+Timeouts can stem from DNS, routing, TLS, databases, MTU, crashed apps, or firewalls. Turning off firewalls or disabling TLS verification without evidence is irresponsible debugging. Isolate the failing layer systematically using authorized telemetry.
 
-## 20. Quy trình tư duy khi kiểm tra một kết nối
+## 20. Diagnostic Workflow for Investigating Connectivity
 
-### 20.1. Định nghĩa traffic cần chạy
+### 20.1. Define the Target Flow Clearly
 
-Trước tiên ghi rõ:
+First document:
 
-- Source và destination **IP**, IPv4 hay IPv6?
-- Hostname và DNS result có liên quan không?
-- TCP/UDP port và giao thức ứng dụng?
-- Có NAT, proxy, VPN, load balancer hay tunnel?
-- Thành công được định nghĩa bằng ICMP Reply, TCP connect, TLS handshake hay HTTP response?
+- Source and destination **IPs** (IPv4 or IPv6)?
+- Relevant hostname and DNS answer?
+- TCP/UDP port and application protocol?
+- Any NAT, proxy, VPN, load balancer, or tunnel in between?
+- How is success defined: ICMP Reply, TCP connect, TLS handshake, or HTTP response?
 
-### 20.2. Kiểm tra host nguồn
+### 20.2. Check the Source Host
 
-1. Interface up, IP/prefix đúng chưa?
-2. Route lookup chọn on-link hay gateway?
-3. Next-hop có thể gửi qua link, ARP/NDP có hợp lệ?
-4. Firewall/ACL tại host?
-5. Nếu có VPN hoặc nhiều interface, source IP và policy route có phù hợp?
+1. Is the interface up with the right IP/prefix?
+2. Does route lookup pick on-link or a gateway?
+3. Is the next hop reachable on the link via valid ARP/NDP?
+4. Is a host firewall/ACL dropping outbound or return packets?
+5. If VPNs or multiple NICs exist, are source IP and policy routing correct?
 
-### 20.3. Kiểm tra router được quyền quản trị
+### 20.3. Check Routers Under Your Administration
 
-1. Packet đã tới interface đầu vào chưa?
-2. Destination IP/port trước và sau NAT là gì?
-3. Có route tới prefix đích không, next-hop có reachable không?
-4. ACL/firewall/connection state có cho phép?
-5. TTL/hop limit và MTU đủ không?
-6. Có packet drop, queue hoặc congestion không?
+1. Did the packet arrive on the ingress interface?
+2. What are destination IP/port before and after NAT?
+3. Is there a route to the destination prefix, and is its next hop reachable?
+4. Do ACLs, firewall policies, or connection state permit the flow?
+5. Are TTL/Hop Limit and MTU sufficient?
+6. Are drops, queues, or congestion occurring?
 
-Không cần giả định router ISP đều thuộc quyền truy cập của người dùng; khi thiếu quyền chỉ có thể phối hợp nhà cung cấp hoặc đo ở hai đầu hợp lệ.
+Never assume you have administrative visibility into ISP core routers; where access stops, coordinate with upstream operators or measure from authorized endpoints on both sides.
 
-### 20.4. Kiểm tra server và return path
+### 20.4. Check the Server and Return Path
 
-- Server có IP và listen port phù hợp không?
-- Firewall/load balancer nhận traffic chưa?
-- Server có route quay về source IP **mà server thực sự nhìn thấy** không?
-- NAT state còn hiệu lực, TCP/TLS handshake đúng không?
-- Ứng dụng có lỗi nội bộ hay trả HTTP status không mong đợi?
+- Is the server bound to the right IP and listening port?
+- Did firewalls or load balancers pass traffic through?
+- Does the server have a return route to the **source IP it actually observes**?
+- Is NAT state intact, and do TCP/TLS handshakes complete?
+- Did the application encounter internal errors or return unexpected HTTP statuses?
 
-### 20.5. Một kết luận dựa trên bằng chứng
+### 20.5. Evidence-Based Diagnosis Example
 
-Giả sử công cụ ở H cho thấy route mặc định qua R1 và ARP tới R1 thành công; packet capture ở R2 chứng minh packet đã đến R2; bảng route của R2 lại thiếu route tới prefix server. Khi đó ta có thể kết luận **R2 chưa có next-hop thích hợp theo cấu hình**, cần sửa route/policy ở R2 và kiểm tra đường về, chứ không đổi DNS một cách tùy ý.
+Suppose diagnostics on H confirm its default route points to R1 and ARP to R1 succeeds; packet capture on R2 confirms packets arrive at R2; yet R2's routing table lacks a route to the server prefix. From that evidence, we conclude **R2 lacks the appropriate next-hop route**, so we fix R2's routing/policy and check return routing rather than blindly changing DNS.
 
-Đây là kết luận của **tình huống giả định**; trên mạng thật phải có dữ liệu quan sát phù hợp trước khi xác định thủ phạm.
+That conclusion applies to this **hypothetical scenario**; on production networks, always gather direct measurements before pinpointing the culprit.
 
-## 21. Bài luyện tập có lời giải định hướng
+## 21. Guided Practice Exercises
 
-Các bài tập bắt đầu từ LAN rồi mở rộng sang mạng nhiều router, NAT, IPv6 và Internet. Với địa chỉ như `203.0.113.80`, hãy nhớ chúng nằm trong **dải minh họa**, không yêu cầu truy cập mạng ngoài để giải.
+These exercises start from a LAN and expand to multi-router networks, NAT, IPv6, and the Internet. Remember that addresses like `203.0.113.80` are **documentation ranges**, requiring zero external probing to solve.
 
-### Bài 1 — Phân biệt MAC, IP, port và hostname
+### Exercise 1 — Distinguish MAC, IP, Port, and Hostname
 
-Một người mở `https://www.example.com/`. Máy gửi request tới IPv4 `203.0.113.80` port `443`; frame LAN gửi tới MAC `02:00:00:00:10:01` của gateway.
+Someone visits `https://www.example.com/`. The machine sends requests to IPv4 `203.0.113.80` port `443`; the LAN frame targets gateway MAC `02:00:00:00:10:01`.
 
-**Yêu cầu:** Mỗi giá trị thuộc phạm vi nào? MAC gateway có phải MAC máy chủ web không?
+**Task:** Which scope does each value belong to? Is the gateway MAC the web server's MAC?
 
-**Hướng giải:** Hostname là tên ứng dụng được phân giải qua DNS; IP là địa chỉ đích ở lớp liên mạng; 443 là port giao vận/dịch vụ; MAC gateway là địa chỉ đích **trên chặng L2 đầu tiên**. MAC đó **không phải MAC máy chủ web** nằm sau nhiều router.
+**Solution:** Hostname is an application identifier resolved via DNS; IP is the internet-layer destination address; 443 is the transport/service port; gateway MAC is the **first-hop L2 destination**. That MAC is **not the web server's MAC** behind remote routers.
 
-### Bài 2 — Hai máy cùng prefix /24
+### Exercise 2 — Two Hosts Sharing a `/24` Prefix
 
 ~~~text
 A: 192.168.10.20/24
@@ -1282,51 +1282,51 @@ B: 192.168.10.50/24
 C: 192.168.11.50/24
 ~~~
 
-**Yêu cầu:** Nếu có mạng L2 và policy phù hợp, A coi B hay C là on-link?
+**Task:** Assuming suitable L2 connectivity and policy, does A treat B or C as on-link?
 
-**Hướng giải:** B thuộc `192.168.10.0/24` nên khớp connected prefix; A có thể gửi IP trực tiếp tới B sau khi ARP. C thuộc subnet khác; A thường dùng route cụ thể khác hoặc default gateway. Cấu hình route đặc biệt có thể thay hành vi, nên luôn kiểm tra route thật.
+**Solution:** B falls in `192.168.10.0/24` matching A's connected prefix; A can send IP directly to B after ARP. C lies in another subnet; A normally uses a more specific route or its default gateway. Always check actual routing tables in case special routes alter behavior.
 
-### Bài 3 — Tính subnet /26
+### Exercise 3 — Calculating a `/26` Subnet
 
 Host `192.168.10.70/26`.
 
-**Yêu cầu:** Network prefix là gì? `192.168.10.100` có nằm cùng prefix không? `192.168.10.30` thì sao?
+**Task:** What is its network prefix? Is `192.168.10.100` in the same prefix? What about `192.168.10.30`?
 
-**Hướng giải:** Mask `255.255.255.192`; các block octet cuối là `0–63`, `64–127`, v.v. Network là `192.168.10.64/26`. `.100` thuộc block ấy, `.30` thuộc block `.0/26`.
+**Solution:** Mask is `255.255.255.192`; last-octet blocks are `0–63`, `64–127`, etc. The network is `192.168.10.64/26`. `.100` is in that block; `.30` belongs to `.0/26`.
 
-### Bài 4 — Số địa chỉ trong một CIDR
+### Exercise 4 — Address Count in CIDR Blocks
 
-**Yêu cầu:** Một IPv4 prefix /25, /30 và /32 có bao nhiêu địa chỉ trong block? Có được luôn lấy số đó trừ 2 để ra host không?
+**Task:** How many addresses are in `/25`, `/30`, and `/32` IPv4 prefixes? Can you always subtract 2 for usable hosts?
 
-**Hướng giải:** Theo \(2^{32-p}\): /25 có 128; /30 có 4; /32 có 1. Không áp “trừ 2” cho mọi prefix, đặc biệt /31 point-to-point và /32 host route. Khả năng cấp địa chỉ còn theo loại mạng và policy.
+**Solution:** By \(2^{32-p}\): `/25` has 128; `/30` has 4; `/32` has 1. Never subtract 2 unconditionally, especially for `/31` point-to-point links and `/32` host routes. Usable assignments depend on link type and policy.
 
-### Bài 5 — Máy tính không có gateway
+### Exercise 5 — Machine Without a Default Gateway
 
-H và P đều có địa chỉ `192.168.10.0/24`, cùng VLAN, được quyền giao tiếp. H không có default route.
+H and P both have addresses in `192.168.10.0/24` on the same VLAN and are permitted to talk. H has no default route.
 
-**Yêu cầu:** H có thể gửi IP tới P không? Có thể tự gửi tới `203.0.113.80` không?
+**Task:** Can H send IP packets to P? Can H send to `203.0.113.80` on its own?
 
-**Hướng giải:** H vẫn có thể gửi tới P nhờ connected route và ARP. Với IP ngoài subnet, nếu không có route phù hợp thì không thể chọn next-hop; cần default route hoặc route cụ thể. Không cần gateway để trao đổi với mọi neighbor on-link.
+**Solution:** H can still reach P via its connected route and ARP. For external IPs without a matching route, H cannot select a next hop—it needs a default or specific route. Gateways are not required to reach on-link neighbors.
 
-### Bài 6 — ARP hỏi MAC của ai?
+### Exercise 6 — Who Does ARP Query?
 
-H = `192.168.10.20/24`, gateway `192.168.10.1`, máy chủ `203.0.113.80`.
+H = `192.168.10.20/24`, gateway `192.168.10.1`, server `203.0.113.80`.
 
-**Yêu cầu:** Khi gửi tới server, H hỏi ARP cho địa chỉ IPv4 nào?
+**Task:** When sending to the server, which IPv4 address does H ARP for?
 
-**Hướng giải:** H hỏi ARP để tìm MAC của **next-hop gateway 192.168.10.1**, không hỏi MAC của server xa. Server có thể nằm qua nhiều router và ARP Request không tự vượt L3 hops.
+**Solution:** H ARPs for the MAC of **next-hop gateway `192.168.10.1`**, not the remote server's MAC. The server sits behind routers, and ARP requests do not cross L3 hops.
 
-### Bài 7 — Switch và router thay đổi gì?
+### Exercise 7 — What Switches vs. Routers Change
 
-Packet H→S đi qua một L2 switch, rồi R1, R2 và R3.
+Packet H->S passes through one L2 switch, then R1, R2, and R3.
 
-**Yêu cầu:** Thiết bị nào giảm IPv4 TTL trong mô hình thông thường? Switch có tạo IP đích mới không?
+**Task:** Which devices decrement IPv4 TTL in the standard model? Does the switch rewrite destination IP?
 
-**Hướng giải:** Ba router giảm TTL khi forward packet IP; L2 switch chuyển frame mà không giảm TTL, không tạo IP đích mới. Router thường tạo frame L2 mới trên từng link, IP đích giữ nguyên trừ phép biến đổi được cấu hình.
+**Solution:** The three routers decrement TTL when forwarding IP packets; the L2 switch forwards frames without decrementing TTL or altering destination IP. Routers rebuild L2 frames on each hop while preserving destination IP unless configured to rewrite it.
 
-### Bài 8 — Longest-prefix match
+### Exercise 8 — Longest-Prefix Match
 
-Bảng route:
+Routing table:
 
 ~~~text
 0.0.0.0/0       → D
@@ -1335,117 +1335,117 @@ Bảng route:
 10.42.7.0/24    → C
 ~~~
 
-**Yêu cầu:** Đích `10.42.7.99`, `10.42.9.10` và `9.9.9.9` chọn next-hop nào?
+**Task:** Which next hop is selected for `10.42.7.99`, `10.42.9.10`, and `9.9.9.9`?
 
-**Hướng giải:** Lần lượt **C (/24)**, **B (/16)** và **D (/0)**. Nếu nhiều route cùng khớp, prefix dài nhất được ưu tiên trong mô hình forwarding thông dụng; route preference/metric còn được xét theo nguyên tắc riêng khi chọn route.
+**Solution:** Respectively **C (/24)**, **B (/16)**, and **D (/0)**. When multiple routes match, the longest prefix wins in normal forwarding; route preference and metrics still govern route selection per protocol rules.
 
-### Bài 9 — Prefix cụ thể hơn mặc dù “đường xa”
+### Exercise 9 — More Specific Prefix Despite a "Farther" Path
 
-Có default route qua gateway X, nhưng có route `203.0.113.0/24` qua gateway Y. Host cần gửi tới `203.0.113.80`.
+A host has a default route via gateway X and `203.0.113.0/24` via gateway Y. It sends to `203.0.113.80`.
 
-**Yêu cầu:** Vì sao không dùng X?
+**Task:** Why doesn't it use X?
 
-**Hướng giải:** Route /24 khớp địa chỉ đích cụ thể hơn default /0, nên chọn Y theo longest-prefix match trong mô hình đang xét, miễn route hợp lệ. Số hop vật lý hay cảm nhận “Y ở xa” không thay ưu tiên prefix.
+**Solution:** `/24` matches the destination more specifically than `/0`, so Y is chosen by longest-prefix match as long as the route is valid. Perceived distance or hop count does not override prefix length.
 
-### Bài 10 — Gói tin qua ba router
+### Exercise 10 — Crossing Three Routers
 
-Host gửi packet IPv4 với TTL 64, đi qua ba router L3 (R1, R2, R3) rồi tới máy chủ.
+A host sends an IPv4 packet with TTL 64 across three L3 routers (R1, R2, R3) to a server.
 
-**Yêu cầu:** TTL khi máy chủ nhận là bao nhiêu nếu không có tình huống đặc biệt?
+**Task:** What is the TTL upon arrival at the server assuming normal forwarding?
 
-**Hướng giải:** **61**, do ba lượt forwarding giảm TTL. Một switch Ethernet nằm giữa hai router không tăng số lượt giảm TTL.
+**Solution:** **61**, decremented once per forwarding router. An L2 Ethernet switch placed between two routers adds zero TTL decrements.
 
-### Bài 11 — Chuyện gì xảy ra nếu TTL quá thấp?
+### Exercise 11 — What Happens If TTL Is Too Low?
 
-H gửi packet TTL = 1 tới S nằm qua ba router.
+H sends a packet with TTL = 1 toward S three routers away.
 
-**Yêu cầu:** Packet có tới S không? Router có thể làm gì?
+**Task:** Will the packet reach S? What can the first router do?
 
-**Hướng giải:** Router đầu tiên không thể forward tiếp packet khi TTL không đủ; packet bị bỏ và router **có thể** trả ICMP Time Exceeded theo policy. Đây là nền tảng của traceroute. Không nhận ICMP không chứng minh router không tồn tại.
+**Solution:** The first router cannot forward it further once TTL expires; it drops the packet and **may** return ICMP Time Exceeded per policy—the core mechanism behind `traceroute`. Absence of ICMP does not prove the router isn't there.
 
-### Bài 12 — Bảng MAC thay đổi, IP không đổi
+### Exercise 12 — MAC Table Changes, IP Stays Unchanged
 
-Không có NAT/tunnel, H IP `10.0.0.2` gửi tới S IP `10.3.0.9` qua ba router Ethernet.
+With no NAT or tunnels, H (`10.0.0.2`) sends to S (`10.3.0.9`) across three Ethernet routers.
 
-**Yêu cầu:** Cặp địa chỉ IP và cặp MAC ở mỗi link như thế nào?
+**Task:** What are the IP pair and MAC pair on each link?
 
-**Hướng giải:** Trong forwarding thông thường, IP nguồn/đích giữ `10.0.0.2 → 10.3.0.9` qua các router. Mỗi link có **MAC nguồn của interface gửi và MAC đích của neighbor next-hop trên link đó**; MAC đầu tiên không đi xuyên qua toàn bộ hành trình.
+**Solution:** Under normal forwarding, source/destination IPs stay `10.0.0.2 -> 10.3.0.9` across every router. Each link uses **the sending interface's MAC and the next-hop neighbor's MAC on that link**; the first link's MAC never traverses the entire journey.
 
-### Bài 13 — Source NAT tại gateway
+### Exercise 13 — Source NAT at the Gateway
 
-H gửi TCP `192.168.10.20:53000 → 203.0.113.80:443`. R1 ánh xạ ra WAN `198.51.100.25:40001`.
+H sends TCP `192.168.10.20:53000 -> 203.0.113.80:443`. R1 translates source onto WAN `198.51.100.25:40001`.
 
-**Yêu cầu:** S thấy source IP/port nào? IP đích ở R2 là gì?
+**Task:** What source IP/port does S observe? What destination IP does R2 forward toward?
 
-**Hướng giải:** S nhìn thấy source `198.51.100.25:40001`. IP đích vẫn `203.0.113.80` khi R2 forward nếu không có destination NAT khác. NAT thay source tại R1 **không phải quy tắc mọi router đều làm**.
+**Solution:** S sees source `198.51.100.25:40001`. Destination IP remains `203.0.113.80` at R2 absent destination NAT. Source rewriting happened at R1 due to NAT, not as a rule for every router.
 
-### Bài 14 — Phản hồi về sau NAT
+### Exercise 14 — Return Traffic Through NAT
 
-Server trả TCP `203.0.113.80:443 → 198.51.100.25:40001`.
+Server replies TCP `203.0.113.80:443 -> 198.51.100.25:40001`.
 
-**Yêu cầu:** R1 làm gì nếu connection state còn hợp lệ?
+**Task:** What does R1 do while connection state remains valid?
 
-**Hướng giải:** R1 xác định mapping cổng ngoài 40001 thuộc host `192.168.10.20:53000`, chuyển destination tương ứng và forward về LAN. Nếu state mất hoặc firewall chặn, phản hồi có thể không tới H.
+**Solution:** R1 matches external port 40001 in its state table to internal host `192.168.10.20:53000`, rewrites destination IP/port back, and forwards onto the LAN. If state expires or a firewall drops it, H never gets the reply.
 
-### Bài 15 — NAT và firewall có phải một?
+### Exercise 15 — Are NAT and Firewall the Same?
 
-Một mạng không NAT, các host có địa chỉ được định tuyến. Người quản trị vẫn muốn chặn inbound TCP/22 từ những nguồn không tin cậy.
+A network runs without NAT; all hosts hold routable addresses. The admin still wants to block inbound TCP/22 from untrusted sources.
 
-**Yêu cầu:** Có thể làm được không?
+**Task:** Is that possible?
 
-**Hướng giải:** Có thể dùng firewall/ACL độc lập với NAT. NAT làm thay đổi địa chỉ/port; firewall áp chính sách. Không cần NAT để mọi host bắt buộc được bảo vệ, và **NAT không thay xác thực ứng dụng**.
+**Solution:** Yes—firewalls/ACLs operate independently of NAT. NAT rewrites addresses/ports; firewalls enforce policy. NAT is neither required for security filtering nor a substitute for application authentication.
 
-### Bài 16 — CGNAT
+### Exercise 16 — CGNAT
 
-Router gia đình nhận địa chỉ WAN thuộc một dải không phải IPv4 công khai dành riêng cho thuê bao và ISP còn thực hiện NAT tầng ngoài. Người dùng tạo port forwarding trên router nhà nhưng bên ngoài không vào.
+A home router receives a WAN IP outside dedicated public space because the ISP performs upstream NAT. The user adds port forwarding on the home router, yet outside access still fails.
 
-**Yêu cầu:** Vì sao có thể vậy?
+**Task:** Why might this happen?
 
-**Hướng giải:** Kết nối inbound còn cần ánh xạ qua **NAT của ISP** (CGNAT), nên rule trên router nhà chưa đủ. Cần xem cấp địa chỉ/khả năng mở cổng theo ISP hoặc giải pháp truy cập khác được phép.
+**Solution:** Inbound traffic must also cross the **ISP's NAT (CGNAT)**, so home-router rules alone are insufficient. Check ISP addressing/port capability or use authorized connectivity alternatives.
 
-### Bài 17 — DNS thành công nhưng không kết nối được
+### Exercise 17 — DNS Succeeds, Connection Fails
 
-DNS của `www.example.com` trả một IPv4. Trình duyệt vẫn báo timeout khi kết nối HTTPS.
+DNS for `www.example.com` returns an IPv4 address. The browser still times out opening HTTPS.
 
-**Yêu cầu:** DNS chắc chắn lỗi không?
+**Task:** Is DNS definitely broken?
 
-**Hướng giải:** Không. DNS resolve được không chứng minh route, firewall, TCP port, TLS hay server đang hoạt động. Kiểm tra địa chỉ được chọn, route/neighbor, khả năng tới port 443 và ứng dụng.
+**Solution:** No. Successful DNS does not guarantee routes, firewall passage, listening ports, TLS, or healthy servers. Check selected address, routes/neighbors, TCP 443 reachability, and the app.
 
-### Bài 18 — Ping được nhưng HTTPS lỗi
+### Exercise 18 — Ping Works, HTTPS Fails
 
-Host nhận ICMP Echo Reply từ server, nhưng HTTPS TCP/443 bị từ chối.
+A host receives ICMP Echo Replies from a server, yet HTTPS TCP/443 fails.
 
-**Yêu cầu:** Có thể kết luận IP routing hoàn toàn lỗi không?
+**Task:** Can we conclude IP routing is completely broken?
 
-**Hướng giải:** Không. ICMP có thể hoạt động còn TCP port bị firewall chặn hoặc server không listen. Cần kiểm tra tầng giao vận và ứng dụng. ICMP Reply chỉ chứng minh **một loại kết nối mạng** ở thời điểm đo.
+**Solution:** No. ICMP may succeed while TCP 443 is blocked by a firewall or nothing listens on 443. Check transport and application layers. ICMP only proves **one narrow form of reachability** at test time.
 
-### Bài 19 — VLAN 10 và VLAN 30
+### Exercise 19 — VLAN 10 and VLAN 30
 
-Laptop `10.10.10.20/24` thuộc VLAN 10; server `10.10.30.50/24` thuộc VLAN 30.
+Laptop `10.10.10.20/24` sits in VLAN 10; server `10.10.30.50/24` sits in VLAN 30.
 
-**Yêu cầu:** Có cần router/L3 function để trao đổi IP trong thiết kế thông thường không?
+**Task:** Is a router / L3 function needed for standard IP communication?
 
-**Hướng giải:** Có. Hai subnet/VLAN được tách ranh giới L2; laptop gửi tới gateway VLAN 10, thiết bị L3 định tuyến sang VLAN 30 theo route và ACL. Một switch L2 thuần không tự làm IP routing giữa VLAN.
+**Solution:** Yes. The two VLANs/subnets are L2-separated; the laptop forwards to VLAN 10's gateway, and the L3 device routes to VLAN 30 per routes and ACLs. Pure L2 switches do not route IP between VLANs.
 
-### Bài 20 — Cùng VLAN nhưng khác subnet
+### Exercise 20 — Same VLAN, Different Subnets
 
-Host A `192.168.10.20/24` và B `192.168.11.30/24` cắm cùng switch VLAN.
+Host A (`192.168.10.20/24`) and B (`192.168.11.30/24`) connect to the same switch VLAN.
 
-**Yêu cầu:** Chúng có tự giao tiếp bằng IP chỉ vì cùng VLAN không?
+**Task:** Do they automatically communicate via IP just because they share a VLAN?
 
-**Hướng giải:** Không trong mô hình route thông dụng: địa chỉ thuộc hai connected prefix khác nhau; cần route/host configuration hợp lệ ở cả hai phía. Cùng miền L2 chưa đủ để IP stack tự coi là cùng on-link subnet.
+**Solution:** Not in standard routing models: their addresses belong to separate connected prefixes and require proper routing/host configuration on both sides. Sharing an L2 broadcast domain does not place them in the same on-link subnet.
 
-### Bài 21 — Gateway sai
+### Exercise 21 — Misconfigured Gateway
 
-Host `192.168.10.20/24` được khai default gateway `192.168.99.1` mà không có route on-link tới IP gateway.
+Host `192.168.10.20/24` is configured with default gateway `192.168.99.1` with no on-link route to that gateway IP.
 
-**Yêu cầu:** Vấn đề nằm ở đâu?
+**Task:** What is wrong?
 
-**Hướng giải:** Next-hop không reachable theo cấu hình route/interface thông thường. Có OS từ chối cấu hình, hoặc cần route/điều kiện đặc biệt. Nên cấp gateway nằm trong mạng on-link phù hợp hoặc định nghĩa route theo thiết kế, không chỉ điền IP tùy ý.
+**Solution:** Next hop is unreachable under ordinary interface/route rules. Some OSes reject it or require special interface routes. Assign a gateway inside the appropriate on-link subnet or configure valid routes per design.
 
-### Bài 22 — Traceroute có dấu sao
+### Exercise 22 — Asterisks in Traceroute
 
-Traceroute hiện:
+Traceroute prints:
 
 ~~~text
 1  192.168.10.1
@@ -1454,243 +1454,243 @@ Traceroute hiện:
 4  ...
 ~~~
 
-**Yêu cầu:** Có chắc hop 2 đã làm mất traffic ứng dụng không?
+**Task:** Did hop 2 definitely drop application traffic?
 
-**Hướng giải:** Không. Router hop 2 có thể không trả lời probe hoặc rate-limit ICMP, trong khi packet với TTL lớn hơn vẫn tiếp tục tới hop 3. Cần xét loại probe, policy và phép đo tới dịch vụ đích.
+**Solution:** No. Hop 2 may simply ignore or rate-limit probe replies while higher-TTL packets proceed cleanly through hop 3. Evaluate probe type, policy, and actual service reachability.
 
-### Bài 23 — Đường đi và đường về không giống nhau
+### Exercise 23 — Different Forward and Return Paths
 
-Request A→B đi qua R1, R2; response B→A đi qua R3, R4.
+Requests A->B cross R1, R2; replies B->A return via R3, R4.
 
-**Yêu cầu:** Điều này có bất thường về mặt routing không? Vì sao có thể gặp lỗi firewall?
+**Task:** Is this invalid routing? Why could a firewall break it?
 
-**Hướng giải:** Routing bất đối xứng **có thể hợp lệ**. Nhưng nếu firewall stateful ở đường đi không nằm trên đường về hoặc hai thiết bị không chia sẻ state, phản hồi có thể bị chặn dù có route hợp lệ.
+**Solution:** Asymmetric routing **can be completely valid**. However, if a stateful firewall on the forward path does not see the return flow (or does not share state with the return firewall), replies get dropped despite valid routes.
 
-### Bài 24 — IPv6 có cần ARP?
+### Exercise 24 — Does IPv6 Need ARP?
 
-Host IPv6 muốn gửi tới router next-hop link-local.
+An IPv6 host needs to send to its link-local next-hop router.
 
-**Yêu cầu:** Giao thức nào giúp tìm neighbor? IPv6 router có NAT mặc định không?
+**Task:** Which protocol resolves the neighbor? Does an IPv6 router perform NAT by default?
 
-**Hướng giải:** IPv6 dùng **ICMPv6 Neighbor Discovery**, không dùng ARP. IPv6 router không mặc định phải NAT để định tuyến; cần prefix, route, Hop Limit và policy phù hợp.
+**Solution:** IPv6 uses **ICMPv6 Neighbor Discovery**, not ARP. IPv6 routers do not require NAT to route packets; they use prefixes, routes, Hop Limit, and policy.
 
-### Bài 25 — IPv6 gateway link-local
+### Exercise 25 — Link-Local IPv6 Gateway
 
-Host có `2001:db8:10:1::20/64`, nhận Router Advertisement cho biết default router `fe80::1` trên interface `eth0`.
+A host holds `2001:db8:10:1::20/64` and receives a Router Advertisement specifying default router `fe80::1` on `eth0`.
 
-**Yêu cầu:** Router có bắt buộc dùng global IPv6 mới làm next-hop được không?
+**Task:** Must the router also have a global IPv6 address just to act as next hop?
 
-**Hướng giải:** Không. Link-local router address kèm scope/interface có thể làm next-hop; NDP tìm thông tin liên kết. Host vẫn có địa chỉ global cho các đích phù hợp.
+**Solution:** No. A link-local router address scoped by interface works cleanly as next hop via NDP, while the host keeps its global address for global destinations.
 
-### Bài 26 — MTU chênh lệch
+### Exercise 26 — MTU Mismatch
 
-Đường H→R1 có MTU 1500, R1→R2 có MTU 1400. Packet IPv4 dài 1500 byte có cờ DF và cần qua R1→R2.
+Path H->R1 has MTU 1500, and R1->R2 has MTU 1400. A 1500-byte IPv4 packet with the DF flag set must cross R1->R2.
 
-**Yêu cầu:** R1 có thể tự fragmentation packet ấy không?
+**Task:** Can R1 fragment that packet?
 
-**Hướng giải:** Không khi DF được đặt. R1 phải xử lý theo quy tắc (thường drop và có thể gửi ICMP báo MTU phù hợp). Host nên điều chỉnh kích thước gửi qua Path MTU Discovery hoặc cơ chế tương ứng.
+**Solution:** Not when DF is set. R1 must drop it per protocol rules and optionally send ICMP indicating the MTU limit. The sender should adjust packet sizes via Path MTU Discovery or MSS settings.
 
-### Bài 27 — Tính thời gian transmission
+### Exercise 27 — Calculating Transmission Time
 
-Một link có tốc độ 10 Mbit/s, cần phát 10.000 bit, bỏ qua overhead.
+A 10 Mbit/s link transmits 10,000 bits, ignoring overhead.
 
-**Yêu cầu:** Transmission delay lý tưởng là bao nhiêu?
+**Task:** What is the ideal transmission delay?
 
-**Hướng giải:**
+**Solution:**
 
 \[
 d_{\mathrm{tx}}=\frac{10\,000}{10\,000\,000}
-=0{,}001\text{ s}=1\text{ ms}.
+=0{,}001\text{ s}=1\text{ ms.}
 \]
 
-Đây **không phải tổng RTT**; còn propagation, queue, processing, response và những chặng khác.
+This is **not total RTT**; propagation, queueing, processing, replies, and remaining hops add further delay.
 
-### Bài 28 — Bottleneck throughput
+### Exercise 28 — Bottleneck Throughput
 
-Đường H→S có các link 1 Gbit/s, 100 Mbit/s và 500 Mbit/s, bỏ qua overhead, không chia sẻ tải.
+Path H->S has links of 1 Gbit/s, 100 Mbit/s, and 500 Mbit/s, ignoring overhead and competing flows.
 
-**Yêu cầu:** Throughput đầu–cuối lý tưởng tối đa có thể bị giới hạn ở đâu?
+**Task:** Where is ideal end-to-end throughput capped?
 
-**Hướng giải:** Theo mô hình truyền nối tiếp thông thường, chặng 100 Mbit/s có thể giới hạn throughput. Thực tế application rate có thể thấp hơn do RTT, TCP, loss, host và overhead.
+**Solution:** Under serial link transmission, the 100 Mbit/s hop caps throughput. Real application throughput may be lower due to RTT, TCP dynamics, packet loss, host limits, and overhead.
 
-### Bài 29 — Cloud subnet không giống Ethernet vật lý
+### Exercise 29 — Cloud Subnets Are Not Physical Ethernet
 
-Một nhóm tạo subnet cloud `10.42.0.0/24` và giả định mọi VM trong prefix có thể gửi Ethernet broadcast qua một switch vật lý duy nhất.
+A team creates cloud subnet `10.42.0.0/24` and assumes every VM in it can send Ethernet broadcasts across a single physical switch.
 
-**Yêu cầu:** Giả định ấy có chắc đúng không?
+**Task:** Is that assumption safe?
 
-**Hướng giải:** Không. Cloud subnet có thể được hiện thực bằng SDN, virtual routers và policy, không nhất thiết hỗ trợ toàn bộ semantics L2 broadcast/ARP tùy ý. Cần xem hợp đồng network của provider.
+**Solution:** No. Cloud subnets are commonly built over SDN, virtual routers, and policies that may restrict or emulate arbitrary L2 broadcast/ARP behavior. Check the cloud provider's network model.
 
-### Bài 30 — VPN và inner/outer route
+### Exercise 30 — VPN Underlay vs. Overlay Routes
 
-Host muốn tới prefix `10.9.0.0/16` qua VPN; tunnel endpoint ở IP ngoài `203.0.113.50`.
+A host reaches prefix `10.9.0.0/16` via a VPN whose outer tunnel endpoint is `203.0.113.50`.
 
-**Yêu cầu:** Vì sao phải có route tới endpoint tunnel qua underlay?
+**Task:** Why must there be an underlay route to the tunnel endpoint?
 
-**Hướng giải:** Outer packet cần tới IP endpoint bằng mạng bình thường. Nếu mọi packet, kể cả packet tới endpoint, bị đẩy vào chính tunnel chưa hoạt động, có thể tạo vòng/không tới được peer. Cần route và policy tách mục đích của inner/outer packet.
+**Solution:** Outer packets must travel over the normal network to `203.0.113.50`. If all packets—including traffic destined for the tunnel endpoint itself—are routed back into the tunnel, the connection loops or drops. Routes and policies must keep inner/outer paths distinct.
 
-### Bài 31 — Bài toán tổng hợp theo từng hop
+### Exercise 31 — Integrated Per-Hop Exercise
 
-H `192.168.10.20/24` gửi TCP từ port 53000 tới S `203.0.113.80:443`, đi qua R1, R2, R3. R1 NAT thành `198.51.100.25:40001`. Ban đầu TTL 64.
+H (`192.168.10.20/24`) sends TCP from port 53000 to S (`203.0.113.80:443`) across R1, R2, R3. R1 NATs source to `198.51.100.25:40001`. Initial TTL is 64.
 
-**Yêu cầu:** Viết IP nguồn, IP đích, port nguồn và TTL của packet ngay khi rời R2; giải thích MAC nguồn/đích.
+**Task:** State source IP, destination IP, source port, and TTL immediately upon leaving R2; explain source/destination MACs.
 
-**Hướng giải:** Sau R1 và R2, packet rời R2 có **source IP 198.51.100.25, destination IP 203.0.113.80, TCP source port 40001, destination port 443, TTL 62**. MAC nguồn là MAC của R2 trên interface đầu ra; MAC đích là neighbor next-hop R3 trên liên kết R2–R3, không phải MAC laptop.
+**Solution:** After R1 and R2, the packet leaving R2 has **source IP `198.51.100.25`, destination IP `203.0.113.80`, TCP source port `40001`, destination port `443`, TTL `62`**. Source MAC is R2's outgoing interface MAC; destination MAC is next-hop R3's MAC on link R2–R3—never the laptop's MAC.
 
-### Bài 32 — Thiết kế đường quay về
+### Exercise 32 — Return Path Design
 
-Một router R2 vừa có route đến `10.20.0.0/16`, nhưng các host thuộc prefix ấy không có route quay về `10.10.0.0/16`. Có policy cho phép theo một hướng.
+Router R2 learns a route to `10.20.0.0/16`, yet hosts inside that prefix have no route back to `10.10.0.0/16`. Policy allows traffic in one direction.
 
-**Yêu cầu:** Vì sao ping/app traffic có thể lỗi dù request đi tới đích?
+**Task:** Why might pings or applications fail even though outbound packets reach the target?
 
-**Hướng giải:** Reply không có route phù hợp hoặc bị firewall chặn khi quay về. Cần xem route hai chiều, policy và địa chỉ source sau NAT nếu có. Một route tĩnh ở một phía **không tự tạo đường về**.
+**Solution:** Replies lack a return route or get blocked by policy on the way back. Inspect bidirectional routes, policies, and translated source IPs if NAT exists. A one-way static route **never builds the return path automatically**.
 
-### Bài 33 — Đánh giá biện pháp bảo mật
+### Exercise 33 — Evaluating Security Posture
 
-Nhóm triển khai một dịch vụ nội bộ trên IP riêng, không bật TLS và không có phân quyền vì “router không route IP riêng trên Internet”.
+A team deploys an internal service on a private IP without TLS or authorization checks, claiming "routers don't route private IPs on the Internet."
 
-**Yêu cầu:** Điều gì còn thiếu?
+**Task:** What is missing?
 
-**Hướng giải:** Người hoặc process có quyền vào LAN/VPN/cloud nội bộ vẫn có thể truy cập hoặc quan sát traffic tùy cấu hình. Cần authentication, authorization, phân đoạn, logging và mã hóa theo threat model. Phạm vi địa chỉ riêng **không tự làm dữ liệu bí mật**.
+**Solution:** Users or processes already inside the LAN, VPN, or internal cloud network can still access or sniff traffic depending on topology. Authentication, authorization, segmentation, logging, and encryption remain essential per threat model. Private addressing **never grants secrecy by itself**.
 
-### Bài 34 — Lập sơ đồ thực tế
+### Exercise 34 — Drawing a Real-World Diagram
 
-Một laptop Wi-Fi truy cập web app chạy trong container trên VM cloud, có public load balancer; container gọi DB trên private subnet.
+A laptop on Wi-Fi accesses a web app running in a container inside a cloud VM behind a public load balancer, and the container queries a database on a private subnet.
 
-**Yêu cầu:** Liệt kê các ranh giới cần mô tả trước khi khẳng định đường đi.
+**Task:** List the boundaries to document before asserting how packets flow.
 
-**Hướng giải:** Cần vẽ: laptop và AP/LAN gateway; ISP/WAN; DNS record tới load balancer; router/public cloud network; LB xử lý kết nối/TLS; VM/guest kernel; container network namespace/overlay; app process; route/firewall tới DB subnet và return path. Ghi rõ NAT/proxy ở đâu, IP source nhìn thấy bởi app/DB, port, bảo mật và storage. Không suy mọi packet end-to-end giữ cùng TCP connection nếu LB là proxy.
+**Solution:** Include: laptop and AP/LAN gateway; ISP/WAN; DNS pointing to the load balancer; cloud edge routing; LB connection/TLS termination; VM/guest kernel; container namespace/overlay network; app process; routing/firewalls to the DB subnet and return path. Note every NAT/proxy point, source IP observed by app/DB, ports, security boundaries, and storage—never assume one end-to-end TCP connection spans past a proxying LB.
 
-### Bài 35 — Chọn thứ tự chẩn đoán
+### Exercise 35 — Choosing Diagnostic Order
 
-Laptop nhận IP, ping gateway được, truy vấn DNS trả địa chỉ IPv6 và IPv4, nhưng website timeout chỉ khi thử IPv6; IPv4 hoạt động.
+A laptop gets an IP, pings its gateway, receives both IPv6 and IPv4 DNS records, yet the website times out only over IPv6 while IPv4 succeeds.
 
-**Yêu cầu:** Nêu ba kiểm tra có cơ sở.
+**Task:** List three grounded checks.
 
-**Hướng giải:** Kiểm tra IPv6 address/prefix/default route và NDP/RA; IPv6 firewall/route và khả năng TCP tới địa chỉ AAAA; Path MTU/ICMPv6 Packet Too Big nếu lỗi theo kích thước. Không kết luận chỉ vì DNS có AAAA thì IPv6 end-to-end đã hoạt động.
+**Solution:** Inspect IPv6 address/prefix/default route and NDP/RA; check IPv6 firewalls, routes, and TCP reachability to the AAAA address; inspect Path MTU / ICMPv6 Packet Too Big if failures correlate with payload size. Never assume AAAA records in DNS prove end-to-end IPv6 connectivity.
 
-## 22. Tổng kết và checklist: theo dấu packet từ LAN tới Internet
+## 22. Summary and Checklists: Tracing Packets from LAN to Internet
 
-### 22.1. Bảng phân biệt các thiết bị và phạm vi
+### 22.1. Component and Scope Comparison Table
 
-| Thành phần | Thông tin chủ yếu sử dụng | Phạm vi/trách nhiệm chính | Không nên nhầm với |
+| Component | Primary Information Used | Main Scope / Responsibility | Do Not Confuse With |
 |---|---|---|---|
-| **NIC** | Frame/tín hiệu, MAC và interface config | Giao tiếp liên kết từ host | Toàn bộ IP routing |
-| **Wi-Fi access point** | Frame/SSID/association và chính sách L2 | Kết nối thiết bị không dây vào mạng | Router bắt buộc |
-| **Ethernet L2 switch** | MAC/VLAN và cổng | Chuyển frame trong miền L2 | Router IP giữa subnet |
-| **Router/L3 switch** | IP destination, routing table, next-hop | Forward packet giữa mạng IP | DNS resolver |
-| **Default gateway** | Route tiếp nhận từ host | Next-hop dùng khi route chọn | IP đích cuối |
-| **DHCP server** | Cấu hình/lease địa chỉ | Cấp IP/prefix/gateway/DNS options | Thiết bị forward từng packet |
-| **DNS resolver** | Hostname và DNS records | Phân giải tên theo chính sách/cache | Cơ chế chọn MAC hay next-hop |
-| **NAT/PAT** | Địa chỉ/port, protocol, mapping state | Dịch trường packet theo policy | Bảo vệ hoàn chỉnh/thay routing |
-| **Firewall/ACL** | Policy, header, flow state và context | Cho phép/chặn theo ranh giới | Bộ xác thực người dùng ứng dụng |
-| **ISP/AS routers** | Prefix, next-hop, policy/route | Forward qua WAN và giữa mạng | Một đường Internet cố định |
-| **Proxy/LB** | Endpoint/giao thức ứng dụng hoặc kết nối | Trung gian/điều phối dịch vụ | Luôn là IP router thuần |
-| **VPN/tunnel endpoint** | Outer/inner headers, keys/policy tùy loại | Chuyển traffic qua đường logic | Lớp truyền vật lý không overhead |
+| **NIC** | Frames/signals, MAC, interface config | Link communication on host | Full IP routing |
+| **Wi-Fi access point** | Frames/SSID/association and L2 policy | Connects wireless stations to network | Mandatory router |
+| **Ethernet L2 switch** | MAC/VLAN and port tables | Forwards frames within L2 domain | Inter-subnet IP router |
+| **Router / L3 switch** | Destination IP, routing table, next hop | Forwards packets across IP networks | DNS resolver |
+| **Default gateway** | Host route entry | Next hop when default route matches | Final destination IP |
+| **DHCP server** | Address pools/leases | Assigns IP/prefix/gateway/DNS options | Packet-by-packet router |
+| **DNS resolver** | Hostname and DNS records | Resolves names per cache/policy | MAC or next-hop chooser |
+| **NAT/PAT** | Addresses/ports, protocol, mapping state | Rewrites packet fields per policy | Full security or routing |
+| **Firewall/ACL** | Policy, headers, flow state, context | Allows/denies across boundaries | App user authentication |
+| **ISP/AS routers** | Prefixes, next hops, policy/routes | Forwards across WAN and networks | One fixed Internet path |
+| **Proxy/LB** | Endpoints/app or transport protocols | Brokers/distributes services | Pure IP packet router |
+| **VPN/tunnel endpoint** | Outer/inner headers, keys/policies | Carries traffic across logical links | Zero-overhead physical wire |
 
-Trong hệ thống thực, một thiết bị vật lý hoặc phần mềm có thể thực hiện **nhiều vai trò**. Bảng phân biệt **hành vi**, không áp đặt mỗi hàng phải là một hộp phần cứng độc lập.
+In real systems, a single physical box or software stack can perform **multiple roles**. This table separates **behaviors**, not hardware boxes.
 
-### 22.2. Checklist cấu hình LAN
+### 22.2. LAN Configuration Checklist
 
-- [ ] Host có interface đang hoạt động, địa chỉ **IP/prefix** hợp lệ và không trùng ngoài chính sách?
-- [ ] Prefix của host có phản ánh đúng tập địa chỉ muốn coi là on-link?
-- [ ] Switch/access point có VLAN, port và client isolation phù hợp?
-- [ ] DHCP có cấp đúng subnet mask, default gateway và DNS resolver?
-- [ ] Default gateway có thể reached qua link/neighbor resolution?
-- [ ] MAC dùng trong frame là của **neighbor next-hop**, không phải máy chủ xa?
-- [ ] Khi dùng IPv4, ARP có hoạt động trong miền L2 tương ứng?
-- [ ] Khi dùng IPv6, RA/NDP và link-local next-hop có hợp lệ?
-- [ ] Nếu cần giao tiếp giữa VLAN/subnet, có L3 routing và policy đúng?
+- [ ] Does the host have an active interface with a valid **IP/prefix** and no unintended collisions?
+- [ ] Does the prefix match the intended on-link address range?
+- [ ] Are switch/AP VLANs, trunk ports, and client isolation configured properly?
+- [ ] Does DHCP supply the right subnet mask, default gateway, and DNS resolvers?
+- [ ] Is the default gateway reachable via link/neighbor resolution?
+- [ ] Does the outgoing LAN frame carry the **next-hop neighbor's MAC**, not the distant server's?
+- [ ] On IPv4, does ARP work within the L2 domain?
+- [ ] On IPv6, are RA/NDP and link-local next hops valid?
+- [ ] For cross-VLAN/subnet communication, are L3 routing and policies present?
 
-### 22.3. Checklist định tuyến nhiều mạng
+### 22.3. Multi-Network Routing Checklist
 
-- [ ] Host/router đã tra **route theo địa chỉ IP đích** và có hiểu longest-prefix match?
-- [ ] Có phân biệt connected, static, dynamic và default routes?
-- [ ] Next-hop có reachable từ interface đầu ra?
-- [ ] Biết MAC nguồn/đích frame **thay đổi theo từng chặng**?
-- [ ] Biết IP nguồn/đích thường giữ nguyên khi router forward **nếu không NAT/tunnel/proxy**?
-- [ ] TTL/hop limit còn đủ và có bị routing loop không?
-- [ ] Nếu có NAT/PAT, mapping IP/port và connection state đúng?
-- [ ] Firewall/ACL cho phép traffic theo cả chiều đi và về?
-- [ ] Server có **return route** về source IP mà nó thực sự nhìn thấy?
-- [ ] Có xét path bất đối xứng, ECMP, tunnel và sự thay đổi routing policy?
-- [ ] Khi đi giữa ISP/AS, có tránh giả định BGP chỉ tìm ít router hop nhất?
+- [ ] Do hosts/routers look up **routes by destination IP** applying longest-prefix match?
+- [ ] Are connected, static, dynamic, and default routes clearly distinguished?
+- [ ] Is every next hop reachable out the selected egress interface?
+- [ ] Remember frame source/destination MACs **change at every hop**?
+- [ ] Remember source/destination IPs stay unchanged across routers **unless NAT/tunnel/proxy applies**?
+- [ ] Are TTL/Hop Limit values sufficient and free of routing loops?
+- [ ] With NAT/PAT, are address/port mappings and connection states valid?
+- [ ] Do firewalls/ACLs permit traffic in both forward and return directions?
+- [ ] Does the server have a **return route** back to the source IP it observes?
+- [ ] Have asymmetric paths, ECMP, tunnels, and dynamic route changes been considered?
+- [ ] Across ISPs/ASes, avoided assuming BGP merely picks fewest router hops?
 
-### 22.4. Checklist DNS, ứng dụng và hiệu năng
+### 22.4. DNS, Application, and Performance Checklist
 
-- [ ] Hostname được phân giải thành IP phù hợp, A hay AAAA?
-- [ ] Phân biệt DNS thành công với TCP/UDP reachability và HTTPS thành công?
-- [ ] Đã xác định port/source/destination và điểm kết thúc TLS/proxy đúng?
-- [ ] Cổng dịch vụ có listen và firewall cho phép theo yêu cầu?
-- [ ] MTU ở các chặng/tunnel có phù hợp, PMTUD/ICMP cần thiết có hoạt động?
-- [ ] Có kiểm tra packet loss, queue, RTT thay vì chỉ đếm hop?
-- [ ] Phân biệt link bandwidth và application throughput?
-- [ ] Có đánh giá CDN/proxy/DB latency trước khi quy toàn bộ lỗi cho router?
-- [ ] Có đo trong điều kiện tải phù hợp và nhớ đường có thể đổi theo thời gian?
+- [ ] Does the hostname resolve to expected IP records (A vs. AAAA)?
+- [ ] Distinguished DNS resolution success from TCP/UDP reachability and HTTPS success?
+- [ ] Verified exact ports, source/destination tuples, and TLS/proxy termination points?
+- [ ] Is the target port listening and permitted through firewalls?
+- [ ] Do link/tunnel MTUs align, and do PMTUD / required ICMP messages work?
+- [ ] Checked packet loss, queues, and RTT rather than counting hops alone?
+- [ ] Distinguished raw link bandwidth from actual application throughput?
+- [ ] Measured CDN/proxy/database latency before blaming routers?
+- [ ] Tested under representative load while remembering routes shift over time?
 
-### 22.5. Checklist quyền truy cập và an toàn
+### 22.5. Access Control and Security Checklist
 
-- [ ] Không tin rằng IP riêng hay cùng LAN mặc nhiên bảo vệ dữ liệu?
-- [ ] Có chính sách VLAN/ACL và firewall theo nhóm thiết bị/tenant?
-- [ ] ARP/DHCP/RA và quyền quản trị thiết bị mạng có bảo vệ thích hợp?
-- [ ] Secret và dữ liệu ứng dụng quan trọng có xác thực/mã hóa phù hợp?
-- [ ] Port forwarding/DNAT được giới hạn, đã xét CGNAT khi cần inbound?
-- [ ] Có kiểm tra security groups, proxy và các lớp policy trong cloud/VPN?
-- [ ] Không mở toàn bộ firewall hoặc tắt xác minh TLS chỉ để thử khắc phục lỗi?
-- [ ] Công cụ kiểm tra mạng chỉ được dùng với **mục tiêu được phép**?
-- [ ] Có backup cấu hình và quy trình phục hồi khi route/firewall thay đổi gây gián đoạn?
+- [ ] Never trust private IPs or shared LANs to protect confidential data?
+- [ ] Applied VLAN/ACL segmentation and firewall rules per device group/tenant?
+- [ ] Protected ARP/DHCP/RA and network management planes appropriately?
+- [ ] Authenticated and encrypted sensitive application secrets and payloads?
+- [ ] Restricted port forwarding/DNAT and accounted for CGNAT on inbound flows?
+- [ ] Audited security groups, proxies, and layered policies in cloud/VPN environments?
+- [ ] Avoided disabling firewalls or TLS verification permanently to "fix" timeouts?
+- [ ] Used network diagnostic tools strictly against **authorized targets**?
+- [ ] Kept configuration backups and rollback plans before editing routes or firewalls?
 
-### 22.6. Một sơ đồ cuối cùng cho toàn hành trình
+### 22.6. One Final End-to-End Flow Diagram
 
 ~~~text
-Tên miền trong ứng dụng
+Domain name in application
        │
        v
-DNS / cache: tên → IP đích
+DNS / cache: name → destination IP
        │
        v
-Host IP stack: chọn route (longest-prefix / policy)
+Host IP stack: route lookup (longest-prefix / policy)
        │
        v
-On-link next-hop? ─ Có ──> ARP/NDP cho đích neighbor
-       │ Không
+On-link next-hop? ─ Yes ──> ARP/NDP for destination neighbor
+       │ No
        v
-Gateway/router next-hop ──> ARP/NDP cho gateway
+Gateway/router next-hop ──> ARP/NDP for gateway
        │
        v
-L2 frame tới next-hop trên LAN
+L2 frame to next hop on LAN
        │
        v
-Router: ACL/policy → tra route → giảm TTL/Hop Limit
+Router: ACL/policy → route lookup → decrement TTL/Hop Limit
        │
-       ├── Nếu NAT cấu hình: chuyển địa chỉ/port, ghi state
-       ├── Nếu tunnel: xử lý header outer/inner theo policy
-       └── Nếu next-hop khác: tạo frame/link PDU mới
-       │
-       v
-ISP / các router / mạng trung gian
+       ├── If NAT configured: translate address/port, store state
+       ├── If tunneled: handle outer/inner headers per policy
+       └── If different next hop: build new frame/link PDU
        │
        v
-Mạng đích → Host/server (hoặc proxy/load balancer)
+ISPs / routers / intermediate networks
        │
        v
-TCP/UDP/QUIC + TLS/HTTP hay giao thức ứng dụng
+Destination network → host/server (or proxy/load balancer)
        │
        v
-Response: route quay về, NAT state/firewall nếu có
+TCP/UDP/QUIC + TLS/HTTP or application protocol
+       │
+       v
+Response: return routing, NAT state/firewall if applicable
 ~~~
 
-**Cách đọc sơ đồ:** Chỉ có những bước phù hợp với deployment thật mới xuất hiện. Ví dụ một host cùng subnet không cần gateway; IPv6 dùng NDP chứ không ARP; NAT không xuất hiện ở mọi router; HTTP/3 không dùng TCP; proxy có thể tạo nhiều kết nối. Các lớp liên kết không phải lúc nào cũng là Ethernet, nhưng mỗi lần chuyển qua một IP router vẫn cần phương thức giao tiếp trên link tiếp theo.
+**How to read this diagram:** Only the steps relevant to a given deployment occur. Hosts on the same subnet skip gateways; IPv6 uses NDP rather than ARP; routers without NAT leave IPs untouched; HTTP/3 avoids TCP; proxies open separate connections. Link layers vary beyond Ethernet, yet every IP router hop still requires link-layer framing onto the next link.
 
-### 22.7. Tám điều cần ghi nhớ
+### 22.7. Eight Key Takeaways
 
-1. **LAN là mạng ở phạm vi cục bộ**, còn subnet IP và VLAN/broadcast domain là các ranh giới logic phải xét riêng.
-2. **MAC dùng cho chặng liên kết**, còn IP đích được dùng để định tuyến packet qua nhiều mạng.
-3. **Switch chuyển frame; router tra route và chuyển packet IP.** Một thiết bị có thể tích hợp cả hai vai trò.
-4. **Default gateway là next-hop**, không phải IP đích cuối; ARP/NDP thường tìm neighbor được chọn theo route.
-5. **Longest-prefix match** giúp chọn route cụ thể nhất trong mô hình forwarding thường gặp; route và policy vẫn có thể đổi.
-6. **Frame/MAC thay theo chặng; IP nguồn/đích thường không tự đổi**, trừ NAT/tunnel hoặc phép biến đổi khác có chủ đích; TTL/hop limit giảm khi L3 forward.
-7. **Đường đi cần đường về và chính sách phù hợp**. DNS trả IP, NAT đổi địa chỉ và firewall lọc traffic là ba chức năng khác nhau.
-8. **Không có một số đo đơn lẻ chứng minh toàn mạng đúng**: cần kiểm tra từng lớp, MTU, network congestion, ứng dụng và bằng chứng từ cả hai phía.
+1. **A LAN is a local network scope**, while IP subnets and VLAN/broadcast domains are distinct logical boundaries.
+2. **MAC addresses handle single link hops**, whereas destination IPs guide packet routing across multiple networks.
+3. **Switches forward frames; routers look up routes and forward IP packets.** One appliance may integrate both functions.
+4. **A default gateway is a next hop**, not the final destination IP; ARP/NDP resolves whichever neighbor the routing table selects.
+5. **Longest-prefix match** picks the most specific route in standard forwarding, alongside dynamic route and policy updates.
+6. **Frames/MACs change at each hop; source/destination IPs stay intact** absent intentional NAT, tunneling, or rewriting; TTL/Hop Limit decrements on L3 forwarding.
+7. **Outbound paths require valid return paths and policies**. DNS resolving names, NAT translating addresses, and firewalls filtering traffic are three separate jobs.
+8. **No single metric proves the entire network works**: verify every layer, MTU, congestion, application behavior, and evidence from both sides.
 
-**Kết luận:** Hành trình qua Internet không phải một bước nhảy trực tiếp từ laptop đến máy chủ. Host tra route và dùng ARP/NDP tìm neighbor trên LAN; mỗi router tiếp tục tra prefix, xác định next-hop và tạo cách truyền mới trên liên kết sau; nhiều ISP/AS áp chính sách để nối những mạng độc lập thành một mạng liên mạng toàn cầu. Khi hiểu chính xác **lớp địa chỉ, phạm vi liên kết, bảng định tuyến, NAT, DNS, đường quay về và giới hạn hiệu năng**, ta có thể giải thích vì sao một request thành công, thất bại hoặc chậm, đồng thời thiết kế mạng và phần mềm đáng tin cậy hơn.
+**Conclusion:** Traveling across the Internet is never a single jump from laptop to server. A host looks up routes and uses ARP/NDP to reach a LAN neighbor; each router matches prefixes, selects next hops, and frames packets onto the next link; multiple ISPs and ASes enforce policies linking independent networks into a global internetwork. Understanding **address layers, link scopes, routing tables, NAT, DNS, return paths, and performance bounds** lets you explain why requests succeed, fail, or slow down—and design far more reliable networks and software.

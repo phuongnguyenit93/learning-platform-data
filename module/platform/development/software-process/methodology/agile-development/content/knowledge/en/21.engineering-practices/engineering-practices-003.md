@@ -1,155 +1,155 @@
-# Thực hành kỹ thuật: Vòng lặp TDD và mối liên hệ với thiết kế mã
+# Engineering Practice: The TDD Loop and Its Relationship to Code Design
 
-Một nhóm đang xây tính năng đăng ký workshop. Theo yêu cầu, nếu buổi học còn chỗ thì học viên có thể được xác nhận; nếu đã đầy chỗ, hệ thống phải từ chối thay vì ghi thêm đăng ký. Một lập trình viên triển khai ngay nhiều lớp xử lý, thêm vài điều kiện rồi viết test ở cuối. Khi Product Owner làm rõ trường hợp sức chứa bằng 0, số lượng dữ liệu bất hợp lệ và hai người đăng ký cùng lúc, nhóm phải sửa nhiều nơi. Lỗi xuất hiện ở tầng dữ liệu dù các phép kiểm tra đơn lẻ đều “xanh”.
+A team is building a workshop registration feature. Per requirements, if a session still has seats available, a learner can be confirmed; if full, the system must reject instead of recording an extra registration. A programmer immediately implements multiple processing layers, adds several conditions, and writes tests at the end. When the Product Owner clarifies the zero-capacity case, invalid count data, and two people registering at the same time, the team has to edit multiple places. Bugs appear at the data layer even though individual checks are all "green."
 
-**Test-Driven Development (TDD)** giúp nhóm tiếp cận thay đổi theo những vòng nhỏ: **viết một kiểm thử thất bại có ý nghĩa – viết lượng mã vừa đủ cho kiểm thử đạt – cải thiện thiết kế mà không đổi hành vi**. Sức mạnh của TDD không chỉ ở việc có nhiều test hơn. Việc buộc mô tả hành vi từ góc nhìn người sử dụng mã trước khi triển khai tạo phản hồi về **trách nhiệm của lớp, ranh giới phụ thuộc, API, độ gắn kết và khả năng thay đổi**.
+**Test-Driven Development (TDD)** helps teams approach change in small loops: **write a meaningful failing test – write just enough code for the test to pass – improve design without changing behavior**. The power of TDD is not merely having more tests. Forcing behavior to be described from the perspective of the code's caller before implementation produces feedback on **class responsibilities, dependency boundaries, APIs, cohesion, and changeability**.
 
-TDD không thay thế việc hiểu yêu cầu, kiểm thử tích hợp, bảo mật hoặc kiểm chứng giá trị người dùng. Nó cũng không tự động tạo kiến trúc tốt nếu người viết test chỉ kiểm tra chi tiết triển khai. Bài này giúp hiểu **vòng lặp TDD và cơ chế nó tác động đến thiết kế mã**, kèm ví dụ Java/JUnit và một tình huống sản phẩm cụ thể.
+TDD does not replace understanding requirements, integration testing, security, or validating user value. Nor does it automatically produce good architecture if the test author only checks implementation details. This lesson helps explain **the TDD loop and the mechanisms through which it shapes code design**, accompanied by Java/JUnit examples and a concrete product scenario.
 
-Bài nằm trong mô-đun **AGILE_DEVELOPMENT**, nơi người học kết hợp nguyên tắc Agile với user story, backlog, Scrum, Kanban, XP và các chỉ số dòng công việc để giao phần mềm tăng dần, nhận phản hồi sớm và cải tiến liên tục. TDD là một thực hành kỹ thuật, đặc biệt gắn với Extreme Programming (XP), giúp các vòng phản hồi sản phẩm dựa trên phần mềm có chất lượng đủ tin cậy.
+The lesson belongs to the **AGILE_DEVELOPMENT** module, where learners combine Agile principles with user stories, backlogs, Scrum, Kanban, XP, and workflow metrics to deliver software incrementally, receive early feedback, and improve continuously. TDD is an engineering practice, closely associated with Extreme Programming (XP), that enables product feedback loops grounded in sufficiently trustworthy software quality.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-1. Giải thích **TDD** là gì và tại sao chu trình **Red – Green – Refactor** có ý nghĩa hơn việc “viết test sau khi đã code xong”.
-2. Phân biệt **test thất bại đúng lý do**, test không chạy được do môi trường và test thất bại vì lỗi không liên quan.
-3. Thực hiện một chuỗi TDD nhỏ bằng Java và JUnit 5 từ hành vi đầu tiên đến các trường hợp biên.
-4. Giải thích vì sao bước Refactor có thể cải thiện **cohesion, coupling, tên gọi, ranh giới và tính dễ đọc** mà vẫn giữ hành vi quan sát được.
-5. Dùng kết quả test để nhận diện thiết kế khó kiểm thử, phụ thuộc cứng, trạng thái ẩn và API mơ hồ.
-6. Biết khi nào cần **test double**, tiêm phụ thuộc, đồng hồ giả lập, unit test, integration test hoặc acceptance test.
-7. Nhận diện giới hạn của TDD đối với cạnh tranh dữ liệu, giao diện thực, bảo mật, hiệu năng và giá trị sản phẩm.
-8. Kết hợp TDD với refinement, Definition of Done, continuous integration, pairing và vòng phản hồi Agile.
-9. Phân tích các phản ví dụ như test quá bám implementation, test chậm/không ổn định và refactoring bị biến thành thêm tính năng.
-10. Thiết kế một bài thực hành TDD có tiêu chí đánh giá cả hành vi lẫn thiết kế mã.
+1. Explain what **TDD** is and why the **Red – Green – Refactor** cycle is more meaningful than "writing tests after coding is done."
+2. Distinguish **a test failing for the right reason**, a test unable to run due to environment issues, and a test failing due to an unrelated error.
+3. Carry out a small TDD sequence in Java and JUnit 5 from the first behavior to boundary cases.
+4. Explain why the Refactor step can improve **cohesion, coupling, naming, boundaries, and readability** while preserving observable behavior.
+5. Use test signals to identify hard-to-test designs, rigid dependencies, hidden state, and ambiguous APIs.
+6. Know when to use **test doubles**, dependency injection, simulated clocks, unit tests, integration tests, or acceptance tests.
+7. Identify TDD's limitations regarding data concurrency, real UIs, security, performance, and product value.
+8. Combine TDD with refinement, Definition of Done, continuous integration, pairing, and Agile feedback loops.
+9. Analyze anti-patterns such as tests overly coupled to implementation, slow/flaky tests, and refactoring turned into feature additions.
+10. Design a TDD exercise with evaluation criteria for both behavior and code design.
 
-## 2. TDD là gì: một cách thiết kế có phản hồi nhanh
+## 2. What Is TDD: A Way of Designing with Fast Feedback
 
-### 2.1. Định nghĩa thực hành
+### 2.1. Practical Definition
 
-**Test-Driven Development** là cách phát triển trong đó một lập trình viên thường **chọn một hành vi rất nhỏ chưa được hệ thống đáp ứng**, viết kiểm thử tự động mô tả hành vi đó, quan sát kiểm thử thất bại theo lý do dự kiến, triển khai đủ để nó đạt, rồi cải thiện mã trong khi các kiểm thử vẫn đạt.
+**Test-Driven Development** is a development approach in which a programmer typically **picks a very small behavior not yet satisfied by the system**, writes an automated test describing that behavior, observes the test fail for the expected reason, implements enough to make it pass, and then improves the code while tests continue to pass.
 
-Chu trình cốt lõi:
+The core cycle:
 
 ~~~mermaid
 flowchart LR
-    A[Chọn một hành vi nhỏ] --> B[RED: viết test thất bại đúng lý do]
-    B --> C[GREEN: viết mã tối thiểu để test đạt]
-    C --> D[REFACTOR: cải thiện thiết kế, giữ hành vi]
-    D --> E[Chạy các kiểm thử liên quan]
+    A[Pick a small behavior] --> B[RED: write a test that fails for the right reason]
+    B --> C[GREEN: write minimal code so the test passes]
+    C --> D[REFACTOR: improve design, preserve behavior]
+    D --> E[Run related tests]
     E --> A
 ~~~
 
-Đây là **vòng phản hồi rất ngắn ở mức kỹ thuật**, có thể diễn ra nhiều lần trong một phiên lập trình. Nó khác vòng phản hồi của Sprint Review hay dùng thử người dùng, nhưng chúng bổ trợ nhau.
+This is a **very short feedback loop at the technical level**, which can happen many times during a coding session. It differs from the feedback loops of a Sprint Review or user trials, though they complement each other.
 
-TDD trả lời một câu hỏi rất cụ thể: **“Nếu mã này phải đáp ứng hành vi vừa nêu, bằng chứng tự động gần nhất là gì, và thiết kế nào giúp đáp ứng nó một cách đơn giản?”**
+TDD answers a very concrete question: **"If this code must satisfy the stated behavior, what is the closest automated evidence, and what design satisfies it simply?"**
 
-### 2.2. Vì sao test được viết trước?
+### 2.2. Why Are Tests Written First?
 
-Khi viết test trước, người phát triển tạm đứng ở vị trí **người sử dụng API** của đoạn mã sẽ tạo. Những câu hỏi thiết kế xuất hiện sớm:
+When writing a test first, the developer temporarily steps into the role of **the caller of the API** for the code about to be created. Design questions emerge early:
 
-- Nên gọi hành vi bằng tên nào?
-- Đầu vào, đầu ra nào người gọi cần biết?
-- Trường hợp lỗi được biểu diễn ra sao?
-- Có phải tạo cả một hệ thống bên ngoài mới kiểm tra được quy tắc nhỏ này không?
-- Lớp có đang nhận quá nhiều trách nhiệm?
-- Điều kiện nào là bất biến của miền nghiệp vụ?
-- Cần cung cấp phụ thuộc nào từ bên ngoài để hành vi có thể kiểm soát được?
+- What name should invoke this behavior?
+- Which inputs and outputs does the caller need to know?
+- How are error cases represented?
+- Must an entire external system be constructed just to check this small rule?
+- Is the class taking on too many responsibilities?
+- Which conditions are invariants of the business domain?
+- Which dependencies must be supplied from outside so the behavior can be controlled?
 
-Một lớp có API khó gọi trong test thường **cũng khó dùng, khó hiểu hoặc khó thay đổi** trong mã ứng dụng. Tuy nhiên, tính dễ test không phải tiêu chí duy nhất của thiết kế tốt: vẫn phải cân nhắc tính đúng, bảo mật, hiệu năng, vận hành và sự phù hợp với miền nghiệp vụ.
+A class whose API is awkward to call in a test is usually **also hard to use, hard to understand, or hard to change** in application code. However, testability is not the sole criterion of good design: correctness, security, performance, operability, and fit with the business domain must still be weighed.
 
-### 2.3. TDD khác “viết test sau”
+### 2.3. How TDD Differs from "Test After"
 
-| Cách tiếp cận | Trình tự điển hình | Điểm mạnh | Rủi ro cần kiểm soát |
+| Approach | Typical Sequence | Strengths | Risks to Control |
 | --- | --- | --- | --- |
-| **TDD** | Test đỏ → mã xanh → refactor, lặp nhỏ | Phản hồi trước triển khai; API và trách nhiệm có thể được cân nhắc sớm | Test sai trọng tâm vẫn có thể dẫn đến thiết kế kém |
-| **Test sau triển khai** | Viết mã → viết test để xác nhận | Có thể phù hợp cho mã khám phá, ứng dụng hiện có | Dễ kiểm tra lại đúng những gì đã code thay vì hành vi cần có |
-| **Chỉ kiểm thử thủ công** | Triển khai → thử qua giao diện/người dùng | Khám phá trải nghiệm và lỗi khó tự động | Khó lặp nhanh, dễ bỏ sót hồi quy |
-| **Phát triển không có phản hồi kiểm thử** | Triển khai nhiều mã rồi mới kiểm tra cuối kỳ | Có thể cho cảm giác nhanh ban đầu | Rủi ro lỗi tích lũy và sửa lại muộn |
+| **TDD** | Red test → green code → refactor, small iterations | Feedback before implementation; API and responsibilities considered early | Misfocused tests can still lead to poor design |
+| **Test after implementation** | Write code → write tests to confirm | Can suit exploratory code or existing applications | Easy to merely re-verify what was coded instead of required behavior |
+| **Manual testing only** | Implement → try through UI/users | Explores UX and hard-to-automate bugs | Hard to repeat fast, easy to miss regressions |
+| **Developing without test feedback** | Implement lots of code then check at end of cycle | Can feel fast initially | Risk of accumulated bugs and late rework |
 
-TDD không chứng minh rằng mọi tình huống “test trước” sẽ hiệu quả hơn “test sau”. Giá trị nằm ở **vòng kiểm tra ngắn, đúng và đủ tin cậy**, cùng cách dùng phản hồi để cải thiện thiết kế.
+TDD does not prove that "test first" outperforms "test after" in every situation. Value lies in **a short, accurate, and sufficiently reliable verification loop**, and in using feedback to improve design.
 
-### 2.4. TDD ở mức nào?
+### 2.4. At What Level Does TDD Operate?
 
-Trong thực tế có nhiều phạm vi:
-- **Unit-level TDD:** thúc đẩy quy tắc nhỏ, một lớp hoặc nhóm đối tượng hợp tác.
-- **Outside-in TDD:** bắt đầu từ hành vi qua ranh giới hệ thống, dùng các test ở mức cao dẫn đường rồi xây các đơn vị bên trong.
-- **Acceptance-test-driven development (ATDD):** nhóm làm rõ tiêu chí chấp nhận trước khi triển khai, thường có nghiệp vụ, kiểm thử và phát triển cùng tham gia.
+In practice there are multiple scopes:
+- **Unit-level TDD:** drives a small rule, a single class, or a group of collaborating objects.
+- **Outside-in TDD:** starts from behavior across system boundaries, using high-level tests to guide building internal units.
+- **Acceptance-test-driven development (ATDD):** the team aligns on acceptance criteria before implementation, usually involving business, testing, and development together.
 
-Bài này tập trung vào **unit-level TDD và tác động đến thiết kế**, đồng thời giải thích cách kết nối với kiểm thử ở các cấp cao hơn.
+This lesson focuses on **unit-level TDD and its impact on design**, while explaining how it connects to tests at higher levels.
 
-## 3. Hiểu đúng ba bước Red – Green – Refactor
+## 3. Understanding the Three Steps Properly: Red – Green – Refactor
 
-### 3.1. Red: test mới phải thất bại đúng lý do
+### 3.1. Red: The New Test Must Fail for the Right Reason
 
-**Red** là lúc viết một kiểm thử mô tả điều hệ thống **chưa làm được**, sau đó chạy để xác nhận tín hiệu thất bại có ý nghĩa.
+**Red** is when you write a test describing something the system **cannot yet do**, then run it to confirm a meaningful failure signal.
 
-Ví dụ muốn một quy tắc trả lời “còn chỗ để xác nhận không?”:
-- Test cung cấp số người đã xác nhận và sức chứa.
-- Kết quả mong đợi là **có thể xác nhận** khi số đã xác nhận nhỏ hơn sức chứa.
-- Ở bước đầu, triển khai chưa có hành vi này nên test thất bại.
+For example, suppose we want a rule answering "is a seat available to confirm?":
+- The test provides the confirmed count and capacity.
+- The expected result is **confirmable** when confirmed count is less than capacity.
+- Initially, the implementation lacks this behavior, so the test fails.
 
-**Không nên coi mọi màu đỏ là thành công của Red.** Nếu test không biên dịch vì gõ sai tên lớp, không chạy vì thiếu cấu hình hoặc thất bại do mất kết nối dữ liệu không liên quan, nó chưa xác nhận được yêu cầu nghiệp vụ mà bạn định kiểm tra.
+**Do not treat every red signal as a successful Red step.** If the test fails to compile because of a mistyped class name, fails to run due to missing config, or fails from an unrelated data-connection drop, it has not verified the business requirement you intended to test.
 
-Một bước Red tốt:
-1. Có tên test diễn đạt hành vi.
-2. Có đầu vào đủ nhỏ và dễ hiểu.
-3. Có kết quả kỳ vọng rõ.
-4. Thất bại theo **lý do dự kiến**.
-5. Không phụ thuộc vào thời gian, mạng hay thứ tự chạy một cách khó kiểm soát.
+A good Red step:
+1. Has a test name expressing the behavior.
+2. Has small, easy-to-understand inputs.
+3. Has a clear expected outcome.
+4. Fails for the **expected reason**.
+5. Does not depend unpredictably on wall-clock time, network, or execution order.
 
-### 3.2. Green: viết vừa đủ để đáp ứng test
+### 3.2. Green: Write Just Enough to Satisfy the Test
 
-Trong **Green**, nhiệm vụ là **khiến kiểm thử mới và các kiểm thử liên quan đạt** bằng thay đổi đơn giản nhất hợp lý.
+In **Green**, the task is to **make the new test and related tests pass** with the simplest reasonable change.
 
-Đừng tự thêm những lớp, tùy chọn, chiến lược hoặc bảng dữ liệu chưa có nhu cầu. Nếu hiện chỉ cần so sánh sức chứa, một điều kiện đơn giản có thể là đủ.
+Do not preemptively add classes, options, strategies, or data tables that have no current need. If comparing capacity is all that is needed right now, a simple condition may suffice.
 
-**Green không có nghĩa viết mã bừa hoặc cố tình bỏ bảo mật.** Nó là lời nhắc không giải quyết trước mười vấn đề giả định trong khi chưa có bằng chứng; vẫn tôn trọng ràng buộc thiết yếu của nghiệp vụ và DoD.
+**Green does not mean writing sloppy code or intentionally skipping security.** It is a reminder not to prematurely solve ten hypothetical problems without evidence; essential business constraints and DoD must still be respected.
 
-### 3.3. Refactor: cải thiện cấu trúc, không đổi hành vi
+### 3.3. Refactor: Improve Structure, Do Not Change Behavior
 
-Khi test xanh, hãy quan sát mã:
-- Tên phương thức có nói đúng ý nghĩa không?
-- Có biểu thức bị lặp?
-- Quy tắc nghiệp vụ có nằm đúng lớp?
-- Có quá nhiều điều kiện trong một hàm?
-- Có phụ thuộc khiến test hoặc mã gọi trở nên khó không?
-- Có bước nào giúp cấu trúc dễ đọc hơn **mà không thay đổi kết quả quan sát được**?
+Once tests are green, inspect the code:
+- Does the method name accurately state its intent?
+- Are there duplicated expressions?
+- Does the business rule live in the right class?
+- Are there too many conditions inside one function?
+- Are there dependencies making tests or callers awkward?
+- Is there a step that makes structure clearer **without changing observable results**?
 
-**Refactoring** là thay đổi cấu trúc trong khi giữ hành vi. Nếu trong bước “refactor” bạn thêm chính sách mới, thay API theo nghĩa nghiệp vụ hoặc sửa cách xử lý trường hợp lỗi, bạn đã **thay đổi hành vi**; việc đó cần test mới và một vòng Red–Green rõ ràng.
+**Refactoring** means changing structure while preserving behavior. If during a "refactor" step you add a new policy, change the API in a business-meaningful way, or alter how error cases are handled, you have **changed behavior**; that requires a new test and an explicit Red–Green cycle.
 
-### 3.4. Vì sao không bỏ qua Refactor?
+### 3.4. Why Not Skip Refactor?
 
-Nếu chỉ lặp Red–Green, mã có thể tích lũy:
-- Các điều kiện trùng lặp.
-- Tên biến mơ hồ.
-- Các hàm lớn chứa nhiều trách nhiệm.
-- Những phụ thuộc cứng để “chạy cho qua test”.
-- Test chồng chéo cùng chi tiết triển khai.
+If you only repeat Red–Green, code can accumulate:
+- Duplicated conditions.
+- Ambiguous variable names.
+- Large functions holding multiple responsibilities.
+- Rigid dependencies added just to "get tests passing."
+- Overlapping tests tied to the same implementation details.
 
-**Refactor là phần nối TDD với thiết kế mã.** Việc có test hồi quy làm nhóm tự tin hơn để đơn giản hóa cấu trúc từng bước, nhưng test không đầy đủ không bảo đảm mọi thay đổi đều an toàn.
+**Refactor is what connects TDD to code design.** Having regression tests gives the team more confidence to simplify structure step by step, though incomplete tests do not guarantee every change is safe.
 
-### 3.5. Một vòng nên nhỏ tới đâu?
+### 3.5. How Small Should One Cycle Be?
 
-Một vòng tốt đủ nhỏ để **khi test đỏ biết mình vừa thay đổi điều gì**, và khi refactor biết hành vi nào phải giữ. Có thể là:
-- Một giá trị trả về mới.
-- Một trường hợp biên.
-- Một loại lỗi hợp lệ.
-- Một quy tắc chuyển trạng thái.
-- Một phụ thuộc cần được đưa qua interface.
-- Một đoạn lặp được đặt tên rõ.
+A good cycle is small enough that **when a test turns red you know what you just changed**, and when refactoring you know which behavior must be preserved. It might be:
+- One new return value.
+- One boundary case.
+- One valid error type.
+- One state-transition rule.
+- One dependency that needs introducing via an interface.
+- One duplicated block given a clear name.
 
-Không có quy định TDD rằng mỗi vòng phải kéo dài đúng một phút hoặc chỉ có một dòng mã. Vòng càng lớn, **tín hiệu lỗi càng khó khoanh vùng**; cần điều chỉnh theo mức phức tạp và khả năng học của nhóm.
+There is no TDD rule saying each cycle must last exactly one minute or change a single line of code. The larger the cycle, **the harder it is to isolate a failure signal**; adjust according to complexity and the team's learning capacity.
 
-## 4. Thực hành Java/JUnit: xây quy tắc chỗ trống bằng TDD
+## 4. Java/JUnit Practice: Building a Seat-Availability Rule with TDD
 
-Ví dụ xuyên suốt là **SeatAvailabilityPolicy**, một đối tượng quyết định liệu có thể xác nhận thêm một người vào workshop hay không dựa trên **số đã xác nhận** và **sức chứa**. Trong bước đầu ta cố tình chỉ kiểm tra quy tắc thuần túy, chưa xử lý cơ sở dữ liệu hoặc cạnh tranh.
+Our running example is **SeatAvailabilityPolicy**, an object deciding whether one more person can be confirmed for a workshop based on **confirmed count** and **capacity**. Initially we deliberately test only the pure rule, without handling database or concurrency concerns.
 
-**Giả định minh họa:** số đã xác nhận và sức chứa đều là số nguyên không âm; số đã xác nhận không được vượt sức chứa. Đầu vào vi phạm những bất biến đó sẽ được coi là không hợp lệ.
+**Illustrative assumptions:** confirmed count and capacity are both non-negative integers; confirmed count must not exceed capacity. Inputs violating these invariants are considered invalid.
 
-### 4.1. Vòng 1 – Red: còn chỗ thì cho phép
+### 4.1. Cycle 1 – Red: Allow When Seats Remain
 
-Viết test JUnit 5:
+Write a JUnit 5 test:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -168,7 +168,7 @@ class SeatAvailabilityPolicyTest {
 }
 ~~~
 
-Để bài test **biên dịch và thất bại đúng lý do**, tạo một lớp tối thiểu có API cần thiết nhưng chưa triển khai hành vi:
+To make the test **compile and fail for the right reason**, create a minimal class with the required API without yet implementing the behavior:
 
 ~~~java
 public final class SeatAvailabilityPolicy {
@@ -179,11 +179,11 @@ public final class SeatAvailabilityPolicy {
 }
 ~~~
 
-Khi chạy test, kết quả mong đợi là **thất bại do actual = false nhưng expected = true**. Đây là một vòng Red có ý nghĩa: test chỉ ra chính xác hành vi còn thiếu, chứ không phải lỗi môi trường.
+When running the test, the expected outcome is **failure with actual = false and expected = true**. This is a meaningful Red step: the test pinpoints the missing behavior rather than an environment error.
 
-### 4.2. Vòng 1 – Green: triển khai vừa đủ
+### 4.2. Cycle 1 – Green: Implement Just Enough
 
-Thay phương thức bằng:
+Replace the method with:
 
 ~~~java
 public boolean canConfirm(int confirmed, int capacity) {
@@ -191,15 +191,15 @@ public boolean canConfirm(int confirmed, int capacity) {
 }
 ~~~
 
-Test mới đạt với dữ liệu 9 và 10. Chưa cần tạo repository, event bus, lớp thông báo hoặc tầng HTTP vì **quy tắc đang kiểm tra chưa cần đến chúng**.
+The new test passes with inputs 9 and 10. There is no need yet to create a repository, event bus, notification class, or HTTP layer because **the rule under test does not need them yet**.
 
-Nhưng giờ phải hỏi: test duy nhất có bảo vệ được những ranh giới quan trọng không? Chưa.
+Now we must ask: does a single test protect critical boundaries? Not yet.
 
-### 4.3. Vòng 2 – Ràng buộc đầu vào không hợp lệ
+### 4.3. Cycle 2 – Constraint on Invalid Inputs
 
-Nhóm xác định đầu vào âm là sai dữ liệu và cần được phát hiện rõ, thay vì trả một kết quả nghiệp vụ như thể dữ liệu bình thường.
+The team determines negative inputs are bad data and must be explicitly caught, rather than returning a business result as if the data were normal.
 
-Thêm test:
+Add a test:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -216,9 +216,9 @@ void rejectsNegativeConfirmedCount() {
 }
 ~~~
 
-Ở thời điểm này, mã Green trước đó trả về **true** cho -1 nhỏ hơn 10, vì vậy test thất bại đúng lý do: chưa có kiểm tra dữ liệu đầu vào.
+At this point, the previous Green code returns **true** because -1 is less than 10, so the test fails for the right reason: input validation is not yet implemented.
 
-Triển khai thêm kiểm tra:
+Implement the check:
 
 ~~~java
 public boolean canConfirm(int confirmed, int capacity) {
@@ -229,11 +229,11 @@ public boolean canConfirm(int confirmed, int capacity) {
 }
 ~~~
 
-Chạy lại hai test. Cả hai phải đạt trước khi đổi thiết kế tiếp.
+Rerun both tests. Both must pass before changing the design further.
 
-### 4.4. Vòng 3 – Bất biến không vượt sức chứa
+### 4.4. Cycle 3 – Invariant Not to Exceed Capacity
 
-Một trạng thái có **11 người đã xác nhận trong workshop sức chứa 10** là dữ liệu bất hợp lệ theo quy tắc minh họa. Bổ sung:
+A state with **11 confirmed attendees in a workshop of capacity 10** is invalid data per the illustrative rule. Add:
 
 ~~~java
 @Test
@@ -247,9 +247,9 @@ void rejectsConfirmedCountGreaterThanCapacity() {
 }
 ~~~
 
-Trước khi sửa, mã chỉ trả về false nên test đỏ. Bổ sung điều kiện **confirmed > capacity** để nó xanh.
+Before fixing, the code merely returns false, so the test is red. Add the **confirmed > capacity** check to make it green.
 
-Một test biên có ích khác là:
+Another useful boundary test is:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -262,11 +262,11 @@ void refusesConfirmationWhenWorkshopIsFull() {
 }
 ~~~
 
-Trường hợp này có thể **đã xanh** với triển khai hiện tại. Nó vẫn có giá trị làm tài liệu và kiểm thử hồi quy, nhưng **không phải một bước Red mới thúc đẩy tính năng chưa có**. Người thực hành không cần cố làm test đang đúng trở thành đỏ bằng cách phá mã; hãy chọn quy tắc chưa được hỗ trợ cho vòng kế tiếp.
+This case may **already pass** with the current implementation. It still has value as documentation and a regression test, though it is **not a new Red step driving a missing feature**. Practitioners should not force an already-correct test to turn red by breaking code; pick an unsupported rule for the next cycle.
 
-### 4.5. Refactor: gọi tên bất biến rõ ràng
+### 4.5. Refactor: Name the Invariant Clearly
 
-Sau khi các test xanh, nếu điều kiện dài hoặc được dùng lại ở những điểm thích hợp, có thể tách kiểm tra dữ liệu thành phương thức ngắn:
+Once tests are green, if conditions grow long or are reused in appropriate spots, input validation can be extracted into a short method:
 
 ~~~java
 public final class SeatAvailabilityPolicy {
@@ -284,65 +284,65 @@ public final class SeatAvailabilityPolicy {
 }
 ~~~
 
-Ở bước này ta **chỉ đổi cấu trúc** so với trạng thái đã có các điều kiện tương đương, không thêm quy tắc nghiệp vụ. Chạy toàn bộ test liên quan phải vẫn xanh.
+In this step we **only changed structure** relative to the prior state with equivalent conditions, adding no business rules. Rerunning all related tests must remain green.
 
-**Không phải cứ tách phương thức là thiết kế tốt hơn.** Nếu tên mới không thêm ý nghĩa hoặc tạo quá nhiều hàm chỉ gọi qua lại, giữ mã đơn giản ban đầu có thể tốt hơn.
+**Extracting a method does not always improve design.** If the new name adds no meaning or creates too many forwarding methods, keeping the original simple code may be better.
 
-### 4.6. Bảng bước đi của chuỗi TDD
+### 4.6. Step Table of the TDD Sequence
 
-| Vòng | Hành vi mới | Test ở Red | Mã ở Green | Điều quan sát về thiết kế |
+| Cycle | New Behavior | Test at Red | Code at Green | Design Observation |
 | --- | --- | --- | --- | --- |
-| 1 | Còn chỗ thì cho phép | 9/10 phải true | So sánh confirmed và capacity | Một đối tượng quy tắc thuần, API nhỏ |
-| 2 | Dữ liệu âm là không hợp lệ | -1/10 phải ném lỗi | Kiểm tra giá trị âm | Quy tắc đầu vào cần rõ |
-| 3 | Trạng thái vượt sức chứa là không hợp lệ | 11/10 phải ném lỗi | Kiểm tra bất biến | Domain invariant được thể hiện |
-| Hồi quy | Hết chỗ thì từ chối | 10/10 phải false, có thể xanh sẵn | Không cần đổi | Test ghi rõ trường hợp biên |
-| Refactor | Không đổi hành vi | Bộ test đang xanh | Đặt tên/tách validateCounts | Thiết kế được cải thiện có kiểm tra |
+| 1 | Allow when seats remain | 9/10 must be true | Compare confirmed and capacity | Pure rule object, small API |
+| 2 | Negative data is invalid | -1/10 must throw error | Check negative values | Input rules must be explicit |
+| 3 | Exceeding capacity state is invalid | 11/10 must throw error | Check invariant | Domain invariant expressed |
+| Regression | Refuse when full | 10/10 must be false, may already pass | No change needed | Test clearly records boundary case |
+| Refactor | Preserve behavior | Suite currently green | Name/extract validateCounts | Design improved under test verification |
 
-Những test trên **chưa chứng minh tính đúng trong môi trường đa luồng hoặc nhiều request**. Đó là vấn đề của ranh giới hệ thống khác được bàn ở phần sau.
+The tests above **do not prove correctness in a multithreaded or multi-request environment**. That belongs to another system boundary discussed later.
 
-## 5. TDD tác động đến thiết kế mã qua những cơ chế nào?
+## 5. Through Which Mechanisms Does TDD Influence Code Design?
 
-### 5.1. Thiết kế từ góc nhìn người gọi
+### 5.1. Designing from the Caller's Perspective
 
-Test viết trước khiến lập trình viên tự hỏi **một người dùng lớp này sẽ cần API nào**. Nếu câu chuyện chỉ là kiểm tra còn chỗ, API dạng:
+Writing tests first makes the programmer ask **what API a user of this class will need**. If the story is simply checking seat availability, an API like:
 
 ~~~java
 boolean canConfirm(int confirmed, int capacity)
 ~~~
 
-dễ hiểu hơn một API yêu cầu trước tiên phải tạo controller, cấu hình HTTP, kết nối cơ sở dữ liệu và khởi tạo nhiều service chỉ để hỏi một điều kiện nghiệp vụ.
+is easier to understand than an API requiring you first to instantiate a controller, configure HTTP, connect to a database, and wire multiple services just to ask a business question.
 
-Không phải mọi hành vi đều có thể thu gọn thành hàm thuần. Nhưng bắt đầu từ nhu cầu sử dụng có thể chỉ ra **phần logic nào không cần biết cách lưu trữ hoặc truyền thông**.
+Not every behavior can be reduced to a pure function. Yet starting from usage needs can reveal **which logic does not need to know about storage or communication mechanisms**.
 
-### 5.2. Cohesion: một lý do thay đổi rõ hơn
+### 5.2. Cohesion: A Clearer Reason to Change
 
-**Cohesion (tính gắn kết)** nói về mức độ các trách nhiệm trong một thành phần cùng phục vụ một mục đích. Nếu một lớp vừa:
-- Kiểm tra sức chứa.
-- Ký hợp đồng SMS.
-- Gửi email.
-- Ghi log HTTP.
-- Truy vấn database.
-- Định dạng nội dung giao diện.
+**Cohesion** describes how tightly the responsibilities within a component serve a single purpose. If one class simultaneously:
+- Checks capacity.
+- Signs an SMS contract.
+- Sends emails.
+- Logs HTTP traffic.
+- Queries the database.
+- Formats UI content.
 
-thì mỗi thay đổi nghiệp vụ hoặc tích hợp có thể làm lớp này phình to, kéo theo quá nhiều test và phụ thuộc.
+then every business or integration change can bloat that class, dragging along excessive tests and dependencies.
 
-Với TDD, một test nhỏ cho chính sách sức chứa giúp hỏi: “Có cần những trách nhiệm kia mới kiểm tra được điều này không?”. Nếu không, tách **quy tắc nghiệp vụ** khỏi **cơ chế kết nối và trình bày** có thể làm trách nhiệm rõ hơn.
+With TDD, a small test for the capacity policy prompts the question: "Do I need all those other responsibilities just to verify this?" If not, separating **business rules** from **wiring and presentation mechanisms** clarifies responsibilities.
 
-### 5.3. Coupling: ranh giới phụ thuộc dễ thay đổi hơn
+### 5.3. Coupling: Easier-to-Change Dependency Boundaries
 
-**Coupling (độ gắn kết giữa thành phần)** thể hiện mức phụ thuộc của một thành phần vào chi tiết của thành phần khác. Nếu test của chính sách chỗ bắt buộc kết nối máy chủ email hoặc cơ sở dữ liệu thật, rất có thể có phụ thuộc cần được xem lại.
+**Coupling** reflects how strongly one component depends on the details of another. If testing the seat policy requires connecting to a real email server or database, dependencies probably need rethinking.
 
-Có thể tách:
-- **Chính sách thuần** với dữ liệu đã nhận.
-- **Dịch vụ điều phối** gọi repository và thực hiện nghiệp vụ.
-- **Gateway** gửi thông báo.
-- **Adapter** triển khai giao tiếp với database hoặc nhà cung cấp.
+You can separate:
+- **Pure policy** operating on passed-in data.
+- **Orchestration service** calling repositories and executing business workflows.
+- **Gateway** sending notifications.
+- **Adapter** implementing communication with a database or external provider.
 
-Mục tiêu không phải giảm mọi coupling xuống 0; thành phần **phải hợp tác** để tạo giá trị. Cần giảm sự phụ thuộc **không cần thiết vào chi tiết khó kiểm soát**, trong khi giữ các ranh giới có nghĩa với miền nghiệp vụ.
+The goal is not reducing all coupling to zero; components **must collaborate** to create value. Reduce **unnecessary dependence on hard-to-control details**, while keeping domain-meaningful boundaries.
 
-### 5.4. Tên gọi là một phần của thiết kế
+### 5.4. Naming Is Part of Design
 
-Các test như:
+Tests like:
 
 ~~~text
 test1()
@@ -350,7 +350,7 @@ checkValue()
 processAll()
 ~~~
 
-không nói được hành vi hoặc quy tắc. Những cái tên như:
+do not state behaviors or rules. Names like:
 
 ~~~text
 allowsConfirmationWhenSeatRemains()
@@ -358,72 +358,72 @@ refusesConfirmationWhenFull()
 rejectsNegativeConfirmedCount()
 ~~~
 
-mang ý nghĩa của một bản đặc tả nhỏ.
+act as a small specification.
 
-Tên mã sản phẩm nên nhất quán với ngôn ngữ nghiệp vụ: **confirmed count**, **capacity**, **pending request**, **confirmed registration**. Đừng dùng tên trừu tượng khi miền nghiệp vụ đã có cách nói rõ hơn.
+Production code names should stay consistent with business language: **confirmed count**, **capacity**, **pending request**, **confirmed registration**. Avoid abstract terms when the business domain already has clearer phrasing.
 
-### 5.5. Bước Refactor như vòng thiết kế nổi lên từ phản hồi
+### 5.5. The Refactor Step as Emergent Design from Feedback
 
-Trong TDD, thiết kế có thể **hình thành dần** từ những yêu cầu đã được hiểu và những test cụ thể, thường được gọi là *emergent design*. Đây không phải cách nói rằng “không cần thiết kế trước”. Nhóm vẫn phải cân nhắc kiến trúc, chất lượng bảo mật, dữ liệu và phụ thuộc; nhưng tránh đóng cứng cấu trúc quá chi tiết cho nhu cầu chưa biết.
+In TDD, design can **emerge gradually** from understood requirements and concrete tests, often called *emergent design*. This does not mean "no upfront design." The team still considers architecture, security, data quality, and dependencies; it simply avoids locking down overly detailed structures for unknown needs.
 
-Một tiến trình:
-1. Viết test cho một hành vi người dùng rõ.
-2. Cài đặt cấu trúc đơn giản đủ dùng.
-3. Nhìn sự trùng lặp hoặc phụ thuộc vừa xuất hiện.
-4. Refactor khi có bằng chứng mã cần thiết kế lại.
-5. Chạy test để bảo đảm vẫn giữ hành vi.
-6. Lặp với trường hợp nghiệp vụ kế tiếp.
+A typical progression:
+1. Write a test for a clear user behavior.
+2. Implement a simple, sufficient structure.
+3. Notice duplication or dependencies that just appeared.
+4. Refactor when there is evidence the code needs redesign.
+5. Run tests to ensure behavior is preserved.
+6. Repeat with the next business case.
 
-**TDD cho cơ hội phản hồi về thiết kế**, không phải bộ máy tự động sinh ra thiết kế tối ưu.
+**TDD provides opportunities for design feedback**, not an automatic generator of optimal design.
 
-## 6. Tránh thiết kế quá sớm và tránh thiết kế quá muộn
+## 6. Avoiding Premature Design and Too-Late Design
 
-### 6.1. Thiết kế quá sớm: abstractions cho tương lai chưa có
+### 6.1. Premature Design: Abstractions for a Nonexistent Future
 
-Nếu vừa cần kiểm tra còn chỗ, nhóm đã tạo:
-- Hai mươi strategy cho từng kiểu workshop chưa tồn tại.
-- Factory trừu tượng chỉ để tạo một policy.
-- Hệ thống event bus cho hàm so sánh số nguyên.
-- Một repository interface dù dữ liệu đầu vào đã được truyền vào.
-- Hàng chục test mock để khẳng định từng lời gọi.
+If, just to check seat availability, a team immediately builds:
+- Twenty strategies for workshop types that do not exist yet.
+- An abstract factory just to instantiate one policy.
+- An event bus system for comparing two integers.
+- A repository interface even though input data is already passed in.
+- Dozens of mock tests asserting every call.
 
-Những cấu trúc đó có thể tăng chi phí đọc và thay đổi mà không giảm rủi ro hiện tại. **Simple design** khuyến khích cấu trúc đơn giản **đủ đáp ứng nhu cầu thực đã biết**.
+those structures can increase reading and modification costs without reducing current risk. **Simple design** encourages structures simple enough **to satisfy known real needs**.
 
-### 6.2. Thiết kế quá muộn: “chạy được là xong”
+### 6.2. Too-Late Design: "If It Runs, We're Done"
 
-Chiều ngược lại là giữ mọi quy tắc trong một hàm lớn dù:
-- Rất nhiều nhánh được lặp ở các điểm xử lý.
-- Mỗi thay đổi gây lỗi ở nơi không liên quan.
-- Không ai biết điều kiện nào là quy tắc nghiệp vụ.
-- Test đòi khởi tạo nhiều hệ thống ngoài phạm vi cần kiểm tra.
+The opposite extreme is leaving every rule inside one huge function even when:
+- Many branches are duplicated across handlers.
+- Every change breaks unrelated areas.
+- Nobody knows which condition represents a business rule.
+- Tests require booting many systems outside the scope under verification.
 
-Đó là dấu hiệu nên refactor có chủ đích. **Không cần viết lại tất cả**; chọn đoạn thay đổi thường xuyên hoặc có rủi ro, bổ sung test bảo vệ và cải thiện từng bước.
+Those are signs to refactor purposefully. **Do not rewrite everything**; pick frequently changing or risky sections, add protective tests, and improve step by step.
 
-### 6.3. Triangulation: thêm ví dụ để tránh khái quát sai
+### 6.3. Triangulation: Adding Examples to Avoid False Generalization
 
-Khi chỉ có test “9/10 được xác nhận”, một triển khai gian lận kiểu **return true** cũng làm test xanh. Một test thứ hai “10/10 bị từ chối” buộc mã xử lý được thêm tình huống. Test thứ ba “-1/10 bị từ chối hoặc báo dữ liệu lỗi theo hợp đồng” làm rõ bất biến.
+When only the "9/10 confirmed" test exists, a cheating implementation like **return true** also makes the test green. A second test "10/10 refused" forces the code to handle an additional condition. A third test "-1/10 rejected or throws per contract" clarifies invariants.
 
-Quá trình thêm những ví dụ có ý nghĩa giúp phân biệt **quy tắc tổng quát thực sự** với triển khai chỉ khớp một bộ dữ liệu.
+Adding meaningful examples helps distinguish **a genuinely general rule** from an implementation fitted to one data point.
 
-Tuy nhiên, không nên tạo vô hạn test khác số đầu vào mà không thêm hiểu biết. Hãy ưu tiên **phân hoạch tương đương, giá trị biên, trạng thái và quy tắc**.
+However, do not create endless tests with arbitrary numbers that add no insight. Prioritize **equivalence partitioning, boundary values, states, and rules**.
 
-### 6.4. Không “code theo test” bất chấp mục đích
+### 6.4. Do Not "Code to the Test" Regardless of Purpose
 
-Một test có thể sai:
-- Hiểu nhầm “gửi yêu cầu” là “đã xác nhận chỗ”.
-- Giả định số âm là hợp lệ dù miền nghiệp vụ cấm.
-- Đòi gửi email trong khi Product Owner chỉ yêu cầu hiển thị trạng thái.
-- Bỏ qua quyền xem dữ liệu của người khác.
+A test can be wrong:
+- Misunderstanding "submitted request" as "confirmed seat."
+- Assuming negative numbers are valid even when the domain forbids them.
+- Requiring an email send when the Product Owner only asked to show status.
+- Ignoring access permissions for other users' data.
 
-Khi phát hiện test sai, **sửa đặc tả và test** sau trao đổi nghiệp vụ. Không nên giữ một test thất bại về ý nghĩa chỉ vì “test đã viết trước” và ép mã sai theo nó.
+When discovering a wrong test, **fix the specification and the test** after business discussion. Never keep a semantically wrong test just because "the test was written first" and force incorrect code to match it.
 
-## 7. TDD giúp lộ ra vấn đề testability và phụ thuộc
+## 7. TDD Exposes Testability and Dependency Issues
 
-### 7.1. Một ví dụ khó test: gọi đồng hồ hệ thống trực tiếp
+### 7.1. A Hard-to-Test Example: Calling the System Clock Directly
 
-Giả sử cần xác định lúc nào gửi lời nhắc workshop. Nếu mã gọi đồng hồ thật ở nhiều vị trí, test phụ thuộc thời điểm thực và có thể chạy thất bại quanh giờ chuyển ngày.
+Suppose we need to decide when to send a workshop reminder. If code calls the real clock in multiple places, tests depend on execution time and can fail around midnight rollovers.
 
-Ví dụ logic minh họa:
+Illustrative logic example:
 
 ~~~java
 public final class ReminderPolicy {
@@ -434,11 +434,11 @@ public final class ReminderPolicy {
 }
 ~~~
 
-Test chạy ở bất kỳ thời điểm nào **không thể kiểm soát thời gian hiện tại** một cách trực tiếp. Nếu chỉ ngủ vài giây để chờ tới hạn, test vừa chậm vừa dễ không ổn định.
+A test running at any time **cannot directly control current time**. Simply sleeping a few seconds to wait for the deadline makes tests both slow and unstable.
 
-### 7.2. Thiết kế lại để nhận phụ thuộc từ bên ngoài
+### 7.2. Redesigning to Receive the Dependency Externally
 
-Đưa **Clock** vào constructor:
+Inject **Clock** into the constructor:
 
 ~~~java
 import java.time.Clock;
@@ -457,7 +457,7 @@ public final class ReminderPolicy {
 }
 ~~~
 
-Test có thể dùng đồng hồ cố định:
+Tests can use a fixed clock:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -500,163 +500,163 @@ class ReminderPolicyTest {
 }
 ~~~
 
-Việc dùng **Clock.fixed** giúp test chạy lặp lại được. Lớp còn chỉ chịu trách nhiệm **ra quyết định khi nào**, không bị buộc phải tự gửi email hoặc truy cập mạng.
+Using **Clock.fixed** makes the test repeatable. The class is also solely responsible for **deciding when**, without being forced to send emails or access the network itself.
 
-Nhưng tiêm phụ thuộc có chi phí: thêm tham số constructor, cấu hình và đôi khi cấu trúc. Với một hàm hoàn toàn thuần có thể nhận **now** trực tiếp, cách đó đôi khi còn đơn giản hơn. Chọn ranh giới phù hợp, không tiêm mọi thứ chỉ vì “testable”.
+Yet dependency injection carries cost: extra constructor parameters, configuration, and sometimes extra structure. For a completely pure function that can accept **now** directly, passing the value may be even simpler. Choose the right boundary rather than injecting everything solely for "testability."
 
-### 7.3. Dependency injection là phương tiện, không phải mục đích
+### 7.3. Dependency Injection Is a Means, Not an End
 
-Nếu một lớp tự tạo:
-- Kết nối database.
-- HTTP client.
-- Bộ đọc file.
-- Clock hệ thống.
-- Gateway thông báo.
+If a class directly instantiates:
+- Database connections.
+- HTTP clients.
+- File readers.
+- System clocks.
+- Notification gateways.
 
-thì test có thể khó cô lập, chậm hoặc phụ thuộc môi trường.
+tests can become hard to isolate, slow, or environment-dependent.
 
-**Dependency injection** cho phép cung cấp phụ thuộc từ ngoài. **Interface** có thể giúp tách hợp đồng hành vi khỏi chi tiết, nhưng không phải mọi lớp đều cần interface. Viết interface cho một hàm thuần không có phụ thuộc thay thế có thể chỉ làm kiến trúc phức tạp hơn.
+**Dependency injection** allows supplying dependencies externally. **Interfaces** can help decouple behavioral contracts from details, yet not every class needs an interface. Writing an interface for a pure function without replaceable dependencies can merely overcomplicate the architecture.
 
-### 7.4. Test doubles nên chọn theo mục tiêu test
+### 7.4. Choosing Test Doubles Based on Test Goal
 
-| Test double / kỹ thuật | Cách dùng | Khi có ích | Rủi ro |
+| Test Double / Technique | How It Works | When Useful | Risks |
 | --- | --- | --- | --- |
-| **Stub** | Trả dữ liệu được chuẩn bị sẵn | Kiểm tra logic khi dependency cung cấp một trạng thái cụ thể | Phản hồi không giống thực tế |
-| **Fake** | Triển khai đơn giản có hành vi, ví dụ kho dữ liệu trong bộ nhớ | Kiểm tra nhiều bước mà không cần dịch vụ thật | Có thể che lỗi transaction, dữ liệu hoặc đồng thời |
-| **Spy** | Ghi nhận sự tương tác xảy ra | Khi lời gọi là kết quả có ý nghĩa, như gửi đúng một thông báo | Dễ tạo test phụ thuộc số lần gọi quá chi tiết |
-| **Mock** | Thiết lập và kiểm tra kỳ vọng tương tác | Ranh giới ngoại vi có hợp đồng quan trọng | Test dễ vỡ khi refactor nội bộ |
-| **Giá trị thật cố định** | Dùng đối tượng dữ liệu, Clock.fixed, collection đơn giản | Giữ test thực tế, nhanh, ít thiết lập | Không mô tả đủ tích hợp bên ngoài |
+| **Stub** | Returns prepared data | Testing logic when a dependency yields a specific state | Responses may differ from reality |
+| **Fake** | Simplified working implementation, e.g., in-memory store | Testing multi-step flows without real services | Can mask transaction, data, or concurrency bugs |
+| **Spy** | Records interactions that occurred | When a call itself is a meaningful outcome, e.g., sending one notice | Easy to create tests overly sensitive to call counts |
+| **Mock** | Configures and verifies interaction expectations | External boundaries with critical contracts | Tests become brittle during internal refactoring |
+| **Fixed real values** | Data objects, Clock.fixed, simple collections | Keeps tests realistic, fast, low-setup | Does not capture external integration |
 
-Đừng mock một phép cộng hoặc tất cả phương thức trong lớp chỉ để đạt “100% dependency injection”. Hãy ưu tiên **kiểm tra kết quả quan sát được** và dùng test double ở ranh giới thực sự cần kiểm soát.
+Do not mock addition or every method in a class just to hit "100% dependency injection." Prioritize **verifying observable outcomes** and use test doubles at boundaries that genuinely need control.
 
-## 8. Thiết kế tốt không chỉ là dễ unit test: giới hạn quan trọng của TDD
+## 8. Good Design Is Not Just Unit Testability: Key Limits of TDD
 
-### 8.1. Quy tắc thuần khác giao dịch đồng thời
+### 8.1. Pure Rules Differ from Concurrent Transactions
 
-Trong ví dụ SeatAvailabilityPolicy, cả hai request có thể đọc **confirmed = 9, capacity = 10** gần đồng thời, đều nhận **true**, rồi cùng ghi xác nhận. Các unit test kiểm tra so sánh đúng nhưng **không bảo vệ được cập nhật dữ liệu nguyên tử**.
+In the SeatAvailabilityPolicy example, two requests may read **confirmed = 9, capacity = 10** nearly concurrently, both receive **true**, and then both record confirmations. Unit tests verify the comparison properly, yet **cannot protect atomic data updates**.
 
-Một thiết kế hệ thống cần:
-- Bất biến nghiệp vụ không vượt sức chứa.
-- Cơ chế kiểm soát cạnh tranh tại lớp lưu trữ hoặc giao dịch phù hợp.
-- Xử lý retry/idempotency và lỗi tạm thời khi cần.
-- Kiểm thử tích hợp hoặc đồng thời sát cơ chế lưu trữ thực.
-- Quan sát và xử lý trạng thái khi thao tác bị từ chối.
+A system design requires:
+- The business invariant of not exceeding capacity.
+- Concurrency control at the storage layer or appropriate transaction mechanism.
+- Retry/idempotency and transient-error handling when needed.
+- Integration or concurrency tests matching the real storage mechanism.
+- Observability and state handling when operations are rejected.
 
-**Không có số lượng unit test thuần nào chứng minh được mọi đặc tính đồng thời của hệ thống thật.**
+**No number of pure unit tests can prove all concurrency properties of a real system.**
 
-### 8.2. Trường hợp kiểm thử tích hợp minh họa
+### 8.2. Illustrative Integration Test Scenarios
 
 ~~~gherkin
-Tính năng: Không xác nhận vượt số chỗ workshop
+Feature: Do not confirm beyond workshop capacity
 
-  Tình huống: Hai học viên cạnh tranh suất cuối
-    Cho trước một workshop có sức chứa 10
-    Và đã có 9 đăng ký được xác nhận
-    Khi hai yêu cầu xác nhận hợp lệ được xử lý gần đồng thời
-    Thì tổng số đăng ký được xác nhận không vượt 10
-    Và từng yêu cầu nhận kết quả nhất quán với dữ liệu đã lưu
+  Scenario: Two learners compete for the last seat
+    Given a workshop with capacity 10
+    And 9 registrations are already confirmed
+    When two valid confirmation requests are processed nearly concurrently
+    Then total confirmed registrations do not exceed 10
+    And each request receives a result consistent with persisted data
 
-  Tình huống: Gửi lại cùng yêu cầu do mạng lỗi
-    Cho trước một yêu cầu đã được xử lý thành công
-    Khi người dùng gửi lại cùng định danh yêu cầu
-    Thì hệ thống không tạo hai xác nhận cho cùng yêu cầu
+  Scenario: Resending the same request due to network failure
+    Given a request that was already processed successfully
+    When the user resends the same request identifier
+    Then the system does not create two confirmations for the same request
 ~~~
 
-Các tình huống trên là **đặc tả minh họa**. Cách triển khai và kiểm thử phải phù hợp database, mô hình transaction và quy tắc nghiệp vụ thật; không thể chỉ tạo hai thread với timing tùy ý rồi kết luận đã kiểm tra mọi race condition.
+These scenarios are **illustrative specifications**. Implementation and testing must suit the actual database, transaction model, and business rules; you cannot simply spawn two threads with arbitrary timing and conclude all race conditions are verified.
 
-### 8.3. Các tầng kiểm thử trả lời những câu hỏi khác nhau
+### 8.3. Different Test Layers Answer Different Questions
 
-| Tầng | Câu hỏi chính | Ví dụ workshop | Điều còn bỏ ngỏ |
+| Layer | Primary Question | Workshop Example | What Remains Open |
 | --- | --- | --- | --- |
-| **Unit test** | Một quy tắc hay đối tượng phản hồi đúng theo đầu vào? | canConfirm(9,10) là true | Giao dịch thật có giữ bất biến không |
-| **Component/service test** | Nhiều thành phần hợp tác qua một ranh giới? | RegistrationService gọi kho lưu trữ và nhận quyết định | Cấu hình production có đúng không |
-| **Integration test** | Cơ sở dữ liệu, queue hoặc API phối hợp thật? | Hai đăng ký đồng thời không vượt sức chứa | Người dùng có hiểu kết quả không |
-| **Acceptance/E2E test** | Luồng người dùng và chính sách nghiệp vụ đạt yêu cầu? | Học viên gửi, xem trạng thái và chỉ xem dữ liệu mình | Trải nghiệm thực trên nhiều bối cảnh |
-| **Security/performance/resilience** | Ràng buộc phi chức năng và tình huống lỗi có được bảo vệ? | Quyền, tải, timeout, retry, phục hồi | Không thể đảm bảo tuyệt đối không còn lỗi |
-| **User research/experiment** | Sản phẩm có tạo giá trị thật với người dùng? | Học viên ít phải hỏi lại trạng thái? | Suy luận nhân quả cần thiết kế phù hợp |
+| **Unit test** | Does one rule or object respond properly to inputs? | canConfirm(9,10) is true | Whether real transactions preserve invariants |
+| **Component/service test** | Do multiple components collaborate across a boundary? | RegistrationService calls repository and returns decision | Whether production config is right |
+| **Integration test** | Do real database, queue, or APIs work together? | Two concurrent registrations do not exceed capacity | Whether users understand the outcome |
+| **Acceptance/E2E test** | Do user flows and business policies meet requirements? | Learner submits, sees status, and sees only their own data | Real UX across varied contexts |
+| **Security/performance/resilience** | Are non-functional constraints and failure cases protected? | Permissions, load, timeouts, retries, recovery | Cannot guarantee absolute zero defects |
+| **User research/experiment** | Does the product create real user value? | Do learners ask about status less often? | Causal inference needs proper study design |
 
-TDD tập trung vào vòng phản hồi phát triển. Một chiến lược chất lượng đáng tin cần **nhiều loại bằng chứng bổ sung**, không lấy một tỷ lệ coverage làm bảo đảm không có lỗi.
+TDD focuses on the development feedback loop. A trustworthy quality strategy requires **multiple complementary forms of evidence**, not using a coverage percentage as a zero-bug guarantee.
 
-### 8.4. TDD không thay thế review và thiết kế kiến trúc
+### 8.4. TDD Does Not Replace Reviews and Architectural Design
 
-Một tập unit test xanh không chứng minh:
-- API phù hợp hợp đồng liên nhóm.
-- Truy cập dữ liệu được bảo vệ khi triển khai.
-- Hệ thống đáp ứng hiệu năng mục tiêu.
-- Có khả năng phục hồi sự cố.
-- Người dùng hiểu trạng thái hay nhận giá trị.
-- Kiến trúc không bị khóa bởi lựa chọn khó đảo ngược.
+A passing unit test suite does not prove:
+- APIs match cross-team contracts.
+- Data access is secured in deployment.
+- The system meets target performance.
+- It can recover from incidents.
+- Users understand status messages or receive value.
+- Architecture is not locked into hard-to-reverse choices.
 
-Vì vậy cần review có hiểu biết, đánh giá rủi ro, kiểm thử phù hợp và quan sát sản phẩm sau bàn giao.
+Therefore, combine informed reviews, risk assessment, appropriate testing, and post-delivery product observation.
 
-## 9. Test tốt cần kiểm tra hành vi, không đóng băng mọi chi tiết triển khai
+## 9. Good Tests Check Behavior, Not Freeze Every Implementation Detail
 
-### 9.1. Test hành vi ổn định hơn test từng dòng mã
+### 9.1. Behavior Tests Are More Stable Than Line-by-Line Tests
 
-Một test mạnh quan tâm: “Khi workshop đầy, có từ chối xác nhận không?”. Một test dễ vỡ quan tâm: “Có gọi phương thức calculateAvailableSeats đúng ba lần, theo thứ tự này không?”, dù thứ tự gọi không phải hợp đồng của đối tượng.
+A strong test asks: "When the workshop is full, is confirmation rejected?" A brittle test asks: "Was private method calculateAvailableSeats called exactly three times in this order?" even when call order is not part of the object's contract.
 
-Nếu refactoring đổi cấu trúc nội bộ mà giữ hành vi, **test hành vi vẫn xanh**. Test quá bám chi tiết có thể đỏ hàng loạt dù tính năng không đổi, làm chi phí đổi thiết kế tăng.
+If refactoring changes internal structure while preserving behavior, **behavior tests remain green**. Tests overly coupled to details turn red in droves even when features are unchanged, raising the cost of design changes.
 
-### 9.2. Khi nào nên kiểm tra tương tác?
+### 9.2. When Should Interactions Be Tested?
 
-Có những tương tác **chính là một phần của hợp đồng**:
-- Không gửi hai thông báo cho cùng một sự kiện.
-- Không gọi gateway thanh toán nếu xác nhận thất bại.
-- Đảm bảo có yêu cầu ghi log kiểm toán ở ranh giới bắt buộc.
-- Không lưu dữ liệu nếu quyền truy cập bị từ chối.
+Some interactions **are themselves part of the contract**:
+- Do not send two notifications for the same event.
+- Do not call the payment gateway if confirmation fails.
+- Ensure audit logging is requested at a mandatory boundary.
+- Do not persist data if access permission is denied.
 
-Khi đó spy/mock để xác nhận tương tác có thể phù hợp. Nhưng nên kiểm tra **ý nghĩa của tương tác**, không kiểm tra từng phương thức nội bộ chỉ vì test framework cho phép.
+In those cases, spies/mocks verifying interactions can fit well. Yet verify **the meaning of the interaction**, not every internal method call just because a test framework allows it.
 
-### 9.3. Thiết kế test theo Given – When – Then hoặc Arrange – Act – Assert
+### 9.3. Structuring Tests with Given – When – Then or Arrange – Act – Assert
 
 ~~~text
 Given / Arrange:
-  Workshop còn một chỗ, dữ liệu hợp lệ.
+  Workshop has one seat left, valid data.
 
 When / Act:
-  Học viên yêu cầu xác nhận.
+  Learner requests confirmation.
 
 Then / Assert:
-  Quy tắc cho phép hoặc hệ thống lưu một xác nhận hợp lệ.
-  Không vượt sức chứa, không lộ dữ liệu người khác.
+  Rule permits or system saves one valid confirmation.
+  Capacity is not exceeded, others' data is not exposed.
 ~~~
 
-Một test tốt đủ dữ liệu để người đọc hiểu **lý do thất bại** mà không phải theo dõi hàng chục biến chung.
+A good test includes enough data for readers to understand **why it failed** without chasing dozens of shared variables.
 
-### 9.4. Dấu hiệu test đang cản refactoring
+### 9.4. Signs Tests Are Blocking Refactoring
 
-- Đổi tên phương thức private khiến nhiều test đỏ dù API/hành vi không đổi.
-- Test thiết lập quá nhiều mock cho một phép tính đơn giản.
-- Test kiểm tra chi tiết logging phụ thay vì kết quả nghiệp vụ.
-- Test ngủ tùy ý để chờ network/time.
-- Một test chứa hàng chục hành vi, khi đỏ không biết phần nào hỏng.
-- Test phải chạy theo thứ tự mới xanh.
-- Người phát triển thường xuyên tắt test “vì biết nó flaky”.
+- Renaming a private method turns many tests red even though API/behavior is unchanged.
+- Tests set up excessive mocks for a simple calculation.
+- Tests assert incidental logging details rather than business results.
+- Tests sleep arbitrarily to wait for network/time.
+- One test checks dozens of behaviors, making failures hard to localize.
+- Tests pass only when run in a specific order.
+- Developers routinely disable a test "because we know it's flaky."
 
-Khi thấy các dấu hiệu này, nhóm nên **refactor cả test**: giảm setup, đặt tên rõ, kiểm soát dependency, chia trường hợp theo hành vi và dùng tầng kiểm thử phù hợp.
+When seeing these signs, the team should **refactor the tests too**: trim setup, clarify names, control dependencies, split cases by behavior, and use appropriate test layers.
 
-### 9.5. Coverage không phải thước đo thiết kế tốt
+### 9.5. Coverage Is Not a Measure of Good Design
 
-**Code coverage** cho biết bao nhiêu phần mã được chạy trong các test theo công cụ đo, **không cho biết các assertion đúng nghiệp vụ hay chưa**. Một test gọi phương thức rồi không kiểm tra kết quả vẫn có thể tăng coverage.
+**Code coverage** shows how much code ran during tests according to a tool; it **does not show whether assertions are right for the business**. A test invoking a method without checking results still increases coverage.
 
-Không nên tối ưu 100% coverage bằng các test ít giá trị. Hãy ưu tiên **nguy cơ và hành vi quan trọng**, các trường hợp biên, lỗi, bảo mật và hồi quy đã từng xảy ra.
+Do not chase 100% coverage with low-value tests. Prioritize **risks and critical behaviors**, boundary cases, errors, security, and historical regressions.
 
-## 10. Refactoring từ tín hiệu của test: ví dụ ranh giới trách nhiệm
+## 10. Refactoring from Test Signals: Responsibility Boundaries Example
 
-### 10.1. Bắt đầu từ một service ôm quá nhiều việc
+### 10.1. Starting from a Service Doing Too Much
 
-Giả sử một lớp xử lý:
-1. Kiểm tra còn chỗ.
-2. Ghi xác nhận.
-3. Gửi email.
-4. Định dạng thông điệp.
-5. Ghi log và phản hồi HTTP.
+Suppose one class handles:
+1. Checking seat availability.
+2. Recording confirmation.
+3. Sending email.
+4. Formatting messages.
+5. Logging and HTTP responses.
 
-Một test cho chính sách sức chứa phải khởi tạo repository và email gateway. Đây có thể là **tín hiệu về coupling**: logic nghiệp vụ phụ thuộc các chi tiết không cần thiết.
+A test for the capacity policy has to initialize the repository and email gateway. This can be a **coupling signal**: business logic depends on unnecessary details.
 
-### 10.2. Tìm ranh giới tách theo hành vi
+### 10.2. Finding Boundaries Split by Behavior
 
-Một cấu trúc có thể là:
+A possible structure:
 
 ~~~text
 RegistrationController
@@ -670,363 +670,363 @@ RegistrationService  ----------> RegistrationRepository
 SeatAvailabilityPolicy
 ~~~
 
-Ý nghĩa:
-- **Policy** tính quyết định trên dữ liệu đã biết.
-- **Service** điều phối quy tắc, transaction và kết quả.
-- **Repository** chịu trách nhiệm đọc/ghi theo hợp đồng lưu trữ.
-- **Gateway** phát thông báo theo kết quả đã xác nhận.
-- **Controller** xử lý ranh giới HTTP và ánh xạ dữ liệu.
+Meaning:
+- **Policy** computes decisions from known data.
+- **Service** coordinates rules, transactions, and outcomes.
+- **Repository** handles reads/writes under storage contracts.
+- **Gateway** dispatches notifications based on confirmed outcomes.
+- **Controller** handles the HTTP boundary and data mapping.
 
-Đây chỉ là **một khả năng thiết kế**, không phải yêu cầu mọi dự án phải có đủ năm lớp. Đặc biệt, việc bảo vệ cạnh tranh dữ liệu phải được thiết kế ở transaction/khâu ghi thích hợp; không được coi policy thuần là cơ chế khóa duy nhất.
+This is only **one design option**, not a rule that every project needs all five layers. In particular, data concurrency protection must be designed at the transaction/write boundary; a pure policy must never be treated as the sole locking mechanism.
 
-### 10.3. Test đơn vị dẫn thiết kế hợp đồng service
+### 10.3. Unit Tests Guide Service Contract Design
 
-Một test có thể diễn đạt ý định:
+A test might express the intent:
 
-> “Khi repository cho biết việc đặt suất cuối bị từ chối bởi cập nhật nguyên tử, service trả kết quả Full và không yêu cầu gửi thông báo xác nhận thành công.”
+> "When the repository reports that booking the last seat was rejected by an atomic update, the service returns Full and does not request sending a success confirmation."
 
-Ở mức này, repository có thể được thay bằng fake/stub để kiểm tra **cách service phản ứng với kết quả**; nhưng phải có **integration test với repository thật** để xác minh cơ chế cập nhật nguyên tử thực hiện đúng hợp đồng.
+At this level, the repository can be replaced by a fake/stub to test **how the service reacts to outcomes**; yet an **integration test with a real repository** is required to verify the atomic update mechanism honors the contract.
 
-Đây là ví dụ TDD tạo động lực thiết kế **ranh giới rõ theo trách nhiệm**, không tạo một mạng lưới interface chỉ để mock mọi phương thức.
+This shows TDD motivating **clear responsibility boundaries**, rather than creating a web of interfaces merely to mock every method.
 
-### 10.4. Không phải mọi thay đổi thiết kế đều xuất phát từ test
+### 10.4. Not Every Design Change Originates from Tests
 
-Quyết định cấu trúc dữ liệu, bảo mật, khả năng mở rộng hoặc giao tiếp liên hệ thống cần bằng chứng riêng. Test có thể mô tả ràng buộc quan sát được và bảo vệ refactoring, nhưng **không tự quyết định** một kiến trúc phân tán có cần thiết hay không.
+Decisions on data structures, security, scalability, or cross-system communication require dedicated evidence. Tests can express observable constraints and protect refactoring, yet **cannot by themselves decide** whether a distributed architecture is necessary.
 
-Hãy kết hợp:
-- Trường hợp sử dụng hiện tại.
-- Ràng buộc an toàn và vận hành.
-- Những thay đổi có khả năng xảy ra.
-- Chi phí của abstractions.
-- Khả năng đo và kiểm chứng.
-- Phản hồi từ Developers, người vận hành và stakeholder.
+Combine:
+- Current use cases.
+- Safety and operational constraints.
+- Likely future changes.
+- Cost of abstractions.
+- Measurability and verifiability.
+- Feedback from Developers, operators, and stakeholders.
 
-## 11. TDD ngoài quy tắc thuần: outside-in và acceptance criteria
+## 11. TDD Beyond Pure Rules: Outside-In and Acceptance Criteria
 
-### 11.1. Bắt đầu từ user story có lợi ích rõ
+### 11.1. Starting from a User Story with Clear Benefit
 
-User story minh họa:
+Illustrative user story:
 
-> **Là học viên** đăng ký workshop, tôi muốn biết yêu cầu đã được tiếp nhận hay đã xác nhận chỗ, **để** không phải nhắn ban tổ chức hỏi lại sau khi gửi.
+> **As a learner** registering for a workshop, I want to know whether my request was received or my seat is confirmed, **so that** I do not have to message organizers after submitting.
 
-Câu chuyện này tạo ra câu hỏi **giá trị sản phẩm**. Acceptance criteria và thảo luận với Product Owner giúp làm rõ những trạng thái tồn tại và khi nào có thể hiển thị mỗi trạng thái.
+This story raises **product value** questions. Acceptance criteria and Product Owner discussions clarify which statuses exist and when each may be shown.
 
-### 11.2. Acceptance test làm rõ hành vi ở biên
+### 11.2. Acceptance Tests Clarify Behavior at the Boundary
 
 ~~~gherkin
-Tính năng: Trạng thái đăng ký workshop
+Feature: Workshop registration status
 
-  Tình huống: Chưa xác nhận chỗ
-    Cho trước học viên đã gửi yêu cầu hợp lệ
-    Và điều phối viên chưa duyệt
-    Khi học viên xem đăng ký của mình
-    Thì trạng thái là "Đang chờ xác nhận"
-    Và hệ thống không khẳng định đã giữ chỗ thành công
+  Scenario: Seat not yet confirmed
+    Given the learner submitted a valid request
+    And the coordinator has not yet approved
+    When the learner views their registration
+    Then the status is "Pending confirmation"
+    And the system does not claim a seat is successfully reserved
 
-  Tình huống: Xác nhận thành công
-    Cho trước yêu cầu đã được xác nhận hợp lệ
-    Khi học viên xem đăng ký của mình
-    Thì trạng thái là "Đã xác nhận"
+  Scenario: Successfully confirmed
+    Given the request has been validly confirmed
+    When the learner views their registration
+    Then the status is "Confirmed"
 
-  Tình huống: Không được truy cập đăng ký của người khác
-    Cho trước người dùng không có quyền xem đăng ký X
-    Khi người dùng truy cập đăng ký X
-    Thì hệ thống không tiết lộ dữ liệu riêng của X
+  Scenario: Cannot access another person's registration
+    Given a user without permission to view registration X
+    When the user accesses registration X
+    Then the system does not expose X's private data
 ~~~
 
-Các tình huống này **không thay thế TDD ở mức unit**; chúng giúp biết hệ thống cần làm gì từ góc nhìn người dùng. Sau đó Developers có thể dùng những vòng TDD nhỏ để xây quy tắc ánh xạ trạng thái, phân quyền và hành vi điều phối.
+These scenarios **do not replace unit-level TDD**; they clarify what the system must do from a user perspective. Developers can then use small TDD loops to build status-mapping rules, authorization, and orchestration behavior.
 
-### 11.3. Outside-in khác inside-out thế nào?
+### 11.3. How Outside-In Differs from Inside-Out
 
-| Cách tiếp cận | Điểm khởi đầu | Ưu điểm có thể có | Rủi ro |
+| Approach | Starting Point | Potential Advantage | Risk |
 | --- | --- | --- | --- |
-| **Inside-out** | Một quy tắc lõi dễ hiểu, sau đó kết nối hệ thống | Khởi đầu nhỏ, nhanh và ít phụ thuộc | Tạo API lõi không khớp luồng người dùng nếu thiếu bối cảnh |
-| **Outside-in** | Một hành vi qua ranh giới bên ngoài, sau đó thúc đẩy thiết kế bên trong | Giữ tập trung vào kết quả người gọi cần | Test mức cao có thể chậm, cần quản lý fake và hợp đồng |
-| **Kết hợp có chủ đích** | Acceptance criteria xác định đích; unit TDD xây từng phần | Cân bằng nhu cầu sản phẩm và phản hồi kỹ thuật | Cần làm rõ cấp test nào đang chứng minh điều gì |
+| **Inside-out** | A clear core rule, then wire into system | Small, fast start with few dependencies | Building core APIs misaligned with user flow without context |
+| **Outside-in** | Behavior across an external boundary, driving internal design | Keeps focus on outcomes the caller needs | High-level tests can be slow; requires managing fakes and contracts |
+| **Intentional hybrid** | Acceptance criteria define target; unit TDD builds parts | Balances product needs with technical feedback | Must clarify what each test layer proves |
 
-Không có một thứ tự áp dụng thích hợp cho mọi vấn đề. Quy tắc rõ, nhỏ có thể làm từ trong ra ngoài; luồng dịch vụ nhiều thành phần có thể cần acceptance test dẫn đường.
+No single order fits every problem. Small, clear rules can go inside-out; multi-component service flows may benefit from acceptance tests leading the way.
 
-### 11.4. BDD, ATDD và TDD có liên quan nhưng không đồng nhất
+### 11.4. BDD, ATDD, and TDD Are Related but Distinct
 
-- **TDD** là chu trình phát triển dựa trên kiểm thử thất bại, mã xanh và refactor.
-- **BDD (Behavior-Driven Development)** nhấn mạnh mô tả hành vi dễ hiểu chung với nghiệp vụ, dùng ví dụ để làm rõ kỳ vọng.
-- **ATDD** chú trọng sự cộng tác để xác định tiêu chí chấp nhận và kiểm tra từ trước khi thực hiện.
-- **Gherkin** là một cách viết tình huống; **không phải cứ có Gherkin là tự động thực hành BDD hiệu quả**.
-- **Unit test** là một loại kiểm thử; **không phải cứ có unit test là đã làm TDD**.
+- **TDD** is the development cycle driven by failing tests, green code, and refactoring.
+- **BDD (Behavior-Driven Development)** emphasizes describing behavior in shared business-understandable terms, using examples to clarify expectations.
+- **ATDD** emphasizes collaboration to define acceptance criteria and checks before implementation.
+- **Gherkin** is one notation for writing scenarios; **having Gherkin does not automatically mean effective BDD**.
+- **Unit testing** is a test type; **having unit tests does not mean TDD was practiced**.
 
-Kết nối đúng: nhóm hiểu mục tiêu người dùng, cùng thống nhất ví dụ nghiệp vụ, rồi dùng TDD để triển khai những thay đổi nhỏ có phản hồi nhanh.
+The right connection: the team understands user goals, aligns on business examples together, and uses TDD to implement small changes with fast feedback.
 
-## 12. TDD trong mã nguồn cũ: bắt đầu bằng hành vi đang có
+## 12. TDD in Legacy Code: Starting from Existing Behavior
 
-### 12.1. Khi không có test, sửa code có thể rất rủi ro
+### 12.1. Without Tests, Editing Code Can Be Very Risky
 
-Một lớp cũ có nhiều trường hợp đặc biệt, ít tài liệu và nhiều logic ẩn. Nếu viết lại trực tiếp để “code sạch” mà không biết hành vi hiện tại, nhóm có thể phá một ngoại lệ nghiệp vụ quan trọng.
+An old class has many special cases, sparse documentation, and hidden logic. Rewriting it directly for "clean code" without understanding current behavior can break an important business exception.
 
-Thực hành an toàn thường là:
-1. Chọn phần cần thay đổi thật.
-2. Quan sát hành vi hiện tại bằng dữ liệu và ví dụ có thể kiểm tra.
-3. Tạo **characterization test** ghi nhận hành vi đang tồn tại.
-4. Xác định phần nào là hành vi đúng cần giữ, phần nào là lỗi cần thay đổi.
-5. Chọn một vòng Red–Green cho hành vi mới.
-6. Refactor từng bước dưới bảo vệ của test.
+Safe practice usually looks like:
+1. Select the exact part that needs to change.
+2. Observe current behavior using verifiable data and examples.
+3. Create **characterization tests** capturing existing behavior.
+4. Identify which parts are correct behavior to keep and which are bugs to change.
+5. Pick a Red–Green cycle for the new behavior.
+6. Refactor step by step under test protection.
 
-### 12.2. Characterization test không đồng nghĩa hợp thức hóa mọi lỗi
+### 12.2. Characterization Tests Do Not Legitimize Every Bug
 
-Một characterization test có thể bảo vệ **hành vi hiện tại** để biết refactoring có làm thay đổi điều gì không. Nếu phát hiện hành vi sai nghiệp vụ, cần:
-- Làm rõ hành vi mong muốn với người có trách nhiệm.
-- Viết test mô tả kết quả đúng.
-- Chấp nhận test đỏ tương ứng.
-- Sửa mã theo một vòng TDD.
-- Cập nhật hoặc bỏ test mô tả hành vi lỗi cũ.
+A characterization test protects **current behavior** so you know whether refactoring changed anything. If business-incorrect behavior is discovered:
+- Clarify desired behavior with the responsible person.
+- Write a test describing the right outcome.
+- Accept the corresponding red test.
+- Fix the code in a TDD cycle.
+- Update or remove tests describing the old buggy behavior.
 
-Không giữ mã lỗi chỉ vì test cũ đang xanh.
+Do not keep buggy code merely because old tests are green.
 
-### 12.3. Tạo điểm nối kiểm thử (*seam*) mà không viết lại toàn bộ
+### 12.3. Creating Test *Seams* Without Rewriting Everything
 
-Nếu class cũ trực tiếp tạo HTTP client, có thể:
-- Tách thao tác gọi dịch vụ ra một ranh giới rõ.
-- Giữ nguyên hành vi trong bước refactor đầu tiên.
-- Bổ sung test bảo vệ những quy tắc quan trọng.
-- Sau đó đưa dependency vào để test nhanh và có kiểm soát.
-- Bảo vệ thêm bằng integration test với dịch vụ thật hoặc môi trường phù hợp.
+If an old class directly instantiates an HTTP client, you can:
+- Extract the service call behind a clear boundary.
+- Preserve behavior in the first refactoring step.
+- Add tests protecting important rules.
+- Then inject the dependency for fast, controlled testing.
+- Protect further with integration tests against a real service or suitable environment.
 
-Mỗi bước cần có phạm vi và tín hiệu kiểm tra. Không cần “làm TDD đúng chuẩn” bằng cách xóa sạch code cũ rồi viết lại từ đầu.
+Each step needs a clear scope and check signal. There is no need to "do pure TDD" by deleting all old code and rewriting from scratch.
 
-### 12.4. Khi nào nên dùng spike?
+### 12.4. When Should You Use a Spike?
 
-Một **spike** là hoạt động khám phá có mục tiêu và giới hạn thời gian nhằm giảm bất định kỹ thuật. Ví dụ nhóm chưa biết cơ sở dữ liệu có thể bảo vệ cập nhật đồng thời bằng cơ chế nào. Họ có thể thử một mẫu nhỏ để trả lời câu hỏi trước khi thiết kế dịch vụ.
+A **spike** is a focused, timeboxed exploratory activity aimed at reducing technical uncertainty. For example, the team may not know which mechanism the database supports to protect concurrent updates. They can test a small sample to answer the question before designing the service.
 
-Spike không thay thế tiêu chuẩn hoàn tất của sản phẩm. Khi đưa code khám phá thành code sản phẩm, cần củng cố thiết kế, test và chất lượng phù hợp; không mặc định nguyên mẫu là giải pháp production.
+A spike does not replace product completion standards. When turning exploratory code into production code, harden design, tests, and appropriate quality; do not assume a prototype is a production solution.
 
-## 13. TDD, CI và nhịp thay đổi bền vững
+## 13. TDD, CI, and a Sustainable Pace of Change
 
-### 13.1. TDD cần phản hồi tin cậy và đủ nhanh
+### 13.1. TDD Needs Reliable and Sufficiently Fast Feedback
 
-Nếu một vòng Red–Green mất 20 phút vì phải khởi tạo toàn bộ hệ thống, Developers khó duy trì nhịp thử một quy tắc nhỏ. Nếu test đôi khi xanh, đôi khi đỏ do timing không ổn định, tín hiệu mất giá trị.
+If one Red–Green cycle takes 20 minutes because it boots the entire system, Developers struggle to maintain a small-rule cadence. If tests sometimes pass and sometimes fail due to unstable timing, the signal loses value.
 
-Một bộ unit test giúp TDD nên:
-- Chạy **nhanh đủ để chạy thường xuyên**.
-- Có kết quả **lặp lại được**.
-- Độc lập với thứ tự chạy.
-- Thiết lập dữ liệu rõ và không làm bẩn môi trường chung.
-- Tập trung vào hành vi quan trọng.
-- Khi thất bại, giúp khoanh vùng nguyên nhân.
+A unit test suite supporting TDD should:
+- Run **fast enough to run frequently**.
+- Produce **repeatable** results.
+- Be independent of execution order.
+- Set up clear data without polluting shared environments.
+- Focus on important behaviors.
+- When failing, help isolate the root cause.
 
-Không phải mọi kiểm thử hệ thống đều phải chạy vài mili-giây. Hãy phân loại vòng feedback: unit nhanh thường xuyên; integration và E2E ở các mốc phù hợp, nhất là trước khi phát hành.
+Not every system test must run in milliseconds. Tier feedback loops: fast unit tests constantly; integration and E2E at appropriate points, especially before release.
 
-### 13.2. Continuous integration mở rộng phản hồi
+### 13.2. Continuous Integration Extends Feedback
 
-**Continuous integration (CI)** khuyến khích tích hợp thay đổi thường xuyên và chạy kiểm tra tự động, giúp phát hiện xung đột giữa các thay đổi sớm.
+**Continuous integration (CI)** encourages integrating changes frequently and running automated checks, catching conflicts between changes early.
 
-Ví dụ trình tự:
-1. Thực hiện vài vòng Red–Green–Refactor trên máy.
-2. Chạy unit test liên quan, rồi bộ kiểm tra phù hợp.
-3. Tích hợp thay đổi nhỏ vào nhánh chung theo chính sách nhóm.
-4. Pipeline chạy build, unit, integration/quality checks tương ứng.
-5. Nếu pipeline đỏ, ưu tiên điều tra và khôi phục khả năng tin cậy.
-6. Sau khi đáp ứng DoD và điều kiện vận hành, tạo Increment có thể bàn giao.
+Example sequence:
+1. Run several Red–Green–Refactor cycles locally.
+2. Run related unit tests, then the appropriate check suite.
+3. Integrate small changes into the shared branch per team policy.
+4. Pipeline runs build, unit, and relevant integration/quality checks.
+5. If the pipeline turns red, prioritize investigating and restoring trustworthiness.
+6. After meeting DoD and operational conditions, produce a deliverable Increment.
 
-Không nên xem “CI xanh” như bằng chứng duy nhất của chất lượng: pipeline chỉ kiểm tra những gì được thiết kế và cấu hình để kiểm tra.
+Do not treat "green CI" as the sole proof of quality: a pipeline only checks what it was designed and configured to check.
 
-### 13.3. Refactor cùng test, không đợi đến “Sprint dọn code”
+### 13.3. Refactor Alongside Tests, Do Not Wait for a "Cleanup Sprint"
 
-Khi có test bảo vệ, Developers có thể chỉnh tên, tách phương thức, giảm lặp và cải thiện cấu trúc ngay khi đang làm story. Những cải tiến lớn hơn vẫn cần cân nhắc rủi ro và ưu tiên, nhưng không nhất thiết gom mọi refactoring vào một giai đoạn đặc biệt cuối dự án.
+With protective tests, Developers can rename, extract methods, reduce duplication, and improve structure right while working on a story. Larger improvements still weigh risk and priority, yet refactoring need not be piled into a special end-of-project phase.
 
-**Giữ mã dễ thay đổi là công việc liên tục.** Nếu cứ trì hoãn mọi cải tiến thiết kế, mỗi story sau có thể đắt hơn story trước dù chức năng tương tự.
+**Keeping code changeable is continuous work.** If every design improvement is deferred, each subsequent story can cost more than the previous one despite similar functionality.
 
-### 13.4. TDD và khả năng làm việc bền vững
+### 13.4. TDD and Sustainable Pace
 
-TDD có thể **tăng chi phí ban đầu** ở một vùng mã chưa quen, nhưng kỳ vọng mang lại:
-- Phát hiện lỗi gần lúc viết code.
-- Giảm công việc sửa lại ở cuối vòng.
-- Hỗ trợ đổi thiết kế an toàn hơn.
-- Tạo tài liệu sống về hành vi.
-- Giúp người mới hiểu quy tắc có thể kiểm tra.
+TDD may **increase initial cost** in an unfamiliar code area, yet is expected to bring:
+- Defect detection close to when code is written.
+- Reduced rework at the end of a cycle.
+- Safer support for design changes.
+- Living behavioral documentation.
+- Helping newcomers understand testable rules.
 
-Những lợi ích này cần **quan sát trong bối cảnh thực**. Đừng hứa TDD tự động tăng velocity hoặc loại bỏ hoàn toàn lỗi production.
+These benefits must be **observed in real context**. Do not promise TDD automatically boosts velocity or eliminates production bugs completely.
 
-## 14. TDD trong Scrum, Kanban và XP: vị trí đúng của một thực hành
+## 14. TDD in Scrum, Kanban, and XP: The Right Place for a Practice
 
-### 14.1. Scrum: kỹ thuật hỗ trợ Definition of Done
+### 14.1. Scrum: A Technique Supporting Definition of Done
 
-Scrum không bắt buộc sử dụng TDD. Scrum xác định accountability, events, artifacts và commitments; Developers chịu trách nhiệm tạo **Increment đáp ứng Definition of Done**.
+Scrum does not mandate TDD. Scrum defines accountabilities, events, artifacts, and commitments; Developers are accountable for creating an **Increment that meets the Definition of Done**.
 
-TDD có thể giúp Scrum Team:
-- Làm rõ một trường hợp của Product Backlog item trong refinement.
-- Tạo lát cắt nhỏ phù hợp Sprint Goal.
-- Giữ kiểm tra liên tục trong Sprint, tránh dồn về cuối.
-- Thực hiện refactoring với test bảo vệ.
-- Trình bày ở Sprint Review một Increment đã đạt tiêu chuẩn, không chỉ một demo chưa tích hợp.
-- Dùng Retrospective để kiểm tra xem thực hành kỹ thuật có giảm lỗi hoặc thời gian chờ không.
+TDD can help a Scrum Team:
+- Clarify a Product Backlog item case during refinement.
+- Create small slices aligned with the Sprint Goal.
+- Maintain continuous verification during the Sprint instead of bunching at the end.
+- Perform refactoring protected by tests.
+- Present at Sprint Review an Increment meeting standards, not an unintegrated demo.
+- Use Retrospective to check whether technical practices reduced bugs or wait time.
 
-**Không dùng số test viết được để thay cho Sprint Goal.** Test và code là phương tiện; sản phẩm phải mang lại kết quả đáng giá cho người dùng.
+**Do not substitute test count for the Sprint Goal.** Tests and code are means; the product must deliver valuable outcomes for users.
 
-### 14.2. Kanban: nhìn thấy tác động lên dòng việc
+### 14.2. Kanban: Seeing Impact on Workflow
 
-Kanban giúp nhóm định nghĩa luồng công việc, kiểm soát WIP và quan sát **cycle time, work item age, throughput**. TDD có thể ảnh hưởng tới những số liệu này theo hai hướng:
-- **Giai đoạn đầu:** work item có thể cần thêm thời gian để tạo test và thiết kế an toàn.
-- **Qua nhiều vòng:** ít lỗi làm lại hơn, review/tích hợp ổn định hơn và dự báo tốt hơn nếu thực hành phù hợp.
+Kanban helps teams define workflow, control WIP, and observe **cycle time, work item age, and throughput**. TDD can affect these metrics in two directions:
+- **Early phase:** work items may take slightly more time to build tests and safe design.
+- **Over multiple cycles:** less defect rework, smoother reviews/integration, and better predictability when practiced well.
 
-Để đánh giá, cần giữ **Definition of Workflow** và tập item tương đối nhất quán. Không nên đổi mốc Finished từ “merge” thành “đạt DoD” rồi kết luận cycle time tăng do TDD.
+To evaluate fairly, keep the **Definition of Workflow** and item mix relatively consistent. Do not redefine Finished from "merged" to "met DoD" and blame TDD for increased cycle time.
 
-### 14.3. XP: một phần của bộ thực hành bổ trợ
+### 14.3. XP: One Part of a Reinforcing Practice Set
 
-Trong XP, TDD thường đi cùng:
-- **Pair programming:** hai người cùng diễn đạt test, kiểm tra giả định và chia sẻ hiểu biết.
-- **Simple design:** triển khai đủ giải quyết vấn đề hiện tại.
-- **Refactoring:** cải thiện cấu trúc thường xuyên dưới bảo vệ của test.
-- **Continuous integration:** phát hiện lỗi khi các thay đổi kết hợp.
-- **Collective ownership:** mọi người có thể cải thiện vùng mã phù hợp với chuẩn chung.
-- **Small releases:** giao phần mềm theo lát cắt nhỏ, nhận phản hồi nhanh.
-- **Sustainable pace:** tránh phụ thuộc vào cứu lỗi và làm đêm kéo dài.
+In XP, TDD usually goes alongside:
+- **Pair programming:** two people jointly express tests, challenge assumptions, and share understanding.
+- **Simple design:** implement enough to solve the current problem.
+- **Refactoring:** improve structure regularly under test protection.
+- **Continuous integration:** detect defects when changes combine.
+- **Collective ownership:** anyone can improve code areas per shared standards.
+- **Small releases:** deliver software in small slices, receive fast feedback.
+- **Sustainable pace:** avoid relying on firefighting and extended late nights.
 
-Chỉ áp dụng TDD nhưng bỏ CI, review, test tích hợp hoặc làm rõ user story có thể khiến lợi ích bị hạn chế. Cần nhìn **tính bổ trợ của các thực hành**, không chỉ tên của chúng.
+Applying TDD alone while skipping CI, reviews, integration tests, or user story clarification can limit its benefits. Look at **the synergy among practices**, not just their names.
 
-## 15. Tình huống đầy đủ: từ backlog đến thiết kế mã có phản hồi
+## 15. Complete Scenario: From Backlog to Feedback-Driven Code Design
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Một Scrum Team phát triển ứng dụng workshop. Product Goal là học viên tự đăng ký và nhận kết quả rõ, trong khi điều phối viên không xác nhận vượt số chỗ.
+A Scrum Team develops a workshop application. The Product Goal is for learners to self-register and receive clear outcomes, while coordinators never confirm beyond seat capacity.
 
-Product Backlog có các mục:
-- WS-11: gửi yêu cầu đăng ký.
-- WS-12: hiển thị trạng thái “đang chờ” và “đã xác nhận”.
-- WS-13: chống xác nhận vượt sức chứa.
-- WS-14: gửi thông báo kết quả qua kênh đã được xác minh giá trị.
+The Product Backlog contains:
+- WS-11: submit registration request.
+- WS-12: display "pending" and "confirmed" statuses.
+- WS-13: prevent confirming beyond capacity.
+- WS-14: send result notifications via a value-validated channel.
 
-Team chọn lát cắt WS-13 vì lỗi xác nhận trùng ảnh hưởng trực tiếp đến niềm tin và dữ liệu người dùng. Phần thông báo có thể được làm sau khi quy tắc xác nhận ổn định.
+The team selects the WS-13 slice because duplicate confirmations directly harm user trust and data integrity. Notifications can follow once confirmation rules stabilize.
 
-### 15.2. Làm rõ hành vi trước khi code
+### 15.2. Clarifying Behavior Before Coding
 
-Product Owner và Developers xác nhận:
-1. **Một suất còn lại** chỉ được xác nhận cho tối đa một yêu cầu.
-2. Yêu cầu không hợp lệ không được ghi thành xác nhận.
-3. Khi không còn suất, người dùng nhận trạng thái đúng; không nói “đã có chỗ”.
-4. Dữ liệu đăng ký chỉ được xem bởi người có quyền.
-5. Khi mất kết nối hoặc retry, hệ thống không sinh hai xác nhận cho cùng một yêu cầu hợp lệ.
+The Product Owner and Developers confirm:
+1. **One remaining seat** can be confirmed for at most one request.
+2. Invalid requests must not be recorded as confirmations.
+3. When no seats remain, users see an accurate status; never say "seat secured."
+4. Registration data can only be viewed by authorized people.
+5. When connections drop or retry, the system must not generate two confirmations for one valid request.
 
-Nhóm phân biệt **quy tắc thuần** với **điều kiện hệ thống**:
-- Unit TDD cho so sánh sức chứa và đầu vào.
-- Integration tests cho giao dịch đồng thời và lưu trữ.
-- Acceptance tests cho kết quả và thông điệp người dùng.
-- Security checks cho ranh giới quyền truy cập.
+The team distinguishes **pure rules** from **system conditions**:
+- Unit TDD for capacity comparisons and input checks.
+- Integration tests for concurrent transactions and storage.
+- Acceptance tests for user outcomes and messaging.
+- Security checks for access-permission boundaries.
 
-### 15.3. Một lát cắt TDD cụ thể
+### 15.3. A Concrete TDD Slice
 
 ~~~text
-Bước 1: RED
-Test "khi đã xác nhận 9/10 chỗ thì còn một chỗ".
-Test thất bại đúng lý do.
+Step 1: RED
+Test "when 9/10 seats are confirmed, one seat remains".
+Test fails for the right reason.
 
-Bước 2: GREEN
-Viết điều kiện so sánh tối thiểu.
-Bộ test liên quan đạt.
+Step 2: GREEN
+Write minimal comparison condition.
+Related test suite passes.
 
-Bước 3: RED
-Test đầu vào số lượng âm phải bị từ chối.
-Test thất bại vì mã chưa xác minh bất biến.
+Step 3: RED
+Test negative counts must be rejected.
+Test fails because code does not verify invariant yet.
 
-Bước 4: GREEN
-Thêm kiểm tra đầu vào, không mở rộng chức năng ngoài nhu cầu.
+Step 4: GREEN
+Add input validation without expanding functionality beyond need.
 
-Bước 5: REFACTOR
-Đặt tên validateCounts, bỏ biểu thức lặp, giữ API rõ.
-Chạy lại toàn bộ test liên quan.
+Step 5: REFACTOR
+Name validateCounts, remove duplicate expressions, keep API clear.
+Rerun all related tests.
 
-Bước 6: TÍCH HỢP
-Thiết kế giao dịch không xác nhận vượt chỗ.
-Kiểm tra hai yêu cầu đồng thời trên kho lưu trữ thật.
+Step 6: INTEGRATION
+Design transaction not confirming beyond capacity.
+Test two concurrent requests against real storage.
 
-Bước 7: CHẤT LƯỢNG SẢN PHẨM
-Kiểm tra trạng thái hiển thị, quyền truy cập và retry.
-Đối chiếu Definition of Done trước khi coi Increment hoàn tất.
+Step 7: PRODUCT QUALITY
+Verify displayed statuses, access permissions, and retries.
+Check against Definition of Done before considering the Increment complete.
 ~~~
 
-**Điểm quan trọng:** TDD không yêu cầu chỉ kiểm tra bằng unit test. Lát cắt hữu ích cần **tập hợp bằng chứng về các ranh giới rủi ro khác nhau**.
+**Key point:** TDD does not require checking only via unit tests. A useful slice needs **accumulated evidence across different risk boundaries**.
 
-### 15.4. Thiết kế được điều chỉnh thế nào?
+### 15.4. How Was the Design Adjusted?
 
-Trước khi làm TDD, Developers định gom mọi thứ vào RegistrationController. Trong khi viết test họ nhận thấy kiểm tra sức chứa khó chạy nếu phải dựng HTTP, dữ liệu và email.
+Before doing TDD, Developers planned to put everything into RegistrationController. While writing tests, they realized capacity checks were hard to run if HTTP, database, and email had to be spun up.
 
-Nhóm lựa chọn:
-- Tách chính sách sức chứa thành **domain policy** thuần.
-- Để dịch vụ ứng dụng điều phối thao tác theo hợp đồng.
-- Giao việc bảo vệ cạnh tranh cho **cơ chế dữ liệu/transaction** phù hợp và kiểm chứng bằng integration test.
-- Tách phần thông báo khỏi quyết định sức chứa, chỉ gửi khi trạng thái đã được xác nhận nhất quán.
-- Giữ Controller làm ranh giới trình bày, không chứa mọi điều kiện nghiệp vụ.
+The team chose to:
+- Extract the capacity policy into a pure **domain policy**.
+- Let the application service coordinate operations under contracts.
+- Delegate concurrency protection to an appropriate **data/transaction mechanism** verified with integration tests.
+- Separate notifications from capacity decisions, sending only after state is consistently confirmed.
+- Keep the Controller as a presentation boundary rather than holding all business conditions.
 
-Quyết định này xuất phát từ **testability, trách nhiệm miền nghiệp vụ và rủi ro hệ thống**, không chỉ từ mong muốn “có nhiều lớp”.
+This decision stemmed from **testability, domain responsibilities, and system risks**, not merely a desire to "have many layers."
 
-### 15.5. Kiểm chứng tác động của thực hành
+### 15.5. Verifying the Practice's Impact
 
-Sau vài vòng, nhóm có thể quan sát:
-- Số lỗi xác nhận chỗ trong môi trường thử và production.
-- Cycle time của user story cùng loại.
-- Số lần phải quay lại sửa sau review hoặc phát hành.
-- Thời gian pipeline phản hồi và mức độ ổn định.
-- Tỷ lệ học viên hiểu đúng kết quả đăng ký.
-- Những phần code phụ thuộc vào một người duy nhất.
+After several cycles, the team can observe:
+- Seat-confirmation defects in test environments and production.
+- Cycle time of comparable user stories.
+- Rework frequency after review or release.
+- Pipeline feedback time and stability.
+- Percentage of learners accurately understanding registration outcomes.
+- Code areas dependent on a single individual.
 
-**Dữ liệu có ích phải có bối cảnh:** nếu nhóm vừa nâng DoD hoặc tăng độ khó story, cycle time có thể thay đổi dù cách làm đang tốt hơn. Không được quy trực tiếp toàn bộ biến động cho TDD.
+**Useful data requires context:** if the team simultaneously raised the DoD or took on harder stories, cycle time may shift even while practices are improving. Do not attribute all fluctuations directly to TDD.
 
-### 15.6. Ví dụ thảo luận Retrospective
+### 15.6. Retrospective Discussion Example
 
-> “Trong Sprint này, các test đơn vị giúp nhận diện quy tắc sức chứa rõ hơn, nhưng lỗi đồng thời chỉ được phát hiện ở integration test. Sprint tới, chúng ta sẽ làm rõ sớm những hạng mục có bất biến dữ liệu và đưa test tích hợp trường hợp cạnh tranh vào quy trình. Chúng ta sẽ xem các lỗi tương tự có được phát hiện trước review/phát hành hay không.”
+> "In this Sprint, unit tests clarified capacity rules well, yet the concurrency bug was only caught by integration tests. Next Sprint, we will flag items with data invariants early and build concurrency integration tests into our workflow. We will check whether similar bugs are caught before review/release."
 
-Đó là một hành động cải tiến có thể kiểm chứng, khác với tuyên bố “TDD đã giải quyết mọi vấn đề”.
+That is a verifiable improvement action, unlike claiming "TDD solved everything."
 
-## 16. Những sai lầm thường gặp và cách sửa
+## 16. Common Mistakes and How to Fix Them
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 | --- | --- | --- |
-| Viết toàn bộ mã rồi mới thêm test và gọi là TDD | Mất vòng phản hồi thiết kế trước triển khai | Tập viết một test đỏ đúng lý do trước mỗi hành vi mới |
-| Red vì lỗi setup hoặc cấu hình không liên quan | Không biết hành vi nào thiếu | Tạo test biên dịch/chạy được, kiểm tra failure đúng kỳ vọng |
-| Viết quá nhiều test trước khi có Green | Phản hồi chậm, khó xác định bước sai | Chọn một trường hợp nhỏ, làm xanh rồi tiếp tục |
-| Green bằng kiến trúc phức tạp ngoài nhu cầu | Tốn công, tăng gắn kết và khó đọc | Triển khai đơn giản đủ đáp ứng test và chất lượng |
-| Bỏ Refactor trong mọi vòng | Mã tích lũy lặp, tên xấu và trách nhiệm mơ hồ | Kiểm tra cơ hội cải thiện khi test xanh |
-| Dùng Refactor để thêm hành vi mới âm thầm | Khó biết thay đổi nào gây lỗi | Tách bước đổi hành vi sang một vòng Red–Green |
-| Unit test bám thứ tự gọi hàm private | Test vỡ khi đổi thiết kế, dù hành vi không đổi | Ưu tiên kiểm tra hợp đồng và kết quả quan sát được |
-| Mock mọi dependency kể cả phép tính đơn giản | Test phức tạp, bảo trì khó | Chỉ dùng test double ở ranh giới cần kiểm soát |
-| Chỉ dùng unit test cho vấn đề đồng thời | Bỏ qua lỗi transaction/race condition | Thêm integration/concurrency tests trên hệ thống phù hợp |
-| Tưởng coverage 100% nghĩa không còn lỗi | Bỏ qua giá trị assertion, bảo mật và khả năng sử dụng | Chọn test theo rủi ro, thêm các cấp kiểm tra cần thiết |
-| Dùng thời gian thật và sleep trong unit test | Test chậm, flaky hoặc phụ thuộc múi giờ | Dùng Clock.fixed hay giá trị thời gian điều khiển được |
-| Test phụ thuộc vào thứ tự chạy và dữ liệu chung | Kết quả không tái lập được | Cô lập fixture, làm sạch trạng thái và xác minh tính độc lập |
-| Không kiểm tra màu đỏ sau khi đổi test | Test có thể không thực sự kiểm tra hành vi mới | Chạy và xem lỗi trước khi triển khai |
-| Chỉ nhìn số test để đánh giá người lập trình | Khuyến khích test hình thức, bỏ chất lượng | Đánh giá kết quả nhóm và hành vi có giá trị |
-| Viết abstraction sớm vì “TDD phải có interface” | Kiến trúc phức tạp không cần thiết | Chỉ tách khi có ranh giới trách nhiệm hoặc nhu cầu thay đổi thật |
-| Bỏ qua acceptance criteria và Product Goal | Test xanh cho hành vi sai nhu cầu | Thảo luận ví dụ nghiệp vụ và kiểm tra outcome sau giao |
-| Tắt test flaky để CI xanh | Tạo niềm tin giả và lỗi hồi quy bị bỏ sót | Điều tra nguyên nhân, tách test không ổn định có kiểm soát |
-| Bắt đầu với legacy code bằng cách viết lại toàn bộ | Phá hành vi chưa hiểu | Thêm characterization tests và cải thiện từng bước |
-| Coi TDD tự động cải thiện năng suất | Kỳ vọng không thực tế, gây áp lực bỏ test | Đo flow, quality và outcome với bối cảnh phù hợp |
+| Writing all code first, adding tests later, and calling it TDD | Loses pre-implementation design feedback | Practice writing one red test for the right reason before each new behavior |
+| Red caused by unrelated setup or config error | Unclear which behavior is missing | Make test compile/run, verify expected failure |
+| Writing too many tests before reaching Green | Slow feedback, hard to pinpoint missteps | Pick one small case, get green, then continue |
+| Reaching Green via complex architecture beyond need | Wasted effort, tighter coupling, lower readability | Implement simply enough to satisfy test and quality |
+| Skipping Refactor in every cycle | Accumulates duplication, bad names, vague responsibilities | Inspect improvement opportunities while tests are green |
+| Using Refactor to silently add new behavior | Hard to tell which change introduced bugs | Separate behavior changes into a Red–Green cycle |
+| Unit tests tied to private method call order | Tests break on design changes despite unchanged behavior | Prioritize contracts and observable results |
+| Mocking every dependency including simple calculations | Complex tests, hard to maintain | Use test doubles only at boundaries needing control |
+| Using only unit tests for concurrency issues | Misses transaction/race-condition bugs | Add integration/concurrency tests on suitable systems |
+| Thinking 100% coverage means zero bugs | Misses assertion quality, security, and usability | Select tests by risk, include required verification layers |
+| Using real time and sleep in unit tests | Slow, flaky, or time-zone-dependent tests | Use Clock.fixed or controllable time values |
+| Tests dependent on run order and shared data | Non-reproducible outcomes | Isolate fixtures, clean up state, verify independence |
+| Not checking red after writing/editing a test | Test may fail to actually verify new behavior | Run and observe failure before implementing |
+| Judging programmers solely by test counts | Encourages superficial tests, drops quality | Evaluate team outcomes and valuable behaviors |
+| Writing premature abstractions because "TDD needs interfaces" | Unnecessary architectural complexity | Separate only when responsibility boundaries or real change needs exist |
+| Ignoring acceptance criteria and Product Goal | Green tests for wrong-need behavior | Discuss business examples and verify outcomes after delivery |
+| Disabling flaky tests so CI stays green | Creates false confidence and missed regressions | Investigate root cause, quarantine unstable tests under control |
+| Starting on legacy code with a full rewrite | Breaks poorly understood behavior | Add characterization tests and improve incrementally |
+| Assuming TDD automatically boosts productivity | Unrealistic expectations causing pressure to skip tests | Measure flow, quality, and outcomes in proper context |
 
-## 17. Bài thực hành: một chuỗi TDD có thể giải thích
+## 17. Practice Exercise: An Explainable TDD Sequence
 
-### 17.1. Bối cảnh
+### 17.1. Context
 
-Nhóm phát triển dịch vụ đăng ký workshop. Có một chính sách cơ bản:
+A team develops a workshop registration service. Basic policy:
 
-- Nếu số chỗ đã xác nhận nhỏ hơn sức chứa thì có thể xem xét xác nhận thêm.
-- Nếu đã đủ thì từ chối.
-- Số lượng âm hoặc số đã xác nhận lớn hơn sức chứa là dữ liệu không hợp lệ.
-- Một request thực tế phải được kiểm soát cạnh tranh để không xác nhận vượt số chỗ.
+- If confirmed seats are fewer than capacity, additional confirmation may be considered.
+- If full, reject.
+- Negative counts or confirmed counts greater than capacity are invalid data.
+- A real request must have concurrency control so confirmations never exceed capacity.
 
-Bạn sẽ triển khai **SeatAvailabilityPolicy** bằng Java/JUnit 5 và phân tích cách test ảnh hưởng thiết kế. Không cần xây đầy đủ API hoặc hệ thống gửi email trong bài đầu.
+You will implement **SeatAvailabilityPolicy** using Java/JUnit 5 and analyze how tests influence design. You do not need a full API or email system in this initial exercise.
 
-### 17.2. Nhiệm vụ A – Viết vòng Red đầu tiên (10 phút)
+### 17.2. Task A – Write the First Red Cycle (10 minutes)
 
-1. Viết test tên **allowsConfirmationWhenOneSeatRemains** với dữ liệu 9/10.
-2. Tạo lớp và phương thức có chữ ký đơn giản để test biên dịch.
-3. Để test thất bại với **false thay vì true**.
-4. Giải thích vì sao đó là lỗi mong đợi của hành vi, không phải lỗi cấu hình JUnit.
-5. Viết mã tối thiểu và chạy lại.
+1. Write a test named **allowsConfirmationWhenOneSeatRemains** with data 9/10.
+2. Create a class and method with a simple signature so the test compiles.
+3. Make the test fail with **false instead of true**.
+4. Explain why this is an expected behavioral failure, not a JUnit configuration error.
+5. Write minimal code and rerun.
 
-**Đáp án định hướng:** chữ ký có thể là boolean canConfirm(int confirmed, int capacity), test cần assertTrue với 9 và 10. Một stub return false tạo Red có ý nghĩa; Green là trả confirmed < capacity trong ví dụ ban đầu.
+**Guided answer:** signature can be boolean canConfirm(int confirmed, int capacity); test needs assertTrue for 9 and 10. A stub returning false produces a meaningful Red; Green returns confirmed < capacity in the initial example.
 
-### 17.3. Nhiệm vụ B – Trường hợp biên và bất biến (15 phút)
+### 17.3. Task B – Boundary Cases and Invariants (15 minutes)
 
-Thêm các tình huống:
+Add scenarios:
 
-| Đầu vào | Hành vi mong muốn |
+| Input | Desired Behavior |
 | --- | --- |
 | confirmed = 9, capacity = 10 | true |
 | confirmed = 10, capacity = 10 | false |
@@ -1035,192 +1035,192 @@ Thêm các tình huống:
 | confirmed = 1, capacity = -1 | IllegalArgumentException |
 | confirmed = 11, capacity = 10 | IllegalArgumentException |
 
-Yêu cầu:
-1. Chọn tình huống nào **đang thất bại** để thúc đẩy vòng Red kế tiếp.
-2. Viết test và chạy trước khi sửa.
-3. Làm xanh bằng thay đổi tối thiểu.
-4. Kiểm tra các test có chồng chéo vô ích hay không.
-5. Viết rõ vì sao số đã xác nhận lớn hơn sức chứa được xem là bất biến dữ liệu.
+Requirements:
+1. Choose which scenario is **currently failing** to drive the next Red cycle.
+2. Write the test and run it before editing code.
+3. Make it green with the minimal change.
+4. Check whether tests overlap pointlessly.
+5. Clearly state why confirmed > capacity is treated as a data invariant.
 
-**Gợi ý:** một test mới đã xanh vì mã tình cờ xử lý đúng vẫn có thể giữ làm hồi quy. Không phá mã chỉ để làm test đỏ; hãy tìm hành vi còn thiếu. Các bất biến phải được thống nhất với nghiệp vụ thay vì áp đặt ngầm.
+**Hint:** a new test that already passes because existing code happens to handle it can still be kept for regression. Do not break code just to make a test red; look for missing behavior instead. Invariants must be agreed with the business rather than imposed silently.
 
-### 17.4. Nhiệm vụ C – Refactor nhưng giữ hành vi (15 phút)
+### 17.4. Task C – Refactor While Preserving Behavior (15 minutes)
 
-Giả sử hàm chứa nhiều điều kiện. Hãy:
-- Đặt lại tên biến rõ nghĩa.
-- Xem có cần phương thức private **validateCounts** hay không.
-- Xóa trùng lặp có ích.
-- **Không đổi** chữ ký công khai nếu chưa có nhu cầu.
-- Chạy lại toàn bộ test sau mỗi thay đổi nhỏ.
-- Ghi một câu giải thích **tại sao cấu trúc mới dễ hiểu hơn**.
+Suppose the function contains several conditions. Do the following:
+- Rename variables meaningfully.
+- Decide whether a private **validateCounts** method is needed.
+- Remove helpful duplication.
+- **Do not change** the public signature without need.
+- Rerun all tests after each small edit.
+- Write one sentence explaining **why the new structure is easier to understand**.
 
-**Tiêu chí:** không chỉ “test xanh”, mà còn biết chỉ ra điều vừa thay đổi là **thiết kế**, không phải nghiệp vụ.
+**Criterion:** not just "tests green," but being able to point out that what changed was **design**, not business logic.
 
-### 17.5. Nhiệm vụ D – Xử lý thời gian dễ test (15 phút)
+### 17.5. Task D – Making Time Testable (15 minutes)
 
-Một lớp ReminderPolicy cần trả lời “đã đến lúc nhắc chưa?”.
+A ReminderPolicy class must answer "is it time to remind yet?".
 
-1. Giải thích vì sao gọi Instant.now() trực tiếp trong nhiều test có thể gây flaky.
-2. Viết một test với Clock.fixed cho trước hạn một phút.
-3. Viết một test khi đúng thời điểm hạn.
-4. Triển khai constructor nhận Clock hoặc phương thức nhận now theo thiết kế hợp lý.
-5. Phân tích mức độ phức tạp của việc tiêm phụ thuộc.
-6. Tách việc **ra quyết định thời điểm** khỏi việc **gửi thông báo qua mạng**.
+1. Explain why calling Instant.now() directly in multiple tests can cause flakiness.
+2. Write a test using Clock.fixed set one minute before the deadline.
+3. Write a test at the exact deadline instant.
+4. Implement a constructor accepting Clock or a method accepting now per reasonable design.
+5. Analyze the complexity cost of dependency injection.
+6. Separate **deciding when** from **sending notifications over the network**.
 
-**Gợi ý:** ở thời điểm 09:00 UTC, hạn 09:01 chưa đến; hạn 09:00 đã đến theo quy tắc minh họa. Quy tắc thật cần thống nhất múi giờ và trường hợp cần nhắc bao nhiêu lần.
+**Hint:** at 09:00 UTC, a 09:01 deadline has not arrived; a 09:00 deadline has arrived per the illustrative rule. Real rules must align on time zones and how many times reminders send.
 
-### 17.6. Nhiệm vụ E – Nêu giới hạn unit test (15 phút)
+### 17.6. Task E – State Unit Test Limitations (15 minutes)
 
-Giả sử hai request cùng đọc confirmed = 9 và capacity = 10.
+Suppose two requests concurrently read confirmed = 9 and capacity = 10.
 
-Trả lời:
-1. Vì sao canConfirm trả true ở cả hai request chưa đảm bảo dữ liệu cuối cùng đúng?
-2. Ranh giới nào phải bảo vệ bất biến cập nhật?
-3. Hãy đề xuất **một integration test** với database thật phù hợp cho trường hợp hai request tranh suất cuối.
-4. Khi một request bị từ chối, trạng thái trả cho người dùng cần phản ánh điều gì?
-5. Cần kiểm tra quyền xem thông tin đăng ký ở đâu?
-6. Vì sao các test này bổ sung cho, không phủ nhận, unit-level TDD?
+Answer:
+1. Why does canConfirm returning true for both requests fail to guarantee final data correctness?
+2. Which boundary must protect the atomic update invariant?
+3. Propose **one integration test** against a suitable real database for two requests competing for the last seat.
+4. When a request is rejected, what must the status returned to the user reflect?
+5. Where must authorization to view registration data be checked?
+6. Why do these tests complement, rather than invalidate, unit-level TDD?
 
-**Gợi ý:** chỉ unit test so sánh số nguyên không thể tạo transaction nguyên tử. Cần thiết kế và kiểm tra thao tác cập nhật phù hợp dữ liệu thực; cơ chế cụ thể tùy hạ tầng.
+**Hint:** integer-comparing unit tests alone cannot create an atomic transaction. Updates must be designed and tested against real data mechanisms; exact mechanisms depend on infrastructure.
 
-### 17.7. Nhiệm vụ F – Chọn test theo hành vi (10 phút)
+### 17.7. Task F – Choosing Behavior-Focused Tests (10 minutes)
 
-Có hai đề xuất:
-- **Test X:** “canConfirm(9,10) trả true”.
-- **Test Y:** “phương thức private validateCounts được gọi đúng một lần”.
+Two proposals exist:
+- **Test X:** "canConfirm(9,10) returns true."
+- **Test Y:** "private method validateCounts is called exactly once."
 
-Hãy giải thích:
-1. Test nào thường bền hơn khi refactor?
-2. Trường hợp nào một tương tác cụ thể là hợp đồng cần kiểm tra?
-3. Tại sao coverage cao không thay thế được test cho trường hợp concurrency?
-4. Nếu test Y đỏ nhưng kết quả API không đổi, bạn sẽ xem lại điều gì?
+Explain:
+1. Which test is generally more durable during refactoring?
+2. When is a specific interaction a contract worth testing?
+3. Why does high coverage not replace concurrency tests?
+4. If Test Y fails while API outcomes remain unchanged, what would you re-examine?
 
-### 17.8. Nhiệm vụ G – Lập kế hoạch học tập và cải tiến nhóm (15 phút)
+### 17.8. Task G – Planning Team Learning and Improvement (15 minutes)
 
-Thiết kế một thử nghiệm trong **hai Sprint hoặc một khoảng Kanban tương đương**:
-- Chọn một vùng mã nhỏ thường có lỗi, đủ điều kiện thử TDD.
-- Thu baseline về lỗi, rework, thời gian hoàn tất và khả năng sửa đổi.
-- Bắt đầu từ test hành vi, thực hiện Red–Green–Refactor.
-- Tổ chức pairing hỗ trợ người mới khi cần.
-- Đưa kiểm tra vào CI ở mức phù hợp.
-- Ghi giới hạn: loại story, thay đổi năng lực, test mới mất thời gian ban đầu.
-- Xem kết quả và quyết định giữ, điều chỉnh hoặc mở rộng thực hành.
+Design an experiment spanning **two Sprints or an equivalent Kanban period**:
+- Pick a small, error-prone code area suitable for trying TDD.
+- Gather baselines on defects, rework, completion time, and modifiability.
+- Start from behavioral tests, practice Red–Green–Refactor.
+- Arrange pairing to support newcomers when needed.
+- Add checks to CI at appropriate layers.
+- Record constraints: story types, capacity changes, initial time cost of writing new tests.
+- Review results and decide whether to keep, adjust, or expand the practice.
 
-**Tránh chỉ đặt mục tiêu tăng số test hoặc tăng velocity.** Hãy đo liệu nhóm giao tính năng có ích với ít rủi ro và ít việc sửa lại hơn không.
+**Avoid targeting only higher test counts or higher velocity.** Measure whether the team delivers useful features with lower risk and less rework.
 
-### 17.9. Thang tự đánh giá
+### 17.9. Self-Assessment Rubric
 
-| Tiêu chí | Chưa đạt | Đạt | Vững |
+| Criterion | Not Yet Met | Met | Strong |
 | --- | --- | --- | --- |
-| **Chu trình TDD** | Chỉ viết test sau code hoặc không chạy Red | Có Red đúng lý do, Green tối thiểu, Refactor | Chọn vòng nhỏ và giải thích tín hiệu thiết kế ở mỗi vòng |
-| **Chất lượng test** | Test phụ thuộc chi tiết triển khai hoặc flaky | Test hành vi rõ, lặp được, có trường hợp biên | Chọn đúng tầng test, ranh giới mock và dữ liệu kiểm tra |
-| **Thiết kế mã** | Tách lớp chỉ theo thói quen | API rõ, trách nhiệm gắn kết, phụ thuộc hợp lý | Cân bằng đơn giản với thay đổi thực và kiểm chứng refactor |
-| **Giới hạn kỹ thuật** | Cho rằng unit test chứng minh mọi thứ | Nhận diện concurrency, database, quyền, người dùng | Có chiến lược kiểm tra bổ sung và rủi ro ưu tiên |
-| **Agile và chất lượng** | Dùng test count làm KPI | Kết nối DoD, CI, giá trị user story | Đọc flow–quality–outcome với bối cảnh và cải tiến theo dữ liệu |
+| **TDD cycle** | Writes tests only after coding or skips running Red | Red for right reason, minimal Green, Refactor | Picks small cycles and explains design signals at each cycle |
+| **Test quality** | Tests depend on implementation details or are flaky | Clear behavioral tests, repeatable, includes boundary cases | Picks right test layers, mock boundaries, and test data |
+| **Code design** | Splits classes purely by habit | Clear APIs, cohesive responsibilities, reasonable dependencies | Balances simplicity with real change and verified refactoring |
+| **Technical limits** | Assumes unit tests prove everything | Recognizes concurrency, database, permissions, and users | Builds complementary test strategy and risk-based priorities |
+| **Agile & quality** | Uses test count as KPI | Connects DoD, CI, and user story value | Reads flow–quality–outcome in context and improves via data |
 
-## 18. Biểu mẫu dùng trong thực hành
+## 18. Practice Templates
 
-### 18.1. Phiếu lập một vòng Red – Green – Refactor
-
-~~~text
-Hành vi nhỏ cần bổ sung:
-User story / vấn đề người dùng liên quan:
-Test mới và tên test:
-Dữ liệu Given:
-Hành động When:
-Kết quả Then:
-Ở Red test thất bại vì:
-Mã tối thiểu ở Green:
-Các test liên quan đã chạy:
-Điều cần Refactor:
-Bằng chứng hành vi không đổi:
-Rủi ro chưa được test ở cấp này:
-Vòng tiếp theo cần học:
-~~~
-
-### 18.2. Phiếu nhận diện testability và thiết kế mã
+### 18.1. Red – Green – Refactor Cycle Sheet
 
 ~~~text
-Đối tượng đang kiểm tra:
-Trách nhiệm chính:
-API mà người gọi thực sự cần:
-Các phụ thuộc hiện có:
-Phụ thuộc nào là chi tiết ngoại vi:
-Đối tượng nào dễ kiểm tra bằng dữ liệu thuần:
-Có cần tiêm phụ thuộc / interface không, vì sao:
-Có trạng thái ẩn hoặc thời gian hệ thống không:
-Có code lặp hoặc tên mơ hồ không:
-Những test nào đang bám implementation:
-Một refactoring nhỏ có thể thử:
-Điều phải giữ nguyên theo hợp đồng:
+Small behavior to add:
+Related user story / user problem:
+New test and test name:
+Given data:
+When action:
+Then result:
+At Red, test fails because:
+Minimal Green code:
+Related tests executed:
+What to Refactor:
+Evidence behavior is unchanged:
+Risks not tested at this layer:
+What the next cycle needs to learn:
 ~~~
 
-### 18.3. Phiếu kiểm tra giới hạn và chiến lược test
+### 18.2. Testability and Code Design Identification Sheet
 
 ~~~text
-Quy tắc nghiệp vụ cần bảo vệ:
-Unit test đang kiểm tra gì:
-Component/service test cần gì:
-Integration test cần gì:
-Concurrency / transaction / retry cần xác minh gì:
-Quyền truy cập và dữ liệu cần bảo vệ:
-Acceptance criteria từ phía người dùng:
-Điều kiện Definition of Done:
-Điều unit test không thể chứng minh:
-Ai cần review rủi ro và mốc kiểm tra:
+Object under test:
+Primary responsibility:
+API the caller truly needs:
+Existing dependencies:
+Which dependencies are external details:
+Which objects are easy to test with pure data:
+Is dependency injection / an interface needed, and why:
+Any hidden state or system time:
+Any duplicate code or ambiguous naming:
+Which tests are coupled to implementation:
+One small refactoring to try:
+What must stay unchanged per contract:
 ~~~
 
-### 18.4. Mẫu trao đổi sau một thử nghiệm TDD
+### 18.3. Boundary Limits and Test Strategy Checklist Sheet
 
 ~~~text
-Vùng mã và loại công việc:
-Vì sao thử TDD ở đây:
-Baseline và hạn chế dữ liệu:
-Số vòng hoặc trường hợp hành vi đã thực hiện:
-Điểm thiết kế được làm rõ:
-Phụ thuộc được giảm hoặc tăng:
-Lỗi / rework / thời gian giao quan sát được:
-Chất lượng CI và độ tin cậy test:
-Người dùng có nhận lợi ích gì:
-Điều chưa kết luận được:
-Quyết định: tiếp tục / điều chỉnh / mở rộng / dừng thử:
-Mốc kiểm tra lại:
+Business rule to protect:
+What unit tests are checking:
+What component/service tests need:
+What integration tests need:
+What concurrency / transaction / retry cases need verification:
+Permissions and data requiring protection:
+Acceptance criteria from user perspective:
+Definition of Done conditions:
+What unit tests cannot prove:
+Who must review risks and inspection points:
 ~~~
 
-Biểu mẫu chỉ nên được dùng khi giúp nhóm **học và ra quyết định**, không tạo thêm công việc giấy tờ cho mỗi vài dòng code.
+### 18.4. Post-TDD Experiment Review Template
 
-## 19. Checklist trước khi coi một vòng TDD và thiết kế là hoàn tất
+~~~text
+Code area and work type:
+Why try TDD here:
+Baseline and data limitations:
+Number of cycles or behavioral cases executed:
+Design points clarified:
+Dependencies reduced or increased:
+Defects / rework / delivery time observed:
+CI quality and test reliability:
+What benefit users received:
+What remains inconclusive:
+Decision: continue / adjust / expand / stop experiment:
+Next review milestone:
+~~~
+
+Templates should only be used when they help the team **learn and make decisions**, not to create extra paperwork for every few lines of code.
+
+## 19. Checklist Before Considering a TDD and Design Cycle Complete
 
 **Red – Green – Refactor:**
 
-- [ ] Có một hành vi nhỏ, có ích và được hiểu đúng từ yêu cầu.
-- [ ] Test mới được viết trước phần triển khai cần thiết.
-- [ ] Test Red **thất bại đúng lý do**, không chỉ vì lỗi setup hoặc môi trường.
-- [ ] Green dùng cách triển khai đơn giản đủ đáp ứng hành vi mới.
-- [ ] Các test trước đó vẫn đạt sau bước Green.
-- [ ] Refactor chỉ cải thiện cấu trúc, không lén thay đổi hành vi.
-- [ ] Test được chạy lại sau refactor để bảo vệ hành vi.
-- [ ] Khi test đã xanh sẵn, nhóm không cố phá mã mà chọn hành vi mới còn thiếu.
+- [ ] A small, useful behavior is identified and properly understood from requirements.
+- [ ] New test is written before the required implementation.
+- [ ] Red test **fails for the right reason**, not merely setup or environment errors.
+- [ ] Green uses a simple implementation sufficient for the new behavior.
+- [ ] Prior tests still pass after Green.
+- [ ] Refactor improves structure only, without sneaking in behavior changes.
+- [ ] Tests are rerun after refactoring to protect behavior.
+- [ ] When a test already passes, the team does not break code artificially, choosing a missing new behavior instead.
 
-**Chất lượng thiết kế:**
+**Design quality:**
 
-- [ ] API dễ hiểu từ góc nhìn người gọi.
-- [ ] Tên đối tượng/phương thức diễn đạt ngôn ngữ nghiệp vụ.
-- [ ] Mỗi thành phần có trách nhiệm đủ rõ; tránh lớp ôm cả nghiệp vụ lẫn ngoại vi không cần thiết.
-- [ ] Phụ thuộc được đưa qua ranh giới phù hợp khi có giá trị, không tạo interface hình thức.
-- [ ] Test ưu tiên kết quả quan sát được, không khóa cấu trúc private.
-- [ ] Không xây abstractions cho nhu cầu tương lai chưa có căn cứ.
-- [ ] Refactoring nhỏ được hỗ trợ bởi test; test cũng được refactor khi khó đọc.
+- [ ] API is easy to understand from the caller's perspective.
+- [ ] Object/method names reflect business language.
+- [ ] Each component has a sufficiently clear responsibility; avoid mixing core business and unnecessary external details.
+- [ ] Dependencies cross appropriate boundaries when valuable, without creating ceremonial interfaces.
+- [ ] Tests favor observable results over locking down private structure.
+- [ ] No abstractions built for unsubstantiated future needs.
+- [ ] Small refactorings are supported by tests; tests are also refactored when hard to read.
 
-**Giới hạn và tích hợp:**
+**Limits and integration:**
 
-- [ ] Unit test không bị coi là bằng chứng đầy đủ cho transaction hoặc concurrency.
-- [ ] Có kiểm thử tích hợp khi cần dữ liệu, network hoặc hợp đồng giữa thành phần.
-- [ ] Quyền truy cập, dữ liệu cá nhân, trường hợp lỗi và retry được xem theo rủi ro.
-- [ ] Test không phụ thuộc thời gian thật hoặc trạng thái chung một cách không kiểm soát.
-- [ ] Các kiểm thử quan trọng được đưa vào CI và tín hiệu pipeline đáng tin.
-- [ ] Acceptance criteria và Definition of Done được phân biệt, cùng được đáp ứng ở phạm vi phù hợp.
-- [ ] Increment có ích được kiểm tra với người dùng; test xanh không đồng nghĩa Product Goal đã đạt.
-- [ ] Việc cải tiến được đánh giá bằng flow, chất lượng và kết quả sản phẩm, không chỉ test count hoặc coverage.
+- [ ] Unit tests are not treated as complete proof for transactions or concurrency.
+- [ ] Integration tests exist when data, network, or inter-component contracts matter.
+- [ ] Access permissions, personal data, error cases, and retries are evaluated by risk.
+- [ ] Tests do not depend uncontrollably on wall-clock time or shared state.
+- [ ] Important tests are included in CI and pipeline signals are trustworthy.
+- [ ] Acceptance criteria and Definition of Done are distinguished and jointly satisfied in scope.
+- [ ] Useful Increments are verified with users; green tests do not equal achieving the Product Goal.
+- [ ] Improvement is evaluated via flow, quality, and product outcomes, not just test count or coverage.
 
-**Kết luận:** TDD hữu ích nhất khi được thực hành như **một vòng phản hồi về cả hành vi lẫn thiết kế mã**. **Red** làm rõ điều còn thiếu; **Green** giúp tạo hành vi đơn giản; **Refactor** biến sự an tâm từ kiểm thử thành cơ hội giảm trùng lặp, cải thiện ranh giới và giữ mã dễ thay đổi. Khi kết hợp với integration tests, CI, pairing, Definition of Done và phản hồi người dùng, TDD hỗ trợ mục tiêu Agile: **giao phần mềm có giá trị theo từng bước nhỏ, phát hiện sai lệch sớm và duy trì khả năng thích ứng mà không đánh đổi chất lượng**.
+**Conclusion:** TDD is most useful when practiced as **a feedback loop for both behavior and code design**. **Red** clarifies what is missing; **Green** produces simple behavior; **Refactor** turns testing confidence into opportunities to reduce duplication, improve boundaries, and keep code changeable. Combined with integration tests, CI, pairing, Definition of Done, and user feedback, TDD supports Agile's aim: **delivering valuable software in small steps, catching deviations early, and sustaining adaptability without compromising quality**.

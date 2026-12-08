@@ -1,108 +1,108 @@
-# Kiểm soát cổng, cơ sở dữ liệu và tài nguyên ngoài khi chạy trên CI
+# Controlling Ports, Databases, and External Resources When Running in CI
 
-## 1. Vấn đề: integration test đúng trên laptop nhưng thất bại trong CI
+## 1. The problem: integration tests pass on a laptop yet fail in CI
 
-**Kiểm thử tích hợp (integration test)** xác nhận nhiều thành phần thực sự phối hợp: ứng dụng và cơ sở dữ liệu, giao tiếp TCP/HTTP, hàng đợi, object storage, dịch vụ OAuth thử nghiệm hoặc một container phụ trợ. Khác với unit test chỉ gọi hàm và mock, integration test thường phải **tạo, truy cập và dọn dẹp tài nguyên có vòng đời thực**.
+**Integration testing** verifies that multiple components truly work together: the application and a database, TCP/HTTP communication, message queues, object storage, a test OAuth service, or an auxiliary container. Unlike unit tests that only call functions and mocks, integration tests often must **provision, access, and clean up resources with real lifecycles**.
 
-Trong môi trường CI, nhiều job có thể chạy đồng thời trên cùng host, cùng Docker daemon hoặc một dịch vụ dùng chung. Lúc đó những giả định “máy này chỉ có một test” dễ gây lỗi:
+In a CI environment, multiple jobs can run concurrently on the same host, the same Docker daemon, or a shared service. Assumptions like "this machine only runs one test at a time" quickly break:
 
-- Hai job cùng bind **cổng 8080** dẫn đến `BindException: Address already in use`.
-- Hai test cùng ghi bảng `users` trong database tên `test`, làm assertions sai hoặc xóa dữ liệu của nhau.
-- Một job kết thúc và dọn **container hoặc schema của job khác** vì hai job dùng chung project name.
-- Test kết nối **localhost** nhưng dịch vụ thực sự chạy ở container khác hoặc ở Docker host khác.
-- Database process đã start, nhưng **chưa sẵn sàng nhận connection**; test fail ngẫu nhiên do timing.
-- CI không có quyền truy cập Docker socket hoặc private repository chứa image.
-- Dịch vụ bên ngoài phản hồi chậm, rate-limit hoặc có dữ liệu cũ; test không tái lập được.
-- Test lỗi ngay trong phase integration-test; script cleanup không chạy và để lại port, process, volume hay dữ liệu.
-- Mật khẩu test database bị ghi vào log, URL chứa password hoặc artifact CI.
+- Two jobs both bind **port 8080**, causing `BindException: Address already in use`.
+- Two tests both write to the `users` table in a database named `test`, breaking assertions or deleting each other's data.
+- One job finishes and deletes **another job's container or schema** because both jobs share a project name.
+- A test connects to **localhost** even though the service actually runs in another container or on a remote Docker host.
+- The database process started, yet is **not ready to accept connections**; tests fail intermittently due to timing.
+- CI lacks permissions to access the Docker socket or a private image registry.
+- An external service responds slowly, rate-limits, or has stale data; tests become non-reproducible.
+- A test fails right in `integration-test`; the cleanup script does not run and leaves behind ports, processes, volumes, or data.
+- Test database passwords leak into logs, URLs containing passwords, or CI artifacts.
 
-Mục tiêu không đơn giản là “mở cổng trống” hay “tăng timeout”, mà là **quản trị toàn bộ vòng đời tài nguyên**:
+The goal is not merely "pick a free port" or "increase timeouts", but **governing the entire resource lifecycle**:
 
-**Tạo đúng phạm vi → chờ sẵn sàng → dùng với định danh riêng → xác minh → dọn dẹp dù test fail → ghi nhận lỗi đủ chẩn đoán mà không lộ secret.**
+**Provision within scope → wait for readiness → use with a unique identifier → verify → clean up even on test failure → record actionable diagnostics without leaking secrets.**
 
-Trong Maven, nên phối hợp **Maven Failsafe Plugin**, JUnit Jupiter và cơ chế cấp tài nguyên của CI/Testcontainers hoặc service orchestration. Mỗi thành phần có phạm vi kiểm soát riêng.
+In Maven, coordinate **Maven Failsafe Plugin**, JUnit Jupiter, and resource management from CI/Testcontainers or service orchestration. Each component has its own scope of control.
 
-## 2. Bản đồ những tài nguyên cần kiểm soát
+## 2. Map of resources to control
 
-| Tài nguyên | Xung đột điển hình | Cách kiểm soát ưu tiên |
+| Resource | Typical conflict | Preferred control strategy |
 | --- | --- | --- |
-| **TCP/HTTP port** | Hai server bind cùng host/port. | Cho OS cấp cổng động `0`; đọc cổng đã bind; ở container dùng mapped port do runtime cung cấp. |
-| **Database instance** | Nhiều job xóa/sửa cùng dữ liệu. | Instance/container riêng; nếu phải chia sẻ, schema/tenant/database riêng theo job. |
-| **Database rows** | Test dùng ID cố định, xóa toàn bảng. | UUID/namespace riêng; cleanup theo ownership, transaction rollback khi áp dụng đúng. |
-| **Container** | Job dừng nhầm container hoặc trùng hostname/network. | Tên/project/network riêng theo job; label ownership; cleanup đúng nguồn. |
-| **Filesystem/volume** | Test cùng ghi `target/output.json` hoặc volume chung. | `@TempDir`, thư mục theo module/job, volume riêng. |
-| **Network service** | Không sẵn sàng, rate limit, timeout, DNS không ổn định. | Health/readiness check, timeout hữu hạn, endpoint thử nghiệm do nhóm quản lý. |
-| **Queue/topic/bucket** | Message của test A đi vào test B. | Topic/queue/prefix riêng, correlation ID, TTL, cleanup có giới hạn. |
-| **Credentials** | Secret lộ qua command line/log; quyền quá rộng. | Secret store, tài khoản test riêng, quyền tối thiểu, redaction. |
-| **CPU/RAM/connection pool** | Nhiều fork/JVM/container gây OOM hoặc hết kết nối. | Giới hạn song song, metrics, quotas, phân bổ resource trên CI. |
+| **TCP/HTTP port** | Two servers bind the same host/port. | Let the OS assign ephemeral port `0`; read the bound port; for containers, use runtime-supplied mapped ports. |
+| **Database instance** | Multiple jobs overwrite/delete shared data. | Dedicated instance/container; if shared, dedicated schema/tenant/database per job. |
+| **Database rows** | Tests reuse fixed IDs or truncate entire tables. | Unique UUID/namespace; ownership-scoped cleanup; transaction rollback where valid. |
+| **Container** | Job stops the wrong container or collides on hostname/network. | Job-specific names/projects/networks; ownership labels; scoped cleanup. |
+| **Filesystem/volume** | Tests write to `target/output.json` or a shared volume concurrently. | `@TempDir`, per-module/per-job directories, isolated volumes. |
+| **Network service** | Not ready, rate-limited, timed out, unstable DNS. | Health/readiness checks, bounded timeouts, team-managed test endpoints. |
+| **Queue/topic/bucket** | Test A's messages reach Test B. | Separate topic/queue/prefix, correlation IDs, TTLs, scoped cleanup. |
+| **Credentials** | Secrets exposed via CLI/logs; overly broad permissions. | Secret store, dedicated test accounts, least privilege, redaction. |
+| **CPU/RAM/connection pool** | Too many forks/JVMs/containers trigger OOM or exhaust connections. | Cap concurrency, monitor metrics, set quotas and CI resource allocations. |
 
-**Không dùng tài nguyên production cho integration tests có thể ghi/xóa dữ liệu.** Endpoint phải thuộc môi trường thử nghiệm được cho phép, và các thao tác cleanup phải giới hạn đúng tài nguyên do job sở hữu.
+**Never use production resources for integration tests that can write or delete data.** Endpoints must belong to authorized test environments, and cleanup operations must target only resources owned by that job.
 
-## 3. Phân biệt cổng cố định, cổng động và container mapped port
+## 3. Distinguishing fixed ports, dynamic ports, and container mapped ports
 
-Một server TCP phải bind đến một **địa chỉ mạng** và **cổng**. Ghi `localhost:8080` trong test có vẻ tiện, nhưng chỉ an toàn nếu bảo đảm duy nhất một process chiếm cổng đó trên network namespace đang xét.
+A TCP server must bind to a **network address** and **port**. Writing `localhost:8080` in a test looks convenient, yet is safe only if guaranteed a single process claims that port in the target network namespace.
 
-### 3.1. Cổng động bằng port 0
+### 3.1. Ephemeral ports via port 0
 
-Với Java:
+In Java:
 
 ~~~java
 try (java.net.ServerSocket listener =
          new java.net.ServerSocket(
                  0, 10, java.net.InetAddress.getLoopbackAddress())) {
     int actualPort = listener.getLocalPort();
-    System.out.println("Port đã được cấp: " + actualPort);
+    System.out.println("Assigned port: " + actualPort);
 }
 ~~~
 
-Đây là **đoạn mã minh họa**, không phải chương trình độc lập, vì còn cần class/method bao quanh. Tham số `0` yêu cầu hệ điều hành **cấp một cổng khả dụng ngay trong thao tác bind**. Sau đó `getLocalPort()` trả về cổng đã được cấp.
+This is an **illustrative code snippet**, not a standalone program, since it needs an enclosing class/method. Passing `0` asks the operating system to **assign an available port atomically during bind**. Afterward, `getLocalPort()` returns the assigned port.
 
-Không assert một con số cụ thể: cổng được chọn có thể khác ở mỗi lượt chạy. Một chương trình thử nghiệm tốt chỉ assert **port nằm trong dải hợp lệ** và kết nối được tới endpoint thật.
+Never assert a specific port number: the chosen port can differ on every run. A sound test only asserts **the port falls in the valid range** and clients can connect to the real endpoint.
 
-**Tránh mô hình check-then-bind:**
+**Avoid the check-then-bind pattern:**
 
 ~~~text
-Bước 1: mở socket tạm để "tìm cổng rảnh"
-Bước 2: đóng socket đó
-Bước 3: khởi động server thật trên cùng số cổng
+Step 1: open a temporary socket to "find a free port"
+Step 2: close that socket
+Step 3: start the real server on that port number
 ~~~
 
-Giữa bước 2 và 3, một process khác có thể chiếm cổng. Đây là **TOCTOU race** (time-of-check/time-of-use). Ưu tiên framework hỗ trợ `port=0` **và trả cổng sau khi server đã bind**, hoặc cấp/giữ socket theo cách server thực sự hỗ trợ.
+Between steps 2 and 3, another process can grab the port. This is a **TOCTOU race** (time-of-check/time-of-use). Prefer frameworks that support `port=0` **and report the port after the server binds**, or allocate/retain sockets in a way the server directly supports.
 
-### 3.2. Loopback không giống hostname của container
+### 3.2. Loopback is not a container's hostname
 
-`InetAddress.getLoopbackAddress()` trỏ tới loopback của **network namespace đang chạy test**. Nếu test và ứng dụng cùng JVM/host, điều này hợp lý. Nhưng `localhost` **bên trong một container khác** không phải localhost của Docker host hay container dịch vụ.
+`InetAddress.getLoopbackAddress()` points to the loopback of the **network namespace running the test**. When test and application share a JVM/host, this makes sense. However, `localhost` **inside another container** is not the Docker host's or service container's `localhost`.
 
-Với dịch vụ container hóa, phải dùng **hostname/IP và mapped port do hạ tầng cấp**, không mặc định `localhost:5432`. Khi Testcontainers chạy trên Docker host từ xa, `container.getHost()` có thể khác `localhost`.
+For containerized services, always use the **hostname/IP and mapped port provided by the infrastructure**, never assuming `localhost:5432`. When Testcontainers runs against a remote Docker host, `container.getHost()` can differ from `localhost`.
 
-### 3.3. Readiness khác với process started
+### 3.3. Readiness differs from process started
 
-Một container/process đã được tạo **không có nghĩa dịch vụ có thể phục vụ request**. Đối với cơ sở dữ liệu, cần đủ điều kiện: socket đang mở, authentication/DB startup hoàn tất, schema/migration phù hợp và user thử nghiệm có quyền.
+A container/process being created **does not mean the service can handle requests**. For a database, several conditions must hold: the socket is open, authentication/DB startup finished, schemas/migrations match, and the test user has permissions.
 
-Không dùng cố định `Thread.sleep(5000)` như một hợp đồng sẵn sàng. Hãy dùng health check, kiểm tra JDBC connection hoặc HTTP readiness với **deadline hữu hạn**, backoff hợp lý và thông báo lỗi rõ.
+Never use a fixed `Thread.sleep(5000)` as a readiness contract. Use health checks, JDBC connection checks, or HTTP readiness polling with a **finite deadline**, sensible backoff, and clear error messages.
 
-## 4. Maven Surefire và Failsafe giữ những vai trò nào?
+## 4. What roles do Maven Surefire and Failsafe play?
 
 ### Maven Surefire Plugin
 
-**Surefire** thường chạy các **unit tests** ở phase `test`. Tên class mặc định thường như `ExampleTest`, `TestExample`, `ExampleTests`, `ExampleTestCase`. Những test thuần logic nhanh không cần Docker/DB nên giữ ở tầng unit.
+**Surefire** normally runs **unit tests** in the `test` phase. Default class names follow `ExampleTest`, `TestExample`, `ExampleTests`, `ExampleTestCase`. Fast pure-logic tests not needing Docker/DB belong at the unit layer.
 
 ### Maven Failsafe Plugin
 
-**Failsafe** dành cho **integration tests**, thường có tên class:
+**Failsafe** targets **integration tests**, usually with class names:
 
-- Bắt đầu bằng `IT` như `ITDatabase`.
-- Kết thúc bằng `IT` như `DatabaseIT`.
-- Kết thúc bằng `ITCase` như `DatabaseITCase`.
+- Starting with `IT` such as `ITDatabase`.
+- Ending with `IT` such as `DatabaseIT`.
+- Ending with `ITCase` such as `DatabaseITCase`.
 
-Hai goal quan trọng:
+Two key goals:
 
-- `failsafe:integration-test`: thực thi integration tests và ghi kết quả, **không kết thúc build ngay chỉ vì assertion failure**.
-- `failsafe:verify`: đánh giá kết quả integration tests và **đánh fail build** nếu cần.
+- `failsafe:integration-test`: runs integration tests and records results, **without immediately halting the build solely due to an assertion failure**.
+- `failsafe:verify`: evaluates integration test results and **fails the build** if necessary.
 
-Điều này cho phép Maven tiếp tục đi qua `post-integration-test` để đóng dịch vụ hoặc giải phóng môi trường sau khi test thất bại, trước khi goal `verify` đánh dấu thất bại.
+This lets Maven proceed through `post-integration-test` to shut down services or release environments after a test fails, before `verify` flags the failure.
 
-### Chuỗi phase đáng nhớ
+### Phase sequence to remember
 
 ~~~text
 validate
@@ -111,32 +111,32 @@ compile -> test-compile -> test (Surefire unit tests)
   |
 package
   |
-pre-integration-test    setup môi trường bên ngoài, nếu có plugin bind
+pre-integration-test    set up external environment, if plugin bound
   |
-integration-test        Failsafe chạy IT và lưu kết quả
+integration-test        Failsafe runs ITs and saves results
   |
-post-integration-test   dọn môi trường, nếu có plugin bind
+post-integration-test   clean up environment, if plugin bound
   |
-verify                  Failsafe kiểm tra IT result và quyết định PASS/FAIL
+verify                  Failsafe checks IT results and decides PASS/FAIL
 ~~~
 
-**Dùng `mvn verify` cho quy trình integration test.** Không gọi riêng `mvn integration-test` như lệnh cuối pipeline: Maven sẽ dừng tại phase đó, nên các phase sau — trong đó có `post-integration-test` và `verify` — **không chạy**.
+**Use `mvn verify` for integration test workflows.** Never call `mvn integration-test` alone as the final pipeline command: Maven stops at that phase, so later phases—including `post-integration-test` and `verify`—**do not run**.
 
-Phân biệt rõ: Failsafe giúp **không fail sớm vì test assertion trong phase integration-test**, nhưng **không bảo đảm cleanup khi Maven bị kill, máy mất điện, Docker daemon sập, setup plugin lỗi trước đó, hoặc một goal khác chặn lifecycle**. CI vẫn cần cleanup hook/TTL và chính sách sở hữu tài nguyên.
+Keep the distinction clear: Failsafe prevents **early failure on test assertions in `integration-test`**, yet **does not guarantee cleanup if Maven is killed, power is lost, the Docker daemon crashes, a prior setup plugin fails, or another goal halts the lifecycle**. CI still needs cleanup hooks/TTLs and resource ownership policies.
 
-## 5. Ví dụ Java 17 chạy được không cần Docker: TCP + H2
+## 5. Runnable Java 17 example without Docker: TCP + H2
 
-Ta xây một dự án Maven nhỏ có:
+We will build a small Maven project containing:
 
-- **Unit test** cho một hàm trả trạng thái.
-- **Integration test TCP**: mở server qua `ServerSocket(0)` rồi client kết nối vào **cổng động thực tế**.
-- **Integration test JDBC**: dùng H2 in-memory database **riêng cho từng test**, tạo bảng, ghi và truy vấn dữ liệu rồi đóng kết nối.
+- A **unit test** for a status-returning function.
+- A **TCP integration test**: opens a server with `ServerSocket(0)` and connects a client to the **real dynamic port**.
+- A **JDBC integration test**: uses a **per-test isolated** H2 in-memory database, creates a table, writes and queries data, then closes connections.
 
-Đây là **môi trường thực thi giao tiếp TCP/JDBC thật**, nhưng **H2 chạy trong process** chứ không phải một PostgreSQL/MySQL server ngoài JVM. Nó là **baseline tái lập không cần Docker**, không thay thế test với engine DB production. Phần sau trình bày cách chuyển sang PostgreSQL/Testcontainers.
+This is a **real TCP/JDBC execution environment**, yet **H2 runs in-process** rather than as an external PostgreSQL/MySQL server outside the JVM. It is a **reproducible Docker-free baseline**, not a replacement for testing against the production DB engine. Later sections explain moving to PostgreSQL/Testcontainers.
 
-Yêu cầu: **JDK 17+**, Maven tương thích với plugin versions được pin và kết nối tới Maven repository được phép để tải JUnit, H2 và plugins.
+Requirements: **JDK 17+**, Maven compatible with the pinned plugin versions, and access to an authorized Maven repository to fetch JUnit, H2, and plugins.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 ci-integration-demo/
@@ -151,7 +151,7 @@ ci-integration-demo/
             └── DatabaseIT.java
 ~~~
 
-### 5.1. pom.xml hoàn chỉnh
+### 5.1. Complete pom.xml
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -229,15 +229,15 @@ ci-integration-demo/
 </project>
 ~~~
 
-Đọc POM:
+Reading the POM:
 
-1. JUnit Jupiter và H2 có **scope test**: chúng không là dependency runtime của class chính.
-2. Compiler Plugin nhắm Java 17.
-3. Surefire chạy `StatusEndpointTest` trong phase `test`.
-4. Failsafe được **bind cả `integration-test` và `verify`**; hai class `TcpPortIT`, `DatabaseIT` khớp quy ước Failsafe.
-5. `failIfNoTests=true` giúp pipeline phát hiện khi test tương ứng bị đổi tên/lọc sai và không còn test nào được phát hiện. Nếu một module hợp lệ thực sự không có IT, cần cấu hình theo module/profile thay vì áp quy tắc này bừa bãi vào toàn reactor.
-6. `forkCount=1`, `reuseForks=true` giới hạn mỗi plugin execution theo một JVM test fork cho ví dụ, giúp dễ chẩn đoán. Không có nghĩa toàn CI chỉ có một JVM: nhiều module/job vẫn có thể chạy đồng thời.
-7. Version được chốt cho ví dụ; **không khẳng định đây là bản mới nhất**. Khi áp dụng production cần xem compatibility/security policy và cập nhật có kiểm chứng.
+1. JUnit Jupiter and H2 have **test scope**: they are not runtime dependencies of the main class.
+2. Compiler Plugin targets Java 17.
+3. Surefire runs `StatusEndpointTest` in `test`.
+4. Failsafe is **bound to both `integration-test` and `verify`**; `TcpPortIT` and `DatabaseIT` match Failsafe conventions.
+5. `failIfNoTests=true` helps the pipeline catch tests being renamed or filtered out so zero tests are discovered. If a valid module genuinely has no ITs, configure per module/profile rather than imposing this blindly across the entire reactor.
+6. `forkCount=1`, `reuseForks=true` constrains each plugin execution to one test fork JVM for this example, aiding diagnosis. It does not mean all of CI has only one JVM: multiple modules/jobs can still run concurrently.
+7. Versions are pinned for this example; **they are not claimed to be the latest**. For production adoption, review compatibility/security policies and update deliberately with testing.
 
 ### 5.2. src/main/java/vn/example/ci/StatusEndpoint.java
 
@@ -274,7 +274,7 @@ public final class StatusEndpoint {
 }
 ~~~
 
-`serveOnce()` thực hiện **giao tiếp thật qua TCP**: chờ một kết nối, ghi chuỗi `PONG` và ký tự xuống dòng, rồi đóng client. Nó **không tự bind cổng hoặc tạo background server**; integration test sẽ cấp `ServerSocket` và quản lý thread/lifecycle. Nhờ vậy việc chọn cổng và cleanup nằm trong test harness.
+`serveOnce()` performs **real TCP communication**: accepts a connection, writes `PONG` and a newline, then closes the client. It **does not bind a port itself or spawn a background server**; the integration test supplies `ServerSocket` and manages threads/lifecycles. That keeps port allocation and cleanup inside the test harness.
 
 ### 5.3. src/test/java/vn/example/ci/StatusEndpointTest.java
 
@@ -292,7 +292,7 @@ class StatusEndpointTest {
 }
 ~~~
 
-Đây là **unit test** thuần, không mở TCP socket hoặc DB. Surefire nhận diện class `StatusEndpointTest` qua tên kết thúc bằng `Test`.
+This is a pure **unit test**, opening no TCP sockets or DBs. Surefire recognizes `StatusEndpointTest` via its `Test` suffix.
 
 ### 5.4. src/test/java/vn/example/ci/TcpPortIT.java
 
@@ -360,16 +360,16 @@ class TcpPortIT {
 }
 ~~~
 
-**Vì sao ví dụ này tránh xung đột cổng:**
+**Why this example avoids port conflicts:**
 
-- `new ServerSocket(0, ...)` **bind luôn** cổng trống, không check rồi đóng socket.
-- `assignedPort` được đọc **sau khi bind**, nên client dùng đúng cổng.
-- Server và client cùng dùng `InetAddress.getLoopbackAddress()`, tránh hardcode IPv4 `127.0.0.1` khi JVM/OS ưu tiên IPv6 loopback.
-- `Socket.connect` và `readLine` có timeout hữu hạn; `listener.setSoTimeout` tránh chờ accept vô hạn.
-- `try-with-resources` đóng client và listener; `finally` dừng executor.
-- `Future.get(...)` truyền lỗi từ worker thread về test thay vì chỉ in lỗi ở background thread rồi để test pass giả.
+- `new ServerSocket(0, ...)` **binds immediately** to a free port without checking and closing first.
+- `assignedPort` is read **after binding**, so the client uses the exact bound port.
+- Server and client both use `InetAddress.getLoopbackAddress()`, avoiding hardcoding IPv4 `127.0.0.1` when the JVM/OS prefers IPv6 loopback.
+- `Socket.connect` and `readLine` have finite timeouts; `listener.setSoTimeout` prevents waiting indefinitely on `accept`.
+- `try-with-resources` closes the client and listener; `finally` shuts down the executor.
+- `Future.get(...)` propagates errors from the worker thread back to the test instead of only logging on a background thread and letting the test pass falsely.
 
-**Không assert port phải là 8080, 50000 hay bất kỳ giá trị cố định nào.** Nếu CI hạn chế socket loopback, test cần chạy trên runner có quyền network phù hợp hoặc được đánh dấu skip theo policy rõ ràng; đừng tự động mở inbound port công khai.
+**Never assert the port must be 8080, 50000, or any fixed number.** If CI restricts loopback sockets, run tests on runners with appropriate network permissions or skip them per explicit policy; never automatically open public inbound ports.
 
 ### 5.5. src/test/java/vn/example/ci/DatabaseIT.java
 
@@ -422,18 +422,18 @@ class DatabaseIT {
 }
 ~~~
 
-Ví dụ sử dụng **JDBC thật và SQL DDL/DML thật**, nhưng **H2 in-memory**, không cần database process bên ngoài. Mỗi lần test tạo một tên database ngẫu nhiên dạng chữ/số; test A không dùng chung database với test B ngay cả khi chúng nằm trong cùng JVM.
+This example uses **real JDBC and real SQL DDL/DML**, yet **H2 in-memory**, needing no external database process. Each test run generates a random alphanumeric database name; test A never shares a database with test B even within the same JVM.
 
-- `try-with-resources` đóng `ResultSet`, `PreparedStatement`, `Statement` và `Connection`.
-- Không bật `DB_CLOSE_DELAY=-1`: database H2 in-memory có thể bị hủy khi connection cuối đóng theo cấu hình mặc định, tránh tích lũy nhiều database trong fork.
-- Không dùng credential production; tài khoản `sa` và password rỗng chỉ trong **H2 local thử nghiệm**, không nên suy rộng sang service thật.
-- Không sinh SQL object name từ dữ liệu CI tùy ý: tên trong ví dụ được tạo bằng UUID và tiền tố cố định, không lấy trực tiếp tên branch/job thiếu kiểm tra.
+- `try-with-resources` closes `ResultSet`, `PreparedStatement`, `Statement`, and `Connection`.
+- `DB_CLOSE_DELAY=-1` is not enabled: the H2 in-memory database can be destroyed when the last connection closes per default settings, avoiding accumulating databases in the fork.
+- No production credentials are used; `sa` and an empty password apply only to **local H2 testing** and must not be extrapolated to real services.
+- Never build SQL object names from arbitrary CI inputs: names here use a UUID and fixed prefix rather than raw unvalidated branch/job names.
 
-**Giới hạn:** H2 không đảm bảo hành vi PostgreSQL/MySQL về transaction isolation, locking, kiểu dữ liệu, SQL dialect, extension, migration hoặc connection limits. Hãy dùng H2 cho baseline/logic phù hợp và **thêm test với engine database thực sự** khi ứng dụng phụ thuộc vào đặc tính của engine đó.
+**Limitation:** H2 does not match PostgreSQL/MySQL behavior for transaction isolation, locking, data types, SQL dialects, extensions, migrations, or connection limits. Use H2 for suitable baseline/logic tests and **add tests against the real database engine** when the application relies on engine-specific features.
 
-## 6. Chạy và kiểm chứng kết quả của dự án
+## 6. Running and verifying the project's results
 
-Tại thư mục `ci-integration-demo`:
+In the `ci-integration-demo` directory:
 
 ~~~bash
 mvn --version
@@ -441,23 +441,23 @@ mvn -B -ntp clean verify
 java -cp target/classes vn.example.ci.StatusEndpoint
 ~~~
 
-Khi JDK 17, Maven, dependency và quyền mở loopback socket hợp lệ, có thể kỳ vọng:
+When JDK 17, Maven, dependencies, and loopback socket permissions are valid, you can expect:
 
-- Surefire chạy **1 unit test**: `StatusEndpointTest`.
-- Failsafe chạy **2 integration tests**: `TcpPortIT` và `DatabaseIT`.
-- Báo cáo unit test ở `target/surefire-reports`.
-- Báo cáo integration test ở `target/failsafe-reports`.
-- Lệnh `mvn verify` chạy cả hai tầng, rồi dùng goal Failsafe verify quyết định kết quả IT.
+- Surefire runs **1 unit test**: `StatusEndpointTest`.
+- Failsafe runs **2 integration tests**: `TcpPortIT` and `DatabaseIT`.
+- Unit test reports in `target/surefire-reports`.
+- Integration test reports in `target/failsafe-reports`.
+- `mvn verify` runs both tiers, then uses Failsafe `verify` to decide the IT outcome.
 
-**Stdout chính xác của riêng lệnh Java cuối cùng:**
+**Exact stdout of only the final Java command:**
 
 ~~~text
 CI integration demo: PONG
 ~~~
 
-`mvn verify` **không tự chạy `StatusEndpoint.main`**. Không khẳng định tổng log Maven sẽ đúng một mẫu cố định vì thread timing, cache, Maven/JDK version và plugin logs có thể khác nhau.
+`mvn verify` **does not automatically run `StatusEndpoint.main`**. Do not claim the full Maven log matches a fixed template since thread timings, caches, Maven/JDK versions, and plugin logs vary.
 
-### Quan sát test reports
+### Inspecting test reports
 
 **Linux/macOS:**
 
@@ -473,42 +473,42 @@ Get-ChildItem target\surefire-reports
 Get-ChildItem target\failsafe-reports
 ~~~
 
-Một số file có tên dạng `TEST-vn.example.ci.DatabaseIT.xml`, `TEST-vn.example.ci.TcpPortIT.xml` và summary của Failsafe; tên/metadata cụ thể phụ thuộc plugin version. Báo cáo là bằng chứng test đã được phát hiện/chạy; **đừng chỉ thấy `BUILD SUCCESS` rồi bỏ qua việc test đã bị skip hoặc không được match**.
+Files appear with names like `TEST-vn.example.ci.DatabaseIT.xml`, `TEST-vn.example.ci.TcpPortIT.xml`, and Failsafe's summary; exact names/metadata depend on plugin version. Reports are evidence that tests were discovered/executed; **never just see `BUILD SUCCESS` and overlook skipped or unmatched tests**.
 
-### Vì sao `mvn test` không đủ?
+### Why is `mvn test` insufficient?
 
 ~~~bash
 mvn -B -ntp test
 ~~~
 
-Thông thường Surefire chạy unit tests, nhưng lifecycle **chưa tới integration-test/verify**, nên ví dụ không chạy Failsafe IT. Lệnh `mvn package` cũng chưa tới phase integration-test; không dùng nó làm bằng chứng integration tests pass.
+Surefire normally runs unit tests, yet the lifecycle **has not reached `integration-test`/`verify`**, so the example does not run Failsafe ITs. `mvn package` also stops before `integration-test`; never use it as proof integration tests passed.
 
-**Lệnh chính cho CI có kiểm thử tích hợp là `mvn clean verify`**, sau đó xem báo cáo và artifact được phát hành.
+**The primary command for CI with integration tests is `mvn clean verify`**, followed by inspecting reports and published artifacts.
 
-## 7. Một ứng dụng thật cần cổng từ đâu?
+## 7. Where does a real application get its port?
 
-Tùy kiến trúc, cổng được cấp ở nơi khác nhau:
+Depending on architecture, ports are allocated differently:
 
-| Kiến trúc | Cách chọn cổng đúng | Cách test lấy địa chỉ |
+| Architecture | Right way to choose a port | How tests retrieve the address |
 | --- | --- | --- |
-| Server Java trong cùng JVM | Bind `port=0`. | Đọc `ServerSocket.getLocalPort()` hoặc API server của framework. |
-| Spring Boot test khởi chạy HTTP | Dùng random-port test mode của framework. | Lấy actual local server port được framework inject, không hardcode 8080. |
-| Container Testcontainers | Expose **container port** cố định nhưng map sang **host port ngẫu nhiên**. | `container.getHost()` + `container.getMappedPort(containerPort)` sau khi start. |
-| Docker Compose trong CI | Dùng project name/network riêng, chọn port mapping có kiểm soát. | Đọc mapping từ Docker/Compose; không giả định host port cố định. |
-| Kubernetes test namespace | Service DNS/port trong namespace; ingress chỉ khi cần. | Endpoint được orchestrator cấp trong namespace, không gán localhost máy CI. |
-| Dịch vụ ngoài do đội khác vận hành | URL/credentials từ cấu hình môi trường thử nghiệm. | Health check, contract và quyền; không tự mở cổng trên host đó. |
+| Java server in same JVM | Bind `port=0`. | Read `ServerSocket.getLocalPort()` or framework server API. |
+| Spring Boot test starting HTTP | Use framework random-port test mode. | Read actual local server port injected by framework, never hardcode 8080. |
+| Testcontainers container | Expose fixed **container port** yet map to **random host port**. | `container.getHost()` + `container.getMappedPort(containerPort)` after startup. |
+| Docker Compose in CI | Use dedicated project name/network and controlled port mappings. | Read mapping from Docker/Compose; do not assume fixed host ports. |
+| Kubernetes test namespace | Service DNS/port within namespace; ingress only when needed. | Orchestrator-provided endpoint inside namespace, not CI host localhost. |
+| External service run by another team | URL/credentials from test environment config. | Health checks, contracts, and permissions; never open ports on that host yourself. |
 
-**Cổng trong container** và **cổng trên host** không giống nhau. PostgreSQL có thể nghe cổng **5432 bên trong container**, nhưng Testcontainers ánh xạ nó sang một cổng host ngẫu nhiên để tránh va chạm. Đó là lý do không được tự tạo JDBC URL `jdbc:postgresql://localhost:5432/...` khi dùng Testcontainers trong CI.
+**Container ports** and **host ports** are not the same. PostgreSQL may listen on **port 5432 inside the container**, yet Testcontainers maps it to a random host port to avoid collisions. That is why you must never manually construct `jdbc:postgresql://localhost:5432/...` when using Testcontainers in CI.
 
-## 8. Testcontainers: cô lập PostgreSQL để test integration thực hơn
+## 8. Testcontainers: isolating PostgreSQL for higher-fidelity integration tests
 
-Nếu ứng dụng phụ thuộc tính năng PostgreSQL cụ thể, nên có một tầng IT dùng PostgreSQL thực sự. **Testcontainers for Java** có thể khởi tạo container theo vòng đời test, expose port ngẫu nhiên và cung cấp JDBC URL thực.
+If the application relies on PostgreSQL-specific features, keep an IT tier using real PostgreSQL. **Testcontainers for Java** can spin up a container tied to the test lifecycle, expose a random port, and supply a real JDBC URL.
 
-**Điều kiện để chạy phần này:** runner phải có **container runtime/Docker API tương thích**, quyền truy cập image và tài nguyên cần thiết. Không phải mọi hosted CI runner cho phép Docker-in-Docker hoặc mount Docker socket. Phần này **là ví dụ mở rộng có điều kiện**, không nằm trong POM Docker-free ở mục 5.
+**Prerequisite to run this section:** the runner must have a **compatible container runtime/Docker API**, image pull access, and sufficient resources. Not all hosted CI runners allow Docker-in-Docker or mounting the Docker socket. This section is a **conditional extension example**, not part of the Docker-free POM in section 5.
 
-### 8.1. Thêm dependency cho Testcontainers
+### 8.1. Adding Testcontainers dependencies
 
-Với các module Testcontainers **2.0.5** theo tài liệu cùng nhánh và PostgreSQL JDBC driver được pin, thêm các mục sau vào `<dependencies>` của POM:
+With Testcontainers **2.0.5** modules per that branch's docs and a pinned PostgreSQL JDBC driver, add these to `<dependencies>` in the POM:
 
 ~~~xml
 <dependency>
@@ -531,9 +531,9 @@ Với các module Testcontainers **2.0.5** theo tài liệu cùng nhánh và Pos
 </dependency>
 ~~~
 
-Đây là **đoạn phụ thuộc thêm**, không phải POM độc lập. Các tọa độ Testcontainers 2.x ở đây khác một số ví dụ cũ dùng tên artifact từ Testcontainers 1.x; **không trộn BOM/module versions giữa hai nhánh**. Kiểm tra Java/Docker compatibility và chính sách vulnerability/license trước khi dùng trong sản phẩm.
+This is an **additional dependency snippet**, not a standalone POM. These Testcontainers 2.x coordinates differ from older examples using Testcontainers 1.x artifact names; **never mix BOM/module versions across the two lines**. Check Java/Docker compatibility and vulnerability/license policies before production use.
 
-### 8.2. src/test/java/vn/example/ci/PostgresIT.java (mở rộng)
+### 8.2. src/test/java/vn/example/ci/PostgresIT.java (extension)
 
 ~~~java
 package vn.example.ci;
@@ -572,13 +572,13 @@ class PostgresIT {
 }
 ~~~
 
-Khi Docker phù hợp và image pull được, extension quản lý vòng đời container static **theo test class**. Test dùng `postgres.getJdbcUrl()` chứ không hardcode host/cổng. Password là credential **chỉ của container test vừa tạo**, không được log hoặc dùng chung với tài khoản production.
+When Docker is available and the image pulls, the extension manages the static container lifecycle **per test class**. The test uses `postgres.getJdbcUrl()` rather than hardcoding host/port. Credentials belong **solely to the newly created test container** and must never be logged or shared with production accounts.
 
-**Chú ý quan trọng về concurrency:** tài liệu Testcontainers JUnit 5 extension nói rõ nó được kiểm thử với **thực thi tuần tự**, còn chạy **song song không được hỗ trợ như một cam kết** và có thể tạo side effects. Không bật JUnit concurrent cho các Testcontainers IT theo mặc định; nếu muốn tăng tốc, phải kiểm chứng chiến lược isolation cụ thể hoặc tách JVM/job sao cho tài nguyên không trùng.
+**Critical note on concurrency:** Testcontainers JUnit 5 extension documentation explicitly notes it is tested with **sequential execution**, whereas **parallel execution is not supported as a guarantee** and can cause side effects. Do not enable JUnit concurrent execution for Testcontainers ITs by default; if speedup is needed, verify a concrete isolation strategy or split JVMs/jobs so resources do not collide.
 
 ### 8.3. Container port mapping
 
-Với generic container expose cổng 8080, cách xây URL sau khi container đã start:
+For a generic container exposing port 8080, building a URL after the container starts:
 
 ~~~java
 String host = container.getHost();
@@ -586,26 +586,26 @@ int port = container.getMappedPort(8080);
 String url = "http://" + host + ":" + port;
 ~~~
 
-Đây là **đoạn Java minh họa**, giả định biến `container` đã là container **đang chạy**. `getMappedPort()` chỉ có ý nghĩa sau startup; dùng trước có thể lỗi. Khi host dùng IPv6, việc ghép URL cần format hostname thích hợp; các module có API URI/URL nên tận dụng API đó thay vì nối chuỗi thủ công nếu hỗ trợ.
+This is an **illustrative Java snippet**, assuming `container` is already a **running** container. `getMappedPort()` is meaningful only after startup; calling it beforehand can fail. When the host uses IPv6, format the hostname properly when building URLs; modules exposing URI/URL APIs should be preferred over manual string concatenation when supported.
 
-**Đối với PostgreSQLContainer**, `getJdbcUrl()` thường là lựa chọn tốt hơn tự ghép `getHost()+getMappedPort(5432)` vì nó đóng gói thêm tên database và thuộc tính cần thiết.
+**For `PostgreSQLContainer`**, `getJdbcUrl()` is usually better than assembling `getHost() + getMappedPort(5432)` manually because it also includes the database name and required properties.
 
-### 8.4. Readiness của DB container
+### 8.4. Readiness of a DB container
 
-Testcontainers có **wait strategies** để chờ service đủ sẵn sàng theo cơ chế hỗ trợ, không chỉ container process ở trạng thái “running”. Với PostgreSQLContainer, module chuyên dụng có startup/readiness logic. Nếu ứng dụng khởi chạy migration Flyway/Liquibase hoặc seed dữ liệu, có thể cần **thêm bước chờ điều kiện nghiệp vụ**, chẳng hạn schema version đã cập nhật.
+Testcontainers provides **wait strategies** to wait until a service is genuinely ready via supported mechanisms, not merely the container process being in "running" state. For `PostgreSQLContainer`, the dedicated module handles startup/readiness logic. If the application runs Flyway/Liquibase migrations or seeds data, you may need an **extra step waiting for business conditions**, such as the schema version being up to date.
 
-Không đặt `Thread.sleep(10_000)` rồi mặc định mọi CI/architecture đều khởi động DB trong 10 giây. Chọn deadline hữu hạn, log nguyên nhân không sẵn sàng và cleanup khi timeout. **Timeout đủ dài nhưng vô hạn không phải chiến lược ổn định.**
+Never write `Thread.sleep(10_000)` assuming every CI/architecture boots the DB in 10 seconds. Choose a finite deadline, log readiness failure causes, and clean up on timeout. **Long or infinite timeouts are not a stable strategy.**
 
-## 9. Tài nguyên cấp test, class, fork, module và CI job
+## 9. Resources at test, class, fork, module, and CI job levels
 
-Một lỗi thiết kế thường gặp là gán một tên tài nguyên **chỉ duy nhất trong một JVM** nhưng lại dùng chung database giữa nhiều CI jobs.
+A common design mistake is assigning a resource name **unique only within one JVM** while sharing a database across multiple CI jobs.
 
-Có thể hình dung:
+Visualizing the hierarchy:
 
 ~~~text
 CI pipeline run
   |
-  +-- job / runner riêng
+  +-- separate job / runner
         |
         +-- Maven reactor module
               |
@@ -616,22 +616,22 @@ CI pipeline run
                           +-- test method
 ~~~
 
-**Phạm vi càng rộng, khóa/định danh càng phải đủ độc lập.**
+**The broader the scope, the more independent the keys/identifiers must be.**
 
-| Phạm vi tài nguyên | Có thể chia sẻ với ai? | Gợi ý |
+| Resource scope | Who can share it? | Recommendation |
 | --- | --- | --- |
-| Test method | Một test duy nhất. | `@TempDir`, UUID, instance DB per test. |
-| Test class | Các method trong cùng class. | Static Testcontainers container, seed/cleanup rõ ràng, cân nhắc chạy tuần tự. |
-| JVM fork | Nhiều class được Failsafe phân cho fork. | Namespace có fork ID; tránh static/global mutable state không được restore. |
-| Maven module | Nhiều test/fork trong module. | Module ID trong path/schema; test suite owner. |
-| CI job | Nhiều modules/JVM trong job. | Namespace gồm CI job/run ID; container project/volume riêng. |
-| Nhiều CI jobs | Có thể chạy trên host/dịch vụ chung. | UUID/lease/namespace toàn cục hoặc môi trường thử nghiệm riêng; cleanup theo ownership. |
+| Test method | A single test. | `@TempDir`, UUID, per-test DB instance. |
+| Test class | Methods within the same class. | Static Testcontainers container, clear seed/cleanup, consider sequential runs. |
+| JVM fork | Multiple classes assigned to the fork by Failsafe. | Namespace including fork ID; avoid un-restored static/global mutable state. |
+| Maven module | Multiple tests/forks within the module. | Module ID in path/schema; clear test suite owner. |
+| CI job | Multiple modules/JVMs in the job. | Namespace with CI job/run ID; dedicated container project/volumes. |
+| Multiple CI jobs | May run on a shared host or shared service. | Global UUID/lease/namespace or separate test environment; ownership-based cleanup. |
 
-Một định danh thường phải bao gồm **job ID + module + fork + test** ở những tài nguyên dùng chung xuyên nhiều tầng. Không nên in cả branch name chưa chuẩn hóa vào tên SQL object, Docker resource hoặc URL; phải **sanitize** và giới hạn độ dài hợp lệ của từng hệ thống.
+An identifier often needs **job ID + module + fork + test** for resources shared across layers. Never inject raw unnormalized branch names into SQL object names, Docker resources, or URLs; **sanitize** and enforce each system's length limits.
 
 ### surefire.forkNumber
 
-Surefire/Failsafe hỗ trợ placeholder **`${surefire.forkNumber}`** trong một số cấu hình, ví dụ system property của forked JVM:
+Surefire/Failsafe supports the **`${surefire.forkNumber}`** placeholder in certain settings, such as forked JVM system properties:
 
 ~~~xml
 <configuration>
@@ -643,27 +643,27 @@ Surefire/Failsafe hỗ trợ placeholder **`${surefire.forkNumber}`** trong mộ
 </configuration>
 ~~~
 
-Đây là **đoạn đặt trong plugin Failsafe/Surefire**, không phải POM hoàn chỉnh. Giá trị fork number không phải UUID toàn cục. Trong **hai CI jobs khác nhau**, cùng fork number `1` có thể xuất hiện; phải kết hợp job/run identifier khi tài nguyên nằm ngoài JVM.
+This is a **snippet inside the Failsafe/Surefire plugin**, not a complete POM. The fork number is not a global UUID. Across **two different CI jobs**, the same fork number `1` will appear; combine it with a job/run identifier whenever resources live outside the JVM.
 
-**`@ResourceLock` của JUnit Jupiter chỉ đồng bộ các test trong phạm vi cùng Jupiter engine**, không khóa các JVM khác hay Docker/DB server dùng chung. Đừng dùng annotation này như khóa liên tiến trình.
+**JUnit Jupiter's `@ResourceLock` only synchronizes tests within the same Jupiter engine**, not across separate JVMs or shared Docker/DB servers. Never use this annotation as an inter-process lock.
 
-## 10. Database isolation: năm chiến lược và giới hạn
+## 10. Database isolation: five strategies and their limits
 
-### 10.1. Instance/container riêng theo test hoặc job
+### 10.1. Dedicated instance/container per test or job
 
-Đây là giải pháp ít xung đột nhất khi hạ tầng cho phép. Mỗi job dùng DB instance/container của mình. Không có test nào nên biết mật khẩu hoặc URL của database production.
+This has the lowest conflict risk when infrastructure permits. Each job uses its own DB instance/container. No test should ever know production database passwords or URLs.
 
-**Chi phí:** startup container, CPU/RAM, disk và image pull. Với hàng trăm test class, không phải lúc nào một DB container mỗi method cũng tối ưu.
+**Cost:** container startup, CPU/RAM, disk, and image pulls. With hundreds of test classes, one DB container per method is not always optimal.
 
-### 10.2. Database/schema riêng trên cùng server
+### 10.2. Dedicated database/schema on a shared server
 
-Nếu cùng một PostgreSQL server thử nghiệm phải phục vụ nhiều job, tạo **database/schema riêng** theo job, cấp quyền giới hạn đúng namespace. Chỉ xóa schema/database do job đã tạo sau khi xác minh ownership.
+If a shared test PostgreSQL server must serve multiple jobs, create a **dedicated database/schema** per job with permissions restricted to that namespace. Drop only the schema/database created by that job after verifying ownership.
 
-**Cẩn thận:** DDL/migration có thể vượt khỏi một transaction; shared extensions, advisory locks, sequence/global settings hoặc role permissions vẫn có thể ảnh hưởng nhau. Schema isolation không luôn tương đương instance isolation.
+**Caution:** DDL/migrations can span beyond a single transaction; shared extensions, advisory locks, sequences/global settings, or role permissions can still interfere. Schema isolation is not always equivalent to instance isolation.
 
-### 10.3. Mỗi test dùng row ID/tenant riêng
+### 10.3. Per-test row IDs/tenants
 
-Nếu cùng schema phục vụ nhiều test, dùng record IDs ngẫu nhiên và tenant/correlation ID riêng:
+If one schema serves multiple tests, use random record IDs and dedicated tenant/correlation IDs:
 
 ~~~text
 ci_job_6247 / test_1  -> customer_id = 7e9...
@@ -671,32 +671,32 @@ ci_job_6247 / test_2  -> customer_id = af3...
 ci_job_6248 / test_1  -> customer_id = 05b...
 ~~~
 
-Đây chỉ là **mẫu biểu diễn**; không phải dữ liệu database thực. Cleanup dùng **ID/tenant thuộc quyền sở hữu của test**, không dùng `DELETE FROM customers` trên bảng chia sẻ. Dữ liệu phải được lọc đúng tenant trong mọi query của test.
+This is only an **illustrative representation**, not real database data. Cleanup deletes by **ID/tenant owned by that test**, never `DELETE FROM customers` on a shared table. Data must be filtered by tenant in every test query.
 
 ### 10.4. Transaction rollback
 
-Với những bài test chỉ thực hiện thao tác trên **một transaction do test kiểm soát**, rollback sau test có thể đưa DB về trạng thái cũ.
+For tests performing work inside **a single test-controlled transaction**, rolling back after the test can restore the DB state.
 
-**Không nên coi rollback là “cách ly tuyệt đối”:** code ứng dụng có thể mở transaction khác, async worker commit dữ liệu ngoài transaction của test, migration DDL commit riêng, queue/outbox tạo side effects hoặc nhiều connections cùng ghi. Đọc transaction semantics của framework và database.
+**Do not treat rollback as "absolute isolation":** application code might open a separate transaction, async workers commit outside the test's transaction, DDL migrations auto-commit, queues/outboxes produce side effects, or multiple connections write concurrently. Understand your framework's and database's transaction semantics.
 
 ### 10.5. Fixture cleanup
 
-Nếu phải tạo tài nguyên thật, dùng cấu trúc:
+When real resources must be created, follow this structure:
 
 ~~~text
-SETUP:  tạo ID/namespace riêng, cấp quyền, seed dữ liệu tối thiểu
-ACT:    gửi request / truy vấn / phát message
-ASSERT: kiểm tra đúng dữ liệu của test
-TEARDOWN: xóa theo owner, luôn chạy dù assertion lỗi
+SETUP:  create unique ID/namespace, grant permissions, seed minimal data
+ACT:    send request / query / publish message
+ASSERT: verify exact test data
+TEARDOWN: delete by owner, always attempt even when assertions fail
 ~~~
 
-`try/finally`, `@AfterEach`, `@AfterAll`, Testcontainers extension và lifecycle plugin giúp cleanup trong hoàn cảnh bình thường. Tuy nhiên **process bị kill hoặc network chia cắt** vẫn có thể bỏ lại tài nguyên; kết hợp TTL, janitor job và labeling để dọn orphan resources theo chính sách.
+`try/finally`, `@AfterEach`, `@AfterAll`, Testcontainers extensions, and lifecycle plugins handle cleanup in normal circumstances. Still, **killed processes or network partitions** can orphan resources; combine TTLs, janitor jobs, and labeling to reclaim orphans per policy.
 
-## 11. Cleanup phải có ownership, không được xóa rộng
+## 11. Cleanup must verify ownership, never wipe broadly
 
-Một `finally` có câu lệnh xóa dữ liệu không giới hạn còn nguy hiểm hơn việc test bị fail. Khi cleanup, **phải chứng minh tài nguyên thuộc job**.
+A `finally` block running unconstrained deletion is even more dangerous than a failing test. During cleanup, **prove the resource belongs to the job**.
 
-**Ví dụ không an toàn:**
+**Unsafe examples:**
 
 ~~~text
 DROP DATABASE test;
@@ -705,28 +705,28 @@ docker volume prune --force
 rm -rf /shared/test-data
 ~~~
 
-Đây là **danh sách anti-pattern minh họa**, không phải hướng dẫn thực thi. Những lệnh xóa rộng có thể phá dữ liệu của job khác nếu chạy trên hạ tầng chia sẻ.
+This is an **illustrative list of anti-patterns**, not commands to run. Broad deletion commands can destroy another job's data on shared infrastructure.
 
-**Mẫu an toàn hơn:**
+**Safer patterns:**
 
-- Gắn `owner=ci-run-id`, `module`, `createdAt` vào container/volume/schema nếu hạ tầng hỗ trợ.
-- Tạo namespace bằng token ngẫu nhiên hoặc ID job đã chuẩn hóa, **không trùng giữa nhiều pipeline**.
-- Giữ danh sách ID tài nguyên mà job vừa tạo và chỉ cleanup danh sách đó.
-- Không xóa tài nguyên không có owner khớp; orphan cleanup phải chạy trong workflow được phép và có TTL.
-- Dừng service trước khi xóa volume/schema; log status cleanup mà không lộ credentials.
-- Đối với DB/container có dữ liệu nhạy cảm, tuân thủ retention/audit policy và quyền tối thiểu.
+- Attach `owner=ci-run-id`, `module`, and `createdAt` labels to containers/volumes/schemas when supported.
+- Create namespaces using random tokens or normalized job IDs, **never colliding across pipelines**.
+- Track the list of resource IDs created by the job and clean up only that list.
+- Never delete resources without a matching owner; orphan cleanup must run only in authorized workflows with TTLs.
+- Stop services before deleting volumes/schemas; log cleanup status without leaking credentials.
+- For DBs/containers with sensitive test data, follow retention/audit policies and least privilege.
 
-### Tách lỗi test và lỗi cleanup
+### Separating test errors from cleanup errors
 
-Nếu assertion test fail, teardown vẫn phải được thử. Nếu teardown fail, báo cả hai lỗi nếu công cụ hỗ trợ mà không che root cause. Trong Java, `try-with-resources` có **suppressed exceptions** giúp lưu lỗi khi đóng resource bên cạnh lỗi chính; đọc log đầy đủ khi cần chẩn đoán.
+If a test assertion fails, teardown must still be attempted. If teardown also fails, report both errors where tooling supports it without hiding the root cause. In Java, `try-with-resources` preserves **suppressed exceptions** when closing resources alongside the primary error; read full logs when diagnosing.
 
-**Đừng xem pipeline success nếu cleanup bắt buộc chưa hoàn tất** trừ khi tổ chức có quy tắc xử lý ngoại lệ và janitor đáng tin cậy.
+**Never consider a pipeline successful if mandatory cleanup failed to complete**, unless the organization has an explicit exception policy and reliable janitor.
 
-## 12. Maven pre-integration-test và post-integration-test
+## 12. Maven pre-integration-test and post-integration-test
 
-Maven lifecycle cung cấp các phase **`pre-integration-test`**, **`integration-test`**, **`post-integration-test`**, **`verify`**.
+The Maven lifecycle provides **`pre-integration-test`**, **`integration-test`**, **`post-integration-test`**, and **`verify`**.
 
-Một hệ thống tự chạy service qua plugin có thể gắn:
+A system managing services via plugins can bind:
 
 ~~~text
 pre-integration-test:
@@ -740,27 +740,27 @@ verify:
   failsafe:verify checks test result
 ~~~
 
-Đây là **sơ đồ luồng**, không phải POM/plugin cấu hình đầy đủ. Plugin start/stop cụ thể khác nhau theo server, Docker/Compose/Kubernetes hoặc framework. Khi tạo service bằng plugin, dùng đúng **start goal nonblocking** và **stop goal** của plugin được chọn.
+This is a **flow diagram**, not a complete POM/plugin configuration. Specific start/stop plugins differ across servers, Docker/Compose/Kubernetes, and frameworks. When starting services via a plugin, use the **non-blocking start goal** and **stop goal** of the chosen plugin.
 
-**Lợi ích của Failsafe:** test thất bại tại integration-test không lập tức chặn post-integration-test, khác với việc dùng plugin/command tự fail sớm và bỏ qua cleanup.
+**Benefit of Failsafe:** a test failure in `integration-test` does not immediately block `post-integration-test`, unlike plugins/commands that fail early and skip cleanup.
 
-**Giới hạn của lifecycle:** lỗi ở phase setup, process termination, `SIGKILL`, CI cancel, máy chết hoặc stop goal báo lỗi có thể để lại tài nguyên. Vì vậy vẫn nên có **CI cleanup hook**, namespace độc lập và TTL/hạ tầng dọn orphan.
+**Lifecycle limitations:** errors in setup, process termination, `SIGKILL`, CI cancellation, host crash, or a failing stop goal can still leave resources behind. Keep **CI cleanup hooks**, isolated namespaces, and TTLs/orphan janitors.
 
-Không gọi riêng:
+Do not run alone:
 
 ~~~bash
 mvn integration-test
 ~~~
 
-rồi coi là xong: lệnh này **không chạy tiếp `post-integration-test` và `verify`**. Với cấu hình bài tập ở mục 5, dùng:
+and treat it as finished: this command **skips `post-integration-test` and `verify`**. With the exercise configuration in section 5, run:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-## 13. Docker Compose trên CI: project name phải duy nhất
+## 13. Docker Compose in CI: project names must be unique
 
-Nếu đã có một file Compose hợp lệ trong repository kiểm thử, pattern phổ biến là cấp **project name riêng** cho mỗi job để container/network/volume của job không trùng tên. Ví dụ **ý tưởng cho runner Bash**, cần điều chỉnh theo CI provider và chính sách tài nguyên:
+If a valid Compose file exists in the test repository, a common pattern is assigning a **unique project name** per job so containers/networks/volumes do not collide. Example **Bash runner concept**, which must be adapted to your CI provider and resource policy:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -778,44 +778,44 @@ docker compose -p "$project" up -d --wait
 mvn -B -ntp clean verify
 ~~~
 
-**Đây là pattern, không phải script chạy độc lập trên mọi máy**: cần Compose file thật, Docker Compose hỗ trợ `--wait`, Docker daemon và quyền truy cập. `CI_JOB_ID` ở đây chỉ là biến giả định CI provider có thể cấp; suffix ngẫu nhiên làm giảm nguy cơ trùng trong cùng host. Với môi trường lớn nên dùng **ID job/run được chuẩn hóa, có đủ tính duy nhất và có kiểm soát**.
+**This is a pattern, not a standalone script runnable on every machine**: it needs a real Compose file, Docker Compose supporting `--wait`, a Docker daemon, and permissions. `CI_JOB_ID` here is merely a placeholder variable a CI provider might supply; random suffixes reduce collision risk on the same host. In large environments, use a **normalized, guaranteed-unique, controlled job/run ID**.
 
-**Cảnh báo an toàn về `down -v`:** câu lệnh này xóa volume của **Compose project đã được chỉ định**. Chỉ áp dụng cho **volume thử nghiệm hoàn toàn disposable do job vừa tạo**. Không dùng khi Compose file tham chiếu volume dữ liệu production hoặc volume chia sẻ; trước khi dùng phải kiểm tra manifest Compose và quy định cleanup.
+**Safety warning on `down -v`:** this command deletes volumes of the **specified Compose project**. Apply it only to **completely disposable test volumes created by that job**. Never use it when the Compose file references production data volumes or shared volumes; inspect the Compose manifest and cleanup rules first.
 
-`trap cleanup EXIT` sẽ chạy khi shell thoát bình thường, nhưng không bảo vệ mọi trường hợp bị kill cưỡng bức hoặc host bị mất. Các CI provider thường có after-script/post-job hook, TTL/labels hay chính sách dọn orphan riêng; dùng chúng bổ sung.
+`trap cleanup EXIT` runs on normal shell exit, yet does not protect against every forced kill or lost host. CI providers typically offer `after_script`/post-job hooks, TTL/labels, or orphan-cleanup policies; use them as supplements.
 
-### Không hardcode host port trong Compose
+### Do not hardcode host ports in Compose
 
-Nếu mọi job publish `5432:5432` lên cùng Docker host, job thứ hai có thể fail bind. Cho Docker/Compose ánh xạ cổng host động hoặc chỉ giao tiếp **qua service DNS nội bộ của project network** khi app/test cùng network. Test chạy ở host cần đọc cổng mapped thực tế; test chạy trong cùng Compose network có thể dùng service name và cổng nội bộ.
+If every job publishes `5432:5432` on the same Docker host, the second job will fail to bind. Let Docker/Compose map host ports dynamically or communicate **over the project network's internal service DNS** when app and tests share the network. Tests on the host must read the actual mapped port; tests inside the same Compose network can use the service name and internal port.
 
-**Tính nhất quán network namespace quan trọng hơn việc mọi URL đều chứa localhost.**
+**Network namespace consistency matters more than every URL containing `localhost`.**
 
-## 14. Khi nào cần Docker-based integration test, khi nào không?
+## 14. When are Docker-based integration tests needed, and when not?
 
-Không phải mọi integration test đều phải khởi động PostgreSQL, Kafka hoặc Redis thật. Phân loại test để tối ưu độ tin cậy:
+Not every integration test has to start real PostgreSQL, Kafka, or Redis. Classify tests to optimize reliability:
 
-| Loại test | Nguồn tài nguyên | Giá trị | Hạn chế |
+| Test type | Resource source | Value | Limitations |
 | --- | --- | --- | --- |
-| Unit test | Pure functions/mocks | Nhanh, đơn giản, dễ song song. | Không xác nhận giao thức/driver/DB thật. |
-| Lightweight IT | TCP loopback + H2 in-memory | Tái lập, không cần Docker, kiểm tra network/JDBC path. | Không mô phỏng đầy đủ database/server production. |
-| Container IT | PostgreSQL/Redis/Kafka container per class/job | Test engine/protocol gần thực tế. | Cần runtime, image, RAM, cleanup/readiness. |
-| Shared staging IT | Dịch vụ staging dùng chung | Test tích hợp nhiều thành phần đã triển khai. | Dữ liệu và tài nguyên dễ va chạm; cần namespace/contract. |
-| E2E | Toàn bộ luồng qua nhiều service | Phát hiện tích hợp hệ thống. | Chậm hơn, phụ thuộc môi trường rộng, cần quan sát kỹ. |
+| Unit test | Pure functions/mocks | Fast, simple, easily parallelizable. | Does not verify real protocols/drivers/DBs. |
+| Lightweight IT | TCP loopback + H2 in-memory | Reproducible, no Docker needed, tests network/JDBC path. | Does not fully emulate production DB/server behavior. |
+| Container IT | PostgreSQL/Redis/Kafka container per class/job | Near-production engine/protocol testing. | Requires runtime, images, RAM, cleanup/readiness. |
+| Shared staging IT | Shared staging services | Tests integration across deployed components. | Data and resources collide easily; needs namespaces/contracts. |
+| E2E | Full flows across multiple services | Catches system-wide integration bugs. | Slower, broad environment dependencies, needs careful observability. |
 
-**Không đánh đồng H2 và PostgreSQL**. Nếu production dùng transaction isolation, lock, index hoặc SQL extensions đặc thù PostgreSQL, test cần có ít nhất một tầng dùng PostgreSQL thật hoặc dịch vụ tương đương được phê duyệt.
+**Do not equate H2 with PostgreSQL.** If production relies on PostgreSQL-specific transaction isolation, locking, indexes, or SQL extensions, tests need at least one tier running real PostgreSQL or an approved equivalent service.
 
-**Không dùng dữ liệu sản xuất nguyên bản để test**. Fixtures phải là dữ liệu giả/ẩn danh hợp lệ, không chứa credentials thật hoặc thông tin nhạy cảm.
+**Never use raw production data for testing.** Fixtures must be valid synthetic/anonymized data containing no real credentials or sensitive information.
 
-## 15. Tính song song ở bốn lớp
+## 15. Parallelism across four layers
 
-Khi CI chạy nhiều integration tests đồng thời, phải xem nhiều cơ chế:
+When CI runs multiple integration tests concurrently, account for four layers:
 
-1. **JUnit Jupiter parallel execution** trong một JVM theo `junit.jupiter.execution.parallel.*`.
-2. **Surefire/Failsafe forks** (`forkCount`, `reuseForks`) tạo một hoặc nhiều JVM.
-3. **Maven Reactor** (`mvn -T ...`) chạy nhiều module đồng thời theo dependency graph.
-4. **CI jobs/matrix** có thể chạy trên cùng host, Docker daemon hoặc database staging.
+1. **JUnit Jupiter parallel execution** inside one JVM via `junit.jupiter.execution.parallel.*`.
+2. **Surefire/Failsafe forks** (`forkCount`, `reuseForks`) spawning one or more JVMs.
+3. **Maven Reactor** (`mvn -T ...`) building multiple modules concurrently per the dependency graph.
+4. **CI jobs/matrix** potentially running on the same host, Docker daemon, or staging database.
 
-Ví dụ:
+Example:
 
 ~~~text
 2 CI jobs
@@ -824,49 +824,49 @@ Ví dụ:
   x 4 Jupiter workers per fork
 ~~~
 
-Đó là **công thức tư duy về nguồn gây contention**, không phải khẳng định luôn có 32 test chạy chính xác cùng lúc. Scheduling, dependency graph, CPU limits và blocking làm mức thực tế thay đổi.
+This is a **mental model for sources of contention**, not a claim that exactly 32 tests always run simultaneously. Scheduling, dependency graphs, CPU limits, and blocking change actual concurrency.
 
-**Khởi đầu bảo thủ:** với IT dùng DB/container, giữ Failsafe `forkCount=1`, hạn chế JUnit parallel, tách tài nguyên trước khi tăng Maven `-T` hay CI matrix. Đo RAM, số Docker containers, DB connections và thời gian build.
+**Start conservatively:** for ITs using DBs/containers, keep Failsafe `forkCount=1`, limit JUnit parallelism, and isolate resources before raising Maven `-T` or CI matrix parallelism. Measure RAM, Docker container count, DB connections, and build duration.
 
-### Vì sao @ResourceLock chưa đủ?
+### Why is @ResourceLock not enough?
 
-JUnit `@ResourceLock` có thể phối hợp các test trong **cùng một Jupiter engine** dùng chung tên khóa. Nó **không khóa JVM khác**, càng không khóa CI job trên máy khác. Nếu hai forks cùng dùng schema `ci_test`, dù annotation giống nhau, hai process vẫn có thể ghi cùng dữ liệu.
+JUnit's `@ResourceLock` coordinates tests within **a single Jupiter engine** sharing a lock key. It **does not lock across separate JVMs**, much less CI jobs on other machines. If two forks share schema `ci_test`, even with identical annotations, both processes can still write the same data.
 
-Dùng **isolation theo resource**, không dùng lock chỉ vì dễ thêm annotation. Với Testcontainers JUnit 5 extension, chạy test tuần tự theo hướng dẫn hiện hành khi chưa có chiến lược song song được hỗ trợ và kiểm chứng.
+Use **resource-level isolation** rather than relying on locks just because an annotation is easy to add. For the Testcontainers JUnit 5 extension, run tests sequentially per current guidance unless a supported and verified parallel strategy is in place.
 
-## 16. Timeouts: phải phân biệt ba loại
+## 16. Timeouts: distinguish three kinds
 
 ### 16.1. Startup/readiness timeout
 
-Đây là giới hạn thời gian cho DB/service khởi động và sẵn sàng. Nên dùng healthcheck/connection readiness với deadline phù hợp thay vì sleep cứng. Nếu timeout, ghi trạng thái endpoint/container và logs đã redacted.
+The time limit for a DB/service to start and become ready. Use health checks/connection readiness with an explicit deadline instead of fixed sleeps. On timeout, dump redacted endpoint/container state and logs.
 
 ### 16.2. Test/request timeout
 
-HTTP/TCP/JDBC operation cũng cần timeout hữu hạn. Trong Java TCP IT, `connect` có deadline **2.000 ms**, `readLine` có SO_TIMEOUT **3.000 ms**, `accept` có SO_TIMEOUT **5.000 ms**, `Future.get` có deadline **5 giây**. Các giá trị là **mẫu cho loopback test nhẹ**, không phải SLA đề xuất cho DB container trong mọi CI.
+HTTP/TCP/JDBC operations also need finite timeouts. In the Java TCP IT, `connect` has a **2,000 ms** deadline, `readLine` has `SO_TIMEOUT` **3,000 ms**, `accept` has `SO_TIMEOUT` **5,000 ms**, and `Future.get` has a **5-second** deadline. These values are **samples for a lightweight loopback test**, not recommended SLAs for DB containers across all CI environments.
 
 ### 16.3. CI job timeout
 
-Nếu toàn job quá giới hạn, CI có thể cancel process và teardown trong Maven không chạy. Cần chính sách dọn tài nguyên ngoài process, TTL/labels và giới hạn riêng cho setup/test/teardown khi nền tảng hỗ trợ.
+If an entire job exceeds its limit, CI may cancel the process and Maven teardown will not run. Configure out-of-process resource cleanup policies, TTL/labels, and separate limits for setup/test/teardown where supported by the platform.
 
-**Timeout không phải “cách sửa flakiness” nếu vấn đề gốc là xung đột dữ liệu hoặc cổng cố định.** Trước khi tăng timeout, xác định test đang chờ readiness, chờ port, chờ DB lock, chờ pool connection hay bị nghẽn CPU.
+**Timeouts are not a "flakiness fix" when the root cause is data collision or fixed ports.** Before increasing a timeout, determine whether the test is waiting on readiness, a port, a DB lock, a connection pool, or CPU starvation.
 
-## 17. Cấp credentials và cấu hình endpoint an toàn
+## 17. Supplying credentials and endpoint configs safely
 
-CI có thể cần password cho database/container registry/private repository. Các nguyên tắc tối thiểu:
+CI may need passwords for databases, container registries, or private repositories. Minimum principles:
 
-- Dùng **secret store** của CI hoặc cơ chế workload identity phù hợp; không commit password vào `pom.xml`, test source, `.env` trong repository.
-- Tài khoản test có quyền **trên môi trường thử nghiệm**, không quyền quản trị/production.
-- Tách credentials theo job nếu khả thi; revoke/rotate theo chính sách, không dùng token vĩnh viễn chung.
-- Không in full JDBC URL khi nó có thể chứa password ở query string; không in toàn bộ `System.getenv()` hoặc Maven debug log lên kênh công khai.
-- Không lưu database dump chứa dữ liệu nhạy cảm vào test reports/artifact CI mặc định.
-- Với container test, sử dụng credentials ngắn hạn dành riêng cho disposable instance.
-- Nếu cần certificate/truststore, cấp qua secret store/file mount giới hạn quyền và loại chúng khỏi binary artifact.
+- Use CI's **secret store** or appropriate workload identity; never commit passwords in `pom.xml`, test sources, or `.env` files in the repository.
+- Test accounts have permissions **scoped to the test environment**, never admin/production privileges.
+- Separate credentials per job where feasible; revoke/rotate per policy, avoiding shared permanent tokens.
+- Never print full JDBC URLs if they can contain query-string passwords; never dump all of `System.getenv()` or Maven debug logs to public channels.
+- Never save database dumps containing sensitive data into default test reports/CI artifacts.
+- For container tests, use short-lived credentials specific to the disposable instance.
+- If certificates/truststores are needed, supply them via secret store/restricted file mounts and exclude them from binary artifacts.
 
-**Đừng dùng mục tiêu “CI phải chạy được” để tắt TLS verification, chặn security policy hoặc cấp đặc quyền Docker/DB vô hạn.** Lỗi security/network cần được điều tra ở đúng tầng.
+**Never disable TLS verification, bypass security policies, or grant unlimited Docker/DB privileges just to "make CI pass".** Security/network errors must be diagnosed at the proper layer.
 
-### Chuyển cấu hình vào test runtime
+### Passing configuration into test runtime
 
-Trong Maven Failsafe, `systemPropertyVariables` có thể chuyển **giá trị không nhạy cảm** như môi trường hoặc namespace:
+In Maven Failsafe, `systemPropertyVariables` can pass **non-sensitive values** such as environment or namespace:
 
 ~~~xml
 <configuration>
@@ -877,186 +877,186 @@ Trong Maven Failsafe, `systemPropertyVariables` có thể chuyển **giá trị 
 </configuration>
 ~~~
 
-Đây là **đoạn cấu hình đặt trong Failsafe plugin**, không phải file độc lập. Biến `CI_TEST_NAMESPACE` cần được CI cấp giá trị hợp lệ và đủ duy nhất. Nếu đây là secret, nên dùng cơ chế secret injection chuyên dụng và tránh đưa vào POM interpolated/log. Không dựa vào `test.namespace` để tạo SQL identifiers chưa sanitize.
+This is a **configuration snippet inside the Failsafe plugin**, not a standalone file. `CI_TEST_NAMESPACE` must be supplied by CI with a valid, sufficiently unique value. If a value is a secret, use dedicated secret injection and avoid placing it into interpolated POMs/logs. Never build unsanitized SQL identifiers directly from `test.namespace`.
 
-### skipITs và giới hạn của việc skip
+### skipITs and the limits of skipping
 
-Maven Failsafe hỗ trợ `-DskipITs` để bỏ thực thi integration tests khi cần trong một hoàn cảnh kiểm soát, nhưng **không được dùng trong pipeline phải chứng minh integration tests đã chạy**. Các cờ skip khác nhau về compile vs execute tests và khác nhau giữa plugin versions, vì vậy kiểm tra tài liệu Failsafe/Surefire phiên bản đang dùng.
+Maven Failsafe supports `-DskipITs` to skip integration test execution in controlled circumstances, yet **must never be used in pipelines meant to prove integration tests ran**. Skip flags differ on compiling vs. executing tests and vary across plugin versions, so check documentation for your exact Failsafe/Surefire version.
 
-Một pipeline có thể `BUILD SUCCESS` khi IT bị skip; phải kiểm tra **báo cáo và số test thực thi**.
+A pipeline can report `BUILD SUCCESS` when ITs were skipped; always check **reports and executed test counts**.
 
-## 18. Chẩn đoán lỗi cổng trên CI
+## 18. Diagnosing port errors in CI
 
-### Lỗi 1 — Address already in use
+### Error 1 — Address already in use
 
 ~~~text
 java.net.BindException: Address already in use
 ~~~
 
-Có thể do hai process cùng cố bind `0.0.0.0:8080` hoặc cổng cố định khác. Cách giải quyết ưu tiên: dùng **OS-assigned port 0** hoặc network namespace/container riêng. Nếu buộc dùng cổng cố định cho hệ thống không hỗ trợ dynamic port, phải **reserve port và lock ở cấp host/orchestrator**, không chỉ gọi `isPortFree()` trước mỗi test.
+Usually caused by two processes trying to bind `0.0.0.0:8080` or another fixed port. Preferred fix: use **OS-assigned port 0** or separate network namespaces/containers. If forced to use a fixed port for a system lacking dynamic port support, **reserve and lock the port at the host/orchestrator level**, not merely by calling `isPortFree()` before each test.
 
-### Lỗi 2 — Connection refused
+### Error 2 — Connection refused
 
 ~~~text
 java.net.ConnectException: Connection refused
 ~~~
 
-Chưa có process đang listen tại host/port mà client dùng, service chưa sẵn sàng, endpoint sai hoặc mapping chưa tồn tại. Đọc **actual bound/mapped port**, xác định network namespace, rồi chờ readiness theo deadline.
+No process is listening at the client's host/port, the service is not ready yet, the endpoint is wrong, or the port mapping does not exist. Read the **actual bound/mapped port**, verify the network namespace, and wait for readiness with a deadline.
 
-### Lỗi 3 — Timeout
+### Error 3 — Timeout
 
-Có thể do firewall, service không nhận request, DB lock, connection pool hoặc runner thiếu CPU. `read timeout` khác `connect timeout`; cần đo từ đâu bị chậm. **Không đổi cả timeout lên vô hạn**.
+Can result from firewalls, a stalled service, DB locks, connection pool exhaustion, or CPU-starved runners. `read timeout` differs from `connect timeout`; measure where time is spent. **Never raise all timeouts to infinity.**
 
-### Lỗi 4 — Localhost sai môi trường
+### Error 4 — Wrong localhost environment
 
-Test chạy bên trong container A nhưng trỏ `localhost:5432` trong khi PostgreSQL chạy container B. `localhost` là container A, không phải B. Dùng Docker network service name/port bên trong network hoặc mapped host/port nếu chạy từ host; Testcontainers có `getHost()` và `getMappedPort()` sau startup.
+A test runs inside container A yet targets `localhost:5432` while PostgreSQL runs in container B. `localhost` is container A, not B. Use the Docker network service name/port inside the network, or mapped host/port from the host; Testcontainers offers `getHost()` and `getMappedPort()` after startup.
 
-### Lỗi 5 — Cổng được chọn rồi lại không bind được
+### Error 5 — Port was chosen yet fails to bind
 
-Test dùng “find free port” bằng cách tạo socket, đóng ngay rồi khởi động server. Đây là race. Thay bằng **bind trực tiếp port 0** và truyền socket/port đã thực sự được server sử dụng, hoặc dùng framework random-port API.
+The test "found a free port" by opening a socket, closing it immediately, and then starting the server. This is a race. Replace it by **binding port 0 directly** and passing the socket/port actually bound by the server, or using the framework's random-port API.
 
-## 19. Chẩn đoán lỗi database trên CI
+## 19. Diagnosing database errors in CI
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/khắc phục |
+| Symptom | Common cause | How to check/fix |
 | --- | --- | --- |
-| `connection refused` | DB chưa start, sai hostname/mapped port. | Xem health, actual host/port và network namespace. |
-| `password authentication failed` | Secret không được cấp, sai user/DB, quyền thiếu. | Xem CI secret injection và account **test**, không log password. |
-| `database does not exist` | Tên DB/namespace sai hoặc setup chưa chạy. | Chứng minh setup tạo DB theo job trước khi test. |
-| `relation/table does not exist` | Migration chưa hoàn tất hoặc đang dùng schema khác. | Kiểm tra schema version, search path, namespace và thứ tự setup. |
-| Duplicate key/unique constraint ngẫu nhiên | Test dùng ID cố định hoặc dữ liệu cũ. | UUID riêng, fixture độc lập, cleanup theo owner. |
-| Lock wait timeout/deadlock | Nhiều test mutate cùng rows/bảng. | Isolation, transaction boundary, giảm concurrency, phân tích query/locks. |
-| Too many connections | Nhiều forks/jobs cùng mở pool hoặc leak connection. | Đóng JDBC resources, giảm đồng thời, giới hạn pool. |
-| Test pass local fail CI | H2 khác engine production; image/schema/version khác. | Pin image/dependency, test DB engine thật, so môi trường. |
-| Dữ liệu còn từ job trước | Cleanup bỏ sót, DB/schema dùng chung. | Namespace per job, TTL janitor, không xóa rộng. |
-| Testcontainers không tìm thấy Docker | Runner thiếu Docker API/quyền. | Bật runtime được CI hỗ trợ hoặc chọn loại runner phù hợp; không cấp quyền tùy tiện. |
-| Pull image timeout/quota | Registry/network/rate limits. | Mirror/cache registry được duyệt, pin tag/digest và giám sát. |
+| `connection refused` | DB not started, wrong hostname/mapped port. | Check health, actual host/port, and network namespace. |
+| `password authentication failed` | Secret not injected, wrong user/DB, insufficient grants. | Check CI secret injection and **test** account; never log passwords. |
+| `database does not exist` | Wrong DB/namespace name or setup did not run. | Verify setup creates the per-job DB before tests. |
+| `relation/table does not exist` | Migrations incomplete or wrong schema selected. | Check schema version, search path, namespace, and setup ordering. |
+| Intermittent duplicate key/unique constraint | Tests use fixed IDs or stale data remains. | Unique UUIDs, isolated fixtures, ownership-based cleanup. |
+| Lock wait timeout/deadlock | Concurrent tests mutate the same rows/tables. | Isolation, transaction boundaries, lower concurrency, query/lock analysis. |
+| Too many connections | Multiple forks/jobs open pools or leak connections. | Close JDBC resources, reduce concurrency, cap pool sizes. |
+| Passes locally, fails in CI | H2 differs from production engine; image/schema/version mismatch. | Pin image/dependencies, test real DB engine, compare environments. |
+| Data left over from prior job | Cleanup skipped, shared DB/schema. | Per-job namespaces, TTL janitor, no broad wipes. |
+| Testcontainers cannot find Docker | Runner lacks Docker API/permissions. | Enable CI-supported runtime or choose right runner; avoid excessive privileges. |
+| Image pull timeout/quota | Registry/network/rate limits. | Use approved registry mirror/cache, pin tags/digests, monitor. |
 
-**Nếu lỗi lộ thông tin nhạy cảm:** đừng đính kèm nguyên connection string có password hoặc toàn bộ dump database vào ticket/chat. Redact trước khi chia sẻ.
+**If an error leaks sensitive info:** never attach raw connection strings with passwords or full database dumps to tickets/chats. Redact before sharing.
 
-## 20. Quan sát và báo cáo đúng cho Maven CI
+## 20. Proper observability and reporting for Maven CI
 
-Sau `mvn clean verify`, cần thu thập những thứ giúp chẩn đoán:
+After `mvn clean verify`, collect diagnostics:
 
-- Maven version và **JDK thực sự dùng** (`mvn --version`).
-- Module, Failsafe/Surefire versions, goal và profile.
-- Số test được phát hiện, passed/failed/skipped; lưu báo cáo `target/failsafe-reports` và `target/surefire-reports`.
-- Resource owner/job ID (không nhạy cảm), DB engine/image version và readiness status.
-- Actual endpoint port hoặc mapped port (khi policy cho phép), **không** ghi password.
-- Thời gian setup, test, teardown, số kết nối, container startup latency.
-- Root cause đầu tiên và kết quả cleanup sau test fail.
+- Maven version and **actual JDK in use** (`mvn --version`).
+- Module, Failsafe/Surefire versions, goals, and profiles.
+- Discovered test counts, passed/failed/skipped; archive `target/failsafe-reports` and `target/surefire-reports`.
+- Non-sensitive resource owner/job ID, DB engine/image version, and readiness status.
+- Actual endpoint port or mapped port (where policy permits), **never** passwords.
+- Setup, test, and teardown durations, connection counts, container startup latency.
+- First root cause and cleanup outcome after test failure.
 
-Maven Failsafe ghi báo cáo XML/text, CI có thể parse để hiển thị test failures. **Một file report tồn tại không tự chứng minh suite có số test mong muốn**; kiểm tra tổng số test và status.
+Maven Failsafe writes XML/text reports that CI can parse to display test failures. **The existence of a report file does not automatically prove the suite has the expected test count**; inspect total test counts and status.
 
-### Quy trình chẩn đoán có thứ tự
+### Ordered diagnostic workflow
 
-1. Xem `mvn --version`, file POM của module và config/plugin versions.
-2. Xác minh test class match **`*IT`** và Failsafe đã bind hai goal `integration-test`, `verify`.
-3. Xem log phase: setup đã chạy? Service readiness báo gì? Failsafe test reports có test được chạy không?
-4. Phân biệt **port bind** với **port mapping**; xác nhận địa chỉ từ đúng network namespace.
-5. Xem DB namespace/schema/job ID, migration version, quyền tài khoản test.
-6. Kiểm tra tài nguyên xuyên test: static state, schema dùng chung, fixed file, queue/topic/bucket.
-7. Giảm Failsafe forkCount về 1, tắt Jupiter concurrent và Maven `-T` để phân lập race; **không coi đó là biện pháp sửa dứt điểm**.
-8. Chạy lại với tài nguyên mới, không kế thừa dữ liệu cũ; giữ log chẩn đoán phù hợp.
-9. Kiểm tra cleanup và orphan resources sau khi fail; không xóa tài nguyên của job khác.
-10. Chỉ nâng concurrency sau khi tests độc lập và có metrics chứng minh lợi ích.
+1. Check `mvn --version`, module POM, and plugin config/versions.
+2. Confirm test classes match **`*IT`** and Failsafe binds both `integration-test` and `verify`.
+3. Inspect phase logs: did setup run? What did service readiness report? Do Failsafe test reports show executed tests?
+4. Distinguish **bound ports** from **mapped ports**; confirm addresses belong to the right network namespace.
+5. Check DB namespace/schema/job ID, migration version, and test account privileges.
+6. Check cross-test shared state: static fields, shared schemas, fixed files, queues/topics/buckets.
+7. Drop Failsafe `forkCount` to 1, disable Jupiter concurrency and Maven `-T` to isolate races; **do not treat that as a permanent fix**.
+8. Re-run with fresh resources and no inherited stale data; preserve appropriate diagnostic logs.
+9. Check cleanup and orphan resources after failure; never delete another job's resources.
+10. Increase concurrency only after tests are independent and metrics prove a net benefit.
 
-## 21. So sánh cleanup trong test và cleanup của CI
+## 21. Comparing in-test cleanup and CI cleanup
 
-| Cấp | Cơ chế | Hoàn cảnh có hiệu lực | Trường hợp còn sót |
+| Layer | Mechanism | When effective | When leftovers remain |
 | --- | --- | --- | --- |
-| Java/JUnit | `try-with-resources`, `try/finally`, `@AfterEach`, `@AfterAll` | Khi JVM còn sống và lifecycle callback chạy. | JVM bị kill, host chết, test không tới callback. |
-| Testcontainers extension | Start/stop `@Container` theo scope | JVM/JUnit extension hoạt động bình thường và Docker đáp ứng. | Docker API gián đoạn, JVM bị kill, cleanup không hoàn tất. |
-| Maven Failsafe | `integration-test`, `post-integration-test`, `verify` | Lifecycle tiếp tục sau test assertion failure. | Setup goal fail sớm, cancel/kill, hạ tầng đứt. |
-| CI runner | Post-job/after-script hook | Runner còn có thể chạy cleanup. | Runner mất điện, policy không cho access, kill cưỡng bức. |
-| Hạ tầng | TTL labels, janitor, lease expiry, quota | Có controller độc lập giám sát. | Cấu hình owner/TTL sai, controller ngừng hoặc thiếu quyền. |
+| Java/JUnit | `try-with-resources`, `try/finally`, `@AfterEach`, `@AfterAll` | While the JVM is alive and lifecycle callbacks run. | JVM killed, host dies, test never reaches callback. |
+| Testcontainers extension | Start/stop `@Container` per scope | JVM/JUnit extension works normally and Docker responds. | Docker API interrupted, JVM killed, cleanup incomplete. |
+| Maven Failsafe | `integration-test`, `post-integration-test`, `verify` | Lifecycle continues after test assertion failures. | Setup goal fails early, cancel/kill, infrastructure failure. |
+| CI runner | Post-job/`after_script` hook | Runner can still execute cleanup. | Runner loses power, policy blocks access, forced kill. |
+| Infrastructure | TTL labels, janitor, lease expiry, quotas | Independent controller monitors resources. | Wrong owner/TTL config, controller down, or missing permissions. |
 
-**Cần kết hợp nhiều tầng.** Một `finally` tốt không thay thế TTL cho Docker resources. Một TTL tốt không thay thế cleanup nhanh vì container rác có thể chiếm CPU/RAM, làm job kế tiếp fail.
+**Combine multiple layers.** A good `finally` does not replace TTLs for Docker resources. A good TTL does not replace fast cleanup because orphan containers consume CPU/RAM and break subsequent jobs.
 
-## 22. Lưu ý bảo mật và chi phí tài nguyên
+## 22. Security and resource cost considerations
 
-### Không cho test phá môi trường ngoài
+### Prevent tests from breaking external environments
 
-- Chỉ dùng database/queue/bucket **sandbox** có quyền rõ ràng.
-- Đặt prefix, TTL và quota để tránh test tạo tài nguyên vô hạn.
-- Không cho phép các lệnh xóa rộng trên Docker host dùng chung hoặc database ngoài namespace.
-- Với dịch vụ trả phí, giới hạn rate/quota và kiểm soát số job concurrent.
+- Use only **sandbox** databases/queues/buckets with explicit permissions.
+- Set prefixes, TTLs, and quotas so tests cannot spawn unbounded resources.
+- Disallow broad deletion commands on shared Docker hosts or out-of-namespace databases.
+- For paid services, limit rates/quotas and control concurrent job counts.
 
-### Dùng image và artifact có kiểm soát
+### Use controlled images and artifacts
 
-Pin PostgreSQL image version phù hợp; để tái lập mạnh hơn có thể pin theo digest đã kiểm tra, thay vì tag biến đổi. Không tự đưa digest đoán vào POM/code. Lưu bộ phiên bản Java, Maven, plugin, database image và migration version trong báo cáo CI khi cần.
+Pin an appropriate PostgreSQL image version; for stronger reproducibility, pin to a verified digest rather than a mutable tag. Never guess a digest in POM/code. Record Java, Maven, plugin, database image, and migration versions in CI reports as needed.
 
-### Tránh log secrets
+### Avoid logging secrets
 
-Failing test đôi khi làm framework in JDBC URL, HTTP headers hoặc environment. Cấu hình redaction cho CI, không gắn password vào URL/log messages. Giới hạn quyền đọc reports/artifacts, rotation nếu secret đã lộ.
+Failing tests sometimes cause frameworks to print JDBC URLs, HTTP headers, or environments. Configure CI redaction and never embed passwords in URLs/log messages. Restrict read access to reports/artifacts and rotate secrets if leaked.
 
-### Tài nguyên không miễn phí
+### Resources are not free
 
-Một fork Failsafe tạo JVM mới; một container DB tạo process/volume/network mới. Nhiều modules/jobs concurrent làm tăng RAM, CPU, disk, I/O và pool connections. Đo trước khi tăng `-T`, forkCount hoặc mở nhiều Docker containers.
+Each Failsafe fork spawns a new JVM; each DB container creates processes/volumes/networks. Concurrent modules/jobs multiply RAM, CPU, disk, I/O, and pool connections. Measure before increasing `-T`, `forkCount`, or spinning up many Docker containers.
 
-## 23. Mẫu quyết định chọn isolation
+## 23. Decision guide for choosing isolation
 
-**Nếu test chỉ cần xác minh hàm thuần:** dùng unit test và mock; đừng mở database.
+**If tests only verify pure functions:** use unit tests and mocks; do not open a database.
 
-**Nếu cần xác minh giao thức TCP/HTTP:** dùng server thật trên loopback với port 0, hoặc random-port API của framework. Đảm bảo timeout, close và không có hardcoded port.
+**If you need to verify TCP/HTTP protocols:** use a real server on loopback with port 0 or the framework's random-port API. Enforce timeouts, close resources, and avoid hardcoded ports.
 
-**Nếu cần xác minh JDBC/query cơ bản:** H2 in-memory hoặc database thử nghiệm riêng có thể là bước đầu; ghi rõ giới hạn SQL dialect/transaction behavior.
+**If you need to verify basic JDBC/queries:** H2 in-memory or a dedicated test database can be a first step; document SQL dialect/transaction behavior limits.
 
-**Nếu cần xác minh PostgreSQL-specific behavior:** dùng PostgreSQL container/service thử nghiệm có phiên bản được chốt; lấy JDBC URL động, migration và readiness. Cô lập tài nguyên và cleanup.
+**If you need to verify PostgreSQL-specific behavior:** use a pinned PostgreSQL container/test service; obtain dynamic JDBC URLs, run migrations, and wait for readiness. Isolate resources and clean up.
 
-**Nếu integration test tác động nhiều dịch vụ:** tạo môi trường riêng theo job/namespace khi có thể; nếu dùng staging chung, cần tenant/ID riêng và API cleanup theo owner.
+**If integration tests touch multiple services:** spin up a dedicated environment per job/namespace where possible; if using shared staging, require per-tenant/ID isolation and ownership-based cleanup APIs.
 
-**Nếu không thể tránh một tài nguyên độc quyền dùng chung:** xếp lịch test serial hoặc dùng lock/lease **ở cấp dịch vụ/hạ tầng**, có timeout và owner rõ ràng. JUnit `@ResourceLock` không đủ giữa nhiều JVM/máy.
+**If a shared exclusive resource cannot be avoided:** serialize test scheduling or use locking/leases **at the service/infrastructure level**, with explicit timeouts and ownership. JUnit `@ResourceLock` is insufficient across multiple JVMs/machines.
 
-**Nếu CI thiếu Docker:** tách test profile/runner theo capability, không mặc định skip toàn bộ kiểm thử tích hợp mà không thông báo. Build cần ghi rõ test nào chạy, test nào không.
+**If CI lacks Docker:** separate test profiles/runners by capability rather than silently skipping all integration tests without notice. Builds must report explicitly which tests ran and which did not.
 
-## 24. Checklist trước khi chạy integration tests trên CI
+## 24. Checklist before running integration tests in CI
 
-1. **Xác định test scope**: unit tests ở Surefire, integration tests ở Failsafe, đặt tên class đúng.
-2. **Pin Maven/JDK/Failsafe/Surefire versions** đã được CI kiểm chứng.
-3. **Gọi `mvn clean verify`**, không kết thúc ở `integration-test`.
-4. **Xác minh hai Failsafe goals** được bind và báo cáo test thực thi có số lượng kỳ vọng.
-5. **Không hardcode host port**, dùng port 0 hoặc mapped port được runtime cấp.
-6. **Không dùng localhost sai namespace** khi app và database ở container khác nhau.
-7. **Chờ readiness có deadline**, không dùng `sleep` cố định thay health check.
-8. **Tạo database/schema/tenant riêng** theo test/job hoặc container riêng khi có thể.
-9. **Seed dữ liệu tối thiểu** và migration ở đúng DB/schema; tránh dữ liệu production.
-10. **Close JDBC, sockets, threads** bằng try-with-resources/finally.
-11. **Cleanup container/network/volume theo ownership**, không prune/xóa toàn cục.
-12. **Có CI cleanup hook và TTL** để xử lý trường hợp Maven bị kill.
-13. **Giới hạn concurrent forks/modules/jobs** dựa trên CPU/RAM/DB quota thực.
-14. **Không dùng JUnit @ResourceLock thay lock liên process**.
-15. **Không tự bật JUnit concurrent cho Testcontainers extension** khi chưa có hỗ trợ/chiến lược tương thích đã kiểm chứng.
-16. **Dùng secret store và quyền tối thiểu**, không log/password trong URL báo cáo.
-17. **Lưu reports và nguyên nhân lỗi** đã redacted, xác nhận cleanup sau khi fail.
-18. **Định kỳ thử failure paths**: database không sẵn sàng, port bị chiếm, test timeout, CI cancel và secret không được cấp.
-19. **Giữ metric** về thời gian setup, test, cleanup và orphan resources sau job.
-20. **Chỉ công bố “CI xanh” khi test thực sự chạy** theo danh sách bắt buộc, không phải do `skipITs` hoặc test discovery sai.
+1. **Define test scope**: unit tests in Surefire, integration tests in Failsafe, classes named properly.
+2. **Pin CI-verified Maven/JDK/Failsafe/Surefire versions**.
+3. **Invoke `mvn clean verify`**, never stopping at `integration-test`.
+4. **Verify both Failsafe goals** are bound and test reports show expected executed counts.
+5. **Never hardcode host ports**; use port 0 or runtime-assigned mapped ports.
+6. **Never use `localhost` in the wrong namespace** when app and database live in separate containers.
+7. **Wait for readiness with a deadline**, never fixed `sleep` instead of health checks.
+8. **Create dedicated databases/schemas/tenants** per test/job or dedicated containers where possible.
+9. **Seed minimal data** and run migrations in the right DB/schema; avoid production data.
+10. **Close JDBC, sockets, and threads** via `try-with-resources`/`finally`.
+11. **Clean up containers/networks/volumes by ownership**, never global pruning/wiping.
+12. **Maintain CI cleanup hooks and TTLs** to handle killed Maven processes.
+13. **Cap concurrent forks/modules/jobs** based on real CPU/RAM/DB quotas.
+14. **Never use JUnit `@ResourceLock` as an inter-process lock**.
+15. **Never enable JUnit concurrency for Testcontainers extension** without a supported, verified strategy.
+16. **Use secret stores and least privilege**, keeping passwords out of URLs and report logs.
+17. **Archive redacted reports and failure causes**, confirming cleanup after failures.
+18. **Periodically test failure paths**: database unavailable, port occupied, test timeout, CI cancel, and missing secret.
+19. **Track metrics** for setup, test, cleanup durations, and post-job orphan resources.
+20. **Declare "CI green" only when mandatory tests actually ran**, never due to `skipITs` or broken discovery.
 
-## 25. Bài tập thực hành
+## 25. Hands-on exercises
 
-**Bài 1 — baseline không Docker.** Tạo đầy đủ POM và ba file test cùng `StatusEndpoint.java` ở mục 5. Chạy `mvn clean verify`, xác nhận Surefire chạy 1 unit test và Failsafe chạy 2 integration tests. Đọc báo cáo chứ không suy luận từ log tổng.
+**Exercise 1 — Docker-free baseline.** Create the complete POM, three test files, and `StatusEndpoint.java` from section 5. Run `mvn clean verify` and confirm Surefire runs 1 unit test and Failsafe runs 2 integration tests. Read the reports rather than inferring from summary logs.
 
-**Bài 2 — cổng động.** Chạy `TcpPortIT` nhiều lần, quan sát `getLocalPort()` nếu cần log số cổng, nhưng **không assert cổng cố định**. Giải thích vì sao bind port 0 an toàn hơn mô hình “tìm port trống rồi đóng socket”.
+**Exercise 2 — Dynamic ports.** Run `TcpPortIT` multiple times, observe `getLocalPort()` if you log the port, yet **never assert a fixed port**. Explain why binding port 0 is safer than "find a free port then close socket".
 
-**Bài 3 — JDBC isolation.** Thay UUID bằng một tên DB cố định trong **bản sao thử nghiệm** rồi chạy hai test tương tác cùng DB; thảo luận nguy cơ trùng bảng khi hai test cùng chạy. Khôi phục UUID và xác minh tài nguyên đóng đúng.
+**Exercise 3 — JDBC isolation.** Replace the UUID with a fixed DB name in an **experimental copy** and run two tests touching the same DB; discuss table collision risks when both tests run together. Restore the UUID and confirm resources close cleanly.
 
-**Bài 4 — chạy phase đúng.** So sánh `mvn test`, `mvn integration-test` và `mvn verify`: mục nào chạy Surefire, mục nào chạy Failsafe, mục nào thực thi `post-integration-test` và goal xác nhận IT result?
+**Exercise 4 — Running the right phase.** Compare `mvn test`, `mvn integration-test`, and `mvn verify`: which runs Surefire, which runs Failsafe, which executes `post-integration-test` and the goal confirming IT results?
 
-**Bài 5 — Docker có điều kiện.** Trên runner được cấp Docker API, thêm ba dependency Testcontainers/PostgreSQL ở mục 8 và `PostgresIT`. So sánh `getJdbcUrl()` với giả định `localhost:5432`; đọc kết quả của Failsafe reports.
+**Exercise 5 — Conditional Docker.** On a runner with a Docker API, add the three Testcontainers/PostgreSQL dependencies from section 8 and `PostgresIT`. Compare `getJdbcUrl()` with assuming `localhost:5432`; inspect Failsafe reports.
 
-**Bài 6 — xung đột CI.** Giả lập hai job cùng muốn dùng DB tên `test`, host port 8080 và thư mục `/tmp/integration-test`. Thiết kế namespace/port/volume riêng, cleanup theo owner và TTL cho trường hợp bị cancel.
+**Exercise 6 — CI collisions.** Simulate two jobs both wanting a DB named `test`, host port 8080, and `/tmp/integration-test`. Design isolated namespaces/ports/volumes, ownership-based cleanup, and TTLs for cancellations.
 
-**Bài 7 — giới hạn tài nguyên.** Với một môi trường nhiều module, vẽ các lớp song song CI jobs × Maven -T × Failsafe forks × JUnit workers. Đặt giới hạn thử nghiệm rồi so CPU/RAM/DB connections; không suy ra số đồng thời từ một cấu hình duy nhất.
+**Exercise 7 — Resource limits.** For a multi-module environment, diagram the parallelism layers: CI jobs × Maven `-T` × Failsafe forks × JUnit workers. Set experimental bounds and compare CPU/RAM/DB connections rather than guessing concurrency from a single setting.
 
-**Bài 8 — sự cố và cleanup.** Cố ý làm assertion fail ở một IT không chứa dữ liệu nhạy cảm, chạy `mvn verify` và xác nhận Failsafe báo failure sau khi các bước cleanup được thực hiện theo lifecycle đã cấu hình. Sau đó thảo luận trường hợp runner bị kill và cơ chế TTL/janitor cần bổ sung.
+**Exercise 8 — Failures and cleanup.** Intentionally fail an assertion in an IT containing no sensitive data, run `mvn verify`, and confirm Failsafe reports failure after lifecycle cleanup runs. Then discuss killed-runner cases and required TTL/janitor safeguards.
 
-### Tổng kết
+### Summary
 
-**Integration tests trên CI phải quản lý tài nguyên như một phần của hợp đồng kiểm thử**, không phải chi tiết môi trường để bỏ mặc. Với cổng TCP, ưu tiên **bind port 0** và dùng cổng đã cấp; với container, dùng **actual host/mapped port**; với database, dùng **instance/schema/tenant riêng** và cleanup có ownership. Readiness, timeout và secret management là một phần của chất lượng test.
+**Integration tests in CI must manage resources as part of the test contract**, not as an afterthought left to the environment. For TCP ports, prefer **binding port 0** and using the assigned port; for containers, use **actual host/mapped ports**; for databases, use **dedicated instances/schemas/tenants** with ownership-based cleanup. Readiness, timeouts, and secret management are integral to test quality.
 
-Trong Maven, **Surefire phục vụ unit tests; Failsafe phục vụ integration tests và nên được gọi qua `mvn verify`** để phase dọn dẹp có cơ hội chạy trước khi kết quả test bị đánh fail. `@ResourceLock` không thay thế isolation xuyên JVM/CI jobs; Testcontainers JUnit 5 không mặc nhiên an toàn với parallel execution. Chọn mức đồng thời từ khả năng hạ tầng và độ độc lập của test, không chỉ vì cần rút thời gian build.
+In Maven, **Surefire serves unit tests; Failsafe serves integration tests and should be invoked via `mvn verify`** so the cleanup phase gets a chance to run before test results fail the build. `@ResourceLock` does not replace isolation across JVMs/CI jobs; Testcontainers JUnit 5 is not safe for parallel execution by default. Choose concurrency levels based on infrastructure capacity and test independence, not merely to shave build time.
 
-### Tài liệu chính thức
+### Official documentation
 
 - [Apache Maven Failsafe Plugin — Introduction and lifecycle](https://maven.apache.org/surefire/maven-failsafe-plugin/)
 - [Apache Maven Failsafe Plugin — Usage](https://maven.apache.org/surefire/maven-failsafe-plugin/usage.html)

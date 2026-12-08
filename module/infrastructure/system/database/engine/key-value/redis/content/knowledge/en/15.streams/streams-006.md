@@ -1,12 +1,12 @@
-# XREADGROUP và phân phối thông điệp trong nhóm
+# XREADGROUP and Message Distribution Within a Group
 
-## 1. Bài toán: nhiều worker cùng xử lý một luồng sự kiện
+## 1. The Problem: Multiple Workers Processing One Event Stream
 
-Redis Streams lưu một chuỗi các **entry có ID** và tập trường–giá trị (field/value), phù hợp cho log sự kiện, hàng đợi công việc và tích hợp bất đồng bộ giữa những dịch vụ Java. Nếu nhiều worker phải **chia nhau** công việc từ một stream, việc mỗi worker tự gọi **XREAD** từ cùng một vị trí không đủ: mọi worker có thể đọc những entry giống nhau và xử lý trùng.
+Redis Streams store a sequence of **entries with IDs** and field–value pairs, suited for event logs, job queues, and asynchronous integration between Java services. When multiple workers need to **share** the workload from a single stream, having each worker call **XREAD** from the same position is insufficient: every worker can read the exact same entries and process them redundantly.
 
-Redis giải quyết bài toán phối hợp bằng **consumer group** và lệnh **XREADGROUP**. Mỗi consumer group theo dõi tiến độ phân phối thông điệp và những entry đã giao nhưng chưa được xác nhận xử lý. Các consumer trong **cùng một group** chia nhau các entry mới; các group **khác nhau** duy trì tiến độ độc lập và có thể xử lý cùng một entry theo những mục đích khác nhau.
+Redis solves coordination using **consumer groups** and the **XREADGROUP** command. Each consumer group tracks delivery progress and entries that were delivered but not yet acknowledged. Consumers within the **same group** split new entries; **different** groups maintain independent progress and can process the same entry for distinct purposes.
 
-Ví dụ dịch vụ nhận đơn hàng:
+Example order-receiving service:
 
 ~~~text
 Stream: orders:events
@@ -21,34 +21,34 @@ Group: fulfillment
   Consumer: worker-c
 ~~~
 
-Group **fulfillment** cần phân phối những sự kiện cho ba worker để xử lý. Redis không tự chạy Java handler, không tự hoàn thành nghiệp vụ và không tự xác nhận thông điệp: worker phải đọc, thực thi tác vụ và **XACK** khi đã xử lý thành công.
+The **fulfillment** group needs to distribute those events across three workers. Redis does not run Java handlers, complete business work, or acknowledge messages automatically: workers must read, execute the task, and call **XACK** once processing succeeds.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt stream, entry ID, consumer group, consumer và **Pending Entries List (PEL)**.
-2. Tạo group với **XGROUP CREATE**, chọn điểm bắt đầu **0** hay **$** và gọi đúng cú pháp **XREADGROUP**.
-3. Giải thích cách **>** lấy entry mới và ID như **0** đọc lại những entry đang pending của chính consumer.
-4. Phân phối công việc giữa nhiều consumer, hiểu **COUNT**, **BLOCK**, **NOACK** và sự khác nhau giữa các group.
-5. Dùng **XACK**, **XPENDING**, **XAUTOCLAIM/XCLAIM** để xác nhận và phục hồi công việc khi worker chết.
-6. Thiết kế handler **idempotent**, xử lý trùng/lỗi/timeout, giám sát backlog và sử dụng Java Lettuce.
+1. Distinguish streams, entry IDs, consumer groups, consumers, and the **Pending Entries List (PEL)**.
+2. Create a group with **XGROUP CREATE**, choose between starting at **0** or **$**, and invoke **XREADGROUP** with proper syntax.
+3. Explain how **>** fetches new entries and how an ID like **0** re-reads a consumer's own pending entries.
+4. Distribute work across multiple consumers, understanding **COUNT**, **BLOCK**, **NOACK**, and differences across groups.
+5. Use **XACK**, **XPENDING**, and **XAUTOCLAIM/XCLAIM** to acknowledge and recover work when a worker fails.
+6. Design **idempotent** handlers, handle duplicates/errors/timeouts, monitor backlog, and use Java Lettuce.
 
-## 2. Mô hình Consumer Group trong Redis Streams
+## 2. Consumer Group Model in Redis Streams
 
-### 2.1. Những đối tượng cần phân biệt
+### 2.1. Entities to Distinguish
 
-| Đối tượng | Vai trò | Ví dụ |
+| Entity | Role | Example |
 | --- | --- | --- |
-| **Stream** | Redis key lưu các entry theo ID | **orders:events** |
-| **Entry** | Bản ghi gồm ID và các cặp field/value | **1710000001000-0**, **orderId=902** |
-| **Consumer group** | Trạng thái phân phối/tiến độ độc lập trên một stream | **fulfillment** |
-| **Consumer** | Tên worker logic thuộc group; được tạo/ghi nhận khi hoạt động | **worker-a** |
-| **Last-delivered ID** | Mốc group đã phân phối đến đâu | Được Redis theo dõi trong metadata của group |
-| **PEL của group** | Những entry đã giao nhưng chưa được ACK | Gồm các entry pending của những consumer trong group |
-| **PEL theo consumer** | Những pending entry hiện được gán cho consumer đó | Ví dụ 2 entry đang chờ worker-a |
+| **Stream** | Redis key storing entries ordered by ID | **orders:events** |
+| **Entry** | Record containing an ID and field/value pairs | **1710000001000-0**, **orderId=902** |
+| **Consumer group** | Independent delivery/progress state on a stream | **fulfillment** |
+| **Consumer** | Logical worker name in a group; created/recorded when active | **worker-a** |
+| **Last-delivered ID** | How far the group has delivered | Tracked by Redis in group metadata |
+| **Group PEL** | Entries delivered but not yet ACKed | Aggregates pending entries across consumers in the group |
+| **Per-consumer PEL** | Pending entries currently assigned to that consumer | e.g., 2 entries waiting on `worker-a` |
 
-Một stream có thể có **nhiều group**, và mỗi group có nhiều consumer. Mỗi group có tiến độ và PEL riêng. Một entry có thể đã được ACK trong group A nhưng vẫn pending trong group B.
+One stream can have **multiple groups**, and each group can have multiple consumers. Each group has its own progress and PEL. An entry can already be ACKed in group A while still pending in group B.
 
 ~~~mermaid
 flowchart TD
@@ -58,54 +58,54 @@ flowchart TD
     G1 --> A["Consumer worker-a"]
     G1 --> B["Consumer worker-b"]
     G2 --> C["Consumer metrics-1"]
-    A --> PA["XACK sau khi xử lý"]
-    B --> PB["XACK sau khi xử lý"]
-    C --> PC["XACK độc lập"]
+    A --> PA["XACK after processing"]
+    B --> PB["XACK after processing"]
+    C --> PC["Independent XACK"]
 ~~~
 
-**Lưu ý về sơ đồ:** Redis không chủ động đẩy entry như một bộ điều phối job chạy ở server. Các consumer **gửi XREADGROUP**; Redis trả entry phù hợp khi có dữ liệu. Group A và B được tổ chức logic trên cùng stream, không phải hai bản sao stream.
+**Diagram note:** Redis does not actively push entries like a server-side job scheduler. Consumers **send XREADGROUP**; Redis returns matching entries when data is available. Groups A and B are logical views over the same stream, not two stream copies.
 
-### 2.2. PEL có nghĩa gì?
+### 2.2. What Does the PEL Mean?
 
-Khi một consumer gọi **XREADGROUP** để nhận entry **mới** trong chế độ ghi nhận mặc định, Redis:
+When a consumer calls **XREADGROUP** to receive **new** entries under default tracking mode, Redis:
 
-1. Chọn những entry thích hợp theo tiến độ group.
-2. Gán chúng cho consumer gọi lệnh.
-3. Ghi nhận entry vào **Pending Entries List** của group và consumer.
-4. Trả ID và field/value cho ứng dụng.
+1. Selects eligible entries according to the group's progress.
+2. Assigns them to the calling consumer.
+3. Records the entries in the group's and consumer's **Pending Entries List**.
+4. Returns IDs and field/value pairs to the application.
 
-Sau khi Java handler xử lý thành công, client gọi **XACK** để xóa trạng thái pending của entry trong group đó. **XACK không xóa bản ghi gốc trong stream**. Những entry đã ACK vẫn có thể tồn tại để group khác đọc hoặc để hệ thống lưu lịch sử, cho đến khi được trim/xóa theo chính sách riêng.
+After the Java handler finishes successfully, the client calls **XACK** to clear the entry's pending status in that group. **XACK does not delete the source record from the stream**. ACKed entries can remain available for other groups or history reads until trimmed or deleted under a separate policy.
 
-Nếu consumer chết trước khi ACK, entry vẫn pending; Redis không tự biết liệu nghiệp vụ đã thành công hay chưa. Một consumer khác có thể **claim** entry đó sau thời gian chờ phù hợp và xử lý lại.
+If a consumer crashes before ACKing, the entry stays pending; Redis does not automatically know whether business logic succeeded. Another consumer can **claim** that entry after an appropriate wait time and reprocess it.
 
-### 2.3. Consumer group không bảo đảm exactly-once
+### 2.3. Consumer Groups Do Not Guarantee Exactly-Once
 
-Trong một group, một entry mới thường được phân phối tới **một consumer tại một thời điểm** khi các consumer cùng đọc tiến độ mới. Đây là cách chia công việc, nhưng **không phải cam kết rằng side effect của ứng dụng chỉ diễn ra một lần trong mọi sự cố**.
+Within a group, each new entry is typically delivered to **one consumer at a time** as consumers read forward. This shares work, but **it does not guarantee application side effects execute only once across every failure**.
 
-Ví dụ:
+Example:
 
 ~~~text
-Worker A XREADGROUP nhận entry E
-Worker A ghi dữ liệu vào database thành công
-Worker A crash trước khi gửi XACK
-Redis vẫn thấy E pending
-Worker B claim E và xử lý lại
-=> Side effect có thể chạy hai lần nếu thiếu idempotency
+Worker A XREADGROUP receives entry E
+Worker A writes to database successfully
+Worker A crashes before sending XACK
+Redis still sees E pending
+Worker B claims E and reprocesses it
+=> Side effect can run twice without idempotency
 ~~~
 
-Mô hình phù hợp để thiết kế là **at-least-once khi ứng dụng có cơ chế phục hồi/retry phù hợp**: entry có thể được xử lý lặp sau lỗi. Redis không tự bảo đảm mọi entry sẽ được hoàn tất nếu worker ngừng hoạt động mà không có quy trình giám sát/claim, và không cung cấp transaction nguyên tử giữa Redis ACK với database hoặc API ngoài Redis.
+The proper target model is **at-least-once when the application implements recovery/retries properly**: entries can be reprocessed after failures. Redis does not automatically ensure every entry finishes if workers go down without monitoring/claim loops, and it offers no atomic transaction spanning Redis ACK and external databases or APIs.
 
-## 3. Chuẩn bị stream và tạo consumer group
+## 3. Preparing the Stream and Creating a Consumer Group
 
-### 3.1. Thêm entry bằng XADD
+### 3.1. Adding Entries with XADD
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~text
 XADD key * field value [field value ...]
 ~~~
 
-Ví dụ trên Redis lab ở cổng 6379 (dấu sao được đặt trong dấu nháy để shell không tự mở rộng):
+Example on lab Redis at port 6379 (the asterisk is quoted so the shell does not expand it):
 
 ~~~bash
 redis-cli -p 6379 XADD lab:stream:orders "*" orderId 901 type created
@@ -113,53 +113,53 @@ redis-cli -p 6379 XADD lab:stream:orders "*" orderId 902 type created
 redis-cli -p 6379 XRANGE lab:stream:orders - +
 ~~~
 
-Redis sinh một **entry ID** theo định dạng **milliseconds-sequence**, ví dụ 1790000000000-0. ID thực tế phụ thuộc thời điểm server xử lý lệnh, nên không hardcode ID ví dụ khi chạy lab. Entry chứa các cặp field/value ở dạng dữ liệu; Redis không tự xác thực schema đơn hàng hoặc đảm bảo field orderId luôn có mặt.
+Redis generates an **entry ID** formatted as **milliseconds-sequence**, e.g., `1790000000000-0`. The actual ID depends on when the server executes the command, so do not hardcode sample IDs during lab runs. Entries hold field/value pairs as data; Redis does not validate an order schema or enforce that `orderId` is always present.
 
-### 3.2. Tạo group với XGROUP CREATE
+### 3.2. Creating a Group with XGROUP CREATE
 
-Cú pháp:
+Syntax:
 
 ~~~text
 XGROUP CREATE key groupname id [MKSTREAM] [ENTRIESREAD entries-read]
 ~~~
 
-Hai điểm bắt đầu quan trọng:
+Two key starting positions:
 
-| ID khi CREATE | Ý nghĩa |
+| ID at CREATE | Meaning |
 | --- | --- |
-| **0** hoặc **0-0** | Cho phép group bắt đầu đọc từ những entry đã có trong stream |
-| **$** | Đặt mốc tại entry mới nhất đang tồn tại; group chủ yếu đọc những entry được thêm **sau** lúc tạo |
+| **0** or **0-0** | Allows the group to start reading from entries already in the stream |
+| **$** | Sets the marker at the newest existing entry; the group mainly reads entries added **after** creation |
 
-Thử tạo group phục vụ cả backlog:
+Try creating a group to handle backlog as well:
 
 ~~~bash
 redis-cli -p 6379 XGROUP CREATE lab:stream:orders fulfillment 0
 ~~~
 
-Nếu muốn tạo group và tạo stream rỗng khi key chưa tồn tại:
+To create the group and an empty stream if the key does not exist yet:
 
 ~~~bash
 redis-cli -p 6379 XGROUP CREATE lab:stream:new-orders fulfillment 0 MKSTREAM
 ~~~
 
-**MKSTREAM** cho phép tạo một stream rỗng nếu key chưa tồn tại. Nếu tạo group trên key chưa có mà không dùng MKSTREAM, Redis có thể báo lỗi key không tồn tại.
+**MKSTREAM** creates an empty stream if the key does not exist. Creating a group on a missing key without `MKSTREAM` returns a missing-key error.
 
-Lệnh CREATE trên một group đã tồn tại trả lỗi **BUSYGROUP**. Không nên phá group và tạo lại trong production chỉ để loại bỏ lỗi đó: xóa group có thể phá hủy tiến độ/PEL và làm thay đổi cơ chế xử lý backlog. Trong quy trình khởi tạo idempotent, ứng dụng hoặc công cụ triển khai phải phân biệt **group đã tồn tại đúng cấu hình** với lỗi thực sự.
+Running `CREATE` for a group that already exists returns **BUSYGROUP**. Never destroy and recreate the group in production just to suppress that error: deleting a group destroys progress/PEL state and alters backlog processing. In idempotent initialization scripts, applications or deployment tooling must distinguish **a properly configured existing group** from real errors.
 
-### 3.3. Chọn 0 hay $ theo mục tiêu triển khai
+### 3.3. Choosing 0 vs. $ Based on Deployment Goals
 
-Giả sử stream đã có 1.000 entry trước khi tạo group:
+Suppose a stream already has 1,000 entries before creating a group:
 
-- **CREATE group 0**: group có thể nhận những entry đã có (phục vụ xử lý backlog/hồi cứu).
-- **CREATE group $**: những entry đã có trước đó không tự xuất hiện trong luồng entry **mới** của group; chỉ các entry mới thêm về sau được phân phối theo mốc này.
+- **CREATE group 0**: the group can receive existing entries (for backlog/catch-up processing).
+- **CREATE group $**: pre-existing entries do not appear in the group's **new**-entry stream; only entries added afterward are delivered from this point.
 
-Nếu ứng dụng khởi tạo group bằng **$** rồi kỳ vọng xử lý lại toàn bộ lịch sử, nó có thể “bỏ qua” backlog mà không thấy lỗi. Ngược lại, CREATE 0 trên stream lịch sử rất lớn có thể tạo khối lượng công việc ban đầu lớn.
+If an app creates a group with `$` while expecting to process full history, it silently "skips" the backlog without raising an error. Conversely, `CREATE 0` on a massive historical stream can trigger a huge initial workload.
 
-**Chọn mốc một lần khi tạo group**, không chọn lại theo mỗi lần worker restart. Tiến độ group là trạng thái được Redis lưu; consumer sau khi reconnect cần tiếp tục đúng quy trình đọc mới và khôi phục pending chứ không tự khởi tạo/reset group.
+**Pick the starting marker once at group creation**, not on every worker restart. Group progress is state stored by Redis; reconnecting consumers should resume reading new items and recovering pending items rather than reinitializing or resetting the group.
 
-## 4. Cú pháp XREADGROUP và ý nghĩa từng tham số
+## 4. XREADGROUP Syntax and Meaning of Each Parameter
 
-### 4.1. Cú pháp chuẩn
+### 4.1. Standard Syntax
 
 ~~~text
 XREADGROUP GROUP group consumer
@@ -169,34 +169,34 @@ XREADGROUP GROUP group consumer
            STREAMS key [key ...] id [id ...]
 ~~~
 
-Ví dụ một stream:
+Single-stream example:
 
 ~~~bash
 redis-cli -p 6379 XREADGROUP GROUP fulfillment worker-a COUNT 10 STREAMS lab:stream:orders ">"
 ~~~
 
-| Thành phần | Ý nghĩa | Cần lưu ý |
+| Component | Meaning | Caveats |
 | --- | --- | --- |
-| **GROUP fulfillment worker-a** | Đọc với group fulfillment và danh tính consumer worker-a | Group phải tồn tại trên stream |
-| **COUNT 10** | Giới hạn số entry yêu cầu trong lần đọc | Không bảo đảm đủ 10 entry; có thể ít hơn |
-| **BLOCK 2000** | Chờ entry mới tối đa 2.000 mili giây | Dùng để giảm polling; 0 nghĩa là chờ không giới hạn |
-| **NOACK** | Không ghi nhận thông điệp mới vào PEL để chờ XACK | Có nguy cơ mất khả năng phục hồi sau crash |
-| **STREAMS** | Ngăn cách tùy chọn với danh sách stream và ID | Nếu nhiều stream: liệt kê **toàn bộ key trước**, rồi số ID tương ứng |
-| **>** | Chỉ lấy entry **chưa từng được phân phối cho bất kỳ consumer nào trong group** | Dùng trong vòng lặp nhận công việc mới |
-| **0**, **0-0**, hoặc ID cụ thể | Đọc các entry **đang pending thuộc chính consumer gọi lệnh**, với ID lớn hơn ID được chỉ định | Dùng khi muốn xem lại pending history, không phải luồng entry mới |
+| **GROUP fulfillment worker-a** | Read as group `fulfillment` and consumer identity `worker-a` | Group must exist on the stream |
+| **COUNT 10** | Caps entries requested in this read | Does not guarantee 10 entries; may return fewer |
+| **BLOCK 2000** | Wait up to 2,000 milliseconds for new entries | Reduces polling; `0` means wait indefinitely |
+| **NOACK** | Skip adding new messages to the PEL for XACK | Risks losing crash recovery |
+| **STREAMS** | Separates options from stream and ID lists | For multiple streams: list **all keys first**, then corresponding IDs |
+| **>** | Fetch only entries **never previously delivered to any consumer in the group** | Used in the main loop for new work |
+| **0**, **0-0**, or specific ID | Read entries **currently pending for this calling consumer**, with ID greater than specified | Used to inspect own pending history, not new entries |
 
-Với nhiều stream:
+For multiple streams:
 
 ~~~text
 XREADGROUP GROUP fulfillment worker-a COUNT 20
            STREAMS orders:domestic orders:international > >
 ~~~
 
-Có hai tên stream và hai chỉ định ID **>** tương ứng. Trong Redis Cluster, các key của một lệnh nhiều stream phải đáp ứng ràng buộc **cùng hash slot**.
+There are two stream names and two corresponding **`>`** IDs. In Redis Cluster, keys in a multi-stream command must obey the **same hash slot** constraint.
 
-### 4.2. Kết quả một lần XREADGROUP trông thế nào?
+### 4.2. What Does an XREADGROUP Response Look Like?
 
-Một lần đọc thành công trả về dữ liệu có cấu trúc: tên stream, các entry ID và cặp field/value. Dạng hiển thị CLI có thể khác giữa RESP2/RESP3 hoặc chế độ raw:
+A successful read returns structured data: stream name, entry IDs, and field/value pairs. CLI formatting can vary across RESP2/RESP3 or raw mode:
 
 ~~~text
 stream: lab:stream:orders
@@ -208,45 +208,45 @@ stream: lab:stream:orders
     type    = created
 ~~~
 
-Khi không có entry phù hợp và không dùng BLOCK, lệnh có thể trả giá trị null/nil theo ngữ nghĩa client. Nếu dùng **BLOCK 2000** mà hết thời hạn chờ, phản hồi cũng có thể là null; đó là kết quả bình thường, **không đồng nghĩa Redis gặp lỗi**. Lỗi NOAUTH, NOGROUP, WRONGTYPE hoặc timeout do driver/network phải được phân loại riêng.
+When no matching entries exist and `BLOCK` is omitted, the command returns null/nil per client semantics. When using **BLOCK 2000** and the wait expires, the reply is also null; that is a normal result, **not a Redis failure**. Errors like `NOAUTH`, `NOGROUP`, `WRONGTYPE`, or driver/network timeouts must be categorized separately.
 
-### 4.3. > khác 0 như thế nào?
+### 4.3. How `>` Differs from `0`
 
-Hai chế độ rất khác nhau:
+Two very different modes:
 
 ~~~text
 XREADGROUP GROUP fulfillment worker-a STREAMS lab:stream:orders >
-    -> Nhận entry MỚI chưa giao cho group.
+    -> Receive NEW entries not yet delivered to the group.
 
 XREADGROUP GROUP fulfillment worker-a STREAMS lab:stream:orders 0
-    -> Đọc lại những entry đang PENDING do worker-a sở hữu.
+    -> Re-read entries currently PENDING owned by worker-a.
 ~~~
 
-**ID 0 không có nghĩa “đọc toàn bộ stream từ đầu” trong XREADGROUP**. Đối với chế độ đọc pending, nó chỉ truy cập lịch sử **pending của consumer hiện tại**; những entry đang thuộc worker-b không tự chuyển sang worker-a. Muốn nhận lại pending của consumer khác, dùng cơ chế claim.
+**ID `0` does not mean "read the entire stream from the start" in `XREADGROUP`**. In pending-read mode, it accesses only the **current consumer's pending history**; entries owned by `worker-b` do not transfer to `worker-a`. To take over another consumer's pending entries, use claiming.
 
-Với một ID cụ thể thay cho 0, client có thể duyệt những pending entry có ID lớn hơn mốc được cung cấp. Đọc pending có thể ảnh hưởng metadata như số lần giao lại; vì vậy không nên dùng cách này như một công cụ quan sát vô hại khi đã có **XPENDING** phù hợp.
+With a specific ID instead of `0`, a client can iterate through pending entries with IDs greater than the supplied marker. Reading pending items can affect metadata such as delivery counts, so avoid using it as a harmless inspection tool when **XPENDING** is meant for observation.
 
-Khi đọc **pending history** (ID khác >), tùy chọn **BLOCK** không vận hành như cách chờ entry mới và các tùy chọn có thể bị bỏ qua theo quy tắc của Redis. Hãy tách rõ vòng lặp khôi phục pending và vòng lặp nhận entry mới.
+When reading **pending history** (an ID other than `>`), the **BLOCK** option does not wait for new entries and options may be ignored per Redis rules. Keep the pending recovery loop separate from the new-entry read loop.
 
-### 4.4. COUNT và BLOCK không phải cơ chế cân bằng tải hoàn chỉnh
+### 4.4. COUNT and BLOCK Are Not a Complete Load Balancer
 
-**COUNT** kiểm soát số entry tối đa trả về trong một lần gọi, không xác lập “mỗi worker chắc chắn nhận đúng 10 entry”. Consumer có thể nhận ít hơn khi nguồn ít dữ liệu, và một consumer nhanh có thể gọi XREADGROUP thường xuyên hơn, nhận nhiều việc hơn.
+**COUNT** limits the maximum entries returned in a single call; it does not enforce "every worker gets exactly 10 entries". A consumer may receive fewer when the source is quiet, and a faster consumer calling `XREADGROUP` more frequently will pull more work.
 
-**BLOCK milliseconds** giúp consumer chờ khi chưa có entry mới, tránh liên tục truy vấn gây tốn CPU. Ví dụ:
+**BLOCK milliseconds** lets consumers wait when no new entries exist, avoiding busy polling that wastes CPU. Example:
 
 ~~~bash
 redis-cli -p 6379 XREADGROUP GROUP fulfillment worker-a COUNT 5 BLOCK 2000 STREAMS lab:stream:orders ">"
 ~~~
 
-Nếu có entry, Redis có thể trả sớm; nếu không, chờ tối đa khoảng hai giây. **BLOCK 0** có nghĩa chờ vô thời hạn trong giao thức, chỉ nên dùng khi driver và ứng dụng có cơ chế quản lý kết nối, shutdown, cancellation và timeout phù hợp.
+If entries arrive, Redis returns early; otherwise it waits up to about two seconds. **BLOCK 0** waits indefinitely at the protocol level and should only be used when the driver and application handle connection lifecycle, shutdown, cancellation, and timeouts cleanly.
 
-**NOACK** khiến Redis không tạo pending entry cần ACK cho các thông điệp mới đọc. Đây là đánh đổi hiệu năng/metadata với khả năng phục hồi: nếu worker nhận message rồi crash, group không có entry pending để consumer khác claim theo cách thông thường. Không mặc định bật NOACK cho công việc cần bảo đảm xử lý.
+**NOACK** tells Redis not to create pending entries awaiting ACK for newly read messages. This trades recovery for performance/metadata savings: if a worker receives a message and crashes, the group has no pending entry for another consumer to claim normally. Do not enable `NOACK` by default for jobs requiring guaranteed processing.
 
-## 5. Redis phân phối entry giữa các consumer như thế nào?
+## 5. How Does Redis Distribute Entries Across Consumers?
 
-### 5.1. Cùng group: chia việc, không phát cho mọi consumer
+### 5.1. Same Group: Work Sharing, Not Broadcast
 
-Giả sử đã tạo group **fulfillment** từ đầu stream và có bốn sự kiện mới:
+Suppose the **fulfillment** group was created at the start of the stream and four new events exist:
 
 ~~~text
 orders:events
@@ -256,11 +256,11 @@ orders:events
   E4: order-904
 
 Group fulfillment:
-  worker-a gọi COUNT 2, ID >
-  worker-b gọi COUNT 2, ID >
+  worker-a calls COUNT 2, ID >
+  worker-b calls COUNT 2, ID >
 ~~~
 
-Nếu worker-a nhận E1 và E2 trước, lần gọi của worker-b có thể nhận E3 và E4. **Không có quy tắc round-robin cố định** bảo đảm E1 luôn thuộc a, E2 luôn thuộc b; kết quả tùy thời điểm các consumer gọi lệnh, trạng thái group, số entry sẵn có và các điều kiện BLOCK/COUNT.
+If `worker-a` receives E1 and E2 first, `worker-b`'s call receives E3 and E4. **There is no strict round-robin rule** guaranteeing E1 always goes to `a` and E2 to `b`; distribution depends on when consumers call, group state, available entries, and `BLOCK`/`COUNT` parameters.
 
 ~~~mermaid
 sequenceDiagram
@@ -270,102 +270,102 @@ sequenceDiagram
     participant B as worker-b
     P->>R: XADD E1, E2, E3, E4
     A->>R: XREADGROUP ... COUNT 2 ... >
-    R-->>A: E1, E2 (pending của a)
+    R-->>A: E1, E2 (pending for a)
     B->>R: XREADGROUP ... COUNT 2 ... >
-    R-->>B: E3, E4 (pending của b)
+    R-->>B: E3, E4 (pending for b)
     A->>R: XACK E1, E2
     B->>R: XACK E3, E4
 ~~~
 
-Mỗi entry được giao mới một lần trong **tiến độ group**, sau đó có thể được giao lại thông qua đọc pending hoặc claim khi cần phục hồi. Cùng một **consumer name** có thể được dùng lại sau restart để truy cập pending của chính consumer đó; không nên cho nhiều tiến trình độc lập sử dụng trùng tên consumer nếu bạn cần theo dõi ownership rõ ràng.
+Each entry is delivered newly once in **group progress**, and may later be redelivered via pending reads or claims during recovery. The same **consumer name** can be reused after a restart to access that consumer's own pending items; avoid letting multiple independent processes share the same consumer name if you need clear ownership tracking.
 
-### 5.2. Khác group: tiến độ độc lập
+### 5.2. Different Groups: Independent Progress
 
-Giả sử tạo hai group trên cùng stream:
+Suppose two groups are created on the same stream:
 
 ~~~text
 Stream orders:events
-  Group fulfillment -> xử lý đóng gói, giao hàng
-  Group analytics   -> tổng hợp số đơn hàng
+  Group fulfillment -> handles packing and shipping
+  Group analytics   -> aggregates order counts
 ~~~
 
-Một entry **order-901** có thể được đọc một lần bởi consumer thuộc fulfillment và một lần bởi consumer thuộc analytics. XACK trong fulfillment **không ACK thay** cho analytics. Mỗi group có PEL và last-delivered ID riêng.
+Entry **order-901** can be read once by a consumer in `fulfillment` and once by a consumer in `analytics`. `XACK` in `fulfillment` **does not ACK on behalf of** `analytics`. Each group has its own PEL and `last-delivered-id`.
 
-Mô hình này phù hợp khi hai chức năng cần nhận cùng luồng sự kiện, trong khi mỗi chức năng có nhiều worker để chia tải nội bộ. Đừng nhầm **hai group** với **hai consumer cùng group**:
+This pattern suits cases where two subsystems need the same event stream while each subsystem runs multiple workers to share its own internal load. Do not confuse **two groups** with **two consumers in one group**:
 
-| Mục đích | Tổ chức |
+| Goal | Setup |
 | --- | --- |
-| Nhiều worker chia nhau xử lý một loại tác vụ | **Một group**, nhiều consumer |
-| Hai hệ thống nghiệp vụ đều cần thấy các sự kiện | **Hai group độc lập** |
-| Consumer mới tiếp tục công việc của worker vừa restart | Dùng lại **consumer name** và xử lý pending |
-| Worker khác tiếp quản thông điệp của consumer hỏng | **XCLAIM / XAUTOCLAIM** theo chính sách |
+| Multiple workers splitting one kind of task | **One group**, multiple consumers |
+| Two business subsystems both needing all events | **Two independent groups** |
+| New consumer resuming a restarted worker's jobs | Reuse **consumer name** and process pending |
+| Another worker taking over a failed consumer's messages | **XCLAIM / XAUTOCLAIM** by policy |
 
-### 5.3. Việc hoàn thành có thể không giữ thứ tự entry ID
+### 5.3. Completion Order Need Not Match Entry ID Order
 
-Entry trong một stream có ID được sắp thứ tự, nhưng các worker xử lý song song có thể hoàn thành ngược thứ tự:
+Entries in a stream have ordered IDs, but workers running concurrently can finish out of order:
 
 ~~~text
-E1: order-901 -> worker-a, mất 5 giây
-E2: order-902 -> worker-b, mất 1 giây
+E1: order-901 -> worker-a, takes 5 seconds
+E2: order-902 -> worker-b, takes 1 second
 
-XACK E2 diễn ra trước XACK E1.
+XACK E2 happens before XACK E1.
 ~~~
 
-Đây không phải lỗi Redis. Nếu nghiệp vụ yêu cầu **các sự kiện của cùng một order phải được xử lý đúng thứ tự**, chỉ việc dùng một consumer group với nhiều consumer không đủ. Cần thiết kế phân vùng/định tuyến theo khóa nghiệp vụ (ví dụ order ID), một luồng xử lý tuần tự cho từng partition hoặc giao thức kiểm soát version/expected state trong database.
+This is not a Redis bug. If the business requires **events for the same order to execute strictly in order**, one consumer group with multiple consumers is insufficient. You must design partitioning/routing by business key (e.g., order ID), single-threaded processing per partition, or version/expected-state checks in the database.
 
-Số entry mỗi consumer nhận không đồng nghĩa số entry đã hoàn thành. Một consumer nhanh có thể nhận thêm nhiều entry, còn consumer chậm giữ nhiều pending; cân bằng tải hiệu quả cần quan sát cả **pending count, thời gian xử lý và lỗi**, không chỉ số lần XREADGROUP.
+The number of entries a consumer receives does not equal the number completed. A fast consumer can pull more entries while a slow consumer holds a growing pending list; effective load monitoring must inspect **pending count, processing time, and errors**, not just `XREADGROUP` call counts.
 
-## 6. XACK, PEL và các lệnh quan sát tiến độ
+## 6. XACK, PEL, and Progress Inspection Commands
 
-### 6.1. ACK sau khi xử lý thành công
+### 6.1. ACKing After Processing Succeeds
 
-Cú pháp:
+Syntax:
 
 ~~~text
 XACK key group ID [ID ...]
 ~~~
 
-Ví dụ sau khi worker xử lý các entry:
+Example after a worker finishes processing entries:
 
 ~~~bash
-# Thay bằng ID thực tế mà XREADGROUP trả về.
+# Replace with the actual ID returned by XREADGROUP.
 redis-cli -p 6379 XACK lab:stream:orders fulfillment 1790000000000-0
 ~~~
 
-**XACK** trả **số ID đã thực sự được xác nhận/xóa khỏi PEL của group**. Nếu ID đó đã được ACK từ trước, không pending trong group, hoặc không tồn tại trong PEL thì kết quả có thể là 0.
+**XACK** returns **the number of IDs actually acknowledged and removed from the group's PEL**. If an ID was already ACKed, is not pending in the group, or does not exist in the PEL, the result can be 0.
 
-XACK có ba đặc điểm quan trọng:
+XACK has three important traits:
 
-- **Chỉ tác động đến PEL của group đã chỉ định.** Một group khác vẫn có tiến độ và trạng thái riêng.
-- **Không xóa entry gốc khỏi stream.** XACK và XDEL/XTRIM giải quyết những mục tiêu khác nhau.
-- **Không biết side effect thực tế đã hoàn thành hay chưa.** Chính ứng dụng quyết định thời điểm ACK dựa trên nghiệp vụ.
+- **Affects only the specified group's PEL.** Other groups retain their own progress and state.
+- **Does not delete the original entry from the stream.** `XACK` and `XDEL`/`XTRIM` address different concerns.
+- **Does not know whether external side effects actually finished.** The application decides when to ACK based on business rules.
 
-Thông thường worker chỉ ACK **sau khi** ghi database hoặc hoàn thành tác vụ cần thiết. Nếu ACK trước rồi crash, hệ thống có thể đánh mất cơ hội tự động phục hồi công việc chưa hoàn tất. Nếu xử lý xong rồi crash trước ACK, một lần retry có thể xử lý lại cùng entry; phải chuẩn bị cơ chế idempotency.
+Normally a worker ACKs **only after** writing to the database or completing the required task. If it ACKs beforehand and crashes, the system loses automatic pending recovery for that unfinished job. If it finishes processing and crashes before ACKing, a retry may re-run the same entry; prepare idempotency.
 
-### 6.2. XPENDING: group đang còn những entry nào?
+### 6.2. XPENDING: Which Entries Remain in the Group?
 
-Các lệnh quan sát:
+Inspection commands:
 
 ~~~bash
 redis-cli -p 6379 XPENDING lab:stream:orders fulfillment
 redis-cli -p 6379 XPENDING lab:stream:orders fulfillment - + 10
 ~~~
 
-**XPENDING key group** dạng tổng quan thường cho biết tổng số pending, ID nhỏ nhất/lớn nhất và thống kê theo consumer. Dạng chi tiết có khoảng ID và số lượng:
+Summary **XPENDING key group** generally reports total pending count, smallest/largest ID, and per-consumer counts. The detailed form takes an ID range and count:
 
 ~~~text
 XPENDING key group start end count [consumer]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 redis-cli -p 6379 XPENDING lab:stream:orders fulfillment - + 10 worker-a
 ~~~
 
-Ở dạng chi tiết, mỗi pending entry có thông tin như **entry ID, consumer đang sở hữu, thời gian idle tính bằng mili giây và số lần giao**. Các thông tin này phục vụ điều tra và quyết định claim, nhưng **không thay thế việc biết handler đã commit dữ liệu vào hệ thống bên ngoài**.
+In detailed form, each pending entry reports information such as **entry ID, owning consumer, idle time in milliseconds, and delivery count**. These details help investigate and decide claims, but **do not confirm whether the handler committed data to an external system**.
 
-### 6.3. XINFO: nhìn trạng thái group và consumer
+### 6.3. XINFO: Inspecting Group and Consumer State
 
 ~~~bash
 redis-cli -p 6379 XINFO STREAM lab:stream:orders
@@ -373,65 +373,65 @@ redis-cli -p 6379 XINFO GROUPS lab:stream:orders
 redis-cli -p 6379 XINFO CONSUMERS lab:stream:orders fulfillment
 ~~~
 
-Các chỉ số đáng quan tâm:
+Metrics worth watching:
 
-| Chỉ số | Câu hỏi trả lời được |
+| Metric | Question Answered |
 | --- | --- |
-| **length** của stream | Có bao nhiêu entry hiện còn lưu trong stream? |
-| **last-generated-id** | Producer gần đây tạo entry đến ID nào? |
-| **last-delivered-id** của group | Nhóm đã phân phối entry mới đến mốc nào? |
-| **pending** của group | Có bao nhiêu entry đã giao nhưng chưa XACK? |
-| **pending** theo consumer | Consumer nào đang giữ nhiều công việc chưa ACK? |
-| **idle/inactive** của consumer (tùy phiên bản) | Consumer bao lâu không hoạt động hay không có giao tiếp hữu ích? |
-| **lag** của group (nếu có/đo được) | Ước lượng số entry chưa được giao mới cho group? |
+| Stream **length** | How many entries are currently retained in the stream? |
+| **last-generated-id** | Up to what ID has the producer recently created entries? |
+| Group **last-delivered-id** | How far has the group delivered new entries? |
+| Group **pending** | How many entries have been delivered but not yet XACKed? |
+| Per-consumer **pending** | Which consumer holds the most un-ACKed work? |
+| Consumer **idle/inactive** (version-dependent) | How long since the consumer was active or had useful interaction? |
+| Group **lag** (if available/determinable) | Estimated number of new entries not yet delivered to the group? |
 
-**Lag khác pending.** Một group có thể có lag bằng 0 (đã phân phối hết entry mới) nhưng pending rất lớn vì worker không ACK. Ngược lại, pending bằng 0 nhưng lag cao nghĩa là có rất nhiều entry vẫn chưa được phân phối. Một số trạng thái/phiên bản Redis có thể trả **lag không xác định**; không mặc định mọi lần đọc XINFO đều cho số lag chính xác.
+**Lag differs from pending.** A group can have lag 0 (all new entries delivered) while holding huge pending because workers have not ACKed. Conversely, pending 0 with high lag means many entries have not yet been delivered. Some Redis versions or states report **undetermined lag**; never assume every `XINFO` call yields an exact lag number.
 
-### 6.4. PEL không phải hàng đợi riêng có payload đầy đủ
+### 6.4. The PEL Is Not a Separate Queue Storing Full Payloads
 
-PEL lưu **metadata về delivery và ownership**, tham chiếu tới ID của entry trong stream. Payload được giữ trong **stream gốc**. Nếu entry bị xóa/trim trong khi vẫn pending, group có thể còn metadata pending nhưng **payload đã mất**; một lần đọc lịch sử pending có thể thấy entry không còn dữ liệu.
+The PEL stores **delivery and ownership metadata**, referencing entry IDs in the stream. Payloads stay in the **source stream**. If an entry is deleted/trimmed while still pending, the group may keep pending metadata while **the payload is gone**; reading pending history can return an entry with missing data.
 
-Vì vậy, không được dựa vào XACK để tự động giải phóng bộ nhớ stream, cũng không trim stream tùy ý chỉ vì một consumer đã ACK. Retention phải xét **mọi group còn cần dữ liệu**, thời gian xử lý chậm nhất và chính sách khôi phục.
+Therefore, do not rely on `XACK` to free stream memory automatically, nor trim a stream aggressively just because one consumer ACKed. Retention must account for **every group still needing the data**, slowest processing time, and recovery policies.
 
-## 7. Worker hỏng: đọc pending và chuyển quyền xử lý
+## 7. Failed Workers: Reading Pending and Reassigning Work
 
-### 7.1. Vì sao một entry có thể bị kẹt pending?
+### 7.1. Why Can an Entry Get Stuck Pending?
 
-Một số tình huống:
+Several scenarios:
 
-1. Worker crash ngay sau khi XREADGROUP nhận entry.
-2. Worker đã hoàn thành nghiệp vụ nhưng mất kết nối trước XACK.
-3. Handler treo vì API/database ngoài Redis không trả lời.
-4. Worker bị kill khi deploy; chưa kịp xử lý hết batch COUNT.
-5. Consumer mới chỉ đọc **>**, còn các entry của lần chạy trước vẫn nằm trong PEL.
+1. Worker crashes right after `XREADGROUP` receives the entry.
+2. Worker completes business work but loses connection before `XACK`.
+3. Handler hangs because an external API/database is unresponsive.
+4. Worker is killed during deployment before finishing a `COUNT` batch.
+5. New consumers only read **`>`**, leaving the previous run's entries stranded in the PEL.
 
-Khi đó Redis **không tự chọn một consumer khác và chuyển tất cả pending ngay lập tức**. Cần một quy trình khôi phục được viết rõ, thường gồm:
+Redis **does not immediately pick another consumer and transfer all pending entries**. You need an explicit recovery flow, typically including:
 
-- Consumer vừa restart **đọc pending của chính mình** trước khi nhận entry mới.
-- Một worker bảo trì hoặc worker khỏe **claim** những entry thuộc consumer khác đã idle đủ lâu.
-- Handler xử lý lại với **idempotency** và XACK khi hoàn tất.
+- A restarted consumer **re-reads its own pending items** before fetching new entries.
+- A maintenance worker or healthy worker **claims** entries belonging to other consumers that have been idle long enough.
+- Handlers reprocess with **idempotency** and `XACK` upon completion.
 
-### 7.2. Đọc lại pending của chính consumer
+### 7.2. Re-Reading a Consumer's Own Pending Entries
 
-Consumer **worker-a** có thể gọi:
+Consumer **worker-a** can call:
 
 ~~~bash
 redis-cli -p 6379 XREADGROUP GROUP fulfillment worker-a COUNT 10 STREAMS lab:stream:orders 0
 ~~~
 
-Lệnh này cố đọc những pending entry đang thuộc **worker-a**, với ID lớn hơn 0. Nó không chuyển ownership từ worker-b. Ở chế độ pending history, Redis có thể tăng số lần delivery lại, vì vậy nên phân biệt hoạt động phục hồi này với thao tác đọc mới bằng **>**.
+This attempts to read pending entries belonging to **worker-a** with IDs greater than `0`. It does not transfer ownership from `worker-b`. In pending-history mode, Redis can increment redelivery counts, so keep this recovery activity distinct from reading new work with **`>`**.
 
-Khi đã xử lý/ACK những pending cũ, worker có thể chuyển sang vòng lặp lấy entry mới:
+Once old pending items are processed and ACKed, the worker can switch to the loop fetching new entries:
 
 ~~~bash
 redis-cli -p 6379 XREADGROUP GROUP fulfillment worker-a COUNT 10 BLOCK 2000 STREAMS lab:stream:orders ">"
 ~~~
 
-**Không chỉ dùng > sau khi restart** nếu bạn muốn xử lý lại pending còn sót của cùng consumer. Chúng không tự xuất hiện như entry mới; đó là nguyên nhân phổ biến khiến backlog “biến mất” khỏi góc nhìn của vòng lặp đọc mới.
+**Do not only call `>` after a restart** if you want to reprocess leftover pending items for the same consumer. They never reappear as new entries—a common reason backlogs "disappear" from a new-entry loop's perspective.
 
-### 7.3. XCLAIM: tiếp quản các ID đã biết
+### 7.3. XCLAIM: Taking Over Known IDs
 
-Cú pháp rút gọn:
+Condensed syntax:
 
 ~~~text
 XCLAIM key group consumer min-idle-time ID [ID ...]
@@ -439,132 +439,132 @@ XCLAIM key group consumer min-idle-time ID [ID ...]
        [RETRYCOUNT count] [FORCE] [JUSTID]
 ~~~
 
-Ví dụ worker-b tiếp quản một entry từ consumer đã hỏng:
+Example where `worker-b` takes over an entry from a failed consumer:
 
 ~~~bash
-# Thay entry ID thực tế, và chỉ claim khi entry đã idle đủ ngưỡng.
+# Substitute an actual entry ID, and claim only after it has been idle past the threshold.
 redis-cli -p 6379 XCLAIM lab:stream:orders fulfillment worker-b 60000 1790000000000-0
 ~~~
 
-**min-idle-time** tính bằng mili giây; ví dụ 60000 là 60 giây. Redis chỉ chuyển những entry pending đáp ứng điều kiện idle tại thời điểm xử lý. Nếu chưa đạt ngưỡng, chúng có thể không được trả về/claim.
+**min-idle-time** is in milliseconds; for example, `60000` is 60 seconds. Redis transfers only pending entries meeting the idle condition at execution time. Entries below the threshold are not returned/claimed.
 
-Để tránh việc worker khỏe bị cướp việc khi vẫn đang xử lý, ngưỡng cần được chọn theo thời gian handler và chính sách heartbeat/timeout của hệ thống, không chọn bừa bằng 0 trong production.
+To avoid stealing work from healthy workers still processing, choose the threshold based on handler duration and system heartbeat/timeout policies—never arbitrarily set `0` in production.
 
-### 7.4. XAUTOCLAIM: tìm và claim những entry idle
+### 7.4. XAUTOCLAIM: Finding and Claiming Idle Entries
 
-Redis **6.2 trở lên** hỗ trợ **XAUTOCLAIM** giúp quét PEL và tiếp quản entry đáp ứng ngưỡng idle:
+Redis **6.2 and above** supports **XAUTOCLAIM** to scan the PEL and take over entries meeting an idle threshold:
 
 ~~~text
 XAUTOCLAIM key group consumer min-idle-time start
            [COUNT count] [JUSTID]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 redis-cli -p 6379 XAUTOCLAIM lab:stream:orders fulfillment worker-b 60000 0-0 COUNT 10
 ~~~
 
-Redis trả một **cursor để tiếp tục quét** và những entry vừa claim; ở Redis 7.0 trở lên, phản hồi có thể chứa thêm danh sách ID đã bị xóa/trim khỏi stream nhưng còn tồn tại trong PEL và được dọn trong lần quét. Khi cursor trở về **0-0**, lượt quét hiện tại đã đến điểm kết thúc; **không** có nghĩa group không thể xuất hiện pending đủ điều kiện claim trong tương lai.
+Redis returns a **cursor to continue scanning** along with claimed entries; on Redis 7.0+, the reply may include a third list of IDs deleted/trimmed from the stream whose stale PEL references were cleaned during the scan. When the cursor returns to **0-0**, the current scan pass is complete; **this does not mean the group cannot have eligible pending items in the future**.
 
-XAUTOCLAIM không đơn thuần “lấy 10 pending chắc chắn”: COUNT là giới hạn/định hướng số entry trả về, Redis có giới hạn số entry PEL được quét trong mỗi lần gọi và có thể trả ít hơn. Muốn tìm tiếp pending đủ ngưỡng, dùng cursor mà lệnh trả, thực hiện theo từng đợt có kiểm soát.
+`XAUTOCLAIM` does not simply "guarantee 10 pending entries": `COUNT` caps/guides returned entries, Redis bounds how many PEL entries it inspects per call, and it can return fewer. To find more eligible pending entries, follow the returned cursor in controlled batches.
 
-### 7.5. Claim không đảm bảo worker cũ đã ngừng chạy
+### 7.5. Claiming Does Not Guarantee the Old Worker Has Stopped Running
 
-Min-idle-time là dấu hiệu từ metadata Redis, **không phải bằng chứng tiến trình cũ đã chết**. Một handler có thể đang gọi API ngoài mất nhiều thời gian, khiến entry đủ idle để worker khác claim:
+`min-idle-time` is a signal from Redis metadata, **not proof the old process is dead**. A handler may be waiting on a slow external API call long enough for the entry to become eligible for another worker to claim:
 
 ~~~text
-Worker A nhận E, gọi API chậm
-Sau 60 giây, worker B XAUTOCLAIM E
-Worker B thực thi lại E
-Worker A hoàn tất API, cố XACK E
+Worker A receives E, calls slow API
+After 60s, Worker B runs XAUTOCLAIM on E
+Worker B executes E again
+Worker A finishes API call, attempts XACK on E
 ~~~
 
-Hai worker có thể cùng tạo side effect nếu thiếu kiểm soát. XACK chỉ xóa pending khi ID đang pending trong group, không tự từ chối mọi handler không còn quyền sở hữu nghiệp vụ. Khi cần bảo vệ tài nguyên ngoài, sử dụng **idempotency key** hoặc cơ chế version/fencing phù hợp tại hệ thống đích.
+Both workers can produce side effects without safeguards. `XACK` removes a pending item as long as the ID is pending in the group; it does not reject handlers that lost business ownership. When external resources must be protected, use **idempotency keys** or versioning/fencing at the target system.
 
-### 7.6. Cẩn thận với XGROUP DELCONSUMER
+### 7.6. Be Careful with XGROUP DELCONSUMER
 
-Lệnh **XGROUP DELCONSUMER** xóa metadata consumer trong group. Không sử dụng nó như một thao tác “dọn worker chết” vô điều kiện khi consumer còn pending: việc xóa consumer có thể làm các pending entry thuộc nó không còn đường khôi phục ownership theo cách thông thường. Trước khi xóa consumer cũ, hãy kiểm tra **XPENDING** và claim/ACK các entry cần giữ, sau đó mới làm sạch metadata theo quy trình.
+**XGROUP DELCONSUMER** removes a consumer's metadata from a group. Never use it unconditionally to "clean up a dead worker" while that consumer still has pending items: deleting the consumer can leave its pending entries without a normal ownership-recovery path. Before removing an old consumer, check **XPENDING** and claim/ACK needed entries first, then clean up metadata systematically.
 
-Tương tự, **XGROUP DESTROY** xóa toàn bộ group và trạng thái pending của group; nó không phù hợp để sửa lỗi lag trong production. **XGROUP SETID** thay đổi mốc tiến độ của group và có thể gây bỏ qua/đọc lại entry, chỉ dùng trong thao tác vận hành có kế hoạch.
+Likewise, **XGROUP DESTROY** removes the entire group and its pending state; it is unsuitable for fixing lag in production. **XGROUP SETID** changes the group's progress marker and can skip or replay entries—use only in planned operational procedures.
 
-## 8. At-least-once và cách tránh xử lý nghiệp vụ trùng
+## 8. At-Least-Once and Avoiding Duplicate Business Processing
 
-### 8.1. Hai cách ACK đều có cửa sổ lỗi
+### 8.1. Both ACK Placements Have a Failure Window
 
-Nếu ACK **trước khi** xử lý:
+If ACKing **before** processing:
 
 ~~~text
-XREADGROUP -> XACK -> ghi database
+XREADGROUP -> XACK -> write database
                    ^
-             crash tại đây:
-             entry không còn pending nhưng database chưa được ghi
+             crash here:
+             entry is no longer pending, yet database was not written
 ~~~
 
-Nếu ACK **sau khi** xử lý:
+If ACKing **after** processing:
 
 ~~~text
-XREADGROUP -> ghi database -> XACK
+XREADGROUP -> write database -> XACK
                              ^
-                      crash trước ACK:
-                      database đã ghi nhưng entry còn pending
+                      crash before ACK:
+                      database was written, yet entry stays pending
 ~~~
 
-Cách thứ hai thường là nền tảng để đạt **at-least-once processing** với cơ chế phục hồi, nhưng phải chấp nhận **có thể xử lý lặp**. Không có transaction nguyên tử chung giữa XACK Redis và thao tác ở database/API bên ngoài chỉ nhờ gọi tuần tự hai lệnh.
+The second pattern forms the basis for **at-least-once processing** with recovery, at the cost of accepting **possible reprocessing**. Sequential calls do not create an atomic transaction across Redis `XACK` and an external database or API.
 
-### 8.2. Idempotency theo entry ID hoặc event ID
+### 8.2. Idempotency by Entry ID or Event ID
 
-Một thiết kế phổ biến:
+A common design:
 
-1. Dùng một định danh **event ID nghiệp vụ** ổn định, hoặc **(stream key, group, entry ID)** nếu phạm vi khử trùng lặp đúng như vậy.
-2. Trong **cùng transaction của database đích**, kiểm tra/ghi một **inbox/deduplication record** có unique constraint và thực hiện side effect cần thiết.
-3. Nếu event đã được commit trước đó, coi đây là lần giao lại và **không lặp side effect**.
-4. Sau khi database commit thành công (hoặc xác minh đã xử lý), gọi **XACK**.
-5. Nếu XACK timeout, retry/claim sau đó có thể kiểm tra bảng dedupe và ACK mà không thực hiện lại tác vụ.
+1. Use a stable **business event ID**, or **(stream key, group, entry ID)** if deduplication scope matches that exact boundary.
+2. Within the **same target database transaction**, check/insert an **inbox/deduplication record** guarded by a unique constraint and perform the required side effect.
+3. If the event was already committed previously, treat this as a redelivery and **do not repeat the side effect**.
+4. Once the database commits successfully (or is verified as already applied), call **XACK**.
+5. If `XACK` times out, subsequent retries/claims hit the dedupe table and ACK without re-executing work.
 
 ~~~mermaid
 flowchart TD
-    A["XREADGROUP nhận entry"] --> B["Kiểm tra schema + event ID"]
-    B --> C{"Đã xử lý trong database?"}
-    C -- "Có" --> E["XACK"]
-    C -- "Chưa" --> D["DB transaction: ghi dedupe + side effect"]
-    D --> F{"Commit thành công?"}
-    F -- "Có" --> E
-    F -- "Không" --> G["Giữ pending, retry theo chính sách"]
+    A["XREADGROUP receives entry"] --> B["Validate schema + event ID"]
+    B --> C{"Already processed in database?"}
+    C -- "Yes" --> E["XACK"]
+    C -- "No" --> D["DB transaction: write dedupe + side effect"]
+    D --> F{"Commit succeeded?"}
+    F -- "Yes" --> E
+    F -- "No" --> G["Keep pending, retry per policy"]
 ~~~
 
-Đây là **mẫu thiết kế**; nếu side effect là gọi một dịch vụ ngoài không tham gia transaction database, cần hợp đồng idempotency ở API đó hoặc một kiến trúc outbox/saga/phối hợp tương ứng. Chỉ lưu bảng dedupe trước khi gọi một API không idempotent có thể tạo trạng thái “đánh dấu xong nhưng API chưa thực thi” nếu tiến trình crash.
+This is a **design pattern**; if side effects call an external service outside the database transaction, you need an idempotency contract on that API or an outbox/saga/coordination pattern. Saving a dedupe row before calling a non-idempotent API risks a state of "marked done while the API never ran" if the process crashes.
 
-### 8.3. XACK trả 0 không phải luôn là lỗi
+### 8.3. XACK Returning 0 Is Not Always an Error
 
-Ví dụ worker-a đã ACK ID E, một yêu cầu XACK lặp có thể trả **0** vì E không còn pending trong group. Điều đó khác việc Redis từ chối quyền hoặc không nhận được phản hồi. Hãy theo dõi số ACK không khớp trong metric, nhưng diễn giải theo quy trình retry và ownership của ứng dụng.
+Suppose `worker-a` already ACKed ID `E`; a duplicate `XACK` call returns **0** because `E` is no longer pending in the group. That differs from Redis denying permissions or losing a reply. Track mismatched ACK counts in metrics, and interpret them alongside your application's retry and ownership flow.
 
-### 8.4. Thông điệp lỗi vĩnh viễn: dead-letter queue
+### 8.4. Permanently Failing Messages: Dead-Letter Queue
 
-Một entry có field sai, schema không hỗ trợ hoặc vi phạm nghiệp vụ có thể bị retry mãi mà không bao giờ thành công. Cần phân biệt:
+An entry with bad fields, unsupported schema, or permanent business violations could be retried forever without succeeding. Distinguish:
 
-- **Lỗi tạm thời:** database timeout, API quá tải; retry có backoff và giới hạn.
-- **Lỗi vĩnh viễn:** payload thiếu field bắt buộc, định dạng sai; đưa sang một nơi xử lý ngoại lệ (*dead-letter queue*, DLQ), lưu nguyên nhân/tracing phù hợp.
-- **Lỗi không chắc chắn:** side effect có thể đã chạy nhưng ACK không thành công; kiểm tra idempotency trước khi xử lý lại.
+- **Transient errors:** database timeout, overloaded API; retry with backoff and limits.
+- **Permanent errors:** missing required fields, malformed format; route to an exception store (*dead-letter queue*, DLQ) with root cause and tracing.
+- **Uncertain errors:** side effect may have run while ACK failed; check idempotency before re-running.
 
-Một cách tiếp cận DLQ là **XADD** thông tin lỗi/ID gốc vào một stream riêng, rồi **XACK** entry nguồn sau khi đã ghi nhận xử lý ngoại lệ một cách đáng tin cậy. Nếu hai thao tác nằm ở key khác slot/khác hệ thống, không mặc định chúng là nguyên tử; cần thiết kế chống mất/ghi trùng sự kiện DLQ.
+One DLQ approach is to **XADD** error details and the original ID to a separate stream, then **XACK** the source entry after reliably persisting the exception record. If the two operations touch keys in different slots or systems, do not assume atomicity; guard against lost or duplicate DLQ events.
 
-**Số lần delivery trong XPENDING** hỗ trợ chẩn đoán nhưng không phải bộ đếm chính xác số lần nghiệp vụ đã được thực hiện: mỗi lần nhận lại/claim có thể ảnh hưởng thống kê, còn handler có thể crash trước hoặc sau side effect. Chính sách retry/DLQ nên dựa trên hợp đồng riêng và khả năng giám sát thực tế.
+**Delivery count in `XPENDING`** aids diagnostics but is not an exact count of business handler executions: pending reads and claims affect that stat, and handlers can crash before or after side effects. Base retry/DLQ policies on explicit contracts and real monitoring.
 
-## 9. Backlog, retention và giới hạn kích thước stream
+## 9. Backlog, Retention, and Stream Size Limits
 
-### 9.1. XACK không làm stream ngắn lại
+### 9.1. XACK Does Not Shrink the Stream
 
-Một hiểu nhầm phổ biến là “mọi entry đã XACK sẽ tự bị xóa”. Trên thực tế:
+A common misconception is that "every XACKed entry is automatically deleted". In reality:
 
 ~~~text
-XADD         -> thêm entry vào stream
-XREADGROUP   -> phân phối và tạo pending
-XACK         -> xóa trạng thái pending của group
-XTRIM / XDEL -> loại entry gốc khỏi stream theo chính sách
+XADD         -> appends entry to stream
+XREADGROUP   -> delivers and creates pending
+XACK         -> clears group's pending state
+XTRIM / XDEL -> removes original entries from stream per policy
 ~~~
 
-Nếu producer liên tục XADD còn không có chính sách retention, **XLEN** và bộ nhớ dùng cho stream có thể tiếp tục tăng dù mọi consumer ACK rất nhanh.
+If producers keep calling `XADD` without a retention policy, **XLEN** and stream memory continue growing even when every consumer ACKs immediately.
 
 ~~~bash
 redis-cli -p 6379 XLEN lab:stream:orders
@@ -572,62 +572,62 @@ redis-cli -p 6379 XINFO STREAM lab:stream:orders
 redis-cli -p 6379 MEMORY USAGE lab:stream:orders
 ~~~
 
-Trong thiết kế thực, cần xác định **cần giữ payload gốc bao lâu** cho từng group, replay, audit và khôi phục sự cố. Đặt retention tùy tiện chỉ để giảm RAM có thể làm mất dữ liệu trước khi worker chậm kịp xử lý.
+In real designs, decide **how long source payloads must be retained** for every group, replay, audit, and incident recovery. Trimming arbitrarily just to save RAM risks losing data before slow workers catch up.
 
-### 9.2. Giới hạn bằng MAXLEN hoặc MINID
+### 9.2. Bounding with MAXLEN or MINID
 
-Ví dụ về cú pháp:
+Syntax examples:
 
 ~~~text
 XTRIM key MAXLEN ~ 100000
 XTRIM key MINID ~ 1790000000000-0
 ~~~
 
-- **MAXLEN** giới hạn dựa trên số entry, không phải số ngày.
-- **MINID** loại những entry cũ hơn mốc ID được chọn, hữu ích khi chính sách tính theo thời gian/ID; phải hiểu ý nghĩa timestamp của ID và dữ liệu producer.
-- Ký hiệu **~** yêu cầu cắt tỉa gần đúng, thường phù hợp để giảm chi phí thao tác bằng cách làm việc theo cấu trúc lưu trữ của stream, không bảo đảm kết quả đúng chính xác bằng ngưỡng.
+- **MAXLEN** bounds by entry count, not days.
+- **MINID** removes entries older than a chosen ID threshold, useful for time/ID-based policies; understand ID timestamps and producer data.
+- The **~** flag requests approximate trimming, reducing overhead by operating on stream storage blocks, without guaranteeing exact equality to the threshold.
 
-Các câu lệnh minh họa sau **có thể xóa payload**, chỉ dùng trên stream lab đã được phép:
+The example command below **deletes payloads**—use only on authorized lab streams:
 
 ~~~bash
 redis-cli -p 6379 XTRIM lab:stream:orders MAXLEN "~" 100000
 ~~~
 
-Không mặc định rằng trim giữ nguyên mọi khả năng đọc lại pending. Nếu entry gốc đã bị xóa, PEL cũ có thể còn ID nhưng không còn payload để xử lý. Một số phiên bản Redis mới bổ sung tùy chọn liên quan cách xử lý tham chiếu của consumer group khi xóa/trim; cần đọc tài liệu của phiên bản thực tế trước khi sử dụng, không giả định cùng hành vi trên mọi Redis.
+Never assume trimming preserves readability of all pending entries. If a source entry is deleted, an old PEL may still list its ID with no payload left to process. Newer Redis versions add options controlling how consumer-group references are handled on delete/trim; consult documentation for your exact server version rather than assuming uniform behavior across all Redis releases.
 
-### 9.3. Chọn retention theo consumer chậm nhất
+### 9.3. Sizing Retention for the Slowest Consumer
 
-Giả sử:
+Suppose:
 
 ~~~text
-Group fulfillment xử lý gần thời gian thực (vài giây).
-Group analytics có thể ngừng 2 giờ để triển khai.
-Retention stream chỉ giữ 30 phút.
+Group fulfillment processes near real-time (a few seconds).
+Group analytics can pause for 2 hours during deployments.
+Stream retention keeps only 30 minutes.
 ~~~
 
-Analytics có thể mất payload chưa đọc hoặc chưa ACK trong thời gian ngừng dài hơn retention. Vì vậy, khi có nhiều group, retention phải phù hợp với **độ trễ phục hồi tối đa cho toàn bộ nhóm cần dữ liệu**, hoặc có nguồn sự kiện bền vững khác để replay.
+Analytics can lose unread or un-ACKed payloads during an outage longer than retention. Therefore, with multiple groups, retention must cover the **maximum recovery latency across every group needing data**, or another durable event source must support replay.
 
-Một bảng kiểm nhanh:
+Quick checklist:
 
-| Yêu cầu | Chiến lược |
+| Requirement | Strategy |
 | --- | --- |
-| Chỉ cần xử lý gần thời gian thực, có nguồn dữ liệu khác để dựng lại | Có thể trim theo MAXLEN/time với ngân sách mất dữ liệu được xác định |
-| Có group offline nhiều giờ | Retention đủ dài cho thời gian offline và thời gian bắt kịp backlog |
-| Payload cần phục vụ kiểm toán lâu dài | Lưu bền ở hệ thống phù hợp; không mặc định Stream RAM là kho lưu trữ lâu dài |
-| Worker xử lý message chậm và còn pending | Theo dõi PEL/idle trước khi trim; chủ động dự phòng để khôi phục |
+| Near real-time only, rebuildable from another source | Trim with `MAXLEN`/time given a defined data-loss budget |
+| A group can stay offline for hours | Retention long enough for downtime plus catch-up time |
+| Payloads required for long-term auditing | Persist externally; never assume in-RAM Streams are long-term storage |
+| Slow workers holding pending items | Monitor PEL/idle before trimming; plan recovery reserves |
 
-Redis persistence RDB/AOF và replication có thể giúp bảo toàn trạng thái qua restart/failover theo cấu hình, nhưng replication thường bất đồng bộ và không bảo đảm mọi entry vừa được ACK hoặc vừa XADD đều bền vững trên replica. Nếu sự kiện không thể mất, cần phân tích RPO/RTO, retry producer, outbox và nguồn lưu trữ có thẩm quyền.
+Redis RDB/AOF persistence and replication help preserve state across restarts/failovers depending on configuration, yet replication is usually asynchronous and does not guarantee newly ACKed or `XADD`ed entries survived on replicas. If events cannot be lost, analyze RPO/RTO, producer retries, outboxes, and authoritative stores.
 
-## 10. Java Lettuce: một consumer xử lý và ACK đúng thời điểm
+## 10. Java Lettuce: One Consumer Processing and ACKing at the Right Time
 
-Lettuce cung cấp API Redis Streams cho Java. Ví dụ dưới đây giả định:
+Lettuce provides Redis Streams APIs for Java. The example below assumes:
 
-- Một Redis instance lab chạy tại **127.0.0.1:6379**.
-- Stream **lab:stream:java-orders** và group **fulfillment** đã được tạo bằng XGROUP CREATE.
-- Producer đã XADD ít nhất một entry với field **orderId** và **type**.
-- Không có mã xử lý đơn hàng thực tế; đoạn demo chỉ in thông tin để minh họa vị trí đặt handler.
+- A lab Redis instance runs at **127.0.0.1:6379**.
+- Stream **lab:stream:java-orders** and group **fulfillment** were created with `XGROUP CREATE`.
+- Producers already `XADD`ed at least one entry with **orderId** and **type** fields.
+- No real order-processing logic is included; the demo logs details to show where handlers go.
 
-Chuẩn bị dữ liệu lab bằng redis-cli:
+Prepare lab data with `redis-cli`:
 
 ~~~bash
 redis-cli -p 6379 XGROUP CREATE lab:stream:java-orders fulfillment 0 MKSTREAM
@@ -635,9 +635,9 @@ redis-cli -p 6379 XADD lab:stream:java-orders "*" orderId 901 type created
 redis-cli -p 6379 XADD lab:stream:java-orders "*" orderId 902 type created
 ~~~
 
-Trong môi trường có group đã tồn tại, XGROUP CREATE trả BUSYGROUP; không xóa group để chạy ví dụ nếu nó chứa pending cần giữ.
+If the group already exists, `XGROUP CREATE` returns `BUSYGROUP`; do not delete the group just to run the demo if it holds pending work you want to keep.
 
-### 10.1. Ví dụ một lần đọc và ACK
+### 10.1. Single Read and ACK Example
 
 ~~~java
 import io.lettuce.core.Consumer;
@@ -661,7 +661,7 @@ public final class StreamGroupWorkerDemo {
         try (StatefulRedisConnection<String, String> connection = client.connect()) {
             RedisCommands<String, String> redis = connection.sync();
 
-            // lastConsumed: tương ứng ID ">" khi nhận entry mới của group.
+            // lastConsumed: corresponds to ">" ID when receiving new group entries.
             List<StreamMessage<String, String>> messages = redis.xreadgroup(
                     Consumer.from(group, consumerName),
                     XReadArgs.StreamOffset.lastConsumed(stream)
@@ -682,16 +682,16 @@ public final class StreamGroupWorkerDemo {
                         throw new IllegalArgumentException("Missing required fields");
                     }
 
-                    // Demo: thay bằng handler nghiệp vụ idempotent thật.
+                    // Demo: replace with a real idempotent business handler.
                     System.out.printf("Handled %s: order=%s type=%s%n",
                             message.getId(), orderId, type);
 
-                    // Chỉ ACK sau khi handler đã hoàn thành thành công.
+                    // ACK only after the handler succeeds.
                     Long acked = redis.xack(stream, group, message.getId());
                     System.out.println("ACK count = " + acked);
                 } catch (RuntimeException ex) {
-                    // Không ACK khi xử lý lỗi: entry còn pending
-                    // để hệ thống retry/claim theo chính sách.
+                    // Do not ACK on error: entry remains pending
+                    // for retry/claim per policy.
                     System.err.println("Pending " + message.getId()
                             + ": " + ex.getMessage());
                 }
@@ -703,66 +703,66 @@ public final class StreamGroupWorkerDemo {
 }
 ~~~
 
-**Quan trọng:** xử lý trong demo chỉ là in log; trong ứng dụng thật, hoàn tất handler phải có nghĩa **side effect đã được commit hoặc có thể chứng minh an toàn để ACK**. Không tự động ACK ngay sau khi gọi một API bất đồng bộ chưa xác nhận kết quả.
+**Important:** the demo handler only prints to stdout; in a real application, handler completion must mean **side effects are committed or proven safe to ACK**. Never automatically ACK immediately after firing an unconfirmed asynchronous API call.
 
-API cụ thể (đặc biệt overload với COUNT/BLOCK và các tùy chọn StreamOffset) phụ thuộc phiên bản Lettuce đã khóa trong dependency. Sử dụng API/JavaDoc đúng phiên bản khi tích hợp. Ví dụ trên thực hiện **một lần đọc không blocking** để minh họa kiểu dữ liệu; một service thực tế nên có vòng lặp điều khiển, sử dụng COUNT/BLOCK hoặc async/reactive API thay vì polling bận liên tục.
+Exact APIs (especially overloads with `COUNT`/`BLOCK` and `StreamOffset` options) depend on the pinned Lettuce dependency version. Check the matching API/JavaDoc when integrating. The snippet performs **one non-blocking read** to demonstrate data types; a real service should run a managed loop using `COUNT`/`BLOCK` or async/reactive APIs rather than busy polling.
 
-### 10.2. Đọc pending khi khởi động lại
+### 10.2. Reading Pending Entries on Restart
 
-Với consumerName **java-worker-1** đã dùng trước đó, cần thiết kế một giai đoạn nhận lại những pending thuộc chính consumer trước khi nhận entry mới. Tương ứng với lệnh CLI:
+Using the same `consumerName` **java-worker-1** from before, build a phase to re-fetch pending items owned by this consumer before reading new entries. Equivalent CLI command:
 
 ~~~text
 XREADGROUP GROUP fulfillment java-worker-1
            STREAMS lab:stream:java-orders 0
 ~~~
 
-Trong Lettuce, có thể dùng offset cụ thể của stream cho chế độ pending:
+In Lettuce, pass an explicit stream offset for pending mode:
 
 ~~~java
-// Ví dụ lệnh đọc lịch sử pending của chính consumer.
+// Example call reading this consumer's own pending history.
 List<StreamMessage<String, String>> pending = redis.xreadgroup(
         Consumer.from("fulfillment", "java-worker-1"),
         XReadArgs.StreamOffset.from("lab:stream:java-orders", "0")
 );
 ~~~
 
-**Đoạn trên là phần minh họa đặt trong phương thức đã có biến redis**, không phải một file Java độc lập. Khi làm thực tế, cần lặp qua các trang pending nếu số lượng lớn, tránh nhận vô hạn, đọc/ACK an toàn và xử lý các entry đã bị trim mất payload.
+**This snippet is an illustrative fragment meant inside a method that already has `redis`**, not a standalone Java file. In production, paginate pending items if the list is large, avoid unbounded reads, safely read/ACK, and handle entries whose payloads were trimmed.
 
-Nếu consumer restart với **tên mới** thay vì tên cũ, nó không tự thừa hưởng PEL của consumer cũ. Khi đó phải có worker/tác vụ phục hồi dùng **XAUTOCLAIM/XCLAIM**; đổi consumer name và chỉ XREADGROUP > có thể khiến các entry của tiến trình cũ bị kẹt mãi trong PEL.
+If a consumer restarts with a **new name** instead of the old one, it does not inherit the old consumer's PEL. A recovery worker/task must use **XAUTOCLAIM/XCLAIM**; rotating consumer names while only calling `XREADGROUP >` can strand the old process's entries in the PEL forever.
 
-### 10.3. Kết nối blocking, concurrency và shutdown
+### 10.3. Blocking Connections, Concurrency, and Shutdown
 
-Trong một ứng dụng Java chạy lâu:
+In a long-running Java application:
 
-1. Sử dụng **consumer name ổn định** cho một worker instance trong quá trình restart nếu định hướng khôi phục PEL cũ; tránh nhiều tiến trình active có cùng name không kiểm soát.
-2. Sử dụng **COUNT** để giới hạn batch phù hợp với số handler có thể xử lý; không lấy hàng nghìn entry rồi giữ pending quá lâu nếu worker không có năng lực xử lý.
-3. Sử dụng **BLOCK** có thời hạn và quản lý connection/timeout của Lettuce; thường dành connection phù hợp cho blocking read, tránh ảnh hưởng các lời gọi Redis khác dùng chung connection.
-4. Tại shutdown, ngừng lấy batch mới, cố hoàn tất/ACK những message đã commit; những message còn lại để cơ chế khôi phục PEL xử lý.
-5. Không có nghĩa **ackCount=1** thì dữ liệu bên ngoài đã commit; ACK chỉ là trạng thái Redis. Phải ghi metric độc lập cho commit và ACK.
-6. Nếu Redis là Cluster, dùng **RedisClusterClient** hoặc client Cluster-aware, tuân thủ hash slots khi đọc nhiều stream trong cùng request.
+1. Use a **stable consumer name** per worker instance across restarts if recovering its own PEL; prevent multiple active processes from sharing the same name uncontrolled.
+2. Use **COUNT** to size batches to what handlers can process; do not pull thousands of entries and hold them pending too long if the worker lacks capacity.
+3. Use a finite **BLOCK** and manage Lettuce connections/timeouts; normally dedicate a suitable connection to blocking reads so other Redis calls sharing a connection are not stalled.
+4. On shutdown, stop pulling new batches, finish/ACK messages already committed, and leave remaining ones for PEL recovery.
+5. **`ackCount=1` does not prove external data committed**; ACK is strictly Redis state. Emit separate metrics for business commits and ACKs.
+6. With Redis Cluster, use `RedisClusterClient` or a cluster-aware client, and honor hash-slot rules when reading multiple streams in one request.
 
-### 10.4. Đừng coi blocking timeout là lỗi
+### 10.4. Do Not Treat Blocking Timeouts as Errors
 
-Với XREADGROUP BLOCK 2000, hết thời gian chờ mà không có entry mới có thể là **kết quả không có dữ liệu**. Hãy phân biệt nó với client command timeout, socket timeout hoặc lỗi Redis. Cấu hình timeout của client phải phù hợp khoảng BLOCK cộng chi phí mạng/giải mã, hoặc dùng API có hỗ trợ blocking command riêng; nếu timeout ứng dụng ngắn hơn BLOCK có thể phát sinh reconnect/retry không cần thiết.
+With `XREADGROUP BLOCK 2000`, timing out with no new entries is simply an **empty result**. Distinguish it from client command timeouts, socket timeouts, or Redis errors. Set client timeouts larger than `BLOCK` plus network/decode overhead, or use APIs designed for blocking commands; an app timeout shorter than `BLOCK` triggers unnecessary reconnects and retries.
 
-Nếu worker không ACK vì xử lý lỗi, chỉ tăng tần suất gọi **>** sẽ không lấy lại entry pending. Cần đường đi riêng cho pending recovery.
+If workers skip ACKing due to processing failures, calling **`>`** more frequently will not re-fetch pending entries. You need a dedicated path for pending recovery.
 
-## 11. Thực hành: hai consumer chia việc, ACK và phục hồi pending
+## 11. Practice: Two Consumers Sharing Work, ACKing, and Recovering Pending
 
-Lab này dùng Redis tại **127.0.0.1:6379**, không yêu cầu Cluster. Chỉ thao tác trên key **lab:stream:dispatch** và group minh họa. Không chạy các lệnh xóa/reset trong một môi trường dùng chung. Nên mở hai cửa sổ terminal đặt tên A và B để thấy từng worker nhận dữ liệu khác nhau.
+This lab uses Redis at **127.0.0.1:6379**, without Cluster. Operate only on **lab:stream:dispatch** and the demo group. Never run delete/reset commands in a shared environment. Open two terminals labeled A and B to observe each worker receiving different items.
 
-### Bước 1 — Tạo stream và group sạch trong lab
+### Step 1 — Create a Clean Stream and Group in the Lab
 
 ~~~bash
-# Chỉ xóa key lab do bạn kiểm soát.
+# Only delete lab keys you control.
 redis-cli -p 6379 DEL lab:stream:dispatch
 redis-cli -p 6379 XGROUP CREATE lab:stream:dispatch fulfillment 0 MKSTREAM
 redis-cli -p 6379 XINFO GROUPS lab:stream:dispatch
 ~~~
 
-**XGROUP CREATE** trả OK nếu thành công. Vì dùng **MKSTREAM**, stream rỗng được tạo ngay cả khi chưa có entry; ID **0** cho phép group đọc từ đầu khi producer thêm dữ liệu. Nếu bạn thấy BUSYGROUP, kiểm tra lại bước xóa key lab và chắc chắn không đụng dữ liệu của người khác.
+**XGROUP CREATE** returns `OK` on success. Because **MKSTREAM** is set, an empty stream is created even with no entries yet; ID **0** lets the group read from the beginning once producers write data. If you see `BUSYGROUP`, check the lab cleanup step and make sure you are not touching someone else's data.
 
-### Bước 2 — Producer gửi bốn thông điệp
+### Step 2 — Producer Sends Four Messages
 
 ~~~bash
 redis-cli -p 6379 XADD lab:stream:dispatch "*" orderId 901 type created
@@ -773,35 +773,35 @@ redis-cli -p 6379 XRANGE lab:stream:dispatch - +
 redis-cli -p 6379 XLEN lab:stream:dispatch
 ~~~
 
-Mỗi XADD trả **entry ID thực tế**. XRANGE cho thấy bốn entry; XLEN trả 4. Hãy ghi lại các entry ID để làm bước ACK/claim, không dùng những ID giả định trong phần lý thuyết.
+Each `XADD` returns an **actual entry ID**. `XRANGE` displays four entries; `XLEN` returns `4`. Note the entry IDs for the ACK/claim steps rather than using theoretical IDs.
 
-### Bước 3 — Terminal A nhận hai entry
+### Step 3 — Terminal A Receives Two Entries
 
-Ở terminal A:
+In Terminal A:
 
 ~~~bash
 redis-cli -p 6379 XREADGROUP GROUP fulfillment worker-a COUNT 2 STREAMS lab:stream:dispatch ">"
 ~~~
 
-Nếu chưa có consumer nào khác đọc, worker-a nhận hai entry đầu tiên. Redis đánh dấu hai entry đang pending thuộc worker-a. Lúc này ứng dụng A có thể xử lý từng entry, nhưng ở lab hãy **chưa ACK ngay** để quan sát PEL.
+If no other consumer has read yet, `worker-a` gets the first two entries. Redis marks both pending under `worker-a`. Normally A would process each entry now, but in this lab **do not ACK yet** so we can observe the PEL.
 
-### Bước 4 — Terminal B nhận những entry còn lại
+### Step 4 — Terminal B Receives the Remaining Entries
 
-Ở terminal B:
-
-~~~bash
-redis-cli -p 6379 XREADGROUP GROUP fulfillment worker-b COUNT 2 STREAMS lab:stream:dispatch ">"
-~~~
-
-Worker-b nhận hai entry tiếp theo, không nhận lại hai entry đã giao cho worker-a. Thử hỏi thêm:
+In Terminal B:
 
 ~~~bash
 redis-cli -p 6379 XREADGROUP GROUP fulfillment worker-b COUNT 2 STREAMS lab:stream:dispatch ">"
 ~~~
 
-Khi không còn entry mới, lệnh thường trả null/nil. **Null ở đây không có nghĩa PEL rỗng**: cả A và B vẫn có thể đang giữ pending.
+`worker-b` receives the next two entries, without re-receiving the two already delivered to `worker-a`. Try polling again:
 
-### Bước 5 — Kiểm tra PEL và đọc lại pending riêng của A
+~~~bash
+redis-cli -p 6379 XREADGROUP GROUP fulfillment worker-b COUNT 2 STREAMS lab:stream:dispatch ">"
+~~~
+
+With no new entries left, the command returns null/nil. **Null here does not mean the PEL is empty**: both A and B still hold pending entries.
+
+### Step 5 — Check the PEL and Re-Read A's Own Pending Entries
 
 ~~~bash
 redis-cli -p 6379 XPENDING lab:stream:dispatch fulfillment
@@ -809,7 +809,7 @@ redis-cli -p 6379 XPENDING lab:stream:dispatch fulfillment - + 10
 redis-cli -p 6379 XINFO CONSUMERS lab:stream:dispatch fulfillment
 ~~~
 
-Nếu chưa ACK và không có consumer khác, tổng pending thường là **4**, chia theo A và B.
+Without any ACKs or other consumers, total pending is **4**, split between A and B.
 
 Terminal A:
 
@@ -817,50 +817,50 @@ Terminal A:
 redis-cli -p 6379 XREADGROUP GROUP fulfillment worker-a COUNT 10 STREAMS lab:stream:dispatch 0
 ~~~
 
-Worker-a nhận lại **hai pending của chính nó**, không nhận pending của B. Thử gọi lệnh tương ứng với worker-b và ID 0 sẽ thấy pending của B. Đây là khác biệt giữa truy vấn **pending history** và truy vấn entry mới bằng **>**.
+`worker-a` receives **its own two pending entries**, not B's pending items. Calling the corresponding command for `worker-b` with ID `0` shows B's pending items. This is the difference between querying **pending history** and querying new entries with **`>`**.
 
-### Bước 6 — ACK một entry, so sánh XPENDING với XLEN
+### Step 6 — ACK One Entry and Compare XPENDING vs. XLEN
 
-Lấy **một ID thực tế** từ kết quả ở bước 3, giả sử đó là ID_A1. Thay ký hiệu **ID_A1** bằng đúng chuỗi ID số-mili-giây-sequence của môi trường lab:
+Take **one actual ID** from Step 3's output, say `ID_A1`. Replace **`ID_A1`** with the real `milliseconds-sequence` ID string from your lab environment:
 
 ~~~text
 redis-cli -p 6379 XACK lab:stream:dispatch fulfillment ID_A1
 ~~~
 
-XACK trả **1** nếu ID vừa được xóa khỏi PEL. Thử XACK lại cùng ID sẽ thường trả **0**.
+`XACK` returns **1** when the ID is removed from the PEL. Running `XACK` again on the same ID returns **0**.
 
-Sau đó:
+Then run:
 
 ~~~bash
 redis-cli -p 6379 XPENDING lab:stream:dispatch fulfillment
 redis-cli -p 6379 XLEN lab:stream:dispatch
 ~~~
 
-Pending giảm từ 4 còn 3; **XLEN vẫn là 4** vì ACK không xóa entry gốc.
+Pending drops from 4 to 3; **XLEN remains 4** because ACK does not delete source entries.
 
-### Bước 7 — Mô phỏng worker mất kết nối và claim trong lab
+### Step 7 — Simulate Worker Disconnect and Claim in the Lab
 
-Giả sử A và B đã dừng, các entry còn pending chưa được xử lý. Worker **recovery** muốn tiếp quản:
+Suppose A and B stopped, leaving remaining pending entries unprocessed. A **recovery** worker takes over:
 
 ~~~bash
-# Chỉ dùng min-idle-time=0 để quan sát claim trong lab cô lập.
+# Use min-idle-time=0 only to observe claiming immediately in an isolated lab.
 redis-cli -p 6379 XAUTOCLAIM lab:stream:dispatch fulfillment recovery 0 0-0 COUNT 10
 redis-cli -p 6379 XPENDING lab:stream:dispatch fulfillment - + 10
 ~~~
 
-**Trong lab**, ngưỡng idle 0 cho phép claim ngay để không phải chờ; **không dùng giá trị 0 làm chính sách mặc định trong production**, vì nó có thể cướp entry từ worker còn đang xử lý. Kết quả XAUTOCLAIM gồm cursor và danh sách entry được claim, có thể kèm trường thứ ba ở Redis 7.x. XPENDING cho biết những entry vừa claim đã được gán cho consumer **recovery**.
+**In the lab**, an idle threshold of `0` lets you claim immediately without waiting; **never use 0 as a default policy in production**, as it can steal entries from healthy workers still processing. The `XAUTOCLAIM` result includes a cursor and claimed entries, plus a third field in Redis 7.x. `XPENDING` shows those claimed entries are now assigned to consumer **recovery**.
 
-Sau khi xử lý an toàn các entry được claim, ACK bằng các ID thực tế trả về:
+After safely processing the claimed entries, ACK using the actual returned IDs:
 
 ~~~text
 redis-cli -p 6379 XACK lab:stream:dispatch fulfillment ID_1 ID_2 ID_3
 ~~~
 
-Nếu bài lab diễn ra đúng trình tự và có ba pending còn lại, ACK ba ID đó sẽ giảm pending về 0. Không cần xóa stream để xóa PEL.
+If the lab progressed sequentially with three pending entries remaining, ACKing all three drops pending to 0. You do not need to delete the stream to clear the PEL.
 
-### Bước 8 — Group thứ hai vẫn có thể nhận cùng lịch sử
+### Step 8 — A Second Group Can Still Receive the Same History
 
-Tạo group **analytics** tại ID 0 khi bốn entry vẫn nằm trong stream:
+Create the **analytics** group at ID `0` while all four entries remain in the stream:
 
 ~~~bash
 redis-cli -p 6379 XGROUP CREATE lab:stream:dispatch analytics 0
@@ -869,9 +869,9 @@ redis-cli -p 6379 XPENDING lab:stream:dispatch analytics
 redis-cli -p 6379 XPENDING lab:stream:dispatch fulfillment
 ~~~
 
-Group analytics nhận các entry đã tồn tại từ đầu theo mốc riêng, **kể cả khi chúng đã được ACK ở fulfillment**. Hai group có PEL độc lập. Nếu dùng **analytics $** thay vì **analytics 0** lúc tạo, các entry cũ sẽ không được phân phối theo luồng mới của analytics.
+Group `analytics` receives existing entries from the start on its own schedule, **even though they were already ACKed in `fulfillment`**. Both groups have independent PELs. Had **`analytics $`** been used instead of **`analytics 0`** at creation, older entries would not be delivered as new entries to `analytics`.
 
-### Bước 9 — Xem lại stream và dọn lab
+### Step 9 — Inspect Stream and Clean Up Lab
 
 ~~~bash
 redis-cli -p 6379 XRANGE lab:stream:dispatch - +
@@ -880,157 +880,157 @@ redis-cli -p 6379 XINFO GROUPS lab:stream:dispatch
 redis-cli -p 6379 DEL lab:stream:dispatch
 ~~~
 
-Lệnh DEL cuối xóa **toàn bộ stream lab và metadata các group của nó**. Chỉ thực hiện khi bài thực hành kết thúc và không có người khác dùng stream. Không dùng FLUSHALL/FLUSHDB để dọn một bài.
+The final `DEL` deletes **the entire lab stream and all its group metadata**. Run it only when finished with the lab and nobody else shares the stream. Never use `FLUSHALL`/`FLUSHDB` to clean up one exercise.
 
-## 12. Các lỗi thường gặp và cách chẩn đoán
+## 12. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/xử lý |
+| Symptom | Possible Cause | Inspection / Fix |
 | --- | --- | --- |
-| **NOGROUP** khi XREADGROUP | Group chưa tạo trên stream, sai key/group, hoặc group đã bị xóa | Kiểm tra XINFO GROUPS, quy trình XGROUP CREATE |
-| **BUSYGROUP** khi XGROUP CREATE | Group cùng tên đã tồn tại | Coi là trạng thái khởi tạo hợp lệ nếu cấu hình đúng; không tự phá group |
-| XREADGROUP **>** trả null dù XPENDING cao | Không còn entry mới; tồn tại backlog pending | XREADGROUP với 0 cho owner hoặc XAUTOCLAIM |
-| Consumer mới không nhận entry cũ | Group đã CREATE với **$** hoặc group tiến độ đã vượt qua entry | Kiểm tra mốc group; cần kế hoạch replay nếu muốn xử lý lịch sử |
-| **BLOCK** hết hạn không có dữ liệu | Không có entry mới trong thời gian chờ | Xử lý nhánh không có dữ liệu, không coi là exception mặc định |
-| Worker nhận lại cùng entry | Pending bị đọc lại, claim hoặc timeout trước ACK | Idempotent handler, kiểm tra XPENDING và ACK |
-| PEL tăng liên tục | Handler xử lý/ACK chậm, lỗi lâu, hoặc có poison message | Quan sát XPENDING, thời gian idle, lỗi và số lần retry |
-| **XLEN** tăng dù pending=0 | XACK không xóa entry gốc | Thiết kế XTRIM/retention phù hợp |
-| Pending ID nhưng payload không còn | Entry bị XDEL/XTRIM trong khi còn pending | Kiểm tra retention, xử lý tombstone/payload mất |
-| **WRONGTYPE** | Key chứa String/Hash/ZSet thay vì Stream | Quy ước tên key, TYPE và sửa đường ghi sai |
-| **NOAUTH / NOPERM** | Chưa xác thực/không đủ ACL cho stream/group | Kiểm tra tài khoản, key pattern và quyền lệnh |
-| **OOM** | Bộ nhớ Redis/tài nguyên vượt giới hạn ghi | Điều tra RAM, retention, maxmemory/eviction |
-| **READONLY** | Ghi/ACK nhầm replica chỉ đọc | Cập nhật endpoint primary/master |
-| **CROSSSLOT** | Một XREADGROUP đọc nhiều stream khác hash slot | Co-location bằng hash tag hoặc đổi kiến trúc phân vùng |
-| **MOVED / ASK** | Redis Cluster chuyển hướng slot | Dùng cluster-aware client và xử lý cập nhật topology |
-| Timeout phía Java | BLOCK dài hơn client timeout, nghẽn mạng/connection hoặc Redis chậm | Đồng bộ timeout, đo độ trễ, không coi lệnh chắc chắn chưa chạy |
+| **NOGROUP** on `XREADGROUP` | Group not created on stream, wrong key/group, or group deleted | Check `XINFO GROUPS`, `XGROUP CREATE` setup |
+| **BUSYGROUP** on `XGROUP CREATE` | Group with same name already exists | Treat as valid initialized state if configured properly; never destroy blindly |
+| `XREADGROUP >` returns null despite high `XPENDING` | No new entries; pending backlog exists | `XREADGROUP` with `0` for owner, or `XAUTOCLAIM` |
+| New consumer does not receive old entries | Group created with **`$`** or group already moved past them | Check group offset; plan replay if history is required |
+| **BLOCK** expires with no data | No new entries during wait window | Handle empty branch normally; do not treat as exception by default |
+| Worker receives the same entry again | Pending re-read, claimed, or timeout before ACK | Idempotent handlers, inspect `XPENDING` and ACKs |
+| PEL grows continuously | Slow handler/ACK, persistent errors, or poison messages | Monitor `XPENDING`, idle times, errors, and retry counts |
+| **XLEN** grows even with `pending=0` | `XACK` does not delete source entries | Design `XTRIM`/retention appropriately |
+| Pending ID has missing payload | Entry deleted/trimmed via `XDEL`/`XTRIM` while pending | Check retention, handle tombstones/missing payloads |
+| **WRONGTYPE** | Key holds String/Hash/ZSet instead of Stream | Check key naming conventions, `TYPE`, fix wrong writer |
+| **NOAUTH / NOPERM** | Unauthenticated or insufficient ACLs for stream/group | Check user, key patterns, and command permissions |
+| **OOM** | Redis memory/resource limit exceeded on write | Check RAM, retention, `maxmemory`/eviction |
+| **READONLY** | Writing/ACKing a read-only replica by mistake | Point client to primary/master endpoint |
+| **CROSSSLOT** | Single `XREADGROUP` reading multiple streams across hash slots | Co-locate with hash tags or change partitioning |
+| **MOVED / ASK** | Redis Cluster slot redirection | Use a cluster-aware client and handle topology updates |
+| Java-side timeout | `BLOCK` longer than client timeout, network/pool stall, or slow Redis | Align timeouts, measure latency, do not assume command did not execute |
 
-### 12.1. Chẩn đoán theo ba lớp
+### 12.1. Three-Layer Diagnostics
 
-**Lớp dữ liệu:** XLEN bao nhiêu, producer có XADD đúng key, ID và schema không? Trimming có xóa entry quá sớm không?
+**Data layer:** what is `XLEN`, and are producers calling `XADD` with the right key, ID, and schema? Is trimming deleting entries too early?
 
-**Lớp group:** XINFO GROUPS cho last-delivered-id/lag/pending thế nào? XPENDING đang ở consumer nào, idle bao lâu, có group bị tạo với $ nhầm không?
+**Group layer:** what do `last-delivered-id`, `lag`, and `pending` show in `XINFO GROUPS`? Which consumer owns items in `XPENDING`, how long have they been idle, and was the group accidentally created with `$`?
 
-**Lớp ứng dụng:** handler mất bao lâu, database/API có quá tải không, số lần timeout, commit, retry, claim và XACK thất bại là bao nhiêu? Kết quả Redis không cho biết trực tiếp side effect ở database đã commit hay chưa.
+**Application layer:** how long do handlers take, are databases/APIs overloaded, and how many timeouts, commits, retries, claims, and failed `XACK`s occurred? Redis replies do not directly indicate whether database side effects committed.
 
-Phân lớp giúp tránh giải pháp sai như “tăng COUNT để hết pending” khi nguyên nhân thực tế là handler luôn lỗi hoặc consumer khác đang giữ những entry không được claim.
+Layering prevents wrong fixes like "increase `COUNT` to clear pending" when the real cause is a permanently failing handler or another consumer holding unclaimed entries.
 
-## 13. Hiệu năng và vận hành nhiều consumer
+## 13. Performance and Operating Multiple Consumers
 
-### 13.1. Điều tiết số entry đang xử lý
+### 13.1. Throttling In-Flight Entries
 
-Một consumer có thể đọc batch lớn rất nhanh rồi xử lý từng entry chậm. Trong khi đó PEL của nó tăng và các entry mới vẫn bị phân phối thêm nếu ứng dụng tiếp tục gọi XREADGROUP. Cần kiểm soát **in-flight work**:
+A consumer can read a large batch very quickly and then process each entry slowly. Meanwhile its PEL grows and more entries keep getting delivered if the app keeps calling `XREADGROUP`. Control **in-flight work**:
 
-- Chọn **COUNT** dựa trên năng lực xử lý thực tế và thời gian handler, không dựa vào tổng lượng backlog.
-- Giới hạn số handler chạy đồng thời theo connection pool, CPU và quota dịch vụ đích.
-- ACK từng entry hoặc theo một batch **đã xác minh xử lý thành công**, không ACK toàn bộ batch chỉ vì một entry đầu chạy xong.
-- Dừng đọc thêm khi in-flight vượt ngưỡng và ưu tiên khôi phục pending già.
-- Dùng **BLOCK** và các timeout thích hợp để giảm CPU khi không có entry mới.
+- Pick **COUNT** based on real processing capacity and handler latency, not total backlog size.
+- Bound concurrent handlers according to connection pools, CPU, and downstream service quotas.
+- ACK per entry or per batch **verified to have succeeded**, never ACKing an entire batch just because the first entry succeeded.
+- Pause pulling new work when in-flight items exceed a threshold, and prioritize recovering aged pending entries.
+- Use **BLOCK** and aligned timeouts to reduce CPU when no new entries arrive.
 
-Nếu mỗi entry mất trung bình 2 giây và consumer xử lý tuần tự, đọc 1.000 entry một lượt có thể khiến entry cuối idle rất lâu trước khi đến lượt, kích hoạt **claim sớm không cần thiết**. Batch nhỏ hơn hoặc worker xử lý song song có kiểm soát thường dễ vận hành hơn.
+If each entry takes 2 seconds on average and a consumer processes sequentially, reading 1,000 entries at once causes the last entry to sit idle far too long before its turn, triggering **unnecessary premature claims**. Smaller batches or bounded parallel workers are usually easier to operate.
 
-### 13.2. Đo lag và pending một cách đúng ngữ nghĩa
+### 13.2. Measuring Lag and Pending Semantically
 
-| Metric | Vì sao cần |
+| Metric | Why It Is Needed |
 | --- | --- |
-| **Producer rate / XADD mỗi giây** | Biết tốc độ đầu vào |
-| **Delivery rate / XREADGROUP nhận được** | Biết tốc độ phân phối cho group |
-| **ACK rate / XACK thành công** | Biết tốc độ hoàn tất theo Redis |
-| **Pending count + tuổi pending lớn nhất** | Phát hiện worker chậm, chết hoặc poison message |
-| **Group lag nếu xác định được** | Phát hiện backlog chưa được giao mới |
-| **Handler duration p50/p95/p99** | Phát hiện xử lý chậm hoặc nghẽn dịch vụ ngoài |
-| **Claim count, redelivery count** | Đánh giá độ ổn định và áp lực phục hồi |
-| **DLQ count** | Phát hiện payload hỏng hoặc lỗi nghiệp vụ vĩnh viễn |
-| **XLEN và MEMORY USAGE** | Theo dõi chi phí retention của stream |
-| **Reconnect, Redis errors, client timeout** | Phân biệt lỗi kết nối với lỗi xử lý |
+| **Producer rate / XADD per second** | Know ingestion rate |
+| **Delivery rate / XREADGROUP received** | Know delivery throughput to the group |
+| **ACK rate / successful XACKs** | Know completion rate per Redis |
+| **Pending count + oldest pending age** | Detect slow/dead workers or poison messages |
+| **Group lag (when determinable)** | Detect undelivered new backlog |
+| **Handler duration p50/p95/p99** | Spot slow processing or external bottlenecks |
+| **Claim count, redelivery count** | Assess stability and recovery pressure |
+| **DLQ count** | Detect malformed payloads or permanent business failures |
+| **XLEN and MEMORY USAGE** | Track stream retention cost |
+| **Reconnects, Redis errors, client timeouts** | Separate connection faults from processing errors |
 
-Tỷ lệ **ACK rate** thấp hơn **delivery rate** trong thời gian dài thường khiến pending tăng, nhưng không tự chỉ ra nguyên nhân: có thể do business handler, mạng, timeout hoặc ACK chưa được gọi. Cần nhìn đồng thời số pending, thời gian idle và log xử lý.
+A sustained **ACK rate** below the **delivery rate** grows pending entries, though by itself it does not pinpoint the cause—it could be business handlers, network, timeouts, or missing ACK calls. Examine pending count, idle time, and processing logs together.
 
-### 13.3. Consumer group không tự bảo đảm công bằng
+### 13.3. Consumer Groups Do Not Guarantee Fairness
 
-Redis không phân phối như một bộ cân bằng tải với chính sách round-robin nghiêm ngặt theo tenant/user. Một consumer xử lý nhanh có thể lấy nhiều entry hơn; consumer chậm vẫn giữ pending. Nếu cần fairness giữa các tenant hoặc ưu tiên tác vụ, có thể tổ chức nhiều stream/partition hay scheduler ở tầng ứng dụng, hiểu rằng việc này tăng độ phức tạp về điều phối và số lượng group.
+Redis does not distribute like a strict round-robin load balancer per tenant or user. A fast consumer can grab more entries while a slow consumer holds pending items. If cross-tenant fairness or task priority is required, consider separate streams/partitions or an application-level scheduler, understanding that this adds coordination and group-management overhead.
 
-### 13.4. Redis Cluster và nhiều stream
+### 13.4. Redis Cluster and Multiple Streams
 
-Khi dùng Redis Cluster, một stream key thuộc một trong **16.384 hash slot**. Một lời gọi XREADGROUP tới **một stream** định tuyến theo slot đó. Một lời gọi đọc **nhiều stream cùng lúc** phải tuân thủ ràng buộc cùng slot.
+In Redis Cluster, a stream key maps to one of **16,384 hash slots**. An `XREADGROUP` call against **one stream** routes to that slot. A call reading **multiple streams at once** must obey same-slot constraints.
 
 ~~~text
 jobs:{tenant-42}:high
 jobs:{tenant-42}:normal
 ~~~
 
-Hai stream cùng tag **tenant-42** nằm cùng slot và có thể phù hợp để đọc chung, nhưng làm tập tải của tenant đó tập trung trên một shard. Nếu các tenant khác có tag riêng, có cơ hội phân tải. Không gắn mọi stream trên toàn hệ thống cùng một tag **{all}** chỉ để tránh CROSSSLOT: nhiều slot/master sẽ không giúp chia tải của nhóm được gom vào một slot duy nhất.
+Both streams share the `tenant-42` tag, live in the same slot, and can be read together cleanly—at the cost of concentrating that tenant's load on one shard. Giving other tenants distinct tags allows load distribution. Never put every stream across the entire system under one global tag like `{all}` just to avoid `CROSSSLOT`: extra slots and primaries cannot spread load that you pinned to a single slot.
 
-Khi sử dụng nhiều stream trong một lệnh, consumer group phải được thiết lập phù hợp với các stream tương ứng; một group được tạo trên stream A **không tự động tồn tại** trên stream B.
+When reading multiple streams in one command, the consumer group must exist on every respective stream; a group created on stream A **does not automatically exist** on stream B.
 
-### 13.5. Bảo mật và schema thông điệp
+### 13.5. Security and Message Schemas
 
-XREADGROUP trả payload do producer ghi; Redis không xác thực **orderId, amount, tenantId hay loại event**. Handler phải kiểm tra field bắt buộc, miền giá trị, nguồn tin cậy và quyền xử lý trước khi gọi tài nguyên ngoài. Không tin rằng mọi entry trong stream đều hợp lệ chỉ vì nó đến từ Redis.
+`XREADGROUP` returns whatever payload producers wrote; Redis does not validate **`orderId`, `amount`, `tenantId`, or event types**. Handlers must verify required fields, value ranges, trusted sources, and authorization before mutating external resources. Never trust an entry blindly just because it came from Redis.
 
-Áp dụng TLS, ACL, tách quyền producer/consumer và hạn chế quyền quản trị group theo nhu cầu. Tránh log raw payload chứa token, thông tin cá nhân hoặc dữ liệu thanh toán. Với DLQ, chỉ lưu thông tin lỗi đủ chẩn đoán và có chính sách retention/kiểm soát truy cập riêng.
+Enforce TLS, ACLs, separate producer/consumer permissions, and restrict group admin commands as needed. Avoid logging raw payloads containing tokens, personal data, or payment details. In DLQs, store only enough error context for diagnosis and apply separate retention and access controls.
 
-## 14. Chọn consumer group đúng bài toán
+## 14. Choosing the Right Mechanism for the Problem
 
-### 14.1. XREAD, XREADGROUP, Pub/Sub và Lists khác nhau ra sao?
+### 14.1. How XREAD, XREADGROUP, Pub/Sub, and Lists Differ
 
-| Cơ chế | Đặc tính đáng chú ý | Phù hợp khi |
+| Mechanism | Key Characteristics | Best Suited When |
 | --- | --- | --- |
-| **XREAD** | Client tự theo dõi ID; không có consumer group/PEL do XREAD tự tạo | Muốn đọc một stream theo vị trí riêng, tự quản lý checkpoint |
-| **XREADGROUP** | Group phân phối entry, giữ PEL và có XACK/claim | Nhiều worker chia việc, cần phục hồi pending |
-| **Redis Pub/Sub** | Gửi cho subscriber đang nghe; không có lịch sử/pending tương đương Streams | Thông báo thời gian thực chấp nhận bỏ lỡ khi offline |
-| **Redis List + BLPOP** | Hàng đợi FIFO đơn giản; phần tử bị lấy ra khi pop | Trường hợp đơn giản, không cần PEL/group/ID và replay tích hợp |
-| **Hệ hàng đợi chuyên dụng khác** | Có thể có partitioning, retention, kiểm soát delivery khác tùy sản phẩm | Cần đánh giá thông lượng, độ bền, vận hành và giao thức phù hợp |
+| **XREAD** | Client tracks IDs; no consumer group/PEL created by XREAD | Reading a stream from a custom position with client-managed checkpoints |
+| **XREADGROUP** | Group distributes entries, keeps PEL, supports XACK/claiming | Multiple workers sharing jobs with pending recovery |
+| **Redis Pub/Sub** | Broadcasts to connected subscribers; no history/pending like Streams | Real-time notifications where offline misses are acceptable |
+| **Redis List + BLPOP** | Simple FIFO queue; elements removed on pop | Simple cases needing no PEL, groups, IDs, or built-in replay |
+| **Dedicated broker systems** | Partitioning, retention, delivery semantics vary by product | Needs evaluating throughput, durability, operations, and protocols |
 
-Không cần chọn Streams cho mọi sự kiện. Khi cần thông báo thoáng qua, Pub/Sub có thể đơn giản hơn. Khi cần consumer group với cơ chế pending, retry/claim và nhiều nhóm xử lý độc lập trên cùng stream, XREADGROUP cung cấp nền tảng trực tiếp.
+You do not need Streams for every event. For transient notifications, Pub/Sub can be simpler. When you need consumer groups with pending tracking, retries/claims, and multiple independent processing groups on one stream, `XREADGROUP` provides a direct foundation.
 
-### 14.2. Bảng quyết định nhanh cho XREADGROUP
+### 14.2. Quick Decision Table for XREADGROUP
 
-| Câu hỏi | Cách chọn | Không nên làm |
+| Question | Recommended Choice | What Not to Do |
 | --- | --- | --- |
-| Muốn xử lý backlog có sẵn khi tạo group? | **XGROUP CREATE ... 0** | Tạo bằng $ rồi nghĩ sẽ đọc toàn bộ lịch sử |
-| Chỉ muốn nhận entry thêm từ sau khi group được tạo? | **XGROUP CREATE ... $** | Dùng 0 mà không dự trù backlog |
-| Nhận công việc mới của group? | **XREADGROUP ... STREAMS key >** | Gọi 0 và mong nhận tất cả entry mới |
-| Đọc lại pending của chính consumer? | **XREADGROUP ... STREAMS key 0** | Chỉ gọi > sau restart |
-| Nhận lại pending của consumer khác? | **XAUTOCLAIM/XCLAIM** | Đổi consumer name rồi chờ pending tự xuất hiện |
-| Xác nhận đã xử lý? | **XACK** | Dùng XDEL thay XACK như một thao tác tương đương |
-| Quan sát pending/consumer? | **XPENDING**, **XINFO GROUPS/CONSUMERS** | Chỉ nhìn XLEN rồi kết luận không có backlog |
-| Giảm polling khi hết dữ liệu mới? | **BLOCK** có thời hạn | Loop gọi XREADGROUP liên tục không backoff |
-| Tránh xử lý side effect trùng? | **Idempotent handler + dedupe/transaction phù hợp** | Tin rằng XREADGROUP là exactly-once |
-| Giới hạn bộ nhớ stream? | **Retention/XTRIM** có đánh giá lag và PEL | Trim trước khi consumer chậm xử lý xong |
+| Want to process existing backlog when creating group? | **XGROUP CREATE ... 0** | Create with `$` and expect full history |
+| Only want entries added after group creation? | **XGROUP CREATE ... $** | Use `0` without budgeting for backlog |
+| Fetch new work for the group? | **XREADGROUP ... STREAMS key >** | Call `0` expecting all new entries |
+| Re-read this consumer's own pending entries? | **XREADGROUP ... STREAMS key 0** | Call only `>` after restart |
+| Take over another consumer's pending entries? | **XAUTOCLAIM / XCLAIM** | Change consumer name and expect pending to show up |
+| Confirm processing finished? | **XACK** | Use `XDEL` as an equivalent to `XACK` |
+| Inspect pending/consumer state? | **XPENDING**, **XINFO GROUPS/CONSUMERS** | Look only at `XLEN` and conclude zero backlog |
+| Avoid polling when idle? | Finite **BLOCK** | Tight-loop `XREADGROUP` with no backoff |
+| Avoid duplicate side effects? | **Idempotent handlers + dedupe/transactions** | Assume `XREADGROUP` gives exactly-once |
+| Bound stream memory? | **Retention/XTRIM** evaluating lag and PEL | Trim before slow consumers finish |
 
-### 14.3. Những hiểu nhầm phổ biến
+### 14.3. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Mọi consumer trong group đều nhận mọi entry.” | Các consumer **cùng group** chia nhau entry mới; các **group khác** có tiến độ độc lập. |
-| “XREADGROUP luôn phân phối round-robin.” | Việc giao phụ thuộc các lời gọi đọc và trạng thái group, không cam kết vòng tròn cố định. |
-| “Đã giao cho consumer thì coi như xử lý xong.” | Entry còn pending cho đến khi XACK hoặc có thao tác quản trị phù hợp. |
-| “Worker chết thì Redis tự lập tức chuyển entry sang worker khác.” | Cần quy trình đọc pending/claim với ngưỡng idle hợp lý. |
-| “XREADGROUP với 0 đọc lại toàn bộ stream.” | Nó đọc pending của consumer đó, không phải lịch sử mọi entry. |
-| “XACK xóa entry trong stream.” | XACK chỉ loại entry khỏi PEL của group; payload vẫn nằm trong stream nếu chưa trim/xóa. |
-| “XPENDING bằng 0 nghĩa là group không có việc.” | Có thể vẫn còn entry mới chưa được phân phối; cần xem lag/tiến độ. |
-| “Group lag bằng 0 nghĩa là mọi nghiệp vụ xong.” | Có thể còn pending nhiều; delivery khác với completion. |
-| “NOACK vẫn phục hồi pending như bình thường.” | NOACK bỏ qua tạo PEL cho những entry mới nhận. |
-| “ACK sau ghi database bảo đảm exactly-once.” | Crash trước ACK có thể redeliver; cần idempotency. |
-| “CLAIM chứng minh worker trước đã ngừng xử lý.” | Idle chỉ cho biết thời gian không có activity liên quan; handler cũ có thể vẫn chạy. |
-| “Mọi stream có cùng group name tự nhiên dùng chung checkpoint.” | Group được tạo và theo dõi **trên từng stream key**, không tự liên kết. |
+| "Every consumer in a group receives every entry." | Consumers **in the same group** split new entries; **different groups** track independent progress. |
+| "`XREADGROUP` always distributes round-robin." | Assignment depends on read calls and group state, not a fixed cycle. |
+| "Delivered to a consumer means finished." | Entries stay pending until `XACK` or administrative removal. |
+| "If a worker dies, Redis immediately moves entries to another worker." | Requires pending recovery or claiming with a suitable idle threshold. |
+| "`XREADGROUP` with `0` re-reads the entire stream." | It reads that consumer's own pending entries, not full stream history. |
+| "`XACK` deletes entries from the stream." | `XACK` only removes the entry from the group's PEL; payload stays until trimmed/deleted. |
+| "`XPENDING` equal to 0 means the group has no work." | Unread new entries may still wait; check lag and progress. |
+| "Group lag equal to 0 means all business work is done." | Many pending items may remain; delivery differs from completion. |
+| "`NOACK` still supports pending recovery normally." | `NOACK` skips creating PEL entries for newly read messages. |
+| "ACK after database write guarantees exactly-once." | Crashing before ACK causes redelivery; idempotency is required. |
+| "`CLAIM` proves the prior worker stopped running." | Idle time only measures lack of relevant Redis activity; the old handler may still be running. |
+| "Streams sharing a group name share checkpoints automatically." | Groups are created and tracked **per stream key**, never linked automatically. |
 
-## 15. Câu hỏi tự kiểm tra và tình huống thực tế
+## 15. Self-Check Questions and Real-World Scenarios
 
-1. Một stream có group **billing** với consumer A và B. Nếu A nhận một entry bằng XREADGROUP với **>**, B có tự nhận entry đó trong lần đọc **>** kế tiếp không?
-2. Vì sao một worker restart bằng cùng consumer name nên đọc pending với **0** trước khi chờ entry mới?
-3. Khác biệt giữa **XREADGROUP >** và **XREADGROUP 0** về ownership là gì?
-4. XACK trả 1 hoặc 0 nói lên điều gì? Nó có xóa payload gốc không?
-5. Một group có **lag=0** nhưng **pending=10000**. Vấn đề có thể nằm ở đâu?
-6. Producer đã XADD 100 entry trước khi tạo group với **$**. Vì sao worker đọc **>** không nhận 100 entry đó?
-7. Worker A ghi database xong nhưng crash trước ACK; worker B claim và xử lý lại. Cần cơ chế nào để tránh cập nhật tài khoản hai lần?
-8. Có nên dùng **min-idle-time=0** cho XAUTOCLAIM ở production để khôi phục nhanh nhất không? Vì sao?
-9. Hai group **fulfillment** và **analytics** đọc cùng stream. ACK trong fulfillment có làm analytics mất entry không?
-10. Nếu stream bị trim mất payload trong khi PEL còn ID, worker có thể phục hồi dữ liệu từ riêng PEL không?
-11. Vì sao hai event cùng order ID có thể hoàn thành sai thứ tự dù entry ID của stream tăng dần?
-12. Vì sao không thể coi COUNT 10 là cam kết có đúng 10 entry hoặc mỗi worker nhận số lượng bằng nhau?
-13. Trong Redis Cluster, XREADGROUP đọc hai stream key khác slot có khả thi bằng một request chuẩn không?
-14. Một consumer gọi XREADGROUP BLOCK 2000 nhưng driver timeout sau 500 ms. Điều gì cần điều chỉnh?
-15. Khi nào nên dùng Pub/Sub thay cho consumer group của Streams?
+1. A stream has group **billing** with consumers A and B. If A receives an entry via `XREADGROUP` with **`>`**, will B automatically receive that same entry on the next **`>`** read?
+2. Why should a worker restarting with the same consumer name read pending entries with **`0`** before waiting for new entries?
+3. What is the ownership difference between **`XREADGROUP >`** and **`XREADGROUP 0`**?
+4. What do `XACK` return values of 1 or 0 indicate? Does `XACK` delete the source payload?
+5. A group shows **lag=0** yet **pending=10000**. Where might the issue lie?
+6. A producer `XADD`ed 100 entries before creating a group with **`$`**. Why does a worker reading **`>`** not receive those 100 entries?
+7. Worker A finishes writing to the database and crashes before `XACK`; worker B claims and reprocesses it. What mechanism prevents crediting an account twice?
+8. Should **min-idle-time=0** be used with `XAUTOCLAIM` in production for fastest recovery? Why or why not?
+9. Two groups **fulfillment** and **analytics** read the same stream. Does an ACK in `fulfillment` cause `analytics` to lose entries?
+10. If a stream is trimmed and loses payloads while IDs remain in the PEL, can a worker recover the data solely from the PEL?
+11. Why can two events for the same order ID finish out of order even though stream entry IDs increase monotonically?
+12. Why can `COUNT 10` not be treated as a promise of getting exactly 10 entries or giving every worker equal counts?
+13. In Redis Cluster, can `XREADGROUP` read two stream keys in different slots in one standard request?
+14. A consumer calls `XREADGROUP BLOCK 2000`, yet the driver times out after 500 ms. What needs adjusting?
+15. When should Pub/Sub be chosen over Streams consumer groups?
 
-**Gợi ý:** (1) thông thường không, entry đã được giao mới cho A và pending trong group; (2) pending cũ không nằm trong luồng >; (3) > giao mới, 0 chỉ đọc pending của chính consumer; (4) XACK cho biết số ID vừa được xóa khỏi PEL, không xóa stream; (5) handler/ACK bị chậm hoặc lỗi; (6) $ đặt mốc sau entry cũ; (7) dedupe/idempotent transaction; (8) không, dễ claim từ worker khỏe đang xử lý; (9) không, group độc lập; (10) không, PEL chủ yếu giữ metadata; (11) chạy song song nên hoàn thành có thể đảo thứ tự; (12) COUNT là giới hạn theo lần đọc; (13) phải tuân thủ cùng hash slot; (14) cấu hình timeout tương thích BLOCK; (15) khi chỉ cần thông báo thoáng qua không yêu cầu lịch sử/pending.
+**Hints:** (1) normally no, the entry was newly delivered to A and is pending in the group; (2) old pending items do not appear in the `>` feed; (3) `>` delivers new work while `0` only reads that consumer's own pending entries; (4) `XACK` reports IDs removed from the PEL and does not delete stream data; (5) handlers/ACKs are slow or failing; (6) `$` places the cursor after existing entries; (7) deduplication / idempotent transactions; (8) no, it risks claiming from healthy workers still processing; (9) no, groups are independent; (10) no, the PEL mainly holds metadata; (11) concurrent processing can finish out of order; (12) `COUNT` is a per-call limit; (13) keys must share the same hash slot; (14) configure client timeouts to exceed `BLOCK`; (15) when only transient notifications are needed without history or pending tracking.
 
-**Kết luận:** **XREADGROUP** là cơ chế đọc Redis Streams theo **nhóm consumer**, giúp nhiều worker chia nhau entry mới và giữ trạng thái **pending** để phục hồi công việc chưa được xác nhận. Dùng **>** để đọc entry mới, dùng **0** để khôi phục pending của chính consumer, dùng **XPENDING/XINFO** để quan sát, **XCLAIM/XAUTOCLAIM** để tiếp quản và **XACK** sau khi handler đã xử lý thành công. Giá trị thực tế của consumer group không nằm ở việc Redis tự bảo đảm exactly-once, mà ở khả năng xây dựng một luồng xử lý **at-least-once có giám sát, idempotency, backpressure và retention phù hợp** trong hệ thống Java có nhiều worker.
+**Conclusion:** **XREADGROUP** reads Redis Streams via **consumer groups**, enabling multiple workers to share new entries and retain **pending** state to recover unacknowledged work. Use **`>`** for new entries, **`0`** to recover a consumer's own pending entries, **XPENDING/XINFO** to observe, **XCLAIM/XAUTOCLAIM** to take over stale items, and **XACK** after handlers succeed. The real value of consumer groups is not automatic exactly-once from Redis, but providing the building blocks for **monitored at-least-once processing with idempotency, backpressure, and proper retention** in multi-worker Java systems.

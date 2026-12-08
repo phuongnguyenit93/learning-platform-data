@@ -1,274 +1,274 @@
-# Trung thực với số đo, giới hạn bằng chứng và mức độ chắc chắn của kết luận
+# Honesty with Measurements, Evidence Limits, and Conclusion Certainty
 
-Trong khoa học máy tính, chúng ta thường đánh giá một giải pháp bằng số: thuật toán chạy trong bao lâu, bộ nhớ dùng bao nhiêu, API phục vụ được bao nhiêu yêu cầu, bao nhiêu lỗi xảy ra, tỷ lệ người học hoàn thành bài là bao nhiêu, mô hình dự đoán đúng bao nhiêu lần. Con số giúp đưa ra quyết định có cơ sở, nhưng cũng dễ tạo **cảm giác chính xác giả** nếu cách đo không rõ, dữ liệu bị chọn lọc hoặc kết luận vượt quá bằng chứng.
+In computer science, we routinely evaluate solutions with numbers: how fast an algorithm runs, how much memory it uses, how many requests an API serves, how many errors occur, what percentage of learners finish a lesson, or how often a model predicts accurately. Numbers support evidence-based decisions, yet easily create a **false sense of precision** when measurement methods are unclear, data is cherry-picked, or conclusions outrun the evidence.
 
-Một kết quả như “nhanh hơn 30%” chưa đủ thông tin để tin cậy: nhanh hơn ở đâu, đối với dữ liệu nào, trên máy nào, so với phiên bản nào, bằng thước đo gì, chạy bao nhiêu lần và mức dao động lớn đến đâu? Tương tự, “mô hình đạt độ chính xác 98%” chưa nói được mô hình có bỏ sót các trường hợp quan trọng hoặc gây hại cho người dùng hay không.
+A claim like "30% faster" lacks enough context to trust: faster where, on which data, on what machine, compared to which version, by which metric, across how many runs, and with how much variance? Similarly, "the model achieved 98% accuracy" does not show whether it misses critical cases or harms users.
 
-Bài học thuộc chủ đề **Trách nhiệm nghề nghiệp** của học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Nội dung kết nối tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp với việc đo lường trên hệ điều hành, mạng, cơ sở dữ liệu, sản phẩm phần mềm và các bài toán thực tế. Người làm kỹ thuật có trách nhiệm cần **đo đúng điều cần đo, công khai điều kiện đo, diễn giải đúng giới hạn và không biến giả thuyết thành sự thật chắc chắn**.
+This lesson belongs to the **Professional Responsibility** topic of **COMPUTER_SCIENCE_FUNDAMENTALS**. It connects computational thinking, information representation, logic, algorithms, data structures, and complexity to measurement across operating systems, networks, databases, software products, and real-world problems. Responsible engineers must **measure the right target, disclose test conditions, interpret limits accurately, and never turn hypotheses into guaranteed facts**.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt dữ kiện đo được, ước lượng, giả định, suy luận và kết luận.
-- Xác định chính xác định nghĩa chỉ số, đơn vị, mẫu số, thời gian, đối tượng và phương pháp thu thập.
-- Nhận diện sai số, thiên lệch chọn mẫu, dữ liệu thiếu, yếu tố gây nhiễu và cách số tổng hợp che khuất khác biệt.
-- Hiểu mức cơ bản về khoảng tin cậy, ý nghĩa thống kê, ý nghĩa thực tế và sự khác nhau giữa tương quan với nhân quả.
-- Thiết kế và báo cáo benchmark thuật toán, hiệu năng hệ thống hoặc thử nghiệm sản phẩm trung thực, có khả năng tái kiểm tra.
-- Viết kết luận đúng mức bằng chứng và nêu rõ việc chưa biết, điều kiện áp dụng và bước kiểm chứng tiếp theo.
+- Distinguish measured facts, estimates, assumptions, inferences, and conclusions.
+- Specify exact metric definitions, units, denominators, time windows, subjects, and collection methods.
+- Spot measurement error, selection bias, missing data, confounders, and how aggregates conceal differences.
+- Grasp fundamentals of confidence intervals, statistical significance, practical significance, and correlation vs. causation.
+- Design and report honest, reproducible algorithm benchmarks, system performance tests, or product experiments.
+- Write conclusions calibrated to evidence while explicitly stating unknowns, scope, and next verification steps.
 
-## 1. Số đo không tự nói lên sự thật
+## 1. Measurements Do Not Speak for Themselves
 
-Một tuyên bố kỹ thuật thường có bốn tầng:
+A technical claim typically spans four layers:
 
-| Tầng | Ví dụ với hệ thống học trực tuyến | Cần kiểm tra |
+| Layer | Online Learning System Example | What to Verify |
 | --- | --- | --- |
-| **Quan sát thô** | Một yêu cầu API mất 120 ms theo bộ đo ở máy khách. | Bộ đo đặt ở đâu? Độ chính xác đồng hồ? Trạng thái mạng? |
-| **Số đo hoặc thống kê** | Trung vị thời gian phản hồi của tám yêu cầu là 120 ms. | Tám yêu cầu nào? Cách tính trung vị? Có trường hợp bị bỏ không? |
-| **Diễn giải** | Trong tám lần đo này, phiên bản mới có trung vị thấp hơn phiên bản cũ. | Điều kiện thử có so sánh được không? Có biến nhiễu không? |
-| **Kết luận hành động** | Nên triển khai phiên bản mới cho mọi người. | Có thêm bằng chứng về lỗi, tải thực, chi phí và ảnh hưởng người dùng không? |
+| **Raw observation** | One API call took 120 ms on a client timer. | Where was the timer placed? Clock precision? Network state? |
+| **Metric or statistic** | Median response time across eight requests was 120 ms. | Which eight requests? How was median computed? Were any dropped? |
+| **Interpretation** | Across these eight runs, the new version had a lower median than the old one. | Were conditions comparable? Are there confounders? |
+| **Actionable conclusion** | Roll out the new version to everyone. | Is there evidence on errors, real load, cost, and user impact? |
 
-Sai lầm xuất hiện khi chuyển quá nhanh từ một tầng sang tầng sau. Từ “trung vị tám lần đo thấp hơn” chưa đủ để khẳng định “luôn nhanh hơn”, càng chưa đủ để khẳng định “người dùng chắc chắn hài lòng hơn”.
+Errors happen when jumping too fast from one layer to the next. "Lower median over eight runs" does not prove "always faster," much less "users are definitely happier."
 
-**Bằng chứng (evidence)** là quan sát, số liệu, phép tính hoặc tài liệu có thể dùng để hỗ trợ hay phản bác một nhận định. **Kết luận (claim)** là điều chúng ta phát biểu về hệ thống hoặc thế giới. Một kết luận tốt cần tương xứng với **chất lượng, độ bao phủ và giới hạn** của bằng chứng.
+**Evidence** consists of observations, figures, calculations, or artifacts that support or refute a claim. A **conclusion (claim)** is what we assert about a system or the world. Sound conclusions match the **quality, coverage, and limits** of their evidence.
 
-### 1.1. Các tầng chắc chắn không giống nhau
+### 1.1. Layers of Certainty Differ
 
-- **Định nghĩa hoặc suy diễn toán học:** nếu tiền đề đúng, kết luận được suy ra bằng logic. Ví dụ, một vòng lặp duyệt từng phần tử của mảng độ dài n đúng một lần có số lần lặp là n trong mô hình mô tả.
-- **Kết quả kiểm thử:** chương trình trả ra đầu ra mong đợi với những đầu vào đã kiểm tra. Điều này không chứng minh chương trình đúng với mọi đầu vào có thể có.
-- **Quan sát thực nghiệm:** thời gian, lỗi hoặc hành vi được đo trong một môi trường và khoảng thời gian. Có thể bị ảnh hưởng bởi trạng thái hệ thống và cách lấy mẫu.
-- **Ước lượng thống kê:** dùng mẫu để suy luận về quần thể hoặc hành vi tương lai, kèm sự không chắc chắn theo mô hình và cách lấy mẫu.
-- **Giả thuyết nhân quả:** một thay đổi gây ra kết quả quan sát. Cần thiết kế kiểm chứng và loại trừ các giải thích thay thế ở mức phù hợp.
+- **Mathematical definition or deduction:** given true premises, conclusions follow logically. For instance, a loop visiting each element of an array of length n once executes n iterations in the abstract model.
+- **Test results:** the program returns expected outputs for tested inputs. This does not prove correctness across all possible inputs.
+- **Empirical observation:** timings, errors, or behavior measured in one environment and time window. Subject to system state and sampling.
+- **Statistical estimation:** using a sample to infer population behavior or future trends, carrying uncertainty tied to model and sampling design.
+- **Causal hypothesis:** a change caused an observed outcome. Requires controlled designs or ruling out alternative explanations appropriately.
 
-Câu “thuật toán có độ phức tạp O(n log n)” là khẳng định về **mức tăng tiệm cận của chi phí theo mô hình**, không trực tiếp chứng minh thời gian thực thi trên mọi máy đều thấp hơn thuật toán O(n²). Với dữ liệu nhỏ, hằng số, cấp phát bộ nhớ, bộ nhớ đệm và triển khai có thể tạo kết quả ngược lại.
+Saying "the algorithm has O(n log n) complexity" states an **asymptotic growth trend in a model**, not proof that runtime on every machine beats an O(n²) algorithm. For small inputs, constants, allocations, CPU caches, and implementations can reverse actual timings.
 
-## 2. Xác định thước đo trước khi xem kết quả
+## 2. Define Metrics Before Viewing Results
 
-Một chỉ số chỉ có ý nghĩa khi có **định nghĩa vận hành**: quy tắc cụ thể để biến khái niệm cần đánh giá thành phép đo có thể lặp lại.
+A metric carries meaning only with an **operational definition**: concrete rules turning an abstract concept into a repeatable measurement.
 
-Ví dụ, “hệ thống nhanh” là mục tiêu mơ hồ. Một thước đo cụ thể hơn là: “thời gian từ khi ứng dụng gửi yêu cầu GET lấy tiến độ đến khi nhận đủ phản hồi, tính bằng mili giây, đo ở phía máy khách, cho các yêu cầu hợp lệ trong khung giờ kiểm thử”.
+For instance, "fast system" is vague. A sharper metric is: "time in milliseconds from when the app sends a GET progress request until the complete response arrives, measured client-side, across valid requests during the test window."
 
-### 2.1. Sáu câu hỏi bắt buộc
+### 2.1. Six Mandatory Questions
 
-1. **Đo điều gì?** Tên chỉ số, định nghĩa chính xác, cách ghi nhận thành công và thất bại.
-2. **Đo trên đối tượng nào?** Người dùng, phiên, request, bài kiểm tra, thiết bị, địa điểm hay nhóm dữ liệu.
-3. **Đơn vị và mức chi tiết?** ms, giây, MiB, yêu cầu/giây, phần trăm hay điểm phần trăm; độ chính xác dụng cụ.
-4. **Mẫu số là gì?** Tính trên tất cả yêu cầu hay chỉ yêu cầu thành công? Trên người học đã đăng ký hay chỉ người hoạt động?
-5. **Khi nào và ở đâu?** Khoảng đo, múi giờ, hệ điều hành, mạng, tải, cấu hình máy, phiên bản chương trình.
-6. **Xử lý trường hợp thiếu hoặc bất thường ra sao?** Timeout, null, lần thử thất bại, dữ liệu trùng, ngoại lệ và cách loại bỏ được quyết định trước.
+1. **What is measured?** Metric name, exact formula, and how successes vs. failures are recorded.
+2. **On which unit?** Users, sessions, requests, quizzes, devices, locations, or data slices.
+3. **Units and precision?** ms, seconds, MiB, requests/sec, percent vs. percentage points; instrument resolution.
+4. **What is the denominator?** All requests or only successful ones? Enrolled learners or active ones?
+5. **When and where?** Time window, timezone, OS, network, load, hardware specs, software version.
+6. **How are missing or anomalous cases handled?** Timeouts, nulls, failed retries, duplicates, outliers, and exclusion rules decided upfront.
 
-| Mục tiêu | Định nghĩa dễ gây hiểu nhầm | Định nghĩa có thể kiểm tra |
+| Goal | Misleading Definition | Verifiable Definition |
 | --- | --- | --- |
-| Tăng hiệu năng API | “API rất nhanh” | Trung vị và p95 thời gian phản hồi phía client của endpoint đã nêu, trên tập request và tải xác định. |
-| Giảm lỗi | “Hầu như không có lỗi” | Số yêu cầu trả mã 5xx chia cho tổng số yêu cầu hợp lệ trong cửa sổ quan sát, nêu rõ timeout và retry. |
-| Tăng hoàn thành bài | “Tỷ lệ hoàn thành cao” | Số người học được phân bổ vào nhóm và hoàn thành trong 7 ngày chia cho tổng số người được phân bổ đủ điều kiện; theo quy tắc thí nghiệm. |
-| Giảm dùng bộ nhớ | “Ít RAM hơn” | Bộ nhớ resident set size hoặc peak heap theo định nghĩa công cụ, chạy cùng đầu vào và môi trường. |
-| Đo tính chính xác mô hình | “Đúng 98%” | Chỉ số, lớp dự đoán, tập kiểm tra độc lập, phân bố nhãn và cách xử lý trường hợp không kết luận. |
+| Improve API speed | "API is very fast" | Client-side median and p95 latency of the specified endpoint under defined payload and load. |
+| Reduce errors | "Almost zero errors" | Count of 5xx responses divided by total valid requests in the window, stating timeout and retry rules. |
+| Boost completion | "High completion rate" | Assigned learners completing within 7 days divided by total eligible assigned learners per experiment rules. |
+| Cut memory use | "Uses less RAM" | Resident set size or peak heap per tool definition on identical inputs and environment. |
+| Measure model accuracy | "98% accurate" | Metric, predicted classes, independent test set, label distribution, and handling of inconclusive cases. |
 
-Không được đánh tráo **tỷ lệ**, **điểm phần trăm** và **số tuyệt đối**. Tỷ lệ hoàn thành từ 40% lên 44% là tăng **4 điểm phần trăm**, tương đương **tăng tương đối 10%** so với mốc 40%. Viết “tăng 10 điểm phần trăm” là sai.
+Never swap **rates**, **percentage points**, and **absolute counts**. Moving completion from 40% to 44% is a **4 percentage-point** rise, equivalent to a **10% relative increase** over the 40% baseline. Writing "increased by 10 percentage points" is wrong.
 
-### 2.2. Mẫu số có thể làm thay đổi cả câu chuyện
+### 2.2. Denominators Can Change the Whole Story
 
-Giả sử ứng dụng nhận 1.000 yêu cầu, trong đó 950 thành công, 30 trả lỗi và 20 timeout.
+Suppose an app receives 1,000 requests: 950 succeed, 30 return errors, and 20 time out.
 
-- Tỷ lệ thành công tính trên **toàn bộ yêu cầu**: 950/1.000 = 95%.
-- Tỷ lệ thành công tính trên **yêu cầu có phản hồi**: 950/980 ≈ 96,94%.
+- Success rate over **all requests**: 950/1,000 = 95%.
+- Success rate over **responded requests**: 950/980 ≈ 96.94%.
 
-Hai con số không mâu thuẫn về phép tính, nhưng trả lời **hai câu hỏi khác nhau**. Nếu báo cáo “thành công 96,94%” mà không nêu đã loại 20 timeout, người đọc dễ đánh giá hệ thống tốt hơn thực tế trải nghiệm.
+Neither arithmetic is wrong, yet they answer **different questions**. Reporting "96.94% success" without noting 20 dropped timeouts paints a rosier picture than real user experience.
 
-Đối với thời gian phản hồi, nếu chỉ tính request thành công và bỏ timeout, trung bình có thể giảm ngay cả khi người dùng gặp lỗi nhiều hơn. Cần báo cáo **thời gian phản hồi cùng với tỷ lệ lỗi và timeout**.
+For latency, measuring only successful requests while dropping timeouts can make average latency look better even as users suffer more failures. Always report **response times alongside error and timeout rates**.
 
-## 3. Độ chính xác, độ chụm và sai số
+## 3. Accuracy, Precision, and Error Sources
 
-Trong đo lường, **độ chính xác (accuracy)** chỉ mức gần với giá trị đúng hoặc chuẩn tham chiếu, còn **độ chụm (precision)** chỉ mức gần nhau của những lần đo lặp lại. Chúng không giống nhau.
+In measurement, **accuracy** reflects closeness to the true or reference value, whereas **precision** reflects repeatability across repeated measurements. The two are distinct.
 
-Ví dụ, một công cụ đo latency nhiều lần đều cho kết quả quanh 100 ms (độ chụm cao), trong khi công cụ âm thầm cộng thêm 20 ms chi phí đo vào mỗi lần ghi nhận (độ chính xác thấp). Ngược lại, phép đo nhiễu mạnh có thể dao động rộng dù trung bình gần giá trị thực.
+For example, a latency tool repeatedly reporting around 100 ms (high precision) might silently add 20 ms of instrumentation overhead to every sample (low accuracy). Conversely, noisy measurements can scatter widely even when their mean sits near the true value.
 
-Các nguồn sai số thường gặp:
+Common error sources:
 
-| Nguồn | Biểu hiện | Cách giảm hoặc mô tả |
+| Source | Manifestation | Mitigation or Description |
 | --- | --- | --- |
-| **Sai số hệ thống (bias)** | Công cụ luôn cộng thời gian khởi tạo hoặc bỏ một đoạn xử lý. | Kiểm tra phạm vi đo, hiệu chuẩn và so với công cụ tham chiếu. |
-| **Nhiễu ngẫu nhiên** | Thời gian thay đổi theo lịch CPU, mạng, cache. | Lặp lại, dùng phân phối, ghi điều kiện và khoảng bất định. |
-| **Giới hạn độ phân giải** | Đồng hồ chỉ phân biệt đến một mức thời gian nhất định. | Dùng đồng hồ monotonic phù hợp cho đo khoảng thời gian; không công bố quá nhiều chữ số. |
-| **Sai lệch ghi nhận** | Bỏ mất log, ghi trùng retry hoặc sai múi giờ. | Định danh sự kiện, giám sát dữ liệu thiếu, đồng bộ và đối chiếu. |
-| **Thiên lệch do công cụ đo** | Profiler hoặc tracing làm tăng chi phí chạy. | Đánh giá overhead, tách phép đo chẩn đoán và benchmark. |
-| **Thay đổi môi trường** | Khác phần cứng, tải, phiên bản thư viện hoặc trạng thái cache. | Kiểm soát hoặc ghi rõ biến thay đổi; thử nhiều môi trường nếu cần khái quát. |
+| **Systematic bias** | Tool consistently adds startup overhead or skips a processing step. | Audit measurement boundaries, calibrate, compare against a reference tool. |
+| **Random noise** | Timings fluctuate with CPU scheduling, network jitter, or cache state. | Repeat runs, inspect distributions, document conditions and uncertainty intervals. |
+| **Resolution limits** | Clock distinguishes only down to a minimum tick. | Use appropriate monotonic clocks for durations; avoid reporting excess digits. |
+| **Recording skew** | Dropped logs, duplicate retries, or timezone mismatches. | Attach event IDs, monitor data loss, synchronize and reconcile records. |
+| **Observer effect** | Profilers or tracing add runtime overhead. | Measure overhead; separate diagnostic profiling from clean benchmarks. |
+| **Environment drift** | Differences in hardware, load, library versions, or cache warmth. | Control or log changing variables; test multiple environments to generalize. |
 
-### 3.1. Không báo cáo độ chính xác giả
+### 3.1. Do Not Report False Precision
 
-Nếu thiết bị chỉ đo chính xác đến khoảng 1 ms, con số “123,456789 ms” có thể tạo cảm giác chính xác không có thật. Dù phần mềm định dạng nhiều chữ số, **không chắc những chữ số đó phản ánh độ tin cậy của đo lường**.
+If a device measures accurately only to ~1 ms, displaying "123.456789 ms" creates an illusion of precision that does not exist. Even when software prints extra digits, **those digits do not reflect measurement reliability**.
 
-Phân biệt:
+Distinguish:
 
-- **Độ phân giải:** bước nhỏ nhất công cụ hiển thị hoặc phát hiện.
-- **Độ chính xác:** khoảng cách tới giá trị đúng; cần có chuẩn hoặc cách đánh giá phù hợp.
-- **Độ biến thiên:** mức dao động giữa các lần hoặc các đối tượng.
-- **Độ bất định:** phạm vi hợp lý của giá trị hoặc kết luận theo giả định và phương pháp đã chọn.
+- **Resolution:** smallest increment an instrument displays or detects.
+- **Accuracy:** distance to the true value; requires a reference or proper evaluation.
+- **Variability:** spread across repeated runs or subjects.
+- **Uncertainty:** plausible range for a value or conclusion under chosen assumptions and methods.
 
-Thay vì chỉ viết “trung bình 127,321 ms”, nên nêu số mẫu, cách lấy mẫu, độ phân tán và phạm vi áp dụng. Với phép đo hiệu năng, phân phối latency thường lệch về phía giá trị lớn; **trung vị và các phân vị** có thể hữu ích hơn chỉ một số trung bình.
+Instead of writing merely "mean 127.321 ms," state sample count, sampling method, dispersion, and scope. For performance metrics, latency distributions typically skew heavily toward large values; **medians and percentiles** are often more informative than means alone.
 
-## 4. Hiểu phân phối trước khi tóm tắt
+## 4. Understand Distributions Before Summarizing
 
-Giả sử latency của 8 yêu cầu (ms) là:
+Suppose latency for 8 requests (in ms) is:
 
 ~~~text
 60, 62, 64, 65, 66, 68, 70, 300
 ~~~
 
-Ta có:
+We obtain:
 
-- **Trung bình số học:** 755/8 = 94,375 ms.
-- **Trung vị:** (65 + 66)/2 = 65,5 ms.
-- **Giá trị lớn nhất:** 300 ms.
+- **Arithmetic mean:** 755/8 = 94.375 ms.
+- **Median:** (65 + 66)/2 = 65.5 ms.
+- **Maximum:** 300 ms.
 
-Nếu chỉ công bố trung vị, người đọc có thể không biết một yêu cầu mất 300 ms. Nếu chỉ công bố trung bình, họ cũng không hình dung đúng phần lớn yêu cầu nằm gần 60–70 ms. Hãy chọn **một bộ thống kê phù hợp với mục đích**, không tùy tiện chọn con số làm sản phẩm trông đẹp nhất.
+Reporting only the median hides that one request took 300 ms. Reporting only the mean obscures that most requests cluster around 60–70 ms. Choose **a summary suite matching the purpose**, rather than cherry-picking whichever number flatters the product.
 
-**Phân vị p95** thường được hiểu là một ngưỡng mà khoảng 95% giá trị quan sát không vượt quá theo phương pháp định nghĩa phân vị được chọn. Cách nội suy phân vị của các thư viện có thể khác nhau, đặc biệt khi cỡ mẫu nhỏ; với chỉ 8 mẫu, p95 rất thiếu ổn định và không đủ để phát biểu chắc chắn về đuôi phân phối. Khi báo cáo p95/p99, cần nêu cỡ mẫu và cách tính; để nghiên cứu latency đuôi, phải thu thập dữ liệu đủ đại diện.
+The **95th percentile (p95)** is typically understood as a threshold not exceeded by roughly 95% of observations under a chosen quantile method. Percentile interpolation differs across libraries, especially on small samples; with just 8 samples, p95 is unstable and insufficient for claims about distribution tails. When reporting p95/p99, specify sample size and calculation method; studying tail latency requires adequately representative volume.
 
-### 4.1. Không xóa ngoại lệ tùy tiện
+### 4.1. Never Discard Outliers Arbitrarily
 
-Giá trị 300 ms có thể là:
+The 300 ms value could be:
 
-- Lỗi đo đã được chứng minh, chẳng hạn đồng hồ sai hoặc sự kiện ghi trùng.
-- Một yêu cầu thực sự gặp tắc nghẽn, GC, truy vấn chậm hoặc mạng yếu.
-- Một trường hợp thuộc nhóm người dùng mà benchmark hiện tại đang bỏ sót.
+- A proven measurement fault, such as clock jumps or duplicate log ingestion.
+- A request genuinely hitting contention, GC pauses, slow queries, or weak networks.
+- A case belonging to a user group currently underrepresented in benchmarks.
 
-Chỉ trường hợp đầu có thể có lý do hợp lệ để loại theo **quy tắc chất lượng dữ liệu**, và vẫn nên báo cáo số mẫu bị loại. Hai trường hợp còn lại là thông tin có giá trị về hệ thống. Không nên âm thầm bỏ “outlier” chỉ vì nó làm kết quả xấu đi.
+Only the first case offers a valid reason for exclusion under **predefined data-quality rules**, and excluded counts must still be disclosed. The other two reveal valuable truths about the system. Never silently drop an "outlier" simply because it worsens the chart.
 
-### 4.2. Hình ảnh và biểu đồ cũng phải trung thực
+### 4.2. Charts and Visuals Must Also Be Honest
 
-Biểu đồ có thể khiến dữ liệu chênh lệch ít trông như chênh lệch lớn nếu trục tung bị cắt; ngược lại có thể che khuất thay đổi quan trọng bằng thang quá rộng. Biểu đồ cần ghi rõ đơn vị, trục, thời gian, số mẫu và phương pháp gộp dữ liệu. Với biểu đồ cột biểu diễn độ lớn tuyệt đối, trục gốc 0 thường giúp tránh bóp méo; với biểu đồ thời gian hoặc phân tích sai khác nhỏ, trục rút gọn có thể hữu ích **nếu được ghi rõ và giải thích**.
+Charts can make tiny differences look dramatic via truncated vertical axes, or hide major shifts behind overly wide scales. Always label axes, units, timeframes, sample sizes, and aggregation methods. For bar charts showing absolute magnitudes, zero-based axes help avoid distortion; for time series or inspecting small deltas, truncated axes can be useful **when clearly labeled and explained**.
 
-## 5. Mẫu đo và tính đại diện
+## 5. Samples and Representativeness
 
-**Mẫu** là phần dữ liệu thực sự được quan sát; **quần thể mục tiêu** là tập đối tượng ta muốn kết luận đến. Khó khăn không chỉ là mẫu ít hay nhiều, mà là mẫu có đại diện cho quần thể không.
+A **sample** is the subset actually observed; the **target population** is the group we wish to draw conclusions about. The challenge is not only sample size, but whether the sample represents that population.
 
-Những sai lệch quan trọng:
+Critical biases:
 
-- **Thiên lệch chọn mẫu:** chỉ đo trên người dùng có thiết bị mạnh nhưng khái quát đến tất cả người dùng.
-- **Thiên lệch sống sót (survivorship bias):** chỉ phân tích các phiên học hoàn tất, bỏ qua người dùng rời ứng dụng vì chậm hoặc lỗi.
-- **Thiên lệch không phản hồi:** chỉ người hài lòng trả lời khảo sát; kết quả không đại diện cho toàn bộ người học.
-- **Thiên lệch thời gian:** benchmark lúc ít tải nhưng kết luận cho giờ cao điểm.
-- **Thiên lệch gán nhóm:** bản mới được thử ở người dùng mới, bản cũ dùng ở người dùng lâu năm.
-- **Thiếu dữ liệu có hệ thống:** thiết bị mạng yếu dễ mất sự kiện hơn, khiến dữ liệu ghi nhận trông “nhanh” một cách giả tạo.
+- **Selection bias:** measuring only users with fast devices while generalizing to all users.
+- **Survivorship bias:** analyzing only completed study sessions, ignoring users who quit due to lag or crashes.
+- **Non-response bias:** mostly satisfied learners answer surveys; responses fail to represent the full cohort.
+- **Temporal bias:** benchmarking at off-peak hours while extrapolating to peak traffic.
+- **Assignment skew:** testing the new build on new users while leaving veterans on the old build.
+- **Systematic missingness:** weak-network devices drop telemetry events more often, making recorded logs appear artificially "fast."
 
-**Lặp lại nhiều lần không tự sửa được thiên lệch.** Chạy 1 triệu phép đo trên một máy chủ nhàn rỗi không chứng minh hệ thống sẽ đáp ứng giống vậy khi nhiều người truy cập cùng lúc.
+**Repeating measurements does not fix bias.** Running 1,000,000 trials on an idle server does not prove the system responds identically under concurrent user load.
 
-### 5.1. Số tổng hợp có thể che khuất nhóm khác nhau: nghịch lý Simpson
+### 5.1. Aggregates Can Mask Subgroup Differences: Simpson's Paradox
 
-Giả sử hai cách dạy A và B được thử trên nhóm bài dễ và bài khó:
+Suppose teaching methods A and B are tested across easy and hard lessons:
 
-| Cách dạy | Bài dễ: hoàn thành | Bài khó: hoàn thành | Tổng cộng |
+| Method | Easy Lessons: Completed | Hard Lessons: Completed | Overall Total |
 | --- | --- | --- | --- |
 | A | 81/90 = **90%** | 3/10 = **30%** | 84/100 = **84%** |
 | B | 19/20 = **95%** | 32/80 = **40%** | 51/100 = **51%** |
 
-B có tỷ lệ hoàn thành cao hơn **trong từng nhóm bài dễ và khó**, nhưng tỷ lệ chung lại thấp hơn vì B có nhiều người học nhóm khó hơn. Đây là ví dụ về **nghịch lý Simpson**: xu hướng trong các nhóm có thể khác hoặc đảo chiều khi gộp dữ liệu do cấu trúc phân bố nhóm.
+B has a higher completion rate **within both easy and hard lesson groups**, yet a lower overall rate because B had far more learners in the hard-lesson group. This illustrates **Simpson's paradox**: subgroup trends can differ or reverse upon aggregation due to group composition.
 
-Bảng này **không chứng minh** B tốt hơn về nhân quả vì cách gán nhóm, năng lực người học và những yếu tố khác chưa được kiểm soát. Nó chứng minh rằng **mẫu số và thành phần nhóm** phải được nêu rõ trước khi so sánh một con số tổng hợp.
+This table **does not prove** B is causally superior, because group assignment, learner skill, and other factors are uncontrolled. It proves **denominators and subgroup mix** must be disclosed before comparing aggregate numbers.
 
-Khi tổng hợp dữ liệu, nên kiểm tra các lát cắt liên quan đến mục đích: loại bài, thiết bị, khu vực mạng, nhóm tải, phiên bản phần mềm hoặc điều kiện tiếp cận. Tuy nhiên, tránh tùy tiện chia rất nhiều nhóm rồi chỉ công bố nhóm có kết quả đẹp; điều đó lại tạo vấn đề chọn lọc.
+When aggregating data, inspect purpose-relevant slices: lesson types, devices, network regions, load tiers, software versions, or accessibility settings. Still, avoid slicing into dozens of tiny subgroups only to publish whichever slice looks best; that introduces selective-reporting bias.
 
-## 6. Tương quan không đồng nghĩa quan hệ nhân quả
+## 6. Correlation Does Not Imply Causation
 
-Nếu dữ liệu cho thấy người học xem nhiều video thường có điểm cao hơn, ta có thể nói **hai đại lượng có mối liên hệ trong tập quan sát**. Không thể lập tức kết luận **xem video làm tăng điểm**.
+If data shows learners who watch more videos earn higher scores, we can state **the two variables are associated in the observed dataset**. We cannot immediately conclude **watching videos causes higher scores**.
 
-Các cách giải thích khác gồm:
+Alternative explanations include:
 
-- Người có động lực học tốt hơn vừa xem video nhiều hơn vừa đạt điểm cao hơn.
-- Người đã có nền tảng kiến thức tốt có xu hướng xem video theo cách khác.
-- Nền tảng đề xuất video khác nhau cho nhóm người học khác nhau.
-- Chỉ những người học tích cực được ghi đủ dữ liệu.
+- More motivated learners both watch more videos and score higher.
+- Learners with stronger prior backgrounds engage with videos differently.
+- The platform recommends different videos to different learner cohorts.
+- Telemetry captures complete logs only for active learners.
 
-Những yếu tố ảnh hưởng đồng thời đến biến quan tâm và kết quả gọi là **yếu tố gây nhiễu (confounders)**. Muốn đánh giá tác động của một thay đổi, cần lựa chọn thiết kế phù hợp: thí nghiệm phân nhóm ngẫu nhiên khi có thể và có đạo đức, kiểm soát điều kiện, phân tích các yếu tố gây nhiễu, hoặc phương pháp nhân quả quan sát với giả định rõ ràng.
+Factors influencing both the variable of interest and the outcome are **confounders**. Measuring causal impact requires an appropriate design: randomized experiments when feasible and ethical, controlled conditions, confounder analysis, or observational causal inference with explicit assumptions.
 
 ~~~mermaid
 flowchart LR
-    M["Động lực học tập"] --> V["Số video đã xem"]
-    M --> S["Điểm kiểm tra"]
-    V -. "Có thể có tác động cần kiểm chứng" .-> S
+    M["Learning motivation"] --> V["Videos watched"]
+    M --> S["Test scores"]
+    V -. "Potential effect to verify" .-> S
 ~~~
 
-Mũi tên nét đứt chỉ **giả thuyết cần kiểm chứng**, không khẳng định đã chứng minh. Biểu đồ nhắc ta rằng quan sát V tăng cùng S chưa đủ để tách tác động của V khỏi M.
+The dashed arrow denotes an **unverified hypothesis**, not a proven fact. The graph reminds us that observing V rise alongside S does not separate V's effect from M's.
 
-### 6.1. Phân biệt mô tả, dự đoán và nhân quả
+### 6.1. Distinguishing Descriptive, Predictive, and Causal Questions
 
-| Loại câu hỏi | Ví dụ | Dạng bằng chứng |
+| Question Type | Example | Required Evidence |
 | --- | --- | --- |
-| **Mô tả** | Trong tháng qua, bao nhiêu người hoàn thành bài? | Dữ liệu quan sát đã kiểm tra và định nghĩa chỉ số. |
-| **Dự đoán** | Những người nào có khả năng hoàn thành bài tuần tới? | Mô hình được đánh giá trên dữ liệu tương ứng, có chỉ số sai số. |
-| **Nhân quả** | Thay giao diện có làm tăng tỷ lệ hoàn thành không? | Thí nghiệm hoặc thiết kế nhân quả có giả định và kiểm chứng phù hợp. |
+| **Descriptive** | How many learners completed lessons last month? | Audited observational data and clear metric definitions. |
+| **Predictive** | Which learners are likely to complete next week? | Model evaluated on matching data with error metrics. |
+| **Causal** | Does changing the UI raise completion rates? | Experiment or causal design with valid assumptions and checks. |
 
-Một mô hình có khả năng **dự đoán** tốt không tự cho biết nên **can thiệp** thế nào để thay đổi kết quả. Những đặc trưng dự đoán mạnh có thể không phải nguyên nhân hoặc không thể thay đổi một cách thích hợp.
+A model with strong **predictive** accuracy does not reveal how to **intervene** to change outcomes. Strong predictive features may not be root causes or may not be safely/ethically modifiable.
 
-## 7. Mức độ chắc chắn và khoảng tin cậy
+## 7. Uncertainty and Confidence Intervals
 
-Với một mẫu hữu hạn, kết quả thống kê có **độ không chắc chắn do lấy mẫu**. Khi thay đổi mẫu nhưng giữ cùng quy trình, số đo có thể thay đổi. Để diễn đạt độ bất định, có thể dùng khoảng tin cậy hoặc phương pháp khác tùy mô hình.
+With finite samples, statistical results carry **sampling uncertainty**. Drawing a new sample under the same protocol yields slightly different estimates. Express uncertainty using confidence intervals or other model-appropriate tools.
 
-### 7.1. Ví dụ một thử nghiệm A/B nhỏ
+### 7.1. Small A/B Test Example
 
-Giả sử hai nhóm được gán độc lập vào giao diện A và B, mỗi nhóm có 100 người đủ điều kiện và tất cả đều được theo dõi đúng kỳ hạn.
+Suppose two independent cohorts are assigned to UI A and UI B, 100 eligible learners each, all tracked through the deadline.
 
-- Nhóm A: 51/100 người hoàn thành, tỷ lệ **51%**.
-- Nhóm B: 55/100 người hoàn thành, tỷ lệ **55%**.
-- Chênh lệch B trừ A: **4 điểm phần trăm**.
-- Mức tăng tương đối so với A: \(4/51 \approx 7{,}84\%\).
+- Group A: 51/100 completed, rate **51%**.
+- Group B: 55/100 completed, rate **55%**.
+- Difference (B minus A): **4 percentage points**.
+- Relative lift over A: \(4/51 \approx 7.84\%\).
 
-Có thể phát biểu chắc chắn rằng **trong mẫu quan sát**, B đạt tỷ lệ cao hơn A 4 điểm phần trăm. Nhưng chưa nên kết luận B chắc chắn tốt hơn cho quần thể người dùng.
+We can state confidently that **within the observed sample**, B scored 4 percentage points higher than A. We should not yet conclude B is definitively better for the broader population.
 
-Dưới giả định mẫu độc lập và ước lượng gần đúng chuẩn cho chênh lệch hai tỷ lệ, sai số chuẩn được tính:
+Under independent-sample assumptions and a normal approximation for the difference of two proportions, the standard error is:
 
 \[
 SE \approx \sqrt{\frac{0.51(1-0.51)}{100}+\frac{0.55(1-0.55)}{100}}
 \approx 0.0705.
 \]
 
-Khoảng tin cậy hai phía 95% theo xấp xỉ này cho chênh lệch \(p_B-p_A\) là:
+The approximate two-sided 95% confidence interval for \(p_B-p_A\) is:
 
 \[
 0.04\ \pm\ 1.96\times 0.0705
 \approx [-0.098,\ 0.178].
 \]
 
-Nghĩa là **khoảng ước lượng từ -9,8 đến +17,8 điểm phần trăm**. Khoảng chứa cả giá trị 0 và giá trị âm, cho thấy bằng chứng từ mẫu này **chưa đủ mạnh để kết luận B cải thiện tỷ lệ hoàn thành** theo cách đánh giá vừa nêu. Đây chỉ là phép xấp xỉ minh họa, không thay thế thiết kế phân tích thực nghiệm với quy tắc lấy mẫu, kiểm định và xử lý dữ liệu đúng.
+This represents an **estimated range from -9.8 to +17.8 percentage points**. Because the interval spans 0 and negative values, **this sample alone provides insufficient evidence to conclude B improves completion** under this analysis. This is an illustrative approximation, not a substitute for rigorous experimental design, proper sampling, hypothesis testing, and data checks.
 
-### 7.2. Hiểu đúng câu “khoảng tin cậy 95%”
+### 7.2. Interpreting "95% Confidence Interval" Correctly
 
-Trong cách hiểu tần suất (frequentist), một **quy trình tạo khoảng tin cậy 95%**, khi được lặp lại trên nhiều mẫu theo các giả định, sẽ tạo ra các khoảng chứa tham số quần thể thật khoảng 95% số lần trong dài hạn. Không nên diễn đạt máy móc rằng “sau khi đã tính khoảng này, có xác suất 95% tham số cố định nằm trong chính khoảng đó” nếu đang dùng định nghĩa tần suất. Diễn giải xác suất trực tiếp cho tham số thuộc một khuôn khổ khác, chẳng hạn khoảng hậu nghiệm Bayesian với giả định của mô hình được nêu rõ.
+In frequentist terms, a **95% confidence interval procedure**, repeated across many samples under stated assumptions, produces intervals containing the true fixed population parameter roughly 95% of the time in the long run. Avoid mechanically stating "once calculated, there is a 95% probability the fixed parameter lies inside this specific interval" under a frequentist framework. Assigning direct probability statements to parameters belongs to another framework, such as Bayesian credible intervals with explicitly stated priors and models.
 
-Độ tin cậy của khoảng còn phụ thuộc vào cách lấy mẫu, tính độc lập, mô hình, tính đầy đủ của dữ liệu và việc có chọn phân tích sau khi nhìn kết quả không. **Khoảng hẹp nhưng dựa trên mẫu thiên lệch không trở thành bằng chứng tốt chỉ vì nó hẹp.**
+Interval reliability also hinges on sampling design, independence, model assumptions, data completeness, and whether analysis was chosen post-hoc after peeking at outcomes. **A narrow interval built on a biased sample does not become strong evidence merely by being narrow.**
 
-### 7.3. P-value, ý nghĩa thống kê và ý nghĩa thực tế
+### 7.3. P-values, Statistical Significance, and Practical Significance
 
-- **P-value** trong một kiểm định là xác suất, theo mô hình và giả thuyết không đang xét, quan sát được thống kê kiểm định ít nhất cực đoan như kết quả đã thấy. Nó **không** phải xác suất giả thuyết không đúng.
-- **Ý nghĩa thống kê** là kết quả của một quy tắc kiểm định dưới giả định và ngưỡng đã định. Nó **không** nói kích thước tác động lớn hay đáng triển khai.
-- **Ý nghĩa thực tế** hỏi liệu tác động có đủ lớn, đủ ổn định và đủ lợi ích để thay đổi quyết định, tính đến chi phí, rủi ro và trải nghiệm người dùng.
-- **Thiếu bằng chứng về khác biệt** không đồng nghĩa đã chứng minh hai phương án tương đương. Muốn kết luận tương đương hoặc không thua kém, phải thiết kế phép thử và biên tương đương phù hợp.
+- A **p-value** in a test is the probability, assuming the model and null hypothesis hold, of observing a test statistic at least as extreme as seen. It is **not** the probability that the null hypothesis is false.
+- **Statistical significance** is the outcome of a decision rule under specific assumptions and thresholds. It does **not** prove the effect size is large or worth shipping.
+- **Practical significance** asks whether an effect is large enough, stable enough, and valuable enough to alter decisions after weighing costs, risks, and user experience.
+- **Absence of evidence of difference** does not prove two options are equivalent. Claiming equivalence or non-inferiority requires dedicated test designs and equivalence margins.
 
-Ví dụ, một cải thiện 1 ms có thể có ý nghĩa với một tác vụ chạy hàng tỷ lần mỗi ngày, nhưng ít quan trọng với thao tác người dùng vốn mất vài giây. Ngược lại, giảm 0,1% lỗi có thể rất giá trị nếu hệ thống phục vụ hàng triệu yêu cầu quan trọng.
+For example, a 1 ms speedup matters greatly for a routine running billions of times daily, yet barely registers in a user workflow taking several seconds. Conversely, cutting errors by 0.1% can be huge for critical services handling millions of requests.
 
-### 7.4. Kiểm tra nhiều lần làm tăng nguy cơ nhận nhầm
+### 7.4. Multiple Comparisons Inflate False Discoveries
 
-Nếu nhóm phát triển thử 30 biến thể, liên tục xem kết quả rồi chỉ công bố phép thử có vẻ thành công, khả năng gặp khác biệt do ngẫu nhiên tăng. Những thực hành cần tránh gồm:
+If a team tests 30 variants, peeks continuously, and publishes only the apparent winner, chance fluctuations look like real wins. Practices to avoid:
 
-- Chọn ngưỡng hoặc mốc dừng sau khi xem kết quả mà vẫn báo như đã chọn trước.
-- Thử nhiều chỉ số, nhiều phân nhóm rồi chỉ đưa ra chỉ số đẹp.
-- Chỉ công bố lần benchmark nhanh nhất.
-- Đổi cách tính hoặc loại các bản ghi bất lợi mà không nói rõ.
+- Picking thresholds or stopping rules after seeing results while reporting them as pre-planned.
+- Testing many metrics and slices, then highlighting only flattering ones.
+- Publishing only the fastest benchmark run.
+- Changing formulas or dropping unfavorable rows without disclosure.
 
-Nên xác định trước **chỉ số chính, giả thuyết, cỡ mẫu hoặc quy tắc dừng, quy tắc loại dữ liệu và phân tích dự kiến**. Nếu phát hiện mới xuất hiện khi khám phá dữ liệu, hãy gọi đó là **phân tích thăm dò** và kiểm chứng lại với dữ liệu độc lập khi cần.
+Pre-specify the **primary metric, hypothesis, sample size or stopping rule, exclusion criteria, and planned analyses**. When new findings surface during exploration, label them **exploratory analysis** and verify on independent data where needed.
 
-## 8. Đọc đúng các chỉ số đánh giá mô hình
+## 8. Reading Model Evaluation Metrics Properly
 
-Một mô hình phân loại có thể công bố “accuracy 98%” nhưng vẫn đưa ra nhiều cảnh báo sai hoặc bỏ lọt trường hợp quan trọng. Ta cần biết phân bố nhãn và loại sai sót nào có hậu quả lớn hơn.
+A classifier may advertise "98% accuracy" while still issuing many false alarms or missing critical cases. We must inspect class distributions and which error type carries heavier consequences.
 
-Giả sử trong 1.000 yêu cầu, có 50 yêu cầu thật sự cần xem xét thêm và 950 yêu cầu bình thường. Mô hình có kết quả:
+Suppose out of 1,000 requests, 50 genuinely require review and 950 are normal. A model produces:
 
-| | Thực sự cần xem xét | Thực sự bình thường |
+| | Actually Needs Review | Actually Normal |
 | --- | ---: | ---: |
-| **Mô hình cảnh báo** | TP = 45 | FP = 15 |
-| **Mô hình không cảnh báo** | FN = 5 | TN = 935 |
+| **Model alerts** | TP = 45 | FP = 15 |
+| **Model stays silent** | FN = 5 | TN = 935 |
 
-Khi đó:
+Then:
 
 \[
 \text{Accuracy}=\frac{TP+TN}{TP+FP+FN+TN}=\frac{980}{1000}=98\%.
@@ -282,34 +282,34 @@ Khi đó:
 \text{Recall}=\frac{TP}{TP+FN}=\frac{45}{50}=90\%.
 \]
 
-**Diễn giải:** mô hình đúng 98% trên tập kiểm thử, nhưng **một phần tư cảnh báo là sai** (15/60), và **bỏ sót 10% trường hợp thật sự cần xem xét** (5/50). Con số nào quan trọng hơn phụ thuộc mục đích và chi phí của FP/FN. Trong hệ thống xử lý người dùng, sai cảnh báo còn có thể dẫn đến phiền hà hoặc đối xử không công bằng.
+**Interpretation:** the model is 98% accurate on the test set, yet **a quarter of its alerts are false** (15/60) and it **misses 10% of cases genuinely needing review** (5/50). Which error matters more depends on purpose and FP/FN costs. In user-facing systems, false alerts can cause friction or unfair treatment.
 
-Một bộ phân loại luôn dự đoán “bình thường” trong cùng tập này sẽ đạt **accuracy 95%** nhưng **recall bằng 0%** cho lớp cần xem xét. Vì vậy, chỉ số accuracy riêng lẻ không mô tả đầy đủ chất lượng.
+A trivial classifier predicting "normal" on every case in this same dataset achieves **95% accuracy** yet **0% recall** for the review class. Thus, standalone accuracy fails to capture model quality.
 
-Cần kiểm tra thêm dữ liệu huấn luyện và kiểm thử có tách biệt đúng không, tập kiểm thử có đại diện không, thay đổi tỷ lệ lớp sẽ ảnh hưởng precision ra sao, ngưỡng dự đoán được chọn thế nào, và sai lệch có tập trung vào nhóm người dùng cụ thể không.
+Also verify clean train/test separation, test-set representativeness, how shifting class prevalence alters precision, how thresholds were chosen, and whether errors concentrate in specific user groups.
 
-## 9. Benchmark thuật toán và hệ thống một cách trung thực
+## 9. Benchmarking Algorithms and Systems Honestly
 
-Benchmark là thí nghiệm có quy tắc để so sánh hiệu năng. Cần tách **mức tăng độ phức tạp tiệm cận**, **thời gian thực thi thực nghiệm**, **mức dùng tài nguyên** và **chất lượng kết quả**.
+A benchmark is a structured experiment comparing performance. Separate **asymptotic complexity growth**, **empirical execution time**, **resource consumption**, and **output quality**.
 
-### 9.1. Đo theo một quy trình có thể lặp lại
+### 9.1. Measuring via a Repeatable Protocol
 
-1. **Xác định câu hỏi.** Ví dụ: một tối ưu truy vấn có làm giảm thời gian phản hồi trên bộ dữ liệu thực tế hay không?
-2. **Chọn thước đo.** Latency phía client hoặc server, p50/p95, throughput, lỗi, bộ nhớ, CPU; chỉ số nào là chính?
-3. **Xác định workload.** Kích thước dữ liệu, phân bố khóa, tỷ lệ đọc/ghi, số người dùng đồng thời và tỷ lệ cache hit.
-4. **Ghi điều kiện.** CPU, RAM, hệ điều hành, database, cấu hình, phiên bản mã, kết nối mạng, lịch chạy.
-5. **Kiểm soát biến.** Chạy so sánh dưới tải tương đương, xử lý warm-up và cache theo quy tắc công bố; nếu có thể, đảo thứ tự chạy để giảm ảnh hưởng thời gian.
-6. **Lặp lại hợp lý.** Thu đủ lần và đủ thời điểm để thấy biến thiên; không chọn lần nhanh nhất.
-7. **Phân tích kết quả.** Đưa phân phối, kích thước tác động, chi phí tài nguyên và mức không chắc chắn, kiểm tra lỗi.
-8. **Ghi nhận ngoại lệ.** Mọi lần bị loại, lỗi công cụ, timeout, thay đổi môi trường và hạn chế cần được ghi rõ.
+1. **Define the question.** Example: does a query optimization cut latency on realistic datasets?
+2. **Select metrics.** Client or server latency, p50/p95, throughput, errors, memory, CPU; which is primary?
+3. **Specify workload.** Data volume, key distribution, read/write ratio, concurrency, and cache hit rate.
+4. **Log conditions.** CPU, RAM, OS, database, config, code commit, network, schedule.
+5. **Control variables.** Run comparisons under matched load, handle warm-up and caches per declared rules; alternate run order where feasible to reduce drift.
+6. **Repeat adequately.** Collect enough iterations across windows to capture variance; never pick just the fastest run.
+7. **Analyze results.** Report distributions, effect sizes, resource costs, uncertainty, and error checks.
+8. **Document anomalies.** Disclose any dropped runs, tooling faults, timeouts, environment shifts, and caveats.
 
-Ví dụ, tối ưu thuật toán từ O(n²) xuống O(n log n) thường hứa hẹn giảm tốc độ tăng chi phí với n đủ lớn, nhưng benchmark phải xác định phạm vi n, cấu trúc dữ liệu, hằng số và bộ nhớ. Một bảng kết quả trên n = 10 không đủ để xác nhận hành vi với n = 10⁶.
+For example, optimizing from O(n²) to O(n log n) promises slower growth for sufficiently large n, yet benchmarks must specify n ranges, data structures, constants, and memory. Results on n = 10 do not validate behavior at n = 10⁶.
 
-### 9.2. Ví dụ đo hai phiên bản API
+### 9.2. Example Measuring Two API Versions
 
-Giả sử nhóm kỹ thuật ghi thời gian phản hồi (ms) của 8 yêu cầu với bản cũ và bản mới:
+Suppose engineers record latency (ms) across 8 calls for old vs. new builds:
 
-| Lần đo | Cũ (ms) | Mới (ms) |
+| Run | Old (ms) | New (ms) |
 | ---: | ---: | ---: |
 | 1 | 180 | 120 |
 | 2 | 170 | 115 |
@@ -320,7 +320,7 @@ Giả sử nhóm kỹ thuật ghi thời gian phản hồi (ms) của 8 yêu c�
 | 7 | 175 | 115 |
 | 8 | 185 | 125 |
 
-Trung vị bản cũ là **170 ms**; bản mới là **120 ms**. Mức giảm trung vị quan sát là **50 ms**, tương đương khoảng **29,4%** so với bản cũ. Có thể tính lại bằng Python:
+The old median is **170 ms**; the new median is **120 ms**. Observed median reduction is **50 ms**, or roughly **29.4%** relative to the old version. Verified in Python:
 
 ~~~python
 from statistics import median
@@ -332,187 +332,187 @@ old_median = median(old_ms)
 new_median = median(new_ms)
 relative_reduction = (old_median - new_median) / old_median * 100
 
-print(f"Cu: {old_median:.1f} ms")
-print(f"Moi: {new_median:.1f} ms")
-print(f"Giam: {old_median - new_median:.1f} ms")
-print(f"Giam tuong doi: {relative_reduction:.1f}%")
+print(f"Old: {old_median:.1f} ms")
+print(f"New: {new_median:.1f} ms")
+print(f"Reduction: {old_median - new_median:.1f} ms")
+print(f"Relative reduction: {relative_reduction:.1f}%")
 ~~~
 
-Đây là **bộ dữ liệu minh họa**, không phải kết quả benchmark thực tế. Tám lần đo chưa đủ để kết luận bản mới sẽ nhanh hơn 29,4% trên mọi điều kiện. Chưa biết tải đồng thời, warm-up, cache, kết nối, kích thước đáp ứng, tỷ lệ lỗi và số lần chạy lặp giữa các đợt thử. Cũng không nên lấy mức giảm của hai **trung vị** làm “mức giảm ở từng request”; đó là hai khái niệm khác nhau.
+This is an **illustrative dataset**, not a real benchmark. Eight calls cannot prove the new build runs 29.4% faster everywhere. Concurrency, warm-up, cache state, networking, payload size, error rates, and inter-run variance remain unknown. Nor should a drop between two **medians** be misread as "every individual request sped up by 29.4%"; those are distinct concepts.
 
-**Cách viết phù hợp:** “Trong tám yêu cầu minh họa, trung vị latency giảm từ 170 ms xuống 120 ms (khoảng 29,4%). Cần đo trên workload đại diện, nhiều lần và kiểm tra p95, lỗi, CPU, bộ nhớ trước khi khái quát.”
+**Appropriate phrasing:** "Across eight illustrative calls, median latency dropped from 170 ms to 120 ms (~29.4%). Further testing on representative workloads across multiple runs is needed to evaluate p95, errors, CPU, and memory before generalizing."
 
-**Cách viết vượt bằng chứng:** “Tối ưu bảo đảm mọi người dùng có tốc độ nhanh hơn 29,4%.”
+**Overstated claim:** "The optimization guarantees 29.4% faster speed for every user."
 
-### 9.3. Throughput và latency không thay thế nhau
+### 9.3. Throughput and Latency Are Not Interchangeable
 
-- **Latency:** thời gian một yêu cầu trải qua.
-- **Throughput:** lượng công việc hoàn tất trong một đơn vị thời gian, ví dụ request/giây.
-- **Concurrency:** số công việc cùng đang xử lý hoặc đang chờ trong hệ thống.
-- **Tỷ lệ lỗi/timeout:** phần tác vụ không hoàn tất theo điều kiện định nghĩa.
+- **Latency:** duration experienced by a single request.
+- **Throughput:** work completed per unit time, e.g., requests/second.
+- **Concurrency:** number of tasks actively executing or queued in the system.
+- **Error/timeout rate:** share of tasks failing completion criteria.
 
-Một phiên bản có throughput cao hơn vẫn có thể khiến nhiều người dùng chờ lâu hơn nếu hàng đợi kéo dài. Khi hệ thống tiệm cận giới hạn tài nguyên, p95/p99 có thể tăng mạnh dù thời gian trung bình chưa thay đổi nhiều. Vì vậy, kết luận hiệu năng phải nêu **mục tiêu, tải và ràng buộc**, không chỉ tuyên bố “nhanh hơn”.
+Higher throughput can still leave individual users waiting longer if queues grow. Near resource saturation, p95/p99 latency can spike sharply even before average times budge. Performance claims must specify **target, load, and constraints**, not merely "faster."
 
-## 10. Truy nguyên bằng chứng và khả năng tái kiểm tra
+## 10. Evidence Traceability and Re-verifiability
 
-Dữ liệu và phép tính nên có **nguồn gốc** để người khác có thể kiểm tra lại kết luận. Đây là một phần của trách nhiệm nghề nghiệp, đặc biệt khi báo cáo được dùng để quyết định triển khai, đánh giá nhân sự, phân loại người dùng hoặc ưu tiên nguồn lực.
+Data and calculations should carry **provenance** so others can audit conclusions. This is central to professional responsibility, especially when reports guide rollouts, staff reviews, user classification, or resource allocation.
 
-Một hồ sơ đo lường nên chứa:
+A measurement record should contain:
 
-| Thành phần | Nội dung cần ghi |
+| Component | Details to Record |
 | --- | --- |
-| Câu hỏi và giả thuyết | Điều muốn kiểm tra; kết quả thế nào được coi là cải thiện. |
-| Đối tượng và cách lấy mẫu | Ai/cái gì được đo; thời gian; phạm vi; phân bổ nhóm; dữ liệu bị thiếu. |
-| Định nghĩa chỉ số | Tử số, mẫu số, đơn vị, cách tính, cửa sổ và điều kiện loại trừ. |
-| Phiên bản | Commit, cấu hình, dữ liệu, schema, công cụ, môi trường liên quan. |
-| Bản ghi gốc hoặc tham chiếu | Dữ liệu đủ để xác minh trong giới hạn quyền riêng tư và lưu giữ. |
-| Cách xử lý | Làm sạch, gộp nhóm, chuẩn hóa, xử lý timeout, dữ liệu trùng và ngoại lệ. |
-| Kết quả | Số mẫu, thống kê, chênh lệch, phân phối, khoảng bất định khi phù hợp. |
-| Hạn chế | Những điều không đo được, thiên lệch chưa giải quyết, độ bao phủ. |
-| Kết luận và quyết định | Chính xác bằng chứng hỗ trợ điều gì, ai phê duyệt và sẽ kiểm chứng ra sao. |
+| Question and hypothesis | What is tested; what constitutes an improvement. |
+| Subjects and sampling | Who/what was measured; time window; scope; group mix; missing data. |
+| Metric definition | Numerator, denominator, units, formulas, windows, exclusion rules. |
+| Versions | Commit, config, datasets, schema, tools, and environment involved. |
+| Raw records or references | Data sufficient for verification within privacy and retention bounds. |
+| Processing steps | Cleaning, grouping, normalization, timeouts, duplicates, outliers. |
+| Results | Sample counts, statistics, deltas, distributions, uncertainty bounds as appropriate. |
+| Limitations | Unmeasured aspects, unresolved biases, coverage gaps. |
+| Conclusion and decision | Precisely what evidence supports, who approved, and how it will be re-verified. |
 
-Một bản tóm tắt dạng máy đọc được có thể như sau:
+A machine-readable summary might look like:
 
 ~~~yaml
 experiment_id: lesson-cache-benchmark
-goal: So sánh latency API đọc tiến độ sau thay đổi cache
+goal: Compare progress-read API latency after cache change
 primary_metric: median_client_latency_ms
 sample_size_per_variant: 8
-scope: Workload minh họa, không phải dữ liệu sản xuất
+scope: Illustrative workload, not production data
 old_median_ms: 170
 new_median_ms: 120
 observed_relative_reduction_percent: 29.4
-uncertainty: Chưa ước lượng khoảng tin cậy; mẫu nhỏ
+uncertainty: Confidence interval not estimated; small sample
 limitations:
-  - Chưa đo p95 có độ tin cậy đủ
-  - Chưa đánh giá tải đồng thời và lỗi
-  - Chưa kiểm tra nhiều môi trường mạng
-claim: Trung vị thấp hơn trong 8 phép đo minh họa
+  - p95 not reliably measured yet
+  - Concurrency and error rates untested
+  - Not tested across varied network environments
+claim: Lower median observed across 8 illustrative runs
 ~~~
 
-Bản tóm tắt trên **không đủ** để tái lập một benchmark thực tế vì chưa chứa cấu hình và dữ liệu nguồn; nó minh họa cách viết kết luận có giới hạn, không che việc chưa kiểm chứng.
+This summary alone **is insufficient** to reproduce a real benchmark because it lacks full config and raw data; it illustrates writing bounded claims without hiding unverified gaps.
 
-### 10.1. Giữ bằng chứng không đồng nghĩa giữ mọi dữ liệu cá nhân
+### 10.1. Preserving Evidence Does Not Mean Retaining All Personal Data
 
-Khi cần số liệu người học, nhóm kỹ thuật phải cân bằng việc truy nguyên với quyền riêng tư:
+When learner data is needed, teams must balance traceability against privacy:
 
-- Chỉ lấy trường dữ liệu cần cho mục đích đo; ưu tiên tập hợp hoặc giảm định danh khi phù hợp.
-- Phân quyền truy cập, đặt thời hạn lưu và bảo vệ tập dữ liệu phân tích.
-- Không tự động đưa email, token, bài làm đầy đủ hoặc lịch sử thao tác nhạy cảm vào báo cáo.
-- Bảo vệ bí mật hệ thống khi chia sẻ benchmark, đồng thời công khai đủ **phương pháp và điều kiện** để người khác đánh giá.
-- Nếu phân tích nhóm nhỏ, cân nhắc nguy cơ suy ra thông tin của từng người từ thống kê tổng hợp.
+- Extract only fields needed for measurement; prefer aggregation or de-identification where feasible.
+- Restrict access, enforce retention periods, and secure analytical datasets.
+- Never drop emails, tokens, full submissions, or sensitive action histories directly into reports.
+- Protect system secrets when sharing benchmarks while disclosing enough **methodology and conditions** for independent review.
+- When slicing small groups, guard against inferring individual identities from aggregate statistics.
 
-Việc lưu toàn bộ log vô thời hạn “cho minh bạch” có thể tạo rủi ro lớn hơn lợi ích. Hồ sơ chứng minh có thể dùng tham chiếu, phiên bản, thống kê và dữ liệu có thời hạn, tùy mức rủi ro và yêu cầu pháp lý áp dụng.
+Keeping all logs indefinitely "for transparency" can create greater risk than benefit. Evidence archives can rely on references, versions, aggregates, and time-bounded datasets matched to risk and legal duties.
 
-## 11. Những biểu hiện thiếu trung thực trong báo cáo kỹ thuật
+## 11. Forms of Dishonesty in Technical Reporting
 
-| Cách làm | Vì sao có vấn đề | Cách trình bày có trách nhiệm |
+| Practice | Why Problematic | Responsible Presentation |
 | --- | --- | --- |
-| Chỉ chọn lần benchmark nhanh nhất | Loại bỏ biến thiên và che trường hợp chậm | Công bố quy tắc đo, số lần, phân phối và số liệu đầy đủ phù hợp. |
-| Bỏ timeout khi tính tỷ lệ thành công mà không nói | Làm mẫu số nhỏ hơn, tăng tỷ lệ biểu kiến | Định nghĩa rõ mẫu số và báo cáo timeout riêng. |
-| Viết “A gây ra B” từ dữ liệu tương quan | Có thể tồn tại biến gây nhiễu hoặc chiều tác động ngược | Viết “A liên quan đến B trong dữ liệu quan sát”; đề xuất cách thử nhân quả. |
-| Chọn p-value thấp nhất trong nhiều phép thử | Tăng nguy cơ phát hiện giả | Nêu số phép thử, quy tắc đã định và cách xử lý so sánh nhiều lần. |
-| Nói “không có khác biệt” khi kiểm định không có ý nghĩa | Không phát hiện khác biệt không phải chứng minh bằng nhau | Báo kích thước tác động, khoảng bất định, lực kiểm định và giới hạn. |
-| Công bố accuracy mà giấu các lớp hiếm | Có thể che số lượng FN/FP có hậu quả lớn | Báo confusion matrix, precision, recall và phân bố dữ liệu. |
-| Dùng biểu đồ thiếu trục, đơn vị hoặc mẫu số | Dễ gây hiểu sai quy mô thay đổi | Ghi rõ trục, đơn vị, thời gian, kích thước mẫu và cách gộp. |
-| Xem cỡ mẫu lớn là bảo đảm đúng | Mẫu lớn vẫn có thể bị thiên lệch hệ thống | Đánh giá cách chọn mẫu và độ bao phủ, ngoài cỡ mẫu. |
-| Nêu kết quả tổng thể mà bỏ phân nhóm trọng yếu | Che ảnh hưởng khác nhau giữa nhóm hoặc cấu trúc nhóm | Kiểm tra và báo các phân nhóm có lý do rõ ràng. |
-| Phát biểu chắc chắn dù giả định chưa kiểm tra | Người ra quyết định không thấy rủi ro | Ghi giả định, trường hợp ngoại lệ, mức tin cậy và kế hoạch xác nhận. |
+| Reporting only the fastest benchmark run | Hides variance and masks slow paths | Disclose measurement rules, run counts, distributions, and full stats. |
+| Dropping timeouts silently from success rates | Shrinks denominator, inflating apparent success | Define denominator explicitly and report timeouts separately. |
+| Claiming "A causes B" from correlation | Confounders or reverse causation may exist | State "A correlates with B in observed data"; propose causal tests. |
+| Cherry-picking the lowest p-value across tests | Inflates false-positive rate | Disclose test count, pre-planned rules, and multiple-testing adjustments. |
+| Claiming "no difference" on a non-significant test | Failing to detect a difference is not proof of equality | Report effect size, uncertainty interval, statistical power, and limits. |
+| Highlighting accuracy while hiding rare classes | Masks high-impact FN/FP counts | Report confusion matrix, precision, recall, and class balance. |
+| Omitting axes, units, or denominators on charts | Distorts perceived magnitude of change | Label axes, units, timeframes, sample sizes, and aggregation rules. |
+| Treating large sample size as proof of accuracy | Large samples can still suffer systematic bias | Audit sampling method and coverage alongside sample size. |
+| Reporting totals while omitting key subgroups | Conceals subgroup disparities or Simpson's paradox | Inspect and report well-justified subgroup breakdowns. |
+| Stating certainty despite untested assumptions | Hides risks from decision-makers | State assumptions, edge cases, confidence levels, and verification plans. |
 
-**Trung thực với số đo** không đòi hỏi lúc nào cũng có bằng chứng hoàn hảo. Nó đòi hỏi **nói đúng thứ đã biết, chỉ rõ điều chưa biết và không che giấu kết quả bất lợi**.
+**Honesty with measurements** does not require perfect evidence every time. It requires **stating accurately what is known, flagging what remains unknown, and never hiding adverse findings**.
 
-## 12. Cách diễn đạt kết luận theo mức bằng chứng
+## 12. Calibrating Conclusions to Evidence Strength
 
-Người viết báo cáo nên phân biệt các câu sau:
+Report writers should distinguish these statements:
 
-- **Mô tả chắc chắn trong dữ liệu đã thu:** “Trong 1.000 yêu cầu ghi nhận từ ngày X đến Y, 20 yêu cầu bị timeout theo tiêu chí Z.”
-- **So sánh có giới hạn:** “Ở workload thử nghiệm này, trung vị latency của bản mới thấp hơn bản cũ; chưa đánh giá dưới tải cao.”
-- **Ước lượng có độ bất định:** “Chênh lệch tỷ lệ hoàn thành ước lượng là 4 điểm phần trăm; khoảng tin cậy xấp xỉ 95% từ -9,8 đến +17,8 điểm phần trăm theo giả định đã nêu.”
-- **Giả thuyết cần kiểm chứng:** “Cải thiện cache có thể giải thích phần latency giảm; cần đo cache hit, tải và các thay đổi đồng thời.”
-- **Kết luận nhân quả có điều kiện:** “Trong thí nghiệm phân nhóm ngẫu nhiên được thực hiện và phân tích theo kế hoạch, việc bật tính năng X làm thay đổi chỉ số Y trong phạm vi người tham gia và điều kiện thử.” Chỉ dùng khi phương pháp thật sự hỗ trợ tuyên bố đó.
+- **Factual description of collected data:** "Across 1,000 logged requests from date X to Y, 20 timed out under criterion Z."
+- **Bounded comparison:** "On this test workload, the new build's median latency was lower than the old build's; high-load behavior remains untested."
+- **Estimate with uncertainty:** "Estimated completion-rate difference is 4 percentage points; approximate 95% confidence interval is -9.8 to +17.8 percentage points under stated assumptions."
+- **Hypothesis requiring verification:** "Cache improvements may explain part of the latency drop; cache hits, load, and concurrent changes must be measured."
+- **Conditional causal conclusion:** "In the randomized experiment executed and analyzed per plan, enabling feature X changed metric Y within the participating cohort and test conditions." Use only when methodology genuinely supports the claim.
 
-Một kết luận dễ kiểm chứng thường có cấu trúc:
+A verifiable conclusion often follows this template:
 
-> **Trong [đối tượng, thời gian và môi trường], bằng [thước đo và phương pháp], quan sát được [kết quả và mức biến thiên]; điều này hỗ trợ [kết luận giới hạn], nhưng chưa trả lời [điều chưa biết hoặc giả định].**
+> **Across [subjects, timeframe, and environment], using [metrics and methods], we observed [outcomes and variance]; this supports [bounded conclusion], while leaving [unknowns or assumptions] open.**
 
-Không cần nhồi mọi thông tin kỹ thuật vào một câu cho người dùng cuối; có thể có bản tóm tắt và phụ lục phương pháp. Điều cốt lõi là **bản tóm tắt không mâu thuẫn với bằng chứng chi tiết**.
+Do not cram every technical detail into one sentence for end users; pair executive summaries with methodological appendices. Crucially, **summaries must never contradict detailed evidence**.
 
-## 13. Tình huống thực hành: đề xuất triển khai bộ nhớ đệm mới
+## 13. Practice Scenario: Proposing a New Cache Rollout
 
-Một đội phát triển nền tảng học khoa học máy tính đã tối ưu truy vấn lấy tiến độ. Báo cáo đầu tiên ghi:
+An engineering team optimizing progress-read queries writes an initial summary:
 
-> “Bản mới nhanh hơn 30%, tăng trải nghiệm học tập và có thể triển khai ngay.”
+> "The new version is 30% faster, improves learning experience, and is ready to ship immediately."
 
-Dữ liệu kèm theo chỉ gồm tám phép đo trong mục 9.2. Hãy kiểm tra tuyên bố này.
+Supporting data consists solely of the eight measurements in Section 9.2. Let us audit this claim.
 
-### 13.1. Đánh giá từng phần của kết luận
+### 13.1. Evaluating Each Part of the Claim
 
-**“Nhanh hơn 30%”**: cần sửa. Dữ liệu cho thấy trung vị tám phép đo giảm khoảng 29,4%; chưa có bằng chứng hệ thống nhanh hơn cùng tỷ lệ đối với mọi người dùng hoặc mọi phân vị latency.
+**"30% faster"**: needs revision. Data shows the median of eight runs fell ~29.4%; there is no evidence of uniform speedup across all users or latency percentiles.
 
-**“Tăng trải nghiệm học tập”**: chưa được đo trực tiếp. Có thể là giả thuyết hợp lý, nhưng trải nghiệm còn liên quan đến độ ổn định, lỗi, khả năng sử dụng, thời gian hiển thị và chất lượng chức năng.
+**"Improves learning experience"**: unmeasured directly. While plausible, experience also hinges on stability, error rates, usability, rendering speed, and feature quality.
 
-**“Có thể triển khai ngay”**: là một **quyết định** cần thêm tiêu chí. Chưa biết thay đổi cache có làm trả dữ liệu cũ, sai quyền truy cập, tăng mức dùng bộ nhớ, tăng lỗi hoặc làm xấu p95 khi có nhiều người dùng hay không.
+**"Ready to ship immediately"**: is a **decision** needing broader criteria. We do not yet know whether cache changes serve stale data, break access permissions, bloat memory, raise errors, or degrade p95 under concurrent traffic.
 
-### 13.2. Báo cáo đã chỉnh sửa
+### 13.2. Revised Report
 
-> “Trong bộ dữ liệu đo thử gồm tám yêu cầu cho mỗi phiên bản, trung vị thời gian phản hồi giảm từ 170 ms xuống 120 ms, tương đương khoảng 29,4%. Đây là dấu hiệu ban đầu cho thấy tối ưu có triển vọng trong điều kiện thử này. Chưa đánh giá đầy đủ độ biến thiên, tỷ lệ lỗi, p95, tính đúng của dữ liệu cache và hiệu năng ở tải đại diện. Trước quyết định triển khai diện rộng, cần benchmark bổ sung và kiểm tra chức năng, phân quyền, độ nhất quán dữ liệu.”
+> "Across an illustrative test set of eight requests per version, median response time dropped from 170 ms to 120 ms (~29.4%). This offers an encouraging initial signal under these test conditions. Variance, error rates, p95 latency, cache data freshness, and performance under representative load remain unverified. Before broad rollout, further benchmarking alongside functional, authorization, and data-consistency testing is required."
 
-### 13.3. Một kế hoạch kiểm chứng hợp lý
+### 13.3. A Reasonable Verification Plan
 
-1. Chốt định nghĩa latency, lỗi, timeout, workload, chỉ số chính và mức thay đổi có ý nghĩa thực tế.
-2. Kiểm thử tính đúng của tiến độ đọc từ cache sau cập nhật và thu hồi quyền, ngoài phép đo tốc độ.
-3. Chuẩn bị tập dữ liệu và tải đại diện cho thiết bị, kích thước lớp học, giờ cao điểm.
-4. Đo bản cũ và bản mới trong điều kiện so sánh được; ghi số lần chạy, cấu hình, warm-up, thứ tự chạy và ngoại lệ.
-5. Phân tích phân phối và khoảng bất định phù hợp; đưa cả tỷ lệ lỗi, p95 và tài nguyên.
-6. Triển khai theo phạm vi có kiểm soát nếu điều kiện chấp nhận đạt, theo dõi phản hồi thực tế và có phương án quay lui khi cần.
+1. Lock down definitions of latency, errors, timeouts, workload, primary metrics, and practical-significance thresholds.
+2. Test correctness of cached progress reads after updates and permission revocations, beyond raw speed.
+3. Build datasets and load profiles representing real devices, class sizes, and peak hours.
+4. Benchmark old vs. new builds under comparable conditions; record iterations, configs, warm-up, run order, and anomalies.
+5. Analyze full distributions and uncertainty intervals; report error rates, p95, and resource usage.
+6. Roll out incrementally under monitoring if acceptance criteria pass, watching real feedback with rollback plans ready.
 
-Kết quả mong đợi là **một báo cáo làm rõ điều đã kiểm chứng để người chịu trách nhiệm có thể ra quyết định**, không phải bằng mọi giá tạo ra câu chuyện lạc quan.
+The intended deliverable is **a report clarifying what has been verified so owners can make sound decisions**, rather than manufacturing an optimistic story at all costs.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Câu 1.** Một benchmark chạy 1.000.000 lần trên cùng một máy khi không có tải và luôn cho thời gian thấp. Có thể khẳng định API nhanh với mọi người dùng không?
+**Question 1.** A benchmark runs 1,000,000 times on a single idle machine and consistently reports low latency. Can we assert the API is fast for every user?
 
-**Gợi ý đáp án:** Không. Số lần đo lớn có thể giảm một phần nhiễu ngẫu nhiên ở môi trường đó, nhưng không giải quyết tính đại diện của thiết bị, mạng, tải hay dữ liệu thực tế. Cần định nghĩa quần thể mục tiêu và điều kiện đo.
+**Suggested answer:** No. High repetition reduces random noise in that single environment, yet does not address representativeness of devices, networks, load, or real data. Target populations and measurement conditions must be defined.
 
-**Câu 2.** Tỷ lệ lỗi tháng trước là 2%, tháng này là 1%. Mức giảm là bao nhiêu?
+**Question 2.** Error rate was 2% last month and 1% this month. How much did it drop?
 
-**Gợi ý đáp án:** Giảm **1 điểm phần trăm**; giảm tương đối **50%** so với mốc 2%. Cần kiểm tra mẫu số, tổng số request, loại lỗi và khác biệt về lưu lượng trước khi kết luận về nguyên nhân.
+**Suggested answer:** Down **1 percentage point**; a **50% relative reduction** compared to the 2% baseline. Inspect denominators, total request counts, error types, and traffic differences before attributing causes.
 
-**Câu 3.** Một mô hình đạt accuracy 98% nhưng precision 75% với lớp cần cảnh báo. Có mâu thuẫn không?
+**Question 3.** A model achieves 98% accuracy yet 75% precision on its alert class. Is there a contradiction?
 
-**Gợi ý đáp án:** Không. Accuracy xét toàn bộ dự đoán; precision xét trong các dự đoán được cảnh báo có bao nhiêu cảnh báo đúng. Khi lớp cần cảnh báo hiếm, hai chỉ số có thể khác nhau lớn.
+**Suggested answer:** No. Accuracy spans all predictions; precision measures how many issued alerts are genuinely positive. When the alert class is rare, the two metrics can diverge sharply.
 
-**Câu 4.** Khoảng tin cậy cho chênh lệch B trừ A là từ -9,8 đến +17,8 điểm phần trăm. Có chứng minh B tốt hơn A không?
+**Question 4.** A confidence interval for B minus A spans -9.8 to +17.8 percentage points. Does this prove B outperforms A?
 
-**Gợi ý đáp án:** Chưa. Khoảng bao gồm mức giảm, không thay đổi và mức tăng. Kết luận còn tùy cách thiết kế, giả định và phương pháp tính; không được phát biểu “B chắc chắn tốt hơn”.
+**Suggested answer:** Not yet. The interval spans decreases, zero change, and increases. Conclusions also depend on design, assumptions, and computation methods; one cannot state "B is definitely better."
 
-**Câu 5.** Thử 20 cách tính, chọn một cách cho kết quả đẹp nhất rồi chỉ báo cáo cách đó có gì sai?
+**Question 5.** What is wrong with trying 20 calculation variants, picking the prettiest result, and reporting only that one?
 
-**Gợi ý đáp án:** Đây là chọn lọc sau khi xem dữ liệu, có thể tăng nguy cơ nhận nhầm biến thiên ngẫu nhiên thành hiệu quả. Nên công khai quá trình khám phá, quy tắc chọn và kiểm chứng lại trên dữ liệu độc lập hoặc dùng phương pháp phù hợp cho nhiều phép so sánh.
+**Suggested answer:** Post-hoc cherry-picking inflates the risk of mistaking random noise for real effects. Disclose the exploration process, selection rules, and re-verify on independent data or apply appropriate multiple-comparison corrections.
 
-**Câu 6.** Trong từng nhóm bài dễ và khó, B có tỷ lệ hoàn thành tốt hơn A, nhưng tỷ lệ chung của B lại thấp hơn. Có bất khả thi không?
+**Question 6.** Within both easy and hard lesson groups, B beats A on completion, yet B's overall completion rate is lower. Is that impossible?
 
-**Gợi ý đáp án:** Không. Tỷ trọng người học mỗi nhóm khác nhau có thể gây nghịch lý Simpson. Cần kiểm tra thành phần mẫu và điều kiện gán nhóm; từ tỷ lệ này không tự suy ra tác động nhân quả.
+**Suggested answer:** No. Differing proportions of learners across groups can produce Simpson's paradox. Inspect sample composition and assignment rules; raw rates alone do not establish causal effects.
 
-**Câu 7.** Tại sao phải báo cả timeout khi đánh giá latency?
+**Question 7.** Why must timeouts be reported alongside latency evaluations?
 
-**Gợi ý đáp án:** Nếu các yêu cầu chậm nhất đều timeout và bị bỏ khỏi phép tính thời gian, hệ thống có thể trông nhanh hơn trong khi trải nghiệm tệ hơn. Cần nêu phạm vi tính latency và báo thất bại, timeout riêng.
+**Suggested answer:** If the slowest requests time out and get omitted from latency math, the system can look faster while user experience actually worsens. State latency scope and report failures and timeouts separately.
 
-## 15. Checklist dành cho người viết và người duyệt báo cáo kỹ thuật
+## 15. Checklist for Writers and Reviewers of Technical Reports
 
-- [ ] Câu hỏi nghiên cứu, mục tiêu sản phẩm và kết luận dự kiến được phát biểu rõ.
-- [ ] Mỗi chỉ số có định nghĩa, đơn vị, tử số, mẫu số và quy tắc xử lý dữ liệu thiếu.
-- [ ] Nêu đối tượng, cách chọn mẫu, số lượng mẫu, khoảng thời gian và môi trường đo.
-- [ ] Có dấu vết dữ liệu, phiên bản mã, công cụ, cấu hình và các bước xử lý cần thiết để kiểm tra.
-- [ ] Đã xem phân phối, biến thiên, ngoại lệ, lỗi và timeout; không chỉ chọn con số thuận lợi.
-- [ ] Khi sử dụng thống kê suy luận, phương pháp và giả định được nêu; khoảng bất định được diễn giải đúng.
-- [ ] Kích thước tác động được phân biệt với p-value, ý nghĩa thống kê và lợi ích thực tế.
-- [ ] Không suy nhân quả từ tương quan khi thiếu thiết kế chứng minh phù hợp.
-- [ ] Đã kiểm tra các phân nhóm hoặc nguồn thiên lệch quan trọng; nêu hạn chế khái quát.
-- [ ] Các phân tích thăm dò, lần thử thất bại và thay đổi quy tắc được trình bày trung thực.
-- [ ] Bảng và biểu đồ ghi rõ trục, đơn vị, thời gian, cách tính, số mẫu và nguồn.
-- [ ] Dữ liệu cá nhân hoặc bí mật kỹ thuật được bảo vệ; không giữ thừa chỉ để có thêm số liệu.
-- [ ] Kết luận chỉ khẳng định điều bằng chứng hỗ trợ, ghi rõ điều chưa biết và bước xác minh.
-- [ ] Đề xuất triển khai cân nhắc cả tính đúng, lỗi, tác động người dùng, chi phí và phương án kiểm soát.
+- [ ] Research questions, product goals, and intended claims are stated clearly.
+- [ ] Every metric specifies definitions, units, numerators, denominators, and missing-data rules.
+- [ ] Subjects, sampling methods, sample counts, timeframes, and measurement environments are disclosed.
+- [ ] Data lineage, code versions, tools, configs, and processing steps exist for auditing.
+- [ ] Distributions, variance, outliers, errors, and timeouts were examined—not just favorable figures.
+- [ ] When inferential statistics are used, methods and assumptions are stated and uncertainty intervals interpreted accurately.
+- [ ] Effect sizes are distinguished from p-values, statistical significance, and practical value.
+- [ ] Causation is not inferred from correlation without a supporting design.
+- [ ] Important subgroups and bias sources were checked; generalization limits are disclosed.
+- [ ] Exploratory analyses, failed trials, and rule adjustments are reported transparently.
+- [ ] Tables and charts clearly label axes, units, timeframes, formulas, sample sizes, and sources.
+- [ ] Personal data and technical secrets are protected; extra data is not hoarded merely for metrics.
+- [ ] Conclusions assert only what evidence supports, explicitly noting unknowns and verification steps.
+- [ ] Rollout proposals weigh correctness, errors, user impact, costs, and control plans.
 
-**Ghi nhớ:** Số đo là công cụ hỗ trợ lý luận chứ không thay thế lý luận. Trách nhiệm nghề nghiệp của kỹ sư khoa học máy tính là làm cho **phép đo có định nghĩa, bằng chứng có nguồn gốc và kết luận có giới hạn rõ ràng**. Khi còn chưa chắc chắn, cách làm có trách nhiệm là mô tả mức bất định và tiếp tục kiểm chứng, thay vì trình bày một con số như chân lý tuyệt đối.
+**Remember:** Measurements support reasoning; they never replace it. A computer science engineer's professional responsibility is ensuring **metrics are well-defined, evidence is traceable, and conclusions carry clear boundaries**. When uncertainty remains, the responsible path is describing that uncertainty and continuing verification—never presenting a number as absolute truth.

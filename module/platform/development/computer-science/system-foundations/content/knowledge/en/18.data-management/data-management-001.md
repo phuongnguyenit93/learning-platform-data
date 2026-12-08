@@ -1,32 +1,32 @@
-# Vì sao cần hệ quản trị dữ liệu thay vì chỉ đọc, ghi tệp
+# Why a Database Management System Is Needed Instead of Just Reading and Writing Files
 
-## 1. Bài toán: lưu được dữ liệu chưa có nghĩa là quản lý được dữ liệu
+## 1. The problem: being able to store data does not mean being able to manage it
 
-Một chương trình có thể lưu dữ liệu vào tệp bằng những thao tác rất cơ bản: mở tệp, đọc byte, ghi byte và đóng tệp. Với một ứng dụng nhỏ, cách làm này có thể hoàn toàn phù hợp. Chẳng hạn, chương trình ghi cấu hình vào một tệp JSON hoặc lưu một bản ghi nhật ký vào tệp văn bản.
+A program can store data in a file using very basic operations: opening a file, reading bytes, writing bytes, and closing the file. For a small application, this approach can be completely appropriate. For example, a program writes configuration to a JSON file or saves a log record to a text file.
 
-Khó khăn xuất hiện khi dữ liệu tăng lên, có nhiều người hoặc nhiều tiến trình cùng sử dụng, cần tìm kiếm theo nhiều điều kiện, hoặc phải bảo đảm dữ liệu không rơi vào trạng thái mâu thuẫn khi chương trình gặp lỗi. Lúc đó, ứng dụng phải tự giải quyết nhiều vấn đề: định dạng dữ liệu, tìm kiếm, cập nhật đồng thời, kiểm tra tính hợp lệ, phân quyền, sao lưu và phục hồi.
+Difficulties arise when data grows, multiple users or processes use it concurrently, searching by multiple conditions is required, or the system must ensure that data does not enter an inconsistent state when the program fails. At that point, the application has to solve many problems itself: data formatting, searching, concurrent updates, validity checking, access control, backup, and recovery.
 
-**Hệ quản trị cơ sở dữ liệu (Database Management System, DBMS)** cung cấp một lớp phần mềm để tổ chức, truy vấn, cập nhật, bảo vệ và phục hồi dữ liệu. DBMS vẫn dùng các cơ chế lưu trữ của hệ điều hành và thiết bị lưu trữ ở bên dưới, nhưng nó quản lý các thao tác đó theo những quy tắc nhất quán và có thể phối hợp giữa nhiều ứng dụng.
+A **Database Management System (DBMS)** provides a software layer to organize, query, update, protect, and recover data. A DBMS still relies on the underlying operating system and storage device mechanisms, but it manages those operations according to consistent rules and can coordinate across multiple applications.
 
-Trong môn **Computer Science System Foundations**, chủ đề này kết nối thao tác vào/ra tệp với hệ điều hành, bộ nhớ, đồng bộ, lưu trữ bền vững và độ tin cậy của hệ thống.
+In the **Computer Science System Foundations** course, this topic connects file I/O operations with the operating system, memory, concurrency, persistent storage, and system reliability.
 
-## 2. Nếu chỉ dùng tệp, ứng dụng phải tự làm những gì?
+## 2. What must an application do itself if it only uses files?
 
-Giả sử một cửa hàng lưu thông tin khách hàng và đơn hàng trong các tệp CSV. Ứng dụng cần tự quyết định:
+Suppose a store keeps customer and order information in CSV files. The application must decide on its own:
 
-- Mỗi dòng có những trường nào, thứ tự ra sao, kiểu dữ liệu và cách biểu diễn giá trị rỗng như thế nào.
-- Làm thế nào tìm một khách hàng theo mã, lọc đơn hàng theo ngày hoặc sắp xếp theo tổng tiền mà không phải đọc toàn bộ dữ liệu.
-- Khi sửa một bản ghi, làm thế nào tránh ghi đè dữ liệu do một tiến trình khác vừa cập nhật.
-- Nếu chương trình dừng giữa lúc ghi, làm thế nào phát hiện và sửa tệp bị ghi dở.
-- Làm thế nào giữ cho thông tin khách hàng trong nhiều tệp không mâu thuẫn.
-- Ai được phép đọc hoặc sửa dữ liệu, và làm thế nào ghi nhận thay đổi.
-- Làm thế nào sao lưu dữ liệu và khôi phục về trạng thái có thể sử dụng sau sự cố.
+- Which fields each line contains, their order, data types, and how empty/null values are represented.
+- How to find a customer by ID, filter orders by date, or sort by total amount without reading the entire dataset.
+- When modifying a record, how to avoid overwriting data just updated by another process.
+- If the program stops mid-write, how to detect and repair a partially written file.
+- How to keep customer information across multiple files from becoming inconsistent.
+- Who is allowed to read or modify data, and how changes are recorded.
+- How to back up data and restore it to a usable state after a failure.
 
-Có thể tự xây dựng các cơ chế này. Hệ điều hành còn cung cấp khóa tệp, quyền truy cập, thao tác ghi và các cơ chế đồng bộ. Tuy nhiên, khi ứng dụng tự kết hợp chúng, nhóm phát triển phải thiết kế, kiểm thử và bảo trì một hệ thống quản lý dữ liệu của riêng mình. Mỗi ứng dụng có thể giải quyết khác nhau, dẫn đến khó chia sẻ dữ liệu và khó bảo đảm hành vi thống nhất.
+It is possible to build these mechanisms yourself. The operating system also provides file locks, access permissions, write operations, and synchronization mechanisms. However, when applications combine these themselves, the development team has to design, test, and maintain their own data management system. Different applications may solve these differently, making it hard to share data and ensure uniform behavior.
 
-### 2.1. Dữ liệu trùng lặp gây ra bất thường
+### 2.1. Duplicate data causes anomalies
 
-Giả sử thông tin khách hàng được sao chép vào cả **customers.csv** và **orders.csv**:
+Suppose customer information is copied into both **customers.csv** and **orders.csv**:
 
 | customer_id | customer_name | phone | order_id | total |
 |---|---|---|---|---:|
@@ -34,41 +34,41 @@ Giả sử thông tin khách hàng được sao chép vào cả **customers.csv*
 | C01 | An | 0901000001 | O101 | 250000 |
 | C02 | Bình | 0902000002 | O102 | 800000 |
 
-Nếu khách hàng An đổi số điện thoại, ứng dụng phải tìm và sửa mọi bản sao. Nếu chỉ sửa một tệp, dữ liệu sẽ không còn thống nhất. Nếu xóa đơn hàng cuối cùng của một khách hàng và thông tin khách hàng chỉ xuất hiện trong các dòng đơn hàng, ứng dụng có thể vô tình làm mất luôn thông tin khách hàng.
+If customer An changes their phone number, the application must find and update every copy. If it only updates one file, the data becomes inconsistent. If a customer's last order is deleted and customer information only appears in order rows, the application can accidentally lose the customer's information altogether.
 
-Đây là các dạng **bất thường dữ liệu (data anomalies)**:
+These are forms of **data anomalies**:
 
-- **Bất thường cập nhật (update anomaly):** cùng một thông tin phải sửa ở nhiều nơi; bỏ sót một nơi sẽ tạo ra mâu thuẫn.
-- **Bất thường chèn (insertion anomaly):** không thể thêm một đối tượng nếu chưa có một đối tượng khác đi kèm, hoặc phải tạo dữ liệu giả để vượt qua cấu trúc tệp.
-- **Bất thường xóa (deletion anomaly):** xóa một bản ghi có thể làm mất cả thông tin khác vẫn cần giữ.
+- **Update anomaly:** the same piece of information must be modified in multiple places; missing one place creates an inconsistency.
+- **Insertion anomaly:** an entity cannot be added without another accompanying entity, or dummy data must be fabricated to satisfy the file structure.
+- **Deletion anomaly:** deleting a record can also lose other information that still needs to be kept.
 
-Một thiết kế dữ liệu tốt giảm lặp lại không cần thiết. Trong cơ sở dữ liệu quan hệ, thông tin khách hàng thường được lưu ở bảng **customers**, còn bảng **orders** tham chiếu khách hàng bằng khóa ngoại.
+A good data design reduces unnecessary repetition. In a relational database, customer information is typically stored in the **customers** table, while the **orders** table references the customer via a foreign key.
 
-## 3. DBMS là gì và khác gì với cơ sở dữ liệu?
+## 3. What is a DBMS and how does it differ from a database?
 
-Hai khái niệm liên quan nhưng không đồng nghĩa:
+These two concepts are related but not synonymous:
 
-- **Cơ sở dữ liệu (database):** tập hợp dữ liệu được tổ chức theo một mô hình và có ý nghĩa đối với một miền nghiệp vụ.
-- **Hệ quản trị cơ sở dữ liệu (DBMS):** phần mềm định nghĩa cấu trúc, lưu trữ, truy vấn, cập nhật, kiểm soát truy cập, phối hợp truy cập đồng thời và phục hồi cơ sở dữ liệu.
+- **Database:** a collection of data organized according to a model and meaningful for a business domain.
+- **Database Management System (DBMS):** software that defines structure, stores, queries, updates, controls access, coordinates concurrent access, and recovers a database.
 
-Ví dụ, dữ liệu sản phẩm và đơn hàng là cơ sở dữ liệu; PostgreSQL, MySQL, SQLite và Microsoft SQL Server là các DBMS. Mỗi hệ thống có kiến trúc, giao diện, tính năng và giới hạn riêng.
+For example, product and order data form a database; PostgreSQL, MySQL, SQLite, and Microsoft SQL Server are DBMSs. Each system has its own architecture, interfaces, features, and limitations.
 
-DBMS không làm cho dữ liệu tự động đúng. Nó cung cấp công cụ và cơ chế để ứng dụng mô tả quy tắc, thực thi cập nhật có kiểm soát và bảo vệ dữ liệu. Nhà phát triển vẫn phải thiết kế mô hình hợp lý, đặt ràng buộc phù hợp và xử lý lỗi khi gọi DBMS.
+A DBMS does not automatically make data correct. It provides tools and mechanisms for applications to describe rules, execute controlled updates, and protect data. Developers still must design a sound model, define appropriate constraints, and handle errors when calling the DBMS.
 
-## 4. DBMS đứng ở đâu trong hệ thống?
+## 4. Where does a DBMS sit in the system?
 
-Một ứng dụng thường giao tiếp với DBMS qua thư viện hoặc trình điều khiển (driver). Ứng dụng gửi câu lệnh truy vấn hoặc yêu cầu thao tác; DBMS phân tích yêu cầu, chọn cách thực hiện, phối hợp truy cập dữ liệu và trả kết quả.
+An application typically communicates with a DBMS through a library or driver. The application sends a query or operation request; the DBMS parses the request, chooses an execution strategy, coordinates data access, and returns the result.
 
 ~~~mermaid
 flowchart TD
-    APP["Ứng dụng"]
-    DRIVER["Thư viện / Driver"]
-    DBMS["Hệ quản trị cơ sở dữ liệu"]
-    PARSER["Phân tích và tối ưu truy vấn"]
-    TX["Quản lý giao dịch và đồng thời"]
-    STORAGE["Quản lý bộ nhớ đệm, trang và chỉ mục"]
-    FILES["Tệp dữ liệu · chỉ mục · nhật ký"]
-    OS["Hệ điều hành"]
+    APP["Application"]
+    DRIVER["Library / Driver"]
+    DBMS["Database Management System"]
+    PARSER["Query Parsing & Optimization"]
+    TX["Transaction & Concurrency Management"]
+    STORAGE["Buffer, Page & Index Management"]
+    FILES["Data Files · Indexes · Logs"]
+    OS["Operating System"]
     DEVICE["SSD / HDD"]
 
     APP --> DRIVER --> DBMS
@@ -81,15 +81,15 @@ flowchart TD
     FILES --> OS --> DEVICE
 ~~~
 
-Đây là mô hình khái quát. Một DBMS thực tế có thể chia thành nhiều tiến trình hoặc dịch vụ, dùng bộ nhớ chia sẻ, giao tiếp mạng và nhiều lớp lưu trữ. DBMS nhúng như SQLite có thể chạy ngay trong tiến trình ứng dụng, còn DBMS máy chủ thường chạy như một dịch vụ riêng.
+This is a conceptual model. A real DBMS may be split into multiple processes or services, using shared memory, network communication, and multiple storage layers. An embedded DBMS like SQLite can run directly inside the application process, while a client-server DBMS typically runs as a separate service.
 
-DBMS cũng sử dụng bộ nhớ đệm (buffer pool hoặc page cache nội bộ) để giữ các trang dữ liệu thường dùng trong RAM. Khi cần, hệ thống đọc hoặc ghi các trang này với thiết bị lưu trữ. Nhật ký giao dịch (transaction log hoặc write-ahead log) giúp DBMS phục hồi các thay đổi sau sự cố. Như vậy, DBMS tiếp tục dựa trên các tầng bộ nhớ và cơ chế vào/ra đã học trong môn nền tảng hệ thống.
+A DBMS also uses a buffer (a buffer pool or internal page cache) to keep frequently used data pages in RAM. When needed, the system reads or writes these pages to and from the storage device. A transaction log (or write-ahead log) helps the DBMS recover changes after a failure. Thus, a DBMS continues to build upon the memory tiers and I/O mechanisms studied in system foundations.
 
-## 5. Những vấn đề DBMS giải quyết
+## 5. Problems a DBMS solves
 
-### 5.1. Mô tả cấu trúc và kiểu dữ liệu
+### 5.1. Describing structure and data types
 
-DBMS cho phép định nghĩa bảng, cột, kiểu dữ liệu, quan hệ và các quy tắc. Ví dụ:
+A DBMS allows defining tables, columns, data types, relationships, and rules. For example:
 
 ~~~sql
 CREATE TABLE customers (
@@ -107,19 +107,19 @@ CREATE TABLE orders (
 );
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **PRIMARY KEY** xác định duy nhất mỗi khách hàng hoặc đơn hàng.
-- **NOT NULL** yêu cầu trường phải có giá trị.
-- **UNIQUE** ngăn số điện thoại bị trùng trong bảng.
-- **CHECK** giới hạn tổng tiền không âm.
-- **FOREIGN KEY** bảo đảm đơn hàng tham chiếu đến khách hàng tồn tại.
+- **PRIMARY KEY** uniquely identifies each customer or order.
+- **NOT NULL** requires the field to have a value.
+- **UNIQUE** prevents duplicate phone numbers in the table.
+- **CHECK** restricts the total amount to be non-negative.
+- **FOREIGN KEY** ensures an order references an existing customer.
 
-Đây là **ràng buộc toàn vẹn (integrity constraints)**. Khi ràng buộc được khai báo trong DBMS, nhiều ứng dụng có thể cùng dựa vào một quy tắc chung. Cú pháp và mức hỗ trợ chi tiết có thể khác giữa các DBMS.
+These are **integrity constraints**. When constraints are declared in the DBMS, multiple applications can rely on a single shared set of rules. Exact syntax and level of support may vary across DBMSs.
 
-### 5.2. Truy vấn dữ liệu theo yêu cầu
+### 5.2. Querying data on demand
 
-Với tệp CSV, ứng dụng thường phải tự đọc từng dòng, phân tích trường, lọc và sắp xếp. Với DBMS quan hệ, ứng dụng có thể mô tả kết quả mong muốn bằng SQL:
+With CSV files, an application often has to read line by line, parse fields, filter, and sort on its own. With a relational DBMS, an application can describe the desired result using SQL:
 
 ~~~sql
 SELECT c.customer_name, o.order_id, o.total_amount
@@ -131,63 +131,63 @@ WHERE o.order_date >= DATE '2026-01-01'
 ORDER BY o.total_amount DESC;
 ~~~
 
-SQL là ngôn ngữ khai báo: câu lệnh mô tả dữ liệu cần lấy và các điều kiện, còn DBMS quyết định cách thực hiện. Bộ tối ưu truy vấn (query optimizer) có thể chọn thứ tự kết hợp bảng, cách dùng chỉ mục và chiến lược đọc dữ liệu dựa trên thống kê cùng chi phí ước lượng.
+SQL is a declarative language: the statement describes what data to retrieve and under what conditions, while the DBMS decides how to execute it. The query optimizer can choose the join order, how to use indexes, and the data reading strategy based on statistics and cost estimates.
 
-Điều này tách **ý định truy vấn** khỏi **chi tiết truy cập vật lý**. Khi cấu trúc lưu trữ hoặc chỉ mục thay đổi, ứng dụng thường không cần viết lại toàn bộ thuật toán đọc tệp.
+This separates **query intent** from **physical access details**. When the storage layout or indexes change, the application usually does not need to rewrite its entire file-reading algorithm.
 
-### 5.3. Tăng tốc tìm kiếm bằng chỉ mục
+### 5.3. Accelerating lookups with indexes
 
-Nếu cần tìm khách hàng theo **phone**, DBMS có thể phải quét toàn bộ bảng khi không có chỉ mục phù hợp. Một chỉ mục (index) là cấu trúc phụ giúp tìm vị trí bản ghi hiệu quả hơn:
+If we need to look up a customer by **phone**, the DBMS might have to scan the entire table when no suitable index exists. An index is an auxiliary structure that helps locate records more efficiently:
 
 ~~~sql
 CREATE INDEX idx_orders_order_date
 ON orders(order_date);
 ~~~
 
-Nhiều DBMS quan hệ dùng cây B (B-tree hoặc biến thể) cho chỉ mục có thứ tự; một số hỗ trợ chỉ mục băm hoặc các loại chỉ mục chuyên biệt. Chỉ mục có thể tăng tốc lọc, kết hợp và sắp xếp trong những trường hợp phù hợp.
+Many relational DBMSs use B-trees (or variants) for ordered indexes; some support hash indexes or other specialized index types. Indexes can speed up filtering, joining, and sorting in appropriate cases.
 
-Chỉ mục cũng có chi phí:
+Indexes also carry costs:
 
-- Tốn thêm dung lượng lưu trữ.
-- Làm thao tác chèn, sửa và xóa phức tạp hơn vì chỉ mục cần được cập nhật.
-- Có thể không hữu ích nếu truy vấn trả về phần lớn bảng hoặc điều kiện lọc không phù hợp với thứ tự cột của chỉ mục.
+- Consume additional storage space.
+- Make insert, update, and delete operations more complex because indexes must be updated.
+- May not be helpful if a query returns most of the table or if filter conditions do not match the column order of the index.
 
-Vì vậy, không nên tạo chỉ mục cho mọi cột. Hãy dựa trên truy vấn thực tế và kế hoạch thực thi (execution plan) để quyết định.
+Therefore, indexes should not be created for every column. Decisions should be based on actual queries and execution plans.
 
-### 5.4. Chia sẻ dữ liệu và kiểm soát truy cập
+### 5.4. Data sharing and access control
 
-Nhiều ứng dụng hoặc người dùng có thể truy cập cùng một cơ sở dữ liệu. DBMS hỗ trợ xác thực, vai trò và quyền như quyền đọc bảng, thêm bản ghi hoặc thực thi thủ tục. Có thể cấp quyền tối thiểu cần thiết cho từng tài khoản.
+Multiple applications or users can access the same database. A DBMS supports authentication, roles, and permissions such as reading tables, inserting records, or executing procedures. Least-privilege permissions can be granted to each account.
 
-Việc kiểm soát truy cập ở DBMS là một lớp bảo vệ quan trọng, nhưng không thay thế bảo mật toàn hệ thống. Ứng dụng vẫn cần bảo vệ thông tin đăng nhập, mã hóa kết nối khi phù hợp, kiểm tra đầu vào, quản lý bí mật và tránh đưa dữ liệu nhạy cảm vào log không cần thiết.
+Access control at the DBMS level is an important protective layer, but it does not replace overall system security. Applications still need to protect credentials, encrypt connections when appropriate, validate inputs, manage secrets, and avoid putting sensitive data into logs unnecessarily.
 
-### 5.5. Phối hợp cập nhật đồng thời
+### 5.5. Coordinating concurrent updates
 
-Giả sử kho có 5 sản phẩm. Hai nhân viên cùng đặt mua 4 sản phẩm gần như đồng thời. Nếu cả hai ứng dụng cùng đọc số lượng là 5, tự tính còn 1 rồi ghi kết quả, cả hai có thể cùng tin rằng đơn hàng đã thành công. Dữ liệu cuối cùng có thể chỉ còn 1, trong khi tổng cộng 8 sản phẩm đã được hứa bán.
+Suppose inventory has 5 units of a product. Two staff members place orders for 4 units each almost simultaneously. If both applications read the quantity as 5, independently compute 1 remaining, and write the result back, both may believe their order succeeded. The final stored quantity could end up as 1, even though 8 units in total were promised.
 
-DBMS cung cấp các cơ chế kiểm soát đồng thời (concurrency control), chẳng hạn khóa (locking), phiên bản nhiều bản (multi-version concurrency control, MVCC) hoặc các kỹ thuật phối hợp khác. Cơ chế cụ thể phụ thuộc hệ thống và mức cô lập giao dịch.
+A DBMS provides concurrency control mechanisms such as locking, Multi-Version Concurrency Control (MVCC), or other coordination techniques. The exact mechanism depends on the system and the transaction isolation level.
 
-### 5.6. Phục hồi sau lỗi
+### 5.6. Recovery after failures
 
-Một tiến trình có thể bị dừng, máy chủ có thể mất điện hoặc thiết bị lưu trữ có thể gặp sự cố giữa lúc cập nhật. DBMS dùng nhật ký và các cơ chế phục hồi để xác định thay đổi nào đã hoàn tất, thay đổi nào cần hoàn tác hoặc phát lại.
+A process may crash, a server may lose power, or a storage device may fail mid-update. A DBMS uses logs and recovery mechanisms to determine which changes were completed and which need to be undone or replayed.
 
-Với kỹ thuật **write-ahead logging (WAL)**, thông tin nhật ký cần thiết được ghi bền vững trước khi trang dữ liệu tương ứng được ghi xuống vị trí dữ liệu chính. Sau sự cố, DBMS có thể dùng nhật ký để phục hồi trạng thái nhất quán theo quy tắc của nó. Chi tiết bảo đảm còn phụ thuộc cấu hình đồng bộ ghi, phần cứng và DBMS.
+With **write-ahead logging (WAL)**, necessary log information is written durably before the corresponding data page is written to its main storage location. After a crash, the DBMS can use the log to recover a consistent state according to its rules. Exact guarantees also depend on write synchronization settings, hardware, and the DBMS.
 
-## 6. Giao dịch và ACID
+## 6. Transactions and ACID
 
-Một **giao dịch (transaction)** là một nhóm thao tác dữ liệu được DBMS xử lý như một đơn vị logic. Ví dụ, tạo đơn hàng có thể gồm trừ tồn kho, thêm đơn hàng và thêm các dòng chi tiết. Nếu chỉ một phần được thực hiện, dữ liệu có thể mâu thuẫn.
+A **transaction** is a group of data operations processed by the DBMS as a single logical unit. For example, creating an order might include deducting inventory, inserting an order header, and inserting line items. If only part of it is executed, the data can become inconsistent.
 
-Các DBMS giao dịch thường mô tả thuộc tính ACID:
+Transactional DBMSs typically describe ACID properties:
 
-- **Atomicity — Tính nguyên tử:** giao dịch được xem như hoàn tất toàn bộ hoặc không hoàn tất; nếu thất bại trước khi commit, các thay đổi có thể được rollback.
-- **Consistency — Tính nhất quán:** giao dịch hợp lệ phải đưa cơ sở dữ liệu từ một trạng thái thỏa ràng buộc sang trạng thái cũng thỏa ràng buộc. DBMS kiểm tra các ràng buộc đã khai báo; ứng dụng vẫn phải mô tả đúng quy tắc nghiệp vụ.
-- **Isolation — Tính cô lập:** các giao dịch đồng thời được kiểm soát để kết quả không vi phạm mức cô lập đã chọn. Mức cô lập khác nhau có thể cho phép các hiện tượng đọc khác nhau.
-- **Durability — Tính bền vững:** sau khi commit thành công theo bảo đảm của DBMS, thay đổi được giữ qua các sự cố thuộc phạm vi mà hệ thống cam kết xử lý.
+- **Atomicity:** a transaction is treated as all-or-nothing; if it fails before committing, its changes can be rolled back.
+- **Consistency:** a valid transaction must take the database from one constraint-satisfying state to another constraint-satisfying state. The DBMS enforces declared constraints; the application must still accurately model business rules.
+- **Isolation:** concurrent transactions are controlled so results do not violate the chosen isolation level. Different isolation levels may permit different read phenomena.
+- **Durability:** once committed successfully according to the DBMS's guarantees, changes persist across failures within the scope the system commits to handle.
 
-Không phải mọi DBMS hay mọi cấu hình đều cung cấp cùng một mức bảo đảm. Chẳng hạn, một hệ thống có thể cho phép mức cô lập thấp hơn để tăng thông lượng; cấu hình xác nhận commit trước khi dữ liệu được ghi bền vững cũng có thể làm thay đổi phạm vi bảo đảm khi mất điện. Cần đọc tài liệu DBMS và cấu hình thực tế.
+Not all DBMSs or configurations provide the same level of guarantees. For example, a system may allow a weaker isolation level to increase throughput; configuring commit acknowledgment before data is durably flushed can also alter guarantees upon power loss. You should check the DBMS documentation and actual configuration.
 
-### 6.1. Ví dụ giao dịch đặt hàng
+### 6.1. Order placement transaction example
 
-Một thao tác trừ tồn kho có thể được viết theo dạng SQL sau:
+An inventory deduction operation can be written in SQL as follows:
 
 ~~~sql
 BEGIN;
@@ -197,8 +197,8 @@ SET quantity = quantity - 2
 WHERE product_id = 42
   AND quantity >= 2;
 
--- Ứng dụng kiểm tra số dòng bị cập nhật.
--- Nếu không phải đúng 1 dòng, thực hiện ROLLBACK và báo hết hàng.
+-- The application checks the number of updated rows.
+-- If not exactly 1 row, execute ROLLBACK and report out of stock.
 
 INSERT INTO orders(order_id, customer_id, order_date)
 VALUES (1001, 7, CURRENT_DATE);
@@ -209,94 +209,93 @@ VALUES (1001, 42, 2);
 COMMIT;
 ~~~
 
-Ứng dụng chỉ thực hiện các lệnh INSERT và COMMIT nếu lệnh cập nhật tồn kho thành công đúng một dòng. Nếu sản phẩm không tồn tại hoặc số lượng không đủ, ứng dụng rollback giao dịch. Câu lệnh cập nhật có điều kiện giúp kiểm tra và trừ số lượng trong cùng một thao tác, giảm nguy cơ hai giao dịch cùng đọc một số lượng cũ rồi ghi đè kết quả.
+The application only executes the INSERT statements and COMMIT if the inventory update succeeds on exactly one row. If the product does not exist or the quantity is insufficient, the application rolls back the transaction. The conditional update checks and deducts the quantity in a single operation, reducing the risk of two transactions reading the same stale quantity and overwriting each other's result.
 
-Đây là ví dụ khái niệm; cú pháp kiểm tra số dòng cập nhật, xử lý lỗi và mức khóa cần điều chỉnh theo driver và DBMS cụ thể. Trong ứng dụng thật, mã phải xử lý lỗi ở mọi bước và bảo đảm rollback khi một thao tác không thành công.
+This is a conceptual example; syntax for checking updated row counts, error handling, and lock levels must be adjusted for the specific driver and DBMS. In a real application, code must handle errors at every step and ensure rollback whenever an operation fails.
 
-## 7. So sánh lưu trực tiếp bằng tệp và dùng DBMS
+## 7. Comparing direct file storage and using a DBMS
 
-| Khía cạnh | Chỉ đọc/ghi tệp | Dùng DBMS |
+| Aspect | File read/write only | Using a DBMS |
 |---|---|---|
-| Cấu trúc dữ liệu | Ứng dụng tự định nghĩa và phân tích định dạng | Khai báo schema và kiểu dữ liệu trong DBMS |
-| Tìm kiếm, lọc, kết hợp | Thường phải tự duyệt và xử lý | Có ngôn ngữ truy vấn và bộ tối ưu |
-| Cập nhật đồng thời | Ứng dụng tự phối hợp khóa và ghi | Có cơ chế kiểm soát đồng thời |
-| Toàn vẹn dữ liệu | Tự kiểm tra trong từng ứng dụng | Có thể khai báo khóa và ràng buộc tập trung |
-| Giao dịch | Tự xây dựng quy trình ghi/hoàn tác | DBMS cung cấp giao dịch theo mức hỗ trợ |
-| Phục hồi | Tự thiết kế định dạng, bản sao và quy trình phục hồi | Có nhật ký và cơ chế phục hồi tích hợp |
-| Phân quyền dữ liệu | Thường dựa vào quyền tệp và logic ứng dụng | Có tài khoản, vai trò và quyền ở mức dữ liệu |
-| Chi phí vận hành | Thấp với bài toán đơn giản | Có chi phí triển khai, cấu hình, giám sát và sao lưu |
+| Data structure | Application defines and parses format itself | Declare schema and data types in the DBMS |
+| Search, filter, join | Usually must scan and process manually | Query language and query optimizer provided |
+| Concurrent updates | Application coordinates locks and writes itself | Built-in concurrency control mechanisms |
+| Data integrity | Checked individually in each application | Centralized keys and constraints can be declared |
+| Transactions | Build write/undo workflows manually | DBMS provides transactions per supported level |
+| Recovery | Design formats, copies, and recovery procedures manually | Built-in logging and recovery mechanisms |
+| Data access control | Usually relies on file permissions and app logic | Accounts, roles, and data-level permissions |
+| Operational cost | Low for simple problems | Deployment, configuration, monitoring, and backup costs |
 
-DBMS gom nhiều trách nhiệm quản lý dữ liệu vào một hệ thống dùng chung. Đổi lại, ứng dụng phải phụ thuộc vào DBMS, thiết kế schema và vận hành cơ sở dữ liệu phù hợp.
+A DBMS consolidates many data management responsibilities into a shared system. In return, the application depends on the DBMS, requires proper schema design, and needs ongoing database operations.
 
-## 8. DBMS có loại nào?
+## 8. What types of DBMS exist?
 
-Có nhiều mô hình DBMS, mỗi mô hình phù hợp với kiểu dữ liệu và cách truy cập khác nhau:
+There are many DBMS models, each suited to different data shapes and access patterns:
 
-- **DBMS quan hệ (relational DBMS):** tổ chức dữ liệu thành bảng có hàng và cột, thường truy vấn bằng SQL. Phù hợp với dữ liệu có cấu trúc, quan hệ rõ ràng và nhu cầu giao dịch.
-- **DBMS tài liệu (document database):** lưu bản ghi dưới dạng tài liệu, thường là JSON hoặc cấu trúc tương tự. Hữu ích khi dữ liệu có cấu trúc linh hoạt hoặc các đối tượng thường được đọc cùng nhau.
-- **DBMS khóa-giá trị (key-value):** tra cứu giá trị bằng khóa, thường phù hợp với cache, phiên đăng nhập hoặc các truy cập đơn giản có độ trễ thấp.
-- **DBMS cột rộng (wide-column):** tổ chức dữ liệu theo họ cột và phân tán theo cách phù hợp với một số tải ghi/đọc lớn.
-- **DBMS đồ thị (graph database):** biểu diễn nút và cạnh, thuận tiện khi quan hệ giữa thực thể là trọng tâm truy vấn.
+- **Relational DBMS:** organizes data into tables with rows and columns, typically queried with SQL. Well suited for structured data, clear relationships, and transactional needs.
+- **Document database:** stores records as documents, typically JSON or similar structures. Useful when data has a flexible schema or related objects are usually read together.
+- **Key-value DBMS:** looks up values by key, typically suited for caches, sessions, or simple low-latency accesses.
+- **Wide-column DBMS:** organizes data by column families and distributes it in ways suited to certain high-volume read/write workloads.
+- **Graph database:** models nodes and edges, convenient when relationships between entities are the primary focus of queries.
 
-Tên gọi NoSQL thường dùng cho một nhóm mô hình phi quan hệ, nhưng các hệ thống trong nhóm này rất khác nhau về truy vấn, nhất quán và giao dịch. Không có một loại DBMS tốt nhất cho mọi ứng dụng. Việc chọn lựa cần dựa vào cấu trúc dữ liệu, mẫu truy cập, yêu cầu giao dịch, khả năng mở rộng và năng lực vận hành.
+The term NoSQL is commonly used for a group of non-relational models, though systems in this group vary widely in querying, consistency, and transactions. There is no single best DBMS for every application. Selection should be based on data structure, access patterns, transaction requirements, scalability, and operational capability.
 
-## 9. Khi nào tệp vẫn là lựa chọn hợp lý?
+## 9. When are files still a reasonable choice?
 
-DBMS không cần thiết cho mọi dữ liệu. Tệp thường phù hợp khi:
+A DBMS is not necessary for all data. Files are often appropriate when:
 
-- Dữ liệu nhỏ, có cấu trúc đơn giản và chỉ một chương trình hoặc một người quản lý.
-- Dữ liệu chủ yếu được đọc tuần tự, ví dụ ảnh, âm thanh, video, tệp cấu hình hoặc bản xuất báo cáo.
-- Ứng dụng cần định dạng trao đổi độc lập, dễ sao chép hoặc xử lý bằng nhiều công cụ.
-- Không cần truy vấn phức tạp, cập nhật đồng thời hoặc giao dịch nhiều bước.
-- Chi phí vận hành một DBMS lớn hơn lợi ích mà nó mang lại.
+- Data is small, simply structured, and managed by only one program or one person.
+- Data is mainly read sequentially, such as images, audio, video, config files, or exported reports.
+- The application needs an independent interchange format that is easy to copy or process with many tools.
+- Complex queries, concurrent updates, or multi-step transactions are not needed.
+- The operational cost of running a DBMS outweighs its benefits.
 
-Ngay cả ứng dụng dùng DBMS vẫn thường lưu tệp ở bên ngoài cơ sở dữ liệu, ví dụ ảnh hoặc tài liệu lớn. Cơ sở dữ liệu có thể lưu đường dẫn, mã định danh, kích thước, loại nội dung và quyền truy cập của tệp. Một số hệ thống có thể lưu trực tiếp nội dung nhị phân trong DBMS nếu cần giao dịch và quản lý thống nhất; lựa chọn phụ thuộc yêu cầu.
+Even applications using a DBMS often store files outside the database, such as large images or documents. The database can store the file path, identifier, size, content type, and access permissions. Some systems may store binary content directly in the DBMS if transactions and unified management are needed; the choice depends on requirements.
 
-Điểm cần cân nhắc là ranh giới nhất quán. Nếu tệp và bản ghi cơ sở dữ liệu được cập nhật riêng rẽ, một sự cố có thể khiến một bên thành công còn bên kia thất bại. Ứng dụng phải có quy trình xử lý tình huống đó, chẳng hạn ghi tệp tạm, xác nhận trạng thái và dọn dẹp hoặc thử lại.
+An important consideration is the consistency boundary. If files and database records are updated separately, a failure can leave one side succeeded and the other failed. The application must have a procedure to handle this, such as writing temporary files, confirming state, and cleaning up or retrying.
 
-## 10. Chi phí và giới hạn khi dùng DBMS
+## 10. Costs and limitations of using a DBMS
 
-DBMS giải quyết nhiều vấn đề nhưng cũng thêm thành phần cần quản lý:
+A DBMS solves many problems but adds a component that must be managed:
 
-- Cần cài đặt, cấu hình, nâng cấp, giám sát và sao lưu.
-- Cần thiết kế schema, chỉ mục, truy vấn và chiến lược phân quyền.
-- Truy vấn kém hoặc chỉ mục không phù hợp vẫn có thể chậm.
-- Khóa và giao dịch dài có thể làm các giao dịch khác phải chờ.
-- Một máy chủ cơ sở dữ liệu có thể trở thành điểm nghẽn hoặc điểm lỗi nếu kiến trúc không có phương án dự phòng.
-- Khi dữ liệu tăng lớn, phân vùng, sao chép, phân tán hoặc mở rộng dung lượng có thể làm hệ thống phức tạp hơn.
+- Requires installation, configuration, upgrades, monitoring, and backups.
+- Requires designing schemas, indexes, queries, and permission strategies.
+- Poor queries or unsuitable indexes can still be slow.
+- Locks and long transactions can force other transactions to wait.
+- A single database server can become a bottleneck or single point of failure if the architecture lacks redundancy.
+- As data grows large, partitioning, replication, distribution, or capacity scaling can make the system more complex.
 
-Dùng DBMS không tự động giải quyết vấn đề hiệu năng hay độ tin cậy. Cần đo truy vấn, quan sát tài nguyên, kiểm tra kế hoạch thực thi, thử phục hồi từ bản sao lưu và đánh giá tải đồng thời. Bản sao lưu cũng cần được kiểm tra bằng cách khôi phục thử; chỉ có tệp backup mà chưa chứng minh khôi phục được thì chưa đủ để bảo đảm khả năng phục hồi.
+Using a DBMS does not automatically solve performance or reliability issues. You must measure queries, observe resources, inspect execution plans, test restoring from backups, and evaluate concurrent load. Backups must also be verified via test restores; merely having backup files without proving restorability is not enough to guarantee recovery.
 
-## 11. Một số nguyên tắc làm việc an toàn với DBMS
+## 11. Principles for working safely with a DBMS
 
-1. **Dùng truy vấn có tham số (parameterized query):** không ghép trực tiếp dữ liệu người dùng vào chuỗi SQL. Điều này giảm nguy cơ SQL injection.
-2. **Cấp quyền tối thiểu:** tài khoản của ứng dụng chỉ nên có quyền cần thiết cho chức năng của nó.
-3. **Đặt ràng buộc ở nơi dữ liệu được quản lý:** dùng khóa chính, khóa ngoại, NOT NULL, UNIQUE và CHECK khi phù hợp để bảo vệ tính toàn vẹn chung.
-4. **Giữ giao dịch ngắn:** tránh giữ khóa lâu hoặc chờ người dùng thao tác trong khi giao dịch vẫn mở.
-5. **Xử lý lỗi và thử lại có kiểm soát:** lỗi khóa, mất kết nối hoặc xung đột đồng thời có thể yêu cầu rollback và thử lại. Với thao tác có thể gửi lặp, cần thiết kế tính lũy đẳng hoặc khóa định danh yêu cầu để tránh tạo giao dịch trùng.
-6. **Theo dõi và kiểm thử sao lưu:** đặt lịch phù hợp, bảo vệ bản sao và thực hành khôi phục.
-7. **Đo trước khi tối ưu:** xem truy vấn nào chậm, dữ liệu nào được truy cập nhiều và chỉ mục có thực sự được sử dụng hay không.
+1. **Use parameterized queries:** do not concatenate user input directly into SQL strings. This reduces the risk of SQL injection.
+2. **Grant least privilege:** an application's database account should only have the permissions needed for its functionality.
+3. **Place constraints where data is managed:** use primary keys, foreign keys, NOT NULL, UNIQUE, and CHECK where appropriate to protect shared integrity.
+4. **Keep transactions short:** avoid holding locks for long periods or waiting on user interaction while a transaction remains open.
+5. **Handle errors and retry carefully:** lock errors, dropped connections, or concurrency conflicts may require rollback and retry. For operations that might be submitted repeatedly, design idempotency or request identifier keys to avoid creating duplicate transactions.
+6. **Monitor and test backups:** set appropriate schedules, protect copies, and practice restoring.
+7. **Measure before optimizing:** identify which queries are slow, which data is frequently accessed, and whether indexes are actually being used.
 
-## 12. Kết nối với nền tảng hệ thống
+## 12. Connection to system foundations
 
-Một DBMS là ví dụ rõ ràng về việc xây dựng một lớp trừu tượng trên các cơ chế hệ thống thấp hơn:
+A DBMS is a clear example of building an abstraction layer on top of lower-level system mechanisms:
 
-- **Hệ điều hành** cung cấp tiến trình, luồng, bộ nhớ ảo, quyền truy cập, hệ thống tệp và giao diện vào/ra.
-- **CPU và bộ nhớ** thực thi mã DBMS, giữ trang dữ liệu trong RAM và dùng cache phần cứng để tăng tốc.
-- **Đồng bộ** giúp nhiều luồng hoặc nhiều yêu cầu cùng thao tác mà không làm hỏng cấu trúc dữ liệu.
-- **Thiết bị lưu trữ** giữ tệp dữ liệu, chỉ mục và nhật ký qua lần khởi động lại.
-- **Mạng** cho phép ứng dụng trên máy khác gửi yêu cầu đến DBMS máy chủ.
-- **Ảo hóa và container** giúp đóng gói môi trường chạy, nhưng dữ liệu bền vững vẫn cần được đặt trên vùng lưu trữ phù hợp và được sao lưu độc lập.
+- **Operating system:** provides processes, threads, virtual memory, access permissions, filesystems, and I/O interfaces.
+- **CPU and memory:** execute DBMS code, hold data pages in RAM, and use hardware caches for speed.
+- **Concurrency:** allows multiple threads or requests to operate simultaneously without corrupting data structures.
+- **Storage devices:** persist data files, indexes, and logs across restarts.
+- **Networking:** enables applications on other machines to send requests to a server DBMS.
+- **Virtualization and containers:** help package runtime environments, though persistent data still needs appropriate storage volumes and independent backups.
 
-Khi một ứng dụng chỉ đọc và ghi tệp, nó có thể kiểm soát ít thành phần hơn nhưng phải tự xử lý các vấn đề phát sinh khi dữ liệu trở nên dùng chung và cần độ tin cậy cao. Khi dùng DBMS, ứng dụng giao một phần trách nhiệm đó cho một hệ thống chuyên quản lý dữ liệu, đồng thời phải hiểu cách thiết kế, cấu hình và vận hành hệ thống này.
+When an application only reads and writes files, it may control fewer components but has to handle problems itself once data becomes shared and requires high reliability. When using a DBMS, the application delegates part of that responsibility to a specialized data management system while still needing to understand how to design, configure, and operate it.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-- Tệp là cách lưu byte; để quản lý dữ liệu dùng chung, ứng dụng còn cần cấu trúc, truy vấn, đồng bộ, toàn vẹn, bảo mật và phục hồi.
-- DBMS cung cấp giao diện và cơ chế chung để nhiều ứng dụng lưu trữ, truy vấn và cập nhật dữ liệu.
-- Schema, chỉ mục, ràng buộc và SQL giúp quản lý cấu trúc và truy vấn dữ liệu.
-- Giao dịch và kiểm soát đồng thời giúp phối hợp nhiều thao tác, nhiều người dùng.
-- Nhật ký và cơ chế phục hồi giúp bảo vệ dữ liệu trước những sự cố trong phạm vi DBMS hỗ trợ.
-- DBMS có chi phí vận hành và không cần thiết cho mọi tệp; lựa chọn phụ thuộc yêu cầu dữ liệu và tải công việc.
-- DBMS vẫn dựa trên hệ điều hành, bộ nhớ, thiết bị lưu trữ và mạng, nên hiểu nền tảng hệ thống giúp thiết kế và vận hành cơ sở dữ liệu tốt hơn.
-
+- Files are a way to store bytes; to manage shared data, applications also need structure, querying, synchronization, integrity, security, and recovery.
+- A DBMS provides shared interfaces and mechanisms for multiple applications to store, query, and update data.
+- Schemas, indexes, constraints, and SQL help manage structure and query data.
+- Transactions and concurrency control help coordinate multiple operations and users.
+- Logs and recovery mechanisms help protect data against failures within the scope supported by the DBMS.
+- A DBMS carries operational costs and is not needed for every file; the choice depends on data requirements and workload.
+- A DBMS still relies on the operating system, memory, storage devices, and networking, so understanding system foundations helps design and operate databases better.

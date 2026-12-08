@@ -1,643 +1,643 @@
-# Xác định giới hạn bằng chứng do điều kiện môi trường khác thực tế
+# Identifying Evidence Limitations Caused by Differences Between Test and Real-World Environments
 
-Trong module **VALIDATION_TESTING_STRATEGY**, kết quả kiểm thử chỉ có ý nghĩa trong phạm vi điều kiện đã được kiểm tra. Một bài kiểm thử đạt trên máy phát triển, CI hoặc staging cho thấy hành vi đã được xác minh trong môi trường đó, với phiên bản, cấu hình, dữ liệu, phụ thuộc và tải cụ thể. Kết quả ấy có thể cung cấp bằng chứng quan trọng cho chất lượng sản phẩm, nhưng không tự động chứng minh hệ thống sẽ hoạt động giống hệt trong môi trường thực tế.
+In the **VALIDATION_TESTING_STRATEGY** module, test results are meaningful only within the scope of the conditions tested. A passing test on a developer's machine, CI, or staging shows that behavior was verified in that environment, with specific versions, configuration, data, dependencies, and load. That result can provide important evidence for product quality, yet does not automatically prove the system will behave identically in the real-world environment.
 
-Môi trường kiểm thử thường khác môi trường sản xuất về kiến trúc triển khai, quy mô hạ tầng, dữ liệu, quyền truy cập, dịch vụ bên ngoài, cấu hình mạng, tải, thời gian xử lý và cách vận hành. Những khác biệt này có thể làm thay đổi hành vi hoặc khiến một số rủi ro không thể xuất hiện trong bài kiểm thử. Vì vậy, nhóm cần xác định **giới hạn bằng chứng**: kết quả đã chứng minh điều gì, trong điều kiện nào, chưa chứng minh điều gì và rủi ro còn lại là gì.
+Test environments typically differ from production in deployment architecture, infrastructure scale, data, access permissions, external services, network settings, load, processing durations, and operational practices. These differences can alter behavior or prevent certain risks from manifesting during tests. Therefore, teams must define **evidence limitations**: what results proved, under what conditions, what remains unproven, and what residual risks exist.
 
-Bài học này hướng dẫn cách so sánh môi trường kiểm thử với môi trường thực tế, đánh giá mức độ đại diện theo từng thuộc tính, xác định phạm vi kết luận, bổ sung bằng chứng khi môi trường không tương đương và báo cáo giới hạn một cách rõ ràng. Mục tiêu là giúp người đọc không diễn giải quá mức một kết quả đạt, đồng thời biết cần kiểm tra thêm ở đâu để có đủ cơ sở ra quyết định.
+This lesson explains how to compare test environments against real-world environments, assess representativeness per attribute, bound conclusion scopes, supplement evidence when environments lack parity, and report limitations transparently. The objective is preventing readers from over-interpreting a pass result while clarifying where extra checks are needed to support sound decisions.
 
-## 1. Hiểu giới hạn bằng chứng trong kiểm thử
+## 1. Understanding Evidence Limitations in Testing
 
-### 1.1. Bằng chứng luôn gắn với điều kiện kiểm thử
+### 1.1. Evidence Is Always Bound to Test Conditions
 
-Một kết quả kiểm thử được tạo ra từ một tập điều kiện cụ thể, chẳng hạn:
+A test result is produced under a specific set of conditions, such as:
 
-- Phiên bản ứng dụng và các dịch vụ liên quan.
-- Cấu hình, feature flag và biến môi trường.
-- Hạ tầng tính toán, lưu trữ và mạng.
-- Dữ liệu, trạng thái và quyền của tài khoản.
-- Dịch vụ bên ngoài, sandbox, mock hoặc stub.
-- Số lượng người dùng đồng thời và phân bố tải.
-- Thời gian, múi giờ và lịch chạy tác vụ.
-- Cách thu thập log, metrics, trace và kết quả.
+- Application and related service versions.
+- Configuration, feature flags, and environment variables.
+- Compute, storage, and network infrastructure.
+- Data, state, and account permissions.
+- External services, sandboxes, mocks, or stubs.
+- Concurrent users and load distribution.
+- Time, timezone, and task schedules.
+- How logs, metrics, traces, and results are collected.
 
-Nếu bất kỳ điều kiện quan trọng nào khác với thực tế, phạm vi kết luận cần được xem xét. Ví dụ, kiểm thử thanh toán thành công với mock chỉ chứng minh ứng dụng xử lý phản hồi giả lập theo kịch bản. Nó chưa chứng minh chứng thư, xác thực, endpoint, webhook hoặc đối soát với nhà cung cấp thanh toán thật hoạt động đúng.
+If any critical condition differs from reality, conclusion scope must be scrutinized. For instance, passing a payment test with a mock proves only that the application handles scripted responses per scenario. It does not prove certificates, authentication, endpoints, webhooks, or settlement with the real payment provider work properly.
 
-### 1.2. Phân biệt kết quả đạt với bằng chứng đủ
+### 1.2. Distinguishing a Passing Result from Sufficient Evidence
 
-- **Kết quả đạt (pass):** trường hợp kiểm thử đáp ứng tiêu chí đã đặt trong điều kiện chạy cụ thể.
-- **Bằng chứng đủ:** các kết quả và nguồn quan sát đủ để hỗ trợ một kết luận xác định về yêu cầu hoặc rủi ro trong phạm vi đã nêu.
-- **Giới hạn bằng chứng:** những điều kiện hoặc thuộc tính chưa được kiểm tra, được mô phỏng hoặc khác đáng kể so với thực tế.
-- **Rủi ro còn lại:** khả năng xảy ra vấn đề chưa được loại trừ bởi bằng chứng hiện có.
+- **Pass result:** the test case satisfied defined criteria under the specific run conditions.
+- **Sufficient evidence:** collected results and observations adequately support a specific conclusion about a requirement or risk within stated scope.
+- **Evidence limitations:** conditions or attributes left untested, simulated, or differing markedly from reality.
+- **Residual risk:** the possibility of issues not ruled out by existing evidence.
 
-Một suite có 100% trường hợp đạt vẫn có thể để lại rủi ro nếu các trường hợp chỉ chạy trên một cấu hình đơn giản, dùng dữ liệu nhỏ hoặc thay thế toàn bộ phụ thuộc quan trọng bằng mock. Tỷ lệ đạt phản ánh kết quả của tập kiểm thử; nó không tự nói lên mức đại diện của môi trường hay độ bao phủ rủi ro.
+A suite with a 100% pass rate can still leave serious risk if cases ran only on a simplified config, used tiny datasets, or mocked out critical dependencies. Pass rates reflect the test set's outcomes; they do not automatically express environment representativeness or risk coverage.
 
-### 1.3. Không suy rộng ngoài phạm vi đã quan sát
+### 1.3. Do Not Extrapolate Beyond Observed Scope
 
-Nếu kiểm thử xác nhận API trả đúng schema trên một phiên bản dịch vụ, kết luận hợp lý là phiên bản đó tuân thủ schema trong các trường hợp đã chạy. Không thể từ đó kết luận hệ thống chịu được tải sản xuất, xử lý đúng mọi trạng thái đồng thời hoặc tương thích với mọi consumer.
+If testing confirms an API returns valid schemas on one service version, the sound conclusion is that the version complies with the schema in the executed cases. From that alone, you cannot conclude the system handles production load, handles all concurrent states properly, or remains compatible with every consumer.
 
-Tương tự:
+Similarly:
 
-- Kiểm thử thành công trên một trình duyệt không chứng minh tương thích với mọi trình duyệt.
-- Kiểm thử trên database rỗng không chứng minh truy vấn hiệu quả với dữ liệu lớn.
-- Kiểm thử bằng tài khoản quản trị không chứng minh phân quyền của người dùng thông thường.
-- Kiểm thử với sandbox không chứng minh toàn bộ hành vi của endpoint sản xuất.
-- Kiểm thử triển khai trên một vùng không chứng minh khả năng phục hồi khi mất cả vùng.
+- Passing on one browser does not prove compatibility with every browser.
+- Testing on an empty database does not prove queries perform well at large data scale.
+- Testing with an admin account does not prove normal user authorization.
+- Testing against a sandbox does not prove all behaviors of the production endpoint.
+- Testing single-region deployment does not prove resilience during full-region loss.
 
-Kết luận phải gắn với yêu cầu, phiên bản, môi trường và tình huống thực sự được kiểm tra.
+Conclusions must remain tied to the requirements, versions, environments, and scenarios actually tested.
 
-## 2. Xác định môi trường tham chiếu và môi trường được kiểm tra
+## 2. Identifying Reference Environments and Environments Under Test
 
-### 2.1. Làm rõ “thực tế” có nghĩa là gì
+### 2.1. Clarifying What "Real-World" Means
 
-Trong bài học này, môi trường thực tế thường là môi trường sản xuất hoặc điều kiện vận hành mà sản phẩm dự kiến phải đáp ứng. Tuy nhiên, có thể có nhiều môi trường tham chiếu:
+In this lesson, the real-world environment usually refers to production or operational conditions the product is expected to satisfy. However, multiple reference environments may exist:
 
-- Sản xuất hiện tại.
-- Cấu hình mục tiêu sau khi phát hành.
-- Môi trường của khách hàng hoặc tổ chức triển khai.
-- Thiết bị và mạng thực tế của người dùng.
-- Hệ thống đối tác hoặc nhà cung cấp bên ngoài.
-- Điều kiện vận hành đặc biệt như giờ cao điểm hoặc khu vực địa lý cụ thể.
+- Current production.
+- Target post-release configuration.
+- Customer or deploying organization environments.
+- Actual user devices and networks.
+- External partner or vendor systems.
+- Special operating conditions such as peak hours or specific geographic regions.
 
-Không nên so sánh một môi trường kiểm thử với khái niệm sản xuất chung chung. Hãy xác định hệ thống, khu vực, cấu hình, nhóm người dùng và thời điểm làm chuẩn so sánh.
+Never compare a test environment against a vague notion of production. Specify the exact system, region, configuration, user segment, and timeframe serving as the benchmark.
 
-### 2.2. Lập hồ sơ cho từng môi trường
+### 2.2. Profiling Each Environment
 
-Với mỗi môi trường, ghi các thuộc tính quan trọng:
+For each environment, record key attributes:
 
-| Nhóm thuộc tính | Thông tin cần xác định |
+| Attribute Group | Information to Define |
 |---|---|
-| Phiên bản | Ứng dụng, service, schema, runtime và dependency |
-| Cấu hình | Feature flag, timeout, retry, giới hạn và biến môi trường |
-| Hạ tầng | CPU, RAM, lưu trữ, loại máy, container và autoscaling |
-| Kiến trúc triển khai | Số instance, topology, gateway, load balancer và vùng |
-| Mạng | DNS, TLS, firewall, latency, bandwidth và proxy |
-| Dữ liệu | Quy mô, phân bố, tính lịch sử, quan hệ và mức nhạy cảm |
-| Tích hợp | Dịch vụ thật, sandbox, mock, stub và phiên bản hợp đồng |
-| Bảo mật | Danh tính, quyền, secret, chính sách mạng và audit |
-| Thời gian | Clock, timezone, lịch chạy và độ lệch đồng hồ |
-| Vận hành | Monitoring, logging, tracing, backup và quy trình xử lý sự cố |
+| Versions | Application, services, schemas, runtimes, and dependencies |
+| Configuration | Feature flags, timeouts, retries, limits, and environment variables |
+| Infrastructure | CPU, RAM, storage, machine types, containers, and autoscaling |
+| Deployment architecture | Instance counts, topology, gateways, load balancers, and regions |
+| Networking | DNS, TLS, firewalls, latency, bandwidth, and proxies |
+| Data | Scale, distribution, historical depth, relationships, and sensitivity |
+| Integrations | Real services, sandboxes, mocks, stubs, and contract versions |
+| Security | Identities, permissions, secrets, network policies, and auditing |
+| Time | Clocks, timezones, schedules, and clock skew |
+| Operations | Monitoring, logging, tracing, backups, and incident workflows |
 
-Không phải mọi thuộc tính đều cần chi tiết như nhau. Tập trung vào các khác biệt có thể ảnh hưởng đến mục tiêu kiểm thử.
+Not every attribute needs equal detail. Focus on differences capable of impacting test objectives.
 
-### 2.3. Phân biệt tên môi trường với mức độ tương đồng
+### 2.3. Distinguishing Environment Names from Parity Levels
 
-Tên như local, dev, test, integration, staging hoặc pre-production không cho biết chính xác môi trường giống sản xuất đến đâu. Hai môi trường cùng tên staging có thể có topology, dữ liệu và tích hợp rất khác nhau.
+Names like local, dev, test, integration, staging, or pre-production reveal nothing precise about how closely an environment mirrors production. Two environments both named staging can differ radically in topology, data, and integrations.
 
-Vì vậy, không dùng nhãn môi trường làm bằng chứng duy nhất. Hãy ghi cấu hình và chế độ thực tế của các thành phần quan trọng trong lần chạy.
+Therefore, never rely on environment labels as sole evidence. Record the actual configuration and modes of key components during the run.
 
-### 2.4. Xác định phiên bản và thời điểm so sánh
+### 2.4. Recording Versions and Comparison Timestamps
 
-Môi trường thay đổi theo thời gian. Một lần chạy staging tuần trước có thể không đại diện cho bản dựng hiện tại nếu dịch vụ phụ thuộc đã được nâng cấp. Khi so sánh, ghi:
+Environments evolve over time. A staging run from last week may no longer represent the current build if a dependent service upgraded. When comparing, log:
 
-- Commit hoặc build ID.
-- Phiên bản từng dịch vụ quan trọng.
-- Phiên bản schema và migration.
-- Cấu hình hoặc mã định danh cấu hình.
-- Thời điểm chạy.
-- Môi trường và vùng triển khai.
+- Commit or build ID.
+- Versions of each critical service.
+- Schema and migration versions.
+- Configuration or configuration identifier.
+- Execution timestamp.
+- Environment and deployment region.
 
-Nếu không thể xác nhận phiên bản hoặc cấu hình của một phụ thuộc, ghi rõ phần đó chưa được kiểm chứng.
+If a dependency's version or configuration cannot be confirmed, explicitly mark it unverified.
 
-## 3. Những khác biệt môi trường có thể giới hạn bằng chứng
+## 3. Environment Differences That Can Limit Evidence
 
-### 3.1. Hạ tầng và tài nguyên
+### 3.1. Infrastructure and Resources
 
-Môi trường kiểm thử có thể dùng máy nhỏ hơn, ít instance hơn, ổ đĩa khác loại hoặc không có autoscaling. Điều này ảnh hưởng đến:
+Test environments may use smaller machines, fewer instances, different disk types, or lack autoscaling. This impacts:
 
-- Thời gian phản hồi và thông lượng.
-- Hành vi khi cạn CPU, RAM, connection hoặc file handle.
-- Cạnh tranh tài nguyên giữa các tác vụ.
-- Tính ổn định khi chạy song song.
-- Khả năng chịu lỗi của một instance hoặc node.
-- Hiệu năng đọc/ghi và độ trễ lưu trữ.
+- Response times and throughput.
+- Behavior when CPU, RAM, connections, or file handles exhaust.
+- Resource contention across tasks.
+- Stability under parallel execution.
+- Single-instance or node fault tolerance.
+- Read/write performance and storage latency.
 
-Một bài kiểm thử chức năng trên một instance không chứng minh hệ thống hoạt động đúng khi có nhiều instance và chia sẻ trạng thái. Một bài kiểm thử hiệu năng trên hạ tầng nhỏ hơn sản xuất cũng không thể dùng trực tiếp để kết luận năng lực tải sản xuất.
+A functional test on a single instance does not prove the system works across multiple instances sharing state. A performance test on smaller infrastructure than production cannot be used directly to assert production load capacity.
 
-### 3.2. Kiến trúc và topology triển khai
+### 3.2. Deployment Architecture and Topology
 
-Môi trường đơn giản hóa có thể gộp nhiều dịch vụ vào một tiến trình, bỏ gateway hoặc không triển khai nhiều vùng. Điều này có thể che giấu:
+Simplified environments might collapse multiple services into one process, omit gateways, or skip multi-region deployment. This can mask:
 
-- Lỗi giao tiếp qua mạng.
-- Sai cấu hình routing hoặc service discovery.
-- Lỗi phân tán và đồng thời.
-- Khác biệt giữa trạng thái cục bộ và trạng thái dùng chung.
-- Lỗi failover, load balancing hoặc session affinity.
-- Phụ thuộc vào thứ tự khởi động dịch vụ.
+- Network communication failures.
+- Misconfigured routing or service discovery.
+- Distributed and concurrency bugs.
+- Differences between local state and shared state.
+- Failover, load balancing, or session affinity bugs.
+- Service startup order dependencies.
 
-Nếu mục tiêu liên quan đến giao tiếp giữa các dịch vụ hoặc khả năng phục hồi, cần kiểm tra trên topology đại diện hơn hoặc bổ sung kiểm thử chuyên biệt cho các ranh giới bị giản lược.
+If objectives involve inter-service communication or resilience, test on a more representative topology or add targeted tests covering simplified boundaries.
 
-### 3.3. Dữ liệu và trạng thái
+### 3.3. Data and State
 
-Dữ liệu thử nghiệm thường nhỏ, sạch và mới hơn dữ liệu thực tế. Môi trường sản xuất có thể chứa:
+Test data is typically smaller, cleaner, and newer than real-world data. Production may contain:
 
-- Bản ghi lịch sử lâu năm.
-- Dữ liệu thiếu, trùng hoặc không đồng nhất.
-- Quan hệ phức tạp giữa nhiều đối tượng.
-- Phân bố lệch, nhóm dữ liệu lớn và giá trị hiếm.
-- Dữ liệu được tạo bởi phiên bản cũ.
-- Nhiều giao dịch đang ở trạng thái trung gian.
+- Years of historical records.
+- Missing, duplicate, or inconsistent data.
+- Complex relationships across many entities.
+- Skewed distributions, large clusters, and rare values.
+- Data created by legacy versions.
+- Numerous transactions sitting in intermediate states.
 
-Kiểm thử trên vài trăm bản ghi không chứng minh truy vấn sẽ hoạt động tốt trên hàng triệu bản ghi. Dữ liệu tổng hợp cần có phân bố và quan hệ đủ đại diện cho mục tiêu, đồng thời không làm lộ dữ liệu cá nhân.
+Testing on a few hundred records does not prove queries perform well on millions of records. Synthetic data needs sufficiently representative distributions and relationships for the objective without exposing personal data.
 
-### 3.4. Tích hợp và dịch vụ bên ngoài
+### 3.4. Integrations and External Services
 
-Các phụ thuộc có thể ở những chế độ khác nhau:
+Dependencies can operate in different modes:
 
-- Dịch vụ nội bộ triển khai thật.
-- Sandbox do nhà cung cấp cung cấp.
-- Mock hoặc stub do nhóm kiểm thử quản lý.
+- Deployed internal real services.
+- Vendor-provided sandboxes.
+- Test-team-managed mocks or stubs.
 - Service virtualization.
-- Dịch vụ bị vô hiệu hóa hoặc không tham gia.
+- Disabled or absent services.
 
-Mỗi chế độ cung cấp loại bằng chứng khác nhau. Mock có thể giúp kiểm tra nhánh lỗi và logic điều phối, nhưng không xác nhận kết nối, xác thực hoặc hành vi thật của provider. Sandbox gần với tích hợp thực hơn nhưng vẫn có thể khác về dữ liệu, giới hạn, latency và xử lý nghiệp vụ.
+Each mode provides different evidence. Mocks help check error branches and orchestration logic, yet fail to confirm connectivity, authentication, or real provider behavior. Sandboxes come closer to real integration yet may still differ in data, limits, latency, and business handling.
 
-### 3.5. Cấu hình và feature flag
+### 3.5. Configuration and Feature Flags
 
-Cùng một phiên bản mã có thể chạy khác nhau khi cấu hình khác:
+Identical code versions can behave differently under different configurations:
 
-- Feature flag bật hoặc tắt.
-- Timeout và retry khác nhau.
-- Cache TTL khác nhau.
-- Giới hạn request hoặc quota khác nhau.
-- Endpoint và credential khác nhau.
-- Mức log hoặc cơ chế giám sát khác nhau.
-- Cấu hình bảo mật và quyền truy cập khác nhau.
+- Feature flags toggled on or off.
+- Differing timeouts and retries.
+- Differing cache TTLs.
+- Differing request caps or quotas.
+- Differing endpoints and credentials.
+- Differing log levels or monitoring setups.
+- Differing security settings and access permissions.
 
-Nếu kiểm thử không ghi cấu hình, người đọc khó biết kết quả có áp dụng cho cấu hình phát hành hay không. Với thay đổi có điều kiện theo feature flag, cần kiểm tra cả cấu hình bật, tắt và quá trình chuyển đổi nếu có rủi ro.
+If tests omit configuration details, readers cannot tell whether results apply to release configuration. For feature-flagged changes, test enabled, disabled, and transition states if risk warrants.
 
-### 3.6. Mạng và điều kiện người dùng
+### 3.6. Networking and User Conditions
 
-Mạng trong CI hoặc staging thường ổn định hơn mạng người dùng. Môi trường thử có thể không đại diện cho:
+Networks inside CI or staging are typically more stable than user networks. Test environments may fail to represent:
 
-- Độ trễ cao hoặc biến động.
-- Mất gói, ngắt kết nối và kết nối lại.
-- Băng thông thấp.
-- DNS chậm hoặc lỗi.
-- Proxy, firewall hoặc thiết bị trung gian.
-- Mạng di động và chuyển đổi giữa Wi-Fi với cellular.
+- High or fluctuating latency.
+- Packet loss, disconnects, and reconnects.
+- Low bandwidth.
+- Slow or failing DNS.
+- Proxies, firewalls, or middleboxes.
+- Mobile networks and Wi-Fi to cellular handoffs.
 
-Nếu sản phẩm cần hoạt động trong điều kiện mạng không ổn định, cần bổ sung network shaping, fault injection hoặc kiểm thử trên mạng/thiết bị đại diện.
+If products must operate over unstable networks, supplement with network shaping, fault injection, or testing on representative networks/devices.
 
-### 3.7. Danh tính, quyền và bảo mật
+### 3.7. Identities, Permissions, and Security
 
-Môi trường thử có thể dùng tài khoản quản trị chung, chính sách xác thực đơn giản hoặc secret khác sản xuất. Điều này có thể bỏ sót:
+Test environments may use shared admin accounts, simplified auth policies, or test-only secrets. This can overlook:
 
-- Lỗi phân quyền theo vai trò hoặc tenant.
-- Quyền thừa do cấu hình sai.
-- Hết hạn token và luân chuyển khóa.
-- Cấu hình TLS, certificate và trust store.
-- Giới hạn mạng hoặc chính sách truy cập.
-- Audit và kiểm soát dữ liệu nhạy cảm.
+- Role-based or tenant-based authorization bugs.
+- Over-permissioning from misconfiguration.
+- Token expiration and key rotation.
+- TLS, certificate, and trust store settings.
+- Network restrictions or access policies.
+- Auditing and sensitive data controls.
 
-Một kiểm thử đạt với tài khoản quản trị không cung cấp bằng chứng cho quyền của người dùng thông thường. Cần tạo ma trận danh tính và quyền phù hợp với mục tiêu.
+A passing test using an admin account gives zero evidence for regular user permissions. Build an identity and permission matrix matching test objectives.
 
-### 3.8. Thời gian, locale và tác vụ nền
+### 3.8. Time, Locale, and Background Tasks
 
-Đồng hồ, múi giờ, locale và lịch chạy có thể khác giữa môi trường. Điều này ảnh hưởng đến:
+Clocks, timezones, locales, and job schedules can differ across environments. This impacts:
 
-- Hết hạn token và phiên.
-- Lịch hẹn, thanh toán và khuyến mãi.
-- Báo cáo theo ngày hoặc tháng.
-- Tác vụ định kỳ và xử lý hàng đợi.
-- Thứ tự sự kiện và độ lệch đồng hồ.
-- Định dạng số, tiền tệ và ngày giờ.
+- Token and session expirations.
+- Appointments, billing, and promotions.
+- Daily or monthly reports.
+- Periodic jobs and queue processing.
+- Event ordering and clock skew.
+- Number, currency, and date/time formatting.
 
-Kiểm thử cần đặt rõ thời điểm tham chiếu, timezone và locale. Không nên suy ra hành vi thời gian thực từ một môi trường chỉ chạy trong vài phút với đồng hồ hệ thống mặc định.
+Tests must explicitly configure reference timestamps, timezone, and locale. Do not infer real-time behavior from a short-lived environment using default system clocks.
 
-### 3.9. Quan sát và giám sát
+### 3.9. Observability and Monitoring
 
-Môi trường thử có thể bật log chi tiết hoặc có tracing đầy đủ, trong khi sản xuất dùng mức log khác hoặc có sampling. Ngược lại, một môi trường test có thể thiếu metrics và không lưu artifact đủ lâu.
+Test environments may enable verbose logging or full tracing, whereas production uses different log levels or sampling. Conversely, a test environment may lack metrics and short-retain artifacts.
 
-Điều này giới hạn khả năng chứng minh:
+This limits the ability to prove:
 
-- Một sự kiện đã được xử lý ở đâu.
-- Lỗi xảy ra trước hay sau tác dụng phụ.
-- Hệ thống có phát cảnh báo đúng không.
-- Thời gian phản hồi được đo từ điểm nào.
-- Một request có đi qua đúng các thành phần không.
+- Where an event was processed.
+- Whether an error happened before or after side effects.
+- Whether the system fires alerts accurately.
+- From which boundary response time was measured.
+- Whether requests traversed the expected components.
 
-Cần ghi rõ nguồn bằng chứng và mức độ đầy đủ của quan sát. Không kết luận hệ thống không phát sinh lỗi chỉ vì môi trường không có log để nhìn thấy lỗi.
+Explicitly record evidence sources and observability completeness. Never conclude the system produced zero errors merely because the environment lacked logs to observe them.
 
-## 4. Đánh giá mức độ đại diện theo từng thuộc tính
+## 4. Assessing Representativeness per Attribute
 
-### 4.1. Không dùng một nhãn “giống sản xuất” cho toàn bộ môi trường
+### 4.1. Avoid a Blanket "Production-Like" Label for the Entire Environment
 
-Một môi trường có thể gần sản xuất về phiên bản ứng dụng nhưng khác về dữ liệu, tải và tích hợp. Đánh giá theo từng thuộc tính sẽ hữu ích hơn:
+An environment may closely mirror production in application version while diverging in data, load, and integrations. Per-attribute assessment is far more useful:
 
-| Thuộc tính | Mức đại diện | Ví dụ giới hạn |
+| Attribute | Representativeness | Example Limitation |
 |---|---|---|
-| Phiên bản ứng dụng | Cao | Cùng build ứng viên phát hành |
-| Cấu hình | Trung bình | Timeout khác sản xuất |
-| Hạ tầng | Thấp | Một instance nhỏ thay cho cụm nhiều node |
-| Dữ liệu | Trung bình | Dữ liệu tổng hợp nhưng ít bản ghi lịch sử |
-| Tích hợp | Thấp | Provider được thay bằng mock |
-| Mạng | Thấp | Không mô phỏng latency hoặc mất kết nối |
-| Bảo mật | Trung bình | Dùng SSO test nhưng không có chính sách thiết bị thật |
-| Giám sát | Cao | Có log và trace đầy đủ hơn sản xuất |
+| Application version | High | Exact release candidate build |
+| Configuration | Medium | Timeouts differ from production |
+| Infrastructure | Low | Single small instance instead of multi-node cluster |
+| Data | Medium | Synthetic data lacking deep historical records |
+| Integrations | Low | Provider replaced by mock |
+| Networking | Low | No latency or packet loss simulated |
+| Security | Medium | Uses test SSO without real device policies |
+| Monitoring | High | More complete logs and traces than production |
 
-Mức đại diện là nhận định có căn cứ, không phải điểm số tuyệt đối. Cần ghi tiêu chí dùng để đánh giá và ảnh hưởng của khác biệt đến mục tiêu.
+Representativeness is a reasoned judgment, not an absolute score. Record the criteria used and how differences affect objectives.
 
-### 4.2. Ma trận khác biệt và tác động
+### 4.2. Discrepancy and Impact Matrix
 
-Với mỗi khác biệt, xác định:
+For each difference, determine:
 
-1. Môi trường kiểm thử đang dùng điều kiện nào?
-2. Môi trường thực tế dùng điều kiện nào?
-3. Khác biệt có thể ảnh hưởng yêu cầu hoặc rủi ro nào?
-4. Bằng chứng hiện tại có còn hợp lệ không?
-5. Cần kiểm tra bổ sung hay chấp nhận giới hạn?
+1. Which condition is the test environment using?
+2. Which condition does the real-world environment use?
+3. Which requirements or risks could the difference affect?
+4. Is current evidence still valid?
+5. Are supplementary tests needed, or is the limitation acceptable?
 
-Ví dụ:
+Example:
 
-| Khác biệt | Rủi ro bị che giấu | Bằng chứng bổ sung |
+| Difference | Masked Risk | Supplementary Evidence |
 |---|---|---|
-| Mock payment provider | Sai xác thực, webhook hoặc đối soát | Contract test và sandbox integration |
-| Database ít dữ liệu | Truy vấn chậm hoặc hết tài nguyên khi dữ liệu lớn | Dataset đại diện và performance test |
-| Chỉ một instance | Lỗi đồng thời hoặc failover | Multi-instance integration và resilience test |
-| Tài khoản quản trị | Lỗi phân quyền | Role/tenant matrix với tài khoản giới hạn |
-| Không có network fault | Timeout và retry không an toàn | Network fault injection |
-| Locale mặc định duy nhất | Parse hoặc định dạng sai ở locale khác | Locale matrix |
-| Không chạy job nền | Trạng thái tồn đọng hoặc xử lý trễ | Scheduler test và kiểm tra hàng đợi |
+| Mock payment provider | Broken auth, webhooks, or settlement | Contract tests and sandbox integration |
+| Low-volume database | Slow queries or resource exhaustion at scale | Representative dataset and performance tests |
+| Single instance only | Concurrency or failover bugs | Multi-instance integration and resilience tests |
+| Admin account used | Authorization defects | Role/tenant matrix with restricted accounts |
+| No network faults | Unsafe timeouts and retries | Network fault injection |
+| Single default locale | Parsing or formatting errors in other locales | Locale matrix |
+| Background jobs disabled | Backlogs or delayed processing | Scheduler tests and queue verification |
 
-### 4.3. Xác định mức đại diện cần thiết theo mục tiêu
+### 4.3. Determining Required Representativeness by Objective
 
-Không cần mọi môi trường phải giống sản xuất ở mọi thuộc tính. Mức đại diện cần phù hợp với câu hỏi kiểm thử:
+Not every environment needs production parity across all attributes. Representativeness must match the test question:
 
-- Kiểm tra logic tính giá có thể dùng dữ liệu cố định và mock phụ thuộc.
-- Kiểm tra hợp đồng API cần provider/consumer và schema tương ứng.
-- Kiểm tra tích hợp cần các ranh giới thật hoặc sandbox đủ đại diện.
-- Kiểm tra tải cần hạ tầng, dữ liệu và tải gần với mục tiêu vận hành.
-- Kiểm tra failover cần topology và cơ chế lỗi tương ứng.
-- Kiểm tra phân quyền cần danh tính, vai trò và chính sách thực tế.
-- Kiểm tra trải nghiệm người dùng cần thiết bị, trình duyệt và công nghệ hỗ trợ trong phạm vi cam kết.
+- Testing pricing logic can use fixed data and mocked dependencies.
+- Testing API contracts requires matching providers/consumers and schemas.
+- Testing integrations requires real boundaries or sufficiently representative sandboxes.
+- Testing load requires infrastructure, data, and traffic close to operational targets.
+- Testing failover requires corresponding topology and fault mechanisms.
+- Testing authorization requires realistic identities, roles, and policies.
+- Testing user experience requires devices, browsers, and assistive technologies within committed scope.
 
-Môi trường càng đơn giản thì kiểm thử càng dễ lặp lại, nhưng một số rủi ro cần được kiểm tra ở môi trường khác. Mục tiêu là ghép nhiều nguồn bằng chứng, không yêu cầu một môi trường duy nhất chứng minh mọi thứ.
+Simpler environments yield more repeatable tests, yet certain risks must be tested elsewhere. The goal is combining multiple evidence sources rather than expecting a single environment to prove everything.
 
-## 5. Xác định giới hạn kết luận cho từng loại kiểm thử
+## 5. Defining Conclusion Limits per Test Type
 
-### 5.1. Unit và component testing
+### 5.1. Unit and Component Testing
 
-**Có thể hỗ trợ kết luận về:**
+**Can support conclusions about:**
 
-- Quy tắc logic trong phạm vi thành phần.
-- Xử lý đầu vào và trạng thái được cung cấp.
-- Nhánh lỗi được mô phỏng.
-- Bất biến và kết quả tính toán.
+- Logic rules within component boundaries.
+- Handling of supplied inputs and states.
+- Simulated error branches.
+- Invariants and calculation outcomes.
 
-**Giới hạn thường gặp:**
+**Common limitations:**
 
-- Không xác nhận tích hợp mạng hoặc cấu hình triển khai.
-- Mock có thể không phản ánh provider thật.
-- Không chứng minh transaction và concurrency của hạ tầng thật nếu đã thay thế.
-- Không xác nhận toàn bộ hành trình xuyên hệ thống.
+- Does not verify network integration or deployment configuration.
+- Mocks may diverge from real providers.
+- Does not prove real infrastructure transactions and concurrency if replaced.
+- Does not verify cross-system journeys.
 
-### 5.2. API và contract testing
+### 5.2. API and Contract Testing
 
-**Có thể hỗ trợ kết luận về:**
+**Can support conclusions about:**
 
-- Schema request/response.
-- Mã trạng thái và cấu trúc lỗi.
-- Tương thích provider–consumer trong hợp đồng được kiểm tra.
-- Quy tắc API ở các điều kiện đã chạy.
+- Request/response schemas.
+- Status codes and error structures.
+- Provider–consumer compatibility within tested contracts.
+- API rules under executed conditions.
 
-**Giới hạn thường gặp:**
+**Common limitations:**
 
-- Không tự chứng minh hiệu năng dưới tải.
-- Không xác nhận mọi tích hợp ngoài nếu dùng mock.
-- Không bao phủ hành vi UI hoặc toàn bộ hành trình.
-- Có thể bỏ sót khác biệt cấu hình hoặc dữ liệu thực tế.
+- Does not independently prove performance under load.
+- Does not confirm external integrations if mocked.
+- Does not cover UI behavior or full user journeys.
+- May miss real configuration or data discrepancies.
 
-### 5.3. Integration testing
+### 5.3. Integration Testing
 
-**Có thể hỗ trợ kết luận về:**
+**Can support conclusions about:**
 
-- Giao tiếp giữa các thành phần được triển khai.
-- Serialization, xác thực và xử lý lỗi ở ranh giới.
-- Transaction, event và trạng thái giữa các dịch vụ trong môi trường.
+- Communication between deployed components.
+- Boundary serialization, authentication, and error handling.
+- Transactions, events, and state across in-environment services.
 
-**Giới hạn thường gặp:**
+**Common limitations:**
 
-- Topology có thể ít node hơn thực tế.
-- Một số provider vẫn là sandbox hoặc mock.
-- Dữ liệu và tải có thể không đại diện.
-- Không chứng minh vận hành dài hạn hoặc khả năng phục hồi ở quy mô sản xuất.
+- Topology may have fewer nodes than production.
+- Some providers remain sandboxes or mocks.
+- Data and load may not be representative.
+- Does not prove long-term operation or production-scale resilience.
 
-### 5.4. System và E2E testing
+### 5.4. System and E2E Testing
 
-**Có thể hỗ trợ kết luận về:**
+**Can support conclusions about:**
 
-- Hành trình hoặc chức năng xuyên qua các thành phần được tham gia.
-- Kết quả nghiệp vụ cuối của các kịch bản đã chạy.
-- Phối hợp giữa các dịch vụ và giao diện trong cấu hình cụ thể.
+- Journeys or functions traversing participating components.
+- End business outcomes of executed scenarios.
+- Coordination between services and UI under specific configurations.
 
-**Giới hạn thường gặp:**
+**Common limitations:**
 
-- Chỉ bao phủ các hành trình và dữ liệu đã chọn.
-- Có thể dùng mock cho ranh giới quan trọng.
-- Môi trường có thể khác sản xuất về tải, dữ liệu, quyền hoặc topology.
-- Một số lỗi hiếm, dài hạn hoặc phụ thuộc vận hành không xuất hiện trong lần chạy.
+- Covers only selected journeys and data.
+- May mock critical external boundaries.
+- Environment may differ from production in load, data, permissions, or topology.
+- Rare, long-horizon, or operationally dependent bugs may not surface in the run.
 
-### 5.5. Performance và resilience testing
+### 5.5. Performance and Resilience Testing
 
-**Có thể hỗ trợ kết luận về:**
+**Can support conclusions about:**
 
-- Hiệu năng trong tải, dữ liệu và hạ tầng được mô tả.
-- Ngưỡng tài nguyên và hành vi khi có lỗi được tiêm vào.
-- Khả năng phục hồi theo kịch bản và thời gian quan sát.
+- Performance under described load, data, and infrastructure.
+- Resource thresholds and behavior under injected faults.
+- Recoverability per scenario and observed duration.
 
-**Giới hạn thường gặp:**
+**Common limitations:**
 
-- Kết quả phụ thuộc mạnh vào hạ tầng và phân bố tải.
-- Mô phỏng không phản ánh đầy đủ hành vi dịch vụ thật.
-- Một lần chạy ngắn không chứng minh ổn định dài hạn.
-- Không thể suy rộng trực tiếp sang quy mô khác nếu chưa có mô hình và bằng chứng phù hợp.
+- Results depend heavily on infrastructure and load distribution.
+- Simulations do not capture full real-service behavior.
+- Short runs do not prove long-term stability.
+- Cannot extrapolate directly to other scales without proper modeling and evidence.
 
-## 6. Thiết kế chiến lược bổ sung bằng chứng
+## 6. Designing an Evidence Supplementation Strategy
 
-### 6.1. Ghép nhiều môi trường và phương pháp
+### 6.1. Combining Multiple Environments and Methods
 
-Một chiến lược hợp lý có thể dùng:
+A sound strategy might combine:
 
-- Local/CI để phản hồi nhanh và kiểm tra logic.
-- Integration để xác nhận các ranh giới dịch vụ.
-- Staging/pre-production để kiểm tra cấu hình phát hành và hành trình quan trọng.
-- Kiểm thử tải trên hạ tầng đại diện để đo năng lực.
-- Kiểm thử bảo mật trong phạm vi được phép.
-- Smoke hoặc synthetic monitoring sau triển khai để xác nhận hoạt động thực tế.
+- Local/CI for rapid feedback and logic verification.
+- Integration for verifying service boundaries.
+- Staging/pre-production for release configuration and critical journeys.
+- Load testing on representative infrastructure for capacity measurement.
+- Security testing within authorized scope.
+- Post-deployment smoke tests or synthetic monitoring for real operational verification.
 
-Mỗi tầng bổ sung một loại bằng chứng. Cần tránh lặp lại cùng một kiểm thử ở nhiều môi trường mà không có mục tiêu rõ ràng.
+Each layer adds distinct evidence. Avoid repeating identical tests across multiple environments without clear purpose.
 
-### 6.2. Bổ sung kiểm thử cho khác biệt đã xác định
+### 6.2. Adding Tests for Identified Discrepancies
 
-Ví dụ nếu staging dùng mock cho nhà cung cấp thanh toán:
+For example, if staging mocks the payment provider:
 
-1. Contract test xác nhận request và response theo hợp đồng.
-2. Test với sandbox xác nhận xác thực và giao thức tích hợp.
-3. Fault injection xác nhận timeout, retry và trạng thái chưa rõ.
-4. E2E xác nhận hành trình đặt hàng trong cấu hình staging.
-5. Kiểm tra sau triển khai được phê duyệt xác nhận một số hành vi an toàn trên endpoint thật.
+1. Contract tests verify requests and responses comply with contracts.
+2. Sandbox tests verify authentication and integration protocols.
+3. Fault injection verifies timeouts, retries, and ambiguous states.
+4. E2E tests verify the ordering journey in staging configuration.
+5. Approved post-deployment checks verify safe behaviors against real endpoints.
 
-Các bước này không nhất thiết chạy trong cùng một pipeline. Hãy chọn vị trí phù hợp với chi phí, rủi ro và quyền truy cập.
+These steps need not run in a single pipeline. Place them according to cost, risk, and access permissions.
 
-### 6.3. Dùng dữ liệu đại diện
+### 6.3. Using Representative Data
 
-Khi dữ liệu test nhỏ hoặc sạch hơn thực tế, bổ sung:
+When test data is smaller or cleaner than reality, add:
 
-- Dữ liệu tổng hợp có phân bố gần với thực tế.
-- Bản ghi lịch sử và trạng thái cũ.
-- Dữ liệu biên và quan hệ phức tạp.
-- Dữ liệu lệch hoặc dữ liệu hiếm theo rủi ro.
-- Kích thước dữ liệu phù hợp với mục tiêu tải.
+- Synthetic data with distributions close to real life.
+- Historical records and legacy states.
+- Boundary data and complex relationships.
+- Skewed or rare risk-targeted data.
+- Data volumes matching load targets.
 
-Nếu không thể dùng dữ liệu thật, ghi cách tổng hợp và những đặc tính không được mô hình hóa.
+If real data cannot be used, document synthesis methods and unmodeled traits.
 
-### 6.4. Dùng fault injection có kiểm soát
+### 6.4. Using Controlled Fault Injection
 
-Để kiểm tra rủi ro mạng và phụ thuộc, có thể mô phỏng:
+To test network and dependency risks, simulate:
 
-- Latency cao.
-- Mất kết nối.
-- Timeout trước hoặc sau khi dịch vụ xử lý.
-- Phản hồi lỗi hoặc sai định dạng.
-- Event trùng hoặc đến sai thứ tự.
-- Một instance hoặc node không sẵn sàng.
-- Cơ sở dữ liệu hoặc broker tạm thời không truy cập được.
+- High latency.
+- Dropped connections.
+- Timeouts before or after service processing.
+- Error or malformed responses.
+- Duplicate or out-of-order events.
+- Unavailable instances or nodes.
+- Temporarily unreachable databases or brokers.
 
-Fault injection cần giới hạn phạm vi, môi trường và tài nguyên. Không gây lỗi trên hệ thống sản xuất nếu chưa có phê duyệt và cơ chế bảo vệ rõ ràng.
+Scope fault injection tightly by environment and resources. Never inject faults in production without explicit approval and safeguards.
 
-### 6.5. Xác minh cấu hình phát hành
+### 6.5. Verifying Release Configuration
 
-Trước phát hành, so sánh các cấu hình quan trọng giữa staging và production:
+Prior to release, compare critical settings between staging and production:
 
-- Feature flag và tham số ứng dụng.
-- Timeout, retry và connection pool.
-- Endpoint, certificate và trust chain.
-- Quyền, role và secret reference.
-- Autoscaling và resource limit.
-- Cache, queue và scheduler.
-- Logging, tracing và alert.
-- Chính sách backup, retention và migration.
+- Feature flags and application parameters.
+- Timeouts, retries, and connection pools.
+- Endpoints, certificates, and trust chains.
+- Permissions, roles, and secret references.
+- Autoscaling and resource limits.
+- Caches, queues, and schedulers.
+- Logging, tracing, and alerts.
+- Backup, retention, and migration policies.
 
-Không cần chia sẻ giá trị secret trong báo cáo. Có thể so sánh mã định danh cấu hình, trạng thái và nguồn quản lý secret.
+Avoid sharing secret values in reports. Compare config identifiers, statuses, and secret management sources instead.
 
-## 7. Đánh giá bằng chứng từ staging và production
+## 7. Evaluating Evidence from Staging and Production
 
-### 7.1. Staging là bằng chứng trước phát hành
+### 7.1. Staging as Pre-Release Evidence
 
-Staging hữu ích khi có cùng build hoặc cấu hình gần với bản phát hành. Tuy nhiên, cần ghi rõ:
+Staging is useful when running the release candidate build or near-release configuration. Still, explicitly state:
 
-- Những thành phần nào giống production.
-- Những thành phần nào dùng sandbox hoặc mock.
-- Dữ liệu và tải có đại diện không.
-- Các khác biệt về quyền, mạng và hạ tầng.
-- Những kiểm tra nào chưa thể thực hiện.
+- Which components match production.
+- Which components use sandboxes or mocks.
+- Whether data and load are representative.
+- Differences in permissions, networking, and infrastructure.
+- Which checks could not be run.
 
-Một staging đạt có thể hỗ trợ quyết định phát hành trong phạm vi đã kiểm tra, nhưng không loại trừ sự cố do dữ liệu, tải, cấu hình hoặc hành vi chỉ tồn tại ở production.
+A passing staging run supports release decisions within tested scope, yet does not rule out incidents driven by data, load, configuration, or production-only behaviors.
 
-### 7.2. Kiểm thử trên production có kiểm soát
+### 7.2. Controlled Production Testing
 
-Một số bằng chứng chỉ có thể thu được sau triển khai, chẳng hạn hành vi trên hạ tầng và tuyến mạng thực tế. Có thể dùng:
+Some evidence can only be captured post-deployment, such as behavior over live infrastructure and network routes. Use:
 
-- Smoke test với tài khoản hoặc dữ liệu thử đã được phê duyệt.
-- Synthetic monitoring trên hành trình không gây tác dụng phụ ngoài dự kiến.
-- Kiểm tra read-only và truy vấn trạng thái.
-- Quan sát metrics, log, trace và cảnh báo.
-- Canary hoặc progressive rollout với tiêu chí dừng rõ ràng.
+- Smoke tests with approved test accounts or data.
+- Synthetic monitoring on journeys without unintended side effects.
+- Read-only checks and status queries.
+- Observing metrics, logs, traces, and alerts.
+- Canary or progressive rollouts with explicit halt criteria.
 
-Kiểm thử production cần có phạm vi, quyền và cơ chế an toàn. Tránh tạo giao dịch, gửi thông báo đến khách thật hoặc thay đổi dữ liệu không thể hoàn tác chỉ để có bằng chứng.
+Production testing requires clear scope, authorization, and safety guardrails. Avoid generating real transactions, messaging real customers, or making irreversible data edits just to gather evidence.
 
-### 7.3. Không dùng production như nơi thay thế kiểm thử đầy đủ
+### 7.3. Never Use Production as a Substitute for Thorough Testing
 
-Production có dữ liệu và tải thật, nhưng không phải mọi tình huống đều có thể hoặc nên tạo ở đó. Những tình huống như xóa dữ liệu, vượt giới hạn, thử quyền trái phép hoặc gây lỗi phụ thuộc cần được kiểm tra trong môi trường an toàn hoặc bằng phương pháp được phê duyệt.
+Production has real data and real load, yet not every scenario can or should be triggered there. Scenarios like data deletion, quota exhaustion, unauthorized access attempts, or dependency faults must be tested in safe environments or via approved methods.
 
-Kết quả giám sát production có thể bổ sung bằng chứng về vận hành, nhưng không thay thế kiểm thử có kiểm soát cho các nhánh hiếm và tình huống phá hủy.
+Production monitoring adds operational evidence, but never replaces controlled testing for rare branches and destructive scenarios.
 
-## 8. Đánh giá giới hạn theo rủi ro và mức độ nghiêm trọng
+## 8. Assessing Limitations by Risk and Severity
 
-### 8.1. Xác định rủi ro chưa được loại trừ
+### 8.1. Identifying Uneliminated Risks
 
-Với mỗi khác biệt môi trường, hỏi:
+For each environment difference, ask:
 
-- Có thể che giấu loại lỗi nào?
-- Hậu quả nếu lỗi xảy ra là gì?
-- Bao nhiêu người dùng hoặc quy trình bị ảnh hưởng?
-- Có thể phát hiện bằng monitoring không?
-- Có thể phục hồi hoặc rollback không?
-- Có cách kiểm thử bổ sung an toàn không?
-- Ai có quyền chấp nhận rủi ro còn lại?
+- What class of defect could this mask?
+- What is the consequence if that defect occurs?
+- How many users or workflows are impacted?
+- Can monitoring detect it?
+- Can we recover or roll back?
+- Is there a safe supplementary test?
+- Who holds authority to accept residual risk?
 
-Không phải mọi khác biệt đều cần xử lý trước phát hành. Nhưng khác biệt liên quan đến tiền, dữ liệu nhạy cảm, quyền truy cập, tính toàn vẹn hoặc hành trình cốt lõi cần được xem xét kỹ.
+Not every difference requires resolution prior to release. However, differences affecting money, sensitive data, access control, integrity, or core journeys demand thorough scrutiny.
 
-### 8.2. Ma trận rủi ro còn lại
+### 8.2. Residual Risk Matrix
 
-| Rủi ro | Khả năng bị che giấu bởi môi trường | Hậu quả | Hành động gợi ý |
+| Risk | Likelihood Masked by Environment | Consequence | Suggested Action |
 |---|---|---|---|
-| Sai xác thực với payment provider | Cao nếu dùng mock | Cao | Kiểm tra sandbox và cấu hình phát hành |
-| Truy vấn chậm trên dữ liệu lớn | Cao nếu dataset nhỏ | Trung bình/cao | Performance test với dữ liệu đại diện |
-| Lỗi quyền giữa tenant | Cao nếu chỉ dùng admin | Cao | Test ma trận role/tenant |
-| Retry tạo giao dịch trùng | Trung bình nếu mock quá đơn giản | Cao | Fault injection và đối soát |
-| Lỗi failover nhiều vùng | Cao nếu staging một vùng | Cao | Resilience test trên topology phù hợp |
-| Lỗi hiển thị theo locale | Cao nếu chỉ chạy một locale | Trung bình | Locale matrix |
-| Mất log khi sampling | Có thể cao nếu quan sát hạn chế | Tùy sự cố | Kiểm tra tracing/monitoring và cảnh báo |
+| Broken auth with payment provider | High if mocked | High | Check sandbox and release configuration |
+| Slow queries on large datasets | High if dataset small | Medium/high | Performance test with representative data |
+| Cross-tenant permission bugs | High if admin-only | High | Test role/tenant matrix |
+| Retries creating duplicate transactions | Medium if mock oversimplified | High | Fault injection and reconciliation |
+| Multi-region failover bugs | High if staging single-region | High | Resilience test on matching topology |
+| Locale formatting bugs | High if single-locale | Medium | Locale matrix |
+| Dropped logs under sampling | Potentially high if observability restricted | Incident-dependent | Check tracing/monitoring and alerts |
 
-Ma trận cần được điều chỉnh theo sản phẩm. Mức khả năng và hậu quả phải dựa trên dữ liệu, lịch sử sự cố hoặc đánh giá có căn cứ.
+Tailor the matrix to the product. Likelihood and impact ratings must rest on data, incident history, or reasoned assessment.
 
-### 8.3. Quyết định chấp nhận rủi ro
+### 8.3. Risk Acceptance Decisions
 
-Nếu không thể bổ sung bằng chứng trước phát hành, ghi rõ:
+When supplementary evidence cannot be gathered pre-release, document:
 
-- Rủi ro cụ thể.
-- Khác biệt môi trường tạo ra giới hạn.
-- Bằng chứng hiện có.
-- Lý do chưa thể kiểm tra thêm.
-- Biện pháp giảm thiểu.
-- Chỉ số hoặc cảnh báo cần theo dõi.
-- Người có thẩm quyền chấp nhận.
-- Thời điểm hoặc điều kiện xem xét lại.
+- Specific risk.
+- Environment difference creating the limitation.
+- Existing evidence.
+- Why further testing is currently infeasible.
+- Mitigations.
+- Metrics or alerts to monitor.
+- Accountable approver.
+- Review date or trigger condition.
 
-Không nên biến “chưa kiểm tra” thành “đạt có điều kiện” nếu chưa có người chịu trách nhiệm và biện pháp theo dõi. Việc chấp nhận rủi ro phải minh bạch và có thời hạn hoặc điều kiện xem xét khi phù hợp.
+Never turn "untested" into "conditional pass" without an accountable owner and active monitoring. Risk acceptance must be transparent and time-bound or trigger-bound where appropriate.
 
-## 9. Ghi nhận và báo cáo giới hạn bằng chứng
+## 9. Documenting and Reporting Evidence Limitations
 
-### 9.1. Mẫu hồ sơ môi trường kiểm thử
+### 9.1. Test Environment Profile Template
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Test run ID | Mã lần chạy |
-| Build / commit | Phiên bản ứng dụng |
-| Environment | Local, CI, integration, staging hoặc production |
-| Time | Thời điểm chạy và timezone |
-| Configuration | Mã hoặc phiên bản cấu hình |
-| Infrastructure | Tài nguyên và topology liên quan |
-| Data profile | Quy mô, phân bố và nguồn dữ liệu |
-| Dependencies | Thành phần thật, sandbox, mock hoặc stub |
-| Security context | Tài khoản, vai trò và phạm vi quyền |
-| Network conditions | Latency, giới hạn hoặc mô phỏng lỗi |
-| Observability | Log, metrics, trace và artifact |
-| Differences | Khác biệt so với môi trường tham chiếu |
-| Limitations | Những điều chưa được xác minh |
-| Residual risks | Rủi ro còn lại và hành động tiếp theo |
+| Test run ID | Run identifier |
+| Build / commit | Application version |
+| Environment | Local, CI, integration, staging, or production |
+| Time | Run timestamp and timezone |
+| Configuration | Config ID or version |
+| Infrastructure | Relevant resources and topology |
+| Data profile | Scale, distribution, and data source |
+| Dependencies | Real components, sandboxes, mocks, or stubs |
+| Security context | Accounts, roles, and permission scopes |
+| Network conditions | Latency, caps, or fault simulations |
+| Observability | Logs, metrics, traces, and artifacts |
+| Differences | Discrepancies vs. reference environment |
+| Limitations | Items not yet verified |
+| Residual risks | Remaining risks and next actions |
 
-### 9.2. Mẫu ghi nhận giới hạn cho một trường hợp kiểm thử
+### 9.2. Test Case Limitation Record Template
 
-| Nội dung | Ví dụ |
+| Item | Example |
 |---|---|
-| Mục tiêu | Xác nhận khách thanh toán đơn thành công |
-| Môi trường | Staging |
-| Thành phần thật | Web, Order API, Payment service, database |
-| Thành phần mô phỏng | Payment provider được thay bằng sandbox |
-| Dữ liệu | Khách và sản phẩm tổng hợp, tồn kho được seed |
-| Kết quả | Đơn được xác nhận, giao dịch sandbox thành công |
-| Giới hạn | Chưa xác minh settlement và hành vi chống gian lận của endpoint production |
-| Bằng chứng bổ sung | Đối soát sandbox; kiểm tra vận hành sau triển khai theo quy trình được duyệt |
-| Rủi ro còn lại | Khác biệt giữa sandbox và production |
+| Objective | Verify customer successfully pays for an order |
+| Environment | Staging |
+| Real components | Web, Order API, Payment service, database |
+| Simulated components | Payment provider replaced by sandbox |
+| Data | Synthetic customers and products, seeded inventory |
+| Result | Order confirmed, sandbox transaction succeeded |
+| Limitations | Settlement and production fraud-prevention behavior unverified |
+| Supplementary evidence | Sandbox reconciliation; approved post-deployment operational checks |
+| Residual risk | Differences between sandbox and production |
 
-### 9.3. Cách viết kết luận chính xác
+### 9.3. Writing Accurate Conclusions
 
-Ví dụ kết luận có giới hạn:
+Example bounded conclusion:
 
-> Bộ kiểm thử E2E đạt trên staging với build đã ghi nhận. Các dịch vụ nội bộ trong hành trình đặt hàng chạy bằng bản dựng thật của môi trường; nhà cung cấp thanh toán sử dụng sandbox. Kết quả xác nhận luồng tạo đơn, cập nhật tồn kho và xử lý phản hồi sandbox trong các kịch bản đã chạy. Chưa có bằng chứng về settlement, chống gian lận và giới hạn tải của endpoint production. Các nội dung này được theo dõi bằng kiểm tra tích hợp và giám sát sau triển khai theo phạm vi được phê duyệt.
+> The E2E suite passed on staging against the recorded build. Internal services in the checkout journey ran real staging builds; the payment provider used a sandbox. Results confirm order creation, inventory updates, and sandbox response handling across executed scenarios. Evidence is absent for settlement, fraud checks, and production endpoint load limits. These areas are covered via integration checks and approved post-deployment monitoring.
 
-Cách viết này nêu kết quả, điều kiện, phạm vi và giới hạn. Tránh câu như “toàn bộ hệ thống đã được kiểm thử thành công” nếu bằng chứng chỉ bao phủ một phần.
+This phrasing states outcomes, conditions, scope, and limitations. Avoid sweeping claims like "the entire system was tested successfully" when evidence covers only part of it.
 
-### 9.4. Truy vết giới hạn đến yêu cầu và quyết định phát hành
+### 9.4. Tracing Limitations to Requirements and Release Decisions
 
-Liên kết:
+Link:
 
-- Yêu cầu hoặc thuộc tính chất lượng.
-- Test case và test run.
-- Môi trường cùng khác biệt.
-- Bằng chứng đạt/không đạt.
-- Giới hạn và rủi ro còn lại.
-- Hành động khắc phục hoặc kiểm tra bổ sung.
-- Người chấp nhận rủi ro và quyết định phát hành.
+- Requirements or quality attributes.
+- Test cases and test runs.
+- Environments and discrepancies.
+- Pass/fail evidence.
+- Limitations and residual risks.
+- Remediation actions or supplementary checks.
+- Risk approvers and release decisions.
 
-Khi môi trường được nâng cấp hoặc khác biệt được loại bỏ, cập nhật hồ sơ và chạy lại kiểm thử liên quan. Không để giới hạn cũ tiếp tục xuất hiện trong báo cáo sau khi điều kiện đã thay đổi.
+When environments upgrade or discrepancies disappear, update records and rerun relevant tests. Never let stale limitations persist in reports once conditions change.
 
-## 10. Ví dụ tổng hợp: giới hạn bằng chứng của một hành trình đặt hàng
+## 10. Comprehensive Example: Evidence Limitations of an Ordering Journey
 
-Giả sử hành trình gồm Web, Order API, Inventory, Payment service, nhà cung cấp thanh toán, message broker và Notification.
+Suppose the journey spans Web, Order API, Inventory, Payment service, payment provider, message broker, and Notification.
 
-### 10.1. Điều kiện môi trường
+### 10.1. Environment Conditions
 
-| Thuộc tính | Staging | Production tham chiếu |
+| Attribute | Staging | Reference Production |
 |---|---|---|
-| Ứng dụng | Build ứng viên phát hành | Build đã triển khai |
-| Dịch vụ nội bộ | Bản dựng thật của staging | Bản triển khai thật |
-| Database | Dữ liệu tổng hợp, dung lượng nhỏ hơn | Dữ liệu giao dịch lớn và lịch sử dài |
-| Payment provider | Sandbox | Endpoint production |
-| Broker | Một cụm nhỏ | Cụm có cấu hình HA |
-| Tải | Một tập hồi quy nhỏ | Tải biến động theo giờ |
-| Tài khoản | Tài khoản thử có quyền giới hạn | Vai trò và chính sách thật |
-| Giám sát | Log chi tiết, trace đầy đủ | Có sampling và chính sách retention |
+| Application | Release candidate build | Deployed build |
+| Internal services | Real staging builds | Real deployment |
+| Database | Synthetic data, smaller size | Large transaction data and long history |
+| Payment provider | Sandbox | Production endpoint |
+| Broker | Small single cluster | HA-configured cluster |
+| Load | Small regression suite | Hourly fluctuating traffic |
+| Accounts | Test accounts with limited permissions | Real roles and policies |
+| Monitoring | Verbose logs, full traces | Sampling and retention policies |
 
-### 10.2. Kết quả kiểm thử staging
+### 10.2. Staging Test Results
 
-Các kịch bản đã chạy:
+Executed scenarios:
 
-- Đặt hàng với tồn kho đủ.
-- Thanh toán thành công qua sandbox.
-- Thanh toán bị từ chối.
-- Hủy đơn ở trạng thái được phép.
-- Gửi lại yêu cầu với cùng idempotency key.
+- Place order with sufficient stock.
+- Successful payment via sandbox.
+- Declined payment.
+- Cancel order in permitted state.
+- Retry request with identical idempotency key.
 
-Kết quả đều đạt theo tiêu chí đã xác định. Điều đó cung cấp bằng chứng về luồng ứng dụng và các dịch vụ nội bộ trong cấu hình staging.
+All passed against defined criteria. This provides evidence for application flow and internal services in staging configuration.
 
-### 10.3. Giới hạn còn lại
+### 10.3. Remaining Limitations
 
-- Sandbox không đại diện đầy đủ cho settlement và chống gian lận production.
-- Dataset nhỏ chưa chứng minh hiệu năng truy vấn với dữ liệu lịch sử lớn.
-- Cụm broker staging nhỏ chưa xác nhận failover production.
-- Tải hồi quy chưa đại diện giờ cao điểm.
-- Ma trận tài khoản chưa bao phủ mọi vai trò và tenant.
-- Mức log staging khác production nên cách điều tra có thể khác.
+- Sandbox does not fully represent production settlement and fraud detection.
+- Small dataset does not prove query performance on large historical data.
+- Small staging broker cluster has not verified production failover.
+- Regression load does not represent peak traffic hours.
+- Account matrix does not cover all roles and tenants.
+- Staging log levels differ from production, so diagnostic paths may vary.
 
-### 10.4. Kế hoạch bổ sung bằng chứng
+### 10.4. Plan to Supplement Evidence
 
-| Khoảng trống | Kiểm tra bổ sung |
+| Gap | Supplementary Check |
 |---|---|
-| Hành vi payment production | Contract và sandbox integration; kiểm tra cấu hình; đối soát sau triển khai trong phạm vi an toàn |
-| Dữ liệu lớn | Performance test với dữ liệu tổng hợp có phân bố đại diện |
-| Broker HA | Resilience test trên topology tương ứng |
-| Tải giờ cao điểm | Load và stress test theo mô hình tải đã xác nhận |
-| Quyền tenant | Role/tenant matrix và kiểm tra truy cập đối tượng |
-| Quan sát production | Synthetic monitoring, metrics và trace theo chính sách |
+| Production payment behavior | Contract and sandbox integration; config check; safe post-deployment reconciliation |
+| Large data | Performance tests with synthetic data of representative distribution |
+| Broker HA | Resilience tests on matching topology |
+| Peak traffic load | Load and stress tests matching validated load models |
+| Tenant permissions | Role/tenant matrix and object-access checks |
+| Production observability | Synthetic monitoring, metrics, and traces per policy |
 
-Nhóm có thể đưa ra quyết định phát hành khi các rủi ro trọng yếu đã có bằng chứng hoặc được người có thẩm quyền chấp nhận kèm biện pháp giảm thiểu. Kết quả staging không cần bị phủ nhận; cần mô tả đúng phần nó đã chứng minh.
+Teams can make release decisions once critical risks have evidence or authorized acceptance backed by mitigations. Staging results need not be dismissed; simply state accurately what they proved.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-1. **Coi staging là bản sao production:** không kiểm tra khác biệt về cấu hình, dữ liệu, hạ tầng và tích hợp.
-2. **Suy rộng từ kết quả pass:** cho rằng tất cả rủi ro đã được loại trừ dù chỉ chạy một số kịch bản.
-3. **Không ghi phiên bản và cấu hình:** kết quả không thể tái tạo hoặc không rõ áp dụng cho bản dựng nào.
-4. **Bỏ qua dữ liệu:** dùng dataset nhỏ, sạch và mới rồi kết luận truy vấn hoặc báo cáo sẽ hoạt động ở quy mô thực.
-5. **Nhầm mock với tích hợp thật:** báo cáo hành trình đạt mà không nêu phụ thuộc đã được thay thế.
-6. **Dùng tài khoản quá quyền:** bỏ sót lỗi phân quyền và ranh giới tenant.
-7. **Không kiểm tra topology:** bỏ qua lỗi nhiều instance, failover và trạng thái phân tán.
-8. **Không đại diện điều kiện mạng:** bỏ sót timeout, retry và kết nối không ổn định.
-9. **Không so sánh cấu hình phát hành:** feature flag, timeout hoặc giới hạn khác làm thay đổi hành vi.
-10. **Dựa vào log không đầy đủ:** kết luận không có lỗi dù nguồn quan sát không ghi nhận được lỗi.
-11. **Dùng production cho thử nghiệm không an toàn:** tạo tác dụng phụ hoặc thay đổi dữ liệu thật ngoài phạm vi được phép.
-12. **Ghi giới hạn nhưng không có hành động:** không xác định người chịu trách nhiệm, cách giảm thiểu hoặc điều kiện xem xét lại.
+1. **Treating staging as a production clone:** ignoring differences in config, data, infrastructure, and integrations.
+2. **Over-generalizing from pass results:** assuming all risks are eliminated after running a handful of scenarios.
+3. **Omitting versions and configuration:** rendering results irreproducible or unclear which build they cover.
+4. **Ignoring data:** using tiny, clean, fresh datasets and assuming queries or reports scale to real size.
+5. **Confusing mocks with real integration:** reporting journeys passed without disclosing substituted dependencies.
+6. **Using over-privileged accounts:** missing authorization and tenant boundary bugs.
+7. **Ignoring topology:** missing multi-instance, failover, and distributed state defects.
+8. **Failing to represent network conditions:** missing timeouts, retries, and unstable connections.
+9. **Not comparing release configuration:** differing feature flags, timeouts, or limits altering behavior.
+10. **Relying on incomplete logs:** concluding zero errors occurred when observability failed to capture them.
+11. **Using production for unsafe experiments:** causing side effects or mutating real data beyond allowed scope.
+12. **Logging limitations without action:** omitting owners, mitigations, or review triggers.
 
-## 12. Checklist xác định giới hạn bằng chứng do điều kiện môi trường khác thực tế
+## 12. Checklist for Identifying Environment-Driven Evidence Limitations
 
-- [ ] Đã xác định môi trường thực tế hoặc cấu hình tham chiếu cần so sánh.
-- [ ] Đã ghi phiên bản ứng dụng, dịch vụ, schema và cấu hình của lần chạy.
-- [ ] Đã so sánh hạ tầng, topology, mạng và tài nguyên có liên quan.
-- [ ] Đã đánh giá quy mô, phân bố, lịch sử và trạng thái dữ liệu.
-- [ ] Đã ghi rõ dịch vụ thật, sandbox, mock, stub hoặc thành phần không tham gia.
-- [ ] Đã so sánh danh tính, vai trò, quyền và chính sách bảo mật.
-- [ ] Đã xem xét timezone, locale, clock và lịch chạy tác vụ.
-- [ ] Đã xác định mức độ đầy đủ của log, metrics, trace và artifact.
-- [ ] Đã đánh giá mức đại diện theo từng thuộc tính thay vì dùng một nhãn chung.
-- [ ] Đã xác định rủi ro có thể bị che giấu bởi từng khác biệt.
-- [ ] Đã phân biệt kết quả pass với phạm vi bằng chứng thực sự có.
-- [ ] Đã bổ sung kiểm thử ở môi trường hoặc tầng phù hợp cho khoảng trống quan trọng.
-- [ ] Đã ghi giới hạn, rủi ro còn lại, hành động và người chịu trách nhiệm.
-- [ ] Việc kiểm tra production, nếu có, có phạm vi và biện pháp an toàn được phê duyệt.
-- [ ] Kết luận kiểm thử nêu rõ điều kiện, phạm vi và những điều chưa được chứng minh.
-- [ ] Hồ sơ được cập nhật khi môi trường hoặc cấu hình tham chiếu thay đổi.
+- [ ] Reference real-world environment or config for comparison is identified.
+- [ ] Application, service, schema, and configuration versions of the run are recorded.
+- [ ] Relevant infrastructure, topology, networking, and resources are compared.
+- [ ] Data scale, distribution, history, and state are evaluated.
+- [ ] Real services, sandboxes, mocks, stubs, or absent components are clearly noted.
+- [ ] Identities, roles, permissions, and security policies are compared.
+- [ ] Timezone, locale, clock, and job schedules are considered.
+- [ ] Completeness of logs, metrics, traces, and artifacts is determined.
+- [ ] Representativeness is assessed per attribute rather than via one blanket label.
+- [ ] Risks potentially masked by each discrepancy are identified.
+- [ ] Pass outcomes are distinguished from actual evidence scope.
+- [ ] Supplementary tests in appropriate environments or layers cover critical gaps.
+- [ ] Limitations, residual risks, actions, and owners are documented.
+- [ ] Any production checks have approved scope and safety guardrails.
+- [ ] Test conclusions state conditions, scope, and unproven areas.
+- [ ] Records are updated when reference environments or configurations change.
 
-Xác định giới hạn bằng chứng giúp nhóm hiểu chính xác một kết quả kiểm thử đã chứng minh điều gì trong điều kiện cụ thể. Khi các khác biệt về phiên bản, cấu hình, dữ liệu, tích hợp, hạ tầng và vận hành được ghi nhận, nhóm có thể bổ sung kiểm tra đúng chỗ, quản lý rủi ro còn lại và đưa ra quyết định phát hành minh bạch hơn.
+Identifying evidence limitations clarifies exactly what a test result proved under specific conditions. When differences in versions, configuration, data, integrations, infrastructure, and operations are documented, teams can target supplementary checks accurately, manage residual risks, and make transparent release decisions.

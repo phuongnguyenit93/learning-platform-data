@@ -1,10 +1,10 @@
-# Phân biệt HTTP/2 với HTTP/3 trên QUIC
+# Distinguishing HTTP/2 from HTTP/3 Over QUIC
 
-## 1. Cùng HTTP semantics, khác nền tảng truyền tải
+## 1. Same HTTP Semantics, Different Transport Foundations
 
-HTTP/2 và HTTP/3 đều được thiết kế để truyền các thông điệp HTTP như `GET`, `POST`, status code, headers và body một cách hiệu quả hơn mô hình HTTP/1.1 truyền thống. Tuy nhiên, chúng không chỉ khác nhau ở số phiên bản.
+Both HTTP/2 and HTTP/3 are designed to transmit HTTP messages—such as `GET`, `POST`, status codes, headers, and bodies—more efficiently than the traditional HTTP/1.1 model. However, they differ by far more than just a version number.
 
-**HTTP/2 dùng một kết nối TCP** để vận chuyển các HTTP streams đã được đóng thành frames. Khi chạy qua HTTPS, TLS nằm giữa HTTP/2 và TCP. **HTTP/3 chạy trên QUIC**, một transport đặt trên UDP, có streams, mã hóa dựa trên TLS 1.3, kiểm soát luồng, xác nhận và truyền lại dữ liệu ở tầng QUIC.
+**HTTP/2 uses a single TCP connection** to carry HTTP streams packaged into frames. When running over HTTPS, TLS sits between HTTP/2 and TCP. **HTTP/3 runs on QUIC**, a transport layered over UDP that provides streams, TLS 1.3-based encryption, flow control, acknowledgments, and retransmission inside QUIC itself.
 
 ~~~text
             HTTP/2                              HTTP/3
@@ -14,7 +14,7 @@ HTTP/2 và HTTP/3 đều được thiết kế để truyền các thông điệ
   | HTTP/2: frames, streams   |      | HTTP/3: frames, streams   |
   | HPACK headers             |      | QPACK headers             |
   +---------------------------+      +---------------------------+
-  | TLS (thông thường HTTPS)  |      | QUIC streams + TLS 1.3    |
+  | TLS (typically HTTPS)     |      | QUIC streams + TLS 1.3    |
   +---------------------------+      | Loss recovery, congestion |
   | TCP byte stream           |      | Connection IDs            |
   +---------------------------+      +---------------------------+
@@ -24,37 +24,37 @@ HTTP/2 và HTTP/3 đều được thiết kế để truyền các thông điệ
                                       +--------------------------+
 ~~~
 
-Trong chương **HTTP/2 và mở rộng** của module **RUNTIME_NETWORK_ENGINE_NETTY**, sự phân biệt này liên quan trực tiếp đến `EventLoop`, `ChannelPipeline`, socket TCP/UDP, TLS, codec, stream lifecycle, `ByteBuf` reference counting, backpressure và kiểm thử bất đồng bộ.
+In the **HTTP/2 and Extensions** chapter of module **RUNTIME_NETWORK_ENGINE_NETTY**, this distinction ties directly into `EventLoop`, `ChannelPipeline`, TCP/UDP sockets, TLS, codecs, stream lifecycle, `ByteBuf` reference counting, backpressure, and asynchronous testing.
 
-**Mục tiêu bài học:** hiểu vì sao HTTP/3 được xây trên QUIC, trường hợp nó giảm tác động của mất gói, điều gì vẫn phải giữ từ HTTP/2, và cách lựa chọn/cấu hình pipeline Netty mà không trộn codec giữa hai giao thức.
+**Lesson objective:** understand why HTTP/3 is built on QUIC, when it reduces packet-loss impact, what remains unchanged from HTTP/2, and how to select/configure Netty pipelines without mixing codecs between the two protocols.
 
-## 2. Bảng so sánh nhanh
+## 2. Quick Comparison Table
 
-| Khía cạnh | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/2 | HTTP/3 |
 | --- | --- | --- |
-| Chuẩn giao thức | RFC 9113 | RFC 9114 |
-| Transport | TCP | QUIC trên UDP (QUIC v1: RFC 9000) |
-| Mã hóa | Thường TLS 1.2+ qua HTTPS; h2c có thể cleartext trong ngữ cảnh được hỗ trợ | QUIC tích hợp TLS 1.3 để bảo vệ kết nối |
-| Multiplexing | Nhiều HTTP stream trong một kết nối TCP | Nhiều HTTP stream trên QUIC streams |
-| Mất gói | Byte bị thiếu trong TCP chặn việc đưa các byte phía sau lên ứng dụng trên **mọi** HTTP stream của cùng kết nối | Retransmission/ordering theo QUIC stream, giảm transport-level blocking giữa các streams |
-| Nén header | HPACK | QPACK |
-| Đơn vị dữ liệu HTTP | HEADERS, DATA và nhiều HTTP/2 frames khác | HTTP/3 HEADERS, DATA trên QUIC streams; có control streams riêng |
-| Flow control | HTTP/2 stream-level và connection-level windows | QUIC stream-level và connection-level flow control |
+| Protocol standard | RFC 9113 | RFC 9114 |
+| Transport | TCP | QUIC over UDP (QUIC v1: RFC 9000) |
+| Encryption | Typically TLS 1.2+ via HTTPS; h2c can be cleartext in supported contexts | QUIC integrates TLS 1.3 to protect the connection |
+| Multiplexing | Multiple HTTP streams within one TCP connection | Multiple HTTP streams over QUIC streams |
+| Packet loss | Missing TCP byte blocks delivering subsequent bytes to **every** HTTP stream on that connection | Per-QUIC-stream retransmission/ordering, reducing cross-stream transport blocking |
+| Header compression | HPACK | QPACK |
+| HTTP data units | HEADERS, DATA, and other HTTP/2 frames | HTTP/3 HEADERS, DATA on QUIC streams; separate control streams |
+| Flow control | HTTP/2 stream-level and connection-level windows | QUIC stream-level and connection-level flow control |
 | Congestion control | TCP | QUIC |
-| Kết nối và di chuyển mạng | Gắn chặt với TCP 4-tuple; đổi đường thường cần kết nối mới | Có Connection ID, hỗ trợ connection migration khi điều kiện và policy cho phép |
-| Handshake | TCP handshake rồi TLS handshake (có thể tối ưu nhờ resumption) | QUIC/TLS 1.3 kết hợp thiết lập transport và bảo mật; hỗ trợ 0-RTT có điều kiện |
-| Nhận diện phiên bản qua TLS | ALPN `h2` | ALPN `h3` |
-| Cổng phổ biến cho HTTPS | TCP/443 | UDP/443 |
-| Triển khai Netty | Codec HTTP/2 và các stream frame handlers | QUIC/HTTP3 stack riêng, không dùng lại Http2FrameCodec cho UDP |
-| Fallback | Có thể chuyển từ HTTP/3 xuống h2/h1 khi client hỗ trợ | Cần discovery và fallback vì UDP/QUIC có thể bị chặn |
+| Connections and network mobility | Bound to TCP 4-tuple; path changes typically need a new connection | Connection IDs support connection migration when conditions and policy permit |
+| Handshake | TCP handshake then TLS handshake (optimizable via resumption) | Combined QUIC/TLS 1.3 transport + security setup; conditional 0-RTT |
+| TLS version identification | ALPN `h2` | ALPN `h3` |
+| Standard HTTPS port | TCP/443 | UDP/443 |
+| Netty implementation | HTTP/2 codecs and stream frame handlers | Separate QUIC/HTTP3 stack; never reuse `Http2FrameCodec` on UDP |
+| Fallback | Can step down from HTTP/3 to h2/h1 when client supports | Needs discovery and fallback because UDP/QUIC can be blocked |
 
-Bảng mô tả kiến trúc chung, không khẳng định mọi client/server đều hỗ trợ cùng tính năng. HTTP/2 không bắt buộc luôn dùng TLS ở mọi môi trường, nhưng trên trình duyệt công cộng nó gần như luôn được triển khai dưới dạng HTTPS; HTTP/3 thì không thể chỉ bỏ TLS khỏi QUIC để có “h3 cleartext”.
+The table outlines general architecture, not asserting every client/server supports identical features. HTTP/2 does not universally mandate TLS in all environments, though on public browsers it is nearly always deployed as HTTPS; HTTP/3 cannot simply strip TLS out of QUIC to get "cleartext h3."
 
-## 3. Điều gì không đổi khi chuyển từ HTTP/2 sang HTTP/3?
+## 3. What Stays the Same When Moving from HTTP/2 to HTTP/3?
 
-HTTP vẫn là tầng ứng dụng: người dùng vẫn gọi cùng URL, dùng cùng method/status, cache semantics, content negotiation và nhiều quy tắc header.
+HTTP remains the application layer: users still call the same URLs and rely on the same methods/statuses, caching semantics, content negotiation, and many header rules.
 
-Ví dụ về ý nghĩa nghiệp vụ:
+Business semantics example:
 
 ~~~http
 GET /v1/products/42 HTTP/1.1
@@ -63,7 +63,7 @@ Accept: application/json
 
 ~~~
 
-Ở HTTP/2 và HTTP/3, request có thể được biểu diễn qua pseudo-headers:
+In HTTP/2 and HTTP/3, the request can be represented via pseudo-headers:
 
 ~~~text
 :method     GET
@@ -73,7 +73,7 @@ Accept: application/json
 accept      application/json
 ~~~
 
-Response vẫn mang status code và headers:
+The response still carries status code and headers:
 
 ~~~text
 :status       200
@@ -83,34 +83,34 @@ content-length  16
 {"id":42,"ok":1}
 ~~~
 
-**Pseudo-headers không phải những dòng HTTP/1.1 trên wire.** Chúng là các trường header đặc biệt trong representations của HTTP/2/3. Tên trường trong HTTP/2/3 dùng lowercase theo quy tắc của giao thức; không gửi tùy ý connection-specific headers của HTTP/1.1 như `Connection: keep-alive`.
+**Pseudo-headers are not HTTP/1.1 wire text lines.** They are special header fields in HTTP/2/3 representations. Field names in HTTP/2/3 use lowercase per protocol rules; do not arbitrarily send HTTP/1.1 connection-specific headers such as `Connection: keep-alive`.
 
-### Content-Length và framing vẫn cần chính xác
+### Content-Length and Framing Must Still Be Exact
 
-`Content-Length` vẫn mô tả số **byte của HTTP message content** trong trường hợp được phép sử dụng, không phải số ký tự Java và không phải kích thước các QUIC packets. Ví dụ JSON ở trên có 16 byte UTF-8. Khi được khai báo cho một message có body theo semantics thông thường, độ dài đó phải khớp dữ liệu thực; các trường hợp như HEAD và một số status có quy tắc riêng.
+`Content-Length` still states the **byte count of the HTTP message content** where permitted, not Java character count and not QUIC packet size. For example, the JSON above is 16 UTF-8 bytes. When declared on a normal body-bearing message, that length must match actual payload bytes; cases like HEAD and certain status codes have specific rules.
 
-HTTP/2 và HTTP/3 **không dùng `Transfer-Encoding: chunked` để phân ranh giới body** như HTTP/1.1. HTTP/2 dùng DATA frames và cờ kết thúc stream phù hợp; HTTP/3 dùng DATA frames trên QUIC request stream và kết thúc stream của QUIC. Không tự sao chép header `Transfer-Encoding: chunked` từ HTTP/1.1 sang HTTP/2/3.
+HTTP/2 and HTTP/3 **do not use `Transfer-Encoding: chunked` to delimit bodies** like HTTP/1.1. HTTP/2 uses DATA frames and the stream end flag; HTTP/3 uses DATA frames on a QUIC request stream and QUIC stream termination. Never blindly copy `Transfer-Encoding: chunked` from HTTP/1.1 to HTTP/2/3.
 
-### Không “đổi API REST” chỉ vì đổi protocol
+### Do Not "Redesign the REST API" Just Because the Protocol Changed
 
-Application handler vẫn cần:
+Application handlers still require:
 
-- Xác thực, phân quyền và schema validation.
-- Giới hạn kích thước body/headers.
-- Timeout và cancellation cho request.
-- Idempotency khi retry.
-- Trạng thái response và mapping lỗi.
-- Kiểm soát `ByteBuf` ownership khi giữ payload qua callback.
-- Metrics, tracing và cơ chế bảo vệ quá tải.
+- Authentication, authorization, and schema validation.
+- Body/header size bounds.
+- Request timeouts and cancellation.
+- Idempotency for retries.
+- Response status and error mapping.
+- `ByteBuf` ownership control when retaining payloads across callbacks.
+- Metrics, tracing, and overload protection.
 
-HTTP/3 cải tiến một phần vận chuyển; nó **không** tự sửa lỗi nghiệp vụ, database bottleneck, API thiết kế kém hoặc client retry gây trùng side effect.
+HTTP/3 improves parts of transport delivery; it **does not** automatically fix business bugs, database bottlenecks, poor API design, or client retries causing duplicate side effects.
 
-## 4. Multiplexing: HTTP/2 đã giải quyết điều gì?
+## 4. Multiplexing: What Did HTTP/2 Solve?
 
-HTTP/1.1 thường cần nhiều TCP connections để giảm tình trạng request nối đuôi nhau. HTTP/2 cho phép nhiều HTTP streams cùng tồn tại trong một connection bằng frames có stream identifier:
+HTTP/1.1 often needed multiple TCP connections to mitigate sequential request queuing. HTTP/2 lets multiple HTTP streams coexist within one connection using frames carrying stream identifiers:
 
 ~~~text
-                 MỘT TCP CONNECTION
+                 ONE TCP CONNECTION
                           |
                HTTP/2 framed data
              +------------+------------+
@@ -122,95 +122,95 @@ HTTP/1.1 thường cần nhiều TCP connections để giảm tình trạng requ
             DATA          DATA          DATA
              +------------+------------+
                           |
-                   Cùng TCP byte stream
+                  Same TCP byte stream
 ~~~
 
-Tầng HTTP/2 có thể đan xen DATA frames thuộc nhiều streams. Nhờ vậy không cần chờ toàn bộ response của request đầu kết thúc mới gửi frames cho request tiếp theo, và có thể tận dụng một kết nối hiệu quả hơn.
+The HTTP/2 layer can interleave DATA frames belonging to different streams. Thus you do not have to wait for the first request's entire response to finish before sending frames for the next request, utilizing a single connection better.
 
-Tuy nhiên, **HTTP/2 multiplexing không làm TCP trở thành nhiều byte streams độc lập**. Transport vẫn phải giao dữ liệu cho application đúng thứ tự byte của toàn TCP connection.
+However, **HTTP/2 multiplexing does not turn TCP into multiple independent byte streams**. The transport must still deliver bytes to the application in strict byte order across the entire TCP connection.
 
-### Tại sao đây là điểm khởi đầu của HTTP/3?
+### Why Is This the Starting Point for HTTP/3?
 
-Khi HTTP/2 có nhiều streams A, B, C, một TCP segment bị mất có thể chứa bytes thuộc A. TCP vẫn phải giữ thứ tự byte cho **toàn connection** trước khi đưa bytes phía sau lên application, kể cả nếu những bytes sau thuộc B hay C và đã đến.
+When HTTP/2 carries streams A, B, and C, a lost TCP segment might hold bytes belonging to A. TCP must preserve byte order for **the entire connection** before passing later bytes up to the application, even if subsequent bytes belong to B or C and have already arrived.
 
-Hiện tượng này gọi là **transport-level head-of-line blocking** (HoL blocking).
+This phenomenon is **transport-level head-of-line blocking** (HoL blocking).
 
-## 5. Head-of-line blocking: điểm khác biệt quan trọng nhất
+## 5. Head-of-Line Blocking: The Most Important Difference
 
-Giả sử HTTP/2 ghép ba HTTP streams vào một TCP connection:
+Suppose HTTP/2 multiplexes three HTTP streams onto one TCP connection:
 
 ~~~text
-HTTP/2 trên TCP:
+HTTP/2 over TCP:
 
 Wire order:
   [A1][B1][A2][C1][B2][C2]
             X
-       A2 bị mất
+         A2 lost
 
 Receiver:
-  có A1, B1, C1, B2, C2 trong các gói khác nhau
-  nhưng TCP chưa thể giao bytes SAU A2 tới HTTP decoder
+  has A1, B1, C1, B2, C2 across packets
+  yet TCP cannot deliver bytes AFTER A2 to the HTTP decoder
          |
          v
-  Stream B/C cũng có thể bị trì hoãn ở tầng transport
+  Streams B/C may also stall at the transport layer
 
-Khi retransmit A2 thành công:
-  TCP mới giao tiếp chuỗi byte liên tục
+Once A2 is successfully retransmitted:
+  TCP resumes delivering the contiguous byte stream
 ~~~
 
-HTTP/3 thay thế một TCP byte stream chung bằng nhiều QUIC streams có quản lý thứ tự và retransmission theo từng stream:
+HTTP/3 replaces a single shared TCP byte stream with multiple QUIC streams that manage ordering and retransmission per stream:
 
 ~~~text
-HTTP/3 trên QUIC:
+HTTP/3 over QUIC:
 
-QUIC Stream A: [A1] -- [A2 mất] -- [A3]
-QUIC Stream B: [B1] -- [B2] -----> ứng dụng xử lý B
-QUIC Stream C: [C1] -- [C2] -----> ứng dụng xử lý C
+QUIC Stream A: [A1] -- [A2 lost] -- [A3]
+QUIC Stream B: [B1] -- [B2] -------> app processes B
+QUIC Stream C: [C1] -- [C2] -------> app processes C
 
-Mất dữ liệu ở A:
-  A đợi phần còn thiếu để khôi phục thứ tự riêng của A
-  B, C có thể tiếp tục nhận dữ liệu đã đầy đủ
+Packet loss in A:
+  A waits for its missing piece to restore A's own order
+  B, C can continue receiving their complete data
 ~~~
 
-**Điểm cần nhớ:** đây là giảm blocking **ở tầng transport**, không phải loại bỏ mọi loại HoL blocking.
+**Key point:** this reduces blocking **at the transport layer**, rather than eliminating every kind of HoL blocking.
 
-### HTTP/3 vẫn có thể chậm vì mất gói
+### HTTP/3 Can Still Slow Down on Packet Loss
 
-Cả HTTP/2 và HTTP/3 vẫn chia sẻ tài nguyên đường truyền và cơ chế congestion control. Nếu có packet loss:
+Both HTTP/2 and HTTP/3 still share the underlying network path and congestion control. Under packet loss:
 
-- QUIC có thể giảm tốc độ truyền do congestion control.
-- Băng thông kết nối bị chia sẻ giữa các streams.
-- Request có dependency ở tầng application vẫn phải chờ nhau.
-- Header compression với QPACK có thể dẫn tới stream blocking nếu thiếu thông tin dynamic table.
-- Server CPU, database, disk hoặc hàng đợi vẫn có thể là nút thắt.
+- QUIC may reduce sending rates due to congestion control.
+- Connection bandwidth is shared across streams.
+- Requests with application-layer dependencies still wait on each other.
+- Header compression with QPACK can introduce stream blocking when dynamic table updates are missing.
+- Server CPU, database, disk, or queues can still bottleneck.
 
-Vì thế nhận định **“HTTP/3 không bao giờ bị head-of-line blocking”** là sai. Phát biểu chính xác hơn: HTTP/3/QUIC **tránh TCP-level HoL blocking giữa các QUIC streams độc lập**.
+Hence the claim **"HTTP/3 never suffers head-of-line blocking"** is false. More accurately: HTTP/3/QUIC **avoids TCP-level HoL blocking across independent QUIC streams**.
 
-### Khi nào khác biệt này có thể hữu ích?
+### When Does This Difference Help?
 
-Mạng di động thay đổi chất lượng, có jitter hoặc mất gói có thể hưởng lợi. Nhưng HTTP/3 không mặc định nhanh hơn HTTP/2 trong mọi trường hợp: TLS setup, server implementation, quãng đường mạng, congestion algorithms, packet processing và UDP policies đều có thể thay đổi kết quả.
+Mobile networks with varying quality, jitter, or packet loss often benefit. Yet HTTP/3 is not automatically faster than HTTP/2 in every scenario: TLS setup, server implementation, network path, congestion algorithms, packet processing, and UDP policies can all shift the outcome.
 
-## 6. QUIC là gì và không phải là gì?
+## 6. What Is QUIC and What Is It Not?
 
-QUIC là một transport protocol chạy trên UDP. QUIC không phải chỉ là “gói HTTP/2 bỏ TCP, thay bằng UDP”. Nó có các cơ chế mà UDP nguyên thủy không cung cấp:
+QUIC is a transport protocol running over UDP. QUIC is not merely "HTTP/2 stripped of TCP and dropped onto UDP." It provides mechanisms raw UDP lacks:
 
-| QUIC cung cấp | Tác dụng |
+| QUIC provides | Effect |
 | --- | --- |
-| Connection establishment | Thiết lập phiên làm việc giữa hai đầu |
-| QUIC streams | Byte streams có thứ tự độc lập ở transport |
-| ACK / loss detection | Theo dõi dữ liệu đã nhận và truyền lại khi cần |
-| Congestion control | Kiểm soát tốc độ theo tình trạng mạng |
-| Stream/connection flow control | Hạn chế dữ liệu mà peer có thể gửi trước khi receiver tiêu thụ |
-| TLS 1.3 integration | Mã hóa, xác thực khóa và bảo vệ phần lớn kết nối |
-| Connection ID | Tách identity của kết nối khỏi địa chỉ mạng theo điều kiện protocol |
-| Path validation | Kiểm tra đường đi khi thay đổi network path |
-| Connection-level close | Kết thúc phiên transport có kiểm soát |
+| Connection establishment | Sets up a session between two endpoints |
+| QUIC streams | Independent ordered byte streams at the transport layer |
+| ACK / loss detection | Tracks received data and retransmits when needed |
+| Congestion control | Paces transmission to match network conditions |
+| Stream/connection flow control | Limits how much data a peer can send before the receiver consumes |
+| TLS 1.3 integration | Encrypts, authenticates keys, and protects most of the connection |
+| Connection ID | Decouples connection identity from network addresses under protocol rules |
+| Path validation | Verifies reachability when the network path changes |
+| Connection-level close | Controlled termination of the transport session |
 
-UDP tự nó không đảm bảo delivery, ordering hay retransmission. QUIC triển khai các chức năng reliability cần thiết ở phía trên UDP.
+UDP itself provides no delivery, ordering, or retransmission guarantees. QUIC implements the required reliability mechanisms above UDP.
 
-### HTTP/3 sử dụng QUIC thế nào?
+### How Does HTTP/3 Use QUIC?
 
-HTTP/3 ánh xạ mỗi HTTP request/response exchange vào một **bidirectional QUIC stream**. Ngoài các request streams, HTTP/3 dùng những **unidirectional streams** dành cho control và QPACK encoder/decoder.
+HTTP/3 maps each HTTP request/response exchange onto a **bidirectional QUIC stream**. Alongside request streams, HTTP/3 uses **unidirectional streams** for control and QPACK encoder/decoder traffic.
 
 ~~~text
 UDP socket
@@ -227,52 +227,52 @@ QUIC connection
   +-- QPACK decoder stream       Feedback/ack
 ~~~
 
-Các số stream ID ở sơ đồ chỉ minh họa dạng hợp lệ với QUIC client-initiated bidirectional streams; việc gán thực tế do implementation QUIC. Không giả định stream IDs của HTTP/2 có cùng semantics hay cùng không gian ID với QUIC.
+Stream ID numbers in the diagram illustrate valid client-initiated bidirectional QUIC stream IDs; actual assignment is handled by the QUIC implementation. Do not assume HTTP/2 stream IDs share the same semantics or ID space as QUIC.
 
-**HTTP/3 frames** như HEADERS/DATA là payload trên QUIC streams. **QUIC packets/frames** dùng cho transport, ACK, stream data và loss recovery. Hai tầng frame này khác nhau.
+**HTTP/3 frames** like HEADERS/DATA are payloads carried inside QUIC streams. **QUIC packets/frames** handle transport, ACKs, stream data, and loss recovery. These two framing layers are distinct.
 
-## 7. TLS: h2 trên TCP khác h3 qua QUIC
+## 7. TLS: h2 Over TCP Differs from h3 Over QUIC
 
-Hai kiến trúc HTTPS điển hình:
+Two typical HTTPS stacks:
 
 ~~~text
 HTTPS + HTTP/2:
  TCP connect
-    -> TLS handshake với ALPN "h2"
+    -> TLS handshake with ALPN "h2"
        -> HTTP/2 connection preface / SETTINGS
-          -> HTTP/2 frames và requests
+          -> HTTP/2 frames and requests
 
 HTTPS + HTTP/3:
  UDP + QUIC Initial
-    -> TLS 1.3 handshake tích hợp trong QUIC
+    -> TLS 1.3 handshake integrated into QUIC
        -> ALPN "h3"
           -> HTTP/3 control streams / SETTINGS
              -> HTTP/3 request streams
 ~~~
 
-### HTTP/2 có bắt buộc TLS không?
+### Does HTTP/2 Mandate TLS?
 
-Bản thân HTTP/2 có chế độ cleartext ở một số ngữ cảnh (thường gọi `h2c`), bao gồm các cơ chế prior knowledge hoặc upgrade phù hợp. Tuy nhiên, trình duyệt và hầu hết các dịch vụ Internet công khai triển khai HTTP/2 cùng HTTPS. Không hiểu “HTTP/2 = TLS 1.3 duy nhất”.
+HTTP/2 itself has a cleartext mode in certain contexts (commonly called `h2c`), using prior knowledge or appropriate upgrades. However, browsers and almost all public Internet services deploy HTTP/2 over HTTPS. Do not equate "HTTP/2 = TLS 1.3 exclusively."
 
-### HTTP/3 có thể chạy trực tiếp trên TCP không?
+### Can HTTP/3 Run Directly Over TCP?
 
-Không. HTTP/3 được xác định trên **QUIC**; QUIC v1 dùng UDP và TLS 1.3 tích hợp. Nếu chỉ đổi ALPN trên một TCP connection đang dùng `Http2FrameCodec` thì không tạo ra HTTP/3.
+No. HTTP/3 is specified over **QUIC**; QUIC v1 uses UDP with integrated TLS 1.3. Merely changing ALPN on a TCP connection using `Http2FrameCodec` does not produce HTTP/3.
 
-### ALPN là gì?
+### What Is ALPN?
 
-**Application-Layer Protocol Negotiation** cho phép hai đầu TLS thương lượng application protocol, ví dụ:
+**Application-Layer Protocol Negotiation** lets two TLS peers agree on the application protocol, such as:
 
-| ALPN | Ý nghĩa |
+| ALPN | Meaning |
 | --- | --- |
-| `http/1.1` | HTTP/1.1 qua TLS |
-| `h2` | HTTP/2 qua TLS/TCP |
-| `h3` | HTTP/3 qua QUIC/TLS |
+| `http/1.1` | HTTP/1.1 over TLS |
+| `h2` | HTTP/2 over TLS/TCP |
+| `h3` | HTTP/3 over QUIC/TLS |
 
-ALPN giúp lựa chọn pipeline đúng. **HTTP/3 sử dụng TLS handshake tích hợp với QUIC**, không phải đặt một Netty `SslHandler` kiểu TCP lên UDP rồi gắn `HttpClientCodec`.
+ALPN helps select the right pipeline. **HTTP/3 uses a TLS handshake integrated with QUIC**, not a TCP-style Netty `SslHandler` bolted onto UDP alongside `HttpClientCodec`.
 
-## 8. Discovery: trình duyệt/client biết server có HTTP/3 bằng cách nào?
+## 8. Discovery: How Do Browsers/Clients Learn a Server Supports HTTP/3?
 
-Một client có thể đến origin qua HTTPS/TCP HTTP/2, sau đó biết origin cung cấp HTTP/3 thông qua quảng bá alternative service, ví dụ:
+A client can reach an origin over HTTPS/TCP HTTP/2 and discover that the origin offers HTTP/3 via an alternative-service advertisement, such as:
 
 ~~~http
 HTTP/2 200
@@ -280,109 +280,109 @@ alt-svc: h3=":443"; ma=3600
 
 ~~~
 
-`Alt-Svc` cho biết một alternative service hỗ trợ ALPN `h3` trên cổng 443, với thời gian hiệu lực (max-age) 3600 giây trong ví dụ. Client **có thể** thử QUIC/UDP và nếu thành công, các request tiếp theo có thể chuyển sang HTTP/3.
+`Alt-Svc` advertises an alternative service supporting ALPN `h3` on port 443, valid for a max-age of 3,600 seconds in this example. The client **may** attempt QUIC/UDP and, if successful, shift subsequent requests to HTTP/3.
 
-Một phương án khám phá khác là **DNS HTTPS/SVCB resource records** chứa thông tin dịch vụ và supported ALPN, nếu client/resolver hỗ trợ. Các cơ chế này bổ sung chứ không đồng nghĩa một header luôn bắt buộc.
+Another discovery option is **DNS HTTPS/SVCB resource records** carrying service hints and supported ALPNs when supported by client/resolver. These mechanisms complement each other and no single header is universally mandatory.
 
-### Alt-Svc không cấp quyền thay đổi origin tùy tiện
+### Alt-Svc Does Not Grant Permission to Bypass Origin Security
 
-Client phải áp dụng quy tắc security cho alternative service:
+Clients must apply alternative-service security rules:
 
-- Xác minh danh tính origin qua TLS/certificate phù hợp.
-- Không biến alternative endpoint thành cơ chế bỏ qua authorization hoặc hostname verification.
-- Cache alternative services theo origin/policy, có hạn dùng.
-- Xử lý endpoint không truy cập được, thất bại UDP hoặc timeout.
-- Có khả năng fallback về HTTP/2 hoặc HTTP/1.1 theo negotiation và cấu hình.
+- Verify origin identity via valid TLS/certificates.
+- Never turn an alternative endpoint into a bypass for authorization or hostname verification.
+- Cache alternative services per origin/policy with expiration.
+- Handle unreachable endpoints, UDP failures, or timeouts.
+- Be ready to fall back to HTTP/2 or HTTP/1.1 per negotiation and configuration.
 
-**Có Alt-Svc không đảm bảo client dùng HTTP/3.** Client có thể không hỗ trợ QUIC, bị chặn UDP, chính sách proxy không cho phép, hoặc đã chọn HTTP/2 do heuristics.
+**Seeing `Alt-Svc` does not guarantee the client uses HTTP/3.** The client might lack QUIC support, face blocked UDP, be restricted by proxy policies, or stick with HTTP/2 based on heuristics.
 
-### Fallback khi UDP không hoạt động
+### Fallback When UDP Fails
 
 ~~~text
-Client muốn HTTPS API
+Client wants HTTPS API
          |
          v
-Có thông tin h3 và client hỗ trợ?
+Has h3 info and client supports it?
          |
-       Có
+        Yes
          |
          v
-Thử QUIC/UDP -> TLS/ALPN h3?
+Try QUIC/UDP -> TLS/ALPN h3?
          |
       +--+------------------+
       |                     |
-    Thành công            Thất bại / không khả dụng
+   Success               Failed / unavailable
       |                     |
       v                     v
   HTTP/3 request      Fallback TCP/TLS
                        ALPN h2 / http/1.1
                              |
                              v
-                       HTTP/2 hoặc HTTP/1.1
+                       HTTP/2 or HTTP/1.1
 ~~~
 
-Hành vi thử song song, cache, retry và timeout tùy HTTP client implementation. Đừng viết client tự retry không giới hạn trên các transport nếu request có side effect.
+Parallel racing, caching, retries, and timeout behavior depend on the HTTP client implementation. Never write a client that blindly retries across transports when a request has side effects.
 
-## 9. HPACK và QPACK: vì sao phải thay cách nén headers?
+## 9. HPACK and QPACK: Why Did Header Compression Have to Change?
 
-HTTP/2 dùng **HPACK** (RFC 7541) để nén header fields. HPACK sử dụng bảng tĩnh và dynamic table để giảm việc gửi lặp lại nhiều header giống nhau giữa các request/response.
+HTTP/2 uses **HPACK** (RFC 7541) to compress header fields. HPACK uses a static table and dynamic table to avoid resending identical headers across requests/responses.
 
 ~~~text
 HTTP/2 HPACK:
   Stream A HEADERS -> dynamic table update
-  Stream B HEADERS -> reference tới dynamic table
-  Stream C HEADERS -> reference tới dynamic table
+  Stream B HEADERS -> references dynamic table
+  Stream C HEADERS -> references dynamic table
                   |
-              Cùng TCP ordering
+              Same TCP ordering
 ~~~
 
-Khi chuyển sang QUIC streams độc lập, không thể áp dụng nguyên xi các giả định delivery ordering của HPACK: một header block ở stream B có thể đến trước dữ liệu cập nhật bảng cần thiết vốn đang được gửi ở stream A.
+Moving to independent QUIC streams, HPACK's strict delivery-ordering assumptions no longer hold: a header block on stream B could arrive before the table update sent on stream A.
 
-HTTP/3 dùng **QPACK** (RFC 9204), thiết kế để nén headers qua QUIC mà hạn chế gây cross-stream blocking không cần thiết:
+HTTP/3 uses **QPACK** (RFC 9204), designed to compress headers over QUIC while limiting unnecessary cross-stream blocking:
 
-- QPACK có static table và dynamic table.
-- Những cập nhật dynamic table được chuyển qua QPACK encoder stream riêng.
-- Decoder báo feedback/ack qua QPACK decoder stream.
-- Header block có thể dùng các entries đã biết hoặc tham chiếu entries dự kiến tới sau.
-- Nếu decoder chưa có entry cần thiết, stream liên quan **có thể bị block**; số blocked streams phải được giới hạn theo cấu hình/protocol.
+- QPACK has a static table and a dynamic table.
+- Dynamic table updates travel on a dedicated QPACK encoder stream.
+- The decoder sends feedback/acks on a QPACK decoder stream.
+- Header blocks can reference known entries or entries expected to arrive soon.
+- If the decoder lacks a required entry yet, that stream **can block**; the number of blocked streams must be bounded per config/protocol.
 
-| Khía cạnh | HPACK trên HTTP/2 | QPACK trên HTTP/3 |
+| Aspect | HPACK in HTTP/2 | QPACK in HTTP/3 |
 | --- | --- | --- |
-| Kênh cập nhật dynamic table | Gắn vào luồng giải mã header blocks theo thứ tự HTTP/2 | Encoder/decoder streams riêng |
-| Dependency giữa header blocks | Tận dụng ordering của HTTP/2/TCP | Phải xử lý tình huống QUIC streams đến khác thứ tự |
-| Stream blocking | Chịu tác động từ transport/TCP ordering | Có thể block khi thiếu dynamic entries; thiết kế để kiểm soát |
-| Mục tiêu | Giảm băng thông header lặp | Giảm băng thông mà phù hợp QUIC multi-stream |
+| Dynamic table update channel | Embedded inline in ordered HTTP/2 header block stream | Dedicated encoder/decoder streams |
+| Dependency across header blocks | Relies on HTTP/2/TCP ordering | Must tolerate QUIC streams arriving out of order |
+| Stream blocking | Affected by transport/TCP ordering | Can block on missing dynamic entries; explicitly bounded |
+| Goal | Reduce repeated header bandwidth | Reduce bandwidth cleanly across multi-stream QUIC |
 
-**Đừng suy ra “HTTP/3 không có head-of-line blocking ở header compression”.** QPACK giảm sự phụ thuộc nhưng vẫn cần cơ chế blocking có hạn mức và xử lý lỗi.
+**Do not conclude "HTTP/3 has zero head-of-line blocking in header compression."** QPACK reduces coupling yet still requires bounded blocked-stream limits and error handling.
 
-### Lưu ý bảo mật về header compression
+### Security Notes on Header Compression
 
-Headers như Authorization hoặc Cookie có thể chứa dữ liệu nhạy cảm. Không ghi chúng vào log để debug QPACK/HPACK, không tự áp dụng compression bất cẩn giữa các context có ranh giới bảo mật khác nhau, và cấu hình các giới hạn header list/dynamic table phù hợp để tránh tiêu tốn bộ nhớ quá mức.
+Headers like Authorization or Cookie hold sensitive data. Never log them while debugging QPACK/HPACK, never share compression contexts casually across distinct security boundaries, and configure proper header-list and dynamic-table bounds to prevent excessive memory use.
 
-## 10. Frames: hai protocol không tương thích trên wire
+## 10. Frames: Two Incompatible Wire Protocols
 
-Cùng một khái niệm HTTP request không có nghĩa frames của HTTP/2 và HTTP/3 có thể thay thế cho nhau.
+Sharing HTTP request concepts does not make HTTP/2 and HTTP/3 frames interchangeable.
 
 ### HTTP/2
 
-HTTP/2 định nghĩa frame header trên một **TCP byte stream**, bao gồm length/type/flags/stream identifier. Các loại frame quan trọng:
+HTTP/2 defines a frame header over a **TCP byte stream**, including length/type/flags/stream identifier. Important frame types:
 
-| HTTP/2 frame | Vai trò |
+| HTTP/2 frame | Role |
 | --- | --- |
-| HEADERS | Truyền header block bắt đầu hoặc tiếp diễn theo quy tắc HTTP/2 |
-| DATA | Truyền một phần message body |
-| SETTINGS | Thương lượng các tham số connection |
-| WINDOW_UPDATE | Cập nhật HTTP/2 flow-control windows |
-| RST_STREAM | Đặt lại một stream |
-| GOAWAY | Báo ngừng nhận streams mới |
-| PING | Probe connection |
-| CONTINUATION | Tiếp nối header block khi cần |
+| HEADERS | Carries an initial or continuing header block per HTTP/2 rules |
+| DATA | Carries a chunk of message body |
+| SETTINGS | Negotiates connection parameters |
+| WINDOW_UPDATE | Updates HTTP/2 flow-control windows |
+| RST_STREAM | Resets one stream |
+| GOAWAY | Signals stopping new streams |
+| PING | Connection probe |
+| CONTINUATION | Continues a header block when needed |
 
-Một HTTP/2 connection có control frames ảnh hưởng toàn connection và các frames riêng cho từng HTTP stream.
+An HTTP/2 connection mixes connection-wide control frames with stream-specific frames.
 
 ### HTTP/3
 
-HTTP/3 HEADERS và DATA là HTTP frames được đặt **trong QUIC streams**. Các control frames như SETTINGS/GOAWAY được gửi trên HTTP/3 control stream. Việc ACK, retransmission, congestion, max-data, stream reset, ping transport do **QUIC** đảm trách.
+HTTP/3 HEADERS and DATA are HTTP frames placed **inside QUIC streams**. Control frames like SETTINGS/GOAWAY travel on the HTTP/3 control stream. ACKs, retransmissions, congestion control, max-data, stream resets, and transport pings are handled by **QUIC**.
 
 ~~~text
 HTTP/3 application:
@@ -396,46 +396,46 @@ QUIC STREAM frames in QUIC packets
                          UDP datagrams
 ~~~
 
-Những khác biệt cần nhớ:
+Key differences to remember:
 
-- HTTP/3 không sử dụng HTTP/2 frame header hay stream identifier encoding.
-- HTTP/3 không có HTTP/2 `WINDOW_UPDATE` ở cùng tầng; QUIC thực hiện flow control.
-- HTTP/3 không dùng HTTP/2 `RST_STREAM` frame; cancellation dựa vào QUIC stream reset/stop mechanisms phù hợp.
-- Không đưa HTTP/3 UDP bytes vào `Http2FrameCodec` hoặc `HttpServerCodec` rồi chờ các handler parse được.
+- HTTP/3 uses neither HTTP/2's frame header nor its stream identifier encoding.
+- HTTP/3 has no HTTP/2 `WINDOW_UPDATE` at the HTTP layer; QUIC handles flow control.
+- HTTP/3 does not use HTTP/2's `RST_STREAM` frame; cancellation relies on QUIC stream reset/stop mechanisms.
+- Never feed HTTP/3 UDP bytes into `Http2FrameCodec` or `HttpServerCodec` expecting handlers to parse them.
 
-### HttpObject có giống nhau không?
+### Is HttpObject the Same?
 
-Netty có các adapter chuyển HTTP/2 stream frames thành các dạng `HttpObject` để business handler quen thuộc xử lý. Điều này chỉ là **API adaptation sau khi giải mã đúng protocol**, không có nghĩa HTTP/3 có cùng wire format với HTTP/2 hoặc HTTP/1.1.
+Netty provides adapters converting HTTP/2 stream frames into `HttpObject`-style abstractions for familiar business handlers. That is purely **post-decode API adaptation**, not proof that HTTP/3 shares a wire format with HTTP/2 or HTTP/1.1.
 
-Nếu cần dùng một business layer cho HTTP/2 và HTTP/3, hãy chuyển cả hai thành **DTO nghiệp vụ chung** sau lớp protocol-specific codec, thay vì ép mọi transport đi qua `HttpServerCodec`.
+To share one business layer between HTTP/2 and HTTP/3, translate both into a **shared business DTO** after each protocol-specific codec, instead of forcing every transport through `HttpServerCodec`.
 
-## 11. Flow control và backpressure: không phải ưu thế riêng của HTTP/3
+## 11. Flow Control and Backpressure: Not Exclusive to HTTP/3
 
-Cả HTTP/2 và HTTP/3 đều có flow control để receiver ngăn peer gửi quá nhiều dữ liệu chưa được tiêu thụ.
+Both HTTP/2 and HTTP/3 implement flow control so a receiver can prevent a peer from sending more data than it can consume.
 
-### HTTP/2 flow control
+### HTTP/2 Flow Control
 
-HTTP/2 có windows ở hai mức:
+HTTP/2 maintains windows at two levels:
 
-- Stream-level flow control: một stream không tiêu thụ vượt quota chưa được cập nhật.
-- Connection-level flow control: tổng DATA trên connection không vượt quota chung.
+- Stream-level flow control: a stream cannot send beyond its unreplenished quota.
+- Connection-level flow control: total DATA on the connection stays within the shared quota.
 
-Window updates thuộc HTTP/2 frames, và application phải tiêu thụ/chuyển tiếp dữ liệu để stack có thể cấp thêm capacity theo chính sách của implementation.
+Window updates are HTTP/2 frames, and the application must consume/forward data so the stack can grant more capacity per implementation policy.
 
 ~~~text
 H2:
 Stream A WINDOW=64 KiB --+
-Stream B WINDOW=64 KiB --+--> Connection WINDOW hữu hạn
+Stream B WINDOW=64 KiB --+--> Finite Connection WINDOW
 Stream C WINDOW=64 KiB --+
 ~~~
 
-### HTTP/3 / QUIC flow control
+### HTTP/3 / QUIC Flow Control
 
-QUIC điều khiển mức stream và connection qua các transport limits như MAX_STREAM_DATA/MAX_DATA. Khi app đọc chậm:
+QUIC enforces stream and connection limits via transport parameters/frames such as `MAX_STREAM_DATA`/`MAX_DATA`. When an app reads slowly:
 
-- Stream riêng có thể bị giới hạn capacity.
-- Connection-level max data cũng có thể trở thành nút thắt.
-- Congestion control tiếp tục giới hạn lượng dữ liệu đang bay ngoài mạng.
+- Individual streams hit capacity caps.
+- Connection-level max data can also bottleneck.
+- Congestion control further limits bytes in flight on the wire.
 
 ~~~text
 H3:
@@ -446,185 +446,185 @@ QUIC stream C --> MAX_STREAM_DATA C --+
                                        Congestion control
 ~~~
 
-### Đừng nhầm HTTP/3 giải quyết backpressure cho ứng dụng
+### Do Not Assume HTTP/3 Solves Application Backpressure
 
-QUIC giảm tác động của TCP-level HoL giữa streams nhưng không làm memory không giới hạn. Nếu ứng dụng không tiêu thụ một body lớn hoặc không quản lý một hàng đợi worker, nó vẫn có thể làm tăng:
+QUIC mitigates TCP-level HoL between streams, yet does not make memory infinite. If an application fails to consume a large body or bound a worker queue, it can still accumulate:
 
 - Pending response/request objects.
-- Buffers đã decoded nhưng chưa xử lý.
-- Retained `ByteBuf` trong queue.
-- Response bytes chờ ghi.
-- Bộ nhớ cho header compression state.
+- Decoded but unprocessed buffers.
+- Retained `ByteBuf`s in queues.
+- Response bytes awaiting write.
+- Memory for header compression state.
 
-Với Netty, `Channel.isWritable()` và high/low watermarks cần được hiểu theo **loại Channel/transport cụ thể**. Không mặc định một QUIC stream channel và TCP SocketChannel có cùng ý nghĩa watermarks hoặc cùng API flow-control semantics. Cần quota bytes per stream, per connection, deadline và bounded queues ở tầng ứng dụng.
+In Netty, `Channel.isWritable()` and high/low watermarks must be understood per **specific Channel/transport type**. Never assume a QUIC stream channel and a TCP `SocketChannel` share identical watermark semantics or flow-control APIs. Enforce per-stream byte quotas, per-connection quotas, deadlines, and bounded queues at the application layer.
 
-### Không chặn EventLoop để chờ window
+### Never Block the EventLoop Waiting for a Window
 
-Đừng viết vòng lặp:
+Never write a loop like:
 
 ~~~java
-// Sai: block I/O EventLoop và chờ tình trạng mạng thay đổi.
+// Wrong: blocks I/O EventLoop waiting for network state to change.
 while (!channel.isWritable()) {
     Thread.sleep(1);
 }
 ~~~
 
-Dùng callbacks/write futures, event `channelWritabilityChanged` nếu supported và cơ chế producer resume của transport đang dùng. Đặt hard limits cho in-flight requests và worker queue độc lập với transport flow control.
+Use callbacks/write futures, `channelWritabilityChanged` where supported, and your transport's producer-resume hooks. Enforce hard caps on in-flight requests and worker queues independently of transport flow control.
 
-## 12. Connection và stream lifecycle: GOAWAY, reset, shutdown
+## 12. Connection and Stream Lifecycle: GOAWAY, Reset, Shutdown
 
-Một HTTP connection thường có nhiều streams đồng thời. Đóng một stream khác với đóng toàn bộ connection.
+An HTTP connection typically carries many concurrent streams. Closing one stream differs from closing the entire connection.
 
-| Hành động | HTTP/2 | HTTP/3 |
+| Action | HTTP/2 | HTTP/3 |
 | --- | --- | --- |
-| Hủy riêng request/stream | RST_STREAM theo quy tắc HTTP/2 | QUIC RESET_STREAM / STOP_SENDING theo ngữ nghĩa HTTP/3/QUIC |
-| Ngừng chấp nhận stream mới có kiểm soát | HTTP/2 GOAWAY | HTTP/3 GOAWAY trên control stream |
-| Hủy toàn bộ connection | HTTP/2/TCP/TLS close theo policy | QUIC connection close |
-| Flow control cập nhật | WINDOW_UPDATE HTTP/2 | QUIC transport frames/limits |
-| Giữ message đang xử lý | App phải giữ/dọn đúng references | App vẫn phải giữ/dọn đúng references |
+| Cancel a single request/stream | `RST_STREAM` per HTTP/2 rules | QUIC `RESET_STREAM` / `STOP_SENDING` per HTTP/3/QUIC semantics |
+| Stop accepting new streams gracefully | HTTP/2 `GOAWAY` | HTTP/3 `GOAWAY` on control stream |
+| Tear down whole connection | HTTP/2/TCP/TLS close per policy | QUIC connection close |
+| Flow-control updates | HTTP/2 `WINDOW_UPDATE` | QUIC transport frames/limits |
+| Retaining in-flight messages | App must retain/clean references | App must still retain/clean references |
 
-### Không coi stream reset là rollback nghiệp vụ
+### Never Treat Stream Reset as Business Rollback
 
-Nếu client hủy stream khi server đã nhận POST:
+If a client cancels a stream after the server receives a POST:
 
-- Server có thể đã đọc đủ body.
-- Tác vụ backend có thể đã được dispatch.
-- Database transaction có thể đã commit.
-- Response có thể bị bỏ dù side effect đã xảy ra.
+- The server may already have read the full body.
+- Backend tasks may already have been dispatched.
+- Database transactions may already have committed.
+- The response may simply be discarded after side effects occurred.
 
-Do đó stream reset/cancel, dù trên H2 hay H3, không thay thế idempotency key, request deadline và chính sách chống thực hiện trùng.
+Thus stream reset/cancel, whether on H2 or H3, never replaces idempotency keys, request deadlines, and deduplication policies.
 
-### Graceful shutdown
+### Graceful Shutdown
 
-Một server thường cần:
+A server typically needs to:
 
-1. Ngừng accept/không tạo thêm connection mới.
-2. Báo drain bằng GOAWAY phù hợp.
-3. Ngừng nhận những streams mới ngoài phạm vi đã thông báo.
-4. Đợi các streams đang chạy theo deadline hữu hạn.
-5. Fail/cancel phần còn lại theo chính sách.
-6. Đóng transport rồi shutdown executors.
+1. Stop accepting/creating new connections.
+2. Announce draining via an appropriate GOAWAY.
+3. Reject new streams beyond the announced boundary.
+4. Wait for active streams within a finite deadline.
+5. Fail/cancel leftovers per policy.
+6. Close the transport, then shut down executors.
 
-Chi tiết GOAWAY identifiers, số lần gửi và stream semantics **khác nhau giữa HTTP/2 và HTTP/3**. Không copy nguyên mã điều khiển GOAWAY của HTTP/2 vào HTTP/3.
+Exact GOAWAY identifiers, repetition rules, and stream semantics **differ between HTTP/2 and HTTP/3**. Do not copy HTTP/2 GOAWAY control code verbatim into HTTP/3.
 
-## 13. QUIC connection migration và điều kiện thực tế
+## 13. QUIC Connection Migration and Real-World Conditions
 
-Một TCP connection được nhận diện bằng cặp địa chỉ/cổng hai đầu. Khi client đổi Wi-Fi sang di động hoặc NAT mapping thay đổi, TCP connection thường không thể tiếp tục với 4-tuple mới.
+A TCP connection is identified by the 4-tuple of local/remote IP and port. When a client switches from Wi-Fi to cellular or NAT mappings shift, a TCP connection normally cannot continue on the new 4-tuple.
 
-QUIC có **Connection IDs** để hỗ trợ tiếp tục cùng logical connection khi network path thay đổi:
+QUIC uses **Connection IDs** to support continuing the same logical connection across network path changes:
 
 ~~~text
           Client                         Server
           Wi-Fi path ------- QUIC CID -----|
                  |
-          đổi sang mạng di động
+          switches to cellular
                  |
           Mobile path ------ QUIC CID -----|
                             + path validation
                             + policy checks
 ~~~
 
-Tuy vậy, **không phải mọi HTTP/3 connection đều tự di chuyển thành công**:
+Nevertheless, **not every HTTP/3 connection migrates seamlessly**:
 
-- QUIC transport cần triển khai connection migration và path validation.
-- Connection IDs phải được thiết kế phù hợp; trường hợp zero-length CID có giới hạn.
-- Server/load balancer cần định tuyến CID/connection state đúng.
-- UDP có thể bị chặn hoặc NAT thay đổi bất thường.
-- Security policy có thể giới hạn migration.
-- Application deadlines và backend sessions vẫn có thể hết hạn.
+- The QUIC transport must implement connection migration and path validation.
+- Connection IDs must be designed accordingly; zero-length CIDs have limitations.
+- Servers/load balancers must route CIDs and connection state consistently.
+- UDP can be blocked or NATs can behave unpredictably.
+- Security policies may restrict migration.
+- Application deadlines and backend sessions can still expire.
 
-**Migration khác reconnect.** Một lần migration thành công có thể giữ nguyên QUIC connection/streams; reconnect tạo connection mới và cần xác định trạng thái những request chưa có reply.
+**Migration differs from reconnect.** Successful migration preserves the QUIC connection/streams; reconnecting opens a fresh connection and requires resolving the status of any unanswered requests.
 
-### Trách nhiệm với session và authorization
+### Session and Authorization Responsibility
 
-Ngay cả khi connection migration thành công, một phiên ứng dụng vẫn cần kiểm tra authorization và expiry theo logic riêng. Thay đổi IP của client không nên tự động được coi là đăng nhập mới hoặc là bằng chứng cùng người dùng. Ngược lại, phụ thuộc tuyệt đối vào client IP trong session key có thể làm hỏng các use case di chuyển mạng hợp lệ.
+Even after successful connection migration, application sessions must still validate authorization and expiry independently. A change in client IP should neither automatically force a fresh login nor serve as proof of identity on its own. Conversely, keying sessions strictly to client IP breaks legitimate mobile migration.
 
-## 14. 0-RTT: lợi ích khởi tạo nhanh và rủi ro replay
+## 14. 0-RTT: Fast Startup Benefit and Replay Risk
 
-HTTP/3/QUIC có thể sử dụng **TLS 1.3 early data (0-RTT)** trong các lần kết nối lại đủ điều kiện. Client sử dụng thông tin phiên đã có để gửi application data sớm hơn, trước khi handshake mới hoàn tất hoàn toàn.
+HTTP/3/QUIC can leverage **TLS 1.3 early data (0-RTT)** on eligible reconnects. The client uses cached session state to send application data earlier, before the new handshake finishes completely.
 
 ~~~text
-Lần đầu:
+Initial visit:
 Client -> QUIC/TLS handshake -> Server
                        |
-                thiết lập phiên
+                session established
                        |
                     HTTP/3
 
-Kết nối lại đủ điều kiện:
+Eligible reconnect:
 Client -- early data / 0-RTT --> Server
        -- QUIC/TLS handshake -> ...
 ~~~
 
-Điều kiện chính:
+Key conditions:
 
-- Không phải mọi lần connect đều được dùng 0-RTT.
-- Cần cơ chế resumption và chính sách client/server hỗ trợ.
-- Server có thể từ chối early data; client cần xử lý retry ở ngữ nghĩa đúng.
-- Early data có **rủi ro replay**; không gửi bừa các operation có side effect không idempotent.
+- Not every connection is eligible for 0-RTT.
+- Resumption support and explicit client/server policies are required.
+- Servers may reject early data; clients must handle retries with proper semantics.
+- Early data carries **replay risk**; never send non-idempotent side-effecting operations carelessly.
 
-Ví dụ:
+Example:
 
-| Request | Có nên gửi bằng 0-RTT? |
+| Request | Send via 0-RTT? |
 | --- | --- |
-| GET tài nguyên không có side effect, phù hợp policy | Có thể được xem xét |
-| POST tạo đơn hàng không có idempotency key | Không nên |
-| POST thanh toán | Chỉ với bảo vệ replay/idempotency rõ ràng và policy nghiêm |
-| Đăng nhập / thao tác thay đổi credential | Cần đánh giá security riêng, thường không được phép sớm |
+| Read-only GET with no side effects, per policy | Can be considered |
+| POST creating an order without idempotency key | Should not |
+| POST payment | Only with explicit replay/idempotency protection and strict policy |
+| Login / credential-changing operations | Requires dedicated security review; typically disallowed early |
 
-**0-RTT không có nghĩa zero latency hoàn toàn.** Nó là tối ưu hóa thời điểm gửi dữ liệu trong một trường hợp kết nối lại; mạng, xác nhận của server và application processing vẫn có độ trễ.
+**0-RTT does not mean zero latency.** It optimizes when data can first be transmitted on a reconnect; network propagation, server validation, and application processing still take time.
 
-### Vì sao không chỉ dùng TCP Fast Open để so với 0-RTT?
+### Why Not Compare 0-RTT Only Against TCP Fast Open?
 
-HTTP/2/TCP có các tối ưu khác như TLS 1.3 resumption và có thể có TCP Fast Open ở một số môi trường. Tuy nhiên, không thể kết luận mọi lần H2/TCP luôn mất hai lượt RTT còn H3/QUIC luôn mất 0 RTT; việc đo thực tế phụ thuộc negotiation, resumption, cache, network và deployment.
+HTTP/2/TCP has optimizations such as TLS 1.3 resumption and, in some environments, TCP Fast Open. Still, you cannot universally claim H2/TCP always takes two RTTs while H3/QUIC takes 0 RTT; actual numbers depend on negotiation, resumption, caches, networks, and deployment topology.
 
-## 15. Hiệu năng: không chỉ đo thời gian tải trang
+## 15. Performance: Measure More Than Page Load Time
 
-So sánh H2/H3 phải đặt dưới workload và điều kiện mạng cụ thể.
+Comparing H2 and H3 requires specific workloads and network conditions.
 
-| Metric | Điều cần hiểu |
+| Metric | What to understand |
 | --- | --- |
-| Time to first byte (TTFB) | Bao gồm handshake, queueing và backend time |
-| End-to-end latency p50/p95/p99 | Đánh giá tail latency, không chỉ trung bình |
-| Connection establishment time | QUIC/TLS vs TCP/TLS, resumption và 0-RTT |
-| Packet loss / reordering | Đánh giá transport HoL và loss recovery |
-| Throughput | Congestion/flow control và năng lực server |
+| Time to first byte (TTFB) | Includes handshake, queuing, and backend time |
+| End-to-end latency p50/p95/p99 | Evaluates tail latency, not just averages |
+| Connection establishment time | QUIC/TLS vs TCP/TLS, resumption, and 0-RTT |
+| Packet loss / reordering | Evaluates transport HoL and loss recovery |
+| Throughput | Congestion/flow control and server capacity |
 | CPU per request | QUIC packet processing, TLS, HPACK/QPACK |
-| Open connections/streams | Mức multiplexing và resource pressure |
-| Memory per connection | HTTP buffers, QUIC state, flow control windows |
-| Fallback rate | Bao nhiêu lần h3 không dùng được và phải về h2 |
-| Connection migrations | Mức thành công/thất bại khi đổi đường truyền |
-| UDP blocked/timeout cases | Chính sách mạng ảnh hưởng h3 thế nào |
-| Error rate/request retry count | Có tăng lỗi/side effect trùng không? |
+| Open connections/streams | Multiplexing degree and resource pressure |
+| Memory per connection | HTTP buffers, QUIC state, flow-control windows |
+| Fallback rate | How often h3 fails and drops back to h2 |
+| Connection migrations | Success/failure rates when changing paths |
+| UDP blocked/timeout cases | How network policies affect h3 |
+| Error rate/request retry count | Whether errors or duplicate side effects rise |
 
-Cần test ít nhất các điều kiện: mạng ổn định với RTT thấp, RTT cao, mất gói, reordering, nhiều stream đồng thời, body lớn, client đọc chậm, server quá tải và chuyển network path.
+Test at minimum under: clean low-RTT networks, high RTT, packet loss, reordering, high stream concurrency, large bodies, slow-reading clients, overloaded servers, and network path switches.
 
-### Tránh benchmark sai
+### Avoiding Flawed Benchmarks
 
-- Không đo H2 có connection đã warm so với H3 cold handshake rồi kết luận một phiên bản “chậm”.
-- Không chỉ đo một request nhỏ rồi suy ra HTTP/3 luôn nhanh hơn cho hàng trăm concurrent streams.
-- Không dùng `curl --http3` mà quên xác minh nó thực sự chọn h3.
-- Không tính fallback thành “h3 success”.
-- Không bỏ qua CPU/UDP ingress, proxy/load balancer, QUIC idle timeouts.
-- Không bỏ qua HTTP cache, TLS resumption và backend variance.
+- Never compare a warm H2 connection against a cold H3 handshake and declare one "slower."
+- Never measure one tiny request and assume HTTP/3 is always faster across hundreds of concurrent streams.
+- Never run `curl --http3` without verifying it actually negotiated `h3`.
+- Never count fallback completions as "h3 success."
+- Never ignore UDP/CPU ingress costs, proxies/load balancers, or QUIC idle timeouts.
+- Never ignore HTTP caching, TLS resumption, or backend variance.
 
-Khi đo, ghi rõ transport thực tế được thương lượng, ALPN, số lần kết nối, network profile và build/config của HTTP client/server.
+When benchmarking, record the actual negotiated transport, ALPN, connection counts, network profile, and HTTP client/server build/config.
 
-## 16. Netty: khác biệt phải thể hiện ở tầng transport và pipeline
+## 16. Netty: Differences Must Show at Transport and Pipeline Layers
 
-Trong Netty 4.x, HTTP/2 thường được xử lý bằng các thành phần thuộc `io.netty.handler.codec.http2`, ví dụ:
+In Netty 4.x, HTTP/2 typically uses components from `io.netty.handler.codec.http2`, such as:
 
-| Thành phần Netty | Vai trò |
+| Netty component | Role |
 | --- | --- |
-| `Http2FrameCodec` / `Http2FrameCodecBuilder` | Xử lý frames và connection-level HTTP/2 |
-| `Http2MultiplexHandler` | Tạo/quản lý child channel cho HTTP/2 streams |
-| `Http2StreamFrameToHttpObjectCodec` | Adapter stream frames ↔ HttpObject kiểu quen thuộc |
-| `HttpObjectAggregator` | Gom HTTP request/response body nhỏ sau adapter |
-| `ApplicationProtocolNegotiationHandler` | Chọn pipeline sau TLS/ALPN |
-| `SslHandler` | TLS trên TCP, trước HTTP/2 codec |
-| `EmbeddedChannel` | Unit test handler/codec ở mức bộ nhớ |
+| `Http2FrameCodec` / `Http2FrameCodecBuilder` | Connection-level HTTP/2 framing and state |
+| `Http2MultiplexHandler` | Creates/manages child channels for HTTP/2 streams |
+| `Http2StreamFrameToHttpObjectCodec` | Bridges stream frames ↔ familiar HttpObject types |
+| `HttpObjectAggregator` | Buffers small HTTP request/response bodies after adapter |
+| `ApplicationProtocolNegotiationHandler` | Chooses pipeline after TLS/ALPN |
+| `SslHandler` | TLS over TCP, before HTTP/2 codec |
+| `EmbeddedChannel` | In-memory unit testing of handlers/codecs |
 
-Sơ đồ server h2:
+H2 server diagram:
 
 ~~~text
 TCP SocketChannel
@@ -649,15 +649,15 @@ Http2MultiplexHandler
     |       v
     |   ApplicationHandler
     |
-    +-- Http2StreamChannel B  (pipeline độc lập)
-    +-- Http2StreamChannel C  (pipeline độc lập)
+    +-- Http2StreamChannel B  (independent pipeline)
+    +-- Http2StreamChannel C  (independent pipeline)
 ~~~
 
-**Điểm rất quan trọng:** application handler đặt trên từng **HTTP/2 stream channel** không đồng nghĩa một TCP SocketChannel riêng cho mỗi request. Các child stream channels vẫn chia sẻ parent TCP connection và congestion transport.
+**Crucial point:** putting an application handler on each **HTTP/2 stream channel** does not give each request its own TCP `SocketChannel`. Child stream channels share the parent TCP connection and congestion transport.
 
-### HTTP/3 trong Netty không thể tái sử dụng parent H2 pipeline
+### HTTP/3 in Netty Cannot Reuse the Parent H2 Pipeline
 
-Một thiết kế HTTP/3 phải bắt đầu bằng UDP/QUIC transport:
+An HTTP/3 design must begin with UDP/QUIC transport:
 
 ~~~text
 UDP datagrams
@@ -680,15 +680,15 @@ QUIC connection abstraction
     +-- HTTP/3 control/QPACK streams
 ~~~
 
-Trong một số phiên bản hoặc tổ hợp Netty 4.x, QUIC/HTTP3 được cung cấp qua các module incubator như `netty-incubator-codec-quic` và `netty-incubator-codec-http3`. **Tên artifact, API, native transport requirements và tính ổn định phải kiểm tra theo đúng bản Netty bạn triển khai**, không áp dụng máy móc đoạn mã HTTP/2 cho HTTP/3.
+In certain Netty 4.x releases or setups, QUIC/HTTP3 is provided via incubator modules such as `netty-incubator-codec-quic` and `netty-incubator-codec-http3`. **Artifact names, APIs, native transport requirements, and stability must be verified against your exact Netty release**, rather than mechanically copying HTTP/2 code onto HTTP/3.
 
-Dù business API cuối cùng có thể giống nhau, `Http2FrameCodec` không decode QUIC packets, `HttpServerCodec` chỉ dành cho HTTP/1.x, và `SslHandler` trên TCP không thay thế QUIC/TLS integration.
+Even if final business APIs look alike, `Http2FrameCodec` does not decode QUIC packets, `HttpServerCodec` is strictly HTTP/1.x, and TCP `SslHandler` does not replace QUIC/TLS integration.
 
-## 17. Ví dụ Netty HTTP/2 server: TLS + ALPN + stream channels
+## 17. Netty HTTP/2 Server Example: TLS + ALPN + Stream Channels
 
-Đoạn code sau minh họa cấu trúc một server chấp nhận cả HTTP/2 (ALPN `h2`) và HTTP/1.1 (ALPN `http/1.1`) trên TCP/TLS. Mục tiêu là nhìn rõ sự khác biệt của pipeline, không phải thay thế một HTTP server production có đủ routing và security.
+The snippet below illustrates a server accepting both HTTP/2 (ALPN `h2`) and HTTP/1.1 (ALPN `http/1.1`) over TCP/TLS. Its purpose is highlighting pipeline differences, not replacing a full production HTTP server with routing and security.
 
-### Bootstrap và ALPN dispatch
+### Bootstrap and ALPN Dispatch
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -758,7 +758,7 @@ public final class AlpnHttpServer {
                         new ChannelInitializer<Channel>() {
                             @Override
                             protected void initChannel(Channel stream) {
-                                // Mỗi HTTP/2 stream có pipeline riêng.
+                                // Each HTTP/2 stream has its own pipeline.
                                 stream.pipeline()
                                     .addLast("h2-to-http",
                                         new Http2StreamFrameToHttpObjectCodec(
@@ -781,7 +781,7 @@ public final class AlpnHttpServer {
                 return;
             }
 
-            // Không cho protocol chưa được hỗ trợ đi vào pipeline.
+            // Never let unsupported protocols enter the pipeline.
             ctx.close();
         }
     }
@@ -820,7 +820,7 @@ public final class AlpnHttpServer {
 
             System.out.println("HTTPS H2/H1 listening on TCP 8443");
 
-            // Chỉ blocking trên main/lifecycle thread.
+            // Blocking only on main/lifecycle thread.
             server.closeFuture().sync();
         } finally {
             boss.shutdownGracefully().syncUninterruptibly();
@@ -830,24 +830,24 @@ public final class AlpnHttpServer {
 }
 ~~~
 
-Với một phiên bản Netty 4.x cụ thể, cần kiểm tra module `netty-codec-http2` và các API đã import. Ví dụ này dùng certificate PEM/key PEM có thật do người vận hành cung cấp; không dùng self-signed/trust-all trong production. Sự hỗ trợ ALPN còn phụ thuộc TLS provider và môi trường chạy.
+For a given Netty 4.x release, verify the `netty-codec-http2` module and imported APIs. This example takes real operator-supplied certificate PEM/key PEM files; never use self-signed/trust-all in production. ALPN support also depends on the TLS provider and runtime environment.
 
-### Vì sao không đặt HttpServerCodec trước Http2FrameCodec?
+### Why Not Place HttpServerCodec Before Http2FrameCodec?
 
-Nếu ALPN chọn `h2`, parent TCP connection cần `Http2FrameCodec` và `Http2MultiplexHandler`. `HttpServerCodec` chỉ hiểu HTTP/1.x text protocol; đặt nó trước HTTP/2 frame decoder sẽ parse sai HTTP/2 connection preface và binary frames.
+When ALPN chooses `h2`, the parent TCP connection needs `Http2FrameCodec` and `Http2MultiplexHandler`. `HttpServerCodec` understands only HTTP/1.x text protocol; putting it ahead of the HTTP/2 frame decoder misparses the HTTP/2 connection preface and binary frames.
 
-Nếu ALPN chọn `http/1.1`, mới đặt `HttpServerCodec` và aggregator trực tiếp trên SocketChannel.
+Only when ALPN selects `http/1.1` do you place `HttpServerCodec` and aggregator directly on the `SocketChannel`.
 
-### Child stream handler khác parent connection handler
+### Child Stream Handler Differs from Parent Connection Handler
 
-- Parent SocketChannel: TLS, connection-level HTTP/2 frames/settings, multiplexing.
-- Child stream Channel: HTTP/2 stream frames, chuyển đổi sang request/response DTO, nghiệp vụ per stream.
-- Nhiều child streams có thể cùng sử dụng một EventLoop, nhưng mỗi stream có lifecycle và outbound stream state riêng.
-- HTTP/2 stream channel không tạo một TCP connection mới cho mỗi request.
+- Parent `SocketChannel`: TLS, connection-level HTTP/2 frames/settings, multiplexing.
+- Child stream `Channel`: HTTP/2 stream frames, conversion to request/response DTOs, per-stream business logic.
+- Many child streams may share one EventLoop, while each stream keeps its own lifecycle and outbound stream state.
+- An HTTP/2 stream channel does not open a new TCP connection per request.
 
-## 18. Business handler tái sử dụng cho HTTP/2 và HTTP/1.1
+## 18. Business Handler Reused Across HTTP/2 and HTTP/1.1
 
-Sau khi HTTP/2 stream adapter hoặc HTTP/1.1 aggregator đã tạo `FullHttpRequest`, handler có thể dùng chung logic nghiệp vụ nhỏ. Nhưng **các header connection-specific phải khác nhau**.
+Once the HTTP/2 stream adapter or HTTP/1.1 aggregator emits `FullHttpRequest`, a handler can share small business logic. Yet **connection-specific headers must differ**.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -913,7 +913,7 @@ public final class HealthRequestHandler
         HttpUtil.setContentLength(response, body.readableBytes());
 
         if (!http2Stream) {
-            // Header Connection thuộc HTTP/1.x, không thêm vào HTTP/2.
+            // Connection header belongs to HTTP/1.x; omit in HTTP/2.
             HttpUtil.setKeepAlive(response, keepAlive);
         }
 
@@ -925,33 +925,33 @@ public final class HealthRequestHandler
             written.addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
         }
 
-        // Không response.release(): outbound pipeline đã sở hữu nó.
+        // Do not call response.release(): outbound pipeline owns it.
     }
 
     @Override
     public void exceptionCaught(
             ChannelHandlerContext ctx, Throwable cause) {
-        // Trong production: log có kiểm soát, phân biệt stream/connection.
+        // Production: controlled logging, distinguish stream/connection.
         ctx.close();
     }
 }
 ~~~
 
-Đây là endpoint demo nên xử lý mọi request khác `GET /health` bằng 404 thay vì router HTTP hoàn chỉnh. Các hệ thống thực cần thêm 405/Allow, HEAD semantics, auth, rate-limit và quota.
+This is a demo endpoint returning 404 for anything besides `GET /health` rather than a full HTTP router. Real systems need 405/Allow, HEAD semantics, auth, rate limits, and quotas.
 
-**Tại sao `new DefaultFullHttpResponse(HTTP_1_1, ...)` vẫn có thể dùng cho HTTP/2 stream adapter?** Vì `Http2StreamFrameToHttpObjectCodec` là một **adapter API**: nó chuyển giữa object dạng HTTP/1 quen thuộc của Netty và các HTTP/2 stream frames. Version `HTTP_1_1` trên object chuyển đổi không làm protocol on-wire thành HTTP/1.1. Đây chỉ là cách tái sử dụng tầng business/aggregator; trên parent connection vẫn là HTTP/2 binary frames.
+**Why can `new DefaultFullHttpResponse(HTTP_1_1, ...)` still work with the HTTP/2 stream adapter?** Because `Http2StreamFrameToHttpObjectCodec` is an **API adapter**: it converts between Netty's familiar HTTP/1-style objects and HTTP/2 stream frames. `HTTP_1_1` on the converted object does not make the wire protocol HTTP/1.1. It is purely a way to reuse business/aggregator layers; on the parent connection, traffic remains HTTP/2 binary frames.
 
-### Không dùng cùng một mutable handler instance cho mọi stream
+### Do Not Reuse One Mutable Handler Instance Across Streams
 
-`HealthRequestHandler` ở trên chỉ giữ `http2Stream` bất biến, nhưng các handler thực tế thường có state per request/stream. Nếu có field mutable như accumulated body, pending Future hoặc timeout, tạo instance riêng cho mỗi stream/Channel; không đánh dấu `@Sharable` bừa bãi.
+`HealthRequestHandler` above holds only immutable `http2Stream`, whereas real handlers often carry per-request/stream state. If there are mutable fields such as accumulated bodies, pending Futures, or timeouts, create a separate instance per stream/Channel; never mark it `@Sharable` carelessly.
 
-### Ownership và backpressure
+### Ownership and Backpressure
 
-`SimpleChannelInboundHandler<FullHttpRequest>` auto-release inbound request khi callback kết thúc. Nếu cần giữ request content cho worker, copy/retain trước khi return. Sau `ctx.writeAndFlush(response)`, outbound pipeline nắm ownership của response. Một pending response lớn còn phải được điều phối theo writability/flow-control của đúng stream và connection.
+`SimpleChannelInboundHandler<FullHttpRequest>` auto-releases inbound requests when the callback returns. If keeping request content for a worker, copy/retain before returning. After `ctx.writeAndFlush(response)`, the outbound pipeline owns the response. Large pending responses must also coordinate with writability/flow control on the corresponding stream and connection.
 
-## 19. Tại sao HTTP/3 cần bộ triển khai Netty khác?
+## 19. Why Does HTTP/3 Require a Different Netty Stack?
 
-Với HTTP/3, điểm khởi đầu thường là UDP socket và QUIC codec, không phải `ServerBootstrap(NioServerSocketChannel)`.
+For HTTP/3, the entry point is a UDP socket and QUIC codec, not `ServerBootstrap(NioServerSocketChannel)`.
 
 ~~~text
 H2 Server:
@@ -971,7 +971,7 @@ UDP datagram channel
   -> application handler
 ~~~
 
-Dưới đây là **pseudocode kiến trúc**, không phải Netty API có thể biên dịch trực tiếp. Tên class/callback cần lấy từ phiên bản QUIC/HTTP3 stack đang dùng:
+Below is **architectural pseudocode**, not directly compilable Netty API code. Actual class/callback names come from your chosen QUIC/HTTP3 stack version:
 
 ~~~text
 startUdpListener(address, port = 443)
@@ -996,25 +996,25 @@ startUdpListener(address, port = 443)
           cancelTimersAndReleaseRetainedBuffers(connection)
 ~~~
 
-Các trách nhiệm bắt buộc:
+Mandatory responsibilities:
 
-1. QUIC/TLS 1.3 handshake, ALPN `h3`, trust/certificate.
-2. HTTP/3 control stream và QPACK state.
-3. Giới hạn số QUIC streams, request body, header list, worker queues và memory.
-4. Per-stream cancellation/reset và application pending-state cleanup.
-5. Flow control ở cả stream và connection; không block UDP EventLoop.
-6. Graceful GOAWAY/close, path validation và idle timeout.
-7. Metrics/fallback ở client, kiểm tra chính sách UDP/network.
+1. QUIC/TLS 1.3 handshake, ALPN `h3`, trust/certificates.
+2. HTTP/3 control stream and QPACK state.
+3. Limits on QUIC stream counts, request bodies, header lists, worker queues, and memory.
+4. Per-stream cancellation/reset and pending application state cleanup.
+5. Flow control at both stream and connection levels; never block the UDP EventLoop.
+6. Graceful GOAWAY/close, path validation, and idle timeouts.
+7. Client metrics/fallback and UDP/network policy checks.
 
-**Không dùng `Http2StreamFrameToHttpObjectCodec` với QUIC request stream**: nó được viết để chuyển HTTP/2 stream frames. HTTP/3 cần HTTP/3-specific frame codec/adapter, dù business handler cuối có thể nhận cùng loại DTO.
+**Never use `Http2StreamFrameToHttpObjectCodec` with a QUIC request stream**: it is built specifically for HTTP/2 stream frames. HTTP/3 needs an HTTP/3-specific frame codec/adapter, even if the final business handler consumes the same DTO type.
 
-### HTTP/3 phụ thuộc UDP nhưng không phải “UDP tự phát HTTP bytes”
+### HTTP/3 Relies on UDP, Not "UDP Emitting Raw HTTP Bytes"
 
-Một `DatagramPacket` chứa raw HTTP/3 HEADERS frame không đủ để tạo HTTP/3: thiếu QUIC packet number, keys, stream semantics, flow control và TLS state. Không tự đặt một `HttpServerCodec` hoặc `Http2FrameCodec` sau UDP `DatagramChannel`.
+A `DatagramPacket` containing raw HTTP/3 HEADERS bytes does not make HTTP/3: it lacks QUIC packet numbers, keys, stream semantics, flow control, and TLS state. Never place an `HttpServerCodec` or `Http2FrameCodec` behind a UDP `DatagramChannel`.
 
-## 20. Client chọn HTTP/3 hay HTTP/2: đặt quyết định ở tầng nào?
+## 20. Client Choosing HTTP/3 or HTTP/2: Where Does the Decision Live?
 
-HTTP client hiện đại thường có cấu trúc:
+Modern HTTP clients generally follow this structure:
 
 ~~~text
 Application
@@ -1028,35 +1028,35 @@ Application
            +-- choose transport:
            |       +-- HTTP/3: QUIC/UDP connection
            |       +-- HTTP/2: TLS/TCP connection
-           |       +-- HTTP/1.1 fallback nếu supported
+           |       +-- HTTP/1.1 fallback if supported
            |
            +-- Protocol-specific encoder/stream handler
            |
            +-- Response model -> Application
 ~~~
 
-**Application không nên quyết định codec bằng cách nhìn `String.startsWith("HTTP/")` trên bytes**. HTTP/2 và HTTP/3 là binary protocols; selection xảy ra trước khi application requests được decode.
+**Applications should not choose codecs by inspecting `String.startsWith("HTTP/")` on raw bytes.** HTTP/2 and HTTP/3 are binary protocols; selection occurs before application requests are decoded.
 
-### Retry/fallback là nghiệp vụ, không phải auto-resend mọi thứ
+### Retry/Fallback Is Business Logic, Not Blind Auto-Resend
 
-Nếu UDP/QUIC handshake không thành công **trước khi gửi application data**, fallback sang h2 thường đơn giản hơn. Nhưng nếu một request đã được gửi và connection biến mất sau đó:
+If the UDP/QUIC handshake fails **before sending application data**, falling back to `h2` is straightforward. However, once a request has been sent and the connection vanishes:
 
-- Client có thể không biết server đã xử lý operation hay chưa.
-- Retry POST không idempotent có thể tạo side effect trùng.
-- 0-RTT data có replay concerns.
-- Application timeout có thể đã hết dù transport fallback thành công.
+- The client may not know whether the server processed the operation.
+- Retrying a non-idempotent POST can create duplicate side effects.
+- 0-RTT data introduces replay concerns.
+- Application timeouts may already have expired even if transport fallback succeeds.
 
-Dùng idempotency key, deadline tổng và policy theo từng method/operation thay vì retry tùy tiện.
+Use idempotency keys, overall deadlines, and per-method/operation policies instead of arbitrary retries.
 
-### Client không nhất thiết cần tự triển khai mọi codec
+### Clients Do Not Always Need to Hand-Build Every Codec
 
-Nếu dự án chỉ cần gọi REST và không cần tối ưu low-level Netty stack, có thể dùng một HTTP client hỗ trợ h2/h3 phù hợp, để thư viện quản lý connection, stream ordering và fallback. Chỉ tự dựng QUIC/HTTP3 pipeline khi cần kiểm soát transport, proxy/server, protocol extensions hoặc hiệu năng đặc thù.
+If a project merely needs to make REST calls without tuning a low-level Netty stack, use an HTTP client library supporting h2/h3 and let it manage connections, stream ordering, and fallback. Build custom QUIC/HTTP3 pipelines only when you need transport control, proxy/server roles, protocol extensions, or specialized performance.
 
-## 21. EmbeddedChannel: test business logic nhưng không giả vờ đã kiểm thử QUIC
+## 21. EmbeddedChannel: Test Business Logic, Never Pretend It Tests QUIC
 
-`EmbeddedChannel` rất hữu ích để kiểm tra các handler Netty mà không cần mở socket. Tuy nhiên, nó **không tự mô phỏng QUIC transport**, packet loss, TLS handshake thực, connection migration hay HTTP/3 QPACK synchronization.
+`EmbeddedChannel` is great for testing Netty handlers without opening sockets. However, it **does not simulate QUIC transport**, packet loss, real TLS handshakes, connection migration, or HTTP/3 QPACK synchronization.
 
-Một test có thể tái sử dụng `HealthRequestHandler` từ phần 18 để kiểm tra logic business khi đã có `FullHttpRequest` (ở HTTP/1.1 sau aggregator hoặc HTTP/2 sau stream adapter):
+A test can reuse `HealthRequestHandler` from section 18 to test business logic once `FullHttpRequest` is produced (under HTTP/1.1 behind an aggregator or HTTP/2 behind the stream adapter):
 
 ~~~java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -1104,7 +1104,7 @@ public final class HttpBusinessHandlerCheck {
                         HttpHeaderNames.CONNECTION),
                     "H2 response must not carry Connection header");
             } finally {
-                response.release(); // Test sở hữu outbound message.
+                response.release(); // Test owns outbound message.
             }
         } finally {
             stream.finishAndReleaseAll();
@@ -1119,174 +1119,171 @@ public final class HttpBusinessHandlerCheck {
 }
 ~~~
 
-Test này xác minh xử lý `FullHttpRequest`, response và ownership ở tầng business. Nó **không** chứng minh `Http2FrameCodec` decode wire HTTP/2 đúng, cũng không kiểm thử HTTP/3.
+This test verifies `FullHttpRequest` handling, responses, and ownership at the business layer. It does **not** prove `Http2FrameCodec` decodes HTTP/2 wire bytes correctly, nor does it test HTTP/3.
 
-### Test đúng biên giao thức
+### Test at the Right Protocol Boundary
 
-| Test layer | Công cụ/cách tiếp cận | Khẳng định |
+| Test layer | Tool/approach | What it asserts |
 | --- | --- | --- |
-| Business handler | EmbeddedChannel với DTO/FullHttpRequest | Status, body, release |
-| HTTP/2 stream adapter | EmbeddedChannel có stream-level codec phù hợp | Conversion headers/data và reference ownership |
-| HTTP/2 parent connection | Netty HTTP/2 integration test với TLS/ALPN | Preface, SETTINGS, multiplexing, reset |
+| Business handler | EmbeddedChannel with DTO/FullHttpRequest | Status, body, release |
+| HTTP/2 stream adapter | EmbeddedChannel with stream-level codec | Header/data conversion and ref ownership |
+| HTTP/2 parent connection | Netty HTTP/2 integration test with TLS/ALPN | Preface, SETTINGS, multiplexing, resets |
 | HTTP/3 QUIC transport | QUIC-enabled client/server integration test | UDP, TLS1.3/ALPN h3, streams/QPACK |
-| Impairment test | Network emulator/proxy phù hợp | Packet loss, reordering, jitter, migration |
-| Load test | Client/server H2 và H3 thật | Throughput, latency, memory, CPU, fallbacks |
+| Impairment test | Network emulator/proxy | Packet loss, reordering, jitter, migration |
+| Load test | Real H2 and H3 clients/servers | Throughput, latency, memory, CPU, fallbacks |
 
-Một error trong parent QUIC connection không đồng nghĩa mọi stream đều cần fail giống nhau. Test phải phân biệt stream reset, connection close và application cancellation, đồng thời xác minh cleanup buffer/timer tương ứng.
+An error in a parent QUIC connection does not mean every stream fails identically. Tests must distinguish stream resets, connection close, and application cancellation, while confirming buffer/timer cleanup.
 
-## 22. Kiểm thử phân biệt HTTP/2 và HTTP/3 trên đường truyền
+## 22. Testing HTTP/2 vs HTTP/3 Distinction on the Wire
 
-Khi có một endpoint HTTPS được bạn quản lý, có thể dùng một client hỗ trợ các phiên bản tương ứng để xác minh negotiation. Ví dụ lệnh thao tác thủ công:
+When managing your own HTTPS endpoint, use a client supporting both versions to verify negotiation. Example manual commands:
 
 ~~~bash
-# Kiểm tra bản curl có hỗ trợ HTTP/3 hay không.
+# Check whether your curl build supports HTTP/3.
 curl --version
 
-# Yêu cầu giao thức HTTP/2; kiểm tra verbose output thực tế.
+# Request HTTP/2; inspect verbose output carefully.
 curl --http2 --verbose https://example.test/health
 
-# Chỉ dùng HTTP/3; curl build phải hỗ trợ HTTP/3.
+# Force HTTP/3 only; curl build must support HTTP/3.
 curl --http3-only --verbose https://example.test/health
 ~~~
 
-Đây là ví dụ lệnh, **không phải kết quả thực thi**. Nếu build `curl` không hỗ trợ HTTP/3, flag có thể không hoạt động; thay bằng client/browser có hỗ trợ và kiểm tra negotiated protocol trong logs/DevTools. Dùng hostname/endpoint thực mà bạn có quyền test thay cho domain minh họa.
+These are example commands, **not execution results**. If your `curl` build lacks HTTP/3, the flag will not work; substitute a supporting client/browser and verify the negotiated protocol in logs/DevTools. Use a real hostname/endpoint you are authorized to test instead of the placeholder domain.
 
-### Ma trận chức năng nên chạy
+### Functional Matrix to Run
 
-| Tình huống | HTTP/2 mong đợi | HTTP/3 mong đợi |
+| Scenario | Expected HTTP/2 | Expected HTTP/3 |
 | --- | --- | --- |
-| Negotiation thành công | TCP + TLS ALPN `h2` | UDP + QUIC/TLS ALPN `h3` |
-| Client gửi nhiều request song song | Nhiều HTTP/2 streams trên một TCP connection | Nhiều QUIC request streams |
-| Một stream bị hủy | RST_STREAM và cleanup riêng | QUIC stream reset/stop và cleanup riêng |
-| Mất một packet trên mạng | TCP byte ordering có thể chặn frames trên nhiều streams | Các QUIC streams độc lập khác có thể tiếp tục nhận |
-| Backend bị block | Vẫn chậm | Vẫn chậm |
-| Body lớn, consumer chậm | HTTP/2 flow-control/backpressure | QUIC flow-control/backpressure |
+| Successful negotiation | TCP + TLS ALPN `h2` | UDP + QUIC/TLS ALPN `h3` |
+| Client sends parallel requests | Multiple HTTP/2 streams on one TCP connection | Multiple QUIC request streams |
+| One stream canceled | RST_STREAM and isolated cleanup | QUIC stream reset/stop and isolated cleanup |
+| Single packet lost on network | TCP byte ordering can stall frames across streams | Independent QUIC streams can keep receiving |
+| Blocked backend | Still slow | Still slow |
+| Large body, slow consumer | HTTP/2 flow-control/backpressure | QUIC flow-control/backpressure |
 | Header compression state | HPACK | QPACK |
-| Server graceful shutdown | HTTP/2 GOAWAY | HTTP/3 GOAWAY |
-| UDP outbound bị chặn | H2/TCP có thể vẫn chạy | H3 fail/timeout, client cần fallback |
-| Đổi Wi-Fi sang cellular | TCP thường phải tạo connection mới | QUIC có thể migrate nếu đủ điều kiện |
-| 0-RTT | Không áp dụng như QUIC 0-RTT | Có thể thử với resumption, policy chống replay |
+| Graceful server shutdown | HTTP/2 GOAWAY | HTTP/3 GOAWAY |
+| Outbound UDP blocked | H2/TCP still runs | H3 fails/times out; client falls back |
+| Switch Wi-Fi to cellular | TCP normally requires new connection | QUIC can migrate if conditions permit |
+| 0-RTT | Not applicable like QUIC 0-RTT | Usable with resumption and anti-replay policy |
 
-**Hãy kiểm tra protocol thật sự được thương lượng.** Một trang web hiển thị “HTTP/3 supported” không đảm bảo từng request đã dùng h3; proxy/CDN có thể terminate h3 ở edge rồi dùng HTTP/2/H1 tới origin.
+**Inspect the protocol actually negotiated.** A site displaying "HTTP/3 supported" does not prove every request used `h3`; a proxy/CDN may terminate `h3` at the edge and speak HTTP/2 or H1 to the origin.
 
-### Quan sát TLS và UDP
+### Observing TLS and UDP
 
-- `openssl s_client -alpn h2` kiểm tra ALPN của **TLS qua TCP**, không chứng minh HTTP/3.
-- HTTP/3 cần quan sát QUIC packets/connection logs hoặc client báo ALPN `h3`.
-- Mạng không cho UDP có thể làm HTTP/3 timeout; client h3-only sẽ thất bại thay vì fallback.
-- Nếu test sau CDN, phân biệt protocol client ↔ edge và edge ↔ origin.
+- `openssl s_client -alpn h2` tests ALPN of **TLS over TCP**; it does not verify HTTP/3.
+- HTTP/3 requires inspecting QUIC packets/connection logs or clients reporting ALPN `h3`.
+- Networks blocking UDP cause HTTP/3 timeouts; h3-only clients will fail instead of falling back.
+- When testing behind a CDN, separate client ↔ edge from edge ↔ origin protocols.
 
-## 23. Những lỗi thường gặp khi chuyển Netty HTTP/2 sang HTTP/3
+## 23. Common Mistakes Moving from Netty HTTP/2 to HTTP/3
 
-| Nhầm lẫn | Hệ quả | Cách đúng |
+| Mistake | Consequence | Right approach |
 | --- | --- | --- |
-| Nghĩ HTTP/3 = HTTP/2 frame codec chạy trên UDP | Không có QUIC/TLS/stream semantics | Dùng QUIC và HTTP/3-specific codec |
-| Đặt `HttpServerCodec` cho HTTP/2/HTTP/3 | Parser chờ HTTP/1.x text | Chọn codec theo ALPN/protocol |
-| Đặt `SslHandler` TCP lên DatagramChannel rồi gọi là h3 | Sai TLS integration | QUIC xử lý TLS1.3 trong transport |
-| Cho rằng HTTP/3 “không bao giờ HoL” | Đánh giá hiệu năng quá mức | Phân biệt TCP HoL với congestion/app/QPACK blocking |
-| Sử dụng HPACK để decode HTTP/3 headers | Dynamic table protocol sai | QPACK |
-| Dùng HTTP/2 stream ID làm QUIC stream ID | Sai namespace/semantics | Dùng abstraction riêng từng protocol |
-| Copy nguyên `WINDOW_UPDATE` H2 sang H3 | Gửi frame không tồn tại ở tầng HTTP/3 | Dùng QUIC flow-control signals |
-| Dùng H2 `RST_STREAM` làm H3 cancel | Sai transport layer | QUIC stream reset/stop |
-| Bật 0-RTT cho mọi POST | Replay và side effect trùng | Idempotency/replay-safe policy |
-| Coi connection migration luôn thành công | Session drop khi network đổi | Path validation, CID, fallback |
-| Đọc `ByteBuf` sau auto-release | Use-after-release | Copy/retain và owner release rõ |
-| Chặn EventLoop chờ backend | Mọi stream trên executor có thể bị chậm | Async worker/IO nonblocking |
-| Không có per-stream/connection quota | Memory/queue tăng theo tải | Bounded queues, flow control, deadlines |
-| Dùng một handler stateful cho mọi stream | Race/sai state giữa requests | Handler per-stream hoặc concurrent state rõ |
-| Retry request sau fallback bất kể side effect | Duplicate write/payment | Deadline, idempotency key, dedup |
-| Đo HTTP/3 cold với HTTP/2 warm | Benchmark sai | Thiết kế workload/handshake tương đương |
-| Nghĩ `Alt-Svc` buộc client phải chọn h3 | Giao thức thực tế không trùng kỳ vọng | Kiểm tra ALPN, network, client support |
-| Bỏ qua UDP ở firewall/load balancer | H3 inaccessible | UDP ingress/routing/policy có kiểm chứng |
-| Không phân biệt client-edge và edge-origin | Báo nhầm “origin đã hỗ trợ h3” | Quan sát mỗi hop riêng |
+| Thinking HTTP/3 = HTTP/2 frame codec over UDP | Lacks QUIC/TLS/stream semantics | Use QUIC and HTTP/3-specific codecs |
+| Installing `HttpServerCodec` for HTTP/2/HTTP/3 | Parser expects HTTP/1.x text | Pick codec by ALPN/protocol |
+| Placing TCP `SslHandler` on `DatagramChannel` as h3 | Broken TLS integration | QUIC handles TLS 1.3 inside transport |
+| Claiming HTTP/3 "never suffers HoL" | Overestimates performance | Separate TCP HoL from congestion/app/QPACK blocking |
+| Using HPACK to decode HTTP/3 headers | Wrong dynamic table protocol | Use QPACK |
+| Using HTTP/2 stream IDs as QUIC stream IDs | Wrong namespace/semantics | Use each protocol's own abstraction |
+| Copying H2 `WINDOW_UPDATE` into H3 | Emits non-existent HTTP/3 frame | Use QUIC flow-control signals |
+| Using H2 `RST_STREAM` as H3 cancel | Wrong transport layer | QUIC stream reset/stop |
+| Enabling 0-RTT for every POST | Replay and duplicate side effects | Idempotency/replay-safe policy |
+| Assuming connection migration always succeeds | Sessions drop on network switches | Path validation, CIDs, fallback |
+| Reading `ByteBuf` after auto-release | Use-after-release | Copy/retain and clear owner release |
+| Blocking EventLoop waiting for backend | Stalls all streams on that executor | Async workers/non-blocking I/O |
+| Missing per-stream/connection quotas | Memory/queues grow with load | Bounded queues, flow control, deadlines |
+| Sharing one stateful handler across streams | Races/corrupted state across requests | Per-stream handlers or explicit concurrent state |
+| Retrying requests after fallback regardless of side effects | Duplicate writes/payments | Deadlines, idempotency keys, deduplication |
+| Benchmarking cold HTTP/3 vs warm HTTP/2 | Skewed benchmark | Match warmup and handshake conditions |
+| Thinking `Alt-Svc` forces client to choose h3 | Actual protocol differs from expectation | Check ALPN, network, client support |
+| Ignoring UDP in firewalls/load balancers | H3 unreachable | Verified UDP ingress/routing/policy |
+| Confusing client-edge and edge-origin | Falsely reporting "origin supports h3" | Observe each hop separately |
 
-## 24. Tình huống thiết kế: API gateway Netty cho mạng di động
+## 24. Design Scenario: Netty API Gateway for Mobile Networks
 
-**Bối cảnh:** bạn vận hành gateway với hàng nghìn client di động, nhiều request đọc song song, upload ảnh, một số POST có side effect và mạng thường đổi từ Wi-Fi sang 4G/5G.
+**Context:** you operate a gateway serving thousands of mobile clients with parallel read requests, image uploads, side-effecting POSTs, and frequent Wi-Fi to 4G/5G handoffs.
 
-### Tầng public edge
+### Public Edge Layer
 
-- Duy trì HTTP/2/TLS trên TCP để có đường fallback đáng tin cậy.
-- Cung cấp HTTP/3 qua QUIC/UDP nếu client và hạ tầng hỗ trợ.
-- Quảng bá alternative service hoặc discovery theo deployment.
-- TLS certificate và hostname verification phải nhất quán với origin policy.
-- UDP load balancer/ingress phải hỗ trợ routing QUIC Connection IDs và state của connection.
-- Có giới hạn số QUIC connections, streams và resource budgets.
+- Maintain HTTP/2/TLS over TCP as a reliable fallback path.
+- Offer HTTP/3 over QUIC/UDP where clients and infrastructure support it.
+- Advertise alternative services or discovery matching deployment topology.
+- Keep TLS certificates and hostname verification consistent with origin policy.
+- Ensure UDP load balancers/ingress route QUIC Connection IDs and connection state properly.
+- Cap QUIC connections, streams, and resource budgets.
 
-### Tầng ứng dụng
+### Application Layer
 
-- Cùng một request model và authorization policy sau protocol adapter.
-- Với request body lớn: streaming, quota bytes/stream và deadline.
-- Với dữ liệu tải liên tục: response scheduling, backpressure và slow consumer policy.
-- Với POST có side effect: idempotency key; không bật 0-RTT bừa bãi.
-- Với cancellation: stream reset không thay rollback nghiệp vụ.
-- Với reconnect/migration: phân biệt session logic, connection generation và pending requests.
+- Share one request model and authorization policy behind protocol adapters.
+- For large request bodies: streaming, per-stream byte quotas, and deadlines.
+- For continuous downloads: response scheduling, backpressure, and slow-consumer policies.
+- For side-effecting POSTs: idempotency keys; never enable 0-RTT indiscriminately.
+- For cancellations: stream resets do not substitute for business rollbacks.
+- For reconnects/migration: distinguish logical sessions, connection generations, and pending requests.
 
-### Kỳ vọng đúng
+### Realistic Expectations
 
-HTTP/3 có thể cải thiện responsiveness khi một stream mất packet, nhưng gateway vẫn phải xử lý nghẽn backend, memory, certificate policy, QPACK state, load balancer và fallback. “HTTP/3 nhanh hơn” phải là kết quả đo trên workload cụ thể, không phải giả định triển khai.
+HTTP/3 can improve responsiveness when a stream drops packets, yet the gateway must still handle backend bottlenecks, memory, certificate policy, QPACK state, load balancers, and fallback. "HTTP/3 is faster" must be proven by measurements on your specific workload, never assumed at deployment.
 
-## 25. Bài tập kiểm tra kiến thức
+## 25. Knowledge Check Exercises
 
-1. **HTTP/2 và HTTP/3 có khác nhau ở method GET/POST không?** Không. Cùng HTTP semantics; khác transport/framing/header compression.
-2. **HTTP/2 đã multiplex, vì sao còn cần HTTP/3?** HTTP/2 vẫn chia sẻ một TCP byte stream; packet loss có thể chặn delivery tới tất cả HTTP streams phía sau byte bị mất.
-3. **QUIC dùng UDP có nghĩa không đảm bảo dữ liệu đến không?** Không. QUIC triển khai reliability/order/loss recovery cho các streams trên UDP.
-4. **HTTP/3 có loại bỏ tất cả HoL blocking không?** Không. Vẫn có congestion, QPACK blocking và dependency ở application.
-5. **HTTP/3 dùng HPACK hay QPACK?** QPACK; HTTP/2 dùng HPACK.
-6. **QPACK dynamic table có thể block stream không?** Có, nếu decoder chưa có entry cần dùng; phải giới hạn blocked streams.
-7. **HTTP/3 có sử dụng TCP 443 không?** QUIC v1 dùng UDP, thường UDP/443 đối với HTTPS; TCP/443 thường là H2/H1 fallback.
-8. **TLS trong H3 có phải một TCP SslHandler đặt trước Http2FrameCodec không?** Không. QUIC tích hợp TLS 1.3.
-9. **HTTP/2 h2c có nghĩa H2 bắt buộc luôn TLS không?** Không. h2c là cơ chế cleartext trong ngữ cảnh được hỗ trợ; trên Internet HTTPS là phổ biến.
-10. **QUIC có thể giữ connection khi đổi mạng không?** Có thể nhờ Connection ID/path validation nếu implementation và network/policy cho phép; không được đảm bảo mọi trường hợp.
-11. **Một POST thanh toán có nên gửi bằng 0-RTT không?** Không nếu không có bảo vệ replay/idempotency rõ ràng và policy cho phép.
-12. **Alt-Svc có đảm bảo mọi client dùng h3 không?** Không. Client support, network/UDP và heuristics ảnh hưởng.
-13. **Một QUIC stream đọc chậm có thể ảnh hưởng connection-level flow control không?** Có, vì stream-level và connection-level quotas cùng tồn tại.
-14. **Netty `Http2MultiplexHandler` có thay QUIC connection không?** Không. Nó multiplex HTTP/2 streams trên parent HTTP/2 connection.
-15. **EmbeddedChannel có thể chứng minh QUIC connection migration không?** Không. Cần integration/network test thực.
-16. **HTTP/3 stream reset có rollback database không?** Không. Đó là transport/application cancellation signal, không phải transaction rollback.
-17. **Nếu HTTP/3 thất bại sau khi request đã gửi, có nên luôn retry trên H2 không?** Không. Cần xác định side effects, idempotency và deadline.
-18. **Nếu CDN quảng cáo h3, có chắc backend origin dùng h3 không?** Không. Edge và origin có thể dùng protocols khác nhau.
+1. **Do HTTP/2 and HTTP/3 differ on GET/POST methods?** No. Same HTTP semantics; different transport, framing, and header compression.
+2. **If HTTP/2 already multiplexes, why is HTTP/3 needed?** HTTP/2 still shares one TCP byte stream; packet loss can stall delivery to every HTTP stream behind the lost byte.
+3. **Does QUIC using UDP mean data delivery is unreliable?** No. QUIC implements reliability, ordering, and loss recovery for streams over UDP.
+4. **Does HTTP/3 eliminate all HoL blocking?** No. Congestion, QPACK blocking, and application dependencies remain.
+5. **Does HTTP/3 use HPACK or QPACK?** QPACK; HTTP/2 uses HPACK.
+6. **Can the QPACK dynamic table block a stream?** Yes, if the decoder lacks a referenced entry yet; blocked streams must be bounded.
+7. **Does HTTP/3 use TCP 443?** QUIC v1 uses UDP, typically UDP/443 for HTTPS; TCP/443 typically serves H2/H1 fallback.
+8. **Is TLS in H3 a TCP `SslHandler` placed before `Http2FrameCodec`?** No. QUIC integrates TLS 1.3.
+9. **Does HTTP/2 h2c mean H2 always requires TLS?** No. h2c is cleartext in supported contexts; on the Internet HTTPS dominates.
+10. **Can QUIC keep a connection alive across network switches?** Yes via Connection IDs/path validation if implementation, network, and policy allow; never guaranteed in every case.
+11. **Should a payment POST be sent using 0-RTT?** No, unless explicit replay/idempotency protections and policy permit it.
+12. **Does `Alt-Svc` guarantee every client uses h3?** No. Client support, UDP networks, and heuristics influence selection.
+13. **Can a slow-reading QUIC stream impact connection-level flow control?** Yes, because stream-level and connection-level quotas coexist.
+14. **Does Netty `Http2MultiplexHandler` replace a QUIC connection?** No. It multiplexes HTTP/2 streams on a parent HTTP/2 connection.
+15. **Can `EmbeddedChannel` prove QUIC connection migration?** No. Real integration/network tests are needed.
+16. **Does an HTTP/3 stream reset roll back a database?** No. It is a transport/application cancellation signal, not a transaction rollback.
+17. **If HTTP/3 fails after sending a request, should it always retry over H2?** No. Evaluate side effects, idempotency, and deadlines first.
+18. **If a CDN advertises h3, does that mean the backend origin speaks h3?** No. Edge and origin can run different protocols.
 
-### Checklist thiết kế HTTP/2 và HTTP/3 trong Netty
+### HTTP/2 and HTTP/3 Design Checklist in Netty
 
-- [ ] Hiểu HTTP/2 dùng TCP (thường TLS), HTTP/3 dùng QUIC/UDP + TLS 1.3.
-- [ ] Không trộn `HttpServerCodec`, `Http2FrameCodec` và HTTP/3 codec.
-- [ ] Chọn pipeline sau ALPN/transport negotiation.
-- [ ] Tách connection/stream lifecycle và per-stream handler state.
-- [ ] Phân biệt HTTP frames, QUIC stream frames và UDP packets.
-- [ ] HPACK cho HTTP/2, QPACK cho HTTP/3.
-- [ ] Giải thích đúng phạm vi giảm TCP-level HoL blocking.
-- [ ] Giới hạn streams, header list, body bytes, pending queue, direct memory.
-- [ ] Không blocking Netty EventLoop, có backpressure ở đúng tầng.
-- [ ] Quản lý `ByteBuf` ownership khi decode, offload, cancel và close.
-- [ ] Xử lý TLS/ALPN, certificate verification và QUIC path validation.
-- [ ] Chỉ bật 0-RTT cho request phù hợp replay policy.
-- [ ] Có Alt-Svc/HTTPS RR discovery và fallback policy có kiểm chứng.
-- [ ] Retry dùng idempotency key và deadline tổng, không dựa duy nhất vào lỗi transport.
-- [ ] Đóng streams và connections có điều phối; GOAWAY đúng giao thức.
-- [ ] Unit test bằng EmbeddedChannel; H2/H3 wire tests bằng integration client thực.
-- [ ] Đo p95/p99, packet loss, CPU, throughput, fallback và migration.
-- [ ] Xác minh version/APIs và native dependencies khi dùng Netty QUIC/HTTP3 stack.
+- [ ] Understand HTTP/2 uses TCP (usually TLS); HTTP/3 uses QUIC/UDP + TLS 1.3.
+- [ ] Never mix `HttpServerCodec`, `Http2FrameCodec`, and HTTP/3 codecs.
+- [ ] Select pipelines after ALPN/transport negotiation.
+- [ ] Separate connection/stream lifecycles and per-stream handler state.
+- [ ] Distinguish HTTP frames, QUIC stream frames, and UDP packets.
+- [ ] HPACK for HTTP/2; QPACK for HTTP/3.
+- [ ] Explain accurately the scope of reducing TCP-level HoL blocking.
+- [ ] Bound streams, header lists, body bytes, pending queues, and direct memory.
+- [ ] Never block Netty EventLoops; apply backpressure at the right layers.
+- [ ] Manage `ByteBuf` ownership during decode, offload, cancel, and close.
+- [ ] Handle TLS/ALPN, certificate verification, and QUIC path validation.
+- [ ] Enable 0-RTT only for requests meeting replay policy.
+- [ ] Implement verified `Alt-Svc`/HTTPS RR discovery and fallback policies.
+- [ ] Retries use idempotency keys and overall deadlines rather than transport errors alone.
+- [ ] Coordinate stream and connection closures; protocol-compliant GOAWAY.
+- [ ] Unit test with `EmbeddedChannel`; wire-test H2/H3 with real integration clients.
+- [ ] Measure p95/p99, packet loss, CPU, throughput, fallbacks, and migrations.
+- [ ] Verify versions/APIs and native dependencies when using Netty's QUIC/HTTP3 stack.
 
-## 26. Chuẩn tham chiếu và tổng kết
+## 26. Reference Standards and Summary
 
-Các chuẩn nền tảng để đối chiếu khi triển khai hoặc kiểm thử:
+Foundational standards to consult when implementing or testing:
 
-| Tiêu chuẩn | Phạm vi |
+| Standard | Scope |
 | --- | --- |
 | RFC 9113 | HTTP/2 |
 | RFC 9114 | HTTP/3 |
 | RFC 9000 | QUIC transport |
-| RFC 9001 | QUIC sử dụng TLS |
-| RFC 9002 | QUIC loss detection và congestion control |
+| RFC 9001 | Using TLS to secure QUIC |
+| RFC 9002 | QUIC loss detection and congestion control |
 | RFC 7541 | HPACK |
 | RFC 9204 | QPACK |
 | RFC 7838 | HTTP Alternative Services |
 | RFC 9460 | DNS SVCB/HTTPS resource records |
 
-Lưu ý: để xây đúng hệ thống thực, ngoài chuẩn cần kiểm tra khả năng hỗ trợ và API của **phiên bản Netty, TLS provider, QUIC codec, hệ điều hành, proxy và client** đang sử dụng. Bài này không giả định mọi phiên bản Netty có cùng API HTTP/3 hoặc mọi mạng UDP đều cho QUIC hoạt động.
+Note: building real systems requires checking not only standards but also the capabilities and APIs of **your Netty version, TLS provider, QUIC codec, OS, proxies, and clients**. This lesson does not assume every Netty release shares identical HTTP/3 APIs or that every UDP network passes QUIC traffic.
 
-**Ghi nhớ:** **HTTP/2 = HTTP multiplexing trên TCP; HTTP/3 = HTTP trên QUIC/UDP với streams độc lập hơn ở tầng transport**. HTTP/3 giảm tác động của TCP head-of-line blocking nhưng không loại bỏ congestion, backend delays, QPACK blocking hay yêu cầu quản lý tài nguyên. Trong Netty, hãy triển khai từng transport bằng codec/pipeline phù hợp, giữ chung tầng nghiệp vụ khi có thể, và kiểm soát TLS, flow control, ByteBuf ownership, fallback, idempotency và kiểm thử end-to-end trước khi kết luận lợi ích hiệu năng.
-
-
-
+**Remember:** **HTTP/2 = HTTP multiplexing over TCP; HTTP/3 = HTTP over QUIC/UDP with more independent streams at the transport layer.** HTTP/3 reduces TCP head-of-line blocking impacts, yet does not eliminate congestion, backend delays, QPACK blocking, or resource management requirements. In Netty, implement each transport with its matching codec/pipeline, share the business layer where practical, and enforce TLS, flow control, ByteBuf ownership, fallback, idempotency, and end-to-end testing before claiming performance gains.

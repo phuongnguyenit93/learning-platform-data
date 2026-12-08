@@ -1,143 +1,143 @@
-# Economic abuse scenario — Kịch bản lạm dụng lợi ích kinh tế
+# Economic abuse scenario
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objective and context
 
-Trong chương **Abuse Cases**, một kịch bản lạm dụng kinh tế mô tả cách sử dụng các chức năng của ứng dụng để nhận lợi ích hoặc gây chi phí vượt chính sách nghiệp vụ. Từng request có thể đúng định dạng, người gọi đã đăng nhập và đối tượng thuộc chính họ; sai phạm nằm ở kết quả của chuỗi thao tác.
+In the **Abuse Cases** chapter, an economic abuse scenario describes how application features are used to obtain benefits or incur costs exceeding business policy. Individual requests may be well-formed, the caller may be authenticated, and the target object may belong to them; the violation lies in the outcome of the operation sequence.
 
-Lợi ích bị khai thác không chỉ là tiền mặt. Nó có thể là mã giảm giá, điểm thưởng, số dư khuyến mại, giấy phép, hàng hóa, lượt dùng miễn phí hoặc chi phí mà hệ thống phải trả cho bên thứ ba.
+Exploited benefits are not limited to cash. They can be discount codes, reward points, promotional balances, licenses, merchandise, free usage quotas, or costs the system must pay to third parties.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết một abuse scenario có tài sản, chủ thể, tiền điều kiện, chuỗi hành động và kết quả sai cụ thể.
-- Lần theo luồng giá trị qua đặt hàng, giảm giá, thanh toán, hoàn và thưởng.
-- Diễn đạt các bất biến ngăn lợi ích được tạo thêm ngoài chính sách.
-- Gắn kiểm soát với dữ liệu đáng tin, máy trạng thái, quyền theo đối tượng, transaction và idempotency.
-- Xác định dữ liệu quan sát và kiểm thử để chứng minh không rò rỉ giá trị.
+- Write an abuse scenario with specific assets, subjects, preconditions, action sequences, and erroneous outcomes.
+- Trace value flows across ordering, discounts, payments, refunds, and rewards.
+- Express invariants that prevent extra benefits from being created outside policy.
+- Bind controls to trusted data, state machines, object-level authorization, transactions, and idempotency.
+- Identify observations and tests to prove there is no value leakage.
 
-Ví dụ dùng số nguyên VND, bỏ qua thuế, phí vận chuyển, tranh chấp và nhiều phương thức thanh toán. Chính sách minh họa được nêu rõ để phục vụ thiết kế bảo mật; không phải quy tắc hoàn tiền chung cho mọi sản phẩm.
+Examples use integer VND amounts and omit taxes, shipping fees, chargebacks, and multiple payment methods. The illustrative policy is stated explicitly for security design; it is not a universal refund rule for all products.
 
-## 2. Nhận diện giá trị trước khi nhìn endpoint
+## 2. Identify value before looking at endpoints
 
-Một danh sách API chưa cho thấy tiền hoặc quyền có thể bị tạo thêm ở đâu. Hãy bắt đầu bằng câu hỏi: **hệ thống cấp gì, khi nào cấp, căn cứ nào cho phép cấp và khi đảo giao dịch thì phần giá trị đó đi đâu?**
+A list of APIs does not yet show where money or entitlements can be created artificially. Start by asking: **what does the system grant, when does it grant it, what basis authorizes the grant, and when a transaction is reversed, where does that value go?**
 
-| Tài sản hoặc chi phí | Điểm phát sinh | Điều cần bảo vệ |
+| Asset or cost | Point of origin | What to protect |
 | --- | --- | --- |
-| Tiền đã thu | Thanh toán được xác minh | Không hoàn quá ngân sách được phép |
-| Giảm giá | Chấp nhận chương trình ưu đãi | Không biến ưu đãi thành tiền hoàn ngoài chính sách |
-| Điểm thưởng | Sự kiện đạt điều kiện | Không thưởng cho điều kiện đã mất hoặc phát lại sự kiện |
-| Quyền nhận hàng | Đơn đạt điều kiện fulfillment | Không giao vượt lượng đã mua hoặc sau thu hồi |
-| Lượt dùng miễn phí | Đăng ký hoặc kích hoạt | Không cấp lại cùng một quyền theo định danh nghiệp vụ |
-| Chi phí SMS/API ngoài | Gọi dịch vụ có tính phí | Không tạo công việc hoặc chi tiêu không giới hạn |
+| Collected money | Verified payment | Do not refund beyond permitted budget |
+| Discounts | Promotional campaign acceptance | Do not convert promotions into out-of-policy cash refunds |
+| Reward points | Qualifying event | Do not reward lost eligibility or replayed events |
+| Delivery entitlement | Order meets fulfillment conditions | Do not ship beyond purchased quantity or after revocation |
+| Free trials/uses | Registration or activation | Do not re-issue the same entitlement per business identity |
+| External SMS/API costs | Calling billable services | Do not generate unbounded jobs or spending |
 
-OWASP API6:2023 mô tả rủi ro khi một luồng nghiệp vụ nhạy cảm được dùng quá mức và gây hại cho doanh nghiệp, dù không cần một lỗi kỹ thuật truyền thống. Phạm vi được coi là lạm dụng phải gắn với chính sách sản phẩm. [Nguồn: OWASP Sensitive Business Flows](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/).
+OWASP API6:2023 describes the risk when a sensitive business flow is used excessively and harms the business, even without a traditional technical bug. What counts as abuse must be tied to product policy. [Source: OWASP Sensitive Business Flows](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/).
 
-### 2.1. Phân biệt quyền lợi hợp lệ với lỗi chính sách
+### 2.1. Distinguish legitimate benefits from policy flaws
 
-Khách dùng một ưu đãi đã công bố hoặc yêu cầu trả hàng hợp lệ không tự là gian lận. Cần xác định chính xác quy tắc nào bị vi phạm: hoàn nhiều hơn số được phép, thưởng nhiều lần cho cùng điều kiện hay chuyển giá trị sang nguồn không được phép.
+A customer using a published promotion or requesting a valid return is not inherently committing fraud. You must identify the exact rule violated: refunding more than allowed, rewarding multiple times for the same condition, or transferring value to an unauthorized destination.
 
-Nếu kết quả gây lỗ nhưng hoàn toàn đúng chính sách đã chọn, có thể cần thay đổi thiết kế chương trình. Đừng gán nhãn tấn công chỉ vì khách tối ưu quyền lợi. Abuse scenario hữu ích phải nêu được giả định sai hoặc điều kiện đáng lẽ cần được thực thi.
+If an outcome causes a loss yet strictly conforms to the chosen policy, the program design may need to change. Do not label behavior as an attack merely because customers optimize their benefits. A useful abuse scenario must pinpoint the flawed assumption or condition that should have been enforced.
 
-### 2.2. Không cộng tùy ý những loại giá trị khác nhau
+### 2.2. Do not arbitrarily sum different types of value
 
-Tiền mặt, điểm và hàng hóa cần được theo dõi theo đơn vị riêng. Một điểm không mặc nhiên bằng một VND; giá niêm yết không tự bằng thiệt hại thực tế của hàng.
+Cash, points, and merchandise must be tracked in their own units. One point does not inherently equal one VND; list price does not automatically equal the actual cost of goods.
 
-Khi đánh giá tác động, nên giữ riêng ít nhất số tiền chi vượt, lượng điểm/quyền cấp sai và chi phí ngoài phát sinh. Chỉ quy đổi khi có giả định định giá rõ ràng, tránh đếm cùng một khoản thiệt hại hai lần.
+When assessing impact, keep at least over-paid cash, wrongly issued points/entitlements, and incurred external costs separate. Only convert units when an explicit valuation assumption exists, avoiding double-counting the same loss.
 
-## 3. Kịch bản chính: hoàn theo giá niêm yết sau khi đã giảm giá
+## 3. Primary scenario: refunding at list price after a discount
 
-### 3.1. Luồng hợp lệ được giả định
+### 3.1. Assumed valid flow
 
-Một đơn có hai sản phẩm, mỗi sản phẩm một đơn vị:
+An order has two items, one unit each:
 
-| Dòng | Giá trước ưu đãi | Giảm giá phân bổ | Tiền đã trả phân bổ |
+| Line | Pre-discount price | Allocated discount | Allocated paid amount |
 | --- | --- | --- | --- |
-| A | 100.000 VND | 25.000 VND | 75.000 VND |
-| B | 100.000 VND | 25.000 VND | 75.000 VND |
-| Tổng | 200.000 VND | 50.000 VND | 150.000 VND |
+| A | 100,000 VND | 25,000 VND | 75,000 VND |
+| B | 100,000 VND | 25,000 VND | 75,000 VND |
+| Total | 200,000 VND | 50,000 VND | 150,000 VND |
 
-Chính sách ví dụ phân bổ mã giảm 50.000 VND đều cho hai dòng bằng giá nhau. Khi trả một dòng đã được chấp nhận, khoản hoàn tối đa cho dòng đó là phần tiền đã trả phân bổ chưa hoàn. Nếu trả cả hai, tổng hoàn là 150.000 VND.
+The example policy allocates the 50,000 VND discount evenly across the two equal-priced lines. When an approved return occurs for one line, the maximum refund for that line is the unrefunded portion of its allocated paid amount. If both are returned, total refund is 150,000 VND.
 
-Ngoài ra, đơn dự kiến có 20 điểm thưởng. Điểm chỉ được sử dụng sau khi đơn đạt điều kiện thưởng đã định nghĩa; đơn bị trả toàn bộ trước thời điểm đó không được làm phát sinh 20 điểm khả dụng.
+Additionally, the order is expected to earn 20 reward points. Points only become usable after the order reaches a defined reward-eligibility condition; an order returned in full before that point must not yield 20 available points.
 
-### 3.2. Hành vi và lỗi dẫn tới thất thoát
+### 3.2. Behavior and flaws leading to leakage
 
-Trong môi trường minh họa, chuỗi cần kiểm tra là:
+In the illustrative environment, the sequence to test is:
 
-1. Khách tạo đơn A và B, áp dụng ưu đãi rồi thanh toán 150.000 VND.
-2. Hệ thống lưu giá niêm yết nhưng không lưu căn cứ phân bổ tiền đã trả cho từng dòng.
-3. Khách yêu cầu trả các mặt hàng theo quy trình và các yêu cầu trả được chấp nhận.
-4. Bộ xử lý hoàn lấy giá niêm yết 100.000 VND cho mỗi dòng thay vì phần tiền đã trả được phép hoàn.
-5. Nếu không có kiểm soát tổng, hệ thống có thể hoàn 200.000 VND dù chỉ thu 150.000 VND.
-6. Nếu bộ xử lý thưởng tách rời không nhận biết điều kiện đã mất, 20 điểm còn có thể được mở sử dụng ngoài chính sách.
+1. Customer creates an order for A and B, applies the promotion, and pays 150,000 VND.
+2. The system stores the list prices but does not store the paid-amount allocation basis per line.
+3. Customer requests returns for the items through the workflow and the return requests are approved.
+4. The refund processor takes the 100,000 VND list price for each line instead of the refundable paid amount.
+5. Without an aggregate cap, the system can refund 200,000 VND despite collecting only 150,000 VND.
+6. If a decoupled rewards processor does not recognize that eligibility was lost, 20 points can also be unlocked for use outside policy.
 
-Sai phạm tiền mặt trong trường hợp trả toàn bộ là:
+The cash discrepancy in the full-return case is:
 
 ```text
-tiền đã thu       = 150.000 VND
-tiền hoàn sai     = 200.000 VND
-tiền chi vượt     =  50.000 VND
+collected amount   = 150,000 VND
+erroneous refund   = 200,000 VND
+over-disbursed     =  50,000 VND
 ```
 
-Không cộng lại 50.000 VND giảm giá như một khoản chi vượt thứ hai: nó đã là nguyên nhân tạo chênh lệch giữa giá niêm yết và số thực thu. Hai mươi điểm thưởng sai là một loại giá trị riêng, chưa được quy đổi thành tiền trong ví dụ.
+Do not add the 50,000 VND discount again as a second over-disbursement: it is already the cause of the gap between list price and actual amount collected. Twenty erroneous reward points are a separate type of value, not converted to cash in this example.
 
-Lỗi này có thể xuất hiện ngay với xử lý tuần tự, không cần request đồng thời. Concurrency hoặc gửi lại chỉ là các cách khác có thể làm thất thoát nặng hơn nếu kiểm soát còn thiếu.
+This bug can appear even under sequential processing, without concurrent requests. Concurrency or retries are simply additional ways that can worsen leakage if controls are missing.
 
-### 3.3. Ghi kịch bản thành một mô tả có thể kiểm chứng
+### 3.3. Recording the scenario as a verifiable description
 
-| Thuộc tính | Nội dung minh họa |
+| Attribute | Illustrative content |
 | --- | --- |
-| Mã | `ECON-REFUND-001` |
-| Tài sản | Ngân sách hoàn tiền của thanh toán gốc và quyền nhận điểm |
-| Actor | Khách đã xác thực, thao tác trên đơn thuộc quyền của mình |
-| Tiền điều kiện | Đơn có ưu đãi; tiền đã thu được xác minh; việc trả hàng đạt điều kiện |
-| Điểm yếu | Hoàn theo giá trước ưu đãi; thiếu ngân sách tổng hoặc theo dòng; thưởng không gắn vòng đời nguồn |
-| Kết quả bị cấm | Tiền hoàn vượt phần được phép hoặc điểm khả dụng khi điều kiện thưởng không còn |
-| Quan sát | Số tiền đã thu, snapshot phân bổ, ý định hoàn, kết quả ngoài và ledger thưởng |
-| Tiêu chí ngăn chặn | Trả cả hai dòng chỉ hoàn 150.000 VND; không có điểm khả dụng từ đơn đã mất điều kiện |
+| ID | `ECON-REFUND-001` |
+| Asset | Refund budget of the original payment and reward entitlement |
+| Actor | Authenticated customer operating on an order within their scope |
+| Preconditions | Order has a promotion; payment capture is verified; return qualifies |
+| Weakness | Refunding by pre-discount price; missing total or line-level budget; rewards detached from source lifecycle |
+| Prohibited outcome | Refund exceeding permitted portion or available points when reward eligibility no longer holds |
+| Observations | Collected amount, allocation snapshot, refund intent, external outcome, and reward ledger |
+| Prevention criteria | Returning both lines refunds only 150,000 VND; no available points from an ineligible order |
 
-Mô tả này có thể chuyển thành yêu cầu và kiểm thử. Câu “chống gian lận coupon” chưa đủ chỉ ra điều cần chứng minh.
+This description can be turned into requirements and tests. Saying "prevent coupon fraud" fails to specify what must be proved.
 
-## 4. Bất biến và nguồn sự thật
+## 4. Invariants and sources of truth
 
-### 4.1. Bảo vệ ngân sách theo thanh toán và theo dòng
+### 4.1. Protect budgets per payment and per line
 
-Trong phạm vi một thanh toán VND của ví dụ:
+Within the scope of a single VND payment in the example:
 
 ```text
 confirmedRefundVnd + reservedRefundVnd <= capturedVnd
 
-Với mỗi dòng:
+For each line:
   confirmedLineRefundVnd + reservedLineRefundVnd
       <= refundablePaidAllocationVnd
 ```
 
-`reserved` là phần đã dành cho ý định hoàn chưa có kết quả cuối. Nếu bỏ phần đang dành, hai ý định cùng có thể dùng lại một ngân sách.
+`reserved` is the portion already earmarked for refund intents that do not yet have a final outcome. Omitting the reserved portion lets two intents consume the same budget simultaneously.
 
-Giới hạn theo thanh toán chặn tổng hoàn vượt tiền thực thu. Giới hạn theo dòng và quyết định trả hàng còn ngăn dùng nhiều hồ sơ để hoàn lặp cho cùng phần quyền, ngay cả khi tổng đơn vẫn còn ngân sách ở các dòng khác.
+The payment-level limit prevents total refunds from exceeding actual collected funds. The line-level limit and return-decision binding also prevent using multiple return claims to repeatedly refund the same entitlement, even when the order still has remaining budget on other lines.
 
-### 4.2. Giữ snapshot giá và phân bổ đã chấp nhận
+### 4.2. Preserve snapshots of accepted prices and allocations
 
-Máy chủ cần lưu hoặc tái dựng được một cách xác định giá trị đã chấp nhận: giá, số lượng, ưu đãi, phần tiền đã trả và phiên bản chính sách. Không lấy số tiền hoàn trực tiếp từ client hoặc bảng giá hiện tại.
+The server must store or deterministically reconstruct accepted values: prices, quantities, promotions, paid portions, and policy version. Do not take refund amounts directly from the client or current catalog pricing.
 
-Với giá và tỷ lệ không chia hết, cần quy tắc làm tròn và phân bổ phần dư để tổng các dòng khớp tổng đơn. Phân bổ theo tỷ lệ là một lựa chọn thiết kế, không phải quy tắc phổ quát. Chương trình có ngưỡng chi tối thiểu hoặc hoàn từng phần cần chính sách riêng được lưu đủ dữ liệu.
+For prices and ratios that do not divide evenly, rounding and remainder-allocation rules are needed so line totals match the order total. Proportional allocation is one design choice, not a universal rule. Campaigns with minimum spend thresholds or partial-return rules require dedicated policies with sufficient stored data.
 
-OWASP Business Logic Security nhấn mạnh việc tính giá trị nhạy cảm từ nguồn phía máy chủ và bảo vệ các bất biến trước thứ tự thao tác, gửi lại và cạnh tranh. [Nguồn: OWASP Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
+OWASP Business Logic Security emphasizes computing sensitive values from server-side sources and protecting invariants against action ordering, replays, and concurrency. [Source: OWASP Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
 
-### 4.3. Tách nguồn tiền có thể hoàn với ưu đãi và điểm
+### 4.3. Separate refundable money sources from promotions and points
 
-Nếu thanh toán gồm tiền đã nạp, thẻ quà tặng, điểm và tín dụng khuyến mại, cần mô hình nguồn giá trị và chính sách hoàn của từng nguồn. Không gom chúng vào một con số rồi cho phép hoàn toàn bộ ra tiền mặt.
+If payment combines deposited cash, gift cards, points, and promotional credits, model value sources and the refund policy for each source. Do not merge them into one figure and allow refunding the entire sum as cash.
 
-Một nguồn đã được mua bằng tiền có thể có nghĩa vụ khác nguồn khuyến mại được cấp miễn phí. Chính sách sản phẩm phải chỉ rõ cách hoàn, giới hạn và căn cứ; tên trường `credit` không tự trả lời điều đó.
+A cash-purchased source may carry different obligations from a free promotional credit. Product policy must state how refunds, limits, and bases work; a field named `credit` does not answer that by itself.
 
-### 4.4. Quyền theo đối tượng vẫn là điều kiện bắt buộc
+### 4.4. Object-level authorization remains mandatory
 
-Khách chỉ được yêu cầu trên đơn và phần trả hàng thuộc phạm vi của mình. Nhân viên phải có năng lực xử lý và hạn mức phù hợp; nếu cần phê duyệt độc lập thì không được tự duyệt.
+Customers may only submit requests on orders and returns within their own scope. Staff must hold appropriate processing capabilities and monetary limits; if independent approval is required, self-approval must be prohibited.
 
-Chặn hoàn vượt ngân sách không đủ nếu người gọi có thể tiêu ngân sách của người khác hoặc đổi đích nhận tiền. Đích hoàn cần được xác định từ thanh toán và chính sách đáng tin, không từ tài khoản tự khai trong request.
+Blocking over-budget refunds is insufficient if a caller can spend someone else's budget or redirect the refund destination. Refund destinations must be derived from trusted payment and policy records, not from a self-declared account in the request.
 
-## 5. Ví dụ Java: mô hình ngân sách hoàn
+## 5. Java example: refund budget model
 
-Kiểu giá trị sau chỉ kiểm soát số học của ngân sách. Nó chưa triển khai quyền, kiểm tra trả hàng, nguồn thanh toán hoặc đồng bộ dữ liệu giữa các tiến trình.
+The following value type enforces only budget arithmetic. It does not implement authorization, return checks, payment sources, or cross-process synchronization.
 
 ```java
 public record RefundBudget(
@@ -170,31 +170,31 @@ public record RefundBudget(
 }
 ```
 
-Với `new RefundBudget(150_000, 0, 0)`, dành 75.000 VND hai lần là hợp lệ. Sau đó không còn ngân sách để dành thêm. Một lệnh dành 100.000 VND sau khi đã dành 75.000 VND phải bị từ chối.
+With `new RefundBudget(150_000, 0, 0)`, reserving 75,000 VND twice is valid. Afterward, no budget remains to reserve more. A command to reserve 100,000 VND after 75,000 VND has already been reserved must be rejected.
 
-Số tiền đầu vào phải lấy từ quyết định hoàn đã tính và kiểm tra phía máy chủ. Không dùng kiểu `double` cho phép tính tiền trong mô hình này. Nếu có nhiều loại tiền, phải mang theo loại tiền và quy tắc đơn vị thay vì ngầm cộng các giá trị không cùng đơn vị.
+Input amounts must come from server-calculated and verified refund decisions. Do not use `double` for monetary calculations in this model. When multiple currencies exist, carry the currency and unit rules rather than implicitly adding values of different units.
 
-Một đối tượng Java trong bộ nhớ chỉ kiểm tra bản sao nó đang có. Hai tiến trình có thể cùng thấy còn 150.000 VND rồi mỗi tiến trình dành 100.000 VND nếu lớp lưu không bảo vệ cạnh tranh.
+An in-memory Java object only validates the copy it holds. Two processes can both observe 150,000 VND remaining and each reserve 100,000 VND if the persistence layer does not protect against concurrency.
 
-## 6. Thực thi kiểm soát trong transaction và máy trạng thái
+## 6. Enforcing controls in transactions and state machines
 
-### 6.1. Dành tiền trước khi phát tác dụng bên ngoài
+### 6.1. Reserve funds before emitting external side effects
 
-Một luồng khái niệm cho đề nghị hoàn đã được phê duyệt:
+A conceptual flow for an approved refund proposal:
 
 ```text
 BEGIN TRANSACTION
-  1. Tải đúng đơn, thanh toán và quyết định trả hàng trong tenant.
-  2. Kiểm tra quyền actor, trạng thái, nội dung và phiên bản quyết định.
-  3. Nhận diện cùng ý định hoặc từ chối quyết định đã được sử dụng.
-  4. Dành ngân sách thanh toán và ngân sách dòng bằng cơ chế nguyên tử.
-  5. Tạo refund intent, phân bổ nguồn và outbox.
+  1. Load the exact order, payment, and return decision within the tenant.
+  2. Verify actor permissions, state, content, and decision version.
+  3. Recognize identical intent or reject an already-consumed decision.
+  4. Atomically reserve payment budget and line budget.
+  5. Create refund intent, source allocation, and outbox entry.
 COMMIT
 ```
 
-Cần thứ tự khóa hoặc chiến lược phiên bản nhất quán trên các đường ghi. Nếu dành được ngân sách thanh toán nhưng không dành được ngân sách dòng, rollback toàn bộ thao tác; không để phần tiền bị giữ mà không có ý định tương ứng.
+Consistent locking order or versioning strategy across write paths is required. If payment budget reservation succeeds but line budget reservation fails, roll back the entire operation; never leave funds reserved without a corresponding intent.
 
-Ví dụ một mảnh cập nhật ngân sách:
+Example budget update fragment:
 
 ```sql
 UPDATE refund_budget
@@ -208,162 +208,162 @@ WHERE tenant_id = :trusted_tenant_id
                               - reserved_vnd;
 ```
 
-Các cột tiền cần ràng buộc không rỗng, không âm và cân đối theo mô hình. Chỉ tiếp tục nếu `affectedRows = 1`; nếu không, không tạo tác dụng hoàn. Câu SQL không thay thế kiểm tra quyền hoặc ngân sách dòng và phải nằm trong cùng transaction với các thay đổi liên quan.
+Monetary columns require non-null, non-negative, and model-balanced constraints. Proceed only if `affectedRows = 1`; otherwise, do not create any refund side effect. This SQL statement does not replace authorization or line-budget checks and must run inside the same transaction as related changes.
 
-### 6.2. Kết quả chưa rõ vẫn chiếm ngân sách
+### 6.2. Unknown outcomes still occupy budget
 
-Một máy trạng thái tối thiểu có thể phân biệt ý định đã dành tiền, đang thực thi, thành công, thất bại cuối cùng và chưa rõ kết quả.
+A minimal state machine can distinguish intents that are reserved, executing, succeeded, terminally failed, and outcome-unknown.
 
-- Khi thành công đã được xác minh: chuyển lượng đang dành sang lượng đã hoàn trong cùng thao tác nhất quán.
-- Khi thất bại cuối cùng được xác minh và không còn khả năng thành công muộn: giải phóng phần đang dành.
-- Khi timeout hoặc mất phản hồi: giữ trạng thái chưa rõ để tra cứu/đối soát, không mặc định tiền chưa ra ngoài.
+- Upon verified success: convert the reserved amount into confirmed refunded amount in the same consistent operation.
+- Upon verified terminal failure with no possibility of late success: release the reserved portion.
+- Upon timeout or lost response: keep an unknown status for lookup/reconciliation, without assuming money did not leave.
 
-Transaction cục bộ không rollback được khoản hoàn mà nhà cung cấp đã thực hiện. Retry cùng ý định cần định danh ổn định và tuân theo hợp đồng idempotency/tra cứu của bên nhận.
+A local transaction cannot roll back a refund the provider already executed. Retrying the same intent requires a stable identifier and adherence to the recipient's idempotency/lookup contract.
 
-### 6.3. Chống trùng ở đúng đơn vị nghiệp vụ
+### 6.3. Prevent duplicates at the right business unit
 
-Khóa idempotency API nhận diện cùng lệnh gửi lại, có phạm vi chủ thể, tổ chức, hành động và nội dung. Cùng khóa nhưng nội dung khác phải bị từ chối; trả kết quả lưu sẵn vẫn cần kiểm tra quyền.
+API idempotency keys identify retried identical commands, scoped to subject, organization, action, and payload. Same key with different payload must be rejected; returning cached results still requires authorization checks.
 
-Ngoài ra, cần khóa nghiệp vụ cho quyết định hoàn đã được chấp nhận. Trong ví dụ mỗi quyết định chỉ có một lần thực thi, có thể đặt duy nhất theo `(tenant_id, approved_refund_decision_id)`. Đổi khóa HTTP không được tạo thêm một lần hoàn từ cùng quyết định.
+Additionally, a business key is needed for the approved refund decision. In a model where each decision executes at most once, enforce uniqueness on `(tenant_id, approved_refund_decision_id)`. Changing the HTTP key must not trigger another refund from the same decision.
 
-Nếu hai hồ sơ khác nhau nhắm vào cùng dòng đã trả, ngân sách dòng, số lượng trả và lịch sử phân bổ phải tiếp tục bảo vệ. Một khóa duy nhất theo request không tự phát hiện hai request khác mã nhưng cùng tiêu một quyền.
+If two different return claims target the same returned line, line budgets, returned quantities, and allocation history must continue protecting it. A request-level unique key does not automatically detect two differently keyed requests consuming the same entitlement.
 
-## 7. Phần thưởng cần gắn với vòng đời của điều kiện nguồn
+## 7. Rewards must follow the lifecycle of their source condition
 
-### 7.1. Phân biệt dự kiến, đủ điều kiện và đã sử dụng
+### 7.1. Distinguish pending, eligible, and redeemed
 
-Ví dụ một vòng đời điểm thưởng:
+Example reward-point lifecycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> AVAILABLE: Đạt đủ điều kiện theo chính sách
-    PENDING --> CANCELLED: Điều kiện nguồn mất trước khi mở dùng
-    AVAILABLE --> REDEEMED: Đổi lợi ích đúng quyền và số dư
-    AVAILABLE --> REVOKED: Thu hồi phần chưa sử dụng theo chính sách
+    PENDING --> AVAILABLE: Meets eligibility under policy
+    PENDING --> CANCELLED: Source condition lost before unlock
+    AVAILABLE --> REDEEMED: Redeemed with valid permission and balance
+    AVAILABLE --> REVOKED: Unused portion revoked under policy
 ```
 
-Với đơn trả toàn bộ trước khi điểm đủ điều kiện, `PENDING` phải bị hủy hoặc bị ngăn chuyển sang `AVAILABLE`. Job mở điểm cần kiểm tra trạng thái nguồn thích hợp, không chỉ xem đã qua một khoảng thời gian.
+For an order fully returned before points qualify, `PENDING` must be cancelled or prevented from transitioning to `AVAILABLE`. Unlock jobs must verify the appropriate source state, rather than merely checking whether a time period has elapsed.
 
-Hủy và mở điểm có thể cạnh tranh. Quyết định phải dùng dữ liệu cùng phiên bản hoặc cơ chế đồng bộ phù hợp; gửi hai sự kiện không có thứ tự rồi hy vọng event hủy luôn tới trước không bảo vệ được quy tắc.
+Cancellation and unlocking can race. Decisions must use consistent-version data or proper synchronization; emitting two unordered events and hoping the cancel event arrives first does not protect the rule.
 
-### 7.2. Điểm đã tiêu không thể bị xử lý như điểm chưa dùng
+### 7.2. Spent points cannot be handled like unused points
 
-Nếu điểm đã đổi sang lợi ích ở nơi khác, chỉ giảm `availablePoints` có thể tạo số âm hoặc che tác dụng đã xảy ra. Cần mô hình riêng cho điều chỉnh, thu hồi có khả năng thực hiện hoặc khoản cần xử lý theo chính sách.
+If points have already been redeemed for benefits elsewhere, simply decrementing `availablePoints` can produce negative balances or mask already-realized effects. Dedicated modeling is needed for adjustments, recoverable clawbacks, or balances requiring policy-driven handling.
 
-Trì hoãn việc mở điểm đến khi đạt điều kiện ổn định giảm rủi ro, nhưng không chứng minh mọi sự kiện đảo giao dịch về sau đều không thể xảy ra. Cần giới hạn tổn thất và đường đối soát cho các trường hợp muộn.
+Delaying point unlock until stable conditions are met reduces risk, yet does not prove late reversal events are impossible. Loss caps and reconciliation paths are needed for late cases.
 
-### 7.3. Cấp thưởng một lần theo điều kiện thật
+### 7.3. Grant rewards once per genuine condition
 
-Một quyền thưởng cần liên kết với chương trình, người hưởng và điều kiện nguồn. Hai event ID khác nhau báo cùng một đơn đủ điều kiện không được tạo hai khoản thưởng.
+A reward entitlement must link to the campaign, beneficiary, and source condition. Two different event IDs reporting the same qualifying order must not grant two rewards.
 
-Trong chương trình giới thiệu, “một email mới” không mặc nhiên là một khách hàng mới đủ điều kiện. Cần chính sách về chủ thể, giao dịch đủ điều kiện, giới hạn chương trình và tín hiệu rủi ro phù hợp. Không có một dấu hiệu đơn lẻ như IP hoặc thiết bị chứng minh tuyệt đối hai tài khoản thuộc cùng người.
+In referral programs, "a new email" is not automatically a qualifying new customer. Policy is needed on subjects, qualifying transactions, program limits, and appropriate risk signals. No single signal such as IP or device conclusively proves two accounts belong to the same person.
 
-Đồng thời cần đo chặn nhầm; nhiều khách hợp lệ có thể dùng chung mạng hoặc thiết bị. Biện pháp chống lạm dụng không nên chỉ thay sai phạm kinh tế bằng việc khóa quyền lợi của nhóm hợp lệ.
+Simultaneously, measure false positives; many legitimate customers share networks or devices. Anti-abuse measures should not simply replace economic abuse with blocking legitimate groups' entitlements.
 
-## 8. Mở rộng kịch bản mà vẫn giữ mục tiêu kiểm thử rõ
+## 8. Expanding scenarios while keeping test goals sharp
 
-| Biến thể | Kết quả kinh tế có thể sai | Bất biến hoặc kiểm soát cần xác định |
+| Variant | Potentially erroneous economic outcome | Invariant or control to define |
 | --- | --- | --- |
-| Chồng ưu đãi không tương thích | Tổng giảm vượt chính sách | Kiểm tra tổ hợp, trần giảm và phiên bản chương trình |
-| Hủy rồi tạo lại để nhận thưởng | Một điều kiện tạo nhiều lợi ích | Danh tính quyền thưởng và lịch sử nguồn |
-| Hoàn điểm thành tiền ngoài chính sách | Đổi sai loại giá trị | Phân bổ nguồn và tuyến hoàn được phép |
-| Dùng cùng voucher đồng thời | Vượt số lượt hoặc ngân sách | Nhận lượt nguyên tử, khóa nghiệp vụ và quota tổng |
-| Chia yêu cầu để dưới hạn mức | Từng phần đạt nhưng tổng vượt | Phạm vi tổng theo đơn/chủ thể/kỳ hạn đã định nghĩa |
-| Gọi tính năng có chi phí ngoài liên tục | Doanh nghiệp trả chi phí không giới hạn | Giới hạn số công việc, tần suất, tổng chi và mục đích |
-| Sửa giá hoặc người thụ hưởng từ client | Chuyển giá trị sai nội dung hoặc người nhận | Nguồn dữ liệu máy chủ và quyền theo đối tượng |
+| Stacking incompatible promotions | Total discount exceeds policy | Combination rules, discount caps, and campaign versions |
+| Cancel and recreate to earn rewards | One condition produces multiple benefits | Reward entitlement identity and source history |
+| Refunding points as cash outside policy | Invalid value-type conversion | Source allocation and permitted refund routes |
+| Concurrent use of the same voucher | Exceeds usage count or budget | Atomic claim, business lock, and total quota |
+| Splitting requests below thresholds | Each part passes while total exceeds | Aggregate scope by order/subject/period defined |
+| Repeatedly calling features with external cost | Business pays unbounded expenses | Limits on job count, frequency, total spend, and purpose |
+| Modifying price or beneficiary from client | Transfers value to wrong content or recipient | Server data sources and object-level authorization |
 
-Không phải biện pháp nào cũng chữa được mọi biến thể. Rate limit giảm tốc độ, nhưng một lần hoàn vượt vẫn sai. Kiểm tra định dạng chặn số không hợp lệ nhưng không chứng minh tiền hoàn khớp tiền đã trả. Yêu cầu thêm một bước giao diện không bảo vệ API bỏ qua bước đó.
+No single measure solves all variants. Rate limits slow speed, yet one excessive refund is still wrong. Format checks block invalid numbers, yet do not prove refunds match paid amounts. Adding an extra UI step does not protect APIs that bypass that step.
 
-Khi ưu tiên xử lý, xét lượng giá trị có thể thất thoát, khả năng lặp, độ khó phát hiện, tính đảo ngược và cửa sổ thời gian trước đối soát. Các ước lượng cần có giả định và đơn vị rõ ràng, thay vì một điểm số không giải thích được.
+When prioritizing remediation, consider potential value loss, repeatability, detection difficulty, reversibility, and the time window before reconciliation. Estimates should carry explicit assumptions and units rather than an unexplained score.
 
-## 9. Quan sát giá trị thực, không chỉ số request
+## 9. Observe actual value, not just request counts
 
-Để điều tra kịch bản chính, cần nối được:
+To investigate the primary scenario, you must correlate:
 
 ```text
-tenant, actor, order và dòng hàng
-snapshot giá/phân bổ cùng phiên bản chính sách
-payment đã xác minh và số tiền thực thu
-quyết định trả hàng/hoàn được chấp nhận
-refund intent, phần ngân sách đã dành và kết quả ngoài
-nguồn cấp điểm, trạng thái điểm và các điều chỉnh liên quan
-operationId, correlationId, thời điểm và mã lý do
+tenant, actor, order, and order lines
+price/allocation snapshot along with policy version
+verified payment and actual captured amount
+approved return/refund decision
+refund intent, reserved budget portion, and external outcome
+point grant source, point state, and related adjustments
+operationId, correlationId, timestamps, and reason codes
 ```
 
-Không ghi token, bí mật thanh toán hoặc dữ liệu cá nhân vượt nhu cầu. Bằng chứng thay đổi đã commit cần được lưu nhất quán với thay đổi đó; log lần thử bị từ chối không được báo như một lần hoàn thành công.
+Do not log tokens, payment secrets, or personal data beyond necessity. Evidence of committed changes must be persisted consistently with those changes; logs of rejected attempts must not be reported as successful refunds.
 
-Các chỉ báo có ích gồm chênh giữa tiền hoàn và ngân sách, nhiều hồ sơ cùng tiêu một dòng, điểm còn khả dụng sau khi điều kiện mất, số lần cấp cùng một quyền và chi phí ngoài theo tính năng.
+Useful indicators include discrepancies between refunds and budgets, multiple claims consuming one line, points remaining available after lost eligibility, grant counts per entitlement, and external costs per feature.
 
-Tỷ lệ trả hàng hoặc hoàn tiền cao chưa tự chứng minh lạm dụng. Cần so sánh với chính sách, loại sản phẩm, sự cố vận hành và dữ liệu thực tế. Một chuỗi hợp lệ phải tiếp tục được phục vụ ngay cả khi nó giống một tín hiệu rủi ro.
+A high return or refund rate does not by itself prove abuse. Compare against policy, product category, operational incidents, and real data. Valid sequences must continue to be served even when they resemble a risk signal.
 
-Đối soát cần xem cả lượng đã xác nhận và lượng chưa rõ. Bỏ các ý định đang chờ khỏi báo cáo có thể làm ngân sách trông còn dư trong khi tiền đã được xử lý bên ngoài.
+Reconciliation must account for both confirmed and outcome-unknown amounts. Excluding pending intents from reports can make budgets appear to have remaining room while funds have already been processed externally.
 
-## 10. Kiểm thử kịch bản theo kết quả kinh tế
+## 10. Testing scenarios by economic outcomes
 
-| Tình huống | Kết quả phải quan sát trong mô hình |
+| Situation | Outcome that must be observed in the model |
 | --- | --- |
-| Trả riêng A của đơn minh họa | Hoàn tối đa 75.000 VND theo snapshot, không lấy giá niêm yết 100.000 VND |
-| Trả cả A và B | Tổng hoàn 150.000 VND; không chi vượt 50.000 VND |
-| Đổi thứ tự trả A/B | Tổng và nguồn hoàn vẫn đúng chính sách đã chọn |
-| Giá hoặc cấu hình ưu đãi hiện tại đã đổi | Không tính lại bằng dữ liệu mới rồi làm sai quyền cũ |
-| Phân bổ có phần dư làm tròn | Tổng phân bổ khớp tổng đã trả, không tạo thêm đơn vị tiền qua nhiều lần hoàn |
-| Tạo nhiều hồ sơ nhắm cùng dòng | Không hoàn lặp cùng phần tiền/quyền dù mã hồ sơ khác nhau |
-| Hai ý định tranh phần ngân sách cuối | Chỉ lượng hợp lệ được dành; tổng đã hoàn cộng đang dành không vượt |
-| Gửi lại cùng quyết định với khóa HTTP mới | Không tạo lần thực thi nghiệp vụ mới |
-| Nhà cung cấp xử lý nhưng phản hồi mất | Không giải phóng tiền đang dành rồi cho ý định khác dùng lại |
-| Đơn trả toàn bộ trước khi điểm được mở | Không có 20 điểm khả dụng từ điều kiện đã mất |
-| Mở điểm cạnh tranh với hủy điều kiện nguồn | Kết quả cuối tuân thủ chính sách; không dựa vào may mắn thứ tự event |
-| Phát lại sự kiện đủ điều kiện | Không cấp thưởng lần hai |
-| Thay đơn, tenant hoặc đích hoàn bằng dữ liệu ngoài quyền | Bị chặn và không tạo tác dụng |
-| Client gửi tiền âm, sai đơn vị hoặc số quá lớn | Bị từ chối trước ghi tiền và gọi bên ngoài |
+| Return only A of illustrative order | Refund at most 75,000 VND per snapshot, not 100,000 VND list price |
+| Return both A and B | Total refund 150,000 VND; no 50,000 VND over-disbursement |
+| Change return order of A/B | Totals and refund sources still match chosen policy |
+| Current catalog price or promo config changed | Do not recalculate using new data and corrupt old entitlement |
+| Allocation has rounding remainder | Allocated sum matches paid total; no extra currency units created across partial refunds |
+| Create multiple claims targeting same line | No duplicate refund of same funds/entitlement despite different claim IDs |
+| Two intents contend for last budget portion | Only valid portion reserved; confirmed plus reserved never exceeds |
+| Resubmit same decision with new HTTP key | No new business execution created |
+| Provider processed but response lost | Do not release reserved funds for another intent to reuse |
+| Order fully returned before point unlock | No 20 available points from lost condition |
+| Point unlock races with source-condition cancellation | Final state obeys policy; does not rely on lucky event ordering |
+| Replay qualifying event | No second reward issued |
+| Swap order, tenant, or refund destination out of scope | Blocked and produces no side effect |
+| Client sends negative amount, wrong unit, or oversized number | Rejected before ledger write and external call |
 
-Kiểm thử đơn vị phù hợp với phép phân bổ, ngân sách và bảng điều kiện. Kiểm thử tích hợp cơ sở dữ liệu cần xác minh transaction, khóa và ràng buộc bằng những giao dịch độc lập. Mock một repository luôn thành công không chứng minh được giới hạn tổng khi cạnh tranh.
+Unit tests suit allocation arithmetic, budget checks, and condition tables. Database integration tests must verify transactions, locks, and constraints using independent transactions. Mocking a repository that always succeeds does not prove aggregate limits hold under contention.
 
-Kiểm thử luồng cần mô phỏng cả dịch vụ hoàn và điểm thưởng, các sự kiện lặp, mất phản hồi và restart. Oracle kiểm thử phải bao gồm số dư, ledger, quyền và số tác dụng ngoài; phản hồi HTTP đúng không đủ nếu hệ thống đã chi thêm tiền.
+Flow tests must simulate both refund and reward services, duplicate events, lost responses, and restarts. Test oracles must check balances, ledgers, entitlements, and external side-effect counts; a correct HTTP response is insufficient if the system disbursed extra money.
 
-Một thuộc tính đáng kiểm tra là: với mọi chuỗi trả hàng hợp lệ trong mô hình, tổng tiền đã hoàn cộng đang dành không vượt tiền đã thu; phát lại một quyết định không làm tăng tổng giá trị đã cấp. Các tình huống này là đặc tả học tập, không phải kết quả chạy thử một triển khai cụ thể.
+A property worth testing is: for any valid return sequence in the model, total confirmed plus reserved refunds never exceeds collected funds; replaying a decision never increases total granted value. These cases are learning specifications, not test results from a specific implementation.
 
-## 11. Ứng phó khi phát hiện thất thoát
+## 11. Responding when leakage is detected
 
-Trước hết, giới hạn đường tạo thêm giá trị sai ở đúng phạm vi: phiên bản chương trình, loại hoàn, nguồn thưởng hoặc nhóm thao tác liên quan. Giữ khả năng xử lý các yêu cầu hợp lệ bằng kiểm soát đã biết, thay vì tắt toàn bộ chức năng mà không đánh giá ảnh hưởng.
+First, restrict the path generating erroneous value at the right scope: campaign version, refund type, reward source, or affected operation group. Keep legitimate requests operating using known controls rather than shutting down the entire feature without assessing impact.
 
-Giữ dữ liệu nguồn, ý định, kết quả và chính sách tại thời điểm phát sinh. Đối soát theo từng đơn hoặc quyết định để phân biệt tiền đã ra ngoài, tiền đang dành, điểm chưa dùng và quyền đã được sử dụng.
+Preserve source records, intents, outcomes, and policies active at the time of occurrence. Reconcile per order or decision to distinguish funds already disbursed, funds currently reserved, unused points, and already-redeemed entitlements.
 
-Không sửa tổng số dư tùy tiện để làm báo cáo cân bằng. Việc điều chỉnh, thu hồi hoặc bồi hoàn cần năng lực riêng, lý do, bằng chứng và quy trình phù hợp. Không coi một khoản khuyến khích hợp lệ hay một yêu cầu hoàn đúng chính sách là khoản cần thu hồi chỉ vì nó bị gom vào tín hiệu rủi ro.
+Do not arbitrarily edit balance totals to make reports look balanced. Adjustments, clawbacks, or compensations require separate authority, reasons, evidence, and appropriate workflows. Do not treat a valid promotional reward or policy-compliant refund as something to claw back merely because it was grouped into a risk signal.
 
-Nếu doanh nghiệp muốn cấp thêm hỗ trợ ngoài tiền hoàn của giao dịch gốc, hãy mô hình hóa nó như một loại quyết định có nguồn ngân sách và quyền riêng. Đừng bỏ giới hạn hoàn tiền rồi dùng cùng một tên thao tác để che nhiều loại chi khác nhau.
+If the business wants to provide extra goodwill beyond the original transaction's refund, model it as a separate decision type with its own budget source and permissions. Do not remove refund caps and reuse the same operation name to mask different kinds of payouts.
 
-Sau khi sửa kiểm soát, bổ sung kiểm thử tại đúng bất biến đã bị phá và đo lại lượng giá trị được cấp, không chỉ số request bị chặn.
+After fixing controls, add tests at the exact broken invariant and re-measure issued value, not just blocked request counts.
 
-## 12. Mẫu viết economic abuse scenario
+## 12. Template for writing an economic abuse scenario
 
 ```text
-Tài sản và đơn vị:
-  Tiền, điểm, hàng, quyền hoặc chi phí nào có thể bị tạo/chi sai?
+Asset and unit:
+  Which money, points, goods, entitlements, or costs can be wrongly created/spent?
 
-Actor và tiền điều kiện:
-  Người đó có quyền hợp lệ gì? Cần những trạng thái hoặc tính năng nào?
+Actor and preconditions:
+  What legitimate permissions do they have? Which states or features are needed?
 
-Luồng bình thường:
-  Giá trị được cấp và thu hồi theo chính sách nào?
+Normal flow:
+  Under which policy is value granted and reclaimed?
 
-Chuỗi lạm dụng:
-  Những thao tác nào được kết hợp, lặp hoặc đổi thứ tự?
+Abuse sequence:
+  Which operations are combined, repeated, or reordered?
 
-Giả định sai:
-  Hệ thống tin nhầm dữ liệu, bỏ điều kiện hoặc chia rời quyết định ở đâu?
+Flawed assumption:
+  Where does the system misplace trust in data, drop a condition, or decouple decisions?
 
-Kết quả bị cấm:
-  Khoản chi vượt hoặc quyền cấp thêm được đo cụ thể như thế nào?
+Prohibited outcome:
+  How is over-disbursement or extra entitlement concretely measured?
 
-Bất biến và điểm thực thi:
-  Điều kiện theo actor, đối tượng, trạng thái và ngân sách là gì?
-  Transaction, khóa nghiệp vụ và idempotency bảo vệ những phần nào?
+Invariants and enforcement points:
+  What are the actor, object, state, and budget conditions?
+  Which parts do transactions, business locks, and idempotency protect?
 
-Quan sát và kiểm thử:
-  Dữ liệu nào chứng minh có/không có thất thoát?
-  Happy path, gửi lại, cạnh tranh và lỗi giữa chừng được kiểm tra ra sao?
+Observation and testing:
+  Which data proves presence/absence of leakage?
+  How are happy path, retries, contention, and mid-flight failures tested?
 ```
 
-Một kịch bản lạm dụng kinh tế có giá trị khi chỉ ra được **nguồn giá trị, điều kiện cấp, cách đảo giao dịch và giới hạn không được vượt**. Từ đó, nhóm phát triển có thể biến một chuỗi thao tác có vẻ bình thường thành các yêu cầu bảo vệ và kiểm thử đo được trên kết quả nghiệp vụ.
+An economic abuse scenario is valuable when it pinpoints **the value source, grant conditions, reversal handling, and limits that must not be exceeded**. From there, engineering teams can turn seemingly ordinary operation sequences into protective requirements and tests measured against business outcomes.

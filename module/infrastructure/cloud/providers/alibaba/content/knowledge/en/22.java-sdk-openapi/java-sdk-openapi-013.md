@@ -1,33 +1,33 @@
-# Quản lý phiên bản dependency và kiểm thử lớp adapter cloud trong Java
+# Managing Dependency Versions and Testing Cloud Adapter Layers in Java
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Alibaba Cloud Java SDK V1 (Classic)**, **SDK V2.0 (Darabonba/Tea)** và **SDK asynchronous**; chọn đúng Maven coordinates, API version và Java runtime cho từng sản phẩm.
-2. Quản lý **direct/transitive dependencies**, Maven dependency mediation, Gradle constraints, BOM/platform, dependency locks, exclusions và binary compatibility.
-3. Khóa phiên bản Java SDK, Credentials, Tea/OpenAPI runtime, HTTP transport và plugin; tạo **dependency tree, SBOM**, kiểm tra vulnerabilities và kế hoạch nâng cấp.
-4. Thiết kế **ports-and-adapters**, tách domain/application use case khỏi request/response, exceptions, pagination, credentials, endpoints, retries và timeouts của Alibaba Cloud SDK.
-5. Cài đặt một adapter đọc danh sách **ECS instances** qua **DescribeInstances**, sử dụng credentials an toàn và **read-only permissions**.
-6. Viết **unit tests** với fake/Mockito cho business port, mapper, validation và pagination; không cần mạng/AccessKey.
-7. Viết **adapter contract tests** bằng fake transport hoặc WireMock, kiểm tra serialization, mapping, non-2xx, throttling, bad response, timeout và request correlation.
-8. Tổ chức **integration tests** riêng với tài khoản Alibaba Cloud lab, xác minh Region/VPC/RAM, chi phí, quota, cleanup và ranh giới không động tới production.
-9. Xây dựng CI/CD gates: compile, unit, dependency convergence, SBOM/security scan, integration test có điều kiện, artifact provenance, canary và rollback.
-10. Chẩn đoán **NoSuchMethodError, ClassNotFoundException, TeaException, TeaUnretryableException, signature/endpoint mismatch, throttling và credential refresh failure**.
+1. Distinguish **Alibaba Cloud Java SDK V1 (Classic)**, **SDK V2.0 (Darabonba/Tea)**, and the **asynchronous SDK**; select the right Maven coordinates, API version, and Java runtime for each product.
+2. Manage **direct and transitive dependencies**, Maven dependency mediation, Gradle constraints, BOMs/platforms, dependency locks, exclusions, and binary compatibility.
+3. Pin Java SDK versions, Credentials, Tea/OpenAPI runtimes, HTTP transports, and plugins; generate **dependency trees and SBOMs**, scan for vulnerabilities, and plan upgrades.
+4. Design **ports-and-adapters**, decoupling domain/application use cases from Alibaba Cloud SDK request/response models, exceptions, pagination, credentials, endpoints, retries, and timeouts.
+5. Implement an adapter that reads **ECS instances** via **`DescribeInstances`** using secure credentials and **read-only permissions**.
+6. Write **unit tests** with fakes/Mockito for business ports, mappers, validation, and pagination without network access or AccessKeys.
+7. Write **adapter contract tests** using fake transports or WireMock to verify serialization, mapping, non-2xx handling, throttling, malformed responses, timeouts, and request correlation.
+8. Organize separate **integration tests** against an Alibaba Cloud lab account, verifying Region/VPC/RAM, costs, quotas, cleanup, and isolation from production.
+9. Build CI/CD gates: compilation, unit tests, dependency convergence, SBOM/security scanning, conditional integration tests, artifact provenance, canarying, and rollbacks.
+10. Diagnose **`NoSuchMethodError`, `ClassNotFoundException`, `TeaException`, `TeaUnretryableException`, signature/endpoint mismatches, throttling, and credential refresh failures**.
 
-## 1. Bối cảnh: khi cloud SDK nằm thẳng trong business code
+## 1. Context: When Cloud SDKs Leak Directly Into Business Code
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, ứng dụng Spring Boot/Java làm việc với **ECS, VPC, OSS, RDS, ACK, Function Compute, RocketMQ, CloudMonitor** và OpenAPI khác để quản trị tài nguyên. Một ứng dụng internal platform có thể dùng ECS OpenAPI để liệt kê máy ảo, OSS SDK để lưu file và RAM/STS để lấy credentials.
+In the **CLOUD_PROVIDERS_ALIBABA** module, Spring Boot/Java applications integrate with **ECS, VPC, OSS, RDS, ACK, Function Compute, RocketMQ, CloudMonitor**, and other OpenAPIs to manage infrastructure. An internal platform application might use ECS OpenAPI to list virtual machines, the OSS SDK to store files, and RAM/STS to obtain credentials.
 
-Đây là một cách viết cần tránh:
+Here is an approach to avoid:
 
 ~~~java
-// Anti-pattern: business layer phụ thuộc cấu trúc SDK và credentials.
+// Anti-pattern: business layer coupled directly to SDK structures and credentials.
 public class InstanceBusinessService {
     public Object findMachines() throws Exception {
         var config = new com.aliyun.teaopenapi.models.Config()
-            .setAccessKeyId("hard-coded-id")       // KHÔNG LÀM VẬY
-            .setAccessKeySecret("hard-coded-key")  // KHÔNG LÀM VẬY
+            .setAccessKeyId("hard-coded-id")       // DO NOT DO THIS
+            .setAccessKeySecret("hard-coded-key")  // DO NOT DO THIS
             .setEndpoint("ecs.cn-hangzhou.aliyuncs.com");
         var sdk = new com.aliyun.ecs20140526.Client(config);
         return sdk.describeInstances(
@@ -37,16 +37,16 @@ public class InstanceBusinessService {
 }
 ~~~
 
-Hệ quả:
+Consequences:
 
-- Nâng **ecs20140526** có thể đổi generated model; business code phải sửa nhiều nơi.
-- Transitive dependencies **tea, tea-openapi, credentials-java** xung đột với SDK khác, gây **NoSuchMethodError** lúc chạy.
-- Unit tests phải gọi cloud thật hoặc mô phỏng khó, gây **chi phí, flakiness và nguy cơ rò rỉ credentials**.
-- SDK exceptions lộ vào business API thay vì domain errors **PermissionDenied, TemporarilyUnavailable, RateLimited**.
-- Không kiểm soát được **timeout, retry, pagination, quota, RequestId** tại một nơi thống nhất.
-- Tests dùng nhầm quyền ghi có thể vô tình tạo/xóa tài nguyên ECS thật.
+- Upgrading **`ecs20140526`** can change generated models, forcing edits across many business classes.
+- Transitive dependencies **`tea`, `tea-openapi`, `credentials-java`** conflict with other SDKs, causing **`NoSuchMethodError`** at runtime.
+- Unit tests end up calling the real cloud or becoming brittle to mock, adding **cost, flakiness, and credential leakage risks**.
+- SDK exceptions leak into business APIs instead of domain errors like **`PermissionDenied`, `TemporarilyUnavailable`, `RateLimited`**.
+- **Timeouts, retries, pagination, quotas, and `RequestId` handling** cannot be governed in one consistent place.
+- Tests accidentally running with write permissions can create or delete real ECS resources.
 
-**Hướng giải quyết:** Giữ SDK trong **infrastructure adapter**, quản lý dependency ở build system và phân tầng kiểm thử. Business use case biết **“trả danh sách máy ảo cloud”**, không cần biết **DescribeInstancesResponseBody** là lớp Java nào.
+**Solution:** Confine SDKs inside **infrastructure adapters**, govern dependencies in the build system, and layer your tests. A business use case knows **"return the list of cloud VMs"** without needing to know what Java class `DescribeInstancesResponseBody` is.
 
 ~~~mermaid
 flowchart LR
@@ -61,35 +61,35 @@ flowchart LR
     ADAPTER -. "Adapter test" .-> TEST["Mock transport / WireMock"]
 ~~~
 
-### 1.1. Ba ranh giới cần khóa
+### 1.1. Three Boundaries to Lock Down
 
-| Ranh giới | Phụ thuộc được phép | Tránh |
+| Boundary | Allowed dependencies | Avoid |
 | --- | --- | --- |
-| **Domain/application** | Java records/value objects, port interface, business errors | Import com.aliyun models/credentials |
-| **Infrastructure adapter** | SDK client, generated requests/responses, credentials, HTTP/timeouts | Để SDK exceptions thoát thẳng ra public API |
-| **Build/operations** | Maven/Gradle, BOM, locks/SBOM, tests, deployment secrets | Dùng LATEST/RELEASE, plugin đổi version không kiểm soát |
+| **Domain / application** | Java records/value objects, port interfaces, business errors | Importing `com.aliyun` models or credentials |
+| **Infrastructure adapter** | SDK clients, generated requests/responses, credentials, HTTP/timeouts | Letting raw SDK exceptions escape to public APIs |
+| **Build / operations** | Maven/Gradle, BOMs, locks/SBOMs, test suites, deployment secrets | Using `LATEST`/`RELEASE` or uncontrolled plugin upgrades |
 
-### 1.2. Từ lỗi runtime tới chi phí vận hành
+### 1.2. From Runtime Failures to Operational Costs
 
-Giả sử service A dùng ECS V2 SDK, service B dùng OSS V2 SDK, module quản trị sử dụng thêm SDK V1. Khi ghép vào Spring Boot fat JAR, Maven chọn một version của `com.aliyun:credentials-java` hoặc `tea-openapi`. Version được chọn có thể thiếu method mà một SDK kỳ vọng.
+Suppose Service A pulls in the ECS V2 SDK, Service B pulls in the OSS V2 SDK, and an admin module still pulls in SDK V1. When assembled into a Spring Boot fat JAR, Maven resolves one version of `com.aliyun:credentials-java` or `tea-openapi`. That resolved version may lack a method expected by one of the SDKs.
 
-Compile từng module PASS; startup cũng PASS; chỉ khi gọi ECS OpenAPI mới gặp **java.lang.NoSuchMethodError**. Nếu không có adapter test thực thi call path, lỗi lọt production. Một release như vậy có thể khiến automation tạo tài nguyên ECS/VPC/OSS dở dang; rollback JAR không tự dọn cloud resources.
+Compilation of each module passes; application startup passes too; only when calling the ECS OpenAPI at runtime does **`java.lang.NoSuchMethodError`** appear. Without adapter tests exercising the actual SDK call path, the defect ships to production. Such a release can leave automated ECS/VPC/OSS provisioning half-finished, and rolling back the JAR will not automatically clean up orphaned cloud resources.
 
-## 2. Chọn đúng Java SDK và Maven coordinates
+## 2. Selecting the Right Java SDK and Maven Coordinates
 
-### 2.1. SDK V1, V2.0 và asynchronous khác nhau
+### 2.1. Differences Across SDK V1, V2.0, and Asynchronous
 
-| Nhánh | Ví dụ Maven coordinates | Package client Java | Lưu ý |
+| SDK line | Example Maven coordinates | Java client package | Notes |
 | --- | --- | --- | --- |
-| **Classic Java SDK V1** | `com.aliyun:aliyun-java-sdk-core` + `com.aliyun:aliyun-java-sdk-ecs` | `com.aliyuncs.*` | Dùng cho legacy, cần migration plan |
+| **Classic Java SDK V1** | `com.aliyun:aliyun-java-sdk-core` + `com.aliyun:aliyun-java-sdk-ecs` | `com.aliyuncs.*` | Legacy use; plan migration |
 | **Java SDK V2.0** | `com.aliyun:ecs20140526` | `com.aliyun.ecs20140526.*` | Generated models, Tea runtime, recommended |
-| **Java SDK V2 generic call** | `com.aliyun:tea-openapi` | `com.aliyun.teaopenapi.*` | Cần API metadata, signing và request parameters |
-| **Asynchronous SDK** | Artifact/package riêng theo sản phẩm | `com.aliyun.sdk.service.*` | Không dùng cùng client/model V2 synchronous |
-| **Product-specific SDK khác** | OSS V1/V2, SLS, MQ | Tùy product | Không ép một request signature cho tất cả |
+| **Java SDK V2 generic call** | `com.aliyun:tea-openapi` | `com.aliyun.teaopenapi.*` | Requires API metadata, signing, and request parameters |
+| **Asynchronous SDK** | Product-specific artifact/package | `com.aliyun.sdk.service.*` | Does not share V2 synchronous clients/models |
+| **Other product-specific SDKs** | OSS V1/V2, SLS, MQ | Product-dependent | Do not force one request signature style across all |
 
-Theo hướng dẫn **Alibaba Cloud Upgrade V1 SDK to V2 SDK**, Classic và Darabonba **không tương thích API-level**, nhưng có thể **tồn tại side-by-side** qua coordinates/packages riêng trong giai đoạn di chuyển. Không chỉ đổi artifactId rồi giữ nguyên imports.
+Per Alibaba Cloud's **Upgrade V1 SDK to V2 SDK** guide, Classic and Darabonba are **not API-compatible**, yet can **coexist side by side** via distinct Maven coordinates and packages during migration. Never change only the `artifactId` while keeping old imports.
 
-### 2.2. API version trong artifactId khác phiên bản JAR
+### 2.2. API Version in `artifactId` Differs From the JAR Release Version
 
 ~~~text
 com.aliyun:ecs20140526:5.3.0
@@ -103,27 +103,27 @@ com.aliyun:vpc20160428:7.12.0
            2016-04-28
 ~~~
 
-Tài liệu ECS năm 2026 minh họa **ecs20140526:5.3.0**, tài liệu tạo ECS/VPC minh họa **vpc20160428:7.12.0**. Đây là **phiên bản minh họa có nguồn chính thức**, **không khẳng định mới nhất Maven Central**. Khi triển khai thực tế hãy tra **SDK Center → product → Java V2 → Install**, changelog, breaking changes và Security Advisories.
+2026 ECS documentation illustrates **`ecs20140526:5.3.0`**, and ECS/VPC creation docs illustrate **`vpc20160428:7.12.0`**. These are **illustrative versions cited from official docs**, **not claims of the latest Maven Central releases**. In real projects, check **SDK Center → product → Java V2 → Install**, changelogs, breaking changes, and Security Advisories.
 
-**Không đổi `ecs20140526` thành `ecs2026...`** chỉ vì năm hiện tại là 2026; API version và library release là hai khái niệm khác nhau.
+**Never rename `ecs20140526` to `ecs2026...`** simply because the calendar year is 2026; API version and library release number are separate concepts.
 
-### 2.3. Common runtime dependencies của SDK V2
+### 2.3. Common Runtime Dependencies of SDK V2
 
-Theo **V2.0 Java SDK – Common dependencies (06/2026)**, các thư viện thường là **transitive**:
+Per **V2.0 Java SDK – Common dependencies (06/2026)**, these libraries are typically brought in **transitively**:
 
-| Artifact (group com.aliyun) | Vai trò khái quát |
+| Artifact (`com.aliyun` group) | General role |
 | --- | --- |
 | `tea` | Tea model/exception runtime |
-| `tea-util` | RuntimeOptions và helper |
-| `tea-openapi` | OpenAPI config/client routines |
-| `credentials-java`, `credentials-api` | Credential provider/rotation |
-| `openapiutil` | OpenAPI normalization/signing |
-| `tea-xml` | Serialization XML khi API cần |
+| `tea-util` | `RuntimeOptions` and helpers |
+| `tea-openapi` | OpenAPI client/config routines |
+| `credentials-java`, `credentials-api` | Credential providers and rotation |
+| `openapiutil` | OpenAPI normalization and signing |
+| `tea-xml` | XML serialization when required by an API |
 | `alibabacloud-gateway-spi` | Client gateway extensibility |
 
-**Không thêm tất cả artifacts trên thành direct dependencies theo thói quen.** Chỉ thêm khi code trực tiếp dùng API hoặc cần version override đã xác minh; override có thể phá binary compatibility của SDK khác.
+**Do not declare all of the above as direct dependencies by habit.** Add them directly only when your code explicitly references their APIs or requires a verified version override; overriding versions carelessly can break binary compatibility for another SDK.
 
-### 2.4. Version compatibility có nhiều chiều
+### 2.4. Multi-Dimensional Version Compatibility
 
 ~~~mermaid
 flowchart TB
@@ -138,13 +138,13 @@ flowchart TB
     NET --> TESTS
 ~~~
 
-Một bản nâng minor version vẫn có thể đổi cấu trúc model, HTTP defaults, exception mapping hoặc credential behavior. **Không mặc định SemVer là cam kết tuyệt đối cho mọi generated SDK**. Test cả compile/classpath, runtime và OpenAPI contract trước phát hành.
+Even a minor version bump can alter model shapes, HTTP defaults, exception mappings, or credential behavior. **Never treat SemVer as an absolute guarantee across generated SDKs.** Verify compilation, runtime classpath, and OpenAPI contract behavior before release.
 
-## 3. Maven: pin phiên bản, BOM và kiểm soát transitive dependencies
+## 3. Maven: Pinning Versions, BOMs, and Controlling Transitive Dependencies
 
-### 3.1. Pin trực tiếp product SDK, quản lý chung bằng properties
+### 3.1. Pin Product SDKs Directly and Centralize Versions With Properties
 
-Ví dụ project Spring Boot 3.5 lab với Java 21. Phiên bản product SDK chọn từ **ví dụ Alibaba Cloud ECS/VPC tháng 04/2026**:
+Example Spring Boot 3.5 lab project on Java 21, using product SDK versions from **Alibaba Cloud ECS/VPC examples (04/2026)**:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -185,7 +185,7 @@ Ví dụ project Spring Boot 3.5 lab với Java 21. Phiên bản product SDK ch�
       <groupId>com.aliyun</groupId>
       <artifactId>ecs20140526</artifactId>
     </dependency>
-    <!-- Chỉ thêm vpc20160428 khi module thật sự gọi VPC OpenAPI. -->
+    <!-- Add vpc20160428 only when this module actually calls VPC OpenAPI. -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
@@ -195,18 +195,18 @@ Ví dụ project Spring Boot 3.5 lab với Java 21. Phiên bản product SDK ch�
 </project>
 ~~~
 
-**Đây là một pom.xml tối giản có thể dùng làm khung lab** khi Maven repository cho phép tải artifacts; áp dụng build plugins/testing thật của repository. Version được pin không phải “latest”; nâng theo PR và CI gates. Không nên khai báo VPC SDK khi ứng dụng chỉ đọc ECS.
+**This is a minimal `pom.xml` usable as a lab skeleton** when Maven repositories allow artifact downloads; apply your repository's build plugins and real test configuration. Pinned versions are not "latest"; upgrade intentionally via PRs and CI gates. Do not declare the VPC SDK when the module only reads ECS.
 
-**Phân biệt:**
+**Key distinctions:**
 
-- `<dependencies>` thêm thư viện vào classpath.
-- `<dependencyManagement>` **quản lý** version/scope của dependency khi được khai báo; nó **không tự thêm** artifact vào classpath.
-- Import một **BOM** là cơ chế phối hợp phiên bản của một tập artifacts; **không giả định Alibaba Cloud phát hành một BOM chung cho tất cả product SDKs** tương đương Spring Boot BOM.
-- Parent Spring Boot quản lý nhiều thư viện web/test/Jackson; product SDK cùng transitive Tea có thể vẫn cần conflict review.
+- `<dependencies>` adds libraries to the classpath.
+- `<dependencyManagement>` **manages** versions/scopes when declared; it **does not automatically add** artifacts to the classpath.
+- Importing a **BOM** aligns versions across a family of artifacts; **do not assume Alibaba Cloud publishes one universal BOM covering every product SDK** equivalent to the Spring Boot BOM.
+- The Spring Boot parent manages many web/test/Jackson libraries; product SDKs alongside transitive Tea libraries still require conflict review.
 
-### 3.2. Một BOM không giải quyết mọi xung đột
+### 3.2. One BOM Does Not Resolve Every Conflict
 
-Giả định hai product SDKs kéo theo:
+Suppose two product SDKs pull in:
 
 ~~~text
 cloud-platform
@@ -218,23 +218,23 @@ cloud-platform
         └── com.aliyun:credentials-java:Y
 ~~~
 
-**A/B/X/Y là phiên bản giả định, không phải dependency tree thật của artifacts nêu trên.** Maven có thể chọn artifact “gần” hơn hoặc khi cùng độ sâu theo thứ tự khai báo. Version gần nhất chưa chắc đủ method cho SDK khác.
+**`A`/`B`/`X`/`Y` are hypothetical placeholders, not the real dependency trees of those exact releases.** Maven picks the "nearest" dependency definition in the tree—or the first declared at equal depth. The nearest version might lack methods expected by the other SDK.
 
-Khi có xung đột, không chữa bằng cách mù quáng thêm “bản mới nhất” lên đầu `<dependencies>`. Quy trình:
+When conflicts occur, never blindly add "the newest version" at the top of `<dependencies>`. Follow this workflow:
 
-1. Chạy `mvn dependency:tree` và xem đường kéo `com.aliyun`.
-2. Xác định API/method bị thiếu từ stack trace, ví dụ `com.aliyun.credentials.Client.getCredential()`.
-3. Tra release notes/changelog và **API compatibility** của Tea/Credentials cả hai nhánh.
-4. Chọn một **resolved version** được cả hai SDK hỗ trợ; dùng dependencyManagement nếu cần.
-5. Thêm **adapter tests** chạy đường gọi thật của cả hai SDKs, không chỉ `mvn compile`.
-6. Dùng lock/SBOM và version review để tránh conflict tái diễn.
+1. Run `mvn dependency:tree` and trace every path pulling `com.aliyun`.
+2. Identify the missing API/method from the stack trace (e.g., `com.aliyun.credentials.Client.getCredential()`).
+3. Inspect release notes/changelogs and **API compatibility** for Tea/Credentials across both SDK lines.
+4. Pick a **resolved version** supported by both SDKs, aligning it via `<dependencyManagement>` if needed.
+5. Add **adapter tests** exercising real call paths of both SDKs—not just `mvn compile`.
+6. Enforce locks, SBOMs, and version reviews to prevent regressions.
 
-Tài liệu Alibaba Cloud **Java SDK FAQ (2026)** liệt kê **NoSuchMethodError** do dependency mediation, stale cache, compile/runtime classpath khác nhau và phiên bản Credentials/Tea không phù hợp.
+Alibaba Cloud's **Java SDK FAQ (2026)** explicitly lists **`NoSuchMethodError`** caused by dependency mediation, stale caches, compile vs. runtime classpath mismatches, and incompatible Credentials/Tea versions.
 
-### 3.3. Dependency tree, effective POM và offline resolution
+### 3.3. Dependency Tree, Effective POM, and Resolution Inspection
 
 ~~~bash
-# Chỉ chạy ở dự án minh họa riêng khi cần; không chạy trong worker authoring.
+# Run only in a standalone sample project when needed; do not run during authoring.
 mvn -version
 mvn -q help:effective-pom
 mvn dependency:tree
@@ -244,15 +244,15 @@ mvn dependency:analyze
 mvn -U -DskipTests clean package
 ~~~
 
-Giải thích:
+Explanation:
 
-- `dependency:tree` là kết quả resolution **theo Maven thực tế**, quan trọng hơn danh sách dependencies bạn tưởng trong POM.
-- `-Dverbose` có thể cho thấy các nhánh bị omitted for conflict/duplicate tùy version plugin.
-- `dependency:analyze` phát hiện used-but-undeclared/unused-declared nhưng có thể báo false positives với reflection/annotation processors; cần review.
-- `-U` yêu cầu Maven cập nhật metadata/SNAPSHOT; **không dùng `-U` như cách tự nâng versions** trên production. Nếu phải xóa Maven cache, khoanh vùng artifact hỏng, không xóa vô tội vạ toàn `~/.m2`.
-- `help:effective-pom` có thể rất dài và chứa repository settings; không in secrets từ CI settings.xml.
+- `dependency:tree` shows **Maven's actual resolved graph**, which matters more than what you assume is in your POM.
+- `-Dverbose` reveals branches omitted due to conflict or duplication depending on plugin version.
+- `dependency:analyze` detects used-but-undeclared or unused-declared dependencies, though reflection and annotation processors can cause false positives requiring review.
+- `-U` forces Maven to refresh remote metadata/SNAPSHOTs; **never use `-U` as a mechanism to silently auto-upgrade versions** in production. When clearing broken Maven caches, delete the specific corrupted artifact directory rather than wiping all of `~/.m2`.
+- `help:effective-pom` can be huge and contain repository configuration; never print secrets from CI `settings.xml`.
 
-### 3.4. Maven Enforcer: fail build thay vì đợi runtime
+### 3.4. Maven Enforcer: Fail Builds Instead of Discovering Bugs at Runtime
 
 ~~~xml
 <build>
@@ -272,8 +272,8 @@ Giải thích:
               </requireJavaVersion>
               <requireReleaseDeps/>
               <requireUpperBoundDeps/>
-              <!-- Chọn thêm dependencyConvergence có scope/phạm vi
-                   tương thích toàn dependency tree khi đã xử lý xung đột. -->
+              <!-- Add dependencyConvergence scoped across a compatible tree
+                   once transitive conflicts have been resolved. -->
             </rules>
             <fail>true</fail>
           </configuration>
@@ -284,16 +284,16 @@ Giải thích:
 </build>
 ~~~
 
-Đây là **đoạn cấu hình tham khảo**; bản Maven Enforcer/plugin được phê duyệt trong repository phải được kiểm tra trước khi copy. `requireUpperBoundDeps` yêu cầu resolved dependency version không thấp hơn transitive upper bound. `dependencyConvergence` khắt khe hơn: mọi đường trong dependency tree về cùng một artifact phải hội tụ. Các rules có thể fail với một SDK được publish hợp lệ; **không tắt toàn rule toàn dự án khi có conflict** mà phải phân tích scope và waiver có expiry.
+This is a **reference configuration snippet**; verify approved Enforcer plugin versions in your repository first. `requireUpperBoundDeps` requires that resolved dependency versions are never older than any transitive upper bound. `dependencyConvergence` is stricter: every path to an artifact must converge on the exact same version. Rules may fail even for legitimately published SDKs; **never disable the rule project-wide** to silence a conflict—analyze scope and apply time-bounded waivers where justified.
 
-Ngoài các rules trên:
+Additional useful rules:
 
-- `requirePluginVersions` giúp tránh plugin phiên bản bất định.
-- `requireMavenVersion`/`requireJavaVersion` bảo vệ build runtime.
-- `banDuplicatePomDependencyVersions` phát hiện duplicate dependency declarations.
-- Có thể cấm `-SNAPSHOT` cho release; exceptions phải theo policy và có expiry.
+- `requirePluginVersions` prevents unpinned Maven plugin versions.
+- `requireMavenVersion` / `requireJavaVersion` guard the build runtime.
+- `banDuplicatePomDependencyVersions` catches duplicate dependency blocks.
+- Ban `-SNAPSHOT` dependencies in release builds, allowing exceptions only under approved time-boxed waivers.
 
-### 3.5. Exclusions không phải nút “sửa lỗi” vĩnh viễn
+### 3.5. Exclusions Are Not a Permanent "Fix" Button
 
 ~~~xml
 <dependency>
@@ -301,8 +301,8 @@ Ngoài các rules trên:
   <artifactId>ecs20140526</artifactId>
   <version>${alibaba.ecs.sdk.version}</version>
   <exclusions>
-    <!-- CHỈ MINH HỌA: không exclude tea-openapi trong production
-         nếu không có replacement version tương thích đã được test. -->
+    <!-- ILLUSTRATIVE ONLY: never exclude tea-openapi in production
+         without a tested compatible replacement version. -->
     <exclusion>
       <groupId>com.aliyun</groupId>
       <artifactId>tea-openapi</artifactId>
@@ -311,21 +311,21 @@ Ngoài các rules trên:
 </dependency>
 ~~~
 
-**Ví dụ trên là negative example**, không phải đề nghị copy: exclude thư viện bắt buộc có thể làm `ClassNotFoundException`. Nếu phải loại một phiên bản transitively kéo theo, hãy khai báo replacement compatible trong `dependencyManagement` và chạy tests. Ghi **lý do, owner, issue ID và điều kiện gỡ exclusion**.
+**The example above is a negative example**, not something to copy: excluding a required library triggers `ClassNotFoundException`. If you must exclude an incompatible transitive version, declare a compatible replacement in `<dependencyManagement>` and verify with tests. Document **reason, owner, issue ID, and removal criteria** for every exclusion.
 
-## 4. Gradle: platform, version catalog, dependency locking
+## 4. Gradle: Platforms, Version Catalogs, and Dependency Locking
 
-Maven và Gradle chọn phiên bản khác nhau. Theo **Gradle dependency locking** và **Gradle platforms**:
+Maven and Gradle resolve dependency versions differently. Per **Gradle dependency locking** and **Gradle platforms**:
 
-| Cơ chế | Maven | Gradle |
+| Mechanism | Maven | Gradle |
 | --- | --- | --- |
-| Pin direct SDK version | POM version/property | Version in build.gradle(.kts) hoặc version catalog |
-| Central dependency constraints | dependencyManagement/BOM | platform/enforcedPlatform/constraints |
-| Resolved transitive lock | Maven dependency versions pin + plugin/workflow | Gradle lockfile theo configurations |
-| Tìm nguyên nhân chọn version | dependency:tree/effective-pom | dependencyInsight/dependencies |
-| Security/SBOM | CycloneDX Maven + scanner | CycloneDX Gradle + scanner |
+| Pin direct SDK version | POM version/property | Version in `build.gradle(.kts)` or version catalog |
+| Central dependency constraints | `dependencyManagement` / BOM | `platform` / `enforcedPlatform` / `constraints` |
+| Lock resolved transitive graph | Pinning versions + plugins/workflows | Gradle lockfiles per configuration |
+| Inspect why a version was chosen | `dependency:tree` / `effective-pom` | `dependencyInsight` / `dependencies` |
+| Security / SBOM | CycloneDX Maven + scanner | CycloneDX Gradle + scanner |
 
-Ví dụ **Gradle Kotlin DSL** cho module dùng ECS:
+Example **Gradle Kotlin DSL** for an ECS adapter module:
 
 ~~~kotlin
 plugins {
@@ -353,9 +353,9 @@ tasks.test {
 }
 ~~~
 
-Test dependencies/version trong ví dụ chỉ là **pin minh họa**. Trên project Spring Boot có `io.spring.dependency-management` hoặc Gradle platform từ Spring Boot, cần đồng bộ test libraries với Spring Boot BOM, không override JUnit mà thiếu review.
+Test versions shown are **illustrative pins**. In Spring Boot projects using `io.spring.dependency-management` or Spring Boot's Gradle platform, align test libraries with the Spring Boot BOM rather than overriding JUnit blindly.
 
-Lệnh điều tra Gradle:
+Gradle inspection commands:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -365,11 +365,11 @@ Lệnh điều tra Gradle:
 ./gradlew test
 ~~~
 
-**Commit Gradle lockfile vào version control.** Version catalog chỉ giúp tập trung tọa độ; **không tự ép dependency resolution** nếu còn constraints từ transitive/platform. Với multi-module build, khóa configurations cần thiết, tránh dynamic versions kiểu `5.+` hoặc `latest.release` trong release.
+**Commit Gradle lockfiles to version control.** A version catalog centralizes coordinates, yet **does not lock resolution by itself** against transitive constraints or platforms. For multi-module builds, lock all relevant configurations and forbid dynamic versions like `5.+` or `latest.release` in releases.
 
-### 4.1. Khi upgrade nên chọn “minimum diff”
+### 4.1. Aim for "Minimum Diff" During Upgrades
 
-Ví dụ một PR có:
+Example PR scope:
 
 ~~~text
 Before:
@@ -386,13 +386,13 @@ Do NOT also:
 in the same unreviewable PR.
 ~~~
 
-Thay đổi lớn cần nhiều PR/canary phases để xác định layer gây lỗi. **Pin và lock** không đồng nghĩa **không bao giờ nâng cấp**: cần lịch scan CVE và test compatibility khi nâng.
+Large migrations belong across separate PRs and canary stages so regressions isolate cleanly. **Pinning and locking** do not mean **never upgrading**: maintain regular CVE scanning and scheduled compatibility testing.
 
-## 5. Thiết kế cloud adapter theo ports-and-adapters
+## 5. Designing Cloud Adapters With Ports-and-Adapters
 
-### 5.1. Ranh giới package/module
+### 5.1. Package / Module Boundaries
 
-Một cấu trúc mẫu:
+Sample layout:
 
 ~~~text
 cloud-platform/
@@ -415,9 +415,9 @@ cloud-platform/
     AlibabaEcsQueryAdapterTest.java
 ~~~
 
-Các ví dụ là **các file Java riêng**, không phải một file chứa nhiều `public` classes. Chúng tập trung vào ECS read-only để tránh tạo tài nguyên cloud trong bài học.
+Each listed entry is a **separate Java source file**, not multiple `public` classes stuffed into one file. Examples focus on read-only ECS operations to avoid spinning up cloud resources during learning exercises.
 
-### 5.2. Model domain độc lập với Alibaba Cloud
+### 5.2. Domain Models Independent of Alibaba Cloud
 
 ~~~java
 // domain/CloudVm.java
@@ -435,9 +435,9 @@ public record CloudVm(String id, String status, String regionId) {
 }
 ~~~
 
-Không đưa `DescribeInstancesResponse` vào response contract của controller. Nếu API của Alibaba thêm trường hoặc thay model generated, ứng dụng không cần thay domain type ngoài trường hợp business thực sự cần.
+Never expose `DescribeInstancesResponse` in controller response contracts. When Alibaba changes generated model structures or adds fields, your domain layer stays insulated unless business needs truly change.
 
-### 5.3. Port và pagination result
+### 5.3. Port and Paginated Result
 
 ~~~java
 // application/EcsQueryPort.java
@@ -457,11 +457,11 @@ public interface EcsQueryPort {
 }
 ~~~
 
-Đây là **business-facing port**, không dùng classes `com.aliyun.*`. Trên một dự án lớn có thể đặt port ở domain/application module tùy dependency direction; nguyên tắc là **dependency hướng từ adapter vào core**.
+This is a **business-facing port** with zero `com.aliyun.*` dependencies. In multi-module projects, place the port in the domain/application module so **dependencies point inward from adapters toward core**.
 
-### 5.4. Application service có bounded pagination
+### 5.4. Application Service With Bounded Pagination
 
-OpenAPI `DescribeInstances` hỗ trợ `MaxResults` và `NextToken` theo tài liệu ECS. Không viết vòng lặp vô hạn khi cloud API trả token lặp, response thiếu trường hoặc ai đó cấu hình page size cực lớn.
+ECS `DescribeInstances` supports `MaxResults` and `NextToken` per ECS documentation. Never write an unbounded loop in case the cloud API returns a repeating token, omits fields, or receives an oversized page limit.
 
 ~~~java
 // application/CloudVmInventoryService.java
@@ -515,11 +515,11 @@ public final class CloudVmInventoryService {
 }
 ~~~
 
-**Đây là policy lab:** maxPages=100 và pageSize ≤100 để hạn chế calls, nhưng cần xem quota thực của ECS và yêu cầu product. Với inventory lớn, **không** thu toàn bộ results vào RAM theo cách trên: stream pages, dùng cursor và upper-bound total records/bytes, hoặc trả response theo page cho caller.
+**Lab policy note:** `maxPages=100` and `pageSize <= 100` cap API calls here, though real deployments must match actual ECS quotas and product requirements. For large inventories, **avoid** collecting all records in heap as shown above—stream pages, apply record/byte caps, or pass cursors back to callers.
 
-Nếu eventual consistency làm một ECS instance xuất hiện ở hai pages, cần domain-level dedup theo instance ID khi use case yêu cầu; phân trang token **không phải snapshot consistency guarantee**.
+If eventual consistency causes an ECS instance to appear across two pages, apply domain-level deduplication by instance ID when required; pagination tokens **do not guarantee snapshot isolation**.
 
-### 5.5. Chọn hướng dependency
+### 5.5. Enforcing Dependency Direction
 
 ~~~mermaid
 flowchart LR
@@ -532,39 +532,39 @@ flowchart LR
     CONTRACT --> MOCK["Stubbed SDK/network"]
 ~~~
 
-**Domain không import SDK**. Với Maven multi-module, đặt `com.aliyun:ecs20140526` chỉ trong `cloud-alibaba-adapter`, tránh để web/API/domain modules phụ thuộc SDK một cách transitively không cần thiết.
+**The domain layer never imports the SDK.** In multi-module Maven builds, restrict `com.aliyun:ecs20140526` strictly to `cloud-alibaba-adapter` so web, API, and domain modules remain clean.
 
-## 6. Hiện thực Alibaba ECS SDK V2 adapter
+## 6. Implementing the Alibaba ECS SDK V2 Adapter
 
-### 6.1. Client construction: endpoint, Region, credentials
+### 6.1. Client Initialization: Endpoint, Region, Credentials
 
-Theo ECS SDK V2 docs, mô hình gồm:
+Per ECS SDK V2 docs, initialization looks like:
 
 ~~~java
 import com.aliyun.ecs20140526.Client;
 import com.aliyun.teaopenapi.models.Config;
 
-// Fragment chạy ở cấu hình infrastructure, không ở domain:
+// Lives in infrastructure configuration, never in domain code:
 Config sdkConfig = new Config()
     .setRegionId("cn-hangzhou")
     .setEndpoint("ecs.cn-hangzhou.aliyuncs.com");
 
-// BỔ SUNG credential provider phù hợp theo mục 7 trước khi tạo Client.
+// ATTACH a proper credential provider per section 7 before constructing Client.
 Client ecsClient = new Client(sdkConfig);
 ~~~
 
-**Không copy code thiếu credentials trên vào production rồi coi đã đăng nhập.** Client có thể khởi tạo nhưng request bị unauthorized. `ecs.cn-hangzhou.aliyuncs.com` là endpoint **công khai** dùng trong docs, không phải endpoint VPC bắt buộc cho mọi Region. Với ECS/ACK trong VPC, tra **VPC endpoint chính thức trong OpenAPI portal** rồi dùng `Config.setEndpoint(...)`; không tự ghép chuỗi để đoán.
+**Never deploy credential-less client snippets to production assuming auth is configured.** The object may instantiate while requests fail as unauthorized. `ecs.cn-hangzhou.aliyuncs.com` is the **public** documentation endpoint, not necessarily the right VPC endpoint for every Region. On ECS/ACK inside a VPC, retrieve the **official VPC endpoint from OpenAPI Portal** and pass it to `Config.setEndpoint(...)` rather than string-concatenating guesses.
 
-### 6.2. Credential provider (khuyến nghị thay long-lived AccessKey)
+### 6.2. Credential Provider (Recommended Over Long-Lived AccessKeys)
 
-Tài liệu **Manage access credentials – V2 Java SDK** mô tả dùng `com.aliyun.credentials.Client` và truyền vào `com.aliyun.teaopenapi.models.Config`:
+Documentation **Manage access credentials – V2 Java SDK** shows instantiating `com.aliyun.credentials.Client` and attaching it to `com.aliyun.teaopenapi.models.Config`:
 
 ~~~java
-// Đặt trong Spring @Configuration/infrastructure module.
+// Placed in a Spring @Configuration / infrastructure module.
 import com.aliyun.credentials.Client;
 import com.aliyun.teaopenapi.models.Config;
 
-Client credentialClient = new Client();  // Default provider chain theo version.
+Client credentialClient = new Client();  // Default provider chain for your SDK version.
 Config config = new Config()
     .setCredential(credentialClient)
     .setRegionId("cn-hangzhou")
@@ -574,11 +574,11 @@ com.aliyun.ecs20140526.Client client =
     new com.aliyun.ecs20140526.Client(config);
 ~~~
 
-**Chú ý Java imports:** hai lớp Client của Credentials và ECS trùng tên. Dùng fully qualified name cho một lớp hoặc đặt biệt danh qua field type; Java **không có import alias**. Với `new Client()`, xác minh phiên bản credentials-java mặc định và provider chain; nếu deploy trên ECS/ACK, ưu tiên RAM role/STS/OIDC hoặc cơ chế credential provider được Alibaba Cloud hỗ trợ. Không tự set accessKeyId/SecretKey trong constructor.
+**Java import note:** both the Credentials client and ECS client share the class name `Client`. Use the fully qualified name for at least one of them (or wrap one in a helper type), since Java has **no import aliases**. With `new Client()`, verify your resolved `credentials-java` version and chain behavior; on ECS/ACK, prefer RAM roles, STS, or OIDC workload identity supported by Alibaba Cloud instead of passing `accessKeyId`/`accessKeySecret` in constructors.
 
-### 6.3. Adapter SDK call seam
+### 6.3. Adding an SDK Call Seam in the Adapter
 
-Để unit test infrastructure adapter mà không gọi cloud, tạo một **interface tối thiểu** quanh generated SDK Client:
+To unit-test the infrastructure adapter without network calls, introduce a **minimal seam interface** wrapping the generated SDK client:
 
 ~~~java
 // infrastructure/alibaba/EcsSdkTransport.java
@@ -599,14 +599,14 @@ public interface EcsSdkTransport {
 Production wiring:
 
 ~~~java
-// Sau khi khởi tạo ECS Client có credentials/endpoint:
+// Once ECS Client is initialized with credentials/endpoint:
 EcsSdkTransport transport = ecsClient::describeInstancesWithOptions;
 EcsQueryPort port = new AlibabaEcsQueryAdapter(transport);
 ~~~
 
-Với cách này, **unit test adapter** có thể thay transport bằng lambda/fake; **contract test** có thể chạy SDK Client thật qua WireMock; **staging integration test** dùng SDK Client thật qua Alibaba Cloud.
+With this seam, **adapter unit tests** pass a lambda/fake transport; **contract tests** wire the real SDK `Client` pointed at WireMock; **staging integration tests** point the real SDK `Client` at Alibaba Cloud.
 
-### 6.4. Mapping typed response, phân trang và RuntimeOptions
+### 6.4. Mapping Typed Responses, Pagination, and `RuntimeOptions`
 
 ~~~java
 // infrastructure/alibaba/AlibabaEcsQueryAdapter.java
@@ -637,7 +637,7 @@ public final class AlibabaEcsQueryAdapter implements EcsQueryPort {
         RuntimeOptions runtime = new RuntimeOptions();
         runtime.connectTimeout = 3000;
         runtime.readTimeout = 6000;
-        runtime.autoretry = false; // Policy lựa chọn cho ví dụ read-only.
+        runtime.autoretry = false; // Chosen policy for read-only example.
         try {
             DescribeInstancesResponse response = sdk.describe(req, runtime);
             if (response == null || response.body == null) {
@@ -660,11 +660,11 @@ public final class AlibabaEcsQueryAdapter implements EcsQueryPort {
 }
 ~~~
 
-**Lưu ý compilation:** Tên generated classes/getters có thể đổi giữa các versions; kiểm tra `DescribeInstancesResponseBody` của phiên bản đang resolve bằng IDE/Javadoc. Đoạn mã đã tránh khai báo nested generic type cụ thể; không khẳng định đã được compile/test trong phiên biên soạn nội dung này.
+**Compilation note:** generated class and getter names can shift across SDK versions; inspect `DescribeInstancesResponseBody` in your IDE or Javadoc for your exact version. This snippet uses `var` to avoid hardcoding nested generated type names and has not been compiled/executed during authoring of this lesson.
 
-### 6.5. Quy tắc mapping null-safe
+### 6.5. Null-Safe Mapping Rules
 
-Nếu muốn tách mapper khỏi adapter để test độc lập, có thể tạo phương thức mapping chuyên dụng:
+If you extract mapping into a standalone mapper for independent testing:
 
 ~~~java
 var body = response.body;
@@ -679,29 +679,29 @@ List<CloudVm> items = instancesBlock.getInstance().stream()
 return new EcsPage(items, body.getNextToken());
 ~~~
 
-Đây là cùng nhánh kiểm tra null như đoạn adapter phía trên, tách riêng để dễ viết tests. SDK generated model field/getter names phải được kiểm tra với version resolved. Trong Java SDK V2, ví dụ chính thức truy cập `response.body.toMap()`; getter names cho object graph cần IDE/Javadoc xác thực trước release. Không nên dùng reflection tùy tiện hoặc parse `toString()` của SDK response như JSON contract.
+This preserves the exact null checks from the adapter above in an isolated helper. Always verify generated getter names against your resolved SDK artifact. While Java SDK V2 official samples also show `response.body.toMap()`, verify exact typed object-graph getters in Javadoc before releasing. Never use reflection hacks or parse `toString()` as a JSON contract.
 
-### 6.6. Adapter nên có trách nhiệm gì?
+### 6.6. What Belongs Inside the Adapter?
 
-| Trách nhiệm | Ở adapter? | Ví dụ |
+| Responsibility | In the adapter? | Example |
 | --- | --- | --- |
-| Set `RegionId`, `NextToken`, `MaxResults` | Có | Mapping port input → DescribeInstancesRequest |
-| Chọn endpoint/credential provider | Infrastructure configuration | MSE/ACK/ECS RAM role; OpenAPI endpoint |
-| Chọn timeouts/retry SDK | Có, theo policy dùng chung | RuntimeOptions |
-| Convert SDK model thành CloudVm | Có | instanceId, status, regionId |
-| Convert Tea exceptions thành domain errors | Có | Throttled/PermissionDenied/Unavailable |
-| Quyết định xử lý quá nhiều pages | Application service | maxPages, total cap |
-| Xử lý “người dùng được xem máy nào” | Domain/application/RAM | Tenant authorization |
-| Viết business audit/asset inventory | Application | Persist result vào RDS nếu cần |
-| Log AccessKey/SecretKey | **Không** | Tuyệt đối redact |
+| Setting `RegionId`, `NextToken`, `MaxResults` | Yes | Mapping port input → `DescribeInstancesRequest` |
+| Choosing endpoint / credential provider | Infrastructure config | MSE/ACK/ECS RAM role; OpenAPI endpoint |
+| Setting SDK timeouts / retries | Yes, per shared policy | `RuntimeOptions` |
+| Mapping SDK model to `CloudVm` | Yes | `instanceId`, `status`, `regionId` |
+| Translating Tea exceptions to domain faults | Yes | `Throttled`/`PermissionDenied`/`Unavailable` |
+| Limiting excessive page counts | Application service | `maxPages`, total record cap |
+| Deciding "which VMs may this user view?" | Domain / application / RAM | Tenant authorization |
+| Persisting business audits / asset inventories | Application | Storing records in RDS if required |
+| Logging `AccessKey` / `SecretKey` | **No** | Strictly redact |
 
-## 7. Quản lý credentials và endpoint theo môi trường
+## 7. Managing Credentials and Endpoints per Environment
 
-### 7.1. Không trộn cấu hình ứng dụng với bí mật dài hạn
+### 7.1. Separate Application Config From Long-Lived Secrets
 
-Theo **Alibaba Cloud SDK V2 Java – Manage access credentials (2026)**, default credential provider chain có thể xét lần lượt **JVM properties, environment variables, OIDC RAM role, credentials profile, ECS instance RAM role, CredentialsURI** theo version/provider chain hiện hành.
+Per **Alibaba Cloud SDK V2 Java – Manage access credentials (2026)**, the default credential provider chain inspects **JVM properties, environment variables, OIDC RAM roles, credentials profiles, ECS instance RAM roles, and CredentialsURI** in version-defined order.
 
-Trong ứng dụng Spring Boot:
+In a Spring Boot application:
 
 ~~~yaml
 cloud:
@@ -714,77 +714,77 @@ cloud:
       max-pages: 20
 ~~~
 
-**Không có password/AK/SK trong YAML.** `cloud.alibaba...` là configuration namespace **do ứng dụng tự định nghĩa**, không phải Spring Boot hay Alibaba SDK tự nhận; cần bind bằng `@ConfigurationProperties` vào infrastructure module.
+**Never store passwords, AKs, or SKs in YAML.** `cloud.alibaba...` is an **application-defined namespace**, not automatically bound by Spring Boot or the Alibaba SDK; bind it cleanly with `@ConfigurationProperties` inside the infrastructure module.
 
-### 7.2. Credentials theo môi trường
+### 7.2. Credentials by Environment
 
-| Môi trường | Khuyến nghị | Điều cần tránh |
+| Environment | Recommendation | What to avoid |
 | --- | --- | --- |
-| Local developer | Credentials profile/STS ngắn hạn, scoped RAM read-only | Chép account-root AccessKey vào source |
-| ECS | Gắn instance RAM role + secured instance metadata | Ghi static AK vào image hoặc launch script |
-| ACK trên Alibaba Cloud | Workload identity/OIDC RAM role hoặc cơ chế workload credential được phê duyệt | Dùng shared AK của toàn cluster cho mọi Pods |
-| ECI/SAE/Function Compute | Product-specific role/temporary token theo hướng dẫn | Giả định ECS metadata luôn tồn tại |
-| CI unit tests | **Không cấp credentials** | Dùng production credentials để chạy Mockito tests |
-| CI integration tests | Dedicated RAM identity, read-only policies, short-lived credentials | Có quyền tạo/xóa resources ngoài lab |
+| Local developer | Short-lived STS / scoped read-only credentials profile | Copying account-root AccessKeys into source |
+| ECS | Instance RAM role + hardened instance metadata | Baking static AKs into images or user-data scripts |
+| ACK on Alibaba Cloud | Workload identity / OIDC RAM role or approved workload auth | Sharing one cluster-wide admin AK across all Pods |
+| ECI / SAE / Function Compute | Product-specific execution role / temp tokens per docs | Assuming ECS metadata endpoints always exist |
+| CI unit tests | **No credentials supplied** | Injecting production credentials to run Mockito tests |
+| CI integration tests | Dedicated RAM identity, read-only policies, short-lived creds | Granting create/delete permissions outside sandbox |
 
-**Mấu chốt:** Default chain sẽ ưu tiên một nguồn đã cấu hình sẵn, chẳng hạn biến môi trường AccessKey của developer, trước ECS role. Do đó **test và ghi nhận identity/role kỳ vọng**; không in full credentials để xác định identity.
+**Key warning:** The default chain can resolve an earlier source—such as a leftover developer static AccessKey environment variable—before the ECS role. Therefore **test and log the active identity/role** without printing secrets.
 
-### 7.3. Rotation và cache
+### 7.3. Rotation and Caching
 
-- Tạo một credentials provider/client được chia sẻ theo lifecycle ứng dụng, **không new provider cho mỗi API request**.
-- Với role/STS, provider có thể tự refresh token, nhưng **phải test** expiry và IMDSv2/OIDC path.
-- Khi refresh lỗi, adapter báo **CredentialUnavailable** và fail appropriately; không fallback sang root key.
-- Nếu cấu hình credential trong Kubernetes Secret, phải có kế hoạch rotate/restart hoặc dynamic reload thích hợp. Secret tồn tại trong cluster không có nghĩa SDK tự reload.
-- Không gửi token/AccessKey vào log, SLS, traces, exception-toString, query parameters hoặc HTTP response.
+- Create one shared credentials provider/client across the application lifecycle—**never `new` a provider per API request**.
+- For RAM roles/STS, providers handle token auto-refresh, yet you **must test** expiry handling and IMDSv2/OIDC paths.
+- When refresh fails, emit **`CredentialUnavailable`** and fail appropriately rather than falling back to root keys.
+- If storing credentials in Kubernetes Secrets, plan rotation/restarts or dynamic reloading; updating a Secret in a cluster does not automatically reload in-memory SDK state.
+- Never leak tokens or AccessKeys into logs, SLS, traces, `exception.toString()`, URL query strings, or HTTP responses.
 
-### 7.4. Các điểm cần test cho DefaultCredentialProvider
+### 7.4. What to Test for `DefaultCredentialProvider`
 
-| Case | Mong đợi |
+| Case | Expectation |
 | --- | --- |
-| Unit test không có credentials | **Không khởi tạo SDK thật**, dùng fake port |
-| Local profile hết hạn | Adapter/integration trả lỗi rõ, không in token |
-| ECS RAM role hợp lệ | Có thể gọi API read-only |
-| OIDC token rotation | Credential provider lấy token mới đúng thời hạn |
-| Một static AK cũ còn trong environment | Phát hiện sai identity/source, không vô tình dùng nó |
-| IMDS blocked | Credentials failure bounded, không treo vô hạn |
-| Role không có ecs:DescribeInstances | PermissionDenied và RequestId được lưu |
+| Unit tests with zero credentials | **Never instantiate real SDK clients**; use fake ports |
+| Expired local profile | Adapter/integration returns a clear error without printing tokens |
+| Valid ECS RAM role | Read-only API calls succeed |
+| OIDC token rotation | Provider fetches fresh token before expiry |
+| Stale static AK left in env | Detect unexpected identity/source instead of using it silently |
+| IMDS unreachable/blocked | Credential lookup fails cleanly within timeout rather than hanging |
+| Role lacks `ecs:DescribeInstances` | Maps `PermissionDenied` and records `RequestId` |
 
-### 7.5. Region và endpoint không phải một chuỗi tùy ý
+### 7.5. Regions and Endpoints Are Not Arbitrary Strings
 
-Alibaba Cloud **Configure endpoints for V2 Java SDK (08/2026)** mô tả:
+Alibaba Cloud **Configure endpoints for V2 Java SDK (08/2026)** notes:
 
-1. `Config.setEndpoint(...)`: chỉ định chính xác endpoint.
-2. `Config.setRegionId(...)`: tự resolve endpoint khi không đặt endpoint, dựa trên SDK/service mapping.
-3. Public và VPC endpoints khác nhau. Với VPC, nên lấy **endpoint product/Region trong OpenAPI portal**, không tự nối chuỗi `ecs-vpc.<region>.aliyuncs.com`.
-4. Thao tác query/update/delete tài nguyên theo **Region nơi tài nguyên tồn tại**, không mặc định Region gần nhất với user.
+1. `Config.setEndpoint(...)`: explicitly specifies the exact endpoint.
+2. `Config.setRegionId(...)`: lets the SDK resolve the endpoint automatically when omitted, using SDK/service mappings.
+3. Public and VPC endpoints differ. For VPC access, copy the **product/Region VPC endpoint from OpenAPI Portal** instead of guessing `ecs-vpc.<region>.aliyuncs.com`.
+4. Query/update/delete calls must target **the Region where the resource resides**, not automatically the Region closest to the caller.
 
-Nếu endpoint do request user tùy ý truyền, ứng dụng có rủi ro **SSRF/credential exfiltration**. Chỉ cho phép endpoint từ **allowlist cấu hình/triển khai đã được review**, TLS certificate validation bắt buộc, proxy/noProxy có policy.
+Letting users supply arbitrary endpoint URLs creates **SSRF and credential exfiltration risks**. Only allow endpoints from a **reviewed configuration/deployment allowlist**, keep TLS validation mandatory, and enforce proxy/`noProxy` rules.
 
-## 8. Exception mapping, retry và dữ liệu trả về
+## 8. Exception Mapping, Retries, and Returned Data
 
-### 8.1. Phân loại từ TeaException sang application fault
+### 8.1. Mapping `TeaException` to Application Faults
 
-Tài liệu Alibaba Cloud **Exception handling for V2.0 Java SDK (06/2026)** mô tả hai nhóm chính:
+Alibaba Cloud **Exception handling for V2.0 Java SDK (06/2026)** outlines two main exception groups:
 
-- **TeaUnretryableException**: thường gặp khi network bị lỗi và retry (nếu có) đã cạn; có `getLastRequest()` để chẩn đoán.
-- **TeaException**: lỗi từ cloud OpenAPI, có **code, message, data và RequestId** phục vụ điều tra.
+- **`TeaUnretryableException`**: typically thrown when network errors exhaust configured retries; exposes `getLastRequest()` for diagnostics.
+- **`TeaException`**: OpenAPI/business errors returned by the cloud, exposing **`code`, `message`, `data`, and `RequestId`** for investigation.
 
-Không leak Tea exceptions như public JSON raw. Chuyển sang domain/application error, vẫn giữ **cause** nội bộ để SLS/ARMS truy vết.
+Never return raw Tea exceptions in public JSON. Translate them into domain/application faults while retaining internal causes for SLS/ARMS tracing.
 
-| Lỗi nguồn | Domain category | Retry? | HTTP internal API gợi ý |
+| Source failure | Domain category | Retry? | Suggested internal HTTP status |
 | --- | --- | --- | --- |
-| Parameter validation 400 | INVALID_ARGUMENT | Không | 400 |
-| RAM AccessDenied/Forbidden 403 | PERMISSION_DENIED | Không | 403 hoặc 502 nếu server identity lỗi |
-| Credential chain failure | CREDENTIAL_UNAVAILABLE | Không mù | 503 với mã nội bộ |
-| OpenAPI throttling/quota | THROTTLED | Theo retry budget/Retry-After nếu supported | 429 hoặc 503 |
-| Connect/read timeout/network | TEMPORARILY_UNAVAILABLE | Hạn chế, idempotent operation | 503/504 |
-| Instance not found (theo product) | NOT_FOUND | Không tùy tiện | 404 |
-| SDK model/protocol unexpected | BAD_UPSTREAM_RESPONSE | Không retry mù | 502 |
-| Unknown SDK exception | UNKNOWN | Không tự động | 502/500 theo ranh giới lỗi |
+| Parameter validation 400 | `INVALID_ARGUMENT` | No | `400` |
+| RAM `AccessDenied`/`Forbidden` 403 | `PERMISSION_DENIED` | No | `403` (or `502` if server identity is misconfigured) |
+| Credential chain failure | `CREDENTIAL_UNAVAILABLE` | Not blindly | `503` with internal code |
+| OpenAPI throttling/quota | `THROTTLED` | Within budget / `Retry-After` if supported | `429` or `503` |
+| Connect/read timeout / network | `TEMPORARILY_UNAVAILABLE` | Bounded, if idempotent | `503`/`504` |
+| Instance not found (product-specific) | `NOT_FOUND` | Not arbitrarily | `404` |
+| Unexpected SDK model/protocol | `BAD_UPSTREAM_RESPONSE` | No blind retries | `502` |
+| Unknown SDK exception | `UNKNOWN` | No automatic retry | `502`/`500` per fault boundary |
 
-Các mã từ OpenAPI **khác theo service/API**; không tạo một bảng string matching chung cho mọi Alibaba product mà thiếu case tests và docs.
+OpenAPI error codes **vary across services and APIs**; never apply one generic substring matcher across all Alibaba products without contract tests and docs verification.
 
-### 8.2. Domain exception không phụ thuộc SDK
+### 8.2. SDK-Independent Domain Exception
 
 ~~~java
 // domain/CloudAdapterException.java
@@ -809,9 +809,9 @@ public final class CloudAdapterException extends RuntimeException {
 }
 ~~~
 
-**Safe message** chỉ chứa business category, region/service name đã được phép hiển thị; **không đưa raw request, token, headers** vào public response.
+**`safeMessage`** includes only approved business categories, region, or service names—**never raw requests, tokens, or headers** exposed in public responses.
 
-### 8.3. Adapter exception mapper
+### 8.3. Adapter Exception Mapper
 
 ~~~java
 // infrastructure/alibaba/EcsSdkErrorMapper.java
@@ -856,11 +856,11 @@ public final class EcsSdkErrorMapper {
 }
 ~~~
 
-**Đây là classifier minh họa**, cố ý không retry “mọi quota error”. Cloud error codes có thể dùng “QuotaExceeded”, “Throttling.User” hoặc tên khác; cần đối chiếu product-specific docs. “QuotaExceeded” có thể là **hard quota** cần operator nâng quota, không phải lỗi sẽ hết sau 100 ms. Bổ sung phép phân loại theo **exact error codes** cho từng API trước production.
+**Illustrative classifier only**; notice it avoids blindly retrying "every quota error." Product APIs may return `QuotaExceeded`, `Throttling.User`, or other codes documented in product references. `QuotaExceeded` may reflect a **hard quota** requiring an operator increase rather than disappearing after 100 ms. Refine mappings with **exact documented error codes** per API before production.
 
-### 8.4. Timeout/retry SDK V2 là hai layers riêng
+### 8.4. Timeouts and Retries in SDK V2 Are Two Distinct Layers
 
-Theo **Java V2 SDK Timeout mechanism**:
+Per **Java V2 SDK Timeout mechanism**:
 
 ~~~java
 RuntimeOptions options = new RuntimeOptions();
@@ -869,23 +869,23 @@ options.readTimeout = 6000;     // ms
 options.autoretry = false;
 ~~~
 
-Trong `Config` cũng có `setConnectTimeout` và `setReadTimeout` cho client; **RuntimeOptions ưu tiên cao hơn Config**, rồi mới đến defaults. Docs ghi default connect timeout **5.000 ms**, read timeout **10.000 ms**, nhưng version/HTTP transport có thể có khác biệt.
+`Config` also exposes `setConnectTimeout` and `setReadTimeout` at the client level; **`RuntimeOptions` overrides `Config`**, which overrides defaults. Docs specify default connect timeout **5,000 ms** and read timeout **10,000 ms**, though versions and HTTP transports can vary.
 
-Theo **Java V2 SDK retry mechanism**:
+Per **Java V2 SDK retry mechanism**:
 
 ~~~java
 RuntimeOptions options = new RuntimeOptions();
 options.autoretry = true;
-options.maxAttempts = 3; // Xem cách SDK version định nghĩa retry attempts.
+options.maxAttempts = 3; // Verify how your SDK version counts attempts.
 ~~~
 
-Tài liệu ghi **auto retry mặc định tắt**, khi bật không chỉ rõ count thì SDK có thể thử lại tới ngưỡng mặc định. Không giả định user-level retry, SDK autoretry và gateway retry không chồng lên nhau. Với **DescribeInstances** read-only có thể cho retry network lỗi được giới hạn; với **RunInstances/TerminateInstances** phải xét client token/idempotency và ambiguous outcome trước khi bật.
+Docs state **auto-retry is off by default**, and when enabled without an explicit count, the SDK retries up to its default threshold. Never assume application retries, SDK `autoretry`, and gateway retries stay independent—they stack. For read-only **`DescribeInstances`**, bounded network retries are reasonable; for **`RunInstances`/`TerminateInstances`**, evaluate `ClientToken`/idempotency and ambiguous outcomes first.
 
-### 8.5. Retry cost và cancellation
+### 8.5. Retry Cost and Cancellation
 
-Nếu application retry 2 attempts, SDK autoretry 3 attempts, downstream có thể thấy tới **6 physical attempts** trên một logical call trong trường hợp cả hai layers đều thử lại; con số thực phụ thuộc SDK semantics, errors, timeouts và propagation. Nếu thêm API gateway/proxy retry thì còn cao hơn.
+If the application retries 2 attempts while SDK `autoretry` allows 3 attempts, downstream endpoints may receive up to **6 physical attempts** per logical call if both layers retry; exact totals depend on SDK semantics, error types, timeouts, and propagation. Adding API gateway/proxy retries multiplies this further.
 
-Một policy nên có:
+A sound policy:
 
 ~~~text
 Operation: ECS DescribeInstances (read-only)
@@ -898,11 +898,11 @@ Backoff:               jitter, only when remaining deadline allows
 Throttle handling:     respect product backoff and quota
 ~~~
 
-**Không copy số này cho mọi Region/product**. Read timeout kết thúc ở caller không chứng minh cloud API đã dừng. Với API tạo/xóa tài nguyên, cần resource state reconciliation và client token nếu API hỗ trợ.
+**Do not copy these numbers blindly across Regions or products.** A caller-side read timeout does not stop the cloud API from finishing work. For resource create/delete APIs, implement state reconciliation and client tokens where supported.
 
-### 8.6. Pagination, nulls và dữ liệu thiếu
+### 8.6. Pagination, Nulls, and Missing Data
 
-DescribeInstances có thể trả:
+`DescribeInstances` may return:
 
 ~~~json
 {
@@ -916,49 +916,49 @@ DescribeInstances có thể trả:
 }
 ~~~
 
-**Đây là response fixture rút gọn cho test**, không phải full JSON schema. Adapter cần xử lý:
+**Abbreviated test fixture only**, not the complete JSON schema. Your adapter should handle:
 
-- `Instances == null` hoặc `Instance == null`: quyết định rỗng theo contract product, không NPE.
-- `NextToken == null/blank`: hết trang.
-- Token lặp hoặc page cap: fail có kiểm soát, không infinite loop.
-- Duplicate IDs giữa trang: dedup nếu inventory semantics cần.
-- Thiếu InstanceId: **invalid upstream payload**, không âm thầm bỏ qua nếu ảnh hưởng asset accounting.
-- Response RequestId: log ở adapter khi được phép, không hiển thị raw SDK response chứa dữ liệu nhạy cảm.
+- `Instances == null` or `Instance == null`: resolve to empty per product contract with zero NPEs.
+- `NextToken == null/blank`: end of pagination.
+- Repeated token or page limit reached: fail predictably instead of infinite looping.
+- Duplicate IDs across pages: deduplicate if asset inventory semantics require it.
+- Missing `InstanceId`: **invalid upstream payload**—never silently drop entries if asset tracking depends on them.
+- Response `RequestId`: log inside the adapter where permitted without dumping raw SDK responses containing sensitive data.
 
-### 8.7. Chiến lược nhất quán dữ liệu
+### 8.7. Data Consistency Strategy
 
-ECS OpenAPI là **control-plane API**, có thể có độ trễ hội tụ sau thay đổi tài nguyên. Adapter trả danh sách vừa query **không mặc nhiên là database snapshot**. Nếu business yêu cầu “chỉ chạy khi mọi ECS instances chắc chắn đã dừng”:
+ECS OpenAPI is a **control-plane API** subject to convergence lag after mutations. Lists returned by the adapter **are not snapshot-isolated database reads**. If business logic requires "proceed only once every ECS instance has stopped":
 
-1. Thực hiện write API với idempotency/retry policy riêng.
-2. Poll **DescribeInstances/DescribeInstanceStatus** bounded theo deadline.
-3. Chấp nhận eventual consistency và terminal states theo docs.
-4. Không assume HTTP 200 từ mutation đồng nghĩa resource đã chuyển trạng thái cuối.
-5. Ghi request IDs, operation IDs và audit để reconciliation.
+1. Execute the write API with its dedicated idempotency/retry policy.
+2. Poll **`DescribeInstances`/`DescribeInstanceStatus`** bounded by a deadline.
+3. Respect eventual consistency and terminal states per documentation.
+4. Never assume HTTP 200 from a mutation means the resource reached its final state.
+5. Persist request IDs, operation IDs, and audit trails for reconciliation.
 
-## 9. Test pyramid dành riêng cho cloud adapter
+## 9. A Test Pyramid Tailored for Cloud Adapters
 
-### 9.1. Không lấy “gọi cloud thành công” làm toàn bộ chiến lược kiểm thử
+### 9.1. Never Rely Solely on "Calling the Real Cloud Worked"
 
 ~~~mermaid
 flowchart TB
-    E2E["E2E staging/canary: rất ít, quyền rõ"] --> LIVE["Live cloud integration: ít, theo budget"]
-    LIVE --> CONTRACT["Adapter/HTTP contract tests: nhiều, offline"]
-    CONTRACT --> UNIT["Domain + fake port unit tests: rất nhiều, < 1 s/test"]
+    E2E["E2E staging/canary: very few, explicit permissions"] --> LIVE["Live cloud integration: few, budgeted"]
+    LIVE --> CONTRACT["Adapter/HTTP contract tests: many, offline"]
+    CONTRACT --> UNIT["Domain + fake port unit tests: extensive, < 1 s/test"]
 ~~~
 
-| Layer | Gọi Alibaba Cloud thật? | Test cái gì? | Chạy khi nào? |
+| Layer | Calls real Alibaba Cloud? | What does it test? | When does it run? |
 | --- | --- | --- | --- |
-| **Pure unit** | Không | Business rules, validation, pagination, error handling trên port | Mọi PR, mọi developer |
-| **Adapter unit** | Không | SDK request fields, mapping, exception translation, retry settings | Mọi PR |
-| **HTTP contract/stub** | Không | SDK serialization, endpoint path/query/headers, response parsing, 4xx/5xx, malformed JSON | Mọi PR/changing SDK |
-| **Component test** | Không hoặc chỉ local containers | Spring injection, bean lifecycle, actuator, no credential init before use | Mọi PR tùy tốc độ |
-| **Live read-only integration** | Có, tài khoản lab | RAM role/STS, Region, signing, endpoint, OpenAPI compatibility | Nightly/pre-release hoặc manual approved |
-| **Destructive integration** | Có, tạo/xóa tài nguyên | Provision/mutate/cleanup state, retries, idempotency, billing | Dedicated sandbox, manual approval, hiếm |
-| **Production canary** | Có trên prod read-only/limited | Credentials, deployed artifact và observability | Controlled rollout, no destructive tests |
+| **Pure unit** | No | Business rules, validation, pagination, error handling on ports | Every PR, every developer |
+| **Adapter unit** | No | SDK request fields, mapping, exception translation, retry settings | Every PR |
+| **HTTP contract / stub** | No | SDK serialization, path/query/headers, response parsing, 4xx/5xx, malformed JSON | Every PR / SDK change |
+| **Component test** | No (or local containers only) | Spring wiring, bean lifecycle, actuators, no eager credential init | Every PR (speed permitting) |
+| **Live read-only integration** | Yes, lab account | RAM role/STS, Region, signing, endpoints, OpenAPI compatibility | Nightly / pre-release / manual approval |
+| **Destructive integration** | Yes, creates/deletes resources | Provision/mutate/cleanup flows, retries, idempotency, billing | Dedicated sandbox, manual approval, rare |
+| **Production canary** | Yes, prod read-only/limited | Credentials, deployed artifact, observability | Controlled rollout, zero destructive tests |
 
-**Không để unit tests phụ thuộc một Region, giá ECS, mạng Internet hoặc user RAM credentials.** “Test được SDK” không có nghĩa bạn phải tạo ECS instance: DescribeInstances read-only đủ kiểm chứng phần lớn bootstrap, auth và response mapping.
+**Never couple unit tests to a Region, ECS pricing, internet access, or developer RAM credentials.** "Testing SDK integration" does not require creating ECS instances—read-only `DescribeInstances` exercises bootstrap, auth, signing, and response mapping.
 
-### 9.2. Quy tắc đặt tên test và tags
+### 9.2. Test Naming and Tagging Conventions
 
 ~~~text
 *Test.java                   → Unit tests, Maven Surefire
@@ -969,26 +969,26 @@ flowchart TB
 @Tag("cloud-destructive")    → Requires stronger guard/approval
 ~~~
 
-**Tags là convention**, không tự bật/test isolation nếu Maven Surefire/Failsafe chưa được cấu hình. Tất cả live tests phải có guard kiểm tra **account/Region/resource tags/credentials** trước khi gọi SDK, kể cả khi ai đó cố chạy test class trực tiếp từ IDE.
+**Tags are merely conventions** and provide no isolation unless Maven Surefire/Failsafe are configured to enforce them. Every live test must execute a runtime guard validating **account/Region/resource tags/credentials** before touching the SDK—even when launched directly from an IDE.
 
-### 9.3. Test data và fixtures
+### 9.3. Test Data and Fixtures
 
-Nên có fixtures với:
+Maintain fixtures covering:
 
-- Trang đầu có 2 instances, token cho trang hai.
-- Trang sau hết token; dữ liệu rỗng; null nested instances; duplicate IDs.
-- Bad response thiếu InstanceId, Status null, unknown enum.
-- HTTP 400 invalid region, 401/403 RAM, 429/throttling, 500/503.
-- Network connect timeout, socket read timeout, TLS handshake error, DNS resolution error.
-- Response có RequestId để kiểm correlation.
-- Credential provider không tìm được token, token hết hạn/refresh.
-- SDK model version trước/sau nâng cấp thay đổi field optional.
+- Page 1 with 2 instances plus a token for Page 2.
+- Page 2 with no token; empty data; null nested instances; duplicate IDs.
+- Malformed payloads missing `InstanceId`, null `Status`, unrecognized enums.
+- HTTP 400 invalid region, 401/403 RAM failures, 429/throttling, 500/503.
+- Connect timeouts, socket read timeouts, TLS handshake failures, DNS failures.
+- Responses containing `RequestId` to verify sanitized logging correlation.
+- Credential provider missing tokens or rotating expired tokens.
+- Model differences across SDK upgrades (new/removed optional fields).
 
-**Fixtures phải không chứa thông tin tài khoản thật**. Dùng instance IDs giả như `i-lab-001`, token giả và RequestId không có giá trị định danh thật.
+**Fixtures must contain zero real account data.** Use fake IDs like `i-lab-001`, fake tokens, and synthetic `RequestId`s.
 
-## 10. Unit tests: fake port cho application service
+## 10. Unit Tests: Fake Ports for Application Services
 
-### 10.1. Không khởi tạo SDK khi test use case
+### 10.1. Never Initialize the SDK When Testing Use Cases
 
 ~~~java
 // src/test/java/.../CloudVmInventoryServiceTest.java
@@ -1058,27 +1058,27 @@ class CloudVmInventoryServiceTest {
 }
 ~~~
 
-Các tests trên **không import `com.aliyun.*`, không new SDK client, không cần credential/network**. Nếu bắt buộc developer phải nhập AccessKey mới chạy được chúng, dependency boundary đã bị vi phạm.
+These tests **import nothing from `com.aliyun.*`, construct zero SDK clients, and need no credentials or network**. If running them forces developers to supply an AccessKey, the architectural boundary has been broken.
 
-### 10.2. Test matrix cho pagination
+### 10.2. Pagination Test Matrix
 
-| Input/fake behavior | Kết quả mong đợi |
+| Input / fake behavior | Expected result |
 | --- | --- |
-| Page 1 → token A; page 2 → null | Return combined items |
-| First page empty, no token | Return empty list |
-| First page empty, token A; second page has data | Tiếp tục, không dừng sớm |
-| Token A lặp lại | Throw controlled error, không loop |
-| MaxPages reached còn token | Controlled pagination-limit error |
-| PageSize=0 hoặc 100000 | Reject trước SDK call |
-| Region null hoặc không hợp lệ | Reject trước SDK call |
-| Fake port throws TEMPORARILY_UNAVAILABLE | Propagate application fault, không swallow |
-| Duplicate instance IDs ở pages khác nhau | Test dedup policy nếu use case yêu cầu |
-| Một trang có 100000 items từ mocked port | Áp record/memory cap nếu business cần |
+| Page 1 → token A; Page 2 → null | Returns combined items |
+| Empty first page, no token | Returns empty list |
+| Empty first page with token A; Page 2 has items | Continues rather than stopping early |
+| Token A repeats | Throws controlled error without infinite looping |
+| `maxPages` reached while token remains | Controlled pagination-limit failure |
+| `pageSize` 0 or 100000 | Rejects before invoking SDK |
+| Null or invalid Region | Rejects before invoking SDK |
+| Fake port throws `TEMPORARILY_UNAVAILABLE` | Propagates application fault cleanly |
+| Duplicate instance IDs across pages | Tests deduplication rule if required |
+| Single page returning 100,000 mocked items | Enforces record/memory cap if required |
 
-### 10.3. Test adapter request construction qua transport seam
+### 10.3. Testing Adapter Request Construction via the Transport Seam
 
 ~~~java
-// Adapter test không cần response model đầy đủ:
+// Adapter unit test without full response construction:
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -1093,7 +1093,7 @@ void adapterSetsRegionPageAndTimeouts() {
     EcsSdkTransport fakeTransport = (request, runtime) -> {
         seen.set(request);
         opts.set(runtime);
-        // Cố tình empty response để test không phụ thuộc network.
+        // Intentionally empty response to stay offline.
         return new com.aliyun.ecs20140526.models.DescribeInstancesResponse();
     };
 
@@ -1111,54 +1111,54 @@ void adapterSetsRegionPageAndTimeouts() {
 }
 ~~~
 
-**Đoạn test là fragment cần imports/packages đúng trong test module**; `RuntimeOptions.autoretry` có thể là boxed Boolean theo generated version, nên dùng `Boolean.FALSE.equals(opts.get().autoretry)` khi compiler/test API đòi. Không dùng assertions trên raw secret. Đoạn test chứng minh **SDK request/options do adapter tạo**, nhưng chưa chứng minh HTTP payload/signature trên wire đúng; đó là việc của contract test.
+**Test fragment requiring proper imports/packages in your test source set**; `RuntimeOptions.autoretry` may be a boxed `Boolean` in some generated SDK versions, in which case prefer `Boolean.FALSE.equals(opts.get().autoretry)`. Never assert against raw secrets. This proves the **adapter builds SDK requests/options accurately**, yet still relies on contract tests to prove HTTP serialization and signatures on the wire.
 
-### 10.4. Dùng Mockito khi có dependency phức tạp
+### 10.4. Using Mockito for Complex Interfaces
 
-Nếu interface transport có nhiều methods hoặc cần xác minh call counts:
+When a transport interface grows or requires call-count verification:
 
 ~~~java
-// Pseudocode using Mockito, tách biệt test fixture:
+// Mockito pseudocode separated from test fixture setup:
 EcsSdkTransport transport = mock(EcsSdkTransport.class);
 when(transport.describe(any(), any()))
     .thenThrow(new java.io.IOException("synthetic network failure"));
 
-// Verify 1 call, not infinite retry:
+// Verify 1 call, not infinite retries:
 assertThrows(CloudAdapterException.class,
     () -> adapter.listPage("cn-hangzhou", 10, null));
 verify(transport, times(1)).describe(any(), any());
 ~~~
 
-**Pseudocode yêu cầu khởi tạo adapter bằng transport mock**; `CloudAdapterException` cũng phải được import. Mockito **không test được** request signing hay serialization thật trừ khi có contract test chạy SDK Client qua HTTP stub.
+**Pseudocode assumes the adapter is constructed with the mocked transport** and `CloudAdapterException` is imported. Mockito **cannot test** real request signing or serialization unless you pair it with contract tests running the real SDK `Client` against an HTTP stub.
 
-### 10.5. Unit test nên tránh flaky factors
+### 10.5. Keeping Unit Tests Free From Flakiness
 
-- Không dùng `Thread.sleep(5000)` để “đợi cloud response”.
-- Không phụ thuộc wall-clock production time; inject `Clock` khi test expiry.
-- Không dùng random số trang không seed hoặc order iteration không xác định.
-- Không phụ thuộc IAM credentials hoặc file profile của developer.
-- Không dựa vào thứ tự kết quả ECS API nếu docs không hứa order.
-- Không dùng real temporary files/resources ở path global mà không cleanup.
-- Không bật asynchronous/background threads mà thiếu shutdown ở cuối test.
+- Never call `Thread.sleep(5000)` waiting for responses.
+- Never rely on production wall clocks; inject `Clock` when testing expirations.
+- Never rely on unseeded randomness or nondeterministic iteration orders.
+- Never depend on IAM credentials or local developer profile files.
+- Never assume ECS API result ordering unless guaranteed by documentation.
+- Never write temp files to shared global paths without cleanup.
+- Never spawn background threads without shutting them down after the test.
 
-## 11. Adapter contract tests: chạy SDK thật với HTTP stub
+## 11. Adapter Contract Tests: Running the Real SDK Against an HTTP Stub
 
-### 11.1. Tại sao cần WireMock?
+### 11.1. Why WireMock Matters
 
-Fake `EcsQueryPort` chứng minh business logic, Mockito transport chứng minh adapter tạo request. Nhưng cả hai **chưa bảo đảm** Java SDK:
+A fake `EcsQueryPort` tests business logic and Mockito tests adapter wiring, yet neither proves the Java SDK can:
 
-- Ký đúng OpenAPI request với API action/headers.
-- Serialize `RegionId`, `MaxResults`, `NextToken` thành HTTP request như server mong đợi.
-- Parse được JSON response nested `Instances.Instance[]`.
-- Chuyển HTTP 429/403/5xx thành Tea exception đúng loại.
-- Tuân timeout/proxy/endpoint settings.
-- Có method bị thiếu khi dependency runtime xung đột.
+- Sign OpenAPI requests with expected actions/headers.
+- Serialize `RegionId`, `MaxResults`, and `NextToken` into HTTP requests matching server expectations.
+- Parse nested JSON `Instances.Instance[]` responses.
+- Translate HTTP 429/403/5xx into the expected Tea exceptions.
+- Respect timeout, proxy, and endpoint overrides.
+- Avoid `NoSuchMethodError` across runtime dependencies.
 
-**WireMock** tạo server HTTP local với cổng động; SDK Client thật trỏ tới đó, không cần Internet/Aliyun IAM. Đây là **local protocol contract test**, không phải chứng nhận request signature được Alibaba Cloud chấp nhận hoặc quyền RAM đầy đủ.
+**WireMock** starts a local HTTP server on an ephemeral port; the real SDK `Client` talks directly to loopback without internet access or Aliyun IAM. This is a **local protocol contract test**, not proof that Alibaba Cloud accepts your signature or grants RAM authorization.
 
-### 11.2. Dependency test-scoped
+### 11.2. Test-Scoped Dependency
 
-Ví dụ Maven:
+Maven example:
 
 ~~~xml
 <dependency>
@@ -1169,13 +1169,13 @@ Ví dụ Maven:
 </dependency>
 ~~~
 
-**3.9.2 là version minh họa cần đối chiếu Maven Central và security policy.** Nếu parent/BOM quản lý WireMock, tránh override khi chưa test compatibility với JUnit/Jetty/Servlet dependencies.
+**`3.9.2` is an illustrative version—check Maven Central and security policy.** If a parent BOM already manages WireMock, avoid overriding it without verifying JUnit/Jetty/Servlet compatibility.
 
-### 11.3. WireMock JUnit Jupiter kiểm tra response mapping
+### 11.3. WireMock JUnit Jupiter Checking Response Mapping
 
 ~~~java
 // src/test/java/.../EcsWireContractTest.java
-// Đây là skeleton contract test; import đúng packages theo WireMock version.
+// Contract test skeleton; import packages matching your WireMock version.
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.aliyun.teaopenapi.models.Config;
@@ -1202,8 +1202,8 @@ class EcsWireContractTest {
             }
             """;
 
-        // Match mọi HTTP method ở local endpoint trong skeleton.
-        // Khi SDK request shape đã xác minh, siết Action/Version/RegionId.
+        // Match any HTTP method on local loopback in this skeleton.
+        // Tighten to Action/Version/RegionId once SDK wire format is verified.
         stubFor(any(urlPathMatching(".*"))
             .willReturn(okJson(fakeBody)));
 
@@ -1230,52 +1230,52 @@ class EcsWireContractTest {
 }
 ~~~
 
-**Giới hạn của skeleton:**
+**Skeleton limitations:**
 
-- ECS là RPC-style OpenAPI; **method/query/header signature** cần xác minh với version cụ thể trước khi thay matcher rộng bằng matcher chặt.
-- Dùng `setProtocol("HTTP")` chỉ để nói chuyện với **WireMock trên loopback**, **không bao giờ dùng HTTP + fake AK cho endpoint thật**.
-- Một số SDK clients cần thêm endpoint configuration/region validation; nếu test không parse, kiểm tra metadata/cấu trúc response API được SDK 5.3.0 mong đợi.
-- Canned response hợp lệ về shape **không test RAM auth, service activation, regional support hay signing acceptance** của Alibaba Cloud. Những điều này thuộc live integration.
-- Không sử dụng AccessKey thật ngay cả khi WireMock chạy localhost: software logs/proxy/debug đôi khi lộ headers.
+- ECS uses RPC-style OpenAPI; verify exact **method/query/header shapes** in your SDK version before tightening matchers.
+- Use `setProtocol("HTTP")` strictly for **WireMock on loopback**—**never pair HTTP + fake AKs with real endpoints**.
+- Some SDK clients perform extra endpoint/region validation; if response parsing returns empty fields, inspect the response schema expected by SDK 5.3.0.
+- Passing shape checks against canned responses **never validates RAM auth, service activation, regional availability, or live signing acceptance**. Those belong in live integration tests.
+- Never place real AccessKeys even in localhost WireMock tests: logs, proxies, or debuggers can expose headers.
 
-### 11.4. Siết contract khi đã xác minh wire format
+### 11.4. Tightening Contracts Once Wire Format Is Observed
 
-Sau khi quan sát HTTP từ SDK V2 trong WireMock journal, thay matcher rộng bằng kiểm tra **Action/Version, RegionId/NextToken/MaxResults và authorization header có mặt** theo **API style thực**. Không assert nguyên vẹn raw signature value (chứa timestamp/nonce và thay đổi theo request).
+After inspecting real SDK V2 HTTP traffic in WireMock's request journal, replace broad matchers with assertions on **`Action`/`Version`, `RegionId`/`NextToken`/`MaxResults`, and the presence of authorization headers** matching the **actual API style**. Never assert an exact hardcoded signature string (it embeds timestamps/nonces that vary per request).
 
-Ví dụ conceptual:
+Conceptual example:
 
 ~~~java
-// Ý tưởng; chọn query parameter hay header theo SDK wire format thật:
+// Idea; assert query params or headers matching observed SDK wire format:
 verify(1, anyRequestedFor(urlPathMatching(".*"))
     .withQueryParam("RegionId", equalTo("cn-hangzhou")));
 ~~~
 
-Test chuẩn còn kiểm tra **không gửi field filter không được cấp phép**, không log Authorization, không tự thêm endpoint user cung cấp, và không retry một lỗi 403.
+Strong contract tests also check that **unauthorized filter fields are never sent**, `Authorization` is never logged, user-supplied endpoints are rejected, and 403 errors trigger zero retries.
 
-### 11.5. Error fixtures tại HTTP layer
+### 11.5. Error Fixtures at the HTTP Layer
 
-| Stub response | Adapter/SDK behavior cần kiểm |
+| Stub response | SDK / adapter behavior to verify |
 | --- | --- |
-| HTTP 200 JSON hợp lệ | Mapping instances và nextToken |
-| HTTP 200 body thiếu Instances | Null-safe empty theo contract |
-| HTTP 200 JSON malformed | INVALID_RESPONSE/controlled error |
-| HTTP 400 InvalidRegionId | Không retry, lỗi validation |
-| HTTP 403 Missing RAM permission | PERMISSION_DENIED, không tiết lộ details |
-| HTTP 429 Throttling | THROTTLED, retry bounded nếu policy cho phép |
-| HTTP 500/503 ServiceUnavailable | TEMPORARILY_UNAVAILABLE sau phân loại |
-| Response chậm hơn readTimeout | Fail bounded, không treo test |
-| Connection reset/EOF | Propagate network category, no infinite retry |
-| Header RequestId present | Có correlation trong sanitized logger |
-| Duplicate/missing fields | Mapper policy rõ, không NPE |
+| Valid HTTP 200 JSON | Maps instances and `nextToken` accurately |
+| HTTP 200 missing `Instances` | Null-safe empty page per contract |
+| HTTP 200 malformed JSON | Maps to `INVALID_RESPONSE` / controlled fault |
+| HTTP 400 `InvalidRegionId` | Zero retries, validation error |
+| HTTP 403 missing RAM permission | `PERMISSION_DENIED`, hides raw account details |
+| HTTP 429 throttling | `THROTTLED`, bounded retry only if allowed by policy |
+| HTTP 500/503 `ServiceUnavailable` | Maps to `TEMPORARILY_UNAVAILABLE` |
+| Response slower than `readTimeout` | Fails within timeout rather than hanging |
+| Connection reset / EOF | Propagates network category, no infinite loop |
+| `RequestId` header/field present | Captured safely in sanitized logs |
+| Duplicate or missing fields | Follows clear mapper policy, zero NPEs |
 
-Không hứa các mã TeaException sẽ giống nhau cho tất cả products. Dùng **OpenAPI product error code docs** và capture response fixture từ **staging đã được redact**.
+Never assume `TeaException` codes look identical across every product. Cross-reference **product OpenAPI error tables** and capture **redacted** staging fixtures.
 
-### 11.6. Test network fault và retry budget
+### 11.6. Testing Network Faults and Retry Budgets
 
-WireMock hỗ trợ:
+WireMock supports:
 
 ~~~java
-// Fragment WireMock, dùng trong test class và imports thích hợp:
+// WireMock fragment inside an appropriately imported test class:
 stubFor(any(urlPathMatching(".*"))
     .willReturn(aResponse()
         .withStatus(503)
@@ -1285,25 +1285,25 @@ stubFor(any(urlPathMatching(".*"))
             """)));
 ~~~
 
-Đặt SDK `autoretry=false` để verify đúng **một request**. Sau đó làm một test riêng `autoretry=true`, có maxAttempts nhỏ, kiểm call count nhưng nhớ SDK retry policy thường chỉ retry **network exceptions**, không nhất thiết retry mọi HTTP 503. Nếu chọn 503 mà thấy chỉ một call, đó có thể là behavior đúng của SDK. Khi cần timeout fixture, dùng WireMock fixedDelay với client readTimeout thấp, tránh sleep dài/giữ test suite chậm.
+Verify **exactly one request** with `autoretry=false`. Then run a separate test with `autoretry=true` and a small `maxAttempts`, checking actual call counts while remembering SDK retry logic primarily targets **network exceptions** rather than all HTTP 503s. Observing one request on a 503 may simply reflect SDK design. For timeout fixtures, pair WireMock `fixedDelay` with a low client `readTimeout` so tests stay fast.
 
-### 11.7. Pact/OpenAPI metadata và backward compatibility
+### 11.7. Pact, OpenAPI Metadata, and Backward Compatibility
 
-WireMock chỉ làm stub mà team tự viết, dễ rơi vào tình huống **cả code và test cùng hiểu sai API**. Do đó nên đối chiếu:
+Team-authored WireMock stubs carry the hazard that **both code and test can misunderstand the real API simultaneously**. Mitigate this by verifying against:
 
-- **SDK Center API metadata** và generated Java request/response models.
-- **DescribeInstances OpenAPI docs**: paging, field types, required RegionId, error codes.
-- Canned responses lấy từ lab/staging, đã redact IDs/account metadata.
-- **Schema diff**: field type thay từ number→string, nested list đổi, mandatory fields mới.
-- Consumer contract cho domain output ở REST API (JSON schema/DTO) nếu nhiều services dùng adapter.
+- **SDK Center API metadata** and generated Java request/response classes.
+- **`DescribeInstances` OpenAPI documentation**: pagination, field types, required `RegionId`, error codes.
+- Canned responses captured from lab/staging with IDs and account info redacted.
+- **Schema diffs**: number→string type changes, nested list changes, newly mandatory fields.
+- Consumer contracts on your domain REST DTOs when multiple internal services share the adapter.
 
-Pact là lựa chọn cho consumer-driven contracts giữa **các microservices do team kiểm soát**; không giả định Alibaba Cloud sẽ chạy Pact provider verification theo contract của bạn.
+Pact works well for consumer-driven contracts across **team-owned microservices**; do not expect Alibaba Cloud to execute Pact provider verification against your contract.
 
-## 12. Live integration tests trong tài khoản Alibaba Cloud lab
+## 12. Live Integration Tests in an Alibaba Cloud Lab Account
 
-### 12.1. Nguyên tắc: deny by default
+### 12.1. Principle: Deny by Default
 
-Live integration test phải được tách khỏi unit/contract tests và **không chạy mặc định trong mọi PR**.
+Live integration tests must stay isolated from unit/contract suites and **never run by default on every PR**.
 
 ~~~text
 Default:
@@ -1320,9 +1320,9 @@ Never:
   mutate/delete cloud resources during unit suite
 ~~~
 
-Profile `live-cloud-tests` là **project-defined**, cần được khai báo trong POM/Failsafe; nó không phải Maven builtin. Không tự đổi tên profile mà quên cập nhật CI commands.
+The `live-cloud-tests` Maven profile is **project-defined** in your POM/Failsafe setup, not a built-in Maven profile. Keep profile names synchronized with CI commands.
 
-### 12.2. JUnit guard chạy trước SDK call
+### 12.2. JUnit Guard Running Before Any SDK Call
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1341,72 +1341,72 @@ class EcsReadOnlyIT {
         assertNotNull(region, "Lab region must be explicitly set");
         assertNotNull(account, "Lab account must be explicitly set");
         assertTrue(region.matches("[a-z0-9-]{4,64}"));
-        // Account phải nằm trong allowlist do CI admin kiểm soát.
+        // Account must appear in a CI-admin-controlled allowlist.
         assertTrue(ApprovedLabAccounts.contains(account),
             "Refusing non-lab account");
 
         // Obtain credential provider via approved CI identity/STS.
         // Call only DescribeInstances, then assert response schema.
-        // KHÔNG tạo/xóa ECS hoặc log raw response/AccessKey.
+        // NEVER create/delete ECS or log raw responses/AccessKeys.
     }
 }
 ~~~
 
-**ApprovedLabAccounts là lớp/policy do team định nghĩa**, không có sẵn trong JUnit/SDK; ví dụ hướng dẫn **guard design**, chưa phải test hoàn chỉnh. Bảo vệ account ID allowlist bằng CI environment/secret policy **không cho contributor tùy ý sửa**, và đối chiếu actual account identity từ **STS GetCallerIdentity** nếu kỹ thuật đang dùng hỗ trợ.
+**`ApprovedLabAccounts` is a team-defined policy class**, not built into JUnit or the SDK; this snippet illustrates **guard design**, not a standalone runnable test. Protect allowlists in CI-admin-locked environment settings so contributors cannot alter them via PR, and verify actual caller account identity via **STS `GetCallerIdentity`** where supported.
 
-### 12.3. IAM/RAM scope cho live read-only
+### 12.3. IAM/RAM Scope for Live Read-Only Tests
 
-Nếu chỉ kiểm ECS listing, dùng RAM custom policy có tối thiểu **ecs:DescribeInstances**, cộng các read operations thực sự cần. Tài liệu ECS ví dụ **AliyunECSReadonlyAccess** nhưng policy toàn hệ có thể rộng hơn cần thiết. **Action permissions và resource scope của từng ECS API cần tra authorization reference**, không đoán rằng mọi List API hỗ trợ giới hạn resource ARN theo ID.
+For ECS listing tests, attach a custom RAM policy granting minimal **`ecs:DescribeInstances`** plus only required read permissions. Docs often demonstrate `AliyunECSReadonlyAccess`, though built-in read-only policies may grant broader scope than needed. **Check each API's RAM authorization reference** rather than guessing whether list APIs accept resource-level ARN filters.
 
-**Đặc biệt:** Test credentials để verify role mà code lại chạy `RunInstances` là nguy hiểm. Tách read-only và destructive adapters ngay ở port level, dùng identity không có quyền write cho bộ live read-only tests.
+**Critical danger:** testing read credentials with code that accidentally calls `RunInstances` is hazardous. Separate read-only and destructive adapters at the port boundary, and run live read-only suites under an identity strictly denied write permissions.
 
-### 12.4. Trong staging thật cần chứng minh những gì?
+### 12.4. What Should Staging Smoke Tests Prove?
 
-| Invariant | Test/observation |
+| Invariant | Verification |
 | --- | --- |
-| Auth/identity | Expected RAM role/STS principal; expired token refresh |
-| Region/endpoint | OpenAPI endpoint tương ứng Region |
-| VPC networking | Private endpoint reachable nếu product hỗ trợ |
-| Read-only scope | DescribeInstances chạy; write operations bị DENIED |
-| Response schema | RequestId, instance page fields, optional nulls |
-| Pagination | Multi-page data nếu lab có đủ resources; không ép tạo ECS để đủ trang |
-| Throttling | Có backoff/quota logic, không cố tình spam cloud API |
-| Runtime timeouts | Caller fail bounded nếu network/endpoint lỗi |
-| Cloud audit | STS/RAM operation evidence và OpenAPI diagnostics |
-| Billing | Không phát sinh ECS mới từ read-only test |
+| Auth / identity | Expected RAM role/STS principal; expired token refresh |
+| Region / endpoint | OpenAPI endpoint resolves to intended Region |
+| VPC networking | Private endpoint reachable if supported by product |
+| Read-only scope | `DescribeInstances` succeeds; write calls return `DENIED` |
+| Response schema | `RequestId`, instance page structure, optional null handling |
+| Pagination | Multi-page traversal if lab has enough instances (do not launch VMs solely to force extra pages) |
+| Throttling | Backoff/quota behavior verified safely without intentionally flooding cloud APIs |
+| Runtime timeouts | Fails bounded on unreachable network/endpoint |
+| Cloud audit | STS/RAM trails and OpenAPI Diagnostics |
+| Billing | Zero new ECS charges from read-only tests |
 
-### 12.5. Destructive tests có vòng đời riêng
+### 12.5. Destructive Tests Have Their Own Lifecycle
 
-Khi cần test `RunInstances`, `DeleteInstance`, `PutObject` hay thay đổi Security Group:
+When testing `RunInstances`, `DeleteInstance`, `PutObject`, or Security Group edits is genuinely needed:
 
-1. **Có phê duyệt** chi phí và quyền destructive sandbox.
-2. Chỉ hoạt động trong account/Region/resource group lab có tag `owner=cloud-adapter-lab`.
-3. Tạo tên/ID duy nhất có TTL và metadata để cleanup.
-4. Ước lượng chi phí trước khi create, hạn mức số lượng tối đa.
-5. Có idempotency/clientToken nếu OpenAPI hỗ trợ và cần operation ledger.
-6. Dùng `try/finally` **cộng** cleanup job độc lập để xử lý runner crash.
-7. Cleanup bằng **resource ID đã tạo**, không quét/xóa theo prefix chung.
-8. Kiểm tra trạng thái xóa bất đồng bộ, billing/resources còn tồn tại.
-9. Nếu cleanup fail, tạo incident/artifact report và **không tiếp tục tạo thêm**.
-10. Không chạy test destructive chỉ để “xác minh SDK update có compile”.
+1. **Secure explicit approval** for budget and destructive sandbox privileges.
+2. Run strictly in a tagged sandbox account/Region/resource group (`owner=cloud-adapter-lab`).
+3. Assign unique names/IDs with TTLs and cleanup metadata.
+4. Estimate costs before creating and enforce hard quantity caps.
+5. Supply `ClientToken` / idempotency if supported and track via an operation ledger.
+6. Combine `try/finally` cleanup **with** an out-of-band sweeper job in case runners crash.
+7. Clean up by **explicit recorded resource ID**, never wildcard name prefixes.
+8. Verify asynchronous deletion completion and confirm zero lingering billable assets.
+9. If cleanup fails, raise an incident/report and **halt further test creations**.
+10. Never run destructive cloud tests merely to check whether an SDK upgrade compiles.
 
-Live tests không bắt buộc phải tạo tài nguyên nếu user chưa cho phép. Bài học tập trung **read-only ECS**, destructive tests chỉ là thiết kế quy trình an toàn.
+Live tests do not have to create resources when authorization hasn't been granted. This lesson focuses on **read-only ECS**, treating destructive tests strictly as safe workflow design.
 
-### 12.6. Có thể dùng Testcontainers ở đâu?
+### 12.6. Where Does Testcontainers Fit?
 
-**Testcontainers** rất hữu ích để chạy **RDS-compatible MySQL/PostgreSQL, Redis-compatible cache, local queue stub hoặc application dependency** trong container:
+**Testcontainers** excels at running **RDS-compatible MySQL/PostgreSQL, Redis-compatible caches, local queue stubs, or downstream services** in containers:
 
-- Test event outbox, DB unique keys và adapter persistence.
-- Test transactional boundaries/coroutines/retries theo database thực.
-- Test service dependency behavior trên môi trường gần production.
+- Test transactional outboxes, DB unique constraints, and adapter persistence.
+- Test transaction boundaries, concurrency, and retry state against a real DB engine.
+- Reproduce realistic infrastructure behavior locally.
 
-Nhưng **Testcontainers không tự cung cấp Alibaba ECS OpenAPI giả hoàn chỉnh**. Không dùng một container local để tuyên bố đã verify IAM, signature, Region, billing và control-plane eventual consistency của ECS. Đối với Alibaba OpenAPI, cần **WireMock + live lab tests**.
+However, **Testcontainers cannot faithfully emulate the Alibaba ECS OpenAPI**. Never claim a local container validates ECS IAM policies, request signing, regional routing, billing, or control-plane eventual consistency. Combine **WireMock + controlled live lab tests** for Alibaba OpenAPIs.
 
-## 13. Thiết kế adapter cho nhiều Alibaba Cloud products
+## 13. Designing Adapters Across Multiple Alibaba Cloud Products
 
-### 13.1. Không ép mọi SDK vào một interface chung quá rộng
+### 13.1. Never Force Every SDK Behind One Bloated Interface
 
-Một dự án có ECS, OSS, VPC và SLS có thể có nhiều ports:
+Applications spanning ECS, OSS, VPC, and SLS should expose focused ports:
 
 ~~~mermaid
 flowchart TB
@@ -1420,9 +1420,9 @@ flowchart TB
     L --> SLS["SLS Adapter"]
 ~~~
 
-Không tạo `CloudServiceAdapter` với 200 methods đại diện mọi Alibaba products và để domain cast Object/Map. Nếu các operations có semantics khác nhau (object PUT, ECS mutation, message publish), cần **port contract và error/pagination/idempotency riêng**.
+Never build a 200-method `CloudServiceAdapter` dumping every product behind generic `Object`/`Map` signatures. Operations with distinct semantics (object PUT, ECS mutation, log queries) deserve **dedicated port contracts and error/pagination/idempotency models**.
 
-### 13.2. Ví dụ ObjectStore port
+### 13.2. Example `ObjectStore` Port
 
 ~~~java
 public interface ObjectStore {
@@ -1432,23 +1432,23 @@ public interface ObjectStore {
 }
 ~~~
 
-**Đây chỉ là interface minh họa**, cần policy cho streaming files lớn, memory caps, conditional writes, ETag, encryption, multipart uploads, content checksums và versioning. Không cho user tùy ý truyền bucket/key ngoài allowlist, tránh path traversal và cross-tenant data access.
+**Illustrative interface only**; real implementations must address large-file streaming, memory bounds, conditional writes, ETags, encryption, multipart uploads, checksums, and versioning. Never allow users to pass arbitrary buckets/keys outside an allowlist (path traversal and cross-tenant exposure risk).
 
-### 13.3. OSS V1/V2 và khác biệt version
+### 13.3. OSS V1/V2 Differences Across Versions
 
-OSS SDK phát hành/đặt package và signing khác nhau theo V1/V2. Khi upgrade:
+OSS SDKs differ in coordinates, packages, and signing behavior between V1 and V2. When upgrading:
 
-- Xác nhận **bucket Region, endpoint/VPC domain**, TLS và client initialization API.
-- So **Signature V1/V4** và credentials provider support theo OSS SDK.
-- Test object metadata, content length, checksum, Content-Type, versionId/ETag và pagination của ListObjects.
-- Test retry PUT/MultipartUpload với **request idempotency** và cleanup incomplete multipart uploads.
-- Không tự suy OSS SDK V2 dùng cùng dependencies hoặc `DescribeInstancesRequest` từ ECS SDK V2.
+- Confirm **bucket Region, public/VPC domain endpoints**, TLS, and client builder APIs.
+- Compare **Signature V1/V4** and credential provider support in the target OSS SDK.
+- Test object metadata, `Content-Length`, checksums, `Content-Type`, `versionId`/ETags, and `ListObjects` pagination.
+- Test PUT/MultipartUpload retries with **request idempotency** and incomplete multipart cleanup.
+- Never assume OSS SDK V2 shares ECS SDK V2 dependencies or request classes like `DescribeInstancesRequest`.
 
-**Cách ly OSS adapter** cho phép upgrade OSS SDK mà không buộc core/application đổi object storage API contract.
+**Isolating the OSS adapter** allows upgrading the OSS SDK without rewriting core object-storage contracts.
 
-### 13.4. ECS/VPC adapter có liên quan resource ownership
+### 13.4. Coordinating Ownership Across ECS/VPC Adapters
 
-Một workflow có thể:
+A provisioning workflow might span:
 
 ~~~text
 Create vSwitch (VPC API) →
@@ -1459,39 +1459,39 @@ Register app/load balancer →
 Cleanup on error
 ~~~
 
-Không có ACID transaction chung giữa các OpenAPI khác sản phẩm. Dùng **operation state machine/saga**, idempotency tokens, durable operation journal, compensating actions và cleanup guard. Test application workflow bằng fake ports trước khi cho phép cloud destructive tests.
+No ACID transaction spans multiple OpenAPI products. Use an **operation state machine / saga**, idempotency tokens, durable journals, compensating actions, and cleanup guards. Test workflow orchestration using fake ports before running cloud sandboxes.
 
-### 13.5. Consistency và pagination là semantics của product
+### 13.5. Consistency and Pagination Semantics Vary by Product
 
-| Product/API | Các rủi ro test cần phủ |
+| Product / API | Key testing risks to cover |
 | --- | --- |
-| ECS DescribeInstances | Region, NextToken/MaxResults, eventual consistency, nullable fields |
-| ECS RunInstances | ClientToken nếu supported, quota/stock, async instance state, cleanup |
-| VPC DescribeVpcs | Resource authorization, cross-region visibility, page model |
-| OSS ListObjects | Prefix, delimiter, continuation token, eventual changes during listing |
-| OSS PutObject | Object overwrites/versioning, checksum, SSE/KMS, multipart/incomplete uploads |
-| SLS Query Logs | Query syntax/window, pagination/limits, time zone, retention |
-| RocketMQ SendMessage | Message ID/producer retry, ordered group semantics, duplicates |
+| ECS `DescribeInstances` | Region, `NextToken`/`MaxResults`, eventual consistency, nullable fields |
+| ECS `RunInstances` | `ClientToken` if supported, quotas/stock, async state, cleanup |
+| VPC `DescribeVpcs` | Resource authorization, cross-region visibility, paging model |
+| OSS `ListObjects` | Prefix, delimiter, continuation token, concurrent mutations |
+| OSS `PutObject` | Overwrites/versioning, checksums, SSE/KMS, incomplete multiparts |
+| SLS `QueryLogs` | Query syntax/window, pagination/limits, timezones, retention |
+| RocketMQ `SendMessage` | Message IDs, producer retries, ordered-group semantics, duplicates |
 | ACK management API | Cluster Region/context, async node/pod lifecycle, auth |
 
-**Một reusable adapter test harness** có thể chia sẻ error-category assertions, trace metadata và timeout bounds, nhưng **contract fixtures phải theo từng OpenAPI product**.
+**A shared adapter test harness** can standardize error-category assertions, trace checks, and timeout bounds, while **contract fixtures must remain specific to each OpenAPI product**.
 
-### 13.6. Contract versioning ở domain boundary
+### 13.6. Contract Versioning at the Domain Boundary
 
-Nếu domain API `CloudVm` muốn thêm field `zone`:
+To expose a new `zone` field on `CloudVm`:
 
-1. Tạo test cho behavior khi old ECS SDK response thiếu field.
-2. Kiểm tra JSON REST schema/backward compatibility với consumer.
-3. Tách optional field thành nullable/explicit Unknown value, không NPE.
-4. Nâng product SDK nếu thực sự cần field mới.
-5. Chạy adapter contract và staging read-only tests.
-6. Chỉ sau đó expose field ở API v2 hoặc backward-compatible response.
+1. Add tests covering older ECS SDK payloads missing the field.
+2. Check REST JSON backward compatibility with consumers.
+3. Model optional fields cleanly with nullable/explicit `Unknown` handling—zero NPEs.
+4. Upgrade the product SDK only if the field requires a newer model.
+5. Re-run adapter contract tests and staging read-only smoke tests.
+6. Only then expose `zone` on API v2 or backward-compatible DTOs.
 
-Không sử dụng SDK generated model trực tiếp làm public JSON DTO: khi SDK thêm field, có thể vô tình lộ IP, user metadata hoặc billing data không nên công bố.
+Never serialize generated SDK models straight out of public REST controllers: an SDK upgrade adding fields could silently expose internal IPs, user metadata, or billing details.
 
-## 14. CI/CD pipeline: kiểm dependency trước khi deploy
+## 14. CI/CD Pipeline: Verifying Dependencies Before Deployment
 
-### 14.1. Các gates cần nối theo thứ tự
+### 14.1. Ordered CI/CD Gates
 
 ~~~mermaid
 flowchart LR
@@ -1506,9 +1506,9 @@ flowchart LR
     CANARY --> MON["ARMS/CloudMonitor SLO"]
 ~~~
 
-**Không phải mọi PR đều cần live staging call**. Đặt live smoke ở pipeline trusted branch, nightly hoặc release gate với identity/quota rõ, không cấp token cho pull request từ fork/chưa được review.
+**Not every PR needs live cloud calls.** Keep live smoke checks gated behind trusted branches, nightly jobs, or release pipelines with tightly scoped identities and quotas—never expose cloud tokens to unreviewed fork PRs.
 
-### 14.2. Cấu hình Maven test modules
+### 14.2. Configuring Maven Test Plugins
 
 ~~~xml
 <build>
@@ -1535,11 +1535,11 @@ flowchart LR
 </build>
 ~~~
 
-Các plugin versions ở đây là **ví dụ pin**; kiểm tra Maven Central/parent trước triển khai. Với cấu hình trên, Failsafe có thể chạy `*IT` khi gọi `mvn verify`; **tag/guard** vẫn cần bảo vệ cloud calls. Có thể tạo profile chỉ enable Failsafe live tests; không để PR pipeline tự chạy tất cả integration tests với production credentials.
+Plugin versions shown are **illustrative pins**; check Maven Central and your parent POM first. Failsafe picks up `*IT` classes on `mvn verify`, so still enforce **tags/environment guards** or dedicated profiles to ensure PR pipelines never hit cloud endpoints with live credentials.
 
-### 14.3. Generate CycloneDX SBOM
+### 14.3. Generating a CycloneDX SBOM
 
-**SBOM (Software Bill of Materials)** là danh sách các direct/transitive components và versions của artifact, không phải Maven BOM quản lý versions.
+**SBOM (Software Bill of Materials)** inventories all direct and transitive components bundled into an artifact—distinct from a Maven BOM managing build versions.
 
 ~~~xml
 <plugin>
@@ -1555,31 +1555,31 @@ Các plugin versions ở đây là **ví dụ pin**; kiểm tra Maven Central/pa
 </plugin>
 ~~~
 
-**Version 2.9.3 được dùng làm ví dụ**, kiểm tra chính sách plugin và schema trước release. CycloneDX Maven plugin tạo danh sách direct/transitive dependencies toàn reactor, có XML/JSON output theo config. Lưu SBOM cùng artifact digest và deploy metadata; không thay thế static analysis, container scanning hoặc runtime tests.
+**Version `2.9.3` is illustrative**; verify approved plugin policies and schemas before release. The CycloneDX Maven plugin emits aggregate direct/transitive dependency manifests in XML/JSON. Store SBOMs alongside artifact digests and deployment records without substituting them for static analysis, image scanning, or runtime testing.
 
-### 14.4. Vulnerability scanning và false positives
+### 14.4. Vulnerability Scanning and False Positives
 
-Một vulnerability scanner có thể đánh dấu `tea-openapi`, Apache HttpClient, Jackson hoặc Log4j vì CVE; không nên:
+When a scanner flags a CVE in `tea-openapi`, Apache HttpClient, Jackson, or Log4j, never:
 
-- Bỏ qua scanner vì “chỉ là transitive dependency”.
-- Tự force phiên bản mới nhất mà không chạy compatibility tests.
-- Chỉ sửa POM nhưng container image vẫn dùng JAR cũ.
-- Xóa thông tin CVE khỏi SBOM hoặc báo cáo.
+- Dismiss it merely as "only a transitive dependency."
+- Blindly force the newest version without running compatibility suites.
+- Update the POM while an old JAR remains cached in container layers.
+- Strip CVEs from SBOMs or reports.
 
-Quy trình:
+Workflow:
 
-1. Xác minh artifact **thực sự được resolve/shipped** và vulnerability có ảnh hưởng pathway của ứng dụng.
-2. Tìm bản fix tối thiểu tương thích (product SDK/BOM/runtime).
-3. Chạy tests toàn stack; ghi VEX/waiver theo security policy nếu false positive/not exploitable.
-4. Đặt expiry và owner cho waiver.
-5. Rebuild/redeploy và kiểm **runtime classpath**/SBOM mới.
+1. Confirm the flagged artifact is **actually resolved/shipped** and whether the vulnerable code path is reachable.
+2. Locate the minimal compatible fix (product SDK, BOM, or runtime patch).
+3. Run the full test stack; document approved VEX/waivers with security review if unreachable/non-exploitable.
+4. Attach an owner and expiration date to every waiver.
+5. Rebuild, redeploy, and verify the **runtime classpath** and regenerated SBOM.
 
-**SBOM không tự bảo đảm không có CVE**. Một dependency chứa CVE nhưng không được sử dụng có thể cần đánh giá reachability; ngược lại cloud SDK không bị CVE vẫn có thể cấu hình endpoint/credentials sai.
+**An SBOM alone does not prevent vulnerabilities or misconfigurations**; conversely, a CVE-free cloud SDK can still be misconfigured with unsafe endpoints or credentials.
 
-### 14.5. CI pipeline pseudo-YAML
+### 14.5. CI Pipeline Pseudo-YAML
 
 ~~~yaml
-# Khung minh họa CI engine bất kỳ, không phải cú pháp đã chạy thực tế.
+# Generic CI pipeline illustration, not executable workflow syntax.
 stages:
   - resolve-and-validate
   - unit-tests
@@ -1600,51 +1600,51 @@ policies:
     rollback_plan: required
 ~~~
 
-**Không dùng đoạn này nguyên trạng như workflow cho GitHub Actions/GitLab/Jenkins**; mỗi CI có schema riêng. Điểm bắt buộc là **identity gating, version reproducibility, test separation và traceability**.
+**Do not copy verbatim into GitHub Actions, GitLab CI, or Jenkins**; adapt to your CI engine's schema while enforcing **identity gating, version reproducibility, test separation, and traceability**.
 
-### 14.6. Artifact provenance và rollback
+### 14.6. Artifact Provenance and Rollback
 
-Trước khi phát hành:
+Before releasing:
 
-- Lưu commit SHA, JDK version, Maven/Gradle version, SDK coordinates, resolved dependency tree/SBOM.
-- Pin container image bằng **digest**, không chỉ tag mutable `latest`.
-- Lưu test report cho adapter contract và staging smoke.
-- Cập nhật deployment changelog khi đổi endpoint/credential/timeout.
-- Có canary 1–5% tùy traffic và SLO; theo dõi SDK error codes, latency, RequestId rate.
-- Rollback **application artifact** không tự khôi phục cloud infrastructure đã thay đổi; kiểm resource states sau rollback.
+- Record commit SHA, JDK version, Maven/Gradle version, SDK coordinates, resolved dependency tree, and SBOM.
+- Pin container images by **immutable digest**, never mutable `latest` tags.
+- Archive adapter contract and staging smoke reports.
+- Log deployment changes touching endpoints, credentials, or timeouts.
+- Roll out via 1–5% canary monitoring SDK error codes, latency, and `RequestId` trends.
+- Remember that **rolling back an application JAR never rolls back cloud mutations**; inspect resource state after rollback.
 
-## 15. Nâng phiên bản có kỷ luật và kiểm thử compatibility
+## 15. Disciplined Version Upgrades and Compatibility Testing
 
-### 15.1. Một dependency update PR phải trả lời gì?
+### 15.1. Questions Every Dependency-Update PR Must Answer
 
-| Câu hỏi review | Bằng chứng |
+| Review question | Evidence |
 | --- | --- |
-| Đang nâng artifact nào và vì sao? | CVE/fix/feature/compatibility note |
-| Before → after là bao nhiêu? | POM/Gradle diff và release notes |
-| Tea/Credentials/HTTP runtime đổi gì? | Before/after dependency tree |
-| Có model/API signature thay đổi? | Compile, binary/API diff, contract tests |
-| Retry/timeout/auth defaults đổi không? | Config diff + fault-injection tests |
-| IAM/Region/endpoint thay đổi không? | Staging read-only smoke |
-| Dependency convergence còn pass? | Maven Enforcer/Gradle lock evidence |
-| SBOM/CVE scan pass? | Artifact SBOM + security report |
-| Canary và rollback? | SLO thresholds, owner, rollback command |
+| Which artifact is changing and why? | CVE / bugfix / feature / compatibility note |
+| Before → after versions? | POM/Gradle diff and release notes |
+| What changed in Tea/Credentials/HTTP runtimes? | Before/after resolved dependency trees |
+| Any model or API signature changes? | Compilation, binary/API diff, contract tests |
+| Any changes to retry/timeout/auth defaults? | Config diff + fault-injection tests |
+| Any IAM/Region/endpoint impacts? | Staging read-only smoke test |
+| Does dependency convergence still pass? | Maven Enforcer / Gradle lock evidence |
+| Does SBOM/CVE scan pass? | Artifact SBOM + security report |
+| Canary and rollback plan? | SLO thresholds, owner, rollback command |
 
-### 15.2. Migration Classic V1 → V2
+### 15.2. Migrating Classic V1 → V2 Safely
 
-Không thay một callsite đang chạy production bằng one-shot refactor. Cách ít rủi ro:
+Never replace live production calls in a single massive rewrite. Lower-risk steps:
 
-1. Tạo domain port trước, để **V1 adapter** implement cùng port.
-2. Thêm **V2 adapter** song song trong infrastructure module, nhưng **không expose cả hai implementation ngẫu nhiên** tới Spring DI.
-3. Chạy cùng bộ **contract tests** (chung semantic expectations) cho V1 và V2.
-4. Với read-only API, có thể shadow compare results dưới rate limit nếu dữ liệu không nhạy cảm và chi phí cho phép.
-5. Chọn V2 adapter theo configuration flag ở staging, rồi canary.
-6. Theo dõi exceptions, pagination, statuses, RequestId/latency.
-7. Gỡ V1 SDK sau khi confidence đủ; giảm classpath/conflict surface.
-8. Nếu response schema khác, sửa mapper ở adapter, **không sửa domain port chỉ vì SDK API đổi**.
+1. Extract the domain port first, keeping the **V1 adapter** behind it.
+2. Add the **V2 adapter** alongside it in the infrastructure module without accidentally injecting both beans into Spring DI.
+3. Run the identical **contract test suite** (same semantic expectations) against both V1 and V2.
+4. For non-sensitive read-only APIs, optionally shadow-compare outputs within rate limits and budget.
+5. Flip the V2 adapter on via configuration in staging, then canary.
+6. Monitor exceptions, pagination, statuses, `RequestId`s, and latency.
+7. Remove V1 SDK dependencies once confidence stabilizes, shrinking classpath conflict surface.
+8. If response schemas differ, adapt inside the V2 mapper—**never mutate the domain port merely for SDK churn**.
 
-### 15.3. Avoid major-bang migration
+### 15.3. Avoid Big-Bang Migrations
 
-Không kết hợp trong một PR:
+Never bundle all of these into one PR:
 
 ~~~text
 JDK 17 → 21
@@ -1656,49 +1656,49 @@ Public endpoint → VPC endpoint
 Timeout/retry policy changes
 ~~~
 
-Nếu tất cả cùng đổi, một lỗi `403` có thể do credential/RAM, endpoint Region, SDK signing hoặc application code; rất khó khoanh vùng. Chia PR và canary ở mỗi lớp, có rollback.
+If everything changes at once, a `403` might come from credentials/RAM, endpoint Region, SDK signing, or application code—making isolation painful. Split into small PRs and canary each layer with a clean rollback path.
 
-### 15.4. Vì sao upgrade dependency phải kèm tests thực thi?
+### 15.4. Why Upgrades Require Executable Runtime Tests
 
-`mvn compile` chủ yếu chứng minh source của mình tương thích với **compile-time classpath**. Nó không bảo đảm:
+`mvn compile` mainly proves your source matches the **compile-time classpath**. It never proves:
 
-- Fat JAR/shaded JAR runtime classpath giống compile.
-- Tea/Credentials method thực sự tồn tại khi call.
-- SDK serialization đúng với OpenAPI server.
-- Credentials chain hoạt động trên ACK/ECS chứ không chỉ máy dev.
-- Connection pool, TLS cert, proxy và region endpoint reachability.
-- Async/multithread client lifecycle/close behavior.
+- The packaged fat/shaded JAR runtime classpath matches compile time.
+- Tea/Credentials methods exist identically at runtime.
+- SDK serialization matches the OpenAPI server.
+- The credential chain works on ACK/ECS rather than just a laptop.
+- Connection pools, TLS certificates, proxies, and regional endpoints connect properly.
+- Async/multithreaded client lifecycle and shutdown behave safely.
 
-Đó là lý do cần tối thiểu **unit + adapter contract + live read-only smoke** trong release gate, với mức độ phụ thuộc cloud được kiểm soát.
+That is why release gates require at least **unit + adapter contract + live read-only smoke tests** with controlled cloud exposure.
 
-## 16. Troubleshooting dependency và adapter trên Alibaba Cloud
+## 16. Troubleshooting Dependencies and Adapters on Alibaba Cloud
 
-### 16.1. Bảng triệu chứng
+### 16.1. Symptom Matrix
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra đầu tiên | Khắc phục |
+| Symptom | Common cause | First check | Fix |
 | --- | --- | --- | --- |
-| `ClassNotFoundException` | Thiếu Tea/Credentials class, wrong scope, shading | `dependency:tree`, packaged JAR | Restore compatible dependency |
-| `NoSuchMethodError` | Runtime jar cũ hơn compile-time API | `dependency:tree -Dverbose`, runtime classpath | Align compatible Tea/Credentials, rebuild |
-| `NoSuchFieldError` | Model fields/signature khác version | Generated model, shaded jars | Pin and test product SDK |
-| `UnsupportedClassVersionError` | JDK runtime thấp hơn bytecode | `java -version` vs Maven toolchain | Match runtime JDK |
-| `Could not find artifact` | Sai coordinates/version/repository | SDK Center/Maven Central | Pin available version, check mirror |
+| `ClassNotFoundException` | Missing Tea/Credentials class, wrong scope, shading | `dependency:tree`, packaged JAR | Restore compatible dependency |
+| `NoSuchMethodError` | Older runtime JAR than compile-time API | `dependency:tree -Dverbose`, runtime classpath | Align compatible Tea/Credentials, rebuild |
+| `NoSuchFieldError` | Model fields/signature version mismatch | Generated model, shaded JARs | Pin and test product SDK |
+| `UnsupportedClassVersionError` | Runtime JDK older than class bytecode | `java -version` vs. Maven toolchain | Align runtime JDK |
+| `Could not find artifact` | Wrong coordinates/version/repo | SDK Center / Maven Central | Pin valid version, check mirrors |
 | `unable to get credentials` | Missing env/role/OIDC/profile, IMDS unreachable | Credential chain, caller identity | Fix role/provider; no root AK |
-| HTTP 403 | RAM missing action, wrong account, policy condition | RequestId + OpenAPI Diagnostics | Least-privilege policy correction |
-| HTTP 400 missing RegionId | Request mapping invalid | Request fixture/validation | Map required field |
-| `SignatureDoesNotMatch` | Wrong AK/STS, signing clock/endpoint, proxy | Timestamp/NTP, Region, credential provider | Fix signing inputs/clock, don't disable TLS |
-| `TeaUnretryableException` | Network timeouts/DNS after attempts | VPC/SG/DNS/proxy/client timeout | Diagnose transport and bound retries |
-| `TeaException` | OpenAPI business error | code/RequestId/product docs | Classify, no blanket retry |
-| `Throttling` | Too many API calls, quota | QPS per app, retry ratio | Backoff/jitter, concurrency rate cap |
-| Body missing instances | Empty page or SDK schema mismatch | Raw fixture/SDK version | Null-safe mapping/schema review |
-| Pages repeat forever | Incorrect NextToken handling | Page sequence/captured request | Detect repeated token, maxPages |
-| A test unexpectedly creates ECS | Test called mutation API | IAM, test tag/profile, audit logs | Revoke write role, stop tests, cleanup |
-| Test works locally, fails ACK | Different credentials/VPC/DNS/JDK | Runtime classpath/IMDS/OIDC/endpoint | Compare image/env |
-| Unit test needs AK | Application constructed SDK directly | Module imports/dependency direction | Extract port and inject fake |
-| SDK upgrade passes compile but prod fails | Missing contract/runtime tests | Before/deployed SBOM | Rollback, add runtime contract coverage |
+| HTTP 403 | Missing RAM action, wrong account, policy condition | `RequestId` + OpenAPI Diagnostics | Fix least-privilege policy |
+| HTTP 400 missing `RegionId` | Bad request mapping | Request fixture/validation | Map required fields |
+| `SignatureDoesNotMatch` | Bad AK/STS, clock skew, wrong endpoint/proxy | Timestamp/NTP, Region, credential provider | Fix signing/clock; keep TLS on |
+| `TeaUnretryableException` | Network timeout/DNS after attempts | VPC/SG/DNS/proxy/client timeouts | Fix transport and bound retries |
+| `TeaException` | OpenAPI business error | `code`/`RequestId`/product docs | Classify; never blindly retry |
+| `Throttling` | Excessive QPS or quota exhaustion | QPS per app, retry ratio | Backoff/jitter, cap concurrency |
+| Missing `Instances` in body | Empty page or SDK schema mismatch | Raw fixture / SDK version | Null-safe mapping / schema check |
+| Pages loop forever | Broken `NextToken` handling | Page trace / captured requests | Guard repeated tokens + `maxPages` |
+| Test unexpectedly launches ECS | Test invoked write API | IAM, test tags/profiles, audit logs | Revoke write role, halt tests, clean up |
+| Passes locally, fails on ACK | Different credentials/VPC/DNS/JDK | Runtime classpath/IMDS/OIDC/endpoint | Compare container image and env |
+| Unit tests require an AK | App constructs SDK directly | Module imports / dependency graph | Extract port and inject fake |
+| SDK upgrade compiles yet fails in prod | Missing contract/runtime tests | Before/deployed SBOM | Roll back, add runtime contracts |
 
-### 16.2. Phân tích `NoSuchMethodError`
+### 16.2. Analyzing `NoSuchMethodError`
 
-Ví dụ:
+Example:
 
 ~~~text
 java.lang.NoSuchMethodError:
@@ -1706,54 +1706,54 @@ java.lang.NoSuchMethodError:
   at com.aliyun.teaopenapi.Client...
 ~~~
 
-Điều tra:
+Investigation steps:
 
-1. Ghi SDK artifacts + versions đang chạy, commit SHA, JDK và container digest.
-2. Tìm class/method từ stack trace.
-3. Kiểm tra `dependency:tree` / `dependencyInsight` cho `credentials-java`, `tea-openapi`, `tea`.
-4. Kiểm tra fat JAR/shaded JAR, `BOOT-INF/lib` khác compile classpath.
-5. So dependency graph trước/sau PR.
-6. Chọn compatible versions, pin qua dependencyManagement/constraints.
-7. Chạy adapter contract test gọi SDK thật từ packaged artifact, không chỉ mock interface.
-8. Canary; nếu còn lỗi, rollback artifact và đối soát cloud resources.
+1. Record deployed SDK artifacts/versions, commit SHA, JDK, and container digest.
+2. Locate the exact missing class/method in the stack trace.
+3. Inspect `dependency:tree` / `dependencyInsight` for `credentials-java`, `tea-openapi`, and `tea`.
+4. Check `BOOT-INF/lib` inside the fat/shaded JAR against the compile classpath.
+5. Diff dependency graphs before and after the PR.
+6. Align compatible versions via `dependencyManagement`/constraints.
+7. Run an adapter contract test invoking the real SDK from the packaged artifact, not just interface mocks.
+8. Canary safely; on failure, roll back the artifact and reconcile any cloud mutations.
 
-Không dùng `mvn -U` như phương thuốc duy nhất: nó cập nhật metadata/cache nhưng **không tự đảm bảo một version có method đã thiếu**.
+Never rely on `mvn -U` alone—it refreshes metadata/cache without fixing version incompatibilities.
 
-### 16.3. Credential chain precedence khiến test dùng nhầm account
+### 16.3. Credential Chain Precedence Hitting the Wrong Account
 
-CI job có `ALIBABA_CLOUD_ACCESS_KEY_ID` của shared account và OIDC role lab:
+Suppose a CI runner holds `ALIBABA_CLOUD_ACCESS_KEY_ID` for a shared account alongside an OIDC lab role:
 
-- Default chain có thể chọn static AK env **trước OIDC**.
-- Test read-only truy cập account **khác** với lab dự kiến.
-- Build xanh nhưng account segregation thất bại.
+- The default chain may pick the static AK env var **ahead of OIDC**.
+- Read-only tests silently query the **wrong account**.
+- The build turns green while account isolation is violated.
 
-Giải pháp:
+Fixes:
 
-1. Không inject static AK vào runner dùng OIDC.
-2. Với live test, xác minh actual identity/account qua approved STS/GetCallerIdentity path.
-3. Fail closed nếu không trùng allowlist.
-4. Dùng dedicated principal và tags/quota.
+1. Keep static AK environment variables out of OIDC runners.
+2. Assert expected account identity via STS `GetCallerIdentity` in live tests.
+3. Fail closed on allowlist mismatches.
+4. Isolate dedicated principals, tags, and quotas.
 
-### 16.4. Connect timeout khác permission error
+### 16.4. Connect Timeouts Differ From Permission Errors
 
-Nếu `TeaUnretryableException: timeout`:
+On **`TeaUnretryableException: timeout`**:
 
-1. Resolve endpoint DNS từ chính ECS/ACK Pod.
-2. Kiểm HTTPS TCP 443 tới product endpoint theo policy.
-3. Kiểm VPC route, DNS, Security Group/NACL, proxy/noProxy và CA trust store.
-4. Kiểm Region và endpoint public/VPC trước khi tăng timeout.
-5. Không chuyển sang HTTP hoặc `ignoreSSL=true` cho production.
+1. Verify DNS resolution for the endpoint inside the ECS instance or ACK Pod.
+2. Verify HTTPS TCP 443 connectivity to the product endpoint per network policy.
+3. Check VPC routes, DNS, Security Groups/NACLs, proxy/`noProxy`, and CA trust stores.
+4. Verify Region and public/VPC endpoint selection before raising timeouts.
+5. Never switch to plain HTTP or `ignoreSSL=true` in production.
 
-Nếu HTTP **403**:
+On **HTTP `403`**:
 
-1. Network/credentials có khả năng đã tới server.
-2. Kiểm code/RequestId trong TeaException.
-3. Kiểm RAM action, resource scope, policy condition, token expiry.
-4. Dùng OpenAPI Diagnostics, không thử tạo resource mới để “xem role có quyền không”.
+1. Network connectivity and basic request delivery likely reached the server.
+2. Inspect `code` and `RequestId` on `TeaException`.
+3. Check RAM actions, resource scopes, policy conditions, and token expiration.
+4. Use OpenAPI Diagnostics rather than testing resource creation just to "see if the role works."
 
-### 16.5. Throttling và retry storms
+### 16.5. Throttling and Retry Storms
 
-Giả định adapter poll DescribeInstances 5 requests/giây trên mỗi Pod, HPA 10→100:
+Suppose an adapter polls `DescribeInstances` at 5 req/s per Pod, and HPA scales from 10 to 100 Pods:
 
 ~~~text
 Before: 10 pods × 5 req/s  = 50 OpenAPI req/s
@@ -1761,39 +1761,39 @@ After: 100 pods × 5 req/s = 500 OpenAPI req/s
 SDK autoretry could increase actual physical attempts further
 ~~~
 
-Đây là **upper-bound arithmetic minh họa**, không phải quota ECS của Alibaba Cloud. Hành động:
+These are **illustrative upper-bound calculations**, not official Alibaba Cloud ECS quotas. Remediations:
 
-- Dùng scheduled **central inventory collector** hoặc cache có TTL thay vì mọi request tự poll OpenAPI.
-- Global/per-account rate limit, bounded concurrency.
-- Retry exponential backoff có jitter, tuân product throttling guidance.
-- Đo retry ratio, success throughput, RequestId và cost.
-- Không tăng maxAttempts khi thấy 429 mà chưa biết quota.
+- Replace per-Pod polling with a scheduled **central inventory collector** and TTL cache.
+- Enforce global/per-account rate limits and bounded concurrency.
+- Use exponential backoff with jitter per product throttling docs.
+- Measure retry ratios, throughput, `RequestId`s, and costs.
+- Never bump `maxAttempts` on 429 without checking quotas first.
 
-### 16.6. Production incident runbook theo 12 bước
+### 16.6. 12-Step Production Incident Runbook
 
-1. **Mở incident:** time UTC, app/JDK/image digest, product, Region và account redacted.
-2. **Xác định tác động:** chỉ read-only ECS lỗi hay có workflow tạo/xóa bị dở dang?
-3. **Bảo vệ tài nguyên:** tạm dừng destructive automation, giữ operation journal.
-4. **Phân loại lỗi:** classload, Tea network, business 403/400, throttling, mapping.
-5. **Kiểm dependency runtime:** SDK, Tea/Credentials, HTTP transport, packaged JAR.
-6. **Kiểm identity/endpoint:** RAM/STS, Region, VPC/public endpoint, TLS, DNS.
-7. **Kiểm OpenAPI status/quota:** RequestId, Diagnostics, throttling.
-8. **Kiểm attempts:** SDK autoretry vs app retry, HPA scale, burst QPS.
-9. **Mitigate:** rollback version, tắt unsafe retries, sửa credentials/network hoặc giảm polling.
-10. **Canary:** contract PASS, read-only live smoke PASS, không mutation ngoài dự kiến.
-11. **Reconcile:** tài nguyên đã tạo/đổi trước incident, cleanup theo owner.
-12. **Postmortem:** test fixture, dependency lock, CVE policy, runbook/budget guard.
+1. **Open incident:** UTC timestamp, app/JDK/image digest, product, Region, and redacted account ID.
+2. **Assess impact:** are only read-only ECS calls failing, or were create/delete workflows interrupted mid-flight?
+3. **Protect resources:** pause destructive automation and preserve the operation journal.
+4. **Classify fault:** classloading, Tea network failure, 403/400 business error, throttling, or mapping bug.
+5. **Check runtime dependencies:** SDK, Tea/Credentials versions, HTTP transport, packaged JAR contents.
+6. **Check identity/endpoint:** RAM/STS, Region, VPC/public endpoint, TLS, and DNS.
+7. **Check OpenAPI status/quotas:** `RequestId`, OpenAPI Diagnostics, throttling counters.
+8. **Check attempt amplification:** SDK `autoretry` vs. app retries, HPA scale, burst QPS.
+9. **Mitigate:** roll back artifact, disable unsafe retries, fix credentials/network, or throttle polling.
+10. **Canary:** pass contracts and read-only smoke checks with zero unexpected mutations.
+11. **Reconcile:** verify resources touched before the incident and clean up via owner approvals.
+12. **Postmortem:** add missing test fixtures, lock dependencies, update CVE policies, runbooks, and budget guards.
 
-### 16.7. Rollback ứng dụng không luôn đồng nghĩa rollback tài nguyên
+### 16.7. Application Rollbacks Never Automatically Roll Back Resources
 
-Nếu automation đã tạo vSwitch rồi `RunInstances` gặp lỗi trước khi lưu state:
+If automation creates a vSwitch before `RunInstances` fails prior to persisting state:
 
-- Rollback JAR chỉ đưa code cũ về, vSwitch có thể vẫn còn.
-- Tìm operation journal/ResourceId/ActionTrail, **không quét/xóa mọi vSwitch có tên gần giống**.
-- Nếu resource owner khác đang dùng, không xóa.
-- Khi chạy lại, cần idempotency/reconciliation tránh tạo tài nguyên lần hai.
+- Rolling back the JAR restores code only; the vSwitch remains in the cloud.
+- Inspect the operation journal, `ResourceId`, and ActionTrail—**never sweep-delete every vSwitch matching a similar name**.
+- Never delete resources owned by other workloads.
+- Ensure re-runs enforce idempotency and reconciliation to avoid double-creating.
 
-### 16.8. Dữ liệu điều tra an toàn
+### 16.8. Safe Diagnostic Record
 
 ~~~json
 {
@@ -1814,33 +1814,33 @@ Nếu automation đã tạo vSwitch rồi `RunInstances` gặp lỗi trước kh
 }
 ~~~
 
-**Log minh họa, không phải format SDK mặc định**. Không ghi AccessKey, SecretKey, STS token, request Authorization signature, raw headers hoặc full PII vào SLS. RequestId đủ để tra OpenAPI Diagnostics với quyền phù hợp.
+**Illustrative log record, not default SDK output.** Never log AccessKeys, SecretKeys, STS tokens, `Authorization` signatures, raw headers, or PII into SLS. `RequestId` suffices to look up OpenAPI Diagnostics under proper permissions.
 
-## 17. Bài thực hành tổng hợp: nâng ECS SDK và kiểm thử adapter
+## 17. Capstone Lab: Upgrading the ECS SDK and Testing the Adapter
 
-### 17.1. Phạm vi và quy tắc an toàn
+### 17.1. Scope and Safety Rules
 
-Người học đóng vai platform engineer cần nâng ECS Java SDK trong ứng dụng quản lý danh sách ECS instances. Mục tiêu là chứng minh việc nâng SDK **không làm đổi behavior domain** và **không yêu cầu cloud thật cho unit/contract tests**.
+You act as a platform engineer tasked with upgrading the ECS Java SDK in an instance inventory service. Your goal is to prove the SDK upgrade **preserves domain behavior** while requiring **zero live cloud calls for unit and contract tests**.
 
-| Yếu tố | Giá trị lab |
+| Item | Lab value |
 | --- | --- |
-| Service | cloud-inventory (Spring Boot) |
+| Service | `cloud-inventory` (Spring Boot) |
 | Operation | `DescribeInstances` (read-only) |
 | Java | 21 |
-| SDK ví dụ | `com.aliyun:ecs20140526:5.3.0` |
-| Region | `cn-hangzhou` (giả định, thay bằng Region lab thật) |
-| MaxResults | 2 trong fixture test |
+| Sample SDK | `com.aliyun:ecs20140526:5.3.0` |
+| Region | `cn-hangzhou` (hypothetical; swap for your lab Region) |
+| `MaxResults` | `2` in test fixtures |
 | Domain port | `EcsQueryPort` |
 | Domain type | `CloudVm` |
-| Tool unit test | JUnit Jupiter, fake transport/Mockito tùy chọn |
+| Unit test tools | JUnit Jupiter, fake transport / optional Mockito |
 | Adapter contract | WireMock JUnit Jupiter |
-| Live test | Tùy chọn, chỉ RAM read-only trong lab |
-| Runtime | Spring Boot 3.5/Java 21 demo; đối chiếu bản thật |
-| Kinh phí dự kiến | **0** khi chỉ chạy offline tests |
+| Live test | Optional, read-only RAM role in lab only |
+| Runtime | Spring Boot 3.5 / Java 21 demo; verify against your target |
+| Expected spend | **0** when running offline tests only |
 
-**Không chạy API tạo/xóa ECS thật** trong bài lab. Nếu không có account cloud, vẫn hoàn thành đầy đủ bằng Maven/Gradle, unit/contract tests và báo cáo simulated/expected. Không dùng root AccessKey.
+**Never invoke live ECS create or delete APIs** in this lab. Without a cloud account, you can complete everything using Maven/Gradle, unit/contract suites, and simulated/expected reporting. Never use root AccessKeys.
 
-### 17.2. Sơ đồ bài thực hành
+### 17.2. Lab Architecture Diagram
 
 ~~~mermaid
 flowchart LR
@@ -1854,27 +1854,27 @@ flowchart LR
     STAGING["Read-only smoke (optional)"] -. "Approved role" .-> CLOUD
 ~~~
 
-### 17.3. Nhiệm vụ A — Chọn phiên bản và lập inventory
+### 17.3. Task A — Pick Versions and Build an Inventory
 
-1. Tra ECS SDK V2 trong Alibaba Cloud SDK Center.
-2. Ghi Maven coordinates **groupId/artifactId/version**, API version, JDK requirement.
-3. Ghi version **Tea/OpenAPI/Credentials** đã resolve bằng dependency tree; không đoán từ POM.
-4. Ghi hiện trạng V1/V2 nếu có, version của Spring Boot, JUnit, WireMock, HTTP client.
-5. Lưu before/after dependency tree dưới dạng artifact CI (không tạo file mới trong bước Worker này).
+1. Look up ECS SDK V2 in Alibaba Cloud SDK Center.
+2. Record Maven coordinates (`groupId`/`artifactId`/`version`), API version, and JDK requirement.
+3. Record resolved versions of **Tea/OpenAPI/Credentials** from `dependency:tree` rather than guessing from POMs.
+4. Inventory any existing V1/V2 dependencies plus Spring Boot, JUnit, WireMock, and HTTP client versions.
+5. Save before/after dependency trees as CI artifacts.
 
-Mẫu:
+Template:
 
 | Artifact | Before | After | Reason | Owner |
 | --- | --- | --- | --- | --- |
-| `com.aliyun:ecs20140526` | Điền | 5.3.0 ví dụ | Bugfix/feature/security | App owner |
+| `com.aliyun:ecs20140526` | Fill in | e.g. `5.3.0` | Bugfix / feature / security | App owner |
 | `com.aliyun:tea-openapi` | Resolved | Resolved | Compatibility | Platform |
 | `com.aliyun:credentials-java` | Resolved | Resolved | Credential refresh | Security |
-| HTTP client | Resolved | Resolved | TLS/timeout | Platform |
-| JDK | 21 | 21 | No simultaneous major upgrade | Platform |
+| HTTP client | Resolved | Resolved | TLS / timeouts | Platform |
+| JDK | 21 | 21 | Avoid simultaneous major upgrade | Platform |
 
-### 17.4. Nhiệm vụ B — Tạo pom.xml với dependency pin
+### 17.4. Task B — Create a Version-Pinned `pom.xml`
 
-Dùng POM ở mục 3.1; thêm JUnit/Mockito/WireMock test-scoped, Maven Enforcer, CycloneDX tùy permission. Chạy trong **project lab**, không trong module-generator worker.
+Start from the POM in section 3.1; add test-scoped JUnit/Mockito/WireMock plus Maven Enforcer and CycloneDX if permitted. Run in your **lab project**:
 
 ~~~bash
 mvn -version
@@ -1883,21 +1883,21 @@ mvn help:effective-pom
 mvn -q -DskipTests package
 ~~~
 
-Kiểm tra một bản version ECS SDK được chọn và common runtime không có conflict chưa giải thích.
+Verify that the chosen ECS SDK version and common runtime dependencies exhibit no unexplained conflicts.
 
-### 17.5. Nhiệm vụ C — Tách port/domain
+### 17.5. Task C — Isolate Port and Domain
 
-Tạo `CloudVm`, `EcsQueryPort` và `CloudVmInventoryService` như mục 5. Xác nhận:
+Create `CloudVm`, `EcsQueryPort`, and `CloudVmInventoryService` as in section 5. Confirm:
 
-- Không có import `com.aliyun.*` trong package domain/application.
-- `list(region,pageSize)` reject invalid arguments trước SDK.
-- Pagination giới hạn số trang, detect repeated NextToken.
-- Các DTO public API không expose nguyên SDK generated model.
-- Unit tests có thể new application service với fake port.
+- Zero `com.aliyun.*` imports exist in domain/application packages.
+- `list(region, pageSize)` rejects invalid inputs before reaching the SDK.
+- Pagination bounds page counts and catches repeated `NextToken` values.
+- Public API DTOs never expose raw SDK models.
+- Unit tests instantiate the application service directly with a fake port.
 
-### 17.6. Nhiệm vụ D — Fake two-page inventory
+### 17.6. Task D — Fake Two-Page Inventory
 
-Sử dụng dữ liệu giả:
+Use fake fixtures:
 
 ~~~json
 {"page":1,"instances":[
@@ -1912,75 +1912,75 @@ Sử dụng dữ liệu giả:
 ],"nextToken":null}
 ~~~
 
-Kỳ vọng service trả đúng 3 `CloudVm`, gọi 2 pages, không gọi endpoint thật. Bổ sung cases empty page, repeated token, missing id, page limit và invalid region. Lưu test runtime/coverage, không cần test tạo ECS thật.
+Verify the service returns 3 `CloudVm` records across 2 pages with zero live calls. Add edge-case tests for empty pages, repeated tokens, missing IDs, page caps, and invalid Regions.
 
-### 17.7. Nhiệm vụ E — Kiểm tra request translation
+### 17.7. Task E — Verify Request Translation
 
-Tạo fake `EcsSdkTransport` capture `DescribeInstancesRequest` và `RuntimeOptions`:
+Wire a fake `EcsSdkTransport` capturing `DescribeInstancesRequest` and `RuntimeOptions`:
 
 - `RegionId=cn-hangzhou`.
 - `MaxResults=2`.
-- First page không set NextToken hoặc null theo SDK contract.
-- Second page set `NextToken=page-two`.
-- `connectTimeout/readTimeout` trong ngưỡng lab.
-- `autoretry=false` trong test baseline.
+- Page 1 keeps `NextToken` unset/null per SDK contract.
+- Page 2 sets `NextToken=page-two`.
+- `connectTimeout`/`readTimeout` stay within lab bounds.
+- `autoretry=false` in the baseline test.
 
-Đảm bảo adapter **không tự set RAM AccessKey** và không log Authorization.
+Ensure the adapter **never hardcodes RAM AccessKeys** and never logs `Authorization`.
 
-### 17.8. Nhiệm vụ F — WireMock adapter contract
+### 17.8. Task F — WireMock Adapter Contract
 
-1. Chạy WireMock cổng động trên loopback.
-2. Khởi tạo **ECS SDK thật** trỏ local endpoint, dùng test-only fake credentials.
-3. Stub HTTP 200 theo schema ECS response.
-4. Kiểm **SDK parses response** và adapter mapping chính xác.
-5. Dùng request journal xác minh RegionId, MaxResults, NextToken và API action theo wire format SDK đã quan sát.
-6. Thử response empty/malformed JSON, HTTP 403/429/503 và timeout.
-7. Đảm bảo không có outgoing HTTP tới Alibaba Cloud domain từ suite này.
+1. Start WireMock on a dynamic loopback port.
+2. Initialize the **real ECS SDK `Client`** pointing at loopback with fake test credentials.
+3. Stub HTTP 200 matching the ECS response schema.
+4. Confirm **the SDK parses the response** and the adapter maps items accurately.
+5. Assert against WireMock's request journal for `RegionId`, `MaxResults`, `NextToken`, and API action per observed wire format.
+6. Test empty/malformed JSON, HTTP 403/429/503, and read timeouts.
+7. Confirm zero outbound HTTP traffic leaves toward Alibaba Cloud domains.
 
-**Không coi local WireMock PASS là chứng minh IAM, signature server-side hay account activation đúng**.
+**Never treat passing local WireMock tests as proof of IAM permissions, server-side signature validation, or account activation.**
 
-### 17.9. Nhiệm vụ G — Mô phỏng conflict dependency
+### 17.9. Task G — Simulate a Dependency Conflict
 
-Trong **nhánh lab riêng**:
+On a **separate lab branch**:
 
-1. Dùng POM giả định có hai dependencies cùng kéo khác version `tea-openapi`.
-2. Chạy `mvn dependency:tree -Dverbose`; ghi resolved version và omitted paths.
-3. Chạy Maven Enforcer `requireUpperBoundDeps`/`dependencyConvergence` phù hợp.
-4. Tạo **controlled bad version** nếu cần chứng minh method thiếu; không áp vào production.
-5. Xác định phải nâng product SDK hay override common library.
-6. Sửa bằng dependencyManagement và chạy adapter tests.
-7. Lưu diff/justification.
+1. Construct a sample POM where two dependencies pull incompatible `tea-openapi` versions.
+2. Run `mvn dependency:tree -Dverbose` and inspect resolved vs. omitted paths.
+3. Run Maven Enforcer (`requireUpperBoundDeps` / `dependencyConvergence`).
+4. Deliberately introduce a mismatched version if needed to observe missing-method failures (never in production).
+5. Determine whether to upgrade the product SDK or align the common runtime.
+6. Resolve via `dependencyManagement` and re-run adapter contract tests.
+7. Document the diff and rationale.
 
-Nếu cannot reproduce ClassNotFound/NoSuchMethod trên thực tế, **không bịa log**; mô tả expected failure graph và mitigation là đủ.
+If `ClassNotFound`/`NoSuchMethod` cannot be reproduced practically, **do not fabricate logs**—document the expected conflict graph and mitigation cleanly.
 
-### 17.10. Nhiệm vụ H — Retry và error translation
+### 17.10. Task H — Retries and Error Translation
 
-| Synthetic error | Kỳ vọng |
+| Synthetic error | Expectation |
 | --- | --- |
-| HTTP 403 | PERMISSION_DENIED, no retry |
-| Network failure | TEMPORARILY_UNAVAILABLE/controlled error |
-| HTTP 429 | THROTTLED, retry không vô hạn |
-| Invalid JSON/empty body | INVALID_RESPONSE/UNKNOWN có audit |
-| Too many pages | Pagination limit error |
-| Repeated NextToken | Fail fast |
-| Unknown error code | UNKNOWN, không swallow |
+| HTTP 403 | `PERMISSION_DENIED`, zero retries |
+| Network failure | `TEMPORARILY_UNAVAILABLE` / controlled error |
+| HTTP 429 | `THROTTLED`, bounded retries only |
+| Invalid JSON / empty body | `INVALID_RESPONSE` / `UNKNOWN` with audit log |
+| Excess pages | Controlled pagination-limit error |
+| Repeated `NextToken` | Fail fast |
+| Unknown error code | `UNKNOWN`, never swallowed |
 
-**Không retry mutation API trong lab**; chỉ đọc ECS, và phân tích trên giấy cách khác biệt với `RunInstances`.
+**Do not retry mutating APIs in this lab**; keep live checks read-only, and analyze on paper how `RunInstances` differs.
 
-### 17.11. Nhiệm vụ I — Tạo SBOM và scan
+### 17.11. Task I — Generate and Scan an SBOM
 
-Trong project có plugin đã được review:
+In a project configured with the approved plugin:
 
 ~~~bash
 mvn -DskipTests package
 mvn org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeAggregateBom
 ~~~
 
-Sau khi generate, xem SBOM có `com.aliyun:ecs20140526`, `tea`, `tea-openapi` và `credentials-java` theo resolved versions hay không. Kèm version/digest của ứng dụng và **CVE scanner report** nếu môi trường có. Ghi rõ false positives/waivers có owner, không xóa bằng chứng.
+Inspect the generated SBOM for resolved versions of `com.aliyun:ecs20140526`, `tea`, `tea-openapi`, and `credentials-java`, attaching your application digest and any **CVE scan report**. Record owner-approved waivers for false positives without deleting evidence.
 
-### 17.12. Nhiệm vụ J — CI gate separation
+### 17.12. Task J — CI Gate Separation
 
-Định nghĩa ba pipelines:
+Define three pipeline tiers:
 
 ~~~text
 1) PR (untrusted):
@@ -1995,66 +1995,66 @@ Sau khi generate, xem SBOM có `com.aliyun:ecs20140526`, `tea`, `tea-openapi` v�
    explicit approval → tagged resources → cleanup and billing audit
 ~~~
 
-Chạy thử một PR lỗi dependency convergence để xác nhận CI fail. Ghi bằng chứng môi trường unit tests không có credentials và không có cloud egress.
+Test a failing PR with broken dependency convergence to verify CI blocks it, confirming unit tests need no credentials or egress.
 
-### 17.13. Nhiệm vụ K — Live read-only smoke tùy chọn
+### 17.13. Task K — Optional Live Read-Only Smoke Test
 
-Chỉ khi đã có cloud lab được phê duyệt:
+Only inside an authorized cloud lab:
 
-1. Ghi **account/Region allowlist** ngoài source.
-2. Dùng dedicated RAM role/STS read-only.
-3. Chạy `DescribeInstances` với page size nhỏ và request timeout.
-4. Không bắt buộc có ECS instance trong Region: **empty list là kết quả hợp lệ**.
-5. Ghi RequestId, success/latency, identity và SDK/runtime versions đã redact.
-6. Không tạo/xóa bất kỳ instance nào để làm data mẫu.
-7. Nếu 403/429, dừng và điều tra, không retry vô hạn.
+1. Configure an external **account/Region allowlist**.
+2. Use a dedicated read-only RAM role/STS identity.
+3. Call `DescribeInstances` with a small page size and short timeout.
+4. Do not force instances to exist—**an empty list is a valid response**.
+5. Log redacted `RequestId`, outcome/latency, identity, and SDK/runtime versions.
+6. Never create or delete VMs just to populate sample data.
+7. Stop and investigate on 403/429 rather than retrying endlessly.
 
-Nếu không có account/budget, ghi **NOT RUN – optional live verification**, không gọi live test là PASS.
+If no account/budget exists, record **`NOT RUN – optional live verification`** rather than reporting a fake PASS.
 
-### 17.14. Nhiệm vụ L — Canary và rollback checklist
+### 17.14. Task L — Canary and Rollback Checklist
 
-Giả định cloud-inventory deploy trên ACK/ECS:
+Assuming `cloud-inventory` deploys to ACK/ECS:
 
-- App image digest pinned và Java version đúng.
-- Monitor TeaException/TeaUnretryableException rate.
-- Monitor OpenAPI call latency p95/p99, status 4xx/5xx.
-- Monitor instances/page count variation và duplicate IDs.
-- Monitor credential refresh failures, role identity và endpoint Region.
-- Compare old/new adapter normalized output trên read-only fixtures.
-- Có command revert artifact và không thực hiện destructive tests trong canary.
+- Pin the container image digest and verify Java runtime version.
+- Monitor `TeaException` and `TeaUnretryableException` rates.
+- Monitor OpenAPI p95/p99 latency and 4xx/5xx counts.
+- Monitor instance/page count variance and duplicate IDs.
+- Monitor credential refresh failures, caller identity, and active endpoint Region.
+- Diff normalized outputs from old vs. new adapters across read-only fixtures.
+- Keep an artifact revert command ready with zero destructive canary tests.
 
-### 17.15. Nhiệm vụ M — Cleanup
+### 17.15. Task M — Cleanup
 
-- Dừng WireMock/local services sau tests.
-- Không giữ fake credentials trong log/artifact.
-- Nếu CI có token tạm, revoke/expire đúng policy.
-- Không release MSE/ACK/ECS shared resources.
-- Nếu có test infrastructure riêng được tạo theo approval, xóa đúng **resource ID đã ghi** và kiểm cost.
-- Giữ SBOM, dependency tree, test reports và runbook ở kho artifacts được duyệt.
+- Shut down WireMock and local stubs after tests.
+- Keep fake credentials out of logs and persisted artifacts.
+- Revoke/expire temporary CI tokens per policy.
+- Leave shared MSE/ACK/ECS resources untouched.
+- If any dedicated sandbox resource was approved and created, delete strictly by **recorded resource ID** and verify zero ongoing billing.
+- Archive SBOMs, dependency trees, test reports, and runbooks in the approved artifact repository.
 
-### 17.16. Báo cáo cần nộp
+### 17.16. Lab Report Deliverables
 
-| Deliverable | Điều kiện đạt |
+| Deliverable | Acceptance criteria |
 | --- | --- |
-| Dependency inventory | Direct/transitive versions, source, compatibility |
-| Build reproducibility | Pin/lock, Enforcer, no surprise versions |
-| Architecture | Domain port → Alibaba adapter → SDK |
-| Unit tests | Không cloud/AK, pagination và validation |
-| Adapter tests | Request fields, runtime options, mapping/errors |
-| Contract tests | WireMock SDK thật + schema/timeout/4xx/5xx |
-| IAM and endpoint design | RAM role, Region, VPC/TLS and allowlist |
-| Security | SBOM/CVE scan, no secrets, read-only access |
-| Optional cloud smoke | Ghi PASS/NOT RUN đúng thực tế |
-| Release | Canary, rollback, trace/request IDs |
-| Cost/cleanup | Không tạo resources trái phép |
+| Dependency inventory | Direct/transitive versions, provenance, compatibility |
+| Build reproducibility | Pinned/locked versions, Enforcer passing, zero surprise upgrades |
+| Architecture | Domain port → Alibaba adapter → SDK separation |
+| Unit tests | Offline, zero AKs, covers pagination and validation |
+| Adapter tests | Request fields, `RuntimeOptions`, mapping, and error translation |
+| Contract tests | Real SDK via WireMock + schema/timeout/4xx/5xx coverage |
+| IAM and endpoint design | RAM roles, Region, VPC/TLS, and endpoint allowlists |
+| Security | SBOM/CVE scan, zero leaked secrets, read-only access |
+| Optional cloud smoke | Accurately recorded as `PASS` or `NOT RUN` |
+| Release | Canarying, rollback plan, trace/`RequestId`s |
+| Cost / cleanup | Zero unauthorized cloud resources provisioned |
 
-**Hoàn thành về kỹ thuật** là có test evidence và policy rõ, không phải “mvn package chạy xong”. Một dự án build xanh nhưng thiếu adapter contract test hoặc dùng root credentials vẫn chưa sẵn sàng production.
+**Technical completion** requires concrete test evidence and clear policies—not just "mvn package built." A green build missing adapter contract tests or using root credentials is not production-ready.
 
-## 18. Case study: đổi SDK làm quản trị ECS lỗi chỉ ở production
+## 18. Case Study: An SDK Upgrade Breaks ECS Management Only in Production
 
-### 18.1. Bối cảnh giả định
+### 18.1. Hypothetical Context
 
-Một nền tảng internal platform viết Java có:
+An internal Java platform runs:
 
 ~~~text
 Application: cloud-control-api
@@ -2070,11 +2070,11 @@ Local tests: mocked client methods PASS
 After deploy: DescribeInstances throws NoSuchMethodError
 ~~~
 
-Đây là **case giả lập**, không phải sự cố Alibaba Cloud đã xảy ra tại tổ chức nào.
+This is a **hypothetical case study**, not an incident reported by any real organization.
 
-### 18.2. Nguyên nhân kỹ thuật
+### 18.2. Technical Root Cause
 
-Trong `pom.xml`:
+Inside `pom.xml`:
 
 ~~~text
 ecs20140526 update
@@ -2084,37 +2084,37 @@ Other transitive dependency branch
   └── Maven resolves older Credentials jar missing method M
 ~~~
 
-Unit tests dùng Mockito đã mock `Client.describeInstances(...)`; không có test thực sự đi qua SDK signing/serialization. Build xanh nhưng runtime classpath không tương thích.
+Unit tests mocked `Client.describeInstances(...)` via Mockito, bypassing SDK signing and serialization paths. The build succeeded while the runtime classpath broke.
 
-### 18.3. Khôi phục có kiểm soát
+### 18.3. Controlled Recovery
 
-1. Stop job có quyền write trên cloud-control-api nếu có side effects.
-2. Ghi commit/image digest, dependency tree artifact từ release đang lỗi.
-3. Lọc dependency tree cho `credentials-java`, `tea-openapi` và xác minh version runtime.
-4. Rollback image về version đã qua staging smoke và adapter contract.
-5. Đối soát cloud operations đã thực hiện trước rollback theo RequestId/operation ID.
-6. Ở branch fix, thống nhất versions theo compatibility, không chỉ copy bản mới nhất.
-7. Thêm WireMock contract test khởi tạo real SDK Client và parse ECS fixture.
-8. Bật Enforcer/lock; tạo SBOM và dependency diff.
-9. Chạy read-only integration test trên lab account và canary.
-10. Chỉ triển khai toàn bộ khi runtime metrics/response schema ổn định.
+1. Pause write-enabled jobs on `cloud-control-api` if side effects exist.
+2. Capture the failing commit, image digest, and resolved dependency tree.
+3. Filter the dependency tree for `credentials-java` and `tea-openapi` to confirm runtime JAR versions.
+4. Roll back the image to the last digest verified by staging smoke and adapter contracts.
+5. Reconcile any partial cloud operations dispatched prior to rollback via `RequestId`/operation IDs.
+6. On a fix branch, unify versions for true compatibility rather than blindly copying the latest version.
+7. Add WireMock contract tests running the real SDK `Client` against ECS fixtures.
+8. Enable Enforcer rules/locks and generate SBOM/dependency diffs.
+9. Validate via lab read-only integration tests and a controlled canary.
+10. Roll out fully once runtime metrics and schemas stabilize.
 
-### 18.4. So sánh trước và sau cải tiến
+### 18.4. Before and After Improvements
 
-| Vấn đề | Trước | Sau |
+| Aspect | Before | After |
 | --- | --- | --- |
-| SDK nằm đâu? | Nhiều business classes import SDK | Một infrastructure adapter |
-| Version policy | Multiple implicit transitive versions | Pin, dependency graph review |
-| Test behavior | Mockito mọi SDK client calls | Unit fake + real SDK WireMock contract |
-| Cloud test | CI với shared AccessKey | Optional lab read-only STS role |
-| Release gates | Compile/pass | Enforcer, contract, SBOM, smoke |
-| Rollback | Redeploy JAR và hy vọng | Pin digest, version and resource reconciliation |
-| Error mapping | Raw TeaException | Domain categories, safe diagnostics |
-| Observability | Generic 500 | Product, Region, RequestId, attempts |
+| Where does the SDK live? | Imported across business classes | Isolated in one infrastructure adapter |
+| Version policy | Implicit transitive drift | Pinned versions + dependency graph reviews |
+| Testing strategy | Mockito on all SDK client calls | Fake domain units + real SDK WireMock contracts |
+| Cloud testing | CI using shared AccessKeys | Optional read-only lab STS role |
+| Release gates | Compilation passes | Enforcer, contract, SBOM, smoke gates |
+| Rollback | Redeploy JAR and hope | Immutable digests, version locks, resource reconciliation |
+| Error mapping | Raw `TeaException` leaks | Domain categories + sanitized diagnostics |
+| Observability | Generic 500s | Product, Region, `RequestId`, attempt tracking |
 
-### 18.5. Giả định thứ hai: version đúng nhưng endpoint sai
+### 18.5. Second Scenario: Right Versions, Wrong Endpoint
 
-Ngay cả khi dependencies không xung đột, adapter có thể dùng:
+Even with clean dependencies, an adapter may misconfigure:
 
 ~~~text
 Config endpoint: ecs.cn-hangzhou.aliyuncs.com
@@ -2122,288 +2122,288 @@ Runtime RegionId:  cn-beijing
 Resource actual Region: cn-beijing
 ~~~
 
-Kết quả có thể sai Region, rejected/misrouted OpenAPI request hoặc data rỗng, tùy API. **Không phải mọi lỗi cloud adapter đều là dependency**. Trước khi force upgrade, kiểm Region/endpoint, RAM identity và SDK error code.
+Requests may hit the wrong Region, get rejected/misrouted, or return empty results depending on the API. **Not every cloud adapter bug is a dependency conflict.** Before forcing library upgrades, check Region/endpoint configuration, RAM identity, and SDK error codes.
 
-**Bài học cốt lõi:** Test đúng tầng. Fake port xác minh domain logic, WireMock xác minh SDK adapter serialization/mapping, live staging smoke xác minh quyền/network/service thực. Không tầng nào thay hoàn toàn cho hai tầng còn lại.
+**Core lesson:** Test at the proper layer. Fake ports validate domain logic, WireMock validates SDK adapter serialization/mapping, and live staging smoke checks verify real IAM/network/service behavior. None completely replaces the other two.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Pitfall | Consequence | Correct approach |
 | --- | --- | --- |
-| Dùng `LATEST`/`RELEASE`/dynamic dependency trong prod | Build hôm nay và ngày mai khác nhau | Pin/lock versions |
-| Copy artifactId/version sai từ blog cũ | Dependency không tìm thấy/SDK V1 | Tra SDK Center đúng product/API version |
-| Nhầm `ecs20140526` với Maven release number | Nâng sai artifact | Phân biệt API version và JAR version |
-| Trộn Classic V1 imports với V2 client | Compile/runtime lỗi | Migration adapter, dùng package riêng |
-| Coi async SDK giống synchronous SDK | Builder/model/runtime không tương thích | Chọn đúng SDK family |
-| Thêm mọi Tea jar bản mới nhất trực tiếp | Binary conflict | Quản lý common runtime có kiểm thử |
-| Dùng BOM nhưng tưởng đã thêm dependency | ClassNotFoundException | Khai báo trong dependencies |
-| Dùng Enforcer rule và tắt hết khi fail | Che xung đột tương lai | Phân tích graph, waiver hữu hạn |
-| Chỉ đọc pom.xml, không xem resolved tree | Bỏ qua transitive version thực | `dependency:tree`/`dependencyInsight` |
-| Nâng JDK/Boot/SDK/endpoint cùng lúc | Khó debug | Incremental PR/canary |
-| Fix NoSuchMethodError bằng xóa .m2 toàn bộ | Không sửa version selection | Diagnose runtime classpath |
-| Exclude `tea-openapi` không replacement | Missing classes | Only compatible overrides |
-| Chỉ chạy compile trên SDK upgrade | Runtime/signing errors lọt prod | Contract tests + smoke |
-| Business code import `DescribeInstancesResponse` | Domain coupling | Port + normalized DTO |
-| Controller trả raw SDK response | Lộ metadata/schema churn | Domain response DTO |
-| Mock mọi SDK method, không chạy SDK thật | Không phát hiện binary contract lỗi | WireMock với real client |
-| Test dùng production credentials | Nguy cơ write/PII/chi phí | Offline tests no-credential |
-| Live test chạy mặc định trong PR | Leak credentials, quota/charge | Allowlist + trusted pipeline |
-| Dùng root AccessKey để kiểm read-only | Quyền quá rộng | STS/RAM role scoped |
-| Dùng default chain không kiểm identity | Test gọi nhầm account | Check role/account allowlist |
-| Log `getLastRequest()` nguyên văn | Lộ signed headers | Redact, log RequestId/category |
-| Tắt TLS verification để chữa lỗi | MITM/credential leak | Fix truststore/endpoint |
-| User tự nhập endpoint URL bất kỳ | SSRF/credential leak | Allowlisted region/endpoint |
-| Đặt public endpoint khi có VPC endpoint phù hợp | Network/cost/security risks | Verify product-specific VPC |
-| Bỏ qua NextToken/MaxResults | Mất dữ liệu/infinite loop | Token-loop guard/maxPages |
-| Bắt `Exception` rồi return empty list | Giả “không có ECS” khi 403 | Typed errors, no silent fallback |
-| Retry 403/400 | Tốn quota vô ích | Fix permission/parameters |
-| SDK + app + Gateway đều retry | Retry amplification | One retry owner/deadline |
-| Retry RunInstances mù sau timeout | Tạo ECS trùng | ClientToken/reconcile khi supported |
-| Unit test gọi thật ECS để có 2 pages | Cần tạo resources có phí | Fake pages offline |
-| WireMock 200 PASS coi như IAM OK | Cloud auth chưa được kiểm | Optional read-only smoke |
-| Dùng Pact provider verification cho Alibaba | Không có Alibaba Pact provider | Contract fixtures + docs + staging |
-| Tắt scanner vì false positives | Bỏ qua CVE thực | Review reachability/waivers |
-| Không lưu SBOM/artifact digest | Không truy được runtime jar | Archive SBOM/digest/dependency graph |
-| Rollback code nhưng bỏ resource đã tạo | Orphan resources/cost | Operation journal/reconciliation |
-| Xóa resources bằng wildcard prefix | Xóa nhầm của người khác | Exact resource ID + owner |
+| Using `LATEST`/`RELEASE`/dynamic ranges in prod | Builds vary unpredictably day to day | Pin and lock versions |
+| Copying outdated `artifactId`/versions from blogs | Missing artifacts or legacy V1 pulled in | Check SDK Center for exact product/API version |
+| Confusing `ecs20140526` with Maven release numbers | Upgrading wrong artifact | Distinguish API version from JAR version |
+| Mixing Classic V1 imports into V2 clients | Compile/runtime errors | Isolate migration adapters in separate packages |
+| Treating the async SDK like the sync SDK | Incompatible builders, models, and runtimes | Pick one family and test accordingly |
+| Adding every Tea JAR manually at latest version | Binary compatibility breaks | Manage common runtimes deliberately with tests |
+| Adding a BOM assuming it adds the dependency | `ClassNotFoundException` | Declare dependencies under `<dependencies>` |
+| Disabling failing Enforcer rules globally | Hides future conflicts | Inspect the graph and scope time-boxed waivers |
+| Reading `pom.xml` without inspecting resolved trees | Misses winning transitive versions | Run `dependency:tree` / `dependencyInsight` |
+| Upgrading JDK, Boot, SDK, and endpoints together | Extremely hard to root-cause | Ship incremental PRs and canaries |
+| Fixing `NoSuchMethodError` by wiping all of `~/.m2` | Fails to solve version mediation | Diagnose the runtime classpath |
+| Excluding `tea-openapi` with no replacement | Missing classes at runtime | Override only with tested compatible versions |
+| Running only compilation checks on SDK upgrades | Runtime/signing bugs reach prod | Run contract tests + smoke checks |
+| Importing `DescribeInstancesResponse` in domain code | Tight SDK coupling | Expose domain ports and normalized DTOs |
+| Returning raw SDK responses from controllers | Exposes metadata and breaks schemas | Map to domain response DTOs |
+| Mocking every SDK method without running real client | Misses binary contract breaks | Test real SDK clients via WireMock |
+| Running tests with production credentials | Risk of mutations, PII exposure, cost | Keep unit tests offline without credentials |
+| Running live cloud tests on every untrusted PR | Secret leakage, quota/spend hits | Gate behind allowlists + trusted pipelines |
+| Using a root AccessKey for read-only tests | Excessive blast radius | Scope to read-only STS/RAM roles |
+| Using default chains without verifying identity | Tests quietly hit the wrong account | Verify caller identity and account allowlists |
+| Logging `getLastRequest()` verbatim | Exposes signed headers | Redact; log `RequestId` and error category |
+| Disabling TLS checks to fix connection errors | MitM and credential theft | Fix trust stores and endpoints properly |
+| Allowing users to supply arbitrary endpoint URLs | SSRF and credential exfiltration | Enforce server-side Region/endpoint allowlists |
+| Using public endpoints instead of available VPC ones | Extra latency, egress cost, and exposure | Verify official product VPC endpoints |
+| Ignoring `NextToken`/`MaxResults` | Dropped data or infinite loops | Loop guards + `maxPages` caps |
+| Catching `Exception` and returning empty lists | Masks 403s as "no ECS instances" | Surface typed domain errors cleanly |
+| Retrying 403/400 responses | Wastes quota needlessly | Fix permissions or parameters |
+| Letting SDK, app, and gateway all retry | Severe attempt amplification | Designate one retry owner and deadline |
+| Retrying `RunInstances` blindly after timeouts | Launches duplicate ECS VMs | Use `ClientToken` + reconcile where supported |
+| Calling live ECS in unit tests just for 2 pages | Incurs unnecessary cloud setup/spend | Use offline fake multi-page ports |
+| Treating WireMock HTTP 200 as proof of IAM | Cloud auth remains untested | Verify via optional read-only smoke test |
+| Expecting Alibaba Cloud to run Pact provider checks | No provider verification exists | Combine contract fixtures, docs, and staging |
+| Turning off CVE scanners over false positives | Real vulnerabilities slip through | Triage reachability and track waivers |
+| Failing to archive SBOMs and artifact digests | Cannot trace deployed JARs during CVEs/bugs | Archive SBOMs, digests, and dependency graphs |
+| Rolling back code while leaving created resources | Orphaned infrastructure and billing | Maintain operation journals and reconciliation |
+| Sweeping deletions by wildcard name prefix | Risks deleting unrelated workloads | Delete strictly by verified resource ID and owner |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**1. Tại sao cần quản lý phiên bản Alibaba Cloud SDK một cách có kiểm soát?**
+**1. Why must Alibaba Cloud SDK versions be managed deliberately?**
 
-Vì product SDK kéo transitive Tea/Credentials/HTTP libraries; một xung đột runtime có thể gây lỗi khi gọi OpenAPI dù code compile thành công. Pin/lock, dependency tree, adapter tests và canary ngăn lỗi lọt vào production.
+Because product SDKs transitively pull in Tea, Credentials, and HTTP libraries; a runtime clash can break OpenAPI calls even when code compiles cleanly. Pinning/locking versions, inspecting dependency trees, running adapter tests, and canarying prevent production outages.
 
-**2. API version trong `ecs20140526` có phải là phiên bản JAR?**
+**2. Is the API version inside `ecs20140526` the JAR library version?**
 
-Không. Nó biểu thị API version **2014-05-26**; version JAR là phần Maven coordinates phía sau, ví dụ **5.3.0**.
+No. It identifies the **`2014-05-26`** API version; the JAR version sits afterward in the Maven coordinates (e.g., **`5.3.0`**).
 
-**3. V1 Classic Java SDK khác V2 Darabonba ở đâu?**
+**3. How does V1 Classic Java SDK differ from V2 Darabonba?**
 
-V1 chủ yếu có `com.aliyuncs.*` và artifacts `aliyun-java-sdk-*`, trong khi V2 dùng `com.aliyun.<product><apiversion>.*`, Tea/OpenAPI runtime và generated request/response; APIs không thay thế trực tiếp.
+V1 centers on `com.aliyuncs.*` and `aliyun-java-sdk-*` artifacts, whereas V2 uses `com.aliyun.<product><apiversion>.*`, the Tea/OpenAPI runtime, and generated request/response models; their APIs are not drop-in replacements.
 
-**4. Có thể cài V1 và V2 cùng một ứng dụng không?**
+**4. Can V1 and V2 coexist inside the same application?**
 
-Có thể trong giai đoạn migration nếu dùng coordinates/packages riêng, nhưng phải kiểm conflicts/common runtimes và không nhầm client/request models.
+Yes during gradual migrations via their separate Maven coordinates and packages, provided you verify common runtime conflicts and never mix their client or request models.
 
-**5. SDK asynchronous có phải cùng Client class của ECS V2 synchronous không?**
+**5. Does the asynchronous SDK share the exact `Client` class with ECS V2 synchronous?**
 
-Không. SDK async có Maven coordinates, packages, request/response builders và credential types khác; cần chọn một family và test tương ứng.
+No. The async SDK uses distinct Maven coordinates, packages, request/response builders, and credential types; pick one family intentionally and test it accordingly.
 
-**6. Direct dependency và transitive dependency khác nhau thế nào?**
+**6. What is the difference between direct and transitive dependencies?**
 
-Direct được khai báo trong project; transitive được kéo từ dependency của dependency. Tất cả ảnh hưởng runtime classpath và supply-chain risk.
+Direct dependencies are declared explicitly in your build file; transitive dependencies are pulled in by other dependencies. Both land on the runtime classpath and affect compatibility and supply-chain security.
 
-**7. `dependencyManagement` có tự tải ECS SDK vào classpath không?**
+**7. Does adding an artifact to `<dependencyManagement>` place the ECS SDK on the classpath?**
 
-Không. Nó quản lý version/scope; project vẫn cần khai báo artifact dưới `dependencies` hoặc được kéo theo từ dependency khác.
+No. `<dependencyManagement>` only governs version/scope defaults; the artifact must still appear in `<dependencies>` (or be pulled transitively).
 
-**8. BOM và SBOM khác nhau thế nào?**
+**8. How do a Maven BOM and an SBOM differ?**
 
-Maven BOM chỉ định tập versions/constraints; SBOM ghi nhận các components trực tiếp/gián tiếp đã giải quyết và đóng gói để audit, scan và provenance.
+A Maven BOM aligns dependency versions/constraints at build time; an SBOM catalogs all resolved and packaged components for security scanning, auditing, and provenance.
 
-**9. Vì sao Maven có thể chọn Tea version thấp hơn kỳ vọng?**
+**9. Why might Maven pick an older Tea version than expected?**
 
-Maven dependency mediation có nguyên tắc nearest definition và thứ tự khi cùng độ sâu; không nhất thiết chọn highest version.
+Maven dependency mediation selects the nearest definition in the tree—or the first declared at equal depth—not necessarily the highest version.
 
-**10. Lệnh Maven nào để xem xung đột trực tiếp/gián tiếp?**
+**10. Which Maven command reveals direct and transitive conflicts?**
 
-`mvn dependency:tree -Dverbose`, có thể lọc `-Dincludes=com.aliyun`; xem thêm effective POM và JAR runtime.
+`mvn dependency:tree -Dverbose` (optionally filtered with `-Dincludes=com.aliyun`), paired with inspecting the effective POM and packaged JAR contents.
 
-**11. Enforcer `dependencyConvergence` và `requireUpperBoundDeps` khác gì?**
+**11. How do Enforcer's `dependencyConvergence` and `requireUpperBoundDeps` differ?**
 
-Convergence yêu cầu các đường phụ thuộc vào cùng artifact thống nhất version; upper bound rule yêu cầu resolved version không thấp hơn upper bound đã khai báo transitively.
+Convergence enforces that all paths to an artifact agree on one identical version; upper-bound enforcement ensures the resolved version is never lower than any transitively declared version.
 
-**12. Có nên tự exclude `tea-openapi` để chữa NoSuchMethodError không?**
+**12. Should you blindly exclude `tea-openapi` to silence a `NoSuchMethodError`?**
 
-Không. Exclusion không có replacement compatible thường gây ClassNotFound. Phải hiểu dependency graph và test method compatibility.
+No. Excluding required runtime artifacts without a compatible replacement usually causes `ClassNotFoundException`. Diagnose the dependency graph and verify method compatibility instead.
 
-**13. Gradle version catalog có tự khóa resolved transitive versions không?**
+**13. Does a Gradle version catalog automatically lock resolved transitive versions?**
 
-Không. Version catalog tập trung coordinates; platform/constraints và dependency locking mới giúp điều khiển/khóa resolution theo Gradle.
+No. A version catalog centralizes coordinates; you need platforms/constraints and Gradle dependency locking to pin resolved transitive versions.
 
-**14. Vì sao không dùng dynamic dependency version kiểu `5.+` trong release?**
+**14. Why forbid dynamic dependency ranges like `5.+` in release builds?**
 
-Vì build với source giống nhau có thể resolve một version khác ngày sau, làm production behavior và security reproducibility khó kiểm soát.
+Because building the exact same source commit on two different days can resolve different binaries, undermining reproducibility and security stability.
 
-**15. Port trong hexagonal architecture là gì?**
+**15. What is a port in hexagonal architecture?**
 
-Là interface mô tả nhu cầu của domain/application không phụ thuộc cloud SDK, ví dụ `EcsQueryPort.listPage`; adapter triển khai port bằng SDK.
+An SDK-independent interface expressing an application/domain need (such as `EcsQueryPort.listPage`), implemented externally by an adapter using the SDK.
 
-**16. Tại sao không trả `DescribeInstancesResponse` từ REST controller?**
+**16. Why avoid returning `DescribeInstancesResponse` directly from REST controllers?**
 
-Nó làm public API phụ thuộc generated schema, dễ lộ metadata và bị breaking changes khi nâng SDK; nên map sang domain/response DTO.
+It leaks generated schemas and sensitive metadata to callers and causes breaking API changes whenever the SDK updates; map to domain/API DTOs instead.
 
-**17. Adapter có nên chịu trách nhiệm phân trang toàn bộ 10.000 trang không?**
+**17. Should the adapter handle iterating through 10,000 pages internally?**
 
-Adapter nên fetch/map một page; application định nghĩa policy số trang/records/memory cap và kết quả mong muốn. Có thể stream thay vì gom vào RAM.
+The adapter should fetch and map single pages; the application layer sets page caps, record/memory limits, or streaming policies.
 
-**18. NextToken lặp lại có nguy cơ gì?**
+**18. What risk does a repeating `NextToken` pose?**
 
-Infinite loop, chi phí OpenAPI, hết quota. Phải detect token lặp và maxPages.
+Infinite loops, runaway OpenAPI billing, and quota exhaustion. Detect repeating tokens and enforce `maxPages`.
 
-**19. Kết quả không có ECS instances nghĩa là region rỗng hay thiếu quyền?**
+**19. Does receiving zero ECS instances mean an empty Region or missing permissions?**
 
-Chỉ được kết luận rỗng khi API trả **successful empty result**. HTTP 403/timeout không được map thành empty list.
+You may conclude the Region is empty only on a **successful empty response**. Never map HTTP 403 or timeouts to an empty list.
 
-**20. Unit test tốt cho application service có gọi Alibaba Cloud thật không?**
+**20. Should good application-service unit tests call live Alibaba Cloud endpoints?**
 
-Không. Nó dùng fake port, test validation, pagination và business behavior, không cần network hoặc credentials.
+No. They use fake ports to test validation, pagination, and business rules offline with zero network calls or credentials.
 
-**21. Mockito mock SDK method có đủ kiểm serializing/signing không?**
+**21. Does mocking SDK methods with Mockito adequately test serialization and signing?**
 
-Không. Mock bỏ qua implementation SDK; cần adapter contract test dùng SDK thật qua HTTP stub.
+No. Mocking skips real SDK execution; adapter contract tests running the real SDK against HTTP stubs are still needed.
 
-**22. WireMock là loại test nào trong kiến trúc này?**
+**22. What role does WireMock play in this test architecture?**
 
-Local adapter/protocol contract test: SDK thực gửi HTTP tới stub để kiểm request/response/error handling, nhưng không chứng minh IAM/Region/server-side signature thật.
+Local adapter/protocol contract testing: the real SDK sends HTTP requests to a loopback stub to test serialization, parsing, and error handling—without proving live IAM, Region routing, or server-side signing.
 
-**23. Nếu WireMock trả HTTP 200, có chắc tài khoản Alibaba Cloud đủ RAM quyền không?**
+**23. If WireMock returns HTTP 200, are your Alibaba Cloud RAM permissions confirmed?**
 
-Không. Cần live read-only integration test trong lab account được phê duyệt.
+No. Only a live read-only integration test in an approved lab account confirms real RAM permissions.
 
-**24. Vì sao tests không nên dùng production AccessKey?**
+**24. Why must test suites never use production AccessKeys?**
 
-Có thể rò rỉ secrets, ghi đè cloud resources, phá quota/tốn phí và làm CI không đáng tin. Offline tests không cần AK.
+Risks leaking secrets, mutating live resources, exhausting quotas/budgets, and breaking CI isolation. Offline suites need zero AKs.
 
-**25. Credential provider chain có thể gây lỗi identity như thế nào?**
+**25. How can the credential provider chain accidentally hit the wrong account?**
 
-Một static AK trong env có thể được ưu tiên hơn OIDC/RAM role lab, khiến test truy cập nhầm account. Cần xác minh actual identity.
+A leftover static AccessKey environment variable can take precedence over OIDC or a lab RAM role. Always verify actual caller identity.
 
-**26. Trên ECS/ACK nên ưu tiên loại credentials nào?**
+**26. Which credentials are preferred on ECS and ACK?**
 
-RAM role/STS/OIDC/workload identity theo nền tảng hỗ trợ, với least privilege và token refresh; không gắn root AccessKey vào source/container.
+Supported RAM roles, STS, and OIDC workload identities scoped by least privilege with token auto-refresh—never root AccessKeys baked into code or images.
 
-**27. Vì sao không nhận endpoint URL tùy ý từ HTTP request của user?**
+**27. Why reject arbitrary endpoint URLs from user HTTP requests?**
 
-Nguy cơ SSRF/credential exfiltration, Region confusion, TLS/proxy sai. Endpoint nên được lựa chọn từ allowlist server-side.
+Risks SSRF, credential exfiltration, Region mismatches, and TLS/proxy bypasses. Select endpoints from server-side allowlists.
 
-**28. `Config.setEndpoint` khác `setRegionId` thế nào?**
+**28. How do `Config.setEndpoint` and `setRegionId` differ?**
 
-setEndpoint chỉ định endpoint cụ thể; setRegionId có thể giúp SDK resolve endpoint khi không setEndpoint. VPC endpoint phải tra từ product docs, không tự ghép chuỗi.
+`setEndpoint` pins the exact service host, whereas `setRegionId` helps the SDK resolve endpoints automatically when omitted. Always look up official VPC endpoints in docs rather than assembling strings.
 
-**29. Java V2 SDK connectTimeout/readTimeout nào ưu tiên cao hơn?**
+**29. In Java V2 SDK, which timeout configuration takes precedence?**
 
-Theo docs, `RuntimeOptions` cho request ưu tiên hơn `Config`, rồi mới tới default.
+Per docs, per-request `RuntimeOptions` overrides client `Config`, which overrides SDK defaults.
 
-**30. V2 SDK có tự retry mọi lỗi business 4xx không?**
+**30. Does the V2 SDK automatically retry every 4xx business error?**
 
-Không. Docs mô tả auto retry hướng tới network failures khi được bật; business errors như invalid params/resource missing cần xử lý riêng.
+No. Docs state auto-retry targets network failures when enabled; business errors like invalid parameters or nonexistent resources require dedicated handling.
 
-**31. Tại sao tránh SDK retry và application retry cùng lúc?**
+**31. Why avoid running SDK retries and application retries simultaneously?**
 
-Số physical attempts có thể nhân lên, vượt API quotas, làm timeout/cost tăng; phải chọn retry owner và total deadline.
+Attempts multiply across layers, tripping quotas and inflating timeouts and costs; designate one retry owner and a global deadline.
 
-**32. Khi `TeaException` xuất hiện, nên ghi những gì?**
+**32. What should you log when a `TeaException` occurs?**
 
-Error code, sanitized message/category, RequestId, operation, Region, duration, retry attempts; không log credentials/Authorization/full sensitive payload.
+Error code, sanitized message/category, `RequestId`, operation, Region, elapsed time, and attempt count—never credentials, `Authorization` headers, or sensitive payloads.
 
-**33. `TeaUnretryableException` chứng minh OpenAPI business đã thất bại hoàn toàn chưa?**
+**33. Does `TeaUnretryableException` prove the cloud rejected the business request?**
 
-Không. Nó thường phản ánh network/request outcome không chắc chắn; với mutation operation, cloud side effect có thể đã xảy ra.
+No. It generally signals network/transport exhaustion with an uncertain outcome; mutating calls may already have executed server-side.
 
-**34. Vì sao cần idempotency/clientToken khi tạo tài nguyên?**
+**34. Why are idempotency and `ClientToken` vital when creating resources?**
 
-Khi timeout/response mất, retry mù có thể tạo duplicate resources; phải dùng client token nếu product API hỗ trợ và reconcile resource states.
+On lost responses or timeouts, blind retries risk duplicate resources; supply `ClientToken` where supported and reconcile resource states.
 
-**35. Live read-only integration test cần điều kiện gì trước khi chạy?**
+**35. What safeguards must surround live read-only integration tests?**
 
-Environment flag rõ ràng, account/Region allowlist, dedicated RAM read-only role, short-lived credentials, bounded timeout/QPS và no mutation.
+Explicit opt-in environment flags, account/Region allowlists, dedicated read-only RAM roles, short-lived credentials, bounded timeouts/QPS, and zero mutations.
 
-**36. Thế nào là “destructive test” và tại sao không chạy mặc định?**
+**36. What is a "destructive test" and why disable it by default?**
 
-Test gọi API tạo/xóa/sửa tài nguyên; có thể phát sinh phí hoặc làm hỏng trạng thái. Chỉ chạy trong dedicated sandbox với approval, ownership, tags, max cost và cleanup.
+Any test calling create/modify/delete APIs, carrying financial cost and state risk. Run only in isolated sandboxes with approval, ownership tags, cost caps, and automated cleanup.
 
-**37. Testcontainers có thay thế Alibaba ECS live tests được không?**
+**37. Can Testcontainers replace live Alibaba ECS integration tests?**
 
-Không. Nó mô phỏng được các dependencies như MySQL/Redis, không mô phỏng đầy đủ Alibaba ECS OpenAPI IAM, signing, Region và control-plane behavior.
+No. It emulates dependencies like MySQL or Redis, not Alibaba Cloud ECS OpenAPI IAM, signing, regional routing, or control-plane behavior.
 
-**38. Tại sao cần lưu SBOM và image digest cùng release?**
+**38. Why archive an SBOM and image digest with every release?**
 
-Để xác định chính xác code/runtime và direct/transitive components đã deploy khi điều tra lỗi/có CVE, thay vì đoán theo POM trên branch hiện tại.
+To trace the exact code and direct/transitive libraries running in production during incidents or CVEs instead of guessing from current git branches.
 
-**39. Một bản SDK upgrade compile PASS có đồng nghĩa production-safe không?**
+**39. Does a passing compile after an SDK upgrade prove production safety?**
 
-Không. Cần runtime adapter/HTTP contract, credential, network, Region và canary validation, plus rollback/reconciliation plan.
+No. You still need adapter/HTTP contract tests, credential/network/Region verification, canaries, rollbacks, and reconciliation plans.
 
-**40. Điều kiện đóng sự cố SDK version regression là gì?**
+**40. What defines closure of an SDK version regression incident?**
 
-Version graph ổn định, lỗi runtime được sửa, adapter contract PASS, live read-only smoke PASS hoặc NOT RUN có lý do, service SLO hồi phục, cloud mutation states được đối soát và artifacts/waiver/rollback được ghi lại.
+A converged dependency graph, resolved runtime errors, passing adapter contracts, passing (or explicitly justified `NOT RUN`) live read-only smoke tests, recovered service SLOs, reconciled cloud mutations, and archived artifacts/waivers/rollback records.
 
-## 21. Thuật ngữ
+## 21. Glossary
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Alibaba Cloud SDK V1 (Classic)** | SDK cũ có các gói `com.aliyuncs.*` |
-| **Alibaba Cloud SDK V2 (Darabonba)** | SDK generated Tea/OpenAPI theo product API version |
-| **Java Async SDK** | SDK asynchronous riêng, package/client/credential types khác |
-| **OpenAPI** | API điều khiển tài nguyên/dịch vụ Alibaba Cloud |
-| **SDK Center** | Portal tra product SDK, version, install và API metadata |
-| **API Version** | Phiên bản operation API gắn product, ví dụ ECS 2014-05-26 |
-| **Artifact Version** | Phiên bản phát hành JAR cụ thể trên Maven |
-| **Maven Coordinates** | Group ID + Artifact ID + version (+ classifier/type khi có) |
-| **Direct Dependency** | Thư viện được khai báo trực tiếp |
-| **Transitive Dependency** | Thư viện được kéo theo từ phụ thuộc khác |
-| **Dependency Graph** | Đồ thị tất cả dependencies thực được chọn |
-| **Dependency Mediation** | Quy tắc Maven chọn một version khi có xung đột |
-| **BOM (Bill of Materials)** | Định nghĩa tập dependency versions cho build |
-| **SBOM (Software Bill of Materials)** | Danh sách components của artifact để audit/security |
-| **dependencyManagement** | Maven mechanism quản lý versions và dependency settings |
-| **Version Catalog** | Gradle mechanism tập trung coordinates/version aliases |
-| **Gradle Platform** | Dependency constraints alignment của Gradle |
-| **Dependency Locking** | Khóa resolved dependency versions để build ổn định |
-| **Maven Enforcer** | Plugin áp build rules về JDK, dependencies, versions |
-| **dependencyConvergence** | Rule yêu cầu dependency graph hội tụ version |
-| **requireUpperBoundDeps** | Rule tránh resolved dependency thấp hơn upper bound |
-| **Exclusion** | Loại một transitive artifact có chủ đích |
-| **Binary Compatibility** | Runtime method/class signatures tương thích |
-| **NoSuchMethodError** | JVM không tìm thấy method mà bytecode gọi |
-| **ClassNotFoundException** | JVM/classloader không tìm thấy class |
-| **Shading/Fat JAR** | Đóng gói/gộp dependencies vào release artifact |
-| **Hexagonal Architecture** | Kiến trúc domain ports và infrastructure adapters |
-| **Port** | Interface độc lập SDK mô tả một nhu cầu ứng dụng |
-| **Adapter** | Triển khai port bằng SDK/HTTP/DB cụ thể |
-| **Anti-Corruption Layer** | Tầng chuyển model/errors ngoài thành domain model |
-| **DTO/Record** | Cấu trúc dữ liệu trao đổi/giá trị trong Java |
-| **SDK Transport Seam** | Interface mỏng dùng giả lập SDK calls trong tests |
-| **DescribeInstances** | ECS OpenAPI liệt kê thông tin ECS instances |
-| **RegionId** | Mã Region áp dụng cho lời gọi/resource |
-| **Endpoint** | Host/API service address dùng gọi OpenAPI |
-| **VPC Endpoint** | Endpoint truy cập qua mạng VPC theo sản phẩm |
-| **NextToken/MaxResults** | Cơ chế phân trang token-based ECS |
-| **Eventual Consistency** | Dữ liệu có thể chưa phản ánh thay đổi ngay lập tức |
-| **TeaException** | Exception cho lỗi OpenAPI/business theo SDK V2 |
-| **TeaUnretryableException** | Exception thường liên quan network retries đã cạn |
-| **RuntimeOptions** | Cấu hình timeout/retry/proxy cho lần gọi SDK V2 |
-| **Credentials Provider** | Đối tượng lấy/refresh STS/AccessKey theo nguồn |
-| **Default Credential Chain** | Chuỗi thứ tự thử credential sources |
-| **RAM/STS/OIDC** | Access control, token tạm và identity federation |
-| **IMDSv2** | Cơ chế instance metadata được bảo vệ |
-| **TLS/mTLS** | Mã hóa và (tùy chế độ) xác thực kết nối |
-| **RequestId** | Mã yêu cầu từ Alibaba Cloud để tra OpenAPI Diagnostics |
-| **Unit Test** | Test logic trong process, không phụ thuộc cloud |
-| **Fake/Mock** | Thay dependency bằng implementation giả hoặc behavior stub |
-| **Contract Test** | Kiểm mô tả và serialization giữa adapter và protocol/schema |
-| **WireMock** | HTTP stub server thường dùng trong integration/contract tests |
-| **Testcontainers** | Chạy local containers của phụ thuộc như database trong tests |
-| **Integration Test** | Kiểm nhiều thành phần thực, có thể gọi staging cloud |
-| **Smoke Test** | Kiểm nhanh một đường gọi trọng yếu trên môi trường gần thực |
-| **Test Pyramid** | Tổ chức nhiều unit, ít integration, rất ít E2E |
-| **CI/CD Gate** | Điều kiện kiểm tra bắt buộc trước promotion/deploy |
-| **Canary Release** | Phát hành cho phần nhỏ traffic trước rollout toàn bộ |
-| **Rollback/Reconciliation** | Trả code về bản cũ và đối soát side effects còn lại |
-| **CVE/VEX** | Vulnerability identifier / Vulnerability Exploitability Exchange |
-| **Artifact Digest** | Hash định danh build/container release |
-| **Provenance** | Bằng chứng build inputs/outputs và nguồn gốc artifact |
-| **Idempotency** | Lặp cùng ý định không tạo side effect trùng |
-| **ClientToken** | Token chống trùng khi OpenAPI mutation hỗ trợ |
-| **Throttling/Backoff** | Giới hạn QPS và thời gian chờ trước retry |
-| **SLS/ARMS/CloudMonitor** | Logging/tracing/cloud monitoring trên Alibaba Cloud |
+| **Alibaba Cloud SDK V1 (Classic)** | Legacy SDK family using `com.aliyuncs.*` packages |
+| **Alibaba Cloud SDK V2 (Darabonba)** | Tea/OpenAPI SDK generated per product API version |
+| **Java Async SDK** | Separate asynchronous SDK with distinct packages, clients, and credential types |
+| **OpenAPI** | APIs for managing Alibaba Cloud resources and services |
+| **SDK Center** | Portal listing product SDKs, versions, install instructions, and API metadata |
+| **API Version** | Product API specification version, e.g., ECS `2014-05-26` |
+| **Artifact Version** | Specific JAR release version on Maven |
+| **Maven Coordinates** | `groupId` + `artifactId` + `version` (+ classifier/type if applicable) |
+| **Direct Dependency** | Library declared directly by the project |
+| **Transitive Dependency** | Library pulled in indirectly via another dependency |
+| **Dependency Graph** | Graph of all resolved project dependencies |
+| **Dependency Mediation** | Maven's rules for picking one version when conflicts occur |
+| **BOM (Bill of Materials)** | Build manifest aligning compatible dependency versions |
+| **SBOM (Software Bill of Materials)** | Inventory of an artifact's components for auditing and security |
+| **`dependencyManagement`** | Maven block controlling transitive/declared versions and scopes |
+| **Version Catalog** | Gradle mechanism centralizing coordinates and version aliases |
+| **Gradle Platform** | Gradle dependency constraint alignment mechanism |
+| **Dependency Locking** | Persisting resolved dependency versions for reproducible builds |
+| **Maven Enforcer** | Plugin enforcing JDK, dependency, and version rules |
+| **`dependencyConvergence`** | Rule requiring all paths to an artifact to agree on one version |
+| **`requireUpperBoundDeps`** | Rule preventing resolved versions older than any transitive bound |
+| **Exclusion** | Explicitly omitting a transitive artifact |
+| **Binary Compatibility** | Runtime compatibility of class and method signatures |
+| **`NoSuchMethodError`** | JVM error when runtime bytecode lacks a method expected at compile time |
+| **`ClassNotFoundException`** | Error when the JVM/classloader cannot locate a class |
+| **Shading / Fat JAR** | Packaging dependencies into a single runnable release artifact |
+| **Hexagonal Architecture** | Architecture separating domain ports from infrastructure adapters |
+| **Port** | SDK-independent interface expressing an application need |
+| **Adapter** | Concrete implementation of a port using an SDK, HTTP client, or DB |
+| **Anti-Corruption Layer** | Layer translating external models/errors into clean domain types |
+| **DTO / Record** | Data-transfer structure / Java record |
+| **SDK Transport Seam** | Thin interface enabling offline faking/mocking of SDK calls |
+| **`DescribeInstances`** | ECS OpenAPI listing ECS instance metadata |
+| **`RegionId`** | Region identifier targeted by an API call or resource |
+| **Endpoint** | Service hostname/address used for OpenAPI requests |
+| **VPC Endpoint** | Private endpoint accessed over a VPC where supported |
+| **`NextToken`/`MaxResults`** | Token-based ECS pagination parameters |
+| **Eventual Consistency** | Distributed reads may temporarily lag recent mutations |
+| **`TeaException`** | SDK V2 exception representing OpenAPI/business errors |
+| **`TeaUnretryableException`** | Exception typically signaling exhausted network retries |
+| **`RuntimeOptions`** | Per-call timeout/retry/proxy overrides in SDK V2 |
+| **Credentials Provider** | Component resolving and refreshing STS/AccessKey credentials |
+| **Default Credential Chain** | Ordered lookup sequence across credential sources |
+| **RAM / STS / OIDC** | Access control, temporary tokens, and identity federation |
+| **IMDSv2** | Session-hardened instance metadata service |
+| **TLS / mTLS** | Transport encryption and optional mutual authentication |
+| **`RequestId`** | Server-generated request identifier used in OpenAPI Diagnostics |
+| **Unit Test** | Fast in-process test with zero cloud dependencies |
+| **Fake / Mock** | Test double substituting real dependencies or stubbing behavior |
+| **Contract Test** | Test checking serialization, wire format, and schema mapping |
+| **WireMock** | Local HTTP stub server used in contract/integration tests |
+| **Testcontainers** | Runs real containerized dependencies (like DBs) during tests |
+| **Integration Test** | Tests interacting across real components or staging cloud |
+| **Smoke Test** | Quick validation of a critical path in a realistic environment |
+| **Test Pyramid** | Strategy favoring many unit tests, fewer integration tests, minimal E2E |
+| **CI/CD Gate** | Automated verification required prior to promotion/deployment |
+| **Canary Release** | Exposing a new release to a small traffic slice before full rollout |
+| **Rollback / Reconciliation** | Reverting application artifacts and reconciling lingering cloud side effects |
+| **CVE / VEX** | Vulnerability identifier / Vulnerability Exploitability Exchange |
+| **Artifact Digest** | Cryptographic hash uniquely identifying a built artifact/image |
+| **Provenance** | Verifiable metadata linking build inputs, outputs, and origin |
+| **Idempotency** | Repeating an intent without producing duplicate side effects |
+| **`ClientToken`** | Deduplication token supported by select mutating OpenAPIs |
+| **Throttling / Backoff** | Rate limiting and waiting progressively between retries |
+| **SLS / ARMS / CloudMonitor** | Alibaba Cloud logging, tracing/APM, and monitoring services |
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-Các nguồn được tham khảo cho môi trường **2026**, ưu tiên Alibaba Cloud SDK/OpenAPI Documentation, Apache Maven/Gradle, WireMock và CycloneDX. Các Java API, phiên bản Maven plugins, SDK security defaults và ECS/VPC endpoint có thể thay đổi theo Region, product version và runtime. **Hãy tra SDK Center/Maven Central để chọn phiên bản được hỗ trợ khi làm production, không coi phiên bản ví dụ trong bài là luôn mới nhất**.
+Sources verified for the **2026** ecosystem, prioritizing Alibaba Cloud SDK/OpenAPI Documentation, Apache Maven/Gradle, WireMock, and CycloneDX. Java APIs, Maven plugin versions, SDK security defaults, and ECS/VPC endpoints vary across Regions, product versions, and runtimes. **Check SDK Center / Maven Central for currently supported versions in production—never assume versions shown in examples remain the latest.**
 
-### A. Alibaba Cloud Java SDK V2 và OpenAPI
+### A. Alibaba Cloud Java SDK V2 and OpenAPI
 
 1. [Alibaba Cloud SDK – V2.0 Java SDK common dependencies/configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-sdk/).
 2. [Alibaba Cloud SDK – Integrate Java SDK V2 and initialize client](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-integrated-sdk).
@@ -2420,19 +2420,19 @@ Các nguồn được tham khảo cho môi trường **2026**, ưu tiên Alibaba
 13. [Alibaba Cloud SDK – Generic API calls with Java V2](https://www.alibabacloud.com/help/en/sdk/developer-reference/generalized-call-java).
 14. [Alibaba Cloud ECS – DescribeInstances API contract and pagination](https://www.alibabacloud.com/help/en/ecs/api-describeinstances).
 
-### B. Maven và Gradle
+### B. Maven and Gradle
 
-15. [Apache Maven – Introduction to dependency mechanism, BOM và mediation](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism).
+15. [Apache Maven – Introduction to dependency mechanism, BOM and mediation](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism).
 16. [Apache Maven Enforcer – dependencyConvergence](https://maven.apache.org/components/enforcer/enforcer-rules/dependencyConvergence.html).
 17. [Apache Maven Enforcer – requireUpperBoundDeps](https://maven.apache.org/components/enforcer/enforcer-rules/requireUpperBoundDeps.html).
 18. [Gradle – Dependency locking](https://docs.gradle.org/current/userguide/dependency_locking.html).
 19. [Gradle – Platforms and version alignment](https://docs.gradle.org/current/userguide/platforms.html).
 
-### C. Kiểm thử và SBOM
+### C. Testing and SBOM
 
 20. [WireMock – JUnit 5/Jupiter extension](https://wiremock.org/docs/junit-jupiter/).
 21. [CycloneDX Maven plugin – Aggregate SBOM](https://cyclonedx.github.io/cyclonedx-maven-plugin/index.html).
 
-### Tổng kết
+### Summary
 
-Quản lý dependency và kiểm thử cloud adapter hiệu quả dựa trên **ba nguyên tắc**: **phiên bản SDK/runtime phải có nguồn gốc, được pin và kiểm tra classpath thực tế**; **domain không phụ thuộc trực tiếp generated SDK models**, mà giao tiếp qua port và adapter chuyển đổi request/response/errors; và **tests phải được phân tầng** — unit tests không cần credentials, adapter contract tests dùng SDK thật với HTTP stub, integration tests chỉ đọc trong cloud lab với RAM role được phê duyệt. Khi nâng cấp, phải có dependency graph diff, CI/SBOM/security gates, timeout/retry policy, RequestId diagnostics, canary và rollback **kèm đối soát tài nguyên đã thay đổi**. Một build xanh **không đủ chứng minh** ứng dụng đã an toàn khi gọi Alibaba Cloud OpenAPI.
+Effective dependency management and cloud adapter testing rest on **three core principles**: **SDK/runtime versions must be traceable, pinned, and tested against the real runtime classpath**; **domain code must stay decoupled from generated SDK models** via ports and adapters translating requests, responses, and errors; and **tests must be layered**—credential-free unit tests, real-SDK contract tests against HTTP stubs, and read-only cloud lab integration tests using approved RAM roles. Upgrades demand dependency graph diffs, CI/SBOM/security gates, explicit timeout/retry policies, `RequestId` diagnostics, canaries, and rollbacks **paired with resource reconciliation**. A passing build alone **never proves** an application calls Alibaba Cloud OpenAPI safely.

@@ -1,37 +1,37 @@
-# Kiểm tra trạng thái thay vì phơi bày toàn bộ giao diện quản trị
+# Checking Status Instead of Exposing the Full Management Interface
 
-## 1. Mục tiêu: quan sát đủ để vận hành, không mở thừa quyền quản trị
+## 1. Goal: Observe Enough to Operate Without Exposing Excess Admin Privileges
 
-Apache Tomcat là servlet container cho ứng dụng web Java. Ngoài các HTTP Connector phục vụ người dùng, một instance còn có thể có Tomcat Manager, Host Manager, JMX, các agent giám sát, cổng debug và những cơ chế điều khiển tiến trình. Các giao diện này có công dụng khác nhau và **không nên cùng được công khai chỉ để một hệ thống giám sát biết Tomcat có đang hoạt động hay không**.
+Apache Tomcat is a servlet container for Java web applications. Beyond user-facing HTTP Connectors, an instance may also include Tomcat Manager, Host Manager, JMX, monitoring agents, debug ports, and process-control mechanisms. These interfaces serve different purposes and **must not all be exposed publicly merely so a monitoring system can tell whether Tomcat is running**.
 
-Một bộ cân bằng tải thường chỉ cần biết: “Backend này có sẵn sàng nhận request mới không?”. Kubernetes cần thêm tín hiệu “Tiến trình này có còn sống?” và có thể cần tín hiệu “Ứng dụng đã khởi động xong chưa?”. Đội vận hành có thể cần metric về thread, request, GC và session. Những nhu cầu đó không đồng nghĩa phải cho monitor quyền deploy WAR, undeploy Context, truy cập JMX từ xa hay thay đổi cấu hình máy chủ.
+A load balancer usually only needs to know: "Is this backend ready to accept new requests?". Kubernetes additionally needs a signal for "Is this process still alive?" and possibly "Has the application finished starting up?". Operations teams may need metrics on threads, requests, GC, and sessions. Those needs do not mean giving a monitor permission to deploy WARs, undeploy Contexts, access remote JMX, or alter server configuration.
 
-**Nguyên tắc thiết kế:** cung cấp **health/status endpoint tối thiểu, có hợp đồng rõ ràng**, đặt sau ranh giới mạng và quyền phù hợp; tách biệt nó với giao diện quản trị có quyền thay đổi trạng thái. Khi cần thao tác quản trị thực sự, dùng kênh riêng có xác thực mạnh, phân quyền và audit.
+**Design principle:** provide a **minimal health/status endpoint with a clear contract**, placed behind appropriate network boundaries and permissions; keep it separate from administrative interfaces capable of mutating state. When real administrative operations are needed, use a dedicated channel with strong authentication, authorization, and auditing.
 
-Bài này giải thích cách xác định loại trạng thái cần kiểm tra, triển khai Servlet health endpoint, tích hợp reverse proxy/Kubernetes/load balancer, bảo vệ Tomcat Manager/JMX và xử lý sự cố trong production.
+This lesson explains how to choose which status signals to check, implement a Servlet health endpoint, integrate reverse proxies/Kubernetes/load balancers, protect Tomcat Manager/JMX, and troubleshoot in production.
 
-## 2. Vì sao không dùng ngay giao diện Tomcat Manager cho mọi health check?
+## 2. Why Not Use the Tomcat Manager Interface for Every Health Check?
 
-Tomcat Manager web application có các chức năng vận hành như liệt kê ứng dụng, xem trạng thái và thực hiện triển khai hoặc quản lý Context tùy vai trò được cấp. Host Manager phục vụ các thao tác liên quan đến virtual host. Chúng là **giao diện quản trị**, không phải mặc nhiên là API sức khỏe công khai.
+The Tomcat Manager web application provides operational functions such as listing applications, viewing status, and deploying or managing Contexts depending on granted roles. Host Manager handles operations related to virtual hosts. They are **administrative interfaces**, not inherently public health APIs.
 
-Một số đường dẫn thường gặp nếu ứng dụng quản trị được triển khai:
+Common paths if administrative applications are deployed:
 
-| Đường dẫn hoặc thành phần | Nhóm chức năng | Rủi ro khi mở rộng truy cập |
+| Path or Component | Functional Group | Risk When Access Is Broadened |
 |---|---|---|
-| `/manager/html` | Giao diện Manager dạng HTML | Nếu credential/role bị lộ, có thể dẫn đến thao tác triển khai ngoài ý muốn |
-| `/manager/text/*` | API Manager dạng text, phụ thuộc quyền | Tự động hóa deploy/undeploy có thể bị lạm dụng |
-| `/manager/status` | Thông tin trạng thái qua Manager app | Có thể lộ cấu hình, tài nguyên và dữ liệu vận hành nhiều hơn một health check |
-| `/host-manager/html` | Quản lý virtual host | Quyền tác động cấu hình host nhạy cảm |
-| JMX remote | MBean về container/JVM và có thể có thao tác quản trị | Lộ thông tin nội bộ hoặc quyền thao tác MBean |
-| JDWP/debug | Điều khiển/quan sát chương trình ở mức debugger | Không phù hợp để truy cập từ mạng không tin cậy |
+| `/manager/html` | HTML Manager interface | If credentials/roles leak, can lead to unintended deployments |
+| `/manager/text/*` | Text Manager API, role-dependent | Automated deploy/undeploy can be abused |
+| `/manager/status` | Status information via Manager app | Can expose configuration, resources, and operational data beyond a health check |
+| `/host-manager/html` | Virtual host management | Sensitive host-configuration modification privileges |
+| JMX remote | Container/JVM MBeans and potential management actions | Exposes internal details or MBean manipulation rights |
+| JDWP/debug | Debugger-level program inspection/control | Unsuitable for access from untrusted networks |
 
-Một URL có từ “status” **không tự động là endpoint an toàn để public**. Ví dụ `/manager/status` vẫn là một phần của ứng dụng Manager; nó có chính sách role và có thể cung cấp thông tin vận hành sâu hơn HTTP health endpoint chỉ trả `UP` hay `NOT_READY`.
+A URL containing the word "status" **is not automatically safe to make public**. For example, `/manager/status` is still part of the Manager application; it enforces role policies and can expose deeper operational details than an HTTP health endpoint returning only `UP` or `NOT_READY`.
 
-Nếu không dùng Manager/Host Manager, lựa chọn tốt là **không triển khai** các web application đó. Nếu bắt buộc dùng, giữ chúng trong mạng quản trị, bật HTTPS và xác thực phù hợp, giới hạn vai trò và quan sát hoạt động. Không làm yếu chính sách của Manager chỉ để bộ giám sát gửi request dễ hơn.
+If Manager/Host Manager are unused, the best option is **not to deploy** those web applications. If required, keep them on a management network, enable HTTPS and proper authentication, restrict roles, and monitor activity. Never weaken Manager policies just to make probe requests easier for a monitor.
 
-## 3. Sơ đồ tách luồng người dùng, health check và quản trị
+## 3. Diagram Separating User Traffic, Health Checks, and Administration
 
-Một kiến trúc tham khảo:
+A reference architecture:
 
 ~~~text
                            Internet
@@ -52,89 +52,89 @@ Một kiến trúc tham khảo:
                  |                          |
        [Load balancer probe]      [Monitoring / collector]
                  |                          |
-                 +---- chỉ đọc, tối thiểu ---+
+                 +--- read-only, minimal ---+
 
               [Admin / bastion / VPN]
                            |
-             xác thực mạnh + RBAC + audit
+             strong auth + RBAC + audit
                            |
                  [Management interface]
-                  (nếu thực sự cần)
+                  (only if truly needed)
 ~~~
 
-Các đường đi nên được kiểm soát riêng:
+Each path should be controlled independently:
 
-- **Người dùng cuối:** truy cập các ứng dụng được phát hành qua reverse proxy, không được vào Manager hoặc endpoint debug.
-- **Health checker:** chỉ cần trả lời một câu hỏi trạng thái, thường bằng GET đến đường dẫn được bảo vệ ở tầng mạng.
-- **Metrics collector:** đọc metric theo quyền tối thiểu, có thể ở endpoint khác hoặc qua exporter được bảo vệ.
-- **Người quản trị:** chỉ có thể thao tác sau xác thực, phê duyệt và qua mạng quản trị.
+- **End users:** access published applications via the reverse proxy, never reaching Manager or debug endpoints.
+- **Health checkers:** only need an answer to one status question, usually via GET to a network-protected path.
+- **Metrics collectors:** read metrics with least privilege, possibly at a separate endpoint or via a secured exporter.
+- **Administrators:** act only after authentication, approval, and over the management network.
 
-Trong nhiều hệ thống, health check và metrics được lấy từ mạng nội bộ nhưng có credential khác nhau. Không tái sử dụng credential có quyền `manager-script` hoặc `manager-gui` cho probe chỉ cần biết ứng dụng có READY hay không.
+In many systems, health checks and metrics are queried from internal networks using distinct credentials. Never reuse credentials holding `manager-script` or `manager-gui` for a probe that only checks whether an application is READY.
 
-## 4. Ba tín hiệu: liveness, readiness và startup
+## 4. Three Signals: Liveness, Readiness, and Startup
 
-Một HTTP 200 duy nhất không trả lời tất cả câu hỏi vận hành. Ba loại tín hiệu phổ biến:
+A single HTTP 200 cannot answer every operational question. Three common signals:
 
-| Tín hiệu | Câu hỏi | Khi thất bại nên làm gì? | Không nên kiểm tra |
+| Signal | Question | What to Do on Failure? | What Not to Check |
 |---|---|---|---|
-| **Liveness** | Tiến trình/ứng dụng còn có thể tiếp tục chạy không? | Cân nhắc restart nếu đạt ngưỡng liên tiếp | Dependency mạng có thể lỗi tạm thời |
-| **Readiness** | Instance đã sẵn sàng nhận request người dùng mới chưa? | Đưa instance ra khỏi routing/load-balancer pool | Những dependency không thiết yếu cho chức năng được phục vụ |
-| **Startup** | Instance đã hoàn tất giai đoạn khởi tạo cần thiết chưa? | Chờ trong ngân sách khởi động, sau đó xử lý lỗi khởi tạo | Yêu cầu phản hồi quá sớm khi WAR/JSP/cache đang khởi tạo |
+| **Liveness** | Can the process/application still keep running? | Consider restarting after consecutive failures reach threshold | Network dependencies that may fail transiently |
+| **Readiness** | Is this instance ready to accept new user requests? | Remove instance from routing/load-balancer pool | Dependencies not essential to the served functionality |
+| **Startup** | Has this instance completed required initialization? | Wait within the startup budget, then handle init failure | Requiring early responses while WAR/JSP/caches initialize |
 
-Liveness không nên gọi database trong mỗi probe. Nếu database mất kết nối năm phút, việc restart tất cả Tomcat node liên tục thường chỉ làm tải phục hồi tăng lên. Readiness có thể phản ánh mất dependency thiết yếu, tùy chính sách; instance bị đánh dấu không sẵn sàng nhưng không cần tự restart chỉ vì dịch vụ ngoài đang lỗi.
+Liveness should not query the database on every probe. If the database drops connectivity for five minutes, continuously restarting every Tomcat node usually just increases recovery load. Readiness can reflect loss of an essential dependency per policy; the instance is marked unready without restarting just because an external service is down.
 
-Startup probe hữu ích cho những ứng dụng có thời gian khởi động dài, ví dụ phải nạp cache hoặc thực hiện warm-up có kiểm soát. Nó giúp tránh liveness đánh giá ứng dụng “chết” quá sớm khi ứng dụng vẫn đang khởi tạo.
+Startup probes are helpful for applications with long initialization times, such as loading caches or running controlled warm-ups. They prevent liveness from declaring an application "dead" too early while it is still initializing.
 
-Các thuật ngữ này phổ biến trong Kubernetes, nhưng ý tưởng cũng áp dụng với service manager và load balancer ngoài Kubernetes.
+These terms are popularized by Kubernetes, though the same concepts apply to service managers and load balancers outside Kubernetes.
 
-## 5. “Tomcat đã chạy” khác “web application đã sẵn sàng”
+## 5. "Tomcat Is Running" Differs from "Web Application Is Ready"
 
-Một instance có thể ở những trạng thái khác nhau:
+An instance can be in different states:
 
-1. JVM process tồn tại.
-2. Socket Connector đã bind, chấp nhận TCP.
-3. HTTP parser có thể trả response.
-4. Context `/shop` đã deploy, các Servlet/Filter/Listener đã khởi tạo.
-5. Dependency cần thiết của `/shop` như datasource, cache hoặc IAM đáp ứng.
-6. Một luồng nghiệp vụ thực tế có thể phục vụ request thành công trong ngân sách độ trễ.
+1. The JVM process exists.
+2. The Connector socket has bound and accepts TCP.
+3. The HTTP parser can return responses.
+4. Context `/shop` is deployed, and Servlets/Filters/Listeners have initialized.
+5. Required dependencies of `/shop` such as datasource, cache, or IAM respond.
+6. An actual business flow can serve requests successfully within the latency budget.
 
-Lệnh `systemctl is-active tomcat` xác nhận service manager thấy dịch vụ đang hoạt động, **không chứng minh** Context đã sẵn sàng. TCP connect đến 8080 cũng chỉ chứng minh có listener. Request tới `/` trả 200 có thể được phục vụ bởi ROOT web application hoặc DefaultServlet, trong khi Context `/shop` đang lỗi khởi tạo.
+`systemctl is-active tomcat` confirms the service manager sees the unit as active, **not** that the Context is ready. A TCP connect to 8080 only proves a listener exists. A 200 response on `/` may be served by the ROOT web application or `DefaultServlet`, while Context `/shop` failed startup.
 
-Vì vậy, health check cho việc định tuyến ứng dụng nên kiểm tra **đúng Context/path và đúng điều kiện sẵn sàng**. Nếu một Tomcat instance có nhiều Context, cần quyết định readiness theo Context hoặc readiness tổng hợp. Không để health endpoint của ứng dụng A trả 200 thay cho ứng dụng B.
+Therefore, health checks for routing should check **the exact Context/path and readiness conditions**. If one Tomcat instance hosts multiple Contexts, decide between per-Context readiness and aggregated readiness. Never let application A's health endpoint return 200 on behalf of application B.
 
-## 6. Hợp đồng HTTP cho health endpoint tối thiểu
+## 6. HTTP Contract for a Minimal Health Endpoint
 
-Một thiết kế có thể dùng:
+One design can use:
 
 ~~~text
 GET /shop/internal/health/live
 GET /shop/internal/health/ready
 ~~~
 
-Hợp đồng ví dụ:
+Example contract:
 
-| Endpoint | Điều kiện | Trả về |
+| Endpoint | Condition | Response |
 |---|---|---|
-| `/internal/health/live` | Servlet/Context có thể phục vụ yêu cầu tối thiểu | `204 No Content` hoặc `200 OK` |
-| `/internal/health/ready` | Ứng dụng đủ điều kiện nhận request mới | `200 OK` với body ngắn `READY` |
-| `/internal/health/ready` | Chưa khởi tạo xong, đang drain hoặc dependency thiết yếu lỗi | `503 Service Unavailable` với body ngắn `NOT_READY` |
+| `/internal/health/live` | Servlet/Context can serve minimal requests | `204 No Content` or `200 OK` |
+| `/internal/health/ready` | App meets criteria to accept new requests | `200 OK` with short body `READY` |
+| `/internal/health/ready` | Still initializing, draining, or essential dependency failed | `503 Service Unavailable` with short body `NOT_READY` |
 
-Chọn status theo hợp đồng với loại probe thật. `204` có thể phù hợp liveness vì không cần body; một số monitor chỉ chấp nhận `200` nên cần kiểm tra cấu hình tool trước khi triển khai. Đừng cố dùng riêng `302 Redirect`, trang HTML login hoặc một trang mặc định như tín hiệu “healthy”.
+Choose status codes matching your real probe's contract. `204` suits liveness because no body is needed; some monitors accept only `200`, so check tool settings before deploying. Never rely on `302 Redirect`, an HTML login page, or a default page as a "healthy" signal.
 
-Response health nên:
+Health responses should:
 
-- Có thời gian xử lý ngắn và giới hạn tài nguyên.
-- Không tạo `HttpSession` hoặc sửa dữ liệu nghiệp vụ.
-- Không lộ phiên bản Tomcat/Java, path nội bộ, secret, stack trace hoặc danh sách account.
-- Không bị cache sai trên proxy hoặc CDN; cân nhắc `Cache-Control: no-store`.
-- Có trạng thái thất bại rõ ràng và được monitor hiểu đúng.
-- Được truy cập chỉ từ nguồn có quyền kiểm tra.
+- Have short execution times and bounded resources.
+- Never create an `HttpSession` or mutate business data.
+- Never leak Tomcat/Java versions, internal paths, secrets, stack traces, or account lists.
+- Avoid stale caching on proxies or CDNs; consider `Cache-Control: no-store`.
+- Express clear failure states properly interpreted by monitors.
+- Be accessible only from sources authorized to probe.
 
-HTTP 200 không nên có nghĩa “mọi thứ ở cả hệ thống đều hoàn hảo”. Hợp đồng phải mô tả **các dependency bắt buộc để instance nhận request**, tránh làm readiness quá nhạy với hệ thống phụ.
+HTTP 200 should not mean "everything in the entire ecosystem is perfect." The contract must describe **dependencies strictly required for the instance to accept requests**, avoiding making readiness overly brittle to auxiliary systems.
 
-## 7. Ví dụ Servlet liveness và readiness
+## 7. Liveness and Readiness Servlet Example
 
-Ví dụ dùng Jakarta Servlet namespace, phù hợp nhánh Tomcat hỗ trợ `jakarta.servlet`. Tạo Servlet đơn giản, không cần Tomcat Manager:
+Example using the Jakarta Servlet namespace, suited for Tomcat branches supporting `jakarta.servlet`. Create a simple Servlet without needing Tomcat Manager:
 
 ~~~java
 package com.example.ops;
@@ -177,19 +177,19 @@ public class HealthServlet extends HttpServlet {
 }
 ~~~
 
-Đặc điểm:
+Characteristics:
 
-- **Không gọi** `request.getSession()`, nên endpoint không tự tạo session.
-- Liveness chỉ trả một phản hồi tối thiểu; không truy cập database.
-- Readiness lấy trạng thái từ `AtomicBoolean` gắn với ứng dụng.
-- Nếu chưa có trạng thái, readiness mặc định **false**, tránh báo READY khi chưa khởi tạo.
-- Response chỉ gồm mã trạng thái và text cố định, không tiết lộ nội bộ.
+- **Does not call** `request.getSession()`, so the endpoint never creates sessions.
+- Liveness returns a minimal response only; it does not access the database.
+- Readiness reads its state from an `AtomicBoolean` bound to the application.
+- If state is absent, readiness defaults to **false**, preventing READY before initialization.
+- Responses contain only status codes and fixed text, leaking no internals.
 
-Đây là **khung minh họa**, không phải hệ thống giám sát hoàn chỉnh. Ai cập nhật `health.ready` là phần quan trọng phải thiết kế tiếp. Đặt flag thành true khi khởi tạo thành công và chuyển false lúc instance không còn đáp ứng điều kiện phục vụ, chứ không hardcode true vô điều kiện.
+This is an **illustrative skeleton**, not a complete monitoring system. Who updates `health.ready` is the critical next design piece. Set the flag to true only after initialization succeeds, and flip it to false when the instance can no longer serve—never hardcode unconditional true.
 
-## 8. Ai quyết định readiness? Trạng thái vòng đời và dependency
+## 8. Who Decides Readiness? Lifecycle States and Dependencies
 
-Một cách đơn giản là khởi tạo một flag tại thời điểm ứng dụng bắt đầu:
+A simple approach initializes a flag at application startup:
 
 ~~~java
 package com.example.ops;
@@ -210,9 +210,9 @@ public class HealthLifecycle implements ServletContextListener {
         ServletContext context = event.getServletContext();
         context.setAttribute("health.ready", ready);
 
-        // Bootstrap thực tế sẽ set ready=true khi các thành phần
-        // thiết yếu đã khởi tạo thành công.
-        // Không set true trước bước xác minh đó.
+        // Real bootstrap sets ready=true once essential
+        // components have initialized successfully.
+        // Do not set true before that verification step.
     }
 
     @Override
@@ -222,104 +222,104 @@ public class HealthLifecycle implements ServletContextListener {
 }
 ~~~
 
-Ví dụ này **cố ý để readiness false** cho đến khi bootstrap của ứng dụng thực sự xác nhận sẵn sàng. Nếu copy nguyên xi mà không cập nhật flag thì readiness luôn trả 503. Production cần có một thành phần giữ trạng thái khởi tạo và cập nhật nó một cách thread-safe.
+This example **intentionally keeps readiness false** until application bootstrap confirms readiness. Copying it verbatim without updating the flag will always return 503 for readiness. Production needs a component holding initialization state and updating it thread-safely.
 
-Gợi ý trạng thái có thể gồm:
+Suggested states:
 
 ~~~text
 STARTING -> READY -> DRAINING -> STOPPED
                |
-               +-> NOT_READY (dependency thiết yếu lỗi)
+               +-> NOT_READY (essential dependency failure)
                |
-               +-> READY (dependency phục hồi)
+               +-> READY (dependency recovered)
 ~~~
 
-Một `AtomicBoolean` phù hợp cho ví dụ hai trạng thái, nhưng ứng dụng thật có thể muốn state machine với lý do và timestamp để log/metric nội bộ. Không trả toàn bộ chi tiết đó cho endpoint public hoặc proxy health probe.
+An `AtomicBoolean` suits a two-state example, whereas real applications may want a state machine with reasons and timestamps for internal logs/metrics. Do not expose all those details to public endpoints or proxy health probes.
 
-**Quan trọng:** `contextDestroyed()` thường xảy ra ở giai đoạn Context ngừng chạy; nó không thay thế bước drain từ load balancer trước shutdown. Đối với rolling deployment, nên đặt trạng thái DRAINING/NOT_READY trước rồi chờ request đang thực thi.
+**Important:** `contextDestroyed()` typically runs as the Context is already stopping; it does not replace draining from the load balancer before shutdown. For rolling deployments, mark `DRAINING`/`NOT_READY` earlier and wait for in-flight requests.
 
-## 9. Readiness nên kiểm tra dependency nào?
+## 9. Which Dependencies Should Readiness Check?
 
-Không có danh sách dependency chuẩn cho mọi ứng dụng. Một API chỉ đọc nội dung tĩnh có yêu cầu khác một hệ thống xử lý đơn hàng bắt buộc ghi database.
+There is no single dependency list for every application. A static-content read API has different requirements from an order-processing system requiring database writes.
 
-Ma trận quyết định:
+Decision matrix:
 
-| Thành phần | Có thể liên quan readiness? | Lưu ý |
+| Component | Potentially Readiness-Relevant? | Notes |
 |---|---|---|
-| Application bootstrap | Có | Chưa load config/class/resource thiết yếu thì chưa READY |
-| Database bắt buộc cho mọi nghiệp vụ chính | Có, nếu việc mất kết nối khiến instance không thể phục vụ | Không truy vấn nặng trên mọi probe |
-| Redis/cache có fallback an toàn | Có thể không | Nếu cache lỗi nhưng service vẫn xử lý được, tránh rút hết node |
-| Email/notification phụ trợ | Thường không | Lỗi email không nhất thiết khiến toàn bộ API không sẵn sàng |
-| Công cụ analytics bên ngoài | Thường không | Không để gián đoạn ngoài hệ thống ảnh hưởng readiness của mọi node |
-| Disk/tệp bắt buộc | Có thể | Kiểm tra có giới hạn, không quét filesystem lớn |
-| Thread pool/tài nguyên bão hòa lâu dài | Có thể | Dùng ngưỡng, hysteresis; tránh phản ứng theo một spike ngắn |
+| Application bootstrap | Yes | Until essential config/classes/resources load, not READY |
+| Database required for core business flows | Yes, if losing connectivity prevents serving | Do not run heavy queries on every probe |
+| Redis/cache with safe fallback | Probably not | If the service still operates when cache fails, avoid pulling all nodes |
+| Auxiliary email/notification | Usually not | Email failure should not mark the entire API unready |
+| External analytics tools | Usually not | Do not let external outages take down readiness across all nodes |
+| Required disk/files | Possibly | Use bounded checks; never scan huge filesystems |
+| Sustained thread pool/resource saturation | Possibly | Use thresholds and hysteresis; avoid reacting to brief spikes |
 
-Một nguy cơ: nếu database chung bị lỗi và **mọi** Tomcat node đều đánh dấu NOT_READY, load balancer có thể không còn backend nào. Điều đó có thể phản ánh đúng việc service hiện không thể xử lý request, nhưng cần thiết kế degradation, error response và chiến lược hồi phục thay vì tự động restart mọi node.
+One hazard: if a shared database fails and **every** Tomcat node marks itself `NOT_READY`, the load balancer may have zero backends left. That may accurately reflect inability to serve, but you must design graceful degradation, error responses, and recovery strategies rather than auto-restarting every node.
 
-Readiness nên dựa trên **khả năng phục vụ hợp đồng ứng dụng**, không dựa vào mọi chỉ số phụ. Nếu chỉ một nhóm API không sẵn sàng, đôi khi tốt hơn là báo lỗi có kiểm soát ở chính nhóm API ấy và giữ các chức năng còn lại.
+Readiness should reflect **ability to fulfill the application's core contract**, not every secondary metric. If only one API subset is down, it is often better to return controlled errors on that subset while keeping remaining functions available.
 
-## 10. Probe phải nhẹ, nhanh, có timeout và không gây tải vòng lặp
+## 10. Probes Must Be Light, Fast, Bounded by Timeouts, and Non-Amplifying
 
-Giả sử một load balancer kiểm tra 30 node, mỗi node 2 lần/giây. Nếu mỗi lần readiness chạy một truy vấn database lớn, riêng health check đã tạo thêm hàng chục truy vấn/giây ngay cả khi không có người dùng.
+Suppose a load balancer probes 30 nodes twice per second. If each readiness check runs a heavy database query, health checks alone generate dozens of queries per second even with zero users.
 
-Một kiểm tra tốt:
+A good check:
 
-- Dựa trên trạng thái cache hoặc snapshot được cập nhật nền theo chu kỳ.
-- Dùng timeout ngắn, có ngân sách tổng thời gian rõ ràng.
-- Không chờ vô hạn JDBC pool hoặc HTTP client.
-- Không lock trên tài nguyên dùng chung với request nghiệp vụ quá lâu.
-- Không tạo thread mới mỗi lần nhận probe.
-- Không thực hiện side effect như tạo đơn hàng, xóa cache hoặc chạy migration.
-- Không tạo log INFO cho từng lần probe nếu gây noise; vẫn log state transition và lỗi quan trọng.
+- Reads cached state or a snapshot updated periodically in the background.
+- Uses short timeouts with a clear total time budget.
+- Never blocks indefinitely on JDBC pools or HTTP clients.
+- Never holds locks shared with business requests for long durations.
+- Never spawns new threads per probe request.
+- Causes no side effects such as creating orders, clearing caches, or running migrations.
+- Does not emit INFO logs for every probe if noisy; still logs state transitions and major errors.
 
-Ví dụ chiến lược:
+Example strategy:
 
 ~~~text
 Background readiness checker
-  - Mỗi 10 giây đánh giá điều kiện cần
-  - Mỗi operation có timeout hữu hạn
-  - Ghi kết quả và timestamp vào shared atomic state
+  - Evaluates required conditions every 10 seconds
+  - Each operation has a finite timeout
+  - Writes result and timestamp to shared atomic state
 
 GET /internal/health/ready
-  - Chỉ đọc cached state
-  - Phản hồi trong vài mili giây khi JVM không nghẽn
+  - Reads cached state only
+  - Responds in a few milliseconds unless JVM is stalled
 ~~~
 
-Nếu cached state quá cũ (ví dụ tác vụ nền đã ngừng), nên có chính sách xử lý rõ: trả NOT_READY hoặc trạng thái hạn chế theo yêu cầu an toàn. Không để một kết quả READY tồn tại vĩnh viễn dù checker không còn chạy.
+If cached state becomes stale (e.g., the background task stopped), define an explicit policy: return `NOT_READY` or a safe degraded state. Never let a `READY` result persist indefinitely if the checker has died.
 
-Có thể dùng **hysteresis**: cần nhiều lần fail liên tiếp trước khi chuyển NOT_READY, và nhiều lần success liên tiếp trước khi READY trở lại. Điều này giảm tình trạng flapping khi dependency chập chờn, nhưng không được trì hoãn lỗi nghiêm trọng vượt quá SLO.
+You can use **hysteresis**: require multiple consecutive failures before flipping to `NOT_READY`, and multiple consecutive successes before returning to `READY`. This reduces flapping on intermittent dependencies without delaying serious outage detection beyond SLOs.
 
-## 11. Không sử dụng liveness để kiểm tra database
+## 11. Never Use Liveness to Check the Database
 
-Một lỗi phổ biến:
+A common mistake:
 
 ~~~text
 Liveness probe -> SELECT 1 FROM database
 Database downtime -> liveness 503
-Orchestrator -> restart Tomcat
-Tomcat startup -> tạo lại pool, thử DB liên tục
-Tất cả node cùng restart -> tải càng tăng
+Orchestrator -> restarts Tomcat
+Tomcat startup -> rebuilds pools, hammers DB continuously
+All nodes restart simultaneously -> load escalates further
 ~~~
 
-Nếu database tạm thời lỗi, JVM và Servlet có thể vẫn vận hành bình thường. Restart không nhất thiết giải quyết được lỗi. Readiness hoặc hệ thống quản lý sự cố mới là nơi phản ánh phụ thuộc dịch vụ, cùng với retry/circuit breaker của ứng dụng.
+If the database experiences a transient outage, the JVM and Servlets may still be operating normally. Restarting rarely fixes an external database failure. Readiness or incident alerting—alongside application retries/circuit breakers—is where service dependency health belongs.
 
-Liveness chỉ nên thất bại khi ứng dụng ở trạng thái **không thể tự phục hồi** hoặc có bằng chứng mạnh rằng restart là biện pháp đúng. Một request liveness không phản hồi do thread pool bão hòa có thể là tín hiệu cần điều tra, nhưng cũng phải cân nhắc timeout ngắn/quá tải thoáng qua và cách phục hồi.
+Liveness should fail only when the application is in an **unrecoverable state** or there is strong evidence that restarting is the right remedy. A liveness request timing out due to thread-pool saturation can signal investigation, though brief transient overloads and recovery behavior must also be weighed.
 
-Không đặt liveness trùng y hệt readiness chỉ để giảm số endpoint. Mô hình như vậy có thể tạo vòng lặp restart khi sự cố nằm ngoài Tomcat.
+Do not make liveness identical to readiness merely to reduce endpoint count. That pattern can trigger restart loops when failures originate outside Tomcat.
 
-## 12. Startup probe khi ứng dụng khởi động chậm
+## 12. Startup Probes for Slow-Starting Applications
 
-Tomcat có thể báo Connector đã lắng nghe trong khi Context còn giải nén WAR, tạo datasource, compile JSP hoặc thực hiện bootstrap. Với ứng dụng startup lâu, cần tránh kết luận JVM hỏng chỉ vì readiness chưa thành công ngay.
+Tomcat may report its Connector listening while a Context is still unpacking a WAR, building datasources, compiling JSPs, or bootstrapping. For slow-starting apps, avoid declaring the JVM broken simply because readiness is not yet green.
 
-Một startup probe được thiết kế để chỉ chuyển thành công khi ứng dụng khởi tạo hoàn tất. Trong Kubernetes, startup probe có thể trì hoãn việc áp dụng liveness/readiness cho đến khi thành công, theo cấu hình của Pod. Nếu vượt ngân sách startup, container có thể bị restart.
+A startup probe is designed to succeed only once initialization completes. In Kubernetes, a `startupProbe` delays applying liveness/readiness checks until it passes, per Pod configuration. Exceeding the startup budget restarts the container.
 
-Startup probe không phải cách che lỗi startup vô hạn. Cần đo thời gian khởi động p95/p99, thiết lập ngưỡng phù hợp và báo lỗi nếu hệ thống thực sự bị treo. Có thể cùng dùng endpoint readiness cho startup nếu hợp đồng hai trạng thái phù hợp, nhưng lưu ý readiness sau này cũng có thể mất khi dependency gặp sự cố tạm thời.
+A startup probe is not a way to mask hung startups forever. Measure p95/p99 startup duration, set appropriate thresholds, and fail fast if startup genuinely hangs. You can share the readiness endpoint for startup if the two-state contract fits, noting that readiness may later drop during temporary dependency outages.
 
-Nếu startup xử lý migration dài hoặc gọi service ngoài đồng bộ, nên đánh giá lại mô hình bootstrap thay vì chỉ tăng timeout của probe lên rất lớn.
+If startup runs long migrations or synchronous external service calls, re-evaluate the bootstrap design rather than merely cranking up probe timeouts.
 
-## 13. Ví dụ Kubernetes liveness, readiness và startup
+## 13. Kubernetes Liveness, Readiness, and Startup Example
 
-Giả sử ứng dụng `shop.war` được deploy tại Context `/shop`, Connector nghe port 8080 trong Pod:
+Suppose `shop.war` is deployed at Context `/shop`, with Connector listening on port 8080 inside the Pod:
 
 ~~~yaml
 containers:
@@ -354,17 +354,17 @@ containers:
       successThreshold: 1
 ~~~
 
-Đây là fragment của Pod spec, không phải Deployment hoàn chỉnh. `registry.example.com` và image tag chỉ là placeholder minh họa.
+This is a Pod spec fragment, not a complete Deployment. `registry.example.com` and the image tag are illustrative placeholders.
 
-Với `startupProbe` trên, ngân sách lý thuyết theo số lần kiểm tra là khoảng 30 × 5 giây, nhưng thời điểm request thực tế còn phụ thuộc lịch kubelet, timeout và trạng thái container. Không coi đây là cam kết startup luôn đúng 150 giây.
+With the `startupProbe` above, the theoretical budget by check count is roughly 30 × 5 seconds, though actual request timing depends on kubelet scheduling, timeouts, and container state. Do not treat this as a strict 150-second guarantee.
 
-Nếu Context deploy thành `/` thay vì `/shop`, đường dẫn probe phải thay đổi. Kiểm tra đường dẫn ngay trên Pod backend trước khi rollout.
+If the Context is deployed at `/` instead of `/shop`, probe paths must change accordingly. Verify the path directly on the Pod backend before rollout.
 
-**Quan trọng về bảo mật:** probe của Kubernetes truy cập Pod, nhưng việc endpoint có bị lộ ra bên ngoài qua Service, Ingress, NodePort hoặc load balancer hay không vẫn tùy cấu hình mạng. Không công khai `/internal/health/*` qua Ingress chỉ vì kubelet cần gọi endpoint đó.
+**Security note:** Kubernetes probes reach the Pod directly, whereas whether the endpoint leaks externally via Service, Ingress, NodePort, or load balancer depends on network configuration. Never expose `/internal/health/*` through Ingress just because kubelet needs to call it.
 
-## 14. Readiness với load balancer không dùng Kubernetes
+## 14. Readiness with Non-Kubernetes Load Balancers
 
-Trong môi trường VM hoặc bare metal, load balancer có thể định kỳ gọi một endpoint riêng, ví dụ:
+In VM or bare-metal environments, a load balancer can periodically call a dedicated endpoint, for example:
 
 ~~~text
 Backend target: 10.20.10.5:8080
@@ -376,24 +376,24 @@ Failure threshold: 3 consecutive failures
 Recovery threshold: 2 consecutive successes
 ~~~
 
-Các con số là ví dụ, cần điều chỉnh cho SLO và thời gian triển khai. Nếu load balancer chỉ kiểm tra TCP port, nó không nhận biết được Context `/shop` đã deploy hay chưa. Nên dùng HTTP health check ở đúng application path khi cần quyết định routing.
+Numbers are illustrative and should match SLOs and deployment durations. If a load balancer checks only the TCP port, it cannot tell whether Context `/shop` actually deployed. Use HTTP health checks on the exact application path when making routing decisions.
 
-Phải xác định đúng HTTP Host header nếu server có virtual host. Một kiểm tra vào IP với Host không đúng có thể trúng ROOT app hoặc Host mặc định chứ không kiểm tra ứng dụng cần phục vụ.
+Specify the right HTTP Host header if the server uses virtual hosts. Probing by IP with the wrong Host header may hit the ROOT app or default Host instead of checking the target application.
 
-Khi một backend NOT_READY, load balancer nên ngừng gửi request **mới** theo cơ chế pool, nhưng request đang xử lý cần được drain theo khả năng hạ tầng. Không giả định đánh dấu unhealthy sẽ tự động hoàn tất tất cả request đang mở.
+When a backend becomes `NOT_READY`, the load balancer should stop sending **new** requests per pool rules, while in-flight requests must be drained per infrastructure capabilities. Do not assume marking unhealthy automatically finishes all open requests.
 
-## 15. Bảo vệ đường health tại reverse proxy
+## 15. Protecting Health Paths at the Reverse Proxy
 
-Nếu `/shop/internal/health/ready` chỉ dành cho load balancer gọi trực tiếp backend, reverse proxy công khai có thể **chặn** đường này thay vì chuyển tiếp như API người dùng.
+If `/shop/internal/health/ready` is meant only for the load balancer calling backends directly, public reverse proxies can **block** this path instead of forwarding it like user APIs.
 
-Ví dụ ý tưởng cấu hình Nginx:
+Conceptual Nginx snippet:
 
 ~~~nginx
 server {
     listen 443 ssl;
     server_name shop.example.com;
 
-    # Các cấu hình certificate/TLS được thiết lập riêng.
+    # Certificate/TLS settings configured separately.
 
     location ^~ /shop/internal/health/ {
         return 404;
@@ -401,37 +401,37 @@ server {
 
     location /shop/ {
         proxy_pass http://shop_tomcat_backend;
-        # Thêm forwarded headers theo policy proxy đáng tin cậy.
+        # Add forwarded headers per trusted proxy policy.
     }
 }
 ~~~
 
-Đây chỉ là fragment, không phải cấu hình Nginx có thể chạy độc lập. `return 404` ở đây có mục đích không công khai endpoint qua hostname public; load balancer/monitoring muốn dùng health check phải có **đường truy cập nội bộ riêng** được firewall/ACL cho phép.
+This is a fragment, not a standalone Nginx config. `return 404` keeps the endpoint off the public hostname; load balancers/monitors needing health checks must use a **dedicated internal path** permitted by firewall/ACL.
 
-Nếu reverse proxy chính là thành phần cần health check cho upstream, có thể tạo chính sách riêng: chỉ IP monitor được phép gọi một đường hạn chế, hoặc dùng cơ chế upstream health check hỗ trợ bởi bản proxy đang dùng. Không copy nguyên fragment chặn health rồi ngạc nhiên khi chính probe qua proxy cũng bị trả 404.
+If the reverse proxy itself runs upstream health checks, configure a separate policy: allow only monitor IPs on a restricted path, or use the proxy's native upstream health-check feature. Do not copy a health-blocking snippet verbatim and then wonder why probes routed through the proxy also receive 404.
 
-Không đặt health endpoint đằng sau cơ chế redirect login của ứng dụng mà không kiểm tra yêu cầu của probe. Nhiều probe xem redirect hoặc trang login là lỗi/không sẵn sàng. Bảo vệ bằng mạng/identity của monitor nên được thiết kế riêng, tránh cấp session quản trị chỉ để lấy HTTP 200.
+Do not place health endpoints behind application login redirects without checking probe requirements. Many probes treat redirects or login pages as unhealthy/unready. Design network/identity protections specifically for monitors instead of issuing admin sessions just to get HTTP 200.
 
-## 16. Có cần authentication cho health endpoint không?
+## 16. Do Health Endpoints Need Authentication?
 
-Không có một câu trả lời áp dụng cho mọi hạ tầng:
+There is no single rule for every infrastructure:
 
-- **Trong một mạng backend/Pod đã giới hạn rõ nguồn:** endpoint có thể trả trạng thái tối thiểu mà không cần user login, nếu chính sách bảo mật cho phép.
-- **Qua mạng dùng chung hoặc giữa vùng tin cậy khác nhau:** cân nhắc TLS/mTLS, credential dành riêng cho health checker, API gateway policy hoặc proxy auth.
-- **Trạng thái chi tiết nhạy cảm:** tách vào endpoint riêng với quyền xem metric/diagnostics, không dùng cùng URL như readiness.
-- **Môi trường có yêu cầu zero trust:** áp dụng identity cho service-to-service probes và đảm bảo cơ chế probe hỗ trợ.
+- **Inside a strictly source-restricted backend/Pod network:** endpoints may return minimal status without user login, if security policy allows.
+- **Over shared networks or across trust zones:** consider TLS/mTLS, dedicated health-checker credentials, API gateway policies, or proxy auth.
+- **Sensitive detailed status:** isolate into a separate metrics/diagnostics endpoint with authorization rather than sharing the readiness URL.
+- **Zero-trust environments:** apply service-to-service probe identities and ensure probing infrastructure supports them.
 
-Dù không yêu cầu login, endpoint health **không nên accessible từ Internet nếu không cần thiết**. Network ACL vẫn là ranh giới bắt buộc cho backend.
+Even without login, health endpoints **should not be reachable from the Internet unless necessary**. Network ACLs remain a mandatory backend boundary.
 
-Đặc biệt, không dùng role `manager-gui`, `manager-script` hoặc account admin cá nhân cho monitor. Nếu một công cụ chỉ cần GET trạng thái, cấp quyền quản trị tạo ra rủi ro không tương xứng.
+Specifically, never grant `manager-gui`, `manager-script`, or personal admin accounts to monitors. If a tool only needs GET status, granting administrative roles introduces disproportionate risk.
 
-Nếu dùng authentication trên probe, phải kiểm tra rotation credential, timeout, lỗi chứng thư và hành vi khi credential hết hạn. Một lỗi do monitor mất quyền có thể khiến load balancer loại backend khỏe mạnh; dashboard cần phân biệt mất khả năng kiểm tra và ứng dụng thực sự unhealthy.
+If authentication is used on probes, test credential rotation, timeouts, certificate errors, and expired-credential behavior. A monitor losing auth can cause load balancers to pull healthy backends; dashboards must distinguish probe auth failure from genuine application unhealthiness.
 
-## 17. Tối thiểu hóa thông tin trả về
+## 17. Minimizing Returned Information
 
-So sánh hai response:
+Compare two responses:
 
-**Không nên trả về công khai:**
+**Should not be returned publicly:**
 
 ~~~json
 {
@@ -445,7 +445,7 @@ So sánh hai response:
 }
 ~~~
 
-**Đủ cho một readiness probe đơn giản:**
+**Sufficient for a simple readiness probe:**
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -455,62 +455,62 @@ Content-Type: text/plain; charset=UTF-8
 NOT_READY
 ~~~
 
-Response probe không nên tiết lộ:
+Probe responses must not disclose:
 
-- Đường dẫn file, cấu trúc Context hoặc package/class nội bộ.
-- IP/hostname database và tài nguyên private.
-- Secret, token, credential, cookie hoặc session ID.
-- Danh sách phiên, tên người dùng, email hoặc chi tiết role.
-- Stack trace và exception message có thể chứa dữ liệu nhạy cảm.
-- Mức CPU, heap, thread dump và thông tin hệ thống chi tiết nếu người gọi chỉ cần trạng thái.
+- File paths, Context structure, or internal packages/classes.
+- Database IPs/hostnames and private resources.
+- Secrets, tokens, credentials, cookies, or session IDs.
+- Session lists, usernames, emails, or role details.
+- Stack traces and exception messages that may contain sensitive data.
+- Detailed CPU, heap, thread dumps, or system specs when callers only need status.
 
-Đối với điều tra, chi tiết nên xuất hiện trong log/metric **trên kênh bảo vệ riêng**, gắn với correlation ID và audit. Không xuất mọi nguyên nhân lỗi vào HTTP health body rồi mong firewall luôn hoàn hảo.
+For investigations, details belong in logs/metrics **on a separate protected channel**, tied to correlation IDs and auditing. Never dump failure reasons into HTTP health bodies hoping firewalls will always catch them.
 
-## 18. Phân biệt health endpoint, metrics endpoint và diagnostics
+## 18. Distinguishing Health Endpoints, Metrics Endpoints, and Diagnostics
 
-| Loại endpoint | Nội dung | Ai cần truy cập? | Nguyên tắc |
+| Endpoint Type | Content | Who Needs Access? | Principle |
 |---|---|---|---|
-| Health/liveness | Trạng thái sống tối thiểu | Orchestrator | Nhanh, đơn giản, không lộ thông tin |
-| Readiness | Có thể nhận request mới hay không | Load balancer/orchestrator | Chỉ điều kiện bắt buộc, timeout rõ |
-| Metrics | Request rate, latency, thread, pool, GC, session count | Monitoring collector | Mạng riêng, quyền đọc, không chứa PII |
-| Diagnostics | Thread dump, heap, config, log nội bộ | Operator được phê duyệt | Quyền mạnh, thao tác có kiểm soát |
-| Management | Deploy, undeploy, reload, chỉnh tài nguyên | Administrator | RBAC và audit; không dùng làm health |
+| Health/liveness | Minimal liveness state | Orchestrator | Fast, simple, reveals no internal info |
+| Readiness | Whether new requests can be accepted | Load balancer/orchestrator | Essential conditions only, bounded timeout |
+| Metrics | Request rate, latency, threads, pools, GC, session count | Monitoring collector | Private network, read auth, no PII |
+| Diagnostics | Thread dumps, heap, config, internal logs | Approved operator | High privilege, controlled invocation |
+| Management | Deploy, undeploy, reload, modify resources | Administrator | RBAC and audit; never used as health |
 
-`/metrics` hoặc một exporter thường tiết lộ nhiều hơn status. Không công khai toàn bộ metric chỉ vì trong đó có một chỉ số tên `up`. Lựa chọn thu thập từ MBean, JMX exporter, OpenTelemetry hoặc framework actuator phải phù hợp với ranh giới bảo mật.
+`/metrics` or exporters usually reveal far more than status. Never publish all metrics just because one metric is named `up`. Collecting from MBeans, JMX exporters, OpenTelemetry, or framework actuators must align with security boundaries.
 
-Một endpoint diagnostics có khả năng tạo thread dump hoặc heap dump không nên bị tự động gọi liên tục để làm health check: thao tác có thể nặng, gây lộ dữ liệu và ảnh hưởng hiệu năng.
+A diagnostics endpoint capable of triggering thread dumps or heap dumps must not be polled continuously as a health check: such operations are heavy, expose sensitive data, and degrade performance.
 
-## 19. JMX dùng để quan sát sâu, không phải kênh status public
+## 19. JMX Is for Deep Observation, Not a Public Status Channel
 
-Tomcat cung cấp MBean cho các thành phần container và JVM có thể được truy vấn qua JMX theo cách cấu hình. JMX giúp theo dõi thread pool, Connector, request processing, session và tài nguyên khác. Nhưng bật JMX remote trên mạng không tin cậy là quyết định bảo mật lớn.
+Tomcat exposes MBeans for container components and the JVM, queryable via JMX when configured. JMX helps track thread pools, Connectors, request processing, sessions, and other resources. However, enabling remote JMX on untrusted networks is a major security decision.
 
-Các biện pháp nên áp dụng nếu cần JMX:
+Controls to apply if JMX is needed:
 
-1. Ưu tiên thu thập cục bộ qua agent/exporter hoặc kênh được kiểm soát.
-2. Nếu remote JMX không thể tránh, giới hạn bind và nguồn bằng firewall, VPN/bastion hoặc mạng quản trị riêng.
-3. Bật TLS và authentication khi được hỗ trợ, quản lý credential/certificate riêng.
-4. Kiểm soát **các cổng RMI** liên quan; không chỉ mở một port mà bỏ qua port phụ.
-5. Rà soát MBean nào có operation thay đổi trạng thái, không coi JMX mặc nhiên là read-only.
-6. Ghi nhận và kiểm soát truy cập đến kênh quản trị.
+1. Prefer local collection via an agent/exporter or controlled channel.
+2. If remote JMX is unavoidable, restrict bind address and sources via firewall, VPN/bastion, or private management network.
+3. Enable TLS and authentication where supported, managing credentials/certificates independently.
+4. Control **all associated RMI ports**; do not open only one port while overlooking secondary ports.
+5. Audit which MBeans expose state-changing operations; never assume JMX is read-only by default.
+6. Log and monitor access to the administrative channel.
 
-`jcmd`, `jstack` hoặc công cụ JVM tương đương có thể giúp điều tra cục bộ trong môi trường được phép, nhưng output có thể chứa thông tin nhạy cảm hoặc ảnh hưởng hiệu năng. Không đưa công cụ debug hoặc JMX admin thành endpoint web để dễ gọi từ monitor.
+`jcmd`, `jstack`, or equivalent JVM tools assist local investigation in authorized environments, though outputs can contain sensitive data or impact performance. Never wrap debug tools or JMX admin into web endpoints just for convenient monitoring.
 
-## 20. Tomcat Manager status có thể dùng khi nào?
+## 20. When Can Tomcat Manager Status Be Used?
 
-Nếu tổ chức đã vận hành ứng dụng Manager theo policy an toàn, nó có chức năng xem trạng thái và các role quản trị khác nhau; chẳng hạn `manager-status` được thiết kế cho khả năng xem trạng thái trong Manager ở các phiên bản hỗ trợ. Tuy vậy:
+If an organization already operates the Manager application under secure policy, it includes status views and distinct roles; for instance, `manager-status` is designed for viewing status within Manager on supported versions. Even so:
 
-- Manager vẫn là một **web application quản trị** được triển khai trên instance.
-- Quyền hiển thị status có thể rộng hơn một health check chỉ trả 200/503.
-- Credential của Manager phải được bảo vệ, rotate, giám sát và không cấp nhiều role không cần thiết.
-- Nếu mục tiêu duy nhất là kiểm tra readiness của `/shop`, status của Tomcat Manager không chắc đã phản ánh được dependency nghiệp vụ của `/shop`.
+- Manager remains an **administrative web application** deployed on the instance.
+- Status visibility may be broader than a 200/503 health check.
+- Manager credentials must be protected, rotated, monitored, and never over-privileged.
+- If the sole goal is checking `/shop` readiness, Tomcat Manager's status may not reflect `/shop`'s business dependencies.
 
-Vì thế, thường có lợi hơn khi **không triển khai Manager** trên instance chỉ phục vụ production traffic nếu không cần. Nếu cần kiểm tra Tomcat framework/cổng, dùng giám sát tiến trình/Connector; nếu cần khả năng phục vụ nghiệp vụ, dùng health endpoint trong Context. Hai lớp này bổ sung nhau.
+Therefore, it is often better **not to deploy Manager** on instances serving only production traffic if unnecessary. To verify the Tomcat framework/ports, use process/Connector checks; to verify business readiness, use a health endpoint inside the Context. The two layers complement each other.
 
-Không tạo một script dùng role `manager-script` để gọi lệnh deploy/list rồi coi đó là health check thường xuyên. Nguyên tắc quyền tối thiểu yêu cầu monitor chỉ được xem đúng thông tin cần dùng.
+Never build a script using `manager-script` to call deploy/list commands as a routine health check. Least privilege demands monitors see only the exact data required.
 
-## 21. Kiểm tra Tomcat process và Connector không cần Manager
+## 21. Checking Tomcat Process and Connector Without Manager
 
-Trong môi trường Linux, một số phép quan sát cục bộ có thể thực hiện qua service manager và socket:
+On Linux, basic local checks can use the service manager and sockets:
 
 ~~~bash
 systemctl is-active tomcat
@@ -519,21 +519,21 @@ curl -i --connect-timeout 2 \
     http://127.0.0.1:8080/shop/internal/health/ready
 ~~~
 
-Tên service `tomcat`, port 8080 và Context `/shop` chỉ là ví dụ. Nhiều hệ thống dùng `tomcat10`, `tomcat11`, container runtime hoặc tên service riêng. Lệnh `ss` có thể cần quyền để xem process owner.
+Service name `tomcat`, port 8080, and Context `/shop` are examples. Many setups use `tomcat10`, `tomcat11`, container runtimes, or custom service names. `ss` may require privileges to display process owners.
 
-Ba kiểm tra trả lời ba câu hỏi khác nhau:
+These three checks answer three distinct questions:
 
-- `systemctl is-active`: service manager thấy unit đang active không.
-- `ss -ltnp`: có socket nào đang lắng nghe, tại IP/port nào.
-- `curl`: một Context cụ thể có trả response theo health contract không.
+- `systemctl is-active`: whether the service manager sees the unit as active.
+- `ss -ltnp`: which sockets are listening on which IPs/ports.
+- `curl`: whether a specific Context responds according to its health contract.
 
-Nếu mục tiêu chỉ là quyết định load balancer có gửi request mới tới node hay không, `curl` tới readiness endpoint có thể đủ. Nếu mục tiêu là điều tra sự cố, kết hợp process, listener, Catalina logs, JMX/metrics và application logs qua công cụ quản trị riêng.
+If the goal is solely deciding whether the load balancer should route new requests to a node, `curl` against the readiness endpoint may suffice. If investigating an outage, combine process, listener, Catalina logs, JMX/metrics, and application logs via separate admin tools.
 
-Không đưa lệnh cục bộ cần quyền admin vào HTTP endpoint để người dùng gọi từ xa.
+Never expose local admin commands over HTTP endpoints for remote callers.
 
-## 22. Tính đúng đắn khi đặt health ở một Context nhiều ứng dụng
+## 22. Correctness When Placing Health Checks in a Multi-App Context
 
-Một Tomcat instance có thể chạy:
+One Tomcat instance may host:
 
 ~~~text
 Tomcat Host
@@ -543,45 +543,45 @@ Tomcat Host
 └── /
 ~~~
 
-Giả sử `/shop` sẵn sàng còn `/billing` đang lỗi datasource. Một health endpoint của `/shop` không đủ để khẳng định `/billing` sẵn sàng.
+Suppose `/shop` is ready while `/billing` has a broken datasource. `/shop`'s health endpoint cannot attest that `/billing` is ready.
 
-Có hai mô hình:
+Two models exist:
 
-**Theo ứng dụng:** mỗi Context có endpoint `/internal/health/ready` và load balancer định tuyến dựa trên kết quả đúng service. Đây thường là mô hình rõ ràng nhất nếu các ứng dụng có lifecycle và dependency khác nhau.
+**Per-application:** each Context exposes `/internal/health/ready` and the load balancer routes based on the specific service's result. This is usually clearest when apps have independent lifecycles and dependencies.
 
-**Tổng hợp theo instance:** một thành phần có trách nhiệm giám sát nhiều Context và đưa ra trạng thái tổng. Nếu dùng, cần định nghĩa “tất cả phải READY” hay “chỉ các ứng dụng bắt buộc” và tránh để một Context tùy chọn lỗi làm cả instance bị loại khỏi pool.
+**Instance-aggregated:** a component monitors multiple Contexts and outputs an aggregate state. If used, define whether "all must be READY" or "only mandatory apps," and prevent an optional Context failure from pulling the entire instance out of the pool.
 
-Một probe trả 200 từ ROOT mặc định chỉ chứng minh ROOT đang phản hồi. Không suy ra toàn bộ WAR khác đều deploy thành công. Đối chiếu log HostConfig và endpoint từng Context khi điều tra startup.
+A 200 probe from default ROOT only proves ROOT is responding. Never infer all other WARs deployed cleanly. Check HostConfig logs and per-Context endpoints during startup investigations.
 
-## 23. Bảo vệ khỏi việc health check trở thành mục tiêu DoS
+## 23. Protecting Health Checks from Becoming a DoS Target
 
-Một endpoint không yêu cầu login vẫn có thể bị gọi rất nhiều lần. Khi nhiều scraper/monitor cùng probe nhanh, hoặc client ngoài gửi burst, endpoint có thể cạnh tranh tài nguyên với request nghiệp vụ.
+An unauthenticated endpoint can still receive high request rates. When multiple scrapers/monitors poll rapidly, or external clients send bursts, the endpoint can contend with business requests for resources.
 
-Các nguyên tắc:
+Principles:
 
-- Tách nguồn monitor được phép bằng network ACL hoặc proxy policy.
-- Giữ body nhỏ, bỏ kiểm tra nặng, không cấp phát object lớn.
-- Dùng cache snapshot để tránh mỗi request mở TCP/JDBC connection.
-- Cấu hình tần suất, timeout và failureThreshold hợp lý theo số replica.
-- Nếu monitor nhiều lớp, tránh cùng kiểm tra một dependency quá thường xuyên.
-- Cân nhắc giới hạn kết nối/request tại edge cho đường health nếu phù hợp.
-- Không log mỗi probe vào access log chi tiết vô thời hạn nếu tạo noise/storage lớn; giữ metric và log trạng thái thay đổi.
+- Isolate allowed monitor sources using network ACLs or proxy policies.
+- Keep bodies tiny, skip heavy checks, and avoid large allocations.
+- Use cached snapshots so requests do not open TCP/JDBC connections each time.
+- Tune probe interval, timeout, and `failureThreshold` appropriately for replica count.
+- With multi-layer monitors, avoid hammering the same dependency excessively.
+- Consider connection/rate limits at the edge for health paths where suitable.
+- Do not log every probe indefinitely into detailed access logs if it creates noise/storage bloat; keep metrics and state-change logs.
 
-Một health endpoint “rất chính xác” nhưng chậm 10 giây vì chạy 20 dependency checks có thể kém hữu ích hơn một readiness flag được cập nhật nền. Probe phải phản ánh sức khỏe hệ thống mà không tạo ra sự cố sức khỏe mới.
+A "super-accurate" health endpoint taking 10 seconds to run 20 dependency checks is often less useful than a background-updated readiness flag. Probes must reflect system health without causing a new health incident.
 
-## 24. Drain, shutdown và rolling deployment
+## 24. Drain, Shutdown, and Rolling Deployment
 
-Trong rolling deployment, một Tomcat node nên dừng nhận request mới **trước khi** quá trình shutdown bắt đầu:
+During a rolling deployment, a Tomcat node should stop receiving new requests **before** shutdown begins:
 
 ~~~text
 READY
   |
-  | Operator / orchestrator yêu cầu drain
+  | Operator / orchestrator requests drain
   v
 DRAINING -> readiness = 503
   |
-  | Load balancer ngừng gửi request mới
-  | Chờ in-flight requests trong grace period
+  | Load balancer stops sending new requests
+  | Wait for in-flight requests within grace period
   v
 Stopping Context / Tomcat
   |
@@ -589,17 +589,17 @@ Stopping Context / Tomcat
 STOPPED
 ~~~
 
-Không dựa vào việc `contextDestroyed()` chuyển flag thành false để điều phối toàn bộ quá trình, vì callback đó có thể diễn ra khi việc stop đã bắt đầu. Một deployment controller, signal handler hoặc lifecycle hook phù hợp cần chủ động đánh dấu DRAINING sớm hơn.
+Do not rely on `contextDestroyed()` flipping the flag to false to orchestrate the entire drain, as that callback may fire after shutdown is already underway. A deployment controller, signal handler, or lifecycle hook should mark `DRAINING` earlier.
 
-Trong Kubernetes, `preStop` và `terminationGracePeriodSeconds` có thể tham gia quy trình, nhưng hành vi thật phải được kiểm chứng cùng với readiness cập nhật, endpoint propagation delay, load balancer và phiên bản ứng dụng. `preStop` không tự bảo đảm mọi request đã drain.
+In Kubernetes, `preStop` and `terminationGracePeriodSeconds` participate in this flow, though exact behavior must be tested alongside readiness updates, endpoint propagation delays, load balancers, and application versions. `preStop` does not automatically guarantee all requests have drained.
 
-Với session trong memory và long-lived requests, cần xem thêm sticky session, WebSocket/streaming, timeout và session persistence. Health/status endpoint không tự giải quyết chuyện mất session khi redeploy.
+For in-memory sessions and long-lived requests, also consider sticky sessions, WebSockets/streaming, timeouts, and session persistence. Health/status endpoints do not by themselves solve session loss during redeploy.
 
-## 25. Kiểm thử tích cực và tiêu cực
+## 25. Positive and Negative Testing
 
-Một test plan cần chứng minh cả **đúng thông tin** lẫn **đúng ranh giới truy cập**.
+A test plan must prove both **accurate reporting** and **enforced access boundaries**.
 
-### Kiểm tra nội bộ
+### Internal Checks
 
 ~~~bash
 curl -i --connect-timeout 2 \
@@ -609,9 +609,9 @@ curl -i --connect-timeout 2 \
   http://127.0.0.1:8080/shop/internal/health/ready
 ~~~
 
-Kỳ vọng ví dụ: liveness trả 204, readiness trả 200 khi ứng dụng sẵn sàng và 503 khi chưa sẵn sàng. Nếu health path được đặt dưới authentication Filter chung, phải điều chỉnh policy phù hợp, không gỡ auth của toàn bộ ứng dụng.
+Example expectations: liveness returns 204; readiness returns 200 when ready and 503 when unready. If the health path sits under a global authentication Filter, adjust the Filter policy specifically rather than disabling auth across the entire application.
 
-### Kiểm tra từ bên ngoài
+### External Checks
 
 ~~~bash
 curl -i --max-time 3 \
@@ -621,109 +621,109 @@ curl -i --max-time 3 \
   https://shop.example.com/manager/html
 ~~~
 
-Các lệnh chỉ dùng trên endpoint thuộc quyền quản trị hoặc được phép kiểm thử. Kỳ vọng theo policy ví dụ: health private không được công khai qua hostname người dùng; Manager không được triển khai hoặc truy cập từ Internet.
+Run commands only against endpoints you own or are authorized to test. Example policy expectations: private health is not exposed via the user-facing hostname; Manager is neither deployed nor reachable from the Internet.
 
-Một response 404 từ public proxy có thể là kết quả chủ động che endpoint. Nếu backend không hoạt động, public 404 không chứng minh readiness; phải kiểm tra đường truy cập nội bộ riêng.
+A 404 response from a public proxy may represent intentional blocking. If the backend is down, a public 404 does not prove readiness; test the private internal access path separately.
 
-### Kiểm tra tình huống trạng thái
+### State-Transition Checks
 
-1. Application đang khởi tạo: readiness NOT_READY.
-2. Bootstrap hoàn tất: readiness READY.
-3. Dependency không thiết yếu lỗi: readiness vẫn phản ánh hợp đồng phục vụ, không fail mù quáng.
-4. Dependency thiết yếu lỗi: readiness NOT_READY theo policy, liveness không bị kéo theo một cách vô lý.
-5. Dependency phục hồi: readiness READY sau ngưỡng phục hồi phù hợp.
-6. Drain: readiness chuyển false trước stop.
-7. Một Context khác trong cùng instance lỗi: health của từng ứng dụng không bị thay thế nhầm.
-8. Credential monitor hết hạn: alert phản ánh lỗi truy cập probe, không tự chẩn đoán là app chết.
+1. Application initializing: readiness `NOT_READY`.
+2. Bootstrap complete: readiness `READY`.
+3. Non-essential dependency fails: readiness still reflects the serving contract without failing blindly.
+4. Essential dependency fails: readiness `NOT_READY` per policy; liveness is not unreasonably dragged down.
+5. Dependency recovers: readiness `READY` after appropriate recovery threshold.
+6. Drain: readiness flips false before stop.
+7. Another Context on the same instance fails: individual app health is not conflated.
+8. Monitor credentials expire: alerts reflect probe auth failure rather than falsely diagnosing app death.
 
-## 26. Các lỗi thường gặp
+## 26. Common Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bước kiểm tra |
+| Symptom | Possible Cause | Check Steps |
 |---|---|---|
-| `/` trả 200 nhưng người dùng nhận 503 | ROOT app hoặc Connector sống, Context nghiệp vụ chưa sẵn sàng | Probe đúng Context, log deploy và dependency |
-| Probe nhận 302 sang login | Health path qua Filter/auth bắt buộc | Tách network policy và authentication cho monitor |
-| Probe trả 404 | Sai context path, URL mapping hoặc proxy đang chặn | So sánh backend direct và public route |
-| Probe trả 401/403 | Monitor thiếu quyền hoặc bị ACL chặn | Kiểm tra identity của probe và policy |
-| Probe trả 200 nhưng ứng dụng lỗi nặng | Endpoint chỉ hardcode UP, không cập nhật readiness | Xây readiness contract và state update |
-| Mọi node restart khi DB lỗi | Dùng dependency check cho liveness | Tách liveness và readiness |
-| Readiness chập chờn liên tục | Timeout quá ngắn, dependency spike, thiếu hysteresis | Đo latency, cached checks, ngưỡng fail/recover |
-| Health request làm DB quá tải | Mỗi probe thực hiện query nặng | Snapshot hoặc kiểm tra nhẹ có timeout |
-| Kubernetes Pod chạy nhưng không nhận traffic | Readiness 503, Service selector hoặc network policy lỗi | Kiểm tra probe và Endpoints/EndpointSlice |
-| Monitor thành công nhưng endpoint public lộ thông tin | Path health/metrics đi qua Ingress/Proxy | Kiểm tra ACL, routing và body trả về |
-| Manager vẫn truy cập được từ Internet | Webapp Manager còn deploy, ACL/auth chưa đúng | Hạn chế nguồn, role hoặc gỡ Manager |
-| Tomcat healthy nhưng mTLS proxy–backend lỗi | Sai trust/certificate giữa hai chặng | Kiểm tra TLS và log ở proxy/Tomcat |
-| JMX truy cập được dù Manager đã gỡ | JMX là listener quản trị riêng | Kiểm tra JVM flags, port và firewall |
-| Liveness timeout do GC pause | JVM bị dừng ngắn hạn hoặc quá tải | GC logs, CPU, timeout và ngưỡng liên tiếp |
+| `/` returns 200 yet users get 503 | ROOT app or Connector alive; business Context unready | Probe the exact Context, deploy logs, and dependencies |
+| Probe gets 302 to login | Health path hits mandatory auth Filter | Separate network policy and monitor auth |
+| Probe returns 404 | Wrong context path, URL mapping, or proxy blocking | Compare direct backend vs. public route |
+| Probe returns 401/403 | Monitor lacks credentials or blocked by ACL | Check probe identity and policy |
+| Probe returns 200 while app is badly broken | Endpoint hardcodes UP without updating readiness | Build a readiness contract and state updates |
+| Every node restarts when DB fails | Liveness checks the dependency | Separate liveness from readiness |
+| Readiness flaps continuously | Timeout too short, dependency spikes, missing hysteresis | Measure latency, cached checks, fail/recover thresholds |
+| Health requests overload the DB | Every probe runs heavy queries | Use snapshots or lightweight timeout-bounded checks |
+| Kubernetes Pod running yet gets no traffic | Readiness 503, Service selector, or network policy error | Check probes and Endpoints/EndpointSlice |
+| Monitor succeeds yet public endpoint leaks info | Health/metrics paths pass through Ingress/Proxy | Check ACL, routing, and response body |
+| Manager still reachable from Internet | Manager webapp still deployed; incomplete ACL/auth | Restrict sources, roles, or remove Manager |
+| Tomcat healthy yet proxy–backend mTLS fails | Trust/certificate mismatch between hops | Check TLS and proxy/Tomcat logs |
+| JMX reachable despite removing Manager | JMX is a separate admin listener | Check JVM flags, ports, and firewalls |
+| Liveness times out on GC pause | Brief JVM pause or overload | GC logs, CPU, timeout, and consecutive threshold |
 
-Hướng chẩn đoán nên theo thứ tự: **đường probe và nguồn gọi → firewall/proxy → Connector → Host/Context → Servlet health → readiness state → dependency → logs/metrics**. Nếu TLS handshake chưa thành công, HTTP health servlet chưa nhận được request; sửa logic Servlet sẽ không giải quyết lỗi tại TLS layer.
+Diagnose in order: **probe path and caller source → firewall/proxy → Connector → Host/Context → health Servlet → readiness state → dependency → logs/metrics**. If the TLS handshake fails, the HTTP health servlet never receives a request; tweaking Servlet logic will not fix a TLS-layer failure.
 
-## 27. Ghi log và metric để hỗ trợ trạng thái tối thiểu
+## 27. Logging and Metrics to Support Minimal Status
 
-Endpoint trả kết quả tối thiểu không có nghĩa vận hành phải thiếu dữ liệu. Chi tiết có thể chuyển sang metric/log được kiểm soát:
+Returning minimal output from the endpoint does not mean operations lack visibility. Move details into controlled metrics/logs:
 
-- `health_ready`: trạng thái READY hiện tại (0/1), có thể phân tách theo app/node.
-- `health_transitions_total`: số lần chuyển trạng thái.
-- `health_check_age_seconds`: tuổi snapshot kiểm tra dependency gần nhất.
-- `http_requests_total` và latency: tải thực tế.
-- Tomcat thread busy/current, connection count và error count theo khả năng exporter.
-- JVM heap, GC pause, thread và process restart.
-- Số Context deploy thất bại hoặc startup time.
-- Lỗi JDBC pool, timeout của dependency cần thiết.
+- `health_ready`: current READY state (0/1), optionally labeled by app/node.
+- `health_transitions_total`: state transition count.
+- `health_check_age_seconds`: age of the latest dependency snapshot.
+- `http_requests_total` and latency: actual workload traffic.
+- Tomcat busy/current threads, connection counts, and error counts per exporter capabilities.
+- JVM heap, GC pauses, threads, and process restarts.
+- Failed Context deploy counts or startup time.
+- JDBC pool errors and essential dependency timeouts.
 
-Nhãn metric nên có cardinality kiểm soát. Đừng dùng session ID, request ID hoặc username làm metric label vì có thể tạo hàng triệu chuỗi thời gian và lộ dữ liệu. Với log health, ưu tiên ghi **trạng thái chuyển đổi và nguyên nhân đã chuẩn hóa** thay vì mỗi probe đều in chi tiết.
+Keep metric label cardinality bounded. Never put session IDs, request IDs, or usernames in metric labels, which can explode time-series counts and leak data. For health logs, prefer logging **state transitions and normalized reasons** rather than logging every probe.
 
-Dữ liệu chuyên sâu hơn như thread dump, SQL exception và stack trace cần được thu thập qua kênh đã phân quyền, không phải body của `/ready`.
+Deeper diagnostics such as thread dumps, SQL exceptions, and stack traces belong on authorized channels, never inside `/ready`'s body.
 
-## 28. Chính sách quyền và mạng cho quản trị từ xa
+## 28. Access and Network Policy for Remote Administration
 
-Để bảo vệ một Tomcat instance production:
+To protect a production Tomcat instance:
 
-| Thành phần | Ai được truy cập | Biện pháp đề xuất |
+| Component | Who May Access | Recommended Controls |
 |---|---|---|
-| HTTP/HTTPS ứng dụng | Người dùng được ủy quyền theo nghiệp vụ | Reverse proxy/WAF, TLS, ứng dụng xác thực và phân quyền |
-| Liveness/readiness | Orchestrator/load balancer | Network ACL, phản hồi tối thiểu, timeout |
-| Metrics | Monitoring collector | Mạng riêng, xác thực/authorization đọc |
-| Manager/Host Manager | Operator có nhiệm vụ cụ thể | Không deploy nếu không dùng; VPN/bastion, RBAC, audit |
-| JMX remote | Công cụ quản trị/monitor được phép | Hạn chế bind/port, TLS/auth và kiểm soát MBean |
-| JDWP/debug | Operator trong phiên bảo trì có kiểm soát | Không mở công khai, giới hạn thời gian sử dụng |
-| AJP | Proxy tương ứng nếu cần | Mạng backend riêng, cấu hình secret/attributes phù hợp |
+| App HTTP/HTTPS | Business-authorized users | Reverse proxy/WAF, TLS, app authentication and authorization |
+| Liveness/readiness | Orchestrator/load balancer | Network ACL, minimal response, timeouts |
+| Metrics | Monitoring collector | Private network, read authentication/authorization |
+| Manager/Host Manager | Operators with specific duties | Do not deploy if unused; VPN/bastion, RBAC, audit |
+| Remote JMX | Approved admin/monitoring tools | Restrict bind/ports, TLS/auth, and MBean controls |
+| JDWP/debug | Operators in controlled maintenance | Never open publicly; time-bounded use |
+| AJP | Corresponding proxy if needed | Private backend network, proper secret/attribute config |
 
-Một policy tốt có danh sách **đối tượng truy cập, mục đích, quyền, port, thời hạn và owner**. Mỗi quyền quản trị phải được rà soát theo chu kỳ; không giữ tài khoản Manager mặc định hoặc quyền script vì lý do “monitoring cần” nếu thực tế chỉ cần một endpoint trạng thái.
+A good policy lists **authorized subjects, purpose, privileges, ports, expiration, and owners**. Review administrative permissions periodically; never retain default Manager accounts or script roles under the excuse "monitoring needs it" when a simple status endpoint suffices.
 
-Nếu dùng Tomcat Manager làm công cụ deploy, không cho credential quản trị xuất hiện trong pipeline log, URL query, shell history hoặc dashboard. Có cơ chế rotation và audit cho các thao tác deploy/undeploy.
+When using Tomcat Manager for deployments, never allow admin credentials to appear in pipeline logs, URL queries, shell history, or dashboards. Maintain rotation and auditing for deploy/undeploy actions.
 
-## 29. Checklist triển khai production
+## 29. Production Deployment Checklist
 
-**Thiết kế**
+**Design**
 
-- Phân biệt process liveness, application readiness và startup.
-- Chọn endpoint đúng Context và không dựa vào ROOT hoặc Manager status thay thế.
-- Định nghĩa rõ dependency thiết yếu và điều kiện chuyển READY/NOT_READY.
-- Tránh gọi network/database nặng trong mọi probe.
-- Đảm bảo response ngắn, không chứa secret, stack trace hoặc thông tin hệ thống.
-- Đặt trạng thái NOT_READY mặc định khi chưa bootstrap.
+- Distinguish process liveness, application readiness, and startup.
+- Target the right Context endpoint rather than substituting ROOT or Manager status.
+- Explicitly define essential dependencies and `READY`/`NOT_READY` transition rules.
+- Avoid heavy network/database calls on every probe.
+- Keep responses brief, free of secrets, stack traces, or system details.
+- Default to `NOT_READY` prior to bootstrap completion.
 
-**Bảo mật**
+**Security**
 
-- Không phơi bày Manager, Host Manager, JMX hoặc JDWP chỉ để xem health.
-- Gỡ webapp quản trị nếu không có nhu cầu vận hành.
-- Bảo vệ health/metrics theo mạng và mức thông tin nhạy cảm.
-- Không cấp role quản trị cho monitor chỉ đọc.
-- Kiểm tra public proxy/Ingress không vô tình expose đường health private.
-- Chỉ tin forwarded headers từ proxy đã được cấu hình tin cậy.
+- Never expose Manager, Host Manager, JMX, or JDWP merely to check health.
+- Remove management webapps when operationally unnecessary.
+- Protect health/metrics by network and data sensitivity.
+- Never grant admin roles to read-only monitors.
+- Verify public proxies/Ingress do not accidentally expose private health paths.
+- Trust forwarded headers only from properly configured trusted proxies.
 
-**Vận hành**
+**Operations**
 
-- Dùng timeout, period, failureThreshold và recoveryThreshold hợp lý.
-- Có startup probe khi ứng dụng khởi động chậm có kiểm soát.
-- Thử 200/204 khi khỏe và 503 khi chưa sẵn sàng.
-- Thử negative access từ nguồn không được phép.
-- Chuyển DRAINING trước khi dừng node, xác minh rolling deployment.
-- Theo dõi trạng thái chuyển đổi, độ tuổi snapshot, request latency và lỗi dependency.
-- Có runbook điều tra khi probe fail do authentication, network hoặc TLS.
+- Tune timeout, period, `failureThreshold`, and `recoveryThreshold` sensibly.
+- Use a startup probe for controlled slow-starting apps.
+- Test 200/204 when healthy and 503 when unready.
+- Run negative access tests from unauthorized sources.
+- Transition to `DRAINING` before stopping nodes; verify rolling deployments.
+- Monitor state transitions, snapshot age, request latency, and dependency errors.
+- Maintain runbooks for investigating probe failures due to auth, network, or TLS.
 
-## 30. Kết luận
+## 30. Conclusion
 
-Để xác định Tomcat có thể phục vụ request hay không, phần lớn hệ thống chỉ cần **một health/readiness contract rõ ràng**, không cần mở Tomcat Manager hoặc quyền JMX quản trị ra ngoài. Việc một Connector trả HTTP 200, JVM còn chạy hay Manager trả status chỉ phản ánh từng lát cắt khác nhau; readiness của ứng dụng phải gắn với đúng Context và các điều kiện phục vụ thiết yếu.
+To determine whether Tomcat can serve requests, most systems only need **a clear health/readiness contract**, without exposing Tomcat Manager or JMX admin rights. A Connector returning HTTP 200, a running JVM, or Manager reporting status each reflect only one slice of truth; application readiness must be tied to the specific Context and its essential serving conditions.
 
-Thiết kế an toàn là **quan sát bằng quyền tối thiểu và quản trị qua kênh tách biệt**: health endpoint nhẹ, có trạng thái đúng, bị giới hạn ở mạng được phép; metric/diagnostics qua hệ thống giám sát bảo vệ; giao diện deploy/debug chỉ cho operator có quyền. Nhờ đó đội vận hành có thể kiểm tra và phục hồi ứng dụng Java trên Tomcat mà không vô tình mở rộng bề mặt tấn công production.
+Secure design means **observing with least privilege and administering over isolated channels**: lightweight health endpoints reporting accurate status within allowed networks; metrics/diagnostics over secured monitoring channels; and deploy/debug interfaces restricted to authorized operators. This lets operations teams monitor and recover Java applications on Tomcat without inadvertently widening the production attack surface.

@@ -1,88 +1,88 @@
-# Tránh suy ra rằng mọi tương tác đều cần broker hoặc REST
+# Avoiding the Assumption That Every Interaction Needs a Broker or REST
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices  
-> **Nhóm kiến thức:** Mô hình giao tiếp
+> **Topic:** Software Design Architecture → System Architecture → Microservices  
+> **Knowledge group:** Communication Models
 
-## 1. Vấn đề: biến công nghệ giao tiếp thành quy tắc kiến trúc
+## 1. The Problem: Turning Communication Technology Into an Architectural Rule
 
-Khi tìm hiểu microservices, người học thường gặp hai mô hình nổi bật:
+When learning microservices, engineers commonly encounter two prominent patterns:
 
-- **REST/HTTP:** Service A gọi endpoint của Service B để yêu cầu dữ liệu hoặc thao tác.
-- **Message broker:** Service A gửi message lên một hạ tầng trung gian; Service B nhận và xử lý sau.
+- **REST/HTTP:** Service A calls an endpoint on Service B to request data or an operation.
+- **Message broker:** Service A sends a message to intermediate infrastructure; Service B receives and processes it later.
 
-Đây là hai lựa chọn quan trọng nhưng không đại diện cho mọi nhu cầu giao tiếp. Câu hỏi đúng không phải “nên dùng REST hay Kafka/RabbitMQ cho tất cả tương tác?”, mà là:
+Both are important options, yet neither represents every communication need. The right question is not “should we use REST or Kafka/RabbitMQ for all interactions?”, but:
 
-> **Tác vụ này cần kết quả gì, vào thời điểm nào, bên nào sở hữu trách nhiệm, mức độ nhất quán và tin cậy cần đến đâu, và có thật sự cần đi qua ranh giới mạng không?**
+> **What outcome does this task need, when is it needed, who owns responsibility, how much consistency and reliability are required, and does it truly need to cross a network boundary?**
 
-Một hệ thống có thể đồng thời dùng lời gọi hàm trong cùng module, HTTP/REST cho truy vấn hay lệnh nghiệp vụ, gRPC cho một số kết nối service-to-service, event để phát thông tin trạng thái đã thay đổi, queue cho công việc nền, WebSocket hoặc Server-Sent Events cho cập nhật liên tục, file/object storage cho dữ liệu lớn và batch job cho đồng bộ định kỳ.
+One system can simultaneously use in-module function calls, HTTP/REST for queries or business commands, gRPC for selected service-to-service links, events to broadcast state changes, queues for background jobs, WebSockets or Server-Sent Events for continuous updates, file/object storage for large payloads, and batch jobs for periodic synchronization.
 
-Chọn công nghệ trước khi xác định yêu cầu dễ tạo ra hai cực đoan:
+Choosing technology before clarifying requirements easily produces two extremes:
 
-1. **REST cho mọi thứ:** mỗi hành vi bị chia thành nhiều HTTP call đồng bộ; luồng nghiệp vụ dài, dễ timeout và phải chờ nhiều service.
-2. **Broker cho mọi thứ:** ngay cả câu hỏi cần đáp án tức thời cũng bị biến thành trao đổi message có correlation ID, trạng thái chờ và timeout, làm thiết kế phức tạp mà chưa chắc có lợi.
+1. **REST for everything:** every behavior gets split into multiple synchronous HTTP calls; business flows grow long, time out easily, and wait on too many services.
+2. **Broker for everything:** even queries needing immediate answers are forced into message exchanges with correlation IDs, waiting states, and timeouts, complicating design with no real benefit.
 
-**Thông điệp chính:** Cơ chế giao tiếp là công cụ để bảo toàn hợp đồng nghiệp vụ, ranh giới sở hữu và yêu cầu vận hành. REST hay broker không phải mục tiêu tự thân.
+**Key takeaway:** Communication mechanisms are tools to uphold business contracts, ownership boundaries, and operational requirements. Neither REST nor a broker is an end in itself.
 
-## 2. Phân tách bốn câu hỏi thường bị trộn lẫn
+## 2. Separating Four Frequently Conflated Questions
 
-Để chọn mô hình, trước hết hãy tách riêng những khái niệm sau.
+Before picking a model, separate these concepts.
 
-### 2.1. Có cần giao tiếp qua mạng không?
+### 2.1. Does it need network communication at all?
 
-Hai thành phần nằm trong **cùng tiến trình** có thể gọi nhau qua interface hoặc hàm nội bộ. Nếu chúng thuộc cùng một đơn vị triển khai, cùng vòng đời thay đổi và không có nhu cầu tách ở thời điểm hiện tại, thêm HTTP hoặc message broker chỉ để “trông giống microservices” thường tạo độ phức tạp không cần thiết.
+Two components living inside the **same process** can call each other via interfaces or internal functions. If they share the same deployment unit, share the same change lifecycle, and have no current reason to split, adding HTTP or a message broker just to “look like microservices” introduces unnecessary complexity.
 
-Ngược lại, khi hai năng lực thật sự nằm ở các service độc lập, cần hợp đồng qua ranh giới tiến trình. Khi đó mới lựa chọn giao thức và cách trao đổi phù hợp.
+Conversely, when two capabilities genuinely live in independent services, a contract across process boundaries is required. Only then choose an appropriate protocol and exchange style.
 
-### 2.2. Caller có cần kết quả ngay không?
+### 2.2. Does the caller need an immediate result?
 
-- **Request–response:** caller cần câu trả lời trước khi tiếp tục hành trình hiện tại, ví dụ cần xác nhận một báo giá trước khi người dùng chấp nhận.
-- **Fire-and-forget có kiểm soát:** caller chỉ cần ghi nhận yêu cầu để xử lý sau; phải làm rõ khi nào mới coi là đã tiếp nhận an toàn.
-- **Asynchronous request–reply:** caller gửi yêu cầu, tiếp tục công việc khác và nhận kết quả sau qua callback, polling hoặc message.
-- **Event notification:** một thành phần thông báo sự kiện đã xảy ra; bên phát không ra lệnh cụ thể cho từng consumer phải làm gì.
+- **Request–response:** caller needs an answer before continuing its current journey, e.g., confirming a quote before the user accepts.
+- **Controlled fire-and-forget:** caller only needs the request recorded for later processing; clarify when acceptance is considered safe.
+- **Asynchronous request–reply:** caller dispatches a request, proceeds with other work, and gets the outcome later via callback, polling, or message.
+- **Event notification:** a component announces an event that occurred; the publisher does not issue specific orders to each consumer.
 
-Đây là **kiểu tương tác**, chưa phải quyết định sử dụng REST hay broker.
+These are **interaction styles**, not yet a choice between REST and a broker.
 
-### 2.3. Thông tin đang trao đổi là lệnh, truy vấn hay sự kiện?
+### 2.3. Is the exchanged payload a command, query, or event?
 
-| Loại | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 | --- | --- | --- |
-| Query | Yêu cầu thông tin hiện có; về nguyên tắc không tạo tác dụng phụ nghiệp vụ | “Trạng thái đơn hàng hiện là gì?” |
-| Command | Yêu cầu một bên thực hiện hành động thuộc trách nhiệm của họ | “Hãy giữ 3 sản phẩm cho đơn X” |
-| Event | Thông báo một sự thật đã xảy ra trong domain | “Đơn X đã được xác nhận” |
+| Query | Requests current information; in principle creates no business side effects | “What is the current order status?” |
+| Command | Asks a party to perform an action within its responsibility | “Reserve 3 items for order X” |
+| Event | Announces a fact that occurred inside a domain | “Order X has been confirmed” |
 
-Một command có thể đi qua HTTP hoặc queue. Một event có thể đi qua broker, webhook hoặc cơ chế streaming khác. **Không nên đồng nhất “REST là command” và “broker là event”.** Nhiều API REST là query; nhiều queue mang command, không phải event.
+A command can travel over HTTP or a queue. An event can travel via a broker, webhook, or other streaming mechanism. **Never equate “REST is a command” and “broker is an event”.** Many REST APIs are queries; many queues carry commands, not events.
 
-### 2.4. Mức độ đồng bộ và mức độ bền vững có phải một?
+### 2.4. Are synchronicity and durability the same thing?
 
-**Đồng bộ (synchronous)** thường chỉ việc caller chờ kết quả trong cùng luồng xử lý. **Bất đồng bộ (asynchronous)** là caller không cần giữ luồng đó để chờ hoàn tất. Còn **độ bền (durability)** mô tả liệu yêu cầu/message có được lưu để xử lý sau sự cố hay không.
+**Synchronous** typically means the caller waits for the result in the same processing flow. **Asynchronous** means the caller does not hold that flow open waiting for completion. **Durability** describes whether the request/message is persisted to survive failures and be processed later.
 
-HTTP có thể dùng để gửi yêu cầu tạo job và trả về 202 Accepted cùng job ID, rồi client polling trạng thái: đó là giao diện HTTP với quy trình bất đồng bộ. Ngược lại, một client có thể gửi message qua broker nhưng chờ một reply message trước khi tiếp tục: mô hình request–reply qua broker vẫn tạo phụ thuộc thời gian.
+HTTP can submit a job-creation request, return 202 Accepted with a job ID, and let the client poll status: that is an HTTP interface front-ending an asynchronous workflow. Conversely, a client can send a message through a broker and block waiting for a reply message before continuing: request–reply over a broker still creates temporal coupling.
 
-Không được suy ra rằng “có broker = không còn coupling”, “HTTP = luôn đồng bộ”, hay “async = bảo đảm đã xử lý thành công”.
+Never conclude “using a broker = zero coupling”, “HTTP = always synchronous”, or “async = guaranteed successful processing”.
 
-## 3. Bản đồ các lựa chọn giao tiếp
+## 3. Map of Communication Options
 
-| Cách giao tiếp | Khi thường phù hợp | Điều cần tính đến |
+| Communication style | When usually suitable | Considerations |
 | --- | --- | --- |
-| Gọi hàm/interface trong cùng tiến trình | Các module cùng ứng dụng, cùng vòng đời triển khai | Coupling mã nguồn; cần ranh giới module rõ |
-| HTTP/REST | Truy vấn tài nguyên, API công khai, thao tác cần kết quả hoặc HTTP ecosystem thuận tiện | Timeout, versioning, retry, authorization, payload |
-| HTTP theo tác vụ bất đồng bộ | Gửi job rồi theo dõi trạng thái; không cần giữ request mở | Job ID, persistence, trạng thái và cơ chế polling/callback |
-| gRPC | Hợp đồng RPC rõ, hiệu năng và typed interface phù hợp trong nội bộ | Protobuf schema, compatibilities, tooling, quan sát và timeout |
-| Message queue / broker | Công việc nền, giảm phụ thuộc thời gian, phân phối tải, xử lý lại | Delivery semantics, retry, duplicate, ordering, dead-letter, vận hành broker |
-| Pub/sub event | Một thay đổi domain cần nhiều consumer phản ứng độc lập | Event schema, sở hữu event, eventual consistency, replay |
-| Webhook | Thông báo sang hệ thống bên ngoài qua HTTP callback | Xác thực nguồn gửi, idempotency, retry, endpoint có thể offline |
-| SSE / WebSocket | Cần đẩy cập nhật đến client theo thời gian gần thực | Kết nối dài, reconnect, auth, fan-out, backpressure |
-| Streaming protocol | Dữ liệu liên tục hoặc khối lượng lớn theo luồng | Kiểm soát tốc độ, thứ tự, checkpoint, xử lý trùng |
-| Shared file / object storage + tham chiếu | Payload lớn, ảnh, báo cáo, batch import/export | Quyền truy cập, checksum, thời hạn sống, cleanup |
-| Batch / scheduled sync | Chấp nhận trễ theo chu kỳ, số lượng lớn | Cửa sổ dữ liệu cũ, đối soát, lịch chạy và khả năng chạy lại |
+| In-process function/interface call | Modules in the same application sharing a deployment lifecycle | Source coupling; maintain clear module boundaries |
+| HTTP/REST | Resource queries, public APIs, actions needing replies or HTTP ecosystem convenience | Timeouts, versioning, retries, authorization, payloads |
+| HTTP for async tasks | Submit job then track status; no need to hold request open | Job ID, persistence, states, and polling/callback mechanism |
+| gRPC | Clear RPC contracts, internal performance and typed interfaces | Protobuf schemas, compatibility, tooling, observability, and timeouts |
+| Message queue / broker | Background work, reducing temporal coupling, load distribution, reprocessing | Delivery semantics, retries, duplicates, ordering, dead-lettering, broker ops |
+| Pub/sub event | One domain change needing multiple independent consumer reactions | Event schemas, event ownership, eventual consistency, replay |
+| Webhook | Notifying external systems via HTTP callbacks | Sender authentication, idempotency, retries, offline endpoints |
+| SSE / WebSocket | Pushing near-real-time updates to clients | Long-lived connections, reconnect, auth, fan-out, backpressure |
+| Streaming protocol | Continuous or high-volume streamed data | Rate control, ordering, checkpoints, duplicate handling |
+| Shared file / object storage + reference | Large payloads, images, reports, batch imports/exports | Access permissions, checksums, TTL, cleanup |
+| Batch / scheduled sync | Tolerates periodic delay, large volumes | Staleness windows, reconciliation, schedules, rerun safety |
 
-Bảng này là điểm xuất phát để suy luận, không phải bảng quy định cứng. Một hệ thống có thể kết hợp nhiều lựa chọn cho các luồng khác nhau. Ví dụ cùng một năng lực Payment có HTTP endpoint nhận lệnh thanh toán, event sau khi giao dịch được xác nhận, và batch đối soát cuối ngày.
+This table is a starting point for reasoning, not a rigid rulebook. One system can combine multiple options across different flows. For example, a single Payment capability might expose an HTTP endpoint to accept payment commands, emit events once transactions confirm, and run an end-of-day reconciliation batch.
 
-## 4. REST là một lựa chọn hợp lý khi caller cần câu trả lời
+## 4. REST Is Reasonable When the Caller Needs an Answer
 
-REST đặt trọng tâm vào tài nguyên, trạng thái và ngữ nghĩa HTTP. Các API thường dùng GET để đọc, POST để tạo hoặc thực hiện thao tác, PUT/PATCH để cập nhật, DELETE để xóa, cùng HTTP status code để diễn tả kết quả.
+REST centers on resources, state, and HTTP semantics. APIs commonly use GET to read, POST to create or trigger actions, PUT/PATCH to update, and DELETE to remove, paired with HTTP status codes to convey outcomes.
 
-Ví dụ:
+Example:
 
     Client
       |
@@ -94,36 +94,36 @@ Ví dụ:
       v
     Client
 
-Khi client đang hiển thị trang và cần thông tin sản phẩm ngay, request–response là tự nhiên. Không nhất thiết đặt một message broker ở giữa rồi xây request-reply chỉ để trả cùng dữ liệu.
+When a client renders a page and needs product details immediately, request–response is natural. Putting a message broker in the middle and building request-reply just to return the same data is usually unnecessary.
 
-REST/HTTP có lợi vì hệ sinh thái rộng, proxy, gateway, cache, observability, authentication và công cụ kiểm thử thuận tiện. Nhưng REST không tự giải quyết các bài toán về data ownership, độ tin cậy hoặc transaction.
+REST/HTTP benefits from a wide ecosystem—proxies, gateways, caching, observability, authentication, and testing tools. Yet REST alone does not solve data ownership, reliability, or transaction boundaries.
 
-### 4.1. Những câu hỏi phải đặt khi dùng REST
+### 4.1. Questions to ask when using REST
 
-- Caller có cần kết quả trước khi phản hồi người dùng không?
-- Có timeout và deadline tổng cho hành trình chưa?
-- Request có tác dụng phụ không? Nếu retry sau timeout có nguy cơ thực thi lặp không?
-- Lỗi service đích có bắt buộc làm toàn bộ thao tác thất bại không?
-- Contract có thể phát triển tương thích khi hai service chạy phiên bản khác nhau không?
-- Request này có tạo N+1 calls hoặc vòng phụ thuộc A→B→A không?
+- Does the caller need the result before responding to the user?
+- Are timeouts and an overall deadline defined for the journey?
+- Does the request have side effects? If retried after a timeout, could it execute twice?
+- Must a target service failure fail the entire operation?
+- Can contracts evolve compatibly while two services run skewed versions?
+- Does this request cause N+1 calls or an A→B→A dependency cycle?
 
-**Ví dụ cần đặc biệt cẩn thận:** Ordering gửi POST tạo thanh toán. Payment xử lý thành công nhưng phản hồi bị mất; Ordering timeout. Việc gọi lại mà không có idempotency key hoặc truy vấn trạng thái có thể tạo giao dịch trùng. Chọn REST hay broker không thay thế thiết kế idempotency và đối soát.
+**Example requiring special care:** Ordering sends a POST to create a payment. Payment succeeds, but the response is lost; Ordering times out. Retrying without an idempotency key or status lookup can create duplicate transactions. Choosing REST or a broker never replaces idempotency and reconciliation design.
 
-### 4.2. HTTP vẫn có thể bắt đầu tác vụ nền
+### 4.2. HTTP can still initiate background work
 
-Giả sử client yêu cầu xuất báo cáo mất vài phút:
+Suppose a client requests a report export taking several minutes:
 
     POST /reports/exports
     → 202 Accepted
     → { "jobId": "job-42", "statusUrl": "/reports/exports/job-42" }
 
-Client tiếp tục công việc và đọc trạng thái theo job ID hoặc nhận thông báo hoàn tất sau đó. Job có thể được đẩy vào worker queue ở bên trong service, nhưng **API phía client vẫn là HTTP**. Không nên giữ kết nối HTTP suốt thời gian xử lý nếu nghiệp vụ không cần.
+The client moves on and checks status by job ID or receives a completion notification later. Internally, the service may push the job onto a worker queue, yet **the client-facing API remains HTTP**. Do not keep HTTP connections open throughout long processing unless business rules demand it.
 
-## 5. Broker phù hợp khi cần tách thời điểm xử lý hoặc phân phối thông điệp
+## 5. Brokers Fit When Decoupling Timing or Distributing Messages
 
-Message broker là hệ thống trung gian nhận, lưu/định tuyến và chuyển message theo cơ chế cụ thể. Tùy công nghệ, broker có thể hỗ trợ queue, pub/sub, retention, consumer group, acknowledgement, replay hoặc các đặc tính khác.
+A message broker is middleware that receives, stores/routes, and delivers messages using specific mechanics. Depending on technology, brokers support queues, pub/sub, retention, consumer groups, acknowledgments, replays, and more.
 
-Một ví dụ: sau khi Ordering xác nhận đơn, các năng lực Notification, Analytics và Loyalty có thể phản ứng ở nhịp riêng.
+For example, after Ordering confirms an order, Notification, Analytics, and Loyalty can react at their own pace:
 
     Ordering
        |
@@ -134,35 +134,35 @@ Một ví dụ: sau khi Ordering xác nhận đơn, các năng lực Notificatio
        |------> Analytics consumer
        '------> Loyalty consumer
 
-Lúc này Ordering chỉ phát biểu “đơn đã được xác nhận” sau khi trạng thái nghiệp vụ tương ứng được ghi nhận. Nó không cần chờ mỗi consumer hoàn thành email, cập nhật thống kê hoặc tích điểm trước khi phản hồi bước đặt hàng, **nếu quy tắc nghiệp vụ cho phép**.
+Here Ordering simply states “the order is confirmed” after persisting the matching business state. It does not need to wait for every consumer to send email, update statistics, or award points before responding to checkout—**if business rules allow**.
 
-### 5.1. Broker không tự bảo đảm nghiệp vụ chính xác
+### 5.1. Brokers do not guarantee business correctness on their own
 
-Các câu hỏi bắt buộc gồm:
+Mandatory questions:
 
-- **Delivery guarantee:** broker và ứng dụng cam kết mức nào, ví dụ at-most-once hoặc at-least-once, trong những điều kiện nào?
-- **Duplicate:** consumer có thể nhận lại message do retry, rebalance hoặc lỗi sau khi xử lý nhưng trước khi ack không?
-- **Ordering:** thứ tự được giữ theo key/partition/queue nào; có cần thứ tự toàn cục không?
-- **Failure:** message lỗi được retry ra sao, có dead-letter queue và quy trình xử lý sự cố không?
-- **Schema evolution:** consumer cũ đọc được event mới không?
-- **Retention/replay:** message tồn tại bao lâu; khi phát lại có gây side effect trùng không?
-- **Observability:** có theo dõi backlog, lag, retry, poison message và thời điểm nghiệp vụ hội tụ không?
+- **Delivery guarantee:** what level do the broker and application guarantee—e.g., at-most-once or at-least-once—and under what conditions?
+- **Duplicates:** can consumers receive redeliveries due to retries, rebalances, or crashes after processing but before ack?
+- **Ordering:** which key/partition/queue preserves order; is global ordering needed?
+- **Failures:** how are failed messages retried; are dead-letter queues and incident procedures in place?
+- **Schema evolution:** can old consumers read new events?
+- **Retention/replay:** how long are messages kept; do replays cause duplicate side effects?
+- **Observability:** are backlog, lag, retries, poison messages, and business convergence times monitored?
 
-Cụm từ “exactly once” của một số công nghệ thường có **phạm vi bảo đảm cụ thể**, chẳng hạn trong một pipeline xử lý hoặc ghi vào hệ thống nhất định. Không được tự suy ra “mỗi email, lần thu tiền hoặc tác động ở hệ thống ngoài được thực hiện đúng một lần” chỉ nhờ cấu hình broker. Consumer vẫn cần thiết kế idempotency và hợp đồng nghiệp vụ tương ứng.
+The phrase “exactly once” in some technologies carries a **bounded guarantee scope**, such as within one stream pipeline or write to a specific system. Never assume “every email, charge, or external action executes once” purely from broker configuration. Consumers still need idempotency and matching business contracts.
 
-### 5.2. Event khác command gửi qua queue
+### 5.2. Events differ from commands sent over queues
 
-**Event:** `OrderConfirmed` là sự thật đã xảy ra; bên phát không cần biết toàn bộ người nhận. Nó hữu ích cho mở rộng phản ứng mà ít ràng buộc trực tiếp.
+**Event:** `OrderConfirmed` is a past fact; the publisher does not need to know all recipients. It helps extend reactions with minimal direct coupling.
 
-**Command qua queue:** `GenerateInvoiceForOrder` yêu cầu một năng lực cụ thể tạo hóa đơn; cần làm rõ chủ sở hữu xử lý, phản hồi/trạng thái, retry và điều kiện hoàn tất.
+**Command over queue:** `GenerateInvoiceForOrder` asks a specific capability to create an invoice; processing ownership, replies/status, retries, and completion rules must be explicit.
 
-Cùng dùng broker nhưng mục đích khác nhau. Đặt tên tất cả message bằng hậu tố “Event” không khiến chúng trở thành domain event.
+Both use a broker, yet serve different intents. Appending “Event” to every message name does not make them domain events.
 
-## 6. Không phải mọi nội dung đều cần HTTP hay broker
+## 6. Not Everything Needs HTTP or a Broker
 
-### 6.1. Gọi nội bộ khi trách nhiệm vẫn nằm cùng tiến trình
+### 6.1. In-process calls when responsibilities share a process
 
-Một modular monolith có thể dùng interface để các module giao tiếp:
+A modular monolith can use interfaces for inter-module communication:
 
     CheckoutApplicationService
        |
@@ -170,86 +170,86 @@ Một modular monolith có thể dùng interface để các module giao tiếp:
        v
     PricingModule
 
-Nếu hai module cùng tiến trình, việc biến `quote` thành HTTP call sang localhost hoặc qua broker chỉ vì định hướng “sau này sẽ tách” có thể tạo overhead, retry và mô hình lỗi phân tán từ quá sớm.
+If two modules live in the same process, turning `quote` into an HTTP call over localhost or through a broker just because “we might split later” introduces overhead, retries, and distributed failure modes prematurely.
 
-Có thể giữ ranh giới module rõ, bảo vệ dữ liệu và thiết kế interface ổn định. Khi xuất hiện lý do triển khai độc lập có thật, chuyển ranh giới kỹ thuật ra mạng với kế hoạch tương thích.
+Keep module boundaries clean, protect data encapsulation, and design stable interfaces. When real independent deployment needs arise, move technical boundaries onto the network with a compatibility plan.
 
-### 6.2. Query trực tiếp ở nơi dữ liệu được sở hữu
+### 6.2. Query directly where data is owned
 
-Trong một service, các lớp nghiệp vụ có thể truy cập repository của chính service đó mà không phải gọi REST nội bộ. Nếu một màn hình cần dữ liệu của service khác, trước tiên xác định liệu cần query qua API, một read projection được đồng bộ hoặc snapshot tại thời điểm giao dịch.
+Inside a service, business layers access that service’s own repositories without internal REST calls. If a screen needs data owned by another service, decide first whether it needs an API query, a synchronized read projection, or a transaction-time snapshot.
 
-**Không nên mở quyền ghi chéo cơ sở dữ liệu của các service** để tránh API một cách tùy tiện: giải pháp này thường làm mất quyền sở hữu dữ liệu và tạo coupling schema. Shared database có thể hợp lý trong một ứng dụng/module có chung ownership, nhưng khác hẳn với việc nhiều microservices cùng tự do cập nhật bảng của nhau.
+**Do not open cross-service database write access** arbitrarily to avoid APIs: that erodes data ownership and creates schema coupling. A shared database can make sense inside one application/module with shared ownership, which is very different from multiple microservices freely mutating each other’s tables.
 
-### 6.3. File hoặc object storage cho payload lớn
+### 6.3. Files or object storage for large payloads
 
-Xuất file PDF dài, dữ liệu phân tích lớn hoặc media không nhất thiết nên nhét hoàn toàn vào một message của broker. Một mô hình có thể là:
+Large PDF exports, heavy analytics datasets, or media do not belong stuffed inside broker messages. A cleaner pattern is:
 
-    Report service tạo file
-      → lưu vào object storage
-      → phát ReportReady(reportId, objectKey, checksum)
-      → người nhận tải file có phân quyền
+    Report service generates file
+      → stores in object storage
+      → emits ReportReady(reportId, objectKey, checksum)
+      → authorized consumer downloads file
 
-Message chỉ chứa metadata và tham chiếu, còn dữ liệu lớn được truyền bằng kênh phù hợp. Cần xử lý quyền đọc, vòng đời file, checksum và tránh để đường dẫn công khai lộ dữ liệu nhạy cảm.
+Messages carry only metadata and references, while bulk data travels over an appropriate channel. Manage read permissions, file lifecycles, and checksums, and prevent public URLs from exposing sensitive data.
 
-### 6.4. Polling hoặc push đến trình duyệt
+### 6.4. Polling or pushing to browsers
 
-Nếu giao diện cần biết tiến độ job mỗi vài giây, polling API trạng thái có thể đủ đơn giản và tin cậy. Nếu cần nhiều cập nhật liên tục từ server đến client, SSE có thể phù hợp khi chủ yếu là một chiều; WebSocket có thể phù hợp khi hai chiều liên tục.
+If the UI needs job progress every few seconds, polling a status API may be simple and reliable enough. For continuous server-to-client updates, SSE fits mostly one-way streams; WebSockets fit continuous bidirectional communication.
 
-Không nên đưa broker trực tiếp ra trình duyệt như giải pháp mặc định. Backend vẫn chịu trách nhiệm authorization, kiểm soát tải và bảo vệ dữ liệu người dùng.
+Do not expose message brokers directly to browsers as a default. The backend remains responsible for authorization, load control, and protecting user data.
 
 ### 6.5. Batch integration
 
-Hệ thống kế toán cần dữ liệu đối soát cuối ngày có thể dùng batch export/import với kiểm tra toàn vẹn và đối soát. Nếu không có nhu cầu thời gian thực, việc vận hành event stream toàn thời gian có thể không đem lại lợi ích tương xứng.
+An accounting system needing end-of-day reconciliation data can use batch exports/imports with integrity checks and reconciliation. Without a real-time requirement, running a full-time event stream may offer no commensurate benefit.
 
-## 7. Cách chọn cơ chế từ yêu cầu nghiệp vụ
+## 7. Choosing Mechanisms From Business Requirements
 
-Một chuỗi câu hỏi quyết định hữu ích:
+A useful sequence of decision questions:
 
-1. **Hai thành phần có thật sự nằm ở hai đơn vị triển khai độc lập không?** Nếu không, xem xét interface hoặc module call trước.
-2. **Có cần kết quả ngay để hoàn thành thao tác hiện tại không?** Nếu có, request–response qua HTTP/gRPC hoặc cơ chế tương đương thường dễ biểu đạt.
-3. **Nếu service đích chậm hoặc ngừng hoạt động, thao tác hiện tại có bắt buộc chờ không?** Nếu không, cân nhắc job/queue/event có lưu trạng thái bền vững.
-4. **Đang yêu cầu hành động hay thông báo một sự thật?** Command cần người chịu trách nhiệm xử lý; event giúp các bên khác phản ứng với điều đã xảy ra.
-5. **Có bao nhiêu người nhận và họ có cần độc lập tiến độ xử lý?** Nhiều consumer độc lập có thể phù hợp với pub/sub; một worker xử lý công việc có thể dùng queue đơn giản.
-6. **Độ mới dữ liệu và nhất quán cần đến đâu?** Nếu phải quyết định ngay trên trạng thái cập nhật, chỉ dùng event/cached projection có thể chưa đủ.
-7. **Khi lỗi hoặc mất kết nối, hệ thống sẽ làm gì?** Chọn cơ chế phù hợp với retry, idempotency, timeout, trạng thái chưa rõ và khả năng đối soát.
-8. **Đội ngũ có vận hành và giám sát được cơ chế này không?** Broker, schema registry, streaming platform hay hệ thống callback đều tạo chi phí vận hành thực.
+1. **Do both components truly live in two independent deployment units?** If not, consider interfaces or module calls first.
+2. **Is the result needed immediately to complete the current action?** If so, request–response via HTTP/gRPC or equivalent expresses it directly.
+3. **If the target service slows down or stops, must the current operation wait?** If not, consider durable jobs/queues/events.
+4. **Are you requesting an action or announcing a fact?** Commands need a responsible executor; events let others react to what happened.
+5. **How many recipients exist, and do they need independent progress?** Multiple independent consumers fit pub/sub; a single work pool fits a simple queue.
+6. **How fresh and consistent must data be?** When decisions require the latest state immediately, events or cached projections alone may not suffice.
+7. **What does the system do on failure or disconnect?** Pick mechanisms compatible with retries, idempotency, timeouts, unknown states, and reconciliation.
+8. **Can the team operate and monitor the chosen mechanism?** Brokers, schema registries, streaming platforms, and callback engines incur real operational overhead.
 
-### Ma trận quyết định nhanh
+### Quick decision matrix
 
-| Nhu cầu | Lựa chọn khởi đầu đáng xem xét | Điều kiện cần xác minh |
+| Need | Initial option worth considering | Conditions to verify |
 | --- | --- | --- |
-| Đọc chi tiết một tài nguyên từ service khác, cần ngay | HTTP/REST hoặc gRPC | Timeout, cache, quyền truy cập |
-| Yêu cầu nghiệp vụ cần phản hồi ngay | Request–response | Idempotency, trạng thái khi timeout, hợp đồng |
-| Gửi email sau khi hoàn tất đơn | Event/queue hoặc job nền | Email có bắt buộc trước khi xác nhận đơn không? |
-| Tạo báo cáo tốn vài phút | HTTP 202 + job status; worker queue khi cần | Trạng thái job, hủy, retry, lưu kết quả |
-| Nhiều hệ thống cần biết một thay đổi đã xảy ra | Domain event qua pub/sub phù hợp | Delivery, consumer độc lập, schema evolution |
-| Đồng bộ dữ liệu định kỳ, chấp nhận trễ | Batch/file integration | Chu kỳ, reconciliation, lỗi dữ liệu |
-| Cập nhật dashboard đang mở | Polling, SSE hoặc WebSocket | Tần suất, chiều giao tiếp, số kết nối |
-| Trao đổi nhiều lần trong cùng ứng dụng | Interface/internal call | Ranh giới module và dependency direction |
-| Truyền file lớn | HTTP streaming hoặc object storage + reference | Authentication, checksum, lifetime |
+| Read resource details from another service immediately | HTTP/REST or gRPC | Timeouts, caching, access control |
+| Business request needing immediate outcome | Request–response | Idempotency, timeout state, contract |
+| Send email after order completion | Event/queue or background job | Is email mandatory before confirming the order? |
+| Generate report taking several minutes | HTTP 202 + job status; worker queue when needed | Job states, cancel, retries, result storage |
+| Multiple systems need to know a change occurred | Domain event over suitable pub/sub | Delivery, consumer independence, schema evolution |
+| Periodic data sync tolerating lag | Batch/file integration | Cadence, reconciliation, bad-data handling |
+| Update an open dashboard | Polling, SSE, or WebSocket | Frequency, directionality, connection count |
+| Frequent calls within the same application | Interface/internal call | Module boundaries and dependency direction |
+| Transfer large files | HTTP streaming or object storage + reference | Authentication, checksums, lifetime |
 
-Đây là **lựa chọn ban đầu**, không phải kết luận bắt buộc. Chẳng hạn một command có thể vào queue khi cần lưu bền và chấp nhận xử lý sau; một read query có thể sử dụng projection của event stream. Điều quyết định là contract nghiệp vụ.
+These are **initial candidates**, not mandatory conclusions. For instance, a command may enter a queue for durability and deferred execution; a read query may hit a projection built from an event stream. Business contracts decide.
 
-## 8. Case study: quy trình đặt hàng có nhiều kiểu tương tác
+## 8. Case Study: An Ordering Journey With Multiple Interaction Styles
 
-Xét quy trình của một cửa hàng trực tuyến:
+Consider an online store workflow:
 
-- Khách xem giá và tồn kho.
-- Khách đặt hàng và chọn phương thức thanh toán.
-- Hệ thống ghi nhận đơn.
-- Khách nhận thông báo.
-- Bộ phận phân tích ghi nhận doanh thu.
-- Vận hành tạo báo cáo đối soát định kỳ.
+- Customer views prices and stock availability.
+- Customer places an order and selects a payment method.
+- System records the order.
+- Customer receives notifications.
+- Analytics records revenue.
+- Operations generates periodic reconciliation reports.
 
-Không có lý do ép tất cả bước đi qua cùng một công nghệ.
+There is no reason to force every step through the same technology.
 
-### 8.1. Đọc thông tin để hiển thị
+### 8.1. Reading info for display
 
     Browser ── HTTP GET ──> Catalog
 
-Một query cần trả ngay để hiển thị có thể dùng HTTP; nếu dữ liệu công khai ít thay đổi, có thể có HTTP cache/CDN. Nếu có số lượng lớn item, thiết kế bulk API hoặc read model để tránh N+1. Broker không phải yêu cầu bắt buộc.
+A query needed immediately for display can use HTTP; if public data changes rarely, HTTP caches/CDNs help. For large item lists, design bulk APIs or read models to avoid N+1 calls. A broker is not mandatory.
 
-### 8.2. Xác nhận đặt hàng và thanh toán
+### 8.2. Confirming order and payment
 
     Browser ── POST /orders ──> Ordering
                                   |
@@ -257,16 +257,16 @@ Một query cần trả ngay để hiển thị có thể dùng HTTP; nếu dữ
                                   v
                                 Payment
 
-Tùy domain, Ordering có thể cần kết quả đồng bộ để phản hồi thành công/thất bại, hoặc trả về trạng thái PENDING khi đối tác thanh toán cần xử lý lâu. Hợp đồng phải nêu rõ:
+Depending on the domain, Ordering may need synchronous confirmation to report success/failure, or return PENDING when payment partners take longer. Contracts must specify:
 
-- Ai sở hữu trạng thái đơn và trạng thái thanh toán?
-- Idempotency key nào ngăn tạo giao dịch trùng?
-- Khi Payment xử lý xong nhưng phản hồi bị mất, xác định kết quả ra sao?
-- Nếu giữ tồn kho trước khi thanh toán, tình huống thất bại được bù trừ thế nào?
+- Who owns order status and payment status?
+- Which idempotency key prevents duplicate transactions?
+- When Payment succeeds but the response is lost, how is the outcome resolved?
+- If stock is reserved before payment, how are failures compensated?
 
-Đổi REST sang broker không xóa các câu hỏi này. Nếu quy trình kéo dài, có thể dùng saga/orchestration và trạng thái trung gian thay cho giữ một request đồng bộ rất lâu.
+Swapping REST for a broker does not eliminate these questions. If the workflow runs long, use saga/orchestration and intermediate states instead of holding a very long synchronous request open.
 
-### 8.3. Thông báo sau khi đơn được xác nhận
+### 8.3. Notifications after order confirmation
 
     Ordering: OrderConfirmed
         |
@@ -277,125 +277,125 @@ Tùy domain, Ordering có thể cần kết quả đồng bộ để phản hồ
         +----> Analytics
         '----> Loyalty
 
-Vì việc gửi email hoặc cập nhật thống kê thường có thể diễn ra sau xác nhận đơn, event giúp các consumer xử lý độc lập và không giữ bước checkout chờ họ. Tuy nhiên cần xác định chính xác **khi nào** `OrderConfirmed` có hiệu lực; chỉ phát event sau khi thay đổi trạng thái được ghi nhận bền vững.
+Because sending emails or updating statistics can usually happen after order confirmation, events let consumers run independently without stalling checkout. Still, define precisely **when** `OrderConfirmed` becomes valid; emit it only after the state change is durably persisted.
 
-Nếu dùng cơ sở dữ liệu giao dịch và broker riêng, có nguy cơ commit DB thành công nhưng phát event thất bại. **Transactional outbox** là một cách giải quyết: ghi trạng thái nghiệp vụ và bản ghi sự kiện vào cùng giao dịch DB, rồi một publisher chuyển outbox sang broker; consumer phải chịu được event lặp.
+With separate transactional databases and brokers, there is risk of committing the DB while failing to publish the event. **Transactional outbox** addresses this by writing business state and the event record inside the same DB transaction, then having a publisher relay outbox records to the broker; consumers must tolerate duplicate events.
 
-### 8.4. Đối soát và báo cáo
+### 8.4. Reconciliation and reporting
 
-Đối soát với đối tác thanh toán có thể nhận file cuối ngày hoặc truy vấn API theo lô. Nếu đối tác không hỗ trợ streaming event, không có lý do xây cầu nối broker phức tạp chỉ để phục vụ một batch có lịch rõ.
+Reconciling with payment partners can ingest end-of-day files or batch API queries. If a partner does not support event streaming, there is no reason to build an elaborate broker bridge just to serve a scheduled batch.
 
-**Kết quả:** cùng một hành trình có thể dùng HTTP để nhận lệnh, thao tác nội bộ cho logic cùng tiến trình, event cho hậu xử lý, queue cho job có retry, và batch cho đối soát. Đây là quyết định theo trách nhiệm và thời điểm cần kết quả.
+**Outcome:** the same user journey can use HTTP for accepting commands, in-process calls for co-located logic, events for post-processing, queues for retryable jobs, and batches for reconciliation. Each choice follows responsibility and result timing.
 
-## 9. Sai lầm phổ biến khi chọn REST hoặc broker
+## 9. Common Mistakes When Choosing REST or a Broker
 
-### “Microservices nghĩa là mọi service phải có REST API”
+### “Microservices means every service must expose a REST API”
 
-Không đúng. Microservice là một ranh giới nghiệp vụ và vận hành, không được xác định bởi việc sử dụng một giao thức duy nhất. Có service chủ yếu xử lý message, có service phục vụ API, có worker chỉ chạy tác vụ nền.
+False. A microservice is a business and operational boundary, not defined by using a single protocol. Some services mainly process messages, some serve APIs, and some workers run purely background tasks.
 
-### “Dùng broker sẽ luôn nhanh hơn REST”
+### “Using a broker is always faster than REST”
 
-Không đúng. Gửi message qua broker có thể có lưu bền, định tuyến, serialization, queueing và xử lý trễ. Với query rất nhỏ cần đáp án ngay, request–response trực tiếp có thể đơn giản và phù hợp hơn. Broker hữu ích chủ yếu nhờ thay đổi **kiểu phụ thuộc thời gian và cách phân phối công việc**, chứ không phải cam kết latency thấp tuyệt đối.
+False. Sending via a broker can involve durable writes, routing, serialization, queuing, and deferred handling. For tiny queries needing immediate answers, direct request–response can be simpler and faster. Brokers help primarily by altering **temporal coupling and work distribution**, not guaranteeing lower absolute latency.
 
-### “Cứ bất đồng bộ là loại bỏ coupling”
+### “Being asynchronous eliminates coupling”
 
-Không đúng. Event schema, ý nghĩa trạng thái, khóa định danh, thứ tự và điều kiện xử lý vẫn tạo hợp đồng giữa producer với consumer. Một consumer phụ thuộc vào trường nội bộ chưa ổn định có thể gây coupling mạnh dù không có HTTP call.
+False. Event schemas, state semantics, identifier keys, ordering, and processing preconditions still form a contract between producer and consumer. A consumer relying on unstable internal fields stays tightly coupled even without HTTP calls.
 
-### “REST thì không thể xử lý bất đồng bộ”
+### “REST cannot handle asynchronous processing”
 
-Không đúng. HTTP 202 Accepted, job resource và polling/callback là mô hình xử lý bất đồng bộ hợp lệ; backend có thể có queue hoặc worker mà client không cần biết chi tiết.
+False. HTTP 202 Accepted, job resources, and polling/callbacks are valid asynchronous patterns; the backend can run queues or workers without exposing implementation details to clients.
 
-### “Có broker thì message sẽ xử lý đúng một lần”
+### “With a broker, messages are processed exactly once”
 
-Không đúng nếu hiểu ở mức tác dụng phụ nghiệp vụ. Từng hệ thống có delivery semantics và điều kiện bảo đảm cụ thể. Tác vụ như thu tiền, tạo phiếu hoặc gửi thông báo vẫn cần định danh, idempotency, ack và xử lý lại an toàn.
+False when understood at the level of business side effects. Each system has specific delivery semantics and guarantee scopes. Actions like charging money, creating vouchers, or sending notifications still need IDs, idempotency, acks, and safe retries.
 
-### “Dữ liệu cần lúc nào cũng phải gọi service chủ”
+### “Needed data must always be queried from the owning service”
 
-Không hẳn. Dữ liệu dùng để quyết định nghiệp vụ có thể cần kiểm tra với chủ sở hữu tại thời điểm thao tác; dữ liệu chỉ dùng để hiển thị có thể lấy từ cache, snapshot hoặc projection có độ mới được công bố. Cần cân bằng nhất quán với độ trễ và độ sẵn sàng.
+Not always. Data used for transactional decisions may require checking the owner at action time; display-only data can come from caches, snapshots, or projections with published freshness bounds. Balance consistency against latency and availability.
 
-### “Thấy nhiều HTTP calls thì chuyển hết sang event”
+### “Too many HTTP calls? Convert everything to events”
 
-Có thể chỉ chuyển từ khó khăn về latency sang khó khăn về nhất quán và quan sát. Hãy kiểm tra N+1, batch, API theo business operation hoặc điều chỉnh ranh giới trước khi biến thao tác cần đáp án ngay thành event-driven process.
+That can simply trade latency pain for consistency and observability pain. Inspect N+1 patterns, batching, business-oriented APIs, or boundary adjustments before turning immediate-answer operations into event-driven flows.
 
-## 10. Đánh đổi vận hành khi thêm một cơ chế giao tiếp
+## 10. Operational Trade-Offs of Adding a Communication Mechanism
 
-Mỗi kiểu truyền thông tạo ra một hợp đồng vận hành khác nhau.
+Every communication style creates a distinct operational contract.
 
-| Vấn đề | Request–response trực tiếp | Broker/queue/event |
+| Concern | Direct request–response | Broker/queue/event |
 | --- | --- | --- |
-| Khi receiver tạm thời unavailable | Caller nhận lỗi/timeout; có thể fallback | Message có thể chờ nếu đã được nhận bền vững; backlog tăng |
-| Hành vi retry | Caller hoặc hạ tầng cần điều khiển | Consumer/broker thường hỗ trợ retry nhưng vẫn phải thiết kế |
-| Kết quả chưa chắc chắn | Timeout có thể mơ hồ | Ack và tác dụng phụ cũng có thể mơ hồ |
-| Phát triển hợp đồng | API/version compatibility | Message schema/consumer compatibility |
-| Quan sát | Tracing theo request khá trực quan | Cần correlation ID, lag, backlog, tracing qua async boundary |
-| Xử lý trùng | Cần idempotency khi request có side effect | Consumer cần idempotency do redelivery |
-| Thứ tự | Có thể rõ trong một lời gọi, không bảo đảm thứ tự giữa nhiều request | Tùy partition/key/queue và retry; không mặc nhiên có thứ tự toàn cục |
-| Khả năng kiểm soát tải | Rate limit, connection/concurrency limit | Queue depth, consumer lag, backpressure và số worker |
-| Độ phức tạp hạ tầng | HTTP gateway, discovery, TLS, client policy | Broker, cluster, retention, schema, DLQ, monitoring, vận hành |
+| Receiver temporarily unavailable | Caller gets error/timeout; can fall back | Messages wait if durably accepted; backlog grows |
+| Retry behavior | Caller or infrastructure must govern | Consumer/broker often aids retries, still requires design |
+| Uncertain outcomes | Timeouts can be ambiguous | Acks and side effects can also be ambiguous |
+| Contract evolution | API/version compatibility | Message schema/consumer compatibility |
+| Observability | Request tracing is relatively direct | Needs correlation IDs, lag, backlog, async tracing |
+| Duplicate handling | Needs idempotency when side effects exist | Consumers need idempotency due to redelivery |
+| Ordering | Clear within one call; no ordering across concurrent calls | Depends on partition/key/queue and retries; no default global order |
+| Load control | Rate limits, connection/concurrency limits | Queue depth, consumer lag, backpressure, worker count |
+| Infrastructure complexity | HTTP gateway, discovery, TLS, client policies | Broker, cluster, retention, schemas, DLQs, monitoring, ops |
 
-Một broker giúp tách producer khỏi **thời điểm consumer chạy**, nhưng không tự giúp toàn hệ thống luôn sẵn sàng. Nếu consumer ngừng hoạt động quá lâu, backlog và chi phí lưu trữ tăng; nếu yêu cầu nghiệp vụ cần kết quả ngay, người dùng vẫn phải chờ hoặc nhận trạng thái đang xử lý.
+A broker decouples the producer from **when the consumer runs**, but does not automatically make the whole system available. If consumers stay down too long, backlog and storage costs climb; if business rules require immediate outcomes, users still wait or see pending statuses.
 
-## 11. Những bất biến cần giữ dù chọn công nghệ nào
+## 11. Invariants That Must Hold Regardless of Technology
 
-Các quyết định giao tiếp phải bảo vệ các đặc tính nghiệp vụ chung:
+Communication choices must protect core business properties:
 
-**Tính đúng đắn:** Không thu tiền hai lần, không giữ tồn kho quá số lượng cho phép, không xác nhận một đơn khi điều kiện chưa thỏa.
+**Correctness:** Never double-charge, never over-reserve stock, and never confirm an order when preconditions fail.
 
-**Quyền sở hữu dữ liệu:** Một năng lực có trách nhiệm rõ về thay đổi trạng thái và invariant; service khác không được tự ý sửa dữ liệu nội bộ của nó.
+**Data ownership:** One capability owns state mutations and invariants; other services must never arbitrarily edit its internal data.
 
-**Khả năng tương thích:** Producer và consumer, client và server có thể được nâng cấp không đồng thời trong phạm vi contract đã cam kết.
+**Compatibility:** Producers and consumers, clients and servers can upgrade independently within contracted compatibility windows.
 
-**Trạng thái lỗi có nghĩa:** Hết deadline hoặc mất kết nối không biến thành một kết luận chắc chắn rằng thao tác chưa chạy. Cần trạng thái PENDING/UNKNOWN/FAILED/COMPLETED nếu nghiệp vụ yêu cầu, cùng cơ chế truy vấn hoặc đối soát.
+**Meaningful failure states:** Hitting a deadline or losing a connection never turns into an unwarranted assumption that an operation did not run. Support PENDING/UNKNOWN/FAILED/COMPLETED states where business rules require them, along with lookup or reconciliation paths.
 
-**Bảo mật:** Authentication, authorization, mã hóa đường truyền, kiểm tra schema/input và quyền truy cập dữ liệu phải phù hợp với đường giao tiếp. Broker không miễn trừ kiểm soát quyền của publisher/consumer.
+**Security:** Authentication, authorization, transport encryption, schema/input validation, and data access controls must fit the communication path. Brokers do not exempt publishers or consumers from access enforcement.
 
-**Khả năng quan sát:** Có correlation/trace ID xuyên request và event, thời gian xử lý, lỗi, retry, backlog và khả năng truy ngược một kết quả nghiệp vụ tới các bước liên quan.
+**Observability:** Correlation/trace IDs spanning requests and events, processing durations, errors, retries, backlogs, and tracing business outcomes back to participating steps.
 
-**Khả năng phục hồi:** Timeouts, retry hữu hạn, backoff với jitter, idempotency, circuit breaker hoặc bulkhead nơi phù hợp; với async thì có DLQ, replay/repair và khả năng điều tra message lỗi.
+**Resilience:** Timeouts, bounded retries, backoff with jitter, idempotency, circuit breakers or bulkheads where appropriate; for async, DLQs, replay/repair, and failed-message inspection.
 
-Những nguyên tắc này độc lập với tên sản phẩm và thường quan trọng hơn tranh luận REST hay broker.
+These principles are independent of product names and usually matter far more than REST-versus-broker debates.
 
-## 12. Checklist lựa chọn có thể dùng trong thiết kế
+## 12. Design-Time Selection Checklist
 
-Trước khi tạo một kết nối giữa hai thành phần, ghi lại ngắn gọn:
+Before creating a connection between two components, jot down briefly:
 
-1. **Business operation:** người dùng hoặc hệ thống muốn đạt kết quả cụ thể gì?
-2. **Owner:** ai chịu trách nhiệm đưa ra quyết định và lưu trạng thái?
-3. **Interaction type:** query, command hay event?
-4. **Time constraint:** phải phản hồi ngay, hay có thể chờ bao lâu?
-5. **Consistency:** dữ liệu cũ chấp nhận được đến mức nào?
-6. **Failure behavior:** khi đích timeout, retry/truy vấn đối soát ra sao?
-7. **Multiplicity:** một nhận, nhiều nhận; push hay pull; thường xuyên hay batch?
-8. **Volume:** throughput, payload, độ trễ p95/p99, peak traffic?
-9. **Evolution:** service có thể deploy khác phiên bản mà vẫn tương thích không?
-10. **Operations:** có sẵn năng lực chạy, giám sát, bảo mật và sửa lỗi đường truyền đó không?
+1. **Business operation:** what concrete outcome does the user or system want?
+2. **Owner:** who holds authority to decide and persist state?
+3. **Interaction type:** query, command, or event?
+4. **Time constraint:** must it reply immediately, or how long can it wait?
+5. **Consistency:** how much stale data is acceptable?
+6. **Failure behavior:** when the target times out, how do retries/reconciliation work?
+7. **Multiplicity:** one recipient or many; push or pull; continuous or batch?
+8. **Volume:** throughput, payload size, p95/p99 latency, peak traffic?
+9. **Evolution:** can services deploy skewed versions compatibly?
+10. **Operations:** does the team have capacity to run, monitor, secure, and troubleshoot that channel?
 
-Sau đó thử viết một câu quyết định:
+Then try writing a one-sentence decision statement:
 
-> “Với tác vụ [X], bên gọi cần [kết quả/trạng thái] trong [thời gian]; dữ liệu do [Y] sở hữu; vì [yêu cầu nhất quán và xử lý lỗi], dùng [cơ chế] kèm [contract/timeout/idempotency/quan sát].”
+> “For task [X], the caller needs [outcome/status] within [time]; data is owned by [Y]; given [consistency and failure rules], use [mechanism] with [contract/timeout/idempotency/observability].”
 
-Nếu không thể điền các phần trên, việc chọn REST, broker hay gRPC vẫn thiếu căn cứ.
+If you cannot fill in those blanks, choosing REST, a broker, or gRPC still lacks justification.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercise
 
-Một nền tảng bán hàng có các năng lực **Catalog, Ordering, Payment, Notification, Search, Analytics**. Nhóm phát triển đề xuất: “Cho tất cả service giao tiếp bằng Kafka để có kiến trúc event-driven”, trong khi nhóm khác đề xuất: “Tất cả qua REST để dễ debug”.
+An e-commerce platform has capabilities **Catalog, Ordering, Payment, Notification, Search, Analytics**. One engineering group proposes: “Let all services communicate via Kafka for an event-driven architecture”, while another proposes: “Put everything over REST so it is easy to debug”.
 
-Hãy chọn cơ chế ban đầu và giải thích cho từng tương tác:
+Choose an initial mechanism and justify it for each interaction:
 
-1. Trang chi tiết sản phẩm cần tên, ảnh và giá mới nhất theo chính sách hiển thị.
-2. Ordering cần yêu cầu Payment cho một giao dịch mà người dùng đang chờ.
-3. Sau khi đơn được xác nhận, cần gửi email và cập nhật thống kê.
-4. Search cần cập nhật chỉ mục sau khi mô tả sản phẩm thay đổi; cho phép độ trễ ngắn.
-5. Người dùng yêu cầu xuất báo cáo doanh thu khối lượng lớn.
-6. Hai module nhỏ của cùng một ứng dụng cần dùng chung logic tính phí đã đóng gói bằng interface.
-7. Bảng theo dõi đơn hàng cần tự động cập nhật tiến độ vận chuyển trên trình duyệt.
+1. Product detail page needs product name, images, and latest price per display policy.
+2. Ordering must ask Payment to process a transaction while the user is waiting.
+3. After an order is confirmed, send an email and update statistics.
+4. Search must update its index after product descriptions change; short lag is allowed.
+5. A user requests a large-volume revenue report export.
+6. Two small modules in the same application need shared fee-calculation logic wrapped behind an interface.
+7. An order tracking dashboard needs live shipping progress updates in the browser.
 
-Với mỗi trường hợp, hãy chỉ rõ: **query/command/event**, **cần kết quả ngay hay không**, **chủ sở hữu trạng thái**, **cách xử lý timeout/trùng**, **dữ liệu có cần nhất quán tức thời không**.
+For each case, specify: **query/command/event**, **immediate result needed or not**, **state owner**, **timeout/duplicate handling**, and **whether immediate consistency is required**.
 
-**Gợi ý định hướng:** Trang sản phẩm có thể dùng HTTP hoặc projection/cache phù hợp; yêu cầu thanh toán cần hợp đồng lệnh chặt và idempotency; email/analytics có thể phản ứng với event; Search có thể cập nhật từ event; báo cáo có thể dùng job và object storage; module nội bộ dùng interface; trình duyệt có thể dùng polling/SSE/WebSocket tùy nhu cầu. Đây là các lựa chọn để thảo luận, không phải đáp án duy nhất.
+**Guidance hints:** Product pages can use HTTP or suitable projections/caches; payment requests need tight command contracts and idempotency; email/analytics can react to events; Search can update from events; reports can use jobs and object storage; internal modules use interfaces; browsers can use polling/SSE/WebSockets depending on requirements. These are options for discussion, not single fixed answers.
 
-## 14. Kết luận
+## 14. Conclusion
 
-**Đừng suy ra rằng mọi tương tác trong microservices phải đi qua REST hoặc broker.** Mỗi công nghệ giải quyết một phần khác nhau của bài toán: request–response giúp lấy kết quả trực tiếp; message queue và event hỗ trợ xử lý độc lập theo thời gian; giao tiếp nội bộ tránh overhead khi chưa có ranh giới mạng; streaming, polling, file và batch giải quyết những nhu cầu riêng.
+**Never assume every interaction in microservices must flow through REST or a broker.** Each technology solves a different piece of the puzzle: request–response fetches direct replies; message queues and events support time-decoupled processing; in-process calls avoid overhead where no network boundary exists; streaming, polling, files, and batches address specialized needs.
 
-Kiến trúc tốt bắt đầu từ **ranh giới nghiệp vụ, nhu cầu thời gian, tính nhất quán, quyền sở hữu dữ liệu và hành vi khi lỗi**. Chọn cơ chế đơn giản nhất đáp ứng những yêu cầu đó, đo lại tác động thực tế và kết hợp các mô hình khi thật sự cần.
+Good architecture starts from **business boundaries, timing needs, consistency, data ownership, and failure behavior**. Pick the simplest mechanism that satisfies those requirements, measure actual impact, and combine patterns only when genuinely warranted.
